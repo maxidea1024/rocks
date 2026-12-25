@@ -466,7 +466,7 @@ Result<usize> SkeletalContentImport::ImportGeometry(StringView path, bool record
     CarriedMorphs morphs(allocator_);
     Array<StringView> previousGroups(allocator_);
     Array<uint32> unbound(allocator_);
-    auto done = CarryImportedMorphs(target_, pool, 0, &previous, file.mesh.source, morphs);
+    auto done = CarryImportedMorphs(target_, pool, 0, file.mesh.source, morphs);
     if (done) {
         done = ViewNames(names.View(), previousGroups);
     }

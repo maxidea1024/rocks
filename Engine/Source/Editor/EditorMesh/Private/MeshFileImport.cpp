@@ -346,8 +346,30 @@ void WarnUnboundCloths(Allocator& allocator, const MeshEditTarget& target, NameP
 }
 
 Result<void> CarryImportedMorphs(const MeshEditTarget& target, NamePool& names, uint32 lod,
-                                 const MeshSource* previous, MeshSource& source,
-                                 CarriedMorphs& out) noexcept {
+                                 MeshSource& source, CarriedMorphs& out) noexcept {
+    // 원본 열기는 Borrow 밖이다.
+    const MeshSourceData* base = nullptr;
+    bool any = false;
+    auto found = target.Visit(false, MeshVisitor::CreateLambda([&](const MeshView& view) noexcept {
+                                  const SkeletalMesh* const mesh = view.skeletalMesh;
+                                  if (mesh != nullptr && lod < mesh->sourceLods.Size()) {
+                                      any = !mesh->sourceLods[lod].morphFiles.IsEmpty();
+                                      base = FindMorphTargetBase(*mesh, lod).source;
+                                  }
+
+                                  return Result<bool>::Success(false);
+                              }));
+    if (!found || !any) {
+        return found ? Result<void>::Success() : Result<void>::Failure(found.Error());
+    }
+
+    MeshSource previous(source.GetAllocator());
+    const auto loaded = base != nullptr ? target.LoadSource(*base, previous)
+                                        : Result<void>::Failure(ErrorCode::NotFound);
+    if (!loaded && loaded.Error() == ErrorCode::OutOfMemory) {
+        return Result<void>::Failure(loaded.Error());
+    }
+
     auto carried = target.Visit(
         false, MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
             if (view.skeletalMesh == nullptr || lod >= view.skeletalMesh->sourceLods.Size()) {
@@ -355,8 +377,8 @@ Result<void> CarryImportedMorphs(const MeshEditTarget& target, NamePool& names, 
             }
 
             const auto& files = view.skeletalMesh->sourceLods[lod].morphFiles;
-            if (previous != nullptr) {
-                auto done = CarryMorphTargets(files.View(), *previous, names, source, out);
+            if (loaded) {
+                auto done = CarryMorphTargets(files.View(), previous, names, source, out);
                 return done ? Result<bool>::Success(false) : Result<bool>::Failure(done.Error());
             }
 

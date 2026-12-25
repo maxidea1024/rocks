@@ -755,6 +755,36 @@ TEST(SkeletalMeshImport_ReimportCarriesMorphs) {
           scene.Mesh()->sourceLods[0].morphFiles.IsEmpty());
 }
 
+// 새 파일에 없는 LOD는 빠지므로 그 LOD에 파일로 넣은 morph마다 경고한다. 따로 넣은 LOD는 남는다.
+TEST(SkeletalMeshImport_ReimportWithFewerLodsDropsMorphs) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    TestBoneList list;
+    SkeletalMeshImportLod lods[2];
+    lods[0].source = &scene.source;
+    lods[1].source = &scene.source;
+    SkeletalMeshImportSpec spec = Basic(lods[0], list);
+    spec.lods = lods;
+    FakeContext first(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator);
+    scene.AddReferences(first);
+    REQUIRE(ImportSkeletalMesh(first, scene.mesh, spec));
+    REQUIRE(scene.Mesh()->sourceLods.Size() == 2u && scene.Mesh()->sourceLods[1].importedWithBase);
+    const auto record = [&]() noexcept {
+        SkeletalMeshMorphFile file(scene.allocator);
+        file.morph = scene.Intern("Smile");
+        return scene.Mesh()->sourceLods[1].morphFiles.TryPushBack(Move(file)).IsOk();
+    };
+    REQUIRE(record());
+
+    const SkeletalMeshImportSpec fewer = Basic(lods[0], list);
+    FakeContext second(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
+    second.previous = &first.bulk;
+    scene.AddReferences(second);
+    REQUIRE(ImportSkeletalMesh(second, scene.mesh, fewer));
+    CHECK(second.warnCount == 1 && second.warnCode == AssetDiagnosticCode::ImportedMorphDropped &&
+          second.warnDetail == 1 && scene.Mesh()->sourceLods.Size() == 1u);
+}
+
 // 재임포트는 따로 넣은 LOD를 남기고 본 번호를 이름으로 다시 맞춘다(Docs/Design/MeshEditor 10장
 // MXD19): 본이 그대로면 원본을 읽지 않고, 차례가 바뀌면 영향을 고쳐 다시 쓰며, 영향이 쓰는 본이
 // 없으면 LOD를 빼고 경고한다. 천 lodMap은 당겨진 LOD를 따라간다.

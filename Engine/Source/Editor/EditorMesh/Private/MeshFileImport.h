@@ -128,12 +128,11 @@ StringView MeshNameForLog(NamePool& names, Name name, String& buffer) noexcept;
 void WarnUnboundCloths(Allocator& allocator, const MeshEditTarget& target, NamePool& names,
                        uint32 lod, Span<const uint32> cloths) noexcept;
 
-// LOD lod에 파일로 넣은 morph target을 그 LOD의 새 원본 source로 옮긴다(17.10절 MX9f3).
-// previous는 옛 원본이고, 읽지 못했으면 null이다(모두 out.dropped가 된다). 정적 메시면 아무 일도
-// 하지 않는다. 오류: CarryMorphTargets의 오류.
+// LOD lod에 파일로 넣은 morph target을 그 LOD의 새 원본 source로 옮긴다(17.10절 MX9f3). 옛 morph는
+// 넣을 때 쓴 원본(FindMorphTargetBase)에서 읽는다. 그 원본을 읽지 못하면 모두 out.dropped가 된다.
+// 정적 메시면 아무 일도 하지 않는다. 오류: CarryMorphTargets의 오류.
 Result<void> CarryImportedMorphs(const MeshEditTarget& target, NamePool& names, uint32 lod,
-                                 const MeshSource* previous, MeshSource& source,
-                                 CarriedMorphs& out) noexcept;
+                                 MeshSource& source, CarriedMorphs& out) noexcept;
 
 // 옮기지 못한 morph target을 Warning으로 남긴다.
 void WarnDroppedMorphs(Allocator& allocator, NamePool& names, uint32 lod,

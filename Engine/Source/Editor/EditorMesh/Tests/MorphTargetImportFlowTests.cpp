@@ -2,6 +2,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/MeshEditTarget.h"
+#include "../Private/MeshFileImport.h"
 #include "../Private/MeshLodImport.h"
 #include "../Private/Morphs/MorphTargetEdits.h"
 #include "../Private/Morphs/MorphTargetImport.h"
@@ -331,6 +333,35 @@ struct ImportBench {
     bool ready = false;
 };
 
+// 같은 메시의 LOD 임포트다.
+struct LodBench {
+    explicit LodBench(ImportBench& bench) noexcept : window(bench.scene.allocator, "LOD Import") {
+        auto made = SharedPtr<MeshLodImport>::TryMake(bench.scene.allocator, bench.scene.allocator);
+        if (made) {
+            import = made.Value();
+            ready = import
+                        ->Start({.kind = MeshEditorKind::Skeletal,
+                                 .document = bench.scene.bodyDoc,
+                                 .commands = &bench.scene.commands,
+                                 .mesh = bench.scene.body,
+                                 .assets = &bench.scene.assets.session,
+                                 .readers = &bench.readers,
+                                 .window = &window})
+                        .IsOk();
+        }
+    }
+
+    ~LodBench() noexcept {
+        if (import) {
+            import->Release();
+        }
+    }
+
+    RecordingWindow window;
+    SharedPtr<MeshLodImport> import;
+    bool ready = false;
+};
+
 constexpr StringView Smile[] = {"Smile"};
 
 } // namespace
@@ -369,7 +400,6 @@ TEST(MorphTargetImportFlow_NewMorph) {
 TEST(MorphTargetImportFlow_SameNameAndSearch) {
     ImportBench bench;
     REQUIRE(bench.ready && bench.ImportNew(SmileFile, "up"));
-    REQUIRE(bench.files.Put(OtherFile, "wide"));
     REQUIRE(bench.ImportNew("SMILE.tshape", "wide"));
     CHECK(bench.List().RootCount() == 1u && bench.window.notices == 2u);
     CHECK(ShowsAs(bench.Row("Smile")->NameLabel()->BoundText(), "Smile") &&
@@ -481,6 +511,27 @@ TEST(MorphTargetImportFlow_BadFiles) {
           bench.window.message.View().Contains("'Frown'"));
 }
 
+// 실패가 많아도 창의 글에 모두 나온다(글의 깊이가 푸는 상한을 넘지 않는다).
+TEST(MorphTargetImportFlow_ManyFailures) {
+    ImportBench bench;
+    REQUIRE(bench.ready && bench.ImportNew(SmileFile, "up"));
+    REQUIRE(bench.files.Put(SmileFile, "extra"));
+    Array<StringView> targets(bench.scene.allocator);
+    for (uint32 at = 0; at < 100; ++at) {
+        REQUIRE(targets.TryPushBack("Smile"));
+    }
+
+    const Array<StringView>& all = targets;
+    CHECK(bench.Import(all.View(), 0, AssetReimportMode::Recorded) == ErrorCode::None);
+    usize lines = 1;
+    for (const char character : bench.window.message.View()) {
+        lines += character == '\n' ? 1 : 0;
+    }
+
+    CHECK(bench.window.errors == 1u && lines == 100u &&
+          !bench.window.message.View().Contains("{Line"));
+}
+
 // 시작할 수 없는 때와, 묻는 동안 바뀐 것.
 TEST(MorphTargetImportFlow_Refusals) {
     ImportBench bench;
@@ -536,27 +587,49 @@ TEST(MorphTargetImportFlow_LodImportCarries) {
     REQUIRE(bench.ready && bench.ImportNew(SmileFile, "up"));
     constexpr StringView smile[] = {SmileFile};
     REQUIRE(bench.Import(Smile, 1, AssetReimportMode::NewFile, smile) == ErrorCode::None);
-    auto lods = SharedPtr<MeshLodImport>::TryMake(bench.scene.allocator, bench.scene.allocator);
-    RecordingWindow window(bench.scene.allocator, "LOD Import");
-    REQUIRE(lods && lods.Value()
-                        ->Start({.kind = MeshEditorKind::Skeletal,
-                                 .document = bench.scene.bodyDoc,
-                                 .commands = &bench.scene.commands,
-                                 .mesh = bench.scene.body,
-                                 .assets = &bench.scene.assets.session,
-                                 .readers = &bench.readers,
-                                 .window = &window})
-                        .IsOk());
-    REQUIRE(bench.files.Put(OtherFile, "wide"));
-    CHECK(lods.Value()->ImportFile(1, bench.files.PathOf(OtherFile).View()));
+    LodBench lods(bench);
+    const RecordingWindow& window = lods.window;
+    REQUIRE(lods.ready && bench.files.Put(OtherFile, "wide"));
+    CHECK(lods.import->ImportFile(1, bench.files.PathOf(OtherFile).View()));
     CHECK(window.errors == 0u && window.notices == 1u && window.detail.View() == "" &&
           bench.Records("Smile", 1, SmileFile) && bench.Delta("Smile", 1, 3) == Vec3(0, 0, 60));
 
     REQUIRE(bench.files.Put(OtherFile, "extra"));
-    CHECK(lods.Value()->ImportFile(1, bench.files.PathOf(OtherFile).View()));
+    CHECK(lods.import->ImportFile(1, bench.files.PathOf(OtherFile).View()));
     CHECK(window.errors == 0u && window.detail.View() == "1 warning. See the log." &&
           bench.Records("Smile", 1, {}) && bench.Records("Smile", 0, SmileFile));
-    lods.Value()->Release();
+}
+
+// 구운 원본만 있는 LOD에 넣은 morph도 옮긴다. 넣을 때와 옮길 때 같은 원본을 본다.
+TEST(MorphTargetImportFlow_LodImportCarriesFromBaked) {
+    ImportBench bench;
+    REQUIRE(bench.ready && bench.ImportNew(SmileFile, "up"));
+    editor::MeshEditTarget mesh;
+    mesh.Set(MeshEditorKind::Skeletal, *bench.scene.bodyDoc, bench.scene.commands,
+             bench.scene.body);
+    REQUIRE(mesh.Visit(true, editor::MeshVisitor::CreateLambda(
+                                 [&](const editor::MeshView& view) noexcept -> Result<bool> {
+                                     SkeletalMeshSourceLod& lod = view.skeletalMesh->sourceLods[1];
+                                     MeshSourceData refs(bench.scene.allocator);
+                                     if (auto copied = editor::CopyMeshSourceRefs(lod.source, refs);
+                                         !copied) {
+                                         return Result<bool>::Failure(copied.Error());
+                                     }
+
+                                     lod.bakedSource = Move(refs);
+                                     lod.hasBakedSource = true;
+                                     lod.source = MeshSourceData(bench.scene.allocator);
+                                     lod.hasSource = false;
+                                     return Result<bool>::Success(true);
+                                 })));
+    constexpr StringView smile[] = {SmileFile};
+    REQUIRE(bench.Import(Smile, 1, AssetReimportMode::NewFile, smile) == ErrorCode::None);
+    REQUIRE(bench.Records("Smile", 1, SmileFile));
+    LodBench lods(bench);
+    REQUIRE(lods.ready && bench.files.Put(OtherFile, "wide"));
+    CHECK(lods.import->ImportFile(1, bench.files.PathOf(OtherFile).View()));
+    CHECK(lods.window.errors == 0u && lods.window.detail.View() == "" &&
+          bench.Records("Smile", 1, SmileFile) && bench.Delta("Smile", 1, 3) == Vec3(0, 0, 60));
 }
 
 } // namespace morph_target_import_flow_tests_file

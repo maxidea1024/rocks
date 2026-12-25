@@ -68,8 +68,11 @@ Result<void> ReadPreviousLod(AssetImportContext& context, ObjectHandle output, N
     return Result<void>::Success();
 }
 
+// 새 파일의 LOD count개가 대신하는 LOD를 out에, 새 파일에 없어 빠지는 LOD를 lost에 더한다. 파일로
+// 넣은 morph가 있는 것만이다.
 Result<void> ReadPrevious(AssetImportContext& context, ObjectHandle output, NamePool& names,
-                          usize count, Allocator& allocator, Array<PreviousLod>& out) noexcept {
+                          usize count, Allocator& allocator, Array<PreviousLod>& out,
+                          Array<uint32>& lost) noexcept {
     auto borrowed = context.Registry().Resolve<SkeletalMesh>(context.Access(), output);
     if (!borrowed) {
         return Result<void>::Failure(borrowed.Error());
@@ -81,8 +84,20 @@ Result<void> ReadPrevious(AssetImportContext& context, ObjectHandle output, Name
     }
 
     const SkeletalMesh& mesh = *value.Value();
-    for (usize index = 0; index < count && index < mesh.sourceLods.Size(); ++index) {
-        if (mesh.sourceLods[index].morphFiles.IsEmpty()) {
+    for (usize index = 0; index < mesh.sourceLods.Size(); ++index) {
+        const SkeletalMeshSourceLod& lod = mesh.sourceLods[index];
+        if (lod.morphFiles.IsEmpty()) {
+            continue;
+        }
+
+        if (index >= count) {
+            // 따로 넣은 LOD는 통째로 남는다(ChooseKeptLods).
+            if (auto added = lod.importedWithBase ? lost.TryPushBack(static_cast<uint32>(index))
+                                                  : Result<void>::Success();
+                !added) {
+                return added;
+            }
+
             continue;
         }
 
@@ -121,8 +136,16 @@ Result<void> KeepImportedMorphs(AssetImportContext& context, ObjectHandle output
                                 Span<const SkeletalMeshImportLod> lods, Allocator& allocator,
                                 Array<KeptLodMorphs>& out) noexcept {
     Array<PreviousLod> previous(allocator);
-    if (auto read = ReadPrevious(context, output, names, lods.Size(), allocator, previous); !read) {
+    Array<uint32> lost(allocator);
+    if (auto read = ReadPrevious(context, output, names, lods.Size(), allocator, previous, lost);
+        !read) {
         return context.Fail(AssetDiagnosticCode::None, read.Error());
+    }
+
+    for (const uint32 lod : lost) {
+        if (auto warned = context.Warn(AssetDiagnosticCode::ImportedMorphDropped, lod); !warned) {
+            return warned;
+        }
     }
 
     for (const PreviousLod& old : previous) {

@@ -707,8 +707,7 @@ MeshLodImport::Outcome MeshLodImport::Perform(uint32 lod, StringView path) noexc
     }
 
     CarriedMorphs morphs(allocator_);
-    if (auto carried = CarryImportedMorphs(target_, *registry.Names(), lod,
-                                           hasPrevious ? &previous : nullptr, read.source, morphs);
+    if (auto carried = CarryImportedMorphs(target_, *registry.Names(), lod, read.source, morphs);
         !carried) {
         return failed(carried.Error());
     }

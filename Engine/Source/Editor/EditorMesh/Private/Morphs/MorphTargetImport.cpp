@@ -64,6 +64,18 @@ constexpr TextLiteral FileNameText =
 constexpr StringView Subject = "The morph target";
 constexpr StringView ImportTitle = "Import Morph Target";
 
+// 까닭들을 줄마다 이어 하나로 만든다. 반씩 이어서 글의 깊이가 푸는 상한을 넘지 않게 한다.
+Text JoinLines(Span<const Text> lines) noexcept {
+    if (lines.Size() <= 1) {
+        return lines.IsEmpty() ? Text() : lines[0].Clone();
+    }
+
+    const usize half = lines.Size() / 2;
+    return NextLineText.Format(
+        {{"Lines", JoinLines(Span<const Text>(lines.Data(), half))},
+         {"Line", JoinLines(Span<const Text>(lines.Data() + half, lines.Size() - half))}});
+}
+
 } // namespace
 
 } // namespace morph_target_import_file
@@ -240,9 +252,13 @@ void MorphTargetImport::Continue() noexcept {
         // 파일을 묻는 동안(취소했어도) 쓸 수 없게 되었을 수 있다.
         if (!CanWrite()) {
             Log::Warning(LogEditorMesh, "The remaining morph targets can no longer be imported");
-            AddFailure(target, ImportFailureReasonText(ErrorCode::InvalidArgument,
-                                                       AssetDiagnosticCode::None));
-            batch_.next = batch_.Count();
+            const Text reason =
+                ImportFailureReasonText(ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
+            AddFailure(target, reason);
+            while (batch_.next < batch_.Count()) {
+                AddFailure(batch_.TargetAt(batch_.next++), reason);
+            }
+
             break;
         }
 
@@ -264,17 +280,16 @@ void MorphTargetImport::Continue() noexcept {
 }
 
 void MorphTargetImport::Finish() noexcept {
-    // 알림이 창을 닫아 이 객체를 놓을 수 있다.
+    // 알림이 창을 닫아 이 객체를 놓을 수 있다. 그때 window_는 null이다.
     const SharedPtr<MorphTargetImport> self = SharedFromThis();
-    AssetEditorWindow* const window = window_;
     const Batch done = Move(batch_);
     batch_ = Batch(allocator_);
     if (done.imported != 0) {
-        NotifyMeshImport(allocator_, window, Text(SucceededText), done.warnings);
+        NotifyMeshImport(allocator_, window_, Text(SucceededText), done.warnings);
     }
 
-    if (!done.failures.IsEmpty() && window != nullptr) {
-        window->ShowError(Text(FailedTitleText), done.failures);
+    if (!done.failures.IsEmpty() && window_ != nullptr) {
+        window_->ShowError(Text(FailedTitleText), JoinLines(done.failures.View()));
     }
 }
 
@@ -552,9 +567,9 @@ void MorphTargetImport::AddFailure(StringView name, const Text& reason) noexcept
                     ? UnnamedFailedText.Format({{"Lod", lod}, {"Reason", reason}})
                     : FailedText.Format(
                           {{"Name", Text::FromValue(name)}, {"Lod", lod}, {"Reason", reason}});
-    batch_.failures = batch_.failures.IsEmpty()
-                          ? Move(line)
-                          : NextLineText.Format({{"Lines", batch_.failures}, {"Line", line}});
+    if (!batch_.failures.TryPushBack(Move(line))) {
+        Log::Warning(LogEditorMesh, "A failed morph target import could not be listed");
+    }
 }
 
 void MorphTargetImport::AddFailure(Name target, const Text& reason) noexcept {

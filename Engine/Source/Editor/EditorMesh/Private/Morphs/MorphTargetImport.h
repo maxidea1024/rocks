@@ -107,7 +107,7 @@ public:
 private:
     // 한 번에 청한 것이다.
     struct Batch {
-        explicit Batch(Allocator& allocator) noexcept : targets(allocator) {
+        explicit Batch(Allocator& allocator) noexcept : targets(allocator), failures(allocator) {
         }
 
         // 비었으면 새 morph 하나다.
@@ -119,8 +119,8 @@ private:
         usize next = 0;
         usize imported = 0;
         usize warnings = 0;
-        // 실패한 까닭을 줄마다 모은 글이다.
-        Text failures{};
+        // 실패한 까닭이다. 하나가 한 줄이다.
+        Array<Text> failures;
 
         usize Count() const noexcept {
             return targets.IsEmpty() ? 1 : targets.Size();
