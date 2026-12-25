@@ -44,6 +44,7 @@ class EditorNotifications;
 class EditorPreviewViewport;
 class EditorViewportModuleApi;
 class MaterialEditorPreferences;
+class MaterialHierarchyMenu;
 class MaterialInstanceWindow;
 class MaterialPreview;
 class MenuFillContext;
@@ -119,6 +120,8 @@ private:
     SharedPtr<ui::CommandSet> commandSet_;
     // 연 창이다(놓인 창은 다음 Make가 치운다).
     Array<WeakPtr<MaterialInstanceWindow>> windows_;
+    // Hierarchy 콤보다. 메뉴의 채우기가 가리키므로 menuOwner_보다 오래 산다.
+    UniquePtr<MaterialHierarchyMenu> hierarchy_;
     AssetKindToken kind_;
     ShellExtensionToken editor_;
     ShellExtensionToken preSave_;

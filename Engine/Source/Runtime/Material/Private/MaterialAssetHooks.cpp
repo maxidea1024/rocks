@@ -4,6 +4,7 @@
 #include <AssetRuntime/PackageFormat.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialAggregate.generated.h>
@@ -17,6 +18,7 @@
 #include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialFunctionLibraryTags.h>
 #include <Material/MaterialInstance.h>
+#include <Material/MaterialInstanceTags.h>
 #include <Material/MaterialStaticVariantRule.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
@@ -39,11 +41,37 @@ namespace rocks {
 
 namespace {
 
-// target이 속한 패키지의 id를 Build 의존으로 더한다(null이면 건너뛴다). 대표 에셋의 Asset::Id는
-// 로드 때만 채워지므로(Package.h) 메모리에서 만든 에셋도 맞게 내려고 target의 outermost Package를
-// 본다. 대상이 이 에셋과 같은 패키지(context.object의 outermost)면 건너뛴다 — 복제에서도 원본
-// 패키지 안 객체를 자기로 본다. 오류: outermost가 Package가 아니거나(패키지 없는 객체 —
-// PackageWriter도 저장 실패로 다룬다) 패키지 id가 null이면 InvalidArgument, Registry 조회 오류.
+// outermost 객체 package의 에셋 id다. 대표 에셋의 Asset::Id는 로드 때만 채워지므로(Package.h)
+// 메모리에서 만든 에셋도 맞게 내려고 Package를 본다. 오류: Package가 아니거나(패키지 없는 객체 —
+// PackageWriter도 저장 실패로 다룬다) id가 null이면 InvalidArgument, Registry 조회 오류.
+Result<AssetId> PackageAssetId(const AssetTypeHookContext& context, ObjectHandle package) noexcept {
+    auto type = context.registry.AcquireType(context.access, package);
+    if (!type) {
+        return Result<AssetId>::Failure(type.Error());
+    }
+
+    if (!type.Value().IsNativeA(NativeTypeKey<Package>())) {
+        return Result<AssetId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto borrow = context.registry.Resolve<Package>(context.access, package);
+    if (!borrow) {
+        return Result<AssetId>::Failure(borrow.Error());
+    }
+
+    auto pointer = borrow.Value().Get();
+    if (!pointer) {
+        return Result<AssetId>::Failure(pointer.Error());
+    }
+
+    const AssetId id = pointer.Value()->Id();
+    return id.IsNull() ? Result<AssetId>::Failure(ErrorCode::InvalidArgument)
+                       : Result<AssetId>::Success(id);
+}
+
+// target이 속한 패키지의 id를 Build 의존으로 더한다(null이면 건너뛴다). 대상이 이 에셋과 같은
+// 패키지(context.object의 outermost)면 건너뛴다 — 복제에서도 원본 패키지 안 객체를 자기로 본다.
+// 오류: PackageAssetId의 오류.
 Result<void> AddAssetOf(const AssetTypeHookContext& context, ObjectHandle target,
                         AssetDependencySink& sink) noexcept {
     if (target.IsNull()) {
@@ -64,31 +92,8 @@ Result<void> AddAssetOf(const AssetTypeHookContext& context, ObjectHandle target
         return Result<void>::Success();
     }
 
-    auto type = context.registry.AcquireType(context.access, outermost.Value());
-    if (!type) {
-        return Result<void>::Failure(type.Error());
-    }
-
-    if (!type.Value().IsNativeA(NativeTypeKey<Package>())) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    auto package = context.registry.Resolve<Package>(context.access, outermost.Value());
-    if (!package) {
-        return Result<void>::Failure(package.Error());
-    }
-
-    auto pointer = package.Value().Get();
-    if (!pointer) {
-        return Result<void>::Failure(pointer.Error());
-    }
-
-    const AssetId id = pointer.Value()->Id();
-    if (id.IsNull()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    return sink.Add(id);
+    const Result<AssetId> id = PackageAssetId(context, outermost.Value());
+    return id ? sink.Add(id.Value()) : Result<void>::Failure(id.Error());
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -249,7 +254,35 @@ Result<void> AggregateBuildDependencies(const AssetTypeHookContext& context,
     return Result<void>::Success();
 }
 
-// 변형 인스턴스 색인 태그다(12.11절 MS7c — 사용 대상 유도가 변형 아래로 내려가지 않게).
+// 부모의 색인 태그다(MaterialInstanceTags.h). 부모가 없으면 빈 id를 적는다.
+Result<void> AddParentTag(const AssetTypeHookContext& context, ObjectHandle parent,
+                          AssetTagSink& sink) noexcept {
+    AssetId id{};
+    if (!parent.IsNull()) {
+        auto outermost = context.registry.GetOutermost(context.access, parent);
+        if (!outermost) {
+            return Result<void>::Failure(outermost.Error());
+        }
+
+        const Result<AssetId> found = PackageAssetId(context, outermost.Value());
+        if (!found) {
+            return Result<void>::Failure(found.Error());
+        }
+
+        id = found.Value();
+    }
+
+    SystemAllocator scratch;
+    StringBuilder<64> text(scratch);
+    if (auto written = text.TryAppendFormat("{}", id.value); !written) {
+        return written;
+    }
+
+    return sink.Add(MaterialParentTagKey, text.View());
+}
+
+// 인스턴스의 색인 태그다: 부모와, static 변형인가(12.11절 MS7c — 사용 대상 유도가 변형 아래로
+// 내려가지 않게).
 Result<void> InstanceTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
     if (auto base = context.CallBaseTags(sink); !base) {
         return base;
@@ -263,6 +296,10 @@ Result<void> InstanceTags(const AssetTypeHookContext& context, AssetTagSink& sin
     auto pointer = borrow.Value().Get();
     if (!pointer) {
         return Result<void>::Failure(pointer.Error());
+    }
+
+    if (auto parent = AddParentTag(context, pointer.Value()->parent.Handle(), sink); !parent) {
+        return parent;
     }
 
     return HasMaterialStaticVariantOverrides(*pointer.Value())

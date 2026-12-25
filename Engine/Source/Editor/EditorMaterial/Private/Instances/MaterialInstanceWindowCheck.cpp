@@ -6,6 +6,7 @@
 
 #include "../EditorMaterialLog.h"
 #include "../MaterialEditorCreate.h"
+#include "../MaterialEditorIcons.h"
 #include "../MaterialSelfCheckMenus.h"
 #include "../Preview/MaterialPreview.h"
 #include "MaterialInstanceDetails.h"
@@ -40,6 +41,7 @@
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
+#include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/PropertyGrid/PropertyGridSource.h>
 #include <UiFramework/Popups/MenuAnchor.h>
@@ -55,6 +57,7 @@ constexpr StringView InstanceCheckTexturePath = "/Engine/Editor/Tests/T_Material
 constexpr StringView InstanceCheckCaptureName = "MaterialInstanceEditor.ppm";
 constexpr StringView InstanceCheckInactiveCaptureName = "MaterialInstanceInactive.ppm";
 constexpr StringView InstanceCheckMenuCaptureName = "MaterialInstanceGroupMenu.ppm";
+constexpr StringView InstanceCheckHierarchyCaptureName = "MaterialInstanceHierarchy.ppm";
 constexpr StringView InstanceCheckTitle = "Change Parent";
 
 constexpr StringView InstanceCheckGroup = "Surface";
@@ -456,6 +459,10 @@ bool MaterialInstanceWindow::SelfCheck(const PanelSelfCheckContext& context) noe
            expect(capturesInactive(false, InstanceCheckCaptureName), "the details are drawn") &&
            expect(capturesInactive(true, InstanceCheckInactiveCaptureName),
                   "the inactive parameters are drawn") &&
+           expect(
+               CaptureComboMenu(FindIconCombo(FindWindowRoot(*docks_), MaterialEditorHierarchyIcon),
+                                InstanceCheckHierarchyCaptureName, context),
+               "the hierarchy menu shows the parent") &&
            expect(CheckGroupMenu(context), "a group turns its parameters on and off"));
     SetShowsInactive(showedInactive);
     Update();

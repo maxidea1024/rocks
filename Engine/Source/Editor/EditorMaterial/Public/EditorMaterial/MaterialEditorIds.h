@@ -119,6 +119,8 @@ inline constexpr StringView MaterialEditorToolBarName = "AssetEditor.MaterialEdi
 inline constexpr StringView MaterialEditorToolsSection = "MaterialTools";
 inline constexpr StringView MaterialEditorGraphSection = "Graph";
 inline constexpr StringView MaterialEditorStatsSection = "Stats";
+inline constexpr StringView MaterialEditorHierarchyMenuName =
+    "AssetEditor.MaterialEditor.ToolBar.Hierarchy";
 inline constexpr StringView MaterialEditorWiresMenuName =
     "AssetEditor.MaterialEditor.ToolBar.Wires";
 inline constexpr StringView MaterialEditorWireShapeSection = "WireShape";
@@ -159,5 +161,7 @@ inline constexpr Guid MaterialInstanceEditorShowInactiveCommand{MaterialInstance
 inline constexpr StringView MaterialInstanceEditorToolBarName =
     "AssetEditor.MaterialInstanceEditor.ToolBar";
 inline constexpr StringView MaterialInstanceEditorToolsSection = "MaterialInstanceTools";
+inline constexpr StringView MaterialInstanceEditorHierarchyMenuName =
+    "AssetEditor.MaterialInstanceEditor.ToolBar.Hierarchy";
 
 } // namespace rocks::editor

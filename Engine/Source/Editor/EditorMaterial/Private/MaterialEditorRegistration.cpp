@@ -7,6 +7,7 @@
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
 #include "GraphTools/MaterialNodeActions.h"
+#include "Instances/MaterialHierarchyMenu.h"
 #include "MaterialEditorCreate.h"
 #include "MaterialEditorIcons.h"
 #include "MaterialEditorVisuals.h"
@@ -539,6 +540,7 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
 
     const auto unwind = [this]() noexcept {
         menuOwner_.Reset();
+        hierarchy_.Reset();
         ReleaseCommands();
     };
     const TypeId material = ObjectTypeIdOf<Material>();
@@ -743,6 +745,7 @@ void MaterialEditorRegistration::Release() noexcept {
     preSave_.Reset();
     kind_.Reset();
     menuOwner_.Reset();
+    hierarchy_.Reset();
     ReleaseCommands();
     if (catalog_) {
         // 셸이 살아 있으면 이 등록부의 그래프 세션을 닫는다(창을 닫아도 세션은 남는다 — 5.1절).
@@ -916,7 +919,7 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
                                  {.name = MaterialEditorStatsSection});
     }
 
-    // UE와 같은 순서다: Apply, Search, Home, Live Update.
+    // UE와 같은 순서다: Apply, Search, Home, Hierarchy, Live Update.
     if (added) {
         added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorToolsSection,
                                MaterialEditorCommandEntry(MaterialEditorApplyEntry,
@@ -936,6 +939,23 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
             menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorToolsSection,
                            MaterialEditorCommandEntry(MaterialEditorHomeEntry,
                                                       MaterialEditorHomeCommand, GraphHomeIcon));
+    }
+
+    if (added) {
+        auto hierarchy = UniquePtr<MaterialHierarchyMenu>::TryMake(
+            allocator_, allocator_,
+            MaterialHierarchyMenu::Shell{.extensions = shell.extensions,
+                                         .kinds = shell.kinds,
+                                         .notifications = shell.notifications});
+        if (hierarchy) {
+            hierarchy_ = Move(hierarchy.Value());
+            added = hierarchy_->Register(menus, token,
+                                         {.toolBar = MaterialEditorToolBarName,
+                                          .section = MaterialEditorToolsSection,
+                                          .menu = MaterialEditorHierarchyMenuName});
+        } else {
+            added = Result<void>::Failure(hierarchy.Error());
+        }
     }
 
     if (added) {

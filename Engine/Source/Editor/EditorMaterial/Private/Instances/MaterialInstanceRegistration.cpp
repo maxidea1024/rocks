@@ -8,6 +8,7 @@
 #include "../MaterialEditorIcons.h"
 #include "../Preview/MaterialEditorPreferences.h"
 #include "../Preview/MaterialPreview.h"
+#include "MaterialHierarchyMenu.h"
 #include "MaterialInstanceCreation.h"
 #include "MaterialInstancePreview.h"
 #include "MaterialInstanceWindow.h"
@@ -221,6 +222,24 @@ Result<void> MaterialInstanceRegistration::RegisterMenus(const ModuleLease& leas
              .command = MaterialInstanceEditorShowInactiveCommand});
     }
 
+    if (added) {
+        auto hierarchy = UniquePtr<MaterialHierarchyMenu>::TryMake(
+            allocator_, allocator_,
+            MaterialHierarchyMenu::Shell{.extensions = shell_->extensions,
+                                         .kinds = shell_->kinds,
+                                         .notifications = shell_->notifications});
+        if (hierarchy) {
+            hierarchy_ = Move(hierarchy.Value());
+            added = hierarchy_->Register(menus, owner.Value(),
+                                         {.toolBar = MaterialInstanceEditorToolBarName,
+                                          .section = MaterialInstanceEditorToolsSection,
+                                          .menu = MaterialInstanceEditorHierarchyMenuName,
+                                          .showsParents = true});
+        } else {
+            added = Result<void>::Failure(hierarchy.Error());
+        }
+    }
+
     MaterialInstanceRegistration* self = this;
     for (const InstanceMenuRow& row : InstanceMenuRows) {
         if (added) {
@@ -249,6 +268,7 @@ void MaterialInstanceRegistration::Release() noexcept {
     preSave_.Reset();
     kind_.Reset();
     menuOwner_.Reset();
+    hierarchy_.Reset();
     commandsToken_.Reset();
     windows_.Clear();
     shell_.Reset();

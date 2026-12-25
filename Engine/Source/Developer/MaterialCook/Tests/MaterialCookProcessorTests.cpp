@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 
 #include <MaterialCook/MaterialCookTarget.h>
+#include <Material/MaterialInstanceTags.h>
 #include <MaterialCook/MaterialNodePreview.h>
 
 // Material 쿠킹 처리기 시험이다(Docs/Design/MaterialSystem 12.8절 MS3d3): 파라미터 하나·텍스처
@@ -3766,6 +3767,20 @@ TEST(MaterialCook_UsageDerivationRealMeshes) {
     };
     CHECK(variantTag(MeshInstanceIdValue) == 1);
     CHECK(variantTag(MeshMaterialIdValue) == 0);
+    // 부모의 태그는 인스턴스에만 있다(Docs/Design/MaterialEditor 15.5a절).
+    const auto parentTag = [&](uint64 id) noexcept -> Optional<AssetId> {
+        auto entry = project.index.FindById(asset_test::FixedId(id));
+        for (const PackageTag& tag : entry.Value()->tags) {
+            if (tag.key.View() == MaterialParentTagKey) {
+                const Result<Guid> parsed = TryParseGuid(tag.value.View());
+                return parsed ? Optional<AssetId>(AssetId{parsed.Value()}) : Optional<AssetId>();
+            }
+        }
+
+        return {};
+    };
+    CHECK(parentTag(MeshInstanceIdValue) == Optional<AssetId>(materialId));
+    CHECK(!parentTag(MeshMaterialIdValue).HasValue());
 
     // 변형 아래의 변형 아닌 인스턴스는 변형 유도에 들어간다(skinned 메시가 그 인스턴스를 쓴다).
     constexpr uint64 InnerInstanceIdValue = 0x9e4;

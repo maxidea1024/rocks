@@ -39,12 +39,7 @@ constexpr StringView GraphToolsOptionsCapture = "MaterialHideUnrelatedOptions.pp
 } // namespace
 
 ui::Element& MaterialEditorWindow::WindowRoot() const noexcept {
-    ui::Element* root = docks_.Get();
-    while (root->Parent() != nullptr) {
-        root = root->Parent();
-    }
-
-    return *root;
+    return FindWindowRoot(*docks_);
 }
 
 Result<void> MaterialEditorWindow::BuildGraphTools(const MaterialEditorWindowArgs& args) noexcept {

@@ -14,6 +14,9 @@ namespace rocks::editor {
 
 struct PanelSelfCheckContext;
 
+// element가 든 창의 맨 위 요소다. 툴바와 탭은 창 내용의 밖에 있다.
+ui::Element& FindWindowRoot(ui::Element& element) noexcept;
+
 // root 아래에서 아이콘이 icon인 툴바 콤보를 찾는다(없으면 null — 도형 콤보는 지금 도형의 아이콘을
 // 보인다).
 ui::ToolBarComboButton* FindIconCombo(ui::Element& root, const ui::VectorImageKey& icon) noexcept;

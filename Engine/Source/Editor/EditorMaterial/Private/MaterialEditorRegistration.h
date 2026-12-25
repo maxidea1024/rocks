@@ -42,6 +42,7 @@ class EditorNotifications;
 class EditorViewportModuleApi;
 class GraphVisualRegistry;
 class MaterialEditorWindow;
+class MaterialHierarchyMenu;
 class MaterialNodePreviewBundles;
 class MenuFillContext;
 class ShellExtensions;
@@ -195,6 +196,8 @@ private:
     Array<WeakPtr<MaterialEditorWindow>> windows_;
     // 인스턴스 창이다. preferences_와 catalog_를 쓴다.
     MaterialInstanceRegistration instances_;
+    // Hierarchy 콤보다. 메뉴의 채우기가 가리키므로 menuOwner_보다 오래 산다.
+    UniquePtr<MaterialHierarchyMenu> hierarchy_;
     AssetKindToken kind_;
     ShellExtensionToken editor_;
     ShellExtensionToken preSave_;

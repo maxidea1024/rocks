@@ -7,6 +7,8 @@ namespace rocks::editor {
 // 머티리얼 편집기 툴바의 아이콘이다(Engine/Content/Editor/Icons/MaterialEditor).
 inline constexpr ui::VectorImageKey MaterialEditorApplyIcon =
     ui::VectorImageKey::FromPath("MaterialEditor/Apply");
+inline constexpr ui::VectorImageKey MaterialEditorHierarchyIcon =
+    ui::VectorImageKey::FromPath("MaterialEditor/Hierarchy");
 inline constexpr ui::VectorImageKey MaterialEditorLiveUpdateIcon =
     ui::VectorImageKey::FromPath("MaterialEditor/LiveUpdate");
 inline constexpr ui::VectorImageKey MaterialEditorCleanGraphIcon =

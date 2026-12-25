@@ -62,6 +62,15 @@ ui::MenuAnchor* FindRowTextMenu(ui::Element& root, bool isInList) noexcept {
 
 } // namespace
 
+ui::Element& FindWindowRoot(ui::Element& element) noexcept {
+    ui::Element* root = &element;
+    while (root->Parent() != nullptr) {
+        root = root->Parent();
+    }
+
+    return *root;
+}
+
 ui::ToolBarComboButton* FindIconCombo(ui::Element& root, const ui::VectorImageKey& icon) noexcept {
     return FindToolBarCombo(root,
                             [&icon](const auto& block) noexcept { return block.icon == icon; });

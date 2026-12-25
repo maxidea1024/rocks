@@ -101,7 +101,7 @@
 |---|---|---|
 | ME9a | 파라미터 목록(15.4절) — 구현 | 함수·레이어·static switch가 있는 머티리얼에서 목록과 보임이 기대와 같다 |
 | ME9b | 인스턴스 창: 파라미터, General, 부모 바꾸기, 거르기, 묶음 메뉴, Save Sibling·Save Child, 미리보기, 새로 만들기, 저장 전 참조 맞춤(15.5절). 넷으로 나눈다: b1 줄과 대리 문서와 쓰기(구현), b2 세부 패널(구현), b3 창과 미리보기와 새로 만들기(구현), b4 끌기의 실시간 반영과 복사·붙여넣기와 거르기(구현) | 값을 덮고 되돌리고 저장한다. 레벨에 바로 보인다 |
-| ME9c | Hierarchy 콤보, Platform Stats 탭(인스턴스 자기와 파생 인스턴스의 열), viewport 글과 저장한 판을 보이는 띠(15.5절 9·13) | 부모와 자식을 콤보로 연다 |
+| ME9c | 셋으로 나눈다: c1 Hierarchy 콤보(구현 — 15.5a절), c2 Platform Stats 탭(인스턴스 자기와 파생 인스턴스의 열), c3 viewport 글과 저장한 판을 보이는 띠(15.5절 9·13) | 부모와 자식을 콤보로 연다 |
 | ME9d1 | 함수 창의 바탕: 부르는 쪽의 핀과 참조 표, 타입이 다른 미리보기 사본, 임시 머티리얼의 번역(15.6절) | 텍스처를 더하고 입력을 지운 함수를 적용해도 부르는 머티리얼이 쿠킹된다 |
 | ME9d2 | 함수 창: 진단, 출력 고르기, 물음, 도는 호출, 핀 맞추기, 새로 만들기(15.6절) | 함수를 고치고 Apply하면 부르는 머티리얼이 바뀐다 |
 | ME9e | 함수 인스턴스 창(15.7절) | 값을 덮고 Apply하면 부르는 머티리얼이 바뀐다 |
@@ -192,6 +192,14 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
    - Save Sibling은 이 인스턴스를 저장하지 않은 편집까지 통째로 복사한다. Save Child는 이 인스턴스를 부모로 두고 덮은 파라미터만 옮긴다. 속성 override는 부모에게서 물려받으므로 옮기지 않는다. 둘 다 경로를 묻는다. Sibling의 처음 이름과 폴더는 부모의 것에서, Child의 것은 이 인스턴스의 것에서 만든다. 끝나면 알림에 새 에셋을 Asset Browser에서 보이는 링크가 있다.
    - 만들기는 되돌리기 기록 하나다.
 16. **창의 자리**(ME9b3). 왼쪽이 Viewport, 오른쪽이 Details다. Preview Scene Settings는 닫혀 있고, 열면 Details와 한 묶음에 든다. Apply는 없다. 부모 머티리얼에 적용하지 않은 편집이 있는 동안은 목록을 다시 만들지 않고 적용이나 되돌리기를 기다린다. 다른 편집기의 상태는 `ShellAppliedEdits::HasUnapplied`로 묻는다.
+
+### 15.5a ME9c1 세부 — Hierarchy 콤보
+
+- **자리.** 머티리얼 창은 Home과 Live Update 사이, 인스턴스 창은 Show Inactive 뒤다(UE와 같다). 목록은 메뉴를 펼칠 때마다 읽는다. 항목은 에셋의 이름이고 누르면 그 창을 연다. 열지 못하면 알림을 띄운다.
+- **내용.** 인스턴스 창은 "Parent Chain"(맨 위 머티리얼부터 바로 위의 부모까지)과 "Material Instances"를 보인다. 머티리얼 창은 뒤의 것만 보인다. "Material Instances"는 부모가 이 에셋인 인스턴스이고 손자는 들지 않는다. 이름 순이다. 비었으면 "No Parent Found"와 "No Instances Found"를 흐리게 보인다. UE는 인스턴스 창에서 자식이 없으면 제목만 남긴다. 빈 제목은 읽지 못한 것처럼 보여서 글을 둔다.
+- **부모 찾기.** 강한 참조에는 부모가 아닌 것도 있다(덮은 Polyte 머티리얼). `MaterialInstance`의 태그 hook이 부모의 id를 `Material.Parent` 태그로 남긴다(`Material/MaterialInstanceTags.h`). 닫힌 인스턴스는 이 태그로 판정하므로 열지 않는다. 열린 인스턴스는 저장하지 않은 부모를 본다. 태그가 생기기 전에 저장한 파일은 열어서 읽는다.
+- **끝나는 자리.** 색인에 없는 부모나 자기를 조상으로 둔 사슬에서는 거기서 멈춘다. 읽지 못한 인스턴스는 로그를 남기고 목록에서 뺀다.
+- 시험은 `MaterialHierarchyTests`(부모 사슬과 순서, 저장하지 않은 부모, 닫힌 인스턴스를 열지 않음, 모르는 에셋), 태그는 `MaterialCookProcessorTests`, 툴바의 자리는 `MaterialEditorRegistrationTests`가 본다.
 
 ### 15.6 ME9d 세부 — 함수 창
 
@@ -303,3 +311,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 5 | 2026-12-26 | ME9b3 구현 반영: 15.5절 15 새로 만들기, 16 창의 자리. 부모를 읽지 못할 때의 미리보기 글 |
 | 6 | 2026-12-26 | ME9b4 구현 반영: 끄는 동안의 사본, 묶음의 복사와 붙여 넣기, 거르기 메뉴의 자리. 저장한 판을 보이는 띠는 ME9c로 옮김 |
 | 7 | 2026-12-26 | ME9b 리뷰 반영: 한글이 든 값의 복사, 이름이 같은 override 옮기기와 그 한계, 없는 에셋의 복사, 끈 값은 다시 켠 뒤에도 기억 |
+| 8 | 2026-12-26 | ME9c1 구현 반영: 15.5a절 Hierarchy 콤보와 부모 태그. ME9c를 셋으로 나눔 |

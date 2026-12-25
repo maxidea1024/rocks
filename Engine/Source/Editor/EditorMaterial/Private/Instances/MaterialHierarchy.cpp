@@ -1,0 +1,203 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "MaterialHierarchy.h"
+
+#include "../EditorMaterialLog.h"
+#include "MaterialInstanceAssets.h"
+#include "MaterialInstancePreview.h"
+
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/LogicalPath.h>
+#include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Guid.h>
+#include <Core/Move.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
+#include <Material/MaterialInstanceParameters.h>
+#include <Material/MaterialInstanceTags.h>
+#include <NodeGraph/GraphNameOrder.h>
+#include <Object/NativeClass.h>
+#include <Object/ObjectRegistry.h>
+
+namespace rocks::editor {
+
+namespace {
+
+Result<void> PushHierarchyItem(const AssetIndexEntry& entry,
+                               Array<MaterialHierarchyItem>& out) noexcept {
+    MaterialHierarchyItem item(out.GetAllocator());
+    item.asset = entry.id;
+    item.type = entry.type;
+    auto path = ParseLogicalPath(out.GetAllocator(), entry.path.View());
+    if (!path && path.Error() == ErrorCode::OutOfMemory) {
+        return Result<void>::Failure(path.Error());
+    }
+
+    if (auto named = item.name.TryAssign(path ? path.Value().Name() : entry.path.View()); !named) {
+        return named;
+    }
+
+    return out.TryPushBack(Move(item));
+}
+
+// 저장한 파일의 부모다. 태그가 없으면 빈 Optional이다.
+Optional<AssetId> SavedParentOf(const AssetIndexEntry& entry) noexcept {
+    for (const PackageTag& tag : entry.tags) {
+        if (tag.key.View() != MaterialParentTagKey) {
+            continue;
+        }
+
+        if (const Result<Guid> parsed = TryParseGuid(tag.value.View())) {
+            return AssetId{parsed.Value()};
+        }
+    }
+
+    return {};
+}
+
+// 인스턴스의 지금 부모다. 열려 있거나 태그가 없는 파일이면 객체에서 읽는다.
+Result<AssetId> CurrentParentOf(EditorPackageSet& packages, const AssetIndexEntry& entry) noexcept {
+    if (packages.Find(entry.id) == nullptr) {
+        if (const Optional<AssetId> saved = SavedParentOf(entry)) {
+            return Result<AssetId>::Success(*saved);
+        }
+    }
+
+    const Result<ObjectHandle> object = OpenMaterialAsset(packages, entry.id);
+    return object ? ReadMaterialInstanceParent(packages, object.Value())
+                  : Result<AssetId>::Failure(object.Error());
+}
+
+Result<void> AddParents(EditorPackageSet& packages, const AssetIndex& index, AssetId asset,
+                        Array<MaterialHierarchyItem>& out) noexcept {
+    const TypeId instanceType = ObjectTypeIdOf<MaterialInstance>();
+    AssetId at = asset;
+    for (usize depth = 0; depth < MaxMaterialInstanceChain; ++depth) {
+        const Result<const AssetIndexEntry*> entry = index.FindById(at);
+        if (!entry) {
+            break;
+        }
+
+        // 여는 동안 색인이 바뀔 수 있어 먼저 담는다.
+        const bool isInstance = entry.Value()->type == instanceType;
+        const Result<AssetId> parent = isInstance ? CurrentParentOf(packages, *entry.Value())
+                                                  : Result<AssetId>::Success(AssetId{});
+        if (!parent) {
+            Log::Warning(LogEditorMaterial,
+                         "The parent of the material instance {Asset} could not be read ({Error})",
+                         at, ErrorCodeName(parent.Error()));
+        }
+
+        // 자기를 조상으로 둔 사슬이다.
+        if (!parent || parent.Value().IsNull() || parent.Value() == asset) {
+            break;
+        }
+
+        at = parent.Value();
+        const Result<const AssetIndexEntry*> above = index.FindById(at);
+        if (!above) {
+            break;
+        }
+
+        if (auto added = PushHierarchyItem(*above.Value(), out); !added) {
+            return added;
+        }
+    }
+
+    // 맨 위가 먼저다.
+    for (usize low = 0, high = out.Size(); low + 1 < high; ++low, --high) {
+        MaterialHierarchyItem moved = Move(out[low]);
+        out[low] = Move(out[high - 1]);
+        out[high - 1] = Move(moved);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AddInstances(EditorPackageSet& packages, const AssetIndex& index, AssetId asset,
+                          Array<MaterialHierarchyItem>& out) noexcept {
+    const TypeId instanceType = ObjectTypeIdOf<MaterialInstance>();
+    // 여는 동안 색인이 바뀔 수 있어 id로 옮겨 적는다.
+    Array<AssetId> candidates(out.GetAllocator());
+    Array<const AssetIndexEntry*> referencers(out.GetAllocator());
+    if (auto listed =
+            index.Referencers(asset, DependencyKindBit(PackageDependencyKind::Hard), referencers);
+        !listed) {
+        return listed;
+    }
+
+    for (const AssetIndexEntry* entry : referencers) {
+        if (entry->type != instanceType || !entry->copyOf.IsNull()) {
+            continue;
+        }
+
+        if (auto added = candidates.TryPushBack(entry->id); !added) {
+            return added;
+        }
+    }
+
+    // 저장하지 않은 채로 부모를 이 에셋으로 바꾼 인스턴스다.
+    for (usize number = 0; number < packages.Count(); ++number) {
+        const AssetId id = packages.At(number).id;
+        const Result<const AssetIndexEntry*> entry = index.FindById(id);
+        if (!entry || entry.Value()->type != instanceType || !entry.Value()->copyOf.IsNull() ||
+            candidates.Contains(id)) {
+            continue;
+        }
+
+        if (auto added = candidates.TryPushBack(id); !added) {
+            return added;
+        }
+    }
+
+    for (const AssetId id : candidates) {
+        const Result<const AssetIndexEntry*> entry = index.FindById(id);
+        if (!entry) {
+            continue;
+        }
+
+        const Result<AssetId> parent = CurrentParentOf(packages, *entry.Value());
+        if (!parent) {
+            Log::Warning(LogEditorMaterial,
+                         "The parent of the material instance {Asset} could not be read ({Error})",
+                         id, ErrorCodeName(parent.Error()));
+            continue;
+        }
+
+        const Result<const AssetIndexEntry*> found = index.FindById(id);
+        if (parent.Value() != asset || !found) {
+            continue;
+        }
+
+        if (auto added = PushHierarchyItem(*found.Value(), out); !added) {
+            return added;
+        }
+    }
+
+    algo::Sort(out.View(),
+               [](const MaterialHierarchyItem& left, const MaterialHierarchyItem& right) noexcept {
+                   return nodegraph::CompareNameText(left.name.View(), right.name.View()) < 0;
+               });
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> ReadMaterialHierarchy(EditorPackageSet& packages, const AssetIndex& index,
+                                   AssetId asset, MaterialHierarchy& out) noexcept {
+    out.parents.Clear();
+    out.instances.Clear();
+    if (auto added = AddParents(packages, index, asset, out.parents); !added) {
+        return added;
+    }
+
+    return AddInstances(packages, index, asset, out.instances);
+}
+
+} // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA
