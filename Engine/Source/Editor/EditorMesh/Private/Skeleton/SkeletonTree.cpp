@@ -1,6 +1,7 @@
 #include "SkeletonTree.h"
 
 #include "../EditorMeshLog.h"
+#include "SkeletonBlendHeader.h"
 #include "SkeletonEditing.h"
 #include "SkeletonModel.h"
 #include "SkeletonSelection.h"
@@ -50,7 +51,9 @@ SkeletonTree::SkeletonTree(Allocator& allocator, Args&& args) noexcept
       rename_(PendingRowRename::FindEditor::CreateLambda([this](uint32) noexcept {
           const SkeletonTreeRow* const row = FindRow(State().Model().Find(renaming_));
           return row != nullptr ? row->Editor() : nullptr;
-      })) {
+      })),
+      blendRename_(PendingRowRename::FindEditor::CreateLambda(
+          [this](uint32) noexcept { return blendHeader_->Editor(); })) {
 }
 
 SkeletonTree::~SkeletonTree() noexcept {
@@ -65,6 +68,7 @@ SkeletonTree::~SkeletonTree() noexcept {
 
     if (header_) {
         header_->SetOnColumnsChanged({});
+        (void)header_->SetColumnMenu(SkeletonBlendColumn, {});
     }
 
     if (contextMenu_) {
@@ -163,6 +167,10 @@ Result<void> SkeletonTree::BuildHeader() noexcept {
     }
 
     if (ready) {
+        ready = AddBlendColumn(row);
+    }
+
+    if (ready) {
         ready = TryAddChild(header.Value());
     }
 
@@ -185,6 +193,7 @@ void SkeletonTree::Disconnect() noexcept {
     if (tree_) {
         args_.editing->SetOnPicked({});
         rename_.Cancel();
+        blendRename_.Cancel();
         CancelEditing();
     }
 }
@@ -264,6 +273,7 @@ void SkeletonTree::Sync() noexcept {
 
     // 행을 반납하면 초점을 잃은 칸이 확정한다. 고치던 소켓이 없어졌을 수도 있으므로 먼저 버린다.
     CancelEditing();
+    SyncBlendHeader();
     ApplyExpansion();
     tree_->Refresh();
     syncing_ = false;

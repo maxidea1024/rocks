@@ -6,6 +6,7 @@
 #include "SkeletonTreeKeys.h"
 #include "SkeletonViewOptions.h"
 
+#include <Animation/BoneBlendProfile.h>
 #include <Animation/Skeleton.h>
 #include <Base/Types.h>
 #include <Core/Containers/HashSet.h>
@@ -35,6 +36,7 @@ enum class SelectionCause : uint8;
 
 namespace rocks::editor {
 
+class SkeletonBlendHeader;
 class SkeletonCommands;
 class SkeletonEditing;
 class SkeletonState;
@@ -44,6 +46,7 @@ inline constexpr float SkeletonTreeRowHeight = 22.0f;
 // 머리글 줄의 열 번호다.
 inline constexpr usize SkeletonNameColumn = 0;
 inline constexpr usize SkeletonRetargetColumn = 1;
+inline constexpr usize SkeletonBlendColumn = 2;
 
 // 스킨 메시 창의 본·가상 본·소켓 트리와 그 머리글 줄이다(Docs/Design/MeshEditor 17.4절). 거르기와
 // 펼침을 갖고, 고른 것은 SkeletonState의 것을 보인다. 소켓과 가상 본의 이름 바꾸기·메뉴·키와 소켓의
@@ -97,6 +100,27 @@ public:
     // 본 bone의 방식을 바꾼다. 실패는 편집이 알린다.
     void SetRetargetMode(Name bone, BoneTranslationRetarget mode) noexcept;
 
+    // 고칠 블렌드 프로필을 고르고 "Blend Profile" 열을 보인다(17.9절 MX9e3). 빈 이름이면 고르기를
+    // 풀고 열은 그대로 둔다. 저장하지 않는다. Initialize 뒤에 부른다.
+    void PickBlendProfile(Name profile) noexcept;
+    // 고른 프로필이다. 고르지 않았거나 그 이름의 프로필이 없어졌으면 null이다. 다음 모델까지
+    // 유효하다.
+    const BoneBlendProfile* PickedBlendProfile() const noexcept;
+    bool IsBlendColumnShown() const noexcept;
+    // 고르기를 풀고 머리글에 새 프로필의 이름 칸을 연다. 스켈레톤을 고칠 수 없으면 아무것도 하지
+    // 않는다.
+    void BeginCreateBlendProfile(BoneBlendProfileMode mode) noexcept;
+    // 머리글에 고른 프로필의 이름 칸을 연다.
+    void BeginRenameBlendProfile() noexcept;
+    // 본이나 가상 본 하나의 값을 바꾼다. 실패는 편집이 알린다.
+    bool SetBlendScale(Name profile, const SkeletonItemRef& joint, float scale,
+                       bool dragged) noexcept;
+    // 프로필을 고르고 고치고 만드는 항목들을 더한다. 메뉴는 이 요소가 사는 동안만 연다. 오류:
+    // 이름 풀·할당의 오류.
+    Result<void> FillBlendMenu(ui::MenuBuilder& menu) noexcept;
+    // 새 프로필을 만드는 두 항목을 더한다.
+    void AddNewBlendProfiles(ui::MenuBuilder& menu) noexcept;
+
     StringView SearchText() const noexcept {
         return searchText_.View();
     }
@@ -117,7 +141,7 @@ public:
     // 소켓이나 가상 본의 이름 칸을 user가 고치게 연다. 찾는 글에 걸러졌으면 글을 비우고, 접힌
     // 부모를 펼친다. 소켓 거르기로 보이지 않으면 Warning을 남긴다.
     void BeginRename(const SkeletonItemRef& renamed, uint32 user) noexcept;
-    // 이름을 고치는 행이 있는지다.
+    // 이름을 고치는 행이나 머리글이 있는지다.
     bool IsEditingName() const noexcept;
 
     // 행이 부른다. key는 행의 항목이다.
@@ -158,7 +182,11 @@ public:
         return header_.Get();
     }
 
-    // 시험이 보는 목록과 메뉴다.
+    // 시험이 보는 목록과 메뉴, 프로필의 머리글이다.
+    SkeletonBlendHeader* BlendHeader() const noexcept {
+        return blendHeader_.Get();
+    }
+
     ui::TreeView* List() const noexcept {
         return tree_.Get();
     }
@@ -193,6 +221,17 @@ private:
                                      const WeakPtr<ui::MenuAnchor>& anchor) noexcept;
     // 고른 본과 자손의 retargeting 방식을 바꾸는 항목들이다.
     void AddRetargetMenu(ui::MenuBuilder& menu) noexcept;
+    Result<void> AddBlendColumn(ui::HeaderRow& row) noexcept;
+    void ShowBlendColumn() noexcept;
+    // 머리글에 고른 프로필의 이름을 보인다.
+    void SyncBlendHeader() noexcept;
+    void BeginBlendName() noexcept;
+    void HandleBlendNamed(StringView text) noexcept;
+    void DeleteBlendProfile() noexcept;
+    Result<SharedPtr<ui::Element>> MakeBlendMenu() noexcept;
+    Result<void> AddBlendProfiles(ui::MenuBuilder& menu, BoneBlendProfileMode mode) noexcept;
+    // 고른 본의 값을 자손에 쓰는 항목이다. 프로필을 골랐고 본 하나를 골랐을 때 있다.
+    void AddRecursiveBlend(ui::MenuBuilder& menu) noexcept;
     // 고른 소켓 하나를 다른 에셋으로 옮기는 명령이다.
     void AddSocketPlaceCommand(ui::MenuBuilder& menu) const noexcept;
     ui::PointerReply BeginDrag(uint64 key) noexcept;
@@ -240,6 +279,13 @@ private:
     PendingRowRename rename_;
     // rename_이 여는 항목이다.
     SkeletonItemRef renaming_{};
+    SharedPtr<SkeletonBlendHeader> blendHeader_;
+    // 머리글의 이름 칸을 연다.
+    PendingRowRename blendRename_;
+    // 고른 프로필의 이름이다. 실행 취소로 프로필이 없어져도 간직한다.
+    Name blendProfile_{};
+    // 만드는 중인 프로필의 방식이다.
+    BoneBlendProfileMode newBlendMode_ = BoneBlendProfileMode::TimeFactor;
     // 코드가 트리를 고치는 중이다(트리의 알림을 사용자의 것으로 보지 않는다).
     bool syncing_ = false;
     // 트리에서 고른 것을 상태에 넣는 중이다.

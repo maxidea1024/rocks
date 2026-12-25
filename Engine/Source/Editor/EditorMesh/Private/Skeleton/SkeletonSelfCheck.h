@@ -27,4 +27,10 @@ bool CheckSkeletonSocket(MeshEditorWindow& window, TransactionHistory& history,
 bool CheckSkeletonRetargeting(MeshEditorWindow& window, TransactionHistory& history,
                               const PanelSelfCheckContext& context) noexcept;
 
+// 셸 self-test의 "Blend Profile" 열 검사다(17.9절 MX9e3): Weight 프로필 하나를 만들어 첫 본에 값을
+// 쓰고, 칸과 열린 머리글 메뉴와 이름을 고치는 머리글을 캡처한 뒤, 실행 취소하고 열을 끈다.
+// 스켈레톤을 고칠 수 없으면 건너뛰고 Info를 남긴다. 나머지는 CheckSkeletonTree와 같다.
+bool CheckSkeletonBlendProfiles(MeshEditorWindow& window, TransactionHistory& history,
+                                const PanelSelfCheckContext& context) noexcept;
+
 } // namespace rocks::editor

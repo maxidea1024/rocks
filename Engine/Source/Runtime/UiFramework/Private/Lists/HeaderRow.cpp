@@ -401,6 +401,15 @@ Result<void> HeaderRow::OpenColumnMenu(Vec2 local, uint32 user) noexcept {
     return columnMenu_->OpenAt(local, user, FocusCause::Pointer);
 }
 
+Result<void> HeaderRow::SetColumnMenu(usize column, MenuAnchor::MenuFactory&& makeMenu) noexcept {
+    return column < columns_.Size() ? columns_[column].cell->SetMenu(Move(makeMenu))
+                                    : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+MenuAnchor* HeaderRow::ColumnMenuButton(usize column) const noexcept {
+    return column < columns_.Size() ? columns_[column].cell->MenuButton() : nullptr;
+}
+
 PointerReply HeaderRow::OnPointerEvent(const PointerEvent& event) noexcept {
     // 오른쪽 버튼을 놓은 자리에 열 메뉴를 연다(UE SHeaderRow::OnMouseButtonUp). 누름도 받아 둔다 —
     // 머리 칸(버튼)은 오른쪽 버튼을 쓰지 않아 여기로 올라온다.

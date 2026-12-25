@@ -1,6 +1,8 @@
 #include "SkeletonTreeRow.h"
 
 #include "../EditorMeshLog.h"
+#include "SkeletonBlendCell.h"
+#include "SkeletonBlendProfiles.h"
 #include "SkeletonEditing.h"
 #include "SkeletonModel.h"
 #include "SkeletonNameHighlight.h"
@@ -193,6 +195,19 @@ Result<void> SkeletonTreeRow::Initialize() noexcept {
         {.shaper = tree_.Shaper(),
          .onPicked = Delegate<void(rocks::Name, BoneTranslationRetarget)>::CreateRaw(
              &tree_, &SkeletonTree::SetRetargetMode)});
+    auto blend = SharedPtr<SkeletonBlendCell>::TryMake(allocator_, allocator_);
+    if (!blend) {
+        return Result<void>::Failure(blend.Error());
+    }
+
+    if (ready) {
+        ready =
+            blend.Value()->Initialize({.shaper = tree_.Shaper(),
+                                       .platform = tree_.PlatformServices(),
+                                       .onCommitted = SkeletonBlendCell::CommitHandler::CreateRaw(
+                                           &tree_, &SkeletonTree::SetBlendScale)});
+    }
+
     if (ready) {
         ready = TryAddChild(expander.Value());
     }
@@ -221,6 +236,10 @@ Result<void> SkeletonTreeRow::Initialize() noexcept {
         ready = TryAddChild(retargeting.Value());
     }
 
+    if (ready) {
+        ready = TryAddChild(blend.Value());
+    }
+
     if (!ready) {
         return ready;
     }
@@ -244,6 +263,8 @@ Result<void> SkeletonTreeRow::Initialize() noexcept {
     suffix_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     retargeting_ = Move(retargeting.Value());
     retargeting_->SetVisibility(ui::Visibility::Collapsed);
+    blend_ = Move(blend.Value());
+    blend_->SetVisibility(ui::Visibility::Collapsed);
     return Result<void>::Success();
 }
 
@@ -325,6 +346,10 @@ Result<void> SkeletonTreeRow::Bind(ui::TableItem item) noexcept {
 
     if (bound) {
         bound = BindRetargeting(entry);
+    }
+
+    if (bound) {
+        bound = BindBlend(entry);
     }
 
     if (bound) {
@@ -437,6 +462,36 @@ Result<void> SkeletonTreeRow::BindRetargeting(const SkeletonItem& entry) noexcep
                                .enabled = tree_.Editing().CanEdit(entry.ref.kind)});
 }
 
+Result<void> SkeletonTreeRow::BindBlend(const SkeletonItem& entry) noexcept {
+    const BoneBlendProfile* const profile = tree_.PickedBlendProfile();
+    const bool joint = entry.ref.kind == SkeletonItemKind::VirtualBone ||
+                       (entry.ref.kind == SkeletonItemKind::Bone &&
+                        tree_.State().Model().HasSkeleton() && entry.number != NoSkeletonItem);
+    hasBlend_ = profile != nullptr && joint;
+    // 접히면 고치던 값이 앞의 본에 확정된다.
+    SyncColumns();
+    return hasBlend_ ? blend_->Bind({.profile = profile->name,
+                                     .joint = entry.ref,
+                                     .scale = BlendScaleOf(*profile, entry.ref.name),
+                                     .mode = profile->mode,
+                                     .enabled = tree_.Editing().CanEdit(SkeletonItemKind::Bone)})
+                     : Result<void>::Success();
+}
+
+void SkeletonTreeRow::SyncBlendProfile() noexcept {
+    const uint32 item = tree_.Keys().ItemOf(item_.key);
+    if (!blend_ || item == NoSkeletonItem) {
+        return;
+    }
+
+    if (auto bound = BindBlend(tree_.State().Model().Items()[item]); !bound) {
+        Log::Warning(LogEditorMesh, "Skeleton tree row {Item} could not be shown: {Error}", item,
+                     ErrorCodeName(bound.Error()));
+    }
+
+    InvalidateLayout();
+}
+
 void SkeletonTreeRow::SyncColumns() noexcept {
     if (!retargeting_) {
         return;
@@ -445,6 +500,8 @@ void SkeletonTreeRow::SyncColumns() noexcept {
     retargeting_->SetVisibility(hasRetargeting_ && tree_.IsRetargetingShown()
                                     ? ui::Visibility::Visible
                                     : ui::Visibility::Collapsed);
+    blend_->SetVisibility(hasBlend_ && tree_.IsBlendColumnShown() ? ui::Visibility::Visible
+                                                                  : ui::Visibility::Collapsed);
     InvalidateArrangement();
 }
 
@@ -476,6 +533,10 @@ SkeletonRetargetCell* SkeletonTreeRow::Retargeting() const noexcept {
     return retargeting_.Get();
 }
 
+SkeletonBlendCell* SkeletonTreeRow::Blend() const noexcept {
+    return blend_.Get();
+}
+
 Vec2 SkeletonTreeRow::ComputeDesiredSize(float) const noexcept {
     return {0, SkeletonTreeRowHeight};
 }
@@ -487,13 +548,22 @@ Result<void> SkeletonTreeRow::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     auto placed = ArrangeName(geometry);
-    if (!placed || retargeting_->GetVisibility() == ui::Visibility::Collapsed) {
-        return placed;
+    if (placed) {
+        placed = ArrangeCell(*retargeting_, SkeletonRetargetColumn, geometry);
     }
 
-    const ui::HeaderColumnLayout column = tree_.Header()->ColumnLayout(SkeletonRetargetColumn);
-    return PlaceCell(*retargeting_, geometry, column.x + CellGap,
-                     {math::Max(0.0f, column.width - CellGap * 2.0f), geometry.size.y});
+    return placed ? ArrangeCell(*blend_, SkeletonBlendColumn, geometry) : Move(placed);
+}
+
+Result<void> SkeletonTreeRow::ArrangeCell(ui::Element& cell, usize column,
+                                          const ui::Geometry& geometry) noexcept {
+    if (cell.GetVisibility() == ui::Visibility::Collapsed) {
+        return Result<void>::Success();
+    }
+
+    const ui::HeaderColumnLayout place = tree_.Header()->ColumnLayout(column);
+    return PlaceCell(cell, geometry, place.x + CellGap,
+                     {math::Max(0.0f, place.width - CellGap * 2.0f), geometry.size.y});
 }
 
 Result<void> SkeletonTreeRow::ArrangeName(const ui::Geometry& geometry) noexcept {

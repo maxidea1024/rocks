@@ -265,7 +265,7 @@ UE 근거는 `SK/SSkeletonTree.cpp` 693–725·875–905·1733–1903·2080–21
 - 트리: 접두사와 이름 칸, 메뉴의 묶음과 켜짐, F2와 두 번 누르기, 열 켜기와 칸의 있음, 방식 바꾸기와 자손까지.
 - 블렌드 프로필의 규칙(순수): 만들기·이름 바꾸기·지우기, 1이면 적은 것을 빼기, 자손과 가상 본, 없는 본과 없는 프로필의 거절. 끝난 배열은 `ValidateSkeleton`을 지난다.
 - 블렌드 프로필의 트리: 고르기와 풀기, 머리글에서 만들기·이름 바꾸기와 취소, 칸의 있음과 범위, 놓을 때 기록 하나, 실행 취소로 없어진 프로필, 읽기 전용.
-- self-test 캡처: `SkeletalMeshRetargeting.ppm`(열과 가상 본), `SkeletalMeshVirtualBonePicker.ppm`, `SkeletalMeshBlendProfile.ppm`(값 칸과 열린 메뉴).
+- self-test 캡처: `SkeletalMeshRetargeting.ppm`(열과 가상 본), `SkeletalMeshVirtualBonePicker.ppm`, `SkeletalMeshBlendProfile.ppm`(값 칸과 열린 메뉴), `SkeletalMeshBlendProfileName.ppm`(이름을 고치는 머리글).
 
 ## 17.10 MX9f — Morph Target Previewer
 

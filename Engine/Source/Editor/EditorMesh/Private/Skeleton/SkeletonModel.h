@@ -2,6 +2,7 @@
 
 #include "SkeletonItemRef.h"
 
+#include <Animation/BoneBlendProfile.h>
 #include <Animation/BoneHierarchy.h>
 #include <Animation/Skeleton.h>
 #include <Base/NumericLimits.h>
@@ -140,6 +141,11 @@ public:
         return hasSkeleton_;
     }
 
+    // 스켈레톤의 블렌드 프로필들이다. 스켈레톤이 없으면 비어 있다. 다음 Build까지 유효하다.
+    Span<const BoneBlendProfile> BlendProfiles() const noexcept {
+        return blendProfiles_.View();
+    }
+
 private:
     Result<void> AddMeshBones(const Input& input) noexcept;
     Result<void> AddSkeletonBones(const Input& input) noexcept;
@@ -168,6 +174,7 @@ private:
     HashMap<Name, uint32> virtualBones_;
     HashMap<Name, uint32> skeletonSockets_;
     HashMap<Name, uint32> meshSockets_;
+    Array<BoneBlendProfile> blendProfiles_;
     bool hasSkeleton_ = false;
 };
 

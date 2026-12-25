@@ -9,11 +9,11 @@
 #include <UiFramework/Layout/SplitterResizeMode.h>
 #include <UiFramework/Lists/HeaderColumnArgs.h>
 #include <UiFramework/Lists/HeaderColumnLayout.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 
 namespace rocks::ui {
 
 class HeaderColumnCell;
-class MenuAnchor;
 class Splitter;
 class TextShaper;
 
@@ -85,6 +85,17 @@ public:
     Result<void> OpenColumnMenu(Vec2 local, uint32 user = 0) noexcept;
     // 열 메뉴 자리 anchor다(시험 — 열렸는지·메뉴 내용). Initialize 전이면 nullptr이다.
     MenuAnchor* ColumnMenu() const noexcept;
+    // 열 하나의 메뉴 단추를 둔다(UE SHeaderRow::Column OnGetMenuContent): 머리 칸 오른쪽 끝의 세로
+    // 점 셋이고, 머리 칸에 마우스가 있거나 메뉴가 열려 있을 때만 보인다. 머리 글자나 요소는 남은
+    // 폭을 채운다. makeMenu는 열 때마다 메뉴를 만든다. 묶이지 않은 함수면 단추를 없앤다. makeMenu가
+    // 붙잡은 것은 머리보다 오래 살거나 빈 함수로 먼저 끊는다. 오류: 범위 밖 InvalidArgument, 할당
+    // 실패(그대로다).
+    //
+    // 사용 예:
+    //   (void)header.SetColumnMenu(2, MenuAnchor::MenuFactory::CreateRaw(this, &Tree::MakeMenu));
+    Result<void> SetColumnMenu(usize column, MenuAnchor::MenuFactory&& makeMenu) noexcept;
+    // 열의 메뉴 단추다. 없거나 범위 밖이면 null이다.
+    MenuAnchor* ColumnMenuButton(usize column) const noexcept;
     // 모든 열이 보이면 숨길 수 있는 열을 모두 숨기고, 아니면 모두 보인다(UE ToggleAllColumns —
     // 메뉴 첫 항목).
     void ToggleAllColumns() noexcept;

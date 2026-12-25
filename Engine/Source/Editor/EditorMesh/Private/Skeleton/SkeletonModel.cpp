@@ -1,5 +1,7 @@
 #include "SkeletonModel.h"
 
+#include "SkeletonBlendProfiles.h"
+
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -68,7 +70,7 @@ using namespace skeleton_model_file;
 SkeletonModel::SkeletonModel(Allocator& allocator) noexcept
     : items_(allocator), children_(allocator), childBegin_(allocator), preOrder_(allocator),
       text_(allocator), bones_(allocator), virtualBones_(allocator), skeletonSockets_(allocator),
-      meshSockets_(allocator) {
+      meshSockets_(allocator), blendProfiles_(allocator) {
 }
 
 Result<void> SkeletonModel::Build(const Input& input) noexcept {
@@ -88,6 +90,10 @@ Result<void> SkeletonModel::Build(const Input& input) noexcept {
         if (built) {
             built = AddSockets(input.skeleton->sockets.View(), SkeletonItemKind::SkeletonSocket,
                                *input.names);
+        }
+
+        if (built) {
+            built = CopyBlendProfiles(input.skeleton->blendProfiles.View(), blendProfiles_);
         }
     }
 
@@ -134,7 +140,8 @@ void SkeletonModel::SetLodBones(Span<const Name> required, Span<const Name> weig
 
 bool SkeletonModel::IsSame(const SkeletonModel& other) const noexcept {
     if (hasSkeleton_ != other.hasSkeleton_ || items_.Size() != other.items_.Size() ||
-        StringView::CompareBytes(text_.View(), other.text_.View()) != 0) {
+        StringView::CompareBytes(text_.View(), other.text_.View()) != 0 ||
+        !AreSameBlendProfiles(blendProfiles_.View(), other.blendProfiles_.View())) {
         return false;
     }
 
@@ -405,6 +412,7 @@ void SkeletonModel::Clear() noexcept {
     virtualBones_.Clear();
     skeletonSockets_.Clear();
     meshSockets_.Clear();
+    blendProfiles_.Clear();
     hasSkeleton_ = false;
 }
 

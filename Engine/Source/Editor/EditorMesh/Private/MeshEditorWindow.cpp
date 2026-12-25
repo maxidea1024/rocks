@@ -1196,6 +1196,9 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         MeshEditorSelfExpect(document_ != nullptr &&
                                  CheckSkeletonRetargeting(*this, document_->History(), context),
                              "the skeleton tree shows the retargeting column", passed);
+        MeshEditorSelfExpect(document_ != nullptr &&
+                                 CheckSkeletonBlendProfiles(*this, document_->History(), context),
+                             "the skeleton tree shows a blend profile", passed);
     }
 
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {

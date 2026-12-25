@@ -192,6 +192,82 @@ TEST(UiFramework_HeaderRowOpensColumnMenuOnRightReleaseAndTogglesAll) {
     app.SetRoot({});
 }
 
+// 열의 메뉴 단추는 머리 칸에 마우스가 있거나 메뉴가 열려 있을 때만 보이고, 누르면 메뉴만 연다.
+TEST(UiFramework_HeaderRowShowsColumnMenuButtonOnHover) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(shaper && root);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize));
+    REQUIRE(header.AddColumn({.id = "Label", .label = Text::FromValue("Label")}));
+    auto content = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(content);
+    REQUIRE(header.AddColumn({.id = "Blend", .content = content.Value()}));
+    REQUIRE(root.Value()->TryAddChild(made.Value()));
+    Application app(allocator);
+    app.SetRoot(root.Value());
+    const auto layout = [&]() noexcept {
+        return static_cast<bool>(
+            app.UpdatePaintCache(Geometry::Root({HeaderTestWidth, 200}, {}), 1));
+    };
+    int sorted = 0;
+    header.SetOnSort(HeaderRow::SortRequest::CreateLambda(
+        [&sorted](usize, ColumnSortMode) noexcept { ++sorted; }));
+    int opened = 0;
+    const auto makeMenu = [&]() noexcept {
+        ++opened;
+        auto menu = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+        return menu ? Result<SharedPtr<Element>>::Success(menu.Value())
+                    : Result<SharedPtr<Element>>::Failure(menu.Error());
+    };
+    CHECK(header.SetColumnMenu(2, MenuAnchor::MenuFactory::CreateLambda(makeMenu)).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(header.ColumnMenuButton(1) == nullptr && header.ColumnMenuButton(2) == nullptr);
+    REQUIRE(header.SetColumnMenu(1, MenuAnchor::MenuFactory::CreateLambda(makeMenu)));
+    REQUIRE(layout());
+    MenuAnchor* const button = header.ColumnMenuButton(1);
+    REQUIRE(button != nullptr);
+    CHECK(button->GetVisibility() == Visibility::Collapsed);
+    const HeaderColumnLayout place = header.ColumnLayout(1);
+    // 칸 여백 4를 뺀 폭을 내용이 모두 채운다.
+    CHECK(HeaderNear(content.Value()->GetGeometry().size.x, place.width - 8));
+
+    // 마우스가 들어오면 오른쪽 끝에 폭 14로 보인다.
+    const float rowHeight = header.GetDesiredSize().y;
+    (void)app.RoutePointer(
+        {.type = PointerEventType::Move, .position = {place.x + place.width - 20, 10}});
+    REQUIRE(layout());
+    CHECK(button->GetVisibility() == Visibility::Visible &&
+          HeaderNear(button->GetGeometry().size.x, 14));
+    CHECK(content.Value()->GetGeometry().size.x < place.width - 8 - 13);
+    CHECK(HeaderNear(header.GetDesiredSize().y, rowHeight));
+    const Vec2 center = button->GetGeometry().render.Apply(button->GetGeometry().size * 0.5f);
+    CHECK(HeaderNear(center.x, place.x + place.width - 4 - 7));
+    // 단추는 방금 나타났으므로 다음 이동이 그 위의 hover를 정한다.
+    (void)app.RoutePointer({.type = PointerEventType::Move, .position = center});
+    (void)app.RoutePointer(
+        {.type = PointerEventType::Down, .position = center, .button = input::MouseButton::Left});
+    (void)app.RoutePointer(
+        {.type = PointerEventType::Up, .position = center, .button = input::MouseButton::Left});
+    REQUIRE(layout());
+    CHECK(button->IsOpen() && opened == 1 && sorted == 0);
+
+    // 메뉴가 열려 있으면 마우스가 나가도 남고, 닫으면 사라진다.
+    (void)app.RoutePointer({.type = PointerEventType::Move, .position = {20, 10}});
+    CHECK(button->GetVisibility() == Visibility::Visible);
+    button->Close();
+    CHECK(button->GetVisibility() == Visibility::Collapsed);
+
+    // 빈 함수를 주면 단추가 없다.
+    REQUIRE(header.SetColumnMenu(1, {}));
+    REQUIRE(layout());
+    CHECK(header.ColumnMenuButton(1) == nullptr);
+    app.SetRoot({});
+}
+
 // 경계는 바로 앞 열만 끈다(Rocks — UE는 앞 열이 고정이면 더 앞 열을 키워 경계 쪽 열이 밀려난다).
 // 판정 띠가 머리 칸(정렬 버튼)과 겹친 자리의 누름도 끌기를 시작한다(미리보기 — 커서와 같은 판정).
 TEST(UiFramework_HeaderRowBoundaryResizesOnlyTheColumnBeforeIt) {
