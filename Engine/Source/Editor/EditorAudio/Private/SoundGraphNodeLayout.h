@@ -71,7 +71,8 @@ private:
         bool handled = false;
         // 한 멤버의 노드들인지다(상수는 아니다).
         bool oneMember = false;
-        bool sameType = false;
+        // 값 타입이 같고, 모두 상수이거나 모두 같은 종류의 멤버인지다(값 행이 같은 뜻이다).
+        bool sameValue = false;
     };
 
     InspectorInstanceLayout MakeLayout() noexcept;

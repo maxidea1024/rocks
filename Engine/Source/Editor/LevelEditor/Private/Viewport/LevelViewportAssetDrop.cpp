@@ -185,7 +185,8 @@ bool LevelViewportAssetDrop::ApplyResult(const render::EditorPickResult& result)
         const bool rejected = result.status == render::EditorPickStatus::Rejected;
         if (rejected) {
             Log::Warning(LogLevelEditor, "The renderer could not find what is under the dropped "
-                                         "assets; they are placed in front of the camera");
+                                         "assets; they are placed at the default distance under "
+                                         "the cursor");
         }
 
         Finish(index, !rejected && result.depthValid ? Optional<float>(result.sceneDepth)
@@ -209,7 +210,7 @@ void LevelViewportAssetDrop::OnResultLost() noexcept {
 
         if (entry.retried) {
             Log::Warning(LogLevelEditor, "The place under the dropped assets was lost twice; they "
-                                         "are placed in front of the camera");
+                                         "are placed at the default distance under the cursor");
             Finish(index, Optional<float>());
             continue;
         }
@@ -227,8 +228,7 @@ void LevelViewportAssetDrop::Clear() noexcept {
         return;
     }
 
-    Log::Warning(LogLevelEditor,
-                 "The level changed before {Count} asset drops were placed; they are cancelled",
+    Log::Warning(LogLevelEditor, "{Count} asset drops were cancelled before they were placed",
                  entries_.Size());
     entries_.Clear();
 }

@@ -143,7 +143,7 @@ SoundGraphNodeLayout::ReadShown(InspectorLayoutBuilder& layout) const noexcept {
                      .type = type->valueType,
                      .handled = true,
                      .oneMember = !constant,
-                     .sameType = true};
+                     .sameValue = true};
             if (auto copied = name.TryAssign(named); !copied) {
                 return ShownResult::Failure(copied.Error());
             }
@@ -151,10 +151,11 @@ SoundGraphNodeLayout::ReadShown(InspectorLayoutBuilder& layout) const noexcept {
             continue;
         }
 
-        const bool sameType = type->valueType == shown.type;
-        shown.sameType = shown.sameType && sameType;
+        // 상수는 멤버 종류가 없으므로 상수끼리만 같다.
+        shown.sameValue =
+            shown.sameValue && type->valueType == shown.type && kind == MemberKindOf(shown.role);
         // 값 출력은 노드마다 멤버다. 이름이 빈 노드끼리는 같은 멤버인지 알 수 없다.
-        shown.oneMember = shown.oneMember && sameType && kind == MemberKindOf(shown.role) &&
+        shown.oneMember = shown.oneMember && shown.sameValue &&
                           kind != Optional<SoundGraphMemberKind>(SoundGraphMemberKind::Output) &&
                           !named.IsEmpty() && named == name.View();
     }
@@ -196,7 +197,7 @@ Result<void> SoundGraphNodeLayout::Customize(InspectorLayoutBuilder& layout) noe
         }
     }
 
-    const StringView value = shown.sameType && shown.role != SoundDocumentRole::ValueOutput
+    const StringView value = shown.sameValue && shown.role != SoundDocumentRole::ValueOutput
                                  ? SoundValueField(shown.type)
                                  : StringView();
     if (!value.IsEmpty()) {

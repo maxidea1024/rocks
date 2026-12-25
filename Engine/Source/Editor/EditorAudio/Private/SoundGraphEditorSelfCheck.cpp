@@ -16,6 +16,8 @@
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Audio/AudioFormat.h>
+#include <AudioAssets/AttenuationSettings.generated.h>
+#include <AudioAssets/AttenuationSettings.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioAssets/SoundClip.h>
 #include <Base/InitializerList.h>
@@ -63,6 +65,11 @@ constexpr StringView SelfCheckErrorCapture = "SoundGraphErrorWindow.ppm";
 constexpr StringView SelfCheckMembersCapture = "SoundGraphMembersWindow.ppm";
 // 끌어 놓을 clip과 놓을 노드다.
 constexpr StringView SelfCheckClipPath = "/Game/SelfTest/SC_SelfTestClip";
+// clip이 쓰는 감쇠와 그 안쪽 반경, 바깥까지의 거리(cm)다. 레벨 viewport 검사가 이 clip을 놓아 화면
+// 안에 드는 감쇠 선을 본다(RocksStrata 42.10절 8).
+constexpr StringView SelfCheckAttenuationPath = "/Game/SelfTest/AT_SelfTestAttenuation";
+constexpr float SelfCheckAttenuationRadius = 60.0f;
+constexpr float SelfCheckAttenuationFalloff = 90.0f;
 constexpr StringView SelfCheckClipNode = "Clip Player (Mono)";
 constexpr StringView SelfCheckDropMenuCapture = "SoundGraphDropMenuWindow.ppm";
 constexpr StringView SelfCheckDropCapture = "SoundGraphDropWindow.ppm";
@@ -101,8 +108,26 @@ Result<void> WriteSelfCheckClipboard(StringView text) noexcept {
                                          : Result<void>::Failure(ErrorCode::NotReady);
 }
 
-// 소리 없는 짧은 모노 clip을 채운다.
-Result<void> FillSelfCheckClip(const AssetCreateInitArgs& args, Allocator& allocator) noexcept {
+Result<void> FillSelfCheckAttenuation(const AssetCreateInitArgs& args) noexcept {
+    auto borrowed = args.packages.Registry().ResolveForWrite<AttenuationSettings>(
+        args.packages.Access(), args.object);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto settings = borrowed.Value().Get();
+    if (!settings) {
+        return Result<void>::Failure(settings.Error());
+    }
+
+    settings.Value()->shapeExtents = Vec3(SelfCheckAttenuationRadius, 0.0f, 0.0f);
+    settings.Value()->falloffDistance = SelfCheckAttenuationFalloff;
+    return Result<void>::Success();
+}
+
+// attenuation을 쓰는 소리 없는 짧은 모노 clip을 채운다.
+Result<void> FillSelfCheckClip(const AssetCreateInitArgs& args, ObjectHandle attenuation,
+                               Allocator& allocator) noexcept {
     Array<uint8> bytes(allocator);
     if (auto sized = bytes.TryResize(usize{SelfCheckClipFrames} * sizeof(int16)); !sized) {
         return sized;
@@ -133,7 +158,8 @@ Result<void> FillSelfCheckClip(const AssetCreateInitArgs& args, Allocator& alloc
     clip.Value()->channelCount = 1;
     clip.Value()->sampleRate = audio::DefaultMixSampleRate;
     clip.Value()->frameCount = SelfCheckClipFrames;
-    return Result<void>::Success();
+    return args.packages.Registry().SetReference(args.packages.Access(), args.object,
+                                                 clip.Value()->attenuation, attenuation);
 }
 
 bool SamePositions(const Array<Vec2>& left, const Array<Vec2>& right) noexcept {
@@ -246,16 +272,28 @@ bool SoundGraphEditorWindow::SelfCheckDrop(const PanelSelfCheckContext& context)
         return true;
     }
 
+    ObjectHandle attenuation;
+    AssetOperationReport settings(allocator_);
     AssetOperationReport report(allocator_);
-    const bool made = assetContext_.assets != nullptr &&
-                      assetContext_.assets
-                          ->CreateAsset(SelfCheckClipPath, ObjectTypeIdOf<SoundClip>(),
-                                        AssetCreateInitializer::CreateLambda(
-                                            [this](const AssetCreateInitArgs& args) noexcept {
-                                                return FillSelfCheckClip(args, allocator_);
-                                            }),
-                                        report)
-                          .IsOk();
+    const bool made =
+        assetContext_.assets != nullptr &&
+        assetContext_.assets
+            ->CreateAsset(SelfCheckAttenuationPath, ObjectTypeIdOf<AttenuationSettings>(),
+                          AssetCreateInitializer::CreateLambda(
+                              [&attenuation](const AssetCreateInitArgs& args) noexcept {
+                                  attenuation = args.object;
+                                  return FillSelfCheckAttenuation(args);
+                              }),
+                          settings)
+            .IsOk() &&
+        assetContext_.assets
+            ->CreateAsset(
+                SelfCheckClipPath, ObjectTypeIdOf<SoundClip>(),
+                AssetCreateInitializer::CreateLambda([&](const AssetCreateInitArgs& args) noexcept {
+                    return FillSelfCheckClip(args, attenuation, allocator_);
+                }),
+                report)
+            .IsOk();
     usize before = 0;
     usize nodes = 0;
     if (!ExpectSoundGraphCheck(made && CountNodes(before),

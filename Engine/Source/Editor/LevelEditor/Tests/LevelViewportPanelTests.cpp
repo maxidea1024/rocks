@@ -1372,18 +1372,51 @@ TEST(LevelViewportPanel_TakesDroppedAssets) {
     const SelectionSet& selection = scene.levels->Document()->Selection();
     CHECK(selection.Count() == 0);
 
-    // 장면 프레임이 요청을 싣고 결과가 온다.
+    // 셸이 쓰는 view 등록부로 프레임을 돌린다: 채우기 → 요청 싣기 → 그려짐 → 결과. 클릭 하나도
+    // 함께 실어 두 대기열이 저마다의 결과만 받는지 본다.
     Array<render::EditorPickRequest> requests(env.allocator);
-    const EditorViewportCamera& camera = panel.Viewport().Navigation().Camera();
-    REQUIRE(panel.AssetDrop().Collect(camera, size, requests));
+    const auto draw = [&]() noexcept {
+        render::ViewDesc views[2];
+        requests.Clear();
+        const uint32 filled = scene.views.FillViews(*scene.levels->GetWorld(), views);
+        bool collected = filled > 0;
+        for (uint32 index = 0; index < filled; ++index) {
+            collected = scene.views.CollectPicks(views[index], requests).IsOk() && collected;
+        }
+
+        scene.views.NotifyDrawn();
+        return collected;
+    };
+    const auto deliver = [&](const render::EditorPickRequest& request) noexcept {
+        render::EditorPickResult result(env.allocator);
+        result.request = request.request;
+        result.view = request.view;
+        result.status = render::EditorPickStatus::Ok;
+        scene.views.DeliverPickResult(result);
+    };
+    EditorViewportClick click;
+    click.pointer.pixel = Vec2d(1.0, 1.0);
+    REQUIRE(panel.Picking().RequestClick(click, size));
+    REQUIRE(draw());
+    REQUIRE(requests.Size() == 2);
+    const usize dropAt = requests[0].request >= LevelViewportAssetDrop::FirstRequest ? 0 : 1;
+    CHECK(requests[dropAt].request >= LevelViewportAssetDrop::FirstRequest);
+    CHECK(requests[dropAt].point == IntVec2(size.x / 2, size.y / 2));
+    CHECK(requests[1 - dropAt].request < LevelViewportAssetDrop::FirstRequest);
+    const uint64 lost = requests[dropAt].request;
+    // 실은 것은 다시 싣지 않는다.
+    REQUIRE(draw());
+    CHECK(requests.IsEmpty());
+    // 결과를 잃으면 클릭은 버리고 놓기는 새 번호로 다시 묻는다.
+    scene.views.NotifyPickResultLost();
+    CHECK(!panel.Picking().HasPending() && panel.AssetDrop().HasPending());
+    REQUIRE(draw());
     REQUIRE(requests.Size() == 1);
-    CHECK(requests[0].point == IntVec2(size.x / 2, size.y / 2));
-    panel.AssetDrop().NoteDrawn();
-    render::EditorPickResult result(env.allocator);
-    result.request = requests[0].request;
-    result.status = render::EditorPickStatus::Ok;
-    CHECK(panel.AssetDrop().ApplyResult(result));
+    CHECK(requests[0].request != lost);
+    const uint64 applied = panel.Picking().AppliedResults();
+    deliver(requests[0]);
     CHECK(!panel.AssetDrop().HasPending());
+    CHECK(panel.Picking().AppliedResults() == applied);
     CHECK(selection.Count() == 1);
 
     // 레벨이 닫히면 기다리던 놓기도 사라진다.

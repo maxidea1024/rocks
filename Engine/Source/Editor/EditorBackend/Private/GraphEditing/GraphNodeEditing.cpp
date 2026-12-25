@@ -778,9 +778,12 @@ bool GraphNodeEditing::CollectWrites(StringView title, bool live,
     failure = failure == ErrorCode::None ? appended.Error() : failure;
     list.Clear();
     if (!live) {
+        // 까닭은 부르는 쪽이 편집에 한 번 남긴다(Reject). 노드마다 되풀이하지 않는다.
         for (const detail::GraphNodeWrite& write : writes) {
-            Abandon(title, write.entry, appended.Error());
+            document_->Entries()[write.entry].stale = true;
         }
+
+        MarkPending();
     }
 
     writes.Clear();

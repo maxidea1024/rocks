@@ -324,7 +324,7 @@ UE 5.8 확인 사실(UnrealEd/Private):
 | STD257 | picking 요청·결과는 장면 view 공급자 길로 다닌다(`CollectEditorPicks`·`OnEditorPickResult` — 요소 그리기와 같은 길, view id 슬롯으로 짝). 결과는 도착 순으로 적용하고 앞 번호 늦은 결과는 버린다 | 셸에 별도 picking 서비스(view와 공급자를 다시 짝지어야 한다), 번호 순서 엄수(잃은 결과 하나가 뒤 클릭을 영영 막는다) | 확정(권장안) |
 | STD258 | 외곽선은 선택된 actor의 모든 primitive 컴포넌트에 Selected다(UE 부모 선택 색인 0). 하위 선택색은 컴포넌트 선택 때 | 루트만 표시(UE와 다르다) | 확정(권장안) |
 
-### 42.10 ST9c4 에셋 끌어 놓기 상세(개정 13)
+### 42.10 ST9c4 에셋 끌어 놓기 상세(개정 13·14)
 
 STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 에셋을 쓰는 Actor가 놓은 자리에 생긴다. 구현은 오디오 세션이 맡는다(AudioSystem 3.63.13절 — 사운드를 끌어 `AmbientSound`를 놓는 일이 첫 쓰임새다).
 
@@ -356,7 +356,7 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 - 놓으면 대기 놓기(요청 번호·픽셀·항목)가 생기고 결과가 오면 만든다. 시간 대기는 없다. 장면 연결이 없어 그릴 수 없는 viewport면 바로 "닿은 것이 없음" 규칙(4)으로 놓는다.
 - 결과를 잃었으면 새 번호로 한 번 더 묻는다. 잃었다는 알림에는 번호가 없어 다른 클릭의 것일 수 있다. 또 잃었거나 렌더러가 요청을 거부했으면 그 놓기를 버리지 않고 "닿은 것이 없음" 규칙으로 놓는다(Warning 한 줄). 싣지 못한 프레임(거부·건너뜀)이면 다음 프레임에 다시 싣는다(42.9절 3과 같다).
 - 요청 번호는 클릭 picking과 겹치지 않는 구간(맨 위 bit)을 쓴다. 두 대기열은 서로의 결과를 보지 않는다.
-- 그 사이 레벨이 바뀌었으면 버린다(Warning). Tryout이 시작됐으면 배치 명령이 거부한다(Warning).
+- 그 사이 레벨이 바뀌었거나 viewport 패널이 닫히면 버린다(Warning). 장면 연결은 셸이 끝날 때만 떨어지므로 그 밖에 결과가 영영 오지 않는 경우는 없다. Tryout이 시작됐으면 배치 명령이 거부한다(Warning).
 - 만들기는 `OutlinerActions::PlaceAssetActors(target, revision, items, location, tryoutRunning)`다. `PlaceMeshActor`를 대신하며, 메뉴의 도형 배치도 항목 하나로 이것을 쓴다. 여러 항목은 기록 하나이고, 하나라도 실패하면 범위를 취소해 아무것도 남지 않는다. 기록 제목은 메뉴가 "Create Actor", 놓기가 "Place Objects"다.
 - label은 에셋 이름에서 고유하게 정한다. 놓은 Actor를 모두 고르고, 지금 폴더에 넣고(46.6절), 그 viewport를 지금 viewport로 하고 초점을 준다.
 
@@ -373,8 +373,8 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 - EditorFramework: `placement` 등록 검사(둘 다 빔·하나만 빔)와 파생 타입 조회.
 - LevelEditor: 자리(원근 가운데와 가장자리 픽셀, 직교, 닿은 것 없음), 판정 표(소리·메시·폴더 섞임·배치 없는 종류·레벨 없음·Tryout·viewport 밖), 놓기(결과 도착, 카메라를 움직인 뒤 온 결과, 거부, 잃음, 거부된 프레임 뒤 다시 싣기, 레벨이 바뀐 뒤, 클릭 대기열과 섞인 번호), `PlaceAssetActors`(둘을 놓고 undo 하나, 하나가 실패하면 남는 것 없음, label 겹침, 모두 선택).
 - EditorAudio·EditorMesh: 등록한 종류마다 Actor를 만들고 루트 필드에 에셋을 써 본다.
-- 셸 self-test: 실제 렌더로 Cube 위에 에셋을 놓기 → 결과 도착 → Actor가 Cube 앞면의 그 픽셀에 있음. 되돌리기까지 본다.
-- 화면: 놓은 뒤의 아이콘과 고른 소리의 감쇠 선을 캡처로 본다.
+- 셸 self-test: 실제 렌더로 Cube 위에 에셋을 놓기 → 결과 도착 → Actor가 Cube 앞면의 그 픽셀에 있음. 되돌리기까지 본다. SoundGraph 편집기의 검사가 만든 소리가 있으면 그것도 놓고, 감쇠 선이 생길 때까지 기다린다.
+- 화면: 놓은 메시(`LevelViewportAssetDrop.ppm`), 놓은 소리의 아이콘과 감쇠 선(`LevelViewportSoundDrop.ppm`)을 캡처로 본다.
 
 | ID | 결정 | 버린 안 | 상태 |
 |---|---|---|---|
@@ -401,3 +401,4 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 | 11 | 2026-12-22 | 사용자 보고("기즈모에 UE 가이드가 하나도 없다"): 42.8절 8 끌기 가이드(ST9c2b) — UE 5.8 값, UI 층 그리기 STD286(STD252를 대신함), 크기 머리 이동·평면·균일의 축 표시 STD287, 거리 단위·소수 규칙 |
 | 12 | 2026-12-22 | 사용자 요청("UE 5.8에는 parent 스페이스가 있다"): 42.8절 9 Parent 좌표계(ST9c2c) — UE 5.8 확인, 좌표계 셋 STD296, 부모 없음 STD297, 좌표계 메뉴 |
 | 13 | 2026-12-25 | ST9c4 상세(42.10절): `AssetKindDesc::placement`, `LevelViewportAssetDrop`, 점 picking 하나로 자리 정하기, `PlaceAssetActors`, 미리보기 Actor(ST9c4b), 결정 STD349–STD351. 42.9절 5: 뷰포트 아이콘이 있는 컴포넌트도 선택 표시를 받는다 |
+| 14 | 2026-12-25 | 42.10절 리뷰 반영: 패널이 닫힐 때 기다리던 놓기를 버리고 Warning, self-test가 소리도 놓아 감쇠 선을 봄, 패널 시험이 실제 view 등록부의 길(싣기·결과·잃음)을 지남 |

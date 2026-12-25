@@ -5,6 +5,7 @@
 #include "LevelViewportPanel.h"
 
 #include <AssetDatabase/LogicalPath.h>
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorBackend/Selection/SelectionSet.h>
@@ -19,6 +20,7 @@
 #include <UiCore/DragEvent.h>
 #include <World/Actor.generated.h>
 #include <World/Lights/PointLight.generated.h>
+#include <World/Primitives/ShapeLineList.h>
 #include <World/Primitives/TriggerBox.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -27,7 +29,8 @@
 // 레벨 viewport 클릭·사각형 선택 self-check다(Docs/Design/RocksStrata 42.9절 6): 실제 렌더러에
 // 큐브를 놓고 빈 곳 클릭·가운데 클릭·전체 사각형의 결과를 선택과 외곽선 표시로 본다. 트리거
 // 상자(선으로만 그리는 편집 요소)도 모서리 선 클릭으로, 그려지는 모양이 없는 Point Light는 아이콘
-// 클릭으로 고르는지 본다(45.6절). 큐브 위에 에셋을 끌어 놓으면 그 면에 생기는지도 본다(42.10절 8).
+// 클릭으로 고르는지 본다(45.6절). 큐브 위에 메시와 소리를 끌어 놓으면 그 면에 생기는지도
+// 본다(42.10절 8).
 namespace rocks::editor {
 
 namespace {
@@ -47,6 +50,10 @@ constexpr double PickCheckLimitSeconds = 120.0;
 // 큐브 위에 끌어 놓는 엔진 에셋과 그 캡처다(42.10절 8).
 constexpr StringView DropCheckAssetPath = "/Engine/BasicShapes/Sphere";
 constexpr StringView DropCheckCaptureFileName = "LevelViewportAssetDrop.ppm";
+// SoundGraph 편집기의 검사가 self-test 프로젝트에 만든 소리와, 그것을 놓은 화면이다(아이콘과 감쇠
+// 선). 이 검사가 먼저 돌았거나 소리 편집기가 없으면 건너뛴다.
+constexpr StringView DropCheckSoundPath = "/Game/SelfTest/SC_SelfTestClip";
+constexpr StringView DropCheckSoundCaptureFileName = "LevelViewportSoundDrop.ppm";
 // 큐브 반 크기(cm)와 깊이로 푼 자리의 허용 오차다.
 constexpr double DropCheckCubeHalfExtent = 50.0;
 constexpr double DropCheckTolerance = 0.5;
@@ -305,38 +312,44 @@ bool LevelViewportPanel::CheckAssetDrop(const PanelSelfCheckContext& context) no
     }
 
     const ObjectHandle cube = selection.Elements()[0];
-    auto drag = SharedPtr<AssetDragOperation>::TryMake(allocator_, allocator_, shaper_);
-    const AssetDragItem items[] = {
-        {.path = DropCheckAssetPath, .asset = entry.Value()->id, .type = entry.Value()->type}};
-    if (!expect(drag && drag.Value()->Initialize(items, Text::FromValue(DropCheckAssetPath)),
-                "a drag of the engine asset is made")) {
-        (void)undoAll();
-        return false;
-    }
+    const auto drop = [&](StringView assetPath, const AssetIndexEntry& asset) noexcept {
+        auto drag = SharedPtr<AssetDragOperation>::TryMake(allocator_, allocator_, shaper_);
+        const AssetDragItem items[] = {{.path = assetPath, .asset = asset.id, .type = asset.type}};
+        if (!expect(drag && drag.Value()->Initialize(items, Text::FromValue(assetPath)),
+                    "a drag of the asset is made")) {
+            return false;
+        }
 
-    ui::DragEvent event;
-    event.pointer.type = ui::PointerEventType::Move;
-    event.pointer.position = bounds.Value().min + Vec2(static_cast<float>(center.x) + 0.5f,
-                                                       static_cast<float>(center.y) + 0.5f);
-    event.operation = drag.Value();
-    const uint64 finished = assetDrop_.FinishedDrops() + 1;
-    expect(OnDragOver(event) == ui::DragOverReply::Accept,
-           "the level viewport accepts a mesh from the asset browser");
-    bool dropped = OnDrop(event);
-    const PickCheckDeadline deadline;
-    while (dropped && assetDrop_.FinishedDrops() < finished) {
-        dropped = !deadline.Passed() && context.drawFrames.Execute();
-    }
+        ui::DragEvent event;
+        event.pointer.type = ui::PointerEventType::Move;
+        event.pointer.position = bounds.Value().min + Vec2(static_cast<float>(center.x) + 0.5f,
+                                                           static_cast<float>(center.y) + 0.5f);
+        event.operation = drag.Value();
+        const uint64 finished = assetDrop_.FinishedDrops() + 1;
+        expect(OnDragOver(event) == ui::DragOverReply::Accept,
+               "the level viewport accepts the asset from the asset browser");
+        bool dropped = OnDrop(event);
+        const PickCheckDeadline deadline;
+        while (dropped && assetDrop_.FinishedDrops() < finished) {
+            dropped = !deadline.Passed() && context.drawFrames.Execute();
+        }
 
-    if (expect(dropped && selection.Count() == 1 && !selection.Contains(cube),
-               "the dropped asset makes a selected actor")) {
+        if (!dropped) {
+            // 뒤 검사에 놓기가 끼어들지 않게 한다.
+            assetDrop_.Clear();
+        }
+
+        return expect(dropped && selection.Count() == 1 && !selection.Contains(cube),
+                      "the dropped asset makes a selected actor");
+    };
+    const auto rootOf = [&]() noexcept {
         const auto root = world->With<Actor>(
             selection.Elements()[0], [](Actor& value) noexcept { return value.RootComponent(); });
-        const auto at = root ? world->With<SceneComponent>(root.Value(),
-                                                           [](SceneComponent& value) noexcept {
-                                                               return value.WorldLocation();
-                                                           })
-                             : Result<Vec3d>::Failure(root.Error());
+        return root ? root.Value() : ObjectHandle();
+    };
+    const auto checkPlace = [&]() noexcept {
+        const auto at = world->With<SceneComponent>(
+            rootOf(), [](SceneComponent& value) noexcept { return value.WorldLocation(); });
         const Vec3d offset = at ? at.Value() - cubeAt : Vec3d::Zero();
         const double reach =
             math::Max(math::Abs(offset.x), math::Max(math::Abs(offset.y), math::Abs(offset.z)));
@@ -351,13 +364,48 @@ bool LevelViewportPanel::CheckAssetDrop(const PanelSelfCheckContext& context) no
                    math::Abs(pixel.Value().x - static_cast<double>(center.x) - 0.5) <= 1.0 &&
                    math::Abs(pixel.Value().y - static_cast<double>(center.y) - 0.5) <= 1.0,
                "the dropped asset sits under the cursor");
+    };
+
+    if (drop(DropCheckAssetPath, *entry.Value())) {
+        checkPlace();
         if (context.capture.IsBound()) {
             expect(context.capture.Execute(DropCheckCaptureFileName),
                    "the dropped asset is captured");
         }
+
+        expect(session_.Commands().Undo(header).IsSuccess(), "undo removes the dropped asset");
     }
 
-    expect(undoAll(), "undo removes the dropped asset and the cube");
+#if ROCKS_WITH_EDITOR_DATA
+    const auto soundPath = ParseLogicalPath(allocator_, DropCheckSoundPath);
+    const auto sound = soundPath ? args_.assets->Service().Index().FindByPath(soundPath.Value())
+                                 : Result<const AssetIndexEntry*>::Failure(soundPath.Error());
+    if (!sound) {
+        Log::Info(LogLevelEditor,
+                  "The level viewport sound drop check is skipped without the self-test sound");
+    } else if (drop(DropCheckSoundPath, *sound.Value())) {
+        checkPlace();
+        // 감쇠 선은 소리의 로드가 끝나야 생긴다.
+        ShapeLineList lines(allocator_);
+        const PickCheckDeadline deadline;
+        bool drawing = true;
+        while (drawing && lines.Lines().IsEmpty()) {
+            (void)world->With<SceneComponent>(rootOf(), [&lines](SceneComponent& value) noexcept {
+                value.AppendEditorSelectionLines(lines);
+                return true;
+            });
+            drawing = !deadline.Passed() && context.drawFrames.Execute();
+        }
+
+        expect(!lines.Lines().IsEmpty(), "the dropped sound shows the range of its attenuation");
+        if (context.capture.IsBound()) {
+            expect(context.capture.Execute(DropCheckSoundCaptureFileName),
+                   "the dropped sound is captured");
+        }
+    }
+#endif
+
+    expect(undoAll(), "undo removes the dropped assets and the cube");
     return passed;
 }
 

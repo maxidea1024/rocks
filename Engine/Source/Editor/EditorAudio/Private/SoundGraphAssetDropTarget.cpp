@@ -412,7 +412,14 @@ bool SoundGraphAssetDropTarget::PlacePatches(Guid graph, Vec2 point) noexcept {
     auto gathered = GatherSoundGraphPatches(packages, assets_.View(), allocator_, patches, failure);
     Array<Guid> created(allocator_);
     bool placed = false;
-    if (gathered) {
+    // 끌 때의 판정은 저장된 색인만 본다. 모은 문서에는 저장하지 않은 편집도 있다.
+    const bool recursive =
+        gathered && args_.target.patch && patches.Find(args_.asset.value) != nullptr;
+    if (recursive) {
+        Log::Warning(LogEditorAudio,
+                     "The dropped patches call the edited patch {Asset}; they are not placed",
+                     args_.asset);
+    } else if (gathered) {
         placed = EditSoundGraph(
             args_.target, allocator_, "place patch nodes", Text(DropOnGraphTitle),
             SoundGraphEditBuilder::CreateLambda([&](const SoundGraphEditing& edit) noexcept {
@@ -433,6 +440,10 @@ bool SoundGraphAssetDropTarget::PlacePatches(Guid graph, Vec2 point) noexcept {
 
     ui::NotificationInfo info(allocator_);
     info.text = Text(PatchFailedText);
+    if (recursive) {
+        info.subText = Text(RecursivePatchText);
+    }
+
     info.defaultState = ui::NotificationCompletionState::Fail;
     (void)args_.notifications->AddShowLogLink(info);
     (void)args_.notifications->Add(Move(info));

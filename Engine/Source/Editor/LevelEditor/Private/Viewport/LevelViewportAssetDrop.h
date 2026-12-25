@@ -93,7 +93,7 @@ public:
     // 닿은 것이 없는 자리에 놓는다.
     void OnResultLost() noexcept;
 
-    // 기다리는 놓기를 버린다(레벨이 바뀌었다). 있었으면 Warning이다.
+    // 기다리는 놓기를 버린다(레벨이 바뀌었거나 viewport가 닫힌다). 있었으면 Warning이다.
     void Clear() noexcept;
 
     // 기다리는 놓기가 있는지다(패널이 다시 그리기를 청한다).

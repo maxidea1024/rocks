@@ -32,7 +32,7 @@
 
 // SoundGraph 창의 Details 탭 시험이다(Docs/Design/AudioSystem 3.60a.9절). 진짜 Inspector를 붙인다:
 // 타입마다 보이는 행, 멤버 편집 나누기, 이름 거절, Patch 고르기, Members 선택, 읽기 전용, 배열
-// 원소, 타입 칸, 재생 중 편집, 창을 닫은 뒤.
+// 원소, 타입 칸, 섞인 선택, 끌기, 재생 중 편집, 창을 닫은 뒤.
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace sound_graph_editor_details_tests_file {
@@ -262,6 +262,25 @@ struct DetailsScene : MembersScene {
         return Canvas().PinEndpoint({node, preview.sounds.Intern(pin), direction}).HasValue();
     }
 
+    FieldValue FloatValue(float number) noexcept {
+        FieldValue value(allocator);
+        value.kind = ValueKind::Float32;
+        value.float32 = number;
+        return value;
+    }
+
+    // 문서에 있는 node의 속성 byte다(없으면 빈 배열).
+    Array<uint8> BytesOf(Guid node) noexcept {
+        Array<uint8> bytes(allocator);
+        auto read = Canvas().Model()->Read();
+        const nodegraph::Graph* graph =
+            read ? read.Value().View().FindGraph(Canvas().Graph()) : nullptr;
+        const nodegraph::GraphNode* found =
+            graph != nullptr ? read.Value().View().FindNode(*graph, node) : nullptr;
+        CHECK(found != nullptr && bytes.TryAppend(found->properties.bytes.View()).IsOk());
+        return bytes;
+    }
+
     // key 멤버의 값 타입이다.
     SoundPinType TypeOf(uint64 key) noexcept {
         return Model().Find(key)->type;
@@ -440,6 +459,83 @@ TEST(EditorAudio_SoundGraphDetailsShareMemberEdits) {
     CHECK(!scene.Has(NameRow) && !scene.Has(TypeRow) && scene.Has(ValueRow));
 }
 
+// 뜻이 다른 값(기본값 없는 출력, 상수, 다른 종류의 멤버)이 섞이면 고른 순서와 상관없이 값 행이
+// 없다.
+TEST(EditorAudio_SoundGraphDetailsMixedKinds) {
+    DetailsScene scene("sound-details-mixed", "sound-details-mixed-engine");
+    REQUIRE(scene.OpenMembers("/Game/Sounds/SG_DetailsMixed", ObjectTypeIdOf<SoundGraphPatch>()));
+    Array<Guid> nodes(scene.allocator);
+    for (const SoundGraphMemberKind kind : Kinds) {
+        const StringView name = kind == SoundGraphMemberKind::Input    ? "Speed"
+                                : kind == SoundGraphMemberKind::Output ? "Result"
+                                                                       : "Kept";
+        const uint64 key = scene.Add(kind, name);
+        REQUIRE(key != NoSoundGraphMemberKey && scene.TypeOf(key) == SoundPinType::Float);
+        REQUIRE(nodes.TryPushBack(scene.Model().NodesOf(key)[0].node));
+    }
+
+    const Guid constant = scene.AddNode("Sound.Constant.Float");
+    REQUIRE(constant != Guid{} && scene.Has(ConstantRow) && nodes.TryPushBack(constant));
+    for (const Guid& first : nodes) {
+        for (const Guid& second : nodes) {
+            if (first == second) {
+                continue;
+            }
+
+            const Guid both[] = {first, second};
+            scene.Canvas().SetSelection(both);
+            REQUIRE(scene.Follow());
+            CHECK(scene.Following().ShowsNodes() && scene.Has(DescriptionRow));
+            CHECK(!scene.Has(NameRow) && !scene.Has(TypeRow));
+            CHECK(!scene.Has(ValueRow) && !scene.Has(ConstantRow));
+        }
+    }
+}
+
+// 값을 끄는 동안에도 멤버의 노드가 함께 바뀐다. 취소하면 모두 처음 값이고, 놓으면 되돌리기 하나다.
+TEST(EditorAudio_SoundGraphDetailsDragSharesMember) {
+    DetailsScene scene("sound-details-drag", "sound-details-drag-engine");
+    REQUIRE(scene.OpenMembers("/Game/Sounds/SG_DetailsDrag"));
+    const uint64 key = scene.Add(SoundGraphMemberKind::Input, "Speed");
+    REQUIRE(key != NoSoundGraphMemberKey);
+    REQUIRE(scene.Drop(key, EmptySpot) && scene.Model().NodesOf(key).Size() == 2);
+    const Guid nodes[] = {scene.Model().NodesOf(key)[0].node, scene.Model().NodesOf(key)[1].node};
+    REQUIRE(scene.Select(nodes[0]));
+    const Array<uint8> start = scene.BytesOf(nodes[0]);
+    const usize records = scene.editing.History().UndoCount();
+    // 두 노드가 같은 byte이고, 처음과 같은지가 expected인지다.
+    const auto shared = [&](bool expected) noexcept {
+        const Array<uint8> first = scene.BytesOf(nodes[0]);
+        return first == scene.BytesOf(nodes[1]) && (first == start) == expected;
+    };
+    REQUIRE(shared(true));
+
+    const auto drag = [&](float number) noexcept {
+        const auto stepped = scene.view->FindField(ValueRow).UpdateDrag(scene.FloatValue(number));
+        return stepped && stepped.Value().IsSuccess() && scene.Follow();
+    };
+    REQUIRE(scene.view->FindField(ValueRow).BeginDrag());
+    for (const float number : {0.5f, 1.0f, NewValue}) {
+        REQUIRE(drag(number));
+        CHECK(scene.FloatIs(ValueRow, number) && shared(false));
+    }
+
+    REQUIRE(scene.view->FindField(ValueRow).CancelDrag() && scene.Follow());
+    CHECK(scene.FloatIs(ValueRow, 0) && shared(true));
+    CHECK(scene.editing.History().UndoCount() == records);
+
+    REQUIRE(scene.view->FindField(ValueRow).BeginDrag());
+    REQUIRE(drag(0.5f));
+    REQUIRE(scene.view->FindField(ValueRow).CommitDrag(scene.FloatValue(NewValue)) &&
+            scene.Follow());
+    CHECK(scene.FloatIs(ValueRow, NewValue) && shared(false));
+    CHECK(scene.Model().NodesOf(scene.KeyOf("Speed")).Size() == 2);
+    CHECK(scene.editing.History().UndoCount() == records + 1);
+    REQUIRE(scene.Canvas().UndoEdit() && scene.Follow());
+    CHECK(scene.FloatIs(ValueRow, 0) && shared(true));
+    CHECK(scene.recorder.notices == 0);
+}
+
 // Patch를 고르면 핀이 그 Patch의 것이 되고 비우면 없어진다. 잠깐 연 패키지는 닫힌다. 읽지 못하면
 // 알리고 앞 Patch가 남는다.
 TEST(EditorAudio_SoundGraphDetailsChoosePatch) {
@@ -462,6 +558,7 @@ TEST(EditorAudio_SoundGraphDetailsChoosePatch) {
     REQUIRE(scene.SetPatch(FixedId(MissingPatchId)));
     CHECK(scene.recorder.TookNotice("The patch could not be read; see the log"));
     CHECK(scene.PatchIs(FixedId(PatchId)) && scene.HasPin(node, "In", PinDirection::Input));
+    CHECK(scene.preview.sounds.Packages().Count() == opened);
 
     REQUIRE(scene.SetPatch({}));
     CHECK(scene.PatchIs({}) && !scene.HasPin(node, "In", PinDirection::Input));
@@ -481,6 +578,25 @@ TEST(EditorAudio_SoundGraphDetailsRejectRecursivePatch) {
         CHECK(scene.recorder.TookNotice("A patch cannot call itself"));
         CHECK(scene.PatchIs({}));
     }
+}
+
+// 저장하지 않은 편집으로 자기를 부르게 된 Patch도 고르지 못한다(색인은 아직 모른다).
+TEST(EditorAudio_SoundGraphDetailsRejectUnsavedRecursion) {
+    DetailsScene scene("sound-details-unsaved", "sound-details-unsaved-engine");
+    SoundScene& sounds = scene.preview.sounds;
+    REQUIRE(scene.ready && scene.Register() && sounds.MakeGraph());
+    REQUIRE(scene.OpenWindow(FixedId(PatchId), ObjectTypeIdOf<SoundGraphPatch>()));
+    const Guid node = scene.AddNode("Sound.Patch");
+    REQUIRE(node != Guid{});
+    REQUIRE(sounds.Packages().Open(FixedId(InnerPatchId)));
+    REQUIRE(sounds.Write<SoundGraphPatch>(
+        InnerPatchId, [&](ObjectRegistry&, ObjectHandle, SoundGraphPatch& patch) noexcept {
+            return sounds.FillPatch(patch.document, 1.0f, PatchId);
+        }));
+    const usize opened = sounds.Packages().Count();
+    REQUIRE(scene.SetPatch(FixedId(InnerPatchId)));
+    CHECK(scene.recorder.TookNotice("A patch cannot call itself"));
+    CHECK(scene.PatchIs({}) && sounds.Packages().Count() == opened);
 }
 
 // Members에서 고른 멤버를 설명 없이 보인다. 그래프에서 고른 노드가 먼저고, 둘 다 없으면 에셋이다.
@@ -649,6 +765,14 @@ TEST(EditorAudio_SoundGraphDetailsLiveValue) {
     REQUIRE(scene.SetFloat(ValueRow, NewValue));
     frames(LiveFrames);
     CHECK(player.Audio()->ControlStats().graphReplacements == 1);
+    CHECK(player.Handle() == handle && player.IsPlaying(FixedId(GraphId)));
+
+    // 끄는 동안에도 반영된다.
+    REQUIRE(scene.view->FindField(ValueRow).BeginDrag());
+    REQUIRE(scene.view->FindField(ValueRow).UpdateDrag(scene.FloatValue(0.5f)) && scene.Follow());
+    frames(LiveFrames);
+    CHECK(player.Audio()->ControlStats().graphReplacements == 2);
+    REQUIRE(scene.view->FindField(ValueRow).CommitDrag(scene.FloatValue(0.5f)) && scene.Follow());
     CHECK(player.Handle() == handle && player.IsPlaying(FixedId(GraphId)));
 }
 

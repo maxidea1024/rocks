@@ -189,27 +189,30 @@ GraphDetailsNode SoundGraphDetails::MemberNode() const noexcept {
                            : GraphDetailsNode{.graph = nodes[0].graph, .node = nodes[0].node};
 }
 
-GraphDetailsNode SoundGraphDetails::ShownNode() const noexcept {
+bool SoundGraphDetails::ShowsAny(Span<const SoundGraphMemberNode> nodes) const noexcept {
     if (!args_.canvas) {
-        return {};
+        return false;
     }
 
+    bool selected = false;
     for (const Guid node : args_.canvas->Selection()) {
-        return {.graph = args_.canvas->Graph(), .node = node};
+        selected = true;
+        if (HasNode(nodes, {.graph = args_.canvas->Graph(), .node = node})) {
+            return true;
+        }
     }
 
-    return MemberNode();
+    return !selected && HasNode(nodes, MemberNode());
 }
 
 bool SoundGraphDetails::ChangeType(soundgraph::SoundPinType type) noexcept {
-    const GraphDetailsNode shown = ShownNode();
-    if (!CanEdit() || shown.node == Guid{}) {
+    if (!CanEdit()) {
         return false;
     }
 
     return EditSoundGraph(
         args_.target, allocator_, "change the type of a member", Text(ChangeTypeTitle),
-        SoundGraphEditBuilder::CreateLambda([&shown, type](const SoundGraphEditing& edit) noexcept {
+        SoundGraphEditBuilder::CreateLambda([this, type](const SoundGraphEditing& edit) noexcept {
             const SoundGraphMemberEditContext& context = edit.context;
             SoundGraphMemberList list(context.allocator);
             if (auto collected = soundgraph::CollectSoundGraphMembers(
@@ -218,14 +221,23 @@ bool SoundGraphDetails::ChangeType(soundgraph::SoundPinType type) noexcept {
                 return collected;
             }
 
+            // 이름이 같아도 값이나 활성 상태가 다르면 다른 멤버다. 보이는 노드의 것을 모두 바꾼다.
+            bool found = false;
             for (const SoundGraphMember& member : list.members) {
-                if (HasNode(list.NodesOf(member), shown)) {
-                    return soundgraph::ChangeSoundGraphMemberType(context, list.NodesOf(member),
-                                                                  type, edit.layout, edit.commands);
+                const Span<const SoundGraphMemberNode> nodes = list.NodesOf(member);
+                if (!ShowsAny(nodes)) {
+                    continue;
+                }
+
+                found = true;
+                if (auto changed = soundgraph::ChangeSoundGraphMemberType(
+                        context, nodes, type, edit.layout, edit.commands);
+                    !changed) {
+                    return changed;
                 }
             }
 
-            return Result<void>::Failure(ErrorCode::NotFound);
+            return found ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotFound);
         }));
 }
 
@@ -310,6 +322,9 @@ Result<void> SoundGraphDetails::AdjustPatch(const SoundGraphMemberEditContext& c
             }
         }
 
+        // 부르는 쪽(GraphNodeEditing)이 이 그래프의 객체를 빌려 쥐고 있다. 여기서 여닫는 것은 다른
+        // 패키지뿐이고, 등록부는 객체를 옮기지 않으며 닫기는 그 패키지의 객체만 본다. 그래서
+        // change.view는 그대로 유효하다.
         AssetDiagnostic failure;
         if (auto gathered = GatherSoundGraphPatches(packages, roots, allocator_, patches, failure);
             !gathered) {
@@ -317,6 +332,12 @@ Result<void> SoundGraphDetails::AdjustPatch(const SoundGraphMemberEditContext& c
                        AssetId{failure.asset}, ErrorCodeName(gathered.Error()));
             rejectReason_ = Text(UnreadablePatchText);
             return gathered;
+        }
+
+        // 색인은 저장된 관계만 안다. 모은 문서에는 저장하지 않은 편집도 있다.
+        if (args_.target.patch && patches.Find(args_.asset.value) != nullptr) {
+            rejectReason_ = Text(RecursivePatchText);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 

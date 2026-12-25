@@ -126,6 +126,7 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
 
     interaction_.Reset();
     gizmo_.Reset();
+    assetDrop_.Clear();
     // 외곽선 표시를 거둔다(레벨이 열린 채 패널이 닫힘 — 다시 그리기 처리기는 먼저 푼다).
     outline_.SetOnChanged({});
     outline_.Unbind();

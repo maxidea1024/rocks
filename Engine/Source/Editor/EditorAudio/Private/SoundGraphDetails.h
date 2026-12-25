@@ -96,8 +96,8 @@ public:
 private:
     // Members 탭에서 고른 멤버의 첫 노드다(없으면 빈 값).
     GraphDetailsNode MemberNode() const noexcept;
-    // Details가 보이는 첫 노드다(없으면 빈 값).
-    GraphDetailsNode ShownNode() const noexcept;
+    // nodes 가운데 하나라도 Details가 보이는지다(고른 노드, 없으면 Members에서 고른 멤버).
+    bool ShowsAny(Span<const soundgraph::SoundGraphMemberNode> nodes) const noexcept;
     bool CanEdit() const noexcept;
     Result<void> OnPropertyChange(GraphNodePropertyChange& change) noexcept;
     // edit의 노드가 다른 Patch를 부르게 됐으면 핀 사본을 그 Patch의 것으로 바꾼다.

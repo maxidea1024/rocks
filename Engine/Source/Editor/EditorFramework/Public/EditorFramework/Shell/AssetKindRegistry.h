@@ -121,7 +121,7 @@ public:
     const AssetPreview* Preview(TypeId type) const noexcept;
 
     // type의 종류(부모 사슬에서 가장 가까운 것)를 레벨에 놓는 방법이다(없으면 null — 42.10절 2).
-    // 포인터는 다음 Register·놓기 전까지만 쓴다.
+    // 포인터는 다음 Register나 토큰 해제 전까지만 쓴다.
     //
     // 사용 예(레벨 viewport 놓기):
     //   if (const AssetPlacement* placement = kinds.Placement(type)) { ... placement->actor ... }
