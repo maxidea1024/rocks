@@ -22,6 +22,23 @@ CommandIssue TargetErrorIssue(ErrorCode error) noexcept {
     }
 }
 
+// program이 fields 가운데 하나를 읽는가다.
+bool ReadsAnyField(const EditConditionProgram& program, Span<const Guid> fields) noexcept {
+    for (const EditConditionOp& op : program.ops) {
+        if (op.code != EditConditionOpCode::LoadField) {
+            continue;
+        }
+
+        for (const Guid& field : fields) {
+            if (op.field == field) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 CommandResult StartResult(const CommandHeader& header) noexcept {
@@ -158,7 +175,7 @@ bool CheckRevision(const CommandHeader& header, const EditDocument& document,
 bool CheckField(const EditDocument& document, ObjectRegistry& registry,
                 const ObjectAccessContext& access, Allocator& allocator,
                 Span<const ObjectHandle> targets, PropertyPath path, EditOrigin origin,
-                CommandResult& result) noexcept {
+                CommandResult& result, Span<const Guid> editedTogether) noexcept {
     // 노출·ReadOnly는 대상마다 자기 스키마로 본다(파생 타입이 섞여도 같은 필드 ID는 같은 선언이다).
     PathFieldChain first;
     for (uint32 index = 0; index < targets.Size(); ++index) {
@@ -210,7 +227,7 @@ bool CheckField(const EditDocument& document, ObjectRegistry& registry,
     Array<EditConditionOwner> owners(allocator);
     for (usize step = 0; step < first.count; ++step) {
         const EditConditionProgram& program = first.fields[step]->editor->enableIf;
-        if (program.ops.IsEmpty()) {
+        if (program.ops.IsEmpty() || (step == 0 && ReadsAnyField(program, editedTogether))) {
             continue;
         }
 

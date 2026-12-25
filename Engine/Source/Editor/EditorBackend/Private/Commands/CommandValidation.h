@@ -38,10 +38,12 @@ bool CheckTargets(const EditDocument& document, ObjectRegistry& registry,
 // 18.6절 6단계의 필드 몫이다(경로 마디마다 — 노출·ReadOnly·canEdit·편집 위치·EnableIf). 값은 보지
 // 않는다(끌기 시작은 값 없이 본다, EditContainer는 컨테이너 필드 경로로 본다). canEdit 질문 출처는
 // origin이다(명령 머리 출처 — ToEditOrigin, 코어 진입점과 같은 출처로 묻는다, 40.11절).
+// editedTogether는 같은 명령이 함께 고치는 최상위 필드다. 그 가운데 하나를 읽는 최상위 EnableIf는
+// 보지 않는다(명령이 조건까지 정한다).
 bool CheckField(const EditDocument& document, ObjectRegistry& registry,
                 const ObjectAccessContext& access, Allocator& allocator,
                 Span<const ObjectHandle> targets, PropertyPath path, EditOrigin origin,
-                CommandResult& result) noexcept;
+                CommandResult& result, Span<const Guid> editedTogether = {}) noexcept;
 
 // 기대 revision이 다르면 Conflict로 채우고 참이다(18.6절 8단계).
 bool CheckRevision(const CommandHeader& header, const EditDocument& document,

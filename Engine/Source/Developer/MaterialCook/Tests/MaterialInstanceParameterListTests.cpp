@@ -507,6 +507,47 @@ TEST(MaterialInstanceParameterWrite_Texture) {
     CHECK(count() == 0);
 }
 
+// 어느 파라미터도 가리키지 않는 override는 결과에 닿지 않는다. 종류가 다르거나 소유 에셋이 다른
+// 것도 그렇다. 지우면 가리키는 것만 남는다.
+TEST(MaterialInstanceParameterWrite_UnknownOverrides) {
+    ListScene list;
+    REQUIRE(list.ready);
+    REQUIRE(list.AddAlbedo());
+    REQUIRE(list.MakeInstance(
+        0, list.scene.material, [&](ObjectRegistry& registry, MaterialInstance& value) noexcept {
+            return AddGlossOverride(registry, value, asset_test::FixedId(MaterialIdValue),
+                                    ParentGloss) &&
+                   AddGlossOverride(registry, value, asset_test::FixedId(BrickIdValue), 1.0f);
+        }));
+    REQUIRE(list.AddAlbedoOverride(0, list.scene.brick));
+    ObjectRegistry& registry = *list.scene.env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    // 텍스처를 가리키는 키를 스칼라로 덮었다.
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        registry, list.instances[0], [&](MaterialInstance& value) noexcept {
+            material::ScalarParameterOverride item(registry.ObjectAllocator());
+            item.key.ownerAssetId = asset_test::FixedId(MaterialIdValue);
+            item.key.parameterId = ListTextureParameter;
+            return value.scalarOverrides.TryPushBack(Move(item)).IsOk();
+        }));
+    Array<MaterialInstanceParameter> found(list.scene.env.allocator);
+    REQUIRE(list.List(list.instances[0], found));
+    auto count = CountUnknownParameterOverrides(registry, access, list.instances[0], found.View());
+    REQUIRE(count);
+    CHECK(count.Value() == 2);
+    auto removed =
+        RemoveUnknownParameterOverrides(registry, access, list.instances[0], found.View());
+    CHECK((removed && removed.Value()));
+    CHECK(asset_test::WithBorrow<MaterialInstance>(
+        registry, list.instances[0], [](MaterialInstance& value) noexcept {
+            return value.scalarOverrides.Size() == 1 &&
+                   value.scalarOverrides[0].value == ParentGloss &&
+                   value.textureOverrides.Size() == 1;
+        }));
+    removed = RemoveUnknownParameterOverrides(registry, access, list.instances[0], found.View());
+    CHECK((removed && !removed.Value()));
+}
+
 // 모든 종류의 필드 이름이 MaterialInstance에 있다.
 TEST(MaterialInstanceParameterWrite_Fields) {
     for (uint32 type = 0; type <= static_cast<uint32>(material::MaterialParameterType::DynamicBool);

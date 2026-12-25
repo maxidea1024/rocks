@@ -319,6 +319,46 @@ TEST(EditFields_FunctionWriteUndo) {
     CHECK(fixture.Snapshot(probe) == after);
 }
 
+// 조건 필드와 값을 함께 고치면 지금 꺼져 있어도 받는다(켜면서 값을 쓴다). undo 하나가 둘 다
+// 돌린다.
+TEST(EditFields_EnablesWithTheCondition) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeComponent<CommandProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    const ObjectHandle targets[] = {probe};
+    const Guid fields[] = {fixture.FieldId(probe, "limit"), fixture.FieldId(probe, "useLimit")};
+    REQUIRE(fields[0] != Guid{});
+    REQUIRE(fields[1] != Guid{});
+    const auto isOn = [&]() noexcept {
+        bool on = false;
+        CHECK(fixture.world
+                  ->With<CommandProbeComponent>(probe,
+                                                [&](CommandProbeComponent& value) noexcept {
+                                                    on = value.useLimit;
+                                                    return Result<void>::Success();
+                                                })
+                  .IsOk());
+        return on;
+    };
+    REQUIRE(!isOn());
+    const CommandResult edited = fixture.commands.EditFields(
+        fixture.Header(), targets, fields,
+        ApplyDelegate::CreateLambda(
+            [&fixture](ObjectHandle object, uint32) noexcept -> Result<bool> {
+                auto done = fixture.world->With<CommandProbeComponent>(
+                    object, [](CommandProbeComponent& value) noexcept {
+                        value.useLimit = true;
+                        return Result<void>::Success();
+                    });
+                return done ? Result<bool>::Success(true) : Result<bool>::Failure(done.Error());
+            }));
+    CHECK(edited.IsSuccess());
+    CHECK(isOn());
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(!isOn());
+}
+
 // 필드 목록·노출·ReadOnly(setter가 있어도)·canEdit·EnableIf·revision 거부는 아무것도 바꾸지 않고
 // apply를 부르지 않는다.
 TEST(EditFields_Rejections) {
