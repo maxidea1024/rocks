@@ -128,7 +128,7 @@ schema 내용:
 - Sparks는 `@net` 필드에 쓰는 자리마다 컴파일러가 표시를 넣는다.
 - dirty 표시의 빠른 경로: 객체 hot 레코드의 `netWatched` bit 검사(꺼져 있으면 끝) → handle → 저장소 칸 배열 → chunk의 dirty 객체 bit와 그 객체의 필드 dirty mask에 OR. 잠금이 없고 게임 스레드에서만 부른다.
 - worker에서 많은 객체를 고치는 시스템(군중·대량 이동)은 `NetDirtyBatch`(worker별 목록)에 모았다가 `NetSend` 단계 첫머리에 합친다.
-- 권한이 없는 쪽의 쓰기는 dirty를 세우지 않는다. `Predicted`가 아닌 복제 필드를 클라이언트가 쓰면 개발 빌드에서 경고한다(다음 복제로 덮인다).
+- 권한이 없는 쪽의 쓰기는 dirty를 세우지 않는다. `Predicted`가 아닌 복제 필드를 클라이언트가 쓰는 것은 `net.debug.warn_client_write`가 찾는다(6.45절).
 - 위치: 루트의 배치(상대 값·부모·socket·절대 플래그)를 쓰는 자리가 움직인 Actor의 표시를 세우고 송신 패스가 그것만 읽는다(6.29절). 권한 측 이동 코드는 따로 할 일이 없다. 공간 dirty는 7장이 정한다.
 - 클라이언트가 받은 값을 객체에 쓰는 경로는 7.11절이 정한다(setter의 검증과 dirty 표시를 거치지 않는다).
 
@@ -272,7 +272,7 @@ enum class NetRole : uint8 {
 
 | 항목 | 기본값 | CVar |
 | --- | --- | --- |
-| 복제 객체 수(루트 + subobject) | 131,072 | `net.repl.max_objects`(세션 시작 때 고정. bitmap 크기가 여기서 나온다) |
+| 복제 객체 수(루트 + subobject) | 131,072 | `net.repl.max_objects`(World를 열 때 고정. 1,048,576까지 — 6.40절. bitmap 크기가 여기서 나온다) |
 | schema당 필드 | 256 | 고정 |
 | 루트당 subobject | 255 | 고정 |
 | 복제 그룹 | 4,096 | `net.repl.max_groups` |

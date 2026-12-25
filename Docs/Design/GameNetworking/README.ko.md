@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-26 · 개정 58 · 상태: **구현 중(NW1–NW5·NW6a–NW6d3 끝, NW6d4·d5 작업 중)**
+기준일: 2026-12-26 · 개정 59 · 상태: **구현 중(NW1–NW5·NW6a–NW6d3 끝, NW6d4·d5 작업 중)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -15,11 +15,12 @@
 | [6. 복제 — 구현 규칙](06b-ReplicationRules.ko.md) | 6.16절(NW5: 지정자, schema 생성, 변경 표시, 키 단위 상태)과 6.17절(NW6: 번호, 상태 기계, 레코드 쓰기, 받는 쪽, World 연결) |
 | [6. 복제 — World 연결](06c-ReplicationWorld.ko.md) | 6.18–6.27절(NW6d: 받은 값의 적용과 통지, 원소별 변경, `NetApplyContext`, World의 자리, 서버, 클라이언트, 진단, 시험) |
 | [6. 복제 — 위치와 붙이기](06d-ReplicationTransform.ko.md) | 6.28–6.36절(NW6d5: `NetTransform`, 바뀐 Actor 찾기, 붙은 Actor를 받는 연결과 순서, 처음 위치, 옮기기, 서버만 옮기는 루트, 부모의 파괴, 루트가 아닌 component) |
+| [6. 복제 — 진단](06e-ReplicationDiagnostics.ko.md) | 6.37–6.48절(NW6d6: 검증 설정의 합의, 불일치의 재요청, 상한 CVar, `net.object`·`net.top`·`net.schemas`·`net.dump_state`, 클라이언트 쓰기 경고, 적용 기록) |
 | [7. 관심·우선순위·압축](07-InterestPriority.ko.md) | 필터 단계, 관심 격자, 월드 스트리밍 연동, 우선순위와 예산, 송신 주기 단계, delta, 패킷 쓰기, 손실 처리 |
 | [8. RPC](08-Rpc.ko.md) | 선언, 방향, 전달 종류, 순서, 검증·빈도 제한, Sparks 개정 |
 | [9. 예측](09-Prediction.ko.md) | tick 시계, 입력 stream, 보정·재실행, 실행 문맥, 화면 보간, lag compensation, 캐릭터 이동, 결정성, 애니메이션 동기화 |
 | [10. 진단·통계](10-Diagnostics.ko.md) | 통계 체계와 카운터 표, Trace·로그, 콘솔, overlay, 조건 시뮬레이터, 패킷 캡처, 질의 도구, 예측 디버거, 운영 지표, 봇, Strata |
-| [11. 결정·단계](11-DecisionsStages.ko.md) | 결정 NWD1–NWD79, UE와 다른 점, 단계 NW1–NW20, 시험·완료 기준, 다른 문서 개정 요청, 확인 필요 항목 |
+| [11. 결정·단계](11-DecisionsStages.ko.md) | 결정 NWD1–NWD81, UE와 다른 점, 단계 NW1–NW20, 시험·완료 기준, 다른 문서 개정 요청, 확인 필요 항목 |
 | [12. 매치메이킹](12-Matchmaking.ko.md) | 매치메이킹 서버 `NetMatch`: 신원, 대기열 정의, 파티와 매치 요청, 매치 구성, 수락 확인, 게임 서버 배정과 플레이어 호스팅, 승인 토큰·ticket 발급, 보충과 재참가, 평점과 저장소, 세션 목록 |
 | [13. 매치메이킹 운영](13-MatchmakingOperations.ko.md) | 지역과 ping, 방어와 한도, 장애와 재시작, 실행 구조와 규모, 진단, 게임 쪽 API, UE 대조, 시험 |
 
@@ -138,3 +139,5 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 55 | 2026-12-26 | NW6d5c 시험 리뷰 반영(6d장). 용접된 것의 속도는 부모에서 읽고 따로 보내지 않음, 이쪽 게임이 없앤 부분의 판정, `keepWhenOutOfScope`를 `filter`보다 먼저 쓰기, 이쪽만 루트를 바꿨을 때와 받는 쪽을 닫을 때의 한계. 물리 World를 켠 끝에서 끝까지의 시험을 더함 |
 | 56 | 2026-12-26 | NW6d5d1을 구현하며 정한 것(6.35절, 엔진 런타임 44.13–44.15절): 배치를 서버에서 받는 mesh의 ragdoll은 돌되 component를 옮기지 않음, 표지 알림이 오는 때, component의 속도는 적지 않음, component 재생성이 이어받는 것 |
 | 57 | 2026-12-26 | NW6d5d2를 구현하며 정한 것(6.35절, 7.9절): 옮길 표시를 부분마다 두고 host가 다 한 것을 돌려줌, `PlaceParts`·`PartPlacementOf`·`HoldParts`, 부분은 바퀴마다 먼저, 필드 없는 타입은 물려받은 타입의 schema와 `typeId`로, 억지로 놓을 때의 차례 |
+| 58 | 2026-12-26 | NW6d5d2 리뷰 반영(6.35·6.36절): `blockerPart`의 뜻, 자기를 기다리는 새 객체, `placeFirst`의 예외, 억지로 없앤 뒤의 기다림 |
+| 59 | 2026-12-26 | NW6d6을 구현하기 전에 정한 것(새 6e장, NWD80·NWD81): 검증 설정은 서버가 정해 접속 때 알림, 불일치의 재요청 메시지, `net.top`의 구간과 객체·필드별 계산, 두 쪽을 diff하는 `net.dump_state`, 클라이언트 쓰기 경고는 변경 표시로 |

@@ -13,7 +13,7 @@ NW6d의 구현 규칙이다. 6.17절에 이어지고, 7.11절(수신 쪽 적용)
 | NW6d3 | 서버: `ActorReplication`과 Actor의 함수(d3a), 기본 부분의 빈 자리(d3b), 실행 중에 생긴 Actor의 등록·해제, subobject, 소유 사슬, 세션 연결(d3c). 레벨에 배치된 Actor는 등록하지 않는다(NW6e) | World(d3a)·`NetReplication`(d3b)·`NetGame`(d3c) |
 | NW6d4 | 클라이언트: 지연 spawn, 시작, 떼어 낸 객체, 거절된 frame. 서버와 이은 끝에서 끝까지의 시험 | `NetGame` |
 | NW6d5 | `NetTransform`: 위치·회전·붙은 부모([6d장](06d-ReplicationTransform.ko.md)). 보간은 NW11 | World·Physics·`NetReplication`·`NetGame` |
-| NW6d6 | `net.object`, `net.top`, `net.schemas`, CVar `net.debug.verify_dirty`·`net.debug.checksum`·`net.debug.record_guards`, 상한 CVar | `NetGame` |
+| NW6d6 | 진단([6e장](06e-ReplicationDiagnostics.ko.md)): 검증 설정의 합의, `net.object`, `net.top`, `net.schemas`, `net.dump_state`, 클라이언트 쓰기 경고, 상한 CVar | `NetSession`·`NetReplication`·`NetGame` |
 
 ## 6.19 받은 값의 적용과 통지(NW6d1)
 
@@ -311,10 +311,7 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 
 - 필드를 읽지 못하면 타입·필드·index·순번을, 쓰지 못하면 거기에 까닭을 남긴다. 객체를 가리키는 로그는 모두 index와 generation을 함께 적는다.
 - 만들지 못하거나 쓰지 못한 채 오래 기다리는 객체(`net.repl.asset_wait_warn`과 같은 5 s)를 한 번 경고한다. 까닭과 함께다.
-- 서버에서 복제 필드가 등록되지 않은 객체를 가리키면 개발 빌드가 5 s 뒤에 한 번 경고한다. 곧 등록될 객체일 수 있어 바로 알리지 않는다. `Actor`의 `owner`·`instigator`는 뺀다. 복제하지 않는 Actor가 소유자인 것은 흔하고 틀린 것이 아니다. 받는 쪽에서는 null이다.
-- `net.object <index 또는 Actor 이름>`: 등록 여부와 실패한 까닭, 부분과 타입, 소유·조종 연결, 연결마다의 상태·`sentRev`·`ackedRev`·회차·멈춤·기다리는 크기, 필드마다의 변경 순번과 표시, 풀리지 않은 참조, 받는 쪽이면 남은 통지와 놀이 상태.
-- `net.debug.log_apply`를 켜면 묶음마다 6.19절의 단계와 통지를 순서대로 남긴다. 순서 문제를 재현 없이 읽으려는 것이다.
-- `VerifyDirty`는 서버의 참조 변환이 필요하므로 `NetServerReplication`의 함수로 감싸 부른다.
+- 명령과 검증 설정, 등록되지 않은 객체를 가리키는 필드의 경고, 적용 기록은 [6e장](06e-ReplicationDiagnostics.ko.md)이 정한다(NW6d6).
 
 ## 6.26 시험
 

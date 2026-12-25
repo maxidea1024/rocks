@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | `JoinRequest` | 클라 → 서버 | 빌드 ID, schema 묶음 해시, 콘텐츠 manifest 해시, 승인 토큰, 재접속 토큰(있으면), 플레이어 이름과 옵션(게임이 정한 key·value), 원하는 `rate`, 플랫폼 |
 | `JoinRejected` | 서버 → 클라 | 사유 코드(5.8절), 문구, 불일치 상세(개발 빌드) |
-| `JoinAccepted` | 서버 → 클라 | 연결의 플레이어 ID, tick rate, 지금 서버 tick, 송신 주기, 승인된 `rate`, 로드할 월드(레벨 패키지 이름·옵션)와 월드 번호, 재접속 토큰, 재접속으로 이어 붙었는지(5.7절) |
+| `JoinAccepted` | 서버 → 클라 | 연결의 플레이어 ID, tick rate, 지금 서버 tick, 송신 주기, 승인된 `rate`, 로드할 월드(레벨 패키지 이름·옵션)와 월드 번호, 재접속 토큰, 재접속으로 이어 붙었는지(5.7절), 레코드에 더 싣는 검증(`stateChecks` — 6.38절) |
 | `WorldReady` | 클라 → 서버 | 로드한 월드 ID. 주 Level과 공간 밖 셀까지 로드한 뒤에 보낸다. 공간 셀은 스트리밍 소스인 PlayerController가 생긴 뒤에야 고를 수 있으므로 그 뒤의 `CellsChanged`로 보고한다(7.4절) |
 | `PlayerStart` | 서버 → 클라 | 이 연결의 PlayerController `NetObjectId`. 초기 동기화가 끝났다는 표시(6.13절) |
 | `TravelBegin` | 서버 → 클라 | 새 월드, 월드 번호(전환마다 1 오른다) |
