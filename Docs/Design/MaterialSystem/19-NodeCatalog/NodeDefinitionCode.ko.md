@@ -75,7 +75,7 @@ MS1b는 19.6절 표의 "구현"·"TODO" 노드 297개의 정의(핀·속성 stru
 
 - UE가 계속 저장하지만 편집 지정자가 없는 칸 중 핀을 정하는 사본(FunctionCall 입출력, LayerStack 입력, MaterialCache 속성, Convert 성분 대응 `convertMappings`, NamedRerouteUsage `declaration`, 함수 입출력 노드 `id`)은 속성에 넣는다(19.13.2절 예외).
 - **UE와 다른 점**:
-  - UE Custom 생성자는 이름 없는 입력 하나를 더하지만 Rocks 새 노드는 입력이 없다(배열 기본값은 정적 data로 주지 않는다). Operator·Switch의 기본 입력 배열도 비어 있다(UE 생성자는 Operator에 `Arity`개, Switch에 이름 없는 입력 하나를 더한다). 에디터의 노드 추가 명령이 UE와 같은 수를 채운다(14장 E15).
+  - 속성 struct의 배열은 비어 있다(배열 기본값은 정적 data로 주지 않는다). UE 생성자가 더하는 첫 원소(Custom·Switch에 이름 없는 입력 하나, Operator에 `Arity`개)는 노드를 만들 때 `WriteNewNodeProperties`가 채운다(14장 E15 — MaterialEditor 9장).
   - TextureObjectParameter 출력은 UE `MCT_Texture`(아무 텍스처)가 아니라 `texture`의 기대 클래스로 좁힌 타입이다(TextureObject와 같은 규칙). 연결 검사가 텍스처 종류를 미리 본다.
   - 동적 입력에는 `Required`가 없다(`PinDescriptor`에 필수 표지가 없다). 연결이 없을 때 오류인지는 lowering(MS2)이 속성을 보고 UE `Compile`대로 판정한다.
   - Custom 추가 출력의 타입은 이름 있는 추가 출력 각자의 `outputType`이다. UE `GetOutputValueType`은 이름 없는 출력을 건너뛴 뒤에도 원래 색인으로 찾아 타입이 어긋날 수 있다. Rocks는 핀과 원소를 바로 잇는다.

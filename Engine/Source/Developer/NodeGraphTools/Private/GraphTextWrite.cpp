@@ -241,6 +241,19 @@ public:
         Note(json_.Float(comment.color.a));
         EndArray();
         UInt("fontSize", comment.fontSize);
+        // 기본값이면 쓰지 않는다(옛 문서와 글이 같다 — GD-V88).
+        if (!comment.moveContents) {
+            Bool("moveContents", false);
+        }
+
+        if (comment.showBubble) {
+            Bool("showBubble", true);
+        }
+
+        if (comment.colorBubble) {
+            Bool("colorBubble", true);
+        }
+
         End();
     }
 

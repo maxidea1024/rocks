@@ -184,7 +184,8 @@ Result<void> ShellToolBar::RegisterEntries() noexcept {
              .name = ToolBarSettingsEntry,
              .label = ToolBarSettingsText,
              .action = {.icon = ui::icons::Settings, .toolTip = ToolBarSettingsToolTip},
-             .subMenu = ShellToolBarSettingsMenuName});
+             .subMenu = ShellToolBarSettingsMenuName,
+             .downArrow = false});
     }
 
     return added;
@@ -270,13 +271,14 @@ Result<SharedPtr<ui::ToolBar>> ShellToolBar::MakeToolBar(StringView menu,
 }
 
 Result<SharedPtr<ui::Element>> ShellToolBar::MakeRow() noexcept {
-    // 왼쪽은 아이콘만(UE File·Play 단추), 오른쪽은 글자도 보인다(UE Settings 콤보).
+    // 두 툴바 모두 아이콘만 보인다. 오른쪽 Settings는 화살표도 없는 톱니다(44.4.5절 — UE는 글자를
+    // 보인다). 이름은 툴팁과 접근 이름으로 남는다.
     auto main = MakeToolBar(ShellMainToolBarName, false);
     if (!main) {
         return Result<SharedPtr<ui::Element>>::Failure(main.Error());
     }
 
-    auto settings = MakeToolBar(ShellSettingsToolBarName, true);
+    auto settings = MakeToolBar(ShellSettingsToolBarName, false);
     if (!settings) {
         return Result<SharedPtr<ui::Element>>::Failure(settings.Error());
     }

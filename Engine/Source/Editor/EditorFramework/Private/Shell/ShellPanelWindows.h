@@ -20,6 +20,7 @@ public:
     Result<void> OpenInNewWindow(StringView id, Vec2 size) noexcept override;
     bool IsOpenInWindow(StringView id) const noexcept override;
     Result<bool> CloseInWindow(StringView id) noexcept override;
+    Result<bool> DrawAttention(StringView id) noexcept override;
 
 private:
     ui::DockWindowController& docks_;

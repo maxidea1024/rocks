@@ -5,6 +5,9 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 
 #include <Core/Memory/SystemAllocator.h>
+#include <InputActions/InputAction.generated.h>
+#include <InputActions/InputAction.h>
+#include <InputActions/InputActionsModule.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
@@ -72,6 +75,22 @@ struct TextureTypes {
     }
 
     ~TextureTypes() noexcept {
+        CHECK(registration.Unregister());
+        CHECK(types.Shutdown());
+    }
+
+    TypeRegistry types;
+    ModuleRegistration registration;
+};
+
+// 입력 액션 모듈 타입 표다(셸 기본 표에 있는 형식 가운데 한 모듈 것만 있는 경우).
+struct InputTypes {
+    explicit InputTypes(Allocator& allocator) noexcept
+        : types(allocator), registration(types, allocator) {
+        REQUIRE(input::RegisterInputActionsTypes(registration));
+    }
+
+    ~InputTypes() noexcept {
         CHECK(registration.Unregister());
         CHECK(types.Shutdown());
     }
@@ -476,12 +495,17 @@ TEST(ShellAssetKinds_TableRowsAreDistinctAndNamed) {
         CHECK(!Text(rows[at].displayName).IsEmpty());
         CHECK(!rows[at].icon.IsNull());
         // LevelAsset은 ShellLevels 몫, Material은 EditorMaterial 몫, StaticMesh·SkeletalMesh는
-        // EditorMesh 몫이다(겹치면 그 등록이 AlreadyExists — MaterialEditor 5.8절·MeshEditor
-        // 6.4절).
+        // EditorMesh 몫, 텍스처 다섯은 EditorTexture 몫이다(겹치면 그 등록이 AlreadyExists —
+        // MaterialEditor 5.8절·MeshEditor 6.4절·TextureEditor 7.3절).
         CHECK(rows[at].toolName != "LevelAsset");
         CHECK(rows[at].toolName != "Material");
         CHECK(rows[at].toolName != "StaticMesh");
         CHECK(rows[at].toolName != "SkeletalMesh");
+        CHECK(rows[at].toolName != "Texture2D");
+        CHECK(rows[at].toolName != "Texture2DArray");
+        CHECK(rows[at].toolName != "VolumeTexture");
+        CHECK(rows[at].toolName != "TextureCube");
+        CHECK(rows[at].toolName != "TextureCubeArray");
         for (usize other = at + 1; other < rows.Size(); ++other) {
             CHECK(rows[at].toolName != rows[other].toolName);
         }
@@ -526,30 +550,30 @@ TEST(AssetKindRegistry_Preview) {
 
 TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {
     SystemAllocator allocator;
-    TextureTypes textures(allocator);
-    AssetKindRegistry registry(allocator, &textures.types);
+    InputTypes inputs(allocator);
+    AssetKindRegistry registry(allocator, &inputs.types);
 
-    // 텍스처 모듈만 있으면 텍스처 형식만 등록되고 나머지는 Warning 뒤 빠진다.
-    usize textureRows = 0;
+    // 입력 액션 모듈만 있으면 그 형식만 등록되고 나머지는 Warning 뒤 빠진다.
+    usize inputRows = 0;
     for (const editor::ShellAssetKindRow& row : editor::ShellAssetKindRows()) {
-        auto lease = textures.types.AcquireByToolName(
+        auto lease = inputs.types.AcquireByToolName(
             Span<const char>(row.toolName.Data(), row.toolName.ByteCount()));
-        textureRows += lease ? 1 : 0;
+        inputRows += lease ? 1 : 0;
     }
 
-    REQUIRE(textureRows != 0);
+    REQUIRE(inputRows != 0);
     editor::ShellAssetKinds kinds(allocator);
-    REQUIRE(kinds.Register(registry, textures.types));
-    CHECK(kinds.Count() == textureRows);
-    CHECK(registry.Count() == textureRows);
+    REQUIRE(kinds.Register(registry, inputs.types));
+    CHECK(kinds.Count() == inputRows);
+    CHECK(registry.Count() == inputRows);
 
-    const AssetKindDesc* texture2D = registry.Find(GeneratedType<Texture2D>::Id());
-    REQUIRE(texture2D != nullptr);
-    CHECK(texture2D->displayName.SourcePattern() == "Texture");
-    CHECK((texture2D->categories & AssetCategoryBit(AssetCategory::Texture)) != 0);
-    CHECK(!texture2D->open.IsBound());
+    const AssetKindDesc* action = registry.Find(GeneratedType<input::InputAction>::Id());
+    REQUIRE(action != nullptr);
+    CHECK(action->displayName.SourcePattern() == "Input Action");
+    CHECK((action->categories & AssetCategoryBit(AssetCategory::Input)) != 0);
+    CHECK(!action->open.IsBound());
 
-    auto twice = kinds.Register(registry, textures.types);
+    auto twice = kinds.Register(registry, inputs.types);
     REQUIRE(!twice);
     CHECK(twice.Error() == ErrorCode::AlreadyExists);
 
@@ -557,13 +581,13 @@ TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {
     const usize all = kinds.Count();
     kinds.Reset();
     CHECK(registry.Count() == 0);
-    auto taken = registry.Register(MakeKind(GeneratedType<Texture2D>::Id(), "Taken"));
+    auto taken = registry.Register(MakeKind(GeneratedType<input::InputAction>::Id(), "Taken"));
     REQUIRE(taken);
-    auto clash = kinds.Register(registry, textures.types);
+    auto clash = kinds.Register(registry, inputs.types);
     REQUIRE(clash);
     CHECK(kinds.Count() == all - 1);
     CHECK(registry.Count() == all);
-    const AssetKindDesc* kept = registry.Find(GeneratedType<Texture2D>::Id());
+    const AssetKindDesc* kept = registry.Find(GeneratedType<input::InputAction>::Id());
     REQUIRE(kept != nullptr);
     CHECK(kept->displayName.SourcePattern() == "Taken");
 }

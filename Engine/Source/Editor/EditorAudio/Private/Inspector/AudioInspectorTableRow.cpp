@@ -216,7 +216,9 @@ Result<void> AudioInspectorTableRow::OnPaint(ui::PaintList& list, int32 layer) c
         }
 
         const ui::StyleBrush icon = ui::StyleBrush::Svg(
-            cell.icon, CellIconSize, cell.on ? ui::ThemeSlot::Primary : ui::ThemeSlot::White25);
+            cell.icon, CellIconSize,
+            cell.on ? (selected_ ? ui::ThemeSlot::White : ui::ThemeSlot::Primary)
+                    : ui::ThemeSlot::White25);
         auto painted =
             list.TryAddBrush(IconGeometry(column), icon.Resolve(list.Theme(), list.ColorContext()),
                              LinearColor{1, 1, 1, 1}, layer);

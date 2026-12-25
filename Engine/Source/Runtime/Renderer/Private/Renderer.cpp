@@ -214,8 +214,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return reserved;
     }
 
-    // 23.4절 적용 순서: profile 추가·갱신(32.6.5절) → SVT 추가(48.8절 2) → 머티리얼 추가·갱신 →
-    // 메시 추가 → 장면(인스턴스 제거·추가·변환·플래그·머티리얼 배정) → 메시 제거 → 머티리얼 제거
+    // 23.4절 적용 순서: profile 추가·갱신(32.6.5절) → SVT 추가(48.8절 2) → 머티리얼 추가·교체·갱신
+    // → 메시 추가 → 장면(인스턴스 제거·추가·변환·플래그·머티리얼 배정) → 메시 제거 → 머티리얼 제거
     // → SVT 제거 → profile 제거.
     const uint64 frame = frameNumber;
     if (auto updated = AddAndUpdateProfiles(packet.changes); !updated) {
@@ -523,6 +523,32 @@ Result<void> Renderer::AddAndUpdateMaterials(const SceneChangeList& changes) noe
         Log::Error(LogRenderer,
                    "Render material add ignored for material {Index}:{Generation}: {Error}",
                    add.id.slot.index, add.id.slot.generation, ErrorCodeName(added.Error()));
+    }
+
+    Result<void> replaces = Result<void>::Success();
+    for (const RenderMaterialAdd& replace : changes.materialReplaces) {
+        auto replaced = materials_.Replace(replace.id, replace.desc);
+        if (replaced) {
+            continue;
+        }
+
+        // 보낸 쪽은 바뀐 줄 알고 옛 쿠킹 데이터를 곧 놓는다. 빌린 데이터를 남기지 않는다(메모리가
+        // 모자라도 남은 항목까지 모두 본다).
+        materials_.DropContent(replace.id);
+        Log::Error(LogRenderer,
+                   "Render material replace failed for material {Index}:{Generation}: {Error}; the "
+                   "engine default material is drawn instead",
+                   replace.id.slot.index, replace.id.slot.generation,
+                   ErrorCodeName(replaced.Error()));
+        if (replaced.Error() != ErrorCode::OutOfMemory) {
+            ++materialContractViolations_;
+        } else if (replaces) {
+            replaces = Move(replaced);
+        }
+    }
+
+    if (!replaces) {
+        return replaces;
     }
 
     for (const RenderMaterialUpdate& update : changes.materialUpdates) {

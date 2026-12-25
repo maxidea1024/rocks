@@ -328,14 +328,18 @@ public:
     }
 
     Result<void> Comment(JsonValue value, CommentBox& comment) noexcept {
-        static constexpr StringView Keys[] = {"id",     "x",    "y",     "width",
-                                              "height", "text", "color", "fontSize"};
+        static constexpr StringView Keys[] = {"id",         "x",          "y",
+                                              "width",      "height",     "text",
+                                              "color",      "fontSize",   "moveContents",
+                                              "showBubble", "colorBubble"};
         if (auto checked = Object(value, Keys); !checked) {
             return checked;
         }
 
-        // 주석 상자의 키는 모두 필수다.
-        for (const StringView& key : Keys) {
+        // 앞의 여덟 키는 필수이고 뒤의 표시 설정 셋은 선택이다(없으면 기본값 — GD-V88).
+        static constexpr usize RequiredKeys = 8;
+        for (usize index = 0; index < RequiredKeys; ++index) {
+            const StringView key = Keys[index];
             if (auto present = Require(value, key); !present) {
                 return Result<void>::Failure(present.Error());
             }
@@ -374,7 +378,26 @@ public:
             }
         }
 
-        return ReadU32(value.Find("fontSize"), comment.fontSize);
+        if (auto read = ReadU32(value.Find("fontSize"), comment.fontSize); !read) {
+            return read;
+        }
+
+        if (auto read =
+                Optional(value, "moveContents",
+                         [&](JsonValue v) noexcept { return ReadBool(v, comment.moveContents); });
+            !read) {
+            return read;
+        }
+
+        if (auto read =
+                Optional(value, "showBubble",
+                         [&](JsonValue v) noexcept { return ReadBool(v, comment.showBubble); });
+            !read) {
+            return read;
+        }
+
+        return Optional(value, "colorBubble",
+                        [&](JsonValue v) noexcept { return ReadBool(v, comment.colorBubble); });
     }
 
     Result<void> BookmarkValue(JsonValue value, Bookmark& bookmark) noexcept {

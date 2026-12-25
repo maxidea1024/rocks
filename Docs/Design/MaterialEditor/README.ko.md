@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-23, 개정 25. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-25, 개정 49. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -18,12 +18,18 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [04-Stages](04-Stages.ko.md) | 단계 ME0–ME9, 선행·막힘, 완료 기준, 화면 확인, 창 상태 표시줄 |
 | [05-ME1Details](05-ME1Details/README.ko.md) | ME1 세부: 하위 단계 ME1a–ME1d, 탭 줄 숨김, 저장 전 hook 테이블, 그래프 세션 닫기·셸 소유, 공개 에셋 편집기 host API(창 틀·메뉴·창마다 서랍·배치), EditorMaterial 모듈, 일반 에셋 만들기, 다른 세션 요청, 시험 |
 | [06-Preview](06-Preview.ko.md) | 3D 미리보기: 도형과 고른 메시, 처음 도형, 안내 글, 툴바 묶음, 설정 |
+| [07-NodeDetails](07-NodeDetails.ko.md) | 노드 속성(ME2): 대리 객체, undo, 기준값, 에셋 참조 칸, 끄는 동안 반영, 하위 단계 |
+| [08-OutputNodePins](08-OutputNodePins.ko.md) | 결과 노드 핀: 설정과 연결에 따라 보이는 핀·흐린 핀·이름·툴팁, Make·Break Attributes 노드(MEP1–MEP11) |
+| [09-Palette](09-Palette.ko.md) | ME3: Palette 탭, 키로 노드 만들기, 새 노드의 첫 값, Paste Here(MEN1–MEN9) |
+| [10-Find](10-Find.ko.md) | ME4: Find Results 탭, 머티리얼 검색 글, 함수 안 찾기(MEF1–MEF7) |
+| [11-Stats](11-Stats.ko.md) | ME5: 편집 중 번역, Stats 탭, 진단과 노드 표지, 통계 줄, 셰이더 컴파일 오류(MES1–MES17) |
+| [12-ApplyAndLiveUpdate](12-ApplyAndLiveUpdate.ko.md) | ME6: Apply·Live Update·닫기 물음, 미리보기 에셋, 노드 미리보기(MED27–MED32) |
 
 ## 요약
 
 - **창 하나에 UE 배치.** 에셋을 열면 에셋마다 새 창 하나가 열린다. 창 안은 독 영역이고 기본 배치는 UE v17과 같다.
   - 왼쪽 기둥: 위 미리보기(Viewport), 아래 Details·Parameters·Overview 탭
-  - 가운데: 그래프, 그 아래 Platform Stats·Stats·Find Results 탭(ME5부터)
+  - 가운데: 그래프, 그 아래 Platform Stats·Stats·Find Results 탭(ME4부터)
   - 오른쪽 옆줄(sidebar): Palette
 - **툴바.** UE 묶음 순서 그대로다: 에셋(Save·Browse) → 머티리얼(Apply·Search·Home·Hierarchy·Live Update) → 그래프(Clean Graph·Preview State·Hide Unrelated) → 통계(Stats·Platform Stats). 창 메뉴 막대는 UE 에셋 편집기와 같은 File·Edit·Asset·Window·Tools·Help다.
 - **편집기 틀은 공개 host.** 셸의 일반 에셋 창을 공개 에셋 편집기 host(`ShellExtensions::RegisterAssetEditor`)로 일반화하고, EditorMaterial이 머티리얼 종류와 편집기를 등록한다(2장 MED1·MED1a).
@@ -69,3 +75,25 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 25 | 2026-12-23 | 편집기 등록 하나를 여러 타입이 나눠 쓴다(5.7절 세부 2 — 텍스처 편집기): `RegisterAssetEditor(Span<const TypeId>, …)`, 등록이 빠질 때 알림은 등록마다 한 번이고 타입 목록을 받는다 |
 | 26 | 2026-12-23 | 6장 미리보기(AP5 — Strata 48.8절): 쿠킹한 에셋을 그대로 그림, 도형은 사용자 설정, 처음 도형은 `preview.mesh`, 그릴 수 없으면 까닭 글, 도형 콤보 |
 | 27 | 2026-12-23 | 5.4절: 저장하지 않고 쓰는 쪽이 부르는 `AssetEditing::PrepareWrite`(앞검사와 hook — Strata 50장 개정 3) |
+| 28 | 2026-12-23 | 7장 노드 속성(ME2 세부) — Inspector struct 값 대상 대신 대리 객체(MED19, Strata STD129와 같은 길), 기준값은 새 노드의 값, 에셋 참조 칸, 끄는 동안 반영, 하위 단계 ME2a–ME2d. MED6·4장 ME2 줄을 맞춤 |
+| 29 | 2026-12-23 | ME2a 구현(7장 개정 2): `GraphNodeEditing`이 노드마다 문서 바이트와 다시 쓴 바이트를 따로 기억함, 거절 통지 `SetOnRejected`, MED26(설명을 쓰면 말풍선이 켜짐) |
+| 30 | 2026-12-23 | ME2b 구현(7장 개정 3): 새 노드 기준값과 되돌리기, `InspectorTargets::defaults`, `AssetDetailsContent::retarget`, 그래프 선택을 Details가 따라감, self-check `MaterialNodeDetails` |
+| 31 | 2026-12-23 | ME2c 구현(7장 개정 4): 에셋 참조 칸(형은 노드 정의의 역할이 정함, `expectedClass`는 `Edit`). ME2a·ME2b 리뷰 반영: 파라미터 이름처럼 노드마다 따로 정하는 필드는 되돌리기 화살표가 없음(`NodeIdentityFields`), 끌기 중 되돌리기는 `Busy`, 섞인 선택은 self-check로 확인 |
+| 32 | 2026-12-23 | ME2d 구현(7장 개정 5 — ME2 끝): Details에서 값을 끄는 동안 노드가 따라 바뀌고 놓으면 undo 하나. ME2c 리뷰 반영: 곡선 atlas 행의 곡선과 Layer Stack 배열도 에셋을 고를 수 있음 |
+| 33 | 2026-12-24 | 결과 노드 핀(8장): 사용자 지적으로, 결과 노드와 Make·Break Attributes 노드가 UE처럼 설정과 연결에 따라 필요한 핀만 보임. 쓰이지 않는 핀은 흐림 |
+| 34 | 2026-12-24 | 4.1a절 추가: UE 머티리얼 에디터의 탭마다 들어가는 단계(사용자 확정 — 순서는 그대로, 탭은 모두 구현) |
+| 35 | 2026-12-24 | MED2: 에셋 편집기 창의 첫 크기를 1000×600에서 작업 영역의 65%로 바로잡음(UE 주 배치의 창 크기) |
+| 36 | 2026-12-24 | 핀 세부를 UE와 대조해 맞춤(8장 MEP5·MEP10·MEP11): 다른 노드의 입력 이름을 UE처럼 짧게, 이름 없는 핀은 빈칸, 색 핀의 값 상자는 색 칸 |
+| 37 | 2026-12-24 | ME3 설계(9장 — ME3a–ME3c) |
+| 38 | 2026-12-24 | ME3a1 리뷰 반영: 함수 호출 입력은 이름 뒤에 타입(MEP10), 모르는 속성의 핀은 키를 보임, DynamicParameter가 여럿일 때와 이름을 덜 적었을 때의 규칙(MEN6) |
+| 39 | 2026-12-24 | ME3a2 세부(9장 MEN7·MEN7a): 고른 에셋을 새 노드에 넣기, 에셋을 바꿀 때 샘플러 종류와 함수 핀 맞추기 |
+| 40 | 2026-12-24 | ME3b 세부(9장 MEN2a–MEN2c): 노드 메뉴와 Palette의 머티리얼 함수 항목, 함수의 색인 태그. New Comment를 끌어 놓을 때도 선택을 감싼다 |
+| 41 | 2026-12-25 | ME3c 세부(9장 MEN4·MEN9): 노드 키의 명령 셋과 단축키 범주, 여기에 붙이기 |
+| 42 | 2026-12-25 | ME4 세부(10장 MEF1–MEF7): Find Results 탭, Search 명령, 머티리얼 검색 글, 함수 안 찾기. 보기 북마크는 NodeGraph GD-V120 |
+| 43 | 2026-12-25 | ME4 구현에 맞춤(10장 MEF3·MEF4): 노드의 이름과 찾기만 하는 글을 나눔, 읽지 못하는 속성과 함수, 함수 안에서 보는 것 |
+| 44 | 2026-12-25 | ME5 설계(11장 MES1–MES12): 쿠킹과 같은 함수로 편집 중 그래프를 번역, Stats 탭과 진단, 통계 줄. Apply는 Live Update와 함께 ME6으로 옮김 |
+| 45 | 2026-12-25 | ME5a 구현에 맞춤(11장 MES1·MES2·MES4·MES8): 대상 프로필은 셸이 줌, 의존 에셋의 변경은 패키지 상태로 앎, 프레임 확장으로 갱신, 옆줄에 접힌 Stats 탭은 저절로 열지 않음, 번역 시간은 `MaterialBench`로 잼 |
+| 46 | 2026-12-25 | ME5b 셰이더 컴파일 오류(11.6절 MES13–MES17): 개발 셰이더 공급자가 묶음마다 실패를 올리고, 생성 원문의 줄로 노드를 찾음. ME5a 리뷰 반영(11.2절): 노드 속성도 견줌, 함수 인스턴스의 부모, 빠진 입력의 핀 이름, 진단하지 못했을 때의 빈 글 |
+| 47 | 2026-12-25 | ME6 설계(12장 MED27–MED32): 편집은 미리보기 에셋에만 보이고 Apply·Save가 레벨에 보임(Strata STD318을 뒤집음), 닫기 물음, Live Update, 단계 ME6a–ME6e. 미리보기 관리자를 따로 두지 않음 |
+| 48 | 2026-12-25 | ME6a 구현(12장 개정 2): Apply 단추, 닫기·저장 물음, Live Update의 Preview Material. No의 되돌리기는 답한 자리에서 하고 실행 취소로 되살림(MED30), Save All은 묻지 않음 |
+| 49 | 2026-12-25 | ME6a 리뷰 반영(12장 개정 3): undo로 저장된 상태에 돌아온 미리보기의 참조 목록, 끊긴 import의 Apply는 실패로 알림, 되돌리기 실패 안내 |

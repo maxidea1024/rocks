@@ -1,5 +1,6 @@
 #include "ShellAssetEditors.h"
 
+#include "EditorWindowSize.h"
 #include "ShellAssetEditing.h"
 #include "ShellAssetReimport.h"
 #include "ShellProgress.h"
@@ -78,9 +79,9 @@ ShellAssetEditors::ShellAssetEditors(Allocator& allocator, ShellAssetEditing& ed
                                      const PanelLabelFactory& makeLabel,
                                      const ui::CommandSet& generic,
                                      const ui::CommandSet& assetEditor,
-                                     const ui::BindingManager& bindings,
-                                     SharedPtr<ui::TextShaper> shaper, ShellAssetBrowsing* browsing,
-                                     bool hidden, const AssetEditorPreviewArgs& preview) noexcept
+                                     ui::BindingManager& bindings, SharedPtr<ui::TextShaper> shaper,
+                                     ShellAssetBrowsing* browsing, bool hidden,
+                                     const AssetEditorPreviewArgs& preview) noexcept
     : allocator_(allocator), editing_(editing), extensions_(extensions), menus_(menus),
       makeLabel_(makeLabel), generic_(generic), assetEditor_(assetEditor), bindings_(bindings),
       shaper_(Move(shaper)), browsing_(browsing), preview_(preview), layoutDirectory_(allocator),
@@ -366,6 +367,12 @@ Result<void> ShellAssetEditors::OpenNew(AssetId id) noexcept {
         (void)extensions_.AssetEditorWindowSize(entry.editorType, desc.width, desc.height);
     }
 
+    if (desc.width == 0) {
+        const Vec2 size = EditorWindowSize(primary_->NativeWindow());
+        desc.width = static_cast<uint32>(size.x);
+        desc.height = static_cast<uint32>(size.y);
+    }
+
     desc.visible = !hidden_;
     desc.icons = windows_->WindowIcons();
     // 주 창 위의 편집 창이다(owner — 작업 표시줄 단추 없음). 크기를 바꾸고 최소화·최대화한다.
@@ -457,6 +464,7 @@ Result<void> ShellAssetEditors::MakeContent(Entry& entry, ObjectHandle object) n
                                    .assets = &editing_.Assets(),
                                    .browsing = browsing_,
                                    .kinds = kinds_,
+                                   .thumbnails = thumbnails_,
                                    .shaper = shaper_};
     if (entry.editorType == TypeId{}) {
         // 기본 공장이다(세부 3 — 창 명령 목록·독 영역 없음).
@@ -465,7 +473,27 @@ Result<void> ShellAssetEditors::MakeContent(Entry& entry, ObjectHandle object) n
             return Result<void>::Failure(made.Error());
         }
 
-        entry.content = AssetEditorContent{.element = Move(made.Value().element),
+        // 독 영역이 없는 창이라 내용 바탕을 여기서 칠한다(다른 편집기의 Details 탭과 같은 Panel).
+        auto panel = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+        Result<void> filled =
+            panel ? Result<void>::Success() : Result<void>::Failure(panel.Error());
+        if (filled) {
+            filled = panel.Value()->SetStyleBrush(ui::StyleBrush::Color(ui::ThemeSlot::Panel));
+        }
+
+        if (filled) {
+            filled = panel.Value()->TryAddChild(made.Value().element);
+        }
+
+        if (!filled) {
+            if (made.Value().release.IsBound()) {
+                made.Value().release.Execute();
+            }
+
+            return filled;
+        }
+
+        entry.content = AssetEditorContent{.element = Move(panel.Value()),
                                            .release = Move(made.Value().release),
                                            .lease = Move(made.Value().lease)};
         return Result<void>::Success();
@@ -492,6 +520,9 @@ Result<void> ShellAssetEditors::MakeContent(Entry& entry, ObjectHandle object) n
                                                        .toolBar = entry.toolBar.View(),
                                                        .window = &entry,
                                                        .reimport = entry.reimport.Get(),
+                                                       .assetEvents = assetEvents_,
+                                                       .hostProfile = hostProfile_,
+                                                       .appliedEdits = appliedEdits_,
                                                        .preview = preview_});
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -600,8 +631,13 @@ Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) 
     SharedPtr<ui::DrawerBar> drawerBar;
     UniquePtr<ShellDrawers> drawers;
     if (services_.panels != nullptr && services_.mainFrame != nullptr) {
-        auto bar = SharedPtr<ui::DrawerBar>::TryMake(allocator_, allocator_, shaper_,
-                                                     ui::DefaultDrawerStyle());
+        auto drawerStyle = MakeShellDrawerStyle(*services_.resources);
+        if (!drawerStyle) {
+            return Result<SharedPtr<ui::Element>>::Failure(drawerStyle.Error());
+        }
+
+        auto bar =
+            SharedPtr<ui::DrawerBar>::TryMake(allocator_, allocator_, shaper_, drawerStyle.Value());
         if (!bar) {
             return Result<SharedPtr<ui::Element>>::Failure(bar.Error());
         }
@@ -613,7 +649,7 @@ Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) 
             return Result<SharedPtr<ui::Element>>::Failure(made.Error());
         }
 
-        if (auto log = made.Value()->AddOutputLog(ShellOutputLogPanelId); !log) {
+        if (auto log = made.Value()->AddOutputLog(ShellOutputLogPanelId, services_.console); !log) {
             return Result<SharedPtr<ui::Element>>::Failure(log.Error());
         }
 
@@ -767,6 +803,10 @@ Result<void> ShellAssetEditors::BuildWindowBars(Entry& entry) noexcept {
     ui::Application& app = entry.window->App();
     if (ready) {
         ready = toolBar.Build(app, entry.toolBar.View(), entry.toolBarHost);
+    }
+
+    if (ready) {
+        ready = status.Value()->SetStyleName(ui::StatusBarToolBarStyleName);
     }
 
     if (ready) {
@@ -1090,19 +1130,22 @@ void ShellAssetEditors::OnAssetDetailsReleasing() noexcept {
     }
 }
 
-void ShellAssetEditors::OnAssetEditorReleasing(TypeId type) noexcept {
+void ShellAssetEditors::OnAssetEditorReleasing(Span<const TypeId> types) noexcept {
     // 편집기 등록이 빠진다(세부 2): 그 편집기 창들의 내용을 놓고 문서를 닫고 창을 닫는다. 메뉴는
     // 창이 다 빠진 뒤 Tick이 놓는다(열린 막대가 사라진 메뉴로 다시 짓지 않게).
     for (UniquePtr<Entry>& entry : entries_) {
-        if (entry->editorType == type) {
-            ReleaseDocument(*entry);
-            entry->closing = true;
+        for (const TypeId type : types) {
+            if (entry->editorType == type) {
+                ReleaseDocument(*entry);
+                entry->closing = true;
+                break;
+            }
         }
     }
 
     // 저장을 마친 배치 파일은 놓는다 — 같은 이름으로 다시 등록하면 그 판으로 새로 만든다(옛 창이
-    // 닫히는 중이라 메뉴 기록이 남아 있어도).
-    const StringView name = extensions_.AssetEditorName(type);
+    // 닫히는 중이라 메뉴 기록이 남아 있어도). 이름은 types의 어느 타입으로 찾아도 같다.
+    const StringView name = types.IsEmpty() ? StringView() : extensions_.AssetEditorName(types[0]);
     for (UniquePtr<EditorMenus>& menus : editorMenus_) {
         if (menus->name.View() == name) {
             menus->layout.Reset();
@@ -1121,6 +1164,11 @@ void ShellAssetEditors::ReleaseContent(Entry& entry) noexcept {
 
     entry.content.hasUnapplied = {};
     entry.content.confirmClose = {};
+    entry.content.confirmSave = {};
+    if (askingSave_ == &entry) {
+        askingSave_ = nullptr;
+    }
+
     // 배치는 내용을 놓기 전에 한 번 저장한다(창 닫기·패키지 닫기·편집기 등록 놓기·셸 끝).
     SaveLayout(entry);
     if (entry.content.release.IsBound()) {
@@ -1273,10 +1321,54 @@ bool ShellAssetEditors::CanStep(AssetId id, bool undo) const noexcept {
 }
 
 void ShellAssetEditors::Save(AssetId id) noexcept {
-    if (FindEntry(id) == nullptr) {
+    Entry* entry = FindEntry(id);
+    if (entry == nullptr) {
         return;
     }
 
+    if (!entry->content.confirmSave.IsBound()) {
+        SaveNow(id);
+        return;
+    }
+
+    if (IsPrompting() || askingSave_ != nullptr) {
+        Log::Info(LogEditorFramework, "A question is already open; the save request is ignored");
+        return;
+    }
+
+    const uint64 ticket = ++saveTicket_;
+    askingSave_ = entry;
+    ShellAssetEditors* self = this;
+    auto asked = entry->content.confirmSave.Execute(AssetEditorCloseReply::CreateLambda(
+        [self, ticket](bool save) noexcept { self->AnswerSave(ticket, save); }));
+    if (asked) {
+        return;
+    }
+
+    if (askingSave_ == entry && saveTicket_ == ticket) {
+        askingSave_ = nullptr;
+    }
+
+    Log::Error(LogEditorFramework,
+               "The asset {Id} is not saved because its editor could not ask first ({Error})", id,
+               ErrorCodeName(asked.Error()));
+    ShowError(AssetEditorFailureText(AssetEditorSaveFailedText, asked.Error(), {}));
+}
+
+void ShellAssetEditors::AnswerSave(uint64 ticket, bool save) noexcept {
+    // 창이 닫힌 뒤나 두 번째로 온 답은 버린다.
+    if (askingSave_ == nullptr || ticket != saveTicket_) {
+        return;
+    }
+
+    const AssetId id = askingSave_->id;
+    askingSave_ = nullptr;
+    if (save) {
+        SaveNow(id);
+    }
+}
+
+void ShellAssetEditors::SaveNow(AssetId id) noexcept {
     AssetDiagnostic failure;
     Array<AssetId> also(allocator_);
     auto saved = editing_.Save(id, &failure, &also);

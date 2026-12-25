@@ -154,6 +154,15 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
         }
 
         if (added) {
+            added = mainFrame_.Add(
+                MainFrameConsoleCommand, Loc("Shell.Commands.Console", "Open Console Command Box"),
+                Loc("Shell.Commands.ConsoleToolTip",
+                    "Moves the keyboard to the console command box in the status bar, then opens "
+                    "the Output Log drawer, then closes it"),
+                {.primary = ConsoleChord, .secondary = {}}, MainFrameCommandCategory);
+        }
+
+        if (added) {
             added = assetEditor_.Add(AssetEditorSaveCommand, ui::CommonText::Save,
                                      Loc("Shell.Commands.SaveAssetToolTip", "Saves this asset"),
                                      {.primary = SaveAssetChord, .secondary = {}},

@@ -1393,6 +1393,12 @@ void SkinnedMeshComponent::OnMeshReady(const ComponentAssetReady& ready) noexcep
         }
     }
 
+    // 새 판을 읽지 못하면 옛 사본을 쥔 채 옛 판으로 돌아간다(로더가 Error를 남긴다).
+    if (error != ErrorCode::None && ready.refreshed) {
+        ready.loader->KeepCurrentVersion(ready, error);
+        return;
+    }
+
     // 2) 범위를 나와 World 범위에서 넣는다. 컴포넌트가 이미 사라졌으면 With가 실패한다(무동작).
     (void)ready.world->With<SkinnedMeshComponent>(
         ready.component, [&](SkinnedMeshComponent& component) noexcept {

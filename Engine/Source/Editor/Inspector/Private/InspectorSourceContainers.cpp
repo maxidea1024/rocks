@@ -185,8 +185,10 @@ Result<void> InspectorSource::Rebuild() noexcept {
         return copied;
     }
 
-    const InspectorTargets targets{
-        .document = document_, .commands = commands_, .objects = kept.View()};
+    const InspectorTargets targets{.document = document_,
+                                   .commands = commands_,
+                                   .objects = kept.View(),
+                                   .defaults = targetDefaults_};
     return SetTargets(targets);
 }
 

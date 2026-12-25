@@ -8,6 +8,7 @@
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -15,7 +16,7 @@
 // 계층(다른 레벨·부모 없음은 뿌리), Item Label 정렬(대소문자 무시·오름·내림·같은 값은 Spawn 순)과
 // Type 정렬, 거르기(맞는 항목의 조상이 든다·수), 다시 만들기 뒤 키 안정(0 아님·유일·파괴 대기
 // 빠짐), 빈 label은 타입 이름, 레벨 없음, World 줄 표지(41장 41.4절 1 — 키 겹침 없음·거르기 중
-// 남음·항목 타입).
+// 남음·항목 타입), Actor 폴더(46.5절 — 먼저 정렬·부착이 폴더보다 먼저·거르기·수·키·눈·안의 것).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -120,6 +121,23 @@ struct Fixture {
         auto root =
             world->With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
         return root ? root.Value() : ObjectHandle{};
+    }
+
+    // 레벨 폴더를 바로 넣고 그 안에 actors를 둔다(편집 명령 없이).
+    bool Folder(const Guid& id, StringView label, const Guid& parent,
+                Span<const ObjectHandle> actors = {}) noexcept {
+        auto added = world->With<rocks::Level>(Level(), [&](rocks::Level& level) noexcept {
+            return level.AddFolder(id, label, parent);
+        });
+        for (const ObjectHandle actor : actors) {
+            auto set =
+                world->With<Actor>(actor, [&](Actor& value) noexcept { value.SetFolderId(id); });
+            if (!set) {
+                return false;
+            }
+        }
+
+        return added.IsOk();
     }
 
     // child 루트를 parent 루트에 붙인다.
@@ -252,6 +270,64 @@ TEST(OutlinerModel_SortsByLabelAndType) {
     CHECK(RootLabel(model, lampFirst ? 2 : 1) == "gamma");
 }
 
+// 보이기 눈(Docs/Design/RocksStrata 44.4.2절 4): 숨김을 다시 읽고, 보임 정렬은 숨긴 것 먼저이며
+// 같은 값은 방향과 무관하게 이름 오름이다. World 줄은 뿌리 하나라도 보이면 보임이고, 자손 모으기는
+// 거르기에 든 것만 낸다.
+TEST(OutlinerModel_VisibilitySortsAndCollects) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle room = fixture.Spawn("Room");
+    const ObjectHandle lamp = fixture.Spawn("Lamp");
+    const ObjectHandle bulb = fixture.Spawn("Bulb");
+    const ObjectHandle floor = fixture.Spawn("Floor");
+    REQUIRE(!room.IsNull() && !lamp.IsNull() && !bulb.IsNull() && !floor.IsNull());
+    REQUIRE(fixture.Attach(lamp, room));
+    REQUIRE(fixture.Attach(bulb, lamp));
+    const auto hide = [&](ObjectHandle actor, bool hidden) noexcept {
+        return fixture.world
+            ->With<Actor>(
+                actor,
+                [hidden](Actor& value) noexcept { value.SetTemporarilyHiddenInEditor(hidden); })
+            .IsOk();
+    };
+
+    OutlinerModel model(fixture.allocator);
+    // 빈 모델은 숨긴 것이 없다.
+    CHECK(model.IsWorldVisible());
+    REQUIRE(hide(floor, true));
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
+    CHECK(model.Item(model.FindByActor(floor)).hidden);
+    CHECK(!model.Item(model.FindByActor(room)).hidden);
+    CHECK(model.IsWorldVisible());
+    CHECK(!model.RefreshVisibility(*fixture.world));
+
+    REQUIRE(model.SetSort(OutlinerSortColumn::Visibility, true).IsOk());
+    CHECK(RootLabel(model, 0) == "Floor");
+    CHECK(RootLabel(model, 1) == "Room");
+    REQUIRE(model.SetSort(OutlinerSortColumn::Visibility, false).IsOk());
+    CHECK(RootLabel(model, 0) == "Room");
+    REQUIRE(hide(room, true));
+    CHECK(model.RefreshVisibility(*fixture.world));
+    CHECK(!model.IsWorldVisible());
+    REQUIRE(model.SetSort(OutlinerSortColumn::Visibility, false).IsOk());
+    CHECK(RootLabel(model, 0) == "Floor");
+    CHECK(RootLabel(model, 1) == "Room");
+
+    Array<ObjectHandle> actors(fixture.allocator);
+    REQUIRE(model.AppendSubtree(model.FindByActor(room), actors).IsOk());
+    REQUIRE(actors.Size() == 3u);
+    CHECK(actors[0] == room);
+    CHECK(actors[1] == lamp);
+    CHECK(actors[2] == bulb);
+    CHECK(model.AppendSubtree(OutlinerNoItem, actors).IsOk());
+    CHECK(actors.Size() == 3u);
+
+    REQUIRE(model.SetFilter("lamp").IsOk());
+    actors.Clear();
+    REQUIRE(model.AppendSubtree(model.FindByActor(room), actors).IsOk());
+    CHECK(actors.Size() == 2u);
+}
+
 TEST(OutlinerModel_FilterKeepsAncestors) {
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -375,6 +451,201 @@ TEST(OutlinerModel_OtherLevelListsNothing) {
     CHECK(model.CountActors().total == 0u);
     model.Clear();
     CHECK(model.ItemCount() == 0u);
+}
+
+// Actor 폴더(46.5절 — UE FActorFolderTreeItem): 폴더는 정렬 방향과 무관하게 먼저이고, 부착 부모가
+// 폴더보다 앞서며, 없는 폴더의 Actor는 뿌리다. 수는 Actor만 세고 키는 다시 만들어도 같다.
+TEST(OutlinerModel_FoldersComeFirst) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle apple = fixture.Spawn("Apple");
+    const ObjectHandle inside = fixture.Spawn("Inside");
+    const ObjectHandle child = fixture.Spawn("Child");
+    const ObjectHandle lost = fixture.Spawn("Lost");
+    REQUIRE(!apple.IsNull() && !inside.IsNull() && !child.IsNull() && !lost.IsNull());
+    REQUIRE(fixture.Attach(child, inside));
+    constexpr Guid Props{1, 1};
+    constexpr Guid Zoo{1, 2};
+    constexpr Guid Small{1, 3};
+    constexpr Guid Missing{1, 9};
+    // 부착된 child에도 폴더를 적는다 — 부모 밑에 남는다.
+    const ObjectHandle inProps[] = {inside, child};
+    REQUIRE(fixture.Folder(Zoo, "Zoo", Guid{}));
+    REQUIRE(fixture.Folder(Props, "Props", Guid{}, inProps));
+    REQUIRE(fixture.Folder(Small, "Small", Props));
+    REQUIRE(fixture.world->With<Actor>(lost,
+                                       [&](Actor& value) noexcept { value.SetFolderId(Missing); }));
+
+    OutlinerModel model(fixture.allocator);
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
+    REQUIRE(model.RootCount() == 4u);
+    CHECK(RootLabel(model, 0) == "Props");
+    CHECK(RootLabel(model, 1) == "Zoo");
+    CHECK(RootLabel(model, 2) == "Apple");
+    CHECK(RootLabel(model, 3) == "Lost");
+    const uint32 props = model.FindByFolder(Props);
+    REQUIRE(model.IsFolder(props));
+    CHECK(!model.IsActor(props));
+    CHECK(model.IsActor(model.FindByActor(apple)));
+    CHECK(!model.IsFolder(OutlinerNoItem));
+    CHECK(model.FindByFolder(Missing) == OutlinerNoItem);
+    CHECK(model.FindByFolder(Guid{}) == OutlinerNoItem);
+    REQUIRE(model.ChildCount(props) == 2u);
+    CHECK(model.ChildAt(props, 0) == model.FindByFolder(Small));
+    CHECK(model.ChildAt(props, 1) == model.FindByActor(inside));
+    CHECK(model.Item(model.FindByActor(child)).parent == model.FindByActor(inside));
+    CHECK(model.CountActors().total == 4u);
+    CHECK(model.CountActors().shown == 4u);
+
+    // 내림이면 폴더끼리·Actor끼리만 뒤집힌다.
+    REQUIRE(model.SetSort(OutlinerSortColumn::Label, false).IsOk());
+    CHECK(RootLabel(model, 0) == "Zoo");
+    CHECK(RootLabel(model, 1) == "Props");
+    CHECK(RootLabel(model, 2) == "Lost");
+    CHECK(RootLabel(model, 3) == "Apple");
+
+    // 폴더 이름을 바꾸고 하나를 지워도 키가 같다(펼침이 이어진다).
+    const uint64 propsKey = model.Item(props).key;
+    const uint64 insideKey = model.Item(model.FindByActor(inside)).key;
+    CHECK(propsKey != 0u);
+    REQUIRE(fixture.world->With<Level>(fixture.Level(), [&](Level& level) noexcept {
+        if (auto renamed = level.SetFolderLabel(Props, "Renamed"); !renamed) {
+            return renamed;
+        }
+
+        return level.RemoveFolder(Zoo);
+    }));
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
+    REQUIRE(model.FindByKey(propsKey) == model.FindByFolder(Props));
+    CHECK(model.Item(model.FindByKey(propsKey)).label.View() == "Renamed");
+    CHECK(model.FindByKey(insideKey) == model.FindByActor(inside));
+    CHECK(model.FindByFolder(Zoo) == OutlinerNoItem);
+
+    // 레벨이 없으면 폴더도 없다.
+    REQUIRE(model.Rebuild(*fixture.world, ObjectHandle{}, OutlinerTestLevelName).IsOk());
+    CHECK(model.ItemCount() == 0u);
+    CHECK(model.Folders().Folders().IsEmpty());
+}
+
+// 폴더 거르기·눈·안의 것(46.5절): 맞는 Actor의 폴더 조상이 들고, 이름이 맞는 폴더는 안의 것을
+// 끌고 오지 않는다. 폴더의 눈은 안의 보이는 Actor가 하나라도 있으면 켜지고 빈 폴더는 눈이 없다.
+TEST(OutlinerModel_FolderFilterEyeAndContents) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle lamp = fixture.Spawn("Lamp");
+    const ObjectHandle bulb = fixture.Spawn("Bulb");
+    const ObjectHandle chair = fixture.Spawn("Chair");
+    REQUIRE(!lamp.IsNull() && !bulb.IsNull() && !chair.IsNull());
+    REQUIRE(fixture.Attach(bulb, lamp));
+    constexpr Guid Room{2, 1};
+    constexpr Guid Lights{2, 2};
+    constexpr Guid Empty{2, 3};
+    const ObjectHandle inRoom[] = {chair};
+    const ObjectHandle inLights[] = {lamp, bulb};
+    REQUIRE(fixture.Folder(Room, "Room", Guid{}, inRoom));
+    REQUIRE(fixture.Folder(Lights, "Lights", Room, inLights));
+    REQUIRE(fixture.Folder(Empty, "Empty", Guid{}));
+
+    OutlinerModel model(fixture.allocator);
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
+    const uint32 room = model.FindByFolder(Room);
+    const uint32 lights = model.FindByFolder(Lights);
+    const uint32 empty = model.FindByFolder(Empty);
+    CHECK(model.Item(room).containsActors);
+    CHECK(model.Item(lights).containsActors);
+    CHECK(!model.Item(empty).containsActors);
+    CHECK(!model.Item(empty).hidden);
+
+    // 안의 것: 바로 아래는 chair 하나, 자손은 셋이다. 폴더가 아니면 더하지 않는다.
+    Array<ObjectHandle> actors(fixture.allocator);
+    REQUIRE(model.AppendFolderActors(room, false, actors).IsOk());
+    REQUIRE(actors.Size() == 1u);
+    CHECK(actors[0] == chair);
+    actors.Clear();
+    REQUIRE(model.AppendFolderActors(room, true, actors).IsOk());
+    CHECK(actors.Size() == 3u);
+    actors.Clear();
+    REQUIRE(model.AppendFolderActors(model.FindByActor(lamp), true, actors).IsOk());
+    CHECK(actors.IsEmpty());
+
+    // 눈: 안의 것을 모두 숨기면 꺼지고 빈 폴더는 그대로다.
+    const auto hide = [&](ObjectHandle actor) noexcept {
+        return fixture.world
+            ->With<Actor>(actor,
+                          [](Actor& value) noexcept { value.SetTemporarilyHiddenInEditor(true); })
+            .IsOk();
+    };
+    REQUIRE(hide(lamp) && hide(bulb));
+    CHECK(model.RefreshVisibility(*fixture.world));
+    CHECK(model.Item(lights).hidden);
+    CHECK(!model.Item(room).hidden);
+    CHECK(model.IsWorldVisible());
+    REQUIRE(hide(chair));
+    CHECK(model.RefreshVisibility(*fixture.world));
+    CHECK(model.Item(room).hidden);
+    CHECK(!model.Item(empty).hidden);
+    CHECK(!model.IsWorldVisible());
+
+    // 거르기: Actor가 맞으면 폴더 조상까지, 폴더가 맞으면 폴더만 든다.
+    REQUIRE(model.SetFilter("bulb").IsOk());
+    REQUIRE(model.RootCount() == 1u);
+    CHECK(model.RootAt(0) == room);
+    REQUIRE(model.ChildCount(room) == 1u);
+    CHECK(model.ChildAt(room, 0) == lights);
+    CHECK(model.CountActors().total == 3u);
+    CHECK(model.CountActors().shown == 2u);
+    REQUIRE(model.SetFilter("room").IsOk());
+    CHECK(model.RootCount() == 1u);
+    CHECK(model.ChildCount(room) == 0u);
+    CHECK(model.CountActors().shown == 0u);
+}
+
+// 빈 폴더 감추기(46.6절): Actor가 하나도 없는 폴더(하위까지)가 빠지고, 방금 만든 폴더는 조상과 함께
+// 남으며, 설정을 바꾸면 그 예외를 잊는다. 검색과도 함께 듣는다.
+TEST(OutlinerModel_HidesEmptyFolders) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle chair = fixture.Spawn("Chair");
+    REQUIRE(!chair.IsNull());
+    constexpr Guid House{3, 1};
+    constexpr Guid Room{3, 2};
+    constexpr Guid Attic{3, 3};
+    constexpr Guid Box{3, 4};
+    const ObjectHandle inRoom[] = {chair};
+    REQUIRE(fixture.Folder(House, "House", Guid{}));
+    REQUIRE(fixture.Folder(Room, "Room", House, inRoom));
+    REQUIRE(fixture.Folder(Attic, "Attic", Guid{}));
+    REQUIRE(fixture.Folder(Box, "Attic Box", Attic));
+
+    OutlinerModel model(fixture.allocator);
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
+    const auto shown = [&](const Guid& folder) noexcept {
+        return model.Item(model.FindByFolder(folder)).included;
+    };
+    CHECK(model.RootCount() == 2u);
+    CHECK(shown(House) && shown(Room) && shown(Attic) && shown(Box));
+
+    REQUIRE(model.SetHideEmptyFolders(true).IsOk());
+    CHECK(model.RootCount() == 1u);
+    CHECK(shown(House) && shown(Room) && !shown(Attic) && !shown(Box));
+    CHECK(model.CountActors().shown == 1u);
+
+    // 검색이 맞아도 빈 폴더는 나오지 않는다.
+    REQUIRE(model.SetFilter("attic").IsOk());
+    CHECK(model.RootCount() == 0u);
+    REQUIRE(model.SetFilter({}).IsOk());
+
+    // 방금 만든 폴더는 비어 있어도 조상과 함께 보인다. 다시 만들어도 그대로다.
+    model.KeepFolder(Box);
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
+    CHECK(model.RootCount() == 2u);
+    CHECK(shown(Attic) && shown(Box));
+
+    REQUIRE(model.SetHideEmptyFolders(true).IsOk());
+    CHECK(!shown(Attic) && !shown(Box));
+    REQUIRE(model.SetHideEmptyFolders(false).IsOk());
+    CHECK(model.RootCount() == 2u);
+    CHECK(shown(Attic) && shown(Box));
 }
 
 // World 줄(41장 41.4절 1 — UE FWorldTreeItem): Rebuild가 표지와 이름을 세우고, Actor 키는 World

@@ -13,6 +13,7 @@
 // 단추는 필드 행 에셋 칸(33.13절 5)과 같다.
 namespace rocks::editor {
 
+class InspectorAssetLine;
 class InspectorAssetMenu;
 
 // 공개 에셋 칸 인자다.
@@ -25,7 +26,7 @@ class InspectorAssetMenu;
 // - allowClear: 거짓이면 Clear 항목이 없다(UE AllowClear).
 // - enabled: 켜짐 getter다(비면 참). 꺼지면 콤보·Use Selected를 끄고 Browse는 둔다(Refresh 때).
 //   쓰기는 늘 getter를 다시 묻는다 — 꺼졌으면 Warning만 남기고 onChanged를 부르지 않는다.
-// - customContent: 칸 아래 줄 요소다(UE CustomContentSlot — 없으면 줄 없음).
+// - customContent: 칸 아래 줄 요소다(UE CustomContentSlot — 없으면 줄 없음). 칸 폭을 다 쓴다.
 struct InspectorObjectEntryArgs {
     TypeId allowedType{};
     Delegate<ObjectHandle()> current{};
@@ -37,7 +38,7 @@ struct InspectorObjectEntryArgs {
 
 // 공개 에셋 칸 요소다(위: 에셋 칸 줄, 아래: customContent). 값은 칸이 모른다 — 배치 주인이 자기
 // 문서 구독에서 Refresh를 불러 글·켜짐을 다시 맞춘다(사용자 정의 행 값과 같다, 29장 ST6d4).
-// 썸네일은 셸 썸네일(ST8b) 뒤에 더한다.
+// ui.assets에 썸네일 서비스가 있으면 썸네일도 보인다(52.4절 10).
 //
 // 사용 예(Material Slots 행 값 칸 — MeshEditor 8.3절):
 //   auto box = InspectorObjectEntryBox::Make(
@@ -76,7 +77,7 @@ public:
 
 private:
     SharedPtr<InspectorAssetMenu> menu_;
-    SharedPtr<ui::Element> line_;
+    SharedPtr<InspectorAssetLine> line_;
 };
 
 } // namespace rocks::editor

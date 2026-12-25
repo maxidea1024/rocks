@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetManager.h>
+#include <AssetRuntime/AssetVersionWatch.h>
 #include <Base/TypeTraits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -17,6 +18,10 @@
 // 프레임 시작 Pump, World Tick 전)에서 컴포넌트 타입의 통지 함수를 부른다. 통지 함수는 lease로
 // 로드 사본을 만들어 컴포넌트에 넣는다(33.4절). 항목은 lease를 쥐어 에셋을 상주시키고, 같은 slot의
 // 새 요청·Release·컴포넌트 해제·World 종료가 놓는다.
+//
+// 에디터에서 에셋이 다시 저장되면(AssetManager::RefreshAssets) 새 판을 로드해 같은 통지 함수를 다시
+// 부른다(ComponentAssetReady::refreshed — Docs/Design/RocksStrata 49.5절). 그때까지 항목은 옛
+// lease를 쥔다. 화면을 만드는 쪽(RenderSceneConnection)이 프레임마다 RequestChangedAssets를 부른다.
 //
 // 호스트가 World Subsystem 목록에 넣는다:
 //   config.worldSubsystems.TryPushBack(ComponentAssetLoader::Type());
@@ -66,6 +71,9 @@ struct ComponentAssetReady {
     ObjectHandle object;
     // 실패 코드다(성공이면 None).
     ErrorCode error = ErrorCode::None;
+    // 앞서 통지한 요청의 새 판이다(언제나 성공이다 — 새 판의 실패는 통지하지 않는다). 사본을 새
+    // 값으로 바꾼다. 앞의 통지가 실패였을 수도 있다.
+    bool refreshed = false;
     // 통지 안 사본·공유 값을 만들 할당기다(loader의 할당기 = World 할당기 — 늘 있고 World보다
     // 오래 산다). 컴포넌트는 사본의 배열을 자기 할당기로 복사해 넣고, 바꾸지 않는 SharedPtr 원천은
     // 그대로 나눠 가져도 된다(33.5절).
@@ -84,6 +92,8 @@ struct ComponentAssetLoaderStats {
     uint32 pending = 0;
     // lease를 쥔 항목 수다.
     uint32 held = 0;
+    // 새 판을 기다리는 항목 수다(이미 통지한 항목 — pending에 들지 않는다).
+    uint32 refreshing = 0;
     // 실패 통지 누적 수다.
     uint64 failed = 0;
     // 버린 늦은 통지 누적 수다(교체·해제 뒤 온 옛 callback, 33.3절 3).
@@ -117,7 +127,8 @@ public:
     Result<void> BindManager(AssetManager& manager) noexcept;
 
     // (component, slot)의 에셋을 요청한다. 같은 키가 있으면 먼저 놓는다(교체 — 옛 통지는 오지
-    // 않는다). 준비되면 다음 Pump에서 ready를 정확히 한 번 부른다(성공·실패). expectedType이 null이
+    // 않는다). 준비되면 다음 Pump에서 ready를 한 번 부르고(성공·실패), 그 뒤 에셋이 새 판으로 바뀔
+    // 때마다 한 번 더 부른다(refreshed — 에디터의 AssetManager만). expectedType이 null이
     // 아니면 대표 에셋이 그 타입이어야 한다(아니면 TypeMismatch 실패 통지).
     //
     // 오류(항목을 만들지 않는다 — 옛 항목은 이미 놓였다): null component·asset·ready는
@@ -125,6 +136,16 @@ public:
     // AssetManager RequestAsset·OnReady의 오류(매니페스트에 없는 id NotFound 등), 할당 실패.
     Result<void> Request(ObjectHandle component, uint32 slot, AssetId asset, TypeId expectedType,
                          ComponentAssetReadyFn ready) noexcept;
+
+    // 판이 바뀐 항목의 새 판을 요청한다(통지는 뒤의 Pump). 새 판의 로드가 실패하면 Error를 남기고
+    // 옛 lease와 사본을 둔다 — 다음 저장 뒤 다시 시도한다. 바뀐 것이 없으면 항목을 훑지 않는다.
+    // 프레임마다 부른다. 통지 함수 안에서 부르지 않는다.
+    void RequestChangedAssets() noexcept;
+
+    // 새 판 통지(ready.refreshed) 안에서 새 판의 사본을 만들지 못했을 때 부른다. 통지가 끝나면
+    // Error를 남기고 항목이 옛 lease로 돌아간다 — 컴포넌트가 둔 옛 사본과 FindLease가 같은 판이고,
+    // 다음 저장 뒤 다시 시도한다. 첫 통지에서는 무동작이다.
+    void KeepCurrentVersion(const ComponentAssetReady& ready, ErrorCode error) noexcept;
 
     // 이미 상주한 asset의 항목을 기다리지 않고 만든다(Docs/Design/EngineRuntime 33.3절 7). 로드를
     // 시작하지 않는다. 상주했으면 참이고, out은 준비 통지와 같은 값이다(FindShared·AddShared에
@@ -152,12 +173,17 @@ public:
     // 있어 자기 slot도 nullptr이다 — 통지 안에서는 ready.lease를 쓴다.
     const AssetLease* FindLease(ObjectHandle component, uint32 slot) const noexcept;
 
-    // 통지를 기다리는 slot이 있는지다.
+    // 첫 통지를 기다리는 slot이 있는지다(새 판을 기다리는 것은 세지 않는다 — 쓸 사본이 이미 있다).
     bool IsPending(ObjectHandle component, uint32 slot) const noexcept;
 
     // 묶인 manager다(없으면 nullptr).
     AssetManager* Manager() const noexcept {
         return manager_;
+    }
+
+    // 통지나 새 판을 기다리는 항목이 있는가다(Stats보다 싸다 — 프레임마다 불러도 된다).
+    bool HasPendingAssets() const noexcept {
+        return stats_.pending != 0 || stats_.refreshing != 0;
     }
 
     ComponentAssetLoaderStats Stats() const noexcept;
@@ -253,9 +279,23 @@ private:
         // Held 항목이 쥔 대표 에셋 객체다(공유 값 holder — null이면 holder가 아니다).
         ObjectHandle object;
         ComponentAssetReadyFn ready = nullptr;
+        TypeId expectedType{};
         LoadTicket ticket;
         AssetLease lease;
+        // 마지막으로 요청한 판과, 기다리는 새 판의 순번(0이면 없음)·티켓이다.
+        AssetVersionWatch watch;
+        uint64 nextSerial = 0;
+        LoadTicket nextTicket;
+        bool nextFailed = false;
     };
+
+    // 에셋을 요청하고 준비 callback을 건다.
+    Result<LoadTicket> RequestTicket(Key key, uint64 serial, AssetId asset,
+                                     TypeId expectedType) noexcept;
+    void RequestNext(const Key& key, Entry& entry) noexcept;
+    void FailNext(Entry& entry, ErrorCode error, const char* reason) noexcept;
+    void ReportFailedVersion(const Entry& entry, ErrorCode error,
+                             const char* reason) const noexcept;
 
     // 준비 callback이다(inbox가 열려 있을 때 owner가 부른다).
     void OnReady(Key key, uint64 serial, Result<AssetLease> lease) noexcept;
@@ -316,6 +356,11 @@ private:
     // 객체 공유 값(약한 참조 — ERD82)이다.
     HashMap<ObjectSharedKey, WeakPtr<ComponentAssetShared>, ObjectSharedKeyHash> objectShared_;
     uint64 nextSerial_ = 1;
+    // 항목을 마지막으로 훑은 때의 AssetManager::CompletedRefreshes와, 그 뒤 다시 훑어야 하는지다.
+    uint64 seenRefreshes_ = 0;
+    bool recheck_ = false;
+    // 지금 통지하는 새 판을 컴포넌트가 읽지 못한 까닭이다(KeepCurrentVersion).
+    ErrorCode unreadError_ = ErrorCode::None;
     ComponentAssetLoaderStats stats_;
     bool closed_ = false;
 };

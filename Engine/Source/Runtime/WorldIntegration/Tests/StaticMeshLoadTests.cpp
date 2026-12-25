@@ -1,4 +1,5 @@
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
+#include <AssetRuntime/Tests/SavedEntriesPreparer.h>
 
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/MemoryBulkSource.h>
@@ -485,7 +486,8 @@ bool AddRenderLod(Allocator& allocator, StaticMesh& mesh, MemoryBulkSource& bulk
 struct LoadRig {
     LoadRig() noexcept
         : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
-          files(allocator), paths(allocator), io(allocator), worker(allocator) {
+          files(allocator), paths(allocator), preparer(allocator), io(allocator),
+          worker(allocator) {
         ready = RegisterWorldIntegrationTypes(modules).IsOk() && names.Initialize().IsOk();
         ready = ready && RegisterToken<EmptyActor>() && RegisterToken<SlotProbe>() &&
                 RegisterToken<RenderProbeMesh>();
@@ -717,7 +719,7 @@ struct LoadRig {
                       MemoryBulkSource& bulk) noexcept {
         const bool cookedHull =
             id == MeshCookedHull || id == MeshCookedStale || id == MeshCookedCount;
-        if (id == MeshD || id == MeshE || cookedHull) {
+        if (id == MeshD || id == MeshE || cookedHull || corruptConvex) {
             ConvexGeometry cube(allocator);
             for (uint32 corner = 0; corner < CubeCorners; ++corner) {
                 const Vec3d point((corner & 1) != 0 ? half : -half,
@@ -739,7 +741,7 @@ struct LoadRig {
                 return collision.convexes.TryPushBack(convex).IsOk();
             }
 
-            if (id == MeshE) {
+            if (id == MeshE || corruptConvex) {
                 // 점 참조와 index 참조를 바꿔 bulk 배치·검증이 실패하게 한다.
                 const BulkDataRef vertices = convex.vertices;
                 convex.vertices = convex.indices;
@@ -923,8 +925,37 @@ struct LoadRig {
         return true;
     }
 
-    // 세 메시를 쓰고 AssetManager를 시작한다.
-    bool StartAssets() noexcept {
+    // from이 쿠킹한 파일을 IO에, 항목을 준비자에 더한다(from은 이 rig보다 오래 산다 — byte를
+    // 빌린다).
+    bool AddFiles(const LoadRig& from) noexcept {
+        for (usize index = 0; index < from.files.Size(); ++index) {
+            if (!io.Add(from.paths[index].View(), from.files[index].View()) ||
+                !preparer.Save(from.manifest.entries[index])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // 디스크의 id들이 version(시작하지 않은 rig)의 내용이 되고 AssetManager가 새 판으로 바꾼다.
+    bool Save(const LoadRig& version, std::initializer_list<uint64> ids) noexcept {
+        if (!AddFiles(version)) {
+            return false;
+        }
+
+        Array<AssetId> assets(allocator);
+        for (const uint64 id : ids) {
+            if (!assets.TryPushBack(FixedId(id))) {
+                return false;
+            }
+        }
+
+        return manager->RefreshAssets(assets.View()).IsOk() && manager->Pump().IsOk();
+    }
+
+    // 세 메시를 쓰고 AssetManager를 시작한다. refreshable이면 준비자가 있는 원천 모드다(Save).
+    bool StartAssets(bool refreshable = false) noexcept {
         if (!ready || !AddMesh(MeshA, SlotsA, HalfA) || !AddMesh(MeshB, SlotsB, HalfB) ||
             !AddMesh(MeshC, SlotsC, HalfC) || !AddMesh(MeshD, SlotsD, HalfD) ||
             !AddMesh(MeshE, SlotsE, HalfD) || !AddMesh(MeshF, SlotsF, HalfF) ||
@@ -959,10 +990,8 @@ struct LoadRig {
             return false;
         }
 
-        for (usize index = 0; index < files.Size(); ++index) {
-            if (!io.Add(paths[index].View(), files[index].View())) {
-                return false;
-            }
+        if (!AddFiles(*this)) {
+            return false;
         }
 
         constexpr uint64 ManagerContextHigh = 0x534d4c4d47520000ull;
@@ -976,6 +1005,7 @@ struct LoadRig {
         config.loader.worker = &worker;
         config.registryContext = ContextId{ManagerContextHigh, 1};
         config.registryOptions.names = &names;
+        config.preparer = refreshable ? &preparer : nullptr;
         managerConfig = config;
         auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
         if (!made) {
@@ -1286,6 +1316,7 @@ struct LoadRig {
     Array<Array<uint8>> files;
     Array<String> paths;
     StringView root = "cooked";
+    SavedEntriesPreparer preparer;
     TestPackageIo io;
     TestLoaderWorker worker;
     AssetManagerConfig managerConfig;
@@ -1296,6 +1327,8 @@ struct LoadRig {
     OuterSubsystemLookup outer{};
     UniquePtr<World> world;
     bool ready = false;
+    // MeshA 충돌을 읽을 수 없는 convex로 쓴다(AddMesh — 파일은 온전하고 사본 만들기만 실패한다).
+    bool corruptConvex = false;
 };
 
 // 33.7절 1: 등록 요청 → 대기 동안 Actor 시작 안 함 → Pump 뒤 사본(슬롯 수·확장 bounds)·FindLease →
@@ -2348,6 +2381,251 @@ TEST(MeshShare_LoaderSharedValueRules) {
     CHECK(shareLog.added == 1 && loader.Stats().sharedValues == 1);
     loader.ReleaseAll(probe);
     CHECK(loader.Stats().sharedValues == 0 && loader.Stats().held == 0);
+}
+
+// MeshA를 slots·half로 다시 저장한 판이다.
+bool CookMeshA(LoadRig& version, usize slots, double half) noexcept {
+    return version.ready && version.AddMesh(MeshA, slots, half);
+}
+
+#if !ROCKS_BUILD_RELEASE
+// 새 판의 파일은 읽었지만 사본을 만들지 못하면(convex 손상 — Release는 convex를 읽지 않는다) 옛
+// 사본과 옛 판의 lease를 함께 둔다. 고쳐 저장하면 새 사본이 된다.
+TEST(MeshRefresh_UnreadableVersionKeepsCopy) {
+    LoadRig broken;
+    broken.corruptConvex = true;
+    REQUIRE(CookMeshA(broken, SlotsB, HalfB));
+    LoadRig repaired;
+    REQUIRE(CookMeshA(repaired, SlotsC, HalfC));
+    LoadRig rig;
+    REQUIRE(rig.StartAssets(true) && rig.StartWorld());
+    ObjectHandle actors[2];
+    ObjectHandle meshes[2];
+    REQUIRE(rig.Spawn(MeshA, actors[0], meshes[0]) && rig.Spawn(MeshA, actors[1], meshes[1]));
+    REQUIRE(rig.Settle());
+    ComponentAssetLoader& loader = *rig.Loader();
+    const uint32 slot = StaticMeshComponent::StaticMeshAssetSlot;
+    REQUIRE(loader.FindLease(meshes[0], slot) != nullptr);
+    const ObjectHandle object = loader.FindLease(meshes[0], slot)->Object();
+    const ComponentAssetLoaderStats before = loader.Stats();
+
+    REQUIRE(rig.Save(broken, {MeshA}));
+    loader.RequestChangedAssets();
+    CHECK(loader.Stats().refreshing == 2);
+    REQUIRE(rig.Settle());
+    for (const ObjectHandle mesh : meshes) {
+        CHECK(rig.View(mesh).loaded && rig.View(mesh).slots == SlotsA);
+        REQUIRE(loader.FindLease(mesh, slot) != nullptr);
+        CHECK(loader.FindLease(mesh, slot)->Object() == object);
+    }
+
+    const ComponentAssetLoaderStats after = loader.Stats();
+    CHECK(after.refreshing == 0 && after.held == before.held && after.pending == 0);
+    CHECK(after.sharedValues == before.sharedValues && after.failed == before.failed);
+    // 다시 저장하기 전에는 다시 시도하지 않는다.
+    loader.RequestChangedAssets();
+    CHECK(loader.Stats().refreshing == 0);
+
+    REQUIRE(rig.Save(repaired, {MeshA}));
+    loader.RequestChangedAssets();
+    CHECK(loader.Stats().refreshing == 2);
+    REQUIRE(rig.Settle());
+    for (const ObjectHandle mesh : meshes) {
+        CHECK(rig.View(mesh).slots == SlotsC && rig.View(mesh).extent.x == HalfC);
+    }
+
+    CHECK(loader.Stats().held == before.held);
+    CHECK(loader.Stats().sharedValues == before.sharedValues);
+}
+#endif
+
+// 새 판의 로드 파일을 실패로 만든다(cooked = 그 판을 쿠킹한 rig).
+bool FailFile(LoadRig& rig, const LoadRig& cooked) noexcept {
+    TestPackageIo::File* file = rig.io.FindFile(cooked.paths[0].View());
+    if (file == nullptr) {
+        return false;
+    }
+
+    file->completeError = ErrorCode::IoError;
+    return true;
+}
+
+// Docs/Design/RocksStrata 49.5절: 저장하면 옛 사본을 둔 채 새 판을 기다리고(IsPending 아님 — 시작을
+// 막지 않는다), 준비되면 같은 통지 함수가 새 사본을 넣는다. 공유 값은 새 객체로 옮기고 옛 패키지는
+// 내려간다. 다른 메시를 쓰는 컴포넌트는 그대로다.
+TEST(MeshRefresh_AppliesNewCopy) {
+    LoadRig version;
+    REQUIRE(CookMeshA(version, SlotsB, HalfB));
+    LoadRig rig;
+    REQUIRE(rig.StartAssets(true) && rig.StartWorld());
+    ObjectHandle actors[3];
+    ObjectHandle meshes[3];
+    REQUIRE(rig.Spawn(MeshA, actors[0], meshes[0]) && rig.Spawn(MeshA, actors[1], meshes[1]) &&
+            rig.Spawn(MeshC, actors[2], meshes[2]));
+    REQUIRE(rig.Settle());
+    ComponentAssetLoader& loader = *rig.Loader();
+    const usize units = rig.ResidentUnits();
+    const uint32 sharedValues = loader.Stats().sharedValues;
+    CHECK(rig.View(meshes[0]).slots == SlotsA && loader.Stats().held == 3);
+    // 바뀐 것이 없으면 아무것도 요청하지 않는다.
+    loader.RequestChangedAssets();
+    CHECK(loader.Stats().refreshing == 0);
+
+    REQUIRE(rig.Save(version, {MeshA}));
+    CHECK(loader.Stats().refreshing == 0);
+    loader.RequestChangedAssets();
+    CHECK(loader.Stats().refreshing == 2 && loader.Stats().pending == 0);
+    CHECK(loader.Stats().held == 3);
+    CHECK(!rig.View(meshes[0]).pending && rig.View(meshes[0]).slots == SlotsA);
+    CHECK(loader.FindLease(meshes[0], StaticMeshComponent::StaticMeshAssetSlot) != nullptr);
+    loader.RequestChangedAssets();
+    CHECK(loader.Stats().refreshing == 2);
+
+    REQUIRE(rig.Settle());
+    for (usize index = 0; index < 2; ++index) {
+        const MeshView view = rig.View(meshes[index]);
+        CHECK(view.loaded && view.slots == SlotsB);
+        CHECK(view.extent.x == HalfB && view.boundsExtent.z == HalfB);
+    }
+
+    CHECK(rig.View(meshes[2]).slots == SlotsC && rig.View(meshes[2]).extent.x == HalfC);
+    CHECK(loader.Stats().refreshing == 0 && loader.Stats().held == 3);
+    CHECK(loader.Stats().sharedValues == sharedValues && loader.Stats().failed == 0);
+    CHECK(loader.FindLease(meshes[1], StaticMeshComponent::StaticMeshAssetSlot) != nullptr);
+    REQUIRE(rig.Settle());
+    CHECK(rig.ResidentUnits() == units);
+    loader.RequestChangedAssets();
+    CHECK(loader.Stats().refreshing == 0);
+}
+
+// 새 판의 충돌로 body를 다시 만든다.
+TEST(MeshRefresh_ReplacesBody) {
+    LoadRig version;
+    REQUIRE(CookMeshA(version, SlotsA, HalfB));
+    LoadRig rig;
+    REQUIRE(rig.StartAssets(true) && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshA, actor, mesh));
+    REQUIRE(rig.Settle());
+    HitResult hit;
+    REQUIRE(rig.TraceDown(hit));
+    CHECK(fabs(hit.location.z - HalfA) <= HitTolerance);
+    REQUIRE(rig.Save(version, {MeshA}));
+    rig.Loader()->RequestChangedAssets();
+    REQUIRE(rig.TraceDown(hit));
+    CHECK(fabs(hit.location.z - HalfA) <= HitTolerance);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.TraceDown(hit));
+    CHECK(fabs(hit.location.z - HalfB) <= HitTolerance);
+}
+
+// 새 판의 로드가 실패하면 옛 사본과 lease를 두고, 고쳐 저장하면 새 사본이 된다. 첫 로드가 실패한
+// 컴포넌트도 고쳐 저장하면 사본을 받는다.
+TEST(MeshRefresh_FailureKeepsCopyAndRetries) {
+    LoadRig broken;
+    REQUIRE(CookMeshA(broken, SlotsB, HalfB));
+    LoadRig repaired;
+    REQUIRE(CookMeshA(repaired, SlotsC, HalfC));
+    LoadRig rig;
+    REQUIRE(rig.StartAssets(true) && rig.StartWorld());
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshA, actor, mesh));
+    REQUIRE(rig.Settle());
+    ComponentAssetLoader& loader = *rig.Loader();
+    REQUIRE(rig.Save(broken, {MeshA}));
+    REQUIRE(FailFile(rig, broken));
+    loader.RequestChangedAssets();
+    REQUIRE(rig.Settle());
+    CHECK(loader.Stats().refreshing == 0 && loader.Stats().failed == 0);
+    CHECK(loader.Stats().held == 1);
+    CHECK(rig.View(mesh).loaded && rig.View(mesh).slots == SlotsA);
+    CHECK(loader.FindLease(mesh, StaticMeshComponent::StaticMeshAssetSlot) != nullptr);
+    loader.RequestChangedAssets();
+    CHECK(loader.Stats().refreshing == 0);
+    REQUIRE(rig.Save(repaired, {MeshA}));
+    loader.RequestChangedAssets();
+    CHECK(loader.Stats().refreshing == 1);
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).slots == SlotsC && rig.View(mesh).extent.x == HalfC);
+
+    LoadRig fresh;
+    REQUIRE(fresh.StartAssets(true) && fresh.StartWorld());
+    TestPackageIo::File* file = fresh.io.FindFile(fresh.paths[0].View());
+    REQUIRE(file != nullptr);
+    file->completeError = ErrorCode::IoError;
+    REQUIRE(fresh.Spawn(MeshA, actor, mesh));
+    REQUIRE(fresh.Settle());
+    CHECK(!fresh.View(mesh).loaded && fresh.Loader()->Stats().failed == 1);
+    REQUIRE(fresh.Save(repaired, {MeshA}));
+    fresh.Loader()->RequestChangedAssets();
+    CHECK(fresh.Loader()->Stats().refreshing == 1);
+    REQUIRE(fresh.Settle());
+    CHECK(fresh.View(mesh).loaded && fresh.View(mesh).slots == SlotsC);
+    CHECK(fresh.Loader()->Stats().held == 1);
+}
+
+// 기다리는 동안의 경계: 또 저장하면 마지막 판만 통지하고, 첫 통지 전에 저장해도 끝에는 새 사본이며,
+// 놓기·메시 바꾸기·World 종료는 늦은 새 판을 버린다.
+TEST(MeshRefresh_WhileWaiting) {
+    LoadRig second;
+    REQUIRE(CookMeshA(second, SlotsB, HalfB));
+    LoadRig third;
+    REQUIRE(CookMeshA(third, SlotsC, HalfC));
+    LoadRig rig;
+    REQUIRE(rig.StartAssets(true) && rig.StartWorld());
+    ComponentAssetLoader& loader = *rig.Loader();
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    // 첫 통지 전에 저장한다.
+    REQUIRE(rig.Spawn(MeshA, actor, mesh));
+    REQUIRE(rig.Save(second, {MeshA}));
+    loader.RequestChangedAssets();
+    CHECK(loader.Stats().pending == 1 && loader.Stats().refreshing == 0);
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(rig.Settle());
+        loader.RequestChangedAssets();
+    }
+
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).slots == SlotsB && loader.Stats().refreshing == 0);
+
+    // 새 판을 기다리는 동안 또 저장한다.
+    REQUIRE(rig.Save(third, {MeshA}));
+    loader.RequestChangedAssets();
+    REQUIRE(rig.Save(second, {MeshA}));
+    loader.RequestChangedAssets();
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(rig.Settle());
+        loader.RequestChangedAssets();
+    }
+
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).slots == SlotsB && loader.Stats().refreshing == 0);
+    CHECK(loader.Stats().held == 1);
+
+    // 기다리는 동안 다른 메시로 바꾼다.
+    REQUIRE(rig.Save(third, {MeshA}));
+    loader.RequestChangedAssets();
+    CHECK(loader.Stats().refreshing == 1);
+    REQUIRE(rig.SetMesh(mesh, MeshB));
+    CHECK(loader.Stats().refreshing == 0 && loader.Stats().pending == 1);
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).extent.x == HalfB && loader.Stats().held == 1);
+
+    // 기다리는 동안 World가 끝난다.
+    REQUIRE(rig.SetMesh(mesh, MeshA));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Save(second, {MeshA}));
+    loader.RequestChangedAssets();
+    CHECK(loader.Stats().refreshing == 1);
+    rig.CloseWorld();
+    for (uint32 round = 0; round < 3; ++round) {
+        REQUIRE(rig.Settle());
+    }
+
+    CHECK(rig.ResidentUnits() == 0);
 }
 
 // EngineRuntime 33.3절 7: 상주한 에셋은 기다리지 않고 얻는다. 통지 함수를 부르지 않고, 상주하지

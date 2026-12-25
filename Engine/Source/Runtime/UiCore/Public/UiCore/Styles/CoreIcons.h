@@ -94,6 +94,9 @@ inline constexpr VectorImageKey BrowseContent = VectorImageKey::FromPath("Common
 // Output Log다(UE "Log.TabIcon" — 상태 표시줄 Output Log 서랍 단추, Docs/Design/RocksStrata
 // 20.10절 STD163, Rocks가 그린 글 줄 판 SVG).
 inline constexpr VectorImageKey OutputLog = VectorImageKey::FromPath("Common/OutputLog");
+// 콘솔이다(UE "Starship/Common/Console" — 상태 표시줄 콘솔 입력, Docs/Design/RocksStrata 44.4.3 2,
+// Rocks가 그린 프롬프트 판 SVG).
+inline constexpr VectorImageKey Console = VectorImageKey::FromPath("Common/Console");
 // 저장·재생·설정이다(UE
 // "AssetEditor.SaveAsset"·"PlayWorld.PlayInViewport"·"LevelEditor.GameSettings" — 주 툴바
 // Save·Play·Settings, Docs/Design/RocksStrata 20.11절 STD166).

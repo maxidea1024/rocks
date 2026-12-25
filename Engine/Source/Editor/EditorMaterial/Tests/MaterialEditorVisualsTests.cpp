@@ -221,7 +221,7 @@ TEST(MaterialEditor_VisualsFollowUnrealRules) {
     CHECK(SameColor(bench.Pin("Material.Constant3", "G", MaterialPinType::Float1),
                     LinearColor{0.0f, 1.0f, 0.0f, 1.0f}));
     CHECK(SameColor(bench.Pin("Material.Constant3", "B", MaterialPinType::Float1),
-                    LinearColor{0.0f, 0.0f, 1.0f, 1.0f}));
+                    editor::MaterialBluePinColor));
     CHECK(SameColor(bench.Pin("Material.TextureSample", "A", MaterialPinType::Float1),
                     editor::MaterialAlphaPinColor));
     CHECK(SameColor(bench.Pin("Material.TextureSample", "RGB", MaterialPinType::Float3), White));

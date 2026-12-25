@@ -26,6 +26,7 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class ShellConsole;
 class ShellExtensions;
 
 // 셸 내용이다(Docs/Design/RocksStrata 16.3절 4·27장 STD92·28장 STD100·20.10절 STD158·20.11절
@@ -75,6 +76,8 @@ struct ShellOutputLog {
     SharedPtr<RingLogSink> sink;
     SharedPtr<ui::TextShaper> shaper;
     WeakPtr<ui::OutputLog> view;
+    // 독 탭 입력 줄이 쓰는 콘솔이다(null이거나 쓸 수 없으면 입력 줄이 없다 — 44.4.3 2).
+    ShellConsole* console = nullptr;
 };
 
 // 셸 기본 패널 둘을 등록하고 연다(owner는 EditorFramework). Output Log 패널은 log의 고리를 읽는

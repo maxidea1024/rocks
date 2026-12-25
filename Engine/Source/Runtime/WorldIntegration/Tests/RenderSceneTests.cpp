@@ -165,6 +165,44 @@ TEST(WorldIntegration_RenderSceneSendsWhenReadyAndRetiresAfterMarker) {
     CHECK(rig.resources.Find(MaterialAsset)->releases == 1);
 }
 
+// packet을 만든 뒤 받아들여지기 전에 옮긴 것은 그 packet이 추가를 실었든 이동을 실었든 다음
+// packet에 실린다(미리보기 바닥처럼 view를 채우면서 옮기는 경우).
+TEST(WorldIntegration_RenderSceneKeepsMovesMadeBeforeCommit) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    ObjectHandle actor;
+    const ObjectHandle component = rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    const auto move = [&](double x) noexcept {
+        return IsTrue(rig.world->With<StaticMeshComponent>(
+            component, [x](StaticMeshComponent& value) noexcept {
+                return value.SetRelativeLocation(Vec3d(x, 0.0, 0.0)).IsOk();
+            }));
+    };
+
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets.Size() == 1);
+    REQUIRE(frame.packets[0].changes.adds.Size() == 1);
+    REQUIRE(move(10.0));
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.transforms.Size() == 1);
+    CHECK(frame.packets[0].changes.transforms[0].localToWorld.GetTranslation().x == 10.0);
+    REQUIRE(move(20.0));
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.transforms.Size() == 1);
+    CHECK(frame.packets[0].changes.transforms[0].localToWorld.GetTranslation().x == 20.0);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.transforms.IsEmpty());
+    rig.connection->Commit(true);
+}
+
 // 정적 메시의 고정 LOD다(MeshEditor 13.3절 MXR17): 메시를 기다리는 동안 바꿔도, 그린 뒤 바꿔도 그
 // 번호의 메시를 요청하고 옛 인스턴스를 뺀다. LOD 수보다 큰 번호는 마지막 LOD다.
 TEST(WorldIntegration_RenderSceneStaticForcedLod) {
@@ -242,12 +280,12 @@ TEST(WorldIntegration_RenderSceneKeepsLodUntilNextIsReady) {
                 return value.SetForcedLodModel(model).IsOk();
             }));
     };
-    // 한 프레임을 돌리고 인스턴스가 그대로인지 본다.
+    // 한 프레임을 돌리고 인스턴스가 그대로인지 본다(새 LOD를 기다리는 동안은 대기로 센다).
     RenderSceneFrame frame;
     const auto unchanged = [&]() noexcept {
         const bool same = rig.Frame(frame) && frame.packets[0].changes.adds.IsEmpty() &&
                           frame.packets[0].changes.removes.IsEmpty() &&
-                          rig.scene->LivePrimitives() == 1;
+                          rig.scene->LivePrimitives() + rig.scene->PendingPrimitives() == 1;
         rig.connection->Commit(true);
         return same;
     };
@@ -304,7 +342,8 @@ TEST(WorldIntegration_RenderSceneKeepsLodUntilNextIsReady) {
     REQUIRE(force(3));
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.removes.Size() == 1 && frame.packets[0].changes.adds.IsEmpty());
-    CHECK(rig.scene->LivePrimitives() == 0 && rig.scene->PendingPrimitives() == 1);
+    // 더 올 것이 없으므로 적재 중으로 세지 않는다.
+    CHECK(rig.scene->LivePrimitives() == 0 && rig.scene->PendingPrimitives() == 0);
     rig.connection->Commit(true);
 
     // 기다리는 LOD를 쥔 채 컴포넌트를 지워도 잡은 자원을 모두 놓는다.

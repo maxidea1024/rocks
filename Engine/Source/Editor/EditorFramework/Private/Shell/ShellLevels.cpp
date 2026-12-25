@@ -480,6 +480,7 @@ bool ShellLevels::SaveLevel() noexcept {
         return false;
     }
 
+    saved_.ExecuteIfBound(session_.LevelId());
     return true;
 }
 

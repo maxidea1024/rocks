@@ -10,6 +10,7 @@
 #include <AssetBrowser/AssetBrowserIds.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -416,6 +417,7 @@ void AssetBrowserView::RequestReveal(uint64 key, bool rename, uint32 user) noexc
         return;
     }
 
+    view->SetScrollIntoViewAlignment(ui::ScrollIntoViewAlignment::Nearest);
     if (auto scrolled = view->ScrollIndexIntoView(index.Value()); !scrolled) {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not scroll to item {Key} ({Error})",
                      key, ErrorCodeName(scrolled.Error()));
@@ -861,7 +863,7 @@ void AssetBrowserView::ShowSelectionReferences() noexcept {
 }
 
 AssetId AssetBrowserView::AssetIdOf(uint64 key) const noexcept {
-    return FindAssetOfViewKey(allocator_, session_.Service().Index(), model_, key);
+    return FindAssetOfViewKey(model_, key);
 }
 
 const AssetPreview* AssetBrowserView::SelectedPreview(AssetId& asset) const noexcept {
@@ -930,6 +932,10 @@ ui::KeyReply AssetBrowserView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
 }
 
 ui::PointerReply AssetBrowserView::OnPointerEvent(const ui::PointerEvent& event) noexcept {
+    if (ResizeByWheel(event)) {
+        return {.handled = true};
+    }
+
     ui::ListView* view = AssetView();
     if (!view || !contextMenu_ || event.source != ui::PointerSource::Mouse ||
         event.button != input::MouseButton::Right ||
@@ -1098,8 +1104,9 @@ bool AssetBrowserView::CheckActions() noexcept {
     if (editor != nullptr) {
         editor->CancelEditMode();
         expect(!editor->IsInEditMode() && editor->IsReadOnly() &&
-                   editor->GetText() == asset->Name(),
-               "Escape restores the name and the read-only label");
+                   editor->GetText() == asset->Name() &&
+                   editor->GetVisibility() == ui::Visibility::Visible,
+               "Escape restores the name and the read-only label, and the name stays visible");
     }
 
     return passed;

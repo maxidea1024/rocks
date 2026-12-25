@@ -76,6 +76,7 @@ void ComponentAssetLoader::Deinitialize(World& world) noexcept {
     objectShared_.Clear();
     stats_.pending = 0;
     stats_.held = 0;
+    stats_.refreshing = 0;
     stats_.sharedValues = 0;
 }
 
@@ -110,26 +111,41 @@ Result<void> ComponentAssetLoader::Request(ObjectHandle component, uint32 slot, 
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    AssetRequest request;
-    request.id = asset;
-    request.expectedType = expectedType;
-    auto ticket = manager_->RequestAsset(request);
-    if (!ticket) {
-        return Result<void>::Failure(ticket.Error());
-    }
-
     const Key key{component, slot};
     Entry entry;
     entry.serial = nextSerial_++;
     entry.asset = asset;
     entry.ready = ready;
-    entry.ticket = Move(ticket.Value());
+    entry.expectedType = expectedType;
+    entry.watch.Note(*manager_, asset);
     const uint64 serial = entry.serial;
     if (auto inserted = entries_.Insert(key, Move(entry)); !inserted) {
         return Result<void>::Failure(inserted.Error());
     }
 
-    Entry* stored = entries_.Find(key);
+    // 요청이 실패하면 callback은 등록되지 않으므로 항목을 지워도 늦은 통지가 없다.
+    auto ticket = RequestTicket(key, serial, asset, expectedType);
+    if (!ticket) {
+        (void)entries_.Erase(key);
+        return Result<void>::Failure(ticket.Error());
+    }
+
+    entries_.Find(key)->ticket = Move(ticket.Value());
+    ++stats_.requests;
+    ++stats_.pending;
+    return Result<void>::Success();
+}
+
+Result<LoadTicket> ComponentAssetLoader::RequestTicket(Key key, uint64 serial, AssetId asset,
+                                                       TypeId expectedType) noexcept {
+    AssetRequest request;
+    request.id = asset;
+    request.expectedType = expectedType;
+    auto ticket = manager_->RequestAsset(request);
+    if (!ticket) {
+        return ticket;
+    }
+
     auto callback = AssetReadyCallback::TryCreate(
         allocator_,
         [inbox = inbox_, key, serial](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
@@ -139,20 +155,83 @@ Result<void> ComponentAssetLoader::Request(ObjectHandle component, uint32 slot, 
             }
         });
     if (!callback) {
-        (void)entries_.Erase(key);
-        return Result<void>::Failure(callback.Error());
+        return Result<LoadTicket>::Failure(callback.Error());
     }
 
-    // 등록이 실패하면 callback은 등록되지 않으므로 항목(티켓)을 지워도 늦은 통지가 없다.
-    if (auto registered = manager_->OnReady(stored->ticket, TaskLane::Game, Move(callback.Value()));
+    if (auto registered = manager_->OnReady(ticket.Value(), TaskLane::Game, Move(callback.Value()));
         !registered) {
-        (void)entries_.Erase(key);
-        return registered;
+        return Result<LoadTicket>::Failure(registered.Error());
     }
 
-    ++stats_.requests;
-    ++stats_.pending;
-    return Result<void>::Success();
+    return ticket;
+}
+
+void ComponentAssetLoader::RequestChangedAssets() noexcept {
+    if (closed_ || manager_ == nullptr) {
+        return;
+    }
+
+    // 한 번도 바꾸지 않은 AssetManager(게임)면 로드가 끝날 때마다 훑지 않는다.
+    const uint64 completed = manager_->CompletedRefreshes();
+    if (completed == 0 || (completed == seenRefreshes_ && !recheck_)) {
+        return;
+    }
+
+    seenRefreshes_ = completed;
+    recheck_ = false;
+    entries_.ForEach([this](const Key& key, Entry& entry) noexcept {
+        // 첫 통지 전이면 통지를 받은 다음에 본다(OnReady가 recheck_를 세운다).
+        if (entry.state == EntryState::Pending) {
+            return;
+        }
+
+        const bool failed =
+            entry.nextSerial == 0 && (entry.nextFailed || entry.state == EntryState::Failed);
+        if (entry.watch.NeedsRequest(*manager_, entry.asset, failed)) {
+            RequestNext(key, entry);
+        }
+    });
+}
+
+void ComponentAssetLoader::RequestNext(const Key& key, Entry& entry) noexcept {
+    entry.watch.Note(*manager_, entry.asset);
+    entry.nextFailed = false;
+    if (entry.nextSerial == 0) {
+        ++stats_.refreshing;
+    }
+
+    // 기다리던 새 판이 있으면 버린다(그 callback은 순번이 달라 무동작이다).
+    entry.nextSerial = nextSerial_++;
+    auto ticket = RequestTicket(key, entry.nextSerial, entry.asset, entry.expectedType);
+    if (!ticket) {
+        entry.nextTicket = LoadTicket();
+        FailNext(entry, ticket.Error(), "requested");
+        return;
+    }
+
+    entry.nextTicket = Move(ticket.Value());
+}
+
+void ComponentAssetLoader::FailNext(Entry& entry, ErrorCode error, const char* reason) noexcept {
+    entry.nextSerial = 0;
+    entry.nextFailed = true;
+    --stats_.refreshing;
+    ReportFailedVersion(entry, error, reason);
+}
+
+void ComponentAssetLoader::KeepCurrentVersion(const ComponentAssetReady& ready,
+                                              ErrorCode error) noexcept {
+    if (ready.refreshed) {
+        unreadError_ = error;
+    }
+}
+
+void ComponentAssetLoader::ReportFailedVersion(const Entry& entry, ErrorCode error,
+                                               const char* reason) const noexcept {
+    Log::Error(LogComponentAssetLoader,
+               "The new version of asset {Asset} could not be {Reason}: {Error}; components keep "
+               "the current version",
+               entry.asset, StringView(reason), ErrorCodeName(error));
 }
 
 void ComponentAssetLoader::Drop(const Entry& entry) noexcept {
@@ -161,6 +240,10 @@ void ComponentAssetLoader::Drop(const Entry& entry) noexcept {
     } else if (entry.state == EntryState::Held) {
         --stats_.held;
         ReleaseHolder(entry.object);
+    }
+
+    if (entry.nextSerial != 0) {
+        --stats_.refreshing;
     }
 }
 
@@ -282,6 +365,9 @@ Result<bool> ComponentAssetLoader::AcquireResident(ObjectHandle component, uint3
         return Result<bool>::Failure(ErrorCode::Unsupported);
     }
 
+    // 새 판이 와도 Request한 항목처럼 따라간다(RequestChangedAssets).
+    AssetVersionWatch watch;
+    watch.Note(*manager_, asset);
     auto lease = manager_->AcquireResidentLease(asset);
     if (!lease) {
         return lease.Error() == ErrorCode::NotReady ? Result<bool>::Success(false)
@@ -295,6 +381,7 @@ Result<bool> ComponentAssetLoader::AcquireResident(ObjectHandle component, uint3
     entry.asset = asset;
     entry.object = lease.Value().Object();
     entry.ready = ready;
+    entry.watch = watch;
     entry.lease = Move(lease.Value());
     if (auto inserted = entries_.Insert(key, Move(entry)); !inserted) {
         return Result<bool>::Failure(inserted.Error());
@@ -372,9 +459,37 @@ ComponentAssetLoaderStats ComponentAssetLoader::Stats() const noexcept {
 void ComponentAssetLoader::OnReady(Key key, uint64 serial, Result<AssetLease> lease) noexcept {
     Entry* entry = entries_.Find(key);
     // 교체·해제된 옛 요청의 callback(Cancelled·늦은 성공)은 버린다(받은 lease는 여기서 놓인다).
-    if (entry == nullptr || entry->serial != serial || entry->state != EntryState::Pending) {
+    const bool refreshed = entry != nullptr && entry->nextSerial == serial;
+    if (entry == nullptr ||
+        (!refreshed && (entry->serial != serial || entry->state != EntryState::Pending))) {
         ++stats_.staleNotices;
         return;
+    }
+
+    // 로드하는 동안 에셋이 또 바뀌었거나 실패의 까닭이 고쳐졌을 수 있다.
+    recheck_ = true;
+    // 새 판이면 옛 lease와 공유 값을 통지가 끝날 때까지 쥔다(통지 함수가 사본을 바꾸기 전이다).
+    AssetLease oldLease;
+    ObjectHandle oldObject;
+    if (refreshed) {
+        LoadTicket ticket = Move(entry->nextTicket);
+        entry->nextTicket = LoadTicket();
+        if (!lease) {
+            FailNext(*entry, lease.Error(), "loaded");
+            return;
+        }
+
+        entry->nextSerial = 0;
+        --stats_.refreshing;
+        entry->serial = serial;
+        entry->ticket = Move(ticket);
+        if (entry->state == EntryState::Held) {
+            oldLease = Move(entry->lease);
+            oldObject = entry->object;
+            --stats_.held;
+        }
+    } else {
+        --stats_.pending;
     }
 
     ComponentAssetReady ready;
@@ -384,8 +499,8 @@ void ComponentAssetLoader::OnReady(Key key, uint64 serial, Result<AssetLease> le
     ready.component = key.component;
     ready.slot = key.slot;
     ready.asset = entry->asset;
+    ready.refreshed = refreshed;
     const ComponentAssetReadyFn notify = entry->ready;
-    --stats_.pending;
     // 통지 동안 lease는 지역 값이다(통지 함수가 Request·Release로 표를 바꿔도 안전 — 33.3절 2).
     AssetLease local;
     if (lease) {
@@ -403,7 +518,22 @@ void ComponentAssetLoader::OnReady(Key key, uint64 serial, Result<AssetLease> le
         ready.error = lease.Error();
     }
 
+    unreadError_ = ErrorCode::None;
     notify(ready);
+    Entry* unread = unreadError_ != ErrorCode::None ? entries_.Find(key) : nullptr;
+    if (unread != nullptr && unread->serial == serial) {
+        // 컴포넌트가 옛 사본을 뒀으므로 옛 판으로 돌아간다(앞이 실패였으면 다시 실패다).
+        ReportFailedVersion(*unread, unreadError_, "read");
+        ReleaseHolder(unread->object);
+        unread->nextFailed = true;
+        unread->object = oldObject;
+        unread->lease = Move(oldLease);
+        unread->state = unread->lease.IsValid() ? EntryState::Held : EntryState::Failed;
+        stats_.held -= unread->state == EntryState::Failed ? 1u : 0u;
+        return;
+    }
+
+    ReleaseHolder(oldObject);
     if (!local.IsValid()) {
         return;
     }

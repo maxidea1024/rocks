@@ -123,7 +123,18 @@ enum class TextureInspectorDisplay : uint8 {
     Normal
 };
 
-// TextureInspector*Pixel의 그리기별 상수다(96 byte, 생성 HLSL
+// TextureInspectorConstants::filmWhite[1]의 채널 비트다(텍스처 편집기 — TextureEditor 7.1절).
+enum class TextureInspectorChannel : uint8 {
+    Red = 1 << 0,
+    Green = 1 << 1,
+    Blue = 1 << 2,
+    Alpha = 1 << 3
+};
+
+// 기본 표시(RGB, 불투명)의 채널 비트다.
+inline constexpr uint32 TextureInspectorColorChannels = 7;
+
+// TextureInspector*Pixel의 그리기별 상수다(112 byte, 생성 HLSL
 // /Engine/Generated/RenderBase/TextureInspectorConstants.rsh — 셰이더는 Inspector.<멤버>). 앞 셋은
 // TonemapConstants와 같은 배치다.
 //
@@ -137,6 +148,7 @@ enum class TextureInspectorDisplay : uint8 {
 //   inspector.integer[0] = 1.0f / 255.0f;           // 정수 형식: 값 → 표시 배율
 //   inspector.integer[1] = mipWidth;                // 정수 형식: 고른 mip 크기(texel)
 //   inspector.integer[2] = mipHeight;
+//   inspector.integer[3] = 1.0f + face;             // cube 면 하나(0이면 십자 펼침)
 ROCKS_SHADER_PARAMETERS(Name = "Inspector", RootConstants)
 struct alignas(16) TextureInspectorConstants {
     shader::ShaderFloat4 exposure = {
@@ -145,13 +157,46 @@ struct alignas(16) TextureInspectorConstants {
     shader::ShaderFloat4 film = {
         TonemapConstants::DefaultFilmSlope, TonemapConstants::DefaultFilmToe,
         TonemapConstants::DefaultFilmShoulder, TonemapConstants::DefaultFilmBlackClip};
-    shader::ShaderFloat4 filmWhite = {TonemapConstants::DefaultFilmWhiteClip, 0.0f, 0.0f, 0.0f};
+    // white clip, 켠 채널 비트(TextureInspectorChannel), 1이면 가장 가까운 texel을
+    // 읽음(integer[1·2]에 mip 크기가 있어야 한다), 1이면 회색 표시다.
+    shader::ShaderFloat4 filmWhite = {TonemapConstants::DefaultFilmWhiteClip,
+                                      static_cast<float>(TextureInspectorColorChannels), 0.0f,
+                                      0.0f};
     // mip·층·고른 mip의 volume 깊이·표시 방식이다.
     shader::ShaderFloat4 selection = {0.0f, 0.0f, 1.0f, 0.0f};
     // 쿠킹 swizzle 출처 번호 넷(graphics::SwizzleSource — 기본 항등)이다.
     shader::ShaderFloat4 swizzle = {0.0f, 1.0f, 2.0f, 3.0f};
-    // 정수 형식의 값 → 표시 배율, 고른 mip의 폭·높이(texel), 0이다.
+    // 정수 형식의 값 → 표시 배율, 고른 mip의 폭·높이(texel), cube 면(0 십자 펼침, 1–6 면 하나 —
+    // graphics::CubeFace + 1)이다.
     shader::ShaderFloat4 integer = {1.0f, 1.0f, 1.0f, 0.0f};
+    // 대상 uv → 텍스처 uv의 배율(xy)과 더하는 값(zw)이다. 텍스처 uv가 [0, 1] 밖이면 투명하다.
+    shader::ShaderFloat4 mapping = {1.0f, 1.0f, 0.0f, 0.0f};
+};
+
+// 텍스처 미리보기의 배경 PS다(/Engine/Private/Debug/TexturePreviewBackground.rsf,
+// Docs/Design/TextureEditor.ko.md 7.1절). 단색이나 바둑판으로 대상을 채우고, 그 위에
+// TextureInspector*Pixel이 텍스처를 알파로 섞는다.
+ROCKS_SHADER_TYPE_NAME(TexturePreviewBackgroundPixelType, "TexturePreviewBackgroundPixel");
+
+// TexturePreviewBackgroundPixel의 그리기별 상수다(64 byte, 생성 HLSL
+// /Engine/Generated/RenderBase/TexturePreviewBackgroundConstants.rsh — 셰이더는 Background.<멤버>).
+//
+// 사용 예(텍스처 뒤에만 16픽셀 바둑판):
+//   render::TexturePreviewBackgroundConstants background;
+//   background.mapping = inspector.mapping;
+//   background.light[3] = 16.0f;
+//   background.dark[3] = 1.0f;
+ROCKS_SHADER_PARAMETERS(Name = "Background", RootConstants)
+struct alignas(16) TexturePreviewBackgroundConstants {
+    // 대상 uv → 텍스처 uv의 배율(xy)과 더하는 값(zw)이다(TextureInspectorConstants::mapping과
+    // 같다).
+    shader::ShaderFloat4 mapping = {1.0f, 1.0f, 0.0f, 0.0f};
+    // 단색(선형 rgb)과, 1이면 텍스처 밖도 바둑판으로 채움이다.
+    shader::ShaderFloat4 color = {0.0f, 0.0f, 0.0f, 0.0f};
+    // 밝은 칸 색(선형 rgb)과 칸 한 변(대상 픽셀)이다.
+    shader::ShaderFloat4 light = {1.0f, 1.0f, 1.0f, 1.0f};
+    // 어두운 칸 색(선형 rgb)과, 1이면 텍스처 뒤가 바둑판임이다.
+    shader::ShaderFloat4 dark = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 // 엔진 기본 정점 입력 타입이다(Docs/Design/RenderBase 10.6절 3항,

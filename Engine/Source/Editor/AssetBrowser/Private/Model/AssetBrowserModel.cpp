@@ -353,7 +353,7 @@ Result<uint64> AssetBrowserModel::AddPendingItem(uint32 folder, StringView name,
         return Result<uint64>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (auto added = AddItem(path.View(), key, folder, type, true); !added) {
+    if (auto added = AddItem(path.View(), key, folder, type, AssetId{}); !added) {
         return Result<uint64>::Failure(added.Error());
     }
 
@@ -408,7 +408,7 @@ Result<uint32> AssetBrowserModel::AddPendingFolder(uint32 parent, StringView nam
 }
 
 Result<void> AssetBrowserModel::AddItem(StringView path, StringView key, uint32 folder, uint32 type,
-                                        bool pending) noexcept {
+                                        AssetId id) noexcept {
     auto made = UniquePtr<AssetBrowserItem>::TryMake(allocator_, allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -427,7 +427,8 @@ Result<void> AssetBrowserModel::AddItem(StringView path, StringView key, uint32 
     item.nameOffset = NameOffset(item.path.View());
     item.folder = folder;
     item.type = type;
-    item.pending = pending;
+    item.id = id;
+    item.pending = id.IsNull();
     item.viewKey = UniqueViewKey(HashStringBytes(key) ^ AssetViewKeySalt);
     const auto index = static_cast<uint32>(items_.Size());
     if (auto pushed = items_.TryPushBack(Move(made.Value())); !pushed) {
@@ -451,7 +452,7 @@ Result<void> AssetBrowserModel::AddItem(StringView path, StringView key, uint32 
     }
 
     // 임시 항목은 색인에 없다 — 형식 칸 수(Filters 목록 조건)에 넣지 않는다.
-    if (!pending) {
+    if (!id.IsNull()) {
         ++types_[type]->count;
     }
 
@@ -671,7 +672,7 @@ Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session, TypeRegistr
         }
 
         auto type = FindOrAddType(entry->type, types, kinds);
-        Result<void> added = type ? AddItem(fullPath, fullKey, parent, type.Value())
+        Result<void> added = type ? AddItem(fullPath, fullKey, parent, type.Value(), entry->id)
                                   : Result<void>::Failure(type.Error());
         if (!added) {
             Clear();

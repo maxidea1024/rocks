@@ -6,6 +6,8 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Hash/TypeHash.h>
+#include <EditorBackend/WorldEditing/ActorFolderTree.h>
 
 namespace rocks {
 class World;
@@ -20,6 +22,10 @@ namespace rocks::editor {
 // 정렬은 Item Label(또는 Type 다음 Label) 대소문자 무시, 같은 값은 Spawn 순번 오름이다. 거르기는
 // 보일 이름 부분 일치(대소문자 무시)이고 맞는 항목의 조상도 든다(UE 텍스트 필터). 게임 스레드
 // 전용이다.
+//
+// Actor 폴더(46.5절 — UE FActorFolderTreeItem)도 항목이다. 폴더는 정렬 방향과 무관하게 Actor보다
+// 먼저이고 그 안에서 지금 열을 따른다. 부착 부모가 없는 Actor는 자기 폴더의 자식이다(없는 폴더면
+// 뿌리). 이름이 맞는 폴더는 안의 것을 끌고 오지 않는다(UE와 같다).
 //
 // World 줄(Docs/Design/RocksStrata/41-WorldSettingsPanel.ko.md 41.4절 1 — UE FWorldTreeItem)은
 // 항목이 아니라 표지다(HasWorldItem·WorldLabel): 트리는 그 줄 하나를 뿌리로 두고 이 모델의
@@ -48,12 +54,21 @@ public:
     bool HasWorldItem() const noexcept;
     StringView WorldLabel() const noexcept;
 
-    // 모든 항목 수와 index번째 항목이다(거르기와 무관 — 번호는 Rebuild 순서).
+    // 폴더를 포함한 모든 항목 수와 index번째 항목이다(거르기와 무관 — 번호는 Rebuild 순서).
     uint32 ItemCount() const noexcept;
     const OutlinerItem& Item(uint32 index) const noexcept;
     // key·actor 항목 번호다(없으면 OutlinerNoItem).
     uint32 FindByKey(uint64 key) const noexcept;
     uint32 FindByActor(ObjectHandle actor) const noexcept;
+    uint32 FindByFolder(const Guid& folder) const noexcept;
+    // Actor가 아니거나 없는 항목이면 거짓이다(index에 OutlinerNoItem을 줘도 된다).
+    bool IsActor(uint32 index) const noexcept;
+    bool IsFolder(uint32 index) const noexcept;
+
+    // 이 모델을 만들 때 읽은 레벨 폴더다(이름·옮기기 판정과 Move To 목록이 쓴다).
+    const ActorFolderTree& Folders() const noexcept {
+        return folders_;
+    }
 
     // 거르기에 든 뿌리·자식 수와 정렬한 index번째 항목 번호다(범위 밖은 OutlinerNoItem). 뿌리는
     // 트리에서 World 줄의 자식이다.
@@ -66,6 +81,12 @@ public:
     Result<void> SetFilter(StringView query) noexcept;
     bool IsFiltering() const noexcept;
     StringView Filter() const noexcept;
+    // 안에 Actor가 하나도 없는 폴더를 뺄지다(46.6절 Hide Empty Folders — UE
+    // FHideEmptyFoldersFilter, 기본 거짓). 바꾸면 KeepFolder가 정한 폴더를 잊는다. 오류: 할당 실패.
+    Result<void> SetHideEmptyFolders(bool hide) noexcept;
+    // 비어 있어도 보일 폴더 하나를 정한다(방금 만든 폴더 — 만들자마자 사라지지 않게). 영이면
+    // 없앤다. 다음 Rebuild·거르기·정렬부터 듣는다.
+    void KeepFolder(const Guid& folder) noexcept;
     // 정렬이다(column 오름·내림). 오류: 할당 실패.
     Result<void> SetSort(OutlinerSortColumn column, bool ascending) noexcept;
     OutlinerSortColumn SortColumn() const noexcept;
@@ -73,21 +94,47 @@ public:
 
     OutlinerActorCounts CountActors() const noexcept;
 
+    // 항목마다 편집기 임시 숨김을 다시 읽고 바뀐 것이 있으면 참이다(Docs/Design/RocksStrata
+    // 44.4.2절 4). 정렬은 바꾸지 않는다(보임 정렬이면 부르는 쪽이 SetSort로 다시 정렬한다).
+    bool RefreshVisibility(const World& world) noexcept;
+    // World 줄의 보임이다: 뿌리 가운데 하나라도 보이면 참이다(UE RecurseChildren — 빈 폴더는 세지
+    // 않는다). 셀 뿌리가 없으면 숨긴 것도 없으므로 참이다.
+    bool IsWorldVisible() const noexcept;
+    // item과 트리에 든 자손의 Actor를 out 뒤에 더한다(거르기에 빠진 자손은 없다 — UE GetChildren).
+    // 폴더 자신은 Actor가 아니므로 더하지 않는다.
+    // OutlinerNoItem이면 아무것도 하지 않는다. 오류: 할당 실패.
+    Result<void> AppendSubtree(uint32 item, Array<ObjectHandle>& out) const noexcept;
+    // folder 항목 안의 Actor를 out 뒤에 더한다(폴더 메뉴 Select — 거르기에 빠진 것도 든다).
+    // descendants가 거짓이면 바로 아래 것만이다. 폴더가 아니면 아무것도 하지 않는다. 오류: 할당
+    // 실패.
+    Result<void> AppendFolderActors(uint32 folder, bool descendants,
+                                    Array<ObjectHandle>& out) const noexcept;
+
 private:
     // seed에서 시작해 0·World 줄 키·이미 쓴 키를 비킨 키다.
     uint64 UniqueKey(uint64 seed) const noexcept;
+    Result<void> AddFolder(const LevelFolder& folder) noexcept;
     Result<void> AddActor(World& world, ObjectHandle actor) noexcept;
+    // 부착 부모·폴더로 parent를, Actor가 든 폴더로 empty를 채운다.
+    void LinkParents(World& world) noexcept;
+    // 폴더의 hidden·containsActors를 거르기에 든 Actor로 다시 정한다.
+    void UpdateFolderVisibility() noexcept;
     bool Precedes(uint32 a, uint32 b) const noexcept;
     // 거르기 표지와 뿌리·자식 목록을 지금 거르기·정렬로 다시 만든다.
     Result<void> ApplyView() noexcept;
 
     Allocator& allocator_;
+    ActorFolderTree folders_;
     Array<OutlinerItem> items_;
     Array<uint32> roots_;
     HashMap<uint64, uint32> keyIndex_;
     HashMap<ObjectHandle, uint32> actorIndex_;
+    HashMap<Guid, uint32> folderIndex_;
     String query_;
     String worldLabel_;
+    // 비어 있어도 보일 폴더다(영이면 없다).
+    Guid keptFolder_{};
+    bool hideEmptyFolders_ = false;
     OutlinerSortColumn sortColumn_ = OutlinerSortColumn::Label;
     bool ascending_ = true;
     bool hasWorld_ = false;

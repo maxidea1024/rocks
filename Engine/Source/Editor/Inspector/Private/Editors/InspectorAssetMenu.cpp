@@ -1,10 +1,16 @@
 #include "InspectorAssetMenu.h"
 
+#include "../InspectorAssetLookup.h"
 #include "../InspectorLog.h"
 
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <Meta/EditorMetadata.h>
+#include <Object/TypeRegistry.h>
 #include <UiFramework/Layout/SizeBox.h>
 
 // 에셋 칸 값·메뉴 상태다(Docs/Design/RocksStrata 33.13절 5 — UE SPropertyMenuAssetPicker OnEdit·
@@ -21,7 +27,7 @@ bool IsAssetObjectKind(ValueKind kind) noexcept {
 }
 
 // 필드 행 값 연결이다(FieldHandle — 33.13절 5 동작 그대로).
-class FieldAssetValue final : public InspectorAssetValue {
+class FieldAssetValue : public InspectorAssetValue {
 public:
     FieldAssetValue(Allocator& allocator, const FieldHandle& handle, bool readOnly) noexcept
         : allocator_(allocator), handle_(handle), kind_(handle.Type().kind), readOnly_(readOnly) {
@@ -120,12 +126,17 @@ public:
         return handle_.EditAsset();
     }
 
-    ShellAssetBrowsing* Browsing() const noexcept override {
-        return handle_.AssetBrowsing();
+    InspectorAssetContext Context() const noexcept override {
+        return handle_.AssetContext();
     }
 
     void Warn(StringView action, ErrorCode error) const noexcept override {
         WarnHandleError(handle_, action, error);
+    }
+
+protected:
+    Allocator& GetAllocator() const noexcept {
+        return allocator_;
     }
 
 private:
@@ -134,6 +145,132 @@ private:
     ValueKind kind_ = ValueKind::Opaque;
     bool readOnly_ = false;
     bool clearable_ = true;
+};
+
+// struct 행 값 연결이다. 읽기·글·찾아가기는 에셋 멤버의 필드 행 그대로이고, 고르기 조건은 허용
+// 형식이며 쓰기는 형식 이름 멤버까지 한 번에 한다.
+class StructAssetValue final : public FieldAssetValue {
+public:
+    StructAssetValue(Allocator& allocator, const FieldHandle& handle, const FieldHandle& asset,
+                     bool readOnly, const InspectorAssetReferenceArgs& reference) noexcept
+        : FieldAssetValue(allocator, asset, readOnly), handle_(handle),
+          assetMember_(reference.assetMember), classMember_(reference.classMember),
+          allowedType_(reference.allowedType) {
+    }
+
+    void Write(AssetId asset) noexcept override {
+        FieldValue id(GetAllocator());
+        id.kind = ValueKind::AssetId;
+        id.guid = asset.value;
+
+        FieldValue className(GetAllocator());
+        className.kind = ValueKind::Name;
+        if (!asset.IsNull()) {
+            auto named = ClassNameOf(asset);
+            if (!named) {
+                // 형식 이름을 모르면 쓰지 않는다(둘이 어긋난 참조를 남기지 않는다).
+                Warn("find the type of the asset for", named.Error());
+                return;
+            }
+
+            className.name = named.Value();
+        }
+
+        const InspectorMemberValue members[] = {{.member = assetMember_, .value = &id},
+                                                {.member = classMember_, .value = &className}};
+        const usize count = classMember_.IsEmpty() ? 1 : 2;
+        // 명령의 거절은 원본이 알린다. 여기 오류는 명령을 부르지 못한 것이다.
+        if (auto written = handle_.SetMembers(Span<const InspectorMemberValue>(members, count));
+            !written) {
+            Warn("edit", written.Error());
+        }
+    }
+
+    Result<bool> Accepts(AssetId asset) const noexcept override {
+        auto expected = Expected();
+        if (!expected) {
+            return Result<bool>::Failure(expected.Error());
+        }
+
+        const InspectorAssetContext context = Context();
+        return AcceptsAssetFor(TargetFor(context, expected), asset);
+    }
+
+    Result<AssetId> Parse(StringView text) const noexcept override {
+        auto expected = Expected();
+        if (!expected) {
+            return Result<AssetId>::Failure(expected.Error());
+        }
+
+        const InspectorAssetContext context = Context();
+        return ParseAssetFor(TargetFor(context, expected), text);
+    }
+
+    Result<AssetId> Selected() const noexcept override {
+        auto expected = Expected();
+        if (!expected) {
+            return Result<AssetId>::Failure(expected.Error());
+        }
+
+        const InspectorAssetContext context = Context();
+        return SelectedAssetFor(TargetFor(context, expected));
+    }
+
+private:
+    TypeRegistry& Types() const noexcept {
+        return Context().assets->Packages().Registry().Types();
+    }
+
+    // 허용 형식 lease다(0이면 빈 lease — 모든 형식). 오류: 세션 없음 NotReady, 형식 조회 오류.
+    Result<TypeLease> Expected() const noexcept {
+        if (!AssetLookupOpen(Context())) {
+            return Result<TypeLease>::Failure(ErrorCode::NotReady);
+        }
+
+        if (allowedType_ == TypeId{}) {
+            return Result<TypeLease>::Success(TypeLease{});
+        }
+
+        return Types().Acquire(allowedType_);
+    }
+
+    // context와 expected가 살아 있는 동안 쓴다.
+    InspectorAssetTarget TargetFor(const InspectorAssetContext& context,
+                                   const Result<TypeLease>& expected) const noexcept {
+        return InspectorAssetTarget{.context = context,
+                                    .types = Types(),
+                                    .meta = nullptr,
+                                    .expected = expected,
+                                    .name = assetMember_,
+                                    .allocator = GetAllocator()};
+    }
+
+    // asset 대표 형식의 도구 이름이다(값이 든 Registry의 Name).
+    Result<Name> ClassNameOf(AssetId asset) const noexcept {
+        const InspectorAssetContext context = Context();
+        if (!AssetLookupOpen(context)) {
+            return Result<Name>::Failure(ErrorCode::NotReady);
+        }
+
+        auto entry = context.assets->Service().Index().FindById(asset);
+        if (!entry) {
+            return Result<Name>::Failure(entry.Error());
+        }
+
+        auto type = Types().Acquire(entry.Value()->type);
+        if (!type) {
+            return Result<Name>::Failure(type.Error());
+        }
+
+        const TypeSchema& schema = type.Value().Schema();
+        const Span<const char> name = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
+        return handle_.MakeName(StringView(name.Data(), name.Size()));
+    }
+
+    FieldHandle handle_;
+    StringView assetMember_;
+    StringView classMember_;
+    TypeId allowedType_{};
 };
 
 } // namespace
@@ -150,6 +287,31 @@ Result<SharedPtr<InspectorAssetMenu>> InspectorAssetMenu::ForField(Allocator& al
     auto value = SharedPtr<FieldAssetValue>::TryMake(allocator, allocator, handle, readOnly);
     if (!value) {
         return Result<SharedPtr<InspectorAssetMenu>>::Failure(value.Error());
+    }
+
+    return SharedPtr<InspectorAssetMenu>::TryMake(
+        allocator, allocator, SharedPtr<InspectorAssetValue>(Move(value.Value())), platform);
+}
+
+Result<SharedPtr<InspectorAssetMenu>>
+InspectorAssetMenu::ForStruct(Allocator& allocator, const FieldHandle& handle,
+                              const ui::Platform& platform, bool readOnly,
+                              const InspectorAssetReferenceArgs& reference) noexcept {
+    using Out = Result<SharedPtr<InspectorAssetMenu>>;
+    const FieldHandle asset = handle.Child(reference.assetMember);
+    if (!asset.IsValid() ||
+        (!reference.classMember.IsEmpty() && !handle.Child(reference.classMember).IsValid())) {
+        return Out::Failure(ErrorCode::NotFound);
+    }
+
+    if (asset.Type().kind != ValueKind::AssetId) {
+        return Out::Failure(ErrorCode::TypeMismatch);
+    }
+
+    auto value = SharedPtr<StructAssetValue>::TryMake(allocator, allocator, handle, asset, readOnly,
+                                                      reference);
+    if (!value) {
+        return Out::Failure(value.Error());
     }
 
     return SharedPtr<InspectorAssetMenu>::TryMake(
@@ -268,6 +430,20 @@ void InspectorAssetMenu::UseSelected() noexcept {
     Pick(picked.Value());
 }
 
+Result<void> InspectorAssetMenu::CheckDrop(AssetId asset) const noexcept {
+    if (value_->IsReadOnly()) {
+        return Result<void>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    auto accepted = value_->Accepts(asset);
+    if (!accepted) {
+        return Result<void>::Failure(accepted.Error());
+    }
+
+    return accepted.Value() ? Result<void>::Success()
+                            : Result<void>::Failure(ErrorCode::TypeMismatch);
+}
+
 void InspectorAssetMenu::Browse() const noexcept {
     if (auto browsed = value_->BrowseTo(); !browsed) {
         value_->Warn("browse to the asset of", browsed.Error());
@@ -286,7 +462,7 @@ InspectorAssetMenu::MakeBrowser(const SharedPtr<InspectorAssetMenu>& menu,
     }
 
     Allocator& allocator = menu->allocator_;
-    ShellAssetBrowsing* browsing = menu->value_->Browsing();
+    ShellAssetBrowsing* browsing = menu->value_->Context().browsing;
     if (browsing == nullptr || !browsing->CanMakeAssetPicker()) {
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     }

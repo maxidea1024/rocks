@@ -138,6 +138,17 @@ Result<void> ApplyMarquee(const OrderedSet<Guid>& current, const OrderedSet<Guid
     return failed;
 }
 
+Result<void> CopySelectionSet(const OrderedSet<Guid>& from, OrderedSet<Guid>& to) noexcept {
+    to.Clear();
+    for (const Guid& id : from) {
+        if (auto added = AddNode(to, id); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 bool SameSelection(const OrderedSet<Guid>& left, const OrderedSet<Guid>& right) noexcept {
     if (left.Count() != right.Count()) {
         return false;
