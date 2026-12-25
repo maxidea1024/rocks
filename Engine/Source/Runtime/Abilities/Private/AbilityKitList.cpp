@@ -42,14 +42,29 @@ const GivenKit* AbilityKitList::Find(uint64 serial) const noexcept {
     return nullptr;
 }
 
+bool AbilityKitList::Holds(const GivenKit& kit, ObjectHandle object) const noexcept {
+    return kit.Holds(object) ||
+           (!(kit.adding == TypeId{}) && owner_.Attributes().FindSet(kit.adding) == object);
+}
+
 const GivenKit* AbilityKitList::FindHolder(ObjectHandle object) const noexcept {
     for (const SharedPtr<GivenKit>& kit : kits_) {
-        if (kit->Holds(object)) {
+        if (Holds(*kit, object)) {
             return kit.Get();
         }
     }
 
     return nullptr;
+}
+
+bool AbilityKitList::IsFromKit(ObjectHandle object) const noexcept {
+    for (const GivenKit* kit = leaving_.Get(); kit != nullptr; kit = kit->nextLeaving.Get()) {
+        if (Holds(*kit, object)) {
+            return true;
+        }
+    }
+
+    return FindHolder(object) != nullptr;
 }
 
 void AbilityKitList::Drop(const GivenKit& kit) noexcept {
@@ -106,7 +121,10 @@ Result<uint64> AbilityKitList::Give(AssetId asset, AbilityTemplateLease&& lease,
 
     ++lastSerial_;
     if (templates) {
-        GiveItems(kit);
+        if (awake_) {
+            (void)GiveItems(kit);
+        }
+
         return Given::Success(kit->serial);
     }
 
@@ -143,7 +161,27 @@ void AbilityKitList::OnRead(const SharedPtr<GivenKit>& kit, ErrorCode error) noe
     }
 
     kit->templates = kit->lease.Templates();
-    GiveItems(kit);
+    if (awake_) {
+        (void)GiveItems(kit);
+    }
+}
+
+void AbilityKitList::GiveWaiting() noexcept {
+    const SharedPtr<AbilitySystemState> hold = owner_.SharedFromThis();
+    awake_ = true;
+    const auto findNext = [this]() noexcept {
+        for (const SharedPtr<GivenKit>& kit : kits_) {
+            if (kit->state == GivenKit::State::Reading && kit->templates) {
+                return kit;
+            }
+        }
+
+        return SharedPtr<GivenKit>{};
+    };
+    // 준 것이 부른 게임 코드가 목록을 바꿀 수 있어 매번 처음부터 찾는다.
+    for (SharedPtr<GivenKit> kit = findNext(); kit; kit = findNext()) {
+        (void)GiveItems(kit);
+    }
 }
 
 bool AbilityKitList::IsStopped(const GivenKit& kit) const noexcept {
@@ -151,11 +189,11 @@ bool AbilityKitList::IsStopped(const GivenKit& kit) const noexcept {
            AbilitySystemAccess::IsLeaving(owner_.Component());
 }
 
-void AbilityKitList::GiveItems(const SharedPtr<GivenKit>& kit) noexcept {
+bool AbilityKitList::GiveItems(const SharedPtr<GivenKit>& kit) noexcept {
     if (auto reserved = kit->Reserve(); !reserved) {
         Report(*kit, reserved.Error());
         Drop(*kit);
-        return;
+        return false;
     }
 
     const SharedPtr<AbilitySystemState> hold = owner_.SharedFromThis();
@@ -168,15 +206,16 @@ void AbilityKitList::GiveItems(const SharedPtr<GivenKit>& kit) noexcept {
     }
 
     if (closed_) {
-        return;
+        return true;
     }
 
     if (kit->state == GivenKit::State::Removed) {
         TakeBack(*kit);
-        return;
+    } else {
+        kit->state = GivenKit::State::Given;
     }
 
-    kit->state = GivenKit::State::Given;
+    return true;
 }
 
 void AbilityKitList::GiveSets(GivenKit& kit) noexcept {
@@ -193,14 +232,16 @@ void AbilityKitList::GiveSet(GivenKit& kit, const AbilityKitTemplate::Set& set) 
     // 자리는 Reserve가 잡았다.
     if (const ObjectHandle present = owner_.Attributes().FindSet(set.type); !present.IsNull()) {
         // 컴포넌트가 스스로 가진 묶음이면 그대로 쓰고, 뺄 때도 건드리지 않는다.
-        if (FindHolder(present) != nullptr) {
+        if (IsFromKit(present)) {
             (void)kit.sets.TryPushBack({.type = set.type, .object = present});
         }
 
         return;
     }
 
+    kit.adding = set.type;
     const auto added = owner_.Attributes().AddSet(set.type, set.initial.View());
+    kit.adding = {};
     if (added) {
         (void)kit.sets.TryPushBack({.type = set.type, .object = added.Value()});
         return;
@@ -276,6 +317,9 @@ Result<void> AbilityKitList::Remove(uint64 serial, AbilityRemoval how) noexcept 
     kit->state = GivenKit::State::Removed;
     kit->removal = how;
     Drop(*kit);
+    // 거두는 동안 받은 AbilityKit이 이것의 수치 묶음을 이어 가질 수 있게 한다.
+    kit->nextLeaving = Move(leaving_);
+    leaving_ = kit;
     // 주는 가운데면 주던 쪽이 멈추고 거둔다.
     if (!isGiving) {
         TakeBack(*kit);
@@ -301,6 +345,18 @@ void AbilityKitList::TakeBack(GivenKit& kit) noexcept {
     }
 
     ReleaseSets(kit);
+    ForgetLeaving(kit);
+}
+
+void AbilityKitList::ForgetLeaving(const GivenKit& kit) noexcept {
+    for (SharedPtr<GivenKit>* next = &leaving_; *next; next = &(*next)->nextLeaving) {
+        if (next->Get() == &kit) {
+            // kit의 주인은 부르는 쪽이다.
+            SharedPtr<GivenKit> rest = Move((*next)->nextLeaving);
+            *next = Move(rest);
+            return;
+        }
+    }
 }
 
 void AbilityKitList::ReleaseSets(const GivenKit& kit) noexcept {
@@ -329,11 +385,10 @@ void AbilityKitList::Replace(Array<SharedPtr<GivenKit>>&& kits) noexcept {
     }
 }
 
-void AbilityKitList::FinishRestored(const SharedPtr<GivenKit>& kit) noexcept {
+bool AbilityKitList::FinishRestored(const SharedPtr<GivenKit>& kit) noexcept {
     switch (kit->state) {
     case GivenKit::State::Reading:
-        GiveItems(kit);
-        break;
+        return GiveItems(kit);
     case GivenKit::State::Giving:
         kit->state = GivenKit::State::Given;
         break;
@@ -343,6 +398,8 @@ void AbilityKitList::FinishRestored(const SharedPtr<GivenKit>& kit) noexcept {
         TakeBack(*kit);
         break;
     }
+
+    return true;
 }
 
 uint32 AbilityKitList::RemapHandles(ActorRegenerationRemap remap, void* user) noexcept {
@@ -356,6 +413,7 @@ uint32 AbilityKitList::RemapHandles(ActorRegenerationRemap remap, void* user) no
 
 void AbilityKitList::Close() noexcept {
     closed_ = true;
+    leaving_ = {};
     const Array<SharedPtr<GivenKit>> kits = Move(kits_);
     kits_.Clear();
 }

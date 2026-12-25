@@ -31,19 +31,24 @@ Result<void> AbilityStateRestorer::PrepareKits() noexcept {
         const AbilityStateLease::Entry* const entry = lease_.Find(asset, TypeIdOf<AbilityKit>());
         const SharedPtr<const AbilityTemplateSet> templates =
             entry != nullptr ? entry->lease.Templates() : SharedPtr<const AbilityTemplateSet>{};
-        if (!templates) {
+        if (templates) {
+            if (auto prepared = PrepareKit(saved, templates, kits_[index]); !prepared) {
+                return prepared;
+            }
+        } else {
             ++report_.skippedKits;
+        }
+
+        if (LosesItems(index)) {
             for (const uint32 ability : saved.abilities) {
                 if (ability < lostAbilities_.Size()) {
                     lostAbilities_[ability] = true;
                 }
             }
-
-            continue;
         }
 
-        if (auto prepared = PrepareKit(saved, templates, kits_[index]); !prepared) {
-            return prepared;
+        if (!kits_[index]) {
+            continue;
         }
 
         // 자리는 위에서 잡았다.
@@ -54,6 +59,10 @@ Result<void> AbilityStateRestorer::PrepareKits() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+bool AbilityStateRestorer::LosesItems(usize index) const noexcept {
+    return !kits_[index] || !saved_.kits[index].given;
 }
 
 Result<void> AbilityStateRestorer::PrepareKit(const AbilitySavedKit& saved,
@@ -111,12 +120,49 @@ uint64 AbilityStateRestorer::KitSerial(AssetId asset) noexcept {
     return current.TakeSerial();
 }
 
+Result<void> AbilityStateRestorer::ParkConflicts(TypeId type) noexcept {
+    if (state_.Attributes().HasExactSet(type)) {
+        // 같은 클래스면 객체를 그대로 쓴다. 다른 것과 겹칠 수도 없다.
+        return Result<void>::Success();
+    }
+
+    Array<ObjectHandle> conflicts(*allocator_);
+    if (auto found = state_.Attributes().FindConflicts(type, conflicts); !found) {
+        return found;
+    }
+
+    for (const ObjectHandle set : conflicts) {
+        // 컴포넌트가 스스로 가진 묶음과 함께 복구한 것의 묶음은 남는다. 그것과 겹치면 이 묶음을
+        // 붙이지 못하고 까닭을 알린다.
+        bool stays = state_.Kits().FindHolder(set) == nullptr;
+        for (const SharedPtr<GivenKit>& restored : nextKits_) {
+            stays = stays || restored->Holds(set);
+        }
+
+        if (stays) {
+            return Result<void>::Success();
+        }
+    }
+
+    for (const ObjectHandle set : conflicts) {
+        if (auto parked = state_.Attributes().Park(set); !parked) {
+            return parked;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> AbilityStateRestorer::AttachKitSets(GivenKit& kit) noexcept {
     if (kit.state != GivenKit::State::Giving) {
         return Result<void>::Success();
     }
 
     for (const AbilityKitTemplate::Set& set : kit.Data().sets) {
+        if (auto parked = ParkConflicts(set.type); !parked) {
+            return parked;
+        }
+
         const ObjectHandle present = state_.Attributes().FindSet(set.type);
         if (!present.IsNull()) {
             bool shared = state_.Kits().FindHolder(present) != nullptr;
@@ -159,7 +205,7 @@ Result<void> AbilityStateRestorer::AttachKitSets(GivenKit& kit) noexcept {
     return Result<void>::Success();
 }
 
-void AbilityStateRestorer::DetachKitSets() noexcept {
+void AbilityStateRestorer::UndoKitSets() noexcept {
     for (usize left = attachedSets_.Size(); left != 0 && !state_.IsClosed(); --left) {
         const GivenKit::Set& set = attachedSets_[left - 1];
         if (state_.Attributes().FindSet(set.type) == set.object) {
@@ -168,11 +214,12 @@ void AbilityStateRestorer::DetachKitSets() noexcept {
     }
 
     attachedSets_.Clear();
+    state_.Attributes().UnparkAll();
 }
 
 void AbilityStateRestorer::LeaveOutKits(Array<usize>& leaving) noexcept {
     for (usize index = 0; index < kits_.Size(); ++index) {
-        if (kits_[index]) {
+        if (!LosesItems(index)) {
             continue;
         }
 
@@ -207,7 +254,8 @@ void AbilityStateRestorer::PrepareKitEffects() noexcept {
 
 void AbilityStateRestorer::NoteKitAbility(usize ability, uint64 serial) noexcept {
     for (usize index = 0; index < kits_.Size(); ++index) {
-        if (!kits_[index] || kits_[index]->state == GivenKit::State::Reading) {
+        // 준 것이 없다고 저장한 것이면 적을 자리도 없다. 그 능력은 되돌리지 않는다.
+        if (LosesItems(index)) {
             continue;
         }
 
@@ -226,8 +274,8 @@ void AbilityStateRestorer::FinishKits() noexcept {
             return;
         }
 
-        if (kit) {
-            state_.Kits().FinishRestored(kit);
+        if (kit && !state_.Kits().FinishRestored(kit)) {
+            ++report_.skippedKits;
         }
     }
 }

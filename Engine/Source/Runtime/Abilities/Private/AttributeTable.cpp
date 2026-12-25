@@ -22,7 +22,8 @@ namespace rocks::detail {
 AttributeTable::AttributeTable(AbilitySystemState& owner, AbilitySystemComponent& component,
                                Allocator& allocator) noexcept
     : owner_(owner), component_(component), allocator_(&allocator), sets_(allocator),
-      nodes_(allocator), index_(allocator), solver_(allocator), dirty_(allocator) {
+      parked_(allocator), nodes_(allocator), index_(allocator), solver_(allocator),
+      dirty_(allocator) {
 }
 
 // 묶음 객체를 빌려 function을 부른다. 반환: 불렀는지. 부르는 동안 묶음을 붙이고 떼는 일은
@@ -44,15 +45,47 @@ Result<void> AttributeTable::CheckAttachable(const TypeLease& type) const noexce
     }
 
     for (const UniquePtr<AttributeSetRecord>& set : sets_) {
-        if (set->type.IsA(type.Id()) || type.IsA(set->type.Id())) {
+        if (Conflicts(*set, type)) {
             return Result<void>::Failure(ErrorCode::AlreadyExists);
         }
     }
 
+    return Result<void>::Success();
+}
+
+bool AttributeTable::Conflicts(const AttributeSetRecord& set,
+                               const TypeLease& type) const noexcept {
+    if (set.type.IsA(type.Id()) || type.IsA(set.type.Id())) {
+        return true;
+    }
+
     // 같은 기반을 둔 두 묶음은 기반의 수치가 겹친다.
     for (const FieldSchema& field : type.Schema().fields) {
-        if (IsAttributeField(field) && Find(AttributeKey{field.id}) != nullptr) {
-            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        const AttributeNode* const node =
+            IsAttributeField(field) ? Find(AttributeKey{field.id}) : nullptr;
+        if (node != nullptr && node->set == &set) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> AttributeTable::FindConflicts(TypeId type, Array<ObjectHandle>& out) const noexcept {
+    const auto lease = component_.GetWorld().Objects().Types().Acquire(type);
+    if (!lease) {
+        return lease.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Result<void>::Success();
+    }
+
+    for (const UniquePtr<AttributeSetRecord>& set : sets_) {
+        if (!Conflicts(*set, lease.Value())) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(set->object); !added) {
+            return added;
         }
     }
 
@@ -392,8 +425,10 @@ Result<void> AttributeTable::EvaluateSet(const AttributeSetRecord* set) noexcept
             }
 
             if (node->dirty) {
-                // 까닭은 로그에 있다.
-                return Result<void>::Failure(ErrorCode::DependencyFailed);
+                // 까닭은 로그에 있다. 할당 실패는 부르는 쪽이 되돌릴 수 있게 그대로 알린다.
+                return Result<void>::Failure(writeError_ == ErrorCode::OutOfMemory
+                                                 ? ErrorCode::OutOfMemory
+                                                 : ErrorCode::DependencyFailed);
             }
 
             changed = changed || node->value.currentValue != node->attachValue;
@@ -549,8 +584,96 @@ ObjectHandle AttributeTable::FindSet(TypeId type) const noexcept {
     return {};
 }
 
+bool AttributeTable::HasExactSet(TypeId type) const noexcept {
+    for (const UniquePtr<AttributeSetRecord>& set : sets_) {
+        if (set->type.Id() == type) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> AttributeTable::Park(ObjectHandle object) noexcept {
+    for (usize index = 0; index < sets_.Size(); ++index) {
+        AttributeSetRecord* const set = sets_[index].Get();
+        if (!(set->object == object)) {
+            continue;
+        }
+
+        ParkedAttributeSet parked(*allocator_);
+        for (const SharedPtr<AttributeNode>& node : nodes_) {
+            if (node->set != set) {
+                continue;
+            }
+
+            if (auto added = parked.attributes.TryPushBack({.node = node.Get(),
+                                                            .name = node->name,
+                                                            .scriptName = node->scriptName,
+                                                            .shape = node->shape,
+                                                            .value = node->value,
+                                                            .base = node->base,
+                                                            .reported = node->reported,
+                                                            .rule = node->rule});
+                !added) {
+                return added;
+            }
+        }
+
+        if (auto reserved = parked_.TryReserve(parked_.Size() + 1); !reserved) {
+            return reserved;
+        }
+
+        for (const ParkedAttributeSet::Attribute& attribute : parked.attributes) {
+            attribute.node->set = nullptr;
+            attribute.node->name = {};
+            attribute.node->dirty = false;
+        }
+
+        parked.record = Move(sets_[index]);
+        (void)parked_.TryPushBack(Move(parked));
+        return sets_.TryRemoveAt(index);
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+void AttributeTable::UnparkAll() noexcept {
+    while (!parked_.IsEmpty()) {
+        ParkedAttributeSet parked = Move(parked_.Last());
+        (void)parked_.TryPopBack();
+        AttributeSetRecord& set = *parked.record;
+        for (const ParkedAttributeSet::Attribute& attribute : parked.attributes) {
+            AttributeNode& node = *attribute.node;
+            node.set = &set;
+            node.name = attribute.name;
+            node.scriptName = attribute.scriptName;
+            node.shape = attribute.shape;
+            node.value = attribute.value;
+            node.base = attribute.base;
+            node.reported = attribute.reported;
+            node.rule = attribute.rule;
+        }
+
+        // 내리기 전의 자리가 남아 있어 할당하지 않는다.
+        (void)sets_.TryPushBack(Move(parked.record));
+        // 그 사이 효과가 셈하지 못했던 변경을 더했을 수 있다.
+        (void)EvaluateSet(&set);
+    }
+}
+
+void AttributeTable::DiscardParked() noexcept {
+    for (const ParkedAttributeSet& parked : parked_) {
+        DetachFields(*parked.record);
+        ReleaseObject(*parked.record);
+    }
+
+    parked_.Clear();
+}
+
 void AttributeTable::Close() noexcept {
     ROCKS_ASSERT(!IsInHook());
+    DiscardParked();
     for (const UniquePtr<AttributeSetRecord>& set : sets_) {
         DetachFields(*set);
         ReleaseObject(*set);
@@ -686,6 +809,7 @@ void AttributeTable::Evaluate(AttributeNode& node) noexcept {
                    set.type.Name(), node.name, ErrorCodeName(written.Error()));
         node.base = node.value.baseValue;
         node.dirty = true;
+        writeError_ = written.Error();
         return;
     }
 

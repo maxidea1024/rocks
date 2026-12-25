@@ -16,7 +16,8 @@ struct AbilityKitIssue {
         NotAnAttributeSet,
         // 추상 클래스라 만들 수 없다.
         AbstractSet,
-        // 앞의 항목과 같거나 상속으로 이어진 클래스다. 컴포넌트는 그 둘을 함께 갖지 못한다.
+        // 앞의 항목과 같거나 상속으로 이어졌거나 같은 기반의 수치를 가진 클래스다. 컴포넌트는 그
+        // 둘을 함께 갖지 못한다.
         RepeatedSet,
         // 처음 값을 줄 수치가 그 클래스에 없다.
         UnknownAttribute,

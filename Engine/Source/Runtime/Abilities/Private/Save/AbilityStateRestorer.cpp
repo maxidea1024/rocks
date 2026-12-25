@@ -94,7 +94,7 @@ Result<AbilityRestoreReport> AbilityStateRestorer::Run() noexcept {
     const SharedPtr<AbilitySystemState> hold = state_.SharedFromThis();
     const RestoreScope scope(state_);
     if (auto prepared = Prepare(); !prepared) {
-        DetachKitSets();
+        UndoKitSets();
         // 묶음을 붙이며 부른 hook이 바꾼 것을 알린다.
         state_.SetRestorePhase(AbilitySystemState::RestorePhase::None);
         state_.Flush();
@@ -109,6 +109,7 @@ Result<AbilityRestoreReport> AbilityStateRestorer::Run() noexcept {
     }
 
     state_.Kits().Replace(Move(nextKits_));
+    state_.Attributes().DiscardParked();
     RestoreTags();
     RestoreAttributes();
     AttachEffects();
@@ -135,6 +136,10 @@ Result<AbilityRestoreReport> AbilityStateRestorer::Run() noexcept {
     }
 
     state_.MarkRestored();
+    for (const Item& item : items_) {
+        report_.reducedStacks += item.effect != nullptr && item.reduced ? 1u : 0u;
+    }
+
     if (!report_.IsClean()) {
         const AbilitySystemComponent& component = state_.Component();
         Log::Warning(LogAbilities,
@@ -218,6 +223,7 @@ Result<void> AbilityStateRestorer::Prepare() noexcept {
         return left;
     }
 
+    LimitStacks();
     if (auto linked = PrepareLinks(); !linked) {
         return linked;
     }
@@ -244,12 +250,6 @@ AbilityStateRestorer::PrepareEffect(const AbilitySavedEffect& saved,
     }
 
     const AbilityEffectTemplate& data = spec.Value()->Effect();
-    if (data.stacking != EffectStacking::None && data.stackLimit != 0 &&
-        spec.Value()->stackCount > data.stackLimit) {
-        spec.Value()->stackCount = data.stackLimit;
-        ++report_.reducedStacks;
-    }
-
     auto made = UniquePtr<ActiveEffect>::TryMake(*allocator_, *allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -384,7 +384,7 @@ void AbilityStateRestorer::LoseShare(usize effect, uint32 stacks, Array<usize>& 
     if (stacks < spec.stackCount) {
         spec.stackCount -= stacks;
         item.prepared->reportedStacks = spec.stackCount;
-        ++report_.reducedStacks;
+        item.reduced = true;
         return;
     }
 
@@ -419,6 +419,23 @@ Result<void> AbilityStateRestorer::LeaveOutLinked() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+void AbilityStateRestorer::LimitStacks() noexcept {
+    for (Item& item : items_) {
+        if (!item.prepared) {
+            continue;
+        }
+
+        EffectSpecState& spec = item.prepared->Spec();
+        const AbilityEffectTemplate& data = spec.Effect();
+        if (data.stacking != EffectStacking::None && data.stackLimit != 0 &&
+            spec.stackCount > data.stackLimit) {
+            spec.stackCount = data.stackLimit;
+            item.prepared->reportedStacks = spec.stackCount;
+            item.reduced = true;
+        }
+    }
 }
 
 Result<void> AbilityStateRestorer::PrepareLinks() noexcept {
@@ -619,7 +636,7 @@ void AbilityStateRestorer::LoseStacks(Item& item, uint32 stacks) noexcept {
 
     effect.Spec().stackCount -= stacks;
     effect.reportedStacks = effect.Spec().stackCount;
-    ++report_.reducedStacks;
+    item.reduced = true;
     // 아직 셈하지 못했으면 셈할 때 새 수를 쓴다. 다시 셈하지 못하면 앞의 크기가 남고 까닭은 로그에
     // 있다.
     if (item.calculated && effect.attachment->Recalculate() && given) {
@@ -724,6 +741,11 @@ void AbilityStateRestorer::GiveAbilities() noexcept {
 
         const AbilitySavedAbility& saved = saved_.abilities[index];
         const auto given = GiveAbility(saved);
+        // 받으며 부른 게임 코드가 컴포넌트를 없앴으면 saved_도 사라졌을 수 있다.
+        if (state_.IsClosed()) {
+            return;
+        }
+
         if (given && given.Value().HasValue()) {
             NoteKitAbility(index, given.Value().Value());
             continue;

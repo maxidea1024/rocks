@@ -3,6 +3,10 @@
 #include <AbilitiesTestFixtures/AbilitiesTestFixtures.module.generated.h>
 #include <AbilitiesTestFixtures/TestEliteVitalsSet.generated.h>
 #include <AbilitiesTestFixtures/TestEliteVitalsSet.h>
+#include <AbilitiesTestFixtures/TestGuardVitalsSet.generated.h>
+#include <AbilitiesTestFixtures/TestGuardVitalsSet.h>
+#include <AbilitiesTestFixtures/TestHeroActor.generated.h>
+#include <AbilitiesTestFixtures/TestHeroActor.h>
 #include <Abilities/AbilityEffectEvent.h>
 #include <Abilities/AbilityRemoval.h>
 #include <Abilities/AttributeSet.generated.h>
@@ -21,10 +25,15 @@ namespace ability_kit_tests_file {
 namespace {
 
 using abilities_fixture::TestEliteVitalsSet;
+using abilities_fixture::TestGuardVitalsSet;
+using abilities_fixture::TestHeroActor;
 using ability_test::AbilityLogs;
 using ability_test::AbilityScene;
+using ability_test::DeclareSets;
 using ability_test::EffectScene;
+using ability_test::InitialValue;
 using ability_test::KitScene;
+using ability_test::SetSpec;
 using ability_test::TestAbility;
 using ability_test::TestAbilityCall;
 using ability_test::TestPowerSet;
@@ -148,6 +157,18 @@ TEST(AbilityKit_ReportsEveryProblem) {
 // --- 주고 빼기 ---
 
 // 능력을 줄 때는 수치와 효과가 다 정해졌고, 끝나는 능력은 아직 그것을 본다.
+// 상속으로 이어지지 않아도 같은 기반에서 받은 수치가 겹치면 함께 붙일 수 없다.
+TEST(AbilityKit_ReportsSetsWithASharedBase) {
+    EffectScene scene;
+    const ObjectHandle kit = scene.Kit();
+    (void)scene.AddKitSet(kit, TypeIdOf<TestEliteVitalsSet>());
+    (void)scene.AddKitSet(kit, TypeIdOf<TestPowerSet>());
+    (void)scene.AddKitSet(kit, TypeIdOf<TestGuardVitalsSet>());
+    const Array<AbilityKitIssue> issues = scene.KitIssues(kit);
+    REQUIRE(issues.Size() == 1);
+    CHECK(issues[0] == (AbilityKitIssue{Kind::RepeatedSet, Part::AttributeSet, 2}));
+}
+
 TEST(AbilityKit_GivesInOrderAndTakesBackInReverse) {
     KitScene scene;
     AbilityLogs logs;
@@ -466,6 +487,104 @@ TEST(AbilityKit_AnAbilityMaySwapItsOwnKit) {
         "granted1 Granted1 can1 Activated1 activate1 end1! Ended1! removed1 Removed1"));
     CHECK(!scene.Abilities().HasKit(given) && scene.Abilities().IsKitReady(next));
     CHECK(scene.Strength() == 40.0f && scene.AbilityCount() == 0 && logs.Took(0));
+}
+
+// 거두는 가운데 받은 것은 아직 떼지 않은 수치 묶음을 이어 갖는다.
+TEST(AbilityKit_ASwapWhileTakingBackKeepsTheSet) {
+    KitScene scene;
+    AbilityLogs logs;
+    AbilitySystemComponent& abilities = scene.Abilities();
+    const ObjectHandle axe = scene.PowerKit(25.0f);
+    scene.assets.AddKitAbility(axe, scene.Definition());
+    const auto sword = scene.BuiltKit(scene.PowerKit(40.0f));
+    const AbilityKitHandle given = scene.GiveKit(axe);
+    const ObjectHandle set = abilities.FindAttributeSet(TypeIdOf<TestPowerSet>());
+    AbilityKitHandle next;
+    scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+        if (call == TestAbilityCall::Removed) {
+            CHECK(!abilities.HasKit(given) && scene.HasPower());
+            next = scene.GiveKit(sword);
+        }
+    });
+    REQUIRE(abilities.RemoveKit(given));
+    CHECK(abilities.IsKitReady(next) && scene.AbilityCount() == 0);
+    CHECK(abilities.FindAttributeSet(TypeIdOf<TestPowerSet>()) == set);
+    CHECK(scene.Strength() == 25.0f);
+    CHECK(abilities.RemoveKit(next) && scene.IsBare() && logs.Took(0));
+}
+
+// 주는 가운데 빼고 다른 것을 받아도 같다. 앞의 것은 그 함수가 돌아온 뒤에 거둔다.
+TEST(AbilityKit_ASwapWhileGivingKeepsTheSet) {
+    KitScene scene;
+    AbilityLogs logs;
+    AbilitySystemComponent& abilities = scene.Abilities();
+    const ObjectHandle axe = scene.PowerKit(25.0f);
+    scene.assets.AddKitEffect(axe, scene.Raising(50.0f));
+    const auto sword = scene.BuiltKit(scene.PowerKit(40.0f));
+    AbilityKitHandle next;
+    auto watcher = AbilitySystemComponent::EffectWatcher::TryCreate(
+        scene.world.system, [&](const AbilityEffectEvent& event) noexcept {
+            if (event.kind == AbilityEffectEventKind::Applied) {
+                CHECK(abilities.RemoveKit(scene.FirstKit()));
+                next = scene.GiveKit(sword);
+            }
+        });
+    REQUIRE(watcher);
+    auto watch = abilities.WatchEffects(Move(watcher.Value()));
+    REQUIRE(watch);
+    const AbilityKitHandle first = scene.GiveKit(axe);
+    CHECK(!abilities.HasKit(first) && abilities.IsKitReady(next));
+    CHECK(scene.EffectCount() == 0 && scene.HasPower() && scene.Strength() == 25.0f);
+    CHECK(abilities.RemoveKit(next) && scene.IsBare() && logs.Took(0));
+}
+
+// Actor의 OnAwake는 컴포넌트보다 먼저 불린다. 거기서 받은 것은 컴포넌트가 선언한 수치 묶음이 붙은
+// 뒤에 온다.
+TEST(AbilityKit_WaitsForTheComponentToWake) {
+    KitScene scene;
+    AbilityLogs logs;
+    constexpr float DeclaredStrength = 70.0f;
+    struct Gift {
+        SharedPtr<const AbilityTemplateSet> first;
+        SharedPtr<const AbilityTemplateSet> second;
+        ObjectHandle component;
+        AbilityKitHandle kits[2];
+    };
+    const ObjectHandle axe = scene.PowerKit(25.0f);
+    scene.assets.AddKitEffect(axe, scene.Raising(50.0f));
+    const ObjectHandle ring = scene.assets.Kit();
+    scene.assets.AddKitEffect(ring, scene.Raising(5.0f));
+    Gift gift{scene.BuiltKit(axe), scene.BuiltKit(ring), {}, {}};
+    TestHeroActor::SetAwakeHook(
+        [](World& world, ObjectHandle abilities, void* user) noexcept {
+            Gift& made = *static_cast<Gift*>(user);
+            const InitialValue strength{"strength", DeclaredStrength};
+            const SetSpec power{TypeIdOf<TestPowerSet>(), Span<const InitialValue>(&strength, 1)};
+            DeclareSets(world, abilities, Span<const SetSpec>(&power, 1));
+            made.component = abilities;
+            CHECK(world.With<AbilitySystemComponent>(
+                abilities, [&](AbilitySystemComponent& component) noexcept {
+                    const auto first = component.GiveKit(made.first);
+                    const auto second = component.GiveKit(made.second);
+                    REQUIRE(first && second);
+                    made.kits[0] = first.Value();
+                    made.kits[1] = second.Value();
+                    CHECK(component.HasKit(made.kits[0]) && !component.IsKitReady(made.kits[0]));
+                    CHECK(component.FindAttributeSet(TypeIdOf<TestPowerSet>()).IsNull());
+                }));
+        },
+        &gift);
+    const auto hero = scene.world.world->SpawnActor<TestHeroActor>();
+    TestHeroActor::SetAwakeHook(nullptr, nullptr);
+    REQUIRE(hero);
+    AbilitySystemComponent& component = scene.world.Abilities(gift.component);
+    CHECK(component.IsKitReady(gift.kits[0]) && component.IsKitReady(gift.kits[1]));
+    CHECK(scene.world.Current(gift.component, scene.strength) == DeclaredStrength);
+    CHECK(scene.world.Current(gift.component, scene.keys.maxHealth) == 155.0f);
+    // 선언한 묶음은 AbilityKit의 것이 아니다.
+    CHECK(component.RemoveKit(gift.kits[0]));
+    CHECK(scene.world.Current(gift.component, scene.strength) == DeclaredStrength);
+    CHECK(scene.world.Current(gift.component, scene.keys.maxHealth) == 105.0f && logs.Took(0));
 }
 
 // 주는 가운데 빼면 남은 것은 주지 않고, 준 것은 거둔다.

@@ -633,6 +633,7 @@ public:
     // GiveToAbilitySystem). 다 읽은 에셋이면 이 안에서 모두 주고, 아니면 다 읽은 프레임에 준다.
     // 읽지 못하면 Error를 남기고 뺀다. 하나를 주지 못해도 나머지는 주고, 주지 못한 것은 Error나
     // Warning으로 남긴다. 같은 kit을 여러 번 받아도 된다. 이미 가진 수치 묶음은 그대로 쓴다.
+    // Actor의 OnAwake처럼 이 컴포넌트가 깨어나기 전에 받으면 attributeSets의 묶음이 붙은 뒤에 준다.
     // 오류: GiveAbility의 것과, 묶음의 hook 안이면 Busy.
     //
     // 사용 예(무기를 들고 놓을 때):
@@ -652,7 +653,7 @@ public:
     // kit이 준 능력, 효과, 수치 묶음을 그 순서로 거둔다. 능력은 how대로 뺀다. 효과는 kit이 늘린
     // 만큼만 쌓인 수를 뺀다. 다른 kit도 준 수치 묶음은 마지막 kit을 뺄 때 뗀다. 즉시 효과가 바꾼
     // 것은 되돌리지 않는다. 오류: NotReady, 없는 kit이면 NotFound, 태그 사전이 없는 World면
-    // Unsupported, 계산이나 묶음의 hook 안이면 Busy.
+    // Unsupported, 계산이나 묶음의 hook 안이거나 저장한 상태로 바꾸는 가운데면 Busy.
     Result<void> RemoveKit(const AbilityKitHandle& kit,
                            AbilityRemoval how = AbilityRemoval::Cancel) noexcept;
 

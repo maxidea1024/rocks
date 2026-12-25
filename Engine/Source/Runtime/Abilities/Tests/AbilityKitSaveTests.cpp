@@ -6,6 +6,10 @@
 #include <Abilities/AbilityKitHandle.h>
 #include <Abilities/AbilityKitOptions.h>
 #include <Abilities/AbilityKitTemplate.h>
+#include <AbilitiesTestFixtures/TestEliteVitalsSet.generated.h>
+#include <AbilitiesTestFixtures/TestEliteVitalsSet.h>
+#include <AbilitiesTestFixtures/TestGuardVitalsSet.generated.h>
+#include <AbilitiesTestFixtures/TestGuardVitalsSet.h>
 #include <AbilitiesTestFixtures/TestPowerSet.generated.h>
 #include <AbilitiesTestFixtures/TestPowerSet.h>
 #include <Base/InitializerList.h>
@@ -20,7 +24,10 @@ namespace ability_kit_save_tests_file {
 
 namespace {
 
+using abilities_fixture::TestEliteVitalsSet;
+using abilities_fixture::TestGuardVitalsSet;
 using abilities_fixture::TestPowerSet;
+using abilities_fixture::TestVitalsSet;
 using ability_test::AbilityLogs;
 using ability_test::Same;
 using ability_test::SaveScene;
@@ -117,6 +124,23 @@ struct KitSaveScene : SaveScene {
         }
 
         probe.hook = Move(made.Value());
+    }
+
+    // set만 주는 AbilityKit이다. Start 전에 만든다.
+    ObjectHandle KitWith(TypeId set) noexcept {
+        const ObjectHandle kit = assets.Kit();
+        (void)assets.AddKitSet(kit, set);
+        return kit;
+    }
+
+    // component의 체력 묶음이 바로 Set인지다.
+    template <class Set>
+    bool HasExactly(ObjectHandle component) noexcept {
+        const ObjectHandle set =
+            world.Abilities(component).FindAttributeSet(TypeIdOf<TestVitalsSet>());
+        const ObjectAccessScope scope(world.world->Access());
+        const auto type = world.world->Objects().AcquireType(world.world->Access(), set);
+        return type && type.Value().Id() == TypeIdOf<Set>();
     }
 
     ObjectHandle boost;
@@ -312,6 +336,186 @@ TEST(AbilityKitSave_SharesFollowNewLimits) {
     CHECK(scene.IsBare(scene.owner) && logs.Took(0, 1, "1 effects lost stacks"));
 }
 
+// 사라진 AbilityKit의 몫을 뺀 뒤에 한도로 자른다.
+TEST(AbilityKitSave_LostSharesLeaveBeforeTheLimit) {
+    KitSaveScene scene;
+    AbilityLogs logs;
+    scene.Start();
+    (void)scene.GiveKit(scene.axe);
+    (void)scene.GiveKit(scene.ring);
+    AbilitySaveState saved = scene.Save(scene.owner);
+    REQUIRE(saved.kits.Size() == 2 && saved.effects.Size() == 2);
+    saved.effects[1].stacks = ChargeLimit + 2;
+    saved.kits[0].kit.asset = SaveScene::Id(MissingPackage);
+    saved.kits[0].effects[1].stacks = ChargeLimit;
+    saved.kits[1].effects[0].stacks = 2;
+    const ObjectHandle second = scene.Fresh();
+    const AbilityRestoreReport report = scene.Restore(second, saved);
+    CHECK(report.skippedKits == 1 && report.skippedEffects == 1 && report.reducedStacks == 1);
+    CHECK(scene.MaxHealth(second) == OwnMaxHealth + 2.0f * ChargeHealth);
+    AbilitySystemComponent& abilities = scene.world.Abilities(second);
+    CHECK(abilities.RemoveKit(scene.Find(second, scene.ring)) && scene.IsBare(second));
+    CHECK(logs.Took(0, 2, "1 effects lost stacks"));
+}
+
+// 준 것이 없다면서 준 것을 적은 저장은 처음부터 준다. 적힌 것을 따로 되돌리면 두 벌이 된다.
+TEST(AbilityKitSave_IgnoresItemsOfAKitThatGaveNothing) {
+    KitSaveScene scene;
+    AbilityLogs logs;
+    scene.Start();
+    AbilitySystemComponent& abilities = scene.Abilities();
+    (void)scene.GiveKit(scene.axe);
+    AbilitySaveState saved = scene.Save(scene.owner);
+    REQUIRE(saved.kits.Size() == 1);
+    saved.kits[0].given = false;
+    const AbilityRestoreReport report = scene.Restore(scene.owner, saved);
+    CHECK(report.skippedKits == 0 && report.skippedEffects == 2 && report.skippedAbilities == 1);
+    CHECK(scene.HasAxe(scene.owner, AxeStrength) && logs.Took(0, 1));
+    const AbilityKitHandle axe = scene.Find(scene.owner, scene.axe);
+    CHECK(abilities.RemoveKit(axe) && scene.IsBare(scene.owner));
+    // 되돌리는 가운데 빼도 안전하다.
+    (void)scene.Attach(scene.owner, scene.charge);
+    AbilitySaveState other = scene.Save(scene.owner);
+    REQUIRE(other.effects.Size() == 1 && other.kits.TryPushBack(Move(saved.kits[0])));
+    other.kits[0].effects.Clear();
+    REQUIRE(other.abilities.TryPushBack(Move(saved.abilities[0])));
+    const AbilityStateLease lease = scene.Load(other);
+    uint32 told = 0;
+    auto watcher = AbilitySystemComponent::EffectWatcher::TryCreate(
+        scene.world.system, [&](const AbilityEffectEvent& event) noexcept {
+            if (event.kind == Kind::Restored) {
+                ++told;
+                CHECK(abilities.RemoveKit(scene.Find(scene.owner, scene.axe)));
+            }
+        });
+    REQUIRE(watcher);
+    auto watch = abilities.WatchEffects(Move(watcher.Value()));
+    REQUIRE(watch);
+    const auto restored = abilities.RestoreState(other, lease);
+    CHECK(restored && restored.Value().skippedAbilities == 1 && told == 1);
+    CHECK(scene.Find(scene.owner, scene.axe).IsNull() && !scene.HasPower(scene.owner));
+    CHECK(scene.Effects(scene.owner).Size() == 1 && scene.Given(scene.owner).IsEmpty());
+    CHECK(logs.Took(0, 1));
+}
+
+// 능력 하나를 저장에서 빼도 나머지는 제 주인을 찾는다.
+TEST(AbilityKitSave_AnAbilityCanBeLeftOut) {
+    KitSaveScene scene;
+    AbilityLogs logs;
+    const ObjectHandle own = scene.assets.Definition();
+    scene.Start();
+    (void)scene.Grant(scene.owner, own);
+    (void)scene.GiveKit(scene.axe);
+    (void)scene.Grant(scene.owner, own);
+    AbilitySaveState saved = scene.Save(scene.owner);
+    REQUIRE(saved.abilities.Size() == 3 && saved.kits.Size() == 1);
+    REQUIRE(saved.kits[0].abilities.Size() == 1 && saved.kits[0].abilities[0] == 1);
+    saved.RemoveAbility(3);
+    saved.RemoveAbility(0);
+    REQUIRE(saved.abilities.Size() == 2 && saved.kits[0].abilities.Size() == 1);
+    CHECK(saved.kits[0].abilities[0] == 0);
+    const ObjectHandle second = scene.Fresh();
+    CHECK(scene.Restore(second, saved).IsClean() && scene.Given(second).Size() == 2);
+    CHECK(scene.world.Abilities(second).RemoveKit(scene.Find(second, scene.axe)));
+    CHECK(scene.Given(second).Size() == 1);
+    saved.RemoveAbility(0);
+    CHECK(saved.abilities.Size() == 1 && saved.kits[0].abilities.IsEmpty());
+    CHECK(scene.Restore(second, saved).IsClean() && scene.Given(second).Size() == 1);
+    CHECK(logs.Took(0));
+}
+
+// --- 겹치는 수치 묶음 ---
+
+// 지금 가진 AbilityKit의 묶음과 저장한 것의 묶음이 기반이나 수치를 나눠 가져도 저장한 것이
+// 돌아온다.
+TEST(AbilityKitSave_ReplacesRelatedSets) {
+    KitSaveScene scene;
+    AbilityLogs logs;
+    const ObjectHandle elite = scene.KitWith(TypeIdOf<TestEliteVitalsSet>());
+    const ObjectHandle guard = scene.KitWith(TypeIdOf<TestGuardVitalsSet>());
+    const ObjectHandle vitals = scene.KitWith(TypeIdOf<TestVitalsSet>());
+    scene.assets.AddKitEffect(elite, scene.boost);
+    scene.Start();
+    const ObjectHandle target = scene.Fresh();
+    AbilitySystemComponent& abilities = scene.world.Abilities(target);
+    REQUIRE(abilities.RemoveAttributeSet(TypeIdOf<TestVitalsSet>()));
+    REQUIRE(abilities.GiveKit(scene.KitRef(elite)));
+    scene.Settle();
+    REQUIRE(scene.HasExactly<TestEliteVitalsSet>(target) && scene.MaxHealth(target) == 150.0f);
+    REQUIRE(abilities.SetAttributeBase(AttributeKey::Of<TestVitalsSet>("health"), 30.0f));
+    const AbilitySaveState saved = scene.Save(target);
+    for (const ObjectHandle other : {guard, vitals}) {
+        REQUIRE(abilities.RemoveKit(scene.Find(target, elite)));
+        const auto given = abilities.GiveKit(scene.KitRef(other));
+        REQUIRE(given);
+        scene.Settle();
+        REQUIRE(!scene.HasExactly<TestEliteVitalsSet>(target));
+        const AbilitySaveState now = scene.Save(target);
+        CHECK(scene.Restore(target, saved).IsClean() && !abilities.HasKit(given.Value()));
+        CHECK(scene.HasExactly<TestEliteVitalsSet>(target) && scene.MaxHealth(target) == 150.0f);
+        CHECK(Same(saved, scene.Save(target)));
+        // 파생 클래스를 가진 채 그 기반이나 형제를 되돌려도 저장한 클래스가 된다.
+        CHECK(scene.Restore(target, now).IsClean() && Same(now, scene.Save(target)));
+        CHECK(!scene.HasExactly<TestEliteVitalsSet>(target) && scene.MaxHealth(target) == 100.0f);
+        CHECK(scene.Restore(target, saved).IsClean());
+    }
+
+    CHECK(abilities.RemoveKit(scene.Find(target, elite)));
+    CHECK(abilities.FindAttributeSet(TypeIdOf<TestVitalsSet>()).IsNull() && logs.Took(0));
+
+    // 컴포넌트가 스스로 가진 묶음은 내리지 않는다.
+    const AbilityRestoreReport report = scene.Restore(scene.owner, saved);
+    CHECK(report.skippedAttributes == 1 && scene.HasExactly<TestVitalsSet>(scene.owner));
+    CHECK(logs.Took(1, 1) && scene.MaxHealth(scene.owner) == 150.0f);
+}
+
+// 준비하다 실패하면 내려 둔 묶음을 그대로 다시 붙인다.
+TEST(AbilityKitSave_PutsRelatedSetsBack) {
+    KitSaveScene scene;
+    AbilityLogs logs;
+    const ObjectHandle elite = scene.KitWith(TypeIdOf<TestEliteVitalsSet>());
+    const ObjectHandle guard = scene.KitWith(TypeIdOf<TestGuardVitalsSet>());
+    scene.assets.AddKitEffect(elite, scene.boost);
+    scene.assets.AddKitEffect(guard, scene.charge);
+    scene.Start();
+    const ObjectHandle target = scene.Fresh();
+    AbilitySystemComponent& abilities = scene.world.Abilities(target);
+    REQUIRE(abilities.RemoveAttributeSet(TypeIdOf<TestVitalsSet>()));
+    REQUIRE(abilities.GiveKit(scene.KitRef(elite)));
+    scene.Settle();
+    const AbilitySaveState saved = scene.Save(target);
+    const AbilityStateLease savedLease = scene.Load(saved);
+    REQUIRE(abilities.RemoveKit(scene.Find(target, elite)));
+    REQUIRE(abilities.GiveKit(scene.KitRef(guard)));
+    scene.Settle();
+    REQUIRE(abilities.SetAttributeBase(AttributeKey::Of<TestGuardVitalsSet>("armor"), 8.0f));
+    const AbilitySaveState now = scene.Save(target);
+    const AbilityStateLease nowLease = scene.Load(now);
+    uint32 refused = 0;
+    bool finished = false;
+    for (usize attempt = 1; !finished; ++attempt) {
+        const ObjectHandle before = abilities.FindAttributeSet(TypeIdOf<TestGuardVitalsSet>());
+        scene.world.memory.FailOnAttempt(attempt);
+        const auto restored = abilities.RestoreState(saved, savedLease);
+        finished = scene.world.memory.Attempts() < attempt;
+        scene.world.memory.DisableFailure();
+        if (restored) {
+            CHECK(scene.HasExactly<TestEliteVitalsSet>(target));
+            CHECK(!finished || Same(saved, scene.Save(target)));
+            REQUIRE(abilities.RestoreState(now, nowLease));
+        } else {
+            ++refused;
+            CHECK(restored.Error() == ErrorCode::OutOfMemory);
+            CHECK(abilities.FindAttributeSet(TypeIdOf<TestGuardVitalsSet>()) == before);
+        }
+
+        CHECK(Same(now, scene.Save(target)) && scene.MaxHealth(target) == 110.0f);
+        (void)logs.Took(0);
+    }
+
+    CHECK(refused > 10);
+}
+
 // --- 읽는 동안 ---
 
 TEST(AbilityKitSave_GivesWhatWasStillLoading) {
@@ -418,6 +622,33 @@ TEST(AbilityKitSave_RemovedDuringTheRestore) {
     CHECK(logs.sink.errors == 0);
 }
 
+// 되돌리는 가운데 바꾼 것도 수치 묶음을 이어 갖는다.
+TEST(AbilityKitSave_SwappedDuringTheRestore) {
+    KitSaveScene scene;
+    AbilityLogs logs;
+    scene.Start();
+    AbilitySystemComponent& abilities = scene.Abilities();
+    const AbilityKitHandle axe = scene.GiveKit(scene.axe);
+    const AbilitySaveState saved = scene.Save(scene.owner);
+    const auto ring = scene.assets.BuildKit(scene.ring);
+    REQUIRE(ring);
+    AbilityKitHandle next;
+    scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+        if (call == TestAbilityCall::Granted) {
+            CHECK(abilities.RemoveKit(axe));
+            const auto given = abilities.GiveKit(ring.Value());
+            REQUIRE(given);
+            next = given.Value();
+        }
+    });
+    (void)scene.Restore(scene.owner, saved);
+    CHECK(!abilities.HasKit(axe) && abilities.IsKitReady(next) && scene.HasPower(scene.owner));
+    CHECK(scene.Strength(scene.owner) == AxeStrength && scene.MaxHealth(scene.owner) == 110.0f);
+    CHECK(abilities.RemoveKit(next) && scene.IsBare(scene.owner));
+    (void)logs.logs.Pump();
+    CHECK(logs.sink.errors == 0);
+}
+
 // 어느 차례에 컴포넌트가 떠나도 안전하게 멈춘다.
 TEST(AbilityKitSave_ComponentMayLeave) {
     KitSaveScene scene;
@@ -469,7 +700,8 @@ TEST(AbilityKitSave_SurvivesAllocationFailure) {
         finished = scene.world.memory.Attempts() < attempt;
         scene.world.memory.DisableFailure();
         if (!restored) {
-            CHECK(restored.Error() == ErrorCode::OutOfMemory && logs.Took(0));
+            CHECK(restored.Error() == ErrorCode::OutOfMemory);
+            (void)logs.Took(0);
             CHECK(Same(before, scene.Save(second)) && scene.HasPower(second) == hadPower);
             ++refused;
         } else if (finished) {

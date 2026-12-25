@@ -18,12 +18,18 @@ class ROCKS_ABILITIESTESTFIXTURES_API TestHeroActor final : public Actor {
     ROCKS_GENERATED_BODY()
 
 public:
+    // Actor가 깨어날 때 부른다. 컴포넌트는 등록되었고 아직 깨어나지 않았다.
+    using AwakeHook = void (*)(World& world, ObjectHandle abilities, void* user) noexcept;
+
     explicit TestHeroActor(Allocator& allocator) noexcept;
     ~TestHeroActor() noexcept;
 
     static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
 
     Result<void> OnAwake() noexcept override;
+
+    // null이면 부르지 않는다. 시험이 끝나기 전에 비운다.
+    static void SetAwakeHook(AwakeHook hook, void* user) noexcept;
 
 protected:
     ROCKS_PROPERTY(Subobject, Root) ObjectRef<SceneComponent> body;

@@ -1,5 +1,6 @@
 #include "AbilityKitReader.h"
 
+#include "AttributeFields.h"
 #include "BrokenAssetReference.h"
 
 #include <Abilities/AbilityDefinition.generated.h>
@@ -17,6 +18,28 @@
 #include <Tags/TagValues.h>
 
 namespace rocks {
+
+namespace {
+
+// 두 묶음에 같은 수치가 있는지다. 같거나 상속으로 이어졌거나 같은 기반에서 수치를 물려받았으면
+// 그렇다.
+bool SharesAttribute(const TypeLease& left, const TypeLease& right) noexcept {
+    for (const FieldSchema& field : left.Schema().fields) {
+        if (!detail::IsAttributeField(field)) {
+            continue;
+        }
+
+        for (const FieldSchema& other : right.Schema().fields) {
+            if (other.id == field.id) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+} // namespace
 
 Result<void> AbilityKitReader::Read(ObjectHandle kit, AbilityKitTemplate& out) noexcept {
     auto borrowed = assets_.Resolve<AbilityKit>(access_, kit);
@@ -85,7 +108,13 @@ Result<void> AbilityKitReader::ReadSet(const AttributeSetEntry& source,
     }
 
     for (const AbilityKitTemplate::Set& earlier : out.sets) {
-        if (type.Value().IsA(earlier.type) || types.AcquireDerivedClass(earlier.type, id)) {
+        const auto known = types.Acquire(earlier.type);
+        if (!known) {
+            return Result<void>::Failure(known.Error());
+        }
+
+        if (type.Value().IsA(earlier.type) || known.Value().IsA(id) ||
+            SharesAttribute(type.Value(), known.Value())) {
             if (auto added = Add(Kind::RepeatedSet); !added) {
                 return added;
             }

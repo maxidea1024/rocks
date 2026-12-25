@@ -309,8 +309,8 @@ TEST(AttributeSet_AddSurvivesAllocationFailure) {
         if (!added) {
             ++failures;
             // 다시 센 값을 필드에 적다가 실패한 것은 까닭이 로그에 있다.
-            CHECK(added.Error() ==
-                  (logs.Took(0) ? ErrorCode::OutOfMemory : ErrorCode::DependencyFailed));
+            CHECK(added.Error() == ErrorCode::OutOfMemory);
+            (void)logs.Took(0);
             CHECK(abilities.FindAttributeSet(TypeIdOf<TestVitalsSet>()).IsNull());
             CHECK(!abilities.Attribute(keys.health).HasValue());
             REQUIRE(table.AddSet(TypeIdOf<TestVitalsSet>(), initial.View()));

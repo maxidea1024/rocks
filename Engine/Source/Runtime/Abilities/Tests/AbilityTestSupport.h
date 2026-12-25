@@ -81,6 +81,9 @@ struct StartingSpec {
     tags::Tag inputTag{};
 };
 
+// 아직 깨어나지 않은 component에 sets를 적는다. 실패하면 Fatal이다.
+void DeclareSets(World& world, ObjectHandle component, Span<const SetSpec> sets) noexcept;
+
 // world의 actor에 sets와 effects, abilities를 적고 태그 효과 테이블 tagEffects와 능력 입력 표
 // inputMap을 고른 능력 컴포넌트를 붙인다. 실패하면 Fatal이다.
 ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> sets,

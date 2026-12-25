@@ -39,11 +39,15 @@ public:
     Result<void> CheckUse() const noexcept;
 
     // AbilityKit을 받는다. 사본은 lease나 templates 가운데 하나로 준다. lease면 다 읽을 때까지
-    // 기다린다. 이미 있는 사본이면 이 안에서 모두 준다. 게임 코드를 부른다. 반환: 번호. 오류:
-    // CheckUse의 것, 할당 실패.
+    // 기다린다. 이미 있는 사본이면 이 안에서 모두 준다. 컴포넌트가 깨어나기 전이면 GiveWaiting까지
+    // 기다린다. 게임 코드를 부른다. 반환: 번호. 오류: CheckUse의 것, 할당 실패.
     Result<uint64> Give(AssetId asset, AbilityTemplateLease&& lease,
                         const SharedPtr<const AbilityTemplateSet>& templates,
                         const AbilityKitOptions& options) noexcept;
+
+    // 컴포넌트가 깨어나 자기 수치 묶음을 붙였다. 기다리던 것을 받은 순서대로 준다. 게임 코드를
+    // 부른다.
+    void GiveWaiting() noexcept;
 
     // 게임 코드를 부른다. 오류: CheckUse의 것, 없는 번호면 NotFound.
     Result<void> Remove(uint64 serial, AbilityRemoval how) noexcept;
@@ -73,10 +77,10 @@ public:
     void Replace(Array<SharedPtr<GivenKit>>&& kits) noexcept;
 
     // 복구한 kit의 일을 마친다. 그 사이 게임 코드가 뺐으면 거두고, 저장할 때 읽고 있던 것이면 모두
-    // 준다. 게임 코드를 부른다.
-    void FinishRestored(const SharedPtr<GivenKit>& kit) noexcept;
+    // 준다. 게임 코드를 부른다. 반환: 메모리가 모자라 주지 못했으면 거짓이다.
+    bool FinishRestored(const SharedPtr<GivenKit>& kit) noexcept;
 
-    // 수치 묶음 object를 가진 것이다. 없으면 null이다.
+    // 수치 묶음 object를 가진 것이다. 거두기로 한 것은 보지 않는다. 없으면 null이다.
     const GivenKit* FindHolder(ObjectHandle object) const noexcept;
 
     // kit의 수치 묶음 set을 붙이지 못했음을 알린다.
@@ -107,8 +111,14 @@ private:
     };
 
     void OnRead(const SharedPtr<GivenKit>& kit, ErrorCode error) noexcept;
-    // 읽은 것을 모두 준다.
-    void GiveItems(const SharedPtr<GivenKit>& kit) noexcept;
+    // 읽은 것을 모두 준다. 반환: 메모리가 모자라 하나도 주지 못했으면 거짓이고 kit은 목록에서
+    // 빠진다.
+    bool GiveItems(const SharedPtr<GivenKit>& kit) noexcept;
+    // kit이 object를 가졌거나 지금 붙이고 있는지다.
+    bool Holds(const GivenKit& kit, ObjectHandle object) const noexcept;
+    // object를 준 AbilityKit이 있는지다. 거두기로 했지만 아직 떼지 않은 것도 본다. 없으면
+    // 컴포넌트가 스스로 가진 묶음이다.
+    bool IsFromKit(ObjectHandle object) const noexcept;
     void GiveSets(GivenKit& kit) noexcept;
     void GiveSet(GivenKit& kit, const AbilityKitTemplate::Set& set) noexcept;
     void GiveEffects(GivenKit& kit) noexcept;
@@ -118,6 +128,8 @@ private:
     void TakeBack(GivenKit& kit) noexcept;
     // kit이 가진 수치 묶음 가운데 다른 것이 갖지 않은 것을 뗀다.
     void ReleaseSets(const GivenKit& kit) noexcept;
+    // 거두기로 한 것들에서 뺀다. 다 거두었다.
+    void ForgetLeaving(const GivenKit& kit) noexcept;
     // 목록에서 뺀다.
     void Drop(const GivenKit& kit) noexcept;
     void Report(const GivenKit& kit, ErrorCode error) const noexcept;
@@ -125,9 +137,13 @@ private:
     AbilitySystemState& owner_;
     Allocator* allocator_;
     Array<SharedPtr<GivenKit>> kits_;
+    // 거두기로 했지만 아직 다 거두지 않은 것들이다. nextLeaving으로 잇는다. 할당하지 않는다.
+    SharedPtr<GivenKit> leaving_{};
     uint64 lastSerial_ = 0;
     // 주거나 거두는 부르기의 깊이다.
     uint32 changing_ = 0;
+    // 컴포넌트가 깨어나 자기 수치 묶음을 붙였다.
+    bool awake_ = false;
     bool closed_ = false;
 };
 

@@ -210,16 +210,9 @@ ObjectHandle AbilityScene::Spawn() noexcept {
     return actor.Value();
 }
 
-ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> sets,
-                          Span<const StartingSpec> effects, AssetId tagEffects,
-                          Span<const StartingSpec> abilities, AssetId inputMap) noexcept {
-    auto component = world.AddComponentDeferred<AbilitySystemComponent>(actor);
-    if (!component) {
-        platform::Fatal("Test ability system could not be added");
-    }
-
+void DeclareSets(World& world, ObjectHandle component, Span<const SetSpec> sets) noexcept {
     EditField<Array<AttributeSetEntry>>(
-        world, component.Value(), "attributeSets",
+        world, component, "attributeSets",
         [&](Array<AttributeSetEntry>& entries, Allocator& allocator) noexcept {
             for (const SetSpec& spec : sets) {
                 AttributeSetEntry entry(allocator);
@@ -237,6 +230,17 @@ ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> 
                 }
             }
         });
+}
+
+ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> sets,
+                          Span<const StartingSpec> effects, AssetId tagEffects,
+                          Span<const StartingSpec> abilities, AssetId inputMap) noexcept {
+    auto component = world.AddComponentDeferred<AbilitySystemComponent>(actor);
+    if (!component) {
+        platform::Fatal("Test ability system could not be added");
+    }
+
+    DeclareSets(world, component.Value(), sets);
     EditField<Array<StartingEffect>>(
         world, component.Value(), "startingEffects",
         [&](Array<StartingEffect>& entries, Allocator& allocator) noexcept {

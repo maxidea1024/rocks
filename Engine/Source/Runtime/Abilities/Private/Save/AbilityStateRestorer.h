@@ -48,6 +48,8 @@ private:
         ActiveEffect* effect = nullptr;
         // 크기를 셈했다.
         bool calculated = false;
+        // 쌓인 수를 저장한 것보다 줄였다.
+        bool reduced = false;
     };
 
     // --- 준비. 실패하면 바꾼 것이 없다 ---
@@ -67,12 +69,14 @@ private:
     Result<void> LeaveOutLinked() noexcept;
     // 저장한 effect번째 효과의 쌓인 수를 stacks만큼 줄인다. 남는 것이 없으면 빼고 leaving에 더한다.
     void LoseShare(usize effect, uint32 stacks, Array<usize>& leaving) noexcept;
+    // 남은 쌓인 수를 지금 에셋의 한도까지 줄인다. 빠질 몫을 먼저 뺀 뒤에 부른다.
+    void LimitStacks() noexcept;
     Result<void> PrepareLinks() noexcept;
     // 저장한 효과 owner의 position번째 짝이 쓸 수 있는 것인지다.
     bool IsUsableLink(usize owner, usize position) const noexcept;
 
     // AbilityKit을 만들고 그 수치 묶음을 붙인다. 효과는 붙은 수치만 잡으므로 효과보다 먼저다.
-    // 실패하면 부르는 쪽이 DetachKitSets로 되돌린다. 오류: 할당 실패, 그 사이 컴포넌트가 떠났으면
+    // 실패하면 부르는 쪽이 UndoKitSets로 되돌린다. 오류: 할당 실패, 그 사이 컴포넌트가 떠났으면
     // NotReady.
     Result<void> PrepareKits() noexcept;
     Result<void> PrepareKit(const AbilitySavedKit& saved,
@@ -82,8 +86,14 @@ private:
     // 번호다.
     uint64 KitSerial(AssetId asset) noexcept;
     Result<void> AttachKitSets(GivenKit& kit) noexcept;
-    // PrepareKits가 붙인 묶음을 뗀다.
-    void DetachKitSets() noexcept;
+    // type과 겹치는 다른 클래스의 묶음이 모두 곧 버릴 AbilityKit의 것이면 내려 둔다. 오류: 할당
+    // 실패.
+    Result<void> ParkConflicts(TypeId type) noexcept;
+    // PrepareKits가 붙인 묶음을 떼고, 내려 둔 것을 다시 붙인다.
+    void UndoKitSets() noexcept;
+    // 저장한 index번째 AbilityKit이 준 것을 되돌리지 않는지다. 에셋이 없거나, 준 것이 없다면서
+    // 준 것을 적은 잘못된 저장이다.
+    bool LosesItems(usize index) const noexcept;
     void LeaveOutKits(Array<usize>& leaving) noexcept;
     // 준비한 효과의 번호를 AbilityKit에 적는다.
     void PrepareKitEffects() noexcept;

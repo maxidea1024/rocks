@@ -4,6 +4,7 @@
 #include "AttributeNode.h"
 #include "AttributeSetRecord.h"
 #include "AttributeSolver.h"
+#include "ParkedAttributeSet.h"
 
 #include <Abilities/AttributeCause.h>
 #include <Abilities/AttributeChange.h>
@@ -55,6 +56,21 @@ public:
     Result<void> RemoveSet(TypeId type) noexcept;
     // type이나 그 파생 클래스의 묶음이다. 없으면 null이다.
     ObjectHandle FindSet(TypeId type) const noexcept;
+    // 클래스가 바로 type인 묶음이 있는지다. 파생 클래스는 보지 않는다.
+    bool HasExactSet(TypeId type) const noexcept;
+    // type의 묶음을 붙이지 못하게 하는, 붙어 있는 묶음들을 out 뒤에 더한다. 같거나 상속으로 이어진
+    // 클래스와, 같은 기반의 수치를 가진 클래스다. 없는 클래스면 더하지 않는다. 오류: 할당 실패.
+    Result<void> FindConflicts(TypeId type, Array<ObjectHandle>& out) const noexcept;
+
+    // 묶음 object를 잠깐 내려 둔다. 떼는 것과 같지만 객체는 남아 UnparkAll이 그대로 되돌린다. 오류:
+    // 붙어 있지 않으면 NotFound, 할당 실패. 실패하면 바뀐 것이 없다.
+    Result<void> Park(ObjectHandle object) noexcept;
+    // 내려 둔 묶음을 모두 다시 붙인다. 겹치는 묶음은 부르는 쪽이 먼저 뗀다. 할당하지 못해 다시 세지
+    // 못한 수치는 다음에 센다.
+    void UnparkAll() noexcept;
+    // 내려 둔 묶음을 모두 버린다.
+    void DiscardParked() noexcept;
+
     // 컴포넌트가 World를 떠난다. 묶음과 수치를 모두 놓는다.
     void Close() noexcept;
 
@@ -103,7 +119,8 @@ public:
     }
 
     // 모든 수치를 다시 세고, 더 잘리는 것이 없을 때까지 바탕값을 ClampBase로 자른다. 반환: 자른
-    // 수치의 수다. 오류: 할당 실패, 묶음의 필드에 적지 못하면 DependencyFailed(까닭은 로그에 있다).
+    // 수치의 수다. 오류: 할당 실패, 다른 까닭으로 묶음의 필드에 적지 못하면 DependencyFailed(까닭은
+    // 로그에 있다).
     Result<uint32> SettleRestored() noexcept;
 
     // 알림을 기다리는 수치의 지금 값을 돌아온 값으로 적는다(AttributeNode::restored).
@@ -158,6 +175,8 @@ private:
     template <class Function>
     bool CallSet(const AttributeSetRecord& set, Function&& function) noexcept;
     Result<void> CheckAttachable(const TypeLease& type) const noexcept;
+    // 붙어 있는 set과 type을 함께 붙일 수 없는지다.
+    bool Conflicts(const AttributeSetRecord& set, const TypeLease& type) const noexcept;
     // set의 클래스로 객체를 만든다. 오류: 스크립트를 쓰지 못하는 World의 Sparks 클래스면
     // Unsupported나 NotReady, 스크립트의 오류, 할당 실패.
     Result<RootRef<Object>> MakeObject(const AttributeSetRecord& set) noexcept;
@@ -170,7 +189,7 @@ private:
     void ApplyInitial(const AttributeSetRecord& set, Span<const AttributeInitial> initial) noexcept;
     // 처음 값을 묶음의 필드에 모두 적는다. 자르는 hook이 다른 수치를 읽으므로 자르기 전에 부른다.
     Result<void> WriteInitial(const AttributeSetRecord& set) noexcept;
-    // 처음 값을 자르고 센다. 오류: 할당 실패, 묶음의 필드에 적지 못하면 DependencyFailed.
+    // 처음 값을 자르고 센다. 오류: SettleRestored와 같다.
     Result<void> SettleInitial(const AttributeSetRecord& set) noexcept;
     // node가 set의 수치인지다. set이 null이면 어느 묶음이든 참이다.
     static bool IsIn(const AttributeNode& node, const AttributeSetRecord* set) noexcept {
@@ -203,6 +222,7 @@ private:
     AbilitySystemComponent& component_;
     Allocator* allocator_;
     Array<UniquePtr<AttributeSetRecord>> sets_;
+    Array<ParkedAttributeSet> parked_;
     Array<SharedPtr<AttributeNode>> nodes_;
     HashMap<AttributeKey, AttributeNode*> index_;
     AttributeSolver solver_;
@@ -211,6 +231,8 @@ private:
     AttributeNode* firstPending_ = nullptr;
     AttributeNode* lastPending_ = nullptr;
     uint32 hookDepth_ = 0;
+    // 묶음의 필드에 마지막으로 적지 못한 까닭이다.
+    ErrorCode writeError_ = ErrorCode::None;
 };
 
 } // namespace detail

@@ -14,7 +14,8 @@ const char* DescribeAbilityKitIssue(AbilityKitIssue::Kind kind) noexcept {
     case Kind::AbstractSet:
         return "the attribute set class is abstract";
     case Kind::RepeatedSet:
-        return "an earlier attribute set has the same, a base or a derived class";
+        return "an earlier attribute set has the same, a base or a derived class, or shares an "
+               "inherited attribute";
     case Kind::UnknownAttribute:
         return "the attribute set has no attribute with the name of an initial value";
     case Kind::InitialNotFinite:

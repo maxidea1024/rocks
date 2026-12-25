@@ -12,9 +12,8 @@
 namespace rocks {
 
 // 저장한 AbilitySystemComponent의 상태다(Docs/Design/Abilities 10.1절). 게임이 SaveData의 필드로
-// 갖는다. 저장하지 않을 것은 배열에서 뺀다. effects와 abilities에서 빼면
-// AbilitySavedEffect::linked와 AbilitySavedKit의 번호가 어긋난다. 효과는
-// AbilitySaveOptions::effects로 고른다.
+// 갖는다. 저장하지 않을 수치와 태그는 배열에서 뺀다. 능력은 AbilitySavedKit이 번호로 가리키므로
+// RemoveAbility로 뺀다. 효과는 AbilitySaveOptions::effects로 고른다.
 //
 // 사용 예:
 //   auto state = abilities.SaveState();
@@ -30,6 +29,25 @@ struct AbilitySaveState {
     explicit AbilitySaveState(Allocator& allocator) noexcept
         : attributes(allocator), tags(allocator), effects(allocator), abilities(allocator),
           kits(allocator) {
+    }
+
+    // index번째 능력을 뺀다. 그 능력을 준 AbilityKit에서도 빠진다. 없는 번호면 아무것도 하지
+    // 않는다.
+    void RemoveAbility(uint32 index) noexcept {
+        if (!abilities.TryRemoveAt(index)) {
+            return;
+        }
+
+        for (AbilitySavedKit& kit : kits) {
+            for (usize left = kit.abilities.Size(); left != 0; --left) {
+                uint32& ability = kit.abilities[left - 1];
+                if (ability == index) {
+                    (void)kit.abilities.TryRemoveAt(left - 1);
+                } else if (ability > index) {
+                    --ability;
+                }
+            }
+        }
     }
 
     ROCKS_PROPERTY() Array<AbilitySavedAttribute> attributes;

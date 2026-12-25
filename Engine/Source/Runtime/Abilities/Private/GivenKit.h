@@ -17,7 +17,7 @@ namespace rocks::detail {
 // 컴포넌트가 받은 AbilityKit 하나다(Docs/Design/Abilities 11.2.1절).
 struct GivenKit {
     enum class State : uint8 {
-        // 에셋을 읽고 있다.
+        // 에셋을 읽고 있거나, 읽었지만 컴포넌트가 깨어나기를 기다린다.
         Reading,
         // 주는 가운데다.
         Giving,
@@ -81,6 +81,10 @@ struct GivenKit {
     State state = State::Reading;
     // 뺄 때 능력을 거두는 법이다.
     AbilityRemoval removal = AbilityRemoval::Cancel;
+    // 지금 붙이고 있는 수치 묶음의 클래스다. 붙이며 부른 게임 코드가 돌 때 sets에는 아직 없다.
+    TypeId adding{};
+    // 거두기로 한 것들의 다음 것이다(AbilityKitList).
+    SharedPtr<GivenKit> nextLeaving{};
 
     Array<Set> sets;
     // 준 것이면 Data().effects와 짝이 맞는다. 복구한 것이면 저장에 있던 것만 있다.

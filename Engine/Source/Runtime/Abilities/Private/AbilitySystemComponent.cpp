@@ -163,6 +163,8 @@ Result<void> AbilitySystemComponent::OnAwake() noexcept {
         }
     }
 
+    // Actor의 OnAwake가 먼저 불린다. 거기서 받은 AbilityKit은 자기 묶음이 붙기를 기다렸다.
+    state_->Kits().GiveWaiting();
     return Result<void>::Success();
 }
 
