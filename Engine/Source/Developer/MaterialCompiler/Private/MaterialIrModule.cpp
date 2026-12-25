@@ -512,6 +512,39 @@ Result<void> BuildIrModule(const IrBuilder& builder, Span<const IrResult> result
     return Result<void>::Success();
 }
 
+void IrModule::SetLayeredSurface(const IrLayeredSurface& layered) noexcept {
+    layered_ = layered;
+    if (layered.closureCount == 0) {
+        return;
+    }
+
+    ContentHasher hasher;
+    WriteU32(hasher, IrHashFormatVersion);
+    hasher.Update(Span<const uint8>(hash_.bytes, sizeof(hash_.bytes)));
+    WriteU32(hasher, layered.closureCount);
+    WriteU32(hasher, layered.words);
+    WriteU32(hasher, layered.complex ? 1u : 0u);
+    WriteU32(hasher, layered.topClosures);
+    WriteU32(hasher, layered.bottomClosures);
+    WriteU32(hasher, layered.basisCount);
+    WriteU32(hasher, layered.basisTangents);
+    for (uint8 basis : layered.basisOf) {
+        WriteU32(hasher, basis);
+    }
+
+    WriteU32(hasher, layered.operatorCount);
+    for (uint32 index = 0; index < layered.operatorCount; ++index) {
+        const IrLayeredOperator& item = layered.operators[index];
+        WriteU32(hasher, static_cast<uint32>(item.op));
+        WriteU32(hasher, item.left);
+        WriteU32(hasher, item.right);
+        WriteU32(hasher, item.leftClosures);
+        WriteU32(hasher, item.rightClosures);
+    }
+
+    hash_ = hasher.Finish();
+}
+
 Result<void> IrModule::AddDefines(Span<const IrDefine> defines) noexcept {
     if (defines.IsEmpty()) {
         return Result<void>::Success();

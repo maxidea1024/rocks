@@ -1,9 +1,9 @@
-// 내장 spatial upscale이다(엔진 셰이더 타입 PostUpscalePixel — Docs/Design/Renderer 29.8절 RS6c, UE PostProcessUpscale.usf
-// Upsample의 Nearest·Bilinear·CatmullRom). FullscreenTriangleVertex와 짝을 이루어 출력 사각형 픽셀마다 입력(LdrColor —
-// 원점 사각형이 render 크기 전체, 장치 부호화 값)의 같은 view UV를 표본한다. 표본은 입력 안쪽 bilinear 경계로 자른 bilinear
-// (Load 넷)이고 Catmull-Rom은 UE GetBicubic2DCatmullRomSamples 5표본이다. 결과는 [0, 1]로 자르고, 표시 대상(sRGB view)에
-// 쓰면 선형으로 되돌린다. 알파는 1이고, 알파 전파(Renderer 46.4절 HO1 — UE DIM_ALPHA_CHANNEL, alpha.x)면 색과 같은 표본의
-// a를 UE ProcessAlpha처럼 0·1 근처에서 붙이고 반전(alpha.y)이면 1 − a다.
+// 내장 spatial upscale이다(엔진 셰이더 타입 PostUpscalePixel — Docs/Design/Renderer 29.8절 RS6c·53.8절 FU8, UE
+// PostProcessUpscale.usf Upsample). FullscreenTriangleVertex와 짝을 이루어 출력 사각형 픽셀마다 입력(LdrColor — 원점
+// 사각형이 render 크기 전체, 장치 부호화 값)의 같은 view UV를 필터로 읽는다. 표본은 입력 안쪽 bilinear 경계로 자른
+// bilinear(Load 넷)다. 선명화는 필터를 거친 색의 휘도(R + 2G + B)에 이웃 출력 픽셀 넷과의 차를 더한다. 표시 대상(sRGB
+// view)에 쓰면 선형으로 되돌린다. 알파는 1이고, 알파 전파(Renderer 46.4절 HO1 — UE DIM_ALPHA_CHANNEL, alpha.x)면 색과
+// 같은 표본의 a를 UE ProcessAlpha처럼 0·1 근처에서 붙이고 반전(alpha.y)이면 1 − a다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/PostUpscaleConstants.rsh"
 #include "/Engine/Private/Color/TransferFunctions.rsh"
@@ -11,39 +11,42 @@
 
 Texture2D<float4> LdrColor;
 
-// upscale 방식 번호(RenderData UpscaleMethod)다.
-static const uint PostUpscaleNearest = 0;
-static const uint PostUpscaleBilinear = 1;
-static const uint PostUpscaleCatmullRom = 2;
+float4 PostUpscaleLoad(int2 texel) {
+    return LdrColor.Load(int3(clamp(texel, int2(0, 0), int2(PostUpscale.sizes.xy) - 1), 0));
+}
+
+#define UPSCALE_LOAD(texel) PostUpscaleLoad(texel)
+#define UPSCALE_SAMPLE(uv) PostSampleClamped(LdrColor, PostUpscale.sizes.xy, uv)
+#include "/Engine/Private/PostProcess/UpscaleFilter.rsh"
 
 // UE ProcessAlpha의 붙이는 경계다.
 static const float PostUpscaleAlphaOne = 0.999;
 static const float PostUpscaleAlphaZero = 0.001;
 
-float4 PostUpscaleCatmullRomSample(float2 size, float2 uv) {
-    const PostCatmullRomTaps taps = PostMakeCatmullRomTaps(size, uv);
-    float4 color = PostSampleClamped(LdrColor, size, taps.left) * taps.leftWeight;
-    color += PostSampleClamped(LdrColor, size, taps.right) * taps.rightWeight;
-    color += PostSampleClamped(LdrColor, size, taps.center) * taps.centerWeight;
-    color += PostSampleClamped(LdrColor, size, taps.top) * taps.topWeight;
-    color += PostSampleClamped(LdrColor, size, taps.bottom) * taps.bottomWeight;
-    return color;
+// 선명화가 쓰는 휘도(4배 값)의 가중이다.
+static const float3 PostUpscaleSharpenWeights = float3(1.0, 2.0, 1.0);
+
+// 출력 사각형 안의 픽셀 하나다. 밖은 가장자리로 자른다.
+float4 PostUpscaleAt(int2 local) {
+    const float2 inside = clamp(float2(local), float2(0.0, 0.0), PostUpscale.sizes.zw - 1.0);
+    const float2 uv = (inside + 0.5) / PostUpscale.sizes.zw;
+    return UpscaleFilter(PostUpscale.area.z, PostUpscale.sizes.xy, uv, PostUpscale.resample.x);
+}
+
+float PostUpscaleLumaAt(int2 local) {
+    return dot(PostUpscaleAt(local).rgb, PostUpscaleSharpenWeights);
 }
 
 float4 PostUpscalePixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     const int2 local = int2(position.xy) - PostUpscale.area.xy;
-    const float2 inputSize = PostUpscale.sizes.xy;
-    const float2 outputSize = PostUpscale.sizes.zw;
-    const float2 inputUv = (float2(local) + 0.5) / outputSize;
-    const uint method = (uint)PostUpscale.area.z;
-    float4 color;
-    if (method == PostUpscaleNearest) {
-        const int2 texel = clamp(int2(floor(inputUv * inputSize)), int2(0, 0), int2(inputSize) - 1);
-        color = LdrColor.Load(int3(texel, 0));
-    } else if (method == PostUpscaleBilinear) {
-        color = PostSampleClamped(LdrColor, inputSize, inputUv);
-    } else {
-        color = PostUpscaleCatmullRomSample(inputSize, inputUv);
+    float4 color = PostUpscaleAt(local);
+    const float sharpening = PostUpscale.resample.y;
+    if (sharpening > 0.0) {
+        const float around = PostUpscaleLumaAt(local + int2(-1, 0)) + PostUpscaleLumaAt(local + int2(0, -1)) +
+                             PostUpscaleLumaAt(local + int2(1, 0)) + PostUpscaleLumaAt(local + int2(0, 1));
+        const float luma = dot(color.rgb, PostUpscaleSharpenWeights);
+        // 색차를 그대로 두고 휘도만 바꾸면 세 채널이 같은 양만큼 움직인다.
+        color.rgb += (4.0 * luma - around) * sharpening * 0.25;
     }
 
     // 색은 자르지 않는다: UNORM 대상은 스스로 자르고 float 대상은 1보다 밝은 값을 지킨다(51.8.15절 PP5d1).

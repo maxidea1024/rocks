@@ -274,7 +274,7 @@ TEST(ShaderCore_RegistryRejectsInvalidTypes) {
             desc.stage = ShaderStageVertex | ShaderStagePixel;
         }),
         other([](ShaderTypeDesc& desc) noexcept { desc.requiredFeatures = 1u << 30; }),
-        other([](ShaderTypeDesc& desc) noexcept { desc.renderPaths = 1u << 2; }),
+        other([](ShaderTypeDesc& desc) noexcept { desc.renderPaths = 1u << 3; }),
         other([](ShaderTypeDesc& desc) noexcept { desc.flags = 1u << 30; }),
         other(
             [](ShaderTypeDesc& desc) noexcept { desc.hlsl2021 = static_cast<ShaderHlsl2021>(7); }),
@@ -521,6 +521,17 @@ TEST(ShaderCore_TypeRenderPathsFilterEnumeration) {
                                                    ShaderLibraryKind::Engine, false, plans));
         CHECK(plans.Size() == 1u);
     }
+
+    // DeferredLayered는 adaptiveSurface가 있는 형식에만 남고, 없는 형식은 Deferred가 된다
+    // (LayeredSurface 8.4절).
+    constexpr uint32 Layered = ShaderRenderPathDeferredLayered;
+    CHECK(ShaderRenderPathsForFormat(Layered, ShaderFeatureAdaptiveSurface) == Layered);
+    CHECK(ShaderRenderPathsForFormat(Layered, ShaderFeaturePixelStorage) ==
+          ShaderRenderPathDeferred);
+    CHECK(ShaderRenderPathsForFormat(ShaderRenderPathForwardPlus | Layered, 0) ==
+          (ShaderRenderPathForwardPlus | ShaderRenderPathDeferred));
+    CHECK(ShaderRenderPathsForFormat(ShaderRenderPathForwardPlus, 0) ==
+          ShaderRenderPathForwardPlus);
 
     // 요구 기능이 없으면 경로가 맞아도 쓰이지 않는다.
     ShaderFormatFacts facts;

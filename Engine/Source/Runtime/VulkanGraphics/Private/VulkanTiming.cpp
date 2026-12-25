@@ -16,9 +16,9 @@ constexpr uint32 FullTimestampBits = 64;
 
 } // namespace
 
-TimestampReadState TimestampSourceImpl::ReadTimestamps(uint32 first, uint32 count,
+TimestampReadState TimestampSourceImpl::ReadTimestamps(TimestampRange range,
                                                        uint64* ticks) noexcept {
-    return owner->ReadTimestampQueries(first, count, ticks);
+    return owner->ReadTimestampQueries(range.first, range.count, ticks);
 }
 
 TimestampReadState VulkanDevice::ReadTimestampQueries(uint32 first, uint32 count,
@@ -62,7 +62,7 @@ void VulkanDevice::InitializeTimestamps(uint32 queueFamily) noexcept {
         return;
     }
 
-    constexpr uint32 Count = TimestampFrameSlots * MaxTimestampsPerFrame;
+    constexpr uint32 Count = TimestampPoolQueries;
     VkQueryPoolCreateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
     info.queryType = VK_QUERY_TYPE_TIMESTAMP;
@@ -72,7 +72,7 @@ void VulkanDevice::InitializeTimestamps(uint32 queueFamily) noexcept {
         return;
     }
 
-    if (!timestamps_.Reset(TimestampFrameSlots, MaxTimestampsPerFrame)) {
+    if (!timestamps_.Reset(TimestampSubmissions, Count, MaxTimestampsPerSubmission)) {
         functions_.vkDestroyQueryPool(device_, pool, nullptr);
         return;
     }
@@ -84,8 +84,6 @@ void VulkanDevice::InitializeTimestamps(uint32 queueFamily) noexcept {
     // DeviceInfo::timestampFrequency는 정수 Hz다. period가 정수 ns가 아니면 반올림만큼 변환 오차가
     // 있다(VulkanGraphics 12절).
     timestampFrequency_ = static_cast<uint64>(NanosecondsPerSecond / period + 0.5);
-    // 처음에는 모든 slot이 초기화 전이다(첫 기록의 render pass 앞에서 초기화한다).
-    dirtySlots_ = (1u << TimestampFrameSlots) - 1;
 }
 
 void VulkanDevice::InitializeCalibration() noexcept {
@@ -220,7 +218,7 @@ usize VulkanDevice::CollectTimestamps(Span<TimestampSample> out) noexcept {
         return 0;
     }
 
-    // 기록 중에는 회수하지 않는다. 회수한 slot은 다음 기록의 render pass 앞에서 초기화되므로, 기록
+    // 기록 중에는 회수하지 않는다. 회수한 칸은 다음 기록의 render pass 앞에서 초기화되므로, 기록
     // 중에 비우면 초기화 없이 다시 쓰일 수 있다(남은 결과는 다음 호출로 간다).
     if (!recording_) {
         HarvestTimestamps();
@@ -283,7 +281,7 @@ Result<uint64> VulkanDevice::WriteTimestamp() noexcept {
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 기록 중에는 회수하지 않는다(ResetTimestampSlots의 규칙). 빈 slot이 없으면 Busy다.
+    // 기록 중에는 회수하지 않는다(ResetTimestampQueries의 규칙). 자리가 없으면 Busy다.
     auto write = timestamps_.Allocate();
     if (!write) {
         return Result<uint64>::Failure(write.Error());
@@ -291,7 +289,6 @@ Result<uint64> VulkanDevice::WriteTimestamp() noexcept {
 
     functions_.vkCmdWriteTimestamp(frame_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool_,
                                    write.Value().index);
-    usedThisFrame_ |= 1u << (write.Value().index / timestamps_.QueriesPerSlot());
     return Result<uint64>::Success(write.Value().query);
 }
 

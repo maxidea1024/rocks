@@ -11,9 +11,9 @@ namespace {
 using namespace rocks;
 using namespace rocks::graphics;
 
-// offscreen 대상 크기와 slot 재사용 시험의 프레임 수(TimestampFrameSlots보다 많게)다.
+// offscreen 대상 크기와 slot 재사용 시험의 프레임 수(TimestampSubmissions보다 많게)다.
 constexpr uint32 TargetSize = 16;
-constexpr uint32 RepeatFrames = TimestampFrameSlots + 2;
+constexpr uint32 RepeatFrames = TimestampSubmissions + 2;
 // calibration으로 옮긴 GPU 시각이 앞뒤 CPU 시각 밖으로 벗어나도 되는 기본 폭(ns)이다. 시계 변환의
 // 반올림을 덮는다. 장치가 공개한 두 calibration의 오차 반경(uncertaintyNanoseconds)을 여기에
 // 더한다(D3D11·OpenGL은 CPU 부하에 따라 반경이 커진다).

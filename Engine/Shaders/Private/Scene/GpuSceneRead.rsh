@@ -43,6 +43,9 @@ struct GpuSceneInstance {
     float perInstanceRandom;
     // actor world 위치 − 현재 위치 상위다(UE ActorWorldPosition).
     float3 actorOffset;
+    // 최대 WPO 변위(cm, 0이면 제한 없음)와 끄기 거리의 제곱(cm², 0이면 없음)이다(Renderer 53.5절).
+    float worldOffsetLimit;
+    float worldOffsetDisableDistanceSquared;
 };
 
 // 그리기 안 인스턴스 번호(SV_InstanceID) → GPU Scene 인스턴스 번호다.
@@ -57,6 +60,7 @@ GpuSceneInstance LoadGpuSceneInstance(uint instanceIndex) {
     const float4 boundsCenter = sceneResources_instanceData[base + GpuSceneBoundsCenterFloat4];
     const float4 boundsExtent = sceneResources_instanceData[base + GpuSceneBoundsExtentFloat4];
     const float4 actor = sceneResources_instanceData[base + GpuSceneActorFloat4];
+    const float4 worldOffset = sceneResources_instanceData[base + GpuSceneWorldOffsetFloat4];
     GpuSceneInstance instance;
     instance.positionHigh = current.xyz;
     instance.flags = (uint)current.w;
@@ -72,6 +76,8 @@ GpuSceneInstance LoadGpuSceneInstance(uint instanceIndex) {
     instance.perInstanceRandom = boundsCenter.w;
     instance.localBoundsExtent = boundsExtent.xyz;
     instance.actorOffset = actor.xyz;
+    instance.worldOffsetLimit = worldOffset.x;
+    instance.worldOffsetDisableDistanceSquared = worldOffset.y;
     return instance;
 }
 
@@ -131,6 +137,21 @@ float3 GpuSceneTranslatedWorldPosition(GpuSceneInstance instance, float3 localPo
     precise const float3 translated =
         (instance.positionHigh - cameraPositionHigh) + (relative - cameraPositionLow);
     return translated;
+}
+
+// WPO를 평가하는가다(Renderer 53.5절 FU5, UE ShouldEnableWorldPositionOffset): 인스턴스가 켜 두었고
+// 카메라에서 bounds 중심까지가 끄기 거리보다 가깝다. 머티리얼의 "늘 평가"는 부르는 쪽이 본다.
+bool GpuSceneEvaluatesWorldOffset(GpuSceneInstance instance) {
+    const float3 center = GpuSceneTranslatedWorldPosition(instance, instance.localBoundsCenter);
+    const bool withinDistance = instance.worldOffsetDisableDistanceSquared <= 0.0 ||
+                      dot(center, center) < instance.worldOffsetDisableDistanceSquared;
+    return withinDistance && (instance.flags & GpuSceneInstanceFlagWorldOffsetOff) == 0u;
+}
+
+// 최대 변위로 자른 WPO다(UE ClampWorldPositionOffset — 성분마다).
+float3 GpuSceneClampWorldOffset(GpuSceneInstance instance, float3 offset) {
+    const float limit = instance.worldOffsetLimit;
+    return limit > 0.0 ? clamp(offset, float3(-limit, -limit, -limit), float3(limit, limit, limit)) : offset;
 }
 
 // 이전 프레임 카메라 상대 위치(이전 변환·이전 카메라)다.

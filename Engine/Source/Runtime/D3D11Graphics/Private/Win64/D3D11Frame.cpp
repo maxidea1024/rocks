@@ -226,7 +226,7 @@ Result<GpuFencePoint> D3D11Device::EndFrame() noexcept {
     ID3D11Query* disjoint = nullptr;
     // 외부 기록(BeginNativeCommands)이 이미 열었으면 그 구간을 이어 쓴다.
     if (stamps.count != 0) {
-        disjoint = disjointQueries_[stamps.first / MaxTimestampsPerFrame].Get();
+        disjoint = disjointQueries_[stamps.slot].Get();
         if (openDisjoint_ == nullptr) {
             immediate_->Begin(disjoint);
         }

@@ -89,14 +89,17 @@ void ReflectionCaptureFullyRough(Vec3d& diffuseColor, Vec3d& specularColor) noex
 }
 
 ReflectionCaptureShading MakeReflectionCaptureShading(const RenderReflectionCaptureDesc& desc,
-                                                      uint32 arraySlot,
+                                                      const ReflectionCaptureSlotUse& use,
                                                       const Vec3d& origin) noexcept {
     ReflectionCaptureShading shading;
     shading.shape = desc.shape;
     shading.position = desc.position - origin;
     shading.radius = desc.influenceRadius;
     shading.brightness = desc.brightness;
-    shading.arraySlot = arraySlot;
+    shading.arraySlot = use.slot;
+    shading.fade = static_cast<double>(use.fade);
+    shading.blendSlot = use.blendSlot;
+    shading.blend = static_cast<double>(use.blend);
     shading.worldToBox = desc.worldToBox;
     shading.boxScales = desc.boxScales;
     shading.boxTransitionDistance = desc.boxTransitionDistance;

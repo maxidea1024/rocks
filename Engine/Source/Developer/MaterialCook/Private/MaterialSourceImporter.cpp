@@ -35,7 +35,8 @@ constexpr StringView ReservedProperties[] = {"graph",
                                              "referencedTextures",
                                              "referencedSparseVolumeTextures",
                                              "parameterCollections",
-                                             "subsurfaceProfiles"};
+                                             "subsurfaceProfiles",
+                                             "toonProfiles"};
 
 // 경로의 첫 조각(`.`·`[` 앞)이 예약 칸인가.
 bool IsReserved(StringView path) noexcept {

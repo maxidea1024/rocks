@@ -147,8 +147,15 @@ Result<void> MakeEditorSourceProfile(const TargetProfile& host, const CookSettin
         return copied;
     }
 
-    if (auto assigned =
-            SourceProfileAssignNames(settingsAllocator, EditorSourceRenderPaths, cook.renderPaths);
+    bool layered = false;
+    for (const String& path : settings.renderPaths) {
+        layered = layered || path.View() == EditorSourceLayeredRenderPaths[2];
+    }
+
+    const Span<const StringView> paths =
+        layered ? Span<const StringView>(EditorSourceLayeredRenderPaths)
+                : Span<const StringView>(EditorSourceRenderPaths);
+    if (auto assigned = SourceProfileAssignNames(settingsAllocator, paths, cook.renderPaths);
         !assigned) {
         return assigned;
     }

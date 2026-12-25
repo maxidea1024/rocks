@@ -1,0 +1,21 @@
+// light grid 넘침 진단이다(엔진 셰이더 타입 LightGridFeedbackCompute — Docs/Design/Renderer 53.4절 FU4, UE
+// LightGridFeedbackStatus). 셀 목록의 시작은 셀 순으로 늘어나므로 마지막 머리의 시작 + 개수가 필요한 항목 수다.
+// 그 값과 목록 용량을 RGBA8 2×1 판에 쓴다: texel 하나 = uint 하나의 byte 넷(R = 하위) ÷ 255. CPU가 장치 readback으로
+// 읽는다(Renderer/LightGridFeedback.h DecodeLightGridFeedback).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Lighting/LightGridCommon.rsh"
+
+Buffer<uint> LightGridFeedbackSource;
+ROCKS_IMAGE_FORMAT(rgba8) RWTexture2D<float4> LightGridFeedbackTarget;
+
+[numthreads(2, 1, 1)]
+void LightGridFeedbackCompute(uint groupIndex : SV_GroupIndex) {
+    uint value = LightGrid.counts.y;
+    if (groupIndex == 0u) {
+        const uint header = (LightGridVirtualCellCount() - 1u) * 2u;
+        value = LightGridFeedbackSource[header] + (LightGridFeedbackSource[header + 1u] & 0x7FFFFFFFu);
+    }
+
+    const uint4 bytes = uint4(value & 0xFFu, (value >> 8) & 0xFFu, (value >> 16) & 0xFFu, value >> 24);
+    LightGridFeedbackTarget[uint2(groupIndex, 0)] = float4(bytes) / 255.0;
+}
