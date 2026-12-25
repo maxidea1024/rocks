@@ -133,7 +133,7 @@
 2. **주 Level과 공간 밖 셀**이 준비되면 `NetHost`가 서버에 준비됐다고 알린다. 공간 셀은 기다리지 않는다. 고를 기준인 스트리밍 소스가 PlayerController인데 아직 없기 때문이다. 그 뒤에 읽은 셀은 셀 보고(게임 네트워킹 7.4절)로 알린다.
 3. 복제로 GameState·PlayerController·PlayerState·Pawn을 받는다. 이 객체들은 `OnAwake`까지만 진행한다.
 4. 복제된 GameState의 `hasBegunPlay`가 참이 되면 `GameplayWorldSubsystem::RequestReplicatedBeginPlay()`로 **요청만 남긴다**. 이 값은 `NetReceive`, 곧 World Tick 안에서 오는데 `World::BeginPlay`는 Tick 안에서 `Busy`다. GameInstance가 다음 `OnEngineTick`에서 `World::BeginPlay`를 부르므로 시작은 한 프레임 뒤다.
-5. 받은 PlayerController가 스트리밍 소스를 내므로 공간 셀을 읽고, 첫 `CellsChanged`를 보낸다(스트리밍이 없는 월드는 PlayerController를 받은 직후 빈 보고). 서버는 이 보고를 처리한 뒤의 범위를 초기 집합으로 삼는다(게임 네트워킹 5.6절).
+5. 받은 PlayerController가 스트리밍 소스를 내므로 공간 셀을 읽고, `ready`를 세운 `LevelReport`를 보낸다(스트리밍이 없는 월드는 PlayerController를 받은 직후 항목 없는 보고). 서버는 이 보고를 처리한 뒤의 범위를 초기 집합으로 삼는다(게임 네트워킹 5.6절).
 6. 초기 동기화가 끝나 `PlayerStart`를 받으면 LocalPlayer와 받은 PlayerController를 `SetPlayer`로 잇고, `World::RequestStreamingBlock`을 한 번 부른다. 플레이어 둘레의 셀이 없는 채로 이동을 시작해 바닥 아래로 떨어지지 않게 하려는 것이다.
 
 - **클라이언트의 PlayerController는 잇기 전에도 로컬이다.** 5번은 `SetPlayer`보다 앞이다. 지금 `PlayerController::AppendStreamingSources`는 LocalPlayer와 이어졌거나 권한이 있을 때만 소스를 내므로, 그대로면 클라이언트는 셀을 읽지 못하고 서버는 첫 보고를, 클라이언트는 `PlayerStart`를 기다리며 멈춘다. PlayerController는 소유 연결에만 복제되어 클라이언트 World에 있는 것은 언제나 자기 것이다. 그래서 `NetMode::Client` World에서 `PlayerController::IsLocalController()`는 연결과 무관하게 참이다. 입력은 여전히 `SetPlayer` 뒤에만 들어온다.
@@ -209,6 +209,7 @@
 | ERD209 | 서버가 살려 두는 Actor(`World::IsActorHeldByServer`)는 엔진이 스스로 없애지 않는다(killZ, 월드 경계, 데칼 fade, 끝난 효과). 언리얼의 `CheckStillInWorld`와 같다 |
 | ERD210 | 없어지는 부모의 자식은 월드 위치를 지키며 살아남을 바깥 조상에 붙거나 루트가 된다. 다른 Actor의 자식은 없어지는 Actor의 `OnDestroy` 뒤, component를 정리하기 앞에서 옮긴다 | 상대 값을 그대로 두면 원점 근처로 튄다. 월드 위치를 지키는 것은 언리얼과 같고, Actor를 없앨 때도 바깥 조상에 붙이는 것은 다르다(게임 네트워킹 6.34절) |
 | ERD211 | 위치를 서버에서 받는 Actor(`World::IsActorMovedByServer`)의 루트는 물리 body가 `Kinematic`이고, 엔진의 이동 코드(이동 component, root motion, controller, 용수철)가 옮기지 않는다. 용접은 `Dynamic`인 것처럼 한다 | 게임 네트워킹 NWD76 |
+| ERD212 | 배치 Actor의 복제 명단과 배치 번호는 World가 편입할 때 적는다 | hook이 바꾸기 전의 구성을 아는 곳이 여기뿐이다. 두 컴퓨터가 같은 차례를 만든다(게임 네트워킹 6.50절) |
 
 ### 44.11 시험(완료 조건)
 
@@ -219,7 +220,7 @@
 - 인스턴스: 둘을 만들고 한쪽만 월드 전환·제거, 서로의 Subsystem·LocalPlayer가 보이지 않음, Tick·종료 순서, World 만든 순서가 반대여도 같은 결과, 두 번째 인스턴스 시작 실패의 역순 정리, World Tick 안 추가·제거 거부, `moduleSubsystems`를 켠 서버 World에 렌더 장면·오디오 상태가 없음.
 - 접속: 승인 거절과 문구, LocalPlayer·원격 Player의 같은 Login 순서, 끊김 → 재접속과 끊김 → 시간 초과의 hook 순서, 끊긴 동안 Pawn 유지와 나간 뒤 Pawn 없음, 비활성 PlayerState의 이어받기·수명·상한.
 - 클라이언트 시작: `hasBegunPlay`가 오기 전 `OnStart`가 돌지 않음, 온 다음 프레임에 한 번만 시작, 시작 실패와 시작 전 World 닫기. GameState·Controller·PlayerState·Pawn의 도착 순서를 모두 바꿔도 같은 결과이고 PlayerState는 하나.
-- 공간 셀이 있는 월드의 접속: PlayerController 도착 → 셀 읽기 → 첫 `CellsChanged` → `PlayerStart`가 막히지 않고 끝남, `SetPlayer` 전에는 입력이 들어오지 않음, 스트리밍이 없는 월드의 빈 보고.
+- 공간 셀이 있는 월드의 접속: PlayerController 도착 → 셀 읽기 → `ready`인 `LevelReport` → `PlayerStart`가 막히지 않고 끝남, `SetPlayer` 전에는 입력이 들어오지 않음, 스트리밍이 없는 월드의 빈 보고.
 - 재접속: 같은 `NetPlayer` handle이 유지되고 RPC 문맥의 플레이어가 같음.
 - 매치 배정: 기본 구현이 맵을 엶, 재정의한 게임의 실패가 배정 거절로 감, 이미 World가 열린 서버의 배정.
 - 권한: 권한 World의 모든 객체가 참. 클라이언트 World에서 복제로 받은 객체, 복제 클래스를 로컬로 만든 객체, 로컬 Actor에 복제 component를 붙인 때와 뗀 때, 복제가 끊겨 남은 객체, 복제 클래스가 없는 로컬 묶음의 답. Actor와 그 component의 답이 늘 같음.
@@ -360,3 +361,19 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 - ERD210은 네트워크와 무관하게 모든 World에 적용된다. Level을 내릴 때도 다른 Level에 남는 자식에 적용한다. `EndPlay`가 Actor를 없애는 동안에도 적용한다. World의 메모리를 걷는 정리(`TearingDown`)에만 적용하지 않는다.
 - `PrimitiveComponent`는 받은 용접 여부를 기억한다. 자기나 조상의 body가 늦게 생기거나 다시 만들어져도 서버와 같게 합친다(게임 네트워킹 6.33절). 떼면 잊고, 놓은 뒤에는 이쪽 설정이 정한다.
 - `Actor::Velocity()`는 루트가 시뮬레이션하면 body의 선속도다(언리얼 `GetVelocity`와 같다). 루트가 용접돼 있고 용접 루트가 시뮬레이션하지 않으면 용접 루트의 `ComponentVelocity`다. 언리얼은 자기 `ComponentVelocity`를 돌려주어 클라이언트에서 용접된 것의 속도가 0이다.
+
+### 44.16 레벨에 놓인 Actor의 복제(NW6e1 — 게임 네트워킹 6f장)
+
+| 함수 | 뜻 |
+| --- | --- |
+| `ActorNoticeKind::Placed` | 배치 Actor를 World에 넣고 묶음의 간선을 고친 뒤, 저장 값을 되살리거나 hook을 부르기 앞에 온다. 편입과 묶음 추가(배치된 prefab)에서 Actor마다 한 번이다. 묶음의 모든 Actor에 준 뒤에 첫 hook이 돈다. 시작하지 않는 World(편집)에는 오지 않는다 |
+| `World::PlacedNetActors(level)` | 그 Level의 명단. 항목은 Actor, 복제 부분의 구간이다. `AdoptionFinished`부터 ID 순이다. 없어진 Actor의 자리는 null로 남는다 |
+| `World::GetPlacedIndex(component)`·`FindPlacedComponent(actor, index)` | 배치 번호. 실행 중에 더했으면 0 |
+| `World::GetLevelNetKey(level)` | 인스턴스 Guid, 레벨 에셋, 셀 번호에서 유도한 값. 에셋도 인스턴스도 없으면 빈 값 |
+| `SavedActorArrival::restored` | 저장한 값을 되살렸다. 복제는 이 Actor를 바뀐 것으로 본다 |
+
+- 명단은 `RecordActorBatch`가 Level 레코드에 적는다. 실패하면 묶음과 함께 되돌린다. 단독 실행에서는 적지 않는다. 배치 번호는 언제나 적는다(component 레코드의 2 byte).
+- 클라이언트 World는 명단의 Actor를 넣을 때 받는 Actor로 표시한다(`IsActorReceived`). 위치를 복제하면 서버가 옮기는 것으로도 표시한다. hook보다 앞이다. 이 Actor에는 저장한 값을 되살리지 않는다.
+- 재생성은 명단의 자리와 배치 번호를 새 객체로 옮긴다.
+- `LevelInstanceActor`는 `InitialOnly` 복제 필드로 서버의 인스턴스 Guid를 받는다. 비어 있으면 자기 ID에서 유도한다. 서버는 실행 중에 만든 것에만 채운다.
+- 시험: 알림의 차례(간선 → `Placed` → 저장 값 → hook), prefab을 펼친 묶음, 실패마다의 되돌림, 두 World의 명단과 key가 같음, 재생성, 클라이언트의 첫 hook에서의 권한.
