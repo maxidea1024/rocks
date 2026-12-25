@@ -188,6 +188,8 @@ public abstract class TestsModule : ModuleRules
         ["GameplayInteractions"] = ["SmartObjects", "SmartObjectsTestFixtures", "WorldConditions", "WorldConditionsTestFixtures", "StateTree", "StateTreeTestFixtures",
             "GameplayStateTree", "GameplayStateTreeTestFixtures", "Ai", "AiTestFixtures", "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing",
             "EngineAssets", "Gameplay", "Navigation", "Physics", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost"],
+        // The gameplay debugger tests (Docs/Design/GameplayDebugger) read the warnings back with the log capture of the GameFeatures tests.
+        ["GameplayDebugger"] = ["GameFeatures"],
         // The saved world state tests (Docs/Design/SaveGame.ko.md section 7) take level bodies of the world fixture actors down and up.
         ["WorldSave"] = ["LevelAssets", "ObjectSerialization", "SaveGame", "SaveGameTestFixtures", "WorldTestFixtures"],
         // The save game tests (Docs/Design/SaveGame.ko.md, SV1 to SV3) store the fixture save classes, rewrite file headers with their own hash and
