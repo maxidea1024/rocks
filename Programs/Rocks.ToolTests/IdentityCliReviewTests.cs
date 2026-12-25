@@ -123,7 +123,7 @@ internal static class IdentityCliReviewTests
 
         command.Add("ids");
         command.AddRange(arguments);
-        return await ProcessRunner.RunAsync(new(executable, command, options.Root, environment, Timeout: TimeSpan.FromSeconds(30)));
+        return await ProcessRunner.RunAsync(new(executable, command, options.Root, environment, Timeout: MetaTests.ProbeTimeout));
     }
 
     private static void Success(ProcessResult result) => Verify.Equal(0, result.ExitCode, "identity command: " + result.StdErr);
