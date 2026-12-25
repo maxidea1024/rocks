@@ -486,14 +486,4 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
     - 명령 `asset-new`: `--asset-id=<AssetId>`(대소문자 무시). 값은 `AssetId::TryParse` 형식이고, 0 id·형식 오류·같은 인자 둘이면 사용법 오류(2)다. 대입 이름(`<속성>=<값>`)은 `--`로 시작하지 않으므로 겹치지 않는다. 출력은 지금처럼 `<logical path> <AssetId>` 한 줄이다. 명령은 서비스를 부르기 전에 타입 이름을 보므로 모르는 타입이면 id와 관계없이 `unknown type`(1)이다(서비스는 id가 클래스보다 먼저 — 둘 다 실행 실패라 결과는 같다).
     - UE: 대응이 없다(22 A2g와 같은 이유).
     - 시험(`AssetService_NewFixedId`, `AssetEdit_EngineNewFixedId`, `AssetImport_RebuildSourceHook`의 지정 id 줄, 명령 시험 `AssetCommand_NewFixedId`): 지정 id로 생성·색인·다시 연 id, 지정하지 않으면 새 id, `/Engine` 하위 폴더 생성·지운 뒤 같은 id로 다시 만들기. 거부: 색인 id 충돌(다른 마운트 포함), 열린 패키지 충돌, 색인 진단 asset 충돌(읽지 못하는 파일), 경로 점유가 id보다 먼저(별칭·색인·열린 새 패키지·디스크 파일 — 지정·미지정 id 모두), 대입 진단, 원본 재구성 실패 뒤 같은 id로 다시 만들기, 0 id·형식 오류·대문자 값·같은 인자 둘(사용법 2), asset-set은 `--asset-id`를 받지 않음, 거부 뒤 파일·열린 패키지 없음.
-28. **A2m — 번호 붙은 원본과 하나씩 읽기**(2026-12-25, 설계 — [sparse volume texture](../Renderer/48-SparseVolumeTextureDesign.ko.md) 48.11절 SVT5b 요청, 권장안으로 확정). 프레임마다 파일 하나인 시퀀스는 파일이 수백 개이고 합이 수십 GB라 지금 상한(256개, 합 2 GiB)과 "모두 읽어 메모리에 둔다"는 규칙으로 가져올 수 없다. 임포터는 여전히 IO를 하지 않는다.
-    1. **번호 붙은 파일**: `AssetImporterInfo::findsNumberedFiles`(`inspectsSource`가 참일 때만 — 아니면 등록 InvalidArgument). 참이면 서비스가 `Inspect` 전에 주 원본과 같은 폴더에서 이름이 같고 끝 번호만 다른 파일을 찾아 `AssetImportInspection::numberedFiles`(`{number, path}` — 번호 순, 주 원본 포함)에 준다.
-       - 이름 = 확장자 앞 끝의 십진 숫자열을 뗀 줄기. 줄기는 byte가 같아야 하고 확장자는 ASCII 대소문자를 무시한다. 숫자열이 없거나 앞의 0을 뺀 자리가 9를 넘으면 주 원본 하나만이다.
-       - 목록은 주 원본의 번호를 포함하는 빈틈없는 구간이다. 같은 번호가 둘이면(`a_1`·`a_01`) 주 원본과 자릿수가 같은 것, 그런 것이 없으면 이름 byte 순 첫째를 쓰고 로그 Warning을 남긴다(주 원본은 언제나 남는다).
-       - 폴더를 읽지 못하면 InvalidSource로 실패한다(주 원본 하나로 조용히 줄이지 않는다).
-    2. **임포터를 바꿀 수 있는지**: `AssetImportInspection::canChooseImporter` — 확장자로 고른 새 임포트에서만 참이다. `Inspect`는 거짓이면 다른 임포터 몫의 원본을 더하지 않는다. 확장자로 임포터를 고르는 자리(`FindImporter`)도 같은 값을 준다.
-    3. **하나씩 읽기**: `AssetImporterInfo::readsSourcesOnDemand`. 참이면 `AssetImportSource::bytes`가 비고 임포터가 `AssetImportContext::ReadSource(index)`로 하나씩 읽는다. 돌려준 byte는 다음 `ReadSource`나 `Import` 끝까지 유효하다. 거짓인 임포터는 지금과 같고 `ReadSource`는 `Sources()[index].bytes`를 준다.
-       - 기록의 digest·크기는 처음 읽을 때 정한다. 같은 원본을 다시 읽었는데 digest가 다르면(임포트 도중 파일이 바뀜) InvalidSource / Busy로 실패한다. 성공으로 끝난 임포터가 읽지 않은 원본이 있으면 InvalidArgument다(기록에 쓸 digest가 없다 — 임포터 버그).
-       - 합 상한 `MaxImportTotalSourceBytes`는 걸지 않는다(함께 메모리에 있지 않다). 파일 하나의 상한은 `AssetImporterInfo::maxSourceBytes`(기본 `MaxImportSourceBytes` 1 GiB, 1 이상이고 `MaxImportOnDemandSourceBytes` 16 GiB 이하 — 1 GiB보다 큰 값은 하나씩 읽는 임포터만, 아니면 등록 InvalidArgument)이다. `Inspect`가 읽는 주 원본도 같다. 미리 읽은 byte는 처음 `ReadSource(주 원본)`이 그대로 받는다.
-    4. **원본 수 상한** `MaxImportSources` 256 → 8192(출력 상한과 같다). 기록 형식은 그대로다.
-    5. 시험: 번호 규칙마다(자리 채움·없음, 빈틈 앞·뒤, 줄기만 다름, 확장자 대소문자, 번호 겹침, 숫자뿐인 이름, 번호 없음, 9자리 초과, 폴더 읽기 실패), 이름으로 고른 임포터와 재임포트의 `canChooseImporter` 거짓, 하나씩 읽기의 수명·다시 읽기·도중 변경·읽지 않음·파일 상한·합 상한 넘김, 기록 digest가 한꺼번에 읽는 임포터와 같음, 등록 검사, 할당 실패, 원본 8192개 기록 왕복과 8193개 거부.
+28. **A2m — 번호 붙은 원본과 하나씩 읽기**: [7.1절 28](07.28-NumberedOnDemandSources.ko.md)로 나눴다(시퀀스 임포트 — 원본 수백 개, 합 수십 GB).
