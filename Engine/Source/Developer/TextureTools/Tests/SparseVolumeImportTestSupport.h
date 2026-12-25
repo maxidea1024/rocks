@@ -5,6 +5,7 @@
 #include "../../AssetDatabase/Tests/MemoryFileSystem.h"
 #include "VdbTestWriter.h"
 
+#include <AssetDatabase/AssetReimportObserver.h>
 #include <AssetCooker/AssetCooker.module.generated.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetRuntime/Package.generated.h>
@@ -38,6 +39,17 @@ inline graphics::PixelFormat FormatOf(uint8 number) noexcept {
     auto format = graphics::PixelFormatFromNumber(number);
     return format ? format.Value() : graphics::PixelFormat::Unknown;
 }
+
+// 열린 채 재임포트의 관찰자다: 쓰기를 막지 않고 센다.
+class IgnoreWrites final : public AssetReimportObserver {
+public:
+    Result<void> OnBeforeWrite(AssetId, ObjectHandle) noexcept override {
+        ++writes;
+        return Result<void>::Success();
+    }
+
+    usize writes = 0;
+};
 
 struct ImportScene {
     explicit ImportScene(const char* tag) noexcept

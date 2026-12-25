@@ -40,6 +40,12 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered =
+            RegisterSparseVolumeTextureCookProcessor(&processors.sparseVolumeTexture, table);
+        !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterStaticMeshCookProcessors(&processors.staticMesh, table);
         !registered) {
         return registered;

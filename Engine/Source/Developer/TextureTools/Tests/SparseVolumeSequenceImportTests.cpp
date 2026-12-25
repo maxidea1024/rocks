@@ -1,6 +1,5 @@
 #include "SparseVolumeImportTestSupport.h"
 
-#include <AssetDatabase/AssetReimportObserver.h>
 #include <Base/InitializerList.h>
 #include <Progress/ProgressBinding.h>
 #include <Progress/ProgressHub.h>
@@ -88,16 +87,6 @@ public:
 private:
     Allocator& inner_;
     usize fileBytes_;
-};
-
-class IgnoreWrites final : public AssetReimportObserver {
-public:
-    Result<void> OnBeforeWrite(AssetId, ObjectHandle) noexcept override {
-        ++writes;
-        return Result<void>::Success();
-    }
-
-    usize writes = 0;
 };
 
 } // namespace

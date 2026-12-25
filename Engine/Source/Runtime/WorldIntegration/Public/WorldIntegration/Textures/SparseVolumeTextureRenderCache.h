@@ -109,6 +109,7 @@ private:
         Array<render::RenderSparseVolumeTextureFrameDesc> frames;
         Array<SparseVolumeTextureFramePlacement> placements;
         Array<render::RenderSparseVolumeMipPages> mips;
+        int32 mipCount = 0;
     };
 
     struct Entry {

@@ -1,5 +1,4 @@
-#include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
-#include <AssetRuntime/Tests/LoaderTestSupport.h>
+#include "SparseVolumeRuntimeTestSupport.h"
 
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.generated.h>
@@ -28,6 +27,7 @@
 // 실패(Failed)다. 순서는 모두 시험이 정한다(Settle·Drain — 시간에 기대지 않는다).
 using namespace rocks;
 using namespace rocks::asset_test;
+using rocks::svt_runtime_test::SvtRuntime;
 
 namespace rocks::sparse_volume_texture_render_cache_tests_file {
 
@@ -47,7 +47,7 @@ struct SvtNode {
     uint64 id = 0;
     // 참이면 mip 둘(root + streaming tile 하나 — streamable은 sidecar), 아니면 mip 하나(root만).
     bool streaming = true;
-    // 참이면 에셋 mipCount를 프레임과 다르게 쓴다(검증 실패 CorruptData).
+    // 참이면 에셋 mipCount를 프레임보다 적게 쓴다(검증 실패 CorruptData).
     bool mismatchedMips = false;
     // 참이면 상주 byte의 내용을 망가뜨린다(CorruptData).
     bool corruptResident = false;
@@ -65,14 +65,9 @@ void RecordComplete(render::RenderSparseVolumeTextureStreamRead& read, ErrorCode
     record.error = error;
 }
 
-// 쿠킹 SVT 장면·로더·AssetManager·캐시다. 파괴 순서: 캐시 Shutdown → AssetManager Shutdown → 캐시
-// → AssetManager.
-struct SvtCacheRig {
-    SvtCacheRig() noexcept
-        : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
-          files(allocator), paths(allocator), root(allocator), streamable(allocator), io(allocator),
-          streamed(allocator), worker(allocator) {
-        ready = RegisterTextureTypes(modules).IsOk() && names.Initialize().IsOk();
+// 손으로 만든 프레임을 쿠킹 패키지로 쓰는 장면이다.
+struct SvtCacheRig : SvtRuntime {
+    SvtCacheRig() noexcept : root(allocator), streamable(allocator) {
         RegistryOptions options;
         options.names = &names;
         options.policy.packageNativeType = NativeTypeKey<Package>();
@@ -93,9 +88,7 @@ struct SvtCacheRig {
     }
 
     ~SvtCacheRig() noexcept {
-        Close();
         source.Reset();
-        CHECK(modules.Unregister());
     }
 
     // 프레임 하나를 채운다(streaming이면 32×16×16 — mip 둘, 아니면 16³ — mip 하나).
@@ -168,7 +161,7 @@ struct SvtCacheRig {
         const bool filled = WithBorrow<StaticSparseVolumeTexture>(
             registry, svt, [&](StaticSparseVolumeTexture& value) {
                 value.volumeResolution = node.streaming ? IntVec3(32, 16, 16) : IntVec3(16, 16, 16);
-                value.mipCount = (node.streaming ? 2 : 1) + (node.mismatchedMips ? 1 : 0);
+                value.mipCount = (node.streaming ? 2 : 1) - (node.mismatchedMips ? 1 : 0);
                 value.formatA =
                     static_cast<uint8>(graphics::PixelFormatNumber(graphics::PixelFormat::R8Unorm));
                 value.fallbackA = Vec4(0.25f, 0.0f, 0.0f, 0.0f);
@@ -194,148 +187,13 @@ struct SvtCacheRig {
             return false;
         }
 
-        auto added = manifest.entries.TryEmplaceBack(allocator);
-        if (!added || !FillLoaderEntry(allocator, *added.Value(), file, node.id)) {
-            return false;
-        }
-
-        Array<uint8> streamedBytes = sidecar.Take();
-        if (!streamedBytes.IsEmpty()) {
-            added.Value()->sidecarBytes = streamedBytes.Size();
-            added.Value()->sidecarHash = ContentHasher::Hash(streamedBytes.View());
-            StringBuilder<128> sidecarPath(allocator);
-            if (!sidecarPath.TryAppend(rootDirectory) || !sidecarPath.TryAppendAscii('/') ||
-                !AppendCookedSidecarPath(sidecarPath, FixedId(node.id),
-                                         added.Value()->sidecarHash) ||
-                !io.Add(sidecarPath.View(), streamedBytes.View()) ||
-                !streamed.Add(sidecarPath.View(), streamedBytes.View())) {
-                return false;
-            }
-        }
-
-        StringBuilder<128> path(allocator);
-        String copy(allocator);
-        return LoaderPackagePath(path, rootDirectory, node.id, added.Value()->packageHash) &&
-               copy.TryAssign(path.View()) && paths.TryPushBack(Move(copy)) &&
-               files.TryPushBack(Move(file));
+        return AddCooked(node.id, Move(file), sidecar.Take());
     }
 
-    // 매니페스트를 검증하고 AssetManager·캐시를 시작한다.
-    bool Start() noexcept {
-        FillManifestHeader(manifest);
-        if (!ValidateCookedManifest(manifest, allocator)) {
-            return false;
-        }
-
-        for (usize index = 0; index < files.Size(); ++index) {
-            if (!io.Add(paths[index].View(), files[index].View())) {
-                return false;
-            }
-        }
-
-        constexpr uint64 ManagerContextHigh = 0x5356544d4752ull;
-        AssetManagerConfig config;
-        config.loader.allocator = &allocator;
-        config.loader.types = &types;
-        config.loader.manifest = &manifest;
-        config.loader.cookedRoot = rootDirectory;
-        config.loader.runtimeProfile = "Windows";
-        config.loader.io = &io;
-        config.loader.worker = &worker;
-        config.registryContext = ContextId{ManagerContextHigh, 1};
-        config.registryOptions.names = &names;
-        config.streamedIo = &streamed;
-        auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
-        if (!made) {
-            return false;
-        }
-
-        manager = Move(made.Value());
-        if (!manager->Initialize()) {
-            return false;
-        }
-
-        auto cacheMade =
-            UniquePtr<SparseVolumeTextureRenderCache>::TryMake(allocator, allocator, *manager);
-        if (!cacheMade) {
-            return false;
-        }
-
-        cache = Move(cacheMade.Value());
-        return true;
-    }
-
-    // 로더 IO·worker를 내보내며 Pump를 로더 단위가 없어질 때까지 되풀이한다(횟수 상한).
-    bool Settle() noexcept {
-        constexpr uint32 SettleRounds = 1000;
-        for (uint32 round = 0; round < SettleRounds; ++round) {
-            io.Complete();
-            worker.RunAll();
-            if (!manager->Pump()) {
-                return false;
-            }
-
-            AssetManagerSnapshot snapshot(allocator);
-            if (!manager->Describe(snapshot)) {
-                return false;
-            }
-
-            if (snapshot.loader.units.IsEmpty() && io.held.IsEmpty() && worker.pending.IsEmpty() &&
-                io.active == 0) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    // 범위 IO와 worker를 비울 때까지 내보낸다.
-    void Drain() noexcept {
-        for (uint32 round = 0;
-             round < 64 && (!streamed.held.IsEmpty() || !worker.pending.IsEmpty()); ++round) {
-            streamed.Complete();
-            worker.RunAll();
-        }
-    }
-
-    SparseVolumeTextureRenderInfo InfoOf(uint64 id) const noexcept {
-        SparseVolumeTextureRenderInfo info;
-        info.state = static_cast<SparseVolumeTextureRenderState>(0xff);
-        (void)cache->Find(FixedId(id), info);
-        return info;
-    }
-
-    void Close() noexcept {
-        if (cache) {
-            cache->Shutdown();
-        }
-
-        if (manager) {
-            CHECK(manager->Shutdown());
-        }
-
-        cache.Reset();
-        manager.Reset();
-    }
-
-    SystemAllocator allocator;
-    TypeRegistry types;
-    ModuleRegistration modules;
-    NamePool names;
     UniquePtr<ObjectRegistry> source;
-    CookedManifest manifest;
-    Array<Array<uint8>> files;
-    Array<String> paths;
     // root tile과 streaming tile 내용이다.
     Array<uint8> root;
     Array<uint8> streamable;
-    StringView rootDirectory = "cooked";
-    TestPackageIo io;
-    GateStreamedIo streamed;
-    TestLoaderWorker worker;
-    UniquePtr<AssetManager> manager;
-    UniquePtr<SparseVolumeTextureRenderCache> cache;
-    bool ready = false;
 };
 
 // rig에 SVT들을 쿠킹하고 시작한다.
@@ -446,7 +304,7 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
     CHECK(desc.streamSource->Read(missing, false).Error() == ErrorCode::InvalidArgument);
     CHECK(rejected.calls == 0);
 
-    // streamable이 없으면 소스가 없다. 프레임과 다른 mip 수는 Failed다.
+    // streamable이 없으면 소스가 없다. 프레임보다 적은 mip 수는 Failed다.
     const SparseVolumeTextureRenderInfo rootOnly = rig.InfoOf(RootOnlySvt);
     REQUIRE(rootOnly.state == SparseVolumeTextureRenderState::Ready && rootOnly.desc != nullptr);
     CHECK(rootOnly.desc->streamSource == nullptr &&

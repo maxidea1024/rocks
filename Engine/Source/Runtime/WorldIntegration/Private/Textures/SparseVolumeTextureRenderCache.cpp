@@ -31,8 +31,9 @@ Result<void> ReadFrame(const SparseVolumeTexture& asset, const Package& package,
         return decoded;
     }
 
+    // 작은 프레임과 빈 프레임은 mip이 에셋보다 적다(UE와 같다 — 48.11절 4).
     const bool matches = frame.header.formatA == asset.formatA &&
-                         frame.header.formatB == asset.formatB && data.mipCount == asset.mipCount;
+                         frame.header.formatB == asset.formatB && data.mipCount <= asset.mipCount;
     return matches ? Result<void>::Success() : Result<void>::Failure(ErrorCode::CorruptData);
 }
 
@@ -268,6 +269,7 @@ Result<void> SparseVolumeTextureRenderCache::Fill(
 
     // 형식은 프레임 header의 PixelFormat 번호로 정한다(모든 프레임이 같다 — 위에서 보았다).
     const SparseVolumeTextureHeader& header = asset.frames[0].header;
+    storage.mipCount = asset.mipCount;
     render::RenderSparseVolumeTextureDesc& desc = storage.desc;
     desc.volumeResolution = asset.volumeResolution;
     desc.formatA = SparseVolumeAttributeFormat(header, 0);
@@ -344,6 +346,7 @@ void SparseVolumeTextureRenderCache::Build(AssetId svt, Entry& entry) noexcept {
     entry.info.error = ErrorCode::None;
     entry.info.desc = &entry.storage->desc;
     entry.info.placements = entry.storage->placements.View();
+    entry.info.mipCount = entry.storage->mipCount;
 }
 
 bool SparseVolumeTextureRenderCache::Find(AssetId svt,
