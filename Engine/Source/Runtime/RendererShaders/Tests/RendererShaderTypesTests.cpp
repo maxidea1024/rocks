@@ -158,7 +158,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 거친 굴절 타입 다섯(53.10절 FU10)이 더해졌다. 볼륨 라이트맵 올리기·옮기기·색인 CS(30.6.10절
     // RS7e4)가 더해졌다. 정적 AO PS와 reflection capture 밝기 CS(30.6.8절 RS7e3)가 더해졌다. 편집
     // Lightmap Density 엔진 VS·PS와 머티리얼 VS·PS(Ignis 14.19.3절)가 더해졌다.
-    REQUIRE(types.Size() == 319);
+    REQUIRE(types.Size() == 321);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");

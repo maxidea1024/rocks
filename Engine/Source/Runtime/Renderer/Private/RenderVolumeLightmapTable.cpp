@@ -75,7 +75,7 @@ usize BrickTexels(uint32 brickSize) noexcept {
 } // namespace render_volume_lightmap_table_cpp
 
 RenderVolumeLightmapTable::RenderVolumeLightmapTable(Allocator& allocator) noexcept
-    : rows_(allocator), slotUsed_(allocator), merged_(allocator),
+    : rows_(allocator), slotUsed_(allocator), merged_(allocator), sampleBricks_(allocator),
       baseRow_(render_volume_lightmap_table_cpp::NoRow) {
 }
 
@@ -590,6 +590,7 @@ Result<void> RenderVolumeLightmapTable::MergeIndirection() noexcept {
 
     if (!IsEnabled()) {
         merged_.Clear();
+        areSampleBricksDirty_ = true;
         isMergeDirty_ = false;
         isIndirectionPending_ = false;
         return Result<void>::Success();
@@ -617,7 +618,60 @@ Result<void> RenderVolumeLightmapTable::MergeIndirection() noexcept {
 
     isMergeDirty_ = false;
     isIndirectionPending_ = true;
+    areSampleBricksDirty_ = true;
     return Result<void>::Success();
+}
+
+Result<Span<const VolumeLightmapSampleBrick>> RenderVolumeLightmapTable::SampleBricks() noexcept {
+    using namespace render_volume_lightmap_table_cpp;
+    using Bricks = Result<Span<const VolumeLightmapSampleBrick>>;
+    if (!areSampleBricksDirty_) {
+        return Bricks::Success(sampleBricks_.View());
+    }
+
+    sampleBricks_.Clear();
+    if (!merged_.IsEmpty()) {
+        const Row& base = rows_[baseRow_];
+        if (auto reserved = sampleBricks_.TryReserve(usedSlotCount_); !reserved) {
+            return Bricks::Failure(reserved.Error());
+        }
+
+        // 벽돌은 자기 크기의 배수 자리에 놓인다. 그 자리의 칸이 벽돌의 첫 칸이다. 합친 색인에서
+        // 찾지 않는다. 조각이 첫 칸을 덮은 벽돌도 나머지 칸은 화면에 쓰인다.
+        const uint32 countX = static_cast<uint32>(layout_.indirectionDimensions.x);
+        const uint32 countY = static_cast<uint32>(layout_.indirectionDimensions.y);
+        for (usize index = 0; index < base.indirection.Size(); ++index) {
+            const uint32 cell = static_cast<uint32>(index);
+            const uint32 word = base.indirection[index];
+            const uint32 cells = word >> BrickCellsShift;
+            if (cell % countX % cells != 0 || cell / countX % countY % cells != 0 ||
+                cell / countX / countY % cells != 0) {
+                continue;
+            }
+
+            const VolumeLightmapSampleBrick brick{
+                cell, PackEntry(layout_.BrickOf(base.slots[word & BrickNumberMask]), cells)};
+            if (auto pushed = sampleBricks_.TryPushBack(brick); !pushed) {
+                return Bricks::Failure(pushed.Error());
+            }
+        }
+
+        for (uint32 part = NextUsedPart(0); part != NoRow;
+             part = NextUsedPart(rows_[part].useSerial)) {
+            const Row& row = rows_[part];
+            for (uint32 index = 0; index < row.brickCount; ++index) {
+                const VolumeLightmapSampleBrick brick{
+                    row.positions[index],
+                    PackEntry(layout_.BrickOf(row.slots[index]), PartBrickCells)};
+                if (auto pushed = sampleBricks_.TryPushBack(brick); !pushed) {
+                    return Bricks::Failure(pushed.Error());
+                }
+            }
+        }
+    }
+
+    areSampleBricksDirty_ = false;
+    return Bricks::Success(sampleBricks_.View());
 }
 
 Result<void> RenderVolumeLightmapTable::Plan(const VolumeLightmapUploadLimits& limits,

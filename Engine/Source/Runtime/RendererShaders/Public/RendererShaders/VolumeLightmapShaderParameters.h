@@ -77,4 +77,22 @@ struct alignas(16) VolumeLightmapIndirectionConstants {
     shader::ShaderUint4 indirectionRegion;
 };
 
+// 볼륨 라이트맵 표본 구의 자원이다(엔진 타입 VolumeLightmapSamplesVertex·Pixel — Docs/Design/Ignis
+// 14.19.5절): 벽돌 목록(벽돌마다 낱말 둘 — Renderer/VolumeLightmapSamples.h
+// VolumeLightmapSampleBrick), 볼륨 행 float4 12칸(GPU Scene의 볼륨 행과 같은 값), 층을 쌓은
+// 텍스처, ambient.
+ROCKS_SHADER_PARAMETERS(Name = "VolumeLightmapSamples")
+struct alignas(16) VolumeLightmapSamplesParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> volumeLightmapSampleBricks;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> volumeLightmapConstants;
+    GraphTextureParameter<shader::ShaderTexture3D<>> volumeLightmapStack;
+    GraphTextureParameter<shader::ShaderTexture3D<>> volumeLightmapAmbient;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "VolumeLightmapSamplesRoot", RootConstants)
+struct alignas(16) VolumeLightmapSamplesConstants {
+    // (반지름 배율, 화면의 최소 크기, 0, 0)이다(VolumeLightmapSampleSettings).
+    shader::ShaderFloat4 volumeLightmapSampleScales;
+};
+
 } // namespace rocks::render

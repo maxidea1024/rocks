@@ -12,7 +12,7 @@ namespace rocks::editor {
 
 class EditorViewportView;
 
-// 보기 명령(보기 종류 일곱, 보기 모드 여섯, Realtime, Grid)의 동작을 list에 넣는다(Docs/Design/
+// 보기 명령(보기 종류 일곱, 보기 모드 여덟, Realtime, Grid)의 동작을 list에 넣는다(Docs/Design/
 // RocksStrata 48.4절 4 — UE SEditorViewport::BindCommands). 레벨 viewport와 에셋 미리보기가 같은
 // 명령을 쓴다. Frame Selected와 gizmo 명령은 쓰는 쪽이 넣는다.
 //

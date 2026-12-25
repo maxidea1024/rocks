@@ -34,6 +34,12 @@ bool IsBlack(const BakeLight& light) noexcept {
            color.b * color.b < BlackSquaredColor;
 }
 
+// UE RenderLightArrayForOverlapViewmode가 그리는 광원인지다. 반지름이 0이면 렌더 장면에 없다.
+bool IsCounted(const BakeLight& light) noexcept {
+    return light.castShadow && !IsBlack(light) &&
+           (light.type == BakeLightType::Directional || light.attenuationRadius > 0.0f);
+}
+
 PreviewStationaryLight PreviewOf(ObjectHandle component, const BakeLight& light,
                                  const Vec3d& worldPosition) noexcept {
     PreviewStationaryLight preview;
@@ -41,7 +47,7 @@ PreviewStationaryLight PreviewOf(ObjectHandle component, const BakeLight& light,
     preview.type = light.type;
     preview.position = worldPosition;
     preview.direction = Vec3d(light.direction).NormalizedOr(preview.direction);
-    preview.isBlack = IsBlack(light);
+    preview.isCounted = IsCounted(light);
     if (light.type != BakeLightType::Directional) {
         preview.attenuationRadius = light.attenuationRadius;
     }
@@ -104,7 +110,9 @@ Result<void> CollectLights(World& world, Allocator& allocator,
         }
 
         for (const ObjectHandle component : components) {
-            if (!bake_extract::IsBakeLightComponent(world, component)) {
+            // 추출처럼 곧 없어질 컴포넌트는 뺀다.
+            if (world.IsPendingDestroy(component) ||
+                !bake_extract::IsBakeLightComponent(world, component)) {
                 continue;
             }
 

@@ -103,6 +103,9 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.lightDistance.maxDrawDistanceScale == 1.0f);
     CHECK(system.viewDistanceScale == 1.0);
     CHECK(system.volumeLightmapMaxUploadKib == gpuDesc.volumeLightmapMaxUploadKib);
+    CHECK(system.volumeLightmapSamples.radiusScale == gpuDesc.volumeLightmapSamples.radiusScale);
+    CHECK(system.volumeLightmapSamples.minScreenFraction ==
+          gpuDesc.volumeLightmapSamples.minScreenFraction);
 
     render::RendererDesc applied;
     render::RendererGpuDesc appliedGpu;
@@ -167,6 +170,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.view_distance_scale", "0.5"));
     REQUIRE(Assign(context, "render.graph.transient_aliasing", "0"));
     REQUIRE(Assign(context, "render.volume_lightmap.max_upload_kib_per_frame", "64"));
+    REQUIRE(Assign(context, "render.volume_lightmap.sample_radius_scale", "0.02"));
+    REQUIRE(Assign(context, "render.volume_lightmap.sample_min_screen_fraction", "0.004"));
     REQUIRE(Assign(context, "render.lightmap_density.ideal", "0.5"));
     REQUIRE(Assign(context, "render.lightmap_density.max", "2"));
     REQUIRE(Assign(context, "render.light_function_atlas", "0"));
@@ -203,6 +208,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.viewDistanceScale == 0.5);
     CHECK(!system.transientAliasing);
     CHECK(system.volumeLightmapMaxUploadKib == 64);
+    CHECK(system.volumeLightmapSamples.radiusScale == 0.02f);
+    CHECK(system.volumeLightmapSamples.minScreenFraction == 0.004f);
     CHECK((system.lightmapDensity.ideal == 0.5f && system.lightmapDensity.max == 2.0f));
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 

@@ -225,6 +225,10 @@ struct ViewDesc {
     // 편집 보기 모드다(42절 RN6 — 기본 Lit, 에디터 viewport의 View Modes 메뉴). Unlit·Wireframe은
     // 조명·안개·대기·후처리 없이 그린다(UE ApplyViewMode·EngineShowFlagOverride).
     RenderViewMode viewMode = RenderViewMode::Lit;
+    // 볼륨 라이트맵의 표본을 구로 보이는가다(UE show flag VisualizeVolumetricLightmap —
+    // Docs/Design/ Ignis 14.19.5절). 보기 모드가 아니라 표시 설정이다. 조명이 있는 보기 모드(Lit,
+    // Detail Lighting, Lighting Only, Reflections)에서만 그리고, 켜진 볼륨이 없으면 아무것도 없다.
+    bool showVolumeLightmapSamples = false;
     // Wireframe 보기 모드의 배경색(선형 — 42.5c절 RN6c, UE C_WireBackground 검정)이다. r·g·b는
     // 유한하고 음수가 아니어야 한다(ValidateViewDesc).
     LinearColor wireframeBackground{0.0f, 0.0f, 0.0f, 1.0f};

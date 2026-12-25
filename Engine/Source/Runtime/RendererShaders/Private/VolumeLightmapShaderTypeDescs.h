@@ -1,5 +1,7 @@
 #pragma once
 
+#include <RendererShaders/RendererShaderParameters.h>
+#include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/VolumeLightmapShaderParameters.h>
 #include <RendererShaders/VolumeLightmapShaderParameters.shaderparams.h>
 #include <RendererShaders/VolumeLightmapShaderTypes.h>
@@ -16,6 +18,7 @@ inline constexpr char UploadSource[] = "/Engine/Private/StaticLighting/VolumeLig
 inline constexpr char CopySource[] = "/Engine/Private/StaticLighting/VolumeLightmapCopy.rsf";
 inline constexpr char IndirectionSource[] =
     "/Engine/Private/StaticLighting/VolumeLightmapIndirection.rsf";
+inline constexpr char SamplesSource[] = "/Engine/Private/StaticLighting/VolumeLightmapSamples.rsf";
 
 inline constexpr shader::ShaderParameterLayout UploadLayouts[] = {
     shader::ShaderParameterLayoutOf<VolumeLightmapUploadParameters>(),
@@ -26,6 +29,10 @@ inline constexpr shader::ShaderParameterLayout CopyLayouts[] = {
 inline constexpr shader::ShaderParameterLayout IndirectionLayouts[] = {
     shader::ShaderParameterLayoutOf<VolumeLightmapIndirectionParameters>(),
     shader::ShaderParameterLayoutOf<VolumeLightmapIndirectionConstants>()};
+inline constexpr shader::ShaderParameterLayout SamplesLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<VolumeLightmapSamplesParameters>(),
+    shader::ShaderParameterLayoutOf<VolumeLightmapSamplesConstants>()};
 
 // VolumeLightmapAmbientFormat 순서다.
 inline constexpr StringView AmbientFormatNames[] = {"R11g11b10f", "Rgba16f"};
@@ -61,11 +68,25 @@ MakeAmbientType(shader::ShaderTypeName name, StringView source,
     return desc;
 }
 
+// 표본 구의 VS나 PS다(Docs/Design/Ignis 14.19.5절 — 개발 전용).
+constexpr shader::ShaderTypeDesc MakeSamplesType(shader::ShaderTypeName name,
+                                                 uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(name, SamplesSource, name.name, stage,
+                                                             shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = SamplesLayouts;
+    desc.flags |= shader::ShaderTypeDevelopmentOnly | shader::ShaderTypeWithoutDebugBuffer;
+    return desc;
+}
+
 inline constexpr shader::ShaderTypeDesc UploadComputeDesc =
     MakeAmbientType(VolumeLightmapUploadComputeType, UploadSource, UploadLayouts);
 inline constexpr shader::ShaderTypeDesc CopyComputeDesc =
     MakeAmbientType(VolumeLightmapCopyComputeType, CopySource, CopyLayouts);
 inline constexpr shader::ShaderTypeDesc IndirectionComputeDesc =
     MakeType(VolumeLightmapIndirectionComputeType, IndirectionSource, IndirectionLayouts);
+inline constexpr shader::ShaderTypeDesc SamplesVertexDesc =
+    MakeSamplesType(VolumeLightmapSamplesVertexType, shader::ShaderStageVertex);
+inline constexpr shader::ShaderTypeDesc SamplesPixelDesc =
+    MakeSamplesType(VolumeLightmapSamplesPixelType, shader::ShaderStagePixel);
 
 } // namespace rocks::render::volume_lightmap

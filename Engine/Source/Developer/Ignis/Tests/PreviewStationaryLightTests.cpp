@@ -109,8 +109,8 @@ bool HasOneWithoutChannel(const Array<PreviewStationaryLight>& lights) noexcept 
 
 } // namespace
 
-// Static, Movable, 정적 그림자가 없는 광원, 세기가 0인 광원은 빠진다. 숨긴 광원과 검은 광원은
-// 들어가고 채널을 받는다.
+// Static, Movable, 정적 그림자가 없는 광원, 세기가 0인 광원은 빠진다. 숨긴 광원, 검은 광원,
+// 반지름이 0인 광원은 들어가고 채널을 받는다. 뒤의 둘은 화면에서 세지 않는다.
 TEST(PreviewStationaryLight_ListsTheCandidatesOfTheBake) {
     Fixture fixture;
     REQUIRE(fixture.ready);
@@ -136,6 +136,14 @@ TEST(PreviewStationaryLight_ListsTheCandidatesOfTheBake) {
     const ObjectHandle spot =
         AddLight<SpotLight>(fixture, 7, Vec3d(-5000.0, 20.0, 300.0), Stationary);
     const ObjectHandle sun = AddLight<DirectionalLight>(fixture, 8, Vec3d(), Stationary);
+    // 반지름이 0인 광원과 곧 없어질 광원이다.
+    const ObjectHandle pointless = point(9, Stationary);
+    const ObjectHandle doomed = point(10, Stationary);
+    REQUIRE((!pointless.IsNull() && !doomed.IsNull()));
+    REQUIRE(fixture.Edit<LocalLightComponent>(pointless, [](LocalLightComponent& light) noexcept {
+        return light.SetAttenuationRadius(0.0f);
+    }));
+    REQUIRE(fixture.GetWorld().DestroyComponent(doomed));
     REQUIRE((!plain.IsNull() && !movable.IsNull() && !shadowless.IsNull() && !dark.IsNull() &&
              !hidden.IsNull() && !black.IsNull() && !spot.IsNull() && !sun.IsNull()));
     REQUIRE(fixture.Edit<LightComponentBase>(shadowless, [](LightComponentBase& light) noexcept {
@@ -153,17 +161,17 @@ TEST(PreviewStationaryLight_ListsTheCandidatesOfTheBake) {
     }));
 
     REQUIRE(AssignPreviewShadowChannels(fixture.GetWorld(), lights));
-    CHECK(lights.Size() == 5);
+    CHECK(lights.Size() == 6);
     CHECK(MatchesTheBake(fixture, lights));
-    for (const ObjectHandle excluded : {movable, shadowless, dark}) {
+    for (const ObjectHandle excluded : {movable, shadowless, dark, doomed}) {
         CHECK(Find(lights, excluded) == nullptr);
     }
 
-    for (const ObjectHandle included : {plain, hidden, black, spot, sun}) {
+    for (const ObjectHandle included : {plain, hidden, black, pointless, spot, sun}) {
         const PreviewStationaryLight* const found = Find(lights, included);
         REQUIRE(found != nullptr);
         CHECK(found->channel != NoShadowMapChannel);
-        CHECK(found->isBlack == (included == black));
+        CHECK(found->isCounted == !(included == black || included == pointless));
     }
 
     const PreviewStationaryLight& plainLight = *Find(lights, plain);

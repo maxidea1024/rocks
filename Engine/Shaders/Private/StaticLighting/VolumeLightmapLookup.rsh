@@ -44,22 +44,25 @@ bool IsInsideVolumeLightmap(float3 translatedWorldPosition) {
     return all(cell >= float3(0.0, 0.0, 0.0)) && all(cell < cells);
 }
 
+// 칸의 합친 색인이 놓인 texel이다(Load한 값에 255를 곱해 반올림하면 벽돌 x, y, z와 한 변의 칸 수다).
+int4 VolumeLightmapIndirectionTexel(uint3 cell) {
+    const uint2 dimensions = (uint2)VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapIndirectionFloat4).xy;
+    const uint2 stackSize = (uint2)VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapStackFloat4).xy;
+    const uint firstZ = (uint)VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapCellsFloat4).w;
+    const uint linearCell = (cell.z * dimensions.y + cell.y) * dimensions.x + cell.x;
+    const uint row = linearCell / stackSize.x;
+    return int4(linearCell % stackSize.x, row % stackSize.y, firstZ + row / stackSize.y, 0);
+}
+
 // 카메라 기준 위치를 벽돌 좌표로 바꾼다. 볼륨 밖은 가장자리 값이다. 켜진 볼륨이 있을 때만 부른다.
 VolumeLightmapLocation LocateVolumeLightmap(float3 translatedWorldPosition) {
     const float4 originLow = VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapOriginLowFloat4);
     const float4 cells = VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapCellsFloat4);
     const float4 indirection = VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapIndirectionFloat4);
     const float4 texel = VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapTexelFloat4);
-    const uint2 stackSize = (uint2)VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapStackFloat4).xy;
     const float3 offset = VolumeLightmapOffset(translatedWorldPosition);
     const float3 cell = clamp(offset * cells.xyz, float3(0.0, 0.0, 0.0), indirection.xyz * VolumeLightmapMaximumRatio);
-    const uint3 cellIndex = (uint3)cell;
-    const uint2 dimensions = (uint2)indirection.xy;
-    const uint linearCell = (cellIndex.z * dimensions.y + cellIndex.y) * dimensions.x + cellIndex.x;
-    const uint row = linearCell / stackSize.x;
-    const int4 entryTexel =
-        int4(linearCell % stackSize.x, row % stackSize.y, (uint)cells.w + row / stackSize.y, 0);
-    const float4 entry = round(VOLUME_LIGHTMAP_STACK.Load(entryTexel) * 255.0);
+    const float4 entry = round(VOLUME_LIGHTMAP_STACK.Load(VolumeLightmapIndirectionTexel((uint3)cell)) * 255.0);
     const float brickSize = originLow.w;
     const float3 brickTexel = entry.xyz * (brickSize + 1.0) + frac(cell / max(entry.w, 1.0)) * brickSize + 0.5;
     VolumeLightmapLocation location;

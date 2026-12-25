@@ -624,6 +624,7 @@ void RendererGpu::SetSystemSettings(const RendererSystemSettings& settings) noex
     desc_.skyLightTimeSlice = settings.skyLightTimeSlice;
     desc_.voxelConeTracing = settings.voxelConeTracing;
     desc_.volumeLightmapMaxUploadKib = settings.volumeLightmapMaxUploadKib;
+    desc_.volumeLightmapSamples = settings.volumeLightmapSamples;
 }
 
 RendererGpu::~RendererGpu() {
@@ -1122,6 +1123,14 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     // Stationary Light Overlap(Ignis 14.19.4절)은 개발 전용이다(NotFound면 렌더러가 그 view를
     // Lit으로 바꾼다).
     StationaryLightOverlapShaders stationaryLightOverlap;
+    // 볼륨 라이트맵 표본 구(Ignis 14.19.5절)도 개발 전용이다(NotFound면 그 표시를 켠 view를 만날 때
+    // Error 한 번이다).
+    VolumeLightmapSamplesShaders volumeLightmapSamples;
+    if (auto opened = OpenVolumeLightmapSamples(*allocator_, shaders, slots, volumeLightmapSamples);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     if (auto opened =
             OpenStationaryLightOverlap(*allocator_, shaders, slots, stationaryLightOverlap);
         !opened && opened.Error() != ErrorCode::NotFound) {
@@ -1696,7 +1705,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     waterCompositeMissingReported_ = false;
     ambientCubemapComposite_ = Move(ambientCubemapComposite);
     stationaryLightOverlap_ = Move(stationaryLightOverlap);
-    stationaryLightOverlapMissingReported_ = false;
+    volumeLightmapSamples_ = Move(volumeLightmapSamples);
+    volumeLightmapSamplesMissingReported_ = false;
     ambientCubemapCompositeMissingReported_ = false;
     staticAmbientOcclusion_ = Move(staticAmbientOcclusion);
     staticAmbientOcclusionMissingReported_ = false;
@@ -3066,6 +3076,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     waterCompositeOpen_ = false;
     ambientCubemapComposite_ = AmbientCubemapCompositeShaders{};
     stationaryLightOverlap_ = StationaryLightOverlapShaders{};
+    volumeLightmapSamples_ = VolumeLightmapSamplesShaders{};
     staticAmbientOcclusion_ = StaticAmbientOcclusionShaders{};
     layeredGBufferResolve_ = LayeredGBufferResolveShaders{};
     layeredClosureLighting_ = DeferredLightingShaders{};
@@ -11227,12 +11238,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // Stationary Light Overlap(Ignis 14.19.4절): depth prepass의 깊이에서 광원을 센다.
         const auto addStationaryLightOverlap = [&]() noexcept -> Result<void> {
             const RenderLightTable& lights = renderScene->Lights();
-            if (!lights.HasStationaryLightOverlap() && !stationaryLightOverlapMissingReported_) {
-                stationaryLightOverlapMissingReported_ = true;
+            const bool isListMissing = !lights.HasStationaryLightOverlap();
+            if (isListMissing && !buffers.stationaryLightOverlapMissingReported) {
                 Log::Warning(LogRenderer,
                              "The scene has no stationary light overlap list (only the editor "
-                             "provides it); Stationary Light Overlap views stay black");
+                             "provides it); Stationary Light Overlap views stay black (scene "
+                             "{Session}:{Index})",
+                             buffers.scene.session, buffers.scene.index);
             }
+
+            buffers.stationaryLightOverlapMissingReported = isListMissing;
 
             graphics::TextureDesc colorDesc;
             colorDesc.width = depthDesc.width;
@@ -13056,6 +13071,50 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const bool translucentDraws = drawMaterials && !view.translucentBatches.IsEmpty();
         // 이종 볼륨(47.5d절 HV5)도 안개 평가에 먼 하늘빛 LUT·Fog 묶음·볼륨 안개 적분 볼륨을 읽는다.
         const bool heterogeneousVolumesDrawn = !view.heterogeneousVolumes.volumes.IsEmpty();
+        // 볼륨 라이트맵 표본 구(Ignis 14.19.5절)다. 불투명 장면·하늘 뒤, 안개 앞이라 구에도 안개가
+        // 낀다.
+        if (view.view.showVolumeLightmapSamples && hasVolumeLightmap && drawMaterials &&
+            !view.reflectionCapture) {
+            if (!volumeLightmapSamples_.IsOpen()) {
+                if (!volumeLightmapSamplesMissingReported_) {
+                    volumeLightmapSamplesMissingReported_ = true;
+                    Log::Error(LogRenderer,
+                               "The engine shader set has no VolumeLightmapSamples shaders (they "
+                               "are cooked for development only); volume lightmap samples are not "
+                               "drawn");
+                }
+            } else {
+                auto bricks = renderer_->FindVolumeLightmaps(scene)->SampleBricks();
+                if (!bricks) {
+                    return Result<void>::Failure(bricks.Error());
+                }
+
+                if (auto used = useVolumeLightmap(); !used) {
+                    return used;
+                }
+
+                VolumeLightmapSamplesInputs samples;
+                samples.sceneColor = output.sceneColor;
+                samples.sceneDepth = depthAttachment;
+                samples.depthFormat = sceneDepthFormat_;
+                samples.sampleCount = viewSamples;
+                samples.bindings = &bindings;
+                samples.viewRectMin = view.view.viewRectMin;
+                samples.renderSize = view.view.renderSize;
+                samples.volumeConstants = volumeLightmapConstants;
+                samples.stack = volumeLightmapStack;
+                samples.ambient = volumeLightmapAmbient;
+                samples.bricks = bricks.Value();
+                samples.brickSize = volumeLightmaps->Layout().brickSize;
+                samples.settings = desc_.volumeLightmapSamples;
+                if (auto added = AddVolumeLightmapSamplesPass(graph, cache, *shaders_,
+                                                              volumeLightmapSamples_, samples);
+                    !added) {
+                    return added;
+                }
+            }
+        }
+
         // 단순 요소 일반 경로(39.5a절 RS13a — 불투명 장면·하늘 뒤, 안개 앞: UE base pass 단순
         // 요소처럼 안개를 받는다)다. 셰이더가 없으면(옛 쿠킹) 그리지 않고 Error 한 번이다.
         if (!view.simpleElements.IsEmpty()) {

@@ -209,4 +209,13 @@ Stationary 광원이 겹친 수를 색으로 보는 보기 모드다. 광원 목
 - **pass.** depth prepass와 전체 화면 pass `Renderer.StationaryLightOverlap` 하나다. `render.depth_prepass`가 꺼져 있어도 이 view는 prepass를 그린다. 표본은 1이다. `RenderView::IsViewModePass()`가 base pass의 색을 그리지 않게 한다.
 - **목록.** `SceneChangeList`의 `stationaryLightOverlapChanged`·`hasStationaryLightOverlap`·`stationaryLightOverlap`(`RenderOverlapLight`)으로 받아 `RenderLightTable`이 갖는다. 바뀐 프레임에만 통째로 넘긴다. 값이 틀린 목록은 위반으로 알리고 앞의 목록을 그대로 둔다. "없음"과 "광원 0개"는 다르다.
 - **셰이더.** `Lighting/StationaryLightOverlap.rsf`다. 위치는 올릴 때 카메라 기준으로 바꾸고, 채널을 받은 광원을 앞에 모은다. 장면 색에는 화면 색의 2.2 제곱 × 노출 전 배율을 쓴다.
-- **없을 때.** 엔진 셰이더가 없으면 Error를 한 번 내고 Lit으로 그린다. 목록이 없으면 Warning을 한 번 내고 검정으로 둔다.
+- **없을 때.** 엔진 셰이더가 없으면 Error를 한 번 내고 Lit으로 그린다. 목록이 없으면 장면마다 Warning을 한 번 내고 검정으로 둔다.
+
+#### 42.5f 볼륨 라이트맵 표본 구(개정 749 — Ignis IG7g3)
+
+볼륨 라이트맵의 표본을 구로 보이는 표시 설정 `ViewDesc::showVolumeLightmapSamples`다. 보기 모드가 아니다. 구의 크기와 색은 [Ignis 14.19.5절](../Ignis/14-Stages/14.19-IG7gVisualization.ko.md)이 정한다.
+
+- **켜지는 때.** `RenderView`가 `lighting`이 참인 보기 모드에서만 받는다. 켜진 볼륨 라이트맵이 있는 장면의 view에서만 그리고, 반사 capture의 view에서는 그리지 않는다.
+- **pass.** `Renderer.VolumeLightmapSamples` 하나다. 불투명 장면과 하늘 뒤, 단순 요소와 안개 앞이다. 표본 수는 view의 것이고, 장면 깊이를 시험하고 쓴다.
+- **셰이더.** `StaticLighting/VolumeLightmapSamples.rsf`의 VS와 PS이고 개발 전용이다. 없으면 Error를 한 번 내고 구를 그리지 않는다.
+- **설정.** `RendererSystemSettings::volumeLightmapSamples`다. CVar는 `render.volume_lightmap.sample_radius_scale`(0.01)과 `render.volume_lightmap.sample_min_screen_fraction`(0.001)이다.

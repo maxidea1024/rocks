@@ -85,6 +85,7 @@
 #include <Renderer/StaticLightingBindingSlots.h>
 #include <Renderer/StaticShadowCaps.h>
 #include <Renderer/VolumeLightmapGpu.h>
+#include <Renderer/VolumeLightmapSamplesGpu.h>
 #include <Renderer/VolumeLightmapUploadPlan.h>
 #include <ShaderCore/ShaderType.h>
 
@@ -554,6 +555,8 @@ struct RendererGpuDesc {
     VoxelConeTracingSettings voxelConeTracing{};
     // 볼륨 라이트맵 벽돌을 프레임마다 올리는 양의 한도(KiB)다(30.6.10절 RS7e4).
     uint32 volumeLightmapMaxUploadKib = DefaultVolumeLightmapMaxUploadKib;
+    // 볼륨 라이트맵 표본 구의 크기다(Ignis 14.19.5절).
+    VolumeLightmapSampleSettings volumeLightmapSamples;
     // 실시간 sky light capture 시간 분할이다(43.5e절 BW4 — 호스트가
     // SkyLightTimeSliceSettingsFromCVars로 채운다).
     SkyLightTimeSliceSettings skyLightTimeSlice{};
@@ -1445,6 +1448,8 @@ private:
         uint32 capacity = 0;
         // 마지막 UploadScene의 Renderer 프레임 번호다(AddScenePasses 순서 검사).
         uint64 uploadedFrame = 0;
+        // 겹침 보기의 광원 목록이 없다고 알렸는가다. 목록이 생기면 거짓으로 돌아간다.
+        bool stationaryLightOverlapMissingReported = false;
         UniquePtr<ConstantBlock> sceneConstants;
         // view 순번마다 View 상수 블록이다(장면마다 따로 — 같은 그래프에 장면이 여럿이어도 섞이지
         // 않는다).
@@ -2901,7 +2906,9 @@ private:
     // 보기 모드 Stationary Light Overlap(Ignis 14.19.4절)이다. 광원 목록이 없는 장면은 Warning
     // 한 번이다.
     StationaryLightOverlapShaders stationaryLightOverlap_;
-    bool stationaryLightOverlapMissingReported_ = false;
+    // 볼륨 라이트맵 표본 구(Ignis 14.19.5절)다. 셰이더가 없으면 Error 한 번이다.
+    VolumeLightmapSamplesShaders volumeLightmapSamples_;
+    bool volumeLightmapSamplesMissingReported_ = false;
     // 구운 조명에 화면 AO를 곱하는 pass(30.6.8절 RS7e3)다.
     StaticAmbientOcclusionShaders staticAmbientOcclusion_;
     // 다층 표면 화소 데이터 해독이다(LayeredSurface 8.7절 — DeferredLayered와 같이 쿠킹된다).

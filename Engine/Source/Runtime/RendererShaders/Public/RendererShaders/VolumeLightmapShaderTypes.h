@@ -31,6 +31,11 @@ ROCKS_SHADER_TYPE_NAME(VolumeLightmapCopyComputeType, "VolumeLightmapCopyCompute
 // 합친 색인을 쌓은 텍스처의 색인 구역에 쓰는 CS다.
 ROCKS_SHADER_TYPE_NAME(VolumeLightmapIndirectionComputeType, "VolumeLightmapIndirectionCompute");
 
+// 볼륨 라이트맵 표본 구(Docs/Design/Ignis 14.19.5절)의 VS와 PS다. 개발 전용이고 파라미터는
+// View·VolumeLightmapSamples·root 상수 VolumeLightmapSamplesRoot다.
+ROCKS_SHADER_TYPE_NAME(VolumeLightmapSamplesVertexType, "VolumeLightmapSamplesVertex");
+ROCKS_SHADER_TYPE_NAME(VolumeLightmapSamplesPixelType, "VolumeLightmapSamplesPixel");
+
 // 색인 CS의 묶음 하나의 스레드 수다.
 inline constexpr uint32 VolumeLightmapIndirectionGroupSize = 64;
 

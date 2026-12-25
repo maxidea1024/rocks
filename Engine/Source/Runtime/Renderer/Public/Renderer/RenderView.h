@@ -160,6 +160,8 @@ struct RenderView {
     // Stationary Light Overlap 보기 모드로 그리는가다(Ignis 14.19.4절 — depth prepass와 전체 화면
     // pass 하나, 셰이더가 없으면 렌더러가 Lit으로 바꿔 만든다).
     bool stationaryLightOverlap = false;
+    // 볼륨 라이트맵 표본 구를 그리는가다(Ignis 14.19.5절 — 조명이 있는 view만).
+    bool showVolumeLightmapSamples = false;
 
     // 장면 색을 보기 모드 pass 하나로 그리는가다(base pass·decal·조명이 없다). depth prepass는
     // stationaryLightOverlap만 그린다.

@@ -8,6 +8,7 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderVolumeLightmapDesc.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/VolumeLightmapSamples.h>
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/VolumetricFogGrid.h>
 #include <StaticLighting/Volume/VolumeLightmapSample.h>
@@ -31,8 +32,13 @@ enum class VolumeLightmapSceneFrame : rocks::uint8 {
     On,
     // 조각을 켠다.
     PartOn,
+    // 표본 구를 함께 그린다(Docs/Design/Ignis 14.19.5절). 뒤의 것은 다른 노출이다.
+    PartSamples,
+    PartSamplesExposed,
     // 조각을 끈다.
     PartOff,
+    // 바탕만 있을 때의 표본 구다.
+    Samples,
     // 확산이 구워진 하늘이다. 나머지 하늘 프레임의 기준이다.
     SkyBaked,
     // 모든 화소에 가림 없이 더하는 하늘이다.
@@ -120,6 +126,10 @@ private:
 rocks::render::ViewDesc MakeVolumeLightmapSceneView(rocks::render::RenderPath path,
                                                     VolumeLightmapSceneFrame frame,
                                                     const rocks::Vec3d& origin) noexcept;
+// 표본 구의 설정이다. Forward+에서는 벽돌 크기가, Deferred에서는 화면의 최소 크기가 구의 크기를
+// 정한다. 뒤의 것은 방향 없는 값이 섞인다.
+rocks::render::VolumeLightmapSampleSettings
+VolumeLightmapSceneSampleSettings(rocks::render::RenderPath path) noexcept;
 // 볼륨 안개 설정이다. jitter와 history가 없어 froxel 중심을 읽는다.
 rocks::render::VolumetricFogSettings VolumeLightmapSceneFogSettings() noexcept;
 // 안개 프레임이 아니면 안개가 없다.
@@ -161,6 +171,14 @@ void CheckVolumeLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& fr
                               const VolumeLightmapSceneVolume& base,
                               const VolumeLightmapSceneVolume& part, const rocks::Vec3d& origin,
                               bool layered, bool readsMasks, DecalCheck check) noexcept;
+
+// 표본 구 프레임의 모든 화소를 CPU로 그린 구와 대조한다. 구가 없는 화소는 구를 그리지 않은
+// 프레임과 같아야 한다.
+void CheckVolumeLightmapSceneSamples(const rocks::Array<rocks::Array<rocks::uint8>>& frames,
+                                     const VolumeLightmapSceneVolume& base,
+                                     const VolumeLightmapSceneVolume& part,
+                                     const rocks::Vec3d& origin, rocks::render::RenderPath path,
+                                     DecalCheck check) noexcept;
 
 // 안개 프레임의 화소를 CPU 열 적분과 대조한다. volume은 안개 프레임 view의 격자다.
 void CheckVolumeLightmapSceneFog(const rocks::Array<rocks::Array<rocks::uint8>>& frames,

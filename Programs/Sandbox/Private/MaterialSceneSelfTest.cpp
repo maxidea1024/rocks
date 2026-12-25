@@ -13164,8 +13164,7 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
-    // Deferred는 prepass를 끄고 본다. Stationary Light Overlap view는 그래도 prepass를 그린다.
-    gpuDesc.depthPrepass = path != render::RenderPath::Deferred || layeredStorage;
+    gpuDesc.depthPrepass = true;
     gpuDesc.layeredSurfaceStorage = layeredStorage;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     bool complete = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
@@ -13500,6 +13499,163 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     }
 }
 
+// 장면 LO(먼 원점의 Stationary Light Overlap — Ignis 14.19.4절, MaterialSceneLightOverlap.h)를
+// 그리고 대조한다. Forward+는 MSAA 렌더러로, Deferred는 depth prepass를 끈 렌더러로 본다. 겹침
+// view는 그래도 1표본 prepass를 그린다.
+void RunLightOverlapScene(graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          const MaterialMesh& cube, render::RenderPath path,
+                          Array<render::RenderHandle>& removals) noexcept {
+    constexpr render::RenderSceneId SceneIds[LightOverlapFarSceneCount] = {{82, 1, 0}, {83, 1, 0}};
+    constexpr uint32 MsaaSamples = 4;
+    const bool isDeferred = path == render::RenderPath::Deferred;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = !isDeferred;
+    gpuDesc.msaaSampleCount = isDeferred ? 1u : MsaaSamples;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    bool complete = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                    gpu.InstallMaterialContext(handles).IsOk();
+    Check(complete, "the scene LO renderer opens with its material context");
+    renderer.SetStationaryLightOverlapShaders(gpu.HasStationaryLightOverlapShaders());
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId wallMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    constexpr uint32 WallCount = 2;
+    render::RenderInstanceAdd walls[WallCount];
+    for (uint32 side = 0; side < WallCount; ++side) {
+        walls[side].id = render::RenderInstanceId{SlotHandle{side, 1}};
+        walls[side].desc.mesh = meshAdds[0].id;
+        walls[side].desc.localToWorld =
+            SpecifiedCaptureWall(side) * Mat4d::Translation(LightOverlapFarOrigin());
+        walls[side].desc.actorWorldPosition = walls[side].desc.localToWorld.GetTranslation();
+        walls[side].desc.sectionMaterials = Span<const render::RenderMaterialId>(&wallMaterial, 1);
+    }
+
+    Array<render::RenderOverlapLight> lights(allocator);
+    complete = complete && AppendLightOverlapFarLights(lights);
+    LightOverlapWarningSink warningSink;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig = LogSystemConfig::ForTool();
+    logConfig.globalMinimum = LogLevel::Warning;
+    LogSystem logs(logAllocator, logConfig);
+    Check(logs.AddSink(warningSink).IsOk() && logs.Start().IsOk(),
+          "scene LO captures the renderer warnings");
+    LogInstallScope installedLogs(logs);
+    const render::ViewDesc view = MakeLightOverlapFarView(path);
+    Array<Array<uint8>> images(allocator);
+    for (uint32 step = 0; complete && step < LightOverlapFarFrameCount; ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[LightOverlapFarSceneCount];
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            for (uint32 index = 0; ok && index < LightOverlapFarSceneCount; ++index) {
+                render::RendererFramePacket packet;
+                packet.scene = SceneIds[index];
+                packet.views = Span<const render::ViewDesc>(&view, 1);
+                if (step == 0) {
+                    packet.changes.materialAdds =
+                        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+                    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+                    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+                    packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+                    packet.changes.adds = walls;
+                }
+
+                // 첫째 장면만 목록을 받고, 둘째 프레임에 거둔다.
+                if (index == 0) {
+                    packet.changes.stationaryLightOverlapChanged = true;
+                    packet.changes.hasStationaryLightOverlap = step == 0;
+                    packet.changes.stationaryLightOverlap =
+                        step == 0 ? lights.View() : Span<render::RenderOverlapLight>();
+                }
+
+                Array<render::RendererSceneOutput> outputs(allocator);
+                ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                     gpu.UploadScene(device, handles, SceneIds[index]).IsOk() &&
+                     gpu.AddScenePasses(device, handles, graph, cache, SceneIds[index], outputs,
+                                        frameRetired)
+                         .IsOk() &&
+                     outputs.Size() == 1;
+                Check(ok, "scene LO applies, uploads and adds the scene passes");
+                Check(!ok || outputs[0].sampleCount == 1, "scene LO draws with one sample");
+                if (ok) {
+                    auto handle = graph.ExportTexture(outputs[0].sceneColor);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                    Check(ok, "scene LO scene color exports");
+                }
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene LO graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene LO frame");
+        for (const render::RenderHandle handle : exported) {
+            if (ok) {
+                const usize bytes = static_cast<usize>(SpecifiedCaptureSceneSize.x) *
+                                    static_cast<usize>(SpecifiedCaptureSceneSize.y) * 8;
+                Array<uint8> pixels(allocator);
+                ok = ReadExported(device, handles, handle, bytes, pixels) &&
+                     images.TryPushBack(Move(pixels)).IsOk();
+                Check(ok, "scene LO scene color reads back");
+            }
+
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        complete = ok;
+    }
+
+    if (complete) {
+        printf("    scene LO %s\n",
+               isDeferred ? "Deferred without depth prepass" : "Forward+ with MSAA");
+        CheckLightOverlapFarScene(images, warningSink.Warnings(), &Check);
+    }
+
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
+}
+
 // 장면 VL(볼륨 라이트맵 정책 — 30.6.10절 RS7e4c, MaterialSceneVolumeLightmap.h)을 그리고 대조한다.
 constexpr render::RenderSceneId VolumeLightmapSceneId{80, 1, 0};
 
@@ -13525,6 +13681,7 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
+    gpuDesc.volumeLightmapSamples = VolumeLightmapSceneSampleSettings(path);
     gpuDesc.layeredSurfaceStorage = layeredStorage;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     bool complete = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
@@ -13733,6 +13890,7 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
                path == render::RenderPath::Deferred ? "Deferred" : "Forward+", origin.x, origin.y,
                origin.z);
         CheckVolumeLightmapScene(images, base, part, origin, layeredStorage, readsMasks, &Check);
+        CheckVolumeLightmapSceneSamples(images, base, part, origin, path, &Check);
         CheckVolumeLightmapSceneFog(images, base, fogVolume, origin, readsMasks, &Check);
     }
 
@@ -28244,6 +28402,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube,
                                      lightmapPath, false, removals);
+                    RunLightOverlapScene(device, allocator, handles, *resources.Shaders(),
+                                         *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content, cube,
+                                         lightmapPath, removals);
                 }
 
                 // 장면 VL(볼륨 라이트맵 — 30.6.10절 RS7e4c): 같은 두 렌더 경로를 원점과 먼 자리에서

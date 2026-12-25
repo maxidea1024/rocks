@@ -1209,6 +1209,7 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
     desc.post.quantizationDither = true;
     desc.post.exposureMethod = render::AutoExposureMethod::Histogram;
     desc.post.applyPhysicalCameraExposure = true;
+    desc.showVolumeLightmapSamples = true;
     struct Row {
         render::RenderViewMode mode;
         bool lit;
@@ -1237,6 +1238,8 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
         CHECK(view.lightmapDensity == (row.mode == render::RenderViewMode::LightmapDensity));
         CHECK(view.stationaryLightOverlap ==
               (row.mode == render::RenderViewMode::StationaryLightOverlap));
+        // 볼륨 라이트맵 표본 구는 조명이 있는 보기 모드에서만 그린다(Ignis 14.19.5절).
+        CHECK(view.showVolumeLightmapSamples == row.lit);
         CHECK(view.IsViewModePass() ==
               (view.wireframe || view.lightmapDensity || view.stationaryLightOverlap));
         CHECK(view.post.ambientOcclusionIntensity == (row.lit ? 0.5f : 0.0f));

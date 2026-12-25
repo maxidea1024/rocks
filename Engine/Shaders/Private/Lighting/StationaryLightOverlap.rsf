@@ -14,7 +14,7 @@ static const float StationaryLightOverlapUnchannelledWeight = 0.4;
 // 조명 없는 view의 tone map은 gamma 2.2만 입힌다. 그 역이다.
 static const float StationaryLightOverlapDisplayGamma = 2.2;
 
-// UE ColorizeComplexity의 색(DefaultEngine.ini ShaderComplexityColors)이다.
+// UE ColorizeComplexity의 색(BaseEngine.ini StationaryLightOverlapColors)이다.
 static const uint StationaryLightOverlapColorCount = 9u;
 static const float3 StationaryLightOverlapColors[9] = {
     float3(0.0, 1.0, 0.127), float3(0.0, 1.0, 0.0),  float3(0.046, 0.52, 0.0),

@@ -108,6 +108,18 @@ constexpr double FogExposureTolerance = 0.005;
 constexpr double MinimumFogShare = 0.1;
 constexpr double MinimumFogDifference = 0.05;
 
+// 표본 구다. 노출 전 배율과 구의 확산 반사율(UE), 사각형의 크기 배율이다.
+constexpr float SampleExposure = 0.25f;
+constexpr double SampleDiffuse = 0.18;
+constexpr double SampleQuadScale = 1.41421356;
+// 구의 가장자리에서 이 비율 안쪽과 바깥쪽의 화소는 견주지 않는다.
+constexpr double SampleEdgeInside = 0.95;
+constexpr double SampleEdgeOutside = 1.03;
+// 거의 같은 거리에서 겹친 두 구는 어느 것이 앞인지 견주지 않는다(cm).
+constexpr double SampleDepthMargin = 1.0;
+constexpr double SampleTolerance = 0.02;
+constexpr double SampleKeptTolerance = 0.002;
+
 usize CellIndex(const IntVec3& cell) noexcept {
     return static_cast<usize>((cell.z * Cells.y + cell.y) * Cells.x + cell.x);
 }
@@ -280,6 +292,93 @@ FogColumns IntegrateFog(Frame frame, const render::VolumetricFogView& volume, do
 
     return columns;
 }
+
+bool IsSampleFrame(Frame frame) noexcept {
+    return frame == Frame::PartSamples || frame == Frame::PartSamplesExposed ||
+           frame == Frame::Samples;
+}
+
+// SH 계수 아홉이 법선 normal에 주는 조도다. 셰이더와 따로 쓴 식이다.
+Vec3d IrradianceAt(const VolumeLightmapSample& sample, const Vec3d& normal,
+                   uint32 coefficientCount) noexcept {
+    constexpr double Pi = math::Pi<double>;
+    constexpr double Band1 = 0.488603 * (2.0 * Pi / 3.0);
+    constexpr double Band2 = 1.092548 * (Pi / 4.0);
+    const double weights[] = {0.282095 * Pi,
+                              -Band1 * normal.y,
+                              Band1 * normal.z,
+                              -Band1 * normal.x,
+                              Band2 * normal.x * normal.y,
+                              -Band2 * normal.y * normal.z,
+                              0.315392 * (Pi / 4.0) * (3.0 * normal.z * normal.z - 1.0),
+                              -Band2 * normal.x * normal.z,
+                              Band2 * 0.5 * (normal.x * normal.x - normal.y * normal.y)};
+    Vec3d irradiance;
+    for (uint32 index = 0; index < coefficientCount; ++index) {
+        const Vec3& value = sample.shCoefficients[index];
+        irradiance = irradiance + Vec3d(static_cast<double>(value.x), static_cast<double>(value.y),
+                                        static_cast<double>(value.z)) *
+                                      weights[index];
+    }
+
+    return irradiance;
+}
+
+// 한 화소를 지나는 광선에서 가장 가까운 구를 찾는다. 카메라가 원점이고 +X를 본다.
+struct SamplePixel {
+    Vec3d ray;
+    // 불투명 판의 깊이다.
+    double opaqueDepth = 1.0e9;
+    double depth = 1.0e9;
+    Vec3d color;
+    bool isPart = false;
+    // 가장자리거나 두 구가 거의 같은 거리에 있어 견주지 않는다.
+    bool isUncertain = false;
+
+    void Add(const Vec3d& center, double cellCount, bool part, const VolumeLightmapView& baked,
+             const Vec3d& origin, const render::VolumeLightmapSampleSettings& settings) noexcept {
+        // 구의 깊이는 가운데를 지나는 사각형의 깊이다.
+        if (center.x >= opaqueDepth || center.x > depth + SampleDepthMargin) {
+            return;
+        }
+
+        const double distance = center.Length();
+        const double worldSize = cellCount * ((VolumeHigh.x - VolumeLow.x) / Cells.x);
+        const double onScreen = worldSize * static_cast<double>(settings.radiusScale) / distance;
+        const double radius = math::Max(onScreen, static_cast<double>(settings.minScreenFraction) *
+                                                      math::Sqrt(cellCount)) *
+                              distance;
+        const Vec3d direction = ray.NormalizedOr(Vec3d(1.0, 0.0, 0.0));
+        const double along = Dot(center, direction);
+        const double miss = (center - direction * along).Length();
+        const Vec3d onQuad = ray * center.x - center;
+        const double edge =
+            math::Max(math::Abs(onQuad.y), math::Abs(onQuad.z)) / (radius * SampleQuadScale);
+        const double reach = math::Max(miss / radius, edge);
+        if (reach > SampleEdgeOutside) {
+            return;
+        }
+
+        if (reach > SampleEdgeInside || math::Abs(center.x - depth) <= SampleDepthMargin) {
+            isUncertain = true;
+            return;
+        }
+
+        const Vec3d hit = direction * (along - math::Sqrt(radius * radius - miss * miss));
+        const Vec3d normal = (hit - center).NormalizedOr(Vec3d(-1.0, 0.0, 0.0));
+        // 칸의 경계에 놓인 표본은 자기 벽돌의 칸에서 읽는다.
+        constexpr double Inside = 1.0e-2;
+        const VolumeLightmapSample sample =
+            SampleVolumeLightmap(baked, origin + center + Vec3d(Inside, Inside, Inside));
+        const double directional = math::Clamp(onScreen * 100.0 - 0.01, 0.0, 1.0);
+        const Vec3d flat = IrradianceAt(sample, normal, 1);
+        const Vec3d full = IrradianceAt(sample, normal, 9);
+        color = (flat + (full - flat) * directional) * (SampleDiffuse / math::Pi<double>);
+        depth = center.x;
+        isPart = part;
+        isUncertain = false;
+    }
+};
 
 } // namespace material_scene_volume_lightmap_cpp
 
@@ -522,8 +621,20 @@ render::ViewDesc MakeVolumeLightmapSceneView(render::RenderPath path,
     desc.cameraLocation = origin;
     // 반사를 섞지 않아야 확산만 견줄 수 있다(섞기는 장면 LM이 본다).
     desc.reflectionMixingSettings.enabled = false;
-    desc.preExposure = frame == Frame::FogExposed ? FogExposure : 1.0f;
+    desc.preExposure = frame == Frame::FogExposed           ? FogExposure
+                       : frame == Frame::PartSamplesExposed ? SampleExposure
+                                                            : 1.0f;
+    desc.showVolumeLightmapSamples = IsSampleFrame(frame);
     return desc;
+}
+
+render::VolumeLightmapSampleSettings
+VolumeLightmapSceneSampleSettings(render::RenderPath path) noexcept {
+    render::VolumeLightmapSampleSettings settings;
+    const bool isDeferred = path == render::RenderPath::Deferred;
+    settings.radiusScale = isDeferred ? 0.02f : 0.1f;
+    settings.minScreenFraction = isDeferred ? 0.03f : 0.001f;
+    return settings;
 }
 
 render::VolumetricFogSettings VolumeLightmapSceneFogSettings() noexcept {
@@ -796,6 +907,112 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
           "scene VL views with only unmarked objects draw the same image");
     check(weakestSpot >= MinimumSpot && blocked <= BlockedTolerance,
           "scene VL static objects block stationary local lights from marked objects");
+}
+
+void CheckVolumeLightmapSceneSamples(const Array<Array<uint8>>& frames,
+                                     const VolumeLightmapSceneVolume& base,
+                                     const VolumeLightmapSceneVolume& part, const Vec3d& origin,
+                                     render::RenderPath path, DecalCheck check) noexcept {
+    using namespace material_scene_volume_lightmap_cpp;
+    const render::VolumeLightmapSampleSettings settings = VolumeLightmapSceneSampleSettings(path);
+    const VolumeLightmapView baseView = base.View();
+    const VolumeLightmapView partView = part.View();
+    const Vec3d cellSize((VolumeHigh.x - VolumeLow.x) / Cells.x,
+                         (VolumeHigh.y - VolumeLow.y) / Cells.y,
+                         (VolumeHigh.z - VolumeLow.z) / Cells.z);
+    const auto isPartCell = [](const IntVec3& cell) noexcept {
+        const IntVec3 local = cell - PartFirstCell;
+        return local.x >= 0 && local.y >= 0 && local.z >= 0 && local.x < PartCells.x &&
+               local.y < PartCells.y && local.z < PartCells.z;
+    };
+    // 한 화소에 닿는 구를 모두 넣는다. 조각이 덮은 칸에는 조각의 표본만 있다.
+    const auto trace = [&](SamplePixel& pixel, bool usesPart) noexcept {
+        // 바탕의 표본은 한 칸에 둘, 조각의 표본은 넷이다.
+        for (int32 z = 0; z < Cells.z * BrickSize; ++z) {
+            for (int32 y = 0; y < Cells.y * BrickSize; ++y) {
+                for (int32 x = 0; x < Cells.x * BrickSize; ++x) {
+                    const IntVec3 cell(x / BrickSize, y / BrickSize, z / BrickSize);
+                    const bool isPart = usesPart && isPartCell(cell);
+                    if (!isPart && (x % BaseBrickCells != 0 || y % BaseBrickCells != 0 ||
+                                    z % BaseBrickCells != 0)) {
+                        continue;
+                    }
+
+                    const Vec3d center =
+                        VolumeLow + Vec3d(x * cellSize.x, y * cellSize.y, z * cellSize.z) /
+                                        static_cast<double>(BrickSize);
+                    pixel.Add(center, isPart ? 1.0 : static_cast<double>(BaseBrickCells), isPart,
+                              isPart ? partView : baseView, origin, settings);
+                }
+            }
+        }
+    };
+
+    struct SampleFrame {
+        Frame frame;
+        Frame reference;
+        double exposure;
+    };
+
+    constexpr SampleFrame SampleFrames[] = {
+        {Frame::PartSamples, Frame::PartOn, 1.0},
+        {Frame::PartSamplesExposed, Frame::PartOn, static_cast<double>(SampleExposure)},
+        {Frame::Samples, Frame::On, 1.0}};
+    for (const SampleFrame& entry : SampleFrames) {
+        double colorError = 0.0;
+        double keptError = 0.0;
+        uint32 baseSpheres = 0;
+        uint32 partSpheres = 0;
+        uint32 kept = 0;
+        uint32 onPlates = 0;
+        for (int32 y = 0; y < SpecifiedCaptureSceneSize.y; ++y) {
+            for (int32 x = 0; x < SpecifiedCaptureSceneSize.x; ++x) {
+                SamplePixel pixel;
+                pixel.ray = Vec3d(
+                    1.0, ScreenToView(static_cast<double>(x) + 0.5, SpecifiedCaptureSceneSize.x),
+                    -ScreenToView(static_cast<double>(y) + 0.5, SpecifiedCaptureSceneSize.y));
+                for (const PlateShape& plate : Plates) {
+                    if (x >= plate.first.x && x < plate.last.x && y >= plate.first.y &&
+                        y < plate.last.y) {
+                        pixel.opaqueDepth = plate.distance;
+                    }
+                }
+
+                trace(pixel, entry.frame != Frame::Samples);
+                if (pixel.isUncertain) {
+                    continue;
+                }
+
+                const usize index =
+                    static_cast<usize>(y) * static_cast<usize>(SpecifiedCaptureSceneSize.x) +
+                    static_cast<usize>(x);
+                const Vec3d value = PixelAt(frames[static_cast<usize>(entry.frame)], index);
+                if (pixel.depth < pixel.opaqueDepth) {
+                    baseSpheres += pixel.isPart ? 0u : 1u;
+                    partSpheres += pixel.isPart ? 1u : 0u;
+                    onPlates += pixel.opaqueDepth < 1.0e9 ? 1u : 0u;
+                    colorError =
+                        math::Max(colorError, RelativeError(value, pixel.color * entry.exposure));
+                } else {
+                    ++kept;
+                    const Vec3d plain = PixelAt(frames[static_cast<usize>(entry.reference)], index);
+                    keptError =
+                        math::Max(keptError, (value - plain * entry.exposure).MaxAbsComponent());
+                }
+            }
+        }
+
+        printf("    scene VL samples: base %u, part %u pixels (%u in front of a plate), color "
+               "%.5f; %u other pixels, %.5f\n",
+               baseSpheres, partSpheres, onPlates, colorError, kept, keptError);
+        check(baseSpheres > 100 && onPlates > 20 && kept > 200 &&
+                  (partSpheres > 20) == (entry.frame != Frame::Samples),
+              "scene VL covers base and part samples and pixels without a sample");
+        check(colorError <= SampleTolerance,
+              "scene VL sample spheres show the baked irradiance of their sample");
+        check(keptError <= SampleKeptTolerance,
+              "scene VL draws no other sample sphere and hides those behind the plates");
+    }
 }
 
 void CheckVolumeLightmapSceneFog(const Array<Array<uint8>>& frames,

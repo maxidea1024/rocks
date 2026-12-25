@@ -29,6 +29,15 @@ constexpr double ColorTolerance = 0.004;
 // 광원의 경계가 이만큼(cm) 안에 있는 화소는 견주지 않는다.
 constexpr double BoundaryMargin = 0.5;
 
+// 장면 LO의 view 사각형과, 그 화면에서 거리 1에 해당하는 화소 수다(90도).
+constexpr IntVec2 FarRectMin(8, 16);
+constexpr IntVec2 FarRectSize(48, 40);
+constexpr double FarPixelsPerSlope = 24.0;
+// 벽 안쪽의 기울기다.
+constexpr double WallMinSlope = 0.27;
+constexpr double WallMaxSlope = 0.7;
+constexpr double WallMaxRise = 0.6;
+
 render::RenderOverlapLight LightAt(render::RenderLightKind kind, const Vec3d& position,
                                    double radius, int32 channel) noexcept {
     render::RenderOverlapLight light;
@@ -203,6 +212,82 @@ void CheckLightOverlapScene(const Array<uint8>& empty, const Array<uint8>& empty
     check(error <= ColorTolerance, "scene LM overlap view shows the CPU reference color");
     check((holes != 0) == hasHoles && holeLight == 0.0,
           "scene LM overlap view keeps the holes of a masked material black");
+}
+
+Vec3d LightOverlapFarOrigin() noexcept {
+    return Vec3d(1.0e6, -5.0e5, 2.0e5);
+}
+
+render::ViewDesc MakeLightOverlapFarView(render::RenderPath path) noexcept {
+    render::ViewDesc desc = MakeSpecifiedCaptureView(path);
+    desc.cameraLocation = LightOverlapFarOrigin();
+    desc.viewRectMin = FarRectMin;
+    desc.renderSize = FarRectSize;
+    desc.viewMode = render::RenderViewMode::StationaryLightOverlap;
+    desc.preExposure = LightOverlapPreExposure;
+    return desc;
+}
+
+bool AppendLightOverlapFarLights(Array<render::RenderOverlapLight>& out) noexcept {
+    if (!out.TryAppend(LightOverlapSceneLights())) {
+        return false;
+    }
+
+    for (render::RenderOverlapLight& light : out) {
+        light.position = light.position + LightOverlapFarOrigin();
+    }
+
+    return true;
+}
+
+void CheckLightOverlapFarScene(const Array<Array<uint8>>& images, uint32 warnings,
+                               DecalCheck check) noexcept {
+    const Array<uint8>& overlap = images[0];
+    double error = 0.0;
+    double outside = 0.0;
+    uint32 compared = 0;
+    bool seesAll = false;
+    bool seesSun = false;
+    const Vec2d center(FarRectMin.x + FarRectSize.x * 0.5, FarRectMin.y + FarRectSize.y * 0.5);
+    for (int32 y = 0; y < SpecifiedCaptureSceneSize.y; ++y) {
+        for (int32 x = 0; x < SpecifiedCaptureSceneSize.x; ++x) {
+            const Vec3d pixel = PixelAt(overlap, x, y);
+            if (x < FarRectMin.x || x >= FarRectMin.x + FarRectSize.x || y < FarRectMin.y ||
+                y >= FarRectMin.y + FarRectSize.y) {
+                outside = math::Max(outside, PeakOf(pixel));
+                continue;
+            }
+
+            const double right = (x + 0.5 - center.x) / FarPixelsPerSlope;
+            const double up = (center.y - y - 0.5) / FarPixelsPerSlope;
+            if (math::Abs(right) < WallMinSlope || math::Abs(right) > WallMaxSlope ||
+                math::Abs(up) > WallMaxRise) {
+                continue;
+            }
+
+            const Vec3d point(WallDistance, right * WallDistance, up * WallDistance);
+            const render::StationaryLightOverlapCount count =
+                render::CountStationaryLightOverlap(LightOverlapSceneLights(), point);
+            if (IsOnBoundary(point, count)) {
+                continue;
+            }
+
+            ++compared;
+            seesAll = seesAll || (count.withChannel == 5 && count.withoutChannel == 1);
+            seesSun = seesSun || (count.withChannel == 1 && count.withoutChannel == 0);
+            error = math::Max(error, PeakOf(pixel - ExpectedSceneColor(count)));
+        }
+    }
+
+    printf("    scene LO light overlap: %u pixels, error %.5f, outside %.4f, warnings %u\n",
+           compared, error, outside, warnings);
+    check(compared > 250 && seesAll && seesSun, "scene LO covers the light counts of the test");
+    check(error <= ColorTolerance, "scene LO shows the CPU reference color far from the origin");
+    check(outside == 0.0, "scene LO draws only its view rectangle");
+    check(IsBlack(images[1]) && IsBlack(images[2]) && IsBlack(images[3]),
+          "scene LO scenes without a light list are black");
+    // 둘째 장면이 한 번, 목록을 거둔 첫째 장면이 한 번이다.
+    check(warnings == 2, "scene LO warns once for each scene without a light list");
 }
 
 } // namespace sandbox

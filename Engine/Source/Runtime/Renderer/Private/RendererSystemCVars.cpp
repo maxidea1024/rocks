@@ -52,6 +52,20 @@ constinit CVar<int32> VolumeLightmapMaxUploadVar =
               "the scene once all of its bricks are uploaded.")
         .Range(64, 262144);
 
+constinit CVar<float> VolumeLightmapSampleRadiusVar =
+    cvar::Var("render.volume_lightmap.sample_radius_scale",
+              VolumeLightmapSampleSettings{}.radiusScale)
+        .Help("Radius of the spheres that show volume lightmap samples as a fraction of the size "
+              "of their brick (UE r.VolumetricLightmap.VisualizationRadiusScale).")
+        .Range(0.0001f, 1.0f);
+
+constinit CVar<float> VolumeLightmapSampleMinScreenVar =
+    cvar::Var("render.volume_lightmap.sample_min_screen_fraction",
+              VolumeLightmapSampleSettings{}.minScreenFraction)
+        .Help("Minimum screen size of the spheres that show volume lightmap samples (UE "
+              "r.VolumetricLightmap.VisualizationMinScreenFraction).")
+        .Range(0.0f, 0.1f);
+
 constinit CVar<float> LightmapDensityIdealVar =
     cvar::Var("render.lightmap_density.ideal", LightmapDensitySettings{}.ideal)
         .Help("Lightmap texels per centimeter shown green in the Lightmap Density view mode (UE "
@@ -482,6 +496,7 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::LightFunctionAtlasVar, cvars::LightFunctionMaxLightCountVar,
         cvars::LightMinScreenRadiusVar, cvars::LightMaxDrawDistanceScaleVar,
         cvars::ViewDistanceScaleVar, cvars::TransientAliasingVar, cvars::VolumeLightmapMaxUploadVar,
+        cvars::VolumeLightmapSampleRadiusVar, cvars::VolumeLightmapSampleMinScreenVar,
         cvars::LightmapDensityIdealVar, cvars::LightmapDensityMaxVar);
 }
 
@@ -522,6 +537,9 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.lightmapDensity.max = cvars::LightmapDensityMaxVar.Get();
     settings.volumeLightmapMaxUploadKib =
         static_cast<uint32>(cvars::VolumeLightmapMaxUploadVar.Get());
+    settings.volumeLightmapSamples.radiusScale = cvars::VolumeLightmapSampleRadiusVar.Get();
+    settings.volumeLightmapSamples.minScreenFraction =
+        cvars::VolumeLightmapSampleMinScreenVar.Get();
     return settings;
 }
 

@@ -8,6 +8,7 @@
 #include <Renderer/RenderVolumeLightmapTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLaneScenes.h>
+#include <Renderer/VolumeLightmapSamples.h>
 #include <StaticLighting/Volume/SampleVolumeLightmap.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
@@ -524,6 +525,118 @@ TEST(Renderer_VolumeLightmapUploadsWithinTheBudgetBeforeReady) {
     fixture.Use(Id(0), false);
     CHECK(fixture.Frame() == 0);
     CHECK(!fixture.table.IsEnabled() && fixture.table.Indirection().IsEmpty());
+}
+
+// 표본 구의 벽돌 목록이다(Docs/Design/Ignis 14.19.5절). 조각이 바탕 벽돌의 첫 칸, 가운데 칸, 전부,
+// 여러 벽돌을 덮어도 바탕의 벽돌은 목록에 남고, 보이는 표본은 칸마다 한 벌이다.
+TEST(Renderer_VolumeLightmapSampleBricksFollowTheUsedVolumes) {
+    SystemAllocator allocator;
+    constexpr uint32 BaseBricks = 8;
+    constexpr uint32 BrickSamples = 64;
+    // 바탕의 벽돌은 한 변이 두 칸이라 칸 하나에 표본 여덟이 놓인다.
+    constexpr uint32 BaseCellSamples = 8;
+    struct Range {
+        uint32 firstCell;
+        uint32 cells;
+    };
+
+    const auto countShown = [](RenderVolumeLightmapTable& table,
+                               Span<const render::VolumeLightmapSampleBrick> bricks) noexcept {
+        uint32 shown = 0;
+        const int32 size = static_cast<int32>(table.Layout().brickSize);
+        for (const render::VolumeLightmapSampleBrick& brick : bricks) {
+            for (int32 sample = 0; sample < size * size * size; ++sample) {
+                const IntVec3 local(sample % size, sample / size % size, sample / size / size);
+                shown += render::ShowsVolumeLightmapSample(table.Indirection(), table.Layout(),
+                                                           brick, local)
+                             ? 1u
+                             : 0u;
+            }
+        }
+
+        return shown;
+    };
+    for (const Range range : {Range{0, 1}, Range{1, 1}, Range{0, 22}, Range{0, CellCount}}) {
+        Volume base(allocator);
+        Volume part(allocator);
+        REQUIRE((BuildBase(base, 1) && BuildPart(part, 2, range.firstCell, range.cells)));
+        Fixture fixture(allocator);
+        CHECK(fixture.table.SampleBricks().Value().IsEmpty());
+        fixture.AddUsed(Id(0), base);
+        auto bricks = fixture.table.SampleBricks();
+        REQUIRE((bricks && bricks.Value().Size() == BaseBricks));
+        for (uint32 index = 0; index < BaseBricks; ++index) {
+            const uint32 cell = index % 2 * 2 + index / 2 % 2 * 8 + index / 4 * 32;
+            const render::VolumeLightmapSampleBrick expected{cell,
+                                                             fixture.table.Indirection()[cell]};
+            CHECK((bricks.Value()[index] == expected && expected.Cells() == 2));
+        }
+
+        CHECK(countShown(fixture.table, bricks.Value()) == BaseBricks * BrickSamples);
+
+        // 켜지 않은 조각은 목록에 없다.
+        fixture.Add(Id(1), part);
+        (void)fixture.Frame();
+        CHECK(fixture.table.SampleBricks().Value().Size() == BaseBricks);
+        fixture.Use(Id(1), true);
+        (void)fixture.Frame();
+        bricks = fixture.table.SampleBricks();
+        REQUIRE((bricks && bricks.Value().Size() == BaseBricks + range.cells));
+        for (uint32 index = 0; index < range.cells; ++index) {
+            const uint32 cell = range.firstCell + index;
+            const render::VolumeLightmapSampleBrick expected{cell,
+                                                             fixture.table.Indirection()[cell]};
+            CHECK((bricks.Value()[BaseBricks + index] == expected && expected.Cells() == 1));
+        }
+
+        CHECK(countShown(fixture.table, bricks.Value()) ==
+              range.cells * BrickSamples + (CellCount - range.cells) * BaseCellSamples);
+
+        fixture.Use(Id(1), false);
+        (void)fixture.Frame();
+        bricks = fixture.table.SampleBricks();
+        REQUIRE((bricks && bricks.Value().Size() == BaseBricks));
+        CHECK(countShown(fixture.table, bricks.Value()) == BaseBricks * BrickSamples);
+        fixture.Use(Id(0), false);
+        (void)fixture.Frame();
+        CHECK(fixture.table.SampleBricks().Value().IsEmpty());
+    }
+}
+
+// 표본 구의 자리와 크기다. 멀어지면 화면의 최소 크기를 지키고 방향 없는 값으로 옮긴다.
+TEST(Renderer_VolumeLightmapSampleSpheresKeepAMinimumScreenSize) {
+    VolumeLightmapLayout layout;
+    layout.brickSize = 4;
+    layout.indirectionDimensions = Cells;
+    constexpr uint32 TwoCells = 2u << 24;
+    // 첫 칸이 (2, 0, 0)인 두 칸짜리 벽돌이다.
+    const render::VolumeLightmapSampleBrick brick{2, TwoCells};
+    const IntVec3 sample(1, 2, 3);
+    const Vec3d center = VolumeMin + Vec3d(2.5, 1.0, 1.5) * CellSize;
+    const auto sphereAt = [&](const render::VolumeLightmapSampleView& view) noexcept {
+        return render::ReferenceVolumeLightmapSampleSphere(BoundsOf(Cells), layout, brick, sample,
+                                                           view, {});
+    };
+    // 벽돌의 크기 200 cm × 0.01이다.
+    constexpr double Radius = 2.0;
+    constexpr double Tolerance = 1.0e-6;
+    const auto near1 = sphereAt({center - Vec3d(100.0, 0.0, 0.0), 1.0, false});
+    CHECK((near1.center - center).Length() < Tolerance);
+    CHECK((math::Abs(near1.radius - Radius) < Tolerance && near1.directional == 1.0));
+
+    // 화면에서 2 ÷ 10000이라 최소 크기 0.001 × √2로 커진다.
+    const auto distant = sphereAt({center - Vec3d(0.0, 1.0e4, 0.0), 1.0, false});
+    CHECK(math::Abs(distant.radius - 10.0 * math::Sqrt(2.0)) < 1.0e-5);
+    CHECK(math::Abs(distant.directional - 0.01) < Tolerance);
+
+    // 화각이 좁으면 같은 거리에서도 크게 보인다.
+    const auto zoomed = sphereAt({center - Vec3d(0.0, 1.0e4, 0.0), 100.0, false});
+    CHECK((math::Abs(zoomed.radius - Radius) < Tolerance && zoomed.directional == 1.0));
+
+    // 직교 view는 거리를 보지 않는다.
+    const auto flat = sphereAt({center - Vec3d(1.0e6, 0.0, 0.0), 1.0e-3, true});
+    CHECK(math::Abs(flat.radius - Radius) < Tolerance);
+    CHECK(math::Abs(flat.directional - 0.19) < 1.0e-5);
 }
 
 // 벽돌 크기 1에 자리 1024개로 시작해 z를 늘린다. 기록하지 못한 계획은 다음 프레임에 그대로 온다.

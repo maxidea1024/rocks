@@ -22,6 +22,9 @@ constexpr uint32 LightItem = 2;
 constexpr uint32 SkyOnlyLightItem = 3;
 // 하늘 capture의 식이 바뀌면 올린다. 찍은 texel은 지문에 넣지 않는다(결정 IGD88).
 constexpr uint32 SkyCaptureVersion = 3;
+// 그림자 채널을 나누는 규칙이 바뀌면 올린다. 채널 후보가 있는 Level만 다시 굽게 된다. 2는 위치의
+// 나머지와 여유를 넣은 겹침 판정이다(14.11.2절).
+constexpr uint32 ShadowChannelVersion = 2;
 
 // Level 하나(또는 Level 인스턴스 하나) 몫의 해시다.
 struct LevelGroup {
@@ -394,7 +397,12 @@ private:
         WriteKey(writer, light.key);
         writer.WriteU64(record.fingerprint);
         // 항목 지문에 없는 값이다. 채널 후보는 광원 함수를 붙이거나 떼면 바뀐다(14.11.2절).
-        writer.WriteBool(IsShadowChannelCandidate(light));
+        const bool isCandidate = IsShadowChannelCandidate(light);
+        writer.WriteBool(isCandidate);
+        if (isCandidate) {
+            writer.WriteU32(ShadowChannelVersion);
+        }
+
         WriteReals(writer, record.worldPosition);
         WriteReal(writer, record.intensity);
         WriteColor(writer, record.color);

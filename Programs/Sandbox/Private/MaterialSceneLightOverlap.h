@@ -6,6 +6,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <RenderData/RenderOverlapLight.h>
+#include <RenderData/ViewDesc.h>
 
 // 장면 LM의 마지막 프레임들이다: 편집 보기 모드 Stationary Light
 // Overlap(Docs/Design/Ignis 14.19.4절). 카메라는 원점에서 +X를 보고, 300 cm 앞에 정면으로 놓인 벽
@@ -43,5 +44,19 @@ void CheckLightOverlapScene(const rocks::Array<rocks::uint8>& empty,
                             const rocks::Array<rocks::uint8>& overlap,
                             const rocks::Array<rocks::uint8>& drawn, rocks::uint32 warnings,
                             bool hasHoles, DecalCheck check) noexcept;
+
+// 장면 LO(먼 원점의 겹침 보기 — RunLightOverlapScene)의 한 프레임에는 장면이 둘 있고, 둘째에는
+// 광원 목록이 없다. 둘째 프레임에서는 첫째 장면의 목록도 거둔다.
+inline constexpr rocks::uint32 LightOverlapFarFrameCount = 2;
+inline constexpr rocks::uint32 LightOverlapFarSceneCount = 2;
+// float의 한 칸이 화소보다 큰 카메라 자리다.
+rocks::Vec3d LightOverlapFarOrigin() noexcept;
+// 버퍼(SpecifiedCaptureSceneSize)의 왼쪽 위에서 떨어진 사각형만 그리는 view다.
+rocks::render::ViewDesc MakeLightOverlapFarView(rocks::render::RenderPath path) noexcept;
+// 광원을 카메라와 함께 옮긴 목록이다. 할당에 실패하면 거짓이다.
+bool AppendLightOverlapFarLights(rocks::Array<rocks::render::RenderOverlapLight>& out) noexcept;
+// images는 프레임마다 장면 둘의 장면 색이다. warnings는 두 프레임의 Warning 수다.
+void CheckLightOverlapFarScene(const rocks::Array<rocks::Array<rocks::uint8>>& images,
+                               rocks::uint32 warnings, DecalCheck check) noexcept;
 
 } // namespace sandbox

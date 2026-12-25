@@ -89,7 +89,8 @@ bool DoesReachSphere(const BakeLight& light, const Vec3d& position, const BakeSp
         return false;
     }
 
-    return light.type != BakeLightType::Spot || DoesConeReach(light, position, sphere);
+    return light.type != BakeLightType::Spot ||
+           DoesConeReach(light, position, BakeSphere{sphere.center, sphere.radius + slack});
 }
 
 } // namespace BakeLightBounds_cpp

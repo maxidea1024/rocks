@@ -9,6 +9,7 @@
 #include <RenderData/RenderVolumeLightmapDesc.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/VolumeLightmapLayout.h>
+#include <Renderer/VolumeLightmapSamples.h>
 #include <Renderer/VolumeLightmapUploadPlan.h>
 
 namespace rocks::render {
@@ -83,6 +84,11 @@ public:
         return merged_.View();
     }
 
+    // 켜진 볼륨의 벽돌 목록이다(표본 구 보기 — Docs/Design/Ignis 14.19.5절). 바탕의 벽돌 다음에
+    // 켠 차례로 조각의 벽돌이 온다. 꺼져 있으면 비어 있다. 합친 색인이 바뀐 뒤 처음 부를 때
+    // 만들고, 다음 Apply나 Plan까지 유효하다. Plan 뒤에 부른다. 오류: 할당 실패.
+    Result<Span<const VolumeLightmapSampleBrick>> SampleBricks() noexcept;
+
     // 살아 있는 볼륨의 상태다. 죽은 id는 Rejected다.
     RenderVolumeLightmapState StateOf(RenderVolumeLightmapId id) const noexcept;
 
@@ -152,6 +158,8 @@ private:
     // 벽돌 자리마다 쓰는가다.
     Array<bool> slotUsed_;
     Array<uint32> merged_;
+    // 표본 구 보기의 벽돌 목록이다.
+    Array<VolumeLightmapSampleBrick> sampleBricks_;
     VolumeLightmapLayout layout_;
     // GPU 텍스처에 마지막으로 기록한 배치다.
     VolumeLightmapLayout residentLayout_;
@@ -164,6 +172,8 @@ private:
     // 합친 색인을 다시 만들어야 하는가와, 만든 것을 아직 올리지 않았는가다.
     bool isMergeDirty_ = false;
     bool isIndirectionPending_ = false;
+    // 벽돌 목록이 합친 색인보다 오래됐는가다.
+    bool areSampleBricksDirty_ = false;
 };
 
 } // namespace rocks::render

@@ -3182,6 +3182,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &volume_lightmap::UploadComputeDesc,
     &volume_lightmap::CopyComputeDesc,
     &volume_lightmap::IndirectionComputeDesc,
+    &volume_lightmap::SamplesVertexDesc,
+    &volume_lightmap::SamplesPixelDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,

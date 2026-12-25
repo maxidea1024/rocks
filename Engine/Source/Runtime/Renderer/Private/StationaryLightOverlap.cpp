@@ -12,7 +12,7 @@ namespace {
 constexpr float ChannelledWeight = 0.04f;
 constexpr float UnchannelledWeight = 0.4f;
 
-// UE ColorizeComplexity의 색(DefaultEngine.ini ShaderComplexityColors)이다.
+// UE ColorizeComplexity의 색(BaseEngine.ini StationaryLightOverlapColors)이다.
 constexpr Vec3 OverlapColors[] = {
     {0.0f, 1.0f, 0.127f},   {0.0f, 1.0f, 0.0f},    {0.046f, 0.52f, 0.0f},
     {0.215f, 0.215f, 0.0f}, {0.52f, 0.046f, 0.0f}, {0.7f, 0.0f, 0.0f},

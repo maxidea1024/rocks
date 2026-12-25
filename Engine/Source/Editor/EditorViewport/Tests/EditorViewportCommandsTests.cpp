@@ -75,14 +75,15 @@ TEST(EditorViewport_CommandsDefine) {
     REQUIRE(set.Find(editor::EditorViewportToggleGameExposureCommand) != nullptr);
     CHECK(ChordOf(set, editor::EditorViewportToggleGameExposureCommand) == ui::KeyChord{});
 
-    // 정의 순서는 보기 종류 일곱 → 보기 모드 일곱 → Realtime → Frame Selected → Grid → 노출이다.
+    // 정의 순서는 보기 종류 일곱 → 보기 모드 여덟 → Realtime → Frame Selected → Grid → 노출이다.
     CHECK(set.Commands()[0].id == editor::EditorViewportPerspectiveCommand);
     CHECK(set.Commands()[7].id == editor::EditorViewportLitModeCommand);
     CHECK(set.Commands()[13].id == editor::EditorViewportLightmapDensityModeCommand);
-    CHECK(set.Commands()[14].id == editor::EditorViewportToggleRealtimeCommand);
-    CHECK(set.Commands()[15].id == editor::EditorViewportFrameSelectedCommand);
-    CHECK(set.Commands()[16].id == editor::EditorViewportToggleGridCommand);
-    CHECK(set.Commands()[17].id == editor::EditorViewportToggleGameExposureCommand);
+    CHECK(set.Commands()[14].id == editor::EditorViewportStationaryLightOverlapModeCommand);
+    CHECK(set.Commands()[15].id == editor::EditorViewportToggleRealtimeCommand);
+    CHECK(set.Commands()[16].id == editor::EditorViewportFrameSelectedCommand);
+    CHECK(set.Commands()[17].id == editor::EditorViewportToggleGridCommand);
+    CHECK(set.Commands()[18].id == editor::EditorViewportToggleGameExposureCommand);
 
     // 다시 정의해도 그대로다(모듈 다시 시작).
     REQUIRE(DefineEditorViewportCommands(set));

@@ -370,6 +370,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.wireframeBackground = desc.wireframeBackground;
     view.lightmapDensity = desc.viewMode == RenderViewMode::LightmapDensity;
     view.stationaryLightOverlap = desc.viewMode == RenderViewMode::StationaryLightOverlap;
+    view.showVolumeLightmapSamples = desc.showVolumeLightmapSamples && view.lighting;
     view.forcedLod = desc.forcedLod;
     if (!view.lighting) {
         view.post.ambientOcclusionIntensity = 0.0f;

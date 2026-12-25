@@ -59,5 +59,8 @@ inline constexpr Guid EditorViewportToggleFloorCommand{EditorViewportCommandDoma
 inline constexpr Guid EditorViewportToggleEnvironmentCommand{EditorViewportCommandDomain, 28};
 // 라이트맵 밀도 보기 모드다(Docs/Design/Ignis 14.19.7절 — UE LightmapDensityMode).
 inline constexpr Guid EditorViewportLightmapDensityModeCommand{EditorViewportCommandDomain, 29};
+// Stationary 광원의 겹침 보기 모드다(Docs/Design/Ignis 14.19.7절 — UE StationaryLightOverlapMode).
+inline constexpr Guid EditorViewportStationaryLightOverlapModeCommand{EditorViewportCommandDomain,
+                                                                      30};
 
 } // namespace rocks::editor
