@@ -53,6 +53,12 @@ uint GpuSceneInstanceIndex(uint instanceId) {
     return sceneResources_instanceIndices[MeshDraw.instanceListOffset + instanceId];
 }
 
+// 표시 비트(GpuSceneInstanceFlag…)만 읽는다.
+uint GpuSceneInstanceFlags(uint instanceIndex) {
+    const uint base = instanceIndex * GpuSceneInstanceFloat4Count;
+    return (uint)sceneResources_instanceData[base + GpuSceneCurrentPositionFloat4].w;
+}
+
 GpuSceneInstance LoadGpuSceneInstance(uint instanceIndex) {
     const uint base = instanceIndex * GpuSceneInstanceFloat4Count;
     const float4 current = sceneResources_instanceData[base + GpuSceneCurrentPositionFloat4];

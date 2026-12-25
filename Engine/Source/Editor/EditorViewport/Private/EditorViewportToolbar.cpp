@@ -3,9 +3,11 @@
 #include "EditorViewportLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportNavigation.h>
 #include <EditorViewport/EditorViewportView.h>
+#include <EditorViewport/EditorViewportVisualization.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
@@ -56,6 +58,8 @@ constexpr TextLiteral EditorViewportExposureHeading =
     Loc("EditorViewport.Toolbar.ExposureHeading", "Exposure");
 constexpr TextLiteral EditorViewportViewModeHeading =
     Loc("EditorViewport.Toolbar.ViewModeHeading", "View Mode");
+constexpr TextLiteral EditorViewportVisualizationHeading =
+    Loc("EditorViewport.Toolbar.VisualizationHeading", "Visualization");
 constexpr TextLiteral EditorViewportCommonShowFlagsHeading =
     Loc("EditorViewport.Toolbar.CommonShowFlagsHeading", "Common Show Flags");
 constexpr TextLiteral EditorViewportViewportHeading =
@@ -230,6 +234,30 @@ Result<void> FillCamera(ui::MenuBuilder& menu, Allocator& allocator,
     return FillExposure(menu, allocator, target);
 }
 
+// 기능 하나의 시각화 하위 메뉴다(Docs/Design/Polyte 6.5.4절).
+Result<void> FillVisualizations(ui::MenuBuilder& menu, EditorViewportView& view,
+                                const EditorViewportVisualizationMenu& shown) noexcept {
+    EditorViewportView* target = &view;
+    for (const EditorViewportVisualizationItem& item : shown.items) {
+        const EditorViewportVisualization visualization = item.visualization;
+        ui::MenuAction action;
+        action.execute = Delegate<void()>::CreateLambda([target, visualization]() noexcept {
+            if (auto set = target->SetVisualization(visualization); !set) {
+                Log::Warning(LogEditorViewport, "The visualization could not be shown ({Error})",
+                             ErrorCodeName(set.Error()));
+            }
+        });
+        action.isChecked = Delegate<bool()>::CreateLambda([target, visualization]() noexcept {
+            return target->Visualization() == visualization;
+        });
+        action.check = ui::MenuCheckKind::Radio;
+        action.toolTip = Text(item.description);
+        menu.AddEntry(Text(item.name), Move(action));
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> FillViewModes(ui::MenuBuilder& menu, Allocator&,
                            const EditorViewportToolbarTarget& target) noexcept {
     menu.BeginSection(Text(EditorViewportViewModeHeading));
@@ -237,7 +265,31 @@ Result<void> FillViewModes(ui::MenuBuilder& menu, Allocator&,
         AddViewportCommand(menu, target, command.id, ui::MenuCheckKind::Radio);
     }
 
+    menu.BeginSection(Text(EditorViewportVisualizationHeading));
+    EditorViewportView* view = target.view;
+    for (const EditorViewportVisualizationMenu& shown : EditorViewportVisualizationMenus()) {
+        const EditorViewportVisualizationMenu* kind = &shown;
+        ui::MenuAction action;
+        action.isChecked = Delegate<bool()>::CreateLambda(
+            [view, kind]() noexcept { return view->Visualization().kind == kind->kind; });
+        action.check = ui::MenuCheckKind::Radio;
+        action.toolTip = Text(shown.description);
+        menu.AddSubMenu(Text(shown.label),
+                        ui::MenuFill::CreateLambda([view, kind](ui::MenuBuilder& sub) noexcept {
+                            return FillVisualizations(sub, *view, *kind);
+                        }),
+                        Move(action));
+    }
+
     return Result<void>::Success();
+}
+
+// View Modes 콤보의 글이다(UE GetViewModesSubmenuLabel — 시각화면 그 이름이다).
+Text ViewModeLabelOf(const EditorViewportView& view) noexcept {
+    const EditorViewportVisualizationItem* const item =
+        FindEditorViewportVisualization(view.Visualization());
+    return Text(item != nullptr ? item->name
+                                : EditorViewportViewModeCommandOf(view.ViewMode()).name);
 }
 
 Result<void> FillShow(ui::MenuBuilder& menu, Allocator&,
@@ -321,9 +373,9 @@ Result<void> AppendEditorViewportViewCombos(ui::ToolBarBuilder& bar, Allocator& 
     bar.AddComboButton(Text(EditorViewportTypeCommandOf(viewport.ViewportType()).label),
                        EditorViewportCameraIcon, MakeViewportMenu(allocator, target, &FillCamera),
                        Text(EditorViewportCameraToolTip));
-    bar.AddComboButton(
-        Text(EditorViewportViewModeCommandOf(viewport.ViewMode()).name), EditorViewportViewModeIcon,
-        MakeViewportMenu(allocator, target, &FillViewModes), Text(EditorViewportViewModesToolTip));
+    bar.AddComboButton(ViewModeLabelOf(viewport), EditorViewportViewModeIcon,
+                       MakeViewportMenu(allocator, target, &FillViewModes),
+                       Text(EditorViewportViewModesToolTip));
     bar.AddSeparator();
     bar.AddComboButton(Text(), EditorViewportShowIcon,
                        MakeViewportMenu(allocator, target, &FillShow),

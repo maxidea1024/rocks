@@ -135,6 +135,20 @@ GraphicsPipelineRequest WithColorFormat(const GraphicsPipelineRequest& request,
     return changed;
 }
 
+graphics::Viewport RectViewport(IntVec2 min, IntVec2 size) noexcept {
+    return graphics::Viewport{static_cast<float>(min.x),
+                              static_cast<float>(min.y),
+                              static_cast<float>(size.x),
+                              static_cast<float>(size.y),
+                              0.0f,
+                              1.0f};
+}
+
+graphics::ScissorRect RectScissor(IntVec2 min, IntVec2 size) noexcept {
+    return graphics::ScissorRect{static_cast<uint32>(min.x), static_cast<uint32>(min.y),
+                                 static_cast<uint32>(size.x), static_cast<uint32>(size.y)};
+}
+
 SamplerOverride BilinearSampler(graphics::AddressMode address) noexcept {
     graphics::SamplerDesc desc;
     desc.filter = graphics::Filter::Bilinear;

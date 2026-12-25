@@ -126,31 +126,31 @@ LayeredPixelData EvaluateLayeredPixel(MaterialInputs inputs, uint2 pixel, bool h
 #endif
 }
 
-VertexInputVaryings LayeredGBufferVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
-    return MeshPassMaterialVertex(input, instanceId);
+MeshPassPixelInput LayeredGBufferVertex(MeshPassVertexInput input, uint instanceId : SV_InstanceID) {
+    return MeshPassStageVertex(input, instanceId);
 }
 
 // 저장 이미지 쓰기는 그리기 순서를 지키지 않으므로 깊이 시험을 앞당긴다. PDO는 PS가 깊이를 내서 앞당길 수 없고
 // 아래에서 깊이 사본과 직접 비교한다.
-#if LAYERED_PASS_WRITES_STORAGE && !MATERIAL_USES_PIXEL_DEPTH_OFFSET
+#if LAYERED_PASS_WRITES_STORAGE && !MESH_PASS_WRITES_DEPTH
 [earlydepthstencil]
 #endif
-void LayeredGBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
+void LayeredGBufferPixel(MeshPassPixelInput varyings, bool isFrontFace : SV_IsFrontFace,
                          out float4 sceneColor : SV_Target0, out uint word0 : SV_Target1, out uint word1 : SV_Target2,
                          out uint word2 : SV_Target3, out uint topLayer : SV_Target4
-#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+#if MESH_PASS_WRITES_DEPTH
                          ,
                          out float depth : SV_Depth
 #endif
 ) {
-    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    MaterialInputs inputs = MeshPassStagePixelInputs(varyings, isFrontFace);
     MeshPassClipMask(inputs);
     const uint2 pixel = uint2(varyings.position.xy);
     const bool holdout = MeshPassPrimitiveAlphaHoldout();
     float3 color = float3(0.0, 0.0, 0.0);
     const LayeredPixelData data = EvaluateLayeredPixel(inputs, pixel, holdout, color);
     sceneColor = holdout ? float4(0.0, 0.0, 0.0, 1.0) : float4(color * preExposure, 0.0);
-#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+#if MESH_PASS_WRITES_DEPTH
     depth = MeshPassApplyPixelDepthOffset(inputs);
 #endif
     word0 = data.words.values[0];
@@ -158,7 +158,7 @@ void LayeredGBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsF
     word2 = data.words.values[2];
     topLayer = data.topLayer;
 #if LAYERED_PASS_WRITES_STORAGE
-#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+#if MESH_PASS_WRITES_DEPTH
     // prepass가 남긴 깊이와 같은 화소만 쓴다. 두 pass가 같은 식으로 깊이를 내므로 정확히 같다.
     if (sceneDepth.Load(int3(pixel, 0)) == depth) {
         WriteLayeredStorage(pixel, data);

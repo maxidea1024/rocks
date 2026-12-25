@@ -1,0 +1,29 @@
+// 화면의 타일마다 probe를 놓는다(엔진 셰이더 타입 RadiaProbePlaceCompute — Docs/Design/Renderer 37.5m절 4, UE
+// LumenScreenProbeGather.usf ScreenProbeDownsampleDepthUniformCS). thread 하나가 probe 하나다.
+//
+// 퍼뮤테이션 RADIA_PROBE_EXTRA: 0은 타일의 probe(픽셀도 적는다), 1은 RadiaProbeAdaptive가 더 놓은 probe(그것이 적은 픽셀을
+// 읽는다)다.
+#include "/Engine/Private/Radia/RadiaProbeSurface.rsh"
+
+[numthreads(64, 1, 1)]
+void RadiaProbePlaceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    const uint2 probe = RadiaProbeAtlasOf(index);
+#if RADIA_PROBE_EXTRA
+    const uint count = min(radiaProbeCounts.Load(0u), RadiaProbeRoot.probeControl.x);
+    const bool placed = index >= RadiaProbeTileCount() && index < count;
+    const uint2 pixel = placed ? UnpackRadiaProbePair(radiaProbePixels.Load(index * 4u)) : uint2(0u, 0u);
+#else
+    const bool placed = index < RadiaProbeTileCount();
+    const uint2 pixel = RadiaProbeTilePixel(probe);
+#endif
+
+    if (placed) {
+        const RadiaProbeSurface surface = LoadRadiaProbeSurface(pixel);
+        radiaProbePositionTarget[probe] = float4(surface.position, surface.valid ? surface.depth : -1.0);
+        radiaProbeNormalTarget[probe] = EncodeRadiaProbeNormal(surface.normal, surface.foliage);
+#if !RADIA_PROBE_EXTRA
+        radiaProbePixelsTarget.Store(index * 4u, PackRadiaProbePair(pixel));
+#endif
+    }
+}

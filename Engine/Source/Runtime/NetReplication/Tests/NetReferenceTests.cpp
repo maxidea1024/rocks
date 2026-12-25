@@ -231,7 +231,7 @@ TEST(NetReference_PartsAreTargetsToo) {
     auto root = server.Make<ReplicatedWriter>();
     auto base = server.Make<ReplicatedWriter>();
     auto added = server.Make<ReplicatedWriter>();
-    const ObjectHandle subobjects[] = {base.Handle()};
+    const NetBasePart subobjects[] = {{.object = base.Handle()}};
     const NetObjectId id = Register(server, {.root = from.Handle()});
     const NetObjectId target = Register(server, {.root = root.Handle(), .subobjects = subobjects});
     CHECK(server.replication.FindReference(root.Handle()) == NetObjectReference{.object = target});
@@ -297,7 +297,7 @@ TEST(NetReference_StoppedObjectsKeepTheirOwnParts) {
     auto stopped = server.Make<ReplicatedReferences>();
     auto part = server.Make<ReplicatedWriter>();
     auto other = server.Make<ReplicatedReferences>();
-    const ObjectHandle subobjects[] = {part.Handle()};
+    const NetBasePart subobjects[] = {{.object = part.Handle()}};
     Point(server, stopped, part.Handle());
     REQUIRE(server.Get(stopped).members.TryPushBack(WeakObjectRef<Object>(other.Handle())));
     Point(server, other, stopped.Handle());

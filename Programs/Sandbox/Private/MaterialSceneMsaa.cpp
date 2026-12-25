@@ -1,4 +1,5 @@
 #include "MaterialSceneMsaa.h"
+#include "SceneVelocityReadback.h"
 
 #include <Core/Math/Color.h>
 #include <Core/Math/Float16.h>
@@ -297,7 +298,7 @@ bool ExportMsaaSceneFrame(rocks::render::RenderGraph& graph, rocks::render::Pipe
                           const rocks::render::MsaaResolveShaders& unpack,
                           const rocks::render::RendererSceneOutput& forward,
                           const rocks::render::RendererSceneOutput& temporal,
-                          const rocks::IntVec2& size,
+                          const rocks::IntVec2& size, rocks::graphics::Backend backend,
                           rocks::render::RenderHandle (&exported)[MsaaSceneExportCount],
                           bool*& historyCopied) noexcept {
     historyCopied = nullptr;
@@ -317,9 +318,12 @@ bool ExportMsaaSceneFrame(rocks::render::RenderGraph& graph, rocks::render::Pipe
     if (forward.sampleCount > 1) {
         const rocks::render::GraphTexture sources[MsaaSceneUnpackCount] = {
             forward.sceneColorMsaa, forward.depthMsaa, forward.velocityMsaa};
+        // 원본의 형식 그대로 펼친다(OpenGL ES는 xy만 있다).
+        const rocks::graphics::PixelFormat velocityFormat =
+            rocks::render::RendererSceneVelocityFormatOf(backend);
         const rocks::graphics::PixelFormat formats[MsaaSceneUnpackCount] = {
             rocks::render::RendererSceneColorFormat, rocks::graphics::PixelFormat::R32Float,
-            rocks::render::RendererSceneVelocityFormat};
+            velocityFormat};
         for (rocks::uint32 index = 0; index < MsaaSceneUnpackCount; ++index) {
             if (sources[index].IsNull()) {
                 printf("    msaa scene: the %u sample view has no MSAA source %u\n",
@@ -437,10 +441,10 @@ void ReadMsaaSceneFrame(rocks::graphics::Device& device, rocks::render::RenderHa
     const Read reads[MsaaSceneExportCount] = {
         {&out.color, pixels * 4 * sizeof(rocks::uint16)},
         {&out.depth, pixels * sizeof(float)},
-        {&out.velocity, pixels * 2 * sizeof(rocks::uint16)},
+        {&out.velocity, pixels * SceneVelocityPixelBytes(device)},
         {&out.colorSamples, unpacked * 4 * sizeof(rocks::uint16)},
         {&out.depthSamples, unpacked * sizeof(float)},
-        {&out.velocitySamples, unpacked * 2 * sizeof(rocks::uint16)},
+        {&out.velocitySamples, unpacked * SceneVelocityPixelBytes(device)},
         {&out.temporalHistory, pixels * 4 * sizeof(rocks::uint16)},
         {&out.afterDofColor, translucency},
         {&out.afterDofModulate, translucency},
@@ -465,6 +469,12 @@ void ReadMsaaSceneFrame(rocks::graphics::Device& device, rocks::render::RenderHa
             out.present = false;
         }
     }
+
+    // 비교는 화면 이동(xy)만 본다.
+    const rocks::graphics::PixelFormat velocityFormat =
+        rocks::render::RendererSceneVelocityFormatOf(device.Info().backend);
+    out.present = KeepVelocityMotion(velocityFormat, out.velocity) &&
+                  KeepVelocityMotion(velocityFormat, out.velocitySamples) && out.present;
 }
 
 void CheckMsaaScene(const char* label, const MsaaSceneReadback& single,

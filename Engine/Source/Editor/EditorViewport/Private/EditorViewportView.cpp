@@ -117,11 +117,42 @@ Result<void> EditorViewportView::SetViewMode(render::RenderViewMode mode) noexce
 
     render::RenderViewMode& current =
         navigation_.Camera().IsPerspective() ? perspectiveViewMode_ : orthoViewMode_;
-    if (current == mode) {
+    EditorViewportVisualization& visualization =
+        navigation_.Camera().IsPerspective() ? perspectiveVisualization_ : orthoVisualization_;
+    if (current == mode && visualization.IsNone()) {
         return Result<void>::Success();
     }
 
     current = mode;
+    visualization = {};
+    MarkChanged();
+    onViewChanged_.ExecuteIfBound();
+    return Result<void>::Success();
+}
+
+const EditorViewportVisualization& EditorViewportView::Visualization() const noexcept {
+    return navigation_.Camera().IsPerspective() ? perspectiveVisualization_ : orthoVisualization_;
+}
+
+Result<void>
+EditorViewportView::SetVisualization(const EditorViewportVisualization& visualization) noexcept {
+    const bool none = visualization == EditorViewportVisualization{};
+    if (!none && FindEditorViewportVisualization(visualization) == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool perspective = navigation_.Camera().IsPerspective();
+    EditorViewportVisualization& current =
+        perspective ? perspectiveVisualization_ : orthoVisualization_;
+    if (current == visualization) {
+        return Result<void>::Success();
+    }
+
+    current = visualization;
+    if (!none) {
+        (perspective ? perspectiveViewMode_ : orthoViewMode_) = render::RenderViewMode::Lit;
+    }
+
     MarkChanged();
     onViewChanged_.ExecuteIfBound();
     return Result<void>::Success();
@@ -197,7 +228,8 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
                                         .viewMode = ViewMode(),
                                         .cut = navigation_.TakeCut(),
                                         .editorView = editorView,
-                                        .exposure = exposure_};
+                                        .exposure = exposure_,
+                                        .visualization = Visualization()};
     if (!FillEditorViewportView(navigation_.Camera(), input, view)) {
         return false;
     }
@@ -432,6 +464,7 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
         navigation_.ButtonDown(*button);
         break;
     }
+
     case ui::PointerEventType::Move: {
         if (!pressOpen_) {
             if (interaction_ != nullptr) {
@@ -481,6 +514,7 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
 
         break;
     }
+
     case ui::PointerEventType::Up: {
         const Optional<EditorViewportButton> button = ViewportButtonOf(event.button);
         if (!button) {
@@ -550,6 +584,7 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
 
         break;
     }
+
     case ui::PointerEventType::Wheel: {
         // 켜진 사각형 중에는 카메라를 움직이지 않는다(끌기 도구가 입력을 쥔다).
         if (marquee_ == MarqueeState::Active) {
@@ -576,6 +611,7 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
 
         break;
     }
+
     case ui::PointerEventType::Cancel:
         navigation_.ReleaseAll();
         cursorLocked_ = false;

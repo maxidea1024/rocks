@@ -166,6 +166,8 @@ render::ViewDesc MakeDepthOfFieldSceneView(DepthOfFieldSceneView kind) noexcept 
     view.post.antiAliasing = kind == DepthOfFieldSceneView::DeferredTemporal || visualize
                                  ? render::AntiAliasingMethod::TemporalAA
                                  : render::AntiAliasingMethod::None;
+    view.realtimeUpdate = render::IsTemporalAntiAliasing(view.post.antiAliasing);
+    view.motionBlur = false;
     view.post.ambientOcclusionIntensity = 0.0f;
     view.depthOfField =
         kind != DepthOfFieldSceneView::DeferredOff && kind != DepthOfFieldSceneView::ForwardOff;

@@ -1,0 +1,86 @@
+// Polyte의 custom depth, 집기, 선택 깊이의 머티리얼 칸이다(머티리얼 셰이더 타입 PolyteViewDepthMaterialVertex·
+// PolyteViewDepthMaterialPixel·PolyteHitProxyMaterialPixel·PolyteEditorSelectionMaterialPixel — Docs/Design/Polyte
+// 5.8.3절). WPO·마스크·PDO를 쓰는 머티리얼만 컴파일된다. 그리기 하나가 목록 하나다(MeshPassPolyteCorner.rsh).
+//
+// 보통 메시의 짝은 DepthPasses.rsf와 Editor/HitProxyMaterialPass.rsf다. 집기와 선택은 그것처럼 PDO의 깊이를 쓰지 않는다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+// 정점 입력 Polyte가 타일 대신 삼각형을 그린다.
+#define MESH_PASS_POLYTE_RASTER 1
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteClusterListParameters.rsh"
+#include "/Engine/Private/BasePass/MeshPassPolyteCorner.rsh"
+#include "/Engine/Private/Editor/EditorPickCommon.rsh"
+
+#define POLYTE_VIEW_DEPTH_READS_MATERIAL (MATERIAL_USES_OPACITY_MASK || MATERIAL_USES_PIXEL_DEPTH_OFFSET)
+
+// TEXCOORD15는 이 pass에서 비어 있다(StaticMeshVertexInput.rsh의 배치).
+struct PolyteViewDepthMaterialVaryings {
+#if POLYTE_VIEW_DEPTH_READS_MATERIAL
+    VertexInputVaryings vertex;
+#else
+    precise float4 position : SV_Position;
+#endif
+    // GPU Scene 행과 버리는 쪽이다.
+    nointerpolation uint2 surface : TEXCOORD15;
+};
+
+PolyteViewDepthMaterialVaryings PolyteViewDepthMaterialVertex(uint vertexId : SV_VertexID,
+                                                              uint instanceId : SV_InstanceID) {
+    const MeshPassPolyteCorner corner = LoadMeshPassPolyteCorner(vertexId, instanceId);
+    PolyteViewDepthMaterialVaryings varyings = (PolyteViewDepthMaterialVaryings)0;
+#if POLYTE_VIEW_DEPTH_READS_MATERIAL
+    varyings.vertex.position = MeshPassPolyteNoPosition();
+    if (corner.visible) {
+        varyings.vertex = MeshPassMaterialVertex(corner.input, corner.row);
+    }
+#else
+    varyings.position = MeshPassPolyteNoPosition();
+    if (corner.visible) {
+        varyings.position = MeshPassMaterialClipPosition(corner.input, corner.row);
+    }
+#endif
+    varyings.surface = uint2(corner.row, corner.surface.y);
+    return varyings;
+}
+
+// 뒷면과 마스크를 버린다.
+void PolyteViewDepthMaterialDiscard(PolyteViewDepthMaterialVaryings varyings, bool isFrontFace) {
+    if (PolyteIsCulledSide(varyings.surface.y, isFrontFace)) {
+        discard;
+    }
+
+#if MATERIAL_USES_OPACITY_MASK
+    MeshPassClipMask(MeshPassMaterialPixelInputs(varyings.vertex, isFrontFace));
+#endif
+}
+
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+float PolyteViewDepthMaterialPixel(PolyteViewDepthMaterialVaryings varyings,
+                                   bool isFrontFace : SV_IsFrontFace) : SV_Depth {
+    if (PolyteIsCulledSide(varyings.surface.y, isFrontFace)) {
+        discard;
+    }
+
+    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings.vertex, isFrontFace);
+    MeshPassClipMask(inputs);
+    return MeshPassApplyPixelDepthOffset(inputs);
+}
+#else
+void PolyteViewDepthMaterialPixel(PolyteViewDepthMaterialVaryings varyings, bool isFrontFace : SV_IsFrontFace) {
+    PolyteViewDepthMaterialDiscard(varyings, isFrontFace);
+}
+#endif
+
+float4 PolyteHitProxyMaterialPixel(PolyteViewDepthMaterialVaryings varyings,
+                                   bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+    PolyteViewDepthMaterialDiscard(varyings, isFrontFace);
+    return EditorHitProxyColor(varyings.surface.x);
+}
+
+float4 PolyteEditorSelectionMaterialPixel(PolyteViewDepthMaterialVaryings varyings,
+                                          bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+    PolyteViewDepthMaterialDiscard(varyings, isFrontFace);
+    return EditorSelectionCodeColor(varyings.surface.x, GpuSceneInstanceFlags(varyings.surface.x));
+}

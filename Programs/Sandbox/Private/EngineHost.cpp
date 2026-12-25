@@ -326,6 +326,11 @@ public:
         // captureAtFrame은 0으로 시작하고 준비된 프레임에 정해진다.
         uint64 captureAfterHudReady = 0;
         uint64 hudReadyDeadline = 0;
+        // 장면 준비 캡처의 K와 상한 프레임이다(`--capture-after-scene-ready` — Docs/Design/Renderer
+        // 29.9절). 0이면 쓰지 않는다. 쓰면 captureAtFrame은 0으로 시작하고 준비된 프레임에
+        // 정해진다.
+        uint64 captureAfterSceneReady = 0;
+        uint64 sceneReadyDeadline = 0;
         // 준비 프레임에 대화 견본을 여는지다(SandboxGameHud::OpenConversation).
         bool conversationWhenReady = false;
         // 준비 프레임 R 기준 패드 주입이다(UG6a 3항 — 앞 padInjectionCount개).
@@ -397,6 +402,15 @@ public:
 
     uint64 HudReadyFrame() const noexcept {
         return hudReadyFrame_;
+    }
+
+    // 장면 준비 캡처가 계획한 프레임(R + K + 1)에 종료를 요청했는가와 준비된 프레임 R이다.
+    bool SceneReadyExitRequested() const noexcept {
+        return sceneReadyExitRequested_;
+    }
+
+    uint64 SceneReadyFrame() const noexcept {
+        return sceneReadyFrame_;
     }
 
     // 게임 HUD를 붙인다(null이면 뗀다). 붙은 동안 프레임 입력을 HUD viewport의 화면 입력에 먼저
@@ -572,6 +586,7 @@ public:
             }
 
             UpdateHudReadyCapture(engine);
+            UpdateSceneReadyCapture(engine);
             screen_->HandleInspectorInput(input_);
             if (options_.captureAtFrame != 0 && pumped_ == options_.captureAtFrame) {
                 if (auto requested = screen_->RequestCapture(); !requested) {
@@ -758,6 +773,38 @@ private:
         }
     }
 
+    // 장면 내용이 준비됐는지 본다(명시 gate — Docs/Design/Renderer 29.9절). 준비될 때까지 World
+    // 시간을 멈춘다. 지난 프레임이 내용을 처음 그렸으면 그 프레임이 R이고 capture를 R + K, 종료를 R
+    // + K + 1로 정한다. SubmitFrame 앞에서 부르므로 준비는 한 프레임 뒤에 안다(K ≥ 1). 상한까지
+    // 준비되지 않으면 Error다.
+    void UpdateSceneReadyCapture(Engine& engine) noexcept {
+        if (options_.captureAfterSceneReady == 0 || sceneReadyExitRequested_) {
+            return;
+        }
+
+        if (sceneReadyFrame_ == 0) {
+            const bool ready = screen_->ContentFrames() != 0;
+            for (usize index = 0; index < engine.WorldCount(); ++index) {
+                engine.WorldAt(index)->SetDebugPaused(!ready);
+            }
+
+            if (ready) {
+                sceneReadyFrame_ = pumped_ - 1;
+                options_.captureAtFrame = sceneReadyFrame_ + options_.captureAfterSceneReady;
+                Log::Info(LogSandboxHost, "The scene content is ready at frame {Frame}",
+                          sceneReadyFrame_);
+            } else if (pumped_ == options_.sceneReadyDeadline) {
+                Log::Error(LogSandboxHost, "The scene content was not ready by frame {Frame}",
+                           pumped_);
+            }
+        }
+
+        if (sceneReadyFrame_ != 0 && pumped_ == options_.captureAtFrame + 1) {
+            sceneReadyExitRequested_ = true;
+            engine.RequestExit();
+        }
+    }
+
     // HUD가 붙었으면 창 focus를 viewport에 알리고 프레임 입력을 화면 입력에 먼저 보낸 뒤 게임에 줄
     // 사건을 돌려준다(51.6절 "UG2b 세부" — 순서: --ignore-input 비우기 → 시험 주입 → 창 focus
     // 알림 → 거르기). 붙지 않았으면 그대로다. 거르기가 실패하면 그 프레임 사건을 버리고 lost를
@@ -881,6 +928,9 @@ private:
     bool hudReadyExitRequested_ = false;
     bool conversationFailed_ = false;
     bool hudReadyWarned_ = false;
+    // 장면 준비 캡처의 준비 프레임(R)이다. 0이면 아직 아니다.
+    uint64 sceneReadyFrame_ = 0;
+    bool sceneReadyExitRequested_ = false;
     input::InputState input_;
     // 게임 HUD(선택)와 게임 입력 거르기, 그 결과 버퍼다.
     SandboxGameHud* hud_ = nullptr;
@@ -1348,6 +1398,14 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         hookOptions.padInjectionCount = options.padInjectionCount;
     }
 
+    // 장면 준비 캡처도 준비된 프레임에 capture 프레임을 정한다(상한은 --frames).
+    const bool sceneReadyCapture = options.captureAfterSceneReady != 0;
+    if (sceneReadyCapture) {
+        hookOptions.captureAtFrame = 0;
+        hookOptions.captureAfterSceneReady = options.captureAfterSceneReady;
+        hookOptions.sceneReadyDeadline = options.frames;
+    }
+
 #if SANDBOX_EDITOR_SOURCE
     // 공급 판정 캡처는 가라앉은 프레임에 capture 프레임을 정한다.
     if (supplyCapture) {
@@ -1467,6 +1525,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             if (engineAssets != nullptr) {
                 startup.project =
                     render::ProjectShaderSettingsFrom(engineAssets->Manifest().shaderSettings);
+                startup.meshDistanceFieldsCooked =
+                    render::MeshDistanceFieldsCooked(engineAssets->Manifest().shaderSettings);
             }
 
             auto host = UniquePtr<screen::ScreenHost>::TryMake(allocator, allocator, *device,
@@ -1480,6 +1540,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             if (host) {
                 host.Value()->SetCameraPath(options.cameraPath);
                 host.Value()->SetHudOnly(options.hudOnly);
+                if (sceneReadyCapture) {
+                    host.Value()->StartSceneClockWhenReady();
+                }
             }
 
             if (host &&
@@ -1768,6 +1831,18 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                        "The HUD action bar was ready at frame {Ready} but the run ended before the "
                        "capture frame",
                        bridge.HudReadyFrame());
+        }
+
+        exitCode = 1;
+    }
+
+    // 장면 준비 캡처의 결과다(준비되지 않은 원인은 hook이 Error로 남긴다).
+    if (sceneReadyCapture && !bridge.SceneReadyExitRequested()) {
+        if (bridge.SceneReadyFrame() != 0) {
+            Log::Error(LogSandboxHost,
+                       "The scene content was ready at frame {Ready} but the run ended before the "
+                       "capture frame",
+                       bridge.SceneReadyFrame());
         }
 
         exitCode = 1;
@@ -2202,7 +2277,9 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
     input.settingsEnabled = values.enabled;
     input.desktop = platform::QueryDesktopSessionState();
     const splash::SplashSkipReason reason = splash::DecideSplashVisibility(input);
-    if (reason != splash::SplashSkipReason::None) {
+    // 숨긴 창(--hidden-window — 자체 검사의 자식)은 시작 화면을 띄우지 않지만 시작 진행은 잰다.
+    const bool progressOnly = options.hiddenWindow && options.window;
+    if (reason != splash::SplashSkipReason::None && !progressOnly) {
         Log::Debug(LogSandboxHost, "The splash screen is not shown ({Reason})",
                    splash::SplashSkipReasonName(reason));
         return result;
@@ -2245,7 +2322,10 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
         }
 
         if (auto begun = splash::StartupProgress::Begin(allocator, startupDesc)) {
-            if (auto source = begun.Value().MakeSplashSource(allocator, textContext)) {
+            // 상태 소스는 SplashScreen::Show가 넘겨받아 해제한다. 띄우지 않으면 만들지 않는다.
+            if (progressOnly) {
+                desc.source = {};
+            } else if (auto source = begun.Value().MakeSplashSource(allocator, textContext)) {
                 desc.source = source.Value();
             } else {
                 Log::Warning(LogSandboxHost, "The splash screen shows no startup progress: {Error}",
@@ -2257,6 +2337,14 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
             Log::Debug(LogSandboxHost, "Startup progress is not reported: {Error}",
                        ErrorCodeName(begun.Error()));
         }
+    }
+
+    if (progressOnly) {
+        if (result.startup) {
+            result.startup.Value().Enter(splash::StartupStep::HostServices);
+        }
+
+        return result;
     }
 
     auto shown = splash::SplashScreen::Show(allocator, desc);
@@ -2495,15 +2583,17 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
 
 // 시작 화면 Shaders 단계(SplashScreen 8.3절 PG5 연결): 창 엔진 실행을 OpenGL ES로 띄운다(Windows
 // 쿠킹 프로필에 없는 형식이라 Development 공급자가 만든다 — 너겟 적중도 job으로 센다). 자식이
-// 남기는 "Startup shader preparation reported N of M"이 N = M > 0이어야 한다. 스플래시를 띄울 수
-// 없는 데스크톱(세션 끊김)이면 판정 불가다. 반환: 0 통과, 1 실패, 2 판정 불가.
+// 남기는 "Startup shader preparation reported N of M"이 N = M > 0이어야 한다. 그 쿠킹에는 이 형식의
+// 머티리얼도 없으므로 월드를 그리지 않는다(`--hud-only` — 기본 머티리얼의 묶음이 없으면 Fatal이다).
+// 스플래시를 띄울 수 없는 데스크톱(세션 끊김)이면 판정 불가다. 반환: 0 통과, 1 실패, 2 판정 불가.
 uint32 CheckStartupShaderStep() noexcept {
     if (platform::QueryDesktopSessionState() == platform::DesktopSessionState::Disconnected) {
         return 2;
     }
 
-    const platform::ProcessArgument arguments[] = {
-        {"--engine", 8}, {"--window", 8}, {"--frames", 8}, {"3", 1}, {"--graphics=opengl", 17}};
+    const platform::ProcessArgument arguments[] = {{"--engine", 8},           {"--window", 8},
+                                                   {"--frames", 8},           {"3", 1},
+                                                   {"--graphics=opengl", 17}, {"--hud-only", 10}};
     static char errorText[SelfTestOutputBytes];
     const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
     constexpr StringView Marker = "Startup shader preparation reported ";
@@ -2552,15 +2642,17 @@ uint32 CheckStartupShaderStep() noexcept {
 // 화면 비교 기준이다(RenderBase 8절 — backend 사이·기준 영상 대조): 채널 ±8, 어긋난 픽셀 2% 이하.
 constexpr uint32 WorldScreenChannelTolerance = 8;
 constexpr double WorldScreenMaxMismatchRatio = 0.02;
-// 화면 비율 캡처(50·150)가 100% 캡처와 적어도 이만큼 달라야 한다(비율이 실제로 적용됐는지 —
-// 측정 50% 0.73%, 150% 0.30%, 같은 비율의 두 경로는 0.003%).
-constexpr double WorldScreenMinScaledDifferenceRatio = 0.001;
-constexpr uint32 WorldScreenFrames = 60;
+// 설정(화면 비율, anti-aliasing 방식)을 바꾼 캡처가 바꾸기 전과 적어도 이만큼 달라야 한다(설정이
+// 실제로 적용됐는지 — 측정: 같은 설정 두 번은 byte까지 같고, 바꾼 것은 가장 작은 150%가 0.049%).
+constexpr double WorldScreenMinScaledDifferenceRatio = 0.0002;
+// 장면 내용이 준비된 프레임을 0으로 세어 찍는 프레임과, 준비를 기다리는 상한 프레임이다.
+constexpr uint32 WorldScreenFrame = 58;
+constexpr uint32 WorldScreenFrameLimit = 3600;
 // cut 잔상 0 대조의 어긋난 픽셀 비율 상한(같은 화면 — cut 프레임 preExposure 차이의 half 오차만
 // 허용, 측정 0%)과 cut 뒤 capture까지의 최소 프레임 수다.
 constexpr double WorldScreenExactMismatchRatio = 0.0001;
 constexpr uint64 WorldScreenFramesAfterCut = 2;
-static_assert(screen::ScreenPathCutFrame + WorldScreenFramesAfterCut < WorldScreenFrames,
+static_assert(screen::ScreenPathCutFrame + WorldScreenFramesAfterCut <= WorldScreenFrame,
               "the camera path cut must happen frames before the world screen capture");
 
 bool ReadWholeFile(const char* path, Array<uint8>& out) noexcept {
@@ -2616,8 +2708,9 @@ double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage&
 // (나) D3D12가 기준 영상(TestContent/Reference/WorldScene.png — 사람 확인)과 같은 기준 안인지 본다.
 // (다) 화면 비율(29.8절 RS6c): render.screen_percentage 50·150을 Forward+·Deferred로 찍어 두 경로가
 // 같은 기준 안이고 출력 크기가 창 크기(첫 capture)와 같은지, 창 크기를 바꾼 뒤(--resize-at-frame)
-// 50%를 두 경로로 찍어 같은지·크기가 바뀌었는지 본다. (라) TAA Main(29.9절 RS6d2 —
-// render.temporal_aa.upsampling 0): 100%·50%가 기본 TAA의 같은 비율 캡처와 다르고 두 경로가 같다.
+// 50%를 두 경로로 찍어 같은지·크기가 바뀌었는지 본다. (라) TAA(render.anti_aliasing.method 2 —
+// 기본은 TSR이다)와 TAA Main(29.9절 RS6d2 — render.temporal_aa.upsampling 0): TAA는 TSR과, Main은
+// TAA의 같은 비율 캡처와 다르고 두 경로가 같다.
 // (마) 카메라 시퀀스(29.9절 RS6d3 — --camera-path): rotate·fast는 정지와 다르고 두 경로가 같으며,
 // cut 뒤 화면은 cut-reference와 같다(cut 잔상 0).
 // 쿠킹이 없으면 NOT RUN(2), Vulkan 장치가 없으면 그 backend만 NOT RUN이다. 실패 수(0·1)를 돌려준다.
@@ -2648,7 +2741,7 @@ uint32 CheckWorldScreen() noexcept {
         const char* name;
         const char* argument;
         bool optional;
-        const char* settings[3];
+        const char* settings[4];
         usize compareTo;
         bool sameSizeAsFirst;
         bool resize;
@@ -2716,36 +2809,56 @@ uint32 CheckWorldScreen() noexcept {
          8,
          false,
          true},
-        // TAA Main(29.9절 RS6d2 — render.temporal_aa.upsampling 0): 100%는 기본 TAA(d3d12)와, 50%는
-        // 기본 TAA 50%(d3d12-sp50)와 달라야 하고(설정이 view에 닿았다는 증거) 각각 두 경로가 같다.
-        {"d3d12-taa-main",
+        // TAA(render.anti_aliasing.method 2)다. 100%는 기본인 TSR(d3d12)과, 50%는 TSR
+        // 50%(d3d12-sp50)와 달라야 한다.
+        {"d3d12-taa",
          "--graphics=d3d12",
          false,
-         {"--set=render.temporal_aa.upsampling=0", nullptr, nullptr},
+         {"--set=render.anti_aliasing.method=2", nullptr, nullptr},
          NoCompare,
          true,
          false},
+        {"d3d12-taa-sp50",
+         "--graphics=d3d12",
+         false,
+         {"--set=render.anti_aliasing.method=2", "--set=render.screen_percentage=50", nullptr},
+         NoCompare,
+         true,
+         false,
+         4},
+        // TAA Main(29.9절 RS6d2 — render.temporal_aa.upsampling 0): 100%는 d3d12-taa와, 50%는
+        // d3d12-taa-sp50과 달라야 하고(설정이 view에 닿았다는 증거) 각각 두 경로가 같다.
+        {"d3d12-taa-main",
+         "--graphics=d3d12",
+         false,
+         {"--set=render.anti_aliasing.method=2", "--set=render.temporal_aa.upsampling=0"},
+         NoCompare,
+         true,
+         false,
+         10},
         {"d3d12-taa-main-deferred",
          "--graphics=d3d12",
          false,
-         {"--set=render.temporal_aa.upsampling=0", "--set=render.path=1", nullptr},
-         10,
+         {"--set=render.anti_aliasing.method=2", "--set=render.temporal_aa.upsampling=0",
+          "--set=render.path=1"},
+         12,
          true,
          false},
         {"d3d12-taa-main-sp50",
          "--graphics=d3d12",
          false,
-         {"--set=render.temporal_aa.upsampling=0", "--set=render.screen_percentage=50", nullptr},
+         {"--set=render.anti_aliasing.method=2", "--set=render.temporal_aa.upsampling=0",
+          "--set=render.screen_percentage=50"},
          NoCompare,
          true,
          false,
-         4},
+         11},
         {"d3d12-taa-main-sp50-deferred",
          "--graphics=d3d12",
          false,
-         {"--set=render.temporal_aa.upsampling=0", "--set=render.screen_percentage=50",
-          "--set=render.path=1"},
-         12,
+         {"--set=render.anti_aliasing.method=2", "--set=render.temporal_aa.upsampling=0",
+          "--set=render.screen_percentage=50", "--set=render.path=1"},
+         14,
          true,
          false},
         // TAA 카메라 시퀀스(29.9절 RS6d3 — --camera-path): rotate·fast는 정지 d3d12와 달라야
@@ -2763,7 +2876,7 @@ uint32 CheckWorldScreen() noexcept {
          "--graphics=d3d12",
          false,
          {"--camera-path", "rotate", "--set=render.path=1"},
-         14,
+         16,
          true,
          false},
         {"d3d12-fast",
@@ -2777,7 +2890,7 @@ uint32 CheckWorldScreen() noexcept {
          "--graphics=d3d12",
          false,
          {"--camera-path", "fast", "--set=render.path=1"},
-         16,
+         18,
          true,
          false},
         {"d3d12-cut-reference",
@@ -2795,7 +2908,7 @@ uint32 CheckWorldScreen() noexcept {
          "--graphics=d3d12",
          false,
          {"--camera-path", "cut-reference", "--set=render.path=1"},
-         18,
+         20,
          true,
          false,
          NoCompare,
@@ -2806,7 +2919,7 @@ uint32 CheckWorldScreen() noexcept {
          "--graphics=d3d12",
          false,
          {"--camera-path", "cut", nullptr},
-         18,
+         20,
          true,
          false,
          NoCompare,
@@ -2817,7 +2930,7 @@ uint32 CheckWorldScreen() noexcept {
          "--graphics=d3d12",
          false,
          {"--camera-path", "cut", "--set=render.path=1"},
-         20,
+         22,
          true,
          false,
          NoCompare,
@@ -2827,7 +2940,10 @@ uint32 CheckWorldScreen() noexcept {
     constexpr usize BackendCount = sizeof(backends) / sizeof(backends[0]);
     char frames[24];
     FixedStringBuilder framesText{Span<char>(frames)};
-    (void)framesText.TryAppendFormat("{}", WorldScreenFrames);
+    (void)framesText.TryAppendFormat("{}", WorldScreenFrameLimit);
+    char captureFrames[24];
+    FixedStringBuilder captureFramesText{Span<char>(captureFrames)};
+    (void)captureFramesText.TryAppendFormat("{}", WorldScreenFrame);
     raster::DecodeResult first(allocator);
     // 찍힌 capture 경로다(compareTo 대조 — 없으면 빈 문자열).
     Array<String> captured(allocator);
@@ -2859,6 +2975,10 @@ uint32 CheckWorldScreen() noexcept {
             {backend.argument, StringView(backend.argument).ByteCount()},
             {"--capture", 9},
             {capture.CStr(), capture.View().ByteCount()},
+            // 비동기로 읽는 장면이 다 준비된 뒤부터 센다(부하에 따라 읽는 프레임 수가 달라도 같은
+            // 화면이다).
+            {"--capture-after-scene-ready", 27},
+            {captureFrames, captureFramesText.ByteCount()},
             {assignment.CStr(), assignment.View().ByteCount()}};
         constexpr usize FixedArgumentCount = sizeof(fixedArguments) / sizeof(fixedArguments[0]);
         // 더하는 인자: 설정 칸 전부와 --resize-at-frame 1이다.

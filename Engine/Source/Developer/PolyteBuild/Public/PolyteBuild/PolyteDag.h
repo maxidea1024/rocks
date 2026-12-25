@@ -1,0 +1,137 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
+#include <Core/Result.h>
+#include <PolyteBuild/PolyteClusterSet.h>
+
+// 메시 하나의 cluster 계층을 만든다(Docs/Design/Polyte 2.4절, UE FClusterDAG). 이웃한 cluster를
+// 묶어 절반으로 줄이는 일을 되풀이한다. 이웃 부분끼리 서로 다른 단계를 골라도 틈이 없다.
+namespace rocks {
+
+class WorkerScheduler;
+
+// 빌드 결과가 바뀌면 올린다(너겟 키 — 2.5절). MeshOptimizer 버전을 바꿔도 올린다.
+inline constexpr uint32 PolyteBuildVersion = 1;
+
+// 한 묶음의 cluster 수다. 목표로 나누면 상한을 넘지 않는다.
+inline constexpr uint32 PolyteGroupTargetClusters = 24;
+inline constexpr uint32 PolyteGroupMaxClusters = 32;
+
+// 루트 묶음의 부모 오차다. 어떤 화면에서도 부모를 고르지 않는다(UE 1e10).
+inline constexpr float PolyteRootError = 1.0e10f;
+
+// 섹션 번호의 상한이다(삼각형마다 uint16으로 둔다).
+inline constexpr uint32 PolyteMaxSections = 65536;
+
+// 메시의 정점이다. 정점 수는 positions.Size()다.
+struct PolyteSourceVertices {
+    Span<const Vec3> positions;
+    Span<const Vec3> normals;
+    // explicitTangents가 참일 때만 본다. 부호는 쌍법선의 것이다(±1).
+    Span<const Vec3> tangents;
+    Span<const float> binormalSigns;
+    // 채널 c의 정점 v는 texCoords[c × 정점 수 + v]다.
+    uint32 texCoordChannels = 0;
+    Span<const Vec2> texCoords;
+    // 비어 있으면 색이 없는 메시다.
+    Span<const Vec4> colors;
+};
+
+struct PolyteDagInput {
+    PolyteSourceVertices vertices;
+    Span<const uint32> indices;
+    // 삼각형마다의 섹션 번호다. 섹션이 다른 정점은 합치지 않으므로 섹션 경계가 남는다.
+    Span<const uint16> triangleSections;
+    bool explicitTangents = false;
+    // 거짓이면 UV를 섞지 않는다. 남은 정점은 원래 정점의 UV를 그대로 가진다.
+    bool lerpUvs = true;
+    // 줄이면서 잃은 넓이만큼 열린 경계를 바깥으로 민다. 멀리서 잎사귀가 사라지지 않게 한다.
+    bool preserveArea = false;
+    // 0보다 크면 오차를 (가장 긴 모서리 / 이 값)보다 작지 않게 한다. 모서리가 화면에서 길어지기
+    // 전에 자세한 단계를 고르게 할 때 쓴다(정점을 움직이는 머티리얼).
+    float maxEdgeLengthFactor = 0.0f;
+    // 묶음을 나눠 줄일 worker다. null이면 호출 스레드 혼자 한다. 결과는 같다.
+    WorkerScheduler* scheduler = nullptr;
+    // 임시 배열의 할당기다. null이면 결과의 할당기다. scheduler를 주면 여러 스레드가 함께
+    // 할당·해제할 수 있어야 한다.
+    Allocator* scratch = nullptr;
+};
+
+// 함께 줄이는 cluster 묶음이다.
+struct PolyteClusterGroup {
+    // PolyteDag::groupClusters 안 자식 목록의 자리다.
+    uint32 firstChild = 0;
+    uint32 childCount = 0;
+    // 줄여서 만든 cluster다(PolyteClusterSet::clusters 안에 이어져 있다). 루트는 0개다.
+    uint32 firstParent = 0;
+    uint32 parentCount = 0;
+    // 자식을 감싸는 구다.
+    PolyteSphere sphere;
+    // 부모의 lodSphere다. 자식의 lodSphere를 모두 감싼다.
+    PolyteSphere lodSphere;
+    // 부모의 lodError다. 자식의 lodError보다 작지 않다. 루트는 PolyteRootError다.
+    float parentLodError = 0.0f;
+    // 자식의 단계 가운데 가장 큰 것이다.
+    uint32 level = 0;
+    bool root = false;
+};
+
+// 계층 전체다. 묶음은 자식이 먼저 나오는 차례이고 루트 묶음이 끝에 모여 있다.
+//
+// 그릴 cluster를 고르는 규칙: cluster의 (lodSphere, lodError)는 충분히 작고 그 묶음의
+// (lodSphere, parentLodError)는 그렇지 않은 cluster를 그린다. 구와 오차가 위로 갈수록 줄지 않으므로
+// 어느 자리든 정확히 한 단계만 고른다. 잎보다 자세한 것은 없으므로 잎은 늘 충분히 작다고 본다(자른
+// 계층의 잎은 lodError가 0이 아니다).
+struct PolyteDag {
+    explicit PolyteDag(Allocator& allocator) noexcept
+        : set(allocator), groups(allocator), groupClusters(allocator) {
+    }
+
+    Span<const uint32> Children(const PolyteClusterGroup& group) const noexcept {
+        return groupClusters.View().Slice(group.firstChild, group.childCount);
+    }
+
+    PolyteClusterSet set;
+    Array<PolyteClusterGroup> groups;
+    Array<uint32> groupClusters;
+    // 잎 cluster의 상자와 넓이(cm²), 삼각형 수다. 상대 오차의 기준 길이에 쓴다.
+    Vec3 boxMin{};
+    Vec3 boxMax{};
+    double surfaceArea = 0.0;
+    uint32 leafTriangles = 0;
+    // 루트 cluster 수다. 1이 보통이다. 크면 멀리 있을 때에도 그만큼 그려야 한다.
+    uint32 rootClusters = 0;
+};
+
+// 계층을 만들지 못한 까닭이다.
+enum class PolyteDagIssue : uint8 {
+    None,
+    // 한 cluster에 섹션이 PolyteClusterMaxSections개를 넘게 모였다.
+    TooManyMaterials
+};
+
+// 메시의 계층을 만든다. 꼭짓점 둘이 같은 자리인 삼각형은 뺀다. 남는 삼각형이 없으면 빈 계층으로
+// 성공한다. 같은 입력이면 결과가 bit까지 같다.
+//
+// 스레드: 여러 스레드가 서로 다른 out으로 함께 불러도 된다.
+// 오류: 배열 크기가 맞지 않음, 정점 수를 넘는 index, 유한하지 않은 위치·속성이면 InvalidArgument,
+// 섹션이 지나치게 많으면 Unsupported(issue가 TooManyMaterials), 할당 실패는 그 오류다. 실패하면
+// out은 그대로다.
+//
+// 사용 예:
+//   PolyteDagInput input;
+//   input.vertices.positions = built.positions.View();
+//   input.vertices.normals = built.normals.View();
+//   input.indices = built.indices.View();
+//   input.triangleSections = sections.View();
+//   PolyteDag dag(allocator);
+//   PolyteDagIssue issue = PolyteDagIssue::None;
+//   if (auto done = BuildPolyteDag(input, dag, &issue); !done) { return done; }
+ROCKS_POLYTEBUILD_API Result<void> BuildPolyteDag(const PolyteDagInput& input, PolyteDag& out,
+                                                  PolyteDagIssue* issue = nullptr) noexcept;
+
+} // namespace rocks

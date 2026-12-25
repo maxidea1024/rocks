@@ -1,0 +1,103 @@
+#pragma once
+
+#include "../Private/NetWorldReplication.h"
+
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <NetBase/NetMemory.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/ObjectRefs.h>
+#include <TestSupport/NFailAllocator.h>
+#include <World/World.h>
+
+// 세션 없이 World 하나와 그 복제를 잇는 시험 도구다(Docs/Design/GameNetworking 6.23절).
+namespace rocks::net::test {
+
+// 살아 있는 동안 남은 NetGame 로그의 수를 센다.
+class GameLogCounter final : public RuntimeLogSink {
+public:
+    explicit GameLogCounter(Allocator& allocator) noexcept;
+
+    Result<void> Write(const LogEvent& event) noexcept override;
+
+    Result<void> Flush() noexcept override {
+        return Result<void>::Success();
+    }
+
+    uint32 warnings = 0;
+    uint32 errors = 0;
+
+private:
+    LogSystem logs_;
+    LogInstallScope installed_{logs_};
+};
+
+struct ServerWorld {
+    explicit ServerWorld(const NetServerReplicationDesc& desc = {}, bool open = true) noexcept;
+    ~ServerWorld();
+
+    // 복제를 연다.
+    Result<void> Open() noexcept;
+
+    NetServerReplication& Server() noexcept {
+        return replication->Replication();
+    }
+
+    void Frame() noexcept;
+    // NetSend가 하는 일이다.
+    void Send() noexcept;
+    // Send하고 connection에 패킷 하나를 보내 도착한 것으로 한다.
+    void Deliver(uint32 connection) noexcept;
+
+    ObjectHandle Spawn(TypeId type, bool replicated, ObjectHandle owner = {}) noexcept;
+    // 끝내지 않은 Actor다.
+    ObjectHandle SpawnDeferred(TypeId type, bool replicated, ObjectHandle owner = {}) noexcept;
+    Result<void> SetReplicated(ObjectHandle actor, bool replicated) noexcept;
+    Result<void> Stop(ObjectHandle actor, bool keepOnClients) noexcept;
+    Result<void> SetOwner(ObjectHandle actor, ObjectHandle owner) noexcept;
+    // 고리 검사를 거치지 않는다.
+    Result<void> WriteOwner(ObjectHandle actor, ObjectHandle owner) noexcept;
+    ObjectHandle OwnerOf(ObjectHandle actor) noexcept;
+    Result<void> Configure(ObjectHandle actor, NetFilterKind filter, bool keep) noexcept;
+    // Actor 안의 소유 객체다.
+    RootRef<Object> Item(ObjectHandle actor) noexcept;
+    Result<void> AddItem(ObjectHandle actor, ObjectHandle item) noexcept;
+    Result<void> RemoveItem(ObjectHandle actor, ObjectHandle item) noexcept;
+
+    NetObjectId Find(ObjectHandle object) noexcept {
+        return Server().Find(object);
+    }
+
+    bool Has(ObjectHandle object) noexcept {
+        return !Find(object).IsNull();
+    }
+
+    uint32 Connection(ObjectHandle actor) noexcept {
+        return Server().OwnerOf(Find(actor));
+    }
+
+    // 연결이 이 객체를 받는지다.
+    bool Reaches(uint32 connection, ObjectHandle actor) noexcept {
+        return Server().RecordState(connection, Find(actor)) != NetRecordState::None;
+    }
+
+    uint32 Connect() noexcept;
+
+    SystemAllocator allocator;
+    rocks::test::NFailAllocator failing{allocator};
+    // 복제가 쓰는 메모리만 실패시킨다.
+    ScopedNetAllocatorOverride netMemory{failing};
+    TypeRegistry types;
+    ModuleRegistration modules;
+    NetServerReplicationDesc desc;
+    UniquePtr<World> world;
+    UniquePtr<NetWorldReplication> replication;
+
+private:
+    uint32 itemCount_ = 0;
+    uint64 packet_ = 0;
+};
+
+} // namespace rocks::net::test

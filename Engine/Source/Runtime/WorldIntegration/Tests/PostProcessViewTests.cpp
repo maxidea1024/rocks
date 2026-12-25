@@ -285,6 +285,7 @@ TEST(PostProcessView_EveryOverrideIsCopied) {
     CHECK(post.histogramLogMax == initial.histogramLogMax);
     CHECK(post.ambientOcclusionMipBlend == initial.ambientOcclusionMipBlend);
     CHECK(post.reflectionMethod == initial.reflectionMethod);
+    CHECK(post.radia == initial.radia);
     CHECK(post.pathTracingSamplesPerPixel == initial.pathTracingSamplesPerPixel);
 }
 

@@ -1,9 +1,90 @@
 #include "StaticMeshLodInputs.h"
 
+#include <Core/Math/MathUtility.h>
 #include <Mesh/StaticMesh/StaticMeshSourceLod.h>
+#include <MeshTools/StaticMeshReduction.h>
 
-// 정적 메시 쿠킹 LOD 입력 선택(Docs/Design/MeshAnimationAssets 5.5.2절 5).
+// 정적 메시 쿠킹 LOD 입력 선택(Docs/Design/MeshAnimationAssets 5.5.2절 5·5.7.2절).
 namespace rocks::mesh_cook {
+
+namespace {
+
+namespace static_mesh_lod_inputs {
+
+// 섹션 정보 표에 lod의 섹션 groups개가 모두 있는지다.
+bool HasAllSections(Span<const MeshSectionInfoEntry> table, uint32 lod, uint32 groups) noexcept {
+    uint32 found = 0;
+    for (const MeshSectionInfoEntry& entry : table) {
+        const bool listed = entry.lod == static_cast<int32>(lod) && entry.section >= 0 &&
+                            static_cast<uint32>(entry.section) < groups;
+        found += listed ? 1 : 0;
+    }
+
+    return found == groups;
+}
+
+// 원본 LOD 번호가 lod인 입력의 번호다. 없으면 MeshNoIndex다.
+uint32 FindInput(Span<const LodInput> inputs, uint32 lod) noexcept {
+    for (usize index = 0; index < inputs.Size(); ++index) {
+        if (inputs[index].sourceLod == lod) {
+            return static_cast<uint32>(index);
+        }
+    }
+
+    return MeshNoIndex;
+}
+
+// 생성 LOD input이 무엇을 줄일지 정한다. 줄일 기준이 없으면 거짓이다.
+bool ChooseReductionBase(const StaticMesh& mesh, Span<const LodInput> inputs,
+                         LodInput& input) noexcept {
+    const StaticMeshSourceLod& lod = mesh.sourceLods[input.sourceLod];
+    if (!lod.hasSource && input.sourceLod == 0) {
+        return false;
+    }
+
+    // UE FStaticMeshBuilder::Build — 원본이 없으면 제 LOD를 기준으로 할 수 없다.
+    const uint32 last = lod.hasSource ? input.sourceLod : input.sourceLod - 1;
+    const uint32 wanted =
+        static_cast<uint32>(math::Clamp(lod.reduction.baseLod, int32{0}, static_cast<int32>(last)));
+    input.reduces = true;
+    if (wanted == input.sourceLod) {
+        return true;
+    }
+
+    input.reduceFrom = FindInput(inputs, wanted);
+    if (input.reduceFrom == MeshNoIndex) {
+        return false;
+    }
+
+    const LodInput& base = inputs[input.reduceFrom];
+    input.dataLod = base.dataLod;
+    input.baked = base.baked;
+    if (!lod.hasSource) {
+        input.build = base.build;
+    }
+
+    // 이 LOD의 섹션을 하나도 정하지 않은 메시(임포트 직후)는 기준 LOD의 섹션 정보를 이어받는다.
+    const uint32 groups = InputData(mesh, input).polygonGroupCount;
+    if (!HasAllSections(mesh.sectionInfo.View(), input.sectionLod, groups)) {
+        input.sectionLod = base.sectionLod;
+    }
+
+    return true;
+}
+
+} // namespace static_mesh_lod_inputs
+
+} // namespace
+
+bool IsReductionBase(Span<const LodInput> inputs, usize index) noexcept {
+    for (usize later = index + 1; later < inputs.Size(); ++later) {
+        if (inputs[later].reduceFrom == index) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName, Array<LodInput>& inputs,
                              Array<MeshCookWarning>* selection) noexcept {
@@ -11,7 +92,10 @@ Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName, Array<Lod
         const StaticMeshSourceLod& lod = mesh.sourceLods[index];
         LodInput input;
         input.sourceLod = index;
+        input.dataLod = index;
+        input.sectionLod = index;
         input.build = lod.build;
+        input.reduction = lod.reduction;
         input.screenSize = lod.screenSize.Resolve(profileName);
         const bool generated = IsStaticMeshLodGenerated(lod);
         if (generated && lod.hasBakedSource) {
@@ -22,8 +106,9 @@ Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName, Array<Lod
             input.build.recomputeNormals = false;
             input.build.recomputeTangents = false;
             input.build.generateLightmapUVs = false;
-        } else if (!lod.hasSource || generated) {
-            // 뺀 LOD·축소 없이 빌드한 LOD의 경고다(쿠킹 LOD 번호 — 뺀 LOD는 다음 쿠킹 LOD).
+        } else if (generated &&
+                   !static_mesh_lod_inputs::ChooseReductionBase(mesh, inputs.View(), input)) {
+            // 뺀 LOD의 경고다(쿠킹 LOD 번호 — 뺀 LOD는 다음 쿠킹 LOD).
             if (selection != nullptr) {
                 const MeshCookWarning warning{AssetDiagnosticCode::UnsupportedSetting,
                                               static_cast<uint32>(inputs.Size())};
@@ -32,9 +117,7 @@ Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName, Array<Lod
                 }
             }
 
-            if (!lod.hasSource) {
-                continue;
-            }
+            continue;
         }
 
         if (auto pushed = inputs.TryPushBack(input); !pushed) {
@@ -52,6 +135,23 @@ Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName, Array<Lod
     }
 
     return Result<void>::Success();
+}
+
+void WriteReductionKey(NuggetKeyWriter& writer, const LodInput& input) noexcept {
+    writer.WriteBool(input.reduces);
+    if (!input.reduces) {
+        return;
+    }
+
+    const MeshReductionSettings& reduction = input.reduction;
+    writer.WriteU32(input.reduceFrom);
+    writer.WriteU32(StaticMeshReductionVersion);
+    writer.WriteU32(static_cast<uint32>(reduction.terminationCriterion));
+    writer.WriteF32(reduction.percentTriangles);
+    writer.WriteU32(reduction.maxTriangles);
+    writer.WriteF32(reduction.percentVertices);
+    writer.WriteU32(reduction.maxVertices);
+    writer.WriteF32(reduction.weldingThreshold);
 }
 
 } // namespace rocks::mesh_cook

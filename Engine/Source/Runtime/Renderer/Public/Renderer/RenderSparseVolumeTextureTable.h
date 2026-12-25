@@ -78,7 +78,7 @@ struct RenderSparseVolumeTexture {
     float prefetchPercentageStepSize = 20.0f;
     float prefetchPercentageBias = 20.0f;
     // 스트리밍 소스다(빌린다 — 렌더러의 스트리밍 관리자가 OnRendererReleased를 부른다).
-    RenderSparseVolumeTextureStreamSource* streamSource = nullptr;
+    RenderStreamSource* streamSource = nullptr;
     RenderSparseVolumeTextureResidency residency = RenderSparseVolumeTextureResidency::RootOnly;
     Array<RenderSparseVolumeTextureFrame> frames;
 

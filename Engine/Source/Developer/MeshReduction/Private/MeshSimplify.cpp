@@ -1,0 +1,153 @@
+#include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
+#include <MeshReduction/MeshSimplify.h>
+#include <Platform/FloatingPointEnvironment.h>
+
+#include "MeshReductionRuntime.h"
+
+#include <meshoptimizer.h>
+
+namespace rocks {
+namespace {
+
+static_assert(MeshSimplifyVertexLocked == meshopt_SimplifyVertex_Lock);
+static_assert(MeshSimplifyVertexKeepSeam == meshopt_SimplifyVertex_Protect);
+
+bool ValidSimplifyInput(const MeshSimplifyInput& input) noexcept {
+    const usize vertexCount = input.positions.Size();
+    const usize attributeCount = input.attributeWeights.Size();
+    if (attributeCount > MeshSimplifyMaxAttributes ||
+        input.attributes.Size() != vertexCount * attributeCount ||
+        (!input.vertexFlags.IsEmpty() && input.vertexFlags.Size() != vertexCount) ||
+        !(input.maxError >= 0.0f)) {
+        return false;
+    }
+
+    for (const float weight : input.attributeWeights) {
+        if (!math::IsFinite(weight) || weight < 0.0f) {
+            return false;
+        }
+    }
+
+    for (const float value : input.attributes) {
+        if (!math::IsFinite(value)) {
+            return false;
+        }
+    }
+
+    return mesh_reduction::ValidMeshInput(input.positions, input.indices);
+}
+
+// 라이브러리가 위치를 나누는 길이다: 상자의 가장 긴 변. 가중치와 오차 단위를 cm로 맞출 때 쓴다.
+float LargestExtent(Span<const Vec3> positions) noexcept {
+    return positions.IsEmpty() ? 0.0f
+                               : meshopt_simplifyScale(mesh_reduction::PositionData(positions),
+                                                       positions.Size(), sizeof(Vec3));
+}
+
+struct SimplifyJob {
+    const MeshSimplifyInput* input = nullptr;
+    // 위치가 같은 정점이 함께 가지는 표시다(비어 있으면 표시가 없다).
+    Span<uint8> flags;
+    // 정점마다 위치가 같은 첫 정점이다(flags와 함께만 쓴다).
+    Span<uint32> positionOwner;
+    MeshSimplifyResult result;
+};
+
+// 위치가 같은 정점은 표시를 함께 가진다. 라이브러리는 한 위치의 정점들이 같은 표시를 갖기를 바란다.
+void ShareFlagsByPosition(SimplifyJob& job) noexcept {
+    const MeshSimplifyInput& input = *job.input;
+    if (job.flags.IsEmpty()) {
+        return;
+    }
+
+    meshopt_generatePositionRemap(job.positionOwner.Data(),
+                                  mesh_reduction::PositionData(input.positions),
+                                  input.positions.Size(), sizeof(Vec3));
+    for (uint8& flags : job.flags) {
+        flags = 0;
+    }
+
+    for (usize vertex = 0; vertex < job.flags.Size(); ++vertex) {
+        job.flags[job.positionOwner[vertex]] |= input.vertexFlags[vertex];
+    }
+
+    for (usize vertex = 0; vertex < job.flags.Size(); ++vertex) {
+        job.flags[vertex] = job.flags[job.positionOwner[vertex]];
+    }
+}
+
+void RunSimplify(void* context) noexcept {
+    SimplifyJob& job = *static_cast<SimplifyJob*>(context);
+    const MeshSimplifyInput& input = *job.input;
+    ShareFlagsByPosition(job);
+    const float extent = LargestExtent(input.positions);
+    const usize targetIndices =
+        math::Min(static_cast<usize>(input.targetTriangles) * 3, input.indices.Size());
+    if (extent <= 0.0f || targetIndices == input.indices.Size()) {
+        job.result.triangleCount = static_cast<uint32>(input.indices.Size() / 3);
+        return;
+    }
+
+    const uint8* const flags = job.flags.IsEmpty() ? nullptr : job.flags.Data();
+    float* const positions = &input.positions[0].x;
+    float error = 0.0f;
+    usize count = 0;
+    if (input.mode == MeshSimplifyMode::IgnoreTopology) {
+        // 이 함수만 상대 오차를 쓴다. 표시는 잠금만 본다.
+        for (uint8& value : job.flags) {
+            value &= MeshSimplifyVertexLocked;
+        }
+
+        count =
+            meshopt_simplifySloppy(input.indices.Data(), input.indices.Data(), input.indices.Size(),
+                                   positions, input.positions.Size(), sizeof(Vec3), flags,
+                                   targetIndices, input.maxError / extent, &error);
+        error *= extent;
+    } else {
+        const usize attributeCount = input.attributeWeights.Size();
+        unsigned int options = meshopt_SimplifyErrorAbsolute | meshopt_SimplifyErrorClamped;
+        options |= input.lockBorders ? meshopt_SimplifyLockBorder : 0u;
+        options |= input.mode == MeshSimplifyMode::CrossSeams ? meshopt_SimplifyPermissive : 0u;
+        options |= input.removeSmallParts ? meshopt_SimplifyPrune : 0u;
+        count = meshopt_simplifyWithUpdate(
+            input.indices.Data(), input.indices.Size(), positions, input.positions.Size(),
+            sizeof(Vec3), attributeCount != 0 ? input.attributes.Data() : nullptr,
+            attributeCount * sizeof(float), input.attributeWeights.Data(), attributeCount, flags,
+            targetIndices, input.maxError, options, &error);
+    }
+
+    job.result.triangleCount = static_cast<uint32>(count / 3);
+    job.result.error = error;
+}
+
+} // namespace
+
+Result<MeshSimplifyResult> SimplifyMesh(const MeshSimplifyInput& input) noexcept {
+    if (!ValidSimplifyInput(input)) {
+        return Result<MeshSimplifyResult>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    mesh_reduction::EnsureMeshOptimizerRuntime();
+    Array<uint8> flags(mesh_reduction::ReductionAllocator());
+    Array<uint32> owners(mesh_reduction::ReductionAllocator());
+    SimplifyJob job;
+    job.input = &input;
+    if (!input.vertexFlags.IsEmpty()) {
+        if (auto sized = flags.TryResize(input.vertexFlags.Size()); !sized) {
+            return Result<MeshSimplifyResult>::Failure(sized.Error());
+        }
+
+        if (auto sized = owners.TryResize(input.vertexFlags.Size()); !sized) {
+            return Result<MeshSimplifyResult>::Failure(sized.Error());
+        }
+
+        job.flags = flags.View();
+        job.positionOwner = owners.View();
+    }
+
+    platform::RunWithDeterministicFloatingPoint(&RunSimplify, &job);
+    return Result<MeshSimplifyResult>::Success(job.result);
+}
+
+} // namespace rocks

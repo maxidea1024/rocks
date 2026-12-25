@@ -1,5 +1,6 @@
 #include "TagsTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Core/Guid.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/NFailAllocator.h>

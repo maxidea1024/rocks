@@ -139,7 +139,8 @@ uint32 ClipTriangleToNear(const ClipPoint (&input)[SimpleTriangleVertices],
 
 // sprite 사각형(꼭짓점 넷 — 둘레 순, UV 넷)을 삼각형 둘로 붙인다. 할당 실패면 false다.
 bool PushSpriteQuad(Array<SimpleElementVertex>& out, const ClipPoint (&corners)[4],
-                    const float (&uvs)[4][2], float maskReference, uint32 color) noexcept {
+                    const float (&uvs)[4][2], float maskReference, float colorScale,
+                    uint32 color) noexcept {
     const uint32 order[SimpleQuadVertices] = {0, 1, 2, 0, 2, 3};
     if (!out.TryEnsureCapacity(out.Size() + SimpleQuadVertices)) {
         return false;
@@ -150,6 +151,7 @@ bool PushSpriteQuad(Array<SimpleElementVertex>& out, const ClipPoint (&corners)[
         vertex.texcoord[0] = uvs[corner][0];
         vertex.texcoord[1] = uvs[corner][1];
         vertex.texcoord[2] = maskReference;
+        vertex.texcoord[3] = colorScale;
         (void)out.TryPushBack(vertex);
     }
 
@@ -171,6 +173,17 @@ void SimpleElementViewVertices::Clear() noexcept {
 
 bool SimpleElementViewVertices::IsEmpty() const noexcept {
     return VertexCount() == 0;
+}
+
+bool SimpleElementViewVertices::HasVertices(
+    RenderSimpleElementCollection collection) const noexcept {
+    for (const SimpleElementBatch& batch : batches[static_cast<uint32>(collection)]) {
+        if (!batch.lines.IsEmpty() || !batch.triangles.IsEmpty() || !batch.sprites.IsEmpty()) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 uint32 SimpleElementViewVertices::VertexCount() const noexcept {
@@ -209,10 +222,11 @@ bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept {
         const bool finite = math::IsFinite(sprite.u0) && math::IsFinite(sprite.v0) &&
                             math::IsFinite(sprite.u1) && math::IsFinite(sprite.v1) &&
                             math::IsFinite(sprite.sizeX) && math::IsFinite(sprite.sizeY) &&
-                            math::IsFinite(sprite.maskReference);
+                            math::IsFinite(sprite.maskReference) &&
+                            math::IsFinite(sprite.colorScale);
         if (sprite.texture.IsNull() || !IsFiniteVector(sprite.position) || !finite ||
             !(sprite.sizeX > 0.0f) || !(sprite.sizeY > 0.0f) || sprite.maskReference < 0.0f ||
-            sprite.maskReference > 1.0f) {
+            sprite.maskReference > 1.0f || sprite.colorScale < 0.0f) {
             return false;
         }
     }
@@ -382,7 +396,8 @@ void BuildVertices(const RenderView& view, Span<const RenderSimpleElementSet> se
             const uint32 first = static_cast<uint32>(batch.sprites.Size());
             if (total + SimpleQuadVertices > maxVertices ||
                 !batch.spriteRuns.TryEnsureCapacity(batch.spriteRuns.Size() + 1) ||
-                !PushSpriteQuad(batch.sprites, corners, uvs, sprite.maskReference, color)) {
+                !PushSpriteQuad(batch.sprites, corners, uvs, sprite.maskReference,
+                                sprite.colorScale, color)) {
                 ++dropped;
                 continue;
             }
