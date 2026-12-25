@@ -72,7 +72,8 @@ struct PolyteFallbackInputs {
 //
 // 사용 예:
 //   PolyteFallbackRows fallbacks(allocator);
-//   (void)CollectPolyteFallbacks({&scene, &gpuScene, &meshes, &polyte, view.MeshRows(), true},
+//   (void)CollectPolyteFallbacks({&scene, &gpuScene, &meshes, &polyte, view.MeshRows().rows,
+//                                 true},
 //                                fallbacks);
 ROCKS_RENDERER_API Result<void> CollectPolyteFallbacks(const PolyteFallbackInputs& inputs,
                                                        PolyteFallbackRows& out) noexcept;

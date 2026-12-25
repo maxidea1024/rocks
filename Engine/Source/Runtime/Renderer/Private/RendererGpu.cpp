@@ -8579,9 +8579,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                          Span<const PolyteListTile>(&tile, 1));
                     }
 
-                    if (auto exported =
-                            ExportShadowCacheEntry(graph, buffers, shadowFrame, cachePlan, index,
-                                                   !terrainIncomplete && !meshesIncomplete);
+                    if (auto exported = ExportShadowCacheEntry(
+                            graph, buffers, shadowFrame, cachePlan, index,
+                            !terrainIncomplete && !meshesIncomplete && range.staticUndrawn == 0);
                         !exported) {
                         return exported;
                     }
@@ -8957,10 +8957,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         if (captureDraws.skipped != 0 && !radiaBatchLimitReported_) {
             radiaBatchLimitReported_ = true;
-            Log::Warning(LogRenderer,
-                         "Radia card captures skipped {Count} draws over the instance index limit; "
-                         "those surfaces are missing from the surface cache (reported once)",
-                         captureDraws.skipped);
+            Log::Warning(
+                LogRenderer,
+                "Radia card captures skipped {Count} instances over the instance index limit; "
+                "those surfaces are missing from the surface cache (reported once)",
+                captureDraws.skipped);
         }
 
         const uint32 captureSize =

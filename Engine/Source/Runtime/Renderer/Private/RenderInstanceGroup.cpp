@@ -144,7 +144,7 @@ bool SameBounds(const RenderLocalBounds& left, const RenderLocalBounds& right) n
 RenderInstanceGroup::RenderInstanceGroup(Allocator& allocator) noexcept
     : allocator_(&allocator), locals_(allocator), randoms_(allocator), customData_(allocator),
       generations_(allocator), occupied_(allocator), mirrored_(allocator), chunks_(allocator),
-      chunkDirty_(allocator), previous_(allocator), previousLocals_(allocator),
+      chunkDirty_(allocator), previous_(allocator), previousLocals_(allocator), moving_(allocator),
       changedSlots_(allocator), scratchBits_(allocator) {
 }
 
@@ -173,6 +173,7 @@ Result<void> RenderInstanceGroup::Reserve(const RenderInstanceGroupUpdate& updat
     ensure(scratchBits_, chunks * ScratchPlanes);
     ensure(previous_, moved);
     ensure(previousLocals_, keepsAll ? slots : 0u);
+    ensure(moving_, chunks);
     ensure(changedSlots_, previous_.Size() + moved + update.randomSlots.Size() +
                               update.customSlots.Size() + update.emptied.Size());
     return reserved;
@@ -307,12 +308,14 @@ RenderInstanceGroup::Changes RenderInstanceGroup::Apply(const RenderInstanceGrou
         allChangedFrame_ = frame;
         changes.shape = true;
         changes.materialInputs = true;
+        BuildMoving();
         return changes;
     }
 
     changes.shape = !update.transformSlots.IsEmpty() || !update.emptied.IsEmpty();
     changes.materialInputs = !update.randomSlots.IsEmpty() || !update.customSlots.IsEmpty();
     ApplySlots(update);
+    BuildMoving();
     return changes;
 }
 
@@ -486,6 +489,7 @@ void RenderInstanceGroup::Reset() noexcept {
     previous_.Clear();
     previousLocals_.Clear();
     previousAll_ = false;
+    moving_.Clear();
     changedSlots_.Clear();
     liveCount_ = 0;
     changedFrame_ = 0;
@@ -498,7 +502,8 @@ void RenderInstanceGroup::Reset() noexcept {
     localBounds_ = RenderLocalBounds{};
 }
 
-usize RenderInstanceGroup::FirstPreviousFrom(uint32 slot) const noexcept {
+const RenderInstanceGroup::PreviousMatrix*
+RenderInstanceGroup::FindPrevious(uint32 slot) const noexcept {
     usize low = 0;
     usize high = previous_.Size();
     while (low < high) {
@@ -510,13 +515,7 @@ usize RenderInstanceGroup::FirstPreviousFrom(uint32 slot) const noexcept {
         }
     }
 
-    return low;
-}
-
-const RenderInstanceGroup::PreviousMatrix*
-RenderInstanceGroup::FindPrevious(uint32 slot) const noexcept {
-    const usize at = FirstPreviousFrom(slot);
-    return at < previous_.Size() && previous_[at].slot == slot ? &previous_[at] : nullptr;
+    return low < previous_.Size() && previous_[low].slot == slot ? &previous_[low] : nullptr;
 }
 
 const RenderInstanceMatrix& RenderInstanceGroup::PreviousLocal(uint32 slot) const noexcept {
@@ -529,13 +528,24 @@ const RenderInstanceMatrix& RenderInstanceGroup::PreviousLocal(uint32 slot) cons
 }
 
 bool RenderInstanceGroup::IsMoving(uint32 slot) const noexcept {
-    return HasMoving() && !SameMatrix(PreviousLocal(slot), locals_[slot]);
+    return (MovingMask(slot / InstanceChunkSlots) >> (slot % InstanceChunkSlots) & 1u) != 0;
 }
 
-uint64 RenderInstanceGroup::MovingMask(uint32 chunk) const noexcept {
-    const uint32 firstSlot = chunk * InstanceChunkSlots;
-    uint64 moving = 0;
-    if (previousAll_) {
+void RenderInstanceGroup::BuildMoving() noexcept {
+    if (!HasMoving()) {
+        return;
+    }
+
+    const uint32 chunkCount = ChunkCount();
+    (void)moving_.TryResize(chunkCount);
+    for (uint32 chunk = 0; chunk < chunkCount; ++chunk) {
+        moving_[chunk] = 0;
+        if (!previousAll_) {
+            continue;
+        }
+
+        const uint32 firstSlot = chunk * InstanceChunkSlots;
+        uint64 moving = 0;
         for (uint64 left = occupied_[chunk]; left != 0; left &= left - 1) {
             const uint32 bit =
                 static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(left));
@@ -543,17 +553,14 @@ uint64 RenderInstanceGroup::MovingMask(uint32 chunk) const noexcept {
             moving |= SameMatrix(previousLocals_[slot], locals_[slot]) ? 0 : uint64{1} << bit;
         }
 
-        return moving;
+        moving_[chunk] = moving;
     }
 
-    for (usize at = FirstPreviousFrom(firstSlot);
-         at < previous_.Size() && previous_[at].slot - firstSlot < InstanceChunkSlots; ++at) {
-        const uint32 slot = previous_[at].slot;
-        moving |=
-            SameMatrix(previous_[at].local, locals_[slot]) ? 0 : uint64{1} << (slot - firstSlot);
+    for (const PreviousMatrix& moved : previous_) {
+        if (IsOccupied(moved.slot) && !SameMatrix(moved.local, locals_[moved.slot])) {
+            SetBit(moving_.View(), moved.slot, true);
+        }
     }
-
-    return moving & occupied_[chunk];
 }
 
 void RenderInstanceGroup::UpdateBounds(const RenderLocalBounds& meshBounds,

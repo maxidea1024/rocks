@@ -203,21 +203,40 @@ Result<void> SelectViewInstances(const RenderScene& scene, const RenderView& vie
                         });
 }
 
+Span<const RenderViewResult> ShadowDistanceViews(Span<const RenderViewResult> views,
+                                                 const ShadowViewGroup& group,
+                                                 const ShadowViewSetup& setup) noexcept {
+    switch (setup.kind) {
+    case ShadowViewKind::Cascade:
+        return views.Slice(setup.contextView, 1);
+    case ShadowViewKind::VoxelSun:
+        return Span<const RenderViewResult>();
+    default:
+        return views.Slice(group.firstView, group.viewCount);
+    }
+}
+
+Span<const RenderViewResult>
+ShadowInstanceDistanceViews(Span<const RenderViewResult> distanceViews) noexcept {
+    bool isMeasured = distanceViews.Size() <= MaxShadowCullCameras;
+    for (const RenderViewResult& result : distanceViews) {
+        isMeasured = isMeasured && result.view.projection == ViewProjection::Perspective;
+    }
+
+    return isMeasured ? distanceViews : Span<const RenderViewResult>();
+}
+
 Result<void> SelectShadowInstances(const RenderScene& scene, const ShadowViewSetup& setup,
                                    Span<const RenderViewResult> distanceViews,
                                    Span<const uint32> rows, WorkerScheduler& scheduler,
                                    Allocator& scratch, VisibleInstances& out) noexcept {
-    bool byDistance = !distanceViews.IsEmpty();
-    for (const RenderViewResult& result : distanceViews) {
-        byDistance = byDistance && result.view.projection == ViewProjection::Perspective;
-    }
-
+    const Span<const RenderViewResult> cameras = ShadowInstanceDistanceViews(distanceViews);
     return SelectChunks(
         scene, rows, scheduler, scratch, out,
-        [&setup, distanceViews, byDistance](const GroupCells& entry, const ChunkBox& box) noexcept {
-            bool inRange = !byDistance || !DependsOnViewDistance(entry.group->Values());
-            for (usize index = 0; index < distanceViews.Size() && !inRange; ++index) {
-                const RenderView& view = distanceViews[index].view;
+        [&setup, cameras](const GroupCells& entry, const ChunkBox& box) noexcept {
+            bool inRange = cameras.IsEmpty() || !DependsOnViewDistance(entry.group->Values());
+            for (usize index = 0; index < cameras.Size() && !inRange; ++index) {
+                const RenderView& view = cameras[index].view;
                 inRange = MayBeInRange(entry.group->Values(), box,
                                        entry.origin - view.cameraLocation, view.viewDistanceScale);
             }

@@ -165,7 +165,7 @@ view의 거리 배율은 `ViewConstants`의 빈 스칼라 하나(`instanceDrawDi
 | VolumetricFogVoxelize, TranslucencyVolumeMark | 보이는 chunk 목록 |
 | 물체별 반투명 그림자, inset 그림자 | 합친 경계로 그림자 하나 |
 | 편집 picking | GPU 행 → (장면 인스턴스 id, 자리). `editorPickInstanceIds_`의 행마다의 값에 자리를 더하고, 결과에 `instanceSlot`과 그린 때의 세대를 담는다 |
-| 편집 선택 외곽선, custom depth | 묶음 전체 |
+| 편집 선택 외곽선, custom depth | 묶음이 선택되거나 켜졌으면 보이는 chunk 모두 |
 | VCT 복셀화 | chunk마다 page와 겹치는지 보고 겹친 구간만 넣는다. 다시 그릴 영역도 바뀐 chunk의 상자만 표시한다. 행 단위 상태(`state.rows`)에 chunk를 더한다 |
 | path tracing | 인스턴스마다 TLAS 항목 하나. BLAS는 공유 |
 | 거리장(`DistanceFieldScene`), Radia(`RadiaScene`) | 인스턴스마다 물체 하나(UE와 같다). `objectOfRow_`와 `groupOfRow_`의 키를 (행, 자리)로 넓힌다. 수 상한은 그 장치의 기존 규칙이다. `affectDistanceFieldLighting`이 꺼진 묶음(grass 기본)은 넣지 않는다 |
@@ -202,7 +202,7 @@ view의 거리 배율은 `ViewConstants`의 빈 스칼라 하나(`instanceDrawDi
 | RSI1 | RenderData 형식, `RenderInstanceGroup`, 구간 할당기, GPU Scene 행과 버퍼 늘리기 | 장치 없는 시험 1–3 |
 | RSI2 | a: chunk 판정, chunk 목록 입력 묶음, candidate, 주 view·그림자·velocity. b: 묶음 테이블 바인딩, 머티리얼 공급, 거리로 버리기, HZB. c: 장치 self-test | 시험 4–6, 화면, 작은 `gpuSceneGrowthRows`로 버퍼를 늘리는 장치 self-test(늘기 전후 그림이 같음) |
 | RSI3 | 나머지 소비자(55.5절 테이블), picking | 소비자마다 시험, 화면 |
-| RSI4 | 측정(버퍼를 늘리는 두 프레임의 시간도 — 새 버퍼를 0으로 채우고 다음 프레임에 모든 행을 올린다), 기준을 넘으면 GPU 펼치기 | 측정값을 이 절에 적음 |
+| RSI4 | 측정(버퍼를 늘리는 두 프레임의 시간 — 새 버퍼를 0으로 채우고 다음 프레임에 모든 행을 올린다. 캐시를 그대로 쓰는 그림자 view가 정적 몫을 펼치는 시간 — 캐시 방식이 정해지기 전에 묶음을 만든다), 기준을 넘으면 GPU 펼치기 | 측정값을 이 절에 적음 |
 | TNR10 | 55.7절 | 시험 7 |
 
 1. 구간 할당기를 단순 참조 모형과 무작위 대조(겹침 없음, 격리 지킴, 합치기).

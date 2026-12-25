@@ -60,8 +60,8 @@ struct ROCKS_RENDERER_API VisibleInstances {
 };
 
 // 그릴 장면 행과, 그 가운데 묶음 행에서 그릴 부분이다. instances가 null이면 묶음은 모든 인스턴스를
-// 그린다. 행 목록(Span·Array·C 배열)에서 바로 만들 수 있다. 가리키는 목록은 이 값보다 오래 살아야
-// 한다.
+// 그린다. 행 목록(Span·C 배열, Array는 View())에서 바로 만들 수 있다. 가리키는 목록은 이 값보다
+// 오래 살아야 한다.
 struct DrawRows {
     DrawRows() noexcept = default;
 

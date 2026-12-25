@@ -487,8 +487,14 @@ Result<void> GpuScene::CollectTouched(const RenderScene& scene) noexcept {
 
 bool GpuScene::HasAllRows(const RenderScene& scene, uint32 sceneRow) const noexcept {
     const RenderInstanceGroup* group = scene.InstanceGroup(sceneRow);
-    return group != nullptr ? GroupRowsOf(sceneRow).count >= group->SlotCount()
-                            : GpuRowOf(sceneRow) != NoGpuSceneRow;
+    if (group == nullptr) {
+        return GpuRowOf(sceneRow) != NoGpuSceneRow;
+    }
+
+    // custom data 구간을 다시 받지 못한 동안에는 옛 값으로 그린다. 다 받은 것이 아니다.
+    const GpuInstanceGroupRows* held = groups_.Find(sceneRow);
+    return held != nullptr && held->rows.count >= group->SlotCount() &&
+           held->customDataCount == group->Values().customDataCount;
 }
 
 bool GpuScene::HoldsGroup(const RenderInstanceGroup& group, const GpuInstanceGroupRows& held,

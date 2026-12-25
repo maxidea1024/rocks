@@ -1,5 +1,6 @@
 #include "InstanceGroupBench.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/IntersectionOverlap.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Math/Rotator.h>
@@ -206,6 +207,59 @@ TEST(InstanceVisibility_KeepsEveryVisibleInstance) {
     CHECK(selected < ViewCount * ClusterScene::GroupCount * ClusterScene::Chunks / 2);
 }
 
+// worker마다의 몫이 묶음 중간에서 시작해도 같은 목록이다. chunk가 최소 batch의 세 배쯤이고 가운데에
+// 자리가 없는 묶음이 있다.
+TEST(InstanceVisibility_SplitsAcrossWorkers) {
+    constexpr uint32 ChunkCounts[] = {1500, 0, 7, 1700};
+    constexpr double Step = 100.0;
+    GroupBench bench(262144, 262144);
+    REQUIRE(bench.ready);
+    uint32 chunks = 0;
+    for (uint32 row = 0; row < 4; ++row) {
+        GroupUpdate update(bench.allocator, GroupId(row),
+                           GroupValues(ChunkCounts[row] * InstanceChunkSlots));
+        // chunk마다 하나씩, 묶음마다 다른 자리다.
+        for (uint32 chunk = 0; chunk < ChunkCounts[row]; ++chunk) {
+            update.Spawn(chunk * InstanceChunkSlots + row, GroupLocalAt(Step * chunk, 0.0, 0.0));
+        }
+
+        REQUIRE(bench.Add(GroupId(row), Mat4d::Identity(), update.View()));
+        chunks += ChunkCounts[row];
+    }
+
+    REQUIRE(chunks > 3 * render::InstanceVisibilityMinBatchChunks);
+    WorkerScheduler serial(bench.allocator);
+    WorkerScheduler parallel(bench.allocator);
+    WorkerSchedulerConfig config;
+    config.workerCount = 3;
+    REQUIRE(parallel.Start(config));
+    // 카메라는 X 100000에서 +X를 본다. 그 앞의 chunk만 보인다.
+    const RenderView view = render::MakeRenderView(ViewAt(Vec3d(100000.0, 0.0, 0.0))).Value();
+    const uint32 rows[] = {0, 1, 2, 3};
+    VisibleInstances one(bench.allocator);
+    VisibleInstances many(bench.allocator);
+    REQUIRE(render::SelectViewInstances(bench.scene, view, rows, serial, bench.allocator, one));
+    REQUIRE(render::SelectViewInstances(bench.scene, view, rows, parallel, bench.allocator, many));
+    REQUIRE(one.groups.Size() == 4 && many.groups.Size() == 4);
+    CHECK(one.groups[0].chunkCount > 400 && one.groups[0].chunkCount < 600);
+    CHECK(one.groups[1].chunkCount == 0 && one.groups[2].chunkCount == 0);
+    CHECK(one.groups[3].chunkCount > 600 && one.groups[3].chunkCount < 800);
+    REQUIRE(one.chunks.Size() == many.chunks.Size());
+    bool same = true;
+    for (usize group = 0; group < one.groups.Size(); ++group) {
+        same = same && one.groups[group].row == many.groups[group].row &&
+               one.groups[group].firstChunk == many.groups[group].firstChunk &&
+               one.groups[group].chunkCount == many.groups[group].chunkCount;
+    }
+
+    for (usize chunk = 0; chunk < one.chunks.Size(); ++chunk) {
+        same = same && one.chunks[chunk].chunk == many.chunks[chunk].chunk &&
+               one.chunks[chunk].firstInstance == many.chunks[chunk].firstInstance;
+    }
+
+    CHECK(same);
+}
+
 // 자리 64개씩 X 0과 X 10000에 모인 묶음이다.
 bool AddTwoClusters(GroupBench& bench, const RenderInstanceGroupValues& distances) noexcept {
     RenderInstanceGroupValues values = distances;
@@ -336,6 +390,42 @@ TEST(InstanceVisibility_ShadowsUseTheirViews) {
     CHECK(count(0, 0) == 64);
     views[0].view.projection = render::ViewProjection::Orthographic;
     CHECK(count(0, 1) == 64);
+}
+
+// 그림자의 거리를 재는 화면은 종류마다 정해져 있고, 상수에 담지 못하는 묶음은 거리로 빼지 않는다.
+TEST(InstanceVisibility_ShadowDistanceViews) {
+    SystemAllocator allocator;
+    Array<render::RenderViewResult> views(allocator);
+    for (usize index = 0; index < render::MaxShadowCullCameras + 2; ++index) {
+        REQUIRE(views.TryEmplaceBack(allocator));
+        views[index].view = render::MakeRenderView(ViewAt(Vec3d())).Value();
+    }
+
+    render::ShadowViewGroup group;
+    group.firstView = 1;
+    group.viewCount = render::MaxShadowCullCameras;
+    ShadowViewSetup setup;
+    setup.contextView = 2;
+    const auto measured = [&](render::ShadowViewKind kind) noexcept {
+        setup.kind = kind;
+        return render::ShadowDistanceViews(views.View(), group, setup);
+    };
+    const Span<const render::RenderViewResult> own = measured(render::ShadowViewKind::Cascade);
+    CHECK(own.Size() == 1 && own.Data() == &views[2]);
+    CHECK(measured(render::ShadowViewKind::VoxelSun).IsEmpty());
+    for (const render::ShadowViewKind kind :
+         {render::ShadowViewKind::Spot, render::ShadowViewKind::PointFace,
+          render::ShadowViewKind::Object}) {
+        const Span<const render::RenderViewResult> all = measured(kind);
+        CHECK(all.Size() == render::MaxShadowCullCameras && all.Data() == &views[1]);
+        CHECK(render::ShadowInstanceDistanceViews(all).Size() == render::MaxShadowCullCameras);
+    }
+
+    group.viewCount = render::MaxShadowCullCameras + 1;
+    CHECK(render::ShadowInstanceDistanceViews(measured(render::ShadowViewKind::Spot)).IsEmpty());
+    group.viewCount = 2;
+    views[2].view.projection = render::ViewProjection::Orthographic;
+    CHECK(render::ShadowInstanceDistanceViews(measured(render::ShadowViewKind::Spot)).IsEmpty());
 }
 
 // 거리에 따라 깊이가 달라지는 묶음과 움직일 수 있는 묶음은 그림자 캐시에 담지 않는다.

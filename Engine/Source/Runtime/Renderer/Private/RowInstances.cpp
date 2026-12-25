@@ -1,6 +1,5 @@
 #include "RowInstances.h"
 
-#include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/InstanceBatches.h>
@@ -69,10 +68,10 @@ uint32 RowInstances::Count(InstanceFacing facing) const noexcept {
     return count;
 }
 
-Result<void> RowInstances::Append(InstanceFacing facing, uint32 limit, uint32 candidateGroup,
+Result<void> RowInstances::Append(InstanceFacing facing, uint32 count, uint32 candidateGroup,
                                   Array<uint32>& indices,
                                   Array<uint32>* candidates) const noexcept {
-    uint32 left = math::Min(limit, Count(facing));
+    uint32 left = count;
     if (auto reserved = indices.TryEnsureCapacity(indices.Size() + left); !reserved) {
         return reserved;
     }

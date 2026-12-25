@@ -128,7 +128,9 @@ public:
     bool IsMoving(uint32 slot) const noexcept;
 
     // chunk에서 이 프레임에 움직인 자리의 bit다(IsMoving과 같은 답이다).
-    uint64 MovingMask(uint32 chunk) const noexcept;
+    uint64 MovingMask(uint32 chunk) const noexcept {
+        return HasMoving() ? moving_[chunk] : 0;
+    }
 
     // 이 프레임에 움직인 자리가 있을 수 있는가다.
     bool HasMoving() const noexcept {
@@ -190,8 +192,8 @@ private:
     void UpdateChunk(uint32 chunk, const BoxSphereBounds<double>& mesh,
                      const Mat4d& linearToWorld) noexcept;
     void MergeChunks() noexcept;
-    // previous_에서 자리 번호가 slot 이상인 첫 항목의 번호다.
-    usize FirstPreviousFrom(uint32 slot) const noexcept;
+    // 갱신을 적용한 뒤 움직인 자리의 bit를 구한다.
+    void BuildMoving() noexcept;
     const PreviousMatrix* FindPrevious(uint32 slot) const noexcept;
     const char* AllViolation(const RenderInstanceGroupUpdate& update) noexcept;
     const char* SlotsViolation(const RenderInstanceGroupUpdate& update) noexcept;
@@ -212,6 +214,8 @@ private:
     Array<PreviousMatrix> previous_;
     Array<RenderInstanceMatrix> previousLocals_;
     bool previousAll_ = false;
+    // chunk마다 이 프레임에 움직인 자리의 bit다. HasMoving()일 때만 뜻이 있다.
+    Array<uint64> moving_;
     Array<uint32> changedSlots_;
     // Violation이 자리 중복을 보는 bit다.
     Array<uint64> scratchBits_;

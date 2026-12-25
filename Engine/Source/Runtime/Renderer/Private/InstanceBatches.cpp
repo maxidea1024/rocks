@@ -526,13 +526,14 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             const BatchEntry& entry = entries[index];
             const RowInstances drawn(scene, gpuScene, rows.instances, entry.sceneRow,
                                      entry.candidate, movingOnly);
+            const uint32 count = math::Min(left, entry.count);
             if (auto appended =
-                    drawn.Append(entry.facing, left, candidateGroup, indices, candidates);
+                    drawn.Append(entry.facing, count, candidateGroup, indices, candidates);
                 !appended) {
                 return Result<uint32>::Failure(appended.Error());
             }
 
-            left -= math::Min(left, entry.count);
+            left -= count;
         }
 
         begin = end;

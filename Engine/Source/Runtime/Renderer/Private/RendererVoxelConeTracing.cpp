@@ -1324,7 +1324,7 @@ Result<void> RendererGpu::BuildVoxelMaterialBatches(
         if (appended.Value() != 0 && !voxelBatchLimitReported_) {
             voxelBatchLimitReported_ = true;
             Log::Warning(LogRenderer,
-                         "Voxel material batches skipped {Count} draws over the instance index "
+                         "Voxel material batches skipped {Count} instances over the instance index "
                          "limit; those voxels use gray albedo",
                          appended.Value());
         }

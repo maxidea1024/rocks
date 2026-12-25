@@ -274,6 +274,9 @@ struct ShadowViewBatches {
     uint32 materialOffset = 0;
     uint32 materialCount = 0;
     uint32 materialStaticCount = 0;
+    // InstanceIndices 상한 때문에 정적 몫에서 빠진 인스턴스 수다. 0이 아니면 캐시를 다시 쓰지
+    // 않는다.
+    uint32 staticUndrawn = 0;
     // 이 view의 정적 시전 서명(ShadowFrame::staticCasters 안의 범위)이다.
     uint32 staticCasterOffset = 0;
     uint32 staticCasterCount = 0;
@@ -1419,7 +1422,7 @@ private:
     uint32 lastShadowDroppedObjects_ = 0;
     // capture 묶음 atlas 넘침을 알렸는가(렌더러마다 Warning 한 번 — 53.3절)다.
     bool captureShadowOverflowLogged_ = false;
-    // 직전 프레임의 그림자 묶음 생략 수다(InstanceIndices 상한 — 바뀔 때 Error 한 번).
+    // 직전 프레임에 그리지 못한 그림자 인스턴스 수다(InstanceIndices 상한 — 바뀔 때 Error 한 번).
     uint32 lastShadowUndrawn_ = 0;
     // 직전 프레임의 광원 데이터 상한으로 뺀 그림자 수다(바뀔 때 Warning 한 번).
     uint32 lastShadowOverLimit_ = 0;

@@ -26,6 +26,7 @@ class WorkerScheduler;
 namespace rocks::render {
 
 struct RenderViewResult;
+struct ShadowViewGroup;
 struct ShadowViewSetup;
 
 // ParallelFor batch 하나의 최소 chunk 수다.
@@ -44,8 +45,22 @@ ROCKS_RENDERER_API Result<void> SelectViewInstances(const RenderScene& scene,
                                                     WorkerScheduler& scheduler, Allocator& scratch,
                                                     VisibleInstances& out) noexcept;
 
-// 그림자 view setup에 그림자를 드리우는 chunk를 고른다. 거리는 distanceViews 가운데 하나라도 범위
-// 안이면 남긴다. distanceViews가 비었거나 직교 view가 있으면 거리를 보지 않는다. 나머지는
+// 그림자 상수에 담는 카메라 수의 상한이다.
+inline constexpr usize MaxShadowCullCameras = 4;
+
+// 그림자 view setup에서 물체의 그리기 거리를 재는 화면이다(53.5절). cascade는 자기 view, VoxelSun은
+// 없음(voxel 주입은 view와 무관하다), 나머지는 묶음의 view 전부다. views는 Renderer::Views()다.
+ROCKS_RENDERER_API Span<const RenderViewResult>
+ShadowDistanceViews(Span<const RenderViewResult> views, const ShadowViewGroup& group,
+                    const ShadowViewSetup& setup) noexcept;
+
+// distanceViews 가운데 인스턴스마다의 거리를 재는 화면이다. CPU 판정과 그림자 상수가 같은 답을
+// 쓴다. MaxShadowCullCameras보다 많거나 직교 view가 있으면 비어 있고, 그때는 거리로 빼지 않는다.
+ROCKS_RENDERER_API Span<const RenderViewResult>
+ShadowInstanceDistanceViews(Span<const RenderViewResult> distanceViews) noexcept;
+
+// 그림자 view setup에 그림자를 드리우는 chunk를 고른다. 거리는 ShadowInstanceDistanceViews
+// (distanceViews) 가운데 하나라도 범위 안이면 남기고, 그것이 비었으면 보지 않는다. 나머지는
 // SelectViewInstances와 같다.
 ROCKS_RENDERER_API Result<void>
 SelectShadowInstances(const RenderScene& scene, const ShadowViewSetup& setup,

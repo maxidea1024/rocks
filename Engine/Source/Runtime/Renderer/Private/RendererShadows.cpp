@@ -389,8 +389,6 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         }
 
         const uint32 excluded = ExcludedShadowCasterFlags(setup.kind);
-        // 그리기 거리를 보는 view다(53.5절): cascade는 자기 view, local은 묶음의 view 전부,
-        // VoxelSun은 없다(voxel 주입은 view와 무관하다).
         const ShadowViewGroup& distanceGroup = shadows_.groups[setup.group];
         // 이 그림자를 보는 화면이다: cascade와 VoxelSun은 자기 view, 나머지는 묶음의 view 전부다.
         const bool ownView =
@@ -399,7 +397,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             ownView ? Views().Slice(setup.contextView, 1)
                     : Views().Slice(distanceGroup.firstView, distanceGroup.viewCount);
         const Span<const RenderViewResult> distanceViews =
-            setup.kind == ShadowViewKind::VoxelSun ? Span<const RenderViewResult>() : shadowViews;
+            ShadowDistanceViews(Views(), distanceGroup, setup);
         const Array<uint32>* source = &candidates;
         if (setup.kind == ShadowViewKind::PointFace) {
             if (!pointReady || pointRow != setup.lightRow) {
@@ -511,6 +509,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
                 undrawn += appended.Value();
                 if (part == 0) {
+                    range.staticUndrawn += appended.Value();
                     staticCount = static_cast<uint32>(shadows_.batches.Size()) - offset;
                 }
             }

@@ -48,9 +48,10 @@ public:
     // 그릴 인스턴스 수다. 낱개 행은 늘 Any로 센다.
     uint32 Count(InstanceFacing facing) const noexcept;
 
-    // 앞에서부터 많아야 limit개의 GPU 행을 indices 끝에 붙인다. candidates가 있으면 후보 번호 |
-    // candidateGroup을 나란히 붙인다. 오류: 할당 실패(둘 다 그대로).
-    Result<void> Append(InstanceFacing facing, uint32 limit, uint32 candidateGroup,
+    // 앞에서부터 count개의 GPU 행을 indices 끝에 붙인다. count는 Count(facing)을 넘지 않는다(다시
+    // 세지 않는다). candidates가 있으면 후보 번호 | candidateGroup을 나란히 붙인다. 오류: 할당
+    // 실패(둘 다 그대로).
+    Result<void> Append(InstanceFacing facing, uint32 count, uint32 candidateGroup,
                         Array<uint32>& indices, Array<uint32>* candidates) const noexcept;
 
 private:
