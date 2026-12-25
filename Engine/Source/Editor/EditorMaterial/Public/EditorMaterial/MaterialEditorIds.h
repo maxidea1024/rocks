@@ -89,6 +89,19 @@ inline constexpr Guid MaterialEditorCreateComponentMaskCommand{MaterialEditorCom
 // 고른 노드 하나의 종류를 즐겨 찾는 노드에 넣고 뺀다(13.4절 MED69). 읽기 전용 창에서도 된다.
 inline constexpr Guid MaterialEditorAddToFavoritesCommand{MaterialEditorCommandDomain, 32};
 inline constexpr Guid MaterialEditorRemoveFromFavoritesCommand{MaterialEditorCommandDomain, 33};
+// Preview State다(14.3절 — UE QualityLevel_*·FeatureLevel_*). 고른 품질과 기능 등급에서 쓰이지 않는
+// 노드를 흐리게 한다. 품질 다섯과 등급 넷은 저마다 하나만 고른다.
+inline constexpr Guid MaterialEditorQualityAllCommand{MaterialEditorCommandDomain, 34};
+inline constexpr Guid MaterialEditorQualityEpicCommand{MaterialEditorCommandDomain, 35};
+inline constexpr Guid MaterialEditorQualityHighCommand{MaterialEditorCommandDomain, 36};
+inline constexpr Guid MaterialEditorQualityMediumCommand{MaterialEditorCommandDomain, 37};
+inline constexpr Guid MaterialEditorQualityLowCommand{MaterialEditorCommandDomain, 38};
+inline constexpr Guid MaterialEditorTierAllCommand{MaterialEditorCommandDomain, 39};
+inline constexpr Guid MaterialEditorTierMobileCommand{MaterialEditorCommandDomain, 40};
+inline constexpr Guid MaterialEditorTierSm5Command{MaterialEditorCommandDomain, 41};
+inline constexpr Guid MaterialEditorTierSm6Command{MaterialEditorCommandDomain, 42};
+// 정적 스위치의 값이 고르지 않는 쪽의 노드도 흐리게 할지다(토글 — UE Hide Disabled).
+inline constexpr Guid MaterialEditorHideDisabledCommand{MaterialEditorCommandDomain, 43};
 
 // 키로 노드를 만드는 명령 셋이다(9.2절 MEN4 — UE FMaterialEditorSpawnNodeCommands, 부모 없음). 키를
 // 누른 채 그래프를 클릭하면 노드가 생긴다. 명령은 어느 목록에도 매핑하지 않는다. 단축키 표에서
@@ -111,6 +124,11 @@ inline constexpr StringView MaterialEditorLiveUpdateSection = "LiveUpdateOptions
 inline constexpr StringView MaterialEditorCleanGraphMenuName =
     "AssetEditor.MaterialEditor.ToolBar.CleanGraph";
 inline constexpr StringView MaterialEditorCleanGraphSection = "General";
+inline constexpr StringView MaterialEditorPreviewStateMenuName =
+    "AssetEditor.MaterialEditor.ToolBar.PreviewState";
+inline constexpr StringView MaterialEditorPreviewQualitySection = "MaterialEditorQualityPreview";
+inline constexpr StringView MaterialEditorPreviewTierSection = "MaterialEditorFeaturePreview";
+inline constexpr StringView MaterialEditorPreviewSwitchSection = "StaticSwitchPreview";
 inline constexpr StringView MaterialEditorHideUnrelatedMenuName =
     "AssetEditor.MaterialEditor.ToolBar.HideUnrelatedOptions";
 inline constexpr StringView MaterialEditorHideUnrelatedSection = "OptionsSection";

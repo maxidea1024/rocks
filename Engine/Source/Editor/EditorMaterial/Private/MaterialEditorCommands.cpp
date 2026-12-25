@@ -235,6 +235,91 @@ ui::CommandAction MaterialUnrelatedOptionAction(const WeakPtr<MaterialGraphTools
             })};
 }
 
+// Preview State의 값 하나다. 품질과 기능 등급은 고르고 Hide Disabled는 뒤집는다.
+struct PreviewStateQuality {
+    Guid command;
+    material::MaterialQualityLevel quality;
+};
+
+constexpr PreviewStateQuality PreviewStateQualities[] = {
+    {MaterialEditorQualityAllCommand, material::MaterialQualityLevel::None},
+    {MaterialEditorQualityEpicCommand, material::MaterialQualityLevel::Epic},
+    {MaterialEditorQualityHighCommand, material::MaterialQualityLevel::High},
+    {MaterialEditorQualityMediumCommand, material::MaterialQualityLevel::Medium},
+    {MaterialEditorQualityLowCommand, material::MaterialQualityLevel::Low},
+};
+
+struct PreviewStateTier {
+    Guid command;
+    MaterialPreviewTier tier;
+};
+
+constexpr PreviewStateTier PreviewStateTiers[] = {
+    {MaterialEditorTierAllCommand, MaterialPreviewTier::All},
+    {MaterialEditorTierMobileCommand, MaterialPreviewTier::Mobile},
+    {MaterialEditorTierSm5Command, MaterialPreviewTier::Sm5},
+    {MaterialEditorTierSm6Command, MaterialPreviewTier::Sm6},
+};
+
+// apply(state)로 고르고 isOn(state)로 체크를 정한다.
+template <typename Apply, typename IsOn>
+ui::CommandAction MaterialPreviewStateAction(const WeakPtr<MaterialGraphTools>& weak, Apply apply,
+                                             IsOn isOn) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([weak, apply]() noexcept {
+                if (const SharedPtr<MaterialGraphTools> tools = LockGraphTools(weak)) {
+                    apply(tools->PreviewState());
+                }
+            }),
+            .canExecute = Delegate<bool()>::CreateLambda(
+                [weak]() noexcept { return static_cast<bool>(LockGraphTools(weak)); }),
+            .isChecked = Delegate<bool()>::CreateLambda([weak, isOn]() noexcept {
+                const SharedPtr<MaterialGraphTools> tools = LockGraphTools(weak);
+                return tools && isOn(tools->PreviewState().Choice());
+            })};
+}
+
+Result<void> MapPreviewStateCommands(ui::CommandList& list,
+                                     const WeakPtr<MaterialGraphTools>& tools) noexcept {
+    for (const PreviewStateQuality& row : PreviewStateQualities) {
+        const material::MaterialQualityLevel quality = row.quality;
+        if (auto mapped = list.Map(
+                row.command,
+                MaterialPreviewStateAction(
+                    tools,
+                    [quality](MaterialPreviewState& state) noexcept { state.SetQuality(quality); },
+                    [quality](const MaterialGraphChoice& choice) noexcept {
+                        return choice.quality == quality;
+                    }));
+            !mapped) {
+            return mapped;
+        }
+    }
+
+    for (const PreviewStateTier& row : PreviewStateTiers) {
+        const MaterialPreviewTier tier = row.tier;
+        if (auto mapped = list.Map(
+                row.command,
+                MaterialPreviewStateAction(
+                    tools, [tier](MaterialPreviewState& state) noexcept { state.SetTier(tier); },
+                    [tier](const MaterialGraphChoice& choice) noexcept {
+                        return choice.tier == tier;
+                    }));
+            !mapped) {
+            return mapped;
+        }
+    }
+
+    return list.Map(MaterialEditorHideDisabledCommand,
+                    MaterialPreviewStateAction(
+                        tools,
+                        [](MaterialPreviewState& state) noexcept {
+                            state.SetHidesDisabled(!state.Choice().followsStaticSwitches);
+                        },
+                        [](const MaterialGraphChoice& choice) noexcept {
+                            return choice.followsStaticSwitches;
+                        }));
+}
+
 // Clean Graph와 Hide Unrelated의 명령을 매핑한다.
 Result<void> MapGraphToolCommands(ui::CommandList& list,
                                   const WeakPtr<MaterialGraphTools>& tools) noexcept {
@@ -400,6 +485,10 @@ Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
 
     if (mapped) {
         mapped = MapGraphToolCommands(list, targets.tools);
+    }
+
+    if (mapped) {
+        mapped = MapPreviewStateCommands(list, targets.tools);
     }
 
     if (mapped) {

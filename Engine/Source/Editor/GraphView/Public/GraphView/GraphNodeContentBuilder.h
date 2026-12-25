@@ -34,6 +34,8 @@ struct GraphNodeContentInput {
     const GraphNodeBodySource* bodies = nullptr;
     // 본문을 가질 수 있는 노드에 눈 단추를 둘지다.
     bool previewsNodes = false;
+    // 편집기가 쓰이지 않는다고 한 노드다(GraphCanvas::SetUnusedNodes).
+    bool unused = false;
 };
 
 // 노드 하나의 그릴 내용을 만든다(Docs/Design/NodeGraph 11.4절 NG5b "보일 핀"). 핀 순서는 서술 핀

@@ -113,13 +113,13 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), defaultVisuals_(allocator),
       diagnostics_(allocator), nodes_(allocator), dirtyNodes_(allocator), edgeOps_(allocator),
       loggedPinFailures_(allocator), staleWireNodes_(allocator), staleLookNodes_(allocator),
-      fadedItems_(allocator), states_(allocator), gridLines_(allocator), selection_(allocator),
-      preview_(allocator), commentSelection_(allocator), commentPreview_(allocator),
-      shownSelection_(allocator), dragNodes_(allocator), dragComments_(allocator),
-      connectPins_(allocator), connectChecks_(allocator), connectMessages_(allocator),
-      connectTexts_(allocator), connectDimmed_(allocator), menuPins_(allocator),
-      menuEntries_(allocator), contextLinks_(allocator), contextLinkNodes_(allocator),
-      contextBreakLabels_(allocator), contextJumpLabels_(allocator),
+      fadedItems_(allocator), unusedNodes_(allocator), states_(allocator), gridLines_(allocator),
+      selection_(allocator), preview_(allocator), commentSelection_(allocator),
+      commentPreview_(allocator), shownSelection_(allocator), dragNodes_(allocator),
+      dragComments_(allocator), connectPins_(allocator), connectChecks_(allocator),
+      connectMessages_(allocator), connectTexts_(allocator), connectDimmed_(allocator),
+      menuPins_(allocator), menuEntries_(allocator), contextLinks_(allocator),
+      contextLinkNodes_(allocator), contextBreakLabels_(allocator), contextJumpLabels_(allocator),
       contextStraightenLabels_(allocator), selectionScratch_(allocator),
       platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
     SetClipToBounds(true);
@@ -269,6 +269,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     model_ = SharedPtr<GraphViewModel>();
     states_.Clear();
     fadedItems_.Clear();
+    unusedNodes_.Clear();
     graph_ = Guid{};
     view_ = GraphViewTransform{};
     fitPending_ = false;
@@ -1043,6 +1044,35 @@ void GraphCanvas::SetWireShape(GraphWireShape shape) noexcept {
     wireShape_ = shape;
     InvalidateArrangement();
     InvalidatePaint();
+}
+
+Result<void> GraphCanvas::SetUnusedNodes(Span<const Guid> nodes) noexcept {
+    HashSet<Guid> next(allocator_);
+    if (auto reserved = next.Reserve(nodes.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const Guid& node : nodes) {
+        if (auto added = next.Add(Guid(node)); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    // 바뀐 노드만 다시 채운다. 다른 노드의 입력 중인 칸은 그대로다.
+    for (const Guid& node : unusedNodes_) {
+        if (!next.Contains(node)) {
+            MarkNodeDirty(node, GraphNodeDirtyFill);
+        }
+    }
+
+    for (const Guid& node : next) {
+        if (!unusedNodes_.Contains(node)) {
+            MarkNodeDirty(node, GraphNodeDirtyFill);
+        }
+    }
+
+    unusedNodes_ = Move(next);
+    return Result<void>::Success();
 }
 
 Result<void>
@@ -1889,7 +1919,8 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
                                       model_.Get() == nullptr || model_->IsReadOnly(),
                                       pinPresenter_.Get(),
                                       bodySource_.Get(),
-                                      onPreviewNode_.IsBound()};
+                                      onPreviewNode_.IsBound(),
+                                      IsUnused(node.id)};
     GraphNodeContent content(allocator_);
     if (auto built = BuildGraphNodeContent(allocator_, input, content); !built) {
         // 부른 쪽(SyncNodes)이 로그를 남기고 다음 배치에서 전부 다시 만든다.

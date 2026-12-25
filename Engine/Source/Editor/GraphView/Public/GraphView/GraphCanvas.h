@@ -429,6 +429,20 @@ public:
         return fadedItems_.Contains(item);
     }
 
+    // 노드를 비활성 노드처럼 그린다(Docs/Design/MaterialEditor 14.3절 MED89 — UE
+    // SetForceDisplayAsDisabled). "Disabled" 띠는 없다. 앞에 받은 것은 목록에 없으면 되돌린다.
+    // 고르고 옮기고 잇는 일은 그대로 된다. 지금 그래프에 없는 id여도 되고, 모델을 바꿀 때까지
+    // 기억한다. 오류: 할당 실패(그림은 그대로다).
+    //
+    // 사용 예:
+    //   (void)canvas->SetUnusedNodes(unused.View());
+    //   (void)canvas->SetUnusedNodes({});   // 모두 보통으로
+    Result<void> SetUnusedNodes(Span<const Guid> nodes) noexcept;
+
+    bool IsUnused(Guid node) const noexcept {
+        return unusedNodes_.Contains(node);
+    }
+
     const SharedPtr<GraphNodeBodySource>& NodeBodySource() const noexcept {
         return bodySource_;
     }
@@ -1646,6 +1660,8 @@ private:
     Guid previewedNode_{};
     // 흐리게 그리는 노드와 주석이다.
     HashSet<Guid> fadedItems_;
+    // 비활성 노드처럼 그리는 노드다.
+    HashSet<Guid> unusedNodes_;
     nodegraph::GraphNodePrepare prepareNode_{};
     // 다음 배치에서 처리기에 상태를 다시 묻는다.
     bool pinPresentationPending_ = false;

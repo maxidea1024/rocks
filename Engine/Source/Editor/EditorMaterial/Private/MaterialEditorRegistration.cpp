@@ -180,6 +180,48 @@ constexpr TextLiteral MaterialEditorSelectFocusedNodesToolTip =
         "Select focused nodes in the chain. \nThis only works if Focus Whole Chain is also "
         "enabled.");
 
+// Preview State의 이름과 툴팁이다(14.3절 — UE FMaterialEditorCommands). UE의 첫 툴팁 끝에 남은
+// 괄호는 뺐다.
+constexpr TextLiteral MaterialEditorQualityAllText =
+    Loc("MaterialEditor.Commands.QualityAll", "All");
+constexpr TextLiteral MaterialEditorQualityAllToolTip = Loc(
+    "MaterialEditor.Commands.QualityAllToolTip", "Sets node preview to show all quality levels.");
+constexpr TextLiteral MaterialEditorQualityEpicText =
+    Loc("MaterialEditor.Commands.QualityEpic", "Epic");
+constexpr TextLiteral MaterialEditorQualityEpicToolTip =
+    Loc("MaterialEditor.Commands.QualityEpicToolTip", "Sets node preview to Epic quality.");
+constexpr TextLiteral MaterialEditorQualityHighText =
+    Loc("MaterialEditor.Commands.QualityHigh", "High");
+constexpr TextLiteral MaterialEditorQualityHighToolTip =
+    Loc("MaterialEditor.Commands.QualityHighToolTip", "Sets node preview to high quality.");
+constexpr TextLiteral MaterialEditorQualityMediumText =
+    Loc("MaterialEditor.Commands.QualityMedium", "Medium");
+constexpr TextLiteral MaterialEditorQualityMediumToolTip =
+    Loc("MaterialEditor.Commands.QualityMediumToolTip", "Sets node preview to medium quality.");
+constexpr TextLiteral MaterialEditorQualityLowText =
+    Loc("MaterialEditor.Commands.QualityLow", "Low");
+constexpr TextLiteral MaterialEditorQualityLowToolTip =
+    Loc("MaterialEditor.Commands.QualityLowToolTip", "Sets node preview to low quality.");
+constexpr TextLiteral MaterialEditorTierAllText = Loc("MaterialEditor.Commands.TierAll", "All");
+constexpr TextLiteral MaterialEditorTierAllToolTip =
+    Loc("MaterialEditor.Commands.TierAllToolTip", "Sets node preview to show all feature levels.");
+constexpr TextLiteral MaterialEditorTierMobileText =
+    Loc("MaterialEditor.Commands.TierMobile", "Mobile");
+constexpr TextLiteral MaterialEditorTierMobileToolTip =
+    Loc("MaterialEditor.Commands.TierMobileToolTip",
+        "Sets node preview to show the Mobile feature level.");
+constexpr TextLiteral MaterialEditorTierSm5Text = Loc("MaterialEditor.Commands.TierSm5", "SM5");
+constexpr TextLiteral MaterialEditorTierSm5ToolTip = Loc(
+    "MaterialEditor.Commands.TierSm5ToolTip", "Sets node preview to show the SM5 feature level.");
+constexpr TextLiteral MaterialEditorTierSm6Text = Loc("MaterialEditor.Commands.TierSm6", "SM6");
+constexpr TextLiteral MaterialEditorTierSm6ToolTip = Loc(
+    "MaterialEditor.Commands.TierSm6ToolTip", "Sets node preview to show the SM6 feature level.");
+constexpr TextLiteral MaterialEditorHideDisabledText =
+    Loc("MaterialEditor.Commands.HideDisabled", "Hide Disabled");
+constexpr TextLiteral MaterialEditorHideDisabledToolTip =
+    Loc("MaterialEditor.Commands.HideDisabledToolTip",
+        "Hide disabled nodes in the graph, according to switch params.");
+
 // 명령 정의 한 줄이다(단축키는 UE와 같다).
 struct MaterialEditorCommandRow {
     Guid id;
@@ -226,6 +268,23 @@ constexpr MaterialEditorCommandRow MaterialEditorCommandRows[] = {
      MaterialEditorFocusWholeChainToolTip},
     {MaterialEditorSelectFocusedNodesCommand, MaterialEditorSelectFocusedNodesText,
      MaterialEditorSelectFocusedNodesToolTip},
+    {MaterialEditorQualityAllCommand, MaterialEditorQualityAllText,
+     MaterialEditorQualityAllToolTip},
+    {MaterialEditorQualityEpicCommand, MaterialEditorQualityEpicText,
+     MaterialEditorQualityEpicToolTip},
+    {MaterialEditorQualityHighCommand, MaterialEditorQualityHighText,
+     MaterialEditorQualityHighToolTip},
+    {MaterialEditorQualityMediumCommand, MaterialEditorQualityMediumText,
+     MaterialEditorQualityMediumToolTip},
+    {MaterialEditorQualityLowCommand, MaterialEditorQualityLowText,
+     MaterialEditorQualityLowToolTip},
+    {MaterialEditorTierAllCommand, MaterialEditorTierAllText, MaterialEditorTierAllToolTip},
+    {MaterialEditorTierMobileCommand, MaterialEditorTierMobileText,
+     MaterialEditorTierMobileToolTip},
+    {MaterialEditorTierSm5Command, MaterialEditorTierSm5Text, MaterialEditorTierSm5ToolTip},
+    {MaterialEditorTierSm6Command, MaterialEditorTierSm6Text, MaterialEditorTierSm6ToolTip},
+    {MaterialEditorHideDisabledCommand, MaterialEditorHideDisabledText,
+     MaterialEditorHideDisabledToolTip},
 };
 
 // 노드 명령 가운데 하나만 단축키가 있다(UE CreateComponentMaskNode — Shift+C).
@@ -257,6 +316,7 @@ constexpr TextLiteral MaterialEditorLiveUpdateToolTip =
         "Set the elements of the Material Editor UI to update in realtime");
 // 그래프 정리 항목이다(13.3절 — 이름과 순서는 UE와 같다).
 constexpr StringView MaterialEditorCleanGraphEntry = "CleanGraph";
+constexpr StringView MaterialEditorPreviewStateEntry = "NodePreview";
 constexpr StringView MaterialEditorHideUnrelatedEntry = "HideUnrelated";
 constexpr StringView MaterialEditorHideUnrelatedOptionsEntry = "HideUnrelatedNodesOptions";
 constexpr TextLiteral MaterialEditorCleanGraphText =
@@ -264,6 +324,18 @@ constexpr TextLiteral MaterialEditorCleanGraphText =
 constexpr TextLiteral MaterialEditorCleanGraphToolTip =
     Loc("MaterialEditor.ToolBar.CleanGraphToolTip",
         "Tools to help clean up graph nodes and connections");
+constexpr TextLiteral MaterialEditorPreviewStateText =
+    Loc("MaterialEditor.ToolBar.PreviewState", "Preview State");
+constexpr TextLiteral MaterialEditorPreviewStateToolTip =
+    Loc("MaterialEditor.ToolBar.PreviewStateToolTip",
+        "Preview the graph state for a given feature level, material quality, or static switch "
+        "value.");
+constexpr TextLiteral MaterialEditorPreviewQualityHeading =
+    Loc("MaterialEditor.ToolBar.PreviewQualityHeading", "Quality Level");
+constexpr TextLiteral MaterialEditorPreviewTierHeading =
+    Loc("MaterialEditor.ToolBar.PreviewTierHeading", "Feature Level");
+constexpr TextLiteral MaterialEditorPreviewSwitchHeading =
+    Loc("MaterialEditor.ToolBar.PreviewSwitchHeading", "Switch Params");
 constexpr TextLiteral MaterialEditorHideUnrelatedOptionsText =
     Loc("MaterialEditor.ToolBar.HideUnrelatedOptions", "Hide Unrelated Nodes Options");
 constexpr TextLiteral MaterialEditorHideUnrelatedOptionsToolTip =
@@ -280,7 +352,63 @@ MaterialEditorCommandEntry(StringView name, Guid command, ui::VectorImageKey ico
                          .command = command};
 }
 
-// Graph 묶음의 앞쪽 셋(Clean Graph, Hide Unrelated, 그 옵션)과 두 메뉴를 등록한다(13.3절).
+// Preview State 콤보의 메뉴를 등록한다(14.3절).
+Result<void> RegisterPreviewStateMenu(MenuRegistry& menus, const MenuOwnerToken& token) noexcept {
+    struct Row {
+        StringView section;
+        StringView name;
+        Guid command;
+    };
+    constexpr Row Rows[] = {
+        {MaterialEditorPreviewQualitySection, "QualityAll", MaterialEditorQualityAllCommand},
+        {MaterialEditorPreviewQualitySection, "QualityEpic", MaterialEditorQualityEpicCommand},
+        {MaterialEditorPreviewQualitySection, "QualityHigh", MaterialEditorQualityHighCommand},
+        {MaterialEditorPreviewQualitySection, "QualityMedium", MaterialEditorQualityMediumCommand},
+        {MaterialEditorPreviewQualitySection, "QualityLow", MaterialEditorQualityLowCommand},
+        {MaterialEditorPreviewTierSection, "TierAll", MaterialEditorTierAllCommand},
+        {MaterialEditorPreviewTierSection, "TierMobile", MaterialEditorTierMobileCommand},
+        {MaterialEditorPreviewTierSection, "TierSm5", MaterialEditorTierSm5Command},
+        {MaterialEditorPreviewTierSection, "TierSm6", MaterialEditorTierSm6Command},
+    };
+    struct Section {
+        StringView name;
+        TextLiteral heading;
+    };
+    constexpr Section Sections[] = {
+        {MaterialEditorPreviewQualitySection, MaterialEditorPreviewQualityHeading},
+        {MaterialEditorPreviewTierSection, MaterialEditorPreviewTierHeading},
+        {MaterialEditorPreviewSwitchSection, MaterialEditorPreviewSwitchHeading},
+    };
+    Result<void> added = menus.RegisterMenu(token, MaterialEditorPreviewStateMenuName);
+    for (const Section& section : Sections) {
+        if (added) {
+            added = menus.AddSection(token, MaterialEditorPreviewStateMenuName,
+                                     {.name = section.name, .heading = Text(section.heading)});
+        }
+    }
+
+    for (const Row& row : Rows) {
+        if (added) {
+            added = menus.AddEntry(
+                token, MaterialEditorPreviewStateMenuName, row.section,
+                MaterialEditorCommandEntry(row.name, row.command, {}, ui::MenuCheckKind::Radio));
+        }
+    }
+
+    if (!added) {
+        return added;
+    }
+
+    // UE의 체크 상자처럼 눌러도 메뉴가 닫히지 않는다.
+    MenuEntryDesc hide = MaterialEditorCommandEntry(
+        "HideDisabled", MaterialEditorHideDisabledCommand, {}, ui::MenuCheckKind::Check);
+    hide.action.keepsMenuOpen = true;
+    return menus.AddEntry(token, MaterialEditorPreviewStateMenuName,
+                          MaterialEditorPreviewSwitchSection, Move(hide));
+}
+
+// Graph 묶음의 앞쪽 넷(Clean Graph, Preview State, Hide Unrelated, 그 옵션)과 그 메뉴를
+// 등록한다(13.3절).
 Result<void> RegisterGraphToolMenus(MenuRegistry& menus, const MenuOwnerToken& token) noexcept {
     Result<void> added = menus.RegisterMenu(token, MaterialEditorCleanGraphMenuName);
     if (added) {
@@ -301,6 +429,20 @@ Result<void> RegisterGraphToolMenus(MenuRegistry& menus, const MenuOwnerToken& t
                                 .action = {.icon = MaterialEditorCleanGraphIcon,
                                            .toolTip = Text(MaterialEditorCleanGraphToolTip)},
                                 .subMenu = MaterialEditorCleanGraphMenuName});
+    }
+
+    if (added) {
+        added = RegisterPreviewStateMenu(menus, token);
+    }
+
+    if (added) {
+        added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorGraphSection,
+                               {.kind = MenuEntryKind::SubMenu,
+                                .name = MaterialEditorPreviewStateEntry,
+                                .label = Text(MaterialEditorPreviewStateText),
+                                .action = {.icon = MaterialEditorPreviewStateIcon,
+                                           .toolTip = Text(MaterialEditorPreviewStateToolTip)},
+                                .subMenu = MaterialEditorPreviewStateMenuName});
     }
 
     if (added) {

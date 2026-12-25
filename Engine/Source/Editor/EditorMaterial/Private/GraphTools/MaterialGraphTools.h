@@ -1,5 +1,7 @@
 #pragma once
 
+#include "MaterialPreviewState.h"
+
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -33,8 +35,8 @@ class MaterialEditorPreferences;
 class MaterialNodeAssets;
 
 // 머티리얼 그래프를 정리하는 도구다(Docs/Design/MaterialEditor 13.3절): 쓰이지 않는 노드 지우기,
-// 맞지 않는 샘플러 고치기, 연결 없는 핀 숨기기, 관련 없는 노드 흐리게 하기. 창 명령이 약하게
-// 잡는다.
+// 맞지 않는 샘플러 고치기, 연결 없는 핀 숨기기, 관련 없는 노드 흐리게 하기, 고른 조건에서 쓰이지
+// 않는 노드 흐리게 하기(14.3절). 창 명령이 약하게 잡는다.
 //
 // 사용 예:
 //   auto tools = SharedPtr<MaterialGraphTools>::TryMake(allocator, allocator);
@@ -68,7 +70,7 @@ public:
     MaterialGraphTools& operator=(const MaterialGraphTools&) = delete;
 
     // 저장된 값으로 시작한다. 한 번만 부른다. 오류: 빠진 재료 InvalidArgument, 이미 시작함
-    // AlreadyExists, GraphHideUnrelated::Start의 오류.
+    // AlreadyExists, GraphHideUnrelated::Start와 MaterialPreviewState::Start의 오류.
     Result<void> Start(Args&& args) noexcept;
     // 물음을 닫고 캔버스에서 손을 뗀다(여러 번 불러도 된다).
     void Stop() noexcept;
@@ -109,6 +111,15 @@ public:
         return unrelated_;
     }
 
+    // 고른 품질·기능 등급·정적 스위치에서 쓰이지 않는 노드를 흐리게 한다. 저장하지 않는다.
+    MaterialPreviewState& PreviewState() noexcept {
+        return previewState_;
+    }
+
+    const MaterialPreviewState& PreviewState() const noexcept {
+        return previewState_;
+    }
+
     void SetQuestionHook(QuestionHook&& hook) noexcept;
 
 private:
@@ -123,6 +134,7 @@ private:
 
     Allocator& allocator_;
     GraphHideUnrelated unrelated_;
+    MaterialPreviewState previewState_;
     WeakPtr<GraphCanvas> canvas_;
     MaterialNodeAssets* assets_ = nullptr;
     const material::MaterialNodeCatalog* catalog_ = nullptr;

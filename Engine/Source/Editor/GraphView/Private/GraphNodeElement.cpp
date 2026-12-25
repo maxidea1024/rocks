@@ -286,7 +286,7 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
         return added;
     }
 
-    if (disabled && !content_.reroute) {
+    if (content_.disabledBanner && !content_.reroute) {
         auto made = MakeLabel(DisabledText(), style_.pinFont, style_.pinTextColor);
         if (!made) {
             return Result<void>::Failure(made.Error());

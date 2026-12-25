@@ -499,6 +499,12 @@ private:
     // 캡처한다. 그래프와 설정은 처음과 같아진다. 읽기 전용이거나 프레임을 그릴 수 없으면 하지
     // 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckGraphTools(const PanelSelfCheckContext& context) noexcept;
+    // Preview State self-check다(MaterialEditor 14.3절 ME8a): Quality Switch의 두 입력에 이은
+    // 노드가 품질에 따라 흐려진다. 그래프와 메뉴를 캡처하고 되돌린다. 읽기 전용이거나 프레임을 그릴
+    // 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckPreviewState(const PanelSelfCheckContext& context) noexcept;
+    // 창의 맨 위 Element다(host 툴바는 창 내용 밖에 있다).
+    ui::Element& WindowRoot() const noexcept;
     // 노드 메뉴와 핀 메뉴의 명령, 두 번 눌러 여는 색 선택기다(MaterialEditorWindowNodeActions.cpp).
     bool SelfCheckNodeActions(const PanelSelfCheckContext& context) noexcept;
     // Parameters·Nodes Overview self-check다(MaterialEditor 13.5절 ME7c): 파라미터 노드를 더하면

@@ -73,7 +73,7 @@ ME7d3b는 렌더링의 다음 묶음(Polyte)이 같은 장면 데이터 줄을 �
   - 고칠 것이 있으면 먼저 묻는다: "There are {Count} texture samplers with the wrong sampler type for their texture. Fix them now?" (Yes·No, 하나면 단수 문장). 없으면 아무 일도 하지 않는다.
   - 텍스처를 읽지 못한 노드는 건너뛰고 Warning을 남긴다.
 
-툴바의 차례는 UE와 같다: Clean Graph → (Preview State — ME8) → Hide Unrelated → 옵션 단추. 옵션 단추는 다른 툴바의 설정 단추와 같은 점 셋 모양이다. 이 셋은 Graph 묶음에서 Auto Arrange와 Wires(UE 툴바에 없는 항목) 앞에 선다.
+툴바의 차례는 UE와 같다: Clean Graph → Preview State([14.3절](14-PlatformStats.ko.md)) → Hide Unrelated → 옵션 단추. 옵션 단추는 다른 툴바의 설정 단추와 같은 점 셋 모양이다. 이 셋은 Graph 묶음에서 Auto Arrange와 Wires(UE 툴바에 없는 항목) 앞에 선다.
 
 ### 13.4 ME7b 노드 명령
 

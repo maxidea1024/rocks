@@ -302,7 +302,8 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
     out.outputs.Clear();
     out.hiddenInputs.Clear();
     out.hiddenOutputs.Clear();
-    out.disabled = node.enableState == nodegraph::NodeEnableState::Disabled;
+    out.disabledBanner = node.enableState == nodegraph::NodeEnableState::Disabled;
+    out.disabled = out.disabledBanner || input.unused;
     out.reroute = false;
     out.issue = GraphNodeIssue::None;
     out.pinsError = ErrorCode::None;
@@ -419,7 +420,9 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
             row.color =
                 input.visuals.PinColor(domain, node.type, pin.key, pin.kind, pin.type, connected);
             row.connected = connected;
-            row.passThrough = InPassThrough(registered->descriptor.passThrough, pin.key, inputSide);
+            // 쓰이지 않는 노드는 지나가는 값도 쓰이지 않는다.
+            row.passThrough = !input.unused &&
+                              InPassThrough(registered->descriptor.passThrough, pin.key, inputSide);
             row.inactive = presentation.inactive;
             row.toolTip = Move(presentation.toolTip);
             row.name = Move(name);

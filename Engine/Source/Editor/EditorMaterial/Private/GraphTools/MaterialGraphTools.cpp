@@ -37,7 +37,7 @@ constexpr TextLiteral MaterialFixSamplersQuestion =
 } // namespace
 
 MaterialGraphTools::MaterialGraphTools(Allocator& allocator) noexcept
-    : allocator_(allocator), unrelated_(allocator) {
+    : allocator_(allocator), unrelated_(allocator), previewState_(allocator) {
 }
 
 MaterialGraphTools::~MaterialGraphTools() noexcept {
@@ -59,6 +59,11 @@ Result<void> MaterialGraphTools::Start(Args&& args) noexcept {
         return following;
     }
 
+    if (auto following = previewState_.Start(args.canvas, *args.catalog); !following) {
+        unrelated_.Stop();
+        return following;
+    }
+
     canvas_ = WeakPtr<GraphCanvas>(args.canvas);
     assets_ = args.assets;
     catalog_ = args.catalog;
@@ -76,6 +81,7 @@ Result<void> MaterialGraphTools::Start(Args&& args) noexcept {
 void MaterialGraphTools::Stop() noexcept {
     started_ = false;
     unrelated_.Stop();
+    previewState_.Stop();
     if (const SharedPtr<ui::MessageDialog> question = Move(question_)) {
         // 닫지 못한 까닭은 대화상자가 남긴다. 멈춘 뒤의 답은 버린다.
         (void)question->Close();
@@ -91,6 +97,7 @@ void MaterialGraphTools::Stop() noexcept {
 void MaterialGraphTools::Update() noexcept {
     if (started_) {
         unrelated_.Update();
+        previewState_.Update();
     }
 }
 

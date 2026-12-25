@@ -36,17 +36,16 @@ constexpr StringView GraphToolsPinsCapture = "MaterialHideUnconnectedPins.ppm";
 constexpr StringView GraphToolsCleanMenuCapture = "MaterialCleanGraphMenu.ppm";
 constexpr StringView GraphToolsOptionsCapture = "MaterialHideUnrelatedOptions.ppm";
 
-// element가 들어 있는 창의 맨 위다(host 툴바는 창 내용 밖에 있다).
-ui::Element& WindowRootOf(ui::Element& element) noexcept {
-    ui::Element* root = &element;
+} // namespace
+
+ui::Element& MaterialEditorWindow::WindowRoot() const noexcept {
+    ui::Element* root = docks_.Get();
     while (root->Parent() != nullptr) {
         root = root->Parent();
     }
 
     return *root;
 }
-
-} // namespace
 
 Result<void> MaterialEditorWindow::BuildGraphTools(const MaterialEditorWindowArgs& args) noexcept {
     auto tools = SharedPtr<MaterialGraphTools>::TryMake(allocator_, allocator_);
@@ -177,7 +176,7 @@ bool MaterialEditorWindow::SelfCheckGraphTools(const PanelSelfCheckContext& cont
                "Hide Unrelated fades the unrelated node only");
         expect(context.capture.Execute(GraphToolsUnrelatedCapture),
                "the faded graph can be captured");
-        ui::Element& window = WindowRootOf(*docks_);
+        ui::Element& window = WindowRoot();
         expect(CaptureComboMenu(FindSettingsCombo(window), GraphToolsOptionsCapture, context),
                "the Hide Unrelated options menu opens");
         canvas_->ClearSelection();

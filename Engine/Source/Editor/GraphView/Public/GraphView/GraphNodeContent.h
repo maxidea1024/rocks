@@ -70,7 +70,10 @@ struct GraphNodeContent {
     // 연결이 있는데 숨긴 핀이다. 이 핀의 연결선은 그리지 않는다.
     Array<GraphHiddenPin> hiddenInputs;
     Array<GraphHiddenPin> hiddenOutputs;
+    // 비활성 노드처럼 흐리게 그린다.
     bool disabled = false;
+    // 맨 아래에 "Disabled" 띠를 둔다. 노드를 끈 것이 아니라 편집기가 흐리게 했으면 없다.
+    bool disabledBanner = false;
     GraphNodeIssue issue = GraphNodeIssue::None;
     // PinsFailed의 원인이다.
     ErrorCode pinsError = ErrorCode::None;

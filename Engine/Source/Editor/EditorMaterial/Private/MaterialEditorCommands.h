@@ -33,7 +33,7 @@ struct MaterialEditorCommandTargets {
     WeakPtr<MaterialNodePreviews> previews{};
     // 뷰포트로 보는 노드다(없거나 볼 수 없는 창이면 Preview Hovered Node가 꺼진다).
     WeakPtr<MaterialNodeViewing> viewing{};
-    // 그래프 정리 도구다(없으면 Clean Graph와 Hide Unrelated의 명령이 꺼진다).
+    // 그래프 정리 도구다(없으면 Clean Graph, Preview State, Hide Unrelated의 명령이 꺼진다).
     WeakPtr<MaterialGraphTools> tools{};
     // 고른 노드에 하는 명령이다(없으면 그 명령이 꺼진다).
     WeakPtr<MaterialNodeActions> actions{};

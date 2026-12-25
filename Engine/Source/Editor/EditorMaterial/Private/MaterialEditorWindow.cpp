@@ -1184,6 +1184,11 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // 조건별 보기(14.3절): 고른 품질에서 쓰이지 않는 노드가 흐려진다.
+    if (!SelfCheckPreviewState(context)) {
+        passed = false;
+    }
+
     // 노드 명령(13.4절): 상수를 파라미터로 바꾸고, 두 번 눌러 색을 고친다.
     if (!SelfCheckNodeActions(context)) {
         passed = false;

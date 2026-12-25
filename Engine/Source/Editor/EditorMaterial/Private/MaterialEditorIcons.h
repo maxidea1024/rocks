@@ -11,6 +11,8 @@ inline constexpr ui::VectorImageKey MaterialEditorLiveUpdateIcon =
     ui::VectorImageKey::FromPath("MaterialEditor/LiveUpdate");
 inline constexpr ui::VectorImageKey MaterialEditorCleanGraphIcon =
     ui::VectorImageKey::FromPath("MaterialEditor/CleanGraph");
+inline constexpr ui::VectorImageKey MaterialEditorPreviewStateIcon =
+    ui::VectorImageKey::FromPath("MaterialEditor/PreviewState");
 inline constexpr ui::VectorImageKey MaterialEditorHideUnrelatedIcon =
     ui::VectorImageKey::FromPath("MaterialEditor/HideUnrelated");
 

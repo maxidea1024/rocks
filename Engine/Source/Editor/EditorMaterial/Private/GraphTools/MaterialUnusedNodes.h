@@ -1,5 +1,9 @@
 #pragma once
 
+#include "MaterialGraphChoice.h"
+
+#include <Base/Guid.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 
@@ -37,5 +41,19 @@ bool HasMaterialGraphResult(const nodegraph::GraphReadView& view) noexcept;
 Result<usize> BuildMaterialCleanUp(const nodegraph::GraphReadView& view,
                                    const material::MaterialNodeCatalog& catalog,
                                    Allocator& allocator, nodegraph::GraphCommandList& out) noexcept;
+
+// choice의 조건에서 결과에 쓰이지 않는 노드의 id를 모든 그래프에서 모은다(14.3절 MED87·MED88 — UE
+// UMaterial::GetAllReferencedExpressions). out은 비우고 채운다. 조건이 어느 쪽도 고르지 않거나 결과
+// 노드가 없으면 비어 있다. 정적 스위치를 따라가는 조건은 그런 스위치가 문서에 있을 때만 고르는
+// 것이다. 오류: 할당 실패, 속성 Record 오류(out은 일부만 차 있다).
+//
+// 사용 예:
+//   Array<Guid> unused(allocator);
+//   auto found = CollectUnusedMaterialNodes(view, catalog, {.tier = MaterialPreviewTier::Sm6},
+//                                           allocator, unused);
+Result<void> CollectUnusedMaterialNodes(const nodegraph::GraphReadView& view,
+                                        const material::MaterialNodeCatalog& catalog,
+                                        const MaterialGraphChoice& choice, Allocator& allocator,
+                                        Array<Guid>& out) noexcept;
 
 } // namespace rocks::editor
