@@ -1,5 +1,9 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <EditorAudio/AudioInspectorUserSettings.h>
 #include <EditorAudio/SoundGraphEditorUserSettings.h>
 
@@ -18,6 +22,10 @@ class ShellExtensions;
 //   preferences.Detach();
 class AudioInspectorPreferences final {
 public:
+    explicit AudioInspectorPreferences(Allocator& allocator) noexcept
+        : allocator_(allocator), own_(allocator) {
+    }
+
     void Attach(ShellExtensions& extensions) noexcept {
         extensions_ = &extensions;
     }
@@ -35,11 +43,24 @@ public:
     // 실패는 로그로 남긴다(값을 받지 못했으면 앞 값 그대로다).
     void SetShowsDecibels(bool shows) noexcept;
 
+    // table의 column이 처음과 다르게 보이거나 숨었는지다.
+    bool IsColumnToggled(StringView table, StringView column) const noexcept;
+
+    // 처음과 다른 열을 columns로 바꾼다. 다른 테이블의 것은 그대로다. 같으면 저장하지 않으므로 열이
+    // 바뀔 때마다 불러도 된다. 실패는 로그로 남긴다.
+    //
+    // 사용 예:
+    //   const StringView toggled[] = {"LowPass"};
+    //   preferences.SetToggledColumns("Playbacks", toggled);
+    void SetToggledColumns(StringView table, Span<const StringView> columns) noexcept;
+
 private:
     const AudioInspectorUserSettings* Shared() const noexcept;
+    Result<void> WriteToggledColumns(StringView table, Span<const StringView> columns) noexcept;
 
+    Allocator& allocator_;
     ShellExtensions* extensions_ = nullptr;
-    AudioInspectorUserSettings own_{};
+    AudioInspectorUserSettings own_;
 };
 
 } // namespace rocks::editor

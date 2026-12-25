@@ -5,6 +5,7 @@
 #include "../Private/Inspector/AudioInspectorEventsView.h"
 #include "../Private/Inspector/AudioInspectorRegistration.h"
 #include "AudioInspectorTestSupport.h"
+#include "EditorAudioPreferencesTestSupport.h"
 
 #include <Config/Tests/ConfigTestSupport.h>
 #include <EngineAudio/AudioEngineSettings.h>
@@ -212,6 +213,60 @@ TEST(EditorAudio_AudioInspectorTables) {
     scene.panel->Events().Clear();
     REQUIRE(scene.Paint());
     CHECK(scene.session.Model().Events().IsEmpty() && events.MaxScrollOffset() == 0.0);
+}
+
+// 헤더에서 바꾼 열은 설정에 남아 다시 연 패널도 그렇게 보인다. 처음대로 되돌리면 남는 것이 없고,
+// 다른 테이블의 것은 그대로다.
+TEST(EditorAudio_AudioInspectorKeepsColumns) {
+    InspectorScene scene("inspector-columns", "inspector-columns-engine");
+    REQUIRE(scene.built);
+    constexpr auto LowPass = static_cast<usize>(AudioInspectorColumn::LowPass);
+    constexpr auto Pitch = static_cast<usize>(AudioInspectorColumn::Pitch);
+    ui::HeaderRow& header = *scene.panel->Playbacks().Header();
+    REQUIRE(!header.IsColumnVisible(LowPass) && header.IsColumnVisible(Pitch));
+    const StringView gone[] = {"Gone"};
+    scene.preferences.SetToggledColumns("Buses", gone);
+    REQUIRE(header.SetColumnVisible(LowPass, true) && header.SetColumnVisible(Pitch, false));
+    CHECK(scene.preferences.Values().toggledColumns.Size() == 3);
+    CHECK(scene.preferences.IsColumnToggled("Playbacks", header.ColumnId(LowPass)));
+    CHECK(!scene.preferences.IsColumnToggled("Events", header.ColumnId(LowPass)));
+
+    auto again = SharedPtr<editor::AudioInspectorPanel>::TryMake(
+        scene.allocator, scene.allocator,
+        editor::AudioInspectorViewArgs{.session = scene.session,
+                                       .preferences = scene.preferences,
+                                       .shaper = SharedPtr<ui::TextShaper>(scene.shaper)});
+    REQUIRE(again && again.Value()->Initialize());
+    const ui::HeaderRow& reopened = *again.Value()->Playbacks().Header();
+    CHECK(reopened.IsColumnVisible(LowPass) && !reopened.IsColumnVisible(Pitch));
+    CHECK(reopened.IsColumnVisible(static_cast<usize>(AudioInspectorColumn::Volume)));
+
+    REQUIRE(header.SetColumnVisible(LowPass, false) && header.SetColumnVisible(Pitch, true));
+    CHECK(scene.preferences.Values().toggledColumns.Size() == 1);
+    CHECK(scene.preferences.IsColumnToggled("Buses", "Gone"));
+}
+
+// 설정 문맥이 있으면 바꾼 열을 사용자 파일에 저장한다. 빈 목록도 저장한다.
+TEST(EditorAudio_AudioInspectorColumnPreferences) {
+    SystemAllocator allocator;
+    editor_audio_preferences_test::PreferencesConfig fixture(allocator);
+    editor::ShellExtensions extensions(allocator);
+    extensions.AttachEngineContext({.settings = fixture.config.Get()});
+    editor::AudioInspectorPreferences preferences(allocator);
+    preferences.Attach(extensions);
+    const StringView playbacks[] = {"LowPass", "Pitch"};
+    const StringView events[] = {"Actor"};
+    preferences.SetToggledColumns("Playbacks", playbacks);
+    preferences.SetToggledColumns("Events", events);
+    CHECK(preferences.Values().toggledColumns.Size() == 3);
+    CHECK(fixture.IsSaved("\"Playbacks.LowPass\"") && fixture.IsSaved("\"Events.Actor\""));
+    preferences.SetToggledColumns("Playbacks", {});
+    CHECK(!fixture.IsSaved("\"Playbacks.LowPass\"") && fixture.IsSaved("\"Events.Actor\""));
+    preferences.SetToggledColumns("Events", {});
+    CHECK(preferences.Values().toggledColumns.IsEmpty());
+    CHECK(!fixture.IsSaved("toggledColumns"));
+    preferences.Detach();
+    extensions.AttachEngineContext({});
 }
 
 // 미리듣기 엔진은 에디터의 설정 문맥에서 audio.* 콘솔 명령을 받고, 경로는 에디터의 색인에서 찾는다.

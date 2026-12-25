@@ -5,6 +5,7 @@
 #include "AudioInspectorTable.h"
 
 #include "../EditorAudioLog.h"
+#include "AudioInspectorPreferences.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -15,6 +16,9 @@
 namespace rocks::editor {
 
 namespace {
+
+// 테이블 하나에서 남기는 열의 상한이다(Playbacks가 16개로 가장 많다).
+constexpr usize MaxStoredColumns = 32;
 
 // 창 좌표에 있는 행의 키다(없으면 0).
 uint64 KeyAt(ui::ListView& list, Vec2 position) noexcept {
@@ -28,14 +32,39 @@ uint64 KeyAt(ui::ListView& list, Vec2 position) noexcept {
     return 0;
 }
 
+// 처음과 다르게 보이거나 숨은 열을 남긴다.
+void SaveColumns(const ui::HeaderRow& header, const AudioInspectorColumnStore& store) noexcept {
+    StringView toggled[MaxStoredColumns];
+    usize count = 0;
+    for (usize column = 0; column < header.ColumnCount() && count < MaxStoredColumns; ++column) {
+        const bool first = store.shownAtFirst == nullptr || store.shownAtFirst(column);
+        if (header.IsColumnVisible(column) != first) {
+            toggled[count++] = header.ColumnId(column);
+        }
+    }
+
+    store.preferences.SetToggledColumns(store.table, Span<const StringView>(toggled, count));
+}
+
 } // namespace
 
-void LinkAudioInspectorColumns(ui::HeaderRow& header, ui::ListView& list) noexcept {
+bool AudioInspectorColumnStore::Shows(usize column, StringView id) const noexcept {
+    const bool first = shownAtFirst == nullptr || shownAtFirst(column);
+    return first != (!table.IsEmpty() && preferences.IsColumnToggled(table, id));
+}
+
+void LinkAudioInspectorColumns(ui::HeaderRow& header, ui::ListView& list,
+                               const AudioInspectorColumnStore& store) noexcept {
     ui::ListView* rows = &list;
-    header.SetOnColumnsChanged(Delegate<void()>::CreateLambda([rows]() noexcept {
+    ui::HeaderRow* columns = &header;
+    header.SetOnColumnsChanged(Delegate<void()>::CreateLambda([rows, columns, store]() noexcept {
         for (usize at = 0; at < rows->RowCount(); ++at) {
             rows->ChildAt(at)->InvalidateArrangement();
             rows->ChildAt(at)->InvalidatePaint();
+        }
+
+        if (!store.table.IsEmpty()) {
+            SaveColumns(*columns, store);
         }
     }));
 }

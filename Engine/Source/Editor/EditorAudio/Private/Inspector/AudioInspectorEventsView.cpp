@@ -53,6 +53,8 @@ constexpr EventColumnLook EventColumns[] = {
 constexpr TextLiteral ClearEventsText = Loc("AudioInspector.ClearEvents", "Clear Events");
 
 constexpr float MinEventColumnWidth = 40.0f;
+constexpr usize EventColumnCount = sizeof(EventColumns) / sizeof(EventColumns[0]);
+constexpr StringView EventsTableName = "Events";
 // 이만큼 덜 내려와 있어도 끝을 보는 것이다(픽셀).
 constexpr double EventEndTolerance = 1.0;
 
@@ -135,7 +137,8 @@ private:
 
 AudioInspectorEventsView::AudioInspectorEventsView(Allocator& allocator,
                                                    const AudioInspectorViewArgs& args) noexcept
-    : Element(allocator), allocator_(allocator), session_(args.session), shaper_(args.shaper) {
+    : Element(allocator), allocator_(allocator), session_(args.session),
+      preferences_(args.preferences), shaper_(args.shaper) {
 }
 
 AudioInspectorEventsView::~AudioInspectorEventsView() noexcept = default;
@@ -166,17 +169,20 @@ Result<void> AudioInspectorEventsView::Initialize() noexcept {
     list_ = list.Value();
     menu_->SetMenuFactory(
         ui::MenuAnchor::MenuFactory::CreateRaw(this, &AudioInspectorEventsView::MakeMenu));
+    const AudioInspectorColumnStore store{.preferences = preferences_, .table = EventsTableName};
     Result<void> built = header_->Initialize(ui::NormalFontSize);
-    for (const EventColumnLook& look : EventColumns) {
+    for (usize column = 0; column < EventColumnCount; ++column) {
         if (!built) {
             return built;
         }
 
+        const EventColumnLook& look = EventColumns[column];
         auto added = header_->AddColumn({.id = look.id,
                                          .label = look.text,
                                          .width = look.weight,
                                          .minWidth = MinEventColumnWidth,
-                                         .sortable = false});
+                                         .sortable = false,
+                                         .visible = store.Shows(column, look.id)});
         built = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     }
 
@@ -186,7 +192,7 @@ Result<void> AudioInspectorEventsView::Initialize() noexcept {
 
     header_->SetCanSelectColumns(true);
     list_->SetHeaderRow(header_);
-    LinkAudioInspectorColumns(*header_, *list_);
+    LinkAudioInspectorColumns(*header_, *list_, store);
     built = list_->SetRowHeight(AudioInspectorRowHeight);
     if (built) {
         built = stack_->TryAddSlot(header_, {});

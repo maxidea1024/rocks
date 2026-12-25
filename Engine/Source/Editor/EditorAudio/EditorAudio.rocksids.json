@@ -17,6 +17,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::AudioInspectorUserSettings::toggledColumns",
+      "id": "56b2d03f586541d5858779795ca82106",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::SoundGraphEditorUserSettings::animateWires",
       "id": "4d6f8613a62b457fbb7a686d2132fd65",
       "aliases": [],
