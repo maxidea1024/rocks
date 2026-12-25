@@ -1,6 +1,7 @@
 #include "../Fingerprint/BakeFingerprints.h"
 #include "BakeTargetLevelLess.h"
 #include "ExtractState.h"
+#include "LightValues.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
@@ -444,7 +445,7 @@ Result<void> AssembleLights(ExtractState& state, BakeExtractResult& out) noexcep
     }
 
     for (LightRecord& record : state.lights) {
-        record.light.position = ToFloat(record.worldPosition - scene.origin);
+        SetBakeLightPosition(record.light, record.worldPosition - scene.origin);
         (void)scene.lights.TryPushBack(Move(record.light));
         (void)out.lightLevels.TryPushBack(record.level);
         (void)out.lightFingerprints.TryPushBack(record.fingerprint);
@@ -453,7 +454,7 @@ Result<void> AssembleLights(ExtractState& state, BakeExtractResult& out) noexcep
     SortByKey(state.skyOnlyLights,
               [](const LightRecord& value) noexcept { return value.light.key; });
     for (LightRecord& record : state.skyOnlyLights) {
-        record.light.position = ToFloat(record.worldPosition - scene.origin);
+        SetBakeLightPosition(record.light, record.worldPosition - scene.origin);
     }
 
     if (auto channels = AssembleShadowChannels(state, scene); !channels) {

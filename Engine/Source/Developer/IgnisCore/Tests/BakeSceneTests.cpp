@@ -240,6 +240,7 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
     sun.type = BakeLightType::Directional;
     sun.mobility = BakeLightMobility::Stationary;
     sun.uniformPenumbraSize = 0.05f;
+    sun.positionRemainder = Vec3(1.0e-5f, -2.0e-5f, 3.0e-5f);
     sun.lightSourceAngle = 0.5357f;
     // 그림자를 끄고 광원 함수만 있는 광원이다(채널을 받는다).
     sun.castShadow = false;
@@ -465,6 +466,7 @@ TEST(BakeScene_RoundTripIsExactAndDeterministic) {
         CHECK(loaded.lights[0].brightness == 16.0f);
         CHECK(loaded.lights[0].uniformPenumbraSize == scene.lights[0].uniformPenumbraSize);
         CHECK(loaded.lights[1].uniformPenumbraSize == 0.05f);
+        CHECK(loaded.lights[1].positionRemainder == scene.lights[1].positionRemainder);
         CHECK(loaded.lights[0].sourceTexture.HasValue() == optional);
         CHECK(!loaded.lights[1].sourceTexture.HasValue());
         CHECK(loaded.sky.HasValue() == optional);
@@ -686,13 +688,13 @@ TEST(BakeScene_InvalidChunkContentIsCorruptData) {
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Portals, 0, swapped.View()) ==
           ErrorCode::CorruptData);
 
-    // Lights는 schema 5다(IG7a — uniformPenumbraSize). 옛 판은 읽지 않는다(IGD32).
+    // Lights는 schema 6이다(IG7g2 — positionRemainder). 옛 판은 읽지 않는다(IGD32).
     const uint8 lightsOld[] = {1, 0, 0, 0};
     CHECK(raw.Chunk(static_cast<uint32>(BakeSceneChunk::Lights) - 1)[0] ==
           BakeSceneLightsSchemaVersion);
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Lights, 0, Span<const uint8>(lightsOld)) ==
           ErrorCode::CorruptData);
-    const uint8 lightsPrevious[] = {4, 0, 0, 0};
+    const uint8 lightsPrevious[] = {5, 0, 0, 0};
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Lights, 0,
                       Span<const uint8>(lightsPrevious)) == ErrorCode::CorruptData);
 

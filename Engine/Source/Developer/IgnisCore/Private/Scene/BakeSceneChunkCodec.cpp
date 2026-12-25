@@ -625,6 +625,7 @@ void EncodeLights(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
         encoder.U8(static_cast<uint8>(light.type));
         encoder.U8(static_cast<uint8>(light.mobility));
         encoder.Vector(light.position);
+        encoder.Vector(light.positionRemainder);
         encoder.Vector(light.direction);
         encoder.Vector(light.tangent);
         encoder.Color(light.color);
@@ -695,6 +696,7 @@ void DecodeLights(ChunkDecoder& decoder, BakeScene& scene) noexcept {
         light.type = decoder.Enum(BakeLightType::Rect);
         light.mobility = decoder.Enum(BakeLightMobility::Stationary);
         light.position = decoder.Vector3();
+        light.positionRemainder = decoder.Vector3();
         light.direction = decoder.Vector3();
         light.tangent = decoder.Vector3();
         light.color = decoder.Color();
