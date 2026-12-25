@@ -1,0 +1,125 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Renderer/GpuRowRanges.h>
+#include <Renderer/SceneTableBuffer.h>
+#include <ShaderCore/ShaderParameterTypes.h>
+
+namespace rocks::render {
+
+class RenderInstanceGroup;
+class RenderScene;
+
+// 묶음 하나가 GPU Scene에서 차지한 자리다.
+struct GpuInstanceGroupRows {
+    // GPU Scene 행이다. 행 = rows.first + 자리다.
+    ElementRange rows;
+    // InstanceCustomData의 원소(float4)다. custom data가 없으면 길이 0이다.
+    ElementRange custom;
+    // 자리마다의 custom float 수와 원소 수다.
+    uint32 customDataCount = 0;
+    uint32 elementsPerSlot = 0;
+    // InstanceGroupData의 번호다.
+    uint32 number = 0;
+};
+
+// 인스턴스 묶음마다의 GPU 테이블 둘이다(Docs/Design/Renderer 55.4절): 묶음 값 InstanceGroupData와
+// 자리마다의 InstanceCustomData. GPU Scene 행을 나눠 주는 일은 GpuScene이 하고, 이 클래스는 묶음이
+// 어디에 있는지와 두 테이블의 CPU 내용을 갖는다. 놓은 번호와 custom data 구간은 프레임 slot 수만큼
+// 격리한다.
+//
+// GpuScene만 고친다. 다른 곳은 GpuScene::Groups()로 읽는다.
+//   const GpuInstanceGroupRows* rows = gpuScene.Groups().Find(sceneRow);
+//   if (rows != nullptr && slot < rows->rows.count) { const uint32 gpuRow = rows->rows.first +
+//   slot;
+//   }
+//
+// 스레드: 렌더 lane 전용이다(동기화 없음).
+class ROCKS_RENDERER_API GpuInstanceGroups {
+public:
+    // 한 갱신이 쓸 자리 수의 상한이다.
+    struct UpdateBounds {
+        // 새로 자리를 잡는 묶음 수(옮기는 묶음 포함)와 그 custom 원소 수의 합이다.
+        usize placed = 0;
+        usize customElements = 0;
+        // 놓을 묶음 수다(옮기는 묶음 포함).
+        usize removed = 0;
+        // WriteValues와 WriteCustom을 부를 횟수의 합이다.
+        usize writes = 0;
+    };
+
+    // elementLimit은 테이블 하나의 원소(float4) 수 상한이다.
+    GpuInstanceGroups(Allocator& allocator, uint32 elementLimit, uint32 frameSlots) noexcept;
+
+    // 다음 갱신이 할당하지 않게 한다. 오류: 할당 실패(그대로).
+    Result<void> Reserve(usize sceneRows, const UpdateBounds& bounds) noexcept;
+
+    // 갱신을 시작한다: 장면 행 수를 맞추고 격리가 끝난 번호와 구간을 돌려준다.
+    void Begin(usize sceneRows, uint64 frame) noexcept;
+
+    // 갱신을 끝낸다: 바뀐 구간을 합친다.
+    void Finish() noexcept;
+
+    // 장면 행의 묶음이 차지한 자리다(없으면 nullptr). 다음 갱신까지 쓸 수 있다.
+    const GpuInstanceGroupRows* Find(uint32 sceneRow) const noexcept;
+
+    // 묶음 번호(isNew일 때만)와 custom 원소 customElements개를 줄 수 있는가다.
+    bool CanPlace(bool isNew, uint32 customElements) const noexcept;
+
+    // 묶음을 rows에 둔다(CanPlace가 참일 때). 이미 있으면 번호는 그대로이고 옛 custom 구간을
+    // 놓는다. GPU Scene 행은 부르는 쪽이 놓는다.
+    void Place(uint32 sceneRow, const ElementRange& rows, uint32 customDataCount,
+               uint64 frame) noexcept;
+
+    // 묶음을 뺀다(없으면 무동작).
+    void Remove(uint32 sceneRow, uint64 frame) noexcept;
+
+    // 묶음 값을 장면의 지금 값으로 채운다(없으면 무동작).
+    void WriteValues(const RenderScene& scene, uint32 sceneRow) noexcept;
+
+    // 자리 [firstSlot, firstSlot + count)의 custom data를 채운다. 묶음의 custom float 수가 자리를
+    // 잡은 때와 다르면(더 큰 자리를 기다린다) 무동작이다.
+    void WriteCustom(const RenderInstanceGroup& group, uint32 sceneRow, uint32 firstSlot,
+                     uint32 count) noexcept;
+
+    // SceneTableBuffer에 줄 내용이다. 올린 뒤 MarkValuesUploaded·MarkCustomUploaded를 부른다(부르기
+    // 전까지 바뀐 구간이 쌓인다). 묶음이 한 번도 없었으면 비어 있다.
+    SceneTableContents Values() const noexcept;
+    SceneTableContents Custom() const noexcept;
+
+    void MarkValuesUploaded() noexcept {
+        dirtyValues_.Clear();
+    }
+
+    void MarkCustomUploaded() noexcept {
+        dirtyCustom_.Clear();
+    }
+
+    // 살아 있는 묶음 수다(시험·진단).
+    uint32 LiveCount() const noexcept {
+        return live_;
+    }
+
+private:
+    static constexpr uint32 NoGroup = 0xFFFF'FFFFu;
+
+    // 장면 행 → 묶음 번호다.
+    Array<uint32> numberOf_;
+    // 묶음 번호마다의 자리다.
+    Array<GpuInstanceGroupRows> groups_;
+    GpuRowRanges numbers_;
+    GpuRowRanges customRanges_;
+    // 묶음 번호 × InstanceGroupFloat4Count, 그리고 custom data 원소다.
+    Array<shader::ShaderFloat4> values_;
+    Array<shader::ShaderFloat4> custom_;
+    // 아직 올리지 않은 구간이다(묶음 번호, custom data 원소).
+    Array<ElementRange> dirtyValues_;
+    Array<ElementRange> dirtyCustom_;
+    uint32 live_ = 0;
+};
+
+} // namespace rocks::render

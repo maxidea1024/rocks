@@ -142,6 +142,7 @@ TraceScopeName RadiaFrontLayerPassName("Renderer.RadiaFrontLayer");
 TraceScopeName ShadowDepthPassName("Renderer.ShadowDepth");
 TraceScopeName TranslucentShadowDepthPassName("Renderer.TranslucentShadowDepth");
 TraceScopeName ShadowCacheStaticPassName("Renderer.ShadowCacheStatic");
+constexpr const char* InstanceDataLabel = "GPU Scene instance data";
 constexpr uint64 GpuSceneEntryBytes = GpuSceneInstanceFloat4Count * sizeof(shader::ShaderFloat4);
 // 0인 RGBA16Float texel 둘(빈 반투명 그림자 atlas의 두 층 — 52.12절 TLV6c3)이다.
 constexpr uint8 TranslucentShadowEmptyTexels[16] = {};
@@ -2259,6 +2260,14 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     }
 
     scene.polyteSections.Release(retired, PolyteSectionsLabel);
+    scene.instanceGroups.Release(retired, InstanceDataLabel);
+    scene.instanceCustom.Release(retired, InstanceDataLabel);
+    HandBackResource(scene.nextInstanceData, retired, InstanceDataLabel);
+    for (RenderHandle& replaced : scene.replacedInstanceData) {
+        HandBackResource(replaced, retired, InstanceDataLabel);
+    }
+
+    scene.replacedInstanceData.Clear();
     if (auto pushed = retired.TryPushBack(scene.instanceData); !pushed) {
         Log::Error(LogRenderer,
                    "GPU Scene buffer handle {Index} could not be handed back for retire: {Error}",
@@ -3522,20 +3531,51 @@ RendererGpu::SceneBuffers* RendererGpu::FindScene(RenderSceneId scene) noexcept 
     return nullptr;
 }
 
+Result<RenderHandle> RendererGpu::CreateInstanceDataBuffer(graphics::Device& device,
+                                                           RenderHandleTable& handles,
+                                                           uint32 rows) const noexcept {
+    // 빈 행은 0이다(아직 배정된 적 없는 행은 InstanceIndices에 나오지 않는다). 장치에 0 초기화
+    // 생성이 없어 초기 자료로 넘긴다.
+    Array<uint8> zeros(*allocator_);
+    if (auto sized = zeros.TryResize(rows * GpuSceneEntryBytes); !sized) {
+        return Result<RenderHandle>::Failure(sized.Error());
+    }
+
+    return CreateOwnedBuffer(device, handles, graphics::BufferUsage::ShaderRead, zeros.View(),
+                             InstanceDataLabel);
+}
+
+void RendererGpu::GrowInstanceData(graphics::Device& device, RenderHandleTable& handles,
+                                   SceneBuffers& buffers, GpuScene& gpuScene) noexcept {
+    const uint32 rows = gpuScene.WantedRows();
+    if (rows <= gpuScene.Capacity() || !buffers.nextInstanceData.IsNull()) {
+        return;
+    }
+
+    auto created = CreateInstanceDataBuffer(device, handles, rows);
+    if (!created) {
+        gpuScene.NoteGrowthFailed();
+        if (!buffers.growthFailureReported) {
+            buffers.growthFailureReported = true;
+            Log::Error(LogRenderer,
+                       "The GPU Scene buffer could not grow from {Rows} to {Wanted} rows; new "
+                       "instances may stay invisible: {Error}",
+                       gpuScene.Capacity(), rows, ErrorCodeName(created.Error()));
+        }
+
+        return;
+    }
+
+    buffers.growthFailureReported = false;
+    buffers.nextInstanceData = created.Value();
+    buffers.nextCapacity = rows;
+    gpuScene.SetBufferRows(rows);
+}
+
 Result<RendererGpu::SceneBuffers*> RendererGpu::CreateScene(graphics::Device& device,
                                                             RenderHandleTable& handles,
                                                             RenderSceneId scene,
                                                             uint32 capacity) noexcept {
-    // 빈 행은 0이다(아직 배정된 적 없는 행은 InstanceIndices에 나오지 않는다). 장치에 0 초기화
-    // 생성이 없어 초기 자료로 넘긴다.
-    graphics::BufferDesc desc;
-    desc.size = capacity * GpuSceneEntryBytes;
-    desc.usage = graphics::BufferUsage::ShaderRead;
-    Array<uint8> zeros(*allocator_);
-    if (auto sized = zeros.TryResize(desc.size); !sized) {
-        return Result<SceneBuffers*>::Failure(sized.Error());
-    }
-
     auto created = UniquePtr<SceneBuffers>::TryMake(*allocator_, *allocator_);
     auto constants = UniquePtr<ConstantBlock>::TryMake(
         *allocator_, *allocator_, shader::ShaderParameterLayoutOf<SceneConstants>(),
@@ -3545,32 +3585,9 @@ Result<RendererGpu::SceneBuffers*> RendererGpu::CreateScene(graphics::Device& de
         return Result<SceneBuffers*>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto handle = handles.Reserve(RenderResourceKind::Buffer);
+    auto handle = CreateInstanceDataBuffer(device, handles, capacity);
     if (!handle) {
         return Result<SceneBuffers*>::Failure(handle.Error());
-    }
-
-    // 실패하면 Pending handle을 Failed로 두고 회수한다(장치 자원이 없어 GPU 완료를 기다릴 것이
-    // 없다).
-    const auto abandon = [&handles, &handle](ErrorCode error) noexcept {
-        (void)handles.MarkFailed(handle.Value(), error);
-        if (auto begun = handles.BeginRetire(handle.Value());
-            !begun || !handles.Remove(handle.Value())) {
-            Log::Error(LogRenderer, "GPU Scene buffer handle {Index} could not be removed",
-                       handle.Value().slot.index);
-        }
-    };
-
-    auto buffer = device.CreateBuffer(desc, zeros.View());
-    if (!buffer) {
-        abandon(buffer.Error());
-        return Result<SceneBuffers*>::Failure(buffer.Error());
-    }
-
-    if (auto bound = handles.BindBuffer(handle.Value(), buffer.Value()); !bound) {
-        device.Retire(buffer.Value());
-        abandon(bound.Error());
-        return Result<SceneBuffers*>::Failure(bound.Error());
     }
 
     SceneBuffers* scene_ = created.Value().Get();
@@ -5675,6 +5692,19 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
         }
 
         buffers = created.Value();
+        gpuScene->SetBufferRows(gpuScene->Capacity());
+    }
+
+    if (gpuScene->Capacity() > buffers->capacity) {
+        // 직전 프레임에 만든 버퍼로 바꾼다. 이번 업로드가 살아 있는 모든 행을 담는다(용량은 그
+        // 버퍼를 알린 뒤에만 커진다). 옛 버퍼는 AddScenePasses가 지연 해제로 넘긴다.
+        if (auto kept = buffers->replacedInstanceData.TryPushBack(buffers->instanceData); !kept) {
+            return kept;
+        }
+
+        buffers->instanceData = buffers->nextInstanceData;
+        buffers->capacity = buffers->nextCapacity;
+        buffers->nextInstanceData = RenderHandle{};
     }
 
     auto deviceBuffer = handles.Buffer(buffers->instanceData);
@@ -5686,6 +5716,7 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
         return uploaded;
     }
 
+    GrowInstanceData(device, handles, *buffers, *gpuScene);
     if (auto set = buffers->sceneConstants->SetStruct(renderer_->LastSceneConstants()); !set) {
         return set;
     }
@@ -5695,6 +5726,33 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
     }
 
     buffers->uploadedFrame = renderer_->FrameNumber();
+    return Result<void>::Success();
+}
+
+Result<void> RendererGpu::UploadInstanceGroups(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                               RenderSceneId scene) noexcept {
+    GpuScene* gpuScene = renderer_->FindGpuScene(scene);
+    if (gpuScene == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    GpuInstanceGroups& groups = gpuScene->Groups();
+    if (const SceneTableContents values = groups.Values(); !values.bytes.IsEmpty()) {
+        if (auto updated = buffers.instanceGroups.Update(frame, *allocator_, values); !updated) {
+            return updated;
+        }
+
+        groups.MarkValuesUploaded();
+    }
+
+    if (const SceneTableContents custom = groups.Custom(); !custom.bytes.IsEmpty()) {
+        if (auto updated = buffers.instanceCustom.Update(frame, *allocator_, custom); !updated) {
+            return updated;
+        }
+
+        groups.MarkCustomUploaded();
+    }
+
     return Result<void>::Success();
 }
 
@@ -6395,10 +6453,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             2 * buffers.latestVolumetricCloudShadow.Size() +
             3 * TranslucencyLightingVolumeCascadeCount *
                 buffers.latestTranslucencyLightingVolume.Size() +
-            7);
+            buffers.replacedInstanceData.Size() + 7);
         !reserved) {
         return reserved;
     }
+
+    // 더 큰 버퍼로 바꾼 GPU Scene의 옛 버퍼다(55.4절).
+    (void)retired.TryAppend(buffers.replacedInstanceData.View());
+    buffers.replacedInstanceData.Clear();
 
     for (const ExposureEntry& entry : buffers.latestExposure) {
         auto state = handles.State(entry.handle);
@@ -6811,6 +6873,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     auto instanceData = graph.ImportBuffer(buffers.instanceData, "GpuSceneInstanceData");
     if (!instanceData) {
         return Result<void>::Failure(instanceData.Error());
+    }
+
+    // 묶음 값과 custom data 테이블이다(55.4절).
+    if (auto uploaded = UploadInstanceGroups(sceneFrame, buffers, scene); !uploaded) {
+        return uploaded;
     }
 
     // 올리지 못하면 Polyte 후보를 그리는 view가 아래에서 실패로 알린다.

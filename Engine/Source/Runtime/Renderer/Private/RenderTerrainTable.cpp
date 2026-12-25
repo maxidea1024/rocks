@@ -425,12 +425,16 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         }
     }
 
-    if (waitingCount_ != 0) {
+    // 버퍼가 늘 수 있으면 한두 프레임 뒤에 행을 받는다(55.4절).
+    const uint32 stuck = gpuScene.CanGrow() ? 0u : waitingCount_;
+    if (stuck != 0 && stuck != reportedWaitingCount_) {
         Log::Error(LogRenderer,
                    "GPU Scene is full: {Waiting} terrain components wait for a row (capacity "
                    "{Capacity})",
-                   waitingCount_, gpuScene.Capacity());
+                   stuck, gpuScene.Capacity());
     }
+
+    reportedWaitingCount_ = stuck;
 
     if (lodGroupsDirty_) {
         RebuildLodGroups();

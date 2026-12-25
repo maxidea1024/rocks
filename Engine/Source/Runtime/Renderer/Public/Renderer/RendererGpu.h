@@ -139,6 +139,7 @@ struct MaterialSparseVolumeBinding;
 class GraphPassAccesses;
 
 class BuiltinResources;
+class GpuScene;
 class Renderer;
 class TemporalUpscalerRegistry;
 struct RenderViewResult;
@@ -1536,17 +1537,17 @@ private:
 
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
-            : viewConstants(allocator), editorViewConstants(allocator),
-              customDepthViewConstants(allocator), shadowConstants(allocator),
-              shadowViewConstants(allocator), translucentShadowConstants(allocator),
-              shadowCache(allocator), voxelMaterialConstants(allocator),
-              radiaViewConstants(allocator), postMaterialConstants(allocator),
-              postMaterialOverrides(allocator), particleMaterialConstants(allocator),
-              fogConstants(allocator), skyAtmosphereConstants(allocator),
-              forwardSsrConstants(allocator), captureSkyLightConstants(allocator),
-              volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
-              latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
-              cloudSkyAoSamplingConstants(allocator),
+            : replacedInstanceData(allocator), viewConstants(allocator),
+              editorViewConstants(allocator), customDepthViewConstants(allocator),
+              shadowConstants(allocator), shadowViewConstants(allocator),
+              translucentShadowConstants(allocator), shadowCache(allocator),
+              voxelMaterialConstants(allocator), radiaViewConstants(allocator),
+              postMaterialConstants(allocator), postMaterialOverrides(allocator),
+              particleMaterialConstants(allocator), fogConstants(allocator),
+              skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
+              captureSkyLightConstants(allocator), volumetricCloudConstants(allocator),
+              volumetricCloudShadowConstants(allocator), latestVolumetricCloudShadow(allocator),
+              cloudShadowSamplingConstants(allocator), cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
               translucencyVolumeMarkViewConstants(allocator),
               translucencyVolumeMarkConstants(allocator),
@@ -1576,6 +1577,15 @@ private:
         RenderSceneId scene;
         RenderHandle instanceData;
         uint32 capacity = 0;
+        // 다음 프레임부터 쓸 더 큰 버퍼(55.4절)와 그 행 수다.
+        RenderHandle nextInstanceData;
+        uint32 nextCapacity = 0;
+        bool growthFailureReported = false;
+        // 바꾼 옛 버퍼다. AddScenePasses가 지연 해제로 넘긴다.
+        Array<RenderHandle> replacedInstanceData;
+        // 인스턴스 묶음의 값과 custom data다(InstanceGroupData·InstanceCustomData).
+        SceneTableBuffer instanceGroups;
+        SceneTableBuffer instanceCustom;
         // 마지막 UploadScene의 Renderer 프레임 번호다(AddScenePasses 순서 검사).
         uint64 uploadedFrame = 0;
         UniquePtr<ConstantBlock> sceneConstants;
@@ -2511,6 +2521,21 @@ private:
     SceneBuffers* FindScene(RenderSceneId scene) noexcept;
     Result<SceneBuffers*> CreateScene(graphics::Device& device, RenderHandleTable& handles,
                                       RenderSceneId scene, uint32 capacity) noexcept;
+
+    // rows행을 담는 빈 GPU Scene 버퍼를 만든다. 오류: 할당 실패, 장치 오류.
+    Result<RenderHandle> CreateInstanceDataBuffer(graphics::Device& device,
+                                                  RenderHandleTable& handles,
+                                                  uint32 rows) const noexcept;
+
+    // GPU Scene이 더 큰 버퍼를 원하면 만들어 두고 알린다. 다음 프레임이 바꿔 쓴다. 만들지 못하면
+    // Error를 남기고 옛 버퍼로 계속 그린다.
+    void GrowInstanceData(graphics::Device& device, RenderHandleTable& handles,
+                          SceneBuffers& buffers, GpuScene& gpuScene) noexcept;
+
+    // 인스턴스 묶음 테이블 둘의 바뀐 부분을 올린다. 오류: 할당 실패, 장치 오류(바뀐 부분은 남아
+    // 다음 프레임이 다시 올린다).
+    Result<void> UploadInstanceGroups(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                      RenderSceneId scene) noexcept;
     static void RetireConstantBuffers(graphics::Device& device,
                                       Array<graphics::ConstantBufferHandle>& buffers) noexcept;
     // 입자 묶음이 덮어쓴 머티리얼 상수(53.13절 FU13)를 이번 프레임 버퍼에 담는다.

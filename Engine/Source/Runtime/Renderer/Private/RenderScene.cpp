@@ -143,11 +143,12 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       dirtyPending_(allocator), sectionsChanged_(allocator), negativeDeterminant_(allocator),
       dirtyFrame_(allocator), shapeFrame_(allocator), materialRevision_(allocator),
       transformFrame_(allocator), teleportFrame_(allocator), rows_(allocator), kind_(allocator),
-      skins_(allocator), cloths_(allocator), clothScratchEntries_(allocator),
-      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
-      changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
-      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
-      localFogVolumes_(allocator), heterogeneousVolumes_(allocator), terrains_(allocator) {
+      skins_(allocator), cloths_(allocator), groups_(allocator), groupsMovedThis_(allocator),
+      groupsMovedLast_(allocator), clothScratchEntries_(allocator), clothScratchValues_(allocator),
+      dirtyRows_(allocator), removedRows_(allocator), changedSectionRows_(allocator),
+      movedThisFrame_(allocator), movedLastFrame_(allocator), particleDrawRows_(allocator),
+      lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
+      heterogeneousVolumes_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -222,6 +223,9 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(kind_, rows);
     ensure(skins_, rows);
     ensure(cloths_, rows);
+    ensure(groups_, rows);
+    ensure(groupsMovedThis_, rows);
+    ensure(groupsMovedLast_, rows);
     ensure(dirtyRows_, rows);
     ensure(removedRows_, rows);
     ensure(changedSectionRows_, rows);
@@ -259,6 +263,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(transformFrame_, rows);
     ResizeReserved(teleportFrame_, rows);
     ResizeReserved(kind_, rows);
+    ResizeReserved(groups_, rows);
     while (rows_.Size() < rows) {
         (void)rows_.TryEmplaceBack(*allocator_);
     }
@@ -293,6 +298,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
         if (auto grown = skin.previousWeights.TryEnsureCapacity(pose.morphWeights.Size()); !grown) {
             return grown;
         }
+    }
+
+    if (auto grown = ReserveInstanceGroups(changes); !grown) {
+        return grown;
     }
 
     // 천 결과 복사 용량이다(38.5e절 RS12e — 갱신은 행의 천 자료 전체를 바꾸므로 갱신 하나의 크기면
@@ -448,6 +457,11 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         skins_[row].previousWeights.Clear();
         skins_[row].poseFrame = 0;
         ResetCloth(row);
+        if (desc.kind == RenderInstanceKind::InstancedStaticMesh) {
+            // 객체는 Reserve가 만들었다. 갱신이 오기 전에는 자리가 없다.
+            groups_[row]->Reset();
+        }
+
         RowSections& sections = rows_[row];
         sections.materials.Clear();
         (void)sections.materials.TryAppend(desc.sectionMaterials);
@@ -511,6 +525,8 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
         MarkShapeDirty(row, frame);
     }
+
+    ApplyInstanceGroupUpdates(changes, frame);
 
     // Particles 행의 bounds(53.13절 — 추가·변환 뒤)다.
     for (const RenderInstanceBoundsUpdate& update : changes.boundsUpdates) {
@@ -680,6 +696,8 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
     }
 
+    SettleInstanceGroups(frame);
+
     // 적용 밖에서 바뀐 행과, 배율이 바뀌었으면 WPO 끄기 거리가 있는 행이다(53.5절).
     if (anyDirtyPending_ || viewDistanceScaleChanged_) {
         for (uint32 row = 0; row < alive_.Size(); ++row) {
@@ -705,6 +723,13 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
     movedThisFrame_.Clear();
     dirtyRows_.Sort();
     removedRows_.Sort();
+    // 지운 묶음의 자료(자리 65536개면 3.4 MB)를 돌려준다.
+    for (const uint32 row : removedRows_) {
+        if (!alive_[row] || kind_[row] != RenderInstanceKind::InstancedStaticMesh) {
+            groups_[row].Reset();
+        }
+    }
+
     ++applyCount_;
     return Result<void>::Success();
 }
@@ -775,6 +800,12 @@ void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials)
     // 지형 component도 머티리얼 사용자를 잡았다(45.2.3절 TNR1 — 같은 장면 제거의 머티리얼 제거가
     // Busy가 되지 않게 놓는다).
     terrains_.Clear(materials);
+    for (UniquePtr<RenderInstanceGroup>& group : groups_) {
+        group.Reset();
+    }
+
+    groupsMovedThis_.Clear();
+    groupsMovedLast_.Clear();
     dirtyRows_.Clear();
     movedThisFrame_.Clear();
     movedLastFrame_.Clear();
@@ -995,6 +1026,95 @@ bool RenderScene::ApplyClothUpdate(const RenderClothUpdate& update, uint64 frame
     return changed;
 }
 
+Result<void> RenderScene::ReserveInstanceGroups(const SceneChangeList& changes) noexcept {
+    for (const RenderInstanceAdd& add : changes.adds) {
+        const uint32 row = add.id.slot.index;
+        if (add.desc.kind != RenderInstanceKind::InstancedStaticMesh || add.id.IsNull() ||
+            row >= groups_.Size() || groups_[row]) {
+            continue;
+        }
+
+        auto created = UniquePtr<RenderInstanceGroup>::TryMake(*allocator_, *allocator_);
+        if (!created) {
+            return Result<void>::Failure(created.Error());
+        }
+
+        groups_[row] = Move(created.Value());
+    }
+
+    for (const RenderInstanceGroupUpdate& update : changes.instanceGroupUpdates) {
+        const uint32 row = update.id.slot.index;
+        if (update.id.IsNull() || row >= groups_.Size() || !groups_[row]) {
+            continue;
+        }
+
+        if (auto reserved = groups_[row]->Reserve(update); !reserved) {
+            return reserved;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void RenderScene::ApplyInstanceGroupUpdates(const SceneChangeList& changes, uint64 frame) noexcept {
+    for (const RenderInstanceGroupUpdate& update : changes.instanceGroupUpdates) {
+        if (!CheckLive(update.id, "instance group update")) {
+            continue;
+        }
+
+        const uint32 row = update.id.slot.index;
+        if (kind_[row] != RenderInstanceKind::InstancedStaticMesh) {
+            Violation("instance group update", update.id, "the instance is not a group");
+            continue;
+        }
+
+        RenderInstanceGroup& group = *groups_[row];
+        if (const char* reason = group.Violation(update, frame); reason != nullptr) {
+            Violation("instance group update", update.id, reason);
+            continue;
+        }
+
+        const RenderInstanceGroup::Changes changed = group.Apply(update, frame);
+        UpdateWorldState(row);
+        if (changed.shape || (changed.materialInputs && DepthUsesMaterial(row))) {
+            shapeFrame_[row] = frame;
+        }
+
+        if (group.HasMoving()) {
+            PushReserved(groupsMovedThis_, row);
+        }
+
+        ListDirty(row, frame);
+    }
+}
+
+void RenderScene::SettleInstanceGroups(uint64 frame) noexcept {
+    // 직전 프레임에 움직였고 이번에 갱신이 없는 묶음은 이전 = 현재로 바꾸고 다시 올린다. 갱신이 온
+    // 묶음은 Apply가 이미 이전 행렬을 바꿨다.
+    for (const uint32 row : groupsMovedLast_) {
+        if (InstanceGroup(row) != nullptr && !groups_[row]->HasUpdate(frame) &&
+            groups_[row]->HasMoving()) {
+            groups_[row]->Settle(frame);
+            ListDirty(row, frame);
+        }
+    }
+
+    groupsMovedLast_.Clear();
+    (void)groupsMovedLast_.TryAppend(groupsMovedThis_.View());
+    groupsMovedThis_.Clear();
+}
+
+bool RenderScene::DepthUsesMaterial(uint32 row) const noexcept {
+    for (const DrawItemKey& item : rows_[row].items) {
+        if (item.pass == MeshPass::ShadowMaterial || item.pass == MeshPass::MaterialDepth ||
+            item.pass == MeshPass::Translucent) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void RenderScene::ResetCloth(uint32 row) noexcept {
     RowCloth& cloth = cloths_[row];
     cloth.current.Clear();
@@ -1024,6 +1144,14 @@ void RenderScene::Violation(const char* command, RenderInstanceId id, const char
 }
 
 void RenderScene::MarkDirty(uint32 row, uint64 frame) noexcept {
+    if (kind_[row] == RenderInstanceKind::InstancedStaticMesh) {
+        groups_[row]->MarkAllChanged(frame);
+    }
+
+    ListDirty(row, frame);
+}
+
+void RenderScene::ListDirty(uint32 row, uint64 frame) noexcept {
     if (dirtyFrame_[row] != frame) {
         dirtyFrame_[row] = frame;
         PushReserved(dirtyRows_, row);
@@ -1037,8 +1165,17 @@ void RenderScene::MarkShapeDirty(uint32 row, uint64 frame) noexcept {
 
 void RenderScene::UpdateWorldState(uint32 row) noexcept {
     const RenderLocalBounds& bounds = localBounds_[row];
-    const BoxSphereBounds<double> local{bounds.center, bounds.extent, bounds.sphereRadius};
-    meshBounds_[row] = TransformBoxSphereBounds(local, localToWorld_[row]);
+    if (kind_[row] == RenderInstanceKind::InstancedStaticMesh) {
+        // 묶음의 상자는 인스턴스 상자의 합이다(55.3절). localBounds_는 메시의 상자다.
+        RenderInstanceGroup& group = *groups_[row];
+        group.UpdateBounds(bounds, localToWorld_[row], scheduler_);
+        meshBounds_[row] = group.RelativeBounds();
+        meshBounds_[row].origin = meshBounds_[row].origin + localToWorld_[row].GetTranslation();
+    } else {
+        const BoxSphereBounds<double> local{bounds.center, bounds.extent, bounds.sphereRadius};
+        meshBounds_[row] = TransformBoxSphereBounds(local, localToWorld_[row]);
+    }
+
     UpdatePaddedBounds(row);
     negativeDeterminant_[row] = localToWorld_[row].Determinant() < 0.0;
 }
@@ -1125,7 +1262,8 @@ const char* RenderScene::AddKindViolation(const RenderInstanceDesc& desc,
     }
 
     if (desc.kind != RenderInstanceKind::StaticMesh &&
-        desc.kind != RenderInstanceKind::SkinnedMesh) {
+        desc.kind != RenderInstanceKind::SkinnedMesh &&
+        desc.kind != RenderInstanceKind::InstancedStaticMesh) {
         return "unknown instance kind";
     }
 

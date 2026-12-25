@@ -9,12 +9,19 @@
 #include <Core/Math/Vector3.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderData/RenderMeshDesc.h>
+#include <Renderer/GpuInstanceGroups.h>
+#include <Renderer/GpuRowRanges.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
 // GPU Scene의 CPU 부분이다(Docs/Design/Renderer 22.7절, 21.7절 항목). 장면마다 하나이고 렌더러가
 // 장면 적용 뒤 Update를 부른다. GPU 행은 장면 행과 따로 배정한다(작은 번호 먼저). 제거한 인스턴스의
 // GPU 행은 해제 프레임과 함께 격리하고 해제 프레임 + 프레임 slot 수 이후에만 다시 준다(완료 기준
-// (c)). 행이 없으면 인스턴스는 대기 목록(장면 행 순)에 들어가고 대기가 남은 프레임마다 Log Error다.
+// (c)). 인스턴스 묶음은 이어진 행을 갖는다(55.4절 — 행 = 첫 행 + 자리).
+//
+// 용량: 128K 행으로 시작하고 모자라면 는다. 장치 버퍼가 아직 없으면(SetBufferRows를 부른 적이 없다)
+// 바로 늘고, 있으면 WantedRows로 알린다: 렌더러가 그 크기의 새 버퍼를 만들어 SetBufferRows로 알리면
+// 다음 Update가 용량을 올리고 모든 행을 다시 올린다. 행이 없는 인스턴스는 대기 목록(장면 행 순)에
+// 있고 다음 Update가 다시 잡는다. 더 늘릴 수 없으면 Log Error다(필요한 수가 바뀔 때마다 한 번).
 //
 // 업로드: Update가 이번 프레임에 올릴 GPU 행(변경 행·이번에 배정된 행·해제한 행)의 항목을 GPU 행
 // 순으로 채우고 이어진 행을 구간으로 묶는다. UploadGpuScene이 구간마다 Device::UpdateBuffer를
@@ -31,9 +38,16 @@ class Device;
 
 } // namespace rocks::graphics
 
+namespace rocks {
+
+class WorkerScheduler;
+
+} // namespace rocks
+
 namespace rocks::render {
 
 class PolyteSectionTable;
+class RenderInstanceGroup;
 class RenderMeshTable;
 class RenderScene;
 
@@ -42,14 +56,20 @@ inline constexpr uint32 NoGpuSceneRow = 0xFFFF'FFFFu;
 // GPU 행 → 장면 행 값에서 바깥 행(장면 밖 테이블 — 45.2.3절 TNR1)을 가리키는 bit다(장면 행 번호는
 // RenderIdIndexLimit 미만이라 겹치지 않는다).
 inline constexpr uint32 ExternalGpuSceneRowBit = 0x8000'0000u;
-// 설정 render.gpu_scene.max_instances의 기본값이다(50 MB — 22.7절 결정 RA4).
-inline constexpr uint32 DefaultGpuSceneMaxInstances = 262144;
+// 설정 render.gpu_scene.max_instances의 기본값이다. 버퍼는 필요한 만큼만 커진다(55.4절).
+inline constexpr uint32 DefaultGpuSceneMaxInstances = 2097152;
+// 버퍼의 처음 행 수이자 늘리는 단위다(24 MB).
+inline constexpr uint32 GpuSceneGrowthRows = 131072;
 
 struct GpuSceneDesc {
-    // GPU 행 수(인스턴스)다. 1 이상(0이면 Fatal).
+    // GPU 행 수(인스턴스)의 상한이다. 1 이상(0이면 Fatal).
     uint32 capacity = DefaultGpuSceneMaxInstances;
     // 렌더 lane 프레임 slot 수(격리 길이)다. MinFrameSlots–MaxFrameSlots(밖이면 Fatal).
     uint32 frameSlots = 0;
+    // 장치가 버퍼 하나에 허용하는 원소(float4) 수다. 0이면 모른다(장치 없는 시험).
+    uint32 maxBufferElements = 0;
+    // 처음 행 수이자 늘리는 단위다. 1 이상(0이면 Fatal). 시험이 작은 수로 늘리는 길을 본다.
+    uint32 growthRows = GpuSceneGrowthRows;
 };
 
 // 장면 행이 아닌 GPU 행(바깥 행 — 45.2.3절 TNR1 지형)의 값이다. 이전 변환은 현재와 같다(정적 —
@@ -96,8 +116,8 @@ public:
 
     // 장면 밖 테이블(지형 — 45.2.3절 TNR1)의 GPU 행을 잡는다. 같은 GPU 배열·같은 항목 모양이고 다음
     // Update가 올린다. 장면 행처럼 놓은 행은 격리 뒤에만 다시 준다. 오류: 값이 유한하지 않음
-    // InvalidArgument, GPU 행이 모자람 CapacityExceeded(호출자가 다음 프레임에 다시 잡는다), 할당
-    // 실패(모두 그대로).
+    // InvalidArgument, GPU 행이 모자라 버퍼가 늘기를 기다림 NotReady, 더 늘릴 수 없음
+    // CapacityExceeded(둘 다 호출자가 다음 프레임에 다시 잡는다), 할당 실패(모두 그대로).
     //
     // 사용 예(렌더 lane — 지형 테이블 적용):
     //   auto row = gpuScene.AcquireExternalRow(entry);           // 추가
@@ -118,28 +138,79 @@ public:
         return externalLive_;
     }
 
-    // 장면 행의 GPU 행이다(없으면 NoGpuSceneRow).
+    // 행이 많을 때 항목 채우기를 나눠 할 scheduler다(없으면 호출 스레드가 모두 한다).
+    void SetScheduler(WorkerScheduler* scheduler) noexcept {
+        scheduler_ = scheduler;
+    }
+
+    // 장면 행의 GPU 행이다(없으면 NoGpuSceneRow). 인스턴스 묶음은 행 하나가 아니므로 늘
+    // NoGpuSceneRow다 — GroupRowsOf를 쓴다.
     uint32 GpuRowOf(uint32 sceneRow) const noexcept {
         return sceneRow < gpuRowOf_.Size() ? gpuRowOf_[sceneRow] : NoGpuSceneRow;
     }
 
+    // 인스턴스 묶음의 GPU 행이다. 자리 slot의 행은 first + slot이고, count를 넘은 자리는 아직 행이
+    // 없다(버퍼가 늘기를 기다린다). 묶음이 아니거나 행이 없으면 길이 0이다.
+    ElementRange GroupRowsOf(uint32 sceneRow) const noexcept {
+        const GpuInstanceGroupRows* group = groups_.Find(sceneRow);
+        return group != nullptr ? group->rows : ElementRange{};
+    }
+
+    // 묶음 테이블이다(InstanceGroupData와 InstanceCustomData).
+    const GpuInstanceGroups& Groups() const noexcept {
+        return groups_;
+    }
+
+    // 렌더러가 테이블을 올린 뒤 MarkValuesUploaded·MarkCustomUploaded를 부르는 데 쓴다.
+    GpuInstanceGroups& Groups() noexcept {
+        return groups_;
+    }
+
     // Scene slot instanceCount다(배정된 GPU 행 최대 번호 + 1 — 한 번이라도 배정된 행의 최대).
     uint32 InstanceCount() const noexcept {
-        return highWater_;
+        return rows_.HighWater();
     }
 
+    // 지금 쓰는 행 수다. 이번 프레임의 버퍼는 이만큼 커야 한다.
     uint32 Capacity() const noexcept {
-        return capacity_;
+        return rows_.Capacity();
     }
 
-    // GPU 행이 없어 기다리는 장면 행(오름차순)이다.
+    // 원하는 버퍼 행 수다. Capacity()보다 크면 렌더러가 이 크기의 버퍼를 만들고 SetBufferRows를
+    // 부른다.
+    //
+    // 사용 예(이번 프레임의 행을 옛 버퍼에 올린 뒤):
+    //   if (gpuScene.WantedRows() > gpuScene.Capacity()) {
+    //       ... 버퍼를 만든다 → 성공: SetBufferRows(rows), 실패: NoteGrowthFailed() ...
+    //   }
+    uint32 WantedRows() const noexcept {
+        return CanGrow() ? wantedRows_ : rows_.Capacity();
+    }
+
+    // 준비한 가장 큰 버퍼의 행 수다. 다음 Update부터 그만큼 쓴다.
+    void SetBufferRows(uint32 rows) noexcept {
+        bufferRows_ = rows > bufferRows_ ? rows : bufferRows_;
+    }
+
+    // 새 버퍼를 만들지 못했다. 64 프레임 뒤에 WantedRows가 다시 커진다.
+    void NoteGrowthFailed() noexcept {
+        growthRetryFrame_ = lastFrame_ + GrowthRetryFrames;
+    }
+
+    // 행이 모자랄 때 버퍼가 늘 수 있는가다. 거짓이면 기다리는 인스턴스는 다른 것이 빠져야 그려진다.
+    bool CanGrow() const noexcept {
+        return rows_.Capacity() < maxRows_ && lastFrame_ >= growthRetryFrame_;
+    }
+
+    // GPU 행이 모자라 기다리는 장면 행(오름차순)이다. 자리가 늘어 더 큰 구간을 기다리는 묶음도
+    // 있다(옛 구간으로 그리는 중이다).
     Span<const uint32> WaitingRows() const noexcept {
         return waiting_.View();
     }
 
     // 격리 중인 GPU 행 수다(시험·진단).
     uint32 QuarantinedCount() const noexcept {
-        return static_cast<uint32>(quarantine_.Size() - quarantineHead_);
+        return rows_.HeldCount();
     }
 
     // 다음 Update가 재동기화하는가(직전 Update 실패, 또는 직전 업로드 구간을 올리지 않음 —
@@ -164,17 +235,48 @@ public:
     }
 
 private:
-    struct QuarantinedRow {
-        uint32 row = 0;
-        uint64 releasedFrame = 0;
+    static constexpr uint64 GrowthRetryFrames = 64;
+
+    struct TouchedRow {
+        uint32 sceneRow = 0;
+        // 장면이 바뀌었다고 알린 행인가다(거짓이면 기다리던 행이다).
+        bool isDirty = false;
     };
 
-    void CompactQuarantine() noexcept;
-    void ReleaseQuarantine(uint64 frame) noexcept;
-    uint32 TakeFreeRow() noexcept;
-    void Quarantine(uint32 gpuRow, uint64 frame) noexcept;
+    // 한 Update가 쓸 자리 수의 상한이다.
+    struct UpdateBounds {
+        GpuInstanceGroups::UpdateBounds groups;
+        // 줄 구간 수와 행 수, 놓을 구간 수다.
+        usize takes = 0;
+        uint64 takenRows = 0;
+        usize releases = 0;
+        // 올릴 구간 수와 행 수다.
+        usize spans = 0;
+        uint64 uploadRows = 0;
+    };
+
+    void AdoptBufferRows() noexcept;
+    uint32 GrownRows(uint64 needed) const noexcept;
+    // 이어진 count행을 줄 수 있게 한다. 버퍼가 아직 없으면 용량을 늘린다.
+    bool MakeRoom(uint32 count) noexcept;
+    uint32 TakeRows(uint32 count, uint32 owner) noexcept;
+    void Quarantine(const ElementRange& range, uint64 frame) noexcept;
+    void ReleaseSceneRow(uint32 sceneRow, uint64 frame) noexcept;
+    Result<void> CollectTouched(const RenderScene& scene) noexcept;
+    UpdateBounds BoundsOf(const RenderScene& scene) const noexcept;
+    Result<void> Reserve(const RenderScene& scene, const UpdateBounds& bounds) noexcept;
+    bool HoldsGroup(const RenderInstanceGroup& group, const GpuInstanceGroupRows& held,
+                    uint64 frame) const noexcept;
+    void ResyncRows(const RenderScene& scene, uint64 frame) noexcept;
+    void PlaceInstance(uint32 sceneRow, bool isDirty) noexcept;
+    void PlaceGroup(const RenderScene& scene, uint32 sceneRow, uint64 frame) noexcept;
+    void PlanGrowth() noexcept;
+    void ReportShortage() noexcept;
     void BuildUpload(const RenderScene& scene, const RenderMeshTable& meshes,
                      const PolyteSectionTable* sections) noexcept;
+    void PackRows(const RenderScene& scene, const RenderMeshTable& meshes,
+                  const PolyteSectionTable* sections, uint32 firstRow, uint32 count,
+                  shader::ShaderFloat4* out) const noexcept;
 
     // 바깥 행 하나다(sceneRowOf_ 값 ExternalGpuSceneRowBit | 번호가 가리킨다).
     struct ExternalRow {
@@ -188,26 +290,34 @@ private:
     // gpuRow가 번호 index의 잡힌 바깥 행인가다.
     bool IsLiveExternal(uint32 gpuRow, uint32 index) const noexcept;
 
-    uint32 capacity_;
-    uint32 frameSlots_;
-    // 장면 행 → GPU 행이다.
+    Allocator* allocator_;
+    WorkerScheduler* scheduler_ = nullptr;
+    // GPU 행 수의 상한이다(설정과 장치 가운데 작은 쪽).
+    uint32 maxRows_;
+    uint32 growthRows_;
+    // 렌더러가 준비한 버퍼의 행 수다. 0이면 아직 버퍼가 없다.
+    uint32 bufferRows_ = 0;
+    uint32 wantedRows_ = 0;
+    uint64 growthRetryFrame_ = 0;
+    GpuRowRanges rows_;
+    // 장면 행 → GPU 행이다(묶음은 NoGpuSceneRow).
     Array<uint32> gpuRowOf_;
-    // GPU 행 → 장면 행이다(빈 행은 NoGpuSceneRow).
+    // GPU 행 → 장면 행이다(빈 행은 NoGpuSceneRow). 묶음의 행은 모두 그 묶음의 장면 행이다.
     Array<uint32> sceneRowOf_;
-    // 다시 줄 수 있는 GPU 행(내림차순 — 끝이 가장 작다)과 아직 한 번도 주지 않은 첫 행이다.
-    Array<uint32> free_;
-    // 이번 프레임에 격리가 끝난 행(merge 전 정렬용)이다.
-    Array<uint32> released_;
-    uint32 nextUnused_ = 0;
-    uint32 highWater_ = 0;
-    // 격리(해제 프레임 순 — FIFO)다.
-    Array<QuarantinedRow> quarantine_;
-    usize quarantineHead_ = 0;
+    GpuInstanceGroups groups_;
     Array<uint32> waiting_;
-    // 이번 프레임 배정 후보(장면 행 순)다.
-    Array<uint32> pending_;
-    // 이번 프레임에 올릴 GPU 행과 해제 표시다(구간을 만들기 전 목록).
-    Array<uint32> uploadRows_;
+    // 이번 Update가 보는 살아 있는 장면 행이다(오름차순, 중복 없음).
+    Array<TouchedRow> touched_;
+    // 기다리는 것이 받지 못한 행 수와, 마지막으로 Error에 쓴 값이다.
+    uint64 missingRows_ = 0;
+    uint64 reportedMissingRows_ = 0;
+    // 지난 Update 뒤 바깥 행이 받지 못한 행 수다.
+    uint64 externalMissingRows_ = 0;
+    // 묶음 번호나 custom data가 모자라 기다리는 묶음이 있다.
+    bool groupTablesFull_ = false;
+    bool groupTablesReported_ = false;
+    // 이번 프레임에 올릴 GPU 행이다.
+    Array<ElementRange> uploadSpans_;
     Array<GpuSceneUploadRange> ranges_;
     Array<shader::ShaderFloat4> data_;
     // 바깥 행(45.2.3절 TNR1)과 다시 쓸 번호, 다음 Update가 올릴 GPU 행·격리할 GPU 행이다.
@@ -227,7 +337,8 @@ private:
 ROCKS_RENDERER_API uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
                                       const RenderMeshTable& meshes) noexcept;
 
-// GPU Scene 항목 하나(float4 12개 — 21.7절)를 채운다. out은 GpuSceneInstanceFloat4Count개다.
+// 장면 행 하나의 GPU Scene 항목(float4 12개 — 21.7절)을 채운다(인스턴스 묶음은 빼고). out은
+// GpuSceneInstanceFloat4Count개다.
 ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow,
                                           const RenderMeshTable& meshes, shader::ShaderFloat4* out,
                                           const PolyteSectionTable* sections = nullptr) noexcept;

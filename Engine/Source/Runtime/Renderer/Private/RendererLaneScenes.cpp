@@ -1,6 +1,7 @@
 #include <Renderer/RendererLaneScenes.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
@@ -10,6 +11,17 @@
 #include <Renderer/TemporalUpscalerRegistry.h>
 
 namespace rocks::render {
+
+namespace {
+
+// typed buffer view와 버퍼 크기 상한 안에 드는 float4 수다.
+uint32 MaxFloat4BufferElements(const graphics::DeviceLimits& limits) noexcept {
+    constexpr uint64 Float4Bytes = 16;
+    return static_cast<uint32>(
+        math::Min<uint64>(limits.texelBufferElements, limits.bufferBytes / Float4Bytes));
+}
+
+} // namespace
 
 RendererLaneScenes::RendererLaneScenes(Allocator& allocator, const RendererDesc& desc,
                                        const RendererGpuDesc& gpuDesc) noexcept
@@ -131,6 +143,8 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         // 인스턴스 목록과 light grid 버퍼의 상한은 장치 값이다(24.4절 RS1c2).
         renderer_.SetMaxInstanceIndices(device.Caps().limits.texelBufferElements);
         renderer_.SetMaxLightGridEntries(device.Caps().limits.texelBufferElements);
+        // GPU Scene과 묶음 테이블 버퍼의 상한도 장치 값이다(55.4절).
+        renderer_.SetMaxSceneBufferElements(MaxFloat4BufferElements(device.Caps().limits));
         // 그림자 atlas 상한도 장치 값이다(26.4절 — 넘으면 낮은 우선부터 강등).
         renderer_.SetShadowAtlasDeviceLimit(device.Caps().limits.textureSize2D);
         // 지형 자료 버퍼 원소 상한도 장치 값이다(45.2.9절 TNR1b3 — typed buffer).

@@ -7,6 +7,7 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/SceneChangeList.h>
@@ -17,6 +18,7 @@
 #include <Renderer/ReflectionCaptureTable.h>
 #include <Renderer/RenderDecalTable.h>
 #include <Renderer/RenderHeterogeneousVolumeTable.h>
+#include <Renderer/RenderInstanceGroup.h>
 #include <Renderer/RenderLocalFogVolumeTable.h>
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/RenderMaterialTable.h>
@@ -144,6 +146,25 @@ public:
     // 인스턴스 종류다(38.5a절 RS12a).
     RenderInstanceKind Kind(uint32 row) const noexcept {
         return kind_[row];
+    }
+
+    // 묶음을 고칠 때 상자 계산을 나눠 할 scheduler다(없으면 호출 스레드가 모두 한다). 장면보다 오래
+    // 살아야 한다.
+    void SetScheduler(WorkerScheduler* scheduler) noexcept {
+        scheduler_ = scheduler;
+    }
+
+    // 살아 있는 InstancedStaticMesh 행의 묶음 자료다(55.3절). 다른 종류의 행이면 nullptr이다.
+    const RenderInstanceGroup* InstanceGroup(uint32 row) const noexcept {
+        return alive_[row] && kind_[row] == RenderInstanceKind::InstancedStaticMesh
+                   ? groups_[row].Get()
+                   : nullptr;
+    }
+
+    // 그릴 인스턴스가 있는 살아 있는 행인가다. 인스턴스가 없는 묶음만 거짓이다(상자도 없다).
+    bool HasInstances(uint32 row) const noexcept {
+        const RenderInstanceGroup* group = InstanceGroup(row);
+        return group == nullptr || group->LiveCount() != 0;
     }
 
     // skinned 인스턴스의 현재·이전 pose다(메시 bone map 순 — 38.5a절 RS12a). pose가 한 번도 오지
@@ -619,6 +640,14 @@ private:
     // 행렬·섞기 무게·world scale) true다(그때만 ShapeFrame을 올린다 — 천 14.3절).
     bool ApplyClothUpdate(const RenderClothUpdate& update, uint64 frame) noexcept;
     void ResetCloth(uint32 row) noexcept;
+    Result<void> ReserveInstanceGroups(const SceneChangeList& changes) noexcept;
+    void ApplyInstanceGroupUpdates(const SceneChangeList& changes, uint64 frame) noexcept;
+    void SettleInstanceGroups(uint64 frame) noexcept;
+    // 그림자나 깊이 그리기가 행의 머티리얼을 쓰는가다(random과 custom data가 그림자 모양을 바꿀 수
+    // 있다).
+    bool DepthUsesMaterial(uint32 row) const noexcept;
+    // GPU 행 목록에 행을 넣는다(MarkDirty와 달리 묶음의 모든 자리를 표시하지 않는다).
+    void ListDirty(uint32 row, uint64 frame) noexcept;
 
     Allocator* allocator_;
     RenderSceneId id_;
@@ -658,6 +687,12 @@ private:
     Array<RenderInstanceKind> kind_;
     Array<RowSkin> skins_;
     Array<RowCloth> cloths_;
+    // InstancedStaticMesh 행의 자료다. 다른 행은 null이다.
+    Array<UniquePtr<RenderInstanceGroup>> groups_;
+    // 이번 프레임과 직전 프레임에 자리가 움직인 묶음 행이다.
+    Array<uint32> groupsMovedThis_;
+    Array<uint32> groupsMovedLast_;
+    WorkerScheduler* scheduler_ = nullptr;
     // 천 갱신 적용 중 이전 값을 모으는 자리다(행 사이 공용).
     Array<ClothEntry> clothScratchEntries_;
     Array<Vec3> clothScratchValues_;

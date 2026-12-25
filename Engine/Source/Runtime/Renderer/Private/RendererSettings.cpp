@@ -28,7 +28,7 @@ namespace renderer_settings_detail {
 
 constinit cvar::BootCVar<int32> GpuSceneMaxInstancesVar =
     cvar::Boot("render.gpu_scene.max_instances", static_cast<int32>(DefaultGpuSceneMaxInstances))
-        .Help("Maximum GPU Scene instance rows per scene (11 float4 each). The device typed buffer "
+        .Help("Maximum GPU Scene instance rows per scene (12 float4 each). The device typed buffer "
               "limit can lower it further.")
         .Range(1, static_cast<int32>(MaxGpuSceneInstancesSetting));
 

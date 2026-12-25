@@ -51,7 +51,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       radia_(allocator), radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
       instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
       editorPickInstanceIds_(allocator), editorSelectedRows_(allocator), listMeshRows_(allocator),
-      gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
+      gpuSceneCapacity_(desc.gpuSceneCapacity), gpuSceneGrowthRows_(desc.gpuSceneGrowthRows),
+      maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
       localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
@@ -100,10 +101,10 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
 
     if (desc.scheduler == nullptr || desc.frameSlots < MinFrameSlots ||
         desc.frameSlots > MaxFrameSlots || desc.gpuSceneCapacity == 0 ||
-        desc.maxInstanceIndices == 0) {
+        desc.gpuSceneGrowthRows == 0 || desc.maxInstanceIndices == 0) {
         platform::Fatal(
             "RendererDesc needs a scheduler, frameSlots in MinFrameSlots..MaxFrameSlots, a GPU "
-            "Scene capacity and an instance index limit");
+            "Scene capacity and growth rows, and an instance index limit");
     }
 
     if (desc.lightGrid.pixelSize == 0 || desc.lightGrid.sizeZ < 2 ||
@@ -547,12 +548,15 @@ Result<usize> Renderer::FindOrCreateScene(RenderSceneId id) noexcept {
         return Result<usize>::Failure(created.Error());
     }
 
-    auto gpu = UniquePtr<GpuScene>::TryMake(*allocator_, *allocator_,
-                                            GpuSceneDesc{gpuSceneCapacity_, frameSlots_});
+    auto gpu = UniquePtr<GpuScene>::TryMake(
+        *allocator_, *allocator_,
+        GpuSceneDesc{gpuSceneCapacity_, frameSlots_, maxSceneBufferElements_, gpuSceneGrowthRows_});
     if (!gpu) {
         return Result<usize>::Failure(gpu.Error());
     }
 
+    created.Value()->SetScheduler(scheduler_);
+    gpu.Value()->SetScheduler(scheduler_);
     (void)scenes_.TryPushBack(Move(created.Value()));
     (void)gpuScenes_.TryPushBack(Move(gpu.Value()));
     return Result<usize>::Success(scenes_.Size() - 1);

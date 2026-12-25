@@ -215,8 +215,11 @@ struct RendererDesc {
     WorkerScheduler* scheduler = nullptr;
     // 렌더 lane 프레임 slot 수(MinFrameSlots–MaxFrameSlots)다. 범위 밖이면 Fatal이다.
     uint32 frameSlots = 0;
-    // 장면마다 GPU Scene 행 수(22.7절 — 장치가 붙으면 min(texelBufferElements ÷ 11, CVar))다.
+    // 장면마다 GPU Scene 행 수의 상한이다(22.7절 — 버퍼는 필요한 만큼 커지고, 장치가 붙으면 장치
+    // 상한과의 작은 값이다).
     uint32 gpuSceneCapacity = DefaultGpuSceneMaxInstances;
+    // GPU Scene 버퍼의 처음 행 수이자 늘리는 단위다(55.4절). 0이면 Fatal이다.
+    uint32 gpuSceneGrowthRows = GpuSceneGrowthRows;
     // InstanceIndices 목록 전체 상한(texelBufferElements — 최소 보장 65536)이다.
     uint32 maxInstanceIndices = DefaultMaxInstanceIndices;
     // light grid 설정(24.4절 — LightGridSettingsFromCVars)과 목록 용량
@@ -636,6 +639,12 @@ public:
         if (entries != 0) {
             maxInstanceIndices_ = entries;
         }
+    }
+
+    // GPU Scene과 묶음 테이블 버퍼 하나의 float4 원소 상한(장치 texelBufferElements와 bufferBytes ÷
+    // 16 가운데 작은 쪽 — 55.4절)이다. 그 뒤 처음 만드는 장면부터 쓴다. 부르지 않으면 상한이 없다.
+    void SetMaxSceneBufferElements(uint32 elements) noexcept {
+        maxSceneBufferElements_ = elements;
     }
 
     // light grid grid 버퍼 원소 상한(장치 texelBufferElements — 24.4절 RS1c2)을 바꾼다. 다음
@@ -1261,6 +1270,8 @@ private:
     uint64 editorPickRejections_ = 0;
     SceneConstants sceneConstants_;
     uint32 gpuSceneCapacity_;
+    uint32 gpuSceneGrowthRows_;
+    uint32 maxSceneBufferElements_ = 0;
     uint32 maxInstanceIndices_;
     // 단순 요소(39.5a절 RS13a): view당 정점 상한과 알렸는가(거부한 집합·모르는 view·뺀 요소 —
     // 한 번씩)다.

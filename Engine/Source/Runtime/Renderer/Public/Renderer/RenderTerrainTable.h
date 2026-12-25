@@ -225,6 +225,8 @@ private:
     Array<Row> rows_;
     uint32 liveCount_ = 0;
     uint32 waitingCount_ = 0;
+    // 마지막으로 Error에 쓴 값이다(수가 바뀔 때만 다시 알린다).
+    uint32 reportedWaitingCount_ = 0;
     uint64 contractViolations_ = 0;
     Array<TerrainLodGroup> lodGroups_;
     // 행마다 칸·그룹 번호다(RebuildLodGroups가 rows_ 크기로 맞춘다).
