@@ -943,7 +943,7 @@ private:
                           const SubresourceStates<ResourceAccess>& states, uint32 mipLevel,
                           ResourceAccess to, bool toResting) noexcept;
     // 기록 중 프레임에서 텍스처 subresource 범위(mip × layer)를 after로 바꾼다(잠금 안). barrier가
-    // 필요하면 열린 render pass를 먼저 닫는다(호출자가 ResumeRenderPass로 다시 연다).
+    // 필요하면 열린 render pass를 먼저 닫는다(다음 그리기가 다시 연다).
     // acquire면 placed 텍스처의 aliasing 획득이다: 추적 상태와 무관하게 범위를 UNDEFINED에서 이전
     // 메모리 쓰기를 모두 기다려 바꾼다(RenderBase 8절 GX12).
     void TrackTransition(TextureRecord& record, SlotHandle slot,
@@ -972,8 +972,9 @@ private:
     VkEvent AcquireSplitEvent() noexcept;
     // 기록 끝: 쓴 event를 reset하고, 끝나지 않은 짝을 센다(EndFrame, render pass 밖).
     void CloseSplitTransitions() noexcept;
-    // 닫은 render pass를 LOAD로 다시 연다. 패스 대상이 더는 렌더 타깃 상태가 아니면 열지 않고 닫힌
-    // 표시를 남긴다(대상이 렌더 타깃으로 돌아오는 다음 전이에서 다시 연다).
+    // 닫은 render pass를 LOAD로 다시 연다. PrepareDraw만 부른다: 닫은 뒤 그리기가 없으면 열지
+    // 않아, compute만 이어지는 기록이 큰 attachment를 되풀이해 load·store하지 않는다. 패스 대상이
+    // 렌더 타깃 상태가 아니면 열지 않고 닫힌 표시를 남긴다.
     void ResumeRenderPass() noexcept;
     void LowerBufferTransition(const ResourceTransition& transition) noexcept;
 

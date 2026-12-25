@@ -322,7 +322,7 @@ void VulkanDevice::ResumeRenderPass() noexcept {
     }
 
     // 패스 attachment가 전이로 attachment 상태를 떠났으면 다시 열지 않는다(그 사이 그리기는
-    // 무시된다). 닫힌 표시는 남겨 attachment가 돌아오는 다음 전이에서 다시 연다.
+    // 무시된다). 닫힌 표시는 남겨 attachment가 돌아온 뒤의 그리기에서 다시 연다.
     if (!AttachmentsReady()) {
         return;
     }
@@ -483,7 +483,8 @@ void VulkanDevice::LowerBufferTransition(const ResourceTransition& transition) n
 }
 
 // 명시 전이를 pipeline barrier로 낮춘다(GX5, Device.h Transition 주석). render pass 안에서는
-// layout 전이를 할 수 없으므로 barrier가 필요하면 render pass를 닫고 전이한 뒤 LOAD로 다시 연다.
+// layout 전이를 할 수 없으므로 barrier가 필요하면 render pass를 닫고 전이한다. 다음 그리기가 LOAD로
+// 다시 연다.
 void VulkanDevice::Transition(Span<const ResourceTransition> transitions) noexcept {
     platform::LockGuard lock(gate_);
     TransitionLocked(transitions);
@@ -606,8 +607,6 @@ void VulkanDevice::TransitionLocked(Span<const ResourceTransition> transitions) 
         TrackTransition(*record, slot, range, transition.after, uav,
                         transition.acquire && !record->heap.IsNull());
     }
-
-    ResumeRenderPass();
 }
 
 VkEvent VulkanDevice::AcquireSplitEvent() noexcept {
@@ -762,7 +761,6 @@ VulkanDevice::BeginTransitions(Span<const ResourceTransition> transitions) noexc
                 DependencyOf(splitMemoryBarriers_.Data() + pending.firstMemory, pending.memoryCount,
                              splitImageBarriers_.Data() + pending.firstImage, pending.imageCount);
             functions_.vkCmdSetEvent2KHR(frame_, pending.event, &dependency);
-            ResumeRenderPass();
         }
     }
 
@@ -829,8 +827,6 @@ void VulkanDevice::EndTransitions(SplitTransition split,
     } else {
         functions_.vkCmdPipelineBarrier2KHR(frame_, &dependency);
     }
-
-    ResumeRenderPass();
 }
 
 void VulkanDevice::CloseSplitTransitions() noexcept {
