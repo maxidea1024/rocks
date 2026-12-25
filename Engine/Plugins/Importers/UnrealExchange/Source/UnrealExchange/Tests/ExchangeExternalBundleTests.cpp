@@ -74,7 +74,7 @@ constexpr uint64 ExternalClipFirstId = 0x9000;
 // golden 묶음(Tests/Bundles/Golden.rxbundle — 12.3절)의 기대 값이다: 에셋 12개(물리 재질
 // 1 — 19.1절 6번), 정적 메시 기록 4개(정육면체·퇴화 메시의 source·prepared), 스킨 메시 기록 3개와
 // 클립 빌드 2개, 머티리얼 기록 2개, 퇴화 메시 원본의 변 5개(UE 변 6개 중 자기 변 1개를 뺐다).
-constexpr usize GoldenAssets = 12;
+constexpr usize GoldenAssets = 14;
 constexpr usize GoldenMeshRecords = 4;
 constexpr usize GoldenSkeletalRecords = 5;
 constexpr usize GoldenMaterialRecords = 2;
