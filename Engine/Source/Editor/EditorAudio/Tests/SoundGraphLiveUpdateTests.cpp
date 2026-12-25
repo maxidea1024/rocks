@@ -22,6 +22,8 @@ namespace {
 
 constexpr StringView BrokenPath = "/Game/Sounds/Broken";
 constexpr uint64 BrokenId = 3698;
+constexpr StringView BankPath = "/Game/Sounds/Bank";
+constexpr uint64 BankId = 3699;
 
 } // namespace
 
@@ -226,7 +228,8 @@ TEST(EditorAudio_SoundGraphLivePins) {
     CHECK(!read(0).hasValue);
 }
 
-// 상수의 고정 값과 에셋, Reroute 앞뒤가 나눠 쓰는 감시, 노드만 옮긴 편집 뒤의 이어짐이다.
+// 상수의 고정 값과 에셋(Clip·WaveTable bank), Reroute 앞뒤가 나눠 쓰는 감시, 노드만 옮긴 편집 뒤의
+// 이어짐이다.
 TEST(EditorAudio_SoundGraphLivePinKinds) {
     LiveScene scene("sound-graph-live-kinds", "sound-graph-live-kinds-engine");
     REQUIRE(scene.ready && scene.Register() && scene.MakeRamp());
@@ -235,6 +238,13 @@ TEST(EditorAudio_SoundGraphLivePinKinds) {
     clip.clipAsset = FixedId(RampId);
     soundgraph::SoundConstantProperties half(sounds.ObjectAllocator());
     half.floatValue = 0.5f;
+    // 직선 표 하나다.
+    REQUIRE(sounds.Make<WaveTableBank>(
+        BankPath, BankId, [](ObjectRegistry& objects, ObjectHandle asset, WaveTableBank& bank) {
+            return objects.AddElement(objects.OwnerAccess(), asset, bank.entries).IsOk();
+        }));
+    soundgraph::SoundConstantProperties bank(sounds.ObjectAllocator());
+    bank.waveTableBankAsset = FixedId(BankId);
     scene.asset = FixedId(GraphId);
     const auto fill = [&](nodegraph::Graph& main) noexcept {
         return sounds.AddNode(main, 1, "Sound.OnPlay") &&
@@ -244,11 +254,16 @@ TEST(EditorAudio_SoundGraphLivePinKinds) {
                sounds.AddNode(main, 5, "Sound.Constant.Clip", sounds.Record(clip).View()) &&
                sounds.AddNode(main, 6, "Sound.Constant.Float", sounds.Record(half).View()) &&
                sounds.AddNode(main, 7, nodegraph::RerouteNodeTypeName) &&
+               sounds.AddNode(main, 8, "Sound.Constant.WaveTableBank",
+                              sounds.Record(bank).View()) &&
+               sounds.AddNode(main, 9, "Sound.WaveTableBankEvaluate") &&
                sounds.AddEdge(main, 1, "On Play", 2, "Play") &&
                sounds.AddEdge(main, 5, "Value", 2, "Clip") &&
                sounds.AddEdge(main, 2, "Out 0", 7, "In") &&
                sounds.AddEdge(main, 7, "Out", 3, "In") &&
-               sounds.AddEdge(main, 6, "Value", 3, "Gain") &&
+               sounds.AddEdge(main, 8, "Value", 9, "WaveTableBank") &&
+               sounds.AddEdge(main, 6, "Value", 9, "Input") &&
+               sounds.AddEdge(main, 9, "Output", 3, "Gain") &&
                sounds.AddEdge(main, 3, "Out", 4, "Out 0");
     };
     REQUIRE(sounds.Make<SoundGraph>(GraphPath, GraphId,
@@ -264,12 +279,14 @@ TEST(EditorAudio_SoundGraphLivePinKinds) {
         {Guid{SoundNodeHigh, 6}, sounds.Intern("Value")},
         {PlayerNode, sounds.Intern("Out 0")},
         {Guid{SoundNodeHigh, 7}, sounds.Intern("Out")},
+        {Guid{SoundNodeHigh, 8}, sounds.Intern("Value")},
     };
     player.WatchPins(scene.asset, pins);
     scene.Frames(SettleFrames * 4);
     const auto read = [&](usize index) noexcept { return player.ReadPin(scene.asset, index); };
     CHECK(read(0).hasValue && player.PinAsset(read(0)) == FixedId(RampId));
     CHECK(read(1).number == 0.5 && player.PinAsset(read(1)).IsNull());
+    CHECK(read(4).hasValue && player.PinAsset(read(4)) == FixedId(BankId));
     const double source = read(2).number;
     CHECK(source > 0.0 && read(3).number == source);
 
