@@ -575,7 +575,8 @@ TEST(Plume_SpriteLayoutColumns) {
     CHECK(!layout.Column(PlumeSpriteLayoutSlot::PrevPosition).Found());
     // System·User binding은 열이 아니라 이름이다.
     REQUIRE(layout.ParameterBindings().Size() == 1);
-    CHECK(layout.ParameterBindings()[0].slot == PlumeSpriteLayoutSlot::Rotation);
+    CHECK(layout.ParameterBindings()[0].slot ==
+          static_cast<uint32>(PlumeSpriteLayoutSlot::Rotation));
     CHECK(layout.ParameterBindings()[0].name.View() == "User.Spin");
 
     // 정밀이면 이전 슬롯이 차고, int 보이기 tag와 다른 dynamic parameter도 찾는다(다시 부르면 앞

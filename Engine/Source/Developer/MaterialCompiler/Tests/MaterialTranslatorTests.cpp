@@ -58,10 +58,9 @@ TEST(MaterialTranslator_OutputDefaults) {
     REQUIRE(Translate(fixture, velocity, withVelocity));
     CHECK(FindResult(withVelocity, "PixelDepthOffset") != nullptr);
 
-    // 굴절은 반투명 ∧ 왜곡 ∧ IOR-from-F0 아님이다. 두께는 Surface 연결 ∧ thinSurface일 때만이라
-    // 고전 핀 그래프에서는 비활성이다(UE 고전 갈래 — 5.6.1절 MS11).
+    // 굴절은 반투명 ∧ 굴절 방식 있음 ∧ IOR-from-F0 아님이다. 두께는 Surface 연결 ∧ thinSurface일
+    // 때만이라 고전 핀 그래프에서는 비활성이다(UE 고전 갈래 — 5.6.1절 MS11).
     MaterialTraitsDesc refractive = Traits(BlendMode::Translucent);
-    refractive.usesDistortion = true;
     refractive.refractionMethod = RefractionMethod::IndexOfRefraction;
     refractive.thinSurface = true;
     MaterialTranslation refraction(env.allocator);

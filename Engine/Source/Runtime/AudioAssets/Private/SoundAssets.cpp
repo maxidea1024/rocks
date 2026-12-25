@@ -206,6 +206,23 @@ AttenuationSettings::ToSnapshot(Allocator& allocator, ObjectRegistry& registry,
     return Made::Success(Move(snapshot));
 }
 
+Result<SoundAttenuationRef>
+AttenuationSettings::MakeRef(Allocator& allocator, ObjectRegistry& registry,
+                             const ObjectAccessContext& access) const noexcept {
+    using Made = Result<SoundAttenuationRef>;
+    auto snapshot = ToSnapshot(allocator, registry, access);
+    if (!snapshot) {
+        return Made::Failure(snapshot.Error());
+    }
+
+    auto shared = SharedPtr<SoundAttenuation>::TryMake(allocator, Move(snapshot.Value()));
+    if (!shared) {
+        return Made::Failure(shared.Error());
+    }
+
+    return Made::Success(SoundAttenuationRef(Move(shared.Value())));
+}
+
 Result<SoundSourceRef> SoundSource::MakePlayable(Allocator& allocator, ObjectRegistry& registry,
                                                  const ObjectAccessContext& access) const noexcept {
     using Made = Result<SoundSourceRef>;

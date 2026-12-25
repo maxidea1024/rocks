@@ -6652,6 +6652,10 @@
       "source": "Desired Velocity Weight",
       "context": "rocks::NavCrowdAvoidanceConfig::desiredVelocityWeight DisplayName"
     },
+    "d9821535-1faa-8836-9d0a-dfec1b1e505b": {
+      "source": "IRoot Motion Provider",
+      "context": "rocks::IRootMotionProvider DisplayName"
+    },
     "d98632a1-8bdd-fc7e-df9c-018dee241d89": {
       "source": "Create the physics state even when collision is disabled.",
       "context": "rocks::PrimitiveComponent::alwaysCreatePhysicsState_ Help"

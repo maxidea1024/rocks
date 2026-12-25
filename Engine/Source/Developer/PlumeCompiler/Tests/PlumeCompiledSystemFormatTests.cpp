@@ -25,6 +25,8 @@ namespace {
 
 constexpr float FormatGravity = 3.0f;
 constexpr usize FormatVersionOffset = 4;
+// 지금 형식 버전이다(PU7d1 StaticVariables 구역 — 10.17.2절).
+constexpr uint32 FormatCurrentVersion = 7;
 constexpr usize FormatTextAlignment = 4;
 constexpr StringView FormatEmitterB = "B";
 constexpr StringView FormatNotWritten = "Plume compiled system was not written: {Cause}";
@@ -361,7 +363,7 @@ TEST(PlumeCompiler_CompiledFormatInterpolatedSpawn) {
 }
 
 TEST(PlumeCompiler_CompiledFormatDeterministic) {
-    // 두 번 컴파일·두 번 쓰면 같은 byte, 형식 버전 6, 굽기(즉시 상수 없음)면 LiveConstants 구역이
+    // 두 번 컴파일·두 번 쓰면 같은 byte, 형식 버전 7, 굽기(즉시 상수 없음)면 LiveConstants 구역이
     // 없다. 이벤트가 없어도 이벤트 구역 셋은 있다(08.21.4절). 타입 칸은 등록표 이름 문자열이다(타입
     // 번호가 아님).
     ScriptEnv env;
@@ -372,7 +374,7 @@ TEST(PlumeCompiler_CompiledFormatDeterministic) {
     ByteReader version(first.View());
     REQUIRE(version.Skip(FormatVersionOffset));
     CHECK(version.ReadU32LE() == PlumeCompiledFormatVersion);
-    CHECK(PlumeCompiledFormatVersion == 6);
+    CHECK(PlumeCompiledFormatVersion == FormatCurrentVersion);
 
     PlumeCompiledSections sections;
     REQUIRE(static_cast<bool>(ReadPlumeCompiledSystem(first.View(), sections)));

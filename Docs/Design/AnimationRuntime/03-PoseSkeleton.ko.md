@@ -35,9 +35,10 @@ Result<void> BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleto
 6. **대응 표.** `MeshToSkeleton(b)`(가상 본은 −1), `SkeletonToMesh(s)`(스켈레톤 본 수 길이, 없으면 −1).
 7. **리타깃 방식.** 본마다 스켈레톤 `retargetModes[MeshToSkeleton(b)]`, 대응이 없거나 가상 본이면 `Animation`(UE `GetBoneTranslationRetargetingMode` — 범위 밖 번호는 Animation). AR2가 쓴다.
 8. **소켓 표.** 메시 `sockets`를 순서대로, 이어서 메시에 같은 이름이 없는 스켈레톤 `sockets`를 순서대로 넣는다(UE `GetActiveSocketList` — 메시 소켓이 이긴다). 소켓마다 이름·본 번호(본 표에서 이름으로 — 가상 본 가능)·local 변환(`relativeRotation`·`relativeLocation`·`relativeScale` — UE `GetSocketLocalTransform`)·`forceAlwaysAnimated`. 본이 없으면 본 번호 −1로 두고 경고 `SocketMissingBone`(index = 소켓 표 번호)을 더한다(UE는 본 −1 소켓을 돌려주고 component 변환을 쓴다 — 질의 규칙은 AR6).
-9. 실패하면 out은 그대로다. 할당 실패는 그 오류다. `report.warnings`는 시작할 때 비운다(실패하면 그때까지의 경고만 남는다).
+9. **본별 블렌드 프로필.** 스켈레톤 `blendProfiles`를 순서대로 옮긴다([AnimationComposition](../AnimationComposition/07-SlotBlend.ko.md) 7.3절). 프로필마다 이름, 방식, 본 번호 순서의 `scale`(적지 않은 본은 1)이다. 본 표에 없는 이름은 경고 없이 건너뛴다. 스켈레톤에는 있고 이 메시에는 없는 본이 흔하기 때문이다(UE `FillBoneScalesArray`와 같다).
+10. 실패하면 out은 그대로다. 할당 실패는 그 오류다. `report.warnings`는 시작할 때 비운다(실패하면 그때까지의 경고만 남는다).
 
-질의(모두 O(1) 또는 이름 찾기 O(n)): `BoneCount()`, `RawBoneCount()`(원본 본 수 — 가상 본은 그 뒤), `ParentIndex(b)`, `BoneName(b)`, `FindBone(name)`(없으면 −1), `ReferenceLocal()`·`ReferenceComponent()`(`Span<const Transform3f>`), `SkeletonReferenceLocal()`(스켈레톤에 대응하는 메시 본은 스켈레톤 기준 pose, 나머지는 메시 기준 local — additive 클립 평가의 기준, 7.6.3절), `MeshToSkeleton(b)`, `SkeletonToMesh(s)`, `SkeletonBoneCount()`, `RetargetMode(b)`, `Sockets()`, `FindSocket(name)`, `VirtualBones()`(`PoseVirtualBone { bone, source, target }` 목록 — 본 번호 오름차순).
+질의(모두 O(1) 또는 이름 찾기 O(n)): `BoneCount()`, `RawBoneCount()`(원본 본 수 — 가상 본은 그 뒤), `ParentIndex(b)`, `BoneName(b)`, `FindBone(name)`(없으면 −1), `ReferenceLocal()`·`ReferenceComponent()`(`Span<const Transform3f>`), `SkeletonReferenceLocal()`(스켈레톤에 대응하는 메시 본은 스켈레톤 기준 pose, 나머지는 메시 기준 local — additive 클립 평가의 기준, 7.6.3절), `MeshToSkeleton(b)`, `SkeletonToMesh(s)`, `SkeletonBoneCount()`, `RetargetMode(b)`, `Sockets()`, `FindSocket(name)`, `FindBlendProfile(name)`(없으면 null), `VirtualBones()`(`PoseVirtualBone { bone, source, target }` 목록 — 본 번호 오름차순).
 
 `PoseSkeletonReport`는 경고 배열(`PoseSkeletonWarning { kind, index, related }`)이다. 연결을 만드는 쪽(CM7 컴포넌트)이 경고를 로그로 남긴다.
 
@@ -65,6 +66,10 @@ UE `ComputeRequiredBones` 순서를 따른다(`SkeletalMeshComponent.cpp:2198–
 7. 오류: 번호가 본 수 이상이면 InvalidArgument(out 그대로). 할당 실패는 그 오류다.
 
 가상 본의 원본·대상(Rocks 추가): UE 쿠킹은 애니메이션되는 가상 본 트랙을 압축 때 구워 넣어(`AnimCompressionTypes.cpp:519·643–661`) LOD와 상관없이 그 트랙을 쓴다. Rocks 쿠킹 클립 트랙은 스켈레톤 본 번호라 가상 본 트랙이 없으므로 AR2는 가상 본을 평가된 원본·대상 component 변환으로 계산한다(UE raw 경로 `AnimDataModel.cpp:672–690`과 같은 식). 그래서 대상·원본 본이 낮은 LOD에서 빠지지 않게 평가 목록에 넣는다. 숨김 제거로 빠지면 그 가상 본은 기준 pose다(UE raw 경로와 같다).
+
+본 몇 개의 변환만 필요하면 `BuildBoneChains(skeleton, bones, out)`을 쓴다(Rocks 추가 — [AnimationComposition 8.4절](../AnimationComposition/08-EventsRootMotion.ko.md)). 고른 본과 조상만 담고 소켓 본은 더하지 않으며, 가상 본이면 대상 본과 그 조상도 넣는다. 두 목록은 같다.
+
+이미 고른 목록에서 일부만 남기려면 `FilterRequiredBones(source, marks, out)`을 쓴다(Rocks 추가 — [AnimationComposition 7.2절](../AnimationComposition/07-SlotBlend.ko.md)). `marks`는 메시 본마다 하나이고 조상까지 표시돼 있어야 한다. out의 용량이 충분하면 할당하지 않으므로 프레임마다 부를 수 있다. 두 목록은 같다.
 
 `RequiredBones`는 `Evaluate()`·`Component()`(`Span<const uint16>`)와 `Contains(b)`(평가 목록 이진 탐색)를 낸다.
 
