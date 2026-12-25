@@ -45,10 +45,10 @@ public:
     DebugTextBatch(const DebugTextBatch&) = delete;
     DebugTextBatch& operator=(const DebugTextBatch&) = delete;
 
-    // 흰 글자를 넣는다. 자리가 유한하지 않거나 글이 비면 넣지 않는다.
+    // 흰 글자를 넣는다. 자리가 유한하지 않거나 글이 비었거나 잘못된 UTF-8이면 넣지 않는다.
     void AddLabel(const Vec3d& location, StringView text) noexcept;
     void AddLabel(const Vec3d& location, StringView text, Color color) noexcept;
-    // 흰 줄을 넣는다. 줄은 넣은 차례로 쌓인다.
+    // 흰 줄을 넣는다. 줄은 넣은 차례로 쌓인다. 잘못된 UTF-8이면 넣지 않는다.
     void AddLine(StringView text) noexcept;
     void AddLine(StringView text, Color color) noexcept;
 

@@ -71,7 +71,7 @@ TEST(MaterialReferenceCell_Types) {
     const StringView waiting[] = {"enumeration",       "font",
                                   "specularProfile",   "tag",
                                   "textureCollection", "textureCollectionObject",
-                                  "toonProfile",       "virtualTexture"};
+                                  "virtualTexture"};
     const TypeId reference = GeneratedType<material::MaterialAssetReference>::Id();
     usize typed = 0;
     for (const Span<const material::MaterialNodeDefinition> group :
