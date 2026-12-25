@@ -290,9 +290,8 @@ EditDocument& GraphNodeEditing::Document() const noexcept {
     return *document_;
 }
 
-bool GraphNodeEditing::IsShowing(Guid graph, Span<const Guid> items, bool comments) const noexcept {
-    if (nodes_.Size() != items.Size() ||
-        (!items.IsEmpty() && (graph_ != graph || comments_ != comments))) {
+bool GraphNodeEditing::IsShowing(Guid graph, Span<const Guid> items, ItemKind kind) const noexcept {
+    if (nodes_.Size() != items.Size() || (!items.IsEmpty() && (graph_ != graph || kind_ != kind))) {
         return false;
     }
 
@@ -305,11 +304,13 @@ bool GraphNodeEditing::IsShowing(Guid graph, Span<const Guid> items, bool commen
     return true;
 }
 
-Result<bool> GraphNodeEditing::ReadItem(const GraphSessionRead& read, Guid item, bool comments,
+Result<bool> GraphNodeEditing::ReadItem(const GraphSessionRead& read, Guid item, ItemKind kind,
                                         Guid graph, Array<uint8>& storage,
                                         detail::GraphNodeValue& out) const noexcept {
-    if (!comments) {
-        return Result<bool>::Success(ReadGraphNodeValue(read, graph, item, out));
+    if (kind != ItemKind::Comments) {
+        const bool found = ReadGraphNodeValue(read, graph, item, out);
+        out.hasDescription = kind == ItemKind::Nodes;
+        return Result<bool>::Success(found);
     }
 
     const nodegraph::CommentBox* comment = FindGraphComment(read.Layout(), graph, item);
@@ -335,14 +336,14 @@ Result<bool> GraphNodeEditing::ReadItem(const GraphSessionRead& read, Guid item,
                                  .type = GeneratedType<nodegraph::CommentBox>::Id(),
                                  .properties = storage.View(),
                                  .description = {},
-                                 .isComment = true};
+                                 .hasDescription = false};
     return Result<bool>::Success(true);
 }
 
 Result<void> GraphNodeEditing::WriteDefaults(const GraphSessionRead& read, Name nodeType,
                                              Array<uint8>& out,
                                              Span<const StringView>& identity) const noexcept {
-    if (!comments_) {
+    if (kind_ != ItemKind::Comments) {
         return WriteGraphNodeDefaults(read, nodeType, allocator_, out, identity);
     }
 
@@ -358,7 +359,7 @@ Result<void> GraphNodeEditing::WriteDefaults(const GraphSessionRead& read, Name 
 Result<void> GraphNodeEditing::AppendProperties(const GraphSessionRead& read,
                                                 nodegraph::GraphCommandList& list,
                                                 Span<GraphNodePropertyEdit> edits) const noexcept {
-    if (comments_) {
+    if (kind_ == ItemKind::Comments) {
         for (const GraphNodePropertyEdit& edit : edits) {
             if (auto added = AppendComment(read, list, edit.node, edit.properties.View()); !added) {
                 return added;
@@ -408,20 +409,24 @@ Result<void> GraphNodeEditing::AppendComment(const GraphSessionRead& read,
 }
 
 Result<void> GraphNodeEditing::Show(Guid graph, Span<const Guid> nodes) noexcept {
-    return ShowItems(graph, nodes, false);
+    return ShowItems(graph, nodes, ItemKind::Nodes);
+}
+
+Result<void> GraphNodeEditing::ShowProperties(Guid graph, Span<const Guid> nodes) noexcept {
+    return ShowItems(graph, nodes, ItemKind::NodeProperties);
 }
 
 Result<void> GraphNodeEditing::ShowComments(Guid graph, Span<const Guid> comments) noexcept {
-    return ShowItems(graph, comments, true);
+    return ShowItems(graph, comments, ItemKind::Comments);
 }
 
 Result<void> GraphNodeEditing::ShowItems(Guid graph, Span<const Guid> nodes,
-                                         bool comments) noexcept {
+                                         ItemKind kind) noexcept {
     if (!IsOpen()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (IsShowing(graph, nodes, comments)) {
+    if (IsShowing(graph, nodes, kind)) {
         return Result<void>::Success();
     }
 
@@ -449,8 +454,7 @@ Result<void> GraphNodeEditing::ShowItems(Guid graph, Span<const Guid> nodes,
     for (const Guid node : nodes) {
         (void)storage.TryPushBack(Array<uint8>(allocator_));
         detail::GraphNodeValue value;
-        auto found =
-            ReadItem(read.Value(), node, comments, graph, storage[storage.Size() - 1], value);
+        auto found = ReadItem(read.Value(), node, kind, graph, storage[storage.Size() - 1], value);
         if (!found) {
             return Result<void>::Failure(found.Error());
         }
@@ -464,7 +468,7 @@ Result<void> GraphNodeEditing::ShowItems(Guid graph, Span<const Guid> nodes,
         return replaced;
     }
 
-    comments_ = comments;
+    kind_ = kind;
     ReadBaselines(read.Value());
     graph_ = graph;
     nodes_ = Move(shown);
@@ -715,7 +719,7 @@ bool GraphNodeEditing::CollectWrites(StringView title, bool live,
 
         detail::GraphNodeValue current;
         Array<uint8> storage(allocator_);
-        const auto found = ReadItem(read.Value(), entry.node, comments_, graph_, storage, current);
+        const auto found = ReadItem(read.Value(), entry.node, kind_, graph_, storage, current);
         if (!found) {
             if (!abandon(found.Error())) {
                 return false;
@@ -1057,13 +1061,15 @@ bool GraphNodeEditing::Concerns(const nodegraph::GraphChangeBatch& batch) const 
         case nodegraph::GraphChangeKind::NodeAdded:
         case nodegraph::GraphChangeKind::NodePropertiesChanged:
         case nodegraph::GraphChangeKind::NodeLayoutChanged:
-            if (!comments_ && change.graph == graph_ && nodes_.Contains(change.node)) {
+            if (kind_ != ItemKind::Comments && change.graph == graph_ &&
+                nodes_.Contains(change.node)) {
                 return true;
             }
 
             break;
         case nodegraph::GraphChangeKind::CommentChanged:
-            if (comments_ && change.graph == graph_ && nodes_.Contains(change.node)) {
+            if (kind_ == ItemKind::Comments && change.graph == graph_ &&
+                nodes_.Contains(change.node)) {
                 return true;
             }
 
@@ -1126,7 +1132,7 @@ void GraphNodeEditing::Flush() noexcept {
     for (detail::GraphNodeDocument::Entry& entry : document_->Entries()) {
         detail::GraphNodeValue value;
         Array<uint8> storage(allocator_);
-        const auto found = ReadItem(read.Value(), entry.node, comments_, graph_, storage, value);
+        const auto found = ReadItem(read.Value(), entry.node, kind_, graph_, storage, value);
         if (!found) {
             Log::Error(LogEditorBackend, "A graph comment could not be read again ({Error})",
                        ErrorCodeName(found.Error()));
@@ -1138,6 +1144,7 @@ void GraphNodeEditing::Flush() noexcept {
             continue;
         }
 
+        const bool retyped = entry.nodeType != value.nodeType;
         if (auto loaded = document_->Reload(entry, value); !loaded) {
             Log::Error(LogEditorBackend, "A graph node could not be read again ({Error})",
                        ErrorCodeName(loaded.Error()));
@@ -1145,6 +1152,7 @@ void GraphNodeEditing::Flush() noexcept {
         }
 
         reloaded = true;
+        typeRevision_ += retyped ? 1u : 0u;
     }
 
     ReadBaselines(read.Value());

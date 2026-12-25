@@ -22,8 +22,9 @@ struct GraphNodeValue {
     TypeId type{};
     Span<const uint8> properties{};
     StringView description{};
-    // 주석 상자다: 속성은 CommentBox Record이고 설명은 없다(node는 주석 id, nodeType은 빈 이름).
-    bool isComment = false;
+    // 설명 행을 보이는지다. 주석 상자(node는 주석 id, nodeType은 빈 이름, 속성은 CommentBox
+    // Record)와 속성만 보이는 노드는 거짓이다.
+    bool hasDescription = true;
 };
 
 // 그래프 노드 대리 문서다(Docs/Design/MaterialEditor 7.3절 2). 자기 Registry 위에 있고 노드마다

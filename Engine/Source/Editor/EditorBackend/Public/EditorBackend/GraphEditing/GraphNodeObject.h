@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/InstancedStruct.h>
@@ -27,6 +28,9 @@ public:
     // 노드 종류의 속성 struct 값이다(NodeTypeDescriptor::propertiesStruct). 속성이 없는 종류이거나
     // 읽지 못한 Record면 비어 있다.
     ROCKS_PROPERTY(Edit, Category = "Node", FlattenStruct) InstancedStruct<> properties;
+    // 노드 종류 이름이다(주석은 빈 이름). 보이지 않는다. 종류마다 보일 필드가 다른 도메인의 배치와
+    // 값 칸이 읽는다(FieldHandle::ReadTarget).
+    ROCKS_PROPERTY() Name nodeType;
     // 설명 행을 보이는지다. 주석은 설명이 없다(글이 자기 속성이다).
     ROCKS_PROPERTY() bool hasDescription = true;
     // 노드 설명이다(NodeLayout::bubble — UE UMaterialExpression::Desc).
