@@ -2,11 +2,13 @@
 
 #include <AnimationGraph/AnimationClipPlayStep.h>
 #include <AnimationGraph/AnimationClipSampleStep.h>
+#include <AnimationGraph/AnimationRemainingTime.h>
 #include <AnimationRuntime/ClipTravel.h>
 #include <Base/Types.h>
 
 namespace rocks {
 
+struct AnimationClipData;
 struct AnimationGraphData;
 
 // 노드가 갖는 클립 재생 하나다(Docs/Design/AnimationGraph 14.6절). 갱신에서는 하려는 일을 적기만
@@ -58,6 +60,8 @@ private:
     void Request(const AnimationClipSampleStep& step, bool restarted) noexcept;
     // 적어 둔 일을 한다.
     void Advance(const AnimationGraphData& data, double deltaSeconds) noexcept;
+    // 마지막 진행이 끝난 자리에서 남은 시간이다. clip은 재생하는 클립의 자료다.
+    AnimationRemainingTime RemainingTime(const AnimationClipData& clip) const noexcept;
 
     ClipTravel travel_;
     uint32 clip_ = 0;

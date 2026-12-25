@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationGraph/AnimationRemainingTime.h>
 #include <Base/Types.h>
 
 namespace rocks {
@@ -16,6 +17,8 @@ struct AnimationPoseRecord {
     uint32 readers = 0;
     // 마지막으로 이 노드를 지나 올라간 관성 요청의 번호다. 0은 없음이다.
     uint64 inertialRequest = 0;
+    // 이 노드가 마지막으로 진행한 재생의 남은 시간이다. 표본이면 끝나지 않는 재생으로 본다.
+    AnimationRemainingTime remaining;
     // 결과가 든 버퍼의 번호다.
     uint32 output = 0;
     bool inactive = false;

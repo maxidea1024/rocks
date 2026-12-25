@@ -72,8 +72,14 @@ void AnimationUpdateContext::ResetPose(uint32 index) noexcept {
     instance_.records_[instance_.Program().Poses()[node_].poses[index]].reset = true;
 }
 
+bool AnimationUpdateContext::StatesRemainingTime() const noexcept {
+    const AnimationGraphProgram& program = instance_.Program();
+    return program.PoseFunctions(program.Poses()[node_]).countsForRemainingTime != nullptr;
+}
+
 Result<void> AnimationUpdateContext::Play(AnimationClipPlayback& playback,
                                           const AnimationClipPlayStep& step) noexcept {
+    ROCKS_ASSERT(StatesRemainingTime());
     ROCKS_ASSERT(playback.requested_ != instance_.update_);
     playback.requested_ = instance_.update_;
     playback.Request(step);
@@ -82,6 +88,7 @@ Result<void> AnimationUpdateContext::Play(AnimationClipPlayback& playback,
 
 Result<void> AnimationUpdateContext::Play(AnimationBlendPlayback& playback,
                                           const AnimationBlendPlayStep& step) noexcept {
+    ROCKS_ASSERT(StatesRemainingTime());
     ROCKS_ASSERT(playback.requested_ != instance_.update_);
     playback.requested_ = instance_.update_;
     playback.Request(step);

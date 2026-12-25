@@ -11,10 +11,9 @@
 namespace rocks {
 
 Result<void> AnimationGraphInstance::Advance() noexcept {
-    events_.Clear();
     rootMotion_.Reset();
     for (const AnimationPlaybackRecord& playback : playbacks_) {
-        const AnimationPoseRecord& record = records_[playback.node];
+        AnimationPoseRecord& record = records_[playback.node];
         auto advanced = playback.clip != nullptr ? AdvanceClip(*playback.clip, record)
                                                  : AdvanceBlend(*playback.blend, record);
         if (!advanced) {
@@ -26,10 +25,11 @@ Result<void> AnimationGraphInstance::Advance() noexcept {
 }
 
 Result<void> AnimationGraphInstance::AdvanceClip(AnimationClipPlayback& playback,
-                                                 const AnimationPoseRecord& record) noexcept {
+                                                 AnimationPoseRecord& record) noexcept {
     const AnimationGraphData& data = binding_->Data();
     playback.Advance(data, step_.deltaSeconds);
     const AnimationClipData& clip = *data.clips[playback.Clip()].data;
+    record.remaining = playback.RemainingTime(clip);
     if (ExtractsRootMotion(record) && clip.rootMotion.enable && playback.Travel().Moved()) {
         rootMotion_.AccumulateWithBlend(
             ExtractSharedAnimationClipRootMotion(data.clips.View(), binding_->Clips(),
@@ -53,9 +53,10 @@ Result<void> AnimationGraphInstance::AdvanceClip(AnimationClipPlayback& playback
 }
 
 Result<void> AnimationGraphInstance::AdvanceBlend(AnimationBlendPlayback& playback,
-                                                  const AnimationPoseRecord& record) noexcept {
+                                                  AnimationPoseRecord& record) noexcept {
     const AnimationBlendData& data = *binding_->Data().blends[playback.Blend()];
     playback.Advance(data, step_.deltaSeconds);
+    record.remaining = playback.RemainingTime();
     const Span<const AnimationBlendSamplePlayback> samples = playback.Player().Samples();
     if (ExtractsRootMotion(record)) {
         const Optional<Transform3f> moved =

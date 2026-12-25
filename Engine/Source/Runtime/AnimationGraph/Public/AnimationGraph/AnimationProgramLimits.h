@@ -10,6 +10,8 @@ inline constexpr uint32 AnimationMaxParameters = 1024;
 // 값 명령과 자세 노드를 따로 센다. 상수와 참조의 수도 이 값을 넘지 않는다.
 inline constexpr uint32 AnimationMaxNodes = 65536;
 inline constexpr uint32 AnimationMaxRequiredCommands = 262144;
+// 상태 기계 하나에서 함께 진행하는 전이의 수다. 넘으면 가장 오래된 것을 끝낸다(6.4절).
+inline constexpr uint32 AnimationMaxActiveTransitions = 8;
 // 프로그램에 적는 이름과 노드 키의 길이(byte)다.
 inline constexpr uint32 AnimationMaxNameBytes = 1024;
 

@@ -93,7 +93,7 @@ AnimationGraphInstance::EvaluateNode(uint32 node, const RequiredBones& required,
     const AnimationPoseNode& pose = Program().Poses()[node];
     AnimationPoseRecord& record = records_[node];
     record.taken = false;
-    if (pose.kind != AnimationNodeKind::Pose) {
+    if (!HasAnimationPoseFunctions(pose.kind)) {
         // 입력의 버퍼를 그대로 결과로 넘긴다.
         record.output = records_[pose.poses[0]].output;
         if (pose.kind == AnimationNodeKind::SavePose) {

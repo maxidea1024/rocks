@@ -9,7 +9,8 @@ namespace rocks {
 
 AnimationGraphInstance::AnimationGraphInstance(Allocator& allocator) noexcept
     : allocator_(allocator), states_(allocator), values_(allocator), records_(allocator),
-      playbacks_(allocator), events_(allocator), clipHits_(allocator), blendHits_(allocator),
+      playbacks_(allocator), events_(allocator), stateChanges_(allocator),
+      stateWarnings_(allocator), clipHits_(allocator), blendHits_(allocator),
       slotShares_(allocator), nextSlotShares_(allocator), inertialRequests_(allocator),
       buffers_(allocator), poseCurves_(allocator), component_(allocator), baseLocal_(allocator),
       workPose_(allocator), baseCurves_(allocator) {
@@ -73,6 +74,8 @@ void AnimationGraphInstance::Reset() noexcept {
     values_.Reset();
     playbacks_.Clear();
     events_.Clear();
+    stateChanges_.Clear();
+    stateWarnings_.Clear();
     rootMotion_.Reset();
     slotShares_.Clear();
     inertialRequests_.Clear();
@@ -85,9 +88,17 @@ void AnimationGraphInstance::Reset() noexcept {
 Result<void> AnimationGraphInstance::Update(const AnimationGraphStep& step) noexcept {
     ROCKS_ASSERT(binding_);
     ROCKS_ASSERT(math::IsFinite(step.deltaSeconds) && step.deltaSeconds >= 0.0);
+    ROCKS_ASSERT(math::IsFinite(step.worldSeconds));
     ROCKS_ASSERT(step.lockRoot || !step.extractRootMotion);
     step_ = step;
     ++update_;
+    events_.Clear();
+    // 실패한 갱신에서도 상태는 바뀌었을 수 있다. 그 기록을 잃지 않는다.
+    if (status_ != Status::UpdateFailed) {
+        stateChanges_.Clear();
+        stateWarnings_.Clear();
+    }
+
     status_ = Status::UpdateFailed;
     auto updated = UpdateGraph();
     if (updated) {
@@ -142,6 +153,7 @@ Result<void> AnimationGraphInstance::UpdateGraph() noexcept {
     values.lastUpdate = succeeded_;
     values.deltaSeconds = step_.deltaSeconds;
     values.poseCurves = &poseCurves_;
+    values.instance = this;
     values_.BeginUpdate(values);
 
     AnimationPoseRecord& output = records_[0];
@@ -179,7 +191,7 @@ Result<void> AnimationGraphInstance::UpdateNode(uint32 node) noexcept {
         }
     }
 
-    if (pose.kind != AnimationNodeKind::Pose) {
+    if (!HasAnimationPoseFunctions(pose.kind)) {
         RequestPose(node, pose.poses[0], 1.0f, AnimationPoseUpdate());
         record.updated = update_;
         return Result<void>::Success();

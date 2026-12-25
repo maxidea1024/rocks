@@ -82,14 +82,14 @@ void AnimationValueEvaluator::Reset() noexcept {
 void AnimationValueEvaluator::EvaluateInputs(const AnimationPoseNode& pose) noexcept {
     for (const uint32 command : pose.required) {
         if (stamps_[command] != update_.update) {
-            Run(command);
+            Run(command, NoAnimationMachine);
         }
     }
 }
 
-void AnimationValueEvaluator::EvaluateAgain(Span<const uint32> commands) noexcept {
+void AnimationValueEvaluator::EvaluateAgain(Span<const uint32> commands, uint32 machine) noexcept {
     for (const uint32 command : commands) {
-        Run(command);
+        Run(command, machine);
     }
 }
 
@@ -112,7 +112,7 @@ bool AnimationValueEvaluator::TakeInvalid() noexcept {
     return invalid;
 }
 
-void AnimationValueEvaluator::Run(uint32 command) noexcept {
+void AnimationValueEvaluator::Run(uint32 command, uint32 machine) noexcept {
     const AnimationValueCommand& entry = data_->program->Commands()[command];
     for (usize index = 0; index < entry.inputs.Size(); ++index) {
         inputs_[index] = Value(entry.inputs[index]);
@@ -127,6 +127,8 @@ void AnimationValueEvaluator::Run(uint32 command) noexcept {
     AnimationValueFrame frame;
     frame.curves = data_->curves.View();
     frame.poseCurves = update_.poseCurves;
+    frame.instance = update_.instance;
+    frame.machine = machine;
     frame.deltaSeconds = update_.deltaSeconds;
     frame.restarted = stamps_[command] == 0 || stamps_[command] < update_.lastUpdate;
     if (entry.hasState) {

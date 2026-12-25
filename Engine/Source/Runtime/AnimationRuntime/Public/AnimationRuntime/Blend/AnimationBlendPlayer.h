@@ -73,6 +73,17 @@ public:
         return position_;
     }
 
+    // 마지막 Advance에서 재생 위치가 1초에 가는 거리다. 뒤로 가면 음수다. 움직이는 표본이 없거나
+    // AdvanceTo로 옮겼으면 0이다. 마커를 쓰면 이끄는 표본의 속도다.
+    double PositionSpeed() const noexcept {
+        return positionSpeed_;
+    }
+
+    // 마지막 진행에서 재생 위치가 끝을 넘은 횟수다. 뒤로 넘었으면 음수다.
+    int32 PositionLoops() const noexcept {
+        return positionLoops_;
+    }
+
     // 완화한 입력이다. 축 범위 밖일 수 있다(AnimationBlendInputSmoother::Advance). 진행한 적이
     // 없으면 0이다.
     Vec2d SmoothedInput() const noexcept {
@@ -104,6 +115,8 @@ private:
     // 표본 수만큼 자리를 잡는다.
     Array<AnimationBlendSamplePlayback> samples_;
     double position_ = 0.0;
+    double positionSpeed_ = 0.0;
+    int32 positionLoops_ = 0;
     Vec2d smoothedInput_;
     // 삼각형 검색의 시작점이다(FindAnimationBlendWeights).
     uint32 triangle_ = 0;

@@ -21,6 +21,9 @@ constexpr usize MinParameterBytes = 6;
 constexpr usize MinConstantBytes = 2;
 constexpr usize MinCommandBytes = 12;
 constexpr usize MinPoseBytes = 25;
+constexpr usize MinMachineBytes = 16;
+constexpr usize MinStateBytes = 24;
+constexpr usize MinTransitionBytes = 24;
 
 class ProgramWriter {
 public:
@@ -70,6 +73,11 @@ public:
         WriteCount(tables_.poses.Size());
         for (const AnimationProgramPose& pose : tables_.poses) {
             WritePose(pose);
+        }
+
+        WriteCount(tables_.machines.Size());
+        for (const AnimationProgramMachine& machine : tables_.machines) {
+            WriteMachine(machine);
         }
 
         return error_ == ErrorCode::None ? writer_.Status() : Result<void>::Failure(error_);
@@ -176,6 +184,37 @@ private:
         WriteProperties(pose.properties);
     }
 
+    void WriteCondition(const AnimationProgramCondition& condition) noexcept {
+        writer_.WriteU32LE(condition.value.bits);
+        writer_.WriteU32LE(condition.required.first);
+        writer_.WriteU32LE(condition.required.count);
+    }
+
+    void WriteMachine(const AnimationProgramMachine& machine) noexcept {
+        writer_.WriteU32LE(machine.pose);
+        writer_.WriteU32LE(machine.entry);
+        writer_.WriteU32LE(machine.states.count);
+        for (const AnimationProgramState& state : Slice(tables_.states, machine.states)) {
+            writer_.WriteU32LE(state.nodeType);
+            WriteCondition(state.condition);
+            writer_.WriteU32LE(state.outgoing.count);
+            for (const uint32 transition : Slice(tables_.outgoing, state.outgoing)) {
+                writer_.WriteU32LE(transition);
+            }
+
+            WriteProperties(state.properties);
+        }
+
+        writer_.WriteU32LE(machine.transitions.count);
+        for (const AnimationProgramTransition& transition :
+             Slice(tables_.transitions, machine.transitions)) {
+            writer_.WriteU32LE(transition.nodeType);
+            writer_.WriteU32LE(transition.target);
+            WriteCondition(transition.condition);
+            WriteProperties(transition.properties);
+        }
+    }
+
     const AnimationProgramTables& tables_;
     NamePool& names_;
     ByteWriter writer_;
@@ -205,6 +244,7 @@ public:
         ReadCommands();
         ReadRequired();
         ReadPoses();
+        ReadMachines();
         if (error_ == ErrorCode::None && !reader_.AtEnd()) {
             Fail(ErrorCode::CorruptData);
         }
@@ -429,6 +469,60 @@ private:
         }
     }
 
+    AnimationProgramCondition ReadCondition() noexcept {
+        AnimationProgramCondition condition;
+        condition.value.bits = reader_.ReadU32LE();
+        condition.required.first = reader_.ReadU32LE();
+        condition.required.count = reader_.ReadU32LE();
+        return condition;
+    }
+
+    AnimationProgramState ReadState() noexcept {
+        AnimationProgramState state;
+        state.nodeType = reader_.ReadU32LE();
+        state.condition = ReadCondition();
+        state.outgoing.first = static_cast<uint32>(out_.outgoing.Size());
+        state.outgoing.count = ReadCount(AnimationMaxNodes, sizeof(uint32));
+        for (uint32 index = 0; index < state.outgoing.count && Ok(); ++index) {
+            Push(out_.outgoing, reader_.ReadU32LE());
+        }
+
+        state.properties = ReadProperties();
+        return state;
+    }
+
+    AnimationProgramTransition ReadTransition() noexcept {
+        AnimationProgramTransition transition;
+        transition.nodeType = reader_.ReadU32LE();
+        transition.target = reader_.ReadU32LE();
+        transition.condition = ReadCondition();
+        transition.properties = ReadProperties();
+        return transition;
+    }
+
+    void ReadMachines() noexcept {
+        const uint32 count = ReadCount(AnimationMaxNodes, MinMachineBytes);
+        for (uint32 index = 0; index < count && Ok(); ++index) {
+            AnimationProgramMachine machine;
+            machine.pose = reader_.ReadU32LE();
+            machine.entry = reader_.ReadU32LE();
+            machine.states.first = static_cast<uint32>(out_.states.Size());
+            machine.states.count = ReadCount(AnimationMaxNodes, MinStateBytes);
+            for (uint32 state = 0; state < machine.states.count && Ok(); ++state) {
+                Push(out_.states, ReadState());
+            }
+
+            machine.transitions.first = static_cast<uint32>(out_.transitions.Size());
+            machine.transitions.count = ReadCount(AnimationMaxNodes, MinTransitionBytes);
+            for (uint32 transition = 0; transition < machine.transitions.count && Ok();
+                 ++transition) {
+                Push(out_.transitions, ReadTransition());
+            }
+
+            Push(out_.machines, machine);
+        }
+    }
+
     ByteReader reader_;
     NamePool& names_;
     AnimationProgramTables& out_;
@@ -443,8 +537,12 @@ void ClearTables(AnimationProgramTables& tables) noexcept {
     tables.commands.Clear();
     tables.requiredCommands.Clear();
     tables.poses.Clear();
+    tables.machines.Clear();
+    tables.states.Clear();
+    tables.transitions.Clear();
     tables.valueInputs.Clear();
     tables.poseInputs.Clear();
+    tables.outgoing.Clear();
     tables.properties.Clear();
 }
 

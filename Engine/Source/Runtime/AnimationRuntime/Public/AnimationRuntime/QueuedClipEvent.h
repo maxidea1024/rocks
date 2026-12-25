@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Text/Name.h>
 
 namespace rocks {
 
@@ -16,6 +17,9 @@ struct QueuedClipEvent {
     // 비활성 가지에서만 나왔는지다(ClipEventFilterContext::inactive). 활성인 재생도 같은 구간
     // 이벤트를 냈으면 거짓이다.
     bool fromInactive = false;
+    // 비어 있지 않으면 클립의 이벤트가 아니라 애니메이션 그래프의 상태 기계가 낸
+    // 알림이다(Docs/Design/AnimationGraph 16.10절). source와 나머지 필드에는 뜻이 없다.
+    Name name;
 };
 
 } // namespace rocks

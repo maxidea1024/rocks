@@ -1,0 +1,501 @@
+#include "StateMachineAnimationNode.h"
+#include "../AnimationStateMachineContext.h"
+
+#include <AnimationGraph/AnimationEvaluateContext.h>
+#include <AnimationGraph/AnimationGraphBinding.h>
+#include <AnimationGraph/AnimationInertialRequest.h>
+#include <AnimationGraph/AnimationUpdateContext.h>
+#include <AnimationRuntime/CurveBlend.h>
+#include <AnimationRuntime/Pose.h>
+#include <AnimationRuntime/PoseAdditive.h>
+#include <AnimationRuntime/PoseBlend.h>
+#include <AnimationRuntime/PoseSkeleton.h>
+#include <AnimationRuntime/RequiredBones.h>
+#include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
+
+namespace rocks::animation_nodes {
+
+namespace state_machine_node {
+
+// 가중이 이미 있는 상태로 돌아갈 때, 남은 몫을 섞는 데 걸리는 시간의 비율이다(16.9절). Hermite는
+// UE의 역함수 근사식이다.
+double RemainingBlendRatio(BlendEasing easing, double remaining) noexcept {
+    if (easing != BlendEasing::Hermite) {
+        return remaining;
+    }
+
+    return ((4.0 / 3.0) * remaining - 2.0) * remaining * remaining + (5.0 / 3.0) * remaining;
+}
+
+// 목적지에 가중이 남아 있으면 보이던 상태를 처음부터 재생하는 전이인지다. 튀는 자세를 관성으로
+// 잇는다(6.5절).
+bool RestartsVisibleState(const AnimationMachineTransition& transition,
+                          const AnimationMachineState& target) noexcept {
+    return transition.mode == AnimationTransitionMode::Standard && transition.allowSelf &&
+           target.alwaysResetOnEntry;
+}
+
+} // namespace state_machine_node
+
+Result<void> StateMachineNode::Create(const AnimationGraphBinding& binding,
+                                      const Settings& machine) noexcept {
+    for (const AnimationMachineTransition& transition : machine.transitions) {
+        if (auto checked = CheckEasing(binding, transition.easing); !checked) {
+            return checked;
+        }
+    }
+
+    if (auto sized = states_.TryResize(machine.states.Size()); !sized) {
+        return sized;
+    }
+
+    return search_.TryReserve(machine.junctionCount + 1);
+}
+
+void StateMachineNode::Reset() noexcept {
+    // 찾기의 번호는 이어서 센다.
+    for (StateRecord& state : states_) {
+        const uint64 searched = state.searched;
+        state = StateRecord();
+        state.searched = searched;
+    }
+
+    activeCount_ = 0;
+    current_ = 0;
+    seconds_ = 0.0;
+    started_ = false;
+    removed_ = false;
+}
+
+bool StateMachineNode::MakesInertialRequests(const Settings& machine) noexcept {
+    for (const AnimationMachineTransition& transition : machine.transitions) {
+        if (transition.mode == AnimationTransitionMode::Inertial ||
+            state_machine_node::RestartsVisibleState(transition,
+                                                     machine.states[transition.target])) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> StateMachineNode::Update(AnimationUpdateContext& update,
+                                      const Settings& machine) noexcept {
+    Context context(update, machine);
+    if (started_ && machine.resetOnRelevant && update.IsRestarted()) {
+        Reset();
+    }
+
+    const bool isFirst = !started_;
+    if (isFirst) {
+        if (auto entered = EnterFirstState(update, context, machine); !entered) {
+            return entered;
+        }
+    }
+
+    for (uint32 count = 0; count < machine.maxTransitionsPerFrame; ++count) {
+        const Optional<FoundTransition> found = FindTransition(update, context, machine);
+        if (!found) {
+            break;
+        }
+
+        // 분기점에는 섞을 자세가 없다.
+        const bool blends =
+            !(isFirst && machine.skipFirstTransition) && !machine.states[current_].isJunction;
+        if (auto followed = Follow(update, context, machine, *found, blends); !followed) {
+            return followed;
+        }
+    }
+
+    if (machine.states[current_].isJunction && !warnedBlocked_) {
+        if (auto warned = context.Warn(AnimationStateWarningKind::EntryBlocked); !warned) {
+            return warned;
+        }
+
+        warnedBlocked_ = true;
+    }
+
+    for (uint32 index = 0; index < activeCount_; ++index) {
+        active_[index].elapsed += update.DeltaSeconds();
+    }
+
+    if (auto finished = Finish(context, machine); !finished) {
+        return finished;
+    }
+
+    ComputeWeights(update.Binding(), machine);
+    for (StateRecord& state : states_) {
+        state.visible = state.visible || state.weight > 0.0f;
+    }
+
+    UpdateInputs(update, machine);
+    seconds_ += update.DeltaSeconds();
+    return Result<void>::Success();
+}
+
+// --- 전이 찾기 ---
+
+// 지금 상태에서 할 수 있는 첫 전이를 찾는다. 분기점을 지나는 길은 깊이 우선으로 본다(6.3절).
+Optional<StateMachineNode::FoundTransition>
+StateMachineNode::FindTransition(AnimationUpdateContext& update, Context& context,
+                                 const Settings& machine) noexcept {
+    ++searchCount_;
+    states_[current_].searched = searchCount_;
+    search_.Clear();
+    // Create가 자리를 잡아 실패하지 않는다.
+    (void)search_.TryPushBack(SearchStep{current_, 0});
+    while (!search_.IsEmpty()) {
+        SearchStep& step = search_[search_.Size() - 1];
+        const Span<const uint32> outgoing = machine.states[step.state].outgoing;
+        if (step.next == outgoing.Size()) {
+            (void)search_.TryPopBack();
+            continue;
+        }
+
+        FoundTransition found;
+        found.transition = outgoing[step.next];
+        ++step.next;
+        const AnimationMachineTransition& transition = machine.transitions[found.transition];
+        if (!IsReady(update, context, machine, transition, found.lateSeconds)) {
+            continue;
+        }
+
+        const AnimationMachineState& target = machine.states[transition.target];
+        if (!target.isJunction) {
+            return Optional<FoundTransition>(found);
+        }
+
+        // 이번 찾기에서 이미 본 분기점은 다시 보지 않는다.
+        StateRecord& junction = states_[transition.target];
+        if (junction.searched == searchCount_) {
+            continue;
+        }
+
+        junction.searched = searchCount_;
+        if (context.IsTrue(target.condition)) {
+            (void)search_.TryPushBack(SearchStep{transition.target, 0});
+        }
+    }
+
+    return Optional<FoundTransition>();
+}
+
+bool StateMachineNode::IsReady(AnimationUpdateContext& update, Context& context,
+                               const Settings& machine,
+                               const AnimationMachineTransition& transition,
+                               double& lateSeconds) noexcept {
+    const AnimationMachineState& target = machine.states[transition.target];
+    if ((transition.target == current_ && !transition.allowSelf) ||
+        (transition.onlyWhenActive && update.IsInactive())) {
+        return false;
+    }
+
+    const StateRecord& entered = states_[transition.target];
+    if (transition.minSecondsBeforeReentry >= 0.0f && entered.entered != 0 &&
+        context.WorldSeconds() - entered.enteredWorldSeconds < transition.minSecondsBeforeReentry) {
+        return false;
+    }
+
+    if (!transition.automatic) {
+        return context.IsTrue(transition.condition);
+    }
+
+    // 분기점으로 가는 전이는 섞지 않으므로 끝까지 기다린다.
+    double trigger = target.isJunction ? 0.0 : static_cast<double>(transition.seconds);
+    if (transition.automaticTriggerSeconds >= 0.0f) {
+        trigger = transition.automaticTriggerSeconds;
+    }
+
+    const AnimationRemainingTime remaining =
+        context.RemainingTime(machine.states[current_], states_[current_].entered);
+    const double seconds = remaining.passedEnd ? 0.0 : remaining.seconds;
+    lateSeconds = trigger - seconds;
+    return seconds <= trigger;
+}
+
+// --- 전이하기 ---
+
+Result<void> StateMachineNode::EnterFirstState(AnimationUpdateContext& update, Context& context,
+                                               const Settings& machine) noexcept {
+    const AnimationMachineState& entry = machine.states[machine.entry];
+    if (!entry.isJunction) {
+        if (auto sent = context.Notify(entry.enteredEvent); !sent) {
+            return sent;
+        }
+
+        if (auto recorded = context.RecordChange(Name(), entry.name); !recorded) {
+            return recorded;
+        }
+    }
+
+    started_ = true;
+    Enter(update, context, machine, machine.entry);
+    ComputeWeights(update.Binding(), machine);
+    return Result<void>::Success();
+}
+
+void StateMachineNode::Enter(AnimationUpdateContext& update, Context& context,
+                             const Settings& machine, uint32 state) noexcept {
+    const AnimationMachineState& target = machine.states[state];
+    StateRecord& record = states_[state];
+    if (!target.isJunction && (target.alwaysResetOnEntry || !(record.weight > 0.0f))) {
+        update.ResetPose(target.input);
+    }
+
+    record.entered = context.UpdateNumber();
+    record.enteredWorldSeconds = context.WorldSeconds();
+    current_ = state;
+    seconds_ = 0.0;
+}
+
+double StateMachineNode::BlendSeconds(const AnimationMachineTransition& transition,
+                                      double lateSeconds) const noexcept {
+    if (transition.mode == AnimationTransitionMode::Inertial) {
+        return 0.0;
+    }
+
+    const double seconds = math::Max(static_cast<double>(transition.seconds) - lateSeconds, 0.0);
+    const double remaining =
+        math::Clamp(1.0 - static_cast<double>(states_[transition.target].weight), 0.0, 1.0);
+    return seconds * state_machine_node::RemainingBlendRatio(transition.easing.easing, remaining);
+}
+
+Result<void> StateMachineNode::Follow(AnimationUpdateContext& update, Context& context,
+                                      const Settings& machine, const FoundTransition& found,
+                                      bool blends) noexcept {
+    const AnimationMachineTransition& transition = machine.transitions[found.transition];
+    const AnimationMachineState& previous = machine.states[current_];
+    const AnimationMachineState& next = machine.states[transition.target];
+
+    // 실패할 수 있는 일을 먼저 한다. 상태는 모두 성공한 뒤에 바뀐다.
+    if (blends && activeCount_ > 0) {
+        const uint32 newest = active_[activeCount_ - 1].transition;
+        if (auto sent = context.Notify(machine.transitions[newest].interruptedEvent); !sent) {
+            return sent;
+        }
+    }
+
+    if (!previous.isJunction) {
+        if (auto sent = context.Notify(previous.exitedEvent); !sent) {
+            return sent;
+        }
+    }
+
+    if (auto sent = context.Notify(next.enteredEvent); !sent) {
+        return sent;
+    }
+
+    if (blends) {
+        if (auto sent = context.Notify(transition.startedEvent); !sent) {
+            return sent;
+        }
+
+        const bool restarts = states_[transition.target].weight > 0.0f &&
+                              state_machine_node::RestartsVisibleState(transition, next);
+        if (transition.mode == AnimationTransitionMode::Inertial || restarts) {
+            AnimationInertialRequest request;
+            request.seconds = transition.seconds;
+            if (auto asked = update.RequestInertialBlend(request); !asked) {
+                return asked;
+            }
+        }
+
+        if (activeCount_ == AnimationMaxActiveTransitions && !warnedTooMany_) {
+            if (auto warned = context.Warn(AnimationStateWarningKind::TooManyTransitions);
+                !warned) {
+                return warned;
+            }
+
+            warnedTooMany_ = true;
+        }
+    }
+
+    const Name previousName = previous.isJunction ? Name() : previous.name;
+    if (auto recorded = context.RecordChange(previousName, next.name); !recorded) {
+        return recorded;
+    }
+
+    if (blends) {
+        if (activeCount_ == AnimationMaxActiveTransitions) {
+            RemoveOldest(1);
+        }
+
+        ActiveTransition& active = active_[activeCount_];
+        active = ActiveTransition();
+        active.from = current_;
+        active.to = transition.target;
+        active.transition = found.transition;
+        active.seconds = BlendSeconds(transition, found.lateSeconds);
+        ++activeCount_;
+    }
+
+    Enter(update, context, machine, transition.target);
+    // 이어지는 전이가 목적지의 가중을 본다.
+    ComputeWeights(update.Binding(), machine);
+    return Result<void>::Success();
+}
+
+// --- 섞기 ---
+
+// 진행 중인 전이의 비율과 상태의 가중을 구한다(6.4절).
+void StateMachineNode::ComputeWeights(const AnimationGraphBinding& binding,
+                                      const Settings& machine) noexcept {
+    for (StateRecord& state : states_) {
+        state.weight = 0.0f;
+    }
+
+    if (activeCount_ == 0) {
+        states_[current_].weight = 1.0f;
+        return;
+    }
+
+    // 새것부터 자기 몫을 떼고 나머지를 앞의 전이에 넘긴다.
+    float remaining = 1.0f;
+    for (uint32 index = activeCount_; index > 0; --index) {
+        ActiveTransition& active = active_[index - 1];
+        active.alpha = 1.0f;
+        if (active.seconds > 0.0) {
+            const double ratio = math::Clamp(active.elapsed / active.seconds, 0.0, 1.0);
+            active.alpha = Ease(binding, machine.transitions[active.transition].easing,
+                                static_cast<float>(ratio));
+        }
+
+        states_[active.to].weight += remaining * active.alpha;
+        remaining *= 1.0f - active.alpha;
+    }
+
+    states_[active_[0].from].weight += remaining;
+}
+
+void StateMachineNode::RemoveOldest(uint32 count) noexcept {
+    for (uint32 index = count; index < activeCount_; ++index) {
+        active_[index - count] = active_[index];
+    }
+
+    activeCount_ -= count;
+    removed_ = removed_ || count > 0;
+}
+
+Result<void> StateMachineNode::Finish(Context& context, const Settings& machine) noexcept {
+    uint32 finished = activeCount_;
+    while (finished > 0 && active_[finished - 1].elapsed < active_[finished - 1].seconds) {
+        --finished;
+    }
+
+    // 끝난 전이보다 오래된 것은 모두 가려졌다.
+    const bool newestFinished = finished > 0 && finished == activeCount_;
+    const uint32 newest = newestFinished ? active_[activeCount_ - 1].transition : 0;
+    RemoveOldest(finished);
+    if (!removed_) {
+        return Result<void>::Success();
+    }
+
+    const uint64 number = context.UpdateNumber();
+    states_[current_].blended = number;
+    for (uint32 index = 0; index < activeCount_; ++index) {
+        states_[active_[index].from].blended = number;
+        states_[active_[index].to].blended = number;
+    }
+
+    for (uint32 index = 0; index < states_.Size(); ++index) {
+        StateRecord& state = states_[index];
+        if (!state.visible || state.blended == number) {
+            continue;
+        }
+
+        if (auto sent = context.Notify(machine.states[index].fullyBlendedOutEvent); !sent) {
+            return sent;
+        }
+
+        state.visible = false;
+    }
+
+    if (newestFinished) {
+        if (auto sent = context.Notify(machine.transitions[newest].endedEvent); !sent) {
+            return sent;
+        }
+
+        if (auto sent = context.Notify(machine.states[current_].fullyBlendedInEvent); !sent) {
+            return sent;
+        }
+    }
+
+    removed_ = false;
+    return Result<void>::Success();
+}
+
+void StateMachineNode::UpdateInputs(AnimationUpdateContext& update,
+                                    const Settings& machine) noexcept {
+    // 한 상태가 여러 전이에 있을 수 있다. 분기점은 섞이지 않으므로 지금 상태일 때만 만난다.
+    ++searchCount_;
+    const auto updateInput = [&](uint32 index) noexcept {
+        const AnimationMachineState& state = machine.states[index];
+        StateRecord& record = states_[index];
+        if (state.isJunction || record.searched == searchCount_) {
+            return;
+        }
+
+        record.searched = searchCount_;
+        AnimationPoseUpdate options;
+        options.inactive = index != current_;
+        update.UpdatePose(state.input, record.weight, options);
+    };
+
+    for (uint32 index = 0; index < activeCount_; ++index) {
+        updateInput(active_[index].from);
+        updateInput(active_[index].to);
+    }
+
+    updateInput(current_);
+}
+
+Result<void> StateMachineNode::Evaluate(AnimationEvaluateContext& context,
+                                        const Settings& machine) noexcept {
+    const AnimationMachineState& current = machine.states[current_];
+    if (activeCount_ == 0 && !current.isJunction) {
+        auto output = context.TakeInput(current.input);
+        return output ? Result<void>::Success() : Result<void>::Failure(output.Error());
+    }
+
+    auto output = context.NewOutput();
+    if (!output) {
+        return Result<void>::Failure(output.Error());
+    }
+
+    const Span<const uint16> bones = context.Required().Evaluate();
+    const Span<Transform3f> local = output.Value()->Local();
+    CurveSet& curves = output.Value()->Curves();
+    if (activeCount_ == 0) {
+        // 갈 곳이 없는 분기점이다.
+        if (context.Space() == AnimationPoseSpace::Pose) {
+            ResetToReferencePose(context.Bones(), bones, local);
+        } else {
+            ResetToAdditiveIdentity(bones, local);
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 첫 전이는 두 입력을, 다음부터는 앞의 결과와 목적지를 섞는다. 같은 상태가 여러 번 나올 수 있어
+    // 입력은 읽기만 한다.
+    const AnimationPoseBuffer& first = context.Input(machine.states[active_[0].from].input);
+    const AnimationPoseBuffer& second = context.Input(machine.states[active_[0].to].input);
+    BlendTwoPoses(first.Local(), second.Local(), 1.0f - active_[0].alpha, bones, local);
+    if (auto blended = LerpCurves(curves, first.Curves(), second.Curves(), active_[0].alpha);
+        !blended) {
+        return blended;
+    }
+
+    for (uint32 index = 1; index < activeCount_; ++index) {
+        const AnimationPoseBuffer& next = context.Input(machine.states[active_[index].to].input);
+        BlendTwoPoses(local, next.Local(), 1.0f - active_[index].alpha, bones, local);
+        if (auto blended = LerpCurvesTo(curves, next.Curves(), active_[index].alpha); !blended) {
+            return blended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::animation_nodes

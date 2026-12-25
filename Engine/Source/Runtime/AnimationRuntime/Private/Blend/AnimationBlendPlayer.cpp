@@ -40,6 +40,13 @@ double PositionSpeed(const AnimationBlendData& data,
     return total > 0.0 ? speed / total : 0.0;
 }
 
+// 이끄는 표본이 자기 시간으로 갈 때 재생 위치가 1초에 가는 거리다.
+double LeaderSpeed(const AnimationBlendData& data, uint32 leader) noexcept {
+    const AnimationBlendSample& sample = data.samples[leader];
+    const AnimationClipData& clip = *data.clips[sample.clip].data;
+    return math::Abs(RateScaleOf(sample, clip)) / static_cast<double>(clip.playLength);
+}
+
 } // namespace animation_blend_player
 
 Result<void> AnimationBlendPlayer::Initialize(const AnimationBlendData& data) noexcept {
@@ -70,6 +77,8 @@ void AnimationBlendPlayer::Reset() noexcept {
     markerSync_.Reset();
     samples_.Clear();
     position_ = 0.0;
+    positionSpeed_ = 0.0;
+    positionLoops_ = 0;
     smoothedInput_ = Vec2d();
     triangle_ = 0;
     loop_ = true;
@@ -100,6 +109,7 @@ void AnimationBlendPlayer::AdvanceTo(const AnimationBlendData& data, const Anima
                                      double position, bool passes) noexcept {
     ROCKS_ASSERT(math::IsFinite(position));
     AdvanceWeights(data, step);
+    positionSpeed_ = 0.0;
     const double target = math::Clamp(position, 0.0, 1.0);
     AnimationBlendPositionMove move{target, target, 0};
     if (passes) {
@@ -131,12 +141,14 @@ AnimationBlendPositionMove AnimationBlendPlayer::MovePosition(const AnimationBle
     const Span<const AnimationBlendWeight> weights = weightSmoother_.Weights();
     const uint32 leader = AnimationBlendMarkerSync::FindLeader(data, weights);
     if (leader != NoAnimationBlendSample && !data.matchMarkerPhases) {
+        positionSpeed_ = rate * animation_blend_player::LeaderSpeed(data, leader);
         return markerSync_.Follow(data, weights, leader, position_, deltaSeconds, rate, loop_);
     }
 
     // 배율과 속도를 먼저 곱한다. 둘의 곱은 유한하므로 시간이 아주 커도 NaN이 되지 않는다.
-    const double distance = animation_blend_detail::ClampDistance(
-        deltaSeconds * (rate * animation_blend_player::PositionSpeed(data, weights)), 1.0);
+    positionSpeed_ = rate * animation_blend_player::PositionSpeed(data, weights);
+    const double distance =
+        animation_blend_detail::ClampDistance(deltaSeconds * positionSpeed_, 1.0);
     const animation_blend_detail::WrappedValue to =
         animation_blend_detail::WrapToLength(position_ + distance, 1.0, loop_);
     const AnimationBlendPositionMove move{position_, to.value,
@@ -154,6 +166,7 @@ void AnimationBlendPlayer::WriteSamples(const AnimationBlendData& data,
                                         const AnimationBlendPositionMove& move) noexcept {
     using namespace animation_blend_player;
     position_ = move.to;
+    positionLoops_ = move.loops;
     samples_.Clear();
     for (const AnimationBlendWeight& weight : weightSmoother_.Weights()) {
         const AnimationBlendSample& sample = data.samples[weight.sample];

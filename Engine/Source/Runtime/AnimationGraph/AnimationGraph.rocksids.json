@@ -17,6 +17,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationBlendNodeProperties::ignoreForAutomatic",
+      "id": "4fa7128fbf9342cab2ed5daa42eab7f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationBlendNodeProperties::loop",
       "id": "5f5fdc65910b420c8191deaa7114d320",
       "aliases": [],
@@ -54,6 +61,13 @@
       "kind": "field",
       "name": "rocks::AnimationClipNodeProperties::clip",
       "id": "132d754377894209990787cd5116b1c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationClipNodeProperties::ignoreForAutomatic",
+      "id": "21bc8c3c72ef4f288a746fc710a1bf6f",
       "aliases": [],
       "retired": false
     },
@@ -430,6 +444,223 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationStateAliasProperties::allStates",
+      "id": "c24c6481fdc64840b706d86450388b1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateAliasProperties::name",
+      "id": "0dc81ffd51da42a68b5eee693fd57f93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateAliasProperties::states",
+      "id": "d4e63d307b664692bfcf499103c65461",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateJunctionProperties::name",
+      "id": "6a816b3b20fd44f2b00fac911239902e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateMachineProperties::maxTransitionsPerFrame",
+      "id": "da1a2bc4f7f749daa9f2515ac2b21f40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateMachineProperties::name",
+      "id": "5dce4b98fd4d427ba4dec1844110517f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateMachineProperties::resetOnRelevant",
+      "id": "3e995ff1f8ff465a9e1709fe16921df6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateMachineProperties::skipFirstTransition",
+      "id": "2b22430f65e2415498b0b3c35ba21da1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateProperties::alwaysResetOnEntry",
+      "id": "72c90c25960c4d148c913212b0e745db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateProperties::enteredEvent",
+      "id": "9dcbffd54c7348ce81454f572698bc5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateProperties::exitedEvent",
+      "id": "0ebdc1fda2b84b7a8a91e799b2b9c3ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateProperties::fullyBlendedInEvent",
+      "id": "fffc3bfe596d4b84b546c6fbcaa08958",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateProperties::fullyBlendedOutEvent",
+      "id": "fc3d444c23a64362b0af2fb3afb2e20f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateProperties::name",
+      "id": "5d3457cf1ba04fcfbbd38631a810595f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateSecondsProperties::machine",
+      "id": "51662e4d7acb4275b9fd7d12b0589fbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::allowSelf",
+      "id": "0d37ace996bc43d3b129bef6bfdb22be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::automatic",
+      "id": "9fb1ab1189db406aabfb250a9272a875",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::automaticTriggerTime",
+      "id": "50ac5dcfd17f4ed499d35afc7d7eabdf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::customCurve",
+      "id": "213424ca95544317985d854a8859f3c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::disabled",
+      "id": "35163c6e00274e749ba53b8d6bd49e45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::duration",
+      "id": "809cd28b63c843dda45e987d7c16969d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::easing",
+      "id": "890e43b7b4a9455986a2ffdb38daada7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::endedEvent",
+      "id": "8df434dbd5724d1ebdc82d704c567b3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::interruptedEvent",
+      "id": "b0c8ec9be22f4f7fa3dbbe75ccc4c8fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::minTimeBeforeReentry",
+      "id": "50fc540cbbe84e67b78b23a46ef08c77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::mode",
+      "id": "2946f26e744f440f8a58a52be51f2bbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::onlyWhenActive",
+      "id": "37f3091911874919a69608953f03f388",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::priority",
+      "id": "237a51888536463aa31e0e88fcc683b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::startedEvent",
+      "id": "23cf560b97a7420d84f3979b211ba284",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateValueProperties::machine",
+      "id": "2486cd0f7a3a44cb8d6db74c8c5611d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateValueProperties::state",
+      "id": "83eb8192e02f4c0fb7918daee3332670",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationTwoWayBlendProperties::alwaysUpdate",
       "id": "8d85c52c654a48fe88f2953e76ac1a81",
       "aliases": [],
@@ -768,6 +999,62 @@
       "kind": "type",
       "name": "rocks::AnimationSlotNodeProperties",
       "id": "cd4eaedb238e4a3c9e14833a9a839b56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationStateAliasProperties",
+      "id": "c64e00cc456f4ae994164d6c94d1e026",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationStateJunctionProperties",
+      "id": "dce310badc1444b489c5b5b641769980",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationStateMachineProperties",
+      "id": "525c34ce2b98419999b94277c4f49cb6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationStateProperties",
+      "id": "486f20579eed4257a3802583cc2e520e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationStateSecondsProperties",
+      "id": "bdbce742fb054401949d1d43b2c129d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationStateTransitionProperties",
+      "id": "bf80ab4161f14b78ba3bb5058aa57672",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationStateValueProperties",
+      "id": "779003e812d546a088b124c212e29bf3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationTransitionMode",
+      "id": "adf9d95231744214bda6e14d1568b321",
       "aliases": [],
       "retired": false
     },

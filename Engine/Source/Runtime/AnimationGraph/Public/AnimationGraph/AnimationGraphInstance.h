@@ -10,6 +10,9 @@
 #include <AnimationGraph/AnimationPoseBufferPool.h>
 #include <AnimationGraph/AnimationPoseRecord.h>
 #include <AnimationGraph/AnimationPoseUpdate.h>
+#include <AnimationGraph/AnimationRemainingTime.h>
+#include <AnimationGraph/AnimationStateChange.h>
+#include <AnimationGraph/AnimationStateWarning.h>
 #include <AnimationGraph/AnimationValueEvaluator.h>
 #include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
 #include <AnimationRuntime/ClipEventFilterContext.h>
@@ -26,6 +29,17 @@
 #include <Core/Result.h>
 
 namespace rocks {
+
+class AnimationStateMachineContext;
+class AnimationValueContext;
+struct AnimationMachineState;
+struct AnimationStateMachine;
+
+namespace animation_nodes {
+
+class StateMachineNode;
+
+} // namespace animation_nodes
 
 // 캐릭터 하나가 재생하는 그래프다(Docs/Design/AnimationGraph 14.4절). 갱신에서 시간을 옮기고
 // 이벤트와 root motion을 모으고, 평가에서 자세와 커브를 만든다. 갱신만 하고 평가를 건너뛰어도 된다.
@@ -79,8 +93,8 @@ public:
     // 처음 상태로 되돌린다. 파라미터는 그대로다. 할당하지 않는다.
     void Reset() noexcept;
 
-    // 마지막 갱신에서 나온 이벤트다. source는 클립 자료(AnimationClipData)의 주소다. 다음 갱신까지
-    // 유효하고, 갱신이 실패하면 비어 있다.
+    // 마지막 갱신에서 나온 이벤트다. source는 클립 자료(AnimationClipData)의 주소다. name이 있는
+    // 원소는 상태 기계의 알림이고 source가 없다. 다음 갱신까지 유효하고, 갱신이 실패하면 비어 있다.
     Span<const QueuedClipEvent> Events() const noexcept {
         return events_.View();
     }
@@ -117,6 +131,27 @@ public:
         return hasCompositionInertia_;
     }
 
+    // 상태 기계의 지금 상태다. 아직 갱신하지 않았거나 분기점에 머물면 빈 이름이다. 없는 상태 기계면
+    // 비어 있다.
+    Optional<Name> CurrentState(Name machine) const noexcept;
+
+    // 마지막 갱신에서 상태가 상태 기계 안에서 차지한 비율이다. 없는 상태 기계나 상태면 비어 있다.
+    Optional<float> StateWeight(Name machine, Name state) const noexcept;
+
+    // 지금 상태에 머문 시간(초)이다. 없는 상태 기계면 비어 있다.
+    Optional<double> StateSeconds(Name machine) const noexcept;
+
+    // 마지막 갱신에서 바뀐 상태다. 일어난 순서다. 이벤트를 모으지 않는 갱신에서도 모은다. 갱신이
+    // 실패하면 지우지 않고 다음에 성공한 갱신의 것과 함께 준다.
+    Span<const AnimationStateChange> StateChanges() const noexcept {
+        return stateChanges_.View();
+    }
+
+    // 상태 기계가 알리는 것이다. 유효 기간은 StateChanges와 같다.
+    Span<const AnimationStateWarning> StateWarnings() const noexcept {
+        return stateWarnings_.View();
+    }
+
     // 앞의 호출 뒤로 0으로 나누기 같은 잘못된 계산이 있었는지 알리고 표시를 지운다.
     bool TakeInvalidValue() noexcept {
         return values_.TakeInvalid();
@@ -129,7 +164,9 @@ public:
 
 private:
     friend class AnimationEvaluateContext;
+    friend class AnimationStateMachineContext;
     friend class AnimationUpdateContext;
+    friend class AnimationValueContext;
 
     // 평가할 것이 있는지다.
     enum class Status : uint8 {
@@ -159,12 +196,27 @@ private:
                                       const AnimationInertialRequest& request) noexcept;
     Result<void> AddInertialRequest(const AnimationInertialRequest& request) noexcept;
 
+    // --- 상태 기계 ---
+    struct FoundState {
+        const animation_nodes::StateMachineNode* node = nullptr;
+        const AnimationStateMachine* machine = nullptr;
+        uint32 state = 0;
+    };
+
+    // 이름이 비어 있으면 condition 번호의 상태 기계다. 없으면 nullptr이다.
+    const AnimationMachineNode* FindMachine(Name name, uint32 condition) const noexcept;
+    const animation_nodes::StateMachineNode&
+    MachineState(const AnimationMachineNode& machine) const noexcept;
+    // state가 비어 있으면 지금 상태다.
+    Optional<FoundState> FindState(Name machine, Name state, uint32 condition) const noexcept;
+    AnimationRemainingTime RemainingTime(const AnimationMachineState& state,
+                                         uint64 enteredUpdate) const noexcept;
+
     // --- 진행 ---
     Result<void> Advance() noexcept;
-    Result<void> AdvanceClip(AnimationClipPlayback& playback,
-                             const AnimationPoseRecord& record) noexcept;
+    Result<void> AdvanceClip(AnimationClipPlayback& playback, AnimationPoseRecord& record) noexcept;
     Result<void> AdvanceBlend(AnimationBlendPlayback& playback,
-                              const AnimationPoseRecord& record) noexcept;
+                              AnimationPoseRecord& record) noexcept;
     ClipEventFilterContext EventFilter(const AnimationPoseRecord& record) const noexcept;
     bool ExtractsRootMotion(const AnimationPoseRecord& record) const noexcept;
 
@@ -192,6 +244,8 @@ private:
     Status status_ = Status::NeverUpdated;
     Array<AnimationPlaybackRecord> playbacks_;
     Array<QueuedClipEvent> events_;
+    Array<AnimationStateChange> stateChanges_;
+    Array<AnimationStateWarning> stateWarnings_;
     Array<ClipEventHit> clipHits_;
     Array<AnimationBlendEventHit> blendHits_;
     RootMotionAccumulator rootMotion_;

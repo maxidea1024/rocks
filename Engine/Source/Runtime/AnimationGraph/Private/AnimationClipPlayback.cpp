@@ -44,4 +44,21 @@ void AnimationClipPlayback::Advance(const AnimationGraphData& data, double delta
     travel_ = MoveClipTime(from, deltaSeconds * rate, length, loop_);
 }
 
+AnimationRemainingTime
+AnimationClipPlayback::RemainingTime(const AnimationClipData& clip) const noexcept {
+    // 표본의 시간은 게임이 정하므로 끝이 없다.
+    if (sample_) {
+        return AnimationRemainingTime();
+    }
+
+    if (!(clip.playLength > 0.0f)) {
+        return AnimationRemainingTime{0.0, 0.0f, false};
+    }
+
+    const double length = clip.playLength;
+    return AnimationRemainingTime::At(travel_.endSeconds / length,
+                                      static_cast<double>(rate_) * clip.rateScale / length,
+                                      travel_.loops);
+}
+
 } // namespace rocks

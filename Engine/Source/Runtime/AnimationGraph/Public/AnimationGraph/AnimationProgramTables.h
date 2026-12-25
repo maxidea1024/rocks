@@ -61,11 +61,50 @@ struct AnimationProgramPose {
     AnimationPoseSpace space = AnimationPoseSpace::Pose;
 };
 
+// 전이나 분기점의 조건이다.
+struct AnimationProgramCondition {
+    // Bool이다.
+    AnimationValueRef value;
+    // requiredCommands의 범위다.
+    AnimationProgramRange required;
+};
+
+struct AnimationProgramState {
+    // 종류가 State나 StateJunction이다.
+    uint32 nodeType = 0;
+    AnimationProgramRange properties;
+    // 분기점에만 뜻이 있다. 상태에는 상수 거짓을 적는다.
+    AnimationProgramCondition condition;
+    // outgoing의 범위다. 전이를 보는 순서다.
+    AnimationProgramRange outgoing;
+};
+
+struct AnimationProgramTransition {
+    uint32 nodeType = 0;
+    AnimationProgramRange properties;
+    // 목적지다. 상태 기계 안에서 0부터 센 상태의 번호다.
+    uint32 target = 0;
+    // 자동 전이에는 뜻이 없다. 상수 거짓을 적는다.
+    AnimationProgramCondition condition;
+};
+
+struct AnimationProgramMachine {
+    // poses의 번호다. 종류가 StateMachine이다. 분기점이 아닌 상태의 k번째가 그 pose의 k번째
+    // 입력이다.
+    uint32 pose = 0;
+    // 상태 기계 안에서 0부터 센 번호다.
+    uint32 entry = 0;
+    // states와 transitions의 범위다.
+    AnimationProgramRange states;
+    AnimationProgramRange transitions;
+};
+
 struct AnimationProgramTables {
     explicit AnimationProgramTables(Allocator& allocator) noexcept
         : nodeTypes(allocator), references(allocator), parameters(allocator), constants(allocator),
-          commands(allocator), requiredCommands(allocator), poses(allocator),
-          valueInputs(allocator), poseInputs(allocator), properties(allocator) {
+          commands(allocator), requiredCommands(allocator), poses(allocator), machines(allocator),
+          states(allocator), transitions(allocator), valueInputs(allocator), poseInputs(allocator),
+          outgoing(allocator), properties(allocator) {
     }
 
     Array<AnimationProgramNodeType> nodeTypes;
@@ -76,10 +115,16 @@ struct AnimationProgramTables {
     Array<uint32> requiredCommands;
     // 첫 원소가 그래프의 출력이다. 자세를 받는 노드가 주는 노드보다 앞에 있다.
     Array<AnimationProgramPose> poses;
+    // pose 번호가 커지는 순서다.
+    Array<AnimationProgramMachine> machines;
+    Array<AnimationProgramState> states;
+    Array<AnimationProgramTransition> transitions;
 
     // 위의 표가 범위로 가리킨다.
     Array<AnimationValueRef> valueInputs;
     Array<uint32> poseInputs;
+    // 상태 기계 안에서 0부터 센 전이의 번호다.
+    Array<uint32> outgoing;
     Array<uint8> properties;
 };
 

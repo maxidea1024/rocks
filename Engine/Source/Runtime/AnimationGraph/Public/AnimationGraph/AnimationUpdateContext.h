@@ -17,6 +17,7 @@ class AnimationClipPlayback;
 class AnimationCompositionPlayer;
 class AnimationGraphBinding;
 class AnimationGraphInstance;
+class AnimationStateMachineContext;
 struct AnimationInertialRequest;
 
 // pose 노드가 갱신할 때 받는 문맥이다(Docs/Design/AnimationGraph 14.5·14.6절).
@@ -80,7 +81,9 @@ public:
     // 재생이나 표본을 진행하게 한다. 그래프를 다 갱신한 뒤에 진행하므로, 부른 뒤에도 playback의
     // 시간은 아직 그대로다. 이벤트와 root motion은 이 노드의 가중으로 나온다.
     //
-    // 오류: 할당 실패. 계약(ROCKS_ASSERT): 한 갱신에 재생 하나를 한 번만 부른다.
+    // 오류: 할당 실패. 계약(ROCKS_ASSERT): 한 갱신에 재생 하나를 한 번만 부른다. Play를 부르는
+    // 노드의 클래스에는 CountsForRemainingTime이 있다(AnimationPoseFunctionsOf). 없으면 상태 기계의
+    // 자동 전이가 이 재생을 조용히 빠뜨린다.
     Result<void> Play(AnimationClipPlayback& playback, const AnimationClipPlayStep& step) noexcept;
     Result<void> Play(AnimationBlendPlayback& playback,
                       const AnimationBlendPlayStep& step) noexcept;
@@ -91,10 +94,14 @@ public:
 
 private:
     friend class AnimationGraphInstance;
+    friend class AnimationStateMachineContext;
 
     AnimationUpdateContext(AnimationGraphInstance& instance, uint32 node) noexcept
         : instance_(instance), node_(node) {
     }
+
+    // 노드가 남은 시간에 셀지를 정했는지다.
+    bool StatesRemainingTime() const noexcept;
 
     AnimationGraphInstance& instance_;
     uint32 node_;

@@ -96,6 +96,7 @@ struct PlaybackSettings {
     uint32 asset = 0;
     bool loop = true;
     bool resetOnRelevant = false;
+    bool ignoreForAutomatic = false;
 };
 
 Result<void> ReadPlaybackSettings(AnimationSettingsReader& reader, StringView field,
@@ -115,6 +116,12 @@ Result<void> ReadPlaybackSettings(AnimationSettingsReader& reader, StringView fi
         return Result<void>::Failure(reset.Error());
     }
 
+    auto ignore = reader.Properties().ReadBool("ignoreForAutomatic", out.ignoreForAutomatic);
+    if (!ignore) {
+        return Result<void>::Failure(ignore.Error());
+    }
+
+    out.ignoreForAutomatic = ignore.Value();
     out.asset = asset.Value();
     out.loop = loop.Value();
     out.resetOnRelevant = reset.Value();
@@ -126,6 +133,10 @@ public:
     using Settings = PlaybackSettings;
 
     explicit PlayClipNode(Allocator&) noexcept {
+    }
+
+    static bool CountsForRemainingTime(const Settings& settings) noexcept {
+        return !settings.ignoreForAutomatic;
     }
 
     void Reset() noexcept {
@@ -158,6 +169,10 @@ public:
     using Settings = PlaybackSettings;
 
     explicit PlayBlendNode(Allocator& allocator) noexcept : playback_(allocator) {
+    }
+
+    static bool CountsForRemainingTime(const Settings& settings) noexcept {
+        return !settings.ignoreForAutomatic;
     }
 
     Result<void> Create(const AnimationGraphBinding& binding, const Settings& settings) noexcept {

@@ -39,9 +39,28 @@ enum class AnimationNodeKind : uint8 {
     SavePose,
     // 이름을 붙인 자세를 읽는다.
     UsePose,
-    // 그래프의 결과다.
-    Output
+    // 그래프의 결과다. 상태 그래프의 결과도 이것이다.
+    Output,
+    // 상태를 골라 재생하는 pose 노드다. pose 입력은 문서에 핀으로 보이지 않고 상태마다 하나씩
+    // 있다(16.2절).
+    StateMachine,
+    // 아래는 상태 기계 그래프의 구조다. 실행하는 노드가 되지 않는다.
+    State,
+    // 여러 전이가 거쳐 가는 자리다.
+    StateJunction,
+    // 여러 상태를 한 노드로 가리킨다.
+    StateAlias,
+    // 처음 상태를 가리킨다.
+    StateEntry,
+    StateTransition,
+    // 조건 그래프의 결과다.
+    ConditionOutput
 };
+
+// AnimationNodeType::pose가 있는 종류인지다.
+constexpr bool HasAnimationPoseFunctions(AnimationNodeKind kind) noexcept {
+    return kind == AnimationNodeKind::Pose || kind == AnimationNodeKind::StateMachine;
+}
 
 // 노드를 놓을 수 있는 곳이다.
 enum class AnimationNodePlacement : uint8 {
@@ -122,7 +141,7 @@ struct AnimationNodeType {
     // Pose에만 쓴다. 입력으로 받는 자세와 내는 자세의 종류다. Asset이면 collectReferences가
     // 클립이나 블렌드를 정확히 하나 알려야 한다.
     AnimationPoseRule poseRule = AnimationPoseRule::Pose;
-    // Pose에만 있고, 꼭 있어야 한다. AnimationPoseFunctionsOf로 만든다.
+    // HasAnimationPoseFunctions인 종류에만 있고, 꼭 있어야 한다. AnimationPoseFunctionsOf로 만든다.
     AnimationPoseFunctions pose;
     // Value가 캐릭터마다 갖는 상태의 크기다(AnimationValueContext::State). 0으로 채워 만들고
     // 소멸자를 부르지 않는다. 0이 아니면 placement가 PoseInputs여야 한다. 조건은 한 갱신에 여러 번
@@ -131,6 +150,8 @@ struct AnimationNodeType {
     uint32 valueStateAlign = 1;
     // Value에만 있고, 꼭 있어야 한다.
     AnimationValueFn evaluate = nullptr;
+    // 문서의 노드가 갖는 하위 그래프다. 역할은 AnimationGraphRole이다.
+    Span<const nodegraph::OwnedGraphRole> ownedGraphs;
     // 영어다.
     StringView displayName;
     StringView category;

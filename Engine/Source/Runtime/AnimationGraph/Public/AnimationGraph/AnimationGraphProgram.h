@@ -14,6 +14,7 @@
 namespace rocks {
 
 class AnimationNodeRegistry;
+struct AnimationStateMachine;
 
 // 값 노드 하나의 계산이다(Docs/Design/AnimationGraph 13.6절).
 struct AnimationValueCommand {
@@ -48,6 +49,16 @@ struct AnimationPoseNode {
     // 노드의 상태와 공유 자료의 자리다(StateLayout, SharedLayout 안).
     usize stateOffset = 0;
     usize sharedOffset = 0;
+};
+
+// 상태 기계 하나다(Docs/Design/AnimationGraph 16.6절).
+struct AnimationMachineNode {
+    // 그래프에서 하나뿐이고 비어 있지 않다.
+    Name name;
+    // Poses의 번호다.
+    uint32 pose = 0;
+    // 상태와 전이다. 엔진만 읽는다.
+    const AnimationStateMachine* machine = nullptr;
 };
 
 // 실행하는 프로그램이다(Docs/Design/AnimationGraph 3.3·13.6·13.9절). 로드가 확인을 모두 끝냈으므로
@@ -92,7 +103,12 @@ public:
         return poses_;
     }
 
-    // pose의 노드가 하는 일이다. Pose가 아닌 종류면 비어 있다.
+    // 상태 기계다. pose 번호가 커지는 순서다.
+    Span<const AnimationMachineNode> Machines() const noexcept {
+        return machines_;
+    }
+
+    // pose의 노드가 하는 일이다. HasAnimationPoseFunctions가 아닌 종류면 비어 있다.
     const AnimationPoseFunctions& PoseFunctions(const AnimationPoseNode& pose) const noexcept {
         return nodeTypes_[pose.nodeType].type.pose;
     }
@@ -141,6 +157,7 @@ private:
     Span<const AnimationValueSlot> constants_;
     Span<const AnimationValueCommand> commands_;
     Span<const AnimationPoseNode> poses_;
+    Span<const AnimationMachineNode> machines_;
     AnimationNodeMemoryLayout stateLayout_;
     AnimationNodeMemoryLayout sharedLayout_;
     AnimationNodeMemoryLayout valueStateLayout_;

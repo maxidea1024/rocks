@@ -26,5 +26,18 @@ inline constexpr StringView AnimationInertializeNodeKey = "Animation.Inertialize
 inline constexpr StringView AnimationSlotNodeKey = "Animation.Slot";
 inline constexpr StringView AnimationSavePoseNodeKey = "Animation.SavePose";
 inline constexpr StringView AnimationUsePoseNodeKey = "Animation.UsePose";
+inline constexpr StringView AnimationStateMachineNodeKey = "Animation.StateMachine";
+inline constexpr StringView AnimationStateNodeKey = "Animation.State";
+inline constexpr StringView AnimationStateJunctionNodeKey = "Animation.StateJunction";
+inline constexpr StringView AnimationStateAliasNodeKey = "Animation.StateAlias";
+inline constexpr StringView AnimationStateEntryNodeKey = "Animation.StateEntry";
+inline constexpr StringView AnimationStateTransitionNodeKey = "Animation.StateTransition";
+inline constexpr StringView AnimationConditionOutputNodeKey = "Animation.ConditionOutput";
+inline constexpr StringView AnimationStateSecondsNodeKey = "Animation.StateSeconds";
+inline constexpr StringView AnimationStateWeightNodeKey = "Animation.StateWeight";
+inline constexpr StringView AnimationStateRemainingSecondsNodeKey =
+    "Animation.StateRemainingSeconds";
+inline constexpr StringView AnimationStateRemainingFractionNodeKey =
+    "Animation.StateRemainingFraction";
 
 } // namespace rocks

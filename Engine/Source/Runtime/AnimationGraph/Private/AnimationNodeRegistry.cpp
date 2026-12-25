@@ -57,40 +57,70 @@ struct PinCounts {
     uint32 valueOutputs = 0;
     uint32 poseInputs = 0;
     uint32 poseOutputs = 0;
+    uint32 structuralInputs = 0;
+    uint32 structuralOutputs = 0;
 };
 
 PinCounts CountPins(Span<const AnimationNodePin> pins) noexcept {
     PinCounts counts;
     for (const AnimationNodePin& pin : pins) {
-        uint32& count = pin.type == AnimationPinType::Pose
-                            ? (pin.input ? counts.poseInputs : counts.poseOutputs)
-                            : (pin.input ? counts.valueInputs : counts.valueOutputs);
-        ++count;
+        if (pin.type == AnimationPinType::Pose) {
+            ++(pin.input ? counts.poseInputs : counts.poseOutputs);
+        } else if (IsAnimationStructuralPin(pin.type)) {
+            ++(pin.input ? counts.structuralInputs : counts.structuralOutputs);
+        } else {
+            ++(pin.input ? counts.valueInputs : counts.valueOutputs);
+        }
     }
 
     return counts;
 }
 
+// 구조 핀만 있고 수가 맞는지다.
+bool HasOnlyStructuralPins(const PinCounts& pins, uint32 inputs, uint32 outputs) noexcept {
+    return pins.valueInputs == 0 && pins.valueOutputs == 0 && pins.poseInputs == 0 &&
+           pins.poseOutputs == 0 && pins.structuralInputs == inputs &&
+           pins.structuralOutputs == outputs;
+}
+
 // 종류마다 가질 수 있는 핀이다. fixedOnly면 속성에서 핀이 더 나올 수 있어 모자란 것은 보지 않는다.
 bool IsPinSetValid(AnimationNodeKind kind, const PinCounts& pins, bool fixedOnly) noexcept {
+    const bool isStructural = pins.structuralInputs != 0 || pins.structuralOutputs != 0;
+    if (HasAnimationPoseFunctions(kind) && isStructural) {
+        return false;
+    }
+
     switch (kind) {
     case AnimationNodeKind::Parameter:
     case AnimationNodeKind::Constant:
         return pins.valueInputs == 0 && pins.valueOutputs == 1 && pins.poseInputs == 0 &&
-               pins.poseOutputs == 0;
+               pins.poseOutputs == 0 && !isStructural;
     case AnimationNodeKind::Value:
         return (pins.valueOutputs > 0 || fixedOnly) && pins.poseInputs == 0 &&
-               pins.poseOutputs == 0;
+               pins.poseOutputs == 0 && !isStructural;
     case AnimationNodeKind::Pose:
         return pins.valueOutputs == 0 &&
                (pins.poseOutputs == 1 || (fixedOnly && pins.poseOutputs == 0));
     case AnimationNodeKind::SavePose:
     case AnimationNodeKind::Output:
         return pins.valueInputs == 0 && pins.valueOutputs == 0 && pins.poseInputs == 1 &&
-               pins.poseOutputs == 0;
+               pins.poseOutputs == 0 && !isStructural;
     case AnimationNodeKind::UsePose:
         return pins.valueInputs == 0 && pins.valueOutputs == 0 && pins.poseInputs == 0 &&
+               pins.poseOutputs == 1 && !isStructural;
+    case AnimationNodeKind::StateMachine:
+        return pins.valueInputs == 0 && pins.valueOutputs == 0 && pins.poseInputs == 0 &&
                pins.poseOutputs == 1;
+    case AnimationNodeKind::State:
+    case AnimationNodeKind::StateJunction:
+    case AnimationNodeKind::StateAlias:
+    case AnimationNodeKind::StateTransition:
+        return HasOnlyStructuralPins(pins, 1, 1);
+    case AnimationNodeKind::StateEntry:
+        return HasOnlyStructuralPins(pins, 0, 1);
+    case AnimationNodeKind::ConditionOutput:
+        return pins.valueInputs == 1 && pins.valueOutputs == 0 && pins.poseInputs == 0 &&
+               pins.poseOutputs == 0 && !isStructural;
     }
 
     return false;
@@ -101,9 +131,10 @@ bool IsNodeDataValid(uint32 size, uint32 align) noexcept {
            align <= AnimationNodeRegistry::MaxNodeDataAlign;
 }
 
-// 크기가 있으면 짝이 되는 함수가 모두 있고, 없으면 모두 없다. Pose가 아닌 노드는 아무것도 없다.
+// 크기가 있으면 짝이 되는 함수가 모두 있고, 없으면 모두 없다. pose를 만들지 않는 노드는 아무것도
+// 없다.
 bool IsPoseValid(AnimationNodeKind kind, const AnimationPoseFunctions& pose) noexcept {
-    const bool isPose = kind == AnimationNodeKind::Pose;
+    const bool isPose = HasAnimationPoseFunctions(kind);
     const bool hasShared = pose.sharedSize != 0;
     const bool hasState = pose.stateSize != 0;
     return IsNodeDataValid(pose.sharedSize, pose.sharedAlign) &&
@@ -113,13 +144,14 @@ bool IsPoseValid(AnimationNodeKind kind, const AnimationPoseFunctions& pose) noe
            hasState == (pose.destroy != nullptr) && hasState == (pose.reset != nullptr) &&
            isPose == (pose.update != nullptr) && isPose == (pose.evaluate != nullptr) &&
            (hasState || pose.requestInertialBlend == nullptr) &&
-           (isPose || pose.makesInertialRequests == nullptr);
+           (isPose || pose.makesInertialRequests == nullptr) &&
+           (isPose || pose.countsForRemainingTime == nullptr);
 }
 
 // 노드의 함수가 설정을 읽는다면 종류가 그 설정을 만들어야 한다.
 bool HasPoseSettings(const AnimationNodeType& type) noexcept {
     return type.pose.settingsSize == 0 ||
-           (type.kind == AnimationNodeKind::Pose && type.pose.settingsSize == type.settingsSize &&
+           (HasAnimationPoseFunctions(type.kind) && type.pose.settingsSize == type.settingsSize &&
             type.pose.settingsAlign == type.settingsAlign);
 }
 
@@ -253,13 +285,14 @@ const RegisteredAnimationNode* AnimationNodeRegistry::Find(StringView key) const
 
 Result<void> RegisterBuiltInAnimationNodes(AnimationNodeRegistry& registry) noexcept {
     const Span<const AnimationNodeType> groups[] = {
-        animation_nodes::GraphNodes(),      animation_nodes::PlaybackNodes(),
-        animation_nodes::SampleNodes(),     animation_nodes::MixNodes(),
-        animation_nodes::SelectNodes(),     animation_nodes::LayeredNodes(),
-        animation_nodes::SlotNodes(),       animation_nodes::InertializeNodes(),
-        animation_nodes::AdditiveNodes(),   animation_nodes::FollowNodes(),
-        animation_nodes::ArithmeticNodes(), animation_nodes::LogicNodes(),
-        animation_nodes::ConversionNodes(), animation_nodes::VectorNodes(),
+        animation_nodes::GraphNodes(),        animation_nodes::PlaybackNodes(),
+        animation_nodes::SampleNodes(),       animation_nodes::MixNodes(),
+        animation_nodes::SelectNodes(),       animation_nodes::LayeredNodes(),
+        animation_nodes::SlotNodes(),         animation_nodes::InertializeNodes(),
+        animation_nodes::AdditiveNodes(),     animation_nodes::FollowNodes(),
+        animation_nodes::ArithmeticNodes(),   animation_nodes::LogicNodes(),
+        animation_nodes::ConversionNodes(),   animation_nodes::VectorNodes(),
+        animation_nodes::StateMachineNodes(), animation_nodes::StateValueNodes(),
     };
 
     if (registry.Find(groups[0][0].key) != nullptr) {

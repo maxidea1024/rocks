@@ -17,6 +17,9 @@ struct AnimationBlendNodeProperties {
     // 쓰이지 않다가 다시 쓰이면 처음부터 재생한다.
     ROCKS_PROPERTY(Edit, Category = "Playback", DisplayName = "Reset When Relevant")
     bool resetOnRelevant = false;
+    // 켜면 상태 기계의 자동 전이와 남은 시간이 이 재생을 세지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Playback", DisplayName = "Ignore for Automatic Transitions")
+    bool ignoreForAutomatic = false;
 };
 
 } // namespace rocks

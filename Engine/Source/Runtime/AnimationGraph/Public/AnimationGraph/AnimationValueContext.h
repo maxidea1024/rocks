@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationGraph/AnimationRemainingTime.h>
 #include <AnimationGraph/AnimationValueFrame.h>
 #include <Base/Types.h>
 #include <Core/Assert.h>
@@ -43,6 +44,14 @@ public:
     // 마지막으로 평가한 결과의 애니메이션 커브다. 없는 이름이면 0이다.
     float PoseCurve(Name name) const noexcept;
 
+    // 상태 기계의 값이다(16.7절). machine을 비우면 이 조건을 가진 상태 기계이고, state를 비우면
+    // 지금 상태다. 없는 이름이면 아직 들어가지 않은 상태와 같은 값이다: 시간과 가중은 0, 남은
+    // 시간은 가장 큰 유한한 값, 남은 비율은 1이다.
+    float StateSeconds(Name machine) const noexcept;
+    float StateWeight(Name machine, Name state) const noexcept;
+    float StateRemainingSeconds(Name machine, Name state) const noexcept;
+    float StateRemainingFraction(Name machine, Name state) const noexcept;
+
     // 그래프의 커브 표다. index는 AnimationSettingsReader::ReadReference가 준 번호다.
     const TangentCurve& Curve(uint32 index) const noexcept {
         return frame_.curves[index];
@@ -59,6 +68,8 @@ public:
     }
 
 private:
+    AnimationRemainingTime StateRemaining(Name machine, Name state) const noexcept;
+
     AnimationValueFrame frame_;
     bool hasInvalid_ = false;
 };

@@ -2,6 +2,7 @@
 
 #include <AnimationGraph/AnimationBlendPlayStep.h>
 #include <AnimationGraph/AnimationBlendSampleStep.h>
+#include <AnimationGraph/AnimationRemainingTime.h>
 #include <AnimationRuntime/Blend/AnimationBlendPlayer.h>
 #include <AnimationRuntime/Blend/AnimationBlendScratch.h>
 #include <Base/Types.h>
@@ -52,6 +53,8 @@ private:
     void Request(const AnimationBlendPlayStep& step) noexcept;
     void Request(const AnimationBlendSampleStep& step, bool restarted) noexcept;
     void Advance(const AnimationBlendData& data, double deltaSeconds) noexcept;
+    // 마지막 진행이 끝난 자리에서 남은 시간이다.
+    AnimationRemainingTime RemainingTime() const noexcept;
 
     AnimationBlendPlayer player_;
     AnimationBlendScratch scratch_;

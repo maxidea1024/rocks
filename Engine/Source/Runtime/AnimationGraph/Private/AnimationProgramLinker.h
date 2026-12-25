@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AnimationStateMachine.h"
+
 #include <AnimationGraph/AnimationGraphProgram.h>
 #include <AnimationGraph/AnimationNodePinList.h>
 #include <AnimationGraph/AnimationNodeRegistry.h>
@@ -14,7 +16,8 @@ public:
                            NamePool& names, Allocator& allocator,
                            AnimationGraphProgram& program) noexcept
         : tables_(tables), nodes_(nodes), names_(names), allocator_(allocator), program_(program),
-          resultTypes_(allocator), resultCommands_(allocator), pins_(allocator) {
+          resultTypes_(allocator), resultCommands_(allocator), pins_(allocator),
+          machines_(allocator) {
     }
 
     Result<void> Link() noexcept;
@@ -30,11 +33,26 @@ private:
     Result<void> LinkPose(uint32 index, AnimationPoseNode& out) noexcept;
     Result<void> CheckPoseUses(Span<const AnimationPoseNode> poses) noexcept;
     Result<void> CheckPoseSpaces(Span<const AnimationPoseNode> poses) noexcept;
+    // 상태 기계의 상태와 전이를 채운다(AnimationProgramMachineLinker.cpp).
+    Result<void> LinkMachines() noexcept;
+    Result<void> LinkMachine(const AnimationProgramMachine& table, uint32 index) noexcept;
+    Result<void> LinkStates(const AnimationProgramMachine& table,
+                            AnimationStateMachine& machine) noexcept;
+    Result<void> LinkTransitions(const AnimationProgramMachine& table,
+                                 AnimationStateMachine& machine) noexcept;
+    Result<void> LinkCondition(const AnimationProgramCondition& table,
+                               AnimationCondition& out) noexcept;
+    Result<void> FindPlayers() noexcept;
     Result<void> FindComponentInertia(Span<const AnimationPoseNode> poses) noexcept;
-    Result<void> CheckRequired(Span<const AnimationPoseNode> poses) noexcept;
+    Result<void> CheckRequired() noexcept;
+    // 목록 하나를 본다. mark는 목록마다 다르고 1 이상이다.
+    bool IsRequiredValid(Span<const uint32> required, Span<const AnimationValueRef> inputs,
+                         AnimationNodePlacement excluded, uint32 mark,
+                         Span<uint32> marks) const noexcept;
 
-    // 노드의 속성을 확인하고 설정을 만든다. 핀은 pins_에 남는다.
-    Result<const void*> LinkNode(uint32 nodeType, AnimationProgramRange properties) noexcept;
+    // 노드의 속성을 확인하고 설정을 만든다. 핀은 pins_에 남는다. memory를 주면 거기에 만든다.
+    Result<void*> LinkNode(uint32 nodeType, AnimationProgramRange properties,
+                           void* memory = nullptr) noexcept;
     // 결과의 종류를 정하는 에셋을 찾는다. 클립이나 블렌드가 정확히 하나여야 한다.
     Result<uint32> FindPoseAsset(const AnimationNodeType& type,
                                  AnimationProgramRange properties) noexcept;
@@ -54,6 +72,16 @@ private:
     // 결과 자리를 만드는 명령의 번호다.
     Array<uint32> resultCommands_;
     AnimationNodePinList pins_;
+    // 상태 기계 노드 하나와 LinkPose가 만든 설정이다.
+    struct LinkedMachine {
+        uint32 pose = 0;
+        AnimationStateMachine* machine = nullptr;
+        // 상태의 재생 목록은 모든 상태를 채운 뒤에 적는다.
+        Span<AnimationMachineState> states;
+    };
+
+    // pose 번호가 커지는 순서다.
+    Array<LinkedMachine> machines_;
 };
 
 } // namespace rocks

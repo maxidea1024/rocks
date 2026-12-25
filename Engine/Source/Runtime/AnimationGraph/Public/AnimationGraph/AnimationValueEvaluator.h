@@ -2,6 +2,7 @@
 
 #include <AnimationGraph/AnimationGraphData.h>
 #include <AnimationGraph/AnimationNodeMemory.h>
+#include <AnimationGraph/AnimationValueFrame.h>
 #include <AnimationGraph/AnimationValueRef.h>
 #include <AnimationGraph/AnimationValueSlot.h>
 #include <AnimationGraph/AnimationValueUpdate.h>
@@ -50,8 +51,9 @@ public:
     void EvaluateInputs(const AnimationPoseNode& pose) noexcept;
 
     // commands를 모두 다시 계산한다. 한 갱신에 여러 번 보는 전이 조건이 쓴다. 번호가 커지는
-    // 순서여야 하고 상태가 있는 노드는 없어야 한다.
-    void EvaluateAgain(Span<const uint32> commands) noexcept;
+    // 순서여야 하고 상태가 있는 노드는 없어야 한다. machine은 조건을 가진 상태
+    // 기계다(AnimationValueFrame::machine).
+    void EvaluateAgain(Span<const uint32> commands, uint32 machine = NoAnimationMachine) noexcept;
 
     // 계산해 둔 값이다.
     AnimationValueSlot Value(AnimationValueRef ref) const noexcept;
@@ -65,7 +67,7 @@ public:
     bool TakeInvalid() noexcept;
 
 private:
-    void Run(uint32 command) noexcept;
+    void Run(uint32 command, uint32 machine) noexcept;
 
     SharedPtr<const AnimationGraphData> data_;
     Array<AnimationValueSlot> parameters_;

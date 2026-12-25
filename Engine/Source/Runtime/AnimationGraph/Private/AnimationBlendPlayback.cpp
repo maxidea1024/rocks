@@ -60,4 +60,11 @@ void AnimationBlendPlayback::Advance(const AnimationBlendData& data, double delt
     player_.Advance(data, step);
 }
 
+AnimationRemainingTime AnimationBlendPlayback::RemainingTime() const noexcept {
+    // 표본의 위치는 게임이 정하므로 끝이 없다.
+    return sample_ ? AnimationRemainingTime()
+                   : AnimationRemainingTime::At(player_.Position(), player_.PositionSpeed(),
+                                                player_.PositionLoops());
+}
+
 } // namespace rocks

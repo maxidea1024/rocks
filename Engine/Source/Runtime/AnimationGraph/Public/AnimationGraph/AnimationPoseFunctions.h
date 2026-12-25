@@ -64,6 +64,9 @@ struct AnimationPoseFunctions {
                                          void* state) noexcept = nullptr;
     // 이 설정의 노드가 관성 블렌드를 부탁할 수 있는지다. 없으면 부탁하지 않는 노드다.
     bool (*makesInertialRequests)(const void* settings) noexcept = nullptr;
+    // 이 설정의 노드가 하는 재생을 상태의 남은 시간에 세는지다(16.8절).
+    // AnimationUpdateContext::Play를 부르는 노드에는 꼭 있다.
+    bool (*countsForRemainingTime)(const void* settings) noexcept = nullptr;
 };
 
 namespace animation_pose_detail {
@@ -82,6 +85,9 @@ concept TakesInertialRequests = requires { &Node::RequestInertialBlend; };
 
 template <typename Node>
 concept MakesInertialRequests = requires { &Node::MakesInertialRequests; };
+
+template <typename Node>
+concept CountsForRemainingTime = requires { &Node::CountsForRemainingTime; };
 
 // fn을 노드가 가진 설정과 공유 자료로 부른다.
 template <typename Node, typename Fn>
@@ -189,6 +195,13 @@ struct InertialFunctions {
     }
 };
 
+template <typename Node>
+struct RemainingTimeFunctions {
+    static bool Counts(const void* settings) noexcept {
+        return Node::CountsForRemainingTime(*static_cast<const typename Node::Settings*>(settings));
+    }
+};
+
 } // namespace animation_pose_detail
 
 // 클래스 하나에서 함수 표를 만든다. Node는 노드의 상태 그 자체다.
@@ -204,6 +217,8 @@ struct InertialFunctions {
 //   Result<void> Evaluate(AnimationEvaluateContext&, …)
 //   Result<void> RequestInertialBlend(const AnimationInertialRequest&)   관성 요청을 받으면
 //   static bool MakesInertialRequests(const Settings&)                  관성을 부탁하면
+//   static bool CountsForRemainingTime(const Settings&)   AnimationUpdateContext::Play를 부르면.
+//                                      참이면 상태 기계의 자동 전이가 이 재생의 끝을 기다린다
 // …에는 const Settings&와 const Shared&가 있는 것만 차례로 온다. 멤버가 없는 클래스는 상태를 갖지
 // 않고, 부를 때마다 새로 만들어 쓴다.
 //
@@ -254,6 +269,10 @@ constexpr AnimationPoseFunctions AnimationPoseFunctionsOf() noexcept {
 
     if constexpr (MakesInertialRequests<Node>) {
         functions.makesInertialRequests = &InertialFunctions<Node>::Makes;
+    }
+
+    if constexpr (CountsForRemainingTime<Node>) {
+        functions.countsForRemainingTime = &RemainingTimeFunctions<Node>::Counts;
     }
 
     functions.update = &FrameFunctions<Node>::Update;
