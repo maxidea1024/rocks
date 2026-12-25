@@ -173,6 +173,15 @@ Span<const uint8> PlumeParameterStore::ValueAt(int32 index) const noexcept {
     return Span<const uint8>(ValueData() + parameter.offset, parameter.bytes);
 }
 
+ObjectHandle PlumeParameterStore::ObjectAt(int32 index) const noexcept {
+    const Parameter& parameter = parameters_[static_cast<usize>(index)];
+    if (parameter.typeClass != PlumeTypeClass::Object) {
+        return ObjectHandle{};
+    }
+
+    return objects_[static_cast<usize>(parameter.slot)];
+}
+
 Result<void> PlumeParameterStore::SetValueAt(int32 index, Span<const uint8> bytes) noexcept {
     const Parameter& parameter = parameters_[static_cast<usize>(index)];
     if (IsSlotClass(parameter.typeClass) || parameter.type == PlumeTypes::Position) {

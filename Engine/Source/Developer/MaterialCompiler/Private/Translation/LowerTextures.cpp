@@ -1,4 +1,5 @@
 #include <Core/Text/StringBuilder.h>
+#include <MaterialCompiler/MaterialTextureSamplerType.h>
 #include <MaterialSchema/MaterialPrerequisite.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 
@@ -54,39 +55,6 @@ bool IsVirtualSamplerType(uint8 type) noexcept {
            type <= static_cast<uint8>(SamplerType::VirtualLinearGrayscale);
 }
 
-// UE GetSamplerTypeForTexture(MaterialExpressionUtils.cpp)다.
-SamplerType ExpectedSamplerType(const MaterialTextureFacts& facts, bool forceNoVirtual) noexcept {
-    if (facts.kind == IrTextureKind::External) {
-        return SamplerType::External;
-    }
-
-    if (facts.lodGroup == TextureGroup::EightBitData ||
-        facts.lodGroup == TextureGroup::SixteenBitData) {
-        return SamplerType::Data;
-    }
-
-    const bool virtualTexture = !forceNoVirtual && facts.virtualTexture;
-    switch (facts.compression) {
-    case TextureCompressionSettings::Normalmap:
-        return virtualTexture ? SamplerType::VirtualNormal : SamplerType::Normal;
-    case TextureCompressionSettings::Grayscale:
-        return facts.srgb
-                   ? (virtualTexture ? SamplerType::VirtualGrayscale : SamplerType::Grayscale)
-                   : (virtualTexture ? SamplerType::VirtualLinearGrayscale
-                                     : SamplerType::LinearGrayscale);
-    case TextureCompressionSettings::Alpha:
-        return virtualTexture ? SamplerType::VirtualAlpha : SamplerType::Alpha;
-    case TextureCompressionSettings::Masks:
-        return virtualTexture ? SamplerType::VirtualMasks : SamplerType::Masks;
-    case TextureCompressionSettings::DistanceFieldFont:
-        return SamplerType::DistanceFieldFont;
-    default:
-        return facts.srgb
-                   ? (virtualTexture ? SamplerType::VirtualColor : SamplerType::Color)
-                   : (virtualTexture ? SamplerType::VirtualLinearColor : SamplerType::LinearColor);
-    }
-}
-
 // asset id의 진단 표기다(UE는 텍스처 경로 이름 — Rocks는 AssetId 원문).
 Result<void> AppendAsset(StringBuilder<>& out, Guid asset) noexcept {
     out << AssetId{asset};
@@ -96,13 +64,13 @@ Result<void> AppendAsset(StringBuilder<>& out, Guid asset) noexcept {
 // V10(UE VerifySamplerType)이다. 맞으면 true다.
 Result<bool> VerifySamplerType(LoweringContext& context, const MaterialTextureFacts& facts,
                                uint8 samplerType) noexcept {
-    const SamplerType expected = ExpectedSamplerType(facts, false);
+    const SamplerType expected = MaterialTextureSamplerType(facts);
     uint8 used = samplerType;
     // 가상 종류일 때만 번역 대상 항목을 읽는다(쿠킹 번역 키가 필요 이상으로 갈리지 않게).
     if (IsVirtualSamplerType(used) &&
         !context.Target(MaterialTargetField::VirtualTexturing).virtualTexturing) {
         // UE: 가상 텍스처를 끈 형식은 비가상 기대 종류와 비교한다.
-        used = static_cast<uint8>(ExpectedSamplerType(facts, true));
+        used = static_cast<uint8>(MaterialTextureSamplerType(facts, true));
     }
 
     if (used >= SamplerTypeCount) {

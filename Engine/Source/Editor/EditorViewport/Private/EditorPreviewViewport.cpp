@@ -1,8 +1,10 @@
 #include <EditorViewport/EditorPreviewViewport.h>
 
 #include "EditorViewportLog.h"
+#include "ViewportTextBox.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
@@ -31,6 +33,10 @@ constexpr TextLiteral PreviewUnavailableHint =
     Loc("AssetEditor.Preview.Unavailable", "The preview is not available");
 constexpr TextLiteral PreviewPreparingHint =
     Loc("AssetEditor.Preview.Preparing", "Preparing preview...");
+
+// 알림 글 상자의 가장 작은 높이와 viewport 가장자리까지의 여백이다.
+constexpr Vec2 PreviewNoticeMinimum{0.0f, 24.0f};
+constexpr float PreviewNoticeMargin = 8.0f;
 
 // Show 메뉴에서 Grid 뒤에 서는 미리보기 토글이다.
 constexpr Guid PreviewShowCommands[] = {EditorViewportToggleFloorCommand,
@@ -84,25 +90,30 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
         return Result<void>::Failure(hint.Error());
     }
 
+    auto notice = MakeViewportTextBox(allocator_, shaper_, PreviewNoticeMinimum);
+    if (!notice) {
+        return Result<void>::Failure(notice.Error());
+    }
+
+    noticeBox_ = Move(notice.Value().box);
+    noticeLabel_ = Move(notice.Value().label);
     view_ = Move(view.Value());
     toolBarHost_ = Move(host.Value());
     hint_ = Move(hint.Value());
-    hint_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    hint_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     hint_->SetVisibility(ui::Visibility::Collapsed);
 
     // 원격 접속이면 끈다(STD308 — 레벨 viewport와 같은 규칙).
     view_->SetRealtime(!platform::IsRemoteSession());
     view_->SetGridVisible(false);
     EditorViewportCamera camera = view_->Navigation().Camera();
-    camera.perspective.rotation = Rotator<double>(InitialPitch, InitialYaw, 0.0);
+    camera.perspective.rotation = Rotator<double>(args_.initialPitch, args_.initialYaw, 0.0);
     Result<void> built = view_->Navigation().SetCamera(camera);
     EditorPreviewViewport* self = this;
     view_->SetInteraction(this);
     view_->SetOnViewChanged(EditorViewportView::ViewChangedHandler::CreateLambda([self]() noexcept {
         // 콤보 글(보기 종류·보기 모드)이 따라간다.
-        if (self->toolBar_) {
-            self->toolBar_->RequestRebuild();
-        }
+        self->RefreshToolBar();
     }));
     if (built) {
         built = BuildCommands();
@@ -118,6 +129,10 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
 
     if (built) {
         built = TryAddChild(hint_);
+    }
+
+    if (built) {
+        built = TryAddChild(noticeBox_);
     }
 
     if (built) {
@@ -183,6 +198,42 @@ void EditorPreviewViewport::SetProblem(Text&& problem) noexcept {
     // 글이 바뀌었을 수 있다 — 다시 묶는다.
     hintShown_ = EditorPreviewHint::None;
     UpdateHint();
+}
+
+void EditorPreviewViewport::SetPreparing(bool preparing) noexcept {
+    if (isPreparing_ != preparing) {
+        isPreparing_ = preparing;
+        UpdateHint();
+    }
+}
+
+void EditorPreviewViewport::SetNotice(Text&& notice) noexcept {
+    hasNotice_ = !notice.IsEmpty();
+    if (!noticeLabel_) {
+        return;
+    }
+
+    if (hasNotice_) {
+        if (auto bound =
+                ui::BindPlainLabel(*noticeLabel_, shaper_, Move(notice), ui::NormalFontSize);
+            !bound) {
+            hasNotice_ = false;
+            Log::Warning(LogEditorViewport, "The preview notice could not be shown ({Error})",
+                         ErrorCodeName(bound.Error()));
+        }
+    }
+
+    UpdateNoticeVisibility();
+}
+
+bool EditorPreviewViewport::IsNoticeShown() const noexcept {
+    return noticeBox_ && noticeBox_->GetVisibility() != ui::Visibility::Collapsed;
+}
+
+void EditorPreviewViewport::UpdateNoticeVisibility() noexcept {
+    noticeBox_->SetVisibility(hasNotice_ && hintShown_ == EditorPreviewHint::None
+                                  ? ui::Visibility::HitTestInvisible
+                                  : ui::Visibility::Collapsed);
 }
 
 const ui::CommandList* EditorPreviewViewport::Commands() const noexcept {
@@ -340,6 +391,17 @@ Result<void> EditorPreviewViewport::Arrange(const ui::Geometry& geometry) noexce
             size, PreviewOffset((width - size.x) * 0.5f, bar + (below - size.y) * 0.5f), {}, {}));
     }
 
+    if (arranged && IsNoticeShown()) {
+        const Vec2 desiredNotice = noticeBox_->GetDesiredSize();
+        const float available = math::Max(width - PreviewNoticeMargin * 2.0f, 0.0f);
+        const Vec2 size{math::Min(desiredNotice.x, available), desiredNotice.y};
+        arranged = noticeBox_->ArrangeIfNeeded(geometry.MakeChild(
+            size,
+            PreviewOffset(PreviewNoticeMargin,
+                          math::Max(geometry.size.y - PreviewNoticeMargin - size.y, bar)),
+            {}, {}));
+    }
+
     return arranged;
 }
 
@@ -352,8 +414,8 @@ EditorPreviewHint EditorPreviewViewport::CurrentHint() const noexcept {
         return EditorPreviewHint::Unavailable;
     }
 
-    return framePending_ && !view_->HasSceneImage() ? EditorPreviewHint::Preparing
-                                                    : EditorPreviewHint::None;
+    return isPreparing_ || (framePending_ && !view_->HasSceneImage()) ? EditorPreviewHint::Preparing
+                                                                      : EditorPreviewHint::None;
 }
 
 void EditorPreviewViewport::UpdateHint() noexcept {
@@ -384,6 +446,7 @@ void EditorPreviewViewport::UpdateHint() noexcept {
     // 안내 글은 맞음 대상이 아니다(누름은 viewport가 받는다).
     hint_->SetVisibility(shown != EditorPreviewHint::None ? ui::Visibility::HitTestInvisible
                                                           : ui::Visibility::Collapsed);
+    UpdateNoticeVisibility();
 }
 
 bool EditorPreviewViewport::TryFrame() noexcept {
@@ -420,10 +483,13 @@ bool EditorPreviewViewport::FillSceneView(render::ViewDesc& view, render::ViewId
         return false;
     }
 
-    if (framePending_ && !TryFrame() && !view_->HasSceneImage()) {
-        // 대상이 오기 전의 빈 바닥은 보이지 않는다(안내 글이 보인다).
+    if (framePending_) {
+        const bool isFramed = TryFrame();
         UpdateHint();
-        return false;
+        if (!isFramed && !view_->HasSceneImage()) {
+            // 대상이 오기 전의 빈 바닥은 보이지 않는다(안내 글이 보인다).
+            return false;
+        }
     }
 
     // 편집 view라야 격자(DrawSceneViewElements)를 받는다. 광원 아이콘은 편집 World에만 생기므로
@@ -442,9 +508,24 @@ void EditorPreviewViewport::OnSceneChanged() noexcept {
 
 Result<void> EditorPreviewViewport::DrawSceneViewElements(const render::ViewDesc&,
                                                           SceneViewElements& out) noexcept {
-    return view_->IsGridVisible()
-               ? AppendEditorViewportGrid(view_->Navigation().Camera(), view_->PixelSize(), out)
-               : Result<void>::Success();
+    lastGridLines_ = 0;
+    if (!view_->IsGridVisible()) {
+        return Result<void>::Success();
+    }
+
+    const auto lineCount = [&out]() noexcept {
+        return out.Lines(render::RenderDepthGroup::World).Size() +
+               out.Lines(render::RenderDepthGroup::Foreground).Size();
+    };
+    const usize before = lineCount();
+    if (auto added =
+            AppendEditorViewportGrid(view_->Navigation().Camera(), view_->PixelSize(), out);
+        !added) {
+        return added;
+    }
+
+    lastGridLines_ = lineCount() - before;
+    return Result<void>::Success();
 }
 
 ui::KeyReply EditorPreviewViewport::OnKeyEvent(const ui::KeyEvent& key) noexcept {

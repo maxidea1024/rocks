@@ -30,6 +30,8 @@ constexpr StringView MoreCountArgument = "Count";
 // 영역 안 글과 막대의 몫이다(글이 더 넓다 — "+N more"가 잘리지 않게).
 constexpr float StatusBarProgressTextShare = 2.0f;
 constexpr float StatusBarProgressBarShare = 1.0f;
+// 펼침 목록과 상태 표시줄 사이 틈이다(붙으면 한 덩어리로 보인다).
+constexpr float StatusBarProgressListGap = 2.0f;
 
 // 영역 단추 모양이다(UE "SimpleComboButton" — 바탕 없는 콤보). 상태 표시줄이 한 줄이라 세로 여백을
 // 없애 영역이 나타나도 줄 높이가 그대로다.
@@ -90,7 +92,9 @@ Result<void> StatusBarProgressArea::Build(const StatusBarProgressMetrics& metric
     label.Value()->SetClipToBounds(true);
     Result<void> added = label.Value()->SetFullTextToolTip(true);
     if (added) {
-        added = row.Value()->TryAddSlot(label.Value(), ui::Fill(StatusBarProgressTextShare));
+        ui::StackSlot textSlot = ui::Fill(StatusBarProgressTextShare);
+        textSlot.alignment = ui::StackAlignment::Center;
+        added = row.Value()->TryAddSlot(label.Value(), textSlot);
     }
 
     if (added) {
@@ -106,7 +110,11 @@ Result<void> StatusBarProgressArea::Build(const StatusBarProgressMetrics& metric
             ui::MenuAnchor::Args{.content = row.Value(),
                                  .makeMenu = ui::MenuAnchor::MenuFactory::CreateLambda(
                                      [self]() noexcept { return self->MakeList(); }),
-                                 .placement = ui::MenuPlacement::Above});
+                                 .placement = ui::MenuPlacement::AboveRight});
+    }
+
+    if (added) {
+        anchor.Value()->SetMenuOffset(Vec2{0.0f, -StatusBarProgressListGap});
     }
 
     if (added) {

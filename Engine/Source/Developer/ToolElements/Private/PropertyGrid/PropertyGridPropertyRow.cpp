@@ -204,7 +204,7 @@ PropertyGridPropertyRow::MakeName(PropertyGrid& grid, const PropertyGridItem& it
             return Result<SharedPtr<Element>>::Failure(written.Error());
         }
 
-        const ColorRef subdued = ColorRef::FromTheme(ThemeSlot::White25);
+        const ColorRef subdued = ColorRef{ColorSource::SubduedForeground};
         auto stack = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
         const SharedPtr<TextShaper>& shaper = grid.SharedShaper();
         auto word =

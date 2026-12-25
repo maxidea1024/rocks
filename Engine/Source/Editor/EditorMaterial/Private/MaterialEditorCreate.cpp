@@ -5,10 +5,12 @@
 #include "MaterialEditorCreate.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Text/NamePool.h>
 #include <EditorBackend/GraphEditing/NewGraphDocument.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
+#include <MaterialSchema/VertexInputUsage.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::editor {
@@ -51,6 +53,17 @@ Result<void> FillNewMaterial(const nodegraph::NodeTypeRegistry& registry,
     Material& material = *pointer.Value();
     if (auto filled = FillNewMaterialGraph(registry, material.graph, material.layout); !filled) {
         return fail(filled.Error());
+    }
+
+    // 새 머티리얼은 정적 메시에 쓴다(미리보기 도형도 정적 메시다). 정점 입력이 하나도 없으면
+    // 셰이더가 컴파일되지 않아 기본 머티리얼로 그려진다.
+    auto staticMesh = objects.Names()->TryIntern(material::StaticMeshVertexInputName);
+    if (!staticMesh) {
+        return fail(staticMesh.Error());
+    }
+
+    if (auto added = material::AddVertexInput(material.usage, staticMesh.Value()); !added) {
+        return fail(added.Error());
     }
 
     return Result<void>::Success();

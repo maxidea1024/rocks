@@ -6,13 +6,14 @@
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/TextCommitReason.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 
 namespace rocks::ui {
 
 class EditableTextBox;
 class ErrorReporter;
 class Frame;
-class MenuAnchor;
+class ScrollView;
 class TextShaper;
 
 // 제안 상자 값이다(UE SSuggestionTextBox: 목록 최대 높이 250, 팝업 여백 2).
@@ -48,6 +49,12 @@ public:
         // 돌린다.
         bool selectAllTextOnCommit = false;
         bool revertTextOnEscape = false;
+        // 제안 팝업 자리다(UE SuggestionListPlacement — 창 아래쪽 입력 줄은 Above).
+        MenuPlacement listPlacement = MenuPlacement::Below;
+        // 이 상자의 키 처리보다 먼저 키 사건(누름·뗌·글자)을 본다. 참이면 그 사건을 삼킨다(UE
+        // SConsoleInputBox OnKeyCharHandler — 콘솔 키 `~`가 글자로 들어가지 않게 한다). 조합 중의
+        // 키는 IME 몫이라 보이지 않는다.
+        Delegate<bool(const KeyEvent&)> onKeyPreview{};
         SuggestionFactory onShowingSuggestions{};
         HistoryFactory onShowingHistory{};
         Delegate<void(StringView)> onTextChanged{};
@@ -87,6 +94,8 @@ private:
     void SetEditorText(StringView text) noexcept;
     Result<SharedPtr<Element>> MakeList() noexcept;
     void UpdateRowHighlight() noexcept;
+    // 고른 행을 목록 안에 보이게 한다(UE RequestScrollIntoView — 긴 제안·이력).
+    void RevealSelection() noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -95,12 +104,15 @@ private:
     SharedPtr<MenuAnchor> anchor_;
     Array<String> suggestions_;
     Array<SharedPtr<Frame>> rows_;
+    // 열린 목록의 스크롤 영역이다(닫히면 사라진다).
+    WeakPtr<ScrollView> list_;
     String original_;
     int32 selected_ = -1;
     float fontSize_ = 0;
     bool commitOnSelect_ = false;
     bool revertOnEscape_ = false;
     bool ignoreChanges_ = false;
+    Delegate<bool(const KeyEvent&)> onKeyPreview_;
     SuggestionFactory onShowingSuggestions_;
     HistoryFactory onShowingHistory_;
     Delegate<void(StringView)> onTextChanged_;

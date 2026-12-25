@@ -32,6 +32,18 @@
     "LevelEditor.Commands.FindInContentBrowserToolTip": {
       "source": "Browses and selects the associated asset(s) in the most recently used Asset Browser (summoning one if necessary)"
     },
+    "LevelEditor.Commands.HideSelected": {
+      "source": "Hide Selected"
+    },
+    "LevelEditor.Commands.HideSelectedHierarchy": {
+      "source": "Hide Selected Hierarchy"
+    },
+    "LevelEditor.Commands.HideSelectedHierarchyToolTip": {
+      "source": "Hides the selected items and their children"
+    },
+    "LevelEditor.Commands.HideSelectedToolTip": {
+      "source": "Hides the selected items"
+    },
     "LevelEditor.Commands.InvertSelection": {
       "source": "Invert Selection"
     },
@@ -62,6 +74,42 @@
     "LevelEditor.Commands.SelectNoneToolTip": {
       "source": "Unselects all actors"
     },
+    "LevelEditor.Commands.ShowAll": {
+      "source": "Show All"
+    },
+    "LevelEditor.Commands.ShowAllToolTip": {
+      "source": "Shows all items"
+    },
+    "LevelEditor.Commands.ShowOnlySelected": {
+      "source": "Show Only Selected"
+    },
+    "LevelEditor.Commands.ShowOnlySelectedToolTip": {
+      "source": "Shows only the selected items"
+    },
+    "LevelEditor.Commands.ShowSelected": {
+      "source": "Show Selected"
+    },
+    "LevelEditor.Commands.ShowSelectedHierarchy": {
+      "source": "Show Selected Hierarchy"
+    },
+    "LevelEditor.Commands.ShowSelectedHierarchyToolTip": {
+      "source": "Shows the selected items and their children"
+    },
+    "LevelEditor.Commands.ShowSelectedToolTip": {
+      "source": "Shows the selected items"
+    },
+    "LevelEditor.Commands.ToggleSelectedHierarchyVisibility": {
+      "source": "Toggle Selected Hierarchy Visibility"
+    },
+    "LevelEditor.Commands.ToggleSelectedHierarchyVisibilityToolTip": {
+      "source": "Hides or shows the selected items and their children"
+    },
+    "LevelEditor.Commands.ToggleSelectedVisibility": {
+      "source": "Toggle Selected Visibility"
+    },
+    "LevelEditor.Commands.ToggleSelectedVisibilityToolTip": {
+      "source": "Hides or shows the selected items"
+    },
     "LevelEditor.MainMenu.Select": {
       "source": "Select"
     },
@@ -83,6 +131,9 @@
     "LevelEditor.Outliner.AttachToNone": {
       "source": "None"
     },
+    "LevelEditor.Outliner.CurrentFolder": {
+      "source": "Current Folder"
+    },
     "LevelEditor.Outliner.EditAssociatedAsset": {
       "source": "Edit {Name}"
     },
@@ -91,6 +142,18 @@
     },
     "LevelEditor.Outliner.OpenAllAssetEditors": {
       "source": "There is more than one referenced asset in the selection. Do you want to open them all for editing?"
+    },
+    "LevelEditor.Outliner.VisibilityMenu": {
+      "source": "Visibility"
+    },
+    "LevelEditor.Outliner.VisibilityMenu.Selection": {
+      "source": "Selection"
+    },
+    "LevelEditor.Outliner.VisibilityMenu.ToolTip": {
+      "source": "Selected actor visibility options"
+    },
+    "LevelEditor.Outliner.VisibilityMenu.World": {
+      "source": "World"
     },
     "LevelEditor.Panel.Outliner": {
       "source": "Outliner"
@@ -180,7 +243,10 @@
       "source": "Scene rendering needs the editor asset source"
     },
     "LevelEditor.Viewport.RebuildLighting": {
-      "source": "LIGHTING NEEDS TO BE REBUILT ({N} unbuilt objects)"
+      "source": "LIGHTING NEEDS TO BE REBUILT ({N, plural, one {# unbuilt object} other {# unbuilt objects}})",
+      "args": {
+        "N": "number"
+      }
     },
     "LevelEditor.ViewportToolbar.CoordinateSystem": {
       "source": "Coordinate System"
@@ -203,11 +269,57 @@
     "Outliner.Column.Type": {
       "source": "Type"
     },
+    "Outliner.Column.Visibility": {
+      "source": "Visibility"
+    },
+    "Outliner.CreateFolder": {
+      "source": "Create Folder"
+    },
+    "Outliner.CreateFolder.ToolTip": {
+      "source": "Create a new folder containing the current selection"
+    },
+    "Outliner.CreateSubfolder": {
+      "source": "Create Subfolder"
+    },
+    "Outliner.CurrentFolder.Clear": {
+      "source": "Clear Current Folder"
+    },
+    "Outliner.CurrentFolder.Clear.ToolTip": {
+      "source": "New actors you create will appear at the root"
+    },
+    "Outliner.CurrentFolder.Make": {
+      "source": "Make Current Folder"
+    },
+    "Outliner.CurrentFolder.Make.ToolTip": {
+      "source": "New actors you create will appear in this folder"
+    },
+    "Outliner.CurrentFolder.Mark": {
+      "source": "(Current)"
+    },
+    "Outliner.CurrentFolder.Mark.ToolTip": {
+      "source": "This is your current folder. New actors you create will appear here."
+    },
     "Outliner.Drag.Actors": {
       "source": "{Count, plural, one {# actor} other {# actors}}",
       "args": {
         "Count": "number"
       }
+    },
+    "Outliner.Drag.Folders": {
+      "source": "{Count, plural, one {# folder} other {# folders}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "Outliner.Drag.Mixed": {
+      "source": "{Folders, plural, one {# folder} other {# folders}}, {Actors, plural, one {# actor} other {# actors}}",
+      "args": {
+        "Actors": "number",
+        "Folders": "number"
+      }
+    },
+    "Outliner.Drop.AtFolder": {
+      "source": "{Name} is already assigned to {Folder}"
     },
     "Outliner.Drop.AtRoot": {
       "source": "{Name} is already assigned to root"
@@ -217,6 +329,18 @@
     },
     "Outliner.Drop.Child": {
       "source": "Cannot attach to a child"
+    },
+    "Outliner.Drop.FolderExists": {
+      "source": "A folder called \"{Name}\" already exists at this level"
+    },
+    "Outliner.Drop.FolderOnActor": {
+      "source": "Cannot attach folders to actors"
+    },
+    "Outliner.Drop.Into": {
+      "source": "Move into \"{Folder}\""
+    },
+    "Outliner.Drop.IntoItself": {
+      "source": "Cannot move \"{Name}\" to be a child of itself"
     },
     "Outliner.Drop.Mobility": {
       "source": "Cannot attach an actor with Static mobility to an actor that is not Static"
@@ -232,6 +356,27 @@
     },
     "Outliner.Drop.Self": {
       "source": "Cannot attach to itself"
+    },
+    "Outliner.Folder.AllDescendants": {
+      "source": "All Descendants"
+    },
+    "Outliner.Folder.AllDescendants.ToolTip": {
+      "source": "Select every actor inside the folders and their subfolders"
+    },
+    "Outliner.Folder.ImmediateChildren": {
+      "source": "Immediate Children"
+    },
+    "Outliner.Folder.ImmediateChildren.ToolTip": {
+      "source": "Select the actors directly inside the folders"
+    },
+    "Outliner.Folder.Select": {
+      "source": "Select"
+    },
+    "Outliner.Folder.Select.ToolTip": {
+      "source": "Select the contents of the current selection"
+    },
+    "Outliner.Folder.Type": {
+      "source": "Folder"
     },
     "Outliner.Footer": {
       "source": "{Count, plural, one {# actor} other {# actors}}",
@@ -260,17 +405,59 @@
         "Total": "number"
       }
     },
+    "Outliner.MoveTo": {
+      "source": "Move To"
+    },
+    "Outliner.MoveTo.NewFolder": {
+      "source": "Create New Folder"
+    },
+    "Outliner.MoveTo.Root": {
+      "source": "Root"
+    },
+    "Outliner.MoveTo.ToolTip": {
+      "source": "Move selection to another folder"
+    },
     "Outliner.NoLevel": {
       "source": "No level is open"
     },
     "Outliner.Rename.Empty": {
       "source": "The name cannot be empty"
     },
+    "Outliner.Rename.FolderCharacter": {
+      "source": "Folder names cannot contain / or \\."
+    },
+    "Outliner.Rename.FolderExists": {
+      "source": "A folder with this name already exists at this level"
+    },
     "Outliner.Rename.TooLong": {
       "source": "The name is too long"
     },
     "Outliner.SearchHint": {
       "source": "Search..."
+    },
+    "Outliner.Settings.CollapseAll": {
+      "source": "Collapse All"
+    },
+    "Outliner.Settings.CollapseAll.ToolTip": {
+      "source": "Collapse all items in the hierarchy"
+    },
+    "Outliner.Settings.ExpandAll": {
+      "source": "Expand All"
+    },
+    "Outliner.Settings.ExpandAll.ToolTip": {
+      "source": "Expand all items in the hierarchy"
+    },
+    "Outliner.Settings.HideEmptyFolders": {
+      "source": "Hide Empty Folders"
+    },
+    "Outliner.Settings.HideEmptyFolders.ToolTip": {
+      "source": "When enabled, hides all empty folders."
+    },
+    "Outliner.Settings.ToolTip": {
+      "source": "Outliner settings"
+    },
+    "Outliner.Visibility.ToolTip": {
+      "source": "Toggles the visibility of this object in the level editor."
     },
     "Outliner.World.BrowseToAsset": {
       "source": "Browse to Asset"

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetManager.h>
+#include <AssetRuntime/AssetVersionWatch.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Hash/TypeHash.h>
@@ -32,6 +33,9 @@ class SparseVolumeTexture;
 //   // 다 쓰면(렌더러 제거가 받아들여지고 lane 표지가 도달한 뒤): cache.Release(svtId);
 //   // 엔진 종료 hook BeginShutdown: cache.Shutdown();
 //
+// 새 판(Docs/Design/RocksStrata 49.3절): TextureRenderCache와 같다. 에셋이 다시 저장되면 Update가
+// 새 판을 옆에 준비하고, 장면 연결이 PublishNext로 바꾼 뒤 ReleaseRetired로 옛 판을 놓는다.
+//
 // 스레드: 게임 lane(AssetManager 소유 스레드) 전용이다. 함수는 재진입하지 않는다.
 // 수명:
 // - 준비 callback이 이 객체를 가리키므로 캐시는 AssetManager Shutdown이 끝날 때까지 산다. Release·
@@ -60,8 +64,23 @@ public:
     Result<void> Release(AssetId svt) noexcept;
 
     // lease가 온 Loading 항목의 desc를 만든다(Ready, 실패면 Failed와 Warning). 이번 호출에서
-    // 처리한 항목 수를 돌려준다. Shutdown 뒤 무동작이다.
+    // 처리한 항목 수를 돌려준다. 판 번호가 바뀐 항목은 새 판을 요청해 같은 단계로 만든다(실패는
+    // Error — 옛 판이 남는다). Shutdown 뒤 무동작이다.
     uint32 Update() noexcept;
+
+    // Ready인 새 판을 모두 항목으로 옮기고 그 id를 changed 뒤에 붙인다. 옛 판은 놓기 대기 줄에
+    // 넣고 그 수를 돌려준다. 할당에 실패하면 Error를 남기고 남은 것은 다음 호출에 옮긴다.
+    uint32 PublishNext(Array<AssetId>& changed) noexcept;
+    // 놓기 대기 줄의 앞 count개를 놓는다(소스 → 사본 → lease). 렌더러가 옛 판을 지운 packet이
+    // lane에서 끝난 뒤에 부른다.
+    void ReleaseRetired(uint32 count) noexcept;
+    // 준비 중인 새 판 수와, 바로 옮길 수 있는 새 판이 있는지다.
+    uint32 NextCount() const noexcept;
+    bool HasReadyNext() const noexcept;
+
+    uint32 RetiredCount() const noexcept {
+        return static_cast<uint32>(retired_.Size());
+    }
 
     // svt 항목의 값을 out에 쓴다. 항목이 없으면 false다(out은 그대로).
     bool Find(AssetId svt, SparseVolumeTextureRenderInfo& out) const noexcept;
@@ -112,10 +131,10 @@ private:
         Array<uint8> bytes;
     };
 
-    struct Entry {
-        // 준비 callback이 항목을 알아보는 순번이다.
+    // SVT 한 판의 자원이다(소스는 ReleaseSource로 놓는다).
+    struct Version {
+        // 준비 callback이 판을 알아보는 순번이다.
         uint64 serial = 0;
-        uint32 users = 0;
         LoadTicket ticket;
         AssetLease lease;
         SparseVolumeTextureRenderInfo info;
@@ -123,18 +142,39 @@ private:
         StreamedBulkRenderStreamSource* source = nullptr;
     };
 
+    struct Entry {
+        uint32 users = 0;
+        // 마지막으로 요청한 판이다.
+        AssetVersionWatch watch;
+        // 마지막으로 요청한 새 판이 실패해 버려졌다(다음 바꾸기가 끝나면 다시 요청한다).
+        bool nextFailed = false;
+        Version current;
+        // 준비하는 새 판이다(없으면 null).
+        UniquePtr<Version> next;
+    };
+
+    // 에셋을 요청하고 준비 callback을 건다.
+    Result<void> Request(AssetId svt, Version& version) noexcept;
     void OnReady(AssetId svt, uint64 serial, Result<AssetLease> lease) noexcept;
-    void Build(AssetId svt, Entry& entry) noexcept;
+    // 판 번호가 바뀌었으면 새 판을 만든다(준비하던 새 판은 버린다).
+    void StartNext(AssetId svt, Entry& entry) noexcept;
+    static void DropNext(Entry& entry) noexcept;
+    void Build(AssetId svt, const Entry& entry, Version& version) noexcept;
+    // Failed로 바꾸고 알린다(첫 판은 Warning, 새 판은 Error).
+    static void Fail(AssetId svt, const Entry& entry, Version& version, ErrorCode error,
+                     const char* reason) noexcept;
     // 에셋 프레임을 검증해 storage에 desc·배열 사본을 만들고 프레임 bulk를 bulks에 모은다(소스는
     // 아직 없다). 오류: 프레임 없음·형식·mip 수 불일치 CorruptData, 프레임 검증 오류, 할당 실패.
     static Result<void> Fill(const SparseVolumeTexture& asset, Storage& storage,
                              Array<StreamedBulkRenderStreamSource::Part>& bulks) noexcept;
     // 소스를 놓는다(Detach·캐시 참조 Drop).
-    static void ReleaseSource(Entry& entry) noexcept;
+    static void ReleaseSource(Version& version) noexcept;
 
     Allocator& allocator_;
     AssetManager& manager_;
     HashMap<AssetId, Entry, AssetIdHash> entries_;
+    // 놓기를 기다리는 옛 판이다(바뀐 순서).
+    Array<Version> retired_;
     uint64 nextSerial_ = 1;
     bool shutDown_ = false;
 };

@@ -43,6 +43,7 @@ Result<void> TextComboBox::Initialize(Args&& args) noexcept {
     fontSize_ = args.fontSize > 0 ? args.fontSize : NormalFontSize;
     labelFor_ = Move(args.labelFor);
     toolTipFor_ = Move(args.toolTipFor);
+    emptyText_ = Move(args.emptyText);
     Array<String> copied(allocator_);
     for (StringView option : args.options) {
         String text(allocator_);
@@ -79,7 +80,9 @@ Result<void> TextComboBox::Initialize(Args&& args) noexcept {
                                                     [this](usize index, Element& row) noexcept {
                                                         return DecorateRow(index, row);
                                                     })
-                                              : ComboBox::DecorateRow{}});
+                                              : ComboBox::DecorateRow{},
+         .makeEmpty =
+             ComboBox::MakeEmpty::CreateLambda([this]() noexcept { return MakeEmpty(); })});
     if (built) {
         built = TryAddChild(combo.Value());
     }
@@ -155,12 +158,51 @@ Result<SharedPtr<Element>> TextComboBox::MakeOption(usize index) noexcept {
         }
     }
 
+    return MakeLabel(text);
+}
+
+Result<SharedPtr<Element>> TextComboBox::MakeEmpty() noexcept {
+    return emptyText_.IsEmpty() ? Result<SharedPtr<Element>>::Success({}) : MakeLabel(emptyText_);
+}
+
+Result<void> TextComboBox::SetEmptyText(const Text& text) noexcept {
+    if (!combo_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (text.IsIdentical(emptyText_)) {
+        return Result<void>::Success();
+    }
+
+    Text previous = Move(emptyText_);
+    emptyText_ = text.Clone();
+    if (SelectedIndex() >= 0) {
+        return Result<void>::Success();
+    }
+
+    auto shown = combo_->RefreshDisplay();
+    if (!shown) {
+        emptyText_ = Move(previous);
+    }
+
+    return shown;
+}
+
+Result<SharedPtr<Element>> TextComboBox::MakeLabel(const Text& text) noexcept {
     auto label = MakePlainLabel(allocator_, shaper_, BlankIfEmpty(text), fontSize_);
     if (!label) {
         return Result<SharedPtr<Element>>::Failure(label.Error());
     }
 
-    // 좁으면 화살표 위로 넘치지 않게 글자를 제 칸에서 자른다(UE STextBlock 기본 OnDemand).
+    // 칸보다 긴 고른 값이 화살표를 덮지 않게 끝을 줄인다(전체 글은 머리 툴팁 —
+    // RefreshHeaderToolTip).
+    auto marker = MakeEllipsisMarker(allocator_, shaper_, fontSize_);
+    if (!marker) {
+        return Result<SharedPtr<Element>>::Failure(marker.Error());
+    }
+
+    label.Value()->SetEllipsisMarker(marker.Value());
+    label.Value()->SetOverflow(TextOverflow::End);
     label.Value()->SetClipping(ElementClipping::OnDemand);
     label.Value()->SetVisibility(Visibility::HitTestInvisible);
     return Result<SharedPtr<Element>>::Success(label.Value());

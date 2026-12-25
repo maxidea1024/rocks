@@ -155,12 +155,28 @@ void EditDocument::OnTransactionEvent(const TransactionEvent& event) noexcept {
 
 void EditDocument::Bump() noexcept {
     ++revision_;
+    Publish([this](DocumentListener& listener) noexcept {
+        listener.OnRevisionChanged(*this, revision_);
+    });
+}
+
+void EditDocument::NotifyVisibilityChanged() noexcept {
+    Publish([this](DocumentListener& listener) noexcept { listener.OnVisibilityChanged(*this); });
+}
+
+void EditDocument::NotifyCurrentFolderChanged() noexcept {
+    Publish(
+        [this](DocumentListener& listener) noexcept { listener.OnCurrentFolderChanged(*this); });
+}
+
+template <typename Notify>
+void EditDocument::Publish(Notify&& notify) noexcept {
     // 발행 중 추가된 구독자는 이번 발행을 받지 않는다.
     const usize count = listeners_.Size();
     ++emitting_;
     for (usize index = 0; index < count; ++index) {
         if (DocumentListener* listener = listeners_[index]) {
-            listener->OnRevisionChanged(*this, revision_);
+            notify(*listener);
         }
     }
 

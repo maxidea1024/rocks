@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Memory/Allocator.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Documents/EditDocuments.h>
@@ -62,6 +63,24 @@ public:
     // InvalidTarget(0)이다.
     CommandResult Detach(const CommandHeader& header, ObjectHandle child,
                          AttachmentRule rule = AttachmentRule::KeepWorld) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // actors를 편집기에서 숨기거나 보인다(Docs/Design/RocksStrata 44.4.2절 3 — 범위 "Set Item
+    // Visibility"). 부착 자손은 부르는 쪽이 목록에 넣는다. 중복은 한 번만 쓰고, Actor가 아닌 대상은
+    // InvalidTarget(그 색인)이다. 하나도 바뀌지 않으면 기록 없이 성공이다. 숨김은 내용이 아니라
+    // 문서 revision이 오르지 않고 레벨이 dirty가 되지 않는다. 열린 Transaction 안이면 그 안의
+    // 단계가 된다(끌어 칠하기 하나가 기록 하나).
+    //
+    // 사용 예:
+    //   (void)commands.SetActorsHidden(header, document.Selection().Elements(), true);
+    CommandResult SetActorsHidden(const CommandHeader& header, Span<const ObjectHandle> actors,
+                                  bool hidden) noexcept;
+
+    // 문서의 현재 폴더를 folder(영이면 없앤다)로 바꾼다(46.6절 — 범위 "Make Current Folder"·"Clear
+    // Current Folder"). 같으면 기록 없이 성공이다. 내용이 아니라 revision이 오르지 않는다. 폴더가
+    // 있는지는 ActorFolders::SetCurrent가 본다.
+    CommandResult SetCurrentFolder(const CommandHeader& header, const Guid& folder) noexcept;
+#endif
 
 private:
     Allocator& allocator_;

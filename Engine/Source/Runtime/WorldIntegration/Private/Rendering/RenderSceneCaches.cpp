@@ -1,6 +1,14 @@
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 
+#include <Core/Diagnostics/Log.h>
+
 namespace rocks {
+
+namespace {
+
+inline constexpr LogCategory LogRenderSceneCaches{"WorldIntegration.RenderScene"};
+
+} // namespace
 
 RenderSceneCaches::RenderSceneCaches(Allocator& allocator, AssetManager& manager,
                                      render::RenderLane& lane,
@@ -9,8 +17,9 @@ RenderSceneCaches::RenderSceneCaches(Allocator& allocator, AssetManager& manager
       sparseVolumeTextures_(allocator, manager), textures_(textures) {
 }
 
-Result<void> RenderSceneCaches::AcquireMesh(const RenderMeshKey& mesh) noexcept {
-    return meshes_.Acquire(mesh);
+Result<void> RenderSceneCaches::AcquireMesh(const RenderMeshKey& mesh,
+                                            const AssetLease* held) noexcept {
+    return meshes_.Acquire(mesh, held);
 }
 
 void RenderSceneCaches::ReleaseMesh(const RenderMeshKey& mesh) noexcept {
@@ -72,6 +81,44 @@ void RenderSceneCaches::NoteSparseVolumeTextureAddSent(AssetId svt) noexcept {
 
 void RenderSceneCaches::NoteSparseVolumeTextureAddUnsent(AssetId svt) noexcept {
     sparseVolumeTextures_.NoteAddUnsent(svt);
+}
+
+void RenderSceneCaches::PublishNext(MaterialNextJudge judge, void* context,
+                                    RenderResourceSwap& out) noexcept {
+    out.Clear();
+    if (textures_.NextCount() == 0 && sparseVolumeTextures_.NextCount() == 0 &&
+        materials_.NextCount() == 0 && !materials_.HasBlankTextures()) {
+        return;
+    }
+
+    // 자리를 먼저 잡는다 — 텍스처만 바뀌고 그것을 쓰는 머티리얼을 알리지 못하면 렌더러가 옛
+    // handle을 계속 쓴다.
+    if (!out.textures.TryEnsureCapacity(textures_.Count()) ||
+        !out.sparseVolumeTextures.TryEnsureCapacity(sparseVolumeTextures_.Count()) ||
+        !out.materials.TryEnsureCapacity(materials_.Count()) ||
+        !out.refilledMaterials.TryEnsureCapacity(materials_.Count())) {
+        Log::Error(LogRenderSceneCaches,
+                   "Refreshed assets could not be shown (out of memory); this is tried again next "
+                   "frame");
+        return;
+    }
+
+    out.retired.textures = textures_.PublishNext(out.textures);
+    out.retired.sparseVolumeTextures = sparseVolumeTextures_.PublishNext(out.sparseVolumeTextures);
+    out.retired.materials = materials_.PublishNext(out.textures.View(), judge, context,
+                                                   out.materials, out.refilledMaterials);
+}
+
+void RenderSceneCaches::ReleaseRetired(const RenderResourceRetired& count) noexcept {
+    // 머티리얼이 먼저다(텍스처 사용자를 놓는다).
+    materials_.ReleaseRetired(count.materials);
+    sparseVolumeTextures_.ReleaseRetired(count.sparseVolumeTextures);
+    textures_.ReleaseRetired(count.textures);
+}
+
+bool RenderSceneCaches::HasReadyNext() const noexcept {
+    return textures_.HasReadyNext() || sparseVolumeTextures_.HasReadyNext() ||
+           materials_.HasReadyNext();
 }
 
 uint32 RenderSceneCaches::HandleNotices(Span<const render::RenderNotice> notices) noexcept {

@@ -1,6 +1,7 @@
 #include "OutlinerView.h"
 
 #include "../LevelEditorLog.h"
+#include "OutlinerViewWarnings.h"
 #include "../Viewport/LevelViewportTracker.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -123,9 +124,17 @@ void OutlinerView::OnItemDoubleClicked(uint64 key) noexcept {
         return;
     }
 
+    // 폴더 줄 → 펼치고 접는다(46.5절 — UE STreeView 기본).
+    const uint32 index = model_.FindByKey(key);
+    if (model_.IsFolder(index)) {
+        WarnOutlinerFailure(tree_->SetExpanded(key, !tree_->IsExpanded(key)),
+                            "expand or collapse the folder");
+        return;
+    }
+
     // Actor 줄 → 모든 레벨 viewport가 선택에 맞춘다(37.15절 3 — UE FActorBrowsingMode::
     // OnItemDoubleClick의 MoveViewportCamerasToActor, 첫 누름이 이미 그 줄을 골랐다).
-    if (model_.FindByKey(key) != OutlinerNoItem) {
+    if (index != OutlinerNoItem) {
         session_.RequestFrameSelection();
     }
 }

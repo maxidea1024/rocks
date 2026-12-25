@@ -19,6 +19,9 @@ namespace rocks::editor::test {
 
 inline constexpr Vec2 CanvasViewport{800, 600};
 
+// Strata.GraphEditor 셋의 명령 수다(정리·주석 16개와 보기 북마크 — 번호마다 셋, 모두 지우기).
+inline constexpr usize GraphEditorCommandCount = 16 + GraphQuickJumpCount * 3 + 1;
+
 struct CanvasBench {
     CanvasBench() noexcept
         : sample(env), ids(nodegraph_test::TestIdSeed, nodegraph_test::Id(0xCA7A5)),

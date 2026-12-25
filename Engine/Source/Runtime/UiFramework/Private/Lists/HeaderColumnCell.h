@@ -21,7 +21,7 @@ public:
     explicit HeaderColumnCell(Allocator& allocator) noexcept;
 
     // content는 머리 글자나 머리 칸 요소(HeaderColumnArgs::content)이고 비어 있을 수 있다(머리 글자
-    // 없는 열).
+    // 없는 열). 열이 content보다 좁으면 content의 폭을 줄인다(정렬 화살표는 그대로 보인다).
     Result<void> Initialize(const SharedPtr<Element>& content, StackAlignment align) noexcept;
     void ApplyHeaderStyle(const HeaderRowStyle& style) noexcept;
     void SetSortMode(ColumnSortMode mode) noexcept;

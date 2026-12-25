@@ -50,6 +50,20 @@ bool IsMenuNodeType(const NodeTypeRegistry& registry, const RegisteredNodeType& 
            !registry.IsCollapsed(name);
 }
 
+// 등록 종류의 항목을 out 끝에 더한다.
+Result<void> AddNodeTypeAction(const NodeTypeDescriptor& descriptor,
+                               Array<GraphActionEntry>& out) noexcept {
+    GraphActionEntry entry;
+    entry.kind = GraphActionKind::NodeType;
+    entry.displayName = descriptor.menu.displayName;
+    entry.category = descriptor.menu.category;
+    entry.keywords = descriptor.menu.keywords;
+    entry.tooltip = descriptor.menu.tooltip;
+    entry.nodeType = descriptor.type;
+    entry.order = static_cast<uint32>(out.Size());
+    return out.TryPushBack(entry);
+}
+
 bool DocumentHasNodeType(const GraphDocument& document, Name type) noexcept {
     for (const Graph& graph : document.graphs) {
         for (const GraphNode& node : graph.nodes) {
@@ -153,19 +167,50 @@ Result<void> WriteGraphNewNodeProperties(const GraphReadView& view,
     return Result<void>::Success();
 }
 
+// 호스트가 새 노드의 속성을 고친다(GD-V109). 속성이 없는 종류에는 부르지 않는다. 오류: 처리기의
+// 오류, 고친 Record의 schema가 서술과 다르면 InvalidArgument.
+Result<void> PrepareNewNode(const GraphNodePrepare* prepare, const GraphNodePrepareArgs& args,
+                            PropertyRecord& properties) noexcept {
+    if (prepare == nullptr || !prepare->IsBound() || properties.bytes.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (auto prepared = prepare->Execute(args, properties.bytes); !prepared) {
+        return prepared;
+    }
+
+    auto header = ReadRecordHeader(properties.bytes.View());
+    return header && header.Value().schema == args.type.propertiesStruct
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+// 시험 노드의 속성을 채우는 호스트 처리기다(없으면 schema의 첫 값 그대로다).
+struct GraphActionProbeHost {
+    const GraphNodePrepare* prepare = nullptr;
+    Guid hostItem;
+};
+
 // 시험 노드(문서에 없음)의 핀 가운데 끈 핀과 자동 잇기로 이을 수 있는 것이 있는지다. 할당 밖 판정
 // 실패는 failures에 적고 "잇지 못함"으로 본다.
 Result<bool> ProbeNodeConnects(const GraphReadView& view, const Graph& graph,
                                const GraphMenuPin& from, const RegisteredNodeType& type,
-                               Allocator& scratch, GraphActionProbeFailures& failures) noexcept {
+                               const GraphActionProbeHost& host, Allocator& scratch,
+                               GraphActionProbeFailures& failures) noexcept {
     GraphNode probe(scratch);
     probe.id = GraphActionProbeNodeId;
     probe.type = type.descriptor.type;
     probe.typeSchemaVersion = type.descriptor.schemaVersion;
     // 동적 핀이 속성을 읽는 종류도 새 노드와 같은 핀을 내게 속성을 채운다(GD-V45a).
-    if (auto filled =
-            WriteGraphNewNodeProperties(view, type.descriptor, nullptr, scratch, probe.properties);
-        !filled) {
+    auto filled =
+        WriteGraphNewNodeProperties(view, type.descriptor, nullptr, scratch, probe.properties);
+    if (filled) {
+        filled = PrepareNewNode(
+            host.prepare, {.type = type.descriptor, .hostItem = host.hostItem, .checking = true},
+            probe.properties);
+    }
+
+    if (!filled) {
         if (GraphActionIsResourceError(filled.Error())) {
             return Result<bool>::Failure(filled.Error());
         }
@@ -379,6 +424,178 @@ Result<bool> AutowirePin(const GraphReadView& view, const Graph& graph, const Gr
     return Result<bool>::Success(false);
 }
 
+// 메뉴가 가진 두 핀을 잇는 간선이다(연결선에서 연 메뉴 — 출력, 입력 차례). 아니면 비었다.
+Optional<GraphEdge> FindJoiningEdge(const GraphReadView& view, const Graph& graph,
+                                    Span<const GraphMenuPin> pins) noexcept {
+    if (pins.Size() != 2 || pins[0].direction != PinDirection::Output ||
+        pins[1].direction != PinDirection::Input) {
+        return {};
+    }
+
+    for (const GraphEdge& edge : view.EdgesInto(graph, pins[1].pin.node)) {
+        if (edge.toPin == pins[1].pin.pin && edge.fromNode == pins[0].pin.node &&
+            edge.fromPin == pins[0].pin.pin) {
+            return edge;
+        }
+    }
+
+    return {};
+}
+
+// 판정이 입력 핀의 기존 간선을 빼는가.
+bool ReplacesInputEdge(ConnectAction action) noexcept {
+    return action == ConnectAction::MakeReplacingInput ||
+           action == ConnectAction::MakeReplacingBoth;
+}
+
+// 연결선의 한쪽 끝 end와 이을 새 노드 핀의 판정이다(핀 차례로 처음 맞는 것 — 없으면 비었다). 입력
+// 끝은 끼울 간선이 자리를 비우므로 간선 수 한도를 보지 않는다. 변환 노드가 있어야 이어지는 핀은
+// 맞지 않는 핀이다.
+Result<Optional<ConnectCheck>> FindWireEndCheck(const GraphReadView& view, const Graph& graph,
+                                                const ConnectEnd& end, const GraphNode& node,
+                                                const PinList& pins, Allocator& scratch) noexcept {
+    for (const PinDescriptor& pin : pins.View()) {
+        if (pin.direction == end.direction) {
+            continue;
+        }
+
+        auto check =
+            CheckConnection(view, graph.id, end,
+                            ConnectEnd{PinRef{node.id, pin.key}, pin.direction}, scratch, &node);
+        if (!check) {
+            return Result<Optional<ConnectCheck>>::Failure(check.Error());
+        }
+
+        const bool freed = end.direction == PinDirection::Input &&
+                           check.Value().block == ConnectBlock::EdgeLimit &&
+                           check.Value().verdict.action != ConnectAction::MakeWithConversion;
+        if (freed || GraphAutowireAccepts(end.direction, check.Value())) {
+            return Result<Optional<ConnectCheck>>::Success(check.Value());
+        }
+    }
+
+    return Result<Optional<ConnectCheck>>::Success({});
+}
+
+// 간선의 출력 핀이 순서를 지키는 핀이면 그 간선들을 순번 순으로 out에 모으고, wire 자리에 next를
+// 둔다. 순서가 없거나 간선이 하나뿐이면 out은 빈다.
+Result<void> CollectSplitOrder(const GraphReadView& view, const Graph& graph, const GraphEdge& wire,
+                               const GraphEdge& next, Allocator& scratch,
+                               Array<GraphEdge>& out) noexcept {
+    out.Clear();
+    const GraphNode* node = view.FindNode(graph, wire.fromNode);
+    if (node == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    PinList pins(scratch);
+    if (auto collected = view.CollectPins(graph, *node, pins); !collected) {
+        return collected;
+    }
+
+    bool ordered = false;
+    for (const PinDescriptor& pin : pins.View()) {
+        ordered = ordered ||
+                  (pin.key == wire.fromPin && pin.direction == PinDirection::Output && pin.ordered);
+    }
+
+    if (!ordered) {
+        return Result<void>::Success();
+    }
+
+    if (auto collected = view.CollectEdgesFrom(graph, wire.fromNode, wire.fromPin, out);
+        !collected) {
+        return collected;
+    }
+
+    if (out.Size() < 2) {
+        out.Clear();
+        return Result<void>::Success();
+    }
+
+    for (GraphEdge& edge : out) {
+        if (edge.toNode == wire.toNode && edge.toPin == wire.toPin) {
+            edge = next;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 연결선에 새 노드를 끼운 결과다.
+enum class GraphWireInsert : uint8 {
+    // 출력 끝을 받을 핀이 없다(더한 명령이 없다).
+    None,
+    // 출력 끝만 이었다(새 노드에 입력 끝과 맞는 출력이 없다 — 원래 연결은 그대로다).
+    OutputOnly,
+    // 두 끝 사이에 끼웠다.
+    Between
+};
+
+// wire의 출력 끝을 새 노드에 잇고, 새 노드에서 입력 끝으로 잇는 명령을 out에 더한다(11.4.15절
+// GD-V127·GD-V131). betweenOnly면 둘 다 이을 수 있을 때만 더한다.
+Result<GraphWireInsert> InsertOnWire(const GraphReadView& view, const Graph& graph,
+                                     const GraphEdge& wire, const GraphNode& node,
+                                     const PinList& pins, bool betweenOnly, Allocator& scratch,
+                                     GraphCommandList& out) noexcept {
+    using Inserted = Result<GraphWireInsert>;
+    const ConnectEnd from{PinRef{wire.fromNode, wire.fromPin}, PinDirection::Output};
+    const ConnectEnd to{PinRef{wire.toNode, wire.toPin}, PinDirection::Input};
+    auto front = FindWireEndCheck(view, graph, from, node, pins, scratch);
+    if (!front) {
+        return Inserted::Failure(front.Error());
+    }
+
+    auto back = FindWireEndCheck(view, graph, to, node, pins, scratch);
+    if (!back) {
+        return Inserted::Failure(back.Error());
+    }
+
+    if (!front.Value() || (betweenOnly && !back.Value())) {
+        return Inserted::Success(GraphWireInsert::None);
+    }
+
+    const GraphEdge& head = front.Value()->edge;
+    if (!back.Value()) {
+        auto connected = out.Connect(graph.id, head);
+        return connected ? Inserted::Success(GraphWireInsert::OutputOnly)
+                         : Inserted::Failure(connected.Error());
+    }
+
+    const GraphEdge& tail = back.Value()->edge;
+    Array<GraphEdge> order(scratch);
+    if (auto collected = CollectSplitOrder(view, graph, wire, head, scratch, order); !collected) {
+        return Inserted::Failure(collected.Error());
+    }
+
+    // 입력 핀의 간선을 바꾸는 판정이면 잇기가 원래 간선을 뺀다. 간선에 따라 핀이 달라지는 노드가
+    // 끊긴 순간의 핀으로 판정받지 않는다. 바꾸는 잇기는 핀의 간선을 모두 빼므로, 다른 간선이 있으면
+    // 끼울 간선만 먼저 끊는다.
+    usize entering = 0;
+    for (const GraphEdge& edge : view.EdgesInto(graph, wire.toNode)) {
+        entering += edge.toPin == wire.toPin ? 1 : 0;
+    }
+
+    Result<void> built = Result<void>::Success();
+    if (entering != 1 || !ReplacesInputEdge(back.Value()->verdict.action)) {
+        built = out.Disconnect(graph.id, wire);
+    }
+
+    if (built) {
+        built = out.Connect(graph.id, head);
+    }
+
+    if (built) {
+        built = out.Connect(graph.id, tail);
+    }
+
+    if (built && !order.IsEmpty()) {
+        built = out.ReorderEdges(graph.id, wire.fromNode, wire.fromPin, order.View());
+    }
+
+    return built ? Inserted::Success(GraphWireInsert::Between) : Inserted::Failure(built.Error());
+}
+
 // 새 노드를 query의 자리에 더하고 끈 핀에 잇는다. displayName은 로그에 쓴다.
 Result<void> AddNewNode(const GraphMenuQuery& query, const Graph& graph, const GraphNode& node,
                         StringView displayName, Allocator& scratch,
@@ -406,6 +623,23 @@ Result<void> AddNewNode(const GraphMenuQuery& query, const Graph& graph, const G
                      "The new node '{Name}' is added without wires because its pins could not be "
                      "listed ({Error})",
                      displayName, ErrorCodeName(collected.Error()));
+        return Result<void>::Success();
+    }
+
+    // 연결선에서 연 메뉴면 그 연결 사이에 끼운다.
+    if (const Optional<GraphEdge> wire = FindJoiningEdge(view, graph, query.fromPins)) {
+        auto inserted = InsertOnWire(view, graph, *wire, node, pins, false, scratch, out);
+        if (!inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+
+        if (inserted.Value() != GraphWireInsert::Between) {
+            Log::Info(LogNodeGraphTools,
+                      "The new node '{Name}' does not fit between the ends of its wire; the wire "
+                      "is kept",
+                      displayName);
+        }
+
         return Result<void>::Success();
     }
 
@@ -472,7 +706,7 @@ Result<void> CollectGraphActions(const GraphMenuQuery& query, Allocator& scratch
 
         if (!query.fromPins.IsEmpty()) {
             auto connects =
-                ProbeNodeConnects(view, *graph, query.fromPins[0], *type, scratch, failures);
+                ProbeNodeConnects(view, *graph, query.fromPins[0], *type, {}, scratch, failures);
             if (!connects) {
                 return fail(connects.Error());
             }
@@ -482,15 +716,7 @@ Result<void> CollectGraphActions(const GraphMenuQuery& query, Allocator& scratch
             }
         }
 
-        GraphActionEntry entry;
-        entry.kind = GraphActionKind::NodeType;
-        entry.displayName = descriptor.menu.displayName;
-        entry.category = descriptor.menu.category;
-        entry.keywords = descriptor.menu.keywords;
-        entry.tooltip = descriptor.menu.tooltip;
-        entry.nodeType = descriptor.type;
-        entry.order = static_cast<uint32>(out.Size());
-        if (auto added = out.TryPushBack(entry); !added) {
+        if (auto added = AddNodeTypeAction(descriptor, out); !added) {
             return fail(added.Error());
         }
     }
@@ -513,6 +739,89 @@ Result<void> CollectGraphActions(const GraphMenuQuery& query, Allocator& scratch
     return Result<void>::Success();
 }
 
+Result<void> CollectNodeTypeActions(const NodeTypeRegistry& registry, Name domain,
+                                    Allocator& scratch, Array<GraphActionEntry>& out) noexcept {
+    out.Clear();
+    Array<const RegisteredNodeType*> types(scratch);
+    if (auto listed = registry.ListNodeTypes(domain, true, types); !listed) {
+        return listed;
+    }
+
+    for (const RegisteredNodeType* type : types) {
+        if (!IsMenuNodeType(registry, *type)) {
+            continue;
+        }
+
+        if (auto added = AddNodeTypeAction(type->descriptor, out); !added) {
+            out.Clear();
+            return added;
+        }
+    }
+
+    SortGraphActions(out.View());
+    return Result<void>::Success();
+}
+
+Result<GraphActionBlock> CheckGraphAction(const GraphMenuQuery& query,
+                                          const GraphActionEntry& entry,
+                                          Allocator& scratch) noexcept {
+    const Graph* graph = query.view != nullptr ? query.view->FindGraph(query.graph) : nullptr;
+    if (graph == nullptr) {
+        return Result<GraphActionBlock>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (entry.kind != GraphActionKind::NodeType) {
+        return Result<GraphActionBlock>::Success(GraphActionBlock::None);
+    }
+
+    const GraphReadView& view = *query.view;
+    const RegisteredNodeType* type =
+        view.Registry().FindNodeType(view.Document().domain, entry.nodeType);
+    if (type == nullptr) {
+        return Result<GraphActionBlock>::Failure(ErrorCode::NotFound);
+    }
+
+    if (HasCapability(type->descriptor.capabilities, NodeCapabilities::SinglePerDocument) &&
+        DocumentHasNodeType(view.Document(), entry.nodeType)) {
+        return Result<GraphActionBlock>::Success(GraphActionBlock::AlreadyPlaced);
+    }
+
+    if (query.fromPins.IsEmpty()) {
+        // 호스트 항목은 호스트가 채우지 못할 수 있다(읽지 못하는 함수 등). 놓기 전에 알린다.
+        if (entry.hostItem == Guid{}) {
+            return Result<GraphActionBlock>::Success(GraphActionBlock::None);
+        }
+
+        PropertyRecord properties(scratch);
+        auto filled =
+            WriteGraphNewNodeProperties(view, type->descriptor, nullptr, scratch, properties);
+        if (filled) {
+            filled = PrepareNewNode(
+                query.prepareNode,
+                {.type = type->descriptor, .hostItem = entry.hostItem, .checking = true},
+                properties);
+        }
+
+        return filled ? Result<GraphActionBlock>::Success(GraphActionBlock::None)
+                      : Result<GraphActionBlock>::Failure(filled.Error());
+    }
+
+    GraphActionProbeFailures failures;
+    auto connects = ProbeNodeConnects(view, *graph, query.fromPins[0], *type,
+                                      {.prepare = query.prepareNode, .hostItem = entry.hostItem},
+                                      scratch, failures);
+    if (!connects) {
+        return Result<GraphActionBlock>::Failure(connects.Error());
+    }
+
+    if (!connects.Value() && failures.count != 0) {
+        return Result<GraphActionBlock>::Failure(failures.firstError);
+    }
+
+    return Result<GraphActionBlock>::Success(connects.Value() ? GraphActionBlock::None
+                                                              : GraphActionBlock::NoConnection);
+}
+
 Result<void> BuildGraphActionCommands(const GraphMenuQuery& query, const GraphActionEntry& entry,
                                       GraphIdSource& ids, Allocator& scratch,
                                       GraphCommandList& out) noexcept {
@@ -533,6 +842,10 @@ Result<void> BuildGraphActionCommands(const GraphMenuQuery& query, const GraphAc
         return schema->BuildMenuActionCommands(query, entry.domainAction, ids, out);
     }
 
+    if (entry.kind != GraphActionKind::NodeType) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const RegisteredNodeType* type = registry.FindNodeType(document.domain, entry.nodeType);
     if (type == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -551,6 +864,13 @@ Result<void> BuildGraphActionCommands(const GraphMenuQuery& query, const GraphAc
             WriteGraphNewNodeProperties(view, type->descriptor, &ids, scratch, node.properties);
         !filled) {
         return filled;
+    }
+
+    if (auto prepared =
+            PrepareNewNode(query.prepareNode,
+                           {.type = type->descriptor, .hostItem = entry.hostItem}, node.properties);
+        !prepared) {
+        return prepared;
     }
 
     return AddNewNode(query, *graph, node, entry.displayName, scratch, out);
@@ -599,6 +919,54 @@ Result<Guid> BuildPlaceNodeCommands(const GraphMenuQuery& query, Name type,
     auto added =
         AddNewNode(query, *graph, node, registered->descriptor.menu.displayName, scratch, out);
     return added ? Result<Guid>::Success(id.Value()) : Result<Guid>::Failure(added.Error());
+}
+
+Result<Guid> BuildInsertRerouteCommands(const GraphReadView& view, Guid graph,
+                                        const GraphEdge& edge, Vec2 position, GraphIdSource& ids,
+                                        Allocator& scratch, GraphCommandList& out) noexcept {
+    const Graph* found = view.FindGraph(graph);
+    const GraphMenuPin ends[] = {
+        {PinRef{edge.fromNode, edge.fromPin}, PinDirection::Output},
+        {PinRef{edge.toNode, edge.toPin}, PinDirection::Input},
+    };
+    const Optional<GraphEdge> wire =
+        found != nullptr ? FindJoiningEdge(view, *found, ends) : Optional<GraphEdge>();
+    const NodeTypeRegistry& registry = view.Registry();
+    const RegisteredNodeType* type =
+        registry.FindNodeType(view.Document().domain, registry.RerouteType());
+    if (!wire || type == nullptr) {
+        return Result<Guid>::Failure(ErrorCode::NotFound);
+    }
+
+    auto id = ids.Next();
+    if (!id) {
+        return id;
+    }
+
+    GraphNode node(scratch);
+    node.id = id.Value();
+    node.type = type->descriptor.type;
+    node.typeSchemaVersion = type->descriptor.schemaVersion;
+    NodeLayout layout(scratch);
+    layout.node = node.id;
+    layout.position = position;
+    PinList pins(scratch);
+    if (auto collected = view.CollectPins(*found, node, pins); !collected) {
+        return Result<Guid>::Failure(collected.Error());
+    }
+
+    if (auto added = out.AddNode(graph, node, layout); !added) {
+        return Result<Guid>::Failure(added.Error());
+    }
+
+    auto inserted = InsertOnWire(view, *found, *wire, node, pins, true, scratch, out);
+    if (!inserted) {
+        return Result<Guid>::Failure(inserted.Error());
+    }
+
+    return inserted.Value() == GraphWireInsert::Between
+               ? Result<Guid>::Success(id.Value())
+               : Result<Guid>::Failure(ErrorCode::Unsupported);
 }
 
 } // namespace rocks::nodegraph

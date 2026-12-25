@@ -371,6 +371,10 @@ private:
     // Custom HLSL 함수 이름·정의·호출이다(6.13절 MS2f5).
     Result<void> CustomName(uint32 function) noexcept;
     Result<void> CustomFunctions() noexcept;
+    // Custom 함수 function을 처음 부른 노드다.
+    Guid CustomCaller(usize function) const noexcept;
+    // first부터 지금 줄의 앞까지를 node의 줄로 적는다. [codeFirst, codeLast]는 Custom 본문이다.
+    Result<void> Locate(uint32 first, uint32 codeFirst, uint32 codeLast, Guid node) noexcept;
     Result<void> CustomCall(usize id, const IrValue& value) noexcept;
     bool InvolvesDouble(const IrValue& value) const noexcept;
     Result<void> DoubleLiteral(const IrValue& value) noexcept;
@@ -818,6 +822,30 @@ Result<void> SourceWriter::CustomName(uint32 function) noexcept {
     return Uint(function);
 }
 
+Guid SourceWriter::CustomCaller(usize function) const noexcept {
+    for (const IrValue& value : module_.Values()) {
+        if (value.op == IrOp::CustomCall && value.immediate[0] == function) {
+            return value.site.node;
+        }
+    }
+
+    return Guid{};
+}
+
+Result<void> SourceWriter::Locate(uint32 first, uint32 codeFirst, uint32 codeLast,
+                                  Guid node) noexcept {
+    for (uint32 line = first; line < line_; ++line) {
+        const bool inCode = line >= codeFirst && line <= codeLast;
+        if (auto located = out_.locations.TryPushBack(MaterialSourceLocation{
+                .line = line, .node = node, .codeLine = inCode ? line - codeFirst + 1 : 0});
+            !located) {
+            return located;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> SourceWriter::CustomFunctions() noexcept {
     // 정의(#ifndef/#define/#endif//) → include → 함수(UE CustomExpression 구현 문자열 순서).
     const IrCustomTable& table = module_.CustomFunctions();
@@ -832,6 +860,7 @@ Result<void> SourceWriter::CustomFunctions() noexcept {
     for (usize index = 0; index < functions.Size(); ++index) {
         const IrCustomFunction& function = functions[index];
         step(Raw("\n"));
+        const uint32 firstLine = line_;
         for (const IrCustomItem& define : table.Defines(function)) {
             const StringView name = table.Text(define.name);
             const StringView parts[] = {"#ifndef ",   name, "\n#define ",
@@ -884,8 +913,11 @@ Result<void> SourceWriter::CustomFunctions() noexcept {
         }
 
         step(Raw(")\n{\n"));
+        const uint32 firstCodeLine = line_;
         step(Raw(table.Text(function.code)));
+        const uint32 lastCodeLine = line_;
         step(Raw("\n}\n"));
+        step(Locate(firstLine, firstCodeLine, lastCodeLine, CustomCaller(index)));
     }
 
     return written;
@@ -2122,14 +2154,10 @@ Result<void> SourceWriter::WriteValues() noexcept {
             continue;
         }
 
+        // 여러 줄로 나오는 값(Custom 호출, 분기, 이웃 자리)은 그 줄이 모두 값의 줄이다.
+        const uint32 firstLine = line_;
         const uint8 corners = derivatives_ && neighbor_[index] ? 3 : 1;
         for (uint8 corner = 0; corner < corners; ++corner) {
-            if (auto located =
-                    out_.locations.TryPushBack(MaterialSourceLocation{line_, value.site.node});
-                !located) {
-                return located;
-            }
-
             corner_ = corner;
             if (auto written = WriteValue(index, value); !written) {
                 corner_ = 0;
@@ -2138,6 +2166,9 @@ Result<void> SourceWriter::WriteValues() noexcept {
         }
 
         corner_ = 0;
+        if (auto located = Locate(firstLine, 0, 0, value.site.node); !located) {
+            return located;
+        }
     }
 
     return Result<void>::Success();

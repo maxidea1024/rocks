@@ -13,7 +13,7 @@ namespace rocks::editor {
 ShellMenuToolBar::ShellMenuToolBar(Allocator& allocator, MenuRegistry& registry,
                                    SharedPtr<ui::TextShaper> shaper, bool showLabels) noexcept
     : allocator_(allocator), registry_(registry), shaper_(Move(shaper)), showLabels_(showLabels),
-      menuName_(allocator) {
+      menuName_(allocator), styleName_(allocator) {
 }
 
 ShellMenuToolBar::~ShellMenuToolBar() noexcept {
@@ -106,6 +106,7 @@ Result<SharedPtr<ui::ToolBar>> ShellMenuToolBar::MakeToolBar() noexcept {
     // 명령 항목은 채우기 문맥의 목록에서 찾는다(빌더 목록은 없다 — 25.5절 5).
     ui::ToolBarBuilder builder(allocator_, shaper_, {}, ui::ToolBarKind::Slim);
     builder.SetLabelVisibility(showLabels_);
+    builder.SetStyleName(styleName_.View());
     if (auto filled = registry_.FillToolBar(menuName_.View(), builder, fill_); !filled) {
         return Result<SharedPtr<ui::ToolBar>>::Failure(filled.Error());
     }

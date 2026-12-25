@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
@@ -8,6 +10,44 @@
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
 
 namespace rocks {
+
+class AssetLease;
+
+// 놓기를 기다리는 옛 판 수다(종류별 — 먼저 바뀐 것부터 센다).
+struct RenderResourceRetired {
+    uint32 textures = 0;
+    uint32 sparseVolumeTextures = 0;
+    uint32 materials = 0;
+
+    bool IsEmpty() const noexcept {
+        return textures == 0 && sparseVolumeTextures == 0 && materials == 0;
+    }
+};
+
+// 한 번의 PublishNext가 바꾼 것이다(Docs/Design/RocksStrata 49.4절).
+struct RenderResourceSwap {
+    explicit RenderResourceSwap(Allocator& allocator) noexcept
+        : textures(allocator), sparseVolumeTextures(allocator), materials(allocator),
+          refilledMaterials(allocator) {
+    }
+
+    void Clear() noexcept {
+        textures.Clear();
+        sparseVolumeTextures.Clear();
+        materials.Clear();
+        refilledMaterials.Clear();
+        retired = RenderResourceRetired{};
+    }
+
+    // 새 판으로 바뀐 에셋이다.
+    Array<AssetId> textures;
+    Array<AssetId> sparseVolumeTextures;
+    Array<AssetId> materials;
+    // 텍스처 handle만 바뀐 머티리얼이다(profile·SVT 목록은 그대로다). materials와 겹치지 않는다.
+    Array<AssetId> refilledMaterials;
+    // 이번에 놓기 대기 줄에 들어간 옛 판 수다.
+    RenderResourceRetired retired;
+};
 
 // 장면 연결이 쓰는 렌더 자원 접근이다(Docs/Design/Renderer 23.7절 RS0b4b). 실제 구현은
 // RenderSceneCaches(MeshRenderCache·MaterialRenderCache·TextureRenderCache — 텍스처는 지정
@@ -20,8 +60,10 @@ class RenderSceneResources {
 public:
     virtual ~RenderSceneResources() = default;
 
-    // 메시는 (에셋, LOD, 종류) 키다(Renderer 38.5d절 RS12d2).
-    virtual Result<void> AcquireMesh(const RenderMeshKey& mesh) noexcept = 0;
+    // 메시는 (에셋, LOD, 종류, 판) 키다(Renderer 38.5d절 RS12d2). held는 key.version의 lease다
+    // (MeshRenderCache::Acquire).
+    virtual Result<void> AcquireMesh(const RenderMeshKey& mesh,
+                                     const AssetLease* held) noexcept = 0;
     virtual void ReleaseMesh(const RenderMeshKey& mesh) noexcept = 0;
     virtual bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept = 0;
     // 메시 기술을 실은 추가를 packet에 넣었다(제출 전 한 번)·그 packet이 거부됐다(Commit(false)).
@@ -44,6 +86,18 @@ public:
                                          SparseVolumeTextureRenderInfo& out) const noexcept = 0;
     virtual void NoteSparseVolumeTextureAddSent(AssetId svt) noexcept = 0;
     virtual void NoteSparseVolumeTextureAddUnsent(AssetId svt) noexcept = 0;
+
+    // --- 새 판(Docs/Design/RocksStrata 49.3·49.4절 — 저장한 에셋을 다시 보이기) ---
+    // 준비된 새 판을 텍스처 → SVT → 머티리얼 순으로 보이는 판으로 옮기고 바뀐 것을 out에 쓴다(out을
+    // 비우고 시작한다). 머티리얼은 judge가 Publish라고 한 것만 옮긴다. packet을 만들기 시작할 때 한
+    // 번만 부른다 — 한 packet 안에서 옛 판과 새 판이 섞이지 않는다.
+    virtual void PublishNext(MaterialNextJudge judge, void* context,
+                             RenderResourceSwap& out) noexcept = 0;
+    // 먼저 바뀐 것부터 count만큼 옛 판을 놓는다. 옛 판을 쓰는 마지막 packet이 렌더 lane에서 끝난
+    // 뒤에 부른다.
+    virtual void ReleaseRetired(const RenderResourceRetired& count) noexcept = 0;
+    // PublishNext가 옮기거나 물어볼 새 판이 있는가다.
+    virtual bool HasReadyNext() const noexcept = 0;
 };
 
 } // namespace rocks

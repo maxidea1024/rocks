@@ -20,7 +20,7 @@
 
 namespace rocks {
 
-// 렌더 메시 키(에셋, LOD, 종류)마다 LOD 덩어리 버퍼 하나와 렌더 메시 기술을 만드는 캐시다
+// 렌더 메시 키(에셋, LOD, 종류, 판)마다 LOD 덩어리 버퍼 하나와 렌더 메시 기술을 만드는 캐시다
 // (Docs/Design/Renderer 23.7절 RS0b4a, 38.5d절 RS12d2 — TextureRenderCache와 같은 수명·통지 규칙).
 // 정적 메시는 StaticMesh LOD 0(MakeStaticMeshRenderDesc), skinned는 SkeletalMesh의 그 LOD(morph
 // CSR을 덩어리 뒤에 붙인다 — MakeSkinnedMeshRenderDesc)다. 거리장을 쿠킹한 정적 메시는 기술에
@@ -53,9 +53,11 @@ public:
 
     // key 사용자를 하나 더한다. 첫 사용자면 에셋을 요청하고(기대 타입 — 정적 StaticMesh, skinned
     // SkeletalMesh) 준비 callback을 건다(항목 Loading). 같은 에셋의 다른 LOD·종류는 다른 항목이다.
-    // 오류: null 에셋 InvalidArgument, Shutdown 뒤 ShuttingDown, AssetManager 요청·등록 오류(항목을
-    // 만들지 않는다), 할당 실패.
-    Result<void> Acquire(const RenderMeshKey& key) noexcept;
+    // held가 있으면 요청하지 않고 그 lease를 복제해 그 객체를 올린다(key.version이
+    // held->Object()여야 한다). 판이 다른 항목은 서로 바꾸지 않는다 — 옛 판은 마지막 사용자가 놓을
+    // 때까지 산다. 오류: null 에셋·held와 다른 version InvalidArgument, Shutdown 뒤 ShuttingDown,
+    // AssetManager 요청·등록·복제 오류(항목을 만들지 않는다), 할당 실패.
+    Result<void> Acquire(const RenderMeshKey& key, const AssetLease* held = nullptr) noexcept;
     // key 사용자를 하나 뺀다. 0이면 버퍼 handle을 Retire하고 lease·티켓을 놓은 뒤 항목을 지운다
     // (Retire 게시 실패는 Warning). 오류: 모르는 키 NotFound.
     Result<void> Release(const RenderMeshKey& key) noexcept;

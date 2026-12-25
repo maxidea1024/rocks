@@ -97,6 +97,9 @@ public:
     void RequestClose() noexcept override {
     }
 
+    void RequestToolBarRebuild() noexcept override {
+    }
+
     void ShowError(const Text&, const Text&) noexcept override {
         ++errors;
     }

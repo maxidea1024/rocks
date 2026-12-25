@@ -982,7 +982,8 @@ bool ScreenHost::SceneContentStarting(World& world) noexcept {
         contentFrames_ = 0;
     }
 
-    const bool loading = cache_ != nullptr && SceneLoadsInFlight(*sceneCaches_, *cache_);
+    const bool loading = scenes_ != nullptr && cache_ != nullptr &&
+                         SceneLoadsInFlight(*scenes_, *sceneCaches_, *cache_);
     contentLoadSeen_ = contentLoadSeen_ || loading;
     if (loading && !contentDrawn_) {
         contentReady_ = false;

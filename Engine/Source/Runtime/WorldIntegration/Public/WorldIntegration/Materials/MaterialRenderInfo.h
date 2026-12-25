@@ -71,10 +71,27 @@ struct MaterialRenderInfo {
     // sparseVolumeTextures는 비워 두므로, SVT가 있는 머티리얼의 desc를 그대로 렌더러에 넘기면
     // InvalidArgument(수 불일치)다 — id를 채운 복사본을 넘긴다. 수명은 textureAssets와 같다.
     Span<const AssetId> sparseVolumeTextureAssets;
+    // 가장 나중의 새 판을 보이지 못했는가다(Docs/Design/RocksStrata 50.4절 — 로드·셰이더 실패. 이
+    // 값들은 마지막으로 성공한 판이다). 다음 새 판이 보이면 거짓이 된다. 새 판이 없으면 거짓이다.
+    bool refreshFailed = false;
     // 첫 SVT 파라미터의 유효 값이다(FindFirstSparseVolumeTextureParameter — Docs/Design/Renderer
     // 47.5g절 6). 이종 볼륨이 해상도·프레임을 받고 스트리밍을 요청할 SVT다. 파라미터가 없거나 값이
     // null이면 null이다.
     AssetId firstSparseVolumeTexture;
 };
+
+// 준비가 끝난 머티리얼 새 판을 지금 보일지다(Docs/Design/RocksStrata 49.4절 2항).
+enum class MaterialNextVerdict : uint8 {
+    // 지금 바꾼다.
+    Publish,
+    // 아직 바꾸지 않는다(셰이더 묶음을 기다린다 — 다음 프레임에 다시 묻는다).
+    Wait,
+    // 버린다(셰이더를 만들지 못했다 — 옛 판이 남는다). 까닭은 판정하는 쪽이 로그로 남긴다.
+    Drop
+};
+
+// 새 판 하나를 판정한다. next는 새 판의 표시 값이다(부르는 동안만 유효).
+using MaterialNextJudge = MaterialNextVerdict (*)(void* context, AssetId material,
+                                                  const MaterialRenderInfo& next) noexcept;
 
 } // namespace rocks

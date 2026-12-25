@@ -35,12 +35,13 @@ public:
           queue_(impl.allocator) {
     }
 
-    Result<void> Run(const AssetIndexEntry& root) noexcept {
-        if (auto added = targets_.Add(root.id); !added) {
+    // rootId는 물은 id다(미리보기 사본이면 root의 id와 다르다).
+    Result<void> Run(const AssetIndexEntry& root, AssetId rootId) noexcept {
+        if (auto added = targets_.Add(rootId); !added) {
             return Result<void>::Failure(added.Error());
         }
 
-        if (auto pushed = queue_.TryPushBack(Step{&root, true}); !pushed) {
+        if (auto pushed = queue_.TryPushBack(Step{&root, rootId, true}); !pushed) {
             return pushed;
         }
 
@@ -48,7 +49,7 @@ public:
             const Step step = queue_[at];
             const AssetIndexEntry& entry = *step.entry;
             if (step.isTarget) {
-                if (auto pushed = out_.TryPushBack(entry.id); !pushed) {
+                if (auto pushed = out_.TryPushBack(step.asset); !pushed) {
                     return pushed;
                 }
 
@@ -70,6 +71,8 @@ private:
     // 폐포를 넓힐 에셋이다. 대상이 아니면 거쳐 가기만 한다(CookDependencyRule::Through).
     struct Step {
         const AssetIndexEntry* entry = nullptr;
+        // 폐포에 적을 id다(미리보기 사본이면 entry의 id와 다르다).
+        AssetId asset{};
         bool isTarget = false;
     };
 
@@ -145,12 +148,12 @@ private:
             }
         }
 
-        auto found = impl_.config.index->FindById(asset);
+        auto found = detail::FindEditorSourceEntry(impl_, asset);
         if (!found) {
             return Result<void>::Success();
         }
 
-        return queue_.TryPushBack(Step{found.Value(), isTarget});
+        return queue_.TryPushBack(Step{found.Value().entry, asset, isTarget});
     }
 
     EditorAssetSource::Impl& impl_;
@@ -265,12 +268,12 @@ Result<AssetPrepareHandle> BeginEditorPrepare(EditorAssetSource::Impl& impl,
         return Result<AssetPrepareHandle>::Failure(impl.broken);
     }
 
-    auto found = impl.config.index->FindById(asset);
+    auto found = detail::FindEditorSourceEntry(impl, asset);
     if (!found) {
         return Result<AssetPrepareHandle>::Failure(found.Error());
     }
 
-    auto editorOnly = IsCookEditorOnlyType(*impl.config.types, found.Value()->type);
+    auto editorOnly = IsCookEditorOnlyType(*impl.config.types, found.Value().entry->type);
     if (!editorOnly) {
         return Result<AssetPrepareHandle>::Failure(editorOnly.Error());
     }
@@ -288,7 +291,7 @@ Result<AssetPrepareHandle> BeginEditorPrepare(EditorAssetSource::Impl& impl,
     if (record == nullptr) {
         EditorPrepareRecord created(impl.allocator);
         PrepareClosureWalk walk(impl, created.closure);
-        if (auto walked = walk.Run(*found.Value()); !walked) {
+        if (auto walked = walk.Run(*found.Value().entry, asset); !walked) {
             return Result<AssetPrepareHandle>::Failure(walked.Error());
         }
 

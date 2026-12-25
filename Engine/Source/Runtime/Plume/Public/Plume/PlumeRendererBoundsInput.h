@@ -9,7 +9,7 @@
 namespace rocks {
 
 // 렌더러 경계 서술 함수(PlumeRendererProperties::MakeBoundsCalculator)의
-// 입력이다(Docs/Design/Plume/ 10-Renderers/10.14-Pu7RibbonMeshLight.ko.md 10.14.2·10.14.6절).
+// 입력이다(Docs/Design/Plume/10-Renderers/10.14-Pu7RibbonMeshLight.ko.md 10.14.2·10.14.6절).
 // - context: binding 이름 풀이(이미터 고유 이름·프로젝트 렌더 기본값).
 // - localSpace: 이미터가 local 공간인가(Mesh pivot offset Simulation 공간 규칙).
 // - meshBounds: 메시 경계 찾기. 메시 원소가 있는 Mesh 렌더러는 null이면 InvalidArgument다.

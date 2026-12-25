@@ -95,9 +95,7 @@ Result<bool> AttributesInput(LoweringContext& context, StringView key, bool requ
 
     if (!connected.Value()) {
         if (required) {
-            if (auto reported =
-                    context.Error(MaterialDiagnosticCode::MissingInput, key, "Missing input");
-                !reported) {
+            if (auto reported = context.MissingInput(key); !reported) {
                 return Result<bool>::Failure(reported.Error());
             }
 
