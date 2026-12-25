@@ -202,6 +202,8 @@ struct RuntimeMeshScene {
     }
 
     ~RuntimeMeshScene() {
+        // 타입 등록을 풀기 전에 이 컴포넌트를 가진 월드를 모두 없앤다.
+        rig.secondWorld.Reset();
         rig.world.Reset();
         if (ready) {
             CHECK(rig.types.Unregister(token).IsOk());
