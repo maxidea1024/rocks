@@ -8,6 +8,8 @@
 #include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
 
+#include "TransactionCapture.h"
+
 namespace rocks::editor {
 
 namespace {
@@ -2465,40 +2467,6 @@ Span<const EditCompanion> TransactionCompanionsOf(Span<const EditCompanion> comp
     return Span<const EditCompanion>(companions.Data() + start, cursor - start);
 }
 
-// object의 최상위 필드 field의 지금 내용을 made에 기록한다(값 상자 — 강한 참조 필드는 참조 기록,
-// 17.11절 ST4c3b). 두 기록 모두 받지 않는 모양이면 Unsupported다.
-Result<void> CaptureField(Allocator& allocator, ObjectRegistry& registry,
-                          const ObjectAccessContext& access, ObjectHandle object, Guid field,
-                          TransactionField& made) noexcept {
-    made.field = field;
-    auto box = UniquePtr<DetachedValue>::TryMake(allocator, registry.ObjectAllocator());
-    if (!box) {
-        return Result<void>::Failure(box.Error());
-    }
-
-    Result<void> captured = CaptureUndoValue(registry, access, object, field, *box.Value());
-    if (captured) {
-        made.box = Move(box.Value());
-        return captured;
-    }
-
-    if (captured.Error() != ErrorCode::Unsupported) {
-        return captured;
-    }
-
-    auto reference = UniquePtr<UndoReferenceValue>::TryMake(allocator, registry.ObjectAllocator());
-    if (!reference) {
-        return Result<void>::Failure(reference.Error());
-    }
-
-    captured = CaptureUndoReferences(registry, access, object, field, *reference.Value());
-    if (captured) {
-        made.reference = Move(reference.Value());
-    }
-
-    return captured;
-}
-
 } // namespace
 
 Result<void> TransactionHistory::RecordObject(ObjectHandle object) noexcept {
@@ -2523,7 +2491,7 @@ Result<void> TransactionHistory::RecordObject(ObjectHandle object) noexcept {
     TransactionTarget& target = *recorded.Value();
     target.object = object;
     for (const FieldSchema& field : lease.Value().Schema().fields) {
-        if (HasFlag(field.flags, FieldFlags::Transient) || IsEventField(field)) {
+        if (!detail::IsCapturedField(field)) {
             continue;
         }
 
@@ -2541,7 +2509,7 @@ Result<void> TransactionHistory::RecordObject(ObjectHandle object) noexcept {
         TransactionField made(allocator_);
         made.confirmed = true;
         Result<void> captured =
-            CaptureField(allocator_, registry_, access_, object, field.id, made);
+            detail::CaptureField(allocator_, registry_, access_, object, field.id, made);
         if (!captured) {
             Log::Error(
                 LogEditorBackend,
@@ -2696,7 +2664,7 @@ void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
             TransactionField made(allocator_);
             made.serial = batch.serial;
             Result<void> captured =
-                CaptureField(allocator_, registry_, access_, object, field, made);
+                detail::CaptureField(allocator_, registry_, access_, object, field, made);
             if (captured && step == nullptr) {
                 auto opened = UniquePtr<TransactionStep>::TryMake(allocator_, allocator_);
                 captured = opened ? transaction->steps_.TryPushBack(Move(opened.Value()))

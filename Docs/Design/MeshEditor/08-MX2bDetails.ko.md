@@ -86,7 +86,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 
 4. **슬롯 줄**(UE `SMaterialSlotWidget`): 왼쪽부터 다음 순서다.
    - 글 "Slot"이다.
-   - 슬롯 이름 편집 칸이다. 최소 폭 160, 채움이다. 확정할 때 쓴다(아래 6 이름 바꾸기).
+   - 슬롯 이름 편집 칸이다. 최소 폭 40, 채움이다(UE는 160 — 창 기본 폭의 값 칸보다 넓다). 확정할 때 쓴다(아래 6 이름 바꾸기).
    - 지우기 단추다. 아이콘은 `ui::icons::Delete`, 툴팁은 "Delete this material slot"이다. 슬롯을 쓰는 섹션이 있으면 끈다(8.5절 사용 표).
    - 줄 툴팁은 "Original Imported Material Name: {가져온 이름}"이다(P 5222행 — 가져온 이름이 None이면 "None").
 5. **덧씌움 줄.**
@@ -176,10 +176,10 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - UE의 Highlight·Isolate 체크(P 5548행, S 2300행)는 viewport가 있어야 하므로 MX5에서 더한다.
    - 스킨 메시 LOD 0: "Generate Up To" 체크, 켜져 있으면 숫자 칸이다. 툴팁은 "Generated LODs will use section {0} up to the specified value, and ignore it for lower quality LODs"다. 최솟값은 그 LOD 번호, 슬라이더 최댓값은 max(8, LOD 수)다. 체크를 켜면 그 LOD 번호, 끄면 -1을 쓴다. 숫자는 확정할 때만 쓴다(슬라이더를 움직이는 동안은 칸 안의 값만 바뀐다 — undo 하나).
    - 꺼진 섹션(스킨 메시 `disabled`): 위 칸 대신 "Disabled" 글이다. 툴팁은 "The section will not be rendered."다.
-4. **섹션 행 값 칸**: 머티리얼 칸(지금 머티리얼 — 고르기·비우기 없음) 아래에 줄이 있다.
+4. **섹션 행 값 칸**: 머티리얼 칸(지금 머티리얼 — 고르기·비우기 없음) 아래에 줄이 있다. 콤보 줄은 값 칸이 210보다 좁거나 콤보 글이 길면 콤보를 이름 아래 줄로 넘긴다(UE는 넘친 글이 잘린다).
    - "Material Slot" 콤보: 글은 "[{번호}] {슬롯 이름}"이다. 스킨 메시는 기본 슬롯과 다르면 끝에 " (Modified)"가 붙는다. 메뉴는 지금 슬롯을 뺀 모든 슬롯이고, 기본 슬롯은 이름 끝에 " (Default)"가 붙는다(P 5195행). 항목 툴팁은 "Set the material slot name for this section"이다.
    - 콤보 툴팁: 기본과 다르면 "This section material slot was change from the default value [{DefaultMaterialIndex}]."다. 천에 묶인 섹션이면 콤보가 꺼지고 "Cannot change the material slot when the mesh section use the cloth system."이다. 묶임은 그 LOD `clothBindings`에 섹션이 있는지다.
-   - 정적 메시 줄(S 2331행, 한 줄에 이어 놓음): "Cast Shadow", "Enable Collision", "Visible In Ray Tracing", "Affect Distance Field Lighting", "Force Opaque" 체크다. "Enable Collision"은 `lodForCollision`이 이 LOD일 때만 켜진다. 툴팁은 꺼졌으면 "This LOD is not used for collision, see the LODForCollision setting."이고, 켜졌으면 "Controls whether this section ever has per-poly collision. Disabling this where possible will lower memory usage for this mesh."다.
+   - 정적 메시 줄(S 2331행, 이어 놓고 칸이 좁으면 다음 줄로 넘긴다 — UE는 넘친 체크가 잘린다): "Cast Shadow", "Enable Collision", "Visible In Ray Tracing", "Affect Distance Field Lighting", "Force Opaque" 체크다. "Enable Collision"은 `lodForCollision`이 이 LOD일 때만 켜진다. 툴팁은 꺼졌으면 "This LOD is not used for collision, see the LODForCollision setting."이고, 켜졌으면 "Controls whether this section ever has per-poly collision. Disabling this where possible will lower memory usage for this mesh."다.
    - 스킨 메시 줄(P 5626행, 한 줄에 하나): Clothing 콤보(MX4에서 더함), "Recompute Tangents" 콤보, "Cast Shadows" 체크, "Visible In RayTracing" 체크다. Recompute Tangents 툴팁은 "Specifies how tangents are recomputed after skinning, at runtime. Requires skin cache to be enabled for this mesh."다.
    - Recompute Tangents 항목(P 6390행): "Disabled", "Enabled with no mask", "Enabled using red mask", "Enabled using green mask", "Enabled using blue mask"다. 항목 툴팁도 UE 글이다.
 5. **쓰기**: 모두 `EditFields` 하나(undo 하나)다. 같은 값이면 기록이 없다.
@@ -260,7 +260,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 
 UE는 `FMaterialItemView`의 콤보 단추다(ML 216–235행). 스킨 메시와 정적 메시가 모두 `bShowUsedTextures`를 켠다(P 2982행, S 2800행).
 
-1. **자리와 모양.** 슬롯 줄(8.3절 4)의 맨 왼쪽이다. 아이콘은 Texture2D 종류 아이콘(16×16)이고 아래 화살표가 있다(UE `SComboButton` 기본값 `HasDownArrow(true)`). 단추 뒤 여백은 6이다(UE는 단추 칸 3과 다음 칸 3).
+1. **자리와 모양.** 슬롯 줄(8.3절 4) 바로 위의 자기 줄이고 왼쪽에 붙는다. UE는 슬롯 줄의 맨 왼쪽이지만, 창 기본 폭에서는 이름 칸과 지우기 단추가 값 칸 밖으로 잘린다. 아이콘은 Texture2D 종류 아이콘(16×16)이고 아래 화살표가 있다(UE `SComboButton` 기본값 `HasDownArrow(true)`).
 2. **켜짐과 툴팁**(ML 369–402행):
 
    | 상태 | 단추 | 툴팁 |

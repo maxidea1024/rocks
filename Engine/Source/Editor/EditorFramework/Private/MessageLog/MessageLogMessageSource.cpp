@@ -1,11 +1,12 @@
 #include "MessageLogMessageSource.h"
 
 #include "MessageLogMessageRow.h"
-#include "MessageLogView.h"
+
+#include <EditorFramework/MessageLog/MessageLogListView.h>
 
 namespace rocks::editor {
 
-MessageLogMessageSource::MessageLogMessageSource(MessageLogView& view) noexcept : view_(view) {
+MessageLogMessageSource::MessageLogMessageSource(MessageLogListView& view) noexcept : view_(view) {
 }
 
 uint32 MessageLogMessageSource::RootCount() const noexcept {
@@ -13,7 +14,7 @@ uint32 MessageLogMessageSource::RootCount() const noexcept {
 }
 
 uint64 MessageLogMessageSource::RootKey(uint32 index) const noexcept {
-    return MessageLogView::KeyOf(index);
+    return MessageLogListView::KeyOf(index);
 }
 
 Result<SharedPtr<ui::Element>> MessageLogMessageSource::CreateRow(Allocator& allocator) noexcept {
@@ -22,12 +23,12 @@ Result<SharedPtr<ui::Element>> MessageLogMessageSource::CreateRow(Allocator& all
         return Result<SharedPtr<ui::Element>>::Failure(row.Error());
     }
 
-    MessageLogView* view = &view_;
+    MessageLogListView* view = &view_;
     auto ready = row.Value()->Initialize(
         MessageLogMessageRow::OpenHandler::CreateLambda([view](uint64 key) noexcept {
-            const usize index = MessageLogView::IndexOf(key);
+            const usize index = MessageLogListView::RowOf(key);
             if (view->EnsureCurrent() && index < view->VisibleCount()) {
-                view->OpenMessageSource(view->VisibleMessage(index));
+                view->OpenMessage(view->VisibleMessage(index));
             }
         }));
     return ready ? Result<SharedPtr<ui::Element>>::Success(row.Value())
@@ -35,8 +36,8 @@ Result<SharedPtr<ui::Element>> MessageLogMessageSource::CreateRow(Allocator& all
 }
 
 Result<void> MessageLogMessageSource::BindRow(ui::Element& row, ui::TableItem item) noexcept {
-    const usize index = MessageLogView::IndexOf(item.key);
-    const MessageLogListing* listing = view_.SelectedListingObject();
+    const usize index = MessageLogListView::RowOf(item.key);
+    const MessageLogListing* listing = view_.Listing();
     if (listing == nullptr || index >= view_.VisibleCount()) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }

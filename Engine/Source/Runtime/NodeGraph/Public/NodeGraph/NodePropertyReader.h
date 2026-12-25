@@ -44,6 +44,14 @@ public:
     NodePropertyReader(const NodePropertyReader&) = delete;
     NodePropertyReader& operator=(const NodePropertyReader&) = delete;
 
+    // 연 schema다.
+    const TypeSchema& Schema() const noexcept {
+        return *schema_;
+    }
+
+    // Record에 저장된 schema 판이다(빈 바이트로 열었으면 지금 판).
+    uint32 StoredVersion() const noexcept;
+
     // 기록된 필드의 값 view다. 기록되지 않았으면(기본값) 빈 Optional이다. 오류: schema에 그 이름의
     // 필드가 없으면 NotFound(호출 코드의 잘못 — 이름은 정적이다), Record 오류.
     Result<Optional<FieldView>> Find(StringView field) noexcept;

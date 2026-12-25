@@ -148,6 +148,72 @@ TEST(WorldIntegration_RenderSceneToonProfileShared) {
     CHECK(rig.connection->PendingReleases() == 0);
 }
 
+// 머티리얼의 새 판은 이미 보낸 profile을 갱신한다. 패턴 텍스처만 새 판이면 그 handle만 바뀌고, 다른
+// 머티리얼이 먼저 가져온 새 값은 남는다(Docs/Design/RocksStrata 49.4절).
+TEST(WorldIntegration_RenderSceneToonProfileRefresh) {
+    constexpr float NewExtinction = 11.0f;
+    constexpr AssetId Pattern{Guid{0x5253505254000000ull, 5}};
+    const render::RenderTextureRef oldPattern{SlotHandle{9, 1}};
+    const render::RenderTextureRef newPattern{SlotHandle{9, 2}};
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    REQUIRE(Prime(rig));
+    const AssetId slots[1] = {ToonP};
+    for (const AssetId material : {MaterialAsset, SecondMaterial}) {
+        REQUIRE(ReadyWith(rig, material, Span<const AssetId>(slots, 1)));
+        ToonProfileRenderData& data = *rig.resources.Ensure(material).toonData[0];
+        data.patternAssets[0] = Pattern;
+        data.patterns[0].texture = oldPattern;
+        ObjectHandle actor;
+        REQUIRE(!rig.AddMeshTo(*rig.world, actor, material).IsNull());
+    }
+
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.toonProfileAdds.Size() == 1);
+    const render::RenderToonProfileId profile = frame.packets[0].changes.toonProfileAdds[0].id;
+    REQUIRE(Accept(rig));
+
+    // 새 판이 새 값을 가져온다. 거부된 packet의 갱신은 다시 싣는다.
+    SharedPtr<ToonProfileRenderData> fresh = MakeData(rig.allocator, ToonP);
+    REQUIRE(fresh);
+    fresh->settings.shadowExtinction = NewExtinction;
+    fresh->patternAssets[0] = Pattern;
+    fresh->patterns[0].texture = oldPattern;
+    rig.resources.Ensure(MaterialAsset).toonData[0] = Move(fresh);
+    rig.resources.listedMaterials[0] = MaterialAsset;
+    for (const bool accepted : {false, true}) {
+        REQUIRE(rig.Frame(frame));
+        const render::SceneChangeList& changes = frame.packets[0].changes;
+        CHECK(changes.materialReplaces.Size() == 1);
+        CHECK(changes.toonProfileAdds.IsEmpty() && changes.toonProfileRemoves.IsEmpty());
+        REQUIRE(changes.toonProfileUpdates.Size() == 1);
+        CHECK(render::HasSharedContentChanges(changes));
+        CHECK(changes.toonProfileUpdates[0].id == profile);
+        CHECK(changes.toonProfileUpdates[0].desc.settings.shadowExtinction == NewExtinction);
+        CHECK(changes.toonProfileUpdates[0].desc.ramp.Size() == render::RenderToonRampSamples);
+        rig.connection->Commit(accepted);
+    }
+
+    REQUIRE(rig.Settle());
+    CHECK(rig.connection->ToonProfileUsers(ToonP) == 2);
+
+    // 둘째 머티리얼의 복사본은 옛 값을 쥐고 있지만 패턴 텍스처는 새것이다.
+    rig.resources.Ensure(SecondMaterial).toonData[0]->patterns[0].texture = newPattern;
+    rig.resources.listedTextures[0] = Pattern;
+    rig.resources.refilledMaterials[0] = SecondMaterial;
+    REQUIRE(rig.Frame(frame));
+    const render::SceneChangeList& refilled = frame.packets[0].changes;
+    CHECK(refilled.materialReplaces.Size() == 1);
+    REQUIRE(refilled.toonProfileUpdates.Size() == 1);
+    CHECK(refilled.toonProfileUpdates[0].desc.settings.shadowExtinction == NewExtinction);
+    CHECK(refilled.toonProfileUpdates[0].desc.diffuseOffset.texture == newPattern);
+    REQUIRE(Accept(rig));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.toonProfileUpdates.IsEmpty());
+    rig.connection->Commit(true);
+}
+
 // 월드가 없으면 toon profile 제거도 관리용 packet에 싣는다.
 TEST(WorldIntegration_RenderSceneToonProfileHousekeeping) {
     SceneRig rig;

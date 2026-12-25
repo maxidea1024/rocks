@@ -1,0 +1,51 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <NetReplication/NetSchemaTable.h>
+#include <NetReplication/NetServerReplication.h>
+#include <NetReplication/NetTypeSchema.h>
+
+namespace rocks {
+class TypeRegistry;
+class World;
+} // namespace rocks
+
+namespace rocks::net {
+
+// World 하나가 복제하는 타입의 표다(Docs/Design/GameNetworking 6.23절). 서버와 클라이언트가 같은
+// 방법으로 만들어 번호가 같다. World를 열 때 만들고 닫을 때 없앤다. 있는 동안 그 타입들의 모듈을
+// 내릴 수 없다.
+class NetReplicatedTypes {
+public:
+    NetReplicatedTypes() noexcept = default;
+    NetReplicatedTypes(const NetReplicatedTypes&) = delete;
+    NetReplicatedTypes& operator=(const NetReplicatedTypes&) = delete;
+
+    // 등록된 클래스를 모은다. 복제할 수 없는 클래스는 까닭을 로그에 남기고 뺀다. 한 번 부른다.
+    // 오류: OutOfMemory, TypeRegistry의 오류.
+    Result<void> TryBuild(TypeRegistry& types) noexcept;
+
+    NetSchemaCache& Schemas() noexcept {
+        return schemas_;
+    }
+
+    const NetSchemaTable& Table() const noexcept {
+        return table_;
+    }
+
+    bool Contains(TypeId type) const noexcept {
+        return table_.Find(type) != NetSchemaTable::NotFound;
+    }
+
+    // Actor가 처음부터 갖는 복제 component다. 타입은 클래스가 정한 것이고, 순서는 클래스의 표
+    // 순서라 양쪽이 같다. 이미 없거나 게임이 다른 것으로 바꾼 자리는 객체가 null이다. 오류:
+    // Resolve의 오류(StaleHandle, Destroyed), OutOfMemory.
+    Result<void> ReadBaseParts(World& world, ObjectHandle actor,
+                               Array<NetBasePart>& parts) const noexcept;
+
+private:
+    NetSchemaCache schemas_;
+    NetSchemaTable table_;
+};
+
+} // namespace rocks::net

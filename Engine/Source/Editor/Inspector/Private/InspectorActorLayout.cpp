@@ -155,6 +155,11 @@ Result<void> LayoutActor(InspectorLayoutBuilder& layout) noexcept {
         return transform;
     }
 
+    // 폴더는 Outliner가 보이고 고친다(46.3절 — UE도 Details에 없다).
+    if (auto hidden = layout.HideField(Actor::FolderIdFieldName); !hidden) {
+        return hidden;
+    }
+
     // 컴포넌트 몫이 실패해도 Transform 행은 남긴다(등록 함수 하나의 실패는 그 기록 전체를 버린다).
     const InspectorLayoutBuilder::Marker mark = layout.Mark();
     if (auto components = LayoutActorComponents(layout); !components) {

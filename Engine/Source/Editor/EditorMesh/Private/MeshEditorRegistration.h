@@ -95,6 +95,8 @@ private:
     // 종류 하나와 편집기 하나를 올린다(6.4·6.5절).
     Result<void> RegisterKind(const Shell& shell, MeshEditorKind kind, const ModuleLease& lease,
                               AssetKindToken& kindToken, ShellExtensionToken& editorToken) noexcept;
+    // 정적 메시 썸네일을 올린다(Docs/Design/RocksStrata 52장).
+    Result<void> RegisterThumbnail(const Shell& shell, const ModuleLease& lease) noexcept;
     // 올린 모든 토큰을 놓는다(Release·등록 실패 되감기 — 셋 정의는 남는다).
     void ReleaseTokens() noexcept;
 
@@ -114,6 +116,8 @@ private:
     AssetKindToken skeletalKind_;
     ShellExtensionToken staticEditor_;
     ShellExtensionToken skeletalEditor_;
+    ShellExtensionToken staticThumbnail_;
+    ShellExtensionToken skeletalThumbnail_;
     CommandSetToken staticCommandsToken_;
     CommandSetToken skeletalCommandsToken_;
     MenuOwnerToken menuOwner_;

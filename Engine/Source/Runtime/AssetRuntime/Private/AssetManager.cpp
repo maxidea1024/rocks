@@ -21,8 +21,10 @@ AssetManager::Impl::Impl(AssetManager& owner, const AssetManagerConfig& config) 
       packages(allocator), entryPackage(allocator), packageOf(allocator), units(allocator),
       edges(allocator), edgeNodeOf(allocator), edgeNodes(allocator), freeEdgeNodes(allocator),
       emptiedEdgeNodes(allocator), published(allocator), changes(allocator), workStack(allocator),
-      mergeSet(allocator), cycleOwners(allocator), cycleTargets(allocator),
-      scratchAssets(allocator), scratchSlots(allocator), deliver(allocator) {
+      mergeSet(allocator), cycleOwners(allocator), cycleTargets(allocator), refreshes(allocator),
+      revisions(allocator), supersededFiles(allocator), refreshSet(allocator),
+      supersededEntries(allocator), scratchAssets(allocator), scratchSlots(allocator),
+      deliver(allocator) {
     preparer = config.preparer;
 }
 
@@ -636,8 +638,9 @@ Result<AssetManagerPumpResult> AssetManager::Pump(const AssetManagerPumpBudget& 
 
     AssetManagerPumpResult result;
     // (1) 해제 큐 → (1a) 준비자 넘기기 → (1b) 준비 티켓 → (2) 로더 → (3) 넘겨받기 → (4) 간선 →
-    // (5) 티켓 → (6) 판정 → (7) Closing·Discarding → (8) callback·보류 명령(11.7절 4, AS 22.4절
-    // 2). 준비자 Pump 오류는 나머지 단계를 막지 않고 끝에 돌려준다.
+    // (5) 티켓 → (5a) 새 판으로 바꾸기(AS 22.9절) → (6) 판정 → (7) Closing·Discarding → (8)
+    // callback·보류 명령(11.7절 4, AS 22.4절 2). 준비자 Pump 오류는 나머지 단계를 막지 않고 끝에
+    // 돌려준다.
     impl.RequireEntryTableInSync();
     impl.DrainReleases();
     const Result<void> prepared = impl.PumpPreparer(AssetPrepareWork::Deliver);
@@ -660,8 +663,10 @@ Result<AssetManagerPumpResult> AssetManager::Pump(const AssetManagerPumpBudget& 
     impl.discardedUnitEnds.Clear();
     if (edgesApplied && impl.scratchAssets.TryReserve(impl.packages.Size()) &&
         impl.scratchSlots.TryReserve(impl.packages.Size()) &&
-        impl.discardedAssets.TryReserve(impl.packages.Size()) &&
-        impl.discardedUnitEnds.TryReserve(impl.units.Size())) {
+        impl.discardedAssets.TryReserve(2 * impl.packages.Size()) &&
+        impl.discardedUnitEnds.TryReserve(impl.units.Size() + impl.refreshes.Size())) {
+        // 한 패키지가 같은 Pump에서 지난 판이 되고 Discard까지 되면 두 번 통지한다.
+        result.supersededPackages = impl.ApplyRefreshes();
         impl.JudgeClosing();
         impl.releasedPackages = 0;
         result.discardedPackages = impl.ProcessClosing(budget.maxDiscards);
@@ -713,6 +718,7 @@ Result<void> AssetManager::Describe(AssetManagerSnapshot& out) const noexcept {
         info.inboundEdges = unit.inbound;
         for (uint32 member = unit.firstPackage; member != ManagerNoIndex;
              member = impl.packages[member].nextInUnit) {
+            info.supersededCount += impl.packages[member].superseded ? 1u : 0u;
             if (auto pushed = out.unitAssets.TryPushBack(impl.packages[member].asset); !pushed) {
                 return pushed;
             }
@@ -866,6 +872,7 @@ Result<void> AssetManager::Shutdown() noexcept {
     // 한다. 모든 티켓·lease·보류 명령을 회수하고 아직 부르지 않은 callback·fail에 ShuttingDown을 한
     // 번 전달한다(11.7절 12). 그 뒤 해제 큐를 비운다(이미 소멸한 handle의 슬롯).
     impl.shutDown = true;
+    impl.refreshes.Clear();
     impl.replaceableWaits.Clear();
     impl.RevokeScope(ManagerNoIndex, ErrorCode::ShuttingDown);
     (void)impl.DeliverCallbacks();
@@ -934,7 +941,9 @@ Result<StreamedBulk> AssetManager::OpenStreamedBulk(const AssetLease& lease,
     const PackageSidecarState* sidecar = package.Value()->Sidecar(kind);
     const CookedManifestEntry* entry =
         impl.loader->EntryAt(impl.loader->FindEntryIndex(slot.asset));
-    if (!bulkSlot.Value().streamed || sidecar == nullptr || entry == nullptr) {
+    // 지난 판은 그 판의 파일을 읽는다(항목은 새 판의 것이거나 빠졌을 수 있다 — AS 22.9절).
+    const ManagerSupersededFiles* old = impl.supersededFiles.Find(slot.package);
+    if (!bulkSlot.Value().streamed || sidecar == nullptr || (entry == nullptr && old == nullptr)) {
         return Result<Out>::Failure(ErrorCode::Unsupported);
     }
 
@@ -959,9 +968,11 @@ Result<StreamedBulk> AssetManager::OpenStreamedBulk(const AssetLease& lease,
     }
 
     if (built) {
-        built = AppendCookedSidecarPath(
-            path, entry->asset,
-            kind == SidecarKind::Optional ? entry->optionalSidecarHash : entry->sidecarHash, kind);
+        const ContentHash& main = old != nullptr ? old->sidecarHash : entry->sidecarHash;
+        const ContentHash& optional =
+            old != nullptr ? old->optionalSidecarHash : entry->optionalSidecarHash;
+        built = AppendCookedSidecarPath(path, slot.asset,
+                                        kind == SidecarKind::Optional ? optional : main, kind);
     }
 
     if (!built) {
@@ -1076,13 +1087,6 @@ Result<void> AssetManager::AppendLoadedHardDependencies(const AssetLease& lease,
     }
 
     impl.RequireEntryTableInSync();
-    Array<AssetId> direct(impl.allocator);
-    if (auto listed =
-            impl.loader->AppendLoadedHardDependencies(impl.Slot(lease.slot_).asset, direct);
-        !listed) {
-        return listed;
-    }
-
     const usize before = out.Size();
     const auto undo = [&out, before](ErrorCode error) noexcept {
         while (out.Size() > before) {
@@ -1091,6 +1095,45 @@ Result<void> AssetManager::AppendLoadedHardDependencies(const AssetLease& lease,
 
         return Result<void>::Failure(error);
     };
+    const uint32 source = impl.Slot(lease.slot_).package;
+    if (impl.packages[source].superseded) {
+        // 로더 항목은 새 판의 것이다 — 이 판이 실제로 가리키는 패키지를 간선에서 읽는다.
+        const uint32* node = impl.edgeNodeOf.Find(impl.packages[source].handle);
+        if (node == nullptr) {
+            return Result<void>::Success();
+        }
+
+        const Array<ObjectHandle>& targets = impl.edgeNodes[*node].out;
+        if (auto reserved = out.TryReserve(before + targets.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const ObjectHandle target : targets) {
+            // Discard를 시작한 단위에 늦게 생긴 간선이면 그 패키지는 곧 사라진다.
+            const uint32* package = impl.packageOf.Find(target);
+            if (package == nullptr ||
+                impl.units[impl.packages[*package].unit].state == ResidentUnitState::Discarding) {
+                return undo(ErrorCode::NotReady);
+            }
+
+            auto held = impl.MakeLease(*package, ManagerNoIndex);
+            if (!held) {
+                return undo(held.Error());
+            }
+
+            (void)out.TryPushBack(Move(held.Value()));
+        }
+
+        return Result<void>::Success();
+    }
+
+    Array<AssetId> direct(impl.allocator);
+    if (auto listed =
+            impl.loader->AppendLoadedHardDependencies(impl.Slot(lease.slot_).asset, direct);
+        !listed) {
+        return listed;
+    }
+
     if (auto reserved = out.TryReserve(before + direct.Size()); !reserved) {
         return reserved;
     }

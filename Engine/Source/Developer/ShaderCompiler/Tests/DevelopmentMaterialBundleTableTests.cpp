@@ -67,9 +67,8 @@ TEST(DevelopmentMaterialBundles_TablePublishesAndWakes) {
     CHECK(table.Publish(nullptr).Error() == rocks::ErrorCode::InvalidArgument);
     CHECK(table.Generation() == 0);
 
-    auto made =
-        rocks::SharedPtr<rocks::shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator,
-                                                                                    allocator);
+    auto made = rocks::SharedPtr<rocks::shader::DevelopmentMaterialBundleSnapshot>::TryMake(
+        allocator, allocator);
     REQUIRE(made);
     rocks::shader::DevelopmentMaterialBundleSnapshot& snapshot = *made.Value();
     const rocks::ContentHash d3d12 = SetId(1);
@@ -95,16 +94,15 @@ TEST(DevelopmentMaterialBundles_TablePublishesAndWakes) {
     CHECK(rocks::shader::MakeDevelopmentMaterialBundle(allocator, Bundle("", d3d12)).Error() ==
           rocks::ErrorCode::InvalidArgument);
     CHECK(snapshot.AddShared(nullptr).Error() == rocks::ErrorCode::InvalidArgument);
-    auto shared = rocks::shader::MakeDevelopmentMaterialBundle(allocator, Bundle("D3D12_SM6", d3d12));
+    auto shared =
+        rocks::shader::MakeDevelopmentMaterialBundle(allocator, Bundle("D3D12_SM6", d3d12));
     REQUIRE(shared);
-    auto other =
-        rocks::SharedPtr<rocks::shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator,
-                                                                                    allocator);
+    auto other = rocks::SharedPtr<rocks::shader::DevelopmentMaterialBundleSnapshot>::TryMake(
+        allocator, allocator);
     REQUIRE(other);
     REQUIRE(other.Value()->AddShared(shared.Value()));
-    auto third =
-        rocks::SharedPtr<rocks::shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator,
-                                                                                    allocator);
+    auto third = rocks::SharedPtr<rocks::shader::DevelopmentMaterialBundleSnapshot>::TryMake(
+        allocator, allocator);
     REQUIRE(third);
     REQUIRE(third.Value()->AddShared(shared.Value()));
     CHECK(other.Value()->Bundles()[0].Get() == third.Value()->Bundles()[0].Get());
@@ -136,6 +134,40 @@ TEST(DevelopmentMaterialBundles_TablePublishesAndWakes) {
     current = table.Current();
     CHECK(!current.snapshot);
     CHECK(current.generation == 2);
+}
+
+// 실패 목록은 묶음 snapshot과 따로 바뀐다. 처음엔 없고, 올리거나 놓을 때마다 순번이 오르며, 형식과
+// 묶음 id로 찾는다.
+TEST(DevelopmentMaterialBundles_FailuresFollowTheirOwnRevision) {
+    using namespace rocks::shader;
+    rocks::Allocator& allocator = TestAllocator();
+    DevelopmentMaterialBundleTable table;
+    CHECK(!table.Failures().failures && table.FailuresRevision() == 0);
+    CHECK(table.PublishFailures(nullptr, 1).Error() == rocks::ErrorCode::InvalidArgument);
+
+    auto failures = rocks::SharedPtr<DevelopmentMaterialFailures>::TryMake(allocator, allocator);
+    REQUIRE(failures);
+    rocks::Array<ShaderDiagnostic> diagnostics(allocator);
+    REQUIRE(
+        ParseShaderDiagnostics("/Engine/Generated/Material.rsh:7:3: error: broken", diagnostics));
+    constexpr rocks::uint64 FailedBundle = 42;
+    constexpr rocks::uint64 RebuiltGeneration = 3;
+    REQUIRE(failures.Value()->Add("D3D12_SM6", FailedBundle, ShaderBundleDropReason::JobFailed,
+                                  rocks::Move(diagnostics)));
+    const DevelopmentMaterialFailure* found = failures.Value()->Find("D3D12_SM6", FailedBundle);
+    REQUIRE(found != nullptr && found->diagnostics.Size() == 1);
+    CHECK(found->diagnostics[0].line == 7);
+    CHECK(failures.Value()->Find("VULKAN_SM5", FailedBundle) == nullptr);
+    CHECK(failures.Value()->Find("D3D12_SM6", FailedBundle + 1) == nullptr);
+
+    auto published = table.PublishFailures(failures.Value(), RebuiltGeneration);
+    REQUIRE(published);
+    CHECK(published.Value() == 1 && table.FailuresRevision() == 1);
+    CHECK(table.Failures().failures.Get() == failures.Value().Get());
+    CHECK(table.Failures().generation == RebuiltGeneration && table.Generation() == 0);
+    table.ResetFailures();
+    CHECK(!table.Failures().failures && table.Failures().generation == 0 &&
+          table.FailuresRevision() == 2);
 }
 
 } // namespace development_material_bundle_table_tests

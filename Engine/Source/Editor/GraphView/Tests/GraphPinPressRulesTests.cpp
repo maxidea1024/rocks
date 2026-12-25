@@ -31,7 +31,7 @@ TEST(GraphView_PinPressRules) {
     CHECK(PinPressFor(NoKeys, true, false) == GraphPinPress::Connect);
     CHECK(PinPressFor(AltKey, true, false) == GraphPinPress::BreakLinks);
     CHECK(PinPressFor(ControlKey, true, false) == GraphPinPress::MoveLinks);
-    CHECK(PinPressFor(ShiftKey, true, false) == GraphPinPress::CopyLinks);
+    CHECK(PinPressFor(ShiftKey, true, false) == GraphPinPress::Mark);
     CHECK(PinPressFor(ControlShiftKeys, true, false) == GraphPinPress::MoveLinks);
     // Alt가 먼저다.
     CHECK(PinPressFor(AltControlKeys, true, false) == GraphPinPress::BreakLinks);
@@ -40,8 +40,8 @@ TEST(GraphView_PinPressRules) {
     CHECK(PinPressFor(NoKeys, false, false) == GraphPinPress::Connect);
     CHECK(PinPressFor(AltKey, false, false) == GraphPinPress::Ignore);
     CHECK(PinPressFor(ControlKey, false, false) == GraphPinPress::Connect);
-    CHECK(PinPressFor(ShiftKey, false, false) == GraphPinPress::Ignore);
-    CHECK(PinPressFor(ControlShiftKeys, false, false) == GraphPinPress::Ignore);
+    CHECK(PinPressFor(ShiftKey, false, false) == GraphPinPress::Mark);
+    CHECK(PinPressFor(ControlShiftKeys, false, false) == GraphPinPress::Mark);
     CHECK(PinPressFor(AltControlKeys, false, false) == GraphPinPress::Ignore);
 
     // 읽기 전용은 늘 Ignore다.
@@ -55,11 +55,11 @@ TEST(GraphView_PinPressRules) {
 
     // 연결선 누름.
     CHECK(WirePressFor(NoKeys, false) == GraphWirePress::Marquee);
-    CHECK(WirePressFor(AltKey, false) == GraphWirePress::BreakLink);
+    CHECK(WirePressFor(AltKey, false) == GraphWirePress::Slice);
     CHECK(WirePressFor(ControlKey, false) == GraphWirePress::MoveLink);
     CHECK(WirePressFor(ShiftKey, false) == GraphWirePress::Marquee);
     CHECK(WirePressFor(ControlShiftKeys, false) == GraphWirePress::MoveLink);
-    CHECK(WirePressFor(AltControlKeys, false) == GraphWirePress::BreakLink);
+    CHECK(WirePressFor(AltControlKeys, false) == GraphWirePress::Slice);
 }
 
 } // namespace graph_pin_press_rules_tests_file

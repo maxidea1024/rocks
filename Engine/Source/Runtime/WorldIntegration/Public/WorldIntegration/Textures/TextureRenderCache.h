@@ -1,10 +1,13 @@
 #pragma once
 
 #include <AssetRuntime/AssetManager.h>
+#include <AssetRuntime/AssetVersionWatch.h>
+#include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Graphics/Device.h>
 #include <Object/AssetId.h>
@@ -35,6 +38,11 @@ namespace rocks {
 //   if (cache.Find(textureId, info) && !info.handle.IsNull()) { /* packet에 info.handle */ }
 //   // 다 쓰면: cache.Release(textureId);
 //   // 엔진 종료 hook BeginShutdown(lane BlockFrames 전): cache.Shutdown();
+//
+// 새 판(Docs/Design/RocksStrata 49.3절): 에셋이 다시 저장되면(AssetManager::AssetRevision이 바뀐다)
+// Update가 새 판을 옆에 준비한다. 새 판이 Ready가 되고 PublishNext가 바꿀 때까지 Find는 옛 판을
+// 준다. 바꾼 뒤 옛 handle은 ReleaseRetired까지 살아 있다. 두 함수는 packet 경계를 아는 장면
+// 연결(RenderSceneConnection)만 부른다. 판이 바뀌지 않는 실행(게임)에서는 할 일이 없다.
 //
 // 스레드: 게임 lane(AssetManager 소유 스레드) 전용이다. 함수는 재진입하지 않는다.
 // 수명:
@@ -69,13 +77,30 @@ public:
     // lease가 온 Loading 항목을 올린다(프레임마다 — 에셋 Pump 뒤). 텍스처·패키지를 열어 CPU
     // Availability면 CpuPlaceholder, 아니면 변환(MakePlatformTextureSource) → handle 예약 →
     // PrepareCookedTexture → PostResource(CreateCookedTextureOnLane)으로 Uploading이다. 실패하면
-    // Failed(예약한 handle은 그 자리에서 Retire)이고 Warning을 남긴다. 이번 호출에서 처리한 항목
-    // 수를 돌려준다. Shutdown 뒤 무동작이다.
+    // Failed(예약한 handle은 그 자리에서 Retire)이고 Warning을 남긴다. 판 번호가 바뀐 항목은 새
+    // 판을 요청하고 같은 단계로 올린다. 새 판의 실패는 Error를 남기고 옛 판을 그대로 둔다(다시
+    // 저장하면 다시 시도한다). 이번 호출에서 올린 수를 돌려준다. Shutdown 뒤 무동작이다.
     uint32 Update() noexcept;
 
     // lane 소유자가 거둔 렌더 통지를 넘긴다. 캐시 handle의 ResourceReady는 Ready, ResourceFailed는
     // Failed(오류)로 바꾸고 다른 통지는 무시한다. 바뀐 항목 수를 돌려준다.
     uint32 HandleNotices(Span<const render::RenderNotice> notices) noexcept;
+
+    // 준비가 끝난 새 판을 모두 항목으로 옮기고 그 id를 changed 뒤에 붙인다. 옛 판의 handle과
+    // lease는 놓기 대기 줄에 넣는다. 넣은 수를 돌려준다. 할당에 실패하면 Error를 남기고 남은 것은
+    // 다음 호출에 옮긴다.
+    uint32 PublishNext(Array<AssetId>& changed) noexcept;
+    // 놓기 대기 줄의 앞 count개를 놓는다(handle Retire → lease). 옛 handle을 실은 마지막 packet이
+    // 렌더 lane에서 끝난 뒤에 부른다.
+    void ReleaseRetired(uint32 count) noexcept;
+    // 준비 중인 새 판 수와, 바로 옮길 수 있는 새 판이 있는지다.
+    uint32 NextCount() const noexcept;
+    bool HasReadyNext() const noexcept;
+
+    // 놓기 대기 줄의 길이다(시험·진단).
+    uint32 RetiredCount() const noexcept {
+        return static_cast<uint32>(retired_.Size());
+    }
 
     // texture 항목의 표시 값을 out에 쓴다. 항목이 없으면 false다(out은 그대로).
     bool Find(AssetId texture, TextureRenderInfo& out) const noexcept;
@@ -115,20 +140,44 @@ private:
         }
     };
 
-    struct Entry {
-        // 준비 callback이 항목을 알아보는 순번이다(같은 id를 놓았다 다시 요청하면 바뀐다).
+    // 텍스처 한 판의 자원이다.
+    struct Version {
+        // 준비 callback이 판을 알아보는 순번이다(같은 id를 놓았다 다시 요청하면 바뀐다).
         uint64 serial = 0;
-        uint32 users = 0;
         LoadTicket ticket;
         AssetLease lease;
         TextureRenderInfo info;
     };
 
+    struct Entry {
+        uint32 users = 0;
+        // 마지막으로 요청한 판이다.
+        AssetVersionWatch watch;
+        // 마지막으로 요청한 새 판이 실패해 버려졌다(다음 바꾸기가 끝나면 다시 요청한다).
+        bool nextFailed = false;
+        Version current;
+        // 준비하는 새 판이다(없으면 null).
+        UniquePtr<Version> next;
+    };
+
+    // 놓기를 기다리는 옛 판이다.
+    struct Retired {
+        AssetId texture{};
+        Version version;
+    };
+
+    // 에셋을 요청하고 준비 callback을 건다(version은 옮겨도 된다 — callback은 순번으로 찾는다).
+    Result<void> Request(AssetId texture, Version& version) noexcept;
     void OnReady(AssetId texture, uint64 serial, Result<AssetLease> lease) noexcept;
-    void Upload(AssetId texture, Entry& entry) noexcept;
-    void Fail(AssetId texture, Entry& entry, ErrorCode error,
-              render::CookedTextureIssue issue) noexcept;
-    void RetireHandle(AssetId texture, Entry& entry) noexcept;
+    // 판 번호가 바뀌었으면 새 판을 만든다(준비하던 새 판은 버린다).
+    void StartNext(AssetId texture, Entry& entry) noexcept;
+    void DropNext(AssetId texture, Entry& entry) noexcept;
+    void Upload(AssetId texture, const Entry& entry, Version& version) noexcept;
+    // Failed로 바꾸고 알린다(첫 판은 Warning, 새 판은 Error).
+    void Fail(AssetId texture, const Entry& entry, Version& version, ErrorCode error,
+              render::CookedTextureIssue issue, const char* reason) noexcept;
+    void RetireHandle(AssetId texture, Version& version) noexcept;
+    static bool IsPublishable(const Version& version) noexcept;
 
     static uint64 HandleKey(render::RenderHandle handle) noexcept {
         return (static_cast<uint64>(handle.slot.index) << 32) | handle.slot.generation;
@@ -141,6 +190,8 @@ private:
     HashMap<AssetId, Entry, AssetIdHash> entries_;
     // 캐시 handle → 항목 id다(통지 대조).
     HashMap<uint64, AssetId> handles_;
+    // 놓기를 기다리는 옛 판이다(바뀐 순서).
+    Array<Retired> retired_;
     uint64 nextSerial_ = 1;
     bool shutDown_ = false;
 };

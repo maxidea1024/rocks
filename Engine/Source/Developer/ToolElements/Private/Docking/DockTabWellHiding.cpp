@@ -34,6 +34,26 @@ constexpr TextLiteral HideTabsToolTip =
 constexpr TextLiteral ShowTabsText =
     Loc("ToolElements.DockTab.ShowTabs", "Show Tabs",
         {.note = "Tooltip of the small triangle that shows hidden tab headers again."});
+// 사이드바 항목이다(UE SDockingTabStack MoveToSidebar, STabSidebar AutoHideTab·CloseTab).
+constexpr TextLiteral DockToSidebarText = Loc(
+    "ToolElements.DockTab.DockToSidebar", "Dock to Sidebar", {.note = "Tab context menu entry."});
+constexpr TextLiteral DockToSidebarToolTip =
+    Loc("ToolElements.DockTab.DockToSidebarToolTip",
+        "Moves this tab to a sidebar drawer on the side of the window closest to the tab.\nThe tab "
+        "can be opened from the drawer and will automatically close again when clicking off it.");
+constexpr TextLiteral UndockFromSidebarText =
+    Loc("ToolElements.DockTab.UndockFromSidebar", "Undock from Sidebar",
+        {.note = "Context menu entry of a tab in the sidebar."});
+constexpr TextLiteral UndockFromSidebarToolTip = Loc(
+    "ToolElements.DockTab.UndockFromSidebarToolTip",
+    "Moves this tab out of the sidebar and back to a full tab where it previously was before it "
+    "was added to the sidebar.");
+constexpr TextLiteral CloseSidebarTabText =
+    Loc("ToolElements.DockTab.CloseSidebarTab", "Close Tab",
+        {.note = "Context menu entry of a tab in the sidebar."});
+constexpr TextLiteral CloseSidebarTabToolTip =
+    Loc("ToolElements.DockTab.CloseSidebarTabToolTip",
+        "Close this tab, removing it from the sidebar and its parent tab well.");
 
 // 바탕 없이 아이콘만 Primary 계열 색으로 그리는 단추다(UE Docking.UnhideTabwellButton — 보통
 // Primary, 올림 PrimaryHover, 눌림 PrimaryPress, 여백 0).
@@ -53,16 +73,7 @@ ButtonStyle MakeUnhideTabWellButtonStyle() noexcept {
 } // namespace
 
 SlotHandle DockManager::TopLeftStack() const noexcept {
-    SlotHandle handle = root_;
-    while (const Node* node = nodes_.Find(handle)) {
-        if (node->kind == Kind::Stack) {
-            return handle;
-        }
-
-        handle = node->first;
-    }
-
-    return {};
+    return FirstStackIn(root_);
 }
 
 bool DockManager::CanHideStack(SlotHandle stack) const noexcept {
@@ -88,18 +99,22 @@ const DockManager::UnhideButton* DockManager::FindUnhideButton(SlotHandle stack)
 
 bool DockManager::CanHideTabWell(StringView id) const noexcept {
     const usize index = FindTab(id);
-    return index != MaxSize && CanHideStack(tabs_[index].stack);
+    return index != MaxSize && tabs_[index].sidebar == DockSidebarSide::None &&
+           CanHideStack(tabs_[index].stack);
 }
 
 bool DockManager::IsTabWellHidden(StringView id) const noexcept {
     const usize index = FindTab(id);
-    const Node* node = index == MaxSize ? nullptr : nodes_.Find(tabs_[index].stack);
+    const Node* node = index == MaxSize || tabs_[index].sidebar != DockSidebarSide::None
+                           ? nullptr
+                           : nodes_.Find(tabs_[index].stack);
     return node && node->hideTabWell;
 }
 
 const Element* DockManager::UnhideTabWellButton(StringView id) const noexcept {
     const usize index = FindTab(id);
-    const UnhideButton* unhide = index == MaxSize || tabs_[index].stack.IsNull()
+    const UnhideButton* unhide = index == MaxSize || tabs_[index].stack.IsNull() ||
+                                         tabs_[index].sidebar != DockSidebarSide::None
                                      ? nullptr
                                      : FindUnhideButton(tabs_[index].stack);
     return unhide ? unhide->button.Get() : nullptr;
@@ -125,7 +140,7 @@ Result<void> DockManager::SetHideTabWell(StringView id, bool hide) noexcept {
     }
 
     const SlotHandle stack = tabs_[index].stack;
-    if (hide && !CanHideStack(stack)) {
+    if (hide && !CanHideTabWell(id)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -347,10 +362,13 @@ Result<SharedPtr<Element>> DockManager::MakeTabContextMenu() noexcept {
         return Result<SharedPtr<Element>>::Failure(context.Error());
     }
 
+    if (SidebarSide(contextTab_.View()) != DockSidebarSide::None) {
+        return MakeSidebarContextMenu(context.Value());
+    }
+
     // 숨길 수 있는지는 열 때 정한다(메뉴가 열린 동안 배치는 바뀌지 않는다). Fixed 영역도 숨길 수
     // 있다 — 숨김은 배치 변경이 아니다.
-    const usize index = FindTab(contextTab_.View());
-    const bool canHide = index != MaxSize && CanHideStack(tabs_[index].stack);
+    const bool canHide = CanHideTabWell(contextTab_.View());
     MenuBuilder menu(context.Value(), contextAnchor_.Get());
     menu.BeginSection(TabOptionsHeading);
     menu.AddEntry(
@@ -364,6 +382,58 @@ Result<SharedPtr<Element>> DockManager::MakeTabContextMenu() noexcept {
          }),
          .canExecute = Delegate<bool()>::CreateLambda([canHide]() noexcept { return canHide; }),
          .toolTip = HideTabsToolTip});
+    AddDockToSidebarEntry(menu);
+    auto panel = menu.MakePanel();
+    if (!panel) {
+        return Result<SharedPtr<Element>>::Failure(panel.Error());
+    }
+
+    return Result<SharedPtr<Element>>::Success(panel.Value());
+}
+
+void DockManager::AddDockToSidebarEntry(MenuBuilder& menu) noexcept {
+    const usize index = FindTab(contextTab_.View());
+    if (index == MaxSize || tabMode_ == DockTabMode::Fixed ||
+        tabs_[index].role == DockRole::Major) {
+        return;
+    }
+
+    const bool canDock = CanDockToSidebar(contextTab_.View());
+    menu.AddEntry(
+        DockToSidebarText,
+        {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
+             if (auto docked = DockToSidebar(contextTab_.View()); !docked) {
+                 Log::Warning(LogDockTabWell,
+                              "Tab '{Tab}' could not be docked to the sidebar: {Error}",
+                              contextTab_.View(), ErrorCodeName(docked.Error()));
+             }
+         }),
+         .canExecute = Delegate<bool()>::CreateLambda([canDock]() noexcept { return canDock; }),
+         .toolTip = DockToSidebarToolTip});
+}
+
+Result<SharedPtr<Element>>
+DockManager::MakeSidebarContextMenu(const SharedPtr<MenuContext>& context) noexcept {
+    const usize index = FindTab(contextTab_.View());
+    MenuBuilder menu(context, contextAnchor_.Get());
+    menu.BeginSection(TabOptionsHeading);
+    menu.AddEntry(UndockFromSidebarText,
+                  {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
+                       if (auto undocked = UndockFromSidebar(contextTab_.View()); !undocked) {
+                           Log::Warning(
+                               LogDockTabWell,
+                               "Tab '{Tab}' could not be undocked from the sidebar: {Error}",
+                               contextTab_.View(), ErrorCodeName(undocked.Error()));
+                       }
+                   }),
+                   .toolTip = UndockFromSidebarToolTip});
+    if (index != MaxSize && tabs_[index].closable) {
+        menu.AddEntry(CloseSidebarTabText,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [this]() noexcept { RequestCloseTab(contextTab_.View()); }),
+                       .toolTip = CloseSidebarTabToolTip});
+    }
+
     auto panel = menu.MakePanel();
     if (!panel) {
         return Result<SharedPtr<Element>>::Failure(panel.Error());

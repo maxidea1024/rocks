@@ -12,6 +12,11 @@
 
 namespace rocks::editor {
 
+namespace detail {
+class ActorVisibilityStep;
+class CurrentFolderStep;
+} // namespace detail
+
 // 편집 World 하나의 문서다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.3절). World는
 // 빌리고(문서보다 오래 산다) 그 Registry의 RegistryEditing을 소유한다. 대상은 World Registry의 살아
 // 있는 객체다(Actor·Component는 파괴 대기가 아니어야 한다). 모든 대상은 배치 인스턴스다.
@@ -111,7 +116,35 @@ public:
         return this;
     }
 
+    // Actor 임시 숨김이 바뀔 때마다 1 오른다(명령·undo·redo — Docs/Design/RocksStrata 44.4.2절 3).
+    // 숨김은 문서 내용이 아니라 Revision은 그대로다. 구독자는
+    // DocumentListener::OnVisibilityChanged를 받는다.
+    uint64 VisibilityRevision() const noexcept {
+        return visibilityRevision_;
+    }
+
+    // 새 Actor를 놓을 폴더의 id다(Docs/Design/RocksStrata 46.6절 — UE Actor Editor Context의
+    // 폴더). 영이면 없다. ActorFolders::SetCurrent가 바꾸고, 저장하지 않으며, 문서와 함께 사라진다.
+    // 폴더가 그 뒤 지워졌을 수 있으므로 쓰는 쪽은 ActorFolders::Current로 읽는다.
+    const Guid& CurrentFolder() const noexcept {
+        return currentFolder_;
+    }
+
 private:
+    // 숨김 기록이 적용될 때 부른다.
+    friend class detail::ActorVisibilityStep;
+    friend class detail::CurrentFolderStep;
+
+    void AssignCurrentFolder(const Guid& folder) noexcept {
+        currentFolder_ = folder;
+        NotifyCurrentFolderChanged();
+    }
+
+    void NoteVisibilityChanged() noexcept {
+        ++visibilityRevision_;
+        NotifyVisibilityChanged();
+    }
+
     // PackageDirtyTracker(19.5절): object부터 Outer(Actor는 소속 Level)를 따라 처음 만나는 이 World
     // Level의 레벨 패키지다. 빈 AssetId(패키지 없는 Level)·Level 밖 객체는 거짓.
     bool PackageOf(ObjectHandle object, AssetId& package) const noexcept override;
@@ -139,6 +172,8 @@ private:
     WorldInheritedTextHook inheritedTextHook_{};
     // 저장 전 hook을 부르는 중인지다(같은 문서 저장 재진입 Busy).
     bool saving_ = false;
+    uint64 visibilityRevision_ = 0;
+    Guid currentFolder_{};
 };
 
 } // namespace rocks::editor

@@ -4,6 +4,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <GraphView/GraphAdvancedArrowState.h>
+#include <GraphView/GraphHit.h>
 #include <GraphView/GraphNodeContent.h>
 #include <GraphView/GraphNodeLayout.h>
 #include <GraphView/GraphNodeStyle.h>
@@ -20,6 +21,7 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class GraphNodeBoundsSink;
 class GraphPinValueEditor;
 class GraphPinValueSink;
 
@@ -101,6 +103,36 @@ public:
     void ClearPinDimming() noexcept;
     bool PinDimmed(nodegraph::PinDirection direction, usize index) const noexcept;
 
+    // 포인터가 올라간 핀과 표시한 핀이다(11.4.15절 GD-V129 — 바탕을 칠한다). 이 노드의 핀이 아니면
+    // 그리지 않는다. 내용을 다시 채워도 남고, 핀이 사라지면 그리지 않는다. 재경유 점은 두 핀 가운데
+    // 어느 쪽이든 점에 칠한다.
+    //
+    // 사용 예:
+    //   element->SetPinCues(hovered, {});
+    void SetPinCues(const Optional<GraphPinRef>& hovered,
+                    const Optional<GraphPinRef>& marked) noexcept;
+
+    const Optional<GraphPinRef>& HoveredPinCue() const noexcept {
+        return hoveredPinCue_;
+    }
+
+    const Optional<GraphPinRef>& MarkedPinCue() const noexcept {
+        return markedPinCue_;
+    }
+
+    // 재경유 점의 색을 정한다(11.4.15절 GD-V122 — 캔버스가 사슬을 거슬러 정한다). inactive면 쓰이지
+    // 않는 핀 색으로 그린다. 내용을 다시 채우면(SetContent) 출력 핀 색으로 돌아간다. 재경유 점이
+    // 아니면 그리기에 쓰이지 않는다. 같으면 아무것도 하지 않는다.
+    //
+    // 사용 예:
+    //   element->SetRerouteColor(source.color, source.inactive);
+    void SetRerouteColor(LinearColor color, bool inactive) noexcept;
+
+    // 지금 그리는 재경유 점의 색이다(시험·진단).
+    LinearColor RerouteColor() const noexcept {
+        return rerouteInactive_ ? style_.inactivePinColor : rerouteColor_;
+    }
+
     const GraphNodeContent& Content() const noexcept {
         return content_;
     }
@@ -108,6 +140,9 @@ public:
     // 핀 값 편집기의 반영 곳(캔버스 — null이면 편집기를 끈다)과 글 칸 clipboard다. 다음
     // SetContent부터 쓴다. sink는 이 Element보다 오래 살아야 한다.
     void SetPinValueHost(GraphPinValueSink* sink, ui::Platform platform) noexcept;
+    // 값 편집기를 보이거나 숨긴다(크기는 그대로다 — 11.4.16절 GD-V135). 숨은 편집기는 초점을 받지
+    // 않는다. 초점 있는 칸은 숨기기 전에 FlushPinValueEdits로 확정한다. 내용을 다시 채워도 남는다.
+    void SetEditorsShown(bool shown) noexcept;
     // index번째 입력 핀의 값 편집기다(없으면 null — 시험·진단).
     ui::Element* PinValueEditorAt(usize index) const noexcept;
     // 초점 있는 값 편집기 칸을 확정한다(초점을 캔버스로 돌린다).
@@ -137,8 +172,14 @@ public:
         return detail_;
     }
 
-    // 노드 상자 위로 그리는 높이다(보이는 말풍선 — 노드 층이 화면 밖 판정에 더한다, 그래프 단위).
-    float TopOverhang() const noexcept;
+    // 노드 상자 밖으로 그리는 폭이다(위는 보이는 말풍선, 옆과 아래는 말풍선·재경유 점의 오류 줄이
+    // 넘치는 만큼 — 노드 층이 화면 밖 판정에 더한다, 그래프 단위). 말풍선은 숨는 상세 등급에서도
+    // 센다(11.4.16절 GD-V133 — 배율이 상자를 바꾸지 않는다).
+    GraphMargin PaintOverhang() const noexcept;
+
+    // 자리를 바꾸거나 다시 측정할 때마다 알릴 곳이다(노드 층 — 11.4.16절 GD-V133, null이면 알리지
+    // 않는다). key는 그대로 돌려준다. sink는 이 Element보다 오래 살거나 먼저 null로 바꿔야 한다.
+    void SetBoundsSink(GraphNodeBoundsSink* sink, uint32 key) noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -152,7 +193,12 @@ private:
     Result<void> ReconcileEditors() noexcept;
     void RemoveEditor(GraphPinValueEditor& editor) noexcept;
     void ApplyDetail() noexcept;
+    void ApplyEditorsShown() noexcept;
+    // 말풍선이 켜져 있는지다(상세 등급은 보지 않는다).
+    bool HasBubble() const noexcept;
     bool BubbleShown() const noexcept;
+    // 배치를 정하고 노드 크기를 돌려준다(실패는 Warning과 크기 0).
+    Vec2 MeasureLayout() const noexcept;
     // 오류 줄이 경고(노랑) 모양인지다 — 핀 목록 문제 없이 오류 아닌 진단 표지만 있을 때다(GD-V34).
     bool IssueIsWarning() const noexcept;
     Vec2 LabelSize(const SharedPtr<ui::TextLabel>& label) const noexcept;
@@ -160,6 +206,18 @@ private:
     Result<void> PaintPin(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
                           const GraphNodePinContent& pin, const GraphPinRowLayout& row,
                           bool dimmed) const noexcept;
+    Result<void> PaintPinIcon(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                              nodegraph::PinKind kind, bool connected, LinearColor base,
+                              const Box2<float>& icon, bool dimmed) const noexcept;
+    // 올라간 핀과 표시한 핀의 바탕이다(핀 그림보다 먼저 그린다).
+    Result<void> PaintPinCues(ui::PaintList& list, int32 layer,
+                              const ui::Geometry& geometry) const noexcept;
+    // 재경유 점이다. 한쪽 핀이라도 연결이 있으면 채운 그림이고, 두 핀이 다 흐릴 때만 흐리다.
+    Result<void> PaintReroute(ui::PaintList& list, int32 layer,
+                              const ui::Geometry& geometry) const noexcept;
+    // 오류 줄 바탕과 앞 아이콘이다(글자는 자식 레이블이다).
+    Result<void> PaintIssueRow(ui::PaintList& list, int32 layer,
+                               const ui::Geometry& geometry) const noexcept;
     // 흐림 표의 칸 번호다(입력 다음 출력 — 범위 밖이면 비었다).
     Optional<usize> PinDimSlot(nodegraph::PinDirection direction, usize index) const noexcept;
 
@@ -173,6 +231,10 @@ private:
     GraphAdvancedArrowState arrowState_ = GraphAdvancedArrowState::Normal;
     // 흐린 핀 표다(입력 다음 출력 — 처음 흐릴 때 핀 수만큼 늘린다).
     Array<bool> pinDims_;
+    Optional<GraphPinRef> hoveredPinCue_;
+    Optional<GraphPinRef> markedPinCue_;
+    LinearColor rerouteColor_;
+    bool rerouteInactive_ = false;
     uint64 fillRevision_ = 0;
     Vec2 graphPosition_{};
     // 측정 때 정한 배치다(ComputeDesiredSize가 const라 mutable).
@@ -185,8 +247,11 @@ private:
     SharedPtr<ui::TextLabel> bubbleLabel_;
     // 입력 핀 줄마다의 값 편집기다(없으면 빈 칸 — 입력 핀 수만큼).
     Array<SharedPtr<GraphPinValueEditor>> editors_;
+    bool editorsShown_ = true;
     GraphPinValueSink* pinValueSink_ = nullptr;
     ui::Platform platform_{};
+    GraphNodeBoundsSink* boundsSink_ = nullptr;
+    uint32 boundsKey_ = 0;
 };
 
 } // namespace rocks::editor

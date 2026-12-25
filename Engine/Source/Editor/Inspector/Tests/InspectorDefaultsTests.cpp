@@ -1,5 +1,6 @@
 #include "InspectorTestFixture.h"
 
+#include <Base/Compiler.h>
 #include <Core/Text/StringView.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
@@ -317,6 +318,46 @@ TEST(InspectorDefaults_Provider) {
     REQUIRE(grid.SetViewOptions({.showOnlyModified = true}).IsOk());
     CHECK(grid.IsItemVisible(speed));
     CHECK(!grid.IsItemVisible(brightness));
+}
+
+// 대상이 준 기준이 보기의 기준보다 먼저고(MaterialEditor 7.3절 4), 행을 다시 지어도 남으며, 다음
+// 대상에는 남지 않는다.
+TEST(InspectorDefaults_TargetProvider) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    fixture.WithProbe(probe, [](InspectorProbeComponent& value) noexcept { value.speed = 7; });
+
+    FakeDefaults viewDefaults(fixture);
+    FakeDefaults targetDefaults(fixture);
+    InspectorSource source(fixture.allocator);
+    source.SetDefaultsProvider(&viewDefaults);
+    const ObjectHandle one[] = {probe};
+    editor::InspectorTargets targets = fixture.Targets(one);
+    targets.defaults = &targetDefaults;
+    REQUIRE(source.SetTargets(targets).IsOk());
+    const FieldSchema* speed = source.Handle(source.FindKey(SpeedRow)).Field();
+    REQUIRE(speed != nullptr);
+    viewDefaults.speed = speed;
+    targetDefaults.speed = speed;
+    targetDefaults.differ = true;
+    source.ReadValues();
+    CHECK(Differs(source, SpeedRow));
+
+    REQUIRE(source.Rebuild().IsOk());
+    CHECK(Differs(source, SpeedRow));
+    source.OnResetToDefault(source.FindKey(SpeedRow));
+    CHECK(targetDefaults.resets == 1u && viewDefaults.resets == 0u);
+    CHECK(Speed(fixture, probe) == 3);
+
+    // 기준을 주지 않은 대상은 보기의 기준이다.
+    targetDefaults.differ = true;
+    REQUIRE(source.SetTargets(fixture.Targets(one)).IsOk());
+    CHECK(!Differs(source, SpeedRow));
+    viewDefaults.differ = true;
+    source.ReadValues();
+    CHECK(Differs(source, SpeedRow));
 }
 
 TEST(InspectorDefaults_CopyPaste) {

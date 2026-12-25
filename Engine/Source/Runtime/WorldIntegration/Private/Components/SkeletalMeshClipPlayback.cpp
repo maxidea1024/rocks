@@ -211,11 +211,15 @@ Result<void> SkeletalMeshComponent::OverrideAnimationData(const SoftObjectRef<An
     Change(initialBlendInput_, Vec2());
     // UE: SetAnimationMode(AnimationSingleNode) 뒤 TickAnimation(0)·RefreshBoneTransforms.
     SetAnimationMode(rocks::AnimationMode::AnimationSingleNode);
+    RefreshBoneTransforms();
+    return Result<void>::Success();
+}
+
+void SkeletalMeshComponent::RefreshBoneTransforms() noexcept {
     if (singleNodeActive_ && LeaderPoseComponent().IsNull()) {
         EvaluateAnimationPose();
+        RefreshMorphTargets();
     }
-
-    return Result<void>::Success();
 }
 
 void SkeletalMeshComponent::ClampClipTime() noexcept {

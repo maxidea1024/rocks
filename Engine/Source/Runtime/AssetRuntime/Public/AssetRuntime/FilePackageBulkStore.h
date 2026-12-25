@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/BulkRetention.h>
 #include <AssetRuntime/BulkStore.h>
+#include <AssetRuntime/PackageBulkFile.h>
 #include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Core/Containers/Array.h>
@@ -219,6 +220,12 @@ public:
     // ref가 가리키는 현재 파일 entry의 id다(메모리에만 있으면 0 — 진단용). 오류: 없는 id NotFound.
     Result<uint32> FileBulkId(const BulkDataRef& ref) const noexcept;
 
+    // ref가 가리키는 파일 안의 자리를 out에 쓰고 참이다. 메모리에만 있으면(저장하지 않은 bulk,
+    // 파일과의 연결 없음, 실행 취소용으로 남긴 것) 거짓이고 out은 그대로다 — Read로 읽는다. 큰
+    // bulk를 다른 스레드에서 읽을 때 쓴다(ReadPackageBulkFile). 오류: 없는 id NotFound, 크기·해시가
+    // 다른 ref TypeMismatch, 빈 ref InvalidArgument, 할당 실패.
+    Result<bool> LocateFile(const BulkDataRef& ref, PackageBulkFile& out) const noexcept;
+
     // 아직 읽지 않은 파일 entry 수다(Detach가 읽을 것 — 파일이 사라지거나 바뀐 패키지의 저장 판정,
     // Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.6절). 연결이 없으면 0이다.
     usize UnloadedCount() const noexcept;
@@ -240,7 +247,7 @@ public:
 private:
     struct Slot;
 
-    Result<Slot*> FindSlot(const BulkDataRef& ref) noexcept;
+    Result<Slot*> FindSlot(const BulkDataRef& ref) const noexcept;
     Result<void> Load(Slot& slot, AssetDiagnostic* failure) noexcept;
     // 파일 entry slot의 저장 byte를 파일에서 out으로 읽는다(CRC는 보지 않는다).
     Result<void> ReadStored(const Slot& slot, Array<uint8>& out,

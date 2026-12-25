@@ -8,9 +8,6 @@
     "AssetEditor.Preview.Preparing": {
       "source": "Preparing preview..."
     },
-    "AssetEditor.Preview.Unavailable": {
-      "source": "The preview is not available"
-    },
     "EditorViewport.Commands.Back": {
       "source": "Back"
     },

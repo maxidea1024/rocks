@@ -26,7 +26,7 @@ public:
     RenderSceneCaches(Allocator& allocator, AssetManager& manager, render::RenderLane& lane,
                       TextureRenderCache& textures) noexcept;
 
-    Result<void> AcquireMesh(const RenderMeshKey& mesh) noexcept override;
+    Result<void> AcquireMesh(const RenderMeshKey& mesh, const AssetLease* held) noexcept override;
     void ReleaseMesh(const RenderMeshKey& mesh) noexcept override;
     bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept override;
     Result<void> AcquireMaterial(AssetId material) noexcept override;
@@ -41,6 +41,10 @@ public:
                                  SparseVolumeTextureRenderInfo& out) const noexcept override;
     void NoteSparseVolumeTextureAddSent(AssetId svt) noexcept override;
     void NoteSparseVolumeTextureAddUnsent(AssetId svt) noexcept override;
+    void PublishNext(MaterialNextJudge judge, void* context,
+                     RenderResourceSwap& out) noexcept override;
+    void ReleaseRetired(const RenderResourceRetired& count) noexcept override;
+    bool HasReadyNext() const noexcept override;
 
     // 메시 버퍼 통지를 넘긴다(바뀐 항목 수).
     uint32 HandleNotices(Span<const render::RenderNotice> notices) noexcept;

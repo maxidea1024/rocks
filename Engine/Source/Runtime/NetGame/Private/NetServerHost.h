@@ -1,6 +1,9 @@
 #pragma once
 
+#include "NetWorldReplication.h"
+
 #include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <NetGame/NetHostTypes.h>
 #include <NetGame/NetPlayer.h>
@@ -27,10 +30,14 @@ public:
     NetServerHost(const NetServerHost&) = delete;
     NetServerHost& operator=(const NetServerHost&) = delete;
 
-    // 첫 World면 듣기 시작하고, 다음부터는 접속자에게 알릴 월드를 바꾼다. 오류:
-    // NetSessionServer::TryInitialize·TrySetWorld의 것, 고정 스텝이 tick rate로 맞지 않으면
-    // InvalidArgument, 확인하지 않는 서버가 금지됐으면 PermissionDenied.
+    // 첫 World면 듣기 시작하고, 다음부터는 접속자에게 알릴 월드를 바꾼다. World의 복제를 연다.
+    // 오류: NetSessionServer::TryInitialize·TrySetWorld와 NetWorldReplication::TryOpen의 것, 고정
+    // 스텝이 tick rate로 맞지 않으면 InvalidArgument, 확인하지 않는 서버가 금지됐으면
+    // PermissionDenied.
     Result<void> TryOpenWorld(World& world, const MapDesc& map) noexcept;
+
+    // World가 끝나기 시작한다. 복제를 없앤다. 부르지 않으면 CloseWorld가 한다.
+    void EndWorld() noexcept;
 
     // 접속자를 모두 내보내고 World를 놓는다. World는 이미 끝났다.
     void CloseWorld(GameInstance& game, World& world) noexcept;
@@ -55,10 +62,21 @@ public:
         return index < players_.Size() ? players_[index].player.Handle() : ObjectHandle{};
     }
 
+    // World가 없거나 끝나고 있으면 null이다.
+    NetWorldReplication* Replication() noexcept {
+        return replication_.Get();
+    }
+
+    // 세션 연결의 복제 연결 번호다. 없으면 0이다.
+    uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
+
 private:
     struct Entry {
         RootRef<NetPlayer> player;
+        // 세션의 번호다.
         uint32 connectionId = 0;
+        // 복제의 연결 번호다. 0이면 아직 없다.
+        uint32 link = 0;
         // 연결이 닫혔다. 로그아웃은 다음에 객체를 파괴할 수 있을 때 한다.
         bool left = false;
     };
@@ -67,9 +85,17 @@ private:
     void DescribeServer(NetServerStatus& status) noexcept override;
     void OnPlayerReady(NetSessionPlayer& player) noexcept override;
     void OnPlayerLeft(NetSessionPlayer& player) noexcept override;
+    bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept override;
+    void OnMessageDelivered(NetSessionPlayer& player, uint32 sequence) noexcept override;
+    void OnPacketFate(NetSessionPlayer& player, const NetPacketFate& fate) noexcept override;
 
     Result<void> TryListen(World& world, const MapDesc& map) noexcept;
+    Result<void> TryOpenReplication(World& world) noexcept;
     Result<void> LoginPlayer(NetSessionPlayer& player) noexcept;
+    // World의 바뀐 상태를 읽어 보낼 수 있게 한다.
+    void Replicate() noexcept;
+    // 복제에 그 사람의 PlayerController와 Pawn을 알린다.
+    void SyncPlayer(const Entry& entry) noexcept;
     void RemoveEntry(ObjectHandle player) noexcept;
     void RemoveLeftPlayers(GameInstance& game) noexcept;
     void HandleSocketFailure(ErrorCode error) noexcept;
@@ -81,6 +107,8 @@ private:
     NetSessionServer session_;
     // 로그인하는 중인 사람까지다.
     Array<Entry> players_{NetAllocator()};
+    // World가 끝나기 시작할 때까지다.
+    UniquePtr<NetWorldReplication> replication_;
     World* world_ = nullptr;
     // 세션이 콜백을 부르는 동안만 있다.
     GameInstance* game_ = nullptr;

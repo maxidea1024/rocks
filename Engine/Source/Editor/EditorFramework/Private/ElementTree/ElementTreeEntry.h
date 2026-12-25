@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Memory/SharedPtr.h>
 #include <UiCore/Element.h>
 #include <UiCore/ElementType.h>
@@ -7,7 +8,7 @@
 namespace rocks::editor {
 
 // 부모가 없는 행(루트)의 부모 자리 표지다.
-inline constexpr uint32 ElementTreeNoParent = 0xFFFFFFFFu;
+inline constexpr uint32 ElementTreeNoParent = NumericLimits<uint32>::Max();
 
 // Element Tree가 뜬 행 하나다(Docs/Design/RocksStrata 28장 28.5절 7 — UE FWidgetReflectorNodeBase).
 // 뜬 때의 값이라 요소가 바뀌어도 다시 뜨기 전까지 그대로다. element는 약한 참조라 요소가 사라지면

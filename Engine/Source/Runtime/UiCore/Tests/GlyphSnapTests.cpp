@@ -140,6 +140,35 @@ TEST(UiCore_GlyphRunRerastersAtWindowScale) {
     CHECK((box.uvStart == Vec2{0.25f, 0.25f} && box.uvEnd == Vec2{0.75f, 0.75f}));
 }
 
+// 90도 돌린 글자(사이드바 탭의 세로 이름)도 창 픽셀에 맞추고 창 배율로 다시 래스터한다.
+TEST(UiCore_GlyphRunSnapsAndRerastersOnQuarterTurns) {
+    SystemAllocator allocator;
+    ScaledGlyphs resolver;
+    constexpr float Tolerance = 1e-4f;
+    // 아래에서 위로(왼쪽 줄)와 위에서 아래로(오른쪽 줄) 읽는 배율 2 변환이다.
+    constexpr AffineTransform2D Turns[] = {{0, 2, -2, 0, 10.3f, 90.6f}, {0, -2, 2, 0, 50.3f, 4.6f}};
+    for (const AffineTransform2D& turn : Turns) {
+        PaintList list(allocator);
+        const Geometry label = Geometry::Root({100, 20}, turn);
+        const PaintGlyph glyph = MakeSourceGlyph(resolver, {3.3f, 12});
+        REQUIRE(list.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0));
+        CHECK(resolver.lastScale == 2);
+        REQUIRE(list.Boxes().Size() == 1);
+        const PaintBox& box = list.Boxes()[0];
+        const AffineTransform2D& at = box.geometry.render;
+        CHECK(math::Abs(at.tx - math::Round(at.tx)) < Tolerance);
+        CHECK(math::Abs(at.ty - math::Round(at.ty)) < Tolerance);
+        // 창에서 글자 폭 12는 세로, 높이 20은 가로다.
+        CHECK(math::Abs(math::Abs(at.m10) * box.geometry.size.x - 12.0f) < Tolerance);
+        CHECK(math::Abs(math::Abs(at.m01) * box.geometry.size.y - 20.0f) < Tolerance);
+        // 펜의 창 자리를 반올림한 뒤 bearing (2, −16) 화소를 돌려 더한 자리다.
+        const Vec2 pen = turn.Apply({3.3f, 12});
+        const float sign = turn.m10 < 0 ? -1.0f : 1.0f;
+        CHECK(math::Abs(at.tx - (math::Round(pen.x) + sign * 16.0f)) < Tolerance);
+        CHECK(math::Abs(at.ty - (math::Round(pen.y) + sign * 2.0f)) < Tolerance);
+    }
+}
+
 TEST(UiCore_GlyphRunKeepsScaleOneRaster) {
     SystemAllocator allocator;
     PaintList list(allocator);

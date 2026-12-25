@@ -29,6 +29,11 @@ Result<void> LanguageOptionLabelIn(StringView value, StringView uiCulture, Strin
 // 에서 부른다. 오류는 LanguageOptionLabelIn과 같다.
 Result<void> LanguageOptionLabel(StringView value, String& out) noexcept;
 
+// 에디터 언어 칸의 글자다: 빈 값이면 지금 쓰는 UI 언어의 이름(고르는 항목이 없는 빈 값이 실제로
+// 뜻하는 언어 — pseudo 언어는 태그 그대로), 아니면 LanguageOptionLabel이다. 오류는
+// LanguageOptionLabel과 같다.
+Result<void> EditorLanguageLabel(StringView value, String& out) noexcept;
+
 // 두 언어 필드에 필드 공장을 LanguageCellsOwner로 등록한다(모듈 Startup — Shutdown은 패널을 놓은
 // 뒤 UnregisterOwner). 필드마다 따로 등록한다: 실패한 필드는 Warning 하나 뒤 그 칸만 태그 후보
 // 콤보이고 다른 필드는 등록된다. 오류: 마지막으로 실패한 필드의 오류(필드를 찾지 못함 NotFound,

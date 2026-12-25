@@ -212,7 +212,7 @@ Result<void> FilePackageBulkStore::Attach(StringView path, const PackageFingerpr
 }
 
 Result<FilePackageBulkStore::Slot*>
-FilePackageBulkStore::FindSlot(const BulkDataRef& ref) noexcept {
+FilePackageBulkStore::FindSlot(const BulkDataRef& ref) const noexcept {
     if (ref.IsEmpty()) {
         return Result<Slot*>::Failure(ErrorCode::InvalidArgument);
     }
@@ -636,6 +636,29 @@ Result<uint32> FilePackageBulkStore::FileBulkId(const BulkDataRef& ref) const no
     }
 
     return Result<uint32>::Success(slots_[*index]->fileId);
+}
+
+Result<bool> FilePackageBulkStore::LocateFile(const BulkDataRef& ref,
+                                              PackageBulkFile& out) const noexcept {
+    auto slot = FindSlot(ref);
+    if (!slot) {
+        return Result<bool>::Failure(slot.Error());
+    }
+
+    // 실행 취소용으로 남긴 것(hasStored)의 자리는 옛 파일의 것이다.
+    const Slot& found = *slot.Value();
+    if (found.fileId == 0 || found.hasStored || !IsAttached()) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto copied = out.path.TryAssign(path_.View()); !copied) {
+        return Result<bool>::Failure(copied.Error());
+    }
+
+    out.fingerprint = fingerprint_;
+    out.offset = found.fileOffset;
+    out.entry = found.entry;
+    return Result<bool>::Success(true);
 }
 
 } // namespace rocks

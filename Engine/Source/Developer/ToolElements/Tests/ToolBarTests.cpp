@@ -165,6 +165,17 @@ TEST(ToolElements_ToolBarBuilderAppliesSectionsLikeUnreal) {
     CHECK(failed.Error() == ErrorCode::NotFound);
 }
 
+// 칸이 없는 툴바는 바탕 여백도 차지하지 않는다(상태 표시줄의 빈 구획 — RocksStrata 44.4.3 1).
+TEST(ToolElements_EmptyToolBarTakesNoSpace) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    ToolBarBuilder empty(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                         ToolBarKind::Normal);
+    auto made = empty.MakeToolBar();
+    REQUIRE(made && fixture.bench.Make(made.Value()) && fixture.bench.Frame());
+    CHECK(made.Value()->GetDesiredSize().x == 0.0f && made.Value()->GetDesiredSize().y == 0.0f);
+}
+
 TEST(ToolElements_ToolBarCommandButtonsFollowCommandState) {
     ToolBarFixture fixture;
     REQUIRE(fixture.MakeCommands());
@@ -1111,6 +1122,55 @@ TEST(ToolElements_ToolBarRestyleClosesOverflowMenuNextFrame) {
     CHECK(toolbar.IsOverflowing());
 }
 
+// 스타일 이름을 준 툴바는 종류 항목 대신 그 항목을 따르고, 항목이 바뀌면 다시 짓고, 활성 집합에
+// 없는 이름은 종류 항목으로 짓는다(Docs/Design/RocksStrata 44.4.3 1).
+TEST(ToolElements_ToolBarFollowsNamedStyle) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    Allocator& allocator = fixture.bench.allocator;
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(registry);
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core && core->Find<ToolBarStyle>(StatusBarToolBarStyleName));
+    fixture.bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(fixture.bench.app.SetAppStyle(CoreStyleName));
+    const auto frame = [&fixture]() noexcept {
+        fixture.bench.app.BeginFrame();
+        return static_cast<bool>(
+            fixture.bench.app.UpdatePaintCache(Geometry::Root({600.0f, 200.0f}, {}), 1));
+    };
+    const auto make = [&](StringView name) noexcept {
+        ToolBarBuilder builder(allocator, fixture.bench.shaper, fixture.commands,
+                               ToolBarKind::Slim);
+        builder.SetLabelVisibility(false);
+        builder.SetStyleName(name);
+        builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+        return builder.MakeToolBar();
+    };
+    auto named = make(StatusBarToolBarStyleName);
+    auto missing = make("Missing.ToolBarStyle");
+    auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
+    REQUIRE(named && missing && column);
+    REQUIRE(column.Value()->TryAddChild(named.Value()));
+    REQUIRE(column.Value()->TryAddChild(missing.Value()));
+    REQUIRE(fixture.bench.Make(column.Value()));
+    REQUIRE(frame());
+    REQUIRE(frame());
+    REQUIRE(frame());
+    CHECK(named.Value()->Style() == DefaultStatusBarToolBarStyle());
+    // 상태 표시줄 높이에 꼭 맞는다(아이콘 16 + 단추 여백 8 + 바탕 여백 8).
+    CHECK(named.Value()->GetDesiredSize().y == 32.0f);
+    CHECK(missing.Value()->Style() == *core->Find<ToolBarStyle>(SlimToolBarStyleName));
+
+    ToolBarStyle changed = DefaultStatusBarToolBarStyle();
+    changed.backgroundPadding.x += 3;
+    REQUIRE(core->Set<ToolBarStyle>(StatusBarToolBarStyleName, changed));
+    REQUIRE(frame());
+    REQUIRE(frame());
+    CHECK(named.Value()->Style() == changed);
+    CHECK(missing.Value()->Style() == *core->Find<ToolBarStyle>(SlimToolBarStyleName));
+}
+
 // 칸 스타일 이름은 그 블록 칸만 바꾸고(구분선은 툴바 스타일), 못 찾은 이름은 툴바 스타일로 짓고,
 // 스타일 집합의 그 이름이 바뀌면 다음 프레임에 칸을 다시 짓는다(Docs/Design/RocksStrata 44.4.1 1).
 TEST(ToolElements_ToolBarBlockStyleAppliesToItsCell) {
@@ -1214,6 +1274,7 @@ TEST(ToolElements_ToolBarOverlayAndComboEnabled) {
                        .overlayIcon = icons::Check,
                        .overlayColor = green});
     builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.SetNextBlockDownArrow(false);
     builder.AddComboButton(Invariant("More"), icons::Ellipsis, comboFill(), Invariant("More tip"),
                            comboCanExecute());
     ToolBarBuilder solo(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
@@ -1250,6 +1311,8 @@ TEST(ToolElements_ToolBarOverlayAndComboEnabled) {
     // 겹침은 그 블록 하나만이다.
     CHECK(toolbar.BlockAt(2)->overlayIcon == icons::Check);
     CHECK(toolbar.BlockAt(3)->overlayIcon == VectorImageKey{});
+    // SetNextBlockDownArrow(false)도 다음 블록 하나만이다.
+    CHECK(toolbar.BlockAt(0)->downArrow && !toolbar.BlockAt(4)->downArrow);
     CHECK(toolbar.BlockAt(4)->overlayIcon == VectorImageKey{});
     REQUIRE(soloBar.Value()->BlockCount() == 1 && !soloBar.Value()->IsOverflowing());
     auto* combo = ElementCast<ToolBarComboButton>(soloBar.Value()->BlockElement(0));

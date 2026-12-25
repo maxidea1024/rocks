@@ -1,0 +1,38 @@
+// Asset refresh self-test material (Docs/Design/RocksStrata section 49.7): one saturated Unlit color
+// (red), so the gray engine default material cannot hide between the two test materials. Editor-only
+// content under /Engine/Editor (never cooked). The blue node has no edge: the unsaved edits check
+// (section 50.6) moves the EmissiveColor edge to it.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0c49-0000-000000000001",
+    "graphs": [
+      {
+        "id": "00000000-0000-0c49-0000-000000000001",
+        "role": "Main",
+        "nodes": [
+          {"id": "00000000-0000-0c49-0001-000000000001", "type": "Material.Output", "typeVersion": 1, "layout": {"x": 0.0, "y": 0.0}},
+          {"id": "00000000-0000-0c49-0001-000000000002", "type": "Material.SurfaceUnlit", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0}},
+          {"id": "00000000-0000-0c49-0001-000000000003", "type": "Material.Constant3", "typeVersion": 1, "layout": {"x": -560.0, "y": 0.0},
+           "properties": {"type": "Constant3Properties", "value": {"constant": {"r": 1.0, "g": 0.02, "b": 0.02, "a": 1.0}}}},
+          {"id": "00000000-0000-0c49-0001-000000000004", "type": "Material.Constant3", "typeVersion": 1, "layout": {"x": -560.0, "y": 200.0},
+           "properties": {"type": "Constant3Properties", "value": {"constant": {"r": 0.02, "g": 0.02, "b": 1.0, "a": 1.0}}}}
+        ],
+        "edges": [
+          {"from": ["00000000-0000-0c49-0001-000000000002", "Result"], "to": ["00000000-0000-0c49-0001-000000000001", "Surface"]},
+          {"from": ["00000000-0000-0c49-0001-000000000003", "Result"], "to": ["00000000-0000-0c49-0001-000000000002", "EmissiveColor"]}
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

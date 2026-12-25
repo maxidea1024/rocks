@@ -4,49 +4,113 @@
   "culture": "en",
   "domain": "EngineAudio",
   "texts": {
+    "09012517-ed40-3155-3b30-0270e57ea8e2": {
+      "source": "Buses",
+      "context": "Category Buses"
+    },
     "094c086b-8f38-e283-407c-b4f4e9b1cfb2": {
       "source": "Always Play",
       "context": "rocks::AudioComponent::alwaysPlay DisplayName"
+    },
+    "0a2e92ea-9943-378d-f62b-d051724036a6": {
+      "source": "Fading In",
+      "context": "rocks::AudioPlayState::FadingIn DisplayName"
+    },
+    "0b53ce4b-97a6-0ebb-ffed-b9fec1fd8f65": {
+      "source": "Volume (Max)",
+      "context": "rocks::AudioComponent::volumeRandomMax DisplayName"
+    },
+    "0bc4e104-e7c3-916d-b2e3-ea922e1613f1": {
+      "source": "Wave Table Bank",
+      "context": "rocks::SoundGraphParameterType::WaveTableBank DisplayName"
     },
     "0ee62e77-68ba-47c4-ea09-f66cdcbd8f34": {
       "source": "Override Priority",
       "context": "rocks::AudioComponent::overridePriority DisplayName"
     },
+    "0f3adcbb-a756-7d2a-c29e-11f479b100ae": {
+      "source": "How the pitch modulators combine with those of the sound.",
+      "context": "rocks::ComponentModulationSettings::pitchRouting Help"
+    },
+    "0fe756a6-4f96-f847-a029-5a7cf998559a": {
+      "source": "Stopped",
+      "context": "rocks::AudioPlayState::Stopped DisplayName"
+    },
     "117412de-fcfd-ed64-38fd-f52b623039bd": {
       "source": "Auto Activate",
       "context": "rocks::AudioComponent::autoActivate DisplayName"
+    },
+    "1175844e-37f7-fdd4-bdd2-8f5dd2801177": {
+      "source": "Sound the component plays.",
+      "context": "rocks::AudioComponent::soundAsset_ Help"
     },
     "11ab4212-d287-ddee-fe38-0a7b891aa39a": {
       "source": "Use the reverb of this zone. Off uses the world reverb.",
       "context": "rocks::ReverbZoneComponent::applyReverb Help"
     },
+    "125a1f5f-3916-a6fc-7508-bab8a4777a68": {
+      "source": "Values sent to the inputs of a sound graph when playback starts.",
+      "context": "rocks::AudioComponent::parameters_ Help"
+    },
     "17c3ad4b-8b6d-fe8e-6650-6ddfb619169c": {
       "source": "Priority used instead of the sound priority.",
       "context": "rocks::AudioComponent::priority Help"
+    },
+    "1a28db63-cd25-4052-0804-ea587de97015": {
+      "source": "Attenuation",
+      "context": "Category Attenuation"
+    },
+    "1a2ceb63-a944-6443-1c85-71ba38dab540": {
+      "source": "Zone",
+      "context": "rocks::AudioVolume::zone DisplayName"
+    },
+    "1cdc9b26-ada9-44e3-b965-61dc6dc2483a": {
+      "source": "Value",
+      "context": "rocks::SoundGraphParameter::stringValue DisplayName"
     },
     "1cf3cd31-ed6b-3ebe-dc6e-6056a05059f0": {
       "source": "Is UISound",
       "context": "rocks::AudioComponent::isUiSound DisplayName"
     },
-    "21aba576-9323-79d9-0373-9a46578afc59": {
-      "source": "Low pass cutoff for sounds outside the zone heard from inside.",
-      "context": "rocks::ZoneInteriorSettings::exteriorLowPassFrequency Help"
+    "1eec8b8e-7882-b998-cf63-75d5238554a3": {
+      "source": "Highest random pitch scale. A new scale is picked for every playback.",
+      "context": "rocks::AudioComponent::pitchRandomMax Help"
     },
-    "2205b737-5bb0-177b-2035-3928018a2f9d": {
-      "source": "Exterior LPF",
-      "context": "rocks::ZoneInteriorSettings::exteriorLowPassFrequency DisplayName"
+    "26a408b7-9dd5-05d7-8af1-e6fc1fab7e0e": {
+      "source": "A sound placed in the level.",
+      "context": "rocks::AmbientSound Help"
     },
-    "2b18cfa8-3ceb-9414-cadf-4eaf5a7c2391": {
-      "source": "Time to fade to the interior volume.",
-      "context": "rocks::ZoneInteriorSettings::interiorTime Help"
+    "280d4280-2af4-8d13-3bb1-84990d529dc5": {
+      "source": "Time to crossfade to the new effects.",
+      "context": "rocks::ZoneBusOverride::crossfadeTime Help"
+    },
+    "294ca82b-56f7-0ade-41a2-474cd739b3d4": {
+      "source": "Name of the graph input.",
+      "context": "rocks::SoundGraphParameter::name Help"
+    },
+    "2ab2801b-ad15-3bbd-e49f-83fe6ab2016b": {
+      "source": "Float Array",
+      "context": "rocks::SoundGraphParameterType::FloatArray DisplayName"
     },
     "2b217df3-d302-4377-a483-c7a4b9ce9c8a": {
       "source": "Fade Time",
       "context": "rocks::ReverbZoneComponent::reverbFadeTime DisplayName"
     },
+    "2b46fd27-466d-43db-ff62-f7d772d4476e": {
+      "source": "Volume",
+      "context": "rocks::ComponentModulationSettings::volume DisplayName"
+    },
+    "2b8af7b0-33e5-c9e7-3898-91e2e09f7426": {
+      "source": "Buses whose effects change while the listener is inside the zone.",
+      "context": "rocks::ReverbZoneComponent::busOverrideAssets_ Help"
+    },
     "2e3fcda5-4f92-f749-a6e6-405b48bb0137": {
       "source": "Activation",
       "context": "Category Activation"
+    },
+    "2eed15d7-039f-dc5d-47bf-91fd84b2776c": {
+      "source": "Bool",
+      "context": "rocks::SoundGraphParameterType::Bool DisplayName"
     },
     "2f055ce6-30f5-4e8c-f006-c14597356c83": {
       "source": "Suppress Subtitles",
@@ -60,21 +124,57 @@
       "source": "Enable High Pass Filter",
       "context": "rocks::AudioComponent::enableHighPassFilter DisplayName"
     },
+    "33f94158-d35a-8a08-179f-edce04933534": {
+      "source": "Value",
+      "context": "rocks::SoundGraphParameter::boolValue DisplayName"
+    },
     "342d1e5d-f657-1acb-3bb4-d4a3689b05f8": {
       "source": "Higher priority zones win where zones overlap.",
       "context": "rocks::ReverbZoneComponent::priority Help"
+    },
+    "3530c515-a629-7dbe-bb50-f40a73422da0": {
+      "source": "Highpass Routing",
+      "context": "rocks::ComponentModulationSettings::highPassRouting DisplayName"
     },
     "363dcb98-705e-19d2-7c2d-17ebe3a301ae": {
       "source": "Audio",
       "context": "rocks::AudioComponent DisplayName"
     },
+    "36b1918c-c5cc-6a3f-aab8-7aa92b0d56fe": {
+      "source": "Value",
+      "context": "rocks::SoundGraphParameter::timeValue DisplayName"
+    },
+    "36d8fb80-c0c9-2c11-5b7d-6355166f3b67": {
+      "source": "Values",
+      "context": "rocks::SoundGraphParameter::bankArray DisplayName"
+    },
+    "38a22179-7cab-5811-3ec7-4a9ecc383601": {
+      "source": "Bus",
+      "context": "rocks::ZoneBusOverride::bus DisplayName"
+    },
+    "39693374-912a-d0a9-e6a9-aad5dd001c63": {
+      "source": "Lowest random volume scale. A new scale is picked for every playback.",
+      "context": "rocks::AudioComponent::volumeRandomMin Help"
+    },
+    "3b0bdf4c-c6cf-a3a2-4f25-96babe038889": {
+      "source": "Bus",
+      "context": "rocks::ZoneBusSend::bus DisplayName"
+    },
     "3dda8dfa-5a45-8724-1a61-032846980427": {
       "source": "Ambient Zone Settings",
       "context": "rocks::ReverbZoneComponent::interior DisplayName"
     },
+    "3f6a996c-15ca-780a-9859-46d5d53e2145": {
+      "source": "Volume (Min)",
+      "context": "rocks::AudioComponent::volumeRandomMin DisplayName"
+    },
     "40c8995c-80ec-96fb-5a32-cc4a24863838": {
       "source": "Auto Destroy",
       "context": "rocks::AudioComponent::autoDestroy DisplayName"
+    },
+    "41717307-10aa-293d-143c-ee5d6cb9f908": {
+      "source": "Sound",
+      "context": "rocks::AudioComponent::soundAsset_ DisplayName"
     },
     "42d08a18-004b-188c-1d21-c966452ade9e": {
       "source": "Audio",
@@ -84,13 +184,29 @@
       "source": "Occlusion",
       "context": "Category Occlusion"
     },
+    "45ac9212-537f-b64a-f6a3-29f32a0e692c": {
+      "source": "Pitch (Min)",
+      "context": "rocks::AudioComponent::pitchRandomMin DisplayName"
+    },
+    "46b85353-79e8-05a3-d25d-84c847076231": {
+      "source": "Parameter",
+      "context": "Category Parameter"
+    },
     "46c13c88-de63-80d0-220a-193a957dedb9": {
       "source": "High Pass Filter Frequency",
       "context": "rocks::AudioComponent::highPassFilterFrequency DisplayName"
     },
+    "46e16f0d-a2fa-6b84-3f4d-b61457f0fe66": {
+      "source": "Concurrency",
+      "context": "rocks::AudioComponent::concurrencyAssets_ DisplayName"
+    },
     "46f2618e-5416-3d59-66ca-e8dce2c684d1": {
       "source": "Remain Active if Dropped",
       "context": "rocks::AudioComponent::remainActiveIfDropped DisplayName"
+    },
+    "492643af-634d-2b6e-b5af-bf08c5b6ce18": {
+      "source": "Float",
+      "context": "rocks::SoundGraphParameterType::Float DisplayName"
     },
     "4b8a2c5f-1ac7-e7fc-5251-1c5341ce88d5": {
       "source": "Do not show the subtitles of the sound.",
@@ -100,29 +216,161 @@
       "source": "Seconds between occlusion checks. A negative value checks once when playback starts.",
       "context": "rocks::AudioComponent::occlusionCheckInterval Help"
     },
-    "564bcd65-b4c4-3962-58aa-95ea1548b72a": {
-      "source": "Time to fade to the interior low pass cutoff.",
-      "context": "rocks::ZoneInteriorSettings::interiorLowPassTime Help"
+    "4fe01a68-c7f9-064d-c11c-63aec53f8508": {
+      "source": "Lowpass",
+      "context": "rocks::ComponentModulationSettings::lowPass DisplayName"
+    },
+    "50cb29cc-9299-5376-6f79-d2b86afad68f": {
+      "source": "Values",
+      "context": "rocks::SoundGraphParameter::stringArray DisplayName"
+    },
+    "5379e713-b71e-4ad4-2df2-4d1e49fe239b": {
+      "source": "Time",
+      "context": "rocks::SoundGraphParameterType::Time DisplayName"
+    },
+    "54cb0b10-4435-a867-1597-3aef1408af58": {
+      "source": "Audio Volume",
+      "context": "rocks::AudioVolume DisplayName"
+    },
+    "55712141-5895-6934-2044-f5c806d71cdc": {
+      "source": "How the lowpass modulators combine with those of the sound.",
+      "context": "rocks::ComponentModulationSettings::lowPassRouting Help"
+    },
+    "5733f1fe-ab89-5db1-7053-6f0e1f27d9e7": {
+      "source": "Reverb used while the listener is inside the zone.",
+      "context": "rocks::ReverbZoneComponent::presetAsset_ Help"
+    },
+    "578e8e3c-29f2-084e-91eb-5361a24e77e7": {
+      "source": "Sound Graph Parameter",
+      "context": "rocks::SoundGraphParameter DisplayName"
     },
     "581c4acb-0683-7cb3-8245-befe2eccc80f": {
       "source": "Volume scale applied to the sound.",
       "context": "rocks::AudioComponent::volumeMultiplier Help"
     },
+    "5939f730-be2f-7876-4fd4-2a42bf6572c2": {
+      "source": "Reverb Preset",
+      "context": "rocks::ReverbZoneComponent::presetAsset_ DisplayName"
+    },
+    "5b95ae52-2eec-f6e1-913f-70e97fb65754": {
+      "source": "Lowest random pitch scale. A new scale is picked for every playback.",
+      "context": "rocks::AudioComponent::pitchRandomMin Help"
+    },
+    "5c5634fa-68d8-593b-d507-9712d8a8a2f8": {
+      "source": "Time Array",
+      "context": "rocks::SoundGraphParameterType::TimeArray DisplayName"
+    },
+    "5dfd58f0-eebb-bd32-111b-0d68cea1dea8": {
+      "source": "Use the send while the listener is inside the zone. Off uses it while the listener is outside.",
+      "context": "rocks::ZoneBusSend::listenerInside Help"
+    },
+    "600080ae-3b79-f6ad-eb97-6a7b787fcf99": {
+      "source": "Play State Changed",
+      "context": "rocks::AudioComponent::playStateChanged DisplayName"
+    },
+    "6027cde4-0035-b8db-f64f-f989e6f48655": {
+      "source": "Highpass",
+      "context": "rocks::ComponentModulationSettings::highPass DisplayName"
+    },
+    "61138e1f-587e-6ed1-6ed8-763d22079879": {
+      "source": "Audio Fade Curve",
+      "context": "rocks::AudioFadeCurve DisplayName"
+    },
+    "625d70d4-36d8-e4e9-3fa8-56f15d684df6": {
+      "source": "Sound category used instead of the category of the sound.",
+      "context": "rocks::AudioComponent::categoryAsset_ Help"
+    },
+    "65d220a0-5556-8238-f4fc-e9e46ff8440c": {
+      "source": "Modulators applied to the sound this component plays.",
+      "context": "rocks::AudioComponent::modulationSettings_ Help"
+    },
+    "675d8452-91dc-d56b-3588-9483fe554ee5": {
+      "source": "Type of the graph input.",
+      "context": "rocks::SoundGraphParameter::type Help"
+    },
+    "678410c3-2eec-04d4-fbe0-197996a862ec": {
+      "source": "Listener Inside",
+      "context": "rocks::ZoneBusSend::listenerInside DisplayName"
+    },
+    "6795478d-89d5-b06d-f862-efc4ccc97914": {
+      "source": "String Array",
+      "context": "rocks::SoundGraphParameterType::StringArray DisplayName"
+    },
+    "67e83e1f-15a0-68bd-8fb6-0c520269ffd9": {
+      "source": "Values",
+      "context": "rocks::SoundGraphParameter::timeArray DisplayName"
+    },
+    "68c85e53-73f1-5f77-80f8-0613ae49d73d": {
+      "source": "Fading Out",
+      "context": "rocks::AudioPlayState::FadingOut DisplayName"
+    },
+    "69db3d45-0e69-bab9-df21-8f4f75cc2b15": {
+      "source": "Audio Play State",
+      "context": "rocks::AudioPlayState DisplayName"
+    },
+    "6bc9c102-ce50-1469-1003-f65a9bdde076": {
+      "source": "Logarithmic",
+      "context": "rocks::AudioFadeCurve::Logarithmic DisplayName"
+    },
     "6da76259-c446-9fb4-a2a7-bc84825c4c56": {
       "source": "Reverb",
       "context": "rocks::AudioComponent::reverb DisplayName"
     },
-    "6fa0addf-d6af-e90d-f32d-136848a0fedc": {
-      "source": "Exterior Volume",
-      "context": "rocks::ZoneInteriorSettings::exteriorVolume DisplayName"
+    "71ebfef9-8ca4-247e-8647-96cbed065fec": {
+      "source": "Lowpass Routing",
+      "context": "rocks::ComponentModulationSettings::lowPassRouting DisplayName"
     },
-    "799abbba-d088-e44d-e367-bc782b18ed65": {
-      "source": "Zone Interior Settings",
-      "context": "rocks::ZoneInteriorSettings DisplayName"
+    "76350742-6e0b-d6cd-ed75-498f8010d567": {
+      "source": "Mix bus whose effects are replaced.",
+      "context": "rocks::ZoneBusOverride::bus Help"
+    },
+    "7664158c-62f8-8305-eca4-2a4c62b0ce8b": {
+      "source": "Custom Send Level Curve",
+      "context": "rocks::ZoneBusSend::levelCurve DisplayName"
+    },
+    "76c421f7-52c2-8ded-e9dc-8f72b91b018b": {
+      "source": "Playing",
+      "context": "rocks::AudioPlayState::Playing DisplayName"
+    },
+    "7a3c2925-ed30-d352-e67f-e505b1fcebb7": {
+      "source": "Pitch",
+      "context": "rocks::ComponentModulationSettings::pitch DisplayName"
+    },
+    "7bb0b4a4-dad9-f71c-8a55-563428982d2a": {
+      "source": "Category Override",
+      "context": "rocks::AudioComponent::categoryAsset_ DisplayName"
+    },
+    "7c88d3ec-ed98-f7db-6b83-828487034aff": {
+      "source": "String",
+      "context": "rocks::SoundGraphParameterType::String DisplayName"
+    },
+    "7f988cc5-8740-a896-58ef-abec116bfc0e": {
+      "source": "Bus sends added to sounds inside the zone.",
+      "context": "rocks::ReverbZoneComponent::busSendAssets_ Help"
+    },
+    "8494888c-9c23-50e9-cd65-c6c8925a0cd3": {
+      "source": "Value",
+      "context": "rocks::ComponentModulationDestination::value DisplayName"
+    },
+    "857ad717-61e8-78e9-efeb-2ca0ab60f279": {
+      "source": "Bus Override",
+      "context": "Category Bus Override"
+    },
+    "85e95128-5975-9c3f-23c3-f726e068d30d": {
+      "source": "Pitch Routing",
+      "context": "rocks::ComponentModulationSettings::pitchRouting DisplayName"
     },
     "864934ba-0b64-6741-0432-f70cfdc5ba0d": {
       "source": "Reverb Zone",
       "context": "rocks::ReverbZoneComponent DisplayName"
+    },
+    "89169123-9622-5a4d-cdb8-328f18374aa5": {
+      "source": "Sine",
+      "context": "rocks::AudioFadeCurve::Sine DisplayName"
+    },
+    "8a0be488-ed6d-64c9-bc81-0a1c3588f100": {
+      "source": "Name",
+      "context": "rocks::SoundGraphParameter::name DisplayName"
     },
     "8ecf5ef8-bad4-6a6c-3ecb-8dbe329d365b": {
       "source": "Volume Multiplier",
@@ -132,37 +380,137 @@
       "source": "Priority",
       "context": "rocks::AudioComponent::priority DisplayName"
     },
+    "93ef955b-1307-d8a8-4ac3-a1654e11dc55": {
+      "source": "Value",
+      "context": "rocks::SoundGraphParameter::clipValue DisplayName"
+    },
+    "957e5e6e-3f21-b532-15eb-8fababca0db8": {
+      "source": "Attenuation",
+      "context": "rocks::AudioComponent::attenuationAsset_ DisplayName"
+    },
     "96e0e573-4b2a-9c15-136b-a3d8c021bff2": {
       "source": "Subtitle Priority",
       "context": "rocks::AudioComponent::subtitlePriority DisplayName"
+    },
+    "9724b232-874b-28d8-a9ef-becee408c713": {
+      "source": "Bounds",
+      "context": "rocks::AudioVolume::bounds DisplayName"
+    },
+    "988a0d5b-0390-005e-9d02-45d2865219ac": {
+      "source": "Volume Routing",
+      "context": "rocks::ComponentModulationSettings::volumeRouting DisplayName"
     },
     "988e4183-9cd4-1e8a-4263-9c3ef4f04468": {
       "source": "Low Pass Filter Frequency",
       "context": "rocks::AudioComponent::lowPassFilterFrequency DisplayName"
     },
+    "98bb64dc-1c0c-f5a3-93f3-394cc0984baa": {
+      "source": "Crossfade Time",
+      "context": "rocks::ZoneBusOverride::crossfadeTime DisplayName"
+    },
+    "98d815df-9c1e-671f-4c92-6911adeaeabc": {
+      "source": "Zone Bus Send",
+      "context": "rocks::ZoneBusSend DisplayName"
+    },
     "991e9620-f650-af89-8a9d-5036d804d583": {
       "source": "Pitch Multiplier",
       "context": "rocks::AudioComponent::pitchMultiplier DisplayName"
     },
-    "9d576139-131b-4a5c-93f5-3e2f84c67110": {
-      "source": "Interior LPFTime",
-      "context": "rocks::ZoneInteriorSettings::interiorLowPassTime DisplayName"
+    "9b3aee55-ad1c-0177-9d87-325f5cb194a5": {
+      "source": "Bus Effect Overrides",
+      "context": "rocks::ReverbZoneComponent::busOverrideAssets_ DisplayName"
+    },
+    "9c8f20a1-cb41-a312-82cb-9f2098484520": {
+      "source": "Pitch (Max)",
+      "context": "rocks::AudioComponent::pitchRandomMax DisplayName"
+    },
+    "9e8a48d0-0b28-0323-c571-fba45b1e4b13": {
+      "source": "Component Modulation Settings",
+      "context": "rocks::ComponentModulationSettings DisplayName"
+    },
+    "9e8e3de8-1364-dcaa-a3ff-8eb7a4620157": {
+      "source": "Allow Spatialization",
+      "context": "rocks::AudioComponent::allowSpatialization DisplayName"
+    },
+    "a33ffbba-b468-7135-4387-1a802d7f1bd2": {
+      "source": "Place the sound in the world. When off, the sound plays in 2D and ignores attenuation.",
+      "context": "rocks::AudioComponent::allowSpatialization Help"
+    },
+    "a35cebdb-5a89-b0f7-ee48-52b207211d0a": {
+      "source": "Int",
+      "context": "rocks::SoundGraphParameterType::Int DisplayName"
+    },
+    "a364f351-8dc2-cf5b-6e4a-38a617e7b977": {
+      "source": "Attenuation used instead of the attenuation of the sound.",
+      "context": "rocks::AudioComponent::attenuationAsset_ Help"
     },
     "a50c8641-a421-4621-bd4f-eade58cc63b4": {
       "source": "Enabled",
       "context": "rocks::ReverbZoneComponent::zoneEnabled DisplayName"
     },
-    "b5bbd927-1cdb-0b65-c6de-9492c054654b": {
-      "source": "Interior Time",
-      "context": "rocks::ZoneInteriorSettings::interiorTime DisplayName"
+    "a5369f0e-34b0-2b7e-8e1d-ad36f1fcede1": {
+      "source": "Parameters",
+      "context": "rocks::AudioComponent::parameters_ DisplayName"
+    },
+    "a5f7ec69-cd15-9721-2e43-5741c2314ba4": {
+      "source": "Wave Table Bank Array",
+      "context": "rocks::SoundGraphParameterType::WaveTableBankArray DisplayName"
+    },
+    "a6f8cc33-1b5c-f134-67d8-4f1fc625f2e1": {
+      "source": "Randomization",
+      "context": "Category Randomization"
+    },
+    "a8c4dda4-ab8b-a603-9eef-b2aa883cc087": {
+      "source": "Value",
+      "context": "rocks::SoundGraphParameter::floatValue DisplayName"
+    },
+    "aa1ed22f-2669-2b4a-537b-a5cdcded51a4": {
+      "source": "Values",
+      "context": "rocks::SoundGraphParameter::clipArray DisplayName"
+    },
+    "abc7f4cc-7268-82b1-058b-8e7b79c48f1b": {
+      "source": "Modulators",
+      "context": "rocks::ComponentModulationDestination::modulators DisplayName"
+    },
+    "ad4ae581-f90b-0cef-bc01-d6e1bddf3e23": {
+      "source": "Concurrency groups used instead of the groups of the sound.",
+      "context": "rocks::AudioComponent::concurrencyAssets_ Help"
+    },
+    "b0b4133a-da91-d881-9fd8-88c8510d86c4": {
+      "source": "Value",
+      "context": "rocks::SoundGraphParameter::intValue DisplayName"
+    },
+    "b1a4b16e-f8cb-4cda-80e9-ffd300cec37b": {
+      "source": "Value",
+      "context": "rocks::SoundGraphParameter::bankValue DisplayName"
+    },
+    "b424aa82-a20b-6e2f-be34-8fcff3d4066b": {
+      "source": "Paused",
+      "context": "rocks::AudioPlayState::Paused DisplayName"
+    },
+    "b43a50e7-0507-e48b-d043-ee8ccf5b8413": {
+      "source": "Clip Array",
+      "context": "rocks::SoundGraphParameterType::ClipArray DisplayName"
     },
     "b7e1eafd-2e0c-262a-9599-d5893f1183cc": {
       "source": "Enable Low Pass Filter",
       "context": "rocks::AudioComponent::enableLowPassFilter DisplayName"
     },
+    "b9128378-0171-a801-e9e2-707a9ff14f2f": {
+      "source": "Parameters",
+      "context": "Category Parameters"
+    },
+    "b96ace11-089e-6e22-fb8b-8e403ce57edb": {
+      "source": "SCurve",
+      "context": "rocks::AudioFadeCurve::SCurve DisplayName"
+    },
     "babac21d-fd9a-7551-212d-c800baf224be": {
       "source": "Priority",
       "context": "rocks::ReverbZoneComponent::priority DisplayName"
+    },
+    "bb6080e6-7f77-29a8-bf19-0217927bf02e": {
+      "source": "Highest random volume scale. A new scale is picked for every playback.",
+      "context": "rocks::AudioComponent::volumeRandomMax Help"
     },
     "bcdcd29f-99b0-3281-74d9-128b69e84882": {
       "source": "Apply Reverb",
@@ -172,9 +520,25 @@
       "source": "Audio Volume",
       "context": "Category Audio Volume"
     },
-    "c27781d6-b70a-bb69-cab2-9af39bc3232f": {
-      "source": "Volume of sounds inside the zone heard from outside.",
-      "context": "rocks::ZoneInteriorSettings::interiorVolume Help"
+    "c0976cb3-139e-f89e-8a8e-031068573bc7": {
+      "source": "Playback Finished",
+      "context": "rocks::AudioComponent::playbackFinished DisplayName"
+    },
+    "c1be7422-9c7e-9fc5-3dda-5c117ab67102": {
+      "source": "Values",
+      "context": "rocks::SoundGraphParameter::floatArray DisplayName"
+    },
+    "c3834ae6-8720-6b35-69ed-2ad45f56ad68": {
+      "source": "Virtualization Changed",
+      "context": "rocks::AudioComponent::virtualizationChanged DisplayName"
+    },
+    "c4d32e32-f704-5951-dd5b-9f190af85286": {
+      "source": "Effects",
+      "context": "rocks::ZoneBusOverride::effects DisplayName"
+    },
+    "ca390fae-cd90-c7aa-6432-47850d77b152": {
+      "source": "How the highpass modulators combine with those of the sound.",
+      "context": "rocks::ComponentModulationSettings::highPassRouting Help"
     },
     "cad2dc22-5be9-7ea9-a1fd-d0d61cdfe5d8": {
       "source": "Volume",
@@ -184,29 +548,85 @@
       "source": "Occlusion Check Interval",
       "context": "rocks::AudioComponent::occlusionCheckInterval DisplayName"
     },
-    "d1f12300-480a-ce39-8c38-88f8faaede75": {
-      "source": "Volume of sounds outside the zone heard from inside.",
-      "context": "rocks::ZoneInteriorSettings::exteriorVolume Help"
+    "cd3d663e-669c-0b18-e64a-aaaa2fe63055": {
+      "source": "Bus Sends",
+      "context": "rocks::ReverbZoneComponent::busSendAssets_ DisplayName"
     },
-    "d495e65f-44fb-0af6-6b2e-b5e2deb06d6a": {
-      "source": "Interior Volume",
-      "context": "rocks::ZoneInteriorSettings::interiorVolume DisplayName"
+    "d07a5991-e675-8be5-a8ee-0b2cd3c37d16": {
+      "source": "Component Modulation Destination",
+      "context": "rocks::ComponentModulationDestination DisplayName"
+    },
+    "d0e9d273-6b34-5f74-f5ba-7f8db139c395": {
+      "source": "Type",
+      "context": "rocks::SoundGraphParameter::type DisplayName"
+    },
+    "d4f4ab02-f54c-40d4-bcb1-eb25b7260ca9": {
+      "source": "Base value in the destination unit: decibels for volume, semitones for pitch, hertz for filter cutoffs.",
+      "context": "rocks::ComponentModulationDestination::value Help"
     },
     "d501157d-f184-1595-0a02-63a862229de0": {
       "source": "Priority used instead of the priorities of the subtitles.",
       "context": "rocks::AudioComponent::subtitlePriority Help"
     },
-    "d6e5d447-5e41-488b-9fe8-8d24f8842b72": {
-      "source": "Time to fade to the exterior volume.",
-      "context": "rocks::ZoneInteriorSettings::exteriorTime Help"
+    "d593209b-c240-7d00-ea67-19b9f7391beb": {
+      "source": "Values",
+      "context": "rocks::SoundGraphParameter::boolArray DisplayName"
+    },
+    "d5c3aff3-f6fa-de49-a71f-bef8369e595f": {
+      "source": "Int Array",
+      "context": "rocks::SoundGraphParameterType::IntArray DisplayName"
+    },
+    "d803ab87-888d-e41a-ba8a-32a87feef895": {
+      "source": "Bool Array",
+      "context": "rocks::SoundGraphParameterType::BoolArray DisplayName"
     },
     "db8e72f5-158d-9846-12b6-1fef91a7abcf": {
       "source": "Override Subtitle Priority",
       "context": "rocks::AudioComponent::overrideSubtitlePriority DisplayName"
     },
+    "df7cd724-0382-0c69-46f6-99aac5cbf4f1": {
+      "source": "Disable Parameter Updates While Playing",
+      "context": "rocks::AudioComponent::disableParameterUpdatesWhilePlaying DisplayName"
+    },
+    "e04bb5fc-c121-49e2-d843-7276f76766d3": {
+      "source": "Modulation",
+      "context": "rocks::AudioComponent::modulationSettings_ DisplayName"
+    },
+    "e1fdabed-99a6-4cb8-b08b-a60ba85c0848": {
+      "source": "How the volume modulators combine with those of the sound.",
+      "context": "rocks::ComponentModulationSettings::volumeRouting Help"
+    },
+    "e304ab79-2161-08a6-f0c6-fb9898d8e935": {
+      "source": "Sound Graph Parameter Type",
+      "context": "rocks::SoundGraphParameterType DisplayName"
+    },
+    "e4f014df-0916-8c51-cf49-be318c6a3639": {
+      "source": "Audio",
+      "context": "rocks::AmbientSound::audio DisplayName"
+    },
+    "e5fbac80-e017-6642-bc3d-d9a34fd7df31": {
+      "source": "Clip",
+      "context": "rocks::SoundGraphParameterType::Clip DisplayName"
+    },
+    "e6199b1f-5dc8-1d53-0557-aaec179693f1": {
+      "source": "Values",
+      "context": "rocks::SoundGraphParameter::intArray DisplayName"
+    },
+    "e6acdd49-1430-2b73-a920-083d4b6af45e": {
+      "source": "Ambient Sound",
+      "context": "rocks::AmbientSound DisplayName"
+    },
     "e80f9e63-7322-2704-b1e8-aeeeb3864f62": {
       "source": "Stop on Disable",
       "context": "rocks::AudioComponent::stopOnDisable DisplayName"
+    },
+    "e86c715d-432f-584c-5009-efe9cb60567b": {
+      "source": "Zone Bus Override",
+      "context": "rocks::ZoneBusOverride DisplayName"
+    },
+    "e875ff1c-216b-4c7d-8647-ec2ae175e375": {
+      "source": "Modulators mixed with the base value.",
+      "context": "rocks::ComponentModulationDestination::modulators Help"
     },
     "eab14ff6-4e4a-c8e6-8571-e0e277640e2f": {
       "source": "Ambient Zone",
@@ -220,29 +640,21 @@
       "source": "Play the sound when the component starts.",
       "context": "rocks::AudioComponent::autoActivate Help"
     },
-    "f5ba818d-7126-907b-740e-367d31141100": {
-      "source": "Low pass cutoff for sounds inside the zone heard from outside.",
-      "context": "rocks::ZoneInteriorSettings::interiorLowPassFrequency Help"
+    "fad399e8-1a25-b6a7-c749-fa73a197feaa": {
+      "source": "A region with its own reverb, ambient zone settings and bus effects.",
+      "context": "rocks::AudioVolume Help"
     },
-    "f61e1968-7ca0-2c02-ff76-6789c9bae863": {
-      "source": "Time to fade to the exterior low pass cutoff.",
-      "context": "rocks::ZoneInteriorSettings::exteriorLowPassTime Help"
+    "fba35398-3ce8-c429-1a66-d9904aa4a361": {
+      "source": "Linear",
+      "context": "rocks::AudioFadeCurve::Linear DisplayName"
     },
-    "f94b6398-8e13-2873-440c-9b6dca0c16c0": {
-      "source": "Exterior Time",
-      "context": "rocks::ZoneInteriorSettings::exteriorTime DisplayName"
+    "fd7de919-3844-b8b1-a0ea-e00364752c4c": {
+      "source": "Use changed graph parameters from the next playback only.",
+      "context": "rocks::AudioComponent::disableParameterUpdatesWhilePlaying Help"
     },
-    "fa7e2367-e585-6828-a9ca-152e7435740b": {
-      "source": "Interior Settings",
-      "context": "Category Interior Settings"
-    },
-    "fbea3070-6965-25e4-9eaa-10434af5dafd": {
-      "source": "Interior LPF",
-      "context": "rocks::ZoneInteriorSettings::interiorLowPassFrequency DisplayName"
-    },
-    "ff7c84e4-e80c-6a5e-a12a-12e35105f250": {
-      "source": "Exterior LPFTime",
-      "context": "rocks::ZoneInteriorSettings::exteriorLowPassTime DisplayName"
+    "ff47f714-12df-418e-f50f-d13d7d0d6a50": {
+      "source": "Effects used while the listener is inside the zone.",
+      "context": "rocks::ZoneBusOverride::effects Help"
     }
   }
 }

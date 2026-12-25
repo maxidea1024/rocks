@@ -197,7 +197,36 @@ Box2<float> ComputeWireBounds(const GraphWireCurve& curve) noexcept {
         high = {math::Max(high.x, point.x), math::Max(high.y, point.y)};
     }
 
+    // 한쪽 끝만 뒤집히면 두 접선이 같은 쪽으로 밀어 가운데가 더 나온다.
+    if ((startTangent.x > 0.0f) != (endTangent.x > 0.0f)) {
+        const float push = math::Max(math::Abs(startTangent.x), math::Abs(endTangent.x)) *
+                           GraphWireFoldedBoundsFactor;
+        if (startTangent.x > 0.0f) {
+            high.x = math::Max(high.x, math::Max(curve.points[0].x, curve.points[3].x) + push);
+        } else {
+            low.x = math::Min(low.x, math::Min(curve.points[0].x, curve.points[3].x) - push);
+        }
+    }
+
     return Box2<float>(low, high);
+}
+
+Box2<float> ComputeWireGraphBounds(Vec2 start, Vec2 end, nodegraph::PinDirection startDirection,
+                                   nodegraph::PinDirection endDirection) noexcept {
+    // 접선은 패널 거리를 상한까지 자른 값이라 그래프 단위로는 자르지 않은 값을 넘지 않는다.
+    const bool forward = end.x >= start.x;
+    const Vec2 delta{math::Abs(end.x - start.x), math::Abs(end.y - start.y)};
+    const float horizontal = forward ? GraphWireForwardTangentFromHorizontal.x
+                                     : GraphWireBackwardTangentFromHorizontal.x;
+    const float vertical =
+        forward ? GraphWireForwardTangentFromVertical.x : GraphWireBackwardTangentFromVertical.x;
+    // 출력에서 나가 입력으로 드는 선과 두 끝이 다 뒤집힌 선은 접선이 서로 반대쪽으로 민다.
+    const float factor =
+        startDirection != endDirection ? GraphWireTangentBoundsFactor : GraphWireFoldedBoundsFactor;
+    const float push =
+        math::Max((delta.x * horizontal + delta.y * vertical) * factor, GraphWireLineStub);
+    return Box2<float>({math::Min(start.x, end.x) - push, math::Min(start.y, end.y)},
+                       {math::Max(start.x, end.x) + push, math::Max(start.y, end.y)});
 }
 
 Result<void> FlattenWireCurve(const GraphWireCurve& curve, Array<Vec2>& out) noexcept {

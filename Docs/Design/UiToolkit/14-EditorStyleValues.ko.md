@@ -314,6 +314,7 @@ Background RB(Dropdown, 0, DropdownOutline, 1) (square); font Regular 9; default
 | ContentArea / TabWell | Color(Panel) / Color(Background) | Color(Background) / Color(Background) |
 | TabPadding | (4,3,10,4) | (4,4,10,4) |
 | OverlapWidth | -2 (gap) | -2 |
+| 탭 위 틈(Rocks `topGap`) | UE 0, Rocks 2 | — |
 | Fg normal/active/foreground/hovered | Foreground / FgHover / Foreground / FgHover | Foreground / White / White / White |
 | Flash color | SelectionColor | SelectionColor |
 | Close button | SVG "Starship/Common/close-small" 16, Foreground / hovered FgHover | same |

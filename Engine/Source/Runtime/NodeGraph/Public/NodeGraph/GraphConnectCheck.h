@@ -42,7 +42,8 @@ struct ConnectEnd {
 // CheckConnection 결과다.
 struct ConnectCheck {
     ConnectBlock block = ConnectBlock::None;
-    // block이 None일 때의 schema 판정이다(아니면 Deny).
+    // block이 None이면 schema 판정이다. EdgeLimit이면 입력 핀이 비었을 때 할 판정을 그대로 둔다
+    // (자리를 비우고 끼우는 쪽이 본다). 그 밖에는 Deny다.
     ConnectVerdict verdict;
     // 출력 → 입력으로 정렬한 간선이다(SameDirection이면 첫 끝이 from이다). order는 0이다.
     GraphEdge edge;

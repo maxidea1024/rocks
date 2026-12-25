@@ -1,5 +1,6 @@
 #include "NetTokenTable.h"
 
+#include <Core/Assert.h>
 #include <Core/Text/NamePool.h>
 #include <NetBase/NetMemory.h>
 #include <Object/NameField.h>

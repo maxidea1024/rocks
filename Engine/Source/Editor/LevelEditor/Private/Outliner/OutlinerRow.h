@@ -15,19 +15,20 @@ class TextLabel;
 namespace rocks::editor {
 
 class OutlinerView;
+class OutlinerVisibilityCell;
 
 // 행 높이다(UE SSceneOutliner 행 — 트리 SetRowHeight와 행 ComputeDesiredSize가 같이 쓴다).
 inline constexpr float OutlinerRowHeight = 22.0f;
 
 // Outliner 트리 행이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD63·세부 11 — 견본
 // OutlinerRow 이전, UE SSceneOutlinerTreeRow). 칸은 열 머리의 열 배치(HeaderRow::ColumnLayout)를
-// 따른다: [들여쓰기 + 펼침 화살표 + 아이콘 + 이름] [형식]. 화살표는 단추라 누름이 선택으로 가지
-// 않는다. 아이콘은 Actor 클래스 아이콘이다(UE SActorTreeLabel — 41장 41.4절 2). 이름은
-// InlineEditableText다(고른 행 하나를 다시 누르거나 본체가 F2·메뉴로 연다 — 검사·확정은 본체).
-// World 줄(키 OutlinerWorldItemKey)은 World 아이콘과 편집 없는 글자 "{Level} (Editor)"·툴팁이다
-// (UE SWorldTreeLabel). 끄는 Actor를 놓을 곳이다(판정은 본체, 표시는 hint_). 목록이 행을 다시
-// 쓰므로 Bind가 항목마다 칸을 바꾸고, 다른 항목에 다시 묶이면 편집·다시 누름 예약·놓기 표시를
-// 버린다.
+// 따른다: [보이기 눈] [들여쓰기 + 펼침 화살표 + 아이콘 + 이름] [형식]. 눈(44.4.2절 4)과 화살표는
+// 단추라 누름이 선택으로 가지 않는다. 아이콘은 Actor 클래스 아이콘이다(UE SActorTreeLabel —
+// 41장 41.4절 2). 이름은 InlineEditableText다(고른 행 하나를 다시 누르거나 본체가 F2·메뉴로 연다 —
+// 검사·확정은 본체). World 줄(키 OutlinerWorldItemKey)은 World 아이콘과 편집 없는 글자 "{Level}
+// (Editor)"·툴팁이다 (UE SWorldTreeLabel). 폴더 줄은 열린·닫힌 폴더 아이콘과 편집할 수 있는
+// 이름이다(46.5절). 끄는 것을 놓을 곳이다(판정은 본체, 표시는 hint_). 목록이 행을 다시 쓰므로
+// Bind가 항목마다 칸을 바꾸고, 다른 항목에 다시 묶이면 편집·다시 누름 예약·놓기 표시를 버린다.
 class OutlinerRow final : public ui::Element {
     ROCKS_UI_ELEMENT(OutlinerRow, ui::Element)
 
@@ -41,12 +42,19 @@ public:
     // Initialize 전·모르는 키 NotReady, 셰이핑 오류(Warning을 남긴다).
     Result<void> Bind(ui::TableItem item) noexcept;
     void SetSelected(bool selected) noexcept;
+    // 묶인 폴더가 현재 폴더인지 다시 읽어 표시를 맞춘다(현재 폴더만 바뀌면 목록이 행을 다시 묶지
+    // 않는다 — 본체).
+    void UpdateCurrentMark() noexcept;
     uint64 Key() const noexcept;
-    // 이름 칸(편집 — 본체 F2·self-test), World 줄 이름 글, 형식 글, 아이콘 칸이다.
+    // 이름 칸(편집 — 본체 F2·self-test), World 줄 이름 글, 현재 폴더 표시 글, 형식 글, 아이콘
+    // 칸이다.
     ui::InlineEditableText* Label() const noexcept;
     ui::TextLabel* WorldLabel() const noexcept;
+    ui::TextLabel* CurrentMark() const noexcept;
     ui::TextLabel* Type() const noexcept;
     ui::Frame* Icon() const noexcept;
+    // 보이기 눈 칸이다(숨김이 바뀌면 본체가 다시 그리게 한다).
+    OutlinerVisibilityCell* VisibilityCell() const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -65,18 +73,28 @@ private:
     bool IsOnlySelected() const noexcept;
     // World 줄 이름·툴팁을 묶는다(Bind의 World 갈래).
     Result<void> BindWorld() noexcept;
+    // 현재 폴더면 이름 뒤 표시와 툴팁을 묶고 아니면 숨긴다(Bind의 폴더·Actor 갈래).
+    Result<void> BindCurrentMark(bool current) noexcept;
+    // 이름 칸(과 현재 폴더 표시)을 x에서 width 안에 놓는다.
+    Result<void> ArrangeLabel(const ui::Geometry& geometry, float x, float width) noexcept;
+    // 눈 칸에 고름·올림을 알린다.
+    void UpdateVisibilityCell() noexcept;
 
     Allocator& allocator_;
     OutlinerView& view_;
+    SharedPtr<OutlinerVisibilityCell> visibility_;
     SharedPtr<ui::ExpanderArrow> expander_;
     SharedPtr<ui::Frame> icon_;
     SharedPtr<ui::InlineEditableText> label_;
     SharedPtr<ui::TextLabel> worldLabel_;
+    SharedPtr<ui::TextLabel> current_;
     SharedPtr<ui::TextLabel> type_;
     EditorDropHint hint_;
     ui::TableItem item_{};
     uint32 hoverCount_ = 0;
     bool selected_ = false;
+    // 묶인 항목이 현재 폴더다(편집하는 동안은 표시를 감추므로 따로 갖는다).
+    bool isCurrent_ = false;
     bool bound_ = false;
     bool initialized_ = false;
 };

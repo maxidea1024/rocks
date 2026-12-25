@@ -67,10 +67,11 @@ struct MaterialSubstrateOperatorInput {
 inline constexpr LinearColor MaterialPureFunctionTitleColor{0.4f, 0.85f, 0.35f, 1.0f};
 inline constexpr LinearColor MaterialActivePinColor{1.0f, 1.0f, 1.0f, 1.0f};
 inline constexpr LinearColor MaterialAlphaPinColor{0.5f, 0.5f, 0.5f, 1.0f};
-// UE 마스크 핀 색이다(MaterialGraphSchema — Red·Green·BluePinColor).
+// UE 마스크 핀 색이다(MaterialGraphSchema — Red·Green·BluePinColor). 파랑은 UE의 순수한 파랑이
+// 어두운 바탕에서 거의 보이지 않아 밝힌다.
 inline constexpr LinearColor MaterialRedPinColor{1.0f, 0.0f, 0.0f, 1.0f};
 inline constexpr LinearColor MaterialGreenPinColor{0.0f, 1.0f, 0.0f, 1.0f};
-inline constexpr LinearColor MaterialBluePinColor{0.0f, 0.0f, 1.0f, 1.0f};
+inline constexpr LinearColor MaterialBluePinColor{0.07f, 0.2f, 1.0f, 1.0f};
 // FSubstrateWidget::GetConnectionColor(0.16, 0.015, 0.24) × 4다.
 inline constexpr LinearColor MaterialSubstrateColor{0.64f, 0.06f, 0.96f, 1.0f};
 // 머티리얼 연결선 hover 약화 비율이다(MaterialGraphConnectionDrawingPolicy.cpp 41행).
