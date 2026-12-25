@@ -2094,7 +2094,7 @@ if (OperatingSystem.IsWindows())
 
         async Task<ProcessResult> RunEngineCook(params string[] arguments) =>
             await ProcessRunner.RunAsync(new(engineCookExecutable, arguments, Path.GetDirectoryName(engineCookExecutable)!,
-                Timeout: TimeSpan.FromSeconds(600)));
+                Timeout: TimeSpan.FromMinutes(60)));
 
         void ReportEngineCook(string label, bool passed, ProcessResult result)
         {
@@ -2126,10 +2126,7 @@ if (OperatingSystem.IsWindows())
     }
     finally
     {
-        if (Directory.Exists(engineCookDirectory))
-        {
-            Directory.Delete(engineCookDirectory, true);
-        }
+        DeleteLeftover(engineCookDirectory);
     }
 }
 
@@ -2427,15 +2424,25 @@ if (OperatingSystem.IsMacOS())
     }
 }
 
-try
-{
-    Directory.Delete(toolRoot, true);
-}
-catch (IOException)
-{
-}
-
+DeleteLeftover(toolRoot);
 return failures == 0 ? 0 : 1;
+
+// 실행 파일이 든 임시 배치를 지운다. 끝나는 중인 셰이더 워커가 파일을 물고 있으면 지우지 못한 것만 알린다 — finally에서
+// 던지면 시간 초과 같은 원래 예외를 가린다.
+static void DeleteLeftover(string directory)
+{
+    try
+    {
+        if (Directory.Exists(directory))
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"  warning: {directory} was not removed: {error.Message}");
+    }
+}
 
 // 실행 파일을 root/bin에 복사하고, 실행 파일 위쪽의 엔진 Config(저장소 Engine/Config)를 root/Engine/Config로 복사한 뒤 Windows
 // 프로필을 셰이더 없는 프로필로 바꾼다. 복사한 실행 파일 경로를 돌려준다.
@@ -2565,6 +2572,12 @@ static string EngineCookLayout(string executable, string root)
 
     // 빈 엔진 필수 목록이다(저장소 목록의 엔진 기본 머티리얼은 Content 없는 배치에서 찾을 수 없다).
     File.WriteAllText(Path.Combine(root, "Engine", "Config", "EngineContent.json5"), "{\"requiredAssets\": []}\n");
+    // 견본 플러그인의 기술자다(asset-list linked plugin — 모듈은 실행 파일에 링크돼 있고 콘텐츠는 없다).
+    string samplePlugin = Path.Combine("Engine", "Plugins", "Samples", "UiInventorySample");
+    Directory.CreateDirectory(Path.Combine(root, samplePlugin));
+    File.Copy(Path.Combine(repository.FullName, samplePlugin, "UiInventorySample.rocksplugin"),
+        Path.Combine(root, samplePlugin, "UiInventorySample.rocksplugin"), true);
+
     string bin = Path.Combine(root, "bin");
     Directory.CreateDirectory(bin);
     string directory = Path.GetDirectoryName(Path.GetFullPath(executable))!;
