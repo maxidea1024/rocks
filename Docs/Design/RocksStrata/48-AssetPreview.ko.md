@@ -148,12 +148,41 @@ ShaderBall 도형은 직접 만든 메시가 있어야 하므로 AP5 뒤로 둔�
 
 4. 프로필의 Sky Light Intensity는 빛에만 적용되고 배경 그림의 밝기는 0.88에 머문다. UE는 둘을 함께 바꾼다. 컴포넌트마다 머티리얼 파라미터를 바꾸는 길이 생기면 맞춘다.
 5. 조명 끌기는 놓을 때 한 번 저장하고 실행 취소 하나("Change Preview Lighting")로 되돌린다. 실행 취소는 Preview Scene Settings 탭과 Editor Preferences의 기록에 있다. UE는 끄는 동안 메모리의 프로필을 바로 고치고 디스크에는 설정을 저장할 때 쓴다.
-6. UE의 P(후처리 켜고 끄기)와 프로필 넘기기 키는 아직 없다. Preview Scene Settings 탭을 모든 미리보기에 놓을 때(ME6c) 함께 정한다.
+6. 후처리를 꺼도 노출은 그대로다. UE는 노출까지 꺼서 화면 밝기가 함께 바뀐다. 끄고 켜며 견주는 것은 후처리의 모양이지 밝기가 아니다(48.10절).
+7. 프로필에 없는 UE 필드는 배경색과 그 세기, 하늘 그림, 바닥 메시·머티리얼·회전·크기, 후처리 값 전체, 톤매핑 켜고 끄기, 메시 선 겹쳐 보기, 팀 공유 표시다. 배경색과 하늘 그림은 컴포넌트마다 머티리얼 파라미터를 바꾸는 길이, 메시 선은 그 보기 모드가 생기면 더한다.
 
-### 48.10 개정 이력
+### 48.10 프로필 메뉴와 장면 옵션(MaterialEditor ME6c)
+
+| UE 사실 | 근거 |
+|---|---|
+| viewport 툴바에 프로필 메뉴가 있다. 아이콘 단추이고 설명은 "Preview Scene: {프로필}"이다 | `UnrealEdViewportToolbar.cpp` `CreateAssetViewerProfileSubmenu` |
+| 메뉴는 "Preview Scene Profiles"(프로필마다 라디오), "Preview Scene Options"(Background·Floor·Post Processing), 구분선, "Preview Scene Settings..." 순서다 | 같은 함수, `AdvancedPreviewSceneMenus.cpp`, `ExtendPreviewSceneSettingsWithTabEntry` |
+| 단축키는 I(배경), O(바닥), P(후처리), Alt+Shift+↓(다음 프로필), Alt+Shift+↑(앞 프로필)다 | `AdvancedPreviewSceneCommands.cpp` |
+| "Rotate Sky and Directional Lighting"을 켜면 하늘과 빛이 함께 초당 Rotation Speed(기본 2도)만큼 돈다. 켜면 Realtime도 켠다 | `FAdvancedPreviewScene::Tick`, `DefaultOnSettingsChangedHandler` |
+| 후처리를 끄면 렌즈 플레어, 노출, 색 보정, 피사계 심도, 비네트, 필름 그레인, SSAO, 시간 안티에일리어싱, 블룸이 꺼진다. 톤매핑은 남는다 | `FPreviewSceneProfile::SetShowFlags`, `ShowFlags.h` 202행 |
+
+결정이다.
+
+1. **메뉴.** `AssetEditor.PreviewToolbar`의 Performance 단추와 Settings 단추 사이에 아이콘 콤보를 둔다(UE도 Performance 다음이다). 줄의 글과 순서는 UE와 같다. Show 메뉴의 Toggle Floor·Environment는 뺀다. 같은 항목이 두 메뉴에 있을 까닭이 없고 UE도 Show에 두지 않는다.
+   - 프로필 이름이 비면 탭의 콤보처럼 "Profile {번호}"다. 목록이 비면 프로필 묶음을 보이지 않는다.
+   - "Preview Scene Settings..."는 편집기가 탭 여는 함수를 준 때만 보인다(`EditorPreviewViewport::SetOpenSettings`).
+   - 고른 프로필은 열린 모든 미리보기에 적용된다(MeshEditor 13.10절 5와 같다).
+2. **키.** 명령 셋 `EditorViewport`에 `TogglePostProcessing`(P), `NextProfile`(Alt+Shift+↓), `PreviousProfile`(Alt+Shift+↑)을 더한다. 끝에서 다음으로 가면 처음이다. 프로필이 둘보다 적으면 꺼진다.
+3. **프로필 필드 셋.** 저장·탭·`SetRig`가 함께 안다.
+   - `rotateLighting`("Rotate Sky and Directional Lighting", 기본 끔)과 `rotationSpeed`("Rotation Speed", 도/초, 기본 2).
+   - `postProcessing`("Post Processing", 기본 켬).
+4. **조명 돌리기.** 장면이 프레임마다 지난 시간만큼 하늘과 빛의 yaw를 같은 각으로 돌린다. UE는 프로필 값을 계속 고친다. Rocks는 장면에만 적용하고 저장하지 않는다. 저장하면 프레임마다 설정 파일이 바뀐다. 끄면 그 자리에 멈추고, 프로필을 다시 적용하면 저장된 각으로 돌아간다. K·L로 끌면 끄는 동안 멈춘다. 놓으면 지금 각을 저장하고 이어서 돈다.
+   - 도는 동안은 Realtime이 꺼진 viewport도 다시 그린다(`RequestRedraw`). 사용자가 고른 Realtime 값은 바꾸지 않는다.
+5. **후처리 끄기.** view의 렌즈 플레어, 색 보정, 피사계 심도, 모션 블러, 비네트, 필름 그레인, 색 수차를 끄고, 장면 후처리의 블룸과 SSAO 세기를 0으로 둔다. 노출과 톤매핑, 안티에일리어싱은 남긴다. 안티에일리어싱을 끄면 가장자리가 거칠어져 견주기가 어렵다.
+6. **저장.** 메뉴와 키로 바꾼 값은 `PreviewRigState`에 후처리를 더해 `StorePreviewRig`로 저장한다. 프로필 고르기는 `EditorViewportModuleApi::SelectPreviewProfile(settings, index)`다. 다음과 앞은 viewport가 번호를 정해 부른다. 탭의 고르기와 같은 기록이다.
+
+시험: 메뉴 줄의 글·체크·순서, 이름 없는 프로필, 빈 목록, 탭 여는 함수가 없을 때. 다음·앞이 끝에서 도는지, 프로필 하나면 꺼짐, 고르기의 실행 취소 하나와 다른 미리보기의 따라감. 도는 각(지난 시간 × 속도, 360도 넘기), 저장하지 않음, 끄는 동안 멈춤, 끈 뒤의 자리, 프로필 다시 적용. 후처리를 끈 view의 값과 노출이 그대로인지. 저장 왕복. self-test는 후처리를 끈 그림이 켠 그림과 다른지 본다.
+
+### 48.11 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 9 | 2026-12-25 | 48.10절: 프로필 메뉴, 후처리(P)와 프로필 넘기기 키, 조명 돌리기(MaterialEditor ME6c 요청) |
 | 8 | 2026-12-25 | `EditorPreviewMesh`(정적·스킨 메시 공용)와 `SetAssetDrop`(MaterialEditor ME6b2 요청). 조명 끌기를 UE와 맞춤: 세 단추, 빛 방향 화살표, 돌린 각과 바닥·배경 켜고 끄기를 프로필에 저장 |
 | 7 | 2026-12-24 | 화면 확인 반영: 편집기별 처음 카메라 방향(머티리얼 −15°·−90°), 림 조명을 252.5°에서 320°로 옮김 |
 | 6 | 2026-12-23 | 처음 카메라 yaw 정정: −157.5° → −112.5°. UE의 궤도 yaw는 물체를 돌리는 각이다(`EditorViewportClient.cpp` `ComputeOrbitMatrix`). 머티리얼 미리보기의 평면도 새 방향을 본다 |
