@@ -141,6 +141,22 @@ TEST(NameReplacePlan_RefusesUsedNames) {
     CHECK(rig.Gives("A,Axx") && rig.Refuses(0, "Axx", NameRefusal::Used));
 }
 
+// 바꾸지 않는 이름으로도 바꾸지 않는다. 처음부터 겹쳐 있던 이름은 비켜 갈 수 있다.
+TEST(NameReplacePlan_RefusesReservedNames) {
+    PlanRig rig;
+    const StringView texts[] = {"Smile", "Blink"};
+    REQUIRE(rig.Use(texts));
+    const auto tint = rig.names.TryIntern("tint");
+    const auto smile = rig.names.TryIntern("smile");
+    REQUIRE(tint && smile);
+    const Name reserved[] = {tint.Value(), tint.Value(), smile.Value()};
+    REQUIRE(rig.Make("Smile", "Tint", {.reserved = reserved}));
+    CHECK(rig.Gives("Smile,Blink") && rig.plan.Refusals().Size() == 1u &&
+          rig.Refuses(0, "Smile", NameRefusal::Used));
+    REQUIRE(rig.Make("Smile", "Grin", {.reserved = reserved}));
+    CHECK(rig.Gives("Grin,Blink") && rig.plan.Refusals().IsEmpty());
+}
+
 // 거절한 이름이 제자리에 남으면 그 자리로 오려던 것도 거절한다.
 TEST(NameReplacePlan_RefusalsCascade) {
     PlanRig rig;

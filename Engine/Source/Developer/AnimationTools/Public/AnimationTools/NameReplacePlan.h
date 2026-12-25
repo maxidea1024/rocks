@@ -40,6 +40,8 @@ public:
         StringView replace{};
         // 에셋 안에서 이름이 겹쳐도 되는지다(이벤트처럼 여럿일 수 있거나 부르는 쪽이 합친다).
         bool allowsUsed = false;
+        // 바꾸지 않지만 같은 에셋이 쓰는 다른 이름이다. 이 이름으로도 바꾸지 않는다.
+        Span<const Name> reserved{};
         // 이름이 되는지 더 볼 것이다. 비면 Name 필드의 규칙만 본다.
         Delegate<bool(StringView)> accepts{};
     };
@@ -75,7 +77,7 @@ public:
 private:
     Result<void> Build(NamePool& names, Span<const Name> source, const Options& options) noexcept;
     // 다른 이름과 겹치는 것을 뺀다. 빠진 것이 제자리에 남아 또 겹칠 수 있어 그대로일 때까지 본다.
-    Result<void> RefuseUsed(Span<const Name> source) noexcept;
+    Result<void> RefuseUsed(Span<const Name> source, Span<const Name> reserved) noexcept;
     Result<void> BuildTargets() noexcept;
 
     Allocator& allocator_;

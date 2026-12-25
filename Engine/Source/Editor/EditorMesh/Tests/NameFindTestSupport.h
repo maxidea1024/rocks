@@ -16,6 +16,7 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Parameters/VectorParameterProperties.generated.h>
 #include <MeshTools/MeshTypeHooks.h>
 #include <ObjectSerialization/StructRecord.h>
 
@@ -115,11 +116,23 @@ struct NameScene {
     }
 
     bool AddScalarParameter(nodegraph::GraphDocument& document, StringView name) noexcept {
-        ObjectRegistry& registry = Base().Registry();
         material::ScalarParameterProperties properties;
         properties.parameterName = Base().Intern(name);
-        auto lease = Base().env.types.AcquireValueType(
-            GeneratedType<material::ScalarParameterProperties>::Id(), TypeKind::Struct);
+        return AddParameter(document, "Material.ScalarParameter", properties);
+    }
+
+    bool AddVectorParameter(nodegraph::GraphDocument& document, StringView name) noexcept {
+        material::VectorParameterProperties properties(Base().allocator);
+        properties.parameterName = Base().Intern(name);
+        return AddParameter(document, "Material.VectorParameter", properties);
+    }
+
+    template <class Properties>
+    bool AddParameter(nodegraph::GraphDocument& document, StringView type,
+                      const Properties& properties) noexcept {
+        ObjectRegistry& registry = Base().Registry();
+        auto lease =
+            Base().env.types.AcquireValueType(GeneratedType<Properties>::Id(), TypeKind::Struct);
         if (!lease) {
             return false;
         }
@@ -141,7 +154,7 @@ struct NameScene {
 
         nodegraph::GraphNode node(registry.ObjectAllocator());
         node.id = Guid{0x20, document.graphs[0].nodes.Size() + 1};
-        node.type = Base().Intern("Material.ScalarParameter");
+        node.type = Base().Intern(type);
         node.typeSchemaVersion = 1;
         return node.properties.bytes.TryAppend(saved.Value().View()).IsOk() &&
                document.graphs[0].nodes.TryPushBack(Move(node)).IsOk();

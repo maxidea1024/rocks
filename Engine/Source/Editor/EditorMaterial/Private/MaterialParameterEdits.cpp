@@ -11,7 +11,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
-#include <Core/Text/NameText.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
 #include <EditorBackend/GraphEditing/GraphCommands.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
@@ -31,7 +30,7 @@ namespace {
 const MaterialParameterChange* FindChange(Span<const MaterialParameterChange> changes,
                                           Name name) noexcept {
     for (const MaterialParameterChange& change : changes) {
-        if (!name.IsNone() && IsSameNameText(change.from, name)) {
+        if (!name.IsNone() && change.from == name) {
             return &change;
         }
     }

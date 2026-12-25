@@ -8,8 +8,8 @@
 
 namespace rocks::editor {
 
-// 스칼라 파라미터 하나의 새 이름이다. from은 대소문자까지 같은 것만 가리킨다. to가 None이면 그
-// 파라미터의 노드를 지운다.
+// 스칼라 파라미터 하나의 새 이름이다. from은 대소문자만 다른 이름도 가리킨다: 머티리얼에서는 한
+// 파라미터다. to가 None이면 그 파라미터의 노드를 모두 지운다.
 struct MaterialParameterChange {
     Name from{};
     Name to{};

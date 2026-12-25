@@ -15,9 +15,9 @@
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/GraphEditing/GraphCommands.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialModule.h>
-#include <Material/MaterialScalarParameterNames.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
@@ -28,7 +28,8 @@
 #include <ObjectSerialization/StructRecord.h>
 
 // 머티리얼의 스칼라 파라미터를 화면 없이 고치는 시험이다(Docs/Design/MeshEditor 17.12절 MX9h3 5):
-// 노드 종류 둘, 하위 그래프, 이름과 지우기, 나머지 속성, 실행 취소, 세션과 기록이 없을 때.
+// 노드 종류 둘, 하위 그래프, 이름과 지우기, 나머지 속성, 실행 취소, 다른 에셋과 한 기록, 세션과
+// 기록이 없을 때.
 namespace material_parameter_edits_tests_file {
 
 using namespace rocks;
@@ -46,6 +47,7 @@ namespace {
 
 constexpr uint64 GlowId = 8101;
 constexpr uint64 InstanceId = 8102;
+constexpr uint64 OtherId = 8103;
 constexpr Guid MainId{0x10, 1};
 constexpr Guid OutputId{0x20, 1};
 constexpr Guid SmileId{0x20, 2};
@@ -54,8 +56,8 @@ constexpr Guid TintId{0x20, 4};
 constexpr Guid LowerId{0x20, 5};
 constexpr float SmileDefault = 0.25f;
 
-// 머티리얼 /Game/M_Glow: ScalarParameter "Smile"·"smile", CurveAtlasRowParameter "Smile",
-// VectorParameter "Smile". "smile" 노드는 하위 그래프로 접혀 있다.
+// 머티리얼 /Game/M_Glow: ScalarParameter "Smile"·"Wink", CurveAtlasRowParameter "SMILE",
+// VectorParameter "Smile". "Wink" 노드는 하위 그래프로 접혀 있다.
 struct ParameterBench {
     ParameterBench() noexcept
         : assets(env, "material-parameters", "material-parameters-engine"),
@@ -71,7 +73,8 @@ struct ParameterBench {
         if (!env.Ready() || !RegisterMaterialTypes(env.modules) || !catalog.Initialize() ||
             !assets.Prepare(env, nullptr) || !assets.Open(env) ||
             !Create("/Game/M_Glow", ObjectTypeIdOf<Material>(), GlowId) ||
-            !Create("/Game/MI_Glow", ObjectTypeIdOf<MaterialInstance>(), InstanceId)) {
+            !Create("/Game/MI_Glow", ObjectTypeIdOf<MaterialInstance>(), InstanceId) ||
+            !Create("/Game/M_Other", ObjectTypeIdOf<Material>(), OtherId)) {
             return;
         }
 
@@ -159,17 +162,33 @@ struct ParameterBench {
         smile.parameterName = Of("Smile");
         smile.defaultValue = SmileDefault;
         material::CurveAtlasRowParameterProperties row;
-        row.parameterName = Of("Smile");
+        row.parameterName = Of("SMILE");
         material::VectorParameterProperties tint(env.allocator);
         tint.parameterName = Of("Smile");
         material::ScalarParameterProperties lower;
-        lower.parameterName = Of("smile");
+        lower.parameterName = Of("Wink");
         return main.nodes.TryPushBack(Move(output)) &&
                Add(main, SmileId, "Material.ScalarParameter", smile) &&
                Add(main, RowId, "Material.CurveAtlasRowParameter", row) &&
                Add(main, TintId, "Material.VectorParameter", tint) &&
                Add(main, LowerId, "Material.ScalarParameter", lower) &&
-               document.graphs.TryPushBack(Move(main));
+               Place(main, value.Value()->layout) && document.graphs.TryPushBack(Move(main));
+    }
+
+    // 세션은 노드마다 배치가 있어야 열린다.
+    bool Place(const nodegraph::Graph& graph, nodegraph::GraphDocumentLayout& layout) noexcept {
+        nodegraph::GraphLayout placed(Registry().ObjectAllocator());
+        placed.graph = graph.id;
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            nodegraph::NodeLayout at(Registry().ObjectAllocator());
+            at.node = node.id;
+            if (!placed.nodes.TryPushBack(Move(at))) {
+                return false;
+            }
+        }
+
+        layout.graphs.Clear();
+        return layout.graphs.TryPushBack(Move(placed)).IsOk();
     }
 
     // LowerId 노드를 하위 그래프로 접고, 세션과 기록 없이 시작하도록 닫는다.
@@ -230,20 +249,30 @@ struct ParameterBench {
         return value && fn(value.Value()->graph);
     }
 
-    // 스칼라 파라미터의 이름을 쉼표로 이은 것이 expected인지다.
+    // 스칼라 파라미터 노드의 이름을 그래프와 노드의 차례로 이은 것이 expected인지다. 대소문자도
+    // 본다.
     bool Lists(StringView expected) noexcept {
         return Read([&](const nodegraph::GraphDocument& document) noexcept {
-            Array<Name> found(env.allocator);
             String text(env.allocator);
-            if (!CollectMaterialScalarParameterNames(env.names, document, found)) {
-                return false;
-            }
+            for (const nodegraph::Graph& graph : document.graphs) {
+                for (const nodegraph::GraphNode& node : graph.nodes) {
+                    material::ScalarParameterProperties scalar;
+                    material::CurveAtlasRowParameterProperties row;
+                    Name name;
+                    if (node.type == Of("Material.ScalarParameter") && Load(node, scalar)) {
+                        name = scalar.parameterName;
+                    } else if (node.type == Of("Material.CurveAtlasRowParameter") &&
+                               Load(node, row)) {
+                        name = row.parameterName;
+                    } else {
+                        continue;
+                    }
 
-            for (const Name name : found) {
-                const auto lease = env.names.Acquire(name);
-                if (!lease || (!text.IsEmpty() && !text.TryAppend(",")) ||
-                    !text.TryAppend(lease.Value().View())) {
-                    return false;
+                    const auto lease = env.names.Acquire(name);
+                    if (!lease || (!text.IsEmpty() && !text.TryAppend(",")) ||
+                        !text.TryAppend(lease.Value().View())) {
+                        return false;
+                    }
                 }
             }
 
@@ -251,24 +280,61 @@ struct ParameterBench {
         });
     }
 
-    // 주 그래프의 노드 id의 속성이다. 노드가 없으면 거짓이다.
+    template <class Properties>
+    bool Load(const nodegraph::GraphNode& node, Properties& out) noexcept {
+        auto lease = env.types.AcquireValueType(GeneratedType<Properties>::Id(), TypeKind::Struct);
+        return lease && LoadStructRecord(env.allocator, Registry(), Packages().Access(),
+                                         node.properties.bytes.View(), lease.Value(), &out)
+                            .IsOk();
+    }
+
+    // 노드 id의 속성이다. 노드가 없으면 거짓이다.
     template <class Properties>
     bool ReadNode(Guid id, Properties& out) noexcept {
         return Read([&](const nodegraph::GraphDocument& document) noexcept {
-            auto lease =
-                env.types.AcquireValueType(GeneratedType<Properties>::Id(), TypeKind::Struct);
             for (const nodegraph::Graph& graph : document.graphs) {
                 for (const nodegraph::GraphNode& node : graph.nodes) {
-                    if (lease && node.id == id) {
-                        return LoadStructRecord(env.allocator, Registry(), Packages().Access(),
-                                                node.properties.bytes.View(), lease.Value(), &out)
-                            .IsOk();
+                    if (node.id == id) {
+                        return Load(node, out);
                     }
                 }
             }
 
             return false;
         });
+    }
+
+    // 함께 고칠 다른 머티리얼의 그래프 종류다. 처음은 비어 있다.
+    Name OtherDomain() noexcept {
+        auto borrowed = Registry().Resolve<Material>(Packages().Access(),
+                                                     RepresentativeOf(Packages(), OtherId));
+        auto value =
+            borrowed ? borrowed.Value().Get() : Result<Material*>::Failure(borrowed.Error());
+        CHECK(value.IsOk());
+        return value ? value.Value()->graph.domain : Name();
+    }
+
+    // 다른 머티리얼 하나와 함께 기록 하나로 고친다. error가 있으면 다 고친 뒤 실패한다.
+    Result<void> ChangeBoth(Span<const MaterialParameterChange> changes, ErrorCode error) noexcept {
+        const ObjectHandle other[] = {RepresentativeOf(Packages(), OtherId)};
+        return editor::EditRecorded(
+            editing->History(), Packages(), "Both", other,
+            editor::RecordedWrite::CreateLambda([&]() noexcept -> Result<void> {
+                {
+                    auto borrowed =
+                        Registry().ResolveForWrite<Material>(Packages().Access(), other[0]);
+                    auto value = borrowed ? borrowed.Value().Get()
+                                          : Result<Material*>::Failure(borrowed.Error());
+                    if (!value) {
+                        return Result<void>::Failure(value.Error());
+                    }
+
+                    value.Value()->graph.domain = Of("Changed");
+                }
+
+                auto done = edits.Change(FixedId(GlowId), changes, "Both");
+                return done && error != ErrorCode::None ? Result<void>::Failure(error) : Move(done);
+            }));
     }
 
     AssetEnv env;
@@ -285,14 +351,15 @@ struct ParameterBench {
 
 } // namespace
 
-// 두 종류의 노드를 대소문자까지 같은 이름만 바꾼다. 나머지 속성과 다른 종류의 노드는 그대로다.
+// 두 종류의 노드를 함께 바꾼다. 대소문자만 다른 이름도 같은 파라미터다. 나머지 속성과 다른 종류의
+// 노드는 그대로다.
 TEST(MaterialParameterEdits_Renames) {
     ParameterBench bench;
-    REQUIRE(bench.ready && bench.Lists("Smile,smile"));
+    REQUIRE(bench.ready && bench.Lists("Smile,SMILE,Wink"));
     REQUIRE(bench.edits.Open(FixedId(GlowId)));
     const MaterialParameterChange changes[] = {{.from = bench.Of("Smile"), .to = bench.Of("Grin")}};
     REQUIRE(bench.Change(changes));
-    CHECK(bench.Lists("Grin,smile"));
+    CHECK(bench.Lists("Grin,Grin,Wink"));
     material::ScalarParameterProperties smile;
     material::CurveAtlasRowParameterProperties row;
     material::VectorParameterProperties tint(bench.env.allocator);
@@ -301,9 +368,29 @@ TEST(MaterialParameterEdits_Renames) {
     CHECK(smile.parameterName == bench.Of("Grin") && smile.defaultValue == SmileDefault);
     CHECK(row.parameterName == bench.Of("Grin") && tint.parameterName == bench.Of("Smile"));
     REQUIRE(bench.editing->History().Undo());
-    CHECK(bench.Lists("Smile,smile"));
+    CHECK(bench.Lists("Smile,SMILE,Wink"));
     REQUIRE(bench.editing->History().Redo());
-    CHECK(bench.Lists("Grin,smile"));
+    CHECK(bench.Lists("Grin,Grin,Wink"));
+}
+
+// 다른 에셋의 편집과 기록 하나로 묶인다: 실행 취소 한 번이면 둘 다 돌아오고, 실패하면 둘 다
+// 그대로다.
+TEST(MaterialParameterEdits_JoinsRecordedEdit) {
+    ParameterBench bench;
+    REQUIRE(bench.ready && bench.edits.Open(FixedId(GlowId)));
+    editor::TransactionHistory& history = bench.editing->History();
+    const usize records = history.UndoCount();
+    const MaterialParameterChange changes[] = {{.from = bench.Of("Smile"), .to = bench.Of("Grin")}};
+    CHECK(bench.ChangeBoth(changes, ErrorCode::Unsupported).Error() == ErrorCode::Unsupported);
+    CHECK(bench.Lists("Smile,SMILE,Wink") && bench.OtherDomain().IsNone() &&
+          history.UndoCount() == records && history.OpenId() == 0);
+    REQUIRE(bench.ChangeBoth(changes, ErrorCode::None));
+    CHECK(bench.Lists("Grin,Grin,Wink") && bench.OtherDomain() == bench.Of("Changed") &&
+          history.UndoCount() == records + 1);
+    REQUIRE(history.Undo());
+    CHECK(bench.Lists("Smile,SMILE,Wink") && bench.OtherDomain().IsNone());
+    REQUIRE(history.Redo());
+    CHECK(bench.Lists("Grin,Grin,Wink") && bench.OtherDomain() == bench.Of("Changed"));
 }
 
 // 하위 그래프의 노드도 고치고, 새 이름이 None이면 노드를 지운다.
@@ -313,17 +400,17 @@ TEST(MaterialParameterEdits_RemovesInSubgraphs) {
     CHECK(bench.Read([](const nodegraph::GraphDocument& document) noexcept {
         return document.graphs.Size() == 2;
     }));
-    const MaterialParameterChange lower[] = {{.from = bench.Of("smile"), .to = bench.Of("Wink")}};
+    const MaterialParameterChange lower[] = {{.from = bench.Of("Wink"), .to = bench.Of("Blink")}};
     REQUIRE(bench.Change(lower));
-    CHECK(bench.Lists("Smile,Wink"));
+    CHECK(bench.Lists("Smile,SMILE,Blink"));
     const MaterialParameterChange removed[] = {{.from = bench.Of("Smile")},
-                                               {.from = bench.Of("Wink")}};
+                                               {.from = bench.Of("Blink")}};
     REQUIRE(bench.Change(removed));
     material::ScalarParameterProperties smile;
     material::VectorParameterProperties tint(bench.env.allocator);
     CHECK(bench.Lists("") && !bench.ReadNode(SmileId, smile) && bench.ReadNode(TintId, tint));
     REQUIRE(bench.editing->History().Undo());
-    CHECK(bench.Lists("Smile,Wink") && bench.ReadNode(SmileId, smile) &&
+    CHECK(bench.Lists("Smile,SMILE,Blink") && bench.ReadNode(SmileId, smile) &&
           smile.defaultValue == SmileDefault);
 }
 
@@ -332,9 +419,9 @@ TEST(MaterialParameterEdits_LeavesOtherNames) {
     ParameterBench bench;
     REQUIRE(bench.ready && bench.edits.Open(FixedId(GlowId)));
     const usize records = bench.editing->History().UndoCount();
-    const MaterialParameterChange changes[] = {{.from = bench.Of("SMILE"), .to = bench.Of("Grin")}};
+    const MaterialParameterChange changes[] = {{.from = bench.Of("Frown"), .to = bench.Of("Grin")}};
     REQUIRE(bench.Change(changes));
-    CHECK(bench.Lists("Smile,smile") && bench.editing->History().UndoCount() == records);
+    CHECK(bench.Lists("Smile,SMILE,Wink") && bench.editing->History().UndoCount() == records);
 }
 
 // 셸의 편집, 머티리얼, 세션, 열린 기록이 하나라도 없으면 고치지 않는다.
@@ -356,7 +443,7 @@ TEST(MaterialParameterEdits_Refuses) {
           ErrorCode::InvalidArgument);
     REQUIRE(bench.Packages().MarkReadOnly(FixedId(GlowId)));
     CHECK(bench.Change(changes).Error() == ErrorCode::PermissionDenied);
-    CHECK(bench.Lists("Smile,smile"));
+    CHECK(bench.Lists("Smile,SMILE,Wink"));
 }
 
 } // namespace material_parameter_edits_tests_file

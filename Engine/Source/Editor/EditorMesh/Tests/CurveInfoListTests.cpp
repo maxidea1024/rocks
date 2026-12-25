@@ -270,7 +270,7 @@ TEST(CurveInfoList_HidesFindWithoutTarget) {
     CHECK(bench.Entry(*bench.List().ContextMenu(), "Find Curve Uses") == nullptr);
 }
 
-// 쓰는 곳 찾기: 메뉴와 키는 고른 커브 하나, 단추는 이름 없이 연다.
+// 쓰는 곳 찾기: 메뉴와 키는 고른 커브가 하나일 때, 단추는 고른 첫 커브로(없으면 이름 없이) 연다.
 TEST(CurveInfoList_FindsUses) {
     CurveBench bench(true);
     REQUIRE(bench.ready && bench.Panel().FindButton() != nullptr);
@@ -291,6 +291,9 @@ TEST(CurveInfoList_FindsUses) {
     REQUIRE(bench.ClickRow("Smile", input::MouseButton::Left, input::Key::LeftControl));
     bench.Key(input::Key::F3);
     CHECK(bench.uses.Size() == 3u);
+    bench.Click(*bench.Panel().FindButton());
+    REQUIRE(bench.uses.Size() == 4u);
+    CHECK(bench.uses[3] == bench.curves.Of("Blink"));
 }
 
 // 고칠 수 없는 창에서는 더하기 단추, 표시, 이름이 꺼진다.

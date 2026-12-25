@@ -81,17 +81,17 @@ Result<SharedPtr<ui::Element>> NameFindTab::Content() noexcept {
     return ElementResult::Success(panel_);
 }
 
-Result<void> NameFindTab::FindUses(AnimationNameKind kind, StringView text) noexcept {
+Result<void> NameFindTab::FindUses(const NameUse& use) noexcept {
     if (auto content = Content(); !content) {
         return Result<void>::Failure(content.Error());
     }
 
-    if (text.IsEmpty()) {
-        panel_->ShowKind(kind);
+    if (use.name.IsEmpty()) {
+        panel_->ShowKind(use.kind);
         return Result<void>::Success();
     }
 
-    return panel_->Find(kind, text, true);
+    return panel_->FindUses(use);
 }
 
 NameFindState* NameFindTab::State() const noexcept {

@@ -72,7 +72,7 @@ Result<void> NameReplacePlan::Make(NamePool& names, Span<const Name> source,
     clear();
     auto built = Build(names, source, options);
     if (built && !options.allowsUsed) {
-        built = RefuseUsed(source);
+        built = RefuseUsed(source, options.reserved);
     }
 
     if (built) {
@@ -141,7 +141,8 @@ Result<void> NameReplacePlan::BuildTargets() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> NameReplacePlan::RefuseUsed(Span<const Name> source) noexcept {
+Result<void> NameReplacePlan::RefuseUsed(Span<const Name> source,
+                                         Span<const Name> reserved) noexcept {
     if (auto built = BuildTargets(); !built) {
         return built;
     }
@@ -169,6 +170,12 @@ Result<void> NameReplacePlan::RefuseUsed(Span<const Name> source) noexcept {
         }
 
         if (const auto used = count(Resolve(name)); !used) {
+            return Result<void>::Failure(used.Error());
+        }
+    }
+
+    for (const Name name : reserved) {
+        if (const auto used = count(name); !used) {
             return Result<void>::Failure(used.Error());
         }
     }

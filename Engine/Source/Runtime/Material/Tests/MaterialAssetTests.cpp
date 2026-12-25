@@ -825,7 +825,7 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
 }
 
 // 머티리얼은 스칼라 파라미터의 이름을 태그로 남긴다(MeshEditor 17.12절 MX9h1 3). 빈 이름과 다른
-// 종류의 파라미터는 남기지 않고, 겹친 이름은 하나다.
+// 종류의 파라미터는 남기지 않고, 대소문자만 다른 이름은 하나다. 나머지 종류의 이름은 따로 모은다.
 TEST(Material_TagsScalarParameterNames) {
     asset_test::AssetEnv env;
     REQUIRE(env.Ready());
@@ -854,14 +854,21 @@ TEST(Material_TagsScalarParameterNames) {
         blink.parameterName = name("Blink");
         material::VectorParameterProperties color(source.ObjectAllocator());
         color.parameterName = name("Color");
+        material::ScalarParameterProperties lower;
+        lower.parameterName = name("smile");
         value.graph.domain = name("Material");
         return AddGraphNode(env, value.graph, Guid{0x20, 1}, "Material.ScalarParameter", smile) &&
                AddGraphNode(env, value.graph, Guid{0x20, 2}, "Material.ScalarParameter", unnamed) &&
                AddGraphNode(env, value.graph, Guid{0x20, 3}, "Material.CurveAtlasRowParameter",
                             blink) &&
                AddGraphNode(env, value.graph, Guid{0x20, 4}, "Material.VectorParameter", color) &&
-               AddGraphNode(env, value.graph, Guid{0x20, 5}, "Material.ScalarParameter", smile);
+               AddGraphNode(env, value.graph, Guid{0x20, 5}, "Material.ScalarParameter", lower);
     }));
+    Array<Name> others(env.allocator);
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return CollectMaterialOtherParameterNames(*source.Names(), value.graph, others).IsOk();
+    }));
+    CHECK(others.Size() == 1 && others[0] == name("Color"));
     AssetTagSink sink(env.allocator);
     REQUIRE(table.CollectTags(source, source.OwnerAccess(), material, TypeOf<Material>(),
                               asset_test::FixedId(0x6c0), sink));

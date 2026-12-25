@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NameFindState.h"
+#include "NameUse.h"
 
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -62,9 +63,9 @@ public:
     // Start 전·Release 뒤 NotReady, 내용 짓기의 오류.
     Result<SharedPtr<ui::Element>> Content() noexcept;
 
-    // 내용에 종류를 보이고, text가 비지 않으면 그 이름을 쓰는 곳을 찾는다(전체 일치). 탭은 부르는
-    // 쪽이 연다. 오류: Content의 오류, 할당 실패.
-    Result<void> FindUses(AnimationNameKind kind, StringView text) noexcept;
+    // 내용에 종류를 보이고, 이름이 비지 않으면 그것을 쓰는 곳을 찾는다. 탭은 부르는 쪽이 연다.
+    // 오류: Content의 오류, 할당 실패.
+    Result<void> FindUses(const NameUse& use) noexcept;
 
     // 찾는 조건과 결과다(Start 전이면 null).
     NameFindState* State() const noexcept;

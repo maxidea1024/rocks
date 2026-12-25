@@ -74,8 +74,9 @@ public:
     }
 
 private:
+    // reserved는 바꾸지 않지만 겹치면 안 되는 이름이다.
     Result<void> PlanNames(NamePool& pool, Span<const Name> source, const NameEditRule& rule,
-                           bool allowsUsed) noexcept;
+                           bool allowsUsed, Span<const Name> reserved = {}) noexcept;
     Result<void> PlanMesh(ObjectRegistry& registry, const ObjectAccessContext& access,
                           const NameEditRule& rule) noexcept;
     Result<void> PlanMaterial(ObjectRegistry& registry, const ObjectAccessContext& access,

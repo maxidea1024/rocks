@@ -89,6 +89,12 @@ public:
             edits_.Clear();
         }
 
+        // 취소하기 전에 센 것은 버린다: 아무것도 하지 않았으므로 고치지 못한 것도 없다.
+        if (outcome_.cancelled) {
+            outcome_ = {.cancelled = true};
+            failed_.Clear();
+        }
+
         CloseUnchanged();
         if (done) {
             done = Record();
@@ -186,9 +192,7 @@ private:
         for (const Target& target : targets_) {
             // 앞에서 연 에셋이 가리켜 함께 열렸을 수 있다.
             if (packages_.Find(target.id) == nullptr) {
-                if (progress.IsCancellationRequested()) {
-                    progress.MarkCancelled();
-                    outcome_.cancelled = true;
+                if (TakeCancel(progress)) {
                     return Result<void>::Success();
                 }
 
@@ -219,7 +223,20 @@ private:
             }
         }
 
+        // 마지막 에셋을 여는 동안 누른 취소다.
+        (void)TakeCancel(progress);
         return Result<void>::Success();
+    }
+
+    // 취소를 눌렀으면 적고 참을 준다.
+    bool TakeCancel(ItemProgress& progress) noexcept {
+        if (!progress.IsCancellationRequested()) {
+            return false;
+        }
+
+        progress.MarkCancelled();
+        outcome_.cancelled = true;
+        return true;
     }
 
     Result<void> Fail(AssetId asset, usize names) noexcept {
@@ -393,7 +410,13 @@ private:
             return written;
         }
 
-        return history_.End(begun.Value());
+        // 이름은 이미 바뀌었다. 기록을 닫지 못한 것을 실패로 알리지 않는다(EditRecorded와 같다).
+        if (auto ended = history_.End(begun.Value()); !ended) {
+            Log::Error(LogEditorMesh, "The transaction '{Title}' could not be closed ({Error})",
+                       title_, ErrorCodeName(ended.Error()));
+        }
+
+        return Result<void>::Success();
     }
 
     Result<void> Write() noexcept {

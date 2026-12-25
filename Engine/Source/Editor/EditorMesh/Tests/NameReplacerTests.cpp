@@ -25,12 +25,12 @@ namespace {
 
 constexpr uint64 ComboId = 7443;
 
-// 부른 것을 적고, 정한 오류를 돌려주는 파라미터 편집기다.
+// 부른 것을 적고 머티리얼을 하나 고치거나, 정한 오류를 돌려주는 파라미터 편집기다.
 class RecordingParameters final : public editor::MaterialParameterEditor {
 public:
-    RecordingParameters(Allocator& allocator, NamePool& names,
-                        editor::TransactionHistory& history) noexcept
-        : text_(allocator), names_(names), history_(history) {
+    RecordingParameters(Scene& scene, editor::TransactionHistory& history) noexcept
+        : text_(scene.allocator), scene_(scene), names_(*scene.Registry().Names()),
+          history_(history) {
     }
 
     Result<void> Open(AssetId material) noexcept override {
@@ -53,8 +53,7 @@ public:
                   (change.to.IsNone() || (to && text_.TryAppend(to.Value().View()))));
         }
 
-        return changeError == ErrorCode::None ? Result<void>::Success()
-                                              : Result<void>::Failure(changeError);
+        return changeError == ErrorCode::None ? Touch() : Result<void>::Failure(changeError);
     }
 
     StringView Changes() const noexcept {
@@ -66,7 +65,25 @@ public:
     ErrorCode changeError = ErrorCode::None;
 
 private:
+    // 실행 취소 기록에 남는 편집이다.
+    Result<void> Touch() noexcept {
+        if (auto recorded = history_.RecordObject(scene_.red); !recorded) {
+            return recorded;
+        }
+
+        auto borrowed = scene_.Registry().ResolveForWrite<Material>(scene_.Access(), scene_.red);
+        auto value =
+            borrowed ? borrowed.Value().Get() : Result<Material*>::Failure(borrowed.Error());
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        value.Value()->graph.domain = scene_.Intern("Changed");
+        return Result<void>::Success();
+    }
+
     String text_;
+    Scene& scene_;
     NamePool& names_;
     editor::TransactionHistory& history_;
 };
@@ -74,8 +91,7 @@ private:
 struct ReplacerRig {
     ReplacerRig() noexcept
         : history(assets.Base().bodyDoc->History()),
-          state(assets.Base().allocator, assets.Packages()),
-          parameters(assets.Base().allocator, *assets.Base().Registry().Names(), history),
+          state(assets.Base().allocator, assets.Packages()), parameters(assets.Base(), history),
           replacer(
               assets.Base().allocator,
               {.history = &history, .packages = &assets.Packages(), .parameters = &parameters}) {
@@ -131,21 +147,43 @@ bool Is(const Result<NameReplaceOutcome>& done, usize changed, usize failedNames
            !done.Value().cancelled;
 }
 
-// 시험 동안 진행 hub를 켠다.
-struct HubScope {
-    explicit HubScope(Allocator& allocator) noexcept
-        : ready(ProgressHub::Get().Initialize(allocator, {}).IsOk()) {
+// 시험 동안 진행 hub를 켠다. 시계는 읽을 때마다 펌프 간격만큼 가므로 항목 하나가 끝날 때마다 UI
+// 펌프가 돈다. 열린 것이 cancelAt에 이르면 그때 취소를 누른다.
+struct CancelHub {
+    CancelHub(EditorPackageSet& opened, usize openCount) noexcept
+        : packages(opened), cancelAt(openCount) {
+        ProgressHubSettings settings;
+        settings.clock = [](void* context) noexcept {
+            auto& now = static_cast<CancelHub*>(context)->now;
+            return now += static_cast<uint64>(ProgressUiPumpInterval * 1'000'000'000.0);
+        };
+        settings.clockContext = this;
+        ready = ProgressHub::Get().Initialize(allocator, settings).IsOk();
+        ProgressUiPump pump;
+        pump.pump = [](void* context) noexcept {
+            auto& hub = *static_cast<CancelHub*>(context);
+            if (!hub.cancelled && hub.packages.Count() >= hub.cancelAt) {
+                hub.cancelled = true;
+                ProgressHub::Get().RequestCancelAllTopLevel();
+            }
+        };
+        pump.context = this;
+        ready = ready && ProgressHub::Get().SetUiPump(pump).IsOk();
     }
 
-    ~HubScope() noexcept {
-        if (ready) {
-            ProgressHub::Get().Shutdown();
-        }
+    ~CancelHub() noexcept {
+        ProgressHub::Get().ClearUiPump();
+        ProgressHub::Get().Shutdown();
     }
 
-    HubScope(const HubScope&) = delete;
-    HubScope& operator=(const HubScope&) = delete;
+    CancelHub(const CancelHub&) = delete;
+    CancelHub& operator=(const CancelHub&) = delete;
 
+    SystemAllocator allocator;
+    EditorPackageSet& packages;
+    usize cancelAt = 0;
+    uint64 now = 0;
+    bool cancelled = false;
     bool ready = false;
 };
 
@@ -273,22 +311,25 @@ TEST(NameReplacer_LeavesOutReadOnlyAssets) {
           rig.Shows("smile", "Wave: Smile"));
 }
 
-// 여는 동안 취소하면 아무것도 바뀌지 않고, 연 것은 닫는다.
+// 여는 동안 취소하면 아무것도 바뀌지 않고, 연 것은 닫는다. 마지막 에셋을 여는 동안의 취소도 같다.
 TEST(NameReplacer_ChangesNothingWhenCancelled) {
     ReplacerRig rig;
-    REQUIRE(rig.assets.ready && rig.assets.SaveAndClose() && rig.Find("smile", "Grin"));
-    const HubScope hub(rig.assets.Base().allocator);
-    REQUIRE(hub.ready);
-    // 이 뒤에 시작하는 취소 가능한 작업은 취소된 채 시작한다.
-    ProgressHub::Get().RequestCancelAllTopLevel();
+    REQUIRE(rig.assets.ready && rig.assets.SaveAndClose());
+    const usize before = rig.assets.Packages().Count();
     const usize records = rig.history.UndoCount();
-    const auto done = rig.Run();
-    REQUIRE(done.IsOk());
-    CHECK(done.Value().cancelled && done.Value().changedNames == 0 &&
-          done.Value().failedNames == 0);
-    CHECK(!rig.IsOpen(BodyId) && !rig.IsOpen(WaveId) && !rig.IsOpen(BodySkeletonId) &&
-          rig.history.UndoCount() == records);
-    CHECK(rig.Shows("smile", "Body: Smile_L; BodySkeleton: Smile; Wave: Smile"));
+    // 하나를 연 뒤와, 메시가 가리키는 것(스켈레톤과 머티리얼 둘)까지 다섯을 모두 연 뒤다.
+    const usize openCounts[] = {1, 5};
+    for (const usize openCount : openCounts) {
+        REQUIRE(rig.Find("smile", "Grin"));
+        const CancelHub hub(rig.assets.Packages(), before + openCount);
+        REQUIRE(hub.ready);
+        const auto done = rig.Run();
+        REQUIRE(done.IsOk() && hub.cancelled);
+        CHECK(done.Value().cancelled && done.Value().changedNames == 0 &&
+              done.Value().failedNames == 0 && done.Value().failedAssets == 0);
+        CHECK(rig.assets.Packages().Count() == before && rig.history.UndoCount() == records);
+        CHECK(rig.Shows("smile", "Body: Smile_L; BodySkeleton: Smile; Wave: Smile"));
+    }
 }
 
 // 두 메시가 함께 쓰는 머티리얼은 한 번만 고친다. 커브만 맞은 것과 한 기록이다.
@@ -319,8 +360,31 @@ TEST(NameReplacer_ChangesMaterialsAlone) {
     REQUIRE(rig.assets.ready);
     rig.state.SetMaterials(true);
     REQUIRE(rig.Find("glow", ""));
+    const usize records = rig.history.UndoCount();
     CHECK(Is(rig.Run({}, true), 1));
     CHECK(rig.parameters.Changes() == "Remove Curves: SmileGlow>" && rig.history.OpenId() == 0);
+    CHECK(rig.history.UndoCount() == records + 1 && rig.history.NextUndoTitle() == "Remove Curves");
+    CHECK(rig.IsDirty(RedId));
+}
+
+// 대소문자만 다른 스칼라 파라미터는 함께 바뀌고, 다른 종류의 파라미터가 쓰는 이름으로는 바꾸지
+// 않는다.
+TEST(NameReplacer_KeepsMaterialParametersApart) {
+    ReplacerRig rig;
+    Scene& scene = rig.assets.Base();
+    REQUIRE(rig.assets.ready &&
+            rig.assets.morphs.assets.Change<Material>(scene.red, [&](Material& value) noexcept {
+                return rig.assets.AddScalarParameter(value.graph, "smileglow") &&
+                       rig.assets.AddVectorParameter(value.graph, "Tint");
+            }));
+    rig.state.SetMaterials(true);
+    REQUIRE(rig.Find("smileglow", "Tint"));
+    WarningCapture capture;
+    CHECK(Is(rig.Run(), 0, 1, 1));
+    CHECK(capture.Take() == 1 && rig.parameters.Changes().IsEmpty());
+    REQUIRE(rig.state.SetReplace("Shine"));
+    CHECK(Is(rig.Run(), 1));
+    CHECK(rig.parameters.Changes() == "Replace Curves: SmileGlow>Shine");
 }
 
 // 머티리얼의 그래프를 열지 못하면 그것만 두고, 고치다 실패하면 모두 되돌린다.

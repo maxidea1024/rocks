@@ -71,6 +71,8 @@ private:
     Result<void> BuildAddButton() noexcept;
     Result<void> BuildFindButton() noexcept;
     void FindUses(Name curve) noexcept;
+    // 고른 커브의 첫째를 쓰는 곳을 찾는다. 고른 것이 없으면 찾는 화면만 연다.
+    void FindSelectedUses() noexcept;
     Result<void> BuildFilterButton() noexcept;
     Result<void> BuildSearch(const ui::Platform& platform) noexcept;
     Result<void> BuildColumn() noexcept;
@@ -86,6 +88,7 @@ private:
     SharedPtr<ui::ActionButton> add_;
     SharedPtr<ui::ActionButton> find_;
     Delegate<void(Name)> findUses_;
+    SharedPtr<CurveInfoState> state_;
     SharedPtr<ui::MenuAnchor> filter_;
     SharedPtr<ui::Frame> filterIcon_;
     SharedPtr<ui::SearchBox> search_;

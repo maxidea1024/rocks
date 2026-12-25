@@ -195,7 +195,7 @@ void NameFindPanel::Disconnect() noexcept {
     }
 }
 
-Result<void> NameFindPanel::Find(AnimationNameKind kind, StringView text, bool wholeWord) noexcept {
+Result<void> NameFindPanel::Find(AnimationNameKind kind, StringView text) noexcept {
     if (!connected_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -203,9 +203,21 @@ Result<void> NameFindPanel::Find(AnimationNameKind kind, StringView text, bool w
     ReadTextBoxes();
     args_.state->SetKind(kind);
     auto set = args_.state->SetFind(text);
-    args_.state->SetWholeWord(wholeWord);
     ShowSettings();
     return set;
+}
+
+Result<void> NameFindPanel::FindUses(const NameUse& use) noexcept {
+    auto found = Find(use.kind, use.name);
+    if (found) {
+        args_.state->SetWholeWord(true);
+        if (use.kind == AnimationNameKind::Curve) {
+            args_.state->SetMorphTargets(use.morphTargets);
+            args_.state->SetMaterials(use.materials);
+        }
+    }
+
+    return found;
 }
 
 void NameFindPanel::ShowKind(AnimationNameKind kind) noexcept {
@@ -507,9 +519,10 @@ void NameFindPanel::Run(Action action) noexcept {
         return;
     }
 
-    // 도는 동안 진행 창이 화면을 그린다. 그 사이 탭이 놓여도 쓰는 것은 남는다.
+    // 도는 동안 진행 창이 화면을 그린다. 그 사이 창이 닫혀도 쓰는 것은 남는다.
     const SharedPtr<NameFindState> state = args_.state;
     const SharedPtr<NameReplacer> replacer = args_.replacer;
+    const SharedPtr<NameFindPanel> self = SharedFromThis();
     Array<AssetId> assets(allocator_);
     if (auto collected = CollectAssets(action, assets); !collected) {
         Notify(Result<NameReplaceOutcome>::Failure(collected.Error()), action.remove);

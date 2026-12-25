@@ -110,7 +110,8 @@ struct PanelBench {
     }
 
     bool Find(StringView text) noexcept {
-        const bool set = Panel().Find(State().Kind(), text, false).IsOk();
+        State().SetWholeWord(false);
+        const bool set = Panel().Find(State().Kind(), text).IsOk();
         Frames();
         return set;
     }
@@ -284,7 +285,7 @@ TEST(NameFindPanel_ChangesKind) {
     CHECK(bench.State().Kind() == AnimationNameKind::Notify &&
           bench.Panel().FindBox()->GetText().IsEmpty() && bench.Lists("") &&
           !bench.IsBlockShown(MorphsBlock) && !bench.IsBlockShown(MaterialsBlock));
-    REQUIRE(bench.Panel().Find(AnimationNameKind::Curve, "walk", false));
+    REQUIRE(bench.Panel().Find(AnimationNameKind::Curve, "walk"));
     bench.Frames();
     CHECK(bench.Panel().KindCombo()->SelectedIndex() == 0 &&
           bench.Panel().FindBox()->GetText() == "walk" && bench.Lists("Wave") &&
@@ -395,16 +396,24 @@ TEST(NameFindPanel_NotifiesFailures) {
     CHECK(bench.Lists("Wave"));
 }
 
-// 쓰는 곳 찾기는 이름 전체를 찾고, 이름이 없으면 종류만 보인다.
+// 쓰는 곳 찾기는 이름 전체를 찾고, 커브가 움직이는 것도 함께 찾는다. 이름이 없으면 종류만 보인다.
 TEST(NameFindPanel_FindsUses) {
     PanelBench bench;
-    REQUIRE(bench.ready && bench.tab.FindUses(AnimationNameKind::Curve, "Smile"));
+    REQUIRE(bench.ready && bench.tab.FindUses({.name = "Smile"}));
     bench.Frames();
     CHECK(bench.State().Settings().wholeWord && bench.Lists("BodySkeleton Wave"));
-    REQUIRE(bench.tab.FindUses(AnimationNameKind::Notify, {}));
+    REQUIRE(bench.tab.FindUses({.name = "Smile", .morphTargets = true, .materials = true}));
+    bench.Frames();
+    CHECK(bench.State().Settings().morphTargets && bench.State().Settings().materials &&
+          bench.Lists("Body BodySkeleton Wave"));
+    REQUIRE(bench.tab.FindUses({.name = "Smile"}));
+    bench.Frames();
+    CHECK(!bench.State().Settings().morphTargets && !bench.State().Settings().materials &&
+          bench.Lists("BodySkeleton Wave"));
+    REQUIRE(bench.tab.FindUses({.kind = AnimationNameKind::Notify}));
     bench.Frames();
     CHECK(bench.State().Kind() == AnimationNameKind::Notify && bench.Lists(""));
-    REQUIRE(bench.tab.FindUses(AnimationNameKind::Curve, {}));
+    REQUIRE(bench.tab.FindUses({.kind = AnimationNameKind::Curve}));
     bench.Frames();
     CHECK(bench.Panel().FindBox()->GetText() == "Smile" && bench.Lists("BodySkeleton Wave"));
 }
@@ -415,8 +424,8 @@ TEST(NameFindPanel_SurvivesRelease) {
     REQUIRE(bench.ready && bench.Find("smile"));
     bench.tab.Release();
     bench.Frames();
-    CHECK(bench.Lists("") && bench.Panel().Find(AnimationNameKind::Curve, "walk", false).Error() ==
-                                 ErrorCode::NotReady);
+    CHECK(bench.Lists("") &&
+          bench.Panel().Find(AnimationNameKind::Curve, "walk").Error() == ErrorCode::NotReady);
     CHECK(bench.tab.Content().Error() == ErrorCode::NotReady);
 }
 

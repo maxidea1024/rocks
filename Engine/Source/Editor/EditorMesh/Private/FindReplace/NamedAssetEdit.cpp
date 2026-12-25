@@ -111,13 +111,17 @@ Result<void> NamedAssetEdit::Plan(ObjectRegistry& registry, const ObjectAccessCo
 }
 
 Result<void> NamedAssetEdit::PlanNames(NamePool& pool, Span<const Name> source,
-                                       const NameEditRule& rule, bool allowsUsed) noexcept {
+                                       const NameEditRule& rule, bool allowsUsed,
+                                       Span<const Name> reserved) noexcept {
     if (rule.remove) {
         return CollectMatchingNames(pool, source, rule.match, removedNames_);
     }
 
-    auto made = names_.Make(
-        pool, source, {.match = rule.match, .replace = rule.replace, .allowsUsed = allowsUsed});
+    auto made = names_.Make(pool, source,
+                            {.match = rule.match,
+                             .replace = rule.replace,
+                             .allowsUsed = allowsUsed,
+                             .reserved = reserved});
     LogRefusals(pool, names_);
     return made;
 }
@@ -164,12 +168,16 @@ Result<void> NamedAssetEdit::PlanMaterial(ObjectRegistry& registry,
                                           const NameEditRule& rule) noexcept {
     NamePool& pool = *registry.Names();
     Array<Name> source(allocator_);
+    // 다른 종류의 파라미터와 이름이 같으면 머티리얼이 번역되지 않는다.
+    Array<Name> others(allocator_);
     auto done =
         ReadObject<Material>(registry, access, object_, [&](const Material& material) noexcept {
-            return CollectMaterialScalarParameterNames(pool, material.graph, source);
+            auto read = CollectMaterialScalarParameterNames(pool, material.graph, source);
+            return read ? CollectMaterialOtherParameterNames(pool, material.graph, others)
+                        : Move(read);
         });
     if (done) {
-        done = PlanNames(pool, source.View(), rule, false);
+        done = PlanNames(pool, source.View(), rule, false, others.View());
     }
 
     for (const Name name : removedNames_) {

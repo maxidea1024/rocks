@@ -80,6 +80,7 @@ Result<void> CurveInfoPanel::Initialize(Args&& args) noexcept {
     }
 
     shaper_ = args.shaper;
+    state_ = args.state;
     findUses_ = Move(args.findUses);
     const ui::Platform platform = args.platform;
     auto ready = BuildList(Move(args));
@@ -162,7 +163,7 @@ Result<void> CurveInfoPanel::BuildFindButton() noexcept {
     find_ = Move(button.Value());
     auto ready = find_->Initialize(
         {.text = Text(FindText),
-         .onClicked = Delegate<void()>::CreateLambda([this]() noexcept { FindUses(Name()); })});
+         .onClicked = Delegate<void()>::CreateRaw(this, &CurveInfoPanel::FindSelectedUses)});
     return ready ? ui::SetTextToolTip(*find_, allocator_, shaper_, Text(FindToolTip)) : Move(ready);
 }
 
@@ -170,6 +171,11 @@ void CurveInfoPanel::FindUses(Name curve) noexcept {
     if (findUses_.IsBound()) {
         findUses_.Execute(curve);
     }
+}
+
+void CurveInfoPanel::FindSelectedUses() noexcept {
+    const Span<const Name> selected = state_->Selected();
+    FindUses(selected.IsEmpty() ? Name() : selected[0]);
 }
 
 Result<void> CurveInfoPanel::BuildFilterButton() noexcept {

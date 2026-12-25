@@ -31,6 +31,7 @@
 #include "Preview/PreviewSceneTab.h"
 #include "Sockets/MeshSocketEditing.h"
 #include "Curves/CurveInfoSelfCheck.h"
+#include "Curves/CurveInfoState.h"
 #include "Curves/MeshCurveTools.h"
 #include "FindReplace/NameFindSelfCheck.h"
 #include "FindReplace/NameFindTab.h"
@@ -1110,13 +1111,14 @@ void MeshEditorWindow::FindCurveUses(Name curve) noexcept {
     }
 
     if (shown && curve.IsNone()) {
-        shown = nameFind_->FindUses(AnimationNameKind::Curve, {});
+        shown = nameFind_->FindUses({.kind = AnimationNameKind::Curve});
     } else if (shown) {
-        NamePool* const names = document_->History().Registry().Names();
-        const auto text = names != nullptr ? names->Acquire(curve)
-                                           : Result<NameLease>::Failure(ErrorCode::NotReady);
-        shown = text ? nameFind_->FindUses(AnimationNameKind::Curve, text.Value().View())
-                     : Result<void>::Failure(text.Error());
+        const CurveInfoItem* const item = curves_ ? curves_->State()->Find(curve) : nullptr;
+        shown = item != nullptr ? nameFind_->FindUses({.kind = AnimationNameKind::Curve,
+                                                       .name = item->text.View(),
+                                                       .morphTargets = item->info.isMorphTarget,
+                                                       .materials = item->info.isMaterial})
+                                : Result<void>::Failure(ErrorCode::NotFound);
     }
 
     if (!shown) {

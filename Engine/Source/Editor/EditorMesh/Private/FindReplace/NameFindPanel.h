@@ -2,6 +2,7 @@
 
 #include "NameFindState.h"
 #include "NameReplacer.h"
+#include "NameUse.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -37,7 +38,7 @@ class NameFindList;
 // 사용 예:
 //   auto panel = SharedPtr<NameFindPanel>::TryMake(allocator, allocator);
 //   auto ready = panel.Value()->Initialize({.state = state, .ui = rowUi, .replacer = replacer});
-class NameFindPanel final : public ui::Element {
+class NameFindPanel final : public ui::Element, public EnableSharedFromThis<NameFindPanel> {
     ROCKS_UI_ELEMENT(NameFindPanel, ui::Element)
 
 public:
@@ -59,9 +60,12 @@ public:
     // 상태와 에셋을 그만 쓴다. 요소가 더 살아 있어도 된다.
     void Disconnect() noexcept;
 
-    // 종류와 찾을 글을 바꾸고 칸에 보인다. wholeWord면 이름 전체가 같은 것만 찾게 한다. 결과는 다음
-    // 배치에서 바뀐다. 오류: 할당 실패, Disconnect 뒤 NotReady.
-    Result<void> Find(AnimationNameKind kind, StringView text, bool wholeWord) noexcept;
+    // 종류와 찾을 글을 바꾸고 칸에 보인다. 결과는 다음 배치에서 바뀐다. 오류: 할당 실패, Disconnect
+    // 뒤 NotReady.
+    Result<void> Find(AnimationNameKind kind, StringView text) noexcept;
+    // use의 이름을 쓰는 곳을 찾는다: 이름 전체가 같은 것만 찾고, 커브면 morph target과 머티리얼은
+    // use가 켠 것만 찾는다. 오류는 Find와 같다.
+    Result<void> FindUses(const NameUse& use) noexcept;
     // 종류만 바꾸고 칸에 보인다.
     void ShowKind(AnimationNameKind kind) noexcept;
 
