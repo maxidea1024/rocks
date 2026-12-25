@@ -24,6 +24,8 @@ struct AnimationGraphAssetInfo {
     AnimationPoseSpace space = AnimationPoseSpace::Pose;
     // 블렌드의 축 수다.
     uint32 axisCount = 0;
+    // 클립이나 블렌드의 스켈레톤이 그래프의 것과 같은지다. 커브에는 뜻이 없다.
+    bool sameSkeleton = true;
 };
 
 // 컴파일 입력이다. 모두 컴파일하는 동안 살아 있어야 한다.

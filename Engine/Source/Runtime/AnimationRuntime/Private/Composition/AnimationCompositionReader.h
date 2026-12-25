@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../SharedAnimationClipReader.h"
+#include "../AnimationObjectAccess.h"
 
 #include <Animation/Composition/AnimationCompositionSlotTrack.h>
 #include <Animation/Composition/AnimationCompositionValidation.h>
@@ -13,7 +13,7 @@
 // 에셋에서 재생 자료를 읽는 데 함께 쓰는 조각이다(Docs/Design/AnimationComposition 4.5, 6.10절).
 namespace rocks::animation_composition_detail {
 
-using shared_animation_clip_detail::WithObject;
+using animation_runtime_detail::WithObject;
 
 // 규칙 위반이 아닌 오류(할당, 참조)를 진단에 옮긴다.
 Result<void> FailAnimationCompositionRead(AnimationCompositionDiagnostic* failure,

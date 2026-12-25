@@ -23,7 +23,9 @@ class ROCKS_ANIMATIONGRAPH_API AnimationNodeRegistry {
 public:
     // 키의 길이 상한(byte)이다.
     static constexpr usize MaxKeyBytes = 128;
-    static constexpr uint32 MaxSettingsAlign = 16;
+    // 설정, 공유 자료, 상태의 정렬과 크기의 상한이다.
+    static constexpr uint32 MaxNodeDataAlign = 16;
+    static constexpr uint32 MaxNodeDataBytes = 1048576;
 
     explicit AnimationNodeRegistry(Allocator& allocator) noexcept : nodes_(allocator) {
     }
@@ -34,9 +36,10 @@ public:
     // Value나 Pose 노드를 등록한다. 돌려준 번호로 해제한다.
     //
     // 오류: 서술이 규칙에 맞지 않음 InvalidArgument(키의 글자와 길이, 버전 0, 1보다 큰 버전인데
-    // migrate가 없음, 핀의 key가 비었거나 겹침, 종류에 맞지 않는 핀이나 함수, 설정의 크기와 함수가
-    // 어긋남), 다른 종류 Unsupported, 상태가 있는 노드 Unsupported, 같은 키가 이미 있음(대소문자
-    // 무시) AlreadyExists, 할당 실패. 실패하면 표는 그대로다.
+    // migrate가 없음, 핀의 key가 비었거나 겹침, 종류에 맞지 않는 핀이나 함수, 설정이나 상태의
+    // 크기와 함수가 어긋남, 정렬이나 크기가 상한을 넘음, 상태가 있는 값 노드를 조건에 둘 수 있음),
+    // 다른 종류 Unsupported, 같은 키가 이미 있음(대소문자 무시) AlreadyExists, 할당 실패. 실패하면
+    // 표는 그대로다.
     Result<uint64> Register(const AnimationNodeType& type, ModuleLease lease) noexcept;
 
     // 등록을 푼다. 오류: 없는 번호 NotFound.

@@ -1,6 +1,14 @@
 #include "AnimationGraphToolsTestEnv.h"
 
 #include <AnimationGraph/AnimationProgramLimits.h>
+#include <AnimationGraph/Nodes/AnimationBlendSampleProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationBlendSampleProperties.h>
+#include <AnimationGraph/Nodes/AnimationMultiBlendProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationMultiBlendProperties.h>
+#include <AnimationGraph/Nodes/AnimationSelectByNameProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationSelectByNameProperties.h>
+#include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.h>
 #include <Core/Text/StringBuilder.h>
 
 // 진단 코드마다 그 코드만 나오는 문서 하나다(Docs/Design/AnimationGraph 13.11절).
@@ -381,6 +389,13 @@ TEST(AnimationGraphDiagnostics_Assets) {
         CHECK(scene.FailsOnlyWith(Code::UnresolvedAsset, node));
     }
 
+    {
+        GraphScene scene(env);
+        scene.AddAsset(AnimationReferenceKind::Clip, clip, AnimationPoseSpace::Pose, 0, false);
+        const Guid node = play(scene, clip);
+        CHECK(scene.FailsOnlyWith(Code::SkeletonMismatch, node));
+    }
+
     // 가산 클립을 보통 자세 자리에 이었다.
     GraphScene scene(env);
     scene.AddAsset(AnimationReferenceKind::Clip, clip, AnimationPoseSpace::LocalAdditive);
@@ -407,6 +422,61 @@ TEST(AnimationGraphDiagnostics_BlendAxisUnusedIsAWarning) {
                                         nodegraph::GraphDiagnosticSeverity::Warning)
                         : scene.diagnostics.items.IsEmpty());
     }
+
+    // 표본 노드도 같다.
+    AnimationBlendSampleProperties sample;
+    sample.blend = blend;
+    GraphScene scene(env);
+    scene.AddAsset(AnimationReferenceKind::Blend, blend, AnimationPoseSpace::Pose, 1);
+    const Guid node = scene.Add(AnimationBlendSampleNodeKey, env.Save(sample));
+    scene.Connect(scene.Add("Animation.Constant.Float"), "Value", node, "Y");
+    scene.Connect(node, "Pose", scene.Add(AnimationOutputNodeKey), "Result");
+    REQUIRE(scene.Compile());
+    CHECK(scene.HasOnly(Code::BlendAxisUnused, node, MainGraphId,
+                        nodegraph::GraphDiagnosticSeverity::Warning));
+}
+
+// 속성에서 핀을 만드는 노드의 속성이 틀렸다.
+TEST(AnimationGraphDiagnostics_PropertiesOfDescribedPins) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    for (const uint32 count : {0u, 65u}) {
+        // 핀을 정할 수 없으면 문서의 불변식(GI13)이 먼저 막는다.
+        AnimationMultiBlendProperties properties;
+        properties.inputCount = count;
+        GraphScene scene(env);
+        const Guid node = scene.Add(AnimationMultiBlendNodeKey, env.Save(properties));
+        scene.Connect(node, "Pose", scene.Add(AnimationOutputNodeKey), "Result");
+        CHECK(!scene.Compile());
+        REQUIRE(!scene.diagnostics.items.IsEmpty());
+        CHECK(scene.diagnostics.items[0].node == node &&
+              scene.diagnostics.items[0].code < static_cast<uint32>(Code::WrongDomain));
+    }
+
+    {
+        // 이름이 겹치면 뒤의 입력을 고를 수 없다.
+        AnimationSelectByNameProperties properties(env.Memory());
+        REQUIRE(properties.names.TryPushBack(env.N("Walk")) &&
+                properties.names.TryPushBack(env.N("walk")));
+        GraphScene scene(env);
+        const Guid node = scene.Add(AnimationSelectByNameNodeKey, env.Save(properties));
+        for (const StringView pin : {"Default", "Pose0", "Pose1"}) {
+            scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", node, pin);
+        }
+
+        scene.Connect(node, "Pose", scene.Add(AnimationOutputNodeKey), "Result");
+        CHECK(scene.FailsOnlyWith(Code::InvalidProperties, node));
+    }
+
+    // 커브의 이름을 고르지 않았다. 가중의 핀은 없다.
+    AnimationTwoWayBlendProperties properties;
+    properties.weight.source = AnimationWeightSource::Curve;
+    GraphScene scene(env);
+    const Guid node = scene.Add(AnimationTwoWayBlendNodeKey, env.Save(properties));
+    scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", node, "A");
+    scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", node, "B");
+    scene.Connect(node, "Pose", scene.Add(AnimationOutputNodeKey), "Result");
+    CHECK(scene.FailsOnlyWith(Code::InvalidProperties, node));
 }
 
 TEST(AnimationGraphDiagnostics_SavedPoses) {

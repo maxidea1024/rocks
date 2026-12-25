@@ -1,5 +1,6 @@
 #include "AnimationCompositionReader.h"
 
+#include <AnimationRuntime/SharedAnimationClipReader.h>
 #include <Core/Move.h>
 
 namespace rocks::animation_composition_detail {
@@ -20,9 +21,8 @@ Result<void> ReadAnimationCompositionClips(ObjectRegistry& registry,
                                            Span<const ObjectHandle> handles,
                                            Array<SharedAnimationClip>& clips,
                                            AnimationCompositionDiagnostic* failure) noexcept {
-    shared_animation_clip_detail::ClipReadFailure clip;
-    auto read = shared_animation_clip_detail::ReadSharedAnimationClips(registry, access, skeleton,
-                                                                       handles, clips, clip);
+    SharedAnimationClipFailure clip;
+    auto read = ReadSharedAnimationClips(registry, access, skeleton, handles, clips, clip);
     if (read) {
         return read;
     }

@@ -1,22 +1,51 @@
 #pragma once
 
+#include <AnimationGraph/AnimationValueFrame.h>
 #include <Base/Types.h>
-#include <Core/Containers/Span.h>
+#include <Core/Assert.h>
+#include <Core/Text/Name.h>
 #include <Curves/TangentCurve.h>
 
 namespace rocks {
 
 // 값 노드의 계산 함수가 받는 문맥이다(Docs/Design/AnimationGraph 13.3절). 한 인스턴스를 계산하는
 // 스레드 하나만 쓴다.
-class AnimationValueContext {
+//
+// 사용 예(상태가 있는 노드 — valueStateSize와 valueStateAlign을 적었다):
+//   auto& state = context.State<FollowState>();
+//   if (context.IsRestarted()) { state.value = inputs[0].AsFloat(); }
+//   state.value = Approach(state.value, inputs[0].AsFloat(), context.DeltaSeconds());
+//   outputs[0] = AnimationValueSlot::FromFloat(state.value);
+class ROCKS_ANIMATIONGRAPH_API AnimationValueContext {
 public:
-    explicit AnimationValueContext(Span<const TangentCurve> curves = {}) noexcept
-        : curves_(curves) {
+    explicit AnimationValueContext(const AnimationValueFrame& frame = {}) noexcept : frame_(frame) {
     }
+
+    // 노드의 상태다. 캐릭터마다 따로 있고 처음에는 0으로 채워져 있다. T의 크기를 노드의 서술에
+    // 적어야 한다.
+    template <typename T>
+    T& State() noexcept {
+        ROCKS_ASSERT(frame_.state != nullptr);
+        return *static_cast<T*>(frame_.state);
+    }
+
+    // 흐른 시간(초)이다.
+    double DeltaSeconds() const noexcept {
+        return frame_.deltaSeconds;
+    }
+
+    // 앞 갱신에 이 노드를 계산하지 않았는지다. 처음도 참이다. 상태는 저절로 지워지지 않으므로
+    // 참이면 노드가 다시 시작한다.
+    bool IsRestarted() const noexcept {
+        return frame_.restarted;
+    }
+
+    // 마지막으로 평가한 결과의 애니메이션 커브다. 없는 이름이면 0이다.
+    float PoseCurve(Name name) const noexcept;
 
     // 그래프의 커브 표다. index는 AnimationSettingsReader::ReadReference가 준 번호다.
     const TangentCurve& Curve(uint32 index) const noexcept {
-        return curves_[index];
+        return frame_.curves[index];
     }
 
     // 0으로 나누기처럼 결과를 정해 둔 값으로 바꾼 계산을 알린다. 로그는 남기지 않는다. 인스턴스를
@@ -30,7 +59,7 @@ public:
     }
 
 private:
-    Span<const TangentCurve> curves_;
+    AnimationValueFrame frame_;
     bool hasInvalid_ = false;
 };
 

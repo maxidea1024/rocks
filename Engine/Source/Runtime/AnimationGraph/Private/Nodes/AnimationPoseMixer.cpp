@@ -1,0 +1,83 @@
+#include "AnimationPoseMixer.h"
+
+#include <AnimationGraph/AnimationEvaluateContext.h>
+#include <AnimationRuntime/Blend/AnimationBlendWeight.h>
+#include <AnimationRuntime/CurveBlend.h>
+#include <AnimationRuntime/Pose.h>
+#include <AnimationRuntime/PoseAdditive.h>
+#include <AnimationRuntime/PoseBlend.h>
+#include <AnimationRuntime/PoseSkeleton.h>
+#include <AnimationRuntime/RequiredBones.h>
+
+namespace rocks::animation_nodes {
+
+Result<void> PoseMixer::Reserve(uint32 count) noexcept {
+    if (auto reserved = poses_.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = curves_.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    return weights_.TryReserve(count);
+}
+
+Result<void> PoseMixer::Mix(AnimationEvaluateContext& context, Span<const float> weights) noexcept {
+    poses_.Clear();
+    curves_.Clear();
+    weights_.Clear();
+    uint32 last = 0;
+    for (uint32 index = 0; index < weights.Size(); ++index) {
+        if (!context.IsInputEvaluated(index)) {
+            continue;
+        }
+
+        const AnimationPoseBuffer& input = context.Input(index);
+        if (auto added = poses_.TryPushBack(input.Local()); !added) {
+            return added;
+        }
+
+        if (auto added = curves_.TryPushBack(&input.Curves()); !added) {
+            return added;
+        }
+
+        if (auto added = weights_.TryPushBack(weights[index]); !added) {
+            return added;
+        }
+
+        last = index;
+    }
+
+    if (poses_.Size() == 1 && weights_[0] >= 1.0f - ZeroAnimationBlendWeight) {
+        auto output = context.TakeInput(last);
+        return output ? Result<void>::Success() : Result<void>::Failure(output.Error());
+    }
+
+    auto output = context.NewOutput();
+    if (!output) {
+        return Result<void>::Failure(output.Error());
+    }
+
+    const Span<const uint16> bones = context.Required().Evaluate();
+    const Span<Transform3f> local = output.Value()->Local();
+    if (poses_.IsEmpty()) {
+        if (context.Space() == AnimationPoseSpace::Pose) {
+            ResetToReferencePose(context.Bones(), bones, local);
+        } else {
+            ResetToAdditiveIdentity(bones, local);
+        }
+
+        return Result<void>::Success();
+    }
+
+    BlendPoses(poses_.View(), weights_.View(), bones, local);
+    if (poses_.Size() == 1) {
+        // 자세 하나는 가중만 곱해져 나온다. 이 자세를 다시 섞는 쪽의 비율이 틀어지지 않게 한다.
+        NormalizePoseRotations(bones, local);
+    }
+
+    return BlendCurves(curves_.View(), weights_.View(), output.Value()->Curves());
+}
+
+} // namespace rocks::animation_nodes

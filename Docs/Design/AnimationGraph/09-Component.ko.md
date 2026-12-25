@@ -2,7 +2,7 @@
 
 ## 9.1 재생 방식
 
-`AnimationMode::AnimationBlueprint`를 `AnimationGraph`로 바꾼다. 값은 0 그대로다. 저장한 에셋이 옛 이름을 쓰면 읽을 수 있게 하고, 옛 이름을 쓰는 `Ai` 모듈의 재생 task도 함께 고친다.
+`AnimationMode::AnimationBlueprint`를 `AnimationGraph`로 바꾼다. 값은 0 그대로다. 저장하는 것은 정수라 옛 이름을 읽는 길은 두지 않는다. 옛 이름을 쓰는 `Ai` 모듈의 재생 task도 함께 고친다. 구현 방법은 [15장](15-ComponentDetail.ko.md)이다.
 
 `SkeletalMeshComponent`에 더하는 것:
 
@@ -13,8 +13,8 @@
 | `postProcessGraph` | 마지막에 한 번 더 도는 그래프. 메시 에셋에도 두고, 컴포넌트의 것이 있으면 그것을 쓴다 |
 
 - `SetAnimationGraph`는 그래프를 넣고 방식을 `AnimationGraph`로 바꾼다(UE `SetAnimInstanceClass`와 같다).
-- 그래프를 바꾸면 인스턴스를 새로 만들고, 진행 시간 0으로 한 번 갱신한다. 도는 컴포지션은 멈춘다. 같은 그래프를 다시 넣으면 아무 일도 하지 않는다.
-- 그래프가 로드되기 전에는 참조 pose다. 그 사이에 준 파라미터와 요청은 기억했다가 넣는다. 요청의 유지 시간은 로드가 끝난 뒤부터 잰다.
+- 그래프를 바꾸면 인스턴스를 새로 만들고, 진행 시간 0으로 한 번 갱신한다. 도는 컴포지션은 이어진다. 같은 그래프를 다시 넣으면 아무 일도 하지 않는다.
+- 그래프가 로드되기 전에는 참조 pose이고, 도는 컴포지션은 그 위에 덮인다. 그 사이에 준 파라미터와 요청은 기억했다가 넣는다. 요청의 유지 시간은 로드가 끝난 뒤부터 잰다.
 - 이름으로 기억한 파라미터가 로드한 그래프에 없으면 경고한다.
 
 **후처리 그래프.** 주 평가와 컴포지션이 끝난 pose를 입력 pose로 받는다. 물리 섞기 전이다. 재생 방식과 관계없이 돈다. leader pose를 따르는 컴포넌트에서는 돌지 않는다. 파라미터는 `SetPostProcessParameter`로 따로 준다. 동기 그룹도 따로다.
@@ -22,8 +22,8 @@
 ## 9.2 게임 코드 API
 
 ```cpp
-AnimationGraphParameterHandle handle = mesh.FindAnimationParameter("Speed");
-mesh.SetAnimationParameter(handle, 320.0f);
+// 이름은 모두 Name이다. 읽기 쉽게 글자로 적었다.
+mesh.SetAnimationParameter("Speed", 320.0f);
 mesh.SetAnimationParameter("IsFalling", true);
 mesh.RequestAnimationTransition("Jump");           // 설정은 6.6절
 
@@ -33,7 +33,7 @@ mesh.AnimationStateSeconds("Locomotion");          // 머문 시간
 mesh.SetAnimationLayer("Upper", rifleLayer);       // 레이어 바꾸기
 ```
 
-- 핸들은 그래프 에셋에 묶인다. 그래프가 바뀌면 옛 핸들은 실패를 돌려준다.
+- 파라미터는 이름으로만 준다. 없는 이름과 맞지 않는 타입은 실패를 돌려준다. 준 값은 메시를 바꿔도 남고 다른 그래프를 넣으면 버린다(15.4절).
 - 상태 기계의 이름은 주 그래프에서 먼저 찾는다. 부른 그래프와 레이어 안의 것은 `레이어 이름/상태 기계 이름`으로 찾는다.
 - `SetAnimationLayer`는 서명이 맞지 않거나, 자기를 다시 부르게 되는 그래프를 거부하고 까닭을 돌려준다.
 - 상태를 읽는 함수는 마지막 갱신의 결과를 준다.

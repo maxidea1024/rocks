@@ -93,7 +93,7 @@ void EvaluateCurve(AnimationValueContext& context, const void* settings, ValueIn
 }
 
 constexpr AnimationNodeType CurveNode() noexcept {
-    AnimationNodeType type = ValueNode("Animation.Curve", "Curve", "Math|Float",
+    AnimationNodeType type = ValueNode("Animation.Curve", "Curve Asset", "Math|Float",
                                        ConvertPins<ConversionPin::Float, ConversionPin::Float>,
                                        &EvaluateCurve, "Reads a curve asset at the input value.");
     type.properties = &GeneratedType<AnimationCurveProperties>::Schema;

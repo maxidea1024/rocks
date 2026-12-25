@@ -87,9 +87,10 @@ struct AnimationGraphParameter {
 | `migrate` | 옛 버전의 노드를 옮기는 함수(NodeGraph의 `MigrateFn`). 버전이 1보다 크면 있어야 한다 |
 | `settingsSize`, `settingsAlign`, `readSettings` | 속성을 설정으로 바꾸는 함수 |
 | `collectReferences` | 속성이 가리키는 에셋을 알리는 함수. 에셋을 쓰지 않으면 비운다 |
-| `poseRule` | pose 노드의 결과가 입력과 에셋에서 어떻게 정해지는지: `Pose`, `AnyAdditive`, `Asset`, `SameAsInputs`, `ApplyAdditive`(13.7절) |
-| `stateSize`, `stateAlign` | 인스턴스마다 갖는 상태의 크기. AG1에서는 0만 받는다 |
-| `evaluate` | 값 노드의 계산 함수. `Value`에는 꼭 있어야 한다. pose 노드의 함수는 AG2에서 더한다 |
+| `poseRule` | pose 노드의 결과가 입력과 에셋에서 어떻게 정해지는지: `Pose`, `AnyAdditive`, `Asset`, `SameAsInputs`, `ApplyAdditive`, `MakeLocalAdditive`, `MakeMeshAdditive`(13.7절) |
+| `evaluate` | 값 노드의 계산 함수. `Value`에는 꼭 있어야 한다 |
+| `valueStateSize`, `valueStateAlign` | 값 노드가 인스턴스마다 갖는 상태의 크기(14.3절) |
+| `pose` | pose 노드의 함수와 상태의 크기(14.3절) |
 | `placement` | 놓을 수 있는 곳: 어디나, pose 입력에만, 조건에만. AG1의 노드는 모두 어디나다 |
 | `displayName`, `category`, `tooltip` | 영어 |
 
@@ -164,7 +165,7 @@ using AnimationValueFn = void (*)(AnimationValueContext& context, const void* se
 | `UsePose` | 출력 `Pose` | | `name` |
 
 - 블렌드의 축이 하나인데 `Y`를 이으면 경고한다(`BlendAxisUnused`). 핀의 수를 에셋에 따라 바꾸지는 않는다. 핀을 구하는 함수는 문서만 볼 수 있기 때문이다.
-- 가중에 참·거짓과 애니메이션 커브를 주는 것(4.4절)은 AG2에서 속성으로 더한다. 동기 그룹은 AG6에서 더한다. 그때 노드의 버전을 올린다.
+- 가중에 참·거짓과 애니메이션 커브를 주는 것(4.4절)은 AG2에서 속성으로 더한다. 동기 그룹은 AG6에서 더한다. 노드의 버전은 올리지 않는다. 문서를 만들고 저장하는 편집기가 아직 없어 옮길 문서가 없다.
 - `ReferencePose`와 `AdditiveIdentity`를 뺀 노드의 실행 규칙은 5장과 8장에 있다.
 
 ## 13.6 프로그램의 값
@@ -219,7 +220,10 @@ AG2의 실행기도 재귀하지 않는다. 갱신은 pose 노드의 표를 앞�
 | `ReferencePose` | | 보통 |
 | `AdditiveIdentity` | | 어느 공간과도 맞는 가산 |
 | `Clip`, `Blend` | | 에셋을 따른다 |
-| `TwoWayBlend` | 둘이 공간까지 같아야 한다 | 입력과 같다 |
+| `TwoWayBlend`, `MultiBlend`, 고르기 | 모두 공간까지 같아야 한다 | 입력과 같다 |
+| `ClipSample`, `BlendSample` | | 에셋을 따른다 |
+| `LayeredBlend` | 모두 보통 | 보통 |
+| `MakeAdditive`, `MakeMeshAdditive` | 둘 다 보통 | 로컬 가산, 메시 가산 |
 | `ApplyAdditive` | `Base`는 보통, `Additive`는 가산 | 보통 |
 | `SavePose`, `UsePose` | | 입력과 같다 |
 | `Output` | 보통 | |
@@ -229,7 +233,7 @@ AG2의 실행기도 재귀하지 않는다. 갱신은 pose 노드의 표를 앞�
 - 움직임 없음끼리만 섞으면 결과도 `AnyAdditive`다. 어느 공간으로 더해도 결과가 같으므로 실행기는 로컬로 다룬다.
 - 오류가 난 노드의 결과는 "모름"이고, 위의 노드에서 다시 오류를 내지 않는다.
 - 결과는 pose 노드의 표에 적는다. 로드할 때 위 표와 맞는지 다시 본다.
-- 클립과 블렌드가 가산인지, 블렌드의 축이 몇 개인지는 에셋을 읽어야 안다. 컴파일러는 에셋을 열지 않는다. 부르는 쪽이 참조 표와 함께 에셋마다 알려 준다. 에셋이 바뀌면 그래프를 다시 쿠킹해야 하므로 클립과 블렌드를 Build 의존으로 알린다.
+- 클립과 블렌드가 가산인지, 블렌드의 축이 몇 개인지, 스켈레톤이 그래프와 같은지는 에셋을 읽어야 안다. 컴파일러는 에셋을 열지 않는다. 부르는 쪽이 참조 표와 함께 에셋마다 알려 준다. 에셋이 바뀌면 그래프를 다시 쿠킹해야 하므로 클립과 블렌드를 Build 의존으로 알린다.
 - 편집기에서 클립의 가산 종류를 바꾸고 그래프를 다시 컴파일하지 않았으면 프로그램과 에셋이 어긋난다. AG2에서 `ReadAnimationGraphData`가 클립의 재생 자료를 읽을 때 이것을 보고 `InvalidArgument`로 거부한다. AG1은 아직 pose를 만들지 않으므로 보지 않는다.
 
 ## 13.8 연결 판정
@@ -292,7 +296,7 @@ byte는 little-endian이고 `RAGP`와 형식 번호로 시작한다. 이름은 �
 2. 컴파일한다. 결과가 쓰는 에셋이 배열에서 빠졌거나 배열에 빈 원소가 있으면 `AnimationGraphReferencesOutOfSync`이고 빠진 에셋을 `related`에 적는다. 다시 저장하면 고쳐진다. 색인에 없는 에셋은 다시 저장해도 들어가지 않으므로 여기에 넣지 않는다. 그 밖에는 `AnimationGraphCompileFailed`다. 세부 칸에 첫 오류의 코드를 넣는다. 첫 오류가 다른 것이어도 `UnresolvedAsset`이 하나라도 있으면 배열을 확인한다. 이어지지 않은 노드가 쓰는 에셋이 배열에 없는 것은 알리지 않는다. 결과에 영향이 없다. 스켈레톤이 비었으면 `AnimationGraphNoSkeleton`이다.
 3. 프로그램을 잠시 에셋에 넣어 쿠킹 패키지를 쓰고, 편집한 에셋의 값은 되돌린다.
 
-참조한 클립의 스켈레톤이 다른 것은 막지 않는다. 클립과 메시 사이의 규칙을 따른다(3.1절).
+참조한 클립이나 블렌드의 스켈레톤이 그래프와 다르면 컴파일 오류 `SkeletonMismatch`다(3.1절).
 
 **다시 쿠킹하는 때.** 처리기의 버전 Guid는 형식 번호나 컴파일 규칙을 바꿀 때 손으로 올린다. 게임 모듈의 노드는 거기에 넣을 수 없다. 그래서 `WriteSettingsKey`가 등록된 노드 전부의 키, 노드 버전, 속성 struct의 id와 버전을 키 순으로 쓴다. 노드의 버전을 올리면 모든 그래프가 다시 쿠킹된다. 컴파일이 빨라서 노드마다 나누지 않는다.
 
@@ -313,6 +317,7 @@ byte는 little-endian이고 `RAGP`와 형식 번호로 시작한다. 이름은 �
 | `UnresolvedAsset` | 에셋을 고르지 않았거나 참조 배열에 없음 |
 | `EmptySavedPoseName`, `DuplicateSavedPose`, `UnknownSavedPose` | 저장한 pose의 이름 |
 | `AdditiveMismatch` | 가산 여부가 맞지 않음 |
+| `SkeletonMismatch` | 클립이나 블렌드의 스켈레톤이 그래프와 다름 |
 | `BlendAxisUnused`(경고) | 축이 하나인 블렌드의 `Y`를 이음 |
 | `ProgramTooLarge` | 노드 65,536개, 필요 목록의 상한, 프로그램의 크기 상한 가운데 하나를 넘음 |
 | `InternalError` | 만든 프로그램을 다시 읽지 못함 |
@@ -327,7 +332,7 @@ byte는 little-endian이고 `RAGP`와 형식 번호로 시작한다. 이름은 �
 
 도구의 등록이 실행 등록표보다 낡았으면 문서를 보지 않고 `NotReady`를 돌려준다. 문서의 문제가 아니므로 진단은 없다.
 
-재생할 클립이나 블렌드를 고르지 않은 노드도 `UnresolvedAsset`이다. 5.4절의 "에셋이 비어 있으면 참조 pose"는 파라미터로 고른 후보가 없는 경우처럼 실행 중에만 알 수 있는 때의 규칙이다.
+재생할 클립이나 블렌드를 고르지 않은 노드도 `UnresolvedAsset`이다.
 
 ## 13.12 파일
 

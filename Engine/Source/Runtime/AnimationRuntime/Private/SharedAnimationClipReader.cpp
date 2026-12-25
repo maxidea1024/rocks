@@ -1,14 +1,17 @@
-#include "SharedAnimationClipReader.h"
+#include "AnimationObjectAccess.h"
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/ClipSource.h>
 #include <Animation/Skeleton.generated.h>
+#include <AnimationRuntime/SharedAnimationClipReader.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Move.h>
 
-namespace rocks::shared_animation_clip_detail {
+namespace rocks {
 namespace shared_animation_clip_reader {
+
+using animation_runtime_detail::WithObject;
 
 // 읽을 클립 하나다.
 struct PendingClip {
@@ -23,7 +26,7 @@ struct ReadContext {
     const ObjectAccessContext& access;
     const Skeleton& skeleton;
     Array<PendingClip> pending;
-    ClipReadFailure& failure;
+    SharedAnimationClipFailure& failure;
 };
 
 // base의 번호다. 목록에 없으면 뒤에 더한다.
@@ -97,7 +100,7 @@ Result<void> ReadClip(ReadContext& context, const PendingClip& source, bool read
 Result<void> ReadSharedAnimationClips(ObjectRegistry& registry, const ObjectAccessContext& access,
                                       const Skeleton& skeleton, Span<const ObjectHandle> handles,
                                       Array<SharedAnimationClip>& clips,
-                                      ClipReadFailure& failure) noexcept {
+                                      SharedAnimationClipFailure& failure) noexcept {
     using namespace shared_animation_clip_reader;
     ReadContext context{registry, access, skeleton, Array<PendingClip>(clips.GetAllocator()),
                         failure};
@@ -118,4 +121,4 @@ Result<void> ReadSharedAnimationClips(ObjectRegistry& registry, const ObjectAcce
     return Result<void>::Success();
 }
 
-} // namespace rocks::shared_animation_clip_detail
+} // namespace rocks

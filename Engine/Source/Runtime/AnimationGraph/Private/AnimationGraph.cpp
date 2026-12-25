@@ -1,15 +1,18 @@
 #include <Animation/AnimationClip.generated.h>
+#include <Animation/AnimationDiagnostic.h>
 #include <Animation/Blend/AnimationBlend.generated.h>
+#include <Animation/Blend/AnimationBlendValidation.h>
 #include <Animation/Skeleton.generated.h>
 #include <AnimationGraph/AnimationGraph.generated.h>
 #include <AnimationGraph/AnimationGraph.h>
-#include <Core/Diagnostics/Log.h>
-#include <Core/Move.h>
+#include <AnimationRuntime/SharedAnimationClipReader.h>
 #include <AssetRuntime/Package.generated.h>
+#include <Core/Assert.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Guid.h>
+#include <Core/Move.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
-#include <Curves/CurveKeyHandleTable.h>
 #include <Object/ObjectRegistry.h>
-#include <Platform/Memory.h>
 
 namespace rocks {
 namespace animation_graph_data {
@@ -27,43 +30,6 @@ Result<void> ReadObject(ObjectRegistry& registry, const ObjectAccessContext& acc
 
     auto value = borrowed.Value().Get();
     return value ? fn(static_cast<const T&>(*value.Value())) : Result<void>::Failure(value.Error());
-}
-
-bool HasSameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
-    return left.Size() == right.Size() &&
-           (left.IsEmpty() || platform::MemoryCompare(left.Data(), right.Data(), left.Size()) == 0);
-}
-
-bool HasSameCurve(const TangentCurve& left, const TangentCurve& right) noexcept {
-    if (left.KeyCount() != right.KeyCount() || left.preExtrapolation != right.preExtrapolation ||
-        left.postExtrapolation != right.postExtrapolation ||
-        left.defaultValue.HasValue() != right.defaultValue.HasValue() ||
-        (left.defaultValue &&
-         !curves_detail::SameFloatBits(*left.defaultValue, *right.defaultValue))) {
-        return false;
-    }
-
-    for (usize index = 0; index < left.KeyCount(); ++index) {
-        if (!curves_detail::SameKeyBits(left.Keys()[index], right.Keys()[index])) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-bool HasSameCurves(Span<const TangentCurve> left, Span<const TangentCurve> right) noexcept {
-    if (left.Size() != right.Size()) {
-        return false;
-    }
-
-    for (usize index = 0; index < left.Size(); ++index) {
-        if (!HasSameCurve(left[index], right[index])) {
-            return false;
-        }
-    }
-
-    return true;
 }
 
 Result<void> ReadCurves(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -157,6 +123,129 @@ Result<void> CheckAllReferences(ObjectRegistry& registry, const ObjectAccessCont
     return Result<void>::Success();
 }
 
+Result<void> FailMismatch(const AnimationReference& reference, StringView what) noexcept {
+    Log::Error(LogAnimationGraphData,
+               "Asset {Asset} used by an animation graph has a different {What}; compile the graph "
+               "again",
+               reference.asset, what);
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+// kind의 index번째 참조다. CheckReferences가 수를 맞춰 보았다.
+const AnimationReference& FindReference(const AnimationGraphProgram& program,
+                                        AnimationReferenceKind kind, uint32 index) noexcept {
+    const Span<const AnimationReference> references = program.References();
+    for (const AnimationReference& reference : references) {
+        if (reference.kind == kind) {
+            if (index == 0) {
+                return reference;
+            }
+
+            --index;
+        }
+    }
+
+    ROCKS_ASSERT(false);
+    return references[0];
+}
+
+Result<void> ReadClips(ObjectRegistry& registry, const ObjectAccessContext& access,
+                       const AnimationGraph& graph, AnimationGraphData& out) noexcept {
+    SharedAnimationClipFailure failure;
+    auto read = ReadObject<Skeleton>(
+        registry, access, graph.skeleton.Handle(), [&](const Skeleton& skeleton) noexcept {
+            out.skeleton = skeleton.Id();
+            return ReadSharedAnimationClips(registry, access, skeleton, graph.clips.View(),
+                                            out.clips, failure);
+        });
+    if (!read) {
+        if (failure.clip.issue != ClipIssue::None) {
+            Log::Error(
+                LogAnimationGraphData,
+                "Clip {Asset} used by an animation graph cannot be played ({Issue})",
+                FindReference(*out.program, AnimationReferenceKind::Clip, failure.index).asset,
+                ClipIssueName(failure.clip.issue));
+        }
+
+        return read;
+    }
+
+    for (uint32 index = 0; index < graph.clips.Size(); ++index) {
+        if (!(out.clips[index].data->skeleton == out.skeleton)) {
+            return FailMismatch(FindReference(*out.program, AnimationReferenceKind::Clip, index),
+                                "skeleton");
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ReadBlends(ObjectRegistry& registry, const ObjectAccessContext& access,
+                        const AnimationGraph& graph, AnimationGraphData& out) noexcept {
+    Allocator& allocator = out.blends.GetAllocator();
+    for (uint32 index = 0; index < graph.blends.Size(); ++index) {
+        const AnimationReference& reference =
+            FindReference(*out.program, AnimationReferenceKind::Blend, index);
+        auto made = SharedPtr<AnimationBlendData>::TryMake(allocator, allocator);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        AnimationBlendDiagnostic failure;
+        auto read = ReadObject<AnimationBlend>(
+            registry, access, graph.blends.View()[index],
+            [&](const AnimationBlend& blend) noexcept {
+                return ReadAnimationBlendData(registry, access, blend, *made.Value(), &failure);
+            });
+        if (!read) {
+            Log::Error(LogAnimationGraphData,
+                       "Animation blend {Asset} used by an animation graph cannot be played "
+                       "({Issue}, {Error})",
+                       reference.asset, AnimationBlendIssueName(failure.issue),
+                       ErrorCodeName(read.Error()));
+            return read;
+        }
+
+        if (!(made.Value()->skeleton == out.skeleton)) {
+            return FailMismatch(reference, "skeleton");
+        }
+
+        if (auto added =
+                out.blends.TryPushBack(SharedPtr<const AnimationBlendData>(Move(made.Value())));
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 참조 표의 reference번째 에셋의 가산 종류다. 클립이나 블렌드여야 한다.
+AdditiveType FindAdditiveType(const AnimationGraphData& data, uint32 reference) noexcept {
+    const Span<const AnimationReference> references = data.program->References();
+    const AnimationReferenceKind kind = references[reference].kind;
+    uint32 index = 0;
+    for (uint32 other = 0; other < reference; ++other) {
+        index += references[other].kind == kind ? 1 : 0;
+    }
+
+    return kind == AnimationReferenceKind::Clip ? data.clips[index].data->additiveType
+                                                : data.blends[index]->additiveType;
+}
+
+// 컴파일한 뒤 에셋의 가산 설정이 바뀌었는지 본다. 프로그램에 적힌 pose의 종류는 에셋에서 온
+// 것이다.
+Result<void> CheckAssetSpaces(const AnimationGraphData& data) noexcept {
+    for (const AnimationPoseNode& pose : data.program->Poses()) {
+        if (pose.asset != NoAnimationReference &&
+            ToAnimationPoseSpace(FindAdditiveType(data, pose.asset)) != pose.space) {
+            return FailMismatch(data.program->References()[pose.asset], "additive type");
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace animation_graph_data
 
 AnimationGraph::AnimationGraph(Allocator& allocator) noexcept
@@ -164,70 +253,52 @@ AnimationGraph::AnimationGraph(Allocator& allocator) noexcept
 #if ROCKS_WITH_EDITOR_DATA
       parameters(allocator), document(allocator), layout(allocator),
 #endif
-      program(allocator), clips(allocator), blends(allocator), curves(allocator),
-      allocator_(&allocator), dataProgram_(allocator) {
+      program(allocator), clips(allocator), blends(allocator), curves(allocator) {
 }
 
-Result<SharedPtr<const AnimationGraphData>>
-ReadAnimationGraphData(ObjectRegistry& registry, const ObjectAccessContext& access,
-                       const AnimationGraph& graph, const AnimationNodeRegistry& nodes) noexcept {
+Result<void> ReadAnimationGraphData(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    const AnimationGraph& graph, AnimationGraphData& out,
+                                    const AnimationNodeRegistry& nodes) noexcept {
     using namespace animation_graph_data;
-    using Data = SharedPtr<const AnimationGraphData>;
-    const Data cached = Move(graph.data_);
-    graph.data_ = Data();
     if (graph.program.IsEmpty() || registry.Names() == nullptr) {
-        return Result<Data>::Failure(ErrorCode::NotReady);
+        return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    Allocator& allocator = *graph.allocator_;
-    auto made = SharedPtr<AnimationGraphData>::TryMake(allocator, allocator);
-    if (!made) {
-        return Result<Data>::Failure(made.Error());
+    if (graph.skeleton.Handle().IsNull()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    AnimationGraphData& data = *made.Value();
-    const bool sameProgram = cached && graph.dataNodes_ == &nodes &&
-                             graph.dataRevision_ == nodes.Revision() &&
-                             HasSameBytes(graph.program.View(), graph.dataProgram_.View());
-    if (sameProgram) {
-        data.program = cached->program;
-    } else {
-        auto program =
-            LoadAnimationProgram(graph.program.View(), nodes, *registry.Names(), allocator);
-        if (!program) {
-            return Result<Data>::Failure(program.Error());
-        }
-
-        data.program = Move(program.Value());
+    Allocator& allocator = out.curves.GetAllocator();
+    AnimationGraphData data(allocator);
+    auto program = LoadAnimationProgram(graph.program.View(), nodes, *registry.Names(), allocator);
+    if (!program) {
+        return Result<void>::Failure(program.Error());
     }
 
+    data.program = Move(program.Value());
     if (auto checked = CheckAllReferences(registry, access, graph, data.program->References());
         !checked) {
-        return Result<Data>::Failure(checked.Error());
+        return checked;
+    }
+
+    if (auto read = ReadClips(registry, access, graph, data); !read) {
+        return read;
+    }
+
+    if (auto read = ReadBlends(registry, access, graph, data); !read) {
+        return read;
+    }
+
+    if (auto checked = CheckAssetSpaces(data); !checked) {
+        return checked;
     }
 
     if (auto read = ReadCurves(registry, access, graph.curves.View(), data.curves); !read) {
-        return Result<Data>::Failure(read.Error());
+        return read;
     }
 
-    if (sameProgram && HasSameCurves(cached->curves.View(), data.curves.View())) {
-        graph.data_ = cached;
-        return Result<Data>::Success(cached);
-    }
-
-    if (!sameProgram) {
-        Array<uint8> bytes(allocator);
-        if (auto copied = bytes.TryAppend(graph.program.View()); !copied) {
-            return Result<Data>::Failure(copied.Error());
-        }
-
-        graph.dataProgram_ = Move(bytes);
-        graph.dataNodes_ = &nodes;
-        graph.dataRevision_ = nodes.Revision();
-    }
-
-    graph.data_ = Data(Move(made.Value()));
-    return Result<Data>::Success(graph.data_);
+    out = Move(data);
+    return Result<void>::Success();
 }
 
 } // namespace rocks

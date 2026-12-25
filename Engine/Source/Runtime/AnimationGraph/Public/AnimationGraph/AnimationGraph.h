@@ -9,7 +9,7 @@
 #include <AssetRuntime/Package.h>
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
-#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
 #include <CurveAssets/FloatCurveAsset.h>
 #include <NodeGraph/GraphDocument.h>
 #include <Object/ObjectRefs.h>
@@ -53,35 +53,23 @@ public:
     ROCKS_PROPERTY() ObjectRefArray<AnimationClip> clips;
     ROCKS_PROPERTY() ObjectRefArray<AnimationBlend> blends;
     ROCKS_PROPERTY() ObjectRefArray<FloatCurveAsset> curves;
-
-private:
-    friend ROCKS_ANIMATIONGRAPH_API Result<SharedPtr<const AnimationGraphData>>
-    ReadAnimationGraphData(ObjectRegistry& registry, const ObjectAccessContext& access,
-                           const AnimationGraph& graph,
-                           const AnimationNodeRegistry& nodes) noexcept;
-
-    ROCKS_NATIVE() Allocator* allocator_ = nullptr;
-    // 마지막으로 만든 재생 자료와 그것을 만든 바이트, 등록표다. 바뀐 것이 없으면 다시 쓴다.
-    ROCKS_NATIVE() mutable SharedPtr<const AnimationGraphData> data_;
-    ROCKS_NATIVE() mutable Array<uint8> dataProgram_;
-    ROCKS_NATIVE() mutable const AnimationNodeRegistry* dataNodes_ = nullptr;
-    ROCKS_NATIVE() mutable uint64 dataRevision_ = 0;
 };
 
-// graph의 프로그램과 참조한 에셋에서 재생 자료를 만든다. 캐릭터가 그래프를 시작할 때 부른다. 앞에
-// 만든 뒤로 바뀐 것이 없으면 그것을 돌려주므로 캐릭터끼리 자료를 함께 쓴다.
+// graph의 프로그램과 참조한 에셋에서 out을 만든다. 컴포넌트의 로더가 부르고, 같은 그래프를 쓰는
+// 캐릭터는 그 자료를 함께 쓴다.
 //
 // 사용 예(에셋 범위 안):
-//   auto data = ReadAnimationGraphData(registry, access, graph);
-//   if (!data) { return Result<void>::Failure(data.Error()); }
-//   evaluator.Initialize(data.Value());
+//   AnimationGraphData data(allocator);
+//   if (auto read = ReadAnimationGraphData(registry, access, graph, data); !read) { return read; }
 //
-// 오류: 프로그램이 비어 있음 NotReady, 참조 배열이 프로그램과 다름 InvalidArgument, 참조한 에셋이
-// 없음 NotFound, LoadAnimationProgram의 오류, 참조와 할당의 오류. 실패하면 앞에 만든 자료를 비운다.
+// 오류: 프로그램이 비어 있음 NotReady, 에셋이 프로그램과 맞지 않음(참조 배열, 스켈레톤, 가산 종류)
+// InvalidArgument, 스켈레톤이나 참조한 에셋이 없음 NotFound, LoadAnimationProgram과
+// ReadAnimationBlendData의 오류, 클립의 재생 데이터를 읽지 못하면 그 오류(에디터 패키지의 클립도
+// 여기에 걸린다), 참조와 할당의 오류. 고칠 수 있는 까닭은 로그로 남긴다. 실패하면 out은 그대로다.
 // 스레드: registry의 소유 스레드.
-ROCKS_ANIMATIONGRAPH_API Result<SharedPtr<const AnimationGraphData>>
+ROCKS_ANIMATIONGRAPH_API Result<void>
 ReadAnimationGraphData(ObjectRegistry& registry, const ObjectAccessContext& access,
-                       const AnimationGraph& graph,
+                       const AnimationGraph& graph, AnimationGraphData& out,
                        const AnimationNodeRegistry& nodes = EngineAnimationNodes()) noexcept;
 
 } // namespace rocks

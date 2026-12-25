@@ -1,0 +1,79 @@
+#pragma once
+
+#include <AnimationGraph/AnimationClipPlayStep.h>
+#include <AnimationGraph/AnimationClipSampleStep.h>
+#include <AnimationRuntime/ClipTravel.h>
+#include <Base/Types.h>
+
+namespace rocks {
+
+struct AnimationGraphData;
+
+// 노드가 갖는 클립 재생 하나다(Docs/Design/AnimationGraph 14.6절). 갱신에서는 하려는 일을 적기만
+// 하고, 그래프를 다 갱신한 뒤 인스턴스가 시간을 옮긴다.
+//
+// 사용 예(노드의 상태):
+//   Result<void> Update(AnimationUpdateContext& context, const Settings& settings) noexcept {
+//       AnimationClipPlayStep step;
+//       step.clip = settings.clip;
+//       step.rate = context.Value(0).AsFloat();
+//       return context.Play(playback_, step);
+//   }
+//
+//   Result<void> Evaluate(AnimationEvaluateContext& context, const Settings&) noexcept {
+//       return context.Evaluate(playback_);
+//   }
+class ROCKS_ANIMATIONGRAPH_API AnimationClipPlayback {
+public:
+    // 다음 갱신이 처음부터 재생하게 한다. 노드의 Reset에서 부른다.
+    void Reset() noexcept {
+        started_ = false;
+    }
+
+    // 초기화한 뒤로 한 번이라도 진행했는지다. 거짓이면 아래 값에는 뜻이 없다.
+    bool HasStarted() const noexcept {
+        return started_;
+    }
+
+    // 재생하는 클립이다(AnimationGraphData::clips의 번호).
+    uint32 Clip() const noexcept {
+        return clip_;
+    }
+
+    // 클립의 시간(초)이다.
+    double Seconds() const noexcept {
+        return travel_.endSeconds;
+    }
+
+    // 마지막 갱신에서 지나간 구간이다.
+    const ClipTravel& Travel() const noexcept {
+        return travel_;
+    }
+
+private:
+    friend class AnimationGraphInstance;
+    friend class AnimationUpdateContext;
+
+    void Request(const AnimationClipPlayStep& step) noexcept;
+    void Request(const AnimationClipSampleStep& step, bool restarted) noexcept;
+    // 적어 둔 일을 한다.
+    void Advance(const AnimationGraphData& data, double deltaSeconds) noexcept;
+
+    ClipTravel travel_;
+    uint32 clip_ = 0;
+    bool started_ = false;
+
+    // 이번 갱신에 적은 일이다.
+    uint32 nextClip_ = 0;
+    // 재생이면 시작 시간, 표본이면 갈 시간이다.
+    float seconds_ = 0.0f;
+    float rate_ = 1.0f;
+    bool sample_ = false;
+    bool loop_ = true;
+    // 표본이 지난 시간에서 지나간 것으로 볼지다.
+    bool passes_ = false;
+    // 일을 적은 갱신의 번호다. 한 갱신에 두 번 적는 것을 막는다.
+    uint64 requested_ = 0;
+};
+
+} // namespace rocks

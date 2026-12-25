@@ -251,9 +251,10 @@ struct GraphScene {
     }
 
     void AddAsset(AnimationReferenceKind kind, Guid id,
-                  AnimationPoseSpace space = AnimationPoseSpace::Pose,
-                  uint32 axisCount = 0) noexcept {
-        CHECK(assets.TryPushBack(AnimationGraphAssetInfo{{kind, id}, space, axisCount}));
+                  AnimationPoseSpace space = AnimationPoseSpace::Pose, uint32 axisCount = 0,
+                  bool sameSkeleton = true) noexcept {
+        CHECK(assets.TryPushBack(
+            AnimationGraphAssetInfo{{kind, id}, space, axisCount, sameSkeleton}));
     }
 
     // 기준 자세를 출력에 잇는다.
@@ -330,7 +331,7 @@ struct GraphScene {
         }
 
         const AnimationPoseNode& blend = data->program->Poses()[1];
-        evaluator.BeginUpdate();
+        evaluator.BeginUpdate(AnimationValueUpdate());
         evaluator.EvaluateInputs(blend);
         return evaluator.Value(blend.inputs[0]).AsFloat();
     }

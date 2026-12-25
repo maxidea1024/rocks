@@ -82,4 +82,10 @@ void BlendTwoPosesPerBone(Span<const Transform3f> first, Span<const Transform3f>
     }
 }
 
+void NormalizePoseRotations(Span<const uint16> bones, Span<Transform3f> pose) noexcept {
+    for (const uint16 bone : bones) {
+        pose[bone].rotation = animation_runtime_detail::NormalizeOrIdentity(pose[bone].rotation);
+    }
+}
+
 } // namespace rocks

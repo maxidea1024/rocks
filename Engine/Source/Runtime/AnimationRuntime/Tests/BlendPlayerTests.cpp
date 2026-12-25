@@ -242,6 +242,38 @@ bool Extract(const BlendPlayerScene& scene, Array<AnimationBlendEventHit>& hits)
     return ExtractAnimationBlendEvents(scene.data, scene.player.Samples(), hits).IsOk();
 }
 
+// 위치를 값으로 준다. 지나가면 가까운 쪽으로 간 구간이고, 아니면 움직임이 없다.
+TEST(BlendPlayer_AdvanceTo) {
+    BlendPlayerScene scene;
+    REQUIRE(scene.AddStill(1, 1) && scene.AddStill(1, 2) && scene.AddSample(0) &&
+            scene.AddSample(1, -1.0f) && scene.Start());
+    scene.AdvanceTo(0.5, 0.75, false);
+    CHECK(scene.player.Position() == 0.75);
+    CHECK(TravelIs(scene.Of(0), 0.75, 0.75, 0) && TravelIs(scene.Of(1), 0.5, 0.5, 0));
+
+    scene.AdvanceTo(0.5, 0.5, true);
+    CHECK(TravelIs(scene.Of(0), 0.75, 0.5, 0) && TravelIs(scene.Of(1), 0.5, 1.0, 0));
+    scene.AdvanceTo(0.5, 0.875, true);
+    scene.AdvanceTo(0.5, 0.125, true);
+    CHECK(TravelIs(scene.Of(0), 0.875, 0.125, 1) && TravelIs(scene.Of(1), 0.25, 1.75, -1));
+    scene.AdvanceTo(0.5, 0.875, true);
+    CHECK(TravelIs(scene.Of(0), 0.125, 0.875, -1));
+    scene.AdvanceTo(0.5, 0.125, true, false);
+    CHECK(TravelIs(scene.Of(0), 0.875, 0.125, 0));
+
+    // 범위 밖은 자른다. 반복에서 처음과 끝은 같은 자리다.
+    scene.AdvanceTo(0.5, -1.0, true);
+    CHECK(scene.player.Position() == 0.0);
+    scene.AdvanceTo(0.5, 5.0, true);
+    CHECK(scene.player.Position() == 1.0 && !scene.Of(0).travel.Moved());
+    CHECK(TravelIs(scene.Of(1), 0.0, 0.0, 0));
+
+    // 이어서 보통으로 진행할 수 있다.
+    scene.AdvanceTo(0.0, 0.25, false);
+    scene.Advance(0.0, 0.25);
+    CHECK(TravelIs(scene.Of(0), 0.25, 0.5, 0));
+}
+
 TEST(BlendPlayer_EventModes) {
     BlendPlayerScene scene;
     REQUIRE(scene.AddStill(1, 1) && scene.AddStill(1, 1) && scene.AddEvent(0, 0.25f) &&

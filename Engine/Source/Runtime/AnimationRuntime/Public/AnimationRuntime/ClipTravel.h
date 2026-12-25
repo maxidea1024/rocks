@@ -41,4 +41,16 @@ struct ClipTravel {
 ROCKS_ANIMATIONRUNTIME_API ClipTravel MoveClipTime(double seconds, double moveSeconds,
                                                    double length, bool loop) noexcept;
 
+// 클립 시간 seconds에서 정해진 시간 target까지 간 구간이다. 재생 시간을 값으로 주는 표본이
+// 쓴다(Docs/Design/AnimationGraph 14.6절). 반복이면 가까운 쪽으로 간다. 차이가 길이의 절반보다 크면
+// 끝을 돌아서 간 것으로 본다(UE GetEffectiveDeltaTime). 반복에서 0과 length는 같은 자리라 그 사이는
+// 움직임이 없다. 구간의 끝은 늘 target이다.
+//
+// 예(1초 클립, 반복): 0.75에서 0.25로 가면 {0.75, 0.25, 0}이고, 0.875에서 0.125면 {0.875, 0.125,
+// 1}, 0.125에서 0.875면 {0.125, 0.875, -1}이다.
+//
+// 계약(ROCKS_ASSERT): 두 시간은 0에서 length 사이다.
+ROCKS_ANIMATIONRUNTIME_API ClipTravel TravelClipTo(double seconds, double target, double length,
+                                                   bool loop) noexcept;
+
 } // namespace rocks

@@ -1,0 +1,63 @@
+#include <AnimationGraph/AnimationBlendPlayback.h>
+#include <AnimationGraph/AnimationGraphBinding.h>
+#include <Core/Assert.h>
+
+namespace rocks {
+
+Result<void> AnimationBlendPlayback::Create(const AnimationGraphBinding& binding,
+                                            uint32 blend) noexcept {
+    ROCKS_ASSERT(blend < binding.Data().blends.Size());
+    const AnimationBlendData& data = *binding.Data().blends[blend];
+    if (auto ready = player_.Initialize(data); !ready) {
+        return ready;
+    }
+
+    blend_ = blend;
+    started_ = false;
+    return scratch_.Prepare(data, binding.Bones());
+}
+
+void AnimationBlendPlayback::Reset() noexcept {
+    player_.Reset();
+    started_ = false;
+}
+
+void AnimationBlendPlayback::Request(const AnimationBlendPlayStep& step) noexcept {
+    input_ = step.input;
+    position_ = step.start;
+    rate_ = step.rate;
+    loop_ = step.loop;
+    sample_ = false;
+}
+
+void AnimationBlendPlayback::Request(const AnimationBlendSampleStep& step,
+                                     bool restarted) noexcept {
+    input_ = step.input;
+    position_ = step.position;
+    loop_ = step.loop;
+    passes_ = step.advance && !restarted;
+    sample_ = true;
+}
+
+void AnimationBlendPlayback::Advance(const AnimationBlendData& data, double deltaSeconds) noexcept {
+    AnimationBlendStep step;
+    step.input = Vec2d(input_.x, input_.y);
+    step.deltaSeconds = deltaSeconds;
+    step.loop = loop_;
+    const bool starts = !started_;
+    started_ = true;
+    if (sample_) {
+        player_.AdvanceTo(data, step, position_, passes_ && !starts);
+        return;
+    }
+
+    step.playRate = rate_;
+    if (starts) {
+        const bool fromEnd = position_ == 0.0f && rate_ < 0.0f;
+        player_.SetPosition(data, fromEnd ? 1.0 : position_);
+    }
+
+    player_.Advance(data, step);
+}
+
+} // namespace rocks

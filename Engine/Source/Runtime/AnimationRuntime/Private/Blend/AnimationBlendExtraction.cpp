@@ -3,9 +3,8 @@
 #include <AnimationRuntime/Blend/AnimationBlendData.h>
 #include <AnimationRuntime/Blend/AnimationBlendExtraction.h>
 #include <AnimationRuntime/ClipEventQueue.h>
-#include <AnimationRuntime/RootMotion.h>
 #include <AnimationRuntime/RootMotionAccumulator.h>
-#include <AnimationRuntime/SharedAnimationClipBinding.h>
+#include <AnimationRuntime/SharedAnimationClipEvaluation.h>
 #include <Core/Assert.h>
 
 namespace rocks {
@@ -67,15 +66,8 @@ ExtractAnimationBlendRootMotion(const AnimationBlendData& data, Span<const ClipB
             continue;
         }
 
-        ClipPoseContext context;
-        context.interpolation = clip.interpolation;
-        context.rootMotion = clip.rootMotion;
-        const bool additive = clip.additiveType != AdditiveType::None;
-        const AdditiveClipInput input =
-            additive ? SharedAnimationClipAdditiveInput(data.clips.View(), bindings, index)
-                     : AdditiveClipInput{};
-        motion.AccumulateWithBlend(ExtractRootMotion(bindings[index], clip.playback, context,
-                                                     playback.travel, additive ? &input : nullptr),
+        motion.AccumulateWithBlend(ExtractSharedAnimationClipRootMotion(data.clips.View(), bindings,
+                                                                        index, playback.travel),
                                    playback.weight);
     }
 

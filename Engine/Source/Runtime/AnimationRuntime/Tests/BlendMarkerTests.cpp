@@ -244,6 +244,48 @@ TEST(BlendMarkers_SetPosition) {
     CHECK(TravelIs(scene.Of(1), 0.5, 0.75, 0));
 }
 
+// 위치를 값으로 주면 이끄는 표본이 정확히 거기에 가고, 나머지는 마커를 따라 이어서 간다.
+TEST(BlendMarkers_AdvanceTo) {
+    MarkerScene scene;
+    REQUIRE(scene.AddMarked(1, 1, LeftFirst) && scene.AddMarked(1, 2, RightFirst) &&
+            scene.AddStill(1, 2) && scene.AddSample(0) && scene.AddSample(1) &&
+            scene.AddSample(2) && scene.Start());
+    scene.AdvanceTo(0.25, 0.25, false);
+    CHECK(scene.player.Position() == 0.25 && scene.InPhase(0, 1));
+    CHECK(!scene.Of(0).travel.Moved() && !scene.Of(1).travel.Moved());
+
+    for (const double position : {0.5, 0.875, 0.125, 0.75, 0.0, 1.0, 0.375}) {
+        const double before[] = {scene.Of(0).travel.endSeconds, scene.Of(1).travel.endSeconds};
+        scene.AdvanceTo(0.25, position, true);
+        CHECK(scene.player.Position() == position);
+        CHECK(Near(scene.Of(0).travel.endSeconds, position, Tolerance));
+        CHECK(scene.InPhase(0, 1));
+        CHECK(scene.Of(1).travel.startSeconds == before[1]);
+        CHECK(scene.Of(0).travel.startSeconds == (position == 1.0 ? 1.0 : before[0]));
+    }
+
+    // 이끄는 표본이 바뀌어도 준 위치에 놓인다. 마커가 없는 표본은 재생 위치를 그대로 쓴다.
+    scene.AdvanceTo(0.75, 0.5, true);
+    CHECK(scene.player.Position() == 0.5 && Near(scene.Of(1).travel.endSeconds, 1.0, Tolerance));
+    CHECK(scene.InPhase(0, 1));
+    scene.AdvanceTo(1.75, 0.625, true);
+    CHECK(Near(scene.Of(2).travel.endSeconds, 1.25, Tolerance));
+    CHECK(scene.player.Position() == 0.625);
+}
+
+// 지난 마커의 수까지 맞추는 블렌드도 준 위치에 놓인다.
+TEST(BlendMarkers_AdvanceToMatchPhases) {
+    MarkerScene scene;
+    REQUIRE(scene.AddMarked(1, 2, FourSteps) && scene.AddMarked(1, 1, LeftFirst) &&
+            scene.AddSample(0) && scene.AddSample(1) && scene.Start());
+    scene.data.matchMarkerPhases = true;
+    scene.AdvanceTo(0.25, 0.75, false);
+    CHECK(scene.player.Position() == 0.75 && scene.InPhase(0, 1));
+    CHECK(Near(scene.Of(0).travel.endSeconds, 1.5, Tolerance) && !scene.Of(0).travel.Moved());
+    scene.AdvanceTo(0.25, 0.125, true);
+    CHECK(TravelIs(scene.Of(0), 1.5, 0.25, 1) && scene.InPhase(0, 1));
+}
+
 // 지난 마커의 수까지 맞춘다. 위치는 모든 표본의 속도로 가고 배율은 한 번만 곱한다.
 TEST(BlendMarkers_MatchPhases) {
     MarkerScene scene;

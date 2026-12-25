@@ -1,16 +1,14 @@
 #include "../PoseMath.h"
 
-#include <AnimationRuntime/AdditiveEvaluation.h>
 #include <AnimationRuntime/Blend/AnimationBlendBoneEntries.h>
 #include <AnimationRuntime/Blend/AnimationBlendData.h>
 #include <AnimationRuntime/Blend/AnimationBlendEvaluation.h>
 #include <AnimationRuntime/Blend/AnimationBlendPlayer.h>
-#include <AnimationRuntime/ClipEvaluation.h>
 #include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/PoseAdditive.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/RequiredBones.h>
-#include <AnimationRuntime/SharedAnimationClipBinding.h>
+#include <AnimationRuntime/SharedAnimationClipEvaluation.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 
@@ -28,37 +26,16 @@ public:
 
     void Pose(const PoseSkeleton& bones, const RequiredBones& required, bool extractRootMotion,
               const AnimationBlendSamplePlayback& playback, Span<Transform3f> local) noexcept {
-        const uint32 index = data_.samples[playback.sample].clip;
-        const AnimationClipData& clip = *data_.clips[index].data;
-        ClipPoseContext context;
-        context.seconds = playback.travel.endSeconds;
-        context.interpolation = clip.interpolation;
-        context.rootMotion = clip.rootMotion;
-        context.extractRootMotion = extractRootMotion;
-        if (clip.additiveType == AdditiveType::None) {
-            EvaluateClipPose(bones, bindings_[index], clip.playback, required, context, local,
-                             scratch_.component.View());
-            return;
-        }
-
-        // 기준 클립이 없으면 항등이다. 알리는 일은 재생하는 쪽이 한 번 한다.
-        (void)EvaluateAdditiveClipPose(
-            bones, bindings_[index], clip.playback, required, context,
-            SharedAnimationClipAdditiveInput(data_.clips.View(), bindings_, index), local,
-            scratch_.component.View(), scratch_.baseLocal.View());
+        EvaluateSharedAnimationClip(bones, required, data_.clips.View(), bindings_,
+                                    data_.samples[playback.sample].clip, playback.travel.endSeconds,
+                                    extractRootMotion, local, scratch_.component.View(),
+                                    scratch_.baseLocal.View());
     }
 
     Result<void> Curves(const AnimationBlendSamplePlayback& playback, CurveSet& out) noexcept {
-        const uint32 index = data_.samples[playback.sample].clip;
-        const AnimationClipData& clip = *data_.clips[index].data;
-        if (clip.additiveType == AdditiveType::None) {
-            return EvaluateClipCurveSet(clip.playback, playback.travel.endSeconds, out);
-        }
-
-        return EvaluateAdditiveClipCurves(
-            clip.playback, playback.travel.endSeconds,
-            SharedAnimationClipAdditiveInput(data_.clips.View(), bindings_, index), out,
-            scratch_.baseCurves);
+        return EvaluateSharedAnimationClipCurves(
+            data_.clips.View(), bindings_, data_.samples[playback.sample].clip,
+            playback.travel.endSeconds, out, scratch_.baseCurves);
     }
 
 private:

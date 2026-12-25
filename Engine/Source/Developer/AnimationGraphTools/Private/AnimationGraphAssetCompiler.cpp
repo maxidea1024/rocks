@@ -67,6 +67,7 @@ Result<void> ReadAssets(ObjectRegistry& registry, const ObjectAccessContext& acc
                 AnimationGraphAssetInfo info;
                 info.reference = {AnimationReferenceKind::Clip, clip.Id().value};
                 info.space = ToAnimationPoseSpace(clip.additive.type);
+                info.sameSkeleton = clip.skeleton.Handle() == graph.skeleton.Handle();
                 return AddAsset(out, info);
             });
         if (!read) {
@@ -80,6 +81,7 @@ Result<void> ReadAssets(ObjectRegistry& registry, const ObjectAccessContext& acc
                 AnimationGraphAssetInfo info;
                 info.reference = {AnimationReferenceKind::Blend, blend.Id().value};
                 info.axisCount = static_cast<uint32>(blend.axes.Size());
+                info.sameSkeleton = blend.skeleton.Handle() == graph.skeleton.Handle();
                 auto space = ReadBlendSpace(registry, access, blend, info.space);
                 return space ? AddAsset(out, info) : Result<void>::Failure(space.Error());
             });

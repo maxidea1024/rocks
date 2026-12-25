@@ -1,6 +1,7 @@
 #include "AnimationProgramLinker.h"
 
 #include <AnimationGraph/AnimationProgramLimits.h>
+#include <AnimationGraph/AnimationReferenceSink.h>
 #include <AnimationGraph/AnimationSettingsReader.h>
 #include <AnimationGraph/AnimationSystemError.h>
 #include <Core/Algorithms.h>
@@ -236,6 +237,43 @@ Result<const void*> AnimationProgramLinker::LinkNode(uint32 nodeType,
     return Settings::Success(memory.Value());
 }
 
+Result<uint32> AnimationProgramLinker::FindPoseAsset(const AnimationNodeType& type,
+                                                     AnimationProgramRange properties) noexcept {
+    // LinkNode가 범위를 확인했다.
+    const Span<const uint8> bytes(tables_.properties.Data() + properties.first, properties.count);
+    auto reader = OpenAnimationNodeProperties(type, bytes, allocator_);
+    if (!reader) {
+        return Result<uint32>::Failure(LinkPropertyError(reader.Error()));
+    }
+
+    Array<AnimationReference> used(allocator_);
+    AnimationReferenceSink sink(used);
+    if (auto collected = type.collectReferences(reader.Value(), sink); !collected) {
+        return Result<uint32>::Failure(LinkPropertyError(collected.Error()));
+    }
+
+    uint32 found = NoAnimationReference;
+    for (const AnimationReference& reference : used) {
+        if (reference.kind == AnimationReferenceKind::Curve) {
+            continue;
+        }
+
+        uint32 index = 0;
+        while (index < program_.references_.Size() && !(program_.references_[index] == reference)) {
+            ++index;
+        }
+
+        if (index == program_.references_.Size() || found != NoAnimationReference) {
+            return Result<uint32>::Failure(ErrorCode::CorruptData);
+        }
+
+        found = index;
+    }
+
+    return found != NoAnimationReference ? Result<uint32>::Success(found)
+                                         : Result<uint32>::Failure(ErrorCode::CorruptData);
+}
+
 bool AnimationProgramLinker::FindType(AnimationValueRef ref, uint32 resultLimit,
                                       AnimationValueType& type) const noexcept {
     const uint32 index = ref.Index();
@@ -347,6 +385,11 @@ Result<void> AnimationProgramLinker::LinkCommand(uint32 index,
     out.outputs = outputCopy.Value();
     out.firstResult = firstResult;
     out.nodeType = command.nodeType;
+    out.hasState = type.valueStateSize != 0;
+    if (out.hasState) {
+        out.stateOffset = program_.valueStateLayout_.Add(type.valueStateSize, type.valueStateAlign);
+    }
+
     const uint32 inputCount = static_cast<uint32>(inputs.Size());
     program_.maxCommandInputs_ =
         inputCount > program_.maxCommandInputs_ ? inputCount : program_.maxCommandInputs_;
@@ -430,6 +473,19 @@ Result<void> AnimationProgramLinker::LinkPose(uint32 index, AnimationPoseNode& o
     out.poses = poseCopy.Value();
     out.inputs = inputCopy.Value();
     out.required = requiredCopy.Value();
+    const AnimationNodeType& type = program_.nodeTypes_[pose.nodeType].type;
+    if (AnimationNodePoseRule(type) == AnimationPoseRule::Asset) {
+        auto asset = FindPoseAsset(type, pose.properties);
+        if (!asset) {
+            return Result<void>::Failure(asset.Error());
+        }
+
+        out.asset = asset.Value();
+    }
+
+    const AnimationPoseFunctions& functions = program_.PoseFunctions(out);
+    out.stateOffset = program_.stateLayout_.Add(functions.stateSize, functions.stateAlign);
+    out.sharedOffset = program_.sharedLayout_.Add(functions.sharedSize, functions.sharedAlign);
     return Result<void>::Success();
 }
 

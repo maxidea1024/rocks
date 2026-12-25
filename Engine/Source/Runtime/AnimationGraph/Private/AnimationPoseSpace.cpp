@@ -2,6 +2,20 @@
 
 namespace rocks {
 
+namespace animation_pose_space {
+
+bool AreAllPoses(Span<const AnimationPoseSpace> inputs) noexcept {
+    for (const AnimationPoseSpace input : inputs) {
+        if (input != AnimationPoseSpace::Pose) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace animation_pose_space
+
 Optional<AnimationPoseSpace> ResolveAnimationPoseSpace(AnimationPoseRule rule,
                                                        Span<const AnimationPoseSpace> inputs,
                                                        AnimationPoseSpace asset) noexcept {
@@ -9,13 +23,7 @@ Optional<AnimationPoseSpace> ResolveAnimationPoseSpace(AnimationPoseRule rule,
     const auto mismatch = Optional<Space>();
     switch (rule) {
     case AnimationPoseRule::Pose:
-        for (const Space input : inputs) {
-            if (input != Space::Pose) {
-                return mismatch;
-            }
-        }
-
-        return Optional<Space>(Space::Pose);
+        return animation_pose_space::AreAllPoses(inputs) ? Optional<Space>(Space::Pose) : mismatch;
     case AnimationPoseRule::AnyAdditive:
         return inputs.IsEmpty() ? Optional<Space>(Space::AnyAdditive) : mismatch;
     case AnimationPoseRule::Asset:
@@ -46,6 +54,12 @@ Optional<AnimationPoseSpace> ResolveAnimationPoseSpace(AnimationPoseRule rule,
         }
 
         return inputs.IsEmpty() ? mismatch : Optional<Space>(Space::Pose);
+    case AnimationPoseRule::MakeLocalAdditive:
+        return animation_pose_space::AreAllPoses(inputs) ? Optional<Space>(Space::LocalAdditive)
+                                                         : mismatch;
+    case AnimationPoseRule::MakeMeshAdditive:
+        return animation_pose_space::AreAllPoses(inputs) ? Optional<Space>(Space::MeshAdditive)
+                                                         : mismatch;
     }
 
     return mismatch;

@@ -1,8 +1,8 @@
-#include "../SharedAnimationClipReader.h"
 #include "AnimationBlendDamping.h"
 
 #include <Animation/Skeleton.generated.h>
 #include <AnimationRuntime/Blend/AnimationBlendData.h>
+#include <AnimationRuntime/SharedAnimationClipReader.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Object/ObjectRegistry.h>
@@ -24,9 +24,9 @@ Result<void> FailRead(AnimationBlendDiagnostic* failure, ErrorCode error) noexce
 Result<void> ReadClips(ObjectRegistry& registry, const ObjectAccessContext& access,
                        const Skeleton& skeleton, const AnimationBlend& blend,
                        AnimationBlendData& out, AnimationBlendDiagnostic* failure) noexcept {
-    shared_animation_clip_detail::ClipReadFailure clip;
-    auto read = shared_animation_clip_detail::ReadSharedAnimationClips(
-        registry, access, skeleton, blend.clips.View(), out.clips, clip);
+    SharedAnimationClipFailure clip;
+    auto read =
+        ReadSharedAnimationClips(registry, access, skeleton, blend.clips.View(), out.clips, clip);
     if (read) {
         return read;
     }

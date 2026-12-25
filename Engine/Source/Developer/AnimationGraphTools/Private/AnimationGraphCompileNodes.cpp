@@ -276,9 +276,19 @@ Result<void> AnimationGraphCompilation::CheckReferences(uint32 index, bool& reso
             continue;
         }
 
-        if (reference.kind != AnimationReferenceKind::Curve) {
-            ++poseAssets;
-            node.asset = asset;
+        if (reference.kind == AnimationReferenceKind::Curve) {
+            continue;
+        }
+
+        ++poseAssets;
+        node.asset = asset;
+        if (!input_.assets[asset].sameSkeleton) {
+            if (auto reported = ReportFormat(Code::SkeletonMismatch, index, Name(),
+                                             "The asset {} uses another skeleton than the graph",
+                                             reference.asset);
+                !reported) {
+                return reported;
+            }
         }
     }
 
@@ -293,8 +303,9 @@ Result<void> AnimationGraphCompilation::CheckReferences(uint32 index, bool& reso
                       "The node must use exactly one clip or blend");
     }
 
-    if (node.type->key != AnimationBlendNodeKey || node.asset == None ||
-        input_.assets[node.asset].axisCount != 1) {
+    const bool takesAxes =
+        node.type->key == AnimationBlendNodeKey || node.type->key == AnimationBlendSampleNodeKey;
+    if (!takesAxes || node.asset == None || input_.assets[node.asset].axisCount != 1) {
         return Result<void>::Success();
     }
 

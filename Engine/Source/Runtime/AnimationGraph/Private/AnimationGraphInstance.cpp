@@ -1,0 +1,213 @@
+#include <AnimationGraph/AnimationGraphInstance.h>
+#include <AnimationGraph/AnimationUpdateContext.h>
+#include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+
+// 인스턴스의 수명과 갱신이다(Docs/Design/AnimationGraph 14.4·14.5절).
+namespace rocks {
+
+AnimationGraphInstance::AnimationGraphInstance(Allocator& allocator) noexcept
+    : allocator_(allocator), states_(allocator), values_(allocator), records_(allocator),
+      playbacks_(allocator), events_(allocator), clipHits_(allocator), blendHits_(allocator),
+      buffers_(allocator), poseCurves_(allocator), component_(allocator), baseLocal_(allocator),
+      workPose_(allocator), baseCurves_(allocator) {
+}
+
+AnimationGraphInstance::~AnimationGraphInstance() noexcept {
+    while (createdNodes_ > 0) {
+        --createdNodes_;
+        const AnimationPoseNode& pose = Program().Poses()[createdNodes_];
+        const AnimationPoseFunctions& functions = Program().PoseFunctions(pose);
+        if (functions.destroy != nullptr) {
+            functions.destroy(State(pose));
+        }
+    }
+}
+
+Result<void>
+AnimationGraphInstance::Initialize(SharedPtr<const AnimationGraphBinding> binding) noexcept {
+    ROCKS_ASSERT(binding && !binding_);
+    binding_ = Move(binding);
+    if (auto ready = values_.Initialize(binding_->SharedData()); !ready) {
+        return ready;
+    }
+
+    const Span<const AnimationPoseNode> poses = Program().Poses();
+    if (auto sized = records_.TryResize(poses.Size()); !sized) {
+        return sized;
+    }
+
+    if (auto reserved = playbacks_.TryReserve(poses.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto allocated = states_.Allocate(Program().StateLayout()); !allocated) {
+        return allocated;
+    }
+
+    for (const AnimationPoseNode& pose : poses) {
+        const AnimationPoseFunctions& functions = Program().PoseFunctions(pose);
+        if (functions.create != nullptr) {
+            if (auto created = functions.create(*binding_, binding_->NodeData(createdNodes_),
+                                                allocator_, State(pose));
+                !created) {
+                return created;
+            }
+        }
+
+        ++createdNodes_;
+    }
+
+    return Result<void>::Success();
+}
+
+void AnimationGraphInstance::Reset() noexcept {
+    const Span<const AnimationPoseNode> poses = Program().Poses();
+    for (uint32 node = 0; node < poses.Size(); ++node) {
+        ResetNode(node);
+        records_[node] = AnimationPoseRecord();
+    }
+
+    values_.Reset();
+    playbacks_.Clear();
+    events_.Clear();
+    rootMotion_.Reset();
+    poseCurves_.Clear();
+    // 갱신 번호는 이어서 센다. 재생이 적어 둔 번호와 겹치지 않게 하기 위해서다.
+    status_ = Status::NeverUpdated;
+}
+
+Result<void> AnimationGraphInstance::Update(const AnimationGraphStep& step) noexcept {
+    ROCKS_ASSERT(binding_);
+    ROCKS_ASSERT(math::IsFinite(step.deltaSeconds) && step.deltaSeconds >= 0.0);
+    step_ = step;
+    ++update_;
+    status_ = Status::UpdateFailed;
+    auto updated = UpdateGraph();
+    if (updated) {
+        updated = Advance();
+    }
+
+    // 부르는 쪽의 것이라 갱신이 끝나면 가리키지 않는다.
+    step_.events = nullptr;
+    if (updated) {
+        succeeded_ = update_;
+        status_ = Status::Ready;
+    } else {
+        // 앞 갱신의 것이나 모으다 만 것을 읽지 않게 한다.
+        events_.Clear();
+        rootMotion_.Reset();
+    }
+
+    return updated;
+}
+
+bool AnimationGraphInstance::IsRestarted(uint32 node) const noexcept {
+    // 앞 갱신이 실패했어도 끊긴 것으로 보지 않도록 마지막으로 성공한 갱신과 비교한다.
+    const uint64 updated = records_[node].updated;
+    return updated == 0 || updated < succeeded_;
+}
+
+Result<void> AnimationGraphInstance::UpdateGraph() noexcept {
+    playbacks_.Clear();
+    AnimationValueUpdate values;
+    values.update = update_;
+    values.lastUpdate = succeeded_;
+    values.deltaSeconds = step_.deltaSeconds;
+    values.poseCurves = &poseCurves_;
+    values_.BeginUpdate(values);
+
+    AnimationPoseRecord& output = records_[0];
+    output.requested = update_;
+    output.weight = 1.0f;
+    output.rootMotion = 1.0f;
+    output.inactive = false;
+    output.evaluate = true;
+
+    // 받는 노드가 앞에 있으므로 차례가 오면 그 노드를 읽는 쪽은 모두 끝나 있다.
+    for (uint32 node = 0; node < records_.Size(); ++node) {
+        if (records_[node].requested != update_) {
+            continue;
+        }
+
+        if (auto updated = UpdateNode(node); !updated) {
+            return updated;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationGraphInstance::UpdateNode(uint32 node) noexcept {
+    const AnimationPoseNode& pose = Program().Poses()[node];
+    AnimationPoseRecord& record = records_[node];
+    if (record.reset) {
+        record.reset = false;
+        // 다른 곳에서 쓰고 있는 저장한 pose는 되돌리지 않는다.
+        if (pose.kind != AnimationNodeKind::SavePose || IsRestarted(node)) {
+            ResetNode(node);
+            for (const uint32 input : pose.poses) {
+                records_[input].reset = true;
+            }
+        }
+    }
+
+    if (pose.kind != AnimationNodeKind::Pose) {
+        RequestPose(node, pose.poses[0], 1.0f, AnimationPoseUpdate());
+        record.updated = update_;
+        return Result<void>::Success();
+    }
+
+    values_.EvaluateInputs(pose);
+    AnimationUpdateContext context(*this, node);
+    auto updated =
+        Program().PoseFunctions(pose).update(context, binding_->NodeData(node), State(pose));
+    if (updated) {
+        record.updated = update_;
+    }
+
+    return updated;
+}
+
+void AnimationGraphInstance::ResetNode(uint32 node) noexcept {
+    const AnimationPoseNode& pose = Program().Poses()[node];
+    const AnimationPoseFunctions& functions = Program().PoseFunctions(pose);
+    if (functions.reset != nullptr) {
+        functions.reset(binding_->NodeData(node), State(pose));
+    }
+}
+
+void AnimationGraphInstance::RequestPose(uint32 from, uint32 node, float weight,
+                                         const AnimationPoseUpdate& options) noexcept {
+    const float rootMotionRatio = options.rootMotion ? *options.rootMotion : weight;
+    ROCKS_ASSERT(math::IsFinite(weight) && weight >= 0.0f);
+    ROCKS_ASSERT(math::IsFinite(rootMotionRatio) && rootMotionRatio >= 0.0f);
+    const AnimationPoseRecord& source = records_[from];
+    AnimationPoseRecord& target = records_[node];
+    const float nodeWeight = source.weight * weight;
+    const float rootMotion = source.rootMotion * rootMotionRatio;
+    const bool inactive = source.inactive || options.inactive;
+    const bool evaluate = source.evaluate && options.evaluate;
+    if (target.requested != update_) {
+        target.requested = update_;
+        target.weight = nodeWeight;
+        target.rootMotion = rootMotion;
+        target.inactive = inactive;
+        target.evaluate = evaluate;
+        return;
+    }
+
+    // 저장한 pose만 여러 곳에서 부른다.
+    ROCKS_ASSERT(Program().Poses()[node].kind == AnimationNodeKind::SavePose);
+    if (nodeWeight > target.weight) {
+        target.weight = nodeWeight;
+        target.inactive = inactive;
+    }
+
+    // 같은 pose를 나눠 읽어 다시 섞으면 이동도 그 합만큼 나와야 한다.
+    target.rootMotion = math::Min(target.rootMotion + rootMotion, 1.0f);
+    target.evaluate = target.evaluate || evaluate;
+}
+
+} // namespace rocks

@@ -22,6 +22,13 @@ const AnimationClipData& ClipOf(const AnimationBlendData& data, uint32 sample) n
     return *data.clips[data.samples[sample].clip].data;
 }
 
+// 표본의 클립 시간에 놓인 재생 위치다.
+double PositionOf(const AnimationBlendSample& sample, const AnimationClipData& clip,
+                  double seconds) noexcept {
+    const double ratio = seconds / static_cast<double>(clip.playLength);
+    return RateScaleOf(sample, clip) < 0.0 ? 1.0 - ratio : ratio;
+}
+
 // 마커로 맞추는 표본인지다. 같은 클립을 한 장만 쓰는 표본은 아니다.
 bool HasMarkers(const AnimationBlendData& data, uint32 sample) noexcept {
     return data.markers.IsUsable() &&
@@ -121,15 +128,14 @@ uint32 AnimationBlendMarkerSync::FindLeader(const AnimationBlendData& data,
     return NoAnimationBlendSample;
 }
 
-AnimationBlendPositionMove AnimationBlendMarkerSync::Follow(
-    const AnimationBlendData& data, Span<const AnimationBlendWeight> weights, uint32 leader,
-    double position, double deltaSeconds, double rate, bool loop) noexcept {
+// 새 진행을 시작하고, 이끄는 표본과 나머지를 같은 마커 지점에 놓는다.
+void AnimationBlendMarkerSync::AlignAll(const AnimationBlendData& data,
+                                        Span<const AnimationBlendWeight> weights, uint32 leader,
+                                        double position, bool loop) noexcept {
     using namespace animation_blend_marker_sync;
     ROCKS_ASSERT(leader < states_.Size() && states_.Size() == data.samples.Size());
     BeginStep();
     const bool keepsPlaces = synced_ && loop == loop_;
-    // 이끄는 표본이 그대로면 지난 위치를 그대로 돌려준다. 다시 나누면 반올림이 달라질 수 있다.
-    const bool keepsPosition = !synced_ || leader == leader_;
     const AnimationBlendSample& leaderSample = data.samples[leader];
     const AnimationClipData& leaderClip = ClipOf(data, leader);
     const SyncMarkerTimes leaderTimes = TimesOf(data, leader, loop);
@@ -168,39 +174,80 @@ AnimationBlendPositionMove AnimationBlendMarkerSync::Follow(
                                 : ClipSeconds(data.samples[sample], ClipOf(data, sample), position);
         Align(data, sample, phase, near, loop);
     }
+}
 
-    // 이끄는 표본은 자기 시간으로 가고, 좌표가 간 만큼 나머지를 보낸다.
-    const double scale = RateScaleOf(leaderSample, leaderClip);
-    const double distance = ClampDistance(deltaSeconds * (rate * scale), leaderTimes.playLength);
-    const double start = lead.travel.endSeconds;
-    const WrappedValue end = WrapToLength(start + distance, leaderTimes.playLength, loop);
-    const double endCoordinate = SyncMarkerCoordinate(leaderTimes, end.value);
-    const bool isStill = end.laps == 0.0 && end.value == start;
-    const double moved = isStill ? 0.0
-                                 : endCoordinate - lead.coordinate +
-                                       end.laps * static_cast<double>(leaderTimes.seconds.Size());
+// 이끄는 표본을 target으로 보내고, 좌표가 간 만큼 나머지를 보낸다.
+void AnimationBlendMarkerSync::MoveAll(const AnimationBlendData& data,
+                                       Span<const AnimationBlendWeight> weights, uint32 leader,
+                                       const LeaderEnd& target, bool loop) noexcept {
+    using namespace animation_blend_marker_sync;
+    const SyncMarkerTimes leaderTimes = TimesOf(data, leader, loop);
+    State& lead = states_[leader];
+    const double endCoordinate = SyncMarkerCoordinate(leaderTimes, target.end);
+    const bool isStill = target.laps == 0.0 && target.end == target.start;
+    // 처음과 끝을 같은 자리로 보고 건너뛴 만큼은 나머지에게 움직임이 아니다.
+    const bool keepsCoordinate = isStill && target.end == lead.travel.endSeconds;
+    const double moved = isStill
+                             ? 0.0
+                             : endCoordinate - lead.coordinate +
+                                   target.laps * static_cast<double>(leaderTimes.seconds.Size());
     for (const AnimationBlendWeight& weight : weights) {
         if (weight.sample != leader && HasMarkers(data, weight.sample)) {
             MoveTo(data, weight.sample, states_[weight.sample].coordinate + moved, loop);
         }
     }
 
-    lead.travel = {start, end.value, CountedLoops(end.laps)};
-    lead.coordinate = isStill ? lead.coordinate : endCoordinate;
+    lead.travel = {target.start, target.end, CountedLoops(target.laps)};
+    lead.coordinate = keepsCoordinate ? lead.coordinate : endCoordinate;
     lead.step = step_;
     phase_ = lead.coordinate + PhaseOffset(data, leader);
     synced_ = true;
     leader_ = leader;
     loop_ = loop;
+}
 
-    const bool isReversed = scale < 0.0;
-    const auto ratio = [&](double seconds) noexcept {
-        const double value = seconds / leaderTimes.playLength;
-        return isReversed ? 1.0 - value : value;
-    };
-    const double from = keepsPosition ? position : ratio(start);
-    return {from, isStill ? from : ratio(end.value),
-            isReversed ? -lead.travel.loops : lead.travel.loops};
+AnimationBlendPositionMove AnimationBlendMarkerSync::Follow(
+    const AnimationBlendData& data, Span<const AnimationBlendWeight> weights, uint32 leader,
+    double position, double deltaSeconds, double rate, bool loop) noexcept {
+    using namespace animation_blend_marker_sync;
+    // 이끄는 표본이 그대로면 지난 위치를 그대로 돌려준다. 다시 나누면 반올림이 달라질 수 있다.
+    const bool keepsPosition = !synced_ || leader == leader_;
+    AlignAll(data, weights, leader, position, loop);
+    const AnimationBlendSample& sample = data.samples[leader];
+    const AnimationClipData& clip = ClipOf(data, leader);
+    const double length = static_cast<double>(clip.playLength);
+    const double scale = RateScaleOf(sample, clip);
+    const double start = states_[leader].travel.endSeconds;
+    const WrappedValue end =
+        WrapToLength(start + ClampDistance(deltaSeconds * (rate * scale), length), length, loop);
+    MoveAll(data, weights, leader, {start, end.value, end.laps}, loop);
+
+    const ClipTravel& travel = states_[leader].travel;
+    const double from = keepsPosition ? position : PositionOf(sample, clip, start);
+    return {from, travel.Moved() ? PositionOf(sample, clip, end.value) : from,
+            scale < 0.0 ? -travel.loops : travel.loops};
+}
+
+AnimationBlendPositionMove
+AnimationBlendMarkerSync::FollowTo(const AnimationBlendData& data,
+                                   Span<const AnimationBlendWeight> weights, uint32 leader,
+                                   const AnimationBlendPositionMove& move, bool loop) noexcept {
+    using namespace animation_blend_marker_sync;
+    const bool keepsPosition = !synced_ || leader == leader_;
+    AlignAll(data, weights, leader, move.from, loop);
+    const AnimationBlendSample& sample = data.samples[leader];
+    const AnimationClipData& clip = ClipOf(data, leader);
+    const ClipTravel travel =
+        TravelClipTo(states_[leader].travel.endSeconds, ClipSeconds(sample, clip, move.to),
+                     static_cast<double>(clip.playLength), loop);
+    MoveAll(data, weights, leader,
+            {travel.startSeconds, travel.endSeconds, static_cast<double>(travel.loops)}, loop);
+    if (keepsPosition) {
+        return move;
+    }
+
+    return {PositionOf(sample, clip, travel.startSeconds), move.to,
+            RateScaleOf(sample, clip) < 0.0 ? -travel.loops : travel.loops};
 }
 
 void AnimationBlendMarkerSync::MatchPhases(const AnimationBlendData& data,

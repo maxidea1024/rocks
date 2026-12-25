@@ -125,5 +125,31 @@ TEST(ClipTravel_Move) {
     }
 }
 
+// 반복이면 가까운 쪽으로 간다. 정확히 절반이면 곧바로 간다. 처음과 끝은 같은 자리다.
+TEST(ClipTravel_To) {
+    struct Target {
+        double start;
+        double end;
+        ClipTravel travel;
+    };
+
+    constexpr Target Targets[] = {
+        {0.5, 1.5, {0.5, 1.5, 0}},   {1.5, 0.5, {1.5, 0.5, 0}},    {0.25, 1.5, {0.25, 1.5, -1}},
+        {1.5, 0.25, {1.5, 0.25, 1}}, {0.0, 1.75, {0.0, 1.75, -1}}, {2.0, 0.25, {2.0, 0.25, 1}},
+        {0.0, 2.0, {2.0, 2.0, 0}},   {2.0, 0.0, {0.0, 0.0, 0}},    {0.5, 0.5, {0.5, 0.5, 0}},
+    };
+    const auto same = [](const ClipTravel& actual, const ClipTravel& expected) noexcept {
+        return actual.startSeconds == expected.startSeconds &&
+               actual.endSeconds == expected.endSeconds && actual.loops == expected.loops;
+    };
+    for (const Target& target : Targets) {
+        CHECK(same(TravelClipTo(target.start, target.end, Length, true), target.travel));
+        CHECK(same(TravelClipTo(target.start, target.end, Length, false),
+                   {target.start, target.end, 0}));
+    }
+
+    CHECK(!TravelClipTo(0.0, 0.0, 0.0, true).Moved());
+}
+
 } // namespace clip_travel_tests_file
 } // namespace rocks::test

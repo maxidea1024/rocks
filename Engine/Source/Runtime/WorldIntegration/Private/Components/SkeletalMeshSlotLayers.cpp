@@ -324,7 +324,7 @@ Result<void> SkeletalMeshSlotLayers::BlendMasked(const SkinnedMeshShared& mesh,
     // 값만 쓴다. 슬롯에 없으면 앞 결과의 값도 남기지 않는다.
     const Span<const BoneMaskWeight> mask =
         masks_.View().Slice(layer.firstMask, mesh.bones.BoneCount());
-    for (const SkinnedMeshLinkedCurve& linked : mesh.linkedCurves) {
+    for (const AnimationBoneCurve& linked : mesh.linkedCurves) {
         if (mask[linked.bone].weight > 0.0f && required.Contains(linked.bone) &&
             !curves_.Contains(linked.curve)) {
             blendedCurves_.Remove(linked.curve);

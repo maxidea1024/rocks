@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationGraph/AnimationNodeMemoryLayout.h>
 #include <AnimationGraph/AnimationProgramTables.h>
 #include <AnimationGraph/AnimationValueSlot.h>
 #include <AnimationGraph/RegisteredAnimationNode.h>
@@ -25,6 +26,9 @@ struct AnimationValueCommand {
     uint32 firstResult = 0;
     // NodeTypes의 번호다.
     uint32 nodeType = 0;
+    // hasState면 ValueStateLayout 안의 자리다.
+    usize stateOffset = 0;
+    bool hasState = false;
 };
 
 // 자세 노드 하나다.
@@ -38,6 +42,12 @@ struct AnimationPoseNode {
     Span<const AnimationValueRef> inputs;
     // 값 입력을 구하려면 먼저 계산할 명령이다. 번호가 커지는 순서다.
     Span<const uint32> required;
+    // 결과의 종류를 정하는 에셋이다(References의 번호 — AnimationPoseRule::Asset). 그런 노드가
+    // 아니면 NoAnimationReference다.
+    uint32 asset = NoAnimationReference;
+    // 노드의 상태와 공유 자료의 자리다(StateLayout, SharedLayout 안).
+    usize stateOffset = 0;
+    usize sharedOffset = 0;
 };
 
 // 실행하는 프로그램이다(Docs/Design/AnimationGraph 3.3·13.6·13.9절). 로드가 확인을 모두 끝냈으므로
@@ -82,6 +92,24 @@ public:
         return poses_;
     }
 
+    // pose의 노드가 하는 일이다. Pose가 아닌 종류면 비어 있다.
+    const AnimationPoseFunctions& PoseFunctions(const AnimationPoseNode& pose) const noexcept {
+        return nodeTypes_[pose.nodeType].type.pose;
+    }
+
+    // 캐릭터마다 갖는 상태, 연결이 갖는 공유 자료, 값 노드의 상태의 배치다.
+    const AnimationNodeMemoryLayout& StateLayout() const noexcept {
+        return stateLayout_;
+    }
+
+    const AnimationNodeMemoryLayout& SharedLayout() const noexcept {
+        return sharedLayout_;
+    }
+
+    const AnimationNodeMemoryLayout& ValueStateLayout() const noexcept {
+        return valueStateLayout_;
+    }
+
     // 명령 전체의 결과 자리 수다.
     uint32 ResultCount() const noexcept {
         return resultCount_;
@@ -107,6 +135,9 @@ private:
     Span<const AnimationValueSlot> constants_;
     Span<const AnimationValueCommand> commands_;
     Span<const AnimationPoseNode> poses_;
+    AnimationNodeMemoryLayout stateLayout_;
+    AnimationNodeMemoryLayout sharedLayout_;
+    AnimationNodeMemoryLayout valueStateLayout_;
     uint32 resultCount_ = 0;
     uint32 maxCommandInputs_ = 0;
 };

@@ -228,10 +228,28 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
                 continue;
             }
 
-            const SkinnedMeshLinkedCurve linked{curve.name, static_cast<uint16>(bone)};
+            const AnimationBoneCurve linked{curve.name, static_cast<uint16>(bone)};
             if (auto added = out.linkedCurves.TryPushBack(linked); !added) {
                 return added;
             }
+        }
+    }
+
+    for (const BoneBlendProfile& profile : skeleton.blendProfiles) {
+        if (profile.mode != BoneBlendProfileMode::BlendMask) {
+            continue;
+        }
+
+        AnimationBoneMask mask(out.boneMasks.GetAllocator());
+        mask.name = profile.name;
+        for (const BoneBlendScale& bone : profile.bones) {
+            if (auto added = mask.entries.TryPushBack({bone.boneName, bone.scale}); !added) {
+                return added;
+            }
+        }
+
+        if (auto added = out.boneMasks.TryPushBack(Move(mask)); !added) {
+            return added;
         }
     }
 

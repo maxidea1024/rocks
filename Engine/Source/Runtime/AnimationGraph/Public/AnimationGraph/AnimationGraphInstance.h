@@ -1,0 +1,172 @@
+#pragma once
+
+#include <AnimationGraph/AnimationGraphBinding.h>
+#include <AnimationGraph/AnimationGraphStep.h>
+#include <AnimationGraph/AnimationNodeMemory.h>
+#include <AnimationGraph/AnimationPlaybackRecord.h>
+#include <AnimationGraph/AnimationPoseBufferPool.h>
+#include <AnimationGraph/AnimationPoseRecord.h>
+#include <AnimationGraph/AnimationPoseUpdate.h>
+#include <AnimationGraph/AnimationValueEvaluator.h>
+#include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
+#include <AnimationRuntime/ClipEventFilterContext.h>
+#include <AnimationRuntime/ClipEventHit.h>
+#include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/Pose.h>
+#include <AnimationRuntime/QueuedClipEvent.h>
+#include <AnimationRuntime/RequiredBones.h>
+#include <AnimationRuntime/RootMotionAccumulator.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+
+namespace rocks {
+
+// 캐릭터 하나가 재생하는 그래프다(Docs/Design/AnimationGraph 14.4절). 갱신에서 시간을 옮기고
+// 이벤트와 root motion을 모으고, 평가에서 자세와 커브를 만든다. 갱신만 하고 평가를 건너뛰어도 된다.
+//
+// 메시 하나에 묶인다. 메시나 그래프가 바뀌면 연결과 인스턴스를 새로 만든다. LOD가 바뀌는 것은
+// 평가할 때 주는 본이 바뀔 뿐이라 그대로 쓴다.
+//
+// 사용 예:
+//   AnimationGraphInstance instance(allocator);
+//   if (auto ready = instance.Initialize(binding); !ready) { return ready; }
+//
+//   AnimationGraphStep step;                              // 프레임마다
+//   step.deltaSeconds = deltaSeconds;
+//   if (auto set = instance.SetParameters(parameters); !set) { return set; }
+//   if (auto updated = instance.Update(step); !updated) { return updated; }
+//   if (auto evaluated = instance.Evaluate(required, pose, curves); !evaluated) { ... }
+//
+// 수명: 할당기는 이 객체보다 오래 살아야 한다. 스레드: 한 번에 한 스레드만 쓴다. 만들고 지우는 것은
+// 게임 스레드에서 한다.
+class ROCKS_ANIMATIONGRAPH_API AnimationGraphInstance {
+public:
+    explicit AnimationGraphInstance(Allocator& allocator) noexcept;
+
+    AnimationGraphInstance(const AnimationGraphInstance&) = delete;
+    AnimationGraphInstance& operator=(const AnimationGraphInstance&) = delete;
+    ~AnimationGraphInstance() noexcept;
+
+    // binding의 노드마다 상태를 만든다. 다른 함수보다 먼저 한 번만 부른다. 오류: 노드의 create가 낸
+    // 오류(할당 실패). 실패하면 이 객체를 버린다.
+    Result<void> Initialize(SharedPtr<const AnimationGraphBinding> binding) noexcept;
+
+    // 다음 갱신부터 쓸 파라미터 전체다(AnimationValueEvaluator::SetParameters).
+    Result<void> SetParameters(Span<const AnimationValueSlot> values) noexcept {
+        return values_.SetParameters(values);
+    }
+
+    // 그래프를 갱신하고 재생을 진행한다. 오류: 할당 실패. 그때는 일부만 진행했을 수 있고, 다음
+    // 갱신이 성공할 때까지 평가가 실패한다.
+    Result<void> Update(const AnimationGraphStep& step) noexcept;
+
+    // 마지막 갱신의 자세와 커브를 쓴다. 갱신한 적이 없으면 참조 pose와 빈 커브다. pose는 required의
+    // 평가 목록 칸만 쓴다.
+    //
+    // 오류: 마지막 갱신이 실패했음 NotReady, 할당 실패. 실패하면 pose와 curves는 그대로다.
+    // 계약(ROCKS_ASSERT): pose는 연결의 본으로 맞춰 두었다(Pose::Reset).
+    Result<void> Evaluate(const RequiredBones& required, Pose& pose, CurveSet& curves) noexcept;
+
+    // 처음 상태로 되돌린다. 파라미터는 그대로다. 할당하지 않는다.
+    void Reset() noexcept;
+
+    // 마지막 갱신에서 나온 이벤트다. source는 클립 자료(AnimationClipData)의 주소다. 다음 갱신까지
+    // 유효하고, 갱신이 실패하면 비어 있다.
+    Span<const QueuedClipEvent> Events() const noexcept {
+        return events_.View();
+    }
+
+    // 마지막 갱신의 root 이동(component 공간)이다. 움직인 재생이 없거나 갱신이 실패했으면
+    // 비어 있다.
+    Optional<Transform3f> RootMotion() const noexcept {
+        return rootMotion_.HasRootMotion() ? Optional<Transform3f>(rootMotion_.Transform())
+                                           : Optional<Transform3f>();
+    }
+
+    // 앞의 호출 뒤로 0으로 나누기 같은 잘못된 계산이 있었는지 알리고 표시를 지운다.
+    bool TakeInvalidValue() noexcept {
+        return values_.TakeInvalid();
+    }
+
+    // 평가에 쓰는 버퍼다. 진단과 시험이 수를 본다.
+    const AnimationPoseBufferPool& Buffers() const noexcept {
+        return buffers_;
+    }
+
+private:
+    friend class AnimationEvaluateContext;
+    friend class AnimationUpdateContext;
+
+    // 평가할 것이 있는지다.
+    enum class Status : uint8 {
+        NeverUpdated,
+        Ready,
+        UpdateFailed
+    };
+
+    const AnimationGraphProgram& Program() const noexcept {
+        return *binding_->Data().program;
+    }
+
+    void* State(const AnimationPoseNode& pose) const noexcept {
+        return states_.At(pose.stateOffset);
+    }
+
+    // --- 갱신 ---
+    Result<void> UpdateGraph() noexcept;
+    Result<void> UpdateNode(uint32 node) noexcept;
+    void ResetNode(uint32 node) noexcept;
+    // from의 가중에 비율을 곱해 node를 갱신하게 한다.
+    void RequestPose(uint32 from, uint32 node, float weight,
+                     const AnimationPoseUpdate& options) noexcept;
+    bool IsRestarted(uint32 node) const noexcept;
+
+    // --- 진행 ---
+    Result<void> Advance() noexcept;
+    Result<void> AdvanceClip(AnimationClipPlayback& playback,
+                             const AnimationPoseRecord& record) noexcept;
+    Result<void> AdvanceBlend(AnimationBlendPlayback& playback,
+                              const AnimationPoseRecord& record) noexcept;
+    ClipEventFilterContext EventFilter(const AnimationPoseRecord& record) const noexcept;
+    bool ExtractsRootMotion(const AnimationPoseRecord& record) const noexcept;
+
+    // --- 평가 ---
+    bool IsEvaluated(uint32 node) const noexcept;
+    void CountReaders() noexcept;
+    Result<void> EvaluateNodes(const RequiredBones& required) noexcept;
+    Result<void> EvaluateNode(uint32 node, const RequiredBones& required) noexcept;
+    Result<void> SizeWorkPose(Array<Transform3f>& pose) noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<const AnimationGraphBinding> binding_;
+    AnimationNodeMemory states_;
+    // 상태를 만든 노드의 수다. 이 앞의 것만 지운다.
+    uint32 createdNodes_ = 0;
+    AnimationValueEvaluator values_;
+    Array<AnimationPoseRecord> records_;
+
+    AnimationGraphStep step_;
+    // 이번 갱신과 마지막으로 성공한 갱신의 번호다. 64 bit라 돌지 않는다.
+    uint64 update_ = 0;
+    uint64 succeeded_ = 0;
+    Status status_ = Status::NeverUpdated;
+    Array<AnimationPlaybackRecord> playbacks_;
+    Array<QueuedClipEvent> events_;
+    Array<ClipEventHit> clipHits_;
+    Array<AnimationBlendEventHit> blendHits_;
+    RootMotionAccumulator rootMotion_;
+
+    AnimationPoseBufferPool buffers_;
+    // 마지막 평가의 커브다. 값 노드가 다음 갱신에서 읽는다.
+    CurveSet poseCurves_;
+    // 노드 하나를 평가하는 동안만 쓴다.
+    Array<Transform3f> component_;
+    Array<Transform3f> baseLocal_;
+    Array<Transform3f> workPose_;
+    CurveSet baseCurves_;
+};
+
+} // namespace rocks

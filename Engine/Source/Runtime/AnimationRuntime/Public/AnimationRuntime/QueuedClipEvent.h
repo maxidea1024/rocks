@@ -13,6 +13,9 @@ struct QueuedClipEvent {
     uint32 eventIndex = 0;
     bool reachedEnd = false;
     bool isState = false;
+    // 비활성 가지에서만 나왔는지다(ClipEventFilterContext::inactive). 활성인 재생도 같은 구간
+    // 이벤트를 냈으면 거짓이다.
+    bool fromInactive = false;
 };
 
 } // namespace rocks

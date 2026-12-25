@@ -52,6 +52,15 @@ public:
                                       double position, double deltaSeconds, double rate,
                                       bool loop) noexcept;
 
+    // Follow와 같되 이끄는 표본이 갈 곳을 재생 위치로 받는다. 이끄는 표본은 자기 시간에서 move.to의
+    // 시간까지 가고(TravelClipTo), 나머지는 좌표가 간 만큼 간다. move.from은 지난 진행이 돌려준
+    // to다.
+    // 결과: to는 늘 move.to다.
+    // 계약(ROCKS_ASSERT): Follow와 같다.
+    AnimationBlendPositionMove FollowTo(const AnimationBlendData& data,
+                                        Span<const AnimationBlendWeight> weights, uint32 leader,
+                                        const AnimationBlendPositionMove& move, bool loop) noexcept;
+
     // 재생 위치가 move만큼 갔을 때, 0초부터 이끄는 표본이 지난 마커만큼 나머지를 0초부터 보낸
     // 시간을 구한다(AnimationBlendData::matchMarkerPhases). 상태를 남기지 않는다.
     // 계약(ROCKS_ASSERT): 위와 같다.
@@ -72,7 +81,19 @@ private:
         uint64 step = 0;
     };
 
+    // 이끄는 표본이 한 번에 갈 곳이다.
+    struct LeaderEnd {
+        double start = 0.0;
+        double end = 0.0;
+        // 세지 못할 만큼 많을 수 있어 실수다.
+        double laps = 0.0;
+    };
+
     void BeginStep() noexcept;
+    void AlignAll(const AnimationBlendData& data, Span<const AnimationBlendWeight> weights,
+                  uint32 leader, double position, bool loop) noexcept;
+    void MoveAll(const AnimationBlendData& data, Span<const AnimationBlendWeight> weights,
+                 uint32 leader, const LeaderEnd& target, bool loop) noexcept;
     bool WasInLastStep(uint32 sample) const noexcept;
     void Align(const AnimationBlendData& data, uint32 sample, double phase, double near,
                bool loop) noexcept;

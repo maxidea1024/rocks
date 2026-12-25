@@ -182,6 +182,13 @@ struct BlendPlayerScene {
         player.Advance(data, step);
     }
 
+    void AdvanceTo(double input, double position, bool passes, bool loop = true) noexcept {
+        AnimationBlendStep step;
+        step.input = Vec2d(input, 0.0);
+        step.loop = loop;
+        player.AdvanceTo(data, step, position, passes);
+    }
+
     // 표본 sample의 마지막 진행이다. 없으면 가중이 음수다.
     AnimationBlendSamplePlayback Of(uint32 sample) const noexcept {
         for (const AnimationBlendSamplePlayback& playback : player.Samples()) {

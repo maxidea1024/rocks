@@ -96,6 +96,37 @@ bool IsPinSetValid(AnimationNodeKind kind, const PinCounts& pins, bool fixedOnly
     return false;
 }
 
+bool IsNodeDataValid(uint32 size, uint32 align) noexcept {
+    return size <= AnimationNodeRegistry::MaxNodeDataBytes && IsPowerOfTwo(align) &&
+           align <= AnimationNodeRegistry::MaxNodeDataAlign;
+}
+
+// 크기가 있으면 짝이 되는 함수가 모두 있고, 없으면 모두 없다. Pose가 아닌 노드는 아무것도 없다.
+bool IsPoseValid(AnimationNodeKind kind, const AnimationPoseFunctions& pose) noexcept {
+    const bool isPose = kind == AnimationNodeKind::Pose;
+    const bool hasShared = pose.sharedSize != 0;
+    const bool hasState = pose.stateSize != 0;
+    return IsNodeDataValid(pose.sharedSize, pose.sharedAlign) &&
+           IsNodeDataValid(pose.stateSize, pose.stateAlign) && (isPose || !hasShared) &&
+           (isPose || !hasState) && hasShared == (pose.bind != nullptr) &&
+           hasShared == (pose.unbind != nullptr) && hasState == (pose.create != nullptr) &&
+           hasState == (pose.destroy != nullptr) && hasState == (pose.reset != nullptr) &&
+           isPose == (pose.update != nullptr) && isPose == (pose.evaluate != nullptr);
+}
+
+// 노드의 함수가 설정을 읽는다면 종류가 그 설정을 만들어야 한다.
+bool HasPoseSettings(const AnimationNodeType& type) noexcept {
+    return type.pose.settingsSize == 0 ||
+           (type.kind == AnimationNodeKind::Pose && type.pose.settingsSize == type.settingsSize &&
+            type.pose.settingsAlign == type.settingsAlign);
+}
+
+bool IsValueStateValid(const AnimationNodeType& type) noexcept {
+    return IsNodeDataValid(type.valueStateSize, type.valueStateAlign) &&
+           (type.valueStateSize == 0 || (type.kind == AnimationNodeKind::Value &&
+                                         type.placement == AnimationNodePlacement::PoseInputs));
+}
+
 bool IsNodeTypeValid(const AnimationNodeType& type) noexcept {
     const bool hasProperties = type.properties != nullptr;
     const bool hasSettings = type.settingsSize != 0;
@@ -109,8 +140,9 @@ bool IsNodeTypeValid(const AnimationNodeType& type) noexcept {
         return false;
     }
 
-    if (hasSettings != (type.readSettings != nullptr) || !IsPowerOfTwo(type.settingsAlign) ||
-        type.settingsAlign > AnimationNodeRegistry::MaxSettingsAlign) {
+    if (hasSettings != (type.readSettings != nullptr) ||
+        !IsNodeDataValid(type.settingsSize, type.settingsAlign) ||
+        !IsPoseValid(type.kind, type.pose) || !HasPoseSettings(type) || !IsValueStateValid(type)) {
         return false;
     }
 
@@ -157,10 +189,6 @@ Result<uint64> AnimationNodeRegistry::Add(const AnimationNodeType& type,
                                           ModuleLease lease) noexcept {
     if (!IsNodeTypeValid(type)) {
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (type.stateSize != 0) {
-        return Result<uint64>::Failure(ErrorCode::Unsupported);
     }
 
     AnimationNodePinList pins(nodes_.GetAllocator());
@@ -223,9 +251,12 @@ const RegisteredAnimationNode* AnimationNodeRegistry::Find(StringView key) const
 
 Result<void> RegisterBuiltInAnimationNodes(AnimationNodeRegistry& registry) noexcept {
     const Span<const AnimationNodeType> groups[] = {
-        animation_nodes::GraphNodes(),  animation_nodes::ArithmeticNodes(),
-        animation_nodes::LogicNodes(),  animation_nodes::ConversionNodes(),
-        animation_nodes::VectorNodes(),
+        animation_nodes::GraphNodes(),      animation_nodes::PlaybackNodes(),
+        animation_nodes::SampleNodes(),     animation_nodes::MixNodes(),
+        animation_nodes::SelectNodes(),     animation_nodes::LayeredNodes(),
+        animation_nodes::AdditiveNodes(),   animation_nodes::FollowNodes(),
+        animation_nodes::ArithmeticNodes(), animation_nodes::LogicNodes(),
+        animation_nodes::ConversionNodes(), animation_nodes::VectorNodes(),
     };
 
     if (registry.Find(groups[0][0].key) != nullptr) {

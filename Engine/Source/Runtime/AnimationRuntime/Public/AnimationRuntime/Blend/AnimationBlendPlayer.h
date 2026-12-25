@@ -52,6 +52,15 @@ public:
     // deltaSeconds는 0 이상이다.
     void Advance(const AnimationBlendData& data, const AnimationBlendStep& step) noexcept;
 
+    // 입력과 가중은 Advance처럼 완화하고, 재생 위치는 position으로 간다. 위치를 값으로 주는 표본이
+    // 쓴다(Docs/Design/AnimationGraph 14.6절). step.playRate는 쓰지 않는다. passes가 참이면 지난
+    // 위치에서 position까지 지나간 것으로 본다. 반복이면 가까운 쪽으로 간다(TravelClipTo). 거짓이면
+    // 바로 옮기고, 표본은 움직이지 않은 것이 된다. 마커를 쓰면 이끄는 표본이 position에 가고
+    // 나머지는 같은 마커 지점으로 간다. passes가 거짓이면 처음부터 다시 맞춘다.
+    // 계약(ROCKS_ASSERT): Advance와 같다. position은 유한하다. 0에서 1로 자른다.
+    void AdvanceTo(const AnimationBlendData& data, const AnimationBlendStep& step, double position,
+                   bool passes) noexcept;
+
     // 재생 위치를 바로 옮긴다. 완화의 상태는 그대로다. Samples()의 구간은 옛 위치에서 새 위치까지가
     // 되므로, 그 사이의 이벤트를 내려면 이어서 ExtractAnimationBlendEvents를 부른다. 순간
     // 이동이므로 이 구간으로 root motion을 뽑지 않는다. 마커를 쓰면 이끄는 표본이 그 위치에 가고
@@ -83,6 +92,7 @@ public:
     }
 
 private:
+    void AdvanceWeights(const AnimationBlendData& data, const AnimationBlendStep& step) noexcept;
     AnimationBlendPositionMove MovePosition(const AnimationBlendData& data, double deltaSeconds,
                                             double rate) noexcept;
     void WriteSamples(const AnimationBlendData& data,

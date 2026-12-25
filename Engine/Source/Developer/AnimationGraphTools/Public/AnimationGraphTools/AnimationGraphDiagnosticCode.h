@@ -44,7 +44,9 @@ enum class AnimationGraphDiagnosticCode : uint32 {
     BlendAxisUnused,
     ProgramTooLarge,
     // 만든 프로그램을 다시 읽지 못했다. 컴파일러의 결함이다.
-    InternalError
+    InternalError,
+    // 클립이나 블렌드의 스켈레톤이 그래프와 다르다.
+    SkeletonMismatch
 };
 
 } // namespace rocks

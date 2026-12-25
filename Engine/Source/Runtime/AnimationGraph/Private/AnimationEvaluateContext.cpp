@@ -1,0 +1,140 @@
+#include <AnimationGraph/AnimationBlendPlayback.h>
+#include <AnimationGraph/AnimationClipPlayback.h>
+#include <AnimationGraph/AnimationEvaluateContext.h>
+#include <AnimationGraph/AnimationGraphInstance.h>
+#include <AnimationRuntime/Blend/AnimationBlendEvaluation.h>
+#include <AnimationRuntime/CurveBlend.h>
+#include <AnimationRuntime/SharedAnimationClipEvaluation.h>
+#include <Core/Assert.h>
+
+namespace rocks {
+
+const PoseSkeleton& AnimationEvaluateContext::Bones() const noexcept {
+    return instance_.binding_->Bones();
+}
+
+const RequiredBones& AnimationEvaluateContext::Required() const noexcept {
+    return required_;
+}
+
+const AnimationGraphBinding& AnimationEvaluateContext::Binding() const noexcept {
+    return *instance_.binding_;
+}
+
+AnimationPoseSpace AnimationEvaluateContext::Space() const noexcept {
+    return instance_.Program().Poses()[node_].space;
+}
+
+AnimationPoseSpace AnimationEvaluateContext::InputSpace(uint32 index) const noexcept {
+    return instance_.Program().Poses()[InputNode(index)].space;
+}
+
+bool AnimationEvaluateContext::ExtractsRootMotion() const noexcept {
+    return instance_.step_.extractRootMotion;
+}
+
+bool AnimationEvaluateContext::IsInputEvaluated(uint32 index) const noexcept {
+    return instance_.IsEvaluated(InputNode(index));
+}
+
+const AnimationPoseBuffer& AnimationEvaluateContext::Input(uint32 index) const noexcept {
+    const uint32 input = InputNode(index);
+    ROCKS_ASSERT(instance_.IsEvaluated(input) && !instance_.records_[input].taken);
+    return instance_.buffers_.Buffer(instance_.records_[input].output);
+}
+
+Result<AnimationPoseBuffer*> AnimationEvaluateContext::TakeInput(uint32 index) noexcept {
+    using Output = Result<AnimationPoseBuffer*>;
+    const AnimationPoseBuffer& input = Input(index);
+    AnimationPoseRecord& record = instance_.records_[InputNode(index)];
+    AnimationPoseBufferPool& buffers = instance_.buffers_;
+    if (buffers.Readers(record.output) == 1) {
+        record.taken = true;
+        return Output::Success(SetOutput(record.output));
+    }
+
+    // 다른 노드도 이 자세를 읽는다.
+    auto output = NewOutput();
+    if (!output) {
+        return output;
+    }
+
+    if (auto copied = OverrideCurves(output.Value()->Curves(), input.Curves()); !copied) {
+        return Output::Failure(copied.Error());
+    }
+
+    const Span<Transform3f> local = output.Value()->Local();
+    for (const uint16 bone : required_.Evaluate()) {
+        local[bone] = input.Local()[bone];
+    }
+
+    record.taken = true;
+    buffers.Release(record.output);
+    return output;
+}
+
+Result<AnimationPoseBuffer*> AnimationEvaluateContext::NewOutput() noexcept {
+    auto buffer = instance_.buffers_.Acquire(Bones().BoneCount());
+    return buffer ? Result<AnimationPoseBuffer*>::Success(SetOutput(buffer.Value()))
+                  : Result<AnimationPoseBuffer*>::Failure(buffer.Error());
+}
+
+Result<void> AnimationEvaluateContext::Evaluate(const AnimationClipPlayback& playback) noexcept {
+    ROCKS_ASSERT(playback.HasStarted());
+    if (auto sized = instance_.SizeWorkPose(instance_.component_); !sized) {
+        return sized;
+    }
+
+    if (auto sized = instance_.SizeWorkPose(instance_.baseLocal_); !sized) {
+        return sized;
+    }
+
+    auto output = NewOutput();
+    if (!output) {
+        return Result<void>::Failure(output.Error());
+    }
+
+    const Span<const SharedAnimationClip> clips = Binding().Data().clips.View();
+    EvaluateSharedAnimationClip(Bones(), required_, clips, Binding().Clips(), playback.Clip(),
+                                playback.Seconds(), ExtractsRootMotion(), output.Value()->Local(),
+                                instance_.component_.View(), instance_.baseLocal_.View());
+    return EvaluateSharedAnimationClipCurves(clips, Binding().Clips(), playback.Clip(),
+                                             playback.Seconds(), output.Value()->Curves(),
+                                             instance_.baseCurves_);
+}
+
+Result<void> AnimationEvaluateContext::Evaluate(AnimationBlendPlayback& playback) noexcept {
+    ROCKS_ASSERT(playback.HasStarted());
+    auto output = NewOutput();
+    if (!output) {
+        return Result<void>::Failure(output.Error());
+    }
+
+    const AnimationBlendData& data = *Binding().Data().blends[playback.Blend()];
+    const Span<const ClipBinding> clips = Binding().BlendClips(playback.Blend());
+    EvaluateAnimationBlend(Bones(), required_, data, clips, playback.player_, ExtractsRootMotion(),
+                           output.Value()->Local(), playback.scratch_);
+    return EvaluateAnimationBlendCurves(data, clips, playback.player_, output.Value()->Curves(),
+                                        playback.scratch_);
+}
+
+Result<Span<Transform3f>> AnimationEvaluateContext::WorkPose() noexcept {
+    if (auto sized = instance_.SizeWorkPose(instance_.workPose_); !sized) {
+        return Result<Span<Transform3f>>::Failure(sized.Error());
+    }
+
+    return Result<Span<Transform3f>>::Success(instance_.workPose_.View());
+}
+
+uint32 AnimationEvaluateContext::InputNode(uint32 index) const noexcept {
+    return instance_.Program().Poses()[node_].poses[index];
+}
+
+AnimationPoseBuffer* AnimationEvaluateContext::SetOutput(uint32 buffer) noexcept {
+    ROCKS_ASSERT(!hasOutput_);
+    hasOutput_ = true;
+    instance_.records_[node_].output = buffer;
+    return &instance_.buffers_.Buffer(buffer);
+}
+
+} // namespace rocks

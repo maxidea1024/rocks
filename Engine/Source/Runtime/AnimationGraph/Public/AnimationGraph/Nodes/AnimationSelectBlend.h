@@ -1,0 +1,24 @@
+#pragma once
+
+#include <Animation/Composition/BlendEasing.h>
+#include <AnimationGraph/Nodes/AnimationSelectUpdateMode.h>
+#include <Base/Guid.h>
+#include <Meta/Annotations.h>
+
+namespace rocks {
+
+// 고르기 노드 셋이 함께 갖는 속성이다(Docs/Design/AnimationGraph 14.8절, UE
+// FAnimNode_BlendListBase). 바뀌는 시간은 입력마다의 핀이다.
+ROCKS_STRUCT()
+struct AnimationSelectBlend {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Blend Option")
+    BlendEasing easing = BlendEasing::Hermite;
+    // easing이 Custom일 때 쓰는 FloatCurveAsset의 id다.
+    ROCKS_PROPERTY() Guid customCurve;
+    ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Input Update Mode")
+    AnimationSelectUpdateMode updateMode = AnimationSelectUpdateMode::WhenRelevant;
+};
+
+} // namespace rocks

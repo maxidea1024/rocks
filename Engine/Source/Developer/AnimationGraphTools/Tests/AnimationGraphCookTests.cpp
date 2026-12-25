@@ -1,97 +1,14 @@
-#include "AnimationGraphAssetTestScene.h"
+#include "AnimationGraphCookTestScene.h"
 
-#include <Animation/Tests/BlendTestSupport.h>
-#include <AnimationGraphTools/AnimationGraphCook.h>
 #include <AnimationGraphTools/AnimationGraphTypeHooks.h>
-#include <AnimationTools/AnimationBlendCook.h>
-#include <AnimationTools/AnimationClipCook.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetNugget/NuggetKey.h>
-#include <AssetRuntime/MemoryBulkSource.h>
-#include <AssetRuntime/PackageWriter.h>
 
 // 그래프 에셋의 저장, 쿠킹, 의존, 설정 키의 시험이다(Docs/Design/AnimationGraph 13.10절).
 namespace animation_graph_cook_tests {
 
 using namespace animation_graph_tools_test;
-
-struct CookedFile {
-    explicit CookedFile(Allocator& allocator) noexcept : sink(allocator), warnings(allocator) {
-    }
-
-    MemoryPackageSink sink;
-    AssetDiagnostic failure;
-    Array<CookDiagnostic> warnings;
-};
-
-struct GraphCookFixture : GraphAssetScene {
-    GraphCookFixture() noexcept
-        : bulk(env.Memory()), profile(env.Memory()), entry(env.Memory()),
-          processor(env.Memory(), env.nodes) {
-        ready = ready && profile.id.TryAssign("Windows").IsOk();
-    }
-
-    Result<void> Cook(const CookProcessor& cook, const blend_test::SceneAsset& target, uint64 id,
-                      CookedFile& out, const AssetIndex* index = nullptr) noexcept {
-        entry.id = asset_test::FixedId(id);
-        CookContext context;
-        context.allocator = &env.Memory();
-        context.registry = &Registry();
-        context.access = Access();
-        context.package = target.package;
-        context.entry = &entry;
-        context.index = index;
-        context.profile = &profile;
-        context.cookerVersion = 1;
-        context.bulkSource = &bulk;
-        context.sink = &out.sink;
-        context.failure = &out.failure;
-        context.warnings = &out.warnings;
-        return cook.Cook(context);
-    }
-
-    Result<void> CookGraph(CookedFile& out, const AssetIndex* index = nullptr) noexcept {
-        return Cook(processor, asset, GraphPackageId, out, index);
-    }
-
-    // 쿠킹이 code로 실패하고 패키지를 쓰지 않는지다.
-    bool CookFails(AssetDiagnosticCode code, uint64 detail = 0, AssetId related = {},
-                   const AssetIndex* index = nullptr) noexcept {
-        CookedFile out(env.Memory());
-        const auto cooked = CookGraph(out, index);
-        return !cooked && cooked.Error() == ErrorCode::InvalidArgument &&
-               out.sink.Bytes().IsEmpty() && out.failure.code == code &&
-               out.failure.asset == asset_test::FixedId(GraphPackageId) &&
-               out.failure.detail == detail && out.failure.related == related;
-    }
-
-    MemoryBulkSource bulk;
-    TargetProfile profile;
-    AssetIndexEntry entry;
-    AnimationGraphCookProcessor processor;
-};
-
-constexpr usize PackageCount = 6;
-
-// files를 target에 읽고 마지막 패키지의 그래프를 준다. 앞의 다섯은 그래프가 쓰는 에셋이다.
-struct LoadedGraph {
-    LoadedGraph(ToolsEnv& env, Span<Array<uint8>> files, PackageKind kind) noexcept
-        : registry(*env.assets.target) {
-        if (!asset_test::LoadAll(env.assets, registry, files, kind, nullptr, roots, handles)) {
-            return;
-        }
-
-        auto found =
-            registry.FindObject(registry.OwnerAccess(), handles[PackageCount - 1], StringView());
-        graph = found ? asset_test::Pointer<AnimationGraph>(registry, found.Value()) : nullptr;
-    }
-
-    ObjectRegistry& registry;
-    RootRef<Object> roots[PackageCount];
-    ObjectHandle handles[PackageCount];
-    AnimationGraph* graph = nullptr;
-};
 
 TEST(AnimationGraphAsset_PackageRoundTrip) {
     GraphAssetScene scene;
@@ -125,8 +42,12 @@ TEST(AnimationGraphAsset_PackageRoundTrip) {
     CHECK(asset_test::SameBytes(graph.program.View(), source.program.View()));
     CHECK(graph.clips.Size() == 2 && graph.blends.Size() == 1 && graph.curves.Size() == 1);
     CHECK(!graph.skeleton.Handle().IsNull());
-    CHECK(ReadAnimationGraphData(loaded.registry, loaded.registry.OwnerAccess(), graph,
-                                 scene.env.nodes));
+    CHECK(LoadAnimationProgram(graph.program.View(), scene.env.nodes, scene.env.assets.names,
+                               allocator));
+    // 에디터 패키지의 클립에는 재생 자료가 없다.
+    AnimationGraphData data(allocator);
+    CHECK(!loaded.Read(data));
+    CHECK(!data.program && data.clips.IsEmpty());
 
     // 읽은 것을 다시 저장하면 같은 파일이다.
     const Array<uint8> again = asset_test::Write(
@@ -140,49 +61,27 @@ TEST(AnimationGraphCook_CookedPackage) {
     fixture.PutFullGraph();
     REQUIRE(fixture.SyncChanges());
     Allocator& allocator = fixture.env.Memory();
-    DefaultCookProcessor fallback;
-    AnimationClipCookProcessor clipCook;
-    AnimationBlendCookProcessor blendCook;
-    struct Step {
-        const CookProcessor& processor;
-        const blend_test::SceneAsset& asset;
-        uint64 id;
-    };
-
     // 저장된 프로그램은 쓰지 않고 문서를 다시 컴파일한다.
     REQUIRE(fixture.Graph().program.TryPushBack(uint8{7}));
-    const Step steps[PackageCount] = {
-        {fallback, fixture.scene.skeleton, SkeletonPackageId},
-        {clipCook, fixture.scene.swing, SwingPackageId},
-        {clipCook, fixture.scene.recover, RecoverPackageId},
-        {fallback, fixture.scene.curve, CurvePackageId},
-        {blendCook, fixture.scene.blend, BlendPackageId},
-        {fixture.processor, fixture.asset, GraphPackageId},
-    };
-    Array<uint8> files[PackageCount] = {Array<uint8>(allocator), Array<uint8>(allocator),
-                                        Array<uint8>(allocator), Array<uint8>(allocator),
-                                        Array<uint8>(allocator), Array<uint8>(allocator)};
-    for (usize index = 0; index < PackageCount; ++index) {
-        CookedFile out(allocator);
-        REQUIRE(fixture.Cook(steps[index].processor, steps[index].asset, steps[index].id, out));
-        files[index] = asset_test::Copy(allocator, out.sink.Bytes());
-    }
+    CookedFiles files(allocator);
+    REQUIRE(fixture.CookAll(files));
 
     // 편집한 에셋은 쿠킹이 바꾸지 않는다.
     CHECK(fixture.Graph().program.Size() == 1 && fixture.Graph().program[0] == 7);
     CHECK(fixture.Graph().parameters.Size() == 1);
 
-    LoadedGraph loaded(fixture.env, files, PackageKind::Cooked);
+    LoadedGraph loaded(fixture.env, files.files, PackageKind::Cooked);
     REQUIRE(loaded.graph != nullptr);
     const AnimationGraph& graph = *loaded.graph;
     CHECK(graph.document.graphs.IsEmpty() && graph.parameters.IsEmpty());
-    auto data = ReadAnimationGraphData(loaded.registry, loaded.registry.OwnerAccess(), graph,
-                                       fixture.env.nodes);
-    REQUIRE(data);
-    const AnimationGraphProgram& program = *data.Value()->program;
+    AnimationGraphData data(allocator);
+    REQUIRE(loaded.Read(data));
+    const AnimationGraphProgram& program = *data.program;
     REQUIRE(program.Parameters().Size() == 1);
     CHECK(program.Parameters()[0].name == fixture.env.N("Speed"));
-    CHECK(program.Poses().Size() == 6 && data.Value()->curves.Size() == 1);
+    CHECK(program.Poses().Size() == 6 && data.curves.Size() == 1);
+    CHECK(data.clips.Size() == 2 && data.blends.Size() == 1);
+    CHECK(data.skeleton == asset_test::FixedId(SkeletonPackageId));
 
     // 같은 문서는 같은 바이트로 쿠킹한다.
     CookedFile again(allocator);
@@ -261,13 +160,13 @@ TEST(AnimationGraphCook_MigratesOldNodes) {
     PutOldNode(fixture);
     REQUIRE(fixture.Update());
     // 옮긴 핀에 적은 값을 쓴다: 2와 3이 상수로 들어간다.
-    auto data = ReadAnimationGraphData(fixture.Registry(), fixture.Access(), fixture.Graph(),
-                                       fixture.env.nodes);
+    const SharedPtr<const AnimationGraphData> data =
+        LoadGraphProgram(fixture.env, fixture.Graph().program.View());
     REQUIRE(data);
     AnimationValueEvaluator evaluator(fixture.env.Memory());
-    REQUIRE(evaluator.Initialize(data.Value()));
-    const AnimationPoseNode& blend = data.Value()->program->Poses()[1];
-    evaluator.BeginUpdate();
+    REQUIRE(evaluator.Initialize(data));
+    const AnimationPoseNode& blend = data->program->Poses()[1];
+    evaluator.BeginUpdate(AnimationValueUpdate());
     evaluator.EvaluateInputs(blend);
     CHECK(evaluator.Value(blend.inputs[0]).AsFloat() == 6.0f);
 

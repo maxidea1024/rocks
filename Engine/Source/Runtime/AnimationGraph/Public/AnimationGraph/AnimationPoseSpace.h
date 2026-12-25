@@ -33,7 +33,11 @@ enum class AnimationPoseRule : uint8 {
     // 입력의 공간이 모두 맞아야 하고 결과도 그 공간이다.
     SameAsInputs,
     // 첫 입력은 보통 자세, 나머지는 가산이고 결과는 보통 자세다.
-    ApplyAdditive
+    ApplyAdditive,
+    // 입력이 모두 보통 자세이고 결과가 로컬 공간의 가산이다.
+    MakeLocalAdditive,
+    // 입력이 모두 보통 자세이고 결과가 메시 공간의 가산이다.
+    MakeMeshAdditive
 };
 
 constexpr AnimationPoseSpace ToAnimationPoseSpace(AdditiveType type) noexcept {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AnimationGraph/AnimationNodePin.h>
+#include <AnimationGraph/AnimationPoseFunctions.h>
 #include <AnimationGraph/AnimationPoseSpace.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
@@ -121,9 +122,13 @@ struct AnimationNodeType {
     // Pose에만 쓴다. 입력으로 받는 자세와 내는 자세의 종류다. Asset이면 collectReferences가
     // 클립이나 블렌드를 정확히 하나 알려야 한다.
     AnimationPoseRule poseRule = AnimationPoseRule::Pose;
-    // 인스턴스마다 갖는 상태의 크기다. 아직 0만 받는다.
-    uint32 stateSize = 0;
-    uint32 stateAlign = 1;
+    // Pose에만 있고, 꼭 있어야 한다. AnimationPoseFunctionsOf로 만든다.
+    AnimationPoseFunctions pose;
+    // Value가 캐릭터마다 갖는 상태의 크기다(AnimationValueContext::State). 0으로 채워 만들고
+    // 소멸자를 부르지 않는다. 0이 아니면 placement가 PoseInputs여야 한다. 조건은 한 갱신에 여러 번
+    // 계산하기 때문이다.
+    uint32 valueStateSize = 0;
+    uint32 valueStateAlign = 1;
     // Value에만 있고, 꼭 있어야 한다.
     AnimationValueFn evaluate = nullptr;
     // 영어다.

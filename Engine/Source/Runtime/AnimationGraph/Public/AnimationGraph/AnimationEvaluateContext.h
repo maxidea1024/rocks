@@ -1,0 +1,75 @@
+#pragma once
+
+#include <AnimationGraph/AnimationPoseBuffer.h>
+#include <AnimationGraph/AnimationPoseSpace.h>
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Transform.h>
+#include <Core/Result.h>
+
+namespace rocks {
+
+class AnimationBlendPlayback;
+class AnimationClipPlayback;
+class AnimationGraphBinding;
+class AnimationGraphInstance;
+class PoseSkeleton;
+class RequiredBones;
+
+// pose 노드가 자세를 만들 때 받는 문맥이다(Docs/Design/AnimationGraph 14.7절). 입력의 결과는 이미
+// 만들어져 있다.
+//
+// 노드는 결과를 꼭 한 번 정한다: TakeInput, NewOutput, Evaluate 가운데 하나다(ROCKS_ASSERT).
+class ROCKS_ANIMATIONGRAPH_API AnimationEvaluateContext {
+public:
+    const PoseSkeleton& Bones() const noexcept;
+    // 계산할 본이다. 자세의 다른 칸은 읽지도 쓰지도 않는다.
+    const RequiredBones& Required() const noexcept;
+    const AnimationGraphBinding& Binding() const noexcept;
+
+    // 이 노드가 내는 자세의 종류다.
+    AnimationPoseSpace Space() const noexcept;
+    AnimationPoseSpace InputSpace(uint32 index) const noexcept;
+
+    // 참이면 root motion을 켠 클립의 root를 고정한다.
+    bool ExtractsRootMotion() const noexcept;
+
+    // 마지막 갱신에서 pose 입력 index를 평가하기로 했는지다. 거짓이면 읽지 못한다.
+    bool IsInputEvaluated(uint32 index) const noexcept;
+
+    // 입력의 결과를 읽는다. 이 함수가 끝날 때까지 유효하다.
+    const AnimationPoseBuffer& Input(uint32 index) const noexcept;
+
+    // 입력의 결과를 이 노드의 결과로 삼고 고쳐 쓴다. 그 뒤에는 같은 입력을 다시 읽지 못한다. 다른
+    // 노드도 읽을 자세면 복사한다. 오류: 할당 실패.
+    Result<AnimationPoseBuffer*> TakeInput(uint32 index) noexcept;
+
+    // 새 결과다. 커브는 비어 있고, 자세는 계산할 본의 칸을 모두 써야 한다. 오류: 할당 실패.
+    Result<AnimationPoseBuffer*> NewOutput() noexcept;
+
+    // 재생하는 자리의 자세와 커브를 결과로 삼는다. 가산 클립과 블렌드는 차이값이다.
+    // 오류: 할당 실패. 계약(ROCKS_ASSERT): 마지막 갱신에서 진행한 재생이다.
+    Result<void> Evaluate(const AnimationClipPlayback& playback) noexcept;
+    Result<void> Evaluate(AnimationBlendPlayback& playback) noexcept;
+
+    // 이 함수를 부르는 동안만 쓰는 자세 한 벌이다. 부를 때마다 같은 자리다. 오류: 할당 실패.
+    Result<Span<Transform3f>> WorkPose() noexcept;
+
+private:
+    friend class AnimationGraphInstance;
+
+    AnimationEvaluateContext(AnimationGraphInstance& instance, const RequiredBones& required,
+                             uint32 node) noexcept
+        : instance_(instance), required_(required), node_(node) {
+    }
+
+    uint32 InputNode(uint32 index) const noexcept;
+    AnimationPoseBuffer* SetOutput(uint32 buffer) noexcept;
+
+    AnimationGraphInstance& instance_;
+    const RequiredBones& required_;
+    uint32 node_;
+    bool hasOutput_ = false;
+};
+
+} // namespace rocks

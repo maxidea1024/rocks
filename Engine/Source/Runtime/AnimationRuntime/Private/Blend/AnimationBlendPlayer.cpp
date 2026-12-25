@@ -3,6 +3,7 @@
 #include <AnimationRuntime/Blend/AnimationBlendData.h>
 #include <AnimationRuntime/Blend/AnimationBlendPlayer.h>
 #include <AnimationRuntime/Blend/AnimationBlendRateScale.h>
+#include <AnimationRuntime/ClipTravel.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -74,20 +75,53 @@ void AnimationBlendPlayer::Reset() noexcept {
     loop_ = true;
 }
 
-void AnimationBlendPlayer::Advance(const AnimationBlendData& data,
-                                   const AnimationBlendStep& step) noexcept {
-    ROCKS_ASSERT(math::IsFinite(step.playRate));
+// 입력을 완화하고 표본의 가중을 구한다.
+void AnimationBlendPlayer::AdvanceWeights(const AnimationBlendData& data,
+                                          const AnimationBlendStep& step) noexcept {
     ROCKS_ASSERT(math::IsFinite(step.deltaSeconds) && step.deltaSeconds >= 0.0);
     smoothedInput_ = inputSmoother_.Advance(data.axes.View(), step.input, step.deltaSeconds);
     AnimationBlendWeights targets;
     FindAnimationBlendWeights(data.axes.View(), data.layout, smoothedInput_, triangle_, targets);
     weightSmoother_.Advance(data, targets.View(), step.deltaSeconds);
+    loop_ = step.loop;
+}
 
+void AnimationBlendPlayer::Advance(const AnimationBlendData& data,
+                                   const AnimationBlendStep& step) noexcept {
+    ROCKS_ASSERT(math::IsFinite(step.playRate));
+    AdvanceWeights(data, step);
     const double rate =
         static_cast<double>(step.playRate) *
         AnimationBlendRateScale(data.axes.View(), data.rateAxis, step.input, smoothedInput_);
-    loop_ = step.loop;
     WriteSamples(data, MovePosition(data, step.deltaSeconds, rate));
+}
+
+void AnimationBlendPlayer::AdvanceTo(const AnimationBlendData& data, const AnimationBlendStep& step,
+                                     double position, bool passes) noexcept {
+    ROCKS_ASSERT(math::IsFinite(position));
+    AdvanceWeights(data, step);
+    const double target = math::Clamp(position, 0.0, 1.0);
+    AnimationBlendPositionMove move{target, target, 0};
+    if (passes) {
+        const ClipTravel travel = TravelClipTo(position_, target, 1.0, loop_);
+        move = {travel.startSeconds, travel.endSeconds, travel.loops};
+    }
+
+    const Span<const AnimationBlendWeight> weights = weightSmoother_.Weights();
+    const uint32 leader = AnimationBlendMarkerSync::FindLeader(data, weights);
+    if (leader == NoAnimationBlendSample || !passes) {
+        markerSync_.Reset();
+    }
+
+    if (leader != NoAnimationBlendSample) {
+        if (data.matchMarkerPhases) {
+            markerSync_.MatchPhases(data, weights, leader, move, loop_);
+        } else {
+            move = markerSync_.FollowTo(data, weights, leader, move, loop_);
+        }
+    }
+
+    WriteSamples(data, move);
 }
 
 // 재생 위치를 진행하고, 마커를 쓰면 마커가 있는 표본의 구간도 정한다(6.2절).

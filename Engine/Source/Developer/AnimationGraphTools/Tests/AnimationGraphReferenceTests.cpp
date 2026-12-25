@@ -1,4 +1,6 @@
-#include "AnimationGraphAssetTestScene.h"
+#include "AnimationGraphCookTestScene.h"
+
+#include <Core/Optional.h>
 
 // 참조 배열을 문서에 맞추고 프로그램을 에셋에 넣는 시험이다(Docs/Design/AnimationGraph 13.10절).
 namespace animation_graph_reference_tests {
@@ -136,85 +138,117 @@ TEST(AnimationGraphReferences_OpenFailuresKeepTheArrays) {
 
 // --- 재생 자료 ---
 
-Result<SharedPtr<const AnimationGraphData>> Read(GraphAssetScene& scene) noexcept {
-    return ReadAnimationGraphData(scene.Registry(), scene.Access(), scene.Graph(), scene.env.nodes);
-}
+// 모두 쓰는 그래프를 쿠킹해 다시 읽는다. 커브는 (0.5, 3)을 지난다.
+struct PlaybackScene {
+    PlaybackScene() noexcept : files(fixture.env.Memory()) {
+        FloatCurveAsset* curve = fixture.ready ? asset_test::Pointer<FloatCurveAsset>(
+                                                     fixture.Registry(), fixture.scene.curve.object)
+                                               : nullptr;
+        if (curve == nullptr || !curve->curve.TryAddKey(0.5f, 3.0f)) {
+            return;
+        }
 
-TEST(AnimationGraphPlaybackData_IsSharedUntilSomethingChanges) {
-    GraphAssetScene scene;
-    REQUIRE(scene.ready);
-    scene.PutFullGraph();
-    const auto early = Read(scene);
-    CHECK(!early && early.Error() == ErrorCode::NotReady);
-    REQUIRE(scene.Prepare());
-    auto first = Read(scene);
-    REQUIRE(first);
-    const SharedPtr<const AnimationGraphData> data = first.Value();
-    REQUIRE(data->curves.Size() == 1);
-    CHECK(data->curves[0].Evaluate(0.5f) == 0.5f);
-    CHECK(data->program->Parameters().Size() == 1);
-    auto again = Read(scene);
-    REQUIRE(again);
-    CHECK(again.Value().Get() == data.Get());
+        fixture.PutFullGraph();
+        if (fixture.SyncChanges() && fixture.CookAll(files)) {
+            loaded.Emplace(fixture.env, files.files, PackageKind::Cooked);
+        }
 
-    // 커브만 바뀌면 프로그램은 다시 읽지 않는다. 재생 중인 캐릭터의 사본은 그대로다.
-    FloatCurveAsset* curve =
-        asset_test::Pointer<FloatCurveAsset>(scene.Registry(), scene.scene.curve.object);
-    REQUIRE(curve != nullptr && curve->curve.TryAddKey(0.5f, 3.0f));
-    auto edited = Read(scene);
-    REQUIRE(edited);
-    CHECK(edited.Value().Get() != data.Get());
-    CHECK(edited.Value()->program.Get() == data->program.Get());
-    CHECK(edited.Value()->curves[0].Evaluate(0.5f) == 3.0f);
-    CHECK(data->curves[0].Evaluate(0.5f) == 0.5f);
+        ready = loaded && loaded->graph != nullptr;
+    }
 
-    // 노드 등록표가 바뀌면 함수의 주소가 달라질 수 있어 다시 읽는다.
-    REQUIRE(scene.env.nodes.Register(ScaleNode(), ModuleLease()));
-    auto relinked = Read(scene);
-    REQUIRE(relinked);
-    CHECK(relinked.Value()->program.Get() != edited.Value()->program.Get());
-}
+    GraphCookFixture fixture;
+    CookedFiles files;
+    Optional<LoadedGraph> loaded;
+    bool ready = false;
+};
 
-// 커브 노드가 자료의 커브를 읽는다. 쓰이는 자리는 클립 둘을 섞는 노드의 무게다.
+// 커브 노드가 자료의 커브를 읽는다. 쓰이는 자리는 클립 둘을 섞는 노드의 가중이다.
 TEST(AnimationGraphPlaybackData_CurveNodesReadTheCurve) {
-    GraphAssetScene scene;
+    PlaybackScene scene;
     REQUIRE(scene.ready);
-    scene.PutFullGraph();
-    REQUIRE(scene.Prepare());
-    FloatCurveAsset* curve =
-        asset_test::Pointer<FloatCurveAsset>(scene.Registry(), scene.scene.curve.object);
-    REQUIRE(curve != nullptr && curve->curve.TryAddKey(0.5f, 3.0f));
-    auto data = Read(scene);
-    REQUIRE(data);
-    AnimationValueEvaluator evaluator(scene.env.Memory());
+    Allocator& allocator = scene.fixture.env.Memory();
+    auto data = SharedPtr<AnimationGraphData>::TryMake(allocator, allocator);
+    REQUIRE(data && scene.loaded->Read(*data.Value()));
+    AnimationValueEvaluator evaluator(allocator);
     REQUIRE(evaluator.Initialize(data.Value()));
     const AnimationPoseNode& clips = data.Value()->program->Poses()[2];
     REQUIRE(clips.inputs.Size() == 1 && clips.required.Size() == 1);
     const AnimationValueSlot speed = AnimationValueSlot::FromFloat(0.5f);
     REQUIRE(evaluator.SetParameters(Span<const AnimationValueSlot>(&speed, 1)));
-    evaluator.BeginUpdate();
+    evaluator.BeginUpdate(AnimationValueUpdate());
     evaluator.EvaluateInputs(clips);
     CHECK(evaluator.Value(clips.inputs[0]).AsFloat() == 3.0f);
 }
 
-TEST(AnimationGraphPlaybackData_ReferencesMustMatchTheProgram) {
+// 재생 중인 캐릭터의 사본은 에셋을 고쳐도 그대로다.
+TEST(AnimationGraphPlaybackData_KeepsItsCurves) {
+    PlaybackScene scene;
+    REQUIRE(scene.ready);
+    LoadedGraph& loaded = *scene.loaded;
+    Allocator& allocator = scene.fixture.env.Memory();
+    AnimationGraphData before(allocator);
+    REQUIRE(loaded.Read(before) && before.curves.Size() == 1);
+    const float value = before.curves[0].Evaluate(0.25f);
+    FloatCurveAsset* curve =
+        asset_test::Pointer<FloatCurveAsset>(loaded.registry, loaded.graph->curves[0]);
+    REQUIRE(curve != nullptr && value != 7.0f && curve->curve.TryAddKey(0.25f, 7.0f));
+    AnimationGraphData after(allocator);
+    REQUIRE(loaded.Read(after));
+    CHECK(before.curves[0].Evaluate(0.25f) == value);
+    CHECK(after.curves[0].Evaluate(0.25f) == 7.0f);
+}
+
+TEST(AnimationGraphPlaybackData_NeedsAProgram) {
     GraphAssetScene scene;
     REQUIRE(scene.ready);
     scene.PutFullGraph();
-    REQUIRE(scene.Prepare() && Read(scene));
-    REQUIRE(scene.SetClipAt(0, ObjectHandle()));
-    const auto missing = Read(scene);
-    CHECK(!missing && missing.Error() == ErrorCode::NotFound);
-    REQUIRE(scene.SetClipAt(0, scene.scene.recover.object));
-    const auto wrong = Read(scene);
-    CHECK(!wrong && wrong.Error() == ErrorCode::InvalidArgument);
+    AnimationGraphData data(scene.env.Memory());
+    const auto early = ReadAnimationGraphData(scene.Registry(), scene.Access(), scene.Graph(), data,
+                                              scene.env.nodes);
+    CHECK(!early && early.Error() == ErrorCode::NotReady);
+}
+
+TEST(AnimationGraphPlaybackData_ReferencesMustMatchTheProgram) {
+    PlaybackScene scene;
+    REQUIRE(scene.ready);
+    LoadedGraph& loaded = *scene.loaded;
+    REQUIRE(loaded.graph->clips.Size() == 2);
+    const ObjectHandle first = loaded.graph->clips[0];
+    const ObjectHandle second = loaded.graph->clips[1];
+    Allocator& allocator = scene.fixture.env.Memory();
+    const auto fails = [&](ErrorCode error) noexcept {
+        AnimationGraphData data(allocator);
+        const auto read = loaded.Read(data);
+        // 실패하면 받은 것을 건드리지 않는다.
+        return !read && read.Error() == error && !data.program && data.clips.IsEmpty();
+    };
+    REQUIRE(loaded.SetClipAt(0, ObjectHandle()));
+    CHECK(fails(ErrorCode::NotFound));
+    REQUIRE(loaded.SetClipAt(0, second));
+    CHECK(fails(ErrorCode::InvalidArgument));
     // 맞는 에셋이 순서만 바뀌었다.
-    REQUIRE(scene.SetClipAt(1, scene.scene.swing.object));
-    const auto swapped = Read(scene);
-    CHECK(!swapped && swapped.Error() == ErrorCode::InvalidArgument);
-    REQUIRE(scene.SetClipAt(0, scene.scene.swing.object));
-    REQUIRE(scene.SetClipAt(1, scene.scene.recover.object));
-    CHECK(Read(scene));
+    REQUIRE(loaded.SetClipAt(1, first));
+    CHECK(fails(ErrorCode::InvalidArgument));
+    REQUIRE(loaded.SetClipAt(0, first) && loaded.SetClipAt(1, second));
+    AnimationGraphData data(allocator);
+    CHECK(loaded.Read(data));
+}
+
+// 컴파일한 뒤 클립을 가산으로 바꾸면 프로그램에 적힌 자세의 종류와 다르다.
+TEST(AnimationGraphPlaybackData_AdditiveTypeMustMatchTheProgram) {
+    PlaybackScene scene;
+    REQUIRE(scene.ready);
+    LoadedGraph& loaded = *scene.loaded;
+    AnimationClip* clip =
+        asset_test::Pointer<AnimationClip>(loaded.registry, loaded.graph->clips[0]);
+    REQUIRE(clip != nullptr && clip->additive.type == AdditiveType::None);
+    clip->additive.type = AdditiveType::LocalSpace;
+    AnimationGraphData data(scene.fixture.env.Memory());
+    const auto read = loaded.Read(data);
+    CHECK(!read && read.Error() == ErrorCode::InvalidArgument);
+    CHECK(!data.program);
+    clip->additive.type = AdditiveType::None;
+    CHECK(loaded.Read(data));
 }
 
 } // namespace animation_graph_reference_tests

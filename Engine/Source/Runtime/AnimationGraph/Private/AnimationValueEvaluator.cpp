@@ -1,7 +1,14 @@
+#include <AnimationGraph/AnimationValueContext.h>
 #include <AnimationGraph/AnimationValueEvaluator.h>
+#include <AnimationRuntime/CurveSet.h>
+#include <Core/Assert.h>
 #include <Core/Move.h>
 
 namespace rocks {
+
+float AnimationValueContext::PoseCurve(Name name) const noexcept {
+    return frame_.poseCurves != nullptr ? frame_.poseCurves->Get(name) : 0.0f;
+}
 
 Result<void>
 AnimationValueEvaluator::Initialize(SharedPtr<const AnimationGraphData> data) noexcept {
@@ -13,7 +20,7 @@ AnimationValueEvaluator::Initialize(SharedPtr<const AnimationGraphData> data) no
     Allocator& allocator = parameters_.GetAllocator();
     Array<AnimationValueSlot> parameters(allocator);
     Array<AnimationValueSlot> results(allocator);
-    Array<uint32> stamps(allocator);
+    Array<uint64> stamps(allocator);
     Array<AnimationValueSlot> inputs(allocator);
     if (auto copied = parameters.TryAppend(program.ParameterDefaults()); !copied) {
         return copied;
@@ -31,12 +38,17 @@ AnimationValueEvaluator::Initialize(SharedPtr<const AnimationGraphData> data) no
         return sized;
     }
 
+    if (auto allocated = states_.Allocate(program.ValueStateLayout()); !allocated) {
+        return allocated;
+    }
+
     data_ = Move(data);
     parameters_ = Move(parameters);
     results_ = Move(results);
     stamps_ = Move(stamps);
     inputs_ = Move(inputs);
-    update_ = 1;
+    update_ = AnimationValueUpdate();
+    update_.update = 0;
     hasInvalid_ = false;
     return Result<void>::Success();
 }
@@ -54,23 +66,22 @@ AnimationValueEvaluator::SetParameters(Span<const AnimationValueSlot> values) no
     return Result<void>::Success();
 }
 
-void AnimationValueEvaluator::BeginUpdate() noexcept {
-    ++update_;
-    if (update_ != 0) {
-        return;
-    }
+void AnimationValueEvaluator::BeginUpdate(const AnimationValueUpdate& update) noexcept {
+    ROCKS_ASSERT(update.update > update_.update && update.update > update.lastUpdate);
+    update_ = update;
+}
 
-    // 번호가 한 바퀴 돌았다. 옛 번호와 겹치지 않게 모두 지운다.
-    for (uint32& stamp : stamps_) {
+void AnimationValueEvaluator::Reset() noexcept {
+    for (uint64& stamp : stamps_) {
         stamp = 0;
     }
 
-    update_ = 1;
+    states_.Clear();
 }
 
 void AnimationValueEvaluator::EvaluateInputs(const AnimationPoseNode& pose) noexcept {
     for (const uint32 command : pose.required) {
-        if (stamps_[command] != update_) {
+        if (stamps_[command] != update_.update) {
             Run(command);
         }
     }
@@ -113,7 +124,16 @@ void AnimationValueEvaluator::Run(uint32 command) noexcept {
         output = AnimationValueSlot();
     }
 
-    AnimationValueContext context(data_->curves.View());
+    AnimationValueFrame frame;
+    frame.curves = data_->curves.View();
+    frame.poseCurves = update_.poseCurves;
+    frame.deltaSeconds = update_.deltaSeconds;
+    frame.restarted = stamps_[command] == 0 || stamps_[command] < update_.lastUpdate;
+    if (entry.hasState) {
+        frame.state = states_.At(entry.stateOffset);
+    }
+
+    AnimationValueContext context(frame);
     entry.evaluate(context, entry.settings,
                    Span<const AnimationValueSlot>(inputs_.Data(), entry.inputs.Size()), outputs);
     for (usize index = 0; index < outputs.Size(); ++index) {
@@ -122,7 +142,7 @@ void AnimationValueEvaluator::Run(uint32 command) noexcept {
         }
     }
 
-    stamps_[command] = update_;
+    stamps_[command] = update_.update;
     hasInvalid_ = hasInvalid_ || context.HasInvalid();
 }
 
