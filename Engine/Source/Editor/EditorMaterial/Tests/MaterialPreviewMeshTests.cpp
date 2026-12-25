@@ -20,6 +20,8 @@
 #include <Material/EngineMaterialIds.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialBase.generated.h>
+#include <Material/MaterialBase.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
