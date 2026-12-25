@@ -90,7 +90,8 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 | 274, 275 | `WorldDefaultReverbAssetSlot`, `WorldDefaultMixAssetSlot` | World 오디오 설정(AudioSystem 3.63.11절 AU11e). 키의 객체는 유효 WorldSettings Actor다 |
 | 276 + i (i < 32) | `ComponentSoundParameterAssetSlotFirst`·`ComponentSoundParameterAssetSlotCount` | AudioComponent SoundGraph 파라미터가 쓰는 clip과 bank(AudioSystem 3.63.15절 AU11g2) |
 | 308 + i × 8 + j (i < 4, j < 8) | `ComponentSoundModulatorAssetSlotFirst`·`ComponentSoundModulatorAssetSlotCount` | AudioComponent 모듈레이터 에셋(AudioSystem 3.63.15절 AU11g3): 대상 i의 목록 j |
-| 340 + i (i < 64) | `ComponentStateTreeOverrideSlotFirst`·`ComponentStateTreeOverrideSlotCount` | StateTreeComponent가 연결 상태의 에셋을 바꾸는 항목 i(StateTree 12.7절). 64개를 넘는 표는 거부한다 |
+| 340 + k (k < 32) | `ComponentPlumeUserObjectSlotFirst`·`ComponentPlumeUserObjectSlotCount` | EffectComponent 객체 override의 에셋(Plume 10.17.4절) |
+| 372 + i (i < 64) | `ComponentStateTreeOverrideSlotFirst`·`ComponentStateTreeOverrideSlotCount` | StateTreeComponent가 연결 상태의 에셋을 바꾸는 항목 i(StateTree 12.7절). 64개를 넘는 표는 거부한다 |
 
 메시 슬롯 기본 머티리얼(`MeshMaterialSlot::material`)은 hard 참조라 메시와 함께 상주한다(따로 요청하지 않는다 — 메시 통지에서 읽는다). 렌더 RS0b의 메시 컴포넌트(렌더 세션 2026-11-28): 메시 slot 하나 + override 머티리얼 범위. 시작 준비는 모든 slot을 기다리고, 머티리얼 하나가 실패하면 그 섹션은 메시 슬롯 머티리얼로 그린다(Warning).
 

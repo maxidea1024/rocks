@@ -9,6 +9,7 @@
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
 #include <Core/Text/StringBuilder.h>
 #include <EngineAssets/ComponentAssetLoader.h>
+#include <EngineAssets/ComponentAssetSlots.h>
 #include <EnginePlume/EffectComponent.generated.h>
 #include <EnginePlume/EffectComponent.h>
 #include <EnginePlume/EnginePlumeModule.h>
@@ -24,7 +25,9 @@
 // 08.22-Pu5hWorldAndComponent.ko.md 8.22.12절 PU5h3b2): 처리기가 쓴 시스템 패키지를 손으로 돌리는
 // 로더 IO·worker 위의 AssetManager로 읽고, World의 ComponentAssetLoader가 효과 컴포넌트에 공유
 // 실행 자료를 넣어 활성한다. 실패 통지(IO 실패·손상된 compiled)와 동기 실패(매니페스트에 없는 id)는
-// 활성이 대기에 머물지 않는다. 순서는 모두 시험이 정한다(Settle·Tick).
+// 활성이 대기에 머물지 않는다. 객체 User 매개변수 override(PU7d3b — 10-Renderers/
+// 10.17-Pu7dMeshPrep.ko.md 10.17.4절)는 등록이 열고, 선언 타입으로 좁혀 다시 열며, 시스템을 바꾸면
+// 놓는다. 순서는 모두 시험이 정한다(Settle·Tick).
 namespace rocks::plume_system_cook_load_test {
 
 using namespace rocks::asset_test;
@@ -36,6 +39,8 @@ constexpr double LoadFrameSeconds = 1.0 / 60.0;
 // 두 번째 시스템(손상 compiled) 패키지와 매니페스트에 없는 id의 아래 값이다.
 constexpr uint64 LoadCorruptLow = 4;
 constexpr uint64 LoadMissingLow = 98;
+// 객체 User 선언 둘을 가진 세 번째 시스템 패키지의 아래 값이다.
+constexpr uint64 LoadObjectLow = 5;
 constexpr uint64 LoadManagerContextHigh = 0x504c4c4d47520000ull;
 constexpr StringView LoadCookedRoot = "cooked";
 constexpr StringView LoadProfile = "Windows";
@@ -55,6 +60,13 @@ constexpr StringView LoadSubObjectWarning =
     "Plume system {Asset} is not loaded: sub-object paths are not supported";
 // 하위 객체 경로다(지원하지 않는 참조).
 constexpr StringView LoadSubObjectPath = "Inner";
+constexpr StringView LoadObjectFailedWarning =
+    "Effect parameter {Name} object {Asset} failed to load ({Error})";
+// 객체 override 차례(Thing·Mesh)와 그 로더 slot이다.
+constexpr uint32 LoadThingOrder = 0;
+constexpr uint32 LoadMeshOrder = 1;
+constexpr uint32 LoadThingSlot = ComponentPlumeUserObjectSlotFirst + LoadThingOrder;
+constexpr uint32 LoadMeshSlot = ComponentPlumeUserObjectSlotFirst + LoadMeshOrder;
 
 class CookLoadActor final : public Actor {
     ROCKS_NATIVE_TYPE(CookLoadActor, Actor, 0x6c1e4a92d7b35f08ull, 0xb2f07d18e94a6c35ull)
@@ -66,12 +78,14 @@ public:
 
 // 처리기로 쿠킹한 시스템 패키지(id systemLow) byte다. corrupt면 compiled를 손상 byte로 두고 기본
 // 처리기로 쓴다(로드 때 ReadPlumeSystemRuntimeData가 실패한다).
-Array<uint8> LoadCookedSystem(Allocator& allocator, uint64 systemLow, bool corrupt) noexcept {
+Array<uint8> LoadCookedSystem(Allocator& allocator, uint64 systemLow, bool corrupt,
+                              bool objectUsers = false) noexcept {
     SystemCookScene scene;
     Need(scene.ready, "cook scene did not start");
     SystemCookShape shape;
     shape.systemLow = systemLow;
     shape.callScript = false;
+    shape.objectUsers = objectUsers;
     scene.Build(shape);
     const PackageWriteOptions cooked = CookedOptions();
     scene.profileSettings = cooked.profileSettings;
@@ -152,7 +166,8 @@ struct CookLoadRig {
         if (!ready ||
             !AddFile(SystemCookSystemLow,
                      LoadCookedSystem(allocator, SystemCookSystemLow, false)) ||
-            !AddFile(LoadCorruptLow, LoadCookedSystem(allocator, LoadCorruptLow, true))) {
+            !AddFile(LoadCorruptLow, LoadCookedSystem(allocator, LoadCorruptLow, true)) ||
+            !AddFile(LoadObjectLow, LoadCookedSystem(allocator, LoadObjectLow, false, true))) {
             return false;
         }
 
@@ -193,6 +208,8 @@ struct CookLoadRig {
         desc.timeStep = {LoadFrameSeconds, 0.25, 8};
         desc.kind = WorldKind::Game;
         desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes);
+        // override 이름은 World name pool 이름이다(객체 override 시험).
+        desc.objects.names = &names;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!created) {
             return false;
@@ -231,6 +248,12 @@ struct CookLoadRig {
     // 지연 Spawn한 actor에 효과 컴포넌트를 붙여 시스템(id와 하위 객체 경로)을 정하고
     // FinishSpawning한다(등록이 요청한다).
     ObjectHandle Spawn(AssetId system, StringView objectPath = StringView()) noexcept {
+        return SpawnWith(system, objectPath, [](EffectComponent&) noexcept {});
+    }
+
+    // Spawn과 같고 등록 전(FinishSpawning 앞)에 before(효과)를 부른다.
+    template <class Before>
+    ObjectHandle SpawnWith(AssetId system, StringView objectPath, Before&& before) noexcept {
         auto spawned = world->SpawnActorDeferred<CookLoadActor>();
         Need(static_cast<bool>(spawned), "actor was not spawned");
         auto added = world->AddComponent<EffectComponent>(spawned.Value());
@@ -242,6 +265,7 @@ struct CookLoadRig {
                                               set =
                                                   reference.TryAssign(system, objectPath).IsOk() &&
                                                   effect.SetSystem(reference).IsOk();
+                                              before(effect);
                                               return Result<void>::Success();
                                           })
                      .IsOk() &&
@@ -279,6 +303,10 @@ struct CookLoadRig {
 
     bool Tick() noexcept {
         return world->Tick(LoadFrameSeconds).IsOk();
+    }
+
+    ComponentAssetLoader& Loader() noexcept {
+        return *world->GetSubsystem<ComponentAssetLoader>();
     }
 
     // id 패키지 파일의 IO 완료 오류를 둔다.
@@ -401,6 +429,59 @@ TEST(PlumeSystemCookLoad_SubObjectPathFails) {
     CHECK(rig.DataOf(component) == nullptr);
     CHECK(!rig.IsActive(component));
     CHECK(logs.Count(LogLevel::Warning, LoadNotActivatedWarning) >= 1);
+}
+
+// 객체 override 로드 왕복: 등록 전 Set은 등록이 연다. object 선언(Thing)은 아무 에셋이나 받아
+// 준비되면 인스턴스 저장소 값이다. 준비 전 SetObject로 연 staticMesh 선언(Mesh)은 선언을 알게 되면
+// StaticMesh 기대 타입으로 다시 열려 로더 실패 통지(Warning 한 번)와 기본 객체다. 시스템을
+// resetOverrides로 바꾸면 lease와 실패 항목을 모두 놓는다.
+TEST(PlumeSystemCookLoad_EffectObjectLoads) {
+    CookLoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld());
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    const AssetId other = SystemCookId(SystemCookSystemLow);
+    const ObjectHandle component =
+        rig.SpawnWith(SystemCookId(LoadObjectLow), StringView(), [&](EffectComponent& effect) {
+            SoftObjectRef<Object> reference(rig.allocator);
+            REQUIRE(reference.TryAssign(other, StringView()));
+            CHECK(effect.SetObject(SystemCookObjectThingName, reference));
+            CHECK(effect.SetObject(SystemCookObjectMeshName, reference));
+            CHECK(effect.ObjectLoadState(LoadThingOrder) == EffectObjectLoad::Idle);
+        });
+    rig.On(component, [&](EffectComponent& effect) noexcept {
+        CHECK(effect.ObjectLoadState(LoadThingOrder) == EffectObjectLoad::Pending);
+        CHECK(effect.ObjectLoadState(LoadMeshOrder) == EffectObjectLoad::Pending);
+    });
+    CHECK(rig.Loader().IsPending(component, LoadThingSlot));
+    CHECK(rig.Loader().IsPending(component, LoadMeshSlot));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Tick());
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Tick());
+    CHECK(rig.IsActive(component));
+    rig.On(component, [&](EffectComponent& effect) noexcept {
+        CHECK(effect.ObjectLoadState(LoadThingOrder) == EffectObjectLoad::Ready);
+        CHECK(effect.ObjectLoadState(LoadMeshOrder) == EffectObjectLoad::Failed);
+        auto thing = effect.GetObject(SystemCookObjectThingName);
+        REQUIRE(thing);
+        CHECK(!thing.Value().IsNull());
+        auto mesh = effect.GetObject(SystemCookObjectMeshName);
+        REQUIRE(mesh);
+        CHECK(mesh.Value().IsNull());
+    });
+    CHECK(rig.Loader().FindLease(component, LoadThingSlot) != nullptr);
+    CHECK(logs.Count(LogLevel::Warning, LoadObjectFailedWarning) == 1);
+
+    rig.On(component, [&](EffectComponent& effect) noexcept {
+        SoftObjectRef<PlumeSystem> next(rig.allocator);
+        REQUIRE(next.TryAssign(other, StringView()));
+        REQUIRE(effect.SetSystem(next, true));
+        CHECK(effect.ParameterOverrideObjects().IsEmpty());
+    });
+    CHECK(rig.Loader().FindLease(component, LoadThingSlot) == nullptr);
+    CHECK(!rig.Loader().IsPending(component, LoadThingSlot));
+    CHECK(!rig.Loader().IsPending(component, LoadMeshSlot));
 }
 
 } // namespace rocks::plume_system_cook_load_test

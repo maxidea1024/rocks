@@ -25,6 +25,7 @@
 #include <Plume/PlumeResetMode.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeSystemInstance.h>
+#include <Plume/PlumeTypeClass.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <World/Component.generated.h>
 #include <World/World.h>
@@ -141,8 +142,9 @@ PlumeBounds ToBounds(const Optional<Box<double>>& stored) noexcept {
 } // namespace
 
 EffectComponent::EffectComponent(Allocator& allocator) noexcept
-    : SceneComponent(allocator), parameterOverrides(allocator), systemFinished(allocator),
-      system_(allocator), emitterBounds_(allocator) {
+    : SceneComponent(allocator), parameterOverrides_(allocator),
+      parameterOverrideObjects_(allocator), systemFinished(allocator), system_(allocator),
+      emitterBounds_(allocator), objectSlots_(allocator) {
     // solo 보조 tick이다(8.23절 — 걸기는 solo 활성 때).
     DeclareTickFunction(EffectSoloTickFunction);
 }
@@ -183,7 +185,10 @@ void EffectComponent::ChangeSystem(bool wasActive, bool resetOverrides) noexcept
     }
 
     if (resetOverrides) {
-        parameterOverrides.Clear();
+        // 객체 lease를 놓고(저장소 되돌림은 인스턴스가 이미 없다) override 둘을 함께 비운다.
+        ReleaseObjectLoads();
+        parameterOverrides_.Clear();
+        parameterOverrideObjects_.Clear();
     }
 
     if (IsRegistered()) {
@@ -205,6 +210,8 @@ EffectComponent::ApplyLoadedSystem(AssetId requested,
 
     data_ = Move(data);
     loadFailed_ = false;
+    // 선언을 알게 됐으니 객체 slot의 기대 타입·거절을 다시 맞춘다(10.17.4절 — 활성 전).
+    SyncObjectLoads(IsRegistered());
     if (awaitingReady_) {
         const bool reset = awaitingReset_;
         awaitingReady_ = false;
@@ -292,7 +299,7 @@ void EffectComponent::Activate(bool reset) noexcept {
         }
 
         // override·소유자 속도는 첫 warmup 전에 들어간다(PUD153 — UE Init이 값을 묶은 뒤 ReInit).
-        Array<PlumeSimUserParameter> userValues(parameterOverrides.GetAllocator());
+        Array<PlumeSimUserParameter> userValues(parameterOverrides_.GetAllocator());
         ResolveOverrides(userValues);
         settings.userValues = userValues.View();
         settings.ownerVelocity = ActivationOwnerVelocity();
@@ -533,6 +540,8 @@ Result<void> EffectComponent::OnRegister() noexcept {
     }
 
     RequestSystem();
+    // World는 OnRegister가 성공한 뒤에 등록 표지를 세우므로 여기서는 live로 연다(10.17.4절).
+    SyncObjectLoads(true);
     return Result<void>::Success();
 }
 
@@ -541,6 +550,7 @@ void EffectComponent::OnUnregister() noexcept {
     // 요청은 하지 않는다.
     DestroyInstance();
     ReleaseSystem();
+    ReleaseObjectLoads();
     data_ = SharedPtr<const PlumeSystemRuntimeData>();
     awaitingReady_ = false;
     awaitingReset_ = false;
@@ -1019,7 +1029,7 @@ Result<void> EffectComponent::GetParameter(StringView name, PlumeTypeId type,
     // 선언과 타입이 다른 override(시스템이 바뀐 뒤 남은 값)는 건너뛰고 기본값을 준다.
     const usize found = FindOverride(name);
     if (found != IndexNone) {
-        const PlumeStoredParameter& stored = parameterOverrides[found];
+        const PlumeStoredParameter& stored = parameterOverrides_[found];
         NamePool* names = HasWorld() ? GetWorld().Objects().Names() : nullptr;
         auto typeName = names != nullptr ? names->Acquire(stored.type)
                                          : Result<NameLease>::Failure(ErrorCode::WrongContext);
@@ -1088,8 +1098,8 @@ usize EffectComponent::FindOverride(StringView name) const noexcept {
         return IndexNone;
     }
 
-    for (usize index = 0; index < parameterOverrides.Size(); ++index) {
-        auto lease = names->Acquire(parameterOverrides[index].name);
+    for (usize index = 0; index < parameterOverrides_.Size(); ++index) {
+        auto lease = names->Acquire(parameterOverrides_[index].name);
         if (lease && SameUserName(lease.Value().View(), name)) {
             return index;
         }
@@ -1116,7 +1126,7 @@ Result<void> EffectComponent::StoreOverride(StringView name, PlumeTypeId type,
     }
 
     // 값을 먼저 만들어 두고 바꾼다(실패하면 override 그대로).
-    PlumeStoredParameter replacement(parameterOverrides.GetAllocator());
+    PlumeStoredParameter replacement(parameterOverrides_.GetAllocator());
     replacement.name = internedName.Value();
     replacement.type = internedType.Value();
     if (auto copied = replacement.value.TryAppend(value); !copied) {
@@ -1125,11 +1135,18 @@ Result<void> EffectComponent::StoreOverride(StringView name, PlumeTypeId type,
 
     const usize found = FindOverride(name);
     if (found != IndexNone) {
-        parameterOverrides[found] = Move(replacement);
+        // 객체 override 자리를 값으로 바꾸면(준비 전에만 생긴다) 그 참조를 지운다(10.17.4절).
+        const bool wasObject = IsObjectOverride(parameterOverrides_[found]);
+        const usize order = wasObject ? ObjectOrderOf(found) : IndexNone;
+        parameterOverrides_[found] = Move(replacement);
+        if (wasObject) {
+            DropObjectOverride(order);
+        }
+
         return Result<void>::Success();
     }
 
-    auto added = parameterOverrides.TryPushBack(Move(replacement));
+    auto added = parameterOverrides_.TryPushBack(Move(replacement));
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
@@ -1142,12 +1159,16 @@ PlumeSystemInstance* EffectComponent::CurrentInstance() const noexcept {
 }
 
 void EffectComponent::ResolveOverrides(Array<PlumeSimUserParameter>& resolved) const noexcept {
-    if (parameterOverrides.IsEmpty() || !HasWorld()) {
+    if (parameterOverrides_.IsEmpty() || !HasWorld()) {
         return;
     }
 
     NamePool* names = GetWorld().Objects().Names();
-    for (const PlumeStoredParameter& stored : parameterOverrides) {
+    // 객체 차례는 한 번 걸으며 센다(항목마다 앞을 다시 세지 않는다).
+    usize nextObject = 0;
+    for (usize index = 0; index < parameterOverrides_.Size(); ++index) {
+        const PlumeStoredParameter& stored = parameterOverrides_[index];
+        const usize order = IsObjectOverride(stored) ? nextObject++ : IndexNone;
         auto name = names != nullptr ? names->Acquire(stored.name)
                                      : Result<NameLease>::Failure(ErrorCode::WrongContext);
         auto typeName = names != nullptr ? names->Acquire(stored.type)
@@ -1160,6 +1181,26 @@ void EffectComponent::ResolveOverrides(Array<PlumeSimUserParameter>& resolved) c
             error = type.Error();
         } else if (declared = FindDeclared(name.Value().View()); declared == nullptr) {
             error = ErrorCode::NotFound;
+        } else if (PlumeTypeRegistry::Layout(declared->type)->typeClass ==
+                   PlumeTypeClass::DataPort) {
+            // 포트 값(인스턴스마다 사본)은 PU15 전까지 넣지 않는다(10.17.4절 — 활성 전체를 막지
+            // 않게 그 항목만 뺀다).
+            error = ErrorCode::Unsupported;
+        } else if (PlumeTypeRegistry::Layout(type.Value())->typeClass == PlumeTypeClass::Object) {
+            // 객체 override는 준비된 것만 넣는다(대기·실패·건너뜀은 기본 객체 — 10.17.4절).
+            const bool hasAsset = order < parameterOverrideObjects_.Size() &&
+                                  !parameterOverrideObjects_[order].asset.IsNull();
+            if (!ObjectOverrideFits(type.Value(), *declared, hasAsset)) {
+                error = ErrorCode::TypeMismatch;
+            } else if (order < objectSlots_.Size() &&
+                       objectSlots_[order].state == EffectObjectLoad::Ready &&
+                       !objectSlots_[order].rejected) {
+                PlumeSimUserParameter user{
+                    declared->name, declared->type, {}, objectSlots_[order].handle};
+                if (auto added = resolved.TryPushBack(user); !added) {
+                    error = added.Error();
+                }
+            }
         } else if (declared->type != type.Value()) {
             error = ErrorCode::TypeMismatch;
         } else if (auto added = resolved.TryPushBack(
@@ -1177,10 +1218,13 @@ void EffectComponent::ResolveOverrides(Array<PlumeSimUserParameter>& resolved) c
 }
 
 void EffectComponent::ApplyOverrides(PlumeSystemInstance& instance) noexcept {
-    Array<PlumeSimUserParameter> resolved(parameterOverrides.GetAllocator());
+    Array<PlumeSimUserParameter> resolved(parameterOverrides_.GetAllocator());
     ResolveOverrides(resolved);
     for (const PlumeSimUserParameter& user : resolved) {
-        if (auto written = WriteUser(instance.Users(), user.name, user.type, user.value);
+        const bool object =
+            PlumeTypeRegistry::Layout(user.type)->typeClass == PlumeTypeClass::Object;
+        if (auto written = object ? instance.Users().SetObject(user.name, user.object)
+                                  : WriteUser(instance.Users(), user.name, user.type, user.value);
             !written) {
             Log::Warning(LogEnginePlume,
                          "Effect parameter override {Name} was not applied ({Error})", user.name,
