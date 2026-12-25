@@ -57,3 +57,4 @@
 | TNR2 텍스처 부분 갱신 | 같음(지형 3.2절 "편집 갱신") — 접수: 스펙 RenderBase 6.2절 "사각형 갱신"(개정 85), 구현은 지형 세션 | `RenderLane::UpdateTexture`(RenderBase `RenderLane.h:350`)는 mip 하나 전체만 바꾼다. 사각형 하나·mip 하나만 바꾸는 갱신(편집 붓이 바꾼 heightmap·weightmap texel 사각형 — UE도 바뀐 영역만 올린다)을 더한다. RenderBase 문서 몫 | 지형 TN4(편집 갱신) |
 | TNR5 지형 편집 표시 | 같음(지형 3.9절) — 접수: 설계 [45.2.14절](45-TerrainDesign.ko.md)(개정 653), 구현은 지형 세션 | editor view에서 지형 component의 바탕 머티리얼을 바꾸고 머티리얼 목록을 덧그린다. 붓·mask·보기 모드의 식은 모두 머티리얼 안에 있다(UE와 같다). 처음 요청의 view 상수와 전용 다시 그리기는 만들지 않는다. 선·원·외곽은 기존 단순 요소 묶음(RS13) | 지형 TN6 |
 | TNR10 grass 출력 읽기(설계 [55.7절](55-InstancedMeshDesign.ko.md) — 지형 세션) | 같음(지형 6.6절) | 고정 LOD 오프스크린 그리기로 머티리얼 `Terrain.GrassOutput` 값(grass type별 밀도·높이)을 읽어 CPU로 돌려준다(UE grass map 렌더) | 지형 TN11 |
+| CM6b4·CM6b5 스플라인 메시(설계 [56장](56-SplineMeshDesign.ko.md) — 지형 세션) | [엔진 런타임 46장](../EngineRuntime/46-SplineMesh.ko.md) | 정적 메시 하나를 곡선을 따라 휘어 그린다(UE `FSplineMeshSceneProxy`). CM6b4는 정점 셰이더, CM6b5는 Polyte | 지형 도로와 강 |
