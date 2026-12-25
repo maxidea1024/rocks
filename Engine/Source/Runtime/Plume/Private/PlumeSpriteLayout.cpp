@@ -1,7 +1,6 @@
 #include "PlumeLog.h"
 #include "PlumeRendererLayoutBuilder.h"
 
-#include <Core/Move.h>
 #include <Plume/PlumeBindingNames.h>
 #include <Plume/PlumeDataSetLayout.h>
 #include <Plume/PlumeSpriteLayout.h>
@@ -58,7 +57,7 @@ static_assert(sizeof(SpriteLayoutPreviousSlots) / sizeof(SpriteLayoutPreviousSlo
 } // namespace
 
 PlumeSpriteLayout::PlumeSpriteLayout(Allocator& allocator) noexcept
-    : parameterBindings_(allocator) {
+    : parameterBindings_(allocator), enabledBinding_(allocator) {
 }
 
 const PlumeRendererColumn& PlumeSpriteLayout::Column(PlumeSpriteLayoutSlot slot) const noexcept {
@@ -74,6 +73,7 @@ void PlumeSpriteLayout::Reset() noexcept {
     materialParamValidMask_ = 0;
     preciseMotionVectors_ = false;
     parameterBindings_.Clear();
+    PlumeLayoutClearParameter(enabledBinding_);
 }
 
 Result<void> PlumeSpriteLayout::Build(const PlumeSpriteRendererProperties& sprite,
@@ -100,6 +100,12 @@ Result<void> PlumeSpriteLayout::BuildColumns(const PlumeSpriteRendererProperties
     const StringView emitter = context.sourceEmitterName;
     PlumeLayoutPlacement placement(allocator);
 
+    if (auto placed = PlumeLayoutPlaceEnabled(sprite.enabledBinding, mode, emitter, particles,
+                                              placement, enabledBinding_);
+        !placed) {
+        return placed;
+    }
+
     // binding 하나를 자리에 푼다. 입자가 아니면 매개변수 목록에 둔다.
     auto place = [&](const PlumeAttributeBinding& binding,
                      PlumeSpriteLayoutSlot slot) noexcept -> Result<void> {
@@ -110,12 +116,9 @@ Result<void> PlumeSpriteLayout::BuildColumns(const PlumeSpriteRendererProperties
         }
 
         switch (placement.status) {
-        case PlumeLayoutPlaceStatus::Parameter: {
-            PlumeSpriteParameterBinding parameter(allocator);
-            parameter.slot = slot;
-            parameter.name = Move(placement.name);
-            return parameterBindings_.TryPushBack(Move(parameter));
-        }
+        case PlumeLayoutPlaceStatus::Parameter:
+            return PlumeLayoutPushParameter(placement, static_cast<uint32>(slot),
+                                            parameterBindings_);
         case PlumeLayoutPlaceStatus::WrongType:
             Log::Warning(LogPlume,
                          "Plume sprite renderer {Renderer} binding {Binding} has a type the slot "

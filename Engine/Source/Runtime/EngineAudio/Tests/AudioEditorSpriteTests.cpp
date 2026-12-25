@@ -14,8 +14,9 @@
 #include <World/World.h>
 #include <World/WorldTypes.h>
 
-// 오디오 컴포넌트가 액터의 루트가 되면 액터가 준 아이콘을 그 자리에 둔다(Docs/Design/RocksStrata
-// 45.3절 — 모르는 시스템 상태 종류는 SceneComponent로 넘긴다).
+// 오디오 컴포넌트가 액터의 루트가 되면 그 자리에 아이콘이 있다(Docs/Design/RocksStrata 45.3절).
+// AudioComponent는 자기 아이콘이고, ReverbZoneComponent는 액터가 준 아이콘이다(모르는 시스템 상태
+// 종류는 SceneComponent로 넘긴다).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;

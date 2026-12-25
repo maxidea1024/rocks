@@ -124,6 +124,21 @@ public:
     Result<void> Request(ObjectHandle component, uint32 slot, AssetId asset, TypeId expectedType,
                          ComponentAssetReadyFn ready) noexcept;
 
+    // 이미 상주한 asset의 항목을 기다리지 않고 만든다(Docs/Design/EngineRuntime 33.3절 7). 로드를
+    // 시작하지 않는다. 상주했으면 참이고, out은 준비 통지와 같은 값이다(FindShared·AddShared에
+    // 쓴다). 상주하지 않았으면 거짓이고 항목이 없다. 그때 Request를 부른다. ready는 지금 부르지
+    // 않는다. 항목의 통지 함수로 기억하기만 한다. 같은 키의 옛 항목은 먼저 놓는다.
+    //
+    // 사용 예(재생 요청을 받은 자리에서 바로 시작):
+    //   ComponentAssetReady ready;
+    //   auto resident = loader->AcquireResident(Handle(), slot, asset, &OnReady, ready);
+    //   if (resident && resident.Value()) { shared = Read(ready); }
+    //
+    // out은 이 loader의 다음 Request·AcquireResident·Release·ReleaseAll까지 유효하다.
+    // 오류(항목을 만들지 않는다): Request와 같다. 대표 에셋의 타입은 읽는 쪽이 확인한다.
+    Result<bool> AcquireResident(ObjectHandle component, uint32 slot, AssetId asset,
+                                 ComponentAssetReadyFn ready, ComponentAssetReady& out) noexcept;
+
     // 항목(티켓·lease)을 놓는다. 없으면 무동작이다. 통지는 다시 오지 않는다.
     void Release(ObjectHandle component, uint32 slot) noexcept;
 

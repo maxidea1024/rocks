@@ -3,6 +3,7 @@
 #include <EngineAudio/AudioComponent.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
+#include <World/Debug/DebugTextSubsystem.h>
 #include <World/SceneComponent.generated.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::AudioWorldSubsystem)
@@ -28,10 +29,20 @@ WorldSubsystemType AudioWorldSubsystem::Type() noexcept {
         return Result<UniquePtr<WorldSubsystem>>::Success(
             UniquePtr<WorldSubsystem>(Move(created.Value())));
     };
+    // 월드 표시의 글자를 등록하므로, 있으면 먼저 초기화하고 나중에 정리한다.
+    static const SubsystemKey debugTexts[] = {SubsystemKeyOf<DebugTextSubsystem>()};
+    type.optionalDependencies = Span<const SubsystemKey>(debugTexts);
     return type;
 }
 
 Result<void> AudioWorldSubsystem::Initialize(World& world) noexcept {
+    // 실패한 Initialize는 Deinitialize를 받지 않으므로 scene을 잡기 전에 한다.
+    if (DebugTextSubsystem* texts = world.GetSubsystem<DebugTextSubsystem>()) {
+        if (auto added = texts->AddSource(*this); !added) {
+            return added;
+        }
+    }
+
     world_ = &world;
     engine_ = GetEngineSubsystem<AudioEngineSubsystem>(world);
     if (engine_ != nullptr) {
@@ -42,12 +53,15 @@ Result<void> AudioWorldSubsystem::Initialize(World& world) noexcept {
 }
 
 void AudioWorldSubsystem::OnWorldEndPlay(World& world) noexcept {
-    (void)world;
+    ReleaseWorldSettingsAssets(world);
     ReleaseScene();
 }
 
 void AudioWorldSubsystem::Deinitialize(World& world) noexcept {
-    (void)world;
+    if (DebugTextSubsystem* texts = world.GetSubsystem<DebugTextSubsystem>()) {
+        (void)texts->RemoveSource(*this);
+    }
+
     ReleaseScene();
     engine_ = nullptr;
     world_ = nullptr;
@@ -57,9 +71,16 @@ void AudioWorldSubsystem::OnTick(World& world, const TickContext& context) noexc
     // context.paused는 IsPaused && !singleStep이다(디버그 단일 스텝 frame은 흐른다 — 3.44.1절).
     if (engine_ != nullptr && scene_.IsValid()) {
         engine_->SetSceneWorldPaused(scene_, context.paused);
+        UpdateWorldSettings(world);
     }
 
     Visualize(world);
+}
+
+void AudioWorldSubsystem::SyncWorldSettings() noexcept {
+    if (engine_ != nullptr && world_ != nullptr && scene_.IsValid()) {
+        UpdateWorldSettings(*world_);
+    }
 }
 
 Result<void> AudioWorldSubsystem::SetPaused(bool paused) noexcept {
@@ -162,7 +183,10 @@ Result<ObjectHandle> AudioWorldSubsystem::SpawnSoundAttached(ObjectHandle attach
         component, [&](AudioComponent& audio) noexcept -> Result<void> {
             audio.autoActivate = false;
             audio.autoDestroy = true;
-            audio.SetSound(sound);
+            if (auto set = audio.SetSound(sound); !set) {
+                return set;
+            }
+
             audio.SetMobility(ComponentMobility::Movable);
             if (auto attached = audio.AttachTo(attachTo); !attached) {
                 return attached;
@@ -219,6 +243,56 @@ Result<void> AudioWorldSubsystem::SetPlaybackPaused(PlaybackHandle handle, bool 
 bool AudioWorldSubsystem::IsPlaybackPaused(PlaybackHandle handle) const noexcept {
     return engine_ != nullptr && engine_->IsPlaybackInScene(handle, scene_) &&
            engine_->IsPlaybackPaused(handle);
+}
+
+Result<void> AudioWorldSubsystem::SetPlaybackAttenuation(PlaybackHandle handle,
+                                                         SoundAttenuationRef attenuation) noexcept {
+    if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
+        return handle.IsValid() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return engine_->SetPlaybackAttenuation(handle, Move(attenuation));
+}
+
+Result<void> AudioWorldSubsystem::SetParameterValue(PlaybackHandle handle, StringView name,
+                                                    const SoundGraphArgument& argument) noexcept {
+    if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
+        return handle.IsValid() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return engine_->SetParameterValue(handle, name, argument);
+}
+
+Result<void> AudioWorldSubsystem::TriggerParameter(PlaybackHandle handle,
+                                                   StringView name) noexcept {
+    if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
+        return handle.IsValid() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return engine_->TriggerParameter(handle, name);
+}
+
+Result<void> AudioWorldSubsystem::AdjustPlaybackVolume(PlaybackHandle handle,
+                                                       const PlayFade& fade) noexcept {
+    if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
+        return handle.IsValid() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return engine_->AdjustPlaybackVolume(handle, fade);
+}
+
+Result<void> AudioWorldSubsystem::FadeOutPlayback(PlaybackHandle handle,
+                                                  const PlayFade& fade) noexcept {
+    if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
+        return handle.IsValid() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return engine_->FadeOutPlayback(handle, fade);
 }
 
 Result<void> AudioWorldSubsystem::SetBusSend(PlaybackHandle handle, const MixBusRef& bus,
@@ -310,7 +384,15 @@ void AudioWorldSubsystem::UpdateEmitter(AudioEmitterId emitter, const Vec3d& pos
 }
 
 Result<void> AudioWorldSubsystem::SetDefaultReverb(const ReverbSettingsValue& settings) noexcept {
-    return engine_ != nullptr ? engine_->SetDefaultReverb(settings) : Result<void>::Success();
+    if (engine_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 먼저 지금 World 설정을 걸어야 다음 프레임의 첫 읽기가 이 값을 덮지 않는다.
+    SyncWorldSettings();
+    auto set = engine_->SetSceneDefaultReverb(scene_, settings);
+    codeReverb_ = codeReverb_ || set.IsOk();
+    return set;
 }
 
 Result<uint64> AudioWorldSubsystem::RegisterReverbZone(const VolumeShape& shape,
@@ -332,7 +414,8 @@ Result<void> AudioWorldSubsystem::UpdateReverbZone(uint64 zone,
 
 Result<void>
 AudioWorldSubsystem::SetDefaultInteriorSettings(const ZoneInteriorSettings& settings) noexcept {
-    return engine_ != nullptr ? engine_->SetDefaultInteriorSettings(settings)
+    SyncWorldSettings();
+    return engine_ != nullptr ? engine_->SetSceneDefaultInterior(scene_, settings)
                               : Result<void>::Success();
 }
 
@@ -347,8 +430,10 @@ Result<void> AudioWorldSubsystem::SetBaseMix(const MixSnapshotRef& mix) noexcept
         return Result<void>::Success();
     }
 
+    SyncWorldSettings();
     auto set = engine_->SetBaseMix(mix);
     changedBaseMix_ = changedBaseMix_ || (set && mix);
+    codeMix_ = codeMix_ || set.IsOk();
     return set;
 }
 

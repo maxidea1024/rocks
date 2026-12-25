@@ -1,3 +1,4 @@
+#include "AttenuationArea.h"
 #include "AudioDeviceContext.h"
 #include "AudioEngineSettingsInternal.h"
 #include "ControlBatch.h"
@@ -368,25 +369,18 @@ void AudioDeviceContext::FillInspection(ControlBatch& batch, uint64 now) noexcep
         }
 
         if (record.spatialized) {
-            snapshot.maxDistance =
-                AudibleRange(playable.attenuation.Value(), virtual_.maxWorldDistance);
+            snapshot.maxDistance = AudibleRange(*AttenuationOf(record), virtual_.maxWorldDistance);
             snapshot.attenuation = record.spatial.attenuationGain;
         }
 
-        if (record.placement != PlayPlacement::NonSpatial && playable.attenuation.HasValue() &&
-            playable.attenuation.Value().attenuate) {
-            const SoundAttenuation& attenuation = playable.attenuation.Value();
+        if (record.spatialized && AttenuationOf(record)->attenuate) {
             snapshot.attenuated = true;
-            snapshot.area.shape = attenuation.shape;
-            snapshot.area.extents = attenuation.shapeExtents;
-            snapshot.area.falloffDistance = attenuation.distance.falloffDistance;
-            snapshot.area.coneOffset = attenuation.coneOffset;
-            snapshot.area.coneSphereRadius = attenuation.coneSphereRadius;
-            snapshot.area.coneSphereFalloffDistance = attenuation.coneSphereFalloffDistance;
+            snapshot.area = engine_audio_detail::AttenuationAreaOf(*AttenuationOf(record));
         }
 
         snapshot.volume = record.estimate;
         snapshot.occlusionVolume = record.occlusionVolume.At(RecordNow(record, now));
+        snapshot.occlusionLowPassHz = record.occlusionFilter.At(RecordNow(record, now));
         snapshot.occluded = record.occluded;
         snapshot.focusVolume = record.focus.volume;
         snapshot.concurrencyScale = record.concurrencyScale;

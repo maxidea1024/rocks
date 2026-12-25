@@ -421,7 +421,10 @@ enum class EditEffect : uint8 {
     // Actor 충돌 표지 변경이다(Component마다 OnActorEnableCollisionChanged, 그다음 root overlap 한
     // 번 — Docs/Design/WorldSettings 3.4.1절). Actor의 Visibility는 모든 SceneComponent의 가시성
     // 효과다.
-    ActorCollision = 1u << 5
+    ActorCollision = 1u << 5,
+    // 컴포넌트 모양 크기 변경이다(SceneComponent::OnGeometryEdited — bounds·Render 상태·body를
+    // 고치고 부착된 자식에게 알린다).
+    Geometry = 1u << 6
 };
 
 constexpr uint8 EditEffectBit(EditEffect effect) noexcept {

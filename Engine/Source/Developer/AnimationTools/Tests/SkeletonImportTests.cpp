@@ -214,9 +214,12 @@ TEST(SkeletonImport_NewImportFillsFields) {
         // 새 출력에 남아 있던 보존 필드도 비운다.
         auto borrowed = scene.Write();
         REQUIRE(borrowed);
-        AnimSlotGroup group(scene.allocator);
+        AnimationSlotGroup group(scene.allocator);
         group.name = scene.Intern("Upper");
-        REQUIRE(Get(borrowed.Value())->slotGroups.TryPushBack(Move(group)));
+        BoneBlendProfile profile(scene.allocator);
+        profile.name = scene.Intern("Fast");
+        REQUIRE(Get(borrowed.Value())->slotGroups.TryPushBack(Move(group)) &&
+                Get(borrowed.Value())->blendProfiles.TryPushBack(Move(profile)));
         Get(borrowed.Value())->useRetargetModesFromCompatibleSkeleton = true;
     }
 
@@ -243,7 +246,8 @@ TEST(SkeletonImport_NewImportFillsFields) {
           skeleton->sockets[0].relativeLocation.z == 5.0);
     CHECK(skeleton->curves[0].isMorphTarget && skeleton->curves[0].linkedBones.Size() == 1);
     CHECK(skeleton->virtualBones[0].name == scene.Intern("VB root_head"));
-    CHECK(skeleton->slotGroups.IsEmpty() && !skeleton->useRetargetModesFromCompatibleSkeleton);
+    CHECK(skeleton->slotGroups.IsEmpty() && skeleton->blendProfiles.IsEmpty() &&
+          !skeleton->useRetargetModesFromCompatibleSkeleton);
 }
 
 // 실패의 코드·detail: 리타깃 방식 길이, 잘못된 이름, 계층 위반(두 번째 루트), 소켓 본 없음, 출력
@@ -297,15 +301,18 @@ TEST(SkeletonImport_ReimportMergesAndPreserves) {
     REQUIRE(scene.ready);
     REQUIRE(ImportBase(scene));
     {
-        // 사용자 편집: spine 리타깃 방식, 소켓 위치, 슬롯 묶음.
+        // 사용자 편집: spine 리타깃 방식, 소켓 위치, 슬롯 그룹, 본별 블렌드 프로필.
         auto borrowed = scene.Write();
         REQUIRE(borrowed);
         Skeleton* skeleton = Get(borrowed.Value());
         skeleton->retargetModes[1] = BoneTranslationRetarget::Skeleton;
         skeleton->sockets[0].relativeLocation = Vec3d(1.0, 2.0, 3.0);
-        AnimSlotGroup group(scene.allocator);
+        AnimationSlotGroup group(scene.allocator);
         group.name = scene.Intern("Upper");
-        REQUIRE(skeleton->slotGroups.TryPushBack(Move(group)));
+        BoneBlendProfile profile(scene.allocator);
+        profile.name = scene.Intern("Fast");
+        REQUIRE(skeleton->slotGroups.TryPushBack(Move(group)) &&
+                skeleton->blendProfiles.TryPushBack(Move(profile)));
     }
 
     const SkeletonImportBone bones[] = {
@@ -345,7 +352,7 @@ TEST(SkeletonImport_ReimportMergesAndPreserves) {
         CHECK(skeleton->sockets[0].relativeLocation.x == 1.0 &&
               skeleton->sockets[1].name == scene.Intern("Hand"));
         CHECK(skeleton->curves.Size() == 1 && skeleton->virtualBones.Size() == 1 &&
-              skeleton->slotGroups.Size() == 1);
+              skeleton->slotGroups.Size() == 1 && skeleton->blendProfiles.Size() == 1);
     }
 
     // replaceOnReimport: 소켓·커브·가상 본은 명세 값, 명세 본의 리타깃 방식도 명세 값, 본은 남는다.
@@ -363,7 +370,157 @@ TEST(SkeletonImport_ReimportMergesAndPreserves) {
     REQUIRE(skeleton->sockets.Size() == 2);
     CHECK(skeleton->sockets[0].relativeLocation.x == 9.0);
     CHECK(skeleton->curves.IsEmpty() && skeleton->virtualBones.IsEmpty() &&
-          skeleton->slotGroups.Size() == 1);
+          skeleton->slotGroups.Size() == 1 && skeleton->blendProfiles.Size() == 1);
+}
+
+// 슬롯 그룹: 새 임포트는 명세 값이다. replaceOnReimport 재임포트는 더하고 옮기되 지우지 않고,
+// 거짓이면 그대로 둔다. 같은 그룹 이름이 둘인 명세는 거부한다.
+TEST(SkeletonImport_SlotGroups) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    const auto import = [&](Span<const SkeletonImportSlotGroup> groups, bool existing,
+                            bool replaces) noexcept {
+        SkeletonImportSpec spec;
+        spec.bones = Span<const SkeletonImportBone>(BaseBones);
+        spec.slotGroups = groups;
+        spec.replaceOnReimport = replaces;
+        FakeContext context(*scene.registry, scene.skeleton, existing);
+        return ImportSkeleton(context, scene.skeleton, spec).IsOk();
+    };
+    // group번째 그룹의 이름과 슬롯이 이 순서인지다.
+    const auto isGroup = [&](usize group, StringView name, Span<const StringView> slots) noexcept {
+        auto borrowed = scene.Write();
+        Skeleton* skeleton = borrowed ? Get(borrowed.Value()) : nullptr;
+        if (skeleton == nullptr || group >= skeleton->slotGroups.Size()) {
+            return false;
+        }
+
+        const AnimationSlotGroup& found = skeleton->slotGroups[group];
+        bool same = found.name == scene.Intern(name) && found.slots.Size() == slots.Size();
+        for (usize slot = 0; same && slot < slots.Size(); ++slot) {
+            same = found.slots[slot] == scene.Intern(slots[slot]);
+        }
+
+        return same;
+    };
+    const auto countGroups = [&]() noexcept {
+        auto borrowed = scene.Write();
+        return borrowed ? Get(borrowed.Value())->slotGroups.Size() : usize{0};
+    };
+
+    const StringView body[] = {"FullBody", "Arms"};
+    const StringView face[] = {"Mouth"};
+    const SkeletonImportSlotGroup first[] = {{"Body", body}, {"Face", face}};
+    REQUIRE(import(first, false, true));
+    CHECK(countGroups() == 2 && isGroup(0, "Body", body) && isGroup(1, "Face", face));
+
+    // Arms가 Face로 옮겨 가고, Eyes와 Extra가 새로 생긴다. FullBody와 Mouth는 명세에 없어도 남는다.
+    const StringView moved[] = {"Arms", "Eyes"};
+    const StringView extra[] = {"Tail"};
+    const SkeletonImportSlotGroup second[] = {{"Face", moved}, {"Extra", extra}};
+    const StringView keptBody[] = {"FullBody"};
+    const StringView mergedFace[] = {"Mouth", "Arms", "Eyes"};
+    REQUIRE(import(second, true, false));
+    CHECK(countGroups() == 2 && isGroup(0, "Body", body) && isGroup(1, "Face", face));
+    for (uint32 pass = 0; pass < 2; ++pass) {
+        REQUIRE(import(second, true, true));
+        CHECK(countGroups() == 3 && isGroup(0, "Body", keptBody));
+        CHECK(isGroup(1, "Face", mergedFace) && isGroup(2, "Extra", extra));
+    }
+
+    const SkeletonImportSlotGroup repeated[] = {{"Body", body}, {"Body", face}};
+    const SkeletonImportSlotGroup shared[] = {{"Body", body}, {"Face", body}};
+    // 겹친 명세는 새 임포트와 재임포트가 똑같이 거부한다.
+    const bool modes[] = {false, true};
+    for (const bool existing : modes) {
+        CHECK(!import(repeated, existing, true));
+        CHECK(!import(shared, existing, true));
+    }
+
+    const StringView badName[] = {StringView("\xFF\xFE", 2)};
+    const SkeletonImportSlotGroup invalid[] = {{"Body", badName}};
+    CHECK(!import(invalid, false, true));
+}
+
+// 블렌드 프로필: 새 임포트는 명세 값이다. replaceOnReimport 재임포트는 이름이 같은 것을 통째로
+// 바꾸고 없는 것을 더하되 지우지 않고, 거짓이면 그대로 둔다. 이름이나 본이 겹친 명세는 거부한다.
+TEST(SkeletonImport_BlendProfiles) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    AssetDiagnosticCode failCode = AssetDiagnosticCode::None;
+    uint64 failDetail = 0;
+    const auto import = [&](Span<const SkeletonImportBlendProfile> profiles, bool existing,
+                            bool replaces, SkeletonDiagnostic* failure = nullptr) noexcept {
+        SkeletonImportSpec spec;
+        spec.bones = Span<const SkeletonImportBone>(BaseBones);
+        spec.blendProfiles = profiles;
+        spec.replaceOnReimport = replaces;
+        FakeContext context(*scene.registry, scene.skeleton, existing);
+        const bool imported = ImportSkeleton(context, scene.skeleton, spec, failure).IsOk();
+        failCode = context.failCode;
+        failDetail = context.failDetail;
+        return imported;
+    };
+    // at번째 프로필이 expected와 같은지다.
+    const auto isProfile = [&](usize at, const SkeletonImportBlendProfile& expected) noexcept {
+        auto borrowed = scene.Write();
+        Skeleton* skeleton = borrowed ? Get(borrowed.Value()) : nullptr;
+        if (skeleton == nullptr || at >= skeleton->blendProfiles.Size()) {
+            return false;
+        }
+
+        const BoneBlendProfile& found = skeleton->blendProfiles[at];
+        bool same = found.name == scene.Intern(expected.name) && found.mode == expected.mode &&
+                    found.bones.Size() == expected.bones.Size();
+        for (usize bone = 0; same && bone < expected.bones.Size(); ++bone) {
+            same = found.bones[bone].boneName == scene.Intern(expected.bones[bone].boneName) &&
+                   found.bones[bone].scale == expected.bones[bone].scale;
+        }
+
+        return same;
+    };
+    const auto count = [&]() noexcept {
+        auto borrowed = scene.Write();
+        return borrowed ? Get(borrowed.Value())->blendProfiles.Size() : usize{0};
+    };
+
+    const SkeletonImportBlendScale head[] = {{"head", 0.5f}, {"spine", 0.0f}};
+    const SkeletonImportBlendScale spine[] = {{"spine", 2.0f}};
+    const SkeletonImportBlendProfile first[] = {
+        {"Fast", BoneBlendProfileMode::TimeFactor, head},
+        {"Soft", BoneBlendProfileMode::WeightFactor, spine}};
+    REQUIRE(import(first, false, true));
+    CHECK(count() == 2 && isProfile(0, first[0]) && isProfile(1, first[1]));
+
+    // Fast는 대소문자가 달라도 같은 프로필이다. Soft는 명세에 없어도 남는다.
+    const SkeletonImportBlendProfile second[] = {{"New", BoneBlendProfileMode::TimeFactor, spine},
+                                                 {"FAST", BoneBlendProfileMode::WeightFactor, {}}};
+    REQUIRE(import(second, true, false));
+    CHECK(count() == 2 && isProfile(0, first[0]) && isProfile(1, first[1]));
+    for (uint32 pass = 0; pass < 2; ++pass) {
+        REQUIRE(import(second, true, true));
+        CHECK(count() == 3 && isProfile(0, second[1]) && isProfile(1, first[1]) &&
+              isProfile(2, second[0]));
+    }
+
+    const SkeletonImportBlendProfile repeated[] = {
+        {"Fast", BoneBlendProfileMode::TimeFactor, head},
+        {"fast", BoneBlendProfileMode::TimeFactor, spine}};
+    const SkeletonImportBlendScale twice[] = {{"head", 0.5f}, {"Head", 0.25f}};
+    const SkeletonImportBlendProfile sharedBone[] = {
+        {"Fast", BoneBlendProfileMode::TimeFactor, twice}};
+    const SkeletonImportBlendScale badName[] = {{StringView("\xFF\xFE", 2), 1.0f}};
+    const SkeletonImportBlendProfile invalid[] = {
+        {"Fast", BoneBlendProfileMode::TimeFactor, badName}};
+    const bool modes[] = {false, true};
+    for (const bool existing : modes) {
+        CHECK(!import(repeated, existing, true));
+        CHECK(failCode == AssetDiagnosticCode::InvalidSetting && failDetail == 1);
+        CHECK(!import(invalid, existing, true));
+        SkeletonDiagnostic failure;
+        CHECK(!import(sharedBone, existing, true, &failure));
+        CHECK(failure.issue == SkeletonIssue::BlendProfileBone);
+    }
 }
 
 // 재임포트 사슬 불일치: head를 root 아래로 옮긴 명세는 SkeletonMismatch(ParentChainMismatch)이고

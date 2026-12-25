@@ -1,7 +1,10 @@
 #include "AudioEngineSettingsInternal.h"
+#include "ComponentAudioAssets.h"
+#include "PlaybackStart.h"
 #include "ValueRange.h"
 
 #include <AudioAssets/AudioObjectKey.h>
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -12,17 +15,34 @@
 namespace rocks {
 
 AudioComponent::AudioComponent(Allocator& allocator) noexcept
-    : SceneComponent(allocator), allocator_(&allocator) {
+    : SceneComponent(allocator), playStateChanged(allocator), playbackFinished(allocator),
+      virtualizationChanged(allocator), soundAsset_(allocator), attenuationAsset_(allocator),
+      concurrencyAssets_(allocator), categoryAsset_(allocator), parameters_(allocator),
+      modulationSettings_(allocator), allocator_(&allocator), codeParameters_(allocator),
+      parameterAssets_(allocator), loadedModulators_(allocator) {
+}
+
+float AudioComponent::PlaybackVolume() const noexcept {
+    return math::Clamp(volumeMultiplier * playedVolumeRandom_, 0.0f, audio::MaxVoiceGain);
+}
+
+float AudioComponent::PlaybackPitch() const noexcept {
+    return math::Clamp(pitchMultiplier * playedPitchRandom_, audio::MinPitch, audio::MaxPitch);
 }
 
 AudioWorldSubsystem* AudioComponent::Subsystem() const noexcept {
     return HasWorld() ? GetWorld().GetSubsystem<AudioWorldSubsystem>() : nullptr;
 }
 
-Result<void> AudioComponent::Play(uint32 startFrame) noexcept {
-    if (!sound_.IsValid() ||
+Result<void> AudioComponent::StartPlay(ComponentPlayStart start,
+                                       const Optional<PlayFade>& fade) noexcept {
+    if ((!sound_.IsValid() && soundAsset_.IsNull()) ||
         !engine_audio_detail::IsFiniteInRange(volumeMultiplier, 0.0f, audio::MaxVoiceGain) ||
-        !engine_audio_detail::IsFiniteInRange(pitchMultiplier, audio::MinPitch, audio::MaxPitch)) {
+        !engine_audio_detail::IsFiniteInRange(pitchMultiplier, audio::MinPitch, audio::MaxPitch) ||
+        !engine_audio_detail::IsFiniteInRange(volumeRandomMin, 0.0f, audio::MaxVoiceGain) ||
+        !engine_audio_detail::IsFiniteInRange(volumeRandomMax, 0.0f, audio::MaxVoiceGain) ||
+        !engine_audio_detail::IsFiniteInRange(pitchRandomMin, audio::MinPitch, audio::MaxPitch) ||
+        !engine_audio_detail::IsFiniteInRange(pitchRandomMax, audio::MinPitch, audio::MaxPitch)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -31,18 +51,59 @@ Result<void> AudioComponent::Play(uint32 startFrame) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    Stop();
+    if (IsAssetLoadPending()) {
+        // 준비 통지가 이어서 재생한다(3.63.3절). 멈춘 앞 재생의 끝은 보지 않는다.
+        StopPlayback(audio::DefaultStopFadeFrames);
+        lastPlayback_ = PlaybackHandle{};
+        awaitingSound_ = true;
+        awaitingStart_ = start;
+        awaitingFade_ = fade;
+        ResetFadeState(fade);
+        return Result<void>::Success();
+    }
+
+    if (!sound_.IsValid()) {
+        // 소리를 내지 않는 실행은 로드하지 않는다(엔진 오디오가 없을 때의 빈 handle과 같다).
+        return engine_audio_detail::CanHearSound(GetWorld())
+                   ? Result<void>::Failure(ErrorCode::NotReady)
+                   : Result<void>::Success();
+    }
+
+    const SoundPlayable& playable = *sound_.Get();
+    if (start.seconds > 0.0f) {
+        // 신호 버스 원본은 표본률이 없다(시작 위치도 없다).
+        const double frame =
+            static_cast<double>(start.seconds) * static_cast<double>(playable.SampleRate());
+        if (playable.SampleRate() == 0 ||
+            frame >= static_cast<double>(NumericLimits<uint32>::Max())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        start.frame = static_cast<uint32>(frame);
+    }
+
+    // 받지 않는 자리면 재생 중인 소리를 멈추기 전에 돌아간다.
+    if (!engine_audio_detail::AcceptsStartFrame(playable, start.frame)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    awaitingSound_ = false;
+    StopPlayback(audio::DefaultStopFadeFrames);
     PlayOptions options;
-    options.volume = volumeMultiplier;
-    options.pitch = pitchMultiplier;
-    options.startFrame = startFrame;
+    playedVolumeRandom_ = audio->RandomBetween(volumeRandomMin, volumeRandomMax);
+    playedPitchRandom_ = audio->RandomBetween(pitchRandomMin, pitchRandomMax);
+    options.volume = PlaybackVolume();
+    options.pitch = PlaybackPitch();
+    options.startFrame = start.frame;
+    options.fadeIn = fade;
     if (overridePriority) {
         options.priority = priority;
     }
 
     options.remainActiveIfDropped = remainActiveIfDropped;
+    options.attenuation = attenuation_;
     options.category = category_;
-    options.modulation = modulation_;
+    options.modulation = modulation_ ? modulation_ : savedModulation_;
     // 재생 전에 건 send는 이번 Play에 쓰고 비운다(UE PendingSubmixSends).
     options.busSendCount = busSendCount_;
     for (uint32 index = 0; index < busSendCount_; ++index) {
@@ -77,27 +138,20 @@ Result<void> AudioComponent::Play(uint32 startFrame) noexcept {
         options.subtitlePriority = subtitlePriority;
     }
 
-    // UE bAutoDestroy: 재생 끝 결과로 파괴한다(콜백은 scene이 끝나면 오지 않는다 — World·handle을
-    // 잡아도 된다, 3.35.4절).
-    if (autoDestroy) {
-        World* world = &GetWorld();
-        const ObjectHandle self = Handle();
-        auto callback = PlaybackEventCallback::TryCreate(
-            *allocator_, [world, self](const PlaybackEvent& event) noexcept {
-                if (event.kind != PlaybackEventKind::Ended) {
-                    return;
-                }
-
-                (void)world->With<AudioComponent>(self, [&](AudioComponent& audio) noexcept {
-                    audio.OnPlaybackEnded(event.handle);
-                });
-            });
-        if (!callback) {
-            return Result<void>::Failure(callback.Error());
-        }
-
-        options.onEvent = Move(callback.Value());
+    // 재생 결과로 상태를 알리고 autoDestroy가 파괴한다. 콜백은 scene이 끝나면 오지 않으므로 World와
+    // handle을 잡아도 된다(3.35.4절).
+    World* world = &GetWorld();
+    const ObjectHandle self = Handle();
+    auto callback = PlaybackEventCallback::TryCreate(
+        *allocator_, [world, self](const PlaybackEvent& event) noexcept {
+            (void)world->With<AudioComponent>(
+                self, [&](AudioComponent& audio) noexcept { audio.OnPlaybackEvent(event); });
+        });
+    if (!callback) {
+        return Result<void>::Failure(callback.Error());
     }
+
+    options.onEvent = Move(callback.Value());
 
     // 동시 발음 소유자는 소유 Actor다(UE owner — limitToOwner 그룹, 3.41.2절).
     if (!GetOwner().IsNull()) {
@@ -112,10 +166,18 @@ Result<void> AudioComponent::Play(uint32 startFrame) noexcept {
         for (uint32 index = 0; index < concurrencyCount_; ++index) {
             options.concurrency[index] = concurrency_[index];
         }
+    } else if (loadedConcurrencyMask_ != 0) {
+        options.overrideConcurrency = true;
+        for (uint32 index = 0; index < MaxConcurrencyGroups; ++index) {
+            if ((loadedConcurrencyMask_ & (1u << index)) != 0) {
+                options.concurrency[options.concurrencyCount++] = loadedConcurrency_[index];
+            }
+        }
     }
 
     // emitter를 잡지 못했으면(scene이 끝남·테이블 가득) 2D가 아니라 위치 재생으로 낸다.
-    auto played = emitter_.IsValid()
+    auto played = !allowSpatialization ? audio->Play2D(sound_, Move(options))
+                  : emitter_.IsValid()
                       ? audio->PlayAttached(emitter_, sound_, Move(options))
                       : audio->PlayAt(sound_, WorldLocation(), WorldQuaternion(), Move(options));
     if (!played) {
@@ -123,6 +185,12 @@ Result<void> AudioComponent::Play(uint32 startFrame) noexcept {
     }
 
     playback_ = played.Value();
+    lastPlayback_ = playback_;
+    playbackStarted_ = false;
+    endsQuietly_ = false;
+    ResetFadeState(fade);
+    // voice를 받기 전에 보낸 값은 그래프의 첫 블록 전에 적용된다(3.57.6절).
+    SendParameters();
     return Result<void>::Success();
 }
 
@@ -134,7 +202,7 @@ Result<void> AudioComponent::SetSignalBusSend(audio::AudioSignalStage stage,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (AudioWorldSubsystem* audio = Subsystem(); audio != nullptr && IsPlaying()) {
+    if (AudioWorldSubsystem* audio = Subsystem(); audio != nullptr && HasActivePlayback()) {
         return audio->SetSignalBusSend(playback_, stage, bus, level);
     }
 
@@ -162,7 +230,7 @@ Result<void> AudioComponent::SetBusSend(const MixBusRef& bus, float level) noexc
     }
 
     // 재생 중이면 그 재생에만 낸다(UE SetSubmixSend). 아니면 다음 Play에 쓸 send로 둔다.
-    if (AudioWorldSubsystem* audio = Subsystem(); audio != nullptr && IsPlaying()) {
+    if (AudioWorldSubsystem* audio = Subsystem(); audio != nullptr && HasActivePlayback()) {
         return audio->SetBusSend(playback_, bus, level);
     }
 
@@ -183,32 +251,16 @@ Result<void> AudioComponent::SetBusSend(const MixBusRef& bus, float level) noexc
     return Result<void>::Success();
 }
 
-Result<void> AudioComponent::SetConcurrency(Span<const SoundConcurrencyEntry> entries) noexcept {
-    if (auto valid = ValidateSoundConcurrencyEntries(entries.Data(), entries.Size()); !valid) {
-        return valid;
-    }
-
-    concurrencyCount_ = static_cast<uint32>(entries.Size());
-    for (uint32 index = 0; index < concurrencyCount_; ++index) {
-        concurrency_[index] = entries[index];
-    }
-
-    return Result<void>::Success();
-}
-
-void AudioComponent::OnPlaybackEnded(PlaybackHandle handle) noexcept {
-    if (!autoDestroy || (playback_.IsValid() && !(playback_ == handle))) {
-        return;
-    }
-
-    playback_ = PlaybackHandle{};
-    if (auto destroyed = Destroy(); !destroyed) {
-        Log::Warning(LogEngineAudio, "Audio component #{Slot} could not auto destroy ({Error})",
-                     Handle().slot, ErrorCodeName(destroyed.Error()));
-    }
-}
-
 void AudioComponent::Stop(uint32 fadeFrames) noexcept {
+    StopPlayback(fadeFrames);
+    if (awaitingSound_) {
+        FinishUnstartedPlay();
+    } else {
+        RefreshPlayState();
+    }
+}
+
+void AudioComponent::StopPlayback(uint32 fadeFrames) noexcept {
     if (!playback_.IsValid()) {
         return;
     }
@@ -221,6 +273,10 @@ void AudioComponent::Stop(uint32 fadeFrames) noexcept {
 }
 
 bool AudioComponent::IsPlaying() const noexcept {
+    return awaitingSound_ || HasActivePlayback();
+}
+
+bool AudioComponent::HasActivePlayback() const noexcept {
     if (!playback_.IsValid()) {
         return false;
     }
@@ -238,11 +294,13 @@ Result<void> AudioComponent::SetPaused(bool paused) noexcept {
     paused_ = paused;
     // UE도 재생 중일 때만 오디오 쪽에 보낸다(AudioComponent.cpp:1168). 같은 값이어도 보내서 할당
     // 실패 뒤 다시 부르면 맞춰진다. 중복 명령은 엔진 쪽 요청 값 비교가 막는다(3.58.1절).
+    Result<void> sent = Result<void>::Success();
     if (AudioWorldSubsystem* audio = Subsystem(); audio != nullptr && playback_.IsValid()) {
-        return audio->SetPlaybackPaused(playback_, paused);
+        sent = audio->SetPlaybackPaused(playback_, paused);
     }
 
-    return Result<void>::Success();
+    RefreshPlayState();
+    return sent;
 }
 
 Result<void> AudioComponent::SetVolumeMultiplier(float value) noexcept {
@@ -252,7 +310,7 @@ Result<void> AudioComponent::SetVolumeMultiplier(float value) noexcept {
 
     volumeMultiplier = value;
     if (AudioWorldSubsystem* audio = Subsystem(); audio != nullptr && playback_.IsValid()) {
-        return audio->SetParameter(playback_, PlaybackParameter::Volume, value);
+        return audio->SetParameter(playback_, PlaybackParameter::Volume, PlaybackVolume());
     }
 
     return Result<void>::Success();
@@ -288,7 +346,7 @@ Result<void> AudioComponent::SetModulationRouting(audio::ControlDestination dest
     }
 
     if (!modulation_) {
-        modulation_ = SoundModulationValue{};
+        modulation_ = savedModulation_ ? savedModulation_.Value() : SoundModulationValue{};
     }
 
     modulation_.Value()[destination].modulators = list;
@@ -308,7 +366,7 @@ AudioComponent::AddModulationRouting(audio::ControlDestination destination,
     }
 
     if (!modulation_) {
-        modulation_ = SoundModulationValue{};
+        modulation_ = savedModulation_ ? savedModulation_.Value() : SoundModulationValue{};
     }
 
     SoundModulationDestinationValue& target = modulation_.Value()[destination];
@@ -335,6 +393,10 @@ AudioComponent::RemoveModulationRouting(audio::ControlDestination destination,
                                         Span<const ControlModulatorRef> modulators) noexcept {
     if (static_cast<uint32>(destination) >= audio::ControlDestinationCount) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!modulation_ && savedModulation_) {
+        modulation_ = savedModulation_;
     }
 
     if (modulation_) {
@@ -399,14 +461,14 @@ Result<void> AudioComponent::SetPitchMultiplier(float value) noexcept {
 
     pitchMultiplier = value;
     if (AudioWorldSubsystem* audio = Subsystem(); audio != nullptr && playback_.IsValid()) {
-        return audio->SetParameter(playback_, PlaybackParameter::Pitch, value);
+        return audio->SetParameter(playback_, PlaybackParameter::Pitch, PlaybackPitch());
     }
 
     return Result<void>::Success();
 }
 
 void AudioComponent::OnStart() noexcept {
-    if (autoActivate && sound_.IsValid()) {
+    if (autoActivate && (sound_.IsValid() || !soundAsset_.IsNull())) {
         (void)Play();
     }
 }
@@ -442,8 +504,8 @@ void AudioComponent::DestroySystemState(SystemStateKind kind) noexcept {
     }
 
     // 최소 fade로 멈춘다(fade 0은 click — 스냅숏이 PCM을 쥐므로 fade 동안 수명 문제가 없다).
-    // emitter를 놓으면 붙은 재생도 끝난다.
-    Stop();
+    // emitter를 놓으면 붙은 재생도 끝난다. 로드 대기는 해제(OnUnregister)가 놓는다.
+    StopPlayback(audio::DefaultStopFadeFrames);
     if (AudioWorldSubsystem* audio = Subsystem(); audio != nullptr && emitter_.IsValid()) {
         audio->UnregisterEmitter(emitter_);
     }
