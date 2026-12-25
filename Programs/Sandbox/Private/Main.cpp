@@ -55,6 +55,8 @@
 //                                  바탕에 그린다(--hud 필요 — UiToolkit 51.10절 UG6b)
 //                                  --hud-ui-only-until-frame N은 시험용으로 HUD 첫 플레이어를
 //                                  UiOnly로 두고 N번째 프레임에 GameOnly로 돌린다(--hud 필요)
+//                                  --debug-text는 시험용으로 기본 맵의 정육면체 꼭짓점에 디버그
+//                                  글자를 띄운다(HUD가 있어야 보인다 — EngineRuntime 45.10절)
 //                                  --ignore-input은 시험용으로 창·게임패드 입력을 pawn에 넘기지
 //                                  않는다(capture가 사람 입력에 흔들리지 않게)
 //                                  --fixed-frame-delta는 시험용으로 창 모드도 고정 프레임
@@ -178,7 +180,7 @@ int Usage() noexcept {
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
             "[--no-render] [--no-splash] [--hidden-window] [--ignore-input] [--fixed-frame-delta] "
             "[--hud] [--inventory] [--conversation=dialogue|chat|subtitles] [--hud-only] "
-            "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... "
+            "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... [--debug-text] "
             "[--inject-pad-after-hud-ready N:<South|East|DPadDown|Start|...>]... "
             "[--preview-mesh <asset-id>] "
             "[--preview-placement x y z pitch yaw roll scale] "
@@ -400,6 +402,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.noSplash = true;
         } else if (Is(argument, "--ignore-input")) {
             options.ignoreInput = true;
+        } else if (Is(argument, "--debug-text")) {
+            options.debugText = true;
         } else if (Is(argument, "--hud")) {
             options.hud = true;
         } else if (Is(argument, "--inventory")) {

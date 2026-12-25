@@ -22,12 +22,12 @@ struct SandboxGame {
     // 게임 World Subsystem 수(PhysicsWorldSubsystem·AudioWorldSubsystem·ComponentAssetLoader·
     // BodyMaterialResolverSubsystem — 물리 재질 override 해석·RenderSceneSubsystem·
     // NavigationWorldSubsystem·LineBatchSubsystem·DebugTextSubsystem·
-    // SubtitleWorldSubsystem·SubtitleDisplaySubsystem)다. SandboxSource는 지형 색인
-    // (TerrainWorldSubsystem)을 더한다.
+    // SubtitleWorldSubsystem·SubtitleDisplaySubsystem·WorldWidgetSubsystem)다. SandboxSource는 지형
+    // 색인 (TerrainWorldSubsystem)을 더한다.
 #if SANDBOX_EDITOR_SOURCE
-    static constexpr rocks::usize WorldSubsystemCount = 11;
+    static constexpr rocks::usize WorldSubsystemCount = 12;
 #else
-    static constexpr rocks::usize WorldSubsystemCount = 10;
+    static constexpr rocks::usize WorldSubsystemCount = 11;
 #endif
 
     explicit SandboxGame(rocks::AssetId mesh = {}, const rocks::Transform& placement = {},
@@ -53,6 +53,8 @@ struct SandboxGame {
     const char* showcaseFocus = nullptr;
     // 그 전시물의 구체를 런타임 머티리얼로 다시 칠한다(`--showcase-focus-recolor` — 지형 14.4.2절).
     bool showcaseRecolor = false;
+    // 기본 맵의 정육면체에 디버그 글자를 띄운다(`--debug-text` — EngineRuntime 45.10절).
+    bool debugText = false;
     // 쇼케이스가 스폰한 머티리얼 목록을 받을 곳이다(선택 — MaterialSystem 11.6절 MDS-4 공급 판정).
     // 호스트가 소유하고 게임보다 오래 산다.
     rocks::Array<rocks::AssetId>* showcaseMaterials = nullptr;

@@ -11,21 +11,20 @@ namespace rocks {
 
 bool AudioDeviceContext::IsVirtualizable(const Record& record) const noexcept {
     // UE FAudioVirtualLoop::Virtualize(AudioVirtualLoop.cpp:101–129): 모드가 Disabled가 아니고,
-    // 켜져 있고, looping이고, 정지 중이 아니다.
+    // 켜져 있고, looping이고, 정지 중이 아니다. 끝낼 시각이 정해진 재생도 그대로 둔다(3.63.7절).
     const SoundPlayable& playable = *record.sound.Get();
     return virtual_.enabled && playable.looping &&
            playable.virtualizationMode != SoundVirtualizationMode::Disabled &&
-           !record.stopRequested;
+           !record.stopRequested && record.fadeEndFrame == NoFadeFrame;
 }
 
 uint64 AudioDeviceContext::VirtualCheckDelay(const Record& record) const noexcept {
     // UE AVL 195–205: lerp(min, max, clamp((리스너 거리 − 최대 거리) ÷ perfDistance, 0, 1)).
-    const SoundPlayable& playable = *record.sound.Get();
     double beyond = 0.0;
-    if (record.placement != PlayPlacement::NonSpatial && playable.attenuation.HasValue()) {
+    if (record.spatialized) {
         const double distance = math::Sqrt(ListenerDistanceSquared(record));
-        const double maxDistance = static_cast<double>(
-            AudibleRange(playable.attenuation.Value(), virtual_.maxWorldDistance));
+        const double maxDistance =
+            static_cast<double>(AudibleRange(*AttenuationOf(record), virtual_.maxWorldDistance));
         beyond = distance - maxDistance;
     }
 

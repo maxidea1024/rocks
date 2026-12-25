@@ -99,7 +99,7 @@ MS2a는 세 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 | OpacityMask | OpacityMask `OpacityMask` | Masked(Surface·UserInterface) |
 | PixelDepthOffset | PixelDepthOffset `PixelDepthOffset` | Surface, 반투명이 아니거나 반투명 velocity를 쓸 때(`outputTranslucentVelocity`) |
 | AmbientOcclusion | Surface `AmbientOcclusion` | Surface·DeferredDecal. UE는 Surface에서 lit shading model일 때만이고 shading model은 MS2d가 Surface 입력에서 구하므로 그때 좁힌다 |
-| Refraction | Surface `Refraction` | Surface, 반투명 ∧ AlphaHoldout·Modulate 아님 ∧ `usesDistortion` ∧ `refractionMethod` ≠ IndexOfRefractionFromF0(SingleLayerWater 조건은 MS2d) |
+| Refraction | Surface `Refraction` | Surface, 반투명 ∧ AlphaHoldout·Modulate 아님 ∧ `refractionMethod` ≠ None(UE `bUsesDistortion` — 5.6.1절 개정 172) ∧ `refractionMethod` ≠ IndexOfRefractionFromF0(SingleLayerWater 조건은 MS2d) |
 | SurfaceThickness | Surface `SurfaceThickness` | Surface ∧ `thinSurface` |
 
 Surface·Attributes·CustomizedUv0–7·Displacement 핀은 MS2a에서 번역하지 않는다: 연결이 있으면 `NotYetLowered`다(Surface·Attributes·Displacement는 MS2d, CustomizedUv는 MS2b). 연결이 없는 핀은 진입점에 기본값을 낸다(7.3절 "쓰지 않는 함수는 기본값").

@@ -11,6 +11,7 @@
 
 namespace rocks::ui {
 
+class Application;
 class Button;
 class EditableTextBox;
 class HorizontalStack;
@@ -82,6 +83,11 @@ private:
     Result<SharedPtr<Button>> MakeIconButton(VectorImageKey icon, Vec2 size,
                                              const String& toolTip) noexcept;
     void FinishRename(StringView text, TextCommitReason reason) noexcept;
+    // 접힌 편집 상자·확인 버튼에 있던 초점을 콤보로 옮긴다.
+    void MoveFocusToCombo(Application& app) noexcept;
+    // 초점이 옮겨 가는 중에 끝난 이름 바꾸기다: 다음 프레임 시작에 초점이 비었거나 접힌 부품에
+    // 있을 때만 콤보로 옮긴다(그 사이 다른 요소가 받은 초점은 두고, 다시 편집 중이면 그만둔다).
+    void QueueFocusToCombo() noexcept;
     void UpdateButtons() noexcept;
 
     Allocator& allocator_;

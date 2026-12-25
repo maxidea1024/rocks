@@ -49,13 +49,14 @@ public:
     ~Application() noexcept;
 
     // 화면 트리에 붙은 동안 interval초마다 프레임 시작에서 실행한다. 반환된 타이머의 마지막
-    // 참조를 놓으면 예약이 취소된다. 지연된 프레임에서 밀린 콜백을 연속 실행하지 않는다.
+    // 참조를 놓으면 예약이 취소된다. 지연된 프레임에서 밀린 콜백을 연속 실행하지 않는다. owner가
+    // 다른 창으로 옮겨 가면 그 창의 Application이 이어서 돌린다(UiTimer 설명).
     Result<SharedPtr<UiTimer>> StartTimer(const SharedPtr<Element>& owner, double interval,
                                           Delegate<void()>&& callback) noexcept;
 
     // 반복 타이머의 다음 실행을 지금 프레임 시각 + interval초로 옮기고 그 뒤 주기도 interval로
     // 바꾼다(콜백 안에서 불러도 된다 — 편집기 caret 깜박임 경계처럼 마감이 바뀌는 예약, 22.5절).
-    // 이 Application이 발행한 간격 타이머가 아니거나(프레임 타이머 포함) interval이 양의 유한수가
+    // 이 Application이 돌리는 간격 타이머가 아니거나(프레임 타이머 포함) interval이 양의 유한수가
     // 아니면 InvalidArgument다.
     Result<void> RescheduleTimer(UiTimer& timer, double interval) noexcept;
 
@@ -648,6 +649,8 @@ public:
     bool IsExternalDragging() const noexcept;
 
 private:
+    // 마감을 이 시계로 옮긴다.
+    friend class UiTimer;
     // resolver revision이 바뀌었으면 테마 revision을 올려 캐시를 다시 만든다.
     void SyncVectorRevision() noexcept;
     // 테마 revision을 올리고 캐시와 호스트 서비스(보관 표면이 찾는 창 테마 — 45.7절 SH-F1)에
@@ -858,11 +861,14 @@ private:
     CacheRoot cache_;
     HitGrid hitGrid_;
     SharedPtr<Element> root_;
-    Array<WeakPtr<UiTimer>> timers_;
     // 영역 지도가 넘쳤다는 경고를 한 번만 남겼는지다.
     mutable bool regionMapOverflowLogged_ = false;
     bool runningTimers_ = false;
     void AdvanceTimers() noexcept;
+    // 이 트리에 붙은 owner의 타이머를 이어받는다.
+    void AdoptTimers(const Element& owner) noexcept;
+    // 돌리던 타이머를 놓는다. owner가 다른 트리에 붙으면 거기서 이어진다.
+    void ReleaseTimers() noexcept;
     // 다음 툴팁 마감(열기 지연·떠남 지연)까지 남은 초다. 페이드 중이면 0이다.
     double SecondsUntilNextToolTip() const noexcept;
     struct Hover {

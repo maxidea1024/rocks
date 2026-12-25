@@ -24,14 +24,12 @@ Result<void> BoxComponent::SetBoxExtent(const Vec3d& extent) noexcept {
         return component_checks::Invalid();
     }
 
-    if (!(boxExtent_ == extent)) {
-        boxExtent_ = extent;
-        InvalidateBounds();
-        MarkRenderStateDirtyIfPresent();
-        UpdateBodyGeometry();
+    if (boxExtent_ == extent) {
+        return Result<void>::Success();
     }
 
-    return Result<void>::Success();
+    return ChangeShapeSize([&]() noexcept { return AssignBoxExtent(extent); },
+                           [&]() noexcept { return boxExtent_ == extent; });
 }
 
 bool BoxComponent::TryLocalBounds(ComponentBounds& local) const noexcept {

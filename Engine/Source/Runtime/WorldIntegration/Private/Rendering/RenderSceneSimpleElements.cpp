@@ -16,6 +16,7 @@
 #include <World/Primitives/CapsuleComponent.generated.h>
 #include <World/Primitives/CapsuleComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/ShapeLineList.h>
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/Primitives/SphereComponent.generated.h>
 #include <World/Primitives/SphereComponent.h>
@@ -49,13 +50,6 @@ constexpr uint32 VisualizerArrowShaftSides = 16;
 constexpr double VisualizerConeAngleMargin = 0.01;
 // 절두체 꼭짓점 수다.
 constexpr uint32 VisualizerFrustumCorners = 8;
-// 모양 원 변 수: 반경 / 4를 [16, 64]로 자른다(UE Sphere·Capsule proxy).
-constexpr double VisualizerShapeSideLength = 4.0;
-constexpr int32 VisualizerShapeMinSides = 16;
-constexpr int32 VisualizerShapeMaxSides = 64;
-// capsule 원기둥 세로 선 수다(UE DrawWireCapsule NumCylinderLines).
-constexpr int32 VisualizerCapsuleCylinderLines = 4;
-
 // 고르지 않은 모양 선의 선형 밝기 배율이다(UE PrimitiveDrawingUtils.cpp ApplySelectionIntensity —
 // BaseIntensity 0.5의 2.2 제곱, 고르면 0.5 + 0.5 = 1이라 그대로다).
 constexpr float VisualizerUnselectedIntensity = 0.2176376f;
@@ -80,18 +74,18 @@ struct VisualizerSelectionColors {
 
 // 모양 선 색이다(UE GetViewSelectionColor): 고르지 않으면 모양 색 × 배율, 고르면 선택색,
 // 하위 선택이면 하위 선택색이다.
-uint32 VisualizerShapeColor(Color base, EditorSelectionMark mark,
-                            const VisualizerSelectionColors& colors) noexcept {
+Color VisualizerShapeColor(Color base, EditorSelectionMark mark,
+                           const VisualizerSelectionColors& colors) noexcept {
     if (mark == EditorSelectionMark::Selected || mark == EditorSelectionMark::SelectedComponent) {
-        return VisualizerPacked(colors.selected.ToSRGB());
+        return colors.selected.ToSRGB();
     }
 
     if (mark == EditorSelectionMark::Subdued) {
-        return VisualizerPacked(colors.subdued.ToSRGB());
+        return colors.subdued.ToSRGB();
     }
 
     const LinearColor linear = LinearColor::FromSRGB(base);
-    return VisualizerPacked((linear * VisualizerUnselectedIntensity).WithAlpha(linear.a).ToSRGB());
+    return (linear * VisualizerUnselectedIntensity).WithAlpha(linear.a).ToSRGB();
 }
 
 // 화면 크기 배율이다(UE ArrowComponent.cpp:122–136, BillboardComponent.cpp:131–145): 원근 view에서
@@ -309,76 +303,27 @@ render::RenderSimpleSprite VisualizerEditorSprite(const Vec3d& origin, Color tin
 }
 #endif
 
-// 원·반원 선이다(UE DrawCircle·DrawHalfCircle — PrimitiveDrawingUtils.cpp:1074, 1223). 반원은
-// 변마다 π/sides다.
-void VisualizerArc(Array<render::RenderSimpleLine>& out, const Vec3d& base, const Vec3d& x,
-                   const Vec3d& y, double radius, int32 sides, double span, uint32 color,
-                   float thickness, bool& ok) noexcept {
-    const double step = span / sides;
-    Vec3d last = base + x * radius;
-    for (int32 side = 0; side < sides; ++side) {
-        const double angle = step * (side + 1);
-        const Vec3d vertex = base + (x * math::Cos(angle) + y * math::Sin(angle)) * radius;
-        ok = ok && out.TryPushBack(render::RenderSimpleLine{last, vertex, color, thickness}).IsOk();
-        last = vertex;
-    }
-}
-
-// 모양 원 변 수다(UE FMath::Clamp<int32>(Radius / 4, 16, 64)).
-int32 VisualizerShapeSides(double radius) noexcept {
-    return math::Clamp(static_cast<int32>(radius / VisualizerShapeSideLength),
-                       VisualizerShapeMinSides, VisualizerShapeMaxSides);
-}
-
 Vec3d VisualizerUnitAxis(const Mat4d& matrix, int axis) noexcept {
     return matrix.GetScaledAxis(axis).NormalizedOr(Vec3d());
 }
 
-// 모양 선(UE DrawOrientedWireBox·원 셋·DrawWireCapsule)이다. mark는 그 컴포넌트의 편집 선택
-// 표시다. 오류: 할당 실패.
-Result<void> VisualizerAppendShape(World& world, ObjectHandle component, RenderVisualizerKind kind,
-                                   EditorSelectionMark mark,
-                                   const VisualizerSelectionColors& colors,
-                                   Array<render::RenderSimpleLine>& out) noexcept {
-    bool ok = true;
-    const auto common = [&](const ShapeComponent& shape, uint32& color, float& thickness) noexcept {
-        color = VisualizerShapeColor(shape.ShapeColor(), mark, colors);
-        thickness = shape.LineThickness();
-        return shape.IsVisible();
+// 모양 컴포넌트의 선이다. mark는 그 컴포넌트의 편집 선택 표시다.
+void VisualizerAppendShape(World& world, ObjectHandle component, RenderVisualizerKind kind,
+                           EditorSelectionMark mark, const VisualizerSelectionColors& colors,
+                           ShapeLineList& out) noexcept {
+    const auto colorOf = [&](const ShapeComponent& shape) noexcept {
+        return VisualizerShapeColor(shape.ShapeColor(), mark, colors);
     };
     if (kind == RenderVisualizerKind::Box) {
         (void)world.With<BoxComponent>(component, [&](BoxComponent& box) noexcept {
-            uint32 color = 0;
-            float thickness = 0.0f;
-            if (!common(box, color, thickness)) {
-                return;
-            }
-
-            const Mat4d matrix = box.WorldMatrix();
-            const Vec3d extent = box.UnscaledBoxExtent();
-            const Vec3d bounds[2] = {-extent, extent};
-            const auto edge = [&](const Vec3d& p, const Vec3d& q) noexcept {
-                ok = ok && out.TryPushBack(render::RenderSimpleLine{matrix.TransformPoint(p),
-                                                                    matrix.TransformPoint(q), color,
-                                                                    thickness})
-                               .IsOk();
-            };
-            for (int32 i = 0; i < 2; ++i) {
-                for (int32 j = 0; j < 2; ++j) {
-                    edge(Vec3d(bounds[i].x, bounds[j].y, bounds[0].z),
-                         Vec3d(bounds[i].x, bounds[j].y, bounds[1].z));
-                    edge(Vec3d(bounds[0].x, bounds[i].y, bounds[j].z),
-                         Vec3d(bounds[1].x, bounds[i].y, bounds[j].z));
-                    edge(Vec3d(bounds[j].x, bounds[0].y, bounds[i].z),
-                         Vec3d(bounds[j].x, bounds[1].y, bounds[i].z));
-                }
+            if (box.IsVisible()) {
+                out.AddBox(box.WorldMatrix(), box.UnscaledBoxExtent(), colorOf(box),
+                           box.LineThickness());
             }
         });
     } else if (kind == RenderVisualizerKind::Sphere) {
         (void)world.With<SphereComponent>(component, [&](SphereComponent& sphere) noexcept {
-            uint32 color = 0;
-            float thickness = 0.0f;
-            if (!common(sphere, color, thickness)) {
+            if (!sphere.IsVisible()) {
                 return;
             }
 
@@ -386,65 +331,44 @@ Result<void> VisualizerAppendShape(World& world, ObjectHandle component, RenderV
             const double minScale = math::Min(
                 matrix.GetScaledAxis(0).Length(),
                 math::Min(matrix.GetScaledAxis(1).Length(), matrix.GetScaledAxis(2).Length()));
-            const Vec3d x = VisualizerUnitAxis(matrix, 0) * minScale;
-            const Vec3d y = VisualizerUnitAxis(matrix, 1) * minScale;
-            const Vec3d z = VisualizerUnitAxis(matrix, 2) * minScale;
-            const Vec3d origin = matrix.TransformPoint(Vec3d());
-            const double radius = sphere.UnscaledSphereRadius();
-            const int32 sides = VisualizerShapeSides(radius);
-            VisualizerArc(out, origin, x, y, radius, sides, math::TwoPi<double>, color, thickness,
-                          ok);
-            VisualizerArc(out, origin, x, z, radius, sides, math::TwoPi<double>, color, thickness,
-                          ok);
-            VisualizerArc(out, origin, y, z, radius, sides, math::TwoPi<double>, color, thickness,
-                          ok);
+            const ShapeAxes axes{VisualizerUnitAxis(matrix, 0) * minScale,
+                                 VisualizerUnitAxis(matrix, 1) * minScale,
+                                 VisualizerUnitAxis(matrix, 2) * minScale};
+            out.AddSphere(matrix.TransformPoint(Vec3d()), axes, sphere.UnscaledSphereRadius(),
+                          colorOf(sphere), sphere.LineThickness());
         });
     } else if (kind == RenderVisualizerKind::Capsule) {
         (void)world.With<CapsuleComponent>(component, [&](CapsuleComponent& capsule) noexcept {
-            uint32 color = 0;
-            float thickness = 0.0f;
-            if (!common(capsule, color, thickness)) {
+            if (!capsule.IsVisible()) {
                 return;
             }
 
             const Mat4d matrix = capsule.WorldMatrix();
-            const Vec3d x = VisualizerUnitAxis(matrix, 0);
-            const Vec3d y = VisualizerUnitAxis(matrix, 1);
-            const Vec3d z = VisualizerUnitAxis(matrix, 2);
-            const Vec3d origin = matrix.TransformPoint(Vec3d());
-            const double scaledRadius = capsule.ScaledCapsuleRadius();
-            const int32 sides = VisualizerShapeSides(scaledRadius);
-            // UE DrawWireCapsule: 단위 축이라 반경·반 높이는 그대로, 반경은 반 높이로 자르고 원기둥
-            // 반 높이 = 반 높이 − 반경이다.
-            double halfHeight = capsule.ScaledCapsuleHalfHeight();
-            const double radius = math::Clamp(scaledRadius, 0.0, halfHeight);
-            halfHeight = math::Max(0.0, halfHeight - radius);
-            const Vec3d top = origin + z * halfHeight;
-            const Vec3d bottom = origin - z * halfHeight;
-            const double half = math::Pi<double>;
-            VisualizerArc(out, top, x, y, radius, sides, math::TwoPi<double>, color, thickness, ok);
-            VisualizerArc(out, bottom, x, y, radius, sides, math::TwoPi<double>, color, thickness,
-                          ok);
-            VisualizerArc(out, top, y, z, radius, sides / 2, half, color, thickness, ok);
-            VisualizerArc(out, top, x, z, radius, sides / 2, half, color, thickness, ok);
-            VisualizerArc(out, bottom, y, -z, radius, sides / 2, half, color, thickness, ok);
-            VisualizerArc(out, bottom, x, -z, radius, sides / 2, half, color, thickness, ok);
-            const double step = math::TwoPi<double> / VisualizerCapsuleCylinderLines;
-            Vec3d last = origin + x * radius;
-            for (int32 line = 0; line < VisualizerCapsuleCylinderLines; ++line) {
-                const double angle = step * (line + 1);
-                const Vec3d vertex =
-                    origin + (x * math::Cos(angle) + y * math::Sin(angle)) * radius;
-                ok = ok && out.TryPushBack(render::RenderSimpleLine{last - z * halfHeight,
-                                                                    last + z * halfHeight, color,
-                                                                    thickness})
-                               .IsOk();
-                last = vertex;
-            }
+            const ShapeAxes axes{VisualizerUnitAxis(matrix, 0), VisualizerUnitAxis(matrix, 1),
+                                 VisualizerUnitAxis(matrix, 2)};
+            out.AddCapsule(matrix.TransformPoint(Vec3d()), axes, capsule.ScaledCapsuleRadius(),
+                           capsule.ScaledCapsuleHalfHeight(), colorOf(capsule),
+                           capsule.LineThickness());
         });
     }
+}
 
-    return ok ? Result<void>::Success() : Result<void>::Failure(ErrorCode::OutOfMemory);
+// 모은 선을 렌더 장면의 선으로 옮긴다. 오류: 할당 실패.
+Result<void> VisualizerMoveLines(const ShapeLineList& lines,
+                                 Array<render::RenderSimpleLine>& out) noexcept {
+    if (lines.HasFailed()) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const ShapeLine& line : lines.Lines()) {
+        const render::RenderSimpleLine moved{line.start, line.end, VisualizerPacked(line.color),
+                                             line.thickness};
+        if (auto pushed = out.TryPushBack(moved); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -643,9 +567,11 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
         } else if (visualizer.kind == RenderVisualizerKind::Box ||
                    visualizer.kind == RenderVisualizerKind::Sphere ||
                    visualizer.kind == RenderVisualizerKind::Capsule) {
-            result = VisualizerAppendShape(*world_, visualizer.component, visualizer.kind,
-                                           EditorSelectionOf(visualizer.component), selectionColors,
-                                           visualizerLines_);
+            visualizerShapeLines_.Clear();
+            VisualizerAppendShape(*world_, visualizer.component, visualizer.kind,
+                                  EditorSelectionOf(visualizer.component), selectionColors,
+                                  visualizerShapeLines_);
+            result = VisualizerMoveLines(visualizerShapeLines_, visualizerLines_);
         } else if (visualizer.kind == RenderVisualizerKind::Billboard) {
             (void)world_->With<BillboardComponent>(
                 visualizer.component, [&](BillboardComponent& billboard) noexcept {
@@ -721,6 +647,22 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
         for (usize index = firstSprite; index < visualizerSprites_.Size(); ++index) {
             visualizerSprites_[index].hitProxy = id;
         }
+
+#if ROCKS_WITH_EDITOR_DATA
+        // 고른 컴포넌트의 선이다(Docs/Design/AudioSystem 3.63.13절). id를 매긴 뒤에 넣는다: 큰
+        // 모양의 선이 뒤에 있는 물체의 클릭을 가로채면 안 된다.
+        if (result && visualizer.kind == RenderVisualizerKind::EditorSprite &&
+            EditorSelectionOf(visualizer.component) != EditorSelectionMark::None) {
+            visualizerShapeLines_.Clear();
+            (void)world_->With<SceneComponent>(
+                visualizer.component, [&](SceneComponent& component) noexcept {
+                    if (component.IsVisible()) {
+                        component.AppendEditorSelectionLines(visualizerShapeLines_);
+                    }
+                });
+            result = VisualizerMoveLines(visualizerShapeLines_, visualizerLines_);
+        }
+#endif
     }
 
     return result;

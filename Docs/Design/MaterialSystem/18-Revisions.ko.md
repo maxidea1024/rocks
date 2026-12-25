@@ -4,6 +4,10 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 175 | 2026-12-25 | 5.6.1절: 교환이 고전 루트를 결과 노드 고전 핀에 바로 잇는 것(UnrealExchange UX11)을 반영했다. 연결 없는 Tangent 핀은 world 공간에서도 핀 값 (1, 0, 0)임을 UE 근거와 함께 적고 시험을 더했다(동작은 그대로) |
+| 174 | 2026-12-24 | 12.8절(개정 172 리뷰): 쿠킹 설정 키에 번역 너겟 버전을 넣는다. 전에는 번역 키에만 있어, 번역 규칙이 바뀌고 너겟 버전을 올려도 원본이 같은 머티리얼 패키지는 다시 쿠킹되지 않았다 |
+| 173 | 2026-12-24 | 6.9절 "입자 공급 함수"·16절 MRD20: 입자가 아닌 메시의 SphericalParticleOpacity. 문맥 값 표에 대체 함수(`substituteDefine`·`substituteName`)를 두고, 생성 표 `MaterialContext.rsh`는 입자 공급이 꺼지고 `MATERIAL_PASS_HAS_OBJECT_SPHERE`가 켜진 pass에서 `MaterialPassSphericalObjectOpacity`를 부른다. 표시를 정의하는 메시 pass는 렌더러 FU13이 넣는다 |
+| 172 | 2026-12-24 | 5.6.1절(Strata 요청): 굴절 사용 여부는 저장한 `usesDistortion`이 아니라 `refractionMethod != None`으로 정한다(UE `Material.cpp:5392`). 에디터에서 굴절 방식을 고른 반투명 머티리얼의 Refraction 핀과 Unlit·non-directional 반투명의 Normal 핀이 활성이 된다. `UsesDistortion`·`IsMaterialOutputPinActive` 변경, 번역 너겟 버전 올림. `usesDistortion` 필드 삭제는 이 필드를 쓰는 다른 작업이 병합된 뒤 한다. 편집기의 shading model 집합은 늘 문서에서 모은다고 고침. 161–170은 Renderer 몫, 171은 Terrain 몫 |
 | 171 | 2026-12-23 | 6장: 맞춤 UV로 넘기는 채널 수는 픽셀 결과에서 닿는 TexCoord만 세어 정한다. 내리는 동안 읽은 것을 모두 세면 `BreakAttributes`가 모든 출력을 내리므로 쓰지 않는 UV까지 여덟 채널을 보간했다. 번역 너겟 값 6. |
 | 167 | 2026-12-23 | responsive AA(Renderer 53.8절 FU8): 셰이더 특성에 `responsiveAntialiasing`(판 17)을 더했다. 반투명만 값이 있고 셰이더는 바뀌지 않는다 |
 | 166 | 2026-12-23 | 재질의 하늘 값(Renderer 53.6절 FU6): 메시 재질 pass가 문맥 기능 `SKY`와 `LIGHT`를 공급한다. 광원 값은 모든 메시 pass, LUT와 cubemap 값은 색을 내는 pass만이다. `PerInstanceFadeAmount`와 구간 fade의 공급 없는 기본값을 1로 고쳤다(UE와 같다). 하늘 재질에만 생성 정의 `MATERIAL_IS_SKY`를 더했다 |

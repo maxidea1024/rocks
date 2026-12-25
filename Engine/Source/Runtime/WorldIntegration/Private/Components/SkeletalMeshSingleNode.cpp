@@ -1,6 +1,5 @@
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
-#include <Animation/ClipSource.h>
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
 #include <AnimationRuntime/ClipBindingWarning.h>
@@ -26,6 +25,8 @@
 #include <WorldIntegration/Components/SkinCacheUsage.generated.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
+
+#include "SkeletalMeshAnimationCompositions.h"
 
 namespace rocks {
 
@@ -91,8 +92,8 @@ ReadSharedAnimationClip(const ComponentAssetReady& ready) noexcept {
             return;
         }
 
-        if (auto read = ReadAnimationClipShared(*clipValue.Value(), *skeletonValue.Value(),
-                                                *packageValue.Value(), *made.Value());
+        if (auto read = ReadAnimationClipData(*clipValue.Value(), *skeletonValue.Value(),
+                                              *packageValue.Value(), *made.Value());
             !read) {
             error = read.Error();
         }
@@ -115,53 +116,6 @@ ReadSharedAnimationClip(const ComponentAssetReady& ready) noexcept {
 }
 
 } // namespace
-
-Result<void> ReadAnimationClipShared(const AnimationClip& clip, const Skeleton& skeleton,
-                                     const Package& package, AnimationClipShared& out) noexcept {
-    if (auto validated = ValidateCookedAnimationClip(clip, package, skeleton, out.playback);
-        !validated) {
-        return validated;
-    }
-
-    if (auto copied = out.events.TryAppend(clip.events.View()); !copied) {
-        return copied;
-    }
-
-    if (auto copied = out.skeletonReference.TryAppend(skeleton.bones.referencePose.View());
-        !copied) {
-        return copied;
-    }
-
-    // 클립 retargetSource 이름의 pose만 둔다(binding이 이름으로 찾는다 — 없으면 binding 경고).
-    if (!clip.retargetSource.IsNone()) {
-        for (const NamedReferencePose& named : skeleton.retargetSources) {
-            if (named.name != clip.retargetSource) {
-                continue;
-            }
-
-            NamedReferencePose copy(out.retargetSources.GetAllocator());
-            copy.name = named.name;
-            if (auto copied = copy.pose.TryAppend(named.pose.View()); !copied) {
-                return copied;
-            }
-
-            if (auto pushed = out.retargetSources.TryPushBack(Move(copy)); !pushed) {
-                return pushed;
-            }
-
-            break;
-        }
-    }
-
-    out.playLength = static_cast<float>(out.playback.Length());
-    out.rateScale = clip.rateScale;
-    out.interpolation = clip.interpolation;
-    out.rootMotion = clip.rootMotion;
-    out.additive = clip.additive.type != AdditiveType::None;
-    out.skeleton = skeleton.Id();
-    out.retargetSource = clip.retargetSource;
-    return Result<void>::Success();
-}
 
 void SkeletalMeshComponent::SetAnimationMode(rocks::AnimationMode mode) noexcept {
     if (!enableAnimation_) {
@@ -249,11 +203,22 @@ Result<void> SkeletalMeshComponent::OnRegister() noexcept {
 void SkeletalMeshComponent::OnUnregister() noexcept {
     // UE OnUnregister → UninitializeAnimation(AnimInstance.cpp:481–503): 활성 구간마다 끝을 낸다.
     // World 철거 중(TearingDown·Destroyed)에는 처리기를 부르지 않고 비운다(Rocks).
+    const bool tearingDown = !HasWorld() || GetWorld().State() == WorldState::TearingDown ||
+                             GetWorld().State() == WorldState::Destroyed;
     if (singleNodeActive_) {
-        const bool tearingDown = !HasWorld() || GetWorld().State() == WorldState::TearingDown ||
-                                 GetWorld().State() == WorldState::Destroyed;
-        StopSingleNode(!tearingDown);
+        // 곧 메시까지 놓으므로 컴포지션을 다시 평가하지 않는다.
+        StopSingleNode(!tearingDown, false);
     }
+
+    if (animationCompositions_) {
+        animationCompositions_->Reset(*this, tearingDown);
+        animationCompositions_->ReleaseEntries(*this);
+    }
+
+    // 이동이 앞서 진행한 시간과 갖고 있던 움직임은 다시 등록한 뒤에 쓰지 않는다.
+    animationAdvance_ = SkeletalMeshAnimationAdvance{};
+    keptRootMotion_.Reset();
+    tickAdvancedFrame_ = NoTickFrame;
 
     ReleaseBodyOverrides();
     // 천 인스턴스는 기반 해제 전에 지운다(UE SMC:1105–1106).
@@ -262,6 +227,14 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
 }
 
 void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
+    // 옛 메시에 연결된 재생을 먼저 끝낸다. 아래의 pose 평가가 새 메시로 돈다.
+    if (animationCompositions_) {
+        animationCompositions_->OnMeshChanged();
+    }
+
+    // 앞 메시의 pose와 커브는 새 메시에 맞지 않는다.
+    clipLocalShown_ = false;
+    clipCurves_.Clear();
     RebuildClipBinding();
     // per-poly 대체 재질(슬롯 0)이 새 메시 값을 따른다(곧 물리 상태를 다시 만든다 — PhysicsModule
     // 9.9.1절 PH9e2b2). 새 메시의 원천 없음은 다시 알린다(이유가 다를 수 있다).
@@ -349,6 +322,11 @@ void SkeletalMeshComponent::OnSkinnedAssetReferenceChanged() noexcept {
         StopSingleNode(true);
         StartSingleNode();
     }
+
+    // UE는 메시를 바꾸면 애니메이션 인스턴스를 새로 만들며 AnimMontage를 끝낸다.
+    if (animationCompositions_) {
+        animationCompositions_->Reset(*this, false);
+    }
 }
 
 void SkeletalMeshComponent::StartSingleNode() noexcept {
@@ -370,7 +348,7 @@ void SkeletalMeshComponent::StartSingleNode() noexcept {
     RequestClipLoad();
 }
 
-void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded) noexcept {
+void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded, bool keepsCompositions) noexcept {
     // UE ClearAnimScriptInstance → UninitializeAnimation → EndNotifyStates(사본을 놓기 전). 끝나는
     // 인스턴스에 Ended 처리기가 한 변경(클립 바꿈)은 이어서 버린다.
     const uint32 serial = clipChangeSerial_;
@@ -387,13 +365,19 @@ void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded) noexcept {
     ReleaseClipLoad();
     loadedClip_.Reset();
     hasClipBinding_ = false;
-    clipCurves_.Clear();
     clipTime_ = 0.0f;
     clipPlaying_ = false;
     // 빈 경로라 할당하지 않아 실패하지 않는다.
     (void)currentClip_.TryAssign(AssetId{}, StringView{});
-    // 그래프 모드(뒤 단계)는 참조 pose다(38.10절).
-    RestoreReferencePose();
+    // 그래프 모드(뒤 단계)는 참조 pose다(38.10절). 진행 중인 컴포지션과 관성 블렌드는 참조 pose
+    // 위에 이어진다.
+    if (keepsCompositions && animationCompositions_ && animationCompositions_->AffectsPose() &&
+        enableAnimation_ && !noSkeletonUpdate_ && LeaderPoseComponent().IsNull()) {
+        EvaluateAnimationPose();
+    } else {
+        clipCurves_.Clear();
+        RestoreReferencePose();
+    }
 }
 
 void SkeletalMeshComponent::RequestClipLoad() noexcept {
@@ -444,14 +428,13 @@ void SkeletalMeshComponent::ReleaseClipLoad() noexcept {
 void SkeletalMeshComponent::RebuildClipBinding() noexcept {
     hasClipBinding_ = false;
     clipRequiredLod_ = NoClipRequiredLod;
-    clipCurves_.Clear();
     const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
     if (mesh == nullptr || !loadedClip_) {
         return;
     }
 
     const AnimationClipShared& clip = *loadedClip_;
-    if (clip.additive) {
+    if (clip.additiveType != AdditiveType::None) {
         // UE SetAnimationAsset Warning — cooked 단일 노드는 가산 클립을 참조 pose로 둔다.
         Log::Warning(LogSkeletalMeshSingleNode,
                      "Animation {Asset} is additive; single-node playback shows the reference pose",
@@ -484,15 +467,10 @@ void SkeletalMeshComponent::RebuildClipBinding() noexcept {
                      ClipBindingWarningName(warning.kind), warning.index);
     }
 
-    // 평가 버퍼: local은 기준 local로 시작한다(평가 목록 밖 칸 — 3.5절 칸 계약), 모든 본 목록,
-    // 커브 값 칸과 커브 묶음 용량(프레임마다 할당하지 않게).
-    const PoseSkeleton& bones = mesh->bones;
-    const Span<const Transform3f> reference = bones.ReferenceLocal();
-    clipLocal_.Clear();
-    clipAllBones_.Clear();
+    // 커브 값 칸과 커브 묶음 용량을 미리 잡는다(프레임마다 할당하지 않게). pose 버퍼는 평가할 때
+    // 메시에 맞춘다(EnsureClipRequiredBones).
     clipCurveValues_.Clear();
-    if (!clipLocal_.TryAppend(reference) || !clipAllBones_.TryResize(bones.BoneCount()) ||
-        !clipCurveValues_.TryResize(clip.playback.curves.Size()) ||
+    if (!clipCurveValues_.TryResize(clip.playback.curves.Size()) ||
         !clipCurves_.TryReserve(static_cast<uint32>(clip.playback.curves.Size()))) {
         Log::Warning(LogSkeletalMeshSingleNode,
                      "Animation {Asset} evaluation buffers could not be allocated",
@@ -500,16 +478,12 @@ void SkeletalMeshComponent::RebuildClipBinding() noexcept {
         return;
     }
 
-    for (uint32 bone = 0; bone < bones.BoneCount(); ++bone) {
-        clipAllBones_[bone] = static_cast<uint16>(bone);
-    }
-
     hasClipBinding_ = true;
     // UE InitAnim(:1199–1219): bTickAnimationOnSkeletalMeshInit(기본 참)이면 바로 진행 0으로
     // 평가한다. useRefPoseOnInitAnim이면 참조 pose로 두고 다음 Tick부터 평가한다.
     if (singleNodeActive_ && enableAnimation_ && !useRefPoseOnInitAnim_ &&
         LeaderPoseComponent().IsNull()) {
-        EvaluateSingleNodePose();
+        EvaluateAnimationPose();
     }
 }
 

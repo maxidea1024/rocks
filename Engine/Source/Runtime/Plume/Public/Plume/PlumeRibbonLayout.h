@@ -37,7 +37,8 @@ public:
     // 때만, 이전 자리는 정밀 motion vector일 때만 채운다(PrevRibbonFacing은 facingMode와 무관).
     // 잇기 순서· 리본 번호 열도 푼다(PUD219). 다시 부르면 앞 결과를 지운다.
     //
-    // 오류: OutOfMemory(모든 자리가 비고 목록이 빈 상태로 돌아간다).
+    // 오류: OutOfMemory, 엔진 타입 등록 오류(binding 타입 찾기 — PlumeTypeRegistry::Find). 오류면
+    // 모든 자리가 비고 목록이 빈 상태로 돌아간다.
     Result<void> Build(const PlumeRibbonRendererProperties& ribbon,
                        const PlumeDataSetLayout& particles,
                        const PlumeRendererBindingContext& context, StringView label) noexcept;
@@ -90,6 +91,13 @@ public:
         return parameterBindings_.View();
     }
 
+    // 렌더러 enabled binding이 입자가 아닌 값이면 그 이름·타입이다(slot 0, 이름이 비었으면 없음 —
+    // 입자 binding은 무시, Docs/Design/Plume/10-Renderers/10.16-Pu7cLightGather.ko.md 10.16.5절).
+    // 다음 Build나 이동 전까지만 유효하다.
+    const PlumeRendererParameterBinding& EnabledBinding() const noexcept {
+        return enabledBinding_;
+    }
+
 private:
     void Reset() noexcept;
     Result<void> BuildColumns(const PlumeRibbonRendererProperties& ribbon,
@@ -113,6 +121,7 @@ private:
     uint32 materialParamValidMask_ = 0;
     bool preciseMotionVectors_ = false;
     Array<PlumeRendererParameterBinding> parameterBindings_;
+    PlumeRendererParameterBinding enabledBinding_;
 };
 
 } // namespace rocks

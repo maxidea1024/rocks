@@ -173,10 +173,10 @@
     "MaxWorldPositionOffsetDisplacement": 0,
     "bAlwaysEvaluateWorldPositionOffset": false,
     "StateId": {
-      "A": 1068800340,
-      "B": 1167509592,
-      "C": 770282156,
-      "D": -1197746320
+      "A": 183011621,
+      "B": 1229852108,
+      "C": -593749103,
+      "D": 680589266
     },
     "ReferencedTextureGuids": [],
     "EditorOnlyData": {
@@ -215,16 +215,16 @@
     "ParameterOverviewExpansion": [],
     "AssetImportData": null,
     "LightingGuid": {
-      "A": -1996011891,
-      "B": 1268587481,
-      "C": 344989072,
-      "D": -832501291
+      "A": -49058002,
+      "B": 1325261164,
+      "C": 1798064815,
+      "D": -435350381
     }
   },
   "data": {
     "nodes": [
       {
-        "guid": "f165139c-4b51-04a1-f716-2285a7df1eb8",
+        "guid": "2ffe1ac1-4a05-2dbc-acef-3cae972a10df",
         "name": "MaterialExpressionConstant3Vector_0",
         "class": "MaterialExpressionConstant3Vector",
         "position": [
@@ -296,7 +296,7 @@
         }
       },
       {
-        "guid": "7f70afff-4997-f185-84b7-d3883ad76fc1",
+        "guid": "da84a83c-42cc-c568-41a9-c6ab2f7347c9",
         "name": "MaterialExpressionScalarParameter_0",
         "class": "MaterialExpressionScalarParameter",
         "position": [
@@ -321,10 +321,10 @@
           "PrimitiveDataIndex": 0,
           "ParameterName": "Roughness",
           "ExpressionGUID": {
-            "A": -1411924973,
-            "B": 1142335838,
-            "C": 273459098,
-            "D": -584260576
+            "A": -507468098,
+            "B": 1253033854,
+            "C": -415594109,
+            "D": -1773068796
           },
           "Group": "None",
           "SortPriority": 32,

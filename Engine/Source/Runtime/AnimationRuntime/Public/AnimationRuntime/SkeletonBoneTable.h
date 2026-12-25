@@ -58,8 +58,8 @@ public:
     int32 FindBone(Name name) const noexcept;
 
 private:
-    friend Result<void> BuildSkeletonBoneTable(const Skeleton& skeleton,
-                                               SkeletonBoneTable& out) noexcept;
+    friend ROCKS_ANIMATIONRUNTIME_API Result<void>
+    BuildSkeletonBoneTable(const Skeleton& skeleton, SkeletonBoneTable& out) noexcept;
 
     Array<Name> names_;
     Array<int32> parents_;

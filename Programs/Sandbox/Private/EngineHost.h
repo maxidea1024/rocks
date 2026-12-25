@@ -102,6 +102,9 @@ struct EngineHostOptions {
     // 시험용: 0이 아니면 이 번째 PumpEvents에서 창 client 크기를 시험 크기(1000×600)로 바꾼다
     // (`--resize-at-frame N` — Docs/Design/Renderer 29.8절 RS6c resize 뒤 대조).
     rocks::uint64 resizeAtFrame = 0;
+    // 시험용: 기본 맵의 정육면체 꼭짓점에 디버그 글자를 띄운다(`--debug-text` — Docs/Design/
+    // EngineRuntime 45.10절). 글자는 게임 HUD가 있어야 보인다.
+    bool debugText = false;
     // 시험용 장면 카메라 경로다(`--camera-path` — Docs/Design/Renderer 29.9절 RS6d3).
     screen::ScreenCameraPath cameraPath = screen::ScreenCameraPath::None;
     // 창 모드의 렌더 경로다(Docs/Design/RenderBase 18.5절 1항, `--graphics=`·`--no-render`).

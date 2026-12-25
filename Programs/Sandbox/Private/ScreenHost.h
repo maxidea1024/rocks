@@ -444,9 +444,14 @@ private:
     // 창 크기로 창 표면을 만들어 surface_와 크기를 정한다.
     Result<void> CreateWindowSurface(platform::Window& window) noexcept;
     // 게임 viewport UI와 상태 패널(overlay가 참일 때)의 UI 프레임을 그 프레임 arena에 만든다.
-    Result<ui::UiFramePacket> RecordUi(FrameArena& arena, bool overlay) noexcept;
+    Result<ui::UiFramePacket> RecordUi(FrameArena& arena, bool overlay, GameInstanceClient* client,
+                                       const ScreenView& view) noexcept;
     // 게임 viewport UI를 지금 창 크기로 맞추고 창 대상으로 buffer에 더한다.
-    Result<void> RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept;
+    Result<void> RecordGameViewport(ui::UiDrawBuffer& buffer, GameInstanceClient* client,
+                                    const ScreenView& view) noexcept;
+    // 첫 플레이어의 시점을 view로 정하고 게임 World의 디버그 글자를 게임 viewport에 보인다(없으면
+    // 지운다 — Docs/Design/EngineRuntime 45.3절).
+    void ShowGameDebugTexts(GameInstanceClient* client, const ScreenView& view) noexcept;
     Result<uint32> AppendEntry(StringView name, const InspectorTexture& texture,
                                InspectorEntryState state) noexcept;
 
@@ -524,6 +529,8 @@ private:
     bool overlayWarned_ = false;
     // 게임 viewport UI를 빼고 보낸 프레임의 Warning을 이미 남겼다.
     bool gameViewportWarned_ = false;
+    // 디버그 글자의 실패가 이어지는 동안 한 번만 알린다.
+    bool debugTextsWarned_ = false;
     bool hdrOutputWarned_ = false;
     // 게임 UI 글꼴 갱신 실패의 Warning을 이미 남겼다(성공한 프레임이 오면 되돌린다).
     bool fontsWarned_ = false;
