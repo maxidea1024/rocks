@@ -304,7 +304,7 @@ UE 대응: S/SparseVolumeTexture/SparseVolumeTextureCommon.ush 전체, HLSLMater
 UE 대응: `Ed/`(SparseVolumeTextureFactory.cpp, SparseVolumeTextureOpenVDBUtility.cpp, OpenVDBGridAdapter.h), SparseVolumeTexture.cpp:1278–1465(프레임 더하기), SparseVolumeTextureData.cpp(원본 데이터).
 
 1. **결정: OpenVDB 라이브러리를 들이지 않고 VDB 읽기 코드를 쓴다**(48.3절 D3의 앞 결정을 바꾼다).
-   - UE가 라이브러리에서 쓰는 것은 "grid 목록, active 값 훑기, 배경값, 변환, 이름, active 범위"뿐이다. 이를 위해 OpenVDB·Boost·TBB·Blosc 넷을 들이고, 그 모듈만 C++ 예외와 RTTI를 켜야 하며, 예외가 모듈 경계를 넘지 않게 막아야 한다. UE도 Windows 밖에서는 가져오기를 지원하지 않는다.
+   - UE가 라이브러리에서 쓰는 것은 "grid 목록, active 값 훑기, 배경값, 변환, 이름, active 범위"뿐이다. 이를 위해 OpenVDB·Boost·TBB·Blosc 넷을 들이고, 그 모듈만 C++ 예외와 RTTI를 켜야 하며, 예외가 모듈 경계를 넘지 않게 막아야 한다. UE도 Windows·Linux에서만 가져오기를 지원한다.
    - 파일 형식은 고정돼 있고(5-4-3 트리, 압축 셋) 필요한 압축 풀기(zlib·LZ4)는 Compression 모듈에 있다. 자체 코드면 모든 호스트에서 같은 결과가 나온다.
    - 정확성은 공식 라이브러리(OpenVDB 13.0.0)가 쓴 파일과 그 라이브러리가 읽은 값을 고정 자료로 두고 대조한다. 라이브러리는 고정 자료를 만들 때만 쓰고 저장소에 넣지 않는다.
 2. **단계.**
@@ -318,12 +318,12 @@ UE 대응: `Ed/`(SparseVolumeTextureFactory.cpp, SparseVolumeTextureOpenVDBUtili
    | SVT5e | 가져오기 옵션 창(Strata와 나눔), 번호를 뺀 에셋 이름 |
 
 3. **SVT5a `VdbCodec`**(Developer, Core·Compression만 의존).
-   - `VdbFile::Open(allocator, bytes)`: 머리(magic·판·grid offset 있음·uuid)·파일 메타데이터·grid 목록을 읽는다. byte는 빌린다. 판 222–225를 받는다. 222 미만은 Unsupported다(라이브러리도 거부한다). 225보다 새로우면 읽고 `IsNewerVersion()`이 참이다(라이브러리는 경고만 한다).
-   - `VdbGridInfo`: `name`·`valueType`(Half·Float·Double)·`componentCount`(1–4)·`background`(성분마다 float)·`supported`. 이름이 아닌 고유 이름의 꼬리(`\x1e`+번호)는 뗀다. 트리가 5-4-3이 아니거나 값 타입이 셋 밖(bool·정수·문자열·점)이거나 변환이 절두체면 `supported`가 거짓이다. 목록에는 남고 읽기는 Unsupported다.
-   - `ReadGrid(index, VdbGrid& out)`: `transform`(행렬 4×4 double — 행 벡터 규칙, UE와 같은 순서), active leaf(원점·512 bit mask·성분마다 float 값), active tile(원점·변 길이·값), active 범위 [min, max). 값은 모두 float로 바꾼다(UE `GetOpenVDBValueComponent`). `ReadBounds(index)`는 값을 풀지 않고 mask로 범위만 낸다.
-   - 압축: 없음·ZIP·Blosc(LZ4·LZ4HC, shuffle 있음·없음, 저장 그대로)와 ACTIVE_MASK 메타데이터 일곱. half로 저장한 float·double·벡터. 다른 Blosc codec은 Unsupported다(라이브러리는 LZ4만 쓴다).
+   - `VdbFile::Open(allocator, bytes)`: 헤더(magic·판·grid offset 있음·uuid)·파일 메타데이터·grid 목록을 읽는다. byte는 빌린다. 판 222–225를 받는다. 222 미만은 Unsupported다(라이브러리도 거부한다). 225보다 새로우면 읽고 `IsNewerVersion()`이 참이다(라이브러리는 경고만 한다).
+   - `VdbGridInfo`: `name`·`typeName`·`valueType`(Half·Float·Double)·`componentCount`(1–4)·`background`(성분마다 float)·`transform`(행렬 4×4 double — 행 벡터 규칙, UE와 같은 순서)·`supported`. grid는 파일에 4096개까지 받는다(넘으면 CapacityExceeded). 이름이 아닌 고유 이름의 꼬리(`\x1e`+번호)는 뗀다. 트리가 5-4-3이 아니거나 값 타입이 셋 밖(bool·정수·문자열·점)이거나 변환이 절두체이거나 트리의 버퍼가 하나가 아니거나 모르는 압축 bit가 있으면 `supported`가 거짓이다. 목록에는 남고 읽기는 Unsupported다. UE는 절두체 변환을 선형 근사(`getAffineMap`)로 조용히 들여 오는데, 모양이 틀린 볼륨이 되므로 받지 않는다.
+   - `ReadGrid(index, VdbGrid& out)`: active leaf(원점·512 bit mask), active voxel의 값(leaf마다 voxel 번호 순서로 이어짐), active tile(원점·변 길이 8·128·4096·값), active 범위 [min, max). 비활성 voxel에 저장된 값은 주지 않고 건너뛴다(표본에 쓰이지 않는다). active tile이 없는 안쪽 노드의 값은 압축을 풀지 않는다. 값은 모두 float로 바꾼다(UE `GetOpenVDBValueComponent`). `ReadBounds(index)`는 값을 풀지 않고 mask로 범위만 낸다.
+   - 압축: 없음·ZIP·Blosc(LZ4·LZ4HC, shuffle 있음·없음, 저장 그대로)와 ACTIVE_MASK 메타데이터 일곱. 압축해도 줄지 않은 덩어리는 크기를 음수로 적고 원본을 그대로 담는다(라이브러리의 ZIP·Blosc 공통 — 뒤집은 크기가 기대 크기와 다르면 CorruptData). Blosc 블록은 typesize가 16 이하이고 블록이 typesize × 128 이상이며 "나누지 않음" 표시가 없고 끝의 모자란 블록이 아니면 typesize 개 조각으로 나뉜다(c-blosc 1.x). 라이브러리는 typesize 4·블록 하나로만 쓰지만 다른 도구의 파일을 위해 모두 받는다. half로 저장한 float·double·벡터. 다른 Blosc codec은 Unsupported다(라이브러리는 LZ4만 쓴다).
    - 인스턴스 grid(다른 grid의 트리를 같이 쓴다)는 부모의 트리와 자기 변환으로 읽는다. grid offset이 없는 파일(스트림으로 쓴 것)은 앞에서부터 차례로 읽으므로, 읽을 grid 앞에 지원하지 않는 grid가 있으면 건너뛸 수 없어 그 뒤는 Unsupported다.
-   - 손상: 범위 밖 offset·음수 크기·남은 byte보다 큰 수·풀린 크기 불일치·두 번 적힌 value mask의 차이·정렬 안 된 원점·겹치는 child는 CorruptData다. 할당은 남은 파일 byte가 뒷받침하는 만큼만 한다.
+   - 손상(CorruptData): 범위 밖 offset, 남은 byte로 담을 수 없는 개수, 풀린 크기 불일치, 두 번 적힌 value mask의 차이, 4096 배수가 아닌 root 원점, 같은 자리를 두 번 채운 tile·child, 오름차순이 아닌 root child(라이브러리는 topology를 파일 순서로, 값을 원점 순서로 읽으므로 값이 엇갈린다). 좌표가 int32 끝에 닿으면 CapacityExceeded다. 개수로 잡는 메모리는 남은 파일 byte로 먼저 확인하고, 압축을 푸는 메모리는 노드 하나(최대 1 MiB)다. 따라서 결과 크기는 파일에 적힌 mask 수에 비례한다.
 4. **원본 데이터**(Texture 모듈, EditorOnly).
    - `SparseVolumeTextureSourceFrame`: `aabbMin`·`aabbMax`(볼륨 기준 voxel), `transform`(Transform3d), `bulk`(BulkDataRef). 형식·fallback은 에셋 값(`formatA`·`formatB`·`fallbackA`·`fallbackB`)을 같이 쓴다(UE도 모든 프레임이 같아야 한다).
    - `SparseVolumeTexture::sourceFrames`(EditorOnly 배열). `frames`는 쿠킹만 채우고 에디터 패키지에서는 비어 있다(텍스처의 플랫폼 데이터와 같다).
@@ -356,7 +356,7 @@ UE 대응: `Ed/`(SparseVolumeTextureFactory.cpp, SparseVolumeTextureOpenVDBUtili
 8. **가져오기 창**(SVT5e). UE 창(`SOpenVDBImportWindow`)은 파일 이름, grid 목록, 속성마다 형식과 성분 네 칸의 소스 고르기, 시퀀스 확인란이다. Rocks에는 아직 임포트 옵션 창이 없다(Rocks Strata 23.7절). 옵션 struct를 Inspector로 고치는 공용 창을 만들고, 고를 값은 `Inspect`가 준다(`AssetImportInspection`에 옵션 칸별 후보·기본값을 더한다). 공용 창은 Strata와 몫을 정한 뒤 세부를 덧붙인다. 그전에는 자동 배정으로 가져오고, 명령 도구(`asset-import --attributesA.x=…`)가 옵션을 받는다.
    - 시퀀스 에셋의 이름은 파일 이름에서 끝 번호와 그 앞의 `_`·쓸 수 없는 글자를 뺀 것이다(UE `GetVDBSequenceBaseFileName`). Asset Browser가 이름을 정하는 자리(23.4절 2)에 더한다.
 9. **시험.**
-   - SVT5a: 공식 라이브러리로 만든 고정 자료(압축 넷 × mask 압축 켬·끔, half·float·double × 1·3 성분, half로 저장, 메타데이터 일곱이 모두 나오는 값 배치, active tile 두 단계, 음수 좌표, 배경값 0 아님, 인스턴스, 이름 겹침·없음, 변환 종류마다, grid offset 없는 스트림, 지원하지 않는 grid 섞임)를 라이브러리가 읽은 값과 voxel마다 대조한다. 판 번호 222·223·224·226. 자르기와 byte 바꾸기로 손상을 넣어도 오류로 끝나고 메모리를 넘지 않는다.
+   - SVT5a: 공식 라이브러리로 만든 고정 자료(`Tools/VdbGolden` — 압축 셋 × mask 압축 켬·끔, 값 타입 아홉, half로 저장, 메타데이터 일곱이 모두 나오는 값 배치, active tile 세 단계, 음수 좌표, 배경값 0 아님, 인스턴스, 이름 겹침·없음, 변환 종류마다, grid offset 없는 스트림, 지원하지 않는 grid 섞임, grid 없음)를 라이브러리가 읽은 값과 voxel마다 대조하고 `ReadBounds`가 `ReadGrid`의 범위와 같다. 라이브러리는 225로만 쓰므로 판 222·223·224·226은 판 byte를 바꿔 본다(그 판에 없는 half grid·Blosc가 없는 파일로). Blosc의 여러 블록·조각 나눔은 시험이 직접 만든 frame으로 본다. 규칙마다 하나씩 어긴 작은 파일, 자르기와 byte 바꾸기, 할당 실패마다 오류로 끝나고 메모리를 남기지 않는다.
    - SVT5b: AssetSystem 7.1절 28.
    - SVT5c: 자동 배정(density 있음·없음, 다른 성분 0·3·4·5·9개), 소스 이름 규칙, 형식 표, 원본 부호화 왕복·손상, 정적·시퀀스 임포트 값이 VDB 값과 같음(형식 양자화 뒤), 볼륨 범위·프레임 AABB·변환(회전 포함), 빈 프레임·모두 빈 시퀀스, 재임포트가 설정을 남기고 프레임을 늘리고 줄임, 옵션 오류, 같은 입력 두 번이면 패키지 byte가 같음, 할당 실패마다 기존 에셋 보존.
    - SVT5d: 쿠킹 결과가 빌더 직접 호출과 같음, 너겟 적중·거부·검증, 주소 모드가 키를 바꿈, 상주 상한을 넘는 시퀀스가 넘지 않는 쿠킹과 같은 byte, 쿠킹 뒤 에디터 객체 그대로, 런타임 로드 → `SparseVolumeTextureRenderCache`가 Ready이고 프레임 데이터가 같음. 제품 임포터·처리기 묶음에 등록됨.
