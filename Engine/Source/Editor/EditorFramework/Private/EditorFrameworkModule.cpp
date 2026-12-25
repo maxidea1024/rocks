@@ -1850,17 +1850,9 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
     // Thread lane의 Start는 OnLaneStart를 기다리지 않는다. lane 작업은 차례대로 돌므로 마커 하나를
     // 기다리면 시작 작업이 끝나 있다 — 처리기(UI·장면 렌더러)가 열리지 않았으면 지금 끝낸다(37.10절
     // 1 — 장면 없이 UI만으로 열지 않는다, 원인은 처리기가 Error로 남겼다).
-    // 셰이더 캐시가 빈 첫 실행은 엔진 셰이더를 모두 컴파일하느라 lane 대기 진단 상한을 넘길 수
-    // 있다. 상한을 넘긴 대기는 실패로 보지 않고 시작 작업이 끝날 때까지 다시 기다린다(37.10절 1).
-    uint64 hangReports = lane.Stats().hangReports;
-    Result<void> flushed = renderer.Flush();
-    while (!flushed && lane.Stats().hangReports != hangReports) {
-        hangReports = lane.Stats().hangReports;
-        Log::Warning(LogEditorFramework,
-                     "The render lane is still starting (engine shaders may be compiling for the "
-                     "first time); waiting for it to finish");
-        flushed = renderer.Flush();
-    }
+    // 셰이더 캐시가 빈 첫 실행은 엔진 셰이더를 모두 컴파일하느라 오래 걸린다. lane은 시작 작업이
+    // 끝나기 전의 대기를 실패로 보지 않는다(Docs/Design/RenderBase 5.2절).
+    const Result<void> flushed = renderer.Flush();
 
     EnterStartupStage(args, ShellStartupStage::FirstFrame);
     if (!flushed || !lane.IsReady()) {
