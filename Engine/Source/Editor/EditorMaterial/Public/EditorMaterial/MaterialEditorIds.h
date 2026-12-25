@@ -19,6 +19,7 @@ inline constexpr StringView MaterialEditorPaletteTab = "MaterialEditor.Palette";
 inline constexpr StringView MaterialEditorFindResultsTab = "MaterialEditor.FindResults";
 inline constexpr StringView MaterialEditorStatsTab = "MaterialEditor.Stats";
 inline constexpr StringView MaterialEditorHlslCodeTab = "MaterialEditor.HlslCode";
+inline constexpr StringView MaterialEditorPlatformStatsTab = "MaterialEditor.PlatformStats";
 inline constexpr StringView MaterialEditorPreviewSceneTab = "MaterialEditor.PreviewScene";
 inline constexpr StringView MaterialEditorParametersTab = "MaterialEditor.Parameters";
 inline constexpr StringView MaterialEditorCustomPrimitiveDataTab =
@@ -103,6 +104,8 @@ inline constexpr Guid MaterialEditorTierSm5Command{MaterialEditorCommandDomain, 
 inline constexpr Guid MaterialEditorTierSm6Command{MaterialEditorCommandDomain, 42};
 // 정적 스위치의 값이 고르지 않는 쪽의 노드도 흐리게 할지다(토글 — UE Hide Disabled).
 inline constexpr Guid MaterialEditorHideDisabledCommand{MaterialEditorCommandDomain, 43};
+// Platform Stats 탭을 열고 닫는다(14.6절 — UE TogglePlatformStats). 탭이 열려 있으면 체크다.
+inline constexpr Guid MaterialEditorPlatformStatsCommand{MaterialEditorCommandDomain, 44};
 
 // 키로 노드를 만드는 명령 셋이다(9.2절 MEN4 — UE FMaterialEditorSpawnNodeCommands, 부모 없음). 키를
 // 누른 채 그래프를 클릭하면 노드가 생긴다. 명령은 어느 목록에도 매핑하지 않는다. 단축키 표에서

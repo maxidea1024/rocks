@@ -5,6 +5,7 @@
 #include <HostConfig/HostSettings.h>
 #include <MaterialCook/MaterialCookFormats.h>
 #include <Platform/File.h>
+#include <ShaderCompiler/CurrentShaderHost.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompilerCommon/ShaderFormatDefinition.h>
 #include <TargetProfiles/TargetProfile.h>
@@ -48,8 +49,13 @@ bool CollectFormat(const platform::DirectoryEntry& entry, void* context) noexcep
 } // namespace
 
 Result<void> LoadMaterialCookFormats(Allocator& allocator,
-                                     Array<shader::ShaderFormatFacts>& out) noexcept {
+                                     Array<shader::ShaderFormatFacts>& out,
+                                     Array<String>* compilable) noexcept {
     out.Clear();
+    if (compilable != nullptr) {
+        compilable->Clear();
+    }
+
     char engine[FormatPathBytes] = {};
     auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine)));
     if (!found) {
@@ -102,6 +108,22 @@ Result<void> LoadMaterialCookFormats(Allocator& allocator,
         if (auto pushed = out.TryPushBack(shader::MakeShaderFormatFacts(snapshot.definition));
             !pushed) {
             return pushed;
+        }
+
+        const shader::ShaderFormatDefinition& definition = snapshot.definition;
+        if (compilable == nullptr || definition.state != shader::ShaderFormatState::Supported ||
+            !definition.CanProduceOn(shader::CurrentShaderHost())) {
+            continue;
+        }
+
+        String named(compilable->GetAllocator());
+        Result<void> kept = named.TryAssign(id.View());
+        if (kept) {
+            kept = compilable->TryPushBack(Move(named));
+        }
+
+        if (!kept) {
+            return kept;
         }
     }
 

@@ -12,6 +12,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorMaterial/MaterialEditorSettings.generated.h>
 #include <EditorMaterial/MaterialFavoriteSettings.generated.h>
+#include <EditorMaterial/MaterialPlatformStatsSettings.generated.h>
 #include <EditorShellApi/EditorShell.h>
 #include <EditorViewport/EditorViewportModuleApi.h>
 #include <Inspector/InspectorModuleApi.h>
@@ -29,10 +30,16 @@ namespace {
 // 세션도 닫는다). 셸 뒤에 싣는 에디터 기능 모듈이다(Inspector·GraphView 뒤 — StrataFeatureModules).
 class EditorMaterialModule final : public ModuleImplementation {
 public:
-    // 머티리얼 편집기 사용자 설정(Editor branch MaterialEditor·MaterialFavorites 절)을 등록한다.
+    // 머티리얼 편집기 사용자 설정(Editor branch MaterialEditor·MaterialFavorites·
+    // MaterialPlatformStats 절)을 등록한다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
-        const Result<void> registered = context.RegisterSettings<MaterialEditorSettings>();
-        return registered ? context.RegisterSettings<MaterialFavoriteSettings>() : registered;
+        Result<void> registered = context.RegisterSettings<MaterialEditorSettings>();
+        if (registered) {
+            registered = context.RegisterSettings<MaterialFavoriteSettings>();
+        }
+
+        return registered ? context.RegisterSettings<MaterialPlatformStatsSettings>()
+                          : Move(registered);
     }
 
     EditorMaterialModule() noexcept : registration_(allocator_) {

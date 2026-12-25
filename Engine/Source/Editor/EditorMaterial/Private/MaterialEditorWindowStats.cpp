@@ -17,6 +17,8 @@
 #include "NodeTitles/MaterialAssetTitles.h"
 #include "Overview/MaterialOverviewTab.h"
 #include "Parameters/MaterialParametersTab.h"
+#include "PlatformStats/MaterialPlatformStats.h"
+#include "PlatformStats/MaterialPlatformStatsTab.h"
 #include "Preview/MaterialPreview.h"
 #include "PrimitiveData/MaterialPrimitiveDataTab.h"
 #include "Reroutes/MaterialRerouteTab.h"
@@ -168,6 +170,8 @@ void MaterialEditorWindow::Update() noexcept {
     if (code_) {
         code_->Update(IsShowingCode());
     }
+
+    UpdatePlatformStats();
 }
 
 void MaterialEditorWindow::UpdateDiagnosis() noexcept {
@@ -186,6 +190,7 @@ void MaterialEditorWindow::RefreshDiagnosis() noexcept {
     if (IsDiagnosisStale() || diagnosis_->HasViewChange()) {
         // 실패해도 같은 문서를 프레임마다 다시 하지 않는다.
         diagnosedRevision_ = document_->Revision();
+        ++diagnosisCount_;
         ShowDiagnosis(diagnosis_->Update());
     } else if (HasNewDiagnosisText()) {
         ShowDiagnosis(diagnosis_->UpdateShaderErrors());
@@ -229,7 +234,8 @@ bool MaterialEditorWindow::NeedsFrames() const noexcept {
             overview_->NeedsFrames(CanReadGraph(), IsShowingOverview())) ||
            (reroutes_ && !released_ &&
             reroutes_->NeedsFrames(CanReadGraph(), IsShowingReroutes())) ||
-           (code_ && !released_ && code_->NeedsFrames(IsShowingCode()));
+           (code_ && !released_ && code_->NeedsFrames(IsShowingCode())) ||
+           (!released_ && PlatformStatsNeedFrames());
 }
 
 void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& changed) noexcept {
@@ -320,6 +326,7 @@ bool MaterialEditorWindow::SelfCheckStats(const PanelSelfCheckContext& context) 
 
     expect(capture(MaterialStatsCapture), "the Stats tab can be captured");
     passed = SelfCheckCode(context) && passed;
+    passed = SelfCheckPlatformStats(context) && passed;
     // 탭을 닫고 초점을 캔버스에 둔 채 오류를 만든다. 탭이 스스로 열리고 초점은 남아야 한다.
     ui::Application* app = ui::Application::Find(*canvas_);
     const Optional<GraphPinRef> input = ResultFirstInput();
@@ -473,6 +480,7 @@ bool MaterialEditorWindow::SelfCheckShaderErrors(const PanelSelfCheckContext& co
                    context.capture.Execute(MaterialStatsShaderErrorCapture),
                "the shader error can be captured");
         passed = SelfCheckCodeError(context) && passed;
+        passed = SelfCheckPlatformErrors(context) && passed;
         expect(canvas_->UndoEdit(), "the Custom code change is one undo step");
     }
 

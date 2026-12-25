@@ -118,6 +118,12 @@ constexpr TextLiteral MaterialEditorStatsCommandText =
 constexpr TextLiteral MaterialEditorStatsToolTip =
     Loc("MaterialEditor.Commands.StatsToolTip",
         "Shows or hides the errors and statistics of the current Material");
+constexpr TextLiteral MaterialEditorPlatformStatsCommandText =
+    Loc("MaterialEditor.Commands.PlatformStats", "Platform Stats");
+constexpr TextLiteral MaterialEditorPlatformStatsToolTip =
+    Loc("MaterialEditor.Commands.PlatformStatsToolTip",
+        "Shows or hides the stats and compilation errors of the current Material for multiple "
+        "platforms");
 
 constexpr TextLiteral MaterialEditorApplyText = Loc("MaterialEditor.Commands.Apply", "Apply");
 constexpr TextLiteral MaterialEditorApplyToolTip =
@@ -240,6 +246,8 @@ constexpr MaterialEditorCommandRow MaterialEditorCommandRows[] = {
      MaterialEditorSearchToolTip,
      {.primary = {.key = input::Key::F, .control = true}, .secondary = {}}},
     {MaterialEditorStatsCommand, MaterialEditorStatsCommandText, MaterialEditorStatsToolTip},
+    {MaterialEditorPlatformStatsCommand, MaterialEditorPlatformStatsCommandText,
+     MaterialEditorPlatformStatsToolTip},
     {MaterialEditorApplyCommand, MaterialEditorApplyText, MaterialEditorApplyToolTip},
     {MaterialEditorLivePreviewCommand, MaterialEditorLivePreviewText,
      MaterialEditorLivePreviewToolTip},
@@ -303,6 +311,7 @@ constexpr StringView MaterialEditorAllNodePreviewsEntry = "AllNodePreviews";
 constexpr StringView MaterialEditorHomeEntry = "Home";
 constexpr StringView MaterialEditorAutoArrangeEntry = "AutoArrange";
 constexpr StringView MaterialEditorStatsEntry = "Stats";
+constexpr StringView MaterialEditorPlatformStatsEntry = "PlatformStats";
 constexpr StringView MaterialEditorWiresEntry = "Wires";
 constexpr StringView MaterialEditorCurveWiresEntry = "CurveWires";
 constexpr StringView MaterialEditorLineWiresEntry = "LineWires";
@@ -504,7 +513,8 @@ Result<void> RegisterGraphToolMenus(MenuRegistry& menus, const MenuOwnerToken& t
 } // namespace
 
 MaterialEditorRegistration::MaterialEditorRegistration(Allocator& allocator) noexcept
-    : allocator_(allocator), favorites_(allocator), windows_(allocator) {
+    : allocator_(allocator), favorites_(allocator), platformChoice_(allocator),
+      windows_(allocator) {
 }
 
 MaterialEditorRegistration::~MaterialEditorRegistration() noexcept {
@@ -732,6 +742,7 @@ void MaterialEditorRegistration::Release() noexcept {
     shaders_ = nullptr;
     preferences_.Detach();
     favorites_.Detach();
+    platformChoice_.Detach();
     extensions_ = nullptr;
     commands_ = nullptr;
     notifications_ = nullptr;
@@ -960,6 +971,14 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
     }
 
     if (added) {
+        added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorStatsSection,
+                               MaterialEditorCommandEntry(MaterialEditorPlatformStatsEntry,
+                                                          MaterialEditorPlatformStatsCommand,
+                                                          panel_icons::PlatformStats,
+                                                          ui::MenuCheckKind::Check));
+    }
+
+    if (added) {
         added = menus.RegisterMenu(token, MaterialEditorWiresMenuName);
     }
 
@@ -1055,9 +1074,10 @@ void MaterialEditorRegistration::ReadTargets(ShellHostProfile* host, Targets& ou
 
     TargetProfile profile(allocator_);
     Array<shader::ShaderFormatFacts> formats(allocator_);
+    Array<String> compilable(allocator_);
     uint32 renderPaths = 0;
     // 실패의 까닭은 읽는 쪽이 남긴다.
-    if (!host->Read(profile, formats) || !host->ReadRenderPaths(renderPaths)) {
+    if (!host->Read(profile, formats, &compilable) || !host->ReadRenderPaths(renderPaths)) {
         return;
     }
 
@@ -1070,14 +1090,31 @@ void MaterialEditorRegistration::ReadTargets(ShellHostProfile* host, Targets& ou
                                               profile.shaderSettings, renderPaths);
     }
 
+    // 렌더러가 쓰는 형식이다(셰이더 호스트가 없으면 비었다).
+    char used[shader::MaxShaderFormatIdBytes] = {};
+    if (shaders_ != nullptr) {
+        shaders_->ProjectBundles().CopyFormatId(used);
+    }
+
+    auto platforms = MakeMaterialPlatforms(allocator_, {.formats = formats.View(),
+                                                        .compilable = compilable.View(),
+                                                        .drawnFormat = used,
+                                                        .shaderSettings = &profile.shaderSettings,
+                                                        .renderPaths = renderPaths});
+    if (platforms) {
+        out.platforms = Move(platforms.Value());
+    } else {
+        Log::Error(LogEditorMaterial,
+                   "The platforms of the material platform stats could not be listed ({Error})",
+                   ErrorCodeName(platforms.Error()));
+    }
+
     if (shaders_ == nullptr) {
         return;
     }
 
     // 개발 셰이더 공급자는 렌더러가 쓰는 형식만 컴파일한다. 프로필의 첫 형식과 다를 수
     // 있다(D3D11이나 Vulkan으로 켠 에디터).
-    char used[shader::MaxShaderFormatIdBytes] = {};
-    shaders_->ProjectBundles().CopyFormatId(used);
     const shader::ShaderFormatFacts* drawn = FindMaterialCookFormat(formats.View(), used);
     if (drawn == nullptr) {
         Log::Warning(LogEditorMaterial,
@@ -1111,6 +1148,7 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
     if (args.preview.settings != nullptr) {
         (void)preferences_.Attach(*args.preview.settings, platform::PhysicalFileSystem());
         (void)favorites_.Attach(*args.preview.settings, platform::PhysicalFileSystem());
+        (void)platformChoice_.Attach(*args.preview.settings, platform::PhysicalFileSystem());
     }
 
     auto window = SharedPtr<MaterialEditorWindow>::TryMake(allocator_, allocator_);
@@ -1139,6 +1177,8 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         .bindings = commands_ != nullptr ? &commands_->Bindings() : nullptr,
         .preferences = &preferences_,
         .favorites = &favorites_,
+        .platforms = targets.platforms,
+        .platformChoice = &platformChoice_,
         .viewports = viewports_,
         .openSettings = openSettings_,
         .notifications = notifications_};

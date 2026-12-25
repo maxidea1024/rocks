@@ -85,12 +85,16 @@ class MaterialPaletteFeed;
 class MaterialParameterGroups;
 class MaterialParametersTab;
 class MaterialPinPresenter;
+class MaterialPlatformChoice;
+class MaterialPlatformStats;
+class MaterialPlatformStatsTab;
 class MaterialPreview;
 class MaterialPrimitiveDataTab;
 class MaterialStatsListing;
 struct MaterialApplyErrors;
 struct MaterialDiagnosisChange;
 struct MaterialFlatServices;
+struct MaterialPlatforms;
 class MessageLogListView;
 class PreviewSceneTab;
 class ShellExtensions;
@@ -130,6 +134,10 @@ struct MaterialEditorWindowArgs {
     MaterialEditorPreferences* preferences = nullptr;
     // 창들이 나눠 쓰는 즐겨 찾는 노드다(없으면 Favorites 분류와 그 명령이 없다).
     MaterialNodeFavorites* favorites = nullptr;
+    // Platform Stats가 견주는 형식과 창들이 나눠 쓰는 고르기다(14.6절). 하나라도 없으면 그 탭이
+    // 견주지 못한다고 알린다. platformChoice는 창보다 오래 산다.
+    SharedPtr<const MaterialPlatforms> platforms{};
+    MaterialPlatformChoice* platformChoice = nullptr;
     // 미리보기에서 바꾼 조명을 저장하고 Preview Scene Settings 탭의 내용을 만드는 모듈이다(없으면
     // 바꾼 조명은 그 창에만 남고 탭이 없다).
     EditorViewportModuleApi* viewports = nullptr;
@@ -265,6 +273,11 @@ public:
         return code_.Get();
     }
 
+    // Platform Stats 탭이다(시험·self-test).
+    MaterialPlatformStatsTab* PlatformStats() const noexcept {
+        return platformTab_.Get();
+    }
+
     // Named Reroutes 탭이다(시험·self-test).
     MaterialRerouteTab* Reroutes() const noexcept {
         return reroutes_.Get();
@@ -298,7 +311,7 @@ public:
     bool NeedsDiagnosis() const noexcept;
 
     // 다음 Update가 할 일이 있는가다(진단, 노드 그림, Parameters·Custom Primitive Data·
-    // Nodes Overview·Named Reroutes·HLSL Code 탭).
+    // Nodes Overview·Named Reroutes·HLSL Code·Platform Stats 탭).
     bool NeedsFrames() const noexcept;
 
     // 창 명령 목록이다(편집기 셋 — Home·연결선 Curve·Line·Search, 5.8절 ME1c2 세부 3).
@@ -424,6 +437,20 @@ private:
                               ui::DockManager& area) noexcept;
     void ReleaseCode() noexcept;
     bool IsShowingCode() const noexcept;
+    // Platform Stats 탭과 그 결과를 짓는다(MaterialEditorWindowPlatformStats.cpp). 진단 뒤에
+    // 짓는다.
+    Result<void> BuildPlatformStats(const MaterialEditorWindowArgs& args) noexcept;
+    Result<void> RegisterPlatformStats(const SharedPtr<ui::TextShaper>& shaper,
+                                       ui::DockManager& area) noexcept;
+    void ReleasePlatformStats() noexcept;
+    bool IsShowingPlatformStats() const noexcept;
+    void UpdatePlatformStats() noexcept;
+    bool PlatformStatsNeedFrames() const noexcept;
+    // 고른 형식과 품질이 만드는 열의 수다.
+    usize ChosenPlatformColumns() const noexcept;
+    // 보이는 Platform Stats가 고른 열의 결과를 다 모을 때까지 프레임을 돌린다. 한도를 넘으면
+    // 거짓이다(self-test).
+    bool WaitForPlatformStats(const PanelSelfCheckContext& context) noexcept;
     // 필요하면 그래프를 진단하거나 셰이더 오류를 다시 고른다.
     void UpdateDiagnosis() noexcept;
     // Details가 보이던 노드(detailsNode_)가 사라졌으면 선택으로 돌아간다.
@@ -481,6 +508,11 @@ private:
     bool SelfCheckCode(const PanelSelfCheckContext& context) noexcept;
     // 셰이더 오류가 있을 때 Stats 행의 메뉴가 코드의 그 줄로 가는지 본다. 끝나면 닫는다.
     bool SelfCheckCodeError(const PanelSelfCheckContext& context) noexcept;
+    // Platform Stats self-check다(MaterialEditor 14.6절): 명령으로 열면 고른 열이 모두 채워지고,
+    // Settings 메뉴가 열린다. 끝나면 닫고 고른 것을 되돌린다.
+    bool SelfCheckPlatformStats(const PanelSelfCheckContext& context) noexcept;
+    // 셰이더 오류가 있을 때 표 위에 알리는지 본다. 끝나면 닫는다.
+    bool SelfCheckPlatformErrors(const PanelSelfCheckContext& context) noexcept;
     // Preview Scene Settings self-check다(MaterialEditor 12.5a절): 탭이 닫혀 있고, 툴바의 프로필
     // 메뉴가 여는 길로 Details와 같은 묶음에 열리며, 설정을 고칠 수 있다. 끝나면 닫는다. 실패는
     // Error 로그와 거짓이다.
@@ -585,8 +617,15 @@ private:
     SharedPtr<MessageLogListView> statsView_;
     // HLSL Code 탭이다(diagnosis_를 빌린다 — Release가 진단을 놓기 전에 멈춘다).
     SharedPtr<MaterialCodeTab> code_;
+    // Platform Stats의 결과와 탭이다. 탭이 결과를 빌린다(ReleasePlatformStats가 먼저 멈춘다).
+    UniquePtr<MaterialPlatformStats> platformStats_;
+    SharedPtr<MaterialPlatformStatsTab> platformTab_;
+    // 부르는 쪽의 것이다(Release까지).
+    MaterialPlatformChoice* platformChoice_ = nullptr;
     // 마지막으로 진단한 문서 revision이다(0은 아직 하지 않았다).
     uint64 diagnosedRevision_ = 0;
+    // 그래프를 다시 진단한 횟수다. Platform Stats가 따라간다.
+    uint64 diagnosisCount_ = 0;
     // 마지막 진단이 성공했는지다.
     bool diagnosed_ = false;
     // 노드 그림이다(Release가 캔버스에서 뗀 뒤 멈춘다).

@@ -45,7 +45,7 @@ namespace {
 // 키로 만드는 노드의 수다(9.2절 MEN4의 표).
 constexpr usize RegisteredNodeKeyCount = 21;
 // 편집기 창 명령의 수다(Home·Curve·Line·Search·Stats·Apply·Preview Material).
-constexpr usize MaterialEditorCommandCount = 43;
+constexpr usize MaterialEditorCommandCount = 44;
 
 } // namespace
 
@@ -188,7 +188,7 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
 
     Array<MenuOutlineItem> outline(allocator);
     REQUIRE(menus.Outline(editor::MaterialEditorToolBarName, outline));
-    REQUIRE(outline.Size() == 14);
+    REQUIRE(outline.Size() == 15);
     CHECK(outline[0].kind == MenuOutlineKind::Section);
     CHECK(outline[0].name == editor::MaterialEditorToolsSection);
     CHECK(outline[1].name == "Apply");
@@ -222,6 +222,8 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
     CHECK(outline[12].name == editor::MaterialEditorStatsSection);
     CHECK(outline[13].name == "Stats");
     CHECK(outline[13].entry == MenuEntryKind::Command);
+    CHECK(outline[14].name == "PlatformStats");
+    CHECK(outline[14].entry == MenuEntryKind::Command);
 
     // 도형 콤보 묶음은 미리보기 툴바의 View 앞이다(6.3절 6). View 묶음은 EditorViewport가 나중에
     // 올려도 된다 — 시험이 대신 올린다.

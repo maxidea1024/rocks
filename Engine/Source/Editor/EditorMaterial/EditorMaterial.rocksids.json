@@ -128,6 +128,48 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::editor::MaterialPlatformStatsSettings::epicQuality",
+      "id": "e7406785b2f84080a208b858ea4a9ee8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialPlatformStatsSettings::hiddenFormats",
+      "id": "6e26e8c5b5e44ee492269d3007556e54",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialPlatformStatsSettings::highQuality",
+      "id": "50ab7e1213c0404c99611ac4348818f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialPlatformStatsSettings::lowQuality",
+      "id": "b89377fb4e6c49afa0e901dd2ab9123c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialPlatformStatsSettings::mediumQuality",
+      "id": "19e506ff9c72499e92033dfaa0098c47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialPlatformStatsSettings::shownFormats",
+      "id": "19a152a6017746f4a673360a633cc6d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::editor::MaterialEditorSettings",
       "id": "6a349bf4be3a4029b7a8a0304a394706",
@@ -138,6 +180,13 @@
       "kind": "type",
       "name": "rocks::editor::MaterialFavoriteSettings",
       "id": "b878f7828c0444888f65b9a40115c3d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialPlatformStatsSettings",
+      "id": "6b26d8750fab4dcb978ea9de6e54fb63",
       "aliases": [],
       "retired": false
     },

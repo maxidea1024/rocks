@@ -20,7 +20,7 @@ namespace rocks::shader {
 class ShaderTypeRegistry;
 
 // 칸 하나가 차례로 찾는 셰이더 타입 수의 상한이다.
-inline constexpr usize MaxMaterialShaderSlotTypes = 4;
+inline constexpr usize MaxMaterialShaderSlotTypes = 8;
 
 // 명령 수를 볼 셰이더 하나다. 렌더 경로와 머티리얼 종류마다 쓰는 타입이 다르므로 후보를 차례로
 // 적는다.

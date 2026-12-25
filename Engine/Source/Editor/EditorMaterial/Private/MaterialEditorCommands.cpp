@@ -40,27 +40,27 @@ ui::CommandAction MaterialSearchAction(const MaterialEditorCommandTargets& targe
                 })};
 }
 
-// Stats 탭 토글이다. 다른 탭 뒤에 있어도 열린 탭이므로 닫는다(UE).
-ui::CommandAction MaterialStatsAction(const WeakPtr<ui::DockManager>& docks) noexcept {
-    return {.execute = Delegate<void()>::CreateLambda([docks]() noexcept {
+// 탭 토글이다. 다른 탭 뒤에 있어도 열린 탭이므로 닫는다(UE). tab은 상수 id다.
+ui::CommandAction MaterialTabToggle(const WeakPtr<ui::DockManager>& docks,
+                                    StringView tab) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([docks, tab]() noexcept {
                 const SharedPtr<ui::DockManager> area = docks.Lock();
                 if (!area) {
                     return;
                 }
 
-                const bool open = area->IsOpen(MaterialEditorStatsTab);
-                const Result<void> toggled = open ? area->CloseTab(MaterialEditorStatsTab)
-                                                  : area->OpenTab(MaterialEditorStatsTab);
+                const bool open = area->IsOpen(tab);
+                const Result<void> toggled = open ? area->CloseTab(tab) : area->OpenTab(tab);
                 if (!toggled) {
-                    Log::Error(LogEditorMaterial, "The Stats tab could not be {Action} ({Error})",
+                    Log::Error(LogEditorMaterial, "The tab {Tab} could not be {Action} ({Error})", tab,
                                open ? "closed" : "opened", ErrorCodeName(toggled.Error()));
                 }
             }),
             .canExecute = Delegate<bool()>::CreateLambda(
                 [docks]() noexcept { return static_cast<bool>(docks.Lock()); }),
-            .isChecked = Delegate<bool()>::CreateLambda([docks]() noexcept {
+            .isChecked = Delegate<bool()>::CreateLambda([docks, tab]() noexcept {
                 const SharedPtr<ui::DockManager> area = docks.Lock();
-                return area && area->IsOpen(MaterialEditorStatsTab);
+                return area && area->IsOpen(tab);
             })};
 }
 
@@ -451,7 +451,13 @@ Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
     }
 
     if (mapped) {
-        mapped = list.Map(MaterialEditorStatsCommand, MaterialStatsAction(targets.docks));
+        mapped = list.Map(MaterialEditorStatsCommand,
+                          MaterialTabToggle(targets.docks, MaterialEditorStatsTab));
+    }
+
+    if (mapped) {
+        mapped = list.Map(MaterialEditorPlatformStatsCommand,
+                          MaterialTabToggle(targets.docks, MaterialEditorPlatformStatsTab));
     }
 
     if (mapped) {

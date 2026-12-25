@@ -25,7 +25,7 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [11-Stats](11-Stats.ko.md) | ME5: 편집 중 번역, Stats 탭, 진단과 노드 표지, 통계 줄, 셰이더 컴파일 오류(MES1–MES17) |
 | [12-ApplyAndLiveUpdate](12-ApplyAndLiveUpdate.ko.md) | ME6: Apply·Live Update·닫기 물음, 미리보기 에셋, Preview Scene Settings 탭, 노드 미리보기(MED27–MED52) |
 | [13-GraphToolsAndTabs](13-GraphToolsAndTabs.ko.md) | ME7: Hide Unrelated·Clean Graph, 노드 변환과 메뉴 명령, Parameters·Overview·Custom Primitive Data·Named Reroutes 탭(MED59–MED86) |
-| [14-PlatformStats](14-PlatformStats.ko.md) | ME8: Preview State, HLSL Code 탭, 셰이더 통계와 Platform Stats 탭(MED87–MED96) |
+| [14-PlatformStats](14-PlatformStats.ko.md) | ME8: Preview State, HLSL Code 탭, 셰이더 통계와 Platform Stats 탭(MED87–MED100) |
 
 ## 요약
 
@@ -125,3 +125,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 73 | 2026-12-26 | 14.4절 세부: HLSL Code 탭(MED90)과 셰이더 오류의 줄(MED94), 14.3절 접은 노드의 핀과 연결선 색 |
 | 74 | 2026-12-26 | 14.5절 세부: 셰이더 통계의 요청과 결과(MED91·MED92·MED95), ME8b 리뷰, ME8c 하위 단계, ME8e(형식마다의 코드) 추가 |
 | 75 | 2026-12-26 | 14.5절: ME8c2·ME8c3 — 통계 요청의 표, 형식과 품질마다의 번역(MED95), 자원 수 세기(MED97) |
+| 76 | 2026-12-26 | 14.6절: ME8d — Platform Stats 탭의 표(MED93), 대표 셰이더(MED98), 고르기와 저장(MED99), 다시 하는 때(MED100) |

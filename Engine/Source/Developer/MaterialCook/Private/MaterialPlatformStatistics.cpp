@@ -97,12 +97,12 @@ Result<void> BuildMaterialPlatformStatistics(Allocator& allocator,
         return translated;
     }
 
+    out.expandedSites = Move(run.translation.expandedSites);
     if (!run.IsReady()) {
         if (auto moved = MovePlatformErrors(run.translation.diagnostics, out); !moved) {
             return moved;
         }
 
-        out.expandedSites = Move(run.translation.expandedSites);
         return MovePlatformErrors(run.source.diagnostics, out);
     }
 
@@ -128,6 +128,7 @@ Result<void> BuildMaterialPlatformStatistics(Allocator& allocator,
     }
 
     out.source = Move(run.value.source);
+    out.locations = Move(run.source.locations);
     return Result<void>::Success();
 }
 #else

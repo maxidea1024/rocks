@@ -68,6 +68,8 @@ bool DefineMaterialTestCommands(ui::CommandSet& set) noexcept {
 
     return set.Add(editor::MaterialEditorSearchCommand, Text(Invariant("Search")), {}) &&
            set.Add(editor::MaterialEditorStatsCommand, Text(Invariant("Stats")), {}) &&
+           set.Add(editor::MaterialEditorPlatformStatsCommand, Text(Invariant("Platform Stats")),
+                   {}) &&
            set.Add(editor::MaterialEditorApplyCommand, Text(Invariant("Apply")), {}) &&
            set.Add(editor::MaterialEditorLivePreviewCommand, Text(Invariant("Preview Material")),
                    {}) &&

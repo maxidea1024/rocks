@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -9,6 +10,7 @@
 #include <Core/Text/StringView.h>
 #include <MaterialCompiler/MaterialExpandedSite.h>
 #include <MaterialCompiler/MaterialResourceUse.h>
+#include <MaterialCompiler/MaterialSourceLocation.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <ShaderCompiler/DevelopmentMaterialBundles.h>
@@ -49,7 +51,7 @@ struct MaterialPlatformStatisticsInputs {
 
 struct MaterialPlatformStatistics {
     explicit MaterialPlatformStatistics(Allocator& allocator) noexcept
-        : errors(allocator), expandedSites(allocator), source(allocator) {
+        : errors(allocator), expandedSites(allocator), source(allocator), locations(allocator) {
     }
 
     // 번역했는가다. 아니면 errors가 까닭이고 나머지는 비었다.
@@ -59,10 +61,12 @@ struct MaterialPlatformStatistics {
 
     // 오류 진단만 담는다(번역기가 낸 차례).
     nodegraph::GraphDiagnosticList errors;
-    // errors의 노드 가운데 함수 안의 것이다.
+    // errors와 locations의 노드 가운데 함수 안의 것이다.
     Array<material::MaterialExpandedSite> expandedSites;
     // 셰이더로 컴파일하는 원문이다.
     String source;
+    // source의 줄을 낸 노드다(셰이더 오류의 노드를 찾는다).
+    Array<material::MaterialSourceLocation> locations;
     // 공유 샘플러는 세지 않는다.
     uint32 samplers = 0;
     // 형식의 샘플러 상한이다.

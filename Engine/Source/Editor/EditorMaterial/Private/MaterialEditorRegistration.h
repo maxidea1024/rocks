@@ -1,6 +1,8 @@
 #pragma once
 
 #include "MaterialNodeFavorites.h"
+#include "PlatformStats/MaterialPlatformChoice.h"
+#include "PlatformStats/MaterialPlatforms.h"
 #include "Preview/MaterialEditorPreferences.h"
 #include "Preview/MaterialSettingsOpener.h"
 
@@ -137,6 +139,8 @@ private:
         // 노드 그림이 쓴다. 지금 그리는 렌더러의 형식이다(12.5b절 MED44).
         Optional<material::MaterialTranslationTarget> nodes{};
         String nodeFormatId;
+        // Platform Stats가 견주는 형식이다(14.6절).
+        SharedPtr<const MaterialPlatforms> platforms{};
     };
 
     // 읽지 못한 대상은 비었다(까닭은 로그).
@@ -172,6 +176,8 @@ private:
     MaterialEditorPreferences preferences_;
     // 즐겨 찾는 노드다(수명은 preferences_와 같다).
     MaterialNodeFavorites favorites_;
+    // Platform Stats에서 고른 형식과 품질이다(수명은 preferences_와 같다).
+    MaterialPlatformChoice platformChoice_;
     // 명령 셋 정의다(첫 Register가 만든다 — 다시 시작하면 같은 정의를 올린다, ME1c2 세부 2). 열린
     // 창 명령 목록이 공유 소유로 쥔다(목록은 셋을 참조로 쥐고, host 메뉴 문맥이 창이 닫힐 때까지
     // 목록을 쥔다 — 이 등록이 먼저 부서져도 셋은 남는다).

@@ -24,7 +24,7 @@ class MaterialNodeViewing;
 // 창 명령이 움직이는 부품이다. 목록이 창보다 오래 살므로 약하게 쥔다.
 struct MaterialEditorCommandTargets {
     WeakPtr<GraphCanvas> canvas;
-    // Search와 Stats가 여는 탭의 독 영역과 찾기 화면이다(없으면 그 명령이 꺼진다).
+    // Search, Stats, Platform Stats가 여는 탭의 독 영역과 찾기 화면이다(없으면 그 명령이 꺼진다).
     WeakPtr<ui::DockManager> docks{};
     WeakPtr<GraphFindResults> find{};
     // Apply와 Live Update가 쓰는 적용한 상태다(없으면 그 명령이 꺼진다).
@@ -44,7 +44,7 @@ SharedPtr<GraphFindResults> OpenMaterialFindResults(const WeakPtr<ui::DockManage
                                                     const WeakPtr<GraphFindResults>& find) noexcept;
 
 // 머티리얼 편집기 창 명령 목록을 만든다(Docs/Design/MaterialEditor 5.8절 ME1c2 세부 3): Home·연결선
-// Curve·Line은 캔버스에, Search와 Stats는 자기 탭에 잇는다(10.2절 MEF2, 11.2절 MES9). Stats는 독
+// Curve·Line은 캔버스에, Search, Stats, Platform Stats는 자기 탭에 잇는다(10.2절 MEF2, 11.2절 MES9). Stats는 독
 // 영역이 있는 동안 켜진다. Apply는 적용할 것이 있을 때만 켜진다(12.4절). 나머지는 캔버스에 모델이
 // 있는 동안만 켜진다(창 release가 모델을 뗀다 — AssetEditorContent 계약). 목록은 창보다 오래
 // 산다(host 메뉴 막대·툴바 문맥이 창이 닫힐 때까지 쥔다): 그래서 람다는 창이 아니라 부품을 약하게

@@ -63,9 +63,6 @@ public:
     void Detach() noexcept;
 
 private:
-    // type을 더하거나 뺀 목록을 next에 만든다.
-    Result<void> MakeNext(StringView type, bool isFavorite, Array<String>& next) const noexcept;
-
     Allocator& allocator_;
     // 붙지 않은 동안의 목록이다.
     Array<String> own_;

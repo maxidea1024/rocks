@@ -15,6 +15,7 @@
 
 namespace rocks::shader {
 
+struct ShaderDiagnostic;
 class DevelopmentMaterialBundleTable;
 
 } // namespace rocks::shader
@@ -82,6 +83,17 @@ Result<void> ReadMaterialShaderReport(const shader::DevelopmentMaterialBundleTab
                                       StringView source,
                                       Span<const material::MaterialSourceLocation> locations,
                                       MaterialShaderReport& out) noexcept;
+
+// 컴파일러의 진단 가운데 오류를 out 뒤에 더한다(같은 노드의 같은 글은 하나다). 하나라도 있으면
+// 참이다. 오류: 할당 실패.
+//
+// 사용 예:
+//   Array<shader::ShaderDiagnostic> found(allocator);
+//   (void)shader::ParseShaderDiagnostics(text, found);
+//   auto added = AppendMaterialShaderErrors(found.View(), locations, errors);
+Result<bool> AppendMaterialShaderErrors(Span<const shader::ShaderDiagnostic> diagnostics,
+                                        Span<const material::MaterialSourceLocation> locations,
+                                        Array<MaterialErrorLine>& out) noexcept;
 
 // 두 목록이 같은 순서의 같은 오류인지다. 원문의 줄은 다른 노드를 고쳐도 밀리므로 보지 않는다.
 bool SameMaterialErrorLines(Span<const MaterialErrorLine> left,

@@ -4,6 +4,7 @@
 
 #include "MaterialDiagnosis.h"
 
+#include "MaterialDiagnosticPlace.h"
 #include "NodeTitles/MaterialAssetTitles.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
@@ -32,42 +33,8 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr StringView MissingOutputMessage = "The material has no Material Output node";
 // 상수 블록 한 칸(float4)의 크기다.
 constexpr uint32 ConstantVectorBytes = 16;
-
-struct FoundGraphNode {
-    const nodegraph::Graph* graph = nullptr;
-    const nodegraph::GraphNode* node = nullptr;
-};
-
-FoundGraphNode FindGraphNode(const nodegraph::GraphDocument& document, Guid id) noexcept {
-    for (const nodegraph::Graph& graph : document.graphs) {
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            if (node.id == id) {
-                return {&graph, &node};
-            }
-        }
-    }
-
-    return {};
-}
-
-// 펼친 사본이면 부른 노드와 호출 경로다. 아니면 node 자신이고 경로는 비었다.
-struct FoundSite {
-    Guid node{};
-    StringView path;
-};
-
-FoundSite FindSite(Span<const material::MaterialExpandedSite> sites, Guid node) noexcept {
-    for (const material::MaterialExpandedSite& expanded : sites) {
-        if (expanded.site == node) {
-            return {expanded.node, expanded.path.View()};
-        }
-    }
-
-    return {node, StringView()};
-}
 
 // 그래프 구조는 번역 키가 보므로 노드 속성만 더한다.
 void HashNodeProperties(const nodegraph::GraphDocument& document, ContentHasher& hasher) noexcept {
@@ -219,7 +186,7 @@ Result<void> MaterialDiagnosis::RefreshTitles(Findings& findings) const noexcept
     for (usize index = 0; index < findings.titles.Size(); ++index) {
         // 그 사이 지운 노드의 제목은 다음 번역까지 그대로다.
         const nodegraph::GraphNode* node =
-            FindGraphNode(document, findings.diagnostics.items[index].node).node;
+            FindMaterialNode(document, findings.diagnostics.items[index].node).node;
         if (node == nullptr) {
             continue;
         }
@@ -324,8 +291,9 @@ Result<void> MaterialDiagnosis::AddShaderErrors(const Findings& translated,
     const nodegraph::GraphDocument& document = material.Value()->graph;
     const nodegraph::GraphReadView view(document, sources_.catalog.Registry());
     for (const MaterialErrorLine& error : errors) {
-        const FoundSite site = FindSite(translated.expandedSites.View(), error.node);
-        const FoundGraphNode place = FindGraphNode(document, site.node);
+        const MaterialDiagnosticSite site =
+            FindMaterialSite(translated.expandedSites.View(), error.node);
+        const MaterialNodePlaceInGraph place = FindMaterialNode(document, site.node);
         nodegraph::GraphDiagnostic diagnostic(allocator_);
         diagnostic.asset = asset_.value;
         diagnostic.graph = place.graph != nullptr ? place.graph->id : document.mainGraph;
@@ -428,7 +396,7 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged, Findings
         missing.asset = prepared.RootId().value;
         missing.graph = document.mainGraph;
         out.errors = 1;
-        if (auto written = missing.message.TryAssign(MissingOutputMessage); !written) {
+        if (auto written = missing.message.TryAssign(MissingMaterialOutputMessage); !written) {
             return written;
         }
 
@@ -452,7 +420,7 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged, Findings
     }
 
     // 지운 노드의 보기는 쓰는 쪽이 곧 끈다.
-    if (!isViewUnchanged && FindGraphNode(document, viewedNode_).node != nullptr) {
+    if (!isViewUnchanged && FindMaterialNode(document, viewedNode_).node != nullptr) {
         if (auto translated = Translate(prepared, viewedNode_, view); !translated) {
             return translated;
         }
@@ -542,8 +510,7 @@ Result<void> MaterialDiagnosis::ReadStatistics(const material::MaterialTranslati
 Result<void> MaterialDiagnosis::ReadTitle(const nodegraph::GraphReadView& view,
                                           const nodegraph::GraphNode& node,
                                           nodegraph::GraphNodeTitle& out) const noexcept {
-    return sources_.titles != nullptr ? sources_.titles->Read(view, node, out)
-                                      : nodegraph::ReadGraphNodeTitle(view, node, allocator_, out);
+    return ReadMaterialNodeTitle(allocator_, sources_.titles, view, node, out);
 }
 
 Result<void> MaterialDiagnosis::Collect(const nodegraph::GraphDocument& document,
@@ -557,9 +524,9 @@ Result<void> MaterialDiagnosis::Collect(const nodegraph::GraphDocument& document
             continue;
         }
 
-        const FoundSite site = FindSite(sites, diagnostic.node);
+        const MaterialDiagnosticSite site = FindMaterialSite(sites, diagnostic.node);
         nodegraph::GraphNodeTitle title(allocator_);
-        if (const nodegraph::GraphNode* node = FindGraphNode(document, site.node).node) {
+        if (const nodegraph::GraphNode* node = FindMaterialNode(document, site.node).node) {
             if (auto read = ReadTitle(view, *node, title); !read) {
                 return read;
             }

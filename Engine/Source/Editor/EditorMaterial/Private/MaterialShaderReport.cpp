@@ -80,14 +80,14 @@ Result<void> AddCodeMark(MaterialCodeMark&& mark, Array<MaterialCodeMark>& out) 
 
 // 정점 입력과 순열마다 되풀이되는 같은 오류는 하나만 남긴다. 원문의 줄이 다르면 줄만 더한다.
 Result<void> AddShaderError(StringView text, Guid node, MaterialCodeMark&& mark,
-                            MaterialShaderReport& out) noexcept {
-    for (MaterialErrorLine& seen : out.errors) {
+                            Array<MaterialErrorLine>& out) noexcept {
+    for (MaterialErrorLine& seen : out) {
         if (seen.node == node && seen.message.View() == text) {
             return AddCodeMark(Move(mark), seen.marks);
         }
     }
 
-    MaterialErrorLine error(out.errors.GetAllocator());
+    MaterialErrorLine error(out.GetAllocator());
     error.node = node;
     if (auto marked = AddCodeMark(Move(mark), error.marks); !marked) {
         return marked;
@@ -97,38 +97,23 @@ Result<void> AddShaderError(StringView text, Guid node, MaterialCodeMark&& mark,
         return copied;
     }
 
-    return out.errors.TryPushBack(Move(error));
+    return out.TryPushBack(Move(error));
 }
 
 Result<void> AddFailure(const shader::DevelopmentMaterialFailure& failure,
                         Span<const material::MaterialSourceLocation> locations,
                         MaterialShaderReport& out) noexcept {
-    StringBuilder<ShaderErrorInlineCapacity> text(out.errors.GetAllocator());
-    bool explained = false;
-    for (const shader::ShaderDiagnostic& diagnostic : failure.diagnostics) {
-        if (diagnostic.severity != shader::ShaderDiagnosticSeverity::Error) {
-            continue;
-        }
-
-        text.Clear();
-        Guid node{};
-        MaterialCodeMark mark(out.errors.GetAllocator());
-        if (auto described = DescribeShaderError(diagnostic, locations, text, node, mark);
-            !described) {
-            return described;
-        }
-
-        if (auto added = AddShaderError(text.View(), node, Move(mark), out); !added) {
-            return added;
-        }
-
-        explained = true;
+    const Result<bool> explained =
+        AppendMaterialShaderErrors(failure.diagnostics.View(), locations, out.errors);
+    if (!explained) {
+        return Result<void>::Failure(explained.Error());
     }
 
-    if (explained) {
+    if (explained.Value()) {
         return Result<void>::Success();
     }
 
+    StringBuilder<ShaderErrorInlineCapacity> text(out.errors.GetAllocator());
     // 컴파일러 글이 없는 실패도 알린다(도구를 찾지 못함, 묶음 충돌).
     if (auto written = text.TryAppendFormat(
             "The material shaders could not be compiled ({}). See the Output Log",
@@ -137,10 +122,39 @@ Result<void> AddFailure(const shader::DevelopmentMaterialFailure& failure,
         return written;
     }
 
-    return AddShaderError(text.View(), Guid{}, MaterialCodeMark(out.errors.GetAllocator()), out);
+    return AddShaderError(text.View(), Guid{}, MaterialCodeMark(out.errors.GetAllocator()),
+                          out.errors);
 }
 
 } // namespace
+
+Result<bool> AppendMaterialShaderErrors(Span<const shader::ShaderDiagnostic> diagnostics,
+                                        Span<const material::MaterialSourceLocation> locations,
+                                        Array<MaterialErrorLine>& out) noexcept {
+    StringBuilder<ShaderErrorInlineCapacity> text(out.GetAllocator());
+    bool hasErrors = false;
+    for (const shader::ShaderDiagnostic& diagnostic : diagnostics) {
+        if (diagnostic.severity != shader::ShaderDiagnosticSeverity::Error) {
+            continue;
+        }
+
+        text.Clear();
+        Guid node{};
+        MaterialCodeMark mark(out.GetAllocator());
+        Result<void> added = DescribeShaderError(diagnostic, locations, text, node, mark);
+        if (added) {
+            added = AddShaderError(text.View(), node, Move(mark), out);
+        }
+
+        if (!added) {
+            return Result<bool>::Failure(added.Error());
+        }
+
+        hasErrors = true;
+    }
+
+    return Result<bool>::Success(hasErrors);
+}
 
 Result<void> ReadMaterialShaderReport(const shader::DevelopmentMaterialBundleTable& table,
                                       StringView source,

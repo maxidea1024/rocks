@@ -1,5 +1,7 @@
 #include "../../../../../Core/Source/Runtime/Config/Tests/ConfigTestSupport.h"
 #include "../Private/MaterialNodeFavorites.h"
+#include "../Private/PlatformStats/MaterialPlatformChoice.h"
+#include "../Private/PlatformStats/MaterialPlatforms.h"
 #include "../Private/Preview/MaterialEditorPreferences.h"
 #include "../Private/Preview/MaterialPreviewChoice.h"
 
@@ -7,6 +9,7 @@
 #include <EditorMaterial/EditorMaterial.module.generated.h>
 #include <EditorMaterial/MaterialEditorSettings.generated.h>
 #include <EditorMaterial/MaterialFavoriteSettings.generated.h>
+#include <EditorMaterial/MaterialPlatformStatsSettings.generated.h>
 
 // 미리보기 도형 고르기와 사용자 설정 시험이다(Docs/Design/MaterialEditor 6.2절 MED16, 6.3절 7):
 // 처음 도형의 순서(머티리얼 메시 → 설정 → Sphere), 도형 표, 붙지 않은 설정은 자기 값, 붙으면 사용자
@@ -254,6 +257,59 @@ TEST(MaterialNodeFavorites_Save) {
     // 하나 남은 이름을 빼면 빈 목록이다.
     REQUIRE(favorites.Set("Material.Add", false));
     CHECK(favorites.Types().IsEmpty());
+}
+
+// Platform Stats에서 고른 형식은 처음 값과 다른 것만 남고, 품질은 값마다 남는다. 떼면 마지막 값이다.
+TEST(MaterialPlatformChoice_Save) {
+    SystemAllocator allocator;
+    editor::MaterialPlatform drawn;
+    editor::MaterialPlatform other;
+    REQUIRE(shader::SetShaderFormatFactsId(drawn.facts, "D3D12_SM6") &&
+            shader::SetShaderFormatFactsId(other.facts, "VULKAN_SM5"));
+    drawn.canCompile = drawn.isShownByDefault = true;
+    other.canCompile = true;
+    editor::MaterialPlatformChoice choice(allocator);
+    ScratchTree tree;
+    REQUIRE(tree.Make());
+    const String engine = tree.Path(allocator, "Engine");
+    const String project = tree.Path(allocator, "Game");
+    const String user = tree.Path(allocator, "User");
+    config::ConfigContextOptions options;
+    options.mode = config::ConfigMode::Standard;
+    options.engineDir = engine.View();
+    options.projectDir = project.View();
+    options.projectName = "Game";
+    options.userDataDir = user.View();
+    {
+        ConfigFixture fixture(test::config::DevelopmentRules(options));
+        REQUIRE(generated::EditorMaterial::RegisterModuleTypes(fixture.registration));
+        REQUIRE(fixture.Context().RegisterSettings<editor::MaterialPlatformStatsSettings>());
+        REQUIRE(fixture.Context().Sync());
+        REQUIRE(choice.Attach(fixture.Context(), platform::PhysicalFileSystem()));
+        const uint64 revision = choice.Revision();
+        REQUIRE(choice.Show(drawn, false) && choice.Show(other, true) &&
+                choice.Show(material::MaterialQualityLevel::Epic, true));
+        CHECK(!choice.IsShown(drawn) && choice.IsShown(other));
+        CHECK(choice.IsShown(material::MaterialQualityLevel::Epic));
+        CHECK(choice.Revision() > revision);
+
+        bool exists = false;
+        const String saved = tree.Read(allocator, ChoiceUserFile, &exists);
+        CHECK(exists && saved.View().Contains("\"MaterialPlatformStats\"") &&
+              saved.View().Contains("D3D12_SM6") && saved.View().Contains("VULKAN_SM5") &&
+              saved.View().Contains("epicQuality"));
+
+        // 다른 창의 등록이 같은 값을 읽는다.
+        editor::MaterialPlatformChoice next(allocator);
+        REQUIRE(next.Attach(fixture.Context(), platform::PhysicalFileSystem()));
+        CHECK(!next.IsShown(drawn) && next.IsShown(other));
+        next.Detach();
+        choice.Detach();
+    }
+
+    CHECK(!choice.IsShown(drawn) && choice.IsShown(other));
+    CHECK(choice.IsShown(material::MaterialQualityLevel::Epic) &&
+          choice.IsShown(material::MaterialQualityLevel::High));
 }
 
 } // namespace material_preview_choice_tests_file

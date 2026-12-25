@@ -1,5 +1,7 @@
 #include "MaterialNodeFavorites.h"
 
+#include "MaterialNameList.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
@@ -10,19 +12,8 @@ namespace rocks::editor {
 namespace {
 
 constexpr StringView MaterialFavoriteNodesTarget = "Editor.MaterialFavorites.nodes";
-// 설정 값 표기에서 목록의 원소를 가른다. 종류 이름에는 없는 글자다.
-constexpr StringView MaterialFavoriteSeparator = ",";
 // 값 글의 처음 칸이다(이름 열 개쯤 — 넘으면 allocator로 자란다).
 constexpr usize MaterialFavoriteTextBytes = 256;
-
-Result<void> PushFavorite(StringView type, Array<String>& out) noexcept {
-    String copy(out.GetAllocator());
-    if (auto copied = copy.TryAssign(type); !copied) {
-        return copied;
-    }
-
-    return out.TryPushBack(Move(copy));
-}
 
 } // namespace
 
@@ -31,28 +22,7 @@ Span<const String> MaterialNodeFavorites::Types() const noexcept {
 }
 
 bool MaterialNodeFavorites::Contains(StringView type) const noexcept {
-    for (const String& favorite : Types()) {
-        if (favorite.View() == type) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-Result<void> MaterialNodeFavorites::MakeNext(StringView type, bool isFavorite,
-                                             Array<String>& next) const noexcept {
-    for (const String& favorite : Types()) {
-        if (favorite.View() == type) {
-            continue;
-        }
-
-        if (auto pushed = PushFavorite(favorite.View(), next); !pushed) {
-            return pushed;
-        }
-    }
-
-    return isFavorite ? PushFavorite(type, next) : Result<void>::Success();
+    return ContainsMaterialName(Types(), type);
 }
 
 Result<void> MaterialNodeFavorites::Set(StringView type, bool isFavorite) noexcept {
@@ -62,17 +32,7 @@ Result<void> MaterialNodeFavorites::Set(StringView type, bool isFavorite) noexce
 
     Array<String> next(allocator_);
     StringBuilder<MaterialFavoriteTextBytes> text(allocator_);
-    Result<void> made = MakeNext(type, isFavorite, next);
-    for (usize index = 0; index < next.Size(); ++index) {
-        if (made && index > 0) {
-            made = text.TryAppend(MaterialFavoriteSeparator);
-        }
-
-        if (made) {
-            made = text.TryAppend(next[index].View());
-        }
-    }
-
+    const Result<void> made = ToggleMaterialName(Types(), type, isFavorite, next, text);
     if (!made) {
         Log::Error(LogEditorMaterial, "The favorite nodes could not be changed ({Error})",
                    ErrorCodeName(made.Error()));
@@ -111,16 +71,11 @@ Result<void> MaterialNodeFavorites::Attach(config::ConfigContext& config,
 
 void MaterialNodeFavorites::Detach() noexcept {
     if (attached_ != nullptr) {
-        own_.Clear();
-        for (const String& favorite : attached_->nodes) {
-            if (auto kept = PushFavorite(favorite.View(), own_); !kept) {
-                own_.Clear();
-                Log::Warning(LogEditorMaterial,
-                             "The favorite nodes could not be kept after the settings were "
-                             "released ({Error})",
-                             ErrorCodeName(kept.Error()));
-                break;
-            }
+        if (auto kept = CopyMaterialNames(attached_->nodes.View(), own_); !kept) {
+            Log::Warning(LogEditorMaterial,
+                         "The favorite nodes could not be kept after the settings were "
+                         "released ({Error})",
+                         ErrorCodeName(kept.Error()));
         }
     }
 
