@@ -19,28 +19,29 @@
 #include <Task/WorkerScheduler.h>
 #include <stdio.h>
 
-// golden 묶음(Tests/Bundles/Golden.rxbundle)의 montage 시험이다(Docs/Design/UnrealExchange 21.7절
-// ACM9d): UE에서 만든 montage를 스켈레톤·클립·블렌드 커브와 함께 임포트 → 재임포트 → 쿠킹 → 로드한
-// 뒤, 재생 자료의 시간별 클립 위치를 UE가 잰 값(FAnimSegment::GetAnimationData)과 비교한다.
+// golden 묶음(Tests/Bundles/Golden.rxbundle)의 AnimMontage
+// 시험이다(Docs/Design/UnrealExchange 21.7절 ACM9d): UE에서 만든 AnimMontage를 스켈레톤·클립·블렌드
+// 커브와 함께 임포트 → 재임포트 → 쿠킹 → 로드한 뒤, 재생 자료의 시간별 클립 위치를 UE가 잰
+// 값(FAnimSegment::GetAnimationData)과 비교한다.
 using namespace rocks;
 using namespace rocks::exchange_test;
-namespace exchange_montage_golden_tests_file {
+namespace exchange_animation_composition_golden_tests_file {
 
 namespace {
 
-constexpr StringView MontagePath = "/Game/RxGolden/AM_Golden.AM_Golden";
-constexpr StringView MontageAsset = "/Game/Unreal/Game/RxGolden/AM_Golden";
+constexpr StringView CompositionSourcePath = "/Game/RxGolden/AM_Golden.AM_Golden";
+constexpr StringView CompositionAsset = "/Game/Unreal/Game/RxGolden/AM_Golden";
 // 셰이더 없는 시험 대상 프로필이다(쿠킹이 셰이더 라이브러리 단계를 부르지 않는다).
-constexpr StringView CookProfile = "MontageGolden";
-constexpr StringView CookProfileArgument = "--profile=MontageGolden";
+constexpr StringView CookProfile = "AnimationCompositionGolden";
+constexpr StringView CookProfileArgument = "--profile=AnimationCompositionGolden";
 constexpr usize ManifestMaxBytes = 1024 * 1024;
 constexpr ContextId ManagerContext{0x4d4f4e5441474547ull, 1};
-constexpr const char* LoadSite = "montage-golden-test";
+constexpr const char* LoadSite = "animation-composition-golden-test";
 // float으로 적힌 두 엔진의 시간을 견주는 허용 오차(초)다.
 constexpr double TimeTolerance = 1.0e-4;
 
 // UE가 잰 위치 하나다(make_golden_content.py content의 로그 "RXGOLDEN position <슬롯> <시간>
-// <세그먼트> <클립 시간>"). golden을 다시 만들어도 montage와 클립 길이가 같으면 그대로다.
+// <세그먼트> <클립 시간>"). golden을 다시 만들어도 AnimMontage와 클립 길이가 같으면 그대로다.
 struct UnrealPosition {
     uint32 track;
     float time;
@@ -94,9 +95,9 @@ constexpr UnrealPosition UnrealPositions[] = {
 };
 
 // 클립과 컴포지션 쿠킹 처리기다.
-struct MontageCook {
+struct CompositionCook {
     static Result<void> Register(void* state, CookProcessorTable& table) noexcept {
-        MontageCook& cook = *static_cast<MontageCook*>(state);
+        CompositionCook& cook = *static_cast<CompositionCook*>(state);
         if (auto clip = RegisterAnimationClipCookProcessors(&cook.clip, table); !clip) {
             return clip;
         }
@@ -221,7 +222,7 @@ void CheckSettings(NamePool& names, const AnimationCompositionData& data) {
 
 } // namespace
 
-TEST(UnrealExchange_GoldenMontage) {
+TEST(UnrealExchange_GoldenAnimationComposition) {
     SystemAllocator allocator;
     {
         REQUIRE(StartExchangeModule());
@@ -229,9 +230,9 @@ TEST(UnrealExchange_GoldenMontage) {
         REQUIRE(scene.ready);
         Tool tool(allocator);
         StringBuilder<256> only(allocator);
-        REQUIRE(only.TryAppendFormat("--only={}", MontagePath));
+        REQUIRE(only.TryAppendFormat("--only={}", CompositionSourcePath));
         const StringView run[] = {scene.bundle.View(), only.View(), scene.project.View()};
-        // 스켈레톤, 클립, 블렌드 커브, montage다.
+        // 스켈레톤, 클립, 블렌드 커브, AnimMontage다.
         const int32 imported = tool.Unreal(run);
         if (imported != 0 || !tool.Out("4 created, 0 reimported, 0 failed")) {
             tool.Print("asset-import-unreal");
@@ -239,7 +240,7 @@ TEST(UnrealExchange_GoldenMontage) {
 
         CHECK(imported == 0 && tool.Out("4 created, 0 reimported, 0 failed"));
         CHECK(!tool.Error("AnimationCompositionNotPlayable"));
-        const StringView info[] = {MontageAsset, scene.project.View()};
+        const StringView info[] = {CompositionAsset, scene.project.View()};
         CHECK(tool.Info(info) == 0);
         String before(allocator);
         REQUIRE(Keep(tool, before));
@@ -249,13 +250,14 @@ TEST(UnrealExchange_GoldenMontage) {
         // 임시 엔진 디렉터리: 셰이더 없는 프로필과 빈 엔진 필수 목록(저장소 Engine/Saved를 건드리지
         // 않는다).
         Scene engine(allocator, "acm9d-engine");
-        REQUIRE(engine.ready &&
-                engine.WriteText("Config/TargetProfiles/MontageGolden.json5", "{}\n") &&
-                engine.WriteText("Config/EngineContent.json5", "{\"requiredAssets\": []}\n") &&
-                scene.WriteText("Config/CookSettings.json5", "{\"alwaysCook\": [\"/Game/\"]}\n"));
-        MontageCook cook;
+        REQUIRE(
+            engine.ready &&
+            engine.WriteText("Config/TargetProfiles/AnimationCompositionGolden.json5", "{}\n") &&
+            engine.WriteText("Config/EngineContent.json5", "{\"requiredAssets\": []}\n") &&
+            scene.WriteText("Config/CookSettings.json5", "{\"alwaysCook\": [\"/Game/\"]}\n"));
+        CompositionCook cook;
         tool.assets.engineDirectory = engine.root.Root();
-        tool.assets.cookProcessors = {&MontageCook::Register, &cook};
+        tool.assets.cookProcessors = {&CompositionCook::Register, &cook};
         const StringView cookArgs[] = {CookProfileArgument, scene.project.View()};
         const int32 cooked =
             tool.Call(&commandlet_host::RunAssetCookCommand, &tool.assets, cookArgs);
@@ -268,7 +270,7 @@ TEST(UnrealExchange_GoldenMontage) {
         CookedAssets assets(allocator);
         REQUIRE(assets.Start(scene));
         AssetManager& manager = *assets.manager;
-        const auto id = manager.FindByPath(MontageAsset);
+        const auto id = manager.FindByPath(CompositionAsset);
         REQUIRE(id);
         AssetRequest request;
         request.id = id.Value();
@@ -320,4 +322,4 @@ TEST(UnrealExchange_GoldenMontage) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-} // namespace exchange_montage_golden_tests_file
+} // namespace exchange_animation_composition_golden_tests_file

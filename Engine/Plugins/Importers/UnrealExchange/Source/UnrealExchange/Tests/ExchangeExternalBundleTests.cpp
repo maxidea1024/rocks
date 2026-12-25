@@ -898,6 +898,19 @@ struct MaterialCheck {
     }
 };
 
+// 다른 에셋 안의 하위 객체("/Game/A/Sk.Sk:Fast")를 가리키는 참조의 에셋 경로다. 의존에는 에셋만
+// 적힌다.
+StringView AssetPathOf(StringView objectPath) noexcept {
+    constexpr char SubobjectSeparator = ':';
+    for (usize index = 0; index < objectPath.ByteCount(); ++index) {
+        if (objectPath.Data()[index] == SubobjectSeparator) {
+            return StringView(objectPath.Data(), index);
+        }
+    }
+
+    return objectPath;
+}
+
 bool HasDependency(const ExchangeAsset& asset, StringView objectPath) noexcept {
     for (const ExchangeDependency& dependency : asset.dependencies) {
         if (dependency.objectPath == objectPath) {
@@ -927,10 +940,12 @@ void CheckReferences(const ExchangeBundle& bundle, const ExchangeAsset& asset, J
     }
 
     const JsonValue path = value.Find("objectPath");
-    if (value.Size() == 1 && path.IsString() && !(path.GetString() == asset.objectPath) &&
-        !HasDependency(asset, path.GetString()) &&
-        !HasDependency(asset, bundle.ResolveRedirect(path.GetString()))) {
-        check.Fail("reference missing from dependencies");
+    if (value.Size() == 1 && path.IsString()) {
+        const StringView target = AssetPathOf(path.GetString());
+        if (!(target == asset.objectPath) && !HasDependency(asset, target) &&
+            !HasDependency(asset, bundle.ResolveRedirect(target))) {
+            check.Fail("reference missing from dependencies");
+        }
     }
 
     for (usize index = 0; index < value.Size(); ++index) {

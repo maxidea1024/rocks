@@ -6,8 +6,8 @@
 #include <UnrealExchange/ExchangeAnimationComposition.h>
 #include <stdio.h>
 
-// 교환 montage 변환 시험이다(Docs/Design/UnrealExchange 21.6절): 모든 칸의 대응, 설정 표의 행마다의
-// 경고, 섹션 연결과 블렌드의 UE식 처리, 거부, 명령의 새 임포트와 재임포트.
+// 교환 AnimMontage 변환 시험이다(Docs/Design/UnrealExchange 21.6절): 모든 칸의 대응, 설정 표의
+// 행마다의 경고, 섹션 연결과 블렌드의 UE식 처리, 거부, 명령의 새 임포트와 재임포트.
 using namespace rocks;
 using namespace rocks::exchange_test;
 namespace exchange_anim_montage_tests_file {
@@ -19,7 +19,7 @@ constexpr AssetId SwingId{Guid{0x91, 2}};
 constexpr AssetId RecoverId{Guid{0x91, 3}};
 constexpr AssetId CurveId{Guid{0x91, 4}};
 
-// UE 기본값과 다른 값으로 채운 montage다. 경고가 없는 문서다.
+// UE 기본값과 다른 값으로 채운 AnimMontage다. 경고가 없는 문서다.
 constexpr StringView Document = R"({
 "settings": {
   "Skeleton": {"objectPath": "/Game/A/Sk.Sk"},
@@ -129,15 +129,15 @@ constexpr StringView ClipPath =
     "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim";
 constexpr StringView SkeletonPath =
     "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton";
-constexpr StringView MiniBundle = "Montage.rxbundle";
+constexpr StringView MiniBundle = "AnimMontage.rxbundle";
 constexpr StringView ComboAsset = "/Game/Unreal/Game/A/Combo";
 constexpr StringView ComboFile = "Content/Unreal/Game/A/Combo.rasset";
 
-// montage 둘(서로를 Hard로 가리킨다)의 묶음을 scene 아래에 쓰고 그 절대 경로를 path에 둔다.
+// AnimMontage 둘(서로를 Hard로 가리킨다)의 묶음을 scene 아래에 쓰고 그 절대 경로를 path에 둔다.
 // segmentClass는 Combo의 세그먼트 클래스, blendCurve가 참이면 Combo의 블렌드가 묶음에 없는
 // 커브를 가리킨다.
-bool WriteMontages(Scene& scene, StringView segmentClass, bool blendCurve,
-                   StringBuilderBase& path) noexcept {
+bool WriteAnimMontages(Scene& scene, StringView segmentClass, bool blendCurve,
+                       StringBuilderBase& path) noexcept {
     constexpr StringView Names[] = {"Combo", "Other"};
     for (usize index = 0; index < sizeof(Names) / sizeof(Names[0]); ++index) {
         const bool curve = blendCurve && index == 0;
@@ -258,7 +258,7 @@ TEST(UnrealExchangeAnimMontage_Converts) {
               spec.blendOut.boneProfile.IsEmpty());
         CHECK(spec.blendOutTriggerTime == 0.75f && !spec.autoBlendOut && spec.rateScale == 1.5f);
 
-        // 한 객체는 한 번만 변환한다. montage가 아닌 에셋은 받지 않는다.
+        // 한 객체는 한 번만 변환한다. AnimMontage가 아닌 에셋은 받지 않는다.
         ExchangeMeshFailure failure;
         CHECK(attempt.composition.Build(attempt.input, failure).Error() ==
               ErrorCode::InvalidArgument);
@@ -465,7 +465,7 @@ TEST(UnrealExchangeAnimMontage_Rejects) {
             const bool failed = attempt.Failed(item.code, item.error, item.detail);
             CHECK(failed);
             if (!failed) {
-                printf("    montage %.*s: error %d code %s detail %llu\n",
+                printf("    AnimMontage %.*s: error %d code %s detail %llu\n",
                        static_cast<int>(item.edit.path.ByteCount()), item.edit.path.Data(),
                        static_cast<int>(attempt.error), AssetDiagnosticName(attempt.failure.code),
                        static_cast<unsigned long long>(attempt.failure.detail));
@@ -480,8 +480,8 @@ TEST(UnrealExchangeAnimMontage_Rejects) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// asset-import-unreal: 서로 가리키는 montage 둘을 만들고, 고친 값은 재임포트가 되돌린다. 묶음에
-// 없는 블렌드 커브는 경고이고, composite를 쓰는 montage는 건너뛴다.
+// asset-import-unreal: 서로 가리키는 AnimMontage 둘을 만들고, 고친 값은 재임포트가 되돌린다. 묶음에
+// 없는 블렌드 커브는 경고이고, composite를 쓰는 AnimMontage는 건너뛴다.
 TEST(UnrealExchangeAnimMontage_ImportCommand) {
     SystemAllocator allocator;
     {
@@ -495,7 +495,7 @@ TEST(UnrealExchangeAnimMontage_ImportCommand) {
         REQUIRE(Ran(tool, tool.Unreal(clip), "2 created, 0 reimported, 0 failed"));
 
         StringBuilder<512> bundle(allocator);
-        REQUIRE(WriteMontages(scene, "AnimSequence", false, bundle));
+        REQUIRE(WriteAnimMontages(scene, "AnimSequence", false, bundle));
         const StringView run[] = {bundle.View(), scene.project.View()};
         CHECK(Ran(tool, tool.Unreal(run),
                   "asset-import-unreal: 2 created, 0 reimported, 0 failed, 0 skipped"));
@@ -517,22 +517,22 @@ TEST(UnrealExchangeAnimMontage_ImportCommand) {
         CHECK(tool.Info(info) == 0);
         CHECK(StringView(tool.captured.out.View()) == before.View());
 
-        // 다른 montage를 가리키는 의존은 임포트 기록에 남지 않는다(먼저 임포트한 쪽만 남는 일이
+        // 다른 AnimMontage를 가리키는 의존은 임포트 기록에 남지 않는다(먼저 임포트한 쪽만 남는 일이
         // 없게).
         CHECK(scene.FileContains(ComboFile, ClipPath) &&
               !scene.FileContains(ComboFile, "/Game/A/Other.Other"));
 
         // 묶음에 없는 커브: 임포트하고, 의존과 비어 있는 커브 참조를 경고로 알린다.
         bundle.Clear();
-        REQUIRE(WriteMontages(scene, "AnimSequence", true, bundle));
+        REQUIRE(WriteAnimMontages(scene, "AnimSequence", true, bundle));
         CHECK(Ran(tool, tool.Unreal(run),
                   "asset-import-unreal: 0 created, 2 reimported, 0 failed, 0 skipped"));
         CHECK(tool.Error("MissingUnrealDependency") && tool.Error("/Game/Ext/Curve.Curve"));
         CHECK(Ran(tool, tool.Info(info), "easing=Custom"));
 
-        // composite를 쓰는 montage는 건너뛰고, 그것을 가리키는 montage는 임포트한다.
+        // composite를 쓰는 AnimMontage는 건너뛰고, 그것을 가리키는 AnimMontage는 임포트한다.
         bundle.Clear();
-        REQUIRE(WriteMontages(scene, "AnimComposite", false, bundle));
+        REQUIRE(WriteAnimMontages(scene, "AnimComposite", false, bundle));
         CHECK(Ran(tool, tool.Unreal(run),
                   "asset-import-unreal: 0 created, 1 reimported, 0 failed, 1 skipped"));
         CHECK(tool.Error("UnsupportedAsset"));
