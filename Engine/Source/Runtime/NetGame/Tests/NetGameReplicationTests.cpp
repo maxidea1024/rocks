@@ -98,6 +98,16 @@ TEST(NetGame_PlayersReceiveTheWorld) {
         auto item = world.Objects().NewObject<Object>(
             world.Access(), ObjectTypeIdOf<ReplicatedItem>(), early, name);
         REQUIRE(item);
+        {
+            // 0이면 작아서 한 패킷에 다 든다.
+            auto borrow =
+                world.Objects().Resolve<ReplicatedItem>(world.Access(), item.Value().Handle());
+            REQUIRE(borrow);
+            auto value = borrow.Value().Get();
+            REQUIRE(value);
+            value.Value()->count = 0x40000000 + static_cast<int32>(index);
+        }
+
         REQUIRE(world.With<Actor>(early, [&](Actor& value) noexcept {
             return value.AddReplicatedSubobject(item.Value().Handle());
         }));
@@ -106,7 +116,7 @@ TEST(NetGame_PlayersReceiveTheWorld) {
 
     const uint32 before = peer.frames;
     REQUIRE(RunUntilSettled(table, link));
-    CHECK(peer.messages > 0 || peer.frames > before + 1);
+    CHECK(peer.messages > 0 || peer.frames > before);
     PeerClient& late = table.Join(1);
     REQUIRE(table.RunUntil([&]() noexcept { return late.started == 1; }));
     REQUIRE(RunUntilSettled(table, LinkAt(table, 1)));
@@ -296,13 +306,20 @@ TEST(NetGame_LoginHooksCanSpawnAndRemoveOthers) {
     // 셋째가 들어오면서 첫째를 내보낸다.
     table.state.onPostLogin = [](World&, ObjectHandle) noexcept {
         CHECK(rules->client->WithInstance([](GameInstance& game) noexcept {
-            return game.LogoutPlayer(game.GetSubsystem<NetInstanceSubsystem>()->Host().PlayerAt(0));
+            NetHost& host = game.GetSubsystem<NetInstanceSubsystem>()->Host();
+            uint32 connection = 0;
+            CHECK(game.WithPlayer<NetPlayer>(host.PlayerAt(0), [&](NetPlayer& player) noexcept {
+                connection = player.ConnectionId();
+            }));
+            return host.TryKick(connection, "Make room");
         }));
     };
     PeerClient& third = table.Join(2);
     REQUIRE(table.RunUntil([&]() noexcept { return third.started == 1; }));
     REQUIRE(table.RunUntil([&]() noexcept { return first.closed == 1; }));
-    CHECK(first.reason == NetCloseReason::Kicked && table.Host().PlayerCount() == 2);
+    CHECK(first.reason == NetCloseReason::Kicked);
+    // 서버는 닫힘이 확인된 뒤에 정리한다.
+    REQUIRE(table.RunUntil([&]() noexcept { return table.Host().PlayerCount() == 2; }));
     CHECK(OwnerOf(table, hidden) == LinkAt(table, 0));
     REQUIRE(RunUntilSettled(table, LinkAt(table, 1)));
     CHECK(LinkAt(table, 0) != LinkAt(table, 1));

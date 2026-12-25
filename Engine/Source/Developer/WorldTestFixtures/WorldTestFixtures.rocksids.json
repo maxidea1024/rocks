@@ -1963,27 +1963,6 @@
     },
     {
       "kind": "field",
-      "name": "rocks::world_fixture::ReplicatedPairActor::first",
-      "id": "8934d291dd8c4f5b93df24940e01f842",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::world_fixture::ReplicatedPairActor::plain",
-      "id": "bf28ef6f594a4e22a20ff3262df3ff7c",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::world_fixture::ReplicatedPairActor::second",
-      "id": "a33aa5e9487c449cba0b8b65080a92a7",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
       "name": "rocks::world_fixture::SaveActor::asset",
       "id": "3c26e0afd09349a2900c53d3e3e50119",
       "aliases": [],

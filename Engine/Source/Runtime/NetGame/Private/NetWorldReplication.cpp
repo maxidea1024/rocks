@@ -5,6 +5,7 @@
 #include <Core/Assert.h>
 #include <NetBase/NetMemory.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Clock.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
 
@@ -44,9 +45,14 @@ NetWorldReplication::~NetWorldReplication() noexcept {
 }
 
 Result<void> NetWorldReplication::TryOpen(const NetServerReplicationDesc& desc) noexcept {
+    const uint64 startNs = platform::MonotonicNanoseconds();
     if (auto built = types_.TryBuild(world_.Objects().Types()); !built) {
         return built;
     }
+
+    Log::Info(LogNetGame, "The world can replicate {Count} classes (listed in {Ms} ms)",
+              types_.Table().Count(),
+              static_cast<double>(platform::MonotonicNanoseconds() - startNs) * 1e-6);
 
     if (auto ready = replication_.TryInitialize(desc); !ready) {
         return ready;
