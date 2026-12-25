@@ -462,22 +462,22 @@ TEST(WorldAuthority_ReceivedObjectsNeedALiveActor) {
     World& world = *fixture.world;
     const TypeId item = ObjectTypeIdOf<ReplicatedItem>();
     const ObjectHandle actor = fixture.Place(Vec3d(), true);
-    auto first = world.NewReceivedObject(actor, item);
-    auto second = world.NewReceivedObject(actor, item);
+    auto first = world.NewNetObject(actor, item);
+    auto second = world.NewNetObject(actor, item);
     REQUIRE((first && second && first.Value() != second.Value()));
-    CHECK((world.HoldsReceivedObject(actor, first.Value()) &&
-           world.HoldsReceivedObject(actor, second.Value())));
-    CHECK(world.DropReceivedObject(actor, first.Value()));
-    CHECK(!world.DropReceivedObject(actor, first.Value()));
-    CHECK((!world.HoldsReceivedObject(actor, first.Value()) &&
-           world.HoldsReceivedObject(actor, second.Value())));
+    CHECK((world.HoldsNetObject(actor, first.Value()) &&
+           world.HoldsNetObject(actor, second.Value())));
+    CHECK(world.DropNetObject(actor, first.Value()));
+    CHECK(!world.DropNetObject(actor, first.Value()));
+    CHECK((!world.HoldsNetObject(actor, first.Value()) &&
+           world.HoldsNetObject(actor, second.Value())));
 
-    CHECK(world.NewReceivedObject(ObjectHandle{}, item).Error() == ErrorCode::StaleHandle);
+    CHECK(world.NewNetObject(ObjectHandle{}, item).Error() == ErrorCode::StaleHandle);
     REQUIRE(world.DestroyActor(actor));
-    CHECK(world.NewReceivedObject(actor, item).Error() == ErrorCode::Destroyed);
+    CHECK(world.NewNetObject(actor, item).Error() == ErrorCode::Destroyed);
     REQUIRE(fixture.Frames(3));
-    CHECK(world.NewReceivedObject(actor, item).Error() == ErrorCode::StaleHandle);
-    CHECK(!world.DropReceivedObject(actor, second.Value()));
+    CHECK(world.NewNetObject(actor, item).Error() == ErrorCode::StaleHandle);
+    CHECK(!world.DropNetObject(actor, second.Value()));
 }
 
 } // namespace rocks::test::world_authority_tests_file

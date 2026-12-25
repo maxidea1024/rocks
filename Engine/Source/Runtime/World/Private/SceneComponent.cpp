@@ -466,7 +466,7 @@ Result<void> SceneComponent::SetRelativeScale(const Vec3d& scale) noexcept {
     return SetRelativeTransform(transform);
 }
 
-void SceneComponent::MarkDirty() noexcept {
+void SceneComponent::InvalidateWorld() noexcept {
     boundsDirty_ = true;
     // 깨끗한 노드의 조상은 모두 깨끗하다(계산이 부모부터 이뤄지므로). 따라서 이미 dirty인 노드의
     // 자손은 모두 dirty이며 더 내려갈 필요가 없다.
@@ -475,6 +475,10 @@ void SceneComponent::MarkDirty() noexcept {
     }
 
     worldDirty_ = true;
+    if (placementTracking_ == ActorTransformTracking::WithParent) {
+        OnPlacementMarked(true);
+    }
+
     // 자식은 World가 붙인 경우에만 있다(장부 밖 객체는 children이 비어 있다).
     if (children_.Size() == 0 || !HasWorld()) {
         return;
@@ -483,7 +487,7 @@ void SceneComponent::MarkDirty() noexcept {
     World& world = GetWorld();
     for (ObjectHandle child : children_) {
         auto marked = world.With<SceneComponent>(
-            child, [](SceneComponent& component) noexcept { component.MarkDirty(); });
+            child, [](SceneComponent& component) noexcept { component.InvalidateWorld(); });
         (void)marked;
     }
 }
@@ -621,7 +625,7 @@ void SceneComponent::NotifyChildSocketsChanged() noexcept {
     for (usize index = 0; index < children_.Size(); ++index) {
         auto notified =
             world.With<SceneComponent>(children_[index], [](SceneComponent& component) noexcept {
-                component.MarkDirty();
+                component.InvalidateWorld();
                 component.transformFromParent_ = true;
                 component.NotifyTransformUpdated();
                 component.transformFromParent_ = false;
@@ -1236,21 +1240,9 @@ Result<void> SceneComponent::Detach(AttachmentRule rule) noexcept {
         relative = current.Value();
     }
 
-    OnDetachingFromParent();
-    const ObjectHandle self = Handle();
-    auto removed = GetWorld().With<SceneComponent>(
-        parent_, [self](SceneComponent& component) noexcept { component.RemoveChild(self); });
-    (void)removed;
-    GetWorld().UpdateAttachmentTicks(self, parent_, {});
-    parent_ = {};
-    attachParent_ = {};
-    attachSocket_.Clear();
     // 앵커는 앞 부모 frame 앞의 값이다(KeepWorld 상대 값 = 앵커를 포함한 지금 월드 값).
-    DropAnchor();
-    relative_ = relative;
-    worldDirty_ = false;
-    MarkDirty();
-    NotifyTransformUpdated();
+    UnlinkParent();
+    WritePlacement(relative);
     return Result<void>::Success();
 }
 
@@ -1263,13 +1255,7 @@ Result<void> SceneComponent::RestoreAttachment(ObjectHandle parent, StringView s
     const ObjectHandle self = Handle();
     if (parent.IsNull()) {
         if (!parent_.IsNull()) {
-            OnDetachingFromParent();
-            auto removed = GetWorld().With<SceneComponent>(
-                parent_,
-                [self](SceneComponent& component) noexcept { component.RemoveChild(self); });
-            (void)removed;
-            GetWorld().UpdateAttachmentTicks(self, parent_, {});
-            parent_ = {};
+            UnlinkParent();
         }
 
         attachParent_ = {};
@@ -1292,7 +1278,11 @@ Result<void> SceneComponent::RestoreAttachment(ObjectHandle parent, StringView s
 
     relative_ = relative;
     worldDirty_ = false;
+    // 엔진이 제자리로 돌려놓는 것이다. 게임 코드의 이동으로 치지 않는다.
+    const bool placing = placedByEngine_;
+    placedByEngine_ = true;
     MarkDirty();
+    placedByEngine_ = placing;
     NotifyTransformUpdated();
     if (!parent.IsNull()) {
         OnAttachedToParent(AttachmentRules::KeepRelativeTransform());
@@ -1328,46 +1318,6 @@ Result<void> SceneComponent::ReorderChild(ObjectHandle child, usize index) noexc
     return Result<void>::Success();
 }
 
-void SceneComponent::LeaveDestroyedParent(ObjectHandle newParent) noexcept {
-    if (!HasWorld() || parent_.IsNull()) {
-        return;
-    }
-
-    const Transform current = WorldTransformOrComponents();
-    const AttachmentRules rules = AttachmentRules::KeepWorldTransform();
-    World& world = GetWorld();
-    if (!newParent.IsNull()) {
-        auto target = world.With<SceneComponent>(newParent, [](SceneComponent& component) noexcept {
-            return component.GetSocketTransform(StringView(), TransformSpace::World);
-        });
-        auto relative = target ? KeepWorldRelative(current, target.Value(), rules)
-                               : Result<Transform>::Failure(target.Error());
-        if (relative && relative.Value().IsValid() && LinkParent(newParent, StringView())) {
-            DropAnchor();
-            relative_ = relative.Value();
-            worldDirty_ = false;
-            MarkDirty();
-            NotifyTransformUpdated();
-            OnAttachedToParent(rules);
-            return;
-        }
-    }
-
-    OnDetachingFromParent();
-    const ObjectHandle self = Handle();
-    (void)world.With<SceneComponent>(
-        parent_, [self](SceneComponent& component) noexcept { component.RemoveChild(self); });
-    world.UpdateAttachmentTicks(self, parent_, {});
-    parent_ = {};
-    attachParent_ = {};
-    attachSocket_.Clear();
-    DropAnchor();
-    relative_ = current;
-    worldDirty_ = false;
-    MarkDirty();
-    NotifyTransformUpdated();
-}
-
 void SceneComponent::DetachForDestroy() noexcept {
     // 묶은 이동 갱신 범위 기록을 비운다(UE OnComponentDestroyed의 ScopedMovementStack.Reset —
     // PhysicsModule 11.3.2절). 끝나는 범위는 기록이 없어 아무것도 하지 않는다.
@@ -1381,15 +1331,7 @@ void SceneComponent::DetachForDestroy() noexcept {
 
     // 파괴 정리는 Mobility와 무관하게 뗀다(상대 값 유지).
     if (!parent_.IsNull()) {
-        OnDetachingFromParent();
-        const ObjectHandle self = Handle();
-        auto removed = GetWorld().With<SceneComponent>(
-            parent_, [self](SceneComponent& component) noexcept { component.RemoveChild(self); });
-        (void)removed;
-        GetWorld().UpdateAttachmentTicks(self, parent_, {});
-        parent_ = {};
-        attachParent_ = {};
-        attachSocket_.Clear();
+        UnlinkParent();
         worldDirty_ = false;
         MarkDirty();
     }

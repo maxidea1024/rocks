@@ -420,7 +420,7 @@ Result<void> ProjectileMovementComponent::OnAwake() noexcept {
             velocity_ = UpdatedRotation().RotateVector(velocity_);
         }
 
-        if (rotationFollowsVelocity_ && !UpdatedComponent().IsNull()) {
+        if (rotationFollowsVelocity_ && !UpdatedComponent().IsNull() && !IsUpdatedMovedByServer()) {
             Rotator<double> facing = math::ToOrientationRotator(velocity_);
             if (rotationRemainsVertical_) {
                 facing = Rotator<double>(0.0, Rotator<double>::NormalizeAxis(facing.yaw), 0.0);

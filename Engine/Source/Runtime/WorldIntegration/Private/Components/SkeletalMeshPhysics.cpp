@@ -261,7 +261,8 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
             desc.geometry = body.elements.View();
             desc.worldTransform = boneWorld.Value();
             desc.motion = !movable ? BodyMotion::Static
-                                   : (simulate ? BodyMotion::Dynamic : BodyMotion::Kinematic);
+                                   : (simulate && !IsMovedByServer() ? BodyMotion::Dynamic
+                                                                     : BodyMotion::Kinematic);
             desc.collision = BodyCollision(resolved.Value(), body.collisionResponse);
             desc.settings = &settings;
             desc.startAwake = settings.startAwake || ownerPlaying;
@@ -422,6 +423,10 @@ void SkeletalMeshComponent::DestroyArticulated() noexcept {
 }
 
 bool SkeletalMeshComponent::IsBodySimulating(int32 body) const noexcept {
+    return !IsMovedByServer() && IsBodySetToSimulate(body);
+}
+
+bool SkeletalMeshComponent::IsBodySetToSimulate(int32 body) const noexcept {
     // UE IsInstanceSimulatingPhysics: 표지 && 유효 body다(빈 handle은 거짓).
     return body >= 0 && static_cast<usize>(body) < bodySimulating_.Size() &&
            bodySimulating_[static_cast<usize>(body)] && !bodies_[static_cast<usize>(body)].IsNull();

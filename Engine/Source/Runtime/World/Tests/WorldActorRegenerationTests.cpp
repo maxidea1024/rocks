@@ -1168,11 +1168,16 @@ TEST(ActorRegeneration_KeepsTheReceivedMarkAndTellsObservers) {
         auto old = world.SpawnActorDeferred<RegenActor>();
         REQUIRE(old);
         REQUIRE(world.MarkActorReceived(old.Value()));
+        REQUIRE(!fixture.AddScene(old.Value(), true).IsNull());
+        REQUIRE(world.SetActorMovedByServer(old.Value(), true));
+        REQUIRE(world.TrackActorTransform(old.Value(), ActorTransformTracking::Own));
         REQUIRE(world.FinishSpawning(old.Value()));
         if (released) {
             REQUIRE(world.ReleaseReceivedActor(old.Value()));
         }
 
+        Array<MovedActor> moved(fixture.allocator);
+        REQUIRE(world.TakeMovedActors(moved));
         SpawnParams owned;
         owned.owner = old.Value();
         auto follower = world.SpawnActor<RegenActor>(owned);
@@ -1204,6 +1209,15 @@ TEST(ActorRegeneration_KeepsTheReceivedMarkAndTellsObservers) {
         CHECK(!world.HasActorAuthority(fresh.Value()) && world.HasActorAuthority(follower.Value()));
         CHECK((world.IsActorReceived(fresh.Value()) &&
                world.IsActorHeldByServer(fresh.Value()) == !released));
+        // 배치의 추적과, 서버가 옮기는지도 새 루트가 이어받는다.
+        CHECK(world.IsActorMovedByServer(fresh.Value()) == !released);
+        const ObjectHandle root = fixture.AddScene(fresh.Value(), true);
+        auto held = world.With<SceneComponent>(
+            root, [](SceneComponent& value) noexcept { return value.IsMovedByServer(); });
+        CHECK(held && held.Value() == !released);
+        REQUIRE(world.TakeMovedActors(moved));
+        REQUIRE(moved.Size() == 1);
+        CHECK(moved[0].actor == fresh.Value());
         auto link = world.With<Actor>(follower.Value(),
                                       [](Actor& value) noexcept { return value.Owner(); });
         CHECK(link && link.Value() == fresh.Value());

@@ -123,7 +123,8 @@ public:
     // 오류: 비유한 성분.
     Result<void> SetVelocity(const Vec3d& velocity) noexcept;
 
-    // 갱신 대상의 ComponentVelocity를 velocity로 둔다(UE UpdateComponentVelocity).
+    // 갱신 대상의 ComponentVelocity를 velocity로 둔다(UE UpdateComponentVelocity). 서버가 위치를
+    // 정하는 대상이면 받은 속도를 덮지 않는다.
     void UpdateComponentVelocity() noexcept;
 
     // velocity 0 + UpdateComponentVelocity(UE StopMovementImmediately).
@@ -310,7 +311,13 @@ public:
     virtual void TwoWallAdjust(Vec3d& delta, const HitResult& hit,
                                const Vec3d& oldHitNormal) const noexcept;
 
-    // 대상이 없거나 Movable이 아니면 참이다(UE ShouldSkipUpdate — 렌더 판정은 렌더 단계).
+    // 갱신 대상의 위치를 서버가 정하는지다(SceneComponent::IsMovedByServer). 참이면 이동 함수는
+    // 옮기지 않는다. 이동 함수를 거치지 않고 갱신 대상을 옮기거나 그 속도를 쓰는 파생은 먼저 이것을
+    // 본다. Tick뿐 아니라 시작할 때와 조종을 넘길 때도 같다.
+    bool IsUpdatedMovedByServer() const noexcept;
+
+    // 대상이 없거나 Movable이 아니거나 서버가 위치를 정하면 참이다(UE ShouldSkipUpdate — 렌더
+    // 판정은 렌더 단계).
     bool ShouldSkipUpdate() const noexcept;
 
 protected:

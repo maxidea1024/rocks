@@ -730,6 +730,10 @@ void Pawn::FaceRotation(const Rotator<double>& controlRotation, double) noexcept
     }
 
     World& world = GetWorld();
+    if (world.IsActorMovedByServer(Handle())) {
+        return;
+    }
+
     const Rotator<double> current = RootRotation(world, Handle());
     Rotator<double> target = controlRotation;
     if (!useControllerRotationPitch_) {

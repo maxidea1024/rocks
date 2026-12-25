@@ -35,6 +35,10 @@ bool SameRotation(const Quatd& left, const Quatd& right) noexcept {
 struct EndingLog {
     ObjectHandle watchedParent;
     uint32 childrenAtDestroy = 0;
+    // 끝 hook이 본 자기 자리다.
+    static constexpr uint32 MaxPlaces = 2;
+    Vec3d places[MaxPlaces];
+    uint32 placeCount = 0;
 };
 
 EndingLog g_ending;
@@ -53,6 +57,9 @@ protected:
                 return static_cast<uint32>(scene.Children().Size());
             });
         g_ending.childrenAtDestroy = count ? count.Value() : 0;
+        if (g_ending.placeCount < EndingLog::MaxPlaces) {
+            g_ending.places[g_ending.placeCount++] = ActorLocation();
+        }
     }
 };
 
@@ -431,17 +438,22 @@ TEST(WorldAttachmentDestroy_NoMemoryLeavesARoot) {
     CHECK(attached > 0 && rooted > 0);
 }
 
-// World를 닫을 때는 옮기지 않는다. 모두 없어진다.
-TEST(WorldAttachmentDestroy_ShutdownMovesNothing) {
+// World를 닫는 동안에도 끝 hook은 제자리를 읽는다. 부모보다 먼저 만든 것과 나중에 만든 것을 두어
+// 어느 차례로 없어져도 하나는 부모 뒤에 없어진다.
+TEST(WorldAttachmentDestroy_EndingHooksReadTheirPlaceOnShutdown) {
     Fixture fixture;
     REQUIRE(fixture.valid);
+    const ObjectHandle first = fixture.Spawn<WatchingActor>(At(10.0, 0.0, 0.0));
     const ObjectHandle parent = fixture.Spawn(Turned(100.0, 0.0, 0.0));
-    const ObjectHandle rider = fixture.Spawn<Actor, HookedScene>(At(10.0, 0.0, 0.0));
-    const ObjectHandle below = fixture.Spawn(At(10.0, 0.0, 0.0));
-    REQUIRE(!parent.IsNull() && !rider.IsNull() && !below.IsNull());
-    REQUIRE(fixture.Attach(rider, parent) && fixture.Attach(below, rider));
+    const ObjectHandle second = fixture.Spawn<WatchingActor>(At(10.0, 0.0, 0.0));
+    REQUIRE(!parent.IsNull() && !first.IsNull() && !second.IsNull());
+    REQUIRE(fixture.Attach(first, parent) && fixture.Attach(second, parent));
+    const Vec3d place = fixture.WorldOf(first).translation;
+    CHECK(NearVector(place, Vec3d(100.0, 20.0, 0.0)));
     REQUIRE(fixture.world->Shutdown());
     CHECK(fixture.world->State() == WorldState::Destroyed);
+    REQUIRE(g_ending.placeCount == 2);
+    CHECK(NearVector(g_ending.places[0], place) && NearVector(g_ending.places[1], place));
 }
 
 } // namespace world_attachment_destroy_tests_file

@@ -42,6 +42,10 @@ struct PathControlPoint {
 // 것에 닿아 동작에 따라 멈추거나 되돌아가고, pauseOnImpact면 막힌 동안 기다렸다가(pathWaitBegan)
 // 비키면 이어 간다(pathWaitEnded).
 //
+// 경로의 어디까지 갔는지는 복제하지 않는다. 서버가 위치를 정하는 동안(IsUpdatedMovedByServer)에는
+// 옮기지 않고, 서버가 놓으면 이쪽은 그 자리를 시작으로 경로를 처음부터 간다. 이어서 움직이게 하려면
+// 게임이 진행을 복제하거나 놓기 전에 멈춘다.
+//
 // 사용 예(Actor OnAwake):
 //   auto mover = GetWorld().AddComponent<PathMoverComponent>(Handle());
 //   GetWorld().With<PathMoverComponent>(mover.Value(), [](PathMoverComponent& path) noexcept {

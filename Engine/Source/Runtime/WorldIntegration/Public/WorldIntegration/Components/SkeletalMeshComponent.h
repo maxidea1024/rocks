@@ -1076,7 +1076,8 @@ public:
     }
 
     // body가 시뮬레이션하는지와 섞기 무게다(UE FBodyInstance IsInstanceSimulatingPhysics·
-    // PhysicsBlendWeight — 9.1절 생성 규칙). 범위 밖이면 거짓·0이다.
+    // PhysicsBlendWeight — 9.1절 생성 규칙). 범위 밖이면 거짓·0이다. 이 컴포넌트가 서버가 위치를
+    // 정하는 루트면(IsMovedByServer) 켜 두었어도 시뮬레이션하지 않는다.
     bool IsBodySimulating(int32 body) const noexcept;
     float BodyBlendWeight(int32 body) const noexcept;
 
@@ -1583,6 +1584,8 @@ protected:
     // per-poly 모드면 transform 따라가기로 body를 옮기지 않고(UE SkipPhysicsUpdate) body 결과를
     // 컴포넌트에 되돌리지 않는다(UE GetBodyInstance null).
     bool CouplesTransformWithBody() const noexcept override;
+    // 뼈 body마다 운동 종류를 다시 정한다. SetSimulatePhysics처럼 부모에서 떼지 않는다.
+    void OnMovedByServerChanged() noexcept override;
 
 private:
     // 이벤트를 내고 로드 통지를 받는다(Docs/Design/AnimationComposition 6.9절).
@@ -1601,6 +1604,8 @@ private:
     bool IsBodyBelow(const BodiesBelow& below, usize body) const noexcept;
     // body 하나를 전환한다(UE SetInstanceSimulatePhysics(b, false, true) — 표지·무게·운동 종류).
     void SetBodySimulate(usize body, bool simulate) noexcept;
+    // 켜 둔 값이다. 서버가 위치를 정하는 동안에도 남는다. body가 없으면 거짓이다.
+    bool IsBodySetToSimulate(int32 body) const noexcept;
     // body 전환을 해도 되는지다. Movable이 아닌 컴포넌트에서 켜기는 Warning
     // SimulateOnStaticBody 뒤 거짓이다(9.8절 — 전환 함수마다 한 번).
     bool AllowsBodySimulation(bool simulate) const noexcept;

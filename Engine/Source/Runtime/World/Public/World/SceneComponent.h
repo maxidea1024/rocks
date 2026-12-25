@@ -13,6 +13,7 @@
 #include <Object/Event.h>
 #include <Object/ObjectRefs.h>
 #include <Meta/Annotations.h>
+#include <World/ActorPlacement.h>
 #include <World/Component.h>
 #include <World/Primitives/RenderVisualizerSlot.h>
 #include <World/ScopedMovementRecord.h>
@@ -381,8 +382,37 @@ public:
     }
 
     void SetComponentVelocity(const Vec3d& velocity) noexcept {
+        const bool changed =
+            placementTracking_ != ActorTransformTracking::None && velocity_ != velocity;
         velocity_ = velocity;
+        if (changed) {
+            MarkOwnerMoved();
+        }
     }
+
+    // --- 서버가 정하는 위치(Docs/Design/EngineRuntime 44.15절, 게임 네트워킹 6.33절) ---
+
+    // 서버가 위치를 정하는 Actor의 루트인지다(World::SetActorMovedByServer). 참이면 엔진의 이동
+    // 코드는 이 component를 옮기지 않고, 물리 body는 시뮬레이션하지 않는다. 스스로 루트를 옮기는
+    // 코드는 먼저 이것을 본다.
+    //
+    // 사용 예:
+    //   if (root.IsMovedByServer()) {
+    //       return; // 다음 위치는 서버가 보낸다
+    //   }
+    bool IsMovedByServer() const noexcept {
+        return movedByServer_;
+    }
+
+    // 서버에서 받은 배치를 한 번에 쓴다. Mobility를 보지 않고 막힘도 보지 않는다. 통지와 겹침
+    // 갱신은 한 번이고, 이미 같은 배치면 쓰지 않는다. 복제 계층이 부른다. 오류: World 밖이거나
+    // 유효하지 않은 변환이거나 새 부모가 자기 아래에 있으면 InvalidArgument, 부모가 없으면
+    // StaleHandle, 없어지는 중이면 Destroyed, OutOfMemory. 실패하면 아무것도 바뀌지 않는다.
+    Result<void> ApplyReceivedPlacement(const ReceivedPlacement& placement) noexcept;
+
+    // 월드 자리를 지키며 부모에서 뗀다. Detach(KeepWorld)와 달리 Mobility를 보지 않고, 월드 변환을
+    // 위치·회전·크기로 나눌 수 없으면 성분별로 근사해 실패하지 않는다. 부모가 없으면 할 일이 없다.
+    void DetachInPlace() noexcept;
 
     // 캐시한 경계다(월드 Transform이 바뀌면 다음 호출에서 CalcBounds로 다시 계산한다).
     const ComponentBounds& Bounds() const noexcept;
@@ -540,6 +570,20 @@ protected:
     virtual void OnVisibilityChanged() noexcept {
     }
 
+    // IsMovedByServer가 바뀌었다. 물리 body를 가진 파생이 운동 종류를 다시 정한다. 떼기 통지가
+    // 나갈 수 있다.
+    virtual void OnMovedByServerChanged() noexcept {
+    }
+
+    // 서버에서 받은 용접 여부다(ApplyReceivedPlacement의 끝). 물리 body를 가진 파생이 따른다.
+    virtual void ApplyReceivedWeld(bool welded) noexcept {
+        (void)welded;
+    }
+
+    // 배치를 추적하는 루트면 소유 Actor를 움직인 것으로 적는다(World::MarkActorMoved). 자리는
+    // 그대로인데 함께 보낼 것(속도, 용접)이 바뀐 때 부른다.
+    void MarkOwnerMoved() noexcept;
+
     // 부모에서 떼기 직전(Detach, 다른 부모에 붙이기 — 링크를 바꾸기 전)에 불린다(UE
     // DetachFromComponent의 UnWeldFromParent — PhysicsModule 7.1.23절).
     virtual void OnDetachingFromParent() noexcept {
@@ -689,7 +733,25 @@ private:
     // 가시성이 바뀐 뒤의 효과(Render 상태 dirty·OnVisibilityChanged)다.
     void NotifyVisibilityChanged() noexcept;
 
-    void MarkDirty() noexcept;
+    // 자기 배치(상대 변환, 부모, socket, 절대 플래그)를 쓴 뒤 부른다. 추적하는 루트면 적고, 자기와
+    // 자손의 월드 행렬을 다시 계산하게 한다.
+    void MarkDirty() noexcept {
+        if (placementTracking_ != ActorTransformTracking::None || movedByServer_) {
+            OnPlacementMarked(false);
+        }
+
+        InvalidateWorld();
+    }
+
+    // 자기와 자손의 월드 행렬을 다시 계산하게 한다. 부모가 바뀐 것을 전할 때는 이것만 부른다.
+    void InvalidateWorld() noexcept;
+    // 배치가 바뀐 것을 World에 적는다(SceneComponentPlacement.cpp). fromParent면 부모가 움직였다.
+    void OnPlacementMarked(bool fromParent) noexcept;
+    void SetMovedByServer(bool moved) noexcept;
+    // 부모와의 링크를 끊는다. 상대 변환은 그대로다. 부모가 있을 때만 부른다.
+    void UnlinkParent() noexcept;
+    // 링크를 바꾼 뒤 상대 변환을 쓰고 알린다. 앵커는 앞 부모의 것이라 버린다.
+    void WritePlacement(const Transform& relative) noexcept;
     // 묶은 이동 갱신 범위 기록(11.3.2절)이다. Begin은 새 깊이(실패하면 0)를 돌려주고 serial에 범위
     // 번호를 쓴다. 나머지는 (깊이, 번호)가 지금 기록과 맞을 때만 그 기록을 쓴다.
     usize BeginScopedMovement(uint64& serial) noexcept;
@@ -817,6 +879,11 @@ private:
     // 정리가 시작돼 자식을 더 받지 않는다(World::RehomeChildren). LinkParent가 Destroyed로
     // 거부한다.
     ROCKS_NATIVE() bool closedToChildren_ = false;
+    // 이 component가 추적하는 Actor의 루트일 때만 None이 아니다(World::TrackActorTransform).
+    ROCKS_NATIVE() ActorTransformTracking placementTracking_ = ActorTransformTracking::None;
+    ROCKS_NATIVE() bool movedByServer_ = false;
+    // 엔진이 서버의 뜻대로 옮기는 중이다.
+    ROCKS_NATIVE() bool placedByEngine_ = false;
 };
 
 } // namespace rocks

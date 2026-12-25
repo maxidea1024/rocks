@@ -27,6 +27,7 @@
 #include <World/EntityRef.h>
 #include <World/Level.h>
 #include <World/ActorNoise.h>
+#include <World/ActorPlacement.h>
 #include <World/ActorRegeneration.h>
 #include <World/ComponentAnchorFrame.h>
 #include <World/ActorObserver.h>
@@ -809,20 +810,60 @@ public:
 
     // 서버가 받은 Actor의 복제를 끝내고 이쪽에 남겼다고 적는다. 이제 이쪽이 없앨 수 있으므로
     // 수명(Actor::SetLifeSpan)을 지금부터 센다. 받은 Actor의 수명은 그 전에는 세지 않는다. 권한은
-    // 생기지 않는다. NewReceivedObject로 만든 객체를 놓는다. 이제 Actor의 강한 참조가 살려 둔다.
+    // 생기지 않는다. NewNetObject로 만든 객체를 놓는다. 이제 Actor의 강한 참조가 살려 둔다. 위치도
+    // 이제 이쪽이 정한다(SetActorMovedByServer를 끈 것과 같다).
     // 오류: 이 World에 없는 handle이면 StaleHandle, 수명을 걸 메모리가 없으면 OutOfMemory(적은 것은
     // 남는다. 다시 부르면 된다).
     Result<void> ReleaseReceivedActor(ObjectHandle actor) noexcept;
 
     // actor와 함께 복제되는, Component가 아닌 객체를 actor 아래에 만들고 actor가 없어질 때까지
-    // 살려 둔다. 이름은 AddComponent처럼 자동으로 붙인다. World가 쥐므로 World를 닫는 데 방해가
-    // 되지 않는다. World가 시작하기 전이어도 Runtime 출처다. 오류: 이 World에 없는 actor면
-    // StaleHandle, 파괴 대기면 Destroyed, World가 끝나는 중이면 ShuttingDown, 객체 생성의 오류,
-    // OutOfMemory. 실패하면 아무것도 남지 않는다.
-    Result<ObjectHandle> NewReceivedObject(ObjectHandle actor, TypeId type) noexcept;
+    // 살려 둔다. 받은 객체와, 복제 계층이 Actor마다 두는 객체에 쓴다. 이름은 AddComponent처럼
+    // 자동으로 붙인다. World가 쥐므로 World를 닫는 데 방해가 되지 않는다. World가 시작하기 전이어도
+    // Runtime 출처다. 오류: 이 World에 없는 actor면 StaleHandle, 파괴 대기면 Destroyed, World가
+    // 끝나는 중이면 ShuttingDown, 객체 생성의 오류, OutOfMemory. 실패하면 아무것도 남지 않는다.
+    Result<ObjectHandle> NewNetObject(ObjectHandle actor, TypeId type) noexcept;
     // 그렇게 잡은 객체를 놓는다. 잡지 않은 객체면 거짓이다.
-    bool DropReceivedObject(ObjectHandle actor, ObjectHandle object) noexcept;
-    bool HoldsReceivedObject(ObjectHandle actor, ObjectHandle object) const noexcept;
+    bool DropNetObject(ObjectHandle actor, ObjectHandle object) noexcept;
+    bool HoldsNetObject(ObjectHandle actor, ObjectHandle object) const noexcept;
+
+    // --- 위치의 복제(Docs/Design/EngineRuntime 44.15절, 게임 네트워킹 6d장) ---
+
+    // actor의 배치가 바뀌면 적게 한다. 루트를 바꿔도 따라간다. 켜기 전의 이동은 적지 않으므로,
+    // 켠 쪽이 처음 한 번 읽는다. 오류: 이 World에 없는 handle이면 StaleHandle.
+    //
+    // 사용 예(복제 계층):
+    //   (void)world.TrackActorTransform(actor, ActorTransformTracking::Own);
+    //   ...
+    //   if (world.TakeMovedActors(moved)) {
+    //       for (const MovedActor& entry : moved) { ... }
+    //   }
+    Result<void> TrackActorTransform(ObjectHandle actor, ActorTransformTracking tracking) noexcept;
+
+    // 추적하는 actor를 움직인 것으로 적는다. 꺼냈지만 다루지 못했거나 다음에도 봐야 할 때 부른다.
+    // 추적하지 않는 것이면 무시한다. 메모리가 없어도 잃지 않는다.
+    void MarkActorMoved(ObjectHandle actor, bool teleported = false) noexcept;
+
+    // 지난번 뒤로 움직인 Actor를 꺼내고 비운다. 파괴 대기인 것도 준다. 오류: OutOfMemory(적은 것은
+    // 그대로 남는다).
+    Result<void> TakeMovedActors(Array<MovedActor>& out) noexcept;
+
+    // 아직 끝내지 않은 actor(SpawnActorDeferred)의 Spawn 위치를 월드 값으로 정한다.
+    // FinishSpawning이 루트에 쓴다. 루트를 나중에 만드는 Actor도 같다. 오류: 이 World에 없는
+    // handle이면 StaleHandle, 이미 끝냈거나 끝내는 중이거나 유효하지 않은 변환이면 InvalidArgument.
+    Result<void> SetSpawnTransform(ObjectHandle actor, const Transform& transform) noexcept;
+
+    // 받은 actor의 위치를 서버가 정하는지다. 켜면 루트의 물리 body가 Kinematic이 되고 엔진의 이동
+    // 코드가 루트를 옮기지 않는다. 끄면 다시 이쪽이 옮긴다. 시뮬레이션하는 루트가 용접되지 않은 채
+    // 붙어 있었으면 뗀다. 오류: 이 World에 없는 handle이면 StaleHandle, 받지 않았거나 서버가 놓은
+    // Actor를 켜면 InvalidArgument.
+    Result<void> SetActorMovedByServer(ObjectHandle actor, bool moved) noexcept;
+    bool IsActorMovedByServer(ObjectHandle actor) const noexcept;
+
+    // 받은 속도를 루트와, 그 루트를 옮기는 이동 component와, 시뮬레이션하는 body에 준다.
+    void SetReceivedVelocity(ObjectHandle actor, const Vec3d& velocity) noexcept;
+
+    // 지난번 뒤로 루트가 바뀐 받은 Actor를 꺼내고 비운다. 오류: OutOfMemory(적은 것은 남는다).
+    Result<void> TakeRerootedActors(Array<ObjectHandle>& out) noexcept;
 
     // --- Actor의 복제(Docs/Design/GameNetworking 6.23절) ---
 
@@ -3142,7 +3183,15 @@ private:
         bool netReceived = false;
         // 받은 뒤 서버가 놓았다(ReleaseReceivedActor).
         bool netReleased = false;
-        // 부분인 동안 살려 두는 객체다(NewReceivedObject). 처음 쓸 때 만든다.
+        // 배치를 적는 범위와, 적혀서 꺼내기를 기다리는지다(TakeMovedActors).
+        ActorTransformTracking transformTracking = ActorTransformTracking::None;
+        bool moved = false;
+        bool teleported = false;
+        // 서버가 위치를 정한다(SetActorMovedByServer).
+        bool movedByServer = false;
+        // 루트가 바뀌어 꺼내기를 기다린다(TakeRerootedActors).
+        bool rerooted = false;
+        // 부분인 동안 살려 두는 객체다(NewNetObject). 처음 쓸 때 만든다.
         UniquePtr<Array<RootRef<Object>>> netHeld;
         // 외부 장부 칸이다(BindActorLedger — 0이면 없음).
         uint32 ledgerEntry = 0;
@@ -3630,6 +3679,12 @@ private:
     Result<void> StopActorReplication(ObjectHandle actor, bool keepOnClients) noexcept;
     Result<void> AddReplicatedSubobject(ObjectHandle actor, ObjectHandle object) noexcept;
     Result<void> RemoveReplicatedSubobject(ObjectHandle actor, ObjectHandle object) noexcept;
+    // actor의 루트다. 없으면 null이다.
+    ObjectHandle RootOf(ObjectHandle actor) noexcept;
+    // 루트가 previous에서 root로 바뀌었다. 추적과 서버가 옮기는 상태를 새 루트로 옮긴다.
+    void OnActorRootChanged(ObjectHandle actor, ObjectHandle previous, ObjectHandle root) noexcept;
+    // 서버가 위치를 정하는 Actor를 이쪽 코드가 옮겼다. 타입마다 한 번 경고한다.
+    void ReportLocalMove(ObjectHandle actor) noexcept;
     // object의 Outer 사슬에 actor가 있는지다(자기 자신은 아니다).
     bool IsWithinActor(ObjectHandle object, ObjectHandle actor) const noexcept;
     // 함께 복제할 객체의 handle을 재생성한 것으로 옮기고 바뀐 것을 알린다.
@@ -4035,6 +4090,8 @@ private:
         bool fromLevel = false;
         bool netReceived = false;
         bool netReleased = false;
+        bool movedByServer = false;
+        ActorTransformTracking transformTracking = ActorTransformTracking::None;
         bool netStopped = false;
         bool netRefused = false;
 #if ROCKS_WITH_EDITOR_DATA
@@ -4094,6 +4151,14 @@ private:
     Span<const WorldSubsystemType> subsystemTypes_;
     TimeStepPolicy timeStep_;
     SlotArray<ActorRecord> actors_;
+    // 움직인 것과 루트가 바뀐 것이다. 표시는 레코드에 있고, 넣지 못한 것이 있으면 Lost가 참이라
+    // 꺼낼 때 레코드를 훑는다.
+    Array<ObjectHandle> movedActors_;
+    Array<ObjectHandle> rerootedActors_;
+    bool movedActorsLost_ = false;
+    bool rerootedActorsLost_ = false;
+    // ReportLocalMove가 이미 알린 타입이다.
+    Array<TypeId> reportedLocalMoves_;
     HashMap<uint32, SlotHandle> actorIndex_;
     // 영속 Entity ID → Actor 색인이다(WorldEditing 2.3절 — Spawn·편입이 넣고 파괴 요청이 뺀다).
     HashMap<Guid, ObjectHandle> entityIndex_;

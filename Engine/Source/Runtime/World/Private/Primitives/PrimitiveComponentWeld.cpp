@@ -146,7 +146,7 @@ bool PrimitiveComponent::WeldToImplementation(ObjectHandle parent, bool weldSimu
     ObjectHandle root;
     PhysicsBodyHandle rootBody;
     Transform rootWorld;
-    BodyMotion rootMotion = BodyMotion::Static;
+    bool rootDynamic = false;
     bool stoppedAtBoneBodies = false;
     PhysicsBodyHandle boneBody;
     bool boneSimulating = false;
@@ -171,7 +171,7 @@ bool PrimitiveComponent::WeldToImplementation(ObjectHandle parent, bool weldSimu
 
             rootBody = component.bodyHandle_;
             rootWorld = component.BodyWorldTransform();
-            rootMotion = component.PhysicsBodyMotion();
+            rootDynamic = component.WeldsLikeDynamic();
             skip = component.bodyHandle_.IsNull() || component.IsWelded();
             next = component.Parent();
             nextSocket = component.AttachSocketName();
@@ -210,7 +210,7 @@ bool PrimitiveComponent::WeldToImplementation(ObjectHandle parent, bool weldSimu
     }
 
     // 루트가 시뮬레이션하지 않으면 자기도 시뮬레이션하지 않고 자기 body로 남는다(UE).
-    if (rootMotion != BodyMotion::Dynamic && !weldToKinematicParent) {
+    if (!rootDynamic && !weldToKinematicParent) {
         SetSimulatePhysics(false);
         return false;
     }
@@ -288,6 +288,11 @@ bool PrimitiveComponent::WeldInto(ObjectHandle root, PhysicsBodyHandle rootBody,
 
     weldRoot_ = root;
     weldBody_ = rootBody;
+    if (!IsMovedByServer()) {
+        weldAuthority_ = WeldAuthority::Local;
+    }
+
+    MarkOwnerMoved();
     return true;
 }
 
@@ -314,7 +319,10 @@ void PrimitiveComponent::EnsureOwnBody() noexcept {
                      "Primitive component #{Slot} could not create its own body after a weld "
                      "change: {Error} ({Code})",
                      Handle().slot, ErrorCodeName(created.Error()), DiagWeldFailed);
+        return;
     }
+
+    WeldReceivedDescendants();
 }
 
 void PrimitiveComponent::ReweldToRoot() noexcept {
@@ -365,6 +373,7 @@ void PrimitiveComponent::UnWeldInternal(bool recreateBody) noexcept {
 
     weldRoot_ = {};
     weldBody_ = {};
+    MarkOwnerMoved();
     // 자기 body를 다시 만든다(UE InitBody — 상태 파괴·파괴 대기·World 정리 중이 아니면).
     if (recreateBody) {
         EnsureOwnBody();
@@ -386,6 +395,7 @@ void PrimitiveComponent::UnWeldInternal(bool recreateBody) noexcept {
     // 이제 루트가 된 이 컴포넌트가 시뮬레이션하면 자손을 자기 body에 합친다(UE).
     if (recreateBody) {
         ApplyWeldOnChildren();
+        WeldReceivedDescendants();
     }
 }
 
@@ -441,7 +451,7 @@ void PrimitiveComponent::UnWeldFromThis() noexcept {
 }
 
 void PrimitiveComponent::ApplyWeldOnChildren() noexcept {
-    if (bodyHandle_.IsNull() || PhysicsBodyMotion() != BodyMotion::Dynamic || !HasWorld()) {
+    if (bodyHandle_.IsNull() || !WeldsLikeDynamic() || !HasWorld()) {
         return;
     }
 
@@ -476,7 +486,8 @@ void PrimitiveComponent::CollectWeldTargets(Array<ObjectHandle>& targets) noexce
     for (usize index = 0; index < Children().Size(); ++index) {
         const ObjectHandle child = Children()[index];
         (void)world.With<PrimitiveComponent>(child, [&](PrimitiveComponent& primitive) noexcept {
-            if (!primitive.IsWelded() && !primitive.bodySettings_.autoWeld) {
+            if (!primitive.IsWelded() && (!primitive.bodySettings_.autoWeld ||
+                                          primitive.weldAuthority_ == WeldAuthority::Separate)) {
                 return;
             }
 
@@ -493,8 +504,33 @@ void PrimitiveComponent::CollectWeldTargets(Array<ObjectHandle>& targets) noexce
     }
 }
 
+void PrimitiveComponent::WeldReceivedDescendants() noexcept {
+    if (Children().IsEmpty() || !HasWorld()) {
+        return;
+    }
+
+    World& world = GetWorld();
+    Array<ObjectHandle> subtree(overlappingComponents_.GetAllocator());
+    (void)CollectSubtree(world, Handle(), subtree);
+    for (usize index = 1; index < subtree.Size(); ++index) {
+        (void)world.With<PrimitiveComponent>(
+            subtree[index], [](PrimitiveComponent& primitive) noexcept {
+                if (primitive.weldAuthority_ == WeldAuthority::Welded && !primitive.IsWelded() &&
+                    primitive.HasSystemState(SystemStateKind::Physics)) {
+                    (void)primitive.WeldToImplementation(primitive.Parent(), true, true);
+                }
+            });
+    }
+}
+
 void PrimitiveComponent::OnDetachingFromParent() noexcept {
     SceneComponent::OnDetachingFromParent();
+    if (weldAuthority_ != WeldAuthority::Local) {
+        // 합칠 body를 기다리며 멈춰 있었으면 이제 스스로 움직인다.
+        weldAuthority_ = WeldAuthority::Local;
+        RefreshBodyMotion();
+    }
+
     if (!HasWorld()) {
         return;
     }
@@ -518,6 +554,29 @@ void PrimitiveComponent::OnAttachedToParent(const AttachmentRules& rules) noexce
     // UE AttachToComponent: bWeldSimulatedBodies면 WeldToImplementation(…, true).
     if (rules.weldSimulatedBodies && IsRegistered() && HasSystemState(SystemStateKind::Physics)) {
         (void)WeldToImplementation(Parent(), true, false);
+    }
+}
+
+void PrimitiveComponent::ApplyReceivedWeld(bool welded) noexcept {
+    SceneComponent::ApplyReceivedWeld(welded);
+    weldAuthority_ = Parent().IsNull() ? WeldAuthority::Local
+                     : welded          ? WeldAuthority::Welded
+                                       : WeldAuthority::Separate;
+    if (welded == IsWelded()) {
+        return;
+    }
+
+    if (!welded) {
+        UnWeldFromParent();
+    } else if (IsRegistered() && HasSystemState(SystemStateKind::Physics)) {
+        // 서버에서 이미 합쳐졌다. 부모의 운동 종류는 이쪽과 다를 수 있으므로 보지 않는다.
+        (void)WeldToImplementation(Parent(), true, true);
+    }
+}
+
+void PrimitiveComponent::ReleaseReceivedWeld() noexcept {
+    if (weldAuthority_ != WeldAuthority::Welded || IsWelded()) {
+        weldAuthority_ = WeldAuthority::Local;
     }
 }
 

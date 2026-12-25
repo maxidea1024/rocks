@@ -24,6 +24,9 @@ void World::ClearComponentFields(ObjectHandle actor, Actor& owner,
     Result<void> cleared = Result<void>::Success();
     if (owner.rootComponent_.Handle() == component) {
         cleared = objects_.SetReference(Access(), actor, owner.rootComponent_, ObjectHandle{});
+        if (cleared) {
+            OnActorRootChanged(actor, component, {});
+        }
     }
 
     if (cleared) {

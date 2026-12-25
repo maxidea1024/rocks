@@ -297,6 +297,11 @@ void PathMoverComponent::FinaliseControlPoints() noexcept {
     }
 
     UpdateControlPoints();
+    pointsFinalized_ = true;
+    if (IsUpdatedMovedByServer()) {
+        return; // 이미 경로 어딘가에 있다. 자리는 서버가 정한다
+    }
+
     // 대상을 점 0에 맞춘다(UE는 평면 제약 없이 MoveComponent).
     const Vec3d delta = ComputeMoveDelta(0.0f);
     const Vec3d location = UpdatedLocation() + delta;
@@ -304,7 +309,6 @@ void PathMoverComponent::FinaliseControlPoints() noexcept {
     (void)GetWorld().With<SceneComponent>(UpdatedComponent(), [&](SceneComponent& scene) noexcept {
         return scene.SetWorldLocationAndRotation(location, rotation);
     });
-    pointsFinalized_ = true;
 }
 
 void PathMoverComponent::OnStart() noexcept {

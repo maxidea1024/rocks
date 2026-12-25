@@ -742,8 +742,17 @@ public:
     }
 
     // body 운동 종류다(2.5절): Mobility가 Movable이 아니면 Static, Movable이고 simulatePhysics면
-    // Dynamic, 그 밖은 Kinematic.
+    // Dynamic, 그 밖은 Kinematic. 서버가 위치를 정하는 루트면(IsMovedByServer) Dynamic이 되지
+    // 않는다.
     BodyMotion PhysicsBodyMotion() const noexcept;
+
+    // 이 component가 지금 스스로 시뮬레이션해야 하는지다: simulatePhysics이고 서버가 위치를 정하는
+    // 루트가 아니고, 서버에서 용접됐는데 합칠 body를 기다리는 것도 아니다. simulatePhysics만 보면
+    // 클라이언트에서 받은 물건이 떨어지거나 부모에서 떼인다.
+    bool WantsSimulation() const noexcept {
+        return bodySettings_.simulatePhysics && !IsMovedByServer() &&
+               weldAuthority_ != WeldAuthority::Welded;
+    }
 
     // body가 있고 시뮬레이션하는지다(UE IsSimulatingPhysics — body가 있고 운동 종류가 Dynamic).
     // 이동 컴포넌트는 시뮬레이션하는 대상을 움직이지 않는다(Docs/Design/EngineRuntime 34.3절).
@@ -1657,6 +1666,15 @@ protected:
     // weldSimulatedBodies 부착이면 weld한다(UE AttachToComponent — 7.1.23절).
     void OnAttachedToParent(const AttachmentRules& rules) noexcept override;
 
+    // body의 운동 종류를 다시 정한다. 다시 이쪽이 옮기게 됐고 용접되지 않은 채 붙어 있으면 켤 때와
+    // 같이 뗀다. 뼈마다 body를 가진 파생은 따로 재정의한다.
+    void OnMovedByServerChanged() noexcept override;
+    // 서버와 같게 용접하거나 푼다. 자기나 부모의 body가 아직 없으면 기억했다가 body가 생길 때 한다.
+    // 떼면 잊는다.
+    void ApplyReceivedWeld(bool welded) noexcept override;
+    // 다시 이쪽이 옮긴다. 서버의 용접을 따르던 것을 잊는다. 아직 하지 못한 용접은 남긴다.
+    void ReleaseReceivedWeld() noexcept;
+
     // 소유 Actor 충돌 표지가 바뀌면 body 필터만 갱신한다(UE OnActorEnableCollisionChanged —
     // UpdatePhysicsFilterData). body를 만들거나 지우지 않고 overlap도 갱신하지 않는다(Actor가 한
     // 번). 파생이 재정의하면 이것을 부른다.
@@ -1824,6 +1842,14 @@ private:
     void ApplyWeldOnChildren() noexcept;
     // body를 다시 만든 뒤 풀렸던 자손을 합친다(자기가 weld 부분이면 그 루트가 합친다).
     void WeldChildrenAfterRecreate() noexcept;
+    // 용접할 때 Dynamic으로 칠 루트인지다. 서버가 위치를 정하는 루트의 body는 이쪽에서만
+    // Kinematic이므로 설정값으로 본다. 그래야 용접된 모양이 서버와 같고, 다시 이쪽이 옮길 때 body의
+    // 운동 종류만 바꾸면 된다.
+    bool WeldsLikeDynamic() const noexcept;
+    // 자기 body의 운동 종류를 지금 설정과 상태에 맞춘다. 용접됐거나 Static이면 하지 않는다.
+    void RefreshBodyMotion() noexcept;
+    // 서버의 용접을 기다리는 자손을 합친다. body가 생긴 뒤에 부른다.
+    void WeldReceivedDescendants() noexcept;
     // weld됐거나 autoWeld인 자식을 따라 내려가며 targets 끝에 더한다(UE GetWeldedBodies(…, true)).
     void CollectWeldTargets(Array<ObjectHandle>& targets) noexcept;
     // 자기 body를 다시 만들어도 되는지다(등록·물리 상태 있음, 파괴 대기·World 정리 아님).
@@ -1936,6 +1962,13 @@ private:
     // weld 루트 컴포넌트와 그 body다(7.1.23절 — 실행 상태).
     ROCKS_NATIVE() ObjectHandle weldRoot_;
     ROCKS_NATIVE() PhysicsBodyHandle weldBody_;
+    // 서버에서 받은 용접 여부다(ApplyReceivedWeld). Local이면 이쪽 설정이 정한다.
+    enum class WeldAuthority : uint8 {
+        Local,
+        Welded,
+        Separate
+    };
+    ROCKS_NATIVE() WeldAuthority weldAuthority_ = WeldAuthority::Local;
     // weld 자식이 API를 전달하는 동안 루트 API가 쓸 weld body다(ForwardToWeldRoot가 호출 동안만
     // 둔다 — PhysicsModule 9.9.7절 PH9e8b, 실행 상태).
     ROCKS_NATIVE() PhysicsBodyHandle forwardedWeldBody_;

@@ -615,7 +615,7 @@ public:
     }
 
     // 속도(cm/s)다(UE AActor::GetVelocity — 9.3절). 기본은 뿌리 SceneComponent의
-    // ComponentVelocity, 뿌리가 없으면 0이다.
+    // ComponentVelocity이고, 뿌리가 물리로 움직이면 body의 선속도다. 뿌리가 없으면 0이다.
     virtual Vec3d Velocity() const noexcept;
 
     // 이 Actor를 움직이는 경로 추종 컴포넌트(PathFollowingAgentComponent handle)다(Docs/Design/

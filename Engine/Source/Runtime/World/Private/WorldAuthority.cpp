@@ -70,10 +70,13 @@ Result<void> World::ReleaseReceivedActor(ObjectHandle actor) noexcept {
         destroyedDuringCycle_ = true;
     }
 
-    return ArmActorLifeSpan(actor, record->initialLifeSpan);
+    const double lifeSpan = record->initialLifeSpan;
+    // 떼기 통지가 나갈 수 있다.
+    (void)SetActorMovedByServer(actor, false);
+    return ArmActorLifeSpan(actor, lifeSpan);
 }
 
-Result<ObjectHandle> World::NewReceivedObject(ObjectHandle actor, TypeId type) noexcept {
+Result<ObjectHandle> World::NewNetObject(ObjectHandle actor, TypeId type) noexcept {
     using Made = Result<ObjectHandle>;
     if (!CanMutate()) {
         return Made::Failure(ErrorCode::ShuttingDown);
@@ -141,7 +144,7 @@ Result<ObjectHandle> World::NewReceivedObject(ObjectHandle actor, TypeId type) n
     return Made::Success(object);
 }
 
-bool World::DropReceivedObject(ObjectHandle actor, ObjectHandle object) noexcept {
+bool World::DropNetObject(ObjectHandle actor, ObjectHandle object) noexcept {
     ActorRecord* record = FindActorRecord(actor);
     const usize count = record != nullptr && record->netHeld ? record->netHeld->Size() : 0;
     for (usize index = 0; index < count; ++index) {
@@ -156,7 +159,7 @@ bool World::DropReceivedObject(ObjectHandle actor, ObjectHandle object) noexcept
     return false;
 }
 
-bool World::HoldsReceivedObject(ObjectHandle actor, ObjectHandle object) const noexcept {
+bool World::HoldsNetObject(ObjectHandle actor, ObjectHandle object) const noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     const usize count = record != nullptr && record->netHeld ? record->netHeld->Size() : 0;
     for (usize index = 0; index < count; ++index) {

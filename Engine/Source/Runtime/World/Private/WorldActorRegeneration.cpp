@@ -802,6 +802,8 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.editorPreview = entry->editorPreview;
 #endif
         slot.netReleased = entry->netReleased;
+        slot.transformTracking = entry->transformTracking;
+        slot.movedByServer = entry->movedByServer;
         slot.origin = origin.Value();
         slot.ledgerEntry = entry->ledgerEntry;
         slot.ledgerInstance = entry->ledgerInstance;
@@ -1137,6 +1139,13 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     filled.ledgerInstance = 0;
     filled.filled = true;
     filled.fresh = spawned.Value();
+    // 루트를 나중에 정해도 레코드를 보고 따라간다. 새 것의 배치는 처음 보는 것이다.
+    (void)TrackActorTransform(spawned.Value(), filled.transformTracking);
+    MarkActorMoved(spawned.Value());
+    if (filled.movedByServer) {
+        (void)SetActorMovedByServer(spawned.Value(), true);
+    }
+
     if (filled.worldSettings) {
         if (LevelRecord* level = FindLevelRecord(filled.level); level != nullptr) {
             level->worldSettings = spawned.Value();

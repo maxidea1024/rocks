@@ -132,9 +132,9 @@ TEST(NetWorldReceiver_BuildsEveryPart) {
     CollectAll(link);
     CHECK(world.Objects().GetOuter(world.Access(), object).Value() == mine);
 
-    CHECK(!world.HoldsReceivedObject(mine, component));
-    CHECK((world.HoldsReceivedObject(mine, object) && !world.DropReceivedObject(mine, component)));
-    CHECK(world.NewReceivedObject({}, ObjectTypeIdOf<ReplicatedItem>()).Error() ==
+    CHECK(!world.HoldsNetObject(mine, component));
+    CHECK((world.HoldsNetObject(mine, object) && !world.DropNetObject(mine, component)));
+    CHECK(world.NewNetObject({}, ObjectTypeIdOf<ReplicatedItem>()).Error() ==
           ErrorCode::StaleHandle);
 
     // 하나씩 뺀다.
@@ -524,7 +524,7 @@ TEST(NetWorldReceiver_ReleasingIsRetried) {
         const ObjectHandle mine = link.Remote(actor);
         const ObjectHandle object = link.client.FindPart(link.server.Find(actor), 1);
         World& world = *link.client.world;
-        REQUIRE((!object.IsNull() && world.HoldsReceivedObject(mine, object)));
+        REQUIRE((!object.IsNull() && world.HoldsNetObject(mine, object)));
         REQUIRE(
             world.With<Actor>(mine, [](Actor& value) noexcept { return value.SetLifeSpan(0.05); }));
         REQUIRE(link.server.Stop(actor, true));
@@ -537,7 +537,7 @@ TEST(NetWorldReceiver_ReleasingIsRetried) {
         link.client.objects.DisableFailure();
         // 서버가 놓은 것은 메모리와 상관없다.
         CHECK(link.client.receiver->Find(mine).IsNull());
-        CHECK((link.client.IsLive(mine) && !world.HoldsReceivedObject(mine, object)));
+        CHECK((link.client.IsLive(mine) && !world.HoldsNetObject(mine, object)));
         retried += failed ? 1 : 0;
         for (uint32 step = 0; step < 20; ++step) {
             REQUIRE(link.Step());
@@ -658,14 +658,14 @@ TEST(NetWorldReceiver_DroppedObjectsAreCollected) {
         World& world = *link.client.world;
         const ObjectHandle mine = link.Remote(actor);
         const ObjectHandle object = link.client.FindPart(link.server.Find(actor), 1);
-        REQUIRE(world.HoldsReceivedObject(mine, object));
+        REQUIRE(world.HoldsNetObject(mine, object));
         // 받은 동안에는 아무도 가리키지 않아도 산다.
         CollectAll(link);
         CHECK(world.Objects().GetOuter(world.Access(), object));
         REQUIRE((releases ? link.server.Stop(actor, true)
                           : link.server.RemoveItem(actor, item.Handle())));
         REQUIRE(link.Step());
-        CHECK((!world.HoldsReceivedObject(mine, object) && link.client.IsLive(mine)));
+        CHECK((!world.HoldsNetObject(mine, object) && link.client.IsLive(mine)));
         bool gone = false;
         for (uint32 frame = 0; frame < 2'000 && !gone; ++frame) {
             link.client.Frame();

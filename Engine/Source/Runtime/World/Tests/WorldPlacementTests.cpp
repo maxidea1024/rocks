@@ -1,0 +1,808 @@
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <TestSupport/NFailAllocator.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/ActorPlacement.h>
+#include <World/Component.generated.h>
+#include <World/Movement/MovementComponent.generated.h>
+#include <World/Movement/PathMoverComponent.generated.h>
+#include <World/Movement/PathMoverComponent.h>
+#include <World/Movement/ProjectileMovementComponent.generated.h>
+#include <World/Movement/ProjectileMovementComponent.h>
+#include <World/Movement/RotatingMovementComponent.generated.h>
+#include <World/Movement/RotatingMovementComponent.h>
+#include <World/Physics/HitResult.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
+#include <World/ScopedMovementUpdate.h>
+#include <World/World.h>
+#include <math.h>
+
+// 위치의 복제를 위해 World가 하는 일이다(Docs/Design/EngineRuntime 44.15절, 게임 네트워킹 6.29절·
+// 6.31–6.33절): 움직인 Actor 찾기, 받은 배치 쓰기, 처음 위치, 서버가 옮기는 루트.
+using namespace rocks;
+namespace world_placement_tests_file {
+namespace {
+
+constexpr double Tolerance = 1.0e-6;
+constexpr double FrameSeconds = 1.0 / 60.0;
+
+bool NearVector(const Vec3d& value, const Vec3d& expected) noexcept {
+    return fabs(value.x - expected.x) <= Tolerance && fabs(value.y - expected.y) <= Tolerance &&
+           fabs(value.z - expected.z) <= Tolerance;
+}
+
+Transform At(double x, double y, double z) noexcept {
+    return Transform(Quatd::Identity(), Vec3d(x, y, z), Vec3d::One());
+}
+
+enum class RootSource : uint8 {
+    Before,
+    Registering,
+    OnAwake
+};
+
+// 루트를 정해 둔 때에 만들고, 각 hook이 본 자리를 적는다.
+struct SpawnLog {
+    RootSource source = RootSource::Before;
+    Vec3d atRegister;
+    Vec3d atAwake;
+};
+
+SpawnLog g_spawn;
+
+class LateRootActor final : public Actor {
+    ROCKS_NATIVE_TYPE(LateRootActor, Actor, 0x3d5a90c7e1f24b68ull, 0xb72e4c1908ad6f53ull)
+
+public:
+    explicit LateRootActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+
+protected:
+    void OnFrameworkComponentsRegistered() noexcept override {
+        Actor::OnFrameworkComponentsRegistered();
+        if (g_spawn.source == RootSource::Registering) {
+            MakeRoot();
+        }
+
+        g_spawn.atRegister = ActorLocation();
+    }
+
+    Result<void> OnAwake() noexcept override {
+        auto done = Actor::OnAwake();
+        if (g_spawn.source == RootSource::OnAwake) {
+            MakeRoot();
+        }
+
+        g_spawn.atAwake = ActorLocation();
+        return done;
+    }
+
+private:
+    void MakeRoot() noexcept {
+        auto root = GetWorld().AddComponent<SceneComponent>(Handle());
+        CHECK(root && SetRootComponent(root.Value()));
+    }
+};
+
+class CountingScene final : public SceneComponent {
+    ROCKS_NATIVE_TYPE(CountingScene, SceneComponent, 0x90b4c65d12ef3a87ull, 0x1f6de0385c7b9a42ull)
+
+public:
+    explicit CountingScene(Allocator& allocator) noexcept : SceneComponent(allocator) {
+    }
+
+    static inline uint32 updates = 0;
+
+protected:
+    void OnTransformUpdated() noexcept override {
+        ++updates;
+    }
+};
+
+struct Fixture {
+    explicit Fixture(bool playing = true) noexcept
+        : failing(system), types(failing), modules(types, failing) {
+        g_spawn = SpawnLog{};
+        CountingScene::updates = 0;
+        bool ready = RegisterWorldTypes(modules).IsOk() && Register<LateRootActor>() &&
+                     Register<CountingScene>();
+        WorldDesc desc;
+        desc.name = "Placement";
+        desc.context = {0x504c4143ull, 1};
+        desc.timeStep = {FrameSeconds, 0.25, 8};
+        auto created = UniquePtr<World>::TryMake(failing, failing, types, desc);
+        ready = ready && created;
+        if (ready) {
+            world = Move(created.Value());
+            ready = world->Initialize().IsOk() && (!playing || world->BeginPlay().IsOk());
+        }
+
+        valid = ready;
+    }
+
+    ~Fixture() {
+        world.Reset();
+        while (tokenCount != 0) {
+            CHECK(types.Unregister(tokens[--tokenCount]).IsOk());
+        }
+
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    template <class T>
+    bool Register() noexcept {
+        auto token = RegisterNativeClass<T>(types);
+        if (!token) {
+            return false;
+        }
+
+        tokens[tokenCount++] = token.Value();
+        return true;
+    }
+
+    // relative에 둔 루트를 가진 Actor다. received면 받은 것으로 적고 서버가 옮기게 한다. 이동
+    // component가 있으면 configure가 끝내기 전에 더한다.
+    template <class Configure>
+    ObjectHandle Spawn(const Transform& relative, bool received, Configure&& configure) noexcept {
+        auto actor = world->SpawnActorDeferred<Actor>();
+        if (!actor || (received && !world->MarkActorReceived(actor.Value()))) {
+            return {};
+        }
+
+        const ObjectHandle root = Add(actor.Value(), relative);
+        auto rooted = world->With<Actor>(
+            actor.Value(), [root](Actor& value) noexcept { return value.SetRootComponent(root); });
+        configure(actor.Value());
+        if (!rooted || (received && !world->SetActorMovedByServer(actor.Value(), true))) {
+            return {};
+        }
+
+        return world->FinishSpawning(actor.Value()) ? actor.Value() : ObjectHandle{};
+    }
+
+    ObjectHandle Spawn(const Transform& relative = Transform::Identity(),
+                       bool received = false) noexcept {
+        return Spawn(relative, received, [](ObjectHandle) noexcept {});
+    }
+
+    ObjectHandle Add(ObjectHandle actor, const Transform& relative) noexcept {
+        auto scene = world->AddComponent<CountingScene>(actor);
+        CHECK(scene && On(scene.Value(), [&](SceneComponent& value) noexcept {
+                  CHECK(value.SetRelativeTransform(relative));
+              }));
+        return scene ? scene.Value() : ObjectHandle{};
+    }
+
+    ObjectHandle Root(ObjectHandle actor) noexcept {
+        auto root =
+            world->With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+        return root ? root.Value() : ObjectHandle{};
+    }
+
+    template <class Call>
+    bool On(ObjectHandle scene, Call&& call) noexcept {
+        return world
+            ->With<SceneComponent>(scene, [&](SceneComponent& value) noexcept { call(value); })
+            .IsOk();
+    }
+
+    Vec3d LocationOf(ObjectHandle actor) noexcept {
+        Vec3d location;
+        CHECK(On(Root(actor),
+                 [&](SceneComponent& value) noexcept { location = value.WorldLocation(); }));
+        return location;
+    }
+
+    ObjectHandle ParentOf(ObjectHandle scene) noexcept {
+        ObjectHandle parent;
+        CHECK(On(scene, [&](SceneComponent& value) noexcept { parent = value.Parent(); }));
+        return parent;
+    }
+
+    Result<void> Apply(ObjectHandle scene, const ReceivedPlacement& placement) noexcept {
+        return world->With<SceneComponent>(scene, [&](SceneComponent& value) noexcept {
+            return value.ApplyReceivedPlacement(placement);
+        });
+    }
+
+    bool Frames(uint32 count) noexcept {
+        bool complete = true;
+        for (uint32 frame = 0; frame < count; ++frame) {
+            complete = world->Tick(FrameSeconds).IsOk() && complete;
+        }
+
+        return complete;
+    }
+
+    static constexpr uint32 MaxTokens = 2;
+    SystemAllocator system;
+    test::NFailAllocator failing;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    TypeRegistrationToken tokens[MaxTokens];
+    uint32 tokenCount = 0;
+    UniquePtr<World> world;
+    bool valid = false;
+};
+
+// 꺼낸 목록이 actor 하나뿐인지 본다. 월드 자리도 읽어 다음 부모의 이동이 적히게 한다.
+struct Moves {
+    explicit Moves(Fixture& fixture) noexcept : owner(fixture), list(fixture.system) {
+    }
+
+    usize Take() noexcept {
+        CHECK(owner.world->TakeMovedActors(list));
+        for (const MovedActor& moved : list) {
+            if (owner.world->HasActor(moved.actor) && !owner.Root(moved.actor).IsNull()) {
+                (void)owner.LocationOf(moved.actor);
+            }
+        }
+
+        return list.Size();
+    }
+
+    bool Only(ObjectHandle actor, bool teleported = false) noexcept {
+        return Take() == 1 && list[0].actor == actor && list[0].teleported == teleported;
+    }
+
+    Fixture& owner;
+    Array<MovedActor> list;
+};
+
+// World 범주의 경고를 센다.
+class WarningCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        count += event.level == LogLevel::Warning && event.category == StringView("World") ? 1 : 0;
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+};
+
+struct WarningLog {
+    WarningLog() noexcept : logs(allocator, MakeConfig()) {
+        CHECK(logs.Start() && logs.AddSink(counter));
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    uint32 Count() noexcept {
+        (void)logs.Pump();
+        return counter.count;
+    }
+
+    SystemAllocator allocator;
+    WarningCounter counter;
+    LogSystem logs;
+};
+
+} // namespace
+
+// 배치를 쓰는 자리마다 한 번 적힌다.
+TEST(WorldPlacement_EveryWriteIsTracked) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    Moves moves(fixture);
+    const ObjectHandle actor = fixture.Spawn(At(1.0, 0.0, 0.0));
+    const ObjectHandle parent = fixture.Spawn(At(100.0, 0.0, 0.0));
+    const ObjectHandle untracked = fixture.Spawn();
+    REQUIRE(!actor.IsNull() && !parent.IsNull() && !untracked.IsNull());
+    const ObjectHandle root = fixture.Root(actor);
+    const ObjectHandle parentRoot = fixture.Root(parent);
+    CHECK(world.TrackActorTransform(ObjectHandle{}, ActorTransformTracking::Own).Error() ==
+          ErrorCode::StaleHandle);
+    REQUIRE(world.TrackActorTransform(actor, ActorTransformTracking::Own));
+    CHECK(moves.Take() == 0);
+
+    const auto marks = [&](auto&& write) noexcept {
+        CHECK(fixture.On(root, write));
+        CHECK(moves.Only(actor));
+        CHECK(moves.Take() == 0);
+    };
+    marks([](SceneComponent& scene) noexcept {
+        CHECK(scene.SetRelativeLocation(Vec3d(2.0, 0.0, 0.0)));
+    });
+    // 월드 행렬을 읽지 않아 이미 dirty여도 적는다.
+    CHECK(fixture.On(root, [](SceneComponent& scene) noexcept {
+        CHECK(scene.SetRelativeLocation(Vec3d(3.0, 0.0, 0.0)));
+    }));
+    CHECK(world.TakeMovedActors(moves.list) && moves.list.Size() == 1);
+    marks([](SceneComponent& scene) noexcept {
+        CHECK(scene.SetRelativeLocation(Vec3d(4.0, 0.0, 0.0)));
+    });
+    marks([](SceneComponent& scene) noexcept {
+        CHECK(scene.SetRelativeRotation(Rotator<double>(0.0, 90.0, 0.0).ToQuaternion()));
+    });
+    marks([](SceneComponent& scene) noexcept {
+        CHECK(scene.SetRelativeScale(Vec3d(2.0, 2.0, 2.0)));
+    });
+    marks([](SceneComponent& scene) noexcept {
+        CHECK(scene.SetWorldLocationAndRotation(Vec3d(5.0, 0.0, 0.0), Quatd::Identity()));
+    });
+    marks([&](SceneComponent& scene) noexcept { CHECK(scene.AttachTo(parentRoot)); });
+    marks([&](SceneComponent& scene) noexcept {
+        CHECK(scene.AttachTo(parentRoot, AttachmentRules::KeepRelativeTransform(), "hand"));
+    });
+    marks([](SceneComponent& scene) noexcept { CHECK(scene.SetAbsolute(false, true, false)); });
+    marks([](SceneComponent& scene) noexcept { CHECK(scene.Detach(AttachmentRule::KeepWorld)); });
+    marks(
+        [](SceneComponent& scene) noexcept { scene.SetComponentVelocity(Vec3d(10.0, 0.0, 0.0)); });
+    // 같은 속도는 적지 않는다.
+    CHECK(fixture.On(root, [](SceneComponent& scene) noexcept {
+        scene.SetComponentVelocity(Vec3d(10.0, 0.0, 0.0));
+    }));
+    CHECK(moves.Take() == 0);
+
+    // 추적하지 않는 것은 들지 않고, 끄면 남은 표시도 버린다.
+    CHECK(fixture.On(fixture.Root(untracked), [](SceneComponent& scene) noexcept {
+        CHECK(scene.SetRelativeLocation(Vec3d(1.0, 1.0, 1.0)));
+    }));
+    world.MarkActorMoved(untracked);
+    CHECK(moves.Take() == 0);
+    world.MarkActorMoved(actor);
+    REQUIRE(world.TrackActorTransform(actor, ActorTransformTracking::None));
+    CHECK(moves.Take() == 0);
+}
+
+// 제자리로 돌아온 묶은 이동도, 부모가 없어진 것도 적는다. 루트를 바꾸면 새 루트를 따라간다.
+TEST(WorldPlacement_TrackingSurvivesScopesDestroysAndRootChanges) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    Moves moves(fixture);
+    const ObjectHandle actor = fixture.Spawn(At(1.0, 0.0, 0.0));
+    const ObjectHandle parent = fixture.Spawn(At(100.0, 0.0, 0.0));
+    REQUIRE(!actor.IsNull() && !parent.IsNull());
+    const ObjectHandle root = fixture.Root(actor);
+    REQUIRE(world.TrackActorTransform(actor, ActorTransformTracking::Own));
+    {
+        const ScopedMovementUpdate scope(world, root);
+        CHECK(fixture.On(root, [&](SceneComponent& scene) noexcept {
+            CHECK(scene.AttachTo(fixture.Root(parent), AttachmentRules::KeepWorldTransform(),
+                                 StringView()));
+        }));
+    }
+
+    CHECK(moves.Only(actor));
+    REQUIRE(world.DestroyActor(parent) && fixture.Frames(1));
+    CHECK(fixture.ParentOf(root).IsNull());
+    CHECK(moves.Only(actor));
+    CHECK(NearVector(fixture.LocationOf(actor), Vec3d(1.0, 0.0, 0.0)));
+
+    const ObjectHandle second = fixture.Add(actor, At(7.0, 0.0, 0.0));
+    CHECK(moves.Take() == 0);
+    REQUIRE(world.With<Actor>(
+        actor, [&](Actor& value) noexcept { return value.SetRootComponent(second); }));
+    CHECK(moves.Only(actor));
+    CHECK(fixture.On(root, [](SceneComponent& scene) noexcept {
+        CHECK(scene.SetRelativeLocation(Vec3d(9.0, 0.0, 0.0)));
+    }));
+    CHECK(moves.Take() == 0);
+    CHECK(fixture.On(second, [](SceneComponent& scene) noexcept {
+        CHECK(scene.SetRelativeLocation(Vec3d(8.0, 0.0, 0.0)));
+    }));
+    CHECK(moves.Only(actor));
+    // 루트를 없애면 루트가 없는 것으로 나간다.
+    REQUIRE(world.DestroyComponent(second) && fixture.Frames(1));
+    CHECK(fixture.Root(actor).IsNull());
+    CHECK(moves.Only(actor));
+    // 없어진 Actor는 목록에서 빠진다.
+    world.MarkActorMoved(actor);
+    REQUIRE(world.DestroyActor(actor) && fixture.Frames(1));
+    CHECK(moves.Take() == 0);
+}
+
+// 부모의 이동은 WithParent만 적고, 읽은 뒤마다 다시 적는다.
+TEST(WorldPlacement_ParentMovesAreTrackedOnRequest) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    Moves moves(fixture);
+    const ObjectHandle parent = fixture.Spawn();
+    const ObjectHandle middle = fixture.Spawn();
+    const ObjectHandle rider = fixture.Spawn(At(1.0, 0.0, 0.0));
+    REQUIRE(!parent.IsNull() && !middle.IsNull() && !rider.IsNull());
+    const auto attach = [&](ObjectHandle child, ObjectHandle target) noexcept {
+        CHECK(fixture.On(fixture.Root(child), [&](SceneComponent& scene) noexcept {
+            CHECK(scene.AttachTo(fixture.Root(target)));
+        }));
+    };
+    attach(middle, parent);
+    attach(rider, middle);
+    double x = 0.0;
+    const auto shove = [&]() noexcept {
+        x += 1.0;
+        CHECK(fixture.On(fixture.Root(parent), [&](SceneComponent& scene) noexcept {
+            CHECK(scene.SetRelativeLocation(Vec3d(x, 0.0, 0.0)));
+        }));
+    };
+    REQUIRE(world.TrackActorTransform(rider, ActorTransformTracking::Own));
+    (void)fixture.LocationOf(rider);
+    shove();
+    CHECK(moves.Take() == 0);
+    REQUIRE(world.TrackActorTransform(rider, ActorTransformTracking::WithParent));
+    (void)fixture.LocationOf(rider);
+    for (uint32 round = 0; round < 3; ++round) {
+        shove();
+        shove();
+        CHECK(moves.Only(rider));
+    }
+
+    CHECK(NearVector(fixture.LocationOf(rider), Vec3d(x + 1.0, 0.0, 0.0)));
+}
+
+// 목록에 넣을 메모리가 없어도 순간이동까지 남는다. 꺼낼 메모리가 없으면 그대로 있다.
+TEST(WorldPlacement_MarksSurviveMemoryFailure) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    constexpr uint32 Count = 40;
+    ObjectHandle actors[Count];
+    for (ObjectHandle& actor : actors) {
+        actor = fixture.Spawn();
+        REQUIRE(!actor.IsNull());
+        REQUIRE(world.TrackActorTransform(actor, ActorTransformTracking::Own));
+    }
+
+    fixture.failing.FailFromAttempt(1);
+    for (uint32 index = 0; index < Count; ++index) {
+        world.MarkActorMoved(actors[index], index % 2 == 1);
+        world.MarkActorMoved(actors[index]);
+    }
+
+    Array<MovedActor> starved(fixture.failing);
+    CHECK(world.TakeMovedActors(starved).Error() == ErrorCode::OutOfMemory);
+    fixture.failing.DisableFailure();
+    Array<MovedActor> moved(fixture.system);
+    REQUIRE(world.TakeMovedActors(moved));
+    REQUIRE(moved.Size() == Count);
+    for (uint32 index = 0; index < Count; ++index) {
+        uint32 found = 0;
+        for (const MovedActor& entry : moved) {
+            found += entry.actor == actors[index] && entry.teleported == (index % 2 == 1) ? 1 : 0;
+        }
+
+        CHECK(found == 1);
+    }
+
+    REQUIRE(world.TakeMovedActors(moved));
+    CHECK(moved.IsEmpty());
+}
+
+// 처음 위치는 루트가 언제 생겨도 월드 값 그대로다.
+TEST(WorldPlacement_SpawnTransformReachesEveryRoot) {
+    for (const RootSource source :
+         {RootSource::Before, RootSource::Registering, RootSource::OnAwake}) {
+        Fixture fixture;
+        REQUIRE(fixture.valid);
+        World& world = *fixture.world;
+        g_spawn.source = source;
+        const Transform place(Rotator<double>(0.0, 90.0, 0.0).ToQuaternion(),
+                              Vec3d(10.0, 20.0, 30.0), Vec3d(2.0, 2.0, 2.0));
+        auto actor = world.SpawnActorDeferred<LateRootActor>();
+        REQUIRE(actor);
+        if (source == RootSource::Before) {
+            // 루트의 상대 값을 곱하지 않는다.
+            const ObjectHandle root = fixture.Add(actor.Value(), At(500.0, 0.0, 0.0));
+            REQUIRE(world.With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+                return value.SetRootComponent(root);
+            }));
+        }
+
+        Transform broken = place;
+        broken.rotation = Quatd(0.0, 0.0, 0.0, 0.0);
+        CHECK(world.SetSpawnTransform(actor.Value(), broken).Error() == ErrorCode::InvalidArgument);
+        CHECK(world.SetSpawnTransform(ObjectHandle{}, place).Error() == ErrorCode::StaleHandle);
+        REQUIRE(world.SetSpawnTransform(actor.Value(), place));
+        REQUIRE(world.FinishSpawning(actor.Value()));
+        CHECK(NearVector(fixture.LocationOf(actor.Value()), place.translation));
+        CHECK(fixture.On(fixture.Root(actor.Value()), [&](SceneComponent& scene) noexcept {
+            CHECK(NearVector(scene.WorldTransformOrComponents().scale, place.scale));
+        }));
+        if (source == RootSource::Before) {
+            CHECK(NearVector(g_spawn.atRegister, place.translation));
+            CHECK(NearVector(g_spawn.atAwake, place.translation));
+        } else if (source == RootSource::Registering) {
+            CHECK(NearVector(g_spawn.atAwake, place.translation));
+        }
+
+        CHECK(world.SetSpawnTransform(actor.Value(), place).Error() == ErrorCode::InvalidArgument);
+    }
+}
+
+// 받은 배치는 통지 한 번으로 쓰이고, 같은 것은 쓰지 않는다. Static도 옮긴다.
+TEST(WorldPlacement_ReceivedPlacementIsOneWrite) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    const ObjectHandle actor = fixture.Spawn(At(1.0, 0.0, 0.0), true);
+    const ObjectHandle parent = fixture.Spawn(At(100.0, 0.0, 0.0));
+    REQUIRE(!actor.IsNull() && !parent.IsNull());
+    const ObjectHandle root = fixture.Root(actor);
+    const ObjectHandle parentRoot = fixture.Root(parent);
+    const auto applied = [&](const ReceivedPlacement& placement) noexcept {
+        CountingScene::updates = 0;
+        CHECK(fixture.Apply(root, placement));
+        return CountingScene::updates;
+    };
+    ReceivedPlacement placement;
+    placement.parent = parentRoot;
+    placement.socket = "hand";
+    placement.transform = At(5.0, 0.0, 0.0);
+    CHECK(applied(placement) == 1);
+    CHECK(applied(placement) == 0);
+    CHECK(fixture.ParentOf(root) == parentRoot);
+    CHECK(fixture.On(root, [](SceneComponent& scene) noexcept {
+        CHECK(scene.AttachSocketName() == StringView("hand"));
+    }));
+    CHECK(NearVector(fixture.LocationOf(actor), Vec3d(105.0, 0.0, 0.0)));
+    placement.socket = {};
+    CHECK(applied(placement) == 1);
+    placement.absoluteLocation = true;
+    CHECK(applied(placement) == 1);
+    CHECK(NearVector(fixture.LocationOf(actor), Vec3d(5.0, 0.0, 0.0)));
+
+    // 떼며 월드 값을 쓴다.
+    CHECK(fixture.On(root, [](SceneComponent& scene) noexcept {
+        scene.SetMobility(ComponentMobility::Static);
+    }));
+    ReceivedPlacement free;
+    free.transform = At(-3.0, 0.0, 0.0);
+    CHECK(applied(free) == 1);
+    CHECK(fixture.ParentOf(root).IsNull());
+    CHECK(NearVector(fixture.LocationOf(actor), Vec3d(-3.0, 0.0, 0.0)));
+
+    // 실패하면 바뀌지 않는다.
+    ReceivedPlacement bad = free;
+    bad.transform.translation.x = 9.0;
+    bad.parent = root;
+    CHECK(fixture.Apply(root, bad).Error() == ErrorCode::InvalidArgument);
+    CHECK(fixture.On(parentRoot,
+                     [&](SceneComponent& scene) noexcept { CHECK(scene.AttachTo(root)); }));
+    bad.parent = parentRoot;
+    CHECK(fixture.Apply(root, bad).Error() == ErrorCode::InvalidArgument);
+    bad.parent = ObjectHandle{0x7ffffffe, 5};
+    CHECK(!fixture.Apply(root, bad));
+    bad.parent = {};
+    bad.transform.rotation = Quatd(0.0, 0.0, 0.0, 0.0);
+    CHECK(fixture.Apply(root, bad).Error() == ErrorCode::InvalidArgument);
+    CHECK(fixture.ParentOf(root).IsNull());
+    CHECK(NearVector(fixture.LocationOf(actor), Vec3d(-3.0, 0.0, 0.0)));
+
+    // 제자리에서 떼기는 Static도 된다. 부모가 없으면 할 일이 없다.
+    const Vec3d rider = fixture.LocationOf(parent);
+    CHECK(fixture.On(parentRoot, [](SceneComponent& scene) noexcept {
+        scene.SetMobility(ComponentMobility::Static);
+        scene.DetachInPlace();
+        scene.DetachInPlace();
+    }));
+    CHECK(fixture.ParentOf(parentRoot).IsNull());
+    CHECK(NearVector(fixture.LocationOf(parent), rider));
+    REQUIRE(world.Shutdown());
+}
+
+// 붙일 메모리가 없으면 앞의 배치 그대로다.
+TEST(WorldPlacement_ReceivedPlacementFailsWhole) {
+    uint64 attempts = 1;
+    uint32 failures = 0;
+    for (uint64 failed = 0; failed <= attempts; ++failed) {
+        Fixture fixture;
+        REQUIRE(fixture.valid);
+        const ObjectHandle actor = fixture.Spawn(At(1.0, 0.0, 0.0), true);
+        const ObjectHandle parent = fixture.Spawn(At(100.0, 0.0, 0.0));
+        REQUIRE(!actor.IsNull() && !parent.IsNull());
+        ReceivedPlacement placement;
+        placement.parent = fixture.Root(parent);
+        placement.socket = "a socket name that does not fit in the inline buffer of a string";
+        placement.transform = At(5.0, 0.0, 0.0);
+        // 0번은 실패 없이 돌며 할당 수를 센다.
+        fixture.failing.FailOnAttempt(failed);
+        const auto done = fixture.Apply(fixture.Root(actor), placement);
+        if (failed == 0) {
+            attempts = fixture.failing.Attempts();
+        }
+
+        fixture.failing.DisableFailure();
+        failures += done ? 0 : 1;
+        CHECK(done || done.Error() == ErrorCode::OutOfMemory);
+        CHECK(fixture.ParentOf(fixture.Root(actor)) ==
+              (done ? fixture.Root(parent) : ObjectHandle{}));
+        CHECK(NearVector(fixture.LocationOf(actor), Vec3d(done ? 105.0 : 1.0, 0.0, 0.0)));
+        // 다시 하면 된다.
+        CHECK(fixture.Apply(fixture.Root(actor), placement));
+        CHECK(NearVector(fixture.LocationOf(actor), Vec3d(105.0, 0.0, 0.0)));
+    }
+
+    CHECK(failures > 0);
+}
+
+// 서버가 옮기는 것은 받은 Actor뿐이고, 루트를 바꾸거나 놓으면 따라 바뀐다.
+TEST(WorldPlacement_MovedByServerFollowsTheRoot) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    const ObjectHandle local = fixture.Spawn();
+    const ObjectHandle actor = fixture.Spawn(At(1.0, 0.0, 0.0), true);
+    REQUIRE(!local.IsNull() && !actor.IsNull());
+    const auto held = [&](ObjectHandle scene) noexcept {
+        bool moved = false;
+        CHECK(fixture.On(scene,
+                         [&](SceneComponent& value) noexcept { moved = value.IsMovedByServer(); }));
+        return moved;
+    };
+    CHECK(world.SetActorMovedByServer(local, true).Error() == ErrorCode::InvalidArgument);
+    CHECK(world.SetActorMovedByServer(ObjectHandle{}, true).Error() == ErrorCode::StaleHandle);
+    const ObjectHandle root = fixture.Root(actor);
+    CHECK(world.IsActorMovedByServer(actor) && held(root) && !held(fixture.Root(local)));
+
+    Array<ObjectHandle> rerooted(fixture.system);
+    REQUIRE(world.TakeRerootedActors(rerooted));
+    const ObjectHandle second = fixture.Add(actor, At(7.0, 0.0, 0.0));
+    const auto setRoot = [&](ObjectHandle owner, ObjectHandle next) noexcept {
+        CHECK(world.With<Actor>(
+            owner, [&](Actor& value) noexcept { return value.SetRootComponent(next); }));
+    };
+    setRoot(actor, second);
+    CHECK(!held(root) && held(second));
+    setRoot(actor, root);
+    CHECK(held(root) && !held(second));
+    setRoot(local, fixture.Add(local, At(1.0, 0.0, 0.0)));
+    REQUIRE(world.TakeRerootedActors(rerooted));
+    CHECK(rerooted.Size() == 1 && rerooted[0] == actor);
+    REQUIRE(world.TakeRerootedActors(rerooted));
+    CHECK(rerooted.IsEmpty());
+    // 목록에 넣지 못해도 꺼낸다.
+    fixture.failing.FailFromAttempt(1);
+    setRoot(actor, second);
+    fixture.failing.DisableFailure();
+    REQUIRE(world.TakeRerootedActors(rerooted));
+    CHECK(rerooted.Size() == 1 && rerooted[0] == actor);
+
+    REQUIRE(world.ReleaseReceivedActor(actor));
+    CHECK(!world.IsActorMovedByServer(actor) && !held(second));
+    CHECK(world.SetActorMovedByServer(actor, true).Error() == ErrorCode::InvalidArgument);
+    CHECK(world.SetActorMovedByServer(actor, false));
+}
+
+// 받은 속도는 루트와 이동 component에 가고, 놓으면 그 속도로 이어 간다.
+TEST(WorldPlacement_MovementWaitsForTheServer) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    const Vec3d start(1.0, 2.0, 3.0);
+    ObjectHandle projectile;
+    const ObjectHandle actor =
+        fixture.Spawn(At(start.x, start.y, start.z), true, [&](ObjectHandle owner) noexcept {
+            auto added = world.AddComponent<ProjectileMovementComponent>(owner);
+            CHECK(added && world.With<ProjectileMovementComponent>(
+                               added.Value(), [](ProjectileMovementComponent& movement) noexcept {
+                                   movement.SetRotationFollowsVelocity(true);
+                                   CHECK(movement.SetProjectileGravityScale(0.0));
+                                   CHECK(movement.SetVelocity(Vec3d(0.0, 600.0, 0.0)));
+                               }));
+            projectile = added ? added.Value() : ObjectHandle{};
+        });
+    REQUIRE(!actor.IsNull() && !projectile.IsNull());
+    const ObjectHandle root = fixture.Root(actor);
+    REQUIRE(fixture.Frames(3));
+    CHECK(NearVector(fixture.LocationOf(actor), start));
+    CHECK(fixture.On(root, [](SceneComponent& scene) noexcept {
+        CHECK(NearVector(scene.WorldQuaternion().RotateVector(Vec3d(1.0, 0.0, 0.0)),
+                         Vec3d(1.0, 0.0, 0.0)));
+    }));
+
+    const Vec3d velocity(120.0, 0.0, 0.0);
+    world.SetReceivedVelocity(actor, velocity);
+    CHECK(world.With<ProjectileMovementComponent>(
+        projectile, [&](ProjectileMovementComponent& movement) noexcept {
+            CHECK(movement.IsUpdatedMovedByServer() && movement.ShouldSkipUpdate());
+            CHECK(NearVector(movement.Velocity(), velocity));
+            // 이동 함수는 옮기지 않고 막힘 없음을 돌려준다.
+            HitResult hit;
+            hit.blockingHit = true;
+            auto moved = movement.MoveUpdatedComponent(Vec3d(50.0, 0.0, 0.0), Quatd::Identity(),
+                                                       true, &hit, TeleportMode::None);
+            CHECK(moved && !moved.Value() && !hit.blockingHit);
+            CHECK(NearVector(hit.traceStart, start) && NearVector(hit.traceEnd, start));
+            // 멈춰도 받은 속도를 덮지 않는다.
+            movement.StopMovementImmediately();
+            CHECK(movement.SetVelocity(velocity));
+        }));
+    CHECK(NearVector(fixture.LocationOf(actor), start));
+    CHECK(fixture.On(root, [&](SceneComponent& scene) noexcept {
+        CHECK(NearVector(scene.ComponentVelocity(), velocity));
+    }));
+
+    REQUIRE(world.ReleaseReceivedActor(actor));
+    REQUIRE(fixture.Frames(6));
+    CHECK(fixture.LocationOf(actor).x > start.x + 1.0);
+}
+
+// 시작할 때 옮기는 이동 component도 서버의 자리를 둔다.
+TEST(WorldPlacement_StartingMovementKeepsTheServerPlace) {
+    for (const bool received : {true, false}) {
+        Fixture fixture;
+        REQUIRE(fixture.valid);
+        World& world = *fixture.world;
+        const Vec3d start(10.0, 0.0, 300.0);
+        // 꼭대기에 멈춘 승강기다. 경로의 처음은 바닥이다.
+        const ObjectHandle lift = fixture.Spawn(
+            At(start.x, start.y, start.z), received, [&](ObjectHandle owner) noexcept {
+                auto path = world.AddComponent<PathMoverComponent>(owner);
+                CHECK(path && world.With<PathMoverComponent>(
+                                  path.Value(), [](PathMoverComponent& mover) noexcept {
+                                      CHECK(mover.SetDuration(1.0f));
+                                      CHECK(mover.AddControlPoint(Vec3d(0.0, 0.0, 0.0), false));
+                                      CHECK(mover.AddControlPoint(Vec3d(0.0, 0.0, 300.0), false));
+                                  }));
+            });
+        // 평면에 맞추는 이동 component다.
+        const ObjectHandle snapped = fixture.Spawn(
+            At(start.x, start.y, start.z), received, [&](ObjectHandle owner) noexcept {
+                auto turning = world.AddComponent<RotatingMovementComponent>(owner);
+                CHECK(turning &&
+                      world.With<RotatingMovementComponent>(
+                          turning.Value(), [](RotatingMovementComponent& movement) noexcept {
+                              movement.SetConstrainToPlane(true);
+                              CHECK(movement.SetPlaneConstraintAxisSetting(PlaneConstraintAxis::Z));
+                              movement.SetSnapToPlaneAtStart(true);
+                          }));
+            });
+        REQUIRE(!lift.IsNull() && !snapped.IsNull());
+        REQUIRE(fixture.Frames(3));
+        CHECK(NearVector(fixture.LocationOf(lift), start) == received);
+        CHECK(NearVector(fixture.LocationOf(snapped), start) == received);
+    }
+}
+
+// 서버가 옮기는 Actor를 이쪽 코드가 옮기면 타입마다 한 번 경고한다. 엔진이 쓴 것과 부모가 움직인
+// 것은 세지 않는다.
+TEST(WorldPlacement_LocalMovesAreReportedOnce) {
+    WarningLog log;
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    const ObjectHandle actor = fixture.Spawn(At(1.0, 0.0, 0.0), true);
+    const ObjectHandle other = fixture.Spawn(At(1.0, 0.0, 0.0), true);
+    const ObjectHandle parent = fixture.Spawn();
+    REQUIRE(!actor.IsNull() && !other.IsNull() && !parent.IsNull());
+    const uint32 before = log.Count();
+    ReceivedPlacement placement;
+    placement.parent = fixture.Root(parent);
+    placement.transform = At(5.0, 0.0, 0.0);
+    CHECK(fixture.Apply(fixture.Root(actor), placement));
+    const auto shove = [&](ObjectHandle target, double x) noexcept {
+        CHECK(fixture.On(fixture.Root(target), [&](SceneComponent& scene) noexcept {
+            CHECK(scene.SetRelativeLocation(Vec3d(x, 0.0, 0.0)));
+        }));
+    };
+    shove(parent, 3.0);
+    CHECK(log.Count() == before);
+    shove(actor, 8.0);
+    shove(actor, 9.0);
+    shove(other, 9.0);
+#if ROCKS_BUILD_RELEASE
+    CHECK(log.Count() == before);
+#else
+    CHECK(log.Count() == before + 1);
+#endif
+    // 막지는 않는다. 다음에 받을 때 맞춰진다.
+    CHECK(NearVector(fixture.LocationOf(actor), Vec3d(12.0, 0.0, 0.0)));
+    CHECK(fixture.Apply(fixture.Root(actor), placement));
+    CHECK(NearVector(fixture.LocationOf(actor), Vec3d(8.0, 0.0, 0.0)));
+}
+
+} // namespace world_placement_tests_file

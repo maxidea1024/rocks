@@ -162,9 +162,33 @@ void SkeletalMeshComponent::SetBodySimulate(usize body, bool simulate) noexcept 
     if (scene != nullptr) {
         // 켜면 startAwake일 때 깨운다(UE UpdateInstanceSimulatePhysics). Static body는 장면이
         // 무시한다.
-        scene->SetBodyMotion(handle, simulate ? BodyMotion::Dynamic : BodyMotion::Kinematic,
-                             GetBodySettings().startAwake);
+        scene->SetBodyMotion(
+            handle, simulate && !IsMovedByServer() ? BodyMotion::Dynamic : BodyMotion::Kinematic,
+            GetBodySettings().startAwake);
     }
+}
+
+void SkeletalMeshComponent::OnMovedByServerChanged() noexcept {
+    if (!IsMovedByServer()) {
+        ReleaseReceivedWeld();
+    }
+
+    // 뼈 body가 없는 per-poly 모드의 body는 언제나 Kinematic이다. 기반의 떼기는 하지 않는다.
+    PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    if (scene == nullptr || Mobility() != ComponentMobility::Movable) {
+        return;
+    }
+
+    for (usize body = 0; body < bodies_.Size(); ++body) {
+        if (IsBodySetToSimulate(static_cast<int32>(body))) {
+            scene->SetBodyMotion(bodies_[body],
+                                 IsMovedByServer() ? BodyMotion::Kinematic : BodyMotion::Dynamic,
+                                 GetBodySettings().startAwake);
+        }
+    }
+
+    MeasureTransformToRootIfSimulating();
+    UpdateEndPhysicsRegistration();
 }
 
 void SkeletalMeshComponent::SetSimulatePhysics(bool simulate) noexcept {
@@ -396,7 +420,8 @@ void SkeletalMeshComponent::SetEnablePhysicsBlending(bool enable) noexcept {
 }
 
 bool SkeletalMeshComponent::ShouldBlendPhysicsBones() const noexcept {
-    if (bodies_.IsEmpty() || !CollisionHasPhysics()) {
+    // 서버가 위치를 정하는 동안의 body는 애니메이션을 따라간다. 섞을 것이 없다.
+    if (bodies_.IsEmpty() || IsMovedByServer() || !CollisionHasPhysics()) {
         return false;
     }
 

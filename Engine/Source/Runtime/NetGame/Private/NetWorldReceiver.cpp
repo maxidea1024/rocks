@@ -190,7 +190,7 @@ Result<ObjectHandle> NetWorldReceiver::SpawnSubobject(NetObjectId, ObjectHandle 
     }
 
     // 부분인 동안 World가 살려 둔다. 가리키는 필드가 늦게 올 수 있다.
-    return world_.NewReceivedObject(root, type);
+    return world_.NewNetObject(root, type);
 }
 
 Result<void> NetWorldReceiver::FinishSubobject(NetObjectId, ObjectHandle,
@@ -217,7 +217,7 @@ Result<void> NetWorldReceiver::FinishSubobject(NetObjectId, ObjectHandle,
 
 void NetWorldReceiver::DestroySubobject(NetObjectId, ObjectHandle root,
                                         ObjectHandle object) noexcept {
-    if (!world_.DropReceivedObject(root, object)) {
+    if (!world_.DropNetObject(root, object)) {
         // 이미 없으면 할 일이 없다.
         (void)world_.DestroyComponent(object);
     }
@@ -254,7 +254,7 @@ NetObjectPhase NetWorldReceiver::PhaseOf(ObjectHandle root, ObjectHandle part) c
         return NetObjectPhase::Ending;
     }
 
-    if (part == root || world_.HoldsReceivedObject(root, part)) {
+    if (part == root || world_.HoldsNetObject(root, part)) {
         return actor.Value() == ActorState::Playing ? NetObjectPhase::Playing
                                                     : NetObjectPhase::BeforePlay;
     }
