@@ -14,9 +14,10 @@ const Vec3d FourPoints[] = {Vec3d(100.0, 0.0, 0.0), Vec3d(200.0, 0.0, 0.0), Vec3
 const float RankValues[] = {10.0f, 30.0f, 20.0f, 0.0f};
 // 아무 item도 지나지 못하는 하한이다.
 constexpr float Unreachable = 100.0f;
-// 시계를 읽을 때마다 가는 시간과, item 하나를 보면 다 쓰는 한도다(초).
+// 시계를 읽을 때마다 가는 시간과, 그 둘 사이의 한도다(초). item을 하나 볼 때마다 시계를 한 번
+// 읽으므로 조각마다 item 하나를 본다. 한 칸보다 짧으면 하나도 보지 못하고 시험이 끝난다.
 constexpr double SliceStep = 0.001;
-constexpr double SliceLimit = 0.0005;
+constexpr double SliceLimit = 0.0015;
 // 끝나지 않는 질의를 막는 상한이다.
 constexpr uint32 MaxSlices = 100;
 

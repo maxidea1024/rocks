@@ -367,6 +367,7 @@ constexpr const char* EngineOfferedWorldSubsystems[] = {"Physics",
                                                         "AiSystem",
                                                         "AiPerceptionSystem",
                                                         "EnvQueryManager",
+                                                        "EqsTest",
                                                         "LevelLoader",
                                                         "Prefab",
                                                         "StateTreeDebug"};

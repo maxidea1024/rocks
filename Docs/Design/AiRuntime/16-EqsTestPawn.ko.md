@@ -8,13 +8,13 @@ AI9의 GD4b다([게임플레이 디버거](../GameplayDebugger/01-Structure.ko.m
 
 | 형식 | 하는 일 | UE |
 |---|---|---|
-| `EqsTestPawn`(공개, `Ai/Eqs/EqsTestPawn.h`) | 질의와 표시 설정을 가진 Character. 질의를 한 단계씩 돌린다 | `AEQSTestingPawn` |
+| `EqsTestPawn`(공개, `Ai/Eqs/EqsTestPawn.h`) | 질의와 표시 설정을 가진 Character | `AEQSTestingPawn` |
 | `EqsDrawComponent`(공개, `Ai/Eqs/EqsDrawComponent.h`) | 질의의 기록 하나를 World에 그린다 | `UEQSRenderingComponent` |
 | `EqsTestSubsystem`(공개, `Ai/Eqs/EqsTestSubsystem.h`) | World의 시험용 Pawn을 프레임마다 돌린다. 엔진의 Subsystem 목록에 있어 따로 넣지 않아도 된다 | Pawn의 `TickActor`, `PostEditMove`, 선택 사건 |
 
 편집 World에서는 Actor가 Tick하지 않으므로 Pawn이 스스로 돌 수 없다. `EqsTestSubsystem`이 편집 World에서도 Tick을 받아(`TickInEditor`) 대신 돌린다. 게임 World에서도 같은 길을 쓴다. Pawn은 `OnFrameworkComponentsRegistered`에서 등록하고 `OnFrameworkComponentsUnregistering`에서 푼다. 둘 다 편집 World에서도 불린다. 로드한 질의와 도는 상태는 Pawn이 아니라 비공개 `EqsTestRun`에 있다. Subsystem이 Pawn마다 하나씩 가진다.
 
-`EnvQueryManager`와 `AiSystem`을 편집 World에도 만든다(UE와 같다). `AiSystem`은 무작위로 고르는 질의의 난수를 준다. 편집 World에서 `EnvQueryManager`는 Tick하지 않는다. `RunQuery`로 시작한 질의는 진행하지 않고, 시험용 Pawn처럼 직접 돌리는 질의만 끝난다. UE도 같다.
+`EnvQueryManager`와 `AiSystem`을 편집 World에도 만든다(UE와 같다). `AiSystem`은 무작위로 고르는 질의의 난수를 준다. `EnvQueryManager`는 편집 World에서도 프레임마다 돈다(`TickInEditor` — UE `IsTickableInEditor`). 편집기 도구가 `RunQuery`로 시작한 질의도 끝난다.
 
 ## 16.2 `EqsTestPawn`
 
@@ -51,7 +51,7 @@ AI9의 GD4b다([게임플레이 디버거](../GameplayDebugger/01-Structure.ko.m
    - 아직 돌지 않았다.
    - `queryTemplate`, `queryConfig`, `queryingMode`, `stepTimeLimitMs`가 바뀌었다. 되돌리기로 바뀐 것도 같다.
    - 편집 World에서 Pawn의 변환이 바뀌었다. `rerunOnlyOnFinishedMove`면 앞 프레임과 변환이 같아진 첫 프레임에 돈다. World는 끌기가 끝난 것을 모르기 때문이다. 끌다가 잠시 멈춰도 한 번 돈다.
-   - `rerunOnSelectionChange`이고 편집기의 선택이 바뀌었는데 이 Pawn은 고르지 않았다. 문맥이 가리키는 다른 Actor를 옮긴 뒤 다시 보는 데 쓴다.
+   - `rerunOnSelectionChange`이고 편집기의 선택이 바뀌었는데 이 Pawn은 고르지 않았다. 문맥이 가리키는 다른 Actor를 옮긴 뒤 다시 보는 데 쓴다. 편집기는 `PrimitiveComponent`가 있는 Actor에만 고른 표시를 하므로, 그런 component가 없는 Actor(라이트, 빈 Actor)를 고르거나 푼 것은 모른다.
 4. 도는 중이면 `stepTimeLimitMs`가 0일 때 끝까지, 아니면 한 단계를 돈다.
 
 도는 질의는 `EnvQueryManager`의 바깥 질의로 등록해 data provider가 매개변수를 찾게 하고, 끝나면 푼다.
@@ -73,8 +73,8 @@ AI9의 GD4b다([게임플레이 디버거](../GameplayDebugger/01-Structure.ko.m
 
 - 그리는 것은 15.7.3절의 월드 표시와 같다. 색과 글은 `EqsItemMarks`가 낸다. 점은 반지름 30cm의 채운 공이다.
 - `highlightMode`가 `All`이 아니면 가장 높은 점수의 95%나 75%에 못 미치는 item을 반지름 6cm로 그린다. 걸러진 item과, 시험을 아직 돌지 않은 item도 작다. `All`이면 모두 30cm다.
-- 기록의 차례로 2048개까지 그린다. 끝난 질의는 점수가 높은 것부터이고, 끝나기 전의 단계는 생성기가 낸 차례다. 넘으면 Warning을 기록마다 한 번 남긴다.
-- `drawOnlyWhenSelected`(기본 참)면 편집 World에서 고른 동안만 그린다. 고른 상태는 `RenderSceneSubsystem::GetEditorSelection`이 안다. 편집기는 그릴 것이 있는 component에만 표시하므로, 주인 Actor의 component 가운데 하나라도 표시가 있으면 고른 것이다. 다른 World에는 고르기가 없으므로 늘 그린다.
+- 기록의 차례로 2048개까지 그린다. 끝난 질의는 점수가 높은 것부터이고, 끝나기 전의 단계는 생성기가 낸 차례다(하나를 고르는 질의가 마지막 필터를 돌린 단계는 점수 차례). 넘으면 Warning을 기록마다 한 번 남긴다.
+- `drawOnlyWhenSelected`(기본 참)면 편집 World에서 고른 동안만 그린다. 고른 상태는 `RenderSceneSubsystem::GetEditorSelection`이 안다. 편집기는 그릴 것이 있는 component에만 표시하므로, 주인 Actor의 component 가운데 하나라도 표시가 있으면 고른 것이다. `PrimitiveComponent`가 없는 Actor에 붙였으면 `drawOnlyWhenSelected`를 꺼야 보인다. 다른 World에는 고르기가 없으므로 늘 그린다.
 - 숨긴 component와 Actor는 그리지 않는다.
 - 글자는 게임 화면에는 바로 나온다. 레벨 뷰포트에는 Strata가 `DebugTextSubsystem`의 글자를 그릴 때부터 나온다.
 - 디버그 그리기가 빠지는 빌드(`ROCKS_DEBUG_DRAWING`이 0)에서는 공급자로 등록하지 않는다.
@@ -100,12 +100,17 @@ AI9의 GD4b다([게임플레이 디버거](../GameplayDebugger/01-Structure.ko.m
 7. `bShouldBeVisibleInGame`이 없다. 아이콘은 편집기에서만 그린다.
 8. 게임 World에서는 고르지 않아도 그린다.
 9. 레벨 뷰포트가 쉬고 있으면 옮기기를 끝낸 뒤 다음 편집 프레임이 올 때 돈다. World는 다음 프레임이 필요하다고 알리지 않는다. 편집기가 프레임을 더 그리게 하는 일은 GD8(Strata)에서 한다.
+10. 고른 것을 그리기 표시로 안다. `PrimitiveComponent`가 없는 Actor를 고른 것은 모른다(16.2.2절). 편집기의 선택 목록을 World에 알리는 길이 생기면(GD8) 그것을 본다.
+11. show flag 없이 그린다. UE는 `GameplayDebug` show flag가 켜진 화면에만 그린다. 끄려면 component를 숨긴다.
+12. 도는 가운데도 끝난 단계를 그린다. UE는 질의가 끝났을 때만 그림을 바꾼다.
+13. `rerunOnSelectionChange`를 끄면 다시 고른 동안만 그린다. UE는 한 번 켜면 component의 `bDrawOnlyWhenSelected`를 꺼 둔다.
+14. blackboard가 없으면 정적 값을 쓴다. UE는 그 매개변수를 넣지 않는다.
 
 ## 16.6 시험
 
 - 단계의 기록: 단계마다의 수와 `testsRun`, option이 바뀔 때, 시간으로 잘린 단계에는 없음, 고르기 전에는 `singleResult`가 거짓, 켜지 않은 질의에는 없음, CVar가 0이어도 남음.
 - `EqsItemMarks`: 시험을 돌지 않은 기록의 색과 글, 크게 그릴 item, 점수가 모두 음수인 기록.
 - `EqsDrawComponent`: 점의 수와 크기, 글, 걸러진 item, 고르기에 따른 표시, 숨김, 상한, 비우기, 등록 해제.
-- `EqsTestPawn`: 쿠킹한 질의를 로드해 돌기, 매개변수의 기본값과 덮어쓰기와 blackboard key, 필드가 바뀌면 다시 돌기, 옮기기(끝났을 때와 바로), 단계 고르기, 시간 제한, 선택이 바뀔 때, `runInGame`, 다시 저장한 질의, 로드 실패, 질의를 비우면 그림이 사라짐, 도는 중에 Pawn을 없애기, World를 닫기.
-- 편집 World에 `AiSystem`과 `EnvQueryManager`가 있고, 무작위로 고르는 질의가 끝난다.
+- `EqsTestPawn`: 쿠킹한 질의를 로드해 돌기, 매개변수의 기본값과 덮어쓰기와 blackboard key, 필드가 바뀌면 다시 돌기, 옮기기(끝났을 때와 바로), 단계 고르기, 시간 제한, 선택이 바뀔 때, `runInGame`, 다시 저장한 질의, 요청할 수 없는 질의, 질의를 비우면 그림이 사라짐, 도는 중에 Pawn을 없애기, World를 닫기.
+- 편집 World에 `AiSystem`과 `EnvQueryManager`가 있고, 무작위로 고르는 질의와 `RunQuery`로 시작한 질의가 끝난다.
 - `LineBatcher::DrawSolidSphere`: 삼각형 수, 반지름, 바깥을 향하는 면.

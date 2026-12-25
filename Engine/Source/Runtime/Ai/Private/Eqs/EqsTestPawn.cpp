@@ -4,6 +4,7 @@
 #include <Ai/Eqs/EqsTestSubsystem.h>
 #include <Gameplay/Character.generated.h>
 #include <Gameplay/Components/CharacterMovementComponent.h>
+#include <Platform/Atomics.h>
 #include <World/Editor/EditorSpriteIds.h>
 #include <World/Primitives/CapsuleComponent.h>
 #include <World/World.h>
@@ -54,7 +55,12 @@ void EqsTestPawn::OnFrameworkComponentsRegistered() noexcept {
 
     if (auto* tests = GetWorld().GetSubsystem<EqsTestSubsystem>()) {
         tests->Register(Handle());
-    } else {
+        return;
+    }
+
+    // 라이트를 굽는 도구처럼 Subsystem 없이 레벨을 여는 호스트도 있어 처음 한 번만 남긴다.
+    static uint32 reported = 0;
+    if (platform::AtomicExchange(&reported, 1u) == 0) {
         Log::Warning(LogEqs,
                      "EQS test pawn {Actor} can't run its query: the world has no EqsTestSubsystem",
                      GetWorld().GetEntityId(Handle()));

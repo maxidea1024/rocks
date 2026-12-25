@@ -93,7 +93,8 @@ public:
     usize validCount = 0;
     const EnvQueryItemType* itemType = nullptr;
     // 고른 하나, 나머지 유효한 item, 떨어진 item의 차례다. 끝난 질의는 유효한 item이 점수 차례이고,
-    // 끝나기 전의 기록은 생성기가 낸 차례다.
+    // 끝나기 전의 기록은 생성기가 낸 차례다. 하나를 고르는 질의가 마지막 필터를 돌리려고 점수로
+    // 줄 세운 뒤면 점수 차례다.
     Array<Item> items;
     Array<uint8> rawData;
     // item마다 TestCount()개씩이다.

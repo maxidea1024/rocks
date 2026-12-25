@@ -37,9 +37,9 @@ constexpr usize DefaultValid = 2;
 constexpr float HighLimit = 25.0f;
 constexpr float LowLimit = 5.0f;
 constexpr double PawnX = 1000.0;
-// 시계를 읽을 때마다 가는 시간(초)과, 자리 하나를 보면 다 쓰는 한도(ms)다.
+// 시계를 읽을 때마다 가는 시간(초)과 프레임의 한도(ms)다. 프레임마다 자리 하나를 본다.
 constexpr double SliceStep = 0.001;
-constexpr float SliceLimitMs = 0.5f;
+constexpr float SliceLimitMs = 1.5f;
 constexpr uint32 MaxFrames = 100;
 
 constexpr const char* RequestFailed = "EQS test pawn query {Asset} could not be requested: {Error}";
@@ -457,9 +457,35 @@ TEST(EqsPawn_RerunsASavedQuery) {
     s.Load();
     CHECK(s.ValidCount() == DefaultValid);
     REQUIRE(s.query.cooked.Save(saved.cooked, CoverQuery));
+    // 게임에서는 렌더 장면이 프레임마다 부른다.
+    s.world.world->GetSubsystem<ComponentAssetLoader>()->RequestChangedAssets();
     REQUIRE(s.query.cooked.Settle());
     s.world.Frame();
     CHECK(s.ValidCount() == 1);
+}
+
+// 편집기 도구처럼 RunQuery로 시작한 질의도 편집 프레임에 끝난다.
+TEST(EqsPawn_QueuedQueriesFinishInTheEditor) {
+    PawnScene s;
+    REQUIRE(s.ready && s.Spawn());
+    EqsScene scene;
+    const ObjectHandle query = scene.Query(570, "Queued");
+    REQUIRE(!scene.AddOption(query, scene.Points(query, Span<const Vec3d>(Offsets))).IsNull());
+    const auto built = scene.BuildQuery(query);
+    REQUIRE(built);
+    usize found = 0;
+    auto* const manager = s.world.world->GetSubsystem<EnvQueryManager>();
+    const EnvQueryRequest request(s.world.allocator, built.Value(), s.pawn);
+    const int32 id =
+        manager->RunQuery(request, EnvQueryRunMode::AllMatching,
+                          EnvQueryFinishedDelegate::CreateLambda(
+                              [&found](const SharedPtr<EnvQueryResult>& result) noexcept {
+                                  found = result ? result->items.Size() : 0;
+                              }));
+    CHECK(id != EnvQueryInvalidId);
+    s.world.Frame();
+    s.world.Frame();
+    CHECK(found == ItemCount && manager->FindQuery(id) == nullptr);
 }
 
 // 로드할 수 없는 질의는 한 번 알린다.

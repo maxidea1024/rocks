@@ -30,8 +30,8 @@ class ObjectRegistry;
 
 // World 하나의 EQS 질의 관리자다(UE UEnvQueryManager — Docs/Design/AiRuntime 11.9절). 질의를 받아
 // Tick마다 시간 한도 안에서 한 단계씩 돌리고 끝나면 완료 delegate를 부른다. 에셋별 template 캐시와
-// context 실행 객체(형식마다 하나)를 가진다. Game·Tryout·Preview·Editor World에 생긴다. Editor
-// World에서는 Tick하지 않아 RunQuery로 시작한 질의가 나아가지 않는다(16.1절).
+// context 실행 객체(형식마다 하나)를 가진다. Game·Tryout·Preview·Editor World에 생기고, Editor
+// World에서도 프레임마다 돈다(16.1절).
 //
 // Ai 모듈이 World Subsystem 목록에 올린다. 모듈의 목록을 쓰지 않는 호스트는 직접 넣는다:
 //   (void)config.worldSubsystems.TryPushBack(EnvQueryManager::Type());
@@ -59,6 +59,11 @@ public:
     void Deinitialize(World& world) noexcept override;
 
     bool IsTickable() const noexcept override {
+        return true;
+    }
+
+    // 편집기 도구가 RunQuery로 시작한 질의도 끝난다(UE IsTickableInEditor).
+    bool TickInEditor() const noexcept override {
         return true;
     }
 
