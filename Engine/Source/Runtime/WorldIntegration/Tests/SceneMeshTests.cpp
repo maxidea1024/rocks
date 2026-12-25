@@ -483,6 +483,35 @@ TEST(WorldIntegration_RenderSceneRuntimeMeshReleasedWithConnection) {
     CHECK(scene.rig.resources.Ensure(MaterialAsset).users == 0);
 }
 
+// lane을 먼저 닫는 호스트의 종료다: 월드가 사라진 뒤 Shutdown이 메시 버퍼를 놓아야 lane의 자원
+// 확인이 통과한다. 월드가 남아 있으면 놓지 않고, 부른 뒤에는 월드를 붙이지 못한다.
+TEST(WorldIntegration_RenderSceneRuntimeMeshReleasedBeforeLaneCloses) {
+    RuntimeMeshScene scene;
+    REQUIRE(scene.Begin());
+    scene.rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    SharedPtr<SceneMesh> mesh = MakeQuad(10.0f, 10.0f);
+    REQUIRE(mesh && scene.SetMesh(mesh));
+    REQUIRE(scene.Build() != nullptr);
+    REQUIRE(Accept(scene.rig));
+
+    scene.rig.connection->Shutdown();
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.RetiredBuffers() == 0 && scene.rig.connection->LiveSceneMeshes() == 1);
+
+    REQUIRE(scene.rig.scene->AttachConnection(nullptr));
+    scene.rig.connection->Shutdown();
+    CHECK(scene.rig.connection->LiveSceneMeshes() == 0);
+    CHECK(!scene.rig.scene->AttachConnection(scene.rig.connection.Get()));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.RetiredBuffers() == 1);
+    CHECK(scene.rig.lane.CloseResources().IsOk());
+
+    // 다시 불러도, 소멸해도 두 번 놓지 않는다.
+    scene.rig.connection->Shutdown();
+    scene.rig.connection.Reset();
+    CHECK(scene.RetiredBuffers() == 1);
+}
+
 // section 번호가 머티리얼 슬롯이다. override와 동적 머티리얼이 그대로 듣는다.
 TEST(WorldIntegration_RenderSceneRuntimeMeshMaterials) {
     RuntimeMeshScene scene;

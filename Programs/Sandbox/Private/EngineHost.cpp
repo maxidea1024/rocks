@@ -385,6 +385,12 @@ public:
         sceneCaches_ = caches;
     }
 
+    // 게임 월드 렌더 장면 연결이다. 월드가 사라진 뒤 종료 hook이 lane을 닫기 전에 자원을 놓게 한다.
+    // connection은 엔진 Shutdown 뒤까지 산다.
+    void AttachSceneConnection(RenderSceneConnection* connection) noexcept {
+        sceneConnection_ = connection;
+    }
+
     void AttachTextures(CookedTextureLibrary* textures) noexcept {
         textures_ = textures;
     }
@@ -676,7 +682,12 @@ public:
     }
 
     Result<void> CompleteInFlightWork(Engine&) noexcept override {
-        return screen_ != nullptr ? screen_->WaitFramesIdle() : Result<void>::Success();
+        auto idle = screen_ != nullptr ? screen_->WaitFramesIdle() : Result<void>::Success();
+        if (sceneConnection_ != nullptr) {
+            sceneConnection_->Shutdown();
+        }
+
+        return idle;
     }
 
     Result<uint64> DrainShutdownCleanup(Engine&) noexcept override {
@@ -937,6 +948,7 @@ private:
     screen::ScreenHost* screen_ = nullptr;
     CookedTextureLibrary* textures_ = nullptr;
     RenderSceneCaches* sceneCaches_ = nullptr;
+    RenderSceneConnection* sceneConnection_ = nullptr;
     // 게임 viewport UI 에셋 해석기(선택)와 지난 Update가 읽는 키를 남겼는지다.
     ui::UiAssetBrushes* brushes_ = nullptr;
     bool brushesLoading_ = false;
@@ -1588,6 +1600,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                         sceneConnection->AttachShaderHost(
                             modules.Services().Find<render::EngineShaderHost>());
                         bridge.AttachSceneCaches(sceneCaches.Get());
+                        bridge.AttachSceneConnection(sceneConnection.Get());
                         // HUD만 그리는 시험(UG6b 2항)은 장면 연결을 화면·월드에 붙이지 않는다
                         // (캐시는 HUD 에셋 해석기가 쓴다).
                         screenHost->AttachRenderScenes(

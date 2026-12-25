@@ -107,7 +107,7 @@ public:
     // 놓아, 다음 packet이 렌더러의 기본 머티리얼 해제와 남은 전역 제거를 모두 싣게 한다. 렌더러는
     // 쿠킹 머티리얼 데이터를 빌려 쓰므로, 그 packet이 lane에서 끝나 PendingReleases()가 0이 된 뒤
     // 연결을 부숴야 한다. 월드가 남아 있으면 Error를 남기고 무동작이다. 부른 뒤에는 월드를 붙이지
-    // 않는다. lane을 먼저 멈추는 호스트는 부르지 않아도 된다.
+    // 않는다. lane을 먼저 멈추는 호스트는 이것 대신 Shutdown을 부른다.
     //
     // 사용 예(게임 lane — 프레임을 보내는 쪽은 BuildFrame·Commit을 평소처럼 부른다):
     //   connection.Stop();
@@ -115,6 +115,21 @@ public:
     //   lane.WaitMarker(lane.PostMarker().Value());
     //   connection.Update();            // PendingReleases() == 0
     void Stop() noexcept;
+
+    // 렌더 lane을 연결보다 먼저 닫는 호스트(게임)가 lane의 자원 closure 확인
+    // (RenderLane::CloseResources) 전에 부른다. 쥐고 있는 자원을 모두 놓는다. 장면
+    // 메시(SceneMesh)의 버퍼는 이 연결이 lane에 직접 만들었으므로, 부르지 않으면 lane이 살아 있는
+    // handle을 보고 닫지 못한다(Busy). 월드가 모두 떨어지고 낸 프레임이 끝난 뒤여야 한다. 월드가
+    // 남아 있으면 Error를 남기고 무동작이다. 부른 뒤에는 월드를 붙이지 못하고(ShuttingDown)
+    // 프레임을 만들지 않는다. 다시 불러도 된다. 소멸자는 부르지 않은 연결에서 같은 일을 한다.
+    //
+    // 사용 예(엔진 종료 hook — 월드 파괴 뒤):
+    //   Result<void> CompleteInFlightWork(Engine&) noexcept override {
+    //       auto idle = lane.WaitFramesIdle();
+    //       connection.Shutdown();
+    //       return idle;
+    //   }
+    void Shutdown() noexcept;
 
     // 엔진 셰이더 호스트(호스트 서비스 EngineShaderHost)를 붙인다 — 소스 실행의 기본 묶음 게시를
     // 읽는다. null이면 뗀다(지금 규칙만 본다). host는 이 객체보다 오래 살거나 떼어진 뒤 파괴된다.
@@ -459,8 +474,10 @@ private:
     usize PrepareSceneMeshes() noexcept;
     void FillSceneMeshes(Span<render::RenderMeshAdd> adds) const noexcept;
     void CommitSceneMeshes(bool accepted) noexcept;
-    // 남은 메시의 버퍼를 모두 회수한다(소멸자).
+    // 남은 메시의 버퍼를 모두 회수한다(ReleaseAll).
     void ReleaseSceneMeshes() noexcept;
+    // 쥐고 있는 자원을 모두 놓는다(Shutdown·소멸자, 한 번만).
+    void ReleaseAll() noexcept;
 
     // --- 장면 동적 머티리얼의 프레임(RenderSceneMaterialInstances.cpp) ---
     // 부모가 준비된 인스턴스의 값을 맞추고, 이번 packet에 실을 추가·갱신을 정해 수를 더한다. 부모
@@ -515,6 +532,8 @@ private:
     bool started_ = false;
     // Stop을 불렀다(기본 머티리얼 사용자를 이미 놓았다).
     bool stopping_ = false;
+    // 자원을 모두 놓았다(Shutdown).
+    bool released_ = false;
     bool defaultFatalReported_ = false;
     bool shaderFatalReported_ = false;
     const render::EngineShaderHost* shaderHost_ = nullptr;

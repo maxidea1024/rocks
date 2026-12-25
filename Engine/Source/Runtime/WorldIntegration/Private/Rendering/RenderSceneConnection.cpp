@@ -83,7 +83,29 @@ RenderSceneConnection::~RenderSceneConnection() noexcept {
                    static_cast<uint64>(worlds_.Size()));
     }
 
-    // 남은 자원을 놓는다(렌더 lane은 이미 멈췄거나 Stop의 제거가 끝났다 — 호스트 종료 순서).
+    ReleaseAll();
+}
+
+void RenderSceneConnection::Shutdown() noexcept {
+    if (!worlds_.IsEmpty()) {
+        Log::Error(LogRenderSceneConnection,
+                   "Render scene connection cannot shut down while {Count} worlds are still "
+                   "attached",
+                   static_cast<uint64>(worlds_.Size()));
+        return;
+    }
+
+    ReleaseAll();
+}
+
+void RenderSceneConnection::ReleaseAll() noexcept {
+    if (released_) {
+        return;
+    }
+
+    released_ = true;
+    // 더 보낼 packet이 없으므로 렌더러의 제거를 기다리지 않는다(렌더 lane은 낸 프레임을 끝냈거나
+    // Stop의 제거가 끝났다 — 호스트 종료 순서).
     if (started_ && !stopping_) {
         UnuseMaterial(EngineDefaultSurfaceMaterialId);
     }
@@ -106,6 +128,11 @@ RenderSceneConnection::~RenderSceneConnection() noexcept {
     sparseVolumeTextures_.ForEach([this](const AssetId& asset, Shared&) noexcept {
         resources_.ReleaseSparseVolumeTexture(asset);
     });
+    meshes_.Clear();
+    materials_.Clear();
+    textures_.Clear();
+    sparseVolumeTextures_.Clear();
+    stopping_ = true;
 }
 
 Result<void> RenderSceneConnection::Start() noexcept {
@@ -140,6 +167,10 @@ void RenderSceneConnection::Stop() noexcept {
 
 Result<render::RenderSceneId>
 RenderSceneConnection::AddWorld(RenderSceneSubsystem& world) noexcept {
+    if (released_) {
+        return Result<render::RenderSceneId>::Failure(ErrorCode::ShuttingDown);
+    }
+
     if (auto pushed = worlds_.TryPushBack(&world); !pushed) {
         return Result<render::RenderSceneId>::Failure(pushed.Error());
     }
