@@ -96,7 +96,7 @@ void FillInputs(const RadiaProbeInputs& inputs, const RadiaWorldProbeBinding& wo
     out.sceneDepth.sampler = radia_lighting::TexelSampler();
     out.gbufferA.view = views.Read(orFallback(inputs.gbufferA));
     out.gbufferB.view = views.Read(orFallback(inputs.gbufferB));
-    out.gbufferD.view = views.Read(orFallback(inputs.gbufferD));
+    out.gbufferD.view = views.ReadArray(orFallback(inputs.gbufferD));
     out.sceneVelocity.view = views.Read(orFallback(inputs.velocity));
     out.radiaClosestHzb.view = views.Read(inputs.closestHzb);
     out.radiaProbeNoise.view = views.Read(inputs.blueNoise);

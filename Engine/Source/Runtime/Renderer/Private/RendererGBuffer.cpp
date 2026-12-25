@@ -185,10 +185,16 @@ bool RendererGpu::ViewNeedsGBufferE(graphics::Device& device, Span<const Instanc
             continue;
         }
 
-        // 정점 입력 셰이더가 없는 skinned 묶음은 엔진 기본 머티리얼로 그린다(recordMaterialDraws).
+        // 정점 입력 셰이더가 없는 skinned·입자 묶음은 엔진 기본 머티리얼로 그린다
+        // (recordMaterialDraws).
         const MaterialGpu* material = PrepareMaterial(device, batch.material);
-        if (batch.skinRow != NoSkinRow && material != nullptr &&
-            (!material->skinned || !material->morph || !material->cloth)) {
+        const bool skinnedFallback = batch.skinRow != NoSkinRow && material != nullptr &&
+                                     (!material->skinned || !material->morph || !material->cloth);
+        const bool particleFallback =
+            batch.particleDraw != NoParticleDraw && material != nullptr &&
+            material->particles[static_cast<uint32>(
+                renderer_->Particles().Draws()[batch.particleDraw].shape)] == nullptr;
+        if (skinnedFallback || particleFallback) {
             const MaterialGpu* const fallback =
                 PrepareMaterial(device, renderer_->Materials().EngineDefault());
             if (fallback != nullptr && WritesGBufferE(bakedOf(*fallback).volume)) {

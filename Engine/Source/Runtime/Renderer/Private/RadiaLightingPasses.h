@@ -114,6 +114,9 @@ public:
     }
 
     GraphTextureView Read(GraphTexture texture) noexcept;
+    // 셰이더의 Texture2DArray 변수에 묶는 view다. 배열이 아닌 텍스처(없는 입력을 대신하는 것)는 층
+    // 하나인 배열로 보인다.
+    GraphTextureView ReadArray(GraphTexture texture) noexcept;
     GraphTextureView Write(GraphTexture texture) noexcept;
     // raw view다.
     GraphBufferView Read(GraphBuffer buffer) noexcept;

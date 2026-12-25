@@ -2453,7 +2453,8 @@ Result<Span<const uint32>>
 Renderer::SplitListRows(const RenderScene& scene, const GpuScene& gpuScene, Span<const uint32> rows,
                         PolyteListUse use, bool allowed, RenderViewResult& result) noexcept {
     // 표면이 대체 메시인 view는 이 pass들도 대체 메시여야 한다.
-    if (!allowed || result.view.renderPath != RenderPath::Deferred || result.view.wireframe) {
+    if (!allowed || result.view.renderPath != RenderPath::Deferred || result.view.wireframe ||
+        result.view.lightmapDensity) {
         return Result<Span<const uint32>>::Success(rows);
     }
 
