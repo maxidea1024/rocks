@@ -47,7 +47,8 @@ Result<void> ReadClips(ObjectRegistry& registry, const ObjectAccessContext& acce
     return read;
 }
 
-// 표본을 복사하고, 허용 오차만큼 클립을 넘은 한 장의 시간을 클립 끝으로 맞춘다.
+// 표본을 복사하고, 허용 오차만큼 클립을 넘은 한 장의 시간을 클립 끝으로 맞춘다. 한 장을 쓰지 않는
+// 표본의 시간은 검증이 보지 않으므로 0으로 둔다.
 Result<void> ReadSamples(const AnimationBlend& blend, AnimationBlendData& out) noexcept {
     if (auto copied = out.samples.TryAppend(blend.samples.View()); !copied) {
         return copied;
@@ -55,7 +56,8 @@ Result<void> ReadSamples(const AnimationBlend& blend, AnimationBlendData& out) n
 
     for (AnimationBlendSample& sample : out.samples) {
         const AnimationClipData& clip = *out.clips[sample.clip].data;
-        sample.singleFrameTime = math::Min(sample.singleFrameTime, clip.playLength);
+        sample.singleFrameTime =
+            sample.useSingleFrame ? math::Min(sample.singleFrameTime, clip.playLength) : 0.0f;
         out.additiveType = clip.additiveType;
         out.hasRootMotion = out.hasRootMotion || clip.rootMotion.enable;
     }
@@ -122,17 +124,21 @@ Result<void> ReadRest(const AnimationBlend& blend, const Skeleton& skeleton,
         return read;
     }
 
+    if (auto built = BuildAnimationBlendLayout(out.axes.View(), out.samples.View(), blend.useGrid,
+                                               blend.diagonal, out.layout);
+        !built) {
+        return built;
+    }
+
     if (auto read = ReadBoneSpeeds(blend, skeleton, out.boneSpeeds); !read) {
         return read;
     }
 
     out.skeleton = skeleton.Id();
-    out.diagonal = blend.diagonal;
     out.rateAxis = blend.rateAxis;
     out.eventMode = blend.eventMode;
     out.weightSpeed = blend.weightSpeed;
     out.weightEaseInOut = blend.weightEaseInOut;
-    out.useGrid = blend.useGrid;
     out.meshSpaceBoneBlend = blend.meshSpaceBoneBlend;
     out.loop = blend.loop;
     out.markerSync = blend.markerSync;

@@ -16,6 +16,8 @@ TEST(BlendData_Read) {
     REQUIRE(fixture.ready);
     // 허용 오차만큼 클립을 넘은 시간이다.
     fixture.scene.Blend()->samples[2].singleFrameTime = 1.00005f;
+    // 쓰지 않는 시간이다.
+    fixture.scene.Blend()->samples[0].singleFrameTime = -5.0f;
     REQUIRE(fixture.Load());
     AnimationBlendData data(fixture.env.allocator);
     AnimationBlendDiagnostic failure;
@@ -28,18 +30,21 @@ TEST(BlendData_Read) {
     CHECK(data.clips[Recover].data->rateScale == 2.0f &&
           data.clips[Swing].baseClip == NoSharedAnimationClip);
     CHECK(SameAxis(data.axes[0], source.axes[0]) && SameAxis(data.axes[1], source.axes[1]));
-    CHECK(SameSample(data.samples[0], source.samples[0]) &&
-          SameSample(data.samples[1], source.samples[1]));
+    CHECK(SameSample(data.samples[1], source.samples[1]));
+    CHECK(!data.samples[0].useSingleFrame && data.samples[0].singleFrameTime == 0.0f);
     CHECK(data.samples[2].useSingleFrame && data.samples[2].singleFrameTime == 1.0f);
     REQUIRE(data.boneSpeeds.Size() == 2);
     CHECK(data.boneSpeeds[0].bone == fixture.scene.N("head") && data.boneSpeeds[0].speed == 4.0f);
     CHECK(data.boneSpeeds[1].bone == fixture.scene.N("spine") && data.boneSpeeds[1].speed == 0.0f);
     CHECK(data.additiveType == AdditiveType::None && !data.hasRootMotion);
-    CHECK(data.diagonal == AnimationBlendDiagonal::Radial &&
-          data.rateAxis == AnimationBlendRateAxis::First &&
+    // 표본 셋이 삼각형 하나를 이루고, 격자는 (6 + 1) × (4 + 1)이다.
+    CHECK(data.layout.positions.Size() == 3 && data.layout.triangles.Size() == 1 &&
+          data.layout.gridCounts[0] == 7 && data.layout.gridCounts[1] == 5 &&
+          data.layout.grid.Size() == 35);
+    CHECK(data.rateAxis == AnimationBlendRateAxis::First &&
           data.eventMode == AnimationBlendEventMode::AllSamples);
-    CHECK(data.weightSpeed == 2.0f && !data.weightEaseInOut && data.useGrid &&
-          data.meshSpaceBoneBlend && !data.loop && !data.markerSync && data.matchMarkerPhases);
+    CHECK(data.weightSpeed == 2.0f && !data.weightEaseInOut && data.meshSpaceBoneBlend &&
+          !data.loop && !data.markerSync && data.matchMarkerPhases);
 }
 
 // 프로필은 두 완화 시간을 섞은 속도로 푼다. head의 scale은 0.5, spine은 0이다. 속도 2와 8의 시간은
@@ -149,7 +154,8 @@ TEST(BlendData_AllocationFailures) {
         const auto read = fixture.Read(data, &failure);
         failing.DisableFailure();
         if (read) {
-            CHECK(data.clips.Size() == 3 && data.boneSpeeds.Size() == 2);
+            CHECK(data.clips.Size() == 3 && data.boneSpeeds.Size() == 2 &&
+                  !data.layout.grid.IsEmpty());
             break;
         }
 

@@ -2,6 +2,7 @@
 
 #include <Animation/Blend/AnimationBlend.h>
 #include <Animation/Blend/AnimationBlendValidation.h>
+#include <AnimationRuntime/Blend/AnimationBlendLayout.h>
 #include <AnimationRuntime/SharedAnimationClip.h>
 #include <Core/Containers/Array.h>
 #include <Object/AssetId.h>
@@ -15,7 +16,8 @@ namespace rocks {
 // 수명: 할당기는 이 값보다 오래 살아야 한다. 스레드: 만든 뒤에는 여러 스레드가 동시에 읽어도 된다.
 struct AnimationBlendData {
     explicit AnimationBlendData(Allocator& allocator) noexcept
-        : clips(allocator), axes(allocator), samples(allocator), boneSpeeds(allocator) {
+        : clips(allocator), axes(allocator), samples(allocator), layout(allocator),
+          boneSpeeds(allocator) {
     }
 
     // 스켈레톤의 대표 에셋 id다. 메시의 스켈레톤과 같아야 재생할 수 있다.
@@ -24,18 +26,19 @@ struct AnimationBlendData {
     Array<SharedAnimationClip> clips;
     Array<AnimationBlendAxis> axes;
     // 에셋의 samples와 같은 순서다. singleFrameTime은 클립의 재생 길이를 넘지 않는다.
+    // useSingleFrame이 거짓이면 0이다.
     Array<AnimationBlendSample> samples;
+    // samples의 배치에서 미리 계산한 보간 자료다(4장).
+    AnimationBlendLayout layout;
     // 본과 그 자손의 가중 속도다. 에셋의 boneWeightSpeeds이거나, boneProfile이 있으면 프로필에
     // 적힌 본마다 푼 속도다(5.2절). 비어 있으면 본별 완화를 쓰지 않는다.
     Array<AnimationBlendBoneSpeed> boneSpeeds;
     // 모든 표본의 가산 종류다. None이 아니면 조준 블렌드다.
     AdditiveType additiveType = AdditiveType::None;
-    AnimationBlendDiagonal diagonal = AnimationBlendDiagonal::Tangential;
     AnimationBlendRateAxis rateAxis = AnimationBlendRateAxis::None;
     AnimationBlendEventMode eventMode = AnimationBlendEventMode::HighestWeight;
     float weightSpeed = 0.0f;
     bool weightEaseInOut = true;
-    bool useGrid = false;
     bool meshSpaceBoneBlend = false;
     bool loop = true;
     bool markerSync = true;
