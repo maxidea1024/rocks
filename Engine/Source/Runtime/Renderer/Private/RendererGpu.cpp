@@ -72,6 +72,7 @@
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <Shared/EditorPickLayout.h>
 #include <Shared/GpuSceneLayout.h>
 #include <Shared/SubsurfaceSeparableLayout.h>
 #include <Shared/VelocityLayout.h>
@@ -8192,6 +8193,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         translucentShadowAtlas = atlasTexture.Value();
+        // 거리는 그림자를 보는 화면 view 모두에서 잰다.
+        const ShadowViewGroup& shadowGroup = renderer_->Shadows().groups[0];
+        const Span<const RenderViewResult> cullCameras = ShadowInstanceDistanceViews(
+            renderer_->Views().Slice(shadowGroup.firstView, shadowGroup.viewCount));
         for (uint32 atlasIndex = 0; atlasIndex < frame.atlasCount; ++atlasIndex) {
             GraphPassAccesses accesses(graph);
             Array<DrawBatch> atlasDraws(*allocator_);
@@ -8225,6 +8230,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 constants.translucentShadowDepth = rows[3];
                 constants.translucentShadowParameters = {
                     static_cast<float>(TranslucentShadowStartOffsetScale(setup)), 0.0f, 0.0f, 0.0f};
+                WriteShadowCullCameras(cullCameras, camera, constants.translucentShadowCullCameras,
+                                       constants.translucentShadowParameters.y);
                 if (auto set = block.Value()->SetStruct(constants); !set) {
                     return set;
                 }
@@ -8472,7 +8479,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     0.0f};
                 WriteShadowCullCameras(ShadowInstanceDistanceViews(ShadowDistanceViews(
                                            views, shadowFrame.groups[setup.group], setup)),
-                                       context.view.cameraLocation, constants);
+                                       context.view.cameraLocation, constants.shadowCullCameras,
+                                       constants.shadowLinearDepth.z);
                 if (auto set = block.Value()->SetStruct(constants); !set) {
                     return set;
                 }
@@ -17250,8 +17258,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 pickInputs.hitProxyIds = hitProxyIds;
                 pickInputs.hitProxyDepth = hitProxyDepth;
                 pickInputs.instanceIds = editorPickIds;
-                pickInputs.gpuRows =
-                    static_cast<uint32>(renderer_->EditorPickInstanceIds().Size() / 2u);
+                pickInputs.gpuRows = static_cast<uint32>(renderer_->EditorPickInstanceIds().Size() /
+                                                         EditorPickEntryTexels);
                 pickInputs.depthTransform =
                     ComputeInvDeviceZToWorldZTransform(view.view.viewToClipNoJitter);
                 pickInputs.elementIds = view.hitProxyElementMax;

@@ -160,8 +160,9 @@ struct PickFixture {
         picking.Bind(world.Get(), document.Get(), &commands);
         PickFixture* self = this;
         picking.SetResolver(LevelViewportComponentResolver::CreateLambda(
-            [self](render::RenderInstanceId instance) noexcept {
-                return self->Resolve(instance);
+            [self](render::RenderInstanceId instance,
+                   render::EditorPickInstanceSlot slot) noexcept {
+                return self->Resolve(instance, slot);
             }));
         picking.SetElementResolver(LevelViewportElementResolver::CreateLambda(
             [self](uint64 frame, uint32 element) noexcept {
@@ -198,9 +199,12 @@ struct PickFixture {
         return render::RenderInstanceId{SlotHandle{static_cast<uint32>(slot), 1}};
     }
 
-    Optional<ObjectHandle> Resolve(render::RenderInstanceId instance) const noexcept {
+    // 묶음의 자리는 세대 1만 살아 있다.
+    Optional<ObjectHandle> Resolve(render::RenderInstanceId instance,
+                                   render::EditorPickInstanceSlot picked) noexcept {
+        ++resolves;
         const usize slot = instance.slot.index;
-        if (instance.slot.generation != 1 || slot >= PickInstanceSlots ||
+        if (instance.slot.generation != 1 || picked.generation > 1 || slot >= PickInstanceSlots ||
             components[slot].IsNull()) {
             return Optional<ObjectHandle>();
         }
@@ -312,6 +316,8 @@ struct PickFixture {
     UniquePtr<WorldDocument> document;
     LevelViewportPicking picking;
     ObjectHandle components[PickInstanceSlots]{};
+    // 인스턴스를 컴포넌트로 바꾼 횟수다.
+    uint32 resolves = 0;
     TypeRegistrationToken forwarderToken{};
     TypeRegistrationToken linesToken{};
     bool forwarderRegistered = false;
@@ -755,6 +761,52 @@ TEST(LevelViewportPicking_IdToActorSkipsStaleAndPendingDestroy) {
     REQUIRE(fixture.world->IsPendingDestroy(b));
     fixture.Click(EditorViewportButton::Left, NoKeys, 1);
     CHECK(fixture.document->Selection().Count() == 0);
+}
+
+// 묶음의 인스턴스는 자리와 함께 온다(Renderer 55.5절 RSI3a). 지워진 자리는 빈 곳이고, 사각형은
+// 묶음마다 살아 있는 자리 하나를 찾으면 그만 본다.
+TEST(LevelViewportPicking_InstanceSlots) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle a = fixture.Spawn(0);
+    const ObjectHandle b = fixture.Spawn(1);
+    REQUIRE((!a.IsNull() && !b.IsNull()));
+
+    // 1×2: 지워진 자리, 살아 있는 자리.
+    render::EditorPickResult point(fixture.allocator);
+    point.request = fixture.SendClick(EditorViewportButton::Left, NoKeys);
+    point.size = IntVec2(2, 1);
+    REQUIRE((point.instances.TryPushBack(PickFixture::Instance(1)) &&
+             point.instances.TryPushBack(PickFixture::Instance(0))));
+    REQUIRE((point.instanceSlots.TryPushBack(render::EditorPickInstanceSlot{7, 2}) &&
+             point.instanceSlots.TryPushBack(render::EditorPickInstanceSlot{7, 1})));
+    fixture.picking.ApplyResult(point);
+    const ObjectHandle onlyA[] = {a};
+    CHECK(fixture.SelectionIs(onlyA));
+
+    EditorViewportMarquee marquee;
+    marquee.end = IntVec2(60, 40);
+    REQUIRE(fixture.picking.RequestMarquee(marquee));
+    Array<render::EditorPickRequest> out(fixture.allocator);
+    REQUIRE(fixture.picking.Collect(out));
+    fixture.picking.NoteDrawn();
+    render::EditorPickResult rect(fixture.allocator);
+    rect.request = out[0].request;
+    rect.kind = render::EditorPickKind::Rect;
+    constexpr uint32 Slots = 100;
+    for (uint32 slot = 0; slot < Slots; ++slot) {
+        // 묶음 1의 앞 셋은 지워졌다.
+        REQUIRE((rect.instances.TryPushBack(PickFixture::Instance(1)) &&
+                 rect.instanceSlots.TryPushBack(
+                     render::EditorPickInstanceSlot{slot, slot < 3 ? 2u : 1u})));
+    }
+
+    REQUIRE((rect.instances.TryPushBack(PickFixture::Instance(0)) &&
+             rect.instanceSlots.TryPushBack(render::EditorPickInstanceSlot{})));
+    fixture.resolves = 0;
+    fixture.picking.ApplyResult(rect);
+    const ObjectHandle both[] = {a, b};
+    CHECK(fixture.SelectionIs(both) && fixture.resolves == 5);
 }
 
 TEST(LevelViewportPicking_ClickRulesFollowUnreal) {

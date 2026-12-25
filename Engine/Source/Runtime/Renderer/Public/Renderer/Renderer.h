@@ -1095,13 +1095,14 @@ public:
     }
 
     // 마지막 ApplyFrame의 picking 판정(packet 요청 순 — 49.4절 SP-RN2a)이다. 요청마다 결과 텍스처
-    // 하나가 생긴다(Ok는 모음 결과, Rejected는 머리만).
+    // 하나가 생긴다(Ok는 모음 결과, Rejected는 헤더만).
     Span<const EditorPickPlan> EditorPicks() const noexcept {
         return editorPicks_.View();
     }
 
-    // GPU Scene 행마다 (장면 행, generation) 두 칸이다(Ok 요청이 있는 프레임만 — 아니면 빈다, 빈
-    // 행은 generation 0). 지형 행은 (지형 테이블 행 | EditorPickTerrainMarker, generation)이다.
+    // GPU Scene 행마다 (장면 행, generation, 묶음의 자리, 자리 세대) 네 칸이다(Ok 요청이 있는
+    // 프레임만 — 아니면 빈다). 빈 행은 generation이 0이고, 묶음이 아닌 행은 뒤의 둘이 0이다. 지형
+    // 행의 첫 칸은 지형 테이블 행 | EditorPickTerrainMarker다.
     Span<const uint32> EditorPickInstanceIds() const noexcept {
         return editorPickInstanceIds_.View();
     }

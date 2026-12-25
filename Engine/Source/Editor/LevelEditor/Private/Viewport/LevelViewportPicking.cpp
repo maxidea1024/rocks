@@ -253,16 +253,21 @@ void LevelViewportPicking::ApplyResult(const render::EditorPickResult& result) n
     ApplyMarquee(entry, actors.View());
 }
 
-LevelViewportPickHit LevelViewportPicking::HitOf(render::RenderInstanceId instance) const noexcept {
+LevelViewportPickHit LevelViewportPicking::HitOfInstance(const render::EditorPickResult& result,
+                                                         usize cell) const noexcept {
+    const render::RenderInstanceId instance = result.instances[cell];
     if (instance.IsNull()) {
         return {};
     }
 
+    const render::EditorPickInstanceSlot slot = cell < result.instanceSlots.Size()
+                                                    ? result.instanceSlots[cell]
+                                                    : render::EditorPickInstanceSlot{};
     Optional<ObjectHandle> component;
     if (resolver_.IsBound()) {
-        component = resolver_.Execute(instance);
+        component = resolver_.Execute(instance, slot);
     } else if (const auto* scene = world_->GetSubsystem<RenderSceneSubsystem>(); scene != nullptr) {
-        component = scene->FindComponent(instance);
+        component = scene->FindComponent(instance, slot);
     }
 
     return HitOfComponent(component);
@@ -329,7 +334,7 @@ LevelViewportPickHit LevelViewportPicking::HitAt(const render::EditorPickResult&
                                                  usize cell) const noexcept {
     // 편집 요소 칸은 인스턴스가 null이고 elements에 id가 있다(Renderer 49.8절 5).
     if (!result.instances[cell].IsNull()) {
-        return HitOf(result.instances[cell]);
+        return HitOfInstance(result, cell);
     }
 
     // 지형 칸도 인스턴스가 null이다(Renderer 45.2.13절).
@@ -380,10 +385,19 @@ Result<void> LevelViewportPicking::PickRect(const render::EditorPickResult& resu
         const auto order = world_->GetSpawnOrder(actor);
         return picked.TryPushBack(LevelPickedActor{order ? order.Value() : 0, actor});
     };
-    for (const render::RenderInstanceId instance : result.instances) {
-        if (auto added = add(HitOf(instance).actor); !added) {
+    // 묶음은 보인 자리마다 같은 id가 이어서 온다. 하나가 맞으면 나머지는 보지 않는다.
+    render::RenderInstanceId lastHit;
+    for (usize cell = 0; cell < result.instances.Size(); ++cell) {
+        if (!lastHit.IsNull() && result.instances[cell] == lastHit) {
+            continue;
+        }
+
+        const ObjectHandle actor = HitOfInstance(result, cell).actor;
+        if (auto added = add(actor); !added) {
             return added;
         }
+
+        lastHit = actor.IsNull() ? render::RenderInstanceId{} : result.instances[cell];
     }
 
     for (const uint32 element : result.elements) {

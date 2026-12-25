@@ -8,6 +8,7 @@
 #include <Core/Move.h>
 #include <Core/ScopeExit.h>
 #include <Platform/Fatal.h>
+#include <Platform/PlatformMath.h>
 #include <RenderBase/RenderLane.h>
 #include <Renderer/AlphaHoldout.h>
 #include <Renderer/HeightFog.h>
@@ -2312,18 +2313,48 @@ Result<void> Renderer::FinishEditorPicks(const RenderScene& scene,
         return Result<void>::Success();
     }
 
-    // GPU Scene 행 → (장면 행, generation)이다(모음 CS가 hit proxy 값을 인스턴스 id로 바꾼다).
+    // GPU Scene 행 → (장면 행, generation, 묶음의 자리, 자리 세대)다(모음 CS가 hit proxy 값을
+    // 인스턴스 id로 바꾼다).
     const uint32 gpuRows = gpuScene.InstanceCount();
-    if (auto resized = editorPickInstanceIds_.TryResize(static_cast<usize>(gpuRows) * 2u);
-        !resized) {
+    const usize values = static_cast<usize>(gpuRows) * EditorPickEntryTexels;
+    if (auto resized = editorPickInstanceIds_.TryResize(values); !resized) {
         return resized;
     }
 
+    const auto write = [this, gpuRows](uint32 gpuRow, uint32 index, uint32 generation, uint32 slot,
+                                       uint32 slotGeneration) noexcept {
+        if (gpuRow >= gpuRows) {
+            return;
+        }
+
+        const usize at = static_cast<usize>(gpuRow) * EditorPickEntryTexels;
+        editorPickInstanceIds_[at] = index;
+        editorPickInstanceIds_[at + 1] = generation;
+        editorPickInstanceIds_[at + 2] = slot;
+        editorPickInstanceIds_[at + 3] = slotGeneration;
+    };
     for (uint32 row = 0; row < scene.RowCount(); ++row) {
-        const uint32 gpuRow = gpuScene.GpuRowOf(row);
-        if (scene.IsRowAlive(row) && gpuRow != NoGpuSceneRow && gpuRow < gpuRows) {
-            editorPickInstanceIds_[static_cast<usize>(gpuRow) * 2u] = row;
-            editorPickInstanceIds_[static_cast<usize>(gpuRow) * 2u + 1u] = scene.Generation(row);
+        if (!scene.IsRowAlive(row)) {
+            continue;
+        }
+
+        const RenderInstanceGroup* const group = scene.InstanceGroup(row);
+        if (group == nullptr) {
+            write(gpuScene.GpuRowOf(row), row, scene.Generation(row), 0, 0);
+            continue;
+        }
+
+        // 구간보다 뒤의 자리는 아직 그리지 않는다.
+        const ElementRange rows = gpuScene.GroupRowsOf(row);
+        for (uint32 chunk = 0; chunk < group->ChunkCount(); ++chunk) {
+            for (uint64 left = group->OccupiedMask(chunk); left != 0; left &= left - 1) {
+                const uint32 slot =
+                    chunk * InstanceChunkSlots + platform::PlatformMath::CountTrailingZeros64(left);
+                if (slot < rows.count) {
+                    write(rows.first + slot, row, scene.Generation(row), slot,
+                          group->Generation(slot));
+                }
+            }
         }
     }
 
@@ -2331,9 +2362,8 @@ Result<void> Renderer::FinishEditorPicks(const RenderScene& scene,
     const RenderTerrainTable& terrains = scene.Terrains();
     for (uint32 row = 0; row < terrains.RowCount(); ++row) {
         const uint32 gpuRow = terrains.IsRowAlive(row) ? terrains.GpuRow(row) : NoTerrainGpuRow;
-        if (gpuRow != NoTerrainGpuRow && gpuRow < gpuRows) {
-            editorPickInstanceIds_[static_cast<usize>(gpuRow) * 2u] = row | EditorPickTerrainMarker;
-            editorPickInstanceIds_[static_cast<usize>(gpuRow) * 2u + 1u] = terrains.Generation(row);
+        if (gpuRow != NoTerrainGpuRow) {
+            write(gpuRow, row | EditorPickTerrainMarker, terrains.Generation(row), 0, 0);
         }
     }
 

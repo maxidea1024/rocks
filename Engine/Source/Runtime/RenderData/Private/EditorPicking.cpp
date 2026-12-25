@@ -106,10 +106,19 @@ Result<void> EncodeEditorPickResult(const EditorPickResult& result, Array<uint8>
     const usize instanceCount = result.instances.Size();
     const usize elementCount = result.elements.Size();
     const usize terrainCount = result.terrains.Size();
+    const usize slotCount = result.instanceSlots.Size();
     const usize entries = point ? instanceCount : instanceCount + elementCount + terrainCount;
-    if (entries > maxEntries || (point && elementCount != 0 && elementCount != instanceCount) ||
+    if (entries > maxEntries || (slotCount != 0 && slotCount != instanceCount) ||
+        (point && elementCount != 0 && elementCount != instanceCount) ||
         (point && terrainCount != 0 && terrainCount != instanceCount)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < slotCount; ++index) {
+        const EditorPickInstanceSlot& slot = result.instanceSlots[index];
+        if (slot.IsNull() ? slot.slot != 0 : result.instances[index].IsNull()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     for (usize index = 0; index < terrainCount; ++index) {
@@ -191,6 +200,10 @@ Result<void> EncodeEditorPickResult(const EditorPickResult& result, Array<uint8>
 
         WriteTexel(texels, texel, result.instances[entry].slot.index);
         WriteTexel(texels, texel + 1, result.instances[entry].slot.generation);
+        if (slotCount != 0) {
+            WriteTexel(texels, texel + 2, result.instanceSlots[entry].slot);
+            WriteTexel(texels, texel + 3, result.instanceSlots[entry].generation);
+        }
     }
 
     return Result<void>::Success();
@@ -242,10 +255,15 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
     out.frame = static_cast<uint64>(ReadTexel(bytes, EditorPickHeaderFrameLow)) |
                 (static_cast<uint64>(ReadTexel(bytes, EditorPickHeaderFrameHigh)) << 32);
     out.instances.Clear();
+    out.instanceSlots.Clear();
     out.elements.Clear();
     out.terrains.Clear();
     const bool point = kind == EditorPickKindPointValue;
     if (auto reserved = out.instances.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = out.instanceSlots.TryReserve(count); !reserved) {
         return reserved;
     }
 
@@ -264,6 +282,13 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
             EditorPickHeaderTexels + static_cast<usize>(entry) * EditorPickEntryTexels;
         const uint32 index = ReadTexel(bytes, texel);
         const uint32 generation = ReadTexel(bytes, texel + 1);
+        const EditorPickInstanceSlot slot{ReadTexel(bytes, texel + 2), ReadTexel(bytes, texel + 3)};
+        const bool isInstance = generation != 0 && generation != EditorPickElementGenerationValue &&
+                                (index & EditorPickTerrainMarker) == 0;
+        if ((slot.IsNull() && slot.slot != 0) || (!slot.IsNull() && !isInstance)) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
         if (generation == EditorPickElementGenerationValue) {
             // 요소 항목이다(id 1–상한).
             if (index == 0 || index > EditorPickMaxElementProxies) {
@@ -272,6 +297,7 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
 
             if (point) {
                 (void)out.instances.TryPushBack(RenderInstanceId{});
+                (void)out.instanceSlots.TryPushBack(EditorPickInstanceSlot{});
                 (void)out.terrains.TryPushBack(RenderTerrainId{});
             }
 
@@ -290,6 +316,7 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
 
             if (point) {
                 (void)out.instances.TryPushBack(RenderInstanceId{});
+                (void)out.instanceSlots.TryPushBack(EditorPickInstanceSlot{});
                 (void)out.elements.TryPushBack(0u);
             }
 
@@ -307,6 +334,7 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
         id.slot.index = index;
         id.slot.generation = generation;
         (void)out.instances.TryPushBack(id);
+        (void)out.instanceSlots.TryPushBack(slot);
         if (point) {
             (void)out.elements.TryPushBack(0u);
             (void)out.terrains.TryPushBack(RenderTerrainId{});

@@ -16,6 +16,8 @@
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <AnimationRuntime/SkinningMatrix.h>
 #include <Platform/Memory.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/MeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
@@ -543,6 +545,21 @@ RenderSceneSubsystem::FindComponent(render::RenderInstanceId instance) const noe
     }
 
     return Optional<ObjectHandle>(primitive.component);
+}
+
+Optional<ObjectHandle>
+RenderSceneSubsystem::FindComponent(render::RenderInstanceId instance,
+                                    render::EditorPickInstanceSlot slot) const noexcept {
+    const Optional<ObjectHandle> component = FindComponent(instance);
+    if (!component.HasValue() || slot.IsNull()) {
+        return component;
+    }
+
+    const auto isLive = world_->With<InstancedStaticMeshComponent>(
+        component.Value(), [slot](InstancedStaticMeshComponent& value) noexcept {
+            return value.FindInstance(PrimitiveInstanceId{slot.slot, slot.generation}).IsOk();
+        });
+    return isLive && isLive.Value() ? component : NullOpt;
 }
 
 void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {

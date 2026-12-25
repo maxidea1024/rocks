@@ -35,19 +35,17 @@ void MakeShadowViewConstants(const ShadowViewSetup& setup, const RenderView& con
 }
 
 void WriteShadowCullCameras(Span<const RenderViewResult> cameras, const Vec3d& origin,
-                            ShadowDepthConstants& out) noexcept {
-    static_assert(sizeof(out.shadowCullCameras) / sizeof(out.shadowCullCameras[0]) ==
-                      MaxShadowCullCameras,
-                  "shadowCullCameras must hold MaxShadowCullCameras cameras");
-    out.shadowLinearDepth.z = static_cast<float>(cameras.Size());
+                            shader::ShaderFloat4 (&out)[MaxShadowCullCameras],
+                            float& count) noexcept {
+    count = static_cast<float>(cameras.Size());
     for (usize index = 0; index < MaxShadowCullCameras; ++index) {
         Vec3d offset;
         if (index < cameras.Size()) {
             offset = cameras[index].view.cameraLocation - origin;
         }
 
-        out.shadowCullCameras[index] = {static_cast<float>(offset.x), static_cast<float>(offset.y),
-                                        static_cast<float>(offset.z), 0.0f};
+        out[index] = {static_cast<float>(offset.x), static_cast<float>(offset.y),
+                      static_cast<float>(offset.z), 0.0f};
     }
 }
 

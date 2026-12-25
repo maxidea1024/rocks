@@ -521,7 +521,9 @@ struct SceneRig {
         return AddMeshTo(*world, actor, MaterialAsset);
     }
 
-    // target 월드에 메시(slot 0 머티리얼 material)를 가진 컴포넌트를 더한다.
+    // target 월드에 메시(slot 0 머티리얼 material)를 가진 컴포넌트를 더한다. T는
+    // StaticMeshComponent이거나 그 파생이다.
+    template <class T = StaticMeshComponent>
     ObjectHandle AddMeshTo(World& target, ObjectHandle& actor, AssetId material) noexcept {
         auto spawned = target.SpawnActor<SceneActor>();
         if (!spawned) {
@@ -529,7 +531,7 @@ struct SceneRig {
         }
 
         actor = spawned.Value();
-        auto added = target.AddComponent<StaticMeshComponent>(actor);
+        auto added = target.AddComponent<T>(actor);
         if (!added) {
             return {};
         }

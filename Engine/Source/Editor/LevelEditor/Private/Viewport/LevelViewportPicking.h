@@ -27,9 +27,10 @@ namespace rocks::editor {
 class EditCommands;
 class EditDocument;
 
-// 렌더 인스턴스 id → 컴포넌트 handle 함수 꼴이다(Docs/Design/RocksStrata 42.9절 4). 비면 그 id는
-// 지난 generation이거나 모르는 인스턴스다(빈 곳). 시험이 가짜를 건다.
-using LevelViewportComponentResolver = Delegate<Optional<ObjectHandle>(render::RenderInstanceId)>;
+// 렌더 인스턴스 id와 묶음의 자리 → 컴포넌트 handle 함수 꼴이다(Docs/Design/RocksStrata 42.9절 4).
+// 비면 그 id나 자리는 지난 generation이거나 모르는 인스턴스다(빈 곳). 시험이 가짜를 건다.
+using LevelViewportComponentResolver =
+    Delegate<Optional<ObjectHandle>(render::RenderInstanceId, render::EditorPickInstanceSlot)>;
 
 // 편집 요소(모양 선·화살표·billboard) id → 컴포넌트 handle 함수 꼴이다(42.9절 4 — 결과의 packet
 // 프레임 번호와 요소 id, Renderer 49.8절). 비면 그 요소는 빈 곳이다. 시험이 가짜를 건다.
@@ -180,8 +181,9 @@ private:
     }
 
     Result<void> Push(const LevelViewportPickEntry& entry) noexcept;
-    // 렌더 인스턴스 id가 맞은 것이다(지난 generation·모르는 id면 빈 곳).
-    LevelViewportPickHit HitOf(render::RenderInstanceId instance) const noexcept;
+    // 결과의 인스턴스 칸이 맞은 것이다(지난 generation·모르는 id·지워진 묶음 자리면 빈 곳).
+    LevelViewportPickHit HitOfInstance(const render::EditorPickResult& result,
+                                       usize cell) const noexcept;
     // frame 결과의 편집 요소 id가 맞은 것이다(모르는 id면 빈 곳).
     LevelViewportPickHit HitOfElement(uint64 frame, uint32 element) const noexcept;
     // 지형 id가 맞은 것이다(지난 generation·모르는 id면 빈 곳).

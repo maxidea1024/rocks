@@ -99,9 +99,9 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
         }
 
         for (const uint32 row : view.visibleRows) {
-            // 인스턴스 묶음은 RSI3이 더한다(55.5절). 그 전에는 atlas 칸도 받지 않는다.
+            // 인스턴스 묶음은 합친 경계로 그림자 하나를 갖는다(55.5절 RSI3a).
             if ((scene.Flags(row) & RenderInstanceCastVolumetricTranslucentShadow) != 0 &&
-                scene.InstanceGroup(row) == nullptr && HasTranslucentDraw(scene, row)) {
+                HasTranslucentDraw(scene, row)) {
                 marked[row] = true;
             }
         }
@@ -162,8 +162,16 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
             setup.lightRow = lightRow;
             setup.instanceRow = caster.instanceRow;
             setup.terrainRow = caster.terrain.row;
-            setup.gpuRow = caster.IsTerrain() ? terrains.GpuRow(caster.terrain.row)
-                                              : gpuScene.GpuRowOf(caster.instanceRow);
+            if (caster.IsTerrain()) {
+                setup.gpuRow = terrains.GpuRow(caster.terrain.row);
+            } else if (scene.InstanceGroup(caster.instanceRow) != nullptr) {
+                const ElementRange rows = gpuScene.GroupRowsOf(caster.instanceRow);
+                setup.gpuRow = rows.count != 0 ? rows.first : NoGpuSceneRow;
+                setup.gpuRowCount = rows.count;
+            } else {
+                setup.gpuRow = gpuScene.GpuRowOf(caster.instanceRow);
+            }
+
             setup.maxAxisScale = TranslucentShadowMaxAxisScale(
                 caster.IsTerrain() ? terrains.Desc(caster.terrain.row).localToWorld
                                    : scene.LocalToWorld(caster.instanceRow));

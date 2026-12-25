@@ -11,15 +11,16 @@ namespace rocks::render {
 #define ROCKS_EDITOR_PICK_CONSTANT inline constexpr rocks::uint32
 #endif
 
-// 결과 텍스처 폭(texel)이다. 높이는 ceil((머리 + 항목 × 2) / 폭)이다.
-ROCKS_EDITOR_PICK_CONSTANT EditorPickResultWidth = 256;
-// 머리 texel 수와 항목 하나의 texel 수(인스턴스 id index, generation)다.
+// 결과 텍스처 폭(texel)이다. 높이는 ceil((헤더 + 항목 × 4) / 폭)이다.
+ROCKS_EDITOR_PICK_CONSTANT EditorPickResultWidth = 1024;
+// 헤더 texel 수와 항목 하나의 texel 수(인스턴스 id index, generation, 묶음의 자리, 자리 세대)다.
+// 묶음의 인스턴스가 아니면 뒤의 둘이 0이다. "GPU 행 → id" 버퍼도 행마다 같은 넷이다.
 ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderTexels = 16;
-ROCKS_EDITOR_PICK_CONSTANT EditorPickEntryTexels = 2;
-// 헤더 첫 값("PICK")과 형식 번호다(형식 3 — 지형 항목, 45.2.13절 TNR1e).
+ROCKS_EDITOR_PICK_CONSTANT EditorPickEntryTexels = 4;
+// 헤더 첫 값("PICK")과 형식 번호다(형식 4 — 묶음의 자리, 55.5절 RSI3a).
 ROCKS_EDITOR_PICK_CONSTANT EditorPickMagic = 0x4B434950u;
-ROCKS_EDITOR_PICK_CONSTANT EditorPickFormatVersion = 3;
-// 머리 texel 번호다.
+ROCKS_EDITOR_PICK_CONSTANT EditorPickFormatVersion = 4;
+// 헤더 texel 번호다.
 ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderMagic = 0;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderVersion = 1;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderRequestLow = 2;
@@ -39,7 +40,7 @@ ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderSceneDepth = 13;
 // 판정 packet의 프레임 번호 하위·상위다(요소 id는 그 packet 기준 — 호스트가 그 프레임 표를 찾는다).
 ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderFrameLow = 14;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderFrameHigh = 15;
-// 편집 요소 hit proxy(49.8절 SP-RN2c)다. hit proxy 픽셀 값의 bit 31이 요소 표지이고 아래 bit가 요소
+// 편집 요소 hit proxy(49.8절 SP-RN2c)다. hit proxy 픽셀 값의 bit 31이 요소 마커이고 아래 bit가 요소
 // id(1부터)다. 결과 항목은 (요소 id, 요소 generation)이다 — 인스턴스 generation은 이 값이 되지
 // 않는다.
 ROCKS_EDITOR_PICK_CONSTANT EditorPickElementMarker = 0x80000000u;

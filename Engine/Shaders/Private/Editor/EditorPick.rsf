@@ -3,13 +3,13 @@
 // 결과 텍스처(Shared/EditorPickLayout.h 배치)를 만든다. 사각형 단계는 가상 행 [0, GPU Scene 행 + 요소 id 최대)를
 // 돈다(요소 id k = 행 GPU Scene 행 + k − 1).
 // 퍼뮤테이션 EDITOR_PICK_STEP(C++ EditorPickStep):
-//   0 점      — 영역 픽셀마다 행 순서로 항목, 클릭 픽셀의 장면 깊이(UE ConvertFromDeviceZ)와 머리.
+//   0 점      — 영역 픽셀마다 행 순서로 항목, 클릭 픽셀의 장면 깊이(UE ConvertFromDeviceZ)와 헤더.
 //   1 지우기  — 행마다 본 표시를 0으로.
 //   2 표시    — 사각형 픽셀의 행에 본 표시 1(같은 값 쓰기라 원자 연산이 없다).
 //   3 세기    — 행 group(64)마다 본 행(빈 행 제외) 수.
-//   4 scan    — group 수를 시작 자리로 바꾸고(배타 prefix — 스레드 하나) 머리를 쓴다.
+//   4 scan    — group 수를 시작 자리로 바꾸고(배타 prefix — 스레드 하나) 헤더를 쓴다.
 //   5 쓰기    — group 시작 + group 안 prefix 자리에 항목을 쓴다(순서 = GPU Scene 행 순).
-//   6 거부    — 머리만(상태 Rejected, 항목 0).
+//   6 거부    — 헤더만(상태 Rejected, 항목 0).
 // GLES 3.1 core에 image 원자 연산이 없어 사각형은 원자 연산 없이 모은다. 모든 단계는 1차원 64 스레드의 감싼
 // dispatch다(ComputeDispatch.rsh — 사각형 픽셀·행 수가 65535 group을 넘을 수 있다).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -32,7 +32,7 @@ void EditorPickWrite(uint index, uint value) {
     editorPickResult[texel] = float4(bytes) / 255.0;
 }
 
-// 머리(texel 0–15)를 쓴다.
+// 헤더(texel 0–15)를 쓴다.
 void EditorPickWriteHeader(uint count, uint depthValid, float sceneDepth) {
     EditorPickWrite(EditorPickHeaderMagic, EditorPickMagic);
     EditorPickWrite(EditorPickHeaderVersion, EditorPickFormatVersion);
@@ -52,12 +52,23 @@ void EditorPickWriteHeader(uint count, uint depthValid, float sceneDepth) {
     EditorPickWrite(EditorPickHeaderFrameHigh, EditorPick.frameElements.y);
 }
 
-// 항목 entry(인스턴스 id index·generation)를 쓴다.
-void EditorPickWriteEntry(uint entry, uint index, uint generation) {
+// 항목 entry(인스턴스 id index, generation, 묶음의 자리, 자리 세대)를 쓴다.
+void EditorPickWriteEntry(uint entry, uint4 id) {
     const uint texel = EditorPickHeaderTexels + entry * EditorPickEntryTexels;
-    EditorPickWrite(texel, index);
-    EditorPickWrite(texel + 1u, generation);
+    EditorPickWrite(texel, id.x);
+    EditorPickWrite(texel + 1u, id.y);
+    EditorPickWrite(texel + 2u, id.z);
+    EditorPickWrite(texel + 3u, id.w);
 }
+
+#if EDITOR_PICK_STEP == 0 || EDITOR_PICK_STEP == 5
+// GPU Scene 행의 항목이다. 빈 행은 모두 0이다.
+uint4 EditorPickRowId(uint row) {
+    const uint first = row * EditorPickEntryTexels;
+    return uint4(editorPickInstanceIds[first], editorPickInstanceIds[first + 1u], editorPickInstanceIds[first + 2u],
+                 editorPickInstanceIds[first + 3u]);
+}
+#endif
 
 #if EDITOR_PICK_STEP == 0 || EDITOR_PICK_STEP == 2
 // hit proxy 픽셀 값이다(0 = 빈 픽셀, 인스턴스는 GPU Scene 행 + 1, 편집 요소는 id | EditorPickElementMarker).
@@ -84,7 +95,7 @@ uint EditorPickRowSeen(uint row) {
         return editorPickSeen[row] != 0u ? 1u : 0u;
     }
 
-    return editorPickSeen[row] != 0u && editorPickInstanceIds[row * 2u + 1u] != 0u ? 1u : 0u;
+    return editorPickSeen[row] != 0u && editorPickInstanceIds[row * EditorPickEntryTexels + 1u] != 0u ? 1u : 0u;
 }
 #endif
 
@@ -99,17 +110,14 @@ void EditorPickCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInd
         const uint2 pixel = EditorPick.region.xy + uint2(index % regionSize.x, index / regionSize.x);
         const uint value = EditorPickHitProxyValue(pixel);
         const uint element = EditorPickElementId(value);
-        uint instance = 0u;
-        uint generation = 0u;
+        uint4 id = uint4(0u, 0u, 0u, 0u);
         if (element != 0u) {
-            instance = element;
-            generation = EditorPickElementGenerationValue;
+            id.xy = uint2(element, EditorPickElementGenerationValue);
         } else if (value != 0u && value - 1u < EditorPick.info.z) {
-            instance = editorPickInstanceIds[(value - 1u) * 2u];
-            generation = editorPickInstanceIds[(value - 1u) * 2u + 1u];
+            id = EditorPickRowId(value - 1u);
         }
 
-        EditorPickWriteEntry(index, generation != 0u ? instance : 0u, generation);
+        EditorPickWriteEntry(index, id);
     }
 
     if (index == 0u) {
@@ -164,9 +172,10 @@ void EditorPickCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInd
     if (seen != 0u && group < EditorPick.info.w) {
         const uint entry = editorPickGroupCounts[group] + offset;
         if (entry < EditorPick.info.y && index >= EditorPick.info.z) {
-            EditorPickWriteEntry(entry, index - EditorPick.info.z + 1u, EditorPickElementGenerationValue);
+            EditorPickWriteEntry(entry,
+                                 uint4(index - EditorPick.info.z + 1u, EditorPickElementGenerationValue, 0u, 0u));
         } else if (entry < EditorPick.info.y) {
-            EditorPickWriteEntry(entry, editorPickInstanceIds[index * 2u], editorPickInstanceIds[index * 2u + 1u]);
+            EditorPickWriteEntry(entry, EditorPickRowId(index));
         }
     }
 #elif EDITOR_PICK_STEP == 6

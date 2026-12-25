@@ -446,13 +446,15 @@ TEST(InstanceVisibility_ShadowCullCameras) {
     render::ShadowDepthConstants constants;
     constants.shadowLinearDepth = {1.0f, 2.0f, 9.0f, 4.0f};
     constants.shadowCullCameras[3] = {7.0f, 7.0f, 7.0f, 7.0f};
-    render::WriteShadowCullCameras(views.View(), Vec3d(1.0e7, 0.0, 0.0), constants);
+    render::WriteShadowCullCameras(views.View(), Vec3d(1.0e7, 0.0, 0.0),
+                                   constants.shadowCullCameras, constants.shadowLinearDepth.z);
     CHECK(constants.shadowLinearDepth.x == 1.0f && constants.shadowLinearDepth.y == 2.0f);
     CHECK(constants.shadowLinearDepth.z == 2.0f && constants.shadowLinearDepth.w == 4.0f);
     CHECK(constants.shadowCullCameras[0].x == 0.0f && constants.shadowCullCameras[0].y == 20.0f);
     CHECK(constants.shadowCullCameras[1].x == 300.0f && constants.shadowCullCameras[1].z == 5.0f);
     CHECK(constants.shadowCullCameras[3].x == 0.0f && constants.shadowCullCameras[3].w == 0.0f);
-    render::WriteShadowCullCameras({}, Vec3d(), constants);
+    render::WriteShadowCullCameras({}, Vec3d(), constants.shadowCullCameras,
+                                   constants.shadowLinearDepth.z);
     CHECK(constants.shadowLinearDepth.z == 0.0f && constants.shadowCullCameras[1].x == 0.0f);
 }
 

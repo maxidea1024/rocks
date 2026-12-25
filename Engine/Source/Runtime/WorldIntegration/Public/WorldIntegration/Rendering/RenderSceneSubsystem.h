@@ -10,6 +10,7 @@
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <RenderData/EditorPickInstanceSlot.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderSimpleElements.h>
 #include <RenderData/ViewDesc.h>
@@ -170,10 +171,15 @@ public:
     // 그 인스턴스가 빠졌거나 다시 만들어졌다). 지형은 FindTerrainComponent다.
     //
     // 사용 예(picking 결과 처리):
-    //   for (const render::RenderInstanceId instance : result.instances) {
-    //       if (auto component = scene->FindComponent(instance)) { ... }
+    //   for (usize at = 0; at < result.instances.Size(); ++at) {
+    //       if (auto component = scene->FindComponent(result.instances[at],
+    //                                                 result.instanceSlots[at])) { ... }
     //   }
     Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const noexcept;
+    // 인스턴스 묶음의 자리까지 맞는 컴포넌트다(Renderer 55.5절 RSI3a). 판정 뒤에 그 인스턴스가
+    // 지워졌으면 비어 있다. slot이 null이면 위와 같다. 게임 스레드에서 부른다.
+    Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance,
+                                         render::EditorPickInstanceSlot slot) const noexcept;
     // 지형 id(EditorPickResult::terrains — 45.2.13절 TNR1e)의 지형 component다. 규칙은
     // FindComponent와 같다. AddComponent가 null handle로 넣은 지형은 비어 있다.
     Optional<ObjectHandle> FindTerrainComponent(render::RenderTerrainId terrain) const noexcept;

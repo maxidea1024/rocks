@@ -353,8 +353,12 @@ struct alignas(16) TranslucentShadowDepthConstants {
     shader::ShaderFloat4 translucentShadowClipW;
     // 선형 정규화 깊이 행(d = dot(float4(p, 1), 행))이다.
     shader::ShaderFloat4 translucentShadowDepth;
-    // (1 ÷ subject 깊이 폭 — 머티리얼 시작 offset을 깊이 단위로, 0, 0, 0)이다.
+    // (1 ÷ subject 깊이 폭 — 머티리얼 시작 offset을 깊이 단위로, translucentShadowCullCameras에 든
+    // 카메라 수, 0, 0)이다.
     shader::ShaderFloat4 translucentShadowParameters;
+    // 인스턴스마다의 그리기 거리를 재는 카메라다. 뜻은 ShadowDepthConstants::shadowCullCameras와
+    // 같다.
+    shader::ShaderFloat4 translucentShadowCullCameras[4];
 };
 
 // 그림자 depth 상수 slot `ShadowDepth`다(Renderer 26.6절 RS3b — 그림자 view마다 블록 하나, 수명
