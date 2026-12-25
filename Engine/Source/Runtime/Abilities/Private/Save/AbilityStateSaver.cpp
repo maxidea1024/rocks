@@ -1,5 +1,6 @@
 #include "AbilityStateSaver.h"
 
+#include "../AbilityKitList.h"
 #include "../AbilitySystemState.h"
 #include "../EffectQueryMatch.h"
 #include "AbilitySavedValues.h"
@@ -18,12 +19,12 @@ AbilityStateSaver::AbilityStateSaver(const AbilitySystemComponent& component,
                                      AbilitySystemState& state, const AbilitySaveOptions& options,
                                      Allocator& allocator) noexcept
     : component_(component), state_(state), options_(options), allocator_(&allocator),
-      entries_(allocator), places_(allocator) {
+      entries_(allocator), places_(allocator), abilityPlaces_(allocator) {
 }
 
 Result<void> AbilityStateSaver::Check() const noexcept {
     // hook 안에서는 수치가 반만 바뀌어 있고, 복구하는 가운데는 상태가 섞여 있다.
-    if (state_.Attributes().IsInHook() || state_.IsRestoring()) {
+    if (state_.Attributes().IsInHook() || state_.IsRestoring() || state_.Kits().IsChanging()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -62,12 +63,17 @@ Result<AbilitySaveState> AbilityStateSaver::Run() noexcept {
         return Saved::Failure(saved.Error());
     }
 
-    if (effectsWithoutAsset_ != 0 || abilitiesWithoutAsset_ != 0) {
+    if (auto saved = SaveKits(out); !saved) {
+        return Saved::Failure(saved.Error());
+    }
+
+    if (effectsWithoutAsset_ != 0 || abilitiesWithoutAsset_ != 0 || kitsWithoutAsset_ != 0) {
         Log::Warning(LogAbilities,
-                     "The saved ability state of actor {Owner} leaves out {Effects} effects and "
-                     "{Abilities} abilities that were not made from an asset",
+                     "The saved ability state of actor {Owner} leaves out {Effects} effects, "
+                     "{Abilities} abilities and {Kits} ability kits that were not made from an "
+                     "asset",
                      component_.GetWorld().GetEntityId(component_.GetOwner()), effectsWithoutAsset_,
-                     abilitiesWithoutAsset_);
+                     abilitiesWithoutAsset_, kitsWithoutAsset_);
     }
 
     return Saved::Success(Move(out));
@@ -166,6 +172,21 @@ Result<void> AbilityStateSaver::ChooseEffects() noexcept {
     });
 }
 
+void AbilityStateSaver::LoseShare(uint64 serial, uint32 stacks, Array<uint32>& leaving) noexcept {
+    const uint32* const place = places_.Find(serial);
+    if (place == nullptr || !entries_[*place].saved) {
+        return;
+    }
+
+    Entry& entry = entries_[*place];
+    entry.stacks -= math::Min(entry.stacks, stacks);
+    if (entry.stacks == 0) {
+        entry.saved = false;
+        // 효과마다 한 번만 들어가므로 자리는 모자라지 않는다.
+        (void)leaving.TryPushBack(*place);
+    }
+}
+
 Result<void> AbilityStateSaver::LeaveOutLinked() noexcept {
     Array<uint32> leaving(*allocator_);
     if (auto reserved = leaving.TryReserve(entries_.Size()); !reserved) {
@@ -178,20 +199,22 @@ Result<void> AbilityStateSaver::LeaveOutLinked() noexcept {
         }
     }
 
-    // 효과마다 한 번만 들어가므로 자리는 모자라지 않는다.
+    for (const SharedPtr<GivenKit>& kit : state_.Kits().Kits()) {
+        if (!kit->asset.IsNull()) {
+            continue;
+        }
+
+        ++kitsWithoutAsset_;
+        for (const GivenKit::Effect& share : kit->effects) {
+            if (share.stacks != 0) {
+                LoseShare(share.serial, share.stacks, leaving);
+            }
+        }
+    }
+
     for (usize next = 0; next < leaving.Size(); ++next) {
         for (const ActiveEffect::LinkedEffect& linked : entries_[leaving[next]].effect->linked) {
-            const uint32* const place = places_.Find(linked.serial);
-            if (place == nullptr || !entries_[*place].saved) {
-                continue;
-            }
-
-            Entry& child = entries_[*place];
-            child.stacks -= math::Min(child.stacks, linked.stacksToRemove);
-            if (child.stacks == 0) {
-                child.saved = false;
-                (void)leaving.TryPushBack(*place);
-            }
+            LoseShare(linked.serial, linked.stacksToRemove, leaving);
         }
     }
 
@@ -256,9 +279,19 @@ Result<void> AbilityStateSaver::SaveAbilities(AbilitySaveState& out) noexcept {
             return Result<void>::Success();
         }
 
+        if (IsOfUnsavedKit(grant.serial)) {
+            return Result<void>::Success();
+        }
+
         if (grant.asset.IsNull()) {
             ++abilitiesWithoutAsset_;
             return Result<void>::Success();
+        }
+
+        if (auto placed =
+                abilityPlaces_.Insert(grant.serial, static_cast<uint32>(out.abilities.Size()));
+            !placed) {
+            return Result<void>::Failure(placed.Error());
         }
 
         const tags::TagDictionary& dictionary = grant.tags.Dictionary();
@@ -293,6 +326,66 @@ Result<void> AbilityStateSaver::SaveAbilities(AbilitySaveState& out) noexcept {
 
         return out.abilities.TryPushBack(Move(saved));
     });
+}
+
+// --- AbilityKit ---
+
+bool AbilityStateSaver::IsOfUnsavedKit(uint64 ability) const noexcept {
+    for (const SharedPtr<GivenKit>& kit : state_.Kits().Kits()) {
+        if (kit->asset.IsNull() && kit->abilities.Contains(ability)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> AbilityStateSaver::SaveKits(AbilitySaveState& out) const noexcept {
+    for (const SharedPtr<GivenKit>& kit : state_.Kits().Kits()) {
+        if (kit->asset.IsNull()) {
+            continue;
+        }
+
+        AbilitySavedKit saved(*allocator_);
+        saved.kit.asset = kit->asset;
+        saved.given = kit->state == GivenKit::State::Given;
+        if (auto written =
+                AbilitySavedValues::SaveObject(component_, kit->sourceObject, saved.sourceObject);
+            !written) {
+            return written;
+        }
+
+        for (const GivenKit::Effect& share : kit->effects) {
+            const uint32* const place = share.stacks != 0 ? places_.Find(share.serial) : nullptr;
+            if (place == nullptr || !entries_[*place].saved) {
+                continue;
+            }
+
+            const Entry& entry = entries_[*place];
+            if (auto added = saved.effects.TryPushBack(
+                    {.effect = entry.place, .stacks = math::Min(share.stacks, entry.stacks)});
+                !added) {
+                return added;
+            }
+        }
+
+        for (const uint64 ability : kit->abilities) {
+            const uint32* const place = abilityPlaces_.Find(ability);
+            if (place == nullptr) {
+                continue;
+            }
+
+            if (auto added = saved.abilities.TryPushBack(*place); !added) {
+                return added;
+            }
+        }
+
+        if (auto added = out.kits.TryPushBack(Move(saved)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::detail

@@ -49,11 +49,18 @@ private:
     Result<bool> Wants(const ActiveEffect& effect) noexcept;
     // 붙어 있는 효과를 붙은 순서로 entries에 적고 저장할지를 정한다. 오류: 할당 실패.
     Result<void> ChooseEffects() noexcept;
-    // 저장하지 않는 효과가 떨어질 때 함께 떨어질 몫을 뺀다. 그 효과는 돌아오지 않으므로 남겨 두면
-    // 떼어 줄 것이 없다. 오류: 할당 실패.
+    // 저장하지 않는 AbilityKit이 건 몫과, 저장하지 않는 효과가 떨어질 때 함께 떨어질 몫을 뺀다. 그
+    // AbilityKit과 효과는 돌아오지 않으므로 남겨 두면 떼어 줄 것이 없다. 오류: 할당 실패.
     Result<void> LeaveOutLinked() noexcept;
+    // 번호가 serial인 효과의 쌓인 수를 stacks만큼 줄인다. 남는 것이 없으면 저장하지 않고 leaving에
+    // 더한다.
+    void LoseShare(uint64 serial, uint32 stacks, Array<uint32>& leaving) noexcept;
     Result<void> SaveEffect(const Entry& entry, AbilitySavedEffect& out) const noexcept;
     Result<void> SaveAbilities(AbilitySaveState& out) noexcept;
+    // 저장하지 않는 AbilityKit이 준 능력인지다.
+    bool IsOfUnsavedKit(uint64 ability) const noexcept;
+    // 준 효과와 능력을 out 안의 번호로 적는다.
+    Result<void> SaveKits(AbilitySaveState& out) const noexcept;
 
     const AbilitySystemComponent& component_;
     AbilitySystemState& state_;
@@ -62,9 +69,12 @@ private:
     Array<Entry> entries_;
     // 효과의 번호에서 entries_의 자리를 찾는다.
     HashMap<uint64, uint32> places_;
+    // 저장한 능력의 번호에서 AbilitySaveState::abilities 안의 번호를 찾는다.
+    HashMap<uint64, uint32> abilityPlaces_;
     // 에셋이 없어 저장하지 못한 것의 수다.
     uint32 effectsWithoutAsset_ = 0;
     uint32 abilitiesWithoutAsset_ = 0;
+    uint32 kitsWithoutAsset_ = 0;
 };
 
 } // namespace detail

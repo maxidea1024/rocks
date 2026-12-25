@@ -3,6 +3,7 @@
 #include <Abilities/Save/AbilitySavedAbility.h>
 #include <Abilities/Save/AbilitySavedAttribute.h>
 #include <Abilities/Save/AbilitySavedEffect.h>
+#include <Abilities/Save/AbilitySavedKit.h>
 #include <Abilities/Save/AbilitySavedTag.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -11,8 +12,9 @@
 namespace rocks {
 
 // 저장한 AbilitySystemComponent의 상태다(Docs/Design/Abilities 10.1절). 게임이 SaveData의 필드로
-// 갖는다. 저장하지 않을 것은 배열에서 뺀다. effects에서 뺄 때는 AbilitySavedEffect::linked의 번호가
-// 어긋나므로 AbilitySaveOptions::effects로 고른다.
+// 갖는다. 저장하지 않을 것은 배열에서 뺀다. effects와 abilities에서 빼면
+// AbilitySavedEffect::linked와 AbilitySavedKit의 번호가 어긋난다. 효과는
+// AbilitySaveOptions::effects로 고른다.
 //
 // 사용 예:
 //   auto state = abilities.SaveState();
@@ -26,7 +28,8 @@ struct AbilitySaveState {
     ROCKS_GENERATED_BODY()
 
     explicit AbilitySaveState(Allocator& allocator) noexcept
-        : attributes(allocator), tags(allocator), effects(allocator), abilities(allocator) {
+        : attributes(allocator), tags(allocator), effects(allocator), abilities(allocator),
+          kits(allocator) {
     }
 
     ROCKS_PROPERTY() Array<AbilitySavedAttribute> attributes;
@@ -35,6 +38,8 @@ struct AbilitySaveState {
     ROCKS_PROPERTY() Array<AbilitySavedEffect> effects;
     // 받은 순서다.
     ROCKS_PROPERTY() Array<AbilitySavedAbility> abilities;
+    // 받은 순서다.
+    ROCKS_PROPERTY() Array<AbilitySavedKit> kits;
 };
 
 } // namespace rocks

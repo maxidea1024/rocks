@@ -678,11 +678,11 @@ public:
 
     // --- 저장(Docs/Design/Abilities 10장) ---
 
-    // 지금의 수치, 능력, 효과, 코드가 건 태그를 저장할 값으로 옮긴다. 게임을 바꾸지 않는다. 도는
-    // 능력은 받은 것만 남는다. 에셋의 savable을 끈 효과와 태그 효과 테이블이 건 효과는 뺀다. 에셋
-    // 없이 만든 효과와 능력도 뺀다. 그때는 Warning이다. 오류: 아직 시작하지 않은 컴포넌트면
-    // NotReady, 크기 계산이나 묶음의 hook 안이거나 복구하는 가운데면 Busy, options의 질의가 다른
-    // 태그 사전의 것이면 InvalidArgument, 할당 실패.
+    // 지금의 수치, 능력, 효과, 받은 kit, 코드가 건 태그를 저장할 값으로 옮긴다. 게임을 바꾸지
+    // 않는다. 도는 능력은 받은 것만 남는다. 에셋의 savable을 끈 효과와 태그 효과 테이블이 건
+    // 효과는 뺀다. 에셋 없이 만든 효과와 능력, kit도 뺀다. 그때는 Warning이다. 오류: 아직 시작하지
+    // 않은 컴포넌트면 NotReady, 크기 계산이나 묶음의 hook 안이거나 kit을 주거나 거두는 가운데거나
+    // 복구하는 가운데면 Busy, options의 질의가 다른 태그 사전의 것이면 InvalidArgument, 할당 실패.
     //
     // 사용 예(세이브 게임에 넣고, 불러온 뒤 되돌린다):
     //   auto saved = abilities.SaveState();
@@ -699,13 +699,15 @@ public:
     Result<AbilityStateLease> PreloadState(const AbilitySaveState& state) noexcept;
 
     // 지금 상태를 버리고 state로 바꾼다. 도는 능력은 취소되고, 붙은 효과는 까닭 Restored로
-    // 떨어진다. 되돌아온 효과는 Applied 대신 Restored를 알린다. 수치 묶음은 붙이지 않으므로 코드가
-    // 붙이는 묶음은 먼저 붙인다. 부르는 동안 state와 lease를 바꾸지 않는다. 바꾸는 동안 도는 게임
-    // 코드가 이 컴포넌트에 효과나 능력을 새로 주려 하면 Busy다.
+    // 떨어진다. 되돌아온 효과는 Applied 대신 Restored를 알린다. 받은 kit의 handle은 돌아온 것이면
+    // 그대로 듣는다. 수치 묶음은 kit의 것만 붙이므로 코드가 붙이는 묶음은 먼저 붙인다. 부르는 동안
+    // state와 lease를 바꾸지 않는다. 바꾸는 동안 도는 게임 코드가 이 컴포넌트에 효과나 능력을 새로
+    // 주려 하면 Busy다.
     //
     // 반환: 되돌리지 못한 것의 수다. 있으면 Warning도 남긴다. 오류: 묶음을 만들기 전이거나
     // lease가 끝나지 않았거나 World에 AbilityWorldSubsystem이 없거나 그 사이 컴포넌트가 떠났으면
-    // NotReady, 이 컴포넌트의 능력·효과·알림이 도는 가운데면 Busy, 게임 규칙을 정하는 쪽이 아니면
+    // NotReady, 이 컴포넌트의 능력·효과·알림이 돌거나 kit을 주거나 거두는
+    // 가운데면 Busy, 게임 규칙을 정하는 쪽이 아니면
     // Unsupported, lease가 다른 상태의 것이면 InvalidArgument, 할당 실패. 컴포넌트가 떠난 것이
     // 아니면 아무것도 바뀌지 않았다.
     Result<AbilityRestoreReport> RestoreState(const AbilitySaveState& state,
@@ -1140,10 +1142,11 @@ private:
     SoftObjectRef<AbilityInputMap> inputMap_;
     ROCKS_SETTER(AssignInputMap, inputMap_)
 
-    ROCKS_PROPERTY(ReadOnly, Notify, SaveGame, Name = "savesWithWorld", ScriptWritable, Edit,
-                   Category = "Saving",
-                   Help = "Saves the attributes, effects and abilities with the world state. The "
-                          "component restores them when its actor comes back.")
+    ROCKS_PROPERTY(
+        ReadOnly, Notify, SaveGame, Name = "savesWithWorld", ScriptWritable, Edit,
+        Category = "Saving",
+        Help = "Saves the attributes, effects, abilities and kits with the world state. The "
+               "component restores them when its actor comes back.")
     bool savesWithWorld_ = false;
     ROCKS_SETTER(AssignSavesWithWorld, savesWithWorld_)
 

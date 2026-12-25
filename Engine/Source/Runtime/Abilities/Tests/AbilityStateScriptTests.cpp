@@ -73,6 +73,7 @@ class Keeper : Checker {
         Expect((restore?.HasSucceeded() ?? false) && (restore?.IsClean() ?? false));
         let report = restore?.Report() ?? return;
         Expect(report.SkippedEffects == 0 && report.ClampedAttributes == 0);
+        Expect(report.SkippedKits == 0);
         let after = Subject ?? return;
         Expect(after.HasTag(Tag("Team")) && after.ActiveEffects().Count == 1);
     }
@@ -164,7 +165,7 @@ TEST(AbilityStateScript_SavesAndRestores) {
     AbilityLogs logs;
     // 시작이 부른 복구는 같은 프레임의 스크립트 단계에 한다.
     REQUIRE(scene.world.Frame());
-    CHECK(scene.Checked(keeper, 9) && scene.IntIs(keeper, "Keeper.Finishes", 1));
+    CHECK(scene.Checked(keeper, 10) && scene.IntIs(keeper, "Keeper.Finishes", 1));
     CHECK(scene.MaxHealth() == 120.0f && logs.Took(0));
 }
 

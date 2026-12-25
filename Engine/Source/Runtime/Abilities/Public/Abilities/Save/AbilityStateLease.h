@@ -19,7 +19,8 @@ namespace detail {
 class AbilityStateRestorer;
 } // namespace detail
 
-// AbilitySaveState가 가리키는 효과와 능력 에셋을 쥔다(Docs/Design/Abilities 10.3절).
+// AbilitySaveState가 가리키는 효과와 능력, AbilityKit 에셋을 쥔다(Docs/Design/Abilities
+// 10.3절).
 // AbilitySystemComponent::PreloadState가 준다. RestoreState를 부른 뒤에는 놓아도 된다.
 //
 // 스레드와 수명은 AbilityTemplateLease와 같다.
@@ -42,7 +43,7 @@ private:
 
     struct Entry {
         AssetId asset{};
-        // AbilityEffect나 AbilityDefinition이다.
+        // AbilityEffect나 AbilityDefinition, AbilityKit이다.
         TypeId type{};
         // 읽기를 시작하지 못했으면 비었다.
         AbilityTemplateLease lease{};

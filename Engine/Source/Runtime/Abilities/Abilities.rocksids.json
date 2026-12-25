@@ -647,6 +647,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilityRestoreReport::skippedKits",
+      "id": "baf0d75d6cb24b85aedebbd72c88d032",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilityRestoreReport::skippedTags",
       "id": "359d93177aa848ffbc6fdd789fadee90",
       "aliases": [],
@@ -670,6 +677,13 @@
       "kind": "field",
       "name": "rocks::AbilitySaveState::effects",
       "id": "6c166cf100244d7dba3d649fcec68912",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilitySaveState::kits",
+      "id": "a09f8bca02874944a309db850bb8423b",
       "aliases": [],
       "retired": false
     },
@@ -992,6 +1006,55 @@
       "kind": "field",
       "name": "rocks::AbilitySavedEffect::untilPeriod",
       "id": "9b4d68e25243445fa9ece5a5f795a26e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilitySavedKit::abilities",
+      "id": "47e0bf0814784d9eb81af8bd6e4bc09c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilitySavedKit::effects",
+      "id": "82865683e6ab44f7938fa59e17b13672",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilitySavedKit::given",
+      "id": "422a905ae19444b6848baf6903247ad7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilitySavedKit::kit",
+      "id": "e0b045f860ca44b1aa523c55f0e04c74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilitySavedKit::sourceObject",
+      "id": "c8d8232a8aab42f2810ca6d5a68dfce7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilitySavedKitEffect::effect",
+      "id": "a1660d65e2cc42558706e6a1f4672f2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilitySavedKitEffect::stacks",
+      "id": "11130bd6bab4418bb231f48c14e2707f",
       "aliases": [],
       "retired": false
     },
@@ -5234,6 +5297,20 @@
       "kind": "type",
       "name": "rocks::AbilitySavedEffect",
       "id": "fed44cdbc8784f739b1ac041ea4b8dc2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilitySavedKit",
+      "id": "75abea486f2c431891ade7b460f40265",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilitySavedKitEffect",
+      "id": "3e5f880cb89b457f8f0eba01cb259fb4",
       "aliases": [],
       "retired": false
     },

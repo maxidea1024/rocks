@@ -112,6 +112,18 @@ bool SameAbility(const AbilitySavedAbility& left, const AbilitySavedAbility& rig
            SameValues(left.callerValues, right.callerValues);
 }
 
+bool SameKit(const AbilitySavedKit& left, const AbilitySavedKit& right) noexcept {
+    return left.kit.asset == right.kit.asset && left.given == right.given &&
+           SameObject(left.sourceObject, right.sourceObject) &&
+           SameItems(
+               "kit effects", left.effects, right.effects,
+               [](const AbilitySavedKitEffect& one, const AbilitySavedKitEffect& two) noexcept {
+                   return one.effect == two.effect && one.stacks == two.stacks;
+               }) &&
+           SameItems("kit abilities", left.abilities, right.abilities,
+                     [](uint32 one, uint32 two) noexcept { return one == two; });
+}
+
 } // namespace
 
 bool Same(const AbilitySaveState& left, const AbilitySaveState& right) noexcept {
@@ -127,7 +139,8 @@ bool Same(const AbilitySaveState& left, const AbilitySaveState& right) noexcept 
                   });
     const bool sameEffects = SameItems("effects", left.effects, right.effects, SameEffect);
     const bool sameAbilities = SameItems("abilities", left.abilities, right.abilities, SameAbility);
-    return sameAttributes && sameTags && sameEffects && sameAbilities;
+    const bool sameKits = SameItems("kits", left.kits, right.kits, SameKit);
+    return sameAttributes && sameTags && sameEffects && sameAbilities && sameKits;
 }
 
 SaveScene::SaveScene(Span<const WorldSubsystemType> extra) noexcept : GrantPreloadScene({}, extra) {

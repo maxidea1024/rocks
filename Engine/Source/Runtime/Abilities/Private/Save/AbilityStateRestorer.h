@@ -2,6 +2,7 @@
 
 #include "../AbilitySystemState.h"
 #include "../ActiveEffect.h"
+#include "../GivenKit.h"
 
 #include <Abilities/AbilityTemplateSet.h>
 #include <Abilities/Save/AbilityRestoreReport.h>
@@ -12,6 +13,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 
 namespace rocks::detail {
@@ -51,6 +53,8 @@ private:
     // --- 준비. 실패하면 바꾼 것이 없다 ---
 
     Result<void> Check() const noexcept;
+    // lease가 saved의 것이고 이 World의 태그로 읽은 것인지다.
+    Result<void> CheckLease() const noexcept;
     Result<void> Prepare() noexcept;
     // 되돌리지 못하는 효과면 item을 비워 둔다. 오류: 할당 실패, 규칙이 낸 오류.
     Result<void> PrepareEffect(const AbilitySavedEffect& saved,
@@ -58,11 +62,31 @@ private:
                                Item& item) noexcept;
     // 기간과 주기를 적는다. 오류: 셈하지 못하면 InvalidArgument(까닭은 로그에 있다).
     Result<void> PrepareTimes(const AbilitySavedEffect& saved, ActiveEffect& effect) const noexcept;
-    // 돌아오지 않는 효과가 떨어질 때 함께 떨어질 몫을 뺀다. 오류: 할당 실패.
+    // 돌아오지 않는 AbilityKit이 건 몫과, 돌아오지 않는 효과가 떨어질 때 함께 떨어질 몫을 뺀다.
+    // 오류: 할당 실패.
     Result<void> LeaveOutLinked() noexcept;
+    // 저장한 effect번째 효과의 쌓인 수를 stacks만큼 줄인다. 남는 것이 없으면 빼고 leaving에 더한다.
+    void LoseShare(usize effect, uint32 stacks, Array<usize>& leaving) noexcept;
     Result<void> PrepareLinks() noexcept;
     // 저장한 효과 owner의 position번째 짝이 쓸 수 있는 것인지다.
     bool IsUsableLink(usize owner, usize position) const noexcept;
+
+    // AbilityKit을 만들고 그 수치 묶음을 붙인다. 효과는 붙은 수치만 잡으므로 효과보다 먼저다.
+    // 실패하면 부르는 쪽이 DetachKitSets로 되돌린다. 오류: 할당 실패, 그 사이 컴포넌트가 떠났으면
+    // NotReady.
+    Result<void> PrepareKits() noexcept;
+    Result<void> PrepareKit(const AbilitySavedKit& saved,
+                            const SharedPtr<const AbilityTemplateSet>& templates,
+                            SharedPtr<GivenKit>& out) noexcept;
+    // 같은 에셋으로 지금 받아 둔 것이 있으면 그 번호다. 게임이 쥔 handle이 그대로 듣는다. 없으면 새
+    // 번호다.
+    uint64 KitSerial(AssetId asset) noexcept;
+    Result<void> AttachKitSets(GivenKit& kit) noexcept;
+    // PrepareKits가 붙인 묶음을 뗀다.
+    void DetachKitSets() noexcept;
+    void LeaveOutKits(Array<usize>& leaving) noexcept;
+    // 준비한 효과의 번호를 AbilityKit에 적는다.
+    void PrepareKitEffects() noexcept;
 
     // --- 바꾸기. 되돌리지 않는다 ---
 
@@ -88,8 +112,12 @@ private:
     void RestoreCues() noexcept;
     void TellRestored() noexcept;
     void GiveAbilities() noexcept;
-    // 반환: 받았는지다. 거짓이면 까닭은 로그에 있다.
-    Result<bool> GiveAbility(const AbilitySavedAbility& saved) noexcept;
+    // 반환: 번호다. 비었으면 받지 못했고 까닭은 로그에 있다.
+    Result<Optional<uint64>> GiveAbility(const AbilitySavedAbility& saved) noexcept;
+    // 저장한 ability번째 능력의 번호를 그것을 준 AbilityKit에 적는다.
+    void NoteKitAbility(usize ability, uint64 serial) noexcept;
+    // 게임 코드를 부른다.
+    void FinishKits() noexcept;
 
     AbilitySystemState& state_;
     ActiveEffectList& list_;
@@ -99,6 +127,14 @@ private:
     // 저장한 때로 삼는 지금(초)이다.
     double now_ = 0.0;
     Array<Item> items_;
+    // 저장한 AbilityKit과 짝이 맞는다. 되돌리지 못하면 null이다.
+    Array<SharedPtr<GivenKit>> kits_;
+    // kits_에서 null을 뺀 것이다. 앞의 것을 버린 뒤 컴포넌트의 목록이 된다.
+    Array<SharedPtr<GivenKit>> nextKits_;
+    // PrepareKits가 붙인 묶음이다.
+    Array<GivenKit::Set> attachedSets_;
+    // 저장한 능력마다, 돌아오지 않는 AbilityKit이 준 것인지다.
+    Array<bool> lostAbilities_;
     AbilityRestoreReport report_{};
 };
 

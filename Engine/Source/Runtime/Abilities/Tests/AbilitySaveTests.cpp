@@ -675,7 +675,9 @@ TEST(AbilitySave_SkipsWhatTheGameLost) {
     CHECK(report.skippedAttributes == 1 && report.skippedTags == 2);
     CHECK(report.reducedStacks == 0 && report.clampedAttributes == 0);
     // 능력마다 까닭 한 줄과, 모두의 수 한 줄이다.
-    CHECK(logs.Took(1, 1, "1 effects, 1 abilities, 1 attributes and 2 tags are left out"));
+    CHECK(logs.Took(1, 1,
+                    "1 effects, 1 abilities, 0 ability kits, 1 attributes and 2 tags "
+                    "are left out"));
     CHECK(scene.MaxHealth(second) == 150.0f && scene.Effects(second).Size() == 1);
     CHECK(scene.Given(second).IsEmpty());
 }

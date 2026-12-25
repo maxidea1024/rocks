@@ -1,5 +1,7 @@
 #include "AbilitySaveTestSupport.h"
 
+#include <Abilities/AbilityKit.generated.h>
+#include <Abilities/AbilityKitHandle.h>
 #include <Abilities/AbilitySystemComponent.generated.h>
 #include <Abilities/EffectRuleContext.h>
 #include <Abilities/FindAbilitySystem.h>
@@ -7,6 +9,8 @@
 #include <AbilitiesTestFixtures/TestEffectRule.h>
 #include <AbilitiesTestFixtures/TestHeroActor.generated.h>
 #include <AbilitiesTestFixtures/TestHeroActor.h>
+#include <AbilitiesTestFixtures/TestPowerSet.generated.h>
+#include <AbilitiesTestFixtures/TestPowerSet.h>
 #include <Base/InitializerList.h>
 #include <Core/Function.h>
 #include <Core/Move.h>
@@ -28,6 +32,7 @@ namespace {
 
 using abilities_fixture::TestEffectRule;
 using abilities_fixture::TestHeroActor;
+using abilities_fixture::TestPowerSet;
 using ability_test::AbilityLogs;
 using ability_test::AbilityScene;
 using ability_test::AddAbilities;
@@ -241,6 +246,33 @@ TEST(AbilityWorldSave_ComesBackWithItsLevel) {
         CHECK(scene.IsChanged());
         CHECK(scene.Abilities().SavesWithWorld());
     }
+}
+
+// 받은 AbilityKit도 레벨과 함께 돌아온다. 돌아온 뒤에 빼면 준 것이 모두 사라진다.
+TEST(AbilityWorldSave_KitsComeBack) {
+    constexpr float KitStrength = 7.0f;
+    LevelScene scene;
+    const AttributeKey strength = AttributeKey::Of<TestPowerSet>("strength");
+    const ObjectHandle kit = scene.assets.Kit();
+    (void)scene.assets.AddKitSet(kit, TypeIdOf<TestPowerSet>());
+    scene.assets.AddKitEffect(kit, scene.buff);
+    scene.assets.AddKitAbility(kit, scene.passive);
+    scene.Open(true);
+    SoftObjectRef<AbilityKit> ref(scene.world.system);
+    REQUIRE(ref.TryAssign(scene.assets.Get<AbilityKit>(kit).Id(), {}));
+    REQUIRE(scene.Abilities().GiveKit(ref));
+    scene.Settle();
+    REQUIRE(scene.Abilities().SetAttributeBase(strength, KitStrength));
+    for (uint32 round = 0; round < 2; ++round) {
+        scene.Return();
+        CHECK(scene.Abilities().IsKitReady(scene.Abilities().FindKit(ref)));
+        CHECK(scene.world.Current(scene.Component(), strength) == KitStrength);
+        CHECK(scene.Effects(scene.Component()).Size() == 2);
+        CHECK(scene.Given(scene.Component()).Size() == 1);
+    }
+
+    CHECK(scene.Abilities().RemoveKit(scene.Abilities().FindKit(ref)) && scene.IsNew());
+    CHECK(scene.Abilities().FindAttributeSet(TypeIdOf<TestPowerSet>()).IsNull());
 }
 
 // 끈 컴포넌트는 아무것도 담지 않는다. 이 컴포넌트 때문에 Actor의 위치가 저장되지도 않는다.

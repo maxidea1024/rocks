@@ -12,6 +12,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <World/WorldTypes.h>
@@ -55,12 +56,56 @@ public:
         return kits_.View();
     }
 
+    // 주거나 거두는 가운데인지다. 그동안에는 준 것과 기억한 것이 어긋나 있다.
+    bool IsChanging() const noexcept {
+        return changing_ != 0;
+    }
+
+    // --- 복구(10.3절) ---
+
+    // 복구할 것의 새 번호다.
+    uint64 TakeSerial() noexcept {
+        return ++lastSerial_;
+    }
+
+    // 목록을 kits로 바꾼다. 앞의 것만 가졌던 수치 묶음은 뗀다. 앞의 것이 준 효과와 능력은 부르는
+    // 쪽이 이미 뺐다. 할당하지 않는다.
+    void Replace(Array<SharedPtr<GivenKit>>&& kits) noexcept;
+
+    // 복구한 kit의 일을 마친다. 그 사이 게임 코드가 뺐으면 거두고, 저장할 때 읽고 있던 것이면 모두
+    // 준다. 게임 코드를 부른다.
+    void FinishRestored(const SharedPtr<GivenKit>& kit) noexcept;
+
+    // 수치 묶음 object를 가진 것이다. 없으면 null이다.
+    const GivenKit* FindHolder(ObjectHandle object) const noexcept;
+
+    // kit의 수치 묶음 set을 붙이지 못했음을 알린다.
+    void ReportSet(const GivenKit& kit, TypeId set, ErrorCode error) const noexcept;
+
     uint32 RemapHandles(ActorRegenerationRemap remap, void* user) noexcept;
 
     // 컴포넌트가 World를 떠난다. 준 것은 컴포넌트와 함께 사라진다.
     void Close() noexcept;
 
 private:
+    // 주거나 거두는 동안이다.
+    class [[nodiscard]] Changing {
+    public:
+        explicit Changing(AbilityKitList& list) noexcept : list_(list) {
+            ++list_.changing_;
+        }
+
+        ~Changing() {
+            --list_.changing_;
+        }
+
+        Changing(const Changing&) = delete;
+        Changing& operator=(const Changing&) = delete;
+
+    private:
+        AbilityKitList& list_;
+    };
+
     void OnRead(const SharedPtr<GivenKit>& kit, ErrorCode error) noexcept;
     // 읽은 것을 모두 준다.
     void GiveItems(const SharedPtr<GivenKit>& kit) noexcept;
@@ -71,8 +116,8 @@ private:
     bool IsStopped(const GivenKit& kit) const noexcept;
     // 준 것을 모두 거둔다. kit은 이미 목록에 없다.
     void TakeBack(GivenKit& kit) noexcept;
-    // 수치 묶음 object를 가진 것이다. 없으면 null이다.
-    const GivenKit* FindHolder(ObjectHandle object) const noexcept;
+    // kit이 가진 수치 묶음 가운데 다른 것이 갖지 않은 것을 뗀다.
+    void ReleaseSets(const GivenKit& kit) noexcept;
     // 목록에서 뺀다.
     void Drop(const GivenKit& kit) noexcept;
     void Report(const GivenKit& kit, ErrorCode error) const noexcept;
@@ -81,6 +126,8 @@ private:
     Allocator* allocator_;
     Array<SharedPtr<GivenKit>> kits_;
     uint64 lastSerial_ = 0;
+    // 주거나 거두는 부르기의 깊이다.
+    uint32 changing_ = 0;
     bool closed_ = false;
 };
 

@@ -1,0 +1,235 @@
+#include "../AbilityKitList.h"
+#include "AbilitySavedValues.h"
+#include "AbilityStateRestorer.h"
+
+#include <Abilities/AbilityKit.generated.h>
+#include <Abilities/AbilityKitTemplate.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+
+// 저장한 AbilityKit을 되돌리는 일이다(Docs/Design/Abilities 10.3절).
+namespace rocks::detail {
+
+// --- 준비 ---
+
+Result<void> AbilityStateRestorer::PrepareKits() noexcept {
+    if (auto sized = kits_.TryResize(saved_.kits.Size()); !sized) {
+        return sized;
+    }
+
+    if (auto sized = lostAbilities_.TryResize(saved_.abilities.Size()); !sized) {
+        return sized;
+    }
+
+    if (auto reserved = nextKits_.TryReserve(saved_.kits.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < saved_.kits.Size(); ++index) {
+        const AbilitySavedKit& saved = saved_.kits[index];
+        const AssetId asset = saved.kit.asset;
+        const AbilityStateLease::Entry* const entry = lease_.Find(asset, TypeIdOf<AbilityKit>());
+        const SharedPtr<const AbilityTemplateSet> templates =
+            entry != nullptr ? entry->lease.Templates() : SharedPtr<const AbilityTemplateSet>{};
+        if (!templates) {
+            ++report_.skippedKits;
+            for (const uint32 ability : saved.abilities) {
+                if (ability < lostAbilities_.Size()) {
+                    lostAbilities_[ability] = true;
+                }
+            }
+
+            continue;
+        }
+
+        if (auto prepared = PrepareKit(saved, templates, kits_[index]); !prepared) {
+            return prepared;
+        }
+
+        // 자리는 위에서 잡았다.
+        (void)nextKits_.TryPushBack(kits_[index]);
+        if (auto attached = AttachKitSets(*kits_[index]); !attached) {
+            return attached;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AbilityStateRestorer::PrepareKit(const AbilitySavedKit& saved,
+                                              const SharedPtr<const AbilityTemplateSet>& templates,
+                                              SharedPtr<GivenKit>& out) noexcept {
+    const auto sourceObject =
+        AbilitySavedValues::FindObject(state_.Component(), saved.sourceObject);
+    if (!sourceObject) {
+        return Result<void>::Failure(sourceObject.Error());
+    }
+
+    auto made = SharedPtr<GivenKit>::TryMake(*allocator_, *allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    GivenKit& kit = *made.Value();
+    kit.asset = saved.kit.asset;
+    kit.serial = KitSerial(kit.asset);
+    kit.sourceObject = sourceObject.Value();
+    kit.templates = templates;
+    if (saved.given) {
+        // 게임 코드가 도는 동안 빼면 다 되돌린 뒤에 거둔다.
+        kit.state = GivenKit::State::Giving;
+        if (auto reserved = kit.sets.TryReserve(kit.Data().sets.Size()); !reserved) {
+            return reserved;
+        }
+
+        if (auto reserved = kit.effects.TryReserve(saved.effects.Size()); !reserved) {
+            return reserved;
+        }
+
+        if (auto sized = kit.abilities.TryResize(saved.abilities.Size()); !sized) {
+            return sized;
+        }
+    }
+
+    out = Move(made.Value());
+    return Result<void>::Success();
+}
+
+uint64 AbilityStateRestorer::KitSerial(AssetId asset) noexcept {
+    AbilityKitList& current = state_.Kits();
+    for (const SharedPtr<GivenKit>& kit : current.Kits()) {
+        bool taken = false;
+        for (const SharedPtr<GivenKit>& restored : nextKits_) {
+            taken = taken || restored->serial == kit->serial;
+        }
+
+        if (!taken && kit->asset == asset) {
+            return kit->serial;
+        }
+    }
+
+    return current.TakeSerial();
+}
+
+Result<void> AbilityStateRestorer::AttachKitSets(GivenKit& kit) noexcept {
+    if (kit.state != GivenKit::State::Giving) {
+        return Result<void>::Success();
+    }
+
+    for (const AbilityKitTemplate::Set& set : kit.Data().sets) {
+        const ObjectHandle present = state_.Attributes().FindSet(set.type);
+        if (!present.IsNull()) {
+            bool shared = state_.Kits().FindHolder(present) != nullptr;
+            for (const SharedPtr<GivenKit>& other : nextKits_) {
+                shared = shared || other->Holds(present);
+            }
+
+            // 컴포넌트가 스스로 가진 묶음이면 그대로 쓴다.
+            if (shared) {
+                (void)kit.sets.TryPushBack({.type = set.type, .object = present});
+            }
+
+            continue;
+        }
+
+        if (auto reserved = attachedSets_.TryReserve(attachedSets_.Size() + 1); !reserved) {
+            return reserved;
+        }
+
+        const auto added = state_.Attributes().AddSet(set.type, set.initial.View());
+        if (added) {
+            (void)attachedSets_.TryPushBack({.type = set.type, .object = added.Value()});
+            (void)kit.sets.TryPushBack({.type = set.type, .object = added.Value()});
+        }
+
+        // 다른 컴포넌트의 감시자가 이 컴포넌트를 World에서 뺐다.
+        if (state_.IsClosed()) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        if (!added) {
+            if (added.Error() == ErrorCode::OutOfMemory) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            state_.Kits().ReportSet(kit, set.type, added.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void AbilityStateRestorer::DetachKitSets() noexcept {
+    for (usize left = attachedSets_.Size(); left != 0 && !state_.IsClosed(); --left) {
+        const GivenKit::Set& set = attachedSets_[left - 1];
+        if (state_.Attributes().FindSet(set.type) == set.object) {
+            (void)state_.Attributes().RemoveSet(set.type);
+        }
+    }
+
+    attachedSets_.Clear();
+}
+
+void AbilityStateRestorer::LeaveOutKits(Array<usize>& leaving) noexcept {
+    for (usize index = 0; index < kits_.Size(); ++index) {
+        if (kits_[index]) {
+            continue;
+        }
+
+        for (const AbilitySavedKitEffect& share : saved_.kits[index].effects) {
+            LoseShare(share.effect, share.stacks, leaving);
+        }
+    }
+}
+
+void AbilityStateRestorer::PrepareKitEffects() noexcept {
+    for (usize index = 0; index < kits_.Size(); ++index) {
+        if (!kits_[index] || kits_[index]->state != GivenKit::State::Giving) {
+            continue;
+        }
+
+        for (const AbilitySavedKitEffect& share : saved_.kits[index].effects) {
+            if (share.stacks == 0 || share.effect >= items_.Size() ||
+                !items_[share.effect].prepared) {
+                continue;
+            }
+
+            const ActiveEffect& effect = *items_[share.effect].prepared;
+            // 자리는 PrepareKit이 잡았다.
+            (void)kits_[index]->effects.TryPushBack(
+                {.serial = effect.serial,
+                 .stacks = math::Min(share.stacks, effect.Spec().stackCount)});
+        }
+    }
+}
+
+// --- 바꾸기 ---
+
+void AbilityStateRestorer::NoteKitAbility(usize ability, uint64 serial) noexcept {
+    for (usize index = 0; index < kits_.Size(); ++index) {
+        if (!kits_[index] || kits_[index]->state == GivenKit::State::Reading) {
+            continue;
+        }
+
+        const Array<uint32>& abilities = saved_.kits[index].abilities;
+        for (usize position = 0; position < abilities.Size(); ++position) {
+            if (abilities[position] == ability) {
+                kits_[index]->abilities[position] = serial;
+            }
+        }
+    }
+}
+
+void AbilityStateRestorer::FinishKits() noexcept {
+    for (const SharedPtr<GivenKit>& kit : kits_) {
+        if (state_.IsClosed()) {
+            return;
+        }
+
+        if (kit) {
+            state_.Kits().FinishRestored(kit);
+        }
+    }
+}
+
+} // namespace rocks::detail

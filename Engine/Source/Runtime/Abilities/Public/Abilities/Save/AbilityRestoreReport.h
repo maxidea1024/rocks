@@ -14,7 +14,8 @@ struct AbilityRestoreReport {
     // 저장한 그대로 복구했는지다.
     bool IsClean() const noexcept {
         return skippedAttributes == 0 && clampedAttributes == 0 && skippedTags == 0 &&
-               skippedEffects == 0 && reducedStacks == 0 && skippedAbilities == 0;
+               skippedEffects == 0 && reducedStacks == 0 && skippedAbilities == 0 &&
+               skippedKits == 0;
     }
 
     // 지금 컴포넌트에 없는 수치다. 다시 세지 못했으면 하나를 더한다.
@@ -27,8 +28,10 @@ struct AbilityRestoreReport {
     ROCKS_PROPERTY(Transient, ScriptReadOnly) uint32 skippedEffects = 0;
     // 쌓인 수를 지금 한도까지 줄이거나, 빠진 효과의 몫만큼 줄인 효과다.
     ROCKS_PROPERTY(Transient, ScriptReadOnly) uint32 reducedStacks = 0;
-    // 에셋이 없거나 능력 객체를 만들지 못한 능력이다.
+    // 에셋이 없거나 능력 객체를 만들지 못한 능력과, 빠진 AbilityKit이 준 능력이다.
     ROCKS_PROPERTY(Transient, ScriptReadOnly) uint32 skippedAbilities = 0;
+    // 에셋이 없는 AbilityKit이다. 그것이 준 효과의 몫과 능력도 뺀다.
+    ROCKS_PROPERTY(Transient, ScriptReadOnly) uint32 skippedKits = 0;
 };
 
 } // namespace rocks

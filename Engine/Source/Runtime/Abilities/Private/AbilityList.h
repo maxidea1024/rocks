@@ -90,11 +90,12 @@ public:
 
     // --- 저장과 복구(10장) ---
 
-    // 저장한 능력을 받는다. callerValues는 이 능력을 줬던 효과에 넣었던 크기다. 반환: 받았는지다.
-    // 거짓이면 능력 객체를 만들지 못했고 까닭은 로그에 있다. 오류: Give와 같다.
-    Result<bool> Restore(AssetId asset, const SharedPtr<const AbilityTemplateSet>& templates,
-                         float level, const AbilityGrantOptions& options,
-                         Span<const EffectSpecState::CallerValue> callerValues) noexcept;
+    // 저장한 능력을 받는다. callerValues는 이 능력을 줬던 효과에 넣었던 크기다. 반환: 번호다.
+    // 비었으면 능력 객체를 만들지 못했고 까닭은 로그에 있다. 오류: Give와 같다.
+    Result<Optional<uint64>>
+    Restore(AssetId asset, const SharedPtr<const AbilityTemplateSet>& templates, float level,
+            const AbilityGrantOptions& options,
+            Span<const EffectSpecState::CallerValue> callerValues) noexcept;
 
     // 도는 능력을 모두 취소하고 뺀다. 받기를 기다리던 것도 버린다. 부르는 동안 새로 받지 않게 하는
     // 것은 부르는 쪽의 일이다.

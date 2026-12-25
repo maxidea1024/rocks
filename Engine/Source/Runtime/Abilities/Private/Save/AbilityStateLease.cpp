@@ -1,6 +1,7 @@
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityDefinition.generated.h>
 #include <Abilities/AbilityEffect.generated.h>
+#include <Abilities/AbilityKit.generated.h>
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/Save/AbilitySaveState.h>
 #include <Abilities/Save/AbilityStateLease.h>
@@ -75,6 +76,12 @@ Result<AbilityStateLease> AbilityStateLease::Load(AbilityWorldSubsystem& abiliti
 
     for (const AbilitySavedAbility& ability : state.abilities) {
         if (auto added = made.Add(abilities, ability.definition); !added) {
+            return Loaded::Failure(added.Error());
+        }
+    }
+
+    for (const AbilitySavedKit& kit : state.kits) {
+        if (auto added = made.Add(abilities, kit.kit); !added) {
             return Loaded::Failure(added.Error());
         }
     }

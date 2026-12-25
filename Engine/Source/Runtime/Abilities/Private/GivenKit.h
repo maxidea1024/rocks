@@ -49,6 +49,17 @@ struct GivenKit {
         return *templates->Kit();
     }
 
+    // 수치 묶음 object를 가졌는지다.
+    bool Holds(ObjectHandle object) const noexcept {
+        for (const Set& set : sets) {
+            if (set.object == object) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // 사본의 목록만큼 자리를 잡는다. 그 뒤로 적는 일은 할당하지 않는다. 오류: 할당 실패.
     Result<void> Reserve() noexcept {
         if (auto reserved = sets.TryReserve(Data().sets.Size()); !reserved) {
@@ -72,9 +83,10 @@ struct GivenKit {
     AbilityRemoval removal = AbilityRemoval::Cancel;
 
     Array<Set> sets;
-    // Data().effects와 짝이 맞는다.
+    // 준 것이면 Data().effects와 짝이 맞는다. 복구한 것이면 저장에 있던 것만 있다.
     Array<Effect> effects;
-    // Data().abilities와 짝이 맞는 능력의 번호다. 주지 못했으면 0이다.
+    // 준 것이면 Data().abilities와 짝이 맞는 능력의 번호다. 복구한 것이면 저장에 있던 것만 있다.
+    // 주지 못했으면 0이다.
     Array<uint64> abilities;
 };
 

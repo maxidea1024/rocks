@@ -44,10 +44,8 @@ const GivenKit* AbilityKitList::Find(uint64 serial) const noexcept {
 
 const GivenKit* AbilityKitList::FindHolder(ObjectHandle object) const noexcept {
     for (const SharedPtr<GivenKit>& kit : kits_) {
-        for (const GivenKit::Set& set : kit->sets) {
-            if (set.object == object) {
-                return kit.Get();
-            }
+        if (kit->Holds(object)) {
+            return kit.Get();
         }
     }
 
@@ -68,6 +66,15 @@ void AbilityKitList::Report(const GivenKit& kit, ErrorCode error) const noexcept
     Log::Error(
         LogAbilities, "The ability system of actor {Owner} can't use Ability Kit {Asset}: {Error}",
         component.GetWorld().GetEntityId(component.GetOwner()), kit.asset, ErrorCodeName(error));
+}
+
+void AbilityKitList::ReportSet(const GivenKit& kit, TypeId set, ErrorCode error) const noexcept {
+    const AbilitySystemComponent& component = owner_.Component();
+    Log::Error(LogAbilities,
+               "Ability Kit ({Asset}) could not create attribute set {Set} for actor {Owner}: "
+               "{Error}",
+               kit.Data().name, set, component.GetWorld().GetEntityId(component.GetOwner()),
+               ErrorCodeName(error));
 }
 
 // --- 주기 ---
@@ -152,6 +159,7 @@ void AbilityKitList::GiveItems(const SharedPtr<GivenKit>& kit) noexcept {
     }
 
     const SharedPtr<AbilitySystemState> hold = owner_.SharedFromThis();
+    const Changing changing(*this);
     kit->state = GivenKit::State::Giving;
     GiveSets(*kit);
     GiveEffects(*kit);
@@ -203,12 +211,7 @@ void AbilityKitList::GiveSet(GivenKit& kit, const AbilityKitTemplate::Set& set) 
         return;
     }
 
-    const AbilitySystemComponent& component = owner_.Component();
-    Log::Error(LogAbilities,
-               "Ability Kit ({Asset}) could not create attribute set {Set} for actor {Owner}: "
-               "{Error}",
-               kit.Data().name, set.type, component.GetWorld().GetEntityId(component.GetOwner()),
-               ErrorCodeName(added.Error()));
+    ReportSet(kit, set.type, added.Error());
 }
 
 void AbilityKitList::GiveEffects(GivenKit& kit) noexcept {
@@ -284,6 +287,7 @@ Result<void> AbilityKitList::Remove(uint64 serial, AbilityRemoval how) noexcept 
 void AbilityKitList::TakeBack(GivenKit& kit) noexcept {
     // 끝나는 능력과 떨어지는 효과가 부른 게임 코드가 컴포넌트를 World에서 뺄 수 있다.
     const SharedPtr<AbilitySystemState> hold = owner_.SharedFromThis();
+    const Changing changing(*this);
     owner_.Abilities().TakeKit(kit.abilities, kit.removal);
     for (const GivenKit::Effect& effect : kit.effects) {
         if (closed_) {
@@ -296,6 +300,10 @@ void AbilityKitList::TakeBack(GivenKit& kit) noexcept {
         }
     }
 
+    ReleaseSets(kit);
+}
+
+void AbilityKitList::ReleaseSets(const GivenKit& kit) noexcept {
     for (usize left = kit.sets.Size(); left != 0 && !closed_; --left) {
         const GivenKit::Set set = kit.sets[left - 1];
         // 게임이 뗐다가 다시 붙인 묶음은 이것이 준 것이 아니다.
@@ -307,6 +315,33 @@ void AbilityKitList::TakeBack(GivenKit& kit) noexcept {
         if (const auto removed = owner_.Attributes().RemoveSet(set.type); !removed) {
             Report(kit, removed.Error());
         }
+    }
+}
+
+// --- 복구 ---
+
+void AbilityKitList::Replace(Array<SharedPtr<GivenKit>>&& kits) noexcept {
+    const Array<SharedPtr<GivenKit>> old = Move(kits_);
+    kits_ = Move(kits);
+    for (const SharedPtr<GivenKit>& kit : old) {
+        kit->state = GivenKit::State::Removed;
+        ReleaseSets(*kit);
+    }
+}
+
+void AbilityKitList::FinishRestored(const SharedPtr<GivenKit>& kit) noexcept {
+    switch (kit->state) {
+    case GivenKit::State::Reading:
+        GiveItems(kit);
+        break;
+    case GivenKit::State::Giving:
+        kit->state = GivenKit::State::Given;
+        break;
+    case GivenKit::State::Given:
+        break;
+    case GivenKit::State::Removed:
+        TakeBack(*kit);
+        break;
     }
 }
 
