@@ -817,6 +817,14 @@ TEST(AssetBrowserActions_ImportNames) {
     REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
     CHECK(scene.Entry("/Game/My_Rock") == nullptr && scene.Entry("/Game/Rock1") == nullptr);
 
+    // 숫자뿐인 파일 이름도 그대로 쓰고, 같은 일괄에서 겹치면 `_2`다.
+    REQUIRE(fixture.Put("A/0042.trock", "value=6\n", first) &&
+            fixture.Put("B/0042.trock", "value=7\n", second));
+    const StringView numbered[] = {first.View(), second.View()};
+    REQUIRE(fixture.actions.Import(numbered, "/Game", fixture.done.Callback()));
+    CHECK(fixture.done.Selected(0, "/Game/0042") && fixture.done.Selected(1, "/Game/0042_2") &&
+          fixture.fixture.ValueOf(fixture.IdAt("/Game/0042")) == 6);
+
     // `/Game` 밖은 동작 전체가 실패 알림이다.
     REQUIRE(fixture.actions.Import(files, "/Engine", fixture.done.Callback()));
     CHECK(!fixture.done.changed && prompter.failures.Size() == 1 &&

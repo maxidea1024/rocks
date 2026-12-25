@@ -19,7 +19,7 @@ using namespace rocks::editor;
 
 namespace {
 
-// 한 byte를 폭 7인 cluster 하나로 놓는 시험 셰이퍼다(모양은 보지 않는다).
+// 글자(코드 포인트) 하나를 폭 7인 cluster 하나로 놓는 시험 셰이퍼다(모양은 보지 않는다).
 class ImportOptionsTestShaper final : public ui::TextShaper {
 public:
     explicit ImportOptionsTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
@@ -47,6 +47,12 @@ private:
     Result<void> ShapePlain(ui::TextLabel& label, StringView plain, float size) noexcept {
         Array<text::TextCluster> clusters(allocator_);
         for (usize i = 0; i < plain.ByteCount(); ++i) {
+            // 다음 byte가 같은 글자의 이어지는 byte면 아직 끝이 아니다(말줄임표는 3 byte다).
+            if (i + 1 < plain.ByteCount() &&
+                (static_cast<uint8>(plain.Data()[i + 1]) & 0xc0) == 0x80) {
+                continue;
+            }
+
             if (auto added = clusters.TryPushBack({.byteEnd = i + 1, .advance = 7.0f}); !added) {
                 return added;
             }

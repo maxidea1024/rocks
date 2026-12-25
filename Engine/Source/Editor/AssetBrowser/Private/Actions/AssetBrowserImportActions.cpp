@@ -268,7 +268,10 @@ Result<void> AssetBrowserActions::NameImport(const AssetBrowserImportItem& item,
     String candidate(allocator_);
     String text(allocator_);
     for (uint32 attempt = 0; attempt < MaxDuplicateNameAttempts; ++attempt) {
-        if (auto next = names.Next(candidate); !next) {
+        // 처음은 파일 이름 그대로다. 복제 규칙은 숫자뿐인 이름을 `_2`부터 준다(UE도 임포트는 파일
+        // 이름을 그대로 쓴다).
+        auto next = attempt == 0 ? candidate.TryAssign(name) : names.Next(candidate);
+        if (!next) {
             return next;
         }
 
@@ -678,8 +681,18 @@ AssetBrowserActions::ApplyImport(AssetBrowserImportChoice choice) noexcept {
             }
         }
 
+        // 비었으면 그 경로 그대로다. FindFreePath는 숫자뿐인 이름을 비었어도 `_2`부터 준다.
+        const StringView target = item.target.View();
+        auto available = session_.IsPathAvailable(target, report_);
+        if (!available) {
+            AddImportFailure(source, available.Error());
+            return ImportStep::Advance;
+        }
+
         String free(allocator_);
-        if (auto found = session_.FindFreePath(item.target.View(), reserved.View(), free, report_);
+        if (auto found = available.Value()
+                             ? free.TryAssign(target)
+                             : session_.FindFreePath(target, reserved.View(), free, report_);
             !found) {
             AddImportFailure(source, found.Error());
             return ImportStep::Advance;

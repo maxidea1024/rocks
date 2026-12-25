@@ -111,16 +111,15 @@ TEST(AssetImportPreview_Options) {
     REQUIRE(service.PreviewImportOptions(file.View(), scene.single, {}, options, &failure));
     REQUIRE(options.rows.Size() == 2 && options.choiceLists.Size() == 1 &&
             options.choiceLists[0].choices.Size() == 3);
-    CHECK(options.rows[0].selected == 1 && options.rows[1].selected == 0 && options.CanImport());
+    CHECK(options.rows[0].selected == 1 && options.rows[1].selected == 1 && options.CanImport());
 
     options.rows[0].selected = 0;
     options.rows[1].selected = 2;
     // 데이터를 고르는 칸이 비었다(다른 칸은 세지 않는다).
     CHECK(!options.CanImport());
     options.Reset();
-    CHECK(options.rows[0].selected == 1 && options.rows[1].selected == 0);
+    CHECK(options.rows[0].selected == 1 && options.rows[1].selected == 1);
     options.rows[0].selected = 2;
-    options.rows[1].selected = 1;
     Array<TextAssignment> chosen(env.allocator);
     REQUIRE(options.Assignments(chosen));
     REQUIRE(chosen.Size() == 2);

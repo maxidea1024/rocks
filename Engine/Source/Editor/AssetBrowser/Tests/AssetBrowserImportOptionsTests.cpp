@@ -177,8 +177,8 @@ TEST(AssetBrowserImportOptions_SequenceNames) {
                  {"0001.tframe", "/Game/0001"},
                  {"Ember-7.tframe", "/Game/Ember-"},
                  {"Plain.tframe", "/Game/Plain"},
-                 // 이름에 쓸 수 없는 ASCII 아닌 구두점(U+30FB)도 '_'로 남지 않는다.
-                 {"Haze\u30FB3.tframe", "/Game/Haze"}};
+                 // 이름에 쓸 수 없는 ASCII 아닌 구두점(U+3002)도 '_'로 남지 않는다.
+                 {"Haze\u30023.tframe", "/Game/Haze"}};
     for (const auto& item : cases) {
         String path(env.allocator);
         REQUIRE(scene.base.Put(item.file, FrameOne, path));

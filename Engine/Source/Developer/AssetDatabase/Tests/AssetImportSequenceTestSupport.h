@@ -164,8 +164,8 @@ public:
                              : Result<void>::Success();
     }
 
-    // `layers=<이름>,<이름>`이 있으면 이름마다 후보 하나를 준다. 첫 후보는 빈 값이고 처음 값은 첫
-    // 이름이다. `layers`가 없으면 고를 것이 없다. `error=<이름>`은 그 오류다.
+    // `layers=<이름>,<이름>`이 있으면 이름마다 후보 하나를 준다. 첫 후보는 빈 값이고 두 칸의 처음
+    // 값은 첫 이름이다. `layers`가 없으면 고를 것이 없다. `error=<이름>`은 그 오류다.
     Result<void> PreviewOptions(const AssetImportSource& source,
                                 AssetImportOptionPreview& out) noexcept override {
         ++previews;
@@ -226,7 +226,7 @@ public:
             return added;
         }
 
-        return out.AddRow("failAt", {}, 0, 0, false);
+        return out.AddRow("failAt", {}, 0, 1, false);
     }
 
     AssetImporterInfo info_;

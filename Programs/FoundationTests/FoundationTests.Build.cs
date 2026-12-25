@@ -308,7 +308,8 @@ public abstract class TestsModule : ModuleRules
         // MemoryFileSystem.h(AssetDatabase Tests — header only): the profile tests read layered JSON from memory.
         ["TargetProfiles"] = ["AssetDatabase"],
         ["Texture"] = ["ObjectSerialization"],
-        ["TextureTools"] = ["AssetTestFixtures", "Compression", "CoreTypeBindings", "Curves"],
+        // The sparse volume sequence import tests read the import progress through a progress hub (Docs/Design/Renderer section 48.11).
+        ["TextureTools"] = ["AssetTestFixtures", "Compression", "CoreTypeBindings", "Curves", "Progress"],
         // The font text distance field tests (Docs/Design/UiToolkit section 49 UO1b) shape and place glyphs of the real Roboto face through the
         // TextLayoutBackend text libraries (TextLibrariesTestSupport.h); UiWindowHost itself never depends on the backend.
         // The accessibility tests read the window through the UI Automation client in PlatformWindowTestFixtures (section 53.14).
@@ -547,7 +548,9 @@ public abstract class TestsModule : ModuleRules
         // 18.5 item 8). The static mesh collision tests load meshes into a world with a physics scene (Docs/Design/PhysicsModule section 7.1.26).
         // The composition script session tests (Docs/Design/AnimationComposition section 6.11) compile Sparks sources (test only, SR-D1) and run
         // them in a world with the script runtime and script world test support.
-        ["WorldIntegration"] = ["AssetTestFixtures", "Physics", "ScriptRuntime", "ScriptWorld", "SparksCompiler"]
+        // The sparse volume texture test imports OpenVDB files into an editor package, cooks it and streams it through the render cache
+        // (Docs/Design/Renderer section 48.11; TextureTools and AssetDatabase test headers, VdbCodec test file writer).
+        ["WorldIntegration"] = ["AssetDatabase", "AssetTestFixtures", "Physics", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "TextureTools", "VdbCodec"]
     };
 
     // Modules whose private headers (test access headers) the tests of a module include (Docs/Design/BuildTargets section 3.5 BS1b). Each entry is
