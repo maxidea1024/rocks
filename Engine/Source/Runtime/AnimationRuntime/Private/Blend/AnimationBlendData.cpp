@@ -1,4 +1,5 @@
 #include "../SharedAnimationClipReader.h"
+#include "AnimationBlendDamping.h"
 
 #include <Animation/Skeleton.generated.h>
 #include <AnimationRuntime/Blend/AnimationBlendData.h>
@@ -65,17 +66,6 @@ Result<void> ReadSamples(const AnimationBlend& blend, AnimationBlendData& out) n
     return Result<void>::Success();
 }
 
-// 자연 상수 e다(UE UE_EULERS_NUMBER).
-constexpr float EulersNumber = 2.71828182845904523536f;
-// 이 값 이하의 속도와 완화 시간은 0으로 본다(UE FLT_EPSILON).
-constexpr float SmoothingEpsilon = 1.192092896e-7f;
-
-// 속도와 완화 시간을 서로 바꾼다. 둘은 같은 식이고, 0은 "바로 바꾼다"라서 0으로 남는다
-// (UE SmoothingTimeFromSpeed·SpeedFromSmoothingTime).
-float InvertSmoothing(float value) noexcept {
-    return value > SmoothingEpsilon ? 1.0f / (EulersNumber * value) : 0.0f;
-}
-
 // 프로필에 적힌 본마다 두 완화 시간을 scale로 섞어 속도로 되돌린다(UE InitializePerBoneBlend).
 Result<void> ReadProfileSpeeds(const AnimationBlend& blend, const BoneBlendProfile& profile,
                                Array<AnimationBlendBoneSpeed>& out) noexcept {
@@ -83,13 +73,14 @@ Result<void> ReadProfileSpeeds(const AnimationBlend& blend, const BoneBlendProfi
         return reserved;
     }
 
-    const float baseTime = InvertSmoothing(blend.weightSpeed);
-    const float profileTime = InvertSmoothing(blend.boneProfileSpeed);
+    using animation_blend_detail::InvertSmoothing;
+    const double baseTime = InvertSmoothing(static_cast<double>(blend.weightSpeed));
+    const double profileTime = InvertSmoothing(static_cast<double>(blend.boneProfileSpeed));
     for (const BoneBlendScale& bone : profile.bones) {
-        const float scale = math::Clamp(bone.scale, 0.0f, 1.0f);
+        const double scale = math::Clamp(static_cast<double>(bone.scale), 0.0, 1.0);
         AnimationBlendBoneSpeed speed;
         speed.bone = bone.boneName;
-        speed.speed = InvertSmoothing(math::Lerp(baseTime, profileTime, scale));
+        speed.speed = static_cast<float>(InvertSmoothing(math::Lerp(baseTime, profileTime, scale)));
         // 자리를 이미 잡아 실패하지 않는다.
         (void)out.TryPushBack(speed);
     }
