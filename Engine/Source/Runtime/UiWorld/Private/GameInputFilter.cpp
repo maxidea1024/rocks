@@ -50,7 +50,10 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
                                      Array<input::InputEvent>& toGame) noexcept {
     auto filtered = FilterEvents(client, viewport, events, toGame);
     if (!filtered) {
-        NoteEventsLost();
+        // 호스트가 이 프레임을 버린다. 다음 프레임의 사건은 새것이므로 그 앞에서 놓는다.
+        ForgetLostOwners();
+        releaseHeld_ = true;
+        eventsLost_ = false;
     }
 
     return filtered;
@@ -71,6 +74,11 @@ Result<void> GameInputFilter::FilterEvents(GameInstanceClient& client, GameViewp
     if (auto gathered = Gather(client, players); !gathered) {
         GameInputNoteWindowEvents(viewport, events);
         return gathered;
+    }
+
+    if (releaseHeld_) {
+        releaseHeld_ = false;
+        ReleaseTouchControls(viewport, players);
     }
 
     // 2. 사건마다 빌림 없이 UI로 보내고 게임 몫을 정한다. 처리기가 플레이어를 지우거나 World를
@@ -185,6 +193,13 @@ Result<void> GameInputFilter::SendTouchControls(GameInstanceClient& client,
         return gathered;
     }
 
+    if (eventsLost_) {
+        // 버려진 사건은 이 프레임에 남은 사건보다 뒤의 것이라 라우팅이 끝난 지금 놓는다.
+        eventsLost_ = false;
+        ForgetLostOwners();
+        ReleaseTouchControls(viewport, players);
+    }
+
     static_assert(KeyWords == ui::VirtualJoystickOutput::KeyWords &&
                   KeyWordBits == ui::VirtualJoystickOutput::KeyWordBits);
     VirtualInput next;
@@ -197,8 +212,10 @@ Result<void> GameInputFilter::SendTouchControls(GameInstanceClient& client,
             continue;
         }
 
-        if (eventsLost_) {
-            player.touchControls->ReleaseHeld(viewport);
+        // 손가락 사건은 첫 플레이어의 것이다. 다른 플레이어의 컨트롤이 위에 겹치면 가로챈다.
+        if (index > 0) {
+            player.touchControls->Withdraw(viewport);
+            continue;
         }
 
         const ui::VirtualJoystickOutput output =
@@ -241,7 +258,6 @@ Result<void> GameInputFilter::SendTouchControls(GameInstanceClient& client,
         }
     }
 
-    eventsLost_ = false;
     // 먼저 보낼 사건을 세어 자리를 한 번에 잡는다. 반만 보낸 프레임이 없게 한다.
     usize count = 0;
     for (uint32 pad = 0; pad < input::MaxGamepads; ++pad) {
@@ -358,7 +374,33 @@ void GameInputFilter::NoteEventsLost() noexcept {
 void GameInputFilter::Reset() noexcept {
     ClearOwners();
     // 보낸 값의 기억은 둔다. 다음 Filter가 터치 조작을 놓으면서 그 놓음을 보낸다.
-    NoteEventsLost();
+    releaseHeld_ = true;
+}
+
+void GameInputFilter::ForgetLostOwners() noexcept {
+    // UI가 가진 키는 남긴다. 이어지는 자동 반복이 게임에 새 누름으로 가지 않게 한다.
+    for (auto& owner : keys_) {
+        if (owner == PressOwner::Game) {
+            owner = PressOwner::None;
+        }
+    }
+
+    for (auto& owner : mouseButtons_) {
+        owner = PressOwner::None;
+    }
+
+    for (auto& owner : touches_) {
+        owner = PressOwner::None;
+    }
+}
+
+void GameInputFilter::ReleaseTouchControls(GameViewportUi& viewport,
+                                           const Players& players) noexcept {
+    for (uint32 index = 0; index < players.count; ++index) {
+        if (players.items[index].touchControls != nullptr) {
+            players.items[index].touchControls->ReleaseHeld(viewport);
+        }
+    }
 }
 
 void GameInputFilter::ClearOwners() noexcept {

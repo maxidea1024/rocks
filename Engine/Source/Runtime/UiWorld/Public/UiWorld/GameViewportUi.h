@@ -43,8 +43,9 @@ class GameViewportUiSubsystem;
 // 바꾼다.
 //
 // 입력: RouteInput이 플레이어의 입력 사건 하나를 UI와 게임 중 어디로 보낼지 정한다. 판정 순서는
-// 입력 무시 → capture 중 포인터 → UI 먼저다. capture는 UE FSceneViewport처럼 누름·놓음·창 focus
-// 상실·되찾음의 상태 기계이고, 창 기능(커서·가둠·상대 이동)은 GameViewportHost로 부른다.
+// 입력 무시 → capture 중 마우스 → UI 먼저다(손가락은 capture 중에도 UI를 먼저 거친다). capture는 UE
+// FSceneViewport처럼 누름·놓음·창 focus 상실·되찾음의 상태 기계이고, 창 기능(커서·가둠·상대 이동)은
+// GameViewportHost로 부른다.
 //
 // 사용 예(호스트, 게임 lane):
 //   GameViewportUi viewport(allocator, windowHost);

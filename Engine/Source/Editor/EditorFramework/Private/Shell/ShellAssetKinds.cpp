@@ -66,6 +66,9 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentYellow, AssetCategory::Input},
     {"InputContext", Loc("AssetKind.InputContext", "Input Context"),
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentYellow, AssetCategory::Input},
+    // 화면 터치 조작이다(UE "Touch Interface Setup" — 편집기 없이 일반 에셋 창으로 연다).
+    {"TouchControlsAsset", Loc("AssetKind.TouchControlsAsset", "Touch Controls"),
+     KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentYellow, AssetCategory::Input},
     {"PhysicalMaterial", Loc("AssetKind.PhysicalMaterial", "Physical Material"),
      KindIcon("AssetBrowser/PhysicsAsset"), ui::ThemeSlot::AccentBlue, AssetCategory::Physics},
     {"WidgetAsset", Loc("AssetKind.WidgetAsset", "Widget"), KindIcon("AssetBrowser/WidgetAsset"),

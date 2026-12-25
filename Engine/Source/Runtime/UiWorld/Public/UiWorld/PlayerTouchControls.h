@@ -15,9 +15,10 @@ class GameViewportUi;
 // TouchControlsAsset을 읽어 게임 viewport에 가상 스틱과 버튼을 띄운다. 호스트가
 // GameInstanceConfig::localPlayerSubsystems에 PlayerScreenUi 뒤로 넣는다.
 //
-// 터치 플랫폼이거나, `input.always_show_touch_controls`가 참이거나, 마우스를 터치로 쓰는 중일 때만
-// 보인다. 처음에는 `input.default_touch_controls`의 에셋을 쓴다. 고른 에셋과 보임은 LocalPlayer와
-// 함께 살아 맵을 옮겨도 남는다.
+// 손가락 사건을 받는 첫 LocalPlayer에게만 뜬다. 터치 플랫폼이거나,
+// `input.always_show_touch_controls`가 참이거나, 마우스를 터치로 쓰는 중일 때만 보인다. 처음에는
+// `input.default_touch_controls`의 에셋을 쓴다. 고른 에셋과 보임은 LocalPlayer와 함께 살아 맵을
+// 옮겨도 남는다.
 //
 // 사용 예(탈것에 타면 다른 조작으로 바꾼다):
 //   auto* touch = localPlayer.GetSubsystem<PlayerTouchControls>();
@@ -51,6 +52,9 @@ public:
     // 시간을 흘린다. 프레임마다 한 번, UI 라우팅 뒤에 부른다(GameInputFilter가 부른다).
     // mouseActsAsTouch는 이 플레이어 입력이 마우스를 터치로 쓰는 중인지다.
     ui::VirtualJoystickOutput Update(GameViewportUi& viewport, bool mouseActsAsTouch) noexcept;
+    // 화면에서 떼고 에셋을 놓는다. 고른 에셋과 보임은 남아 다음 Update가 다시 띄운다. 이 플레이어가
+    // 터치를 받지 않는 동안 GameInputFilter가 Update 대신 부른다.
+    void Withdraw(GameViewportUi& viewport) noexcept;
     // 잡고 있는 손가락을 모두 취소한다(입력 사건을 잃었을 때 — GameInputFilter가 부른다).
     void ReleaseHeld(GameViewportUi& viewport) noexcept;
 

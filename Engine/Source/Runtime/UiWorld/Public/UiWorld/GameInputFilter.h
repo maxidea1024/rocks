@@ -116,6 +116,9 @@ private:
                                    Array<input::InputEvent>& toGame) noexcept;
     // 누름 주인 기록을 비운다.
     void ClearOwners() noexcept;
+    // 사건을 잃어 믿을 수 없는 주인 기록을 비운다(손가락·마우스 단추·게임이 가진 키).
+    void ForgetLostOwners() noexcept;
+    static void ReleaseTouchControls(GameViewportUi& viewport, const Players& players) noexcept;
     bool IsVirtualKeyDown(usize key) const noexcept;
 
     // 플레이어와 World를 모은다. 넘는 플레이어는 Warning 한 번이다.
@@ -137,8 +140,10 @@ private:
     uint32 padGame_[input::MaxGamepads]{};
     // 게임에 마지막으로 보낸 터치 조작 값이다.
     VirtualInput sent_;
-    // 사건을 잃었다. 다음 Filter가 터치 조작을 놓는다.
+    // 이번 프레임의 끝 사건을 잃었다. 라우팅이 끝나면 터치 조작을 놓는다.
     bool eventsLost_ = false;
+    // 앞 프레임을 통째로 잃었다. 다음 Filter가 라우팅 앞에서 터치 조작을 놓는다.
+    bool releaseHeld_ = false;
     bool warnedPlayers_ = false;
     bool warnedController_ = false;
 };

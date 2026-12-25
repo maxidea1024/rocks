@@ -1,6 +1,6 @@
 # 터치 입력 — 멀티터치·제스처·터치 조작·모바일 backend
 
-개정 7 (2026-12-25, 5.3절 TI6b 구현 세부 — 그리기와 손가락 받기, 플레이어 연결, 게임으로 보내기, TD28–TD30). 이전: 개정 6(2026-12-25, 5.3절 TI6a 구현 세부 — 코드가 보는 값과 UE와 다른 점 목록, TD26·TD27), 개정 5(2026-12-25, TI4 구현 리뷰 반영 — 5.1절 손가락 고르기·Rotate 누적·Flick 조건, 5.2절 눌려 있던 키 무시와 UE와 다른 점, TD22–TD25). 이전: 개정 4(2026-12-25, 5.3절 가상 조이스틱 세부와 TI6 단계 나누기, TD20·TD21), 개정 3(2026-12-25, 5.2절 제스처 키 세부, 5.4절 구현 상태와 fallback 정리, TD17–TD19), 개정 2(2026-11-24, 개정 1에 UE 5.8 교차 검증 반영). 구현은 아래 6절 순서를 따른다.
+개정 8 (2026-12-25, 5.3절 TI6c 기본 에셋 세부, TD31. TI6b 리뷰 반영 — 터치를 받는 플레이어만 띄움(TD32), 유실 뒤 누름의 주인, 에셋 고르기). 이전: 개정 7(2026-12-25, 5.3절 TI6b 구현 세부 — 그리기와 손가락 받기, 플레이어 연결, 게임으로 보내기, TD28–TD30), 개정 6(2026-12-25, 5.3절 TI6a 구현 세부 — 코드가 보는 값과 UE와 다른 점 목록, TD26·TD27), 개정 5(2026-12-25, TI4 구현 리뷰 반영 — 5.1절 손가락 고르기·Rotate 누적·Flick 조건, 5.2절 눌려 있던 키 무시와 UE와 다른 점, TD22–TD25). 이전: 개정 4(2026-12-25, 5.3절 가상 조이스틱 세부와 TI6 단계 나누기, TD20·TD21), 개정 3(2026-12-25, 5.2절 제스처 키 세부, 5.4절 구현 상태와 fallback 정리, TD17–TD19), 개정 2(2026-11-24, 개정 1에 UE 5.8 교차 검증 반영). 구현은 아래 6절 순서를 따른다.
 
 ## 1. 목적과 범위
 
@@ -232,19 +232,36 @@ UE와 다르게 하는 점:
 **플레이어 연결 `PlayerTouchControls`**(UiWorld의 LocalPlayer Subsystem — UE `APlayerController`의 `CreateTouchInterface`·`ActivateTouchInterface`·`SetVirtualJoystickVisibility`).
 
 - 보이는 조건은 UE `ShouldDisplayTouchInterface`와 같다: 터치 플랫폼(Android·iOS)이거나, `input.always_show_touch_controls`가 참이거나, 마우스를 터치로 쓰는 중이다(`InputState::IsMouseTouchEmulation`). UE는 PC를 만들 때 한 번 보지만 Rocks는 프레임마다 본다. 그래서 실행 중에 설정을 바꿔도 따른다. 조건이 거짓이 되면 떼고 에셋도 놓는다.
+- 손가락 사건은 첫 LocalPlayer의 것이므로 터치 조작도 첫 플레이어에게만 띄운다(TD32). 다른 플레이어가 고른 에셋과 보임은 기억해 두고, 그 플레이어가 첫째가 되면 띄운다.
 - 처음 보일 때 `input.default_touch_controls`의 에셋을 비동기로 읽어 붙인다. 값은 패키지 경로이고, 비었으면 붙이지 않는다. 경로가 바뀌면 새 에셋으로 바꾼다. 에셋 매니저는 `GameViewportUiSubsystem::InputAssets`다.
-- `Activate(AssetId)`는 다른 에셋으로 바꾸고, 빈 id는 끈다. `ActivateDefault()`는 설정의 에셋으로 되돌린다. 새 에셋을 읽는 동안은 앞 컨트롤이 남고, 준비된 프레임에 바뀌면서 잡고 있던 것을 모두 놓는다. 끄면 바로 놓는다(UE는 끌 때 `FlushPressedKeys`).
+- `Activate(AssetId)`는 다른 에셋으로 바꾸고, 빈 id는 끈다. `ActivateDefault()`는 설정의 에셋으로 되돌린다. 새 에셋을 읽는 동안은 앞 컨트롤이 남고, 준비된 프레임에 바뀌면서 잡고 있던 것을 모두 놓는다. 끄면 바로 놓는다(UE는 끌 때 `FlushPressedKeys`). 앞 읽기가 실패했거나 진행 중이어도 끌 수 있다. 이미 떠 있는 에셋으로 되돌리면 다시 읽지 않고 잡고 있던 것도 그대로다. 다른 것을 고르면 진행 중인 앞 읽기는 버린다.
 - 읽지 못하면 Error를 한 번 남기고 앞 컨트롤을 그대로 둔다. 없던 상태면 없는 채로 있는다. 붙일 때 `Diagnose` 결과는 Warning이다.
 - 이 상태는 LocalPlayer와 함께 산다. 그래서 맵을 옮겨도 고른 에셋과 보임이 남는다. UE는 PC마다 새로 만들어 기본 에셋으로 돌아간다.
 - `SetVisible(보임)`은 숨기거나 보인다. 숨긴 동안에는 손가락을 받지 않고, 잡고 있던 것은 놓는다. 다시 보이면 불투명도가 목표값에서 시작한다.
 - 화면의 자리는 `GameViewportUi`가 플레이어마다 하나씩 든다(`EnsureTouchControls`). viewport를 떼었다 붙이면 새 Element에 다시 넣는다.
 - 다른 UI 위젯보다 아래, 월드 위젯과 디버그 글자보다 위에 둔다. UE는 붙인 순서라 메뉴를 나중에 붙이면 메뉴가 위인데, 그 결과와 같다.
 
+**엔진 기본 에셋 `/Engine/Input/DefaultTouchControls`**(TI6c — UE `/Engine/MobileResources/HUD/DefaultVirtualJoysticks`). `input.default_touch_controls`의 기본값이다. UE `BaseInput.ini`도 기본 에셋을 가리키고 `bAlwaysShowTouchInterface`는 끈다.
+
+- 스틱 둘이다. 키는 비워 두므로 왼쪽이 왼쪽 스틱, 오른쪽이 오른쪽 스틱이다. 나머지 설정은 에셋의 기본값이다.
+
+  | 컨트롤 | `center` | `visualSize` | `thumbSize` | `interactionSize` |
+  |---|---|---|---|---|
+  | 왼쪽 | (170, −150) | (200, 200) | (90, 90) | (300, 300) |
+  | 오른쪽 | (−170, −150) | (200, 200) | (90, 90) | (300, 300) |
+
+- 세로로 든 화면에서는 두 상호작용 상자가 가운데에서 조금 겹친다. 겹친 곳은 목록 앞인 왼쪽이 받는다.
+- 그림은 자체 제작한 흰 원 둘이다: `/Engine/Input/TouchStickBackground`(512, 옅은 면과 테두리)와 `/Engine/Input/TouchStickThumb`(256). 그라데이션이 없다. 소스는 `Engine/SourceArt/Input/`이고 텍스처 그룹은 UI다.
+- **쿠킹:** `Engine/Config/EngineContent.json5`의 `requiredAssets`에 넣어 늘 담는다(TD31). 그림은 Hard 참조라 함께 든다. 게임이 설정을 다른 에셋으로 바꾸면 그 에셋은 게임의 `CookSettings` `alwaysCook`에 넣는다.
+- 형식 판이 올라 다시 만들 때는 같은 id로 만든다(`asset-import`·`asset-new`의 `--asset-id`). id는 `EngineContent.json5`에 있다.
+- Strata의 새 에셋 메뉴에는 입력 분류의 "Touch Controls"로 나온다(UE "Touch Interface Setup"). 편집은 일반 에셋 창이다.
+
 **게임으로 보내기**(TD20). UE는 게임패드 사건을 Slate로 보내되 먼저 focus를 게임 viewport로 옮기므로, 사건이 늘 게임으로 간다. Rocks는 focus를 건드리지 않고 게임 입력 목록에 직접 더한다.
 
 - `GameInputFilter::Filter`가 사건 라우팅과 `Sync` 뒤에 플레이어마다 `PlayerTouchControls`의 값을 toGame 끝에 더한다. 그래서 같은 프레임에 게임이 받는다.
 - 지난 프레임에 보낸 값은 `GameInputFilter`가 기억한다. 플레이어가 지워지거나 ControllerId가 바뀌거나 viewport에서 떨어져도 다음 `Filter`가 놓음을 보낸다. `FocusLost`는 이 기억을 비운다(`InputState`도 그때 가상 상태를 비운다).
-- 입력 큐가 사건을 버린 프레임에는 호스트가 `Filter` 앞에서 `NoteEventsLost`를 부른다. 손가락을 뗀 사건이 버려졌을 수 있으므로 모든 플레이어의 컨트롤을 놓는다. 손가락을 떼었다 다시 누르면 다시 잡힌다. `Reset`도 같다.
+- 입력 큐가 사건을 버린 프레임에는 호스트가 `Filter` 앞에서 `NoteEventsLost`를 부른다. 손가락을 뗀 사건이 버려졌을 수 있으므로 모든 플레이어의 컨트롤을 놓는다. 손가락을 떼었다 다시 누르면 다시 잡힌다. 버려진 것은 그 프레임의 남은 사건보다 뒤의 것이므로 그 프레임의 라우팅이 끝난 뒤에 놓는다. 이때 손가락과 마우스 단추, 게임이 가졌던 키의 주인 기록도 비운다. 그러지 않으면 다음 누름이 옛 주인에게 간다. UI가 가졌던 키는 남긴다(이어지는 자동 반복이 게임에 새 누름으로 가지 않게).
+- `Filter`가 실패하거나 `Reset`을 부르면 앞 프레임을 통째로 잃은 것이다. 다음 `Filter`가 새 사건을 라우팅하기 전에 놓는다. 그래서 그 프레임에 새로 닿은 손가락은 잡힌다.
 - 메뉴가 게임 입력을 막는 동안(viewport 입력 무시, 활성 화면의 Menu 모드나 modal)에는 보내지 않고, 잡혀 있던 값은 놓는다. 막힘이 풀렸을 때 아직 잡고 있으면 다시 보낸다(TD30).
 - 마우스 capture 중에도 손가락은 화면 UI를 먼저 거친다(TD29).
 - 패드 키는 새 사건 `InputEventType::VirtualGamepadState` 하나다: 패드 번호(그 플레이어의 ControllerId), 버튼, 축, 덮을 축 묶음. 값이 있거나 방금 놓은 프레임에만 보낸다.
@@ -277,7 +294,7 @@ UE와 다르게 하는 점:
 | TI5 | Android NativeActivity 창·입력 backend(터치·마우스·키·패드·뒤로 가기), PlatformLayer 창 신호 기록 | TI1, Android APK 패키징, Android 그래픽 backend | 이벤트 변환 단위 시험(NDK), 에뮬레이터·기기 사람 확인 |
 | TI6a | `VirtualGamepadState` 사건과 `InputState` 합치기, `TouchControlsAsset`·`TouchControl`·진단, `VirtualJoystickState` | TI4, TI7 | 합치기(버튼 합집합·축 덮기·실제 패드 연결과 해제·FocusLost·edge), 배치 값 다섯 구간, 타원 자르기, 정사각형 펴기, 상태 전이와 불투명도(고정 시간), 지연, 취소, 크기 변경, 두 손가락 |
 | TI6b | `VirtualJoystickElement`, `PlayerTouchControls`, 설정 둘, `GameInputFilter` 연결 | TI6a | UI CPU 시험(그린 상자, 터치만 받음, 아래로 지나감), 터치 → 액션 끝에서 끝, 에셋 교체·숨김·플레이어 제거 때 놓음, 메뉴가 위 |
-| TI6c | 엔진 기본 에셋 `/Engine/Input/DefaultTouchControls`(스틱 둘)와 그림, Strata에서 만들기, Sandbox 화면 확인 | TI6b | 쿠킹 시험, 별도 데스크톱 캡처, 기기 사람 확인 |
+| TI6c | 엔진 기본 에셋 `/Engine/Input/DefaultTouchControls`(스틱 둘)와 그림, Strata에서 만들기, Sandbox 화면 확인 | TI6b | 저장소 패키지 셋 읽기(값·키·그림·진단 없음)와 `EngineContent.json5`·설정 기본값 대조, 쿠킹 결과에 셋이 듦, 별도 데스크톱 캡처, 기기 사람 확인 |
 | TI7 | UI 터치 라우팅과 게임 원천에서 빼기(5.4절) | TI1, UiToolkit PW5·3.8절 | UiFramework·UiWorld 시험의 터치 열 |
 | TI8 | Actor·Component 터치 이벤트 | TI1, RS0 ViewDesc, 물리 trace | World 시험(판정은 가짜 trace 주입) |
 | — | I08 replay schema에 터치 열 | TI1, I08 | IT21에 터치 열 |
@@ -342,6 +359,8 @@ TI7(2026-12-25 확인): 라우팅과 소비는 UiToolkit UW·UG2 단계에서 �
 | TD28 | 마우스를 터치로 쓰는 설정이면 터치 조작이 왼쪽 단추를 손가락 하나로 받는다 | UE는 Slate 앞에서 마우스를 터치로 바꾸므로 PC에서 조이스틱을 끌어 볼 수 있다. Rocks의 흉내는 게임 쪽 `InputState`에 있어서(3.4절) 화면 UI에는 마우스로 온다. 터치와 마우스를 다르게 다루는 Element는 이것뿐이라 여기서만 맞춘다. viewport가 마우스를 capture한 동안에는 마우스가 UI로 오지 않으므로 쓸 수 없다 |
 | TD29 | viewport의 마우스 capture는 손가락을 게임으로 바로 보내지 않는다 | UE의 capture는 포인터마다 따로라 마우스를 잡아도 터치는 위젯을 먼저 거친다. 앞의 Rocks는 `GameOnly` 모드에서 모든 포인터를 게임으로 보내서 화면의 버튼과 조이스틱이 눌리지 않았다 |
 | TD30 | 가상 패드 값은 화면 동작(뒤로·확인)을 일으키지 않고, 메뉴가 막는 동안 게임에도 가지 않는다 | 메뉴 차단은 UE와 같다. UE에서는 가상 버튼이 화면 동작도 일으키지만, 메뉴에는 손가락으로 누르는 단추가 있고 가상 값과 실제 패드의 폴링이 섞이면 새 누름 판정이 흔들린다 |
+| TD31 | 기본 터치 조작 에셋은 플랫폼을 가리지 않고 늘 쿠킹한다 | UE 쿠커도 `DefaultTouchInterface`를 어느 플랫폼에서나 넣는다(`CookOnTheFlyServer.cpp` `CollectFilesToCook`). PC에서도 `input.always_show_touch_controls`와 마우스 흉내로 띄울 수 있다. 크기는 그림 둘뿐이다 |
+| TD32 | 터치 조작은 손가락 사건을 받는 첫 LocalPlayer에게만 띄운다 | UE는 플레이어마다 위젯을 만들지만 보내는 값은 늘 첫 플레이어(`SlateAppPrimaryPlatformUser`)의 것이다. 플레이어 영역이 모두 창 전체라, 그대로 두면 둘째 플레이어의 조이스틱이 위에 겹쳐 손가락을 가로챈다 |
 
 ## 9. 남는 한계
 

@@ -381,14 +381,18 @@ public:
         for (uint32 slot = 0; slot < input::MaxGamepads; ++slot) {
             Pad& pad = pads_[slot];
             if (pad.generation != seenGenerations[slot]) {
-                seenGenerations[slot] = pad.generation;
                 changed |= 1u << slot;
-                // 큐가 가득 차 넣지 못한 변화는 기억하지 않는다. 다음 Poll이 다시 알린다.
-                if (last[slot].connected && pad.state.connected &&
-                    queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(slot),
-                                                          input::GamepadSnapshot{}))) {
+                if (last[slot].connected && pad.state.connected) {
+                    // 큐가 가득 차 끊김을 넣지 못했으면 다음 Poll이 끊김부터 다시 알린다.
+                    if (!queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(slot),
+                                                               input::GamepadSnapshot{}))) {
+                        continue;
+                    }
+
                     last[slot] = input::GamepadSnapshot{};
                 }
+
+                seenGenerations[slot] = pad.generation;
             }
 
             const uint32 missed = pad.latched & ~pad.state.buttons;

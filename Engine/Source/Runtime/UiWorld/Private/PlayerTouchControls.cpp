@@ -32,7 +32,7 @@ constinit CVar<bool> TouchControlsAlwaysShowVar =
               "bAlwaysShowTouchInterface).");
 
 constinit CVar<String> TouchControlsDefaultVar =
-    cvar::Var("input.default_touch_controls", "")
+    cvar::Var("input.default_touch_controls", EngineDefaultTouchControlsPath)
         .Help("Package path of the touch controls asset every player starts with. Empty shows no "
               "touch controls (UE DefaultTouchInterface).");
 
@@ -106,15 +106,17 @@ struct PlayerTouchControls::State {
     bool defaultKnown = false;
     bool defaultFailed = false;
 
-    // 마지막으로 요청한 에셋이다(읽는 중·준비됨·실패). 빈 값이면 요청이 없다.
+    // 마지막으로 맞춘 에셋이다(읽는 중·준비됨·실패·꺼짐). requestKnown이 거짓이면 다시 맞춘다.
     AssetId requested;
+    bool requestKnown = false;
     AssetManager* assets = nullptr;
     LoadTicket ticket;
     uint64 serial = 0;
     bool pending = false;
     bool failed = false;
 
-    // 준비된 컨트롤이다. 그림은 lease가 상주시킨다.
+    // 준비된 컨트롤과 그 에셋이다. 그림은 lease가 상주시킨다.
+    AssetId shown;
     AssetLease lease;
     Array<ui::VirtualJoystickControl> controls;
     Array<ui::VirtualJoystickImages> images;
@@ -190,9 +192,7 @@ void PlayerTouchControls::Activate(AssetId controls) noexcept {
 
     state_->useDefault = false;
     state_->chosen = controls;
-    if (state_->failed) {
-        state_->requested = AssetId{};
-    }
+    state_->requestKnown = state_->requestKnown && !state_->failed;
 }
 
 void PlayerTouchControls::ActivateDefault() noexcept {
@@ -203,9 +203,7 @@ void PlayerTouchControls::ActivateDefault() noexcept {
     state_->useDefault = true;
     // 찾지 못한 경로와 실패한 읽기를 다시 해 본다.
     state_->defaultKnown = state_->defaultKnown && !state_->defaultFailed;
-    if (state_->failed) {
-        state_->requested = AssetId{};
-    }
+    state_->requestKnown = state_->requestKnown && !state_->failed;
 }
 
 void PlayerTouchControls::SetVisible(bool visible) noexcept {
@@ -234,11 +232,7 @@ ui::VirtualJoystickOutput PlayerTouchControls::Update(GameViewportUi& viewport,
                                 : TouchControlsAlwaysShowVar.DefaultValue();
     // UE APlayerController::ShouldDisplayTouchInterface(PlayerController.cpp)와 같은 조건이다.
     if (!ROCKS_PLATFORM_ANDROID && !ROCKS_PLATFORM_IOS && !alwaysShow && !mouseActsAsTouch) {
-        CancelRequest();
-        DropControls();
-        state.requested = AssetId{};
-        state.defaultKnown = false;
-        viewport.RemoveTouchControls(state.player);
+        Withdraw(viewport);
         return {};
     }
 
@@ -285,6 +279,18 @@ ui::VirtualJoystickOutput PlayerTouchControls::Update(GameViewportUi& viewport,
     return joystick.TakeOutput();
 }
 
+void PlayerTouchControls::Withdraw(GameViewportUi& viewport) noexcept {
+    if (!state_) {
+        return;
+    }
+
+    CancelRequest();
+    DropControls();
+    state_->requestKnown = false;
+    state_->defaultKnown = false;
+    viewport.RemoveTouchControls(state_->player);
+}
+
 void PlayerTouchControls::ReleaseHeld(GameViewportUi& viewport) noexcept {
     if (!state_) {
         return;
@@ -299,19 +305,27 @@ void PlayerTouchControls::ReleaseHeld(GameViewportUi& viewport) noexcept {
 void PlayerTouchControls::FollowAsset() noexcept {
     State& state = *state_;
     if (state.useDefault && !ResolveDefault()) {
+        // 앞서 고른 에셋이 뒤늦게 뜨지 않게 한다.
+        CancelRequest();
+        state.requestKnown = false;
         return;
     }
 
     const AssetId wanted = state.useDefault ? state.defaultAsset : state.chosen;
-    if (wanted == state.requested) {
+    if (state.requestKnown && wanted == state.requested) {
         return;
     }
 
     CancelRequest();
     state.requested = wanted;
+    state.requestKnown = true;
     state.failed = false;
     if (wanted == AssetId{}) {
         DropControls();
+        return;
+    }
+
+    if (wanted == state.shown) {
         return;
     }
 
@@ -371,7 +385,7 @@ void PlayerTouchControls::Request(AssetId asset) noexcept {
     state.assets = state.viewports->InputAssets();
     if (state.assets == nullptr) {
         // 매니저가 생기는 프레임에 다시 요청한다.
-        state.requested = AssetId{};
+        state.requestKnown = false;
         if (!state.warnedNoAssets) {
             state.warnedNoAssets = true;
             Log::Warning(LogTouchControls, "Touch controls need an AssetManager: add "
@@ -491,6 +505,7 @@ Result<void> PlayerTouchControls::Adopt(AssetLease&& lease) noexcept {
     state.images = Move(images);
     state.settings = settings;
     state.lease = Move(lease);
+    state.shown = state.requested;
     state.changed = true;
     state.warnedElement = false;
     return Result<void>::Success();
@@ -500,6 +515,7 @@ void PlayerTouchControls::DropControls() noexcept {
     state_->controls.Clear();
     state_->images.Clear();
     state_->lease = AssetLease{};
+    state_->shown = AssetId{};
     state_->changed = false;
 }
 

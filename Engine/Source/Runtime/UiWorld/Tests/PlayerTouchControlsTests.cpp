@@ -10,6 +10,7 @@
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
 #include <Input/InputState.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiScreens/Screen.h>
 #include <UiScreens/ScreenInputDevice.generated.h>
@@ -387,6 +388,42 @@ TEST(UiWorld_TouchControlsActivate) {
     CHECK(bench.viewport.TouchControls(bench.player)->State().ControlCount() == 3);
 }
 
+// 고르기가 겹칠 때: 읽는 도중에 떠 있는 에셋으로 되돌리면 다시 읽지 않고 잡은 것도 그대로다. 찾지
+// 못한 기본 에셋으로 되돌려도 읽던 에셋은 뒤늦게 뜨지 않는다. 에셋 매니저가 없어도 끌 수 있다.
+TEST(UiWorld_TouchControlsChangeOfMind) {
+    TouchBench bench;
+    REQUIRE(bench.Start(true) && bench.Settle());
+    REQUIRE(bench.Frame({TouchDown(0, TouchSouth)}));
+    bench.Controls().Activate(asset_test::FixedId(TouchOtherLow));
+    REQUIRE(bench.Frame());
+    CHECK(bench.Controls().IsLoading());
+    bench.Controls().ActivateDefault();
+    REQUIRE(bench.Frame());
+    CHECK(!bench.Controls().IsLoading() && bench.South());
+    REQUIRE(bench.Settle());
+    CHECK(bench.South());
+    CHECK(bench.viewport.TouchControls(bench.player)->State().ControlCount() == 3);
+
+    REQUIRE(bench.Set("input.default_touch_controls", "/Game/NoSuchControls") &&
+            bench.engine->RunFrame());
+    bench.Controls().Activate(asset_test::FixedId(TouchOtherLow));
+    REQUIRE(bench.Frame());
+    CHECK(bench.Controls().IsLoading());
+    bench.Controls().ActivateDefault();
+    REQUIRE(bench.Frame());
+    CHECK(!bench.Controls().IsLoading());
+    REQUIRE(bench.Settle());
+    CHECK(bench.viewport.TouchControls(bench.player)->State().ControlCount() == 3);
+
+    bench.Subsystem().SetInputAssets(nullptr);
+    bench.Controls().Activate(asset_test::FixedId(TouchOtherLow));
+    REQUIRE(bench.Frame());
+    CHECK(bench.HasControls() && bench.South());
+    bench.Controls().Activate(AssetId{});
+    REQUIRE(bench.Frame());
+    CHECK(!bench.HasControls() && !bench.South());
+}
+
 // 없는 경로는 띄우지 않고, 경로를 고치면 다시 읽는다. 창을 떼었다 붙이면 새 Element에 다시 넣는다.
 TEST(UiWorld_TouchControlsFollowThePathAndTheViewport) {
     TouchBench bench;
@@ -502,13 +539,70 @@ TEST(UiWorld_TouchControlsReleaseOnLoss) {
     CHECK(!bench.South());
 }
 
-// 값은 그 플레이어의 ControllerId 패드로 간다. 플레이어를 지워도 다음 프레임이 놓음을 보낸다.
+// 유실 뒤의 누름은 옛 주인을 따르지 않는다: 조작을 잡던 손가락이 빈 곳에 닿으면 게임에, 게임을
+// 잡던 손가락이 조작에 닿으면 조작에만 간다. 게임이 누르던 키를 화면 단추로 누를 수 있다.
+TEST(UiWorld_TouchControlsForgetOwnersOnLoss) {
+    TouchBench bench;
+    REQUIRE(bench.Start(true) && bench.Settle());
+    REQUIRE(bench.Frame({TouchDown(0, TouchSouth), TouchDown(1, TouchNowhere),
+                         input::InputEvent::KeyDown(input::Key::Space)}));
+    CHECK(bench.South() && bench.state.IsTouchDown(1) && bench.state.IsDown(input::Key::Space));
+    REQUIRE(bench.Frame({}, true));
+    REQUIRE(bench.Frame(
+        {TouchDown(0, TouchNowhere), TouchDown(1, TouchSouth), TouchDown(2, TouchSpace)}));
+    CHECK(bench.state.IsTouchDown(0) && !bench.state.IsTouchDown(1) && bench.South());
+    CHECK(bench.state.WasPressed(input::Key::Space));
+
+    // 유실 프레임에 남은 사건의 누름도 끝을 잃었을 수 있다.
+    REQUIRE(
+        bench.Frame({TouchUp(0, TouchNowhere), TouchUp(1, TouchSouth), TouchUp(2, TouchSpace)}));
+    REQUIRE(bench.Frame({TouchDown(0, TouchSouth)}, true));
+    CHECK(!bench.South());
+    REQUIRE(bench.Frame({TouchDown(0, TouchNowhere)}));
+    CHECK(!bench.South() && bench.state.IsTouchDown(0));
+}
+
+// 거르기가 실패한 프레임 뒤에는 잡고 있던 것을 놓고, 그 다음 프레임에 새로 닿은 손가락은 잡는다.
+TEST(UiWorld_TouchControlsRecoverFromAFailedFrame) {
+    TouchBench bench;
+    REQUIRE(bench.Start(true) && bench.Settle());
+    REQUIRE(bench.Frame({TouchDown(0, TouchSouth)}));
+    CHECK(bench.South());
+    test::NFailAllocator failing(bench.allocator);
+    Array<input::InputEvent> toGame(failing);
+    failing.FailOnAttempt(1);
+    auto failed = bench.filter.Filter(*bench.client, bench.viewport, {}, toGame);
+    failing.DisableFailure();
+    REQUIRE(!failed && failed.Error() == ErrorCode::OutOfMemory);
+    CHECK(toGame.IsEmpty());
+    bench.state.BeginFrame({}, true);
+    CHECK(!bench.South());
+    REQUIRE(bench.Frame({TouchDown(1, TouchSpace)}));
+    CHECK(!bench.South() && bench.state.IsDown(input::Key::Space));
+    REQUIRE(bench.Frame());
+    CHECK(!bench.South() && bench.state.IsDown(input::Key::Space));
+}
+
+// 한 프레임 안에 눌렀다 뗀 버튼도 게임에 눌림 한 번으로 간다(TD27).
+TEST(UiWorld_TouchControlsOneFrameTap) {
+    TouchBench bench;
+    REQUIRE(bench.Start(true) && bench.Settle());
+    REQUIRE(bench.Frame({TouchDown(0, TouchSouth), TouchUp(0, TouchSouth)}));
+    CHECK(bench.South() && bench.state.WasPressed(0, input::GamepadButton::South));
+    REQUIRE(bench.Frame());
+    CHECK(!bench.South() && bench.state.WasReleased(0, input::GamepadButton::South));
+}
+
+// 손가락을 받는 첫 플레이어에게만 뜬다(TD32). 값은 그 플레이어의 ControllerId 패드로 간다.
+// 플레이어를 지워도 다음 프레임이 놓음을 보낸다.
 TEST(UiWorld_TouchControlsRemovedPlayerReleases) {
     TouchBench bench;
     REQUIRE(bench.Start(true) && bench.Settle());
     auto second = bench.client->WithInstance(
         [](GameInstance& instance) noexcept { return instance.CreateLocalPlayer(1); });
     REQUIRE(second && bench.SetInput(second.Value(), &bench.state));
+    REQUIRE(bench.Settle() && bench.Frame());
+    CHECK(bench.HasControls() && !bench.viewport.TouchControls(second.Value()));
     // 손가락은 첫 플레이어의 것이라, 첫 플레이어를 지우면 둘째가 첫 플레이어가 된다.
     REQUIRE(bench.Frame({TouchDown(0, TouchSouth)}));
     CHECK(bench.South(0) && !bench.South(1));
