@@ -185,6 +185,16 @@ void AudioDeviceContext::ApplyBaseMix(const MixSnapshotRef& mix, uint64 now) noe
         }
     }
 
+    // 엔진 기본이 없는 World 종료다: 지금 base를 풀기만 한다(3.43.5절).
+    if (!mix) {
+        if (current != nullptr) {
+            current->base = false;
+            TryClearMix(*current, now);
+        }
+
+        return;
+    }
+
     if (current != nullptr && current->ref->key == mix->key) {
         current->ref = mix;
         return;
@@ -253,6 +263,8 @@ bool AudioDeviceContext::IsMixCommand(ControlCommandType type) noexcept {
     case ControlCommandType::UnwatchGraphOutput:
     case ControlCommandType::SetGraphProbes:
     case ControlCommandType::SetPlaybackPaused:
+    case ControlCommandType::SetPlaybackAttenuation:
+    case ControlCommandType::FadePlayback:
         return false;
     }
 
@@ -317,6 +329,8 @@ void AudioDeviceContext::ApplyMixCommand(const ControlCommand& command, uint64 n
     case ControlCommandType::UnwatchGraphOutput:
     case ControlCommandType::SetGraphProbes:
     case ControlCommandType::SetPlaybackPaused:
+    case ControlCommandType::SetPlaybackAttenuation:
+    case ControlCommandType::FadePlayback:
         break;
     }
 }

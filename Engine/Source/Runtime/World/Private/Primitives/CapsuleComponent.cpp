@@ -44,15 +44,44 @@ Result<void> CapsuleComponent::SetCapsuleSize(float radius, float halfHeight) no
 
     // UE: 반 높이는 반지름 이상(반구 둘이 들어간다).
     const float raisedHalfHeight = math::Max(halfHeight, radius);
-    if (capsuleRadius_ != radius || capsuleHalfHeight_ != raisedHalfHeight) {
-        capsuleRadius_ = radius;
-        capsuleHalfHeight_ = raisedHalfHeight;
-        InvalidateBounds();
-        MarkRenderStateDirtyIfPresent();
-        UpdateBodyGeometry();
+    if (capsuleRadius_ == radius && capsuleHalfHeight_ == raisedHalfHeight) {
+        return Result<void>::Success();
     }
 
-    return Result<void>::Success();
+    // 두 필드의 Apply가 서로를 넘지 않게 자르므로, 늘 반지름 ≤ 반 높이인 순서로 쓴다: 반지름이 지금
+    // 반 높이보다 커지면 반 높이를 먼저 올린다.
+    const auto assign = [&]() noexcept {
+        if (radius > capsuleHalfHeight_) {
+            auto raised = AssignCapsuleHalfHeight(raisedHalfHeight);
+            if (!raised) {
+                return raised;
+            }
+
+            return AssignCapsuleRadius(radius);
+        }
+
+        auto narrowed = AssignCapsuleRadius(radius);
+        if (!narrowed) {
+            return narrowed;
+        }
+
+        return AssignCapsuleHalfHeight(raisedHalfHeight);
+    };
+    const float oldRadius = capsuleRadius_;
+    const float oldHalfHeight = capsuleHalfHeight_;
+    return ChangeShapeSize(assign, [&]() noexcept {
+        return capsuleRadius_ != oldRadius || capsuleHalfHeight_ != oldHalfHeight;
+    });
+}
+
+void CapsuleComponent::OnCapsuleRadiusAssigned() noexcept {
+    capsuleRadius_ = math::Min(capsuleRadius_, capsuleHalfHeight_);
+    OnShapeSizeAssigned();
+}
+
+void CapsuleComponent::OnCapsuleHalfHeightAssigned() noexcept {
+    capsuleHalfHeight_ = math::Max(capsuleHalfHeight_, capsuleRadius_);
+    OnShapeSizeAssigned();
 }
 
 bool CapsuleComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
