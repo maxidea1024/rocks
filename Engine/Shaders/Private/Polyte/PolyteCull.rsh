@@ -1,0 +1,203 @@
+// Polyte culling CS들이 함께 쓰는 자원과 함수다(Docs/Design/Polyte 5.2–5.4절, UE NaniteCullingCommon.ush). 파라미터
+// 묶음은 PolyteCullParameters이고 버퍼의 배치는 Shared/PolyteCullLayout.h다.
+//
+// root 상수 PolyteCull: polyteControl = (단계 PolyteCullAll·Main·Post, 인스턴스 후보 수, 만들 인자의 종류, 0이면 첫 구간),
+// polyteCapacity = (노드 목록, cluster 후보 목록, 보이는 cluster 목록의 항목 수, 적을 수 있는 page 요청 번호의
+// 수)이다.
+#pragma once
+
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Scene/HzbOcclusion.rsh"
+#include "/Engine/Shared/GpuSceneLayout.h"
+#include "/Engine/Shared/PolyteCullLayout.h"
+#include "/Engine/Shared/PolyteLayout.h"
+#include "/Engine/Generated/RendererShaders/PolyteCullConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteCullParameters.rsh"
+
+// 안쪽 칸을 비교할 때 투영 배율에 곱한다. 안쪽 칸의 구는 잎의 구를 감싸지만 반올림 때문에 잎만 통과하는 일이 없어야 한다.
+static const float PolyteInteriorScale = 1.0 - 1.0 / 1024.0;
+// 최소 축 배율의 아래 한계다. 뿌리의 무한대 오차에 0을 곱하면 NaN이 된다.
+static const float PolyteMinAxisScale = 1.0e-20;
+
+// 목록의 항목 하나다. target은 노드 번호와 자식 bit, 또는 cluster 자리다.
+struct PolyteItem {
+    uint row;
+    uint target;
+    uint view;
+};
+
+struct PolyteView {
+    uint flags;
+    float nearPlane;
+    // 오차(cm)와 모서리 길이(cm)를 투영 배율과 비교하는 값으로 바꾼다.
+    float lodScale;
+    float hardwareScale;
+    float3 forward;
+};
+
+// 상자 하나의 판정이다.
+struct PolyteBoxTest {
+    bool visible;
+    // 보이는 자리에 있지만 HZB보다 뒤에 있다.
+    bool occluded;
+    bool crossesNear;
+};
+
+bool PolyteIsPost() {
+    return PolyteCull.polyteControl.x == PolyteCullPost;
+}
+
+PolyteView LoadPolyteView(uint view) {
+    const uint base = view * PolyteViewFloat4Count;
+    const float4 high = polyteViews[base + PolyteViewCameraHigh];
+    const float4 forward = polyteViews[base + PolyteViewForward];
+    PolyteView result;
+    result.flags = (uint)forward.w;
+    result.nearPlane = high.w;
+    result.lodScale = polyteViews[base + PolyteViewCameraLow].w;
+    result.hardwareScale = polyteViews[base + PolyteViewPreviousCameraHigh].w;
+    result.forward = forward.xyz;
+    return result;
+}
+
+HzbCamera LoadPolyteCamera(uint view, uint flags, bool previous) {
+    const uint base = view * PolyteViewFloat4Count;
+    const uint clip = base + (previous ? PolyteViewPreviousClip : PolyteViewClip);
+    const float4 sizes = polyteViews[base + (previous ? PolyteViewPreviousSizes : PolyteViewSizes)];
+    const float4 projection = polyteViews[base + PolyteViewProjection];
+    const float4 mips = polyteViews[base + PolyteViewMips];
+    HzbCamera camera;
+    camera.translatedToClip =
+        float4x4(polyteViews[clip], polyteViews[clip + 1u], polyteViews[clip + 2u], polyteViews[clip + 3u]);
+    camera.positionHigh = polyteViews[base + (previous ? PolyteViewPreviousCameraHigh : PolyteViewCameraHigh)].xyz;
+    camera.positionLow = polyteViews[base + (previous ? PolyteViewPreviousCameraLow : PolyteViewCameraLow)].xyz;
+    camera.projection = previous ? projection.zw : projection.xy;
+    camera.ortho = (flags & PolyteViewOrtho) != 0u;
+    camera.nearClip = (flags & PolyteViewNoNearClip) == 0u;
+    camera.viewSize = int2(sizes.xy);
+    camera.hzbSize = int2(sizes.zw);
+    camera.hzbMips = (uint)(previous ? mips.y : mips.x);
+    return camera;
+}
+
+HzbObject LoadPolyteObject(uint row, bool previous) {
+    const uint base = row * GpuSceneInstanceFloat4Count;
+    const uint columns = base + (previous ? GpuScenePreviousMatrixFloat4 : GpuSceneCurrentMatrixFloat4);
+    HzbObject object;
+    object.positionHigh =
+        polyteScene[base + (previous ? GpuScenePreviousPositionFloat4 : GpuSceneCurrentPositionFloat4)].xyz;
+    object.column0 = polyteScene[columns];
+    object.column1 = polyteScene[columns + 1u];
+    object.column2 = polyteScene[columns + 2u];
+    return object;
+}
+
+// 1 cm의 거리를 1로 본 투영 배율이다: LOD 구 안에서 가장 작은 값이다(UE GetProjectedEdgeScales의 min). 노드와
+// cluster가 같은 구에 같은 값을 얻어야 하므로 모두 precise다. 직교 투영은 1이다.
+float PolyteProjectedScale(PolyteView view, HzbObject object, HzbCamera camera, float maxAxisScale, float4 sphere) {
+    precise float result = 1.0;
+    if ((view.flags & PolyteViewOrtho) == 0u) {
+        precise const float4 homogeneous = float4(sphere.xyz, 1.0);
+        precise const float3 relative = float3(dot(homogeneous, object.column0), dot(homogeneous, object.column1),
+                                               dot(homogeneous, object.column2));
+        precise const float3 center =
+            (object.positionHigh - camera.positionHigh) + (relative - camera.positionLow);
+        precise const float radius = sphere.w * maxAxisScale;
+        const float nearest = view.nearPlane;
+        precise const float distanceSquared = dot(center, center);
+        precise const float z = dot(view.forward, center);
+        precise const float x = sqrt(max(distanceSquared - z * z, 0.0));
+        // 카메라에서 구에 그은 접선의 길이다. 음수면 카메라가 구 안에 있다.
+        precise const float tangentSquared = distanceSquared - radius * radius;
+        precise const float tangentLength = sqrt(max(tangentSquared, 0.0));
+        // 축에서 가장 먼 접선의 cos이다.
+        precise float cosine = (tangentLength * z - radius * x) / max(distanceSquared, 1.0e-20);
+        if (tangentSquared < 0.0 || cosine * tangentLength < nearest) {
+            // 접점이 가까운 평면 앞에 있다: 구와 평면이 만나는 원의 먼 끝을 본다.
+            precise const float height = nearest - z;
+            precise const float edge = x + sqrt(max(radius * radius - height * height, 0.0));
+            cosine = nearest / sqrt(edge * edge + nearest * nearest);
+        }
+
+        precise const float smallest = max(z - radius, nearest) * cosine;
+        result = z + radius > nearest ? smallest : 0.0;
+    }
+
+    return result;
+}
+
+// 상자를 현재 화면과 HZB로 본다(UE FBoxCull FrustumHZB). item.row에 늘 보임 플래그가 있으면 늘 보인다.
+PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, HzbCamera camera, float3 center,
+                            float3 boxExtent) {
+    const uint row = item.row & PolyteRowMask;
+    const bool always = (item.row & PolyteAlwaysVisible) != 0u;
+    // 켜진 WPO의 최대 변위(cm)만큼 상자를 늘린다(Renderer 53.5절).
+    const float worldPad = polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].x;
+    const float3 extent = boxExtent + HzbLocalPad(HzbAxisScale(object), worldPad);
+    const HzbBox box = HzbProjectBox(object, camera, center, extent);
+    const HzbRect rect = HzbRectOf(box, camera.viewSize);
+    PolyteBoxTest result;
+    result.visible = always || (box.between && !box.outside && rect.coversPixel);
+    result.occluded = false;
+    result.crossesNear = always || box.crossesNear;
+    const uint phase = PolyteCull.polyteControl.x;
+    if (result.visible && !always) {
+        if (phase == PolyteCullPost) {
+            result.occluded =
+                !box.crossesNear && !HzbRectVisible(polyteHzb, rect, camera.hzbSize, camera.hzbMips);
+        } else if (phase == PolyteCullMain && (view.flags & PolyteViewOcclusion) != 0u) {
+            const HzbCamera previousCamera = LoadPolyteCamera(item.view, view.flags, true);
+            const HzbObject previousObject = LoadPolyteObject(row, true);
+            const HzbBox previousBox = HzbProjectBox(previousObject, previousCamera, center, extent);
+            // 이전 화면의 옆으로 벗어난 상자는 가장자리로 눌러서 본다. 틀리면 Post가 되살린다.
+            const HzbRect previousRect = HzbRectOf(previousBox, previousCamera.viewSize);
+            result.occluded = previousBox.between && !previousBox.crossesNear &&
+                              !HzbRectVisible(polyteHzb, previousRect, previousCamera.hzbSize, previousCamera.hzbMips);
+        }
+    }
+
+    return result;
+}
+
+// 목록의 앞(Main)이나 뒤(Post)에서 세어 at번째 항목의 byte 자리다.
+uint PolyteItemOffset(uint at, uint capacity, bool fromBack) {
+    return (fromBack ? capacity - 1u - at : at) * (PolyteItemWords * 4u);
+}
+
+PolyteItem DecodePolyteItem(uint3 words) {
+    PolyteItem item;
+    item.row = words.x;
+    item.target = words.y;
+    item.view = words.z & PolyteItemViewMask;
+    return item;
+}
+
+// 노드 하나를 넣는다. 자리가 없으면 버린다(합계 카운터가 용량을 넘어 CPU가 안다).
+void PushPolyteNode(PolyteItem item, bool toPost) {
+    const uint capacity = PolyteCull.polyteCapacity.x;
+    uint total = 0u;
+    polyteState.InterlockedAdd(PolyteStateNodes * 4u, 1u, total);
+    if (total < capacity) {
+        uint at = 0u;
+        polyteState.InterlockedAdd((toPost ? PolyteStatePostNodes : PolyteStateMainNodes) * 4u, 1u, at);
+        polyteNodes.Store3(PolyteItemOffset(at, capacity, toPost), uint3(item.row, item.target, item.view));
+    }
+}
+
+// item.target부터 이어진 cluster count개를 후보로 넣는다.
+void PushPolyteClusters(PolyteItem item, uint count, bool toPost) {
+    const uint capacity = PolyteCull.polyteCapacity.y;
+    uint total = 0u;
+    polyteState.InterlockedAdd(PolyteStateClusters * 4u, count, total);
+    const uint accepted = min(count, capacity - min(total, capacity));
+    if (accepted != 0u) {
+        uint first = 0u;
+        polyteState.InterlockedAdd((toPost ? PolyteStatePostClusters : PolyteStateMainClusters) * 4u, accepted, first);
+        [loop]
+        for (uint index = 0u; index < accepted; ++index) {
+            polyteClusters.Store3(PolyteItemOffset(first + index, capacity, toPost),
+                                  uint3(item.row, item.target + index, item.view));
+        }
+    }
+}

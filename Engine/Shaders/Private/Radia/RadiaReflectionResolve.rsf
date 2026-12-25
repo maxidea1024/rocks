@@ -1,0 +1,144 @@
+// 이웃 픽셀의 광선까지 모아 픽셀의 반사를 구한다(엔진 셰이더 타입 RadiaReflectionResolveCompute — Docs/Design/Renderer 37.5o절
+// 6.1, UE LumenReflectionResolve.usf). 이웃 광선이 맞은 자리를 이 픽셀에서 본 방향으로 바꿔 이 픽셀의 lobe로 다시 저울질한다.
+// 묶음 하나가 타일 하나다. 결과는 잡음을 지우는 공간의 빛과 가장 가까운 맞은 거리(음수는 값이 없음)다.
+#include "/Engine/Private/Math/SampleWarping.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionCommon.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionTrace.rsh"
+#include "/Engine/Private/Shading/MicrofacetTerms.rsh"
+
+// 가운데 광선의 가장 작은 무게다. 이웃이 모두 버려져도 값이 남는다.
+static const float RadiaReflectionMinCenterWeight = 0.001;
+// half에 담을 수 있는 거리(cm)다.
+static const float RadiaReflectionMaxStoredDistance = 65000.0;
+// 표면에서 떨어진 정도 ÷ 깊이가 이보다 크면 다른 표면의 광선으로 본다.
+static const float RadiaReflectionSamePlane = 0.01;
+
+struct RadiaReflectionCenter {
+    bool found;
+    // 잡음을 지우는 공간의 빛이다.
+    float3 radiance;
+    // 가장 무거운 광선의 것이다.
+    float3 direction;
+    float coneAngle;
+    float distanceAlong;
+};
+
+float LoadRadiaReflectionDistance(uint2 texel) {
+    return UnpackRadiaProbeHit(radiaProbeHits.Load(int3(int2(texel), 0))).distanceAlong;
+}
+
+float3 LoadRadiaReflectionRadiance(uint2 texel) {
+    return ToRadiaDenoiser(max(radiaProbeRadiance.Load(int3(int2(texel), 0)).rgb, 0.0));
+}
+
+// 이 픽셀의 광선이거나, 줄여 쐈으면 둘레의 네 광선을 섞은 것이다.
+RadiaReflectionCenter LoadRadiaReflectionCenter(uint2 pixel, RadiaProbeSurface surface) {
+    RadiaReflectionCenter center;
+    center.found = false;
+    center.radiance = float3(0.0, 0.0, 0.0);
+    center.direction = surface.normal;
+    center.coneAngle = 0.0;
+    center.distanceAlong = 0.0;
+    const bool full = RadiaReflectionIsFull();
+    const uint2 base = full ? pixel : (max(pixel, uint2(1u, 1u)) - 1u) / 2u;
+    float sum = 0.0;
+    float heaviest = 0.0;
+    [unroll]
+    for (uint tap = 0u; tap < 4u; ++tap) {
+        const uint2 texel = base + (full ? uint2(0u, 0u) : uint2(tap & 1u, tap >> 1u));
+        if (RadiaReflectionTraces(texel) && (tap == 0u || !full)) {
+            const uint2 from = RadiaReflectionPixelOf(texel);
+            const RadiaReflectionRay ray = LoadRadiaReflectionRay(texel, from);
+            const float2 apart = abs(float2(from) - float2(pixel));
+            const bool same =
+                abs(dot(ray.position - surface.position, surface.normal)) < RadiaReflectionSamePlane * surface.depth;
+            const float weight =
+                ray.valid ? max((2.0 - apart.x) * (2.0 - apart.y), 1.0e-3) * (same ? 1.0 : 1.0e-3) : 0.0;
+            // 추적하지 않은 texel에는 아무 값이나 있을 수 있다. 무게 0을 곱해도 NaN은 남으므로 읽지 않는다.
+            if (ray.valid) {
+                center.radiance += LoadRadiaReflectionRadiance(texel) * weight;
+            }
+
+            sum += weight;
+            if (weight > heaviest) {
+                heaviest = weight;
+                center.direction = ray.direction;
+                center.coneAngle = ray.coneAngle;
+                center.distanceAlong = LoadRadiaReflectionDistance(texel);
+            }
+        }
+    }
+
+    center.found = sum > 0.0;
+    center.radiance /= max(sum, 1.0e-6);
+    return center;
+}
+
+// 이 방향의 광선이 픽셀의 lobe에서 갖는 무게다. D ÷ pdf다.
+float WeighRadiaReflection(float3 direction, float coneAngle, float3 normal, float3 towardCamera, float alpha) {
+    const float3 between = direction + towardCamera;
+    const float3 halfVector = between / sqrt(max(dot(between, between), 1.0e-8));
+    const float facing = dot(direction, normal);
+    return facing > 0.0
+               ? DistributionGgx(alpha, saturate(dot(normal, halfVector))) * RadiaConeSolidAngle(coneAngle)
+               : 0.0;
+}
+
+float4 ResolveRadiaReflection(uint2 pixel, RadiaProbeSurface surface, float roughness) {
+    const RadiaReflectionCenter center = LoadRadiaReflectionCenter(pixel, surface);
+    float3 radiance = center.radiance;
+    float nearest = center.distanceAlong;
+    [branch] if (center.found && RadiaReflectionGathers(roughness)) {
+        const float alpha = roughness * roughness;
+        const float3 towardCamera = RadiaTowardCamera(surface.position);
+        const uint factor = max(RadiaProbeRoot.probeGrid.z, 1u);
+        const float radius = RadiaReflectionKernel(RadiaProbeRoot.probePreviousColor.x, roughness);
+        const uint count = uint(RadiaProbeRoot.probePreviousColor.y);
+        const uint2 seed = HashPcg3D16(int3(int2(pixel), int(RadiaProbeRoot.probeTrace.w))).xy;
+        float sum =
+            max(WeighRadiaReflection(center.direction, center.coneAngle, surface.normal, towardCamera, alpha),
+                RadiaReflectionMinCenterWeight);
+        radiance *= sum;
+        for (uint index = 0u; index < count; ++index) {
+            const float2 offset = ConcentricSquareToDisk(Hammersley16(index, count, seed)) * radius;
+            const int2 at = int2(floor(float2(pixel) + 0.5 + offset));
+            const uint2 texel = uint2(max(at, 0)) / factor;
+            if (all(at >= 0) && RadiaReflectionInside(uint2(at)) && RadiaReflectionTraces(texel)) {
+                const RadiaReflectionRay ray = LoadRadiaReflectionRay(texel, RadiaReflectionPixelOf(texel));
+                if (ray.valid) {
+                    // 자기보다 멀리 맞은 이웃은 자기 거리로 당긴다. 물체에 닿는 곳의 반사가 번지지 않는다.
+                    const float reach = min(LoadRadiaReflectionDistance(texel), center.distanceAlong);
+                    const float3 towardHit = ray.position + ray.direction * reach - surface.position;
+                    const float3 direction = towardHit / sqrt(max(dot(towardHit, towardHit), 1.0e-8));
+                    const float weight =
+                        WeighRadiaReflection(direction, ray.coneAngle, surface.normal, towardCamera, alpha);
+                    if (weight > 1.0e-6) {
+                        radiance += LoadRadiaReflectionRadiance(texel) * weight;
+                        sum += weight;
+                        nearest = min(nearest, reach);
+                    }
+                }
+            }
+        }
+
+        radiance /= sum;
+    }
+
+    return center.found ? float4(radiance, clamp(nearest, 0.0, RadiaReflectionMaxStoredDistance))
+                        : float4(0.0, 0.0, 0.0, -1.0);
+}
+
+[numthreads(8, 8, 1)]
+void RadiaReflectionResolveCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID) {
+    const uint2 pixel = RadiaReflectionTilePixel(groupId) + thread.xy;
+    if (RadiaReflectionInside(pixel)) {
+        const RadiaProbeSurface surface = LoadRadiaProbeSurface(pixel);
+        const RadiaReflectionSurface material = LoadRadiaReflectionSurface(pixel, surface.normal);
+        float4 resolved = float4(0.0, 0.0, 0.0, -1.0);
+        if (surface.valid && RadiaReflectionFade(material) > 0.0) {
+            resolved = ResolveRadiaReflection(pixel, surface, material.topRoughness);
+        }
+
+        radiaReflectionResolvedTarget[pixel] = resolved;
+    }
+}

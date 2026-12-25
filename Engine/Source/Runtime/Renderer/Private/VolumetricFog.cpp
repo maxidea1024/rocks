@@ -327,6 +327,17 @@ Vec4d EvaluateVolumetricFogColumnAtDepth(const RenderHeightFogDesc& fog,
             }
         }
 
+        // Volume 머티리얼 입자의 구(53.13d절 FU13d — froxel 중심이 구 안이면 더한다).
+        for (const VolumetricFogVolumeSphere& sphere : inputs.volumeSpheres) {
+            if ((position - sphere.center).LengthSquared() <= sphere.radius * sphere.radius) {
+                extinction += sphere.extinction;
+                scattering = scattering + sphere.albedo * sphere.extinction;
+                if (inputs.emissive) {
+                    sliceEmissive = sliceEmissive + sphere.emissive;
+                }
+            }
+        }
+
         // 산란광 = 광원 색 × 위상 + sky(40.5b절 VF2r — 위상 없음)다.
         const Vec3d lighting = inputs.lightColor * phase + inputs.skyLighting;
         const Vec3d source =

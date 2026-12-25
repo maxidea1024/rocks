@@ -100,8 +100,8 @@ float3 GtaoDepthNormal(float2 uv, float3 viewPosMid) {
     const float top = GtaoDeviceZ(float2(uv.x, uv.y - delta.y));
     const float right = GtaoDeviceZ(float2(uv.x + delta.x, uv.y));
     const float bottom = GtaoDeviceZ(float2(uv.x, uv.y + delta.y));
-    const float ddx = AoTakeSmallerAbsDelta(left, deviceZ, right);
-    const float ddy = AoTakeSmallerAbsDelta(top, deviceZ, bottom);
+    const float ddx = TakeSmallerAbsDelta(left, deviceZ, right);
+    const float ddy = TakeSmallerAbsDelta(top, deviceZ, bottom);
     const float zRight = AoConvertFromDeviceZ(deviceZ + ddx);
     const float zDown = AoConvertFromDeviceZ(deviceZ + ddy);
     const float3 rightVector = GtaoScreenToView(float2(uv.x + delta.x, uv.y), zRight) - viewPosMid;

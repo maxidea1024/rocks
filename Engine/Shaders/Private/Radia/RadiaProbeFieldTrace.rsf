@@ -1,0 +1,92 @@
+// 화면에서 끝나지 않은 광선을 거리장으로 잇는다(엔진 셰이더 타입 RadiaProbeFieldTraceCompute — Docs/Design/Renderer 37.5m절
+// 4, UE LumenScreenProbeTracing.usf ScreenProbeTraceMeshSDFsCS·ScreenProbeTraceVoxelsCS). thread 하나가 광선 하나다.
+// 맞으면 surface cache의 최종 조명, 빗나가면 하늘이다. world probe가 덮는 자리의 광선은 짧은 거리까지만 가고, 빗나가면
+// world probe를 읽는다(37.5n절 6).
+// 아래 파일들이 읽는 자원의 이름은 이 파일의 파라미터에 있다.
+#include "/Engine/Private/Radia/RadiaFieldTrace.rsh"
+#include "/Engine/Private/Radia/RadiaProbeSky.rsh"
+#include "/Engine/Private/Radia/RadiaSurfaceFeedback.rsh"
+#include "/Engine/Private/Radia/RadiaWorldProbeSampling.rsh"
+
+// 이 광선이 되먹임을 적는 픽셀인가다. 타일마다 probe 하나가 광선 하나를 적는다.
+bool RadiaProbeWritesFeedback(uint2 texel, out uint2 pixel) {
+    const uint2 scaled = texel * RadiaProbeRoot.probeGrid.w;
+    const uint side = RadiaProbeRoot.probeTrace.x;
+    pixel = scaled / side;
+    const uint4 control = RadiaTraceFeedbackControl();
+    const uint tile = control.x;
+    bool writes = false;
+    if (tile != 0u && all(scaled % side < RadiaProbeRoot.probeGrid.ww) && all(pixel < uint2(renderSize))) {
+        // 광선 하나가 덮는 픽셀에 이번 자리가 들어 있어야 한다.
+        const uint covered = max(RadiaProbeRoot.probeGrid.w / side, 1u);
+        const uint2 inTile = pixel & (tile - 1u);
+        const uint2 target = control.yz;
+        writes = all(target >= inTile) && all(target < inTile + covered);
+        pixel = pixel - inTile + target;
+    }
+
+    return writes;
+}
+
+[numthreads(64, 1, 1)]
+void RadiaProbeFieldTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint place = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (place < radiaRemainingCounts.Load(0u)) {
+        const uint2 entry = radiaRemainingRays.Load2(place * RadiaProbeRemainingBytes);
+        const uint2 texel = UnpackRadiaProbePair(entry.x);
+        const uint2 probeAtlas = texel / RadiaProbeRoot.probeTrace.x;
+        const float4 probe = radiaProbePosition.Load(int3(int2(probeAtlas), 0));
+        const float3 facing = DecodeRadiaProbeNormal(radiaProbeNormal.Load(int3(int2(probeAtlas), 0))).normal;
+        const RadiaProbeRay chosen = UnpackRadiaProbeRay(radiaProbeRayInfo.Load(int3(int2(texel), 0)));
+        const float3 direction = RadiaProbeRayDirection(chosen, RadiaProbeRayOffset(probeAtlas));
+
+        const float bias = RadiaProbeRoot.probeField.x;
+        const RadiaWorldProbeCoverage coverage = RadiaWorldProbeCoverageAt(probe.xyz);
+        const float maxDistance = coverage.covered ? min(RadiaProbeRoot.probeScreen.z, coverage.shortDistance)
+                                                   : RadiaProbeRoot.probeScreen.z;
+        const float3 start = probe.xyz + facing * bias;
+        // 화면 추적은 표면의 뒤로 조금 들어가 멈출 수 있다.
+        const float reached = max(asfloat(entry.y) - 2.0 * bias, bias);
+        RadiaFieldRay ray;
+        ray.start = start;
+        ray.direction = direction;
+        ray.reached = reached;
+        ray.meshRange = min(RadiaMeshRangeAt(probe.w), maxDistance);
+        ray.globalPull = 0.0;
+        ray.maxDistance = maxDistance;
+        ray.noisePixel = float2(texel) + 0.5;
+        ray.noiseFrame = RadiaProbeRoot.probeTrace.w % RadiaProbeSequence;
+        ray.stepScale = 1.0;
+        ray.expandsByRayDistance = true;
+        const RadiaFieldHit field = TraceRadiaFields(ray);
+        RadiaProbeHit hit;
+        hit.found = field.found;
+        // 거리장에서는 맞은 자리의 속도를 모른다.
+        hit.moving = false;
+        hit.distanceAlong = field.distanceAlong;
+        float3 radiance = float3(0.0, 0.0, 0.0);
+        if (hit.found) {
+            radiance = RadiaFieldRadiance(field) + RadiaProbeSkyLeak(direction, hit.distanceAlong);
+            uint2 feedbackPixel;
+            if (RadiaProbeWritesFeedback(texel, feedbackPixel)) {
+                // 칸 하나의 원뿔이 맞은 자리에서 덮는 반지름이다.
+                const float cells = float(RadiaProbeRoot.probeTrace.x << chosen.level);
+                const float radius = hit.distanceAlong * (2.0 / cells);
+                WriteRadiaFeedback(feedbackPixel, RadiaTraceFeedbackControl(), field.sum, radius,
+                                   RadiaProbeRoot.probeScale.x);
+            }
+        } else if (coverage.covered) {
+            const RadiaWorldProbeSample light = SampleRadiaWorldProbes(coverage, probe.xyz, direction);
+            hit.distanceAlong = min(light.distanceAlong, RadiaProbeRoot.probeScreen.z);
+            radiance = light.radiance * preExposure;
+            if (light.distanceAlong <= RadiaWorldProbeMaxHitDistance) {
+                radiance += RadiaProbeSkyLeak(direction, light.distanceAlong);
+            }
+        } else {
+            radiance = RadiaProbeSky(direction, 0.0);
+        }
+
+        radiaProbeRadianceTarget[texel] = float4(radiance, 0.0);
+        radiaProbeHitsTarget[texel] = PackRadiaProbeHit(hit);
+    }
+}

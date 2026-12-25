@@ -446,8 +446,8 @@ private:
     // 머티리얼 추가 desc 복사본에 기록한 SVT의 연결 id를 채운다(arena — 실을 수 없는 칸은 null).
     Result<void> FillSparseVolumeIds(FrameArena& arena, AssetId material,
                                      render::RenderMaterialDesc& desc) const noexcept;
-    // 이번 BuildFrame에 실은 SVT 추가의 소스 참조를 더한다(BuildFrame 성공 직전 — 제출 전).
-    void NoteSparseVolumeTextureAddsSent() noexcept;
+    // 이번 BuildFrame에 실은 메시·SVT 추가의 소스 참조를 더한다(BuildFrame 성공 직전 — 제출 전).
+    void NoteStreamedAddsSent() noexcept;
     // --- 새 판(Docs/Design/RocksStrata 49.4절) ---
     // 준비된 새 판을 보이는 판으로 바꾸고, 다시 보낼 머티리얼·광원·SVT에 표시를 남긴다(BuildFrame
     // 시작 — 월드 Prepare 전).

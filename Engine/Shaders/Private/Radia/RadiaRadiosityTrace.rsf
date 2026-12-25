@@ -1,0 +1,76 @@
+// probe마다 반구로 광선을 쏘아 맞은 자리의 밝기를 적는다(엔진 셰이더 타입 RadiaRadiosityTraceCompute —
+// Docs/Design/Renderer 37.5k절 4, UE LumenRadiosity.usf LumenRadiosityDistanceFieldTracingCS). thread 하나가 광선
+// 하나이고, 추적하는 view마다 한 번 부른다. 밝기에는 고정 노출 배율이 곱해져 있다.
+#include "/Engine/Private/Radia/RadiaRadiosityCommon.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Lighting/SkyLightingCube.rsh"
+#include "/Engine/Private/Radia/RadiaHitLighting.rsh"
+
+// 추적하는 view의 카메라에 상대적인 위치로 옮기는 벡터다.
+float3 RadiosityViewOffset() {
+    const uint base = RadiaRadiosityRoot.radiosityControl.y * RadiaLightingViewFloat4Count;
+    return (radiaLightingViews.Load(RadiaLightingViewCameraHigh).xyz -
+            radiaLightingViews.Load(base + RadiaLightingViewCameraHigh).xyz) +
+           (radiaLightingViews.Load(RadiaLightingViewCameraLow).xyz -
+            radiaLightingViews.Load(base + RadiaLightingViewCameraLow).xyz);
+}
+
+// 광선이 가져오는 밝기 × 고정 노출 배율이다.
+float3 TraceRadiosityRay(float3 start, float3 direction) {
+    const float4 trace = RadiaRadiosityRoot.radiosityTrace;
+    const float3 offset = RadiosityViewOffset();
+    const GlobalDistanceFieldRay ray = MakeGlobalDistanceFieldRay(start + offset, direction, trace.y, trace.z);
+    const GlobalDistanceFieldHit hit = TraceGlobalDistanceField(ray);
+    float3 radiance = float3(0.0, 0.0, 0.0);
+    if (hit.found) {
+        const float3 position = ray.start + direction * hit.distanceAlong;
+        const float3 normal = GlobalDistanceFieldNormal(position, hit.clipmap);
+        RadiaSurfaceSampling sampling;
+        sampling.bias = RadiaGlobalHitBias(hit.clipmap);
+        sampling.encoding = RadiaSurfaceLinear;
+        sampling.finest = false;
+        sampling.atlasSize = RadiaRadiosityRoot.radiosityScale.y;
+        // 격자는 추적한 view의 것이고, 카드는 공유 상수 View의 카메라에서 본 자리로 찾는다.
+        const uint4 objects = RadiaGlobalHitObjects(position, normal, hit.clipmap);
+        const RadiaSurfaceSum sum = SampleRadiaObjects(objects, position - offset, normal, sampling);
+        radiance = RadiaSurfaceValue(sum) * RadiaGlobalHitFade(ray, hit);
+    } else if (SkyLightingPresent()) {
+        radiance = SkyLightingCubeReflection(radiaSkyCube, radiaSkyCubeSampler, direction, 0.0) *
+                   RadiaRadiosityRoot.radiosityScale.x;
+    }
+
+    // 화면의 노출로 본 밝기를 자른다.
+    const float limit = trace.w * RadiaRadiosityRoot.radiosityScale.x / preExposure;
+    const float brightest = max(radiance.x, max(radiance.y, radiance.z));
+    if (brightest > limit) {
+        radiance *= limit / brightest;
+    }
+
+    return radiance;
+}
+
+[numthreads(64, 1, 1)]
+void RadiaRadiosityTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint4 control = RadiaRadiosityRoot.radiosityControl;
+    const uint4 sizes = RadiaRadiosityRoot.radiosityLayout;
+    const RadiosityRay ray = LocateRadiosityRay(UnwrapLinearGroupId(groupId), groupIndex);
+    if (ray.inside && ray.tileIndex < radiosityCounts.Load((RadiaLightingStateLightTiles + control.y) * 4u)) {
+        const RadiosityTile tile =
+            LoadRadiosityTile(radiosityViewTileList.Load((control.y * control.z + ray.tileIndex) * 4u));
+        const uint2 probeInTile = ray.cellInBlock / sizes.y;
+        const uint2 texel = tile.pageTexel + (probeInTile << sizes.x) + RadiosityJitter(tile.count);
+        const RadiositySurface surface = LoadRadiositySurface(tile.card, tile.cardPosition, tile.page, texel);
+        float3 radiance = float3(0.0, 0.0, 0.0);
+        [branch]
+        if (surface.valid) {
+            const uint2 probe = (RadiosityPageInCard(tile.page) + texel) >> sizes.x;
+            const float3 direction =
+                RadiosityRayDirection(tile, surface.normal, probe, ray.cellInBlock % sizes.y);
+            const float bias = RadiaRadiosityRoot.radiosityTrace.x;
+            radiance = TraceRadiosityRay(surface.position + (surface.normal + direction) * bias, direction);
+        }
+
+        const uint2 target = RadiosityRayCorner(tile) + ray.cellInBlock;
+        radiosityRaysTarget[target] = QuantizeRadiaLighting(radiance, target, tile.count);
+    }
+}

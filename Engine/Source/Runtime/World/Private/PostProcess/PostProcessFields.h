@@ -201,8 +201,42 @@ void VisitPostProcessFields(Visitor& visitor) noexcept {
     visitor.Lerp(&Settings::overrideIndirectLightingColor, &Settings::indirectLightingColor);
     visitor.Lerp(&Settings::overrideIndirectLightingIntensity, &Settings::indirectLightingIntensity,
                  PostProcessRange{0.0f});
+    visitor.SetNumber(&Settings::overrideRadiaSceneLightingQuality,
+                      &Settings::radiaSceneLightingQuality, PostProcessRange{0.25f});
+    visitor.SetNumber(&Settings::overrideRadiaSceneDetail, &Settings::radiaSceneDetail,
+                      PostProcessRange{0.25f});
+    visitor.SetNumber(&Settings::overrideRadiaSceneViewDistance, &Settings::radiaSceneViewDistance,
+                      PostProcessRange{1.0f});
+    visitor.SetNumber(&Settings::overrideRadiaSceneLightingUpdateSpeed,
+                      &Settings::radiaSceneLightingUpdateSpeed, PostProcessRange{0.5f});
+    visitor.SetNumber(&Settings::overrideRadiaFinalGatherQuality,
+                      &Settings::radiaFinalGatherQuality, PostProcessRange{0.25f});
+    visitor.SetNumber(&Settings::overrideRadiaFinalGatherLightingUpdateSpeed,
+                      &Settings::radiaFinalGatherLightingUpdateSpeed, PostProcessRange{0.5f});
+    visitor.Set(&Settings::overrideRadiaFinalGatherScreenTraces,
+                &Settings::radiaFinalGatherScreenTraces);
+    visitor.SetNumber(&Settings::overrideRadiaMaxTraceDistance, &Settings::radiaMaxTraceDistance,
+                      PostProcessRange{1.0f});
+    visitor.SetNumber(&Settings::overrideRadiaSurfaceCacheResolution,
+                      &Settings::radiaSurfaceCacheResolution, PostProcessRange{0.5f, 1.0f});
+    visitor.Lerp(&Settings::overrideRadiaDiffuseColorBoost, &Settings::radiaDiffuseColorBoost,
+                 PostProcessRange{1.0f, 4.0f});
+    visitor.Lerp(&Settings::overrideRadiaSkylightLeaking, &Settings::radiaSkylightLeaking,
+                 PostProcessRange{0.0f, 1.0f});
+    visitor.Lerp(&Settings::overrideRadiaSkylightLeakingTint, &Settings::radiaSkylightLeakingTint);
+    visitor.Lerp(&Settings::overrideRadiaFullSkylightLeakingDistance,
+                 &Settings::radiaFullSkylightLeakingDistance, PostProcessRange{0.1f});
+    visitor.Lerp(&Settings::overrideRadiaAmbientOcclusionIntensity,
+                 &Settings::radiaAmbientOcclusionIntensity, PostProcessRange{0.0f, 1.0f});
     visitor.Enum(&Settings::overrideReflectionMethod, &Settings::reflectionMethod,
                  ReflectionMethod::RayTraced);
+    visitor.SetNumber(&Settings::overrideRadiaReflectionQuality, &Settings::radiaReflectionQuality,
+                      PostProcessRange{0.25f});
+    visitor.Set(&Settings::overrideRadiaReflectionScreenTraces,
+                &Settings::radiaReflectionScreenTraces);
+    visitor.SetNumber(&Settings::overrideRadiaReflectionMaxRoughness,
+                      &Settings::radiaReflectionMaxRoughness, PostProcessRange{0.0f, 1.0f});
+    visitor.Set(&Settings::overrideRadiaReflectionFrontLayer, &Settings::radiaReflectionFrontLayer);
     visitor.Lerp(&Settings::overrideScreenSpaceReflectionIntensity,
                  &Settings::screenSpaceReflectionIntensity, PostProcessRange{0.0f, 100.0f});
     visitor.Lerp(&Settings::overrideScreenSpaceReflectionQuality,

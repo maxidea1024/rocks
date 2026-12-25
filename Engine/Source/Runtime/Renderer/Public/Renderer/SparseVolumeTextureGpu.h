@@ -62,6 +62,9 @@ struct SparseVolumeTextureGpuEntry {
     // 행 slot index와 revision이다.
     uint32 index = 0;
     uint64 revision = 0;
+    // 자원을 만든 렌더러 프레임이다. 그 프레임의 다른 장면은 그래프 자원을 그대로 쓴다(handle은
+    // 그래프가 끝나야 Ready다).
+    uint64 createdFrame = 0;
     // 만들지 않았다(형식·장치 능력·크기·셰이더 — 그 행에 Warning 한 번). 행이 바뀔 때까지 binding이
     // 없다.
     bool unavailable = false;

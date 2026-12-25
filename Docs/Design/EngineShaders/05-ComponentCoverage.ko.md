@@ -53,7 +53,7 @@
 | `InstancedSkinnedMeshComponent`(CM11)·`HlodInstancedSkinnedMeshComponent`(CM19) | 애니메이션 bank GPU 평가(A22의 후속 부분) | A22 후속 부분 | CM11 착수 때 A22에 더한다 |
 | `VirtualTextureVolumeComponent`(CM10) | 런타임 가상 텍스처 전체 | A33 | 가상 텍스처 렌더 기능 문서(없음)와 함께 |
 | `TerrainComponent`·`TerrainSplinesComponent`·`ControlPointMeshComponent`·`TerrainMeshProxyComponent`(CM18·CM19), 풀 자동 배치 무게 | 지형 정점 입력·컬링·편집 layer, 풀 무게 | A34 | [지형 문서](../Terrain/README.ko.md)(CR35) 3장과 함께. `ControlPointMeshComponent`는 정적 메시 경로라 지형 없이도 그려지지만 묶음이 CM18이다 |
-| `EffectComponent`(CM21, Niagara 구조) | 입자 sprite·ribbon·mesh 정점 입력, GPU 시뮬레이션, 입자 정렬(정렬 자체는 A21 기본에 있다) | 플러그인(Niagara, 1.5절) | 사용자 결정으로 후속. VFX 스펙이 A21 정렬·A05 정점 입력 인터페이스·A07 메시 pass를 재사용하게 한다 |
+| `EffectComponent`(CM21, Niagara 구조) | 입자 sprite·ribbon·mesh 정점 입력, GPU 시뮬레이션, 입자 정렬(정렬 자체는 A21 기본에 있다) | A36(시뮬레이션), A05(정점 입력) | [Plume 문서](../Plume/README.ko.md)가 정한다. sprite·ribbon·mesh 정점 입력은 Renderer FU13a·b·c에서 들어왔다. A21 정렬·A05 정점 입력 인터페이스·A07 메시 pass를 재사용한다 |
 | `MediaComponent`(CM17) | 미디어 YUV → RGB 변환, Android 외부 텍스처 | A35, A18 후속 부분 | 미디어 문서(CR33)와 함께. 변환 행렬은 A03에 더한다 |
 | `GeometryCacheComponent`(CM28) | geometry cache 정점 입력(프레임 보간) | A34 | CR50과 함께 |
 | `DirectionalLightComponent`의 light shaft(가림·bloom) 설정 | 광선 축 post(`LightShaftShader`) | A25 | 볼륨 렌더링과 함께 들인다. 그 전에는 설정을 켜면 `Unsupported`로 진단하고 무시하지 않는다 |

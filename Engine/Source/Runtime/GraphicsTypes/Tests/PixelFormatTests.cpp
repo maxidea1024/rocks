@@ -161,6 +161,7 @@ TEST(PixelFormat_NumberTableHasNoOtherValues) {
             CHECK(PixelFormatImageBytes(format, 4, 4) == 0);
         }
     }
+
     CHECK(valid == PixelFormatCount);
     CHECK(!IsValidPixelFormat(PixelFormat::Unknown));
     // 구간 사이의 빈 번호다.
@@ -200,6 +201,7 @@ TEST(PixelFormat_InfoIsConsistent) {
         } else {
             CHECK(!info.srgb);
         }
+
         switch (info.kind) {
         case PixelFormatKind::Depth:
             CHECK(info.depthBits > 0 && info.stencilBits == 0 && info.planeCount == 1);
@@ -217,13 +219,19 @@ TEST(PixelFormat_InfoIsConsistent) {
             break;
         }
     }
+
     // sRGB 형식은 16개다(결정 PX1).
     uint32 srgb = 0;
     for (const Row& row : Table) {
         srgb += GetPixelFormatInfo(static_cast<PixelFormat>(row.number)).srgb ? 1u : 0u;
     }
+
     CHECK(srgb == 16);
     CHECK(GetPixelFormatInfo(PixelFormat::R64Uint).shaderType == PixelShaderType::Uint64);
+    // 64비트 값은 읽기 텍스처에서 두 word다.
+    CHECK(SampledShaderType(PixelFormat::R64Uint) == PixelShaderType::Uint);
+    CHECK(SampledShaderType(PixelFormat::R16Sint) == PixelShaderType::Int);
+    CHECK(SampledShaderType(PixelFormat::RGBA8Unorm) == PixelShaderType::Float);
     CHECK(GetPixelFormatInfo(PixelFormat::R16Sint).shaderType == PixelShaderType::Int);
     CHECK(GetPixelFormatInfo(PixelFormat::RGBA8Uint).shaderType == PixelShaderType::Uint);
     CHECK(GetPixelFormatInfo(PixelFormat::BC6HUfloat).componentType == PixelComponentType::Ufloat);

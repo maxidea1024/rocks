@@ -92,8 +92,9 @@ float3 MaterialPassParticleWorldOrigin() {
 
 // 이전 카메라 기준의 입자 원점이다(UE — 입자 변환은 현재 것이고 PrevPreViewTranslation만 쓴다).
 float3 MaterialPassPreviousParticleOriginTranslated() {
-    return MaterialPassParticle.originTranslated +
-           ((cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow));
+    precise const float3 cameraDelta =
+        (cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow);
+    return MaterialPassParticle.originTranslated + cameraDelta;
 }
 
 float4x4 MaterialPassParticleToWorldMatrix() {

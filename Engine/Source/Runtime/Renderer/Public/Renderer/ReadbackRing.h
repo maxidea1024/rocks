@@ -45,4 +45,21 @@ struct ReadbackRing {
     }
 };
 
+// 판의 크기가 프레임마다 다를 수 있는 readback의 고리다.
+struct SizedReadbackRing {
+    ReadbackRing ring;
+    usize bytes[ReadbackRingSize] = {};
+    // 읽기나 요청이 실패했다고 알렸는가(한 번)다.
+    bool failureReported = false;
+
+    usize OldestBytes() const noexcept {
+        return bytes[(ring.writeIndex + ReadbackRingSize - ring.pending) % ReadbackRingSize];
+    }
+
+    void Push(graphics::ReadbackHandle handle, usize size) noexcept {
+        bytes[ring.writeIndex] = size;
+        ring.Push(handle);
+    }
+};
+
 } // namespace rocks::render

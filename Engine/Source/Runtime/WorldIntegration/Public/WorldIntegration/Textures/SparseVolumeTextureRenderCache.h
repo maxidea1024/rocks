@@ -12,7 +12,7 @@
 #include <RenderData/RenderSparseVolumeTextureDesc.h>
 #include <Texture/SparseVolumeTextureData.h>
 #include <WorldIntegration/Textures/SparseVolumeTextureRenderInfo.h>
-#include <WorldIntegration/Textures/StreamedBulkSparseVolumeTextureStreamSource.h>
+#include <WorldIntegration/Streaming/StreamedBulkRenderStreamSource.h>
 
 namespace rocks {
 
@@ -42,7 +42,7 @@ class SparseVolumeTexture;
 // 수명:
 // - 준비 callback이 이 객체를 가리키므로 캐시는 AssetManager Shutdown이 끝날 때까지 산다. Release·
 //   Shutdown 뒤 늦게 온 callback은 무동작이다.
-// - 소스는 공유 계수다(StreamedBulkSparseVolumeTextureStreamSource): 렌더러에 간 추가마다
+// - 소스는 공유 계수다(StreamedBulkRenderStreamSource): 렌더러에 간 추가마다
 //   NoteAddSent가 참조를 더하고(거부된 packet은 NoteAddUnsent), 렌더러가 OnRendererReleased로
 //   놓는다. 마지막 Release·Shutdown은 소스의 StreamedBulk를 놓고(Detach) 캐시 참조를 놓는다 —
 //   렌더러가 아직 쥔 소스는 렌더러가 놓을 때 사라진다.
@@ -108,7 +108,7 @@ public:
     uint32 UsersOf(AssetId svt) const noexcept;
 
     // svt 항목의 소스다(없으면 null — 시험·진단).
-    const StreamedBulkSparseVolumeTextureStreamSource* SourceOf(AssetId svt) const noexcept;
+    const StreamedBulkRenderStreamSource* SourceOf(AssetId svt) const noexcept;
 
 private:
     struct AssetIdHash {
@@ -139,7 +139,7 @@ private:
         AssetLease lease;
         SparseVolumeTextureRenderInfo info;
         UniquePtr<Storage> storage;
-        StreamedBulkSparseVolumeTextureStreamSource* source = nullptr;
+        StreamedBulkRenderStreamSource* source = nullptr;
     };
 
     struct Entry {
@@ -166,9 +166,9 @@ private:
     // 에셋 프레임의 상주 bulk를 package에서 읽어 storage에 풀고 desc를 만들며 프레임 bulk를 bulks에
     // 모은다(소스는 아직 없다). 오류: 프레임 없음·형식·mip 수 불일치·상주 bulk 손상 CorruptData,
     // 상주 bulk 읽기 오류(서버 쿠킹처럼 비어 있으면 InvalidArgument), 할당 실패.
-    static Result<void>
-    Fill(const SparseVolumeTexture& asset, const Package& package, Storage& storage,
-         Array<StreamedBulkSparseVolumeTextureStreamSource::Frame>& bulks) noexcept;
+    static Result<void> Fill(const SparseVolumeTexture& asset, const Package& package,
+                             Storage& storage,
+                             Array<StreamedBulkRenderStreamSource::Part>& bulks) noexcept;
     // 소스를 놓는다(Detach·캐시 참조 Drop).
     static void ReleaseSource(Version& version) noexcept;
 

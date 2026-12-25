@@ -176,7 +176,8 @@ enum class PixelComponentType : uint8 {
     Ufloat
 };
 
-// 셰이더가 이 형식을 읽을 때의 값 계열이다(바인딩 검사용).
+// 셰이더가 이 형식을 읽을 때의 값 계열이다(바인딩 검사용). Uint64는 storage image의 값이고, 읽기
+// 텍스처로는 Uint 둘(아래 word, 위 word)이다(SampledShaderType).
 enum class PixelShaderType : uint8 {
     None,
     Float,
@@ -275,6 +276,11 @@ struct PixelFormatInfo {
 
 // 형식 정보다. 번호표 밖이면 Unknown 행(크기 0)을 준다.
 ROCKS_GRAPHICSTYPES_API const PixelFormatInfo& GetPixelFormatInfo(PixelFormat format) noexcept;
+
+// 읽기 텍스처(Texture2D 등)가 주는 값 계열이다. R64Uint만 PixelFormatInfo::shaderType과 다르다:
+// 64비트 형식을 샘플할 수 없는 장치가 있어 모든 장치가 Texture2D<uint2>(아래 word, 위 word)로
+// 읽는다.
+ROCKS_GRAPHICSTYPES_API PixelShaderType SampledShaderType(PixelFormat format) noexcept;
 
 // 번호표 안의 유효 형식인지다(Unknown은 false).
 ROCKS_GRAPHICSTYPES_API bool IsValidPixelFormat(PixelFormat format) noexcept;

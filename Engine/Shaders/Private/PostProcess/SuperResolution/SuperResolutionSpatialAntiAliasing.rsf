@@ -1,0 +1,47 @@
+// TSR 공간 AA pass다(엔진 셰이더 타입 SuperResolutionSpatialAntiAliasingCompute — Docs/Design/Renderer 54.2절 7항, UE
+// 5.8 TSRSpatialAntiAliasing.usf): 이력을 버린 화소의 계단을 지운다. 색을 섞지 않고, UpdateHistory가 현재 색을 읽을
+// 자리를 가장자리 쪽으로 옮길 양만 낸다(FXAA의 가장자리 탐색).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionCommon.rsh"
+#include "/Engine/Generated/RendererShaders/SuperResolutionSpatialAntiAliasingParameters.rsh"
+
+float SuperResolutionEdgeValue(int2 pixel) {
+    return tsrEdgeLuma.Load(int3(SuperResolutionClamp(pixel), 0));
+}
+
+// 한쪽으로 가장 멀리 보는 화소 수다(품질 2).
+#define SUPER_RESOLUTION_EDGE_STEPS 8
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionEdge.rsh"
+
+[numthreads(SUPER_RESOLUTION_GROUP_SIZE, SUPER_RESOLUTION_GROUP_SIZE, 1)]
+void SuperResolutionSpatialAntiAliasingCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 pixel = int2(id.xy);
+    float2 offset = float2(0.0, 0.0);
+    float noise = 0.0;
+    if (tsrEdgeMask.Load(int3(SuperResolutionClamp(pixel), 0)) > 0.5) {
+        const SuperResolutionEdgeSite site = SuperResolutionFindEdge(pixel);
+        const float lumaDelta = 0.5 * abs(site.other - site.own);
+        const SuperResolutionEdgeSearch forward =
+            SuperResolutionBrowseEdge(pixel, site, site.direction, tsrFlags.z);
+        const SuperResolutionEdgeSearch backward =
+            SuperResolutionBrowseEdge(pixel, site, -site.direction, tsrFlags.z);
+        noise = site.noise;
+        const float total = 1.0 + forward.steps + backward.steps;
+        float distance = 0.0;
+        if (forward.intoEdge && backward.intoEdge) {
+            distance = 0.5;
+        } else if (backward.intoEdge) {
+            distance = 0.5 - (backward.steps + 0.5) / total;
+        } else if (forward.intoEdge) {
+            distance = 0.5 - (forward.steps + 0.5) / total;
+        }
+
+        // 제 쪽으로만 끝난 가장자리(볼록한 끝)는 옮기지 않는다.
+        distance = lumaDelta > SuperResolutionMinEdgeLuma ? max(distance, 0.0) : 0.0;
+        offset = float2(site.side) * distance;
+    }
+
+    if (SuperResolutionInside(pixel, tsrInputRect.zw)) {
+        tsrEdgeOffsetTarget[id.xy] = float4(SuperResolutionEncodeOffset(offset), noise, 0.0);
+    }
+}

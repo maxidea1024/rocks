@@ -14,7 +14,7 @@ namespace {
 
 constexpr uint64 SmokeAsset = 41;
 
-void RecordRead(render::RenderSparseVolumeTextureStreamRead& read, ErrorCode error) noexcept {
+void RecordRead(render::RenderStreamRead& read, ErrorCode error) noexcept {
     *static_cast<ErrorCode*>(read.owner) = error;
 }
 
@@ -91,8 +91,8 @@ TEST(WorldIntegration_SparseVolumeImportToRender) {
         Array<uint8> buffer(editor.allocator);
         REQUIRE(buffer.TryResize(streamable.Size()));
         ErrorCode error = ErrorCode::Cancelled;
-        render::RenderSparseVolumeTextureStreamRead read;
-        read.frame = static_cast<uint32>(index);
+        render::RenderStreamRead read;
+        read.part = static_cast<uint32>(index);
         read.destination = buffer.View();
         read.complete = &RecordRead;
         read.owner = &error;

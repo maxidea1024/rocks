@@ -1,0 +1,29 @@
+// 타일마다 객체 목록의 자리를 받는다(엔진 셰이더 타입 RadiaShadowOffsetsCompute — Docs/Design/Renderer 37.5i절 4).
+// 목록이 넘친 타일과, 묶음 목록이 넘친 프레임의 모든 타일은 RadiaShadowNoList다. 그런 타일의 표면은 전역 거리장을
+// 추적한다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaShadowGridParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaShadowGridConstants.rsh"
+#include "/Engine/Shared/RadiaShadowLayout.h"
+
+[numthreads(64, 1, 1)]
+void RadiaShadowOffsetsCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint4 limits = RadiaShadowRoot.shadowLimits;
+    const uint tile = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (tile < limits.x) {
+        const uint address = tile * RadiaShadowTileUints * 4u;
+        const uint count = radiaShadowTiles.Load(address + RadiaShadowTileCount * 4u);
+        uint start = 0u;
+        if (radiaShadowState.Load(RadiaShadowStateBlocks * 4u) > RadiaShadowRoot.shadowControl.w) {
+            start = RadiaShadowNoList;
+        } else if (count != 0u) {
+            radiaShadowState.InterlockedAdd(RadiaShadowStateListed * 4u, count, start);
+            if (start >= limits.y || count > limits.y - start) {
+                start = RadiaShadowNoList;
+            }
+        }
+
+        radiaShadowTiles.Store(address + RadiaShadowTileStart * 4u, start);
+    }
+}

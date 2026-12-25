@@ -37,7 +37,8 @@ struct TranslucencyComposeShaders {
 struct TranslucencyComposeInputs {
     // 합성 앞 장면 색(RGBA16Float)이다.
     GraphTexture sceneColor;
-    // 분리 색(rgb C, α 배경 가시도 a)이다.
+    // 분리 색(rgb C, α 배경 가시도 a)이다. null이면 투과만 곱한다(C = 0, a = 1 — 54.3절, 분리 색은
+    // 업스케일러가 합성한다. UE bApplyModulateOnly).
     GraphTexture translucentColor;
     // Modulate 투과다. null이면 흰 1×1(같은 표본 수 — CreateTranslucencyWhiteTexture)이어야 한다.
     GraphTexture translucentTransmittance;

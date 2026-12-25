@@ -310,9 +310,10 @@ bool SparseVolumeTextureRenderCache::HasReadyNext() const noexcept {
     return ready;
 }
 
-Result<void> SparseVolumeTextureRenderCache::Fill(
-    const SparseVolumeTexture& asset, const Package& package, Storage& storage,
-    Array<StreamedBulkSparseVolumeTextureStreamSource::Frame>& bulks) noexcept {
+Result<void>
+SparseVolumeTextureRenderCache::Fill(const SparseVolumeTexture& asset, const Package& package,
+                                     Storage& storage,
+                                     Array<StreamedBulkRenderStreamSource::Part>& bulks) noexcept {
     if (asset.frames.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
@@ -390,7 +391,7 @@ Result<void> SparseVolumeTextureRenderCache::Fill(
             return pushed;
         }
 
-        StreamedBulkSparseVolumeTextureStreamSource::Frame bulk;
+        StreamedBulkRenderStreamSource::Part bulk;
         bulk.bulk = frame.streamableMips;
         bulk.bytes = data.streamableBytes;
         if (auto pushed = bulks.TryPushBack(bulk); !pushed) {
@@ -419,7 +420,7 @@ Result<void> SparseVolumeTextureRenderCache::Fill(
 void SparseVolumeTextureRenderCache::Build(AssetId svt, const Entry& entry,
                                            Version& version) noexcept {
     auto storage = UniquePtr<Storage>::TryMake(allocator_, allocator_);
-    Array<StreamedBulkSparseVolumeTextureStreamSource::Frame> bulks(allocator_);
+    Array<StreamedBulkRenderStreamSource::Part> bulks(allocator_);
     Result<void> filled = Result<void>::Failure(ErrorCode::OutOfMemory);
     if (storage) {
         auto opened = manager_.With(version.lease, [&](ObjectHandle object) noexcept {
@@ -449,13 +450,13 @@ void SparseVolumeTextureRenderCache::Build(AssetId svt, const Entry& entry,
 
     // root 밖 tile 바이트가 있는 프레임이 있으면 소스를 연다(manager.With 밖에서).
     bool streamable = false;
-    for (const StreamedBulkSparseVolumeTextureStreamSource::Frame& bulk : bulks) {
+    for (const StreamedBulkRenderStreamSource::Part& bulk : bulks) {
         streamable = streamable || bulk.bytes != 0;
     }
 
     if (filled && streamable) {
-        auto source = StreamedBulkSparseVolumeTextureStreamSource::Create(
-            allocator_, manager_, version.lease, bulks.View());
+        auto source = StreamedBulkRenderStreamSource::Create(allocator_, manager_, version.lease,
+                                                             bulks.View());
         if (source) {
             version.source = source.Value();
             storage.Value()->desc.streamSource = source.Value();
@@ -521,7 +522,7 @@ uint32 SparseVolumeTextureRenderCache::UsersOf(AssetId svt) const noexcept {
     return entry != nullptr ? entry->users : 0u;
 }
 
-const StreamedBulkSparseVolumeTextureStreamSource*
+const StreamedBulkRenderStreamSource*
 SparseVolumeTextureRenderCache::SourceOf(AssetId svt) const noexcept {
     const Entry* entry = entries_.Find(svt);
     return entry != nullptr ? entry->current.source : nullptr;

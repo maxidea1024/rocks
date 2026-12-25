@@ -1,0 +1,23 @@
+// 픽셀을 덮는 Polyte 삼각형을 센다(엔진 셰이더 타입 PolyteOverdrawVertex·PolyteOverdrawPixel — Docs/Design/Polyte
+// 6.5.1절). 인스턴스 하나가 고른 cluster 하나이고, 더하기 blend로 1씩 쌓는다. 깊이는 보지 않는다.
+#include "/Engine/Private/Polyte/PolyteRasterCorner.rsh"
+
+void PolyteOverdrawVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID,
+                          out float4 position : SV_Position, out nointerpolation uint side : TEXCOORD0) {
+    // 목록의 앞은 소프트웨어, 뒤는 하드웨어로 그린 cluster다.
+    const uint front = polyteStateRead.Load(PolyteStateSoftware * 4u);
+    const uint capacity = PolyteRaster.polyteRasterSize.z;
+    const uint visible = instanceId < front ? instanceId : capacity - 1u - (instanceId - front);
+    const PolyteRasterCorner corner = LoadPolyteRasterCorner(visible, vertexId, PolyteSectionHidden);
+    position = corner.position;
+    side = corner.side;
+}
+
+float PolyteOverdrawPixel(float4 position : SV_Position, nointerpolation uint side : TEXCOORD0,
+                          bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+    if (PolyteIsCulledSide(side, isFrontFace)) {
+        discard;
+    }
+
+    return 1.0;
+}

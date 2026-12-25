@@ -158,6 +158,14 @@ float4 MaterialTestVertex(uint vertexId : SV_VertexID) : SV_Position {
 float4 MaterialTestPixel(float4 position : SV_Position) : SV_Target0 {
     MaterialInputs inputs = (MaterialInputs)position.x;
     inputs.svPosition = position;
+#if MATERIAL_ANALYTIC_DERIVATIVES
+    MaterialNeighborX = (MaterialInputs)position.y;
+    MaterialNeighborX.svPosition = position + float4(1.0, 0.0, 0.0, 0.0);
+    MaterialNeighborX.derivativeCorner = 1u;
+    MaterialNeighborY = (MaterialInputs)position.z;
+    MaterialNeighborY.svPosition = position + float4(0.0, 1.0, 0.0, 0.0);
+    MaterialNeighborY.derivativeCorner = 2u;
+#endif
 #if MATERIAL_TEST_PARTICLE_SUPPLY
     MaterialTestFillParticleState(position.x);
     MATERIAL_PASS_FILL_PARTICLE_DEFAULTS(inputs);

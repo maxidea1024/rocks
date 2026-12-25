@@ -19,6 +19,7 @@ namespace rocks::net {
 class NetClientHost;
 class NetClientJob;
 class NetServerHost;
+class NetServerReplication;
 class NetSessionClient;
 class NetSessionServer;
 struct NetHostShared;
@@ -92,12 +93,26 @@ public:
     NetSessionServer* ServerSession() noexcept;
     NetSessionClient* ClientSession() noexcept;
 
+    // 서버 World의 복제다. 서버가 아니거나 World가 없거나 끝나고 있으면 null이다. 포인터를 남기지
+    // 않는다. 복제 그룹을 만들고 상태를 읽는 데 쓴다. 등록과 해제, 연결, 소유자는 NetHost가
+    // 한다(Actor::SetReplicated·SetOwner를 쓴다).
+    //
+    // 사용 예:
+    //   NetServerReplication& replication = *host.ServerReplication();
+    //   auto red = replication.AddGroup("RedTeam");
+    //   const uint32 link = host.ReplicationLinkOf(player.ConnectionId());
+    //   replication.SetGroupMember(red.Value(), link, true);
+    NetServerReplication* ServerReplication() noexcept;
+    // 접속자(NetPlayer::ConnectionId)의 NetServerReplication 연결 번호다. 없으면 0이다.
+    uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
+
 private:
     friend class NetInstanceSubsystem;
 
     Result<void> Initialize(GameInstance& game) noexcept;
     void Deinitialize(GameInstance& game) noexcept;
     Result<void> OpenWorld(GameInstance& game, World& world, const MapDesc& map) noexcept;
+    void EndWorld(World& world) noexcept;
     void CloseWorld(GameInstance& game, World& world) noexcept;
     void Tick(GameInstance& game) noexcept;
 
