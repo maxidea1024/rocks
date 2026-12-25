@@ -723,6 +723,20 @@ Optional<EditorViewportPointer> EditorViewportView::PointerOf(Vec2 position,
     return Optional<EditorViewportPointer>(pointer);
 }
 
+Optional<IntVec2> EditorViewportView::PixelAt(Vec2 position) const noexcept {
+    const Result<Box2<float>> bounds = GetGeometry().WindowBounds();
+    if (!bounds) {
+        return Optional<IntVec2>();
+    }
+
+    const Vec2 local = position - bounds.Value().min;
+    const IntVec2 pixel(static_cast<int32>(math::Floor(local.x)),
+                        static_cast<int32>(math::Floor(local.y)));
+    const bool inside =
+        pixel.x >= 0 && pixel.y >= 0 && pixel.x < pixelSize_.x && pixel.y < pixelSize_.y;
+    return inside ? Optional<IntVec2>(pixel) : Optional<IntVec2>();
+}
+
 void EditorViewportView::LoseInteractionPress() noexcept {
     if (!interactionPress_) {
         return;

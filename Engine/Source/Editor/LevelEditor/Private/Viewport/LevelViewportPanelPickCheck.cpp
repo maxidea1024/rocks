@@ -4,22 +4,30 @@
 #include "LevelViewportInteraction.h"
 #include "LevelViewportPanel.h"
 
+#include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorViewport/EditorViewportProjection.h>
 #include <Platform/Clock.h>
+#include <UiCore/DragEvent.h>
+#include <World/Actor.generated.h>
 #include <World/Lights/PointLight.generated.h>
 #include <World/Primitives/TriggerBox.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 
 // 레벨 viewport 클릭·사각형 선택 self-check다(Docs/Design/RocksStrata 42.9절 6): 실제 렌더러에
 // 큐브를 놓고 빈 곳 클릭·가운데 클릭·전체 사각형의 결과를 선택과 외곽선 표시로 본다. 트리거
 // 상자(선으로만 그리는 편집 요소)도 모서리 선 클릭으로, 그려지는 모양이 없는 Point Light는 아이콘
-// 클릭으로 고르는지 본다(45.6절).
+// 클릭으로 고르는지 본다(45.6절). 큐브 위에 에셋을 끌어 놓으면 그 면에 생기는지도 본다(42.10절 8).
 namespace rocks::editor {
 
 namespace {
@@ -35,6 +43,13 @@ constexpr int32 PickCheckEmptyDivisor = 8;
 // 결과·메시 로드를 기다리는 상한이다(판정은 상태로 하고, 이 시간은 끝나지 않을 때의 실패
 // 판정만이다).
 constexpr double PickCheckLimitSeconds = 120.0;
+
+// 큐브 위에 끌어 놓는 엔진 에셋과 그 캡처다(42.10절 8).
+constexpr StringView DropCheckAssetPath = "/Engine/BasicShapes/Sphere";
+constexpr StringView DropCheckCaptureFileName = "LevelViewportAssetDrop.ppm";
+// 큐브 반 크기(cm)와 깊이로 푼 자리의 허용 오차다.
+constexpr double DropCheckCubeHalfExtent = 50.0;
+constexpr double DropCheckTolerance = 0.5;
 
 // 상한 시계다.
 class PickCheckDeadline {
@@ -229,6 +244,120 @@ bool LevelViewportPanel::CheckPicking(const PanelSelfCheckContext& context) noex
 
     // 뒤 장면 검사는 빈 레벨을 본다.
     expect(undoAll(), "undo removes the point light and its selection");
+    return passed;
+}
+
+bool LevelViewportPanel::CheckAssetDrop(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView what) noexcept {
+        if (!condition) {
+            Log::Error(LogLevelEditor, "Shell self-test check failed: {What}", what);
+            passed = false;
+        }
+
+        return condition;
+    };
+
+    WorldDocument* document = session_.Document();
+    World* world = session_.GetWorld();
+    const IntVec2 size = viewport_->PixelSize();
+    const Result<Box2<float>> bounds = viewport_->GetGeometry().WindowBounds();
+    const auto path = ParseLogicalPath(allocator_, DropCheckAssetPath);
+    if (!expect(document != nullptr && world != nullptr && size.x > 0 && size.y > 0 && bounds &&
+                    path,
+                "the level viewport can take a dropped asset")) {
+        return false;
+    }
+
+    const auto entry = args_.assets->Service().Index().FindByPath(path.Value());
+    if (!expect(entry.IsOk(), "the dropped engine asset is indexed")) {
+        return false;
+    }
+
+    const usize undoBefore = document->History().UndoCount();
+    CommandHeader header;
+    header.document = document->Id();
+    const auto undoAll = [this, document, &header, undoBefore]() noexcept {
+        while (document->History().UndoCount() > undoBefore) {
+            if (!session_.Commands().Undo(header).IsSuccess()) {
+                return false;
+            }
+        }
+
+        return document->Selection().Count() == 0;
+    };
+
+    // 커서 아래에 놓일 큐브다. 그려져 골라질 때까지 기다려야 놓기가 닿는다.
+    const LevelEditorMenuContext menuContext{
+        .levels = &session_, .types = session_.Types(), .assets = args_.assets};
+    const Vec3d cubeAt = LevelViewportPlacementLocation(viewport_->Navigation().Camera());
+    const SelectionSet& selection = document->Selection();
+    const bool placed =
+        PlacementMenus::PlaceAsset(allocator_, menuContext, GeneratedType<StaticMeshActor>::Id(),
+                                   PickCheckCubePath, cubeAt)
+            .IsSuccess();
+    const IntVec2 center(size.x / 2, size.y / 2);
+    if (!expect(placed && selection.Count() == 1 &&
+                    ClickUntilPicked(context, center, selection.Elements()[0]),
+                "the cube under the dropped asset is drawn")) {
+        (void)undoAll();
+        return false;
+    }
+
+    const ObjectHandle cube = selection.Elements()[0];
+    auto drag = SharedPtr<AssetDragOperation>::TryMake(allocator_, allocator_, shaper_);
+    const AssetDragItem items[] = {
+        {.path = DropCheckAssetPath, .asset = entry.Value()->id, .type = entry.Value()->type}};
+    if (!expect(drag && drag.Value()->Initialize(items, Text::FromValue(DropCheckAssetPath)),
+                "a drag of the engine asset is made")) {
+        (void)undoAll();
+        return false;
+    }
+
+    ui::DragEvent event;
+    event.pointer.type = ui::PointerEventType::Move;
+    event.pointer.position = bounds.Value().min + Vec2(static_cast<float>(center.x) + 0.5f,
+                                                       static_cast<float>(center.y) + 0.5f);
+    event.operation = drag.Value();
+    const uint64 finished = assetDrop_.FinishedDrops() + 1;
+    expect(OnDragOver(event) == ui::DragOverReply::Accept,
+           "the level viewport accepts a mesh from the asset browser");
+    bool dropped = OnDrop(event);
+    const PickCheckDeadline deadline;
+    while (dropped && assetDrop_.FinishedDrops() < finished) {
+        dropped = !deadline.Passed() && context.drawFrames.Execute();
+    }
+
+    if (expect(dropped && selection.Count() == 1 && !selection.Contains(cube),
+               "the dropped asset makes a selected actor")) {
+        const auto root = world->With<Actor>(
+            selection.Elements()[0], [](Actor& value) noexcept { return value.RootComponent(); });
+        const auto at = root ? world->With<SceneComponent>(root.Value(),
+                                                           [](SceneComponent& value) noexcept {
+                                                               return value.WorldLocation();
+                                                           })
+                             : Result<Vec3d>::Failure(root.Error());
+        const Vec3d offset = at ? at.Value() - cubeAt : Vec3d::Zero();
+        const double reach =
+            math::Max(math::Abs(offset.x), math::Max(math::Abs(offset.y), math::Abs(offset.z)));
+        expect(math::Abs(reach - DropCheckCubeHalfExtent) <= DropCheckTolerance,
+               "the dropped asset sits on the face of the cube under the cursor");
+        const auto projection =
+            EditorViewportProjection::Make(viewport_->Navigation().Camera(), size);
+        const Optional<Vec2d> pixel = projection.HasValue() && at
+                                          ? projection.Value().WorldToPixel(at.Value())
+                                          : Optional<Vec2d>();
+        expect(pixel.HasValue() &&
+                   math::Abs(pixel.Value().x - static_cast<double>(center.x) - 0.5) <= 1.0 &&
+                   math::Abs(pixel.Value().y - static_cast<double>(center.y) - 0.5) <= 1.0,
+               "the dropped asset sits under the cursor");
+        if (context.capture.IsBound()) {
+            expect(context.capture.Execute(DropCheckCaptureFileName),
+                   "the dropped asset is captured");
+        }
+    }
+
+    expect(undoAll(), "undo removes the dropped asset and the cube");
     return passed;
 }
 

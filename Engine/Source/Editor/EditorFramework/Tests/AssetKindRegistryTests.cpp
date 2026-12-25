@@ -548,6 +548,40 @@ TEST(AssetKindRegistry_Preview) {
     CHECK(registry.Preview(type) == nullptr);
 }
 
+// 레벨에 놓는 방법(Docs/Design/RocksStrata 42.10절 2): 파생 타입은 가장 가까운 종류의 것을 쓰고,
+// 한쪽만 정하면 등록을 거절하고, 정하지 않으면 없다.
+TEST(AssetKindRegistry_Placement) {
+    SystemAllocator allocator;
+    TextureTypes textures(allocator);
+    AssetKindRegistry registry(allocator, &textures.types);
+    const TypeId base = GeneratedType<Texture>::Id();
+    const TypeId derived = GeneratedType<Texture2D>::Id();
+    const TypeId actor = GeneratedType<TextureCube>::Id();
+
+    AssetKindDesc noField = MakeKind(base, "Texture");
+    noField.placement.actor = actor;
+    CHECK(registry.Register(Move(noField)).Error() == ErrorCode::InvalidArgument);
+    AssetKindDesc noActor = MakeKind(base, "Texture");
+    noActor.placement.rootField = "texture";
+    CHECK(registry.Register(Move(noActor)).Error() == ErrorCode::InvalidArgument);
+    CHECK(registry.Count() == 0);
+
+    AssetKindDesc desc = MakeKind(base, "Texture");
+    desc.placement = {.actor = actor, .rootField = "texture"};
+    auto token = registry.Register(Move(desc));
+    REQUIRE(token);
+    const editor::AssetPlacement* placement = registry.Placement(derived);
+    REQUIRE(placement != nullptr);
+    CHECK(placement->actor == actor && placement->rootField == "texture");
+
+    // 더 가까운 종류가 놓는 방법을 정하지 않았으면 놓을 수 없다(부모 것으로 넘어가지 않는다).
+    auto near = registry.Register(MakeKind(derived, "Texture 2D"));
+    REQUIRE(near);
+    CHECK(registry.Placement(derived) == nullptr);
+    CHECK(registry.Placement(base) != nullptr);
+    CHECK(registry.Placement(TypeId{}) == nullptr);
+}
+
 TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {
     SystemAllocator allocator;
     InputTypes inputs(allocator);

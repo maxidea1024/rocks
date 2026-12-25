@@ -5,6 +5,7 @@
 #include "../Private/Outliner/OutlinerLevelTarget.h"
 #include "../Private/Selection/LevelEditorCommands.h"
 #include "../Private/Viewport/LevelThumbnail.h"
+#include "../Private/Viewport/LevelViewportAssetDrop.h"
 #include "../Private/Viewport/LevelViewportGizmo.h"
 #include "../Private/Viewport/LevelViewportPanel.h"
 #include "../Private/Viewport/LevelViewportToolbar.h"
@@ -20,10 +21,12 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellLightingState.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorViewport/EditorViewportCommands.h>
@@ -39,6 +42,7 @@
 #include <Renderer/SceneLaneRenderer.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
+#include <UiCore/DragEvent.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
@@ -47,14 +51,18 @@
 #include <UiRender/UiLaneRenderer.h>
 #include <Platform/PlatformMath.h>
 #include <World/Actor.generated.h>
+#include <World/Primitives/TriggerBox.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/WorldIntegrationTypes.h>
 
 // 레벨 viewport 패널 시험이다(Docs/Design/RocksStrata 37.12절 10 — 셸 서비스 없이 시험용 view
 // 등록부로): 안내 글(레벨 없음·장면 연결 없음), 지금 viewport 등록, 보기 종류·보기 모드 명령
 // 라디오(원근·직교 따로), 키 F(패널 OnKeyEvent) → Frame Selected(선택 없음은 꺼짐, Tryout 중
 // Play World 키면 양보), 레벨 열고 닫기에 view 다시 걸기, 패널이 부서지면 등록·지금 viewport가
-// 빠짐, 창에 붙은 패널의 첫 배치(툴바를 짓고 바로 잼), 모든 viewport Frame Selected(37.15절 3).
+// 빠짐, 에셋 끌어 놓기(42.10절), 창에 붙은 패널의 첫 배치(툴바를 짓고 바로 잼), 모든 viewport Frame
+// Selected(37.15절 3).
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace level_viewport_panel_tests_file {
@@ -193,8 +201,10 @@ struct ViewportPanelScene {
         levels.Reset();
     }
 
-    bool Start(AssetEnv& env) noexcept {
+    // meshActors면 Static Mesh Actor 타입도 등록한다.
+    bool Start(AssetEnv& env, bool meshActors = false) noexcept {
         if (!RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules) ||
+            (meshActors && !RegisterWorldIntegrationTypes(env.modules)) ||
             !base.Prepare(env, nullptr) || !RegisterLevelAssetHooks(base.hooks) ||
             !base.Open(env) || !MakeLevel(env)) {
             return false;
@@ -1274,6 +1284,115 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     app.SetRoot({});
     made.Value().Reset();
     REQUIRE(scene.levels->Close(true));
+}
+
+// 끌기 사건이 viewport 칸 안에서만 받아지고, 놓으면 이 패널이 지금 viewport가 되어 초점을 받으며,
+// picking 결과가 온 뒤 Actor가 생긴다. 레벨을 닫으면 기다리던 놓기는 버린다(42.10절).
+TEST(LevelViewportPanel_TakesDroppedAssets) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env, true));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    // 에셋 형식 자리에는 아무 타입이나 쓴다(판정은 id만 본다).
+    const TypeId dropped = ObjectTypeIdOf<TriggerBox>();
+    AssetKindRegistry kinds(env.allocator, nullptr);
+    auto kind = kinds.Register(
+        {.type = dropped,
+         .displayName = Text::FromValue("Mesh"),
+         .placement = {.actor = ObjectTypeIdOf<StaticMeshActor>(), .rootField = "staticMesh"}});
+    REQUIRE(kind);
+    const LevelViewportPanelArgs args{.views = &scene.views,
+                                      .commands = &scene.commands,
+                                      .tracker = &scene.tracker,
+                                      .kinds = &kinds};
+    auto made = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                       shaper.Value(), args);
+    REQUIRE(made);
+    LevelViewportPanel& panel = *made.Value();
+    REQUIRE(panel.Initialize());
+    // 나중에 만든 패널이 지금 viewport다.
+    auto otherMade = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator,
+                                                            *scene.levels, shaper.Value(), args);
+    REQUIRE(otherMade);
+    REQUIRE(otherMade.Value()->Initialize());
+    scene.tracker.SetCurrent(*otherMade.Value());
+
+    ui::ManualClock clock;
+    ui::Application app(env.allocator);
+    app.SetClock(clock.Function());
+    auto host = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+    REQUIRE(host);
+    REQUIRE(host.Value()->TryAddChild(made.Value()));
+    app.SetRoot(host.Value());
+    clock.Advance(ViewportPanelFrameSeconds);
+    app.BeginFrame();
+    REQUIRE(app.PrepareLayout(ui::Geometry::Root(ViewportPanelFrameSize, {}), 1));
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+
+    auto drag = SharedPtr<AssetDragOperation>::TryMake(env.allocator, env.allocator,
+                                                       SharedPtr<ui::TextShaper>());
+    REQUIRE(drag);
+    const AssetDragItem items[] = {
+        {.path = "/Game/Meshes/Cube", .asset = AssetId{FixedId(1)}, .type = dropped}};
+    REQUIRE(drag.Value()->Initialize(items, Text::FromValue("Cube")));
+    const Result<Box2<float>> bounds = panel.Viewport().GetGeometry().WindowBounds();
+    REQUIRE(bounds);
+    const IntVec2 size = panel.Viewport().PixelSize();
+    REQUIRE(size.x > 0 && size.y > 0);
+    const Vec2 center = (bounds.Value().min + bounds.Value().max) * 0.5f;
+    ui::DragEvent event;
+    event.pointer.type = ui::PointerEventType::Move;
+    event.pointer.position = center;
+
+    // 에셋 끌기가 아니면 모른다.
+    CHECK(panel.OnDragOver(event) == ui::DragOverReply::Unhandled);
+    event.operation = drag.Value();
+    CHECK(panel.OnDragOver(event) == ui::DragOverReply::Accept);
+    CHECK(drag.Value()->Verdict() == ui::DragOverReply::Accept);
+    // viewport 칸 밖에서는 앞 판정을 지우고 받지 않는다.
+    event.pointer.position = bounds.Value().max + Vec2(1.0f, 1.0f);
+    CHECK(panel.OnDragOver(event) == ui::DragOverReply::Unhandled);
+    CHECK(drag.Value()->Verdict() == ui::DragOverReply::Unhandled);
+    CHECK(!panel.OnDrop(event));
+    CHECK(!panel.AssetDrop().HasPending());
+    CHECK(scene.tracker.Current() == otherMade.Value().Get());
+
+    event.pointer.position = center;
+    CHECK(panel.OnDragOver(event) == ui::DragOverReply::Accept);
+    panel.OnDragLeave(event);
+    CHECK(drag.Value()->Verdict() == ui::DragOverReply::Unhandled);
+
+    REQUIRE(panel.OnDrop(event));
+    CHECK(panel.AssetDrop().HasPending());
+    CHECK(scene.tracker.Current() == &panel);
+    CHECK(app.IsFocusWithin(panel.Viewport()));
+    const SelectionSet& selection = scene.levels->Document()->Selection();
+    CHECK(selection.Count() == 0);
+
+    // 장면 프레임이 요청을 싣고 결과가 온다.
+    Array<render::EditorPickRequest> requests(env.allocator);
+    const EditorViewportCamera& camera = panel.Viewport().Navigation().Camera();
+    REQUIRE(panel.AssetDrop().Collect(camera, size, requests));
+    REQUIRE(requests.Size() == 1);
+    CHECK(requests[0].point == IntVec2(size.x / 2, size.y / 2));
+    panel.AssetDrop().NoteDrawn();
+    render::EditorPickResult result(env.allocator);
+    result.request = requests[0].request;
+    result.status = render::EditorPickStatus::Ok;
+    CHECK(panel.AssetDrop().ApplyResult(result));
+    CHECK(!panel.AssetDrop().HasPending());
+    CHECK(selection.Count() == 1);
+
+    // 레벨이 닫히면 기다리던 놓기도 사라진다.
+    REQUIRE(panel.OnDrop(event));
+    CHECK(panel.AssetDrop().HasPending());
+    REQUIRE(scene.levels->Close(true));
+    CHECK(!panel.AssetDrop().HasPending());
+    CHECK(panel.OnDragOver(event) == ui::DragOverReply::Reject);
+    CHECK(!panel.OnDrop(event));
 }
 
 } // namespace level_viewport_panel_tests_file

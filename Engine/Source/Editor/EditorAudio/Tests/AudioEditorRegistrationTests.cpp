@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../../EditorBackend/Tests/PlacedAssetFieldTestSupport.h"
 #include "../Private/AudioEditorRegistration.h"
 #include "../Private/SoundPreviewMenu.h"
 #include "EditorSoundTestSupport.h"
@@ -51,7 +52,10 @@
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EngineAudio/AmbientSound.generated.h>
+#include <EngineAudio/EngineAudioTypes.h>
 #include <Localization/Loc.h>
+#include <Object/ModuleRegistration.h>
 #include <Object/NativeClass.h>
 #include <SoundGraph/SoundGraph.generated.h>
 #include <SoundGraph/SoundGraph.h>
@@ -210,6 +214,33 @@ TEST(EditorAudio_RegistersKindsWithPreview) {
     REQUIRE(other.Register(shell.Shell(), {}));
     other.Release();
     CHECK(shell.kinds.Count() == 0);
+}
+
+// 레벨에 놓을 수 있는 소리는 클립과 그래프이고, AmbientSound의 루트에 참조를 쓴다(3.63.13절).
+TEST(EditorAudio_PlaceableSounds) {
+    AudioEditorTestShell shell;
+    REQUIRE(shell.sounds.ready);
+    AudioEditorRegistration registration(shell.env.allocator);
+    REQUIRE(registration.Register(shell.Shell(), {}));
+    CHECK(shell.kinds.Placement(ObjectTypeIdOf<SoundGraphPatch>()) == nullptr);
+    CHECK(shell.kinds.Placement(ObjectTypeIdOf<DialogueLine>()) == nullptr);
+
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterWorldTypes(modules));
+    REQUIRE(RegisterEngineAudioTypes(modules));
+    const TypeId sounds[] = {ObjectTypeIdOf<SoundClip>(), ObjectTypeIdOf<SoundGraph>()};
+    for (const TypeId type : sounds) {
+        const editor::AssetPlacement* placement = shell.kinds.Placement(type);
+        REQUIRE(placement != nullptr);
+        CHECK(placement->actor == ObjectTypeIdOf<AmbientSound>());
+        CHECK(editor_placement_test::TakesPlacedAsset(allocator, types, placement->actor,
+                                                      placement->rootField));
+    }
+
+    CHECK(modules.Unregister());
+    registration.Release();
 }
 
 TEST(EditorAudio_RegisterRollsBackOnKindClash) {

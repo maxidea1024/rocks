@@ -20,6 +20,7 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
@@ -33,6 +34,7 @@
 #include <LevelEditor/LevelViewportControlSettings.generated.h>
 #include <Platform/File.h>
 #include <PlatformWindow/RemoteSession.h>
+#include <UiCore/DragEvent.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
@@ -87,7 +89,13 @@ LevelViewportPanel::LevelViewportPanel(Allocator& allocator, EditorLevelSession&
                                        SharedPtr<ui::TextShaper> shaper,
                                        const LevelViewportPanelArgs& args) noexcept
     : Element(allocator), allocator_(allocator), session_(session), shaper_(Move(shaper)),
-      args_(args), toolbarContext_{this}, picking_(allocator), outline_(allocator) {
+      args_(args), toolbarContext_{this}, picking_(allocator), outline_(allocator),
+      assetDrop_(allocator,
+                 {.kinds = args.kinds,
+                  .tryout = args.tryout,
+                  .target = Delegate<OutlinerEditTarget()>::CreateLambda([this]() noexcept {
+                      return MakeOutlinerLevelTarget(allocator_, session_);
+                  })}) {
     views_ = args_.views != nullptr ? args_.views
                                     : (args_.scenes != nullptr ? &args_.scenes->Views() : nullptr);
 }
@@ -509,7 +517,64 @@ ui::PointerReply LevelViewportPanel::OnPreviewPointerDown(const ui::PointerEvent
     return Element::OnPreviewPointerDown(event);
 }
 
+ui::DragOverReply LevelViewportPanel::OnDragOver(const ui::DragEvent& event) noexcept {
+    auto* drag = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
+    if (drag == nullptr) {
+        return ui::DragOverReply::Unhandled;
+    }
+
+    if (!viewport_->PixelAt(event.pointer.position).HasValue()) {
+        // 툴바 줄로 나왔다 — viewport에서 보인 판정을 지운다.
+        drag->SetVerdict(ui::DragOverReply::Unhandled);
+        return ui::DragOverReply::Unhandled;
+    }
+
+    return assetDrop_.Judge(*drag);
+}
+
+void LevelViewportPanel::OnDragLeave(const ui::DragEvent& event) noexcept {
+    if (auto* drag = ui::DragOperationCast<AssetDragOperation>(event.operation.Get())) {
+        drag->SetVerdict(ui::DragOverReply::Unhandled);
+    }
+}
+
+bool LevelViewportPanel::OnDrop(const ui::DragEvent& event) noexcept {
+    auto* drag = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
+    const Optional<IntVec2> pixel = viewport_->PixelAt(event.pointer.position);
+    if (drag == nullptr || !pixel.HasValue() || !assetDrop_.Drop(*drag, pixel.Value())) {
+        return false;
+    }
+
+    if (DrawsScene()) {
+        // Realtime이 꺼져도 다음 장면 프레임이 요청을 싣는다.
+        viewport_->RequestRedraw();
+    } else {
+        assetDrop_.PlaceWithoutScene(viewport_->Navigation().Camera(), viewport_->PixelSize());
+    }
+
+    if (tracked_) {
+        args_.tracker->SetCurrent(*this);
+    }
+
+    // 놓은 Actor에 바로 키(Delete·F 등)를 쓸 수 있게 한다.
+    if (ui::Application* app = ui::Application::Find(*this)) {
+        if (auto focused = app->SetFocus(event.pointer.userId, *viewport_); !focused) {
+            Log::Warning(LogLevelEditor,
+                         "The level viewport could not take focus after a drop ({Error})",
+                         ErrorCodeName(focused.Error()));
+        }
+    }
+
+    return true;
+}
+
+bool LevelViewportPanel::DrawsScene() const noexcept {
+    return registration_.IsActive() &&
+           (args_.scenes == nullptr || args_.scenes->IsSceneConnected());
+}
+
 void LevelViewportPanel::OnLevelChanged(EditorLevelSession&) noexcept {
+    assetDrop_.Clear();
     // 새 World로 다시 건다(STD200 — 앞 World는 이미 닫혔다, 등록부는 World를 역참조하지 않는다).
     ConnectView();
     ConnectGizmo();
@@ -527,10 +592,11 @@ bool LevelViewportPanel::FillSceneView(render::ViewDesc& view, render::ViewId id
 
 void LevelViewportPanel::OnSceneViewDrawn() noexcept {
     picking_.NoteDrawn();
+    assetDrop_.NoteDrawn();
     viewport_->NotifySceneFrame();
     // 결과를 기다리는 동안 프레임을 이어 돌린다(결과 통지는 다음 장면 프레임이 거둔다 — Realtime이
     // 꺼져도 결과 도착으로 끝난다, 42.9절 3).
-    if (picking_.HasPending()) {
+    if (picking_.HasPending() || assetDrop_.HasPending()) {
         viewport_->RequestRedraw();
     }
 }
@@ -557,15 +623,30 @@ Result<void> LevelViewportPanel::DrawSceneViewElements(const render::ViewDesc&,
 Result<void>
 LevelViewportPanel::CollectEditorPicks(const render::ViewDesc&,
                                        Array<render::EditorPickRequest>& out) noexcept {
-    return picking_.Collect(out);
+    auto collected = picking_.Collect(out);
+    if (collected) {
+        collected =
+            assetDrop_.Collect(viewport_->Navigation().Camera(), viewport_->PixelSize(), out);
+    }
+
+    if (!collected) {
+        // 등록부가 이 view의 요청을 모두 뺀다. 둘 다 다음 프레임에 다시 싣는다.
+        picking_.ReleaseLoaded();
+        assetDrop_.ReleaseLoaded();
+    }
+
+    return collected;
 }
 
 void LevelViewportPanel::OnEditorPickResult(const render::EditorPickResult& result) noexcept {
-    picking_.ApplyResult(result);
+    if (!assetDrop_.ApplyResult(result)) {
+        picking_.ApplyResult(result);
+    }
 }
 
 void LevelViewportPanel::OnEditorPickResultLost() noexcept {
     picking_.DropSent();
+    assetDrop_.OnResultLost();
 }
 
 void LevelViewportPanel::RequestClickPick(const EditorViewportClick& click) noexcept {

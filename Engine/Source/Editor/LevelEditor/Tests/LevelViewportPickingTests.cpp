@@ -397,6 +397,26 @@ TEST(LevelViewportPicking_FailedCollectAndLostResult) {
     CHECK(!picking.HasPending());
 }
 
+// 같은 view의 다른 요청을 싣지 못한 프레임이면 실림을 대기로 돌린다(42.10절 5) — 그 프레임이
+// 그려져도 보냄이 되지 않고 다음에 다시 싣는다.
+TEST(LevelViewportPicking_ReleaseLoadedWaitsAgain) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.picking.RequestClick(EditorViewportClick{}, PickViewSize));
+    Array<render::EditorPickRequest> out(fixture.allocator);
+    REQUIRE(fixture.picking.Collect(out));
+    CHECK(fixture.picking.Entries()[0].state == LevelViewportPickState::Loaded);
+    fixture.picking.ReleaseLoaded();
+    fixture.picking.NoteDrawn();
+    CHECK(fixture.picking.Entries()[0].state == LevelViewportPickState::Waiting);
+    out.Clear();
+    REQUIRE(fixture.picking.Collect(out));
+    CHECK(out.Size() == 1);
+    fixture.picking.NoteDrawn();
+    fixture.picking.ReleaseLoaded();
+    CHECK(fixture.picking.Entries()[0].state == LevelViewportPickState::Sent);
+}
+
 // 편집 요소(트리거 볼륨 선·화살표·billboard — Renderer 49.8절): 인스턴스가 빈 칸의 요소 id가 그
 // 컴포넌트의 actor다. 가운데 요소가 옆 메시보다 먼저고, 모르는 프레임의 요소는 빈 곳이다. 사각형은
 // 인스턴스와 요소를 합친다(중복 없이 Spawn 순서).

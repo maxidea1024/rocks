@@ -63,7 +63,7 @@ public:
                                     TypeId type, const Vec3d& location) noexcept;
 
     // assetPath(논리 경로 — 기본 도형 `/Engine/BasicShapes/Cube`)의 메시로 type(StaticMeshActor)
-    // Actor를 놓는다(36.3절 24 STD230 — OutlinerActions::PlaceMeshActor, label 바탕은 경로 마지막
+    // Actor를 놓는다(36.3절 24 STD230 — OutlinerActions::PlaceAssetActors, label 바탕은 경로 마지막
     // 이름). 경로는 문맥 에셋 세션 색인으로 id로 푼다. 세션이 없거나 열리지 않았거나 경로를 풀지
     // 못하면 Warning 뒤 놓지 않는다(Rejected·InvalidValue — 빈 StaticMeshActor로 바꾸지 않는다).
     static CommandResult PlaceAsset(Allocator& allocator, const LevelEditorMenuContext& context,

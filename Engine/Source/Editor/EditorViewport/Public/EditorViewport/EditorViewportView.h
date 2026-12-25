@@ -158,6 +158,13 @@ public:
         return pixelSize_;
     }
 
+    // 창 좌표 position(끌기 사건의 자리 등)이 놓인 출력 픽셀이다(왼쪽 위 0). viewport 밖이거나
+    // 아직 배치하지 않았으면 빈 값이다.
+    //
+    // 사용 예(끌어 놓기):
+    //   const Optional<IntVec2> pixel = view.PixelAt(event.pointer.position);
+    Optional<IntVec2> PixelAt(Vec2 position) const noexcept;
+
     // 서비스에서 받은 렌더 타깃이다(없으면 NoUiTexture).
     ui::UiTextureId RenderTarget() const noexcept {
         return target_;

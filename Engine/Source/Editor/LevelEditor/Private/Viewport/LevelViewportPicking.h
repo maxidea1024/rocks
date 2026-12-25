@@ -128,6 +128,10 @@ public:
     // 오류: 할당 실패(더한 것은 out에서 뺀다).
     Result<void> Collect(Array<render::EditorPickRequest>& out) noexcept;
 
+    // 실림 원소를 대기로 돌린다 — Collect가 더한 요청이 그 프레임에서 빠졌다(같은 view의 다른
+    // 요청을 싣지 못했다). 부르지 않으면 NoteDrawn이 보내지 않은 원소를 보냄으로 적는다.
+    void ReleaseLoaded() noexcept;
+
     // 실은 프레임이 받아들여졌다 — 실림 원소를 보냄으로 적는다.
     void NoteDrawn() noexcept;
 
