@@ -2,6 +2,7 @@
 
 #include "AbilitySystemAccess.h"
 #include "AbilitySystemState.h"
+#include "AbilityTrace.h"
 #include "AbilityWorldState.h"
 #include "AttributeSolver.h"
 
@@ -277,12 +278,17 @@ Applied ActiveEffectList::ApplyOwned(const SharedPtr<EffectSpecState>& spec) noe
                    "Ability Effect ({Asset}) is refused: effects apply each other more than "
                    "{Limit} levels deep",
                    spec->Effect().name, AbilityWorldState::MaxDepth);
+        TraceRefusedEffect(owner_, *spec, AbilityEffectRefusal::TooDeep);
         return Refuse(AbilityEffectRefusal::TooDeep);
     }
 
     ++world_->depth;
     auto applied = ApplyChecked(spec);
     --world_->depth;
+    if (applied && applied.Value().refusal != AbilityEffectRefusal::None) {
+        TraceRefusedEffect(owner_, *spec, applied.Value().refusal);
+    }
+
     return applied;
 }
 

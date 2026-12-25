@@ -2,6 +2,7 @@
 
 #include "AbilityListScopes.h"
 #include "AbilitySystemState.h"
+#include "AbilityTrace.h"
 #include "AttributeSolver.h"
 
 #include <Abilities/AbilitiesLog.h>
@@ -55,6 +56,7 @@ void AbilityList::Notify(AbilityEvent event, const AbilityGrant& grant) noexcept
     event.ability = HandleOf(grant);
     event.definition = grant.asset;
     event.tags = grant.knowsTags ? &grant.tags : nullptr;
+    TraceAbility(owner_, event, grant);
     owner_.NotifyAbility(event);
 }
 

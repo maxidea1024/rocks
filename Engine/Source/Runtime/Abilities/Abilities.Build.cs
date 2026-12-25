@@ -24,6 +24,7 @@ public sealed class Abilities : EngineModuleRules
     // EngineAssets: the asset manager the effects are read with (section 3.4).
     // ObjectSerialization: turns the saved state into the text that scripts keep (section 10.3).
     // PropertyBinding: writes the parameters of an ability definition into the ability object (section 6.1).
+    // TraceCapture: the abilities trace channel (section 11.1.3).
     // WorldIntegration: the mesh components a placement preview copies (section 7.4).
-    protected override string[] PrivateDependencies => ["Config", "Engine", "EngineAssets", "ObjectSerialization", "PropertyBinding", "WorldIntegration"];
+    protected override string[] PrivateDependencies => ["Config", "Engine", "EngineAssets", "ObjectSerialization", "PropertyBinding", "TraceCapture", "WorldIntegration"];
 }
