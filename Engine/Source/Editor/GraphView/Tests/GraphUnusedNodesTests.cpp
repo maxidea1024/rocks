@@ -5,7 +5,7 @@
 #include <TestSupport/Test.h>
 
 // 쓰이지 않는 노드의 그림 시험이다(Docs/Design/MaterialEditor 14.3절 MED89): 비활성 모양과 띠 없음,
-// 연결선과 통과 핀, 노드를 다시 만든 뒤, 흐린 노드와 겹칠 때, 모델을 바꿀 때.
+// 연결선(통과 핀도), 노드를 다시 만든 뒤, 흐린 노드와 겹칠 때, 모델을 바꿀 때.
 
 using namespace rocks;
 
@@ -47,7 +47,7 @@ TEST(GraphView_UnusedNodesLookDisabled) {
     REQUIRE(bench.Paint());
     CHECK(LooksUnused(canvas, SampleAdd));
     CHECK(LooksPlain(canvas, SampleParamA));
-    CHECK(canvas.PaintedWireLook(wire)->color.a < before->color.a);
+    CHECK(canvas.PaintedWireLook(wire)->color == editor::GraphInactiveWireColor);
 
     // 노드를 다시 만들어도 기억한다.
     canvas.SetPinVisibility(editor::GraphPinVisibility::HideNoConnection);
@@ -76,6 +76,21 @@ TEST(GraphView_UnusedNodesKeepOtherStates) {
     const GraphNodeElement* toggle = canvas.FindNodeElement(SampleToggle);
     REQUIRE(toggle != nullptr);
     CHECK(toggle->Content().disabledBanner && toggle->Layout().hasBanner);
+    // 끈 노드의 통과 핀에 닿은 선은 보통 때 그대로지만, 쓰이지 않으면 함께 흐려진다.
+    const GraphEdge passing =
+        MakeEdge(SampleAdd, bench.env.pinResult, SampleToggle, bench.env.pinIn);
+    const Guid toggleOnly[] = {SampleToggle};
+    REQUIRE(canvas.SetFadedItems({}, {}));
+    REQUIRE(canvas.SetUnusedNodes({}));
+    REQUIRE(bench.Paint());
+    const Optional<GraphWireLook> plain = canvas.PaintedWireLook(passing);
+    REQUIRE(plain && !(plain->color == editor::GraphInactiveWireColor));
+    REQUIRE(canvas.SetUnusedNodes(toggleOnly));
+    REQUIRE(bench.Paint());
+    CHECK(canvas.PaintedWireLook(passing)->color == editor::GraphInactiveWireColor);
+    REQUIRE(canvas.SetUnusedNodes(nodes));
+    REQUIRE(canvas.SetFadedItems(faded, {}));
+    REQUIRE(bench.Paint());
     const GraphNodeElement* add = canvas.FindNodeElement(SampleAdd);
     REQUIRE(add != nullptr);
     CHECK(add->Content().disabled && add->GetRenderOpacity() == editor::GraphFadedOpacity);

@@ -105,11 +105,13 @@ void GraphCanvas::UpdateWireLook(const nodegraph::GraphEdge& edge) noexcept {
     const bool inactive = originPin != nullptr ? originPin->inactive : output.inactive;
     // 비활성 노드에 닿은 선은 흐리지만 그 노드의 통과 핀에 닿은 선은 그대로다(UE
     // BlueprintConnectionDrawingPolicy).
-    const bool disabledEnd =
-        (source.disabled && !output.passThrough) || (target.disabled && !input.passThrough);
-    const bool faded = IsFaded(edge.fromNode) || IsFaded(edge.toNode);
+    const bool disabledEnd = (source.disabledBanner && !output.passThrough) ||
+                             (target.disabledBanner && !input.passThrough);
+    // 관련 없거나 쓰이지 않는 노드에 닿은 선이다(UE MaterialGraphConnectionDrawingPolicy).
+    const bool unused = IsFaded(edge.fromNode) || IsFaded(edge.toNode) || IsUnused(edge.fromNode) ||
+                        IsUnused(edge.toNode);
     wireLayer_->SetLook(*wire, ComputeWireLook(base, kind, output.orphan || input.orphan,
-                                               disabledEnd, inactive || input.inactive || faded));
+                                               disabledEnd, inactive || input.inactive || unused));
 }
 
 void GraphCanvas::UpdateWireLooks() noexcept {

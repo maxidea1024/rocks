@@ -430,9 +430,9 @@ public:
     }
 
     // 노드를 비활성 노드처럼 그린다(Docs/Design/MaterialEditor 14.3절 MED89 — UE
-    // SetForceDisplayAsDisabled). "Disabled" 띠는 없다. 앞에 받은 것은 목록에 없으면 되돌린다.
-    // 고르고 옮기고 잇는 일은 그대로 된다. 지금 그래프에 없는 id여도 되고, 모델을 바꿀 때까지
-    // 기억한다. 오류: 할당 실패(그림은 그대로다).
+    // SetForceDisplayAsDisabled). "Disabled" 띠는 없고, 닿은 연결선은 GraphInactiveWireColor다.
+    // 앞에 받은 것은 목록에 없으면 되돌린다. 고르고 옮기고 잇는 일은 그대로 된다. 지금 그래프에
+    // 없는 id여도 되고, 모델을 바꿀 때까지 기억한다. 오류: 할당 실패(그림은 그대로다).
     //
     // 사용 예:
     //   (void)canvas->SetUnusedNodes(unused.View());

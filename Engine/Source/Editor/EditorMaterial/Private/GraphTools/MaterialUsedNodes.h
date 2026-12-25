@@ -41,9 +41,11 @@ Span<const StringView> MaterialResultTypeNames() noexcept;
 Span<const StringView> MaterialStaticSwitchTypeNames() noexcept;
 
 // 문서 안의 노드 자리다(그래프 번호와 그 안의 노드 번호).
-struct MaterialNodePlace {
+struct MaterialNodeIndex {
     usize graph = 0;
     usize node = 0;
+
+    bool operator==(const MaterialNodeIndex&) const noexcept = default;
 };
 
 enum class MaterialNodeUse : uint8 {
@@ -56,7 +58,8 @@ enum class MaterialNodeUse : uint8 {
 // 결과에서 입력 쪽으로 걸으며 쓰이는 노드를 찾는다(Docs/Design/MaterialEditor 13.3절 MED62, 14.3절
 // MED87). 결과 노드, custom 출력 노드, 함수와 레이어의 출력 노드에서 시작한다. 이름 있는 재경유의
 // 사용 노드는 그 선언으로 이어지고, 접은 노드는 안팎이 이어진다. 종류를 모르는 노드는 결과인지 알
-// 수 없으므로 시작점으로 본다. 조건을 주면 스위치에서 고른 쪽만 따라간다.
+// 수 없으므로 시작점으로 본다. 조건을 주면 스위치에서 고른 쪽만 따라가고, 접은 노드도 쓰이는
+// 핀으로만 드나든다.
 //
 // 사용 예:
 //   MaterialUsedNodes used(view, catalog, allocator);
@@ -76,14 +79,14 @@ public:
     Result<void> Walk(const MaterialGraphChoice& choice = {}) noexcept;
 
     // Walk 뒤에 쓴다.
-    MaterialNodeUse UseOf(const MaterialNodePlace& place) const noexcept {
+    MaterialNodeUse UseOf(const MaterialNodeIndex& place) const noexcept {
         return uses_[starts_[place.graph] + place.node];
     }
 
     // 접은 그래프인지다.
     bool IsInner(usize graph) const noexcept;
     // 접은 그래프 graph를 가진 노드다(없으면 비었다).
-    Optional<MaterialNodePlace> OwnerOf(usize graph) const noexcept;
+    Optional<MaterialNodeIndex> OwnerOf(usize graph) const noexcept;
 
 private:
     // 스위치의 입력 하나를 고르는 종류다.
@@ -102,29 +105,39 @@ private:
         Name with;
     };
 
-    bool IsRoot(Name type) const noexcept;
-    Optional<MaterialNodePlace> FindIn(usize graph, Guid id) const noexcept;
-    Optional<MaterialNodePlace> FindAnywhere(Guid id) const noexcept;
-    const nodegraph::GraphNode& NodeAt(const MaterialNodePlace& place) const noexcept;
-    // pin에 이어진 첫 노드다.
-    Optional<MaterialNodePlace> SourceOf(const MaterialNodePlace& place, Name pin) const noexcept;
-    bool IsWired(const MaterialNodePlace& place, Name pin) const noexcept;
+    // 닿은 노드와 그 출력 핀이다. 핀이 비었으면 노드 전체다.
+    struct ReachedPin {
+        MaterialNodeIndex place;
+        Name pin;
 
-    Result<void> Reach(const MaterialNodePlace& place) noexcept;
+        bool operator==(const ReachedPin&) const noexcept = default;
+    };
+
+    bool IsRoot(Name type) const noexcept;
+    Optional<MaterialNodeIndex> FindIn(usize graph, Guid id) const noexcept;
+    Optional<MaterialNodeIndex> FindAnywhere(Guid id) const noexcept;
+    const nodegraph::GraphNode& NodeAt(const MaterialNodeIndex& place) const noexcept;
+    // pin에 이어진 첫 노드다.
+    Optional<MaterialNodeIndex> SourceOf(const MaterialNodeIndex& place, Name pin) const noexcept;
+    bool IsWired(const MaterialNodeIndex& place, Name pin) const noexcept;
+
+    // 접은 노드와 그 경계 노드만 pin을 가린다.
+    Result<void> Reach(const MaterialNodeIndex& place, Name pin = {}) noexcept;
     void KeepOwners(usize graph) noexcept;
-    Result<void> ReachInputs(const MaterialNodePlace& place) noexcept;
-    Result<void> ReachInner(Guid owner) noexcept;
-    Result<void> Visit(const MaterialNodePlace& place) noexcept;
+    // only가 비지 않았으면 그 입력만 따라간다.
+    Result<void> ReachInputs(const MaterialNodeIndex& place, Name only = {}) noexcept;
+    Result<void> ReachInner(Guid owner, Name pin) noexcept;
+    Result<void> Visit(const ReachedPin& reached) noexcept;
 
     // 사용 노드가 가리키는 선언이다(없으면 비었다).
-    Result<Optional<MaterialNodePlace>>
+    Result<Optional<MaterialNodeIndex>>
     DeclarationOf(const nodegraph::GraphNode& usage) const noexcept;
-    Result<FollowedPins> PinsToFollow(const MaterialNodePlace& place) const noexcept;
+    Result<FollowedPins> PinsToFollow(const MaterialNodeIndex& place) const noexcept;
     // 연결이 없으면 Default 입력을 따라간다.
-    FollowedPins ChosenOrDefault(const MaterialNodePlace& place, StringView pin) const noexcept;
+    FollowedPins ChosenOrDefault(const MaterialNodeIndex& place, StringView pin) const noexcept;
     Result<bool> ReadBool(const nodegraph::GraphNode& node, StringView field) const noexcept;
     // Static Switch의 값이다. 정해지지 않으면 비었다.
-    Result<Optional<bool>> StaticSwitchValue(const MaterialNodePlace& place) const noexcept;
+    Result<Optional<bool>> StaticSwitchValue(const MaterialNodeIndex& place) const noexcept;
 
     const nodegraph::GraphReadView& view_;
     Span<const nodegraph::Graph> graphs_;
@@ -132,10 +145,14 @@ private:
     const NamePool& names_;
     Allocator& allocator_;
     MaterialGraphChoice choice_;
+    // 접은 노드를 핀마다 가려 걷는지다. Clean Up은 접은 노드를 통째로 본다(MED62).
+    bool followsPins_ = false;
     // 그래프마다 첫 노드의 uses_ 자리다.
     Array<usize> starts_;
     Array<MaterialNodeUse> uses_;
-    Array<MaterialNodePlace> pending_;
+    Array<ReachedPin> pending_;
+    // 이미 닿은 접은 노드와 경계 노드의 핀이다.
+    Array<ReachedPin> passed_;
     Name usage_;
     SwitchTypes switches_;
     Name results_[MaterialResultTypeCount];

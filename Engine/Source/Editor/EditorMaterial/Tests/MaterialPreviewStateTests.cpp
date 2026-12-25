@@ -232,6 +232,38 @@ TEST(MaterialPreviewState_WalksThroughCollapsedNodes) {
     CHECK(bench.Unused(Quality(MaterialQualityLevel::Low), {FirstNode, input, LooseNode}));
 }
 
+// 접은 노드 안의 스위치에서 고르지 않은 쪽은 바깥 입력까지 흐려진다. 접은 노드는 핀마다 가린다.
+TEST(MaterialPreviewState_FollowsPinsOfCollapsedNodes) {
+    StateBench bench(QualityType);
+    const Guid holder = ToolNode(20);
+    const Guid inside = ToolNode(21);
+    const Guid input = ToolNode(22);
+    const Guid output = ToolNode(23);
+    REQUIRE(bench.ok && bench.AddCollapsed(InnerGraph, holder, input, output));
+    GraphBoundaryPin second;
+    second.key = bench.nodes.Intern("Second");
+    second.type = bench.nodes.Intern("Float3");
+    REQUIRE(bench.document.graphs[1].inputs.TryPushBack(second) &&
+            bench.document.graphs[1].outputs.TryPushBack(second));
+    // 안의 스위치는 In과 Second 가운데 하나를 Out으로 내고, 출력 Second는 입력 Second 그대로다.
+    REQUIRE(bench.Add(1, inside, QualityType) && bench.Wire(1, input, "In", inside, "Default") &&
+            bench.Wire(1, input, "Second", inside, "Low") &&
+            bench.Wire(1, inside, "Result", output, "Out") &&
+            bench.Wire(1, input, "Second", output, "Second"));
+    REQUIRE(bench.Add(0, FirstNode, ScalarType) && bench.Add(0, SecondNode, ScalarType) &&
+            bench.Wire(0, FirstNode, "Result", holder, "In") &&
+            bench.Wire(0, SecondNode, "Result", holder, "Second") &&
+            bench.Wire(0, holder, "Out", SwitchNode, "Default") &&
+            bench.Wire(0, holder, "Second", SwitchNode, "High") && bench.Open());
+    CHECK(bench.Unused(Quality(MaterialQualityLevel::Epic), {SecondNode, LooseNode}));
+    CHECK(bench.Unused(Quality(MaterialQualityLevel::Low), {FirstNode, LooseNode}));
+    // High는 출력 Second만 쓴다. 안의 스위치는 쓰이지 않는다.
+    CHECK(bench.Unused(Quality(MaterialQualityLevel::High), {FirstNode, inside, LooseNode}));
+    CHECK(bench.Unused(Tier(MaterialPreviewTier::Sm6), {LooseNode}));
+    // Clean Up은 접은 노드를 통째로 본다.
+    CHECK(bench.CleanUp() == 1 && !bench.Has(LooseNode) && bench.Has(FirstNode));
+}
+
 // 상태는 고른 값과 그래프를 따라가고, 멈추면 되돌린다.
 TEST(MaterialPreviewState_FollowsTheGraph) {
     StateBench bench(QualityType);
@@ -272,7 +304,12 @@ TEST(MaterialPreviewState_FollowsTheGraph) {
     state.Update();
     CHECK(canvas.Value()->IsUnused(FirstNode) && !canvas.Value()->IsUnused(SecondNode));
 
+    // 노드를 끄는 동안에는 미룬다.
+    REQUIRE(bench.model->BeginInteraction(Text(Invariant("Move")), &state).IsSuccess());
     state.SetQuality(MaterialQualityLevel::None);
+    state.Update();
+    CHECK(canvas.Value()->IsUnused(FirstNode));
+    REQUIRE(bench.model->CancelInteraction(&state).IsSuccess());
     state.Update();
     CHECK(!canvas.Value()->IsUnused(FirstNode) && !canvas.Value()->IsUnused(LooseNode));
 
@@ -281,6 +318,39 @@ TEST(MaterialPreviewState_FollowsTheGraph) {
     CHECK(canvas.Value()->IsUnused(LooseNode));
     state.Stop();
     CHECK(!canvas.Value()->IsUnused(LooseNode));
+    (void)canvas.Value()->SetModel({});
+}
+
+// 스위치 파라미터의 기본값을 고치면 다시 계산한다.
+TEST(MaterialPreviewState_FollowsEditedValues) {
+    StateBench bench(SwitchParameterType, true);
+    REQUIRE(bench.ok && bench.Feed(FirstNode, "A") && bench.Feed(SecondNode, "B") && bench.Open());
+    Allocator& allocator = bench.nodes.env.allocator;
+    auto shaper = SharedPtr<editor::test::GraphViewTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto canvas = SharedPtr<GraphCanvas>::TryMake(allocator, allocator,
+                                                  SharedPtr<ui::TextShaper>(shaper.Value()));
+    REQUIRE(canvas && canvas.Value()->SetModel(bench.model));
+    MaterialPreviewState state(allocator);
+    REQUIRE(state.Start(canvas.Value(), bench.nodes.catalog.Catalog()));
+    state.SetHidesDisabled(true);
+    state.Update();
+    CHECK(canvas.Value()->IsUnused(SecondNode) && !canvas.Value()->IsUnused(FirstNode));
+
+    const rocks::material::MaterialNodeDefinition* definition =
+        bench.nodes.catalog.Catalog().Find(bench.nodes.Intern(SwitchParameterType));
+    REQUIRE(definition != nullptr && definition->propertiesSchema != nullptr);
+    NodePropertyWriter writer(allocator, definition->propertiesSchema());
+    REQUIRE(writer.WriteBool("defaultValue", false));
+    auto bytes = writer.Finish();
+    REQUIRE(bytes);
+    REQUIRE(
+        bench.Edit([&](const editor::MaterialGraphEditContext&, GraphCommandList& list) noexcept {
+            return list.SetNodeProperties(NodeAssetsGraph, SwitchNode, bytes.Value().View());
+        }));
+    state.Update();
+    CHECK(canvas.Value()->IsUnused(FirstNode) && !canvas.Value()->IsUnused(SecondNode));
+    state.Stop();
     (void)canvas.Value()->SetModel({});
 }
 

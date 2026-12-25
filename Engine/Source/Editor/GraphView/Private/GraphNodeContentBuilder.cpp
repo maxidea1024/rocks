@@ -420,9 +420,7 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
             row.color =
                 input.visuals.PinColor(domain, node.type, pin.key, pin.kind, pin.type, connected);
             row.connected = connected;
-            // 쓰이지 않는 노드는 지나가는 값도 쓰이지 않는다.
-            row.passThrough = !input.unused &&
-                              InPassThrough(registered->descriptor.passThrough, pin.key, inputSide);
+            row.passThrough = InPassThrough(registered->descriptor.passThrough, pin.key, inputSide);
             row.inactive = presentation.inactive;
             row.toolTip = Move(presentation.toolTip);
             row.name = Move(name);

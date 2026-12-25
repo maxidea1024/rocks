@@ -95,7 +95,8 @@ MaterialUsedNodes::MaterialUsedNodes(const nodegraph::GraphReadView& view,
                                      Allocator& allocator) noexcept
     : view_(view), graphs_(view.Document().graphs.View()), catalog_(catalog),
       names_(view.Registry().Names()), allocator_(allocator), starts_(allocator), uses_(allocator),
-      pending_(allocator), usage_(FindUsedName(names_, material::MaterialRerouteUsageNodeTypeName)),
+      pending_(allocator), passed_(allocator),
+      usage_(FindUsedName(names_, material::MaterialRerouteUsageNodeTypeName)),
       switches_{.quality = FindUsedName(names_, UsedQualitySwitchType),
                 .tier = FindUsedName(names_, UsedTierSwitchType),
                 .parameter = FindUsedName(names_, UsedSwitchParameterType),
@@ -107,6 +108,7 @@ MaterialUsedNodes::MaterialUsedNodes(const nodegraph::GraphReadView& view,
 
 Result<void> MaterialUsedNodes::Walk(const MaterialGraphChoice& choice) noexcept {
     choice_ = choice;
+    followsPins_ = !(choice == MaterialGraphChoice{});
     usize count = 0;
     for (const nodegraph::Graph& graph : graphs_) {
         if (auto pushed = starts_.TryPushBack(count); !pushed) {
@@ -133,9 +135,9 @@ Result<void> MaterialUsedNodes::Walk(const MaterialGraphChoice& choice) noexcept
     }
 
     while (!pending_.IsEmpty()) {
-        const auto place = pending_.TryPopBack();
+        const auto reached = pending_.TryPopBack();
         const Result<void> visited =
-            place ? Visit(place.Value()) : Result<void>::Failure(place.Error());
+            reached ? Visit(reached.Value()) : Result<void>::Failure(reached.Error());
         if (!visited) {
             return Result<void>::Failure(visited.Error());
         }
@@ -163,18 +165,18 @@ bool MaterialUsedNodes::IsInner(usize graph) const noexcept {
     return graphs_[graph].role == nodegraph::GraphRole::Collapsed;
 }
 
-Optional<MaterialNodePlace> MaterialUsedNodes::FindIn(usize graph, Guid id) const noexcept {
+Optional<MaterialNodeIndex> MaterialUsedNodes::FindIn(usize graph, Guid id) const noexcept {
     const nodegraph::GraphNode* node = view_.FindNode(graphs_[graph], id);
     if (node == nullptr) {
         return {};
     }
 
-    return MaterialNodePlace{graph, static_cast<usize>(node - graphs_[graph].nodes.View().Data())};
+    return MaterialNodeIndex{graph, static_cast<usize>(node - graphs_[graph].nodes.View().Data())};
 }
 
-Optional<MaterialNodePlace> MaterialUsedNodes::FindAnywhere(Guid id) const noexcept {
+Optional<MaterialNodeIndex> MaterialUsedNodes::FindAnywhere(Guid id) const noexcept {
     for (usize graph = 0; graph < graphs_.Size(); ++graph) {
-        if (const Optional<MaterialNodePlace> found = FindIn(graph, id)) {
+        if (const Optional<MaterialNodeIndex> found = FindIn(graph, id)) {
             return found;
         }
     }
@@ -182,13 +184,13 @@ Optional<MaterialNodePlace> MaterialUsedNodes::FindAnywhere(Guid id) const noexc
     return {};
 }
 
-Optional<MaterialNodePlace> MaterialUsedNodes::OwnerOf(usize graph) const noexcept {
+Optional<MaterialNodeIndex> MaterialUsedNodes::OwnerOf(usize graph) const noexcept {
     for (usize parent = 0; parent < graphs_.Size(); ++parent) {
         if (parent == graph) {
             continue;
         }
 
-        if (const Optional<MaterialNodePlace> found = FindIn(parent, graphs_[graph].ownerNode)) {
+        if (const Optional<MaterialNodeIndex> found = FindIn(parent, graphs_[graph].ownerNode)) {
             return found;
         }
     }
@@ -197,11 +199,11 @@ Optional<MaterialNodePlace> MaterialUsedNodes::OwnerOf(usize graph) const noexce
 }
 
 const nodegraph::GraphNode&
-MaterialUsedNodes::NodeAt(const MaterialNodePlace& place) const noexcept {
+MaterialUsedNodes::NodeAt(const MaterialNodeIndex& place) const noexcept {
     return graphs_[place.graph].nodes[place.node];
 }
 
-Optional<MaterialNodePlace> MaterialUsedNodes::SourceOf(const MaterialNodePlace& place,
+Optional<MaterialNodeIndex> MaterialUsedNodes::SourceOf(const MaterialNodeIndex& place,
                                                         Name pin) const noexcept {
     for (const nodegraph::GraphEdge& edge :
          view_.EdgesInto(graphs_[place.graph], NodeAt(place).id)) {
@@ -213,7 +215,7 @@ Optional<MaterialNodePlace> MaterialUsedNodes::SourceOf(const MaterialNodePlace&
     return {};
 }
 
-bool MaterialUsedNodes::IsWired(const MaterialNodePlace& place, Name pin) const noexcept {
+bool MaterialUsedNodes::IsWired(const MaterialNodeIndex& place, Name pin) const noexcept {
     for (const nodegraph::GraphEdge& edge :
          view_.EdgesInto(graphs_[place.graph], NodeAt(place).id)) {
         if (IsSameName(edge.toPin, pin)) {
@@ -224,21 +226,37 @@ bool MaterialUsedNodes::IsWired(const MaterialNodePlace& place, Name pin) const 
     return false;
 }
 
-Result<void> MaterialUsedNodes::Reach(const MaterialNodePlace& place) noexcept {
+Result<void> MaterialUsedNodes::Reach(const MaterialNodeIndex& place, Name pin) noexcept {
     MaterialNodeUse& use = uses_[starts_[place.graph] + place.node];
-    if (use == MaterialNodeUse::Used) {
+    const bool isNew = use != MaterialNodeUse::Used;
+    if (isNew) {
+        use = MaterialNodeUse::Used;
+        KeepOwners(place.graph);
+    }
+
+    const nodegraph::NodeTypeRegistry& registry = view_.Registry();
+    const Name type = NodeAt(place).type;
+    const bool isPassage = registry.IsCollapsed(type) || registry.IsBoundary(type);
+    const ReachedPin reached{.place = place, .pin = followsPins_ && isPassage ? pin : Name()};
+    if (reached.pin.IsNone()) {
+        return isNew ? pending_.TryPushBack(reached) : Result<void>::Success();
+    }
+
+    if (passed_.Contains(reached)) {
         return Result<void>::Success();
     }
 
-    use = MaterialNodeUse::Used;
-    KeepOwners(place.graph);
-    return pending_.TryPushBack(place);
+    if (auto noted = passed_.TryPushBack(reached); !noted) {
+        return noted;
+    }
+
+    return pending_.TryPushBack(reached);
 }
 
 // graph를 가진 접은 노드를 바깥까지 남긴다.
 void MaterialUsedNodes::KeepOwners(usize graph) noexcept {
     while (IsInner(graph)) {
-        const Optional<MaterialNodePlace> owner = OwnerOf(graph);
+        const Optional<MaterialNodeIndex> owner = OwnerOf(graph);
         // 이미 남기기로 했으면 그 바깥도 남겨 두었다.
         if (!owner || UseOf(*owner) != MaterialNodeUse::Unused) {
             return;
@@ -250,7 +268,7 @@ void MaterialUsedNodes::KeepOwners(usize graph) noexcept {
 }
 
 // place에서 따라갈 입력에 이어진 노드로 간다.
-Result<void> MaterialUsedNodes::ReachInputs(const MaterialNodePlace& place) noexcept {
+Result<void> MaterialUsedNodes::ReachInputs(const MaterialNodeIndex& place, Name only) noexcept {
     const Result<FollowedPins> pins = PinsToFollow(place);
     if (!pins) {
         return Result<void>::Failure(pins.Error());
@@ -258,18 +276,22 @@ Result<void> MaterialUsedNodes::ReachInputs(const MaterialNodePlace& place) noex
 
     for (const nodegraph::GraphEdge& edge :
          view_.EdgesInto(graphs_[place.graph], NodeAt(place).id)) {
+        if (!only.IsNone() && !(edge.toPin == only)) {
+            continue;
+        }
+
         const FollowedPins& followed = pins.Value();
         if (!followed.all && !IsSameName(edge.toPin, followed.chosen) &&
             !IsSameName(edge.toPin, followed.with)) {
             continue;
         }
 
-        const Optional<MaterialNodePlace> from = FindIn(place.graph, edge.fromNode);
+        const Optional<MaterialNodeIndex> from = FindIn(place.graph, edge.fromNode);
         if (!from) {
             continue;
         }
 
-        if (auto reached = Reach(*from); !reached) {
+        if (auto reached = Reach(*from, edge.fromPin); !reached) {
             return reached;
         }
     }
@@ -277,8 +299,8 @@ Result<void> MaterialUsedNodes::ReachInputs(const MaterialNodePlace& place) noex
     return Result<void>::Success();
 }
 
-// 접은 노드의 출력은 안쪽 Graph.Output에서 온다.
-Result<void> MaterialUsedNodes::ReachInner(Guid owner) noexcept {
+// 접은 노드의 출력 pin은 안쪽 Graph.Output의 같은 이름 입력에서 온다.
+Result<void> MaterialUsedNodes::ReachInner(Guid owner, Name pin) noexcept {
     for (usize graph = 0; graph < graphs_.Size(); ++graph) {
         if (!IsInner(graph) || !(graphs_[graph].ownerNode == owner)) {
             continue;
@@ -289,7 +311,7 @@ Result<void> MaterialUsedNodes::ReachInner(Guid owner) noexcept {
                 continue;
             }
 
-            if (auto reached = Reach({graph, node}); !reached) {
+            if (auto reached = Reach({graph, node}, pin); !reached) {
                 return reached;
             }
         }
@@ -298,38 +320,39 @@ Result<void> MaterialUsedNodes::ReachInner(Guid owner) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> MaterialUsedNodes::Visit(const MaterialNodePlace& place) noexcept {
+Result<void> MaterialUsedNodes::Visit(const ReachedPin& reached) noexcept {
+    const MaterialNodeIndex& place = reached.place;
     const nodegraph::GraphNode& node = NodeAt(place);
     const nodegraph::NodeTypeRegistry& registry = view_.Registry();
     if (registry.IsCollapsed(node.type)) {
         // 바깥 입력은 안쪽 Graph.Input에 닿을 때 간다.
-        return ReachInner(node.id);
+        return ReachInner(node.id, reached.pin);
     }
 
     if (registry.IsGraphInput(node.type)) {
-        const Optional<MaterialNodePlace> owner = OwnerOf(place.graph);
-        return owner ? ReachInputs(*owner) : Result<void>::Success();
+        const Optional<MaterialNodeIndex> owner = OwnerOf(place.graph);
+        return owner ? ReachInputs(*owner, reached.pin) : Result<void>::Success();
     }
 
     if (IsSameName(node.type, usage_)) {
-        const Result<Optional<MaterialNodePlace>> declaration = DeclarationOf(node);
+        const Result<Optional<MaterialNodeIndex>> declaration = DeclarationOf(node);
         if (!declaration) {
             return Result<void>::Failure(declaration.Error());
         }
 
         if (declaration.Value()) {
-            if (auto reached = Reach(*declaration.Value()); !reached) {
-                return reached;
+            if (auto declared = Reach(*declaration.Value()); !declared) {
+                return declared;
             }
         }
     }
 
-    return ReachInputs(place);
+    return ReachInputs(place, reached.pin);
 }
 
-Result<Optional<MaterialNodePlace>>
+Result<Optional<MaterialNodeIndex>>
 MaterialUsedNodes::DeclarationOf(const nodegraph::GraphNode& usage) const noexcept {
-    using Out = Result<Optional<MaterialNodePlace>>;
+    using Out = Result<Optional<MaterialNodeIndex>>;
     auto reader = nodegraph::NodePropertyReader::Open(
         allocator_, usage.properties.bytes.View(),
         GeneratedType<material::NamedRerouteUsageProperties>::Schema());
@@ -340,7 +363,7 @@ MaterialUsedNodes::DeclarationOf(const nodegraph::GraphNode& usage) const noexce
                        : Out::Failure(declaration.Error());
 }
 
-MaterialUsedNodes::FollowedPins MaterialUsedNodes::ChosenOrDefault(const MaterialNodePlace& place,
+MaterialUsedNodes::FollowedPins MaterialUsedNodes::ChosenOrDefault(const MaterialNodeIndex& place,
                                                                    StringView pin) const noexcept {
     const Name chosen = FindUsedName(names_, pin);
     return {.all = false,
@@ -349,7 +372,7 @@ MaterialUsedNodes::FollowedPins MaterialUsedNodes::ChosenOrDefault(const Materia
 }
 
 Result<MaterialUsedNodes::FollowedPins>
-MaterialUsedNodes::PinsToFollow(const MaterialNodePlace& place) const noexcept {
+MaterialUsedNodes::PinsToFollow(const MaterialNodeIndex& place) const noexcept {
     using Out = Result<FollowedPins>;
     const nodegraph::GraphNode& node = NodeAt(place);
     if (IsSameName(node.type, switches_.quality)) {
@@ -407,7 +430,7 @@ Result<bool> MaterialUsedNodes::ReadBool(const nodegraph::GraphNode& node,
 }
 
 Result<Optional<bool>>
-MaterialUsedNodes::StaticSwitchValue(const MaterialNodePlace& place) const noexcept {
+MaterialUsedNodes::StaticSwitchValue(const MaterialNodeIndex& place) const noexcept {
     using Out = Result<Optional<bool>>;
     const auto read = [this](const nodegraph::GraphNode& node, StringView field) noexcept {
         const Result<bool> value = ReadBool(node, field);
@@ -420,9 +443,9 @@ MaterialUsedNodes::StaticSwitchValue(const MaterialNodePlace& place) const noexc
     }
 
     // 재경유를 거슬러 간다. 고리가 있어도 노드 수만큼만 간다.
-    MaterialNodePlace at = place;
+    MaterialNodeIndex at = place;
     for (usize step = 0; step < uses_.Size(); ++step) {
-        const Optional<MaterialNodePlace> source = SourceOf(at, pin);
+        const Optional<MaterialNodeIndex> source = SourceOf(at, pin);
         if (!source) {
             return Out::Success({});
         }
@@ -446,7 +469,7 @@ MaterialUsedNodes::StaticSwitchValue(const MaterialNodePlace& place) const noexc
             return Out::Success({});
         }
 
-        const Result<Optional<MaterialNodePlace>> declaration = DeclarationOf(node);
+        const Result<Optional<MaterialNodeIndex>> declaration = DeclarationOf(node);
         if (!declaration || !declaration.Value()) {
             return declaration ? Out::Success({}) : Out::Failure(declaration.Error());
         }

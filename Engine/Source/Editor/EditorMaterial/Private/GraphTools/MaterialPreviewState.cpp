@@ -117,6 +117,8 @@ void MaterialPreviewState::Update() noexcept {
         Log::Warning(LogEditorMaterial,
                      "The material nodes unused in the preview state could not be found ({Error})",
                      ErrorCodeName(refreshed.Error()));
+        // 앞에 고른 조건의 그림을 남기지 않는다.
+        (void)canvas->SetUnusedNodes({});
     }
 }
 

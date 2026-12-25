@@ -68,7 +68,7 @@ Result<usize> BuildMaterialCleanUp(const nodegraph::GraphReadView& view,
     for (usize graph = 0; graph < graphs.Size(); ++graph) {
         // 접은 노드가 지워지면 그 안도 함께 지워진다.
         if (used.IsInner(graph)) {
-            const Optional<MaterialNodePlace> owner = used.OwnerOf(graph);
+            const Optional<MaterialNodeIndex> owner = used.OwnerOf(graph);
             if (!owner || used.UseOf(*owner) == MaterialNodeUse::Unused) {
                 continue;
             }
