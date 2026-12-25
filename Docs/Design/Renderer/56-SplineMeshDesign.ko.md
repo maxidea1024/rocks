@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 56. 스플라인 메시 설계(2026-12-26, 개정 750)
+## 56. 스플라인 메시 설계(2026-12-26, 개정 751)
 
 `SplineMeshComponent`([엔진 런타임 46장](../EngineRuntime/46-SplineMesh.ko.md))를 그린다. 지형 세션이 설계하고 구현한다. 휘는 식은 46.3절이 정하고 이 장은 옮긴다. CM6b4는 정점 셰이더로 그리는 길 전부, CM6b5는 Polyte 메시다.
 
@@ -94,7 +94,59 @@
 
 ### 56.10 Polyte(CM6b5)
 
-cluster와 page를 바꾸지 않는다. culling은 cluster 구를 단면으로 옮긴 상자로 재고, 배율은 `polyteClusterBoundsScale`을 곱한다(UE `SplineMeshCommon.ush`의 cluster 경계와 같다). rasterizer와 셰이딩의 정점 가져오기가 `SplineMeshDeform.rsh`를 부른다. 세부는 CM6b5를 시작할 때 이 절에 더한다.
+cluster와 page를 바꾸지 않는다. 정점을 읽은 뒤 휘고, culling이 보는 구와 상자를 휜 것으로 바꾼다. 후보, 목록, 그림자, 셰이딩 타일은 정적 메시와 같다.
+
+#### 56.10.1 값
+
+GPU 배치(56.3절)에 행 하나를 더해 값 하나가 float4 9개, 이전 값까지 18개다.
+
+| 행 | x | y | z | w |
+|---|---|---|---|---|
+| 8 | `polyteMaxStretch` | `polyteErrorScale` | `polyteBulge` | 0 |
+
+- **`polyteMaxStretch`(L).** 메시 안의 두 점 사이 거리가 휜 뒤 늘어나는 배율의 상한이다. 메시 상자를 진행 축으로 64구간으로 나누고, 구간마다 단면 상자의 네 귀퉁이에서 미분의 크기를 잰다. 미분은 단면 안의 자리에 대해 1차식이고 크기는 볼록하므로 귀퉁이의 값이 그 단면의 최댓값이다. 구간 사이의 몫으로 1/16을 더한다. 미분의 크기는 JᵀJ의 행 합(Gershgorin)으로 위에서 막는다. 단면의 방향이 튀는 곡선(접선이 위 방향과 나란한 자리)은 값이 아주 커지고 10⁶에서 멈춘다.
+- **`polyteErrorScale`.** 메시 오차(cm)를 화면에 옮기는 배율이다. UE와 같다: 진행 축은 (곡선 길이 + 비틀림 × 단면 반지름) ÷ 메시 길이, 단면 두 축은 양 끝 배율의 평균이고, 셋 가운데 가장 작은 것이다.
+- **`polyteBulge`(cm).** 상자 표본 사이로 곡선이 부푸는 양을 정하는 2차 미분(비율에 대한)의 상한이다. 같은 64구간의 귀퉁이에서 2차 차분으로 재고 1/16을 더한다.
+
+`WorldIntegration`의 `SplineMeshPolyteValues(curve, desc)`가 추가와 곡선 갱신 때 계산한다. 메시에 Polyte 데이터가 없으면 부르지 않고 기본값(1, 1, 0)을 둔다. 곡선을 매 프레임 바꾸는 보통 메시가 이 값을 치르지 않게 하는 것이다(UE `r.SplineMesh.SkipUpdatingMeshDeformScaleForNonNaniteMeshes`와 같은 까닭).
+
+#### 56.10.2 LOD 구
+
+구의 중심은 휜 자리로 옮기고 반지름에는 L을 곱한다. 오차에는 `polyteErrorScale`을, 하드웨어 래스터를 고르는 모서리 길이에는 L을 곱한다.
+
+**틈이 없다.** Polyte는 부모의 구가 자식의 구를 감싸고 오차가 줄지 않는 것에 기댄다(Polyte 5.3절). 휘는 함수 f가 거리를 L배 넘게 늘리지 않으면, 부모 (a, R)이 자식 (b, r)을 감쌀 때 |f(a) − f(b)| ≤ L·|a − b| ≤ L·(R − r)이다. 따라서 (f(a), L·R)도 (f(b), L·r)을 감싼다. 같은 묶음의 cluster는 구가 같으므로 옮긴 구도 같은 값이다. UE는 중심의 배율과 평균 배율을 쓰며, 이 포함 관계가 깨져 cluster가 겹치거나 빠질 수 있다고 소스에 적어 두었다(`NaniteClusterCulling.usf:143–147`).
+
+소프트웨어 래스터의 삼각형은 64픽셀을 넘지 않아야 한다(PYD21). 모서리 배율로 L을 쓰므로 늘어난 삼각형도 이 한계를 지킨다. 값이 아주 큰 곡선은 가장 자세한 cluster를 하드웨어로 그린다. 느리지만 틀리지 않는다.
+
+#### 56.10.3 상자
+
+노드와 cluster의 상자는 진행 축으로 고르게 나눈 단면 여덟 개를 휘어 감싼다(UE와 같은 수). 그 뒤 축마다 `polyteBulge × 간격² ÷ 8`을 더한다. 간격은 이웃한 두 단면의 곡선 비율 차이다. 표본 사이의 점은 두 표본을 이은 선분에서 이 값보다 멀지 않으므로 상자가 메시를 감싼다. 작은 cluster에서는 0에 가깝다. 마지막으로 반 크기에 `polyteClusterBoundsScale`을 곱한다.
+
+Main의 가림 시험은 이전 값으로 휜 상자를 이전 화면에 놓는다. 인스턴스 단계는 GPU Scene 행의 휜 상자를 그대로 쓴다.
+
+#### 56.10.4 정점
+
+page에서 위치를 읽는 곳은 모두 `Polyte/PolyteDeform.rsh`의 `DeformPolytePosition(row, local, previous)`를 거친다. 스플라인이 아닌 행은 값을 그대로 돌려준다.
+
+| 곳 | 값 |
+|---|---|
+| 소프트웨어·하드웨어 래스터, 그림자와 목록의 고정 기능 칸, Overdraw | 지금 |
+| 머티리얼 래스터와 셰이딩의 정점(`MeshPassPolyteCorner.rsh`, `STATIC_MESH_POLYTE`) | 지금과 이전, 법선과 tangent |
+| 깊이와 velocity 내보내기 | 지금과 이전 |
+
+- 두 래스터는 같은 함수를 부르고 `precise`를 이어받으므로 이웃 cluster의 같은 정점은 같은 clip 값이다.
+- 앞뒤는 행의 음수 배율과 곡선 시작 자리의 거울상 가운데 하나만 참일 때 뒤집는다(56.5절).
+- tangent를 저장하지 않은 삼각형은 휘기 전의 위치와 UV로 tangent를 만들고 휜다. 정적 메시 경로와 같은 결과다.
+- 속도의 이전 위치는 이전 값으로 휜다. UE는 하지 않는다(`NaniteVertexDeformation.ush:165`).
+
+Polyte의 파라미터 묶음 가운데 위 셰이더의 것에 `polyteInstanceCustomData`(InstanceCustomData)를 더한다. 메시 pass는 이미 가진 `instanceCustomData`를 쓴다.
+
+#### 56.10.5 소비자와 기준 구현
+
+- `IsPolyteKind`가 `SplineMesh`를 받는다. `PolyteFallbackReason::NotStaticMesh`는 skinned 메시에만 남는다. 머티리얼 셰이더는 `Polyte` 입력의 것이라 `SplineMesh` 입력이 없어도 그린다.
+- Radia 카드에는 넣지 않는다(MRD51).
+- 그림자 캐시는 `ShapeFrame`으로 다시 그린다. page 서명은 정적 메시와 같다.
+- CPU 기준 구현(`PolyteCullReference`, `PolyteRasterReference`)이 같은 식을 double로 계산한다. 휘는 식은 Renderer의 `SplineMeshReference.h`에 두고 셰이더, `SplineMeshCurve`와 대조한다.
 
 ### 56.11 단계, 결정, 시험
 
@@ -110,6 +162,9 @@ cluster와 page를 바꾸지 않는다. culling은 cluster 구를 단면으로 �
 | MRD50 | 앞뒤는 `range`의 부호도 본다 | UE는 배율만 본다. 메시 구간을 뒤집은 조각의 앞면이 사라진다(ERD242와 같은 까닭) |
 | MRD51 | 거리장, Radia, VCT에 넣지 않는다 | 곧은 메시의 값은 틀린 자리에 빛을 막는다. 휜 거리장은 조각마다 새로 구워야 한다 |
 | MRD52 | 레벨은 id로, prefab은 타입으로 사용 대상을 유도한다 | 레벨 전체에 걸면 셰이더 수가 두 배가 된다. prefab 형식을 바꾸지 않고 빠짐없이 잡는다 |
+| MRD53 | LOD 구의 배율은 평균이 아니라 휘는 함수의 거리 배율 상한이다 | 56.10.2절. 포함 관계가 남아 틈과 겹침이 생기지 않는다. 많이 휜 곡선은 UE보다 자세한 cluster를 고른다 |
+| MRD54 | 상자 표본 사이의 부푼 몫을 2차 미분의 상한으로 더한다 | UE는 표본만 감싸고 모자라면 사용자가 배율을 올린다. 화면 가장자리에서 조각이 사라지는 일을 값 조정에 맡기지 않는다 |
+| MRD55 | 스플라인 분기를 셰이더 판으로 나누지 않는다 | 판을 나누면 래스터와 culling 셰이더가 두 배가 되고 목록도 나뉜다. 분기 비용은 RSI4에서 재고, 크면 그때 나눈다 |
 
 시험:
 1. RenderData와 RenderScene: 추가, 갱신, 순서, 위반(종류, 유한하지 않은 값), 휜 상자, 이전 값이 다음 프레임에 맞음, 자르는 방향의 넷 조합, 할당 실패.
@@ -121,3 +176,6 @@ cluster와 page를 바꾸지 않는다. culling은 cluster 구를 단면으로 �
 7. 컴포넌트: 렌더 상태, 제자리 갱신, 메시 바꿈은 다시 만듦, 거부된 packet, 앞 프리미티브.
 8. 사용 대상: 레벨 태그, 메시를 거친 머티리얼, 인스턴스, 관계없는 머티리얼, prefab.
 9. Sandbox 장면 `SM`: GPU로 휜 메시와 CPU로 휘어 구운 정적 메시의 색, 깊이, 속도, 그림자가 같다. 축 셋, roll, 거울상, 뒤집힌 구간, 제자리 갱신.
+10. Polyte 값: 무작위 곡선과 점 쌍에서 늘어난 거리가 L을 넘지 않음, 무작위 부모와 자식 구의 포함 관계, 휜 상자가 상자 안 무작위 점을 모두 감쌈, 곧은 곡선에서 L이 배율과 같음, 방향이 튀는 곡선의 한계, 유한함.
+11. Polyte culling: 기준 구현이 고른 cluster가 단면마다 한 겹임(틈과 겹침 없음), 이전 값의 가림 시험, 하드웨어로 가는 조건, 스플라인과 정적 메시가 섞인 후보.
+12. Polyte GPU 자기 시험(culling, 래스터)에 휜 행을 더해 기준 구현과 대조한다. 장면 `SM`에 Polyte run을 더해 대체 메시로 그린 그림과 대조한다.
