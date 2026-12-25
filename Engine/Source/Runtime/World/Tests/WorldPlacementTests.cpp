@@ -663,7 +663,24 @@ TEST(WorldPlacement_MovedByServerFollowsTheRoot) {
     CHECK(!held(root) && held(second));
     setRoot(actor, root);
     CHECK(held(root) && !held(second));
-    setRoot(local, fixture.Add(local, At(1.0, 0.0, 0.0)));
+    // 루트가 바뀌면 옛 루트와 새 루트에 붙은 것도 다시 읽는다.
+    const ObjectHandle rider = fixture.Spawn();
+    const ObjectHandle other = fixture.Spawn();
+    const ObjectHandle next = fixture.Add(local, At(1.0, 0.0, 0.0));
+    REQUIRE(world.TrackActorTransform(rider, ActorTransformTracking::Own));
+    REQUIRE(world.TrackActorTransform(other, ActorTransformTracking::Own));
+    const auto attach = [&](ObjectHandle child, ObjectHandle parent) noexcept {
+        CHECK(fixture.On(fixture.Root(child), [&](SceneComponent& scene) noexcept {
+            CHECK(scene.AttachTo(parent, AttachmentRules::KeepRelativeTransform()));
+        }));
+    };
+    attach(rider, fixture.Root(local));
+    attach(other, next);
+    Array<MovedActor> marked(fixture.system);
+    REQUIRE(world.TakeMovedActors(marked));
+    setRoot(local, next);
+    REQUIRE(world.TakeMovedActors(marked));
+    CHECK(marked.Size() == 2);
     REQUIRE(world.TakeRerootedActors(rerooted));
     CHECK(rerooted.Size() == 1 && rerooted[0] == actor);
     REQUIRE(world.TakeRerootedActors(rerooted));
@@ -960,8 +977,10 @@ TEST(WorldPlacement_EngineRepairsAreNotLocalMoves) {
     CHECK(fixture.ParentOf(root).IsNull());
     CHECK(NearVector(fixture.LocationOf(actor), Vec3d(101.0, 0.0, 0.0)));
     CHECK(log.Count() == before);
-    // 없어지는 Actor의 루트가 비는 것은 다시 놓을 일이 아니다.
+    // 붙은 곳이 없어져 떼인 것도 다시 써야 한다.
     REQUIRE(world.TakeRerootedActors(rerooted));
+    CHECK(rerooted.Size() == 1 && rerooted[0] == actor);
+    // 없어지는 Actor의 루트가 비는 것은 다시 놓을 일이 아니다.
     CHECK(world.DestroyActor(actor));
     REQUIRE(fixture.Frames(1));
     REQUIRE(world.TakeRerootedActors(rerooted));

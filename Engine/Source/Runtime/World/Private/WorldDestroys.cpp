@@ -115,6 +115,11 @@ void World::RehomeChildren(ObjectHandle component, ObjectHandle actor) noexcept 
 
                 return mine;
             });
+        // 받은 Actor면 받은 배치를 다시 써야 한다.
+        if (left && left.Value() && RootOf(owner.Value()) == child) {
+            NoteRerooted(owner.Value());
+        }
+
         index = left && left.Value() ? 0 : index + 1;
     }
 }

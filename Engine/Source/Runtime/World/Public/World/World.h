@@ -3690,6 +3690,8 @@ private:
     ObjectHandle RootOf(ObjectHandle actor) noexcept;
     // 루트가 previous에서 root로 바뀌었다. 추적과 서버가 옮기는 상태를 새 루트로 옮긴다.
     void OnActorRootChanged(ObjectHandle actor, ObjectHandle previous, ObjectHandle root) noexcept;
+    // component에 붙은 다른 Actor를 움직인 것으로 적는다. 붙은 곳의 뜻이 바뀌었다.
+    void MarkAttachedActorsMoved(ObjectHandle component) noexcept;
     // 받은 Actor의 루트가 받은 배치를 잃었다. TakeRerootedActors가 꺼낸다.
     void NoteRerooted(ObjectHandle actor) noexcept;
     // 서버가 위치를 정하는 Actor를 이쪽 코드가 옮겼다. 타입마다 한 번 경고한다.

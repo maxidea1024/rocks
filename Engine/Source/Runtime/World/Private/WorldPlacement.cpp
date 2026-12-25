@@ -214,6 +214,8 @@ void World::OnActorRootChanged(ObjectHandle actor, ObjectHandle previous,
     const bool moved = record->movedByServer;
     NoteRerooted(actor);
     MarkActorMoved(actor, false);
+    MarkAttachedActorsMoved(previous);
+    MarkAttachedActorsMoved(root);
     // 아래는 게임 코드를 부를 수 있다. record를 더 읽지 않는다. 그 코드가 루트를 또 바꾸면 그
     // 호출이 새 루트를 세우고 이 root를 푼다. 그래서 새 것을 먼저 세우고, 앞의 것은 다시 루트가
     // 되지 않았을 때만 푼다.
@@ -227,6 +229,17 @@ void World::OnActorRootChanged(ObjectHandle actor, ObjectHandle previous,
             scene.SetMovedByServer(false);
         });
     }
+}
+
+void World::MarkAttachedActorsMoved(ObjectHandle component) noexcept {
+    const ObjectHandle owner = GetOwningActor(component);
+    (void)With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {
+        for (const ObjectHandle child : scene.Children()) {
+            if (const ObjectHandle other = GetOwningActor(child); other != owner) {
+                MarkActorMoved(other, false);
+            }
+        }
+    });
 }
 
 void World::NoteRerooted(ObjectHandle actor) noexcept {
