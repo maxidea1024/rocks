@@ -2322,7 +2322,10 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
         }
 
         if (auto begun = splash::StartupProgress::Begin(allocator, startupDesc)) {
-            if (auto source = begun.Value().MakeSplashSource(allocator, textContext)) {
+            // 상태 소스는 SplashScreen::Show가 넘겨받아 해제한다. 띄우지 않으면 만들지 않는다.
+            if (progressOnly) {
+                desc.source = {};
+            } else if (auto source = begun.Value().MakeSplashSource(allocator, textContext)) {
                 desc.source = source.Value();
             } else {
                 Log::Warning(LogSandboxHost, "The splash screen shows no startup progress: {Error}",
