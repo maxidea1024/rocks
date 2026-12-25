@@ -47,7 +47,8 @@ struct PeerWorld final : public NetSessionClientHandler {
         return read ? NetFrameOutcome::Accepted : NetFrameOutcome::Rejected;
     }
 
-    ClientWorld client;
+    // 서버가 엔진이다.
+    ClientWorld client{true, {}, WorldTypes::Engine};
 };
 
 NetStatBlock& ServerStats(Table& table) noexcept {

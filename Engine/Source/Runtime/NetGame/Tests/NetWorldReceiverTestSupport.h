@@ -19,8 +19,8 @@ int32 ScoreOf(World& world, ObjectHandle actor) noexcept;
 // 권한이 없는 World 하나와 그 받는 쪽이다. 복제가 쓰는 메모리는 ServerWorld와 함께 실패한다.
 struct ClientWorld {
     // subsystems는 World가 끝날 때까지 있어야 한다.
-    explicit ClientWorld(bool playing = true,
-                         Span<const WorldSubsystemType> subsystems = {}) noexcept;
+    explicit ClientWorld(bool playing = true, Span<const WorldSubsystemType> subsystems = {},
+                         WorldTypes set = WorldTypes::Fixtures) noexcept;
     ~ClientWorld();
 
     // 받기를 새로 연다. 아직 받은 것이 없을 때 부른다.
@@ -54,6 +54,7 @@ struct ClientWorld {
     rocks::test::NFailAllocator objects{allocator};
     TypeRegistry types;
     ModuleRegistration modules;
+    WorldTypeSet typeSet;
     NamePool names{allocator};
     UniquePtr<World> world;
     UniquePtr<NetWorldReceiver> receiver;

@@ -1,6 +1,8 @@
 #include "NetWorldReplicationTestSupport.h"
+#include "NetGameTestSupport.h"
 
 #include <Core/Move.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <NetGame/NetGame.module.generated.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetTransport/NetPacketWriter.h>
@@ -42,13 +44,39 @@ Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
     return Result<void>::Success();
 }
 
+WorldTypeSet::WorldTypeSet(TypeRegistry& types, ModuleRegistration& modules, Allocator& allocator,
+                           WorldTypes set) noexcept
+    : modules_(modules), registrations_(types, allocator) {
+    if (set == WorldTypes::Fixtures) {
+        REQUIRE(RegisterWorldTypes(modules));
+        REQUIRE(generated::NetGame::RegisterModuleTypes(modules));
+        REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(modules));
+        return;
+    }
+
+    // Engine::Initialize와 같은 차례다.
+    ModuleLoader& loader = rocks::test::ProcessModules();
+    REQUIRE(loader.AttachTypeRegistrar(registrations_).IsOk());
+    attached_ = true;
+    REQUIRE(loader.StartEngineGroup().IsOk());
+    REQUIRE(net_game::RegisterTestModules(modules));
+    REQUIRE(net_game::RegisterTestTypes(types));
+}
+
+WorldTypeSet::~WorldTypeSet() {
+    CHECK(modules_.Unregister());
+    if (attached_) {
+        ModuleLoader& loader = rocks::test::ProcessModules();
+        loader.DetachTypeRegistrar(registrations_);
+        loader.ShutdownEngineGroup();
+    }
+}
+
 ServerWorld::ServerWorld(const NetServerReplicationDesc& options, bool open,
-                         Span<const WorldSubsystemType> subsystems) noexcept
-    : types(allocator), modules(types, allocator), desc(options) {
+                         Span<const WorldSubsystemType> subsystems, WorldTypes set) noexcept
+    : types(allocator), modules(types, allocator), typeSet(types, modules, allocator, set),
+      desc(options) {
     REQUIRE(TryRegisterNetReplicationStats());
-    REQUIRE(RegisterWorldTypes(modules));
-    REQUIRE(generated::NetGame::RegisterModuleTypes(modules));
-    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(modules));
     REQUIRE(names.Initialize());
     WorldDesc worldDesc;
     worldDesc.name = "Server";
@@ -74,7 +102,6 @@ ServerWorld::~ServerWorld() {
     }
 
     world.Reset();
-    CHECK(modules.Unregister());
     CHECK(names.Shutdown());
 }
 

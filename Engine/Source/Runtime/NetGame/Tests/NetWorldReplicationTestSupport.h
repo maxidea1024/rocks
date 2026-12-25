@@ -9,6 +9,7 @@
 #include <Core/Text/NamePool.h>
 #include <NetBase/NetMemory.h>
 #include <Object/ModuleRegistration.h>
+#include <Object/ModuleTypeRegistrations.h>
 #include <Object/ObjectRefs.h>
 #include <TestSupport/NFailAllocator.h>
 #include <World/World.h>
@@ -40,10 +41,33 @@ private:
     LogInstallScope installed_{logs_};
 };
 
+// 시험 World가 등록하는 타입이다. 타입 표의 번호는 등록한 타입 전부로 정해지므로, 상대와 다르면
+// 레코드를 읽지 못한다.
+enum class WorldTypes : uint8 {
+    Fixtures, // World, NetGame, WorldTestFixtures
+    Engine,   // Table의 엔진과 같다. 그 엔진과 말할 때 쓴다
+};
+
+class WorldTypeSet {
+public:
+    WorldTypeSet(TypeRegistry& types, ModuleRegistration& modules, Allocator& allocator,
+                 WorldTypes set) noexcept;
+    ~WorldTypeSet();
+
+    WorldTypeSet(const WorldTypeSet&) = delete;
+    WorldTypeSet& operator=(const WorldTypeSet&) = delete;
+
+private:
+    ModuleRegistration& modules_;
+    ModuleTypeRegistrations registrations_;
+    bool attached_ = false;
+};
+
 struct ServerWorld {
     // subsystems는 World가 끝날 때까지 있어야 한다.
     explicit ServerWorld(const NetServerReplicationDesc& desc = {}, bool open = true,
-                         Span<const WorldSubsystemType> subsystems = {}) noexcept;
+                         Span<const WorldSubsystemType> subsystems = {},
+                         WorldTypes set = WorldTypes::Fixtures) noexcept;
     ~ServerWorld();
 
     // 복제를 연다.
@@ -99,6 +123,7 @@ struct ServerWorld {
     ScopedNetAllocatorOverride netMemory{failing};
     TypeRegistry types;
     ModuleRegistration modules;
+    WorldTypeSet typeSet;
     // 클라이언트와 따로 갖는다. 이름은 글자로 건너간다.
     NamePool names{allocator};
     NetServerReplicationDesc desc;

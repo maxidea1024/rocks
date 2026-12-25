@@ -165,7 +165,8 @@ Result<void> PlacedCrate::InitSubobjectDefaults(SubobjectDefaultsContext& contex
 
         value.SetSimulatePhysics(true);
         value.SetLinearDamping(0.0f);
-        return value.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics);
+        // 기본 객체에는 World가 없어 켬만 따로 바꿀 수 없다.
+        return value.SetCollisionProfileName("PhysicsActor");
     });
 }
 

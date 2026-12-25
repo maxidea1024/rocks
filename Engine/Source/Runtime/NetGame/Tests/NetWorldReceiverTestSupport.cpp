@@ -1,14 +1,12 @@
 #include "NetWorldReceiverTestSupport.h"
 
 #include <Core/Move.h>
-#include <NetGame/NetGame.module.generated.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetTransport/NetFrameReader.h>
 #include <Object/ObjectRegistry.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 namespace rocks::net::test {
 
@@ -79,11 +77,9 @@ int32 ScoreOf(World& world, ObjectHandle actor) noexcept {
     return borrow ? borrow.Value().Get().Value()->score : -1;
 }
 
-ClientWorld::ClientWorld(bool playing, Span<const WorldSubsystemType> subsystems) noexcept
-    : types(allocator), modules(types, allocator) {
-    REQUIRE(RegisterWorldTypes(modules));
-    REQUIRE(generated::NetGame::RegisterModuleTypes(modules));
-    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(modules));
+ClientWorld::ClientWorld(bool playing, Span<const WorldSubsystemType> subsystems,
+                         WorldTypes set) noexcept
+    : types(allocator), modules(types, allocator), typeSet(types, modules, allocator, set) {
     REQUIRE(names.Initialize());
     WorldDesc desc;
     desc.name = "Client";
@@ -111,7 +107,6 @@ ClientWorld::~ClientWorld() {
     }
 
     world.Reset();
-    CHECK(modules.Unregister());
     CHECK(names.Shutdown());
 }
 

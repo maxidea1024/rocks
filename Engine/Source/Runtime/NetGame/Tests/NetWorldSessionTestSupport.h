@@ -104,7 +104,8 @@ struct SessionWorld final : public NetSessionServerHandler {
         }
     }
 
-    ServerWorld server{{}, false};
+    // 접속하는 것이 엔진이다.
+    ServerWorld server{{}, false, {}, WorldTypes::Engine};
     PeerServer* peer = nullptr;
     uint32 link = 0;
     uint32 playerId = 0;
