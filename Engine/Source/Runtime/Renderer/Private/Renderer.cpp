@@ -1935,7 +1935,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         auto drawn = AppendTranslucentBatches(
             scene, gpuScene, {}, MeshPass::Translucent, result.view.cameraLocation,
             maxInstanceIndices_, *allocator_, instanceIndices_, result.translucentBatches,
-            &instanceCandidates_, overlays);
+            &instanceCandidates_, 0, overlays);
         if (!drawn) {
             return Result<void>::Failure(drawn.Error());
         }

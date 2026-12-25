@@ -175,6 +175,8 @@ private:
         RenderMaterialVerdict verdict = RenderMaterialVerdict::Skip;
         RenderMaterialReason reason = RenderMaterialReason::NoMaterial;
         SectionMaterialChoice choice = SectionMaterialChoice::Wait;
+        // 고른 것이 하늘 머티리얼이라 그리지 않는지다.
+        bool isSky = false;
     };
 
     struct Row {

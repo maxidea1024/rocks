@@ -224,7 +224,7 @@ TEST(Renderer_TerrainEditorDisplayOverlays) {
     Array<render::InstanceBatch> batches(bench.allocator);
     REQUIRE(render::AppendTranslucentBatches(bench.scene, bench.gpu, {}, MeshPass::Translucent,
                                              Vec3d(-1000.0, 0.0, 0.0), 100, bench.allocator,
-                                             indices, batches, nullptr, source));
+                                             indices, batches, nullptr, 0, source));
     REQUIRE(batches.Size() == 6);
     CHECK(batches[0].terrainRow == 1 && batches[3].terrainRow == 0);
     for (uint32 at = 0; at < 6; at += 3) {

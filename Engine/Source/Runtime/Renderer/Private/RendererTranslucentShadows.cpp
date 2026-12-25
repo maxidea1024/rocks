@@ -238,7 +238,7 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
         auto appended = AppendTranslucentBatches(
             scene, gpuScene, Span<const uint32>(&setup.instanceRow, terrain ? 0 : 1),
             MeshPass::Translucent, sortOrigin, maxInstanceIndices_, *allocator_, instanceIndices_,
-            translucentShadows_.batches, &instanceCandidates_, terrainBatch);
+            translucentShadows_.batches, &instanceCandidates_, 0, terrainBatch);
         if (!appended) {
             return Result<void>::Failure(appended.Error());
         }

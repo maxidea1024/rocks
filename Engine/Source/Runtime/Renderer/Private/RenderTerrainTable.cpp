@@ -639,9 +639,21 @@ RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
     }
 
     const bool substituted = state.choice == SectionMaterialChoice::EngineDefault;
+    const bool isDrawn = substituted || state.choice == SectionMaterialChoice::Own;
+    const RenderMaterialId id = substituted ? materials.EngineDefault() : own;
+    const RenderMaterial* material = substituted ? engineDefault : ownMaterial;
+    // 하늘 머티리얼은 지형 표면이 될 수 없다(53.2절 FU2).
+    state.isSky = isDrawn && SkyPassNeeded(material->traits);
     MaterialState& previous = entry.choices[index];
+    if (state.isSky && !previous.isSky) {
+        Log::Error(LogRenderer,
+                   "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} "
+                   "is a sky material; terrain draws only surface materials",
+                   row, entry.generation, id.slot.index, id.slot.generation);
+    }
+
     if (state.verdict != previous.verdict || state.reason != previous.reason ||
-        state.choice != previous.choice) {
+        state.choice != previous.choice || state.isSky != previous.isSky) {
         if (state.choice == SectionMaterialChoice::MissingDefault) {
             Log::Error(LogRenderer,
                        "Render terrain {Index}:{Generation} needs the engine default material "
@@ -672,22 +684,7 @@ RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
         return pick;
     }
 
-    if (state.choice == SectionMaterialChoice::MissingDefault) {
-        return pick;
-    }
-
-    const RenderMaterialId id = substituted ? materials.EngineDefault() : own;
-    const RenderMaterial* material = substituted ? engineDefault : ownMaterial;
-    // 하늘 머티리얼은 지형 표면이 될 수 없다(53.2절 FU2).
-    if (SkyPassNeeded(material->traits)) {
-        if (FirstRejection(id)) {
-            Log::Error(
-                LogRenderer,
-                "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} "
-                "is a sky material; terrain draws only surface materials",
-                row, entry.generation, id.slot.index, id.slot.generation);
-        }
-
+    if (!isDrawn || state.isSky) {
         return pick;
     }
 
