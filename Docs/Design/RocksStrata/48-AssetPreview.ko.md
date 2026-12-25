@@ -147,7 +147,7 @@ ShaderBall 도형은 직접 만든 메시가 있어야 하므로 AP5 뒤로 둔�
 3. 미리보기 World는 `BeginPlay`하지 않는다(UE도 편집 미리보기는 같다). 움직임은 편집기가 진행한다.
 
 4. 프로필의 Sky Light Intensity는 빛에만 적용되고 배경 그림의 밝기는 0.88에 머문다. UE는 둘을 함께 바꾼다. 컴포넌트마다 머티리얼 파라미터를 바꾸는 길이 생기면 맞춘다.
-5. 조명 끌기는 놓을 때 한 번 저장하고 실행 취소 하나("Change Preview Lighting")로 되돌린다. 실행 취소는 Preview Scene Settings 탭과 Editor Preferences의 기록에 있다. UE는 끄는 동안 메모리의 프로필을 바로 고치고 디스크에는 설정을 저장할 때 쓴다.
+5. 조명 끌기는 놓을 때 한 번 저장하고 실행 취소 하나("Change Preview Lighting")로 되돌린다. 실행 취소는 Preview Scene Settings 탭과 Editor Preferences의 기록에 있다. 둘 다 닫혀 있어도 기록이 남게 모듈이 설정 편집 창구를 처음 저장할 때부터 쥔다(`PreviewProfileStore`). 저장한 값이 설정에 나타나지 않으면 Warning을 남긴다. 돌리지 않은 각은 프로필에 범위 밖의 값이 적혀 있어도 쓰지 않는다. UE는 끄는 동안 메모리의 프로필을 바로 고치고 디스크에는 설정을 저장할 때 쓴다.
 6. UE의 P(후처리 켜고 끄기)와 프로필 넘기기 키는 아직 없다. Preview Scene Settings 탭을 모든 미리보기에 놓을 때(ME6c) 함께 정한다.
 
 ### 48.10 개정 이력

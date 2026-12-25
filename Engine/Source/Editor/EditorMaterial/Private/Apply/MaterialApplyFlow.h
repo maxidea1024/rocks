@@ -103,6 +103,10 @@ public:
     // 미리보기가 보이는 스킨 메시다(정적 메시면 null). 미리보기 에셋에만 그 메시의 셰이더를 더한다.
     // 머티리얼의 용도 칸은 그대로다(12.5절 MED38).
     void SetShownOn(AssetId mesh) noexcept;
+    // 바뀐 미리보기 에셋이 아직 화면에 가지 않았는가다(AppliedEditsHold::IsUpdating).
+    bool IsUpdating() const noexcept {
+        return hold_.IsUpdating();
+    }
 
     // 적용한다. 오류가 있으면 먼저 묻는다. 적용할 것이 없으면 무동작이다.
     void Apply() noexcept;

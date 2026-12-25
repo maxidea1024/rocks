@@ -1,6 +1,7 @@
 #include "../../../Developer/ToolElements/Tests/DialogTestBench.h"
 #include "../../SettingsEditor/Tests/SettingsSectionTestSupport.h"
 #include "../Private/PreviewSettings/PreviewProfileEdits.h"
+#include "../Private/PreviewSettings/PreviewProfileStore.h"
 #include "../Private/PreviewSettings/PreviewSceneSettingsSetup.h"
 #include "PreviewTestHost.h"
 
@@ -52,6 +53,7 @@ using editor::AssetPreviewProfile;
 using editor::AssetPreviewSettings;
 using editor::EditorPreviewScene;
 using editor::PreviewProfileEdits;
+using editor::PreviewProfileStore;
 using editor::PreviewRigState;
 using editor::PreviewSceneSettings;
 using editor_viewport_test::PreviewHost;
@@ -455,6 +457,68 @@ TEST(PreviewSceneSettings_SetRig) {
     REQUIRE(again.Settings().profiles.Size() == 3);
     CHECK(again.Settings().profiles[1].skyRotation == 90.0f);
     CHECK(!again.Settings().profiles[1].showFloor);
+}
+
+// 범위 밖의 각을 적은 프로필도 같은 모습이면 쓰지 않는다. 다른 값만 바꾸면 그 각은 그대로다.
+TEST(PreviewSceneSettings_SetRigKeepsUntouchedAngles) {
+    UserFolder folder("preview-rig-range");
+    TabBench bench(
+        folder.Options(),
+        R"({"AssetPreview": {"profiles": [{"name": "A", "skyRotation": 360, "directionalLightYaw": 270}]}})");
+    REQUIRE(bench.ready);
+    PreviewProfileEdits edits(bench.rig.allocator, *bench.section);
+    PreviewRigState rig = bench.own->Rig();
+    CHECK(rig.skyRotation == 0.0 && rig.lightYaw == -90.0);
+    REQUIRE(edits.SetRig(rig));
+    CHECK(bench.History().UndoCount() == 0u);
+    rig.showFloor = false;
+    REQUIRE(edits.SetRig(rig));
+    const AssetPreviewProfile& stored = bench.rig.Settings().profiles[0];
+    CHECK(!stored.showFloor);
+    CHECK(stored.skyRotation == 360.0f && stored.directionalLightYaw == 270.0f);
+}
+
+// 설정 화면이 하나도 열려 있지 않아도 저장한 기록이 남아 나중에 연 화면에서 되돌린다. 바깥에서 바뀐
+// 뒤에도 저장되고, 더 강한 층이 가린 값은 실패로 알린다.
+TEST(PreviewSceneSettings_StoreKeepsUndo) {
+    UserFolder folder("preview-rig-store");
+    SettingsRig rig(folder.Options());
+    REQUIRE(rig.ready);
+    PreviewProfileStore store(rig.allocator);
+    PreviewRigState state = editor::PreviewRigOf(rig.Settings().profiles[0]);
+    state.skyRotation = 45.0;
+    CHECK(store.StoreRig(*rig.config, state).Error() == ErrorCode::NotReady);
+    int32 opened = 0;
+    store.Start(PreviewProfileStore::OpenHook::CreateLambda(
+        [&rig, &opened](config::ConfigContext& settings) noexcept {
+            ++opened;
+            return rig.sessions->Edit(settings, GeneratedType<AssetPreviewSettings>::Id());
+        }));
+    REQUIRE(store.StoreRig(*rig.config, state));
+    CHECK(rig.Settings().profiles[0].skyRotation == 45.0f);
+    {
+        auto screen = rig.sessions->Edit(*rig.config, GeneratedType<AssetPreviewSettings>::Id());
+        REQUIRE(screen);
+        editor::TransactionHistory& history = screen.Value()->Document().History();
+        CHECK(history.UndoCount() == 1u);
+        REQUIRE(history.Undo());
+        CHECK(rig.Settings().profiles[0].skyRotation == 0.0f);
+    }
+
+    REQUIRE(rig.ChangeOutside(ThreeProfiles));
+    state = editor::PreviewRigOf(rig.Settings().profiles[1]);
+    state.lightPitch = -15.0;
+    REQUIRE(store.StoreRig(*rig.config, state));
+    CHECK(rig.Settings().profiles[1].directionalLightPitch == -15.0f);
+    CHECK(opened == 1);
+
+    REQUIRE(rig.config->ReplaceLayerText(config::ConfigLayer::Session, OutsideTag, "Editor",
+                                         "<override>", TwoProfiles));
+    REQUIRE(rig.config->Sync());
+    state.lightPitch = -25.0;
+    CHECK(store.StoreRig(*rig.config, state).Error() == ErrorCode::IoError);
+    store.Release();
+    CHECK(store.StoreRig(*rig.config, state).Error() == ErrorCode::NotReady);
 }
 
 // 고칠 프로필이 없으면 아무것도 쓰지 않고, 쓸 층이 없으면 거절한다.

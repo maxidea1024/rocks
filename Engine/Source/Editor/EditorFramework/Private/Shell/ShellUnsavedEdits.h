@@ -92,6 +92,9 @@ public:
     // 다음 Tick이 할 일이 있는가다(셸이 유휴 대기를 줄인다).
     bool HasPendingWork() const noexcept;
 
+    // 쓴 편집본이 아직 화면에 가지 않았는가다(알리기 전, 원천의 준비, 새로 읽는 중).
+    bool IsUpdating() const noexcept;
+
     // 에셋을 고치는 도중인가다(열린 거래, 끝나지 않은 끌기). 끝나면 편집본을 쓴다.
     bool IsEditing() const noexcept;
 

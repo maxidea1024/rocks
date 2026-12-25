@@ -173,6 +173,10 @@ bool ShellUnsavedEdits::IsEditing() const noexcept {
     return started_ && host_.IsEditing();
 }
 
+bool ShellUnsavedEdits::IsUpdating() const noexcept {
+    return !refresh_.IsEmpty() || host_.IsUpdating();
+}
+
 bool ShellUnsavedEdits::HasPendingWork() const noexcept {
     if (!started_) {
         return false;

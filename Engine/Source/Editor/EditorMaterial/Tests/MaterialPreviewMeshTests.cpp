@@ -63,6 +63,7 @@ namespace {
 constexpr uint64 SlotStaticMeshId = 4201;
 constexpr uint64 SlotSkeletalMeshId = 4202;
 constexpr uint64 SlotOriginalMaterialId = 4203;
+constexpr uint64 LateSkeletalMeshId = 4204;
 constexpr usize EngineRootBytes = 1024;
 constexpr StringView EngineContentMount = "/Engine/";
 
@@ -271,6 +272,19 @@ TEST(MaterialPreview_SwitchesMeshKind) {
     bench.preview->Choose({.shape = MaterialPreviewShape::Mesh, .mesh = FixedId(SlotStaticMeshId)});
     CHECK(bench.Mesh() == FixedId(SlotStaticMeshId));
     CHECK(ShownSlots(bench) == 1 && actors() == before);
+
+    // 고른 뒤에야 색인된 스킨 메시도 제 종류로 바뀐다.
+    const AssetId late = FixedId(LateSkeletalMeshId);
+    bench.preview->Choose({.shape = MaterialPreviewShape::Mesh, .mesh = late});
+    CHECK(bench.Mesh() == late);
+    REQUIRE(assets.Create("/Game/SK_Late", GeneratedType<SkeletalMesh>::Id(), LateSkeletalMeshId));
+    bench.SceneFrame();
+    const auto found = world.With<SkeletalMeshComponent>(
+        bench.preview->MeshComponent(), [](SkeletalMeshComponent& component) noexcept {
+            return component.GetSkinnedAsset().asset;
+        });
+    REQUIRE(found);
+    CHECK(found.Value() == late && actors() == before);
     // World는 에셋 세션보다 먼저 사라진다.
     bench.preview->Release();
 }

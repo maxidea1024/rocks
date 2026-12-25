@@ -53,6 +53,10 @@ void AppliedEditsHold::SetShownOn(AssetId shownOn) noexcept {
     }
 }
 
+bool AppliedEditsHold::IsUpdating() const noexcept {
+    return owner_ != nullptr && owner_->edits_.IsUpdating();
+}
+
 Result<void> AppliedEditsHold::Apply() noexcept {
     return owner_ != nullptr ? owner_->Apply(asset_) : Result<void>::Failure(ErrorCode::NotReady);
 }

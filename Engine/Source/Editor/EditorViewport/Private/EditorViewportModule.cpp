@@ -1,6 +1,6 @@
 #include "EditorThumbnailStage.h"
 #include "EditorViewportLog.h"
-#include "PreviewSettings/PreviewProfileEdits.h"
+#include "PreviewSettings/PreviewProfileStore.h"
 #include "PreviewSettings/PreviewSceneSettingsSetup.h"
 
 #include <Config/ConfigContext.h>
@@ -105,12 +105,15 @@ public:
 
         thumbnailStage_ = Move(stage.Value());
         loader_ = &context.Loader();
+        profiles_.Start(PreviewProfileStore::OpenHook::CreateLambda(
+            [this](config::ConfigContext& settings) noexcept { return EditProfiles(settings); }));
         commandsToken_ = Move(token.Value());
         menus_ = Move(menus.Value());
         return Result<void>::Success();
     }
 
     void Shutdown() noexcept override {
+        profiles_.Release();
         thumbnailStage_.Reset();
         menus_.Reset();
         commandsToken_.Reset();
@@ -139,15 +142,7 @@ public:
 
     Result<void> StorePreviewRig(config::ConfigContext& settings,
                                  const PreviewRigState& rig) noexcept override {
-        SettingsEditorModuleApi* editor = FindSettingsEditor();
-        if (editor == nullptr) {
-            return Result<void>::Failure(ErrorCode::NotReady);
-        }
-
-        auto editing =
-            editor->EditSection(settings, *loader_, GeneratedType<AssetPreviewSettings>::Id());
-        return editing ? PreviewProfileEdits(allocator_, *editing.Value()).SetRig(rig)
-                       : Result<void>::Failure(editing.Error());
+        return profiles_.StoreRig(settings, rig);
     }
 
 private:
@@ -158,6 +153,17 @@ private:
         return loader_ != nullptr
                    ? loader_->Find<SettingsEditorModuleApi>(SettingsEditorModuleApi::ModuleName)
                    : nullptr;
+    }
+
+    // 미리보기 설정 절의 편집 창구를 연다. 오류: 설정 화면 모듈이 없음 NotReady, EditSection의
+    // 오류.
+    Result<UniquePtr<SettingsSectionEditing>>
+    EditProfiles(config::ConfigContext& settings) noexcept {
+        SettingsEditorModuleApi* editor = FindSettingsEditor();
+        return editor != nullptr
+                   ? editor->EditSection(settings, *loader_,
+                                         GeneratedType<AssetPreviewSettings>::Id())
+                   : Result<UniquePtr<SettingsSectionEditing>>::Failure(ErrorCode::NotReady);
     }
 
     // 설정 화면·Inspector 모듈에서 탭의 재료를 찾는다. 없으면 까닭을 남기고 비워 둔다(탭은 안내
@@ -236,6 +242,7 @@ private:
 
     SystemAllocator allocator_;
     ModuleLoader* loader_ = nullptr;
+    PreviewProfileStore profiles_{allocator_};
     // 명령 셋이다(등록 토큰보다 먼저 선언 — 토큰이 등록을 푼 뒤 부서진다).
     ui::CommandSet commandSet_{allocator_};
     CommandSetToken commandsToken_;

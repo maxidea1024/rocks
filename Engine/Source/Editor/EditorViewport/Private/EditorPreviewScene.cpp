@@ -34,9 +34,6 @@ constexpr double PreviewFloorThickness = 10.0;
 constexpr double PreviewFloorGap = 0.1;
 // 기본 도형의 지름·높이(cm)다.
 constexpr double PreviewShapeSize = 100.0;
-constexpr double FullTurnDegrees = 360.0;
-constexpr double HalfTurnDegrees = 180.0;
-constexpr double RightAngleDegrees = 90.0;
 
 // 후처리 값이다(UE 기본 프로필 — 48.1절). 노출을 고정해 물체 밝기에 따라 화면이 변하지 않는다.
 constexpr float PreviewExposureEv100 = 1.0f;
@@ -329,11 +326,7 @@ Result<void> EditorPreviewScene::SetSkyRotation(double degrees) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    double wrapped = math::Fmod(degrees, FullTurnDegrees);
-    if (wrapped < 0.0) {
-        wrapped += FullTurnDegrees;
-    }
-
+    const double wrapped = NormalizePreviewRig({.skyRotation = degrees}).skyRotation;
     // 하늘빛은 그림을 +각으로 돌려 읽으므로(SkyLightCapture.rsf) World에서는 −각만큼 돈 것으로
     // 보인다. 하늘 구는 로컬 방향으로 그림을 읽으니 메시를 −각으로 돌려야 배경과 빛이 맞는다.
     const Quatd turn = Rotator<double>(0.0, -wrapped, 0.0).ToQuaternion();
@@ -362,15 +355,8 @@ Result<void> EditorPreviewScene::SetLightDirection(double pitch, double yaw) noe
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const double clampedPitch = math::Clamp(pitch, -RightAngleDegrees, RightAngleDegrees);
-    double wrappedYaw = math::Fmod(yaw, FullTurnDegrees);
-    if (wrappedYaw > HalfTurnDegrees) {
-        wrappedYaw -= FullTurnDegrees;
-    } else if (wrappedYaw <= -HalfTurnDegrees) {
-        wrappedYaw += FullTurnDegrees;
-    }
-
-    const Quatd aim = Rotator<double>(clampedPitch, wrappedYaw, 0.0).ToQuaternion();
+    const PreviewRigState turned = NormalizePreviewRig({.lightPitch = pitch, .lightYaw = yaw});
+    const Quatd aim = Rotator<double>(turned.lightPitch, turned.lightYaw, 0.0).ToQuaternion();
     if (auto aimed = world_->With<SceneComponent>(
             directionalLight_,
             [&aim](SceneComponent& scene) noexcept { return scene.SetRelativeRotation(aim); });
@@ -378,8 +364,8 @@ Result<void> EditorPreviewScene::SetLightDirection(double pitch, double yaw) noe
         return aimed;
     }
 
-    lightPitch_ = clampedPitch;
-    lightYaw_ = wrappedYaw;
+    lightPitch_ = turned.lightPitch;
+    lightYaw_ = turned.lightYaw;
     return Result<void>::Success();
 }
 

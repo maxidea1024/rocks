@@ -517,11 +517,12 @@ TEST(ShellUnsavedEdits_ShownOnReusesTheCopy) {
     edits.SetShownOn(hero, mesh);
     CHECK(rig.host.ShownOn(PreviewEditId) == mesh);
     CHECK(rig.host.PathOf(PreviewEditId) == path.View());
-    CHECK(rig.host.previewCalls == 2 && edits.HasPendingWork());
+    CHECK(rig.host.previewCalls == 2 && edits.HasPendingWork() && edits.IsUpdating());
     edits.Tick();
     REQUIRE(rig.host.refreshCalls == 2 && rig.host.refreshed.Size() == 1);
     CHECK(rig.host.refreshed[0] == FixedId(PreviewEditId));
     CHECK(rig.FileExists(path.View()));
+    CHECK(!edits.IsUpdating());
     edits.SetShownOn(hero, mesh);
     CHECK(rig.host.previewCalls == 2 && !edits.HasPendingWork());
 

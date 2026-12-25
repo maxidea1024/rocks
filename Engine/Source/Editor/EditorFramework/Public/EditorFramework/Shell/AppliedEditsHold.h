@@ -43,6 +43,9 @@ public:
     // 않으므로, 그 에셋이 쓰는 셰이더(스킨 메시의 정점 입력)를 여기서 알린다. 원래 에셋의 값은
     // 바뀌지 않는다.
     void SetShownOn(AssetId shownOn) noexcept;
+    // 바뀐 미리보기가 아직 화면에 가지 않았는가다(사본 쓰기, 쿠킹, 로드 — 다른 에셋을 새로 읽는
+    // 동안에도 참일 수 있다). 붙잡지 않았으면 거짓이다.
+    bool IsUpdating() const noexcept;
     // 지금 상태를 적용한다. 미리보기도 맞춘다. 오류: 놓았으면 NotReady, 고치는 도중 Busy, 사본
     // 쓰기 실패. 실패하면 적용한 상태는 그대로다.
     Result<void> Apply() noexcept;
