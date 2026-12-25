@@ -8,14 +8,15 @@
 // 쿠커가 클립을 다시 쿠킹한다(AssetSystem 10.2절 결정 5 — UE도 애니메이션 파생 데이터 키에 스켈레톤
 // Guid를 넣는다). AnimationClip은 가산 기준 클립도, AnimationComposition은 쓰는 클립과
 // Custom 블렌드 커브도 선언한다(Docs/Design/AnimationComposition 4.3절 — 검증이 읽는다).
+// AnimationBlend는 쓰는 클립을 선언한다(Docs/Design/AnimationBlend 3.3절).
 //
 // 사용 예(세션 hook 등록 — AssetTypeHookSetup 모양):
 //   context.typeHooks = {&RegisterAnimationTypeHooks, nullptr};
 namespace rocks {
 
-// AnimationAsset, AnimationClip, AnimationComposition의 buildDependencies hook을 table에 등록하고
-// 토큰을 tokens에 둔다(state는 쓰지 않는다). 오류: 등록 오류(이미 등록 AlreadyExists 등), 할당
-// 실패.
+// AnimationAsset, AnimationClip, AnimationComposition, AnimationBlend의 buildDependencies hook을
+// table에 등록하고 토큰을 tokens에 둔다(state는 쓰지 않는다). 오류: 등록 오류(이미 등록
+// AlreadyExists 등), 할당 실패.
 ROCKS_ANIMATIONTOOLS_API Result<void>
 RegisterAnimationTypeHooks(void* state, AssetTypeHookTable& table,
                            Array<AssetTypeHookRegistration>& tokens) noexcept;

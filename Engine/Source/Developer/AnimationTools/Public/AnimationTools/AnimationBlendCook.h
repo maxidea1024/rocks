@@ -4,8 +4,8 @@
 #include <AssetCooker/CookProcessor.h>
 
 // 애니메이션 블렌드 쿠킹 처리기다(Docs/Design/AnimationBlend 3.2절). 규칙
-// (ValidateAnimationBlend)을 어긴 에셋을 거부하고, 통과하면 그대로 쓴다. 저장은 검사하지
-// 않으므로잘못된 에셋은 여기에서 걸린다. 클립과 스켈레톤은 Build 의존이라 바뀌면 다시
+// (ValidateAnimationBlend)을 어긴 에셋을 거부하고, 통과하면 그대로 쓴다. 저장은 검사하지 않으므로
+// 잘못된 에셋은 여기에서 걸린다. 클립과 스켈레톤은 Build 의존이라 바뀌면 다시
 // 검사한다(AnimationTypeHooks). 너겟은 쓰지 않는다.
 //
 // 사용 예(호스트 — 명령 동안 처리기를 쥔다):

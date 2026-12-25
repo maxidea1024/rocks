@@ -59,7 +59,7 @@ struct AnimationBlendBoneSpeed {
 
 `ValidateAnimationBlend`를 임포트, 쿠킹, 로드, 편집기가 함께 쓴다. 저장은 막지 않는다. 쿠킹과 로드는 오류 `InvalidAnimationBlend`, 임포트는 경고 `AnimationBlendNotPlayable`이다. 컴포지션과 같은 방식이다.
 
-- 축은 1개나 2개다. `min`과 `max`는 유한하고 `min` < `max`다. `gridDivisions`는 1 이상이다. 완화 값은 유한하고 0 이상이다.
+- 축은 1개나 2개다. `min`과 `max`는 유한하고 `min` < `max`이며, 폭도 float로 유한하다. `gridDivisions`는 1 이상이다. 완화 값은 유한하고 0 이상이다.
 - `useGrid`면 `gridDivisions`는 축마다 64 이하다. 격자점을 모두 미리 계산하기 때문이다.
 - `rateAxis`는 있는 축을 가리키고, 그 축은 `wrapInput`이 아니다. 감싸는 축의 값은 속도가 아니다.
 - 표본이 하나 이상 있다. 위치는 유한하고 축의 범위 안이다. 축이 하나면 `y`가 0이다.

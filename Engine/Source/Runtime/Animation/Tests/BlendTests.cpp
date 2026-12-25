@@ -123,6 +123,7 @@ constexpr BrokenRule BrokenRules[] = {
     {ROCKS_BLEND_RULE(blend.rateAxis =
                           static_cast<AnimationBlendRateAxis>(AnimationBlendRateAxisCount)),
      Issue::RateAxis},
+    {ROCKS_BLEND_RULE(blend.axes[0].wrapInput = true), Issue::RateAxis},
     // 둘째 축은 감싸는 축이다.
     {ROCKS_BLEND_RULE(blend.rateAxis = AnimationBlendRateAxis::Second), Issue::RateAxis},
     // 없는 축이다.
@@ -256,6 +257,11 @@ TEST(AnimationBlend_ValidateAccepts) {
     // 한 축에서만 가까운 두 표본은 다른 자리다. 감싸는 축의 두 끝에 표본을 하나씩 둘 수 있다.
     REQUIRE(value.samples.TryPushBack(BlendScene::Sample(1, 0.0f, -MaxAngle)));
     CHECK(scene.ValidateBlend());
+    // 감싸지 않으면 둘째 축에도 속도를 맞출 수 있다.
+    value.axes[1].wrapInput = false;
+    value.rateAxis = AnimationBlendRateAxis::Second;
+    CHECK(scene.ValidateBlend());
+    value.rateAxis = AnimationBlendRateAxis::None;
     // 음수 배율이다.
     scene.Clip(scene.swing)->rateScale = -1.0f;
     CHECK(scene.ValidateBlend());

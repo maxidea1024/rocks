@@ -64,12 +64,15 @@ struct CookFixture {
 } // namespace
 
 // 쿠킹 패키지: 원본이 없는 쿠킹 클립(길이는 표본에서 구한다)과 함께 로드해도 검증을 통과한다. 한
-// 장의 시간은 클립의 끝이다.
+// 장의 시간은 클립의 끝이고, 그 클립은 원본과 다른 frame rate로 쿠킹한다.
 TEST(AnimationBlendCook_CookedPackage) {
     CookFixture fixture;
     REQUIRE(fixture.ready);
     BlendScene& scene = fixture.scene;
     scene.Blend()->samples[2].singleFrameTime = 1.0f;
+    auto cookedRate = FrameRate::TryCreate(24, 1);
+    REQUIRE(cookedRate);
+    scene.Clip(scene.swing)->targetFrameRate.defaultRate = cookedRate.Value();
     Allocator& allocator = fixture.env.allocator;
     DefaultCookProcessor fallback;
     AnimationClipCookProcessor clipCook;
@@ -100,6 +103,10 @@ TEST(AnimationBlendCook_CookedPackage) {
     const AnimationClip* clip = asset_test::Pointer<AnimationClip>(target, loaded->clips[1]);
     REQUIRE(clip != nullptr);
     CHECK(clip->source.frameCount == 0 && clip->playback.sampleCount == 16);
+    const AnimationClip* resampled = asset_test::Pointer<AnimationClip>(target, loaded->clips[0]);
+    REQUIRE(resampled != nullptr && loaded->samples.Size() > 2);
+    CHECK(resampled->source.frameCount == 0 && resampled->playback.sampleCount == 25);
+    CHECK(loaded->samples[2].clip == 0 && loaded->samples[2].singleFrameTime == 1.0f);
     CHECK(ValidateAnimationBlend(target, target.OwnerAccess(), *loaded));
 }
 

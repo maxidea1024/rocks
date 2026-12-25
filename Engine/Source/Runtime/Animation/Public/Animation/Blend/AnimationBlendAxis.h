@@ -39,7 +39,11 @@ struct AnimationBlendAxis {
     float dampingRatio = 1.0f;
     // 완화한 값이 1초에 바뀔 수 있는 양이다(축 값, 유한, 0 이상). 0이면 제한하지 않는다.
     // Exponential과 Spring만 쓴다.
-    ROCKS_PROPERTY(Edit, Category = "Smoothing", Min = 0) float maxSpeed = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Smoothing", Min = 0,
+                   EnableIf = "smoothingTime > 0 && (smoothing == "
+                              "AnimationBlendSmoothing::Exponential || smoothing == "
+                              "AnimationBlendSmoothing::Spring)")
+    float maxSpeed = 0.0f;
 };
 
 } // namespace rocks

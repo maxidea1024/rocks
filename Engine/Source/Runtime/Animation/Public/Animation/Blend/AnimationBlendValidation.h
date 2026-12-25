@@ -37,7 +37,7 @@ enum class AnimationBlendIssue : uint8 {
     ClipAdditiveType,  // 첫 클립과 가산 종류가 다름(클립)
     ClipPlayback,      // 로드: 쿠킹 재생 데이터를 읽지 못함(클립 — 규칙은 clipIssue)
     AxisCount,         // 축이 없거나 AnimationBlendMaxAxes보다 많음
-    AxisRange,         // 범위가 비유한이거나 min ≥ max(축)
+    AxisRange,         // min, max, 폭이 비유한이거나 min ≥ max(축)
     AxisGrid,          // 눈금 수가 0이거나, useGrid인데 상한을 넘음(축)
     AxisSmoothing,     // 완화 방식이 열거 밖이거나 완화 값이 비유한·음수(축)
     NoSamples,         // 표본이 없음
