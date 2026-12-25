@@ -7,6 +7,7 @@
 #include "../MaterialDependencies.h"
 #include "MaterialInstanceDocument.h"
 #include "MaterialInstanceRow.h"
+#include "MaterialInstanceRowEdit.h"
 #include "MaterialInstanceSettings.h"
 
 #include <Core/Containers/Array.h>
@@ -31,13 +32,6 @@ class MaterialCookCatalog;
 namespace rocks::editor {
 
 struct MaterialInstanceRows;
-
-// 줄 하나에 쓸 값이다.
-struct MaterialInstanceRowEdit {
-    // MaterialInstanceEditing::Rows의 번호다.
-    usize row = 0;
-    MaterialInstanceRowValue value;
-};
 
 // 머티리얼 인스턴스를 속성처럼 고치게 한다(Docs/Design/MaterialEditor 15.5절). 인스턴스는 덮은
 // 값만 배열로 가지므로 Inspector가 바로 보일 수 없다. 이 클래스는 부모의 파라미터마다 줄을 만들고,
@@ -157,8 +151,8 @@ public:
     Result<void> SetOverridden(Span<const usize> rows, bool isOverridden,
                                StringView title) noexcept;
 
-    // 여러 줄의 값을 쓴다(undo 하나). 오류: 읽기 전용 PermissionDenied, 끌기·통지 중 Busy, 없는
-    // 번호 InvalidArgument, 에셋을 열지 못함, 쓰기 거절(통지도 한다).
+    // 여러 줄의 값을 쓴다(undo 하나). 끄는 줄의 앞 값은 기억한다. 오류: 읽기 전용 PermissionDenied,
+    // 끌기·통지 중 Busy, 없는 번호 InvalidArgument, 에셋을 열지 못함, 쓰기 거절(통지도 한다).
     Result<void> WriteRows(Span<const MaterialInstanceRowEdit> edits, StringView title) noexcept;
 
     // 어느 파라미터도 가리키지 않는 override를 지운다. 오류는 WriteRows와 같다.

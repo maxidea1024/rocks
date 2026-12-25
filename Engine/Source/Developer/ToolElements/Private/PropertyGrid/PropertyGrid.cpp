@@ -125,6 +125,7 @@ Result<void> PropertyGrid::Initialize(Args&& args) noexcept {
     source_ = args.source;
     options_ = args.viewOptions;
     optionsChanged_ = Move(args.onViewOptionsChanged);
+    customFilter_ = Move(args.customFilter);
     ratioChanged_ = Move(args.onValueRatioChanged);
     if (auto named = viewId_.TryAssign(args.viewId); !named) {
         return named;
@@ -702,7 +703,7 @@ Result<void> PropertyGrid::ApplyFilter() noexcept {
                                                                : Visibility::Collapsed);
     if (badge_) {
         const bool badged = options_.showOnlyModified || options_.showAllAdvanced ||
-                            options_.showChildOnCategoryMatch;
+                            options_.showChildOnCategoryMatch || IsCustomFilterActive();
         badge_->SetVisibility(badged ? Visibility::HitTestInvisible : Visibility::Hidden);
     }
 
@@ -839,6 +840,19 @@ Result<void> PropertyGrid::SetViewOptions(const PropertyGridViewOptions& options
 
 void PropertyGrid::ViewOptionsChanged() noexcept {
     optionsChanged_.ExecuteIfBound(options_);
+    if (auto applied = ApplyFilter(); !applied) {
+        Log::Warning(LogToolElements, "The property grid could not filter: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
+}
+
+bool PropertyGrid::IsCustomFilterActive() const noexcept {
+    return customFilter_ && customFilter_->isActive.IsBound() && customFilter_->isActive.Execute();
+}
+
+void PropertyGrid::ToggleCustomFilter() noexcept {
+    customFilter_->toggle.ExecuteIfBound();
+    // 항목은 준 쪽이 다시 읽힌다. 여기서는 배지를 맞춘다.
     if (auto applied = ApplyFilter(); !applied) {
         Log::Warning(LogToolElements, "The property grid could not filter: {Error}",
                      ErrorCodeName(applied.Error()));
@@ -1071,6 +1085,15 @@ Result<SharedPtr<Element>> PropertyGrid::MakeViewMenu() noexcept {
     MenuBuilder menu(context.Value(), viewButton_.Get());
     menu.BeginSection(GridShowHeading);
     toggle(&PropertyGridViewOptions::showOnlyModified, GridShowOnlyModified, menu);
+    if (customFilter_) {
+        menu.AddEntry(customFilter_->label,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self]() noexcept { self->ToggleCustomFilter(); }),
+                       .isChecked = Delegate<bool()>::CreateLambda(
+                           [self]() noexcept { return self->IsCustomFilterActive(); }),
+                       .check = MenuCheckKind::Check});
+    }
+
     toggle(&PropertyGridViewOptions::showAllAdvanced, GridShowAllAdvanced, menu);
     toggle(&PropertyGridViewOptions::showChildOnCategoryMatch, GridShowChildOnCategoryMatch, menu);
     menu.BeginSection();

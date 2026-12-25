@@ -114,6 +114,7 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
     source_->SetEditGate(args.editGate);
     ui::PropertyGrid::Args gridArgs{.source = source_.Get(), .viewId = args.viewId};
     gridArgs.valueRatio = args.valueColumnRatio;
+    gridArgs.customFilter = args.customFilter;
     if (state != nullptr) {
         gridArgs.viewOptions = state->ViewOptions();
         gridArgs.onViewOptionsChanged =

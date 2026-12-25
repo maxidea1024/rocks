@@ -544,7 +544,8 @@ void InspectorSource::CustomMenuItems(uint64 key, ui::MenuBuilder& menu) noexcep
                       {.execute = Delegate<void()>::CreateLambda(
                            [this, key, index]() noexcept { RunMenuItem(key, index); }),
                        .canExecute = Delegate<bool()>::CreateLambda(
-                           [this, key, index]() noexcept { return CanRunMenuItem(key, index); })});
+                           [this, key, index]() noexcept { return CanRunMenuItem(key, index); }),
+                       .toolTip = custom->menuItems[index].toolTip.Clone()});
     }
 }
 

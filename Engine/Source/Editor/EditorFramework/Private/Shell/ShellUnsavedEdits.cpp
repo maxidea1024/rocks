@@ -28,8 +28,8 @@ ShellUnsavedEdits::ShellUnsavedEdits(Allocator& allocator, EditorPackageSet& pac
                                      platform::FileSystem& files, StringView savedDirectory,
                                      ShellUnsavedEditsHost& host) noexcept
     : allocator_(allocator), packages_(packages), files_(files), savedDirectory_(savedDirectory),
-      host_(host), directory_(allocator), edits_(allocator), held_(allocator), retired_(allocator),
-      refresh_(allocator) {
+      host_(host), directory_(allocator), edits_(allocator), held_(allocator),
+      shownWhileEditing_(allocator), retired_(allocator), refresh_(allocator) {
 }
 
 ShellUnsavedEdits::~ShellUnsavedEdits() noexcept {
@@ -111,6 +111,24 @@ uint64 ShellUnsavedEdits::VersionOf(AssetId asset) const noexcept {
     return 0;
 }
 
+Result<void> ShellUnsavedEdits::SetShownWhileEditing(AssetId asset, bool isShown) noexcept {
+    for (usize at = 0; at < shownWhileEditing_.Size(); ++at) {
+        if (shownWhileEditing_[at] == asset) {
+            if (!isShown) {
+                (void)shownWhileEditing_.TryRemoveAt(at);
+            }
+
+            return Result<void>::Success();
+        }
+    }
+
+    return isShown ? shownWhileEditing_.TryPushBack(asset) : Result<void>::Success();
+}
+
+bool ShellUnsavedEdits::WaitsForEdit(AssetId asset) const noexcept {
+    return host_.IsEditing() && !shownWhileEditing_.Contains(asset);
+}
+
 bool ShellUnsavedEdits::IsShowable(const EditorPackageInfo& package) const noexcept {
     return package.dirty && CanCopy(package);
 }
@@ -141,7 +159,9 @@ bool ShellUnsavedEdits::NeedsCopy(const EditorPackageInfo& package) const noexce
     const usize at = FindEdit(package.id);
     if (at < edits_.Size()) {
         const Edit& edit = edits_[at];
-        if (edit.package == package.package && edit.generation == package.generation) {
+        const bool isWritten =
+            edit.package == package.package && edit.generation == package.generation;
+        if (isWritten && (!edit.isUnprepared || host_.IsEditing())) {
             return false;
         }
 
@@ -161,8 +181,8 @@ void ShellUnsavedEdits::Tick() noexcept {
 
     DeleteUnread();
     DropFinished();
+    WriteChanged();
     if (!host_.IsEditing()) {
-        WriteChanged();
         WritePreviews();
     }
 
@@ -204,15 +224,15 @@ bool ShellUnsavedEdits::HasPendingWork() const noexcept {
         }
     }
 
-    if (host_.IsEditing()) {
-        return false;
-    }
-
     for (usize at = 0; at < packages_.Count(); ++at) {
         const EditorPackageInfo& package = packages_.At(at);
-        if (package.dirty && NeedsCopy(package)) {
+        if (package.dirty && !WaitsForEdit(package.id) && NeedsCopy(package)) {
             return true;
         }
+    }
+
+    if (host_.IsEditing()) {
+        return false;
     }
 
     for (const Held& held : held_) {
@@ -303,7 +323,7 @@ void ShellUnsavedEdits::ForgetSaved(Span<const AssetId> changed) noexcept {
 void ShellUnsavedEdits::WriteChanged() noexcept {
     for (usize at = 0; at < packages_.Count(); ++at) {
         const EditorPackageInfo& package = packages_.At(at);
-        if (!package.dirty || !NeedsCopy(package)) {
+        if (!package.dirty || WaitsForEdit(package.id) || !NeedsCopy(package)) {
             continue;
         }
 
@@ -350,7 +370,10 @@ Result<void> ShellUnsavedEdits::WriteCopyOf(AssetId asset, Edit& edit) noexcept 
     // 맞춘 값은 실행 취소에 들지 않아 앞의 편집에 맞춘 채로 남아 있다.
     const bool isUntouched =
         package != nullptr && !package->dirty && package->generation == package->openGeneration;
-    const Result<void> prepared = isUntouched ? Result<void>::Success() : Prepare(asset);
+    // 열린 Transaction 안에서는 맞출 수 없다. 끝난 뒤의 사본이 맞춘다.
+    const bool isEditing = host_.IsEditing();
+    const Result<void> prepared =
+        isUntouched || isEditing ? Result<void>::Success() : Prepare(asset);
     package = packages_.Find(asset);
     if (package == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -359,6 +382,7 @@ Result<void> ShellUnsavedEdits::WriteCopyOf(AssetId asset, Edit& edit) noexcept 
     // 실패해도 이 세대는 다시 하지 않는다.
     edit.package = package->package;
     edit.generation = package->generation;
+    edit.isUnprepared = isEditing;
     if (!prepared) {
         return Result<void>::Failure(prepared.Error());
     }

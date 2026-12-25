@@ -31,6 +31,7 @@
 #include <EditorViewport/PreviewSceneTab.h>
 #include <Localization/Loc.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiFramework/Application/Commands.h>
@@ -81,6 +82,17 @@ Result<void> MaterialInstanceWindow::Build(const MaterialInstanceWindowArgs& arg
     assets_ = editor.details.assets;
     browsing_ = editor.details.browsing;
     window_ = editor.window;
+    appliedEdits_ = editor.appliedEdits;
+    if (appliedEdits_ != nullptr) {
+        if (auto shown = appliedEdits_->SetShownWhileEditing(document->GetAssetId(), true);
+            !shown) {
+            // 놓으면 보이므로 창은 연다.
+            Log::Warning(LogEditorMaterial,
+                         "Values being dragged will show only when released ({Error})",
+                         ErrorCodeName(shown.Error()));
+        }
+    }
+
     preferences_ = args.preferences;
     catalog_ = args.catalog;
     asset_ = document->GetAssetId();
@@ -148,7 +160,15 @@ Result<void> MaterialInstanceWindow::BuildDetails(const MaterialInstanceWindowAr
         .readPath = Delegate<Result<void>(AssetId, String&)>::CreateLambda(
             [self](AssetId asset, String& out) noexcept { return self->ReadPath(asset, out); }),
         .saveSibling = Delegate<void()>::CreateLambda([self]() noexcept { self->SaveSibling(); }),
-        .saveChild = Delegate<void()>::CreateLambda([self]() noexcept { self->SaveChild(); })};
+        .saveChild = Delegate<void()>::CreateLambda([self]() noexcept { self->SaveChild(); }),
+        .onOnlyOverriddenChanged = Delegate<void(bool)>::CreateLambda([self](bool isOnly) noexcept {
+            // 저장하지 못한 까닭은 preferences가 남긴다. 이 창에는 이미 보인다.
+            (void)self->preferences_->SetShowOnlyOverriddenParameters(isOnly);
+        }),
+        .platform = {.readClipboardText = &platform::ReadClipboardText,
+                     .writeClipboardText = &platform::WriteClipboardText},
+        .notify = Delegate<void(Text)>::CreateLambda(
+            [self](Text text) noexcept { self->ShowPasteProblem(Move(text)); })};
     details_ = Move(details.Value());
     return details_->Start(Move(detailsArgs));
 }
@@ -315,6 +335,11 @@ void MaterialInstanceWindow::Release() noexcept {
     }
 
     editing_.Reset();
+    if (appliedEdits_ != nullptr) {
+        (void)appliedEdits_->SetShownWhileEditing(asset_, false);
+    }
+
+    appliedEdits_ = nullptr;
     assets_ = nullptr;
     browsing_ = nullptr;
     window_ = nullptr;
@@ -375,6 +400,17 @@ void MaterialInstanceWindow::ShowRejected(StringView title, ErrorCode error) noe
                                              {"Error", Text::FromValue(ErrorCodeName(error))}});
     notice.defaultState = ui::NotificationCompletionState::Fail;
     window_->Notify(Move(notice), !isCycle);
+}
+
+void MaterialInstanceWindow::ShowPasteProblem(Text text) noexcept {
+    if (window_ == nullptr) {
+        return;
+    }
+
+    ui::NotificationInfo notice(allocator_);
+    notice.text = Move(text);
+    notice.defaultState = ui::NotificationCompletionState::Fail;
+    window_->Notify(Move(notice), true);
 }
 
 Result<void> MaterialInstanceWindow::ReadPath(AssetId asset, String& out) const noexcept {

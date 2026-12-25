@@ -136,6 +136,10 @@ bool ShellAppliedEdits::HasUnapplied(AssetId asset) const noexcept {
     return edits_.HasUnapplied(asset);
 }
 
+Result<void> ShellAppliedEdits::SetShownWhileEditing(AssetId asset, bool isShown) noexcept {
+    return edits_.SetShownWhileEditing(asset, isShown);
+}
+
 void ShellAppliedEdits::Tick() noexcept {
     for (Entry& entry : entries_) {
         const EditorPackageInfo* package = editing_.Set().Find(entry.asset);

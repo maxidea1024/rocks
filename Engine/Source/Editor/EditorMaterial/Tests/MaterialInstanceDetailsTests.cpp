@@ -15,6 +15,7 @@
 #include <MaterialSchema/Nodes/Parameters/ParameterChannelNames.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <ToolElements/PropertyGrid/PropertyGridCustomFilter.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
 #include <ToolElements/PropertyGrid/PropertyGridSource.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -53,6 +54,13 @@ bool AddRow(Array<MaterialInstanceRow>& rows, StringView name, StringView group,
     return ok && rows.TryPushBack(Move(row));
 }
 
+// 시험의 clipboard다.
+String& DetailsClipboard() noexcept {
+    static SystemAllocator allocator;
+    static String text(allocator);
+    return text;
+}
+
 // 세부 패널과 그 Inspector 보기다. 소멸: 패널(보기를 놓는다) → 값 칸 등록부.
 struct DetailsPanel {
     explicit DetailsPanel(MaterialInstanceBench& bench) noexcept
@@ -78,6 +86,14 @@ struct DetailsPanel {
             [](AssetId, String& out) noexcept { return out.TryAssign(BasePath); });
         args.saveSibling = Delegate<void()>::CreateLambda([this]() noexcept { ++siblings; });
         args.saveChild = Delegate<void()>::CreateLambda([this]() noexcept { ++children; });
+        args.onOnlyOverriddenChanged = Delegate<void(bool)>::CreateLambda(
+            [this](bool isOnly) noexcept { savedOnlyOverridden = isOnly; });
+        args.platform = {
+            .readClipboardText =
+                [](String& out) noexcept { return out.TryAssign(DetailsClipboard().View()); },
+            .writeClipboardText =
+                [](StringView text) noexcept { return DetailsClipboard().TryAssign(text); }};
+        args.notify = Delegate<void(Text)>::CreateLambda([this](Text) noexcept { ++problems; });
         ready = details->Start(Move(args)).IsOk() && view;
     }
 
@@ -97,12 +113,14 @@ struct DetailsPanel {
 
         if (auto started = made.Value()->Initialize({.editors = &editors,
                                                      .instanceLayouts = args.instanceLayouts,
-                                                     .emptyText = args.emptyText});
+                                                     .emptyText = args.emptyText,
+                                                     .customFilter = args.customFilter});
             !started) {
             return ContentResult::Failure(started.Error());
         }
 
         view = made.Value();
+        filter = args.customFilter;
         editor::AssetDetailsContent content;
         content.element = SharedPtr<ui::Element>(view);
         content.release = Delegate<void()>::CreateLambda([this]() noexcept {
@@ -184,6 +202,9 @@ struct DetailsPanel {
     SharedPtr<MaterialInstanceDetails> details;
     uint32 siblings = 0;
     uint32 children = 0;
+    uint32 problems = 0;
+    SharedPtr<ui::PropertyGridCustomFilter> filter;
+    Optional<bool> savedOnlyOverridden;
     bool ready = false;
 };
 
@@ -368,6 +389,61 @@ TEST(MaterialInstanceDetails_OnlyOverridden) {
     REQUIRE(bench.Undo());
     panel.details->Update();
     CHECK(panel.Lists(panel.Find({ParameterRoot}), {SaveRow}));
+}
+
+// 보기 메뉴의 항목도 같은 거르기를 바꾸고 저장하게 알린다. 패널을 놓은 뒤에는 아무 일도 없다.
+TEST(MaterialInstanceDetails_FilterFromTheViewMenu) {
+    MaterialInstanceBench bench;
+    REQUIRE(bench.ok && bench.Start());
+    DetailsPanel panel(bench);
+    REQUIRE(panel.ready && panel.filter);
+    CHECK(!panel.filter->isActive.Execute());
+    panel.filter->toggle.Execute();
+    CHECK(panel.filter->isActive.Execute() && panel.details->Filter().onlyOverridden);
+    REQUIRE(panel.savedOnlyOverridden.HasValue());
+    CHECK(panel.savedOnlyOverridden.Value());
+    CHECK(panel.Lists(panel.Find({ParameterRoot}), {SaveRow}));
+
+    panel.details->Stop();
+    panel.details.Reset();
+    panel.filter->toggle.Execute();
+    CHECK(!panel.filter->isActive.Execute() && panel.savedOnlyOverridden.Value());
+}
+
+// 묶음의 값을 복사해 붙이면 켠 줄과 끈 줄이 모두 그대로 돌아온다. undo 하나다. 닿지 않는 파라미터도
+// 든다. 맞지 않는 글은 바꾸지 않고 알린다.
+TEST(MaterialInstanceDetails_CopiesAndPastesAGroup) {
+    MaterialInstanceBench bench;
+    REQUIRE(bench.ok && bench.Start());
+    REQUIRE(bench.Override(bench.RowOf("Gloss"), true));
+    REQUIRE(bench.SetScalar(bench.RowOf("Gloss"), EditedGloss));
+    DetailsPanel panel(bench);
+    REQUIRE(panel.ready);
+    panel.details->SetFilter({.showInactive = true});
+    const auto group = [&panel]() noexcept { return panel.Find({ParameterRoot, ScalarGroup}); };
+    REQUIRE(group() != 0 && panel.Source().CanCopy(group()));
+    panel.Source().OnCopy(group());
+    CHECK(DetailsClipboard().View() ==
+          "Gloss.Override=True,Gloss.Value=\"0.75\",Shade.Override=False");
+
+    REQUIRE(bench.Override(bench.RowOf("Gloss"), false));
+    REQUIRE(bench.Override(bench.RowOf("Shade"), true));
+    panel.details->Update();
+    const usize undos = bench.UndoCount();
+    REQUIRE(panel.Source().CanPaste(group()));
+    panel.Source().OnPaste(group());
+    CHECK(bench.UndoCount() == undos + 1 && panel.problems == 0);
+    CHECK(bench.Stored(GlossParameter) == Optional<float>(EditedGloss));
+    CHECK(!bench.Stored(ShadeParameter).HasValue());
+
+    REQUIRE(DetailsClipboard().TryAssign("Gloss.Override=True,Gloss.Value=\"None\""));
+    panel.Source().OnPaste(group());
+    CHECK(panel.problems == 1 && bench.UndoCount() == undos + 1);
+    REQUIRE(DetailsClipboard().TryAssign("Elsewhere.Override=False"));
+    panel.Source().OnPaste(group());
+    CHECK(panel.problems == 2 && bench.UndoCount() == undos + 1);
+    REQUIRE(DetailsClipboard().TryAssign("Gloss"));
+    CHECK(!panel.Source().CanPaste(group()));
 }
 
 // 부모에 없는 override는 묶음 뒤의 줄에 보이고, Remove가 지운다. 저장 단추는 창에 알린다.

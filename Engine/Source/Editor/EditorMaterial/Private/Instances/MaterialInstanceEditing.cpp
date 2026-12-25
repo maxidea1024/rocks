@@ -1150,6 +1150,10 @@ Result<void> MaterialInstanceEditing::WriteRows(Span<const MaterialInstanceRowEd
             continue;
         }
 
+        if (row.own.isOverridden && !edit.value.isOverridden) {
+            Remember(row);
+        }
+
         if (auto added = write.edits.TryPushBack(edit); !added) {
             return added;
         }

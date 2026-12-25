@@ -622,6 +622,7 @@ struct GridBench {
     SharedPtr<PropertyGrid> grid;
     Vec2 window = PropertyGridTestWindow;
     bool showFilterArea = true;
+    SharedPtr<PropertyGridCustomFilter> customFilter;
     float ratio = -1;
     uint32 ratioNotices = 0;
 
@@ -642,6 +643,7 @@ struct GridBench {
         auto initialized =
             grid->Initialize({.source = &source,
                               .viewId = "Sample",
+                              .customFilter = customFilter,
                               .onValueRatioChanged =
                                   Delegate<void(float)>::CreateLambda([this](float value) noexcept {
                                       ratio = value;
@@ -1146,6 +1148,34 @@ TEST(ToolElements_PropertyGridShowOnlyModifiedKeepsChangedRows) {
     REQUIRE(grid.SetViewOptions({}));
     bench.Frame(0);
     CHECK(grid.IsItemVisible(LocationKey) && grid.IsItemVisible(RenderingKey));
+    bench.app.Shutdown();
+}
+
+// 준 거르기는 보기 메뉴의 Show Only Modified 다음에 있다. 고르면 준 쪽을 부르고 체크가 따라간다.
+TEST(ToolElements_PropertyGridCustomFilter) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bool isActive = false;
+    auto filter = SharedPtr<PropertyGridCustomFilter>::TryMake(
+        allocator,
+        PropertyGridCustomFilter{
+            .label = Text::FromValue("Show Only Loud Rows"),
+            .isActive = Delegate<bool()>::CreateLambda([&]() noexcept { return isActive; }),
+            .toggle = Delegate<void()>::CreateLambda([&]() noexcept { isActive = !isActive; })});
+    REQUIRE(filter);
+    bench.customFilter = filter.Value();
+    REQUIRE(bench.Make());
+    bench.ClickElement(*bench.grid->ViewOptionsButton());
+    bench.Frame(0);
+    MenuRow* row = bench.MenuEntry("Show Only Loud Rows");
+    REQUIRE(row && bench.MenuEntry("Show Only Modified Properties"));
+    const auto top = [](const Element& element) noexcept {
+        return element.GetGeometry().render.Apply({0, 0}).y;
+    };
+    CHECK(top(*row) > top(*bench.MenuEntry("Show Only Modified Properties")));
+    CHECK(top(*row) < top(*bench.MenuEntry("Show All Advanced Details")));
+    row->Invoke();
+    CHECK(isActive && bench.grid->ViewOptions() == PropertyGridViewOptions{});
     bench.app.Shutdown();
 }
 

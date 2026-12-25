@@ -20,6 +20,7 @@ namespace rocks::ui {
 
 class Element;
 class TextShaper;
+struct PropertyGridCustomFilter;
 
 } // namespace rocks::ui
 
@@ -53,6 +54,8 @@ struct AssetDetailsArgs {
     SharedPtr<ui::TextShaper> shaper{};
     Span<const InspectorInstanceLayout> instanceLayouts{};
     Optional<TextLiteral> emptyText{};
+    // 보기 메뉴에 더하는 거르기다(비면 없음 — UE SetCustomFilterDelegate). 내용이 함께 쥔다.
+    SharedPtr<ui::PropertyGridCustomFilter> customFilter{};
 };
 
 // 창 내용이 보일 대상이다(AssetDetailsContent::retarget). objects는 document가 담은 객체이고 부르는

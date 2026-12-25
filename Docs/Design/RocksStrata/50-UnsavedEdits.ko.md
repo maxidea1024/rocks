@@ -1,6 +1,6 @@
 # Rocks Strata — 50. 저장하지 않은 변경을 화면에 보이기(AP3b 상세 설계)
 
-개정 5(2026-12-25 — 미리보기 사본의 용도). [48장](48-AssetPreview.ko.md) 48.5절 2항의 상세 설계다. 원천이 편집본을 쿠킹하는 계약은 [AssetSystem 22.10절](../AssetSystem/22-EditorPackageSource/22.10-EditedCopies.ko.md), 새 판으로 옮기는 규칙은 [49장](49-AssetRefresh.ko.md)이다. 이 장은 편집본을 언제 쓰고 지우는지를 정한다.
+개정 6(2026-12-26 — 끄는 동안에도 보이는 에셋). [48장](48-AssetPreview.ko.md) 48.5절 2항의 상세 설계다. 원천이 편집본을 쿠킹하는 계약은 [AssetSystem 22.10절](../AssetSystem/22-EditorPackageSource/22.10-EditedCopies.ko.md), 새 판으로 옮기는 규칙은 [49장](49-AssetRefresh.ko.md)이다. 이 장은 편집본을 언제 쓰고 지우는지를 정한다.
 
 ## 50. 저장하지 않은 변경을 화면에 보이기
 
@@ -19,6 +19,8 @@
 - **STD318 머티리얼은 적용해야 레벨에 보인다**(개정 4 — 처음에는 바로 보였다). 머티리얼 창이 열려 있는 동안 편집은 그 창의 미리보기에만 보이고, Apply나 Save가 레벨에 보인다. UE와 같다. 규칙은 [MaterialEditor 12.4절](../MaterialEditor/12-ApplyAndLiveUpdate.ko.md)이다. 창이 잡지 않은 머티리얼(인스턴스, 재임포트로 고친 것)과 다른 에셋은 바로 보인다.
 - **STD319 하나가 끝난 다음 마지막 상태를 보낸다.** 앞서 보낸 편집본이 화면에 나오거나 실패할 때까지 그 에셋의 다음 편집본을 쓰지 않는다. 그동안의 변경은 마지막 상태 하나로 합쳐진다. 빠르게 고쳐도 셰이더 컴파일이 쌓이지 않고, 고치는 중간 모습도 차례로 보인다.
 - **STD320 끄는 도중에는 쓰지 않는다.** 거래나 끌기가 끝나지 않았으면 기다린다(자동 저장이 미루는 조건과 같다 — `AssetEditing::Autosave().AutosaveBlocked()`). 손을 떼면 쓴다.
+  - 예외는 창이 `ShellAppliedEdits::SetShownWhileEditing(asset, true)`로 표시한 에셋이다. 끄는 동안에도 쓴다. 머티리얼 인스턴스 창이 쓴다. 값 하나를 바꾼 인스턴스는 쿠킹이 짧아서 끄는 동안 레벨이 따라올 수 있다. 앞의 사본이 끝나야 다음을 쓰는 규칙(STD319)은 같다.
+  - 저장 전 hook은 Transaction이 열려 있으면 돌지 못한다. 그래서 끄는 동안의 사본은 맞추지 않고 쓰고, 끝나면 세대가 같아도 맞춘 사본을 한 번 더 쓴다.
 
 ### 50.3 `ShellUnsavedEdits`
 
@@ -28,6 +30,7 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 |---|---|
 | 머티리얼 창이 잡은 에셋이다 | 적용한 상태만 위 줄과 같은 차례로 쓴다. 편집은 미리보기 에셋의 사본으로 쓴다(`SetPreviewCopy`). 창이 보이는 메시를 바꾸면 사본은 그대로 두고 용도만 다시 넘긴다(MaterialEditor 12.5절 MED38) |
 | dirty이고, 세대가 마지막으로 쓴 것과 다르고, 거래가 닫혔고, 앞의 것이 끝났다 | 저장할 때처럼 맞춘다(`AssetEditing::PrepareWrite`) → 새 번호로 사본을 쓴다 → `SetEditedCopy` → `RefreshAssets` |
+| 끄는 동안에도 보이는 에셋이고 Transaction이 열려 있다 | 맞추지 않고 사본을 쓴다. Transaction이 닫히면 맞춘 사본을 한 번 쓴다 |
 | 편집본이 있는데 닫혔거나 dirty가 아니다(버림, undo로 되돌림) | `ClearEditedCopy` → `RefreshAssets` |
 | 저장했다 | `ShellAssetRefresh`가 바뀐 id를 알릴 때 그 편집본을 먼저 지운다. 알림은 한 번이다 |
 | 파일이 없는 새 패키지, 읽기 전용, 쓰기 보호, 끊긴 import가 있는 패키지, 레벨 | 하지 않는다. 레벨은 쿠킹 패키지로 보이지 않는다 |
@@ -53,7 +56,7 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 
 ### 50.6 시험
 
-- **EditorTests** `ShellUnsavedEdits_*`: 표의 각 줄, 거래가 열린 동안과 닫힌 뒤, 끝나지 않은 동안의 변경이 하나로 합쳐짐, 저장할 때처럼 맞추기(패키지를 더 열거나 세대가 올라도 사본 하나)와 그 실패, 쓰기 실패 뒤 다음 변경, `RefreshAssets` 실패 뒤 다시, 저장 순서(지우기가 알림보다 먼저), 파일 지우기, 시작 때 폴더 비우기.
+- **EditorTests** `ShellUnsavedEdits_*`: 표의 각 줄, 거래가 열린 동안과 닫힌 뒤, 끄는 동안에도 보이는 에셋(맞추지 않은 사본과 끝난 뒤의 맞춘 사본), 끝나지 않은 동안의 변경이 하나로 합쳐짐, 저장할 때처럼 맞추기(패키지를 더 열거나 세대가 올라도 사본 하나)와 그 실패, 쓰기 실패 뒤 다음 변경, `RefreshAssets` 실패 뒤 다시, 저장 순서(지우기가 알림보다 먼저), 파일 지우기, 시작 때 폴더 비우기.
 - **EditorTests** `AssetEditing_PreSaveHookRunsBeforeSave`: `PrepareWrite`가 같은 hook을 부르고 dirty·저장 수·undo 목록을 바꾸지 않는다.
 - **WorldIntegration**: `refreshFailed`가 실패마다 서고, 다음 판이 보일 때 지워짐.
 - **EditorAssetSource**: 실제 `AssetManager`로 편집본의 값을 읽고 되돌림(22.10절).
@@ -72,6 +75,7 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 |---|---|---|
 | 1 | 2026-12-23 | 설계: UE 사실, STD317–STD320, 상태마다 하는 일, 비용, 시험, AP3b1·AP3b2 |
 | 2 | 2026-12-23 | 구현: 에셋마다 묻는 `IsRefreshing`은 두지 않고 49장의 남은 일 판정을 쓴다. 끌기 판정은 자동 저장과 같다. 실패 글은 왼쪽 아래 글 상자. self-test는 연결 옮기기 |
+| 6 | 2026-12-26 | STD320의 예외: 끄는 동안에도 보이는 에셋(MaterialEditor ME9b4) |
 | 5 | 2026-12-25 | 미리보기 사본의 용도를 다시 넘기는 일(MaterialEditor ME6b2) |
 | 4 | 2026-12-25 | STD318을 뒤집음: 머티리얼 창의 편집은 적용할 때 레벨에 보인다(MaterialEditor ME6a) |
 | 3 | 2026-12-23 | 리뷰 반영: 사본을 쓰기 전에 저장 전 hook으로 맞춘다. 되돌릴 편집본이 남으면 유휴 대기를 줄인다. self-test는 그래프 명령으로 연결을 옮긴다 |

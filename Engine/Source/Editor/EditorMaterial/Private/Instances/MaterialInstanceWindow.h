@@ -11,6 +11,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Localization/Text.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
@@ -38,6 +39,7 @@ class MaterialInstanceDetails;
 class MaterialInstanceEditing;
 class MaterialPreview;
 class PreviewSceneTab;
+class ShellAppliedEdits;
 class ShellAssetBrowsing;
 class ShellExtensions;
 struct AssetEditorArgs;
@@ -145,6 +147,7 @@ private:
     Result<void> BuildCommands(const MaterialInstanceWindowArgs& args) noexcept;
     // 쓰지 못한 편집을 알린다.
     void ShowRejected(StringView title, ErrorCode error) noexcept;
+    void ShowPasteProblem(Text text) noexcept;
     Result<void> AskPath(SaveKind kind) noexcept;
     void SaveTo(SaveKind kind, StringView path) noexcept;
     void NotifySaved(AssetId asset) noexcept;
@@ -158,6 +161,8 @@ private:
     Allocator& allocator_;
     EditorAssetSession* assets_ = nullptr;
     ShellAssetBrowsing* browsing_ = nullptr;
+    // 끄는 도중의 값을 화면에 보이게 한다(셸 밖이면 null).
+    ShellAppliedEdits* appliedEdits_ = nullptr;
     AssetEditorWindow* window_ = nullptr;
     MaterialEditorPreferences* preferences_ = nullptr;
     const MaterialCookCatalog* catalog_ = nullptr;

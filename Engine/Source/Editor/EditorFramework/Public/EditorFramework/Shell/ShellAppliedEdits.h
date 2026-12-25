@@ -38,6 +38,11 @@ public:
     // 다른 편집기(머티리얼 인스턴스 창)가 적용할 때까지 기다리는 데 쓴다.
     bool HasUnapplied(AssetId asset) const noexcept;
 
+    // asset의 값을 끄는 도중에도 화면에 보인다(Docs/Design/RocksStrata 50장 STD320). 편집이 바로
+    // 보이는 에셋(머티리얼 인스턴스)의 창이 여는 동안 켜고 닫을 때 끈다. 사본을 하나씩 쿠킹하므로
+    // 쿠킹이 빠른 에셋에만 쓴다. 오류: 할당 실패(끄기는 실패하지 않는다).
+    Result<void> SetShownWhileEditing(AssetId asset, bool isShown) noexcept;
+
     // 저장된 에셋의 적용한 상태를 저장한 상태로 옮긴다. 셸이 프레임마다 ShellUnsavedEdits::Tick
     // 앞에서 부른다.
     void Tick() noexcept;

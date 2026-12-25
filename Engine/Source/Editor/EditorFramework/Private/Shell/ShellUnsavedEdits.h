@@ -28,8 +28,9 @@ class ShellUnsavedEditsHost;
 
 // 저장하지 않은 에셋 변경을 viewport와 Tryout에 보인다(Docs/Design/RocksStrata 50장). dirty인
 // 패키지를 `<Saved>/EditorPreview/<에셋 id>.<번호>.rasset`에 써서 에셋 원천이 저장된 파일 대신 읽게
-// 한다. 어느 편집기가 고쳤는지는 보지 않는다. 고치는 도중(열린 거래)에는 쓰지 않고, 앞의 편집본이
-// 화면에 나온 뒤 마지막 상태를 쓴다. 닫거나 undo로 되돌리면 저장된 모습으로 돌아간다.
+// 한다. 어느 편집기가 고쳤는지는 보지 않는다. 고치는 도중(열린 거래)에는 SetShownWhileEditing으로
+// 정한 에셋만 쓴다. 앞의 편집본이 화면에 나온 뒤 마지막 상태를 쓴다. 닫거나 undo로 되돌리면 저장된
+// 모습으로 돌아간다.
 //
 // 레벨, 아직 파일이 없는 새 패키지, 읽기 전용 패키지는 다루지 않는다.
 //
@@ -63,6 +64,11 @@ public:
     // 저장된 에셋의 편집본을 뗀다. 화면을 다시 읽히는 것은 부른 쪽 몫이다(ShellAssetRefresh가
     // 이어서 한 번만 알린다). 저장 뒤 또 고친 에셋은 편집본을 둔다 — 다음 Tick이 새로 쓴다.
     void ForgetSaved(Span<const AssetId> changed) noexcept;
+
+    // 끄는 도중의 값도 보일 에셋을 정한다(머티리얼 인스턴스 — STD320). 고치는 도중의 사본은
+    // 저장할 때 맞추는 값을 맞추지 않고 쓰고, 끝나면 맞춰서 한 번 더 쓴다. 여러 번 켜도 하나다.
+    // 오류: 할당 실패(끄기는 실패하지 않는다).
+    Result<void> SetShownWhileEditing(AssetId asset, bool isShown) noexcept;
 
     // asset의 지금 상태를 적용한 상태로 붙잡는다. 그 뒤의 변경은 ShowApplied까지 레벨에 보이지
     // 않는다. preview는 색인에 없는 에셋이고, live이면 여기서 바로 asset의 사본이 된다. 사본을 쓸
@@ -127,6 +133,8 @@ private:
         String path;
         // path의 번호다(path가 비면 0).
         uint64 version = 0;
+        // 고치는 도중에 맞추지 않고 쓴 사본이다. 끝나면 맞춰서 다시 쓴다.
+        bool isUnprepared = false;
     };
 
     // 편집 창이 붙잡은 에셋 하나다.
@@ -172,6 +180,8 @@ private:
     Result<void> WriteCopyOf(AssetId asset, Edit& edit) noexcept;
     // 저장할 때 맞추는 값을 맞춘다. 그 일이 세대를 올리면 이미 맞춘 상태들도 따라 올린다.
     Result<void> Prepare(AssetId asset) noexcept;
+    // 고치는 도중이라 asset의 사본을 미루는가다.
+    bool WaitsForEdit(AssetId asset) const noexcept;
     // 편집본으로 보일 수 있는 패키지인가다.
     bool IsShowable(const EditorPackageInfo& package) const noexcept;
     // 지금 상태를 아직 쓰지 않았고 지금 쓸 수 있는가다.
@@ -196,6 +206,8 @@ private:
     String directory_;
     Array<Edit> edits_;
     Array<Held> held_;
+    // 고치는 도중에도 보이는 에셋이다.
+    Array<AssetId> shownWhileEditing_;
     // 다 쓴 사본이다(원천이 읽지 않게 되면 지운다).
     Array<String> retired_;
     // 아직 viewport에 알리지 못한 에셋이다.

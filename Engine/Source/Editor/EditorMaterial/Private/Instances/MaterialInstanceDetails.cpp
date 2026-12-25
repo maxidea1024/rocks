@@ -24,6 +24,7 @@
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <ToolElements/Controls/ActionButton.h>
+#include <ToolElements/PropertyGrid/PropertyGridCustomFilter.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Layout/StackPanel.h>
@@ -83,8 +84,14 @@ constexpr TextLiteral SaveChildToolTip =
     Loc("MaterialEditor.Instance.SaveChildToolTip", "Save to Child Instance");
 constexpr TextLiteral EnableAllText =
     Loc("MaterialEditor.Instance.EnableAll", "Enable All Parameters");
+constexpr TextLiteral EnableAllToolTip =
+    Loc("MaterialEditor.Instance.EnableAllToolTip", "Enable All Parameters in group");
 constexpr TextLiteral DisableAllText =
     Loc("MaterialEditor.Instance.DisableAll", "Disable All Parameters");
+constexpr TextLiteral DisableAllToolTip =
+    Loc("MaterialEditor.Instance.DisableAllToolTip", "Disable All Parameters in group");
+constexpr TextLiteral ShowOnlyOverriddenText =
+    Loc("MaterialEditor.Instance.ShowOnlyOverridden", "Show Only Overridden Parameters");
 constexpr TextLiteral UsageGroupText =
     Loc("MaterialEditor.Instance.UsageFlagOverrides", "Usage Flag Overrides");
 constexpr TextLiteral SceneInputsText =
@@ -288,6 +295,12 @@ Result<void> MaterialInstanceDetails::Start(MaterialInstanceDetailsArgs&& args) 
     details.object = {};
     details.instanceLayouts = Span<const InspectorInstanceLayout>(layouts_, 1);
     details.emptyText = InstanceEmptyText;
+    auto filter = MakeCustomFilter();
+    if (!filter) {
+        return Result<void>::Failure(filter.Error());
+    }
+
+    details.customFilter = Move(filter.Value());
     auto content = args.makeDetails.Execute(details);
     if (!content) {
         return Result<void>::Failure(content.Error());
@@ -322,6 +335,30 @@ Result<void> MaterialInstanceDetails::Start(MaterialInstanceDetailsArgs&& args) 
 
     seenRevision_ = editing.Document().Revision();
     return Result<void>::Success();
+}
+
+Result<SharedPtr<ui::PropertyGridCustomFilter>>
+MaterialInstanceDetails::MakeCustomFilter() noexcept {
+    const WeakPtr<MaterialInstanceDetails> weak = WeakFromThis();
+    return SharedPtr<ui::PropertyGridCustomFilter>::TryMake(
+        allocator_,
+        ui::PropertyGridCustomFilter{
+            .label = Text(ShowOnlyOverriddenText),
+            .isActive = Delegate<bool()>::CreateLambda([weak]() noexcept {
+                const SharedPtr<MaterialInstanceDetails> self = weak.Lock();
+                return self && self->args_.filter.onlyOverridden;
+            }),
+            .toggle = Delegate<void()>::CreateLambda([weak]() noexcept {
+                const SharedPtr<MaterialInstanceDetails> self = weak.Lock();
+                if (!self || self->args_.editing == nullptr) {
+                    return;
+                }
+
+                MaterialInstanceFilter filter = self->args_.filter;
+                filter.onlyOverridden = !filter.onlyOverridden;
+                self->SetFilter(filter);
+                self->args_.onOnlyOverriddenChanged.ExecuteIfBound(filter.onlyOverridden);
+            })});
 }
 
 void MaterialInstanceDetails::Stop() noexcept {
@@ -507,6 +544,7 @@ Result<void> MaterialInstanceDetails::AddParameterGroup(InspectorLayoutBuilder& 
     for (usize index = 0; index < 2; ++index) {
         const bool isOn = index == 0;
         menu[index].label = Text(isOn ? EnableAllText : DisableAllText);
+        menu[index].toolTip = Text(isOn ? EnableAllToolTip : DisableAllToolTip);
         menu[index].execute =
             Delegate<void()>::CreateLambda([weak = WeakFromThis(), group, isOn]() noexcept {
                 if (const SharedPtr<MaterialInstanceDetails> self = weak.Lock()) {
@@ -525,6 +563,26 @@ Result<void> MaterialInstanceDetails::AddParameterGroup(InspectorLayoutBuilder& 
     made.name = GroupText(source);
     made.filterText = made.name.Clone();
     made.menuItems = menu;
+    if (args_.platform.writeClipboardText != nullptr) {
+        made.copy = Delegate<void()>::CreateLambda([weak = WeakFromThis(), group]() noexcept {
+            if (const SharedPtr<MaterialInstanceDetails> self = weak.Lock()) {
+                self->CopyGroup(group);
+            }
+        });
+    }
+
+    if (args_.platform.readClipboardText != nullptr) {
+        made.paste = Delegate<void()>::CreateLambda([weak = WeakFromThis(), group]() noexcept {
+            if (const SharedPtr<MaterialInstanceDetails> self = weak.Lock()) {
+                self->PasteGroup(group);
+            }
+        });
+        made.canPaste = Delegate<bool()>::CreateLambda([weak = WeakFromThis()]() noexcept {
+            const SharedPtr<MaterialInstanceDetails> self = weak.Lock();
+            return self && self->CanPaste();
+        });
+    }
+
     made.rows = batch.rows.View();
     return layout.AddCustomGroup(ParameterCategory, Move(made));
 }

@@ -7,6 +7,7 @@
 #include <ToolElements/PropertyGrid/PropertyGridColumns.h>
 #include <ToolElements/PropertyGrid/PropertyGridSource.h>
 #include <ToolElements/PropertyGrid/PropertyGridSpacing.h>
+#include <ToolElements/PropertyGrid/PropertyGridCustomFilter.h>
 #include <ToolElements/PropertyGrid/PropertyGridViewOptions.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Lists/TableRowSource.h>
@@ -55,6 +56,8 @@ public:
         PropertyGridViewOptions viewOptions{};
         // 보기 설정이 바뀌면 부른다(저장).
         Delegate<void(const PropertyGridViewOptions&)> onViewOptionsChanged{};
+        // 보기 메뉴의 Show Only Modified 다음에 더하는 거르기다(비면 없음).
+        SharedPtr<PropertyGridCustomFilter> customFilter{};
         // 값 열 비율이 바뀌면 부른다(저장 — 분할선 끌기를 놓을 때, 비율이 실제로 바뀌었을 때만).
         Delegate<void(float)> onValueRatioChanged{};
         float valueRatio = PropertyGridValueColumnRatio;
@@ -229,6 +232,8 @@ private:
     bool IsModified(uint64 key) const noexcept;
     void SearchChanged(StringView text) noexcept;
     void ViewOptionsChanged() noexcept;
+    bool IsCustomFilterActive() const noexcept;
+    void ToggleCustomFilter() noexcept;
     Result<SharedPtr<Element>> MakeViewMenu() noexcept;
     Result<SharedPtr<Element>> MakeRowMenu() noexcept;
     void StartPulse(uint64 key) noexcept;
@@ -246,6 +251,7 @@ private:
     String viewId_;
     PropertyGridViewOptions options_{};
     Delegate<void(const PropertyGridViewOptions&)> optionsChanged_;
+    SharedPtr<PropertyGridCustomFilter> customFilter_;
     Delegate<void(float)> ratioChanged_;
     Delegate<void(uint64)> itemDoubleClicked_;
     PropertyGridColumns columns_;

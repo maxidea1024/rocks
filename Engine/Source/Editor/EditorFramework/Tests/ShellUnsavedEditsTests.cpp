@@ -122,6 +122,55 @@ TEST(ShellUnsavedEdits_WaitsAndMerges) {
     CHECK(rig.host.refreshed[0] == FixedId(HeroEditId));
 }
 
+// 정한 에셋은 끄는 도중에도 쓴다. 그 사본은 맞추지 않고 쓰고, 끝나면 맞춰서 한 번 더 쓴다. 앞의
+// 것을 기다리는 규칙은 같다. 취소하면 도중이라도 저장된 모습으로 돌아간다.
+TEST(ShellUnsavedEdits_ShowsChosenAssetsWhileEditing) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    REQUIRE(edits.SetShownWhileEditing(FixedId(HeroEditId), true));
+    REQUIRE(edits.SetShownWhileEditing(FixedId(HeroEditId), true));
+    rig.host.isEditing = true;
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    REQUIRE(rig.Edit(OtherEditId, 5));
+    CHECK(edits.HasPendingWork());
+    edits.Tick();
+    CHECK(rig.host.useCalls == 1 && rig.host.prepareCalls == 0);
+    CHECK(!rig.host.PathOf(HeroEditId).IsEmpty() && rig.host.PathOf(OtherEditId).IsEmpty());
+    CHECK(!edits.HasPendingWork());
+
+    rig.host.isUpdating = true;
+    REQUIRE(rig.Edit(HeroEditId, 6));
+    edits.Tick();
+    CHECK(rig.host.useCalls == 1);
+    rig.host.isUpdating = false;
+    edits.Tick();
+    CHECK(rig.host.useCalls == 2 && rig.host.prepareCalls == 0);
+
+    // 끝나면 둘 다 쓴다. 정한 에셋은 값이 그대로여도 맞춰서 쓴다.
+    rig.host.isEditing = false;
+    CHECK(edits.HasPendingWork());
+    edits.Tick();
+    CHECK(rig.host.useCalls == 4 && rig.host.prepareCalls == 2);
+    edits.Tick();
+    CHECK(rig.host.useCalls == 4 && !edits.HasPendingWork());
+
+    rig.host.isEditing = true;
+    REQUIRE(rig.Edit(HeroEditId, 7));
+    edits.Tick();
+    CHECK(rig.host.useCalls == 5);
+    REQUIRE(rig.Packages().SetDirty(FixedId(HeroEditId), false));
+    edits.Tick();
+    CHECK(rig.host.PathOf(HeroEditId).IsEmpty());
+
+    REQUIRE(edits.SetShownWhileEditing(FixedId(HeroEditId), false));
+    REQUIRE(rig.Edit(HeroEditId, 8));
+    edits.Tick();
+    CHECK(rig.host.useCalls == 5 && !edits.HasPendingWork());
+}
+
 // 저장하면 ForgetSaved가 편집본을 떼고 따로 알리지 않는다. 알림이 오지 않은 저장(내용이 같다)과
 // 버리고 닫기는 Tick이 떼고 알린다. 저장 뒤 또 고쳤으면 편집본을 둔다.
 TEST(ShellUnsavedEdits_ReturnsToSaved) {

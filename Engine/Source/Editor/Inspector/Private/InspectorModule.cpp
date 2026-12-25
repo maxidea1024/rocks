@@ -458,7 +458,8 @@ private:
                                            .layouts = &layouts_,
                                            .preferences = &preferences_,
                                            .instanceLayouts = args.instanceLayouts,
-                                           .emptyText = args.emptyText});
+                                           .emptyText = args.emptyText,
+                                           .customFilter = args.customFilter});
             !ready) {
             Log::Error(LogInspector, "The asset details view could not be built ({Error})",
                        ErrorCodeName(ready.Error()));

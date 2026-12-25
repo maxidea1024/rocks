@@ -69,6 +69,8 @@ struct InspectorViewArgs {
     // InvalidArgument, InspectorMaxInstanceLayouts를 넘으면 CapacityExceeded다.
     Span<const InspectorInstanceLayout> instanceLayouts{};
     Optional<TextLiteral> emptyText{};
+    // 보기 메뉴에 더하는 거르기다(비면 없음 — UE SetCustomFilterDelegate).
+    SharedPtr<ui::PropertyGridCustomFilter> customFilter{};
 };
 
 // Inspector 보기다(Docs/Design/RocksStrata 29장 STD108·STD113 — UE SDetailsView).

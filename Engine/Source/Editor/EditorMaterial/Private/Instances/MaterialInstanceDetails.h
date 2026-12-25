@@ -16,6 +16,7 @@
 #include <EditorFramework/Shell/AssetDetailsLayout.h>
 #include <Inspector/InspectorLayoutBuilder.h>
 #include <Object/AssetId.h>
+#include <UiFramework/Application/Platform.h>
 
 namespace rocks {
 
@@ -33,12 +34,14 @@ namespace rocks::ui {
 
 class ActionButton;
 class Element;
+struct PropertyGridCustomFilter;
 
 } // namespace rocks::ui
 
 namespace rocks::editor {
 
 class MaterialInstanceEditing;
+struct MaterialInstanceAssetText;
 struct MaterialInstanceRow;
 struct MaterialInstanceRowLabel;
 
@@ -68,6 +71,12 @@ struct MaterialInstanceDetailsArgs {
     // 같은 부모의 새 인스턴스와, 이 인스턴스를 부모로 한 새 인스턴스를 만든다. 비면 단추가 꺼진다.
     Delegate<void()> saveSibling{};
     Delegate<void()> saveChild{};
+    // 사용자가 보기 메뉴에서 Show Only Overridden Parameters를 바꿨을 때 부른다(저장).
+    Delegate<void(bool)> onOnlyOverriddenChanged{};
+    // 묶음의 복사와 붙여 넣기가 쓰는 clipboard다. 비면 두 메뉴가 꺼진다.
+    ui::Platform platform{};
+    // 붙여 넣기에서 읽지 못한 것을 알린다(비면 로그만).
+    Delegate<void(Text)> notify{};
 };
 
 // 머티리얼 인스턴스 창의 세부 패널이다(Docs/Design/MaterialEditor 15.5절 — UE
@@ -163,6 +172,12 @@ private:
     // group과 그 안의 줄을 모두 켜거나 끈다(undo 하나).
     void SetGroupOverridden(usize group, bool isOverridden) noexcept;
     void RemoveUnknownOverrides() noexcept;
+    Result<SharedPtr<ui::PropertyGridCustomFilter>> MakeCustomFilter() noexcept;
+    // group과 그 안의 값을 글로 복사하고 붙인다(MaterialInstanceDetailsCopy.cpp).
+    void CopyGroup(usize group) noexcept;
+    void PasteGroup(usize group) noexcept;
+    bool CanPaste() const noexcept;
+    MaterialInstanceAssetText AssetText() const noexcept;
 
     Allocator& allocator_;
     MaterialInstanceDetailsArgs args_{};
