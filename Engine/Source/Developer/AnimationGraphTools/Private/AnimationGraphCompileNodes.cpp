@@ -359,14 +359,13 @@ Result<void> AnimationGraphCompilation::CheckSlot(uint32 index, bool& named) noe
     }
 
     named = true;
-    auto added = slots_.FindOrAdd(name.Value(), uint32(index));
+    // 상태마다 같은 슬롯을 두는 것은 흔하다. 함께 보이는 일이 드물어 한 그래프 안에서만 알린다.
+    auto added = slots_.FindOrAdd(SlotKey{name.Value(), node.scope}, uint32(index));
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
 
-    // 상태마다 같은 슬롯을 두는 것은 흔하다. 함께 보이는 일이 드물어 한 그래프 안에서만 알린다.
-    return *added.Value().value == index ||
-                   nodes_[*added.Value().value].scope != nodes_[index].scope
+    return *added.Value().value == index
                ? Result<void>::Success()
                : Report(Code::DuplicateSlot, index, Name(),
                         "Another node shows the same slot. Both show the same compositions",

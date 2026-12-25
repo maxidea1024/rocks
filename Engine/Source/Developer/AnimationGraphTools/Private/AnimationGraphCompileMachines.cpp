@@ -3,6 +3,7 @@
 #include "AnimationValueRecord.h"
 
 #include <AnimationGraph/AnimationNodeRegistry.h>
+#include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraph/Nodes/AnimationStateTransitionProperties.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
 #include <Core/Algorithms.h>
@@ -282,19 +283,23 @@ Result<void> AnimationGraphCompilation::ReadMachineName(uint32 index, HashMap<Na
                               text.Value());
 }
 
-Result<void> AnimationGraphCompilation::ResolveAlias(const Machine& machine,
-                                                     uint32 index) noexcept {
+Result<void> AnimationGraphCompilation::ResolveAlias(Machine& machine, uint32 index) noexcept {
     const uint32 node = machineAliases_[index].node;
     AnimationProgramRange range{static_cast<uint32>(aliasStates_.Size()), 0};
     if (machineAliases_[index].allStates) {
-        for (uint32 state = 0; state < machine.states.count; ++state) {
-            if (auto pushed = aliasStates_.TryPushBack(uint32(state)); !pushed) {
-                return pushed;
+        // 모든 상태를 가리키는 별칭은 목록 하나를 함께 쓴다.
+        if (machine.allStates.count == 0) {
+            for (uint32 state = 0; state < machine.states.count; ++state) {
+                if (auto pushed = aliasStates_.TryPushBack(uint32(state)); !pushed) {
+                    return pushed;
+                }
             }
+
+            range.count = machine.states.count;
+            machine.allStates = range;
         }
 
-        range.count = machine.states.count;
-        machineAliases_[index].states = range;
+        machineAliases_[index].states = machine.allStates;
         return Result<void>::Success();
     }
 
@@ -348,11 +353,16 @@ Result<void> AnimationGraphCompilation::ReadMachineEdge(Machine& machine,
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    // 여는 동안 진단한 노드와 끈 전이의 간선은 보지 않는다. 사라진 입력 핀은 OpenInputs가 알린다.
+    // 여는 동안 진단한 노드와 끈 전이의 간선은 보지 않는다. 읽지 못한 전이와 별칭에는 번호가 없다.
+    // 사라진 입력 핀은 OpenInputs가 알린다.
     const auto isSkipped = [this](uint32 index) noexcept {
-        return nodes_[index].type == nullptr ||
-               (KindOf(index) == AnimationNodeKind::StateTransition &&
-                nodes_[index].machineItem == None);
+        if (nodes_[index].type == nullptr) {
+            return true;
+        }
+
+        const AnimationNodeKind kind = KindOf(index);
+        return nodes_[index].machineItem == None && (kind == AnimationNodeKind::StateTransition ||
+                                                     kind == AnimationNodeKind::StateAlias);
     };
     if (isSkipped(from) || isSkipped(to) || !HasPin(to, edge.toPin, true)) {
         return Result<void>::Success();
@@ -424,7 +434,7 @@ Result<void> AnimationGraphCompilation::ResolveTarget(const Machine& machine,
     }
 
     const MachineAlias& alias = machineAliases_[machine.aliases.first + item];
-    if (alias.states.count != 1) {
+    if (alias.allStates || alias.states.count != 1) {
         return Report(Code::AliasNotSingle, transition.node, Name(),
                       "A transition can only lead to a state alias that stands for one state");
     }
@@ -433,9 +443,33 @@ Result<void> AnimationGraphCompilation::ResolveTarget(const Machine& machine,
     return Result<void>::Success();
 }
 
+// 전이가 떠나는 상태들이다. 별칭이 아니면 하나다.
+Span<const uint32>
+AnimationGraphCompilation::SourcesOf(const Machine& machine,
+                                     const MachineTransition& transition) const noexcept {
+    const uint32& item = nodes_[transition.from].machineItem;
+    if (KindOf(transition.from) != AnimationNodeKind::StateAlias) {
+        return Span<const uint32>(&item, 1);
+    }
+
+    const AnimationProgramRange states = machineAliases_[machine.aliases.first + item].states;
+    return aliasStates_.View().Slice(states.first, states.count);
+}
+
 // 상태마다 나가는 전이를 우선순위 순으로 모은다. 우선순위가 같으면 노드 id 순이다.
 Result<void> AnimationGraphCompilation::CollectOutgoing(const Machine& machine) noexcept {
     const Span<const MachineTransition> transitions = TransitionsOf(machine);
+    // 별칭 때문에 목록은 전이의 수보다 훨씬 커질 수 있다. 만들기 전에 센다.
+    uint64 total = machineOutgoing_.Size();
+    for (const MachineTransition& transition : transitions) {
+        total += transition.target != None ? SourcesOf(machine, transition).Size() : 0;
+    }
+
+    if (total > AnimationMaxRequiredCommands) {
+        return Report(Code::ProgramTooLarge, machine.node, Name(),
+                      "The state machine has too many transitions");
+    }
+
     Array<uint32> order(allocator_);
     if (auto sized = order.TryResize(transitions.Size()); !sized) {
         return sized;
@@ -490,17 +524,10 @@ Result<void> AnimationGraphCompilation::AddLinks(const Machine& machine,
         return Result<void>::Success();
     }
 
-    const uint32 item = nodes_[entry.from].machineItem;
-    const bool isAlias = KindOf(entry.from) == AnimationNodeKind::StateAlias;
-    Span<const uint32> sources(&item, 1);
-    bool allStates = false;
-    if (isAlias) {
-        const MachineAlias& alias = machineAliases_[machine.aliases.first + item];
-        sources = aliasStates_.View().Slice(alias.states.first, alias.states.count);
-        allStates = alias.allStates;
-    }
-
-    for (const uint32 source : sources) {
+    const bool allStates =
+        KindOf(entry.from) == AnimationNodeKind::StateAlias &&
+        machineAliases_[machine.aliases.first + nodes_[entry.from].machineItem].allStates;
+    for (const uint32 source : SourcesOf(machine, entry)) {
         if (entry.automatic && StatesOf(machine)[source].isJunction) {
             // "모든 상태"에는 분기점이 저절로 든다. 고른 것이 아니므로 조용히 뺀다.
             if (allStates) {

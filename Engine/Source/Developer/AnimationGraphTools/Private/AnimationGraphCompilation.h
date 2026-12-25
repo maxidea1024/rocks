@@ -134,6 +134,8 @@ private:
         AnimationProgramRange states;
         AnimationProgramRange transitions;
         AnimationProgramRange aliases;
+        // 모든 상태를 가리키는 별칭들이 함께 쓰는 aliasStates_의 범위다.
+        AnimationProgramRange allStates;
         // 입구가 가리키는 노드와, 상태 기계 안에서 센 번호다.
         uint32 entryNode = None;
         uint32 entry = None;
@@ -210,6 +212,22 @@ private:
         uint64 operator()(const ConstantKey& key) const noexcept;
     };
 
+    // 그래프 하나 안의 슬롯 이름이다.
+    struct SlotKey {
+        Name name;
+        uint32 scope = None;
+
+        friend bool operator==(const SlotKey& left, const SlotKey& right) noexcept {
+            return left.name == right.name && left.scope == right.scope;
+        }
+    };
+
+    struct SlotKeyHash {
+        uint64 operator()(const SlotKey& key) const noexcept {
+            return HashCombine(Hash<Name>()(key.name), key.scope);
+        }
+    };
+
     // 깊이 우선으로 돌 때 노드 하나의 자리다.
     struct Frame {
         uint32 node = None;
@@ -254,10 +272,12 @@ private:
     Result<void> ReadMachineName(uint32 index, HashMap<Name, uint32>& used, uint32 item,
                                  Name& out) noexcept;
     // 별칭이 가리키는 상태를 찾는다. 상태를 모두 읽은 뒤에 부른다.
-    Result<void> ResolveAlias(const Machine& machine, uint32 index) noexcept;
+    Result<void> ResolveAlias(Machine& machine, uint32 index) noexcept;
     Result<void> ReadMachineEdge(Machine& machine, const nodegraph::GraphEdge& edge) noexcept;
     Result<void> ResolveEntry(Machine& machine) noexcept;
     Result<void> ResolveTarget(const Machine& machine, MachineTransition& transition) noexcept;
+    Span<const uint32> SourcesOf(const Machine& machine,
+                                 const MachineTransition& transition) const noexcept;
     Result<void> CollectOutgoing(const Machine& machine) noexcept;
     Result<void> AddLinks(const Machine& machine, uint32 transition) noexcept;
     Result<void> FindReachable(const Machine& machine) noexcept;
@@ -411,7 +431,7 @@ private:
     Array<Value> values_;
     HashMap<Name, uint32> parameters_;
     HashMap<Name, uint32> savedPoses_;
-    HashMap<Name, uint32> slots_;
+    HashMap<SlotKey, uint32, SlotKeyHash> slots_;
     Array<AnimationReference> references_;
     // 주 그래프의 Output이다.
     uint32 output_ = None;

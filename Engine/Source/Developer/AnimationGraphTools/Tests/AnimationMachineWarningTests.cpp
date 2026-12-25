@@ -1,5 +1,8 @@
 #include "AnimationMachineDocumentScene.h"
 
+#include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.h>
+
 // 상태 기계의 경고마다 그 경고만 나오는 문서와, 비슷하지만 알리지 않아야 하는 문서다
 // (Docs/Design/AnimationGraph 16.5절).
 namespace animation_machine_warning_tests {
@@ -245,6 +248,21 @@ TEST(AnimationMachineWarnings_SlotsInDifferentStates) {
     }
 
     CHECK(IsQuiet(scene));
+
+    // 앞의 상태에 같은 이름이 있어도 한 상태 안의 둘은 알린다.
+    const auto state = scene.AddEmptyState(graph, "Third");
+    (void)scene.Go(graph, scene.idle.node, state.node);
+    const Guid first = addSlot(state.graph);
+    const Guid second = addSlot(state.graph);
+    const Guid blend = scene.AddTo(state.graph, AnimationTwoWayBlendNodeKey,
+                                   env.Save(AnimationTwoWayBlendProperties()));
+    scene.ConnectIn(state.graph, first, "Pose", blend, "A");
+    scene.ConnectIn(state.graph, second, "Pose", blend, "B");
+    scene.ConnectIn(state.graph, blend, "Pose", state.result, "Result");
+    CHECK(scene.Compile().IsOk());
+    REQUIRE(scene.diagnostics.items.Size() == 1);
+    CHECK(scene.diagnostics.items[0].code == static_cast<uint32>(Code::DuplicateSlot));
+    CHECK(scene.diagnostics.items[0].graph == state.graph);
 }
 
 } // namespace animation_machine_warning_tests

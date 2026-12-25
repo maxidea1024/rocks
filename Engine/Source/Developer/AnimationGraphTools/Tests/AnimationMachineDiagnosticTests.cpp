@@ -1,16 +1,41 @@
 #include "AnimationMachineDocumentScene.h"
 
+#include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraph/Nodes/AnimationStateValueProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationStateValueProperties.h>
 #include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.h>
+#include <Core/Text/StringBuilder.h>
 #include <Platform/PlatformMath.h>
+#include <Serialization/Archive.h>
+#include <Serialization/Record.h>
 
 // 상태 기계의 오류마다 그 코드만 나오는 문서 하나다. 진단이 가리키는 그래프도 본다
 // (Docs/Design/AnimationGraph 16.5절). 경고는 AnimationMachineWarningTests.cpp에 있다.
 namespace animation_machine_diagnostic_tests {
 
 using namespace animation_graph_tools_test;
+
+// allStates의 자리에 다른 종류의 값이 든 별칭의 속성이다.
+Array<uint8> UnreadableAlias(Allocator& allocator) noexcept {
+    const TypeSchema& schema = GeneratedType<AnimationStateAliasProperties>::Schema();
+    const FieldSchema* allStates = nullptr;
+    for (const FieldSchema& field : schema.fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == "allStates") {
+            allStates = &field;
+        }
+    }
+
+    ArchiveWriter writer(allocator);
+    auto record = RecordWriter::Begin(writer, schema.id, schema.version);
+    if (allStates == nullptr || !record || !record.Value().BeginField(allStates->id) ||
+        !writer.WriteGuid(Guid{1, 1}) || !record.Value().EndField(WireType::Guid) ||
+        !record.Value().End()) {
+        platform::Fatal("Animation graph test alias was not written");
+    }
+
+    return writer.TakeBytes();
+}
 
 Array<uint8> StateNameOf(MachineDocument& scene, StringView name) noexcept {
     AnimationStateProperties properties;
@@ -165,6 +190,18 @@ TEST(AnimationMachineDiagnostics_Aliases) {
         CHECK(scene.FailsOnlyWith(Code::AliasNotSingle, back.node, graph));
     }
 
+    // 모든 상태를 가리키는 별칭은 상태가 하나뿐이어도 목적지가 될 수 없다.
+    {
+        MachineDocument scene(env);
+        const auto machine = scene.AddMachine("Main");
+        const auto idle = scene.AddState(machine.graph, "Idle");
+        const Guid alias = scene.AddAlias(machine.graph, {}, true);
+        const auto back = scene.Go(machine.graph, idle.node, alias);
+        scene.Enter(machine, idle.node);
+        scene.Show(machine.node);
+        CHECK(scene.FailsOnlyWith(Code::AliasNotSingle, back.node, machine.graph));
+    }
+
     // 빈 별칭은 경고도 함께 나온다.
     TwoStateDocument scene(env);
     const Guid graph = scene.machine.graph;
@@ -176,6 +213,48 @@ TEST(AnimationMachineDiagnostics_Aliases) {
     CHECK(scene.diagnostics.items[0].node == alias);
     CHECK(scene.diagnostics.items[1].code == static_cast<uint32>(Code::AliasNotSingle));
     CHECK(scene.diagnostics.items[1].node == back.node);
+}
+
+// 읽지 못한 별칭은 그 별칭만 알린다. 거기에 이은 전이는 따로 알리지 않는다.
+TEST(AnimationMachineDiagnostics_UnreadableAlias) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    for (const bool leaves : {false, true}) {
+        TwoStateDocument scene(env);
+        const Guid graph = scene.machine.graph;
+        const Guid alias =
+            scene.AddTo(graph, AnimationStateAliasNodeKey, UnreadableAlias(env.Memory()));
+        if (leaves) {
+            (void)scene.Go(graph, alias, scene.idle.node);
+        }
+
+        CHECK(scene.FailsOnlyWith(Code::InvalidProperties, alias, graph));
+    }
+}
+
+// 별칭의 전이는 가리키는 상태마다 목록에 들어간다. 목록이 너무 길면 만들지 않는다.
+TEST(AnimationMachineDiagnostics_TooManyOutgoing) {
+    constexpr uint32 StateCount = 520;
+    static_assert(static_cast<uint64>(StateCount) * StateCount > AnimationMaxRequiredCommands);
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    MachineDocument scene(env);
+    const auto machine = scene.AddMachine("Main");
+    Array<Guid> states(env.Memory());
+    for (uint32 index = 0; index < StateCount; ++index) {
+        StringBuilder<> name(env.Memory());
+        REQUIRE(name.TryAppendFormat("State{0}", index));
+        REQUIRE(states.TryPushBack(scene.AddState(machine.graph, name.View()).node));
+    }
+
+    const Guid alias = scene.AddAlias(machine.graph, {}, true);
+    for (const Guid& state : states) {
+        (void)scene.Go(machine.graph, alias, state);
+    }
+
+    scene.Enter(machine, states[0]);
+    scene.Show(machine.node);
+    CHECK(scene.FailsOnlyWith(Code::ProgramTooLarge, machine.node));
 }
 
 TEST(AnimationMachineDiagnostics_AutomaticFromAJunction) {
@@ -260,7 +339,7 @@ TEST(AnimationMachineDiagnostics_StateValues) {
         const Guid value =
             scene.AddTo(scene.go.graph, AnimationStateWeightNodeKey, env.Save(properties));
         const Guid less = scene.AddTo(scene.go.graph, "Animation.Less.Float", scene.NoProperties());
-        scene.ConnectIn(scene.go.graph, value, "Result", less, "A");
+        scene.ConnectIn(scene.go.graph, value, "Value", less, "A");
         scene.ConnectIn(scene.go.graph, less, "Result", scene.go.result, "Result");
         CHECK(scene.FailsOnlyWith(each.code, value, scene.go.graph));
     }
@@ -269,7 +348,7 @@ TEST(AnimationMachineDiagnostics_StateValues) {
     GraphScene scene(env);
     const Guid value =
         scene.Add(AnimationStateWeightNodeKey, env.Save(AnimationStateValueProperties()));
-    scene.AddWeightOutput(value, "Result");
+    scene.AddWeightOutput(value, "Value");
     CHECK(scene.FailsOnlyWith(Code::UnknownStateMachine, value));
 }
 

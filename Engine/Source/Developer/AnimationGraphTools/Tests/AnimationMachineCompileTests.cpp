@@ -250,7 +250,7 @@ TEST(AnimationMachineCompile_StateValues) {
     const Guid remaining = scene.AddTo(scene.go.graph, AnimationStateRemainingSecondsNodeKey,
                                        env.Save(AnimationStateValueProperties()));
     const Guid less = scene.AddTo(scene.go.graph, "Animation.Less.Float", scene.NoProperties());
-    scene.ConnectIn(scene.go.graph, remaining, "Result", less, "A");
+    scene.ConnectIn(scene.go.graph, remaining, "Value", less, "A");
     scene.ConnectIn(scene.go.graph, less, "Result", scene.go.result, "Result");
     // 밖에서는 이름을 적는다.
     AnimationStateValueProperties named;
@@ -261,8 +261,8 @@ TEST(AnimationMachineCompile_StateValues) {
     const Guid blend = scene.AddTo(shown.graph, AnimationTwoWayBlendNodeKey,
                                    env.Save(AnimationTwoWayBlendProperties()));
     scene.ConnectIn(shown.graph,
-                    scene.AddTo(shown.graph, AnimationStateWeightNodeKey, env.Save(named)),
-                    "Result", blend, "Weight");
+                    scene.AddTo(shown.graph, AnimationStateWeightNodeKey, env.Save(named)), "Value",
+                    blend, "Weight");
     for (const StringView pin : {StringView("A"), StringView("B")}) {
         const Guid pose =
             scene.AddTo(shown.graph, AnimationReferencePoseNodeKey, scene.NoProperties());
