@@ -151,7 +151,7 @@ Result<void> LightmapTexelMarkLoader::Read(World& world, const LevelLightingRegi
     LightmapTexelMarkSource source;
     source.intermediateDirectory = intermediateDirectory;
     source.level = level.Value();
-    source.checksum = registry.RegisteredChecksum(data.level);
+    source.publishId = registry.RegisteredPublishId(data.level);
     Result<void> copied = Result<void>::Success();
     registry.ForEachRegistered(
         [&](ObjectHandle, uint64 serial, Span<const LightingAtlasTextures> atlases, bool) noexcept {

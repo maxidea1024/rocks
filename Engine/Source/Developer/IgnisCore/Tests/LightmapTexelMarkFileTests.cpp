@@ -53,7 +53,7 @@ LightmapTexelMarkObject ObjectOf(uint64 key, uint32 lod, uint32 empty, uint32 va
 }
 
 bool FillSet(LightmapTexelMarkSet& set) noexcept {
-    set.checksum.bytes[1] = 4;
+    set.publishId = Guid{3, 4};
     for (uint32 index = 0; index < 2; ++index) {
         LightmapTexelMarkAtlas atlas(set.atlases.GetAllocator());
         atlas.texture = AssetId{Guid{7, index + 1}};
@@ -153,7 +153,7 @@ TEST(LightmapTexelMarkSetFile_RoundTripIsExact) {
     auto read = ReadLightmapTexelMarkSetFile(bytes.View(), allocator);
     REQUIRE(static_cast<bool>(read));
     const LightmapTexelMarkSet& out = read.Value();
-    CHECK(out.checksum == set.checksum);
+    CHECK(out.publishId == set.publishId);
     REQUIRE((out.atlases.Size() == set.atlases.Size() && out.objects.Size() == set.objects.Size()));
     for (usize index = 0; index < set.atlases.Size(); ++index) {
         CHECK(out.atlases[index].texture == set.atlases[index].texture);

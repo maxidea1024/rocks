@@ -8,7 +8,7 @@
 // 자료 하나의 texel 상태 파일(texels.rign)이다(Docs/Design/Ignis 14.19.6절). 게시가 쓰고 편집기의
 // 보기 모드가 읽는다. 구운 컴퓨터에만 있다.
 //
-//   헤더(64 byte, little-endian): 매직 "RIGN", 형식 판 u32, 자료의 checksum 32 byte, atlas 수·
+//   헤더(48 byte, little-endian): 매직 "RIGN", 형식 판 u32, 자료의 publishId 16 byte, atlas 수·
 //     물체 수 u32 × 2, 본문 크기·압축 크기 u64 × 2
 //   본문(zstd): atlas마다 텍스처 id 16 byte와 폭·높이 u32 × 2, 물체마다 키 u64 × 2와 lod·texel 수
 //     u32 × 4, atlas마다 상태 u8 × 폭 × 높이
@@ -26,7 +26,7 @@ inline constexpr uint32 LightmapTexelMarkSetFileFormatVersion = 1;
 ROCKS_IGNISCORE_API Result<void> WriteLightmapTexelMarkSetFile(const LightmapTexelMarkSet& set,
                                                                Array<uint8>& out) noexcept;
 
-// 파일 전체를 읽고 검사한다. 어느 자료의 것인지는 부른 쪽이 checksum과 텍스처 id로 본다.
+// 파일 전체를 읽고 검사한다. 어느 자료의 것인지는 부른 쪽이 publishId와 텍스처 id로 본다.
 //
 // 실패: Unsupported(형식 판이 다름), CorruptData, OutOfMemory.
 ROCKS_IGNISCORE_API Result<LightmapTexelMarkSet>

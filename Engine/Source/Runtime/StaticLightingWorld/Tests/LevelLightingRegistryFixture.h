@@ -65,6 +65,11 @@ inline constexpr uint32 LitDepthSize = 2;
 inline constexpr usize LitDepthBytes = LitDepthSize * LitDepthSize * 2;
 inline constexpr uint32 LitDepthBulkId = 1;
 
+// 자료 id의 LevelLightingData::publishId다.
+inline constexpr Guid LitPublishId(uint64 id) noexcept {
+    return Guid{0x5055424c, id};
+}
+
 // 시험 굽기 키의 high다.
 inline constexpr uint64 LitKeyHigh = 0x51;
 
@@ -435,6 +440,7 @@ struct RegistryScene {
         const BulkDataRef depthRef = bulkSource.Add(LitDepthBulkId, depth.View());
         const bool filled = asset_test::WithBorrow<LevelLightingData>(
             registry, handle, [&](LevelLightingData& value) noexcept {
+                value.publishId = LitPublishId(spec.id);
                 auto at = registry.AddElement(access, handle, value.atlases);
                 if (!at) {
                     return false;

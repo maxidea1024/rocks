@@ -68,6 +68,9 @@ const LightBakeKey KeyC = KeyOf(3);
 // 두 번째 볼륨 몫의 레벨 인스턴스 Guid다(빈 Guid 뒤).
 constexpr Guid SecondLevelInstance = {0, 1};
 
+// 게시 번호다.
+constexpr Guid PublishId = {0x505542, 9};
+
 #if ROCKS_WITH_EDITOR_DATA
 // 굽기 때 있던 Level 둘이다(오름차순).
 constexpr Guid BakedLevelA = {0x4c564c, 1};
@@ -286,6 +289,7 @@ TEST(StaticLighting_LevelLightingDataDefaults) {
     REQUIRE(rig.Ready());
     const LevelLightingData& data = *rig.data;
     CHECK(data.formatVersion == LevelLightingDataFormatVersion);
+    CHECK(data.publishId == Guid{});
     CHECK(data.atlases.Size() == 0);
     CHECK(data.instances.IsEmpty());
     CHECK(data.lights.IsEmpty());
@@ -573,6 +577,7 @@ bool FillRoundTrip(LightingRig& rig, const ObjectHandle (&textures)[AtlasTexture
                 return false;
             }
 
+            value.publishId = PublishId;
 #if ROCKS_WITH_EDITOR_DATA
             value.bakeSceneRevision = ContentHasher::Hash(revisionSeed);
             value.checksum = ContentHasher::Hash(checksumSeed);
@@ -751,6 +756,8 @@ void CheckRoundTrip(PackageKind kind) noexcept {
     REQUIRE(loaded != nullptr);
     CHECK(loaded->Id() == asset_test::FixedId(LightingPackageId));
     CHECK(loaded->formatVersion == LevelLightingDataFormatVersion);
+    // 쿠킹한 자료에도 남는다.
+    CHECK(loaded->publishId == PublishId);
     CHECK(loaded->Validate());
     REQUIRE(loaded->atlases.Size() == 1);
     const LightmapAtlas& atlas = loaded->atlases[0];

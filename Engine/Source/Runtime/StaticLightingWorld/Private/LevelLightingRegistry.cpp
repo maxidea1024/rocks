@@ -970,7 +970,7 @@ void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept
             return;
         }
 
-        data.checksum = source.checksum;
+        data.publishId = source.publishId;
 #endif
 
         for (const VolumeLightmapEntry& entry : source.volumes) {
@@ -1450,9 +1450,9 @@ LevelLightingRegistry::FindData(ObjectHandle level) const noexcept {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-ContentHash LevelLightingRegistry::RegisteredChecksum(ObjectHandle level) const noexcept {
+Guid LevelLightingRegistry::RegisteredPublishId(ObjectHandle level) const noexcept {
     const LevelData* data = FindData(level);
-    return data != nullptr && data->state == DataState::Registered ? data->checksum : ContentHash{};
+    return data != nullptr && data->state == DataState::Registered ? data->publishId : Guid{};
 }
 #endif
 

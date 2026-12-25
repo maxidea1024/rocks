@@ -12,6 +12,8 @@ struct CommitLightingDesc {
     const BakePublishDesc& publish;
     // BakeExtractResult::publishLevels의 번호다.
     uint32 level = 0;
+    // 이번 게시의 번호다(LevelLightingData::publishId).
+    Guid publishId;
     const PublishTarget& target;
     // 그 Level의 저장한 텍스처 전부와 atlas 수다.
     Span<const SavedLightmapTexture> textures;

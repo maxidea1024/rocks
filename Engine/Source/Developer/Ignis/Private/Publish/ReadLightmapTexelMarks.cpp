@@ -17,7 +17,7 @@ namespace {
 // 게시가 이 자료와 함께 쓴 파일인지다. 텍스처는 구울 때마다 새 id를 받는다.
 bool IsMadeFor(const ignis::LightmapTexelMarkSet& set,
                const LightmapTexelMarkSource& source) noexcept {
-    if (!(set.checksum == source.checksum) || set.atlases.Size() != source.atlases.Size()) {
+    if (!(set.publishId == source.publishId) || set.atlases.Size() != source.atlases.Size()) {
         return false;
     }
 

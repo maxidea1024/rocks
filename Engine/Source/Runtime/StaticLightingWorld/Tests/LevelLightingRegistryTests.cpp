@@ -417,9 +417,9 @@ TEST(StaticLightingWorld_RegistryReloadsRebakedData) {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-// 편집기는 올린 자료의 checksum으로 옆의 파일을 견준다(14.19.6절). 올리지 않은 자료의 것은 주지
-// 않는다.
-TEST(StaticLightingWorld_RegistryTellsTheDataChecksum) {
+// 편집기는 올린 자료의 publishId로 옆의 파일을 견준다(14.19.6절). 쿠킹한 패키지에서 읽은 값이다.
+// 올리지 않은 자료의 것은 주지 않는다.
+TEST(StaticLightingWorld_RegistryTellsThePublishId) {
     AssetEnv env;
     REQUIRE(RegisterRegistryTypes(env));
     RegistryScene scene(env);
@@ -427,28 +427,14 @@ TEST(StaticLightingWorld_RegistryTellsTheDataChecksum) {
     const AuthoredLevel source = scene.Author(true);
     const LitSpec spec = SpecOf(LitAId, 1);
     REQUIRE((scene.Cook(Span<const LitSpec>(&spec, 1)) && scene.MakeWorld(true)));
-    AssetLease lease;
-    REQUIRE(scene.MakeResident(LitAId, lease));
-    // 쿠킹한 자료에는 checksum이 없으므로 상주한 객체에 넣는다.
-    ContentHash checksum;
-    checksum.bytes[0] = 0x5a;
-    bool stored = false;
-    REQUIRE(scene.rig.manager->With(lease, [&](ObjectHandle data) noexcept {
-        stored = asset_test::WithBorrow<LevelLightingData>(scene.rig.manager->Registry(), data,
-                                                           [&](LevelLightingData& value) noexcept {
-                                                               value.checksum = checksum;
-                                                               return true;
-                                                           });
-    }));
-    REQUIRE(stored);
     const ObjectHandle level = scene.Adopt(source, LitAId, {}, true);
     LevelLightingRegistry& registry = *scene.registry;
-    REQUIRE(registry.IsRegistered(level));
-    CHECK(registry.RegisteredChecksum(level) == checksum);
-    CHECK(registry.RegisteredChecksum(ObjectHandle{}) == ContentHash{});
-    lease = AssetLease();
+    CHECK(registry.RegisteredPublishId(level) == Guid{});
+    REQUIRE((scene.rig.Settle() && registry.IsRegistered(level)));
+    CHECK(registry.RegisteredPublishId(level) == LitPublishId(LitAId));
+    CHECK(registry.RegisteredPublishId(ObjectHandle{}) == Guid{});
     REQUIRE(scene.world->SetLevelLightingData(level, AssetId{}));
-    CHECK(registry.RegisteredChecksum(level) == ContentHash{});
+    CHECK(registry.RegisteredPublishId(level) == Guid{});
 }
 #endif
 

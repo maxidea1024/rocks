@@ -231,9 +231,10 @@ private:
             return made;
         }
 
-        const LevelLightingInput input{self.desc_.publish,    self.desc_.level,
-                                       self.textures_.View(), self.depthSamples_.View(),
-                                       self.volumes_.View(),  self.isVolumeDropped_};
+        const LevelLightingInput input{self.desc_.publish,        self.desc_.level,
+                                       self.desc_.publishId,      self.textures_.View(),
+                                       self.depthSamples_.View(), self.volumes_.View(),
+                                       self.isVolumeDropped_};
         if (auto filled = FillLevelLightingValues(input, self.values_.Value()); !filled) {
             return filled;
         }

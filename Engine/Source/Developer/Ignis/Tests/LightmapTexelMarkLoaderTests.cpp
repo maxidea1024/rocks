@@ -28,11 +28,12 @@ Result<String> LevelFolder(Allocator& allocator, StringView directory, AssetId l
     return TryFormat(allocator, "{}/Ignis/{}", directory, level.value);
 }
 
-// atlas 하나(모두 mark)와 atlas에 자리가 없는 물체 하나(무효)의 파일을 쓴다. 쿠킹한 시험 자료에는
-// checksum이 없다.
-bool WriteMarks(Allocator& allocator, StringView directory, AssetId level, LightmapTexelMark mark,
-                const LightBakeKey& object) noexcept {
+// 자료 data와 함께 게시한 것처럼 atlas 하나(모두 mark)와 atlas에 자리가 없는 물체 하나(무효)의
+// 파일을 쓴다.
+bool WriteMarks(Allocator& allocator, StringView directory, AssetId level, uint64 data,
+                LightmapTexelMark mark, const LightBakeKey& object) noexcept {
     ignis::LightmapTexelMarkSet set(allocator);
+    set.publishId = LitPublishId(data);
     ignis::LightmapTexelMarkAtlas atlas(allocator);
     atlas.texture = FixedId(LitTextureIds[0]);
     atlas.width = AtlasWidth;
@@ -101,7 +102,7 @@ TEST(LightmapTexelMarkLoader_ReadsEachLevelOnce) {
     const LitSpec spec = SpecOf(LitAId, 1);
     REQUIRE((scene.Cook(Span<const LitSpec>(&spec, 1)) && scene.MakeWorld(true)));
     const LightBakeKey key = scene.AuthoredKey(source);
-    REQUIRE(WriteMarks(marks.env.allocator, marks.project.Root(), MainAsset,
+    REQUIRE(WriteMarks(marks.env.allocator, marks.project.Root(), MainAsset, LitAId,
                        LightmapTexelMark::Valid, key));
 
     // 올린 자료가 없으면 할 일도, 빠진 것도 없다.
@@ -120,13 +121,13 @@ TEST(LightmapTexelMarkLoader_ReadsEachLevelOnce) {
 
     // 자료가 그대로면 파일이 바뀌어도 다시 읽지 않는다.
     const uint64 revision = marks.loader.Revision();
-    REQUIRE(WriteMarks(marks.env.allocator, marks.project.Root(), MainAsset,
+    REQUIRE(WriteMarks(marks.env.allocator, marks.project.Root(), MainAsset, LitAId,
                        LightmapTexelMark::Empty, key));
     CHECK(marks.Load() == 1u);
     CHECK(marks.loader.Revision() == revision);
     CHECK(marks.CountAtlases(LightmapTexelMark::Valid) == 1u);
 
-    // 같은 checksum의 자료라도 다시 올리면 다시 읽는다.
+    // 같은 자료라도 다시 올리면 다시 읽는다.
     REQUIRE(scene.world->SetLevelLightingData(level, FixedId(LitAId)));
     REQUIRE((scene.rig.Settle() && scene.rig.Settle() && scene.registry->IsRegistered(level)));
     CHECK(marks.Load() == 1u);
@@ -138,6 +139,15 @@ TEST(LightmapTexelMarkLoader_ReadsEachLevelOnce) {
     (void)marks.Load();
     CHECK(marks.CountAtlases(LightmapTexelMark::Empty) == 0u);
     CHECK(!marks.loader.IsMissing());
+
+    // 다른 게시가 남긴 파일은 텍스처 id가 같아도 읽지 않는다.
+    REQUIRE(WriteMarks(marks.env.allocator, marks.project.Root(), MainAsset, LitBId,
+                       LightmapTexelMark::Valid, key));
+    REQUIRE(scene.world->SetLevelLightingData(level, FixedId(LitAId)));
+    REQUIRE((scene.rig.Settle() && scene.rig.Settle() && scene.registry->IsRegistered(level)));
+    (void)marks.Load();
+    CHECK(marks.loader.IsMissing());
+    CHECK(marks.CountAtlases(LightmapTexelMark::Valid) == 0u);
 }
 
 // 파일이 없거나 손상된 자료가 있어도 나머지는 읽고, 한 번에 파일 하나만 읽는다.
@@ -150,7 +160,7 @@ TEST(LightmapTexelMarkLoader_TellsMissingFiles) {
     const LitSpec specs[] = {SpecOf(LitAId, 1), SpecOf(LitBId, 2)};
     REQUIRE((scene.Cook(Span<const LitSpec>(specs)) && scene.MakeWorld(true)));
     const LightBakeKey key = scene.AuthoredKey(mainSource);
-    REQUIRE(WriteMarks(marks.env.allocator, marks.project.Root(), MainAsset,
+    REQUIRE(WriteMarks(marks.env.allocator, marks.project.Root(), MainAsset, LitAId,
                        LightmapTexelMark::Valid, key));
     const ObjectHandle mainLevel = scene.Adopt(mainSource, LitAId, {}, true, MainAsset);
     const ObjectHandle other = scene.Adopt(otherSource, LitBId, {}, false, OtherAsset);
@@ -164,7 +174,7 @@ TEST(LightmapTexelMarkLoader_TellsMissingFiles) {
     CHECK(marks.CountAtlases(LightmapTexelMark::Valid) == 1u);
 
     // 없는 것도 기억한다. Clear 뒤에는 처음부터 읽는다.
-    REQUIRE(WriteMarks(marks.env.allocator, marks.project.Root(), OtherAsset,
+    REQUIRE(WriteMarks(marks.env.allocator, marks.project.Root(), OtherAsset, LitBId,
                        LightmapTexelMark::Valid, key));
     CHECK(marks.Load() == 1u);
     CHECK(marks.loader.IsMissing());

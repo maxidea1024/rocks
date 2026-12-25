@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Core/Hash/ContentHash.h>
+#include <Base/Guid.h>
 #include <IgnisCore/Lightmap/LightmapTexelMarkAtlas.h>
 #include <IgnisCore/Lightmap/LightmapTexelMarkObject.h>
 
@@ -12,8 +12,8 @@ struct LightmapTexelMarkSet {
         : atlases(allocator), objects(allocator) {
     }
 
-    // LevelLightingData::checksum이다. 다르면 다른 굽기의 상태다.
-    ContentHash checksum;
+    // LevelLightingData::publishId다. 다르면 다른 게시의 상태다.
+    Guid publishId;
     // LevelLightingData::atlases와 같은 순서다.
     Array<LightmapTexelMarkAtlas> atlases;
     // (key, lod) 오름차순이다.

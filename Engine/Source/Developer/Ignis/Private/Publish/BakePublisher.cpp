@@ -7,6 +7,7 @@
 #include <AssetDatabase/AssetService.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Guid.h>
 #include <Ignis/BakeExtractResult.h>
 #include <Ignis/BakePublisher.h>
 #include <Ignis/BakedVolumeParts.h>
@@ -55,6 +56,8 @@ struct BakePublisher::State {
         }
 
         bake_publish::PublishTarget target;
+        // LevelLightingData::publishId다. 확정할 때 만든다.
+        Guid publishId;
         char letter = bake_publish::FirstTextureLetter;
         Array<bake_publish::SavedLightmapTexture> textures;
         // 자료의 atlas 번호마다의 texel 상태다. 쓰지 않으면 비어 있다.
@@ -287,7 +290,8 @@ Result<void> BakePublisher::State::SaveTexelMarks(uint32 level) noexcept {
         return Result<void>::Success();
     }
 
-    const auto written = bake_publish::WriteTexelMarks(desc, level, Move(levels[level].texelMarks));
+    const auto written = bake_publish::WriteTexelMarks(desc, level, levels[level].publishId,
+                                                       Move(levels[level].texelMarks));
     if (written) {
         return Result<void>::Success();
     }
@@ -399,9 +403,16 @@ Result<void> BakePublisher::State::Commit(uint32 level) noexcept {
     StringView failedPath = target.levelPath.View();
     const bool isDataOpen = packages.Find(target.data) != nullptr;
     if (opened) {
+        auto made = TryNewGuid();
+        opened = made ? Result<void>::Success() : Result<void>::Failure(made.Error());
+        committed.publishId = made ? made.Value() : Guid{};
+    }
+
+    if (opened) {
         failedPath = target.dataPath.View();
-        opened = bake_publish::CommitLightingData({desc, level, target, committed.textures.View(),
-                                                   committed.atlasCount, volumeMismatches.View()});
+        opened = bake_publish::CommitLightingData({desc, level, committed.publishId, target,
+                                                   committed.textures.View(), committed.atlasCount,
+                                                   volumeMismatches.View()});
     }
 
     if (!opened) {

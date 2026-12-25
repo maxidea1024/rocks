@@ -10,7 +10,7 @@ namespace rocks::ignis {
 
 namespace LightmapTexelMarkSetFile_cpp {
 
-constexpr usize HeaderBytes = 64;
+constexpr usize HeaderBytes = 48;
 constexpr usize AtlasBytes = sizeof(Guid) + 2 * sizeof(uint32);
 constexpr usize ObjectBytes = 2 * sizeof(uint64) + 4 * sizeof(uint32);
 // 상한 크기 atlas가 수백 장인 레벨보다 크다. 손상된 크기로 큰 메모리를 잡지 않게 한다.
@@ -18,7 +18,7 @@ constexpr uint64 MaxBodyBytes = uint64{1} << 36;
 constexpr uint32 MaxAtlasSide = 16384;
 
 struct Header {
-    ContentHash checksum;
+    Guid publishId;
     uint32 atlasCount = 0;
     uint32 objectCount = 0;
     uint64 bodyBytes = 0;
@@ -28,7 +28,7 @@ struct Header {
 void WriteHeader(BakeFileWriter& writer, const Header& header) noexcept {
     writer.Raw(Span<const uint8>(LightmapTexelMarkSetFileMagic));
     writer.U32(LightmapTexelMarkSetFileFormatVersion);
-    writer.Hash(header.checksum);
+    writer.Id(header.publishId);
     writer.U32(header.atlasCount);
     writer.U32(header.objectCount);
     writer.U64(header.bodyBytes);
@@ -49,7 +49,7 @@ Result<Header> ReadHeader(Span<const uint8> bytes) noexcept {
     }
 
     Header out;
-    out.checksum = reader.Hash();
+    out.publishId = reader.Id();
     out.atlasCount = reader.U32();
     out.objectCount = reader.U32();
     out.bodyBytes = reader.U64();
@@ -185,7 +185,7 @@ Result<void> WriteLightmapTexelMarkSetFile(const LightmapTexelMarkSet& set,
         return Result<void>::Failure(packed.Error());
     }
 
-    const Header header{set.checksum, static_cast<uint32>(set.atlases.Size()),
+    const Header header{set.publishId, static_cast<uint32>(set.atlases.Size()),
                         static_cast<uint32>(set.objects.Size()), body.View().Size(),
                         packed.Value().Size()};
     BakeFileWriter file(allocator);
@@ -223,7 +223,7 @@ Result<LightmapTexelMarkSet> ReadLightmapTexelMarkSetFile(Span<const uint8> byte
     }
 
     LightmapTexelMarkSet out(allocator);
-    out.checksum = header.checksum;
+    out.publishId = header.publishId;
     BakeFileReader reader(body.View());
     const ErrorCode error = ReadBody(reader, header, out);
     return error == ErrorCode::None

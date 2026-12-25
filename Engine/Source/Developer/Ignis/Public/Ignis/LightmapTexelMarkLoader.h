@@ -73,8 +73,7 @@ private:
         Missing,
     };
 
-    // 등록부에 올라 있는 자료 하나다. 같은 장면을 다시 구우면 checksum은 같고 텍스처만 새것이므로
-    // 올릴 때마다 새로 나오는 등록 번호로 가린다.
+    // 등록부에 올라 있는 자료 하나다. 올릴 때마다 새로 나오는 등록 번호로 가린다.
     struct Data {
         Data(ObjectHandle level, uint64 serial) noexcept;
 

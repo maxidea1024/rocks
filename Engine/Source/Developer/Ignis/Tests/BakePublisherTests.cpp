@@ -102,6 +102,7 @@ void CheckTexture(EditorPackageSet& packages, const PublishBake& bake, uint32 at
 void CheckHeader(const LevelLightingData& data, const PublishBake& bake, uint32 level) noexcept {
     CHECK(data.Validate());
     CHECK(data.bakeSceneRevision == bake.result.sceneRevision);
+    CHECK(!(data.publishId == Guid{}));
     CHECK(data.checksum == bake.result.checksum);
     CHECK(data.seed == bake.version);
     CHECK(data.levelFingerprint == bake.Value(700 + level));

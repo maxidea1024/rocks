@@ -99,12 +99,12 @@ Result<void> ListObjects(const BakePublishDesc& desc, uint32 level,
 
 } // namespace WriteTexelMarks_cpp
 
-Result<void> WriteTexelMarks(const BakePublishDesc& desc, uint32 level,
+Result<void> WriteTexelMarks(const BakePublishDesc& desc, uint32 level, const Guid& publishId,
                              Array<ignis::LightmapTexelMarkAtlas>&& atlases) noexcept {
     using namespace WriteTexelMarks_cpp;
     Allocator& allocator = detail::IgnisAllocator();
     ignis::LightmapTexelMarkSet set(allocator);
-    set.checksum = desc.result->checksum;
+    set.publishId = publishId;
     set.atlases = Move(atlases);
     if (auto listed = ListObjects(desc, level, set.objects); !listed) {
         return listed;

@@ -45,14 +45,16 @@ bool Publish(const PublishBake& bake, const BakePublishDesc& desc,
     return true;
 }
 
-// 게시한 자료의 atlas마다 HQ 텍스처 id다.
-bool ListAtlases(AssetService& service, AssetId data, Array<LightingAtlasTextures>& out) noexcept {
+// 게시한 자료의 publishId와 atlas마다의 HQ 텍스처 id다.
+bool ReadPublished(AssetService& service, AssetId data, Guid& publishId,
+                   Array<LightingAtlasTextures>& out) noexcept {
     const LevelLightingData* value = OpenValue<LevelLightingData>(service, data);
     if (value == nullptr) {
         return false;
     }
 
     EditorPackageSet& packages = service.Packages();
+    publishId = value->publishId;
     out.Clear();
     for (usize index = 0; index < value->atlases.Size(); ++index) {
         auto package = packages.Registry().GetOutermost(
@@ -91,10 +93,11 @@ TEST(BakePublisher_WritesTexelMarks) {
     REQUIRE(Publish(bake, DescOf(bake, scene, service, directory), publisher));
     CHECK(publisher.Diagnostics().IsEmpty());
 
+    Guid publishId;
     Array<LightingAtlasTextures> atlases(env.allocator);
-    REQUIRE(ListAtlases(service, publisher.Levels()[MainIndex].data, atlases));
+    REQUIRE(ReadPublished(service, publisher.Levels()[MainIndex].data, publishId, atlases));
     REQUIRE(atlases.Size() == 2);
-    const LightmapTexelMarkSource source{directory, FixedId(MainLevelId), bake.result.checksum,
+    const LightmapTexelMarkSource source{directory, FixedId(MainLevelId), publishId,
                                          atlases.View()};
     auto read = ReadLightmapTexelMarks(source);
     REQUIRE(static_cast<bool>(read));
@@ -122,9 +125,8 @@ TEST(BakePublisher_WritesTexelMarks) {
     CHECK(object.invalidTexels == PublishBake::CoveredTexels);
 
     // 다른 Level의 자료에는 그 Level의 것만 든다.
-    REQUIRE(ListAtlases(service, publisher.Levels()[SubIndex].data, atlases));
-    auto sub = ReadLightmapTexelMarks(
-        {directory, FixedId(SubLevelId), bake.result.checksum, atlases.View()});
+    REQUIRE(ReadPublished(service, publisher.Levels()[SubIndex].data, publishId, atlases));
+    auto sub = ReadLightmapTexelMarks({directory, FixedId(SubLevelId), publishId, atlases.View()});
     REQUIRE(static_cast<bool>(sub));
     CHECK((sub.Value().atlases.Size() == 1 && sub.Value().objects.IsEmpty()));
 }
@@ -138,13 +140,17 @@ TEST(BakePublisher_TexelMarksFollowData) {
     REQUIRE(service.Initialize());
     const StringView directory = scene.layout.IntermediateDirectory();
     const PublishBake first(env.allocator, 1);
-    const PublishBake second(env.allocator, 2);
+    // 같은 장면을 다시 구운 것이다. 결과의 checksum이 같아도 게시는 다르다.
+    const PublishBake second(env.allocator, 1);
+    Guid oldPublishId;
+    Guid publishId;
     Array<LightingAtlasTextures> oldAtlases(env.allocator);
     Array<LightingAtlasTextures> atlases(env.allocator);
     {
         BakePublisher publisher;
         REQUIRE(Publish(first, DescOf(first, scene, service, directory), publisher));
-        REQUIRE(ListAtlases(service, publisher.Levels()[MainIndex].data, oldAtlases));
+        REQUIRE(
+            ReadPublished(service, publisher.Levels()[MainIndex].data, oldPublishId, oldAtlases));
         for (const BakePublishLevelResult& level : publisher.Levels()) {
             REQUIRE(service.Packages().Save(level.level, scene.lock, EditorSaveOptions{}));
         }
@@ -152,15 +158,17 @@ TEST(BakePublisher_TexelMarksFollowData) {
 
     BakePublisher publisher;
     REQUIRE(Publish(second, DescOf(second, scene, service, directory), publisher));
-    REQUIRE(ListAtlases(service, publisher.Levels()[MainIndex].data, atlases));
-    const LightmapTexelMarkSource good{directory, FixedId(MainLevelId), second.result.checksum,
-                                       atlases.View()};
+    REQUIRE(ReadPublished(service, publisher.Levels()[MainIndex].data, publishId, atlases));
+    CHECK(!(publishId == oldPublishId));
+    const LightmapTexelMarkSource good{directory, FixedId(MainLevelId), publishId, atlases.View()};
     CHECK(ReadLightmapTexelMarks(good));
     const auto errorOf = [](const LightmapTexelMarkSource& source) noexcept {
         return ReadLightmapTexelMarks(source).Error();
     };
     LightmapTexelMarkSource source = good;
-    source.checksum = first.result.checksum;
+    source.publishId = oldPublishId;
+    CHECK(errorOf(source) == ErrorCode::NotFound);
+    source.publishId = Guid{};
     CHECK(errorOf(source) == ErrorCode::NotFound);
     source = good;
     source.atlases = oldAtlases.View();

@@ -15,6 +15,8 @@ struct LevelLightingInput {
     const BakePublishDesc& desc;
     // BakeExtractResult::publishLevels의 번호다.
     uint32 level;
+    // 이번 게시의 번호다(LevelLightingData::publishId).
+    Guid publishId;
     // 그 Level의 atlas 번호 순서다.
     Span<const LightmapTextureHandles> textures;
     // desc.depthMaps와 같은 순서·길이다. 다른 Level의 것은 비어 있다.

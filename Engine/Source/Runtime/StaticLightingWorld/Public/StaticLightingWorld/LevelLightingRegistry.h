@@ -3,7 +3,6 @@
 #include <AssetRuntime/AssetManager.h>
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
-#include <Core/Hash/ContentHash.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
@@ -203,9 +202,10 @@ public:
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    // level에 올린 자료의 LevelLightingData::checksum이다. 올린 자료가 없거나 쿠킹한 몫이면 0이다.
-    // 편집기가 자료 옆의 파일(texel 상태 — Docs/Design/Ignis 14.19.6절)을 견주는 데 쓴다.
-    ContentHash RegisteredChecksum(ObjectHandle level) const noexcept;
+    // level에 올린 자료의 LevelLightingData::publishId다. 올린 자료가 없거나 레벨이 가지고 온
+    // 몫이면 비어 있다. 편집기가 자료 옆의 파일(texel 상태 — Docs/Design/Ignis 14.19.6절)을 견주는
+    // 데 쓴다.
+    Guid RegisteredPublishId(ObjectHandle level) const noexcept;
 #endif
 
     // 준비 callback이 잡는 공유 통지 창이다(구현 세부 — 등록부가 사라진 뒤 온 callback이 확인한다).
@@ -295,8 +295,8 @@ private:
         // 새 판을 읽기 전에 상주에서 내려가야 하는 옛 atlas 텍스처다.
         Array<AssetId> staleTextures;
 #if ROCKS_WITH_EDITOR_DATA
-        // 자료의 checksum이다.
-        ContentHash checksum;
+        // 자료의 publishId다.
+        Guid publishId;
         // Lights()와 같은 순서다.
         Array<LightAnswer> lightAnswers;
         // UpdateValidity가 이 자료에 알릴 차례다.

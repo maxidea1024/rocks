@@ -22,6 +22,7 @@ Result<void> FillHeader(const LevelLightingInput& input, LevelLightingValues& ou
     const ignis::BakeResultFile& result = *input.desc.result;
     const BakeSceneSettings& settings = extracted.scene.settings;
     const bool isGpu = result.backend == ignis::BakeBackendKind::Gpu;
+    out.publishId = input.publishId;
     out.bakeSceneRevision = result.sceneRevision;
     out.checksum = result.checksum;
     out.seed = settings.seed;
