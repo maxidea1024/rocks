@@ -221,8 +221,9 @@ private:
     void NoteShown() noexcept;
 
     void Remember(const MaterialInstanceRow& row) noexcept;
-    // row의 기억한 값을 꺼낸다(기억에서 지운다). 없으면 거짓이다.
-    bool Recall(const MaterialInstanceRow& row, MaterialInstanceRowValue& out) noexcept;
+    // row의 기억한 값이다. 없으면 거짓이다. 기억은 남는다(쓰기가 거절되거나 undo한 뒤 다시 켤 수
+    // 있다).
+    bool Recall(const MaterialInstanceRow& row, MaterialInstanceRowValue& out) const noexcept;
     void Reject(StringView title, ErrorCode error) noexcept;
     void MarkPending(bool rows) noexcept;
     void Stop() noexcept;
@@ -252,6 +253,8 @@ private:
     bool valuesPending_ = false;
     // 끌기 중에 연 에셋 Transaction이다(없으면 0).
     uint64 live_ = 0;
+    // 끄는 동안 쓴 값이 줄의 보임이나 속성을 바꿨다. 놓을 때 줄을 다시 만든다.
+    bool liveChangesRows_ = false;
     // 이 끌기는 놓을 때 한 번에 쓴다(Transaction을 열지 못했거나 값이 거절됐다).
     bool liveBlocked_ = false;
     // 열린 대리 편집의 이름이다.

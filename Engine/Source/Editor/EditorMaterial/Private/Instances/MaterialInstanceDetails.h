@@ -169,6 +169,8 @@ private:
     bool IsReadOnly() const noexcept;
     bool HasParent() const noexcept;
     bool AcceptsCurve(usize row, AssetId curve) const noexcept;
+    // 미룬 읽기를 먼저 한다. 줄이 바뀌어 group이 더는 그 묶음이 아니면 거짓이다.
+    bool FlushRows(usize group) noexcept;
     // group과 그 안의 줄을 모두 켜거나 끈다(undo 하나).
     void SetGroupOverridden(usize group, bool isOverridden) noexcept;
     void RemoveUnknownOverrides() noexcept;

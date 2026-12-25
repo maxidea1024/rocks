@@ -28,6 +28,10 @@ namespace {
 
 // undo에 남는 이름이다(UE PasteMaterialInstanceParameters).
 constexpr StringView PasteValuesTitle = "Paste Material Instance Parameters";
+constexpr TextLiteral ValuesNotCopiedText =
+    Loc("MaterialEditor.Instance.ValuesNotCopied",
+        "{Count, plural, one {# value was} other {# values were}} not copied because the asset is "
+        "missing.");
 constexpr TextLiteral ValuesNotReadText =
     Loc("MaterialEditor.Instance.ValuesNotRead",
         "{Count, plural, one {# copied value does not fit its parameter and was} other {# copied "
@@ -129,8 +133,12 @@ void MaterialInstanceDetails::CopyGroup(usize group) noexcept {
     Array<usize> rows(allocator_);
     String text(allocator_);
     Result<void> copied = CollectMaterialInstanceGroupRows(groups_.View(), group, rows);
+    usize unwritten = 0;
     if (copied) {
-        copied = WriteMaterialInstanceValues(args_.editing->Rows(), rows.View(), AssetText(), text);
+        const Result<usize> written =
+            WriteMaterialInstanceValues(args_.editing->Rows(), rows.View(), AssetText(), text);
+        copied = written ? Result<void>::Success() : Result<void>::Failure(written.Error());
+        unwritten = written ? written.Value() : 0;
     }
 
     if (copied) {
@@ -140,6 +148,12 @@ void MaterialInstanceDetails::CopyGroup(usize group) noexcept {
     if (!copied) {
         Log::Error(LogEditorMaterial, "The parameters of the group could not be copied ({Error})",
                    ErrorCodeName(copied.Error()));
+    } else if (unwritten > 0) {
+        Log::Warning(LogEditorMaterial,
+                     "{Count} values were not copied because their assets are missing",
+                     static_cast<uint64>(unwritten));
+        args_.notify.ExecuteIfBound(
+            Text::Format(Text(ValuesNotCopiedText), {{"Count", static_cast<uint64>(unwritten)}}));
     }
 }
 
@@ -153,8 +167,7 @@ bool MaterialInstanceDetails::CanPaste() const noexcept {
 }
 
 void MaterialInstanceDetails::PasteGroup(usize group) noexcept {
-    if (args_.editing == nullptr || group >= groups_.Size() ||
-        args_.platform.readClipboardText == nullptr) {
+    if (args_.platform.readClipboardText == nullptr || !FlushRows(group)) {
         return;
     }
 

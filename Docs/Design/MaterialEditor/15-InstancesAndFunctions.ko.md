@@ -93,7 +93,7 @@
   - `EditorFramework`에 `AppliedDependencyOpener`를 둔다. `CookDependencyOpener`를 구현하고, 붙들린 에셋이면 붙들 때 적어 둔 상태(`ObjectCapture`)를 임시 패키지에 되살려 준다. 되살린 것은 적용할 때까지 다시 쓴다. 나머지는 `EditorDependencyOpener`에 넘긴다. 함께 쓰는 `EditorDependencyOpener`는 고치지 않는다. 쿠킹, Ignis, 저장 때의 참조 맞춤도 쓰기 때문이다.
   - 도는 호출의 판정(MED111)만 적용하지 않은 판을 본다.
   - 이 도구는 ME9d2에서 만든다. 그때까지 인스턴스 창은 부모나 함수에 적용하지 않은 편집이 있는 동안 목록을 다시 만들지 않고, 적용한 뒤 한 번 만든다. 적용하지 않은 편집이 있는 채로 창을 열면 처음 목록은 편집 중인 판이다.
-- **MED119 부모를 바꾸면 override를 이름으로 옮긴다.** 키는 노드의 id라서 다른 머티리얼로 부모를 바꾸면 이름이 같은 파라미터도 키가 다르다. 그대로 두면 덮은 값을 모두 잃는다. 새 부모에 없는 키의 override는 이름, 종류, 부른 함수의 이름이 같은 파라미터로 옮긴다. 그 파라미터를 이미 덮었으면 옮기지 않는다. 부모 바꾸기와 undo 하나다. UE는 이름이 키이므로 저절로 이어진다.
+- **MED119 부모를 바꾸면 override를 이름으로 옮긴다.** 키는 노드의 id라서 다른 머티리얼로 부모를 바꾸면 이름이 같은 파라미터도 키가 다르다. 그대로 두면 덮은 값을 모두 잃는다. 새 부모에 없는 키의 override는 이름, 종류, 부른 함수의 이름이 같은 파라미터로 옮긴다. 그 파라미터를 이미 덮었으면 옮기지 않는다. 이름이 같은 것이 여럿이면 순서대로 하나씩 옮긴다. 부모 바꾸기와 undo 하나다. UE는 이름이 키이므로 저절로 이어진다. 한계: 이름은 바로 앞 부모의 줄에서 얻는다. 이름이 없는 부모를 거쳐 다시 바꾸면 이어지지 않으므로 undo로 돌아가서 바꾼다. override에는 이름을 저장하지 않는다.
 
 ### 15.3 단계
 
@@ -174,7 +174,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 4. **바뀜 따라가기.** 부모 사슬, 루트 그래프, 부르는 함수 가운데 하나의 적용된 판(MED118)이 바뀌면 목록을 다시 만든다. `MaterialDependencies`(11장)는 모은 참조와 함수 인스턴스의 바탕만 따른다. 머티리얼 인스턴스의 부모 사슬을 더한다. 값을 끄는 중이면 놓은 뒤에 한다.
 5. **거르기.** 툴바의 Show Inactive와 세부 거르기 메뉴의 Show Only Overridden Parameters다. 메뉴 항목은 UE처럼 Show Only Modified Properties 바로 뒤에 온다(UiToolkit 35.4절 `customFilter`). 뒤의 것은 파라미터뿐 아니라 Light Bake Settings, Material Property Overrides, Post Process Overrides의 줄도 거른다. 둘 다 `MaterialEditorSettings`에 저장한다. 꺼진 파라미터의 줄은 이름이 흐리다. UE는 구분하지 않아서 바꿔도 변화가 없는 까닭을 알 수 없다.
 6. **툴바.** Save, Browse, Show Inactive, Hierarchy, Platform Stats다. 아이콘은 SVG다.
-7. **복사·붙여넣기**(ME9b4). 묶음 머리의 메뉴에 있는 격자의 표준 항목 Copy All Properties in Group·Paste All Properties in Group이다. 글은 UE와 같다: 켠 줄은 `이름.Override=True,이름.Value="…"`, 끈 줄은 `이름.Override=False`다. 붙이면 끈 줄은 override가 꺼지고, 글에 없는 파라미터는 그대로다. 종류가 맞는 값만 읽고, 읽지 못한 것이 있으면 몇 개인지 알린다. 이름은 대소문자를 가리지 않는다. 이름이 같은 줄이 둘 이상이면(MED104) 순서대로 맞춘다.
+7. **복사·붙여넣기**(ME9b4). 묶음 머리의 메뉴에 있는 격자의 표준 항목 Copy All Properties in Group·Paste All Properties in Group이다. 글은 UE와 같다: 켠 줄은 `이름.Override=True,이름.Value="…"`, 끈 줄은 `이름.Override=False`다. 붙이면 끈 줄은 override가 꺼지고, 글에 없는 파라미터는 그대로다. 종류가 맞는 값만 읽고, 읽지 못한 것이 있으면 몇 개인지 알린다. float에 담지 못하는 색도 읽지 못한 것이다. 지운 에셋을 가리키는 줄은 복사에서 빼고 알린다(None으로 적으면 붙인 곳의 값이 지워진다). 이름은 대소문자를 가리지 않는다. 이름이 같은 줄이 둘 이상이면(MED104) 순서대로 맞춘다.
    - 클립보드에 이런 글이 없으면 붙여 넣기는 꺼져 있다. 글은 있지만 이 묶음의 파라미터가 하나도 없으면 알린다.
    - 커브 atlas의 행은 번호 대신 커브의 참조를 적는다. UE는 번호를 적어서 atlas가 다르면 엉뚱한 커브가 된다. 읽을 때는 둘 다 받는다.
    - 묶음 메뉴에는 Enable All Parameters·Disable All Parameters도 있다. 끈 줄의 값은 창이 열린 동안 기억한다(MED106).
@@ -302,3 +302,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 4 | 2026-12-26 | ME9b1 구현 반영: 문서 하나, 줄로 두는 것과 두지 않는 것, 끌기 Transaction, 부모를 바꿀 때 이름으로 옮김(MED119), 적용된 판 읽기는 ME9d2. 세부 패널의 줄 구성을 UE와 맞춤. Parameter Collection Overrides 분류를 뺌 |
 | 5 | 2026-12-26 | ME9b3 구현 반영: 15.5절 15 새로 만들기, 16 창의 자리. 부모를 읽지 못할 때의 미리보기 글 |
 | 6 | 2026-12-26 | ME9b4 구현 반영: 끄는 동안의 사본, 묶음의 복사와 붙여 넣기, 거르기 메뉴의 자리. 저장한 판을 보이는 띠는 ME9c로 옮김 |
+| 7 | 2026-12-26 | ME9b 리뷰 반영: 한글이 든 값의 복사, 이름이 같은 override 옮기기와 그 한계, 없는 에셋의 복사, 끈 값은 다시 켠 뒤에도 기억 |

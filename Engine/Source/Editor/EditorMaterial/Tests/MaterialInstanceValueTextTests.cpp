@@ -25,6 +25,9 @@ using editor::WriteMaterialInstanceValues;
 constexpr AssetId RockTexture{Guid{0x5654, 1}};
 constexpr AssetId WarmCurve{Guid{0x5654, 2}};
 constexpr AssetId ColdCurve{Guid{0x5654, 3}};
+constexpr AssetId MossTexture{Guid{0x5654, 4}};
+constexpr AssetId GoneTexture{Guid{0x5654, 5}};
+constexpr StringView MossText = "Texture2D'/Game/바위/T_이끼 \"젖음\"'";
 constexpr StringView RockText = "Texture2D'/Game/T_Rock'";
 constexpr StringView WarmText = "ColorCurveAsset'/Game/C_Warm'";
 
@@ -33,14 +36,20 @@ MaterialInstanceAssetText KnownAssets() noexcept {
     MaterialInstanceAssetText assets;
     assets.write = Delegate<Result<void>(AssetId, String&)>::CreateLambda(
         [](AssetId asset, String& out) noexcept {
-            return out.TryAppend(asset == RockTexture ? RockText : WarmText);
+            return asset == GoneTexture ? Result<void>::Failure(ErrorCode::NotFound)
+                                        : out.TryAppend(asset == RockTexture   ? RockText
+                                                        : asset == MossTexture ? MossText
+                                                                               : WarmText);
         });
     assets.read = Delegate<Result<AssetId>(StringView, MaterialInstanceCell)>::CreateLambda(
         [](StringView text, MaterialInstanceCell cell) noexcept {
-            const bool isTexture = cell == MaterialInstanceCell::Texture && text == RockText;
+            const bool isMoss = text == MossText;
+            const bool isTexture =
+                cell == MaterialInstanceCell::Texture && (isMoss || text == RockText);
             const bool isCurve = cell == MaterialInstanceCell::Curve && text == WarmText;
             return isTexture || isCurve
-                       ? Result<AssetId>::Success(isTexture ? RockTexture : WarmCurve)
+                       ? Result<AssetId>::Success(isTexture ? (isMoss ? MossTexture : RockTexture)
+                                                            : WarmCurve)
                        : Result<AssetId>::Failure(ErrorCode::NotFound);
         });
     return assets;
@@ -76,12 +85,16 @@ struct ValueRows {
 
     String Write() noexcept {
         String text(rows.GetAllocator());
-        CHECK(WriteMaterialInstanceValues(rows.View(), chosen.View(), KnownAssets(), text));
+        const Result<usize> written =
+            WriteMaterialInstanceValues(rows.View(), chosen.View(), KnownAssets(), text);
+        CHECK(written && written.Value() == unwritten);
         return text;
     }
 
     Array<MaterialInstanceRow> rows;
     Array<usize> chosen;
+    // 글을 만들지 못할 줄의 수다.
+    usize unwritten = 0;
 };
 
 } // namespace
@@ -144,6 +157,34 @@ TEST(MaterialInstanceValueText_ReadsWhatItWrote) {
     CHECK(!read.edits[6].value.isOverridden && read.edits[6].value.value.numbers[0] == 0.75);
 }
 
+// 한글 이름과 경로도 그대로 돌아온다. 경로의 따옴표는 역슬래시로 적힌다.
+TEST(MaterialInstanceValueText_KeepsKorean) {
+    SystemAllocator allocator;
+    ValueRows source(allocator);
+    REQUIRE(source.Add("바탕 색", MaterialInstanceCell::Texture));
+    source.rows[0].own.value.asset = MossTexture.value;
+    const String text = source.Write();
+    CHECK(text.View() == "바탕 색.Override=True,바탕 색.Value=\"Texture2D\\'/Game/바위/T_이끼 "
+                         "\\\"젖음\\\"\\'\"");
+    source.rows[0].own.value.asset = {};
+    MaterialInstanceValueEdits read(allocator);
+    REQUIRE(ReadMaterialInstanceValues(source.rows.View(), source.chosen.View(), text.View(),
+                                       KnownAssets(), read));
+    REQUIRE(read.edits.Size() == 1 && read.unreadable == 0);
+    CHECK(read.edits[0].value.value.asset == MossTexture.value);
+}
+
+// 지운 에셋의 줄은 빠지고 세어진다. 나머지 줄은 그대로 복사한다.
+TEST(MaterialInstanceValueText_LeavesOutMissingAssets) {
+    SystemAllocator allocator;
+    ValueRows source(allocator);
+    REQUIRE(source.Add("Albedo", MaterialInstanceCell::Texture));
+    source.rows[0].own.value.asset = GoneTexture.value;
+    REQUIRE(source.Add("Gloss", MaterialInstanceCell::Scalar) && source.SetNumbers(1, 0.5));
+    source.unwritten = 1;
+    CHECK(source.Write().View() == "Gloss.Override=True,Gloss.Value=\"0.5\"");
+}
+
 // 같은 이름은 순서대로 짝짓고, 글에 없는 줄은 그대로다. 이름의 대소문자는 가리지 않는다.
 TEST(MaterialInstanceValueText_PairsRepeatedNames) {
     SystemAllocator allocator;
@@ -162,7 +203,8 @@ TEST(MaterialInstanceValueText_PairsRepeatedNames) {
     CHECK(read.edits[1].row == 2 && read.edits[1].value.value.numbers[0] == 2.0);
 }
 
-// 종류가 다른 값, 값이 없는 켠 줄, 없는 에셋, atlas에 없는 커브는 세기만 한다. 뒤의 줄은 읽는다.
+// 종류가 다른 값, 값이 없는 켠 줄, 없는 에셋, atlas에 없는 커브, float에 담지 못하는 색은 세기만
+// 한다. 뒤의 줄은 읽는다.
 TEST(MaterialInstanceValueText_CountsUnreadableValues) {
     SystemAllocator allocator;
     ValueRows target(allocator);
@@ -173,6 +215,7 @@ TEST(MaterialInstanceValueText_CountsUnreadableValues) {
     REQUIRE(target.Add("Tint", MaterialInstanceCell::Color));
     REQUIRE(target.Add("Bright", MaterialInstanceCell::Scalar));
     REQUIRE(target.Add("Use Detail", MaterialInstanceCell::Toggle));
+    REQUIRE(target.Add("Sun", MaterialInstanceCell::Color));
     MaterialInstanceValueEdits read(allocator);
     REQUIRE(ReadMaterialInstanceValues(
         target.rows.View(), target.chosen.View(),
@@ -180,9 +223,9 @@ TEST(MaterialInstanceValueText_CountsUnreadableValues) {
         "Albedo.Override=True,Albedo.Value=\"Texture2D\\'/Game/T_Gone\\'\","
         "Ramp.Override=True,Ramp.Value=\"7\",Tint.Override=True,Tint.Value=\"(R=1,G=1,B=1)\","
         "Bright.Override=True,Bright.Value=\"nan\",Use Detail.Override=True,"
-        "Use Detail.Value=\"True\"",
+        "Use Detail.Value=\"True\",Sun.Override=True,Sun.Value=\"(R=1,G=1e300,B=0,A=1)\"",
         KnownAssets(), read));
-    CHECK(read.unreadable == 6);
+    CHECK(read.unreadable == 7);
     REQUIRE(read.edits.Size() == 1);
     CHECK(read.edits[0].row == 6 && read.edits[0].value.value.numbers[0] == 1.0);
 }

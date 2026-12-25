@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-26, 개정 81. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-26, 개정 82. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -132,3 +132,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 79 | 2026-12-26 | 15장 개정 2: 설계 리뷰 반영(MED118, ME9d를 둘로 나눔), ME9a 파라미터 목록 구현 |
 | 80 | 2026-12-26 | 15장 개정 3–5: ME9b1–ME9b3 — 인스턴스 창의 줄과 세부 패널, 창과 미리보기, 새로 만들기 |
 | 81 | 2026-12-26 | 15장 개정 6: ME9b4 — 끄는 동안의 실시간 반영, 묶음의 복사와 붙여 넣기, Show Only Overridden Parameters |
+| 82 | 2026-12-26 | 15장 개정 7: ME9b 리뷰 반영 |

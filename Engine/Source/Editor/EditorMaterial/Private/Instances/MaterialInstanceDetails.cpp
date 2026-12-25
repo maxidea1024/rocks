@@ -1021,8 +1021,18 @@ bool MaterialInstanceDetails::AcceptsCurve(usize row, AssetId curve) const noexc
     return row < rows.Size() && rows[row].curves.Contains(curve);
 }
 
+bool MaterialInstanceDetails::FlushRows(usize group) noexcept {
+    if (args_.editing == nullptr) {
+        return false;
+    }
+
+    // 줄이 바뀌면 묶음이 비워진다(SetOnRowsChanged). 앞의 번호로는 쓰지 않는다.
+    args_.editing->Flush();
+    return group < groups_.Size();
+}
+
 void MaterialInstanceDetails::SetGroupOverridden(usize group, bool isOverridden) noexcept {
-    if (args_.editing == nullptr || group >= groups_.Size()) {
+    if (!FlushRows(group)) {
         return;
     }
 

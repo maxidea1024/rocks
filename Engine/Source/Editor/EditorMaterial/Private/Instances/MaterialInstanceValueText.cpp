@@ -6,6 +6,7 @@
 
 #include "MaterialInstanceRow.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NumberText.h>
@@ -102,45 +103,62 @@ void VisitEntries(StringView text, Visit&& visit) noexcept {
     }
 }
 
+// 바꿀 글자 사이는 통째로 붙인다. String은 붙일 때마다 UTF-8을 보므로 한글 같은 글자를 가르면 안
+// 된다.
 Result<void> AppendEscaped(StringView text, String& out) noexcept {
+    usize start = 0;
     for (usize index = 0; index < text.ByteCount(); ++index) {
-        char bytes[2] = {'\\', text.Data()[index]};
-        bool isEscaped = false;
         for (const Escape& escape : Escapes) {
-            if (escape.plain == text.Data()[index]) {
-                bytes[1] = escape.written;
-                isEscaped = true;
+            if (escape.plain != text.Data()[index]) {
+                continue;
             }
-        }
 
-        if (auto added = out.TryAppend(isEscaped ? StringView(bytes, 2) : StringView(bytes + 1, 1));
-            !added) {
-            return added;
+            const char bytes[2] = {'\\', escape.written};
+            if (auto added = out.TryAppend(Part(text, start, index)); !added) {
+                return added;
+            }
+
+            if (auto added = out.TryAppend(StringView(bytes, 2)); !added) {
+                return added;
+            }
+
+            start = index + 1;
+            break;
         }
     }
 
-    return Result<void>::Success();
+    return out.TryAppend(Part(text, start, text.ByteCount()));
 }
 
 Result<void> AppendUnescaped(StringView text, String& out) noexcept {
-    for (usize index = 0; index < text.ByteCount(); ++index) {
-        char byte = text.Data()[index];
-        if (byte == '\\' && index + 1 < text.ByteCount()) {
-            byte = text.Data()[++index];
-            for (const Escape& escape : Escapes) {
-                if (escape.written == byte) {
-                    byte = escape.plain;
-                    break;
-                }
-            }
+    usize start = 0;
+    for (usize index = 0; index + 1 < text.ByteCount(); ++index) {
+        if (text.Data()[index] != '\\') {
+            continue;
         }
 
-        if (auto added = out.TryAppend(StringView(&byte, 1)); !added) {
+        if (auto added = out.TryAppend(Part(text, start, index)); !added) {
             return added;
+        }
+
+        // 모르는 글자는 역슬래시만 뺀다.
+        ++index;
+        start = index;
+        for (const Escape& escape : Escapes) {
+            if (escape.written != text.Data()[index]) {
+                continue;
+            }
+
+            if (auto added = out.TryAppend(StringView(&escape.plain, 1)); !added) {
+                return added;
+            }
+
+            start = index + 1;
+            break;
         }
     }
 
-    return Result<void>::Success();
+    return out.TryAppend(Part(text, start, text.ByteCount()));
 }
 
 // "(R=1,G=0,…)"를 네 성분으로 나눈다. 성분은 준 순서로 모두 있어야 한다.
@@ -288,8 +306,12 @@ bool ReadValue(const MaterialInstanceRow& row, StringView text,
             return false;
         }
 
-        // 저장은 float다. 화면과 견줄 때 같은 값이게 맞춘다.
+        // 저장은 float다. 담지 못하는 값은 거절하고, 화면과 견줄 때 같은 값이게 맞춘다.
         for (double& number : out.numbers) {
+            if (math::Abs(number) > static_cast<double>(NumericLimits<float>::Max())) {
+                return false;
+            }
+
             number = static_cast<double>(static_cast<float>(number));
         }
 
@@ -405,11 +427,12 @@ bool HasValueText(Span<const MaterialInstanceRow> rows, usize index) noexcept {
 
 } // namespace
 
-Result<void> WriteMaterialInstanceValues(Span<const MaterialInstanceRow> rows,
-                                         Span<const usize> chosen,
-                                         const MaterialInstanceAssetText& assets,
-                                         String& out) noexcept {
+Result<usize> WriteMaterialInstanceValues(Span<const MaterialInstanceRow> rows,
+                                          Span<const usize> chosen,
+                                          const MaterialInstanceAssetText& assets,
+                                          String& out) noexcept {
     bool isFirst = true;
+    usize unwritten = 0;
     String value(out.GetAllocator());
     for (const usize index : chosen) {
         if (!HasValueText(rows, index)) {
@@ -418,26 +441,35 @@ Result<void> WriteMaterialInstanceValues(Span<const MaterialInstanceRow> rows,
 
         const MaterialInstanceRow& row = rows[index];
         const StringView name = row.parameter.name.View();
-        Result<void> written = isFirst ? Result<void>::Success() : out.TryAppend(",");
+        Result<void> written = Result<void>::Success();
+        if (row.own.isOverridden) {
+            value.Clear();
+            written = AppendValue(row, assets, value);
+            if (!written && written.Error() != ErrorCode::OutOfMemory) {
+                // 지운 에셋은 적을 글이 없다. None으로 적으면 붙인 곳의 값을 지운다.
+                ++unwritten;
+                continue;
+            }
+        }
+
+        written = written && !isFirst ? out.TryAppend(",") : Move(written);
         isFirst = false;
         const StringView head[] = {name, OverrideMark, row.own.isOverridden ? TrueText : FalseText};
         written = written ? AppendAll(head, out) : Move(written);
 
         if (written && row.own.isOverridden) {
-            value.Clear();
-            written = AppendValue(row, assets, value);
             const StringView tail[] = {",", name, ValueMark};
-            written = written ? AppendAll(tail, out) : Move(written);
+            written = AppendAll(tail, out);
             written = written ? AppendEscaped(value.View(), out) : Move(written);
             written = written ? out.TryAppend("\"") : Move(written);
         }
 
         if (!written) {
-            return written;
+            return Result<usize>::Failure(written.Error());
         }
     }
 
-    return Result<void>::Success();
+    return Result<usize>::Success(unwritten);
 }
 
 bool HasMaterialInstanceValues(StringView text) noexcept {

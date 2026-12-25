@@ -41,16 +41,16 @@ struct MaterialInstanceValueEdits {
     usize unreadable = 0;
 };
 
-// chosen 번호의 파라미터 줄을 out 끝에 글로 붙인다. 이름 없는 줄과 값 칸이 없는 줄은 뺀다. 오류:
-// 에셋 글의 오류, 할당 실패(out은 일부만 찼을 수 있다).
+// chosen 번호의 파라미터 줄을 out 끝에 글로 붙인다. 이름 없는 줄과 값 칸이 없는 줄은 뺀다. 에셋의
+// 글을 만들지 못한 줄(지운 에셋)도 빼고 그 수를 준다. 오류: 할당 실패(out은 일부만 찼을 수 있다).
 //
 // 사용 예:
 //   String text(allocator);
 //   (void)WriteMaterialInstanceValues(editing.Rows(), chosen, assets, text);
-Result<void> WriteMaterialInstanceValues(Span<const MaterialInstanceRow> rows,
-                                         Span<const usize> chosen,
-                                         const MaterialInstanceAssetText& assets,
-                                         String& out) noexcept;
+Result<usize> WriteMaterialInstanceValues(Span<const MaterialInstanceRow> rows,
+                                          Span<const usize> chosen,
+                                          const MaterialInstanceAssetText& assets,
+                                          String& out) noexcept;
 
 // text에 이 글의 항목이 하나라도 있는가다.
 bool HasMaterialInstanceValues(StringView text) noexcept;

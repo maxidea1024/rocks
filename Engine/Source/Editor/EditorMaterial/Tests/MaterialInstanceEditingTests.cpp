@@ -141,6 +141,30 @@ TEST(MaterialInstanceEditing_OneUndoPerEdit) {
     CHECK(bench.Shows(gloss, true, EditedGloss));
 }
 
+// 커브를 고르지 않으면 행 번호는 그대로다. 같은 커브가 두 행에 있거나 번호가 정수가 아니어도 첫
+// 행으로 바뀌지 않는다.
+TEST(MaterialInstanceRows_KeepsTheCurveRow) {
+    MaterialInstanceBench bench;
+    REQUIRE(bench.ok && bench.Start());
+    constexpr AssetId Warm{Guid{0x4d4b, 1}};
+    constexpr AssetId Cold{Guid{0x4d4b, 2}};
+    MaterialInstanceRow row(bench.env.allocator);
+    row.cell = MaterialInstanceCell::Curve;
+    REQUIRE(row.curves.TryPushBack(Warm) && row.curves.TryPushBack(Cold) &&
+            row.curves.TryPushBack(Warm));
+    const double stored[] = {2.0, 1.5, 7.0};
+    for (const double number : stored) {
+        row.own.value.numbers[0] = number;
+        CHECK(bench.Show(bench.RowOf("Gloss"), [&](MaterialParameterObject& object) noexcept {
+            editor::ShowMaterialInstanceRow(row, object);
+            CHECK(editor::TakeMaterialInstanceRow(row, object).value.numbers[0] == number);
+            object.curve.assetId = Cold;
+            return editor::TakeMaterialInstanceRow(row, object).value.numbers[0] ==
+                   (number == 1.5 ? 1.5 : 1.0);
+        }));
+    }
+}
+
 // 끄면 인스턴스에서 사라지고 부모의 값이 보인다. 다시 켜면 앞 값이다. 여러 줄을 한 번에 켜고 끄는
 // 것도 undo 하나다.
 TEST(MaterialInstanceEditing_RemembersTurnedOffValues) {
@@ -271,6 +295,41 @@ TEST(MaterialInstanceEditing_ParentChangeMovesOverrides) {
     CHECK(!bench.Stored(NextGlossParameter).HasValue());
     CHECK(bench.instances->UnknownOverrideCount() == 0);
     CHECK(bench.Shows(bench.RowOf("Gloss"), true, EditedGloss));
+}
+
+// 이름이 같은 파라미터가 둘이면 값도 하나씩 옮긴다.
+TEST(MaterialInstanceEditing_ParentChangePairsSameNames) {
+    MaterialInstanceBench bench;
+    REQUIRE(bench.ok);
+    constexpr Guid Before[] = {Guid{0x4d49, 20}, Guid{0x4d49, 21}};
+    constexpr Guid After[] = {Guid{0x4d49, 30}, Guid{0x4d49, 31}};
+    constexpr float Values[] = {0.125f, 0.625f};
+    const struct {
+        uint64 material;
+        const Guid (&ids)[2];
+    } materials[] = {{BaseMaterialId, Before}, {NextMaterialId, After}};
+    for (const auto& item : materials) {
+        REQUIRE(
+            WithBorrow<Material>(bench.set->Registry(), RepresentativeOf(*bench.set, item.material),
+                                 [&](Material& material) noexcept {
+                                     return bench.AddScalar(material, "Twin", item.ids[0], 0.0f) &&
+                                            bench.AddScalar(material, "Twin", item.ids[1], 0.0f);
+                                 }));
+    }
+
+    for (usize index = 0; index < 2; ++index) {
+        REQUIRE(
+            bench.AddScalarOverride(ChildInstanceId, BaseMaterialId, Before[index], Values[index]));
+    }
+
+    REQUIRE(bench.Start());
+    REQUIRE(bench.SetSetting("parent.assetId", bench.Asset(NextMaterialId)));
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(!bench.Stored(Before[index]).HasValue());
+        CHECK(bench.Stored(After[index]) == Optional<float>(Values[index]));
+    }
+
+    CHECK(bench.instances->UnknownOverrideCount() == 0);
 }
 
 // 자기 자식을 부모로 고르면 쓰지 않고 알린다. 화면은 원래 부모로 돌아온다.

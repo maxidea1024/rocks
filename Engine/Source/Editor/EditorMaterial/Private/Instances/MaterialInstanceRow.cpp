@@ -235,6 +235,12 @@ MaterialInstanceRowValue TakeMaterialInstanceRow(const MaterialInstanceRow& row,
         numbers[0] = object.scalar;
         break;
     case MaterialInstanceCell::Curve:
+        // 고르지 않았으면 번호를 그대로 둔다. 같은 커브가 두 행에 있거나 번호가 정수가 아닐 수
+        // 있다.
+        if (object.curve.assetId == CurveAt(row, numbers[0])) {
+            break;
+        }
+
         if (const usize index = CurveRowOf(row, object.curve.assetId); index != IndexNone) {
             numbers[0] = static_cast<double>(index);
         }

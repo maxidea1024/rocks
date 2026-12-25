@@ -538,6 +538,16 @@ Result<void> MaterialInstanceEditing::MoveOverrides(StringView title, uint64 tra
     const Span<const MaterialInstanceRow> before = Rows();
     Array<OverrideMove> moves(allocator_);
     Array<StringView> fields(allocator_);
+    // 이름이 같은 파라미터가 여럿이면 순서대로 짝짓는다.
+    const auto isMoved = [&moves](const MaterialInstanceRow& from) noexcept {
+        for (const OverrideMove& move : moves) {
+            if (move.from == &from) {
+                return true;
+            }
+        }
+
+        return false;
+    };
     for (const MaterialInstanceRow& to : listed.rows) {
         if (to.kind != MaterialInstanceRowKind::Parameter || to.own.isOverridden) {
             continue;
@@ -545,7 +555,8 @@ Result<void> MaterialInstanceEditing::MoveOverrides(StringView title, uint64 tra
 
         for (const MaterialInstanceRow& from : before) {
             if (from.kind != MaterialInstanceRowKind::Parameter || !from.own.isOverridden ||
-                !HasSameName(from.parameter, to.parameter) || HasRow(listed.rows.View(), from)) {
+                !HasSameName(from.parameter, to.parameter) || HasRow(listed.rows.View(), from) ||
+                isMoved(from)) {
                 continue;
             }
 
@@ -653,7 +664,8 @@ Result<void> MaterialInstanceEditing::Write(PreparedWrite& write, StringView tit
 
 void MaterialInstanceEditing::Accept(const PreparedWrite& write) noexcept {
     const Span<MaterialInstanceRow> rows = document_->Rows();
-    bool changesRows = write.settings;
+    bool changesRows = write.settings || liveChangesRows_;
+    liveChangesRows_ = false;
     for (const MaterialInstanceRowEdit& edit : write.edits) {
         rows[edit.row].own = edit.value;
         changesRows = changesRows || ChangesVisibility(rows[edit.row]);
@@ -672,6 +684,7 @@ Result<void> MaterialInstanceEditing::Apply(PreparedWrite& write, StringView tit
     }
 
     // 취소한 끌기는 앞서 쓴 값도 되돌렸다. 모두 다시 읽는다.
+    liveChangesRows_ = false;
     MarkPending(true);
     Reject(title, written.Error());
     return written;
@@ -732,8 +745,10 @@ void MaterialInstanceEditing::WriteLive() noexcept {
     }
 
     const Span<MaterialInstanceRow> rows = document_->Rows();
+    liveChangesRows_ = liveChangesRows_ || write.settings;
     for (const MaterialInstanceRowEdit& edit : write.edits) {
         rows[edit.row].own = edit.value;
+        liveChangesRows_ = liveChangesRows_ || ChangesVisibility(rows[edit.row]);
     }
 
     if (write.settings && !ReadStoredSettings()) {
@@ -748,6 +763,7 @@ void MaterialInstanceEditing::CancelLive() noexcept {
 
     const uint64 transaction = live_;
     live_ = 0;
+    liveChangesRows_ = false;
     writing_ = true;
     const auto finished = Finish(transaction, false);
     writing_ = false;
@@ -955,8 +971,13 @@ void MaterialInstanceEditing::NoteShown() noexcept {
 }
 
 void MaterialInstanceEditing::Remember(const MaterialInstanceRow& row) noexcept {
-    MaterialInstanceRowValue dropped;
-    (void)Recall(row, dropped);
+    for (RememberedValue& known : remembered_) {
+        if (SameMaterialInstanceRow(known.row, row)) {
+            known.value = row.own;
+            return;
+        }
+    }
+
     RememberedValue value(allocator_);
     value.value = row.own;
     if (!CopyRowIdentity(row, value.row) || !remembered_.TryPushBack(Move(value))) {
@@ -965,11 +986,10 @@ void MaterialInstanceEditing::Remember(const MaterialInstanceRow& row) noexcept 
 }
 
 bool MaterialInstanceEditing::Recall(const MaterialInstanceRow& row,
-                                     MaterialInstanceRowValue& out) noexcept {
-    for (usize index = 0; index < remembered_.Size(); ++index) {
-        if (SameMaterialInstanceRow(remembered_[index].row, row)) {
-            out = remembered_[index].value;
-            (void)remembered_.TryRemoveAt(index);
+                                     MaterialInstanceRowValue& out) const noexcept {
+    for (const RememberedValue& known : remembered_) {
+        if (SameMaterialInstanceRow(known.row, row)) {
+            out = known.value;
             return true;
         }
     }
