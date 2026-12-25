@@ -13,7 +13,8 @@ struct StaticMeshBuildResult;
 // lodK의 라이트맵 UV가 lod0과 맞지 않는지다(참 = 불일치).
 //
 // lodK의 정점마다 lod0 표면에서 가장 가까운 점(같은 메시 지역 좌표)을 찾고, 그 점의 보간 UV(채널
-// channel)와 정점 UV의 거리(UV 공간 유클리드 거리 × resolution = texel)를 잰다. 2 texel을 넘는
+// channel)와 정점 UV의 거리(UV 공간 유클리드 거리 × resolution = texel)를 잰다. UV 이음매나 모서리
+// 위의 정점처럼 여러 면이 똑같이 가까우면 UV가 가장 가까운 면으로 잰다. 2 texel을 넘는
 // 정점이 lodK 정점의 1%를 넘으면 참이다. 찾기는 lod0 삼각형의 균등 격자(셀 한 변 = lod0 경계 상자
 // 대각선 / 64)를 가까운 셀부터 넓혀 가며 한다. 계산은 double이고 결과는 결정적이다.
 //
