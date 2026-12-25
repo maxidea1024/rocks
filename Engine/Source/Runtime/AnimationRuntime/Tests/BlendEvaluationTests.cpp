@@ -114,6 +114,45 @@ TEST(BlendEvaluation_MatchesClipsAndBlendPoses) {
     }
 }
 
+// 가중 완화로 표본이 셋 넘게 남아도 BlendPoses와 bit까지 같다.
+TEST(BlendEvaluation_ManySamples) {
+    EvaluationScene scene;
+    REQUIRE(scene.AddClips());
+    for (const uint32 clip : {0u, 1u, 2u, 1u, 0u}) {
+        REQUIRE(scene.AddSample(clip, clip == 1 ? -1.0f : 1.0f));
+    }
+
+    scene.data.weightSpeed = 1.0f;
+    REQUIRE(scene.Begin());
+    const usize boneCount = scene.bones.BoneCount();
+    usize most = 0;
+    for (uint32 frame = 0; frame < 60; ++frame) {
+        scene.Advance(static_cast<double>((frame * 7) % 40) / 10.0, 0.05);
+        scene.Evaluate();
+        const Span<const AnimationBlendSamplePlayback> samples = scene.player.Samples();
+        most = math::Max(most, samples.Size());
+        if (samples.Size() < 2) {
+            continue;
+        }
+
+        Array<Transform3f> poses(scene.allocator);
+        Array<Span<const Transform3f>> views(scene.allocator);
+        Array<float> weights(scene.allocator);
+        REQUIRE(poses.TryResize(boneCount * samples.Size()));
+        for (usize index = 0; index < samples.Size(); ++index) {
+            const Span<Transform3f> pose = poses.View().Slice(index * boneCount, boneCount);
+            scene.EvaluateClip(scene.data.samples[samples[index].sample].clip,
+                               samples[index].travel.endSeconds, pose);
+            REQUIRE(views.TryPushBack(pose) && weights.TryPushBack(samples[index].weight));
+        }
+
+        BlendPoses(views.View(), weights.View(), scene.required.Evaluate(), scene.expected.View());
+        CHECK(scene.SameAsExpected());
+    }
+
+    CHECK(most >= 4);
+}
+
 TEST(BlendEvaluation_FrozenAndRootMotion) {
     EvaluationScene scene;
     REQUIRE(scene.AddClips() && scene.AddFrame(0, 0.25f) && scene.AddSample(2) && scene.Begin());

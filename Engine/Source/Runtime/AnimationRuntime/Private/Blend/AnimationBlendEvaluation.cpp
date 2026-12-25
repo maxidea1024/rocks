@@ -1,11 +1,13 @@
 #include "../PoseMath.h"
 
 #include <AnimationRuntime/AdditiveEvaluation.h>
+#include <AnimationRuntime/Blend/AnimationBlendBoneEntries.h>
 #include <AnimationRuntime/Blend/AnimationBlendData.h>
 #include <AnimationRuntime/Blend/AnimationBlendEvaluation.h>
 #include <AnimationRuntime/Blend/AnimationBlendPlayer.h>
 #include <AnimationRuntime/ClipEvaluation.h>
 #include <AnimationRuntime/CurveBlend.h>
+#include <AnimationRuntime/PoseAdditive.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <AnimationRuntime/SharedAnimationClipBinding.h>
@@ -65,7 +67,29 @@ private:
     AnimationBlendScratch& scratch_;
 };
 
-// 가중이 있는 표본의 수다. samples는 가중이 큰 순서다.
+// 표본 하나의 본마다의 가중이다(UE BlendPosesTogetherPerBone).
+class SampleBoneWeights {
+public:
+    SampleBoneWeights(float total, Span<const float> boneWeights,
+                      Span<const int32> entries) noexcept
+        : total_(total), boneWeights_(boneWeights), entries_(entries) {
+    }
+
+    float Of(uint16 bone) const noexcept {
+        if (boneWeights_.IsEmpty() || entries_[bone] == NoAnimationBlendBoneEntry) {
+            return total_;
+        }
+
+        return boneWeights_[static_cast<usize>(entries_[bone])];
+    }
+
+private:
+    float total_;
+    Span<const float> boneWeights_;
+    Span<const int32> entries_;
+};
+
+// 전체 가중이 있는 표본의 수다. samples는 가중이 큰 순서다.
 usize CountRelevant(Span<const AnimationBlendSamplePlayback> samples) noexcept {
     usize count = 0;
     while (count < samples.Size() &&
@@ -81,12 +105,20 @@ usize CountRelevant(Span<const AnimationBlendSamplePlayback> samples) noexcept {
 } // namespace animation_blend_evaluation
 
 Result<void> AnimationBlendScratch::Prepare(const AnimationBlendData& data,
-                                            usize boneCount) noexcept {
+                                            const PoseSkeleton& bones) noexcept {
     Array<Transform3f>* const poses[] = {&local, &component, &baseLocal};
     for (Array<Transform3f>* pose : poses) {
-        if (auto sized = pose->TryResize(boneCount); !sized) {
+        if (auto sized = pose->TryResize(bones.BoneCount()); !sized) {
             return sized;
         }
+    }
+
+    if (data.boneSpeeds.IsEmpty()) {
+        boneEntries.Clear();
+    } else if (auto built =
+                   BuildAnimationBlendBoneEntries(bones, data.boneSpeeds.View(), boneEntries);
+               !built) {
+        return built;
     }
 
     usize curveCount = 0;
@@ -113,10 +145,12 @@ void EvaluateAnimationBlend(const PoseSkeleton& bones, const RequiredBones& requ
                             Span<Transform3f> out, AnimationBlendScratch& scratch) noexcept {
     using namespace animation_runtime_detail;
     ROCKS_ASSERT(out.Size() == bones.BoneCount() && scratch.local.Size() == bones.BoneCount());
+    ROCKS_ASSERT(scratch.boneEntries.Size() == (data.boneSpeeds.IsEmpty() ? 0 : out.Size()));
+    // 전체 가중이 0인 표본도 본별 가중이 남아 있으면 들어 있다.
     const Span<const AnimationBlendSamplePlayback> samples = player.Samples();
-    const usize count = animation_blend_evaluation::CountRelevant(samples);
+    ROCKS_ASSERT(!samples.IsEmpty());
     animation_blend_evaluation::SampleEvaluator evaluator(data, bindings, scratch);
-    if (count == 1) {
+    if (samples.Size() == 1) {
         evaluator.Pose(bones, required, extractRootMotion, samples[0], out);
         return;
     }
@@ -124,20 +158,36 @@ void EvaluateAnimationBlend(const PoseSkeleton& bones, const RequiredBones& requ
     // 표본마다 평가한 자세를 바로 더하므로 표본 수와 상관없이 버퍼 하나를 쓴다. 결과는 BlendPoses와
     // 같다.
     const Span<Transform3f> local = scratch.local.View();
-    for (usize index = 0; index < count; ++index) {
-        evaluator.Pose(bones, required, extractRootMotion, samples[index], local);
-        const float weight = samples[index].weight;
+    // 메시 공간 가산은 표본의 회전이 이미 메시 공간의 차이값이다.
+    const bool usesMeshSpace = data.meshSpaceBoneBlend && !data.boneSpeeds.IsEmpty() &&
+                               data.additiveType != AdditiveType::MeshSpaceRotation;
+    for (usize index = 0; index < samples.Size(); ++index) {
+        const AnimationBlendSamplePlayback& playback = samples[index];
+        evaluator.Pose(bones, required, extractRootMotion, playback, local);
+        if (usesMeshSpace) {
+            ConvertToMeshRotation(bones, local, required.Evaluate());
+        }
+
+        const animation_blend_evaluation::SampleBoneWeights weights(
+            playback.weight, player.BoneWeights(playback.sample), scratch.boneEntries.View());
         for (const uint16 bone : required.Evaluate()) {
             if (index == 0) {
-                out[bone] = OverwriteWeighted(local[bone], weight);
+                out[bone] = OverwriteWeighted(local[bone], weights.Of(bone));
             } else {
-                AccumulateShortestRotation(out[bone], local[bone], weight);
+                AccumulateShortestRotation(out[bone], local[bone], weights.Of(bone));
             }
         }
     }
 
-    for (const uint16 bone : required.Evaluate()) {
-        out[bone].rotation = NormalizeOrIdentity(out[bone].rotation);
+    const auto normalize = [&]() noexcept {
+        for (const uint16 bone : required.Evaluate()) {
+            out[bone].rotation = NormalizeOrIdentity(out[bone].rotation);
+        }
+    };
+    normalize();
+    if (usesMeshSpace) {
+        ConvertMeshRotationToLocal(bones, out, required.Evaluate());
+        normalize();
     }
 }
 

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <AnimationRuntime/Blend/AnimationBlendInputSmoother.h>
+#include <AnimationRuntime/Blend/AnimationBlendMarkerSync.h>
+#include <AnimationRuntime/Blend/AnimationBlendPositionMove.h>
 #include <AnimationRuntime/Blend/AnimationBlendSamplePlayback.h>
 #include <AnimationRuntime/Blend/AnimationBlendStep.h>
 #include <AnimationRuntime/Blend/AnimationBlendWeightSmoother.h>
@@ -13,13 +15,10 @@ namespace rocks {
 
 struct AnimationBlendData;
 
-// 한 번의 진행에서 세는 바퀴 수의 상한이다. 더 돌았으면 재생 위치는 맞지만 이벤트와 root motion은
-// 이만큼만 낸다.
-inline constexpr int32 AnimationBlendMaxLoops = 1000;
-
 // 애니메이션 블렌드 하나의 재생이다(UE UBlendSpace::TickAssetPlayer — Docs/Design/AnimationBlend
 // 6장). 입력을 완화하고, 표본 가중을 구하고, 표본의 시간을 함께 진행한다. 표본의 길이가 달라도 재생
-// 위치(0에서 1)는 같다.
+// 위치(0에서 1)는 같다. 동기 마커를 쓰면 이끄는 표본의 위치가 재생 위치이고, 마커가 있는 나머지는
+// 같은 마커 지점으로 간다.
 //
 // 사용 예:
 //   AnimationBlendPlayer player(allocator);
@@ -37,7 +36,8 @@ inline constexpr int32 AnimationBlendMaxLoops = 1000;
 class ROCKS_ANIMATIONRUNTIME_API AnimationBlendPlayer {
 public:
     explicit AnimationBlendPlayer(Allocator& allocator) noexcept
-        : inputSmoother_(allocator), weightSmoother_(allocator), samples_(allocator) {
+        : inputSmoother_(allocator), weightSmoother_(allocator), markerSync_(allocator),
+          samples_(allocator) {
     }
 
     // data를 처음부터 재생한다. 필요한 자리를 모두 여기에서 잡으므로 다른 함수는 할당하지 않는다.
@@ -53,8 +53,10 @@ public:
     void Advance(const AnimationBlendData& data, const AnimationBlendStep& step) noexcept;
 
     // 재생 위치를 바로 옮긴다. 완화의 상태는 그대로다. Samples()의 구간은 옛 위치에서 새 위치까지가
-    // 되므로, 그 사이의 이벤트를 내려면 이어서 ExtractAnimationBlendEvents를 부른다.
-    // 계약(ROCKS_ASSERT): data는 위와 같다. position은 유한하다. 0에서 1로 자른다.
+    // 되므로, 그 사이의 이벤트를 내려면 이어서 ExtractAnimationBlendEvents를 부른다. 순간
+    // 이동이므로 이 구간으로 root motion을 뽑지 않는다. 마커를 쓰면 이끄는 표본이 그 위치에 가고
+    // 나머지는 같은 마커 지점에 다시 맞춘다. 계약(ROCKS_ASSERT): data는 위와 같다. position은
+    // 유한하다. 0에서 1로 자른다.
     void SetPosition(const AnimationBlendData& data, double position) noexcept;
 
     // 재생 위치다(0에서 1).
@@ -74,25 +76,29 @@ public:
         return samples_.View();
     }
 
-private:
-    // 재생 위치를 한 번 옮긴 결과다.
-    struct PositionMove {
-        double from = 0.0;
-        double to = 0.0;
-        int32 loops = 0;
-    };
+    // Samples()에 있는 표본의 본별 가중이다. AnimationBlendData::boneSpeeds와 같은 순서이고,
+    // 항목마다 모든 표본을 더하면 1이다. 본별 속도가 없으면 비어 있다. 유효 기간은 위와 같다.
+    Span<const float> BoneWeights(uint32 sample) const noexcept {
+        return weightSmoother_.BoneWeights(sample);
+    }
 
-    PositionMove AdvancePosition(double distance, bool loop) const noexcept;
-    void WriteSamples(const AnimationBlendData& data, const PositionMove& move) noexcept;
+private:
+    AnimationBlendPositionMove MovePosition(const AnimationBlendData& data, double deltaSeconds,
+                                            double rate) noexcept;
+    void WriteSamples(const AnimationBlendData& data,
+                      const AnimationBlendPositionMove& move) noexcept;
 
     AnimationBlendInputSmoother inputSmoother_;
     AnimationBlendWeightSmoother weightSmoother_;
+    AnimationBlendMarkerSync markerSync_;
     // 표본 수만큼 자리를 잡는다.
     Array<AnimationBlendSamplePlayback> samples_;
     double position_ = 0.0;
     Vec2d smoothedInput_;
     // 삼각형 검색의 시작점이다(FindAnimationBlendWeights).
     uint32 triangle_ = 0;
+    // 마지막 진행의 AnimationBlendStep::loop다.
+    bool loop_ = true;
 };
 
 } // namespace rocks

@@ -125,6 +125,14 @@ Result<void> ReadRest(const AnimationBlend& blend, const Skeleton& skeleton,
         return read;
     }
 
+    if (blend.markerSync) {
+        if (auto built =
+                BuildAnimationBlendMarkers(out.samples.View(), out.clips.View(), out.markers);
+            !built) {
+            return built;
+        }
+    }
+
     out.skeleton = skeleton.Id();
     out.rateAxis = blend.rateAxis;
     out.eventMode = blend.eventMode;
@@ -132,7 +140,6 @@ Result<void> ReadRest(const AnimationBlend& blend, const Skeleton& skeleton,
     out.weightEaseInOut = blend.weightEaseInOut;
     out.meshSpaceBoneBlend = blend.meshSpaceBoneBlend;
     out.loop = blend.loop;
-    out.markerSync = blend.markerSync;
     out.matchMarkerPhases = blend.matchMarkerPhases;
     return Result<void>::Success();
 }

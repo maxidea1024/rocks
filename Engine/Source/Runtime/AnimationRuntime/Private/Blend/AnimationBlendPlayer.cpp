@@ -1,3 +1,5 @@
+#include "AnimationBlendSampleTime.h"
+
 #include <AnimationRuntime/Blend/AnimationBlendData.h>
 #include <AnimationRuntime/Blend/AnimationBlendPlayer.h>
 #include <AnimationRuntime/Blend/AnimationBlendRateScale.h>
@@ -8,24 +10,12 @@
 namespace rocks {
 namespace animation_blend_player {
 
-// 표본의 배율이다. 아주 작은 두 배율의 곱이 0이 되지 않게 double로 곱한다.
-double RateScaleOf(const AnimationBlendSample& sample, const AnimationClipData& clip) noexcept {
-    return static_cast<double>(clip.rateScale) * static_cast<double>(sample.rateScale);
-}
-
-bool IsMoving(const AnimationBlendSample& sample, const AnimationClipData& clip) noexcept {
-    return !sample.useSingleFrame && clip.playLength > 0.0f;
-}
+using animation_blend_detail::ClipSeconds;
+using animation_blend_detail::IsMovingSample;
+using animation_blend_detail::RateScaleOf;
 
 bool IsRelevant(float weight) noexcept {
     return weight > ZeroAnimationBlendWeight;
-}
-
-// 재생 위치에 놓인 움직이는 표본의 클립 시간이다. 배율이 음수면 끝에서 처음으로 간다.
-double ClipSeconds(const AnimationBlendSample& sample, const AnimationClipData& clip,
-                   double position) noexcept {
-    const double ratio = RateScaleOf(sample, clip) < 0.0 ? 1.0 - position : position;
-    return ratio * static_cast<double>(clip.playLength);
 }
 
 // 재생 위치가 1초에 가는 거리다(블렌드 길이의 역수). 움직이는 표본이 없으면 0이다.
@@ -36,7 +26,7 @@ double PositionSpeed(const AnimationBlendData& data,
     for (const AnimationBlendWeight& weight : weights) {
         const AnimationBlendSample& sample = data.samples[weight.sample];
         const AnimationClipData& clip = *data.clips[sample.clip].data;
-        if (!IsMoving(sample, clip)) {
+        if (!IsMovingSample(sample, clip)) {
             continue;
         }
 
@@ -61,6 +51,10 @@ Result<void> AnimationBlendPlayer::Initialize(const AnimationBlendData& data) no
         return ready;
     }
 
+    if (auto ready = created.markerSync_.Initialize(data); !ready) {
+        return ready;
+    }
+
     if (auto reserved = created.samples_.TryReserve(data.samples.Size()); !reserved) {
         return reserved;
     }
@@ -72,10 +66,12 @@ Result<void> AnimationBlendPlayer::Initialize(const AnimationBlendData& data) no
 void AnimationBlendPlayer::Reset() noexcept {
     inputSmoother_.Reset();
     weightSmoother_.Reset();
+    markerSync_.Reset();
     samples_.Clear();
     position_ = 0.0;
     smoothedInput_ = Vec2d();
     triangle_ = 0;
+    loop_ = true;
 }
 
 void AnimationBlendPlayer::Advance(const AnimationBlendData& data,
@@ -90,31 +86,38 @@ void AnimationBlendPlayer::Advance(const AnimationBlendData& data,
     const double rate =
         static_cast<double>(step.playRate) *
         AnimationBlendRateScale(data.axes.View(), data.rateAxis, step.input, smoothedInput_);
-    const double speed = animation_blend_player::PositionSpeed(data, weightSmoother_.Weights());
-    WriteSamples(data, AdvancePosition(step.deltaSeconds * rate * speed, step.loop));
+    loop_ = step.loop;
+    WriteSamples(data, MovePosition(data, step.deltaSeconds, rate));
 }
 
-AnimationBlendPlayer::PositionMove AnimationBlendPlayer::AdvancePosition(double distance,
-                                                                         bool loop) const noexcept {
-    // 배율과 시간이 아주 크면 곱이 유한하지 않을 수 있다.
-    constexpr double MaxDistance = 1.0e15;
-    const double next = position_ + math::Clamp(distance, -MaxDistance, MaxDistance);
-    if (next >= 0.0 && next <= 1.0) {
-        return {position_, next, 0};
+// 재생 위치를 진행하고, 마커를 쓰면 마커가 있는 표본의 구간도 정한다(6.2절).
+AnimationBlendPositionMove AnimationBlendPlayer::MovePosition(const AnimationBlendData& data,
+                                                              double deltaSeconds,
+                                                              double rate) noexcept {
+    const Span<const AnimationBlendWeight> weights = weightSmoother_.Weights();
+    const uint32 leader = AnimationBlendMarkerSync::FindLeader(data, weights);
+    if (leader != NoAnimationBlendSample && !data.matchMarkerPhases) {
+        return markerSync_.Follow(data, weights, leader, position_, deltaSeconds, rate, loop_);
     }
 
-    if (!loop) {
-        return {position_, math::Clamp(next, 0.0, 1.0), 0};
+    // 배율과 속도를 먼저 곱한다. 둘의 곱은 유한하므로 시간이 아주 커도 NaN이 되지 않는다.
+    const double distance = animation_blend_detail::ClampDistance(
+        deltaSeconds * (rate * animation_blend_player::PositionSpeed(data, weights)), 1.0);
+    const animation_blend_detail::WrappedValue to =
+        animation_blend_detail::WrapToLength(position_ + distance, 1.0, loop_);
+    const AnimationBlendPositionMove move{position_, to.value,
+                                          animation_blend_detail::CountedLoops(to.laps)};
+    if (leader != NoAnimationBlendSample) {
+        markerSync_.MatchPhases(data, weights, leader, move, loop_);
+    } else {
+        markerSync_.Reset();
     }
 
-    // 끝에 딱 닿은 위치는 넘어가지 않고 끝에 남는다(위). 그래서 넘어간 위치는 늘 한 바퀴 이상이다.
-    const double laps = math::Floor(next);
-    constexpr double MaxLoops = static_cast<double>(AnimationBlendMaxLoops);
-    return {position_, next - laps, static_cast<int32>(math::Clamp(laps, -MaxLoops, MaxLoops))};
+    return move;
 }
 
 void AnimationBlendPlayer::WriteSamples(const AnimationBlendData& data,
-                                        const PositionMove& move) noexcept {
+                                        const AnimationBlendPositionMove& move) noexcept {
     using namespace animation_blend_player;
     position_ = move.to;
     samples_.Clear();
@@ -125,13 +128,17 @@ void AnimationBlendPlayer::WriteSamples(const AnimationBlendData& data,
         AnimationBlendSamplePlayback playback;
         playback.sample = weight.sample;
         playback.weight = weight.weight;
-        playback.isMoving = IsMoving(sample, clip);
+        playback.isMoving = IsMovingSample(sample, clip);
         playback.travel = {static_cast<double>(sample.singleFrameTime),
                            static_cast<double>(sample.singleFrameTime), 0};
         if (playback.isMoving) {
-            playback.travel = {ClipSeconds(sample, clip, move.from),
-                               ClipSeconds(sample, clip, move.to),
-                               RateScaleOf(sample, clip) < 0.0 ? -move.loops : move.loops};
+            const ClipTravel* synced = markerSync_.Travel(weight.sample);
+            playback.travel =
+                synced != nullptr
+                    ? *synced
+                    : ClipTravel{ClipSeconds(sample, clip, move.from),
+                                 ClipSeconds(sample, clip, move.to),
+                                 RateScaleOf(sample, clip) < 0.0 ? -move.loops : move.loops};
             // 가중이 가장 큰 표본이 멈춘 표본이면 아무 이벤트도 내지 않는다(6.3절).
             playback.sendsEvents =
                 IsRelevant(weight.weight) &&
@@ -147,6 +154,17 @@ void AnimationBlendPlayer::WriteSamples(const AnimationBlendData& data,
 void AnimationBlendPlayer::SetPosition(const AnimationBlendData& data, double position) noexcept {
     ROCKS_ASSERT(math::IsFinite(position));
     position_ = math::Clamp(position, 0.0, 1.0);
+    markerSync_.Reset();
+    const Span<const AnimationBlendWeight> weights = weightSmoother_.Weights();
+    const uint32 leader = AnimationBlendMarkerSync::FindLeader(data, weights);
+    if (leader != NoAnimationBlendSample) {
+        if (data.matchMarkerPhases) {
+            markerSync_.MatchPhases(data, weights, leader, {position_, position_, 0}, loop_);
+        } else {
+            (void)markerSync_.Follow(data, weights, leader, position_, 0.0, 0.0, loop_);
+        }
+    }
+
     for (AnimationBlendSamplePlayback& playback : samples_) {
         if (!playback.isMoving) {
             continue;
@@ -154,8 +172,12 @@ void AnimationBlendPlayer::SetPosition(const AnimationBlendData& data, double po
 
         const AnimationBlendSample& sample = data.samples[playback.sample];
         const AnimationClipData& clip = *data.clips[sample.clip].data;
+        const ClipTravel* synced = markerSync_.Travel(playback.sample);
         playback.travel = {playback.travel.endSeconds,
-                           animation_blend_player::ClipSeconds(sample, clip, position_), 0};
+                           synced != nullptr
+                               ? synced->endSeconds
+                               : animation_blend_detail::ClipSeconds(sample, clip, position_),
+                           0};
     }
 }
 

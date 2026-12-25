@@ -7,6 +7,7 @@
 
 namespace rocks {
 
+class PoseSkeleton;
 struct AnimationBlendData;
 
 // 애니메이션 블렌드 평가의 작업 버퍼다(EvaluateAnimationBlend, EvaluateAnimationBlendCurves).
@@ -16,13 +17,13 @@ struct AnimationBlendData;
 struct AnimationBlendScratch {
     explicit AnimationBlendScratch(Allocator& allocator) noexcept
         : local(allocator), component(allocator), baseLocal(allocator), curves(allocator),
-          baseCurves(allocator) {
+          baseCurves(allocator), boneEntries(allocator) {
     }
 
-    // data를 본 boneCount개인 메시로 평가할 자리를 모두 잡는다. 메시나 블렌드가 바뀔 때 부른다.
-    // 오류: 할당 실패. 다시 부를 수 있다.
+    // data를 bones의 메시로 평가할 자리를 모두 잡고 본별 가중의 표를 만든다. 메시나 블렌드가 바뀔
+    // 때 부른다. 오류: 할당 실패. 다시 부를 수 있다.
     ROCKS_ANIMATIONRUNTIME_API Result<void> Prepare(const AnimationBlendData& data,
-                                                    usize boneCount) noexcept;
+                                                    const PoseSkeleton& bones) noexcept;
 
     // 표본 하나의 local pose다.
     Array<Transform3f> local;
@@ -32,6 +33,8 @@ struct AnimationBlendScratch {
     // 표본 하나의 커브와 가산 클립의 기준 커브다.
     CurveSet curves;
     CurveSet baseCurves;
+    // 본마다 쓸 본별 가중의 번호다(BuildAnimationBlendBoneEntries). 본별 속도가 없으면 비어 있다.
+    Array<int32> boneEntries;
 };
 
 } // namespace rocks

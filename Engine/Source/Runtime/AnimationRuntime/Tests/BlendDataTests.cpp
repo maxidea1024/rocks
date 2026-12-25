@@ -44,7 +44,7 @@ TEST(BlendData_Read) {
     CHECK(data.rateAxis == AnimationBlendRateAxis::First &&
           data.eventMode == AnimationBlendEventMode::AllSamples);
     CHECK(data.weightSpeed == 2.0f && !data.weightEaseInOut && data.meshSpaceBoneBlend &&
-          !data.loop && !data.markerSync && data.matchMarkerPhases);
+          !data.loop && !data.markers.IsUsable() && data.matchMarkerPhases);
 }
 
 // 프로필은 두 완화 시간을 섞은 속도로 푼다. head의 scale은 0.5, spine은 0이다. 속도 2와 8의 시간은
@@ -76,6 +76,51 @@ TEST(BlendData_ProfileSpeeds) {
     REQUIRE(instant.Read(immediate) && immediate.boneSpeeds.Size() == 1);
     CHECK(immediate.boneSpeeds[0].bone == instant.scene.N("other_rig_bone") &&
           immediate.boneSpeeds[0].speed == 0.0f);
+}
+
+// 움직이는 표본의 두 클립에 L과 R을 놓는다. 둘째는 순서가 반대다.
+bool AddSwappedMarkers(BlendDataFixture& fixture) noexcept {
+    BlendScene& scene = fixture.scene;
+    constexpr float Times[] = {0.25f, 0.75f};
+    const Name names[] = {scene.N("L"), scene.N("R")};
+    for (uint32 at = 0; at < 2; ++at) {
+        ClipSyncMarker marker;
+        marker.time = Times[at];
+        marker.name = names[at];
+        if (!scene.Clip(scene.swing)->syncMarkers.TryPushBack(marker)) {
+            return false;
+        }
+
+        marker.name = names[1 - at];
+        if (!scene.Clip(scene.recover)->syncMarkers.TryPushBack(marker)) {
+            return false;
+        }
+    }
+
+    scene.Blend()->markerSync = true;
+    return true;
+}
+
+// 클립의 마커를 사본에 담고 맞출 수 있는지 정한다. 에셋이 마커를 쓰지 않으면 만들지 않는다.
+TEST(BlendData_Markers) {
+    BlendDataFixture fixture;
+    REQUIRE(fixture.ready && AddSwappedMarkers(fixture) && fixture.Load());
+    AnimationBlendData data(fixture.env.allocator);
+    REQUIRE(fixture.Read(data));
+    REQUIRE(data.clips[Recover].data->syncMarkers.Size() == 2);
+    CHECK(data.clips[Recover].data->syncMarkers[1].name == fixture.scene.N("L") &&
+          data.clips[Recover].data->syncMarkers[1].time == 0.75f);
+    REQUIRE(data.markers.IsUsable() && data.markers.tracks.Size() == 2);
+    CHECK(data.markers.period == 2 && data.markers.tracks[Swing].phase == 0 &&
+          data.markers.tracks[Recover].phase == 1);
+
+    BlendDataFixture unused;
+    REQUIRE(unused.ready && AddSwappedMarkers(unused));
+    unused.scene.Blend()->markerSync = false;
+    REQUIRE(unused.Load());
+    AnimationBlendData without(unused.env.allocator);
+    REQUIRE(unused.Read(without));
+    CHECK(!without.markers.IsUsable() && without.clips[Swing].data->syncMarkers.Size() == 2);
 }
 
 // 목록에 없는 기준 클립은 뒤에 붙고, 이미 있으면 그 번호를 쓴다. 기준 클립의 root motion은 세지
@@ -144,7 +189,7 @@ TEST(BlendData_AllocationFailures) {
                                        fixture.base.object) &&
             fixture.scene.MakeAdditive(fixture.scene.recover, AdditiveBasePose::Scaled,
                                        fixture.base.object) &&
-            fixture.Load());
+            AddSwappedMarkers(fixture) && fixture.Load());
     NFailAllocator failing(fixture.env.allocator);
     uint32 failures = 0;
     for (uint32 attempt = 1; attempt <= MaxAttempts; ++attempt) {

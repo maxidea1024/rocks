@@ -6,7 +6,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-// AR5b 시험이다(Docs/Design/AnimationRuntime 8.5절): 인스턴스 거르기.
+// AR5b 시험이다(Docs/Design/AnimationRuntime 8.6절): 인스턴스 거르기.
 namespace rocks::test {
 namespace clip_event_queue_tests_file {
 

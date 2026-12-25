@@ -68,6 +68,16 @@ TEST(BlendPlayer_RateScales) {
     scene.Advance(0.5, 0.25, -1.0f);
     CHECK(TravelIs(scene.Of(0), 0.25, 0.75, -1) && TravelIs(scene.Of(1), 0.75, 0.25, 1));
 
+    // 클립의 배율이 음수여도 뒤로 가고, 둘 다 음수면 앞으로 간다.
+    BlendPlayerScene signs;
+    REQUIRE(signs.AddStill(1, 1) && signs.AddSample(0) && signs.AddSample(0, -1.0f) &&
+            signs.Start());
+    signs.Clip(0).rateScale = -1.0f;
+    signs.Advance(0.5, 0.25);
+    CHECK(TravelIs(signs.Of(0), 1.0, 0.75, 0) && TravelIs(signs.Of(1), 0.0, 0.25, 0));
+    signs.Advance(0.5, 1.0);
+    CHECK(TravelIs(signs.Of(0), 0.75, 0.75, -1) && TravelIs(signs.Of(1), 0.25, 0.25, 1));
+
     // float로 곱하면 0이 되는 두 배율이다.
     BlendPlayerScene tiny;
     REQUIRE(tiny.AddStill(1, 1) && tiny.AddSample(0, 1.0e-30f) && tiny.Start());
@@ -131,8 +141,10 @@ TEST(BlendPlayer_FrozenSamples) {
     CHECK(Near(scene.player.Position(), 0.5, Tolerance));
     CHECK(!scene.Of(2).isMoving && TravelIs(scene.Of(2), 0.0, 0.0, 0));
 
-    // 움직이는 표본이 없으면 위치도 멈춘다.
+    // 움직이는 표본이 없으면 위치도 멈춘다. 시간과 배율의 곱이 무한대여도 같다.
     scene.Advance(0.0, 10.0);
+    CHECK(Near(scene.player.Position(), 0.5, Tolerance));
+    scene.Advance(0.0, 1.0e300, 1.0e38f);
     CHECK(Near(scene.player.Position(), 0.5, Tolerance));
 }
 
@@ -161,6 +173,23 @@ TEST(BlendPlayer_StoppedKeepsSmoothing) {
           scene.player.SmoothedInput().x == 0.0);
     // 다시 시작하면 완화하지 않은 입력이다.
     scene.Advance(1.0, 0.0);
+    CHECK(scene.player.Samples().Size() == 1 && scene.Of(1).weight == 1.0f);
+}
+
+// 속도는 목표가 아니라 완화한 가중으로 구한다. Reset은 가중의 상태도 버린다.
+TEST(BlendPlayer_SmoothedWeightsSetSpeed) {
+    BlendPlayerScene scene;
+    REQUIRE(scene.AddStill(1, 1) && scene.AddStill(1, 2) && scene.AddSample(0) &&
+            scene.AddSample(1) && scene.Start());
+    scene.data.weightSpeed = 1.0f;
+    scene.data.weightEaseInOut = false;
+    scene.Advance(0.0, 0.125);
+    // 가중은 (0.875, 0.125)이고 속도는 0.875 + 0.125 ÷ 2다.
+    scene.Advance(1.0, 0.125);
+    CHECK(scene.Of(0).weight == 0.875f &&
+          Near(scene.player.Position(), 0.125 + 0.125 * 0.9375, Tolerance));
+    scene.player.Reset();
+    scene.Advance(1.0, 0.125);
     CHECK(scene.player.Samples().Size() == 1 && scene.Of(1).weight == 1.0f);
 }
 
@@ -287,19 +316,28 @@ TEST(BlendPlayer_EventsAreContinuous) {
     struct Case {
         double deltaSeconds;
         float playRate;
+        // 클립의 길이는 lengthFrames ÷ 30초다. 30의 배수가 아니면 이진수로 딱 떨어지지 않는다.
+        uint32 lengthFrames = 30;
+        float rateScale = 1.0f;
     };
 
     for (const Case& run : {Case{1.0 / 60.0, 1.0f}, Case{1.0 / 60.0, -1.0f}, Case{1.0 / 30.0, 1.0f},
-                            Case{1.0 / 144.0, 0.7f}, Case{0.37, 1.0f}, Case{2.3, -1.0f}}) {
+                            Case{1.0 / 144.0, 0.7f}, Case{0.37, 1.0f}, Case{2.3, -1.0f},
+                            Case{1.0 / 60.0, 1.0f, 37}, Case{1.0 / 60.0, 1.0f, 37, -1.0f},
+                            Case{1.0 / 60.0, -1.0f, 23, -0.7f}, Case{0.21, 1.0f, 7, -1.3f}}) {
         BlendPlayerScene scene;
-        REQUIRE(scene.AddStill(1, 1) && scene.AddSample(0) && scene.Start());
+        REQUIRE(scene.AddStill(30, run.lengthFrames) && scene.AddSample(0, run.rateScale) &&
+                scene.Start());
+        const float length = scene.Clip(0).playLength;
         for (uint32 event = 0; event < EventCount; ++event) {
-            REQUIRE(scene.AddEvent(0, static_cast<float>(event) / static_cast<float>(EventCount)));
+            REQUIRE(scene.AddEvent(0, static_cast<float>(event) * length /
+                                          static_cast<float>(EventCount)));
         }
 
-        const uint32 step = run.playRate > 0.0f ? 1 : EventCount - 1;
-        // 앞으로는 0번, 뒤로는 59번이 처음이다.
-        uint32 expected = run.playRate > 0.0f ? 0 : EventCount - 1;
+        const bool isForward = run.playRate * run.rateScale > 0.0f;
+        const uint32 step = isForward ? 1 : EventCount - 1;
+        // 처음에서 앞으로 가면 0번이 처음이다. 처음이나 끝에서 뒤로 가면 59번이다.
+        uint32 expected = isForward ? 0 : EventCount - 1;
         Array<AnimationBlendEventHit> hits(scene.allocator);
         uint32 wrong = 0;
         uint32 count = 0;
@@ -322,8 +360,9 @@ TEST(BlendPlayer_EventsAreContinuous) {
         }
 
         CHECK(wrong == 0);
-        const double laps =
-            run.deltaSeconds * static_cast<double>(math::Abs(run.playRate)) * FrameCount;
+        const double laps = run.deltaSeconds *
+                            static_cast<double>(math::Abs(run.playRate * run.rateScale)) *
+                            FrameCount / static_cast<double>(length);
         CHECK(math::Abs(static_cast<double>(count) - laps * EventCount) <= 1.5);
     }
 }

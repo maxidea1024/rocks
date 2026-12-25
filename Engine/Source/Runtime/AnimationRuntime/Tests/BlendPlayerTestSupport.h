@@ -112,6 +112,14 @@ struct BlendPlayerScene {
         return Clip(clip).events.TryPushBack(event).IsOk();
     }
 
+    // 마커는 시간 순서로 더한다.
+    bool AddMarker(usize clip, StringView name, float time) noexcept {
+        ClipSyncMarker marker;
+        marker.name = N(name);
+        marker.time = time;
+        return Clip(clip).syncMarkers.TryPushBack(marker).IsOk();
+    }
+
     bool AddCurve(usize clip, StringView name, float start, float end) noexcept {
         ClipCurve curve(allocator);
         curve.name = N(name);
@@ -157,10 +165,11 @@ struct BlendPlayerScene {
         return ready && (!data.axes.IsEmpty() || data.axes.TryPushBack(axis)) &&
                BuildAnimationBlendLayout(data.axes.View(), data.samples.View(), false,
                                          AnimationBlendDiagonal::Tangential, data.layout) &&
+               BuildAnimationBlendMarkers(data.samples.View(), data.clips.View(), data.markers) &&
                BuildPoseSkeleton(mesh, skeleton, bones, report) &&
                BuildRequiredBones(bones, input, required) &&
                BindSharedAnimationClips(bones, data.clips.View(), bindings, warnings) &&
-               player.Initialize(data) && scratch.Prepare(data, bones.BoneCount());
+               player.Initialize(data) && scratch.Prepare(data, bones);
     }
 
     void Advance(double input, double deltaSeconds, float playRate = 1.0f,

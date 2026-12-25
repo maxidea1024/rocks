@@ -99,7 +99,7 @@ UE `UAnimInstance::TriggerAnimNotifies`(`E/Private/Animation/AnimInstance.cpp`)�
 
 ## 8.4 AR5d — 동기 마커 질의
 
-클립의 동기 마커(`ClipSyncMarker` — 이름·시간, 시간 순·[0, 길이] 안·이름 None 아님은 `ValidateAnimationClip`이 보장)를 marker 공간 위치로 바꾸고 되돌리는 질의다. UE `UAnimSequence`(`E/Private/Animation/AnimSequence.cpp:4138–4505`)와 같은 식이다. 동기 그룹(leader 진행 `AdvanceMarkerPhaseAsLeader`·follower 진행 `AdvanceMarkerPhaseAsFollower`·공통 이름 교집합)은 이 질의를 쓴다. leader와 follower의 진행은 [애니메이션 블렌드](../AnimationBlend/06-Playback.ko.md) AB5에서, 여러 재생을 맞추는 그룹은 그래프 단계에서 만든다. mirror 표(`MarkerOrMirroredName`)는 mirror 단계에서 이름 대응 인자로 더한다.
+클립의 동기 마커(`ClipSyncMarker` — 이름·시간, 시간 순·[0, 길이] 안·이름 None 아님은 `ValidateAnimationClip`이 보장)를 marker 공간 위치로 바꾸고 되돌리는 질의다. UE `UAnimSequence`(`E/Private/Animation/AnimSequence.cpp:4138–4505`)와 같은 식이다. 동기 그룹(leader 진행 `AdvanceMarkerPhaseAsLeader`·follower 진행 `AdvanceMarkerPhaseAsFollower`·공통 이름 교집합)은 이 질의를 쓴다. 한 블렌드 안에서 클립을 맞추는 일은 8.5절의 마커 좌표로 한다([애니메이션 블렌드](../AnimationBlend/06-Playback.ko.md) 6.2절). 여러 재생을 맞추는 그룹은 그래프 단계에서 만든다. mirror 표(`MarkerOrMirroredName`)는 mirror 단계에서 이름 대응 인자로 더한다.
 
 ```cpp
 inline constexpr int32 ClipMarkerBoundary = -1;       // UE MarkerIndexSpecialValues::AnimationBoundary(= INDEX_NONE)
@@ -138,9 +138,26 @@ float PreviousMatchingTime(Span<const ClipSyncMarker> markers, const MarkerSyncP
 - 시험(`SyncMarkerQueryTests.cpp`): marker L 0.2·R 0.6·L 0.9, 길이 1.2로 손 계산 — 반복·비반복·validNames 거르기·marker와 같은 시간(next), 반복 경계(time 0·길이, 시간 0의 marker), 반복 넘김 위치(L→L), Boundary 양쪽, `TimeFromMarkers`의 역재생 넘김(음수 → +length), 위치 찾기 네 경우(비반복·앞 None·뒤 None·반복 최근접 — 넘김 짝이 더 가까운 경우 포함, 뒤 이름 없음의 UE 대체), matching 셋(없음·None·경계), 같은 이름 모으기.
 - 파일: `ClipMarkerPair.h`·`MarkerSyncPosition.h`·`SyncMarkerQuery.h`·`Private/SyncMarkerQuery.cpp`.
 
-## 8.5 시험
+## 8.5 마커 좌표
+
+클립의 시간을 마커 번호로 잰 값이다. 마커 순서가 같은 두 클립은 좌표가 같은 만큼 가면 같은 마커를 지나 같은 지점에 닿는다. UE는 지난 마커를 이름으로 하나씩 따라간다(`AdvanceMarkerPhaseAsLeader`, `AdvanceMarkerPhaseAsFollower`). 순서가 맞는지 먼저 확인했으면 좌표의 덧셈으로 같은 결과가 나오고, 목록과 할당이 필요 없다.
+
+```cpp
+struct SyncMarkerTimes { Span<const double> seconds; double playLength = 0.0; bool loop = true; };
+double SyncMarkerCoordinate(const SyncMarkerTimes& times, double seconds) noexcept;
+double SyncMarkerSeconds(const SyncMarkerTimes& times, double coordinate) noexcept;
+```
+
+- 마커 i와 i + 1 사이를 0에서 1로 나눈 비율을 i에 더한다. 폭이 0인 구간의 비율은 0이다.
+- 반복이면 마지막 마커와 다음 바퀴의 첫 마커 사이가 한 구간이다. 클립의 끝은 처음보다 마커 수만큼 크다. `SyncMarkerSeconds`는 바퀴를 풀어 낸다. 다음 바퀴의 시간은 길이보다 크다.
+- 반복이 아니면 처음이 −1, 끝이 마커 수다. 마커가 처음이나 끝에 놓여 있으면 그 마커의 번호다. `SyncMarkerSeconds`는 클립 안으로 자른다.
+- 계약: 마커가 하나 이상이고 시간 순서다. 길이는 0보다 크다. 시간은 클립 안이다.
+- 파일: `SyncMarkerCoordinate.h`, `Private/SyncMarkerCoordinate.cpp`.
+
+## 8.6 시험
 
 - AR5a: 앞·역재생 손 계산, 이동 0(구간 이벤트만), 끝 넘김(반복 끔 — 끝에서 멈춤, 반복 켬 — 두 구간), 여러 바퀴(앞 최대 반복, 1000 상한, 역재생 부분 바퀴까지), 시간 0·끝 이벤트의 오프셋(0에 놓인 이벤트는 0에서 시작하는 재생에서 이동 0이면 안 걸림, 끝 이벤트는 끝까지 가면 걸림), 0에서 시작하는 구간·끝에서 끝나는 구간(앞·역 reachedEnd 경계), 시작 위치 = 이벤트 시간 경계(앞 `≤ 현재`, 역 `< 이전`), 덧붙이기, 빈 이벤트, 길이 0.
 - AR5b: 조건마다(follower·전용 서버·가중 문턱·LOD·확률 0·1), 구간 이벤트 확률 무시·중복 제거, 앞 조건이 거짓이면 난수 안 뽑음(수열 비교), 필드 검증.
 - AR5d: 8.4절 시험 목록.
+- 마커 좌표: 반복과 비반복의 손 계산, 바퀴를 푼 시간, 처음과 끝에 놓인 마커, 같은 시간의 두 마커, 시간과 좌표의 왕복과 순서.
 - AR5c: 시작·진행·끝 순서, 계속 걸리는 구간(진행만, 같은 instanceId), 끝난 뒤 다시 시작(새 instanceId), swap 제거 순서(UE와 같은 끝 순서), 일반 이벤트, `EndAll`·`Reset`, 할당 실패(상태 그대로).
