@@ -218,7 +218,7 @@ TEST(ScriptCookScripts_LinkFailureFailsOnlySparksLevels) {
 }
 
 // 쿠킹한 Sparks 레벨을 session 없는 게임 World(클래스 미등록)가 읽으면 성공이고 Marker를 건너뛴다
-// (LP9 — 건너뛴 객체 1, Warning).
+// (LP9 — 건너뛴 객체는 Marker와 그 기본 뿌리 component 둘, Warning).
 TEST(ScriptLevelPackage_LoadWithoutProgramSkips) {
     Logs logs;
     Bench bench("load-without-program");
@@ -237,7 +237,7 @@ TEST(ScriptLevelPackage_LoadWithoutProgramSkips) {
         LoadRecord record;
         REQUIRE(load.Load(record));
         REQUIRE(record.error == ErrorCode::None);
-        CHECK(record.level.SkippedObjects() == 1);
+        CHECK(record.level.SkippedObjects() == 2);
         CHECK(record.level.FailedActors() == 0);
         CHECK(load.world->FindActorByEntityId(bench.markerEntity).IsNull());
     }
