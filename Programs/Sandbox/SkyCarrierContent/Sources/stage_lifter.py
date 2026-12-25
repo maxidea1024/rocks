@@ -612,8 +612,16 @@ def middle(p):
     p.cylinder((1.4, 0, belly(1.4, 0) + .02), (1.4, 0, belly(1.4, 0) - .06), .05, "LightRed", .03, 16)
 
 
+# Order of the airframe's materials. The program drives the head-up display and the screens by number (SkyCarrierLayout.h),
+# so a new material joins at the end; elsewhere the numbers move and the layout has to be written again.
+SLOTS = ("BareMetal", "JetDark", "LifterSkin", "PaintAmber", "Rubber", "BladeMetal", "HotMetal", "JetBurner", "LightRed", "LightCool", "Carbon", "SmokedGlass",
+         "Glass", "FlightSuit", "Helmet", "CockpitDisplay", "ScreenGreen", "LightWarm", "HudGlass", "PaintRed", "CockpitTrim")
+
+
 def body():
     p = lib.Part("LifterBody")
+    for mat in SLOTS:
+        p.slot(mat)
     for fan in FANS:
         fan_duct(p, *fan)
     nacelle(p); tail(p); shoulder(p); armour(p)
