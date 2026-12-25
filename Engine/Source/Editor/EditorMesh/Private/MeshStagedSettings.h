@@ -38,6 +38,8 @@ struct MeshSettingChoice {
     Text label;
     // 저장 값이 정확히 같을 때만 이 항목으로 보인다("Auto"처럼 수의 크기와 무관한 항목).
     bool exact = false;
+    // 저장 값이 이 항목보다 크면 더 큰 항목을 먼저 고른다(목록 사이의 값은 올려 보인다).
+    bool roundsUp = false;
 };
 
 // 설정 행 하나다. 필드 값은 모두 double로 옮긴다(정수·bool·enum·float 모두 그대로 담긴다).
@@ -84,7 +86,8 @@ bool IsMeshSettingShown(const MeshSettingRow& row, const MeshSettingValues& valu
 double ShownMeshSetting(const MeshSettingRow& row, const MeshSettingValues& values) noexcept;
 // 칸의 수 shown을 필드에 쓴다.
 void StoreMeshSetting(const MeshSettingRow& row, MeshSettingValues& values, double shown) noexcept;
-// value에 가장 가까운 항목의 번호다. exact 항목은 값이 같을 때만 고른다. 고를 것이 없으면 -1이다.
+// value에 가장 가까운 항목의 번호다. exact 항목은 값이 같을 때만 고르고, roundsUp 항목은 value
+// 이상인 것을 먼저 고른다. 고를 것이 없으면 -1이다.
 int32 FindMeshSettingChoice(Span<const MeshSettingChoice> choices, double value) noexcept;
 
 // Polyte 위치 정밀도의 글이다: 격자 간격 2^-precision cm("1/16cm (0.0625cm)"). 콤보에 없는 값은

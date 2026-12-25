@@ -1,3 +1,4 @@
+#include "MeshSectionEntries.h"
 #include "StaticMeshLodInputs.h"
 
 #include <MeshTools/MeshLodEditing.h>
@@ -56,6 +57,29 @@ bool ReducesDifferently(const MeshReductionSettings& left,
            left.weldingThreshold != right.weldingThreshold || left.baseLod != right.baseLod;
 }
 
+// change가 lod의 baked 원본을 지우는지다.
+bool DropsBakedSource(const StaticMeshSourceLod& lod, const StaticMeshLodChange& change) noexcept {
+    return lod.hasBakedSource && change.reduction.HasValue() &&
+           ReducesDifferently(lod.reduction, change.reduction.Value());
+}
+
+// change가 baked 원본을 지울 때 표에 모두 적어야 하는 섹션 수다. 자기 섹션 정보가 일부만 있는 LOD는
+// baked를 지운 뒤 기준 LOD의 값을 이어받아, 고쳤던 섹션 값이 사라진다. 자기 정보가 없으면 0이다.
+uint32 SectionsToList(const StaticMesh& mesh, const StaticMeshLodChange& change) noexcept {
+    const StaticMeshSourceLod& lod = mesh.sourceLods[change.lod];
+    if (!DropsBakedSource(lod, change)) {
+        return 0;
+    }
+
+    for (const MeshSectionInfoEntry& entry : mesh.sectionInfo) {
+        if (entry.lod == static_cast<int32>(change.lod)) {
+            return lod.bakedSource.polygonGroupCount;
+        }
+    }
+
+    return 0;
+}
+
 // change를 LOD 하나에 쓴다. 바뀌면 참이다.
 bool WriteLodChange(StaticMeshSourceLod& lod, const StaticMeshLodChange& change) noexcept {
     bool changed = false;
@@ -69,7 +93,7 @@ bool WriteLodChange(StaticMeshSourceLod& lod, const StaticMeshLodChange& change)
         return changed;
     }
 
-    if (lod.hasBakedSource && ReducesDifferently(lod.reduction, change.reduction.Value())) {
+    if (DropsBakedSource(lod, change)) {
         lod.hasBakedSource = false;
         lod.bakedSource = MeshSourceData(lod.bakedSource.attributes.GetAllocator());
     }
@@ -246,6 +270,24 @@ Result<bool> ApplyStaticMeshLodSettings(StaticMesh& mesh,
 
     if (auto reserved = mesh.sourceLods.TryReserve(after); !reserved) {
         return Result<bool>::Failure(reserved.Error());
+    }
+
+    // 메시를 고치기 전에 자리를 모두 잡는다.
+    usize listed = mesh.sectionInfo.Size();
+    for (const StaticMeshLodChange& change : edit.changes) {
+        listed += SectionsToList(mesh, change);
+    }
+
+    if (auto reserved = mesh.sectionInfo.TryReserve(listed); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    for (const StaticMeshLodChange& change : edit.changes) {
+        if (auto kept = mesh_sections::ListAllSections(mesh.sectionInfo, change.lod, change.lod,
+                                                       SectionsToList(mesh, change));
+            !kept) {
+            return Result<bool>::Failure(kept.Error());
+        }
     }
 
     bool changed = after != before;

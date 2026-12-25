@@ -1206,6 +1206,10 @@ void MeshDetailsLayout::SyncSection(uint32 lod, uint32 section) noexcept {
 
 // ---- 쓰기 ----
 
+bool MeshDetailsLayout::HasSectionLod(const MeshView& view, uint32 lod) noexcept {
+    return view.staticMesh == nullptr || lod < view.staticMesh->sourceLods.Size();
+}
+
 MeshSectionInfo MeshDetailsLayout::ReadSectionInfo(const MeshView& view, uint32 lod,
                                                    uint32 section) noexcept {
     return view.staticMesh != nullptr
@@ -1299,6 +1303,10 @@ void MeshDetailsLayout::EditSection(uint32 lod, uint32 section, StringView title
     const StringView fields[] = {"sectionInfo"};
     Edit(fields, title,
          MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
+             if (!HasSectionLod(view, lod)) {
+                 return Result<bool>::Failure(ErrorCode::InvalidArgument);
+             }
+
              MeshSectionInfo info = ReadSectionInfo(view, lod, section);
              change.Execute(info);
              return WriteSectionInfo(view, lod, section, info);
@@ -1540,6 +1548,10 @@ void MeshDetailsLayout::ApplyPastedSections(uint32 lod, Span<const PastedSection
     const usize count = kind_ == MeshEditorKind::Skeletal ? 2 : 1;
     Edit(Span<const StringView>(fields, count), title,
          MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
+             if (!HasSectionLod(view, lod)) {
+                 return Result<bool>::Failure(ErrorCode::InvalidArgument);
+             }
+
              bool changed = false;
              for (const PastedSection& one : pasted) {
                  MeshSectionInfo info = one.info;

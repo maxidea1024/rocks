@@ -4,6 +4,8 @@
 
 #include "MeshDetailsTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // 메시 편집기 Details 시험이다(Docs/Design/MeshEditor 8.10절 MX2b1 — 창 없이): 디스크 임시 프로젝트
 // 세션에 정적 메시 Box(슬롯 넷, 원본 LOD 하나 — 묶음 "Red"·"Green", 섹션 1 항목 materialIndex 3),
 // 머티리얼 둘(M_Red·M_Blue), 원본 없는 스킨 메시 Rig를 두고 메시 문서마다 인스턴스 배치를 건

@@ -48,8 +48,10 @@ constexpr TextLiteral VoxelNoticeText =
 constexpr TextLiteral SizesNotReadyText =
     Loc("MeshEditor.Details.LodSettings.SizesNotReady",
         "The LOD distances are not known yet. Try again when the mesh has finished building.");
-constexpr TextLiteral TrianglesText = Loc("MeshEditor.Details.Lod.Triangles", "Triangles: {Count}");
-constexpr TextLiteral VerticesText = Loc("MeshEditor.Details.Lod.Vertices", "Vertices: {Count}");
+constexpr TextLiteral HeaderTrianglesFormat =
+    Loc("MeshEditor.Details.Lod.Triangles", "Triangles: {Count}");
+constexpr TextLiteral HeaderVerticesFormat =
+    Loc("MeshEditor.Details.Lod.Vertices", "Vertices: {Count}");
 
 // 행 구성에서 보이는 행 뒤의 bit다. Polyte 행의 켜짐과 알림 행은 다시 지어야 바뀐다.
 constexpr uint32 PolyteEnabledBit = 1u << 31;
@@ -59,12 +61,12 @@ static_assert(MeshSettingMaxRows <= 30);
 constexpr StringView PolyteEnabledField = "enabled";
 constexpr StringView BaseLodField = "baseLod";
 
-ui::CheckState StateOf(bool on) noexcept {
+ui::CheckState SettingCheckState(bool on) noexcept {
     return on ? ui::CheckState::Checked : ui::CheckState::Unchecked;
 }
 
 bool ShowsVoxelNotice(MeshSettingGroup group, const MeshSettingValues& values) noexcept {
-    return group == MeshSettingGroup::Polyte &&
+    return group == MeshSettingGroup::Polyte && values.polyte.enabled &&
            values.polyte.shapePreservation == VirtualGeometryShapePreservation::Voxelize;
 }
 
@@ -375,7 +377,13 @@ bool MeshDetailsLayout::ApplyChanges(ApplyScope scope) noexcept {
     usize fieldCount = 0;
     if (lods) {
         fields[fieldCount++] = "sourceLods";
-        if (lodCount.HasValue()) {
+        // 축소 설정을 고치면 baked 원본과 함께 섹션 정보도 바뀔 수 있다(18.2절 1).
+        bool writesSections = lodCount.HasValue();
+        for (const StaticMeshLodChange& change : changes) {
+            writesSections = writesSections || change.reduction.HasValue();
+        }
+
+        if (writesSections) {
             fields[fieldCount++] = "sectionInfo";
         }
     }
@@ -483,6 +491,10 @@ void MeshDetailsLayout::SetBuiltLods(Span<const BuiltLod> lods) noexcept {
     SyncHeaders();
 }
 
+void MeshDetailsLayout::SetBuiltLodsCurrent(BuiltLodsCurrent&& current) noexcept {
+    builtLodsCurrent_ = Move(current);
+}
+
 const MeshDetailsLayout::BuiltLod* MeshDetailsLayout::FindBuiltLod(uint32 lod) const noexcept {
     return builtLods_.Size() == shape_.lods.Size() && lod < builtLods_.Size() ? &builtLods_[lod]
                                                                               : nullptr;
@@ -490,17 +502,18 @@ const MeshDetailsLayout::BuiltLod* MeshDetailsLayout::FindBuiltLod(uint32 lod) c
 
 Text MeshDetailsLayout::HeaderTrianglesText(uint32 lod) const noexcept {
     if (const BuiltLod* built = FindBuiltLod(lod)) {
-        return TrianglesText.Format({{"Count", built->triangles}});
+        return HeaderTrianglesFormat.Format({{"Count", built->triangles}});
     }
 
     const LodState& state = shape_.lods[lod];
-    return state.hasData && !state.generated ? TrianglesText.Format({{"Count", state.triangles}})
-                                             : Text::FromValue(StringView());
+    return state.hasData && !state.generated
+               ? HeaderTrianglesFormat.Format({{"Count", state.triangles}})
+               : Text::FromValue(StringView());
 }
 
 Text MeshDetailsLayout::HeaderVerticesText(uint32 lod) const noexcept {
     const BuiltLod* built = FindBuiltLod(lod);
-    return built != nullptr ? VerticesText.Format({{"Count", built->vertices}})
+    return built != nullptr ? HeaderVerticesFormat.Format({{"Count", built->vertices}})
                             : Text::FromValue(StringView());
 }
 
@@ -529,8 +542,11 @@ void MeshDetailsLayout::SetAutoScreenSize(bool automatic) noexcept {
         return;
     }
 
+    // 고친 뒤 새 결과가 오기 전이면 앞 결과의 크기를 쓰지 않는다.
     Array<float> sizes(allocator_);
-    for (const BuiltLod& built : builtLods_) {
+    const bool current = !builtLodsCurrent_.IsBound() || builtLodsCurrent_.Execute();
+    const Span<const BuiltLod> known = current ? builtLods_.View() : Span<const BuiltLod>();
+    for (const BuiltLod& built : known) {
         if (auto added = sizes.TryPushBack(built.screenSize); !added) {
             Warn("turn off Auto Compute LOD Distances", added.Error());
             SyncLodSettings();
@@ -801,7 +817,8 @@ MeshDetailsLayout::MakeSettingCheck(Allocator& allocator, uint32 target, usize r
         return ElementResult::Failure(check.Error());
     }
 
-    if (auto set = check.Value()->SetState(StateOf(setting.get(*FindSettings(target)) != 0.0));
+    if (auto set =
+            check.Value()->SetState(SettingCheckState(setting.get(*FindSettings(target)) != 0.0));
         !set) {
         return ElementResult::Failure(set.Error());
     }
@@ -1026,7 +1043,7 @@ void MeshDetailsLayout::SyncSettings(uint32 target) noexcept {
     for (usize row = 0; row < rows.Size(); ++row) {
         const MeshSettingRow& setting = rows[row];
         if (const SharedPtr<ui::CheckBox> check = widgets->checks[row].Lock()) {
-            keep(check->SetState(StateOf(setting.get(*now) != 0.0)));
+            keep(check->SetState(SettingCheckState(setting.get(*now) != 0.0)));
         } else if (const SharedPtr<ui::NumericEntryBox> box = widgets->numbers[row].Lock()) {
             keep(ShowNumber(*box, setting.number, BoxSetting(target, setting, widgets->shown),
                             BoxSetting(target, setting, *now), allocator_));

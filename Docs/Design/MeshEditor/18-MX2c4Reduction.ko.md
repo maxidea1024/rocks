@@ -21,7 +21,7 @@
    - 차례는 설정 쓰기 → LOD 수 → 화면 크기다. 새 LOD의 기준이 고친 설정을 본다. UE는 LOD 수가 먼저다.
    - **줄이기**: 뒤 LOD와 그 섹션 정보를 지운다(SM 5946행).
    - **늘리기**: 새 LOD는 원본이 없다. `baseLod`는 바로 앞의 직접 만든 LOD, `percentTriangles`는 `0.5^(번호 − baseLod)`다.
-   - **축소 설정이 바뀐 LOD의 baked 원본은 지운다.** 교환 경로로 온 LOD는 UE가 줄인 결과(baked)를 쿠킹이 먼저 쓴다. 남겨 두면 고친 설정이 결과에 나타나지 않는다. 화면에 없는 필드만 다르면 지우지 않는다.
+   - **축소 설정이 바뀐 LOD의 baked 원본은 지운다.** 교환 경로로 온 LOD는 UE가 줄인 결과(baked)를 쿠킹이 먼저 쓴다. 남겨 두면 고친 설정이 결과에 나타나지 않는다. 화면에 없는 필드만 다르면 지우지 않는다. 그 LOD의 섹션 정보가 일부만 있으면 지우기 전에 모든 섹션을 적는다. 적지 않으면 기준 LOD를 이어받게 되어 고쳤던 섹션 값이 사라진다.
    - **화면 크기**는 9.6절 4 그대로다. Auto Compute가 꺼진 메시에 늘린 LOD의 기본값은 자동 값(`StaticMeshAutoScreenSizes`)이고, 앞 LOD보다 작지 않으면 앞 값의 절반이다. UE는 0이라 그 LOD가 화면에 나오지 않는다.
 2. **섹션 정보를 이어받는 LOD.** `StaticMeshSectionLod(mesh, lod)`는 섹션 값을 읽을 LOD 번호다. 쿠킹(`SelectLodInputs`)도 이 함수를 쓴다.
    - 앞 LOD를 줄이는 LOD이고 자기 섹션이 표에 모두 있지 않으면 기준 LOD의 답이다. 그 밖은 자기 번호다.
@@ -29,6 +29,7 @@
    - `SetStaticMeshSectionInfo(mesh, lod, section, value)`는 이어받던 LOD면 모든 섹션을 이어받던 값으로 채운 뒤 하나를 바꾼다. 일부만 있던 옛 항목은 쓰이지 않던 값이므로 덮는다. 값이 같으면 아무것도 쓰지 않는다.
    - `ShiftSlotIndicesAfterRemove`는 이어받는 LOD에 항목을 만들지 않는다. 기준 LOD가 고쳐지면 함께 맞는다.
 3. **`SetStaticMeshAutoScreenSize(mesh, automatic, builtSizes) → Result<bool>`.** 끌 때 옮길 값은 쿠킹 결과의 화면 크기다(S 4473행이 렌더 데이터를 읽는 것과 같다). 줄인 LOD의 값은 축소 오차에서 나오므로 LOD 번호만으로 구할 수 없다.
+   - 화면의 결과가 지금 문서의 것이 아니면(`AssetShownState::Outdated`이거나, 저장된 파일을 보이는데 저장하지 않은 변경이 있으면) Details가 빈 목록을 준다. LOD 머리의 수는 앞 결과의 것이어도 보인다(18.6절 2).
    - `builtSizes`의 수가 LOD 수와 다르면 결과가 없는 것이다. 이때 LOD 1부터 줄여 만든 LOD(baked 원본을 쓰는 LOD 제외)가 있으면 NotReady이고 쓰지 않는다. 없으면 LOD 번호로 구한다.
 4. **`RemoveStaticMeshLod`의 비율.** 지운 LOD를 줄이던 LOD는 기준이 앞 LOD로 바뀐다. 결과의 크기가 남도록 종료 기준이 쓰는 비율(삼각형, 정점)에 (지운 LOD의 수 ÷ 새 기준의 수)를 곱하고 1에서 자른다(UE 스킨 메시 `LODUtilities.cpp` 351행과 같은 뜻). 줄인 LOD의 수는 기준의 수에 비율과 최대 수를 적용해 어림한다. 최대 수 칸은 고치지 않는다.
 5. **같은지 보기.** `AreMeshReductionSettingsEqual`·`AreVirtualGeometrySettingsEqual`을 Mesh 모듈에 둔다(모든 필드, 실수는 bit).
@@ -64,7 +65,7 @@
 2. **메시 값이 바뀌면** 9.6절 5의 표를 저마다 적용한다. LOD 수가 바뀌면 빌드·축소·LOD 수를 버리고 Polyte 설정은 남긴다. 축소 묶음이 없어진 LOD의 값은 버린다.
    - Warning은 종류마다 "The unapplied {kind} settings of LOD {n} were dropped because the mesh changed", "The unapplied number of LODs was dropped …", "The unapplied Polyte settings were dropped …"다.
    - 이 적용이 부른 알림에서는 방금 쓴 종류를 조용히 지운다. LOD 수가 바뀌어도 Warning이 없다.
-3. **쓰기**는 `EditFields` 한 번이고 제목은 "Apply Changes"다. 필드는 LOD 쪽이 `sourceLods`(LOD 수를 바꾸면 `sectionInfo`도), Polyte가 `virtualGeometry`다.
+3. **쓰기**는 `EditFields` 한 번이고 제목은 "Apply Changes"다. 필드는 LOD 쪽이 `sourceLods`(LOD 수나 축소 설정을 바꾸면 `sectionInfo`도), Polyte가 `virtualGeometry`다.
 
 ## 18.6 섹션 행과 LOD 머리
 
@@ -76,10 +77,10 @@
 ## 18.7 Polyte Settings 범주(NL)
 
 1. **자리.** Material Slots 바로 뒤다(UE `SetSortOrder(10)`). 기본 필드 행 `virtualGeometry`는 숨긴다. 스킨 메시는 지금처럼 필드 행이다(스킨 Polyte가 없어 보존 값이다).
-2. **행 차례**: `enabled`, `explicitTangents`, `lerpUvs`, `positionPrecision`, `normalPrecision`, `tangentPrecision`(explicitTangents일 때), `targetMinimumResidencyInKb`, `keepPercentTriangles`, `trimRelativeError`, `generateFallback`, `fallbackTarget`, `fallbackPercentTriangles`(Percent Triangles일 때), `fallbackRelativeError`(Relative Error일 때), `displacementUvChannel`, `maxEdgeLengthFactor`, `shapePreservation`, 알림 행(Voxelize일 때), `ApplyChanges`다.
+2. **행 차례**: `enabled`, `explicitTangents`, `lerpUvs`, `positionPrecision`, `normalPrecision`, `tangentPrecision`(explicitTangents일 때), `targetMinimumResidencyInKb`, `keepPercentTriangles`, `trimRelativeError`, `generateFallback`, `fallbackTarget`, `fallbackPercentTriangles`(Percent Triangles일 때), `fallbackRelativeError`(Relative Error일 때), `displacementUvChannel`, `maxEdgeLengthFactor`, `shapePreservation`, 알림 행(켜져 있고 Voxelize일 때), `ApplyChanges`다.
    - `enabled` 아래 행은 모은 `enabled`가 참일 때 켜진다.
    - 비율 둘은 0–100으로 보인다.
-3. **콤보의 항목**(NL 87–340행). 목록에 없는 저장 값은 가장 가까운 항목으로 보이고, 고르기 전에는 바뀌지 않는다.
+3. **콤보의 항목**(NL 87–340행). 목록에 없는 저장 값은 가장 가까운 항목으로 보이고, 고르기 전에는 바뀌지 않는다. 최소 상주 크기는 UE처럼 그 값 이상인 첫 항목이다(130KB → 256KB).
 
    | 필드 | 항목 |
    |---|---|
@@ -104,7 +105,7 @@
 
 ## 18.9 시험
 
-- **MeshTools**: 설정 쓰기(축소만, 빌드만, 둘 다, 같은 값), LOD 늘리기(기준·비율·화면 크기, 앞에 직접 만든 LOD가 있을 때, 상한), 줄이기(섹션 정보), 범위 밖 거부 뒤 그대로, 빈 메시, baked 원본 지우기와 남기기. `StaticMeshSectionLod`(이어받기, 두 단계, 일부만 있는 항목, baked), 섹션 쓰기(채우기, 같은 값, 직접 만든 LOD), 슬롯 지우기와 이어받는 LOD, 쿠킹이 고친 값을 씀. 화면 크기 끄기(결과 있음·없음·줄인 LOD 없음). Remove LOD의 비율.
+- **MeshTools**: 설정 쓰기(축소만, 빌드만, 둘 다, 같은 값), LOD 늘리기(기준·비율·화면 크기, 앞에 직접 만든 LOD가 있을 때, 상한), 줄이기(섹션 정보), 범위 밖 거부 뒤 그대로, 빈 메시, baked 원본 지우기와 남기기, 지울 때 일부만 적힌 섹션 정보. `StaticMeshSectionLod`(이어받기, 두 단계, 일부만 있는 항목, baked), 섹션 쓰기(채우기, 같은 값, 직접 만든 LOD), 슬롯 지우기와 이어받는 LOD, 쿠킹이 고친 값을 씀. 화면 크기 끄기(결과 있음·없음·줄인 LOD 없음). Remove LOD의 비율.
 - **Mesh**: 같은지 보기 함수가 모든 필드를 본다.
-- **EditorMesh**: 행 차례·이름·범위, Termination마다 보이는 행, 비율의 100배, `baseLod` 상한, 모으기·되돌리기·적용·실행 취소, LOD 수 늘리기·줄이기와 다시 지은 뒤의 범주, 모은 채 LOD 수가 밖에서 바뀜, 스킨 메시에는 축소 묶음이 없음, 읽기 전용. 줄인 LOD의 섹션 값과 쓰기. 머리의 수(결과 전·후, LOD 수가 다름). Polyte 행 차례·켜짐·콤보 항목과 저장 값, 목록에 없는 값, 알림 행, LOD 단추와 Polyte 단추가 서로의 값을 쓰지 않음, 닫기 물음 Yes가 둘 다 씀, viewport 통계.
+- **EditorMesh**: 행 차례·이름·범위, Termination마다 보이는 행, 비율의 100배, `baseLod` 상한, 모으기·되돌리기·적용·실행 취소, LOD 수 늘리기·줄이기와 다시 지은 뒤의 범주, 모은 채 LOD 수가 밖에서 바뀜, 스킨 메시에는 축소 묶음이 없음, 읽기 전용. 줄인 LOD의 섹션 값과 쓰기. 머리의 수(결과 전·후, LOD 수가 다름). 옛 결과로는 화면 크기를 옮기지 않음. 다시 짓기 전 옛 LOD 수 칸. Polyte 행 차례·켜짐·콤보 항목과 저장 값, 목록에 없는 값, 알림 행, LOD 단추와 Polyte 단추가 서로의 값을 쓰지 않음, 닫기 물음 Yes가 둘 다 씀, viewport 통계.
 - **self-test**: 정적 메시 창에서 펼친 Reduction Settings와 Polyte Settings를 캡처해 직접 본다.

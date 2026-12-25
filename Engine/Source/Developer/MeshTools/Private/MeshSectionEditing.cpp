@@ -1,3 +1,4 @@
+#include "MeshSectionEntries.h"
 #include "SkeletalMeshLodChoice.h"
 #include "StaticMeshLodInputs.h"
 
@@ -232,6 +233,20 @@ Result<bool> SetSectionInfo(Array<MeshSectionInfoEntry>& table, uint32 lod, uint
     return Result<bool>::Success(true);
 }
 
+Result<void> mesh_sections::ListAllSections(Array<MeshSectionInfoEntry>& table, uint32 from,
+                                            uint32 lod, uint32 groups) noexcept {
+    if (auto reserved = table.TryReserve(table.Size() + groups); !reserved) {
+        return reserved;
+    }
+
+    // from이 LOD 0이 아니면 LOD 0 항목과 다를 수 있으므로 값이 같아도 적는다.
+    for (uint32 group = 0; group < groups; ++group) {
+        WriteEntry(table, lod, group, SectionInfoForEdit(table.View(), from, group));
+    }
+
+    return Result<void>::Success();
+}
+
 uint32 StaticMeshSectionLod(const StaticMesh& mesh, uint32 lod) noexcept {
     return mesh_cook::FindSectionLod(mesh, lod);
 }
@@ -263,17 +278,12 @@ Result<bool> SetStaticMeshSectionInfo(StaticMesh& mesh, uint32 lod, uint32 secti
         return Result<bool>::Failure(reserved.Error());
     }
 
-    // 기준이 LOD 0이 아니면 LOD 0 항목과 다를 수 있으므로 모든 섹션을 값이 같아도 적는다. 채우는
-    // 동안 이어받을 번호는 처음 구한 것이다.
-    for (uint32 group = 0; group < groups; ++group) {
-        const MeshSectionInfo inherited = SectionInfoForEdit(table.View(), from, group);
-        WriteEntry(table, lod, group, group == section ? value : inherited);
+    // 채우는 동안 이어받을 번호는 처음 구한 것이다.
+    if (auto listed = mesh_sections::ListAllSections(table, from, lod, groups); !listed) {
+        return Result<bool>::Failure(listed.Error());
     }
 
-    if (section >= groups) {
-        WriteEntry(table, lod, section, value);
-    }
-
+    WriteEntry(table, lod, section, value);
     return Result<bool>::Success(true);
 }
 

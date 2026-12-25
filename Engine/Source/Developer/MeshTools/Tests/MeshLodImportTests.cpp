@@ -150,19 +150,28 @@ TEST(MeshLodImport_GeneratedLodKeepsInheritedSections) {
     MeshSource quad(scene.allocator);
     REQUIRE(mesh_source_test::BuildQuad(quad));
     REQUIRE(scene.Edit([&](StaticMesh& mesh, const MeshLodImportContext& context) noexcept {
-        StaticMeshSourceLod base(scene.allocator);
-        base.hasSource = true;
-        StaticMeshSourceLod generated(scene.allocator);
-        generated.reduction.percentTriangles = 0.25f;
-        REQUIRE(mesh.sourceLods.TryPushBack(Move(base)) &&
-                mesh.sourceLods.TryPushBack(Move(generated)) && scene.AddSlot(mesh, "A") &&
-                scene.AddSlot(mesh, "B") && mesh.sectionInfo.TryPushBack(Section(0, 0, 0, false)) &&
-                mesh.sectionInfo.TryPushBack(Section(0, 1, 1, true)));
+        // LOD 2는 LOD 1을 줄인다. LOD 0의 값은 LOD 1과 반대라, 이어받지 않으면 결과가 다르다.
+        for (uint32 index = 0; index < 3; ++index) {
+            StaticMeshSourceLod lod(scene.allocator);
+            lod.hasSource = index < 2;
+            lod.source.polygonGroupCount = index < 2 ? 2 : 0;
+            lod.reduction.baseLod = index == 0 ? 0 : 1;
+            lod.reduction.percentTriangles = index == 2 ? 0.25f : 1.0f;
+            REQUIRE(mesh.sourceLods.TryPushBack(Move(lod)));
+        }
+
+        REQUIRE(scene.AddSlot(mesh, "A") && scene.AddSlot(mesh, "B"));
+        for (const MeshSectionInfoEntry& entry :
+             {Section(0, 0, 0, true), Section(0, 1, 1, false), Section(1, 0, 0, false),
+              Section(1, 1, 1, true)}) {
+            REQUIRE(mesh.sectionInfo.TryPushBack(entry));
+        }
+
         const StringView previous[] = {"A", "B"};
         const StringView groups[] = {"B", "A"};
-        REQUIRE(ImportStaticMeshLod(mesh, context, 1, scene.Input(quad, groups, previous)));
-        const MeshSectionInfo b = StaticMeshSectionInfoForEdit(mesh, 1, 0);
-        const MeshSectionInfo a = StaticMeshSectionInfoForEdit(mesh, 1, 1);
+        REQUIRE(ImportStaticMeshLod(mesh, context, 2, scene.Input(quad, groups, previous)));
+        const MeshSectionInfo b = StaticMeshSectionInfoForEdit(mesh, 2, 0);
+        const MeshSectionInfo a = StaticMeshSectionInfoForEdit(mesh, 2, 1);
         CHECK(b.materialIndex == 1 && b.castShadow && a.materialIndex == 0 && !a.castShadow);
     }));
 }

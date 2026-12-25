@@ -291,6 +291,10 @@ public:
     // 새로 그리기 시작한 쿠킹 결과를 알린다(창이 부른다 — 18.6절 2). LOD 머리의 수와 화면 크기 자동
     // 계산을 끌 때의 값이 이것이다. LOD 수가 지금 메시와 다르면 쓰지 않는다.
     void SetBuiltLods(Span<const BuiltLod> lods) noexcept;
+    // 그 결과가 지금 메시의 것인지 답한다. 거짓이면 화면 크기를 옮기지 않는다(LOD 머리의 수는 앞
+    // 결과의 것이어도 보인다). 걸지 않으면 LOD 수만 본다.
+    using BuiltLodsCurrent = Delegate<bool()>;
+    void SetBuiltLodsCurrent(BuiltLodsCurrent&& current) noexcept;
     // LOD 머리에 보일 쿠킹 결과다. 결과의 LOD 수가 다르면 null이다.
     const BuiltLod* FindBuiltLod(uint32 lod) const noexcept;
     // 닫기 전에 물을 것이 있는지다(적용할 것이 있고 문서를 고칠 수 있다 — 9.7절 2).
@@ -893,6 +897,8 @@ private:
 
     // 메시 값을 읽는다(읽기 Borrow 동안 fn(view) — 실패는 그 오류).
     Result<bool> VisitMesh(bool write, const MeshVisitor& visit) const noexcept;
+    // 섹션 값을 읽을 LOD가 메시에 있는지다. 메시를 읽지 못해 옛 모양이 남았으면 거짓일 수 있다.
+    static bool HasSectionLod(const MeshView& view, uint32 lod) noexcept;
     // 섹션 값 편집의 시작 값이다(줄인 정적 메시 LOD는 이어받은 값 — 18.6절 1).
     static MeshSectionInfo ReadSectionInfo(const MeshView& view, uint32 lod,
                                            uint32 section) noexcept;
@@ -961,6 +967,7 @@ private:
     uint32 shownLodCount_ = 0;
     // 미리보기가 그리는 쿠킹 결과다(SetBuiltLods).
     Array<BuiltLod> builtLods_;
+    BuiltLodsCurrent builtLodsCurrent_{};
     // ApplyChanges가 쓰는 동안의 갈래다(이 갈래의 모은 값은 Warning 없이 버린다).
     Optional<ApplyScope> applying_;
     // 고른 LOD를 가진 창의 미리보기 값이다.

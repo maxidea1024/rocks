@@ -116,6 +116,8 @@ constexpr int32 AutoTangentBits = 7;
 constexpr int32 TangentBitsMin = 4;
 constexpr int32 TangentBitsMax = 12;
 constexpr double AutoBitsValue = -1.0;
+// 올려 고르는 항목이 저장 값보다 작을 때 더하는 거리다. uint32 값 사이의 거리보다 크다.
+constexpr double RoundUpPenalty = 1.0e12;
 
 Result<void> AddChoice(Array<MeshSettingChoice>& out, double value, Text&& label,
                        bool exact = false) noexcept {
@@ -184,6 +186,9 @@ Result<void> ListResidency(Array<MeshSettingChoice>& out) noexcept {
     for (const StringView label : ResidencySizes) {
         if (added) {
             added = AddChoice(out, static_cast<double>(size), Text::FromValue(label));
+            if (added) {
+                out[out.Size() - 1].roundsUp = true;
+            }
         }
 
         size *= 2;
@@ -359,7 +364,9 @@ int32 FindMeshSettingChoice(Span<const MeshSettingChoice> choices, double value)
     int32 nearest = -1;
     double best = 0.0;
     for (usize index = 0; index < choices.Size(); ++index) {
-        const double distance = math::Abs(choices[index].value - value);
+        const bool below = choices[index].roundsUp && choices[index].value < value;
+        const double distance = math::Abs(choices[index].value - value) +
+                                (below ? mesh_staged_settings::RoundUpPenalty : 0.0);
         if (choices[index].exact ? distance == 0.0 : nearest < 0 || distance < best) {
             nearest = static_cast<int32>(index);
             best = distance;

@@ -5,6 +5,7 @@
 #include "../Private/MeshStagedSettings.h"
 #include "MeshDetailsTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 
 // 축소·Polyte 설정 행 테이블의 시험이다(Docs/Design/MeshEditor 18.3·18.7절).
@@ -135,6 +136,8 @@ TEST(MeshStagedSettings_Choices) {
     CHECK(Picks(choices.View(), 0.0, "Minimal (32KB)"));
     CHECK(Picks(choices.View(), 1024.0, "1MB"));
     CHECK(Picks(choices.View(), 32768.0, "32MB"));
+    // UE처럼 목록 사이의 값은 큰 쪽 항목이다.
+    CHECK(Picks(choices.View(), 130.0, "256KB") && Picks(choices.View(), 1.0, "32KB"));
     CHECK(Picks(choices.View(), 1000000.0, "32MB"));
     CHECK(Picks(choices.View(), NumericLimits<uint32>::Max(), "Full"));
 }

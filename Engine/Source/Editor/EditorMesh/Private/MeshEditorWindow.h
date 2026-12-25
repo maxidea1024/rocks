@@ -7,6 +7,7 @@
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 
 #include <Base/Types.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -260,6 +261,8 @@ public:
 private:
     // 미리보기가 새 쿠킹 결과를 그리기 시작했다. LOD의 크기를 Details에 준다.
     void OnStaticMeshShown(const PreviewStaticMesh& mesh) noexcept;
+    // 그리는 쿠킹 결과가 지금 문서의 것인지 답하는 함수다. 에셋 문서가 아니면 비어 있다.
+    static Delegate<bool()> MakeBuiltLodsCurrent(const AssetEditorArgs& editor) noexcept;
     // Viewport 탭 내용인 미리보기를 만든다.
     Result<void> BuildViewport(const MeshEditorWindowArgs& args) noexcept;
     // 펼친 LOD Import 콤보와, 만든 glTF를 LOD 1로 임포트한 창을 캡처한다(10.14절 8 — LOD 0 뒤).

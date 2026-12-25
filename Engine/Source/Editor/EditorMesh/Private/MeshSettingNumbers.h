@@ -26,8 +26,8 @@ namespace rocks::editor {
 Optional<double> FieldLimit(const EditNumber& number) noexcept;
 
 // 칸이 보이는 수다: 저장된 값이 필드 범위 밖이면 칸은 잘라 보이고, 초점을 잃을 때 자른 값을
-// 확정한다. field가 null이면 그대로다. scale은 칸의 수 ÷ 저장 값이고, value는 칸의 수다.
-double ClampToField(const FieldSchema* field, double value, double scale = 1.0) noexcept;
+// 확정한다. field가 null이면 그대로다.
+double ClampToField(const FieldSchema* field, double value) noexcept;
 
 // 두 수가 칸에 같은 글로 보이는지다(고치지 않고 초점을 잃으면 반올림된 글이 확정된다 — 그것은
 // 편집이 아니다).

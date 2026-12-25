@@ -418,6 +418,12 @@ TEST(MeshDetailsStaged_PolyteRows) {
     next.explicitTangents = true;
     next.fallbackTarget = VirtualGeometryFallbackTarget::PercentTriangles;
     next.shapePreservation = VirtualGeometryShapePreservation::Voxelize;
+    // 꺼진 메시에는 알림이 없다(UE와 같다).
+    next.enabled = false;
+    REQUIRE(details.layout->StagePolyte(next));
+    details.view->FlushPending();
+    CHECK(details.PolyteKey("VoxelNotice") == 0u);
+    next.enabled = true;
     REQUIRE(details.layout->StagePolyte(next));
     details.view->FlushPending();
     CHECK(details.PolyteKey("tangentPrecision") != 0u);
@@ -537,6 +543,88 @@ TEST(MeshDetailsStaged_AutoScreenSizeNeedsResult) {
     CHECK(!details.AutoScreenSize());
     CHECK(details.ScreenSize(0) == 1.0f && details.ScreenSize(1) == 0.375f);
     CHECK(logs.Take() == 0u);
+}
+
+// 고친 뒤 새 결과가 오기 전이면 앞 결과의 크기를 옮기지 않는다. LOD 머리의 수는 앞 결과의 것이다.
+TEST(MeshDetailsStaged_AutoScreenSizeRejectsOldResult) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(AddLods(scene, 1, false));
+    Staged details(scene);
+    REQUIRE(details.ready);
+    const MeshDetailsLayout::BuiltLod built[] = {
+        {.triangles = 2, .vertices = 4, .screenSize = 1.0f},
+        {.triangles = 1, .vertices = 3, .screenSize = 0.375f}};
+    details.layout->SetBuiltLods(built);
+    bool current = false;
+    details.layout->SetBuiltLodsCurrent(MeshDetailsLayout::BuiltLodsCurrent::CreateLambda(
+        [&current]() noexcept { return current; }));
+    WarningCapture logs;
+    details.layout->SetAutoScreenSize(false);
+    CHECK(details.AutoScreenSize() && logs.Take() == 1u);
+    CHECK(details.layout->FindBuiltLod(1) != nullptr);
+    current = true;
+    details.layout->SetAutoScreenSize(false);
+    CHECK(!details.AutoScreenSize() && details.ScreenSize(1) == 0.375f && logs.Take() == 0u);
+}
+
+// 창에 붙은 보기는 다음 프레임에 다시 짓는다. 그 사이 옛 LOD 수 칸의 글은 모이지 않는다.
+TEST(MeshDetailsStaged_OldCountBoxBeforeReread) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Staged details(scene);
+    REQUIRE(details.ready);
+    MenuBench bench(scene.allocator, details.view);
+    SharedPtr<ui::Element> cell = details.Cell(details.SettingsKey("NumberOfLODs"));
+    ui::NumericEntryBox* count = FindNumber(cell.Get());
+    REQUIRE(count != nullptr);
+    REQUIRE(TypeNumber(*count, "3"));
+    REQUIRE(details.layout->IsLodCountStaged());
+    WarningCapture logs;
+    REQUIRE(AddLods(scene, 1));
+    CHECK(!details.layout->IsLodCountStaged() && logs.Take() == 1u);
+    REQUIRE(TypeNumber(*count, "5"));
+    CHECK(!details.layout->IsLodCountStaged());
+    bench.Frame();
+    CHECK(details.layout->ShownLodCount() == 2u && logs.Take() == 0u);
+}
+
+// 일부 섹션만 적힌 교환 LOD의 축소 설정을 고쳐도 그 섹션 값이 남고, 실행 취소가 표까지 되돌린다.
+TEST(MeshDetailsStaged_KeepsBakedSections) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    const StringView fields[] = {"sourceLods", "sectionInfo"};
+    bool added = true;
+    REQUIRE(scene.EditBox(fields, [&](StaticMesh& mesh) noexcept {
+        StaticMeshSourceLod lod(scene.allocator);
+        lod.hasBakedSource = true;
+        lod.bakedSource.polygonGroupCount = mesh.sourceLods[0].source.polygonGroupCount;
+        added = mesh.sourceLods.TryPushBack(Move(lod)).IsOk();
+        MeshSectionInfoEntry entry;
+        entry.lod = 1;
+        entry.info.castShadow = false;
+        added = added && mesh.sectionInfo.TryPushBack(entry).IsOk();
+    }) && added);
+    Staged details(scene);
+    REQUIRE(details.ready);
+    const auto entries = [&]() noexcept {
+        usize own = 0;
+        CHECK(scene.ReadBox([&](const StaticMesh& mesh) noexcept {
+            for (const MeshSectionInfoEntry& entry : mesh.sectionInfo) {
+                own += entry.lod == 1 ? 1 : 0;
+            }
+
+            return true;
+        }));
+        return own;
+    };
+    REQUIRE(details.StagePercent(1, 0.5f));
+    REQUIRE(details.layout->ApplyChanges(Scope::Lods));
+    const auto* section = details.layout->FindSection(1, 0);
+    REQUIRE(section != nullptr);
+    CHECK(!section->info.castShadow && entries() == details.layout->SectionCount(0));
+    REQUIRE(details.Undo());
+    CHECK(entries() == 1u);
 }
 
 // 다시 짓기 전의 칸과 닫은 뒤의 칸은 모으지 못한다.

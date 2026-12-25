@@ -462,6 +462,7 @@ Result<void> MeshEditorWindow::BuildViewport(const MeshEditorWindowArgs& args) n
                 return bounds->Find(section);
             }));
     } else {
+        layout_->SetBuiltLodsCurrent(MakeBuiltLodsCurrent(*args.editor));
         preview.Value()->SetStaticMeshShown(
             MeshPreview::StaticMeshShown::CreateRaw(this, &MeshEditorWindow::OnStaticMeshShown));
     }
@@ -469,6 +470,27 @@ Result<void> MeshEditorWindow::BuildViewport(const MeshEditorWindowArgs& args) n
     preview_ = Move(preview.Value());
     viewport_ = SharedPtr<ui::Element>(preview_->Viewport());
     return Result<void>::Success();
+}
+
+Delegate<bool()> MeshEditorWindow::MakeBuiltLodsCurrent(const AssetEditorArgs& editor) noexcept {
+    const AssetDocument* const asset = editor.details.document->AsAssetDocument();
+    if (asset == nullptr || editor.details.assets == nullptr) {
+        return {};
+    }
+
+    return Delegate<bool()>::CreateLambda([edits = editor.appliedEdits,
+                                           assets = editor.details.assets,
+                                           id = asset->GetAssetId()]() noexcept {
+        const AssetShownState shown =
+            edits != nullptr ? edits->ShownState(id) : AssetShownState::SavedOnly;
+        if (shown != AssetShownState::SavedOnly) {
+            return shown == AssetShownState::Current;
+        }
+
+        // 화면이 저장된 파일이다. 저장하지 않은 변경이 있으면 다른 메시의 크기다.
+        const EditorPackageInfo* const package = assets->Packages().Find(id);
+        return package != nullptr && !package->dirty;
+    });
 }
 
 void MeshEditorWindow::OnStaticMeshShown(const PreviewStaticMesh& mesh) noexcept {

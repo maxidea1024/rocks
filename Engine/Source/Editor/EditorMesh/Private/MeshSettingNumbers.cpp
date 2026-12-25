@@ -30,19 +30,18 @@ Optional<double> FieldLimit(const EditNumber& number) noexcept {
     return {};
 }
 
-double ClampToField(const FieldSchema* field, double value, double scale) noexcept {
+double ClampToField(const FieldSchema* field, double value) noexcept {
     if (field == nullptr || field->editor == nullptr) {
         return value;
     }
 
-    if (const Optional<double> low = FieldLimit(field->editor->min);
-        low && value < low.Value() * scale) {
-        value = low.Value() * scale;
+    if (const Optional<double> low = FieldLimit(field->editor->min); low && value < low.Value()) {
+        value = low.Value();
     }
 
     if (const Optional<double> high = FieldLimit(field->editor->max);
-        high && value > high.Value() * scale) {
-        value = high.Value() * scale;
+        high && value > high.Value()) {
+        value = high.Value();
     }
 
     return value;

@@ -4,8 +4,10 @@
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Mesh/StaticMesh/StaticMeshSourceLod.h>
 #include <MeshTools/MeshLodEditing.h>
+#include <MeshTools/MeshSectionEditing.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <MeshTools/StaticMeshCook.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // 메시 LOD 설정 편집 시험이다(Docs/Design/MeshEditor 9.11절).
@@ -324,6 +326,49 @@ TEST(MeshLodEditing_ApplyDropsBakedSource) {
         CHECK(mesh.sourceLods[2].bakedSource.triangleCount == (test.dropped ? 0u : 7u));
         CHECK(AreMeshReductionSettingsEqual(mesh.sourceLods[2].reduction, edited));
     }
+}
+
+// baked 원본을 지울 LOD에 섹션 정보가 일부만 있으면 모두 적어 고쳤던 값이 남는다. 자기 정보가
+// 없으면 기준 LOD를 이어받는다.
+TEST(MeshLodEditing_DroppedBakedSourceKeepsSections) {
+    SystemAllocator system;
+    test::NFailAllocator allocator(system);
+    StaticMesh mesh(allocator);
+    const float sizes[] = {1.0f, 0.5f, 0.25f};
+    REQUIRE(AddLods(mesh, sizes));
+    // 표가 반드시 새 자리를 잡을 만큼이다.
+    constexpr uint32 Groups = 64;
+    mesh.sourceLods[0].source.polygonGroupCount = Groups;
+    for (uint32 lod = 1; lod < 3; ++lod) {
+        mesh.sourceLods[lod].hasSource = false;
+        mesh.sourceLods[lod].hasBakedSource = true;
+        mesh.sourceLods[lod].bakedSource.polygonGroupCount = Groups;
+    }
+
+    MeshSectionInfoEntry base;
+    base.info.materialIndex = 3;
+    MeshSectionInfoEntry own;
+    own.lod = 1;
+    own.section = 1;
+    own.info.materialIndex = 7;
+    REQUIRE(mesh.sectionInfo.TryPushBack(base) && mesh.sectionInfo.TryPushBack(own));
+    MeshReductionSettings edited;
+    edited.percentTriangles = 0.5f;
+    const StaticMeshLodChange changes[] = {{.lod = 1, .build = {}, .reduction = edited},
+                                           {.lod = 2, .build = {}, .reduction = edited}};
+    allocator.FailFromAttempt(1);
+    auto failed = ApplyChanges(mesh, changes);
+    CHECK(!failed && failed.Error() == ErrorCode::OutOfMemory);
+    CHECK(mesh.sectionInfo.Size() == 2u && mesh.sourceLods[1].hasBakedSource &&
+          mesh.sourceLods[1].reduction.percentTriangles == 1.0f);
+
+    allocator.DisableFailure();
+    REQUIRE(ApplyChanges(mesh, changes));
+    CHECK(!mesh.sourceLods[1].hasBakedSource && !mesh.sourceLods[2].hasBakedSource);
+    CHECK(mesh.sectionInfo.Size() == Groups + 1u);
+    CHECK(StaticMeshSectionLod(mesh, 1) == 1u && StaticMeshSectionLod(mesh, 2) == 0u);
+    CHECK(StaticMeshSectionInfoForEdit(mesh, 1, 0).materialIndex == 3);
+    CHECK(StaticMeshSectionInfoForEdit(mesh, 1, 1).materialIndex == 7);
 }
 
 // LOD를 늘리면 원본 없는 LOD가 생기고, 바로 앞의 직접 만든 LOD를 절반씩 줄인다.

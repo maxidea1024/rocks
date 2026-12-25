@@ -192,6 +192,7 @@ void MeshDetailsLayout::Release() noexcept {
     stagedSettings_.Clear();
     stagedLodCount_.Reset();
     builtLods_.Clear();
+    builtLodsCurrent_ = {};
     closeReply_ = {};
     CloseMeshDialog(dialog_);
 
@@ -420,6 +421,7 @@ void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 r
         }
 
         polyteWidgets_ = SettingWidgets{};
+        lodCountBox_ = {};
         refresh_.Request();
         return;
     }

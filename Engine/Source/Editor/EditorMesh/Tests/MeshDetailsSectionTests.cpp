@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/MeshFileImport.h"
 #include "MeshDetailsTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -110,31 +111,43 @@ TEST(MeshDetailsSections_ReducedLodInheritsValues) {
     const StringView lods[] = {"sourceLods", "sectionInfo"};
     bool added = true;
     REQUIRE(scene.EditBox(lods, [&](StaticMesh& mesh) noexcept {
-        StaticMeshSourceLod lod(scene.allocator);
-        lod.reduction.percentTriangles = 0.5f;
-        added = mesh.sourceLods.TryPushBack(Move(lod)).IsOk();
-        for (MeshSectionInfoEntry& entry : mesh.sectionInfo) {
-            entry.info.castShadow = false;
+        // LOD 2는 LOD 1을 줄인다. LOD 1의 값은 LOD 0과 다르다.
+        StaticMeshSourceLod authored(scene.allocator);
+        authored.hasSource = true;
+        authored.reduction.baseLod = 1;
+        added = editor::CopyMeshSourceRefs(mesh.sourceLods[0].source, authored.source).IsOk() &&
+                mesh.sourceLods.TryPushBack(Move(authored)).IsOk();
+        StaticMeshSourceLod reduced(scene.allocator);
+        reduced.reduction.baseLod = 1;
+        reduced.reduction.percentTriangles = 0.5f;
+        added = added && mesh.sourceLods.TryPushBack(Move(reduced)).IsOk();
+        for (int32 section = 0; section < 2; ++section) {
+            MeshSectionInfoEntry entry;
+            entry.lod = 1;
+            entry.section = section;
+            entry.info.materialIndex = 1 - section;
+            entry.info.forceOpaque = true;
+            added = added && mesh.sectionInfo.TryPushBack(entry).IsOk();
         }
     }) && added);
     Sections details(scene, MeshEditorKind::Static);
     REQUIRE(details.ready);
-    REQUIRE(details.layout->SectionCount(1) == 2u);
+    REQUIRE(details.layout->SectionCount(2) == 2u);
     for (uint32 section = 0; section < 2; ++section) {
-        const auto* base = details.layout->FindSection(0, section);
-        const auto* reduced = details.layout->FindSection(1, section);
-        REQUIRE(base != nullptr && reduced != nullptr);
-        CHECK(reduced->slot == base->slot && reduced->info.castShadow == base->info.castShadow);
+        const auto* reduced = details.layout->FindSection(2, section);
+        REQUIRE(reduced != nullptr);
+        CHECK(reduced->slot == 1u - section && reduced->info.forceOpaque);
     }
 
-    const uint32 other = details.layout->FindSection(0, 1)->slot;
-    details.layout->SetSectionSlot(1, 0, 1);
+    details.layout->SetSectionSlot(2, 0, 0);
+    CHECK(details.layout->FindSection(2, 0)->slot == 0u);
+    CHECK(details.layout->FindSection(2, 1)->slot == 0u);
+    CHECK(details.layout->FindSection(2, 1)->info.forceOpaque);
     CHECK(details.layout->FindSection(1, 0)->slot == 1u);
-    CHECK(details.layout->FindSection(1, 1)->slot == other);
     CHECK(scene.ReadBox([](const StaticMesh& mesh) noexcept {
         uint32 own = 0;
         for (const MeshSectionInfoEntry& entry : mesh.sectionInfo) {
-            own += entry.lod == 1 ? 1 : 0;
+            own += entry.lod == 2 ? 1 : 0;
         }
 
         return own == 2;

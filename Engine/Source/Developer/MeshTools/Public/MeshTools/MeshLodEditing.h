@@ -40,7 +40,8 @@ struct StaticMeshLodSettingsEdit {
 // edit를 메시에 쓴다(UE FLevelOfDetailSettingsLayout::ApplyChanges). 차례는 LOD마다의 설정, LOD
 // 수, 화면 크기다. 바꾼 것이 있으면 참이다(같은 값만이면 거짓 — EditFields 쓰기 함수 계약).
 // - 축소 설정이 바뀐 LOD의 baked 원본(교환 경로가 가져온 축소 결과)은 지운다. 남기면 쿠킹이 그것을
-//   먼저 써서 고친 설정이 나타나지 않는다.
+//   먼저 써서 고친 설정이 나타나지 않는다. 그 LOD의 섹션 정보가 일부만 있으면 모든 섹션을 적어,
+//   고쳤던 값이 기준 LOD의 값으로 바뀌지 않게 한다.
 // - LOD를 줄이면 뒤 LOD와 그 섹션 정보를 지운다.
 // - LOD를 늘리면 원본 없는 LOD를 더한다. 바로 앞의 직접 만든 LOD를 0.5^(번호 차)로 줄인다. 줄일
 //   원본이 없는 메시(LOD 0개)의 수는 바꾸지 못한다.
