@@ -74,6 +74,12 @@ inline constexpr uint32 ComponentSoundModulatorAssetSlotFirst =
     ComponentSoundParameterAssetSlotFirst + ComponentSoundParameterAssetSlotCount;
 inline constexpr uint32 ComponentSoundModulatorAssetSlotCount = 32;
 
+// 효과 컴포넌트 객체 User 매개변수 override slot 범위다(EffectComponent — 객체 override k → 시작 +
+// k, Plume 10.17.4절 PU7d3b). override 수가 크기를 넘으면 넘는 override는 Warning 뒤 쓰지 않는다.
+inline constexpr uint32 ComponentPlumeUserObjectSlotFirst =
+    ComponentSoundModulatorAssetSlotFirst + ComponentSoundModulatorAssetSlotCount;
+inline constexpr uint32 ComponentPlumeUserObjectSlotCount = 32;
+
 static_assert(ComponentMaterialSlotFirst > ComponentSoundCategoryAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 
