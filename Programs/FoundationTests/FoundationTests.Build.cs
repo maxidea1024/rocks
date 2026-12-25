@@ -566,7 +566,8 @@ public abstract class TestsModule : ModuleRules
         ["Ai"] = ["AssetRuntime"],
         // The texture preview tests build a texture cache on cooked packages; the texture view shares the shell preview renderer bench.
         ["EditorFramework"] = ["AssetRuntime"],
-        ["EditorMaterial"] = ["AssetRuntime"],
+        // ShellUnsavedEdits.h: the Apply tests drive the shell unsaved edits with the shell test support (Docs/Design/MaterialEditor chapter 12).
+        ["EditorMaterial"] = ["AssetRuntime", "EditorFramework"],
         ["EditorTexture"] = ["AssetRuntime", "EditorFramework"],
         ["EditorThumbnails"] = ["AssetRuntime"],
         ["AssetCooker"] = ["AssetRuntime"],
