@@ -48,22 +48,21 @@ void PlaceRig::MovePiece(uint32 piece, const PlaceSpot& spot, bool onLimb) noexc
     served.spot = spot;
     Refs& refs = server.Get(served.place);
     refs.target = WeakObjectRef<Object>(served.part.Handle());
-    refs.members.Clear();
+    refs.spot.parents.Clear();
     if (spot.parent != 0) {
         const Served& parent = served_[spot.parent - 1];
-        CHECK(refs.members.TryPushBack(WeakObjectRef<Object>(parent.root.Handle())));
+        CHECK(refs.spot.parents.TryPushBack(WeakObjectRef<Object>(parent.root.Handle())));
         if (onLimb) {
-            CHECK(refs.members.TryPushBack(WeakObjectRef<Object>(parent.limb.Handle())));
+            CHECK(refs.spot.parents.TryPushBack(WeakObjectRef<Object>(parent.limb.Handle())));
         } else if (spot.piece != 0) {
-            CHECK(refs.members.TryPushBack(
+            CHECK(refs.spot.parents.TryPushBack(
                 WeakObjectRef<Object>(servedPieces_[spot.piece - 1].part.Handle())));
         }
     }
 
-    refs.count = spot.value * PieceValueScale + (spot.parent != 0 ? PieceAttached : 0);
+    refs.spot.count = spot.value * PieceValueScale + (spot.parent != 0 ? PieceAttached : 0);
     server.Mark(served.place.Handle(), "target");
-    server.Mark(served.place.Handle(), "members");
-    server.Mark(served.place.Handle(), "count");
+    server.Mark(served.place.Handle(), "spot");
 }
 
 void PlaceRig::RemovePiece(uint32 piece) noexcept {
@@ -110,7 +109,7 @@ Guid PlaceRig::SelfField(uint32 piece) noexcept {
 }
 
 Guid PlaceRig::ParentField(uint32 piece) noexcept {
-    return server.FieldId(servedPieces_[piece - 1].place.Handle(), "members");
+    return server.FieldId(servedPieces_[piece - 1].place.Handle(), "spot");
 }
 
 bool PlaceRig::AttachPieceLocally(uint32 piece, const PlaceSpot& spot) noexcept {
@@ -141,6 +140,11 @@ void PlaceRig::OrphanPiece(uint32 piece) noexcept {
     for (PieceCopy& copy : pieceCopies_) {
         orphan(copy.spot);
     }
+}
+
+bool PlaceRig::IsLivePart(uint32 label, ObjectHandle object) const noexcept {
+    return !object.IsNull() &&
+           client.host.PhaseOf(copies_[label - 1].object, object) != NetObjectPhase::Ending;
 }
 
 int32 PlaceRig::NumberIn(ObjectHandle object) noexcept {
@@ -202,12 +206,12 @@ PlaceRig::Received PlaceRig::ReceivedOfPiece(uint32 piece, usize part) noexcept 
         return received;
     }
 
-    received.attached = (refs->count & PieceAttached) != 0;
-    received.spot.value = refs->count / PieceValueScale;
-    received.needsPart = refs->members.Size() > 1 &&
+    received.attached = (refs->spot.count & PieceAttached) != 0;
+    received.spot.value = refs->spot.count / PieceValueScale;
+    received.needsPart = refs->spot.parents.Size() > 1 &&
                          !client.replication.IsPlacementPartLost(id, part, ParentField(piece));
-    received.part = received.needsPart ? refs->members[1].Handle() : ObjectHandle{};
-    received.spot.parent = received.attached ? LabelOf(refs->members[0].Handle()) : 0;
+    received.part = received.needsPart ? refs->spot.parents[1].Handle() : ObjectHandle{};
+    received.spot.parent = received.attached ? LabelOf(refs->spot.parents[0].Handle()) : 0;
     received.spot.piece = PieceOf(received.part);
     return received;
 }
@@ -243,6 +247,11 @@ NetPartsPlaced PlaceRig::PlaceParts(NetObjectId id, const NetFieldMask& parts) n
             const Refs* refs = client.Get<Refs>(id, part);
             CHECK(refs != nullptr);
             const uint32 piece = refs != nullptr ? PieceOf(refs->target.Handle()) : 0;
+            if (piece == 0 && refs != nullptr && IsLivePart(label, refs->target.Handle())) {
+                placed.failed = true; // 번호를 아직 쓰지 못했다
+                continue;
+            }
+
             if (piece == 0 || !IsPieceLive(piece)) {
                 placed.done.Set(part);
                 continue;

@@ -58,6 +58,8 @@ ReplicationTypes::ReplicationTypes() noexcept
     REQUIRE(modelChild);
     modelChildToken = modelChild.Value();
     REQUIRE(GeneratedType<ReplicatedReferences>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedSpot>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedPlace>::Register(types));
     REQUIRE(GeneratedType<ReplicatedSlot>::Register(types));
     REQUIRE(GeneratedType<ReplicatedLinks>::Register(types));
     auto linksChild = GeneratedType<ReplicatedLinksChild>::Register(types);
@@ -69,7 +71,8 @@ ReplicationTypes::ReplicationTypes() noexcept
     const TypeId ids[] = {TypeIdOf<ReplicatedModel>(),       TypeIdOf<ReplicatedWriter>(),
                           TypeIdOf<ReplicatedWriterChild>(), TypeIdOf<ReplicatedInventory>(),
                           TypeIdOf<ReplicatedModelChild>(),  TypeIdOf<ReplicatedReferences>(),
-                          TypeIdOf<ReplicatedLinks>(),       TypeIdOf<ReplicatedListener>()};
+                          TypeIdOf<ReplicatedPlace>(),       TypeIdOf<ReplicatedLinks>(),
+                          TypeIdOf<ReplicatedListener>()};
     constexpr usize Count = sizeof(ids) / sizeof(ids[0]);
     SharedPtr<const NetTypeSchema> found[Count];
     for (usize index = 0; index < Count; ++index) {
@@ -127,9 +130,9 @@ Result<NetFinishResult> RegistryHost::FinishSpawn(NetObjectId id, ObjectHandle r
     ++finished;
     lastFinished = root;
     Made* made = FindMade(root);
-    // 배치를 받는 시험은 시작을 기다리는 객체도 없앤다.
-    CHECK((made != nullptr ? !made->finished : placement != nullptr));
+    // 시작하기 전에 게임이 없앤 객체에도 온다(NetObjectHost의 계약).
     if (made != nullptr) {
+        CHECK(!made->finished);
         made->finished = true;
     }
 
@@ -237,7 +240,7 @@ void RegistryHost::LosePart(ObjectHandle root, ObjectHandle object) noexcept {
         }
     }
 
-    CHECK(made == nullptr); // 게임이 루트를 먼저 없앴을 때만 없다
+    CHECK(PhaseOf(root, object) == NetObjectPhase::Ending); // 게임이 먼저 없앴을 때만 없다
 }
 
 void RegistryHost::Detach(NetObjectId id, ObjectHandle root) noexcept {

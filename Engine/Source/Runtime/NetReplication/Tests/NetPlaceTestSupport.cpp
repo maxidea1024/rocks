@@ -16,8 +16,8 @@ constexpr int32 ValueScale = 4;
 
 NetClientReplicationDesc PlacedDesc() noexcept {
     NetClientReplicationDesc desc;
-    desc.placementType = TypeIdOf<ReplicatedReferences>();
-    desc.partPlacementType = TypeIdOf<ReplicatedReferences>();
+    desc.placementType = TypeIdOf<ReplicatedPlace>();
+    desc.partPlacementType = TypeIdOf<ReplicatedPlace>();
     return desc;
 }
 
@@ -78,21 +78,23 @@ void PlaceRig::Publish(uint32 label) noexcept {
     Served& served = served_[label - 1];
     Refs& refs = server.Get(served.place);
     const uint32 parent = served.spot.parent;
-    refs.target =
-        WeakObjectRef<Object>(parent != 0 ? served_[parent - 1].root.Handle() : ObjectHandle{});
-    refs.members.Clear();
+    refs.spot.parents.Clear();
+    if (parent != 0) {
+        CHECK(refs.spot.parents.TryPushBack(
+            WeakObjectRef<Object>(served_[parent - 1].root.Handle())));
+    }
+
     if (served.onLimb) {
-        CHECK(refs.members.TryPushBack(WeakObjectRef<Object>(served_[parent - 1].limb.Handle())));
+        CHECK(refs.spot.parents.TryPushBack(
+            WeakObjectRef<Object>(served_[parent - 1].limb.Handle())));
     } else if (served.spot.piece != 0) {
-        CHECK(refs.members.TryPushBack(
+        CHECK(refs.spot.parents.TryPushBack(
             WeakObjectRef<Object>(servedPieces_[served.spot.piece - 1].part.Handle())));
     }
 
-    refs.count = served.spot.value * ValueScale + (parent != 0 ? Attached : 0) +
-                 (served.withFinal ? WithFinal : 0);
-    server.Mark(served.place.Handle(), "target");
-    server.Mark(served.place.Handle(), "members");
-    server.Mark(served.place.Handle(), "count");
+    refs.spot.count = served.spot.value * ValueScale + (parent != 0 ? Attached : 0) +
+                      (served.withFinal ? WithFinal : 0);
+    server.Mark(served.place.Handle(), "spot");
 }
 
 void PlaceRig::SetSpeed(uint32 label, int32 speed) noexcept {
@@ -273,17 +275,17 @@ PlaceRig::Received PlaceRig::ReceivedOf(uint32 label) noexcept {
         return received;
     }
 
-    received.spot.value = refs->count / ValueScale;
+    received.spot.value = refs->spot.count / ValueScale;
     if (copies_[label - 1].final) {
         received.spot.value += FinalOffset;
         return received;
     }
 
-    received.attached = (refs->count & Attached) != 0;
+    received.attached = (refs->spot.count & Attached) != 0;
     received.needsPart =
-        !refs->members.IsEmpty() && !client.replication.IsPlacementPartLost(IdOf(label));
-    received.part = received.needsPart ? refs->members[0].Handle() : ObjectHandle{};
-    received.spot.parent = received.attached ? LabelOf(refs->target.Handle()) : 0;
+        refs->spot.parents.Size() > 1 && !client.replication.IsPlacementPartLost(IdOf(label));
+    received.part = received.needsPart ? refs->spot.parents[1].Handle() : ObjectHandle{};
+    received.spot.parent = received.attached ? LabelOf(refs->spot.parents[0].Handle()) : 0;
     received.spot.piece = PieceOf(received.part);
     return received;
 }
@@ -433,7 +435,7 @@ bool PlaceRig::UseFinalPlace(NetObjectId id) noexcept {
     const uint32 label = LabelOf(id);
     CHECK(!copies_[label - 1].final);
     const Refs* refs = client.Get<Refs>(id, 1);
-    if (refs == nullptr || (refs->count & WithFinal) == 0) {
+    if (refs == nullptr || (refs->spot.count & WithFinal) == 0) {
         return false;
     }
 

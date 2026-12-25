@@ -32,21 +32,21 @@ struct PlaceEvent {
 };
 
 // 서로 붙는 객체들을 World 없이 복제한다(Docs/Design/GameNetworking 6.31·6.32절). 부분 1이
-// 배치이고(ReplicatedReferences: target이 부모, members[0]이 부모의 부분, count가 값), 부분 2는
-// 붙을 수 있는 곳이자 다른 객체를 강하게 가리킬 수 있는 것이다. 이쪽의 부모와 값은 locals_에 있고
+// 배치이고(ReplicatedPlace::spot), 부분 2는 붙을 수 있는 곳이자 다른 객체를 강하게 가리킬 수 있는
+// 것이다. 이쪽의 부모와 값은 locals_에 있고
 // World처럼 고리를 허락하지 않는다.
 //
 // 적는 모양은 "finish:1 place:1 "이다. fail은 옮기지 못한 것, hold는 뗀 것, final은 끝낼 때의
 // 자리로 바꾼 것이다.
 //
 // 조각은 실행 중에 더한 component다(6.35절). 부분 둘을 더한다: ReplicatedLinks와, 그 자리를 담는
-// ReplicatedReferences다(target이 자기, members[0]이 부모의 루트, members[1]이 부모의 부분, count가
-// 값). 조각의 번호는 객체와 따로 1부터이고 spare.count로 받는 쪽에 간다. 적는 이름도 다르다:
-// start는 끝낸 것, move는 옮긴 것, stuck은 옮기지 못한 것, drop은 뗀 것, gone은 없앤 것이다.
+// ReplicatedPlace다(target이 자기다). 조각의 번호는 객체와 따로 1부터이고 spare.count로 받는 쪽에
+// 간다. 적는 이름도 다르다: start는 끝낸 것, move는 옮긴 것, stuck은 옮기지 못한 것, drop은 뗀 것,
+// gone은 없앤 것이다.
 class PlaceRig final : public PlacementAnswers {
 public:
     using Hook = Delegate<void(const PlaceEvent&)>;
-    using Refs = reflection_fixture::ReplicatedReferences;
+    using Refs = reflection_fixture::ReplicatedPlace;
     using Writer = reflection_fixture::ReplicatedWriter;
     using Links = reflection_fixture::ReplicatedLinks;
     using LinksChild = reflection_fixture::ReplicatedLinksChild;
@@ -209,6 +209,8 @@ private:
     // 붙을 수 있는 부분이다: 부분 2이거나 끝낸 조각이다.
     bool IsJoinable(ObjectHandle object) noexcept;
     int32 NumberIn(ObjectHandle object) noexcept;
+    // 이쪽 객체의 살아 있는 부분이다.
+    bool IsLivePart(uint32 label, ObjectHandle object) const noexcept;
     // 이쪽 객체의 부분이면 그 번호다. 아니면 0이다.
     uint32 PartIndexOf(uint32 label, ObjectHandle object) const noexcept;
     Received ReceivedOf(uint32 label) noexcept;

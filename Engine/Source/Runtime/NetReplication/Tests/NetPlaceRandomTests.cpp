@@ -53,16 +53,11 @@ public:
                 }
             }
 
-            rig_.client.host.spawnError = Chance(15) ? ErrorCode::Busy : ErrorCode::None;
+            // 한번 실패하면 이어진다. 그동안 온 새 객체가 한꺼번에 생겨 서로를 기다린다.
+            busySteps_ = busySteps_ != 0 ? busySteps_ - 1 : (Chance(10) ? 1 + Below(6) : 0);
+            rig_.client.host.spawnError = busySteps_ != 0 ? ErrorCode::Busy : ErrorCode::None;
             rig_.placeFails = Chance(10);
-            TestPacket packet;
-            rig_.Write(packet);
-            if (Chance(30)) {
-                ++seen_.lost;
-                rig_.Lose(packet);
-            } else {
-                Expect(rig_.Read(packet) == ErrorCode::None, "A good frame was rejected");
-            }
+            Send();
 
             if (interferes_) {
                 Interfere();
@@ -80,6 +75,7 @@ public:
     }
 
     bool Settle() noexcept {
+        Learn(0);
         rig_.client.host.spawnError = ErrorCode::None;
         rig_.placeFails = false;
         // 이쪽 게임이 옮긴 것은 다음에 받을 때 맞춰진다.
@@ -125,6 +121,45 @@ public:
     }
 
 private:
+    // 보낸 패킷이다. 받았는지를 서버는 나중에, 보낸 순서로 안다.
+    struct Flight {
+        TestPacket packet;
+        bool arrived = false;
+    };
+
+    static constexpr uint32 MaxFlights = 4;
+
+    // 앞의 것을 잃은 줄 모르는 동안 다음 것을 보낸다. 그래서 붙을 객체보다 붙는 값이 먼저 온다.
+    void Send() noexcept {
+        Flight& flight = flights_[(firstFlight_ + flightCount_++) % MaxFlights];
+        rig_.Write(flight.packet);
+        flight.arrived = !Chance(30);
+        if (flight.arrived && flight.packet.bytes != 0) {
+            Expect(ReadPacket(rig_.client, flight.packet.Body()) == ErrorCode::None,
+                   "A good frame was rejected");
+        }
+
+        seen_.lost += flight.arrived ? 0 : 1;
+        Learn(Below(MaxFlights));
+    }
+
+    // left개만 남기고 결과를 알린다.
+    void Learn(usize left) noexcept {
+        while (flightCount_ > left) {
+            const Flight& flight = flights_[firstFlight_];
+            if (flight.packet.bytes != 0) {
+                Resolve(rig_.server, rig_.connection, flight.packet, flight.arrived);
+            }
+
+            firstFlight_ = (firstFlight_ + 1) % MaxFlights;
+            --flightCount_;
+        }
+    }
+
+    uint32 Below(uint32 bound) noexcept {
+        return random_.NextUInt32Below(bound);
+    }
+
     bool Chance(uint32 percent) noexcept {
         return random_.NextUInt32Below(100) < percent;
     }
@@ -294,7 +329,11 @@ private:
         if (liveCount_ == 0 || (kind < 25 && liveCount_ < MaxLive)) {
             // 자리가 모자라면 이번에는 만들지 않는다.
             if (liveCount_ + rig_.server.replication.AwaitingReuse() < MaxSlots - 1) {
-                live_[liveCount_++] = rig_.Add(PickParent(0), ++lastValue_);
+                const uint32 made = rig_.Add(PickParent(0), ++lastValue_);
+                live_[liveCount_++] = made;
+                if (withPieces_ && Chance(60)) {
+                    rig_.MoveTo(made, PickSpot(PlaceNode{.label = made}));
+                }
             }
 
             return;
@@ -303,6 +342,11 @@ private:
         const usize index = random_.NextUInt32Below(static_cast<uint32>(liveCount_));
         const uint32 label = live_[index];
         if (kind < 80) {
+            if (withPieces_ && Chance(50)) {
+                rig_.MoveTo(label, PickSpot(PlaceNode{.label = label}));
+                return;
+            }
+
             const uint32 parent = PickParent(label);
             rig_.Move(label, parent, ++lastValue_, parent != 0 && Chance(30));
         } else if (kind < 90) {
@@ -383,6 +427,10 @@ private:
     int32 lastValue_ = 0;
     bool withPieces_ = false;
     bool interferes_ = false;
+    uint32 busySteps_ = 0;
+    Flight flights_[MaxFlights];
+    usize firstFlight_ = 0;
+    usize flightCount_ = 0;
     uint32 pieces_[MaxLivePieces]{};
     usize pieceCount_ = 0;
     bool healthy_ = true;

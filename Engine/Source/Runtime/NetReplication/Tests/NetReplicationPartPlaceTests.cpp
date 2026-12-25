@@ -118,7 +118,7 @@ TEST(NetPartPlace_PiecesStartFromTheTop) {
         CHECK(rig.Exchange() == ErrorCode::None);
         CHECK(rig.Traced(bottomFirst ? "finish:2 place:2 move:2 start:2 move:1 move:2 start:1 "
                                        "move:1 move:2 "
-                                     : "finish:2 place:2 move:1 start:1 move:1 move:2 start:2 "
+                                     : "finish:2 place:2 move:1 start:1 move:2 start:2 "
                                        "move:1 move:2 "));
         CHECK((rig.IsPiecePlaced(first) && rig.IsPiecePlaced(second) && rig.Apply() == 0));
     }
@@ -799,7 +799,7 @@ TEST(NetPartPlace_RefusedPartsDoNotWait) {
         PlaceRig rig(types);
         AddPlaced(rig, 2);
         rig.client.host.refusedType =
-            withoutPlace ? TypeIdOf<ReplicatedReferences>() : TypeIdOf<ReplicatedLinks>();
+            withoutPlace ? TypeIdOf<ReplicatedPlace>() : TypeIdOf<ReplicatedLinks>();
         LogCounter logs(types.allocator);
         const uint32 piece = rig.AddPiece(1, {.parent = 2, .value = 3});
         CHECK((rig.Exchange() == ErrorCode::None && rig.Apply() == 0));

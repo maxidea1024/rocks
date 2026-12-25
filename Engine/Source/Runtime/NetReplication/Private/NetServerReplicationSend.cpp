@@ -662,8 +662,9 @@ usize NetServerReplication::SendLargeRecords(uint32 connection, NetMessageSender
     if (target->waitingBytes != 0) {
         const uint32 waiting = target->waitingIndex;
         const uint64 bits = pending.bits[waiting / PendingWordBits];
+        // 메시지의 상한이 그 크기보다 줄었으면 자리가 나도 보낼 수 없다. 다시 써서 가린다.
         if (((bits >> (waiting % PendingWordBits)) & 1) != 0 &&
-            !HasRoom(*target, room, target->waitingBytes)) {
+            target->waitingBytes <= room.largest && !HasRoom(*target, room, target->waitingBytes)) {
             if (context.stats != nullptr) {
                 context.stats->Add(StatReplLargeWaiting);
             }

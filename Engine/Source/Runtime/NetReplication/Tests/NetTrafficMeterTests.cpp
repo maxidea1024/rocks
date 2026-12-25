@@ -332,7 +332,7 @@ TEST(NetTraffic_CountsRecordsOnTheWire) {
     ClientSide client(types);
     const uint32 connection = rig.Connect();
     RootRef<ReplicatedWriter> roots[40];
-    NetObjectId ids[40];
+    NetObjectId ids[41];
     for (usize index = 0; index < 40; ++index) {
         roots[index] = server.Make<ReplicatedWriter>();
         REQUIRE(server.Get(roots[index]).SetSpeed(static_cast<int32>(1000 + index)));
@@ -370,15 +370,18 @@ TEST(NetTraffic_CountsRecordsOnTheWire) {
     CHECK(!Has(rig.Describe(NetTrafficView::Fields), "ReplicatedWriter.rank\n"));
 
     // 한 패킷에 들지 않아 메시지로 간 것도 센다.
-    for (int32 mark = 0; mark < 900; ++mark) {
-        REQUIRE(server.Get(roots[1]).AddMark(mark * 2'000'003));
+    auto bag = server.Make<ReplicatedInventory>();
+    for (int32 value = 0; value < 900; ++value) {
+        REQUIRE(server.Get(bag).order.TryPushBack(value));
     }
 
+    ids[40] = rig.Register(bag.Handle());
     server.Pass();
-    (void)Deliver(server, client, connection);
-    CHECK(server.replication.Traffic(SchemaOf(types, TypeIdOf<ReplicatedWriter>())).large == 1);
+    (void)Deliver(server, client, connection, NetMaxBodyBytes); // 가장 큰 패킷에도 들지 않는다
+    const uint32 bags = SchemaOf(types, TypeIdOf<ReplicatedInventory>());
+    CHECK(server.replication.Traffic(bags).large == 1);
     rig.Close(types.table.Count());
-    CHECK(Has(rig.Describe(NetTrafficView::Fields), "ReplicatedWriter.marks\n"));
+    CHECK(Has(rig.Describe(NetTrafficView::Fields), "ReplicatedInventory.order\n"));
     CHECK(HasConverged(server, client, connection, ids));
 }
 

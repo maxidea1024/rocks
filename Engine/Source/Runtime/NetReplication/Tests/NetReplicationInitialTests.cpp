@@ -183,10 +183,10 @@ TEST(NetReplication_InitialOnlySwitchesDeliverTheirValue) {
 
 // 새 값을 담을 메모리가 없는 패스에는 바뀌지 않는다. 바꾸면 옛 값이 확인된 채 새 값이 가지 못한다.
 TEST(NetReplication_InitialOnlySwitchesWaitForTheValue) {
-    ReplicationTypes types;
     SystemAllocator system;
     rocks::test::NFailAllocator failing(system);
     ScopedNetAllocatorOverride scope(failing);
+    ReplicationTypes types; // 값을 담는 메모리는 schema를 만들 때의 것이다
     ServerSide server(types);
     ClientSide client(types);
     const uint32 connection = Connect(server);

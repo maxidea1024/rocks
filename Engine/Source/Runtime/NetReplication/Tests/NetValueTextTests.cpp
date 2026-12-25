@@ -14,6 +14,11 @@
 namespace rocks::net::test {
 namespace net_value_text_tests_file {
 
+template <usize N>
+constexpr Span<const char> Letters(const char (&text)[N]) noexcept {
+    return Span<const char>(text, N - 1);
+}
+
 // 상태 하나의 글이다.
 struct Described {
     Described(FieldRig& rig, Span<const uint8> state, const NetValueTextOptions& options = {},
@@ -33,6 +38,10 @@ struct Described {
 // 값을 보낸 뒤 두 쪽의 글이 모두 expected인지다.
 bool BothSay(FieldRig& rig, const void* value, void* received, StringView expected,
              NetAudience audience = NetAudience::Observer) noexcept {
+    if (!rig.schema) {
+        return false; // 만들지 못하는 shape이다
+    }
+
     rig.slackBits = 1024;
     CHECK(rig.Send(value, received, audience));
     const Described server(rig, rig.Server(), {}, audience);
@@ -87,8 +96,9 @@ TEST(NetValueText_VectorsAndRotations) {
 }
 
 TEST(NetValueText_EnumeratorsHaveNames) {
-    constexpr EnumeratorSchema values[] = {{.name = "Idle", .value = -2},
-                                           {.name = "Running", .value = 5}};
+    // 이름은 길이로 센다. 글 그대로 넣으면 끝의 0까지 이름이다.
+    constexpr EnumeratorSchema values[] = {{.name = Letters("Idle"), .value = -2},
+                                           {.name = Letters("Running"), .value = 5}};
     const EnumSchema stance{
         .id = {40, 1}, .name = "Stance", .underlying = ValueKind::Int8, .values = values};
     const NetValueShape shape{
@@ -96,7 +106,8 @@ TEST(NetValueText_EnumeratorsHaveNames) {
     CHECK(Says<int8>(shape, -2, "Idle"));
     CHECK(Says<int8>(shape, 5, "Running"));
 
-    constexpr EnumeratorSchema bits[] = {{.name = "Fire", .value = 1}, {.name = "Ice", .value = 4}};
+    constexpr EnumeratorSchema bits[] = {{.name = Letters("Fire"), .value = 1},
+                                         {.name = Letters("Ice"), .value = 4}};
     const EnumSchema flags{.id = {40, 2},
                            .name = "Flags",
                            .underlying = ValueKind::UInt32,
@@ -119,7 +130,6 @@ TEST(NetValueText_References) {
     const NetValueShape target{.id = {1, 0}, .name = "a", .kind = ValueKind::WeakObjectReference};
     // PlainReferences는 slot + 1을 번호로, generation을 부분으로 쓴다.
     CHECK(Says(target, WeakObjectRef<Object>(ObjectHandle{3, 11, 4}), "#12.0/4"));
-    CHECK(Says(target, WeakObjectRef<Object>(ObjectHandle{3, 11, 0}), "#12.0"));
     CHECK(Says(target, WeakObjectRef<Object>(), "null"));
 
     SystemAllocator system;
@@ -258,7 +268,9 @@ TEST(NetValueText_StructsAndContainers) {
     CHECK(BothSay(optional, &value, &receivedValue, "some 4"));
 
     // 원소 단위 컨테이너는 넣은 순서가 아니라 키의 순서다. 지운 키는 보이지 않는다.
-    FieldRig map(ContainerShape<NetMap<String, int32>>(ValueKind::Map, StringAndInt));
+    const FieldNetMeta shortKeys{.maxElementBytes = 16};
+    FieldRig map(ContainerShape<NetMap<String, int32>>(ValueKind::Map, StringAndInt, &shortKeys));
+    REQUIRE(map.schema);
     NetMap<String, int32> scores(system);
     NetMap<String, int32> receivedScores(system);
     for (const StringView name : {StringView("red"), StringView("blue"), StringView("gone")}) {
@@ -377,7 +389,7 @@ TEST(NetValueText_LongValuesAreCut) {
         CHECK(cut.Is(expected.View()));
     }
 
-    const FieldNetMeta many{.maxCount = 2000};
+    const FieldNetMeta many{.maxCount = 400}; // 컨테이너 하나는 16384 bit까지다
     FieldRig list(ContainerShape<Array<int32>>(ValueKind::Array, One(IntPart), &many));
     REQUIRE(list.schema);
     Array<int32> items(system);

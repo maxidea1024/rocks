@@ -330,7 +330,8 @@ TEST(NetPartPlace_BusyParentsAreWaitedFor) {
     rig.Lose(lost);
     rig.Settle();
     for (uint32 round = 0; round < 3; ++round) {
-        CHECK((rig.Apply(PlaceRig::LimitMs) == 2 && rig.Traced("")));
+        // 끝내며 보낸 마지막 값에 객체의 배치도 있다.
+        CHECK((rig.Apply(PlaceRig::LimitMs) == 2 && rig.Traced(round == 0 ? "place:1 " : "")));
     }
 
     rig.client.host.spawnError = ErrorCode::None;
@@ -360,7 +361,7 @@ TEST(NetPartPlace_OneBusyPieceKeepsTheObject) {
     rig.Lose(late);
     DestroyLostParent(rig, never, lost);
     for (uint32 round = 0; round < 3; ++round) {
-        CHECK((rig.Apply(PlaceRig::LimitMs) == 3 && rig.Traced("")));
+        CHECK((rig.Apply(PlaceRig::LimitMs) == 3 && rig.Traced(round == 0 ? "place:1 " : "")));
     }
 
     rig.client.host.spawnError = ErrorCode::None;

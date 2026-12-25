@@ -542,7 +542,7 @@ TEST(NetStateText_SchemasAreListedByName) {
     CHECK(server.Lines() == types.table.Count() + 1);
     CHECK(server.LineWith(" ReplicatedModel: ").EndsWith(" bits, 1 objects"));
     CHECK(server.LineWith(" ReplicatedWriter: ").EndsWith(" bits, 0 objects"));
-    CHECK(server.Line(types.table.Count()).StartsWith("8 classes, "));
+    CHECK(server.Line(types.table.Count()).StartsWith("9 classes, "));
     for (usize line = 1; line < types.table.Count(); ++line) {
         // 앞은 해시 여덟 자와 빈칸이다.
         const StringView above = server.Line(line - 1);

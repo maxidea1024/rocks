@@ -189,7 +189,7 @@ TEST(NetApply_FailedPartsDoNotDelayOtherParts) {
     CHECK(rig.client.stats.Total(StatReplApplyRetry) == 0);
 }
 
-// 다른 객체의 코드가 아직 끝내지 않은 새 객체를 없앴다. 시작시키지 않고, 실패로도 치지 않는다.
+// 다른 객체의 코드가 아직 끝내지 않은 새 객체를 없앴다. host가 가리고, 실패로 치지 않는다.
 TEST(NetApply_ObjectsEndedByOthersAreNotStarted) {
     ReplicationTypes types;
     for (const bool waits : {false, true}) {
@@ -210,10 +210,11 @@ TEST(NetApply_ObjectsEndedByOthersAreNotStarted) {
             }
         });
         CHECK(rig.Exchange() == ErrorCode::None);
-        CHECK(rig.Traced("spawn:1 spawn:2 finish:1 *On.power:1 "));
+        CHECK(rig.Traced(waits ? "spawn:1 spawn:2 finish:1 *On.power:1 "
+                               : "spawn:1 spawn:2 finish:1 finish:2 *On.power:1 "));
         rig.client.host.subobjectError = ErrorCode::None;
         CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
-        CHECK((rig.Traced("") && logs.errors == 0 && logs.warnings == 0));
+        CHECK((rig.Traced(waits ? "finish:2 " : "") && logs.errors == 0 && logs.warnings == 0));
         CHECK(rig.client.stats.Total(StatReplFinishFailed) == 0);
         rig.server.replication.Unregister(second);
         CHECK(rig.Exchange() == ErrorCode::None);
