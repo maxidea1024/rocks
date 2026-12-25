@@ -2,6 +2,7 @@
 
 #include "EditorViewportLog.h"
 #include "PreviewLightArrow.h"
+#include "PreviewPostProcess.h"
 #include "ViewportTextBox.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -10,6 +11,7 @@
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
+#include <EditorViewport/AssetPreviewSettings.h>
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorViewportCommandIds.h>
 #include <EditorViewport/EditorViewportCommands.h>
@@ -44,9 +46,8 @@ constexpr TextLiteral PreviewPreparingHint =
 constexpr Vec2 PreviewNoticeMinimum{0.0f, 24.0f};
 constexpr float PreviewNoticeMargin = 8.0f;
 
-// Show 메뉴에서 Grid 뒤에 서는 미리보기 토글이다.
-constexpr Guid PreviewShowCommands[] = {EditorViewportToggleFloorCommand,
-                                        EditorViewportToggleEnvironmentCommand};
+// 프로필을 넘길 수 있는 가장 작은 프로필 수다.
+constexpr usize MinimumProfilesToStep = 2;
 
 // 자식 자리의 평행 이동이다.
 constexpr ui::AffineTransform2D PreviewOffset(float x, float y) noexcept {
@@ -126,10 +127,7 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
         built = BuildCommands();
     }
 
-    toolbarTarget_ = {.view = view_.Get(),
-                      .commands = commands_.Get(),
-                      .shaper = shaper_,
-                      .showCommands = Span<const Guid>(PreviewShowCommands)};
+    toolbarTarget_ = {.view = view_.Get(), .commands = commands_.Get(), .shaper = shaper_};
     if (built) {
         built = TryAddChild(view_);
     }
@@ -342,33 +340,7 @@ Result<void> EditorPreviewViewport::BuildCommands() noexcept {
     }
 
     if (mapped) {
-        mapped =
-            list.Value()->Map(EditorViewportToggleFloorCommand,
-                              {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
-                                   self->scene_->SetFloorVisible(!self->scene_->IsFloorVisible());
-                                   self->StoreRig();
-                                   self->view_->RequestRedraw();
-                               }),
-                               .canExecute = Delegate<bool()>::CreateLambda(
-                                   [self]() noexcept { return self->scene_ != nullptr; }),
-                               .isChecked = Delegate<bool()>::CreateLambda([self]() noexcept {
-                                   return self->scene_ != nullptr && self->scene_->IsFloorVisible();
-                               })});
-    }
-
-    if (mapped) {
-        mapped = list.Value()->Map(
-            EditorViewportToggleEnvironmentCommand,
-            {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
-                 self->scene_->SetEnvironmentVisible(!self->scene_->IsEnvironmentVisible());
-                 self->StoreRig();
-                 self->view_->RequestRedraw();
-             }),
-             .canExecute = Delegate<bool()>::CreateLambda(
-                 [self]() noexcept { return self->scene_ != nullptr; }),
-             .isChecked = Delegate<bool()>::CreateLambda([self]() noexcept {
-                 return self->scene_ != nullptr && self->scene_->IsEnvironmentVisible();
-             })});
+        mapped = MapSceneCommands(*list.Value());
     }
 
     if (!mapped) {
@@ -377,6 +349,109 @@ Result<void> EditorPreviewViewport::BuildCommands() noexcept {
 
     commands_ = Move(list.Value());
     return Result<void>::Success();
+}
+
+Result<void> EditorPreviewViewport::MapSceneCommands(ui::CommandList& list) noexcept {
+    EditorPreviewViewport* self = this;
+    // 장면의 상태 하나를 뒤집어 프로필에 저장하는 명령이다. isOn과 set은 장면을 받는다.
+    const auto mapToggle = [self, &list](Guid command, auto isOn, auto set) noexcept {
+        return list.Map(command,
+                        {.execute = Delegate<void()>::CreateLambda([self, isOn, set]() noexcept {
+                             set(*self->scene_, !isOn(*self->scene_));
+                             self->StoreRig(self->scene_->RigToStore());
+                             self->view_->RequestRedraw();
+                         }),
+                         .canExecute = Delegate<bool()>::CreateLambda(
+                             [self]() noexcept { return self->scene_ != nullptr; }),
+                         .isChecked = Delegate<bool()>::CreateLambda([self, isOn]() noexcept {
+                             return self->scene_ != nullptr && isOn(*self->scene_);
+                         })});
+    };
+    Result<void> mapped = mapToggle(
+        EditorViewportToggleFloorCommand,
+        [](const EditorPreviewScene& scene) noexcept { return scene.IsFloorVisible(); },
+        [](EditorPreviewScene& scene, bool on) noexcept { scene.SetFloorVisible(on); });
+    if (mapped) {
+        mapped = mapToggle(
+            EditorViewportToggleEnvironmentCommand,
+            [](const EditorPreviewScene& scene) noexcept { return scene.IsEnvironmentVisible(); },
+            [](EditorPreviewScene& scene, bool on) noexcept { scene.SetEnvironmentVisible(on); });
+    }
+
+    if (mapped) {
+        mapped = mapToggle(
+            EditorViewportTogglePostProcessingCommand,
+            [](const EditorPreviewScene& scene) noexcept {
+                return scene.IsPostProcessingEnabled();
+            },
+            [](EditorPreviewScene& scene, bool on) noexcept {
+                if (auto set = scene.SetPostProcessingEnabled(on); !set) {
+                    Log::Warning(LogEditorViewport,
+                                 "The preview post processing could not be changed ({Error})",
+                                 ErrorCodeName(set.Error()));
+                }
+            });
+    }
+
+    const auto mapStep = [self, &list](Guid command, int32 step) noexcept {
+        return list.Map(command, {.execute = Delegate<void()>::CreateLambda(
+                                      [self, step]() noexcept { self->StepProfile(step); }),
+                                  .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+                                      return self->CanSelectProfile() &&
+                                             self->ProfileSettings()->profiles.Size() >=
+                                                 MinimumProfilesToStep;
+                                  })});
+    };
+    if (mapped) {
+        mapped = mapStep(EditorViewportNextProfileCommand, 1);
+    }
+
+    return mapped ? mapStep(EditorViewportPreviousProfileCommand, -1) : Move(mapped);
+}
+
+void EditorPreviewViewport::SetOpenSettings(Delegate<void()>&& open) noexcept {
+    openSettings_ = Move(open);
+}
+
+void EditorPreviewViewport::OpenSettings() noexcept {
+    if (openSettings_.IsBound()) {
+        openSettings_.Execute();
+    }
+}
+
+const AssetPreviewSettings* EditorPreviewViewport::ProfileSettings() const noexcept {
+    return scene_ != nullptr ? FindPreviewSettings(scene_->Settings()) : nullptr;
+}
+
+bool EditorPreviewViewport::CanSelectProfile() const noexcept {
+    return args_.profiles != nullptr && ProfileSettings() != nullptr;
+}
+
+void EditorPreviewViewport::SelectProfile(usize index) noexcept {
+    if (!CanSelectProfile()) {
+        return;
+    }
+
+    // 끌던 조명은 지금 프로필의 것이다.
+    EndRigDrag();
+    if (auto selected = args_.profiles->SelectPreviewProfile(*scene_->Settings(), index);
+        !selected) {
+        Log::Warning(LogEditorViewport, "The preview profile could not be selected ({Error})",
+                     ErrorCodeName(selected.Error()));
+    }
+
+    view_->RequestRedraw();
+}
+
+void EditorPreviewViewport::StepProfile(int32 step) noexcept {
+    const AssetPreviewSettings* settings = ProfileSettings();
+    if (settings == nullptr || settings->profiles.IsEmpty()) {
+        return;
+    }
+
+    const int32 count = static_cast<int32>(settings->profiles.Size());
+    const int32 next = static_cast<int32>(SelectedPreviewProfileIndex(*settings)) + step;
+    SelectProfile(static_cast<usize>((next % count + count) % count));
 }
 
 void EditorPreviewViewport::BuildToolBar() noexcept {
@@ -552,9 +627,29 @@ bool EditorPreviewViewport::FillSceneView(render::ViewDesc& view, render::ViewId
         }
     }
 
+    if (shownSettings_ != scene_->SettingsRevision()) {
+        // 프로필 메뉴의 설명이 프로필 이름을 보인다.
+        shownSettings_ = scene_->SettingsRevision();
+        RefreshToolBar();
+        view_->RequestRedraw();
+    }
+
+    if (scene_->IsLightingRotating()) {
+        // Realtime이 꺼져도 도는 조명은 보인다.
+        view_->RequestRedraw();
+    }
+
     // 편집 view라야 격자(DrawSceneViewElements)를 받는다. 광원 아이콘은 편집 World에만 생기므로
     // 미리보기에는 보이지 않는다.
-    return view_->FillView(view, id, true);
+    if (!view_->FillView(view, id, true)) {
+        return false;
+    }
+
+    if (!scene_->IsPostProcessingEnabled()) {
+        TurnOffPreviewPostProcessing(view);
+    }
+
+    return true;
 }
 
 void EditorPreviewViewport::OnSceneViewDrawn() noexcept {
@@ -639,6 +734,7 @@ bool EditorPreviewViewport::OnLeftDown(const EditorViewportPointer& pointer) noe
     drag_ = skyKeyDown_ ? RigDrag::Sky : RigDrag::Light;
     dragTurned_ = false;
     dragPixel_ = pointer.pixel;
+    scene_->SetLightingRotationPaused(true);
     view_->RequestRedraw();
     return true;
 }
@@ -684,20 +780,24 @@ void EditorPreviewViewport::EndRigDrag() noexcept {
 
     drag_ = RigDrag::None;
     if (dragTurned_) {
-        StoreRig();
+        StoreRig(scene_->Rig());
+    }
+
+    if (scene_ != nullptr) {
+        scene_->SetLightingRotationPaused(false);
     }
 
     // 화살표를 지운다.
     view_->RequestRedraw();
 }
 
-void EditorPreviewViewport::StoreRig() noexcept {
+void EditorPreviewViewport::StoreRig(const PreviewRigState& rig) noexcept {
     config::ConfigContext* settings = scene_ != nullptr ? scene_->Settings() : nullptr;
     if (args_.profiles == nullptr || settings == nullptr) {
         return;
     }
 
-    if (auto stored = args_.profiles->StorePreviewRig(*settings, scene_->Rig()); !stored) {
+    if (auto stored = args_.profiles->StorePreviewRig(*settings, rig); !stored) {
         Log::Warning(LogEditorViewport,
                      "The preview lighting could not be saved in the profile ({Error})",
                      ErrorCodeName(stored.Error()));

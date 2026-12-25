@@ -167,11 +167,13 @@ ShaderBall 도형은 직접 만든 메시가 있어야 하므로 AP5 뒤로 둔�
    - 프로필 이름이 비면 탭의 콤보처럼 "Profile {번호}"다. 목록이 비면 프로필 묶음을 보이지 않는다.
    - "Preview Scene Settings..."는 편집기가 탭 여는 함수를 준 때만 보인다(`EditorPreviewViewport::SetOpenSettings`).
    - 고른 프로필은 열린 모든 미리보기에 적용된다(MeshEditor 13.10절 5와 같다).
+   - 프로필 줄의 설명은 UE처럼 앞·다음 프로필의 단축키도 알린다. 키를 지웠으면 첫 문장만 보인다.
+   - 탭은 `PreviewSceneTab`이 만든다. 메시와 머티리얼 편집기가 함께 쓴다(MeshEditor 13.7절, MaterialEditor 12.5a절).
 2. **키.** 명령 셋 `EditorViewport`에 `TogglePostProcessing`(P), `NextProfile`(Alt+Shift+↓), `PreviousProfile`(Alt+Shift+↑)을 더한다. 끝에서 다음으로 가면 처음이다. 프로필이 둘보다 적으면 꺼진다.
 3. **프로필 필드 셋.** 저장·탭·`SetRig`가 함께 안다.
    - `rotateLighting`("Rotate Sky and Directional Lighting", 기본 끔)과 `rotationSpeed`("Rotation Speed", 도/초, 기본 2).
    - `postProcessing`("Post Processing", 기본 켬).
-4. **조명 돌리기.** 장면이 프레임마다 지난 시간만큼 하늘과 빛의 yaw를 같은 각으로 돌린다. UE는 프로필 값을 계속 고친다. Rocks는 장면에만 적용하고 저장하지 않는다. 저장하면 프레임마다 설정 파일이 바뀐다. 끄면 그 자리에 멈추고, 프로필을 다시 적용하면 저장된 각으로 돌아간다. K·L로 끌면 끄는 동안 멈춘다. 놓으면 지금 각을 저장하고 이어서 돈다.
+4. **조명 돌리기.** 장면이 프레임마다 지난 시간만큼 하늘과 빛의 yaw를 같은 각으로 돌린다. UE는 프로필 값을 계속 고친다. Rocks는 장면에만 적용하고 저장하지 않는다. 저장하면 프레임마다 설정 파일이 바뀐다. 끄면 그 자리에 멈춘다. 돈 뒤에 프로필의 다른 값을 고쳐도 지금 각을 잇는다. 하늘이나 빛의 각을 고치거나 다른 프로필을 고르면 저장된 각에서 시작한다. K·L로 끌면 끄는 동안 멈춘다. 놓으면 지금 각을 저장하고 이어서 돈다. 배경·바닥·후처리를 켜고 끄는 저장에는 돈 각이 들어가지 않는다.
    - 도는 동안은 Realtime이 꺼진 viewport도 다시 그린다(`RequestRedraw`). 사용자가 고른 Realtime 값은 바꾸지 않는다.
 5. **후처리 끄기.** view의 렌즈 플레어, 색 보정, 피사계 심도, 모션 블러, 비네트, 필름 그레인, 색 수차를 끄고, 장면 후처리의 블룸과 SSAO 세기를 0으로 둔다. 노출과 톤매핑, 안티에일리어싱은 남긴다. 안티에일리어싱을 끄면 가장자리가 거칠어져 견주기가 어렵다.
 6. **저장.** 메뉴와 키로 바꾼 값은 `PreviewRigState`에 후처리를 더해 `StorePreviewRig`로 저장한다. 프로필 고르기는 `EditorViewportModuleApi::SelectPreviewProfile(settings, index)`다. 다음과 앞은 viewport가 번호를 정해 부른다. 탭의 고르기와 같은 기록이다.

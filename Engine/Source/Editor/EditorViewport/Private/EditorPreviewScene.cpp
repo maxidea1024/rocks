@@ -43,12 +43,8 @@ constexpr float PreviewVignette = 0.161468f;
 constexpr float PreviewOcclusionIntensity = 1.0f;
 constexpr float PreviewOcclusionRadius = 73.478f;
 
-PostProcessSettings PreviewPostProcess(float exposureCompensation) noexcept {
+PostProcessSettings PreviewPostProcess(float exposureCompensation, bool enabled) noexcept {
     PostProcessSettings settings;
-    settings.overrideWhiteTemp = true;
-    settings.whiteTemp = PreviewWhiteTemperature;
-    settings.overrideColorOffset = true;
-    settings.colorOffset = Vec4d(PreviewColorOffset, PreviewColorOffset, PreviewColorOffset, 0.0);
     settings.overrideAutoExposureMethod = true;
     settings.autoExposureMethod = AutoExposureMethod::Histogram;
     settings.overrideAutoExposureMinBrightness = true;
@@ -57,6 +53,19 @@ PostProcessSettings PreviewPostProcess(float exposureCompensation) noexcept {
     settings.autoExposureMaxBrightness = PreviewExposureEv100;
     settings.overrideAutoExposureBias = true;
     settings.autoExposureBias = exposureCompensation;
+    if (!enabled) {
+        // 색 보정과 렌즈 효과는 view가 끈다(EditorPreviewViewport::FillSceneView).
+        settings.overrideBloomIntensity = true;
+        settings.bloomIntensity = 0.0f;
+        settings.overrideAmbientOcclusionIntensity = true;
+        settings.ambientOcclusionIntensity = 0.0f;
+        return settings;
+    }
+
+    settings.overrideWhiteTemp = true;
+    settings.whiteTemp = PreviewWhiteTemperature;
+    settings.overrideColorOffset = true;
+    settings.colorOffset = Vec4d(PreviewColorOffset, PreviewColorOffset, PreviewColorOffset, 0.0);
     settings.overrideVignetteIntensity = true;
     settings.vignetteIntensity = PreviewVignette;
     settings.overrideAmbientOcclusionIntensity = true;
@@ -258,29 +267,51 @@ Result<void> EditorPreviewScene::ApplyProfile(const AssetPreviewProfile& profile
         });
     }
 
-    if (set) {
-        set = SetLightDirection(static_cast<double>(profile.directionalLightPitch),
-                                static_cast<double>(profile.directionalLightYaw));
+    const PreviewRigState rig = PreviewRigOf(profile);
+    const bool keepsAngles = hasTurned_ && rig.lightPitch == appliedRig_.lightPitch &&
+                             rig.lightYaw == appliedRig_.lightYaw &&
+                             rig.skyRotation == appliedRig_.skyRotation;
+    if (set && !keepsAngles) {
+        set = SetLightDirection(rig.lightPitch, rig.lightYaw);
+        if (set) {
+            set = SetSkyRotation(rig.skyRotation);
+        }
+
+        hasTurned_ = false;
     }
 
     if (set) {
-        set = SetSkyRotation(static_cast<double>(profile.skyRotation));
+        exposureCompensation_ = profile.exposureCompensation;
+        postProcessing_ = profile.postProcessing;
+        set = ApplyPostProcess();
+    }
+
+    if (set && !math::IsFinite(profile.rotationSpeed)) {
+        set = Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     if (set) {
-        const PostProcessSettings settings = PreviewPostProcess(profile.exposureCompensation);
-        set = world_->With<PostProcessComponent>(
-            postProcess_, [&settings](PostProcessComponent& volume) noexcept {
-                return volume.SetSettings(settings);
-            });
-    }
-
-    if (set) {
+        appliedRig_ = rig;
+        rotatesLighting_ = profile.rotateLighting;
+        rotationSpeed_ = static_cast<double>(profile.rotationSpeed);
         SetEnvironmentVisible(profile.showEnvironment);
         SetFloorVisible(profile.showFloor);
     }
 
     return set;
+}
+
+Result<void> EditorPreviewScene::ApplyPostProcess() noexcept {
+    const PostProcessSettings settings = PreviewPostProcess(exposureCompensation_, postProcessing_);
+    return world_->With<PostProcessComponent>(postProcess_,
+                                              [&settings](PostProcessComponent& volume) noexcept {
+                                                  return volume.SetSettings(settings);
+                                              });
+}
+
+Result<void> EditorPreviewScene::SetPostProcessingEnabled(bool enabled) noexcept {
+    postProcessing_ = enabled;
+    return ApplyPostProcess();
 }
 
 Result<void> EditorPreviewScene::FollowSettings(config::ConfigContext& settings) noexcept {
@@ -300,6 +331,15 @@ Result<void> EditorPreviewScene::FollowSettings(config::ConfigContext& settings)
 }
 
 Result<void> EditorPreviewScene::ApplySettings() noexcept {
+    ++settingsRevision_;
+    const AssetPreviewSettings* settings = FindPreviewSettings(settings_);
+    const usize selected = settings != nullptr ? SelectedPreviewProfileIndex(*settings) : 0;
+    if (selected != appliedProfile_) {
+        // 다른 프로필은 저장된 각에서 시작한다.
+        appliedProfile_ = selected;
+        hasTurned_ = false;
+    }
+
     const AssetPreviewProfile fallback(allocator_);
     const AssetPreviewProfile* profile = ConfiguredPreviewProfile(settings_);
     return ApplyProfile(profile != nullptr ? *profile : fallback);
@@ -423,8 +463,27 @@ Result<void> EditorPreviewScene::PlaceFloor(double top, double diameter) noexcep
         });
 }
 
+Result<void> EditorPreviewScene::RotateLighting(double seconds) noexcept {
+    // 하늘의 각은 World에서 반대로 도므로 빛의 yaw를 빼야 함께 돈다(SetSkyRotation).
+    const double turned = rotationSpeed_ * seconds;
+    hasTurned_ = true;
+    if (auto sky = SetSkyRotation(skyRotation_ + turned); !sky) {
+        return sky;
+    }
+
+    return SetLightDirection(lightPitch_, lightYaw_ - turned);
+}
+
 void EditorPreviewScene::UpdateFrame(double seconds) noexcept {
-    auto updated = world_->UpdateEditorFrame(seconds);
+    Result<void> updated = IsLightingRotating() ? RotateLighting(seconds) : Result<void>::Success();
+    if (updated) {
+        updated = world_->UpdateEditorFrame(seconds);
+    }
+
+    NoteFrameError(updated);
+}
+
+void EditorPreviewScene::NoteFrameError(const Result<void>& updated) noexcept {
     const ErrorCode error = updated ? ErrorCode::None : updated.Error();
     if (error != ErrorCode::None && error != reportedFrameError_) {
         Log::Error(LogEditorViewport,

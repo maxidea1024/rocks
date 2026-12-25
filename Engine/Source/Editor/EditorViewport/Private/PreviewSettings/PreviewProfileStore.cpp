@@ -59,4 +59,21 @@ Result<void> PreviewProfileStore::StoreRig(config::ConfigContext& settings,
                : Result<void>::Failure(ErrorCode::IoError);
 }
 
+Result<void> PreviewProfileStore::Select(config::ConfigContext& settings, usize index) noexcept {
+    auto editing = Open(settings);
+    if (!editing) {
+        return Result<void>::Failure(editing.Error());
+    }
+
+    if (auto selected = PreviewProfileEdits(allocator_, *editing.Value()).Select(index);
+        !selected) {
+        return selected;
+    }
+
+    const AssetPreviewSettings* saved = FindPreviewSettings(&settings);
+    return saved != nullptr && SelectedPreviewProfileIndex(*saved) == index
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::IoError);
+}
+
 } // namespace rocks::editor

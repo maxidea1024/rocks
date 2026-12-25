@@ -1,4 +1,5 @@
 #include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
+#include "../Private/PreviewPostProcess.h"
 #include "PreviewTestHost.h"
 
 #include <Base/InitializerList.h>
@@ -329,6 +330,101 @@ TEST(EditorPreviewScene_SkyAndLightAngles) {
     CHECK(Near(scene.SkyRotation(), 90.0));
 }
 
+// 프로필이 켜면 프레임마다 지난 시간만큼 하늘과 빛이 함께 돈다. 멈춤, 끄기, 다른 값만 바꾼 프로필은
+// 지금 각을 지키고, 저장할 상태에는 돈 각이 들어가지 않는다.
+TEST(EditorPreviewScene_RotatesLighting) {
+    PreviewHost host;
+    REQUIRE(host.registered);
+    AssetPreviewProfile profile(host.allocator);
+    profile.skyRotation = 350.0f;
+    profile.directionalLightYaw = 0.0f;
+    profile.rotationSpeed = 40.0f;
+    auto made = EditorPreviewScene::Create(host.allocator, host, "Preview", profile);
+    REQUIRE(made);
+    EditorPreviewScene& scene = *made.Value();
+    CHECK(!scene.IsLightingRotating());
+    scene.UpdateFrame(0.5);
+    CHECK(Near(scene.SkyRotation(), 350.0) && Near(scene.LightYaw(), 0.0));
+
+    profile.rotateLighting = true;
+    REQUIRE(scene.ApplyProfile(profile));
+    CHECK(scene.IsLightingRotating());
+    scene.UpdateFrame(0.5);
+    // 하늘의 각은 World에서 반대로 돌므로 빛의 yaw는 줄어든다.
+    CHECK(Near(scene.SkyRotation(), 10.0) && Near(scene.LightYaw(), -20.0));
+    CHECK(scene.LightPitch() == static_cast<double>(profile.directionalLightPitch));
+    CHECK(scene.RigToStore().skyRotation == 350.0 && scene.RigToStore().lightYaw == 0.0);
+
+    // 다른 값을 고친 프로필은 도는 각을 잇는다.
+    profile.directionalLightIntensity = 5.0f;
+    REQUIRE(scene.ApplyProfile(profile));
+    CHECK(Near(scene.SkyRotation(), 10.0) && Near(scene.LightYaw(), -20.0));
+
+    scene.SetLightingRotationPaused(true);
+    CHECK(!scene.IsLightingRotating());
+    scene.UpdateFrame(0.5);
+    CHECK(Near(scene.SkyRotation(), 10.0));
+    scene.SetLightingRotationPaused(false);
+
+    // 끄면 그 자리에 멈춘다.
+    profile.rotateLighting = false;
+    REQUIRE(scene.ApplyProfile(profile));
+    scene.UpdateFrame(0.5);
+    CHECK(Near(scene.SkyRotation(), 10.0) && Near(scene.LightYaw(), -20.0));
+
+    // 각을 고치면 저장된 각이다.
+    profile.skyRotation = 100.0f;
+    REQUIRE(scene.ApplyProfile(profile));
+    CHECK(Near(scene.SkyRotation(), 100.0) && Near(scene.LightYaw(), 0.0));
+    CHECK(scene.RigToStore().skyRotation == 100.0);
+
+    profile.rotateLighting = true;
+    profile.rotationSpeed = 0.0f;
+    REQUIRE(scene.ApplyProfile(profile));
+    CHECK(!scene.IsLightingRotating());
+    profile.rotationSpeed = platform::PlatformMath::QuietNaN<float>();
+    CHECK(scene.ApplyProfile(profile).Error() == ErrorCode::InvalidArgument);
+}
+
+// 후처리를 꺼도 노출은 그대로다. 장면은 bloom과 SSAO를, view는 나머지를 끈다.
+TEST(EditorPreviewScene_PostProcessing) {
+    PreviewHost host;
+    REQUIRE(host.registered);
+    AssetPreviewProfile profile(host.allocator);
+    auto made = EditorPreviewScene::Create(host.allocator, host, "Preview", profile);
+    REQUIRE(made);
+    EditorPreviewScene& scene = *made.Value();
+    const auto settings = [&scene]() noexcept {
+        auto read = scene.GetWorld().With<PostProcessComponent>(
+            scene.PostProcess(),
+            [](PostProcessComponent& volume) noexcept { return volume.Settings(); });
+        CHECK(read);
+        return read ? read.Value() : PostProcessSettings{};
+    };
+    CHECK(scene.IsPostProcessingEnabled() && scene.Rig().postProcessing);
+    const PostProcessSettings on = settings();
+    REQUIRE(scene.SetPostProcessingEnabled(false));
+    CHECK(!scene.IsPostProcessingEnabled() && !scene.Rig().postProcessing);
+    const PostProcessSettings off = settings();
+    CHECK(off.overrideBloomIntensity && off.bloomIntensity == 0.0f);
+    CHECK(off.overrideAmbientOcclusionIntensity && off.ambientOcclusionIntensity == 0.0f);
+    CHECK(!off.overrideWhiteTemp && !off.overrideColorOffset && !off.overrideVignetteIntensity);
+    CHECK(off.autoExposureBias == on.autoExposureBias &&
+          off.autoExposureMaxBrightness == on.autoExposureMaxBrightness);
+
+    // 프로필이 다시 켠다.
+    REQUIRE(scene.ApplyProfile(profile));
+    CHECK(scene.IsPostProcessingEnabled() && settings().overrideWhiteTemp);
+
+    render::ViewDesc view;
+    view.lensFlares = view.colorGrading = view.depthOfField = view.motionBlur = true;
+    view.vignette = view.filmGrain = view.sceneColorFringe = true;
+    editor::TurnOffPreviewPostProcessing(view);
+    CHECK(!view.lensFlares && !view.colorGrading && !view.depthOfField && !view.motionBlur);
+    CHECK(!view.vignette && !view.filmGrain && !view.sceneColorFringe);
+    CHECK(view.eyeAdaptation);
+}
+
 TEST(EditorPreviewScene_FloorFitsTarget) {
     PreviewHost host;
     REQUIRE(host.registered);
@@ -511,6 +607,12 @@ TEST(EditorPreviewViewport_FloorAndEnvironmentCommands) {
     CHECK(!commands->IsChecked(editor::EditorViewportToggleFloorCommand));
     CHECK(commands->Execute(editor::EditorViewportToggleEnvironmentCommand));
     CHECK(!bench.scene->IsEnvironmentVisible());
+    CHECK(commands->IsChecked(editor::EditorViewportTogglePostProcessingCommand));
+    CHECK(commands->Execute(editor::EditorViewportTogglePostProcessingCommand));
+    CHECK(!bench.scene->IsPostProcessingEnabled());
+    // 설정을 따라가지 않으면 넘길 프로필이 없다.
+    CHECK(!commands->IsEnabled(editor::EditorViewportNextProfileCommand));
+    CHECK(!commands->IsEnabled(editor::EditorViewportPreviousProfileCommand));
     // 격자는 꺼진 채 시작한다(바닥이 격자다).
     CHECK(!commands->IsChecked(editor::EditorViewportToggleGridCommand));
 }

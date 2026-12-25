@@ -10,6 +10,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorViewport/EditorPreviewScene.h>
@@ -34,6 +35,8 @@ constexpr StringView MaterialPreviewCubeCaptureName = "MaterialPreviewCube.ppm";
 constexpr StringView MaterialPreviewShaderBallCaptureName = "MaterialShaderBall.ppm";
 constexpr StringView MaterialPreviewSlotsCaptureName = "MaterialSlots.ppm";
 constexpr StringView MaterialPreviewArrowCaptureName = "MaterialLightArrow.ppm";
+constexpr StringView MaterialPreviewMenuCaptureName = "MaterialPreviewSceneMenu.ppm";
+constexpr StringView MaterialPreviewNoPostCaptureName = "MaterialPreviewNoPost.ppm";
 constexpr StringView MaterialPreviewSkeletalCaptureName = "MaterialSkeletalMesh.ppm";
 // self-test가 메시·머티리얼 준비를 기다리는 상한(초)이다(실패 판정만 — 준비 신호로 끝난다).
 constexpr double MaterialPreviewReadySeconds = 300.0;
@@ -41,8 +44,8 @@ constexpr double MaterialPreviewReadySeconds = 300.0;
 // 윤곽·명암이 다른 넓이보다 작고 툴바 아이콘보다 크다).
 constexpr float MaterialPreviewMinimumChange = 0.003f;
 
-// 도형 콤보를 찾는다. 콤보는 지금 도형의 아이콘을 보인다.
-ui::ToolBarComboButton* FindShapeCombo(ui::Element& root, const ui::VectorImageKey& icon) noexcept {
+// 아이콘이 icon인 툴바 콤보를 찾는다(도형 콤보는 지금 도형의 아이콘을 보인다).
+ui::ToolBarComboButton* FindIconCombo(ui::Element& root, const ui::VectorImageKey& icon) noexcept {
     if (auto* combo = ui::ElementCast<ui::ToolBarComboButton>(&root);
         combo != nullptr && combo->Block() != nullptr && combo->Block()->icon == icon) {
         return combo;
@@ -50,7 +53,7 @@ ui::ToolBarComboButton* FindShapeCombo(ui::Element& root, const ui::VectorImageK
 
     for (usize index = 0; index < root.ChildCount(); ++index) {
         ui::Element* child = root.ChildAt(index);
-        ui::ToolBarComboButton* found = child != nullptr ? FindShapeCombo(*child, icon) : nullptr;
+        ui::ToolBarComboButton* found = child != nullptr ? FindIconCombo(*child, icon) : nullptr;
         if (found != nullptr) {
             return found;
         }
@@ -81,8 +84,7 @@ ui::MenuRow* LastSubMenuRow(ui::Element& root) noexcept {
 // 슬롯 하위 메뉴까지 열어 그 화면을 남긴다.
 bool CaptureSlotMenu(ui::Element& viewport, MaterialPreviewShape shape,
                      const PanelSelfCheckContext& context) noexcept {
-    ui::ToolBarComboButton* combo =
-        FindShapeCombo(viewport, MaterialPreviewShapeInfoOf(shape).icon);
+    ui::ToolBarComboButton* combo = FindIconCombo(viewport, MaterialPreviewShapeInfoOf(shape).icon);
     if (combo == nullptr || !combo->Open() || !context.drawFrames.Execute() ||
         combo->MenuContent() == nullptr) {
         return false;
@@ -91,6 +93,19 @@ bool CaptureSlotMenu(ui::Element& viewport, MaterialPreviewShape shape,
     ui::MenuRow* slots = LastSubMenuRow(*combo->MenuContent());
     const bool shown = slots != nullptr && slots->Open() && context.drawFrames.Execute() &&
                        slots->IsOpen() && context.capture.Execute(MaterialPreviewSlotsCaptureName);
+    combo->Close();
+    return shown;
+}
+
+// 툴바의 프로필 메뉴를 펼쳐 캡처한다.
+bool CaptureSceneMenu(ui::Element& viewport, const PanelSelfCheckContext& context) noexcept {
+    ui::ToolBarComboButton* combo = FindIconCombo(viewport, panel_icons::PreviewScene);
+    if (combo == nullptr || !combo->Open()) {
+        return false;
+    }
+
+    const bool shown = context.drawFrames.Execute() && combo->MenuContent() != nullptr &&
+                       context.capture.Execute(MaterialPreviewMenuCaptureName);
     combo->Close();
     return shown;
 }
@@ -143,6 +158,18 @@ bool MaterialPreview::CaptureLightArrow(const PanelSelfCheckContext& context) no
     (void)view.OnPointerEvent(pointer);
     (void)viewport_->OnKeyEvent({.input = up, .chord = chord});
     return shown;
+}
+
+bool MaterialPreview::CheckPostProcessing(const PanelSelfCheckContext& context) noexcept {
+    // 메뉴의 명령은 사용자 프로필에 저장하므로 장면만 바꾼다.
+    const bool before = scene_->IsPostProcessingEnabled();
+    const auto show = [this, &context](bool enabled) noexcept {
+        return scene_->SetPostProcessingEnabled(enabled).IsOk() && WaitUntilShown(context) &&
+               HasChanged(context, MaterialPreviewMinimumChange);
+    };
+    const bool changed =
+        show(!before) && (!before || context.capture.Execute(MaterialPreviewNoPostCaptureName));
+    return show(before) && changed;
 }
 
 bool MaterialPreview::CheckSlotToggle(const PanelSelfCheckContext& context) noexcept {
@@ -208,6 +235,8 @@ bool MaterialPreview::SelfCheck(const PanelSelfCheckContext& context) noexcept {
                       HasChanged(context, 0.0f),
                   "the preview shows its material") &&
            expect(CaptureLightArrow(context), "turning the light shows its direction") &&
+           expect(CaptureSceneMenu(*viewport_, context), "the preview scene menu opens") &&
+           expect(CheckPostProcessing(context), "post processing changes the picture") &&
            expect(showsShape(MaterialPreviewShape::Cube, MaterialPreviewCubeCaptureName),
                   "the cube shows the material") &&
            expect(CheckSlotToggle(context), "a slot turns the material off and on") &&

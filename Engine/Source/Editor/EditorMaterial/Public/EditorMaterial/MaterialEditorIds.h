@@ -18,6 +18,7 @@ inline constexpr StringView MaterialEditorGraphTab = "MaterialEditor.Graph";
 inline constexpr StringView MaterialEditorPaletteTab = "MaterialEditor.Palette";
 inline constexpr StringView MaterialEditorFindResultsTab = "MaterialEditor.FindResults";
 inline constexpr StringView MaterialEditorStatsTab = "MaterialEditor.Stats";
+inline constexpr StringView MaterialEditorPreviewSceneTab = "MaterialEditor.PreviewScene";
 
 // 머티리얼 편집기 명령 셋이다(5.8절 ME1c2 세부 2 — UE FMaterialEditorCommands, 부모는 GraphEditor
 // 셋). 사용자 단축키 파일이 id로 가리키므로 바꾸지 않는다.

@@ -181,7 +181,7 @@ UE 5.8의 viewport 툴바 오른쪽은 Camera, View Modes, Performance and Scala
 - **EditorMaterial**: Apply 단추가 켜지고 꺼지는 때, 오류 물음과 Cancel, 닫기 물음의 세 답과 끝내기 취소 뒤의 편집, 설정 저장.
 - **ME6b**: 표의 수와 공개·비우기, 묶음 셋 가운데 하나가 실패한 다시 만들기의 수, 같은 원문의 두 묶음, 수를 모르는 네 경우. 슬롯 비트와 설정 왕복, 끈 슬롯의 원래 머티리얼, 슬롯이 늘어난 새 판, 메뉴가 열린 채인지. ShaderBall의 크기·닫힌 면·법선·UV 범위·충돌. `copyOf`가 있는 항목의 용도가 M과 같음. self-test는 `MaterialShaderBall.ppm`·`MaterialSlots.ppm`을 남긴다.
 - **ME6b2**: 종류를 바꾸면 앞 액터가 사라지고 슬롯의 머티리얼이 옮겨 감, 같은 종류는 액터를 다시 씀, 끌어 놓기(메시, 여럿 가운데 첫 메시, 메시 아님, 놓은 뒤), `shownOn`이 용도에 더해지고 비우면 M과 같음, 같은 값이면 다시 읽히지 않음, 사본을 쓰기 전에 정한 값, 바꾸기 실패 뒤 다음 쓰기, Live Update를 끈 채 바꾸기. 창 둘이 저장한 슬롯이 서로를 지우지 않음. self-test는 슬롯을 끄고 켜 그림이 바뀌는지 보고, 빛을 돌리는 화면 `MaterialLightArrow.ppm`과 스킨 메시를 고른 `MaterialSkeletalMesh.ppm`을 남긴다.
-- **ME6c**: 탭이 처음에 닫혀 있고 Details 묶음에 열림, 닫았다 열어도 내용이 같음, 창을 닫으면 설정을 놓음, 메뉴에서 탭 열기. self-test는 탭을 열어 `MaterialPreviewScene.ppm`을, 펼친 프로필 메뉴를 `MaterialPreviewSceneMenu.ppm`으로 남긴다. 나머지는 Strata 48.10절이다.
+- **ME6c**: 창의 탭은 self-test가 본다. 처음에 닫혀 있고, 툴바 메뉴의 길로 Details 묶음 앞에 열리고, 닫으면 Details가 앞에 남는다. `MaterialPreviewScene.ppm`(탭), `MaterialPreviewSceneMenu.ppm`(펼친 프로필 메뉴), `MaterialPreviewNoPost.ppm`(후처리를 끈 그림 — 켠 그림과 달라야 한다)을 남긴다. 내용을 한 번만 만들고 창과 함께 놓는 것은 메시 창 시험이 같은 클래스로 본다(MeshEditor 13.9절). 나머지는 Strata 48.10절이다.
 - **self-test**: 머티리얼을 쓰는 메시 창을 레벨 대신 연다(둘 다 적용한 머티리얼을 본다). 구는 바뀌고 큐브는 그대로인지, Apply 뒤 큐브가 바뀌는지, undo 뒤에도 적용한 모습이 남는지를 픽셀 수로 본다(Strata 50.6절). 창 검사는 Apply와 Live Update가 켜지고 꺼지는 때를 본다. `MaterialApply*.ppm`을 남기고 눈으로 본다.
 
 ### 12.7 알려진 차이

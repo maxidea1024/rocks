@@ -3,8 +3,16 @@
 #include <Config/ConfigContext.h>
 #include <Core/Move.h>
 #include <EditorViewport/AssetPreviewSettings.generated.h>
+#include <Localization/Loc.h>
 
 namespace rocks::editor {
+
+namespace {
+
+constexpr TextLiteral UnnamedPreviewProfileText =
+    Loc("EditorViewport.PreviewSettings.Unnamed", "Profile {Number}");
+
+} // namespace
 
 AssetPreviewSettings::AssetPreviewSettings(Allocator& allocator) noexcept : profiles(allocator) {
     AssetPreviewProfile standard(allocator);
@@ -18,18 +26,29 @@ const AssetPreviewProfile* SelectedPreviewProfile(const AssetPreviewSettings* se
         return nullptr;
     }
 
-    const int32 selected = settings->selectedProfile;
-    const bool inRange = selected >= 0 && static_cast<usize>(selected) < settings->profiles.Size();
-    return &settings->profiles[inRange ? static_cast<usize>(selected) : 0];
+    return &settings->profiles[SelectedPreviewProfileIndex(*settings)];
+}
+
+usize SelectedPreviewProfileIndex(const AssetPreviewSettings& settings) noexcept {
+    const int32 selected = settings.selectedProfile;
+    const bool inRange = selected >= 0 && static_cast<usize>(selected) < settings.profiles.Size();
+    return inRange ? static_cast<usize>(selected) : 0;
+}
+
+Text PreviewProfileLabel(StringView name, usize index) noexcept {
+    return name.IsEmpty() ? Text::Format(Text(UnnamedPreviewProfileText),
+                                         {{"Number", static_cast<uint64>(index + 1)}})
+                          : Text::FromValue(name);
+}
+
+const AssetPreviewSettings* FindPreviewSettings(const config::ConfigContext* context) noexcept {
+    return context != nullptr ? static_cast<const AssetPreviewSettings*>(context->FindSettings(
+                                    GeneratedType<AssetPreviewSettings>::Id()))
+                              : nullptr;
 }
 
 const AssetPreviewProfile* ConfiguredPreviewProfile(const config::ConfigContext* context) noexcept {
-    if (context == nullptr) {
-        return nullptr;
-    }
-
-    return SelectedPreviewProfile(static_cast<const AssetPreviewSettings*>(
-        context->FindSettings(GeneratedType<AssetPreviewSettings>::Id())));
+    return SelectedPreviewProfile(FindPreviewSettings(context));
 }
 
 } // namespace rocks::editor

@@ -242,13 +242,9 @@ Result<void> FillViewModes(ui::MenuBuilder& menu, Allocator&,
 
 Result<void> FillShow(ui::MenuBuilder& menu, Allocator&,
                       const EditorViewportToolbarTarget& target) noexcept {
-    // Grid 뒤에 쓰는 쪽의 토글이 선다(37.14절 5 — 다른 show flag는 렌더러에 생길 때 더한다).
+    // 다른 show flag는 렌더러에 생길 때 더한다(37.14절 5).
     menu.BeginSection(Text(EditorViewportCommonShowFlagsHeading));
     AddViewportCommand(menu, target, EditorViewportToggleGridCommand, ui::MenuCheckKind::Check);
-    for (const Guid id : target.showCommands) {
-        AddViewportCommand(menu, target, id, ui::MenuCheckKind::Check);
-    }
-
     return Result<void>::Success();
 }
 
@@ -305,7 +301,11 @@ Result<void> AppendEditorViewportToolbar(ui::ToolBarBuilder& bar, Allocator& all
         return added;
     }
 
-    return AppendEditorViewportSettingsCombos(bar, allocator, target);
+    if (auto added = AppendEditorViewportPerformanceCombo(bar, allocator, target); !added) {
+        return added;
+    }
+
+    return AppendEditorViewportSettingsCombo(bar, allocator, target);
 }
 
 Result<void> AppendEditorViewportViewCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
@@ -332,8 +332,8 @@ Result<void> AppendEditorViewportViewCombos(ui::ToolBarBuilder& bar, Allocator& 
 }
 
 Result<void>
-AppendEditorViewportSettingsCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
-                                   const EditorViewportToolbarTarget& target) noexcept {
+AppendEditorViewportPerformanceCombo(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                     const EditorViewportToolbarTarget& target) noexcept {
     if (target.view == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -341,6 +341,15 @@ AppendEditorViewportSettingsCombos(ui::ToolBarBuilder& bar, Allocator& allocator
     bar.AddComboButton(Text(), EditorViewportPerformanceIcon,
                        MakeViewportMenu(allocator, target, &FillPerformance),
                        Text(EditorViewportPerformanceToolTip));
+    return Result<void>::Success();
+}
+
+Result<void> AppendEditorViewportSettingsCombo(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                               const EditorViewportToolbarTarget& target) noexcept {
+    if (target.view == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     bar.AddComboButton(Text(), EditorViewportSettingsIcon,
                        MakeViewportMenu(allocator, target, &FillSettings),
                        Text(EditorViewportSettingsToolTip));

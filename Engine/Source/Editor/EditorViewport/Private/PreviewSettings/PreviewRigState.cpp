@@ -40,14 +40,16 @@ PreviewRigState PreviewRigOf(const AssetPreviewProfile& profile) noexcept {
                                 .lightYaw = static_cast<double>(profile.directionalLightYaw),
                                 .skyRotation = static_cast<double>(profile.skyRotation),
                                 .showEnvironment = profile.showEnvironment,
-                                .showFloor = profile.showFloor});
+                                .showFloor = profile.showFloor,
+                                .postProcessing = profile.postProcessing});
 }
 
 bool IsSamePreviewRig(const PreviewRigState& left, const PreviewRigState& right) noexcept {
     return IsSameRigAngle(left.lightPitch, right.lightPitch) &&
            IsSameRigAngle(left.lightYaw, right.lightYaw) &&
            IsSameRigAngle(left.skyRotation, right.skyRotation) &&
-           left.showEnvironment == right.showEnvironment && left.showFloor == right.showFloor;
+           left.showEnvironment == right.showEnvironment && left.showFloor == right.showFloor &&
+           left.postProcessing == right.postProcessing;
 }
 
 } // namespace rocks::editor

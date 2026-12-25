@@ -12,6 +12,7 @@ struct PreviewRigState {
     double skyRotation = 0.0;
     bool showEnvironment = true;
     bool showFloor = true;
+    bool postProcessing = true;
 };
 
 // 장면이 쓰는 범위로 맞춘 상태다: pitch는 [−90, 90]으로 자르고, yaw는 (−180, 180], 하늘은 [0,

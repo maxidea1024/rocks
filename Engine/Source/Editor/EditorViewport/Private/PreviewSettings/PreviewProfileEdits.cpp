@@ -33,6 +33,7 @@ constexpr StringView PreviewLightYawField = "directionalLightYaw";
 constexpr StringView PreviewSkyRotationField = "skyRotation";
 constexpr StringView PreviewShowEnvironmentField = "showEnvironment";
 constexpr StringView PreviewShowFloorField = "showFloor";
+constexpr StringView PreviewPostProcessingField = "postProcessing";
 
 // Transaction 제목이다(UE와 같다).
 constexpr StringView AddProfileTitle = "Adding Preview Scene Profile";
@@ -147,6 +148,7 @@ Result<void> PreviewProfileEdits::SetRig(const PreviewRigState& rig) noexcept {
     const bool setsSky = static_cast<float>(old.skyRotation) != sky;
     const bool setsEnvironment = old.showEnvironment != now.showEnvironment;
     const bool setsFloor = old.showFloor != now.showFloor;
+    const bool setsPostProcessing = old.postProcessing != now.postProcessing;
 
     return Transact(ChangeRigTitle, [&](uint64 transaction) noexcept {
         Result<void> set = Result<void>::Success();
@@ -168,6 +170,10 @@ Result<void> PreviewProfileEdits::SetRig(const PreviewRigState& rig) noexcept {
 
         if (set && setsFloor) {
             set = SetFlag(transaction, index, PreviewShowFloorField, now.showFloor);
+        }
+
+        if (set && setsPostProcessing) {
+            set = SetFlag(transaction, index, PreviewPostProcessingField, now.postProcessing);
         }
 
         return set;

@@ -35,6 +35,12 @@ public:
     // 모듈이 없음 NotReady, 쓸 층이 없음 PermissionDenied, 편집 명령의 오류.
     virtual Result<void> StorePreviewRig(config::ConfigContext& settings,
                                          const PreviewRigState& rig) noexcept = 0;
+
+    // index 프로필을 고른다(사용자 층 — 열린 미리보기가 모두 바뀐다). 기록과 오류는
+    // StorePreviewRig와 같고, 없는 번호는 InvalidArgument다. EditorPreviewViewport의 툴바와
+    // 단축키가 부른다.
+    virtual Result<void> SelectPreviewProfile(config::ConfigContext& settings,
+                                              usize index) noexcept = 0;
 };
 
 } // namespace rocks::editor

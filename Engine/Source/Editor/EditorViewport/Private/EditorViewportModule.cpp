@@ -1,6 +1,7 @@
 #include "EditorThumbnailStage.h"
 #include "EditorViewportLog.h"
 #include "PreviewSettings/PreviewProfileStore.h"
+#include "PreviewSceneMenu.h"
 #include "PreviewSettings/PreviewSceneSettingsSetup.h"
 
 #include <Config/ConfigContext.h>
@@ -145,9 +146,32 @@ public:
         return profiles_.StoreRig(settings, rig);
     }
 
+    Result<void> SelectPreviewProfile(config::ConfigContext& settings,
+                                      usize index) noexcept override {
+        return profiles_.Select(settings, index);
+    }
+
 private:
     using AppendCombos = Result<void> (*)(ui::ToolBarBuilder&, Allocator&,
-                                          const EditorViewportToolbarTarget&) noexcept;
+                                          EditorPreviewViewport&) noexcept;
+
+    static Result<void> AppendViewCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                         EditorPreviewViewport& viewport) noexcept {
+        return AppendEditorViewportViewCombos(bar, allocator, viewport.ToolbarTarget());
+    }
+
+    // 프로필 메뉴는 Performance와 Settings 사이다(UE 툴바 순서는 Performance 다음이다).
+    static Result<void> AppendSettingsCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                             EditorPreviewViewport& viewport) noexcept {
+        if (auto added =
+                AppendEditorViewportPerformanceCombo(bar, allocator, viewport.ToolbarTarget());
+            !added) {
+            return added;
+        }
+
+        AppendPreviewSceneCombo(bar, viewport);
+        return AppendEditorViewportSettingsCombo(bar, allocator, viewport.ToolbarTarget());
+    }
 
     SettingsEditorModuleApi* FindSettingsEditor() const noexcept {
         return loader_ != nullptr
@@ -208,7 +232,7 @@ private:
                      }
 
                      bar.BeginSection(name, separator);
-                     return append(bar, *memory, context->viewport->ToolbarTarget());
+                     return append(bar, *memory, *context->viewport);
                  })});
     }
 
@@ -225,12 +249,12 @@ private:
         // 묶음이 둘인 까닭은 편집기 묶음이 그 사이에 서기 때문이다(LOD — UE 툴바 순서).
         if (added) {
             added = AddToolBarSection(registry, owner.Value(), EditorPreviewToolbarViewSection,
-                                      &AppendEditorViewportViewCombos, true);
+                                      &AppendViewCombos, true);
         }
 
         if (added) {
             added = AddToolBarSection(registry, owner.Value(), EditorPreviewToolbarSettingsSection,
-                                      &AppendEditorViewportSettingsCombos, false);
+                                      &AppendSettingsCombos, false);
         }
 
         if (!added) {

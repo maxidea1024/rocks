@@ -46,6 +46,10 @@ public:
     // 나타나지 않음 IoError(파일에 쓰지 못했거나 더 강한 층이 가렸다).
     Result<void> StoreRig(config::ConfigContext& settings, const PreviewRigState& rig) noexcept;
 
+    // index 프로필을 고른다. 실행 취소 하나이고 이미 골랐으면 기록하지 않는다. 오류: 없는 번호
+    // InvalidArgument, 그 밖은 StoreRig와 같다.
+    Result<void> Select(config::ConfigContext& settings, usize index) noexcept;
+
 private:
     // settings의 창구다. 바깥에서 바뀐 값을 먼저 읽어 둔다(읽기 전의 편집은 버려진다).
     Result<SettingsSectionEditing*> Open(config::ConfigContext& settings) noexcept;

@@ -65,8 +65,9 @@ public:
         return *world_;
     }
 
-    // 묶음의 빛·하늘·바닥·노출 값을 적용한다. 오류: 컴포넌트 setter의 오류(비유한 값
-    // InvalidArgument — 그 앞의 값은 이미 바뀌었다).
+    // 묶음의 빛·하늘·바닥·노출·후처리 값을 적용한다. 조명이 스스로 도는 동안 각이 그대로인 묶음을
+    // 다시 적용하면 지금 각을 잇는다(다른 값을 고칠 때 빛이 튀지 않는다). 오류: 컴포넌트 setter의
+    // 오류(비유한 값 InvalidArgument — 그 앞의 값은 이미 바뀌었다).
     Result<void> ApplyProfile(const AssetPreviewProfile& profile) noexcept;
 
     // 사용자 설정에서 고른 묶음을 적용하고, 설정이 바뀔 때마다 다시 적용한다(MeshEditor 13.7절 6).
@@ -105,7 +106,20 @@ public:
                 .lightYaw = lightYaw_,
                 .skyRotation = skyRotation_,
                 .showEnvironment = environmentVisible_,
-                .showFloor = floorVisible_};
+                .showFloor = floorVisible_,
+                .postProcessing = postProcessing_};
+    }
+
+    // 프로필에 저장할 상태다. 스스로 돈 각 대신 프로필에서 읽은 각을 쓴다.
+    PreviewRigState RigToStore() const noexcept {
+        PreviewRigState rig = Rig();
+        if (hasTurned_) {
+            rig.lightPitch = appliedRig_.lightPitch;
+            rig.lightYaw = appliedRig_.lightYaw;
+            rig.skyRotation = appliedRig_.skyRotation;
+        }
+
+        return rig;
     }
 
     // 따라가는 사용자 설정이다(FollowSettings 전이면 null).
@@ -115,6 +129,30 @@ public:
 
     void SetEnvironmentVisible(bool visible) noexcept;
     void SetFloorVisible(bool visible) noexcept;
+
+    // 후처리(bloom, SSAO, 색 보정, 렌즈 효과)를 켜고 끈다. 노출과 톤매핑은 그대로다. bloom과 SSAO는
+    // 장면이, 나머지는 view가 맡는다(EditorPreviewViewport::FillSceneView). 오류: 컴포넌트 setter의
+    // 오류.
+    Result<void> SetPostProcessingEnabled(bool enabled) noexcept;
+
+    bool IsPostProcessingEnabled() const noexcept {
+        return postProcessing_;
+    }
+
+    // 조명이 지금 스스로 도는가다(프로필이 켰고 멈추지 않았고 속도가 0이 아니다).
+    bool IsLightingRotating() const noexcept {
+        return rotatesLighting_ && !rotationPaused_ && rotationSpeed_ != 0.0;
+    }
+
+    // 스스로 도는 것을 잠시 멈춘다(사용자가 K·L로 돌리는 동안).
+    void SetLightingRotationPaused(bool paused) noexcept {
+        rotationPaused_ = paused;
+    }
+
+    // 따라가는 설정을 다시 적용한 횟수다(툴바가 프로필 이름을 다시 읽는다).
+    uint64 SettingsRevision() const noexcept {
+        return settingsRevision_;
+    }
 
     bool IsEnvironmentVisible() const noexcept {
         return environmentVisible_;
@@ -129,8 +167,8 @@ public:
     // 하늘 구는 대상이 늘 안에 있게 키운다. 오류: 비유한·뒤집힌 경계 InvalidArgument.
     Result<void> FitToTarget(const Box<double>& bounds) noexcept;
 
-    // 프레임 갱신이다(World::UpdateEditorFrame — host가 그리기 전에 프레임마다 부른다). 실패는 같은
-    // 오류가 이어지면 처음 한 번 Error로 남긴다.
+    // 프레임 갱신이다. 조명이 돌면 지난 시간만큼 돌린다(World::UpdateEditorFrame — host가 그리기
+    // 전에 프레임마다 부른다). 실패는 같은 오류가 이어지면 처음 한 번 Error로 남긴다.
     void UpdateFrame(double seconds) noexcept override;
 
     // 장면 구성요소다(시험·진단).
@@ -158,6 +196,10 @@ private:
     Result<void> Build() noexcept;
     void OnSettingsSynced(const config::SyncChanges& changes) noexcept;
     Result<void> ApplySettings() noexcept;
+    // 지금 노출 보정과 후처리 켜짐을 범위 없는 후처리에 넣는다.
+    Result<void> ApplyPostProcess() noexcept;
+    Result<void> RotateLighting(double seconds) noexcept;
+    void NoteFrameError(const Result<void>& updated) noexcept;
     // 조명 Actor에 T를 더해 root에 붙이고 handle을 out에 쓴다.
     template <class T>
     Result<void> AddRigComponent(ObjectHandle& out) noexcept;
@@ -184,6 +226,17 @@ private:
     double lightYaw_ = 0.0;
     bool environmentVisible_ = true;
     bool floorVisible_ = true;
+    bool postProcessing_ = true;
+    float exposureCompensation_ = 0.0f;
+    bool rotatesLighting_ = false;
+    bool rotationPaused_ = false;
+    double rotationSpeed_ = 0.0;
+    // 마지막으로 적용한 프로필의 조명 상태와, 그 뒤 스스로 돌았는가다.
+    PreviewRigState appliedRig_{};
+    bool hasTurned_ = false;
+    // 마지막으로 적용한 프로필의 번호다(설정을 따라갈 때).
+    usize appliedProfile_ = 0;
+    uint64 settingsRevision_ = 0;
     ErrorCode reportedFrameError_ = ErrorCode::None;
 };
 

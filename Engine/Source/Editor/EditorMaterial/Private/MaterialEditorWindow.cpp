@@ -37,6 +37,7 @@
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorBackend/GraphEditing/GraphNodeEditing.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/PreviewSceneTab.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphEditorCommandIds.h>
@@ -442,9 +443,13 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
         ready = area.SetTabIcon(MaterialEditorFindResultsTab, panel_icons::FindResults);
     }
 
+    if (ready) {
+        ready = RegisterPreviewScene(args, area);
+    }
+
     // 기본 배치: 가운데 Graph, 왼쪽 기둥(위 Viewport·아래 Details), 오른쪽 옆줄에 접은 Palette,
     // Graph 아래 Stats, Viewport·Graph 탭 줄 숨김(UE). Stats와 Find Results는 같은 자리를 선언해 한
-    // 묶음이 된다.
+    // 묶음이 된다. 닫아 둔 Preview Scene Settings의 자리는 Details와 같은 묶음이다(UE).
     if (ready) {
         ready = area.OpenTab(MaterialEditorGraphTab);
     }
@@ -482,6 +487,11 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
                                     ui::DockSide::Bottom, MaterialEditorBottomShare);
     }
 
+    if (ready && previewScene_) {
+        ready = area.SetClosedPlace(MaterialEditorPreviewSceneTab, MaterialEditorDetailsTab,
+                                    ui::DockSide::Center);
+    }
+
     if (ready) {
         ready = area.SetHideTabWell(MaterialEditorViewportTab, true);
     }
@@ -495,6 +505,10 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     }
 
     docks_ = Move(docks.Value());
+    if (previewScene_) {
+        ConnectPreviewSceneTab(*preview_->Viewport(), docks_, MaterialEditorPreviewSceneTab);
+    }
+
     return Result<void>::Success();
 }
 
@@ -871,6 +885,9 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
     }
 
     expect(preview_ && preview_->SelfCheck(context), "the preview shows the material");
+    if (!SelfCheckPreviewScene(context)) {
+        passed = false;
+    }
 
     // Home(세부 5): 결과 노드 하나가 골라지고 그 가운데가 보기 가운데이며 배율은 그대로다.
     const ui::CommandList& commands = *commands_;
@@ -991,6 +1008,10 @@ void MaterialEditorWindow::Release() noexcept {
     StopDetails();
     if (paletteFeed_) {
         paletteFeed_->Stop();
+    }
+
+    if (previewScene_) {
+        previewScene_->Release();
     }
 
     if (preview_) {

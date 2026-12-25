@@ -67,6 +67,7 @@ class MaterialStatsListing;
 struct MaterialApplyErrors;
 struct MaterialDiagnosisChange;
 class MessageLogListView;
+class PreviewSceneTab;
 class ShellExtensions;
 struct PanelSelfCheckContext;
 
@@ -95,17 +96,20 @@ struct MaterialEditorWindowArgs {
     ui::BindingManager* bindings = nullptr;
     // 미리보기 사용자 설정이다(6.3절 7 — 없으면 Build InvalidArgument).
     MaterialEditorPreferences* preferences = nullptr;
-    // 미리보기에서 바꾼 조명을 저장할 모듈이다(없으면 그 창에만 남는다).
+    // 미리보기에서 바꾼 조명을 저장하고 Preview Scene Settings 탭의 내용을 만드는 모듈이다(없으면
+    // 바꾼 조명은 그 창에만 남고 탭이 없다).
     EditorViewportModuleApi* viewports = nullptr;
 };
 
 // 머티리얼 편집기 창 내용이다(Docs/Design/MaterialEditor 5.8절 ME1c1 — UE FMaterialEditor의 탭
 // 탭). 독 영역 하나에 Viewport(미리보기 — 6장)·Details(Inspector 세부 공장 — 머티리얼 객체)·
-// Graph(그래프 세션 캔버스)·Palette(9장)·Find Results(10장)·Stats(11장) 탭을 등록하고 기본
+// Graph(그래프 세션 캔버스)·Palette(9장)·Find Results(10장)·Stats(11장)·
+// Preview Scene Settings(12.5a절) 탭을 등록하고 기본
 // 배치(왼쪽 기둥 0.25 — 위 Viewport·아래 Details 1:1, 가운데 Graph, 오른쪽 옆줄에 접은 Palette,
 // Viewport·Graph 탭 줄 숨김, Graph 아래 Stats)로 연다. Find Results는 닫혀 있고, 열면 Stats와 같은
-// 자리다. Release는 캔버스 모델·세부 내용을 놓는다(그 뒤 문서·명령·객체를 쓰지 않는다 —
-// AssetEditorContent 계약). 소유 스레드 전용이다.
+// 자리다. Preview Scene Settings도 닫혀 있고, 열면 Details와 같은 자리다. Release는 캔버스
+// 모델·세부 내용을 놓는다(그 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent 계약). 소유
+// 스레드 전용이다.
 //
 // 클립보드(5.8절 ME1c2b 세부 6): 창이 조각 JSON 문맥(에셋 Registry의 Name pool·Registry·접근
 // 문맥)을 쥐고 캔버스에 OS 클립보드로 단다(출처는 그래프 세션의 에셋 id). 결과 노드는 정의에
@@ -179,6 +183,11 @@ public:
         return preview_;
     }
 
+    // Preview Scene Settings 탭이다(뷰포트 모듈이 없으면 null — 시험·self-test).
+    PreviewSceneTab* PreviewScene() const noexcept {
+        return previewScene_.Get();
+    }
+
     // Palette 탭의 내용이다(시험·self-test).
     MaterialPalette* Palette() const noexcept;
 
@@ -248,6 +257,10 @@ private:
     // Update의 진단 부분이다.
     void RefreshDiagnosis() noexcept;
     Result<void> BuildDocks(const MaterialEditorWindowArgs& args) noexcept;
+    // Preview Scene Settings 탭을 등록한다(MaterialEditorWindowPreviewScene.cpp). 뷰포트 모듈이
+    // 없으면 아무것도 하지 않는다.
+    Result<void> RegisterPreviewScene(const MaterialEditorWindowArgs& args,
+                                      ui::DockManager& area) noexcept;
     Result<void> BuildCommands(const MaterialEditorWindowArgs& args) noexcept;
     // 고른 노드를 Details에 잇는다(MaterialEditorWindowDetails.cpp — 결과 노드 종류를 정한 뒤).
     Result<void> BuildNodeDetails(const MaterialEditorWindowArgs& args) noexcept;
@@ -297,6 +310,10 @@ private:
     // input에 이은 Custom 노드의 틀린 HLSL이 그 노드의 오류로 나오고 되돌리면 사라지는지 본다.
     bool SelfCheckShaderErrors(const PanelSelfCheckContext& context,
                                const GraphPinRef& input) noexcept;
+    // Preview Scene Settings self-check다(MaterialEditor 12.5a절): 탭이 닫혀 있고, 툴바의 프로필
+    // 메뉴가 여는 길로 Details와 같은 묶음에 열리며, 설정을 고칠 수 있다. 끝나면 닫는다. 실패는
+    // Error 로그와 거짓이다.
+    bool SelfCheckPreviewScene(const PanelSelfCheckContext& context) noexcept;
     // 적용 self-check다(MaterialEditor 12.4절): 그래프를 바꾸면 Apply가 켜지고 되돌려 적용하면
     // 꺼지며, Live Update를 끄면 진단이 멈춘다. 그래프는 처음과 같아진다. 프레임을 그릴 수 없으면
     // 하지 않는다. 실패는 Error 로그와 거짓이다.
@@ -352,6 +369,8 @@ private:
     // 미리보기가 빌린다(Release가 미리보기를 놓은 뒤 멈춘다).
     SharedPtr<MaterialApplyFlow> apply_;
     SharedPtr<MaterialPreview> preview_;
+    // 미리보기 장면을 빌린다(Release가 미리보기보다 먼저 놓는다).
+    SharedPtr<PreviewSceneTab> previewScene_;
     SharedPtr<ui::DockManager> docks_;
     // 고른 노드의 대리 편집이다(Details가 놓은 뒤 부순다).
     UniquePtr<GraphNodeEditing> nodes_;

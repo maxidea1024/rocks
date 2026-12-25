@@ -91,7 +91,7 @@ Rocks:
 
 UE 근거는 `ED/AdvancedPreviewScene/Private/SAdvancedPreviewDetailsTab.cpp`다.
 
-1. **자리.** 두 메시 창에 탭 "Preview Scene Settings"를 둔다.
+1. **자리.** 두 메시 창에 탭 "Preview Scene Settings"를 둔다. 탭 클래스 `PreviewSceneTab`은 EditorViewport에 있고 머티리얼 편집기도 쓴다. 툴바의 프로필 메뉴에서도 연다([RocksStrata 48.10절](../RocksStrata/48-AssetPreview.ko.md)).
    - 스킨 메시는 기본 배치에서 Asset Details와 같은 묶음의 뒤쪽 탭이다(1.2절). 배치 번호를 올린다.
    - 정적 메시는 기본 배치에 없고 Window 메뉴로 연다. 자리는 Details와 같은 묶음이다(1.1절, MXD3).
 2. **위쪽 줄.** 프로필 콤보와 아이콘 단추 셋(더하기·복사·지우기)이다. 접근성 이름("Add Profile"·"Clone Profile"·"Remove Profile")과 도움말은 UE 그대로다. UE는 글 단추라 좁은 탭에서 콤보가 사라지고 끝 단추가 잘린다.

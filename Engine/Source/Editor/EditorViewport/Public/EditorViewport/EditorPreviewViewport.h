@@ -37,13 +37,15 @@ class MenuRegistry;
 class SceneViewRegistry;
 class ShellMenuToolBar;
 class ShellSceneRendering;
+struct AssetPreviewSettings;
+struct PreviewRigState;
 
 // 미리보기 툴바의 메뉴 이름과 공용 묶음이다(EditorViewport 모듈이 등록한다). 에셋 편집기는 같은
 // 메뉴에 자기 묶음을 더하고, 채우기 문맥의 EditorPreviewViewportContext로 자기 viewport인지 본다.
 inline constexpr StringView EditorPreviewToolbarMenuName = "AssetEditor.PreviewToolbar";
 inline constexpr StringView EditorPreviewToolbarViewSection = "View";
-// View 뒤의 공용 묶음이다(Performance and Scalability · Settings). 편집기 묶음을 Show와 이 묶음
-// 사이에 두려면 View 뒤에 더한다(MeshEditor 13.4절의 LOD).
+// View 뒤의 공용 묶음이다(Performance and Scalability · 프로필 메뉴 · Settings). 편집기 묶음을
+// Show와 이 묶음 사이에 두려면 View 뒤에 더한다(MeshEditor 13.4절의 LOD).
 inline constexpr StringView EditorPreviewToolbarSettingsSection = "Settings";
 
 // 미리보기 툴바 채우기 문맥이다(viewport 멤버 — 툴바보다 오래 산다).
@@ -96,7 +98,8 @@ struct EditorPreviewAssetDrop {
 
 // 에셋 편집기의 미리보기 viewport다(Docs/Design/RocksStrata 48.4절 4 — UE SEditorViewport +
 // FAdvancedPreviewScene viewport client). 장면(EditorPreviewScene) 하나를 그리고 카메라 조작,
-// F(대상 맞추기), K·L 끌기(하늘·빛 회전 — 어느 단추든), 에셋 끌어 놓기, 툴바와 안내 글을 붙인다.
+// F(대상 맞추기), K·L 끌기(하늘·빛 회전 — 어느 단추든), I·O·P(배경·바닥·후처리),
+// Alt+Shift+아래·위(다음·앞 프로필), 에셋 끌어 놓기, 툴바와 안내 글을 붙인다.
 //
 // 대상 맞추기: 쓰는 쪽은 대상 경계를 답하는 함수를 준다. RequestFrame 뒤 경계가 나오는 첫 장면
 // 프레임에 바닥과 카메라를 맞춘다. 로드가 끝나기 전에는 빈 값이라 안내 글이 남고, 끝난 프레임에
@@ -147,6 +150,23 @@ public:
     //        .drop = Delegate<void(const AssetDragItem&)>::CreateLambda(
     //            [this](const AssetDragItem& item) noexcept { ShowMesh(item.asset); })});
     void SetAssetDrop(EditorPreviewAssetDrop&& drop) noexcept;
+
+    // 툴바의 프로필 메뉴가 "Preview Scene Settings..."에서 부를 함수다(그 설정 탭을 여는 창이 준다
+    // — ConnectPreviewSceneTab). 비면 그 줄이 없다.
+    void SetOpenSettings(Delegate<void()>&& open) noexcept;
+
+    bool CanOpenSettings() const noexcept {
+        return openSettings_.IsBound();
+    }
+
+    void OpenSettings() noexcept;
+
+    // 장면이 따라가는 미리보기 설정이다(따라가지 않으면 null, 다음 설정 갱신까지 유효하다).
+    const AssetPreviewSettings* ProfileSettings() const noexcept;
+    // 프로필을 고를 수 있는가다(저장할 모듈이 있고 장면이 설정을 따라간다).
+    bool CanSelectProfile() const noexcept;
+    // 프로필을 고른다. 열린 미리보기가 모두 바뀐다. 실패는 Warning이다.
+    void SelectProfile(usize index) noexcept;
 
     void SetTargetBounds(TargetBounds&& bounds) noexcept;
     // 다음에 경계를 알게 되는 장면 프레임에 바닥과 카메라를 맞춘다.
@@ -238,13 +258,17 @@ private:
 
     // 조명 끌기를 끝낸다. 돌렸으면 프로필에 저장한다.
     void EndRigDrag() noexcept;
-    // 장면의 조명 상태를 고른 프로필에 저장한다.
-    void StoreRig() noexcept;
+    // step만큼 뒤의 프로필을 고른다. 끝을 넘으면 반대쪽 끝이다.
+    void StepProfile(int32 step) noexcept;
+    // rig를 고른 프로필에 저장한다.
+    void StoreRig(const PreviewRigState& rig) noexcept;
     Result<void> AppendLightArrow(SceneViewElements& out) const noexcept;
     // 끄는 에셋 가운데 받을 수 있는 첫 항목이다(없으면 null).
     const AssetDragItem* AcceptedItem(const AssetDragOperation& operation) const noexcept;
 
     Result<void> BuildCommands() noexcept;
+    // 배경·바닥·후처리와 프로필 넘기기 명령을 넣는다.
+    Result<void> MapSceneCommands(ui::CommandList& list) noexcept;
     void BuildToolBar() noexcept;
     // 경계를 알면 바닥과 카메라를 맞춘다. 맞췄으면 참이다.
     bool TryFrame() noexcept;
@@ -294,6 +318,9 @@ private:
     // 이번 조명 끌기에서 돌렸는가다.
     bool dragTurned_ = false;
     Vec2d dragPixel_{};
+    // 툴바에 보인 장면 설정의 번호다.
+    uint64 shownSettings_ = 0;
+    Delegate<void()> openSettings_{};
     EditorPreviewAssetDrop assetDrop_{};
     EditorDropHint dropHint_{};
 };

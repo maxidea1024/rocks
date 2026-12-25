@@ -143,7 +143,8 @@ public:
 
     // self-test 검사다: 머티리얼이 보일 때까지 프레임을 돌리고 처음 도형(MaterialPreview.ppm),
     // Cube(MaterialPreviewCube.ppm), 셰이더 볼(MaterialShaderBall.ppm)과 슬롯 메뉴
-    // (MaterialSlots.ppm), 조명 화살표(MaterialLightArrow.ppm), 스킨 메시
+    // (MaterialSlots.ppm), 조명 화살표(MaterialLightArrow.ppm), 프로필 메뉴
+    // (MaterialPreviewSceneMenu.ppm), 후처리를 끈 그림(MaterialPreviewNoPost.ppm), 스킨 메시
     // (MaterialSkeletalMesh.ppm — 프로젝트에 하나라도 있을 때)를 캡처한 뒤 처음으로 되돌린다.
     // context에 프레임·캡처 함수가 없으면 아무것도 보지 않고 참이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
@@ -182,6 +183,8 @@ private:
     // --- self-test --- (사용자 설정은 건드리지 않는다)
     bool WaitUntilShown(const PanelSelfCheckContext& context) noexcept;
     bool CaptureLightArrow(const PanelSelfCheckContext& context) noexcept;
+    // 후처리를 껐다 켠다. 그림이 두 번 다 바뀌어야 한다.
+    bool CheckPostProcessing(const PanelSelfCheckContext& context) noexcept;
     // 지금 메시의 슬롯을 모두 껐다 켠다. 그림이 두 번 다 바뀌어야 한다.
     bool CheckSlotToggle(const PanelSelfCheckContext& context) noexcept;
     // 프로젝트의 스킨 메시 가운데 처음으로 그려지는 것에 머티리얼을 보인다. 하나도 없으면 참이다.
