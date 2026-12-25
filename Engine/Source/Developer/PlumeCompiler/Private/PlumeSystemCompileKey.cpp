@@ -360,7 +360,9 @@ private:
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
-            if (resolved && resolved.Value().document != nullptr) {
+            // 판 없는 결과는 찾지 못한 것과 같다(번역기 OpenCallFrame과 같은 규칙 — 9.8.6절).
+            if (resolved && resolved.Value().document != nullptr &&
+                resolved.Value().version != Guid{}) {
                 auto called = DocumentHash(*resolved.Value().document);
                 if (!called) {
                     return Result<void>::Failure(called.Error());

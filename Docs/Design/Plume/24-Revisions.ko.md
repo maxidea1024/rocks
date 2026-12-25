@@ -229,3 +229,4 @@
 - [24.117 PU8 세부 단계·PU8a 포트 기반 설계 리뷰](24-Revisions/24.117-Pu8aDesignReview.ko.md)
 - [24.118 PU8a 구현 리뷰](24-Revisions/24.118-Pu8aImplementationReview.ko.md)
 - [24.119 PU8b 포트 컴파일 설계 리뷰](24-Revisions/24.119-Pu8bDesignReview.ko.md)
+- [24.120 PU8b1 구현 리뷰](24-Revisions/24.120-Pu8b1ImplementationReview.ko.md)

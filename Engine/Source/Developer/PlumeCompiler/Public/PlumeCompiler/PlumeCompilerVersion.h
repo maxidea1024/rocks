@@ -47,6 +47,8 @@ namespace rocks {
 // 18: 렌더러 이전 값 속성 합성(rendererPreviousAttributes — 10.12.4절 PU6a). 키에 늘 쓴다.
 // 19: static 변수 기록(staticVariablesWritten·시스템 staticVariables — 10.17.2절 PU7d1), 같은
 // 이름의 static·static 아닌 쓰기는 TypeMismatch, 형식 구역 StaticVariables.
-inline constexpr uint32 PlumeCompilerVersion = 19;
+// 20: 데이터 포트 컴파일(09.8절 PU8b1) — 포트 함수 호출이 IR 외부 함수 호출, 결과 ports·externals,
+// 해석기 판(PlumeResolvedScript::version — 빈 판은 ScriptNotFound), 메시지 code 열 더함.
+inline constexpr uint32 PlumeCompilerVersion = 20;
 
 } // namespace rocks

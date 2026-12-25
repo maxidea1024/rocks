@@ -436,6 +436,57 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
                    "the system update value is used",
                    {.note = "Plume compile message. Name is the variable, type, node, emitter or "
                             "operation name."});
+    case PlumeCompileMessageCode::PortTypeUnknown:
+        return Loc("Plume.Compile.PortTypeUnknown",
+                   "Port type {Name} is not a registered data port type",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::PortFunctionUnknown:
+        return Loc("Plume.Compile.PortFunctionUnknown",
+                   "Port function {Name} does not exist on this port type",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::PortFunctionVersionMismatch:
+        return Loc("Plume.Compile.PortFunctionVersionMismatch",
+                   "Port function {Name} is out of date; upgrade the call before compiling",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::PortFunctionVersionNewer:
+        return Loc("Plume.Compile.PortFunctionVersionNewer",
+                   "Port function {Name} was made by a newer version of the port; this engine "
+                   "cannot compile it",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::PortFunctionTargetUnsupported:
+        return Loc("Plume.Compile.PortFunctionTargetUnsupported",
+                   "Port function {Name} is not available on this simulation target",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::PortFunctionRoleUnsupported:
+        return Loc("Plume.Compile.PortFunctionRoleUnsupported",
+                   "Port function {Name} cannot be called in this script stage",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::PortSpecifierInvalid:
+        return Loc("Plume.Compile.PortSpecifierInvalid",
+                   "Port function specifier {Name} is unknown or set more than once",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::PortCallUnbound:
+        return Loc("Plume.Compile.PortCallUnbound",
+                   "Port function call pin {Name} is not connected to a port",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::PortValueMissing:
+        return Loc("Plume.Compile.PortValueMissing",
+                   "No port value is available for {Name}; connect or write a port before using it",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::PortParameterUnbound:
+        return Loc("Plume.Compile.PortParameterUnbound",
+                   "Port parameter {Name} is not declared by the system",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     }
 
     return Optional<TextLiteral>();

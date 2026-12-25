@@ -11,6 +11,8 @@
 namespace rocks::plume_compiler_test {
 
 inline constexpr uint64 CallScriptIdHigh = 0x504c554d4543414cull;
+// 시험 해석기가 등록 차례로 주는 노출 판 id 상위 값이다(9.8.6절 해석기 판).
+inline constexpr uint64 CallScriptVersionHigh = 0x504c554d45564552ull;
 
 // 시험 스크립트 자산 id다.
 inline AssetId CallScriptId(uint64 index) noexcept {
@@ -26,7 +28,8 @@ inline AssetId CallScriptId(uint64 index) noexcept {
 class ScriptLibrary final : public PlumeScriptResolver {
 public:
     ScriptLibrary() noexcept
-        : ids_(TestAllocator()), documents_(TestAllocator()), variables_(TestAllocator()) {
+        : ids_(TestAllocator()), documents_(TestAllocator()), variables_(TestAllocator()),
+          versions_(TestAllocator()) {
     }
 
     // doc을 정규 순서로 두고 id로 등록한다(doc·variables는 해석기보다 오래 산다). variables는
@@ -38,8 +41,20 @@ public:
                  doc.document, nullptr, doc.env.names, doc.env.allocator)),
              "callee document was not canonicalized");
         Need(ids_.TryPushBack(id).IsOk() && documents_.TryPushBack(&doc.document).IsOk() &&
-                 variables_.TryPushBack(variables).IsOk(),
+                 variables_.TryPushBack(variables).IsOk() &&
+                 versions_.TryPushBack(Guid{CallScriptVersionHigh, ids_.Size()}).IsOk(),
              "script library failed");
+    }
+
+    // id의 노출 판이다(빈 판 요청이 푸는 판 — 등록하지 않은 id는 빈 Guid).
+    Guid ExposedVersion(AssetId id) const noexcept {
+        for (usize index = 0; index < ids_.Size(); ++index) {
+            if (ids_[index] == id) {
+                return versions_[index];
+            }
+        }
+
+        return Guid();
     }
 
     // id를 해석할 때마다 first·second를 번갈아 돌려준다(첫 해석이 first). 모으기 번역과 마지막
@@ -56,7 +71,6 @@ public:
 
     Result<PlumeResolvedScript> ResolveScript(AssetId script,
                                               Guid version) const noexcept override {
-        (void)version;
         if (outOfMemory) {
             return Result<PlumeResolvedScript>::Failure(ErrorCode::OutOfMemory);
         }
@@ -65,18 +79,21 @@ public:
             return Result<PlumeResolvedScript>::Success(PlumeResolvedScript{});
         }
 
+        const Guid exposed = ExposedVersion(script);
+        // 판 계약 위반 시험: 빈 판을 돌려준다(번역기는 ScriptNotFound로 다룬다).
+        const Guid resolved = emptyVersion ? Guid() : (version == Guid() ? exposed : version);
         if (alternate_ != nullptr && script == alternateId_) {
             ++alternateResolves_;
             if (alternateResolves_ % 2 == 0) {
                 return Result<PlumeResolvedScript>::Success(
-                    PlumeResolvedScript{alternate_, Span<const PlumeCompileVariable>()});
+                    PlumeResolvedScript{alternate_, Span<const PlumeCompileVariable>(), resolved});
             }
         }
 
         for (usize index = 0; index < ids_.Size(); ++index) {
             if (ids_[index] == script) {
                 return Result<PlumeResolvedScript>::Success(
-                    PlumeResolvedScript{documents_[index], variables_[index]});
+                    PlumeResolvedScript{documents_[index], variables_[index], resolved});
             }
         }
 
@@ -86,11 +103,14 @@ public:
     bool outOfMemory = false;
     // 참이면 모든 해석이 성공과 함께 null 문서를 돌려준다(해석기 계약 위반 시험).
     bool nullDocument = false;
+    // 참이면 해석이 빈 판을 돌려준다(해석기 판 계약 위반 시험 — 9.8.6절).
+    bool emptyVersion = false;
 
 private:
     Array<AssetId> ids_;
     Array<const nodegraph::GraphDocument*> documents_;
     Array<Span<const PlumeCompileVariable>> variables_;
+    Array<Guid> versions_;
     AssetId alternateId_;
     const nodegraph::GraphDocument* alternate_ = nullptr;
     // 번갈아 돌려주는 id의 해석 수다(해석은 const라 바뀌는 셈만 mutable).

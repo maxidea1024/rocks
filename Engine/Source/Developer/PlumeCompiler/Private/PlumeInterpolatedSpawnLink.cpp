@@ -10,8 +10,11 @@
 #include <Core/Text/Name.h>
 #include <Core/Text/StringBuilder.h>
 #include <Plume/PlumeEngineConstants.h>
+#include <Plume/PlumePortLimits.h>
 #include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeTypeId.h>
+#include <PlumeCompiler/PlumeCompiledExternal.h>
+#include <PlumeCompiler/PlumeCompiledPort.h>
 #include <PlumeCompiler/PlumeIrBuilder.h>
 #include <PlumeCompiler/PlumeIrOptimize.h>
 #include <PlumeCompiler/PlumeVmBackend.h>
@@ -26,6 +29,8 @@ namespace {
 
 constexpr uint32 LinkNone = NumericLimits<uint32>::Max();
 constexpr uint8 LinkNoSlot = NumericLimits<uint8>::Max();
+// 겹친 포트 이름에 붙이는 첫 번호다("<이름>#2" — 9.8.3절 이름 규칙).
+constexpr uint32 LinkFirstPortSuffix = 2;
 constexpr uint16 LinkParticleDataSet = 0;
 constexpr usize LinkComponentKinds = 3;
 constexpr uint32 LinkQuatComponents = 4;
@@ -74,7 +79,7 @@ static_assert(LinkRowSpawnGroup + 1 == LinkRowUniformCount);
 struct LinkSide {
     explicit LinkSide(const PlumeCompiledScript& source, Allocator& allocator) noexcept
         : script(source), slotUniform(allocator), slotComponent(allocator), slotLink(allocator),
-          externals(allocator), scopes(allocator), values(allocator) {
+          externals(allocator), scopes(allocator), values(allocator), ports(allocator) {
     }
 
     const PlumeCompiledScript& script;
@@ -87,6 +92,8 @@ struct LinkSide {
     Array<uint32> scopes;
     // 입력 명령 번호 → 결과 값.
     Array<PlumeIrValue> values;
+    // 입력 포트 원소 번호 → 합친 원소 번호(9.8.7절).
+    Array<uint16> ports;
     // 이벤트 데이터셋(1 이상) 번호에 더할 값이다(생성 0, 갱신은 생성 이벤트 데이터셋 수 —
     // 08.21.3절 보간 생성 link).
     uint16 eventDataSetOffset = 0;
@@ -108,7 +115,8 @@ struct LinkRow {
 struct LinkState {
     explicit LinkState(Allocator& allocator) noexcept
         : uniforms(allocator), sources(allocator), slotTypes(allocator), previous(allocator),
-          spawnReads(allocator), externals(allocator), scopes(allocator), outputs(allocator) {
+          spawnReads(allocator), externals(allocator), scopes(allocator), outputs(allocator),
+          ports(allocator), compiledExternals(allocator) {
     }
 
     PlumeIrBuilder builder;
@@ -123,6 +131,9 @@ struct LinkState {
     // 결과 외부 함수·통계 scope 선언(처음 나온 입력의 보기 — 입력 스크립트가 사는 동안 유효).
     Array<PlumeIrExternal> externals;
     Array<StringView> scopes;
+    // 합친 포트 원소·외부 함수 선언 테이블이다(결과 ports·externals — 9.8.7절).
+    Array<PlumeCompiledPort> ports;
+    Array<PlumeCompiledExternal> compiledExternals;
     // 생성 IR 데이터셋 0 출력 값(성분 종류마다 outputBase부터 outputCount개)과 압축 마스크.
     Array<PlumeIrValue> outputs;
     usize outputBase[LinkComponentKinds] = {};
@@ -403,25 +414,208 @@ Result<void> LinkAddPrevious(LinkState& state, const LinkSide& spawn) noexcept {
     return Result<void>::Success();
 }
 
+// 같은 근원인가(9.8.3절 — Node는 owner·script·판·emitter·node·sourceEmitter, Parameter는 mapRead
+// 글(대소문자 구별)과 타입). 타입이 다른 같은 이름 Parameter는 따로 두고 합성의 User·이름공간
+// 대조가 TypeMismatch를 낸다(9.8.8절).
+// 두 이름의 글이 byte로 같은가(Name 비교는 ASCII 대소문자를 무시한다).
+bool LinkSameText(Name left, Name right, NamePool& names) noexcept {
+    auto leftText = names.Acquire(left);
+    auto rightText = names.Acquire(right);
+    return leftText && rightText && leftText.Value().View() == rightText.Value().View();
+}
+
+bool LinkSamePort(const PlumeCompiledPort& left, const PlumeCompiledPort& right,
+                  NamePool& names) noexcept {
+    if (left.kind != right.kind || left.type != right.type) {
+        return false;
+    }
+
+    if (left.kind == PlumeCompiledPortKind::Parameter) {
+        return LinkSameText(left.mapRead, right.mapRead, names);
+    }
+
+    return left.owner == right.owner && left.script == right.script &&
+           left.scriptVersion == right.scriptVersion && left.emitter == right.emitter &&
+           left.node == right.node && left.sourceEmitter == right.sourceEmitter;
+}
+
+// 끝의 "#<숫자>"를 뗀 기본 이름이다(없으면 그대로).
+StringView LinkPortBaseName(StringView name) noexcept {
+    const char* text = name.Data();
+    usize digits = name.ByteCount();
+    while (digits > 0 && text[digits - 1] >= '0' && text[digits - 1] <= '9') {
+        --digits;
+    }
+
+    if (digits == name.ByteCount() || digits == 0 || text[digits - 1] != '#') {
+        return name;
+    }
+
+    return name.SliceBytes(0, digits - 1);
+}
+
+// 합친 테이블 안 이름이 겹치는가(Name 비교는 ASCII 대소문자 무시 — 9.8.3절 이름 규칙).
+bool LinkPortNameTaken(const LinkState& state, Name name) noexcept {
+    for (const PlumeCompiledPort& port : state.ports) {
+        if (port.name == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 원소를 옮겨 담는다(mapWrites는 keepWrites일 때만 — 갱신 쪽은 버린다, 9.8.4절).
+Result<void> LinkAppendPort(LinkState& state, const PlumeCompiledPort& from, Name name,
+                            bool keepWrites) noexcept {
+    if (state.ports.Size() >= PlumeMaxScriptPorts) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    PlumeCompiledPort port(detail::PlumeCompilerAllocator());
+    port.name = name;
+    port.type = from.type;
+    port.kind = from.kind;
+    port.owner = from.owner;
+    port.script = from.script;
+    port.scriptVersion = from.scriptVersion;
+    port.emitter = from.emitter;
+    port.node = from.node;
+    port.mapRead = from.mapRead;
+    port.sourceEmitter = from.sourceEmitter;
+    if ((keepWrites && !port.mapWrites.TryAppend(from.mapWrites.View())) ||
+        !state.ports.TryPushBack(Move(port))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
+// 생성 쪽 테이블을 그대로 두고 갱신 쪽 원소를 같은 근원으로 합친다(9.8.7절). 갱신 쪽에만 있는
+// 원소는 뒤에 붙고 이름이 겹치면 처음 비는 "<이름>#n"(n은 2부터)이다.
+Result<void> LinkMergePorts(LinkState& state, LinkSide& spawn, LinkSide& update,
+                            NamePool& names) noexcept {
+    for (const PlumeCompiledPort& port : spawn.script.ports) {
+        if (auto added = LinkAppendPort(state, port, port.name, true); !added) {
+            return added;
+        }
+
+        if (!spawn.ports.TryPushBack(static_cast<uint16>(state.ports.Size() - 1))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    const usize spawnCount = state.ports.Size();
+    for (const PlumeCompiledPort& port : update.script.ports) {
+        usize found = state.ports.Size();
+        for (usize index = 0; index < spawnCount && found == state.ports.Size(); ++index) {
+            if (LinkSamePort(state.ports[index], port, names)) {
+                found = index;
+            }
+        }
+
+        if (found == state.ports.Size()) {
+            Name name = port.name;
+            if (LinkPortNameTaken(state, name)) {
+                auto base = names.Acquire(port.name);
+                if (!base) {
+                    return Result<void>::Failure(base.Error());
+                }
+
+                // 갱신 쪽 이름이 번역기가 붙인 "#n"(숫자만)으로 끝나면 그 앞을 기본 이름으로 본다
+                // (번역기 규칙과 같은 꼴 — 기본 이름에 처음 비는 번호).
+                const StringView baseView = LinkPortBaseName(base.Value().View());
+
+                StringBuilder text(detail::PlumeCompilerAllocator());
+                for (uint32 suffix = LinkFirstPortSuffix; LinkPortNameTaken(state, name);
+                     ++suffix) {
+                    text.Clear();
+                    if (!text.TryAppendFormat("{}#{}", baseView, suffix)) {
+                        return Result<void>::Failure(ErrorCode::OutOfMemory);
+                    }
+
+                    auto interned = names.TryIntern(text.View());
+                    if (!interned) {
+                        return Result<void>::Failure(interned.Error());
+                    }
+
+                    name = interned.Value();
+                }
+            }
+
+            if (auto added = LinkAppendPort(state, port, name, false); !added) {
+                return added;
+            }
+        }
+
+        if (!update.ports.TryPushBack(static_cast<uint16>(found))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// specifier 값 목록이 같은가(key·값 글을 byte로 — 9.8.6절 선언 열쇠).
+bool LinkSameSpecifiers(Span<const PlumePortSpecifierValue> left,
+                        Span<const PlumePortSpecifierValue> right, NamePool& names) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (!LinkSameText(left[index].key, right[index].key, names) ||
+            !LinkSameText(left[index].value, right[index].value, names)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 외부 함수·통계 scope 선언을 합친다(같은 선언은 한 번).
-Result<void> LinkMapDeclarations(LinkState& state, LinkSide& side) noexcept {
+Result<void> LinkMapDeclarations(LinkState& state, LinkSide& side, NamePool& names) noexcept {
     const PlumeIrScript& ir = side.script.ir;
+    if (side.script.externals.Size() != ir.ExternalCount()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     for (uint32 index = 0; index < ir.ExternalCount(); ++index) {
         const PlumeIrExternal declared = ir.External(index);
+        const PlumeCompiledExternal& compiled = side.script.externals[index];
+        if (declared.portSlot >= side.ports.Size() || compiled.port != declared.portSlot) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const uint16 slot = side.ports[declared.portSlot];
         uint32 found = LinkNone;
         for (usize earlier = 0; earlier < state.externals.Size() && found == LinkNone; ++earlier) {
             const PlumeIrExternal& other = state.externals[earlier];
-            if (other.portSlot == declared.portSlot && other.name == declared.name &&
+            const PlumeCompiledExternal& otherCompiled = state.compiledExternals[earlier];
+            if (otherCompiled.port == slot && other.name == declared.name &&
                 other.flags == declared.flags && LinkSameTypes(other.inputs, declared.inputs) &&
-                LinkSameTypes(other.outputs, declared.outputs)) {
+                LinkSameTypes(other.outputs, declared.outputs) &&
+                otherCompiled.functionVersion == compiled.functionVersion &&
+                LinkSameSpecifiers(otherCompiled.specifiers.View(), compiled.specifiers.View(),
+                                   names)) {
                 found = static_cast<uint32>(earlier);
             }
         }
 
         if (found == LinkNone) {
-            found = state.builder.AddExternal(declared.portSlot, declared.name, declared.inputs,
+            if (state.externals.Size() >= PlumeVmMaxExternals) {
+                return Result<void>::Failure(ErrorCode::CapacityExceeded);
+            }
+
+            found = state.builder.AddExternal(slot, declared.name, declared.inputs,
                                               declared.outputs, declared.flags);
-            if (!state.externals.TryPushBack(declared)) {
+            PlumeCompiledExternal copy(detail::PlumeCompilerAllocator());
+            copy.port = slot;
+            copy.function = compiled.function;
+            copy.functionVersion = compiled.functionVersion;
+            if (!copy.specifiers.TryAppend(compiled.specifiers.View()) ||
+                !state.externals.TryPushBack(declared) ||
+                !state.compiledExternals.TryPushBack(Move(copy))) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
@@ -824,7 +1018,7 @@ Result<void> LinkDeclareDataSet(LinkState& state, LinkSide& spawnSide,
 Result<void> PlumeLinkInterpolatedSpawn(PlumeCompiledScript& spawn,
                                         const PlumeCompiledScript& update,
                                         PlumeInterpolatedSpawnMode mode, int32 emitter,
-                                        bool optimize) noexcept {
+                                        bool optimize, NamePool& names) noexcept {
     using Out = Result<void>;
     if (mode == PlumeInterpolatedSpawnMode::NoInterpolation || !spawn.parameters.IsEmpty() ||
         !update.parameters.IsEmpty()) {
@@ -861,8 +1055,12 @@ Result<void> PlumeLinkInterpolatedSpawn(PlumeCompiledScript& spawn,
         return added;
     }
 
+    if (auto merged = LinkMergePorts(state, spawnSide, updateSide, names); !merged) {
+        return merged;
+    }
+
     for (LinkSide* side : {&spawnSide, &updateSide}) {
-        if (auto mapped = LinkMapDeclarations(state, *side); !mapped) {
+        if (auto mapped = LinkMapDeclarations(state, *side, names); !mapped) {
             return mapped;
         }
     }
@@ -924,6 +1122,8 @@ Result<void> PlumeLinkInterpolatedSpawn(PlumeCompiledScript& spawn,
     spawn.optimizeStats = stats;
     spawn.uniforms = Move(state.uniforms);
     spawn.uniformSources = Move(state.sources);
+    spawn.ports = Move(state.ports);
+    spawn.externals = Move(state.compiledExternals);
     spawn.linkSlots.Clear();
     spawn.role = PlumeScriptRole::ParticleSpawnInterpolated;
     return Out::Success();

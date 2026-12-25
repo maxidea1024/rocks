@@ -476,6 +476,12 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
     CompilerSortMissing(translator, result.attributesMissing);
     result.staticVariablesWritten = Move(translator.StaticWritten());
     CompilerSortStatics(translator, result.staticVariablesWritten);
+    // 포트·선언 테이블은 성공한 결과만 담는다(ir·vm과 같다 — 9.8.6절 불변식).
+    if (result.succeeded) {
+        result.ports = Move(translator.Ports());
+        result.externals = Move(translator.Externals());
+    }
+
     return Out::Success(Move(result));
 }
 

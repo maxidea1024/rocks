@@ -1,12 +1,11 @@
 #include <Core/Diagnostics/Log.h>
-#include <Core/Math/Float16.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/GraphClone.h>
 #include <NodeGraph/GraphValidation.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <Object/ObjectRegistry.h>
 #include <ObjectSerialization/StructRecord.h>
-#include <Platform/Memory.h>
+#include <Plume/PlumePortArgumentDefault.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
@@ -67,42 +66,15 @@ Result<PlumeTypeId> ArgumentType(const PlumePortArgument& argument) noexcept {
     return type;
 }
 
-template <class T>
-void StoreComponent(Array<uint8>& bytes, uint16 offset, T value) noexcept {
-    platform::MemoryCopy(bytes.Data() + offset, &value, sizeof(T));
-}
-
 // 서술 기본값 성분을 저장소 값 byte로 쓴다(float 성분 → half 성분 → int32 성분 차례 — 9.7.2절).
 Result<void> AppendDefault(ObjectRegistry& registry, NamePool& names,
                            Array<nodegraph::PinValueEntry>& out, const PlumePortArgument& argument,
                            PlumeTypeId type) noexcept {
-    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
-    if (layout == nullptr) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
+    // 성분 byte는 컴파일러와 같은 공용 함수가 쓴다(9.7.2절 성분 규칙 — 09.8.5절 검사 11).
     Allocator& allocator = out.GetAllocator();
     PlumePinValue value(allocator);
-    if (auto sized = value.value.TryResize(layout->valueBytes); !sized) {
-        return sized;
-    }
-
-    for (usize index = 0; index < layout->valueBytes; ++index) {
-        value.value[index] = 0;
-    }
-
-    const usize floats = layout->floatOffsets.Size();
-    for (usize index = 0; index < floats; ++index) {
-        StoreComponent(value.value, layout->floatOffsets[index], argument.defaultFloats[index]);
-    }
-
-    for (usize index = 0; index < layout->halfOffsets.Size(); ++index) {
-        const uint16 bits = Float16::FromFloat(argument.defaultFloats[floats + index]).bits;
-        StoreComponent(value.value, layout->halfOffsets[index], bits);
-    }
-
-    for (usize index = 0; index < layout->int32Offsets.Size(); ++index) {
-        StoreComponent(value.value, layout->int32Offsets[index], argument.defaultInts[index]);
+    if (auto made = PlumePortArgumentDefaultBytes(argument, type, value.value); !made) {
+        return made;
     }
 
     auto pin = names.TryIntern(argument.name);

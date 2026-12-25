@@ -143,8 +143,8 @@ Result<PlumeResolvedScript> PlumeCookScriptResolver::ResolveScript(AssetId scrip
                 return Result<PlumeResolvedScript>::Failure(value.Error());
             }
 
-            return Result<PlumeResolvedScript>::Success(
-                PlumeResolvedScript{&value.Value()->graph, entry.variables.View()});
+            return Result<PlumeResolvedScript>::Success(PlumeResolvedScript{
+                &value.Value()->graph, entry.variables.View(), value.Value()->version.id});
         }
     }
 
@@ -221,8 +221,8 @@ Result<PlumeResolvedScript> PlumeCookScriptResolver::ResolveScript(AssetId scrip
         return discard("a script variable type is unknown", built.Error());
     }
 
-    return Result<PlumeResolvedScript>::Success(
-        PlumeResolvedScript{&picked.Value()->graph, entry.variables.View()});
+    return Result<PlumeResolvedScript>::Success(PlumeResolvedScript{
+        &picked.Value()->graph, entry.variables.View(), picked.Value()->version.id});
 }
 
 } // namespace rocks

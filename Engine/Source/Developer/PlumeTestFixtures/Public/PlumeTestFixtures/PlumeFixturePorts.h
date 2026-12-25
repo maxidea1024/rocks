@@ -20,6 +20,10 @@ class TypeRegistry;
 // - Tagged: → result vec3. specifier Mode(기본값 Linear).
 // - Echo(판 1): value float → value float(같은 이름 입출력 — "value#Out" key). 판 0에서 올리는
 //   갱신이 없다(NoUpgrade 시험).
+// - GpuOnly·SystemOnly·EmitterOnly·EventOnly(판 0, → result float): 대상 GPU만, roles = 시스템
+//   생성·갱신, roles = 이미터 갱신만, roles = 처리기만(PU8b1 대상·역할 시험 —
+//   09-DataPorts/09.8-Pu8bPortCompile.ko.md 9.8.11절).
+// - CaseEcho(판 0): Value float → value float(대소문자만 다른 입출력 — "value#Out" key).
 ROCKS_PLUMETESTFIXTURES_API const PlumePortClassDesc& PlumeFixturePortDesc() noexcept;
 
 // PlumeFixtureOtherPort 서술이다: 멤버 핀 "Other", 대상 CPU, 함수 Value(판 1, → result float),

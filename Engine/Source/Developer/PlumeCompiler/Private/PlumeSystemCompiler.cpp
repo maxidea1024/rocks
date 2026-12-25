@@ -1151,7 +1151,7 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
 
             auto linked = plume_compiler_detail::PlumeLinkInterpolatedSpawn(
                 result.emitters[index].particleSpawn, update, emitter.interpolatedSpawn,
-                static_cast<int32>(index), request.optimize);
+                static_cast<int32>(index), request.optimize, names);
             if (!linked) {
                 if (linked.Error() == ErrorCode::OutOfMemory) {
                     return Out::Failure(ErrorCode::OutOfMemory);

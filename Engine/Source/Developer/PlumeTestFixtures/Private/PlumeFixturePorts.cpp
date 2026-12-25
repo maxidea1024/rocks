@@ -49,6 +49,20 @@ constexpr PlumePortArgument EchoOutputs[] = {
     {"value", "float", {"Plume.Fixture.Echo.Out", "Same value"}, {}, {}},
 };
 
+// GpuOnly·SystemOnly·EmitterOnly·EventOnly 출력이다(대상·역할 시험 — 09.8.11절).
+constexpr PlumePortArgument StageOutputs[] = {
+    {"result", "float", {"Plume.Fixture.Stage.Result", "Value"}, {}, {}},
+};
+
+// CaseEcho 입출력이다: 대소문자만 다른 같은 이름(출력 key "value#Out" — PUD100 대소문자 무시).
+constexpr PlumePortArgument CaseEchoInputs[] = {
+    {"Value", "float", {"Plume.Fixture.CaseEcho.In", "Value"}, {}, {}},
+};
+
+constexpr PlumePortArgument CaseEchoOutputs[] = {
+    {"value", "float", {"Plume.Fixture.CaseEcho.Out", "Same value"}, {}, {}},
+};
+
 constexpr uint32 ScaleVersion = 1;
 constexpr uint32 EchoVersion = 1;
 constexpr uint32 OtherValueVersion = 1;
@@ -93,6 +107,57 @@ const PlumePortFunction FixtureFunctions[] = {
      .description = {"Plume.Fixture.Echo", "Returns the input"},
      .experimentalMessage = {},
      .version = EchoVersion,
+     .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member},
+    {.name = "GpuOnly",
+     .inputs = {},
+     .outputs = StageOutputs,
+     .specifiers = {},
+     .description = {"Plume.Fixture.GpuOnly", "Runs only on the GPU"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Gpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member},
+    {.name = "SystemOnly",
+     .inputs = {},
+     .outputs = StageOutputs,
+     .specifiers = {},
+     .description = {"Plume.Fixture.SystemOnly", "Runs only in system scripts"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
+     .roles = PlumePortRoleBit(PlumeScriptRole::SystemSpawn) |
+              PlumePortRoleBit(PlumeScriptRole::SystemUpdate),
+     .flags = PlumePortFunctionFlags::Member},
+    {.name = "EmitterOnly",
+     .inputs = {},
+     .outputs = StageOutputs,
+     .specifiers = {},
+     .description = {"Plume.Fixture.EmitterOnly", "Runs only in emitter update scripts"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
+     .roles = PlumePortRoleBit(PlumeScriptRole::EmitterUpdate),
+     .flags = PlumePortFunctionFlags::Member},
+    {.name = "EventOnly",
+     .inputs = {},
+     .outputs = StageOutputs,
+     .specifiers = {},
+     .description = {"Plume.Fixture.EventOnly", "Runs only in event handler scripts"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
+     .roles = PlumePortRoleBit(PlumeScriptRole::ParticleEvent),
+     .flags = PlumePortFunctionFlags::Member},
+    {.name = "CaseEcho",
+     .inputs = CaseEchoInputs,
+     .outputs = CaseEchoOutputs,
+     .specifiers = {},
+     .description = {"Plume.Fixture.CaseEcho", "Returns the input"},
+     .experimentalMessage = {},
+     .version = 0,
      .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
      .roles = 0,
      .flags = PlumePortFunctionFlags::Member},
