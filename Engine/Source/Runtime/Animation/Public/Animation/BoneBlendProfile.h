@@ -10,7 +10,8 @@ namespace rocks {
 
 // 본마다 블렌드의 속도나 세기를 다르게 하는 프로필이다(UE UBlendProfile —
 // Docs/Design/AnimationComposition 7.3절). 스켈레톤이 갖고(Skeleton::blendProfiles), 컴포지션의
-// 블렌드가 이름으로 고른다(AnimationCompositionBlend::boneProfile).
+// 블렌드(AnimationCompositionBlend::boneProfile)와 애니메이션 블렌드(AnimationBlend::boneProfile)가
+// 이름으로 고른다. 애니메이션 블렌드는 mode를 보지 않는다.
 //
 // 사용 예(팔을 절반의 시간에 블렌드):
 //   BoneBlendProfile fastArm(allocator);

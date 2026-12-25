@@ -153,7 +153,7 @@ TEST(AnimationCompositionCook_BuildDependencies) {
     AssetTypeHookTable table(fixture.env.allocator, fixture.env.types);
     Array<AssetTypeHookRegistration> tokens(fixture.env.allocator);
     REQUIRE(RegisterAnimationTypeHooks(nullptr, table, tokens));
-    CHECK(tokens.Size() == 3);
+    CHECK(tokens.Size() == 4);
     const TypeId type = GeneratedType<AnimationComposition>::Id();
     const AssetId id = asset_test::FixedId(CompositionPackageId);
     AssetDependencySink full(fixture.env.allocator);
@@ -201,7 +201,7 @@ TEST(AnimationCompositionCook_BuildDependencies) {
     REQUIRE(table.CollectBuildDependencies(registry, access, scene.composition.object, type, id,
                                            partial));
     CHECK(partial.Dependencies().Size() == 2);
-    // 마지막 등록(컴포지션)만 겹쳐도 앞의 등록이 남지 않는다.
+    // 뒤의 등록(컴포지션)만 겹쳐도 앞의 등록이 남지 않는다.
     tokens.Clear();
     AssetTypeHooks marker;
     marker.buildDependencies = [](const AssetTypeHookContext&, AssetDependencySink&) noexcept {

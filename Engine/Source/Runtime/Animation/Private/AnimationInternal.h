@@ -80,6 +80,14 @@ inline Result<void> ClipInvalid(ClipDiagnostic* failure, ClipIssue issue,
                     issue, index, related);
 }
 
+// 가산 클립의 기준 클립이 skeleton을 쓰는지다. 기준 클립이 비어 있으면 참이다(평가가 유효하지
+// 않다고 알리므로 막지 않는다). 오류: 기준 클립이 풀리지 않으면 Resolve의 오류.
+Result<bool> HasMatchingBaseClip(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                 const AnimationClip& clip, ObjectHandle skeleton) noexcept;
+
+// skeleton에 이름이 name인 본별 블렌드 프로필이 있는지다.
+bool HasBlendProfile(const Skeleton& skeleton, Name name) noexcept;
+
 // 이벤트 규칙이다(클립과 컴포지션이 같은 검사를 쓴다).
 struct ClipEventRules {
     // 이벤트가 놓이는 길이(초)와, 그 끝을 넘어도 받는 초과(초)다.

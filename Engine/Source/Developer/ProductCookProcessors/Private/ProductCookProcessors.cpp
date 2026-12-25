@@ -66,6 +66,11 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered = RegisterAnimationBlendCookProcessor(&processors.animationBlend, table);
+        !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterSoundClipCookProcessor(&processors.soundClip, table);
         !registered) {
         return registered;

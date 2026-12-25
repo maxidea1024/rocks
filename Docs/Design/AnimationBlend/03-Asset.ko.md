@@ -6,7 +6,7 @@
 
 ```cpp
 struct AnimationBlendAxis {
-    String name;                    // 편집기에 보이는 이름("Speed")
+    Name name;                      // 편집기에 보이는 이름("Speed"). 비어 있어도 된다
     float min = 0.0f;
     float max = 100.0f;
     uint32 gridDivisions = 4;       // 편집기 눈금. useGrid면 재생도 쓴다
@@ -28,14 +28,14 @@ struct AnimationBlendSample {
 
 struct AnimationBlendBoneSpeed {
     Name bone;
-    float speed = 0.0f;             // 1초에 바뀌는 가중. 0이면 바로 바꾼다
+    float speed = 6.0f;             // 1초에 바뀌는 가중. 0이면 바로 바꾼다
 };
 ```
 
 | 필드 | 기본값 | 뜻 | UE |
 |---|---|---|---|
 | `clips` | 비어 있음 | 표본이 쓰는 클립 목록. 같은 클립은 한 번만 넣는다 | 표본의 `Animation` |
-| `axes` | 축 하나 | 축 1개나 2개 | `BlendParameters`, `InterpolationParam` |
+| `axes` | 비어 있음 | 축 1개나 2개. 새 에셋은 `InitializeAnimationBlend`가 채운다 | `BlendParameters`, `InterpolationParam` |
 | `samples` | 비어 있음 | 표본 | `SampleData` |
 | `useGrid` | 거짓 | 삼각형 대신 격자로 보간한다(4.4절) | `bInterpolateUsingGrid` |
 | `diagonal` | `Tangential` | 직사각형을 나누는 대각선의 방향(4.2절) | `PreferredTriangulationDirection` |
@@ -44,7 +44,7 @@ struct AnimationBlendBoneSpeed {
 | `boneWeightSpeeds` | 비어 있음 | 본과 그 자손의 가중 속도(`AnimationBlendBoneSpeed`). `weightSpeed`를 대신한다 | `ManualPerBoneOverrides` |
 | `boneProfile`, `boneProfileSpeed` | 비어 있음, 0 | 스켈레톤의 본별 블렌드 프로필로 속도를 정한다 | `PerBoneBlendProfile` |
 | `meshSpaceBoneBlend` | 거짓 | 본별 완화가 있을 때 메시 공간에서 섞는다 | `bAllowMeshSpaceBlending` |
-| `rateAxis` | 없음 | 입력이 범위를 넘거나 완화로 늦을 때 재생 속도를 맞출 축(5.3절) | `AxisToScaleAnimation`, 1D는 `bScaleAnimation` |
+| `rateAxis` | `None` | 입력이 범위를 넘거나 완화로 늦을 때 재생 속도를 맞출 축(5.3절). `None`, `First`, `Second` | `AxisToScaleAnimation`, 1D는 `bScaleAnimation` |
 | `loop` | 참 | 그래프 노드가 쓸 기본값. 단일 재생은 `PlayAnimation`의 인자와 `initialLooping`을 쓴다 | `bLoop` |
 | `markerSync` | 참 | 표본을 동기 마커로 맞춘다 | `bAllowMarkerBasedSync` |
 | `matchMarkerPhases` | 거짓 | 마커를 지난 횟수까지 맞춘다 | `bShouldMatchSyncPhases` |
@@ -68,15 +68,15 @@ struct AnimationBlendBoneSpeed {
 - 클립의 스켈레톤이 블렌드와 같다. 표본의 가산 종류(`AdditiveType`)는 모두 같다.
 - 가산 표본의 기준 클립은 컴포지션과 같은 규칙으로 본다(`CheckBaseClip`).
 - 표본과 클립의 `rateScale`은 유한하고 0이 아니다.
-- `useSingleFrame`이면 `singleFrameTime`이 0에서 클립 길이까지다. 쿠킹에서 길이가 반 프레임까지 짧아질 수 있으므로 로드한 뒤에는 거부하지 않고 끝으로 자른다.
+- `useSingleFrame`이면 `singleFrameTime`이 0에서 클립 길이까지다. 저장한 시간은 `float`이므로 0.0001초까지 넘는 것은 받고, 재생 자료를 만들 때 끝으로 자른다. 쿠킹은 클립의 길이를 바꾸지 않는다.
 - `weightSpeed`와 `boneProfileSpeed`는 유한하고 0 이상이다. `boneProfile`이 비었는데 `boneProfileSpeed`가 0이 아니면 거부한다.
 - 본별 속도의 본은 비어 있지 않고 겹치지 않는다. 속도는 유한하고 0 이상이다. `boneWeightSpeeds`와 `boneProfile`을 함께 쓰지 않는다. 프로필은 스켈레톤에 있어야 한다.
 - 표본 수는 256개를 넘지 않는다. 삼각 분할 비용의 상한이다.
 
 ## 3.3 재생 자료
 
-`ReadAnimationBlendData`가 로드 통지 안에서 `AnimationBlendData`를 만든다. 클립 데이터(공유 포인터), 축, 표본, 삼각형이나 선분이나 격자, 본별 속도 항목, 마커를 맞출 수 있는지를 갖는다. 만든 뒤에는 바꾸지 않으므로 여러 컴포넌트와 스레드가 함께 읽는다.
+`ReadAnimationBlendData`가 로드 통지 안에서 `AnimationBlendData`를 만든다. 클립 데이터(공유 포인터), 축, 표본, 삼각형이나 선분이나 격자, 본별 속도 항목, 마커를 맞출 수 있는지를 갖는다. `boneProfile`은 여기서 본마다의 속도로 푼다(5.2절). 만든 뒤에는 바꾸지 않으므로 여러 컴포넌트와 스레드가 함께 읽는다.
 
 본 연결(`ClipBinding`)은 메시마다 다르므로 여기에 넣지 않는다. 컴포넌트가 메시와 표본의 클립마다 하나씩 만든다. 같은 클립을 쓰는 표본은 하나를 함께 쓴다.
 
-클립과 기준 클립은 Build 의존이다. 쿠킹은 클립의 재생 bulk를 따로 담지 않고 참조만 둔다.
+스켈레톤과 클립은 Build 의존이다. 기준 클립은 그것을 가리키는 클립의 의존이고, build key가 그 의존을 따라 이어진다. 쿠킹은 클립의 재생 bulk를 따로 담지 않고 참조만 둔다.

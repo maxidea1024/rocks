@@ -52,29 +52,17 @@ Result<void> Failed(AnimationCompositionDiagnostic* failure, ErrorCode error) no
     return Fail(failure, AssetDiagnosticCode::None, error, Issue::None);
 }
 
-// 가산 클립의 기준 클립이 같은 스켈레톤을 쓰는지 본다. index는 가산 클립 번호다. 기준 클립이 비어
-// 있으면 평가가 유효하지 않다고 알리므로 막지 않는다.
+// 가산 클립의 기준 클립이 같은 스켈레톤을 쓰는지 본다. index는 가산 클립 번호다.
 Result<void> CheckBaseClip(ObjectRegistry& registry, const ObjectAccessContext& access,
                            const AnimationComposition& composition, const AnimationClip& clip,
                            uint32 index, AnimationCompositionDiagnostic* failure) noexcept {
-    const ObjectHandle base = AnimationClipBaseClip(clip);
-    if (base.IsNull()) {
-        return Result<void>::Success();
+    auto matched = animation_detail::HasMatchingBaseClip(registry, access, clip,
+                                                         composition.skeleton.Handle());
+    if (!matched) {
+        return Missing(failure, matched.Error(), Issue::BaseClip, index);
     }
 
-    auto borrowed = registry.Resolve<AnimationClip>(access, base);
-    if (!borrowed) {
-        return Missing(failure, borrowed.Error(), Issue::BaseClip, index);
-    }
-
-    auto value = borrowed.Value().Get();
-    if (!value) {
-        return Missing(failure, value.Error(), Issue::BaseClip, index);
-    }
-
-    return value.Value()->skeleton.Handle() == composition.skeleton.Handle()
-               ? Result<void>::Success()
-               : Invalid(failure, Issue::BaseClip, index);
+    return matched.Value() ? Result<void>::Success() : Invalid(failure, Issue::BaseClip, index);
 }
 
 Result<void> CollectClips(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -265,16 +253,6 @@ Result<void> FailFromClip(AnimationCompositionDiagnostic* failure, Issue issue,
                       clip.index, clip.related, clip.issue);
 }
 
-bool HasBlendProfile(const Skeleton& skeleton, Name name) noexcept {
-    for (const BoneBlendProfile& profile : skeleton.blendProfiles) {
-        if (profile.name == name) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 Result<void> CheckBlend(ObjectRegistry& registry, const ObjectAccessContext& access,
                         const Skeleton& skeleton, const AnimationCompositionBlend& blend,
                         uint32 index, AnimationCompositionDiagnostic* failure) noexcept {
@@ -290,7 +268,8 @@ Result<void> CheckBlend(ObjectRegistry& registry, const ObjectAccessContext& acc
         return Invalid(failure, Issue::BlendModeRange, index);
     }
 
-    if (!blend.boneProfile.IsNone() && !HasBlendProfile(skeleton, blend.boneProfile)) {
+    if (!blend.boneProfile.IsNone() &&
+        !animation_detail::HasBlendProfile(skeleton, blend.boneProfile)) {
         return Invalid(failure, Issue::BlendProfile, index);
     }
 

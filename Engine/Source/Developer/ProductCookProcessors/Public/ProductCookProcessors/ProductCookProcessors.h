@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AnimationTools/AnimationClipCook.h>
+#include <AnimationTools/AnimationBlendCook.h>
 #include <AnimationTools/AnimationCompositionCook.h>
 #include <AssetCooker/CookProcessor.h>
 #include <AudioTools/SoundClipCook.h>
@@ -62,6 +63,7 @@ struct ProductCookProcessors {
     PhysicsAssetCookProcessor physicsAsset;
     AnimationClipCookProcessor animationClip;
     AnimationCompositionCookProcessor animationComposition;
+    AnimationBlendCookProcessor animationBlend;
     SoundClipCookProcessor soundClip;
     SoundGraphCookProcessor soundGraph;
     // WaveTable bank(AudioSystem 3.57.47절 f10b — 곡선·원본을 표로 굽는다).

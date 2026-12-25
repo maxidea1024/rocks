@@ -17,6 +17,7 @@
 | 배율 | `rateScale` | 재생 속도에 곱하는 값 | `RateScale` |
 | 완화 | `AnimationBlendSmoothing` | 값이 목표로 부드럽게 따라가는 것 | Smoothing, Interpolation |
 | 대각선 | `AnimationBlendDiagonal` | 직사각형을 삼각형 둘로 나누는 방향 | `EPreferredTriangulationDirection` |
+| 속도를 맞출 축 | `AnimationBlendRateAxis` | 재생 속도를 입력에 맞출 축 | `EBlendSpaceAxis` |
 | 이벤트 방식 | `AnimationBlendEventMode` | 이벤트를 낼 표본 | `ENotifyTriggerMode` |
 | 본별 속도 | `AnimationBlendBoneSpeed` | 본 하나와 그 자손의 가중 속도 | `FPerBoneInterpolation` |
 

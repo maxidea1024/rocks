@@ -1277,6 +1277,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "InvalidAnimationComposition";
     case AssetDiagnosticCode::AnimationCompositionNotPlayable:
         return "AnimationCompositionNotPlayable";
+    case AssetDiagnosticCode::InvalidAnimationBlend:
+        return "InvalidAnimationBlend";
+    case AssetDiagnosticCode::AnimationBlendNotPlayable:
+        return "AnimationBlendNotPlayable";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1505,6 +1509,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::MissingSourceIgnored:
     case AssetDiagnosticCode::RecordedSourceUsed:
     case AssetDiagnosticCode::AnimationCompositionNotPlayable:
+    case AssetDiagnosticCode::AnimationBlendNotPlayable:
         return true;
     default:
         return false;
