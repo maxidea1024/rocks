@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AudioAssets/BusEffectTypes.h>
+#include <AudioAssets/MixBusSendSettings.h>
 #include <AudioAssets/MixBusTypes.h>
 #include <AudioAssets/Modulation/ControlModulatorData.h>
 #include <Core/Memory/SharedPtr.h>
@@ -48,21 +49,9 @@ using MixBusRef = SharedPtr<const MixBusChain>;
 
 // send 하나의 값이다(UE FSoundSubmixSendInfo — 3.45.7절). 곡선은 levelMethod가 DistanceCurve일
 // 때만 있다.
-struct MixBusSendValue {
+struct MixBusSendValue : MixBusSendSettings {
     MixBusRef bus;
-    MixBusSendLevelMethod levelMethod = MixBusSendLevelMethod::Constant;
-    float level = 1.0f;
-    bool disableLevelClamp = false;
-    float minLevel = 0.0f;
-    float maxLevel = 1.0f;
-    float minDistance = DefaultMixBusSendMinDistance;
-    float maxDistance = DefaultMixBusSendMaxDistance;
     SharedPtr<const TangentCurve> levelCurve;
-    bool lowPassEnabled = false;
-    float lowPassHz = MaxMixBusSendFilterHz;
-    bool highPassEnabled = false;
-    float highPassHz = MinMixBusSendFilterHz;
-    MixBusSendStage stage = MixBusSendStage::PostAttenuation;
 };
 
 // 다음 버스 스냅숏 생성 번호다(스레드 안전 — 1부터).

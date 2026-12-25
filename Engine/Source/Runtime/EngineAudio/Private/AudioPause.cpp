@@ -108,6 +108,15 @@ void AudioDeviceContext::ResumeRecord(Record& record, uint64 now) noexcept {
     record.volume.startFrame += shift;
     record.pitch.startFrame += shift;
     record.resume.startFrame += shift;
+    record.fader.startFrame += shift;
+    if (record.fadeInEndFrame != NoFadeFrame) {
+        record.fadeInEndFrame += shift;
+    }
+
+    if (record.fadeEndFrame != NoFadeFrame) {
+        record.fadeEndFrame += shift;
+    }
+
     record.occlusionVolume.startFrame += shift;
     record.occlusionFilter.startFrame += shift;
     record.focusMixFrame += shift;

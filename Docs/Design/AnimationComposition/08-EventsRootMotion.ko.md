@@ -4,23 +4,31 @@
 
 ```cpp
 Result<void> ExtractAnimationCompositionEvents(
-    const AnimationCompositionData& composition, Span<const AnimationCompositionRange> ranges,
+    const AnimationCompositionData& composition, const AnimationCompositionStart& start,
+    Span<const AnimationCompositionRange> ranges,
     Array<AnimationCompositionEventHit>& out) noexcept;
 ```
 
-컴포지션 자체의 이벤트와 모든 슬롯 트랙의 클립 이벤트를 함께 뽑는다. 결과에는 이벤트가 어디서 왔는지(자체 또는 트랙·세그먼트·클립)와 일어난 경과 시간이 들어간다.
+컴포지션 자체의 이벤트와 모든 슬롯 트랙의 클립 이벤트를 함께 뽑는다. `start`는 `ranges`를 구할 때 쓴 시작점이다. 결과에는 이벤트가 어디서 왔는지(자체 또는 트랙·세그먼트·반복·클립), 타임라인 위치, 일어난 경과 시간이 들어간다. 즉시 이벤트도 함께 나오므로 부르는 쪽이 `ClipEvent::immediate`로 가린다.
 
 **언제 나는가**
 
-- 클립 이벤트는 세그먼트의 시작, 배율, 반복을 적용한 타임라인 시간으로 뽑는다. 클립 안의 경계 규칙은 `ExtractClipEvents`를 그대로 따른다.
-- 섹션 시작과 같은 시간에 놓인 자체 이벤트는 바로 앞에 놓인 섹션에 속한다. 그 섹션으로 바로 이동하면 나지 않는다. 역재생에서도 같다. 0초의 이벤트는 첫 섹션에 속한다. UE와 같다.
+- 이벤트의 시간을 타임라인 위치로 바꾼 뒤 지나간 범위와 비교한다. 일반 이벤트는 범위의 `begin`에 있으면 나지 않고 `end`에 있으면 난다. 이어지는 두 범위는 같은 위치에서 만나므로, 어떻게 나눠도 한 번씩만 난다. 구간 이벤트는 범위와 겹치면 난다.
+- 경계에 놓인 이벤트는 그 위치의 "바로 앞"이나 "바로 뒤"에 있는 것으로 본다. 0초의 이벤트는 바로 뒤, 끝(컴포지션 또는 클립의 길이)과 섹션 시작의 이벤트는 바로 앞이다. UE는 같은 일을 0.0001초 옮겨서 한다. 시간을 옮기지 않으므로 세그먼트 배율과 무관하다.
+- 클립 이벤트는 세그먼트의 시작, 배율, 반복을 적용한다. 반복마다 `ExtractClipEvents`와 같은 규칙으로 뽑는다. 클립이 거꾸로 움직이면(타임라인과 세그먼트 중 하나만 역방향) 바로 앞과 바로 뒤도 뒤집힌다. 세그먼트가 쓰는 범위 밖의 일반 이벤트는 나지 않는다. 클립 끝의 이벤트는 `clipEndTime`이 클립 길이보다 허용 오차(4.3절) 안에서 짧아도 난다.
+- 클립 이벤트의 위치는 float로 반올림한다. 섹션 시작이 float이기 때문이다. 반올림하지 않으면 세그먼트가 바뀌는 자리에서 시작하는 섹션으로 바로 이동할 때 앞 세그먼트의 끝 이벤트가 날 수 있다. 반올림 때문에 이벤트가 경계에 닿으면 원래 있던 쪽에 둔다. 세그먼트 안의 이벤트는 경계의 안쪽이고, 쓰는 범위 밖의 이벤트는 바깥쪽이라 나지 않는다.
+- 섹션 시작과 같은 시간에 놓인 자체 이벤트는 바로 앞에 놓인 섹션에 속한다. 그 섹션으로 바로 이동하면 나지 않는다. 역재생에서도 같다. 0초의 이벤트는 첫 섹션에 속한다. UE와 같다. 섹션 시작의 이벤트를 "바로 앞"으로 보면 정방향과 역방향 모두 이렇게 된다. 역재생으로 섹션 끝에서 들어가면 그 자리의 이벤트가 바로 난다.
+- 자체 이벤트의 시간이 컴포지션 길이를 허용 오차(4.3절) 안에서 넘으면 길이로 맞춘다. 재생 위치는 길이에서 멈추므로 맞추지 않으면 그 이벤트가 나지 않는다.
+- 자체 구간 이벤트의 끝은 시작 + 길이로 구하므로 반올림 때문에 섹션 시작을 조금 넘을 수 있다. 섹션 시작과의 차이가 허용 오차 안이면 섹션 시작에서 끝나는 것으로 본다. 그러지 않으면 그 섹션으로 바로 이동했을 때 앞 섹션의 구간이 한 번 켜진다.
+- 일어난 경과 시간은 `FindAnimationCompositionElapsed`로 구한다(5.2절).
+- 움직이지 않은 프레임에는 범위가 없다. 그 자리에서 진행 중인 구간 이벤트가 끊기지 않게 하려면 `begin`과 `end`가 같은 범위 하나를 준다. 그러면 구간 이벤트만 나온다. UE도 시간이 멈춘 프레임에 이렇게 한다. 멈춘 범위에는 방향이 없어 정방향으로 본다. 그래서 역재생이 구간의 끝 위치에 정확히 닿은 채로 멈추면 그 구간은 진행 중이 아니다. UE도 같다.
 - 끊긴 재생은 새 이벤트를 내지 않는다. 이미 시작한 구간 이벤트의 끝은 낸다. 스스로 블렌드 아웃 중인 재생은 이벤트를 계속 낸다.
 
 **어떤 순서로 부르는가**
 
-- 확률, 가중, LOD, 전용 서버로 거르는 일은 기존 `QueueClipEvents`가 한다. 가중은 프레임 앞뒤 값 중 큰 것을 쓴다.
+- 확률, 가중, LOD, 전용 서버로 거르는 일은 기존 `QueueClipEvents`가 한다. 가중은 그 프레임에 지나온 값 중 가장 큰 것을 쓴다. 한 프레임에 블렌드 인부터 블렌드 아웃까지 모두 지나가면 앞뒤 가중이 모두 0이므로, 앞뒤 값만 보면 이벤트가 전부 걸러진다.
 - 재생마다 `ClipEventStateTracker`를 하나씩 둔다. 같은 클립을 두 재생이 쓰면 이벤트도 따로 난다. 한 재생의 두 트랙이 같은 클립을 쓰면 구간 이벤트는 하나로 합친다.
-- 한 재생 안에서는 기존 순서대로 일반 이벤트, 구간 이벤트의 끝, 시작, 진행 순으로 부른다. 일반 이벤트끼리는 일어난 시간 순서다. 같은 시간이면 자체 이벤트, 트랙, 세그먼트, 이벤트 번호 순이다.
+- 한 재생 안에서는 기존 순서대로 일반 이벤트, 구간 이벤트의 끝, 시작, 진행 순으로 부른다. 일반 이벤트끼리는 일어난 시간 순서다. 같은 위치면 바로 앞에 놓인 것이 먼저고(역재생이면 바로 뒤에 놓인 것), 그다음은 자체 이벤트, 트랙, 세그먼트, 반복, 이벤트 번호 순이다. 앞 섹션에서 난 이벤트는 다음 섹션의 이벤트보다 늘 먼저다. 그래서 시간을 어떻게 나눠도 순서가 같다.
 - 게임 코드는 기존 `clipEvent`로 받는다. `SkeletalMeshClipEvent`에 핸들을 더하고, 단일 클립 재생에서는 빈 핸들이다.
 
 구간 이벤트가 한 프레임 안에 끝났다가 다시 시작하면 끊기지 않고 이어진 것으로 본다. 단일 클립의 반복 재생과 같고 UE와도 같다. 매번 정확히 구분해야 하는 판정은 일반 이벤트나 즉시 이벤트를 쓴다.
@@ -29,8 +37,11 @@ Result<void> ExtractAnimationCompositionEvents(
 
 즉시 이벤트는 콤보처럼 "이 시점까지 입력이 있으면 다음 섹션으로"를 판단할 때 쓴다. 처리기가 섹션을 옮기면 그 프레임의 남은 시간이 새 섹션에서 흐른다.
 
-- 같은 시간에 여럿이면 이벤트 번호 순으로 모두 부른다. 앞 처리기가 위치를 옮기거나 재생을 정지하면 나머지는 부르지 않는다.
-- 구간 이벤트도 즉시 이벤트로 쓸 수 있다. 시작과 끝을 닿는 순간에 부르고, 진행은 프레임마다 한 번 부른다. 진행 중에 재생이 끊기면 끝을 바로 부른다.
+- 처리기를 부르기 전에 이벤트가 속한 섹션과 이벤트의 위치를 새 시작점으로 삼는다. 섹션 끝의 이벤트도 같다. `LocateAnimationComposition`은 섹션이 끝나는 순간에 이미 다음 섹션을 주므로, 그 결과를 시작점으로 쓰면 처리기가 바꾼 연결이 무시된다.
+- 같은 시간에 여럿이면 8.1절의 순서로 모두 부른다. 그 위치의 바로 앞에 놓인 것을 먼저, 바로 뒤에 놓인 것을 이어서 부른다. 세그먼트나 반복이 구간 이벤트의 중간에서 끝나거나 시작하는 것은 그 사이다. 앞 처리기가 위치를 옮기거나 재생을 정지하면 나머지는 부르지 않는다.
+- 구간 이벤트도 즉시 이벤트로 쓸 수 있다. 시작과 끝을 닿는 순간에 부르고, 진행은 프레임마다 한 번 부른다. 진행 중에 재생이 끊기면 끝을 바로 부른다. 일반 구간 이벤트와 달리 끝났다가 다시 시작하면 끝과 시작을 모두 부른다. 겹친 두 트랙이 같은 클립을 쓸 때만 하나로 합친다. 세그먼트나 반복이 구간의 중간에서 끝나면 그 자리에서 끝을 부르고 `reachedEnd`는 거짓이다. 다음 반복이 같은 구간의 중간에서 시작하면 끊지 않고 이어 간다.
+- 일시정지는 진행 중인 구간 이벤트를 끝내지 않는다. 시작을 부른 자리에서 바로 멈춰도 같다.
+- 진행 중인 즉시 구간 이벤트를 벗어난 자리로 옮기면 그 끝을 먼저 부르고, 이어서 새 자리에 놓인 즉시 이벤트를 부른다.
 - 순수 함수는 처리기를 부를 수 없으므로 네트워크 예측은 처리기가 바꾼 시점을 새 시작으로 삼아 다시 계산한다.
 
 ## 8.3 root motion
@@ -41,7 +52,7 @@ Transform3f ExtractAnimationCompositionRootMotion(
     Span<const AnimationCompositionRange> ranges) noexcept;
 ```
 
-첫 슬롯 트랙의 세그먼트에서만 뽑는다. 클립의 `rootMotion.enable`이 꺼진 세그먼트는 움직임이 없다. 컴포넌트의 `RootMotionMode`가 쓰는 방식을 정한다.
+첫 슬롯 트랙의 세그먼트에서만 뽑는다. 클립의 `rootMotion.enable`이 꺼진 세그먼트는 움직임이 없다. 범위를 세그먼트와 그 반복의 경계에서 조각으로 나누고, 조각마다 `ExtractRootMotionFromRange`로 구한 움직임을 지나간 순서대로 이어 붙인다. 섹션을 건너뛸 때의 위치 차이는 움직임이 아니다. 가산 클립이면 기준 pose를 함께 넘긴다. 시간을 다르게 나누면 조각의 수만 달라지므로 결과는 반올림 오차 안에서 같다. 컴포넌트의 `rootMotionMode`가 쓰는 방식을 정한다.
 
 | 값 | 뜻 | UE |
 |---|---|---|
@@ -50,18 +61,126 @@ Transform3f ExtractAnimationCompositionRootMotion(
 | `Everything` | 단일 클립과 컴포지션에서 뽑아 가중대로 블렌드한다 | `RootMotionFromEverything` |
 | `AnimationCompositionsOnly`(기본) | 컴포지션에서만 뽑고 가중을 곱하지 않는다 | `RootMotionFromMontagesOnly` |
 
-`AnimationCompositionsOnly`에서는 활성인 재생만 캐릭터를 움직인다. 6.3절 규칙 때문에 그런 재생은 많아야 하나다. 블렌드 아웃을 시작하면, 스스로 시작한 것이든 끊긴 것이든, 바로 움직임을 멈춘다. 가중이 없으므로 시간을 어떻게 나눠도 결과가 같다.
+`AnimationCompositionsOnly`에서는 활성인 재생만 캐릭터를 움직인다. 6.3절 규칙 때문에 그런 재생은 많아야 하나다. 블렌드 아웃을 시작하면, 스스로 시작한 것이든 끊긴 것이든, 바로 움직임을 멈춘다. 가중이 없으므로 시간을 어떻게 나눠도 결과가 같다(반올림 오차는 있다).
 
 `Everything`은 가중이 시간에 따라 변해서 프레임 길이에 따라 결과가 조금 달라진다. 같은 결과가 필요하면 고정 tick마다 한 번씩 뽑는다. 네트워크 예측이 이렇게 한다.
 
-캐릭터에서는 `CharacterMovement`가 이동 직전에 애니메이션 시간을 진행시키고 모인 root motion을 가져간다. 지금 "root motion 없음"으로 비워 둔 분기(CR19)를 이때 채운다. 다른 Actor에서는 컴포넌트가 Actor의 transform에 바로 적용한다.
+**root 고정.** 움직임을 뽑은 클립의 root를 pose에서 고정하지 않으면 같은 움직임이 두 번 보인다. `None`이 아니면 `rootMotion.enable`을 켠 클립의 root를 고정한다. 단일 클립은 `AnimationCompositionsOnly`에서 움직임을 쓰지 않아도 root를 고정한다. UE의 단일 노드 재생과 같다. UE의 단일 노드는 `NoRootMotionExtraction`에서도 고정하지만 Rocks의 `None`은 단일 클립의 root도 풀어 준다.
+
+**`Everything`의 가중.** 화면에 보이는 비율대로 섞는다.
+
+- 온몸 레이어를 지나면 앞 결과의 몫은 그 슬롯의 바탕 가중(7.1절)만큼 남고, 재생의 몫은 그 슬롯에서의 가중이다. 가산 재생의 몫도 더한다.
+- 가지 레이어는 root 본의 마스크 가중 `r`만큼만 슬롯의 결과를 쓰고 앞 결과를 `1 - r`만큼 남긴다. 상체 레이어는 root 본이 가지에 없어 움직임에 영향을 주지 않는다. UE의 `bBlendRootMotionBasedOnRootBone`(기본값 참)과 같다.
+- 가중은 시간을 모두 진행한 뒤의 값이다. 컴포지션의 움직임은 첫 슬롯 트랙의 것이므로 그 슬롯을 덮는 레이어가 없으면 움직이지 않는다.
+- 가중의 합이 1보다 작으면 나머지는 움직이지 않은 것으로 채운다(`MakeUpToFullWeight`).
+
+### 8.3.1 누가 움직이는가
+
+Actor 하나는 컴포넌트 하나의 root motion으로만 움직인다. root motion을 재생 중인 컴포넌트 가운데 Actor의 컴포넌트 목록에서 가장 앞에 있는 것이다. `World` 모듈의 interface로 찾으므로 `Gameplay`는 스켈레탈 메시를 몰라도 된다.
+
+```cpp
+// World/Movement/IRootMotionProvider.h
+class IRootMotionProvider {
+public:
+    // 지금 root motion을 재생하는지(UE IsPlayingRootMotion).
+    virtual bool IsPlayingRootMotion() const noexcept = 0;
+    // 애니메이션 시간을 deltaSeconds만큼 진행하고 그동안의 움직임(component 공간)을 준다.
+    // 움직인 재생이 없으면 비어 있다.
+    virtual Optional<Transform3f> AdvanceRootMotion(double deltaSeconds) noexcept = 0;
+};
+
+// World/Movement/RootMotionMove.h
+struct RootMotionMove { Vec3d translation; Quatd rotation; };   // World 공간
+// before가 있으면 목록에서 그 컴포넌트보다 앞만 본다.
+ObjectHandle FindRootMotionProvider(World& world, ObjectHandle actor,
+                                    ObjectHandle before = {}) noexcept;
+// provider가 IRootMotionProvider가 아니면 비어 있다.
+Optional<Transform3f> AdvanceRootMotion(World& world, ObjectHandle provider,
+                                        double deltaSeconds) noexcept;
+RootMotionMove ConvertRootMotionToWorld(const Transform& component, const Transform& actor,
+                                        const Transform3f& motion) noexcept;
+```
+
+- `AnimationCompositionsOnly`에서는 root motion이 있는 활성 재생이 있으면 재생 중이다. 일시정지했거나 끝에 머문 재생도 재생 중이다. `Everything`이면 늘 재생 중이다. `None`과 `Discard`, leader의 pose를 따르는 컴포넌트, 시간을 진행하지 않는 컴포넌트(6.9절)는 아니다.
+- `AdvanceRootMotion`의 결과는 위치가 움직인 재생이 있을 때만 있다. 일시정지했거나 배율이 0이거나 섹션이나 단일 클립의 끝에 머물면 비어 있고, 그동안 캐릭터는 입력으로 움직인다. UE와 같다.
+- 애니메이션 이벤트의 처리기 안에서 `AdvanceRootMotion`을 부르면 시간을 진행하지 않고 Warning과 함께 빈 값을 준다. 같은 시간을 겹쳐 진행하지 않기 위해서다.
+- `Everything`에서 진행하는 동안 끝난 재생은 그 진행의 몫이 없다. 끝난 재생은 가중이 0이다. `AnimationCompositionsOnly`에서는 활성인 동안의 움직임까지 쓴다.
+- World 공간으로 바꿀 때는 컴포넌트가 움직인 만큼 Actor가 함께 움직인 것으로 본다. 메시가 캡슐에서 떨어져 있거나 돌아가 있어도 맞는다(UE `ConvertLocalRootMotionToWorld`). 컴포넌트의 World scale이 이동에 곱해진다.
+
+### 8.3.2 캐릭터
+
+`CharacterMovement`가 이동 직전에 `AdvanceRootMotion`을 부르고, 받은 움직임을 속도로 바꿔 그 이동에 쓴다. 이동 쪽 규칙은 EngineRuntime 35.16절에 있다.
+
+- 이동이 시간을 진행시킨 프레임에 컴포넌트의 Tick은 시간을 다시 진행하지 않는다. pose를 계산하고 남은 이벤트와 통지를 낸다. 즉시 이벤트는 시간을 진행하는 동안 나온다.
+- 컴포넌트의 Tick은 이동 뒤에 온다. 이동이 처음 움직임을 가져갈 때 Tick 간선을 건다. UE는 `PostInitializeComponents`에서 미리 건다. 캡슐은 Tick하지 않으므로 메시를 캡슐에 붙여도 순서가 정해지지 않는다.
+- 간선이 걸리기 전이라 컴포넌트가 그 프레임에 먼저 Tick했으면, `AdvanceRootMotion`은 시간을 다시 진행하지 않는다. 그 프레임의 첫 호출만 그 Tick의 움직임을 받고 다음 호출은 비어 있다.
+- `AdvanceRootMotion`은 World의 Tick 안에서만 부른다. 컴포넌트가 먼저 Tick했는지를 World의 지금 프레임으로 알기 때문이다.
+- 컴포넌트가 아직 Tick하지 않은 프레임에는 `AdvanceRootMotion`을 여러 번 불러도 된다. 고정 tick으로 이동하는 네트워크 예측이 그렇다. 다시 부르면 앞 번에 남은 이벤트와 통지를 먼저 낸다.
+- 이동이 진행시키지 않은 프레임에는 컴포넌트가 스스로 진행한다. 이때 나온 움직임은 한 번만 갖고 있다가 다음 `AdvanceRootMotion`의 앞에 이어 붙인다. 이벤트 처리기가 프레임 도중에 재생을 시작해도 첫 움직임이 빠지지 않게 하기 위해서다. 그 사이에 스스로 다시 진행하면 앞의 것은 버린다.
+- 이동할 수 없는 상태(이동 모드 `None`, 물리 시뮬레이션)여도 시간은 진행하고 움직임은 버린다.
+- 스스로 진행한 움직임을 갖고 있는 동안 재생을 멈추거나 `pauseAnims`를 켜면 그 움직임은 버린다. 앞선 다른 컴포넌트가 Actor를 움직이는 동안에는 갖고 있지 않는다. 앞선 컴포넌트의 재생이 끝나거나 블렌드 아웃을 시작한 프레임은 예외다. 뒤의 컴포넌트가 이어받으면서 그 프레임의 움직임까지 함께 쓰므로, 두 메시가 동시에 root motion을 재생하지 않게 한다.
+- 이동이 시간을 진행한 뒤 컴포넌트가 Tick하기 전에 leader를 따르거나 애니메이션을 꺼도, 남은 이벤트와 통지는 그 프레임의 Tick이 낸다.
+- 이동과 Tick 사이에 이벤트 처리기 밖에서 조작 함수를 부르면 컴포지션의 남은 이벤트가 그 함수 안에서 나온다(6.9절). 단일 클립의 이벤트는 그대로 Tick에서 나온다.
+- 이동 컴포넌트에만 Tick 간격을 두면 안 된다. 이동은 간격만큼의 시간을 한 번에 진행하고 메시도 사이의 프레임마다 스스로 진행하므로 애니메이션이 빨라진다. 메시에도 같은 간격을 둔다. UE도 같다.
+- `pauseAnims`인 컴포넌트는 재생 중이 아니다. 그래서 Controller도 `runPhysicsWithNoController`도 없는 캐릭터는 그동안 이동을 실행하지 않고 중력도 받지 않는다. UE는 `bPauseAnims`를 보지 않고 이동을 계속한다.
+- 한 프레임에 여러 번 진행하다가 재생이 끝나면 `IsPlayingRootMotion()`이 거짓이 된다. 그 프레임의 남은 호출은 시간을 진행하지 않는다. 블렌드 아웃은 다음 프레임부터 이어진다.
+
+### 8.3.3 그 밖의 Actor
+
+컴포넌트가 자기 Tick에서 시간을 진행한 뒤 Actor의 root 컴포넌트를 옮기고 돌린다. pose를 계산하고 일반 이벤트를 내기 전이다. UE는 Character가 아니면 뽑은 움직임을 쓰지 않는다.
+
+- 충돌을 검사하지 않고 옮긴다. 막혀야 하는 Actor는 Character를 쓰거나, `Discard`로 두고 직접 움직인다.
+- root 컴포넌트가 물리 시뮬레이션 중이면 옮기지 않는다. 옮길 수 없는(`Movable`이 아닌) root면 한 번 Warning을 낸다.
+- `Actor::ConsumesRootMotion()`이 참이면 옮기지 않는다. 이동 컴포넌트가 있는 `Character`가 참을 돌려준다. 직접 움직임을 가져가는 Actor도 이 함수를 재정의하고 `AdvanceRootMotion`을 부른다.
 
 ## 8.4 전용 서버
 
-- 시간만 진행하면 섹션, 이벤트, root motion, 통지가 모두 나온다. pose는 계산하지 않는다. `OnlyTickAnimationCompositionsWhenNotRendered`가 이 방식이다.
-- 지금 `VisibilityBasedPoseTick`은 값과 상관없이 항상 pose를 계산한다. 화면에 보이는지를 렌더러(RS12)가 아직 알려 주지 않기 때문이다. 전용 서버는 렌더링하지 않으므로 항상 "보이지 않음"이다. 그래서 서버 쪽은 RS12를 기다리지 않고 ACM6에서 구현한다. `triggerOnDedicatedServer`로 이벤트를 거르는 연결도 이때 한다.
-- 무기 판정처럼 특정 본의 위치가 필요하면 본 목록을 주고 `EvaluateAnimationCompositionBones`를 부른다. 그 본과 조상 본만 계산한다.
-- 전용 서버라고 해서 방식을 몰래 바꾸지 않는다. 컴포넌트 설정이 정한다.
+시간만 진행하면 섹션, 이벤트, root motion, 통지가 모두 나온다. 전용 서버는 화면을 그리지 않으므로 pose를 계산하지 않고 이 방식으로 돌 수 있다.
+
+**전용 서버인지 아는 방법.** `World::IsDedicatedServer()`다. `GameInstance`가 World를 만들 때 `NetMode`에 맞춰 `WorldCreateDesc::isDedicatedServer`로 넘긴다(권한과 스트리밍 방식을 넘기는 자리와 같다). 그래서 `WorldSubsystem`의 `Initialize`도 안다. 기본은 거짓이다. 에디터와 미리 보기 World는 정하지 않는다.
+
+**보이는지.** 전용 서버의 메시는 항상 "보이지 않음"이다. 그 밖의 World는 최근에 그렸는지를 렌더러(RS12)가 아직 알려 주지 않으므로 항상 "보임"으로 본다. 렌더러가 알려 주게 되면 `SkinnedMeshComponent::IsPoseVisible()` 한 곳만 바꾼다.
+
+**보이지 않을 때 하는 일**은 컴포넌트의 `visibilityBasedPoseTick`이 정한다. 전용 서버라고 해서 다른 값으로 바꾸지 않는다. 보이면 값과 상관없이 모두 한다.
+
+| 값 | 컴포지션 시간 | 단일 클립 시간 | pose |
+|---|---|---|---|
+| `AlwaysTickPoseAndRefreshBones` | 진행 | 진행 | 계산 |
+| `AlwaysTickPose` | 진행 | 진행 | 그대로 둠 |
+| `OnlyTickAnimationCompositionsAndRefreshBonesWhenPlaying` | 진행 | 컴포지션을 재생할 때만 진행 | 컴포지션을 재생할 때만 계산 |
+| `OnlyTickAnimationCompositionsWhenNotRendered` | 진행 | 멈춤 | 그대로 둠 |
+| `OnlyTickPoseWhenRendered` | 멈춤 | 멈춤 | 그대로 둠 |
+
+- `AnimationCompositionsOnly`에서 root motion이 있는 재생이 있으면 `OnlyTickPoseWhenRendered`에서도 컴포지션과 단일 클립의 시간을 진행한다. 서버의 캐릭터가 제자리에 서 있으면 안 되기 때문이다. pose는 계산하지 않는다. 블렌드 아웃 중에도 진행하므로 `Ended`까지 나온다. UE는 블렌드 아웃을 시작하면 멈춘다(9장).
+- 시간이 진행하면 그 이벤트와 통지도 나온다. 멈추면 나오지 않는다. `OnlyTickPoseWhenRendered`에서는 root motion이 없는 재생은 시작해도 끝나지 않으므로, 서버에서 컴포지션을 쓰는 컴포넌트에는 맞지 않는다.
+- "컴포지션을 재생할 때"는 Tick을 시작할 때 진행 중인 재생이 있는지로 정한다. 그래서 마지막 재생이 끝난 프레임에도 pose를 계산해, 끝난 재생의 pose가 남지 않는다. 재생이 끝난 뒤 관성 블렌드가 남아 있는 동안(7.4절)도 재생 중과 같게 한다. UE는 진행한 뒤에 다시 보므로 끝나기 직전의 pose가 남는다.
+- 셋째 값에서 단일 클립도 진행하는 것은 UE와 같다. UE의 주석은 그래프를 갱신하지 않는다고 하지만, 코드(`AnimInstance.cpp:709`)는 재생 중이면 그래프까지 갱신한다.
+- 넷째 값에서 컴포지션이 진행하는 동안 단일 클립의 진행 중인 구간 이벤트는 끝난다(UE `ClearQueuedAnimEvents`와 같다). 다시 보이면 새로 시작한다.
+- pose를 그대로 두면 소켓에 붙은 자식과 물리 body도 마지막 pose를 따른다. 컴포넌트를 옮기면 함께 옮겨진다. 물리로 섞은 pose를 애니메이션 pose로 되돌린 Tick에는 pose를 계산하지 않아도 kinematic body를 그 pose로 옮긴다. 그러지 않으면 래그돌을 끈 뒤에 body가 쓰러진 자리에 남는다. UE는 pose를 계산할 때만 옮기므로 남는다(9장).
+- leader를 따르는 컴포넌트는 값과 상관없이 매 Tick leader의 pose를 복사한다. 그래야 본과 소켓을 물었을 때 leader와 같은 값이 나온다(UE는 물을 때 leader를 읽는다). 렌더러에 넘길 skinning은 보이거나 첫째 값일 때만 만든다.
+- `OverrideAnimationData`처럼 pose를 바로 바꾸는 함수는 값과 상관없이 그 자리에서 계산한다. `SetPosition`은 시간만 바꾸므로 pose를 계산하지 않는 컴포넌트에서는 본에 나타나지 않는다. UE도 같다.
+- delta가 0인 Tick은 넷째 값에서도 단일 클립의 구간 이벤트를 끝내지 않는다. 시간이 흐르지 않았기 때문이다.
+- `PoseableMeshComponent`는 바뀐 본이 있을 때만 다시 만들므로 이 값을 쓰지 않는다.
+- `SkeletalMeshActor`의 기본값은 `AlwaysTickPose`다(UE와 같다). 그러므로 전용 서버에서는 pose가 갱신되지 않는다. 서버의 판정이 본을 쓰면 첫째 값으로 바꾸거나 아래 함수를 쓴다.
+
+**이벤트 거르기.** 컴포지션과 단일 클립 모두 `ClipEventFilterContext::dedicatedServer`에 `World::IsDedicatedServer()`를 넣는다. `triggerOnDedicatedServer`가 거짓인 이벤트는 전용 서버에서 나오지 않는다. 즉시 이벤트는 이 설정으로 거르지 않는다(8.2절, UE의 Branching Point와 같다).
+
+**필요한 본만 계산하기.** 무기 판정처럼 특정 본의 위치가 필요하면 `SkeletalMeshComponent::EvaluateAnimationBones`를 부른다. UE에는 없는 함수다.
+
+```cpp
+// 결과는 component 공간이다. World 공간은 WorldTransform을 곱한다.
+const uint16 bones[] = {static_cast<uint16>(mesh.BoneIndex(handName))};
+Transform3f transforms[1];
+if (auto done = mesh.EvaluateAnimationBones(bones, transforms); !done) { return done; }
+```
+
+- 지금 시간의 pose다. 단일 클립 위에 컴포지션을 레이어 순서로 덮은 값이고, 보이는 컴포넌트의 Tick이 계산하는 값과 같다. 다만 지금 LOD에서 뺀 본도 계산한다(Tick은 참조 pose로 둔다). 물리로 섞은 결과는 넣지 않는다.
+- 그 본과 조상만 계산한다. 가상 본이면 그 본이 가리키는 본도 계산한다. 숨긴 본도 계산한다.
+- 컴포넌트의 pose, 시간, 이벤트, 커브를 바꾸지 않는다. 이벤트 처리기 안에서 불러도 된다.
+- 같은 본 목록으로 다시 부르면 할당하지 않는다. 목록이나 메시가 바뀌면 계산할 본을 다시 고른다.
+- 오류: 두 span의 길이가 다르거나 본 번호가 범위 밖이면 `InvalidArgument`, 메시를 로드하지 않았으면 `NotReady`, `enableAnimation`이 꺼졌거나 leader를 따르는 컴포넌트면 `Unsupported`(따르는 pose는 leader에 묻는다), 할당 실패. 실패하면 결과 배열을 바꾸지 않는다. `forceRefPose`면 참조 pose를 준다.
+
+개정 18까지 이 함수의 이름은 `EvaluateAnimationCompositionBones`였다. 단일 클립까지 합친 결과이므로 바꿨다.
 
 ## 8.5 네트워킹 요구와 대응
 
@@ -83,5 +202,6 @@ Transform3f ExtractAnimationCompositionRootMotion(
 - 동시 재생 상한은 활성 재생으로 세어 4개다. 이 제한은 네트워크로 보내는 재생에만 있다.
 - 재생 기록은 재생 중에 바꾼 섹션 연결을 8개까지 담는다. 이 제한도 네트워크로 보내는 재생에만 있다.
 - 예측 이동은 고정 tick마다 root motion을 한 번씩 뽑는다.
-- 재생 기록은 마지막으로 시작한 블렌드의 종류(블렌드 인, 자동 블렌드 아웃, 끊김), 시작 tick, 그때의 가중, 실제로 걸리는 시간, 곡선 종류를 담는다. 늦게 접속한 쪽은 이 값을 `resume`으로 넘겨 같은 가중을 얻는다. 기록에는 커브 에셋이 없으므로, 곡선이 Custom인데 커브가 비어 있으면 컴포지션 에셋에 있는 같은 방향의 커브를 쓴다. 에셋에도 없으면 오류다. 재생할 때 따로 넘긴 커브는 네트워크로 보내지 않는다.
+- 시간 늘이기(5.5절)는 배율과 에셋만으로 정해지므로 따로 보내지 않는다. 위치를 시간으로 구하는 쪽은 받은 배율로 `AnimationCompositionStretch`를 만들어 `AnimationCompositionStart::stretch`에 넣는다. 넣지 않으면 재생기와 위치가 달라진다.
+- 재생 기록은 마지막으로 시작한 블렌드의 종류(블렌드 인, 자동 블렌드 아웃, 끊김), 시작 tick, 그때의 가중, 실제로 걸리는 시간, 곡선 종류, 본별 블렌드 프로필의 이름(7.3절)을 담는다. 늦게 접속한 쪽은 이 값을 `resume`으로 넘겨 같은 가중을 얻는다. 기록에는 커브 에셋이 없으므로, 곡선이 Custom인데 커브가 비어 있으면 컴포지션 에셋의 같은 방향 블렌드에 있는 커브를 쓴다. 에셋의 곡선도 Custom일 때만이고, 아니면 오류다. 재생할 때 따로 넘긴 커브는 네트워크로 보내지 않는다.
 - 가중은 시작 가중, 지난 시간, 블렌드 시간, 곡선만으로 정해진다. 서버와 클라이언트가 같은 값을 얻도록 양쪽 모두 전송용으로 줄인 시작 가중(16비트)으로 계산한다.

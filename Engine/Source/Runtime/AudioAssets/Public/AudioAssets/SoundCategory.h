@@ -26,7 +26,7 @@ namespace rocks {
 class MixBus;
 class ObjectRegistry;
 
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ROCKS_AUDIOASSETS_API SoundCategory final : public Asset {
     ROCKS_GENERATED_BODY()
 

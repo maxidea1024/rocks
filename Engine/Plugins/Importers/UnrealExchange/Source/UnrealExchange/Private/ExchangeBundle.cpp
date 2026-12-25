@@ -63,6 +63,8 @@ constexpr ExchangeClassEntry ExchangeClassTable[] = {
     {ExchangeClass::MaterialParameterCollection, "MaterialParameterCollection"},
     {ExchangeClass::PhysicalMaterial, "PhysicalMaterial"},
     {ExchangeClass::PhysicsAsset, "PhysicsAsset"},
+    {ExchangeClass::CurveFloat, "CurveFloat"},
+    {ExchangeClass::AnimMontage, "AnimMontage"},
 };
 
 constexpr ExchangeBlobLayout ExchangeBlobLayouts[] = {
@@ -1227,7 +1229,12 @@ bool IsExchangeReplaceableTarget(ExchangeClass type) noexcept {
            type == ExchangeClass::MaterialFunction ||
            type == ExchangeClass::MaterialFunctionInstance ||
            type == ExchangeClass::MaterialParameterCollection ||
-           type == ExchangeClass::PhysicalMaterial || type == ExchangeClass::PhysicsAsset;
+           type == ExchangeClass::PhysicalMaterial || type == ExchangeClass::PhysicsAsset ||
+           type == ExchangeClass::CurveFloat;
+}
+
+bool IsExchangeReferenceTarget(ExchangeClass type) noexcept {
+    return type != ExchangeClass::Unsupported && type != ExchangeClass::AnimMontage;
 }
 
 ExchangeBundle::ExchangeBundle(Allocator& allocator) noexcept

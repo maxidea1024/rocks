@@ -49,4 +49,13 @@ ROCKS_ANIMATIONRUNTIME_API void AccumulateAdditive(const PoseSkeleton& skeleton,
                                                    AdditiveType type,
                                                    Span<const uint16> bones) noexcept;
 
+// AccumulateAdditive와 같지만 가중이 본마다 다르다(UE SlotEvaluatePoseWithBlendProfiles의 가산
+// 부분).
+//
+// 계약: type은 None이 아니고 weights의 길이는 본 수다(ROCKS_ASSERT).
+ROCKS_ANIMATIONRUNTIME_API void
+AccumulateAdditiveByBone(const PoseSkeleton& skeleton, Span<Transform3f> base,
+                         Span<const Transform3f> additive, Span<const float> weights,
+                         AdditiveType type, Span<const uint16> bones) noexcept;
+
 } // namespace rocks

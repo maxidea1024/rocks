@@ -48,6 +48,11 @@ TEST(MaterialContextValue_TableIsWellFormed) {
         CHECK(value.form == MaterialContextValueForm::Function || value.argumentCount == 0);
         CHECK(value.minimumTier <= MaterialCapabilityTier::Sm6);
         CHECK(value.derivative <= MaterialDerivative::Valid);
+        // 대체 함수는 표시와 이름을 함께 두고, 이전 프레임 변형이 없는 함수형 값에만 있다(6.9절).
+        CHECK(value.substituteDefine.IsEmpty() == value.substituteName.IsEmpty());
+        CHECK((value.substituteDefine.IsEmpty() ||
+               (value.form == MaterialContextValueForm::Function && !value.hasPrevious &&
+                !value.alwaysSupplied)));
         if (!value.unrealName.IsEmpty()) {
             ++unreal;
         }

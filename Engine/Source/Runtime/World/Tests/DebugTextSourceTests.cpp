@@ -244,7 +244,10 @@ TEST(DebugTextBatch_KeepsTextsAndColors) {
     batch.AddLabel(Somewhere, "");
     batch.AddLabel(Vec3d(platform::PlatformMath::QuietNaN<double>(), 0.0, 0.0), "nan");
     batch.AddLabel(Vec3d(0.0, 0.0, platform::PlatformMath::Infinity<double>()), "infinite");
-    CHECK(batch.Labels().Size() == 2 && !batch.IsIncomplete());
+    // 잘못된 UTF-8은 그리는 쪽이 받지 못한다(셰이퍼가 받으면 Fatal이다).
+    batch.AddLabel(Somewhere, "cut \xEA\xB0");
+    batch.AddLine("bad \xFF");
+    CHECK(batch.Labels().Size() == 2 && batch.Lines().Size() == 3 && !batch.IsIncomplete());
 
     batch.Clear();
     CHECK(batch.IsEmpty());

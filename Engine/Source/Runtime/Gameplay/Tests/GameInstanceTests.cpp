@@ -505,7 +505,8 @@ TEST(GameInstance_AppLifecycleReachesSubsystemsAndGame) {
     CHECK(EventsAre(expected));
 }
 
-// 서버는 셀을 거리로 고르지 않는다(Docs/Design/WorldStreaming 4.9절).
+// 서버는 셀을 거리로 고르지 않는다(Docs/Design/WorldStreaming 4.9절). 전용 서버의 World는 그것을
+// 안다(Docs/Design/AnimationComposition 8.4절).
 TEST(GameInstance_SetsStreamingModeForNetMode) {
     const struct {
         NetMode net;
@@ -519,7 +520,9 @@ TEST(GameInstance_SetsStreamingModeForNetMode) {
         fixture.game.netMode = entry.net;
         REQUIRE(fixture.Start());
         auto checked = fixture.With([&](TestGameInstance& game) noexcept {
-            return game.CurrentWorld()->StreamingMode() == entry.streaming;
+            return game.CurrentWorld()->StreamingMode() == entry.streaming &&
+                   game.CurrentWorld()->IsDedicatedServer() ==
+                       (entry.net == NetMode::DedicatedServer);
         });
         CHECK(checked && checked.Value());
     }

@@ -86,18 +86,6 @@ AudioDeviceContext::ClampReverb(audio::ReverbEffectParams value) noexcept {
     return value;
 }
 
-bool AudioDeviceContext::SameReverb(const audio::ReverbEffectParams& a,
-                                    const audio::ReverbEffectParams& b) noexcept {
-    return a.bypassEarlyReflections == b.bypassEarlyReflections &&
-           a.reflectionsDelay == b.reflectionsDelay && a.gainHf == b.gainHf &&
-           a.reflectionsGain == b.reflectionsGain &&
-           a.bypassLateReflections == b.bypassLateReflections && a.lateDelay == b.lateDelay &&
-           a.decayTime == b.decayTime && a.density == b.density && a.diffusion == b.diffusion &&
-           a.airAbsorptionGainHf == b.airAbsorptionGainHf && a.decayHfRatio == b.decayHfRatio &&
-           a.lateGain == b.lateGain && a.gain == b.gain && a.wetLevel == b.wetLevel &&
-           a.dryLevel == b.dryLevel && a.bypass == b.bypass && a.quad == b.quad;
-}
-
 Result<void> AudioDeviceContext::RegisterReverbReturn() noexcept {
     // 엔진 리버브 버스(UE 마스터 리버브 submix — 부모 Main, background mute 참)다. 효과는 plate
     // 리버브 하나이고 참조 하나를 영구히 쥔다(3.48.3절).
@@ -341,7 +329,7 @@ void AudioDeviceContext::UpdateReverb(uint64 now) noexcept {
     // convolution은 wet만 비교·게시한다(3.56.6절).
     const bool changed = !reverbPublishedValid_ || reverbPublishedKind_ != reverbKind_ ||
                          (convolution ? published.wetLevel != reverbPublished_.wetLevel
-                                      : !SameReverb(published, reverbPublished_));
+                                      : !(published == reverbPublished_));
     if (handle.IsValid() && changed) {
         audio::AudioEffectParams params;
         if (convolution) {
@@ -396,9 +384,7 @@ float AudioDeviceContext::ReverbSendLevelFor(const Record& record,
 
     // 감쇠 방법은 위치 재생에만 쓴다(UE PlaySound2D는 bHasAttenuationSettings를 세우지 않아 2D 양
     // — 공간화 판정 record.spatialized와 같다).
-    const SoundAttenuation* attenuation = record.spatialized && playable.attenuation.HasValue()
-                                              ? &playable.attenuation.Value()
-                                              : nullptr;
+    const SoundAttenuation* attenuation = record.spatialized ? AttenuationOf(record) : nullptr;
     // 거리 방법이면 지금 양이 0이어도 묶음마다 다시 본다(리스너가 움직이면 생긴다).
     distanceDependent = attenuation != nullptr && attenuation->enableReverbSend &&
                         attenuation->reverbSendMethod != ReverbSendMethod::Manual;

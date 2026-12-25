@@ -184,7 +184,6 @@ TEST(MaterialSourceWriter_RefractionCoverageDefine) {
     REQUIRE(env.ready);
     GraphFixture fixture(env);
     MaterialTraitsDesc traits = Traits(BlendMode::Translucent);
-    traits.usesDistortion = true;
     traits.refractionMethod = RefractionMethod::IndexOfRefraction;
     const StringView define("#define MATERIAL_REFRACTION_COVERAGE_IGNORED 1\n");
     Generated accounted(env.allocator);
@@ -195,8 +194,9 @@ TEST(MaterialSourceWriter_RefractionCoverageDefine) {
     Generated ignored(env.allocator);
     REQUIRE(Generate(fixture, traits, ignored));
     CHECK(Contains(ignored.source.text.View(), define));
-    // 굴절하지 않는 머티리얼은 방식을 쓰지 않는다.
-    traits.usesDistortion = false;
+    // 굴절하지 않는 머티리얼은 방식을 쓰지 않는다(굴절 여부는 refractionMethod가 정한다 —
+    // MaterialSystem 5.6.1절 개정 172).
+    traits.refractionMethod = RefractionMethod::None;
     Generated plain(env.allocator);
     REQUIRE(Generate(fixture, traits, plain));
     CHECK(!Contains(plain.source.text.View(), define));

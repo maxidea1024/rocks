@@ -16,20 +16,24 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
+#include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshBoneQuery.h"
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSources.h"
 
 namespace rocks {
 
 SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
-    : SkinnedMeshComponent(allocator), clipEvent(allocator), physicsTeleported(allocator),
-      constraintBroken(allocator), animationToPlay_(allocator), currentClip_(allocator),
-      clipBinding_(allocator), clipBindingReport_(allocator), clipLocal_(allocator),
-      clipRequired_(allocator), clipExcludedBones_(allocator), clipEventHits_(allocator),
-      clipEventQueue_(allocator), clipEventTracker_(allocator), clipEventDispatch_(allocator),
-      clipEventEndDispatch_(allocator), clipAllBones_(allocator), clipCurveValues_(allocator),
-      clipCurves_(allocator), morphOverrideNames_(allocator), morphOverrideValues_(allocator),
-      previousMorphWeights_(allocator), bodies_(allocator), bodyBones_(allocator),
+    : SkinnedMeshComponent(allocator), clipEvent(allocator), animationCompositionChanged(allocator),
+      allAnimationCompositionsEnded(allocator), scriptClipEvent(allocator),
+      scriptAnimationCompositionChanged(allocator), physicsTeleported(allocator),
+      constraintBroken(allocator), animationToPlay_(allocator), slotLayers_(allocator),
+      currentClip_(allocator), clipBinding_(allocator), clipBindingReport_(allocator),
+      clipLocal_(allocator), clipRequired_(allocator), clipExcludedBones_(allocator),
+      clipEventHits_(allocator), clipEventQueue_(allocator), clipEventTracker_(allocator),
+      clipEventDispatch_(allocator), clipEventEndDispatch_(allocator), clipAllBones_(allocator),
+      clipCurveValues_(allocator), clipCurves_(allocator), morphOverrideNames_(allocator),
+      morphOverrideValues_(allocator), previousMorphWeights_(allocator), bodies_(allocator), bodyBones_(allocator),
       bodyWeights_(allocator), bodySimulating_(allocator), bodyScales_(allocator),
       bodyInstanceSettings_(allocator), bodySceneMaterials_(allocator),
       bodyOverrideAssets_(allocator), bodyOverrideValues_(allocator),

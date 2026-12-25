@@ -1,7 +1,6 @@
 #include "PlumeLog.h"
 #include "PlumeRendererLayoutBuilder.h"
 
-#include <Core/Move.h>
 #include <Plume/PlumeDataSetLayout.h>
 #include <Plume/PlumeLightLayout.h>
 #include <Plume/PlumeLightRendererProperties.h>
@@ -32,7 +31,8 @@ const PlumeLayoutTypes& LightLayoutSlotTypes(PlumeLightLayoutSlot slot) noexcept
 
 } // namespace
 
-PlumeLightLayout::PlumeLightLayout(Allocator& allocator) noexcept : parameterBindings_(allocator) {
+PlumeLightLayout::PlumeLightLayout(Allocator& allocator) noexcept
+    : parameterBindings_(allocator), enabledBinding_(allocator) {
 }
 
 const PlumeRendererColumn& PlumeLightLayout::Column(PlumeLightLayoutSlot slot) const noexcept {
@@ -45,6 +45,7 @@ void PlumeLightLayout::Reset() noexcept {
     }
 
     parameterBindings_.Clear();
+    PlumeLayoutClearParameter(enabledBinding_);
 }
 
 Result<void> PlumeLightLayout::Build(const PlumeLightRendererProperties& light,
@@ -69,6 +70,12 @@ Result<void> PlumeLightLayout::BuildColumns(const PlumeLightRendererProperties& 
     const StringView emitter = context.sourceEmitterName;
     PlumeLayoutPlacement placement(allocator);
 
+    if (auto placed = PlumeLayoutPlaceEnabled(light.enabledBinding, mode, emitter, particles,
+                                              placement, enabledBinding_);
+        !placed) {
+        return placed;
+    }
+
     auto place = [&](const PlumeAttributeBinding& binding,
                      PlumeLightLayoutSlot slot) noexcept -> Result<void> {
         if (auto placed = PlumeLayoutPlace(binding, mode, emitter, particles,
@@ -78,12 +85,9 @@ Result<void> PlumeLightLayout::BuildColumns(const PlumeLightRendererProperties& 
         }
 
         switch (placement.status) {
-        case PlumeLayoutPlaceStatus::Parameter: {
-            PlumeRendererParameterBinding parameter(allocator);
-            parameter.slot = static_cast<uint32>(slot);
-            parameter.name = Move(placement.name);
-            return parameterBindings_.TryPushBack(Move(parameter));
-        }
+        case PlumeLayoutPlaceStatus::Parameter:
+            return PlumeLayoutPushParameter(placement, static_cast<uint32>(slot),
+                                            parameterBindings_);
         case PlumeLayoutPlaceStatus::WrongType:
             Log::Warning(LogPlume,
                          "Plume light renderer {Renderer} binding {Binding} has a type the slot "
