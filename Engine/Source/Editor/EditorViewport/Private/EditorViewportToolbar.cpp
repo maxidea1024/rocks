@@ -56,6 +56,14 @@ constexpr TextLiteral EditorViewportExposureHeading =
     Loc("EditorViewport.Toolbar.ExposureHeading", "Exposure");
 constexpr TextLiteral EditorViewportViewModeHeading =
     Loc("EditorViewport.Toolbar.ViewModeHeading", "View Mode");
+// 구운 조명의 비용을 보는 모드의 하위 메뉴다(UE OptimizationSubMenu).
+constexpr TextLiteral EditorViewportOptimizationLabel =
+    Loc("EditorViewport.Toolbar.OptimizationViewmodes", "Optimization Viewmodes");
+constexpr TextLiteral EditorViewportOptimizationToolTip =
+    Loc("EditorViewport.Toolbar.OptimizationViewmodesToolTip", "Select optimization visualizer");
+// Show 메뉴의 하위 메뉴다(UE SFG_Visualize).
+constexpr TextLiteral EditorViewportVisualizeLabel =
+    Loc("EditorViewport.Toolbar.Visualize", "Visualize");
 constexpr TextLiteral EditorViewportCommonShowFlagsHeading =
     Loc("EditorViewport.Toolbar.CommonShowFlagsHeading", "Common Show Flags");
 constexpr TextLiteral EditorViewportViewportHeading =
@@ -230,13 +238,47 @@ Result<void> FillCamera(ui::MenuBuilder& menu, Allocator& allocator,
     return FillExposure(menu, allocator, target);
 }
 
+void AddViewModes(ui::MenuBuilder& menu, const EditorViewportToolbarTarget& target,
+                  EditorViewportViewModeGroup group) noexcept {
+    for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
+        if (command.group == group) {
+            AddViewportCommand(menu, target, command.id, ui::MenuCheckKind::Radio);
+        }
+    }
+}
+
+bool HasOptimizationModes(const EditorViewportToolbarTarget& target) noexcept {
+    for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
+        if (command.group == EditorViewportViewModeGroup::Optimization &&
+            target.commands != nullptr && target.commands->IsMapped(command.id)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> FillViewModes(ui::MenuBuilder& menu, Allocator&,
                            const EditorViewportToolbarTarget& target) noexcept {
     menu.BeginSection(Text(EditorViewportViewModeHeading));
-    for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
-        AddViewportCommand(menu, target, command.id, ui::MenuCheckKind::Radio);
+    AddViewModes(menu, target, EditorViewportViewModeGroup::Common);
+    if (!HasOptimizationModes(target)) {
+        return Result<void>::Success();
     }
 
+    const EditorViewportToolbarTarget* shown = &target;
+    menu.AddSubMenu(Text(EditorViewportOptimizationLabel),
+                    ui::MenuFill::CreateLambda([shown](ui::MenuBuilder& sub) noexcept {
+                        sub.BeginSection(Text(EditorViewportOptimizationLabel));
+                        AddViewModes(sub, *shown, EditorViewportViewModeGroup::Optimization);
+                        return Result<void>::Success();
+                    }),
+                    {.isChecked = Delegate<bool()>::CreateLambda([shown]() noexcept {
+                         return EditorViewportViewModeCommandOf(shown->view->ViewMode()).group ==
+                                EditorViewportViewModeGroup::Optimization;
+                     }),
+                     .check = ui::MenuCheckKind::Radio,
+                     .toolTip = Text(EditorViewportOptimizationToolTip)});
     return Result<void>::Success();
 }
 
@@ -249,6 +291,20 @@ Result<void> FillShow(ui::MenuBuilder& menu, Allocator&,
         AddViewportCommand(menu, target, id, ui::MenuCheckKind::Check);
     }
 
+    if (target.commands == nullptr ||
+        !target.commands->IsMapped(EditorViewportToggleVolumeLightmapSamplesCommand)) {
+        return Result<void>::Success();
+    }
+
+    const EditorViewportToolbarTarget* shown = &target;
+    menu.AddSubMenu(Text(EditorViewportVisualizeLabel),
+                    ui::MenuFill::CreateLambda([shown](ui::MenuBuilder& sub) noexcept {
+                        sub.BeginSection(Text(EditorViewportVisualizeLabel));
+                        AddViewportCommand(sub, *shown,
+                                           EditorViewportToggleVolumeLightmapSamplesCommand,
+                                           ui::MenuCheckKind::Check);
+                        return Result<void>::Success();
+                    }));
     return Result<void>::Success();
 }
 

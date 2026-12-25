@@ -9,6 +9,38 @@
 
 namespace rocks::editor {
 
+namespace {
+
+// group의 보기 모드를 넣는다.
+Result<void> MapViewModes(ui::CommandList& list, EditorViewportView& view,
+                          EditorViewportViewModeGroup group) noexcept {
+    EditorViewportView* target = &view;
+    for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
+        if (command.group != group) {
+            continue;
+        }
+
+        const render::RenderViewMode mode = command.mode;
+        auto mapped = list.Map(
+            command.id, {.execute = Delegate<void()>::CreateLambda([target, mode]() noexcept {
+                             if (auto changed = target->SetViewMode(mode); !changed) {
+                                 Log::Warning(LogEditorViewport,
+                                              "The view mode could not be changed ({Error})",
+                                              ErrorCodeName(changed.Error()));
+                             }
+                         }),
+                         .isChecked = Delegate<bool()>::CreateLambda(
+                             [target, mode]() noexcept { return target->ViewMode() == mode; })});
+        if (!mapped) {
+            return mapped;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
 Result<void> MapEditorViewportViewCommands(ui::CommandList& list,
                                            EditorViewportView& view) noexcept {
     EditorViewportView* target = &view;
@@ -25,21 +57,8 @@ Result<void> MapEditorViewportViewCommands(ui::CommandList& list,
         }
     }
 
-    for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
-        const render::RenderViewMode mode = command.mode;
-        auto mapped = list.Map(
-            command.id, {.execute = Delegate<void()>::CreateLambda([target, mode]() noexcept {
-                             if (auto changed = target->SetViewMode(mode); !changed) {
-                                 Log::Warning(LogEditorViewport,
-                                              "The view mode could not be changed ({Error})",
-                                              ErrorCodeName(changed.Error()));
-                             }
-                         }),
-                         .isChecked = Delegate<bool()>::CreateLambda(
-                             [target, mode]() noexcept { return target->ViewMode() == mode; })});
-        if (!mapped) {
-            return mapped;
-        }
+    if (auto mapped = MapViewModes(list, view, EditorViewportViewModeGroup::Common); !mapped) {
+        return mapped;
     }
 
     if (auto mapped = list.Map(EditorViewportToggleRealtimeCommand,
@@ -78,6 +97,23 @@ Result<void> MapEditorViewportViewCommands(ui::CommandList& list,
                          [target]() noexcept { target->SetGridVisible(!target->IsGridVisible()); }),
                      .isChecked = Delegate<bool()>::CreateLambda(
                          [target]() noexcept { return target->IsGridVisible(); })});
+}
+
+Result<void> MapEditorViewportLightingCommands(ui::CommandList& list,
+                                               EditorViewportView& view) noexcept {
+    if (auto mapped = MapViewModes(list, view, EditorViewportViewModeGroup::Optimization);
+        !mapped) {
+        return mapped;
+    }
+
+    EditorViewportView* target = &view;
+    return list.Map(
+        EditorViewportToggleVolumeLightmapSamplesCommand,
+        {.execute = Delegate<void()>::CreateLambda([target]() noexcept {
+             target->SetVolumeLightmapSamplesVisible(!target->IsVolumeLightmapSamplesVisible());
+         }),
+         .isChecked = Delegate<bool()>::CreateLambda(
+             [target]() noexcept { return target->IsVolumeLightmapSamplesVisible(); })});
 }
 
 } // namespace rocks::editor

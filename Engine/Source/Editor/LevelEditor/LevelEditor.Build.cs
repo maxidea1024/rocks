@@ -30,5 +30,5 @@ public sealed class LevelEditor : EngineModuleRules
     protected override string[] PrivateDependencies =>
         ["EditorFramework", "EditorShellApi", "EditorBackend", "World", "UiFramework", "UiCore", "ModuleLoader", "Localization", "ToolElements",
          "PlatformWindow", "Config", "ReflectionText", "Gameplay", "LevelAssets", "SettingsEditor", "EditorViewport", "RenderData",
-         "WorldIntegration"];
+         "Renderer", "WorldIntegration"];
 }

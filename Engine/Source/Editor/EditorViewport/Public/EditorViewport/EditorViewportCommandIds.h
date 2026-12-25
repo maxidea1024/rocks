@@ -64,5 +64,9 @@ inline constexpr Guid EditorViewportStationaryLightOverlapModeCommand{EditorView
                                                                       30};
 // 구운 라이트맵의 texel 상태 보기 모드다(Docs/Design/Ignis 14.19.7절 — Rocks가 더한 것).
 inline constexpr Guid EditorViewportLightmapTexelsModeCommand{EditorViewportCommandDomain, 31};
+// 볼륨 라이트맵 표본의 표시 토글이다(Docs/Design/Ignis 14.19.7절 — UE Show > Visualize >
+// Volumetric Lightmap).
+inline constexpr Guid EditorViewportToggleVolumeLightmapSamplesCommand{EditorViewportCommandDomain,
+                                                                       32};
 
 } // namespace rocks::editor

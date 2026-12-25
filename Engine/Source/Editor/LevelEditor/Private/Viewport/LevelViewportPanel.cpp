@@ -7,6 +7,7 @@
 #include "LevelViewportFocus.h"
 #include "LevelViewportGizmo.h"
 #include "LevelViewportInteraction.h"
+#include "LevelViewportLegendView.h"
 #include "LevelViewportPreferences.h"
 #include "LevelViewportToolbar.h"
 #include "LevelViewportTracker.h"
@@ -23,6 +24,7 @@
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/ShellLightingState.h>
+#include <EditorFramework/Shell/ShellLightingViews.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
@@ -97,12 +99,18 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
         (void)args_.lighting->OnUnbuiltCountChanged().Remove(unbuiltChanged_);
     }
 
+    if (args_.lightingViews != nullptr) {
+        (void)args_.lightingViews->OnTexelStatesChanged().Remove(texelStatesChanged_);
+        args_.lightingViews->RemoveViewport(this);
+    }
+
     registration_.Reset();
     toolBar_.Reset();
     if (viewport_) {
         // 요소는 트리가 더 쥘 수 있다 — 이 패널을 가리키는 처리기·입력 hook을 먼저 푼다.
         viewport_->SetOnRealtimeChanged({});
         viewport_->SetOnExposureCommitted({});
+        viewport_->SetOnShowOptionChanged({});
         viewport_->SetOnViewChanged({});
         viewport_->SetInteraction(nullptr);
     }
@@ -151,6 +159,16 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         return Result<void>::Failure(lightingNotice.Error());
     }
 
+    auto legend = SharedPtr<LevelViewportLegendView>::TryMake(allocator_, allocator_, shaper_);
+    if (!legend) {
+        return Result<void>::Failure(legend.Error());
+    }
+
+    if (auto ready = legend.Value()->Initialize(); !ready) {
+        return ready;
+    }
+
+    legend_ = Move(legend.Value());
     viewport_ = Move(viewport.Value());
     auto guide = SharedPtr<EditorViewportGizmoGuideView>::TryMake(allocator_, allocator_, shaper_);
     if (!guide) {
@@ -208,6 +226,8 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         [self](bool) noexcept { self->SaveViewportSettings(); }));
     viewport_->SetOnExposureCommitted(EditorViewportView::ExposureCommittedHandler::CreateLambda(
         [self]() noexcept { self->SaveViewportSettings(); }));
+    viewport_->SetOnShowOptionChanged(EditorViewportView::ShowOptionChangedHandler::CreateLambda(
+        [self]() noexcept { self->SaveViewportSettings(); }));
     viewport_->SetOnViewChanged(EditorViewportView::ViewChangedHandler::CreateLambda(
         [self]() noexcept { self->OnViewChanged(); }));
 
@@ -234,6 +254,16 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         unbuiltChanged_ = watched.Value();
     }
 
+    if (args_.lightingViews != nullptr) {
+        auto watched = args_.lightingViews->OnTexelStatesChanged().TryAddLambda(
+            [self]() noexcept { self->UpdateLegendNote(); });
+        if (!watched) {
+            return Result<void>::Failure(watched.Error());
+        }
+
+        texelStatesChanged_ = watched.Value();
+    }
+
     Result<void> built = BuildCommands();
     toolbarTarget_ = {.view = viewport_.Get(), .commands = commands_.Get(), .shaper = shaper_};
     if (built) {
@@ -254,6 +284,10 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
 
     if (built) {
         built = TryAddChild(lightingNotice_);
+    }
+
+    if (built) {
+        built = TryAddChild(legend_);
     }
 
     if (built) {
@@ -283,6 +317,7 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     ConnectSelection();
     UpdateHint();
     UpdateLightingNotice();
+    UpdateLightingView();
     return Result<void>::Success();
 }
 
@@ -330,6 +365,7 @@ void LevelViewportPanel::ApplySavedSettings() noexcept {
     }
 
     viewport_->SetRealtime(saved.Value().realtime);
+    viewport_->SetVolumeLightmapSamplesVisible(saved.Value().volumeLightmapSamples);
     const EditorViewportExposure exposure{.fixed = saved.Value().fixedExposure,
                                           .ev100 = saved.Value().fixedEv100};
     if (!viewport_->SetExposure(exposure)) {
@@ -439,11 +475,18 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
             {}));
     }
 
+    float noticeTop = bar + LevelViewportNoticeMargin;
     if (arranged && lightingNotice_->GetVisibility() != ui::Visibility::Collapsed) {
+        const Vec2 size = lightingNotice_->GetDesiredSize();
         arranged = lightingNotice_->ArrangeIfNeeded(geometry.MakeChild(
-            lightingNotice_->GetDesiredSize(),
-            LevelViewportOffset(LevelViewportNoticeMargin, bar + LevelViewportNoticeMargin), {},
-            {}));
+            size, LevelViewportOffset(LevelViewportNoticeMargin, noticeTop), {}, {}));
+        noticeTop += size.y + LevelViewportNoticeMargin;
+    }
+
+    if (arranged && legend_->GetVisibility() != ui::Visibility::Collapsed) {
+        arranged = legend_->ArrangeIfNeeded(
+            geometry.MakeChild(legend_->GetDesiredSize(),
+                               LevelViewportOffset(LevelViewportNoticeMargin, noticeTop), {}, {}));
     }
 
     return arranged;
@@ -645,6 +688,10 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
     LevelViewportPanel* self = this;
     // 보기 명령은 에셋 미리보기와 같다(48.4절 4).
     Result<void> mapped = MapEditorViewportViewCommands(*list.Value(), *viewport_);
+    if (mapped) {
+        mapped = MapEditorViewportLightingCommands(*list.Value(), *viewport_);
+    }
+
     if (mapped) {
         mapped = list.Value()->Map(EditorViewportFrameSelectedCommand,
                                    {.execute = Delegate<void()>::CreateLambda(
@@ -848,6 +895,32 @@ void LevelViewportPanel::OnViewChanged() noexcept {
     if (toolBar_) {
         toolBar_->RequestRebuild();
     }
+
+    UpdateLightingView();
+}
+
+void LevelViewportPanel::UpdateLightingView() noexcept {
+    const render::RenderViewMode mode = viewport_->ViewMode();
+    if (auto shown = legend_->SetViewMode(mode); !shown) {
+        Log::Warning(LogLevelEditor, "The view mode legend could not be shown ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
+
+    if (args_.lightingViews == nullptr) {
+        return;
+    }
+
+    if (auto told = args_.lightingViews->SetViewMode(this, mode); !told) {
+        Log::Warning(
+            LogLevelEditor, "The view mode {Mode} could not ask for its lighting data ({Error})",
+            EditorViewportViewModeCommandOf(mode).name.Source(), ErrorCodeName(told.Error()));
+    }
+
+    UpdateLegendNote();
+}
+
+void LevelViewportPanel::UpdateLegendNote() noexcept {
+    legend_->SetNoteVisible(args_.lightingViews->IsMissingTexelStates());
 }
 
 void LevelViewportPanel::SaveViewportSettings() noexcept {
@@ -859,6 +932,7 @@ void LevelViewportPanel::SaveViewportSettings() noexcept {
     value.realtime = viewport_->IsRealtime();
     value.fixedExposure = viewport_->Exposure().fixed;
     value.fixedEv100 = viewport_->Exposure().ev100;
+    value.volumeLightmapSamples = viewport_->IsVolumeLightmapSamplesVisible();
     if (auto saved = args_.preferences->SetViewport(LevelViewportDefaultKey, value); !saved) {
         Log::Warning(LogLevelEditor, "The viewport settings could not be saved ({Error})",
                      ErrorCodeName(saved.Error()));

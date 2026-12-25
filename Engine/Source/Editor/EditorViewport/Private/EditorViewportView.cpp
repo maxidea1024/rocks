@@ -83,6 +83,21 @@ void EditorViewportView::SetGridVisible(bool visible) noexcept {
     onViewChanged_.ExecuteIfBound();
 }
 
+void EditorViewportView::SetVolumeLightmapSamplesVisible(bool visible) noexcept {
+    if (volumeLightmapSamplesVisible_ == visible) {
+        return;
+    }
+
+    volumeLightmapSamplesVisible_ = visible;
+    MarkChanged();
+    onShowOptionChanged_.ExecuteIfBound();
+    onViewChanged_.ExecuteIfBound();
+}
+
+void EditorViewportView::SetOnShowOptionChanged(ShowOptionChangedHandler&& handler) noexcept {
+    onShowOptionChanged_ = Move(handler);
+}
+
 void EditorViewportView::CommitExposure() noexcept {
     onExposureCommitted_.ExecuteIfBound();
 }
@@ -190,6 +205,7 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
     // PP3 — UE 에디터 show flag 초기값). 게임 view는 늘 이어서 갱신된다.
     view.realtimeUpdate = realtime_ || !editorView;
     view.motionBlur = !editorView;
+    view.showVolumeLightmapSamples = volumeLightmapSamplesVisible_ && editorView;
     const EditorViewportViewInput input{.id = id,
                                         .size = pixelSize_,
                                         .target = handle,
