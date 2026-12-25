@@ -4,6 +4,9 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelMeshBatchActor.generated.h>
+#include <LevelAssets/LevelMeshBatchActor.h>
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabAlias.h>
 #include <Prefab/PrefabArchetypeCache.h>
@@ -72,6 +75,8 @@ struct PrefabSaveFields {
     Span<const PrefabCrossReference> crossReferences;
     Span<const PrefabNodeAlias> aliases;
     Span<const PrefabPathAlias> pathAliases;
+    // 레벨 메시 묶음의 원본 레벨이다(아니면 0).
+    AssetId meshBatchSource{};
 };
 
 // source의 깊은 사본을 out 끝에 붙인다(리플렉션 값 복사). 오류: 할당 실패.
@@ -201,7 +206,34 @@ Result<void> WritePrefabSaveFields(ObjectRegistry& registry, const ObjectAccessC
     prefab.crossReferences = Move(crossReferences);
     prefab.aliases = Move(aliases);
     prefab.pathAliases = Move(pathAliases);
+#if ROCKS_WITH_EDITOR_DATA
+    prefab.meshBatchSource = fields.meshBatchSource;
+#endif
     return Result<void>::Success();
+}
+
+// 본문 root가 LevelMeshBatchActor 하나면 그 원본 레벨이다(35-Pf9cMeshBatch 16.43.4절 — 아니면 0).
+// 오류: World 조회 오류.
+Result<AssetId> FindMeshBatchSource(World& world, Span<const ObjectHandle> roots) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (roots.Size() == 1) {
+        auto type = world.Objects().AcquireType(world.Access(), roots[0]);
+        if (!type) {
+            return Result<AssetId>::Failure(type.Error());
+        }
+
+        if (type.Value().Schema().id == GeneratedType<LevelMeshBatchActor>::Id()) {
+            return world.With<LevelMeshBatchActor>(
+                roots[0], [](LevelMeshBatchActor& actor) noexcept {
+                    return Result<AssetId>::Success(actor.sourceLevel.asset);
+                });
+        }
+    }
+#else
+    (void)world;
+    (void)roots;
+#endif
+    return Result<AssetId>::Success(AssetId{});
 }
 
 // id 패키지의 Package handle이다(열려 있지 않으면 연다).
@@ -1573,6 +1605,12 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, warned.Error(), asset);
     }
 
+    auto meshBatchSource = FindMeshBatchSource(world, input.roots);
+    if (!meshBatchSource) {
+        return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, meshBatchSource.Error(),
+                                   asset);
+    }
+
     BulkDataRef body{};
     if (hasBody) {
         auto staged = set.StageBulk(asset, Move(encoded.bytes));
@@ -1596,6 +1634,7 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     fields.crossReferences = encoded.crossReferences.View();
     fields.aliases = aliases.View();
     fields.pathAliases = pathAliases.View();
+    fields.meshBatchSource = meshBatchSource.Value();
     if (auto written = set.WriteSaveFields(asset, &WritePrefabSaveFields, &fields); !written) {
         // 칸을 바꾸지 못했으면 둔 본문 bulk도 뗀다(패키지 그대로).
         if (hasBody) {
@@ -1621,7 +1660,9 @@ Guid PrefabVariantEditGuid(AssetId asset) noexcept {
 }
 
 WorldBodyReferenceRules PrefabReferenceRules(AssetId asset) noexcept {
+    static const TypeId representatives[] = {GeneratedType<LevelAsset>::Id()};
     WorldBodyReferenceRules rules;
+    rules.editorOnlyIgnored = representatives;
     rules.self = asset;
     return rules;
 }

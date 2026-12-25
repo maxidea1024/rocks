@@ -170,7 +170,7 @@ Result<PrefabSaveResult> SavePrefab(Allocator&, EditorPackageSet&, const AssetDa
 - **구현에서 정한 점(PF2c3·PF2c4)**:
   - 새 프리팹 패키지는 `EditorPackageSet::Create(path, PrefabAsset 타입, id)`로 만든다(빈 대표 에셋 — 첫 `SavePrefab`이 본문을 쓴다). 레벨의 `NewLevelAsset` 같은 팩토리는 편집 열기(PF3) 때 더한다.
   - Level 소속 검사는 이 World의 Actor인 root끼리만 본다(`World::GetActorLevel`이 실패하는 root — null·다른 Registry·Component·죽은 handle — 는 건너뛰고 인코딩 입력 검사가 그 코드로 거부한다). 단 `GetActorLevel`이 실패했는데 World Registry의 Actor 타입이면(바깥 생성 허가로 만들고 장부 등록 전) 이 World의 Actor가 아니므로 `InvalidArgument`·`PrefabUnsaveableNode`와 Error 로그다.
-  - `PrefabSaveResult`는 `objects`·`roots`·`missingReferences`·`selfReference`다. 분류 규칙은 `PrefabReferenceRules(asset)`(공개)이다.
+  - `PrefabSaveResult`는 `objects`·`roots`·`missingReferences`·`selfReference`다. 분류 규칙은 `PrefabReferenceRules(asset)`(공개)이다. EditorOnly 쓰임만 있는 레벨 대상은 의존이 아니다(레벨 메시 묶음의 원본 레벨 — [16.43.2절](35-Pf9cMeshBatch.ko.md) MB1).
   - Required Soft 대상 없음은 `ClassifyWorldBodyReferences`대로 `NotFound`·`MissingDependency`다.
   - 쿠킹 거부 처리기는 `PrefabEditor` `PrefabCookProcessor`(`PrefabCookProcessorId`)·`RegisterPrefabCookProcessor`다. 제품 hook 묶음(`ProductAssetHooks`)이 Prefab hook을, 제품 쿠킹 처리기 묶음(`ProductCookProcessors`)이 이 처리기를 등록한다 — 등록하지 않으면 기본 처리기가 편집 본문을 그대로 쿠킹한다(조용한 대체).
   - 2차 리뷰 반영:

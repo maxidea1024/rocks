@@ -1052,8 +1052,13 @@ Result<LevelSaveResult> SaveLevelCopy(Allocator& allocator, EditorPackageSet& se
     return Result<Out>::Success(prepared.result);
 }
 
-Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world,
-                                  AssetId asset, AssetDiagnostic* failure, bool main) noexcept {
+namespace {
+
+// 레벨을 여는 두 길이 함께 쓰는 본체다. instance가 null이면 편집하려고 여는 것(OpenLevel — 수리,
+// 읽기 전용·dirty 표시), 아니면 읽기만 하는 레벨 인스턴스(OpenLevelInstance)다.
+Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& set, World& world,
+                                      AssetId asset, bool main, const LevelInstanceOpen* instance,
+                                      AssetDiagnostic* failure) noexcept {
     using Out = LevelOpenResult;
     auto package = OpenPackage(set, asset, failure);
     if (!package) {
@@ -1168,12 +1173,17 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     adopt.levelAsset = asset;
     adopt.lightingData = lightingData;
     adopt.main = main;
+    if (instance != nullptr) {
+        adopt.levelInstanceGuid = instance->instance;
+        adopt.levelTransform = instance->transform;
+    }
+
     LevelOpenComponentRead componentRead{allocator, world, asset, componentPending.View(),
                                          stage.Value()->SkippedNodes()};
     // 편집 World는 편입 전에 WorldSettings를 수리한다(Docs/Design/WorldSettings 4.3절).
     LevelBodyAdoptChecks checks;
     checks.level = asset;
-    checks.repairWorldSettings = world.Kind() == WorldKind::Editor;
+    checks.repairWorldSettings = instance == nullptr && world.Kind() == WorldKind::Editor;
     auto prepared = PrepareLevelBody(allocator, world, *stage.Value(), Move(adopt), checks,
                                      LevelBodyLoaded{&ApplyLevelOpenComponentData, &componentRead});
     if (!prepared) {
@@ -1218,6 +1228,22 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
                       result.unkeptPlacements != 0 || result.failedComponentData != 0 ||
                       orphanedByFailedPlacement || repair.droppedFields != 0 ||
                       result.retypedFields != 0;
+    // 인스턴스로 읽기만 하는 열기는 패키지의 상태를 바꾸지 않는다(부르는 쪽이 결과를 보고 정한다).
+    if (instance != nullptr) {
+        if (result.readOnly || result.failedPlacements != 0 || result.orphanedReferences != 0) {
+            Log::Warning(LogLevelEditing,
+                         "Level {Level} opened as an instance is not complete ({Skipped} objects "
+                         "skipped, {Dropped} entries dropped, {Failed} actors failed, "
+                         "{FailedPlacements} placements failed, {Orphaned} orphaned references, "
+                         "{FailedData} component data rows not applied, {Retyped} retyped fields)",
+                         asset.value, result.skippedObjects, result.droppedEntries,
+                         result.failedActors, result.failedPlacements, result.orphanedReferences,
+                         result.failedComponentData, result.retypedFields);
+        }
+
+        return Result<Out>::Success(result);
+    }
+
     // 수리로 클래스를 바꾸며 옛 값을 버렸으면 읽기 전용이다(값을 잃은 채 저장되지 않게 —
     // WorldSettings 4.3절). 두 길: 설정 클래스를 되돌리거나 읽기 전용을 풀고 그대로 저장한다.
     if (repair.droppedFields != 0) {
@@ -1265,6 +1291,26 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     }
 
     return Result<Out>::Success(result);
+}
+
+} // namespace
+
+Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world,
+                                  AssetId asset, AssetDiagnostic* failure, bool main) noexcept {
+    return OpenLevelBody(allocator, set, world, asset, main, nullptr, failure);
+}
+
+Result<LevelOpenResult> OpenLevelInstance(Allocator& allocator, EditorPackageSet& set, World& world,
+                                          AssetId asset, const LevelInstanceOpen& instance,
+                                          AssetDiagnostic* failure) noexcept {
+    if (instance.instance.IsNull()) {
+        Log::Error(LogLevelEditing, "Level {Level} cannot be opened as an instance without an id",
+                   asset.value);
+        return LevelEditFail<LevelOpenResult>(failure, AssetDiagnosticCode::None,
+                                              ErrorCode::InvalidArgument, asset);
+    }
+
+    return OpenLevelBody(allocator, set, world, asset, false, &instance, failure);
 }
 
 Result<void> SyncLevelsForTryout(World& edit) noexcept {

@@ -75,6 +75,8 @@ Result<RootRef<Object>> CommitLevelBody(WorldBodyStage&, ConstructionContext&,
 - 편집 World의 변경이 `LevelAsset` 패키지를 dirty로 만드는 일(편집 Transaction → 패키지 dirty)은 Strata 몫이다(ST9a).
 - 저장은 편집 World 객체의 값을 바꾸지 않는다(본문은 사본이다).
 
+**인스턴스로 열기**(`OpenLevelInstance(world, asset, {transform, instance})`, 개정 27): 도구가 레벨 안의 레벨 인스턴스를 펼쳐 읽기만 할 때 쓴다([Prefab 16.43.2절](../Prefab/35-Pf9cMeshBatch.ko.md) MB5). 아래 열기와 같은 단계를 밟되, 레벨 Transform과 인스턴스 Guid를 편입에 넘기고, 주 Level이 되지 않으며, WorldSettings를 수리하지 않고, 패키지를 읽기 전용이나 dirty로 바꾸지 않는다. 내용이 온전하지 않으면 결과와 Warning으로 알린다.
+
 **열기**(`LevelAssetsEditor::OpenLevel(world, asset)`):
 
 1. `EditorPackageSet`으로 `LevelAsset` 패키지를 연다(Hard·EditorOnly 의존이 함께 읽힌다).

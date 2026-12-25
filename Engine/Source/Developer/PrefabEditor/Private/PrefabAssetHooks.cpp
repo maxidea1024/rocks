@@ -92,6 +92,18 @@ Result<void> PrefabTags(const AssetTypeHookContext& context, AssetTagSink& sink)
         }
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    if (!prefab.meshBatchSource.IsNull()) {
+        char storage[GuidTextBytes];
+        FixedStringBuilder text{Span<char>(storage)};
+        if (auto formatted = text.TryAppendFormat("{}", prefab.meshBatchSource.value); !formatted) {
+            return formatted;
+        }
+
+        return sink.Add(PrefabMeshBatchSourceTagKey, text.View());
+    }
+#endif
+
     return Result<void>::Success();
 }
 
@@ -135,6 +147,8 @@ public:
     Array<PrefabPlacement> nested;
     Array<PrefabNodeAlias> aliases;
     Array<PrefabCrossReference> crossReferences;
+    // 레벨 메시 묶음의 원본 레벨이다(35-Pf9cMeshBatch 16.43.4절).
+    AssetId meshBatchSource{};
 
 private:
     // 칸을 asset과 맞바꾼다. asset을 쓰기로 얻지 못하면 아무것도 바꾸지 않는다.
@@ -157,6 +171,9 @@ private:
         SwapPrefabCopyValue(prefab.nested, nested);
         SwapPrefabCopyValue(prefab.aliases, aliases);
         SwapPrefabCopyValue(prefab.crossReferences, crossReferences);
+#if ROCKS_WITH_EDITOR_DATA
+        SwapPrefabCopyValue(prefab.meshBatchSource, meshBatchSource);
+#endif
         return Result<void>::Success();
     }
 };
@@ -829,6 +846,12 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
         revision = prefab.contentRevision;
         objectCount = prefab.objectCount;
         base = prefab.base.asset;
+#if ROCKS_WITH_EDITOR_DATA
+        // 원본 레벨을 함께 복제하면 사본 본문의 sourceLevel처럼 사본 레벨을 가리킨다.
+        copy.meshBatchSource = context.group != nullptr
+                                   ? GroupCopyOrSelf(*context.group, prefab.meshBatchSource)
+                                   : prefab.meshBatchSource;
+#endif
         bool copied = info.TryAppend(prefab.nodeInfo.View()) &&
                       types.TryAppend(prefab.bodyTypes.View()) &&
                       subobjects.TryAppend(prefab.bodySubobjects.View()) &&

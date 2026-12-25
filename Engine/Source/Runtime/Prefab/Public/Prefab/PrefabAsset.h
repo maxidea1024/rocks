@@ -226,6 +226,12 @@ public:
     // EditorOnly 쓰임만 있는 대상(EditorOnly 의존)이다.
     ROCKS_PROPERTY(ReadOnly, EditorOnly) ObjectRefArray<Object> editorAssetReferences;
 #endif
+#if ROCKS_WITH_EDITOR_DATA
+    // 레벨 메시 묶음 prefab이면 묶은 원본 레벨이다(Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md
+    // 16.43.4절 — 아니면 0). 저장이 본문의 LevelMeshBatchActor에서 얻어 쓴다. 의존이 아니라 색인
+    // 태그의 재료다: 원본 레벨이 바뀌면 어느 묶음을 다시 만들지 찾는다.
+    ROCKS_PROPERTY(ReadOnly, EditorOnly) AssetId meshBatchSource {};
+#endif
     // 함께 읽지 않는 대상(LazyLoad 필드 값 — Soft 의존)이다.
     ROCKS_PROPERTY(ReadOnly) Array<SoftObjectRef<>> softReferences;
     // 본문 노드 수다(NodeTable과 다르면 해석이 CorruptData).

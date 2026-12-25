@@ -25,7 +25,7 @@ PF9c는 레벨 하나에 놓인 정적 메시들을 모아, 같은 메시끼리 
 
 | ID | 결정 | 근거 |
 |---|---|---|
-| MB1 | 클래스는 LevelAssets 모듈의 `LevelMeshBatchActor`(Actor 파생, root는 선언 subobject `SceneComponent`, Mobility Static)다. `LevelInstanceActor`에서 파생하지 않는다. 필드는 둘이고 모두 EditorOnly다: `sourceLevel`(`SoftObjectRef<LevelAsset>`), `batchKey`(`Guid`, 읽기 전용). prefab의 의존 규칙 `PrefabReferenceRules`는 `LevelAsset`을 `softRepresentatives`에 넣는다(레벨의 `LevelReferenceRules`와 같다). | 저장은 `LevelInstanceActor`를 보고 안쪽 레벨을 셀에 굽거나 따로 읽을 레벨로 적는다(WorldStreaming 3.8·3.10절). 파생하면 묶은 메시와 원본이 함께 나온다. EditorOnly라 쿠킹 결과에 원본 레벨 참조가 없다. EditorOnly 쓰임은 `LazyLoad`를 붙여도 EditorOnly 의존이 되고, 편집기는 그 의존을 함께 연다(`EditorPackageSet` `OpensWith`). 그래서 의존 규칙을 고친다. 레벨 대상의 EditorOnly 쓰임은 의존이 아니게 되어, prefab을 열거나 저장할 때 원본 레벨이 열리지 않는다. 같은 규칙으로 prefab 안 `LevelInstanceActor::level`은 Hard 대신 Soft가 된다. 안쪽 레벨은 `LevelLoader`가 따로 읽으므로 게임 동작은 같다. |
+| MB1 | 클래스는 LevelAssets 모듈의 `LevelMeshBatchActor`(Actor 파생, root는 선언 subobject `SceneComponent`, Mobility Static)다. `LevelInstanceActor`에서 파생하지 않는다. 필드는 둘이고 모두 EditorOnly다: `sourceLevel`(`SoftObjectRef<LevelAsset>`), `batchKey`(`Guid`, 읽기 전용). prefab의 의존 규칙은 EditorOnly 쓰임만 있는 `LevelAsset` 대상을 의존에서 뺀다(`WorldBodyReferenceRules`의 새 칸 `editorOnlyIgnored`). | 저장은 `LevelInstanceActor`를 보고 안쪽 레벨을 셀에 굽거나 따로 읽을 레벨로 적는다(WorldStreaming 3.8·3.10절). 파생하면 묶은 메시와 원본이 함께 나온다. EditorOnly라 쿠킹 결과에 원본 레벨 참조가 없다. EditorOnly 쓰임은 `LazyLoad`를 붙여도 EditorOnly 의존이 되고, 편집기는 그 의존을 함께 연다(`EditorPackageSet` `OpensWith`). 그래서 의존 규칙을 고쳐, prefab을 열거나 저장할 때 원본 레벨이 열리지 않게 한다. 레벨처럼 `softRepresentatives`에 넣는 방법은 쓰지 않는다. 그러면 prefab 안 `LevelInstanceActor::level`이 Hard에서 Soft로 바뀌고, 안쪽 레벨이 쿠킹 대상에서 빠진다(WorldStreaming 3.10절 3이 Hard에 기댄다). |
 | MB2 | 묶은 결과는 prefab 에셋이다. root Actor 하나와, 묶음마다 `InstancedStaticMeshComponent` 하나가 root에 항등으로 붙는다. 저장은 `SavePrefab`을 쓴다. 놓인 인스턴스 갱신은 기존 prefab 전파(PF7)가 한다. | UE Blueprint의 SCS 자리가 Rocks에서는 prefab이다. 저장·전파·쿠킹을 새로 만들지 않는다. |
 | MB2a | 다시 묶을 때 root Actor는 저장된 prefab의 값을 이어받는다: NodeGuid(`entityGuid`)와 Actor 필드 record(소유 목록, `sourceLevel`, `batchKey` 제외). 저장된 본문이 비었으면 NodeGuid는 `DeriveGuid("Rocks.LevelMeshBatching.Root.v1", prefab AssetId)`다. 묶음 컴포넌트의 값은 매번 새로 쓰므로 prefab에서 직접 고친 값은 남지 않는다(UE와 같다). | root의 Guid가 바뀌면 놓인 인스턴스가 모두 새 Actor가 되고 override를 잃는다. 원형에서 정한 태그나 표시 이름도 남아야 한다. |
 | MB3 | 레벨에 직접 놓은 `LevelMeshBatchActor`(prefab 아님)도 제자리에서 다시 묶을 수 있다(PF9c3). Unpack한 prefab과 도구로 만든 Actor가 이 경우다. | UE의 Blueprint 없는 Packed Level Actor와 같다. |
@@ -101,7 +101,7 @@ Result<void> CollectMeshBatchesOf(Allocator&, const AssetIndex&, AssetId asset,
 Result<void> RebuildLevelMeshBatch(...) noexcept;
 ```
 
-- `sourceLevel`은 의존 표에 없으므로(MB1) 원본 레벨 id를 에셋 태그 `Prefab.MeshBatchSource`로 색인에 적는다. 태그 hook은 에셋 필드만 읽으므로 `PrefabAsset`에 EditorOnly 필드 `meshBatchSource`(`AssetId`)를 둔다. 저장(`SavePrefab`)이 본문의 최상위 `LevelMeshBatchActor`에서 값을 얻어 쓴다. 그래서 편집 세션에서 다시 저장해도 남는다. 복제는 값을 그대로 옮기고, 묶음 복제에서 원본 레벨도 함께 복제하면 사본 레벨로 바꾼다.
+- `sourceLevel`은 의존 표에 없으므로(MB1) 원본 레벨 id를 에셋 태그 `Prefab.MeshBatchSource`로 색인에 적는다. 태그 hook은 에셋 필드만 읽으므로 `PrefabAsset`에 EditorOnly 필드 `meshBatchSource`(`AssetId`)를 둔다. 저장(`SavePrefab`)은 본문 root가 `LevelMeshBatchActor` 하나일 때 그 값을 쓰고, 아니면 0으로 둔다. 그래서 편집 세션에서 다시 저장해도 남는다. 복제는 값을 그대로 옮기고, 묶음 복제에서 원본 레벨도 함께 복제하면 사본 레벨로 바꾼다.
 - `CollectMeshBatchesOf`는 asset에서 시작해 참조하는 쪽으로 간다: 레벨과 prefab 사이의 Hard·Soft 의존, 그리고 태그. 바뀐 prefab을 쓰는 레벨을 원본으로 하는 묶음도 찾는다. 묶음은 안쪽 묶음의 결과가 아니라 원본을 읽으므로(MB6) 갱신 순서는 결과에 영향이 없다. 필요보다 넓게 찾아도 내용이 같으면 쓰지 않는다(MB13).
 - 이 함수들은 열린 다른 World를 고치지 않는다. 저장 뒤 열린 World의 인스턴스를 바꾸는 것(`RebasePrefabWorldInstances`)은 호출자 몫이다(다른 prefab 저장과 같다).
 - 원본 레벨을 저장할 때 자동으로 다시 묶지 않는다. UE는 레벨 인스턴스 편집을 확정할 때 묻고, 그 밖에는 메뉴로 한다. Rocks에서는 Strata가 같은 자리에서 `CollectMeshBatchesOf`로 묻는다.
@@ -112,7 +112,7 @@ Result<void> RebuildLevelMeshBatch(...) noexcept;
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| PF9c1a | prefab의 레벨 의존 규칙, `LevelMeshBatchActor`, `PrefabAsset::meshBatchSource`와 태그, `OpenLevelInstance`, `EditorLevelWorld` | 없음 |
+| PF9c1a | prefab의 의존 규칙(`editorOnlyIgnored`), `LevelMeshBatchActor`, `PrefabAsset::meshBatchSource`와 태그, `OpenLevelInstance`, `EditorLevelWorld` | 없음 |
 | PF9c1b | 묶기(`SaveLevelMeshBatch`, `IsLevelMeshBatchCurrent`, `CollectMeshBatchesOf`) | PF9c1a, CM6a2·CM6a4a push |
 | PF9c2 | commandlet `level-mesh-batch`: `--level`·`--prefab`으로 묶기, `--check`(맞지 않으면 종료 코드 1), `--update-of=<레벨이나 prefab>`(그 에셋을 쓰는 묶음을 모두 갱신) | PF9c1b |
 | PF9c3 | `RebuildLevelMeshBatch`(직접 놓은 Actor, undo) | PF9c1b |
@@ -122,7 +122,7 @@ Result<void> RebuildLevelMeshBatch(...) noexcept;
 
 모두 `LevelMeshBatching/Tests`에 둔다. 레벨 패키지는 기존 시험용 편집기 패키지 집합으로 만든다.
 
-- 의존: 묶음 prefab을 저장하고 새 패키지 집합에서 그것만 열면 원본 레벨이 열리지 않는다. prefab 안 `LevelInstanceActor::level`은 Soft이고 쿠킹에 안쪽 레벨이 든다. 태그는 저장, 세션 재저장, 복제, 묶음 복제 뒤에도 맞다.
+- 의존: 묶음 prefab을 저장하고 새 패키지 집합에서 그것만 열면 원본 레벨이 열리지 않는다. prefab 안 `LevelInstanceActor::level`은 그대로 Hard다. 태그는 저장, 세션 재저장, 복제, 묶음 복제 뒤에도 맞다.
 - 묶기: 같은 메시 여럿 → 컴포넌트 하나, 메시·재질·mobility·collision profile·태그가 다르면 각각 나뉨. 결과 인스턴스의 월드 변환이 원본과 같다.
 - **필드 전수**: `StaticMeshComponent`의 모든 override 단위를 리플렉션으로 돌며 하나씩 다르게 두고, 묶음이 나뉘며 그 값이 결과에 그대로 있는지 본다. 제외 목록의 필드는 묶음을 나누지 않는다. 필드가 늘어도 시험이 따라간다. 예외는 16.43.3절 3의 보정 필드(`multiBodyOverlap`, 그리기 거리 둘)이고, 따로 옮긴 값을 본다.
 - 인스턴스 컴포넌트 입력: 인스턴스와 custom data가 순서대로 들어가고, 수가 다른 custom data는 0으로 채운다. seed가 다르면 나뉜다. 값이 같은 `StaticMeshComponent`와 `InstancedStaticMeshComponent`는 한 묶음이 된다. 컴포넌트 거리가 있는 인스턴스 컴포넌트는 혼자 남는다.
@@ -140,5 +140,5 @@ Result<void> RebuildLevelMeshBatch(...) noexcept;
 
 - 16.42.1절 표의 PF9c 행과 6장 대응표의 `APackedLevelActor` 행이 이 장을 가리킨다.
 - LevelPackage 3.2절에 `OpenLevelInstance`를 더한다(PF9c1a 구현 때).
-- 11.4절(prefab 의존 표)과 `WorldBodyReferenceRules` 주석에 레벨 대상 규칙을 적는다(PF9c1a 구현 때).
+- 08장 11.4절에 prefab의 레벨 대상 규칙을 적는다(PF9c1a 구현 때).
 - Ignis `BakeLightingWorld`를 `EditorLevelWorld`로 바꾸는 일은 Ignis 세션에 먼저 알린다.

@@ -297,6 +297,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelMeshBatchActor::batchKey",
+      "id": "4794f48abeb84a36afcadd8f399dcbc1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelMeshBatchActor::sourceLevel",
+      "id": "444c8afcb45f499aa7d50ee3398d5e69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MapsSettings::editorStartupLevel",
       "id": "05720aacbfe24d38944b8ef86d0189e6",
       "aliases": [],
@@ -660,6 +674,13 @@
       "retired": false
     },
     {
+      "kind": "subobject",
+      "name": "rocks::LevelMeshBatchActor::sceneRoot",
+      "id": "b72dcd7a5e154d6aa76081f269d8cbc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::LevelAsset",
       "id": "2d9c713bc0a244c8a3baf000b265b768",
@@ -698,6 +719,13 @@
       "kind": "type",
       "name": "rocks::LevelInstanceRuntimeBehavior",
       "id": "aa7b97a620a24a0d8eff82c2e1108a34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelMeshBatchActor",
+      "id": "60a7e240e6d54c008f60e1bbe4832a32",
       "aliases": [],
       "retired": false
     },
