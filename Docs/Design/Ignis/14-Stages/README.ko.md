@@ -24,6 +24,7 @@
 - [14.16 IG7 세부 2 — 게시·실행·Strata](14.16-IG7PublishDetails.ko.md)
 - [14.17 IG13 세부 — 스트리밍 셀의 조명 자료](14.17-IG13Details.ko.md)
 - [14.18 IG8 세부 — 볼륨 라이트맵](14.18-IG8Details.ko.md)
+- [14.19 IG7g 세부 — 구운 조명 보기](14.19-IG7gVisualization.ko.md)
 
 ### 14.1 선행 WT: WorldSettings 정식 구현
 
@@ -93,7 +94,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | IG4 | `BakeMaterialProfile` 평가기(6장), 표면 데이터 캐시. 세부 IG4a1–IG4a5는 14.9절. IG4b: 입력 지문(11.3.1절)·유효성 hook 등록·광원 키 테이블(IG3에서 옮김 — 머티리얼 굽기 캐시 키가 지문에 들어가서) | IG3 | 13.2절 머티리얼 시험 전 연산, 지문 시험(13.8절 첫 항) |
 | IG5 | IgnisCore 추정식(7장) + CPU 백엔드(Embree) + `IgnisWorker` 프로세스·진행·취소, 라이트맵 직접·간접. 세부 IG5a–IG5f는 14.10절 | IG4, Embree | 13.3절 해석 장면, 13.5절 항 분리(라이트맵 몫) |
 | IG6 | Stationary 정적 그림자 SDF·채널 배정, 하늘 가림, 하늘 CapturedScene(4.3절). 세부 IG6a–IG6c는 14.11절, IG6d는 14.12·14.13절 | IG5 | 13.3절 그림자 장면, 13.5절 |
-| IG7 | 후처리(10장), atlas 배치, 원자 게시, `bake-lighting` commandlet, Strata Build 메뉴·stale·시각화(12장). 세부 IG7a1–IG7g는 14.15·14.16절 | IG6, OIDN | 13.8·13.10절 |
+| IG7 | 후처리(10장), atlas 배치, 원자 게시, `bake-lighting` commandlet, Strata Build 메뉴·stale·시각화(12장). 세부 IG7a1–IG7f는 14.15·14.16절, IG7g는 14.19절 | IG6, OIDN | 13.8·13.10절 |
 | IG8 | 볼륨 라이트맵(9.5절) + 레벨 나누기. 하위 단계 IG8a–e(14.18.1절) | IG5, IG7e | 14.18.10절, 13.7절 |
 | IG9 | GPU 백엔드(8.3절) | IG-RT, IG7 | 13.4절 |
 | IG10 | Terrain·인스턴스 메시·Polyte 대상 | IG7 | 대상별 13.3·13.6절 시험 |
