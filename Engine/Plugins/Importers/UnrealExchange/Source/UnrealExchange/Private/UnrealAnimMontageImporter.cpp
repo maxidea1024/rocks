@@ -7,7 +7,7 @@
 #include <UnrealExchange/UnrealExchangeImportOptions.generated.h>
 #include <UnrealExchange/UnrealAnimMontageImporter.h>
 
-// 교환 montage A2f 임포터다(Docs/Design/UnrealExchange 21.6절, 10.6절 5–7번).
+// 교환 AnimMontage A2f 임포터다(Docs/Design/UnrealExchange 21.6절, 10.6절 5–7번).
 
 namespace rocks {
 
@@ -45,7 +45,7 @@ Result<void> UnrealAnimMontageImporter::Import(AssetImportContext& context) noex
         return read;
     }
 
-    // 4·5. montage 문서는 blob이 없다. 쓰지 않는 blob 원본을 거부하려고 모은다.
+    // 4·5. AnimMontage 문서는 blob이 없다. 쓰지 않는 blob 원본을 거부하려고 모은다.
     Array<Span<const uint8>> blobs(allocator);
     if (auto collected = exchange_detail::CollectImportBlobs(context, asset, blobs); !collected) {
         return collected;

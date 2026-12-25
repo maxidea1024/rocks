@@ -10,7 +10,7 @@
 #include <UnrealExchange/ExchangeMeshSource.h>
 #include <UnrealExchange/ExchangeSettings.h>
 
-// 교환 montage → 컴포지션 임포트 명세 변환이다(Docs/Design/UnrealExchange 21.6절). A2f 임포터
+// 교환 AnimMontage → 컴포지션 임포트 명세 변환이다(Docs/Design/UnrealExchange 21.6절). A2f 임포터
 // unreal_anim_montage가 문서를 검사한 뒤 이 변환으로 AnimationCompositionImportSpec을 만들어
 // ImportAnimationComposition에 넘긴다.
 //
@@ -24,7 +24,7 @@
 namespace rocks {
 
 struct ExchangeAnimationCompositionInput {
-    // montage 교환 에셋(Ready)이다.
+    // AnimMontage 교환 에셋(Ready)이다.
     const ExchangeAsset* asset = nullptr;
     // 참조로 걸 대상이다(스켈레톤·클립·블렌드 커브).
     const OrderedMap<String, AssetId>* references = nullptr;
@@ -49,12 +49,12 @@ public:
     // BlendProfileIn·BlendProfileOut.
     //
     // 오류(failure.code·detail — 세그먼트 번호는 모든 트랙을 이어 센다): 호출 계약(asset·registry
-    // 없음, montage가 아님, 두 번 부름) InvalidSource / InvalidArgument, 덤프 형식 CorruptBundle /
-    // CorruptData(슬롯 트랙·섹션·커브·이벤트 — 그 배열 번호, 세그먼트 — 세그먼트 번호, 설정 — 행
-    // 번호), 클립이 빈 세그먼트 InvalidSource / CorruptData(세그먼트 번호), 클립이 AnimSequence가
-    // 아닌 세그먼트 UnsupportedAsset / Unsupported(세그먼트 번호), references에 없는 클립
-    // MissingDependency / NotFound(세그먼트 번호), 번역 값 종류 위반 InvalidSource / CorruptData,
-    // 코드 결함·할당 오류는 그 오류(코드 None).
+    // 없음, AnimMontage가 아님, 두 번 부름) InvalidSource / InvalidArgument, 덤프 형식
+    // CorruptBundle / CorruptData(슬롯 트랙·섹션·커브·이벤트 — 그 배열 번호, 세그먼트 — 세그먼트
+    // 번호, 설정 — 행 번호), 클립이 빈 세그먼트 InvalidSource / CorruptData(세그먼트 번호), 클립이
+    // AnimSequence가 아닌 세그먼트 UnsupportedAsset / Unsupported(세그먼트 번호), references에 없는
+    // 클립 MissingDependency / NotFound(세그먼트 번호), 번역 값 종류 위반 InvalidSource /
+    // CorruptData, 코드 결함·할당 오류는 그 오류(코드 None).
     Result<void> Build(const ExchangeAnimationCompositionInput& input,
                        ExchangeMeshFailure& failure) noexcept;
 

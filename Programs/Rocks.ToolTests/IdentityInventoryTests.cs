@@ -38,6 +38,16 @@ internal static class IdentityInventoryTests
             temp.Write("Engine/Source/Runtime/Engine/Public/Engine/Saved/SaveGame.h", "2");
             Verify.That(before != SourceSnapshot.Capture(temp.Root), "a source folder named Saved escaped source evidence");
         });
+        // 다른 프로그램이 스캔 중에 지운 폴더만 건너뛴다. 남아 있는 폴더의 오류와 다른 오류는 숨기지 않는다.
+        suite.Add("SourceSnapshot.SkipsOnlyVanishedFolders", () =>
+        {
+            using TemporaryDirectory temp = new();
+            string gone = temp.FilePath("gone");
+            Verify.That(SourceSnapshot.VanishedDuringScan(new DirectoryNotFoundException(), gone), "a deleted folder stopped the scan");
+            Verify.That(SourceSnapshot.VanishedDuringScan(new UnauthorizedAccessException(), gone), "a folder being deleted stopped the scan");
+            Verify.That(!SourceSnapshot.VanishedDuringScan(new IOException(), gone), "another I/O error was hidden");
+            Verify.That(!SourceSnapshot.VanishedDuringScan(new UnauthorizedAccessException(), temp.Root), "an inaccessible folder was hidden");
+        });
         suite.Add("IdentityInventory.DetectsMissingRenamesAndDuplicateDefinitions", () =>
         {
             using TemporaryDirectory temp = new();

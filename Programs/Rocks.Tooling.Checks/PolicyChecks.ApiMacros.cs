@@ -71,6 +71,9 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
         // 시험이 콘솔 영역과 CVar를 직접 등록한다(StateTree SR6a — EngineModular 링크).
         "Engine/Source/Runtime/GameplayStateTree/Private/GameplayStateTreeSettings.h",
+        // 시험이 접근성 발행의 차이와 글 단위 계산을 OS 없이 직접 부른다(UiToolkit 53.14.5·53.14.6절).
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AccessibilityChanges.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AccessibilityTextView.h",
         // 시험이 콘솔 영역과 디버그 표시 CVar를 직접 등록한다(Navigation 9.5절 — EngineModular 링크).
         "Engine/Source/Runtime/Navigation/Private/NavDebugConfig.h",
         // 시험이 새 정의의 기본 정책 설정을 직접 등록한다(Smart Object SMO2 — EngineModular 링크).
@@ -118,12 +121,19 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartOverlay.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/FlameHighlight.h",
+        // 시험이 찾기 칸의 단추·진단 옮기기·접선 손잡이 계산을 직접 부른다(UiToolkit 53.12·53.13절).
+        "Engine/Source/Developer/ToolElements/Private/Code/CodeDiagnostics.h",
+        "Engine/Source/Developer/ToolElements/Private/Code/CodeFindBar.h",
+        "Engine/Source/Developer/ToolElements/Private/Curves/CurveTangentHandles.h",
         // 시험이 디테일 격자 행의 편집 조건·되돌리기 단추를 직접 누른다(UW4d3).
         "Engine/Source/Developer/ToolElements/Private/PropertyGrid/PropertyGridPropertyRow.h",
         "Engine/Source/Developer/ToolElements/Private/PropertyGrid/PropertyGridRow.h",
         // 시험이 Tryout 셀 공급자를 직접 만든다(WorldStreaming 4.12절).
         "Engine/Source/Editor/EditorBackend/Private/Tryout/TryoutCellSource.h",
         "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h",
+        // 시험이 객체 배열 필드 읽기와 접근성 형식 옮기기를 직접 부른다(UiToolkit 53.7.4·53.14.5절).
+        "Engine/Source/Runtime/UiWidget/Private/Core/ObjectArrayField.h",
+        "Engine/Source/Runtime/UiWindowHost/Private/Services/AccessibilityConversion.h",
         // 시험이 부채꼴 소스의 선과 상태별 셀 계수를 직접 본다(WorldStreaming 4.13절).
         "Engine/Source/Runtime/WorldStreaming/Private/StreamingDebugDraw.h",
         "Engine/Source/Runtime/WorldStreaming/Private/WorldStreamingTrace.h"

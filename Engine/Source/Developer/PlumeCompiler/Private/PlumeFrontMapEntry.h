@@ -18,6 +18,9 @@ struct FrontMapEntry {
     // 뒤의 보이는 핀 읽기가 다시 읽으면 내린다. FailIfPreviouslyNotSet의 "앞서 씀"으로 세지 않는다
     // (UE RecordParamMapDefinedAttributeToNamespaceVar의 bDefaultExplicit — 06.12.16 PU4f2c1).
     bool hidden = false;
+    // static 타입 핀의 쓰기인가다(쓰는 변수의 선언 — 값의 isStatic은 static이 아닌 변수에 쓴 static
+    // 값에도 남는다). static 변수 기록과 static·static 아님 섞임 검사가 쓴다(10.17.2절).
+    bool staticWrite = false;
 };
 
 } // namespace rocks::plume_compiler_detail

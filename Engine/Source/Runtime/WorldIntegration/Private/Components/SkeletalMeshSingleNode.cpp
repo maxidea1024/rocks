@@ -329,7 +329,7 @@ void SkeletalMeshComponent::OnSkinnedAssetReferenceChanged() noexcept {
         RestartSingleNode();
     }
 
-    // UE는 메시를 바꾸면 애니메이션 인스턴스를 새로 만들며 montage를 끝낸다.
+    // UE는 메시를 바꾸면 애니메이션 인스턴스를 새로 만들며 AnimMontage를 끝낸다.
     if (animationCompositions_) {
         animationCompositions_->Reset(*this, false);
     }

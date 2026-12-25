@@ -23,6 +23,10 @@ struct GameUiSample {
         : host(owner), screenTemplate(owner.GetAllocator()) {
     }
 
+    // 두 화면 컨테이너를 비우고(열린 화면의 OnDeactivated) 호스트가 붙잡은 위젯을 모두 놓는다
+    // (OnDestruct). 탭을 그린 Application이 먼저 부서져도 된다. 두 번 불러도 된다.
+    void ReleaseWidgets() noexcept;
+
     GalleryWidgetHost& host;
     // 화면 견본 템플릿이다(controller Screen, 루트 제목 레이블).
     WidgetTemplate screenTemplate;

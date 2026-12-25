@@ -464,6 +464,7 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeSystemCompileWarning));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutUnsupportedFormat));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutDegenerateHull));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeMeshLodBindingUnresolved));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidGameFeatureData));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityEffect));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidTagEffectTable));

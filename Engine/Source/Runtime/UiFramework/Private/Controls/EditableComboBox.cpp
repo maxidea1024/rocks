@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/Button.h>
@@ -240,6 +241,43 @@ Result<void> EditableComboBox::BeginRename() noexcept {
     return Result<void>::Success();
 }
 
+void EditableComboBox::MoveFocusToCombo(Application& app) noexcept {
+    if (auto moved = app.SetFocus(0, *combo_->Combo()); !moved) {
+        Log::Warning(LogEditableComboBox, "Focus could not return to the combo: {Error}",
+                     ErrorCodeName(moved.Error()));
+    }
+}
+
+void EditableComboBox::QueueFocusToCombo() noexcept {
+    const SharedPtr<UiHostServices> host = FindUiHostServicesRef();
+    const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
+    if (!host || !self) {
+        // 부모 없는 루트이거나 트리에서 빠졌다 — 옮길 때까지 붙잡을 길이 없다.
+        return;
+    }
+
+    auto queued = host->DeferFrameAction(
+        Delegate<void()>::CreateLambda([weak = WeakPtr<Element>(self)]() noexcept {
+            const SharedPtr<Element> element = weak.Lock();
+            Application* app = element ? Application::Find(*element) : nullptr;
+            if (!app) {
+                return;
+            }
+
+            auto& combo = StaticElementCast<EditableComboBox>(*element);
+            const SharedPtr<Element> focus = app->GetFocus(0);
+            const bool lost =
+                !focus || focus->IsWithin(*combo.box_) || focus->IsWithin(*combo.confirm_);
+            if (lost && !combo.renaming_) {
+                combo.MoveFocusToCombo(*app);
+            }
+        }));
+    if (!queued) {
+        Log::Warning(LogEditableComboBox, "Focus could not return to the combo: {Error}",
+                     ErrorCodeName(queued.Error()));
+    }
+}
+
 void EditableComboBox::FinishRename(StringView text, TextCommitReason reason) noexcept {
     if (!renaming_) {
         return;
@@ -257,9 +295,12 @@ void EditableComboBox::FinishRename(StringView text, TextCommitReason reason) no
     rename_->SetVisibility(renameVisible_ ? Visibility::Visible : Visibility::Collapsed);
     UpdateButtons();
     if (focusInside) {
-        if (auto moved = app->SetFocus(0, *combo_->Combo()); !moved) {
-            Log::Warning(LogEditableComboBox, "Focus could not return to the combo: {Error}",
-                         ErrorCodeName(moved.Error()));
+        // 확인 버튼을 누르면 초점이 버튼으로 옮겨 가는 중에 상자가 FocusLost로 확정한다. 이동 중의
+        // SetFocus는 Busy이므로 이동이 끝난 다음 프레임에 옮긴다.
+        if (reason == TextCommitReason::FocusLost) {
+            QueueFocusToCombo();
+        } else {
+            MoveFocusToCombo(*app);
         }
     }
 

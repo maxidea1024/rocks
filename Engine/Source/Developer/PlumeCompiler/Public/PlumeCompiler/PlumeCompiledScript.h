@@ -13,6 +13,7 @@
 #include <PlumeCompiler/PlumeIrScript.h>
 #include <PlumeCompiler/PlumeLinkSlotEntry.h>
 #include <PlumeCompiler/PlumeMissingAttribute.h>
+#include <PlumeCompiler/PlumeStaticVariableWrite.h>
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeUniformSource.h>
 
@@ -44,6 +45,9 @@
 //   08.21.3절)다. 보간 생성 link 결과는 생성 쪽 뒤에 갱신 쪽을 다시 매긴 번호로 붙인다.
 // - eventsRead: 처리기 스크립트(ParticleEvent)의 Plume.ReadEvent 이벤트다(0개 또는 1개 — 있으면
 //   데이터셋 1).
+// - staticVariablesWritten: 커밋한 맵 사슬이 주 데이터셋 이름(시스템·이미터 단계는 System.·
+//   풀린 이미터 이름, 입자 단계는 Particles.)에 static 타입 쓰기로 쓴 값이다(이름 byte 차례,
+//   이름마다 하나 — 10.17.2절). 한 이름에 값이 둘 이상이면 StaticVariableInconsistent Error다.
 //
 // 사용 예:
 //   auto compiled = CompilePlumeScript(request);
@@ -81,6 +85,7 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledScript {
     Array<PlumeLinkSlotEntry> linkSlots;
     Array<PlumeCompiledScriptEvent> eventsWritten;
     Array<PlumeCompiledScriptEvent> eventsRead;
+    Array<PlumeStaticVariableWrite> staticVariablesWritten;
 };
 
 } // namespace rocks
