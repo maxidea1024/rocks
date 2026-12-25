@@ -13,6 +13,7 @@
 #include <Core/Text/String.h>
 #include <Gameplay/GameplayTypes.h>
 #include <Platform/PlatformMath.h>
+#include <Tags/TagValues.h>
 #include <Tags/Tests/TagsTestSupport.h>
 
 // 능력 체계의 상태를 저장한 값과 그것이 돌아온 모습이다(Docs/Design/Abilities 10.1–10.3절).
@@ -25,6 +26,7 @@ namespace {
 using ability_test::AbilityLogs;
 using ability_test::AddAbilities;
 using ability_test::Same;
+using ability_test::SavedBase;
 using ability_test::SaveScene;
 using ability_test::SetSpec;
 using ability_test::TestVitalsSet;
@@ -97,13 +99,13 @@ struct RichScene : SaveScene {
 TEST(AbilitySave_WritesEveryPart) {
     RichScene scene;
     AbilityLogs logs;
-    const AbilitySaveState saved = scene.Save(scene.owner);
+    AbilitySaveState saved = scene.Save(scene.owner);
     REQUIRE(saved.attributes.Size() == 3 && saved.tags.Size() == 1);
     REQUIRE(saved.effects.Size() == 2 && saved.abilities.Size() == 1);
-    CHECK(saved.attributes[0].attribute == scene.keys.health.field);
-    CHECK(saved.attributes[0].baseValue == 150.0f);
+    CHECK(SavedBase(saved, scene.keys.health) == 150.0f);
     // 버프가 올린 값은 저장하지 않는다.
-    CHECK(saved.attributes[1].baseValue == 100.0f && saved.attributes[2].baseValue == 49.0f);
+    CHECK(SavedBase(saved, scene.keys.maxHealth) == 100.0f);
+    CHECK(SavedBase(saved, scene.keys.mana) == 49.0f);
     CHECK(saved.tags[0].tag == scene.assets.Tag(Rooted) && saved.tags[0].count == 2);
 
     const AbilitySavedEffect& buff = saved.effects[0];
@@ -172,7 +174,8 @@ TEST(AbilitySave_RestoresWhatItSaved) {
         CHECK(abilities.RemoveEffect(effect));
     }
 
-    CHECK(scene.MaxHealth(second) == 100.0f && scene.Health(second) == 100.0f);
+    // 체력은 스스로 바뀔 때 최대에 맞춘다.
+    CHECK(scene.MaxHealth(second) == 100.0f && scene.Health(second) == 150.0f);
     CHECK(scene.Mana(second) == 49.0f && abilities.TagCount(scene.world.Tag(Team)) == 0);
     CHECK(logs.Took(0));
 }
@@ -645,7 +648,10 @@ TEST(AbilitySave_QueryPicksEffects) {
     StringBuilder<256> report(scene.world.system);
     REQUIRE(tags::tagstest::TryBuildFromText(scene.world.system, R"({ tags: [ { name: "X" } ] })",
                                              other, report));
-    const AbilityEffectQuery foreign(other, scene.world.system);
+    AbilityEffectQuery foreign(other, scene.world.system);
+    tags::TagRequirements requirements(scene.world.system);
+    REQUIRE(requirements.required.tags.TryPushBack(tags::FromTagId(other, other.Find("X"))));
+    REQUIRE(foreign.assetTags.Read(requirements));
     CHECK(scene.world.Abilities(scene.owner).SaveState({.effects = &foreign}).Error() ==
           ErrorCode::InvalidArgument);
 }
@@ -690,7 +696,7 @@ TEST(AbilitySave_SkipsBrokenNumbers) {
     REQUIRE(saved.effects.Size() == 2 && saved.abilities.Size() == 1);
     saved.effects[1].level = broken;
     saved.abilities[0].level = broken;
-    saved.attributes[2].baseValue = broken;
+    SavedBase(saved, scene.keys.mana) = broken;
     const ObjectHandle second = scene.Fresh();
     const AbilityRestoreReport report = scene.Restore(second, saved);
     CHECK(report.skippedEffects == 1 && report.skippedAbilities == 1);
@@ -720,7 +726,7 @@ TEST(AbilitySave_FollowsNewLimits) {
     AbilitySaveState saved = scene.Save(scene.owner);
     REQUIRE(saved.effects.Size() == 1);
     saved.effects[0].stacks = 5;
-    saved.attributes[0].baseValue = 500.0f;
+    SavedBase(saved, scene.keys.health) = 500.0f;
     const ObjectHandle second = scene.Fresh();
     const AbilityRestoreReport report = scene.Restore(second, saved);
     CHECK(report.reducedStacks == 1 && report.clampedAttributes == 1);

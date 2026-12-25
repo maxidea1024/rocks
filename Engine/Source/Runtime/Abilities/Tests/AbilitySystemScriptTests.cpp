@@ -707,7 +707,7 @@ TEST(AbilitySystemScript_UsesEffects) {
     scene.SetAsset(checker, "Effects.Hurt", ScriptSystemScene::Id(ScriptSystemScene::Hurt));
     AbilityLogs logs;
     REQUIRE(scene.world.Frame());
-    CHECK(scene.Checked(checker, 36));
+    CHECK(scene.Checked(checker, 37));
     CHECK(logs.Took(0, 8, "AbilitySystemComponent.MakeEffectSpec"));
     CHECK(scene.world.Current(scene.component, scene.keys.health) == 90.0f);
     CHECK(scene.world.Current(scene.component, scene.keys.maxHealth) == 100.0f);

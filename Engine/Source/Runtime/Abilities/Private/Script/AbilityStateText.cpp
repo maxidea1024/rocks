@@ -14,7 +14,8 @@ Result<void> AbilityStateText::Write(World& world, const AbilitySaveState& state
                                      String& out) noexcept {
     ObjectRegistry& objects = world.Objects();
     Allocator& allocator = objects.ObjectAllocator();
-    const auto type = objects.Types().Acquire(TypeIdOf<AbilitySaveState>());
+    const auto type =
+        objects.Types().AcquireValueType(TypeIdOf<AbilitySaveState>(), TypeKind::Struct);
     if (!type) {
         return Result<void>::Failure(type.Error());
     }
@@ -44,7 +45,8 @@ Result<AbilitySaveState> AbilityStateText::Read(World& world, StringView text) n
     using Out = Result<AbilitySaveState>;
     ObjectRegistry& objects = world.Objects();
     Allocator& allocator = objects.ObjectAllocator();
-    const auto type = objects.Types().Acquire(TypeIdOf<AbilitySaveState>());
+    const auto type =
+        objects.Types().AcquireValueType(TypeIdOf<AbilitySaveState>(), TypeKind::Struct);
     if (!type) {
         return Out::Failure(type.Error());
     }

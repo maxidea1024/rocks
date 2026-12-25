@@ -611,14 +611,15 @@ TEST(AbilityRestore_GameCodeCannotAddWhileReplacing) {
     const AbilitySaveState saved = scene.Save(scene.owner);
     const AbilityStateLease lease = scene.Load(saved);
     const AbilityEffectSpec spec = scene.SpecFrom(scene.owner, buff);
+    // World의 알림 안에서는 에셋 Registry를 읽을 수 없다.
+    const AssetId abilityAsset = scene.assets.EditDefinition(ability).Id();
     REQUIRE(abilities.TryActivate(given));
 
     uint32 ended = 0;
     uint32 removed = 0;
     const auto tryAll = [&]() noexcept {
         CHECK(abilities.ApplyEffect(spec).Error() == ErrorCode::Busy);
-        CHECK(abilities.GiveAbility(scene.Ability(scene.assets.EditDefinition(ability).Id()))
-                  .Error() == ErrorCode::Busy);
+        CHECK(abilities.GiveAbility(scene.Ability(abilityAsset)).Error() == ErrorCode::Busy);
         CHECK(abilities.RestoreState(saved, lease).Error() == ErrorCode::Busy);
         CHECK(abilities.SaveState().Error() == ErrorCode::Busy);
         CHECK(abilities.AddLooseTag(scene.world.Tag(Rooted)));
@@ -705,8 +706,11 @@ TEST(AbilityRestore_ComponentMayLeave) {
         CHECK(logs.Took(0));
     }
 
-    // 남은 컴포넌트는 그대로다.
-    CHECK(Same(saved, scene.Save(scene.owner)));
+    // 남은 컴포넌트는 그대로다. 그동안 흐른 시간만 다르다.
+    AbilitySaveState now = scene.Save(scene.owner);
+    REQUIRE(now.effects.Size() == 1 && now.effects[0].elapsed > saved.effects[0].elapsed);
+    now.effects[0].elapsed = saved.effects[0].elapsed;
+    CHECK(Same(saved, now));
 }
 
 // 규칙이 돌아오면서 건 효과는 남는다.

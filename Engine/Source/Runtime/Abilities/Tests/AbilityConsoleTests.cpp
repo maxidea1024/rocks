@@ -1,5 +1,6 @@
 #include "../Private/AbilityCommands.h"
 #include "../Private/AbilityConsole.h"
+#include "../Private/AbilityConsoleSubsystem.h"
 #include "AbilityGrantPreloadTestSupport.h"
 
 #include <Ai/Tests/AiCookedSceneSupport.h>
@@ -139,7 +140,7 @@ struct ConsoleScene : GrantPreloadScene {
     // 1번 패키지의 능력을 콘솔로 주고 읽기를 끝낸다.
     AbilityHandle GiveDash() noexcept {
         Say([&](AbilityConsole& it, StringBuilderBase& out) noexcept {
-            it.Give(Path(1), {}, out);
+            it.Give(Path(1), "Actor", out);
         });
         Array<AbilityHandle> given(world.system);
         if (!Abilities().GivenAbilities(given) || given.IsEmpty()) {
@@ -171,28 +172,15 @@ private:
     StringBuilder<> path_{world.system};
 };
 
-// 모듈이 올린 콘솔 Subsystem이 있는 엔진의 게임이다. 첫 로컬 플레이어의 Pawn이 있다.
+// 콘솔 Subsystem이 있는 엔진의 게임이다. 첫 로컬 플레이어의 Pawn이 있다.
 struct ConsoleGame {
     ConsoleGame(PreloadScene& cooked, config::ConfigContext& settings) noexcept
-        : consoles(cooked.world.system), game(&cooked.assets.env.allocator) {
-        const auto* const catalog =
-            test::ProcessModules().Services().Find<GameInstanceSubsystemCatalog>();
-        Array<GameInstanceSubsystemType> offered(cooked.world.system);
-        if (catalog == nullptr || !catalog->Collect(offered)) {
-            platform::Fatal("Test subsystems could not be listed");
-        }
-
-        for (const GameInstanceSubsystemType& type : offered) {
-            if (catalog->OwnerOf(type.key) == "Abilities" && !consoles.TryPushBack(type)) {
-                platform::Fatal("Test subsystems could not be listed");
-            }
-        }
-
+        : game(&cooked.assets.env.allocator) {
         game.subsystems[1] = AbilityWorldSubsystem::Type();
-        game.game.subsystems = consoles.View();
+        game.game.subsystems = Span<const GameInstanceSubsystemType>(&console, 1);
         game.config.registerModuleTypes = &RegisterAbilityFixtures;
         game.config.settings = &settings;
-        if (consoles.Size() != 1 || !game.Start(*cooked.cooked.manager) ||
+        if (!game.Start(*cooked.cooked.manager) ||
             !World().GetSubsystem<AbilityWorldSubsystem>()->BindManager(*cooked.cooked.manager)) {
             platform::Fatal("Test game could not be started");
         }
@@ -226,7 +214,14 @@ struct ConsoleGame {
         return AddAbilities(World(), actor, Span<const SetSpec>(&vitals, 1));
     }
 
-    Array<GameInstanceSubsystemType> consoles;
+    // 모듈이 게임마다 올리는 것인지다. 엔진이 시작한 뒤에 안다.
+    bool IsOfferedByTheModule() const noexcept {
+        const auto* const catalog =
+            test::ProcessModules().Services().Find<GameInstanceSubsystemCatalog>();
+        return catalog != nullptr && catalog->OwnerOf(console.key) == "Abilities";
+    }
+
+    const GameInstanceSubsystemType console = detail::AbilityConsoleSubsystem::Type();
     ai_cooked::AiAssetWorld game;
     ObjectHandle pawn;
     ObjectHandle playerState;
@@ -784,6 +779,7 @@ TEST(AbilityConsole_FollowsTheGame) {
     ConsoleLine line(cooked.world.system);
     {
         ConsoleGame game(cooked, line.context);
+        CHECK(game.IsOfferedByTheModule());
         CHECK(line.Run("game.abilities.list") == "no Actor has an ability system\n");
         CHECK(line.Run("game.abilities.dump").Contains("there is no local player with an ability"));
         // Pawn에 없으면 PlayerState의 것이고, 있으면 Pawn의 것이다.

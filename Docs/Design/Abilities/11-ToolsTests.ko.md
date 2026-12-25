@@ -46,7 +46,7 @@ tags
 - 효과는 억제되었으면 그 까닭(`inhibited by its tag conditions`, `inhibited by a rule`)을 적는다. 끝이 없으면 `endless`다. 붙이는 가운데면 `still being applied`다. 다른 Actor가 걸었으면 `from`과 그 이름을 적는다. 효과가 끝나기 전에 오지 않는 주기는 적지 않는다.
 - 능력은 아직 읽고 있으면 `loading`이다. 빼기로 한 것은 `being removed`다. 이름은 에셋의 경로다. 예: `/Game/Abilities/Dash`. 경로를 모르면 에셋 id다.
 - 태그는 바로 받은 것만 적고, 준 쪽(코드, 효과, 능력)마다 수를 적는다. 막힌 능력 태그와 입력도 있으면 적는다.
-- 클래스 이름은 네임스페이스를 뺀다. 수치는 유효 숫자 여섯까지, 시간은 0.1초까지다. 효과와 능력은 받은 순서, 태그는 이름 순서라 같은 상태면 글도 같다.
+- 클래스 이름은 네임스페이스를 뺀다. 수치는 유효 숫자 여섯까지, 시간은 0.1초까지다. 효과와 능력은 받은 순서, 수치는 붙은 묶음마다 이름 순서, 태그는 이름 순서라 같은 상태면 글도 같다.
 - 게임을 바꾸지 않는다. 다시 세어야 하는 값이 남아 있으면 지금 적힌 값을 그대로 쓴다.
 - 소유자에게 없는 수치를 바꾸려는 효과의 변경과, 다른 일이 끝난 뒤에 줄 능력은 적지 않는다.
 - 오류: 컴포넌트가 사라졌거나 아직 등록되지 않았으면 `NotFound`, 할당 실패. 그때 out은 그대로다.
@@ -167,7 +167,7 @@ auto kit = abilities.GiveKit(axe.kit, {.sourceObject = axe});   // Result<Abilit
 - 컴포넌트가 스스로 가진 묶음이면 그대로 쓴다. `AbilityKit`을 빼도 남는다.
 - 파생 클래스를 가진 컴포넌트에 기반 클래스를 주는 것도 위의 둘과 같다. 거꾸로는 붙일 수 없어 Error다.
 
-**API.** `GiveKit`(에셋이나 이미 만든 사본), `RemoveKit`, `HasKit`, `IsKitReady`, `KitAsset`, `KitSourceObject`, `GivenKits(out)`, `FindKit(asset)`. Sparks에는 `GiveKit(kit)`, `GiveKitFrom(kit, sourceObject)`, `RemoveKit`, `RemoveKitWhenEnded`, `HasKit`, `IsKitReady`, `KitAsset`, `GivenKits`, `FindKit`이 있다. 오류는 `GiveAbility`와 같다. 묶음의 hook이나 크기 계산 안에서는 수치 묶음을 붙일 수 없으므로 `Busy`다.
+**API.** `GiveKit`(에셋이나 이미 만든 사본), `RemoveKit`, `HasKit`, `IsKitReady`, `KitAsset`, `KitSourceObject`, `GivenKits(out)`(받은 순서), `FindKit(asset)`(저장하는 것을 먼저 찾는다. 게임 기능이 같은 에셋을 주었어도 장비를 채우는 코드는 자기 것을 찾는다). Sparks에는 `GiveKit(kit)`, `GiveKitFrom(kit, sourceObject)`, `RemoveKit`, `RemoveKitWhenEnded`, `HasKit`, `IsKitReady`, `KitAsset`, `GivenKits`, `FindKit`이 있다. 오류는 `GiveAbility`와 같다. 묶음의 hook이나 크기 계산 안에서는 수치 묶음을 붙일 수 없으므로 `Busy`다.
 
 `DescribeAbilities`(11.1.1절)는 받은 묶음이 있으면 `kits` 문단에 번호, 이름, 가진 수치 묶음, 준 효과와 능력의 번호, 원본 물건을 적는다. 이미 사라진 것은 적지 않는다.
 
@@ -205,19 +205,21 @@ kits
 - `AbilityKit`만 준다(ABD20). 능력, 효과, 수치 묶음을 따로 적는 칸은 두지 않는다.
 - 확장을 받겠다고 알린 Actor(`ActorExtension::AddReceiver`)에만 준다. 컴포넌트 action과 같다.
 - 능력 컴포넌트는 `FindAbilitySystem`(2.7절)으로 찾는다. 없으면 기다린다. PlayerState가 능력을 가진 게임은 Pawn이 PlayerState와 이어진 뒤에 `ActorExtension.ActorReady`를 보낸다. 그때도 없으면 Warning을 남긴다. 능력 컴포넌트를 더해 주지는 않는다. 필요하면 `GameFeatureActionAddComponents`를 앞에 적는다.
-- `ActorReady`가 또 왔는데 능력 컴포넌트가 바뀌었으면 앞의 것에서 거두고 새것에 준다. 같으면 아무 일도 하지 않는다.
+- `ActorReady`가 또 왔는데 능력 컴포넌트가 바뀌었으면 앞의 것에서 거두고 새것에 준다. 같으면 아무 일도 하지 않는다. 그때 능력 컴포넌트가 없으면 앞의 것을 그대로 둔다. Pawn이 PlayerState를 잠깐 놓은 것과 가리지 못한다.
+- 다른 Actor가 같은 능력 컴포넌트로 받아 둔 것이 있고 그 Actor가 사라졌거나 그 컴포넌트를 놓았으면, 새 Actor가 그것을 이어 갖는다. 죽은 Pawn이 수신을 그만두는 것을 잊었어도 다음 Pawn이 두 벌을 받지 않고, 도는 능력도 끊기지 않는다. 두 Actor가 한 컴포넌트를 함께 쓰는 동안에는 저마다 받는다.
+- 능력 컴포넌트가 바꿀 수 없는 때면(묶음의 hook 안, 저장한 상태로 바꾸는 가운데) 다음 프레임에 이어서 한다. 주는 것도 거두는 것도 같다. [모듈식 게임플레이](../ModularGameplay/07-OtherActions.ko.md) 7.2절의 `OnWorldFrame`을 쓴다.
 - 기능을 끄거나 Actor가 수신을 그만두면 이 항목이 준 것만 뺀다. 도는 능력은 취소한다.
 - 게임 규칙을 정하는 World에서만 준다. 클라이언트의 World에서는 아무것도 하지 않는다. 복제는 AB9의 몫이다.
-- World가 열려 있는 동안 `AbilityKit`의 실행 사본을 미리 읽어 둔다. 그래서 Actor가 생긴 그 자리에서 받는다.
-- `AbilityKitOptions::savable`을 끄고 준다. 불러온 게임에서는 기능이 다시 준다.
+- World가 열려 있는 동안 `AbilityKit`의 실행 사본을 미리 읽어 둔다. 그래서 나중에 생긴 Actor는 그 자리에서 받는다. World가 열리거나 기능이 켜질 때 이미 있던 Actor는 사본을 다 만든 다음 프레임에 받는다.
+- `AbilityKitOptions::savable`을 끄고 준다. 불러온 게임에서는 기능이 다시 준다. 그래서 불러온 체력이 잘릴 수 있는 경우는 10.3절에 있다.
 - 하나를 주지 못해도 나머지는 준다. 까닭은 Error에 있고 기능은 켜진 채다.
-- 스크립트를 다시 읽어 Actor나 컴포넌트가 새 객체가 되면([모듈식 게임플레이](../ModularGameplay/07-OtherActions.ko.md) 7.2절 `OnActorsRegenerated`), 능력 컴포넌트가 새것일 때만 다시 준다.
+- 스크립트를 다시 읽어 Actor나 컴포넌트가 새 객체가 되면, 능력 컴포넌트가 새것일 때만 다음 프레임에 다시 준다.
 - 데이터 검사: 빈 클래스, `Actor` 자신, `AbilityKit`이 없는 항목, 빈 참조나 에셋 안의 객체를 가리키는 참조, 한 항목에 두 번 적은 `AbilityKit`.
 
 **수치의 처음 값.** 항목은 컴포넌트의 `attributeSets`와 같은 `AttributeSetEntry`다: 묶음 클래스와 (수치, 값)들. 예: "어려움" 기능은 `EnemyVitals`의 `maxHealth`를 200으로, `health`를 200으로 적는다.
 
 - 기능이 켜져 있는 동안 새로 붙는 묶음에 쓴다. 이미 붙은 묶음의 값은 그대로다. 기능을 꺼도 그동안 붙은 묶음의 값은 그대로다. UE도 테이블을 올리고 내릴 뿐이다.
-- 값을 고르는 순서: 클래스에 적힌 값 → 기반 클래스에 등록한 값 → 그 클래스에 등록한 값 → 컴포넌트나 `AbilityKit`의 항목에 적힌 `initial`. 뒤의 것이 이긴다. 같은 클래스에 둘이 등록했으면 나중 것이 이긴다.
+- 값을 고르는 순서: 클래스에 적힌 값 → 기반 클래스에 등록한 값 → 그 클래스에 등록한 값 → 컴포넌트나 `AbilityKit`의 항목에 적힌 `initial`. 뒤의 것이 이긴다. 같은 클래스에 둘이 등록했으면 나중 것이 이긴다. 두 기능이 같은 수치를 적으면 어느 쪽이 나중인지는 정해져 있지 않다. 기능을 켤 때는 켠 순서, 맵을 옮길 때는 기능 목록의 순서다. 그렇게 적지 않는다.
 - 추상 클래스에도 적을 수 있다. 파생 클래스가 모두 받는다.
 - 모든 쪽에서 등록한다. 클라이언트도 묶음을 스스로 만든다.
 - 등록은 World마다다. `AbilityWorldSubsystem::AddAttributeDefaults(entries)`가 handle을 주고, 놓으면 내린다. 게임 코드도 쓸 수 있다.
@@ -250,5 +252,6 @@ kits
 - **진단(AB10a)**: `ExplainActivation`의 답이 `CanActivate`와 늘 같음, 여러 까닭이 함께 나옴, 수치의 변경과 그것을 준 효과의 번호, 억제된 효과, 읽는 중인 능력, 태그의 준 쪽, 비었을 때, 떠난 컴포넌트, 계산 안, 할당 실패.
 - **`AbilityKit`(AB10d1)**: 잘못의 종류마다, 주는 순서와 거두는 순서, 능력이 끝날 때 아직 보이는 수치, 함께 가진 묶음과 스스로 가진 묶음과 파생 클래스, 쌓인 수의 몫, 이미 사라진 것, 받지 않은 효과, 도는 능력이 끝난 뒤 빼기, 능력 안에서 바꿔 끼우기, 주는 가운데 빼기와 떠나기, 묶음의 hook 안, 읽는 동안 빼기와 World 끝, 권한, 할당 실패마다 거둔 뒤 남은 것이 없음.
 - **`AbilityKit`의 저장(AB10d2)**: 같은 컴포넌트와 새 컴포넌트에 복구한 뒤 빼면 남는 것이 없음, 그대로 듣는 handle과 새 handle, 함께 가진 묶음과 쌓인 수의 몫, 스스로 가진 묶음, 저장하기 전에 사라진 효과와 능력, `savable`을 끈 효과, 사라진 에셋, 에셋이 없는 것, 줄인 한도, 읽는 동안의 저장과 복구, 주거나 거두는 가운데와 바꾸는 가운데의 거절, 복구하는 동안 빼기와 떠나기, 레벨과 함께 돌아오기, 준비 단계의 할당 실패마다 붙인 묶음을 되돌림.
-- **Game Feature(AB10e)**: 켜기 전과 뒤의 Actor, 파생 클래스와 관계없는 클래스, 수신하지 않는 Actor, 늦게 이어진 PlayerState의 능력 컴포넌트, 컴포넌트가 바뀐 `ActorReady`, 끄기와 수신 끝에 준 것만 사라짐, 주는 가운데 떠난 Actor, 맵 전환, 클라이언트, 다시 읽힌 Actor, 저장하고 복구해도 하나만 있음, 데이터 검사의 문장, 할당 실패. 처음 값은 순서의 단계마다, 이미 붙은 묶음, 끈 뒤에 붙은 묶음, 추상 기반.
+- **저장하지 않는 `AbilityKit`(AB10e)**: 처음 최대치보다 많은 체력이 그대로 돌아옴, 효과를 건드리지 않아 남은 시간이 이어지고 알림이 없음, 저장한 몫과 남은 몫의 합과 한도, 함께 떨어질 효과의 몫, 셈하지 못한 효과의 몫, 받은 순서와 `FindKit`, 복구가 거절한 뒤.
+- **Game Feature(AB10e)**: 켜기 전과 뒤의 Actor, 파생 클래스와 관계없는 클래스, 수신하지 않는 Actor, 늦게 이어진 PlayerState의 능력 컴포넌트, 컴포넌트가 바뀐 `ActorReady`, 끄기와 수신 끝에 준 것만 사라짐, 주는 가운데 떠난 Actor, 맵 전환, 클라이언트, 다시 읽힌 Actor, 저장하고 복구해도 하나만 있음, 바쁜 컴포넌트를 두고 오간 Actor, 사라진 Actor의 것을 이어 갖는 Actor, 한 컴포넌트를 함께 쓰는 Actor, 데이터 검사의 문장, 할당 실패. 처음 값은 순서의 단계마다, 이미 붙은 묶음, 끈 뒤에 붙은 묶음, 추상 기반.
 - 보기 게임: 1장의 화염구를 에셋과 Sparks로 만들어 처음부터 끝까지 돌린다.

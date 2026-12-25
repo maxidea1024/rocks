@@ -24,9 +24,13 @@ namespace {
 using AbilityNotice = Event<const AbilityHandle&, const SoftObjectRef<AbilityDefinition>&>;
 using EffectNotice = Event<const AbilityEffectNotice&>;
 
-EventContext NoticeContext(const AbilitySystemComponent& component) noexcept {
+// EventContext는 접근 문맥을 참조로 쥔다. 발행이 끝날 때까지 여기서 갖고 있는다.
+template <class Notice, class... Args>
+void Broadcast(const AbilitySystemComponent& component, Notice& notice,
+               const Args&... args) noexcept {
     World& world = component.GetWorld();
-    return EventContext{world.Objects(), world.Access(), component.Handle()};
+    const ObjectAccessContext access = world.Access();
+    notice.Broadcast(EventContext{world.Objects(), access, component.Handle()}, args...);
 }
 
 SoftObjectRef<AbilityDefinition> DefinitionOf(const AbilitySystemComponent& component,
@@ -53,9 +57,8 @@ void SendFailure(AbilitySystemComponent& component, const AbilityEvent& event) n
         (void)reasons.tags.TryPushBack(tags::FromTagId(*world.Tags(), reason));
     }
 
-    component.abilityFailed.Broadcast(NoticeContext(component), event.ability,
-                                      DefinitionOf(component, event.definition), event.failure,
-                                      reasons);
+    Broadcast(component, component.abilityFailed, event.ability,
+              DefinitionOf(component, event.definition), event.failure, reasons);
 }
 
 EffectNotice& EventOf(AbilitySystemComponent& component, AbilityEffectEventKind kind) noexcept {
@@ -86,8 +89,7 @@ void AbilityScriptNotices::Send(AbilitySystemComponent& component,
                                 const AbilityEvent& event) noexcept {
     const auto send = [&](AbilityNotice& notice) noexcept {
         if (notice.IsBound()) {
-            notice.Broadcast(NoticeContext(component), event.ability,
-                             DefinitionOf(component, event.definition));
+            Broadcast(component, notice, event.ability, DefinitionOf(component, event.definition));
         }
     };
     switch (event.kind) {
@@ -108,9 +110,8 @@ void AbilityScriptNotices::Send(AbilitySystemComponent& component,
         return;
     case AbilityEventKind::Ended:
         if (component.abilityEnded.IsBound()) {
-            component.abilityEnded.Broadcast(NoticeContext(component), event.ability,
-                                             DefinitionOf(component, event.definition),
-                                             event.cancelled);
+            Broadcast(component, component.abilityEnded, event.ability,
+                      DefinitionOf(component, event.definition), event.cancelled);
         }
 
         return;
@@ -124,7 +125,7 @@ void AbilityScriptNotices::Send(AbilitySystemComponent& component,
         return;
     }
 
-    target.Broadcast(NoticeContext(component), Make(component.GetWorld(), event));
+    Broadcast(component, target, Make(component.GetWorld(), event));
 }
 
 AbilityEffectNotice AbilityScriptNotices::Make(World& world,

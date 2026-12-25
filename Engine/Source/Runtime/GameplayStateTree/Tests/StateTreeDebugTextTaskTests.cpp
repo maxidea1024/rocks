@@ -100,6 +100,7 @@ struct TextTree : TaskTree<StateTreeDebugTextTask> {
 // Place에 있는 Actor가 tree를 돌리는 장면이다. tree가 이것보다 오래 산다.
 struct TextScene {
     bool Open() noexcept {
+        game.game.worldSubsystems = Span<const WorldSubsystemType>(&texts, 1);
         if (!game.Start()) {
             return false;
         }
@@ -147,6 +148,7 @@ struct TextScene {
         return texts.Size() == 1 && texts[0].text.View() == text;
     }
 
+    const WorldSubsystemType texts = DebugTextSubsystem::Type();
     GameWorld game;
     ObjectHandle owner;
     ObjectHandle brain;

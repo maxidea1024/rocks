@@ -18,6 +18,8 @@ struct ActorKitGrant {
     ObjectHandle component{};
     // 받은 것이다. 받은 순서다.
     Array<AbilityKitHandle> kits;
+    // 다음에 줄, 항목의 AbilityKit이다. 항목의 수와 같으면 다 주었다.
+    usize nextKit = 0;
     // 컴포넌트가 스크립트를 다시 읽어 새 객체가 되었다. 새 객체에는 받은 것이 없다.
     bool isLost = false;
 };

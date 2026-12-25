@@ -674,7 +674,8 @@ public:
     // 받은 kit을 받은 순서로 out 뒤에 더한다. 오류: NotReady, 할당 실패.
     Result<void> GivenKits(Array<AbilityKitHandle>& out) const noexcept;
 
-    // kit으로 받은 것 가운데 첫째다. 없으면 비었다.
+    // kit으로 받은 것 가운데 첫째다. 저장하는 것(AbilityKitOptions::savable)을 먼저 찾는다. 그래서
+    // 게임 기능이 같은 에셋을 주었어도 장비를 다시 채우는 코드는 자기 것을 찾는다. 없으면 비었다.
     AbilityKitHandle FindKit(const SoftObjectRef<AbilityKit>& kit) const noexcept;
 
     // --- 저장(Docs/Design/Abilities 10장) ---

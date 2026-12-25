@@ -13,7 +13,7 @@ namespace rocks::detail {
 class AbilityConsoleSubsystem final : public GameInstanceSubsystem {
 public:
     // 이름 "AbilityConsoleSubsystem"이다.
-    static GameInstanceSubsystemType Type() noexcept;
+    static ROCKS_ABILITIES_API GameInstanceSubsystemType Type() noexcept;
 
     Result<void> Initialize(GameInstance& game) noexcept override;
     void Deinitialize(GameInstance& game) noexcept override;

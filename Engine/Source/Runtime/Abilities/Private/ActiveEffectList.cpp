@@ -193,17 +193,28 @@ ActiveEffect* ActiveEffectList::FindMutable(uint64 serial) noexcept {
     return const_cast<ActiveEffect*>(Find(serial));
 }
 
-ActiveEffect* ActiveEffectList::FindStack(const EffectSpecState& spec) noexcept {
+bool ActiveEffectList::StacksOn(const EffectSpecState& spec, const ActiveEffect& effect) noexcept {
     const AbilityEffectTemplate& data = spec.Effect();
-    if (data.stacking == EffectStacking::None ||
-        (data.stacking == EffectStacking::BySource && spec.context.sourceComponent.IsNull())) {
-        return nullptr;
+    if (effect.removed || !(effect.Spec().Effect().asset == data.asset)) {
+        return false;
     }
 
+    switch (data.stacking) {
+    case EffectStacking::None:
+        return false;
+    case EffectStacking::ByTarget:
+        return true;
+    case EffectStacking::BySource:
+        return !spec.context.sourceComponent.IsNull() &&
+               effect.Spec().context.sourceComponent == spec.context.sourceComponent;
+    }
+
+    return false;
+}
+
+ActiveEffect* ActiveEffectList::FindStack(const EffectSpecState& spec) noexcept {
     for (const UniquePtr<ActiveEffect>& effect : effects_) {
-        if (!effect->removed && effect->Spec().Effect().asset == data.asset &&
-            (data.stacking == EffectStacking::ByTarget ||
-             effect->Spec().context.sourceComponent == spec.context.sourceComponent)) {
+        if (StacksOn(spec, *effect)) {
             return effect.Get();
         }
     }

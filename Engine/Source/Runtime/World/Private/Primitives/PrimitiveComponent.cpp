@@ -110,6 +110,11 @@ void PrimitiveComponent::OnNavigationFieldAssigned() noexcept {
 
 void PrimitiveComponent::ApplyEditEffects(uint16 effects) noexcept {
     SceneComponent::ApplyEditEffects(effects);
+    if ((effects & EditEffectBit(EditEffect::Geometry)) != 0) {
+        // OnGeometryEdited가 body를 새로 만들고 내비게이션 통지까지 했다.
+        return;
+    }
+
     if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0) {
         // 내비게이션 통지까지 한다.
         RebuildEditedBody();

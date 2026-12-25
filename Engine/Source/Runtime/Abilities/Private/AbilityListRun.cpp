@@ -118,7 +118,7 @@ bool AbilityList::StartAndReport(const SharedPtr<AbilityGrant>& grant,
                                  const StartRequest& request) noexcept {
     const auto activated = Start(grant, request);
     grant->startFailed = !activated;
-    if (!activated && !grant->gone && !grant->IsLeaving()) {
+    if (!activated && IsKept(*grant)) {
         ReportGrant(*grant, ErrorCodeName(activated.Error()));
     }
 
@@ -301,7 +301,7 @@ Result<AbilityFailure> AbilityList::CheckConditions(const AbilityGrant& grant,
 
     auto asked = Ask(grant, request.event, reasons);
     // 묻는 동안 미룬 알림이 능력을 빼거나 빼기로 할 수 있다.
-    return asked && grant.IsLost() ? Checked::Failure(ErrorCode::NotFound) : Move(asked);
+    return asked && !IsKept(grant) ? Checked::Failure(ErrorCode::NotFound) : Move(asked);
 }
 
 Result<AbilityFailure> AbilityList::CanActivate(uint64 serial) noexcept {

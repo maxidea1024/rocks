@@ -229,6 +229,9 @@ Result<void> AbilityStateRestorer::Prepare() noexcept {
     }
 
     PrepareKitEffects();
+    if (auto ordered = OrderKits(); !ordered) {
+        return ordered;
+    }
 
     return list_.effects_.TryReserve(list_.effects_.Size() + items_.Size());
 }
@@ -467,10 +470,15 @@ Result<void> AbilityStateRestorer::PrepareLinks() noexcept {
 void AbilityStateRestorer::RemoveCurrent() noexcept {
     // 끝나는 능력이 자기가 건 효과를 떼거나 태그를 풀 수 있으므로 능력이 먼저다.
     state_.Abilities().RemoveAll();
+    if (state_.IsClosed()) {
+        return;
+    }
+
+    MarkKeptEffects();
     // 여기서 부르는 게임 코드는 효과를 더 붙이지 못한다. 컴포넌트가 떠나면 떠나는 쪽이 모두 지운다.
     for (usize index = 0; index < list_.effects_.Size(); ++index) {
         ActiveEffect& effect = *list_.effects_[index];
-        if (effect.removed) {
+        if (effect.removed || effect.keptStacks != 0) {
             continue;
         }
 
@@ -526,8 +534,25 @@ void AbilityStateRestorer::RestoreAttributes() noexcept {
     }
 }
 
+void AbilityStateRestorer::MoveToEnd(const ActiveEffect& effect) noexcept {
+    for (usize index = 0; index < list_.effects_.Size(); ++index) {
+        if (list_.effects_[index].Get() == &effect) {
+            UniquePtr<ActiveEffect> moved = Move(list_.effects_[index]);
+            (void)list_.effects_.TryRemoveAt(index);
+            // 방금 뺀 자리가 있다.
+            (void)list_.effects_.TryPushBack(Move(moved));
+            return;
+        }
+    }
+}
+
 void AbilityStateRestorer::AttachEffects() noexcept {
+    MergeKeptEffects();
     for (Item& item : items_) {
+        if (item.kept != nullptr) {
+            MoveToEnd(*item.kept);
+        }
+
         if (!item.prepared) {
             continue;
         }
@@ -609,11 +634,17 @@ void AbilityStateRestorer::Drop(Item& item) noexcept {
     item.effect = nullptr;
     ++report_.skippedEffects;
     for (const ActiveEffect::LinkedEffect& linked : effect.linked) {
+        Item* restored = nullptr;
         for (Item& child : items_) {
             if (child.effect != nullptr && child.effect->serial == linked.serial) {
-                LoseStacks(child, linked.stacksToRemove);
-                break;
+                restored = &child;
             }
+        }
+
+        if (restored != nullptr) {
+            LoseStacks(*restored, linked.stacksToRemove);
+        } else {
+            LoseAbsorbed(linked.serial, linked.stacksToRemove);
         }
     }
 }
@@ -662,10 +693,11 @@ void AbilityStateRestorer::SettleAttributes() noexcept {
 
 void AbilityStateRestorer::RefreshMagnitudes() noexcept {
     // 억제되지 않은 효과의 크기는 읽는 수치를 듣고 따라왔다. 주기 효과와 억제된 효과는 듣지 않는다.
-    for (const Item& item : items_) {
-        if (item.effect != nullptr && (item.effect->HasPeriod() || item.effect->IsInhibited())) {
+    // 남은 효과도 같다.
+    for (const UniquePtr<ActiveEffect>& effect : list_.effects_) {
+        if (!effect->removed && (effect->HasPeriod() || effect->IsInhibited())) {
             // 셈하지 못하면 앞의 크기가 남고 까닭은 로그에 있다.
-            (void)item.effect->attachment->Recalculate();
+            (void)effect->attachment->Recalculate();
         }
     }
 }
@@ -716,6 +748,13 @@ void AbilityStateRestorer::TellRestored() noexcept {
         effect.announced = true;
         effect.reportedInhibited = effect.IsInhibited();
         list_.Raise(AbilityEffectEventKind::Restored, effect);
+    }
+
+    // 남은 효과는 쌓인 수가 달라졌을 때만 알린다. 알림을 받는 쪽이 효과를 더 붙일 수 있다.
+    for (usize index = 0; index < list_.effects_.Size() && !state_.IsClosed(); ++index) {
+        if (list_.effects_[index]->keptStacks != 0) {
+            list_.RaiseStacks(*list_.effects_[index]);
+        }
     }
 }
 

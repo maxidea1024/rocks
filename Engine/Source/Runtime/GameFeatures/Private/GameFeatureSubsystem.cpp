@@ -114,8 +114,8 @@ void GameFeatureSubsystem::JoinInstancePlayer(GameFeatureInstance& instance,
     machine_->JoinPlayer(instance, playerController);
 }
 
-void GameFeatureSubsystem::RegenerateInstanceActors(GameFeatureInstance& instance) noexcept {
-    machine_->RegenerateActors(instance);
+void GameFeatureSubsystem::TickInstanceWorld(GameFeatureInstance& instance) noexcept {
+    machine_->TickWorld(instance);
 }
 
 void GameFeatureSubsystem::RemoveInstance(GameFeatureInstance& instance) noexcept {

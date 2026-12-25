@@ -60,15 +60,10 @@ void GameFeatureInstance::Deinitialize(GameInstance&) noexcept {
 
 Result<void> GameFeatureInstance::OnWorldOpening(GameInstance& game, World& world,
                                                  const MapDesc&) noexcept {
-    if (auto listening = world.AddRegenerationHandleListener(&MarkRegenerated, this); !listening) {
-        return listening;
-    }
-
     // hook이 새 World와 모드를 보게 먼저 바꾼다.
     const NetMode previous = netMode_;
     netMode_ = game.GetNetMode();
     world_ = &world;
-    regenerated_ = false;
     Result<void> opened = Result<void>::Success();
     if (joined_) {
         opened = features_->OpenInstanceWorld(*this, netMode_ != previous);
@@ -79,7 +74,6 @@ Result<void> GameFeatureInstance::OnWorldOpening(GameInstance& game, World& worl
     }
 
     if (!opened) {
-        (void)world.RemoveRegenerationHandleListener(&MarkRegenerated, this);
         netMode_ = previous;
         world_ = nullptr;
     }
@@ -87,12 +81,9 @@ Result<void> GameFeatureInstance::OnWorldOpening(GameInstance& game, World& worl
     return opened;
 }
 
-void GameFeatureInstance::OnWorldClosing(GameInstance&, World& world) noexcept {
+void GameFeatureInstance::OnWorldClosing(GameInstance&, World&) noexcept {
     features_->CloseInstanceWorld(*this);
-    // 이미 파괴된 World에는 지울 listener가 없다.
-    (void)world.RemoveRegenerationHandleListener(&MarkRegenerated, this);
     world_ = nullptr;
-    regenerated_ = false;
 }
 
 void GameFeatureInstance::OnPlayerJoined(GameInstance&, World&,
@@ -101,17 +92,10 @@ void GameFeatureInstance::OnPlayerJoined(GameInstance&, World&,
 }
 
 void GameFeatureInstance::OnInstanceTick(GameInstance&) noexcept {
-    if (!regenerated_) {
-        return;
+    // World를 연 적이 없으면 어느 기능에도 들어가지 않았다.
+    if (joined_ && world_ != nullptr) {
+        features_->TickInstanceWorld(*this);
     }
-
-    regenerated_ = false;
-    features_->RegenerateInstanceActors(*this);
-}
-
-uint32 GameFeatureInstance::MarkRegenerated(void* owner, ActorRegenerationRemap, void*) noexcept {
-    static_cast<GameFeatureInstance*>(owner)->regenerated_ = true;
-    return 0;
 }
 
 void* GameFeatureInstance::FindSubsystem(SubsystemKey key) const noexcept {

@@ -9,6 +9,8 @@
 
 #include <Abilities/AbilitySystemComponent.h>
 #include <Abilities/DescribeAbilities.h>
+#include <Core/Algorithms.h>
+#include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
@@ -26,6 +28,7 @@ using detail::ActiveEffect;
 using detail::ActiveEffectList;
 using detail::AttributeAggregate;
 using detail::AttributeNode;
+using detail::AttributeSetRecord;
 using detail::GivenKit;
 using detail::InputTagCounts;
 using detail::TagCountMap;
@@ -61,9 +64,37 @@ const ActiveEffect* FindGiver(const ActiveEffectList& effects, const AttributeNo
     return giver;
 }
 
-void DescribeAttributes(const AbilitySystemState& state, StringBuilderBase& out) noexcept {
+// 값이 있는 수치를 묶음이 붙은 순서로, 묶음 안에서는 이름 순서로 모은다. 클래스가 아는 순서는 필드
+// ID의 것이라 읽는 사람에게 뜻이 없다.
+Result<void> ListAttributes(const AbilitySystemState& state,
+                            Array<const AttributeNode*>& out) noexcept {
+    for (const UniquePtr<AttributeSetRecord>& set : state.Attributes().Sets()) {
+        const usize first = out.Size();
+        auto listed = state.Attributes().ForEachValue([&](const AttributeNode& node) noexcept {
+            return node.set == set.Get() ? out.TryPushBack(&node) : Result<void>::Success();
+        });
+        if (!listed) {
+            return listed;
+        }
+
+        algo::Sort(out.View().Slice(first, out.Size() - first),
+                   [](const AttributeNode* left, const AttributeNode* right) noexcept {
+                       return StringView::CompareBytes(left->name, right->name) < 0;
+                   });
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> DescribeAttributes(const AbilitySystemState& state, StringBuilderBase& out) noexcept {
     out.Append("attributes\n");
-    (void)state.Attributes().ForEachValue([&](const AttributeNode& node) noexcept {
+    Array<const AttributeNode*> nodes(out.GetAllocator());
+    if (auto listed = ListAttributes(state, nodes); !listed) {
+        return listed;
+    }
+
+    for (const AttributeNode* const listed : nodes) {
+        const AttributeNode& node = *listed;
         const AttributeValue& value = node.value;
         out.Append("  ");
         detail::AppendAttributeName(node, out);
@@ -93,8 +124,9 @@ void DescribeAttributes(const AbilitySystemState& state, StringBuilderBase& out)
 
                 out.Append("\n");
             });
-        return Result<void>::Success();
-    });
+    }
+
+    return Result<void>::Success();
 }
 
 // 다음 주기가 효과가 끝나기 전에 오는지다. 끝날 때 기간을 다시 세는 효과면 언제나 온다.
@@ -283,7 +315,8 @@ void DescribeTags(const TagCountMap& counts, StringBuilderBase& out) noexcept {
     }
 }
 
-void Describe(World& world, const AbilitySystemState& state, StringBuilderBase& out) noexcept {
+Result<void> Describe(World& world, const AbilitySystemState& state,
+                      StringBuilderBase& out) noexcept {
     const AbilitySystemComponent& component = state.Component();
     out.Append("owner ");
     detail::AppendObjectName(world, component.OwnerActor(), out);
@@ -291,13 +324,16 @@ void Describe(World& world, const AbilitySystemState& state, StringBuilderBase& 
     detail::AppendObjectName(world, component.AvatarActor(), out);
     const AbilityList& abilities = state.Abilities();
     out.Append(abilities.IsInhibited() ? ", activation inhibited\n" : "\n");
-    DescribeAttributes(state, out);
+    if (auto described = DescribeAttributes(state, out); !described) {
+        return described;
+    }
+
     DescribeEffects(world, state, out);
     out.Append("abilities\n");
     // 태그 사전이 없으면 능력도 효과의 태그도 없다.
     const TagCountMap* const owned = state.Tags();
     if (owned == nullptr) {
-        return;
+        return out.Status();
     }
 
     for (const SharedPtr<AbilityGrant>& grant : abilities.Grants()) {
@@ -327,6 +363,8 @@ void Describe(World& world, const AbilitySystemState& state, StringBuilderBase& 
             out.AppendFormat("  {}: {}\n", owned->Dictionary().Name(tag), count);
         });
     }
+
+    return out.Status();
 }
 
 } // namespace
@@ -341,8 +379,7 @@ Result<void> DescribeAbilities(World& world, ObjectHandle component,
 
     // 가운데서 실패하면 out이 그대로이게 따로 쓴다.
     StringBuilder<> text(out.GetAllocator());
-    Describe(world, *state, text);
-    auto written = text.Status();
+    auto written = Describe(world, *state, text);
     return written ? out.TryAppend(text.View()) : Move(written);
 }
 

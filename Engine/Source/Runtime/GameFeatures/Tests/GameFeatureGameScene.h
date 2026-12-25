@@ -29,7 +29,7 @@ namespace rocks::game_feature_test {
 //   Fish.a+join:Client  Client 모드의 게임에 들어갔다(-join은 나왔다, ~net은 모드가 바뀌었다)
 //   Fish.a+world:Harbor  그 이름의 World가 열렸다(-world는 끝났다). worlds를 켰을 때만 적는다
 //   Fish.a+player  플레이어가 들어왔다. worlds를 켰을 때만 적는다
-//   Fish.a~actors  World의 객체가 새것이 되었다. worlds를 켰을 때만 적는다
+//   Fish.a~frame   World의 새 프레임이다. frames를 켰을 때만 적는다
 //   up:ok        Answer("up")으로 만든 답이 성공이다(up:Cancelled는 그 오류다)
 class FeatureLog final : public game_feature_fixture::TestFeatureProbe {
 public:
@@ -74,6 +74,8 @@ public:
     StringView holdAt;
     // 참이면 World와 플레이어의 hook도 적는다. 거짓이면 그 hook에서는 아무 일도 하지 않는다.
     bool worlds = false;
+    // 참이면 프레임마다 오는 hook도 적는다.
+    bool frames = false;
     // 마지막에 적은 World·플레이어 hook의 것이다.
     World* lastWorld = nullptr;
     ObjectHandle lastPlayer{};

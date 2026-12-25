@@ -240,6 +240,15 @@ TEST(SkeletalMeshPreviewPose_ReachesBonesTheLodSkips) {
     constexpr uint32 Lods = 2;
     PreviewRig rig;
     REQUIRE(rig.ready);
+    {
+        // 소켓이 있는 본은 LOD가 빼도 계산한다. 첫 LOD부터 쓴다.
+        auto borrowed = rig.assets.Write();
+        SkeletalMesh* const source = borrowed ? mesh_fixture::Get(borrowed.Value()) : nullptr;
+        REQUIRE(source != nullptr);
+        source->sockets.Clear();
+        source->minLod.defaultValue = 0;
+    }
+
     const auto mesh = rig.assets.ReadWithLods(rig.fixture.allocator, Lods, 0, SkeletonAsset, true);
     REQUIRE(mesh && rig.With([&](SkeletalMeshComponent& c) noexcept {
         return c.ApplyLoadedSkinnedMesh(HeroAsset, mesh).IsOk();
@@ -251,6 +260,7 @@ TEST(SkeletalMeshPreviewPose_ReachesBonesTheLodSkips) {
                rig.Tick(0.0);
     };
     REQUIRE(rig.HoldClip(0.5f) && rig.Set("arm", Shift(ArmShift)) && useLod(AllBones));
+    REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept { return c.PredictedLod() == 0; }));
     REQUIRE(rig.IsPose(0.0f, HeldArm + 5.0f) && useLod(RootOnly));
     REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept { return c.PredictedLod() == 1; }));
     REQUIRE(rig.Remove("arm"));

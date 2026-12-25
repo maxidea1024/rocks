@@ -80,12 +80,12 @@ void AddAbilitiesRun::OnWorldRemoved(GameFeatureInstance&, World& world) noexcep
     CloseIn(world);
 }
 
-void AddAbilitiesRun::OnActorsRegenerated(GameFeatureInstance& instance, World& world) noexcept {
+void AddAbilitiesRun::OnWorldFrame(GameFeatureInstance& instance, World& world) noexcept {
     // 주는 동안 게임 코드가 World를 없애면 목록이 줄어든다.
     for (usize index = 0; index < givers_.Size() && instance.CurrentWorld() == &world; ++index) {
         if (givers_[index]->IsFor(world)) {
             const SharedPtr<ActorKitGiver> giver = givers_[index];
-            giver->GiveAgain();
+            giver->Continue();
         }
     }
 }

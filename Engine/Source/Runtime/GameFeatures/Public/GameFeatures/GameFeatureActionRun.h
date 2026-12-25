@@ -72,11 +72,11 @@ public:
     virtual void OnPlayerJoined(GameFeatureInstance& instance, World& world,
                                 ObjectHandle playerController) noexcept;
 
-    // 스크립트 타입을 다시 읽어 world의 Actor나 컴포넌트가 새 객체가 된 다음이다. 첫 World Tick
-    // 앞에 온다. 다시 읽기가 한 프레임에 여러 번이어도 한 번이다. 새 객체에 다시 할 일이 있는
-    // action이 쓴다. 쥔 handle은 OnWorldAdded에서 더한 World::AddRegenerationHandleListener로 먼저
-    // 옮긴다. 그 listener에서는 게임 코드를 부를 수 없어서 나머지를 여기서 한다.
-    virtual void OnActorsRegenerated(GameFeatureInstance& instance, World& world) noexcept;
+    // instance의 World가 열려 있는 동안 프레임마다, 그 프레임의 World Tick 앞이다. World가 멈춰
+    // 있어도 온다. 그 자리에서 하지 못한 일을 이어서 하는 action이 쓴다. 예: 스크립트를 다시 읽어
+    // 새 객체가 된 Actor에 다시 할 일. World::AddRegenerationHandleListener 안에서는 게임 코드를
+    // 부를 수 없어서 거기서는 handle만 옮기고 나머지를 여기서 한다. 할 일이 없으면 바로 돌아간다.
+    virtual void OnWorldFrame(GameFeatureInstance& instance, World& world) noexcept;
 };
 
 } // namespace rocks

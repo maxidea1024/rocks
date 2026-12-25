@@ -72,8 +72,7 @@ TEST(AttributeDefaultsFeature_ChangesNewSets) {
     // 새 맵에도 등록한다.
     REQUIRE(game.Reach("Fish", State::Active) && game.OpenNext());
     CHECK(game.Strength(SpawnStrong(game)) == FeatureStrength);
-    logs.Pump();
-    CHECK(logs.text.Text().IsEmpty());
+    CHECK(logs.IsQuiet());
 }
 
 // 능력을 주는 action과 달리 클라이언트에서도 듣는다.
@@ -88,7 +87,8 @@ TEST(AttributeDefaultsFeature_WorksOnClients) {
     CHECK(game.Strength(SpawnStrong(game)) == ClassStrength);
 }
 
-// 검사를 거치지 않은 잘못된 데이터는 까닭을 남기고 아무것도 바꾸지 않는다.
+// 쿠킹의 검사를 거치지 않은 잘못된 데이터는 기능이 올라올 때 걸린다. 까닭을 남기고 아무것도 바꾸지
+// 않는다.
 TEST(AttributeDefaultsFeature_ReportsWrongData) {
     GameFeatureLogs logs("AbilityFeatures");
     Game game("defaultswrong");
@@ -96,8 +96,9 @@ TEST(AttributeDefaultsFeature_ReportsWrongData) {
     REQUIRE(game.Go("Fish", State::Active) == ErrorCode::None && game.Settle());
     CHECK(game.Strength(SpawnStrong(game)) == ClassStrength);
     logs.Pump();
-    CHECK(logs.text.Count("Error: Fish: the attribute defaults could not be added to World") == 1);
-    CHECK(logs.text.Count("(InvalidArgument)") >= 1);
+    CHECK(!game.IsAt("Fish", State::Active));
+    CHECK(logs.text.Count("Error: Fish could not become Registered") == 1);
+    CHECK(logs.text.Count("TestPowerSet has no attribute 'wisdom'") == 1);
 }
 
 } // namespace attribute_defaults_feature_tests_file

@@ -5,6 +5,7 @@
 #include <AbilityCues/AbilityCueActor.h>
 #include <AbilityCues/CueActorSettings.h>
 #include <Base/InitializerList.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <Object/ClassRef.h>
@@ -140,6 +141,22 @@ constexpr StringView ShieldNames[] = {
 
 constexpr StringView Heavy = "Ability.Attack.Heavy";
 
+// Sleep이 기다리는 시간만 다른 Shield다.
+String SleepingFor(Allocator& allocator, StringView seconds) noexcept {
+    constexpr StringView Before = "Delay(0.05";
+    const usize at = ShieldText.Find(Before);
+    const usize rest = at + Before.ByteCount();
+    StringBuilder<> made(allocator);
+    made.Append(ShieldText.SliceBytes(0, at)).Append("Delay(").Append(seconds);
+    made.Append(ShieldText.SliceBytes(rest, ShieldText.ByteCount() - rest));
+    String text(allocator);
+    if (!made.Status() || !text.TryAssign(made.View())) {
+        platform::Fatal("Test program could not be written");
+    }
+
+    return text;
+}
+
 // Shield가 아는 신호의 값이다. body가 스스로에게 보냈다.
 AbilityCueParameters Sent(AbilityScene& world, ObjectHandle body, ObjectHandle component) noexcept {
     AbilityCueParameters made;
@@ -268,7 +285,7 @@ TEST(AbilityCueScript_HearsEverySignal) {
 
     scene.Remove(scene.component, cue);
     CHECK(scene.FrameHeard(shield, 457) && scene.Has(0, 1));
-    // 꺼짐은 보낸 값이 없지만 대상은 있다.
+    // 꺼짐도 대상과 함께 온다.
     CHECK(scene.IntIs(shield, "Shield.Empty", 0) && logs.Took(0));
 
     // 켜진 채 대상이 사라지면 빈 값이다.
@@ -304,12 +321,14 @@ TEST(AbilityCueScript_IsUsedAgain) {
     const ObjectHandle shield = scene.last;
     scene.Remove(scene.component, first);
     REQUIRE(scene.world.Frame() && scene.Has(0, 1));
+    CHECK(scene.Heard(shield, 86129457));
     CHECK(scene.world.Frame(1.0) && scene.world.Frame());
-    CHECK(scene.IntIs(shield, "Shield.Woke", 0) && scene.IntIs(shield, "Shield.Right", 2));
+    // 켤 때 둘, 끌 때 하나를 받았다.
+    CHECK(scene.IntIs(shield, "Shield.Woke", 0) && scene.IntIs(shield, "Shield.Right", 3));
 
     (void)scene.StartIt();
     CHECK(scene.world.Frame() && scene.Has(1, 0) && scene.last == shield);
-    CHECK(scene.IntIs(shield, "Shield.Right", 4));
+    CHECK(scene.Heard(shield, 612) && scene.IntIs(shield, "Shield.Right", 5));
     CHECK(scene.world.Frame(1.0) && scene.world.Frame() && scene.IntIs(shield, "Shield.Woke", 1));
 }
 
@@ -436,6 +455,10 @@ TEST(AbilityCueScript_DropsAnIsolatedSpare) {
 
 // 다시 읽으면 끝내려고 기다리던 것이 취소된다. 스스로 끝내기를 더 기다리지 않는다.
 TEST(AbilityCueScript_FinishesAfterAReload) {
+    // 바뀐 것이 없는 프로그램은 다시 읽지 않는다. 기다리는 시간만 바꾼다.
+    SystemAllocator texts;
+    const String once = SleepingFor(texts, "0.06");
+    const String twice = SleepingFor(texts, "0.07");
     ScriptCueScene scene;
     REQUIRE(scene.ready);
     scene.Settings().finishesItself = true;
@@ -445,11 +468,11 @@ TEST(AbilityCueScript_FinishesAfterAReload) {
     scene.ExecuteIt();
     REQUIRE(scene.world.Frame() && scene.Has(1, 0));
     // 켜져 있는 동안에는 다시 읽어도 둔다.
-    REQUIRE(scene.Reload(NamedProgram{ShieldText, ShieldNames}));
+    REQUIRE(scene.Reload(NamedProgram{once.View(), ShieldNames}));
     CHECK(scene.world.Frame() && scene.world.Frame() && scene.Has(1, 0));
     scene.Remove(scene.component, cue);
     CHECK(scene.world.Frame() && scene.world.Frame() && scene.Has(1, 0));
-    REQUIRE(scene.Reload(NamedProgram{ShieldText, ShieldNames}));
+    REQUIRE(scene.Reload(NamedProgram{twice.View(), ShieldNames}));
     CHECK(scene.world.Frame() && scene.world.Frame() && scene.Has(0, 1));
 }
 

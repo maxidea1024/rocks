@@ -75,11 +75,20 @@ void ActorKitGiver::Close() noexcept {
         Take((*grants_.begin()).key);
     }
 
+    RemoveOwed();
     if (isClosed_) {
         return;
     }
 
     isClosed_ = true;
+    if (!owed_.IsEmpty() && HasWorld()) {
+        Log::Error(LogAbilityFeatures,
+                   "{Feature}: ability entry {Entry}: {Count} kits stay on actors whose ability "
+                   "systems are busy",
+                   feature_, index_, owed_.Size());
+    }
+
+    owed_.Clear();
     leases_.Clear();
     // 게임 코드가 World를 없앴으면 읽지 않는다.
     if (isListening_ && instance_.CurrentWorld() == &world_) {
@@ -87,9 +96,8 @@ void ActorKitGiver::Close() noexcept {
     }
 }
 
-bool ActorKitGiver::IsOpen() const noexcept {
-    return !isClosed_ && instance_.CurrentWorld() == &world_ &&
-           world_.State() != WorldState::Destroyed;
+bool ActorKitGiver::HasWorld() const noexcept {
+    return instance_.CurrentWorld() == &world_ && world_.State() != WorldState::Destroyed;
 }
 
 void ActorKitGiver::ReadKits() noexcept {
@@ -118,8 +126,9 @@ void ActorKitGiver::OnActorEvent(ObjectHandle actor, tags::TagId event) noexcept
 
     const bool isReady = event == ExtensionActorReady.Id();
     if (isReady || event == ExtensionReceiverAdded.Id() || event == ExtensionHandlerAdded.Id()) {
-        PruneGrants();
         Give(actor, isReady);
+        // 새 Actor가 이어 가질 것을 거두지 않게 나중에 버린다.
+        PruneGrants();
     }
 }
 
@@ -181,24 +190,51 @@ void ActorKitGiver::Give(ObjectHandle actor, bool isReady) noexcept {
         return;
     }
 
-    GiveKits(actor, component, lastSerial_);
+    const uint64 serial = lastSerial_;
+    TakeOver(actor, *grants_.Find(actor));
+    GiveKits(actor, serial);
 }
 
-void ActorKitGiver::GiveKits(ObjectHandle actor, ObjectHandle component, uint64 serial) noexcept {
-    for (usize at = 0; at < entry_.kits.Size(); ++at) {
-        const SoftObjectRef<AbilityKit>& kit = entry_.kits[at];
+bool ActorKitGiver::HasLeft(ObjectHandle actor, ObjectHandle component) const noexcept {
+    return !world_.HasActor(actor) || world_.IsPendingDestroy(actor) ||
+           !(FindAbilitySystem(world_, actor) == component);
+}
+
+void ActorKitGiver::TakeOver(ObjectHandle actor, ActorKitGrant& record) noexcept {
+    for (auto [other, grant] : grants_) {
+        if (other == actor || grant.isLost || !(grant.component == record.component) ||
+            !HasLeft(other, grant.component)) {
+            continue;
+        }
+
+        record.kits = Move(grant.kits);
+        record.nextKit = grant.nextKit;
+        (void)grants_.Erase(other);
+        return;
+    }
+}
+
+void ActorKitGiver::GiveKits(ObjectHandle actor, uint64 serial) noexcept {
+    for (;;) {
+        const ActorKitGrant* const known = FindGrant(actor, serial);
+        if (known == nullptr || known->nextKit >= entry_.kits.Size()) {
+            return;
+        }
+
+        const ObjectHandle component = known->component;
+        const SoftObjectRef<AbilityKit>& kit = entry_.kits[known->nextKit];
         // 불러온 게임에서는 기능이 다시 주므로 저장하지 않는다.
         const auto given = world_.With<AbilitySystemComponent>(
             component, [&kit](AbilitySystemComponent& abilities) noexcept {
                 return abilities.GiveKit(kit, {.savable = false});
             });
-        if (!IsOpen()) {
+        if (!HasWorld()) {
             return;
         }
 
         ActorKitGrant* const grant = FindGrant(actor, serial);
         if (grant == nullptr) {
-            // 받는 가운데 떠났다. 그때 거둔 것에는 이 kit이 없다.
+            // 받는 가운데 떠났거나 기능이 꺼졌다. 그때 거둔 것에는 이 kit이 없다.
             if (given) {
                 RemoveKit(actor, given.Value());
             }
@@ -206,7 +242,15 @@ void ActorKitGiver::GiveKits(ObjectHandle actor, ObjectHandle component, uint64 
             return;
         }
 
+        if (!given && given.Error() == ErrorCode::Busy) {
+            hasPending_ = true;
+            return;
+        }
+
+        // 주지 못한 것은 다시 하지 않는다.
+        ++grant->nextKit;
         if (given) {
+            // 자리는 Give가 잡았다.
             (void)grant->kits.TryPushBack(given.Value());
             continue;
         }
@@ -226,7 +270,7 @@ void ActorKitGiver::Take(ObjectHandle actor) noexcept {
 
     const Array<AbilityKitHandle> kits = Move(known->kits);
     (void)grants_.Erase(actor);
-    for (usize left = kits.Size(); left != 0 && IsOpen(); --left) {
+    for (usize left = kits.Size(); left != 0 && HasWorld(); --left) {
         RemoveKit(actor, kits[left - 1]);
     }
 }
@@ -235,11 +279,35 @@ void ActorKitGiver::RemoveKit(ObjectHandle actor, const AbilityKitHandle& kit) n
     const auto removed = world_.With<AbilitySystemComponent>(
         kit.Component(),
         [&kit](AbilitySystemComponent& abilities) noexcept { return abilities.RemoveKit(kit); });
-    if (!removed && !IsAlreadyGone(removed.Error())) {
-        Log::Error(LogAbilityFeatures,
-                   "{Feature}: ability entry {Entry}: a kit of Actor #{Actor} could not be taken "
-                   "back ({Error})",
-                   feature_, index_, actor.slot, ErrorCodeName(removed.Error()));
+    if (removed || IsAlreadyGone(removed.Error())) {
+        return;
+    }
+
+    ErrorCode error = removed.Error();
+    if (error == ErrorCode::Busy && !isClosed_) {
+        const auto owed = owed_.TryPushBack(OwedKit{actor, kit});
+        if (owed) {
+            hasPending_ = true;
+            return;
+        }
+
+        error = owed.Error();
+    }
+
+    Log::Error(LogAbilityFeatures,
+               "{Feature}: ability entry {Entry}: a kit of Actor #{Actor} could not be taken "
+               "back ({Error})",
+               feature_, index_, actor.slot, ErrorCodeName(error));
+}
+
+void ActorKitGiver::RemoveOwed() noexcept {
+    const Array<OwedKit> owed = Move(owed_);
+    for (const OwedKit& item : owed) {
+        if (!HasWorld()) {
+            return;
+        }
+
+        RemoveKit(item.actor, item.kit);
     }
 }
 
@@ -290,7 +358,7 @@ uint32 ActorKitGiver::Remap(ActorRegenerationRemap remap, void* user) noexcept {
         if (moved != 0 || world_.IsEndedForRegeneration(grant.component)) {
             grant.kits.Clear();
             grant.isLost = true;
-            hasLost_ = true;
+            hasPending_ = true;
         }
 
         // 새로 만들지 못한 Actor는 옛 handle로 떠난다.
@@ -321,42 +389,54 @@ uint32 ActorKitGiver::Remap(ActorRegenerationRemap remap, void* user) noexcept {
     return changed;
 }
 
-void ActorKitGiver::GiveAgain() noexcept {
-    if (!hasLost_) {
+// --- 이어서 하기 ---
+
+void ActorKitGiver::Continue() noexcept {
+    if (!hasPending_ || !IsOpen()) {
         return;
     }
 
-    struct Lost {
+    const SharedPtr<ActorKitGiver> hold = SharedFromThis();
+    hasPending_ = false;
+    RemoveOwed();
+    if (IsOpen()) {
+        GiveRemaining();
+    }
+}
+
+void ActorKitGiver::GiveRemaining() noexcept {
+    struct Remaining {
         ObjectHandle actor;
         uint64 serial = 0;
     };
 
-    hasLost_ = false;
-    Array<Lost> lost(allocator_);
+    Array<Remaining> remaining(allocator_);
     for (auto [actor, grant] : grants_) {
-        if (grant.isLost && !lost.TryPushBack(Lost{actor, grant.serial})) {
-            // 이번에 닿지 못한 것은 다음에 다시 읽을 때 한다.
-            hasLost_ = true;
-            Log::Error(LogAbilityFeatures,
-                       "{Feature}: ability entry {Entry}: some regenerated actors receive no "
-                       "abilities (out of memory)",
-                       feature_, index_);
+        const bool isWaiting = grant.isLost || grant.nextKit < entry_.kits.Size();
+        if (isWaiting && !remaining.TryPushBack(Remaining{actor, grant.serial})) {
+            // 이번에 닿지 못한 것은 다음 프레임에 한다.
+            hasPending_ = true;
             break;
         }
     }
 
-    // 처음 준 순서로 준다.
-    algo::Sort(lost.View(), [](const Lost& left, const Lost& right) noexcept {
+    algo::Sort(remaining.View(), [](const Remaining& left, const Remaining& right) noexcept {
         return left.serial < right.serial;
     });
-    const SharedPtr<ActorKitGiver> hold = SharedFromThis();
-    for (const Lost& item : lost) {
+    for (const Remaining& item : remaining) {
         if (!IsOpen()) {
             return;
         }
 
-        if (FindGrant(item.actor, item.serial) != nullptr) {
+        const ActorKitGrant* const grant = FindGrant(item.actor, item.serial);
+        if (grant == nullptr) {
+            continue;
+        }
+
+        if (grant->isLost) {
             Give(item.actor, true);
+        } else {
+            GiveKits(item.actor, item.serial);
         }
     }
 }

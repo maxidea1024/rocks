@@ -110,15 +110,22 @@ Result<void> AbilitySystemComponent::GivenKits(Array<AbilityKitHandle>& out) con
 
 AbilityKitHandle
 AbilitySystemComponent::FindKit(const SoftObjectRef<AbilityKit>& kit) const noexcept {
+    uint64 unsaved = 0;
     if (state_ && !kit.asset.IsNull() && kit.objectPath.IsEmpty()) {
         for (const SharedPtr<detail::GivenKit>& given : state_->Kits().Kits()) {
-            if (given->asset == kit.asset) {
+            if (!(given->asset == kit.asset)) {
+                continue;
+            }
+
+            if (given->savable) {
                 return AbilityKitHandle{Handle(), given->serial};
             }
+
+            unsaved = unsaved == 0 ? given->serial : unsaved;
         }
     }
 
-    return {};
+    return unsaved != 0 ? AbilityKitHandle{Handle(), unsaved} : AbilityKitHandle{};
 }
 
 } // namespace rocks

@@ -1,6 +1,6 @@
 # Rocks 능력 체계 상세 설계
 
-기준일: 2026-12-25, 개정 80. 상태: AB1·AB2·AB3·AB4·AB5a·AB6a·AB6b·AB6c·AB6e·AB6f·AB7a·AB7b·AB7c·AB7d·AB7e·AB7f·AB8a·AB8b·AB8c·AB10a·AB10b·AB10c·AB10d·AB10e 구현, AB6d는 데칼만 남음, 나머지 설계.
+기준일: 2026-12-25, 개정 81. 상태: AB1·AB2·AB3·AB4·AB5a·AB6a·AB6b·AB6c·AB6e·AB6f·AB7a·AB7b·AB7c·AB7d·AB7e·AB7f·AB8a·AB8b·AB8c·AB10a·AB10b·AB10c·AB10d·AB10e 구현, AB6d는 데칼만 남음, 나머지 설계.
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/09-Plugins.ko.md) 9절 선행 CR45(능력 체계)의 상세 설계다. CR45는 묶음 CM25(`AbilitySystemComponent`)의 선행이다. UE의 Gameplay Ability System에 해당한다.
 
@@ -22,6 +22,6 @@
 | [6. 능력](06-Abilities.ko.md) | AB4 — `AbilityDefinition`과 `Ability`, 부여, 시작, 비용, 재사용 대기, 끝내기 |
 | [7. 능력 task와 조준](07-TasksTargeting.ko.md) | AB5 — `AbilityTask`, 대상 자료, 조준 Actor |
 | [8. 연출 신호](08-Cues.ko.md) | AB6 — `AbilityCue` 태그와 연출 에셋 |
-| [9. 스크립트](09-Scripts.ko.md) | AB7 — Sparks 능력·수치·계산, 기다리기 |
+| [9. 스크립트](09-Scripts/README.ko.md) | AB7 — Sparks 능력·수치·계산, 기다리기 |
 | [10. 저장·네트워크](10-SaveNetwork.ko.md) | AB8·AB9 — 상태 저장과 복구, 권한·복제·예측 |
 | [11. 도구와 시험](11-ToolsTests.ko.md) | AB10 — 진단, 콘솔, Game Feature action, 시험 목록 |
