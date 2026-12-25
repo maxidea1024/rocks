@@ -64,7 +64,8 @@ public:
 
 private:
     struct State {
-        // 마커 좌표다(SyncMarkerCoordinate). 반복이면 지금 바퀴의 값이다.
+        // 마커 좌표다(SyncMarkerCoordinate). 반복이면 지금 바퀴의 값이다. 반복이 아니면 따르는
+        // 표본이 클립의 처음이나 끝을 넘은 만큼도 남긴다. 되돌아올 때 그만큼 더 머문다.
         double coordinate = 0.0;
         ClipTravel travel;
         // 마지막으로 맞춘 진행의 번호다.

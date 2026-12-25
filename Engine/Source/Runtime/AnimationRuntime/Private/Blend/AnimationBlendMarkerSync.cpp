@@ -51,16 +51,12 @@ double PhaseOffset(const AnimationBlendData& data, uint32 sample) noexcept {
 struct MarkerPlace {
     double seconds = 0.0;
     double laps = 0.0;
-    // 바퀴를 뺀 좌표다.
+    // 바퀴를 뺀 좌표다. 반복이 아니면 클립의 처음과 끝을 넘은 값도 그대로 둔다.
     double coordinate = 0.0;
 };
 
 MarkerPlace PlaceAt(const SyncMarkerTimes& times, double coordinate) noexcept {
     const double count = static_cast<double>(times.seconds.Size());
-    if (!times.loop) {
-        coordinate = math::Clamp(coordinate, -1.0, count);
-    }
-
     const WrappedValue wrapped =
         WrapToLength(SyncMarkerSeconds(times, coordinate), times.playLength, times.loop);
     return {wrapped.value, wrapped.laps, coordinate - wrapped.laps * count};
@@ -72,7 +68,7 @@ MarkerPlace FindNearest(const SyncMarkerTimes& times, uint32 period, double phas
     const double count = static_cast<double>(times.seconds.Size());
     const double step = static_cast<double>(period);
     // 반복이 아니면 클립 안의 좌표는 −1에서 마커 수까지다. 그 폭이 공통 순서보다 길므로 하나는
-    // 들어간다. 반올림으로 벗어난 값은 PlaceAt이 자른다.
+    // 들어간다. 반올림으로 벗어난 값의 시간은 SyncMarkerSeconds가 자른다.
     double coordinate = phase + math::Ceil((-1.0 - phase) / step) * step;
     const double end = times.loop ? coordinate + count - 0.5 * step : count;
     MarkerPlace nearest;
@@ -138,6 +134,13 @@ AnimationBlendPositionMove AnimationBlendMarkerSync::Follow(
     const AnimationClipData& leaderClip = ClipOf(data, leader);
     const SyncMarkerTimes leaderTimes = TimesOf(data, leader, loop);
     State& lead = states_[leader];
+    if (synced_ && loop != loop_) {
+        // phase_는 지난 진행의 반복 여부로 잰 값이다. 처음과 끝 구간에서 좌표가 다르다.
+        phase_ =
+            SyncMarkerCoordinate(TimesOf(data, leader_, loop), states_[leader_].travel.endSeconds) +
+            PhaseOffset(data, leader_);
+    }
+
     if (synced_ && !WasInLastStep(leader)) {
         Align(data, leader, phase_, ClipSeconds(leaderSample, leaderClip, position), loop);
     } else if (!keepsPlaces) {
@@ -146,6 +149,10 @@ AnimationBlendPositionMove AnimationBlendMarkerSync::Follow(
         }
 
         lead.coordinate = SyncMarkerCoordinate(leaderTimes, lead.travel.endSeconds);
+    } else if (!loop) {
+        // 따르는 동안 처음이나 끝을 넘은 만큼은 이끌기 시작할 때 버린다.
+        lead.coordinate =
+            math::Clamp(lead.coordinate, -1.0, static_cast<double>(leaderTimes.seconds.Size()));
     }
 
     const double phase = lead.coordinate + PhaseOffset(data, leader);

@@ -2,7 +2,7 @@
 
 #include <Animation/Blend/AnimationBlendSample.h>
 #include <AnimationRuntime/AnimationClipData.h>
-#include <AnimationRuntime/Blend/AnimationBlendPositionMove.h>
+#include <AnimationRuntime/ClipTravel.h>
 #include <Core/Math/MathUtility.h>
 
 // 애니메이션 블렌드 표본의 시간 계산이다(Docs/Design/AnimationBlend 6.1절).
@@ -48,7 +48,7 @@ inline WrappedValue WrapToLength(double value, double length, bool loop) noexcep
 
 // 기록에 남길 바퀴 수다. 상한에서 자른다.
 inline int32 CountedLoops(double laps) noexcept {
-    constexpr double MaxLoops = static_cast<double>(AnimationBlendMaxLoops);
+    constexpr double MaxLoops = static_cast<double>(MaxClipTravelLoops);
     return static_cast<int32>(math::Clamp(laps, -MaxLoops, MaxLoops));
 }
 

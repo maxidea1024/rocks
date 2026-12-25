@@ -4,6 +4,10 @@
 
 namespace rocks {
 
+// 한 번의 진행에서 세는 바퀴 수의 상한이다. 더 돌았으면 끝 시간은 맞지만 이벤트와 root motion은
+// 이만큼만 낸다.
+inline constexpr int32 MaxClipTravelLoops = 1000;
+
 // 재생 하나가 한 번의 진행에서 클립을 지나간 구간이다. 시작과 끝 시간을 그대로 두므로 다음 진행이
 // 같은 값에서 이어지고, 두 진행의 사이에서 이벤트를 잃거나 두 번 내지 않는다.
 //
@@ -22,5 +26,19 @@ struct ClipTravel {
         return loops != 0 || startSeconds != endSeconds;
     }
 };
+
+// 클립 시간 seconds에서 moveSeconds만큼 진행한 구간이다. 끝을 넘으면 loop일 때 반대쪽 끝에서
+// 이어지고, 아니면 끝에서 멈춘다. 끝에 딱 닿으면 넘어가지 않고 끝에 남는다. 길이가 0이면 0에
+// 머문다.
+//
+// 사용 예:
+//   const ClipTravel travel = MoveClipTime(time, delta * rate, clip.playLength, looping);
+//   time = travel.endSeconds;
+//   ExtractClipEvents(clip.events.View(), clip.playLength, travel, hits);
+//
+// 계약(ROCKS_ASSERT): seconds는 0에서 length 사이고 length는 0 이상이다. moveSeconds는 NaN이
+// 아니다.
+ROCKS_ANIMATIONRUNTIME_API ClipTravel MoveClipTime(double seconds, double moveSeconds,
+                                                   double length, bool loop) noexcept;
 
 } // namespace rocks

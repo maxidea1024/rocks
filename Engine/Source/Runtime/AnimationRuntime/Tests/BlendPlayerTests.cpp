@@ -106,7 +106,7 @@ TEST(BlendPlayer_Loops) {
         for (const float rate : {1.0f, -1.0f, 1.0e38f, -1.0e38f}) {
             scene.Advance(0.0, seconds, rate);
             CHECK(scene.player.Position() >= 0.0 && scene.player.Position() <= 1.0);
-            CHECK(math::Abs(scene.Of(0).travel.loops) == AnimationBlendMaxLoops);
+            CHECK(math::Abs(scene.Of(0).travel.loops) == MaxClipTravelLoops);
         }
     }
 }
