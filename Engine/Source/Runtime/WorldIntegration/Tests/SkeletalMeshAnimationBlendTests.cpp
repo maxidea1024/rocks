@@ -429,7 +429,9 @@ TEST(SkeletalMeshBlend_Destroy) {
     REQUIRE(blend && rig.AddClipEvent(blend, 0, "trail", 0.25f, 0.5f) &&
             rig.PlayBlend(blend, 0.0f) && rig.Tick(0.5));
     CHECK(rig.CountOf(Phase::Began, "trail") == 1 && rig.CountOf(Phase::Ended, "trail") == 0);
+    // 끝은 파괴를 처리하는 월드 갱신에서 난다.
     REQUIRE(rig.fixture.world->DestroyComponent(rig.component));
+    REQUIRE(rig.fixture.world->Tick(0.0));
     CHECK(rig.CountOf(Phase::Ended, "trail") == 1);
 }
 
