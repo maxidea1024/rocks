@@ -310,19 +310,19 @@ UE 근거는 `PE/SAnimCurveMetadataEditor.cpp`, `AnimCurveMetadata.h`, `EditorAn
 
 ### MX9g2 — 탭과 Details
 
-1. **탭.** 오른쪽 위 묶음에서 Morph Target Previewer 뒤의 "Anim Curves"다. 위에서부터 단추 줄("Add Curve", 도움말 "Add a new curve metadata entry"), 거르기 단추와 찾기 칸, 목록이다. 스킨 메시의 배치 판을 하나 올린다. "Find/Replace Curves..."와 메뉴의 "Find Curve Uses"(F3)는 MX9h가 더한다.
+1. **탭.** 오른쪽 위 묶음에서 Morph Target Previewer 뒤의 "Anim Curves"다. 위에서부터 단추 줄("Add Curve", 도움말 "Add a new curve metadata entry"), 거르기 단추와 찾기 칸, 목록이다. 스킨 메시의 배치 판을 6으로 올린다. 처음에는 Skeleton Tree가 앞에 있다. "Find/Replace Curves..."와 메뉴의 "Find Curve Uses"(F3)는 MX9h가 더한다.
 2. **목록.** 이름 차례(대소문자 무시)다. 여럿을 고를 수 있고, 고른 것은 이름으로 남는다. 열은 다음과 같다.
    - "Curve Name": 이름을 칸 안에서 고친다. 찾는 글을 강조한다.
    - "Type": 켜고 끄는 아이콘 둘("MorphTarget", "Material")이다. 열의 도움말은 "The type of the curve (e.g. morph target, material)."이다. 누른 행만 바꾼다(UE와 같다).
    - "Bones": 연결 본의 수다("The number of bones linked to this curve.").
    - "Max LOD": 숫자다("The max LOD this curve is used with.").
-3. **거르기.** 거르기 단추의 메뉴 묶음 "Curve Filters"에 "Morph Target"("Show morph target curves")과 "Material"("Show material curves")이 있다. 켠 것이 있으면 그 표시가 하나라도 있는 커브만 보인다. 찾는 글과 함께 건다. UE는 표시로 거르면 찾는 글을 무시한다(결함으로 보고 따르지 않는다). 켠 거르기가 있으면 단추에 표시가 난다.
-4. **더하기.** 단추와 메뉴 "Add Curve"("Add a curve to the Skeleton"은 스켈레톤 편집기의 글이라 "Add a new curve metadata entry"로 쓴다)는 누른 자리에 "New Name" 칸을 연다. Enter로 더하고 새 행을 고른다. 빈 글이면 아무 일도 없이 닫는다. 쓸 수 없는 이름이면 칸에 까닭을 보이고 열어 둔다. UE는 말없이 닫는다.
+3. **거르기.** 거르기 단추의 메뉴 묶음 "Curve Filters"에 "Morph Target"("Show morph target curves")과 "Material"("Show material curves")이 있다. 켠 것이 있으면 그 표시가 하나라도 있는 커브만 보인다. 찾는 글과 함께 건다. UE는 표시로 거르면 찾는 글을 무시한다(결함으로 보고 따르지 않는다). 켠 거르기가 있으면 단추에 표시가 난다. 숨은 커브는 고른 채로 남지만 메뉴와 키는 보이는 것만 다룬다. 더하거나 붙인 커브가 가려지면 거르기와 찾는 글을 비운다.
+4. **더하기.** 단추와 메뉴 "Add Curve"("Add a curve to the Skeleton"은 스켈레톤 편집기의 글이라 "Add a new curve metadata entry"로 쓴다)는 "New Name" 칸을 연다. 단추면 단추 아래, 문맥 메뉴면 메뉴가 열렸던 자리다. Enter로 더하고 새 행을 고른다. 빈 글이면 아무 일도 없이 닫는다. 쓸 수 없는 이름이면 칸에 까닭을 보이고 열어 둔다. UE는 말없이 닫는다. 실행 취소 글은 "Add Curve Metadata"다. 표시는 "Set Curve Material Flag"와 "Set Curve Morph Target Flag", 지우기는 "Remove Curve Metadata"다.
 5. **이름.** 앞뒤 빈칸을 떼고, 다른 커브가 쓰거나 이름이 될 수 없으면 "The name \"{InvalidName}\" is invalid or already used."로 막는다. 대소문자만 바꾸는 것은 된다. 저장할 수 없는 글은 morph 이름과 같은 글로 막는다. 실행 취소 글은 "Rename Curve Metadata"다. 이름을 바꿔도 morph target과 애니메이션은 고치지 않는다(UE와 같다).
 6. **메뉴와 키.** 묶음 "Curve Actions"에 "Rename Curve"(F2, 하나일 때), "Delete Curve"(Delete), Copy, Paste, "Add Curve"다. 고른 것이 없어도 메뉴가 열린다. 붙여넣기는 있는 이름이면 연결 본·Max LOD·표시를 덮고, 없으면 더한다. 실행 취소 글은 "Paste Curves" 하나다. 붙인 것을 고른다. 클립보드의 글은 판 번호가 있는 JSON이다(17.7절 5와 같은 꼴).
-7. **Details.** Details 탭은 마지막에 고른 것을 보인다: 소켓이면 소켓 행, 커브면 커브 행이다. 커브의 범주는 "Curve"이고 행은 "Curve Name"(읽기 전용), "Connected Bones"(배열), "Max LOD"(0–255)다. 배열의 원소는 스켈레톤의 본을 고르는 칸이고, 더하기·비우기·끼우기·지우기·복제는 격자의 배열 단추다. 더한 원소는 빈 본(None)이다. Max LOD의 도움말은 UE의 설명을 쓴다. 여럿을 고르면 같은 값은 그 값, 다르면 "Multiple Values"이고, Max LOD는 고른 것 모두에 쓴다. 연결 본의 수가 다르면 배열을 고칠 수 없다. 실행 취소 글은 "Set Curve Bone Links"다.
+7. **Details.** Details 탭은 마지막에 고른 것을 보인다: 소켓이면 소켓 행, 커브면 커브 행이다. 이미 고른 행을 다시 눌러도 그쪽으로 바뀐다. 고른 것을 비우는 것으로는 바뀌지 않는다. 고른 커브가 없으면 "Select an object to view details."다. 커브의 범주는 "Curve"이고 행은 "Curve Name"(읽기 전용), "Connected Bones"(배열), "Max LOD"(0–255)다. 배열의 원소는 스켈레톤의 본을 고르는 칸이고(제목 "Select...", 도움말 "Bone: {Bone}"과 "Click to choose a different bone"), 더하기·비우기·끼우기·지우기·복제는 격자의 배열 단추다. 더한 원소는 빈 본(None)이다. Max LOD의 도움말은 UE의 설명을 쓴다. 여럿을 고르면 같은 값은 그 값, 다르면 "Multiple Values"이고, Max LOD는 고른 것 모두에 쓴다. 연결 본의 수가 다르면 배열을 고칠 수 없다. 값을 치다가 다른 커브를 고르면 앞의 커브에 쓴다. 실행 취소 글은 "Set Curve Bone Links"다.
 8. **고칠 수 없는 창.** 메시가 읽기 전용이면 더하기·이름·표시·붙여넣기·Details의 칸이 꺼진다. 복사는 된다. 고치지 못하면 알림 "The curves could not be changed."와 Warning이다.
-9. **구조.** `Private/Curves/`에 둔다. 상태(`CurveInfoState`)와 편집(`CurveInfoEdits`)은 커브를 가진 객체 하나만 알고, 메시인지 스켈레톤인지는 읽고 쓰는 함수 한 곳이 가른다. 스켈레톤 편집기가 같은 탭을 쓴다(MXD12).
+9. **구조.** `Private/Curves/`에 둔다. 상태(`CurveInfoState`)와 편집(`CurveInfoEdits`)은 커브를 가진 객체 하나만 알고, 메시인지 스켈레톤인지는 읽고 쓰는 함수 한 곳이 가른다. 스켈레톤 편집기가 같은 탭을 쓴다(MXD12). 창은 `MeshCurveTools`를 갖고, 이것이 상태·편집·탭(`CurveInfoTab` → `CurveInfoPanel` → `CurveInfoList`·`CurveInfoRow`)을 만든다. Details는 `CurveDetailsPanel`과 그 행 `CurveInfoRows`다. 클립보드의 글은 `CurveInfoClip`이 읽고 쓴다.
 
 ### MX9g3 — 교환
 
@@ -333,6 +333,6 @@ RocksExport가 메시의 `UAnimCurveMetaData`를 스켈레톤의 `curves`와 같
 - 데이터와 런타임: 저장하고 다시 읽기, 쿠킹 뒤에 남음, 두 에셋의 morph 표시를 합침, 재임포트에 남음.
 - 상태와 편집: 차례, 없어진 커브를 고른 것에서 뺌, 더하기·이름·지우기·표시·붙여넣기마다 실행 취소 하나, 겹친 이름과 쓸 수 없는 이름, 읽기 전용.
 - 클립보드: 되돌아옴, 틀린 글과 다른 판.
-- 목록: 찾기와 거르기를 함께, 표시 아이콘, 이름 칸의 확정과 까닭, 메뉴와 키.
-- Details: 소켓과 커브를 번갈아 고르기, 배열의 다섯 동작, 여럿의 다른 값.
+- 목록: 찾기와 거르기를 함께, 표시 아이콘, 이름 칸의 확정과 까닭, 메뉴와 키, 더하기 칸(확정·까닭·빈 글), 읽기 전용.
+- Details: 소켓과 커브를 번갈아 고르기(이미 고른 것 다시 누르기까지), 본 고르기, 늦은 확정, 배열의 다섯 동작, 여럿의 다른 값.
 - self-test 캡처: `SkeletalMeshAnimCurves.ppm`(표시와 고른 커브의 Details).

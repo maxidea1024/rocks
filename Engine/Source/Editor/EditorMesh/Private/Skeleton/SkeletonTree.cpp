@@ -57,6 +57,7 @@ SkeletonTree::~SkeletonTree() noexcept {
     Disconnect();
     if (tree_) {
         tree_->SetOnSelectionChanged({});
+        tree_->SetOnItemClicked({});
         tree_->SetOnExpansionChanged({});
         tree_->SetOnItemDoubleClicked({});
         tree_->SetOnRowDragDetected({});
@@ -120,6 +121,10 @@ Result<void> SkeletonTree::Initialize() noexcept {
     tree_->SetSelectionMode(ui::ListSelectionMode::Multi);
     tree_->SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateRaw(
         this, &SkeletonTree::HandleTreeSelectionChanged));
+    // 이미 고른 행을 누르면 고른 것이 그대로라 위의 알림이 오지 않는다. Details는 다시 그것을
+    // 보인다.
+    tree_->SetOnItemClicked(Delegate<void(uint64)>::CreateLambda(
+        [this](uint64) noexcept { State().Selection().NotifyPicked(); }));
     tree_->SetOnExpansionChanged(
         Delegate<void(uint64, bool)>::CreateRaw(this, &SkeletonTree::HandleExpansionChanged));
     tree_->SetOnItemDoubleClicked(

@@ -30,6 +30,8 @@
 #include "Preview/MeshSectionSelfCheck.h"
 #include "Preview/PreviewSceneTab.h"
 #include "Sockets/MeshSocketEditing.h"
+#include "Curves/CurveInfoSelfCheck.h"
+#include "Curves/MeshCurveTools.h"
 #include "Morphs/MeshMorphTools.h"
 #include "Morphs/MorphTargetSelfCheck.h"
 #include "Skeleton/MeshSkeletonTools.h"
@@ -121,6 +123,8 @@ constexpr TextLiteral SkeletalMeshEditorDetailsText =
     Loc("SkeletalMeshEditor.Tab.Details", "Details");
 constexpr TextLiteral SkeletalMeshEditorMorphTargetsText =
     Loc("SkeletalMeshEditor.Tab.MorphTargets", "Morph Target Previewer");
+constexpr TextLiteral SkeletalMeshEditorAnimCurvesText =
+    Loc("SkeletalMeshEditor.Tab.AnimCurves", "Anim Curves");
 constexpr TextLiteral SkeletalMeshEditorSkeletonTreeText =
     Loc("SkeletalMeshEditor.Tab.SkeletonTree", "Skeleton Tree");
 constexpr TextLiteral StaticMeshEditorConvexDecompositionText =
@@ -456,6 +460,10 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
     if (ready && args.kind == MeshEditorKind::Skeletal) {
         ready = RegisterClothing(args, area);
         if (ready) {
+            ready = RegisterCurves(args, area);
+        }
+
+        if (ready) {
             ready = RegisterSkeleton(args, area);
         }
 
@@ -501,9 +509,16 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
     if (ready && morphs_) {
         ready = area.Dock(SkeletalMeshEditorMorphTargetsTab, SkeletalMeshEditorSkeletonTreeTab,
                           ui::DockSide::Center);
-        if (ready) {
-            ready = area.ActivateTab(SkeletalMeshEditorSkeletonTreeTab);
-        }
+    }
+
+    // Anim Curves는 그 뒤의 탭이다(17.11절 MX9g2 1).
+    if (ready && curves_) {
+        ready = area.Dock(SkeletalMeshEditorAnimCurvesTab, SkeletalMeshEditorSkeletonTreeTab,
+                          ui::DockSide::Center);
+    }
+
+    if (ready && skeleton_) {
+        ready = area.ActivateTab(SkeletalMeshEditorSkeletonTreeTab);
     }
 
     // 고른 본과 소켓의 값은 에셋 세부의 뒤쪽 탭이다(17.8절 1).
@@ -612,6 +627,38 @@ Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args
                                 {}, ui::DockRole::Panel, true, true, Move(spawner.Value()));
 }
 
+Result<void> MeshEditorWindow::RegisterCurves(const MeshEditorWindowArgs& args,
+                                              ui::DockManager& area) noexcept {
+    auto made = UniquePtr<MeshCurveTools>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const AssetEditorArgs& editor = *args.editor;
+    EditorAssetSession* const assets = editor.details.assets;
+    if (auto started =
+            made.Value()->Start({.document = editor.details.document,
+                                 .owner = editor.details.object,
+                                 .shaper = editor.details.shaper,
+                                 .packages = assets != nullptr ? &assets->Packages() : nullptr,
+                                 .commands = args.commands,
+                                 .window = editor.window});
+        !started) {
+        return started;
+    }
+
+    curves_ = Move(made.Value());
+    auto spawner = MakeLazyTabSpawner(allocator_, editor.details.shaper,
+                                      SkeletalMeshEditorAnimCurvesText, curves_->Tab());
+    if (!spawner) {
+        return Result<void>::Failure(spawner.Error());
+    }
+
+    return area.RegisterSpawner(SkeletalMeshEditorAnimCurvesTab,
+                                Text(SkeletalMeshEditorAnimCurvesText), {}, ui::DockRole::Panel,
+                                true, true, Move(spawner.Value()));
+}
+
 Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args,
                                                 ui::DockManager& area) noexcept {
     auto made = UniquePtr<MeshSkeletonTools>::TryMake(allocator_, allocator_);
@@ -629,7 +676,9 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
                                  .services = args.settingsServices,
                                  .packages = assets != nullptr ? &assets->Packages() : nullptr,
                                  .commands = args.commands,
-                                 .window = editor.window});
+                                 .window = editor.window,
+                                 .curves = curves_->State(),
+                                 .curveEdits = curves_->Edits()});
         !started) {
         return started;
     }
@@ -1073,6 +1122,13 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                                                     .mesh = mesh_},
                                                    context),
                              "the morph target previewer shows the morph targets", passed);
+        MeshEditorSelfExpect(curves_ && skeleton_ && document_ != nullptr &&
+                                 CheckCurveInfos({.docks = *docks_,
+                                                  .tools = *curves_,
+                                                  .details = *skeleton_->DetailsTab(),
+                                                  .history = document_->History()},
+                                                 context),
+                             "the curve tab and the details show the curves", passed);
         MeshEditorSelfExpect(clothing_ && document_ != nullptr && assets_ != nullptr &&
                                  CheckClothingTab({.docks = *docks_,
                                                    .tab = *clothing_,
@@ -1297,6 +1353,10 @@ void MeshEditorWindow::Release() noexcept {
     if (const UniquePtr<MeshSkeletonTools> skeleton = Move(skeleton_)) {
         preview_->SetSkinnedLodShown({});
         skeleton->Release();
+    }
+
+    if (const UniquePtr<MeshCurveTools> curves = Move(curves_)) {
+        curves->Release();
     }
 
     if (const UniquePtr<MeshMorphTools> morphs = Move(morphs_)) {

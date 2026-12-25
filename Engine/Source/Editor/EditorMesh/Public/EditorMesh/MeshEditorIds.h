@@ -26,7 +26,9 @@ inline constexpr StringView SkeletalMeshEditorClothingTab = "SkeletalMeshEditor.
 inline constexpr StringView SkeletalMeshEditorSkeletonTreeTab = "SkeletalMeshEditor.SkeletonTree";
 // morph target 목록과 가중치 미리 보기 탭이다(17.10절).
 inline constexpr StringView SkeletalMeshEditorMorphTargetsTab = "SkeletalMeshEditor.MorphTargets";
-// 고른 본과 소켓의 값 탭이다(17.8절). 에셋 세부와 같은 묶음에 열려 있다.
+// 메시의 커브 정보 탭이다(17.11절).
+inline constexpr StringView SkeletalMeshEditorAnimCurvesTab = "SkeletalMeshEditor.AnimCurves";
+// 고른 본과 소켓, 커브의 값 탭이다(17.8·17.11절). 에셋 세부와 같은 묶음에 열려 있다.
 inline constexpr StringView SkeletalMeshEditorDetailsTab = "SkeletalMeshEditor.Details";
 // 미리보기 조명·배경 프로필을 고르고 고치는 탭이다(13.7절). 정적 메시는 기본 배치에 없고 Window
 // 메뉴로 연다.

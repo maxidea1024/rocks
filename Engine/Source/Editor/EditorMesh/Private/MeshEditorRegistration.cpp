@@ -50,7 +50,7 @@ constexpr uint32 MeshEditorWindowHeight = 600;
 // 판 5부터 Morph Target Previewer 탭이 있고(17.10절), 정적 메시는 판 3부터 Socket Manager 탭이
 // 있다(16.5절 2).
 constexpr uint32 StaticMeshLayoutVersion = 3;
-constexpr uint32 SkeletalMeshLayoutVersion = 5;
+constexpr uint32 SkeletalMeshLayoutVersion = 6;
 
 // 종류별 등록 값이다.
 struct MeshEditorKindRow {

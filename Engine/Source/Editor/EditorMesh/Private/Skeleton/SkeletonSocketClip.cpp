@@ -1,5 +1,7 @@
 #include "SkeletonSocketClip.h"
 
+#include "../JsonMarker.h"
+
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Move.h>
@@ -16,7 +18,6 @@ namespace skeleton_socket_clip_file {
 namespace {
 
 constexpr StringView MarkerKey = "rocksBoneSockets";
-constexpr StringView MarkerPrefix = "\"rocksBoneSockets\"";
 constexpr int64 TextVersion = 1;
 constexpr usize AxisCount = 3;
 
@@ -167,19 +168,6 @@ Result<void> ReadSockets(const JsonValue& root, NamePool& names,
     return Result<void>::Success();
 }
 
-bool IsJsonSpace(char character) noexcept {
-    return character == ' ' || character == '\t' || character == '\r' || character == '\n';
-}
-
-StringView SkipSpace(StringView text) noexcept {
-    usize at = 0;
-    while (at < text.ByteCount() && IsJsonSpace(text.Data()[at])) {
-        ++at;
-    }
-
-    return text.SliceBytes(at, text.ByteCount() - at);
-}
-
 } // namespace
 
 } // namespace skeleton_socket_clip_file
@@ -208,14 +196,7 @@ Result<void> WriteSkeletonSocketText(Span<const SkeletonSocketClipEntry> sockets
 }
 
 bool IsSkeletonSocketText(StringView text) noexcept {
-    text = SkipSpace(text);
-    if (text.IsEmpty() || text.Data()[0] != '{') {
-        return false;
-    }
-
-    text = SkipSpace(text.SliceBytes(1, text.ByteCount() - 1));
-    return text.ByteCount() >= MarkerPrefix.ByteCount() &&
-           text.SliceBytes(0, MarkerPrefix.ByteCount()) == MarkerPrefix;
+    return StartsWithJsonKey(text, MarkerKey);
 }
 
 Result<void> ReadSkeletonSocketText(StringView text, NamePool& names,

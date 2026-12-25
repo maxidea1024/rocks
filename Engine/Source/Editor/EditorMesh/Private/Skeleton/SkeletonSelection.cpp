@@ -42,12 +42,12 @@ bool SkeletonSelection::IsSelected(const SkeletonItemRef& item) const noexcept {
 
 void SkeletonSelection::Select(Array<SkeletonItemRef>&& items) noexcept {
     const Array<SkeletonItemRef>& next = items;
-    if (SameItems(items_.View(), next.View())) {
-        return;
+    if (!SameItems(items_.View(), next.View())) {
+        items_ = Move(items);
+        changed_.Broadcast();
     }
 
-    items_ = Move(items);
-    changed_.Broadcast();
+    picked_.Broadcast();
 }
 
 Result<void> SkeletonSelection::SelectOne(const SkeletonItemRef& item) noexcept {
@@ -65,6 +65,7 @@ Result<void> SkeletonSelection::Toggle(const SkeletonItemRef& item) noexcept {
         if (items_[index] == item) {
             (void)items_.TryRemoveAt(index);
             changed_.Broadcast();
+            picked_.Broadcast();
             return Result<void>::Success();
         }
     }
@@ -74,6 +75,7 @@ Result<void> SkeletonSelection::Toggle(const SkeletonItemRef& item) noexcept {
     }
 
     changed_.Broadcast();
+    picked_.Broadcast();
     return Result<void>::Success();
 }
 
@@ -81,6 +83,7 @@ void SkeletonSelection::Clear() noexcept {
     if (!items_.IsEmpty()) {
         items_.Clear();
         changed_.Broadcast();
+        picked_.Broadcast();
     }
 }
 
