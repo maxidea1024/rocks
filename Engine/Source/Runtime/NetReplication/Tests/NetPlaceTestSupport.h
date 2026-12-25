@@ -102,6 +102,11 @@ public:
     bool IsPlaced(uint32 label) const noexcept;
     // 이쪽의 부분이다. 복제 중이어야 한다.
     ObjectHandle PartOf(uint32 label, usize part) const noexcept;
+    // 이쪽의 루트다. 놓은 뒤에도 준다.
+    ObjectHandle RootOf(uint32 label) const noexcept {
+        return copies_[label - 1].object;
+    }
+
     // 이쪽 게임이 한 것처럼 한다. 고리가 되면 거짓이고 아무 일도 하지 않는다.
     bool AttachLocally(uint32 label, uint32 parent, int32 value) noexcept;
     bool AttachLocallyTo(uint32 label, const PlaceSpot& spot) noexcept;

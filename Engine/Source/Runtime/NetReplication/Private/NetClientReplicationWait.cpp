@@ -1,0 +1,389 @@
+#include "NetReplicationLog.h"
+
+#include <NetReplication/NetClientReplication.h>
+
+// 자리를 기다리는 객체와 부분이 무엇을 기다리는지 끝까지 따라가고, 오래 기다린 것을 알린다
+// (Docs/Design/GameNetworking 6.32·6.35절). 객체마다가 아니라 루트와 부분마다 따라간다. 한 객체의
+// 부분들은 서로 다른 것을 기다린다.
+namespace rocks::net {
+
+NetPlacementAnswer NetClientReplication::AskNode(NetObjectId object, uint32 part) noexcept {
+    Slot& slot = *FindSlot(object);
+    if (part == 0) {
+        return AskPlacement(object.Index(), slot);
+    }
+
+    NetPlacementAnswer answer = host_->PartPlacementOf(object, store_.Object(slot.parts[0].ref),
+                                                       store_.Object(slot.parts[part].ref));
+    FindMissing(object.Index(), slot, answer.part, answer);
+    return answer;
+}
+
+// 새 객체 Y의 새 부분 q에 붙으려면 Y의 루트가 자리를 잡아 Y가 끝나야 하고, q도 자리를 잡아야 한다.
+// 그래서 기다리는 것이 둘일 수 있다. self는 끝난 것으로 치고 모두 풀리는지 본다.
+bool NetClientReplication::StartUnblocks(uint32 index) noexcept {
+    const NetObjectId self(index, FindSlot(index)->generation);
+    waitSerial_ += 2;
+    const uint64 open = waitSerial_;
+    const uint64 closed = waitSerial_ + 1;
+    waitStack_.Clear();
+    bool meetsSelf = false;
+    const auto addWaits = [&](const NetPlacementAnswer& answer) noexcept {
+        if (answer.state == NetPlacementState::Ready) {
+            return true;
+        }
+
+        const Slot* slot = FindSlot(answer.blocker);
+        const uint32 part = answer.blockerPart;
+        if (answer.state != NetPlacementState::Missing || slot == nullptr || !slot->spawned ||
+            IsEnding(*slot) || part >= slot->parts.Size()) {
+            return false;
+        }
+
+        const bool isSelf = answer.blocker == self;
+        meetsSelf = meetsSelf || isSelf;
+        if (!isSelf && !slot->finished &&
+            (!WantsStart(*slot) || !waitStack_.TryPushBack(WaitNode{.object = answer.blocker}))) {
+            return false;
+        }
+
+        if (part == 0) {
+            return isSelf || !slot->finished;
+        }
+
+        // 기본 부분은 루트와 함께 끝난다.
+        const Part& waited = slot->parts[part];
+        return waited.made && !waited.finished && (part < slot->baseParts || waited.starting) &&
+               static_cast<bool>(
+                   waitStack_.TryPushBack(WaitNode{.object = answer.blocker, .part = part}));
+    };
+
+    if (!addWaits(AskNode(self, 0))) {
+        return false;
+    }
+
+    while (!waitStack_.IsEmpty()) {
+        WaitNode& node = waitStack_[waitStack_.Size() - 1];
+        uint64& mark = FindSlot(node.object)->parts[node.part].waitMark;
+        if (node.flag || mark == closed) {
+            mark = closed;
+            (void)waitStack_.TryRemoveAt(waitStack_.Size() - 1);
+            continue;
+        }
+
+        if (mark == open) {
+            return false; // 자기를 지나지 않는 고리다. 이것을 시작해도 풀리지 않는다
+        }
+
+        mark = open;
+        node.flag = true;
+        if (!addWaits(AskNode(node.object, node.part))) {
+            return false;
+        }
+    }
+
+    if (!meetsSelf) {
+        return false;
+    }
+
+    // 붙는 곳만 따라가 자기 루트로 돌아오면 정말 고리다. 시작해도 제자리에 갈 수 없다.
+    for (NetPlacementAnswer answer = AskNode(self, 0); answer.state == NetPlacementState::Missing;
+         answer = AskNode(answer.blocker, answer.blockerPart)) {
+        if (answer.blocker == self && answer.blockerPart == 0) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
+                                                                bool rootOnly) noexcept {
+    const NetObjectId start(index, FindSlot(index)->generation);
+    WaitTrace trace;
+    waitSerial_ += 2;
+    waitStack_.Clear();
+    bool fits = true;
+    NetObjectId busy;
+    NetObjectId never;
+    NetObjectId last = start;
+    // late는 계속 복제되는 객체 가운데 아직 끝나지 않은 것을 지났다는 뜻이다. 그렇게 다시 온 것은
+    // 다시 본다.
+    const auto visit = [&](NetObjectId object, usize part, bool late) noexcept {
+        uint64& mark = FindSlot(object)->parts[part].waitMark;
+        const uint64 wanted = waitSerial_ + (late ? 1 : 0);
+        if (mark < wanted) {
+            mark = wanted;
+            fits = waitStack_.TryPushBack(WaitNode{
+                       .object = object, .part = static_cast<uint32>(part), .flag = late}) &&
+                   fits;
+        }
+    };
+    // 이 객체에서 자리를 잡지 못한 것을 모두 본다. 하나도 없으면 거짓이다.
+    const auto visitUnsettled = [&](NetObjectId object, const Slot& slot, bool parts,
+                                    bool late) noexcept {
+        bool any = !slot.finished || (slot.placePending && HasPlacement(slot));
+        if (any) {
+            visit(object, 0, late);
+        }
+
+        for (usize number = slot.baseParts; parts && number < slot.parts.Size(); ++number) {
+            const Part& part = slot.parts[number];
+            if (part.placePending || (part.made && !part.finished)) {
+                visit(object, number, late);
+                any = true;
+            }
+        }
+
+        return any;
+    };
+    // 다른 객체에 이르렀다. 더 볼 것이 없으면 null이다.
+    const auto arrive = [&](NetObjectId object, bool& late) noexcept -> const Slot* {
+        const Slot* slot = FindSlot(object);
+        if (slot == nullptr || slot->discarded || (slot->spawned && IsEnding(*slot))) {
+            never = object;
+            if (slot != nullptr && slot->discarded) {
+                trace.discarded = true;
+                last = object;
+            }
+
+            return nullptr;
+        }
+
+        if (object != start) {
+            const bool forced = slot->forced && IsUnsettled(*slot);
+            trace.meetsForced = trace.meetsForced || forced;
+            // 끝나지 않은 것은 forced인 것이 놓인 다음 묶음에야 거기에 붙는다.
+            trace.waitsForNext =
+                trace.waitsForNext || (slot->detaching && !slot->forced) || (forced && late);
+            late = late || (!slot->finished && !slot->detaching);
+        }
+
+        if (!slot->spawned) {
+            busy = object;
+            return nullptr;
+        }
+
+        return slot;
+    };
+    const auto isWriting = [this](const Slot& slot) noexcept {
+        return !slot.forced && IsWaiting(slot); // 억지로 끝내는 것은 다 쓰지 못해도 기다리지 않는다
+    };
+
+    bool startsLate = false;
+    if (const Slot* slot = arrive(start, startsLate); slot != nullptr) {
+        const bool any = visitUnsettled(start, *slot, !rootOnly, false);
+        if (!any || (slot->finished && !slot->placePending && isWriting(*slot))) {
+            busy = start;
+        }
+    }
+
+    while (!waitStack_.IsEmpty()) {
+        const WaitNode node = waitStack_[waitStack_.Size() - 1];
+        (void)waitStack_.TryRemoveAt(waitStack_.Size() - 1);
+        const Slot& slot = *FindSlot(node.object);
+        last = trace.discarded ? last : node.object;
+        if (node.part == 0) {
+            if ((!slot.finished && isWriting(slot)) || slot.placeTried || !HasPlacement(slot) ||
+                !IsPlacementWritten(slot)) {
+                busy = node.object;
+                continue;
+            }
+        } else if (store_.IsDirty(slot.parts[node.part].ref) ||
+                   (node.part >= slot.baseParts && !IsPartPlace(slot, node.part) &&
+                    !ArePartPlacesWritten(slot))) {
+            (slot.forced ? never : busy) = node.object;
+            continue;
+        }
+
+        bool late = node.flag;
+        const NetPlacementAnswer answer = AskNode(node.object, node.part);
+        if (answer.state == NetPlacementState::Ready) {
+            busy = node.object; // 옮기거나 끝낼 메모리가 없었다
+            continue;
+        }
+
+        if (answer.blocker.IsNull()) {
+            if (answer.state != NetPlacementState::Cycle) {
+                never = node.object;
+            }
+
+            continue;
+        }
+
+        const Slot* blocker = arrive(answer.blocker, late);
+        if (blocker == nullptr) {
+            continue;
+        }
+
+        switch (answer.state) {
+        case NetPlacementState::Ready:
+            break;
+        case NetPlacementState::Behind:
+            trace.behind = true;
+            visit(answer.blocker, 0, late);
+            break;
+        case NetPlacementState::Cycle:
+            (void)visitUnsettled(answer.blocker, *blocker, true, late);
+            break;
+        case NetPlacementState::Missing: {
+            if (!blocker->finished) {
+                visit(answer.blocker, 0, late);
+            }
+
+            const uint32 part = answer.blockerPart;
+            if (part != 0 && part < blocker->parts.Size() && blocker->parts[part].made &&
+                !blocker->parts[part].finished) {
+                visit(answer.blocker, part, late);
+            } else if (blocker->finished) {
+                // 그 부분이 아직 오지 않았거나, 붙을 루트가 없다.
+                (isWriting(*blocker) ? busy : never) = answer.blocker;
+            }
+
+            break;
+        }
+        }
+    }
+
+    if (!fits) {
+        trace.behind = true;
+        trace.meetsForced = true;
+        trace.waitsForNext = true;
+        trace.last = start;
+        return trace;
+    }
+
+    // 하나라도 곧 풀리면 아직 포기하지 않는다. 아무 데서도 끝나지 않았으면 서로 기다린다.
+    trace.end = !busy.IsNull() ? WaitEnd::Busy : !never.IsNull() ? WaitEnd::Never : WaitEnd::Cycle;
+    trace.last = trace.discarded               ? last
+                 : trace.end == WaitEnd::Busy  ? busy
+                 : trace.end == WaitEnd::Never ? never
+                                               : last;
+    return trace;
+}
+
+NetClientReplication::WaitReason NetClientReplication::ReasonOf(uint32 index, Slot& slot) noexcept {
+    if (!slot.spawned) {
+        return slot.discarded ? WaitReason::None : WaitReason::Create;
+    }
+
+    if (IsWaiting(slot)) {
+        for (const Part& part : slot.parts) {
+            if (part.ref.IsValid() && IsUnmade(part)) {
+                return WaitReason::Create;
+            }
+        }
+
+        return WaitReason::Write;
+    }
+
+    if (!HasWork(slot)) {
+        return WaitReason::None;
+    }
+
+    const bool rootWaits = HasPlacement(slot) && (!slot.finished || slot.placePending);
+    if (IsEnding(slot) || (!rootWaits && !HasWaitingParts(slot))) {
+        return WaitReason::Write;
+    }
+
+    switch (rootWaits ? AskPlacement(index, slot).state : PartsAnswer(slot).state) {
+    case NetPlacementState::Ready:
+        return WaitReason::Place;
+    case NetPlacementState::Cycle:
+        return WaitReason::Cycle;
+    case NetPlacementState::Behind:
+    case NetPlacementState::Missing:
+        break;
+    }
+
+    return WaitReason::Parent;
+}
+
+// 끝없이 미루는 객체는 화면에 없거나 옛 값이거나 옛 자리인데 아무 오류도 없다. 한 번은 알린다.
+// 한꺼번에 밀린 객체가 많으면 까닭마다 하나만 이름을 적는다.
+void NetClientReplication::NoteWaits(uint64 nowNs) noexcept {
+    // 뒤의 것은 이쪽에서 버린 부모를 기다리는 객체다.
+    constexpr usize Lost = WaitReasonCount;
+    uint32 counts[WaitReasonCount + 1]{};
+    uint32 examples[WaitReasonCount + 1]{};
+    for (const uint32 index : queue_) {
+        Slot& slot = *FindSlot(index);
+        const WaitReason reason = ReasonOf(index, slot);
+        // 만들기·쓰기·옮기기를 오가며 끝내 되지 않는 것도 알린다. 부모를 기다린 시간은 따로 센다.
+        // 그것으로 떼어 낼 객체를 놓는다.
+        if (slot.waitReason == WaitReason::None ||
+            IsParentWait(reason) != IsParentWait(slot.waitReason)) {
+            slot.waitingSinceNs = nowNs;
+            slot.waitTold = false;
+        }
+
+        slot.waitReason = reason;
+        if (reason == WaitReason::None || slot.waitTold ||
+            nowNs - slot.waitingSinceNs < WaitLimitNs) {
+            continue;
+        }
+
+        slot.waitTold = true;
+        const usize kind =
+            IsParentWait(reason) && TraceWait(index).discarded ? Lost : static_cast<usize>(reason);
+        examples[kind] = counts[kind] == 0 ? index : examples[kind];
+        ++counts[kind];
+    }
+
+    for (usize kind = 0; kind < WaitReasonCount; ++kind) {
+        if (counts[kind] != 0) {
+            ReportWaits(static_cast<WaitReason>(kind), counts[kind], examples[kind]);
+        }
+    }
+
+    if (counts[Lost] != 0) {
+        ReportWaits(WaitReason::Parent, counts[Lost], examples[Lost]);
+    }
+}
+
+void NetClientReplication::ReportWaits(WaitReason reason, uint32 count, uint32 example) noexcept {
+    const StringView type = store_.Type(FindSlot(example)->parts[0].ref)->Schema().Name();
+    if (!IsParentWait(reason)) {
+        const StringView action = reason == WaitReason::Create  ? "created"
+                                  : reason == WaitReason::Write ? "written"
+                                                                : "moved to their received place";
+        Log::Warning(LogNetRepl,
+                     "{Count} objects still cannot be {Action} after {Seconds} seconds. Memory may "
+                     "be short, or something keeps them pinned. One is object {Index} of {Type}",
+                     count, action, WaitLimitSeconds, example, type);
+        return;
+    }
+
+    const WaitTrace trace = TraceWait(example);
+    const Slot* last = FindSlot(trace.last);
+    const StringView lastType =
+        last != nullptr ? store_.Type(last->parts[0].ref)->Schema().Name() : StringView("unknown");
+    if (trace.discarded) {
+        Log::Error(LogNetRepl,
+                   "{Count} objects cannot be placed, because the object they are attached to "
+                   "failed to start here. One is object {Index} of {Type}, which waits for object "
+                   "{Parent} of {ParentType}",
+                   count, example, type, trace.last.Index(), lastType);
+        return;
+    }
+
+    if (trace.end == WaitEnd::Cycle) {
+        Log::Warning(LogNetRepl,
+                     "{Count} objects cannot be placed after {Seconds} seconds, because they wait "
+                     "for each other. One is object {Index} of {Type}. The wait ends at object "
+                     "{Parent} of {ParentType}",
+                     count, WaitLimitSeconds, example, type, trace.last.Index(), lastType);
+        return;
+    }
+
+    const StringView state = last == nullptr               ? "has not arrived"
+                             : trace.end == WaitEnd::Never ? "is ending or lacks that part"
+                                                           : "is not ready";
+    Log::Warning(LogNetRepl,
+                 "{Count} objects still wait for the object they are attached to after {Seconds} "
+                 "seconds. One is object {Index} of {Type}. The wait ends at object {Parent} of "
+                 "{ParentType}, which {State}",
+                 count, WaitLimitSeconds, example, type, trace.last.Index(), lastType, state);
+}
+
+} // namespace rocks::net

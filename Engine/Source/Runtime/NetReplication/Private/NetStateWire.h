@@ -48,9 +48,6 @@ inline constexpr uint32 NetRecordSumBits = 32;
 // 받는 쪽은 회차까지 같아야 앞의 것을 다 받았다고 본다.
 inline constexpr uint32 NetRecordEpochBits = 4;
 
-// 한 루트에 딸린 부분(루트 포함)의 상한이다.
-inline constexpr uint32 NetMaxObjectParts = 256;
-
 struct NetStateHeader {
     uint8 worldEpoch = 0; // 하위 4 bit만 싣는다
     uint32 revision = 0;

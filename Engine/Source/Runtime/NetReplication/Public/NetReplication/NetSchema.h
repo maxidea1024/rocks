@@ -12,6 +12,8 @@
 namespace rocks::net {
 
 inline constexpr usize NetMaxSchemaFields = 256;
+// 복제 객체 하나에 딸린 부분(루트 포함)의 상한이다. 그래서 부분 번호의 집합도 NetFieldMask에 든다.
+inline constexpr uint32 NetMaxObjectParts = 256;
 inline constexpr usize NetMaxSchemaGroups = 8;
 inline constexpr usize NetMaxStateBytes = 64 * 1024;
 // 컨테이너 필드 하나가 가장 클 때의 bit 수 상한이다(2 KiB). 원소가 하나인 Optional에는 걸지 않는다.

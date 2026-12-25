@@ -704,7 +704,8 @@ void NetClientReplication::ReportUnfinished(uint32 index, const Slot& slot,
         }
     }
 
-    if (unmade + unstarted + unwritten == 0 && slot.partsUnplaced && !slot.unplaced) {
+    // 루트는 자리를 잡았고 부분만 남았다.
+    if (unmade + unstarted + unwritten == 0 && !slot.unplaced && !slot.placePending) {
         Log::Warning(LogNetRepl,
                      "Object {Index} of {Type} was kept, but some of its subobjects were removed "
                      "or stay where they are, because the objects they are attached to did not "

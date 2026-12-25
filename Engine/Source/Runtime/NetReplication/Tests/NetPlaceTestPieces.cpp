@@ -269,11 +269,25 @@ NetPartsPlaced PlaceRig::PlaceParts(NetObjectId id, const NetFieldMask& parts) n
 }
 
 NetPlacementAnswer PlaceRig::PartPlacementOf(NetObjectId id, ObjectHandle object) noexcept {
-    const uint32 piece = PieceOf(object);
-    CHECK((piece == 0 || (!IsPieceStarted(piece) && NodeOf(piece).label == LabelOf(id))));
-    const usize part = piece != 0 ? PlacePartOf(piece) : 0;
-    return part != 0 ? Ask(NodeOf(piece), ReceivedOfPiece(piece, part), part)
-                     : NetPlacementAnswer{};
+    const uint32 label = LabelOf(id);
+    const uint32 number = PartIndexOf(label, object);
+    // 자리를 담은 것이면 그것이 옮길 조각을 묻는 것이다.
+    const Refs* refs = number >= FirstAddedPart ? client.Get<Refs>(id, number) : nullptr;
+    const uint32 piece = PieceOf(refs != nullptr ? refs->target.Handle() : object);
+    CHECK((refs != nullptr || piece == 0 || !IsPieceStarted(piece)));
+    if (piece != 0 && !IsPieceLive(piece)) {
+        return NetPlacementAnswer{};
+    }
+
+    if (const usize part = piece != 0 ? PlacePartOf(piece) : 0; part != 0) {
+        CHECK(NodeOf(piece).label == label);
+        return Ask(NodeOf(piece), ReceivedOfPiece(piece, part), part);
+    }
+
+    // 받은 자리가 없으면 자기 객체에 딸렸다.
+    return IsFinished(label)
+               ? NetPlacementAnswer{}
+               : NetPlacementAnswer{.state = NetPlacementState::Missing, .blocker = id};
 }
 
 bool PlaceRig::HoldParts(NetObjectId id, const NetFieldMask& parts) noexcept {
@@ -286,8 +300,10 @@ bool PlaceRig::HoldParts(NetObjectId id, const NetFieldMask& parts) noexcept {
         }
 
         PlaceSpot& spot = pieceCopies_[piece - 1].spot;
-        const PlaceSpot wanted = ReceivedOfPiece(piece, part).spot;
-        if (spot.parent != 0 && (spot.parent != wanted.parent || spot.piece != wanted.piece)) {
+        const Received received = ReceivedOfPiece(piece, part);
+        const PlaceSpot wanted = received.spot;
+        if (Ask(NodeOf(piece), received, part).state != NetPlacementState::Ready &&
+            spot.parent != 0 && (spot.parent != wanted.parent || spot.piece != wanted.piece)) {
             spot.parent = 0;
             spot.piece = 0;
             dropped = true;

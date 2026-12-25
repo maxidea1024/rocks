@@ -195,7 +195,9 @@ private:
         const uint32 kind = random_.NextUInt32Below(100);
         if (liveCount_ != 0 && (pieceCount_ == 0 || (kind < 30 && pieceCount_ < MaxLivePieces))) {
             const uint32 owner = live_[random_.NextUInt32Below(static_cast<uint32>(liveCount_))];
-            pieces_[pieceCount_++] = rig_.AddPiece(owner, PickSpot({}), Chance(50));
+            // 인자의 평가 순서에 기대지 않는다. 같은 seed는 어디서나 같다.
+            const PlaceSpot spot = PickSpot({});
+            pieces_[pieceCount_++] = rig_.AddPiece(owner, spot, Chance(50));
         } else if (pieceCount_ != 0) {
             const usize index = random_.NextUInt32Below(static_cast<uint32>(pieceCount_));
             const uint32 piece = pieces_[index];

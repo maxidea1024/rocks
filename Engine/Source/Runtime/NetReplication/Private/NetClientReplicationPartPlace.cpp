@@ -156,8 +156,8 @@ void NetClientReplication::TryPlaceParts(uint32 index, Slot& slot) noexcept {
 void NetClientReplication::TryHoldParts(uint32 index, Slot& slot) noexcept {
     // 앞의 것을 떼어 이제 옮길 수 있게 된 것은 떼지 않는다.
     TryPlaceParts(index, slot);
-    if (slot.partsHeld || !slot.finished || slot.partsAnswer.state == NetPlacementState::Ready ||
-        IsEnding(slot)) {
+    if (slot.partsHeld || slot.partsHeldAt == progress_ || !slot.finished ||
+        slot.partsAnswer.state == NetPlacementState::Ready || IsEnding(slot)) {
         return;
     }
 
@@ -176,6 +176,8 @@ void NetClientReplication::TryHoldParts(uint32 index, Slot& slot) noexcept {
     if (host_->HoldParts(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref),
                          parts)) {
         ++progress_;
+    } else {
+        slot.partsHeldAt = progress_;
     }
 }
 
@@ -241,64 +243,13 @@ bool NetClientReplication::IsPartReady(Reach reach, uint32 index, Slot& slot,
     return true;
 }
 
-bool NetClientReplication::WaitsForItself(uint32 index) noexcept {
-    struct Node {
-        NetObjectId object;
-        uint32 part = 0;
-
-        bool operator==(const Node&) const noexcept = default;
-    };
-    const NetObjectId self(index, FindSlot(index)->generation);
-    Node at{.object = self};
-    // 자기를 지나지 않는 고리에 들어가면 여기로 돌아온다. 걸음이 두 배가 될 때마다 옮긴다.
-    Node mark = at;
-    for (uint64 step = 1, next = 2;; ++step) {
-        Slot* slot = FindSlot(at.object);
-        if (slot == nullptr || !slot->spawned || IsEnding(*slot)) {
-            return false;
-        }
-
-        NetPlacementAnswer answer;
-        if (!slot->finished) {
-            // 객체가 먼저 끝나야 그 부분도 끝난다.
-            if (!WantsStart(*slot)) {
-                return false;
-            }
-
-            answer = AskPlacement(at.object.Index(), *slot);
-        } else if (at.part < slot->parts.Size() && slot->parts[at.part].starting &&
-                   !slot->parts[at.part].finished) {
-            answer = host_->PartPlacementOf(at.object, store_.Object(slot->parts[0].ref),
-                                            store_.Object(slot->parts[at.part].ref));
-        }
-
-        if (answer.state != NetPlacementState::Missing || answer.blocker.IsNull()) {
-            return false;
-        }
-
-        at = Node{.object = answer.blocker, .part = answer.blockerPart};
-        if (at.object == self) {
-            return true;
-        }
-
-        if (at == mark) {
-            return false;
-        }
-
-        if (step == next) {
-            mark = at;
-            next *= 2;
-        }
-    }
-}
-
 // 예: 새 객체 A의 새 부분이 멀리 있는 C에 붙고, 새 객체 B가 그 부분에, A의 루트가 B에 붙었다.
 // 붙은 것에는 고리가 없지만 A의 부분은 A가 끝나야 시작한다.
 bool NetClientReplication::StartOneOfCycle(Reach reach, const NetValueContext& context) noexcept {
     for (usize entry = 0; partPlacementType_ != TypeId{} && entry < queue_.Size(); ++entry) {
         const uint32 index = queue_[entry];
         Slot& slot = *FindSlot(index);
-        if (!Includes(reach, slot) || !WantsStart(slot) || !WaitsForItself(index)) {
+        if (!Includes(reach, slot) || !WantsStart(slot) || !StartUnblocks(index)) {
             continue;
         }
 
@@ -323,7 +274,8 @@ void NetClientReplication::ReopenCycle(NetObjectId blocker) noexcept {
         MarkPlace(blocker.Index(), *other);
     }
 
-    if (!other->partsReopened && !other->partsUnplaced && !HasPendingParts(*other)) {
+    // 이미 표시된 부분이 있어도 한다. 어긋난 것은 다른 부분일 수 있다.
+    if (!other->partsReopened && !other->partsUnplaced) {
         other->partsReopened = true;
         MarkParts(blocker.Index(), *other);
     }

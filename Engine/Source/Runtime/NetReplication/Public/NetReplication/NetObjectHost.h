@@ -52,13 +52,17 @@ enum class NetPlacementState : uint8 {
 };
 
 struct NetPlacementAnswer {
+    static constexpr uint32 UnknownPart = 0xFFFF'FFFF;
+
     NetPlacementState state = NetPlacementState::Ready;
     // 기다리는 객체다. Behind면 붙을 곳에서 위로 가며 처음 만나는 것, Cycle이면 받은 배치와 지금의
     // 부모가 다른 조상(없으면 null), Missing이면 붙을 곳의 객체다. 이쪽에 없어 모르면 null로 두고
     // NetClientReplication이 받은 참조에서 찾는다.
     NetObjectId blocker{};
-    // Missing이고 blocker는 끝났지만 거기서 붙을 부분이 아직 끝나지 않았으면 그 부분의
-    // 번호다(NetClientReplication::StateOf). 아니면 0이다.
+    // Missing이고 blocker의 끝나지 않은 부분에 붙을 것이면 그 부분의
+    // 번호다(NetClientReplication::StateOf). blocker가 끝났는지와 무관하다. 루트에 붙거나 이미 끝난
+    // 부분에 붙으면 0이고, 그 부분이 이쪽에 아직 없으면 UnknownPart다. 붙을 곳이 부분은 아니지만
+    // 자기 배치 부분이 있으면 그 배치 부분의 번호다.
     uint32 blockerPart = 0;
     // blocker를 null로 둔 Missing의 참조가 있는 부분의 번호다. 루트의 배치면 보지 않는다.
     uint32 part = 0;
@@ -167,15 +171,19 @@ public:
     virtual NetPartsPlaced PlaceParts(NetObjectId id, ObjectHandle root,
                                       const NetFieldMask& parts) noexcept = 0;
 
-    // 새 subobject를 지금 끝낼 수 있는지다. Ready가 아니면 FinishSubobject를 부르지 않고 기다린다.
-    // 배치가 없는 것과 루트를 끝낼 때 함께 끝난 것은 Ready다. 같은 객체의 다른 부분을 기다리면
-    // blocker는 그것이 기다리는 객체다. 게임 코드를 부르지 않는다. 끝나지 않은 것에는 아무것도 붙지
-    // 않으므로 Ready와 Missing뿐이다.
+    // object를 지금 받은 자리로 옮길 수 있는지다. 새 subobject면 Ready가 아닌 동안
+    // FinishSubobject를 부르지 않는다. 배치가 없는 것은 Ready다. 배치 부분이면 그것이 옮길 부분을
+    // 묻는 것이고, 끝낸 것이면 Cycle도 답한다. 같은 객체의 다른 부분을 기다리면 blocker는 자기
+    // 객체다. 게임 코드를 부르지 않는다.
+    //
+    // 루트의 FinishSpawn 앞에도 묻는다. 서로를 기다리는 새 객체들 가운데 하나를 먼저 시작하면
+    // 풀리는지 보려는 것이다. 그때는 기본 부분도 묻고, 자기 객체의 루트에 딸린 것이면 blocker가
+    // 자기이고 blockerPart가 0인 Missing이다.
     virtual NetPlacementAnswer PartPlacementOf(NetObjectId id, ObjectHandle root,
                                                ObjectHandle object) const noexcept = 0;
 
-    // 이번에는 옮길 수 없는 배치 부분들이다. 끝낸 것이 받은 값과 다른 데 붙어 있으면 지금 월드
-    // 자리에 두고 뗀다. 하나라도 뗐으면 참이다.
+    // 이번에 옮기지 못한 배치 부분들이다. 끝낸 것이 받은 값과 다른 데 붙어 있고 옮길 수 있게 되지도
+    // 않았으면(PartPlacementOf) 지금 월드 자리에 두고 뗀다. 하나라도 뗐으면 참이다.
     virtual bool HoldParts(NetObjectId id, ObjectHandle root,
                            const NetFieldMask& parts) noexcept = 0;
 

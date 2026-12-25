@@ -224,6 +224,23 @@ TEST(NetPartPlace_LocalAttachmentsYieldToReceivedOnes) {
     }
 }
 
+// 되돌릴 조각이 있는 객체의 다른 조각이 오지 않을 것을 기다리고 있어도 되돌린다.
+TEST(NetPartPlace_WaitingPiecesDoNotHideMisplacedOnes) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    AddPlaced(rig, 2);
+    const uint32 missing = AddDiscarded(rig);
+    const uint32 first = AddPlacedPiece(rig, 1, {.parent = 1, .value = 3});
+    const uint32 second = AddPlacedPiece(rig, 2, {.parent = 2, .value = 4});
+    const uint32 stuck = AddPlacedPiece(rig, 2, {.parent = 2, .value = 5});
+    rig.MovePiece(stuck, {.parent = missing, .value = 6});
+    CHECK((rig.Exchange() == ErrorCode::None && rig.Apply() == 1));
+    REQUIRE(rig.AttachPieceLocally(second, {.parent = 1, .piece = first}));
+    rig.MovePiece(first, {.parent = 2, .value = 7, .piece = second});
+    CHECK((rig.Exchange() == ErrorCode::None && rig.Apply() == 1));
+    CHECK((rig.IsPiecePlaced(first) && rig.IsPiecePlaced(second)));
+}
+
 // 한 객체 안에서 위아래가 바뀐다. 한 번에 맞춘다.
 TEST(NetPartPlace_SwappedPiecesSettleAtOnce) {
     ReplicationTypes types;
@@ -273,6 +290,94 @@ TEST(NetPartPlace_NewObjectsMayWaitForEachOther) {
     CHECK(rig.trace.View().StartsWith("finish:2 move:1 start:1 move:1 finish:3 place:3 "));
     CHECK((rig.IsPlaced(owner) && rig.IsPlaced(rider) && rig.IsPlaced(follower)));
     CHECK((rig.IsPiecePlaced(piece) && rig.Apply() == 0));
+    CHECK((logs.warnings == 1 && logs.errors == 0));
+}
+
+// 고리에 붙으려는 것이 대기열의 앞에 있어도 고리 안의 것이 먼저 시작한다.
+TEST(NetPartPlace_FollowersOfCyclesDoNotStartFirst) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    AddPlaced(rig, 1);
+    const uint32 follower = rig.Add();
+    const uint32 owner = rig.Add();
+    const uint32 rider = rig.Add();
+    const uint32 piece = rig.AddPiece(owner, {.parent = 1, .value = 5});
+    rig.MoveTo(rider, {.parent = owner, .value = 6, .piece = piece});
+    rig.Move(owner, rider, 7);
+    rig.Move(follower, rider, 8);
+    LogCounter logs(types.allocator);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    CHECK(rig.trace.View().StartsWith("finish:3 move:1 start:1 move:1 "));
+    CHECK((rig.IsPlaced(owner) && rig.IsPlaced(rider) && rig.IsPlaced(follower)));
+    CHECK((rig.Apply() == 0 && logs.warnings == 1 && logs.errors == 0));
+}
+
+// 시작해도 풀리지 않는 것은 시작하지 않는다. 기본 자리에 나타나 있기만 한다.
+TEST(NetPartPlace_CyclesThatStartingCannotOpenWait) {
+    ReplicationTypes types;
+    enum class Case : uint8 {
+        PieceWaits, // 고리를 잇는 조각이 오지 않은 것을 기다린다
+        PieceOnRoot,
+        Limb, // 기본 부분은 루트에 딸렸다
+        OtherOwnerWaits,
+    };
+    for (const Case kind :
+         {Case::PieceWaits, Case::PieceOnRoot, Case::Limb, Case::OtherOwnerWaits}) {
+        PlaceRig rig(types);
+        AddPlaced(rig, 1);
+        const uint32 missing = AddDiscarded(rig);
+        const uint32 owner = rig.Add();
+        const uint32 rider = rig.Add();
+        const uint32 piece = rig.AddPiece(owner, {.parent = 1, .value = 5});
+        uint32 other = 0;
+        rig.Move(owner, rider, 7);
+        rig.MoveTo(rider, {.parent = owner, .value = 6, .piece = piece});
+        if (kind == Case::PieceWaits) {
+            rig.MovePiece(piece, {.parent = missing, .value = 5});
+        } else if (kind == Case::PieceOnRoot) {
+            rig.MovePiece(piece, {.parent = owner, .value = 5});
+        } else if (kind == Case::Limb) {
+            rig.MoveTo(rider, {.parent = owner, .value = 6}, true);
+        } else {
+            // 조각끼리는 풀리지만 다른 객체의 루트가 오지 않은 것을 기다린다.
+            other = rig.Add(missing, 8);
+            const uint32 far = rig.AddPiece(other, {.parent = 1, .value = 9});
+            rig.MovePiece(piece, {.parent = other, .value = 5, .piece = far});
+        }
+
+        LogCounter logs(types.allocator);
+        CHECK(rig.Exchange() == ErrorCode::None);
+        CHECK((rig.Apply() == (other != 0 ? 3u : 2u) && rig.Traced("")));
+        CHECK((!rig.IsFinished(owner) && !rig.IsFinished(rider) && !rig.IsPieceStarted(piece)));
+        CHECK((logs.warnings == 0 && logs.errors == 0));
+
+        rig.MovePiece(piece, {.parent = 1, .value = 10});
+        rig.Move(owner, 0, 11);
+        if (other != 0) {
+            rig.Move(other, 0, 12);
+        }
+
+        CHECK((rig.Exchange() == ErrorCode::None && rig.Apply() == 0));
+        CHECK((rig.IsPlaced(owner) && rig.IsPlaced(rider) && rig.IsPiecePlaced(piece)));
+        CHECK(logs.warnings == 0);
+    }
+}
+
+// 새 객체 둘이 서로의 새 조각에 붙는다. 조각은 모두 다른 데 있어 고리가 아니다.
+TEST(NetPartPlace_CyclesThroughTwoOwnersOpen) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    AddPlaced(rig, 1);
+    const uint32 first = rig.Add();
+    const uint32 second = rig.Add();
+    const uint32 near = rig.AddPiece(first, {.parent = 1, .value = 5});
+    const uint32 far = rig.AddPiece(second, {.parent = 1, .value = 6});
+    rig.MoveTo(first, {.parent = second, .value = 7, .piece = far});
+    rig.MoveTo(second, {.parent = first, .value = 8, .piece = near});
+    LogCounter logs(types.allocator);
+    CHECK((rig.Exchange() == ErrorCode::None && rig.Apply() == 0));
+    CHECK((rig.IsPlaced(first) && rig.IsPlaced(second)));
+    CHECK((rig.IsPiecePlaced(near) && rig.IsPiecePlaced(far)));
     CHECK((logs.warnings == 1 && logs.errors == 0));
 }
 
@@ -591,6 +696,37 @@ TEST(NetPartPlace_FailedAllocationsStillSettle) {
 
         CHECK(failures > 0);
     }
+}
+
+// 새 조각을 읽다 메모리가 떨어진 채 범위를 나가고 복제가 끝나도 객체를 놓는다.
+TEST(NetPartPlace_HalfReadPiecesDoNotKeepTheirObject) {
+    SystemAllocator network;
+    rocks::test::NFailAllocator failing(network);
+    ScopedNetAllocatorOverride scope(failing);
+    ReplicationTypes types;
+    uint32 failures = 0;
+    bool failed = true;
+    for (uint32 attempt = 1; failed; ++attempt) {
+        PlaceRig rig(types);
+        AddPlaced(rig, 2);
+        (void)rig.AddPiece(1, {.parent = 2, .value = 3});
+        TestPacket packet;
+        rig.Write(packet);
+        failing.FailOnAttempt(attempt);
+        const ErrorCode error = ReadPacket(rig.client, packet.Body());
+        failed = failing.Attempts() >= attempt;
+        failing.DisableFailure();
+        failures += error == ErrorCode::OutOfMemory ? 1 : 0;
+        Resolve(rig.server, rig.connection, packet, error == ErrorCode::None);
+        rig.Pause(1);
+        rig.Settle();
+        rig.Stop(1);
+        rig.Settle();
+        (void)rig.Apply();
+        CHECK((rig.Apply() == 0 && rig.IsReleased(1)));
+    }
+
+    CHECK(failures > 0);
 }
 
 } // namespace net_replication_part_place_tests_file

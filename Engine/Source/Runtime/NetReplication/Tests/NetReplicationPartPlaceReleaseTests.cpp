@@ -121,7 +121,40 @@ TEST(NetPartPlace_BusyParentsAreWaitedFor) {
     CHECK(rig.client.stats.Total(StatReplDetachedUnfinished) == 0);
 }
 
-// 없앨 조각에 붙으려던 객체도 함께 놓으면, 그것도 끝낼 때의 자리에 나타난다.
+// 한 조각의 부모는 오지 않고 다른 조각의 부모는 곧 온다. 곧 올 것까지 포기하지 않는다.
+TEST(NetPartPlace_OneBusyPieceKeepsTheObject) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    AddPlaced(rig, 1);
+    TestPacket lost;
+    const uint32 never = AddLostParent(rig, lost);
+    TestPacket late;
+    const uint32 parent = AddLostParent(rig, late);
+    const uint32 stuck = rig.AddPiece(1, {.parent = never, .value = 4});
+    const uint32 piece = rig.AddPiece(1, {.parent = parent, .value = 5});
+    const uint32 rider = rig.Add();
+    rig.MoveTo(rider, {.parent = 1, .value = 6, .piece = piece});
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Stop(rider); // 가리키는 쪽을 먼저 끝낸다
+    rig.Stop(1);
+    rig.client.host.spawnError = ErrorCode::Busy;
+    rig.Lose(late);
+    DestroyLostParent(rig, never, lost);
+    for (uint32 round = 0; round < 3; ++round) {
+        CHECK((rig.Apply(PlaceRig::LimitMs) == 3 && rig.Traced("")));
+    }
+
+    rig.client.host.spawnError = ErrorCode::None;
+    // 기다린 시간은 이미 넘었으므로 남은 조각만 포기한다.
+    (void)rig.Apply();
+    CHECK(rig.Apply(PlaceRig::LimitMs) == 0);
+    CHECK((rig.IsReleased(1) && rig.IsReleased(rider) && !rig.IsPieceLive(stuck)));
+    CHECK((rig.LocalPiece(piece) == rig.ServerPiece(piece)));
+    CHECK((rig.Local(rider) == PlaceSpot{.parent = 1, .value = 6, .piece = piece} ||
+           rig.Local(rider) == Final(6)));
+}
+
+// 없앨 조각에 붙으려던 객체도 함께 놓는다.
 TEST(NetPartPlace_RidersOfGivenUpPiecesAreReleased) {
     ReplicationTypes types;
     PlaceRig rig(types);
@@ -138,8 +171,8 @@ TEST(NetPartPlace_RidersOfGivenUpPiecesAreReleased) {
     CHECK((rig.Apply() == 2 && rig.Apply(PlaceRig::LimitMs) == 0));
     CHECK((rig.IsReleased(1) && rig.IsReleased(rider) && !rig.IsPieceLive(piece)));
     CHECK((rig.Count("gone:1") == 1 && rig.Count("start:1") == 0));
-    CHECK((rig.Local(rider).parent == 0 ? rig.Local(rider) == Final(6)
-                                        : rig.Local(rider).parent == 1));
+    // 조각을 잃었으므로 그 객체의 루트에 붙는다.
+    CHECK((rig.Local(rider) == PlaceSpot{.parent = 1, .value = 6}));
 }
 
 // 서로를 기다리는 새 객체들도 함께 놓을 수 있다.

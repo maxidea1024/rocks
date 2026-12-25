@@ -56,8 +56,9 @@ NetClientReplication::NetClientReplication(ObjectRegistry& registry,
       pages_(NetAllocator()), queue_(NetAllocator()), removals_(NetAllocator()),
       reportedOverwrites_(NetAllocator()), reportedSuppressions_(NetAllocator()),
       reportedCopies_(NetAllocator()), mismatches_(NetAllocator()), sumScratch_(NetAllocator()),
-      placementType_(desc.placementType), partPlacementType_(desc.partPlacementType),
-      maxObjects_(desc.maxObjects), maxNewNames_(desc.maxNewNames), worldEpoch_(desc.worldEpoch),
+      waitStack_(NetAllocator()), placementType_(desc.placementType),
+      partPlacementType_(desc.partPlacementType), maxObjects_(desc.maxObjects),
+      maxNewNames_(desc.maxNewNames), worldEpoch_(desc.worldEpoch),
       recordGuards_(desc.recordGuards), checksum_(desc.checksum) {
 }
 
@@ -752,7 +753,8 @@ Result<void> NetClientReplication::ReadFields(NetBitReader& reader, uint32 index
         MarkPlace(index, slot);
     }
 
-    if (!fields.IsEmpty() && IsPartPlace(slot, part)) {
+    // 아직 만들지 않은 것은 쓸 때 표시하고(WritePart), 버린 것은 옮길 것이 없다.
+    if (!fields.IsEmpty() && slot.parts[part].made && IsPartPlace(slot, part)) {
         ++progress_;
         slot.parts[part].placePending = slot.finished;
     }

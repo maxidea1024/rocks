@@ -391,5 +391,33 @@ TEST(NetPlace_ClearEndsWhenCyclesCannotOpen) {
     }
 }
 
+// 부모를 이미 놓았어도 그 부분에 붙는다. 그 부분을 이쪽 게임이 없앴으면 루트에 붙는다.
+TEST(NetPlace_ReleasedParentsStillHaveParts) {
+    ReplicationTypes types;
+    for (const bool killed : {false, true}) {
+        PlaceRig rig(types);
+        const uint32 parent = rig.Add(0, 1);
+        CHECK((rig.Exchange() == ErrorCode::None && rig.Apply() == 0));
+        const ObjectHandle limb = rig.PartOf(parent, 2);
+        rig.client.host.spawnError = ErrorCode::Busy;
+        const uint32 rider = rig.Add();
+        rig.Move(rider, parent, 3, true);
+        CHECK(rig.Exchange() == ErrorCode::None);
+        rig.Pause(rider); // 받은 값이 부모를 가리킨 채로 둔다
+        rig.Settle();
+        rig.Stop(parent);
+        rig.Settle();
+        CHECK((rig.Apply() == 1 && rig.IsReleased(parent)));
+        if (killed) {
+            rig.client.host.LosePart(rig.RootOf(parent), limb);
+        }
+
+        rig.client.host.spawnError = ErrorCode::None;
+        CHECK((rig.Apply() == 0 && rig.IsFinished(rider)));
+        CHECK((rig.Local(rider) == PlaceSpot{.parent = parent, .value = 3}));
+        CHECK(rig.client.replication.IsPlacementPartLost(rig.IdOf(rider)) == killed);
+    }
+}
+
 } // namespace net_replication_place_release_tests_file
 } // namespace rocks::net::test

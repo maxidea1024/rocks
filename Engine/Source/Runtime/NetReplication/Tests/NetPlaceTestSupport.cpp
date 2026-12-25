@@ -128,7 +128,6 @@ void PlaceRig::Destroy(uint32 label) noexcept {
 void PlaceRig::Write(TestPacket& packet) noexcept {
     server.Pass();
     WritePacket(server, connection, packet, NetMaxBodyBytes);
-    CHECK(!packet.more);
 }
 
 ErrorCode PlaceRig::Read(const TestPacket& packet) noexcept {
@@ -150,12 +149,16 @@ void PlaceRig::Lose(const TestPacket& packet) noexcept {
 ErrorCode PlaceRig::Exchange() noexcept {
     TestPacket packet;
     Write(packet);
+    CHECK(!packet.more);
     return Read(packet);
 }
 
 void PlaceRig::Settle() noexcept {
-    for (uint32 round = 0; round < 6; ++round) {
-        CHECK(Exchange() == ErrorCode::None);
+    // 여러 패킷에 나뉘어도 된다.
+    for (uint32 round = 0; round < 12; ++round) {
+        TestPacket packet;
+        Write(packet);
+        CHECK(Read(packet) == ErrorCode::None);
     }
 
     CHECK(server.replication.IsSettled(connection));
@@ -310,29 +313,18 @@ NetPlacementAnswer PlaceRig::Ask(PlaceNode node, const Received& received, usize
         return NetPlacementAnswer{};
     }
 
-    const NetPlacementAnswer missing{.state = NetPlacementState::Missing,
-                                     .blocker = parent != 0 ? IdOf(parent) : NetObjectId{},
-                                     .part = static_cast<uint32>(part)};
-    if (parent == 0 || !IsFinished(parent) || !IsLive(parent)) {
+    NetPlacementAnswer missing{.state = NetPlacementState::Missing,
+                               .blocker = parent != 0 ? IdOf(parent) : NetObjectId{},
+                               .part = static_cast<uint32>(part)};
+    const bool ready = parent != 0 && IsFinished(parent) && IsLive(parent);
+    if (parent != 0 && received.needsPart && (!ready || !IsJoinable(received.part))) {
+        const uint32 above = PartIndexOf(parent, received.part);
+        missing.blockerPart = above != 0 ? above : NetPlacementAnswer::UnknownPart;
         return missing;
     }
 
-    if (received.needsPart && !IsJoinable(received.part)) {
-        if (received.spot.piece == 0 || parent != node.label) {
-            NetPlacementAnswer answer = missing;
-            answer.blockerPart = PartIndexOf(parent, received.part);
-            return answer;
-        }
-
-        // 같은 객체의 새 조각이다. 그것이 기다리는 것을 알린다.
-        const usize above = PlacePartOf(received.spot.piece);
-        const NetPlacementAnswer answer =
-            above != 0 ? Ask(PlaceNode{.label = parent, .piece = received.spot.piece},
-                             ReceivedOfPiece(received.spot.piece, above), above)
-                       : NetPlacementAnswer{};
-        return answer.state != NetPlacementState::Ready
-                   ? answer
-                   : NetPlacementAnswer{.state = NetPlacementState::Missing};
+    if (!ready) {
+        return missing;
     }
 
     const PlaceNode target{.label = parent, .piece = received.spot.piece};

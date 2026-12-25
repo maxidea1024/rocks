@@ -209,6 +209,8 @@ private:
         bool placePending = false;
         // 놓은 객체다(Slot::kept). 상태는 이미 버렸다.
         ObjectHandle kept{};
+        // 기다림을 따라가며 지난 표시다(waitSerial_). 루트의 것은 부분 0에 있다.
+        uint64 waitMark = 0;
     };
 
     // 처음 상태까지 받았지만 아직 만들지 못한 부분이다.
@@ -316,8 +318,9 @@ private:
         // 다시 묻지 않는다.
         NetPlacementAnswer answer{};
         uint64 askedAt = 0;
-        // Hold가 할 일이 없었던 때의 progress_다.
+        // Hold와 HoldParts가 할 일이 없었던 때의 progress_다.
         uint64 heldAt = 0;
+        uint64 partsHeldAt = 0;
         // 이 객체의 생성이 마지막으로 실린 frame이다(frame_).
         uint32 createdIn = 0;
         // 떼어 내라는 레코드가 온 frame이다.
@@ -339,6 +342,15 @@ private:
 
     private:
         NetClientReplication& owner_;
+    };
+
+    // 자리를 기다리는 것 하나다. part가 0이면 객체의 루트다.
+    struct WaitNode {
+        NetObjectId object{};
+        uint32 part = 0;
+        // StartUnblocks에서는 기다리는 것을 이미 넣었다. TraceWait에서는 끝나지 않은 객체를 지나
+        // 왔다.
+        bool flag = false;
     };
 
     // 읽는 동안 없앤 객체나 부분이다. 상태는 이미 없고 다 읽은 뒤 host에 넘긴다.
@@ -516,8 +528,6 @@ private:
     NetPlacementState AskBeforeMoving(Reach reach, uint32 index, Slot& slot) noexcept;
     // 새 부분을 지금 끝낼 수 있는지다. 옮길 수 있으면 먼저 옮긴다. 게임 코드가 돌 수 있다.
     bool IsPartReady(Reach reach, uint32 index, Slot& slot, usize number) noexcept;
-    // 아직 끝나지 않은 객체의 기다림이 자기에게 돌아오는지다. 부분마다 따라간다.
-    bool WaitsForItself(uint32 index) noexcept;
     // Missing의 blocker를 받은 참조에서 찾는다. 자기 객체는 아니다.
     void FindMissing(uint32 index, const Slot& slot, usize part,
                      NetPlacementAnswer& answer) const noexcept;
@@ -532,11 +542,27 @@ private:
     bool WantsStart(const Slot& slot) const noexcept;
     const NetPlacementAnswer& AskPlacement(uint32 index, Slot& slot) noexcept;
     Slot* FindSlot(NetObjectId id) noexcept;
-    WaitTrace TraceWait(uint32 index) noexcept;
+
+    // 기다림의 진단이다(NetClientReplicationWait.cpp).
+
+    // 이것이 기다리는 것이다. 루트거나 부분 하나다.
+    NetPlacementAnswer AskNode(NetObjectId object, uint32 part) noexcept;
+    // 아직 끝나지 않은 객체를 자리를 모르는 채 끝내면, 거기서 막힌 것이 풀려 이 객체도 제자리에
+    // 갈 수 있는지다.
+    bool StartUnblocks(uint32 index) noexcept;
+    // rootOnly면 이 객체의 부분이 기다리는 것은 보지 않는다. 메모리가 없으면 아직 놓지 말라는
+    // 답이다.
+    WaitTrace TraceWait(uint32 index, bool rootOnly = false) noexcept;
     WaitReason ReasonOf(uint32 index, Slot& slot) noexcept;
+    // 이만큼 이어서 기다린 객체를 알리고, 떼어 낼 객체면 놓는다.
+    static constexpr uint64 WaitLimitNs = 5'000'000'000;
+    static constexpr uint32 WaitLimitSeconds = 5;
     // 오래 기다린 것을 알린다.
     void NoteWaits(uint64 nowNs) noexcept;
     void ReportWaits(WaitReason reason, uint32 count, uint32 example) noexcept;
+
+    // 오래 기다린 객체를 놓는다(NetClientReplicationPlace.cpp).
+
     // 오지 않을 부모를 오래 기다린, 떼어 낼 객체를 놓는다.
     void ReleaseOverdue(uint64 nowNs, const NetValueContext& context) noexcept;
     // 이 자리의(EverySlot이면 모든) 떼어 낼 객체에 forced를 세운다.
@@ -546,6 +572,8 @@ private:
     // 부모가 오지 않는 forced 객체를 끝낼 때의 자리에 둔다. 없앤 것이 있어 그것을 가리키던 필드를
     // 다시 써야 하면 참이다.
     bool PlaceForced(const NetValueContext& context) noexcept;
+    // forced인 것을 끝낸다. 끝내지 못한 것을 가리키던 필드는 다시 쓴다. 그런 것이 있었으면 참이다.
+    bool FinishForced(const NetValueContext& context) noexcept;
     // 둘 곳을 몰라 없앴으면 참이다. slot은 빈 자리가 된다.
     bool UseFinalPlace(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
 
@@ -616,6 +644,9 @@ private:
     uint32 frame_ = 0;
     // 기다리는 떼어 내기가 있는지 본 frame이다(MustApplyBeforeReuse).
     uint32 lookedIn_ = 0;
+    // 기다림을 따라갈 때 쓴다. 한 번에 둘씩 는다.
+    Array<WaitNode> waitStack_;
+    uint64 waitSerial_ = 0;
     // 배치의 답이 달라질 수 있는 일을 할 때마다 는다.
     uint64 progress_ = 1;
     TypeId placementType_;
