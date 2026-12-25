@@ -6,6 +6,7 @@
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -31,6 +32,9 @@ struct TerrainWorldMergeOptions {
     // 병합을 예약한 다른 지형의 GUID를 더한다(비우지 않는다 — 같은 지형은 처리 한 번에 하나다).
     // 처리가 실패해도 그때까지 예약한 것이 들어 있다. null이면 모으지 않는다.
     Array<Guid>* groupTerrains = nullptr;
+    // 로드되지 않아 이번에 패치가 빠진 레벨을 더한다(15.7절 — 이미 있으면 더하지 않는다). 부르는
+    // 쪽이 레벨의 이름을 찾아 알린다. null이면 처리가 레벨의 id로 Warning을 남긴다.
+    Array<AssetId>* missingPatchLevels = nullptr;
 };
 
 } // namespace rocks

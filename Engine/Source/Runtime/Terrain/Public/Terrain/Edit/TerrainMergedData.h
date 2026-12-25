@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Containers/Array.h>
+#include <Terrain/Edit/TerrainAppliedPatch.h>
 #include <Terrain/Edit/TerrainMergedWeights.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainMergeKind.h>
@@ -18,6 +19,7 @@ namespace rocks {
 // - heights: 최종 16 bit 높이(TerrainHeightCodec으로 로컬 cm).
 // - normalX·normalY: 법선 X·Y byte(heightmap texel B·A — TerrainHeightCodec::UnpackNormal).
 // - weights: 칠 layer마다 최종 8 bit weight(layerInfo가 겹치지 않는다).
+// - patches: 위 값에 들어간 패치다(15.7절). TerrainAppliedPatch::Less의 순서이고 겹치지 않는다.
 //
 // - pending: 저장할 때 끝나지 않은 병합이다(5.4절 "남은 병합의 저장"). None이 아니면 위 값이 편집
 //   소스보다 낡았다. 색인에 등록한 component에서는 늘 None이다 — 그때는 예약 테이블이 안다.
@@ -28,6 +30,7 @@ struct TerrainMergedData {
     Array<uint8> normalX{TerrainAllocator()};
     Array<uint8> normalY{TerrainAllocator()};
     Array<TerrainMergedWeights> weights{TerrainAllocator()};
+    Array<TerrainAppliedPatch> patches{TerrainAllocator()};
     TerrainMergeKind pending = TerrainMergeKind::None;
 };
 

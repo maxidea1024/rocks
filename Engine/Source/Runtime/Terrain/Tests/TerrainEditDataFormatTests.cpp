@@ -108,7 +108,30 @@ bool SameEditData(const TerrainComponentEditData& left,
         }
     }
 
-    return true;
+    return SamePlane(left.merged.patches, right.merged.patches);
+}
+
+ContentHash MakeState(uint8 first) noexcept {
+    ContentHash state;
+    state.bytes[0] = first;
+    state.bytes[ContentHash::Bytes - 1] = 1;
+    return state;
+}
+
+// 순서에 맞는 패치 행 둘이다: 같은 레벨에서 높이를 바꾼 것과, 로드되지 않은 레벨에서 빠진 것.
+bool AddAppliedPatches(TerrainComponentEditData& data) noexcept {
+    TerrainAppliedPatch applied;
+    applied.key = MakeGuid(30, 1);
+    applied.layer = MakeGuid(31, 1);
+    applied.heightState = MakeState(51);
+    TerrainAppliedPatch missing;
+    missing.key = MakeGuid(30, 2);
+    missing.layer = MakeGuid(31, 2);
+    missing.level = MakeAssetId(32, 1);
+    missing.levelInstance = MakeGuid(33, 1);
+    missing.weightState = MakeState(53);
+    missing.missing = true;
+    return data.merged.patches.TryPushBack(applied) && data.merged.patches.TryPushBack(missing);
 }
 
 bool FillPlane16(Array<uint16>& plane, usize count, uint32 seed) noexcept {
@@ -195,7 +218,7 @@ bool BuildFullEditData(int32 componentSizeQuads, TerrainComponentEditData& out) 
            FillPlane16(out.neighborEdges.directions[7].heights, 1, 47);
 }
 
-// BuildFullEditData(7)의 판 4 byte 배치(스펙 2.3절)를 손으로 셈한 구간 시작이다.
+// BuildFullEditData(7)의 판 5 byte 배치(스펙 2.3절)를 손으로 셈한 구간 시작이다.
 constexpr usize Plane16Size = 2 * SmallVertexCount;
 constexpr usize Plane8Size = SmallVertexCount;
 constexpr usize EdgeSize = 2 * (SmallComponentQuads + 1);
@@ -215,7 +238,11 @@ constexpr usize FirstEdgeOffset = NeighborMaskOffset + 1; // GUID (20, 1)
 constexpr usize SecondEdgeOffset = FirstEdgeOffset + GuidSize + EdgeSize;
 constexpr usize CornerEdgeOffset = SecondEdgeOffset + GuidSize + EdgeSize;
 constexpr usize GrassFlagOffset = CornerEdgeOffset + GuidSize + 2;
-constexpr usize FullSize = GrassFlagOffset + 1;
+constexpr usize PatchCountOffset = GrassFlagOffset + 1;
+constexpr usize FirstPatchOffset = PatchCountOffset + 4;
+// 패치 행 하나다: GUID 넷, 마커, 해시 둘.
+constexpr usize PatchRowSize = 4 * GuidSize + 1 + 2 * ContentHash::Bytes;
+constexpr usize FullSize = FirstPatchOffset;
 
 uint32 ReadU32At(const Array<uint8>& bytes, usize offset) noexcept {
     return static_cast<uint32>(bytes[offset]) | (static_cast<uint32>(bytes[offset + 1]) << 8) |
@@ -456,7 +483,7 @@ TEST(Terrain_EditDataFormatRoundTrip) {
     }
 }
 
-// 판 4의 byte 배치: 헤더·빈 layer 목록·병합 평면·칠 layer 수·이웃 마커.
+// 판 5의 byte 배치: 헤더·빈 layer 목록·병합 평면·칠 layer 수·이웃 마커·grass map 마커·패치 수.
 TEST(Terrain_EditDataFormatLayout) {
     SystemAllocator allocator;
     auto created = TerrainComponentEditData::TryCreate(SmallComponentQuads);
@@ -464,16 +491,17 @@ TEST(Terrain_EditDataFormatLayout) {
     Array<uint8> bytes(allocator);
     REQUIRE(WriteBytes(created.Value(), bytes));
     constexpr usize MergedSize = 2 * SmallVertexCount + SmallVertexCount + SmallVertexCount;
-    REQUIRE(bytes.Size() == HeaderSize + 4 + MergedSize + 4 + 1 + 1);
+    REQUIRE(bytes.Size() == HeaderSize + 4 + MergedSize + 4 + 1 + 1 + 4);
     CHECK(bytes[0] == 'T' && bytes[1] == 'N' && bytes[2] == 'E' && bytes[3] == 'D');
-    CHECK(bytes[VersionOffset] == 4 && bytes[VersionOffset + 1] == 0);
+    CHECK(bytes[VersionOffset] == 5 && bytes[VersionOffset + 1] == 0);
     CHECK(bytes[PendingOffset] == 0 && bytes[PendingOffset + 1] == 0);
     CHECK(bytes[ComponentQuadsOffset] == SmallComponentQuads &&
           bytes[ComponentQuadsOffset + 1] == 0);
     // 병합 높이 32768 = 0x8000 little-endian.
     CHECK(bytes[FirstLayerOffset] == 0x00 && bytes[FirstLayerOffset + 1] == 0x80);
-    // 이웃 마커와 grass map 있음 마커다.
-    CHECK(bytes[bytes.Size() - 2] == 0 && bytes[bytes.Size() - 1] == 0);
+    // 이웃 마커, grass map 있음 마커, 패치 수다.
+    CHECK(bytes[bytes.Size() - 6] == 0 && bytes[bytes.Size() - 5] == 0);
+    CHECK(ReadU32At(bytes, bytes.Size() - 4) == 0);
 
     // 이웃 마커는 있는 방향의 bit다.
     TerrainComponentEditData full;
@@ -535,6 +563,78 @@ TEST(Terrain_EditDataFormatFullLayout) {
     CHECK(GuidAt(bytes, CornerEdgeOffset, 20, 3));
     CHECK(Plane16At(bytes, CornerEdgeOffset + GuidSize, 1, 47));
     CHECK(bytes[GrassFlagOffset] == 0);
+    CHECK(ReadU32At(bytes, PatchCountOffset) == 0);
+}
+
+// 적용한 패치의 배치와 왕복이다. 판 4에는 없으므로 빈 목록으로 읽는다.
+TEST(Terrain_EditDataFormatPatches) {
+    SystemAllocator allocator;
+    TerrainComponentEditData data;
+    REQUIRE(BuildFullEditData(SmallComponentQuads, data));
+    REQUIRE(AddAppliedPatches(data));
+    auto cloned = data.TryClone();
+    REQUIRE(cloned && SameEditData(data, cloned.Value()));
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteBytes(data, bytes));
+    REQUIRE(bytes.Size() == FirstPatchOffset + 2 * PatchRowSize);
+    CHECK(ReadU32At(bytes, PatchCountOffset) == 2);
+    const usize second = FirstPatchOffset + PatchRowSize;
+    CHECK(GuidAt(bytes, second, 30, 2));
+    CHECK(GuidAt(bytes, second + GuidSize, 31, 2));
+    CHECK(GuidAt(bytes, second + 2 * GuidSize, 32, 1));
+    CHECK(GuidAt(bytes, second + 3 * GuidSize, 33, 1));
+    const usize flags = second + 4 * GuidSize;
+    CHECK(bytes[flags] == 1 && bytes[flags - PatchRowSize] == 0);
+    CHECK(bytes[flags + 1] == 0 && bytes[flags + 1 + ContentHash::Bytes] == 53);
+    auto read = TerrainEditDataFormat::TryRead(bytes.View());
+    REQUIRE(read);
+    CHECK(SameEditData(data, read.Value()));
+
+    const auto errorAfter = [&](usize offset, uint8 value) noexcept {
+        Array<uint8> copy(allocator);
+        if (!copy.TryAppend(bytes.View())) {
+            return ErrorCode::OutOfMemory;
+        }
+
+        copy[offset] = value;
+        return ReadError(copy);
+    };
+    CHECK(errorAfter(flags, 2) == ErrorCode::CorruptData);
+    // 빈 행: 빠진 행에서 마커와 상태를 모두 지운다.
+    TerrainComponentEditData broken;
+    REQUIRE(BuildFullEditData(SmallComponentQuads, broken));
+    REQUIRE(AddAppliedPatches(broken));
+    broken.merged.patches[1].missing = false;
+    CHECK(broken.Validate());
+    broken.merged.patches[1].weightState = ContentHash{};
+    CHECK(broken.Validate().Error() == ErrorCode::InvalidArgument);
+    // 같은 행이 둘이거나 순서가 어긋난다.
+    broken.merged.patches[1] = broken.merged.patches[0];
+    CHECK(broken.Validate().Error() == ErrorCode::InvalidArgument);
+    broken.merged.patches[1].key = MakeGuid(29, 1);
+    CHECK(broken.Validate().Error() == ErrorCode::InvalidArgument);
+    broken.merged.patches[1].key = MakeGuid(30, 1);
+    broken.merged.patches[1].level = MakeAssetId(1, 1);
+    CHECK(broken.Validate());
+    broken.merged.patches[1].layer = Guid{};
+    CHECK(broken.Validate().Error() == ErrorCode::InvalidArgument);
+
+    for (usize length = PatchCountOffset; length < bytes.Size(); ++length) {
+        auto cut = TerrainEditDataFormat::TryRead(Span<const uint8>(bytes.Data(), length));
+        if (cut || cut.Error() != ErrorCode::CorruptData) {
+            CHECK(false);
+            break;
+        }
+    }
+
+    Array<uint8> older(allocator);
+    REQUIRE(older.TryAppend(Span<const uint8>(bytes.Data(), PatchCountOffset)));
+    older[VersionOffset] = 4;
+    auto old = TerrainEditDataFormat::TryRead(older.View());
+    REQUIRE(old);
+    CHECK(old.Value().merged.patches.IsEmpty());
+    data.merged.patches.Clear();
+    CHECK(SameEditData(data, old.Value()));
 }
 
 // 판 2에는 줄의 소스 지형이 없다. 줄은 읽고 소스는 모름(null)으로 둔다.
@@ -628,7 +728,7 @@ TEST(Terrain_EditDataFormatRejectsHeader) {
     CHECK(mutated(0, 'X') == ErrorCode::CorruptData);
     CHECK(mutated(3, 'd') == ErrorCode::CorruptData);
     CHECK(mutated(VersionOffset, 0) == ErrorCode::CorruptData);
-    CHECK(mutated(VersionOffset, 5) == ErrorCode::Unsupported);
+    CHECK(mutated(VersionOffset, 6) == ErrorCode::Unsupported);
     CHECK(mutated(PendingOffset, 8) == ErrorCode::CorruptData);
     CHECK(mutated(PendingOffset + 1, 1) == ErrorCode::CorruptData);
     CHECK(mutated(ComponentQuadsOffset + 3, 0x80) == ErrorCode::CorruptData);

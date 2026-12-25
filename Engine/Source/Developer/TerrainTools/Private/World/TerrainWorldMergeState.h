@@ -12,6 +12,7 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
 #include <Object/EditObjects.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
@@ -80,6 +81,9 @@ struct TerrainWorldMergeState {
     const TerrainGroupNeighbors& group;
     // 이 지형의 패치다. 보이는 패치 layer가 없으면 null이다(15.6절).
     const TerrainPatchSet* patches = nullptr;
+    // 결과에 적을 패치다. 숨긴 layer의 것도 든다. 패치 layer도, 적힌 패치도 없으면 null이다
+    // (15.7절).
+    const TerrainPatchSet* appliedPatches = nullptr;
     Array<TerrainWorldMergeEntry> entries{TerrainAllocator()};
     HashMap<ObjectHandle, usize> indices{TerrainAllocator()};
     ErrorCode firstError = ErrorCode::None;
@@ -88,6 +92,8 @@ struct TerrainWorldMergeState {
     bool deferFieldWrites = false;
     // 병합을 예약한 다른 지형을 모으는 곳이다(TerrainWorldMergeOptions::groupTerrains).
     Array<Guid>* groupTerrains = nullptr;
+    // 패치가 빠진 레벨을 모으는 곳이다(TerrainWorldMergeOptions::missingPatchLevels).
+    Array<AssetId>* missingPatchLevels = nullptr;
 };
 
 // 칸 키의 묶음 번호다(칸이 비었으면 entries.Size()).
@@ -116,6 +122,8 @@ void TerrainWorldMergeAllocations(TerrainWorldMergeState& state,
                                   TerrainPaintLayerSource& paintLayers) noexcept;
 void TerrainWorldMergeCollision(TerrainWorldMergeState& state,
                                 TerrainCollisionSource& collision) noexcept;
+// 병합한 component에 적용한 패치를 적는다(모든 단계 뒤에 부른다).
+void TerrainWorldMergeStorePatches(TerrainWorldMergeState& state) noexcept;
 // 새 높이와 다른 줄을 저장한 그룹 이웃의 병합을 예약한다.
 void TerrainWorldMergeGroupRequests(TerrainWorldMergeState& state) noexcept;
 

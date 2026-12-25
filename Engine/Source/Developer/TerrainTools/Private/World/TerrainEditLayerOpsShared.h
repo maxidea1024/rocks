@@ -125,6 +125,11 @@ StringView TerrainLayerOpsTypeBaseName(const TypeLease& type) noexcept;
 Result<void> TerrainLayerOpsRequestMerge(World& world, const TerrainLayerOpsStack& stack,
                                          StringView operation, TerrainMergeKind kinds) noexcept;
 
+// 패치 layer가 바꾼 component만 높이와 weight의 병합을 예약한다. layer를 목록에서 뺀 뒤에 부른다.
+// 실패는 원인을 적은 Error와 그 오류다.
+Result<void> TerrainLayerOpsRequestPatchMerge(World& world, const TerrainLayerOpsStack& stack,
+                                              StringView operation, const Guid& layer) noexcept;
+
 // 편집 결과를 정리한다: 쓰기 실패는 Error 로그와 그 오류, 바뀌었고 결과에 영향을 주면 지형 전체
 // 병합을 예약한다. 결과는 바뀌었는지다.
 Result<bool> TerrainLayerOpsFinish(World& world, const TerrainLayerOpsStack& stack,

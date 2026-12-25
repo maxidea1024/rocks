@@ -127,7 +127,8 @@ TEST(TerrainTools_PatchLayerCreateAndDelete) {
     scene.Order(order);
     REQUIRE(order.Size() == OpsLayerCount + 1);
     CHECK(order[OpsLayerCount] == second);
-    CHECK(scene.TakeFullMerge());
+    // 적용된 패치가 없으니 다시 병합할 곳도 없다.
+    CHECK(!scene.HasMerge());
     CHECK(scene.logs.ToolWarnings() == 0);
     CHECK(scene.logs.ToolErrors() == 0);
 }

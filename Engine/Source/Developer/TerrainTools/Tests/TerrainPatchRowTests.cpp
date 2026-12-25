@@ -1,0 +1,239 @@
+// 적용한 패치 행의 시험이다(Docs/Design/Terrain 15.7절 — 에디터 데이터 빌드): 병합이 적는 값,
+// 지금의 패치와 다를 때만 다시 병합하기, 로드되지 않은 레벨, layer 지우기.
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+#include <Base/InitializerList.h>
+#include <Core/Math/Transform.h>
+#include <Terrain/Edit/TerrainAppliedPatch.h>
+#include <TerrainTools/Patch/TerrainPatchSet.h>
+#include <TestSupport/Test.h>
+
+#include "TerrainPatchTestSupport.h"
+
+namespace rocks::test::terrain_edit_layer_ops::patch_row_tests_file {
+
+namespace {
+
+constexpr TerrainMergeKind RowBoth = TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap;
+constexpr AssetId RowUnloadedLevel{Guid{71, 1}};
+
+// component에 적힌 행의 사본이다.
+Array<TerrainAppliedPatch> RowsOf(PatchScene& patches, ObjectHandle component) noexcept {
+    Array<TerrainAppliedPatch> rows(TerrainAllocator());
+    CHECK(patches.GetWorld().With<TerrainComponent>(component, [&](TerrainComponent& value) {
+        REQUIRE(value.EditData() != nullptr);
+        CHECK(value.EditData()->Validate());
+        REQUIRE(rows.TryAppend(value.EditData()->merged.patches.View()));
+    }));
+    return rows;
+}
+
+void SetRows(PatchScene& patches, ObjectHandle component,
+             Span<const TerrainAppliedPatch> rows) noexcept {
+    CHECK(patches.GetWorld().With<TerrainComponent>(component, [&](TerrainComponent& value) {
+        REQUIRE(value.EditData() != nullptr);
+        value.EditData()->merged.patches.Clear();
+        REQUIRE(value.EditData()->merged.patches.TryAppend(rows));
+    }));
+}
+
+// 두 칸에서 다시 병합할 종류다.
+struct RowDifference {
+    TerrainMergeKind owner = TerrainMergeKind::None;
+    TerrainMergeKind region = TerrainMergeKind::None;
+};
+
+RowDifference CompareRows(PatchScene& patches) noexcept {
+    World& world = patches.GetWorld();
+    RowDifference result;
+    const TerrainInfo* const info = patches.scene.Subsystem().FindInfo(OpsTerrainGuid());
+    if (info == nullptr) {
+        CHECK(info != nullptr);
+        return result;
+    }
+
+    auto set = TerrainPatchSet::Collect(world, *info);
+    CHECK(set);
+    if (!set) {
+        return result;
+    }
+
+    const auto compare = [&](IntVec2 key, ObjectHandle component, ObjectHandle actor) noexcept {
+        auto level = world.GetActorLevel(actor);
+        CHECK(level);
+        return level
+                   ? set.Value().CompareRows(key, level.Value(), RowsOf(patches, component).View())
+                   : TerrainMergeKind::None;
+    };
+    result.owner = compare(IntVec2(0, 0), patches.scene.component, patches.scene.owner);
+    result.region = compare(IntVec2(1, 0), patches.scene.regionComponent, patches.scene.region);
+    return result;
+}
+
+} // namespace
+
+// 병합은 닿는 component에만, 바꾼 종류에만 행을 적는다. 적은 뒤에는 다르지 않다.
+TEST(TerrainTools_PatchRowsFollowTheMerge) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    patches.Process(RowBoth);
+    CHECK(RowsOf(patches, patches.scene.component).IsEmpty());
+    REQUIRE(!patches.Add(PatchPlan{}).IsNull());
+    PatchPlan hole;
+    hole.center = Vec2d(OpsQuads, 40.0);
+    hole.visibility = true;
+    REQUIRE(!patches.Add(hole).IsNull());
+    RowDifference difference = CompareRows(patches);
+    CHECK(difference.owner == RowBoth);
+    CHECK(difference.region == TerrainMergeKind::Weightmap);
+
+    // 높이만 병합하면 높이의 패치만 적힌다. weight는 여전히 다르다.
+    patches.Process(TerrainMergeKind::Heightmap);
+    difference = CompareRows(patches);
+    CHECK(difference.owner == TerrainMergeKind::Weightmap);
+    CHECK(difference.region == TerrainMergeKind::Weightmap);
+    REQUIRE(RowsOf(patches, patches.scene.component).Size() == 1);
+    CHECK(RowsOf(patches, patches.scene.regionComponent).IsEmpty());
+
+    patches.Process(TerrainMergeKind::Weightmap);
+    difference = CompareRows(patches);
+    CHECK(difference.owner == TerrainMergeKind::None);
+    CHECK(difference.region == TerrainMergeKind::None);
+    const Array<TerrainAppliedPatch> rows = RowsOf(patches, patches.scene.component);
+    REQUIRE(rows.Size() == 2);
+    for (const TerrainAppliedPatch& row : rows) {
+        CHECK(row.layer == patches.layer);
+        CHECK(row.level.IsNull() && row.levelInstance == Guid{});
+        CHECK((row.heightState == ContentHash{}) != (row.weightState == ContentHash{}));
+        CHECK(!row.missing);
+    }
+
+    CHECK(RowsOf(patches, patches.scene.regionComponent).Size() == 1);
+}
+
+// 결과를 바꾸는 값이 바뀌면 그 종류만 다르다. 같은 값을 다시 쓰거나 되돌리면 다르지 않다.
+TEST(TerrainTools_PatchRowsDetectChanges) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    const ObjectHandle patch = patches.Add(PatchPlan{});
+    REQUIRE(!patch.IsNull());
+    patches.Process(RowBoth);
+    const auto change = [&](auto&& write) noexcept {
+        CHECK(patches.GetWorld().With<TerrainCircleHeightPatch>(patch, write));
+        return CompareRows(patches);
+    };
+    float radius = 0.0f;
+    CHECK(change([&](TerrainCircleHeightPatch& value) noexcept {
+              radius = value.Radius();
+              CHECK(value.SetRadius(radius * 0.5f));
+          }).owner == TerrainMergeKind::Heightmap);
+    CHECK(change([&](TerrainCircleHeightPatch& value) noexcept {
+              CHECK(value.SetRadius(radius));
+          }).owner == TerrainMergeKind::None);
+    CHECK(change([](TerrainCircleHeightPatch& value) noexcept {
+              CHECK(value.SetPriority(TerrainPatchComponent::DefaultPriority + 1.0));
+          }).owner == TerrainMergeKind::Heightmap);
+    CHECK(change([](TerrainCircleHeightPatch& value) noexcept {
+              CHECK(value.SetPriority(TerrainPatchComponent::DefaultPriority));
+              CHECK(value.SetPatchEnabled(false));
+          }).owner == TerrainMergeKind::Heightmap);
+    // 높이를 바꾸던 패치가 구멍을 내면 두 종류가 모두 다르다.
+    CHECK(change([](TerrainCircleHeightPatch& value) noexcept {
+              CHECK(value.SetPatchEnabled(true));
+              CHECK(value.SetEditsVisibility(true));
+          }).owner == RowBoth);
+    CHECK(change([](TerrainCircleHeightPatch& value) noexcept {
+              CHECK(value.SetEditsVisibility(false));
+          }).owner == TerrainMergeKind::None);
+
+    // 옆 칸으로 옮기면 두 칸이 모두 다르고, 병합하면 앞 칸의 행이 없어진다.
+    const RowDifference moved = change([&](TerrainCircleHeightPatch& value) noexcept {
+        CHECK(value.SetRelativeLocation(patches.frame.TransformPoint(
+            Vec3d(OpsQuads + 20.0, 20.0, TerrainHeightCodec::ToLocalHeight(PatchHigh)))));
+    });
+    CHECK(moved.owner == TerrainMergeKind::Heightmap);
+    CHECK(moved.region == TerrainMergeKind::Heightmap);
+    patches.Process(RowBoth);
+    CHECK(RowsOf(patches, patches.scene.component).IsEmpty());
+    CHECK(RowsOf(patches, patches.scene.regionComponent).Size() == 1);
+
+    // 숨긴 layer의 패치도 적힌다. 보이게 하는 조작이 병합을 예약하므로 행은 그대로 맞는다.
+    patches.ChangePatchLayer([](TerrainEditLayer& layer) noexcept { layer.visible = false; });
+    patches.Process(RowBoth);
+    CHECK(CompareRows(patches).region == TerrainMergeKind::None);
+    CHECK(RowsOf(patches, patches.scene.regionComponent).Size() == 1);
+}
+
+// 로드되지 않은 레벨의 패치가 없는 것은 다름이 아니다. 다른 까닭으로 병합하면 빠졌다고 적고,
+// layer가 없어지면 지운다.
+TEST(TerrainTools_PatchRowsOfUnloadedLevels) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    patches.Process(RowBoth);
+    TerrainAppliedPatch away;
+    away.key = Guid{72, 1};
+    away.layer = patches.layer;
+    away.level = RowUnloadedLevel;
+    away.heightState.bytes[0] = 1;
+    away.weightState.bytes[0] = 1;
+    SetRows(patches, patches.scene.component, Span<const TerrainAppliedPatch>(&away, 1));
+    CHECK(CompareRows(patches).owner == TerrainMergeKind::None);
+
+    Array<AssetId> missing(TerrainAllocator());
+    TerrainWorldMergeOptions options;
+    options.missingPatchLevels = &missing;
+    patches.Process(TerrainMergeKind::Heightmap, options);
+    REQUIRE(missing.Size() == 1);
+    CHECK(missing[0] == RowUnloadedLevel);
+    Array<TerrainAppliedPatch> rows = RowsOf(patches, patches.scene.component);
+    REQUIRE(rows.Size() == 1);
+    CHECK(rows[0].missing && rows[0].heightState == ContentHash{});
+    CHECK(rows[0].weightState == away.weightState);
+    CHECK(CompareRows(patches).owner == TerrainMergeKind::None);
+
+    // 모으는 곳이 없으면 처리가 알린다. 이미 빠진 종류를 또 병합해도 다시 알리지 않는다.
+    const usize warnings = patches.scene.logs.ToolWarnings();
+    patches.Process(RowBoth);
+    CHECK(patches.scene.logs.ToolWarnings() == warnings + 1);
+    patches.Process(RowBoth);
+    CHECK(patches.scene.logs.ToolWarnings() == warnings + 1);
+    rows = RowsOf(patches, patches.scene.component);
+    REQUIRE(rows.Size() == 1);
+    CHECK(rows[0].missing && rows[0].weightState == ContentHash{});
+
+    // 붙은 layer가 없어지면 레벨을 로드해도 돌아오지 않는다.
+    TerrainDiscardChangeSink sink;
+    REQUIRE(DeleteTerrainEditLayer(patches.GetWorld(), patches.scene.owner, patches.layer, sink));
+    CHECK(CompareRows(patches).owner == TerrainMergeKind::Heightmap);
+    patches.Process(RowBoth);
+    CHECK(RowsOf(patches, patches.scene.component).IsEmpty());
+    CHECK(CompareRows(patches).owner == TerrainMergeKind::None);
+}
+
+// 패치 layer를 지우면 그 layer가 바꾼 component만 다시 병합하고 앞 모양으로 돌아간다.
+TEST(TerrainTools_PatchLayerDeleteMergesTouched) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    World& world = patches.GetWorld();
+    Array<uint16> base(TerrainAllocator());
+    Array<uint16> merged(TerrainAllocator());
+    Array<uint8> holes(TerrainAllocator());
+    patches.Merge(base, holes);
+    REQUIRE(!patches.Add(PatchPlan{}).IsNull());
+    patches.Merge(merged, holes);
+    CHECK(!OpsSameHeights(base, merged));
+    TerrainDiscardChangeSink sink;
+    REQUIRE(DeleteTerrainEditLayer(world, patches.scene.owner, patches.layer, sink));
+    TerrainMergeBatch batch;
+    REQUIRE(patches.scene.Subsystem().TakeMergeRequests(OpsTerrainGuid(), batch));
+    CHECK(batch.full == TerrainMergeKind::None);
+    REQUIRE(batch.components.Size() == 1);
+    CHECK(batch.components[0].component == patches.scene.component);
+    CHECK(batch.components[0].kind == RowBoth);
+    patches.Merge(merged, holes);
+    CHECK(OpsSameHeights(base, merged));
+}
+
+} // namespace rocks::test::terrain_edit_layer_ops::patch_row_tests_file
+#endif // ROCKS_WITH_EDITOR_DATA

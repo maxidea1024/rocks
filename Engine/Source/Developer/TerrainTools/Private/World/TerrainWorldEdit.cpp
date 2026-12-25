@@ -199,17 +199,30 @@ Result<TerrainWorldEdit> TerrainWorldEdit::Open(World& world, const Guid& terrai
 }
 
 Result<const TerrainPatchSet*> TerrainWorldEdit::PatchesBelow(usize layerCount) const noexcept {
-    using PatchResult = Result<const TerrainPatchSet*>;
     bool isNeeded = false;
     for (usize index = 0; index < layerCount && index < layers_.Size(); ++index) {
         const TerrainEditLayerState& state = layers_[index].state;
         isNeeded = isNeeded || (!state.storesData && state.visible);
     }
 
-    if (!isNeeded) {
-        return PatchResult::Success(nullptr);
+    return isNeeded ? CollectPatches() : Result<const TerrainPatchSet*>::Success(nullptr);
+}
+
+Result<const TerrainPatchSet*> TerrainWorldEdit::AppliedPatches() const noexcept {
+    bool isNeeded = false;
+    for (const TerrainWorldEditLayer& layer : layers_) {
+        isNeeded = isNeeded || !layer.state.storesData;
     }
 
+    for (const TerrainComponentEditData* data : editData_) {
+        isNeeded = isNeeded || !data->merged.patches.IsEmpty();
+    }
+
+    return isNeeded ? CollectPatches() : Result<const TerrainPatchSet*>::Success(nullptr);
+}
+
+Result<const TerrainPatchSet*> TerrainWorldEdit::CollectPatches() const noexcept {
+    using PatchResult = Result<const TerrainPatchSet*>;
     if (!patches_) {
         auto* const subsystem = world_->GetSubsystem<TerrainWorldSubsystem>();
         const TerrainInfo* const info =

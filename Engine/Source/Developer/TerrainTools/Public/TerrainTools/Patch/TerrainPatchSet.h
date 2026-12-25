@@ -11,7 +11,10 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
+#include <Terrain/Edit/TerrainAppliedPatch.h>
 #include <Terrain/TerrainAllocator.h>
+#include <Terrain/World/TerrainMergeKind.h>
 #include <TerrainTools/Patch/TerrainPatch.h>
 
 namespace rocks {
@@ -35,6 +38,10 @@ class World;
 //   }
 class ROCKS_TERRAINTOOLS_API TerrainPatchSet {
 public:
+    // 패치에서 높이와 weight를 구하는 식의 버전이다. 식을 바꾸면 올린다. 저장된 지형이 열릴 때 다시
+    // 병합된다(15.7절).
+    static constexpr uint32 Version = 1;
+
     TerrainPatchSet(TerrainPatchSet&&) noexcept = default;
     TerrainPatchSet& operator=(TerrainPatchSet&&) noexcept = default;
     TerrainPatchSet(const TerrainPatchSet&) = delete;
@@ -79,12 +86,43 @@ public:
                              IntVec2 component, Span<uint8> weights,
                              Span<uint16> alpha) const noexcept;
 
+    // component에 적힌 패치 행 rows가 지금의 패치와 다르면 다시 병합할 종류를 준다. 맞으면
+    // None이다. component는 칸, componentLevel은 그 component가 든 레벨이다. 로드되지 않은 레벨의
+    // 패치가 없는 것은 다름으로 보지 않는다.
+    TerrainMergeKind CompareRows(IntVec2 component, ObjectHandle componentLevel,
+                                 Span<const TerrainAppliedPatch> rows) const noexcept;
+
+    // merged의 종류를 이 패치들로 병합한 뒤 rows를 그 상태로 고친다. 다른 종류의 상태는 그대로
+    // 둔다. 로드되지 않은 레벨의 패치가 이번에 빠졌으면 그 레벨을 missingLevels에 더한다(이미
+    // 있으면 더하지 않는다). 실패는 할당 오류이고 rows는 그대로다.
+    Result<void> UpdateRows(IntVec2 component, ObjectHandle componentLevel, TerrainMergeKind merged,
+                            Array<TerrainAppliedPatch>& rows,
+                            Array<AssetId>& missingLevels) const noexcept;
+
 private:
+    // 로드된 레벨 하나다.
+    struct LoadedLevel {
+        AssetId level;
+        Guid instance;
+    };
+
     explicit TerrainPatchSet(int32 componentSizeQuads) noexcept;
 
     bool IsVertexCount(usize count) const noexcept;
+    bool Touches(const TerrainPatch& patch, IntVec2 component) const noexcept;
+    Result<void> ReadLevels(World& world) noexcept;
+
+    // 지금의 패치 하나를 componentLevel의 component에 적을 행으로 바꾼다.
+    static TerrainAppliedPatch MakeRow(const TerrainPatch& patch,
+                                       ObjectHandle componentLevel) noexcept;
+    bool HasPatch(IntVec2 component, ObjectHandle componentLevel,
+                  const TerrainAppliedPatch& row) const noexcept;
+    // row의 패치가 정말 없어졌는지다. 거짓이면 레벨이 로드되지 않아 보이지 않을 뿐이다.
+    bool IsRemoved(const TerrainAppliedPatch& row) const noexcept;
 
     Array<TerrainPatch> patches_{TerrainAllocator()};
+    Array<Guid> layers_{TerrainAllocator()};
+    Array<LoadedLevel> levels_{TerrainAllocator()};
     int32 componentSizeQuads_ = 0;
 };
 

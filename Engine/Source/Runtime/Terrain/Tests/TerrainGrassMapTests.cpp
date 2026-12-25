@@ -419,9 +419,11 @@ TEST(Terrain_GrassMapStoredWithEditData) {
     CHECK(TerrainEditDataFormat::TryWrite(data, refused).Error() == ErrorCode::InvalidArgument);
     CHECK(refused.IsEmpty());
 
-    // 판 3은 끝에 grass map 자리가 없다.
+    // 판 3은 끝에 grass map과 패치 수의 자리가 없다.
+    constexpr usize PatchCountSize = 4;
     Array<uint8> older(allocator);
-    REQUIRE(older.TryAppend(Span<const uint8>(without.Data(), without.Size() - 1)));
+    REQUIRE(
+        older.TryAppend(Span<const uint8>(without.Data(), without.Size() - PatchCountSize - 1)));
     older[GrassMapVersionOffset] = 3;
     auto olderRead = TerrainEditDataFormat::TryRead(older.View());
     REQUIRE(olderRead);
@@ -435,7 +437,7 @@ TEST(Terrain_GrassMapStoredWithEditData) {
 
     // 안의 map만 어긋났거나 다른 크기의 것이면 편집 소스는 읽고 grass map만 없음이 된다. 있음 1 +
     // 키 32 + 자리 32 + 수 4 뒤가 map의 마커다.
-    const usize mapStart = without.Size() + 2 * ContentHash::Bytes + 4;
+    const usize mapStart = without.Size() - PatchCountSize + 2 * ContentHash::Bytes + 4;
     TerrainTestLogs logs;
     bytes[mapStart] = 'X';
     auto damaged = TerrainEditDataFormat::TryRead(bytes.View());

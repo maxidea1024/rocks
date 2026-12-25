@@ -76,9 +76,9 @@ public:
     Result<void> SetEditLayer(const Guid& layer) noexcept;
     Result<void> MarkPlaced() noexcept;
 
-    // World 안에서 이 패치를 가리키는 키다: 소유 Actor의 Entity ID와 컴포넌트 이름에서 만든다.
-    // 저장하고 다시 열어도 같다. 우선순위가 같은 패치의 순서와 적용 기록에 쓴다. World 밖이면
-    // InvalidArgument, 이름을 읽지 못하면 그 오류다.
+    // 레벨 안에서 이 패치를 가리키는 키다: 소유 Actor의 저장된 Entity ID와 컴포넌트 이름에서
+    // 만든다. 저장하고 다시 열거나 레벨을 레벨 인스턴스로 넣어도 같다. 우선순위가 같은 패치의
+    // 순서와 적용 기록에 쓴다. World 밖이면 InvalidArgument, 이름을 읽지 못하면 그 오류다.
     Result<Guid> PatchKey() const noexcept;
 
     // 원 패치면 자기 자신이다. 병합이 종류를 가른다.

@@ -6,6 +6,8 @@
 
 #include <Base/Guid.h>
 #include <Base/Types.h>
+#include <Core/Hash/ContentHash.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <TerrainTools/Edit/TerrainVertexRect.h>
 #include <TerrainTools/Patch/TerrainCirclePatchShape.h>
@@ -19,6 +21,10 @@ struct TerrainPatch {
     Guid key;
     Guid layer;
     ObjectHandle component{};
+    // 패치가 든 레벨과 그 에셋, 레벨 인스턴스다. 저장한 적 없는 레벨은 에셋이 비었다.
+    ObjectHandle levelObject{};
+    AssetId level;
+    Guid levelInstance;
     double priority = 0.0;
     // 값이 0이 아닐 수 있는 정점 모두를 덮는 사각형이다(양 끝 포함).
     TerrainVertexRect vertices;
@@ -26,6 +32,9 @@ struct TerrainPatch {
     // 원 안을 이 높이로 만든다(heightmap 값). editVisibility면 쓰지 않는다.
     uint16 height = 0;
     bool editVisibility = false;
+    // 병합에 넣는 값의 해시다(15.7절). 0이면 그 종류를 바꾸지 않는다.
+    ContentHash heightState;
+    ContentHash weightState;
 };
 
 } // namespace rocks

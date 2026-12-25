@@ -32,6 +32,7 @@
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/TerrainSettings.h>
+#include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
@@ -405,6 +406,50 @@ Result<void> TerrainLayerOpsRequestMerge(World& world, const TerrainLayerOpsStac
     return requested;
 }
 
+Result<void> TerrainLayerOpsRequestPatchMerge(World& world, const TerrainLayerOpsStack& stack,
+                                              StringView operation, const Guid& layer) noexcept {
+    TerrainWorldSubsystem* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
+    const TerrainInfo* const info =
+        subsystem != nullptr ? subsystem->FindInfo(stack.terrainGuid) : nullptr;
+    if (info == nullptr) {
+        return Result<void>::Failure(TerrainLayerOpsFailed(
+            stack.terrainGuid, operation, "find its components", ErrorCode::NotFound));
+    }
+
+    Array<ObjectHandle> components(TerrainAllocator());
+    ErrorCode failure = ErrorCode::None;
+    if (auto listed = info->ComponentsInRowMajorOrder(components); !listed) {
+        failure = listed.Error();
+    }
+
+    for (const ObjectHandle component : components) {
+        auto isApplied = world.With<TerrainComponent>(
+            component, [&](TerrainComponent& value) noexcept -> Result<bool> {
+                const TerrainComponentEditData* const data = value.EditData();
+                bool found = false;
+                for (usize index = 0; data != nullptr && index < data->merged.patches.Size();
+                     ++index) {
+                    found = found || data->merged.patches[index].layer == layer;
+                }
+
+                return Result<bool>::Success(found);
+            });
+        auto requested =
+            isApplied && isApplied.Value()
+                ? subsystem->RequestMerge(stack.terrainGuid, component,
+                                          TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap)
+                : Result<void>::Success();
+        if (!isApplied || !requested) {
+            failure = !isApplied ? isApplied.Error() : requested.Error();
+        }
+    }
+
+    return failure == ErrorCode::None
+               ? Result<void>::Success()
+               : Result<void>::Failure(TerrainLayerOpsFailed(stack.terrainGuid, operation,
+                                                             "request a merge", failure));
+}
+
 Result<bool> TerrainLayerOpsFinish(World& world, const TerrainLayerOpsStack& stack,
                                    StringView operation, const Result<EditOutcome>& edited,
                                    bool requestsMerge) noexcept {
@@ -463,7 +508,7 @@ usize TerrainLayerOpsDataBytes(const TerrainComponentEditData& data) noexcept {
         bytes += data.grass.map->MemoryBytes();
     }
 
-    return bytes;
+    return bytes + merged.patches.Size() * sizeof(TerrainAppliedPatch);
 }
 
 Result<void> TerrainLayerOpsRecordEntry(TerrainChangeSink& sink, const TerrainLayerOpsStack& stack,

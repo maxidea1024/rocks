@@ -130,6 +130,10 @@ public:
     // 포인터는 묶음을 옮기거나 놓을 때까지 유효하다. 실패는 TerrainPatchSet::Collect와 같다.
     Result<const TerrainPatchSet*> PatchesBelow(usize layerCount) const noexcept;
 
+    // 병합 결과에 적을 패치다(15.7절). 지형에 패치 layer가 있거나(보이지 않아도) 빌린 component에
+    // 적힌 패치가 있으면 지형의 패치를, 아니면 null을 준다. 나머지는 PatchesBelow와 같다.
+    Result<const TerrainPatchSet*> AppliedPatches() const noexcept;
+
     // 0번 layer부터 layerGuid layer까지를 병합한 높이를 읽는다. 패치 layer의 패치까지 넣는다.
     // 도구는 Data()의 것 대신 이것을 쓴다. 실패는 TerrainEditData::ReadCombinedHeights,
     // PatchesBelow와 같다.
@@ -148,6 +152,9 @@ private:
     static Result<TerrainWorldEdit> OpenPart(World& world, const Guid& terrainGuid,
                                              const TerrainVertexRect* vertices,
                                              TerrainChangeSink& sink) noexcept;
+
+    // 지형의 패치를 처음이면 모아서 준다.
+    Result<const TerrainPatchSet*> CollectPatches() const noexcept;
 
     TerrainEditData data_;
     Array<ObjectHandle> components_{TerrainAllocator()};

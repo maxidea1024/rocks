@@ -1,4 +1,4 @@
-// component 편집 소스의 byte 형식(Docs/Design/Terrain 2.3절 "byte 형식(판 4)").
+// component 편집 소스의 byte 형식(Docs/Design/Terrain 2.3절 "byte 형식(판 5)").
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -31,6 +31,13 @@ constexpr uint16 EditNeighborGuidVersion = 3;
 
 // 끝에 grass map을 적기 시작한 판이다.
 constexpr uint16 EditGrassMapVersion = 4;
+
+// 끝에 적용한 패치를 적기 시작한 판이다.
+constexpr uint16 EditAppliedPatchVersion = 5;
+
+// 패치 행 마커 bit다(로드되지 않은 레벨의 패치가 빠짐).
+constexpr uint8 EditPatchMissing = 1u << 0;
+constexpr uint8 EditPatchKnownFlags = EditPatchMissing;
 
 bool EditDataCountFits(usize count) noexcept {
     return count <= static_cast<usize>(NumericLimits<uint32>::Max());
@@ -270,6 +277,43 @@ Result<void> ReadEditGrass(ByteReader& reader, int32 componentSizeQuads,
     return Result<void>::Success();
 }
 
+void WriteEditPatches(ByteWriter& writer, const Array<TerrainAppliedPatch>& patches) noexcept {
+    writer.WriteU32LE(static_cast<uint32>(patches.Size()));
+    for (const TerrainAppliedPatch& patch : patches) {
+        WriteEditDataGuid(writer, patch.key);
+        WriteEditDataGuid(writer, patch.layer);
+        WriteEditDataGuid(writer, patch.level.value);
+        WriteEditDataGuid(writer, patch.levelInstance);
+        writer.WriteU8(patch.missing ? EditPatchMissing : uint8{0});
+        writer.WriteBytes(Span<const uint8>(patch.heightState.bytes));
+        writer.WriteBytes(Span<const uint8>(patch.weightState.bytes));
+    }
+}
+
+Result<void> ReadEditPatches(ByteReader& reader, Array<TerrainAppliedPatch>& patches) noexcept {
+    const uint32 count = reader.ReadU32LE();
+    for (uint32 index = 0; index < count && !reader.Failed(); ++index) {
+        TerrainAppliedPatch patch;
+        patch.key = ReadEditDataGuid(reader);
+        patch.layer = ReadEditDataGuid(reader);
+        patch.level.value = ReadEditDataGuid(reader);
+        patch.levelInstance = ReadEditDataGuid(reader);
+        const uint8 flags = reader.ReadU8();
+        reader.ReadInto(Span<uint8>(patch.heightState.bytes));
+        reader.ReadInto(Span<uint8>(patch.weightState.bytes));
+        if (reader.Failed() || (flags & ~EditPatchKnownFlags) != 0) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        patch.missing = (flags & EditPatchMissing) != 0;
+        if (auto added = patches.TryPushBack(patch); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& data,
@@ -285,7 +329,8 @@ Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& dat
     }
 
     // 모든 수를 쓰기 전에 검사해 실패해도 output이 그대로 남게 한다.
-    if (!EditDataCountFits(data.layers.Size()) || !EditDataCountFits(data.merged.weights.Size())) {
+    if (!EditDataCountFits(data.layers.Size()) || !EditDataCountFits(data.merged.weights.Size()) ||
+        !EditDataCountFits(data.merged.patches.Size())) {
         return Result<void>::Failure(ErrorCode::Overflow);
     }
 
@@ -357,7 +402,12 @@ Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& dat
         }
     }
 
-    return WriteEditGrass(writer, data.grass, grassBytes);
+    if (auto written = WriteEditGrass(writer, data.grass, grassBytes); !written) {
+        return written;
+    }
+
+    WriteEditPatches(writer, data.merged.patches);
+    return writer.Status();
 }
 
 Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8> bytes) noexcept {
@@ -408,6 +458,12 @@ Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8
 
     if (version >= EditGrassMapVersion) {
         if (auto read = ReadEditGrass(reader, componentSizeQuads, data.grass); !read) {
+            return ReadResult::Failure(read.Error());
+        }
+    }
+
+    if (version >= EditAppliedPatchVersion) {
+        if (auto read = ReadEditPatches(reader, data.merged.patches); !read) {
             return ReadResult::Failure(read.Error());
         }
     }

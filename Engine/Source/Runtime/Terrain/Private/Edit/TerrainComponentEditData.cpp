@@ -87,7 +87,7 @@ Result<void> CloneComponentMerged(const TerrainMergedData& source,
         (void)target.weights.TryPushBack(Move(cloned));
     }
 
-    return Result<void>::Success();
+    return target.patches.TryAppend(source.patches.View());
 }
 
 Result<void> ValidateLayerWeights(const TerrainEditLayerData& layer, usize vertexCount) noexcept {
@@ -111,10 +111,24 @@ Result<void> ValidateLayerWeights(const TerrainEditLayerData& layer, usize verte
                              : Result<void>::Success();
 }
 
+// 패치 행은 순서대로이고 겹치지 않으며 빈 행이 없다.
+bool AreAppliedPatchesValid(const Array<TerrainAppliedPatch>& patches) noexcept {
+    for (usize index = 0; index < patches.Size(); ++index) {
+        const TerrainAppliedPatch& patch = patches[index];
+        if (patch.key == Guid{} || patch.layer == Guid{} || patch.IsEmpty() ||
+            (index > 0 && !TerrainAppliedPatch::Less(patches[index - 1], patch))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 Result<void> ValidateMergedData(const TerrainMergedData& merged, usize vertexCount) noexcept {
     if (!IsComponentPlaneSize(merged.heights.Size(), vertexCount, false) ||
         !IsComponentPlaneSize(merged.normalX.Size(), vertexCount, false) ||
-        !IsComponentPlaneSize(merged.normalY.Size(), vertexCount, false)) {
+        !IsComponentPlaneSize(merged.normalY.Size(), vertexCount, false) ||
+        !AreAppliedPatchesValid(merged.patches)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

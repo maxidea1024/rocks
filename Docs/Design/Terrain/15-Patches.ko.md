@@ -67,8 +67,8 @@
 | `editLayer` | 0 | 패치 layer의 GUID(화면에는 이름 목록) |
 | `isPlaced` | 거짓 | 처음 붙이기를 했다(숨은 값, 15.7절) |
 
-- **키.** 패치 하나의 키는 `DeriveGuid(World::GetEntityId(소유 Actor), 컴포넌트 이름)`이다. 저장하고 다시 열어도 같고, 순서와 적용 기록에 쓴다. `Actor::GetEntityGuid`는 레벨 안의 값이라 같은 레벨을 둘 편입하면 겹친다.
-- **순서.** (`priority`, 키) 순이다. UE는 이름 해시를 쓰지만 Rocks의 전체 이름은 레벨 이름에 따라 바뀐다. `priority`는 유한해야 한다.
+- **키.** 패치 하나의 키는 `DeriveGuid(Actor::GetEntityGuid(소유 Actor), 컴포넌트 이름)`이다. 레벨 안의 값이라 저장하고 다시 열어도, 그 레벨을 레벨 인스턴스로 넣어도 같다. 같은 레벨을 둘 편입하면 겹치므로 적용 기록은 레벨과 함께 가른다(15.7절).
+- **순서.** (`priority`, 키, 레벨 인스턴스 GUID) 순이다. UE는 이름 해시를 쓰지만 Rocks의 전체 이름은 레벨 이름에 따라 바뀐다. `priority`는 유한해야 한다.
 - **등록.** `OnRegister`가 `TerrainWorldSubsystem`의 패치 목록에 자기를 넣고 `OnUnregister`가 뺀다. 목록이 바뀌거나, 위치가 바뀌거나(`OnTransformUpdated`), 설정 함수나 편집이 값을 바꾸면 목록의 번호 `PatchSerial()`이 오른다. 임시 Actor(`SpawnParams::transient` — 끌어 놓기 미리 보기)의 패치는 넣지 않는다.
 - **유효한 패치**: 켜져 있고, `terrain`이 등록된 지형이고, `editLayer`가 그 지형의 `TerrainPatchLayer`다. layer의 보임은 보지 않는다. 아니면 지형을 바꾸지 않는다. 15.8절의 검사가 까닭을 알린다.
 
@@ -144,23 +144,24 @@ Result<bool> FillWeights(uint32 patch, const AssetId& paintLayer, float layerAlp
 
 ### 15.7 다시 병합하기(TND37)
 
-component마다 **적용한 패치 행**을 저장한다. 행의 차례는 섞은 차례다.
+component마다 **적용한 패치 행**을 저장한다(`TerrainMergedData::patches`). 행은 (`key`, `level`, `levelInstance`) 순서로 두고, 섞는 순서는 `state`에 든 우선순위와 layer가 나타낸다.
 
 | `TerrainAppliedPatch` | 뜻 |
 | --- | --- |
 | `key`, `layer` | 패치 키와 edit layer GUID |
-| `level`, `levelInstance` | 패치가 든 레벨 에셋과 레벨 인스턴스 GUID(단독이면 0) |
+| `level`, `levelInstance` | 패치가 든 레벨 에셋과 레벨 인스턴스 GUID. component와 같은 레벨이면 둘 다 0이다 |
 | `heightState`, `weightState` | 그 종류에 넣은 값의 `ContentHash`. 0이면 그 종류를 바꾸지 않는다 |
 | `missing` | 아래 "로드되지 않은 레벨"의 행이다 |
 
-- **`state`의 입력**은 `FillHeights`, `FillWeights`가 읽는 굳힌 값 전부다: 지형 기준의 변환과 크기, 섞기, 감쇠, 부호화, 푼 칠 layer의 `AssetId`(없으면 0), 텍스처의 저장된 소스 해시, 계산 식의 버전 `TerrainPatchSet::Version`. 지형을 옮기거나 칠 layer의 정보 에셋을 바꾸면 값이 달라진다. 텍스처는 풀지 않고 해시만 읽으므로 레벨을 열 때 텍스처를 풀지 않는다.
+- **같은 레벨을 비우는 까닭.** 새 레벨은 처음 저장할 때, 있던 레벨은 다른 이름으로 저장할 때 에셋 id가 바뀐다. 레벨을 인스턴스로 넣어도 바뀐다. id를 적으면 그때마다 값이 같은데도 다시 병합하고 패키지가 바뀐 것이 된다.
+- **`state`의 입력**은 우선순위, layer의 GUID와 `FillHeights`, `FillWeights`가 읽는 굳힌 값 전부다: 지형 기준의 변환과 크기, 섞기, 감쇠, 부호화, 푼 칠 layer의 `AssetId`(없으면 0), 텍스처의 저장된 소스 해시, 계산 식의 버전 `TerrainPatchSet::Version`. 지형을 옮기거나 칠 layer의 정보 에셋을 바꾸면 값이 달라진다. 텍스처는 풀지 않고 해시만 읽으므로 레벨을 열 때 텍스처를 풀지 않는다.
 - **쓰기.** 병합이 component 하나의 높이나 weight를 실제로 쓴 뒤 그 종류의 `state`만 바꾼다. 높이만 병합했으면 weight의 `state`는 옛 값이라 weight가 낡은 것으로 남는다. 두 `state`가 모두 0이고 `missing`이 아닌 행은 지운다.
 - **보임과 alpha**는 행에 넣지 않는다. 숨긴 layer의 패치도 행은 있다. 보임, alpha, layer 순서를 바꾸면 지금처럼 그 조작이 병합을 예약한다. 패치 layer를 지우면 그 GUID의 행이 있는 component만 예약한다.
 - **판정.** `TerrainEditorPatchWatch::Check()`가 지금의 `TerrainPatchSet`에서 component마다 있어야 할 행을 만들고 저장된 행과 견준다. 다르면 다른 종류의 병합을 그 component에 예약한다. 에셋의 해시를 얻지 못한 패치는 저장된 행 그대로로 보고 한 번 알린다.
 - 옮기기, 값 바꾸기, 끄기, 지우기, undo, 지형 옮기기, 텍스처 다시 가져오기, 레벨 다시 열기가 모두 이 판정 하나로 처리된다. UE는 바뀔 때마다 지형 전체를 다시 병합한다.
 - **비용.** `PatchSerial()`, 지형 색인의 번호, 지형의 위치, 텍스처 값의 번호가 앞과 같으면 바로 돌아온다. 다르면 바뀐 지형의 행만 견준다.
 - **끄는 동안**(gizmo): 놓을 때 한 번 병합한다. `updateEditLayersDuringInteractiveChanges`가 켜졌으면 끄는 동안에도 한다. 5.4절의 다른 값과 같은 규칙이고, UE는 프레임마다 한다.
-- **로드되지 않은 레벨의 패치.** 행의 레벨(인스턴스)이 World에 없으면 그 행의 빠짐은 차이로 보지 않는다. 다른 까닭으로 그 component를 병합하면 패치 없이 병합되고, 행은 `missing`으로 남고, 레벨 이름을 든 Warning을 한 번 남긴다. 레벨이 다시 올라오면 다시 병합한다(패치가 없어졌으면 행을 지운다). `missing` 행이 있는 component의 쿠킹은 레벨 이름을 들고 거절한다: 도로가 사라진 땅을 조용히 내보내지 않는다. UE는 지형 proxy를 로드할 때 겹친 패치 Actor를 함께 로드한다(`AffectsLandscapeActorDescProperty`).
+- **로드되지 않은 레벨의 패치.** 행의 레벨(인스턴스)이 World에 없으면 그 행의 빠짐은 차이로 보지 않는다. 다른 까닭으로 그 component를 병합하면 패치 없이 병합되고, 행은 `missing`으로 남고, 레벨 이름을 든 Warning을 한 번 남긴다. 레벨이 다시 올라오면 다시 병합한다(패치가 없어졌으면 행을 지운다). 행의 layer가 지형에 없으면 레벨과 관계없이 없어진 패치다. Warning은 부르는 쪽이 `TerrainWorldMergeOptions::missingPatchLevels`로 받아 레벨 경로로 남기고, 받지 않으면 병합이 id로 남긴다. `missing` 행이 있는 component의 쿠킹은 레벨 이름을 들고 거절한다: 도로가 사라진 땅을 조용히 내보내지 않는다. UE는 지형 proxy를 로드할 때 겹친 패치 Actor를 함께 로드한다(`AffectsLandscapeActorDescProperty`).
 - **지형이 내려간 채 옮긴 패치.** 저장된 땅은 그 지형을 다시 열 때까지 옛 모양이고, 그 상태의 쿠킹은 옛 땅을 내보낸다. UE와 같다.
 - **시점.** 병합 처리기가 5.4절의 모든 처리 지점(도구 적용, Transaction을 닫기 전, undo 뒤, 저장 전, 프레임)에서 병합보다 먼저 부른다. 예약이 없어 일찍 나가는 검사보다도 앞이다. 저장 전에는 앞서 실패한 것도 다시 한다. 닫을 때의 차례는 처음 붙이기, component와 그룹과 spline의 감시, 패치 판정, 병합이다.
 - **텍스처를 읽지 못함.** 그 지형의 병합은 실패하고 예약이 남는다. 저장하면 남은 병합이 적히고(5.4절) 쿠킹이 거절한다. 같은 실패는 한 번만 알린다.

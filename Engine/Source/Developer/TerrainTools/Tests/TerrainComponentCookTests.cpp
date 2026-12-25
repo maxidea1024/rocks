@@ -217,6 +217,27 @@ TEST(TerrainTools_CookedComponentRefusals) {
         CHECK(scene.Cook(input, out) && !out.IsEmpty());
     }
 
+    // 로드하지 않은 레벨의 패치가 빠진 채 병합한 component다. 적용된 패치는 막지 않는다.
+    for (const bool isMissing : {true, false}) {
+        CHECK(scene.data.GetWorld().With<TerrainComponent>(
+            scene.data.components[1], [&](TerrainComponent& component) noexcept {
+                TerrainAppliedPatch patch;
+                patch.key = Guid{61, 1};
+                patch.layer = Guid{61, 2};
+                patch.level = AssetId{Guid{61, 3}};
+                patch.heightState.bytes[0] = 1;
+                patch.missing = isMissing;
+                REQUIRE(component.EditData() != nullptr);
+                component.EditData()->merged.patches.Clear();
+                REQUIRE(component.EditData()->merged.patches.TryPushBack(patch));
+            }));
+        input = scene.Input(1);
+        const ErrorCode expected = isMissing ? ErrorCode::NotReady : ErrorCode::None;
+        auto cooked = scene.Cook(input, out);
+        CHECK((cooked ? ErrorCode::None : cooked.Error()) == expected);
+        CHECK(cookServer(input) == expected);
+    }
+
     REQUIRE(scene.data.Subsystem().RequestFullMerge(DataGuid, TerrainMergeKind::Heightmap));
     input = scene.Input(1);
     CHECK(scene.Cook(input, out).Error() == ErrorCode::NotReady);

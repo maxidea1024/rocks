@@ -583,9 +583,10 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
 
     TerrainWorldEdit& edit = opened.Value();
     auto patches = edit.PatchesBelow(edit.LayerCount());
-    if (!patches) {
+    auto appliedPatches = edit.AppliedPatches();
+    if (!patches || !appliedPatches) {
         TerrainWorldRestoreBatch(*subsystem, terrainGuid, batch);
-        return ProcessResult::Failure(patches.Error());
+        return ProcessResult::Failure(!patches ? patches.Error() : appliedPatches.Error());
     }
 
     TerrainWorldMergeState state{
@@ -597,12 +598,14 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
         .texels = texels.Value(),
         .group = group.Value(),
         .patches = patches.Value(),
+        .appliedPatches = appliedPatches.Value(),
         .entries = Array<TerrainWorldMergeEntry>(TerrainAllocator()),
         .indices = HashMap<ObjectHandle, usize>(TerrainAllocator()),
         .firstError = ErrorCode::None,
         .outcome = TerrainMergeOutcome{},
         .deferFieldWrites = options.deferFieldWrites,
         .groupTerrains = options.groupTerrains,
+        .missingPatchLevels = options.missingPatchLevels,
     };
     TerrainWorldMergeEntry initial;
     initial.requested = batch.full;
@@ -656,6 +659,7 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
     TerrainWorldMergeWeights(state, paintLayers);
     TerrainWorldMergeAllocations(state, paintLayers);
     TerrainWorldMergeCollision(state, collision);
+    TerrainWorldMergeStorePatches(state);
 
     for (usize index = 0; index < state.entries.Size(); ++index) {
         TerrainWorldMergeEntry& entry = state.entries[index];

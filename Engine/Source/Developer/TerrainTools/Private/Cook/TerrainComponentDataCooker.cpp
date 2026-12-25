@@ -163,6 +163,21 @@ Result<void> CookedComponentRow(CookContext& context, const LevelComponentCookIn
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 로드하지 않은 레벨의 패치가 빠진 땅은 내보내지 않는다(15.7절).
+    for (const TerrainAppliedPatch& patch : edit.Value().merged.patches) {
+        if (patch.missing) {
+            auto level = input.index->FindById(patch.level);
+            Log::Error(LogTerrainTools,
+                       "Terrain component at section ({X}, {Y}) was updated while level {Level} "
+                       "'{Path}' was not loaded, so the terrain patches of that level are missing "
+                       "and the component cannot be cooked; load that level together with the "
+                       "terrain, wait for the terrain update and save the terrain again",
+                       component.sectionBase.x, component.sectionBase.y, patch.level,
+                       level ? level.Value()->path.View() : StringView());
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+    }
+
     if (context.profile != nullptr && context.profile->graphicsBackends.IsEmpty()) {
         return Result<void>::Success();
     }

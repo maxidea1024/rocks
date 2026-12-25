@@ -632,8 +632,12 @@ Result<void> DeleteTerrainEditLayer(World& world, ObjectHandle terrain, const Gu
         return destroyed;
     }
 
-    return TerrainLayerOpsRequestMerge(world, stack, operation,
-                                       TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap);
+    // 데이터를 저장하지 않는 layer는 적용된 곳만 다시 병합한다.
+    return facts.Value().storesData
+               ? TerrainLayerOpsRequestMerge(world, stack, operation,
+                                             TerrainMergeKind::Heightmap |
+                                                 TerrainMergeKind::Weightmap)
+               : TerrainLayerOpsRequestPatchMerge(world, stack, operation, layer);
 }
 
 } // namespace rocks

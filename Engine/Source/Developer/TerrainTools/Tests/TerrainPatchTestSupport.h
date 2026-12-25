@@ -1,0 +1,151 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+#include <Core/Math/Transform.h>
+#include <Terrain/EditLayers/TerrainPatchLayer.generated.h>
+#include <Terrain/Patches/TerrainCircleHeightPatch.generated.h>
+#include <TerrainTools/Patch/TerrainPatchSet.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+
+#include "TerrainEditLayerOpsTestSupport.h"
+
+// 패치 layer와 원 패치를 놓은 시험 지형이다(Docs/Design/Terrain 15장). 지형은 두 칸이다: 주인의
+// component와 region의 component.
+namespace rocks::test::terrain_edit_layer_ops {
+
+inline constexpr uint16 PatchLow = 33000;
+inline constexpr uint16 PatchHigh = 36000;
+// 두 칸(주인, region)의 정점 전체다.
+inline constexpr int32 PatchWidth = OpsQuads * 2 + 1;
+inline constexpr TerrainVertexRect PatchBoth{IntVec2{0, 0}, IntVec2{OpsQuads * 2, OpsQuads}};
+inline constexpr usize PatchBothCount = static_cast<usize>(PatchWidth) * OpsSide;
+
+// 놓을 원 패치다. 자리와 길이는 지형 정점 공간의 값이다.
+struct PatchPlan {
+    Vec2d center{20.0, 20.0};
+    uint16 height = PatchHigh;
+    double radius = 6.0;
+    double falloff = 5.0;
+    double priority = TerrainPatchComponent::DefaultPriority;
+    bool exclusive = true;
+    bool visibility = false;
+    bool transient = false;
+};
+
+struct PatchScene {
+    explicit PatchScene(bool painted = false) noexcept : scene(OpsLayerCount, painted, true) {
+        if (!scene.ready) {
+            return;
+        }
+
+        layer = CreateLayer();
+        auto placed = scene.Subsystem().TerrainToWorld(OpsTerrainGuid());
+        ready = layer != Guid{} && placed.HasValue();
+        if (ready) {
+            frame = *placed;
+        }
+    }
+
+    Guid CreateLayer() noexcept {
+        TerrainDiscardChangeSink sink;
+        TerrainSettings settings(TerrainAllocator());
+        auto made = CreateTerrainEditLayer(
+            GetWorld(), scene.owner, ObjectTypeIdOf<TerrainPatchLayer>(), Name{}, settings, sink);
+        CHECK(made);
+        return made ? made.Value() : Guid{};
+    }
+
+    World& GetWorld() noexcept {
+        return scene.GetWorld();
+    }
+
+    // 원 패치를 놓고 이 지형의 패치 layer에 붙인다. 실패하면 null handle과 시험 실패다.
+    ObjectHandle Add(const PatchPlan& plan) noexcept {
+        World& world = GetWorld();
+        SpawnParams params;
+        params.transient = plan.transient;
+        auto actor = world.SpawnActor<Actor>(params);
+        CHECK(actor);
+        if (!actor) {
+            return {};
+        }
+
+        auto added = world.AddComponent<TerrainCircleHeightPatch>(actor.Value());
+        CHECK(added);
+        if (!added) {
+            return {};
+        }
+
+        auto owner = world.MakeEntityRef(TerrainAllocator(), scene.owner);
+        CHECK(owner);
+        if (!owner) {
+            return {};
+        }
+
+        const Vec3d location = frame.TransformPoint(
+            Vec3d(plan.center.x, plan.center.y, TerrainHeightCodec::ToLocalHeight(plan.height)));
+        CHECK(world.With<TerrainCircleHeightPatch>(
+            added.Value(), [&](TerrainCircleHeightPatch& patch) noexcept {
+                CHECK(patch.SetRelativeLocation(location));
+                CHECK(patch.SetRadius(static_cast<float>(plan.radius * frame.scale.x)));
+                CHECK(patch.SetFalloff(static_cast<float>(plan.falloff * frame.scale.x)));
+                CHECK(patch.SetPriority(plan.priority));
+                CHECK(patch.SetRadiusExclusive(plan.exclusive));
+                CHECK(patch.SetEditsVisibility(plan.visibility));
+                CHECK(patch.SetTerrain(owner.Value()));
+                CHECK(patch.SetEditLayer(layer));
+            }));
+        return added.Value();
+    }
+
+    template <class Change>
+    void ChangePatchLayer(Change&& change) noexcept {
+        CHECK(GetWorld().With<TerrainEditLayer>(OpsFindLayer(GetWorld(), scene.owner, layer),
+                                                change));
+    }
+
+    // 지형 전체를 kinds만 병합한다.
+    void Process(TerrainMergeKind kinds, const TerrainWorldMergeOptions& options = {}) noexcept {
+        World& world = GetWorld();
+        OpsPaintTable paintLayers;
+        REQUIRE(scene.Subsystem().RequestFullMerge(OpsTerrainGuid(), kinds));
+        REQUIRE(TerrainWorldMerge::Process(world, OpsTerrainGuid(), paintLayers,
+                                           TerrainTestCollision(), world.Access(), options));
+    }
+
+    // 지형 전체를 병합하고 두 칸의 높이와 구멍 weight를 읽는다.
+    void Merge(Array<uint16>& heights, Array<uint8>& holes) noexcept {
+        World& world = GetWorld();
+        Process(TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap);
+        REQUIRE(heights.TryResize(PatchBothCount) && holes.TryResize(PatchBothCount));
+        TerrainDiscardChangeSink sink;
+        auto edit = TerrainWorldEdit::Open(world, OpsTerrainGuid(), sink);
+        REQUIRE(edit);
+        REQUIRE(edit.Value().Data().ReadMergedHeights(PatchBoth, heights.View()));
+        REQUIRE(edit.Value().Data().ReadMergedWeights(EngineTerrainHoleLayerId, PatchBoth,
+                                                      holes.View()));
+    }
+
+    usize Collected() noexcept {
+        const TerrainInfo* const info = scene.Subsystem().FindInfo(OpsTerrainGuid());
+        if (info == nullptr) {
+            CHECK(info != nullptr);
+            return 0;
+        }
+
+        auto patches = TerrainPatchSet::Collect(GetWorld(), *info);
+        CHECK(patches);
+        return patches ? patches.Value().PatchCount() : 0;
+    }
+
+    OpsScene scene;
+    Guid layer;
+    Transform frame;
+    bool ready = false;
+};
+
+} // namespace rocks::test::terrain_edit_layer_ops
+#endif // ROCKS_WITH_EDITOR_DATA

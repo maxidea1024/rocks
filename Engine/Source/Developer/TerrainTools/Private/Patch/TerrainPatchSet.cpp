@@ -5,10 +5,13 @@
 
 #include "../TerrainToolsLog.h"
 #include "../World/TerrainWorldNames.h"
+#include "TerrainPatchStateKey.h"
 
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector2.h>
@@ -36,9 +39,35 @@ constexpr double PatchVertexLimit = 1073741824.0;
 constexpr uint8 PatchFullWeight = 255;
 constexpr AssetId PatchHoleLayers[] = {EngineTerrainHoleLayerId};
 
+// 키는 레벨 안의 값이므로 같은 레벨을 둘 넣었을 때는 레벨 인스턴스가 가른다.
 bool PatchLess(const TerrainPatch& left, const TerrainPatch& right) noexcept {
-    return left.priority != right.priority ? left.priority < right.priority
-                                           : GuidLess(left.key, right.key);
+    if (left.priority != right.priority) {
+        return left.priority < right.priority;
+    }
+
+    return left.key != right.key ? GuidLess(left.key, right.key)
+                                 : GuidLess(left.levelInstance, right.levelInstance);
+}
+
+// 병합에 넣는 값의 해시다. 순서를 정하는 우선순위와 붙은 layer도 든다. 굳힌 double의 끝자리는
+// 결과에 영향이 없으므로 float으로 줄여 넣는다.
+ContentHash PatchCircleState(const TerrainPatch& patch, TerrainMergeKind kind) noexcept {
+    TerrainPatchStateKey key(TerrainPatchSet::Version, kind);
+    key.Add(patch.layer);
+    key.Add(patch.priority);
+    key.Add(static_cast<float>(patch.circle.center.x));
+    key.Add(static_cast<float>(patch.circle.center.y));
+    key.Add(static_cast<float>(patch.circle.radius));
+    if (kind == TerrainMergeKind::Heightmap) {
+        key.Add(static_cast<float>(patch.circle.falloff));
+        key.Add(patch.height);
+    } else {
+        for (const AssetId& layer : PatchHoleLayers) {
+            key.Add(layer.value);
+        }
+    }
+
+    return key.Finish();
 }
 
 int32 PatchVertex(double value) noexcept {
@@ -142,15 +171,27 @@ Result<bool> PatchRead(World& world, const TerrainInfo& info, const Transform& f
     out.key = key.Value();
     out.layer = patch.EditLayer();
     out.component = patch.Handle();
+    out.levelObject = level.Value();
     out.priority = patch.Priority();
     if (!math::IsFinite(out.priority)) {
         return ReadResult::Failure(ErrorCode::InvalidArgument);
     }
 
+    auto asset = world.GetLevelAsset(level.Value());
+    auto instance = world.GetLevelInstanceGuid(level.Value());
+    if (!asset || !instance) {
+        return ReadResult::Failure(!asset ? asset.Error() : instance.Error());
+    }
+
+    out.level = asset.Value();
+    out.levelInstance = instance.Value();
     if (auto read = PatchReadCircle(*circle, frame, out); !read) {
         return ReadResult::Failure(read.Error());
     }
 
+    const TerrainMergeKind kind =
+        out.editVisibility ? TerrainMergeKind::Weightmap : TerrainMergeKind::Heightmap;
+    (out.editVisibility ? out.weightState : out.heightState) = PatchCircleState(out, kind);
     return ReadResult::Success(true);
 }
 
@@ -168,22 +209,21 @@ Result<TerrainPatchSet> TerrainPatchSet::Collect(World& world, const TerrainInfo
     }
 
     TerrainPatchSet set(info.ComponentSizeQuads());
-    if (subsystem->Patches().IsEmpty()) {
+    if (auto read = set.ReadLevels(world); !read) {
+        return CollectResult::Failure(read.Error());
+    }
+
+    if (auto read = PatchReadLayers(world, info.Owner(), set.layers_); !read) {
+        return CollectResult::Failure(read.Error());
+    }
+
+    if (subsystem->Patches().IsEmpty() || set.layers_.IsEmpty()) {
         return CollectResult::Success(Move(set));
     }
 
     const Optional<Transform> frame = subsystem->TerrainToWorld(info.TerrainGuid());
     if (!frame) {
         return CollectResult::Failure(ErrorCode::NotFound);
-    }
-
-    Array<Guid> layers(TerrainAllocator());
-    if (auto read = PatchReadLayers(world, info.Owner(), layers); !read) {
-        return CollectResult::Failure(read.Error());
-    }
-
-    if (layers.IsEmpty()) {
-        return CollectResult::Success(Move(set));
     }
 
     if (frame->scale.x == 0.0 || frame->scale.y == 0.0 || frame->scale.z == 0.0) {
@@ -197,7 +237,7 @@ Result<TerrainPatchSet> TerrainPatchSet::Collect(World& world, const TerrainInfo
         TerrainPatch patch;
         auto read = world.With<TerrainPatchComponent>(
             handle, [&](TerrainPatchComponent& component) noexcept -> Result<bool> {
-                return PatchRead(world, info, *frame, layers.View(), component, patch);
+                return PatchRead(world, info, *frame, set.layers_.View(), component, patch);
             });
         if (!read) {
             Log::Error(LogTerrainTools,
@@ -223,14 +263,8 @@ Result<TerrainPatchSet> TerrainPatchSet::Collect(World& world, const TerrainInfo
 Result<void> TerrainPatchSet::Touching(const Guid& layer, IntVec2 component,
                                        Array<uint32>& out) const noexcept {
     out.Clear();
-    const int64 quads = componentSizeQuads_;
-    const int64 minX = component.x * quads;
-    const int64 minY = component.y * quads;
     for (usize index = 0; index < patches_.Size(); ++index) {
-        const TerrainPatch& patch = patches_[index];
-        if (patch.layer != layer || patch.vertices.max.x < minX ||
-            patch.vertices.min.x > minX + quads || patch.vertices.max.y < minY ||
-            patch.vertices.min.y > minY + quads) {
+        if (patches_[index].layer != layer || !Touches(patches_[index], component)) {
             continue;
         }
 
@@ -292,6 +326,33 @@ Result<bool> TerrainPatchSet::FillWeights(uint32 patch, const AssetId& paintLaye
     }
 
     return Result<bool>::Success(true);
+}
+
+bool TerrainPatchSet::Touches(const TerrainPatch& patch, IntVec2 component) const noexcept {
+    const int64 quads = componentSizeQuads_;
+    const int64 minX = component.x * quads;
+    const int64 minY = component.y * quads;
+    return patch.vertices.max.x >= minX && patch.vertices.min.x <= minX + quads &&
+           patch.vertices.max.y >= minY && patch.vertices.min.y <= minY + quads;
+}
+
+Result<void> TerrainPatchSet::ReadLevels(World& world) noexcept {
+    ErrorCode failure = ErrorCode::None;
+    world.ForEachLevel([&](ObjectHandle level) noexcept {
+        auto pending = world.IsLevelPendingDestroy(level);
+        if (failure != ErrorCode::None || (pending && pending.Value())) {
+            return;
+        }
+
+        auto asset = world.GetLevelAsset(level);
+        auto instance = world.GetLevelInstanceGuid(level);
+        if (!asset || !instance) {
+            failure = !asset ? asset.Error() : instance.Error();
+        } else if (auto added = levels_.TryPushBack({asset.Value(), instance.Value()}); !added) {
+            failure = added.Error();
+        }
+    });
+    return failure == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(failure);
 }
 
 bool TerrainPatchSet::IsVertexCount(usize count) const noexcept {

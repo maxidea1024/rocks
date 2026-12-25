@@ -9,6 +9,7 @@
 #include <Terrain/Patches/TerrainPatchComponent.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
+#include <World/Actor.generated.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -73,7 +74,14 @@ Result<Guid> TerrainPatchComponent::PatchKey() const noexcept {
         return Result<Guid>::Failure(read.Error());
     }
 
-    const GuidByteArray actor = GuidBytes(world.GetEntityId(GetOwner()));
+    Guid entity;
+    if (auto read = world.With<Actor>(
+            GetOwner(), [&](Actor& actor) noexcept { entity = actor.GetEntityGuid(); });
+        !read) {
+        return Result<Guid>::Failure(read.Error());
+    }
+
+    const GuidByteArray actor = GuidBytes(entity);
     const StringView text = name.View();
     const Span<const uint8> parts[] = {
         actor.View(),
