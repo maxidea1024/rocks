@@ -13,6 +13,7 @@
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialInstanceParameterList.h>
+#include <MaterialCook/MaterialParameterDefaultGroup.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
 #include <NodeGraph/GraphNameOrder.h>
 #include <NodeGraph/NodePropertyReader.h>
@@ -255,6 +256,10 @@ bool InstanceParameterBefore(const MaterialInstanceParameter& left,
                              const MaterialInstanceParameter& right) noexcept {
     if (left.group.IsEmpty() != right.group.IsEmpty()) {
         return right.group.IsEmpty();
+    }
+
+    if (left.group.IsEmpty() && DefaultGroupOf(left.type) != DefaultGroupOf(right.type)) {
+        return DefaultGroupOf(left.type) < DefaultGroupOf(right.type);
     }
 
     if (const int group = nodegraph::CompareNameText(left.group.View(), right.group.View());

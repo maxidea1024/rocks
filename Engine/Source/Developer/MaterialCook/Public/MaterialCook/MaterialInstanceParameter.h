@@ -33,7 +33,7 @@ struct MaterialInstanceParameter {
     Name nodeType;
     Array<uint8> properties;
     String name;
-    // 이름 없는 묶음과 "Global"은 비어 있다.
+    // 이름 없는 묶음과 "Global"은 비어 있다. 이때 묶음은 DefaultGroupOf(type)이다.
     String group;
     int32 sortPriority = 0;
     // 파라미터가 든 함수까지 부른 함수의 이름이다(바깥 → 안). 루트 그래프의 파라미터는 빈다.

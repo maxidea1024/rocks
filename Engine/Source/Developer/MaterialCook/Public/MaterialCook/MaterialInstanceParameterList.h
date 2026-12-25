@@ -14,15 +14,16 @@ class MaterialCookCatalog;
 class MaterialInstance;
 
 // asset(MaterialInstance 또는 Material)이 가진 파라미터를 보일 순서로 out에 담는다(out을 비우고
-// 채운다). 묶음 이름 순이고 이름 없는 묶음이 맨 뒤다. 묶음 안은 sortPriority, 이름 순이다.
-// 대소문자를 가리지 않는다. 함수 안의 파라미터는 호출마다 하나다. static 파라미터는 호출 위치를
-// 가리지 않으므로 함수마다 하나다. custom primitive data를 쓰는 파라미터는 값이 primitive에서
-// 오므로 뺀다. 그래프에 오류가 있어도 목록이 나온다.
+// 채운다). 묶음 이름 순이고 이름 없는 것은 맨 뒤에 종류로 나눈 묶음(DefaultGroupOf)이다. 묶음
+// 안은 sortPriority, 이름 순이다. 대소문자를 가리지 않는다. 함수 안의 파라미터는 호출마다 하나다.
+// static 파라미터는 호출 위치를 가리지 않으므로 함수마다 하나다. custom primitive data를 쓰는
+// 파라미터는 값이 primitive에서 오므로 뺀다. 그래프에 오류가 있어도 목록이 나온다.
 //
 // 사용 예:
 //   Array<MaterialInstanceParameter> parameters(allocator);
-//   auto listed = ListMaterialInstanceParameters(gather, catalog, attributes, instance,
-//   parameters); for (const MaterialInstanceParameter& parameter : parameters) { ... }
+//   auto listed =
+//       ListMaterialInstanceParameters(gather, catalog, attributes, instance, parameters);
+//   for (const MaterialInstanceParameter& parameter : parameters) { ... }
 //
 // 수명: 부르는 동안만 에셋을 빌린다. 스레드: Registry 소유 스레드 전용이다. 오류: 부모가 없으면
 // NotFound, 사슬이 돌거나 너무 길면 CorruptData, Material·MaterialInstance가 아니면 TypeMismatch,

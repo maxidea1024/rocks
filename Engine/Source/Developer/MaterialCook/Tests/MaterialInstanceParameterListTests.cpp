@@ -1,6 +1,7 @@
 #include "MaterialCookProcessorTestSupport.h"
 
 #include <MaterialCook/MaterialInstanceParameterList.h>
+#include <MaterialCook/MaterialParameterDefaultGroup.h>
 #include <MaterialSchema/ScalarParameterOverride.h>
 
 // 인스턴스 편집기의 파라미터 목록과 값 시험이다(Docs/Design/MaterialEditor 15.4절): 묶음과 순서,
@@ -173,6 +174,28 @@ TEST(MaterialInstanceParameterList_ParentValue) {
                 return read && read.Value() == expected[index];
             }));
     }
+}
+
+// 이름 없는 파라미터는 종류로 나눈다. 이름이 앞서는 텍스처도 스칼라 뒤다.
+TEST(MaterialInstanceParameterList_UnnamedGroups) {
+    ListScene list;
+    REQUIRE(list.ready);
+    ObjectRegistry& registry = *list.scene.env.source;
+    REQUIRE(asset_test::WithBorrow<Material>(
+        registry, list.scene.material, [&](Material& value) noexcept {
+            material::TextureSampleParameter2DProperties sample(registry.ObjectAllocator());
+            sample.parameterName = registry.Names()->TryIntern("Albedo").Value();
+            sample.parameterId = ListTextureParameter;
+            sample.texture.assetId = asset_test::FixedId(BrickIdValue);
+            return list.scene.AddNode(value.graph, Guid{ListNodeBase.high, 1},
+                                      "Material.TextureSampleParameter2D", &sample);
+        }));
+    Array<MaterialInstanceParameter> found(list.scene.env.allocator);
+    REQUIRE(list.List(list.scene.material, found));
+    REQUIRE(found.Size() == 2);
+    CHECK(found[0].name.View() == "Gloss");
+    CHECK(found[1].name.View() == "Albedo");
+    CHECK(DefaultGroupOf(found[1].type) == MaterialParameterDefaultGroup::Texture);
 }
 
 // 텍스처를 None으로 덮은 인스턴스는 덮은 것으로 보이되 값은 부모의 것이다.

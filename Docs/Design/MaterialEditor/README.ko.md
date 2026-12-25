@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-26, 개정 75. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-26, 개정 79. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -129,3 +129,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 76 | 2026-12-26 | 14.6절: ME8d — Platform Stats 탭의 표(MED93), 대표 셰이더(MED98), 고르기와 저장(MED99), 다시 하는 때(MED100) |
 | 77 | 2026-12-26 | 14.6a절: ME8e — HLSL Code 탭의 형식과 품질 콤보(MED96). ME8d 리뷰 반영: 막대의 자리, 번역 중의 편집, 셰이더 스레드에 넘기는 것의 수명 |
 | 78 | 2026-12-26 | 15장 추가: ME9를 일곱으로 나눔(ME9a–ME9g), MED101–MED117. ME8e 리뷰 반영(14장 개정 6) |
+| 79 | 2026-12-26 | 15장 개정 2: 설계 리뷰 반영(MED118, ME9d를 둘로 나눔), ME9a 파라미터 목록 구현 |
