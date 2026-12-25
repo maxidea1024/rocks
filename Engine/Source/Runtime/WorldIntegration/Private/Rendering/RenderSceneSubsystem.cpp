@@ -740,6 +740,11 @@ RenderSceneSubsystem::FindLighting(const Primitive& primitive) const noexcept {
         primitive.component, [&movable](MeshComponent& component) noexcept {
             movable = component.Mobility() == ComponentMobility::Movable;
         });
+    // 움직이는 물체는 변환이 바뀔 때마다 여기로 온다. 물을 것이 없으면 메시도 찾지 않는다.
+    if (movable && unbuiltLightmapQuery_.find == nullptr) {
+        return RenderSceneInstanceLighting{};
+    }
+
     MeshRenderInfo info;
     if (!connection_->FindMesh(primitive.mesh, info) || info.desc == nullptr) {
         return RenderSceneInstanceLighting{};

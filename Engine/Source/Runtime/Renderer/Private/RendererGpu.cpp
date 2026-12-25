@@ -1861,8 +1861,11 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
             OpenPass(shaders, slots, HitProxyVertexType, EditorSelectionPixelType,
                      editorInputs[input], editorSelectionShaders_[input], editorInputs[input])
                 .IsOk();
-        // Lightmap Density(Ignis 14.19.3절)는 개발 전용이라 Shipping 집합에는 없다.
+        // Lightmap Density(Ignis 14.19.3절)는 개발 전용이라 Shipping과 개발 셰이더를 뺀 집합에는
+        // 없다. 없는 것이 정상이므로 여기서는 알리지 않고, 보기를 청할 때 Error를 한 번 낸다.
         lightmapDensityOpen_[input] =
+            shaders.FindEntry(LightmapDensityVertexType.hash, editorInputs[input]).IsOk() &&
+            shaders.FindEntry(LightmapDensityPixelType.hash, editorInputs[input]).IsOk() &&
             OpenPass(shaders, slots, LightmapDensityVertexType, LightmapDensityPixelType,
                      editorInputs[input], lightmapDensityShaders_[input], editorInputs[input])
                 .IsOk();

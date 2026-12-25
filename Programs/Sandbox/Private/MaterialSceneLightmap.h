@@ -58,9 +58,10 @@ enum class LightmapSceneFrame : rocks::uint8 {
     // 벽의 머티리얼이 라이트맵 UV를 발광으로 낸다. 왼쪽 벽만 라이트맵이 있다.
     LightmapUvs,
     // 편집 보기 모드 Lightmap Density다. 왼쪽 벽은 atlas, 오른쪽 벽은 굽지 않은 해상도로 밀도를
-    // 재고, 선반은 라이트맵을 받지 않는다.
+    // 재고, 선반은 라이트맵을 받지 않는다. 오른쪽 벽은 비스듬하다.
     LightmapDensity,
-    // 같은 벽을 WPO 머티리얼로 그리고 선반을 고른다.
+    // 왼쪽 벽은 WPO, 오른쪽 벽은 마스크 머티리얼(최대를 넘는 밀도)로 그리고 선반을 고른다. 다층
+    // 콘텐츠에는 마스크 머티리얼이 없어 두 벽이 모두 WPO다.
     LightmapDensityMaterial,
     Count
 };
@@ -100,7 +101,12 @@ bool IsLightmapDensityFrame(LightmapSceneFrame frame) noexcept;
 // 두 벽의 밀도가 이상값의 양쪽에 놓이는 기준값이다.
 rocks::render::LightmapDensitySettings LightmapSceneDensitySettings() noexcept;
 // 라이트맵이 없는 오른쪽 벽의 해상도다.
-rocks::render::RenderUnbuiltLightmapDesc LightmapSceneUnbuiltLightmap() noexcept;
+rocks::render::RenderUnbuiltLightmapDesc
+LightmapSceneUnbuiltLightmap(LightmapSceneFrame frame) noexcept;
+// 밀도 프레임의 왼쪽 벽이 쓰는 atlas 자리다. 가로와 세로의 texel 수가 다르다.
+rocks::Vec4 LightmapSceneDensityScaleBias() noexcept;
+// 비스듬히 보이게 돌린 오른쪽 벽이다.
+rocks::Mat4d LightmapSceneTurnedWall() noexcept;
 
 // frames는 프레임마다의 장면 색(RGBA16F, SpecifiedCaptureSceneSize)이다. readsMasks는 그 view가
 // 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows). 읽지 못하는 형식에서는 태양이 동적

@@ -239,11 +239,11 @@ inline constexpr EditorViewportGizmoSpaceCommand EditorViewportGizmoSpaceCommand
      EditorViewportGizmoSpace::Parent},
 };
 
-// 명령 수다(보기 종류 일곱 + 보기 모드 여섯 + Realtime + Frame Selected + Grid + 노출 + gizmo 모드
+// 명령 수다(보기 종류 일곱 + 보기 모드 일곱 + Realtime + Frame Selected + Grid + 노출 + gizmo 모드
 // 넷 + 모드 차례 + 좌표계 차례 + 좌표계 셋 + 미리보기 바닥·배경).
 inline constexpr uint32 EditorViewportCommandCount = 29;
 
-// set에 명령 스물여덟을 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
+// set에 명령 스물아홉을 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
 // ui::CommandSet::Add의 것이다.
 //
 // 사용 예:

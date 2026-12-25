@@ -205,6 +205,16 @@ TEST(UnbuiltLighting_FindsTheLightmapResolution) {
         [](WorldSettings& settings) noexcept { settings.forceNoPrecomputedLighting = false; }));
     CHECK(resolution() == 2u);
 
+    // Movable은 받지 않지만, 표면 라이트맵을 강제하면 굽기처럼 받는다.
+    REQUIRE(scene.EditPart(CornellPart::Floor, [](StaticMeshComponent& component) noexcept {
+        component.SetMobility(ComponentMobility::Movable);
+    }));
+    CHECK(resolution() == 0u);
+    REQUIRE(scene.EditPart(CornellPart::Floor, [](StaticMeshComponent& component) noexcept {
+        component.SetLightmapType(LightmapType::ForceSurface);
+    }));
+    CHECK(resolution() == 2u);
+
     // 광원과 없는 컴포넌트는 받지 않는다.
     CHECK(FindUnbuiltLightmapResolution(scene.GetWorld(), scene.provider, ObjectHandle{}) == 0u);
 }

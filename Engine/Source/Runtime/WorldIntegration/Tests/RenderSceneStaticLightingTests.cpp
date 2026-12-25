@@ -475,14 +475,17 @@ TEST(WorldIntegration_LightmappedInstanceIsReplaced) {
 
 // 편집기가 준 질의의 답은 라이트맵이 없는 정적 메시의 인스턴스에만 실린다(Ignis 14.19.3절). 답이
 // 바뀌고 다시 물으라고 해야 인스턴스를 다시 만든다. 라이트맵 UV가 없는 메시는 묻지 않는다.
+// Movable은 굽는 쪽이 정하도록 묻고, 구운 결과가 와도 그 답을 쓴다.
 TEST(WorldIntegration_UnbuiltLightmapFollowsTheQuery) {
     struct Answers {
         uint32 resolution = 62;
         uint32 asked = 0;
     };
     constexpr uint32 LightmapChannel = 1;
-    for (const uint32 texCoordCount : {LightmapChannel + 1, LightmapChannel}) {
-        const bool hasChannel = texCoordCount > LightmapChannel;
+    for (const uint32 step : {0u, 1u, 2u}) {
+        const bool hasChannel = step != 1;
+        const bool movable = step == 2;
+        const uint32 texCoordCount = hasChannel ? LightmapChannel + 1 : LightmapChannel;
         AssetEnv env;
         REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
         LitRenderRig rig(env);
@@ -497,6 +500,13 @@ TEST(WorldIntegration_UnbuiltLightmapFollowsTheQuery) {
         rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
         const ObjectHandle level = rig.Play(source, spec, [&](ObjectHandle) noexcept {
             const ObjectHandle mesh = rig.scene.FindComponent(spec.instanceKey);
+            if (movable) {
+                (void)rig.scene.world->With<StaticMeshComponent>(
+                    mesh, [](StaticMeshComponent& component) noexcept {
+                        component.SetMobility(ComponentMobility::Movable);
+                    });
+            }
+
             return SetTestMesh(*rig.scene.world, rig.allocator, mesh, MaterialAsset);
         });
         REQUIRE(!level.IsNull());
@@ -539,6 +549,12 @@ TEST(WorldIntegration_UnbuiltLightmapFollowsTheQuery) {
             // 라이트맵을 쓰게 되면 비운다.
             MakeTexturesReady(rig.resources);
             REQUIRE(rig.Frame(frame));
+            if (movable) {
+                CHECK(frame.packets[0].changes.adds.IsEmpty());
+                REQUIRE(rig.subsystem->AttachConnection(nullptr));
+                continue;
+            }
+
             REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
             CHECK(!frame.packets[0].changes.adds[0].desc.staticLighting.atlas.IsNull());
             CHECK(frame.packets[0].changes.adds[0].desc.unbuiltLightmap.innerResolution == 0u);

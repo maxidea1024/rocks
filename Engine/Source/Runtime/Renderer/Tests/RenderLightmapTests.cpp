@@ -284,9 +284,6 @@ TEST(GpuScene_LightmapRowHoldsTheInstanceValues) {
     CHECK(SameFloat4(row[render::GpuSceneLightmapPenumbraFloat4], expected.invUniformPenumbraSize));
 }
 
-// 변환만 바뀌면 인스턴스 행만 다시 올리고, 라이트맵 행 번호는 그대로 남는다.
-// 행 머리 x는 그림자 채널 mask에 atlas 품질 bit를 더한 값이다. 셰이더가 복원 식을 이 bit로 고른다.
-// 하늘 가림 텍스처가 있으면 그 bit도 더한다.
 // 라이트맵이 없는 인스턴스는 같은 성분에 채널과 굽지 않은 해상도를 함께 싣는다(Ignis 14.19.3절).
 // 그런 인스턴스의 base pass 항목도 그 채널의 UV 쌍을 갖고, 셰이더 갈래는 바꾸지 않는다.
 TEST(GpuScene_UnbuiltLightmapSharesTheChannelValue) {
@@ -338,6 +335,8 @@ TEST(GpuScene_UnbuiltLightmapSharesTheChannelValue) {
     CHECK(basePassItems == 3);
 }
 
+// 행 머리 x는 그림자 채널 mask에 atlas 품질 bit를 더한 값이다. 셰이더가 복원 식을 이 bit로 고른다.
+// 하늘 가림 텍스처가 있으면 그 bit도 더한다.
 TEST(GpuScene_LightmapRowTellsTheAtlasQuality) {
     Bench bench;
     REQUIRE(bench.atlases.Add(Atlas(1), AtlasDesc(true)));
@@ -482,6 +481,7 @@ TEST(InstanceBatches_TranslucentAndWaterCarryTheLightmapAtlas) {
     CHECK(waterBatches[0].lightmapAtlas == Atlas(0));
 }
 
+// 변환만 바뀌면 인스턴스 행만 다시 올리고, 라이트맵 행 번호는 그대로 남는다.
 TEST(GpuScene_MovingALitInstanceKeepsItsLightmapRow) {
     Bench bench;
     const RenderInstanceAdd adds[] = {{Instance(0), bench.Desc(Atlas(0))}};

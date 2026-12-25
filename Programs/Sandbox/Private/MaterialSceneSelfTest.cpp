@@ -13232,14 +13232,19 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         uvWalls[side].desc.sectionMaterials = Span<const render::RenderMaterialId>(&uvMaterial, 1);
     }
 
-    // Lightmap Density 프레임의 물체다: 벽 둘과 선반. 둘째 벌은 WPO 머티리얼이고 선반을 고른다.
+    // Lightmap Density 프레임의 물체다: 벽 둘과 선반. 둘째 벌은 WPO와 마스크 머티리얼이고 선반을
+    // 고른다. 다층 콘텐츠에는 마스크 머티리얼이 없다.
     constexpr uint32 DensityInstanceCount = LightmapSceneSideCount + 1;
-    const render::RenderMaterialId wpoMaterial = MaterialIdOf(TestMaterial::Wpo);
+    const render::RenderMaterialId densityMaterials[LightmapSceneSideCount] = {
+        MaterialIdOf(TestMaterial::Wpo),
+        MaterialIdOf(layeredStorage ? TestMaterial::Wpo : TestMaterial::Masked)};
     render::RenderInstanceAdd densityWalls[DensityInstanceCount] = {baked[0], unbaked[1]};
     render::RenderInstanceAdd densityMaterialWalls[DensityInstanceCount];
     render::RenderInstanceId uvIds[LightmapSceneSideCount] = {uvWalls[0].id, uvWalls[1].id};
     render::RenderInstanceId densityIds[DensityInstanceCount];
-    densityWalls[1].desc.unbuiltLightmap = LightmapSceneUnbuiltLightmap();
+    densityWalls[0].desc.staticLighting.coordinateScaleBias = LightmapSceneDensityScaleBias();
+    densityWalls[1].desc.unbuiltLightmap =
+        LightmapSceneUnbuiltLightmap(LightmapSceneFrame::LightmapDensity);
 
     // 벽마다 반사 capture 하나와 그 원본 cube다(30.6.8절 RS7e3).
     render::RenderHandle cubes[LightmapSceneSideCount];
@@ -13272,12 +13277,16 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
             render::RenderInstanceId{SlotHandle{index, DensityGeneration + 1}};
         if (index < LightmapSceneSideCount) {
             densityMaterialWalls[index].desc.sectionMaterials =
-                Span<const render::RenderMaterialId>(&wpoMaterial, 1);
+                Span<const render::RenderMaterialId>(&densityMaterials[index], 1);
         } else {
             densityMaterialWalls[index].desc.flags =
                 densityMaterialWalls[index].desc.flags | render::RenderInstanceEditorSelected;
         }
     }
+
+    densityWalls[1].desc.localToWorld = LightmapSceneTurnedWall();
+    densityMaterialWalls[1].desc.unbuiltLightmap =
+        LightmapSceneUnbuiltLightmap(LightmapSceneFrame::LightmapDensityMaterial);
 
     const render::RenderInstanceId finalRemoves[] = {bakedIds[0], bakedIds[1], shelf.id};
     static_assert(LightmapSceneSideCount == 2, "finalRemoves lists every baked wall");
@@ -13383,8 +13392,11 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
                      .IsOk() &&
                  outputs.Size() == 1;
             Check(ok, "scene LM applies, uploads and adds the scene passes");
-            Check(!ok || !layeredStorage ||
-                      outputs[0].deferredStorage == render::DeferredStorage::LayeredSurface,
+            // 보기 모드 pass는 표면을 저장하지 않는다.
+            const render::DeferredStorage storage = IsLightmapDensityFrame(sceneFrame)
+                                                        ? render::DeferredStorage::None
+                                                        : render::DeferredStorage::LayeredSurface;
+            Check(!ok || !layeredStorage || outputs[0].deferredStorage == storage,
                   "scene LM draws with the requested surface storage");
             if (!IsLightmapDensityFrame(sceneFrame)) {
                 readsMasks = ok && renderer.Views()[0].readsStaticShadows;
@@ -26279,6 +26291,7 @@ constexpr bool ContentHasMaterial(SceneContent kind, uint32 index) noexcept {
         case TestMaterial::DecalNormalRoughness:
         case TestMaterial::DecalEmissive:
         case TestMaterial::LightmapUvs:
+        case TestMaterial::Wpo:
             return true;
         default:
             return IsLayeredMaterial(index);

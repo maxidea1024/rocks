@@ -3,6 +3,8 @@
 #include "MaterialSceneSpecifiedCapture.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/MatrixFactory.h>
+#include <Core/Math/Rotator.h>
 #include <Platform/PlatformMath.h>
 #include <StaticLighting/Lightmap/LightmapDecode.h>
 #include <StaticLighting/Lightmap/LightmapDecodeInput.h>
@@ -88,13 +90,30 @@ constexpr double LightmapUvTolerance = 0.006;
 // 벽 안에서 UV가 이만큼은 변해야 한다(메시 UV 단위).
 constexpr double MinimumUvRange = 0.3;
 
-// Lightmap Density다. 왼쪽 벽은 atlas에서 4×4 texel, 오른쪽 벽은 한 변 12 texel을 쓴다.
+// Lightmap Density다. 왼쪽 벽은 atlas에서 4×8 texel을 쓴다(축이 바뀌면 격자가 달라진다). 오른쪽
+// 벽은 한 변 12 texel이고, 머티리얼 프레임에서는 최대를 넘는 16 texel이다.
+constexpr Vec4 DensityScaleBias(0.25f, 1.0f, 0.625f, 0.0f);
 constexpr uint32 UnbuiltInnerResolution = 12;
+constexpr uint32 UnbuiltOverResolution = 16;
+// 엔진 셰이더 프레임의 오른쪽 벽을 돌린 각(도)이다. 가운데를 40도 남짓 비스듬히 본다.
+constexpr double DensityWallTurn = -15.0;
 constexpr float DensityIdeal = 0.02f;
 constexpr float DensityMax = 0.04f;
 // 화면 미분으로 잰 넓이의 오차가 색에 남기는 한도다.
 constexpr double DensityTolerance = 0.02;
 constexpr double DensityGridDark = 0.7;
+// 예측한 격자 밝기와의 차이다. 예측에 쓰는 UV는 half로 읽은 값이다.
+constexpr double DensityGridTolerance = 0.04;
+// 화면(90도)에서 벽까지의 거리 1에 해당하는 화소 수다.
+constexpr double PixelsPerSlope = 32.0;
+constexpr double WallDistance = 300.0;
+// 두 벽의 가운데 사이(cm)다.
+constexpr double WallSpacing = 300.0;
+// M_Wpo가 벽을 올리는 높이(cm)다.
+constexpr double WpoOffset = 20.0;
+// M_Masked의 구멍은 UV의 왼쪽 위 사분면이다. 필터가 섞이는 경계는 견주지 않는다.
+constexpr double HoleEdge = 0.5;
+constexpr double HoleMargin = 0.08;
 // 선반 가운데의 화소다(선반은 왼쪽 벽 앞에 있다).
 constexpr int32 ShelfColumn = 18;
 constexpr int32 ShelfRow = 32;
@@ -565,6 +584,13 @@ void CheckLightmapSceneUvs(const Array<Array<uint8>>& frames, DecalCheck check) 
           "scene LM material reads zero lightmap UVs without a lightmap");
 }
 
+// 화소에 곱해진 격자 밝기다.
+double DensityGridOf(const Vec3d& pixel, const Vec3& expected) noexcept {
+    const Vec3d color(static_cast<double>(expected.x), static_cast<double>(expected.y),
+                      static_cast<double>(expected.z));
+    return Dot(pixel, color) / Dot(color, color);
+}
+
 // 화소 ÷ 기대 색이 격자 밝기 하나로 맞는지 본다. 격자는 화소 안에서 평균되므로 0.7과 1 사이다.
 struct DensityMeasure {
     double error = 0.0;
@@ -574,7 +600,7 @@ struct DensityMeasure {
     void Add(const Vec3d& pixel, const Vec3& expected) noexcept {
         const Vec3d color(static_cast<double>(expected.x), static_cast<double>(expected.y),
                           static_cast<double>(expected.z));
-        const double grid = Dot(pixel, color) / Dot(color, color);
+        const double grid = DensityGridOf(pixel, expected);
         const Vec3d rest = pixel - color * grid;
         error = math::Max(
             error, math::Max(math::Abs(rest.x), math::Max(math::Abs(rest.y), math::Abs(rest.z))));
@@ -583,27 +609,85 @@ struct DensityMeasure {
     }
 };
 
-// 편집 보기 모드 Lightmap Density를 CPU 참조 색과 대조한다(Ignis 14.19.3절).
-void CheckLightmapSceneDensity(const Array<Array<uint8>>& frames, DecalCheck check) noexcept {
+// 정면으로 보는 벽의 화면 → 메시 UV 식이다. LightmapUvs 프레임의 왼쪽 벽에서 구한다.
+struct WallUvMap {
+    explicit WallUvMap(const Array<uint8>& image) noexcept {
+        const Vec2d first = Read(image, FirstColumn, FirstRow);
+        const Vec2d last = Read(image, LastColumn - 1, LastRow - 1);
+        perPixel = Vec2d((last.x - first.x) / (LastColumn - 1 - FirstColumn),
+                         (last.y - first.y) / (LastRow - 1 - FirstRow));
+        origin = Vec2d(first.x - perPixel.x * FirstColumn, first.y - perPixel.y * FirstRow);
+    }
+
+    static Vec2d Read(const Array<uint8>& image, int32 x, int32 y) noexcept {
+        const Vec3d pixel = PixelAt(image, ScenePixel(0, x, y));
+        return Vec2d((pixel.x - CoordinateScaleBias.z) / CoordinateScaleBias.x,
+                     (pixel.y - CoordinateScaleBias.w) / CoordinateScaleBias.y);
+    }
+
+    // 벽의 정면은 메시 UV의 축이 화면의 축과 나란하다. x와 y는 화소 번호다.
+    Vec2d At(double x, double y) const noexcept {
+        return Vec2d(origin.x + perPixel.x * x, origin.y + perPixel.y * y);
+    }
+
+    Vec2d perPixel;
+    Vec2d origin;
+};
+
+// LightmapDensityColor.rsh의 격자와 같은 식이다. width는 화소의 texel 폭이다.
+double ReferenceDensityGrid(const Vec2d& texel, const Vec2d& width) noexcept {
+    const auto wave = [](double at, double span) noexcept {
+        const auto ramp = [](double value) noexcept {
+            const double half = value * 0.5;
+            return math::Abs(half - math::Floor(half) - 0.5);
+        };
+        return 2.0 * (ramp(at - 0.5 * span) - ramp(at + 0.5 * span)) / span;
+    };
+    const double dark = 0.5 - 0.5 * wave(texel.x, width.x) * wave(texel.y, width.y);
+    return 1.0 + (DensityGridDark - 1.0) * dark;
+}
+
+// 편집 보기 모드 Lightmap Density를 CPU 참조 색과 대조한다(Ignis 14.19.3절). layered 장면에는
+// M_Masked가 없어 오른쪽 벽도 M_Wpo다.
+void CheckLightmapSceneDensity(const Array<Array<uint8>>& frames, bool layered,
+                               DecalCheck check) noexcept {
     constexpr double GridSlack = 0.01;
     const render::LightmapDensitySettings settings = LightmapSceneDensitySettings();
-    const Vec2d texels[LightmapSceneSideCount] = {
-        Vec2d(static_cast<double>(CoordinateScaleBias.x) * LightmapSceneAtlasSize,
-              static_cast<double>(CoordinateScaleBias.y) * (LightmapSceneAtlasSize / 2)),
-        Vec2d(UnbuiltInnerResolution, UnbuiltInnerResolution)};
+    const WallUvMap uvMap(frames[static_cast<usize>(LightmapSceneFrame::LightmapUvs)]);
     for (uint32 step = 0; step < 2; ++step) {
         const bool material = step == 1;
-        const Array<uint8>& image =
-            frames[static_cast<usize>(material ? LightmapSceneFrame::LightmapDensityMaterial
-                                               : LightmapSceneFrame::LightmapDensity)];
+        const LightmapSceneFrame frame = material ? LightmapSceneFrame::LightmapDensityMaterial
+                                                  : LightmapSceneFrame::LightmapDensity;
+        const Array<uint8>& image = frames[static_cast<usize>(frame)];
         const char* name = material ? "material" : "engine";
+        const double unbuilt = LightmapSceneUnbuiltLightmap(frame).innerResolution;
+        const Vec2d texels[LightmapSceneSideCount] = {
+            Vec2d(static_cast<double>(DensityScaleBias.x) * LightmapSceneAtlasSize,
+                  static_cast<double>(DensityScaleBias.y) * (LightmapSceneAtlasSize / 2)),
+            Vec2d(unbuilt, unbuilt)};
+        const Vec2d starts[LightmapSceneSideCount] = {
+            Vec2d(static_cast<double>(DensityScaleBias.z) * LightmapSceneAtlasSize,
+                  static_cast<double>(DensityScaleBias.w) * (LightmapSceneAtlasSize / 2)),
+            Vec2d(0.0, 0.0)};
         for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
             const Mat4d wall = SpecifiedCaptureWall(side);
             const double area = wall.m[5] * wall.m[10] * MeshSide * MeshSide;
             const double density = math::Sqrt(texels[side].x * texels[side].y / area);
             const Vec3 expected =
                 render::ReferenceLightmapDensityColor(static_cast<float>(density), settings);
+            const bool masked = material && side == 1 && !layered;
+            // 돌린 벽은 격자가 원근으로 휘어 색만 본다.
+            const bool turned = !material && side == 1;
+            // 벽을 올리면 같은 화소가 그만큼 아래의 UV를 본다.
+            const double rise =
+                material && !masked ? WpoOffset / WallDistance * PixelsPerSlope : 0.0;
+            const double column = side == 0 ? 0.0 : WallSpacing / WallDistance * PixelsPerSlope;
+            const Vec2d width(math::Abs(uvMap.perPixel.x) * texels[side].x,
+                              math::Abs(uvMap.perPixel.y) * texels[side].y);
             DensityMeasure measure;
+            double gridError = 0.0;
+            double holeLight = 0.0;
+            uint32 holes = 0;
             for (int32 y = FirstRow; y < LastRow; ++y) {
                 // 왼쪽 벽 앞의 선반과 그 이웃 줄은 뺀다(미분이 다른 물체에 걸친다).
                 if (side == 0 && y >= ShelfFirstRow - 2 && y <= ShelfLastRow + 2) {
@@ -611,20 +695,45 @@ void CheckLightmapSceneDensity(const Array<Array<uint8>>& frames, DecalCheck che
                 }
 
                 for (int32 x = FirstColumn; x < LastColumn; ++x) {
-                    measure.Add(PixelAt(image, ScenePixel(side, x, y)), expected);
+                    const Vec3d pixel = PixelAt(image, ScenePixel(side, x, y));
+                    const int32 screenX = side == 0 ? x : SpecifiedCaptureSceneSize.x - 1 - x;
+                    const Vec2d uv = uvMap.At(screenX - column, y + rise);
+                    if (masked && uv.x < HoleEdge + HoleMargin && uv.y < HoleEdge + HoleMargin) {
+                        if (uv.x < HoleEdge - HoleMargin && uv.y < HoleEdge - HoleMargin) {
+                            ++holes;
+                            holeLight = math::Max(holeLight,
+                                                  math::Max(pixel.x, math::Max(pixel.y, pixel.z)));
+                        }
+
+                        continue;
+                    }
+
+                    measure.Add(pixel, expected);
+                    if (!turned) {
+                        const Vec2d texel(uv.x * texels[side].x + starts[side].x,
+                                          uv.y * texels[side].y + starts[side].y);
+                        gridError =
+                            math::Max(gridError, math::Abs(DensityGridOf(pixel, expected) -
+                                                           ReferenceDensityGrid(texel, width)));
+                    }
                 }
             }
 
             printf("    scene LM density, %s shader, %s wall: %.5f texel/cm, color (%.4f, %.4f, "
-                   "%.4f), error %.5f, grid %.4f to %.4f\n",
+                   "%.4f), error %.5f, grid %.4f to %.4f, grid error %.5f, holes %u (%.4f)\n",
                    name, side == 0 ? "atlas" : "unbuilt", density, static_cast<double>(expected.x),
                    static_cast<double>(expected.y), static_cast<double>(expected.z), measure.error,
-                   measure.gridLow, measure.gridHigh);
+                   measure.gridLow, measure.gridHigh, gridError, holes, holeLight);
             check(measure.error <= DensityTolerance,
                   "scene LM density view shows the CPU reference color");
             check(measure.gridLow >= DensityGridDark - GridSlack &&
                       measure.gridHigh <= 1.0 + GridSlack,
                   "scene LM density view keeps the texel grid between its two shades");
+            check(gridError <= DensityGridTolerance,
+                  material ? "scene LM density view draws the material walls where they are"
+                           : "scene LM density view places the grid on the lightmap texels");
+            check((holes != 0) == masked && holeLight == 0.0,
+                  "scene LM density view keeps the holes of a masked material");
             if (side == 0) {
                 // texel 하나가 화소 여러 개라 두 밝기가 그대로 나온다.
                 check(measure.gridLow <= DensityGridDark + GridSlack &&
@@ -660,10 +769,24 @@ render::LightmapDensitySettings LightmapSceneDensitySettings() noexcept {
     return settings;
 }
 
-render::RenderUnbuiltLightmapDesc LightmapSceneUnbuiltLightmap() noexcept {
+render::RenderUnbuiltLightmapDesc LightmapSceneUnbuiltLightmap(LightmapSceneFrame frame) noexcept {
     render::RenderUnbuiltLightmapDesc desc;
-    desc.innerResolution = UnbuiltInnerResolution;
+    desc.innerResolution = frame == LightmapSceneFrame::LightmapDensityMaterial
+                               ? UnbuiltOverResolution
+                               : UnbuiltInnerResolution;
     return desc;
+}
+
+Vec4 LightmapSceneDensityScaleBias() noexcept {
+    return DensityScaleBias;
+}
+
+Mat4d LightmapSceneTurnedWall() noexcept {
+    const Mat4d wall = SpecifiedCaptureWall(1);
+    const Vec3d center = wall.GetTranslation();
+    return wall * Mat4d::Translation(center * -1.0) *
+           MakeRotation(Rotator<double>(0.0, DensityWallTurn, 0.0).ToQuaternion()) *
+           Mat4d::Translation(center);
 }
 
 void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool layered,
@@ -734,7 +857,7 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool l
     CheckLightmapSceneMixing(frames, deferred, readsSkyOcclusion, check);
     CheckLightmapSceneOcclusion(frames, deferred, check);
     CheckLightmapSceneUvs(frames, check);
-    CheckLightmapSceneDensity(frames, check);
+    CheckLightmapSceneDensity(frames, layered, check);
 }
 
 } // namespace sandbox

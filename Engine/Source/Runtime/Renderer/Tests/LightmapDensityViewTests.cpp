@@ -51,14 +51,15 @@ public:
     uint32 invalidSettings = 0;
 };
 
-// 머티리얼 넷(불투명, 마스크, 반투명, 하늘)마다 카메라를 감싸는 인스턴스 하나가 있는 장면이다.
+// 머티리얼 다섯(불투명, 마스크, 반투명, 하늘, 물)마다 카메라를 감싸는 인스턴스 하나가 있는
+// 장면이다.
 struct DensityBench {
-    static constexpr uint32 MaterialCount = 4;
+    static constexpr uint32 MaterialCount = 5;
 
     DensityBench() noexcept
         : scheduler(allocator), renderer(allocator, {&scheduler, render::DefaultFrameSlots}),
           opaque(allocator, {}), masked(allocator, Masked()), translucent(allocator, Translucent()),
-          sky(allocator, Sky()) {
+          sky(allocator, Sky()), water(allocator, Water()) {
         renderer.SetMaterialContext(&context.context);
         stream.buffer = render::RenderBufferRef{SlotHandle{0, 1}};
         stream.stride = 12;
@@ -71,7 +72,7 @@ struct DensityBench {
         view.id = render::ViewId{SlotHandle{0, 1}};
         view.renderSize = IntVec2(64, 64);
         view.bufferSize = IntVec2(64, 64);
-        ready = opaque.ready && masked.ready && translucent.ready && sky.ready;
+        ready = opaque.ready && masked.ready && translucent.ready && sky.ready && water.ready;
     }
 
     static renderer_test::TestMaterialOptions Masked() noexcept {
@@ -93,6 +94,12 @@ struct DensityBench {
         return options;
     }
 
+    static renderer_test::TestMaterialOptions Water() noexcept {
+        renderer_test::TestMaterialOptions options;
+        options.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+        return options;
+    }
+
     static render::RenderMaterialId MaterialId(uint32 index) noexcept {
         return render::RenderMaterialId{SlotHandle{index, 1}};
     }
@@ -102,7 +109,8 @@ struct DensityBench {
             {MaterialId(0), opaque.Desc()},
             {MaterialId(1), masked.Desc()},
             {MaterialId(2), translucent.Desc()},
-            {MaterialId(3), sky.Desc()}};
+            {MaterialId(3), sky.Desc()},
+            {MaterialId(4), water.Desc()}};
         const render::RenderMeshAdd meshAdds[] = {{Mesh, mesh}};
         render::RenderMaterialId sections[MaterialCount];
         render::RenderInstanceAdd adds[MaterialCount];
@@ -139,6 +147,7 @@ struct DensityBench {
     renderer_test::TestMaterial masked;
     renderer_test::TestMaterial translucent;
     renderer_test::TestMaterial sky;
+    renderer_test::TestMaterial water;
     render::RenderVertexStreamDesc stream;
     render::RenderMeshSection section;
     render::RenderMeshDesc mesh;
@@ -199,14 +208,14 @@ TEST(LightmapDensity_ViewNeedsShadersAndDrawsOpaqueItems) {
     CHECK(density.view.lightmapDensity && density.view.IsViewModePass() && !density.view.lighting);
     CHECK(density.baseBatches.IsEmpty() && density.batches.IsEmpty() &&
           density.translucentBatches.IsEmpty() && density.skyBatches.IsEmpty() &&
-          density.wireframeBatches.IsEmpty());
+          density.waterBatches.IsEmpty() && density.wireframeBatches.IsEmpty());
     uint32 drawn[DensityBench::MaterialCount] = {};
     for (const render::InstanceBatch& batch : density.lightmapDensityBatches) {
         REQUIRE(batch.material.slot.index < DensityBench::MaterialCount);
         drawn[batch.material.slot.index] += batch.count;
     }
 
-    CHECK((drawn[0] == 1u && drawn[1] == 1u && drawn[2] == 0u && drawn[3] == 0u));
+    CHECK((drawn[0] == 1u && drawn[1] == 1u && drawn[2] == 0u && drawn[3] == 0u && drawn[4] == 0u));
 
     // 다른 보기 모드로 돌아가면 남지 않는다.
     bench.view.viewMode = render::RenderViewMode::Lit;
