@@ -5,6 +5,7 @@
 #include "MaterialEditorWindow.h"
 
 #include "Apply/MaterialApplyFlow.h"
+#include "Code/MaterialCodeTab.h"
 #include "EditorMaterialLog.h"
 #include "GraphTools/MaterialGraphTools.h"
 #include "MaterialDiagnosis.h"
@@ -163,7 +164,13 @@ void MaterialEditorWindow::Update() noexcept {
     }
 
     DropMissingDetailsNode();
+    UpdateDiagnosis();
+    if (code_) {
+        code_->Update(IsShowingCode());
+    }
+}
 
+void MaterialEditorWindow::UpdateDiagnosis() noexcept {
     if (!CanDiagnose()) {
         return;
     }
@@ -220,7 +227,9 @@ bool MaterialEditorWindow::NeedsFrames() const noexcept {
             primitiveData_->NeedsFrames(CanReadGraph(), IsShowingPrimitiveData())) ||
            (overview_ && !released_ &&
             overview_->NeedsFrames(CanReadGraph(), IsShowingOverview())) ||
-           (reroutes_ && !released_ && reroutes_->NeedsFrames(CanReadGraph(), IsShowingReroutes()));
+           (reroutes_ && !released_ &&
+            reroutes_->NeedsFrames(CanReadGraph(), IsShowingReroutes())) ||
+           (code_ && !released_ && code_->NeedsFrames(IsShowingCode()));
 }
 
 void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& changed) noexcept {
@@ -310,6 +319,7 @@ bool MaterialEditorWindow::SelfCheckStats(const PanelSelfCheckContext& context) 
     }
 
     expect(capture(MaterialStatsCapture), "the Stats tab can be captured");
+    passed = SelfCheckCode(context) && passed;
     // 탭을 닫고 초점을 캔버스에 둔 채 오류를 만든다. 탭이 스스로 열리고 초점은 남아야 한다.
     ui::Application* app = ui::Application::Find(*canvas_);
     const Optional<GraphPinRef> input = ResultFirstInput();
@@ -462,6 +472,7 @@ bool MaterialEditorWindow::SelfCheckShaderErrors(const PanelSelfCheckContext& co
         expect(!context.capture.IsBound() ||
                    context.capture.Execute(MaterialStatsShaderErrorCapture),
                "the shader error can be captured");
+        passed = SelfCheckCodeError(context) && passed;
         expect(canvas_->UndoEdit(), "the Custom code change is one undo step");
     }
 

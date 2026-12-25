@@ -12,10 +12,12 @@
 namespace rocks::editor {
 
 class GraphCanvas;
+class MaterialCodeTab;
 class MaterialDiagnosis;
 
 // Stats 탭의 목록이다(Docs/Design/MaterialEditor 11장 MES4·MES5·MES7). 진단을 메시지 줄로 바꾸고,
-// 줄을 열면 캔버스에서 그 노드로 간다. 상태 글은 자원 수나 오류 수다.
+// 줄을 열면 캔버스에서 그 노드로 가거나, 노드가 없는 셰이더 오류면 HLSL Code 탭의 그 줄로
+// 간다(14.4절 MED94). 상태 글은 자원 수나 오류 수다.
 //
 // 사용 예:
 //   MaterialStatsListing listing(canvas);
@@ -33,6 +35,9 @@ public:
 
     MaterialStatsListing(const MaterialStatsListing&) = delete;
     MaterialStatsListing& operator=(const MaterialStatsListing&) = delete;
+
+    // 셰이더 오류의 줄을 보일 탭이다(없으면 노드로만 간다).
+    void SetCodeTab(const SharedPtr<MaterialCodeTab>& code) noexcept;
 
     // diagnosis의 지금 결과를 보인다. 결과가 바뀔 때마다 부른다.
     void Show(const MaterialDiagnosis& diagnosis) noexcept;
@@ -65,11 +70,15 @@ public:
 
     bool CanOpen(usize index) const noexcept override;
     void Open(usize index) noexcept override;
-    Text OpenLabel() const noexcept override;
+    Text OpenLabel(usize index) const noexcept override;
+    void AddRowMenuEntries(ui::MenuBuilder& menu, Span<const usize> selected) noexcept override;
 
 private:
+    bool HasNode(usize index) const noexcept;
+
     MessageLogListing* self_ = this;
     WeakPtr<GraphCanvas> canvas_;
+    WeakPtr<MaterialCodeTab> code_;
     const MaterialDiagnosis* diagnosis_ = nullptr;
     Text problem_{};
     uint64 version_ = 1;

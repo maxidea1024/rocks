@@ -18,6 +18,7 @@ inline constexpr StringView MaterialEditorGraphTab = "MaterialEditor.Graph";
 inline constexpr StringView MaterialEditorPaletteTab = "MaterialEditor.Palette";
 inline constexpr StringView MaterialEditorFindResultsTab = "MaterialEditor.FindResults";
 inline constexpr StringView MaterialEditorStatsTab = "MaterialEditor.Stats";
+inline constexpr StringView MaterialEditorHlslCodeTab = "MaterialEditor.HlslCode";
 inline constexpr StringView MaterialEditorPreviewSceneTab = "MaterialEditor.PreviewScene";
 inline constexpr StringView MaterialEditorParametersTab = "MaterialEditor.Parameters";
 inline constexpr StringView MaterialEditorCustomPrimitiveDataTab =

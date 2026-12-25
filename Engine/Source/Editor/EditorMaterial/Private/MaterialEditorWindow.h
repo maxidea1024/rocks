@@ -66,6 +66,7 @@ class GraphSessionModel;
 class GraphVisualRegistry;
 class MaterialApplyFlow;
 class MaterialAssetTitles;
+class MaterialCodeTab;
 class MaterialDiagnosis;
 class MaterialEditorPreferences;
 class MaterialFindWords;
@@ -259,6 +260,11 @@ public:
         return overview_.Get();
     }
 
+    // HLSL Code 탭이다(시험·self-test).
+    MaterialCodeTab* Code() const noexcept {
+        return code_.Get();
+    }
+
     // Named Reroutes 탭이다(시험·self-test).
     MaterialRerouteTab* Reroutes() const noexcept {
         return reroutes_.Get();
@@ -292,7 +298,7 @@ public:
     bool NeedsDiagnosis() const noexcept;
 
     // 다음 Update가 할 일이 있는가다(진단, 노드 그림, Parameters·Custom Primitive Data·
-    // Nodes Overview·Named Reroutes 탭).
+    // Nodes Overview·Named Reroutes·HLSL Code 탭).
     bool NeedsFrames() const noexcept;
 
     // 창 명령 목록이다(편집기 셋 — Home·연결선 Curve·Line·Search, 5.8절 ME1c2 세부 3).
@@ -412,6 +418,14 @@ private:
                                   ui::DockManager& area) noexcept;
     void ReleaseReroutes() noexcept;
     bool IsShowingReroutes() const noexcept;
+    // HLSL Code 탭의 내용을 짓는다(MaterialEditorWindowCode.cpp). Stats의 진단을 쓴다.
+    Result<void> BuildCode(const MaterialEditorWindowArgs& args) noexcept;
+    Result<void> RegisterCode(const SharedPtr<ui::TextShaper>& shaper,
+                              ui::DockManager& area) noexcept;
+    void ReleaseCode() noexcept;
+    bool IsShowingCode() const noexcept;
+    // 필요하면 그래프를 진단하거나 셰이더 오류를 다시 고른다.
+    void UpdateDiagnosis() noexcept;
     // Details가 보이던 노드(detailsNode_)가 사라졌으면 선택으로 돌아간다.
     void DropMissingDetailsNode() noexcept;
     // 다음 프레임에 FlushDetails를 부른다.
@@ -463,6 +477,10 @@ private:
     // input에 이은 Custom 노드의 틀린 HLSL이 그 노드의 오류로 나오고 되돌리면 사라지는지 본다.
     bool SelfCheckShaderErrors(const PanelSelfCheckContext& context,
                                const GraphPinRef& input) noexcept;
+    // HLSL Code self-check다(MaterialEditor 14.4절): 탭을 열면 번역한 코드가 보인다. 끝나면 닫는다.
+    bool SelfCheckCode(const PanelSelfCheckContext& context) noexcept;
+    // 셰이더 오류가 있을 때 Stats 행의 메뉴가 코드의 그 줄로 가는지 본다. 끝나면 닫는다.
+    bool SelfCheckCodeError(const PanelSelfCheckContext& context) noexcept;
     // Preview Scene Settings self-check다(MaterialEditor 12.5a절): 탭이 닫혀 있고, 툴바의 프로필
     // 메뉴가 여는 길로 Details와 같은 묶음에 열리며, 설정을 고칠 수 있다. 끝나면 닫는다. 실패는
     // Error 로그와 거짓이다.
@@ -565,6 +583,8 @@ private:
     UniquePtr<MaterialDiagnosis> diagnosis_;
     UniquePtr<MaterialStatsListing> stats_;
     SharedPtr<MessageLogListView> statsView_;
+    // HLSL Code 탭이다(diagnosis_를 빌린다 — Release가 진단을 놓기 전에 멈춘다).
+    SharedPtr<MaterialCodeTab> code_;
     // 마지막으로 진단한 문서 revision이다(0은 아직 하지 않았다).
     uint64 diagnosedRevision_ = 0;
     // 마지막 진단이 성공했는지다.

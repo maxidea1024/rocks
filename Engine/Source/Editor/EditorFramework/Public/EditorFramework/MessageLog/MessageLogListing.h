@@ -113,8 +113,9 @@ public:
         (void)index;
     }
 
-    // 행 메뉴의 여는 항목 글이다. 무효 Text면 "Open Source"다.
-    virtual Text OpenLabel() const noexcept {
+    // index 메시지를 고른 행 메뉴의 여는 항목 글이다. 무효 Text면 "Open Source"다.
+    virtual Text OpenLabel(usize index) const noexcept {
+        (void)index;
         return Text();
     }
 

@@ -489,15 +489,24 @@ Result<SharedPtr<ui::Element>> MessageLogListView::MakeRowMenu() noexcept {
              return self->IsCurrent() && !self->messages_->SelectedKeys().IsEmpty();
          })});
     MessageLogListing* listing = Listing();
-    Text openLabel = listing != nullptr ? listing->OpenLabel() : Text();
+    Array<usize> selected(allocator_);
+    const bool hasSelected = SelectedMessages(selected) && !selected.IsEmpty();
+    Text openLabel;
+    for (usize at = 0; listing != nullptr && hasSelected && at < selected.Size(); ++at) {
+        // OpenSelected가 여는 메시지다.
+        if (CanOpenMessage(*listing, selected[at])) {
+            openLabel = listing->OpenLabel(selected[at]);
+            break;
+        }
+    }
+
     menu.AddEntry(
         openLabel.IsValid() ? Move(openLabel) : Text(MessageLogOpenSourceText),
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->OpenSelected(); }),
          .canExecute = Delegate<bool()>::CreateLambda(
              [self]() noexcept { return self->CanOpenSelected(); })});
     // listing 항목(예: Retire ID)은 고른 메시지가 있을 때 뒤에 단다(d3-D1).
-    Array<usize> selected(allocator_);
-    if (listing != nullptr && SelectedMessages(selected) && !selected.IsEmpty()) {
+    if (listing != nullptr && hasSelected) {
         listing->AddRowMenuEntries(menu, selected.View());
     }
 

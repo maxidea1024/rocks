@@ -9,6 +9,7 @@
 #include <UiCore/Element.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
 namespace rocks::editor {
@@ -80,6 +81,25 @@ bool CaptureComboMenu(ui::ToolBarComboButton* combo, StringView capture,
                        context.capture.Execute(capture);
     combo->Close();
     return shown;
+}
+
+ui::MenuRow* FindMenuRow(ui::Element* root, StringView label) noexcept {
+    if (root == nullptr) {
+        return nullptr;
+    }
+
+    if (auto* row = ui::ElementCast<ui::MenuRow>(root);
+        row != nullptr && row->LabelText() == label) {
+        return row;
+    }
+
+    for (usize index = 0; index < root->ChildCount(); ++index) {
+        if (ui::MenuRow* found = FindMenuRow(root->ChildAt(index), label); found != nullptr) {
+            return found;
+        }
+    }
+
+    return nullptr;
 }
 
 ui::MenuAnchor* FindTextMenu(ui::Element& root) noexcept {

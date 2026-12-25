@@ -11,6 +11,7 @@
 #include <EditorMaterial/MaterialEditorIds.h>
 
 #include "Apply/MaterialApplyFlow.h"
+#include "Code/MaterialCodeTab.h"
 #include "EditorMaterialLog.h"
 #include "GraphTools/MaterialGraphTools.h"
 #include "GraphTools/MaterialNodeActions.h"
@@ -198,6 +199,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
 
     if (built) {
         built = BuildStats(args);
+    }
+
+    if (built) {
+        built = BuildCode(args);
     }
 
     if (built) {
@@ -556,6 +561,10 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     }
 
     if (ready) {
+        ready = RegisterCode(shaper, area);
+    }
+
+    if (ready) {
         ready = RegisterPreviewScene(args, area);
     }
 
@@ -577,8 +586,8 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
 
     // 기본 배치: 가운데 Graph, 왼쪽 기둥(위 Viewport·아래 Details), 오른쪽 옆줄에 접은 Palette와
     // Named Reroutes, Graph 아래 Stats, Viewport·Graph 탭 줄 숨김(UE). Stats와 Find Results는 같은
-    // 자리를 선언해 한 묶음이 된다. Parameters, Nodes Overview, 닫아 둔 Preview Scene Settings와
-    // Custom Primitive Data는 Details와 같은 묶음이다(UE).
+    // 자리를 선언해 한 묶음이 된다. 닫아 둔 HLSL Code도 그 묶음이다. Parameters, Nodes Overview,
+    // 닫아 둔 Preview Scene Settings와 Custom Primitive Data는 Details와 같은 묶음이다(UE).
     if (ready) {
         ready = area.OpenTab(MaterialEditorGraphTab);
     }
@@ -622,6 +631,11 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
 
     if (ready) {
         ready = area.SetClosedPlace(MaterialEditorFindResultsTab, MaterialEditorGraphTab,
+                                    ui::DockSide::Bottom, MaterialEditorBottomShare);
+    }
+
+    if (ready) {
+        ready = area.SetClosedPlace(MaterialEditorHlslCodeTab, MaterialEditorGraphTab,
                                     ui::DockSide::Bottom, MaterialEditorBottomShare);
     }
 
@@ -670,6 +684,7 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     }
 
     docks_ = Move(docks.Value());
+    code_->SetDocks(docks_);
     if (previewScene_) {
         ConnectPreviewSceneTab(*preview_->Viewport(), docks_, MaterialEditorPreviewSceneTab);
     }
@@ -1248,6 +1263,7 @@ void MaterialEditorWindow::Release() noexcept {
 
     ReleaseNodePreviews();
     ReleaseFind();
+    ReleaseCode();
     ReleaseStats();
     // 캔버스가 클립보드 문맥과 세션 모델에서 손을 뗀 뒤 문맥·모델을 놓는다(캔버스는 탭 생성기가
     // 쥐어 더 오래 살 수 있다 — 갤러리 쪽과 같은 순서).

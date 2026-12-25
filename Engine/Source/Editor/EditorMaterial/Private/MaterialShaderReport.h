@@ -38,6 +38,8 @@ struct MaterialErrorLine {
     String message;
     // 오류 줄의 값을 낸 노드다(찾지 못했으면 0).
     Guid node{};
+    // 생성 원문의 줄 번호(1부터)다(그 밖의 파일이거나 모르면 0). HLSL Code 탭이 쓴다(MED94).
+    uint32 sourceLine = 0;
 };
 
 struct MaterialShaderReport {
@@ -66,7 +68,7 @@ Result<void> ReadMaterialShaderReport(const shader::DevelopmentMaterialBundleTab
                                       Span<const material::MaterialSourceLocation> locations,
                                       MaterialShaderReport& out) noexcept;
 
-// 두 목록이 같은 순서의 같은 오류인지다.
+// 두 목록이 같은 순서의 같은 오류인지다. 원문의 줄은 다른 노드를 고쳐도 밀리므로 보지 않는다.
 bool SameMaterialErrorLines(Span<const MaterialErrorLine> left,
                             Span<const MaterialErrorLine> right) noexcept;
 

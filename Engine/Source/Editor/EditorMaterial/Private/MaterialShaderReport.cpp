@@ -32,13 +32,13 @@ FindSourceLocation(Span<const material::MaterialSourceLocation> locations, uint3
 // 진단 하나의 노드와 글을 정한다(MES15·MES16).
 Result<void> DescribeShaderError(const shader::ShaderDiagnostic& diagnostic,
                                  Span<const material::MaterialSourceLocation> locations,
-                                 StringBuilderBase& text, Guid& node) noexcept {
+                                 StringBuilderBase& text, Guid& node, uint32& sourceLine) noexcept {
     const StringView path = diagnostic.virtualPath.View();
     const StringView message = diagnostic.message.View();
+    const bool isGenerated = path == shader::MaterialGeneratedIncludePath;
+    sourceLine = isGenerated ? diagnostic.line : 0;
     const material::MaterialSourceLocation* place =
-        path == shader::MaterialGeneratedIncludePath
-            ? FindSourceLocation(locations, diagnostic.line)
-            : nullptr;
+        isGenerated ? FindSourceLocation(locations, diagnostic.line) : nullptr;
     if (place != nullptr) {
         node = place->node;
         return place->codeLine != 0 ? text.TryAppendFormat("line {}: {}", place->codeLine, message)
@@ -50,13 +50,14 @@ Result<void> DescribeShaderError(const shader::ShaderDiagnostic& diagnostic,
     }
 
     // 생성 원문의 줄 번호는 다른 노드를 고쳐도 바뀌어 같은 오류가 새 오류로 보인다(MES16).
-    return diagnostic.line != 0 && path != shader::MaterialGeneratedIncludePath
+    return diagnostic.line != 0 && !isGenerated
                ? text.TryAppendFormat("{}({}): {}", path, diagnostic.line, message)
                : text.TryAppendFormat("{}: {}", path, message);
 }
 
 // 정점 입력과 순열마다 되풀이되는 같은 오류는 하나만 남긴다.
-Result<void> AddShaderError(StringView text, Guid node, MaterialShaderReport& out) noexcept {
+Result<void> AddShaderError(StringView text, Guid node, uint32 sourceLine,
+                            MaterialShaderReport& out) noexcept {
     for (const MaterialErrorLine& seen : out.errors) {
         if (seen.node == node && seen.message.View() == text) {
             return Result<void>::Success();
@@ -65,6 +66,7 @@ Result<void> AddShaderError(StringView text, Guid node, MaterialShaderReport& ou
 
     MaterialErrorLine error(out.errors.GetAllocator());
     error.node = node;
+    error.sourceLine = sourceLine;
     if (auto copied = error.message.TryAssign(text); !copied) {
         return copied;
     }
@@ -84,11 +86,13 @@ Result<void> AddFailure(const shader::DevelopmentMaterialFailure& failure,
 
         text.Clear();
         Guid node{};
-        if (auto described = DescribeShaderError(diagnostic, locations, text, node); !described) {
+        uint32 sourceLine = 0;
+        if (auto described = DescribeShaderError(diagnostic, locations, text, node, sourceLine);
+            !described) {
             return described;
         }
 
-        if (auto added = AddShaderError(text.View(), node, out); !added) {
+        if (auto added = AddShaderError(text.View(), node, sourceLine, out); !added) {
             return added;
         }
 
@@ -107,7 +111,7 @@ Result<void> AddFailure(const shader::DevelopmentMaterialFailure& failure,
         return written;
     }
 
-    return AddShaderError(text.View(), Guid{}, out);
+    return AddShaderError(text.View(), Guid{}, 0, out);
 }
 
 } // namespace

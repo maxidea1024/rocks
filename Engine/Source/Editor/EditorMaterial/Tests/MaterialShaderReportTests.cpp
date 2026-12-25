@@ -143,6 +143,9 @@ TEST(MaterialShaderReport_LinesBecomeNodes) {
           errors[2].message.View() == "/Engine/Generated/Material.rsh: unknown value");
     CHECK(errors[3].node == Guid{} &&
           errors[3].message.View() == "/Engine/Lighting.rsh(7): bad call");
+    // 생성 원문의 줄이다. 엔진 셰이더의 줄은 글에만 있다.
+    CHECK(errors[0].sourceLine == 3 && errors[1].sourceLine == 2 && errors[2].sourceLine == 1 &&
+          errors[3].sourceLine == 0);
 }
 
 TEST(MaterialShaderReport_FailuresWithoutText) {

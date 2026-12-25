@@ -6,6 +6,7 @@
 namespace rocks::ui {
 class Element;
 class MenuAnchor;
+class MenuRow;
 class ToolBarComboButton;
 } // namespace rocks::ui
 
@@ -27,6 +28,9 @@ bool CaptureComboMenu(ui::ToolBarComboButton* combo, StringView capture,
 // root 아래 목록의 행에서 글 칸 옆에 놓인 첫 메뉴 단추를 찾는다(없으면 null — 파라미터의 묶음
 // 이름).
 ui::MenuAnchor* FindTextMenu(ui::Element& root) noexcept;
+
+// 펼친 메뉴 root 아래에서 글이 label인 줄을 찾는다(없거나 root가 null이면 null).
+ui::MenuRow* FindMenuRow(ui::Element* root, StringView label) noexcept;
 
 // anchor의 메뉴를 펼쳐 capture라는 이름으로 캡처하고 닫는다. null이면 거짓이다.
 bool CaptureTextMenu(ui::MenuAnchor* anchor, StringView capture,

@@ -4,12 +4,15 @@
 
 #include "MaterialStatsListing.h"
 
+#include "Code/MaterialCodeTab.h"
 #include "MaterialDiagnosis.h"
 
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <GraphView/GraphCanvas.h>
 #include <Localization/Loc.h>
+#include <ShaderCore/ShaderType.h>
+#include <UiFramework/Menus/MenuBuilder.h>
 
 namespace rocks::editor {
 
@@ -37,11 +40,17 @@ constexpr TextLiteral MaterialProblemCountText =
         "{Errors, plural, one {# error} other {# errors}}, {Warnings, plural, one {# warning} "
         "other {# warnings}}");
 constexpr TextLiteral MaterialGoToNodeText = Loc("MaterialEditor.Stats.GoToNode", "Go to Node");
+constexpr TextLiteral MaterialShowInCodeText =
+    Loc("MaterialEditor.Stats.ShowInCode", "Show in HLSL Code");
 
 } // namespace
 
 MaterialStatsListing::MaterialStatsListing(const SharedPtr<GraphCanvas>& canvas) noexcept
     : canvas_(canvas) {
+}
+
+void MaterialStatsListing::SetCodeTab(const SharedPtr<MaterialCodeTab>& code) noexcept {
+    code_ = WeakPtr<MaterialCodeTab>(code);
 }
 
 void MaterialStatsListing::Show(const MaterialDiagnosis& diagnosis) noexcept {
@@ -62,10 +71,13 @@ usize MaterialStatsListing::Count() const noexcept {
 
 MessageLogMessageView MaterialStatsListing::At(usize index) const noexcept {
     const nodegraph::GraphDiagnostic& diagnostic = diagnosis_->Diagnostics().items[index];
+    const uint32 line = HasNode(index) ? 0 : diagnosis_->SourceLine(index);
     return {.severity = index < diagnosis_->ErrorCount() ? MessageLogSeverity::Error
                                                          : MessageLogSeverity::Warning,
             .text = diagnostic.message.View(),
-            .location = {.name = diagnosis_->NodeTitle(index)}};
+            .location = {.path = line != 0 ? shader::MaterialGeneratedIncludePath : StringView(),
+                         .name = diagnosis_->NodeTitle(index),
+                         .line = line}};
 }
 
 Result<void> MaterialStatsListing::AppendCopyText(usize index,
@@ -108,11 +120,24 @@ Text MaterialStatsListing::StatusToolTip() const noexcept {
                                                              : Text();
 }
 
+bool MaterialStatsListing::HasNode(usize index) const noexcept {
+    return !(diagnosis_->Diagnostics().items[index].node == Guid{});
+}
+
 bool MaterialStatsListing::CanOpen(usize index) const noexcept {
-    return !(diagnosis_->Diagnostics().items[index].node == Guid{}) && canvas_.Lock();
+    return HasNode(index) ? static_cast<bool>(canvas_.Lock())
+                          : diagnosis_->SourceLine(index) != 0 && code_.Lock();
 }
 
 void MaterialStatsListing::Open(usize index) noexcept {
+    if (!HasNode(index)) {
+        if (const SharedPtr<MaterialCodeTab> code = code_.Lock()) {
+            code->ShowLine(diagnosis_->SourceLine(index));
+        }
+
+        return;
+    }
+
     const nodegraph::GraphDiagnostic& diagnostic = diagnosis_->Diagnostics().items[index];
     if (const SharedPtr<GraphCanvas> canvas = canvas_.Lock()) {
         const Guid nodes[] = {diagnostic.node};
@@ -121,8 +146,25 @@ void MaterialStatsListing::Open(usize index) noexcept {
     }
 }
 
-Text MaterialStatsListing::OpenLabel() const noexcept {
-    return Text(MaterialGoToNodeText);
+Text MaterialStatsListing::OpenLabel(usize index) const noexcept {
+    return Text(HasNode(index) ? MaterialGoToNodeText : MaterialShowInCodeText);
+}
+
+void MaterialStatsListing::AddRowMenuEntries(ui::MenuBuilder& menu,
+                                             Span<const usize> selected) noexcept {
+    // 노드가 없는 오류는 여는 항목이 이미 코드로 간다.
+    const usize index = selected[0];
+    const uint32 line = diagnosis_ != nullptr ? diagnosis_->SourceLine(index) : 0;
+    if (line == 0 || !HasNode(index) || !code_.Lock()) {
+        return;
+    }
+
+    menu.AddEntry(Text(MaterialShowInCodeText),
+                  {.execute = Delegate<void()>::CreateLambda([code = code_, line]() noexcept {
+                       if (const SharedPtr<MaterialCodeTab> tab = code.Lock()) {
+                           tab->ShowLine(line);
+                       }
+                   })});
 }
 
 } // namespace rocks::editor

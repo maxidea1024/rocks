@@ -158,6 +158,11 @@ public:
         return found_.titles[index].View();
     }
 
+    // 진단 index가 가리키는 ShaderSource의 줄(1부터)이다(없으면 0 — 14.4절 MED94).
+    uint32 SourceLine(usize index) const noexcept {
+        return found_.sourceLines[index];
+    }
+
     usize ErrorCount() const noexcept {
         return found_.errors;
     }
@@ -181,6 +186,11 @@ public:
         return translated_.source.View();
     }
 
+    // ShaderSource나 진단이 바뀔 때마다 오른다.
+    uint64 CodeRevision() const noexcept {
+        return codeRevision_;
+    }
+
     // 볼 노드의 원문이다(볼 노드가 없거나 번역 오류가 있으면 비었다 — 시험).
     StringView ViewShaderSource() const noexcept {
         return view_.source.View();
@@ -195,12 +205,14 @@ private:
     // 한 번 진단한 결과다.
     struct Findings {
         explicit Findings(Allocator& allocator) noexcept
-            : diagnostics(allocator), titles(allocator), source(allocator), locations(allocator),
-              expandedSites(allocator) {
+            : diagnostics(allocator), titles(allocator), sourceLines(allocator), source(allocator),
+              locations(allocator), expandedSites(allocator) {
         }
 
         nodegraph::GraphDiagnosticList diagnostics;
         Array<String> titles;
+        // 진단마다 셰이더 원문의 줄이다(없으면 0).
+        Array<uint32> sourceLines;
         usize errors = 0;
         Optional<MaterialStatistics> statistics;
         uint32 shaderCount = 0;
@@ -242,7 +254,7 @@ private:
     Result<void> ReadTitle(const nodegraph::GraphReadView& view, const nodegraph::GraphNode& node,
                            nodegraph::GraphNodeTitle& out) const noexcept;
     static Result<void> AddFinding(const nodegraph::GraphDiagnostic& diagnostic, String&& title,
-                                   Findings& out) noexcept;
+                                   uint32 sourceLine, Findings& out) noexcept;
     MaterialDiagnosisChange Compare(const Findings& next) const noexcept;
 
     Allocator& allocator_;
@@ -274,6 +286,7 @@ private:
     AssetId asset_{};
     MaterialDependencies dependencies_;
     uint32 translations_ = 0;
+    uint64 codeRevision_ = 1;
 };
 
 } // namespace rocks::editor

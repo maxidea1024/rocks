@@ -118,10 +118,12 @@ Result<MaterialDiagnosisChange> MaterialDiagnosis::Update() noexcept {
         found_ = Findings(allocator_);
         marks_ = nodegraph::GraphDiagnosticList(allocator_);
         key_.Reset();
+        ++codeRevision_;
         return ChangeResult::Failure(examined.Error());
     }
 
     if (!unchanged) {
+        codeRevision_ += translated_.source.View() == next.source.View() ? 0 : 1;
         translated_ = Move(next);
     }
 
@@ -182,10 +184,12 @@ Result<MaterialDiagnosisChange> MaterialDiagnosis::Present() noexcept {
     if (!made) {
         found_ = Findings(allocator_);
         marks_ = nodegraph::GraphDiagnosticList(allocator_);
+        ++codeRevision_;
         return ChangeResult::Failure(made.Error());
     }
 
     MaterialDiagnosisChange change = Compare(next);
+    codeRevision_ += change.diagnostics ? 1 : 0;
     change.marks = !nodegraph::SameGraphDiagnostics(marks_, marks);
     found_ = Move(next);
     marks_ = Move(marks);
@@ -263,7 +267,8 @@ Result<void> MaterialDiagnosis::Combine(const Findings& translated, Findings& ou
             return copied;
         }
 
-        if (auto added = AddFinding(translated.diagnostics.items[index], Move(title), out);
+        if (auto added = AddFinding(translated.diagnostics.items[index], Move(title),
+                                    translated.sourceLines[index], out);
             !added) {
             return added;
         }
@@ -341,7 +346,7 @@ Result<void> MaterialDiagnosis::AddShaderErrors(const Findings& translated,
             }
         }
 
-        if (auto added = AddFinding(diagnostic, Move(title.name), out); !added) {
+        if (auto added = AddFinding(diagnostic, Move(title.name), error.sourceLine, out); !added) {
             return added;
         }
     }
@@ -426,7 +431,7 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged, Findings
             return written;
         }
 
-        return AddFinding(missing, String(allocator_), out);
+        return AddFinding(missing, String(allocator_), 0, out);
     }
 
     auto key = prepared.TranslationKey(registry, access, sources_.catalog, nullptr, sources_.target,
@@ -560,7 +565,7 @@ Result<void> MaterialDiagnosis::Collect(const nodegraph::GraphDocument& document
         }
 
         if (site.node == diagnostic.node) {
-            if (auto added = AddFinding(diagnostic, Move(title.name), out); !added) {
+            if (auto added = AddFinding(diagnostic, Move(title.name), 0, out); !added) {
                 return added;
             }
 
@@ -582,7 +587,7 @@ Result<void> MaterialDiagnosis::Collect(const nodegraph::GraphDocument& document
             return copied;
         }
 
-        if (auto added = AddFinding(outer, Move(title.name), out); !added) {
+        if (auto added = AddFinding(outer, Move(title.name), 0, out); !added) {
             return added;
         }
     }
@@ -591,9 +596,14 @@ Result<void> MaterialDiagnosis::Collect(const nodegraph::GraphDocument& document
 }
 
 Result<void> MaterialDiagnosis::AddFinding(const nodegraph::GraphDiagnostic& diagnostic,
-                                           String&& title, Findings& out) noexcept {
+                                           String&& title, uint32 sourceLine,
+                                           Findings& out) noexcept {
     if (auto named = out.titles.TryPushBack(Move(title)); !named) {
         return named;
+    }
+
+    if (auto placed = out.sourceLines.TryPushBack(sourceLine); !placed) {
+        return placed;
     }
 
     return out.diagnostics.Add(diagnostic.severity, diagnostic.code, diagnostic.asset,
@@ -607,7 +617,8 @@ MaterialDiagnosisChange MaterialDiagnosis::Compare(const Findings& next) const n
     change.shaderCount = found_.shaderCount != next.shaderCount;
     change.diagnostics = !nodegraph::SameGraphDiagnostics(found_.diagnostics, next.diagnostics);
     for (usize index = 0; !change.diagnostics && index < next.titles.Size(); ++index) {
-        change.diagnostics = !(found_.titles[index].View() == next.titles[index].View());
+        change.diagnostics = !(found_.titles[index].View() == next.titles[index].View()) ||
+                             found_.sourceLines[index] != next.sourceLines[index];
     }
 
     return change;
