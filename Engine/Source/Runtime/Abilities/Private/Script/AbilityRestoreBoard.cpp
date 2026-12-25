@@ -45,7 +45,9 @@ Result<void> AbilityRestoreBoard::Read(AbilitySystemComponent& component, String
 Result<WeakObjectRef<AbilityRestore>> AbilityRestoreBoard::Start(AbilitySystemComponent& component,
                                                                  StringView text) noexcept {
     using Started = Result<WeakObjectRef<AbilityRestore>>;
-    if (closed_) {
+    World& world = component.GetWorld();
+    // 편집 World는 Step을 부르지 않아 끝을 알릴 수 없다.
+    if (closed_ || world.Kind() == WorldKind::Editor) {
         return Started::Failure(ErrorCode::NotReady);
     }
 
@@ -64,7 +66,6 @@ Result<WeakObjectRef<AbilityRestore>> AbilityRestoreBoard::Start(AbilitySystemCo
         return Started::Failure(record.Error());
     }
 
-    World& world = component.GetWorld();
     auto object =
         world.Objects().NewObject<AbilityRestore>(world.Access(), TypeIdOf<AbilityRestore>());
     if (!object) {
@@ -87,7 +88,10 @@ Result<WeakObjectRef<AbilityRestore>> AbilityRestoreBoard::Start(AbilitySystemCo
 
     for (const SharedPtr<Record>& earlier : waiting_) {
         if (earlier->component == added.component) {
+            // 끝을 알릴 객체만 남긴다. 게임이 멈춘 동안에는 오래 남는다.
             earlier->restores = false;
+            earlier->state = AbilitySaveState(*allocator_);
+            earlier->lease = AbilityStateLease(*allocator_);
         }
     }
 

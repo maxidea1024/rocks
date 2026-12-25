@@ -133,8 +133,11 @@ class HeroSave : SaveData {
     @save var Powers: AbilityStateData;
 }
 
-// 저장한다.
-save.Powers = system.SaveState();
+// 저장한다. 실패했으면 앞선 저장을 둔다.
+let powers = system.SaveState();
+if (powers.Data != "") {
+    save.Powers = powers;
+}
 
 // 불러온 뒤 복구한다.
 let restore = system.RestoreState(save.Powers) ?? return;
@@ -145,12 +148,13 @@ if (!(restore?.IsClean() ?? false)) { ... }
 | `AbilitySystemComponent`의 함수 | 내용 |
 |---|---|
 | `SaveState(): AbilityStateData` | 지금 상태다. 저장하지 못하면 Warning을 남기고 비었다 |
-| `RestoreState(state): AbilityRestore?` | 에셋을 읽고 복구한다. 결과를 듣는 객체를 준다. 메모리가 모자라거나 컴포넌트가 등록되기 전이면 Warning을 남기고 null이다 |
+| `RestoreState(state): AbilityRestore?` | 에셋을 읽고 복구한다. 결과를 듣는 객체를 준다. 메모리가 모자라거나, 컴포넌트가 등록되기 전이거나, 편집 World면 Warning을 남기고 null이다 |
 
+- `SaveState`가 실패해 빈 값을 주었으면 그것으로 앞선 저장을 덮지 않는다. 빈 글은 저장이 없는 새 게임으로 읽힌다. 덮기 전에 `Data`가 비었는지 본다.
 - `AbilityStateData`는 `Data: string` 하나가 든 struct다. `@save` 필드, Actor의 필드, 함수 인자로 쓴다. 글은 `AbilitySaveState`를 필드 ID와 함께 적은 Record의 Base64다. 스크립트가 고치거나 읽을 것이 아니다. `AbilitySaveState`를 그대로 넘기지 않는 까닭은, struct가 스크립트를 지날 때 보이는 멤버만 옮겨지고 배열과 Guid는 사라지기 때문이다. 형식이 늘어난 뒤에도 옛 글을 읽는다. 없던 필드는 기본값이다.
 - `AbilityRestore`는 `Finished()` event와 `IsFinished()`, `HasSucceeded()`, `IsClean()`(저장한 그대로 복구했는지), `Report(): AbilityRestoreReport`다.
-- 복구는 부른 자리에서 하지 않는다. 에셋이 이미 있어도 다음 스크립트 단계에 한다. 능력 안에서 불러도 되고, 부른 다음 줄에서 `await`를 걸어도 `Finished`를 놓치지 않는다. 게임이 멈춘 동안에는 기다린다.
-- `Finished`는 한 번 온다. 다음은 성공하지 못하고 끝난 것이다: 빈 글(저장이 아직 없는 새 게임이다. Warning이 없다), 깨진 글이나 복구의 오류(Warning), 기다리는 동안 같은 컴포넌트에 `RestoreState`를 또 불렀거나 컴포넌트가 사라짐. 나중에 부른 것이 이긴다.
+- 복구는 부른 자리에서 하지 않는다. 에셋이 이미 있어도 다음 스크립트 단계에 한다. 능력 안에서 불러도 되고, 부른 다음 줄에서 `await`를 걸어도 `Finished`를 놓치지 않는다. 다른 것을 먼저 기다렸으면 `IsFinished()`를 본다. 그 사이에 객체가 null이 되었으면 이미 끝난 것이다. 게임이 멈춘 동안에는 기다린다.
+- `Finished`는 한 번 온다. 다음은 성공하지 못하고 끝난 것이다: 빈 글(저장이 아직 없는 새 게임이다. Warning이 없다), 깨진 글이나 복구의 오류(Warning), 기다리는 동안 같은 컴포넌트에 `RestoreState`를 또 불렀거나 컴포넌트가 사라짐. 나중에 부른 것이 이긴다. 개발 중에 스크립트 클래스를 다시 읽어 컴포넌트를 새로 만든 것도 사라진 것으로 본다.
 - 객체는 `Finished`를 보낸 다음 프레임까지 산다. `await`에서 돌아온 스크립트가 그 단계에서 결과를 읽는다. World가 끝나면 `Finished`는 오지 않는다.
 - C++의 `RestoreState`는 스크립트가 기다리는 복구를 취소하지 않는다. 둘을 섞어 쓰면 나중에 끝나는 쪽이 남는다.
 - 효과마다의 `Restored`는 `EffectUpdated`로 온다(9.4절).

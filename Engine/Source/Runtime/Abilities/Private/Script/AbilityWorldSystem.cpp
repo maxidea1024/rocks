@@ -68,7 +68,7 @@ void AbilityWorldSystem::OnFrame() const noexcept {
     }
 
     keeper_->Step(world);
-    // 듣는 C++와 복구가 부른 게임 코드가 World를 끝낼 수 있다.
+    // 듣는 C++와 복구가 부른 게임 코드가 무엇을 하든 도는 동안에는 쥐고 있는다.
     const SharedPtr<detail::AbilityWaitBoard> waits = waits_;
     const SharedPtr<detail::AbilityRestoreBoard> restores = restores_;
     // 복구가 취소한 능력의 기다리기도 이번에 알린다.

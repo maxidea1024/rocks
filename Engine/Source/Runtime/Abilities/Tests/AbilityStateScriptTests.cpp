@@ -1,3 +1,4 @@
+#include "../Private/Script/AbilityRestoreBoard.h"
 #include "../Private/Script/AbilityStateText.h"
 #include "AbilitySystemScriptTestSupport.h"
 
@@ -42,7 +43,7 @@ constexpr StringView Text =
 
 class Keeper : Checker {
     var Boost: Soft<AbilityEffect>? = null;
-    // World와 함께 저장할 수 있다.
+    // 저장할 수 있는 필드에 둔다.
     @save var Powers: AbilityStateData = AbilityStateData();
     var Finishes: int32 = 0;
 
@@ -128,6 +129,24 @@ struct StateScene : ScriptSystemScene {
         }
     }
 
+    // component의 효과가 하나 떨어질 때마다 부른다.
+    template <class Function>
+    AbilityWatchHandle WatchRemoved(Function function) noexcept {
+        auto made = AbilitySystemComponent::EffectWatcher::TryCreate(
+            world.system, [function](const AbilityEffectEvent& event) mutable noexcept {
+                if (event.kind == AbilityEffectEventKind::Removed) {
+                    function();
+                }
+            });
+        auto watch = made ? Abilities().WatchEffects(Move(made.Value()))
+                          : Result<AbilityWatchHandle>::Failure(made.Error());
+        if (!watch) {
+            platform::Fatal("Test watcher could not be added");
+        }
+
+        return Move(watch.Value());
+    }
+
     float MaxHealth() noexcept {
         return world.Current(component, keys.maxHealth);
     }
@@ -143,8 +162,7 @@ TEST(AbilityStateScript_SavesAndRestores) {
     const ObjectHandle keeper = scene.SpawnChecker("Keeper");
     scene.SetAsset(keeper, "Keeper.Boost", ScriptSystemScene::Id(ScriptSystemScene::Boost));
     AbilityLogs logs;
-    REQUIRE(scene.world.Frame());
-    CHECK(scene.Checked(keeper, 5) && scene.MaxHealth() == 100.0f);
+    // 시작이 부른 복구는 같은 프레임의 스크립트 단계에 한다.
     REQUIRE(scene.world.Frame());
     CHECK(scene.Checked(keeper, 9) && scene.IntIs(keeper, "Keeper.Finishes", 1));
     CHECK(scene.MaxHealth() == 120.0f && logs.Took(0));
@@ -234,6 +252,185 @@ TEST(AbilityStateScript_LaterRestoreWins) {
     const ObjectHandle nothing = scene.Restore(StringView());
     REQUIRE(scene.world.Frame());
     CHECK(scene.HasFailed(third) && scene.HasFailed(nothing) && scene.MaxHealth() == 100.0f);
+}
+
+// 컴포넌트마다 따로 기다리고 한 단계에 모두 끝난다.
+TEST(AbilityStateScript_ComponentsWaitOnTheirOwn) {
+    StateScene scene;
+    REQUIRE(scene.ready);
+    scene.Load();
+    const AbilityStateData plain = scene.Save();
+    scene.Boosted();
+    const AbilityStateData boosted = scene.Save();
+    const ObjectHandle other = scene.world.MakeWith<abilities_fixture::TestVitalsSet>();
+    REQUIRE(scene.world.Frame());
+    AbilityLogs logs;
+    const ObjectHandle first = scene.Restore(plain);
+    const ObjectHandle second = scene.world.Abilities(other).ScriptRestoreState(boosted).Handle();
+    REQUIRE(scene.world.Frame());
+    CHECK(scene.world.Get<AbilityRestore>(first).IsClean() && scene.MaxHealth() == 100.0f);
+    CHECK(scene.world.Get<AbilityRestore>(second).IsClean());
+    CHECK(scene.world.Current(other, scene.keys.maxHealth) == 120.0f && logs.Took(0));
+}
+
+// 복구가 부른 게임 코드가 또 부르면 다음 단계에 한다. 그 안에서는 저장하지 못한다.
+TEST(AbilityStateScript_GameCodeRestoresAgain) {
+    StateScene scene;
+    REQUIRE(scene.ready);
+    scene.Load();
+    const AbilityStateData plain = scene.Save();
+    scene.Boosted();
+    const AbilityStateData boosted = scene.Save();
+    AbilityLogs logs;
+    ObjectHandle again;
+    bool saved = true;
+    const AbilityWatchHandle watch = scene.WatchRemoved([&]() noexcept {
+        if (again.IsNull()) {
+            again = scene.Restore(plain);
+            saved = !scene.Abilities().ScriptSaveState().data.IsEmpty();
+        }
+    });
+    const ObjectHandle first = scene.Restore(boosted);
+    REQUIRE(scene.world.Frame());
+    CHECK(logs.Took(0, 1, "AbilitySystemComponent.SaveState' failed: Busy") && !saved);
+    CHECK(scene.world.Get<AbilityRestore>(first).IsClean() && scene.MaxHealth() == 120.0f);
+    REQUIRE(!again.IsNull());
+    CHECK(!scene.world.Get<AbilityRestore>(again).IsFinished());
+    REQUIRE(scene.world.Frame());
+    CHECK(scene.world.Get<AbilityRestore>(again).IsClean() && scene.MaxHealth() == 100.0f);
+    CHECK(logs.Took(0));
+}
+
+// 끝을 들은 코드가 또 불러도 된다.
+TEST(AbilityStateScript_ListenerRestoresAgain) {
+    StateScene scene;
+    REQUIRE(scene.ready);
+    scene.Load();
+    const AbilityStateData plain = scene.Save();
+    scene.Boosted();
+    const AbilityStateData boosted = scene.Save();
+    ObjectHandle again;
+    const ObjectHandle first = scene.Restore(boosted);
+    REQUIRE(scene.world.Get<AbilityRestore>(first).finished.TryAddLambda(
+        [&]() noexcept { again = scene.Restore(plain); }));
+    REQUIRE(scene.world.Frame());
+    REQUIRE(!again.IsNull() && scene.MaxHealth() == 120.0f);
+    REQUIRE(scene.world.Frame());
+    CHECK(scene.world.Get<AbilityRestore>(again).IsClean() && scene.MaxHealth() == 100.0f);
+}
+
+// 복구가 부른 게임 코드가 컴포넌트를 없앤다. 끝은 듣고 로그는 없다.
+TEST(AbilityStateScript_ComponentLeavesDuringTheRestore) {
+    StateScene scene;
+    REQUIRE(scene.ready);
+    scene.Load();
+    const AbilityStateData plain = scene.Save();
+    scene.Boosted();
+    AbilityLogs logs;
+    bool left = false;
+    AbilityWatchHandle watch = scene.WatchRemoved([&]() noexcept {
+        left = left || scene.world.world->DestroyComponent(scene.component).IsOk();
+    });
+    const ObjectHandle restore = scene.Restore(plain);
+    REQUIRE(scene.world.Frame());
+    CHECK(left && scene.world.Get<AbilityRestore>(restore).IsFinished() && logs.Took(0));
+    watch.Reset();
+}
+
+// 도는 능력 안에서 불러도 된다. 복구는 그 능력이 돌려준 뒤에 하고 능력을 끝낸다.
+TEST(AbilityStateScript_AbilitiesMayRestore) {
+    StateScene scene;
+    REQUIRE(scene.ready);
+    scene.Load();
+    const AbilityStateData plain = scene.Save();
+    const auto given = scene.Abilities().GiveAbility(
+        scene.Ability(ScriptSystemScene::Id(ScriptSystemScene::Dash)));
+    REQUIRE(given);
+    AbilityLogs logs;
+    ObjectHandle restore;
+    auto hook = decltype(scene.probe.hook)::TryCreate(
+        scene.world.system,
+        [&](abilities_fixture::TestAbilityCall call, abilities_fixture::TestAbility&) noexcept {
+            if (call == abilities_fixture::TestAbilityCall::Activate) {
+                restore = scene.Restore(plain);
+            }
+        });
+    REQUIRE(hook);
+    scene.probe.hook = Move(hook.Value());
+    REQUIRE(scene.Abilities().TryActivate(given.Value()));
+    scene.probe.hook.Reset();
+    REQUIRE(!restore.IsNull());
+    CHECK(scene.Abilities().IsAbilityActive(given.Value()));
+    REQUIRE(scene.world.Frame());
+    CHECK(scene.world.Get<AbilityRestore>(restore).IsClean() && logs.Took(0));
+    Array<AbilityHandle> left(scene.world.system);
+    CHECK(scene.Abilities().GivenAbilities(left) && left.IsEmpty());
+}
+
+// 등록하지 않은 컴포넌트는 Warning을 남기고 저장도 복구도 하지 않는다.
+TEST(AbilityStateScript_RefusesAnUnregisteredComponent) {
+    StateScene scene;
+    REQUIRE(scene.ready);
+    World& world = *scene.world.world;
+    auto made = world.Objects().NewObject<AbilitySystemComponent>(
+        world.Access(), TypeIdOf<AbilitySystemComponent>());
+    REQUIRE(made);
+    AbilityLogs logs;
+    AbilitySystemComponent& loose = scene.world.Get<AbilitySystemComponent>(made.Value().Handle());
+    CHECK(loose.ScriptSaveState().data.IsEmpty());
+    CHECK(logs.Took(0, 1, "AbilitySystemComponent.SaveState' failed: NotReady"));
+    CHECK(loose.ScriptRestoreState(AbilityStateData(scene.world.system)).Handle().IsNull());
+    CHECK(logs.Took(0, 1, "AbilitySystemComponent.RestoreState' failed: NotReady"));
+}
+
+// 게임 규칙을 정하지 않는 클라이언트의 복구는 Warning을 남기고 실패로 끝난다.
+TEST(AbilityStateScript_ClientsCannotRestore) {
+    AbilityLogs logs;
+    ability_test::PreloadScene scene;
+    scene.Publish();
+    ai_cooked::AiAssetWorld game(&scene.assets.env.allocator);
+    game.game.netMode = NetMode::Client;
+    game.subsystems[1] = AbilityWorldSubsystem::Type();
+    REQUIRE(game.Start(*scene.cooked.manager));
+    World& world = game.Current();
+    const auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    const ObjectHandle component = ability_test::AddAbilities(world, actor.Value(), {}, {});
+    SystemAllocator allocator;
+    String text(allocator);
+    REQUIRE(detail::AbilityStateText::Write(world, AbilitySaveState(allocator), text));
+    detail::AbilityRestoreBoard board(allocator);
+    (void)logs.Took(0);
+    ObjectHandle restore;
+    REQUIRE(world.With<AbilitySystemComponent>(component, [&](AbilitySystemComponent& c) noexcept {
+        const auto started = board.Start(c, text.View());
+        restore = started ? started.Value().Handle() : ObjectHandle{};
+    }));
+    REQUIRE(!restore.IsNull());
+    board.Step(world);
+    CHECK(logs.Took(0, 1, "AbilitySystemComponent.RestoreState' failed: Unsupported"));
+    CHECK(world.With<AbilityRestore>(restore, [](AbilityRestore& object) noexcept {
+        CHECK(object.IsFinished() && !object.HasSucceeded());
+    }));
+    board.Close();
+}
+
+// 기다리는 동안 World가 끝난다. 끝은 오지 않고 남는 것도 없다.
+TEST(AbilityStateScript_WorldEndsWhileWaiting) {
+    AbilityLogs logs;
+    bool heard = false;
+    {
+        StateScene scene;
+        REQUIRE(scene.ready);
+        scene.Load();
+        const AbilityStateData state = scene.Save();
+        (void)logs.Took(0);
+        const ObjectHandle restore = scene.Restore(state);
+        REQUIRE(scene.world.Get<AbilityRestore>(restore).finished.TryAddLambda(
+            [&heard]() noexcept { heard = true; }));
+    }
+
+    CHECK(!heard && logs.Took(0));
 }
 
 // 게임이 멈춘 동안에는 바꾸지 않는다.

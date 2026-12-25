@@ -64,11 +64,17 @@ Result<AbilitySaveState> AbilityStateText::Read(World& world, StringView text) n
         return Out::Success(Move(state));
     }
 
-    // 나머지는 모두 글이 이 엔진이 쓴 것이 아니라는 뜻이다.
-    const ErrorCode error = loaded.Error();
-    return Out::Failure(error == ErrorCode::OutOfMemory || error == ErrorCode::Unsupported
-                            ? error
-                            : ErrorCode::CorruptData);
+    // 글의 잘못인 것만 CorruptData다. 한도와 부르는 때의 오류는 멀쩡한 글에도 난다.
+    switch (loaded.Error()) {
+    case ErrorCode::OutOfMemory:
+    case ErrorCode::Unsupported:
+    case ErrorCode::CapacityExceeded:
+    case ErrorCode::WrongContext:
+    case ErrorCode::Busy:
+        return Out::Failure(loaded.Error());
+    default:
+        return Out::Failure(ErrorCode::CorruptData);
+    }
 }
 
 } // namespace rocks::detail

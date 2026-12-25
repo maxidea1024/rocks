@@ -32,7 +32,7 @@ public:
 
     // component를 text의 상태로 복구하기로 한다. 같은 컴포넌트가 앞에 부른 것은 취소된다. 글이
     // 비었거나 깨졌으면 성공하지 못하고 끝난다. 깨졌으면 Warning을 남긴다. 오류: Close 뒤거나
-    // component가 등록되기 전이면 NotReady, 할당 실패.
+    // 편집 World거나 component가 등록되기 전이면 NotReady, 할당 실패.
     Result<WeakObjectRef<AbilityRestore>> Start(AbilitySystemComponent& component,
                                                 StringView text) noexcept;
 
