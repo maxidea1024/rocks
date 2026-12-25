@@ -25,6 +25,8 @@
 // - mapWrites: 인스턴스 스크립트가 주 이름공간(System.·이미터 이름)에 이 값을 쓴 이름이다(처음
 //   쓴 차례, 겹침 없음 — PUD253).
 // - sourceEmitter: 원소를 만든 틀의 이미터 이름이다(UE SourceEmitterName, 없으면 None).
+// - source: 시스템 합성의 근원 풀이가 정한 portSources 번호다(Docs/Design/Plume/09-DataPorts/
+//   09.9-Pu8cPortCook.ko.md 9.9.2절 — 스크립트 컴파일 결과는 0).
 //
 // 사용 예:
 //   for (usize slot = 0; slot < compiled.ports.Size(); ++slot) {
@@ -51,6 +53,7 @@ struct PlumeCompiledPort {
     Name mapRead;
     Array<Name> mapWrites;
     Name sourceEmitter;
+    uint32 source = 0;
 };
 
 } // namespace rocks

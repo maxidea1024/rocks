@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <Plume/PlumeCompiledEmitterData.h>
+#include <Plume/PlumeCompiledPortSourceData.h>
 #include <Plume/PlumeCompiledScriptData.h>
 #include <Plume/PlumeCompiledStaticVariable.h>
 #include <Plume/PlumeDataSetLayout.h>
@@ -20,6 +21,9 @@
 // - emitterOrder: 활성 이미터 slot의 실행 차례다(이벤트·의존 — 08.21.4절 EmitterOrder 구역).
 // - staticVariables: 시스템 단계 static 변수 기록이다(ASCII 대소문자 무시 순 — 10.17.2절
 //   StaticVariables 구역, 없으면 비어 있다). PlumeFindCompiledStaticVariable로 찾는다.
+// - portSources: 포트 근원이다(처음 쓰인 차례 — Docs/Design/Plume/09-DataPorts/
+//   09.9-Pu8cPortCook.ko.md 9.9.4절 PortSources 구역, 포트 원소가 없으면 비어 있다). 스크립트
+//   ports의 source가 이 번호다.
 //
 // 사용 예:
 //   PlumeCompiledSystemData data;
@@ -44,6 +48,7 @@ struct ROCKS_PLUME_API PlumeCompiledSystemData {
     Array<PlumeLiveConstant> liveConstants;
     Array<int32> emitterOrder;
     Array<PlumeCompiledStaticVariable> staticVariables;
+    Array<PlumeCompiledPortSourceData> portSources;
 };
 
 // data.staticVariables에서 이름이 name(ASCII 대소문자 무시)인 기록을 이진 탐색으로 찾는다. 없으면

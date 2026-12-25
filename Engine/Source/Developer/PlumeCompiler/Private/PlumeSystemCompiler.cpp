@@ -1169,7 +1169,7 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         }
     }
 
-    // 포트 합성(09.8.8절): Node 원소 owner를 시스템·이미터 문서로 바꾸고 User 포트를 대조한다.
+    // 포트 합성(09.8.8절): Node 원소 owner를 시스템·이미터 문서로 바꾸고 근원을 푼다(9.9.2절).
     if (auto ports = detail::PlumeComposePorts(request, names, result); !ports) {
         return Out::Failure(ports.Error());
     }
@@ -1218,11 +1218,12 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
     // 어느 단계든 Error가 있으면 거짓이다(모으기의 InternalError·결합 TypeMismatch 포함).
     result.succeeded = SystemCompileNoErrors(result);
 
-    // 형식 구역 PortBindings의 글 사본(09.8.8절 — 성공한 결과만 형식으로 쓴다).
-    if (result.succeeded) {
-        if (auto copied = detail::PlumeCopyPortBindings(request, names, result); !copied) {
-            return Out::Failure(copied.Error());
-        }
+    // 형식 구역 PortBindings의 글 사본(09.8.8절 — 성공한 결과만 형식으로 쓴다). 근원 테이블도
+    // 성공한 결과에만 남긴다(9.9.4절 — 두 구역은 함께 있다).
+    if (!result.succeeded) {
+        result.portSources.Clear();
+    } else if (auto copied = detail::PlumeCopyPortBindings(request, names, result); !copied) {
+        return Out::Failure(copied.Error());
     }
 
     return Out::Success(Move(result));

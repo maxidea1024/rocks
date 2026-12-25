@@ -7,7 +7,7 @@ namespace rocks {
 PlumeCompiledSystemData::PlumeCompiledSystemData() noexcept
     : emitters(detail::PlumeAllocator()), userNames(detail::PlumeAllocator()),
       liveConstants(detail::PlumeAllocator()), emitterOrder(detail::PlumeAllocator()),
-      staticVariables(detail::PlumeAllocator()) {
+      staticVariables(detail::PlumeAllocator()), portSources(detail::PlumeAllocator()) {
 }
 
 const PlumeCompiledStaticVariable*

@@ -194,7 +194,8 @@ bool PortSamePort(const PlumeCompiledPortData& read,
            read.scriptVersion == written.scriptVersion && read.node == written.node &&
            read.mapRead.View() == written.mapRead.View() &&
            PortSameText(read.mapWrites.View(), written.mapWrites.View()) &&
-           read.sourceEmitter.View() == written.sourceEmitter.View();
+           read.sourceEmitter.View() == written.sourceEmitter.View() &&
+           read.source == written.source;
 }
 
 bool PortSameExternal(const PlumeCompiledExternalData& read,
@@ -376,6 +377,8 @@ TEST(PlumeCompiler_PortBindingsFormat) {
     PlumeCompiledSections sections;
     REQUIRE(static_cast<bool>(ReadPlumeCompiledSystem(bytes.View(), sections)));
     CHECK(!sections.Get(PlumeCompiledSection::PortBindings).IsEmpty());
+    CHECK(!sections.Get(PlumeCompiledSection::PortSources).IsEmpty());
+    CHECK(data.portSources.Size() == compiled.portSources.Size());
 }
 
 TEST(PlumeCompiler_PortBindingsSlots) {
@@ -453,10 +456,12 @@ TEST(PlumeCompiler_PortBindingsAbsent) {
     const PlumeCompiledSystem compiled = system.Compile(env, emitters);
     REQUIRE(compiled.succeeded);
     CHECK(compiled.portBindings.IsEmpty());
+    CHECK(compiled.portSources.IsEmpty());
     const Array<uint8> bytes = PortWrite(compiled);
     PlumeCompiledSections sections;
     REQUIRE(static_cast<bool>(ReadPlumeCompiledSystem(bytes.View(), sections)));
     CHECK(sections.Get(PlumeCompiledSection::PortBindings).IsEmpty());
+    CHECK(sections.Get(PlumeCompiledSection::PortSources).IsEmpty());
     PlumeCompiledSystemData data;
     REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
     CHECK(data.systemUpdate.ports.IsEmpty() && data.systemUpdate.externals.IsEmpty());

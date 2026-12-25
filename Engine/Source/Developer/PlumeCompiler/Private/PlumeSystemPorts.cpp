@@ -1,8 +1,12 @@
 #include "PlumeSystemPorts.h"
 #include "PlumeCompilerAllocator.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
+#include <Plume/PlumeCompiledPortSourceData.h>
+#include <Plume/PlumeInterpolatedSpawnMode.h>
+#include <Plume/PlumePortSourceKind.h>
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeUserNamespace.h>
 
@@ -12,6 +16,8 @@ namespace {
 
 // 시스템 스크립트의 이미터 번호다(이미터 문맥 없음).
 constexpr int32 PortsNoEmitter = -1;
+// 시스템 스크립트 수다(형식 스크립트 0·1 — 시스템 생성·갱신).
+constexpr usize PortsSystemScripts = 2;
 
 // 합성할 스크립트 하나와 그 자리다(시스템 단계면 emitter -1).
 struct PortsScript {
@@ -91,32 +97,443 @@ Result<void> PortsAddMessage(PlumeCompiledSystem& result, usize first, PlumeComp
     return Result<void>::Success();
 }
 
-// User. Parameter 원소 하나를 선언과 대조한다.
-Result<void> PortsCheckUser(const PlumeSystemCompileRequest& request, NamePool& names,
-                            const PlumeCompiledPort& port, const PortsScript& at, usize first,
-                            PlumeCompiledSystem& result) noexcept {
-    auto lease = names.Acquire(port.mapRead);
+// 근원 풀이 이름의 할당 종류다(9.9.2절).
+enum class PortsAssign : uint8 {
+    None,
+    User,
+    Object,
+};
+
+// 묶음 압축 상태다.
+enum class PortsVisit : uint8 {
+    NotYet,
+    OnPath,
+    Done,
+};
+
+// 근원 풀이 이름 하나다(할당·묶음·막힘 — 9.9.2절). 번호는 모두 형식 스크립트 차례다.
+struct PortsEntry {
+    Name name;
+    PortsAssign assign = PortsAssign::None;
+    // User면 userParameters 번호, Object면 origin 원소의 스크립트·원소 번호다.
+    usize decl = 0;
+    usize script = 0;
+    usize element = 0;
+    // 묶음 name → target이 있으면 참이다. bindOrder는 묶음을 만든 차례, bindAt은 그 원소의
+    // 스크립트다.
+    bool bound = false;
+    Name target;
+    usize bindOrder = 0;
+    usize bindAt = 0;
+    bool blocked = false;
+    PortsVisit visit = PortsVisit::NotYet;
+    usize terminal = 0;
+};
+
+// 근원 하나다(User면 a = 선언 번호, Object면 a·b = origin 스크립트·원소 번호).
+struct PortsSourceKey {
+    PortsAssign kind = PortsAssign::None;
+    usize a = 0;
+    usize b = 0;
+};
+
+// 형식 스크립트 차례에서 입자 생성은 같은 이미터 입자 갱신의 바로 앞 칸이다(9.9.4절).
+constexpr usize PortsSpawnBeforeUpdate = 1;
+
+// PortsFind의 "없음"이다.
+constexpr usize PortsNoIndex = NumericLimits<usize>::Max();
+
+// entries에서 name(대소문자 무시)의 항목 번호다. 없으면 PortsNoIndex다.
+usize PortsFind(const Array<PortsEntry>& entries, Name name) noexcept {
+    for (usize index = 0; index < entries.Size(); ++index) {
+        if (entries[index].name == name) {
+            return index;
+        }
+    }
+
+    return PortsNoIndex;
+}
+
+// name의 항목 번호다(없으면 더한다 — 앞서 얻은 참조는 무효가 된다).
+Result<usize> PortsEntryOf(Array<PortsEntry>& entries, Name name) noexcept {
+    const usize found = PortsFind(entries, name);
+    if (found != PortsNoIndex) {
+        return Result<usize>::Success(found);
+    }
+
+    PortsEntry entry;
+    entry.name = name;
+    if (!entries.TryPushBack(Move(entry))) {
+        return Result<usize>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<usize>::Success(entries.Size() - 1);
+}
+
+// subject 이름 글로 메시지 하나를 더한다(PortsAddMessage — 같은 이름·code는 한 번).
+Result<void> PortsNameMessage(NamePool& names, PlumeCompiledSystem& result, usize first,
+                              PlumeCompileMessageCode code, Name subject,
+                              const PortsScript& at) noexcept {
+    auto lease = names.Acquire(subject);
     if (!lease) {
         return Result<void>::Failure(lease.Error());
     }
 
-    const StringView text = lease.Value().View();
-    if (!text.StartsWith(PlumeUserPrefix)) {
-        return Result<void>::Success();
-    }
+    return PortsAddMessage(result, first, code, lease.Value().View(), at);
+}
 
-    for (const PlumeUserParameterDecl& decl : request.userParameters) {
-        if (decl.name != port.mapRead) {
+// 9.9.2절 모으기 1–3: User 선언, 시스템 스크립트 원소의 mapWrites(형식 차례·쓴 차례). 겹침은
+// PortParameterAssignedTwice(둘째 자리)이고 그 이름을 막는다. bindings는 묶음을 만든 차례다.
+Result<void> PortsCollect(const PlumeSystemCompileRequest& request, NamePool& names,
+                          Span<const PortsScript> scripts, usize first, PlumeCompiledSystem& result,
+                          Array<PortsEntry>& entries, Array<usize>& bindings) noexcept {
+    for (usize decl = 0; decl < request.userParameters.Size(); ++decl) {
+        // User. 이름공간이 아닌 선언은 User 근원이 아니다(형식 PortSources의 User 근원 규칙 —
+        // 9.9.2절). 그 이름을 읽는 원소는 시스템 스크립트 쓰기가 없으면 Unwritten이다.
+        auto declName = names.Acquire(request.userParameters[decl].name);
+        if (!declName) {
+            return Result<void>::Failure(declName.Error());
+        }
+
+        if (!declName.Value().View().StartsWith(PlumeUserPrefix)) {
             continue;
         }
 
-        return decl.type == port.type
-                   ? Result<void>::Success()
-                   : PortsAddMessage(result, first, PlumeCompileMessageCode::TypeMismatch, text,
-                                     at);
+        auto index = PortsEntryOf(entries, request.userParameters[decl].name);
+        if (!index) {
+            return Result<void>::Failure(index.Error());
+        }
+
+        // 겹친 선언은 요청 검사가 이미 Error로 냈다(처음 선언만 본다).
+        PortsEntry& entry = entries[index.Value()];
+        if (entry.assign == PortsAssign::None) {
+            entry.assign = PortsAssign::User;
+            entry.decl = decl;
+        }
     }
 
-    return PortsAddMessage(result, first, PlumeCompileMessageCode::PortParameterUnbound, text, at);
+    for (usize script = 0; script < PortsSystemScripts; ++script) {
+        const Array<PlumeCompiledPort>& ports = scripts[script].script->ports;
+        for (usize element = 0; element < ports.Size(); ++element) {
+            const PlumeCompiledPort& port = ports[element];
+            const bool node = port.kind == PlumeCompiledPortKind::Node;
+            for (const Name write : port.mapWrites) {
+                if (!node && write == port.mapRead) {
+                    continue;
+                }
+
+                auto index = PortsEntryOf(entries, write);
+                if (!index) {
+                    return Result<void>::Failure(index.Error());
+                }
+
+                PortsEntry& entry = entries[index.Value()];
+                if (entry.blocked) {
+                    continue;
+                }
+
+                const bool sameBinding = !node && entry.bound && entry.target == port.mapRead;
+                if (sameBinding) {
+                    continue;
+                }
+
+                if (entry.assign != PortsAssign::None || entry.bound) {
+                    entry.blocked = true;
+                    if (auto added =
+                            PortsNameMessage(names, result, first,
+                                             PlumeCompileMessageCode::PortParameterAssignedTwice,
+                                             write, scripts[script]);
+                        !added) {
+                        return added;
+                    }
+
+                    continue;
+                }
+
+                if (node) {
+                    entry.assign = PortsAssign::Object;
+                    entry.script = script;
+                    entry.element = element;
+                    continue;
+                }
+
+                entry.bound = true;
+                entry.target = port.mapRead;
+                entry.bindOrder = bindings.Size();
+                entry.bindAt = script;
+                if (!bindings.TryPushBack(index.Value())) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 9.9.2절 모으기 4: 묶음마다 사슬 끝(terminal)을 정한다. 고리 하나에 PortParameterBindingCycle
+// 하나(subject는 고리 안에서 묶음을 처음 만든 이름)이고, 고리와 고리·막힌 이름으로 들어가는 사슬의
+// 이름은 막힌다.
+Result<void> PortsCompress(NamePool& names, Span<const PortsScript> scripts, usize first,
+                           PlumeCompiledSystem& result, Array<PortsEntry>& entries,
+                           Span<const usize> bindings) noexcept {
+    Array<usize> path(PlumeCompilerAllocator());
+    for (const usize binding : bindings) {
+        path.Clear();
+        usize current = binding;
+        usize terminal = binding;
+        while (true) {
+            const PortsEntry& entry = entries[current];
+            if (entry.visit == PortsVisit::Done) {
+                terminal = entry.terminal;
+                break;
+            }
+
+            if (entry.blocked || !entry.bound) {
+                terminal = current;
+                break;
+            }
+
+            if (entry.visit == PortsVisit::OnPath) {
+                usize start = 0;
+                while (path[start] != current) {
+                    ++start;
+                }
+
+                usize subject = current;
+                for (usize step = start; step < path.Size(); ++step) {
+                    if (entries[path[step]].bindOrder < entries[subject].bindOrder) {
+                        subject = path[step];
+                    }
+
+                    entries[path[step]].blocked = true;
+                }
+
+                if (auto added = PortsNameMessage(
+                        names, result, first, PlumeCompileMessageCode::PortParameterBindingCycle,
+                        entries[subject].name, scripts[entries[subject].bindAt]);
+                    !added) {
+                    return added;
+                }
+
+                terminal = current;
+                break;
+            }
+
+            if (!path.TryPushBack(current)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            entries[current].visit = PortsVisit::OnPath;
+            const Name target = entry.target;
+            auto next = PortsEntryOf(entries, target);
+            if (!next) {
+                return Result<void>::Failure(next.Error());
+            }
+
+            current = next.Value();
+        }
+
+        const bool blocked = entries[terminal].blocked;
+        for (const usize step : path) {
+            entries[step].visit = PortsVisit::Done;
+            entries[step].terminal = terminal;
+            entries[step].blocked = entries[step].blocked || blocked;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 두 Node 원소의 origin 칸이 같은가(보간 생성 공유 — 9.9.2절).
+bool PortsSameOrigin(const PlumeCompiledPort& left, const PlumeCompiledPort& right) noexcept {
+    return left.owner == right.owner && left.emitter == right.emitter &&
+           left.script == right.script && left.scriptVersion == right.scriptVersion &&
+           left.node == right.node && left.sourceEmitter == right.sourceEmitter;
+}
+
+// Node 원소의 근원이다: 자기 자신, 또는 보간 생성 이미터의 입자 갱신이면 origin 칸이 같은 첫 입자
+// 생성 Node 원소(입자 생성 스크립트는 형식 차례로 바로 앞이다).
+PortsSourceKey PortsNodeSource(const PlumeSystemCompileRequest& request,
+                               Span<const PortsScript> scripts, usize script,
+                               usize element) noexcept {
+    const PortsScript& at = scripts[script];
+    const PlumeCompiledPort& port = at.script->ports[element];
+    const bool interpolated = at.emitter != PortsNoEmitter &&
+                              at.script->role == PlumeScriptRole::ParticleUpdate &&
+                              request.emitters[static_cast<usize>(at.emitter)].interpolatedSpawn !=
+                                  PlumeInterpolatedSpawnMode::NoInterpolation;
+    if (interpolated) {
+        const usize spawn = script - PortsSpawnBeforeUpdate;
+        const Array<PlumeCompiledPort>& spawnPorts = scripts[spawn].script->ports;
+        for (usize index = 0; index < spawnPorts.Size(); ++index) {
+            if (spawnPorts[index].kind == PlumeCompiledPortKind::Node &&
+                PortsSameOrigin(spawnPorts[index], port)) {
+                return PortsSourceKey{PortsAssign::Object, spawn, index};
+            }
+        }
+    }
+
+    return PortsSourceKey{PortsAssign::Object, script, element};
+}
+
+// Parameter 원소의 근원이다(9.9.2절 원소마다). 근원이 없으면 found가 거짓이다(메시지는 여기나
+// 모으기·압축이 낸다).
+Result<void> PortsParameterSource(const PlumeSystemCompileRequest& request, NamePool& names,
+                                  Span<const PortsScript> scripts, usize script,
+                                  const PlumeCompiledPort& port, usize first,
+                                  const Array<PortsEntry>& entries, PlumeCompiledSystem& result,
+                                  PortsSourceKey& out, bool& found) noexcept {
+    found = false;
+    const usize read = PortsFind(entries, port.mapRead);
+    // 막힌 이름(겹침·고리 — 메시지는 모으기·압축이 냈다)은 terminal을 보기 전에 끝낸다(막힌 묶음은
+    // terminal이 정해지지 않았을 수 있다).
+    if (read != PortsNoIndex && entries[read].blocked) {
+        return Result<void>::Success();
+    }
+
+    usize resolved = read;
+    if (read != PortsNoIndex && entries[read].bound) {
+        resolved = entries[read].terminal;
+    }
+
+    if (resolved != PortsNoIndex && entries[resolved].blocked) {
+        return Result<void>::Success();
+    }
+
+    const PortsScript& at = scripts[script];
+    const Name subject = resolved == PortsNoIndex ? port.mapRead : entries[resolved].name;
+    const PortsAssign assign =
+        resolved == PortsNoIndex ? PortsAssign::None : entries[resolved].assign;
+    if (assign == PortsAssign::None) {
+        auto lease = names.Acquire(subject);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        const StringView text = lease.Value().View();
+        const PlumeCompileMessageCode code = text.StartsWith(PlumeUserPrefix)
+                                                 ? PlumeCompileMessageCode::PortParameterUnbound
+                                                 : PlumeCompileMessageCode::PortParameterUnwritten;
+        return PortsAddMessage(result, first, code, text, at);
+    }
+
+    const PortsEntry& entry = entries[resolved];
+    const PlumeTypeId type = assign == PortsAssign::User
+                                 ? request.userParameters[entry.decl].type
+                                 : scripts[entry.script].script->ports[entry.element].type;
+    if (type != port.type) {
+        return PortsNameMessage(names, result, first, PlumeCompileMessageCode::TypeMismatch,
+                                subject, at);
+    }
+
+    out = assign == PortsAssign::User ? PortsSourceKey{assign, entry.decl, 0}
+                                      : PortsSourceKey{assign, entry.script, entry.element};
+    found = true;
+    return Result<void>::Success();
+}
+
+// 근원 하나를 portSources 꼴로 더한다(이름은 글 사본).
+Result<void> PortsAddSource(const PlumeSystemCompileRequest& request, NamePool& names,
+                            Span<const PortsScript> scripts, const PortsSourceKey& key,
+                            PlumeCompiledSystem& result) noexcept {
+    PlumeCompiledPortSourceData data(PlumeCompilerAllocator());
+    if (key.kind == PortsAssign::User) {
+        const PlumeUserParameterDecl& decl = request.userParameters[key.a];
+        data.kind = PlumePortSourceKind::User;
+        data.type = decl.type;
+        if (auto copied = PortsCopyName(names, decl.name, data.name); !copied) {
+            return copied;
+        }
+    } else {
+        const PlumeCompiledPort& origin = scripts[key.a].script->ports[key.b];
+        data.kind = PlumePortSourceKind::Object;
+        data.type = origin.type;
+        data.script = static_cast<int32>(key.a);
+        data.element = static_cast<int32>(key.b);
+        if (!origin.mapWrites.IsEmpty()) {
+            if (auto copied = PortsCopyName(names, origin.mapWrites[0], data.name); !copied) {
+                return copied;
+            }
+        }
+    }
+
+    return result.portSources.TryPushBack(Move(data))
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::OutOfMemory);
+}
+
+// 9.9.2절 근원 풀이 전체다: 모으기·압축·원소마다·근원 차례(처음 쓰인 차례).
+Result<void> PortsResolveSources(const PlumeSystemCompileRequest& request, NamePool& names,
+                                 Span<const PortsScript> scripts,
+                                 PlumeCompiledSystem& result) noexcept {
+    const usize first = result.messages.Size();
+    Array<PortsEntry> entries(PlumeCompilerAllocator());
+    Array<usize> bindings(PlumeCompilerAllocator());
+    if (auto collected = PortsCollect(request, names, scripts, first, result, entries, bindings);
+        !collected) {
+        return collected;
+    }
+
+    if (auto compressed = PortsCompress(names, scripts, first, result, entries, bindings.View());
+        !compressed) {
+        return compressed;
+    }
+
+    Array<PortsSourceKey> keys(PlumeCompilerAllocator());
+    for (usize script = 0; script < scripts.Size(); ++script) {
+        Array<PlumeCompiledPort>& ports = scripts[script].script->ports;
+        for (usize element = 0; element < ports.Size(); ++element) {
+            PlumeCompiledPort& port = ports[element];
+            PortsSourceKey key;
+            if (port.kind == PlumeCompiledPortKind::Node) {
+                key = PortsNodeSource(request, scripts, script, element);
+            } else {
+                bool found = false;
+                if (auto resolved = PortsParameterSource(request, names, scripts, script, port,
+                                                         first, entries, result, key, found);
+                    !resolved) {
+                    return resolved;
+                }
+
+                if (!found) {
+                    continue;
+                }
+            }
+
+            usize number = 0;
+            while (number < keys.Size() && (keys[number].kind != key.kind ||
+                                            keys[number].a != key.a || keys[number].b != key.b)) {
+                ++number;
+            }
+
+            if (number == keys.Size()) {
+                if (!keys.TryPushBack(key)) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                if (auto added = PortsAddSource(request, names, scripts, key, result); !added) {
+                    return added;
+                }
+            }
+
+            port.source = static_cast<uint32>(number);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 앞 단계에 Error가 있는가(그러면 풀이하지 않는다 — 실패한 스크립트의 빠진 쓰기가 잇따른
+// 메시지를 내지 않게).
+bool PortsHasErrors(const PlumeCompiledSystem& result) noexcept {
+    for (const PlumeCompileMessage& message : result.messages) {
+        if (message.severity == PlumeCompileSeverity::Error) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace
@@ -144,20 +561,12 @@ Result<void> PlumeComposePorts(const PlumeSystemCompileRequest& request, NamePoo
         }
     }
 
-    const usize first = result.messages.Size();
-    for (const PortsScript& at : scripts) {
-        for (const PlumeCompiledPort& port : at.script->ports) {
-            if (port.kind != PlumeCompiledPortKind::Parameter) {
-                continue;
-            }
-
-            if (auto checked = PortsCheckUser(request, names, port, at, first, result); !checked) {
-                return checked;
-            }
-        }
+    result.portSources.Clear();
+    if (PortsHasErrors(result)) {
+        return Result<void>::Success();
     }
 
-    return Result<void>::Success();
+    return PortsResolveSources(request, names, scripts.View(), result);
 }
 
 Result<void> PlumeCopyPortBindings(const PlumeSystemCompileRequest& request, NamePool& names,
@@ -188,6 +597,7 @@ Result<void> PlumeCopyPortBindings(const PlumeSystemCompileRequest& request, Nam
             data.script = port.script;
             data.scriptVersion = port.scriptVersion;
             data.node = port.node;
+            data.source = port.source;
             if (auto copied = PortsCopyName(names, port.name, data.name); !copied) {
                 return copied;
             }

@@ -151,10 +151,15 @@ enum class PlumeCompileMessageCode : uint16 {
     PortSpecifierInvalid,
     PortCallUnbound,
     PortValueMissing,
-    PortParameterUnbound
+    PortParameterUnbound,
+    // 포트 근원 풀이(Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md 9.9.2절 — subject는
+    // 포트 매개변수 이름): 읽는데 쓰는 곳이 없음, 한 이름에 다른 근원 둘, 묶음 고리(PUD261).
+    PortParameterUnwritten,
+    PortParameterAssignedTwice,
+    PortParameterBindingCycle
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 100;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 103;
 
 // code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
 // 표시용이 아니다(화면 문구는 FormatPlumeCompileMessage). 모르는 값이면 빈 문자열이다.

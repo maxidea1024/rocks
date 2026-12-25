@@ -24,6 +24,8 @@
 // - mapRead: Parameter가 읽은 이름(Node는 빈 글)이다.
 // - mapWrites: 시스템 스크립트가 주 이름공간에 이 값을 쓴 이름(처음 쓴 차례)이다.
 // - sourceEmitter: 원소를 만든 틀의 이미터 이름(없으면 빈 글)이다.
+// - source: 시스템 portSources 번호다(근원 풀이 — Docs/Design/Plume/09-DataPorts/
+//   09.9-Pu8cPortCook.ko.md 9.9.2절). 같은 번호의 원소는 같은 객체를 쓴다.
 //
 // 사용 예:
 //   for (const PlumeCompiledPortData& port : data.systemUpdate.ports) {
@@ -49,6 +51,7 @@ struct PlumeCompiledPortData {
     String mapRead;
     Array<String> mapWrites;
     String sourceEmitter;
+    uint32 source = 0;
 };
 
 } // namespace rocks

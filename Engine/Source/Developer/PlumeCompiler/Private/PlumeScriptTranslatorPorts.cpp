@@ -403,6 +403,13 @@ uint32 PlumeScriptTranslator::PortMapRead(uint32 node, Name key, PlumeTypeId typ
         return InputPortValue(node, defaultPin, type, false);
     }
 
+    // 인스턴스 스크립트의 인스턴스 이름(System.·활성 이미터 이름 — mapWrites와 같은 판정)은 다른
+    // 스크립트나 앞 프레임이 쓴 포트 매개변수다(UE 외부 DI 등록 — 9.9.3절 PUD266). 쓰는 곳은 시스템
+    // 합성의 근원 풀이가 찾는다.
+    if (instance_ && IsInstanceName(text)) {
+        return ParameterPortValue(node, name, type, id, key);
+    }
+
     // 값을 찾지 못했다. 소비 자리가 PortValueMissing을 낸다(UE는 외부 DI 자리 표시로 조용히 돎 —
     // PUD252).
     return MakeMissingPort(type, key);
@@ -438,6 +445,13 @@ uint32 PlumeScriptTranslator::PortBindingRead(uint32 node, uint32 frame,
 
     if (LatestWrite(readHead, bound, value)) {
         return PortChainValue(value, type, id, pin, bound);
+    }
+
+    // 묶은 이름도 인스턴스 이름이면 포트 매개변수다(UE는 묶은 이름을 HandleParameterRead로 다시
+    // 읽는다 — 9.9.3절).
+    NameLease boundLease;
+    if (instance_ && IsInstanceName(NameText(bound, boundLease))) {
+        return ParameterPortValue(node, bound, type, id, pin);
     }
 
     ReportName(PlumeCompileMessageCode::CannotFindBinding, id, pin, variable.binding);

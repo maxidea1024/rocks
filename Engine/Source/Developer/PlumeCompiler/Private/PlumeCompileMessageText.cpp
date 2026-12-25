@@ -487,6 +487,21 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
                    "Port parameter {Name} is not declared by the system",
                    {.note = "Plume compile message. Name is the variable, type, node, emitter or "
                             "operation name."});
+    case PlumeCompileMessageCode::PortParameterUnwritten:
+        return Loc("Plume.Compile.PortParameterUnwritten",
+                   "Port parameter {Name} is read but nothing writes it",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::PortParameterAssignedTwice:
+        return Loc("Plume.Compile.PortParameterAssignedTwice",
+                   "Port parameter {Name} is given two different port values",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::PortParameterBindingCycle:
+        return Loc("Plume.Compile.PortParameterBindingCycle",
+                   "Port parameter {Name} is part of a binding cycle",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     }
 
     return Optional<TextLiteral>();

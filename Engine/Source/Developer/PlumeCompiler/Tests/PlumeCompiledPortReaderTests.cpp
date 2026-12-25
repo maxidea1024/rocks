@@ -11,11 +11,12 @@
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumePortLimits.h>
 #include <Plume/PlumePortRegistry.h>
+#include <Plume/PlumePortSourceKind.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
 #include <PlumeVm/PlumeVmProgram.h>
 #include <TestSupport/Test.h>
 
-// PU8b2 PortBindings 구역 읽기 검사 시험이다(9.8.8절 읽기 검사 —
+// PU8b2 PortBindings·PU8c1 PortSources 구역 읽기 검사 시험이다(9.8.8·9.9.4절 읽기 검사 —
 // Docs/Design/Plume/09-DataPorts/09.8-Pu8bPortCompile.ko.md): 손으로 만든 구역 byte로 틀·타입·
 // kind·owner·칸 정합(비활성 이미터 slot 포함)·이름·외부 함수·정규 꼴 항목마다 CorruptData와 Error
 // 로그(Section·Cause), out 그대로. 양성: 기본 구역, 번호 붙은 Parameter 이름·Script owner·specifier
@@ -49,9 +50,26 @@ constexpr usize PortHandScripts = 6;
 constexpr usize PortHandSystemUpdate = 1;
 constexpr usize PortHandSpawnA = 2;
 constexpr usize PortHandUpdateA = 3;
+constexpr usize PortHandUpdateB = 5;
 // 서술 판·서술 specifier를 쓰라는 표지다.
 constexpr int64 PortHandDescribed = -1;
 constexpr uint32 PortHandCounted = NumericLimits<uint32>::Max();
+// 원소 근원 번호를 자동(형식 차례로 Node는 자기 근원, Parameter는 mapRead 이름의 User 근원 — 처음
+// 쓰인 차례)으로 정하라는 표지다.
+constexpr int64 PortHandAutoSource = -1;
+// 근원 시험 손 구역의 근원 수(SPort·User.Fx·A.Port)와 자리 수(덧붙인 근원 하나 포함)다.
+constexpr usize PortHandSourceBase = 3;
+constexpr usize PortHandSourceSlots = 4;
+// 근원 시험의 모르는 근원 kind다.
+constexpr uint8 PortHandUnknownSourceKind = 3;
+// 범위 밖 원소·근원 번호다.
+constexpr int32 PortHandOutOfRangeElement = 5;
+constexpr int64 PortHandOutOfRangeSource = 7;
+// 근원 구역 첫 근원(타입 "PlumeFixturePort" 16 byte, 이름 "System.Fx" 9 byte)의 이름 길이·이름·
+// 이름 채움 byte 자리다(u32 수 4 + kind·예약 4 + 타입 글 4 + 16).
+constexpr usize PortSourceNameLengthAt = 28;
+constexpr usize PortSourceNameAt = 32;
+constexpr usize PortSourceNamePaddingAt = 41;
 constexpr StringView PortReaderCorrupt =
     "Compiled Plume system data is corrupt in {Section}: {Cause}";
 
@@ -73,6 +91,18 @@ struct HandPort {
     StringView mapRead;
     Span<const StringView> writes;
     StringView source;
+    int64 sourceIndex = PortHandAutoSource;
+};
+
+// 손 근원 하나다(PortSources 구역 — 9.9.4절).
+struct HandSource {
+    uint8 kind = 0;
+    uint8 reserved8 = 0;
+    uint16 reserved = 0;
+    StringView type;
+    StringView name;
+    int32 script = -1;
+    int32 element = -1;
 };
 
 struct HandExternal {
@@ -107,7 +137,8 @@ HandPort PortHandNode() noexcept {
                     .node = Guid{PortHandNodeHigh, 1},
                     .mapRead = StringView(),
                     .writes = Span<const StringView>(),
-                    .source = SystemEmitterA};
+                    .source = SystemEmitterA,
+                    .sourceIndex = PortHandAutoSource};
 }
 
 // 시스템 스크립트의 User. Parameter 원소다.
@@ -123,7 +154,8 @@ HandPort PortHandParameter() noexcept {
                     .node = Guid(),
                     .mapRead = "User.Fx",
                     .writes = Span<const StringView>(),
-                    .source = StringView()};
+                    .source = StringView(),
+                    .sourceIndex = PortHandAutoSource};
 }
 
 HandExternal PortHandScale() noexcept {
@@ -148,7 +180,7 @@ void PortHandGuid(ByteWriter& writer, Guid id) noexcept {
     writer.WriteU64LE(id.low);
 }
 
-void PortHandWritePort(ByteWriter& writer, const HandPort& port) noexcept {
+void PortHandWritePort(ByteWriter& writer, const HandPort& port, uint32 source) noexcept {
     PortHandText(writer, port.name);
     PortHandText(writer, port.type);
     writer.WriteU8(port.kind);
@@ -165,6 +197,7 @@ void PortHandWritePort(ByteWriter& writer, const HandPort& port) noexcept {
     }
 
     PortHandText(writer, port.source);
+    writer.WriteU32LE(source);
 }
 
 void PortHandWriteExternal(ByteWriter& writer, PlumeTypeId portType,
@@ -196,17 +229,117 @@ void PortHandWriteExternal(ByteWriter& writer, PlumeTypeId portType,
     }
 }
 
-// 스크립트 PortHandScripts개의 구역 byte다(scripts에 없는 자리는 원소 0). trailing은 끝에 붙이는
-// 0 byte 수다.
+// 형식 스크립트 index의 손 스크립트다(없으면 null).
+const HandScript* PortHandFind(Span<const HandScript> scripts, usize index) noexcept {
+    const HandScript* found = nullptr;
+    for (const HandScript& script : scripts) {
+        found = script.index == index ? &script : found;
+    }
+
+    return found;
+}
+
+// 자동 근원이다: numbers는 형식 차례 원소마다 번호, sources는 처음 쓰인 차례 근원이다.
+struct HandAuto {
+    HandAuto() noexcept : numbers(TestAllocator()), sources(TestAllocator()) {
+    }
+
+    Array<uint32> numbers;
+    Array<HandSource> sources;
+};
+
+HandAuto PortHandAuto(Span<const HandScript> scripts) noexcept {
+    HandAuto out;
+    for (usize index = 0; index < PortHandScripts; ++index) {
+        const HandScript* found = PortHandFind(scripts, index);
+        if (found == nullptr || found->portCount != PortHandCounted) {
+            continue;
+        }
+
+        for (usize element = 0; element < found->ports.Size(); ++element) {
+            const HandPort& port = found->ports[element];
+            const bool node = port.kind == static_cast<uint8>(PlumeCompiledPortKind::Node);
+            usize number = out.sources.Size();
+            for (usize earlier = 0; !node && earlier < out.sources.Size(); ++earlier) {
+                if (out.sources[earlier].kind == static_cast<uint8>(PlumePortSourceKind::User) &&
+                    out.sources[earlier].name == port.mapRead) {
+                    number = earlier;
+                }
+            }
+
+            if (number == out.sources.Size()) {
+                const HandSource source =
+                    node ? HandSource{.kind = static_cast<uint8>(PlumePortSourceKind::Object),
+                                      .reserved8 = 0,
+                                      .reserved = 0,
+                                      .type = port.type,
+                                      .name = port.writes.IsEmpty() ? StringView() : port.writes[0],
+                                      .script = static_cast<int32>(index),
+                                      .element = static_cast<int32>(element)}
+                         : HandSource{.kind = static_cast<uint8>(PlumePortSourceKind::User),
+                                      .reserved8 = 0,
+                                      .reserved = 0,
+                                      .type = port.type,
+                                      .name = port.mapRead,
+                                      .script = -1,
+                                      .element = -1};
+                Need(out.sources.TryPushBack(source).IsOk(), "port hand source failed");
+            }
+
+            Need(out.numbers.TryPushBack(static_cast<uint32>(number)).IsOk(),
+                 "port hand source number failed");
+        }
+    }
+
+    return out;
+}
+
+// 근원 구역 byte다. trailing은 끝에 붙이는 0 byte 수다.
+Array<uint8> PortHandSourceBytes(Span<const HandSource> sources, usize trailing = 0) noexcept {
+    Array<uint8> bytes(TestAllocator());
+    ByteWriter writer(bytes);
+    writer.WriteU32LE(static_cast<uint32>(sources.Size()));
+    for (const HandSource& source : sources) {
+        writer.WriteU8(source.kind);
+        writer.WriteU8(source.reserved8);
+        writer.WriteU16LE(source.reserved);
+        PortHandText(writer, source.type);
+        PortHandText(writer, source.name);
+        writer.WriteU32LE(static_cast<uint32>(source.script));
+        writer.WriteU32LE(static_cast<uint32>(source.element));
+    }
+
+    writer.WriteZeros(trailing);
+    Need(static_cast<bool>(writer.Status()), "port hand source write failed");
+    return bytes;
+}
+
+// scripts의 자동 근원 구역 byte다.
+Array<uint8> PortHandAutoSources(Span<const HandScript> scripts) noexcept {
+    const HandAuto automatic = PortHandAuto(scripts);
+    return PortHandSourceBytes(automatic.sources.View());
+}
+
+// 결합 구역 읽기에서 거절되는 시험의 자리 표시 근원 구역이다(두 구역은 함께 있어야 하고, 결합
+// 구역이 먼저 읽혀 내용은 보지 않는다).
+Array<uint8> PortHandPlaceholderSources() noexcept {
+    Array<uint8> bytes(TestAllocator());
+    ByteWriter writer(bytes);
+    writer.WriteU32LE(1);
+    Need(static_cast<bool>(writer.Status()), "port hand placeholder write failed");
+    return bytes;
+}
+
+// 스크립트 PortHandScripts개의 구역 byte다(scripts에 없는 자리는 원소 0). 원소 근원 번호는
+// sourceIndex, 자동이면 PortHandAuto 번호다. trailing은 끝에 붙이는 0 byte 수다.
 Array<uint8> PortHandSection(PlumeTypeId portType, Span<const HandScript> scripts,
                              usize trailing = 0) noexcept {
+    const HandAuto automatic = PortHandAuto(scripts);
+    usize numbered = 0;
     Array<uint8> bytes(TestAllocator());
     ByteWriter writer(bytes);
     for (usize index = 0; index < PortHandScripts; ++index) {
-        const HandScript* found = nullptr;
-        for (const HandScript& script : scripts) {
-            found = script.index == index ? &script : found;
-        }
+        const HandScript* found = PortHandFind(scripts, index);
 
         if (found == nullptr) {
             writer.WriteU32LE(0);
@@ -219,7 +352,11 @@ Array<uint8> PortHandSection(PlumeTypeId portType, Span<const HandScript> script
         } else {
             writer.WriteU32LE(static_cast<uint32>(found->ports.Size()));
             for (const HandPort& port : found->ports) {
-                PortHandWritePort(writer, port);
+                const uint32 source = port.sourceIndex == PortHandAutoSource
+                                          ? automatic.numbers[numbered]
+                                          : static_cast<uint32>(port.sourceIndex);
+                PortHandWritePort(writer, port, source);
+                ++numbered;
             }
         }
 
@@ -284,8 +421,10 @@ struct PortHandBase {
     Array<uint8> bytes;
 };
 
-// valid의 PortBindings 구역을 section으로 바꾼 형식 byte다.
-Array<uint8> PortHandRebuild(const Array<uint8>& valid, const Array<uint8>& section) noexcept {
+// valid의 PortBindings·PortSources 구역을 section·sources로 바꾼 형식 byte다(빈 배열이면 그
+// 구역이 없다).
+Array<uint8> PortHandRebuild(const Array<uint8>& valid, const Array<uint8>& section,
+                             const Array<uint8>& sources) noexcept {
     PlumeCompiledSections sections;
     Need(static_cast<bool>(ReadPlumeCompiledSystem(valid.View(), sections)),
          "port reader base did not frame");
@@ -293,9 +432,13 @@ Array<uint8> PortHandRebuild(const Array<uint8>& valid, const Array<uint8>& sect
     usize count = 0;
     for (uint32 kind = 1; kind <= PlumeCompiledSectionCount; ++kind) {
         const auto sectionKind = static_cast<PlumeCompiledSection>(kind);
-        const Span<const uint8> bytes = sectionKind == PlumeCompiledSection::PortBindings
-                                            ? section.View()
-                                            : sections.Get(sectionKind);
+        Span<const uint8> bytes = sections.Get(sectionKind);
+        if (sectionKind == PlumeCompiledSection::PortBindings) {
+            bytes = section.View();
+        } else if (sectionKind == PlumeCompiledSection::PortSources) {
+            bytes = sources.View();
+        }
+
         if (!bytes.IsEmpty()) {
             views[count++] = PlumeCompiledSectionView{sectionKind, bytes};
         }
@@ -308,20 +451,29 @@ Array<uint8> PortHandRebuild(const Array<uint8>& valid, const Array<uint8>& sect
     return bytes;
 }
 
-// 구역 byte section으로 바꾼 형식 byte가 cause로 거절되고 out이 그대로인가.
-bool PortHandRejectsSection(const PortHandBase& base, const Array<uint8>& section,
-                            StringView cause) noexcept {
-    const Array<uint8> bytes = PortHandRebuild(base.bytes, section);
+// 구역 byte section·sources로 바꾼 형식 byte가 구역 sectionName의 cause로 거절되고 out이
+// 그대로인가.
+bool PortHandRejectsBoth(const PortHandBase& base, const Array<uint8>& section,
+                         const Array<uint8>& sources, StringView sectionName,
+                         StringView cause) noexcept {
+    const Array<uint8> bytes = PortHandRebuild(base.bytes, section, sources);
     PlumeCompiledSystemData data;
     PlumeCompilerTestLogs logs;
     LogInstallScope installed(logs.logs);
     auto read = ReadPlumeCompiledSystemData(bytes.View(), data);
     String expected(TestAllocator());
-    Need(expected.TryAppend("Section=PortBindings;Cause=") && expected.TryAppend(cause) &&
-             expected.TryAppend(";"),
+    Need(expected.TryAppend("Section=") && expected.TryAppend(sectionName) &&
+             expected.TryAppend(";Cause=") && expected.TryAppend(cause) && expected.TryAppend(";"),
          "port reader text failed");
     return !read && read.Error() == ErrorCode::CorruptData && data.emitters.IsEmpty() &&
            logs.CountWith(LogLevel::Error, PortReaderCorrupt, expected.View()) == 1;
+}
+
+// 결합 구역 byte section으로 바꾼 형식 byte가 PortBindings의 cause로 거절되는가(근원 구역은 자리
+// 표시).
+bool PortHandRejectsSection(const PortHandBase& base, const Array<uint8>& section,
+                            StringView cause) noexcept {
+    return PortHandRejectsBoth(base, section, PortHandPlaceholderSources(), "PortBindings", cause);
 }
 
 // scripts로 만든 구역이 cause로 거절되는가.
@@ -364,6 +516,114 @@ bool PortRejectsExternal(const PortHandBase& base, PlumeTypeId portType,
                                              .portCount = PortHandCounted,
                                              .externalCount = PortHandCounted}};
     return PortHandRejects(base, portType, scripts, cause);
+}
+
+// SourceHand 기본 스크립트 수(시스템 갱신·A 입자 생성·A 입자 갱신)다.
+constexpr usize SourceHandScripts = 3;
+
+// 근원 시험의 손 구역이다: 시스템 갱신 [SPort(System.Fx에 씀), User.Fx], A 입자 생성 [A.Port],
+// A 입자 갱신 [A.Port(생성과 같은 origin — 공유), System.Fx, User.Fx]. 근원은 처음 쓰인 차례로
+// SPort(객체 — 이름 System.Fx)·User.Fx(User)·A 입자 생성 A.Port(객체)다. 만든 뒤 칸을 고쳐 손상
+// 시험을 만든다(복사하지 않는다 — Span이 멤버를 가리킨다).
+struct SourceHand {
+    SourceHand() noexcept {
+        HandPort written = PortHandNode();
+        written.name = "SPort";
+        written.owner = static_cast<uint8>(PlumePortOwnerKind::System);
+        written.emitter = -1;
+        written.node = Guid{PortHandNodeHigh, 2};
+        written.writes = Span<const StringView>(writes, 1);
+        written.source = StringView();
+        written.sourceIndex = 0;
+        system[0] = written;
+        system[1] = PortHandParameter();
+        system[1].sourceIndex = 1;
+        spawn[0] = PortHandNode();
+        spawn[0].sourceIndex = 2;
+        update[0] = PortHandNode();
+        update[0].sourceIndex = 2;
+        update[1] = PortHandParameter();
+        update[1].name = "System.Fx";
+        update[1].mapRead = "System.Fx";
+        update[1].source = SystemEmitterA;
+        update[1].sourceIndex = 0;
+        update[2] = PortHandParameter();
+        update[2].source = SystemEmitterA;
+        update[2].sourceIndex = 1;
+        sources[0] = HandSource{.kind = static_cast<uint8>(PlumePortSourceKind::Object),
+                                .reserved8 = 0,
+                                .reserved = 0,
+                                .type = PortHandType,
+                                .name = "System.Fx",
+                                .script = static_cast<int32>(PortHandSystemUpdate),
+                                .element = 0};
+        sources[1] = HandSource{.kind = static_cast<uint8>(PlumePortSourceKind::User),
+                                .reserved8 = 0,
+                                .reserved = 0,
+                                .type = PortHandType,
+                                .name = "User.Fx",
+                                .script = -1,
+                                .element = -1};
+        sources[2] = HandSource{.kind = static_cast<uint8>(PlumePortSourceKind::Object),
+                                .reserved8 = 0,
+                                .reserved = 0,
+                                .type = PortHandType,
+                                .name = StringView(),
+                                .script = static_cast<int32>(PortHandSpawnA),
+                                .element = 0};
+    }
+
+    SourceHand(const SourceHand&) = delete;
+    SourceHand& operator=(const SourceHand&) = delete;
+
+    Array<uint8> Section(PlumeTypeId portType) const noexcept {
+        const HandScript scripts[] = {HandScript{.index = PortHandSystemUpdate,
+                                                 .ports = system,
+                                                 .externals = Span<const HandExternal>(),
+                                                 .portCount = PortHandCounted,
+                                                 .externalCount = PortHandCounted},
+                                      HandScript{.index = PortHandSpawnA,
+                                                 .ports = spawn,
+                                                 .externals = Span<const HandExternal>(),
+                                                 .portCount = PortHandCounted,
+                                                 .externalCount = PortHandCounted},
+                                      HandScript{.index = PortHandUpdateA,
+                                                 .ports = update,
+                                                 .externals = Span<const HandExternal>(),
+                                                 .portCount = PortHandCounted,
+                                                 .externalCount = PortHandCounted},
+                                      HandScript{.index = extraIndex,
+                                                 .ports = Span<const HandPort>(extra, extraCount),
+                                                 .externals = Span<const HandExternal>(),
+                                                 .portCount = PortHandCounted,
+                                                 .externalCount = PortHandCounted}};
+        // 덧붙인 스크립트가 없으면 앞 셋만 쓴다(같은 index면 뒤 스크립트가 앞 스크립트를 바꾼다).
+        const usize count = extraCount == 0 ? SourceHandScripts : SourceHandScripts + 1;
+        return PortHandSection(portType, Span<const HandScript>(scripts, count));
+    }
+
+    Array<uint8> Sources(usize trailing = 0) const noexcept {
+        return PortHandSourceBytes(Span<const HandSource>(sources, sourceCount), trailing);
+    }
+
+    // 기본 쓰기는 첫 이름 하나다(둘째 이름은 User. 쓰기 시험이 span을 넓혀 쓴다).
+    StringView writes[2] = {"System.Fx", "User.Gx"};
+    HandPort system[2];
+    HandPort spawn[1];
+    HandPort update[3];
+    // 덧붙이거나(새 index) 바꾸는(같은 index) 스크립트 하나다(extraCount 0이면 없다).
+    HandPort extra[2];
+    usize extraIndex = 0;
+    usize extraCount = 0;
+    HandSource sources[PortHandSourceSlots];
+    usize sourceCount = PortHandSourceBase;
+};
+
+// hand 구역이 PortSources의 cause로 거절되는가.
+bool PortSourceRejects(const PortHandBase& base, PlumeTypeId portType, const SourceHand& hand,
+                       StringView cause, usize trailing = 0) noexcept {
+    return PortHandRejectsBoth(base, hand.Section(portType), hand.Sources(trailing), "PortSources",
+                               cause);
 }
 
 } // namespace
@@ -418,7 +678,8 @@ TEST(PlumeCompiler_PortBindingsReads) {
                                              .externals = scale,
                                              .portCount = PortHandCounted,
                                              .externalCount = PortHandCounted}};
-    const Array<uint8> bytes = PortHandRebuild(base.bytes, PortHandSection(port, scripts));
+    const Array<uint8> bytes =
+        PortHandRebuild(base.bytes, PortHandSection(port, scripts), PortHandAutoSources(scripts));
     const Guid scriptId{PortHandScriptHigh, 1};
     const Guid nodeId{PortHandNodeHigh, 1};
     PlumeCompiledSystemData data;
@@ -737,6 +998,263 @@ TEST(PlumeCompiler_PortBindingsCorrupt) {
                                                  .externalCount = PortHandCounted}};
         CHECK(PortHandRejects(base, type, scripts, "the section has bytes left over",
                               PortHandTextAlignment));
+    }
+}
+
+TEST(PlumeCompiler_PortSourcesReads) {
+    // 양성: 객체 근원(첫 쓰기 이름)·User 근원·보간 생성 꼴 공유(입자 갱신 A.Port가 입자 생성 A.Port
+    // 근원), Parameter 원소의 시스템 쓰기 근원.
+    PortScriptEnv env;
+    PortHandBase base(env);
+    const PlumeTypeId type = env.ports.port;
+    const SourceHand hand;
+    const Array<uint8> bytes = PortHandRebuild(base.bytes, hand.Section(type), hand.Sources());
+    PlumeCompiledSystemData data;
+    REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
+    REQUIRE(data.portSources.Size() == PortHandSourceBase);
+    CHECK(data.portSources[0].kind == PlumePortSourceKind::Object);
+    CHECK(data.portSources[0].name.View() == "System.Fx");
+    CHECK(data.portSources[0].script == static_cast<int32>(PortHandSystemUpdate));
+    CHECK(data.portSources[0].element == 0);
+    CHECK(data.portSources[1].kind == PlumePortSourceKind::User);
+    CHECK(data.portSources[1].name.View() == "User.Fx");
+    CHECK(data.portSources[1].script == -1 && data.portSources[1].element == -1);
+    CHECK(data.portSources[2].kind == PlumePortSourceKind::Object);
+    CHECK(data.portSources[2].type == type);
+    CHECK(data.portSources[2].name.IsEmpty());
+    CHECK(data.portSources[2].script == static_cast<int32>(PortHandSpawnA));
+    CHECK(data.portSources[2].element == 0);
+    REQUIRE(data.emitters[0].particleUpdate.ports.Size() == 3);
+    CHECK(data.emitters[0].particleUpdate.ports[0].source == 2);
+    CHECK(data.emitters[0].particleUpdate.ports[1].source == 0);
+    CHECK(data.emitters[0].particleUpdate.ports[2].source == 1);
+    CHECK(data.systemUpdate.ports[1].source == 1);
+
+    // User. Parameter 원소는 그 이름에 쓴 시스템 스크립트 원소의 근원도 받는다(SPort가 User.Gx에도
+    // 씀 → 입자 갱신 User.Gx 읽기가 근원 0).
+    SourceHand written;
+    written.system[0].writes = Span<const StringView>(written.writes, 2);
+    written.update[2].name = "User.Gx";
+    written.update[2].mapRead = "User.Gx";
+    written.update[2].sourceIndex = 0;
+    const Array<uint8> writtenBytes =
+        PortHandRebuild(base.bytes, written.Section(type), written.Sources());
+    PlumeCompiledSystemData writtenData;
+    REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(writtenBytes.View(), writtenData)));
+    REQUIRE(writtenData.emitters[0].particleUpdate.ports.Size() == 3);
+    CHECK(writtenData.emitters[0].particleUpdate.ports[2].source == 0);
+}
+
+TEST(PlumeCompiler_PortSourcesCorrupt) {
+    PortScriptEnv env;
+    PortHandBase base(env);
+    const PlumeTypeId type = env.ports.port;
+    constexpr StringView both = "port sources and port bindings are not both present";
+    // 구역: 한쪽만 있음·빈 구역·남는 byte·예약 칸.
+    {
+        const SourceHand hand;
+        CHECK(PortHandRejectsBoth(base, hand.Section(type), Array<uint8>(TestAllocator()),
+                                  "PortSources", both));
+        CHECK(PortHandRejectsBoth(base, Array<uint8>(TestAllocator()), hand.Sources(),
+                                  "PortSources", both));
+        CHECK(PortHandRejectsBoth(base, hand.Section(type),
+                                  PortHandSourceBytes(Span<const HandSource>()), "PortSources",
+                                  "an empty section is present"));
+        CHECK(PortSourceRejects(base, type, hand, "the section has bytes left over",
+                                PortHandTextAlignment));
+    }
+
+    // 틀: 채움 byte·UTF-8·글 길이(첫 근원의 이름).
+    {
+        const SourceHand hand;
+        Array<uint8> sources = hand.Sources();
+        sources[PortSourceNamePaddingAt] = 1;
+        CHECK(PortHandRejectsBoth(base, hand.Section(type), sources, "PortSources",
+                                  "a padding byte is not zero"));
+        sources = hand.Sources();
+        sources[PortSourceNameAt] = PortHandBadUtf8;
+        CHECK(PortHandRejectsBoth(base, hand.Section(type), sources, "PortSources",
+                                  "text is not UTF-8"));
+        sources = hand.Sources();
+        sources[PortSourceNameLengthAt + 1] = PortHandLargeLength;
+        CHECK(PortHandRejectsBoth(base, hand.Section(type), sources, "PortSources",
+                                  "a length runs past the section"));
+    }
+
+    {
+        SourceHand hand;
+        hand.sources[1].reserved8 = 1;
+        CHECK(PortSourceRejects(base, type, hand, "a reserved field is not zero"));
+        hand.sources[1].reserved8 = 0;
+        hand.sources[1].reserved = 1;
+        CHECK(PortSourceRejects(base, type, hand, "a reserved field is not zero"));
+    }
+
+    // 근원 칸.
+    {
+        SourceHand hand;
+        hand.sources[1].kind = PortHandUnknownSourceKind;
+        CHECK(PortSourceRejects(base, type, hand, "a port source kind is unknown"));
+    }
+
+    {
+        SourceHand hand;
+        hand.sources[1].type = "float";
+        CHECK(PortSourceRejects(base, type, hand, "a port type name is not a port class"));
+        hand.sources[1].type = "PlumeNoSuchPortType";
+        CHECK(PortSourceRejects(base, type, hand, "a port type name is not registered"));
+    }
+
+    {
+        SourceHand hand;
+        hand.sources[1].name = "System.Fx";
+        CHECK(PortSourceRejects(base, type, hand, "a user port source is not a User. name"));
+    }
+
+    {
+        SourceHand hand;
+        hand.sources[1].script = static_cast<int32>(PortHandSystemUpdate);
+        CHECK(PortSourceRejects(base, type, hand, "a user port source has an origin element"));
+    }
+
+    {
+        SourceHand hand;
+        hand.sources[PortHandSourceBase] = hand.sources[1];
+        hand.sources[PortHandSourceBase].name = "user.fx";
+        hand.sourceCount = PortHandSourceSlots;
+        CHECK(PortSourceRejects(base, type, hand, "a user port source appears twice"));
+    }
+
+    {
+        SourceHand hand;
+        hand.sources[0].element = PortHandOutOfRangeElement;
+        CHECK(PortSourceRejects(base, type, hand, "an object port source origin is out of range"));
+    }
+
+    {
+        SourceHand hand;
+        hand.sources[0].element = 1;
+        CHECK(
+            PortSourceRejects(base, type, hand, "an object port source origin is not a node port"));
+    }
+
+    {
+        SourceHand hand;
+        hand.sources[0].script = static_cast<int32>(PortHandSpawnA);
+        CHECK(PortSourceRejects(base, type, hand,
+                                "an object port source origin does not use the source"));
+    }
+
+    {
+        SourceHand hand;
+        hand.sources[0].name = "System.Gx";
+        CHECK(PortSourceRejects(base, type, hand,
+                                "an object port source name is not its origin's first map write"));
+    }
+
+    {
+        SourceHand hand;
+        hand.sources[0].type = "PlumeFixtureOtherPort";
+        CHECK(PortSourceRejects(base, type, hand, "a port source type does not match its origin"));
+    }
+
+    // 원소와 근원.
+    {
+        SourceHand hand;
+        hand.update[1].sourceIndex = PortHandOutOfRangeSource;
+        CHECK(PortSourceRejects(base, type, hand, "a port source index is out of range"));
+    }
+
+    {
+        SourceHand hand;
+        hand.update[2].type = "PlumeFixtureOtherPort";
+        CHECK(PortSourceRejects(base, type, hand, "a port type does not match its source"));
+    }
+
+    {
+        SourceHand hand;
+        hand.update[0].sourceIndex = 1;
+        CHECK(PortSourceRejects(base, type, hand, "a node port does not use an object source"));
+    }
+
+    // 공유 꼴 위반: origin 칸 다름(node), 다른 이미터 slot의 입자 갱신, 공유 원소가 입자 생성에
+    // 있음, origin이 입자 갱신(공유 원소가 생성)·시스템 스크립트에 있음.
+    constexpr StringView shares = "a node port shares a source outside interpolated spawn";
+    {
+        SourceHand hand;
+        hand.update[0].node = Guid{PortHandNodeHigh, 3};
+        CHECK(PortSourceRejects(base, type, hand, shares));
+    }
+
+    {
+        SourceHand hand;
+        hand.extra[0] = PortHandNode();
+        hand.extra[0].name = "B.Port";
+        hand.extra[0].emitter = 1;
+        hand.extra[0].source = SystemEmitterB;
+        hand.extra[0].sourceIndex = 2;
+        hand.extraIndex = PortHandUpdateB;
+        hand.extraCount = 1;
+        CHECK(PortSourceRejects(base, type, hand, shares));
+    }
+
+    {
+        SourceHand hand;
+        hand.extra[0] = hand.spawn[0];
+        hand.extra[1] = hand.spawn[0];
+        hand.extra[1].name = "A.Port2";
+        hand.extraIndex = PortHandSpawnA;
+        hand.extraCount = 2;
+        CHECK(PortSourceRejects(base, type, hand, shares));
+    }
+
+    {
+        SourceHand hand;
+        hand.sources[2].script = static_cast<int32>(PortHandUpdateA);
+        CHECK(PortSourceRejects(base, type, hand, shares));
+    }
+
+    {
+        SourceHand hand;
+        hand.update[0].sourceIndex = 0;
+        CHECK(PortSourceRejects(base, type, hand, shares));
+    }
+
+    {
+        SourceHand hand;
+        hand.update[2].sourceIndex = 0;
+        CHECK(PortSourceRejects(base, type, hand,
+                                "a User. parameter port source is not that user parameter"));
+    }
+
+    {
+        SourceHand hand;
+        hand.update[1].sourceIndex = 2;
+        CHECK(PortSourceRejects(
+            base, type, hand, "a parameter port object source is not written by a system script"));
+    }
+
+    // 차례: 처음 쓰인 차례가 아님(시스템 갱신 두 원소의 번호를 바꾸고 테이블도 바꿈)·쓰이지 않는
+    // 근원.
+    {
+        SourceHand hand;
+        const HandSource first = hand.sources[0];
+        hand.sources[0] = hand.sources[1];
+        hand.sources[1] = first;
+        hand.system[0].sourceIndex = 1;
+        hand.system[1].sourceIndex = 0;
+        hand.update[1].sourceIndex = 1;
+        hand.update[2].sourceIndex = 0;
+        CHECK(PortSourceRejects(base, type, hand,
+                                "port sources are not numbered in first use order"));
+    }
+
+    {
+        SourceHand hand;
+        hand.sources[PortHandSourceBase] = hand.sources[1];
+        hand.sources[PortHandSourceBase].name = "User.Gx";
+        hand.sourceCount = PortHandSourceSlots;
+        CHECK(PortSourceRejects(base, type, hand, "a port source is not used"));
     }
 }
 

@@ -9,7 +9,8 @@ PlumeCompiledSystem::PlumeCompiledSystem() noexcept
       liveConstants(detail::PlumeCompilerAllocator()),
       emitterOrder(detail::PlumeCompilerAllocator()),
       staticVariables(detail::PlumeCompilerAllocator()),
-      portBindings(detail::PlumeCompilerAllocator()) {
+      portBindings(detail::PlumeCompilerAllocator()),
+      portSources(detail::PlumeCompilerAllocator()) {
 }
 
 } // namespace rocks

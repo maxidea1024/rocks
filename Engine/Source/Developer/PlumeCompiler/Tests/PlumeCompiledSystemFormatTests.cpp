@@ -25,8 +25,8 @@ namespace {
 
 constexpr float FormatGravity = 3.0f;
 constexpr usize FormatVersionOffset = 4;
-// 지금 형식 버전이다(PU8b2 PortBindings 구역 — 09.8.8절).
-constexpr uint32 FormatCurrentVersion = 8;
+// 지금 형식 버전이다(PU8c1 원소 source·PortSources 구역 — 09.9.4절).
+constexpr uint32 FormatCurrentVersion = 9;
 constexpr usize FormatTextAlignment = 4;
 constexpr StringView FormatEmitterB = "B";
 constexpr StringView FormatNotWritten = "Plume compiled system was not written: {Cause}";
@@ -380,6 +380,7 @@ TEST(PlumeCompiler_CompiledFormatDeterministic) {
     REQUIRE(static_cast<bool>(ReadPlumeCompiledSystem(first.View(), sections)));
     CHECK(!sections.Get(PlumeCompiledSection::LiveConstants).IsEmpty());
     CHECK(sections.Get(PlumeCompiledSection::PortBindings).IsEmpty());
+    CHECK(sections.Get(PlumeCompiledSection::PortSources).IsEmpty());
     CHECK(sections.Get(PlumeCompiledSection::RendererBindings).IsEmpty());
     CHECK(!sections.Get(PlumeCompiledSection::EventGenerators).IsEmpty());
     CHECK(!sections.Get(PlumeCompiledSection::EventHandlers).IsEmpty());

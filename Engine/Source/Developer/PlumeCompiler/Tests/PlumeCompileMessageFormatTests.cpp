@@ -104,4 +104,31 @@ TEST(PlumeCompiler_CompileMessageFormatPortText) {
     }
 }
 
+TEST(PlumeCompiler_CompileMessageFormatPortSourceText) {
+    // PU8c1 포트 근원 풀이 메시지 셋의 문구 golden이다(9.9.7절 —
+    // Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md).
+    using Code = PlumeCompileMessageCode;
+    struct PortText {
+        Code code;
+        StringView subject;
+        StringView text;
+    };
+
+    const PortText expected[] = {
+        {Code::PortParameterUnwritten, "System.Fx",
+         "Port parameter System.Fx is read but nothing writes it"},
+        {Code::PortParameterAssignedTwice, "System.Fx",
+         "Port parameter System.Fx is given two different port values"},
+        {Code::PortParameterBindingCycle, "System.A",
+         "Port parameter System.A is part of a binding cycle"},
+    };
+
+    for (const PortText& entry : expected) {
+        CHECK(FormatResolved(entry.code, entry.subject).View() == entry.text);
+        CHECK(PlumeCompileMessageSeverity(entry.code) == PlumeCompileSeverity::Error);
+    }
+
+    CHECK(PlumeCompileMessageCodeCount == static_cast<uint32>(Code::PortParameterBindingCycle) + 1);
+}
+
 } // namespace rocks::plume_compiler_test

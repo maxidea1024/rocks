@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Plume/PlumeCompiledPortSourceData.h>
 #include <Plume/PlumeCompiledScriptPorts.h>
 #include <Plume/PlumeCompiledStaticVariable.h>
 #include <Plume/PlumeDataSetLayout.h>
@@ -32,6 +33,9 @@
 //   slot 차례로 입자 생성·갱신·처리기) 합성 뒤 포트 원소·외부 함수 선언의 글 사본이다
 //   (Docs/Design/Plume/09-DataPorts/09.8-Pu8bPortCompile.ko.md 9.8.8절). 모든 단계가 성공했을 때만
 //   채우고, 모든 스크립트가 원소 0이면 비어 있다(형식 구역 PortBindings가 없다).
+// - portSources: 포트 근원 테이블이다(처음 쓰인 차례 — Docs/Design/Plume/09-DataPorts/
+//   09.9-Pu8cPortCook.ko.md 9.9.2절, 형식 구역 PortSources). 원소의 source가 이 번호다.
+//   portBindings와 함께 채우고 함께 비운다.
 //
 // 사용 예:
 //   auto compiled = CompilePlumeSystem(request);
@@ -60,6 +64,7 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledSystem {
     Array<int32> emitterOrder;
     Array<PlumeCompiledStaticVariable> staticVariables;
     Array<PlumeCompiledScriptPorts> portBindings;
+    Array<PlumeCompiledPortSourceData> portSources;
 };
 
 } // namespace rocks

@@ -49,6 +49,8 @@ namespace rocks {
 // 이름의 static·static 아닌 쓰기는 TypeMismatch, 형식 구역 StaticVariables.
 // 20: 데이터 포트 컴파일(09.8절 PU8b1) — 포트 함수 호출이 IR 외부 함수 호출, 결과 ports·externals,
 // 해석기 판(PlumeResolvedScript::version — 빈 판은 ScriptNotFound), 메시지 code 열 더함.
-inline constexpr uint32 PlumeCompilerVersion = 20;
+// 21: 포트 근원 풀이(09.9절 PU8c1 — 원소 source·시스템 portSources, 인스턴스 스크립트의 인스턴스
+// 이름 포트 읽기가 Parameter 원소, 메시지 code 셋 더함).
+inline constexpr uint32 PlumeCompilerVersion = 21;
 
 } // namespace rocks

@@ -289,8 +289,20 @@
       "source": "Port function {Name} was made by a newer version of the port; this engine cannot compile it",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
+    "Plume.Compile.PortParameterAssignedTwice": {
+      "source": "Port parameter {Name} is given two different port values",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
+    "Plume.Compile.PortParameterBindingCycle": {
+      "source": "Port parameter {Name} is part of a binding cycle",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
     "Plume.Compile.PortParameterUnbound": {
       "source": "Port parameter {Name} is not declared by the system",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
+    "Plume.Compile.PortParameterUnwritten": {
+      "source": "Port parameter {Name} is read but nothing writes it",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
     "Plume.Compile.PortSpecifierInvalid": {

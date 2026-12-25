@@ -6,6 +6,7 @@
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Text/StringView.h>
 #include <Plume/PlumeCompiledFormat.h>
+#include <Plume/PlumeCompiledPortSourceData.h>
 #include <Plume/PlumeCompiledScriptPorts.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEngineConstants.h>
@@ -243,7 +244,8 @@ struct CompiledWriteSections {
         : systemScripts(allocator), emitterScripts(allocator), particleLayouts(allocator),
           systemLayout(allocator), parameterLayouts(allocator), liveConstants(allocator),
           stats(allocator), eventGenerators(allocator), eventHandlers(allocator),
-          emitterOrder(allocator), staticVariables(allocator), portBindings(allocator) {
+          emitterOrder(allocator), staticVariables(allocator), portBindings(allocator),
+          portSources(allocator) {
     }
 
     Array<uint8> systemScripts;
@@ -258,6 +260,7 @@ struct CompiledWriteSections {
     Array<uint8> emitterOrder;
     Array<uint8> staticVariables;
     Array<uint8> portBindings;
+    Array<uint8> portSources;
 };
 
 Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
@@ -462,6 +465,7 @@ bool CompiledWritePort(ByteWriter& writer, const PlumeCompiledPortData& port) no
     }
 
     CompiledWriteText(writer, port.sourceEmitter.View());
+    writer.WriteU32LE(port.source);
     return true;
 }
 
@@ -498,6 +502,35 @@ Result<void> CompiledWritePortBindings(const PlumeCompiledSystem& compiled,
                 CompiledWriteText(writer, specifier.value.View());
             }
         }
+    }
+
+    return writer.Status();
+}
+
+// 포트 근원 구역이다(09.9.4절 — portBindings와 함께 있거나 함께 없다).
+Result<void> CompiledWritePortSources(const PlumeCompiledSystem& compiled,
+                                      CompiledWriteSections& sections) noexcept {
+    if (compiled.portSources.IsEmpty() != compiled.portBindings.IsEmpty()) {
+        return CompiledWriteInvalid("port sources do not match the port bindings");
+    }
+
+    if (compiled.portSources.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    ByteWriter writer(sections.portSources);
+    writer.WriteU32LE(static_cast<uint32>(compiled.portSources.Size()));
+    for (const PlumeCompiledPortSourceData& source : compiled.portSources) {
+        writer.WriteU8(static_cast<uint8>(source.kind));
+        writer.WriteU8(0);
+        writer.WriteU16LE(0);
+        if (!CompiledWriteType(writer, source.type)) {
+            return CompiledWriteInvalid("port source type is not registered");
+        }
+
+        CompiledWriteText(writer, source.name.View());
+        writer.WriteU32LE(static_cast<uint32>(source.script));
+        writer.WriteU32LE(static_cast<uint32>(source.element));
     }
 
     return writer.Status();
@@ -604,6 +637,10 @@ Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
         return written;
     }
 
+    if (auto written = CompiledWritePortSources(compiled, sections); !written) {
+        return written;
+    }
+
     const PlumeCompiledSectionView views[] = {
         {PlumeCompiledSection::SystemScripts, sections.systemScripts.View()},
         {PlumeCompiledSection::EmitterScripts, sections.emitterScripts.View()},
@@ -616,7 +653,8 @@ Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
         {PlumeCompiledSection::EventGenerators, sections.eventGenerators.View()},
         {PlumeCompiledSection::EventHandlers, sections.eventHandlers.View()},
         {PlumeCompiledSection::EmitterOrder, sections.emitterOrder.View()},
-        {PlumeCompiledSection::StaticVariables, sections.staticVariables.View()}};
+        {PlumeCompiledSection::StaticVariables, sections.staticVariables.View()},
+        {PlumeCompiledSection::PortSources, sections.portSources.View()}};
     if (auto written = WritePlumeCompiledSystem(Span<const PlumeCompiledSectionView>(views), out);
         !written) {
         return written;

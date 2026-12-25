@@ -232,3 +232,4 @@
 - [24.120 PU8b1 구현 리뷰](24-Revisions/24.120-Pu8b1ImplementationReview.ko.md)
 - [24.121 PU8b2 구현 리뷰](24-Revisions/24.121-Pu8b2ImplementationReview.ko.md)
 - [24.122 PU8c 포트 근원 풀이·포트 객체 쿠킹 설계 리뷰](24-Revisions/24.122-Pu8cDesignReview.ko.md)
+- [24.123 PU8c1 구현 리뷰](24-Revisions/24.123-Pu8c1ImplementationReview.ko.md)
