@@ -294,6 +294,20 @@ TEST(SmartObjectComponent_UnreadableVersionKeepsTheDefinition) {
     CHECK(scene.SlotCountOf(seat) == 2);
 }
 
+// 등록한 동안과 푼 뒤에 한 번씩 저장하면 나중 것을 쓴다.
+TEST(SmartObjectComponent_LastSavedDefinitionWins) {
+    const SeatVersion second(2);
+    const SeatVersion third(3);
+    AssetSeatScene scene;
+    scene.cooked.refreshable = true;
+    REQUIRE(scene.Open());
+    ObjectHandle seat;
+    REQUIRE(!scene.Seat(DefinitionScene::DefinitionId, seat).IsNull() && scene.Settle());
+    REQUIRE(scene.Refresh(second) && scene.Unregister(seat) && scene.Refresh(third) &&
+            scene.Register(seat));
+    CHECK(scene.SlotCountOf(seat) == 3 && scene.logs.Total() == 0);
+}
+
 // 게임이 없애거나 푼 객체는 정의를 다시 저장해도 돌아오지 않는다.
 TEST(SmartObjectComponent_NewDefinitionKeepsRemovedObjectsAway) {
     const SeatVersion next(2);

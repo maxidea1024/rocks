@@ -318,9 +318,10 @@ void SmartObjectComponent::ApplyRefreshedDefinition(
         return;
     }
 
-    // 시작을 기다리거나 게임이 등록을 풀었다. 다음 등록이 쓴다.
+    // 시작을 기다리거나 게임이 등록을 풀었다. 다음 등록이 쓴다. 등록한 동안 받은 앞의 판은 버린다.
     definitionEdited_ = false;
     definition_ = Move(definition);
+    nextDefinition_ = SharedPtr<const SmartObjectTemplate>();
 }
 
 void SmartObjectComponent::UseNextDefinition() noexcept {
@@ -378,10 +379,10 @@ void SmartObjectComponent::OnUnregister() noexcept {
     }
 
     ReleaseDefinition();
+    nextDefinition_ = SharedPtr<const SmartObjectTemplate>();
     if (!definitionAsset_.IsNull()) {
         // 다시 등록하면 다시 로드한다.
         definition_ = SharedPtr<const SmartObjectTemplate>();
-        nextDefinition_ = SharedPtr<const SmartObjectTemplate>();
     }
 
     SceneComponent::OnUnregister();

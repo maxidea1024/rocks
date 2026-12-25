@@ -66,7 +66,7 @@ ReadStateTreeTemplates(const ComponentAssetReady& ready) noexcept {
         return Output::Failure(made.Error());
     }
 
-    Result<bool> collected = Result<bool>::Success(false);
+    Result<void> collected = Result<void>::Success();
     auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
         collected = CollectStateTreeTemplates(
             object, made.Value()->templates,
@@ -79,8 +79,6 @@ ReadStateTreeTemplates(const ComponentAssetReady& ready) noexcept {
     if (!collected) {
         return Output::Failure(collected.Error());
     }
-
-    made.Value()->complete = collected.Value();
 
     if (auto added = ready.loader->AddShared(ready, made.Value()); !added) {
         Log::Warning(LogGameplayStateTree, "State Tree {Asset} templates are not shared: {Error}",

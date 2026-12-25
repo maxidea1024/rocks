@@ -87,6 +87,8 @@ struct TreeVersion {
     bool foreignArcher = false;
     // BrokenCaller가 Broken 대신 Guard를 부른다.
     bool workingCaller = false;
+    // BrokenCaller의 Call에 태그 Game.Mode.Fight를 단다.
+    bool taggedCaller = false;
     // 뒤에 다시 저장할 수 있게 띄운다.
     bool refreshable = false;
 };
@@ -110,7 +112,9 @@ struct CookedTrees : ActorTree {
         ready = ready && AddLeaf(Root("Root"), "Leaf") && AddOther();
         const ObjectHandle broken = Open(BrokenTree);
         ready = ready &&
-                !AddCaller(BrokenCallerTree, version.workingCaller ? guard : broken, {}).IsNull() &&
+                !AddCaller(BrokenCallerTree, version.workingCaller ? guard : broken,
+                           version.taggedCaller ? tags.Of("Game.Mode.Fight") : tags::Tag{})
+                     .IsNull() &&
                 Publish();
         tree = caller;
     }

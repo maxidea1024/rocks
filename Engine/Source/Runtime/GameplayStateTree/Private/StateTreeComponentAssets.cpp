@@ -49,6 +49,37 @@ Result<void> CopyOverride(tags::Tag stateTag, const StateTreeSoftReference& refe
     return list.TryPushBack(Move(item));
 }
 
+// root와 linked가 부르는 에셋이 모두 그 안에 있는지다. 없는 에셋의 상태는 고를 수 없다.
+bool HasEveryLinkedTree(const StateTreeTemplate& root,
+                        Span<const SharedPtr<const StateTreeTemplate>> linked) noexcept {
+    const auto calls = [&](const StateTreeTemplate& caller) noexcept {
+        for (const ObjectHandle asset : caller.LinkedAssets()) {
+            bool found = root.Asset() == asset;
+            for (usize index = 0; !found && index < linked.Size(); ++index) {
+                found = linked[index]->Asset() == asset;
+            }
+
+            if (!found) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+
+    if (!calls(root)) {
+        return false;
+    }
+
+    for (const SharedPtr<const StateTreeTemplate>& item : linked) {
+        if (!calls(*item)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 uint32 OverrideSlot(usize index) noexcept {
     return ComponentStateTreeOverrideSlotFirst + static_cast<uint32>(index);
 }
@@ -340,11 +371,6 @@ void StateTreeComponent::OnAssetReady(const ComponentAssetReady& ready) noexcept
         }
     }
 
-    // 다시 저장된 것이 부르는 에셋을 만들지 못했으면 그 상태를 고를 수 없는 판이다.
-    if (error == ErrorCode::None && ready.refreshed && !loaded->complete) {
-        error = ErrorCode::DependencyFailed;
-    }
-
     if (ready.refreshed) {
         if (error == ErrorCode::None) {
             (void)ready.world->With<StateTreeComponent>(
@@ -393,13 +419,27 @@ void StateTreeComponent::ApplyLoaded(
 Result<void> StateTreeComponent::ApplyRefreshed(
     uint32 slot, const AssetId& asset,
     Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept {
+    const bool complete = HasEveryLinkedTree(*templates[0], templates);
     if (slot != ComponentStateTreeAssetSlot) {
-        return ApplyLoadedOverride(slot - ComponentStateTreeOverrideSlotFirst, asset, templates);
+        const usize index = slot - ComponentStateTreeOverrideSlotFirst;
+        if (!complete && index < overrideTrees_.Size() && !overrideTrees_[index].IsEmpty() &&
+            HasEveryLinkedTree(*overrideTrees_[index][0], overrideTrees_[index].View())) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        return ApplyLoadedOverride(index, asset, templates);
     }
 
     // 도는 중의 undo로 바뀐 에셋은 다음 시작이 로드한다.
     if (stateTree_.asset.asset != asset) {
         return Result<void>::Success();
+    }
+
+    const bool waiting = static_cast<bool>(nextTree_);
+    const SharedPtr<const StateTreeTemplate>& held = waiting ? nextTree_ : tree_;
+    if (!complete && held &&
+        HasEveryLinkedTree(*held, (waiting ? nextLinkedTrees_ : linkedTrees_).View())) {
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
     if (auto kept = KeepTemplates(templates, 1, nextLinkedTrees_); !kept) {

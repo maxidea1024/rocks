@@ -209,6 +209,10 @@ void StateTreeComponent::StartTree() noexcept {
     // 미룬 멈춤을 먼저 끝내야 편집했거나 다시 저장된 tree로 바꿀 수 있다.
     if ((treeEdited_ || nextTree_) && stopPending_) {
         StopNow();
+        if (running_) {
+            // 멈춤을 들은 쪽이 이미 다시 시작했다.
+            return;
+        }
     }
 
     // 편집한 뒤 아직 다시 로드하지 않은 것으로 시작하지 않는다.

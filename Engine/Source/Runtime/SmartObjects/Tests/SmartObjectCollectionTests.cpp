@@ -821,7 +821,21 @@ TEST(SmartObjectCollection_NextRegistrationUsesTheNewDefinition) {
     CHECK(scene.Found() == object && slots(object) == 2);
 
     // 읽지 못하는 판은 앞의 새 판을 버리지 않는다.
-    REQUIRE(scene.Refresh(broken) && scene.UnregisterCollection(collection));
+    const auto held = [&]() noexcept {
+        ObjectHandle asset;
+        const auto component = scene.Now().With<SmartObjectCollection>(
+            collection, [](SmartObjectCollection& value) noexcept {
+                return value.CollectionComponentHandle();
+            });
+        // 첫 항목의 정의다.
+        const AssetLease* const lease =
+            component ? scene.world.Loader()->FindLease(component.Value(), 0) : nullptr;
+        return lease != nullptr ? lease->Object() : asset;
+    };
+    const ObjectHandle good = held();
+    REQUIRE(!good.IsNull() && scene.Refresh(broken));
+    CHECK(held() == good);
+    REQUIRE(scene.UnregisterCollection(collection));
     CHECK(scene.Objects().ObjectCount() == 0);
     REQUIRE(scene.RegisterCollection(collection));
     CHECK(slots(scene.Found()) == 1);

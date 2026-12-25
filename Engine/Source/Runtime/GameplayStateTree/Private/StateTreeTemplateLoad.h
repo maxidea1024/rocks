@@ -16,8 +16,6 @@ struct StateTreeTemplateSetShared final : ComponentAssetShared {
     }
 
     Array<SharedPtr<const StateTreeTemplate>> templates;
-    // 닿는 에셋을 모두 만들었는지다.
-    bool complete = false;
 };
 
 // 성공한 준비 통지의 에셋에서 묶음을 찾거나 만든다. 통지 함수 안에서 부른다. 닿는 에셋 하나를

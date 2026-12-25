@@ -265,12 +265,13 @@ private:
                      Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept;
     void ApplyLoadedTree(const AssetId& asset,
                          Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept;
-    // 실패하면 그 번호의 template이 그대로다. 오류는 CheckTemplates와 같다.
+    // 실패하면 그 번호의 template이 그대로다. 오류는 KeepTemplates와 같다.
     Result<void>
     ApplyLoadedOverride(usize index, const AssetId& asset,
                         Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept;
     // 다시 저장된 에셋의 template을 넣는다. 도는 tree는 그대로 두고 다음 시작이 새 판을 쓴다.
     // 태그로 바꾼 에셋은 다음에 고를 때 쓴다. 실패하면 가진 것이 그대로다.
+    // 오류: 가진 판과 달리 부르는 에셋을 만들지 못한 판이면 DependencyFailed, KeepTemplates의 오류.
     Result<void> ApplyRefreshed(uint32 slot, const AssetId& asset,
                                 Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept;
     // 스키마를 보고 templates의 first번부터를 list에 둔다. 실패는 Error를 남기고 list가 그대로다.
