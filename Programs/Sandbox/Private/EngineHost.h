@@ -59,6 +59,13 @@ struct EngineHostOptions {
     // captureAfterHudReady가 있으면 HUD 표시줄이 준비된 프레임에 연다(패드 주입과 기준 프레임이
     // 같다). 글꼴이나 쿠킹의 견본이 없으면 실행 실패다. hud가 참이어야 한다.
     SandboxConversationKind conversation = SandboxConversationKind::None;
+    // 기본 맵에 월드 패널 견본을 놓고 커서를 보인다(`--world-panel` — Docs/Design/UiToolkit/
+    // 53-Ut6Completion/53.11-Uh6Design.ko.md 53.11.7절 UH6e4). captureAfterHudReady의 준비는 패널이
+    // 장면에 보일 때까지 기다린다. hud가 참이어야 한다.
+    bool worldPanel = false;
+    // 시험용: 준비 프레임 뒤에 마우스로 패널의 단추를 한 번 누른다(`--press-world-panel`).
+    // worldPanel과 captureAfterHudReady가 있어야 한다.
+    bool pressWorldPanel = false;
     // 기본 맵 대신 채울 쇼케이스다(`--showcase <name>` — Docs/Design/MaterialSystem 20장).
     SandboxShowcase showcase = SandboxShowcase::None;
     // 쇼케이스 자동 투어로 시작한다(`--showcase-tour` — Docs/Design/MaterialSystem 20.12절).
