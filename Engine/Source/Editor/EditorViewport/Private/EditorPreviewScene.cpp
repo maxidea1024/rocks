@@ -34,6 +34,10 @@ constexpr double PreviewFloorThickness = 10.0;
 constexpr double PreviewFloorGap = 0.1;
 // 기본 도형의 지름·높이(cm)다.
 constexpr double PreviewShapeSize = 100.0;
+// 조명이 스스로 돌 때 하늘빛을 다시 넣는 각(도)이다. 각이 바뀌면 하늘빛을 다시 굽는다(UE
+// FAdvancedPreviewScene::Tick의 허용값과 같다).
+constexpr double PreviewSkyLightStep = 0.05;
+constexpr double PreviewFullTurn = 360.0;
 
 // 후처리 값이다(UE 기본 프로필 — 48.1절). 노출을 고정해 물체 밝기에 따라 화면이 변하지 않는다.
 constexpr float PreviewExposureEv100 = 1.0f;
@@ -59,6 +63,8 @@ PostProcessSettings PreviewPostProcess(float exposureCompensation, bool enabled)
         settings.bloomIntensity = 0.0f;
         settings.overrideAmbientOcclusionIntensity = true;
         settings.ambientOcclusionIntensity = 0.0f;
+        settings.overrideScreenSpaceReflectionIntensity = true;
+        settings.screenSpaceReflectionIntensity = 0.0f;
         return settings;
     }
 
@@ -252,6 +258,8 @@ Result<void> EditorPreviewScene::SetUpMesh(ObjectHandle component, AssetId mesh,
 }
 
 Result<void> EditorPreviewScene::ApplyProfile(const AssetPreviewProfile& profile) noexcept {
+    // 다 적용한 뒤에 돌린다. 앞 프로필의 속도로 돌지 않는다.
+    rotatesLighting_ = false;
     Result<void> set = world_->With<DirectionalLightComponent>(
         directionalLight_, [&](DirectionalLightComponent& light) noexcept -> Result<void> {
             if (auto intensity = light.SetIntensity(profile.directionalLightIntensity);
@@ -277,6 +285,7 @@ Result<void> EditorPreviewScene::ApplyProfile(const AssetPreviewProfile& profile
             set = SetSkyRotation(rig.skyRotation);
         }
 
+        appliedRig_ = rig;
         hasTurned_ = false;
     }
 
@@ -291,7 +300,6 @@ Result<void> EditorPreviewScene::ApplyProfile(const AssetPreviewProfile& profile
     }
 
     if (set) {
-        appliedRig_ = rig;
         rotatesLighting_ = profile.rotateLighting;
         rotationSpeed_ = static_cast<double>(profile.rotationSpeed);
         SetEnvironmentVisible(profile.showEnvironment);
@@ -334,9 +342,12 @@ Result<void> EditorPreviewScene::ApplySettings() noexcept {
     ++settingsRevision_;
     const AssetPreviewSettings* settings = FindPreviewSettings(settings_);
     const usize selected = settings != nullptr ? SelectedPreviewProfileIndex(*settings) : 0;
-    if (selected != appliedProfile_) {
-        // 다른 프로필은 저장된 각에서 시작한다.
+    const usize count = settings != nullptr ? settings->profiles.Size() : 0;
+    if (selected != appliedProfile_ || count != appliedProfileCount_) {
+        // 다른 프로필은 저장된 각에서 시작한다. 목록이 늘거나 줄면 같은 번호도 다른 프로필일 수
+        // 있다.
         appliedProfile_ = selected;
+        appliedProfileCount_ = count;
         hasTurned_ = false;
     }
 
@@ -366,7 +377,10 @@ Result<void> EditorPreviewScene::SetSkyRotation(double degrees) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const double wrapped = NormalizePreviewRig({.skyRotation = degrees}).skyRotation;
+    return TurnSky(NormalizePreviewRig({.skyRotation = degrees}).skyRotation, 0.0);
+}
+
+Result<void> EditorPreviewScene::TurnSky(double wrapped, double skyLightStep) noexcept {
     // 하늘빛은 그림을 +각으로 돌려 읽으므로(SkyLightCapture.rsf) World에서는 −각만큼 돈 것으로
     // 보인다. 하늘 구는 로컬 방향으로 그림을 읽으니 메시를 −각으로 돌려야 배경과 빛이 맞는다.
     const Quatd turn = Rotator<double>(0.0, -wrapped, 0.0).ToQuaternion();
@@ -375,6 +389,12 @@ Result<void> EditorPreviewScene::SetSkyRotation(double degrees) noexcept {
             [&turn](SceneComponent& scene) noexcept { return scene.SetRelativeRotation(turn); });
         !turned) {
         return turned;
+    }
+
+    skyRotation_ = wrapped;
+    const double apart = math::Abs(wrapped - skyLightRotation_);
+    if (math::Min(apart, PreviewFullTurn - apart) < skyLightStep) {
+        return Result<void>::Success();
     }
 
     if (auto turned = world_->With<SkyLightComponent>(skyLight_,
@@ -386,7 +406,7 @@ Result<void> EditorPreviewScene::SetSkyRotation(double degrees) noexcept {
         return turned;
     }
 
-    skyRotation_ = wrapped;
+    skyLightRotation_ = wrapped;
     return Result<void>::Success();
 }
 
@@ -466,8 +486,13 @@ Result<void> EditorPreviewScene::PlaceFloor(double top, double diameter) noexcep
 Result<void> EditorPreviewScene::RotateLighting(double seconds) noexcept {
     // 하늘의 각은 World에서 반대로 도므로 빛의 yaw를 빼야 함께 돈다(SetSkyRotation).
     const double turned = rotationSpeed_ * seconds;
+    if (!math::IsFinite(turned)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     hasTurned_ = true;
-    if (auto sky = SetSkyRotation(skyRotation_ + turned); !sky) {
+    const double wrapped = NormalizePreviewRig({.skyRotation = skyRotation_ + turned}).skyRotation;
+    if (auto sky = TurnSky(wrapped, PreviewSkyLightStep); !sky) {
         return sky;
     }
 

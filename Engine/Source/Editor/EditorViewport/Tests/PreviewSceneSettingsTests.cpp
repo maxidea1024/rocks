@@ -387,8 +387,9 @@ struct RigViewport {
         }
     }
 
-    // key를 누른 채 아래로 끈다. by가 0이면 움직이지 않는다.
-    bool Drag(input::Key key, float by) noexcept {
+    // key를 누른 채 아래로 끈다. by가 0이면 움직이지 않는다. held는 단추를 놓기 전에 장면이 보내는
+    // 시간(초)이다.
+    bool Drag(input::Key key, float by, double held = 0.0) noexcept {
         auto bounds = element->View().GetGeometry().WindowBounds();
         if (!bounds) {
             return false;
@@ -405,6 +406,10 @@ struct RigViewport {
             pointer.type = ui::PointerEventType::Move;
             pointer.position.y += by;
             (void)element->View().OnPointerEvent(pointer);
+        }
+
+        if (held > 0.0) {
+            bench.own->UpdateFrame(held);
         }
 
         pointer.type = ui::PointerEventType::Up;
@@ -652,14 +657,48 @@ TEST(PreviewSceneSettings_RotationIsNotStored) {
     CHECK(bench.rig.Settings().profiles[0].skyRotation == 10.0f);
     CHECK(bench.own->SkyRotation() == 40.0);
 
-    REQUIRE(viewport.Drag(input::Key::L, 20.0f));
+    // 끄는 동안에는 돌지 않고, 놓으면 다시 돈다.
+    REQUIRE(viewport.Drag(input::Key::L, 20.0f, 1.0));
     CHECK(bench.rig.Settings().profiles[0].skyRotation == 40.0f);
-    // 놓으면 다시 돈다.
-    CHECK(bench.own->IsLightingRotating());
+    CHECK(bench.own->IsLightingRotating() && bench.own->SkyRotation() == 40.0);
 
     bench.own->UpdateFrame(1.0);
+    CHECK(bench.own->SkyRotation() == 70.0);
     CHECK(viewport.element->Commands()->Execute(editor::EditorViewportNextProfileCommand));
     CHECK(!bench.own->IsLightingRotating() && bench.own->SkyRotation() == 10.0);
+}
+
+// 장면이 고른 프로필을 적용하지 못했어도 켜고 끄기는 그 프로필의 값 하나만 바꾼다(장면에 남은 앞
+// 프로필의 각을 쓰지 않는다).
+TEST(PreviewSceneSettings_ToggleKeepsProfileValues) {
+    UserFolder folder("preview-toggle-failed");
+    TabBench bench(
+        folder.Options(),
+        R"({"AssetPreview": {"profiles": [{"name": "A", "skyRotation": 10, "directionalLightYaw": 15}, {"name": "B", "skyRotation": 20, "directionalLightYaw": 25, "showEnvironment": false, "directionalLightIntensity": -1}]}})");
+    REQUIRE(bench.ready);
+    RigViewport viewport(bench);
+    REQUIRE(viewport.ready);
+    REQUIRE(viewport.element->Commands() != nullptr);
+    CHECK(viewport.element->Commands()->Execute(editor::EditorViewportNextProfileCommand));
+    REQUIRE(bench.rig.Settings().selectedProfile == 1);
+    CHECK(viewport.element->Commands()->Execute(editor::EditorViewportToggleFloorCommand));
+    const AssetPreviewProfile& stored = bench.rig.Settings().profiles[1];
+    CHECK(!stored.showFloor && !stored.showEnvironment);
+    CHECK(stored.skyRotation == 20.0f && stored.directionalLightYaw == 25.0f);
+}
+
+// 목록이 줄어 같은 번호가 다른 프로필이 되면 저장된 각에서 시작한다.
+TEST(PreviewSceneSettings_ChangedListRestartsRotation) {
+    UserFolder folder("preview-rig-list");
+    TabBench bench(
+        folder.Options(),
+        R"({"AssetPreview": {"profiles": [{"name": "A", "skyRotation": 10, "rotateLighting": true, "rotationSpeed": 30}, {"name": "B", "skyRotation": 10, "rotateLighting": true, "rotationSpeed": 30}]}})");
+    REQUIRE(bench.ready);
+    bench.own->UpdateFrame(1.0);
+    CHECK(bench.own->SkyRotation() == 40.0);
+    REQUIRE(bench.rig.ChangeOutside(
+        R"({"AssetPreview": {"profiles": [{"name": "B", "skyRotation": 10, "rotateLighting": true, "rotationSpeed": 30}]}})"));
+    CHECK(bench.own->SkyRotation() == 10.0);
 }
 
 // 툴바의 메뉴는 프로필마다 라디오 하나, 장면 옵션 셋, 설정 탭 여는 줄이다(UE와 같은 순서). 고르면

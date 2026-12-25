@@ -80,6 +80,10 @@ public:
     void SetRealtime(bool realtime) noexcept;
     void SetOnRealtimeChanged(RealtimeChangedHandler&& handler) noexcept;
 
+    // Realtime이 꺼져 있어도 프레임을 이어서 받는다(장면이 스스로 움직이는 동안 — 미리보기의 도는
+    // 조명). 사용자가 고른 Realtime 값은 그대로다. 그릴 일은 주인이 RequestRedraw로 알린다.
+    void SetKeepsDrawing(bool keeps) noexcept;
+
     // 바닥 격자를 보이는가다(37.14절 5 — UE Show > Grid, 기본 켬·저장하지 않음).
     bool IsGridVisible() const noexcept {
         return gridVisible_;
@@ -277,6 +281,7 @@ private:
     // 마지막으로 남긴 프레임 타이머 실패다(같은 오류가 이어지면 다시 남기지 않는다).
     ErrorCode reportedTimerFailure_ = ErrorCode::None;
     bool realtime_ = false;
+    bool keepsDrawing_ = false;
     bool gridVisible_ = true;
     // 이번 끌기에서 커서 잠금을 요청했는가다(처음 Move에 한 번 — capture가 풀리면 지운다).
     bool cursorLocked_ = false;
