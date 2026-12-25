@@ -15,7 +15,7 @@ struct HitProxyVaryings {
 };
 
 HitProxyVaryings HitProxyVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
-    const uint instanceIndex = GpuSceneInstanceIndex(instanceId);
+    const uint instanceIndex = GetVertexInputInstanceIndex(instanceId);
     const GpuSceneInstance instance = LoadGpuSceneInstance(instanceIndex);
     HitProxyVaryings varyings;
     varyings.position =
