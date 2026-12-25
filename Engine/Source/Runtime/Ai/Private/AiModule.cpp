@@ -2,6 +2,7 @@
 #include <Ai/AiDistanceType.generated.h>
 #include <Ai/AiModule.h>
 #include <Ai/AiSystem.h>
+#include <Ai/Eqs/EnvQueryManager.h>
 #include <Ai/Perception/AiPerceptionSystem.h>
 #include <Ai/AiOptionFlag.generated.h>
 #include <Ai/AiSettings.generated.h>
@@ -108,9 +109,9 @@ namespace rocks {
 
 namespace {
 
-// Ai 모듈의 수명 객체다(Docs/Design/ModuleLoader 3.2절). 시작 때 AI 시스템·지각 World Subsystem을
-// World catalog에(Docs/Design/EngineRuntime 40장 ERD135), 게임플레이 디버거의 항목을 그 목록에
-// 올리고(Docs/Design/AiRuntime 15장), AI 설정과 CVar는 HostSettings가
+// Ai 모듈의 수명 객체다(Docs/Design/ModuleLoader 3.2절). 시작 때 AI 시스템·지각·EQS World
+// Subsystem을 World catalog에(Docs/Design/EngineRuntime 40장 ERD135), 게임플레이 디버거의 항목을 그
+// 목록에 올리고(Docs/Design/AiRuntime 15장), AI 설정과 CVar는 HostSettings가
 // 설정 파일을 읽기 전에 모든 모듈의 RegisterSettings를 부를 때 등록한다(Docs/Design/AiRuntime
 // 8.11절).
 class AiModuleImplementation final : public ModuleImplementation {
@@ -126,7 +127,8 @@ public:
     // 이 모듈의 World Subsystem을 World catalog에 올린다(Docs/Design/EngineRuntime 40장
     // ERD135 — GameInstanceConfig::moduleSubsystems로 시작한 게임 World가 만든다).
     Result<void> Startup(ModuleStartContext& context) noexcept override {
-        static const WorldSubsystemType types[] = {AiSystem::Type(), AiPerceptionSystem::Type()};
+        static const WorldSubsystemType types[] = {AiSystem::Type(), AiPerceptionSystem::Type(),
+                                                   EnvQueryManager::Type()};
         if (auto offered = offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(), "Ai",
                                         Span<const WorldSubsystemType>(types));
             !offered) {

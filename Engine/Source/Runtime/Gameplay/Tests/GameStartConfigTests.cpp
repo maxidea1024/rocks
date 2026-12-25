@@ -366,6 +366,7 @@ constexpr const char* EngineOfferedWorldSubsystems[] = {"Physics",
                                                         "DebugText",
                                                         "AiSystem",
                                                         "AiPerceptionSystem",
+                                                        "EnvQueryManager",
                                                         "LevelLoader",
                                                         "Prefab",
                                                         "StateTreeDebug"};
@@ -661,7 +662,7 @@ TEST(GameStart_HostSettingsReadsGameSections) {
     CHECK(classes.localPlayerClass.View() == StringView("ArenaPlayer"));
 }
 
-// 시험 모듈 로더의 엔진 묶음이 시작하면 World catalog에 엔진 모듈의 World Subsystem 열두 개와
+// 시험 모듈 로더의 엔진 묶음이 시작하면 World catalog에 엔진 모듈의 World Subsystem(위 목록)과
 // Script가 있다(Script는 바깥 ScriptSession이 있는 World에만 생긴다 — 40.3절 표 개정 2,
 // ScriptRuntime 32.93절 f-D1).
 TEST(GameStart_EngineModulesOfferWorldSubsystems) {
