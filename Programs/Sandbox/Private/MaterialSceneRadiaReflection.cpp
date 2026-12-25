@@ -24,6 +24,8 @@ constexpr uint32 ReflectionWrongShare = 10;
 constexpr double ReflectionShadowMargin = 20.0;
 // 이력이 이어진 화소는 이보다 많이 센다. 처음 드러난 화소는 1이다.
 constexpr double ReflectionKeptFrames = 1.5;
+// 물체의 번호다(바닥, 벽, 상자).
+constexpr uint32 ReflectionBox = 2;
 
 // 거울 방향으로 본 자리가 가장자리와 그림자의 경계에서 멀다.
 bool SeesClearSurface(const RadiaSurfaceHit& hit, const Vec3d& direction) noexcept {
@@ -47,6 +49,8 @@ void CheckRadiaReflection(const render::ViewDesc& view, const Array<uint8>& laye
     const uint32 width = static_cast<uint32>(view.renderSize.x);
     const uint32 height = static_cast<uint32>(view.renderSize.y);
     RadiaFaceSum faces[RadiaSceneObjects];
+    // 상자의 보이는 세 면(x, y, z축)이다.
+    RadiaFaceSum boxFaces[3];
     uint32 count = 0;
     uint32 wrong = 0;
     uint32 uncovered = 0;
@@ -71,6 +75,11 @@ void CheckRadiaReflection(const render::ViewDesc& view, const Array<uint8>& laye
                 radia_test::ReflectedRadiance(hit, direction * -1.0, roughness, index + 1, light);
             const Vec3d value = PixelColor(layer, index);
             faces[hit.object].Add(value, expected);
+            if (hit.object == ReflectionBox) {
+                const uint32 axis = hit.normal.x != 0.0 ? 0u : (hit.normal.y != 0.0 ? 1u : 2u);
+                boxFaces[axis].Add(value, expected);
+            }
+
             ++count;
             wrong +=
                 radia_test::LargestRelativeError(value, expected, 0.05) > ReflectionPixelTolerance
@@ -81,6 +90,12 @@ void CheckRadiaReflection(const render::ViewDesc& view, const Array<uint8>& laye
 
     printf("        traced reflections: %u pixels, %u far from the path tracer, %u not traced\n",
            count, wrong, uncovered);
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        printf("        box side %u reflects %.3f in %u pixels, path tracer %.3f\n", axis,
+               boxFaces[axis].AverageValue().x, boxFaces[axis].count,
+               boxFaces[axis].AverageExpected().x);
+    }
+
     check(uncovered == 0, "scene RG traces the reflection of every surface");
     check(count > 0 && wrong * ReflectionWrongShare <= count,
           "scene RG the traced reflection is close to the path tracer at most pixels");

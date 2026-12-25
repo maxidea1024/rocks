@@ -79,7 +79,8 @@ constexpr double MaxFlickerRatio = 0.9;
 // 되는 평균 거리다.
 constexpr double MaxThinVarianceRatio = 1.0;
 constexpr double MaxThinLoss = 0.1;
-constexpr double MaxThinGhostDistance = 0.01;
+// 줄이 처음부터 없던 화면보다 더 남는 거리다.
+constexpr double MaxThinGhostDistance = 0.002;
 constexpr double MaxThinFadeLoss = 0.002;
 // 가는 줄의 폭과 간격(출력 화소)이다. 비율 50%에서 줄은 render 화소의 절반쯤이다.
 constexpr double WireWidth = 1.1;
@@ -1088,8 +1089,12 @@ void CheckThinGeometry(Harness& harness, Allocator& allocator) noexcept {
     const double early = MeasureFade(harness, background, frame, 0, EarlyFrames);
     const double ghost =
         MeasureFade(harness, background, frame, EarlyFrames, FadeFrames - EarlyFrames);
+    // 줄이 처음부터 없던 화면도 낮은 해상도의 오차만큼은 바탕과 다르다.
+    frame.pattern.wires = false;
+    const double cleanVariance = MeasureVariance(harness, allocator, frame);
+    const double clean = AverageDistance(harness.output, background);
     if (onVariance < 0.0 || offVariance <= 0.0 || offEarly < 0.0 || offGhost < 0.0 || early < 0.0 ||
-        ghost < 0.0) {
+        ghost < 0.0 || cleanVariance < 0.0) {
         SuperResolutionCheck(false, "the thin geometry frames run");
         return;
     }
@@ -1097,14 +1102,14 @@ void CheckThinGeometry(Harness& harness, Allocator& allocator) noexcept {
     printf("    super resolution thin geometry variance: %.6f, off %.6f; %.2f dB, off %.2f dB\n",
            onVariance, offVariance, onPsnr, offPsnr);
     printf("    super resolution wires removed for %u and %u frames: distance %.4f and %.4f, off "
-           "%.4f and %.4f, with wires %.4f\n",
-           EarlyFrames, FadeFrames, early, ghost, offEarly, offGhost,
+           "%.4f and %.4f, never drawn %.4f, with wires %.4f\n",
+           EarlyFrames, FadeFrames, early, ghost, offEarly, offGhost, clean,
            AverageDistance(reference, background));
     SuperResolutionCheck(onVariance <= offVariance * MaxThinVarianceRatio,
                          "thin geometry detection calms wires thinner than a pixel");
     SuperResolutionCheck(onPsnr >= offPsnr - MaxThinLoss,
                          "thin geometry detection keeps the shape of wires");
-    SuperResolutionCheck(ghost <= MaxThinGhostDistance, "removed wires leave no trail");
+    SuperResolutionCheck(ghost <= clean + MaxThinGhostDistance, "removed wires leave no trail");
     SuperResolutionCheck(early <= offEarly + MaxThinFadeLoss,
                          "thin geometry detection does not keep removed wires longer");
 }

@@ -18,6 +18,7 @@ namespace sandbox {
 namespace {
 
 using radia_test::LargestRelativeError;
+using radia_test::LuminanceOf;
 using radia_test::PixelColor;
 using radia_test::RadiaCameraRays;
 using radia_test::RadiaFaceSum;
@@ -57,12 +58,8 @@ constexpr double FrontLayerPixelTolerance = 0.7;
 constexpr double FogAverageTolerance = 0.15;
 constexpr double FogPixelTolerance = 0.4;
 constexpr uint32 TranslucencyWrongShare = 10;
-// 막힌 하늘은 열린 하늘보다 이만큼은 어둡다.
-constexpr double CoveredSkyShare = 0.9;
-
-double LuminanceOf(const Vec3d& color) noexcept {
-    return color.x * 0.2126 + color.y * 0.7152 + color.z * 0.0722;
-}
+// 막힌 하늘은 열린 하늘보다 이만큼은 어둡다. 방이 되비추는 빛이 있어 경로 추적의 답도 0.92쯤이다.
+constexpr double CoveredSkyShare = 0.96;
 
 Vec3d ForwardOf(const render::ViewDesc& view) noexcept {
     return view.cameraRotation.ToQuaternion().RotateVector(Vec3d(1.0, 0.0, 0.0));
@@ -180,8 +177,13 @@ void CheckBox(const render::ViewDesc& view, const RadiaTranslucencyImages& image
                     radia_test::ReflectedRadiance(hit, toCamera, ProbeRoughness, index + 1, light) *
                     (BoxOpacity * BoxReflectance(facing));
             } else {
-                expected = radia_test::IndirectIrradiance(hit, index + 1, light) *
-                           (BoxOpacity * BoxDiffuse / math::Pi<double>);
+                // 칸은 밝기의 평균과 밝기 × 방향만 안다. 표면은 그것으로 조도를
+                // 어림한다(37.5p절 4.1).
+                const RadiaSphereLight around =
+                    radia_test::SphereLight(hit.position + hit.normal * 0.01, index + 1, light);
+                const double lean = 2.0 * Dot(around.moment, hit.normal) /
+                                    math::Max(LuminanceOf(around.average), 1.0e-6);
+                expected = around.average * (math::Max(1.0 + lean, 0.0) * BoxOpacity * BoxDiffuse);
             }
 
             const Vec3d value =
@@ -355,9 +357,10 @@ void SetRadiaTranslucencySettings(RadiaTranslucencyCase kind,
     settings.endDistance = VolumeEndDistance;
     // 이웃과 섞으면 칸의 답이 흐려진다. 안개와 이종 볼륨은 섞은 볼륨을 읽는다.
     settings.spatialFilter = RadiaTranslucencyHasFog(kind) || RadiaTranslucencyHasSmoke(kind);
-    // 방 안에서도 광선이 world probe에 닿게 칸(25 cm)을 작게 한다.
+    // 방 안에서도 광선이 world probe에 닿게 칸(100 cm)을 작게 한다. 볼륨의 칸이 표시하는
+    // 자리(깊이로 50 cm쯤마다)보다는 커야 표면 둘레의 probe가 모두 있다.
     settings.probeClipmapExtent = 500.0f;
-    settings.probeGridResolution = 40;
+    settings.probeGridResolution = 10;
     settings.probeResolution = 16;
 }
 

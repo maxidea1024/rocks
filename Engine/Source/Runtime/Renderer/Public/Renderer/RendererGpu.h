@@ -1499,16 +1499,16 @@ private:
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
             : viewConstants(allocator), editorViewConstants(allocator),
-              customDepthViewConstants(allocator), shadowConstants(allocator),
-              shadowViewConstants(allocator), translucentShadowConstants(allocator),
-              shadowCache(allocator), voxelMaterialConstants(allocator),
-              radiaViewConstants(allocator), postMaterialConstants(allocator),
-              postMaterialOverrides(allocator), particleMaterialConstants(allocator),
-              fogConstants(allocator), skyAtmosphereConstants(allocator),
-              forwardSsrConstants(allocator), captureSkyLightConstants(allocator),
-              volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
-              latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
-              cloudSkyAoSamplingConstants(allocator),
+              customDepthViewConstants(allocator), translucentVelocityViewConstants(allocator),
+              shadowConstants(allocator), shadowViewConstants(allocator),
+              translucentShadowConstants(allocator), shadowCache(allocator),
+              voxelMaterialConstants(allocator), radiaViewConstants(allocator),
+              postMaterialConstants(allocator), postMaterialOverrides(allocator),
+              particleMaterialConstants(allocator), fogConstants(allocator),
+              skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
+              captureSkyLightConstants(allocator), volumetricCloudConstants(allocator),
+              volumetricCloudShadowConstants(allocator), latestVolumetricCloudShadow(allocator),
+              cloudShadowSamplingConstants(allocator), cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
               translucencyVolumeMarkViewConstants(allocator),
               translucencyVolumeMarkConstants(allocator),
@@ -1549,6 +1549,8 @@ private:
         Array<UniquePtr<ConstantBlock>> editorViewConstants;
         // view 순번마다 custom depth pass(51.9.5절 PP6b)의 View 상수 블록이다.
         Array<UniquePtr<ConstantBlock>> customDepthViewConstants;
+        // view 순번마다 MSAA view의 반투명 velocity pass(54.6절)가 쓰는 1표본 View 상수 블록이다.
+        Array<UniquePtr<ConstantBlock>> translucentVelocityViewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
         Array<UniquePtr<ConstantBlock>> shadowConstants;
         // 그림자 view 순번마다 머티리얼 문맥 View 상수 블록이다(53.3절).
@@ -3021,6 +3023,8 @@ private:
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> EditorViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> CustomDepthViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> TranslucentVelocityViewConstantBlock(SceneBuffers& scene,
+                                                                usize index) noexcept;
     // 편집 pass(HitProxy·HitProxyTranslucent·EditorSelection)의 정점 입력 input 엔진 셰이더와
     // 열렸는가다.
     const PassShaders& EditorPassShaders(MeshPass pass, uint32 input) const noexcept {
