@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>

@@ -104,6 +104,22 @@ LensDistortionPlan MakeLensDistortionPlan(const RenderView& view) noexcept {
                                   EditorPickOutputSize(view));
 }
 
+bool SameLensDistortion(const LensDistortionPlan& left, const LensDistortionPlan& right) noexcept {
+    if (left.enabled != right.enabled || !left.enabled) {
+        return left.enabled == right.enabled;
+    }
+
+    return left.tanHalfFov[0] == right.tanHalfFov[0] && left.tanHalfFov[1] == right.tanHalfFov[1] &&
+           left.paniniDistance == right.paniniDistance &&
+           left.paniniVerticalCompression == right.paniniVerticalCompression &&
+           left.screenScale == right.screenScale;
+}
+
+bool DistortsLensInUpscaler(const LensDistortionUses& uses) noexcept {
+    return uses.upscalerDistorts && uses.setting && !uses.selectionOutline &&
+           !uses.simpleElements && !uses.sceneVisualization && !uses.sceneMaterials;
+}
+
 float LensDistortionResolutionScale(const ViewLensSettings& settings, double tanHalfFovX,
                                     double tanHalfFovY, IntVec2 outputSize) noexcept {
     if (!(settings.distortionAffectsScreenPercentage > 0.0f)) {

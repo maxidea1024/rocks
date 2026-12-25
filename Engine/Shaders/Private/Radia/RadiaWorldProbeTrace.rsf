@@ -1,0 +1,60 @@
+// world probe의 광선을 추적한다(엔진 셰이더 타입 RadiaWorldProbeTraceCompute — Docs/Design/Renderer 37.5n절 6, UE
+// LumenRadianceCache.usf TraceFromProbesCS). 묶음 하나가 광선 8 × 8개다. 전역 거리장만 보고, 맞으면 surface cache의 최종
+// 조명, 빗나가면 하늘이다. 저장하는 빛은 surface cache와 같은 고정 노출을 곱한 값이다.
+#include "/Engine/Private/Radia/RadiaWorldProbeCommon.rsh"
+
+#include "/Engine/Private/Radia/RadiaHitLighting.rsh"
+#include "/Engine/Private/Radia/RadiaLightingCommon.rsh"
+#include "/Engine/Private/Radia/RadiaSkyRadiance.rsh"
+#include "/Engine/Private/Radia/RadiaWorldProbeRays.rsh"
+
+[numthreads(8, 8, 1)]
+void RadiaWorldProbeTraceCompute(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID) {
+    const uint index = UnwrapLinearGroupId(groupId);
+    if (index < radiaWorldProbeWork.Load(RadiaWorldProbeWorkTiles * 4u)) {
+        const uint packed = radiaWorldProbeTiles.Load(index * 4u);
+        const uint2 tile = uint2(packed >> RadiaWorldProbeTileXShift, packed >> RadiaWorldProbeTileYShift) &
+                           RadiaWorldProbeTileMask;
+        const RadiaWorldProbeTraceEntry entry = LoadRadiaWorldProbeTrace(packed & RadiaWorldProbeTileTraceMask);
+        const uint stride = entry.coarse ? 2u : 1u;
+        const uint rays = RadiaWorldProbeRoot.worldProbeGrid.w;
+        const uint2 cell = tile * RadiaWorldProbeTileRays + groupThreadId.xy;
+        const float3 direction = RadiaWorldProbeRayDirection(cell, rays / stride);
+        const RadiaWorldProbeClipmap placed = LoadRadiaWorldProbeClipmap(entry.place.clipmap);
+        const float3 start = RadiaWorldProbePosition(placed, entry.place.cell);
+
+        GlobalDistanceFieldRay ray = MakeGlobalDistanceFieldRay(start, direction, placed.startDistance,
+                                                                RadiaWorldProbeRoot.worldProbeTrace.x);
+        // 시작이 표면에 있지 않으므로 자기를 맞는 것을 지우지 않는다.
+        ray.expandsByRayDistance = false;
+        const GlobalDistanceFieldHit field = TraceGlobalDistanceField(ray);
+        float3 radiance = float3(0.0, 0.0, 0.0);
+        float distanceAlong = RadiaWorldProbeMissDistance;
+        if (field.found) {
+            distanceAlong = min(field.distanceAlong, RadiaWorldProbeMaxHitDistance);
+            // 표면 안에서 시작한 광선은 검정이다.
+            if (field.distanceAlong > placed.startDistance) {
+                const float3 position = start + direction * field.distanceAlong;
+                const float3 normal = GlobalDistanceFieldNormal(position, field.clipmap);
+                RadiaSurfaceSampling sampling;
+                sampling.bias = RadiaGlobalHitBias(field.clipmap);
+                sampling.encoding = RadiaSurfaceLinear;
+                sampling.finest = true;
+                sampling.atlasSize = float(RadiaWorldProbeRoot.worldProbeScreen.z);
+                radiance = RadiaSurfaceValue(SampleRadiaObjects(
+                    RadiaGlobalHitObjects(position, normal, field.clipmap), position, normal, sampling));
+            }
+        } else {
+            radiance = RadiaSkyRadiance(direction, 0.0) * RadiaWorldProbeRoot.worldProbeTrace.z;
+        }
+
+        const uint2 texel = RadiaWorldProbeSlot(entry.probe) * rays + cell * stride;
+        const float3 stored = QuantizeRadiaLighting(radiance, texel, RadiaWorldProbeRoot.worldProbeUpdate.x);
+        [loop]
+        for (uint copy = 0u; copy < stride * stride; ++copy) {
+            const uint2 target = texel + uint2(copy & 1u, copy >> 1u);
+            radiaWorldProbeTracedRadianceTarget[target] = stored;
+            radiaWorldProbeHitDistanceTarget[target] = distanceAlong;
+        }
+    }
+}

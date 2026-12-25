@@ -7,6 +7,7 @@
 #include <Core/Move.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
+#include <NetReplication/NetReplicationMessages.h>
 #include <NetSession/NetSessionSettings.h>
 #include <NetTransport/NetTransportSettings.h>
 #include <World/World.h>
@@ -357,6 +358,28 @@ void NetClientHost::OnPlayerStart() noexcept {
     if (gameplay != nullptr) {
         gameplay->RequestReplicatedBeginPlay();
     }
+}
+
+NetFrameOutcome NetClientHost::OnFrame(NetConnection&, NetFrameKind kind, NetBitReader&) noexcept {
+    return SkipState(kind == NetFrameKind::State);
+}
+
+NetFrameOutcome NetClientHost::OnMessage(NetConnection&, Span<const uint8> message) noexcept {
+    return SkipState(!message.IsEmpty() && message[0] == NetLargeRecordMessageKind);
+}
+
+NetFrameOutcome NetClientHost::SkipState(bool isState) noexcept {
+    if (!isState) {
+        return NetFrameOutcome::Rejected;
+    }
+
+    if (!toldState_) {
+        toldState_ = true;
+        Log::Warning(LogNetGame,
+                     "The server sends replicated actors, which this client does not show yet");
+    }
+
+    return NetFrameOutcome::Accepted;
 }
 
 void NetClientHost::OnSessionClosed(const NetSessionEnd& end) noexcept {

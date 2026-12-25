@@ -1,11 +1,14 @@
 #include <Renderer/RendererGpu.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Graphics/Device.h>
 #include <Platform/Atomics.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderBase/SharedConstantBindings.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/GpuScene.h>
+#include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/VolumetricFogVoxelize.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -14,10 +17,14 @@
 #include <Shared/VolumetricFogVoxelizeLayout.h>
 
 #include "RendererMaterialDraw.h"
+#include "RendererParticleGeometry.h"
 
 // 볼륨 머티리얼 voxel화 pass다(Docs/Design/Renderer 40.5i절 VF5 — UE VolumetricFogVoxelization.cpp
 // VoxelizeFogVolumePrimitives). Volume 영역 묶음마다 slice 사각형(instance = 묶음 인스턴스 × 격자
 // z)을 atlas 둘에 더해 그린다. 볼륨 안개 MaterialSetup이 atlas를 Load해 매질에 더한다.
+//
+// 입자(53.13d절 FU13d): sprite는 입자마다 구를 slice로 나눠 sprite 정점으로 그리고, ribbon·mesh는
+// UE처럼 물체 bounds 상자 하나로 그린다.
 namespace rocks::render {
 
 namespace {
@@ -31,6 +38,7 @@ constexpr uint32 VolumetricFogVoxelTargetCount = 2;
 
 static_assert(VOLUMETRIC_FOG_VOXEL_ATLAS_MAX_WIDTH == VolumetricFogVoxelAtlasMaxWidth);
 static_assert(VOLUMETRIC_FOG_VOXEL_QUAD_VERTICES == VolumetricFogVoxelQuadVertices);
+static_assert(MESH_DRAW_FLAG_OBJECT_ROW == MeshDrawFlagObjectRow);
 
 struct VolumetricFogVoxelizeRecord {
     explicit VolumetricFogVoxelizeRecord(const SharedConstantBindings& source) noexcept
@@ -45,6 +53,9 @@ struct VolumetricFogVoxelizeRecord {
     graphics::Viewport viewport;
     graphics::ScissorRect scissor;
     uint32 instanceCount = 0;
+    // sprite의 index 버퍼(UInt16)와 구간이다. 상자는 null이다(정점 번호만 쓴다).
+    GraphBuffer indexBuffer;
+    RenderMeshSection section{};
     uint32* failures = nullptr;
 };
 
@@ -79,7 +90,14 @@ void ExecuteVolumetricFogVoxelize(GraphPassContext& pass,
         return;
     }
 
-    commands.Draw(VolumetricFogVoxelQuadVertices, record.instanceCount);
+    if (record.indexBuffer.IsNull()) {
+        commands.Draw(VolumetricFogVoxelQuadVertices, record.instanceCount);
+        return;
+    }
+
+    commands.SetIndexBuffer(pass.Buffer(record.indexBuffer), graphics::IndexFormat::UInt16, 0);
+    commands.DrawIndexed(record.section.indexCount, record.instanceCount,
+                         record.section.firstIndex);
 }
 
 } // namespace
@@ -109,15 +127,35 @@ const char* RendererGpu::PrepareVolumetricFogVoxelizePass(const RenderMaterial& 
     }
 
     entry.hasVolumetricFogVoxelize = true;
+    // 사용 대상에 PlumeSprite가 없으면 sprite 셰이더가 없다(그릴 때 알린다).
+    auto spriteVertex =
+        project_->FindMaterialEntry(material.bundleId, VolumetricFogVoxelizeSpriteVertexType.hash,
+                                    PlumeSpriteVertexInputName.hash);
+    auto spritePixel =
+        project_->FindMaterialEntry(material.bundleId, VolumetricFogVoxelizeSpritePixelType.hash,
+                                    PlumeSpriteVertexInputName.hash);
+    if (!spriteVertex || !spritePixel) {
+        return nullptr;
+    }
+
+    if (!OpenMaterialPass(*project_, spriteVertex.Value(), *project_, spritePixel.Value(),
+                          textureCount, entry.volumetricFogVoxelizeSprite)) {
+        return "volumetric fog sprite voxelization binding maps could not be built";
+    }
+
+    entry.hasVolumetricFogVoxelizeSprite = true;
     return nullptr;
 }
 
 Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
-    graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+    graphics::Device& device, RenderHandleTable& handles, RenderGraph& graph, PipelineCache& cache,
+    Array<ImportedTexture>& importedTextures, Array<ImportedBuffer>& importedBuffers,
+    const SceneBuffers& buffers, const RenderScene& scene, const GpuScene& gpuScene,
     const MeshPassParameters* sceneParameters, const SharedConstantBindings& bindings,
-    Span<const InstanceBatch> batches, IntVec3 grid) noexcept {
+    const RenderViewResult& view) noexcept {
     using ResultType = Result<VolumetricFogVoxelTargets>;
+    const Span<const InstanceBatch> batches = view.volumetricFogVoxelizeBatches.View();
+    const IntVec3 grid = view.volumetricFog.grid;
     VolumetricFogVoxelTargets targets;
     const VolumetricFogVoxelAtlas atlas =
         ComputeVolumetricFogVoxelAtlas(grid, VolumetricFogVoxelAtlasMaxWidth);
@@ -154,7 +192,76 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
             continue;
         }
 
-        const MaterialPassShaders& shaders = material->volumetricFogVoxelize;
+        const ParticleDraw* const particle =
+            batch.particleDraw == NoParticleDraw
+                ? nullptr
+                : &renderer_->Particles().Draws()[batch.particleDraw];
+        const bool sprite = particle != nullptr && particle->shape == RenderParticleShape::Sprite;
+        if (sprite && !material->hasVolumetricFogVoxelizeSprite) {
+            if (!material->volumetricFogVoxelizeSpriteFailureReported) {
+                material->volumetricFogVoxelizeSpriteFailureReported = true;
+                Log::Warning(LogRenderer,
+                             "Render material {Index}:{Generation} has no {Input} volumetric fog "
+                             "voxelization shaders (its usage does not list {Usage}); its sprites "
+                             "are not added to the volumetric fog",
+                             batch.material.slot.index, batch.material.slot.generation,
+                             PlumeSpriteVertexInputName.name, PlumeSpriteVertexInputName.name);
+            }
+
+            continue;
+        }
+
+        // 그리는 instance 수와 draw 상수다. 상자는 묶음 인스턴스 × 격자 z, 입자의 상자는 물체
+        // 하나 × 격자 z, sprite는 입자 × 물체 bounds 구가 덮는 slice 수다.
+        uint64 instanceCount = static_cast<uint64>(batch.count) * slices;
+        MeshDrawConstants draw{batch.offset, 0u, 0u, 0u};
+        if (sprite) {
+            const BoxSphereBounds<double>& bounds = scene.WorldBounds(particle->sceneRow);
+            const uint32 spriteSlices =
+                ComputeVolumetricFogSliceRange(
+                    view.volumetricFog,
+                    Dot(bounds.origin - view.view.cameraLocation, ViewForwardOf(view.view)),
+                    bounds.sphereRadius)
+                    .count;
+            const bool identity = batch.offset == ParticleIdentityIndices;
+            instanceCount = static_cast<uint64>(batch.count) * spriteSlices;
+            draw = MeshDrawConstants{identity ? 0u : batch.offset, spriteSlices,
+                                     identity ? MeshDrawFlagParticleIdentity : 0u,
+                                     particle->recordElement};
+        } else if (particle != nullptr) {
+            instanceCount = batch.count > 0 ? slices : 0u;
+            draw = MeshDrawConstants{gpuScene.GpuRowOf(particle->sceneRow), 0u,
+                                     MeshDrawFlagObjectRow, 0u};
+        }
+
+        if (instanceCount == 0) {
+            continue;
+        }
+
+        // 묶음이 덮어쓴 머티리얼 값이다(메시 pass와 같은 규칙 — 53.13절).
+        const ParticleMaterialOverrides& particleOverrides =
+            renderer_->Particles().MaterialOverrides();
+        const ParticleMaterialSet* const particleSet =
+            particle != nullptr && particle->materialSet != NoParticleMaterialSet
+                ? &particleOverrides.Sets()[particle->materialSet]
+                : nullptr;
+        const Span<const RenderMaterialTextureOverride> textureOverrides =
+            particleSet != nullptr ? particleOverrides.Textures(*particleSet)
+                                   : Span<const RenderMaterialTextureOverride>();
+        // 덮어쓴 텍스처가 준비될 때까지 그 묶음을 더하지 않는다(메시 pass와 같다 — 실패가 아니다).
+        bool overridesReady = true;
+        for (const RenderMaterialTextureOverride& entry : textureOverrides) {
+            auto textureState = handles.State(RenderHandle{entry.texture.slot});
+            overridesReady = overridesReady && textureState &&
+                             textureState.Value() == RenderResourceState::Ready;
+        }
+
+        if (!overridesReady) {
+            continue;
+        }
+
+        const MaterialPassShaders& shaders =
+            sprite ? material->volumetricFogVoxelizeSprite : material->volumetricFogVoxelize;
         GraphicsPipelineRequest request;
         request.set = shaders.vertexSet;
         request.vertexEntry = shaders.vertexEntry;
@@ -184,16 +291,37 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
         auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
             material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
         GraphPassAccesses accesses(graph);
-        bool recorded = pipeline && drawMaterial && textureBindings && sparseBindings;
+        bool recorded = pipeline && drawMaterial && textureBindings && sparseBindings &&
+                        instanceCount <= NumericLimits<uint32>::Max();
+        GraphBuffer indexBuffer;
+        if (recorded && sprite) {
+            auto indices = ParticleIndexBuffer(device, handles, RenderParticleShape::Sprite);
+            auto imported =
+                indices ? ImportBufferOnce(graph, importedBuffers, indices.Value(), "MeshIndices")
+                        : Result<GraphBuffer>::Failure(indices.Error());
+            recorded = imported.IsOk();
+            if (recorded) {
+                indexBuffer = imported.Value();
+                accesses.Buffer(indexBuffer, graphics::ResourceAccess::VertexOrIndex);
+            }
+        }
+
         uint32 textureCount = 0;
         for (usize index = 0; recorded && index < material->textures.Size(); ++index) {
             // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
-            if (material->textures[index].IsNull()) {
+            RenderHandle textureHandle = material->textures[index];
+            for (const RenderMaterialTextureOverride& entry : textureOverrides) {
+                if (entry.parameter == material->textureParameters[index]) {
+                    textureHandle = RenderHandle{entry.texture.slot};
+                }
+            }
+
+            if (textureHandle.IsNull()) {
                 continue;
             }
 
-            auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
-                                             material->textures[index]);
+            auto texture =
+                ImportTextureOnce(device, handles, graph, importedTextures, textureHandle);
             recorded = texture.IsOk();
             if (!recorded) {
                 break;
@@ -246,7 +374,8 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
             sceneParameters->sceneResources.skinData.view,
             sceneParameters->sceneResources.morphDeltas.view,
             sceneParameters->sceneResources.clothVertices.view,
-            sceneParameters->sceneResources.terrainData.view};
+            sceneParameters->sceneResources.terrainData.view,
+            sceneParameters->sceneResources.particleData.view};
         for (const GraphBufferView buffer : sceneBuffers) {
             if (!buffer.IsNull()) {
                 accesses.BufferView(buffer, graphics::ResourceAccess::SrvGraphics);
@@ -256,7 +385,9 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
         MaterialDraw& bound = *drawMaterial.Value();
         bound.slotMap = shaders.slotMap;
         bound.resourceMap = shaders.resourceMap.Get();
-        bound.constants = material->constants;
+        bound.constants = particleSet != nullptr
+                              ? buffers.particleMaterialConstants[particle->materialSet]
+                              : material->constants;
         for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
             bound.constantSlots[stage] = shaders.constantSlots[stage];
             bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
@@ -282,13 +413,15 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
         record.pipeline = pipeline.Value();
         record.material = drawMaterial.Value();
         record.parameters = sceneParameters;
-        record.draw = MeshDrawConstants{batch.offset, 0u, 0u, 0u};
+        record.draw = draw;
         record.viewport = graphics::Viewport{
             0.0f, 0.0f, static_cast<float>(atlas.extent.x), static_cast<float>(atlas.extent.y),
             0.0f, 1.0f};
         record.scissor = graphics::ScissorRect{0, 0, static_cast<uint32>(atlas.extent.x),
                                                static_cast<uint32>(atlas.extent.y)};
-        record.instanceCount = batch.count * slices;
+        record.instanceCount = static_cast<uint32>(instanceCount);
+        record.indexBuffer = indexBuffer;
+        record.section = sprite ? ParticleSection(*particle) : RenderMeshSection{};
         record.failures = failures.Value();
         if (auto added = graph.AddPass(VolumetricFogVoxelizePassName, GraphPassKind::Raster,
                                        GraphPassFlags::None, accesses,

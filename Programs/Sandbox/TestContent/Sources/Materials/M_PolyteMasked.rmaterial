@@ -1,0 +1,145 @@
+// Polyte PY8b self-test material (Docs/Design/Polyte 6.1.2, scene PY): DefaultLit masked, base color = (UV 0, 0.5), opacity mask = 0 where frac(UV 0 x * 8) < 0.3.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh,Polyte",
+    "traits.blendMode": "Masked"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06eb-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06eb-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06eb-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06eb-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06eb-0001-000000000003",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "coordinateIndex": 0,
+                "uTiling": 1.0,
+                "vTiling": 1.0,
+                "unMirrorU": false,
+                "unMirrorV": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06eb-0001-000000000004",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return float3(UV, 0.5);",
+                "outputType": "Float3",
+                "description": "UV 0 as color",
+                "inputs": [
+                  {
+                    "inputName": "UV"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06eb-0001-000000000005",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return frac(UV.x * 8.0) < 0.3 ? 0.0 : 1.0;",
+                "outputType": "Float1",
+                "description": "Eight stripes around the sphere",
+                "inputs": [
+                  {
+                    "inputName": "UV"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06eb-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06eb-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06eb-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06eb-0001-000000000004",
+              "UV"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06eb-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06eb-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06eb-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06eb-0001-000000000005",
+              "UV"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06eb-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06eb-0001-000000000001",
+              "OpacityMask"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

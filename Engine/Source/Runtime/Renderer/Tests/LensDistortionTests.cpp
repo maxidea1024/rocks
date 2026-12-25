@@ -141,6 +141,45 @@ TEST(Renderer_LensDistortionResolutionScale) {
     CHECK(scale(1.0) == 1.0f);
 }
 
+// 이력을 쓴 프레임의 왜곡과 비교한다. LUT 크기만 다르면 같은 왜곡이다.
+TEST(Renderer_SameLensDistortion) {
+    const render::LensDistortionPlan off;
+    const render::LensDistortionPlan plan = PlanOf(Panini(1.0f), 1.0);
+    render::ViewLensSettings fine = Panini(1.0f);
+    fine.distortionLutPercentage = 100.0f;
+    CHECK(render::SameLensDistortion(off, PlanOf(Panini(0.0f), 1.0)));
+    CHECK(render::SameLensDistortion(plan, PlanOf(fine, 1.0)));
+    CHECK(!render::SameLensDistortion(plan, off) && !render::SameLensDistortion(off, plan));
+    CHECK(!render::SameLensDistortion(plan, PlanOf(Panini(0.75f), 1.0)));
+    CHECK(!render::SameLensDistortion(plan, PlanOf(Panini(1.0f), 1.5)));
+    render::ViewLensSettings vertical = Panini(1.0f);
+    vertical.paniniVerticalCompression = 0.5f;
+    CHECK(!render::SameLensDistortion(plan, PlanOf(vertical, 1.0)));
+    render::ViewLensSettings unfit = Panini(1.0f);
+    unfit.paniniScreenFit = 0.9f;
+    CHECK(!render::SameLensDistortion(plan, PlanOf(unfit, 1.0)));
+}
+
+// 톤 매핑 뒤에 곧은 좌표로 그리는 것이 하나라도 있으면 마지막에 왜곡한다.
+TEST(Renderer_DistortsLensInUpscaler) {
+    render::LensDistortionUses uses;
+    CHECK(!render::DistortsLensInUpscaler(uses));
+    uses.upscalerDistorts = true;
+    CHECK(render::DistortsLensInUpscaler(uses));
+    bool render::LensDistortionUses::* const straight[] = {
+        &render::LensDistortionUses::selectionOutline, &render::LensDistortionUses::simpleElements,
+        &render::LensDistortionUses::sceneVisualization,
+        &render::LensDistortionUses::sceneMaterials};
+    for (const auto member : straight) {
+        render::LensDistortionUses drawn = uses;
+        drawn.*member = true;
+        CHECK(!render::DistortsLensInUpscaler(drawn));
+    }
+
+    uses.setting = false;
+    CHECK(!render::DistortsLensInUpscaler(uses));
+}
+
 TEST(Renderer_LensDistortionViewConditions) {
     render::ViewDesc desc = PaniniView();
     CHECK(ViewDistorts(desc));

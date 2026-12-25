@@ -6,6 +6,7 @@
 #include <Graphics/Device.h>
 #include <Renderer/FsrUpscaler.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/SuperResolutionUpscaler.h>
 #include <Renderer/TemporalUpscalerRegistry.h>
 
 namespace rocks::render {
@@ -37,6 +38,24 @@ Result<void> RendererLaneScenes::Open(graphics::Device& device, RenderHandleTabl
             device.Caps(), UniquePtr<TemporalUpscalerAdapter>(Move(fsr.Value())));
         !registered) {
         Log::Error(LogRenderer, "The FSR upscaler could not be registered: {Error}",
+                   ErrorCodeName(registered.Error()));
+        return registered;
+    }
+
+    // 엔진의 temporal super resolution(54.2절 TS2)이다. 장치가 받지 못하면 지원 안 함으로 등록되고
+    // 내장 TAA가 대신한다.
+    auto superResolution = UniquePtr<SuperResolutionUpscaler>::TryMake(
+        allocator_, allocator_, device.Caps().limits.textureSize2D, &shaders);
+    if (!superResolution) {
+        Log::Error(LogRenderer, "The super resolution upscaler could not be created: {Error}",
+                   ErrorCodeName(superResolution.Error()));
+        return Result<void>::Failure(superResolution.Error());
+    }
+
+    if (auto registered = gpu_.SetTemporalUpscalerAdapter(
+            device.Caps(), UniquePtr<TemporalUpscalerAdapter>(Move(superResolution.Value())));
+        !registered) {
+        Log::Error(LogRenderer, "The super resolution upscaler could not be registered: {Error}",
                    ErrorCodeName(registered.Error()));
         return registered;
     }
@@ -116,8 +135,16 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         renderer_.SetShadowAtlasDeviceLimit(device.Caps().limits.textureSize2D);
         // 지형 자료 버퍼 원소 상한도 장치 값이다(45.2.9절 TNR1b3 — typed buffer).
         renderer_.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+        // 입자 자료 버퍼도 같다(53.13절).
+        renderer_.SetMaxParticleDataElements(device.Caps().limits.texelBufferElements);
         // 방식 능력은 이 장치의 것이다(36.4a절 — 낮춤 판단이 적용 안에서 쓴다).
         renderer_.SetIndirectLightingCaps(gpu_.IndirectLightingCapsFor(device));
+        // 거리장 능력과 atlas 크기 상한도 이 장치의 것이다(37.5b절 RDD16).
+        renderer_.SetDistanceFieldCaps(gpu_.DistanceFieldCapsFor(device));
+        // Polyte 능력과 page 버퍼 상한도 이 장치의 것이다(Docs/Design/Polyte 1.3절).
+        PolyteCaps polyteCaps = PolyteCapsOf(device);
+        polyteCaps.deferredShaders = gpu_.HasDeferredShaders();
+        renderer_.SetPolyteCaps(polyteCaps);
         // Wireframe 보기 모드 능력도 이 장치의 것이다(42.5c절 RN6c).
         renderer_.SetWireframeFill(device.Caps().features.wireframeFill);
         // 노출 readback 회수는 BuildViews(ApplyFrame) 앞이다(51.4.1절 — UE 지연 2프레임).
@@ -152,7 +179,7 @@ void RendererLaneScenes::FinishFrame(RenderLane& lane, bool executed,
                                      Array<RenderHandle>& retired) noexcept {
     if (!packetsApplied_) {
         for (const RendererFramePacket& packet : packets) {
-            ReleaseUnappliedSparseVolumeTextureSources(packet);
+            ReleaseUnappliedStreamSources(packet);
         }
     }
 

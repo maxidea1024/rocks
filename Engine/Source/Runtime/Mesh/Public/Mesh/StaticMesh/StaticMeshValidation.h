@@ -51,11 +51,12 @@ ROCKS_MESH_API Result<void> ValidateStaticMeshIndices(const StaticMeshRenderLod&
                                                       uint32 lodIndex, Span<const uint8> data,
                                                       MeshDiagnostic* failure = nullptr) noexcept;
 
-// mesh의 단순 충돌(값과 볼록 형상 bulk — MA3a 함수)과 renderData를 차례로 본다. 충돌 위반은
-// collisionFailure, 렌더 데이터 위반은 meshFailure에 채운다(먼저 걸린 쪽 하나). scratch는 볼록 형상
-// 임시 배열의 할당기다.
+// mesh의 단순 충돌(값과 볼록 형상 bulk — MA3a 함수), renderData, 거리장을 차례로 본다. 충돌 위반은
+// collisionFailure, 렌더 데이터·거리장 위반은 meshFailure에 채운다(먼저 걸린 쪽 하나). scratch는
+// 볼록 형상 임시 배열의 할당기다.
 //
-// 오류: ValidateSimpleCollision·ValidateSimpleCollisionBulk·ValidateStaticMeshRenderData의 오류다.
+// 오류: ValidateSimpleCollision·ValidateSimpleCollisionBulk·ValidateStaticMeshRenderData·
+// ValidateStaticMeshDistanceField의 오류다.
 // 스레드: package를 읽으므로 그 Registry 소유 스레드에서 부른다.
 ROCKS_MESH_API Result<void>
 ValidateStaticMesh(const StaticMesh& mesh, const Package& package, Allocator& scratch,

@@ -37,6 +37,14 @@ VkBorderColor BorderColorOf(graphics::BorderColor color) noexcept {
     return VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
 }
 
+// view 하나의 용도다. 이미지 용도 가운데 view 형식이 지원하지 않는 것이 있을 때 준다.
+VkImageViewUsageCreateInfo ViewUsageOf(bool writable) noexcept {
+    VkImageViewUsageCreateInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
+    info.usage = writable ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_SAMPLED_BIT;
+    return info;
+}
+
 } // namespace
 
 MemoryAllocation VulkanDevice::AllocateMemoryLocked(const MemoryRequest& request, MemoryUsage usage,
@@ -362,7 +370,7 @@ void VulkanDevice::QueryFormatCaps() noexcept {
         functions_.vkGetPhysicalDeviceFormatProperties(physical_, format.format, &support);
         const VkFormatFeatureFlags features = support.optimalTilingFeatures;
         // 샘플·필터 기능은 셰이더가 읽는 view 형식에서 본다(비디오는 plane 형식, 둘 다 있어야
-        // 한다).
+        // 한다. 읽는 형식이 따로 있으면 그 형식).
         VkFormatFeatureFlags shader = features;
         if (planar) {
             VkFormatProperties luma = {};
@@ -372,6 +380,10 @@ void VulkanDevice::QueryFormatCaps() noexcept {
             functions_.vkGetPhysicalDeviceFormatProperties(physical_, format.planeFormats[1],
                                                            &chroma);
             shader = luma.optimalTilingFeatures & chroma.optimalTilingFeatures;
+        } else if (format.readFormat != VK_FORMAT_UNDEFINED) {
+            VkFormatProperties read = {};
+            functions_.vkGetPhysicalDeviceFormatProperties(physical_, format.readFormat, &read);
+            shader = read.optimalTilingFeatures;
         }
 
         PixelFormatCaps caps = PixelFormatCaps::None;
@@ -508,8 +520,11 @@ VkImageUsageFlags VulkanDevice::ImageUsageFor(PixelFormat format, bool renderTar
 }
 
 VkImageCreateFlags VulkanDevice::ImageFlagsFor(PixelFormat format) const noexcept {
-    // sRGB 짝 view와 비디오 plane view는 이미지 형식과 다른 형식으로 읽는다.
-    return TextureFormat(format).mutableFormat ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0u;
+    // sRGB 짝 view와 비디오 plane view는 이미지 형식과 다른 형식으로 읽는다. 이미지 형식이 샘플을
+    // 지원하지 않아도 되도록 EXTENDED_USAGE를 더한다(읽는 형식이 따로 있을 때).
+    const TextureFormatInfo info = TextureFormat(format);
+    return (info.mutableFormat ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0u) |
+           (info.readFormat != VK_FORMAT_UNDEFINED ? VK_IMAGE_CREATE_EXTENDED_USAGE_BIT : 0u);
 }
 
 bool VulkanDevice::ImageSupported(VkFormat format, VkImageUsageFlags usage,
@@ -726,6 +741,11 @@ Result<TextureHandle> VulkanDevice::CreateTextureIn(const TextureDesc& desc,
     viewInfo.format = viewFormat.format;
     viewInfo.components = ComposeComponents(desc.swizzle, viewFormat.components);
     viewInfo.subresourceRange = {viewFormat.aspect, 0, desc.mipLevels, 0, slices};
+    const VkImageViewUsageCreateInfo viewUsage = ViewUsageOf(false);
+    if (format.readFormat != VK_FORMAT_UNDEFINED) {
+        viewInfo.pNext = &viewUsage;
+    }
+
     VkResult result = functions_.vkCreateImageView(device_, &viewInfo, nullptr, &record.view);
     if (result != VK_SUCCESS) {
         DestroyRetired(cleanup);
@@ -879,7 +899,7 @@ Result<TextureHandle> VulkanDevice::CreateTextureView(TextureHandle texture,
     const bool writable = desc.access == ViewAccess::ReadWrite;
     const bool planes = PixelFormatPlaneCount(source->format) == 2;
     const PixelFormat sampledFormat = planes ? source->format : resolved.Value();
-    const ViewFormatInfo view = ViewFormat(source->format, desc.plane, resolved.Value());
+    const ViewFormatInfo view = ViewFormat(source->format, desc.plane, resolved.Value(), writable);
     const PixelFormatCaps needed =
         writable ? PixelFormatCaps::StorageWrite : PixelFormatCaps::Sampled;
     if (!HasPixelFormatCaps(GetPixelFormatCaps(writable ? resolved.Value() : sampledFormat),
@@ -935,6 +955,11 @@ Result<TextureHandle> VulkanDevice::CreateTextureView(TextureHandle texture,
     const ResolvedSubresourceRange& viewRange = range.Value();
     viewInfo.subresourceRange = {view.aspect, viewRange.firstMip, viewRange.mipCount,
                                  viewRange.firstSlice, viewRange.sliceCount};
+    const VkImageViewUsageCreateInfo viewUsage = ViewUsageOf(writable);
+    if (TextureFormat(resolved.Value()).readFormat != VK_FORMAT_UNDEFINED) {
+        viewInfo.pNext = &viewUsage;
+    }
+
     const VkResult result = functions_.vkCreateImageView(device_, &viewInfo, nullptr, &record.view);
     if (result != VK_SUCCESS) {
         return FailWith<TextureHandle>("vkCreateImageView (texture view)", result);
@@ -993,6 +1018,7 @@ void VulkanDevice::RetireTextureRecord(SlotHandle slot, TextureRecord& record) n
         entry.memory = record.memory;
         entry.heap = record.heap;
     }
+
     // 이 view를 attachment로 쓴 framebuffer를 먼저 회수한다(같은 fence 뒤에 파괴된다).
     RetireFramebuffers(record.view);
     RetireFramebuffers(record.attachmentView);
@@ -1006,6 +1032,7 @@ void VulkanDevice::RetireTextureRecord(SlotHandle slot, TextureRecord& record) n
             }
         }
     }
+
     entry.view = record.view;
     entry.attachmentView = record.attachmentView;
     RetireEntry(Move(entry));

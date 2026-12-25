@@ -1,0 +1,360 @@
+// Polyte PY7c self-test material (Docs/Design/Polyte 6.2.3, scene PY): DefaultLit opaque, base color = (UV 0, vertex color red), roughness = vertex color green * 0.5 + 0.25, specular = UV 1 x, metallic = UV 1 y, tangent space normal = (0.36, 0.48, 0.8), emissive = ((|ddx UV 0| + |ddy UV 0|) * 100, 0.2).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh,Polyte"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06ea-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06ea-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06ea-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06ea-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ea-0001-000000000003",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "coordinateIndex": 0,
+                "uTiling": 1.0,
+                "vTiling": 1.0,
+                "unMirrorU": false,
+                "unMirrorV": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ea-0001-000000000004",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "coordinateIndex": 1,
+                "uTiling": 1.0,
+                "vTiling": 1.0,
+                "unMirrorU": false,
+                "unMirrorV": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ea-0001-000000000005",
+            "type": "Material.VertexColor",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06ea-0001-000000000006",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return float3(UV, Color.r);",
+                "outputType": "Float3",
+                "description": "UV 0 and vertex color red",
+                "inputs": [
+                  {
+                    "inputName": "UV"
+                  },
+                  {
+                    "inputName": "Color"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ea-0001-000000000007",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return Color.g * 0.5 + 0.25;",
+                "outputType": "Float1",
+                "description": "Vertex color green",
+                "inputs": [
+                  {
+                    "inputName": "Color"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ea-0001-000000000008",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return UV.x;",
+                "outputType": "Float1",
+                "description": "UV 1 x",
+                "inputs": [
+                  {
+                    "inputName": "UV"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ea-0001-000000000009",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return UV.y;",
+                "outputType": "Float1",
+                "description": "UV 1 y",
+                "inputs": [
+                  {
+                    "inputName": "UV"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ea-0001-00000000000a",
+            "type": "Material.Ddx",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06ea-0001-00000000000b",
+            "type": "Material.Ddy",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06ea-0001-00000000000c",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return float3(abs(Across) + abs(Down), 0.002) * 100.0;",
+                "outputType": "Float3",
+                "description": "UV 0 derivatives",
+                "inputs": [
+                  {
+                    "inputName": "Across"
+                  },
+                  {
+                    "inputName": "Down"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ea-0001-00000000000d",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.36,
+                  "g": 0.48,
+                  "b": 0.8,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06ea-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ea-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-000000000006",
+              "UV"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ea-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-000000000006",
+              "Color"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ea-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ea-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-000000000007",
+              "Color"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ea-0001-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-000000000002",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ea-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-000000000008",
+              "UV"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ea-0001-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-000000000002",
+              "Specular"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ea-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-000000000009",
+              "UV"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ea-0001-000000000009",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-000000000002",
+              "Metallic"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ea-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-00000000000a",
+              "Value"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ea-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-00000000000b",
+              "Value"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ea-0001-00000000000a",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-00000000000c",
+              "Across"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ea-0001-00000000000b",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-00000000000c",
+              "Down"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ea-0001-00000000000c",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ea-0001-00000000000d",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ea-0001-000000000002",
+              "Normal"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

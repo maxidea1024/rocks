@@ -14,8 +14,8 @@
 //   if (chosen.reason != TemporalUpscalerUnavailableReason::None) { /* Warning 한 번 */ }
 namespace rocks::render {
 
-// 방식 수(TemporalUpscalerMethod 값 0–3)와 품질 모드 수(UpscalerQualityMode 값 0–5)다.
-inline constexpr uint32 TemporalUpscalerMethodCount = 4;
+// 방식 수(TemporalUpscalerMethod 값 0–4)와 품질 모드 수(UpscalerQualityMode 값 0–5)다.
+inline constexpr uint32 TemporalUpscalerMethodCount = 5;
 inline constexpr uint32 UpscalerQualityModeCount = 6;
 
 // 고른 어댑터를 쓸 수 없는 이유다(50.5절 3).
@@ -40,10 +40,12 @@ struct TemporalUpscalerAvailabilityEntry {
     bool supported = false;
     float minFraction = 0.0f;
     float maxFraction = 0.0f;
-    // UpscalerCaps의 propagatesAlpha·orthographic·needsPreTranslucencyColor다.
+    // UpscalerCaps의 같은 이름 칸이다.
     bool propagatesAlpha = false;
     bool orthographic = false;
     bool needsPreTranslucencyColor = false;
+    bool composesSeparateTranslucency = false;
+    bool distortsLens = false;
 };
 
 // 방식마다의 쓸 수 있음이다(Builtin 칸은 쓰지 않는다).
@@ -57,8 +59,26 @@ struct TemporalUpscalerResolution {
     TemporalUpscalerUnavailableReason reason = TemporalUpscalerUnavailableReason::None;
 };
 
-// jitter·내장 TAA가 upsampling 판인가다(50.5절 3): temporalUpsampling이거나 외부 방식을 골랐다.
+// view가 먼저 원하는 방식이다(54.0절 TSD3): 고른 외부 방식, 없으면 AA가 TemporalSuperResolution일
+// 때 SuperResolution, 그 밖은 Builtin이다. temporal AA가 아니면 Builtin이다.
+ROCKS_RENDERER_API TemporalUpscalerMethod WantedTemporalUpscaler(const PostSettings& post) noexcept;
+
+// jitter·내장 TAA가 upsampling 판인가다(50.5절 3): temporalUpsampling이거나, 외부 방식을 골랐거나,
+// AA가 TemporalSuperResolution이다.
 ROCKS_RENDERER_API bool UsesTemporalUpsampling(const PostSettings& post) noexcept;
+
+// DOF 뒤 별도 반투명을 렌더러가 합성하지 않고 이 방식에 넘기는가다(54.3절 TS3): 그 방식이
+// composesSeparateTranslucency이고 view가 1표본이다(MSAA view는 표본마다 합성한 뒤 resolve한다).
+// Builtin은 늘 거짓이다.
+ROCKS_RENDERER_API bool DefersSeparateTranslucency(const TemporalUpscalerAvailability& availability,
+                                                   TemporalUpscalerMethod method,
+                                                   uint32 sampleCount) noexcept;
+
+// view가 반투명을 별도 버퍼에 나눠 그리는가다: view 설정이 켜졌거나, 이번 프레임의 방식이
+// SuperResolution이고 forceSeparateTranslucency다(UE r.TSR.ForceSeparateTranslucency).
+ROCKS_RENDERER_API bool
+AllowsSeparateTranslucency(bool viewSetting, TemporalUpscalerMethod method,
+                           const PostSuperResolutionSettings& settings) noexcept;
 
 // TAA 결과가 출력 크기인가다(post 사슬 TAA 자리와 illuminance 계 해상도 비가 같은 조건을 쓴다 —
 // 51.4.5절 PP1e4): TAA이고, 외부 어댑터이거나 내장 upsampling(UsesTemporalUpsampling)이다.
@@ -67,10 +87,12 @@ inline bool TemporalOutputAtOutputSize(bool temporalAA, bool upsampling,
     return temporalAA && (externalAdapter || upsampling);
 }
 
-// 이번 프레임 방식이다(50.5절 3·50.6절 UP2c). AA가 TemporalAA가 아니거나 Builtin이면 Builtin(이유
-// 없음), 고른 어댑터가 없음·지원 안 함·fraction(render 폭 ÷ 출력 폭)이 범위 밖(NaN 포함)·알파
-// 전파 view인데 어댑터가 알파를 옮기지 않음·직교 view(orthographic)인데 어댑터가 원근만 받음이면 그
-// 순서로 처음 걸린 이유와 Builtin이다. 알 수 없는 방식 값은 NotRegistered다.
+// 이번 프레임 방식이다(50.5절 3·50.6절 UP2c·54.0절 TSD3). temporal AA가 아니거나 원하는 방식이
+// Builtin이면 Builtin(이유 없음), 고른 어댑터가 없음·지원 안 함·fraction(render 폭 ÷ 출력 폭)이
+// 범위 밖(NaN 포함)·알파 전파 view인데 어댑터가 알파를 옮기지 않음·직교 view(orthographic)인데
+// 어댑터가 원근만 받음이면 그 순서로 처음 걸린 이유와 Builtin이다. AA가 TemporalSuperResolution이고
+// 외부 방식을 쓸 수 없으면 Builtin보다 SuperResolution을 먼저 보고, 이유는 외부 방식의 것이다. 알
+// 수 없는 방식 값은 NotRegistered다.
 ROCKS_RENDERER_API TemporalUpscalerResolution
 ResolveTemporalUpscaler(const PostSettings& post, const TemporalUpscalerAvailability& availability,
                         float fraction, bool orthographic = false) noexcept;
@@ -105,7 +127,7 @@ ROCKS_RENDERER_API Result<float> TemporalUpscalerQualityFraction(TemporalUpscale
 ROCKS_RENDERER_API Result<UpscalerQualityMode>
 NearestUpscalerQualityMode(TemporalUpscalerMethod method, float fraction) noexcept;
 
-// 방식·이유의 로그 이름이다("Builtin"·"Fsr"·"Dlss"·"XeSS", "NotRegistered" 등).
+// 방식·이유의 로그 이름이다("Builtin"·"Fsr"·"Dlss"·"XeSS"·"SuperResolution", "NotRegistered" 등).
 ROCKS_RENDERER_API const char* TemporalUpscalerMethodName(TemporalUpscalerMethod method) noexcept;
 ROCKS_RENDERER_API const char*
 TemporalUpscalerUnavailableReasonName(TemporalUpscalerUnavailableReason reason) noexcept;

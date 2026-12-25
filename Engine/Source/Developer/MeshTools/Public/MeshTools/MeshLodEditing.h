@@ -9,8 +9,9 @@ namespace rocks {
 
 class StaticMesh;
 
-// 축소로 LOD를 만들 수 있는지다(UE IsAutoMeshReductionAvailable). 메시 축소기가 없는 동안 늘
-// 거짓이고, 그동안 편집기는 LOD 수를 바꾸는 칸과 축소 설정을 열지 않는다(MeshEditor 9.2절 1).
+// 편집기에서 축소로 LOD를 만들 수 있는지다(UE IsAutoMeshReductionAvailable). 쿠킹은 이미 축소
+// 설정을 쓰지만(ReduceStaticMeshLod), 편집기의 축소 묶음(MeshEditor 9.9절 MX2c4)이 생길 때까지는
+// 늘 거짓이다. 그동안 편집기는 LOD 수를 바꾸는 칸과 축소 설정을 열지 않는다(MeshEditor 9.2절 1).
 //
 // 사용 예:
 //   layoutArgs.reductionAvailable = IsMeshReductionAvailable();
