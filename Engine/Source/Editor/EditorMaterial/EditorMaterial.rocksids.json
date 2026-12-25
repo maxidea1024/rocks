@@ -121,9 +121,23 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::editor::MaterialFavoriteSettings::nodes",
+      "id": "a5efef13ac03456ea4ca764f7e0decdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::editor::MaterialEditorSettings",
       "id": "6a349bf4be3a4029b7a8a0304a394706",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialFavoriteSettings",
+      "id": "b878f7828c0444888f65b9a40115c3d7",
       "aliases": [],
       "retired": false
     },

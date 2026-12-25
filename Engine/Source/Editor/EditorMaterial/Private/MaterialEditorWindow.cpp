@@ -360,7 +360,8 @@ Result<void> MaterialEditorWindow::BuildPalette(const MaterialEditorWindowArgs& 
                                 .index = args.editor->details.assets->Service().Index(),
                                 .events = args.editor->assetEvents,
                                 .nodeCommands = args.nodeCommands,
-                                .bindings = args.bindings},
+                                .bindings = args.bindings,
+                                .favorites = args.favorites},
                                *canvas_, args.editor->details.shaper);
 }
 

@@ -14,6 +14,7 @@
 namespace rocks::material {
 
 class MaterialNodeCatalog;
+struct MaterialNodeDefinition;
 
 } // namespace rocks::material
 
@@ -31,6 +32,7 @@ class GraphCanvas;
 class GraphFindResults;
 class GraphViewModel;
 class MaterialNodeAssets;
+class MaterialNodeFavorites;
 class MaterialNodeViewing;
 class MaterialPinPresenter;
 struct GraphContextMenuContext;
@@ -53,6 +55,9 @@ enum class MaterialNodeAction : uint8 {
     PromoteToFloat,
     // 메뉴에 없고 단축키만 있다.
     CreateComponentMask,
+    // 메뉴 맨 아래에 둘 가운데 하나가 선다.
+    AddToFavorites,
+    RemoveFromFavorites,
     Count
 };
 
@@ -93,6 +98,8 @@ public:
         WeakPtr<MaterialPinPresenter> pins{};
         MaterialNodeAssets* assets = nullptr;
         const material::MaterialNodeCatalog* catalog = nullptr;
+        // 즐겨 찾는 노드다(없으면 그 두 명령이 없다). Stop까지 산다.
+        MaterialNodeFavorites* favorites = nullptr;
     };
 
     explicit MaterialNodeActions(Allocator& allocator) noexcept : allocator_(allocator) {
@@ -121,6 +128,10 @@ public:
     // 목록이고 메뉴보다 오래 산다.
     void AddNodeEntries(const GraphContextMenuContext& context, const ui::CommandList& commands,
                         ui::MenuBuilder& menu) const noexcept;
+    // 노드 메뉴 맨 아래에 Add To Favorites나 Remove From Favorites를 더한다. commands는
+    // AddNodeEntries와 같다.
+    void AddFavoriteEntry(const GraphContextMenuContext& context, const ui::CommandList& commands,
+                          ui::MenuBuilder& menu) const noexcept;
     // 핀 메뉴의 항목을 문맥이 가리키는 묶음에 더한다.
     static void AddPinEntries(const WeakPtr<MaterialNodeActions>& weak,
                               const GraphContextMenuContext& context,
@@ -131,6 +142,8 @@ private:
     SharedPtr<GraphViewModel> EditableModel() const noexcept;
     // 고른 노드가 하나면 그 노드다(아니면 0).
     Guid SingleSelection() const noexcept;
+    // 보이는 그래프의 node의 카탈로그 정의다(없는 노드와 공통 종류는 null).
+    const material::MaterialNodeDefinition* DefinitionOf(Guid node) const noexcept;
     // 고른 노드 가운데 action을 두는 노드가 있는지다.
     bool OffersToSelection(MaterialNodeAction action) const noexcept;
     // canvas가 보이는 그래프를 읽어 build(context)에 준다. 읽지 못하면 그 오류다.

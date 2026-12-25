@@ -45,7 +45,7 @@ namespace {
 // 키로 만드는 노드의 수다(9.2절 MEN4의 표).
 constexpr usize RegisteredNodeKeyCount = 21;
 // 편집기 창 명령의 수다(Home·Curve·Line·Search·Stats·Apply·Preview Material).
-constexpr usize MaterialEditorCommandCount = 31;
+constexpr usize MaterialEditorCommandCount = 33;
 
 } // namespace
 

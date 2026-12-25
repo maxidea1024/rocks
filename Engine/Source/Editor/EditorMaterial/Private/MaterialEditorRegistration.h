@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MaterialNodeFavorites.h"
 #include "Preview/MaterialEditorPreferences.h"
 #include "Preview/MaterialSettingsOpener.h"
 
@@ -169,6 +170,8 @@ private:
     UniquePtr<MaterialNodePreviewBundles> previewBundles_;
     // 미리보기 사용자 설정이다(창들이 나눠 쓴다 — 등록 토큰보다 먼저 선언해 창보다 오래 산다).
     MaterialEditorPreferences preferences_;
+    // 즐겨 찾는 노드다(수명은 preferences_와 같다).
+    MaterialNodeFavorites favorites_;
     // 명령 셋 정의다(첫 Register가 만든다 — 다시 시작하면 같은 정의를 올린다, ME1c2 세부 2). 열린
     // 창 명령 목록이 공유 소유로 쥔다(목록은 셋을 참조로 쥐고, host 메뉴 문맥이 창이 닫힐 때까지
     // 목록을 쥔다 — 이 등록이 먼저 부서져도 셋은 남는다).

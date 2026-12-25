@@ -1,5 +1,6 @@
 #include "../../GraphView/Tests/GraphViewTestShaper.h"
 #include "../Private/GraphTools/MaterialNodeActions.h"
+#include "../Private/MaterialNodeFavorites.h"
 #include "MaterialGraphToolsTestBench.h"
 
 #include <Base/Compiler.h>
@@ -19,6 +20,7 @@ using editor::GraphCanvas;
 using editor::GraphPinRef;
 using editor::MaterialNodeAction;
 using editor::MaterialNodeActions;
+using editor::MaterialNodeFavorites;
 using nodegraph::PinDirection;
 
 namespace {
@@ -31,7 +33,8 @@ constexpr StringView FunctionOutputType = "Material.FunctionOutput";
 
 // 명령까지 갖춘 시험대다.
 struct StartedActions {
-    explicit StartedActions(GraphToolsBench& bench) noexcept : actions(bench.nodes.env.allocator) {
+    explicit StartedActions(GraphToolsBench& bench) noexcept
+        : favorites(bench.nodes.env.allocator), actions(bench.nodes.env.allocator) {
         Allocator& allocator = bench.nodes.env.allocator;
         auto shaper = SharedPtr<editor::test::GraphViewTestShaper>::TryMake(allocator, allocator);
         if (!shaper) {
@@ -48,7 +51,8 @@ struct StartedActions {
         ok = actions
                  .Start({.canvas = canvas,
                          .assets = bench.nodes.assets.Get(),
-                         .catalog = &bench.nodes.catalog.Catalog()})
+                         .catalog = &bench.nodes.catalog.Catalog(),
+                         .favorites = &favorites})
                  .IsOk();
     }
 
@@ -69,6 +73,7 @@ struct StartedActions {
     }
 
     SharedPtr<GraphCanvas> canvas;
+    MaterialNodeFavorites favorites;
     MaterialNodeActions actions;
     bool ok = false;
 };
@@ -131,6 +136,8 @@ TEST(MaterialNodeActions_OfferedByNodeType) {
         for (usize index = 0; index < static_cast<usize>(MaterialNodeAction::Count); ++index) {
             const auto action = static_cast<MaterialNodeAction>(index);
             bool isExpected = false;
+            // 머티리얼 노드에는 즐겨찾기에 넣는 명령이 늘 있다(재경유는 공통 종류다).
+            isExpected = action == MaterialNodeAction::AddToFavorites && !(node == reroute);
             for (const Expected& pair : expected) {
                 isExpected = isExpected || (pair.node == node && pair.action == action);
             }
@@ -228,6 +235,33 @@ TEST(MaterialNodeActions_NamedReroutes) {
     started.Select({far});
     CHECK(started.actions.IsOffered(MaterialNodeAction::ConvertToReroute, far));
     CHECK(!started.actions.CanRun(MaterialNodeAction::ConvertToReroute));
+}
+
+// 고른 노드 하나의 종류를 넣고 뺀다. 그래프를 고치지 않는다.
+TEST(MaterialNodeActions_Favorites) {
+    GraphToolsBench bench;
+    REQUIRE(bench.ok);
+    const Guid sum = ToolNode(1);
+    const Guid otherSum = ToolNode(2);
+    const Guid output = ToolNode(3);
+    REQUIRE(bench.Add(0, sum, SumType) && bench.Add(0, otherSum, SumType) &&
+            bench.Add(0, output, rocks::material::MaterialOutputNodeTypeName) && bench.Open());
+    StartedActions started(bench);
+    REQUIRE(started.ok);
+    started.Select({output});
+    CHECK(!started.actions.CanRun(MaterialNodeAction::AddToFavorites));
+    started.Select({sum, otherSum});
+    CHECK(!started.actions.CanRun(MaterialNodeAction::AddToFavorites));
+    started.Select({sum});
+    REQUIRE(started.actions.CanRun(MaterialNodeAction::AddToFavorites));
+    const uint64 revision = started.favorites.Revision();
+    started.actions.Run(MaterialNodeAction::AddToFavorites);
+    CHECK(started.favorites.Contains(SumType) && started.favorites.Types().Size() == 1);
+    CHECK(started.favorites.Revision() > revision && !bench.model->CanUndo());
+    CHECK(started.actions.IsOffered(MaterialNodeAction::RemoveFromFavorites, otherSum));
+    CHECK(!started.actions.IsOffered(MaterialNodeAction::AddToFavorites, otherSum));
+    started.actions.Run(MaterialNodeAction::RemoveFromFavorites);
+    CHECK(started.favorites.Types().IsEmpty());
 }
 
 // ComponentMask는 고른 노드 없이 만들고 새 노드를 고른다.

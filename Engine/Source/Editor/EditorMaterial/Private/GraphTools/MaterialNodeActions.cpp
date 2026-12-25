@@ -7,6 +7,7 @@
 #include "../EditorMaterialLog.h"
 #include "../MaterialEditorCommands.h"
 #include "../MaterialNodeAssets.h"
+#include "../MaterialNodeFavorites.h"
 #include "../MaterialPinPresenter.h"
 #include "../NodePreviews/MaterialNodeViewing.h"
 #include "MaterialGraphEdit.h"
@@ -15,6 +16,7 @@
 #include "MaterialPinCommands.h"
 #include "MaterialReroutes.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -162,6 +164,16 @@ constexpr NodeActionRow NodeActionRows[] = {
       .toolTip = Loc("MaterialEditor.Commands.CreateComponentMaskToolTip",
                      "Creates a ComponentMask node at the current cursor position.")},
      "create a component mask node"},
+    {{.command = MaterialEditorAddToFavoritesCommand,
+      .label = Loc("MaterialEditor.Commands.AddToFavorites", "Add To Favorites"),
+      .toolTip = Loc("MaterialEditor.Commands.AddToFavoritesToolTip",
+                     "Adds this expression to your favorites.")},
+     "add the favorite node"},
+    {{.command = MaterialEditorRemoveFromFavoritesCommand,
+      .label = Loc("MaterialEditor.Commands.RemoveFromFavorites", "Remove From Favorites"),
+      .toolTip = Loc("MaterialEditor.Commands.RemoveFromFavoritesToolTip",
+                     "Removes this expression from your favorites.")},
+     "remove the favorite node"},
 };
 
 static_assert(sizeof(NodeActionRows) / sizeof(NodeActionRows[0]) ==
@@ -276,9 +288,28 @@ bool MaterialNodeActions::IsOffered(MaterialNodeAction action, Guid node) const 
     case MaterialNodeAction::ConvertToReroute:
         return isDeclaration || isUsage;
 
+    case MaterialNodeAction::AddToFavorites:
+    case MaterialNodeAction::RemoveFromFavorites:
+        // Palette에 있는 종류만이다(결과 노드는 새로 만들 수 없다).
+        return args_.favorites != nullptr && !type.IsEmpty() &&
+               !material::HasNodeFlag(args_.catalog->Find(found->type)->flags,
+                                      material::MaterialNodeFlags::HiddenFromPalette) &&
+               args_.favorites->Contains(type) ==
+                   (action == MaterialNodeAction::RemoveFromFavorites);
+
     default:
         return false;
     }
+}
+
+const material::MaterialNodeDefinition*
+MaterialNodeActions::DefinitionOf(Guid node) const noexcept {
+    const material::MaterialNodeDefinition* definition = nullptr;
+    (void)BuildEdit([&](const MaterialGraphEditContext& context) noexcept {
+        definition = FindMaterialNodeDefinition(context, node);
+        return Result<void>::Success();
+    });
+    return definition;
 }
 
 bool MaterialNodeActions::OffersToSelection(MaterialNodeAction action) const noexcept {
@@ -320,6 +351,8 @@ bool MaterialNodeActions::CanRun(MaterialNodeAction action) const noexcept {
         return IsOffered(action, SingleSelection()) && args_.docks.Lock() && args_.find.Lock();
 
     case MaterialNodeAction::SelectRerouteDeclaration:
+    case MaterialNodeAction::AddToFavorites:
+    case MaterialNodeAction::RemoveFromFavorites:
         return IsOffered(action, SingleSelection());
 
     case MaterialNodeAction::ConvertToReroute:
@@ -463,6 +496,16 @@ void MaterialNodeActions::Run(MaterialNodeAction action) noexcept {
 
     case MaterialNodeAction::CreateComponentMask:
         CreateComponentMask();
+        break;
+
+    case MaterialNodeAction::AddToFavorites:
+    case MaterialNodeAction::RemoveFromFavorites:
+        // 실패의 까닭은 그 함수가 남긴다.
+        if (const material::MaterialNodeDefinition* definition = DefinitionOf(node)) {
+            (void)args_.favorites->Set(definition->type,
+                                       action == MaterialNodeAction::AddToFavorites);
+        }
+
         break;
 
     default:
@@ -684,9 +727,23 @@ bool MaterialNodeActions::ConnectPins(const GraphPinRef& from, const GraphPinRef
 void MaterialNodeActions::AddNodeEntries(const GraphContextMenuContext& context,
                                          const ui::CommandList& commands,
                                          ui::MenuBuilder& menu) const noexcept {
-    for (usize index = 0; index < static_cast<usize>(MaterialNodeAction::Count); ++index) {
+    // 값의 차례가 메뉴의 차례다. 단축키만 있는 명령부터는 이 묶음에 없다.
+    constexpr auto End = static_cast<usize>(MaterialNodeAction::CreateComponentMask);
+    for (usize index = 0; index < End; ++index) {
         const MaterialNodeAction action = static_cast<MaterialNodeAction>(index);
         if (IsOffered(action, context.node)) {
+            menu.AddCommand(MaterialNodeActionInfoOf(action).command, commands);
+        }
+    }
+}
+
+void MaterialNodeActions::AddFavoriteEntry(const GraphContextMenuContext& context,
+                                           const ui::CommandList& commands,
+                                           ui::MenuBuilder& menu) const noexcept {
+    for (const MaterialNodeAction action :
+         {MaterialNodeAction::AddToFavorites, MaterialNodeAction::RemoveFromFavorites}) {
+        if (IsOffered(action, context.node)) {
+            menu.AddSeparator();
             menu.AddCommand(MaterialNodeActionInfoOf(action).command, commands);
         }
     }

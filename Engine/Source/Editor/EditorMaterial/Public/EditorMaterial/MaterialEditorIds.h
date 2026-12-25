@@ -81,6 +81,9 @@ inline constexpr Guid MaterialEditorPromoteToDoubleCommand{MaterialEditorCommand
 inline constexpr Guid MaterialEditorPromoteToFloatCommand{MaterialEditorCommandDomain, 30};
 // 마우스 자리에 ComponentMask 노드를 만든다(UE CreateComponentMaskNode).
 inline constexpr Guid MaterialEditorCreateComponentMaskCommand{MaterialEditorCommandDomain, 31};
+// 고른 노드 하나의 종류를 즐겨 찾는 노드에 넣고 뺀다(13.4절 MED69). 읽기 전용 창에서도 된다.
+inline constexpr Guid MaterialEditorAddToFavoritesCommand{MaterialEditorCommandDomain, 32};
+inline constexpr Guid MaterialEditorRemoveFromFavoritesCommand{MaterialEditorCommandDomain, 33};
 
 // 키로 노드를 만드는 명령 셋이다(9.2절 MEN4 — UE FMaterialEditorSpawnNodeCommands, 부모 없음). 키를
 // 누른 채 그래프를 클릭하면 노드가 생긴다. 명령은 어느 목록에도 매핑하지 않는다. 단축키 표에서

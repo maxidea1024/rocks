@@ -1,10 +1,12 @@
 #include "../../../../../Core/Source/Runtime/Config/Tests/ConfigTestSupport.h"
+#include "../Private/MaterialNodeFavorites.h"
 #include "../Private/Preview/MaterialEditorPreferences.h"
 #include "../Private/Preview/MaterialPreviewChoice.h"
 
 #include <Base/InitializerList.h>
 #include <EditorMaterial/EditorMaterial.module.generated.h>
 #include <EditorMaterial/MaterialEditorSettings.generated.h>
+#include <EditorMaterial/MaterialFavoriteSettings.generated.h>
 
 // 미리보기 도형 고르기와 사용자 설정 시험이다(Docs/Design/MaterialEditor 6.2절 MED16, 6.3절 7):
 // 처음 도형의 순서(머티리얼 메시 → 설정 → Sphere), 도형 표, 붙지 않은 설정은 자기 값, 붙으면 사용자
@@ -14,6 +16,7 @@ namespace material_preview_choice_tests_file {
 using namespace rocks;
 using editor::MaterialEditorPreferences;
 using editor::MaterialEditorSettings;
+using editor::MaterialNodeFavorites;
 using editor::MaterialPreviewChoice;
 using editor::MaterialPreviewShape;
 using editor::MaterialPreviewShapeInfo;
@@ -155,6 +158,53 @@ TEST(MaterialPreview_PreferencesSave) {
     preferences.Detach();
     CHECK(preferences.Values().previewShape == MaterialPreviewShape::Cube);
     CHECK(preferences.Values().previewMesh == ChoiceMesh);
+}
+
+// 즐겨 찾는 노드도 같은 파일에 남는다. 없는 종류의 이름도 그대로고, 떼면 마지막 목록이 남는다.
+TEST(MaterialNodeFavorites_Save) {
+    SystemAllocator allocator;
+    MaterialNodeFavorites favorites(allocator);
+    ScratchTree tree;
+    REQUIRE(tree.Make());
+    const String engine = tree.Path(allocator, "Engine");
+    const String project = tree.Path(allocator, "Game");
+    const String user = tree.Path(allocator, "User");
+    config::ConfigContextOptions options;
+    options.mode = config::ConfigMode::Standard;
+    options.engineDir = engine.View();
+    options.projectDir = project.View();
+    options.projectName = "Game";
+    options.userDataDir = user.View();
+    {
+        ConfigFixture fixture(test::config::DevelopmentRules(options));
+        REQUIRE(generated::EditorMaterial::RegisterModuleTypes(fixture.registration));
+        REQUIRE(fixture.Context().RegisterSettings<editor::MaterialFavoriteSettings>());
+        REQUIRE(fixture.Context().Sync());
+        REQUIRE(favorites.Attach(fixture.Context(), platform::PhysicalFileSystem()));
+        CHECK(favorites.Types().IsEmpty());
+        REQUIRE(favorites.Set("Material.Multiply", true) &&
+                favorites.Set("Material.NoSuchNode", true) && favorites.Set("Material.Add", true));
+        REQUIRE(favorites.Types().Size() == 3);
+        CHECK(favorites.Types()[1].View() == "Material.NoSuchNode");
+        const uint64 revision = favorites.Revision();
+        REQUIRE(favorites.Set("Material.Add", true));
+        CHECK(favorites.Revision() == revision);
+        REQUIRE(favorites.Set("Material.Multiply", false));
+        CHECK(!favorites.Contains("Material.Multiply") && favorites.Contains("Material.Add"));
+
+        bool exists = false;
+        const String saved = tree.Read(allocator, ChoiceUserFile, &exists);
+        CHECK(exists && saved.View().Contains("\"MaterialFavorites\"") &&
+              saved.View().Contains("Material.NoSuchNode") &&
+              !saved.View().Contains("Material.Multiply"));
+        REQUIRE(favorites.Set("Material.NoSuchNode", false));
+        favorites.Detach();
+    }
+
+    CHECK(favorites.Types().Size() == 1 && favorites.Contains("Material.Add"));
+    // 하나 남은 이름을 빼면 빈 목록이다.
+    REQUIRE(favorites.Set("Material.Add", false));
+    CHECK(favorites.Types().IsEmpty());
 }
 
 } // namespace material_preview_choice_tests_file

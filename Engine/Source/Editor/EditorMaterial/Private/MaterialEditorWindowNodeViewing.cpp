@@ -85,6 +85,13 @@ void MaterialEditorWindow::ExtendGraphMenu(const GraphContextMenuContext& contex
         return;
     }
 
+    // 부르는 쪽의 마지막 묶음이다(UE MaterialEditorMenuFavorites).
+    if (context.kind == GraphContextMenuKind::Node && context.section.IsEmpty() && actions_ &&
+        commands_) {
+        actions_->AddFavoriteEntry(context, *commands_, menu);
+        return;
+    }
+
     if (context.kind != GraphContextMenuKind::Node ||
         !(context.section == GraphContextMenuSections::NodeActionsStart)) {
         return;

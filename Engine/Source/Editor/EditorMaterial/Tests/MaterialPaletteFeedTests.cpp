@@ -1,4 +1,5 @@
 #include "../../GraphView/Tests/GraphViewTestShaper.h"
+#include "../Private/MaterialNodeFavorites.h"
 #include "../Private/MaterialNodeKeys.h"
 #include "../Private/MaterialPalette.h"
 #include "../Private/MaterialPaletteFeed.h"
@@ -53,8 +54,8 @@ struct FeedBench {
     FeedBench() noexcept
         : events(library.env.allocator), document(library.env.allocator),
           layout(library.env.allocator), ids(FeedSeed.high, FeedSeed), app(library.env.allocator),
-          bindings(library.env.allocator), feed(library.env.allocator),
-          paletteApp(library.env.allocator) {
+          bindings(library.env.allocator), favorites(library.env.allocator),
+          feed(library.env.allocator), paletteApp(library.env.allocator) {
         auto commands =
             SharedPtr<ui::CommandSet>::TryMake(library.env.allocator, library.env.allocator);
         ok = library.ok && commands && MakeCanvas();
@@ -122,7 +123,8 @@ struct FeedBench {
                            .index = library.project.index,
                            .events = &events,
                            .nodeCommands = nodeCommands,
-                           .bindings = &bindings},
+                           .bindings = &bindings,
+                           .favorites = &favorites},
                           *canvas, shaper);
     }
 
@@ -210,6 +212,7 @@ struct FeedBench {
     ui::Application app;
     SharedPtr<ui::CommandSet> nodeCommands;
     ui::BindingManager bindings;
+    editor::MaterialNodeFavorites favorites;
     MaterialPaletteFeed feed;
     // Palette만 그리는 앱이다(항목의 글은 feed가 쥐므로 먼저 부서진다).
     SharedPtr<ui::Overlay> paletteRoot;
@@ -270,6 +273,55 @@ TEST(MaterialPaletteFeed_MenuFiltersByPin) {
         {FeedConstant, bench.library.Intern("Result"), PinDirection::Output}};
     REQUIRE(bench.canvas->OpenActionMenu(FeedMenuPoint, pins));
     CHECK(bench.MenuLists("MF_Blend") && !bench.MenuLists("MF_Sample"));
+}
+
+// 즐겨 찾는 노드는 제 분류와 Favorites에 함께 나온다. 핀에서 연 메뉴에서는 이을 수 있는 것만이다.
+// 없는 종류는 목록에만 남는다.
+TEST(MaterialPaletteFeed_ListsFavorites) {
+    FeedBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(bench.favorites.Set("Material.Multiply", true) &&
+            bench.favorites.Set("Material.NoSuchNode", true));
+    REQUIRE(bench.Start());
+    const auto countFavorites = [&bench]() noexcept {
+        const GraphPalette& actions = *bench.feed.Palette()->Actions();
+        usize count = 0;
+        for (usize index = 0; index < actions.EntryCount(); ++index) {
+            count += actions.EntryAt(index).category == "Favorites" ? 1 : 0;
+        }
+
+        return count;
+    };
+    const usize entries = bench.feed.Palette()->Actions()->EntryCount();
+    CHECK(countFavorites() == 1);
+    REQUIRE(bench.favorites.Set("Material.TextureObject", true));
+    CHECK(countFavorites() == 1);
+    bench.feed.Update();
+    CHECK(countFavorites() == 2);
+    CHECK(bench.feed.Palette()->Actions()->EntryCount() == entries + 1);
+
+    const auto countInMenu = [&bench](Span<const GraphPinRef> pins) noexcept {
+        usize count = 0;
+        if (bench.canvas->OpenActionMenu(FeedMenuPoint, pins)) {
+            const GraphActionMenu* menu = bench.canvas->OpenedActionMenu();
+            for (usize index = 0; menu != nullptr && index < menu->EntryCount(); ++index) {
+                count += menu->EntryAt(index).category == "Favorites" ? 1 : 0;
+            }
+
+            bench.canvas->CloseActionMenu();
+        }
+
+        return count;
+    };
+    CHECK(countInMenu({}) == 2);
+    const GraphPinRef pins[] = {
+        {FeedConstant, bench.library.Intern("Result"), PinDirection::Output}};
+    CHECK(countInMenu(pins) == 1);
+
+    REQUIRE(bench.favorites.Set("Material.Multiply", false) &&
+            bench.favorites.Set("Material.TextureObject", false));
+    bench.feed.Update();
+    CHECK(countFavorites() == 0 && bench.favorites.Types().Size() == 1);
 }
 
 // 멈추면 메뉴에 함수가 더 나오지 않고, Palette가 비며, 알림을 받지 않는다. 두 번 멈춰도 된다.

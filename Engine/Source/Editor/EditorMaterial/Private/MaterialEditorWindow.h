@@ -66,6 +66,7 @@ class MaterialFindWords;
 class MaterialGraphTools;
 class MaterialNodeActions;
 class MaterialNodeAssets;
+class MaterialNodeFavorites;
 class MaterialNodePreviewBundles;
 class MaterialNodePreviews;
 class MaterialNodeViewing;
@@ -114,6 +115,8 @@ struct MaterialEditorWindowArgs {
     ui::BindingManager* bindings = nullptr;
     // 미리보기 사용자 설정이다(6.3절 7 — 없으면 Build InvalidArgument).
     MaterialEditorPreferences* preferences = nullptr;
+    // 창들이 나눠 쓰는 즐겨 찾는 노드다(없으면 Favorites 분류와 그 명령이 없다).
+    MaterialNodeFavorites* favorites = nullptr;
     // 미리보기에서 바꾼 조명을 저장하고 Preview Scene Settings 탭의 내용을 만드는 모듈이다(없으면
     // 바꾼 조명은 그 창에만 남고 탭이 없다).
     EditorViewportModuleApi* viewports = nullptr;

@@ -362,7 +362,7 @@ Result<void> RegisterGraphToolMenus(MenuRegistry& menus, const MenuOwnerToken& t
 } // namespace
 
 MaterialEditorRegistration::MaterialEditorRegistration(Allocator& allocator) noexcept
-    : allocator_(allocator), windows_(allocator) {
+    : allocator_(allocator), favorites_(allocator), windows_(allocator) {
 }
 
 MaterialEditorRegistration::~MaterialEditorRegistration() noexcept {
@@ -589,6 +589,7 @@ void MaterialEditorRegistration::Release() noexcept {
     previewBundles_.Reset();
     shaders_ = nullptr;
     preferences_.Detach();
+    favorites_.Detach();
     extensions_ = nullptr;
     commands_ = nullptr;
     notifications_ = nullptr;
@@ -967,6 +968,7 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
     // 동안만 남는다.
     if (args.preview.settings != nullptr) {
         (void)preferences_.Attach(*args.preview.settings, platform::PhysicalFileSystem());
+        (void)favorites_.Attach(*args.preview.settings, platform::PhysicalFileSystem());
     }
 
     auto window = SharedPtr<MaterialEditorWindow>::TryMake(allocator_, allocator_);
@@ -994,6 +996,7 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         .nodeCommands = nodeCommandSet_,
         .bindings = commands_ != nullptr ? &commands_->Bindings() : nullptr,
         .preferences = &preferences_,
+        .favorites = &favorites_,
         .viewports = viewports_,
         .openSettings = openSettings_};
     if (auto built = window.Value()->Build(windowArgs); !built) {

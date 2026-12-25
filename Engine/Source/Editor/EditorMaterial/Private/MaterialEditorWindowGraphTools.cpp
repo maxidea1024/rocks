@@ -75,7 +75,8 @@ Result<void> MaterialEditorWindow::BuildGraphTools(const MaterialEditorWindowArg
                             .viewing = viewing_,
                             .pins = pins_,
                             .assets = nodeAssets_.Get(),
-                            .catalog = args.nodes});
+                            .catalog = args.nodes,
+                            .favorites = args.favorites});
 }
 
 void MaterialEditorWindow::ReleaseGraphTools() noexcept {
