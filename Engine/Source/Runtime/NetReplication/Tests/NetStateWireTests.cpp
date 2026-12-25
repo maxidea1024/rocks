@@ -53,7 +53,7 @@ bool Rejects(ReplicationTypes& types, const NetStateHeader& header, Base&& base,
     CHECK((client.host.spawned == 1 && client.host.destroyed == 0));
     CHECK((client.host.subobjectsMade == 0 && client.host.subobjectsDestroyed == 0));
     CHECK(Send(client, Header, base) == ErrorCode::CorruptData);
-    CHECK(client.replication.ApplyPending(client.context) == 0);
+    CHECK(client.replication.ApplyPending(client.context, 0) == 0);
     CHECK((client.replication.ObjectCount() == 1 && client.host.rolesStored == 0));
     client.replication.Clear(client.context);
     CHECK((client.host.destroyed == 1 && client.replication.ObjectCount() == 0));

@@ -547,13 +547,13 @@ TEST(NetReplication_DetachWaitsForTheLastValues) {
     server.Pass();
     CHECK(Deliver(server, client, connection) == 1);
     CHECK(client.Get<ReplicatedWriter>(otherId)->speed == 5);
-    CHECK(client.replication.ApplyPending(client.context) == 1);
+    CHECK(client.replication.ApplyPending(client.context, 0) == 1);
     const ReplicatedWriter* copy = client.Get<ReplicatedWriter>(id);
     REQUIRE(copy != nullptr);
     CHECK(copy->marks.IsEmpty());
 
     objects.DisableFailure();
-    CHECK(client.replication.ApplyPending(client.context) == 0);
+    CHECK(client.replication.ApplyPending(client.context, 0) == 0);
     CHECK((client.host.detached == 1 && copy->marks.Size() == 20));
     CHECK((client.replication.ObjectCount() == 1 && client.replication.Find(id).IsNull()));
     CHECK(client.stats.Total(StatReplDetached) == 1);
@@ -883,10 +883,10 @@ TEST(NetReplication_SubobjectsThatCannotBeMadeWaitOrDrop) {
     client.host.subobjectError = ErrorCode::OutOfMemory;
     CHECK(Deliver(server, client, connection) == 1);
     CHECK(client.Get<ReplicatedInventory>(id)->coins == 2); // 나머지는 기다리지 않는다
-    CHECK(
-        (client.host.subobjectsMade == 0 && client.replication.ApplyPending(client.context) == 1));
+    CHECK((client.host.subobjectsMade == 0 &&
+           client.replication.ApplyPending(client.context, 0) == 1));
     client.host.subobjectError = ErrorCode::None;
-    CHECK(client.replication.ApplyPending(client.context) == 0);
+    CHECK(client.replication.ApplyPending(client.context, 0) == 0);
     CHECK((client.host.subobjectsFinished == 1 && client.Get<ReplicatedWriter>(id, 1)->speed == 1));
     CHECK(Converged(server, client, connection, id));
 
@@ -897,7 +897,7 @@ TEST(NetReplication_SubobjectsThatCannotBeMadeWaitOrDrop) {
     client.host.subobjectError = ErrorCode::NotFound;
     CHECK(Deliver(server, client, connection) == 1);
     client.host.subobjectError = ErrorCode::None;
-    CHECK(client.replication.ApplyPending(client.context) == 0);
+    CHECK(client.replication.ApplyPending(client.context, 0) == 0);
     REQUIRE(server.Get(second).SetSpeed(4));
     REQUIRE(server.Get(first).SetSpeed(5));
     server.Pass();
@@ -938,7 +938,7 @@ TEST(NetReplication_SubobjectsStartWithTheirWholeState) {
             failing.FailOnAttempt(attempt);
             done = ReadPacket(client, packet.Body()) == ErrorCode::None;
             failing.DisableFailure();
-            (void)client.replication.ApplyPending(client.context);
+            (void)client.replication.ApplyPending(client.context, 0);
             Resolve(server, connection, packet, done);
             failures += done ? 0 : 1;
             // 처음 상태를 다 받기 전에는 만들지 않는다.
@@ -1392,7 +1392,7 @@ TEST(NetReplication_BrokenStructuresDoNotBreakTheClient) {
             large ? ErrorOf(victim.replication.ReadMessage(broken, victim.context))
                   : ReadPacket(victim, broken);
         CHECK((error == ErrorCode::None || error == ErrorCode::CorruptData));
-        CHECK(victim.replication.ApplyPending(victim.context) == 0);
+        CHECK(victim.replication.ApplyPending(victim.context, 0) == 0);
         victim.replication.Clear(victim.context);
         CHECK(victim.replication.Store().Count() == 0);
     }

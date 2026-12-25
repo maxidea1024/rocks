@@ -955,7 +955,7 @@ TEST(NetReference_WrongClassesBecomeNull) {
         (void)Deliver(server, client, connection);
         CHECK((copy->kind.IsNull() && copy->count == source.count));
         CHECK(client.stats.Total(StatReplApplyRejected) == static_cast<double>(index + 1));
-        CHECK(client.replication.ApplyPending(client.context) == 0);
+        CHECK(client.replication.ApplyPending(client.context, 0) == 0);
     }
 
     source.kind = ClassRef<ReplicatedModel>(TypeIdOf<ReplicatedModel>());
@@ -1121,7 +1121,7 @@ TEST(NetReference_AllocationFailuresRecover) {
         REQUIRE(server.replication.SetOwner(ids[2], connection));
         for (uint32 round = 0; round < 3; ++round) {
             server.Pass();
-            (void)client.replication.ApplyPending(client.context);
+            (void)client.replication.ApplyPending(client.context, 0);
             (void)Deliver(server, client, connection, WholePacket);
         }
 
@@ -1185,11 +1185,11 @@ TEST(NetReference_RewritingUsersNeedsNoMemory) {
         const ErrorCode error = ReadPacket(client, packet.Body());
         failing.DisableFailure();
         CHECK((error == ErrorCode::None || error == ErrorCode::OutOfMemory));
-        done = error == ErrorCode::None && client.replication.ApplyPending(client.context) == 0;
+        done = error == ErrorCode::None && client.replication.ApplyPending(client.context, 0) == 0;
         failures += error == ErrorCode::None ? 0 : 1;
         Resolve(server, connection, packet, error == ErrorCode::None);
         (void)Deliver(server, client, connection);
-        (void)client.replication.ApplyPending(client.context);
+        (void)client.replication.ApplyPending(client.context, 0);
         CHECK(client.replication.UnresolvedReferences() == 0);
         for (const NetObjectId id : ids) {
             CHECK(PointsTo(client, id, {.object = target}));
@@ -1264,7 +1264,7 @@ TEST(NetReference_BrokenFramesAreRejected) {
         const ErrorCode error = ReadPacket(victim, Span<const uint8>(body, bytes));
         CHECK((error == ErrorCode::None || error == ErrorCode::CorruptData));
         rejected += error == ErrorCode::CorruptData ? 1 : 0;
-        CHECK(victim.replication.ApplyPending(victim.context) == 0);
+        CHECK(victim.replication.ApplyPending(victim.context, 0) == 0);
         victim.replication.Clear(victim.context);
         CHECK((victim.replication.Store().Count() == 0 &&
                victim.replication.UnresolvedReferences() == 0));

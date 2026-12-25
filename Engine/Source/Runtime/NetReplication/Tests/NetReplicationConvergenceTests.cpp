@@ -1012,7 +1012,7 @@ private:
         }
 
         link.applying = true;
-        (void)link.client.replication.ApplyPending(link.client.context);
+        (void)link.client.replication.ApplyPending(link.client.context, 0);
         link.applying = false;
         Receive(link);
         ReceiveMessages(link);

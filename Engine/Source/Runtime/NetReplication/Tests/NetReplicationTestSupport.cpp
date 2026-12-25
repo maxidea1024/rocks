@@ -76,7 +76,8 @@ ReplicationTypes::ReplicationTypes() noexcept
 }
 
 RegistryHost::RegistryHost(ObjectRegistry& registry_, Allocator& allocator) noexcept
-    : registry(registry_), access(registry_.OwnerAccess()), allocator_(allocator),
+    : registry(registry_), access(registry_.OwnerAccess()),
+      firstPart(TypeIdOf<reflection_fixture::ReplicatedWriter>()), allocator_(allocator),
       made_(allocator) {
 }
 
@@ -88,7 +89,9 @@ Result<void> RegistryHost::Spawn(const NetSpawnRequest& request,
 
     Made made(allocator_);
     for (usize part = 0; part < parts.Size(); ++part) {
-        const TypeId type = part == 0 ? request.type : TypeIdOf<ReplicatedWriter>();
+        const TypeId type = part == 0   ? request.type
+                            : part == 1 ? firstPart
+                                        : TypeIdOf<ReplicatedWriter>();
         auto created = registry.NewObject<Object>(access, type, {}, {});
         if (!created) {
             return Result<void>::Failure(created.Error());
@@ -116,7 +119,8 @@ Result<NetFinishResult> RegistryHost::FinishSpawn(NetObjectId id, ObjectHandle r
     ++finished;
     lastFinished = root;
     Made* made = FindMade(root);
-    CHECK(made != nullptr && !made->finished);
+    // 배치를 받는 시험은 시작을 기다리는 객체도 없앤다.
+    CHECK((made != nullptr ? !made->finished : placement != nullptr));
     if (made != nullptr) {
         made->finished = true;
     }
@@ -278,6 +282,30 @@ NetObjectPhase RegistryHost::PhaseOf(ObjectHandle root, ObjectHandle part) const
     }
 
     return NetObjectPhase::Ending;
+}
+
+// 부르는 쪽은 배치 부분이 있는, 살아 있는 객체만 묻는다. UseFinalPlace만 끝내기 앞에도 온다.
+NetPlacementAnswer RegistryHost::PlacementOf(NetObjectId id, ObjectHandle root) const noexcept {
+    CHECK((placement != nullptr && PhaseOf(root, root) != NetObjectPhase::Ending));
+    return placement != nullptr ? placement->PlacementOf(id) : NetPlacementAnswer{};
+}
+
+bool RegistryHost::Place(NetObjectId id, ObjectHandle root) noexcept {
+    const Made* made = FindMade(root);
+    CHECK((placement != nullptr && made != nullptr && made->finished && !made->detached));
+    return placement == nullptr || placement->Place(id);
+}
+
+bool RegistryHost::Hold(NetObjectId id, ObjectHandle root) noexcept {
+    const Made* made = FindMade(root);
+    CHECK((placement != nullptr && made != nullptr && made->finished && !made->detached));
+    return placement != nullptr && placement->Hold(id);
+}
+
+bool RegistryHost::UseFinalPlace(NetObjectId id, ObjectHandle root) noexcept {
+    const Made* made = FindMade(root);
+    CHECK((placement != nullptr && made != nullptr && !made->detached));
+    return placement != nullptr && placement->UseFinalPlace(id);
 }
 
 bool RegistryHost::Knows(ObjectHandle root, NetRole role, bool owned, usize parts) const noexcept {

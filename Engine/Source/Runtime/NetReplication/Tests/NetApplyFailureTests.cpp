@@ -71,14 +71,14 @@ TEST(NetApply_RestoredValuesAreToldAfterTheWrite) {
     Waiting waiting(rig);
     auto pin = waiting.Pin();
     REQUIRE(pin);
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 1);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 1);
     CHECK(rig.Traced("part:11 finish:1 finishPart:1 "));
     CHECK(rig.Client(1)->charge == 9);
     // 아직 고정돼 있다.
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 1);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 1);
     CHECK(rig.Traced(""));
     pin.Value().Reset();
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK(rig.Traced("*Heard.charge:1 *On.charge:1 "));
     CHECK(rig.Client(1)->charge == 4);
     CHECK(rig.client.stats.Total(StatReplInitialOverwritten) == 1);
@@ -126,7 +126,7 @@ TEST(NetApply_LostTargetsAreToldAfterTheWrite) {
     CHECK(rig.Exchange() == ErrorCode::None);
     CHECK(rig.Traced("spawn:2 finish:2 "));
     pin.Reset();
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK(rig.Traced("On.leader:1 "));
 }
 
@@ -212,7 +212,7 @@ TEST(NetApply_ObjectsEndedByOthersAreNotStarted) {
         CHECK(rig.Exchange() == ErrorCode::None);
         CHECK(rig.Traced("spawn:1 spawn:2 finish:1 *On.power:1 "));
         rig.client.host.subobjectError = ErrorCode::None;
-        CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+        CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
         CHECK((rig.Traced("") && logs.errors == 0 && logs.warnings == 0));
         CHECK(rig.client.stats.Total(StatReplFinishFailed) == 0);
         rig.server.replication.Unregister(second);
@@ -285,7 +285,7 @@ TEST(NetApply_HalfWrittenRejectionsAreToldOnce) {
         partial += written != 0 && written != Links ? 1 : 0;
         CHECK((reached || written == Links));
         CHECK(rig.Traced(written == 0 ? "" : "Heard.links:1 On.links:1 "));
-        CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+        CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
         CHECK((rig.Traced("") && rig.Client(1)->links.Count() == written));
         CHECK(rig.client.stats.Total(StatReplApplyRejected) == (reached ? 1 : 0));
     }
@@ -338,7 +338,7 @@ TEST(NetApply_ValuesThatCannotBeCopiedAreStillWritten) {
         lost += stubborn ? 2 : 0;
         CHECK(rig.client.stats.Total(StatReplPreviousLost) == lost);
         CHECK(logs.errors == 2); // 필드마다 한 번이다
-        CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+        CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     }
 }
 
@@ -473,7 +473,7 @@ TEST(NetApply_BrokenFramesKeepTheGroupBeforeTheBreak) {
     ReadBroken(rig);
     CHECK(rig.Traced("Heard.charge:1 On.charge:1 detach:1 "));
     CHECK(rig.FindClient(old)->charge == 2);
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     rig.client.replication.Clear(rig.client.context);
     CHECK(rig.Traced("")); // 새 객체는 만들지 않았다
     CHECK((rig.client.host.detached == 1 && rig.client.host.destroyed == 0));

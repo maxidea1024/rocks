@@ -781,7 +781,7 @@ TEST(NetReplication_LargeRecordsAreReadAgain) {
         CHECK(!other.replication.ReadMessage(wrong, other.context));
         // 그 뒤로는 맞는 것도 읽지 않는다. 비우면 처음부터다.
         CHECK(!other.replication.ReadMessage(whole, other.context));
-        CHECK(other.replication.ApplyPending(other.context) == 0);
+        CHECK(other.replication.ApplyPending(other.context, 0) == 0);
         CHECK(other.host.spawned == 0);
         other.replication.Clear(other.context);
         CHECK((other.replication.ObjectCount() == 0 && other.host.destroyed == 0));
@@ -801,7 +801,7 @@ TEST(NetReplication_LargeRecordsAreReadAgain) {
     }
 
     CHECK(done && failures > 0);
-    (void)client.replication.ApplyPending(client.context);
+    (void)client.replication.ApplyPending(client.context, 0);
     CHECK(server.replication.IsSettled(connection));
     CHECK(HasConverged(server, client, connection, One(id)));
     client.replication.Clear(client.context);
@@ -982,7 +982,7 @@ TEST(NetReplication_FailedReadsRecover) {
         }
 
         CHECK(done && failures > 0);
-        CHECK(client.replication.ApplyPending(client.context) == 0);
+        CHECK(client.replication.ApplyPending(client.context, 0) == 0);
         CHECK(HasConverged(server, client, connection, ids));
         client.replication.Clear(client.context);
         CHECK(client.replication.ObjectCount() == 0 && client.replication.Store().Count() == 0);
@@ -1012,10 +1012,10 @@ TEST(NetReplication_ValuesWaitForMemory) {
     objects.FailFromAttempt(1);
     CHECK(Deliver(server, client, connection) == 1);
     CHECK(copy->marks.IsEmpty() && copy->speed == 8);
-    CHECK(client.replication.ApplyPending(client.context) == 1);
+    CHECK(client.replication.ApplyPending(client.context, 0) == 1);
     CHECK(client.stats.Total(StatReplApplyRetry) == 2);
     objects.DisableFailure();
-    CHECK(client.replication.ApplyPending(client.context) == 0);
+    CHECK(client.replication.ApplyPending(client.context, 0) == 0);
     CHECK(copy->marks.Size() == 20 && HasConverged(server, client, connection, One(id)));
 
     // 만들 메모리가 없으면 다음에 만들고, 처음 상태를 다 쓰기 전에는 시작하지 않는다.
@@ -1035,7 +1035,7 @@ TEST(NetReplication_ValuesWaitForMemory) {
         objects.DisableFailure();
         unmade += client.replication.Find(nextId).IsNull() ? 1 : 0;
         late += client.host.finished == finished ? 1 : 0;
-        CHECK(client.replication.ApplyPending(client.context) == 0);
+        CHECK(client.replication.ApplyPending(client.context, 0) == 0);
         CHECK(client.host.finished == finished + 1);
         const ReplicatedWriter* made = client.Get<ReplicatedWriter>(nextId);
         CHECK(made != nullptr && made->marks.Size() == 20);
@@ -1072,7 +1072,7 @@ TEST(NetReplication_ObjectsThatCannotBeMadeAreReadAndDropped) {
     REQUIRE(server.Get(other).SetSpeed(2));
     server.Pass();
     CHECK(Deliver(server, client, connection) == 1);
-    CHECK(client.replication.ApplyPending(client.context) == 0);
+    CHECK(client.replication.ApplyPending(client.context, 0) == 0);
     server.replication.Unregister(id);
     server.replication.Unregister(otherId);
     CHECK(Deliver(server, client, connection) == 1);
@@ -1297,18 +1297,18 @@ TEST(NetReplication_ObjectsBusyNowAreMadeLater) {
         server.Pass();
         CHECK(Deliver(server, client, connection) == 1);
         CHECK(client.replication.Find(id).IsNull());
-        CHECK(client.replication.ApplyPending(client.context) == 1);
+        CHECK(client.replication.ApplyPending(client.context, 0) == 1);
         client.host.spawnError = ErrorCode::None;
-        CHECK(client.replication.ApplyPending(client.context) == 0);
+        CHECK(client.replication.ApplyPending(client.context, 0) == 0);
         CHECK(HasConverged(server, client, connection, One(id)));
 
         REQUIRE(server.replication.AddSubobject(id, part.Handle(), server.context));
         client.host.subobjectError = error;
         server.Pass();
         CHECK(Deliver(server, client, connection) == 1);
-        CHECK(client.replication.ApplyPending(client.context) == 1);
+        CHECK(client.replication.ApplyPending(client.context, 0) == 1);
         client.host.subobjectError = ErrorCode::None;
-        CHECK(client.replication.ApplyPending(client.context) == 0);
+        CHECK(client.replication.ApplyPending(client.context, 0) == 0);
         CHECK(HasConverged(server, client, connection, One(id)));
     }
 }
@@ -1405,7 +1405,8 @@ TEST(NetReplication_BadFramesAreRejected) {
         const ErrorCode error = ReadPacket(victim, Span<const uint8>(body, bytes));
         CHECK(error == ErrorCode::None || error == ErrorCode::CorruptData);
         rejected += static_cast<uint32>(victim.stats.Total(StatReplApplyRejected));
-        CHECK(victim.replication.ApplyPending(victim.context) == 0); // 다시 써도 같은 값은 버린다
+        CHECK(victim.replication.ApplyPending(victim.context, 0) ==
+              0); // 다시 써도 같은 값은 버린다
         victim.replication.Clear(victim.context);
         CHECK(victim.replication.Store().Count() == 0);
     }

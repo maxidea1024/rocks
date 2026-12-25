@@ -44,7 +44,7 @@ TEST(NetApply_OneFrameGoesInOrder) {
                      "Apply.power:2 Heard.power:2 On.power:2 Heard.charge:2 On.charge:2 "
                      "On.leader:2 told:2 "));
     CHECK(whole);
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK(rig.Traced(""));
 }
 
@@ -202,7 +202,7 @@ TEST(NetApply_ObjectsThatFailToStartAreDropped) {
     rig.client.host.finishError = ErrorCode::None;
     REQUIRE(rig.Server(bad).SetPower(9));
     CHECK(rig.Exchange() == ErrorCode::None);
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     rig.server.replication.Unregister(bad);
     CHECK(rig.Exchange() == ErrorCode::None);
     CHECK(rig.Traced(""));
@@ -296,7 +296,7 @@ TEST(NetApply_EndedObjectsGetNoParts) {
     CHECK(rig.Traced("spawn:1 part:11 finish:1 "));
     REQUIRE(rig.AddPart(id).SetPower(3));
     CHECK(rig.Exchange() == ErrorCode::None);
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK((rig.Traced("") && logs.errors == 0));
     rig.Settle();
 }
@@ -391,7 +391,7 @@ TEST(NetApply_RolesAreStoredBeforeTheyAreTold) {
     CHECK(rig.Exchange() == ErrorCode::None);
     CHECK(rig.Traced(""));
     rig.client.host.spawnError = ErrorCode::None;
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK(rig.Traced("spawn:1 finish:1 "));
     CHECK((rig.client.host.lastOwned && rig.client.host.lastRole == NetRole::Controlling));
 
@@ -405,7 +405,7 @@ TEST(NetApply_RolesAreStoredBeforeTheyAreTold) {
     CHECK(rig.Exchange() == ErrorCode::None);
     CHECK(rig.Traced("role:2 "));
     rig.client.host.subobjectError = ErrorCode::None;
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK(rig.Traced("part:21 finish:2 finishPart:2 "));
 
     // 끝난 뒤의 변화는 값이 먼저 가고 필드 통지 뒤에 알린다.

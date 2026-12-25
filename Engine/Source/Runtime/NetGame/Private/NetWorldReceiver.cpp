@@ -63,8 +63,8 @@ Result<void> NetWorldReceiver::ReadMessage(Span<const uint8> message,
     return replication_->ReadMessage(message, ContextOf(stats));
 }
 
-void NetWorldReceiver::Settle(NetStatBlock* stats) noexcept {
-    (void)replication_->ApplyPending(ContextOf(stats));
+void NetWorldReceiver::Settle(NetStatBlock* stats, uint64 nowNs) noexcept {
+    (void)replication_->ApplyPending(ContextOf(stats), nowNs);
     if (releasing_) {
         releasing_ = false;
         // 놓은 것은 표에서 빠지므로 하나씩 다시 찾는다.
@@ -266,6 +266,23 @@ NetObjectPhase NetWorldReceiver::PhaseOf(ObjectHandle root, ObjectHandle part) c
 
     return component.Value() == ComponentState::Playing ? NetObjectPhase::Playing
                                                         : NetObjectPhase::BeforePlay;
+}
+
+// 배치는 NW6d5c에서 받는다. 그때까지 placementType을 정하지 않으므로 아래 넷은 오지 않는다.
+NetPlacementAnswer NetWorldReceiver::PlacementOf(NetObjectId, ObjectHandle) const noexcept {
+    return NetPlacementAnswer{};
+}
+
+bool NetWorldReceiver::Place(NetObjectId, ObjectHandle) noexcept {
+    return true;
+}
+
+bool NetWorldReceiver::Hold(NetObjectId, ObjectHandle) noexcept {
+    return false;
+}
+
+bool NetWorldReceiver::UseFinalPlace(NetObjectId, ObjectHandle) noexcept {
+    return false;
 }
 
 bool NetWorldReceiver::IsReceivedPart(ObjectHandle actor, ObjectHandle object) const noexcept {

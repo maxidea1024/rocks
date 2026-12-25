@@ -173,6 +173,11 @@ constinit NetStat StatReplUnresolvedRefs{
     NetStatScope::Host,         NetStatAlways,
     NetStatUnit::Count,         "Received references whose object does not exist here"};
 
+constinit NetStat StatReplWaitingParent{
+    "net.repl.waiting_parent", NetStatKind::Gauge,
+    NetStatScope::Host,        NetStatAlways,
+    NetStatUnit::Count,        "Received objects that wait for the object they are attached to"};
+
 Result<void> TryRegisterNetReplicationStats() noexcept {
     NetStat* const stats[] = {&StatQuantizeClamped,
                               &StatQuantizeRejected,
@@ -199,6 +204,7 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplTokenBytes,
                               &StatReplTokensFull,
                               &StatReplUnresolvedRefs,
+                              &StatReplWaitingParent,
                               &StatReplLargeWaiting,
                               &StatReplDeferred,
                               &StatReplApplyDropped,

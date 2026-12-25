@@ -38,6 +38,27 @@ struct NetFinishResult {
     NetFieldMask lost{};
 };
 
+// 받은 배치로 지금 옮길 수 있는지다(6.31절). 여럿이 맞으면 Missing, Cycle, Behind, Ready의 차례로
+// 정한다.
+enum class NetPlacementState : uint8 {
+    Ready,
+    // 붙을 곳은 있지만 그 조상(붙을 곳도) 가운데 아직 옮기지 않은 것이 있다
+    // (NetClientReplication::IsPlacePending).
+    Behind,
+    // 붙을 곳의 조상 가운데 자기가 있고, 그 사이의 것이 모두 받는 객체다.
+    Cycle,
+    // 붙을 곳이 이쪽에 없거나 끝나지 않았거나 없어지는 중이다.
+    Missing,
+};
+
+struct NetPlacementAnswer {
+    NetPlacementState state = NetPlacementState::Ready;
+    // 기다리는 객체다. Behind면 붙을 곳에서 위로 가며 처음 만나는 것, Cycle이면 받은 배치와 지금의
+    // 부모가 다른 조상(없으면 null), Missing이면 붙을 곳의 객체다. 이쪽에 없어 모르면 null로 두고
+    // NetClientReplication이 받은 참조에서 찾는다.
+    NetObjectId blocker{};
+};
+
 // 받는 쪽에서 복제 객체를 만들고 없앤다(Docs/Design/GameNetworking 6.17·6.19절). 게임에서는
 // World가, 시험에서는 Registry가 한다. 부르는 동안 NetClientReplication의 바꾸는 함수를 부르지
 // 않는다. 읽는 함수는 불러도 된다.
@@ -93,6 +114,25 @@ public:
     // 모두 끝난 뒤에 온다. FinishSpawn 앞의 변화는 알리지 않는다.
     virtual void OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
                                bool owned) noexcept = 0;
+
+    // 아래 넷은 NetClientReplicationDesc::placementType을 정한 때에만, 그 부분이 있는 객체에 온다.
+
+    // 받은 배치로 지금 옮길 수 있는지다. 배치 부분의 값을 다 쓴 객체에만 묻는다. FinishSpawn 앞에도
+    // 온다. 그때는 Ready가 될 때까지 끝내지 않는다. 게임 코드를 부르지 않는다. 답은 객체와 World가
+    // 바뀌지 않는 한 같아야 한다.
+    virtual NetPlacementAnswer PlacementOf(NetObjectId id, ObjectHandle root) const noexcept = 0;
+
+    // 끝낸 객체를 받은 자리로 옮긴다. 겹침 알림 같은 게임 코드를 부를 수 있다. 메모리가 없으면
+    // 거짓이고 다음에 다시 온다. 다시 해도 같은 실패면 참이다.
+    virtual bool Place(NetObjectId id, ObjectHandle root) noexcept = 0;
+
+    // 끝낸 객체를 받은 자리로 아직 옮길 수 없다. 서버가 옮기는 객체로 바꾸고, 받은 값과 다른 데
+    // 붙어 있으면 지금 월드 자리에 두고 뗀다. 뗐으면 참이다.
+    virtual bool Hold(NetObjectId id, ObjectHandle root) noexcept = 0;
+
+    // 붙을 곳이 끝내 오지 않는다. 받은 배치를 권한 쪽이 끝낼 때의 월드 자리로 바꾼다. 그 뒤
+    // PlacementOf는 Ready여야 한다. 그 자리를 받지 못했으면 거짓이다. 끝내지 않은 객체에도 온다.
+    virtual bool UseFinalPlace(NetObjectId id, ObjectHandle root) noexcept = 0;
 
     // part는 root의 부분이거나 root다. 부분은 자기가 시작했는지로 답한다.
     virtual NetObjectPhase PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept = 0;

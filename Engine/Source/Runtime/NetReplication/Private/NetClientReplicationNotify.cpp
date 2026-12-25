@@ -185,6 +185,10 @@ bool NetClientReplication::CheckFirstValue(Slot& slot, NetFieldChange& change,
     }
 
     change.unchecked = false;
+    if (slot.finalPlace && change.state == slot.parts[slot.placement].ref) {
+        return false; // 우리가 바꾸었다(UseFinalPlace)
+    }
+
     const Array<NetComparedValue> after = Move(change.after);
     const auto borrowed = registry_->Resolve<Object>(access_, store_.Object(change.state));
     const auto object =

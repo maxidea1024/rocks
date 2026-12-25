@@ -105,6 +105,7 @@ ClientWorld::~ClientWorld() {
 
 void ClientWorld::Frame() noexcept {
     CHECK(world->Tick(ReceiverStep));
+    nowNs += static_cast<uint64>(ReceiverStep * 1e9);
 }
 
 bool ClientWorld::HasAuthority(ObjectHandle actor) noexcept {
@@ -156,7 +157,7 @@ bool WorldLink::Exchange() noexcept {
         }
     }
 
-    client.receiver->Settle(nullptr);
+    client.receiver->Settle(nullptr, client.nowNs);
     return complete;
 }
 

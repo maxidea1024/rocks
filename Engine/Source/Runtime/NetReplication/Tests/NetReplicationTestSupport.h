@@ -65,7 +65,19 @@ enum class HostCall : uint8 {
     RoleChanged,
 };
 
-// Registry만으로 객체를 만든다. subobject는 언제나 ReplicatedWriter다.
+// 배치를 받는 시험이 host의 배치 함수를 대신 답한다.
+class PlacementAnswers {
+public:
+    virtual NetPlacementAnswer PlacementOf(NetObjectId id) noexcept = 0;
+    virtual bool Place(NetObjectId id) noexcept = 0;
+    virtual bool Hold(NetObjectId id) noexcept = 0;
+    virtual bool UseFinalPlace(NetObjectId id) noexcept = 0;
+
+protected:
+    ~PlacementAnswers() = default;
+};
+
+// Registry만으로 객체를 만든다. 기본 subobject는 firstPart와 ReplicatedWriter다.
 class RegistryHost final : public NetObjectHost {
 public:
     RegistryHost(ObjectRegistry& registry, Allocator& allocator) noexcept;
@@ -83,6 +95,10 @@ public:
     void OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
                        bool owned) noexcept override;
     NetObjectPhase PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept override;
+    NetPlacementAnswer PlacementOf(NetObjectId id, ObjectHandle root) const noexcept override;
+    bool Place(NetObjectId id, ObjectHandle root) noexcept override;
+    bool Hold(NetObjectId id, ObjectHandle root) noexcept override;
+    bool UseFinalPlace(NetObjectId id, ObjectHandle root) noexcept override;
 
     // 이 루트에 대해 들은 것이 이것과 같은지다. parts는 루트까지 센 객체 수다.
     bool Knows(ObjectHandle root, NetRole role, bool owned, usize parts) const noexcept;
@@ -96,6 +112,10 @@ public:
 
     ObjectRegistry& registry;
     ObjectAccessContext access;
+    // null이면 배치 함수가 오지 않아야 한다.
+    PlacementAnswers* placement = nullptr;
+    // 부분 1의 타입이다.
+    TypeId firstPart;
     // Spawn의 답이다. None이 아니면 이 오류로 실패한다.
     ErrorCode spawnError = ErrorCode::None;
     ErrorCode subobjectError = ErrorCode::None;

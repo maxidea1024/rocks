@@ -11,6 +11,7 @@
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetSession/NetSessionSettings.h>
 #include <NetTransport/NetTransportSettings.h>
+#include <Platform/Clock.h>
 #include <World/World.h>
 
 namespace rocks::net {
@@ -403,7 +404,7 @@ void NetClientHost::SettleReceiver() noexcept {
         return;
     }
 
-    receiver_->Settle(Stats());
+    receiver_->Settle(Stats(), platform::MonotonicNanoseconds());
     if (closing_ || sessionClosed_) {
         return;
     }

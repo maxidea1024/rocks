@@ -43,6 +43,8 @@ struct ClientWorld {
     ModuleRegistration modules;
     UniquePtr<World> world;
     UniquePtr<NetWorldReceiver> receiver;
+    // 이 클라이언트의 시각이다. Frame마다 한 frame만큼 간다.
+    uint64 nowNs = 0;
 };
 
 // 서버와 클라이언트 World, 그 사이의 연결 하나다.

@@ -14,6 +14,7 @@
 #include <NetGame/NetGameSettings.h>
 #include <NetReplication/NetTypeSchema.h>
 #include <Object/TypeRegistry.h>
+#include <Platform/Clock.h>
 #include <World/World.h>
 
 namespace rocks::net {
@@ -555,7 +556,7 @@ Result<void> NetHost::RunReceive(World& world, const TickContext&, void* user) n
     } else if (host.receiver_) {
         // 접속은 끝났고 World는 남았다. 받아 둔 것은 마저 옮긴다. 새 접속을 시도하는 중일 수도
         // 있다.
-        host.receiver_->Settle(nullptr);
+        host.receiver_->Settle(nullptr, platform::MonotonicNanoseconds());
     }
 
     if (host.server_) {

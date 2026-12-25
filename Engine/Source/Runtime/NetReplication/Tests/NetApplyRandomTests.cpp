@@ -83,7 +83,7 @@ public:
                 Compare();
             }
 
-            (void)rig_.client.replication.ApplyPending(rig_.client.context);
+            (void)rig_.client.replication.ApplyPending(rig_.client.context, 0);
             Compare();
             Relax();
             WriteLocally();
@@ -102,7 +102,7 @@ public:
         }
 
         rig_.Settle();
-        Expect(rig_.client.replication.ApplyPending(rig_.client.context) == 0,
+        Expect(rig_.client.replication.ApplyPending(rig_.client.context, 0) == 0,
                "Objects still wait");
         const uint32 waiting = seen_.waiting;
         Compare();

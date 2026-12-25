@@ -50,6 +50,17 @@ public:
         }
     }
 
+    // 이 상태의 필드들이 가리키는 대상마다 visit(const NetReferenceTarget&)를 부른다. 같은 대상이
+    // 여러 번 올 수 있다. 안에서 이 기록을 바꾸지 않는다.
+    template <class Visitor>
+    void VisitTargets(NetStateRef state, Visitor&& visit) const noexcept {
+        const uint32* first = byState_.Find(StateKey(state));
+        for (uint32 at = first != nullptr ? *first : None; at != None;
+             at = nodes_[at].nextOfState) {
+            visit(static_cast<const NetReferenceTarget&>(nodes_[at].target));
+        }
+    }
+
     // 기록된 (필드, 대상)의 수다.
     usize Count() const noexcept {
         return count_;

@@ -25,7 +25,7 @@ namespace rocks::net {
 //   // 세션이 State frame을 넘길 때
 //   auto read = receiver.ReadState(reader, &stats);
 //   // 수신 단계마다 한 번, 받은 것이 없어도
-//   receiver.Settle(&stats);
+//   receiver.Settle(&stats, nowNs);
 class NetWorldReceiver final : private NetObjectHost {
 public:
     explicit NetWorldReceiver(World& world) noexcept;
@@ -41,8 +41,9 @@ public:
     Result<void> ReadState(NetBitReader& reader, NetStatBlock* stats) noexcept;
     Result<void> ReadMessage(Span<const uint8> message, NetStatBlock* stats) noexcept;
 
-    // 못 만든 객체와 못 쓴 값을 다시 하고, 받은 켜짐·숨김의 효과를 지금 낸다.
-    void Settle(NetStatBlock* stats) noexcept;
+    // 못 만든 객체와 못 쓴 값을 다시 하고, 받은 켜짐·숨김의 효과를 지금 낸다. nowNs는
+    // NetClientReplication::ApplyPending의 것이다. 세션이 끝난 뒤에도 같은 시계여야 한다.
+    void Settle(NetStatBlock* stats, uint64 nowNs) noexcept;
 
     const NetClientReplication& Replication() const noexcept {
         return *replication_;
@@ -71,6 +72,10 @@ private:
     void OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
                        bool owned) noexcept override;
     NetObjectPhase PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept override;
+    NetPlacementAnswer PlacementOf(NetObjectId id, ObjectHandle root) const noexcept override;
+    bool Place(NetObjectId id, ObjectHandle root) noexcept override;
+    bool Hold(NetObjectId id, ObjectHandle root) noexcept override;
+    bool UseFinalPlace(NetObjectId id, ObjectHandle root) noexcept override;
 
     static void OnActor(void* context, World& world, const ActorNotice& notice) noexcept;
 

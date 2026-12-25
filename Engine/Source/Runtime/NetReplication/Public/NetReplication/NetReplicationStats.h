@@ -44,6 +44,7 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDetached;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDetachedUnfinished;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplChecksumMismatch;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplUnresolvedRefs;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplWaitingParent;
 
 // 모듈이 시작할 때 한 번 부른다. 오류는 NetStatRegistry::TryRegister와 같다.
 ROCKS_NETREPLICATION_API Result<void> TryRegisterNetReplicationStats() noexcept;

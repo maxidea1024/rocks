@@ -55,7 +55,8 @@ NetClientReplication::NetClientReplication(ObjectRegistry& registry,
       pages_(NetAllocator()), queue_(NetAllocator()), removals_(NetAllocator()),
       reportedOverwrites_(NetAllocator()), reportedSuppressions_(NetAllocator()),
       reportedCopies_(NetAllocator()), mismatches_(NetAllocator()), sumScratch_(NetAllocator()),
-      maxObjects_(desc.maxObjects), maxNewNames_(desc.maxNewNames), worldEpoch_(desc.worldEpoch),
+      placementType_(desc.placementType), maxObjects_(desc.maxObjects),
+      maxNewNames_(desc.maxNewNames), worldEpoch_(desc.worldEpoch),
       recordGuards_(desc.recordGuards), checksum_(desc.checksum) {
 }
 
@@ -392,6 +393,7 @@ void NetClientReplication::Enqueue(uint32 index, Slot& slot) noexcept {
 }
 
 void NetClientReplication::RewriteUsers(const NetObjectReference& target) noexcept {
+    ++progress_;
     uses_.VisitUsers(NetReferenceTarget::KeyOf(target), [&](const NetReferenceUser& user) noexcept {
         store_.MarkDirty(user.state, NetTypeSchema::FieldRange{.first = user.field, .count = 1});
         Enqueue(user.owner, *FindSlot(user.owner));
@@ -457,7 +459,8 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
     if (MustApplyBeforeReuse(slot)) {
         ApplyGroup(Reach::All, context);
         if (slot.detaching) {
-            ForceRelease(index, context); // 그래도 남으면 지금 값으로 놓는다
+            MarkForced(index);
+            ForceRelease(context); // 그래도 남으면 지금 값으로 놓는다
         }
     }
 
@@ -491,6 +494,10 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
             }
 
             (void)slot.parts.TryPushBack(Part{.ref = ref.Value()});
+            if (part != 0 && slot.placement == 0 && placementType_ != TypeId{} &&
+                table_->At(schemas[part])->Type().Id() == placementType_) {
+                slot.placement = static_cast<uint16>(part);
+            }
         }
 
         if (!added) {
@@ -726,6 +733,11 @@ Result<void> NetClientReplication::ReadFields(NetBitReader& reader, uint32 index
         return Corrupt(reader);
     }
 
+    // 배치는 전과 같은 값이어도 다시 맞춘다. 이쪽의 다른 코드가 옮겨 놓았을 수 있다.
+    if (!fields.IsEmpty() && HasPlacement(slot) && ref == slot.parts[slot.placement].ref) {
+        MarkPlace(index, slot);
+    }
+
     const NetAudience audience = slot.controlling ? NetAudience::Controller : NetAudience::Observer;
     for (uint32 field = 0; field < count; ++field) {
         if (!fields.Test(field)) {
@@ -912,6 +924,7 @@ void NetClientReplication::Drop(uint32 index, Slot& slot) noexcept {
 
     const NetObjectId id(index, slot.generation);
     ResetSlot(index, slot);
+    ++progress_;
     --liveCount_;
     for (const uint32 part : made) {
         RewriteUsers(NetObjectReference{.object = id, .part = part});
