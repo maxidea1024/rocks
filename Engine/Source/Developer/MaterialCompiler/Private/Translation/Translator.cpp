@@ -2181,6 +2181,8 @@ Result<void> Translator::Run() noexcept {
     out_.samplers = 0;
     out_.interpolants = 0;
     out_.previewComponents = 0;
+    out_.previewRoot =
+        input_.previewNode == Guid{} ? MaterialPreviewRoot::Color : input_.previewRoot;
     out_.succeeded = false;
     out_.consultedTarget = NoMaterialTargetFields;
     auto domain = input_.names.TryFind(MaterialDomainName);

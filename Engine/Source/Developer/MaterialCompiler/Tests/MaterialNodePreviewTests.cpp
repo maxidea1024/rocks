@@ -29,15 +29,22 @@ constexpr Guid PreviewFunctionOutput{PreviewIdHigh, 3};
 constexpr float ColorTolerance = 1e-5f;
 
 struct PreviewRun {
+    // 노드 그림의 traits로 번역한다(MED43).
     explicit PreviewRun(GraphFixture& fixture, Guid node,
                         const MaterialSourceProvider* sources = nullptr) noexcept
+        : PreviewRun(fixture, node, sources,
+                     Traits(BlendMode::Opaque, MaterialDomain::UserInterface),
+                     MaterialPreviewRoot::Color) {
+    }
+
+    PreviewRun(GraphFixture& fixture, Guid node, const MaterialSourceProvider* sources,
+               const MaterialTraitsDesc& traits, MaterialPreviewRoot root) noexcept
         : out(fixture.env.allocator) {
-        // 노드 그림의 traits다(MED43).
-        const MaterialTraitsDesc traits = Traits(BlendMode::Opaque, MaterialDomain::UserInterface);
         MaterialTranslationInput input{fixture.document, fixture.env.catalog, fixture.env.names,
                                        traits,           TestAssetId,         {}};
         input.sources = sources;
         input.previewNode = node;
+        input.previewRoot = root;
         done = fixture.ready ? TranslateMaterial(fixture.env.allocator, input, out)
                              : Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -372,6 +379,44 @@ TEST(MaterialNodePreview_DefinitionModes) {
         REQUIRE(definition != nullptr);
         CHECK(definition->preview == item.mode);
     }
+}
+
+// 값을 바꾸지 않고 이을 수 있는 자리를 알리고(MED49), 그 자리로 번역하면 색으로 바꾸지 않아 조명을
+// 받는 표면이 나온다. 색 번역은 Unlit이다.
+TEST(MaterialNodePreview_LitRoots) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid color = PreviewConstant3(fixture, 0.1f, 0.2f, 0.3f);
+    const Guid make = fixture.Add("Material.MakeAttributes");
+    fixture.Connect(color, "Result", make, "BaseColor");
+    const Guid slab = PreviewSlab(fixture, 0.2f, 0.4f, 0.6f);
+    const Guid model = fixture.Add("Material.ShadingModel", env.Save(ShadingModelProperties{}));
+    CHECK(PreviewRun(fixture, color).out.previewRoot == MaterialPreviewRoot::Color);
+    CHECK(PreviewRun(fixture, make).out.previewRoot == MaterialPreviewRoot::Attributes);
+    CHECK(PreviewRun(fixture, slab).out.previewRoot == MaterialPreviewRoot::Surface);
+    CHECK(PreviewRun(fixture, model).out.previewRoot == MaterialPreviewRoot::Color);
+
+    constexpr uint32 UnlitBit = 1u << static_cast<uint32>(ShadingModel::Unlit);
+    constexpr uint32 LitBit = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    MaterialTraitsDesc unlit = Traits(BlendMode::Opaque, MaterialDomain::Surface);
+    unlit.shadingModel = ShadingModelPreset::Unlit;
+    const PreviewRun flat(fixture, color, nullptr, unlit, MaterialPreviewRoot::Color);
+    CHECK(flat.Is(0.1f, 0.2f, 0.3f, 3));
+    CHECK(flat.out.shadingModels == UnlitBit);
+
+    MaterialTraitsDesc lit = Traits(BlendMode::Opaque, MaterialDomain::Surface);
+    const PreviewRun surface(fixture, slab, nullptr, lit, MaterialPreviewRoot::Surface);
+    CHECK(surface.done && surface.out.succeeded);
+    CHECK((surface.out.shadingModels & LitBit) != 0);
+    CHECK(surface.out.previewRoot == MaterialPreviewRoot::Surface);
+    CHECK(surface.out.previewComponents == 0);
+
+    lit.useMaterialAttributes = true;
+    const PreviewRun attributes(fixture, make, nullptr, lit, MaterialPreviewRoot::Attributes);
+    CHECK(attributes.done && attributes.out.succeeded);
+    CHECK(attributes.out.shadingModels == LitBit);
+    CHECK(attributes.out.previewRoot == MaterialPreviewRoot::Attributes);
 }
 
 // 문서에 없는 노드와 머티리얼 출력 노드는 InvalidArgument다. 종류를 모르는 노드는 그 노드에

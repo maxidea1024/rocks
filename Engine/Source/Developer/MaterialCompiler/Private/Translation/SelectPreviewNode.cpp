@@ -11,8 +11,8 @@
 #include "Translator.h"
 
 // 노드 미리보기 번역의 그래프다(Docs/Design/MaterialEditor 12.5b절 MED42). 출력 노드의 연결을 모두
-// 떼고 고른 노드의 첫 출력을 Emissive Color에 잇는다. 그 노드의 상류만 남긴다. 그래서 그래프의 다른
-// 곳이 틀려도 이 노드의 그림은 나온다.
+// 떼고 고른 노드의 첫 출력을 previewRoot의 핀에 잇는다. 그 노드의 상류만 남긴다. 그래서 그래프의
+// 다른 곳이 틀려도 이 노드의 그림은 나온다.
 namespace rocks::material::detail {
 
 namespace {
@@ -55,11 +55,25 @@ struct IncomingEdges {
     Array<usize> next;
 };
 
+// 미리보는 값을 잇는 출력 노드의 핀이다.
+StringView PreviewRootPin(MaterialPreviewRoot root) noexcept {
+    switch (root) {
+    case MaterialPreviewRoot::Color:
+        return "EmissiveColor";
+    case MaterialPreviewRoot::Attributes:
+        return "Attributes";
+    case MaterialPreviewRoot::Surface:
+        return "Surface";
+    }
+
+    return "EmissiveColor";
+}
+
 } // namespace
 
 bool Translator::IsPreviewInput(const nodegraph::GraphNode& consumer) const noexcept {
-    return !(input_.previewNode == Guid{}) && outputNode_ != nullptr &&
-           consumer.id == outputNode_->id;
+    return !(input_.previewNode == Guid{}) && input_.previewRoot == MaterialPreviewRoot::Color &&
+           outputNode_ != nullptr && consumer.id == outputNode_->id;
 }
 
 Result<IrValueId> Translator::PreviewInput(LoweringContext& context, IrValueId value) noexcept {
@@ -69,11 +83,16 @@ Result<IrValueId> Translator::PreviewInput(LoweringContext& context, IrValueId v
         return context.Zero(IrFloat(3));
     }
 
+    const IrType type = context.TypeOf(value);
+    out_.previewRoot = type.IsSurface()      ? MaterialPreviewRoot::Surface
+                       : type.IsAttributes() ? MaterialPreviewRoot::Attributes
+                                             : MaterialPreviewRoot::Color;
     return PreviewColorOf(context, value, out_.previewComponents);
 }
 
 Result<void> Translator::CheckPreviewShown() noexcept {
-    if (input_.previewNode == Guid{} || errorCount_ != 0 || out_.previewComponents != 0) {
+    if (input_.previewNode == Guid{} || input_.previewRoot != MaterialPreviewRoot::Color ||
+        errorCount_ != 0 || out_.previewComponents != 0) {
         return Result<void>::Success();
     }
 
@@ -231,9 +250,9 @@ Result<bool> Translator::SelectPreviewNode(const nodegraph::FlattenProblem& prob
         return reportFlatten();
     }
 
-    auto emissive = input_.names.TryIntern("EmissiveColor");
-    if (!emissive) {
-        return Result<bool>::Failure(emissive.Error());
+    auto shownPin = input_.names.TryIntern(PreviewRootPin(input_.previewRoot));
+    if (!shownPin) {
+        return Result<bool>::Failure(shownPin.Error());
     }
 
     Name pin;
@@ -354,7 +373,7 @@ Result<bool> Translator::SelectPreviewNode(const nodegraph::FlattenProblem& prob
     shown.fromNode = input_.previewNode;
     shown.fromPin = pin;
     shown.toNode = output->id;
-    shown.toPin = emissive.Value();
+    shown.toPin = shownPin.Value();
     if (auto added = preview_.edges.TryPushBack(shown); !added) {
         return Result<bool>::Failure(added.Error());
     }

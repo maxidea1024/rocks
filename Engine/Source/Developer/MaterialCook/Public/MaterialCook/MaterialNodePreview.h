@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <MaterialCompiler/MaterialPreviewRoot.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialFormatArtifact.h>
@@ -80,6 +81,13 @@ struct MaterialNodePreview {
     // 그리지 못하는 까닭이다(번역 오류 문구, 영어).
     String problem;
 };
+
+// 뷰포트로 노드를 볼 때의 기본 속성이다(MaterialEditor 12.5b절 MED49 — UE
+// FMatExpressionPreview). UserInterface와 PostProcess는 도메인을 지키고 나머지는 Surface다. 나머지
+// 속성은 기본값이다: 불투명, 한쪽 면. root가 Color면 Unlit, 아니면 Default Lit이다.
+ROCKS_MATERIALCOOK_API material::MaterialTraitsDesc
+MakeNodeViewTraits(const material::MaterialTraitsDesc& material,
+                   material::MaterialPreviewRoot root) noexcept;
 
 // node의 첫 출력을 색으로 그리는 머티리얼을 out에 만든다(out을 비우고 채운다). 그래프의 잘못은
 // 오류가 아니라 problem이다. 오류: node가 없거나 출력이 없거나 그래프에 출력 노드가 없음

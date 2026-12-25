@@ -1,5 +1,6 @@
 #pragma once
 
+#include <MaterialCompiler/MaterialPreviewRoot.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Span.h>
 #include <Core/Text/NamePool.h>
@@ -60,6 +61,9 @@ struct MaterialTranslationInput {
     // 안의 노드도 된다. 이 노드가 없거나 출력이 없으면 번역은 InvalidArgument다. traits는 부르는
     // 쪽이 정한다(노드 그림은 UserInterface·Opaque).
     Guid previewNode{};
+    // previewNode의 값을 잇는 자리다. Color가 아니면 값의 종류가 맞아야 한다. 종류는 Color로 번역한
+    // 결과의 MaterialTranslation::previewRoot로 안다.
+    MaterialPreviewRoot previewRoot = MaterialPreviewRoot::Color;
     // 머티리얼이 참조하는 sparse volume texture 에셋 사실이다(6.14절 6항 — 없는 asset 참조는
     // "Requires valid SparseVolumeTexture" 오류다).
     Span<const MaterialSparseVolumeTextureFacts> sparseVolumeTextures{};

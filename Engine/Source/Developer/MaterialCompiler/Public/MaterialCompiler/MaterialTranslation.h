@@ -1,5 +1,6 @@
 #pragma once
 
+#include <MaterialCompiler/MaterialPreviewRoot.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
@@ -87,6 +88,9 @@ struct MaterialTranslation {
     // 미리보는 노드의 첫 출력이 색으로 바뀌기 전에 가진 채널 수(1–4)다. 색으로 바뀌는 값(속성 집합,
     // 표면)은 3이다. 노드 미리보기 번역이 아니면 0이다.
     uint8 previewComponents = 0;
+    // 미리보는 노드의 값을 바꾸지 않고 이을 수 있는 자리다. 조명을 받은 모습으로 보려면 이 자리로
+    // 다시 번역한다. 노드 미리보기 번역이 아니면 Color다.
+    MaterialPreviewRoot previewRoot = MaterialPreviewRoot::Color;
     bool succeeded = false;
 };
 

@@ -19,6 +19,20 @@
 // 노드 미리보기 만들기다(Docs/Design/MaterialEditor 12.5b절). 규칙은 공개 헤더 주석을 따른다.
 namespace rocks {
 
+material::MaterialTraitsDesc MakeNodeViewTraits(const material::MaterialTraitsDesc& material,
+                                                material::MaterialPreviewRoot root) noexcept {
+    material::MaterialTraitsDesc traits;
+    const bool keepsDomain = material.domain == MaterialDomain::UserInterface ||
+                             material.domain == MaterialDomain::PostProcess;
+    traits.domain = keepsDomain ? material.domain : MaterialDomain::Surface;
+    traits.blendMode = BlendMode::Opaque;
+    traits.shadingModel = root == material::MaterialPreviewRoot::Color
+                              ? material::ShadingModelPreset::Unlit
+                              : material::ShadingModelPreset::DefaultLit;
+    traits.useMaterialAttributes = root == material::MaterialPreviewRoot::Attributes;
+    return traits;
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 namespace material_node_preview_file {
 

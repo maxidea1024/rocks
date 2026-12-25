@@ -287,6 +287,18 @@ TEST(MaterialCook_TranslationKeyInvalidation) {
     REQUIRE(tableKey);
     CHECK(!(tableKey.Value() == key.Value()));
 
+    // 노드를 보이는 번역은 전체와도, 다른 노드와도 다른 키다(MaterialEditor 12.5b절 MED49).
+    MaterialTranslationKeyDesc viewed = withTable;
+    viewed.attributes = nullptr;
+    viewed.previewNode = Guid{1, 1};
+    auto firstView = ComputeMaterialTranslationKey(viewed);
+    viewed.previewNode = Guid{1, 2};
+    auto secondView = ComputeMaterialTranslationKey(viewed);
+    REQUIRE(firstView);
+    REQUIRE(secondView);
+    CHECK(!(firstView.Value() == key.Value()));
+    CHECK(!(firstView.Value() == secondView.Value()));
+
     // 카탈로그 NamePool이 Registry의 것과 다르면 InvalidArgument다(카탈로그를 쓰기 전에 거른다 —
     // 초기화하지 않은 카탈로그로 충분하다).
     NamePool other(env.allocator);

@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 
 #include <MaterialCook/MaterialCookTarget.h>
+#include <MaterialCook/MaterialNodePreview.h>
 
 // Material 쿠킹 처리기 시험이다(Docs/Design/MaterialSystem 12.8절 MS3d3): 파라미터 하나·텍스처
 // 샘플 하나인 머티리얼을 사실이 같은 형식 둘로 쿠킹해 쿠킹 로드로 파라미터 표·artifact(두 형식이 한
@@ -135,6 +136,101 @@ TEST(MaterialCook_ProcessorNuggetHitMatchesMiss) {
     MaterialShaderBundleRecord sink(scene.env.allocator);
     CHECK(ReadMaterialShaderBundleRecord(broken.View(), sink).Error() == ErrorCode::CorruptData);
     CHECK(ReadMaterialShaderBundleRecord(parts.View(), sink));
+}
+
+// 노드를 보이는 사본(MaterialEditor 12.5b절 MED49): 그 노드만 Unlit 불투명으로 쿠킹해 보이지 않는
+// 텍스처와 파라미터가 artifact와 표에 없고, 표면 노드는 조명을 받는 속성으로 쿠킹한다. 너겟은 전체
+// 머티리얼과 섞이지 않는다. 문서에 없는 노드면 전체 머티리얼과 같은 패키지다.
+TEST(MaterialCook_ProcessorViewsNode) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(asset_test::WithBorrow<Material>(*scene.env.source, scene.material,
+                                             [&](Material& value) noexcept {
+                                                 value.traits.blendMode = BlendMode::Masked;
+                                                 value.traits.twoSided = true;
+                                                 return true;
+                                             }));
+    NuggetScene nuggets(scene.env.allocator);
+    REQUIRE(nuggets.ready);
+    CookOut whole(scene.env.allocator);
+    REQUIRE(scene.Cook(whole, nuggets.cache.Get()));
+
+    DefaultCookProcessor textures;
+    CookOut brick(scene.env.allocator);
+    CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+    REQUIRE(textures.Cook(brickContext));
+
+    struct Case {
+        Guid node;
+        usize parameters;
+        usize textures;
+    };
+
+    const Case cases[] = {{ParameterNodeId, 1, 0}, {SampleNodeId, 0, 1}, {UnlitNodeId, 0, 1}};
+    for (const Case& item : cases) {
+        scene.entry.copyUse.previewNode = item.node;
+        CookOut viewed(scene.env.allocator);
+        REQUIRE(scene.Cook(viewed, nuggets.cache.Get()));
+        CHECK(!SameBytes(whole.sink.Bytes(), viewed.sink.Bytes()));
+        CookOut again(scene.env.allocator);
+        REQUIRE(scene.Cook(again, nuggets.cache.Get(), true));
+        CHECK(SameBytes(viewed.sink.Bytes(), again.sink.Bytes()));
+
+        Array<uint8> files[2] = {asset_test::Copy(scene.env.allocator, viewed.sink.Bytes()),
+                                 asset_test::Copy(scene.env.allocator, brick.sink.Bytes())};
+        asset_test::AssetEnv target;
+        REQUIRE(target.Ready() && RegisterMaterialTypes(target.modules).IsOk());
+        RootRef<Object> loaded[2];
+        ObjectHandle handles[2];
+        REQUIRE(asset_test::LoadAll(target, *target.target, files, PackageKind::Cooked, nullptr,
+                                    loaded, handles));
+        auto found =
+            target.target->FindObject(target.target->OwnerAccess(), handles[0], StringView());
+        REQUIRE(found);
+        const Material* cooked = asset_test::Pointer<Material>(*target.target, found.Value());
+        REQUIRE(cooked != nullptr);
+        CHECK(cooked->parameters.Size() == item.parameters);
+        REQUIRE(cooked->artifacts.Size() == 1);
+        const material::MaterialArtifact& artifact = cooked->artifacts[0];
+        CHECK(artifact.textures.Size() == item.textures);
+        material::MaterialShaderTraits traits(scene.env.allocator);
+        usize consumed = 0;
+        REQUIRE(material::ReadMaterialShaderTraits(artifact.traits.View(), traits, consumed));
+        CHECK(traits.blendMode == BlendMode::Opaque && !traits.twoSided);
+        CHECK(traits.domain == MaterialDomain::Surface);
+        CHECK(traits.shadingModels == (1u << static_cast<uint32>(ShadingModel::Unlit)));
+    }
+
+    scene.entry.copyUse.previewNode = Guid{0x7f, 0x7f};
+    CookOut missing(scene.env.allocator);
+    REQUIRE(scene.Cook(missing, nuggets.cache.Get()));
+    CHECK(SameBytes(whole.sink.Bytes(), missing.sink.Bytes()));
+}
+
+// 노드를 볼 때의 속성: UI와 후처리는 도메인을 지키고 나머지는 표면이다. 색이면 Unlit이다.
+TEST(MaterialCook_NodeViewTraits) {
+    material::MaterialTraitsDesc traits;
+    traits.blendMode = BlendMode::Translucent;
+    traits.twoSided = true;
+    for (const MaterialDomain domain :
+         {MaterialDomain::Surface, MaterialDomain::DeferredDecal, MaterialDomain::LightFunction,
+          MaterialDomain::Volume, MaterialDomain::PostProcess, MaterialDomain::UserInterface}) {
+        traits.domain = domain;
+        const bool keeps =
+            domain == MaterialDomain::PostProcess || domain == MaterialDomain::UserInterface;
+        const auto view = MakeNodeViewTraits(traits, material::MaterialPreviewRoot::Color);
+        CHECK(view.domain == (keeps ? domain : MaterialDomain::Surface));
+        CHECK(view.blendMode == BlendMode::Opaque && !view.twoSided);
+        CHECK(view.shadingModel == material::ShadingModelPreset::Unlit);
+        CHECK(!view.useMaterialAttributes);
+    }
+
+    const auto attributes = MakeNodeViewTraits(traits, material::MaterialPreviewRoot::Attributes);
+    CHECK(attributes.shadingModel == material::ShadingModelPreset::DefaultLit);
+    CHECK(attributes.useMaterialAttributes);
+    const auto surface = MakeNodeViewTraits(traits, material::MaterialPreviewRoot::Surface);
+    CHECK(surface.shadingModel == material::ShadingModelPreset::DefaultLit);
+    CHECK(!surface.useMaterialAttributes);
 }
 
 // 실패: 참조 동기화 누락, 적중 때 같은 parameterId의 다른 기본값(연결되지 않은 노드 — 번역은 읽지
@@ -3160,6 +3256,24 @@ TEST(MaterialCook_UsageDerivation) {
     CHECK(derivedKey() == ContentHash{});
     const ContentHash before = derivedKey();
 
+    // 보는 노드는 유도가 없어도 키에 들고, 노드마다 키가 다르다(MaterialEditor 12.5b절 MED49).
+    {
+        auto entry = project.index.FindById(materialId);
+        REQUIRE(entry);
+        const auto viewedKey = [&](Guid node) noexcept {
+            AssetIndexEntry copy(allocator);
+            copy.id = entry.Value()->id;
+            copy.copyUse.previewNode = node;
+            NuggetKeyWriter writer;
+            auto wrote = processor.WriteDerivedKey(writer, copy, project.index);
+            auto key = writer.Finish();
+            return wrote && wrote.Value() && key ? key.Value() : ContentHash{};
+        };
+        CHECK(!(viewedKey(OutputNodeId) == ContentHash{}));
+        CHECK(!(viewedKey(OutputNodeId) == viewedKey(UnlitNodeId)));
+        CHECK(viewedKey(Guid{}) == ContentHash{});
+    }
+
     // 메시 하나는 인스턴스를, 다른 하나는 머티리얼을 직접 쓴다(같은 태그 — 목록에 한 번).
     const ObjectHandle mesh =
         create("/Game/UsageMesh", GeneratedType<asset_fixture::TestAsset>::Id(), UsageMeshIdValue);
@@ -3198,13 +3312,14 @@ TEST(MaterialCook_UsageDerivation) {
     // 사본을 보이는 메시의 용도도 더한다. 원본을 아무도 쓰지 않아도 되고, 색인에 없는 메시는
     // 더할 것이 없다. 원본의 용도는 그대로다.
     REQUIRE(snapshot.MarkCopy(preview, asset_test::FixedId(UsageMeshIdValue),
-                              asset_test::FixedId(UsageOtherMeshIdValue)));
+                              {.shownOn = asset_test::FixedId(UsageOtherMeshIdValue)}));
     REQUIRE(DeriveMaterialVertexInputs(snapshot, preview, derived));
     REQUIRE(derived.Size() == 1);
     CHECK(derived[0].View() == TestVertexInputName);
     REQUIRE(DeriveMaterialVertexInputs(snapshot, asset_test::FixedId(UsageMeshIdValue), derived));
     CHECK(derived.IsEmpty());
-    REQUIRE(snapshot.MarkCopy(preview, asset_test::FixedId(UsageMeshIdValue), AssetId{Guid{7, 7}}));
+    REQUIRE(snapshot.MarkCopy(preview, asset_test::FixedId(UsageMeshIdValue),
+                              {.shownOn = AssetId{Guid{7, 7}}}));
     REQUIRE(DeriveMaterialVertexInputs(snapshot, preview, derived));
     CHECK(derived.IsEmpty());
     const ContentHash after = derivedKey();
