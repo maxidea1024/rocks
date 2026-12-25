@@ -21,10 +21,13 @@
 #include <Cloth/ClothTeleportCheck.h>
 #include <World/Physics/PhysicsScene.h>
 
+#include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshBoneQuery.h"
 #include "SkeletalMeshClothHitch.h"
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSettings.h"
 #include "SkeletalMeshClothSources.h"
+#include "SkeletalMeshPreviewPose.h"
 
 // SkeletalMeshComponent 천이다(Docs/Design/ClothSimulation 13.3절 — CX7b1b1·CX7b1b2a): 천 칸
 // setter, 천 쓰임·진행 조건, 천 시작 항목 선언·등록·해제, 인스턴스 만들기·지우기, 문맥 채우기,

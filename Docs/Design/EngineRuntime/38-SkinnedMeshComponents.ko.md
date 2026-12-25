@@ -338,6 +338,7 @@ UE `ULODSyncComponent`(`LODSyncComponent.h`·`.cpp` — 5.8)다. 한 Actor의 �
 | ERD114 | LodSync 대상 이름 | `String` 컴포넌트 이름 + 대응은 배열 | Rocks 객체 이름은 문자열(FindChild), 리플렉션 맵 값 구조체를 피한다 |
 | ERD115 | LodSync 대상 타입 | `SkinnedMeshComponent`만 | UE `ILODSyncInterface` 구현이 skinned 메시뿐(엔진 안). 다른 구현은 그 컴포넌트 때 |
 | ERD111 | 시작 값 필드 이름 | `initialLooping`·`initialPlaying`·`initialPosition`·`initialPlayRate` | UE `Saved*`와 실행 API(`Play`·`SetPlayRate`)가 같은 이름을 쓰지 않게 |
+| ERD220 | 미리 보기의 본 옮기기 | 재생 중인 본에 곱하는 변환을 본 이름으로 기억한다. `SkeletalMeshComponent`에 에디터 데이터 빌드에서만 둔다 | UE `UAnimPreviewInstance`의 `BoneControllers`(`BCS_BoneSpace`). 자세를 쓰는 물리와 천이 같은 컴포넌트에 있어 `PoseableMeshComponent`로는 볼 수 없다 |
 
 시험 `WorldIntegration/Tests/SkinnedMeshComponentTests.cpp`(`SkinnedMesh_` 접두):
 1. CM7a: 기본값(38.3절 표, Abstract, profile "NoCollision", stepUp Owner), setter 검증(음수·비유한·[0, 1]·skin cache lod 범위·늘리기 `Auto` 채움), 같은 값 무동작, 리플렉션 형태·저장 왕복(soft 참조·skin cache 배열·열거형) — 구체 타입은 `SkeletalMeshComponent`.
@@ -395,3 +396,36 @@ UE `ULODSyncComponent`(`LODSyncComponent.h`·`.cpp` — 5.8)다. 한 Actor의 �
 **남은 것.** 편집 World는 컴포넌트를 Tick하지 않아 옮긴 pose가 skinning까지 가지 않는다. viewport가 skinned 메시의 pose를 그릴 때 함께 연다.
 
 시험 `SkinnedFieldEdit_*`(`SkinnedFieldEditTests.cpp`)와 `ClothSimulation_EditRecreatesTheCloth`: 편집 필드마다 setter·`Apply`, 메시·physics asset·LOD·클립·위치·모드가 효과 뒤에 바뀌고 undo로 돌아옴, 다른 편집이 메시를 다시 읽지 않음, 실행 중 setter와의 순서, 범위 맞춤, 천 다시 만들기, follower의 LOD, 꺼진 동안의 undo, Ended 처리기의 모드 바꾸기. `SkeletalPhysicsLoad_EditDropsTheOldRequest`는 로드 중의 편집을 본다.
+
+### 38.16 편집 미리 보기의 본 옮기기(MXR19)
+
+메시 편집기가 본을 골라 돌리고 옮겨 보는 기능의 바탕이다(MeshEditor 17장 MX9d). UE의 `UAnimPreviewInstance::ModifyBone`(`Editor/AnimGraph/Private/AnimPreviewInstance.cpp`)에 해당한다. 에디터 데이터가 있는 빌드에만 있고(`ROCKS_WITH_EDITOR_DATA`), 저장하지 않으며, 스크립트에 보이지 않는다.
+
+| `SkeletalMeshComponent`의 함수 | UE | 내용 |
+|---|---|---|
+| `SetPreviewBoneOffset(bone, offset)` | `ModifyBone` | 본의 값을 넣거나 바꾼다 |
+| `SetPreviewBoneOffsets(offsets)` | (없음) | 목록을 통째로 바꾼다. 여러 본을 함께 끌 때와 실행 취소에 쓴다 |
+| `PreviewBoneOffsets()` | `GetBoneControllers` | 지금 목록이다(넣은 순서) |
+| `FindPreviewBoneOffset(bone)` | `FindModifiedBone` | 본의 값이다 |
+| `RemovePreviewBoneOffset(bone)` | `RemoveBoneModification` | 본의 값을 뺀다 |
+| `ClearPreviewBoneOffsets()` | `ResetModifiedBone` | 모두 뺀다 |
+
+값의 타입은 `PreviewBoneOffset`(`bone`, `offset`)이고 헤더는 `WorldIntegration/Components/PreviewBoneOffset.h`다.
+
+**뜻.** 값은 재생 중인 본의 좌표계에서 더하는 변환이다. 새 local = `offset` × 재생 중인 local이고, scale, 회전, 이동 순으로 적용한다. 부모 기준 값을 통째로 바꾸는 것이 아니므로 클립을 재생하면 애니메이션 위에서 함께 움직인다. UE의 `Replace`와 `BCS_BoneSpace`가 같은 결과다. UE는 component 공간을 거치므로 부모의 scale이 축마다 다르고 회전이 섞이면 조금 다를 수 있다. 자식은 함께 움직이고 다른 본은 애니메이션을 그대로 따른다.
+
+gizmo와 숫자 칸은 옮기기 전의 본 자리를 기준으로 셈한다. 옮긴 본의 월드 변환이 `offset` × 기준이므로 기준은 `offset`의 역변환 × 본의 월드 변환이다(UE `GetRelativeTransformReverse`).
+
+**넣는 자리.** 단일 클립, 컴포지션, 관성 블렌드까지 끝난 local에 곱해 component 공간을 채우고, local은 곱하기 전 값으로 돌려놓는다. 관성 블렌드와 다음 평가가 옮긴 값을 다시 읽지 않는다. 컴포넌트의 자세가 곧 옮긴 자세이므로 skinning, 소켓, kinematic body, motor 목표, 물리 섞기, 천이 따로 할 일 없이 모두 그것을 쓴다. morph와 커브는 그대로다.
+
+**규칙.**
+
+- 바꾸면 자세를 바로 다시 계산한다. 물리와 천은 다음 Tick에 따라온다. 클립이 없으면 참조 자세 위에 더한다.
+- 본 이름으로 기억하므로 메시, 클립, 애니메이션 모드를 바꿔도, 다시 등록해도 남는다. 메시에 없거나 지금 LOD에서 계산하지 않는 본의 값은 기억만 한다. 이름은 World의 이름 풀에 있는 것이다.
+- 항등 값도 목록에 남는다. 없애려면 뺀다.
+- 자세를 계산하지 않는 동안(leader를 따름, `enableAnimation`이 꺼짐, `noSkeletonUpdate`)에는 자세가 바뀌지 않는다. 다시 계산하면 그때 목록을 따른다. `forceRefPose`를 켜면 옮긴 본도 보이지 않는다(UE와 같다). follower는 leader의 옮긴 자세를 쓰고 자기 목록은 쓰지 않는다.
+- `EvaluateAnimationBones`는 애니메이션의 자세를 묻는 함수라 옮긴 값을 넣지 않는다.
+- 이름이 비었거나 유한한 단위 회전 변환이 아니면 `InvalidArgument`다. 목록에 같은 본이 두 번 있어도 그렇다. 실패하면 그대로다.
+- UE의 커브 컨트롤러(`bCurveController`)와 키 넣기(`SetKey`)는 애니메이션 편집기의 일이라 하지 않는다.
+
+시험 `SkeletalMeshPreviewPose_*`(`SkeletalMeshPreviewPoseTests.cpp`): 참조 자세 위, 재생 중인 본의 좌표계(회전·이동·scale과 자식), 재생을 따라감과 단일 노드 끝, 목록 바꾸기, 쓸 수 없는 값, 메시 다시 읽기와 없는 본, 계산하지 않는 동안, 관성 블렌드와 본 질의, 할당 실패, 물리 body와 소켓.

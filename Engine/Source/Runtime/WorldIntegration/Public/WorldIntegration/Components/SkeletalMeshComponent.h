@@ -46,6 +46,7 @@
 #include <WorldIntegration/Components/SkeletalMeshClipEvent.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.h>
+#include <WorldIntegration/Components/PreviewBoneOffset.h>
 #include <World/Movement/IRootMotionProvider.h>
 #include <World/Physics/BodyForce.h>
 #include <World/Physics/BodyKinematics.h>
@@ -64,6 +65,7 @@ struct ClothEnvironmentBody;
 struct SkeletalMeshBoneQuery;
 struct ClothSimulationUpdate;
 struct SkeletalMeshClothSources;
+struct SkeletalMeshPreviewPose;
 
 // 스켈레탈 메시를 애니메이션하는 컴포넌트다(UE USkeletalMeshComponent — Docs/Design/EngineRuntime
 // 38장). SkinnedMeshComponent의 구체 타입이다. 애니메이션·물리 데이터 필드와 morph override
@@ -943,6 +945,41 @@ public:
     // 다른 pose를 따르는 중이면 Unsupported(따르는 pose는 leader에 묻는다), 메시를 로드하지
     // 않았으면 NotReady, 할당 실패. 실패하면 out은 그대로다.
     Result<void> EvaluateAnimationBones(Span<const uint16> bones, Span<Transform3f> out) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // --- 편집 미리 보기의 본 옮기기(38.16절 — UE UAnimPreviewInstance) ---
+    //
+    // 재생 중인 자세에서 고른 본만 더 옮긴다. 자식 본은 함께 움직이고 나머지는 애니메이션을 그대로
+    // 따른다. skinning, 소켓, 물리 body, 천이 모두 옮긴 자세를 쓴다. 저장하지 않으며, 본 이름으로
+    // 기억하므로 메시나 클립을 바꿔도 남는다. 메시에 없거나 지금 LOD에서 계산하지 않는 본의 값은
+    // 기억만 한다. leader의 자세를 따르거나, enableAnimation이 꺼졌거나, noSkeletonUpdate나
+    // forceRefPose를 켠 동안에는 보이지 않는다. EvaluateAnimationBones의 결과에는 들지 않는다.
+
+    // 본의 값을 넣거나 바꾸고 자세를 바로 다시 계산한다(UE ModifyBone). offset은 재생 중인 본의
+    // 좌표계에서 더하는 변환이다: 새 local = offset × 재생 중인 local. bone은 World의 이름 풀에
+    // 있는 이름이다.
+    //
+    // 사용 예(머리를 z축으로 30도 돌린다):
+    //   const Quatd turn =
+    //       Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.0, 1.0), math::DegreesToRadians(30.0));
+    //   const Transform offset(turn, Vec3d::Zero(), Vec3d::One());
+    //   if (auto set = mesh.SetPreviewBoneOffset(headName, offset); !set) { return set; }
+    //
+    // 오류: 이름이 비었거나 offset이 유한한 단위 회전 변환이 아니면 InvalidArgument, 할당 실패.
+    // 실패하면 그대로다.
+    Result<void> SetPreviewBoneOffset(Name bone, const Transform& offset) noexcept;
+    // 목록을 통째로 바꾼다. 여러 본을 함께 끌거나 실행 취소로 되돌릴 때 자세를 한 번만 계산한다.
+    // 오류: SetPreviewBoneOffset과 같고, 같은 본이 두 번 있으면 InvalidArgument다.
+    Result<void> SetPreviewBoneOffsets(Span<const PreviewBoneOffset> offsets) noexcept;
+    // 지금 목록이다(넣은 순서). 목록을 바꾸면 무효다.
+    Span<const PreviewBoneOffset> PreviewBoneOffsets() const noexcept;
+    // 본의 값이다. 넣지 않았으면 비었다(UE FindModifiedBone).
+    Optional<Transform> FindPreviewBoneOffset(Name bone) const noexcept;
+    // 본의 값을 빼고 자세를 다시 계산한다(UE RemoveBoneModification). 있었으면 참이다.
+    bool RemovePreviewBoneOffset(Name bone) noexcept;
+    // 모두 뺀다(UE ResetModifiedBone).
+    void ClearPreviewBoneOffsets() noexcept;
+#endif
 
     // 컴포지션 재생의 상태가 바뀌었다(UE OnMontageStarted·OnMontageEnded 등). 이벤트는 clipEvent로
     // 온다.
@@ -1841,6 +1878,25 @@ private:
                              const AnimationClipShared& clip) noexcept;
     // 지금 시간의 pose와 커브를 평가한다. 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮는다.
     void EvaluateAnimationPose() noexcept;
+    // 편집 미리 보기가 옮긴 본이 있거나, 방금 모두 빼서 자세를 한 번 더 계산해야 하는지다.
+    bool HasPreviewPose() const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        return static_cast<bool>(previewPose_);
+#else
+        return false;
+#endif
+    }
+
+    // clipLocal_로 component 공간을 채운다. 편집 미리 보기가 옮긴 본을 더한다.
+    void FillAnimationPose(const SkinnedMeshShared& mesh, Span<Transform3f> component) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 목록이 없으면 만든다. 오류: 할당 실패.
+    Result<void> MakePreviewPose() noexcept;
+    // 목록이 바뀐 뒤 자세를 다시 계산한다.
+    void RefreshPreviewPose() noexcept;
+#endif
+
     // 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮은 local pose를 required의 평가 목록 칸에 쓴다.
     // component는 작업 버퍼로 쓴다. curves에는 컴포지션까지 합친 커브를 쓴다. usesBaseCurves가
     // 거짓이면 단일 클립의 커브는 넣지 않는다. 오류: 할당 실패. 그래도 pose는 정해져 있다
@@ -2124,6 +2180,10 @@ private:
     // EvaluateAnimationBones의 작업 버퍼다(처음 부를 때 만든다).
     ROCKS_NATIVE() UniquePtr<SkeletalMeshBoneQuery> boneQuery_;
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 미리 보기가 옮긴 본이다. 비면 다음 평가가 없앤다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshPreviewPose> previewPose_;
+#endif
     // morph override(UE transient MorphTargetCurves — 저장하지 않는다)다. 같은 순서의 이름·값이다.
     ROCKS_NATIVE() Array<Name> morphOverrideNames_;
     ROCKS_NATIVE() Array<float> morphOverrideValues_;

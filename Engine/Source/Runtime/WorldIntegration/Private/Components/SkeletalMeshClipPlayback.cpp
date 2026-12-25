@@ -4,6 +4,7 @@
 #include <AnimationRuntime/ClipPoseContext.h>
 #include <AnimationRuntime/Pose.h>
 #include <AnimationRuntime/RequiredBonesInput.h>
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Component.generated.h>
@@ -22,6 +23,7 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshPreviewPose.h"
 
 namespace rocks {
 
@@ -340,10 +342,16 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
     // 빠진 뼈에 남겨 다음 섞기의 입력이 되지 않게 — PhysicsModule 9.5절 PH9d2).
     RestoreAnimationPose();
 
+#if ROCKS_WITH_EDITOR_DATA
+    if (previewPose_ && previewPose_->offsets.IsEmpty()) {
+        previewPose_.Reset();
+    }
+#endif
+
     // 단일 클립의 binding이 없고(클립 로드 전·스켈레톤 불일치·가산) 컴포지션도 관성 블렌드도
-    // 없거나, forceRefPose면 참조 pose다.
+    // 없거나, forceRefPose면 참조 pose다. 편집 미리 보기가 옮긴 본은 참조 pose 위에도 더한다.
     const bool hasCompositions = animationCompositions_ && animationCompositions_->AffectsPose();
-    if (forceRefPose_ || (!hasClipBinding_ && !hasCompositions)) {
+    if (forceRefPose_ || (!hasClipBinding_ && !hasCompositions && !HasPreviewPose())) {
         clipCurves_.Clear();
         RestoreReferencePose();
         return;
@@ -396,12 +404,24 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
         clipCurves_.Clear();
     }
 
-    FillComponentSpace(mesh->bones, clipLocal_.View(), clipRequired_.Component(), component);
+    FillAnimationPose(*mesh, component);
     clipPoseApplied_ = true;
     clipLocalShown_ = true;
     // 새 애니메이션 pose라 섞기 결과는 없어졌다(PhysicsModule 9.5절 PH9d2).
     poseBlended_ = false;
     OnPoseWritten();
+}
+
+void SkeletalMeshComponent::FillAnimationPose(const SkinnedMeshShared& mesh,
+                                              Span<Transform3f> component) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (previewPose_) {
+        previewPose_->Fill(mesh.bones, clipRequired_.Component(), clipLocal_.View(), component);
+        return;
+    }
+#endif
+
+    FillComponentSpace(mesh.bones, clipLocal_.View(), clipRequired_.Component(), component);
 }
 
 Result<void> SkeletalMeshComponent::EvaluateLocalPose(const SkinnedMeshShared& mesh,

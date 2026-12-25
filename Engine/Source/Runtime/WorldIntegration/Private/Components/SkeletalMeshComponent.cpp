@@ -20,6 +20,7 @@
 #include "SkeletalMeshBoneQuery.h"
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSources.h"
+#include "SkeletalMeshPreviewPose.h"
 
 namespace rocks {
 
