@@ -1,4 +1,5 @@
 #include "../AiLog.h"
+#include "Debugger/BehaviorTreeStepWriter.h"
 
 #include <Ai/BehaviorTree/BehaviorTreeComponent.generated.h>
 #include <Ai/BehaviorTree/BehaviorTreeComponent.h>
@@ -106,6 +107,7 @@ void BehaviorTreeComponent::OnUnregister() noexcept {
     ReleaseDefaultTree();
     defaultTemplates_ = SharedPtr<const BehaviorTreeTemplateSet>();
     startWaitsForDefaultTree_ = false;
+    stepWriter_.Reset();
     if (IsSuspended(BtBranchAction::UninitializeComponent)) {
         QueueBranchAction(nullptr, BtNodeResult::Succeeded, BtBranchAction::UninitializeComponent);
         return;
@@ -172,6 +174,11 @@ Result<void> BehaviorTreeComponent::ProcessPendingInitialize() noexcept {
     templates_ = treeStartInfo_.templates;
     loopExecution_ = treeStartInfo_.mode == BtExecutionMode::Looped;
     isRunning_ = true;
+    ++stepRun_;
+    UpdateStepWriter();
+    if (stepWriter_) {
+        stepWriter_->StartRun();
+    }
 
     auto pushed = TryPushInstance(templates_, 0, nullptr);
     treeStartInfo_.pendingInitialize = false;
@@ -356,6 +363,11 @@ bool BehaviorTreeComponent::IsPaused() const noexcept {
 }
 
 void BehaviorTreeComponent::OnTreeFinished() noexcept {
+    BeginStep(false);
+    if (stepWriter_) {
+        stepWriter_->Publish(*this);
+    }
+
     activeInstanceIndex_ = 0;
 
     if (!loopExecution_ || instanceStack_.IsEmpty()) {
@@ -796,6 +808,10 @@ void BehaviorTreeComponent::OnTaskFinished(const BtRuntimeTask& task,
     }
 
     if (result != BtNodeResult::InProgress) {
+        if (stepWriter_) {
+            stepWriter_->AddResult(task, static_cast<usize>(taskInstance), result);
+        }
+
         UnregisterMessageObserversFrom(task);
         task.WrappedOnTaskFinished(
             *this, instanceStack_[static_cast<usize>(taskInstance)].NodeMemory(task), result);
@@ -861,7 +877,16 @@ void BehaviorTreeComponent::ExecuteTask(const BtRuntimeTask& task) noexcept {
     active.activeNode = &task;
     active.activeNodeType = BtActiveNode::ActiveTask;
 
+    const usize taskInstance = activeInstanceIndex_;
+    BeginStep(true);
     const BtNodeResult result = task.WrappedExecuteTask(*this, active.NodeMemory(task));
+    if (stepWriter_) {
+        if (ActiveNode() == &task) {
+            stepWriter_->UpdateValues(*this, task, taskInstance);
+        }
+
+        stepWriter_->Publish(*this);
+    }
 
     // FinishLatentTask가 아직 알리지 않았으면 알린다.
     if (ActiveNode() == &task) {
@@ -1060,6 +1085,7 @@ void BehaviorTreeComponent::OnTick(const TickContext& context) noexcept {
     accumulatedTickDeltaTime_ += deltaSeconds;
     deltaSeconds = accumulatedTickDeltaTime_;
     tickedOnce_ = true;
+    UpdateStepWriter();
 
     (void)ProcessMessages();
 

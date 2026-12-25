@@ -87,7 +87,7 @@ class HealthCategory final : public GameplayDebuggerCategory {
 | GD7 | 서버의 보고서를 클라이언트로 보내기, 대상의 권한 표시(3.5절) | 네트워킹 |
 | GD8 | 편집 화면에서 고른 Actor를 대상으로 보기 | Strata |
 
-GD3과 GD4는 AI 런타임의 AI9다. AI9에 남는 behavior tree 실행 기록은 StateTree의 기록([14장](../StateTree/14-DebuggerTrace.ko.md))과 같은 모양으로 따로 한다.
+GD3과 GD4는 AI 런타임의 AI9다. AI9의 behavior tree 실행 기록은 디버거와 따로다([AiRuntime 17장](../AiRuntime/17-BehaviorTreeSteps.ko.md)).
 
 ## 1.6 결정
 

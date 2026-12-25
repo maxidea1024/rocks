@@ -13,6 +13,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <GameplayTasks/GameplayTaskTypes.h>
@@ -36,6 +37,11 @@ class BtRuntimeDecorator;
 class BtRuntimeRunBehaviorDynamic;
 class BtRuntimeNode;
 class BtRuntimeTask;
+struct BehaviorTreeNodeValue;
+
+namespace detail {
+class BehaviorTreeStepWriter;
+} // namespace detail
 
 // behavior tree 실행기다(UE UBehaviorTreeComponent — Docs/Design/AiRuntime 4장). template 묶음
 // (BuildBehaviorTreeTemplates)의 0번 트리를 돌린다: 실행 요청을 모아 다음 Tick에 탐색하고(자식
@@ -460,6 +466,11 @@ public:
     // 쌓인 트리마다 뿌리에서 활성 노드까지, 그 뒤에 활성 decorator와 service를 한 줄씩 붙인다(UE
     // GetDebugInfoString — Docs/Design/AiRuntime 15.4절). 돌지 않으면 아무것도 붙이지 않는다.
     Result<void> DescribeLogic(String& out) const noexcept override;
+    // instanceIndex번 트리의 노드마다 지금 실행 값의 글을 실행 순번 순으로 out에 붙인다(UE
+    // StoreDebuggerRuntimeValues). 값이 없는 노드는 빼고, 범위 밖이면 아무것도 붙이지 않는다.
+    // BehaviorTreeNodeValue.h를 포함해서 쓴다. 오류: 할당 실패.
+    Result<void> DescribeNodeValues(usize instanceIndex,
+                                    Array<BehaviorTreeNodeValue>& out) const noexcept;
 
     // node memory 블록을 persistent 사본과 주고받는다(UE CopyInstanceMemoryToPersistent·
     // FromPersistent — 탐색 되돌림).
@@ -484,6 +495,11 @@ private:
                                        String& out) const noexcept;
     Result<void> DescribeNode(const BtInstance& instance, const BtRuntimeNode& node,
                               StringView indent, String& out) const noexcept;
+
+    // 듣는 쪽이 있으면 단계를 모으고 없으면 그만둔다(17.2절).
+    void UpdateStepWriter() noexcept;
+    // 지금 상태의 단계를 시작한다. 모으지 않으면 아무 일도 없다.
+    void BeginStep(bool hasActiveNodes) noexcept;
 
     // 기본 트리 로드(6.6절).
     static void OnDefaultTreeReady(const ComponentAssetReady& ready) noexcept;
@@ -721,6 +737,11 @@ private:
     ROCKS_NATIVE() BtNodeInstanceKey lastNodeInstanceKey_ = InvalidBtNodeInstanceKey;
     // InstanceTemplates의 범위 밖 결과다(빈 묶음 — 참조를 돌려주려고 둔다).
     ROCKS_NATIVE() SharedPtr<const BehaviorTreeTemplateSet> noTemplates_;
+    // 듣는 쪽이 있는 동안만 있다(17.2절).
+    ROCKS_NATIVE() UniquePtr<detail::BehaviorTreeStepWriter> stepWriter_;
+    // 낸 단계의 수와 트리를 시작한 횟수다.
+    ROCKS_NATIVE() uint64 stepNumber_ = 0;
+    ROCKS_NATIVE() uint64 stepRun_ = 0;
     ROCKS_NATIVE() RandomStream random_;
     ROCKS_NATIVE() ObjectHandle blackboard_;
     ROCKS_NATIVE() BtBranchAction suspendedBranchActions_ = BtBranchAction::None;

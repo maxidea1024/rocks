@@ -1,4 +1,5 @@
 #include "../AiLog.h"
+#include "Debugger/BehaviorTreeStepWriter.h"
 
 #include <Ai/BehaviorTree/BehaviorTreeComponent.h>
 #include <Ai/BehaviorTree/BehaviorTreeTemplate.h>
@@ -217,6 +218,13 @@ void BehaviorTreeComponent::PauseLogic(StringView reason) noexcept {
                                                    [](BlackboardComponent& blackboard) noexcept {
                                                        blackboard.PauseObserverNotifications();
                                                    });
+    }
+
+    // 지금 듣기 시작한 쪽도 멈춘 자리를 받는다.
+    UpdateStepWriter();
+    if (stepWriter_ && !instanceStack_.IsEmpty()) {
+        BeginStep(true);
+        stepWriter_->Publish(*this);
     }
 }
 

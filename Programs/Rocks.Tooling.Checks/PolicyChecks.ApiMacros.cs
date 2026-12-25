@@ -75,6 +75,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/Ai/Private/Debugger/AiDebuggerCategories.h",
         // 시험이 AI 모듈의 콘솔 영역과 CVar를 직접 등록한다(AiRuntime 15.10절).
         "Engine/Source/Runtime/Ai/Private/AiVariables.h",
+        // 시험이 할당 실패를 넣어 단계를 직접 만든다(AiRuntime 17.7절 — EngineModular 링크).
+        "Engine/Source/Runtime/Ai/Private/BehaviorTree/Debugger/BehaviorTreeStepWriter.h",
         // 시험이 접근성 발행의 차이와 글 단위 계산을 OS 없이 직접 부른다(UiToolkit 53.14.5·53.14.6절).
         "Engine/Source/Runtime/PlatformWindow/Private/Common/AccessibilityChanges.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/AccessibilityTextView.h",

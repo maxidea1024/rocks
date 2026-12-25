@@ -1,4 +1,5 @@
 #include "../AiLog.h"
+#include "Debugger/BehaviorTreeStepWriter.h"
 
 #include <Ai/BehaviorTree/BehaviorTreeComponent.h>
 #include <Ai/BehaviorTree/BehaviorTreeTemplate.h>
@@ -21,9 +22,34 @@ struct BtCompositeOperationFrame {
     bool forcedResult = false;
 };
 
+// 맨 바깥 연산에서 처음 거짓이 된 묶음을 찾는다(실행 기록용 — UE NodeDecoratorIdx·
+// FailedDecoratorIdx). 묶음은 그래프에서 decorator 노드 하나이고, 첫 decorator의 번호로 가리킨다.
+struct BtCompositeFailedGroup {
+    void OnTest(uint16 decorator) noexcept {
+        if (startsGroup) {
+            startsGroup = false;
+            group = decorator;
+        }
+    }
+
+    void OnGroupResult(bool passed) noexcept {
+        startsGroup = true;
+        if (!passed && !hasFailed) {
+            hasFailed = true;
+            failed = group;
+        }
+    }
+
+    uint16 group = 0;
+    // 거짓이 된 묶음이 없으면 첫 decorator다.
+    uint16 failed = 0;
+    bool startsGroup = true;
+    bool hasFailed = false;
+};
+
 // Test 결과를 stack에 올린다(UE UpdateOperationStack — 재귀 대신 반복).
 bool BtCompositeUpdateOperationStack(BtCompositeOperationFrame* stack, usize& depth,
-                                     bool testResult) noexcept {
+                                     bool testResult, BtCompositeFailedGroup& groups) noexcept {
     while (depth > 0) {
         BtCompositeOperationFrame& current = stack[depth - 1];
         --current.numLeft;
@@ -40,6 +66,10 @@ bool BtCompositeUpdateOperationStack(BtCompositeOperationFrame* stack, usize& de
             }
         } else if (current.operation == BtDecoratorLogicOp::Not) {
             testResult = !testResult;
+        }
+
+        if (depth == 1) {
+            groups.OnGroupResult(testResult);
         }
 
         if (current.hasForcedResult) {
@@ -348,6 +378,10 @@ bool BtRuntimeComposite::DoDecoratorsAllowExecution(BehaviorTreeComponent& owner
         for (BtExecutionIndex index : decorators) {
             const BtRuntimeDecorator& decorator = *BtCompositeDecoratorAt(tree, index);
             if (!decorator.WrappedCanExecute(owner, owner.NodeMemory(decorator, instanceIndex))) {
+                if (owner.stepWriter_) {
+                    owner.stepWriter_->AddForbidden(decorator, static_cast<usize>(instanceIndex));
+                }
+
                 return false;
             }
         }
@@ -358,6 +392,7 @@ bool BtRuntimeComposite::DoDecoratorsAllowExecution(BehaviorTreeComponent& owner
     // 연산 stack을 따른다(깊이는 가지 연산 수 이하 — 만들기가 MaxBtDecoratorOps로 막는다).
     BtCompositeOperationFrame stack[MaxBtDecoratorOps];
     usize depth = 0;
+    BtCompositeFailedGroup groups;
     bool result = true;
     for (const BtDecoratorLogic& operation : operations) {
         if (BtCompositeIsLogicOp(operation)) {
@@ -373,6 +408,7 @@ bool BtRuntimeComposite::DoDecoratorsAllowExecution(BehaviorTreeComponent& owner
             continue;
         }
 
+        groups.OnTest(operation.number);
         const bool hasOverride = depth != 0 && stack[depth - 1].hasForcedResult;
         bool allowed = false;
         if (hasOverride) {
@@ -384,8 +420,14 @@ bool BtRuntimeComposite::DoDecoratorsAllowExecution(BehaviorTreeComponent& owner
                 decorator.WrappedCanExecute(owner, owner.NodeMemory(decorator, instanceIndex));
         }
 
-        result = BtCompositeUpdateOperationStack(stack, depth, allowed);
+        result = BtCompositeUpdateOperationStack(stack, depth, allowed, groups);
         if (depth == 0) {
+            if (!result && owner.stepWriter_) {
+                owner.stepWriter_->AddForbidden(
+                    *BtCompositeDecoratorAt(tree, decorators[groups.failed]),
+                    static_cast<usize>(instanceIndex));
+            }
+
             break;
         }
     }
@@ -485,6 +527,12 @@ void BtRuntimeComposite::NotifyDecoratorsOnFailedActivation(BtSearchData& search
             search.AddUniqueUpdate(
                 BtCompositeAuxUpdate(decorator, activeInstance, BtNodeUpdateMode::Add));
         }
+    }
+
+    // 알림이 결과를 바꾼 뒤다.
+    const BtRuntimeNode* const child = ChildNode(childIndex);
+    if (search.Owner().stepWriter_ && child != nullptr) {
+        search.Owner().stepWriter_->AddResult(*child, activeInstance, result);
     }
 }
 

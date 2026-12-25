@@ -1,4 +1,5 @@
 #include "../AiLog.h"
+#include "Debugger/BehaviorTreeStepWriter.h"
 
 #include <Ai/BehaviorTree/BehaviorTreeComponent.h>
 #include <Ai/BehaviorTree/BehaviorTreeTemplate.h>
@@ -365,6 +366,11 @@ void BehaviorTreeComponent::RequestExecution(const BtRuntimeComposite& requested
     }
 
     const BtNodeIndex searchEnd{instance, lastExecutionIndex};
+    const auto addRequestStep = [&](bool isAccepted) noexcept {
+        if (stepWriter_) {
+            stepWriter_->AddRequest(requestedBy, instance, isAccepted);
+        }
+    };
 
     // 이미 더 앞선 요청이 있으면 끝 범위만 고친다.
     if (alreadyHasRequest && executionRequest_.searchStart.TakesPriorityOver(executionIndex)) {
@@ -377,6 +383,7 @@ void BehaviorTreeComponent::RequestExecution(const BtRuntimeComposite& requested
             executionRequest_.searchEnd = BtNodeIndex();
         }
 
+        addRequestStep(true);
         return;
     }
 
@@ -386,6 +393,7 @@ void BehaviorTreeComponent::RequestExecution(const BtRuntimeComposite& requested
             searchState_.searchRootNode.TakesPriorityOver(executionIndex) &&
             searchState_.deactivatedBranchStart.IsSet()) {
             if (executionIndex.instanceIndex > searchState_.deactivatedBranchStart.instanceIndex) {
+                addRequestStep(false);
                 return;
             }
 
@@ -393,6 +401,7 @@ void BehaviorTreeComponent::RequestExecution(const BtRuntimeComposite& requested
                 executionIndex.executionIndex >=
                     searchState_.deactivatedBranchStart.executionIndex &&
                 executionIndex.executionIndex < searchState_.deactivatedBranchEnd.executionIndex) {
+                addRequestStep(false);
                 return;
             }
         }
@@ -404,6 +413,7 @@ void BehaviorTreeComponent::RequestExecution(const BtRuntimeComposite& requested
             requestedByChildIndex >= 0 && !IsExecutingBranch(requestedBy, requestedByChildIndex);
         if (checkDecorators &&
             !requestedOn.DoDecoratorsAllowExecution(*this, instanceIndex, requestedByChildIndex)) {
+            addRequestStep(false);
             return;
         }
 
@@ -443,6 +453,7 @@ void BehaviorTreeComponent::RequestExecution(const BtRuntimeComposite& requested
                 }
 
                 if (!parent->DoDecoratorsAllowExecution(*this, iteratorInstance, childIndex)) {
+                    addRequestStep(false);
                     return;
                 }
 
@@ -461,12 +472,15 @@ void BehaviorTreeComponent::RequestExecution(const BtRuntimeComposite& requested
             requestedBy.Kind() == BtRuntimeNodeKind::Decorator;
         if (checkDecorators &&
             requestedOn.DoDecoratorsAllowExecution(*this, instanceIndex, requestedByChildIndex)) {
+            addRequestStep(false);
             return;
         }
 
         executionRequest_.executeNode = &requestedOn;
         executionRequest_.executeInstanceIndex = instance;
     }
+
+    addRequestStep(true);
 
     // 끝 범위는 높은 우선순위로 바꿀 때나 앞 범위가 더 좁을 때만 둔다.
     if ((!alreadyHasRequest && switchToHigherPriority) ||
@@ -594,9 +608,15 @@ void BehaviorTreeComponent::ProcessExecutionRequest() noexcept {
         searchState_.searchEnd = BtNodeIndex();
     }
 
+    if (stepWriter_) {
+        stepWriter_->ReadBlackboard(*this);
+    }
+
     // 다음 task를 찾는다.
     while (testNode != nullptr && nextTask == nullptr) {
         const int32 childBranch = testNode->FindChildToExecute(search, nodeResult);
+        const BtRuntimeNode& tested = *testNode;
+        const uint16 testedInstance = activeInstanceIndex_;
         if (searchState_.postponeSearch) {
             testNode = nullptr;
             searchValid = false;
@@ -611,6 +631,13 @@ void BehaviorTreeComponent::ProcessExecutionRequest() noexcept {
 
                 // 맨 위 instance는 반복할 수 있게 stack에 남긴다.
                 if (activeInstanceIndex_ > 0) {
+                    if (stepWriter_) {
+                        const BtInstance& left = instanceStack_[activeInstanceIndex_];
+                        stepWriter_->AddResult(*left.activeNode, activeInstanceIndex_, nodeResult);
+                        stepWriter_->AddResult(tested, activeInstanceIndex_, nodeResult);
+                        stepWriter_->LeaveTree(*this, activeInstanceIndex_);
+                    }
+
                     instanceStack_[activeInstanceIndex_].DeactivateNodes(search,
                                                                          activeInstanceIndex_);
                     (void)searchState_.pendingNotifies.TryPushBack(
@@ -619,6 +646,9 @@ void BehaviorTreeComponent::ProcessExecutionRequest() noexcept {
 
                     childNode = instanceStack_[activeInstanceIndex_].activeNode;
                     testNode = childNode->ParentNode();
+                    if (stepWriter_) {
+                        stepWriter_->AddResult(*childNode, activeInstanceIndex_, nodeResult);
+                    }
                 }
             }
 
@@ -636,6 +666,11 @@ void BehaviorTreeComponent::ProcessExecutionRequest() noexcept {
             } else {
                 testNode = static_cast<const BtRuntimeComposite*>(child);
             }
+        }
+
+        // 비활성 알림이 결과를 바꾼 뒤다. 떠난 트리의 뿌리는 위에서 적었다.
+        if (stepWriter_ && testedInstance == activeInstanceIndex_) {
+            stepWriter_->AddResult(tested, activeInstanceIndex_, nodeResult);
         }
     }
 
@@ -750,6 +785,9 @@ void BehaviorTreeComponent::RollbackSearchChanges() noexcept {
     searchState_.rollbackInstanceIndex = -1;
     searchState_.rollbackDeactivatedBranchStart = BtNodeIndex();
     searchState_.rollbackDeactivatedBranchEnd = BtNodeIndex();
+    if (stepWriter_) {
+        stepWriter_->ForgetLeftTrees();
+    }
 
     if (searchState_.preserveActiveNodeMemoryOnRollback) {
         for (BtInstance& instance : instanceStack_) {
@@ -792,6 +830,10 @@ bool BehaviorTreeComponent::DeactivateUpTo(const BtRuntimeComposite& node, uint1
             const bool requestedFromValidInstance = activeInstanceIndex_ <= nodeInstanceIndex;
             notifyParent->OnChildDeactivation(search, lastDeactivatedChildIndex, nodeResult,
                                               requestedFromValidInstance);
+            if (stepWriter_) {
+                stepWriter_->AddResult(*deactivatedChild, activeInstanceIndex_, nodeResult);
+            }
+
             deactivatedChild = notifyParent;
         } else {
             // instance를 떠난다: 뿌리를 직접 비활성한다.
