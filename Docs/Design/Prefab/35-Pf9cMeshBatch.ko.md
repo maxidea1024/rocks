@@ -45,7 +45,7 @@ PF9c는 레벨 하나에 놓인 정적 메시들을 모아, 같은 메시끼리 
 
 1. 컴포넌트마다 `EncodeObjectRecord`로 전체 값 record를 만든다. 제외 필드(`skipFields`)는 다음과 같다.
    - 자리: `relativeTransform`, `attachParent`, `attachSocket`, `absoluteLocation`·`absoluteRotation`·`absoluteScale`.
-   - 표시 이름: `label`(편집기에만 있다).
+   - 표시 이름: `componentLabel`(편집기에만 있다).
    - 인스턴스 값: `perInstanceSmData`, `numCustomDataFloats`, `perInstanceSmCustomData`.
    - 이벤트 바인딩은 담지 않는다. 바인딩이 있는 컴포넌트는 MB10의 "다른 객체를 가리키는 참조"로 본다.
 2. `StaticMeshComponent`에는 인스턴스 전용 필드가 없다. 그 자리는 `InstancedStaticMeshComponent` 클래스 기본값으로 채운다. 그래서 두 형이 같은 값이면 한 묶음이 된다. `instancingRandomSeed`도 기준에 든다. seed가 다른 컴포넌트를 합치면 한쪽의 무작위 값이 바뀌기 때문이다.
