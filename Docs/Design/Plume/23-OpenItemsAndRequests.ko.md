@@ -62,6 +62,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO22 | 겹침 실행(UE `Overlapping` pass — `requireCurrentFrameData = false` 시스템이 프레임 끝까지 다른 일과 겹침) | 비동기 묶음 실행 설계 때 | 그 전엔 phase 항목 안에서 끝남, 실효 phase 규칙(`ForceFirst`)만 UE와 같음(8.22.6절) |
 | PUO23 | 컴포넌트 풀(UE `UNiagaraComponentPool`·`ENCPoolMethod`) | PU12 규모 | 그 전엔 `AutoRelease`는 경고 한 번 뒤 None, `ManualRelease`는 `Unsupported`(8.22.8절 PUD165) |
 | PUO24 | 마지막 phase 뒤(PreRender·완료 알림) 활성한 인스턴스의 같은 프레임 생성(UE `PostActorTick` `Spawn_GameThread`, WM 1455–1463) — 묶음 안 새 인스턴스만 도는 spawn pass 필요 | PUO22와 함께 | 그 전엔 다음 프레임 `PrePhysics`에 처음 돈다(한 프레임 늦음, 8.22.3절) |
+| PUO25 | 컴파일러 static 쓰기 정리: UE는 static 변수를 데이터셋 속성(`AttributesWritten`)에 넣지 않고 시스템 단위로 스크립트 사이에 전파한다. Plume은 static 쓰기가 데이터셋 이름이면 속성으로도 커밋하고 전파는 한 사슬 안뿐이다 | PU16 기본 콘텐츠 확인 전 컴파일러 세부 | 그 전엔 지금 규칙(입자 갱신이 읽는 static 속성 값이 바뀌는 의미 변경이라 PU7d1에서 바꾸지 않음 — 10.17.2절) |
 
 ## 23.3 미확인 목록
 

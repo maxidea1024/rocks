@@ -212,3 +212,10 @@
 | PUD231 | 렌더러 매개변수 값은 이름마다 근원(인스턴스 속성·User·엔진 값·없음)을 정하는 리더로 읽는다 | 구조 | 10.16.2절 — `PlumeScriptInputSources`가 세 근원을 이미 묶음 | 이미터마다 저장소 사본 |
 | PUD232 | 속성 binding은 근원(인스턴스 속성·노출 User)에 이름·binding 타입이 같을 때만 값(아니면 기본값, 경고 없음), 렌더러 enabled binding은 검사 없이 근원이 없으면 0 | UE 같음 | 10.16.2절 — UE `CanBindToHostParameterMap`·`PopulateRequiredBindings`·`AddZeroed` | 둘 다 기본값 |
 | PUD233 | 광원 기록 위치는 sim → world를 마친 월드 위치(double) | UE 같음 | 10.16.4절 | sim 위치와 변환 따로 |
+| PUD234 | Mesh LOD binding이 static int 기록을 찾지 못하면 기본값, 지금 `lodMode`가 쓰는 binding이면 미해결 목록으로 쿠킹 진단·편집기 메시지(`compiled` 없는 이미터 쿠킹은 알리지 않음) | 차이 | 10.17.2절 | UE처럼 조용히 |
+| PUD235 | flipbook 첫 번호는 접미 꼴 조각·숫자 열 비교(모든 토큰 같은 값, int32 넘으면 불일치), 마지막 번호가 int32를 넘으면 `InvalidArgument` | 차이(UE 결함) | 10.17.3절 | UE 정규식 |
+| PUD236 | 메시 없는 Mesh 렌더러, 노출되지 않았거나 타입이 다른 User 객체 binding, 머티리얼이 아닌 User 덮어쓰기 객체는 Warning 한 번 | 차이 | 10.17.5·10.17.6절 | 조용히 |
+| PUD237 | PerParticle `useLodRange`의 끝은 `min(y, lodCount)` | 차이(UE 결함) | 10.17.6절 | UE `max` |
+| PUD238 | Emitter 메시 번호는 원소 번호(`sourceIndex`)와 비교 | 차이(UE 결함) | 10.17.6절 | UE 풀린 목록 번호 |
+| PUD239 | 시스템 생성·갱신의 static 값이 다르면 갱신 값과 Warning `StaticVariableScriptsDiffer`, `Particles.` 기록은 시스템 구역에 합치지 않음 | 차이 | 10.17.2절 | 스크립트 사이 Error |
+| PUD240 | 길이 0인 Mesh 고정 축은 `(0, 0, 1)`과 Warning 한 번 | 차이 | 10.17.5절 | 조용히 / 그리지 않음 |

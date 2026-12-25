@@ -222,3 +222,4 @@
 - [24.110 PU7b Ribbon CPU 정점 자료 구현 리뷰](24-Revisions/24.110-Pu7bImplementationReview.ko.md)
 - [24.111 PU7c Light 모으기 설계 리뷰](24-Revisions/24.111-Pu7cDesignReview.ko.md)
 - [24.112 PU7c Light 모으기 구현 리뷰](24-Revisions/24.112-Pu7cImplementationReview.ko.md)
+- [24.113 PU7d Mesh 준비 설계 리뷰](24-Revisions/24.113-Pu7dDesignReview.ko.md)
