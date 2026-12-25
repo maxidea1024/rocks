@@ -5,6 +5,7 @@
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationComposition.h>
+#include <Animation/Composition/CompositionBlendMode.h>
 #include <AnimationRuntime/AdditiveEvaluation.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
@@ -294,12 +295,22 @@ SkeletalMeshAnimationCompositions::PutEntry(SkeletalMeshComponent& owner, const 
     entry.kind = kind;
     entry.lastUse = ++useCounter_;
     entry.loaded = Move(loaded);
-    PrepareInertializer(entry.loaded);
+    PrepareInertialPose(owner, entry.loaded);
     if (place.evicted) {
         ReleaseEntry(owner, entries_[*place.evicted]);
     }
 
     return entry;
+}
+
+void SkeletalMeshAnimationCompositions::PrepareInertialPose(SkeletalMeshComponent& owner,
+                                                            const LoadedAsset& loaded) noexcept {
+    const AnimationCompositionShared* data = loaded.composition.Get();
+    if (data != nullptr && (data->blendIn.mode == CompositionBlendMode::Inertial ||
+                            data->blendOut.mode == CompositionBlendMode::Inertial)) {
+        // 실패해도 재생할 때 다시 만든다. 처음 관성 블렌드가 속도 없이 시작할 뿐이다.
+        (void)owner.EnsureInertialPose();
+    }
 }
 
 void SkeletalMeshAnimationCompositions::ReleaseEntry(SkeletalMeshComponent& owner,
@@ -472,7 +483,7 @@ Result<void> SkeletalMeshAnimationCompositions::Apply(SkeletalMeshComponent& own
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     } else {
         entry->loaded = Move(loaded);
-        PrepareInertializer(entry->loaded);
+        PrepareInertialPose(owner, entry->loaded);
         entry->binding.Reset();
         ForgetMissingLayers(asset);
     }
@@ -1135,7 +1146,7 @@ void SkeletalMeshAnimationCompositions::OnMeshChanged() noexcept {
     }
 
     player_.EndAll();
-    ForgetPose();
+    player_.ClearInertialRequests();
 }
 
 void SkeletalMeshAnimationCompositions::OnMeshSettled(SkeletalMeshComponent& owner) noexcept {
@@ -1156,7 +1167,7 @@ void SkeletalMeshAnimationCompositions::Reset(SkeletalMeshComponent& owner, bool
     }
 
     player_.EndAll();
-    ForgetPose();
+    player_.ClearInertialRequests();
     DrainNow(owner);
     FlushCancelled(owner);
     silent_ = wasSilent;

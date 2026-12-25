@@ -337,8 +337,7 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
 
     // 단일 클립의 binding이 없고(클립 로드 전·스켈레톤 불일치·가산) 컴포지션도 관성 블렌드도
     // 없거나, forceRefPose면 참조 pose다.
-    const bool hasCompositions = animationCompositions_ && animationCompositions_->AffectsPose();
-    if (forceRefPose_ || (!hasClipBinding_ && !hasCompositions)) {
+    if (forceRefPose_ || !NeedsPoseEvaluation()) {
         clipCurves_.Clear();
         RestoreReferencePose();
         return;
@@ -346,10 +345,10 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
 
     // 관성 블렌드를 시작하면 지금 보이는 pose에서 잇는다. 필요 본이 바뀌면 clipLocal_이 기준 pose로
     // 바뀌므로 그 전에 넣는다.
+    TakeCompositionInertialRequests();
     const bool hasLocalPose = clipLocalShown_;
-    if (animationCompositions_ && hasLocalPose) {
-        animationCompositions_->SeedInertialBlend(*this, *mesh, clipRequired_, clipLocal_.View(),
-                                                  clipCurves_);
+    if (hasLocalPose) {
+        SeedInertialPose(*mesh, clipLocal_.View());
     }
 
     if (auto ensured = EnsureClipRequiredBones(); !ensured) {
@@ -360,10 +359,9 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
         return;
     }
 
-    if (animationCompositions_ && !hasLocalPose) {
+    if (!hasLocalPose) {
         clipCurves_.Clear();
-        animationCompositions_->SeedInertialBlend(*this, *mesh, clipRequired_,
-                                                  mesh->bones.ReferenceLocal(), clipCurves_);
+        SeedInertialPose(*mesh, mesh->bones.ReferenceLocal());
     }
 
     constexpr bool UsesBaseCurves = true;
@@ -376,15 +374,7 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
                      GetSkinnedAsset().asset, ErrorCodeName(evaluated.Error()));
     }
 
-    if (animationCompositions_) {
-        if (auto blended = animationCompositions_->ApplyInertialBlend(
-                *this, *mesh, clipRequired_, clipLocal_.View(), clipCurves_);
-            !blended) {
-            Log::Warning(LogSkeletalMeshClipPlayback,
-                         "Skinned mesh {Mesh} ended its inertial blend early: {Error}",
-                         GetSkinnedAsset().asset, ErrorCodeName(blended.Error()));
-        }
-    }
+    ApplyInertialPose(*mesh);
 
     // 커브(UE allowAnimCurveEvaluation)는 morph 갈래가 읽는다.
     if (!allowAnimCurveEvaluation_) {
@@ -508,9 +498,7 @@ void SkeletalMeshComponent::EvaluateBaseCurves(CurveSet& curves) noexcept {
 
 void SkeletalMeshComponent::RestoreReferencePose() noexcept {
     clipLocalShown_ = false;
-    if (animationCompositions_) {
-        animationCompositions_->ForgetPose();
-    }
+    ForgetInertialPose();
 
     if (!clipPoseApplied_) {
         return;

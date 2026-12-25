@@ -169,17 +169,13 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
 
 void SkeletalMeshComponent::OnLeaderPoseChanged() noexcept {
     clipLocalShown_ = false;
-    if (animationCompositions_) {
-        animationCompositions_->ForgetPoseHistory();
-    }
+    ForgetInertialPoseHistory();
 }
 
 void SkeletalMeshComponent::OnFollowerTick() noexcept {
     // leader의 pose를 쓰는 동안에는 앞서 기억한 pose를 관성 블렌드에 쓸 수 없다. 재생의 시간이
     // 흐르지 않으므로 기다리던 요청은 남긴다.
-    if (animationCompositions_) {
-        animationCompositions_->ForgetPoseHistory();
-    }
+    ForgetInertialPoseHistory();
 
     // leader를 따르기 전에 진행한 시간의 이벤트와 통지다. pose와 움직임은 쓰지 않는다.
     animationAdvance_.isAhead = false;
@@ -201,8 +197,7 @@ void SkeletalMeshComponent::AdvanceAnimation(double deltaSeconds) noexcept {
     // 재생 중이므로 보이지 않을 때 시간을 진행할 이유로 삼지 않는다(UE
     // IsPlayingNetworkedRootMotion).
     const bool isPlaying = animationCompositions_ && !animationCompositions_->IsIdle();
-    const bool isBlending =
-        animationCompositions_ && !isPlaying && animationCompositions_->AffectsPose();
+    const bool isBlending = !isPlaying && HasCompositionInertia();
     const bool hasRootMotion =
         rootMotionMode_ == rocks::RootMotionMode::AnimationCompositionsOnly &&
         animationCompositions_ && animationCompositions_->HasRootMotion();
@@ -232,8 +227,10 @@ void SkeletalMeshComponent::AdvanceAnimation(double deltaSeconds) noexcept {
             if (AnimationLength()) {
                 advance.movesClip = true;
                 advance.clipSerial = clipChangeSerial_;
-                advance.clipTravel =
-                    AdvanceSingleNode(deltaSeconds * static_cast<double>(globalAnimRateScale_));
+                const double seconds = deltaSeconds * static_cast<double>(globalAnimRateScale_);
+                advance.clipTravel = AdvanceSingleNode(seconds);
+                // 컴포지션을 진행했으면 그때 이미 셌다.
+                secondsSincePose_ += compositionsAdvanced ? 0.0 : seconds;
             }
         } else {
             advance.endsClipEvents = plan.endsClipEvents;

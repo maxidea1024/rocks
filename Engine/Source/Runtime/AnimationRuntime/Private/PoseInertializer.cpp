@@ -172,8 +172,12 @@ Result<void> PoseInertializer::Apply(const PoseInertializerFrame& frame, Span<Tr
 }
 
 void PoseInertializer::Reset() noexcept {
-    Deactivate();
+    ForgetHistory();
     requests_.Clear();
+}
+
+void PoseInertializer::ForgetHistory() noexcept {
+    Deactivate();
     newest_.isFilled = false;
     older_.isFilled = false;
     deltaSeconds_ = 0.0f;

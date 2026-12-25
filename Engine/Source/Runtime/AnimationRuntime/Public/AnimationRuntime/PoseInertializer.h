@@ -73,6 +73,10 @@ public:
     // 요청, 진행 중인 블렌드, 기억한 pose를 모두 지운다(메시가 바뀔 때 등). 버퍼는 남긴다.
     void Reset() noexcept;
 
+    // 진행 중인 블렌드와 기억한 pose만 지운다. 요청은 남아서, 다음 Apply 전에 Seed로 넣은 pose에서
+    // 시작한다.
+    void ForgetHistory() noexcept;
+
 private:
     struct PendingRequest {
         float duration = 0.0f;

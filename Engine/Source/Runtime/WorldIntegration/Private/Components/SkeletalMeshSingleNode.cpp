@@ -80,6 +80,7 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
         StopSingleNode(!tearingDown, false);
     }
 
+    ForgetInertialPose();
     if (animationCompositions_) {
         animationCompositions_->Reset(*this, tearingDown);
         animationCompositions_->ReleaseEntries(*this);
@@ -103,6 +104,7 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
     }
 
     // 앞 메시의 pose와 커브는 새 메시에 맞지 않는다.
+    ForgetInertialPose();
     clipLocalShown_ = false;
     clipCurves_.Clear();
     RebuildClipBinding();
@@ -157,6 +159,7 @@ void SkeletalMeshComponent::OnSkinnedAssetReferenceChanged() noexcept {
         StartSingleNode();
     }
 
+    ForgetInertialPose();
     // UE는 메시를 바꾸면 애니메이션 인스턴스를 새로 만들며 AnimMontage를 끝낸다.
     if (animationCompositions_) {
         animationCompositions_->Reset(*this, false);
@@ -206,8 +209,8 @@ void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded, bool keepsCompos
     (void)currentClip_.TryAssign(AssetId{}, StringView{});
     // 그래프 모드(뒤 단계)는 참조 pose다(38.10절). 진행 중인 컴포지션과 관성 블렌드는 참조 pose
     // 위에 이어진다.
-    if (keepsCompositions && animationCompositions_ && animationCompositions_->AffectsPose() &&
-        enableAnimation_ && !noSkeletonUpdate_ && LeaderPoseComponent().IsNull()) {
+    if (keepsCompositions && NeedsPoseEvaluation() && enableAnimation_ && !noSkeletonUpdate_ &&
+        LeaderPoseComponent().IsNull()) {
         EvaluateAnimationPose();
     } else {
         clipCurves_.Clear();

@@ -168,12 +168,13 @@ root motion과 이벤트의 가중에는 프로필을 적용하지 않는다. UE
 - `easing`과 `customCurve`는 쓰지 않는다. UE의 노드도 읽지 않는다.
 - 프로필이 있으면 본마다 시간이 다르다. `TimeFactor`는 시간에 `scale`을 곱하고 `WeightFactor`는 나눈다(0은 건너뛴다).
 
-**계산.** `AnimationRuntime`의 `PoseInertializer`가 한다. 그래프의 노드도 같은 타입을 쓴다.
+**계산.** `AnimationRuntime`의 `PoseInertializer`가 한다. 그래프의 노드도 같은 타입을 쓴다. 컴포넌트의 것은 비공개 클래스 `SkeletalMeshInertialPose`에 있고, 컴포지션과 그래프가 함께 쓴다(AnimationGraph 15.8절).
 
 ```cpp
 class PoseInertializer {
 public:
-    // 다음 Apply에서 시작할 요청이다. 한 프레임에 여럿이면 본마다 가장 짧은 시간을 쓴다.
+    // 다음 Apply에서 시작할 요청이다. 한 프레임에 여럿이면 본마다 가장 짧은 시간을 쓴다. 프로필마다
+    // 가장 짧은 요청 하나만 남긴다.
     Result<void> Request(float duration, Name boneProfile) noexcept;
     void AddTime(float seconds) noexcept;
     // 기록이 없을 때 지금 보이는 pose를 첫 기록으로 넣는다.
@@ -184,6 +185,7 @@ public:
     bool IsActive() const noexcept;      // 진행 중이거나 요청이 있으면 참
     bool HasHistory() const noexcept;
     void Reset() noexcept;
+    void ForgetHistory() noexcept;       // 진행 중인 것과 기록만 지우고 요청은 남긴다
 };
 ```
 

@@ -61,8 +61,10 @@ class ClothSimulationInteractor;
 class SkeletalMeshAnimationCompositions;
 class SkeletalMeshBlendPlayback;
 class SkeletalMeshClothInstance;
+class SkeletalMeshInertialPose;
 struct AnimationBlendSamplePlayback;
 struct AnimationBlendShared;
+struct AnimationInertialRequest;
 struct ClothEnvironmentBody;
 struct SkeletalMeshAnimationSource;
 struct SkeletalMeshBoneQuery;
@@ -1900,6 +1902,26 @@ private:
     Result<void> EnsureClipRequiredBones() noexcept;
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
     void RestoreReferencePose() noexcept;
+    // 참조 pose가 아닌 pose를 계산할 까닭이 있는지다: 단일 클립, 컴포지션, 남은 관성 블렌드.
+    bool NeedsPoseEvaluation() const noexcept;
+
+    // 컴포넌트의 관성 블렌드다(SkeletalMeshInertialPose.cpp — AnimationGraph 15.8절). 처음 쓸 때
+    // 만들고, 만든 뒤로는 평가할 때마다 pose를 기억한다. 오류: 할당 실패.
+    Result<void> EnsureInertialPose() noexcept;
+    // 다음 평가에서 시작할 관성 블렌드를 넣는다. 실패는 Warning이고 섞지 않고 바뀐다.
+    void RequestInertialBlend(const AnimationInertialRequest& request) noexcept;
+    // 컴포지션이 부탁한 것을 넣고 비운다.
+    void TakeCompositionInertialRequests() noexcept;
+    // pose를 새로 계산하기 전에, 기억한 것이 없으면 지금 보이는 pose를 넣는다.
+    void SeedInertialPose(const SkinnedMeshShared& mesh, Span<const Transform3f> local) noexcept;
+    // 새로 계산한 clipLocal_과 clipCurves_에 적용한다.
+    void ApplyInertialPose(const SkinnedMeshShared& mesh) noexcept;
+    // 보이던 pose가 애니메이션의 것이 아니게 됐을 때 모두 버린다(메시 교체, 참조 pose).
+    void ForgetInertialPose() noexcept;
+    // 기억한 pose와 진행 중인 것만 버린다(leader pose). 기다리던 요청은 다음 평가에서 시작한다.
+    void ForgetInertialPoseHistory() noexcept;
+    // 컴포지션이 부탁한 관성 블렌드가 남아 있는지다.
+    bool HasCompositionInertia() const noexcept;
 
     // names·values override를 weights(targets 순)에 쓴다. maxWeight는 처음 쓸 때 읽는다.
     static void ApplyMorphOverrides(Span<const Name> names, Span<const float> values,
@@ -2087,6 +2109,9 @@ private:
 
     // 컴포지션 재생 상태다(처음 재생할 때 만든다 — Docs/Design/AnimationComposition 6.9절).
     ROCKS_NATIVE() UniquePtr<SkeletalMeshAnimationCompositions> animationCompositions_;
+    // 관성 블렌드를 처음 쓸 때 만든다. 마지막으로 pose를 평가한 뒤 흐른 시간(초)은 그 전에도 센다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshInertialPose> inertialPose_;
+    ROCKS_NATIVE() double secondsSincePose_ = 0.0;
     // 마지막 시간 진행의 결과와, 스스로 진행한 Tick의 움직임이다. 뒤의 것은 다음
     // AdvanceRootMotion이 가져가거나 다음에 스스로 진행할 때 버린다.
     ROCKS_NATIVE() SkeletalMeshAnimationAdvance animationAdvance_;
