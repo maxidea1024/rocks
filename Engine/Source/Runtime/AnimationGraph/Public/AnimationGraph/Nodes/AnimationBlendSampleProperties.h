@@ -1,6 +1,9 @@
 #pragma once
 
+#include <AnimationGraph/AnimationSyncMethod.h>
+#include <AnimationGraph/AnimationSyncRole.h>
 #include <Base/Guid.h>
+#include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 
 namespace rocks {
@@ -16,6 +19,12 @@ struct AnimationBlendSampleProperties {
     ROCKS_PROPERTY(Edit, Category = "Sample") bool loop = true;
     ROCKS_PROPERTY(Edit, Category = "Sample", DisplayName = "Advance To Position")
     bool advance = false;
+    // 동기 그룹이다(18.2절). 표본은 이끄는 역할만 받는다.
+    ROCKS_PROPERTY(Edit, Category = "Sync")
+    AnimationSyncMethod syncMethod = AnimationSyncMethod::None;
+    // syncMethod가 Group일 때의 그룹이다.
+    ROCKS_PROPERTY(Edit, Category = "Sync") Name syncGroup;
+    ROCKS_PROPERTY(Edit, Category = "Sync") AnimationSyncRole syncRole = AnimationSyncRole::CanLead;
 };
 
 } // namespace rocks

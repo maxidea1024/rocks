@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationGraph/AnimationSyncSettings.h>
 #include <Base/Types.h>
 
 namespace rocks {
@@ -15,6 +16,8 @@ struct AnimationClipSampleStep {
     // 참이면 지난 시간에서 이 시간까지 지나간 것으로 본다. 그 사이의 이벤트와 root motion이 나온다.
     // 처음이거나 다시 살아난 갱신에서는 지나간 것이 없다.
     bool advance = false;
+    // 동기 그룹이다. 표본은 이끄는 역할만 받고, 다른 역할은 CanLead로 본다.
+    AnimationSyncSettings sync;
 };
 
 } // namespace rocks

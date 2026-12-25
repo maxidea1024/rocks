@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationGraph/AnimationPoseSync.h>
 #include <Core/Optional.h>
 
 namespace rocks {
@@ -12,6 +13,8 @@ struct AnimationPoseUpdate {
     bool inactive = false;
     // 거짓이면 시간만 진행하고 pose를 만들지 않는다. evaluate에서 이 입력을 읽지 못한다.
     bool evaluate = true;
+    // 아래의 재생이 쓸 동기 그룹이다. 비우면 이 노드가 받은 것을 그대로 넘긴다.
+    Optional<AnimationPoseSync> sync;
 };
 
 } // namespace rocks

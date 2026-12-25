@@ -45,6 +45,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationBlendNodeProperties::startAtOwnPosition",
+      "id": "f8443240921c41079c4d3f1dd8ebb8b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendNodeProperties::syncGroup",
+      "id": "4008e7be8a37468d9df28ad7f94b7bab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendNodeProperties::syncMethod",
+      "id": "9233c6085c4c400d9b87223a28b38fca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendNodeProperties::syncRole",
+      "id": "ceb0ccd1f7ce420f99be2f22716a3ad4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationBlendSampleProperties::advance",
       "id": "c4139fb5c3fb4397b1148376a6d22aa2",
       "aliases": [],
@@ -61,6 +89,27 @@
       "kind": "field",
       "name": "rocks::AnimationBlendSampleProperties::loop",
       "id": "65805aedb16849138dcf45829d008a08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendSampleProperties::syncGroup",
+      "id": "7bf84b7700c74ff5ab713041b66feef8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendSampleProperties::syncMethod",
+      "id": "984539c08d30425e9a4bc7ce9e2cb7f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendSampleProperties::syncRole",
+      "id": "7b8d65668e524046baf8a9822b9179fc",
       "aliases": [],
       "retired": false
     },
@@ -94,6 +143,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationClipNodeProperties::startAtOwnPosition",
+      "id": "505e827b84b940d79df400f972846a0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationClipNodeProperties::syncGroup",
+      "id": "67a8ef9801914a6c8746f475046ec006",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationClipNodeProperties::syncMethod",
+      "id": "febeeeb65e7c403099244963f08856b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationClipNodeProperties::syncRole",
+      "id": "a0576f761ac345b4ab17cfbabe2418af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationClipSampleProperties::advance",
       "id": "f011443cd92a4aadae0f54a5670fb6a1",
       "aliases": [],
@@ -110,6 +187,27 @@
       "kind": "field",
       "name": "rocks::AnimationClipSampleProperties::loop",
       "id": "80774c14cdfa43d6af0bcb3cdea6d112",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationClipSampleProperties::syncGroup",
+      "id": "946be8e776144cf08c5bd2ff8803e55b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationClipSampleProperties::syncMethod",
+      "id": "245e562fece1487bb727ac93bb0e7457",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationClipSampleProperties::syncRole",
+      "id": "a835317d0ab94ba78e03646da7c91d2b",
       "aliases": [],
       "retired": false
     },
@@ -843,6 +941,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationSyncNodeProperties::syncGroup",
+      "id": "ce0ea65a568d4acbaf04d523a0b7f2c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationSyncNodeProperties::syncRole",
+      "id": "7cd40cf20a2b43008552c7b1dd07a2de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationTransitionRequestOptions::lifetime",
       "id": "7c2c4e8be58649f08979878158bb797e",
       "aliases": [],
@@ -1300,6 +1412,27 @@
       "kind": "type",
       "name": "rocks::AnimationStateValueProperties",
       "id": "779003e812d546a088b124c212e29bf3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationSyncMethod",
+      "id": "01a6ca4e5f23469ea43b5ccc885d5b17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationSyncNodeProperties",
+      "id": "048ed377af914264813c83a6a2b52397",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationSyncRole",
+      "id": "4c623b67ccac45d087fd66cfdee4af4a",
       "aliases": [],
       "retired": false
     },

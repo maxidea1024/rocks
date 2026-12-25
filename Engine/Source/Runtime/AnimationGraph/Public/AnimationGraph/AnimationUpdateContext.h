@@ -111,6 +111,10 @@ private:
     // 노드가 남은 시간에 셀지를 정했는지다.
     bool StatesRemainingTime() const noexcept;
 
+    // 재생에 이번 갱신의 일을 적기 시작한다.
+    template <typename T>
+    void BeginRequest(T& playback) noexcept;
+
     AnimationGraphInstance& instance_;
     uint32 node_;
 };

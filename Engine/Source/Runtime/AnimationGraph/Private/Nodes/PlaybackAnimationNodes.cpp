@@ -1,4 +1,5 @@
 #include "AnimationPoseNodeTable.h"
+#include "AnimationSyncFields.h"
 #include "BuiltInAnimationNodes.h"
 
 #include <AnimationGraph/AnimationBlendPlayback.h>
@@ -97,6 +98,7 @@ struct PlaybackSettings {
     bool loop = true;
     bool resetOnRelevant = false;
     bool ignoreForAutomatic = false;
+    AnimationSyncSettings sync;
 };
 
 Result<void> ReadPlaybackSettings(AnimationSettingsReader& reader, StringView field,
@@ -125,7 +127,7 @@ Result<void> ReadPlaybackSettings(AnimationSettingsReader& reader, StringView fi
     out.asset = asset.Value();
     out.loop = loop.Value();
     out.resetOnRelevant = reset.Value();
-    return Result<void>::Success();
+    return ReadPlaybackSync(reader, out.sync);
 }
 
 class PlayClipNode {
@@ -153,6 +155,7 @@ public:
         step.rate = context.Value(0).AsFloat();
         step.start = context.Value(1).AsFloat();
         step.loop = settings.loop;
+        step.sync = settings.sync;
         return context.Play(playback_, step);
     }
 
@@ -193,6 +196,7 @@ public:
         step.rate = context.Value(2).AsFloat();
         step.start = context.Value(3).AsFloat();
         step.loop = settings.loop;
+        step.sync = settings.sync;
         return context.Play(playback_, step);
     }
 

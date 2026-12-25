@@ -58,6 +58,8 @@ struct PlayOptions {
     bool loop = true;
     bool resetOnRelevant = false;
     AnimationPoseSpace space = AnimationPoseSpace::Pose;
+    AnimationSyncMethod syncMethod = AnimationSyncMethod::None;
+    StringView syncGroup;
 };
 
 // 스켈레톤은 root → child → tip(기준 이동 (0, 10, 0))이다. 클립을 더하고, 표를 출력에서 아래로
@@ -151,7 +153,9 @@ struct PlayScene {
         Properties<AnimationClipNodeProperties>([&](NodePropertyWriter& writer) noexcept {
             return writer.WriteGuid("clip", ClipGuid(clip)) &&
                    writer.WriteBool("loop", options.loop) &&
-                   writer.WriteBool("resetOnRelevant", options.resetOnRelevant);
+                   writer.WriteBool("resetOnRelevant", options.resetOnRelevant) &&
+                   writer.WriteEnum("syncMethod", options.syncMethod) &&
+                   writer.WriteText("syncGroup", options.syncGroup);
         });
         return node;
     }

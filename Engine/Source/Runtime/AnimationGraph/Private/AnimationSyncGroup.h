@@ -1,0 +1,24 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Text/Name.h>
+
+namespace rocks {
+
+struct AnimationClipData;
+
+// 동기 그룹 하나가 갱신 사이에 기억하는 것이다(Docs/Design/AnimationGraph 18.6절).
+struct AnimationSyncGroup {
+    Name name;
+    // 마지막으로 재생이 있던 갱신의 번호다. 0은 없음이다.
+    uint64 update = 0;
+    // 이끈 재생의 대표 클립과 끝난 시간(초), 반복 여부다. 마커가 없으면 nullptr이다. 지점을 좌표로
+    // 적지 않으므로 다음 갱신의 공통 이름이 달라져도 다시 구한다. 클립은 그래프의 자료가 쥔다.
+    const AnimationClipData* clip = nullptr;
+    double seconds = 0.0;
+    bool loop = true;
+    // 이끈 재생이 끝난 길이 비율이다.
+    double ratio = 0.0;
+};
+
+} // namespace rocks

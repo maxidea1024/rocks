@@ -1,0 +1,71 @@
+#pragma once
+
+#include <AnimationRuntime/SyncMarkerCoordinate.h>
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Core/Text/Name.h>
+
+namespace rocks {
+
+struct AnimationClipData;
+
+// 동기 그룹 하나가 이번 진행에서 쓰는 마커의 시간 목록이다(Docs/Design/AnimationGraph 18.4절).
+// 클립마다 공통 이름의 마커만 남긴다. 그룹마다 비우고 다시 쓴다.
+//
+// 사용 예:
+//   table.Begin(leaderClip);
+//   table.KeepCommon(followerClip);
+//   if (table.HasCommon()) {
+//       auto leader = table.Add(leaderClip);              // 처음 더한 것이 순서의 기준이다
+//       auto follower = table.Add(followerClip);          // follower.matches면 같은 순서다
+//   }
+class AnimationSyncMarkerTable {
+public:
+    // 클립 하나의 목록이다.
+    struct Track {
+        uint32 first = 0;
+        uint32 count = 0;
+        // 첫 마커가 있는 기준 순서의 자리다. 마커 좌표에 더하면 그룹 안에서 견줄 수 있다.
+        double phase = 0.0;
+        double playLength = 0.0;
+        // 기준과 순서가 맞는지다. 거짓이면 마커로 맞추지 못한다.
+        bool matches = false;
+    };
+
+    explicit AnimationSyncMarkerTable(Allocator& allocator) noexcept
+        : common_(allocator), names_(allocator), seconds_(allocator) {
+    }
+
+    // 비우고 clip의 이름을 공통 이름으로 삼는다. 오류: 할당 실패.
+    Result<void> Begin(const AnimationClipData& clip) noexcept;
+
+    // 공통 이름에서 clip에 없는 것을 뺀다.
+    void KeepCommon(const AnimationClipData& clip) noexcept;
+
+    bool HasCommon() const noexcept {
+        return !common_.IsEmpty();
+    }
+
+    // clip의 목록을 더한다. 오류: 할당 실패. 계약(ROCKS_ASSERT): 공통 이름이 있다. 처음 더하는
+    // 클립에는 공통 이름의 마커가 있다.
+    Result<Track> Add(const AnimationClipData& clip) noexcept;
+
+    // 다음 Add까지 유효하다.
+    SyncMarkerTimes Times(const Track& track, bool loop) const noexcept;
+
+    // 기준 순서의 길이다.
+    uint32 Period() const noexcept {
+        return period_;
+    }
+
+private:
+    Array<Name> common_;
+    // 클립마다 이어져 있다. 두 배열의 순서가 같다.
+    Array<Name> names_;
+    Array<double> seconds_;
+    uint32 period_ = 0;
+};
+
+} // namespace rocks

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationGraph/AnimationSyncSettings.h>
 #include <Base/Types.h>
 #include <Core/Optional.h>
 
@@ -21,6 +22,8 @@ struct AnimationClipPlayStep {
     float weight = 1.0f;
     // root motion에만 다르게 줄 몫이다. 정하지 않으면 weight다.
     Optional<float> rootMotion;
+    // 동기 그룹이다.
+    AnimationSyncSettings sync;
 };
 
 } // namespace rocks

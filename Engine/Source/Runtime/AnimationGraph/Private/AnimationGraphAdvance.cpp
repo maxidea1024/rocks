@@ -1,3 +1,5 @@
+#include "AnimationSyncGroups.h"
+
 #include <AnimationGraph/AnimationBlendPlayback.h>
 #include <AnimationGraph/AnimationClipPlayback.h>
 #include <AnimationGraph/AnimationGraphInstance.h>
@@ -7,27 +9,38 @@
 #include <AnimationRuntime/ClipEventQueue.h>
 #include <AnimationRuntime/SharedAnimationClipEvaluation.h>
 
-// 갱신에서 적어 둔 재생의 진행이다(Docs/Design/AnimationGraph 14.6절).
+// 갱신에서 적어 둔 재생의 진행이다(Docs/Design/AnimationGraph 14.6, 18.3절).
 namespace rocks {
 
 Result<void> AnimationGraphInstance::Advance() noexcept {
     rootMotion_.Reset();
+    AnimationSyncUpdate update;
+    update.data = &binding_->Data();
+    update.playbacks = playbacks_.View();
+    update.records = records_.View();
+    update.update = update_;
+    update.succeeded = succeeded_;
+    update.deltaSeconds = step_.deltaSeconds;
+    if (auto advanced = syncGroups_->Advance(update); !advanced) {
+        return advanced;
+    }
+
+    // 시간을 모두 옮긴 뒤에 적은 순서대로 뽑는다. 그룹이 있어도 이벤트의 순서가 같다.
     for (const AnimationPlaybackRecord& playback : playbacks_) {
         AnimationPoseRecord& record = records_[playback.node];
-        auto advanced = playback.clip != nullptr ? AdvanceClip(*playback.clip, record)
-                                                 : AdvanceBlend(*playback.blend, record);
-        if (!advanced) {
-            return advanced;
+        auto collected = playback.clip != nullptr ? CollectClip(*playback.clip, record)
+                                                  : CollectBlend(*playback.blend, record);
+        if (!collected) {
+            return collected;
         }
     }
 
     return Result<void>::Success();
 }
 
-Result<void> AnimationGraphInstance::AdvanceClip(AnimationClipPlayback& playback,
+Result<void> AnimationGraphInstance::CollectClip(const AnimationClipPlayback& playback,
                                                  AnimationPoseRecord& record) noexcept {
     const AnimationGraphData& data = binding_->Data();
-    playback.Advance(data, step_.deltaSeconds);
     const AnimationClipData& clip = *data.clips[playback.Clip()].data;
     record.remaining = playback.RemainingTime(clip);
     const PlaybackShare share{record.weight * playback.weight_,
@@ -54,10 +67,9 @@ Result<void> AnimationGraphInstance::AdvanceClip(AnimationClipPlayback& playback
                            step_.events->random, events_);
 }
 
-Result<void> AnimationGraphInstance::AdvanceBlend(AnimationBlendPlayback& playback,
+Result<void> AnimationGraphInstance::CollectBlend(const AnimationBlendPlayback& playback,
                                                   AnimationPoseRecord& record) noexcept {
     const AnimationBlendData& data = *binding_->Data().blends[playback.Blend()];
-    playback.Advance(data, step_.deltaSeconds);
     record.remaining = playback.RemainingTime();
     const Span<const AnimationBlendSamplePlayback> samples = playback.Player().Samples();
     const PlaybackShare share{record.weight, record.rootMotion, record.inactive};

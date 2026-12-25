@@ -3,6 +3,7 @@
 #include <AnimationGraph/AnimationClipPlayStep.h>
 #include <AnimationGraph/AnimationClipSampleStep.h>
 #include <AnimationGraph/AnimationRemainingTime.h>
+#include <AnimationGraph/AnimationSyncRecord.h>
 #include <AnimationRuntime/ClipTravel.h>
 #include <Base/Types.h>
 
@@ -30,6 +31,7 @@ public:
     // 다음 갱신이 처음부터 재생하게 한다. 노드의 Reset에서 부른다.
     void Reset() noexcept {
         started_ = false;
+        sync_ = AnimationSyncRecord();
     }
 
     // 초기화한 뒤로 한 번이라도 진행했는지다. 거짓이면 아래 값에는 뜻이 없다.
@@ -60,19 +62,35 @@ public:
 
 private:
     friend class AnimationGraphInstance;
+    friend class AnimationSyncPlayer;
     friend class AnimationUpdateContext;
 
     void Request(const AnimationClipPlayStep& step) noexcept;
     void Request(const AnimationClipSampleStep& step, bool restarted) noexcept;
-    // 적어 둔 일을 한다.
-    void Advance(const AnimationGraphData& data, double deltaSeconds) noexcept;
-    // 마지막 진행이 끝난 자리에서 남은 시간이다. clip은 재생하는 클립의 자료다.
+    // 적어 둔 일을 시작해 출발할 시간(start_)을 정한다. 이어서 EndAdvance를 한 번 부른다.
+    void BeginAdvance(const AnimationGraphData& data) noexcept;
+    // seconds에서 스스로 갈 구간이다. 표본이면 늘 정해진 구간이다. clip은 재생하는 클립의 자료다.
+    ClipTravel OwnTravel(const AnimationClipData& clip, double seconds,
+                         double deltaSeconds) const noexcept;
+    // travel을 갔다. follows가 참이면 다른 재생을 따라간 것이다.
+    void EndAdvance(const AnimationClipData& clip, const ClipTravel& travel, double deltaSeconds,
+                    bool follows) noexcept;
+    // 스스로 갈 때 1초에 가는 클립 시간이다.
+    double OwnSpeed(const AnimationClipData& clip) const noexcept;
+    // 마지막 진행이 끝난 자리에서 남은 시간이다.
     AnimationRemainingTime RemainingTime(const AnimationClipData& clip) const noexcept;
 
     ClipTravel travel_;
     uint64 advances_ = 0;
     uint32 clip_ = 0;
     bool started_ = false;
+    // 이번 진행이 출발하는 시간(초)이다.
+    double start_ = 0.0;
+    // 마지막 진행에서 1초에 간 클립 시간이다. 처음 재생한 뒤로 정한 적이 없으면 hasSpeed_가
+    // 거짓이다.
+    double speed_ = 0.0;
+    bool hasSpeed_ = false;
+    AnimationSyncRecord sync_;
 
     // 이번 갱신에 적은 일이다.
     uint32 nextClip_ = 0;

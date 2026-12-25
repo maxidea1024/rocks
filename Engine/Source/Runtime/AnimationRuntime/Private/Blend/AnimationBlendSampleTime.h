@@ -46,12 +46,6 @@ inline WrappedValue WrapToLength(double value, double length, bool loop) noexcep
     return {math::Clamp(value - laps * length, 0.0, length), laps};
 }
 
-// 기록에 남길 바퀴 수다. 상한에서 자른다.
-inline int32 CountedLoops(double laps) noexcept {
-    constexpr double MaxLoops = static_cast<double>(MaxClipTravelLoops);
-    return static_cast<int32>(math::Clamp(laps, -MaxLoops, MaxLoops));
-}
-
 // 한 번에 가는 거리를 자른다. 시간과 배율이 아주 크면 곱이 유한하지 않을 수 있다.
 inline double ClampDistance(double distance, double length) noexcept {
     constexpr double MaxLaps = 1.0e15;

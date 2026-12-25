@@ -26,6 +26,7 @@ inline constexpr StringView AnimationApplyAdditiveNodeKey = "Animation.ApplyAddi
 inline constexpr StringView AnimationModifyCurvesNodeKey = "Animation.ModifyCurves";
 inline constexpr StringView AnimationRemoveCurvesNodeKey = "Animation.RemoveCurves";
 inline constexpr StringView AnimationInertializeNodeKey = "Animation.Inertialize";
+inline constexpr StringView AnimationSyncNodeKey = "Animation.Sync";
 inline constexpr StringView AnimationSlotNodeKey = "Animation.Slot";
 inline constexpr StringView AnimationSavePoseNodeKey = "Animation.SavePose";
 inline constexpr StringView AnimationUsePoseNodeKey = "Animation.UsePose";

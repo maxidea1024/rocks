@@ -25,12 +25,14 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 
 namespace rocks {
 
 class AnimationStateMachineContext;
+class AnimationSyncGroups;
 class AnimationTransitionRequests;
 class AnimationTransitionStack;
 class AnimationValueContext;
@@ -244,8 +246,10 @@ private:
         bool inactive = false;
     };
 
-    Result<void> AdvanceClip(AnimationClipPlayback& playback, AnimationPoseRecord& record) noexcept;
-    Result<void> AdvanceBlend(AnimationBlendPlayback& playback,
+    // 시간을 옮긴 재생에서 남은 시간, root motion, 이벤트를 뽑는다.
+    Result<void> CollectClip(const AnimationClipPlayback& playback,
+                             AnimationPoseRecord& record) noexcept;
+    Result<void> CollectBlend(const AnimationBlendPlayback& playback,
                               AnimationPoseRecord& record) noexcept;
     ClipEventFilterContext EventFilter(const PlaybackShare& share) const noexcept;
     bool ExtractsRootMotion(const PlaybackShare& share) const noexcept;
@@ -276,6 +280,8 @@ private:
     bool hasSucceeded_ = false;
     Status status_ = Status::NeverUpdated;
     Array<AnimationPlaybackRecord> playbacks_;
+    // Initialize가 만든다.
+    UniquePtr<AnimationSyncGroups> syncGroups_;
     Array<QueuedClipEvent> events_;
     Array<AnimationStateChange> stateChanges_;
     Array<AnimationStateWarning> stateWarnings_;

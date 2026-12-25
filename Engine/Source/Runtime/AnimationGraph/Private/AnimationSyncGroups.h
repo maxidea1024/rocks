@@ -1,0 +1,99 @@
+#pragma once
+
+#include "AnimationSyncGroup.h"
+#include "AnimationSyncMarkerTable.h"
+#include "AnimationSyncPlayer.h"
+#include "AnimationSyncUpdate.h"
+
+#include <AnimationGraph/AnimationSyncRole.h>
+#include <Core/Containers/Array.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <Core/Text/Name.h>
+
+namespace rocks {
+
+// 그래프 인스턴스 하나의 동기 그룹이다(Docs/Design/AnimationGraph 7장과 18장). 이번 갱신에서 적어
+// 둔 재생의 시간을 모두 옮긴다. 그룹에 든 재생은 이끄는 재생에 맞추고, 나머지는 각자 간다.
+//
+// 사용 예(갱신 하나):
+//   AnimationSyncUpdate update;
+//   update.data = &data;
+//   update.playbacks = playbacks.View();
+//   ...
+//   if (auto advanced = groups.Advance(update); !advanced) { return advanced; }
+class AnimationSyncGroups {
+public:
+    explicit AnimationSyncGroups(Allocator& allocator) noexcept
+        : groups_(allocator), players_(allocator), members_(allocator), order_(allocator),
+          markers_(allocator) {
+    }
+
+    // 한 갱신의 재생이 count개까지면 그룹을 쓰지 않는 한 진행이 할당하지 않게 한다. 오류: 할당
+    // 실패.
+    Result<void> Reserve(usize count) noexcept {
+        return players_.TryReserve(count);
+    }
+
+    // 모든 재생을 한 번씩 진행한다. 오류: 할당 실패. 그때는 하나도 진행하지 않았거나, 모두
+    // 진행했지만 일부가 그룹에 맞지 않는다.
+    Result<void> Advance(const AnimationSyncUpdate& update) noexcept;
+
+    // 기억을 지운다. 할당한 자리는 남긴다.
+    void Reset() noexcept;
+
+private:
+    // 이번 갱신에 그룹에 든 재생이다.
+    struct Member {
+        // players_와 groups_의 번호다.
+        uint32 player = 0;
+        uint32 group = 0;
+        AnimationSyncRole role = AnimationSyncRole::CanLead;
+        float score = 0.0f;
+        // 앞 갱신에도 이 그룹에 있었고 처음으로 돌아가지 않았다.
+        bool continues = false;
+        // 마커로 맞추는 그룹에서만 뜻이 있다.
+        AnimationSyncMarkerTable::Track track;
+    };
+
+    Result<void> JoinAndAdvance(const AnimationSyncUpdate& update) noexcept;
+    Result<void> Join(const AnimationSyncUpdate& update, uint32 player) noexcept;
+    Result<uint32> FindOrAddGroup(Name name) noexcept;
+    Result<void> AdvanceGroup(const AnimationSyncUpdate& update, uint32 group) noexcept;
+    // 이 그룹의 재생을 점수 순서로 세우고, 이끌 때만 있을 수 있는 나머지를 뺀다.
+    void SortMembers(uint32 group) noexcept;
+    // 마커로 맞출 수 있으면 재생마다 목록을 만들고 usesMarkers를 켠다. usesMemory면 기억한 클립의
+    // 목록도 만든다.
+    Result<void> BuildTracks(const AnimationSyncGroup& group, bool usesMemory,
+                             AnimationSyncMarkerTable::Track& memory, bool& usesMarkers) noexcept;
+    void Lead(const AnimationSyncGroup& group, bool usesMemory,
+              const AnimationSyncMarkerTable::Track& memory, bool usesMarkers) noexcept;
+    // 새로 이끄는 재생이 이어 갈 지점이다. 마커로 구할 수 없으면 비어 있다.
+    Optional<double> FindMemoryPhase(const AnimationSyncGroup& group,
+                                     const AnimationSyncMarkerTable::Track& memory) const noexcept;
+    // endPhase는 이끄는 재생이 끝난 지점이고 distance는 거기까지 간 거리다.
+    void FollowMarkers(const Member& member, double endPhase, double distance) noexcept;
+    void FollowRatio(const Member& member, const AnimationBlendPositionMove& move) noexcept;
+
+    Member& At(usize order) noexcept {
+        return members_[order_[order]];
+    }
+
+    const Member& At(usize order) const noexcept {
+        return members_[order_[order]];
+    }
+
+    // 출발할 자리의 마커 좌표다. 반복하지 않는 재생이 끝을 넘은 만큼을 더한다.
+    double StartCoordinate(const Member& member) const noexcept;
+
+    // 이름마다 하나다. 한 번 만든 자리는 남긴다.
+    Array<AnimationSyncGroup> groups_;
+    // 아래는 진행하는 동안만 쓴다.
+    Array<AnimationSyncPlayer> players_;
+    Array<Member> members_;
+    // 지금 진행하는 그룹의 members_ 번호다. 맨 앞이 이끈다.
+    Array<uint32> order_;
+    AnimationSyncMarkerTable markers_;
+};
+
+} // namespace rocks

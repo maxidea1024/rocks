@@ -3,6 +3,7 @@
 #include <AnimationGraph/AnimationBlendPlayStep.h>
 #include <AnimationGraph/AnimationBlendSampleStep.h>
 #include <AnimationGraph/AnimationRemainingTime.h>
+#include <AnimationGraph/AnimationSyncRecord.h>
 #include <AnimationRuntime/Blend/AnimationBlendPlayer.h>
 #include <AnimationRuntime/Blend/AnimationBlendScratch.h>
 #include <Base/Types.h>
@@ -48,11 +49,14 @@ public:
 private:
     friend class AnimationEvaluateContext;
     friend class AnimationGraphInstance;
+    friend class AnimationSyncPlayer;
     friend class AnimationUpdateContext;
 
     void Request(const AnimationBlendPlayStep& step) noexcept;
     void Request(const AnimationBlendSampleStep& step, bool restarted) noexcept;
-    void Advance(const AnimationBlendData& data, double deltaSeconds) noexcept;
+    // 적어 둔 일을 시작한다. 재생이면 이어서 player_의 EndAdvance나 EndAdvanceWith를 한 번 부른다.
+    // 표본은 여기서 다 끝난다.
+    void BeginAdvance(const AnimationBlendData& data, double deltaSeconds) noexcept;
     // 마지막 진행이 끝난 자리에서 남은 시간이다.
     AnimationRemainingTime RemainingTime() const noexcept;
 
@@ -60,6 +64,9 @@ private:
     AnimationBlendScratch scratch_;
     uint32 blend_ = 0;
     bool started_ = false;
+    // 스스로 갈 때 재생 위치가 1초에 가는 거리다.
+    double ownSpeed_ = 0.0;
+    AnimationSyncRecord sync_;
 
     // 이번 갱신에 적은 일이다(AnimationClipPlayback과 같다).
     Vec2 input_;

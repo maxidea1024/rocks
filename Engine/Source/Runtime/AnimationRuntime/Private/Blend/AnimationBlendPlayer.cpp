@@ -147,6 +147,11 @@ double AnimationBlendPlayer::LeadingRate(const AnimationBlendData& data) const n
     return scale < 0.0 ? -speed : speed;
 }
 
+bool AnimationBlendPlayer::CanMove(const AnimationBlendData& data) const noexcept {
+    ROCKS_ASSERT(isAdvancing_);
+    return animation_blend_player::PositionSpeed(data, weightSmoother_.Weights()).HasValue();
+}
+
 double AnimationBlendPlayer::OwnPositionSpeed(const AnimationBlendData& data) const noexcept {
     const uint32 leader = LeadingSample(data);
     if (leader != NoAnimationBlendSample && !data.matchMarkerPhases) {
@@ -237,8 +242,7 @@ void AnimationBlendPlayer::FinishWith(const AnimationBlendData& data,
         positionSpeed_ = OwnPositionSpeed(data);
     }
 
-    hasMovingSample_ =
-        animation_blend_player::PositionSpeed(data, weightSmoother_.Weights()).HasValue();
+    hasMovingSample_ = CanMove(data);
     isAdvancing_ = false;
     WriteSamples(data, move);
 }
@@ -292,8 +296,7 @@ AnimationBlendPlayer::MovePosition(const AnimationBlendData& data) noexcept {
         animation_blend_detail::ClampDistance(deltaSeconds_ * positionSpeed_, 1.0);
     const animation_blend_detail::WrappedValue to =
         animation_blend_detail::WrapToLength(position_ + distance, 1.0, loop_);
-    const AnimationBlendPositionMove move{position_, to.value,
-                                          animation_blend_detail::CountedLoops(to.laps)};
+    const AnimationBlendPositionMove move{position_, to.value, CountClipTravelLoops(to.laps)};
     if (leader != NoAnimationBlendSample) {
         markerSync_.MatchPhases(data, weights, leader, move, loop_);
     } else {

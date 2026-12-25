@@ -1,12 +1,19 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Math/MathUtility.h>
 
 namespace rocks {
 
 // 한 번의 진행에서 세는 바퀴 수의 상한이다. 더 돌았으면 끝 시간은 맞지만 이벤트와 root motion은
 // 이만큼만 낸다.
 inline constexpr int32 MaxClipTravelLoops = 1000;
+
+// ClipTravel::loops에 남길 바퀴 수다. 돈 바퀴가 아주 많으면 상한에서 자른다.
+inline int32 CountClipTravelLoops(double laps) noexcept {
+    constexpr double Most = static_cast<double>(MaxClipTravelLoops);
+    return static_cast<int32>(math::Clamp(laps, -Most, Most));
+}
 
 // 재생 하나가 한 번의 진행에서 클립을 지나간 구간이다. 시작과 끝 시간을 그대로 두므로 다음 진행이
 // 같은 값에서 이어지고, 두 진행의 사이에서 이벤트를 잃거나 두 번 내지 않는다.

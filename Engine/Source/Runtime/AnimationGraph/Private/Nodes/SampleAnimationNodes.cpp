@@ -1,5 +1,6 @@
 #include "AnimationPoseNodeTable.h"
 #include "AnimationPropertyFields.h"
+#include "AnimationSyncFields.h"
 #include "BuiltInAnimationNodes.h"
 
 #include <AnimationGraph/AnimationBlendPlayback.h>
@@ -34,6 +35,7 @@ struct SampleSettings {
     uint32 asset = 0;
     bool loop = true;
     bool advance = false;
+    AnimationSyncSettings sync;
 };
 
 Result<void> ReadSample(AnimationSettingsReader& reader, StringView field,
@@ -47,7 +49,11 @@ Result<void> ReadSample(AnimationSettingsReader& reader, StringView field,
     AnimationPropertyFields fields(reader.Properties());
     fields.Bool("loop", out.loop);
     fields.Bool("advance", out.advance);
-    return fields.Finish();
+    if (auto read = fields.Finish(); !read) {
+        return read;
+    }
+
+    return ReadSampleSync(reader, out.sync);
 }
 
 Result<void> ReadClipSample(AnimationSettingsReader& reader, SampleSettings& out) noexcept {
@@ -75,6 +81,7 @@ public:
         step.seconds = context.Value(0).AsFloat();
         step.loop = settings.loop;
         step.advance = settings.advance;
+        step.sync = settings.sync;
         return context.Sample(playback_, step);
     }
 
@@ -107,6 +114,7 @@ public:
         step.position = context.Value(2).AsFloat();
         step.loop = settings.loop;
         step.advance = settings.advance;
+        step.sync = settings.sync;
         return context.Sample(playback_, step);
     }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationGraph/AnimationSyncSettings.h>
 #include <Core/Math/Vector2.h>
 
 namespace rocks {
@@ -15,6 +16,8 @@ struct AnimationBlendPlayStep {
     float start = 0.0f;
     // 거짓이면 끝에서 멈춘다.
     bool loop = true;
+    // 동기 그룹이다.
+    AnimationSyncSettings sync;
 };
 
 } // namespace rocks

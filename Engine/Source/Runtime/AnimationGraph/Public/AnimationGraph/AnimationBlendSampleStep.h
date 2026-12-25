@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationGraph/AnimationSyncSettings.h>
 #include <Core/Math/Vector2.h>
 
 namespace rocks {
@@ -13,6 +14,8 @@ struct AnimationBlendSampleStep {
     // AnimationClipSampleStep과 같다.
     bool loop = true;
     bool advance = false;
+    // 동기 그룹이다. 표본은 이끄는 역할만 받고, 다른 역할은 CanLead로 본다.
+    AnimationSyncSettings sync;
 };
 
 } // namespace rocks

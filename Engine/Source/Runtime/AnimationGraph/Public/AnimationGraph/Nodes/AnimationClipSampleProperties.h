@@ -1,6 +1,9 @@
 #pragma once
 
+#include <AnimationGraph/AnimationSyncMethod.h>
+#include <AnimationGraph/AnimationSyncRole.h>
 #include <Base/Guid.h>
+#include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 
 namespace rocks {
@@ -17,6 +20,12 @@ struct AnimationClipSampleProperties {
     // 참이면 지난 시간에서 준 시간까지 지나가며 이벤트와 root motion을 낸다.
     ROCKS_PROPERTY(Edit, Category = "Sample", DisplayName = "Advance To Time")
     bool advance = false;
+    // 동기 그룹이다(18.2절). 표본은 이끄는 역할만 받는다.
+    ROCKS_PROPERTY(Edit, Category = "Sync")
+    AnimationSyncMethod syncMethod = AnimationSyncMethod::None;
+    // syncMethod가 Group일 때의 그룹이다.
+    ROCKS_PROPERTY(Edit, Category = "Sync") Name syncGroup;
+    ROCKS_PROPERTY(Edit, Category = "Sync") AnimationSyncRole syncRole = AnimationSyncRole::CanLead;
 };
 
 } // namespace rocks

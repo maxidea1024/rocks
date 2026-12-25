@@ -16,7 +16,7 @@ ClipTravel MoveClipTime(double seconds, double moveSeconds, double length, bool 
 
     const WrappedValue to =
         WrapToLength(seconds + ClampDistance(moveSeconds, length), length, loop);
-    return {seconds, to.value, CountedLoops(to.laps)};
+    return {seconds, to.value, CountClipTravelLoops(to.laps)};
 }
 
 ClipTravel TravelClipTo(double seconds, double target, double length, bool loop) noexcept {

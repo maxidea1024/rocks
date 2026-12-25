@@ -55,7 +55,7 @@ public:
 
     // Advance를 둘로 나눈 앞부분이다. 입력과 가중을 완화한다. 동기 그룹처럼 블렌드가 갈 구간을
     // 밖에서 정할 때 쓴다(Docs/Design/AnimationBlend 6.1절). 이어서 EndAdvance나 EndAdvanceWith를
-    // 꼭 한 번 부른다. 그 사이에는 아래 네 함수로 묻고, 다른 진행 함수는 부르지 않는다.
+    // 꼭 한 번 부른다. 그 사이에는 아래 다섯 함수로 묻고, 다른 진행 함수는 부르지 않는다.
     //
     // 사용 예:
     //   player.BeginAdvance(data, step);
@@ -69,7 +69,7 @@ public:
     void BeginAdvance(const AnimationBlendData& data, const AnimationBlendStep& step) noexcept;
 
     // 마커를 대표하는 표본이다. 마커가 있는 움직이는 표본 가운데 가중이 가장 큰 것이고, 없으면
-    // NoAnimationBlendSample이다. 계약(ROCKS_ASSERT): BeginAdvance 뒤다. 아래 셋도 같다.
+    // NoAnimationBlendSample이다. 계약(ROCKS_ASSERT): BeginAdvance 뒤다. 아래 넷도 같다.
     uint32 LeadingSample(const AnimationBlendData& data) const noexcept;
 
     // 대표 표본이 출발할 클립 시간이다. 계약(ROCKS_ASSERT): 대표 표본이 있다. LeadingRate도 같다.
@@ -77,6 +77,9 @@ public:
 
     // 대표 표본이 스스로 갈 때 1초에 가는 클립 시간이다. 거꾸로 가면 음수다.
     double LeadingRate(const AnimationBlendData& data) const noexcept;
+
+    // 움직이는 표본이 있는지다. 거짓이면 블렌드의 길이가 0이다.
+    bool CanMove(const AnimationBlendData& data) const noexcept;
 
     // 스스로 갈 때 재생 위치가 1초에 가는 거리다. 움직이는 표본이 없으면 0이다.
     double OwnPositionSpeed(const AnimationBlendData& data) const noexcept;

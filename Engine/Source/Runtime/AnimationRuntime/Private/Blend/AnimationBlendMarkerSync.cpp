@@ -13,7 +13,6 @@ namespace animation_blend_marker_sync {
 
 using animation_blend_detail::ClampDistance;
 using animation_blend_detail::ClipSeconds;
-using animation_blend_detail::CountedLoops;
 using animation_blend_detail::RateScaleOf;
 using animation_blend_detail::WrappedValue;
 using animation_blend_detail::WrapToLength;
@@ -176,7 +175,7 @@ void AnimationBlendMarkerSync::MoveAll(const AnimationBlendData& data,
         }
     }
 
-    lead.travel = {target.start, target.end, CountedLoops(target.laps)};
+    lead.travel = {target.start, target.end, CountClipTravelLoops(target.laps)};
     lead.coordinate = keepsCoordinate ? lead.coordinate : endCoordinate;
     lead.step = step_;
     phase_ = lead.coordinate + PhaseOffset(data, leader);
@@ -305,7 +304,8 @@ void AnimationBlendMarkerSync::MatchPhases(const AnimationBlendData& data,
         const double cycles =
             isWhole ? static_cast<double>(leaderLoops) * static_cast<double>(leaderCount / count)
                     : 0.0;
-        state.travel = {start.seconds, end.seconds, CountedLoops(end.laps - start.laps + cycles)};
+        state.travel = {start.seconds, end.seconds,
+                        CountClipTravelLoops(end.laps - start.laps + cycles)};
     }
 }
 
@@ -347,7 +347,7 @@ void AnimationBlendMarkerSync::MoveTo(const AnimationBlendData& data, uint32 sam
 
     const SyncMarkerPlace place = PlaceSyncMarker(TimesOf(data, sample, loop), coordinate);
     state.coordinate = place.coordinate;
-    state.travel = {start, place.seconds, CountedLoops(place.laps)};
+    state.travel = {start, place.seconds, CountClipTravelLoops(place.laps)};
 }
 
 } // namespace rocks

@@ -1,3 +1,5 @@
+#include "AnimationSyncGroups.h"
+
 #include <AnimationGraph/AnimationGraphInstance.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
 #include <Core/Assert.h>
@@ -9,8 +11,19 @@ namespace rocks {
 
 namespace animation_graph_instance {
 
-// 재생 목록에서 노드마다 잡아 두는 자리다. 섞는 노드는 한 갱신에 재생 둘을 부른다.
+// 재생 목록에서 pose 입력이 없는 노드마다 잡아 두는 자리다. 무작위 재생은 한 갱신에 둘을 부른다.
 constexpr usize PlaybacksPerNode = 2;
+
+usize CountPlaybacks(Span<const AnimationPoseNode> poses) noexcept {
+    usize count = 0;
+    for (const AnimationPoseNode& pose : poses) {
+        if (HasAnimationPoseFunctions(pose.kind) && pose.poses.IsEmpty()) {
+            count += PlaybacksPerNode;
+        }
+    }
+
+    return count;
+}
 
 } // namespace animation_graph_instance
 
@@ -43,14 +56,24 @@ Result<void> AnimationGraphInstance::Initialize(SharedPtr<const AnimationGraphBi
         return ready;
     }
 
+    auto syncGroups = UniquePtr<AnimationSyncGroups>::TryMake(allocator_, allocator_);
+    if (!syncGroups) {
+        return Result<void>::Failure(syncGroups.Error());
+    }
+
+    syncGroups_ = Move(syncGroups.Value());
     const Span<const AnimationPoseNode> poses = Program().Poses();
     if (auto sized = records_.TryResize(poses.Size()); !sized) {
         return sized;
     }
 
-    if (auto reserved =
-            playbacks_.TryReserve(poses.Size() * animation_graph_instance::PlaybacksPerNode);
-        !reserved) {
+    // 입력이 있는 노드가 재생까지 하면 처음 몇 갱신에 늘어난다.
+    const usize playbacks = animation_graph_instance::CountPlaybacks(poses);
+    if (auto reserved = playbacks_.TryReserve(playbacks); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = syncGroups_->Reserve(playbacks); !reserved) {
         return reserved;
     }
 
@@ -82,6 +105,7 @@ void AnimationGraphInstance::Reset() noexcept {
     }
 
     ResetTransitionRequests();
+    syncGroups_->Reset();
     values_.Reset();
     playbacks_.Clear();
     events_.Clear();
@@ -176,6 +200,7 @@ Result<void> AnimationGraphInstance::UpdateGraph() noexcept {
     output.rootMotion = 1.0f;
     output.inactive = false;
     output.evaluate = true;
+    output.sync = AnimationPoseSync();
 
     // 받는 노드가 앞에 있으므로 차례가 오면 그 노드를 읽는 쪽은 모두 끝나 있다.
     for (uint32 node = 0; node < records_.Size(); ++node) {
@@ -309,12 +334,14 @@ void AnimationGraphInstance::RequestPose(uint32 from, uint32 node, float weight,
     const float rootMotion = source.rootMotion * rootMotionRatio;
     const bool inactive = source.inactive || options.inactive;
     const bool evaluate = source.evaluate && options.evaluate;
+    const AnimationPoseSync sync = options.sync ? *options.sync : source.sync;
     if (target.requested != update_) {
         target.requested = update_;
         target.weight = nodeWeight;
         target.rootMotion = rootMotion;
         target.inactive = inactive;
         target.evaluate = evaluate;
+        target.sync = sync;
         return;
     }
 
@@ -323,6 +350,7 @@ void AnimationGraphInstance::RequestPose(uint32 from, uint32 node, float weight,
     if (nodeWeight > target.weight) {
         target.weight = nodeWeight;
         target.inactive = inactive;
+        target.sync = sync;
     }
 
     // 같은 pose를 나눠 읽어 다시 섞으면 이동도 그 합만큼 나와야 한다.

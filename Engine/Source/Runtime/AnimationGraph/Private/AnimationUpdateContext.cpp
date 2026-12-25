@@ -86,11 +86,21 @@ bool AnimationUpdateContext::StatesRemainingTime() const noexcept {
     return program.PoseFunctions(program.Poses()[node_]).countsForRemainingTime != nullptr;
 }
 
+template <typename T>
+void AnimationUpdateContext::BeginRequest(T& playback) noexcept {
+    ROCKS_ASSERT(playback.requested_ != instance_.update_);
+    // 쓰이지 않다가 다시 쓰이면 다 들어온 적이 없는 재생이다.
+    if (playback.requested_ < instance_.succeeded_) {
+        playback.sync_.wasFull = false;
+    }
+
+    playback.requested_ = instance_.update_;
+}
+
 Result<void> AnimationUpdateContext::Play(AnimationClipPlayback& playback,
                                           const AnimationClipPlayStep& step) noexcept {
     ROCKS_ASSERT(StatesRemainingTime());
-    ROCKS_ASSERT(playback.requested_ != instance_.update_);
-    playback.requested_ = instance_.update_;
+    BeginRequest(playback);
     playback.Request(step);
     return instance_.playbacks_.TryPushBack(AnimationPlaybackRecord{&playback, nullptr, node_});
 }
@@ -98,24 +108,21 @@ Result<void> AnimationUpdateContext::Play(AnimationClipPlayback& playback,
 Result<void> AnimationUpdateContext::Play(AnimationBlendPlayback& playback,
                                           const AnimationBlendPlayStep& step) noexcept {
     ROCKS_ASSERT(StatesRemainingTime());
-    ROCKS_ASSERT(playback.requested_ != instance_.update_);
-    playback.requested_ = instance_.update_;
+    BeginRequest(playback);
     playback.Request(step);
     return instance_.playbacks_.TryPushBack(AnimationPlaybackRecord{nullptr, &playback, node_});
 }
 
 Result<void> AnimationUpdateContext::Sample(AnimationClipPlayback& playback,
                                             const AnimationClipSampleStep& step) noexcept {
-    ROCKS_ASSERT(playback.requested_ != instance_.update_);
-    playback.requested_ = instance_.update_;
+    BeginRequest(playback);
     playback.Request(step, IsRestarted());
     return instance_.playbacks_.TryPushBack(AnimationPlaybackRecord{&playback, nullptr, node_});
 }
 
 Result<void> AnimationUpdateContext::Sample(AnimationBlendPlayback& playback,
                                             const AnimationBlendSampleStep& step) noexcept {
-    ROCKS_ASSERT(playback.requested_ != instance_.update_);
-    playback.requested_ = instance_.update_;
+    BeginRequest(playback);
     playback.Request(step, IsRestarted());
     return instance_.playbacks_.TryPushBack(AnimationPlaybackRecord{nullptr, &playback, node_});
 }
