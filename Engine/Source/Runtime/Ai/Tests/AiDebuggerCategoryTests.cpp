@@ -108,6 +108,9 @@ struct BlackboardAi {
 
 // 모듈이 항목 다섯을 올린다. 자리와 처음 상태는 UE와 같다.
 TEST(AiDebugger_IsOfferedByTheModule) {
+    // 엔진이 모듈을 시작해야 목록이 있다.
+    MoveFixture fixture;
+    REQUIRE(fixture.Start());
     auto* const catalog = ProcessModules().Services().Find<GameplayDebuggerCatalog>();
     REQUIRE(catalog != nullptr);
     SystemAllocator allocator;

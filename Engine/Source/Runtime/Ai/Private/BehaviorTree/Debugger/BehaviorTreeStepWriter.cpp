@@ -1,6 +1,7 @@
 #include "BehaviorTreeStepWriter.h"
 
 #include "../../AiLog.h"
+#include "../../Blackboard/BlackboardKeyRules.h"
 
 #include <Ai/BehaviorTree/BehaviorTreeComponent.h>
 #include <Ai/BehaviorTree/BehaviorTreeTemplate.h>
@@ -108,13 +109,9 @@ BehaviorTreeStepWriter::TryReadBlackboard(const BehaviorTreeComponent& owner) no
         for (uint32 index = 0; index < count && error == ErrorCode::None; ++index) {
             const BlackboardKey key(static_cast<uint16>(index));
             BehaviorTreeStepKey value(*allocator_);
-            StringBuilder<> name(*allocator_);
-            AppendNameText(owner.GetWorld(), blackboard.KeyName(key), name);
-            auto written = name.Status();
-            if (written) {
-                written = value.name.TryAssign(name.View());
-            }
-
+            // key의 이름은 에셋의 이름 풀에 있다.
+            auto written = rocks::blackboard::AppendNameText(blackboard.Layout()->Names(),
+                                                             blackboard.KeyName(key), value.name);
             if (written) {
                 written =
                     blackboard.DescribeKeyValue(key, BlackboardDescription::OnlyValue, value.text);

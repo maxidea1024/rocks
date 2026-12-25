@@ -168,6 +168,8 @@ TEST(NavMeshDebugger_ShowsTheTilesAroundTheTarget) {
           panel.CountShapes(Kind::Polygon));
 
     // 가운데 tile의 둘레는 모두 온전한 tile이라 모양이 같다. 짝수는 하나 올린다.
+    // tile의 경계에 서면 가운데 tile이 하나로 정해지지 않는다.
+    panel.viewLocation = Vec3d(100.0, 100.0, 0.0);
     panel.Collect(*scene.world, {});
     const usize one = panel.CountShapes(Kind::Polygon);
     REQUIRE(one > 0);

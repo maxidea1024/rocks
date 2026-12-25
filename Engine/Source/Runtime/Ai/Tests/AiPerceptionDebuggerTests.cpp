@@ -46,7 +46,8 @@ AiSenseConfigSight Sight() noexcept {
 AiSenseConfigHearing Hearing(float maxAge = 0.0f) noexcept {
     AiSenseConfigHearing hearing;
     hearing.maxAge = maxAge;
-    hearing.detectionByAffiliation.detectNeutrals = true;
+    // 팀을 정하지 않은 둘은 같은 팀이다.
+    hearing.detectionByAffiliation.detectFriendlies = true;
     return hearing;
 }
 
@@ -141,7 +142,8 @@ TEST(AiPerceptionDebugger_DescribesConfigs) {
     REQUIRE(fixture.Start());
     World& world = fixture.Current();
     const MoveAgent agent = SpawnMoveAgent(world, Vec3d());
-    AiSenseConfigSight sight = Sight();
+    // 플레이어의 Pawn을 보면 그 자극의 선이 섞인다.
+    AiSenseConfigSight sight;
     sight.nearClippingRadius = 100.0f;
     sight.pointOfViewBackwardOffset = 50.0f;
     AiSenseConfigTeam team;
@@ -198,7 +200,7 @@ TEST(AiPerceptionDebugger_DescribesConfigs) {
     // 가까운 쪽을 자르지 않으면 잇는 선이 없다.
     REQUIRE(
         world.With<AiPerceptionComponent>(perception, [](AiPerceptionComponent& value) noexcept {
-            return value.ConfigureSense(Sight());
+            return value.ConfigureSense(AiSenseConfigSight());
         }));
     panel.Collect(world, agent.pawn);
     CHECK(panel.CountShapes(Shape::Segment) == 3);

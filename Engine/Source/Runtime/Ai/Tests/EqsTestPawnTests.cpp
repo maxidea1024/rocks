@@ -57,7 +57,7 @@ struct CookedQuery {
         : cooked(scene.env, ManagerContextHigh) {
         scene.packageKind = PackageKind::Cooked;
         cooked.refreshable = refreshable;
-        const ObjectHandle query = scene.Query(CoverQuery - QueryIdBase, "Cover");
+        const ObjectHandle query = scene.Query(CoverQuery - QueryIdBase);
         const ObjectHandle generator = scene.Points(query, Span<const Vec3d>(Offsets));
         auto* const points = scene.Get<ai_fixture::TestEqsGenerator>(generator);
         if (points == nullptr) {

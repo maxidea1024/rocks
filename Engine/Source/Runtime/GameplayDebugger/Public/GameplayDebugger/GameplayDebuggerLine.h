@@ -3,6 +3,7 @@
 #include <Base/TypeTraits.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <World/Debug/DebugTextBatch.h>
@@ -42,8 +43,10 @@ public:
             return Append(color, "({:.2f}, {:.2f}, {:.2f})", value.x, value.y, value.z);
         } else if constexpr (IsSameV<Type, float> || IsSameV<Type, double>) {
             return Append(color, "{:.2f}", value);
-        } else if constexpr (IsConvertibleV<const T&, StringView>) {
+        } else if constexpr (IsSameV<Type, String>) {
             // 긴 글도 자르지 않는다.
+            return AppendText(color, value.View());
+        } else if constexpr (IsConvertibleV<const T&, StringView>) {
             return AppendText(color, value);
         } else {
             return Append(color, "{}", value);

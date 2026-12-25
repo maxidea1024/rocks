@@ -18,7 +18,8 @@ constexpr StringView ContextPrefix = "EnvQueryContext";
 void AppendBinding(const EnvQueryDescribeContext& context,
                    const InstancedStruct<AiDataProvider>& binding,
                    StringBuilderBase& out) noexcept {
-    const auto* const params = binding.GetAs<AiDataProviderQueryParams>();
+    // 파생한 provider(AiDataProviderRandom)는 매개변수의 이름을 쓰지 않는다.
+    const auto* const params = binding.Get<AiDataProviderQueryParams>();
     if (params == nullptr) {
         out.Append(ShortTypeName(binding.Type().Name()));
         return;

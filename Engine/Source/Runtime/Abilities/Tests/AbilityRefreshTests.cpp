@@ -320,24 +320,31 @@ TEST(AbilityRefresh_AllocationFailureKeepsTheOldVersion) {
     RefreshScene scene;
     AbilityLogs logs;
     const AbilityTemplateLease lease = scene.Read();
-    const auto old = lease.Templates();
-    next.Save(scene, Buff);
-    usize attempt = 1;
-    for (;; ++attempt) {
+    usize kept = 0;
+    bool hasFailed = true;
+    for (uint64 attempt = 1; hasFailed; ++attempt) {
+        const auto old = lease.Templates();
+        next.Save(scene, Buff);
         scene.world.memory.FailOnAttempt(attempt);
         const bool ticked = scene.world.Frame();
         scene.Settle();
+        hasFailed = scene.world.memory.Attempts() >= attempt;
         scene.world.memory.DisableFailure();
         CHECK(ticked);
-        if (lease.Templates() != old) {
-            break;
+        // 새 판과 관계없는 할당이 실패하면 바로 바뀐다.
+        if (lease.Templates() == old) {
+            ++kept;
+            CHECK(hasFailed && logs.Took(1, 0, "OutOfMemory"));
+            next.Save(scene, Other);
+            REQUIRE(scene.world.Frame());
+            scene.Settle();
+            CHECK(lease.Templates() != old);
         }
 
-        CHECK(logs.Took(1, 0, "OutOfMemory"));
-        next.Save(scene, Other);
+        CHECK(logs.Took(0));
     }
 
-    CHECK(attempt > 2 && logs.Took(0));
+    CHECK(kept > 2);
     REQUIRE(!scene.Apply().IsNull());
     CHECK(scene.MaxHealth() == 125.0f);
 }

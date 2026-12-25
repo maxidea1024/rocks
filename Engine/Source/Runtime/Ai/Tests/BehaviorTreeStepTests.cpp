@@ -279,7 +279,8 @@ TEST(BehaviorTreeSteps_Values) {
         return world.Current()
             .With<BlackboardComponent>(blackboard,
                                        [&](BlackboardComponent& value) noexcept {
-                                           return value.SetValueAsInt(world.Intern("Count"), count);
+                                           return value.SetValueAsInt(value.KeyIdByText("Count"),
+                                                                      count);
                                        })
             .IsOk();
     };

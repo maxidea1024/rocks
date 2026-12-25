@@ -40,19 +40,23 @@ public:
 constexpr GameplayDebuggerKey AlphaKeys[] = {
     {.key = Key::R, .shift = true, .control = true, .help = "Refresh"}};
 
+// 다른 모듈의 항목이 쓰지 않는 자리다.
+constexpr int32 AlphaSlot = 40;
+constexpr int32 BetaSlot = 52;
+
 // Alpha는 처음부터 켜져 있고 Beta는 꺼져 있다.
 Span<const GameplayDebuggerCategoryType> TestCategories() noexcept {
     static const GameplayDebuggerCategoryType types[] = {
         [] {
             auto type = MakeGameplayDebuggerCategoryType<EmptyCategory>("Alpha");
-            type.slot = 0;
+            type.slot = AlphaSlot;
             type.needsTarget = false;
             type.keys = AlphaKeys;
             return type;
         }(),
         [] {
             auto type = MakeGameplayDebuggerCategoryType<EmptyCategory>("Beta");
-            type.slot = 12;
+            type.slot = BetaSlot;
             type.needsTarget = false;
             type.enabledByDefault = false;
             return type;
@@ -221,8 +225,8 @@ TEST(GameplayDebuggerConsole_SwitchesCategories) {
     DebuggerSettingsContext settings;
     ModuleGame scene(settings);
     CHECK(settings.Run("game.debugger.list")
-              .Contains("  row 0, key 0: Alpha (on)\n      [Ctrl+Shift+R] Refresh\n"));
-    CHECK(settings.Run("game.debugger.list").Contains("  row 1, key 2: Beta (off)\n"));
+              .Contains("  row 4, key 0: Alpha (on)\n      [Ctrl+Shift+R] Refresh\n"));
+    CHECK(settings.Run("game.debugger.list").Contains("  row 5, key 2: Beta (off)\n"));
     CHECK(settings.Says("game.debugger.category beta", "Beta is on\n"));
     CHECK(settings.Says("game.debugger.category beta", "Beta is off\n"));
     CHECK(settings.Says("game.debugger.category Beta on", "Beta is on\n"));
@@ -231,7 +235,7 @@ TEST(GameplayDebuggerConsole_SwitchesCategories) {
                         "\"maybe\" is not a state; write on or off\n"));
     CHECK(settings.Says("game.debugger.category Gamma",
                         "there is no category \"Gamma\" (game.debugger.list prints them)\n"));
-    CHECK(settings.Run("game.debugger.list").Contains("  row 1, key 2: Beta (on)\n"));
+    CHECK(settings.Run("game.debugger.list").Contains("  row 5, key 2: Beta (on)\n"));
 }
 
 // 카메라와 게임 UI의 명령은 디버거가 켜져 있을 때만 바꾼다.
@@ -277,8 +281,16 @@ TEST(GameplayDebuggerSettings_SurviveTravel) {
     CHECK(!scene.Debugger().IsActive(0));
     Array<GameplayDebuggerCategoryState> states(scene.allocator);
     REQUIRE(scene.Debugger().Categories(0, states));
-    REQUIRE(states.Size() == 2);
-    CHECK(!states[0].isEnabled && states[1].isEnabled);
+    // 다른 모듈의 항목도 있다.
+    usize found = 0;
+    for (const GameplayDebuggerCategoryState& state : states) {
+        if (state.name == "Alpha" || state.name == "Beta") {
+            ++found;
+            CHECK(state.isEnabled == (state.name == "Beta"));
+        }
+    }
+
+    CHECK(found == 2);
     scene.Tap(Key::Apostrophe);
     CHECK(scene.Debugger().IsActive(0));
     CHECK(settings.Says("game.debugger.toggle", "the gameplay debugger is off\n"));

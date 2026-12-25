@@ -128,13 +128,13 @@ struct ProbeGame : DebuggerGame {
     GameplayDebuggerCategoryType types[4];
 };
 
-// 디버거가 그린 선이 있는지다.
+// 디버거가 그린 선이나 면이 있는지다.
 bool DrawsShapes(DebuggerGame& scene) noexcept {
     auto* const lines = scene.World().GetSubsystem<LineBatchSubsystem>();
     DebugDrawView view;
     view.location = scene.viewLocation;
     lines->DrawSources(&view);
-    return !lines->SourceBatcher().Lines().IsEmpty();
+    return !lines->SourceBatcher().IsEmpty();
 }
 
 } // namespace
@@ -388,7 +388,9 @@ TEST(GameplayDebuggerSubsystem_CollectsOnAnInterval) {
     CHECK(scene.Shows("[CATEGORY: Slow]\nslow 1\n"));
     scene.Frames(3);
     CHECK(scene.Shows("[CATEGORY: Slow]\nslow 2\n"));
-    REQUIRE(scene.Debugger().SetTarget(0, scene.own));
+    // 보이는 Pawn이 없으면 처음 대상은 자기 Pawn이다.
+    REQUIRE(scene.Debugger().Target(0) == scene.own);
+    REQUIRE(scene.Debugger().SetTarget(0, {}));
     scene.Frames(1);
     CHECK(scene.Shows("[CATEGORY: Slow]\nslow 3\n"));
 

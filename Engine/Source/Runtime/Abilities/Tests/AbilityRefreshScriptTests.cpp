@@ -80,20 +80,44 @@ struct ScriptRefreshScene : AbilityScripts, GrantPreloadScene {
         AbilityInstancing usedInstancing = AbilityInstancing::PerActor) noexcept
         : AbilityScripts(Program), GrantPreloadScene(Outer(), Subsystems()), className(usedClass),
           instancing(usedInstancing) {
+        // 저장하려면 정의가 가리키는 스크립트 클래스가 원본의 Registry에도 있어야 한다.
+        if (!AttachTo(world) || !BindTo(sourceSession, assets)) {
+            return;
+        }
+
         Define(assets, 1);
         cooked.refreshable = true;
         Publish();
         component = world.MakeWith<TestVitalsSet>();
-        ready = AttachTo(world) && BindAssets() && world.Frame();
+        ObjectRegistry& registry = cooked.manager->Registry();
+        ready = Bind(assetSession, registry, registry.OwnerAccess()) && world.Frame();
     }
 
     ~ScriptRefreshScene() {
         recording.Reset();
         EndWorld();
         // 에셋이 모두 사라져야 스크립트 클래스를 등록에서 뺄 수 있다.
-        ObjectRegistry& registry = cooked.manager->Registry();
-        CHECK(cooked.manager->Shutdown());
-        CHECK(assetSession.ReleaseRegistry(registry));
+        if (cooked.manager) {
+            ObjectRegistry& registry = cooked.manager->Registry();
+            CHECK(cooked.manager->Shutdown());
+            CHECK(assetSession.BoundRegistry() == nullptr ||
+                  assetSession.ReleaseRegistry(registry));
+        }
+
+        Release(sourceSession, assets, cooked);
+        if (nextVersion != nullptr) {
+            Release(nextSession, nextVersion->assets, nextVersion->cooked);
+        }
+    }
+
+    // 다음에 저장할 판에 힘이 power인 정의를 만든다. next는 이 장면보다 오래 산다.
+    void DefineNext(AssetVersion& next, int32 power) noexcept {
+        nextVersion = &next;
+        if (!BindTo(nextSession, next.assets)) {
+            platform::Fatal("Test script classes could not be bound");
+        }
+
+        Define(next.assets, power);
     }
 
     // 힘이 power인 정의를 만든다.
@@ -118,13 +142,35 @@ struct ScriptRefreshScene : AbilityScripts, GrantPreloadScene {
     ObjectHandle component;
 
 private:
-    bool BindAssets() noexcept {
-        ObjectRegistry& registry = cooked.manager->Registry();
+    bool Bind(ScriptSession& target, ObjectRegistry& registry,
+              const ObjectAccessContext& access) noexcept {
         StringBuilder<ReasonBytes> reason(allocator);
-        return assetSession.AddModule(*loaded, reason) &&
-               assetSession.BindRegistry(registry, registry.OwnerAccess(),
-                                         ScriptRegistryContext{nullptr, &world.dictionary}, reason);
+        return target.AddModule(*loaded, reason) &&
+               target.BindRegistry(registry, access,
+                                   ScriptRegistryContext{nullptr, &world.dictionary}, reason);
     }
+
+    bool BindTo(ScriptSession& target, EffectScene& source) noexcept {
+        return Bind(target, source.assets, source.access);
+    }
+
+    // source를 끝내고 스크립트 클래스를 뺀다.
+    static void Release(ScriptSession& target, EffectScene& source,
+                        test::ai_cooked::AiCookedScene& published) noexcept {
+        if (target.BoundRegistry() == nullptr) {
+            return;
+        }
+
+        published.ReleasePackages();
+        source.packages.Clear();
+        CHECK(source.assets.Shutdown(source.access));
+        CHECK(target.ReleaseRegistry(source.assets));
+    }
+
+    // 원본 에셋을 만드는 Registry의 session이다. session 하나는 Registry 하나에만 묶인다.
+    ScriptSession sourceSession{allocator};
+    ScriptSession nextSession{allocator};
+    AssetVersion* nextVersion = nullptr;
 };
 
 } // namespace
@@ -135,7 +181,7 @@ TEST(AbilityRefreshScript_ChangesAfterTheScriptReturns) {
     ScriptRefreshScene scene;
     AbilityLogs logs;
     REQUIRE(scene.ready);
-    scene.Define(next.assets, NextPower);
+    scene.DefineNext(next, NextPower);
     const auto given = scene.Abilities().GiveAbility(scene.Ability(PreloadScene::Id(Dash)));
     REQUIRE(given);
     scene.Settle();
@@ -163,7 +209,7 @@ TEST(AbilityRefreshScript_ExecutionChangesAfterTheScriptReturns) {
     ScriptRefreshScene scene("Burst", AbilityInstancing::PerExecution);
     AbilityLogs logs;
     REQUIRE(scene.ready);
-    scene.Define(next.assets, NextPower);
+    scene.DefineNext(next, NextPower);
     const auto given = scene.Abilities().GiveAbility(scene.Ability(PreloadScene::Id(Dash)));
     REQUIRE(given);
     scene.Settle();
