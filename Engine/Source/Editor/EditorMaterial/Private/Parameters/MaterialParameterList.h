@@ -78,9 +78,12 @@ StringView MaterialParameterValueField(const material::MaterialNodeDefinition& d
 // 이름이 같은지다(대소문자를 가리지 않는다). 빈 이름은 무엇과도 같지 않다.
 bool SameMaterialParameterName(StringView left, StringView right) noexcept;
 
+// name을 Inspector의 분류·묶음·줄 이름에 쓸 수 있게 바꿔 out 뒤에 붙인다. '|'는 분류 경로를, '/'는
+// 줄의 저장 이름을 가르므로 %와 두 글자로 바꾼다. 오류: 할당 실패.
+Result<void> AppendEscapedMaterialName(StringBuilderBase& out, StringView name) noexcept;
+
 // asset의 묶음 group에 쓰는 분류 이름을 out 뒤에 붙인다. 머티리얼과 묶음마다 달라서 접힘이
-// 머티리얼마다 따로 남는다. '|'는 분류 경로를, '/'는 줄의 저장 이름을 가르므로 %와 두 글자로
-// 바꾼다. 오류: 할당 실패.
+// 머티리얼마다 따로 남는다. 오류: 할당 실패.
 Result<void> AppendMaterialParameterCategory(StringBuilderBase& out, AssetId asset,
                                              StringView group) noexcept;
 

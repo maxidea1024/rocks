@@ -5,6 +5,7 @@
 
 #include "EditorMaterialLog.h"
 #include "MaterialEditorRegistration.h"
+#include "MaterialMaskCell.h"
 #include "MaterialReferenceCell.h"
 
 #include <Config/ConfigContext.h>
@@ -65,6 +66,14 @@ public:
             inspector_ = nullptr;
             Log::Error(LogEditorMaterial,
                        "The material editor could not register its asset reference cell ({Error})",
+                       ErrorCodeName(cell.Error()));
+            return cell;
+        }
+
+        if (auto cell = RegisterMaterialMaskCell(inspector_->ValueEditors()); !cell) {
+            ReleaseCell();
+            Log::Error(LogEditorMaterial,
+                       "The material editor could not register its component mask cell ({Error})",
                        ErrorCodeName(cell.Error()));
             return cell;
         }

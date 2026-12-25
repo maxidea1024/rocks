@@ -71,7 +71,7 @@
 - **MED101 인스턴스 창은 따로 된 창이다.** 그래프가 없으므로 `MaterialEditorWindow`를 넓히지 않고 `MaterialInstanceWindow`를 둔다. 미리보기(`MaterialPreview`), Platform Stats 탭, Preview Scene Settings 탭은 같은 부품을 쓴다. 함수 창은 `MaterialEditorWindow`다. 다른 점은 창이 여는 대상의 종류로 가른다(MED108).
 - **MED102 인스턴스의 편집은 바로 에셋에 쓴다.** UE와 같다. 레벨에는 다른 에셋처럼 저장하지 않은 편집으로 보인다(Strata 50장). 끄는 동안 값이 따라가고, 놓으면 undo 하나다.
 - **MED103 보이는 파라미터는 그래프를 걸어서 정한다.** 쿠킹된 파라미터 표에는 지금 대상에 닿은 것만 있고 묶음 이름과 순위가 없다. `MaterialCook`의 새 함수 `ListMaterialInstanceParameters`가 루트의 그래프에서 시작해 함수와 레이어까지 따라간다(15.4절).
-- **MED104 함수 안의 파라미터는 호출마다 한 줄이다.** 우리는 호출 위치마다 파라미터가 따로다(MaterialSystem 9.2절). 이름이 같은 줄이 둘 이상이면 이름 뒤에 부른 함수의 제목을 붙인다: "Tint (Wetness)". 같은 함수를 두 번 부르면 "Tint (Wetness 1)"과 "Tint (Wetness 2)"다. 툴팁은 늘 설명, 이름, 찾은 에셋, 호출 경로를 보인다.
+- **MED104 함수 안의 파라미터는 호출마다 한 줄이다.** 우리는 호출 위치마다 파라미터가 따로다(MaterialSystem 9.2절). 한 묶음에 이름이 같은 줄이 둘 이상이면 이름 뒤에 부른 함수의 제목을 붙인다: "Tint (Wetness)". 같은 함수를 두 번 부르면 "Tint (Wetness 1)"과 "Tint (Wetness 2)"다. 부른 함수가 없으면 "Tint (1)"이다. 툴팁은 설명, 찾은 에셋, 호출 경로("Called through: Weather > Wetness")를 보인다.
   - static 파라미터(스위치·마스크·열거)는 예외로 한 줄이다. static 값은 `parameterId`로만 맞춰지고 호출 위치를 가리지 않는다(MaterialSystem 12.10절). 두 줄을 보이면 한 줄이 듣지 않는다. 레이어와 혼합 안의 것은 레이어마다 한 줄이다.
 - **MED105 묶음과 순서.** 이름 붙은 묶음이 순위, 이름 순으로 먼저다. 이름 없는 파라미터는 UE처럼 종류로 나눈 묶음("Scalar Parameter Values" 등)이고 맨 뒤다. UE도 뒤에 두려고 했으나 이름이 맞지 않아 섞인다. 하위 묶음("\|")은 UE와 같다. 묶음의 순위는 루트 머티리얼에 저장한다(MED115).
 - **MED106 되돌리기 화살표는 부모 값과 다를 때 나온다.** 누르면 부모의 값이 되고 override는 켠 채다. 체크를 끄면 저장한 override가 사라진다. 다시 켜면 창이 열린 동안에는 끄기 전의 값이고, 아니면 부모의 값에서 시작한다. UE와 같다. 기억은 창에만 있고 저장하지 않는다. undo 기록은 다른 에셋을 닫으면 지워지므로 여기에 기대지 않는다.
@@ -164,7 +164,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
    - Material Property Overrides의 줄은 Optional이다. 끈 줄에는 부모의 값이 보인다. 지금 Inspector는 빈 Optional에 값을 보이지 않으므로, 이 분류는 대리 객체로 짓는다.
    - Subsurface Profile, Specular Profile, Toon Profile은 바탕이 그 표면을 쓸 때만 보인다.
    - 끝에 Polyte Override Material이다(`virtualizedGeometryOverride`, UE Nanite Override Material).
-   - **줄의 모양.** 이름은 파라미터의 이름이다(겹치면 MED104). 툴팁은 "설명, 빈 줄 없이 다음 줄에 Found in: 경로"다. 슬라이더는 노드의 최댓값이 최솟값보다 클 때만 범위를 갖는다. 벡터와 마스크의 성분은 노드가 준 채널 이름으로 보인다. 텍스처의 채널 이름은 이름 아래에 적는다. 커브 atlas의 행은 그 atlas의 커브만 고를 수 있다. 사용 대상의 이름은 정점 입력의 표시 이름이다.
+   - **줄의 모양.** 이름은 파라미터의 이름이다(겹치면 MED104). 툴팁은 "설명, 빈 줄 없이 다음 줄에 Found in: 경로"다. 함수 안의 파라미터면 호출 경로가 한 줄 더 있다. 슬라이더는 노드의 최댓값이 최솟값보다 클 때만 범위를 갖는다. 벡터와 마스크의 성분은 노드가 준 채널 이름으로 보인다. 텍스처의 채널 이름은 이름 아래에 적는다. 커브 atlas의 행은 그 atlas의 커브만 고를 수 있다. 사용 대상의 이름은 표로 정한다("Skeletal Mesh", "Morph Targets"). 표에 없는 정점 입력은 제 이름이다. 줄을 저장하는 이름은 파라미터의 키라서 이름을 바꿔도 펼침이 남는다. 레이어의 파라미터는 Layer Parameters 탭(ME9f)이 생길 때까지 여기에 함께 보인다.
    - Inspector에 더하는 것: 필드 행 뒤에 오는 맞춤 줄, 처음에 접힌 분류, 흐린 이름, 이름 아래 글(RocksStrata 29장 ST6d13).
    - 새 필드가 필요한 것: Refraction Depth Bias(`MaterialTraitOverrides::refractionDepthBias`), Enumeration Objects. 앞의 것은 바탕이 굴절을 쓰는 반투명일 때만 보인다. 셰이더에 상수로 들어가므로 static 변형을 만든다. 뒤의 것은 Rocks의 열거 파라미터가 노드에 열거를 갖고 있어 두지 않는다.
 3. **부모.** Parent 줄은 에셋 칸이다. 자기 자신과 자기를 조상으로 둔 인스턴스를 고르면 거절하고 알린다. 판정은 열린 패키지의 저장하지 않은 부모도 본다. 부모를 바꾸면 목록과 미리보기를 다시 한다. 화면에 보이던 줄의 접힘은 묶음 이름으로 남는다. override는 이름으로 옮긴다(MED119). 갈 곳이 없는 것은 남아 MED107의 줄에 보인다. UE는 커브 atlas가 다른 스칼라의 override를 끄지만, 우리는 이름이 같으면 행 번호를 옮기고 칸이 새 atlas의 커브를 보인다. 끄면 값을 잃고, 그대로 두면 보고 고칠 수 있다.

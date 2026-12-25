@@ -7,6 +7,12 @@
 #include "../Private/MaterialReferenceCell.h"
 
 #include <Core/Memory/SystemAllocator.h>
+#include <CurveAssets/ColorCurveAsset.generated.h>
+#include <CurveAssets/ColorCurveAsset.h>
+#include <EditorMaterial/MaterialInstanceObject.generated.h>
+#include <EditorMaterial/MaterialInstanceObject.h>
+#include <EditorMaterial/MaterialParameterObject.generated.h>
+#include <EditorMaterial/MaterialParameterObject.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -112,6 +118,31 @@ TEST(MaterialReferenceCell_Types) {
     CHECK(
         !MaterialReferenceType(FieldId(GeneratedType<Material>::Schema(), "physicalMaterialMask")));
     CHECK(!MaterialReferenceType(Guid{}));
+}
+
+// 인스턴스 창의 대리 객체가 가진 참조 필드는 모두 형식이 있다. 미리보기 메시는 메시만 받는다.
+TEST(MaterialReferenceCell_InstanceTypes) {
+    const TypeId reference = GeneratedType<material::MaterialAssetReference>::Id();
+    const TypeSchema* const schemas[] = {&GeneratedType<editor::MaterialInstanceObject>::Schema(),
+                                         &GeneratedType<editor::MaterialParameterObject>::Schema()};
+    usize count = 0;
+    for (const TypeSchema* schema : schemas) {
+        for (const FieldSchema& field : schema->fields) {
+            if (field.value.type == reference) {
+                CHECK(MaterialReferenceType(field.id).HasValue());
+                ++count;
+            }
+        }
+    }
+
+    CHECK(count == 9);
+    const Optional<TypeId> curve = MaterialReferenceType(
+        FieldId(GeneratedType<editor::MaterialParameterObject>::Schema(), "curve"));
+    CHECK(curve && curve.Value() == GeneratedType<ColorCurveAsset>::Id());
+    const FieldEditorMeta* filters = editor::MaterialReferenceFilters(
+        FieldId(GeneratedType<editor::MaterialInstanceObject>::Schema(), "previewMesh"));
+    REQUIRE(filters != nullptr);
+    CHECK(filters->allowedTypes.Size() == 2);
 }
 
 // 등록하면 MaterialAssetReference 행은 멤버 행이 없는 에셋 칸이다. 두 번은 AlreadyRegistered다.
