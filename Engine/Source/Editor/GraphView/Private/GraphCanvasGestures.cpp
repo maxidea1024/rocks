@@ -610,7 +610,7 @@ void GraphCanvas::FinishNodeDrag(bool commit) noexcept {
 void GraphCanvas::ResetLeftGesture() noexcept {
     // 화살표 줄 누름의 바탕을 지운다(놓기는 끝낸 뒤 hover 바탕을 다시 건다).
     if (leftGesture_ == LeftGesture::ArrowPress) {
-        SetArrowLook({}, GraphAdvancedArrowState::Normal);
+        ClearArrowLook();
     }
 
     leftGesture_ = LeftGesture::None;
@@ -691,13 +691,14 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
     // 옮기기가 이름을 막지 않게 한다.
     CloseCommentRename(true, false);
     GraphHit hit = HitTestGraph(local);
-    if (hit.kind == GraphHitKind::AdvancedArrow) {
-        // 화살표 줄 누름은 단추다(11.4.11절 ME0c — 선택은 그대로). 바꿀 수 없으면 노드 누름이다.
+    if (const Optional<GraphNodeFold> fold = FoldOfHit(hit.kind)) {
+        // 화살표 누름은 단추다(11.4.11절 ME0c — 선택은 그대로). 바꿀 수 없으면 노드 누름이다.
         if (ArrowEditable()) {
             RecordPress(event);
             leftGesture_ = LeftGesture::ArrowPress;
             pressNode_ = hit.node;
-            SetArrowLook(hit.node, GraphAdvancedArrowState::Pressed);
+            pressFold_ = *fold;
+            SetArrowLook(hit.node, *fold, GraphAdvancedArrowState::Pressed);
             return {.handled = true, .capture = true};
         }
 
@@ -819,7 +820,8 @@ ui::PointerReply GraphCanvas::MoveLeftGesture(const ui::PointerEvent& event, Vec
 
     // 화살표 줄 단추는 drag·자동 pan이 없다. 줄 밖이면 바탕을 끄고 다시 들어오면 켠다(UE 단추).
     if (leftGesture_ == LeftGesture::ArrowPress) {
-        SetArrowLook(pressNode_, ArrowUnder(local, pressNode_) ? GraphAdvancedArrowState::Pressed
+        SetArrowLook(pressNode_, pressFold_,
+                     ArrowUnder(local, pressNode_, pressFold_) ? GraphAdvancedArrowState::Pressed
                                                                : GraphAdvancedArrowState::Normal);
         return {.handled = true};
     }
@@ -1096,11 +1098,12 @@ ui::PointerReply GraphCanvas::EndLeftGesture(const ui::PointerEvent& event) noex
         // 줄이 핀 줄만큼 내려가 포인터가 더는 줄 위가 아닐 수 있다. hover 바탕은 다음 포인터
         // 이동(다시 배치한 뒤의 합성 이동 포함)이 새 줄로 정한다.
         const Guid node = pressNode_;
+        const GraphNodeFold fold = pressFold_;
         const Optional<Vec2> local = Local(event.position);
-        const bool over = local && ArrowUnder(*local, node);
+        const bool over = local && ArrowUnder(*local, node, fold);
         ResetLeftGesture();
         if (over) {
-            (void)ChangeAdvancedPins(node, {});
+            (void)ChangeFold(node, fold, {});
         }
 
         return reply;

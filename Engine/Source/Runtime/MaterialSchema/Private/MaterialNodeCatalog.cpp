@@ -369,6 +369,7 @@ Result<MaterialNodeGroupId> MaterialNodeCatalog::RegisterGroups(
             descriptor.menu = definition.menu;
             descriptor.capabilities = definition.capabilities;
             descriptor.migrate = definition.migrate;
+            descriptor.bodyExpanded = definition.preview == MaterialNodePreviewMode::Expanded;
 
             // 등록표가 핀·통과 쌍을 소유 복사하므로 배열을 다음 정의에 다시 쓴다.
             auto registered = registry.RegisterNodeType(schema.Domain(), descriptor, lease);

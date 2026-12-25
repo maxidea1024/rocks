@@ -66,6 +66,28 @@ uint32 SlotOrNone(Result<uint32> slot) noexcept {
     return slot ? slot.Value() : detail::NoUiMaterialSlot;
 }
 
+// key의 머티리얼 pass 항목 둘(정점·픽셀)이 두 집합에서 같은 코드인지다.
+bool SameMaterialPassCode(const render::ShaderSet& left, const render::ShaderSet& right,
+                          const detail::UiMaterialPipelineKey& key) noexcept {
+    const auto same = [&](uint64 type, uint32 permutation) noexcept {
+        const auto before =
+            left.FindMaterialEntry(key.bundleId, type, shader::NoVertexInputType, permutation);
+        const auto after =
+            right.FindMaterialEntry(key.bundleId, type, shader::NoVertexInputType, permutation);
+        if (!before || !after) {
+            return false;
+        }
+
+        const shader::ShaderLibraryEntry* old = left.Entry(before.Value());
+        const shader::ShaderLibraryEntry* fresh = right.Entry(after.Value());
+        return old != nullptr && fresh != nullptr &&
+               left.Library().CodeHash(old->codeIndex) ==
+                   right.Library().CodeHash(fresh->codeIndex);
+    };
+    return same(UiMaterialVertexType.hash, 0) &&
+           same(UiMaterialPixelType.hash, UiMaterialPixelPermutation(key.shape, key.outputGamma));
+}
+
 const char* TargetKindName(UiMaterialTargetKind target) noexcept {
     return target == UiMaterialTargetKind::Offscreen ? "offscreen" : "window";
 }
@@ -357,6 +379,7 @@ UiLaneRenderer::ResolveMaterial(render::RenderGraph& graph, graphics::Device& de
 
     binding.pipeline = pipeline->pipeline;
     binding.constants = state->constants;
+    binding.freezeTime = row.source.freezeTime;
     for (uint32 stage = 0; stage < detail::UiMaterialStageCount; ++stage) {
         binding.constantSlots[stage] = pipeline->constantSlots[stage];
         binding.wrapSlots[stage] = pipeline->wrapSlots[stage];
@@ -785,6 +808,49 @@ void UiLaneRenderer::ReportNoiseUnavailable(UiMaterialId id, const char* reason)
                "UI material {Index}:{Generation} needs the builtin noise textures and is drawn "
                "as its tint color: {Reason}",
                id.index, id.generation, reason);
+}
+
+Result<void> UiLaneRenderer::ReplaceProjectShaders(graphics::Device& device,
+                                                   render::ShaderSet* project) noexcept {
+    if (!IsOpen()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 잡고 있는 집합은 lease가 지키므로 포인터가 같으면 같은 집합이다.
+    if (project == project_) {
+        return Result<void>::Success();
+    }
+
+    if (project != nullptr && !project->TryAcquireLease()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 코드가 그대로인 파이프라인은 남긴다. 파이프라인은 장치 셰이더를 붙잡지 않고(Device 계약),
+    // 노드 미리보기처럼 묶음 하나만 바뀌는 교체가 잦아 모두 다시 만들면 프레임이 끊긴다.
+    detail::UiMaterialGpuCache& cache = *materialGpu_;
+    for (usize index = cache.pipelines.Size(); index > 0; --index) {
+        detail::UiMaterialPipeline& pipeline = cache.pipelines[index - 1];
+        if (!pipeline.failed && project_ != nullptr && project != nullptr &&
+            SameMaterialPassCode(*project_, *project, pipeline.key)) {
+            continue;
+        }
+
+        if (!pipeline.pipeline.IsNull()) {
+            device.Retire(pipeline.pipeline);
+        }
+
+        (void)cache.pipelines.TryRemoveAtSwap(index - 1);
+    }
+
+    if (project_ != nullptr) {
+        project_->ReleaseLease();
+    }
+
+    project_ = project;
+    cache.noProjectReported = false;
+    // 묶음이 생기거나 사라졌으므로 다음 AddPasses가 문맥을 다시 설치해 모든 행을 판정한다.
+    materialContextSet_ = false;
+    return Result<void>::Success();
 }
 
 void UiLaneRenderer::RetireMaterialPipelines(graphics::Device& device) noexcept {

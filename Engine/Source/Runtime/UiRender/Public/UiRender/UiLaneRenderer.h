@@ -182,6 +182,16 @@ public:
     // lease를 그대로 둔다. 같은 집합이면 아무 일도 없다. 실패: 닫혀 있거나 shaders가 Ready가
     // 아니거나 Retire되었으면 NotReady, 그 밖은 Open과 같다.
     Result<void> ReloadShaders(graphics::Device& device, render::ShaderSet& shaders) noexcept;
+    // UI 머티리얼이 쓰는 Project 집합을 바꾼다(null이면 없앤다). 새 집합에 lease를 잡은 뒤 옛
+    // lease를 놓고, 코드가 바뀐 머티리얼 파이프라인만 버린다. 다음 AddPasses가 모든 머티리얼을
+    // 다시 판정하므로 묶음이 없어 기다리던 머티리얼도 그려진다. EngineRenderResources로 열었으면
+    // Render가 프레임마다 부른다. 같은 집합이면 아무 일도 없다. 실패(그대로 둔다): 닫혀 있거나
+    // project가 Ready가 아니면 NotReady.
+    //
+    // 사용 예(자기 그래프에 UI를 더하는 처리기):
+    //   (void)ui.ReplaceProjectShaders(device, resources.ProjectShaders());
+    Result<void> ReplaceProjectShaders(graphics::Device& device,
+                                       render::ShaderSet* project) noexcept;
     // 렌더 lane에서 닫는다(파이프라인·배경 텍스처·풀·남은 창 표면·머티리얼 GPU 상태를 Retire하고
     // 머티리얼 판정 문맥을 지운다 — 행은 Wait(NoContext)가 된다).
     void Close(graphics::Device& device) noexcept;
@@ -498,6 +508,8 @@ private:
     // 장면 프레임도 적용하므로 주소로 비교하지 않는다(놓은 집합의 주소가 새 집합에 다시 쓰일 수
     // 있다).
     uint64 failedShaderEpoch_ = 0;
+    // 받지 못한 Project 집합의 epoch다(같은 집합을 프레임마다 다시 해 보지 않는다).
+    uint64 failedProjectEpoch_ = 0;
     // Open(resources)로 열었으면 프레임마다 셰이더 교체를 받는 원천이다.
     render::EngineRenderResources* resources_ = nullptr;
     // UI 머티리얼 묶음의 Project 셰이더 집합이다(lease를 잡고 있다 — 없으면 null).

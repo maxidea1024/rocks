@@ -73,6 +73,17 @@ constexpr bool HasNodeFlag(MaterialNodeFlags set, MaterialNodeFlags flag) noexce
 // 정의된 노드 표지 비트 전체다.
 inline constexpr uint8 MaterialNodeFlagMask = (1u << 3) - 1;
 
+// 노드 안에 결과 그림을 보이는 방식이다(Docs/Design/MaterialEditor 12.5b절 MED47 — UE 노드 생성자의
+// bCollapsed·bHidePreviewWindow).
+enum class MaterialNodePreviewMode : uint8 {
+    // 그림이 있고 새 노드는 접혀 있다.
+    Collapsed,
+    // 그림이 있고 새 노드부터 펼친다.
+    Expanded,
+    // 그림도 접는 화살표도 없다.
+    Hidden
+};
+
 // 새 노드의 String·Name 속성 기본값 하나다(Docs/Design/MaterialSystem 19.13.2절). UE 생성자 기본값
 // 중 C++ 초기값으로 줄 수 없는 것(String은 allocator, Name은 NamePool이 필요하다 — 예: Custom 노드
 // Code "1")을 정적 data로 둔다. 노드를 새로 만드는 쪽(에디터 노드 추가)이 속성 struct 기본 생성
@@ -124,6 +135,8 @@ struct MaterialNodeDefinition {
     uint32 loweringVersion = 1;
     // 파라미터 노드의 값 hook이다(파라미터 노드만 — 번역 기본값과 쿠킹 파라미터 표가 함께 쓴다).
     MaterialParameterValueFn parameterValue = nullptr;
+    // 노드 안 그림이다.
+    MaterialNodePreviewMode preview = MaterialNodePreviewMode::Collapsed;
 
     // 아래 설정 함수는 값을 바꾼 사본을 돌려준다(constexpr 사슬 — 정적 정의 표를 쓰기 위함).
     constexpr MaterialNodeDefinition Version(uint32 value, nodegraph::MigrateFn fn) const noexcept {
@@ -182,6 +195,12 @@ struct MaterialNodeDefinition {
     Capabilities(nodegraph::NodeCapabilities value) const noexcept {
         MaterialNodeDefinition copy = *this;
         copy.capabilities = value;
+        return copy;
+    }
+
+    constexpr MaterialNodeDefinition Preview(MaterialNodePreviewMode value) const noexcept {
+        MaterialNodeDefinition copy = *this;
+        copy.preview = value;
         return copy;
     }
 

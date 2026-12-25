@@ -246,6 +246,8 @@ struct NodeTypeDescriptor {
     NodeCapabilities capabilities = DefaultNodeCapabilities;
     // 옛 버전 노드를 옮기는 함수다(GD13). schemaVersion이 1이면 선택이다.
     MigrateFn migrate = nullptr;
+    // 새 노드의 본문을 펼친 채 만든다(NodeLayout::collapsed의 첫 값 — 11.4.17절 GD-V142).
+    bool bodyExpanded = false;
 };
 
 } // namespace rocks::nodegraph

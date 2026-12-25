@@ -352,6 +352,28 @@ TEST(MaterialNodePreview_SharedSurfacesStayLinear) {
     CHECK(run.out.module.Values().Size() < MaxValues);
 }
 
+// 새 노드의 미리보기 첫 상태는 UE 생성자를 따른다(bCollapsed·bHidePreviewWindow).
+TEST(MaterialNodePreview_DefinitionModes) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        StringView type;
+        MaterialNodePreviewMode mode;
+    } expected[] = {{"Material.Constant3", MaterialNodePreviewMode::Expanded},
+                    {"Material.TextureSample", MaterialNodePreviewMode::Expanded},
+                    {"Material.TextureSampleParameter2D", MaterialNodePreviewMode::Expanded},
+                    {"Material.VectorParameter", MaterialNodePreviewMode::Expanded},
+                    {"Material.Constant", MaterialNodePreviewMode::Collapsed},
+                    {"Material.Add", MaterialNodePreviewMode::Collapsed},
+                    {"Material.StaticBool", MaterialNodePreviewMode::Hidden},
+                    {"Material.FunctionCall", MaterialNodePreviewMode::Hidden}};
+    for (const auto& item : expected) {
+        const MaterialNodeDefinition* definition = env.catalog.Find(env.Intern(item.type));
+        REQUIRE(definition != nullptr);
+        CHECK(definition->preview == item.mode);
+    }
+}
+
 // 문서에 없는 노드와 머티리얼 출력 노드는 InvalidArgument다. 종류를 모르는 노드는 그 노드에
 // 진단하고, UI 도메인에 없는 값에 닿아도 진단이다.
 TEST(MaterialNodePreview_Rejects) {

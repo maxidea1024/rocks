@@ -18,6 +18,8 @@
 #include <GraphView/GraphNodeStyle.h>
 #include <GraphView/GraphNodeTypeMenu.h>
 #include <GraphView/GraphPinValueSink.h>
+#include <GraphView/GraphNodeBodySource.h>
+#include <GraphView/GraphNodeFold.h>
 #include <GraphView/GraphPinPresenter.h>
 #include <GraphView/GraphPinVisibility.h>
 #include <GraphView/GraphPreviewWire.h>
@@ -282,6 +284,13 @@ public:
     // 사용 예:
     //   (void)canvas->SetAdvancedPinsShown(node, true);
     bool SetAdvancedPinsShown(Guid node, bool shown) noexcept;
+    // node의 본문을 펼치거나 접는다(11.4.17절 GD-V142 — 제목 화살표가 부른다). 규칙은
+    // SetAdvancedPinsShown과 같고 collapsed를 바꾼다(제목 "Show Node Preview"·"Hide Node
+    // Preview"). 본문을 가질 수 없는 노드는 false다.
+    //
+    // 사용 예:
+    //   (void)canvas->SetNodeBodyShown(node, true);
+    bool SetNodeBodyShown(Guid node, bool shown) noexcept;
     // node 하나만 선택하고 확대를 그대로 둔 채 그 노드가 패널 가운데에 오게 옮긴다(모델 변경
     // 없음 — 노드가 없으면 Warning과 false). 측정·배치 전이면 다음 배치에서 그 노드 측정 상자
     // 가운데로 옮긴다(UE DeferredMovementTargetObject — 그 사이 보기를 정하면 취소된다).
@@ -350,6 +359,16 @@ public:
     void SetPinPresenter(const SharedPtr<GraphPinPresenter>& presenter) noexcept;
     const SharedPtr<GraphPinPresenter>& PinPresenter() const noexcept {
         return pinPresenter_;
+    }
+
+    // 노드 본문을 주는 편집기 처리기다(11.4.17절 — null이면 본문도 접는 화살표도 없다). 노드를
+    // 전부 다시 만든다. 처리기가 쓰는 재료보다 캔버스가 오래 살면 먼저 뗀다.
+    //
+    // 사용 예:
+    //   canvas->SetNodeBodySource(previews);
+    void SetNodeBodySource(const SharedPtr<GraphNodeBodySource>& source) noexcept;
+    const SharedPtr<GraphNodeBodySource>& NodeBodySource() const noexcept {
+        return bodySource_;
     }
 
     // 노드를 그리는 모양 등록부다(SetVisuals로 준 것, 없으면 기본). 화면과 같은 노드 내용이 필요한
@@ -906,7 +925,7 @@ private:
         Slice,
         // 핀을 Shift로 눌렀다(문턱 안에서 떼면 표시, 넘으면 연결 복사 — 11.4.15절 GD-V129).
         PinMark,
-        // 고급 핀 화살표 줄을 눌렀다(11.4.11절 ME0c — 놓을 때 줄 위면 펼치기·접기, drag 없음).
+        // 화살표를 눌렀다(11.4.11절 ME0c·11.4.17절 — 놓을 때 위에 있으면 펼치기·접기, drag 없음).
         ArrowPress,
         // 취소·실패한 몸짓이다(버튼을 뗄 때 capture만 놓는다).
         Ended
@@ -928,6 +947,7 @@ private:
         Array<nodegraph::GraphEdge> edgesIn;
         Array<nodegraph::GraphEdge> edgesOut;
         bool showAdvanced = false;
+        bool collapsed = true;
         bool bubbleVisible = false;
         String bubble;
         // 거꾸로 흐르는 재경유다(11.4.15절 GD-V123 — 자기나 이웃 노드가 바뀔 때 PlaceReroute가
@@ -1250,13 +1270,20 @@ private:
     bool ContextEditable() const noexcept;
     // 화살표 줄 단추를 누를 수 있는지다(열린·쓸 수 있는 모델 — 로그 없음).
     bool ArrowEditable() const noexcept;
-    // 패널 점 local이 node의 고급 핀 화살표 줄 위인지다.
-    bool ArrowUnder(Vec2 local, Guid node) const noexcept;
-    // 고급 핀 펼침을 바꾼다(shown이 없으면 문서 배치 값을 뒤집는다 — SetAdvancedPinsShown 규칙).
-    bool ChangeAdvancedPins(Guid node, const Optional<bool>& shown) noexcept;
-    // 화살표 줄 단추 바탕을 node 하나에 건다(이전 노드는 Normal로 — 없는 노드나 Normal이면 지운다).
-    // 바꿀 수 없는 그래프(ArrowEditable 거짓)에는 바탕을 걸지 않는다.
-    void SetArrowLook(const Optional<Guid>& node, GraphAdvancedArrowState state) noexcept;
+    // 패널 점 local이 node의 fold 화살표 위인지다.
+    bool ArrowUnder(Vec2 local, Guid node, GraphNodeFold fold) const noexcept;
+    // fold를 펼치거나 접는다(shown이 없으면 문서 배치 값을 뒤집는다 — SetAdvancedPinsShown 규칙).
+    bool ChangeFold(Guid node, GraphNodeFold fold, const Optional<bool>& shown) noexcept;
+    // 화살표 단추 바탕을 node의 fold 하나에 건다(이전 것은 Normal로 — 없는 노드나 Normal이면
+    // 지운다). 바꿀 수 없는 그래프(ArrowEditable 거짓)에는 바탕을 걸지 않는다.
+    void SetArrowLook(const Optional<Guid>& node, GraphNodeFold fold,
+                      GraphAdvancedArrowState state) noexcept;
+    void ClearArrowLook() noexcept {
+        SetArrowLook({}, GraphNodeFold::AdvancedPins, GraphAdvancedArrowState::Normal);
+    }
+
+    // 펼친 노드의 본문을 채우거나 뗀다(FillNode — 실패는 Warning, 자리는 빈 채다).
+    void FillNodeBody(Guid node, bool shown, GraphNodeElement& element) noexcept;
     // 노드 Element를 다시 채우거나 만든 뒤 화살표 줄 바탕을 맞춘다. 다시 채우지 않은 Element의
     // 바탕은 둔다. 다시 채운 Element는 줄이 옮겨졌을 수 있어 hover를 지우고(다음 포인터 이동이 다시
     // 건다), 누르는 중의 Pressed만 되건다.
@@ -1535,6 +1562,7 @@ private:
     Guid commentsGraph_;
     Optional<GraphPinRef> hoveredPin_;
     SharedPtr<GraphPinPresenter> pinPresenter_;
+    SharedPtr<GraphNodeBodySource> bodySource_;
     nodegraph::GraphNodePrepare prepareNode_{};
     // 다음 배치에서 처리기에 상태를 다시 묻는다.
     bool pinPresentationPending_ = false;
@@ -1549,6 +1577,7 @@ private:
     Optional<Guid> hoveredNode_;
     // 화살표 줄 단추 바탕을 건 노드와 상태다(다시 채운 Element에 다시 건다).
     Optional<Guid> arrowNode_;
+    GraphNodeFold arrowFold_ = GraphNodeFold::AdvancedPins;
     GraphAdvancedArrowState arrowState_ = GraphAdvancedArrowState::Normal;
     // 노드를 채운 문서의 도메인이다(연결선 색·약화 비율 조회).
     Name nodesDomain_;
@@ -1602,6 +1631,8 @@ private:
     bool dragWarned_ = false;
     // 누른 노드다. pressIsComment_면 주석이다.
     Guid pressNode_;
+    // 누른 화살표가 접는 것이다(ArrowPress).
+    GraphNodeFold pressFold_ = GraphNodeFold::AdvancedPins;
     bool pressIsComment_ = false;
     Vec2 grabOffset_{};
     float leftTravel_ = 0;

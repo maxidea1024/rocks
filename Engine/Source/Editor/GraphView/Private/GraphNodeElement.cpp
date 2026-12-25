@@ -212,6 +212,7 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
     ++fillRevision_;
     pinDims_.Clear();
     arrowState_ = GraphAdvancedArrowState::Normal;
+    bodyArrowState_ = GraphAdvancedArrowState::Normal;
     rerouteColor_ = content_.reroute ? content_.outputs[0].color : LinearColor{};
     rerouteInactive_ = content_.reroute && content_.outputs[0].inactive;
     RemoveLabels();
@@ -383,6 +384,50 @@ void GraphNodeElement::SetAdvancedArrowState(GraphAdvancedArrowState state) noex
 
     arrowState_ = state;
     InvalidatePaint();
+}
+
+void GraphNodeElement::SetBodyArrowState(GraphAdvancedArrowState state) noexcept {
+    if (state == bodyArrowState_) {
+        return;
+    }
+
+    bodyArrowState_ = state;
+    InvalidatePaint();
+}
+
+void GraphNodeElement::SetFoldArrowState(GraphNodeFold fold,
+                                         GraphAdvancedArrowState state) noexcept {
+    if (fold == GraphNodeFold::Body) {
+        SetBodyArrowState(state);
+    } else {
+        SetAdvancedArrowState(state);
+    }
+}
+
+GraphAdvancedArrowState GraphNodeElement::FoldArrowState(GraphNodeFold fold) const noexcept {
+    return fold == GraphNodeFold::Body ? bodyArrowState_ : arrowState_;
+}
+
+Result<void> GraphNodeElement::SetBody(const SharedPtr<ui::Element>& body) noexcept {
+    if (body.Get() == body_.Get()) {
+        return Result<void>::Success();
+    }
+
+    if (body_) {
+        (void)RemoveChild(*body_);
+        body_ = {};
+    }
+
+    if (!body) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = TryAddChild(body); !added) {
+        return added;
+    }
+
+    body_ = body;
+    return Result<void>::Success();
 }
 
 void GraphNodeElement::SetPinCues(const Optional<GraphPinRef>& hovered,
@@ -604,6 +649,8 @@ Vec2 GraphNodeElement::MeasureLayout() const noexcept {
     }
 
     input.advancedArrow = content_.advancedArrow;
+    input.bodyArrow = content_.bodyArrow;
+    input.bodySize = content_.bodyShown ? content_.bodySize : Vec2{};
     input.reroute = content_.reroute;
     if (auto laid = ComputeGraphNodeLayout(style_, input, layout_); !laid) {
         Log::Warning(LogGraphView, "A graph node could not lay out its content ({Error})",
@@ -655,6 +702,12 @@ Result<void> GraphNodeElement::Arrange(const ui::Geometry& geometry) noexcept {
                 !placed) {
                 return placed;
             }
+        }
+    }
+
+    if (body_ && layout_.hasBody) {
+        if (auto placed = body_->Arrange(BoxGeometry(geometry, layout_.body)); !placed) {
+            return placed;
         }
     }
 
@@ -812,6 +865,39 @@ Result<void> GraphNodeElement::PaintIssueRow(ui::PaintList& list, int32 layer,
     }
 
     return Result<void>::Success();
+}
+
+Result<void> GraphNodeElement::PaintArrowButton(ui::PaintList& list, int32 layer,
+                                                const ui::Geometry& geometry,
+                                                const Box2<float>& box, bool open,
+                                                GraphAdvancedArrowState state) const noexcept {
+    // 단추 바탕은 chevron 아래 층이다(11.4.11절 ME0c — UE RoundedSelection_16x).
+    if (state != GraphAdvancedArrowState::Normal) {
+        const LinearColor fill = state == GraphAdvancedArrowState::Pressed
+                                     ? style_.advancedArrowPressedColor
+                                     : style_.advancedArrowHoverColor;
+        const float radius = style_.advancedArrowHoverRadius;
+        if (auto painted =
+                list.TryAddBrush(BoxGeometry(geometry, box),
+                                 FillBrush(Vec4{radius, radius, radius, radius}), fill, layer);
+            !painted) {
+            return painted;
+        }
+    }
+
+    const float iconSize = style_.advancedArrowIconSize;
+    const Vec2 iconMin = box.Center() - Vec2{iconSize, iconSize} * 0.5f;
+    ui::StyleBrush arrow = ui::StyleBrush::SvgForeground(
+        open ? ui::icons::ChevronUp : ui::icons::ChevronDown, Vec2{iconSize, iconSize});
+    // 바탕이 깔리면(hover·누름) 흰색으로 올린다(11.4.11절 ME0c — 밝은 바탕 위 대비).
+    const LinearColor iconColor = state != GraphAdvancedArrowState::Normal
+                                      ? style_.advancedArrowActiveIconColor
+                                      : style_.pinTextColor;
+    arrow.fill = ui::ColorRef::Specified(
+        content_.disabled ? WithAlpha(iconColor, style_.disabledPinTextAlpha) : iconColor);
+    return list.TryAddBrush(
+        BoxGeometry(geometry, Box2<float>(iconMin, iconMin + Vec2{iconSize, iconSize})),
+        arrow.Resolve(list.Theme(), list.ColorContext()), LinearColor{1, 1, 1, 1}, layer);
 }
 
 Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
@@ -1034,34 +1120,18 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
     // 고급 핀 화살표: 접혀 있으면 아래, 펼쳤으면 위 chevron 아이콘이다(UE SGraphNode::
     // GetAdvancedViewArrow — Icons.ChevronDown·ChevronUp, 11.4.10절 ME0b). 줄 가운데에 둔다.
     if (layout_.hasAdvancedArrow) {
-        // 단추 바탕은 chevron 아래 층이다(11.4.11절 ME0c — UE RoundedSelection_16x).
-        if (arrowState_ != GraphAdvancedArrowState::Normal) {
-            const LinearColor fill = arrowState_ == GraphAdvancedArrowState::Pressed
-                                         ? style_.advancedArrowPressedColor
-                                         : style_.advancedArrowHoverColor;
-            const float radius = style_.advancedArrowHoverRadius;
-            if (auto painted =
-                    list.TryAddBrush(BoxGeometry(geometry, layout_.advancedArrow),
-                                     FillBrush(Vec4{radius, radius, radius, radius}), fill, layer);
-                !painted) {
-                return painted;
-            }
+        if (auto painted = PaintArrowButton(list, layer, geometry, layout_.advancedArrow,
+                                            content_.showAdvanced, arrowState_);
+            !painted) {
+            return painted;
         }
+    }
 
-        const float iconSize = style_.advancedArrowIconSize;
-        const Vec2 iconMin = layout_.advancedArrow.Center() - Vec2{iconSize, iconSize} * 0.5f;
-        ui::StyleBrush arrow = ui::StyleBrush::SvgForeground(
-            content_.showAdvanced ? ui::icons::ChevronUp : ui::icons::ChevronDown,
-            Vec2{iconSize, iconSize});
-        // 바탕이 깔리면(hover·누름) 흰색으로 올린다(11.4.11절 ME0c — 밝은 바탕 위 대비).
-        const LinearColor iconColor = arrowState_ != GraphAdvancedArrowState::Normal
-                                          ? style_.advancedArrowActiveIconColor
-                                          : style_.pinTextColor;
-        arrow.fill = ui::ColorRef::Specified(
-            disabled ? WithAlpha(iconColor, style_.disabledPinTextAlpha) : iconColor);
-        if (auto painted = list.TryAddBrush(
-                BoxGeometry(geometry, Box2<float>(iconMin, iconMin + Vec2{iconSize, iconSize})),
-                arrow.Resolve(list.Theme(), list.ColorContext()), LinearColor{1, 1, 1, 1}, layer);
+    // 제목의 접는 화살표다(11.4.17절 — UE SGraphNodeMaterialBase::CreateTitleRightWidget). 제목
+    // 글자처럼 Lowest에서는 그리지 않는다.
+    if (layout_.hasBodyArrow && detail_ != GraphDetail::Lowest) {
+        if (auto painted = PaintArrowButton(list, layer, geometry, layout_.bodyArrow,
+                                            content_.bodyShown, bodyArrowState_);
             !painted) {
             return painted;
         }

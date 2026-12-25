@@ -154,8 +154,9 @@ public:
             Float("height", layout.size.y);
         }
 
-        if (layout.collapsed) {
-            Bool("collapsed", true);
+        // 접힘이 기본값이다(GD-V142).
+        if (!layout.collapsed) {
+            Bool("collapsed", false);
         }
 
         if (layout.showAdvanced) {

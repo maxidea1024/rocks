@@ -118,10 +118,12 @@ constexpr MaterialNodeDefinition ConstantsDefinitions[] = {
         .Pins(Constant2Pins)
         .Menu("Constant2", "Constants", "Constants Vectors Constant2Vector", "Constant2."),
     MaterialNode("Material.Constant3")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<Constant3Properties>::Schema)
         .Pins(Constant3Pins)
         .Menu("Constant3", "Constants", "Constants Vectors Constant3Vector", "Constant3."),
     MaterialNode("Material.Constant4")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<Constant4Properties>::Schema)
         .Pins(Constant4Pins)
         .Menu("Constant4", "Constants", "Constants Vectors Constant4Vector", "Constant4."),
@@ -130,6 +132,7 @@ constexpr MaterialNodeDefinition ConstantsDefinitions[] = {
         .Pins(ConstantDoublePins)
         .Menu("Constant Double", "Constants", "Constants", "Constant Double."),
     MaterialNode("Material.StaticBool")
+        .Preview(MaterialNodePreviewMode::Hidden)
         .Properties(&GeneratedType<StaticBoolProperties>::Schema)
         .Pins(StaticBoolPins)
         .Menu("Static Bool", "Constants", "Functions", "Static Bool."),
@@ -172,6 +175,7 @@ constexpr MaterialNodeDefinition ConstantsDefinitions[] = {
         .Menu("Distance Cull Fade", "Constants", "Constants", "Distance Cull Fade.")
         .Features(ToMask(MaterialContextFeature::Primitive)),
     MaterialNode("Material.PrecomputedAoMask")
+        .Preview(MaterialNodePreviewMode::Hidden)
         .Pins(PrecomputedAoMaskPins)
         .Menu("PrecomputedAOMask", "Constants", "Constants PrecomputedAOMask",
               "A material expression that allows access to the precomputed AO mask generated when "
