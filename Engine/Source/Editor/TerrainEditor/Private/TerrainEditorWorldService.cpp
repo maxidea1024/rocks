@@ -6,6 +6,8 @@
 #include "TerrainEditorAssetOpen.h"
 #include "TerrainEditorLog.h"
 
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
@@ -306,6 +308,7 @@ void TerrainEditorWorldService::Saving(void* context, World& world, AssetId leve
     auto& self = *static_cast<TerrainEditorWorldService*>(context);
     if (TerrainEditorMerge* merge = self.Find(world)) {
         merge->ProcessBeforeSave();
+        self.ReportMissingPatchLevels(*merge);
     }
 
     // 자동 저장의 사본은 메시를 다 읽기를 기다리지 않는다.
@@ -317,6 +320,23 @@ void TerrainEditorWorldService::Saving(void* context, World& world, AssetId leve
     if (TerrainGrassBuilder* grass = copy ? nullptr : self.FindGrassBuilder(world)) {
         grass->ProcessBeforeSave();
     }
+}
+
+void TerrainEditorWorldService::ReportMissingPatchLevels(TerrainEditorMerge& merge) noexcept {
+    const EditorPackageSet* const packages = services_.AssetPackages();
+    const AssetIndex* const index = packages != nullptr ? packages->Index() : nullptr;
+    for (const AssetId& level : merge.MissingPatchLevels()) {
+        auto entry = index != nullptr
+                         ? index->FindById(level)
+                         : Result<const AssetIndexEntry*>::Failure(ErrorCode::NotFound);
+        Log::Warning(LogTerrainEditor,
+                     "The terrain was updated without the terrain patches of level {Level} "
+                     "'{Path}', which is not loaded; the patches are applied again when that level "
+                     "is loaded, and the terrain cannot be cooked until then",
+                     level, entry ? entry.Value()->path.View() : StringView());
+    }
+
+    merge.ClearMissingPatchLevels();
 }
 
 void TerrainEditorWorldService::PackagesChanged(void* context, World& world,
@@ -367,6 +387,7 @@ void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
 
     Entry& entry = self.entries_[index];
     entry.merge->Tick();
+    self.ReportMissingPatchLevels(*entry.merge);
     entry.splineMeshes->Tick();
     if (entry.holes->Tick(entry.merge->RenderProcessCount())) {
         (void)self.onInvisibleHoles_.ExecuteIfBound();

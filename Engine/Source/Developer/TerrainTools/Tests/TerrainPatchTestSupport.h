@@ -35,18 +35,25 @@ struct PatchPlan {
     bool transient = false;
 };
 
-struct PatchScene {
-    explicit PatchScene(bool painted = false) noexcept : scene(OpsLayerCount, painted, true) {
+// 두 칸짜리 지형 scene에 패치 layer를 만들고 패치를 놓는다. scene은 이것보다 오래 산다.
+struct PatchPlacer {
+    explicit PatchPlacer(OpsScene& target) noexcept : scene(target) {
+    }
+
+    // 패치 layer를 만든다. 다른 함수보다 먼저 부른다.
+    bool Prepare() noexcept {
         if (!scene.ready) {
-            return;
+            return false;
         }
 
         layer = CreateLayer();
         auto placed = scene.Subsystem().TerrainToWorld(OpsTerrainGuid());
-        ready = layer != Guid{} && placed.HasValue();
-        if (ready) {
-            frame = *placed;
+        if (layer == Guid{} || !placed) {
+            return false;
         }
+
+        frame = *placed;
+        return true;
     }
 
     Guid CreateLayer() noexcept {
@@ -118,8 +125,13 @@ struct PatchScene {
 
     // 지형 전체를 병합하고 두 칸의 높이와 구멍 weight를 읽는다.
     void Merge(Array<uint16>& heights, Array<uint8>& holes) noexcept {
-        World& world = GetWorld();
         Process(TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap);
+        Read(heights, holes);
+    }
+
+    // 병합 결과에 있는 두 칸의 높이와 구멍 weight를 읽는다.
+    void Read(Array<uint16>& heights, Array<uint8>& holes) noexcept {
+        World& world = GetWorld();
         REQUIRE(heights.TryResize(PatchBothCount) && holes.TryResize(PatchBothCount));
         TerrainDiscardChangeSink sink;
         auto edit = TerrainWorldEdit::Open(world, OpsTerrainGuid(), sink);
@@ -141,9 +153,24 @@ struct PatchScene {
         return patches ? patches.Value().PatchCount() : 0;
     }
 
-    OpsScene scene;
+    OpsScene& scene;
     Guid layer;
     Transform frame;
+};
+
+struct PatchSceneStorage {
+    explicit PatchSceneStorage(bool painted) noexcept : owned(OpsLayerCount, painted, true) {
+    }
+
+    OpsScene owned;
+};
+
+// 지형과 패치 layer까지 만든 장면이다.
+struct PatchScene : PatchSceneStorage, PatchPlacer {
+    explicit PatchScene(bool painted = false) noexcept
+        : PatchSceneStorage(painted), PatchPlacer(owned), ready(Prepare()) {
+    }
+
     bool ready = false;
 };
 

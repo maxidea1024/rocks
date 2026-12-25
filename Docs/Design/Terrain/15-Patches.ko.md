@@ -159,7 +159,7 @@ component마다 **적용한 패치 행**을 저장한다(`TerrainMergedData::pat
 - **보임과 alpha**는 행에 넣지 않는다. 숨긴 layer의 패치도 행은 있다. 보임, alpha, layer 순서를 바꾸면 지금처럼 그 조작이 병합을 예약한다. 패치 layer를 지우면 그 GUID의 행이 있는 component만 예약한다.
 - **판정.** `TerrainEditorPatchWatch::Check()`가 지금의 `TerrainPatchSet`에서 component마다 있어야 할 행을 만들고 저장된 행과 견준다. 다르면 다른 종류의 병합을 그 component에 예약한다. 에셋의 해시를 얻지 못한 패치는 저장된 행 그대로로 보고 한 번 알린다.
 - 옮기기, 값 바꾸기, 끄기, 지우기, undo, 지형 옮기기, 텍스처 다시 가져오기, 레벨 다시 열기가 모두 이 판정 하나로 처리된다. UE는 바뀔 때마다 지형 전체를 다시 병합한다.
-- **비용.** `PatchSerial()`, 지형 색인의 번호, 지형의 위치, 텍스처 값의 번호가 앞과 같으면 바로 돌아온다. 다르면 바뀐 지형의 행만 견준다.
+- **비용.** `PatchSerial()`, 지형 색인의 번호, 지형의 위치, 텍스처 값의 번호가 앞과 같으면 바로 돌아온다. 다르면 모든 지형의 행을 견준다. 로드된 레벨의 목록과 component 목록의 번호도 함께 본다. edit layer 목록은 보지 않는다: 그 조작과 undo가 병합을 예약한다.
 - **끄는 동안**(gizmo): 놓을 때 한 번 병합한다. `updateEditLayersDuringInteractiveChanges`가 켜졌으면 끄는 동안에도 한다. 5.4절의 다른 값과 같은 규칙이고, UE는 프레임마다 한다.
 - **로드되지 않은 레벨의 패치.** 행의 레벨(인스턴스)이 World에 없으면 그 행의 빠짐은 차이로 보지 않는다. 다른 까닭으로 그 component를 병합하면 패치 없이 병합되고, 행은 `missing`으로 남고, 레벨 이름을 든 Warning을 한 번 남긴다. 레벨이 다시 올라오면 다시 병합한다(패치가 없어졌으면 행을 지운다). 행의 layer가 지형에 없으면 레벨과 관계없이 없어진 패치다. Warning은 부르는 쪽이 `TerrainWorldMergeOptions::missingPatchLevels`로 받아 레벨 경로로 남기고, 받지 않으면 병합이 id로 남긴다. `missing` 행이 있는 component의 쿠킹은 레벨 이름을 들고 거절한다: 도로가 사라진 땅을 조용히 내보내지 않는다. UE는 지형 proxy를 로드할 때 겹친 패치 Actor를 함께 로드한다(`AffectsLandscapeActorDescProperty`).
 - **지형이 내려간 채 옮긴 패치.** 저장된 땅은 그 지형을 다시 열 때까지 옛 모양이고, 그 상태의 쿠킹은 옛 땅을 내보낸다. UE와 같다.

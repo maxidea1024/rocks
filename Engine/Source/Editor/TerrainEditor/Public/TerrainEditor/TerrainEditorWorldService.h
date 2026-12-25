@@ -256,6 +256,8 @@ private:
 
     // 낡은 grass map을 조금 만들고 상태 표시줄의 작업을 맞춘다.
     void TickGrass(World& world, Entry& entry) noexcept;
+    // 병합에서 패치가 빠진 레벨을 경로로 알린다(15.7절).
+    void ReportMissingPatchLevels(TerrainEditorMerge& merge) noexcept;
     // world의 모든 지형에 spline layer 갱신을 요청한다. 다음 Tick이 처리한다.
     static void RequestSplineUpdates(World& world) noexcept;
 

@@ -18,6 +18,7 @@
 #include <Terrain/World/TerrainMergeKind.h>
 #include <TerrainEditor/TerrainEditorComponentWatch.h>
 #include <TerrainEditor/TerrainEditorGroupWatch.h>
+#include <TerrainEditor/TerrainEditorPatchWatch.h>
 #include <TerrainEditor/TerrainEditorPropagation.h>
 #include <TerrainEditor/TerrainEditorSplineSockets.h>
 #include <TerrainEditor/TerrainEditorSplineUpdate.h>
@@ -284,6 +285,16 @@ public:
         return renderProcessCount_;
     }
 
+    // 로드되지 않아 병합에서 패치가 빠진 레벨이다(15.7절). 지형 편집 World 서비스가 이름을 찾아
+    // 알리고 비운다.
+    Span<const AssetId> MissingPatchLevels() const noexcept {
+        return missingPatchLevels_.View();
+    }
+
+    void ClearMissingPatchLevels() noexcept {
+        missingPatchLevels_.Clear();
+    }
+
     // EditObserver다. OnBeforeEdit는 아무것도 하지 않는다.
     void OnBeforeEdit(const EditBatch& batch) noexcept override;
     void OnAfterEdit(const EditBatch& batch) noexcept override;
@@ -303,6 +314,10 @@ private:
     // LOD 그룹 이웃의 드나듦과 이동을 본다(9.3.1절). 끄는 동안에는 보지 않는다. 예약했으면 참이다.
     // retryFailed면 앞서 실패한 지형도 다시 견준다.
     bool CheckGroups(bool retryFailed = false) noexcept;
+
+    // 지형 패치의 변화를 본다(15.7절). 끄는 동안에는 설정이 켜졌을 때만 본다. 나머지는
+    // CheckGroups와 같다.
+    bool CheckPatches(bool retryFailed = false) noexcept;
 
     // 병합 예약이 있는 지형의 GUID를 out에 담는다(먼저 비운다). 할당 실패는 Error 로그와 그
     // 오류다.
@@ -439,6 +454,9 @@ private:
     // 없어진 component의 이웃을 찾는 칸 목록이다.
     TerrainEditorComponentWatch componentWatch_;
     TerrainEditorGroupWatch groupWatch_;
+    TerrainEditorPatchWatch patchWatch_;
+    // 병합에서 패치가 빠진 레벨이다(MissingPatchLevels).
+    Array<AssetId> missingPatchLevels_{TerrainAllocator()};
     // 메시가 바뀐 spline 점의 연결이다. splines_보다 먼저 맞춘다.
     TerrainEditorSplineSockets sockets_;
     TerrainEditorSplineUpdate splines_;

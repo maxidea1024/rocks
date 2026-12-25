@@ -429,7 +429,7 @@ TerrainEditorMerge::TerrainEditorMerge(World& world, editor::TransactionHistory&
                                        TerrainSplineModulationSource& splineModulation,
                                        TerrainSplineMeshSource& splineMeshes) noexcept
     : world_(world), history_(history), paintLayers_(paintLayers), collision_(collision),
-      propagation_(world), componentWatch_(world), groupWatch_(world),
+      propagation_(world), componentWatch_(world), groupWatch_(world), patchWatch_(world),
       sockets_(world, splineMeshes), splines_(world, splineModulation) {
 }
 
@@ -521,6 +521,7 @@ void TerrainEditorMerge::Detach() noexcept {
     propagation_.Clear();
     componentWatch_.Clear();
     groupWatch_.Clear();
+    patchWatch_.Clear();
     sockets_.Clear();
     splines_.Clear();
 }
@@ -543,6 +544,7 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
 
     (void)componentWatch_.Check();
     (void)CheckGroups();
+    (void)CheckPatches();
     // 지형의 위치를 끄는 동안에는 지나가는 자리의 지형에 줄을 남기지 않는다(9.3.1절).
     options.holdGroups = options.deferFieldWrites && !groupWatch_.IsSettled();
     if (options.holdGroups) {
@@ -575,6 +577,7 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
 
     Array<Guid> groupTerrains(TerrainAllocator());
     options.groupTerrains = &groupTerrains;
+    options.missingPatchLevels = &missingPatchLevels_;
     const auto process = [&](const Guid& guid) noexcept {
         processing_ = true;
         auto merged = TerrainWorldMerge::Process(world_, guid, paintLayers_, collision_,
@@ -622,6 +625,11 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
 
 bool TerrainEditorMerge::CheckGroups(bool retryFailed) noexcept {
     return history_.OpenEditCount() == 0 && groupWatch_.Check(retryFailed);
+}
+
+bool TerrainEditorMerge::CheckPatches(bool retryFailed) noexcept {
+    return (history_.OpenEditCount() == 0 || UpdatesDuringInteractive()) &&
+           patchWatch_.Check(retryFailed);
 }
 
 Result<void> TerrainEditorMerge::CollectPending(const TerrainWorldSubsystem& subsystem,
@@ -1245,6 +1253,10 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
         newRequests_ = true;
     }
 
+    if (CheckPatches()) {
+        newRequests_ = true;
+    }
+
     // 재저장 목록은 병합 처리 여부와 상관없이 비운다(처리 구간을 열었으면 닫기 전에 — 통지가
     // 하나로 모인다).
     constexpr const char* where = "after an undo, redo, cancel or transaction end";
@@ -1294,6 +1306,10 @@ void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& histor
         newRequests_ = true;
     }
 
+    if (CheckPatches()) {
+        newRequests_ = true;
+    }
+
     const bool updatesSplines = splines_.Check();
     if (!updatesSplines && !AnyRequests()) {
         // 앞서 실패해 남은 렌더 예약을 다시 한다.
@@ -1327,6 +1343,11 @@ void TerrainEditorMerge::Tick() noexcept {
 
 void TerrainEditorMerge::TickMerge() noexcept {
     if (history_.OpenEditCount() > 0) {
+        // 패치는 관찰자가 보지 않으므로 여기서 본다.
+        if (!dragStopped_ && CheckPatches()) {
+            newRequests_ = true;
+        }
+
         if (!newRequests_ || dragStopped_) {
             return;
         }
@@ -1364,6 +1385,10 @@ void TerrainEditorMerge::TickMerge() noexcept {
     }
 
     if (CheckGroups()) {
+        newRequests_ = true;
+    }
+
+    if (CheckPatches()) {
         newRequests_ = true;
     }
 
@@ -1427,6 +1452,7 @@ void TerrainEditorMerge::ProcessBeforeSave() noexcept {
     sockets_.FlushAll();
     splines_.Retry();
     (void)CheckGroups(true);
+    (void)CheckPatches(true);
     if (auto merged = ProcessPending(); !merged) {
         Log::Error(LogTerrainEditor,
                    "Terrain merge before saving failed; the level is saved without it and the "
