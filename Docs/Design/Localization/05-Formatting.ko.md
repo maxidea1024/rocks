@@ -255,7 +255,7 @@ Text label = PriceText.Format({{"Price", price.Value()}});                  // e
   - 코드는 ISO 4217 꼴(ASCII 대문자 셋)이다. 아니면 `InvalidArgument`다. 표에 없는 코드는 오류가 아니다(코드 그대로, 소수 두 자리 — ICU와 같다).
 - **통화 표기** `{N, number, currency}`
   - 소수 자리는 통화가 정한다(CLDR `currencyData` — JPY·KRW 0, KWD 3, 그 밖 2). 남는 자리는 가장 가까운 짝수로 반올림하고(ICU 기본), 모자라면 0을 채운다.
-  - 기호는 그 언어의 `symbol`이다(en-US `$`, en-CA `US$`). 자리·부호 자리는 `currencyFormats` standard 패턴이다(음수 패턴이 없으면 앞에 부호). 기호의 숫자 쪽 끝이 글자면 사이에 비분리 공백을 넣는다(`CHF 10.00` — CLDR `currencySpacing`). CLDR의 `alphaNextToNumber` 패턴도 같은 뜻이라 쓰지 않는다.
+  - 기호는 그 언어의 `symbol`이다(en-US `$`, en-CA `US$`). 자리·부호 자리는 `currencyFormats` standard 패턴이다(음수 패턴이 없으면 앞에 부호). 기호의 숫자 쪽 끝이 글자면 사이에 비분리 공백을 넣는다(`CHF 10.00` — CLDR `currencySpacing`). CLDR의 `alphaNextToNumber` 패턴은 쓰지 않는다: 428 locale 가운데 셋만 이 규칙과 다르고(en-IN·hi-Latn은 묶음이 3·3, uz-Arab은 기호 자리) 그 차이는 받아들인다.
   - 통화 전용 소수점·묶음 기호(`currencyDecimal`·`currencyGroup` — de-AT, fr-CH)를 쓴다. 한 통화만의 패턴·소수점·묶음도 쓴다(en-150의 유로는 다른 통화와 달리 `€10.00`이고, pt-CV의 CVE는 소수점이 `$`다).
   - API: `CultureRules::FormatCurrency(amount, out)`·`FormatDuration(span, out)`.
 - **데이터**: `cldr-numbers-full/main/<locale>/currencies.json`(숫자와 같은 428 locale)과 `cldr-core/supplemental/currencyData.json`. 생성기가 `CldrCurrencies.generated.h`를 만든다(정책 `cldr-tables`). 기호가 코드와 같고 자기 표기도 없는 통화는 싣지 않는다. `CultureRules`가 색인 하나를 더 가진다.

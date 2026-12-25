@@ -2,7 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
-#include <Core/NumericLimits.h>
+#include <Base/NumericLimits.h>
 #include <Core/Time/DateTime.h>
 #include <Core/Time/TimeSpan.h>
 #include <Localization/CodeTextId.h>
@@ -308,6 +308,17 @@ TEST(CultureCurrencies_MinorUnitsStayExact) {
     CHECK(CultureCurrenciesTestUnitsShow(NumericLimits<int64>::Max(), 15, "KWD",
                                          "KWD\xC2\xA0"
                                          "9,223.372"));
+    // 모든 단위 자릿수에서 1과 -1.5다.
+    int64 one = 1;
+    for (uint8 unitDigits = 0; unitDigits <= MaxTextNumberFractionDigits; ++unitDigits) {
+        CHECK(CultureCurrenciesTestUnitsShow(one, unitDigits, "USD", "$1.00"));
+        if (unitDigits != 0) {
+            CHECK(CultureCurrenciesTestUnitsShow(-one / 2 * 3, unitDigits, "USD", "-$1.50"));
+        }
+
+        one *= 10;
+    }
+
     // 실수 금액과 같은 글자다(0이 된 음수의 부호까지).
     SystemAllocator allocator;
     for (const StringView culture : {"en", "de-CH", "nl", "ar-EG", "bn"}) {
@@ -355,7 +366,8 @@ TEST(CultureCurrencies_AmountRejectsBadCodesAndDigits) {
 TEST(CultureCurrencies_EveryCultureFormatsCurrencyAndDuration) {
     SystemAllocator allocator;
     for (const detail::cldr::LocaleIndex& locale : detail::cldr::CurrencyLocales) {
-        const CultureRules rules = CultureCurrenciesTestRules(locale.locale);
+        REQUIRE(locale.index < detail::cldr::CurrencyProfilesCount);
+        const CultureRules rules = CultureCurrenciesTestRules(StringView(locale.key));
         for (const StringView code : {"USD", "EUR", "JPY", "KWD", "QQQ"}) {
             String positive(allocator);
             String negative(allocator);

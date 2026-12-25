@@ -102,7 +102,7 @@ internal static class LocCompilerTests
                 ("pattern_unclosed", Constant("Loc(\"A.B\", \"{Name\")"), "LocError_PatternUnclosedArgument"),
                 ("pattern_name", Constant("Loc(\"A.B\", \"{name}\")"), "LocError_PatternInvalidArgumentName"),
                 ("pattern_escape", Constant("Loc(\"A.B\", \"{{x}}\")"), "LocError_PatternInvalidArgumentName"),
-                ("pattern_type", Constant("Loc(\"A.B\", \"{N, duration}\")"), "LocError_PatternUnknownArgumentType"),
+                ("pattern_type", Constant("Loc(\"A.B\", \"{N, spellout}\")"), "LocError_PatternUnknownArgumentType"),
                 ("pattern_number", Constant("Loc(\"A.B\", \"{N, number, ::percent}\")"), "LocError_PatternInvalidNumberStyle"),
                 ("pattern_date", Constant("Loc(\"A.B\", \"{When, date, tiny}\")"), "LocError_PatternInvalidDateTimeStyle"),
                 ("pattern_duration", Constant("Loc(\"A.B\", \"{Took, duration, short}\")"), "LocError_PatternInvalidArgumentSyntax"),

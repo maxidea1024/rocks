@@ -446,12 +446,14 @@ TEST(TextHistory_RejectsMalformedBytes) {
     // 뿌리 자리의 잎·숫자 인자, 없는 표지, 남는 byte.
     const uint8 leafRoot[] = {1, 0, 0, 0, 0};
     const uint8 numberRoot[] = {6, 0, 0, 0, 0, 0, 0, 0, 0};
-    const uint8 unknownTag[] = {11, 0, 0, 0, 0, 0, 0, 0, 0};
+    const uint8 unknownTag[] = {14, 0, 0, 0, 0, 0, 0, 0, 0};
+    const uint8 unknownArgument[] = {4, 1, 0, 0, 0, 0, 1, 1, 'T', 14, 0, 0, 0, 0, 0, 0, 0, 0};
     const uint8 zeroTag[] = {0};
     const uint8 trailing[] = {5, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     CHECK(Rejects(leafRoot, ErrorCode::CorruptData));
     CHECK(Rejects(numberRoot, ErrorCode::CorruptData));
     CHECK(Rejects(unknownTag, ErrorCode::CorruptData));
+    CHECK(Rejects(unknownArgument, ErrorCode::CorruptData));
     CHECK(Rejects(zeroTag, ErrorCode::CorruptData));
     CHECK(Rejects(trailing, ErrorCode::CorruptData));
 
