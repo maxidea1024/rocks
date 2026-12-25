@@ -414,6 +414,7 @@ void PlayerController::OnTick(const TickContext& context) noexcept {
     actionContext.paused = context.paused;
     actionContext.hasPlayer = true;
     actionContext.gamepad = gamepad_;
+    actionContext.gestures = gestureRecognizerEnabled_ ? &gestures_ : nullptr;
     if (!cameraDirector_.IsNull()) {
         auto viewed = GetWorld().With<CameraDirector>(
             cameraDirector_, [&actionContext](CameraDirector& camera) noexcept {

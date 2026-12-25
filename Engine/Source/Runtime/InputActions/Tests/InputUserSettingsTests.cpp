@@ -994,6 +994,27 @@ TEST(InputUserSettings_LoadOverwritesAndClearedSlots) {
     CHECK(keys[0] == K(Key::Space));
 }
 
+// 5.2절: 바인딩의 키를 고를 때 키보드·터치·제스처는 서로 다른 종류다(UE bMatchBasicKeyTypes).
+TEST(InputUserSettings_KeysForBindingSeparatesGestures) {
+    SystemAllocator allocator;
+    InputUserSettings settings(allocator);
+    Builder builder(allocator, 76);
+    builder.Mappable(Jump, "Jump");
+    builder.Bind(Jump, "SpaceBar");
+    REQUIRE(builder.ok);
+    REQUIRE(settings.RegisterContext(builder.bundle));
+    const InputKey pinch = InputKey::FromGesture(TouchGesture::Pinch);
+    const InputKey finger = InputKey::FromTouch(0);
+    REQUIRE(settings.MapPlayerKey("Jump", 1, pinch, {}, true));
+    REQUIRE(settings.MapPlayerKey("Jump", 2, finger, {}, true));
+    Array<InputKey> keys(allocator);
+    for (const InputKey key : {K(Key::Space), pinch, finger}) {
+        REQUIRE(settings.KeysForBinding("Jump", key, keys));
+        REQUIRE(keys.Size() == 1);
+        CHECK(keys[0] == key);
+    }
+}
+
 // 생성자 할당 실패: 프로필이 없고 키 바꾸기는 NotFound다. 첫 등록·프로필 만들기·불러오기가 기본
 // 프로필을 다시 만든다. 불러오기 문서 할당 실패는 OutOfMemory이고 그대로다.
 TEST(InputUserSettings_RecoversDefaultProfileAndParseFailure) {

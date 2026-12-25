@@ -75,6 +75,7 @@ UE `EnhancedPlayerInput.cpp:488-717` 순서와 같다.
    - 한 평가 안에 눌렀다 뗀 키는 눌림 값(1)으로 Actuated 한 번이다(UE :603-612·294-308).
    - 판정: 이번 눌림은 `KeySample`의 `down || pressed`(한 평가 탭 포함), 직전 눌림은 직전 평가에서 그 키가 `down || pressed`였는지다(모든 키의 고정 비트 집합 — UE `KeyDownPrevious = bDownPrevious || IE_Pressed`, 그래서 한 평가 탭의 다음 평가는 값 0으로 평가되어 Released·Tap이 나고 Pressed의 직전 값이 풀린다). 둘 다 거짓이면 None이다(Actuated와 Held는 평가 여부만 가른다 — 둘 다 평가한다).
    - 터치 키(UE `bCorrectTouchBoolActionKeys`): Boolean 액션은 값을 `down || pressed`의 1·0으로, 축 액션은 닿아 있지 않으면 0으로 둔다.
+   - 제스처 키([터치 입력](../TouchInput.ko.md) 5.2절): `ActionEvalContext::gestures`에서 읽는다(null이면 빈 표본). Boolean 액션은 `down || pressed`의 1·0이다.
    - 무시 중인 바인딩은 키가 눌려 있으면 건너뛴다. 키가 놓여 있거나 이번 평가에 놓임이 있었으면(놓고 다시 누름 포함) 무시를 풀고 그 평가부터 평가한다(UE :575-586, `InputKey`가 IE_Released에서 바로 푼다 — :309-323).
    - chord 대상 상태: 바인딩을 평가할 때마다 그 액션의 바인딩 수준 결합 상태를 chord 작업 배열(4.2절 8)에 쓴다. 뒤 바인딩의 ChordAction·ChordBlocker가 읽는다(재정렬로 대상이 먼저 온다).
    - **None이면 그 바인딩을 평가하지 않는다.** 값 초기화도 트리거 갱신도 하지 않는다. 단 alwaysTick 트리거가 있는 바인딩은 None이어도 평가한다(UE :220).

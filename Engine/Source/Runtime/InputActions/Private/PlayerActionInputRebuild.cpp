@@ -241,6 +241,11 @@ Result<void> RebuildCopyModifiers(Array<InputModifier>& out, Span<const InputMod
 
 bool PlayerActionInput::KeyDownForRebuild(const InputState* state, uint32 gamepad,
                                           InputKey key) const noexcept {
+    // 제스처는 무시하지 않는다(UE 제스처 키에는 bDown이 없다 — TouchInput 5.2절).
+    if (key.IsGesture()) {
+        return false;
+    }
+
     if (state != nullptr) {
         return ReadKey(*state, gamepad, key).down;
     }

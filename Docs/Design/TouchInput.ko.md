@@ -1,6 +1,6 @@
 # 터치 입력 — 멀티터치·제스처·터치 조작·모바일 backend
 
-개정 2 (2026-11-24, 개정 1에 UE 5.8 교차 검증 반영). 설계만 한다. 구현은 아래 6절 순서를 따르며 지금 착수하지 않는다.
+개정 3 (2026-12-25, 5.2절 제스처 키 세부, 5.4절 구현 상태와 fallback 정리, TD17–TD19). 이전: 개정 2(2026-11-24, 개정 1에 UE 5.8 교차 검증 반영). 구현은 아래 6절 순서를 따른다.
 
 ## 1. 목적과 범위
 
@@ -160,9 +160,17 @@ UE 5.8 소스(`C:\github\UnrealEngine`, 경로는 `Engine/Source` 기준)에서 
 
 입력 상세 계획 I05–I07(액션·trigger·context·rebind, Enhanced Input 구조 — ComponentCatalog CD7·CR21)에 다음 원천을 더한다.
 
-- `Touch0`–`Touch9`: 디지털 값(닿음)과 2D 값(위치). UE `EKeys::Touch1–10`에 대응한다. Rocks 이름은 0부터 시작하며 대응표(7절)에 적는다.
-- `GesturePinch`·`GestureRotate`·`GestureFlick`: 1D 값이다.
-- UI가 처리한 터치는 게임 원천이 받지 않는다(5.4절). 입력 상세 계획의 source consume 규칙(IT14)을 그대로 쓴다.
+- **손가락 키** `InputKey::FromTouch(0–9)`: 디지털 값(닿음)과 2D 값(위치)이다. 저장 이름은 UE `EKeys`와 같은 `Touch1`–`Touch10`이다(InputActions IAD4 — 키 이름은 업계 공용 식별자). 구현돼 있다(CR21 IA1).
+- **제스처 키** `InputKey::FromGesture(TouchGesture)`: 종류는 `InputKeyKind::Gesture`, 1D 축 값이다. 저장 이름은 `Gesture_Pinch`·`Gesture_Rotate`·`Gesture_Flick`이다.
+  - UE의 `Gesture_Pan`·`Gesture_Tap`·`Gesture_LongPress`는 UE 인식기도 만들지 않으므로 키를 두지 않는다. 그 이름은 `ParseInputKey`가 `NotFound`를 낸다.
+  - 값은 그 플레이어의 `TouchGestureRecognizer`에서 읽는다. `ActionEvalContext::gestures`로 넘기고, 인식이 꺼져 있으면 null이라 늘 빈 표본이다.
+  - 표본: `down`은 진행 중, `pressed`는 이번 프레임에 시작, `released`는 이번 프레임에 끝이다. 원시값은 진행 중이거나 이번에 시작했으면 제스처 값, 아니면 0이다.
+  - 끝난 제스처의 값은 0이다(TD17). 그래서 액션이 다음 평가에 Completed로 끝난다. UE `InputGesture`는 `RawValue`에 마지막 값을 남겨 Enhanced Input 액션이 계속 작동한다.
+  - 정확히 오른쪽(0도) Flick은 키 값이 360이다(TD18). 0이면 축 액션이 작동하지 않는다. `PlayerController::Gesture`의 값은 그대로 0이다.
+  - Boolean 액션은 손가락 키처럼 `down || pressed`의 1·0을 쓴다. Rotate의 시작 값 0에서도 작동한다.
+  - 컨텍스트를 바꿀 때의 "눌려 있던 키 무시"는 제스처에 걸지 않는다. UE도 제스처 키에는 `bDown`이 없어 걸리지 않는다.
+  - 리바인딩의 같은 종류 판정(UE `bMatchBasicKeyTypes`)에 제스처 여부를 더한다. 화면의 장치 판정(`IsKeyForScreenDevice`)에서는 터치 장치의 키다.
+- UI가 처리한 터치는 게임 원천이 받지 않는다(5.4절). 그래서 제스처 인식도 게임 몫의 손가락만 본다.
 
 ### 5.3 터치 조작 (가상 조이스틱)
 
@@ -176,10 +184,10 @@ UE 5.8 소스(`C:\github\UnrealEngine`, 경로는 `Engine/Source` 기준)에서 
 
 ### 5.4 UI 터치 라우팅
 
-- UiToolkit 3.8절 입력 라우팅에 터치를 마우스와 같은 포인터 이벤트로 넣는다. 포인터 이벤트에는 포인터 번호(손가락 0–9, 마우스 `MousePointerIndex`)와 "터치인지" 표지를 더한다.
-- Element가 터치를 처리하지 않으면 같은 위치의 마우스 이벤트로 다시 보낸다(UE `bTouchFallbackToMouse`, 기본 켬, 설정 `ui.touch_fallback_to_mouse`).
-- UI가 처리한 터치는 게임 원천에서 빠진다(5.2절).
-- 이 절은 UiToolkit PW5(창별 입력 이벤트)·3.8절에 묶인다. 지금 UiToolkit 3.8절에는 터치가 없다(EngineImplementationPlan 21.4절은 3.8–3.10절에 터치가 있다고 적었다). UiToolkit은 500줄을 넘어 장별 분할 대상이라, 맡은 세션이 다음 수정 때 3.8절이 이 절을 가리키게 고친다.
+- 터치는 마우스와 같은 포인터 이벤트로 간다(`ui::PointerEvent` — `source`가 `Touch`, `pointerId`가 손가락 번호, 버튼은 늘 왼쪽). 변환은 `ui::InputAdapter`(화면 UI)와 `GameViewportUi`(월드 위젯)가 한다. capture·끌기 감지·누름 관찰자는 (종류·사용자·포인터 번호)마다 따로다. 구현돼 있다(UiToolkit UW 단계).
+- **마우스 fallback은 따로 두지 않는다(TD19).** UE는 Slate widget의 터치 처리기와 마우스 처리기가 달라서, 처리하지 않은 터치를 같은 widget의 마우스 처리기로 다시 보낸다(`bTouchFallbackToMouse`). Rocks Element는 처리기 하나(`OnPointerEvent`)가 둘을 모두 받으므로 UE 기본값(켬)과 결과가 같다. 터치를 다르게 다루는 Element만 `source`를 본다.
+- UI가 처리한 터치는 게임 원천에서 빠진다(5.2절). `GameInputFilter`가 손가락마다 누름의 주인(UI·게임)을 기억해 이동과 끝을 같은 쪽에 보낸다(UiToolkit 51.6절).
+- 남은 차이는 UI 쪽에 요청했다: 터치가 닿은 동안의 hover 들어옴·나감 통지(UE `OnMouseEnter`·`OnMouseLeave` — `SlateApplication.cpp` `RoutePointerDownEvent`·`RoutePointerUpEvent`), 이름 바꾸기 글자(`InlineEditableText`)의 터치 누름이다.
 
 ### 5.5 Actor·Component 터치 이벤트
 
@@ -194,10 +202,10 @@ UE 5.8 소스(`C:\github\UnrealEngine`, 경로는 `Engine/Source` 기준)에서 
 | TI1 | Input: 터치 이벤트 셋·`hasForce`·`InputState` 터치 질의·취소·포커스 상실·큐 손실 복구, 배정기(프레임 경계 반환), 마우스 흉내 설정, `Key::Back` | 없음 | 합성 이벤트 단위 시험: edge, 한 프레임 시작+끝, 프레임 안 번호 재사용 없음, 11번째 손가락, FocusLost, 큐 손실 뒤 require-release, 흉내 시 마우스 이벤트 없음 |
 | TI2 | Windows `WM_POINTER` 터치·펜 backend, 터치 → 마우스 중복 없음, 취소 플래그·capture 상실 | TI1 | 메시지 변환 단위 시험, 실제 터치 화면·펜은 사람 확인(없으면 NOT RUN) |
 | TI3 | `TouchGestureRecognizer`(Pinch·Rotate·Flick)·설정·PlayerController 질의 | TI1, ER S12(완료) | 프레임 기반 golden 시험(UE 판정 수치와 같은 경계) |
-| TI4 | 액션 매핑 원천(`Touch0–9`·제스처)과 UI 소비 | TI1–TI3, TI7, 입력 I05–I07(CR21) | IT13·IT14에 터치 열 추가 |
+| TI4 | 액션 매핑의 제스처 키(손가락 키는 CR21에서 끝남)와 UI 소비 | TI1–TI3, TI7, CR21 | 키 이름·번호·표본·종류 단위 시험, 평가기의 제스처 생애(시작·진행·끝·한 프레임 Flick·0도 Flick·Boolean·인식 꺼짐·컨텍스트 교체), PlayerController에서 합성 터치 → 액션, UI가 가진 손가락은 제스처에 들지 않음 |
 | TI5 | Android NativeActivity 창·입력 backend(터치·마우스·키·패드·뒤로 가기), PlatformLayer 창 신호 기록 | TI1, Android APK 패키징, Android 그래픽 backend | 이벤트 변환 단위 시험(NDK), 에뮬레이터·기기 사람 확인 |
 | TI6 | `TouchControlsAsset`·`VirtualJoystickElement`·표시 설정 | TI4, TI7, UiToolkit UiFramework·UiScreens, 화면 마일스톤 | UI CPU 시험(판정과 불투명도 시간은 프레임 수로), 기기 사람 확인 |
-| TI7 | UI 터치 라우팅·마우스 fallback | TI1, UiToolkit PW5·3.8절 | UiToolkit 라우팅 시험에 터치 열 |
+| TI7 | UI 터치 라우팅과 게임 원천에서 빼기(5.4절) | TI1, UiToolkit PW5·3.8절 | UiFramework·UiWorld 시험의 터치 열 |
 | TI8 | Actor·Component 터치 이벤트 | TI1, RS0 ViewDesc, 물리 trace | World 시험(판정은 가짜 trace 주입) |
 | — | I08 replay schema에 터치 열 | TI1, I08 | IT21에 터치 열 |
 
@@ -209,20 +217,20 @@ TI3(2026-11-24): `input::TouchGestureRecognizer`(Input 모듈 — Gameplay 없�
 
 설정 연결(2026-11-24): Input 모듈이 `input.use_mouse_for_touch`·`input.enable_gesture_recognizer`(둘 다 기본 false, 실행 중 변경 가능한 CVar — Rocks 이름 관례대로 snake_case)를 등록한다(`Input/InputSettings.h`). 호스트(Sandbox)가 프레임마다 `InputState::SetMouseTouchEmulation(UseMouseForTouchSetting())`을, `GameInstanceClient::OnEngineTick`이 각 PlayerController에 `ApplyGestureRecognizerSetting`을 넣는다. `SetGestureRecognizerEnabled`로 명시한 컨트롤러는 설정보다 우선하고 `UseGestureRecognizerSetting`으로 되돌린다. GameInstanceClient는 엔진 시작 때 `input.*`를 멱등 등록해, 시험처럼 직접 만든 설정 문맥에서도 읽을 수 있게 한다. 시험은 `GameplayInputSettings_GestureRecognizerFollowsTheSetting`이다.
 
-TI1–TI3은 화면·UI와 무관하다. 그래도 계획 순서를 지켜 입력 상세 계획의 I 단계와 함께 착수한다. 이 문서는 그때 터치가 빠지지 않게 하려는 것이다.
+TI7(2026-12-25 확인): 라우팅과 소비는 UiToolkit UW·UG2 단계에서 구현됐다(5.4절). 시험은 UiFramework `ButtonInteractionTests`·`TouchPanTests`·`DragDropTests`·`ListViewTests`와 UiWorld `GameViewportTests`·`WorldWidgetHardwareInputTests`다.
 
 ## 7. Rocks 이름 대응
 
 | UE | Rocks |
 |---|---|
-| `ETouchIndex::Touch1–Touch10` | 손가락 번호 0–9(`MaxTouches`), 매핑 원천 `Touch0–Touch9` |
+| `ETouchIndex::Touch1–Touch10`·`EKeys::Touch1–10` | 손가락 번호 0–9(`MaxTouches`), `InputKey::FromTouch(0–9)`(저장 이름은 UE와 같은 `Touch1–Touch10`) |
 | `ETouchIndex::CursorPointerIndex` | `MousePointerIndex` |
 | `OnTouchStarted`·`OnTouchMoved`·`OnTouchEnded`·`OnTouchForceChanged` | `TouchBegan`·`TouchMoved`(압력 포함)·`TouchEnded` |
 | `UE::FTouchState` | `InputState`의 손가락별 상태 |
-| `FGestureRecognizer`·`EKeys::Gesture_*`·`bEnableGestureRecognizer` | `TouchGestureRecognizer`·`GesturePinch` 등·`input.enable_gesture_recognizer` |
+| `FGestureRecognizer`·`EKeys::Gesture_*`·`bEnableGestureRecognizer` | `TouchGestureRecognizer`·`InputKey::FromGesture`(저장 이름 `Gesture_Pinch` 등)·`input.enable_gesture_recognizer` |
 | `EKeys::Android_Back` | `input::Key::Back` |
 | `UTouchInterface`·`SVirtualJoystick` | `TouchControlsAsset`·`VirtualJoystickElement` |
-| `bUseMouseForTouch`·`bTouchFallbackToMouse` | `input.use_mouse_for_touch`·`ui.touch_fallback_to_mouse` |
+| `bUseMouseForTouch`·`bTouchFallbackToMouse` | `input.use_mouse_for_touch`·대응 없음(TD19) |
 | `DefaultTouchInterface`·`bAlwaysShowTouchInterface` | `input.default_touch_controls`·`input.always_show_touch_controls` |
 | `bEnableTouchEvents`·`bEnableTouchOverEvents` | `enableTouchEvents`·`enableTouchOverEvents` |
 
@@ -239,13 +247,16 @@ TI1–TI3은 화면·UI와 무관하다. 그래도 계획 순서를 지켜 입�
 | TD7 | Android 진입은 NativeActivity 상속 액티비티 + `android_native_app_glue` | UE 5.8과 같다(UE `GameActivity`는 NativeActivity를 상속한 자체 클래스). AndroidX games-activity는 UE와 달라 쓰지 않는다. 텍스트 입력(IME)은 PW3에서 Java 쪽을 더한다 |
 | TD8 | 제스처 인식은 Pinch·Rotate·Flick만, 기본 꺼짐. Tap·Hold는 매핑 trigger | UE 인식기·기본값과 같다 |
 | TD9 | 가상 조이스틱은 게임패드 원천을 만든다 | UE와 같다. 게임 코드가 패드와 터치를 따로 다루지 않는다 |
-| TD10 | UI 미처리 터치는 마우스로 다시 보낸다(기본 켬) | UE `bTouchFallbackToMouse` 기본 true |
+| TD10 | UI 미처리 터치는 마우스로 다시 보낸다(기본 켬) — TD19가 대체했다 | UE `bTouchFallbackToMouse` 기본 true |
 | TD11 | 마우스로 터치 흉내는 기본 꺼짐. 켜면 손가락 0번을 쓰고 그 버튼의 마우스 이벤트는 만들지 않는다 | UE와 같다. 같은 입력을 두 번 처리하지 않는다 |
 | TD12 | OS 제스처 이벤트(`OnTouchGesture` — 트랙패드 확대·회전·스크롤)는 이번 범위 밖 | 데스크톱 트랙패드 기능이고 Android 터치와 무관하다. 필요하면 PW5에 더한다 |
 | TD13 | 압력은 OS 값을 넘기고 `hasForce`로 지원 여부를 표시한다 | UE는 1.0 고정이다. 값이 있는데 버릴 이유가 없고, 표지로 "가짜 값" 문제를 피한다. API 모양은 UE(`Force` 인자)와 같다 |
 | TD14 | 제스처 거리 임계에 DPI 배율(PW2)을 곱한다 | UE는 픽셀 고정이라 고밀도 화면에서 판정이 달라진다. 배율 1.0일 때 UE와 같다 |
 | TD15 | Android `ACTION_OUTSIDE`는 무시한다 | 시작이 없는 포인터다. UE는 Ended로 보내지만 Rocks require-release 규칙에서는 버려지므로 만들지 않는다 |
 | TD16 | 큐 손실 때 모든 손가락을 취소 끝으로 하고 require-release | 입력 상세 계획 18.3절 규칙. 버려진 끝 이벤트로 손가락이 눌린 채 남는 것을 막는다 |
+| TD17 | 끝난 제스처 키의 값은 0이다 | UE는 `RawValue`에 마지막 값이 남아 Pinch 액션이 손을 뗀 뒤에도 계속 작동한다. UE도 손가락 키에서는 같은 문제를 고쳤다(`bCorrectTouchBoolActionKeys`) |
+| TD18 | 정확히 0도인 Flick의 키 값은 360이다 | 같은 방향이면서 0이 아니어서 축 액션이 작동한다. 수평 스와이프에서 실제로 나오는 값이다(TI3 에뮬레이터 확인) |
+| TD19 | 마우스 fallback 설정을 두지 않는다 | Rocks Element는 처리기 하나가 마우스와 터치를 모두 받아 UE 기본값과 결과가 같다. 다시 보내면 같은 처리기가 두 번 불린다 |
 
 ## 9. 남는 한계
 

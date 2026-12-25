@@ -13,6 +13,18 @@ bool EvaluateIsDigital(InputKey key) noexcept {
            key.kind == InputKeyKind::GamepadButton || key.kind == InputKeyKind::Touch;
 }
 
+// 이번 평가의 키 표본이다. 제스처는 인식기에서, 나머지는 입력 상태에서 읽는다.
+KeySample EvaluateReadKey(const InputState& state, const ActionEvalContext& context,
+                          InputKey key) noexcept {
+    if (!key.IsGesture()) {
+        return ReadKey(state, context.gamepad, key);
+    }
+
+    return context.gestures != nullptr
+               ? ReadGestureKey(*context.gestures, static_cast<TouchGesture>(key.code))
+               : KeySample{};
+}
+
 // 값의 성분 수다(UE NumComponents = max(1, ValueType)).
 uint32 EvaluateComponents(InputValueType type) noexcept {
     const auto components = static_cast<uint32>(type);
@@ -171,7 +183,8 @@ void PlayerActionInput::EvaluateInjections(const ModifierContext& modifierContex
     }
 }
 
-void PlayerActionInput::RecordDownKeys(const InputState& state, uint32 gamepad) noexcept {
+void PlayerActionInput::RecordDownKeys(const InputState& state,
+                                       const ActionEvalContext& context) noexcept {
     for (uint64& word : lastDownKeys_) {
         word = 0;
     }
@@ -180,7 +193,7 @@ void PlayerActionInput::RecordDownKeys(const InputState& state, uint32 gamepad) 
     // 한 평가 탭의 다음 평가가 놓기로 평가된다).
     auto record = [&](InputKey key) noexcept {
         const uint32 slot = InputKeySlot(key);
-        const KeySample sample = ReadKey(state, gamepad, key);
+        const KeySample sample = EvaluateReadKey(state, context, key);
         if (slot < InputKeySlotCount && (sample.down || sample.pressed)) {
             lastDownKeys_[slot / KeyBitsPerWord] |= uint64{1} << (slot % KeyBitsPerWord);
         }
@@ -209,6 +222,10 @@ void PlayerActionInput::RecordDownKeys(const InputState& state, uint32 gamepad) 
     for (uint32 code = 0; code < MaxTouches; ++code) {
         record(InputKey{InputKeyKind::Touch, static_cast<uint16>(code)});
     }
+
+    for (uint32 code = 0; code < TouchGestureCount; ++code) {
+        record(InputKey{InputKeyKind::Gesture, static_cast<uint16>(code)});
+    }
 }
 
 Result<void> PlayerActionInput::Evaluate(const InputState& state,
@@ -235,7 +252,7 @@ Result<void> PlayerActionInput::Evaluate(const InputState& state,
     // ---- 바인딩 루프(4.3절 2) ----
     for (BindingEntry& binding : bindings_) {
         ActionEntry& action = actions_[binding.action];
-        const KeySample sample = ReadKey(state, context.gamepad, binding.key);
+        const KeySample sample = EvaluateReadKey(state, context, binding.key);
         // 무시 중: 눌려 있으면 건너뛰고, 놓였으면 풀고 이번부터 평가한다(UE :575-586).
         if (binding.ignored) {
             // 놓임이 왔으면 같은 평가의 다시 누름도 평가한다(UE InputKey가 IE_Released에서 바로
@@ -254,11 +271,12 @@ Result<void> PlayerActionInput::Evaluate(const InputState& state,
         }
 
         InputValue raw = sample.raw;
-        // 터치(UE bCorrectTouchBoolActionKeys): Boolean은 눌림 1·0, 축은 닿아 있지 않으면 0.
-        if (binding.key.IsTouch()) {
+        // 터치(UE bCorrectTouchBoolActionKeys)와 제스처: Boolean은 눌림 1·0이다. 터치 축은 닿아
+        // 있지 않으면 0이다(제스처 값은 끝나면 이미 0이고, 한 프레임 Flick은 그 값을 쓴다).
+        if (binding.key.IsTouch() || binding.key.IsGesture()) {
             if (action.settings.valueType == InputValueType::Boolean) {
                 raw = InputValue::FromBool(down);
-            } else if (!sample.down) {
+            } else if (binding.key.IsTouch() && !sample.down) {
                 raw = InputValue(raw.type, Vec3d());
             }
         }
@@ -326,7 +344,7 @@ Result<void> PlayerActionInput::Evaluate(const InputState& state,
         }
     }
 
-    RecordDownKeys(state, context.gamepad);
+    RecordDownKeys(state, context);
     dispatchPending_ = true;
     return outcome;
 }

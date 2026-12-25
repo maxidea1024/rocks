@@ -2343,6 +2343,22 @@ TEST(UiWorld_GameInputFilterTouchFollowsOwner) {
     CHECK(pass(InputEvent::TouchBegan(1, OutsideTarget, OutsideTarget)));
     CHECK(pass(InputEvent::TouchMoved(1, InsideTarget, InsideTarget)));
     CHECK(pass(InputEvent::TouchEnded(1, InsideTarget, InsideTarget)));
+
+    // UI가 가진 손가락은 게임의 제스처에 들지 않는다(TouchInput 5.2절): 두 손가락이 닿아도 게임이
+    // 보는 손가락은 하나라 Pinch가 없다.
+    const InputEvent both[] = {InputEvent::TouchBegan(0, InsideTarget, InsideTarget),
+                               InputEvent::TouchBegan(1, OutsideTarget, OutsideTarget)};
+    toGame.Clear();
+    CHECK(
+        filter.Filter(*fixture.client, fixture.viewport, Span<const InputEvent>(both, 2), toGame));
+    input::InputState game;
+    game.BeginFrame(toGame.View());
+    input::TouchGestureRecognizer recognizer;
+    constexpr float GestureFrameSeconds = 0.05f;
+    recognizer.Update(game, GestureFrameSeconds);
+    CHECK(game.TouchCount() == 1 && !recognizer.Gesture(input::TouchGesture::Pinch).active);
+    CHECK(!pass(InputEvent::TouchEnded(0, InsideTarget, InsideTarget)));
+    CHECK(pass(InputEvent::TouchEnded(1, OutsideTarget, OutsideTarget)));
     CHECK(fixture.viewport.PlayerLayer(player)->RemoveChild(*target.Value()));
 }
 

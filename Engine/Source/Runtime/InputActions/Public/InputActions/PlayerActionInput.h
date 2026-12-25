@@ -304,7 +304,7 @@ private:
                         Span<const InputModifier> modifiers, bool continuous) noexcept;
     void EvaluateInjections(const ModifierContext& modifierContext,
                             const TriggerContext& triggerContext) noexcept;
-    void RecordDownKeys(const InputState& state, uint32 gamepad) noexcept;
+    void RecordDownKeys(const InputState& state, const ActionEvalContext& context) noexcept;
 
     Allocator* allocator_;
     Array<ContextEntry> contexts_;
