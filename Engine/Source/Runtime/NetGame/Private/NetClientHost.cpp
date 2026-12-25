@@ -319,6 +319,10 @@ void NetClientHost::UpdateSession(GameInstance& game) noexcept {
 }
 
 void NetClientHost::Receive() noexcept {
+    if (receiver_ != nullptr) {
+        receiver_->SetApplyLog(shared_.Replication().logApply);
+    }
+
     if (session_ && !sessionClosed_) {
         ++tick_;
         auto received = session_->Receive(tick_);
@@ -534,8 +538,10 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
         return receiver;
     }
 
+    const NetReplicationSettings settings = shared_.Replication();
     NetClientReplicationDesc desc;
-    desc.maxNewNames = shared_.Replication().maxNewNames;
+    desc.maxNewNames = settings.maxNewNames;
+    desc.warnClientWrites = settings.warnClientWrites;
     // 이쪽의 설정이 아니라 서버가 싣는 대로 읽는다.
     desc.recordGuards = (accepted.stateChecks & NetCheckRecordGuards) != 0;
     desc.checksum = (accepted.stateChecks & NetCheckStateSums) != 0;

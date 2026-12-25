@@ -1998,6 +1998,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedAimActor::aim",
+      "id": "262e8f37749640399450f125ad82ecad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::ReplicatedComponent::charge",
       "id": "176addf812f14d0bac68b98b1400f417",
       "aliases": [],
@@ -3598,6 +3605,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::ReplicatedActor",
       "id": "8837545251ac4ccb981ac24b2ab035f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedAimActor",
+      "id": "c877c21eb336458ea56fed8ed5130290",
       "aliases": [],
       "retired": false
     },

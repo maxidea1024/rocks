@@ -1,4 +1,5 @@
 #include "NetClientReferences.h"
+#include "NetClientWriteGuard.h"
 #include "NetCompareReferences.h"
 #include "NetFieldChange.h"
 #include "NetReplicationLog.h"
@@ -25,6 +26,27 @@ void CountApplied(const NetValueContext& context, const NetStat& stat) noexcept 
     }
 }
 
+StringView ReasonText(NetDestroyReason reason) noexcept {
+    switch (reason) {
+    case NetDestroyReason::Destroyed:
+        return "(destroyed)";
+    case NetDestroyReason::OutOfScope:
+        return "(out of scope)";
+    case NetDestroyReason::Reset:
+        break;
+    }
+
+    return "(reset)";
+}
+
+StringView RoleText(bool controlling, bool owned) noexcept {
+    if (controlling) {
+        return owned ? "Controlling, owned" : "Controlling";
+    }
+
+    return owned ? "Observing, owned" : "Observing";
+}
+
 } // namespace
 
 void NetClientReplication::ApplyGroup(Reach reach, const NetValueContext& context) noexcept {
@@ -48,6 +70,9 @@ void NetClientReplication::ApplyGroup(Reach reach, const NetValueContext& contex
     ReleaseSettled(context);
     if (context.stats != nullptr) {
         context.stats->Set(StatReplUnresolvedRefs, static_cast<double>(uses_.MissingCount()));
+        if (writeGuard_) {
+            context.stats->Add(StatReplClientWrites, writeGuard_->TakeCount());
+        }
     }
 }
 
@@ -56,8 +81,10 @@ void NetClientReplication::TellRemovals() noexcept {
     for (const Removal& removal : removals_) {
         if (removal.part.IsNull()) {
             host_->Destroy(removal.id, removal.root, removal.reason);
+            NoteStep("removed", removal.id, WholeObject, ReasonText(removal.reason));
         } else {
             host_->DestroySubobject(removal.id, removal.root, removal.part);
+            NoteStep("removed", removal.id, removal.number);
         }
     }
 
@@ -146,9 +173,11 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
         typeMismatch_ = typeMismatch_ || spawned.Error() == ErrorCode::TypeMismatch;
         slot.discarded = true;
         ++progress_;
+        NoteStep("gave up", id, WholeObject, type.Schema().Name());
         return;
     }
 
+    NoteStep("created", id, WholeObject, type.Schema().Name());
     slot.spawned = true;
     ++progress_;
     slot.storedOwned = slot.owned;
@@ -165,6 +194,7 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
     for (usize part = 1; part < made.Size(); ++part) {
         if (!slot.parts[part].ref.IsValid() && !made[part].IsNull()) {
             host_->DestroySubobject(id, made[0], made[part]);
+            NoteStep("removed", id, part);
         }
     }
 
@@ -194,6 +224,7 @@ void NetClientReplication::SpawnParts(uint32 index, Slot& slot) noexcept {
             store_.SetObject(part.ref, made.Value());
             part.made = true;
             ++progress_;
+            NoteStep("created", id, number, store_.Type(part.ref)->Schema().Name());
             RewriteUsers(NetObjectReference{.object = id, .part = PartNumber(slot, number)});
             continue;
         }
@@ -214,6 +245,7 @@ void NetClientReplication::SpawnParts(uint32 index, Slot& slot) noexcept {
                    ErrorCodeName(checked.Error()));
         part.discarded = true;
         ++progress_;
+        NoteStep("gave up", id, number);
     }
 }
 
@@ -250,6 +282,10 @@ void NetClientReplication::WriteObject(uint32 index, Slot& slot,
 
         if (IsTransient(object.Error())) {
             HoldChanges(slot, ref); // 표시가 모두 남는다
+            wrote_ = NetFieldMask{};
+            NoteWritten(NetObjectId(index, slot.generation),
+                        static_cast<usize>(&part - slot.parts.Data()), store_.Type(ref)->Schema(),
+                        store_.DirtyFields(ref), store_.DirtyFields(ref));
             continue;
         }
 
@@ -294,7 +330,9 @@ NetFieldMask NetClientReplication::WritePart(uint32 index, Slot& slot, Part& par
     const Span<const NetSchemaField> fields = store_.Type(part.ref)->Schema().Fields();
     const NetFieldMask dirty = store_.DirtyFields(part.ref);
     const bool known = slot.changes && slot.changes->HasAny(part.ref);
+    const auto position = static_cast<usize>(&part - slot.parts.Data());
     NetFieldMask remaining;
+    wrote_ = NetFieldMask{};
     for (usize field = 0; field < fields.Size();) {
         // 나뉜 필드는 이어져 있다.
         const uint32 number = fields[field].source;
@@ -308,12 +346,14 @@ NetFieldMask NetClientReplication::WritePart(uint32 index, Slot& slot, Part& par
         }
     }
 
+    NoteWritten(NetObjectId(index, slot.generation), position, store_.Type(part.ref)->Schema(),
+                dirty, remaining);
     // 받은 것은 읽을 때 표시했다. 가리키던 객체가 생기거나 없어져 다시 쓴 것도 옮긴다.
     if (HasPlacement(slot) && part.ref == slot.parts[slot.placement].ref) {
         MarkPlace(index, slot);
     }
 
-    if (IsPartPlace(slot, static_cast<usize>(&part - slot.parts.Data()))) {
+    if (IsPartPlace(slot, position)) {
         ++progress_;
         part.placePending = slot.finished; // 대기열에 있다. 거기서 쓰고 있다
     }
@@ -361,6 +401,7 @@ void NetClientReplication::WriteSource(uint32 index, Slot& slot, const Part& par
         }
 
         if (written) {
+            wrote_.Set(field);
             continue;
         }
 
@@ -412,6 +453,7 @@ Result<void> NetClientReplication::WriteField(uint32 index, NetStateRef ref, usi
         // Registry의 쓰기 연산이 스스로 내는 통지다. 다 쓴 뒤 순서대로 낸다(TellChange).
         const NotifySuppression quiet =
             registry_->SuppressNotifications(access_, store_.Object(ref), fieldId);
+        const NetClientWriteGuard::Pause ours(writeGuard_.Get());
         written =
             type.Schema().Dequantize(field, store_.State(ref), type.Value(object, field), context);
         unexpected = quiet.Unexpected();
@@ -442,6 +484,8 @@ void NetClientReplication::StoreRoles(Reach reach) noexcept {
             slot.storedControlling = slot.controlling;
             host_->SetRole(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref),
                            RoleFor(slot.controlling), slot.owned);
+            NoteStep("role", NetObjectId(index, slot.generation), WholeObject,
+                     RoleText(slot.controlling, slot.owned), ": ");
         }
     }
 }
@@ -466,10 +510,12 @@ bool NetClientReplication::FinishRoot(uint32 index, Slot& slot,
         CountApplied(context, StatReplFinishFailed);
         Log::Error(LogNetRepl, "Object {Index} of {Type} failed to start and is not shown: {Error}",
                    index, type.Schema().Name(), ErrorCodeName(done.Error()));
+        NoteStep("gave up", NetObjectId(index, slot.generation));
         DiscardObject(index, slot);
         return true;
     }
 
+    NoteStep("finished", NetObjectId(index, slot.generation));
     bool failed = false;
     for (usize part = 1; part < slot.baseParts; ++part) {
         if (!slot.parts[part].made || !done.Value().lost.Test(part)) {
@@ -479,8 +525,13 @@ bool NetClientReplication::FinishRoot(uint32 index, Slot& slot,
         CountApplied(context, StatReplFinishFailed);
         Log::Error(LogNetRepl, "The {Part} subobject of object {Index} of {Type} failed to start",
                    store_.Type(slot.parts[part].ref)->Schema().Name(), index, type.Schema().Name());
+        NoteStep("gave up", NetObjectId(index, slot.generation), part);
         DiscardPart(index, slot, part);
         failed = true;
+    }
+
+    for (usize part = 0; part < slot.baseParts; ++part) {
+        WatchPart(slot.parts[part]);
     }
 
     return failed;
@@ -513,6 +564,8 @@ bool NetClientReplication::FinishParts(Reach reach, uint32 index, Slot& slot,
         const auto done = host_->FinishSubobject(NetObjectId(index, slot.generation), root,
                                                  store_.Object(part.ref));
         if (done) {
+            NoteStep("finished", NetObjectId(index, slot.generation), number);
+            WatchPart(part);
             if (!IsPartPlace(slot, number)) {
                 MarkParts(index, slot); // 끝내는 동안 게임 코드가 옮겼을 수 있다
             }
@@ -525,6 +578,7 @@ bool NetClientReplication::FinishParts(Reach reach, uint32 index, Slot& slot,
                    "The {Part} subobject of object {Index} of {Type} failed to start: {Error}",
                    store_.Type(part.ref)->Schema().Name(), index,
                    store_.Type(slot.parts[0].ref)->Schema().Name(), ErrorCodeName(done.Error()));
+        NoteStep("gave up", NetObjectId(index, slot.generation), number);
         DiscardPart(index, slot, number);
         failed = true;
     }
@@ -557,6 +611,7 @@ void NetClientReplication::DiscardPart(uint32 index, Slot& slot, usize number) n
         slot.changes->RemoveState(part.ref);
     }
 
+    UnwatchState(part.ref);
     uses_.RemoveState(part.ref);
     store_.SetObject(part.ref, ObjectHandle{});
     store_.KeepDirty(part.ref, NetFieldMask{});
@@ -650,7 +705,9 @@ void NetClientReplication::Release(uint32 index, Slot& slot,
     }
 
     CountApplied(context, StatReplDetached);
+    UnwatchParts(slot); // 이제 이쪽의 객체다
     host_->Detach(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref));
+    NoteStep("released", NetObjectId(index, slot.generation));
     for (Part& part : slot.parts) {
         if (part.ref.IsValid()) {
             part.kept = store_.Object(part.ref);
@@ -744,11 +801,13 @@ void NetClientReplication::ReleaseUnapplied(const NetValueContext& context) noex
             ReportUnfinished(index, slot, context);
         }
 
-        for (Part& part : slot.parts) {
+        for (usize number = 0; number < slot.parts.Size(); ++number) {
+            Part& part = slot.parts[number];
             if (part.made && !part.finished) {
                 part.made = false;
                 host_->DestroySubobject(id, store_.Object(slot.parts[0].ref),
                                         store_.Object(part.ref));
+                NoteStep("removed", id, number);
             }
         }
 
@@ -760,6 +819,7 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     const Working working(*this);
     RequireOutsideNotifyGroup();
     ++progress_; // 지난번 뒤에 게임 코드가 돌았다
+    stepRevision_ = 0;
     const NetValueContext context = WithReferences(given);
     // 남기기로 한 객체를 먼저 놓는다. 그 값에는 아래에서 없앨 객체의 참조가 있을 수 있다.
     if (failure_ == ErrorCode::None) {
@@ -781,8 +841,11 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
 
             const uint32 index = page * PageSlots + cell;
             if (slot.spawned && !slot.kept) {
+                UnwatchParts(slot);
                 host_->Destroy(NetObjectId(index, slot.generation),
                                store_.Object(slot.parts[0].ref), NetDestroyReason::Reset);
+                NoteStep("removed", NetObjectId(index, slot.generation), WholeObject,
+                         ReasonText(NetDestroyReason::Reset));
             }
 
             liveCount_ -= slot.kept ? 0 : 1;
@@ -816,6 +879,7 @@ usize NetClientReplication::ApplyPending(const NetValueContext& given, uint64 no
     }
 
     ++progress_; // 지난번 뒤에 게임 코드가 돌았다
+    stepRevision_ = 0;
     const NetValueContext context = WithReferences(given);
     ApplyGroup(Reach::All, context);
     NoteWaits(nowNs);

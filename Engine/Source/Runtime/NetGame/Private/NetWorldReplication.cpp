@@ -6,7 +6,9 @@
 #include "NetWorldErrors.h"
 
 #include <Core/Assert.h>
+#include <Core/Containers/InlineArray.h>
 #include <NetBase/NetMemory.h>
+#include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
 #include <World/Actor.generated.h>
@@ -33,7 +35,7 @@ NetWorldReplication::~NetWorldReplication() noexcept {
     }
 }
 
-Result<void> NetWorldReplication::TryOpen(const NetServerReplicationDesc& desc) noexcept {
+Result<void> NetWorldReplication::TryOpen(const NetServerReplicationDesc& options) noexcept {
     const uint64 startNs = platform::MonotonicNanoseconds();
     if (auto built = types_.TryBuild(world_.Objects().Types()); !built) {
         return built;
@@ -43,6 +45,19 @@ Result<void> NetWorldReplication::TryOpen(const NetServerReplicationDesc& desc) 
               types_.Table().Count(),
               static_cast<double>(platform::MonotonicNanoseconds() - startNs) * 1e-6);
 
+    // 소유자와 원인 Actor는 복제하지 않는 것이 흔하다.
+    InlineArray<Guid, 2> allowed;
+    if (auto actor = world_.Objects().Types().Acquire(ObjectTypeIdOf<Actor>()); actor) {
+        for (const FieldSchema& field : actor.Value().Schema().fields) {
+            const StringView name = NetFieldName(field);
+            if (name == StringView("owner") || name == StringView("instigator")) {
+                allowed.PushBack(field.id);
+            }
+        }
+    }
+
+    NetServerReplicationDesc desc = options;
+    desc.allowedMissing = Span<const Guid>(allowed.Data(), allowed.Size());
     if (auto ready = replication_.TryInitialize(desc); !ready) {
         return ready;
     }
@@ -359,7 +374,7 @@ void NetWorldReplication::Register(ObjectHandle actor) noexcept {
             (void)refused_.InsertOrAssign(actor, done.Error()); // 없으면 까닭만 모른다
             auto type = world_.Objects().AcquireType(world_.Access(), actor);
             Log::Error(LogNetGame, "Actor #{Slot} of {Type} cannot be replicated: {Error}",
-                       actor.slot, type ? type.Value().Name() : StringView("an unknown type"),
+                       actor.slot, type ? NetTypeName(type.Value()) : StringView("an unknown type"),
                        ErrorCodeName(done.Error()));
         }
 
@@ -546,7 +561,7 @@ void NetWorldReplication::ReportUnlisted(const TypeLease& type) noexcept {
         Log::Error(LogNetGame,
                    "{Type} is not replicated: it cannot be replicated or was registered "
                    "after the world opened",
-                   type.Name());
+                   NetTypeName(type));
     }
 }
 
@@ -560,7 +575,7 @@ bool NetWorldReplication::NoteRefusal(ObjectHandle actor, ObjectHandle part,
     if (!IsGoneError(error) && IsFirstRefusal(part)) {
         auto type = world_.Objects().AcquireType(world_.Access(), part);
         Log::Error(LogNetGame, "{Type} of actor #{Slot} cannot be replicated: {Error}",
-                   type ? type.Value().Name() : StringView("an unknown type"), actor.slot,
+                   type ? NetTypeName(type.Value()) : StringView("an unknown type"), actor.slot,
                    ErrorCodeName(error));
     }
 

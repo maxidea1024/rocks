@@ -131,6 +131,16 @@ public:
     // 이 상태의 필드 가운데 등록하지 않은 객체를 가리켜 null이 된 것이다.
     ROCKS_NETREPLICATION_API NetFieldMask FieldsWithoutTarget(NetStateRef ref) const noexcept;
 
+    // 등록하지 않은 객체를 가리키는 필드 가운데 앞서 부를 때에도 그 객체를 가리키던 것마다
+    // visit(NetStateRef, uint32 field, uint64 target)를 부른다. target은
+    // NetReferenceTarget::KeyOf다. 안에서 이것을 바꾸지 않는다.
+    template <class Visitor>
+    void VisitLastingMissing(Visitor&& visit) noexcept {
+        uses_.VisitLastingMissing([&](const NetReferenceUser& user, uint64 target) noexcept {
+            visit(user.state, user.field, target);
+        });
+    }
+
     // 빼지 않았는데 상태를 잃은 객체의 수다: 회수되었거나, 처음 상태를 담기 전에 파괴
     // 요청됐거나, 타입을 다시 읽지 못했거나, CaptureNow가 메모리가 없어 처음 상태를 다 담지 못했다.
     // 늘기만 한다. 커졌으면 등록한 쪽이 Find로 없어진 것을 찾아 정리한다.

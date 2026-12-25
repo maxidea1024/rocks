@@ -8,6 +8,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetGame/NetComponentState.generated.h>
 #include <NetGame/NetTransform.generated.h>
+#include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -138,7 +139,7 @@ Result<void> NetWorldReceiver::Adopt(const NetSpawnRequest& request, ObjectHandl
     if (baseParts_.Size() + 1 != parts.Size()) {
         Log::Error(LogNetGame,
                    "{Type} has {Local} replicated parts here and {Remote} on the server",
-                   types_.Table().At(types_.Table().Find(request.type))->Type().Name(),
+                   types_.Table().At(types_.Table().Find(request.type))->Schema().Name(),
                    baseParts_.Size() + 1, parts.Size());
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
@@ -423,7 +424,7 @@ void NetWorldReceiver::WarnLocal(ObjectHandle object) noexcept {
         Log::Warning(LogNetGame,
                      "{Type} was created on this client but only the server replicates it; check "
                      "HasAuthority before creating it",
-                     type.Value().Name());
+                     NetTypeName(type.Value()));
     }
 }
 
@@ -434,7 +435,7 @@ void NetWorldReceiver::WarnDestroyed(ObjectHandle object) noexcept {
         Log::Warning(LogNetGame,
                      "This client destroyed {Type}, which the server still replicates; only the "
                      "server should destroy it",
-                     type ? type.Value().Name() : StringView("an object"));
+                     type ? NetTypeName(type.Value()) : StringView("an object"));
     }
 }
 

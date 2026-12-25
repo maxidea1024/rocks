@@ -20,6 +20,7 @@ class ObjectRegistry;
 namespace rocks::net {
 
 class NetClientReferences;
+class NetClientWriteGuard;
 class NetCompareReferences;
 class NetSumReferences;
 struct NetFieldChange;
@@ -45,6 +46,10 @@ struct NetClientReplicationDesc {
     TypeId partPlacementType{};
     // 이 월드의 번호다. 하위 4 bit만 본다. 다른 월드의 frame과 메시지는 건너뛴다.
     uint8 worldEpoch = 0;
+    // 이쪽 코드가 받은 객체의 복제 필드를 쓰면 타입의 필드마다 한 번 경고하고
+    // net.repl.client_writes에 센다(개발 도구 — net.debug.warn_client_write). 이 복제가 Registry의
+    // NetDirtySink가 된다. 이미 다른 것이 걸려 있으면 알리고 경고 없이 돈다.
+    bool warnClientWrites = false;
 };
 
 // 받는 쪽의 복제다(Docs/Design/GameNetworking 6.19·7.11절). State frame을 읽어 상태를 저장소에
@@ -201,6 +206,16 @@ public:
 
     // 진단이다(Docs/Design/GameNetworking 6.42·6.44절). 상태를 바꾸지 않고 host도 게임 코드도
     // 부르지 않는다(NetClientReplicationText.cpp).
+
+    // 객체를 만들고 쓰고 끝내고 알린 순서를 로그로 남길지다(net.debug.log_apply). 처음에는 남기지
+    // 않는다.
+    void SetApplyLog(bool on) noexcept {
+        logApply_ = on;
+    }
+
+    // 이 객체의 번호와 부분이다(NetObjectReference::part). 놓은 객체도 찾는다. 없으면 null이다.
+    // 모든 자리를 훑으므로 진단에만 쓴다.
+    ROCKS_NETREPLICATION_API NetObjectReference FindReference(ObjectHandle object) const noexcept;
 
     // 이 자리의 객체의 번호다. 놓은 객체도 권한 쪽이 그 번호를 다시 쓸 때까지 준다. 빈 자리면
     // null이다.
@@ -393,6 +408,7 @@ private:
         NetObjectId id{};
         ObjectHandle root{};
         ObjectHandle part{}; // null이면 객체 전체다
+        usize number = 0;    // part가 있던 자리다. 진단에만 쓴다
         NetDestroyReason reason = NetDestroyReason::Destroyed;
         // 없앤 객체의 것이다. 이전 값의 소멸자는 게임 코드라 읽는 동안 없애지 않는다.
         UniquePtr<NetFieldChanges> changes{};
@@ -517,6 +533,26 @@ private:
     bool IsWaiting(const Slot& slot) const noexcept;
     // 만들기·쓰기·끝내기·옮기기 가운데 남은 것이 있는지다. 있으면 대기열에 남고, 놓지 않는다.
     bool HasWork(const Slot& slot) const noexcept;
+
+    // 진단이다(NetClientReplicationDiagnostics.cpp).
+
+    static constexpr usize WholeObject = ~usize{0};
+    void AttachWriteGuard() noexcept;
+    // 끝낸 부분이면 이쪽 코드의 쓰기를 보기 시작한다.
+    void WatchPart(const Part& part) noexcept;
+    void UnwatchState(NetStateRef ref) noexcept;
+    void UnwatchParts(const Slot& slot) noexcept;
+    void UnwatchAll() noexcept;
+    // 적용 기록 한 줄이다. 꺼져 있으면 아무 일도 하지 않는다. detail이 있으면 separator 뒤에
+    // 붙인다.
+    void NoteStep(StringView step, NetObjectId id, usize part = WholeObject, StringView detail = {},
+                  StringView separator = " ") const noexcept;
+    // 필드의 이름을 붙인다. 필드가 없으면 남기지 않는다.
+    void NoteFields(StringView step, NetObjectId id, usize part, const NetSchema& schema,
+                    const NetFieldMask& fields) const noexcept;
+    // 쓰려던 필드(tried) 가운데 쓴 것(wrote_)과 못 쓴 것이다.
+    void NoteWritten(NetObjectId id, usize part, const NetSchema& schema, const NetFieldMask& tried,
+                     const NetFieldMask& remaining) const noexcept;
 
     // 자리로 옮기기다(NetClientReplicationPlace.cpp).
 
@@ -643,10 +679,10 @@ private:
     // 부분과 필드의 순서로 놓는다. 미뤘던 것이 섞여 적힌 순서와 다를 수 있다.
     static void SortChanges(Slot& slot) noexcept;
     // 이 객체의 kind인 것을 알린다.
-    void TellObject(Slot& slot, NetApplyKind kind) noexcept;
+    void TellObject(uint32 index, Slot& slot, NetApplyKind kind) noexcept;
     // 루트가 끝나는 중이면 거짓이다.
-    bool TellChange(ObjectHandle root, ObjectHandle object, const NetTypeSchema& type,
-                    NetFieldChange& change) noexcept;
+    bool TellChange(NetObjectId id, ObjectHandle root, ObjectHandle object,
+                    const NetTypeSchema& type, NetFieldChange& change) noexcept;
     NetElementIndices DescribeElements(const NetTypeSchema& type, const NetFieldChange& change,
                                        const Object& object) noexcept;
     void TellRoles(Reach reach) noexcept;
@@ -685,6 +721,8 @@ private:
     // 지금 읽는 레코드의 순번이다. 메시지는 lastRevision_보다 앞설 수 있다.
     uint32 readRevision_ = 0;
     uint32 lastServerTick_ = 0;
+    // 지금 적용하는 묶음의 순번이다(적용 기록). 받은 것이 없는 적용이면 0이다.
+    uint32 stepRevision_ = 0;
     // 읽은 frame과 메시지의 수다.
     uint32 frame_ = 0;
     // 기다리는 떼어 내기가 있는지 본 frame이다(MustApplyBeforeReuse).
@@ -703,6 +741,7 @@ private:
     uint8 worldEpoch_ = 0;
     bool recordGuards_ = false;
     bool checksum_ = false;
+    bool logApply_ = false;
     // 불일치 목록이 찼다고 이미 알렸다.
     bool mismatchesFull_ = false;
     bool working_ = false;
@@ -712,6 +751,10 @@ private:
     // None이 아니면 실패 상태다.
     ErrorCode failure_ = ErrorCode::None;
     bool typeMismatch_ = false;
+    // 마지막 WritePart가 객체에 쓴 필드다(적용 기록).
+    NetFieldMask wrote_{};
+    // warnClientWrites이고 걸었을 때만 있다. 감시하는 객체는 언제나 상태가 있고 끝낸 것이다.
+    UniquePtr<NetClientWriteGuard> writeGuard_;
 };
 
 } // namespace rocks::net

@@ -9,6 +9,7 @@
 #include <Core/AtomicFileWrite.h>
 #include <Core/Text/NumberText.h>
 #include <Core/Time/DateTime.h>
+#include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
 #include <World/Actor.generated.h>
@@ -47,7 +48,7 @@ bool IsSameName(StringView left, StringView right) noexcept {
 
 bool HasName(World& world, ObjectHandle actor, StringView name) noexcept {
     const auto type = world.Objects().AcquireType(world.Access(), actor);
-    if (type && IsSameName(type.Value().Name(), name)) {
+    if (type && IsSameName(NetTypeName(type.Value()), name)) {
         return true;
     }
 
@@ -134,7 +135,7 @@ Result<void> AppendActor(World& world, ObjectHandle actor, NetObjectId id,
     }
 
     const auto type = world.Objects().AcquireType(world.Access(), actor);
-    out.AppendFormat(" {}", type ? type.Value().Name() : StringView("(gone)"));
+    out.AppendFormat(" {}", type ? NetTypeName(type.Value()) : StringView("(gone)"));
     if (!label.IsEmpty()) {
         AppendQuoted(out.Append(" "), label.View());
     }

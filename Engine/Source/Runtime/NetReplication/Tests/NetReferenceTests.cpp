@@ -1068,6 +1068,127 @@ TEST(NetReference_UnreplicatedTypesAreReportedOnce) {
     CHECK(logs.warnings == 1);
 }
 
+// 송신 패스마다 하는 일을 시각만 정해 부른다.
+struct MissingTargets {
+    explicit MissingTargets(ReplicationTypes& types, Span<const Guid> allowed = {}) noexcept
+        : text(types.allocator), logs(types.allocator, &text),
+          server(types, {.allowedMissing = allowed}), from(server.Make<ReplicatedReferences>()),
+          id(Register(server, {.root = from.Handle()})) {
+        At(0);
+    }
+
+    // 이 시각까지 남은 경고의 수다.
+    uint32 At(uint64 seconds) noexcept {
+        server.Pass();
+        server.replication.ReportMissingTargets(seconds * 1'000'000'000);
+        return logs.warnings;
+    }
+
+    String text;
+    LogCounter logs;
+    ServerSide server;
+    RootRef<ReplicatedReferences> from;
+    NetObjectId id;
+};
+
+// 배포 빌드에서는 찾지 않는다.
+constexpr uint32 Reported = IsReleaseBuild ? 0 : 1;
+
+TEST(NetReference_LastingMissingTargetsAreReportedOnce) {
+    ReplicationTypes types;
+    MissingTargets watch(types);
+    auto to = watch.server.Make<ReplicatedWriter>();
+    Point(watch.server, watch.from, to.Handle());
+    CHECK(watch.At(1) == 0);
+    CHECK(watch.At(6) == 0); // 처음 보았다
+    CHECK(watch.At(10) == 0);
+    CHECK(watch.At(11) == Reported);
+    CHECK(watch.At(30) == Reported);
+    if (!IsReleaseBuild) {
+        CHECK(watch.text.Contains("target of a ", StringComparison::CaseSensitive));
+        CHECK(watch.text.Contains("(#1.0) refers to a ", StringComparison::CaseSensitive));
+        CHECK(watch.text.Contains("for more than 5 seconds", StringComparison::CaseSensitive));
+        CHECK(
+            watch.text.Contains("'net.object ReplicatedWriter'", StringComparison::CaseSensitive));
+    }
+
+    // 같은 타입의 같은 필드는 다시 알리지 않는다. 다른 필드는 알린다.
+    auto second = watch.server.Make<ReplicatedReferences>();
+    (void)Register(watch.server, {.root = second.Handle()});
+    Point(watch.server, second, to.Handle());
+    CHECK((watch.At(40) == Reported && watch.At(50) == Reported));
+    REQUIRE(watch.server.Get(watch.from).members.TryPushBack(WeakObjectRef<Object>(to.Handle())));
+    watch.server.Mark(watch.from.Handle(), "members");
+    CHECK((watch.At(60) == Reported && watch.At(70) == 2 * Reported));
+    CHECK(watch.logs.errors == 0);
+}
+
+TEST(NetReference_TargetsThatArriveOrEndAreNotReported) {
+    ReplicationTypes types;
+    MissingTargets watch(types);
+    ServerSide& server = watch.server;
+
+    // 두 번 훑는 사이에 등록했다.
+    auto late = server.Make<ReplicatedWriter>();
+    Point(server, watch.from, late.Handle());
+    CHECK(watch.At(5) == 0);
+    (void)Register(server, {.root = late.Handle()});
+    CHECK((watch.At(10) == 0 && watch.At(20) == 0));
+
+    // 게임이 없앤 객체다. null이 맞는 값이다.
+    auto gone = server.Make<ReplicatedWriter>();
+    Point(server, watch.from, gone.Handle());
+    CHECK(watch.At(25) == 0);
+    gone.Reset();
+    REQUIRE(server.registry.Collect(server.access));
+    CHECK((watch.At(30) == 0 && watch.At(40) == 0));
+
+    // 다른 것을 가리켰다가 돌아왔으면 처음부터 다시 잰다.
+    auto away = server.Make<ReplicatedWriter>();
+    Point(server, watch.from, away.Handle());
+    CHECK(watch.At(45) == 0);
+    Point(server, watch.from, late.Handle());
+    CHECK(watch.At(46) == 0);
+    Point(server, watch.from, away.Handle());
+    CHECK(watch.At(50) == 0);
+    CHECK(watch.At(55) == Reported);
+}
+
+// 필드가 빠졌거나 가리키는 객체가 없어지면 볼 것이 없다. 표에 없는 타입은 처음에 이미 알렸다.
+TEST(NetReference_AllowedAndUnknownTargetsAreNotReportedAgain) {
+    ReplicationTypes types;
+    REQUIRE(GeneratedType<ReplicatedOwner>::Register(types.types));
+    Guid allowed[1];
+    auto type = types.types.Acquire(TypeIdOf<ReplicatedReferences>());
+    REQUIRE(type);
+    for (const FieldSchema& field : type.Value().Schema().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == StringView("target")) {
+            allowed[0] = field.id;
+        }
+    }
+
+    MissingTargets watch(types, allowed);
+    allowed[0] = Guid{}; // 복사해 두었다
+    ServerSide& server = watch.server;
+    auto to = server.Make<ReplicatedWriter>();
+    Point(server, watch.from, to.Handle());
+    CHECK((watch.At(5) == 0 && watch.At(10) == 0 && watch.At(20) == 0));
+
+    auto unknown = server.Make<ReplicatedOwner>();
+    REQUIRE(server.Get(watch.from).members.TryPushBack(WeakObjectRef<Object>(unknown.Handle())));
+    server.Mark(watch.from.Handle(), "members");
+    CHECK(watch.At(25) == 1);
+    CHECK((watch.At(30) == 1 && watch.At(40) == 1));
+
+    auto brief = server.Make<ReplicatedReferences>();
+    const NetObjectId id = Register(server, {.root = brief.Handle()});
+    REQUIRE(server.Get(brief).members.TryPushBack(WeakObjectRef<Object>(to.Handle())));
+    server.Mark(brief.Handle(), "members");
+    CHECK(watch.At(45) == 1);
+    server.replication.Unregister(id);
+    CHECK((watch.At(50) == 1 && watch.At(60) == 1));
+}
+
 // 읽거나 쓰는 동안 어느 할당이 실패해도 다시 하면 같아진다.
 TEST(NetReference_AllocationFailuresRecover) {
     ReplicationTypes types;

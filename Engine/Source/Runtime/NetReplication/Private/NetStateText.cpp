@@ -3,6 +3,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetStateStore.h>
+#include <NetReplication/NetTypeNames.h>
 
 namespace rocks::net {
 namespace {
@@ -62,7 +63,7 @@ void AppendPartName(StringBuilderBase& out, TypeRegistry& types, StringView sche
     if (!derived) {
         out.Append(schema);
     } else if (const auto actual = types.Acquire(type)) {
-        out.Append(actual.Value().Name());
+        out.Append(NetTypeName(actual.Value()));
     } else {
         out.AppendFormat("class {:016x}{:016x}, which is not known here", type.high, type.low);
     }

@@ -2,6 +2,7 @@
 #include "NetShapeTree.h"
 
 #include <NetBase/NetMemory.h>
+#include <NetReplication/NetTypeNames.h>
 #include <NetReplication/NetTypeSchema.h>
 #include <Object/Object.h>
 
@@ -25,7 +26,7 @@ Result<SharedPtr<const NetTypeSchema>> NetTypeSchema::TryMake(const TypeLease& t
     }
 
     auto schema = NetSchema::TryMake(
-        NetSchemaSource{.type = type.Id(), .name = type.Name(), .fields = tree.Fields()},
+        NetSchemaSource{.type = type.Id(), .name = NetTypeName(type), .fields = tree.Fields()},
         &reported);
     if (!schema) {
         return Made::Failure(schema.Error());
@@ -108,8 +109,8 @@ Result<SharedPtr<const NetTypeSchema>> NetSchemaCache::Find(const TypeLease& typ
 
     if (!made) {
         Log::Error(LogNetRepl, "{Type} cannot be replicated: {Field}{Separator}{Member}: {Reason}",
-                   type.Name(), failure.field, failure.member.IsEmpty() ? "" : ".", failure.member,
-                   failure.reason);
+                   NetTypeName(type), failure.field, failure.member.IsEmpty() ? "" : ".",
+                   failure.member, failure.reason);
     }
 
     auto lease = type.Clone();

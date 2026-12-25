@@ -8,6 +8,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetGame/NetTransform.generated.h>
 #include <NetReplication/NetServerReplication.h>
+#include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
@@ -203,7 +204,7 @@ Result<void> NetPlacementWriter::Write(ObjectHandle actor, NetObjectId object,
         Log::Error(LogNetGame,
                    "Actor #{Slot} of {Type} is at a place that is not finite; clients keep its "
                    "last place",
-                   actor.slot, type ? type.Value().Name() : StringView("an unknown type"));
+                   actor.slot, type ? NetTypeName(type.Value()) : StringView("an unknown type"));
     }
 
     // 새 값을 쓰기 전에 부른다. 새 값을 담은 패스에 함께 바뀐다.
@@ -366,8 +367,8 @@ NetAttachment NetPlacementWriter::FindAttachment(ObjectHandle actor, NetObjectId
                      "An actor is attached to a {Component} of {Type} that clients do not have. "
                      "It is sent in world space every time the parent moves. Replicate that "
                      "component, or attach to one the class declares",
-                     attached ? attached.Value().Name() : StringView("component"),
-                     type ? type.Value().Name() : StringView("an unknown type"));
+                     attached ? NetTypeName(attached.Value()) : StringView("component"),
+                     type ? NetTypeName(type.Value()) : StringView("an unknown type"));
     }
 
     return result;

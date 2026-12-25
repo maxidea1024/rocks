@@ -48,6 +48,10 @@ public:
     void Settle(NetStatBlock* stats, uint64 nowNs) noexcept;
 
     // NetClientReplication의 같은 이름 함수다.
+    void SetApplyLog(bool on) noexcept {
+        replication_->SetApplyLog(on);
+    }
+
     NetObjectId TakeMismatch() noexcept {
         return replication_->TakeMismatch();
     }

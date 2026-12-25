@@ -6,6 +6,7 @@
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <NetReplication/NetTypeNames.h>
 #include <Platform/Fatal.h>
 
 // 상태의 값을 글로 쓴다(Docs/Design/GameNetworking 6.41절).
@@ -101,7 +102,7 @@ void ValueText::WriteEnumeration(const NetValueNode& node, const uint8* cell) no
     const uint64 value = node.minimum + scalar_cell::LoadUnsigned(node.stateSize, cell);
     for (const EnumeratorSchema& known : node.enumeration->values) {
         if (known.value == static_cast<int64>(value)) {
-            Put(StringView(known.name.Data(), known.name.Size()));
+            Put(NetEnumeratorName(known));
             return;
         }
     }

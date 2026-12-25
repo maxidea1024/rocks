@@ -111,6 +111,18 @@ public:
     ROCKS_PROPERTY(Subobject) ObjectRef<ReplicatedComponent> second;
 };
 
+// 다른 Actor를 가리키는 복제 필드가 있다. 시험이 필드를 바꾸고 표시한다.
+ROCKS_CLASS()
+class ReplicatedAimActor final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedAimActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated, Transient) WeakObjectRef<Actor> aim;
+};
+
 // Actor와 함께 복제하는 소유 객체다(6.23절 — Component가 아니다).
 ROCKS_CLASS()
 class ReplicatedItem final : public Object {

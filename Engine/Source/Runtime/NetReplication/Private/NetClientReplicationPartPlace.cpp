@@ -156,6 +156,10 @@ void NetClientReplication::TryPlaceParts(uint32 index, Slot& slot) noexcept {
     for (usize number = slot.baseParts; number < slot.parts.Size(); ++number) {
         if (parts.Test(number)) {
             slot.parts[number].placePending = !placed.done.Test(number);
+            if (placed.done.Test(number)) {
+                NoteStep("placed", NetObjectId(index, slot.generation), number);
+            }
+
             moved = moved || placed.done.Test(number);
             left = left || slot.parts[number].placePending;
         }
@@ -197,6 +201,7 @@ void NetClientReplication::TryHoldParts(uint32 index, Slot& slot) noexcept {
     if (host_->HoldParts(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref),
                          parts)) {
         ++progress_;
+        NoteStep("held the parts of", NetObjectId(index, slot.generation));
     } else {
         slot.partsHeldAt = progress_;
     }
@@ -334,9 +339,14 @@ bool NetClientReplication::GiveUpParts(uint32 index, Slot& slot) noexcept {
     bool removed = false;
     for (usize number = slot.baseParts; number < slot.parts.Size(); ++number) {
         Part& part = slot.parts[number];
+        if (part.placePending && part.finished) {
+            NoteStep("left in place", id, number);
+        }
+
         part.placePending = false;
         if (part.made && !part.finished) {
             host_->DestroySubobject(id, root, store_.Object(part.ref));
+            NoteStep("gave up", id, number);
             DiscardPart(index, slot, number);
             removed = true;
         }

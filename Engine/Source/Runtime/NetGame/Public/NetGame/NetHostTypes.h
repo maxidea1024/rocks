@@ -90,6 +90,10 @@ struct NetReplicationSettings {
     uint32 verifyDirty = 0;
     // 객체와 필드마다 보낸 bit를 잰다(net.top). 켜면 보내는 필드마다 시간이 조금 더 든다.
     bool fieldStats = false;
+    // 클라이언트의 코드가 받은 필드를 쓰면 그 자리에서 경고한다. 클라이언트 World를 열 때 읽는다.
+    bool warnClientWrites = false;
+    // 클라이언트가 받은 것을 객체에 옮긴 순서를 로그로 남긴다. 많이 남으므로 볼 때만 켠다.
+    bool logApply = false;
     // 서버 World를 열 때 읽는다. 뜻은 NetServerReplicationDesc와 같다. 객체는 1,048,576까지다.
     uint32 maxObjects = 131'072;
     uint32 maxGroups = 4096;

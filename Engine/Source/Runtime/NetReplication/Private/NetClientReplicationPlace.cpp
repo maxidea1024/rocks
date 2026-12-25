@@ -1,3 +1,4 @@
+#include "NetClientWriteGuard.h"
 #include "NetFieldChange.h"
 #include "NetReplicationLog.h"
 
@@ -265,6 +266,9 @@ void NetClientReplication::TryPlace(uint32 index, Slot& slot) noexcept {
     if (IsEnding(slot) ||
         host_->Place(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref))) {
         slot.placePending = false;
+        if (!IsEnding(slot)) {
+            NoteStep("placed", NetObjectId(index, slot.generation));
+        }
     }
 }
 
@@ -442,6 +446,7 @@ void NetClientReplication::TryHold(uint32 index, Slot& slot) noexcept {
     slot.held = true;
     if (host_->Hold(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref))) {
         ++progress_;
+        NoteStep("held", NetObjectId(index, slot.generation));
     } else {
         slot.heldAt = progress_;
     }
@@ -645,7 +650,14 @@ bool NetClientReplication::UseFinalPlace(uint32 index, Slot& slot,
     const ObjectHandle root = store_.Object(slot.parts[0].ref);
     ++progress_;
     slot.unplaced = true;
-    if (!slot.finalPlace && HasPlacement(slot) && host_->UseFinalPlace(id, root)) {
+    bool usesFinal = false;
+    if (!slot.finalPlace && HasPlacement(slot)) {
+        const NetClientWriteGuard::Pause ours(writeGuard_.Get());
+        usesFinal = host_->UseFinalPlace(id, root);
+    }
+
+    if (usesFinal) {
+        NoteStep("took the last place of", id);
         // host가 바꾼 배치를 받은 값으로 다시 덮지 않는다.
         slot.finalPlace = true;
         uses_.RemoveState(slot.parts[slot.placement].ref);
@@ -655,6 +667,7 @@ bool NetClientReplication::UseFinalPlace(uint32 index, Slot& slot,
 
     if (slot.finished) {
         slot.placePending = false; // 지금 자리에 둔다
+        NoteStep("left in place", id);
         return false;
     }
 
@@ -667,7 +680,9 @@ bool NetClientReplication::UseFinalPlace(uint32 index, Slot& slot,
                  "Object {Index} of {Type} should have been kept, but the object it is attached to "
                  "did not arrive and its last place is unknown. It is removed",
                  index, store_.Type(slot.parts[0].ref)->Schema().Name());
+    UnwatchParts(slot);
     host_->Destroy(id, root, NetDestroyReason::Reset);
+    NoteStep("gave up", id);
     Drop(index, slot);
     return true;
 }

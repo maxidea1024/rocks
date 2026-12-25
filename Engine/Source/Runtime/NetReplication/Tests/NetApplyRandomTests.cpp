@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/StringBuilder.h>
 #include <NetBase/NetMemory.h>
 #include <Object/NetApplyContext.h>
 
@@ -55,11 +56,25 @@ struct Seen {
     uint32 elements = 0;
 };
 
+struct SimulationOptions {
+    // 쓰기 경고, 적용 기록, 참조 훑기를 모두 켠다.
+    bool diagnostics = false;
+    // 거짓이면 복제의 메모리는 모자라지 않는다. 진단도 그 메모리를 쓰므로 몇 번째 할당이 실패할지가
+    // 켰을 때와 껐을 때 다르다.
+    bool shortNetwork = true;
+    // 통지의 순서와 그때의 값을 여기에 적는다.
+    String* record = nullptr;
+};
+
 class Simulation {
 public:
-    Simulation(ReplicationTypes& types, uint64 seed, Seen& seen) noexcept
-        : types_(types), random_(seed), seen_(seen),
-          rig_(types, &objects_, {.maxObjects = MaxSlots}), mirrors_(types.allocator) {
+    Simulation(ReplicationTypes& types, uint64 seed, Seen& seen,
+               const SimulationOptions& options = {}) noexcept
+        : types_(types), random_(seed), seen_(seen), options_(options),
+          rig_(types, &objects_, {.maxObjects = MaxSlots},
+               {.warnClientWrites = options.diagnostics}),
+          mirrors_(types.allocator) {
+        rig_.client.replication.SetApplyLog(options.diagnostics);
         rig_.shortage = &objects_;
         rig_.partLabels = PartLabels;
         rig_.onEvent = ApplyRig::Hook::CreateLambda(
@@ -71,6 +86,11 @@ public:
             Change();
             TestPacket packet;
             rig_.Write(packet);
+            if (options_.diagnostics) {
+                nowNs_ += 1'000'000'000;
+                rig_.server.replication.ReportMissingTargets(nowNs_);
+            }
+
             Prepare();
             if (Chance(20)) {
                 ++seen_.lost;
@@ -87,8 +107,12 @@ public:
             Compare();
             Relax();
             WriteLocally();
-            rig_.trace.Clear();
+            Record();
         }
+    }
+
+    uint32 ClientWrites() const noexcept {
+        return static_cast<uint32>(rig_.client.stats.Total(StatReplClientWrites));
     }
 
     // 변경과 방해를 멈추면 모든 객체가 견줄 수 있게 되고 사본과 같다.
@@ -125,7 +149,7 @@ public:
                    "The copy differs from the server");
         }
 
-        rig_.trace.Clear();
+        Record();
         return healthy_;
     }
 
@@ -152,6 +176,7 @@ public:
         Expect(rig_.client.replication.ObjectCount() == 0 &&
                    rig_.client.replication.Store().Count() == 0,
                "Clear left something");
+        Record();
         return healthy_;
     }
 
@@ -160,6 +185,32 @@ private:
         NetObjectId id{};
         bool used = false;
     };
+
+    // 자취와, 받는 쪽 객체마다의 값이다.
+    void Record() noexcept {
+        if (options_.record != nullptr) {
+            CHECK(options_.record->TryAppend(rig_.trace.View()));
+            for (const Entry& entry : entries_) {
+                const ApplyRig::Listener* copy =
+                    entry.used ? rig_.client.Get<ReplicatedListener>(entry.id) : nullptr;
+                if (copy == nullptr) {
+                    continue;
+                }
+
+                char line[128];
+                FixedStringBuilder values{Span<char>(line)};
+                values.AppendFormat("\n{}: {} {} {} {} {} {} {}", entry.id.Index(), copy->power,
+                                    copy->charge, copy->items.Size(), copy->counts.Count(),
+                                    copy->ranks.Count(), copy->hit.damage,
+                                    rig_.LabelOf(copy->leader.Handle()));
+                CHECK((values.Status() && options_.record->TryAppend(values.View())));
+            }
+
+            CHECK(options_.record->TryAppend("\n"));
+        }
+
+        rig_.trace.Clear();
+    }
 
     bool Chance(uint32 percent) noexcept {
         return random_.NextUInt32Below(100) < percent;
@@ -308,7 +359,11 @@ private:
     // 이번 수신을 방해할 것을 정한다.
     void Prepare() noexcept {
         if (Chance(25)) {
-            network_.Fail(1 + random_.NextUInt32Below(20), Chance(50));
+            const uint32 first = 1 + random_.NextUInt32Below(20);
+            const bool lasting = Chance(50);
+            if (options_.shortNetwork) {
+                network_.Fail(first, lasting);
+            }
         }
 
         if (Chance(20)) {
@@ -625,7 +680,9 @@ private:
     ReplicationTypes& types_;
     RandomStream random_;
     Seen& seen_;
+    SimulationOptions options_;
     ApplyRig rig_;
+    uint64 nowNs_ = 0;
     Array<UniquePtr<Mirror>> mirrors_;
     RootRef<ReplicatedWriter> writers_[2];
     Entry entries_[MaxObjects];
@@ -660,6 +717,52 @@ TEST(NetApply_MirrorsBuiltFromNoticesFollowTheObjects) {
     CHECK((seen.waiting > 1'000 && seen.shortages > 50 && seen.lost > 1'000));
     CHECK((seen.failedStarts > 50 && seen.restored > 200 && seen.ended > 100));
     CHECK((seen.detached > 500 && seen.unfinished > 30 && seen.wholes > 0));
+}
+
+// 진단을 모두 켜도 통지의 순서와 값이 같다.
+TEST(NetApply_DiagnosticsChangeNothing) {
+    ReplicationTypes types;
+    Seen seen;
+    uint32 writes = 0;
+    uint32 warnings = 0;
+    usize lines = 0;
+    for (uint64 seed = 100; seed < 115; ++seed) {
+        String records[2] = {String(types.allocator), String(types.allocator)};
+        bool healthy = true;
+        for (const bool diagnostics : {false, true}) {
+            String text(types.allocator);
+            LogCounter logs(types.allocator, &text);
+            auto simulation = UniquePtr<Simulation>::TryMake(
+                types.allocator, types, seed, seen,
+                SimulationOptions{.diagnostics = diagnostics,
+                                  .shortNetwork = false,
+                                  .record = &records[diagnostics ? 1 : 0]});
+            REQUIRE(simulation);
+            for (uint32 round = 0; round < 2; ++round) {
+                simulation.Value()->Run(60);
+                healthy = simulation.Value()->Settle() && healthy;
+            }
+
+            healthy = simulation.Value()->ClearInTheMiddle() && healthy;
+            CHECK((diagnostics || simulation.Value()->ClientWrites() == 0));
+            writes += simulation.Value()->ClientWrites();
+            if (diagnostics) {
+                warnings += logs.warnings;
+                lines += text.ByteCount();
+            }
+        }
+
+        if (!healthy || records[0].View() != records[1].View()) {
+            CHECK(false);
+            Log::Error(LogCategory{"NetTest"}, "Seed {Seed} differs", seed);
+            return;
+        }
+
+        CHECK(records[0].ByteCount() > 10'000);
+    }
+
+    // 켠 것이 실제로 일했다.
+    CHECK((writes > 50 && warnings > 0 && lines > 100'000));
 }
 
 } // namespace net_apply_random_tests_file

@@ -19,10 +19,10 @@
 // 구현은 NetReplicationTestSupport.cpp에 있다.
 namespace rocks::net::test {
 
-// 살아 있는 동안 남은 NetRepl 로그의 수를 센다.
+// 살아 있는 동안 남은 NetRepl 로그의 수를 센다. text를 주면 글도 한 줄씩 모은다.
 class LogCounter final : public RuntimeLogSink {
 public:
-    explicit LogCounter(Allocator& allocator) noexcept;
+    explicit LogCounter(Allocator& allocator, String* text = nullptr) noexcept;
 
     Result<void> Write(const LogEvent& event) noexcept override;
 
@@ -34,6 +34,7 @@ public:
     uint32 errors = 0;
 
 private:
+    String* text_;
     LogSystem logs_;
     LogInstallScope installed_{logs_};
 };

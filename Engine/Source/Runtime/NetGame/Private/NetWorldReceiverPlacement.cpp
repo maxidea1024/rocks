@@ -9,6 +9,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <NetGame/NetTransform.generated.h>
+#include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/ActorPlacement.h>
@@ -561,7 +562,7 @@ void NetWorldReceiver::RequestRerooted() noexcept {
 StringView NetWorldReceiver::TypeNameOf(ObjectHandle object, TypeId& id) const noexcept {
     auto type = world_.Objects().AcquireType(world_.Access(), object);
     id = type ? type.Value().Id() : TypeId{};
-    return type ? type.Value().Name() : StringView("an unknown type");
+    return type ? NetTypeName(type.Value()) : StringView("an unknown type");
 }
 
 void NetWorldReceiver::ReportLostTarget(ObjectHandle object, ObjectHandle parent) noexcept {

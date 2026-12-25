@@ -1,3 +1,4 @@
+#include "NetFieldReports.h"
 #include "NetReplicationLog.h"
 #include "NetServerReferences.h"
 #include "NetStateWire.h"
@@ -32,7 +33,7 @@ NetServerReplication::NetServerReplication(ObjectRegistry& registry,
       capture_(registry, access, schemas, store_), slots_(NetAllocator()), indexOf_(NetAllocator()),
       connections_(NetAllocator()), written_(NetAllocator()), touched_(NetAllocator()),
       switching_(NetAllocator()), message_(NetAllocator()), sumScratch_(NetAllocator()),
-      traffic_(NetAllocator()) {
+      traffic_(NetAllocator()), allowedMissing_(NetAllocator()) {
 }
 
 NetServerReplication::~NetServerReplication() {
@@ -81,6 +82,16 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
         return ready;
     }
 
+    auto reports = UniquePtr<NetFieldReports>::TryMake(NetAllocator());
+    if (!reports) {
+        return Result<void>::Failure(reports.Error());
+    }
+
+    allowedMissing_.Clear();
+    if (auto copied = allowedMissing_.TryAppend(desc.allowedMissing); !copied) {
+        return copied;
+    }
+
     // 자리 0은 null이다.
     if (slots_.IsEmpty()) {
         if (auto pushed = slots_.TryPushBack(Slot(NetAllocator())); !pushed) {
@@ -95,6 +106,7 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
     references_ = Move(references.Value());
     sumReferences_ = Move(sums.Value());
     meter_ = Move(meter.Value());
+    missingTargets_ = Move(reports.Value());
     maxObjects_ = desc.maxObjects;
     maxGroups_ = desc.maxGroups;
     checksumInterval_ = desc.checksumInterval;

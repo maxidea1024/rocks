@@ -347,6 +347,7 @@ void NetServerHost::Replicate() noexcept {
     replication_->VerifyDirty(settings.verifyDirty);
     replication_->Replication().SetTrafficDetail(settings.fieldStats);
     replication_->Replication().AdvanceTraffic(session_.Endpoint().NowNs());
+    replication_->Replication().ReportMissingTargets(session_.Endpoint().NowNs());
     for (const Entry& entry : players_) {
         NetSessionPlayer* player =
             entry.link != 0 && !entry.left ? session_.FindPlayer(entry.connectionId) : nullptr;

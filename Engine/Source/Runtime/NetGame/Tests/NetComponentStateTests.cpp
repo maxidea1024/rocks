@@ -110,6 +110,8 @@ TEST(NetComponentState_EveryKindFollows) {
         for (const bool known : {false, true}) {
             GameLogCounter logs(NetAllocator());
             PlacementLink link;
+            // 엔진이 받은 것을 옮기는 일은 이쪽 코드의 쓰기로 보이지 않는다.
+            link.client.Open({.warnClientWrites = true});
             World& server = link.Server();
             const ObjectHandle other = link.Add();
             const ObjectHandle actor = link.Add();
@@ -171,7 +173,8 @@ TEST(NetComponentState_EveryKindFollows) {
             }
 
             CHECK((logs.warnings == 0 && logs.errors == 0 && logs.replicationErrors == 0));
-            CHECK(link.error == ErrorCode::None);
+            CHECK((logs.replicationWarnings == 0 && link.error == ErrorCode::None));
+            CHECK(link.Client().Objects().Stats().netWatchedObjects > 0);
         }
     }
 }
@@ -180,6 +183,7 @@ TEST(NetComponentState_EveryKindFollows) {
 TEST(NetComponentState_PlainComponentsAppear) {
     GameLogCounter logs(NetAllocator());
     PlacementLink link;
+    link.client.Open({.warnClientWrites = true});
     World& server = link.Server();
     const ObjectHandle actor = link.Add();
     link.Settle();
@@ -204,6 +208,7 @@ TEST(NetComponentState_PlainComponentsAppear) {
     link.Settle();
     CHECK((!link.Client().GetComponentState(copy) && link.Matches(actor)));
     CHECK((logs.warnings == 0 && logs.errors == 0 && logs.replicationErrors == 0));
+    CHECK(logs.replicationWarnings == 0);
 }
 
 // 표지는 실행 중에 켜고 끌 수 있다. 끄면 선언된 것은 이쪽 것이 되어 남고, 더한 것은 없어진다.

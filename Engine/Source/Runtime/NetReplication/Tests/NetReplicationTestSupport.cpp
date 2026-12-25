@@ -23,7 +23,8 @@ LogSystemConfig SyncLogs() noexcept {
 
 } // namespace
 
-LogCounter::LogCounter(Allocator& allocator) noexcept : logs_(allocator, SyncLogs()) {
+LogCounter::LogCounter(Allocator& allocator, String* text) noexcept
+    : text_(text), logs_(allocator, SyncLogs()) {
     REQUIRE(logs_.AddSink(*this));
     REQUIRE(logs_.Start());
 }
@@ -32,6 +33,11 @@ Result<void> LogCounter::Write(const LogEvent& event) noexcept {
     const bool ours = event.category == StringView("NetRepl");
     warnings += ours && event.level == LogLevel::Warning;
     errors += ours && event.level == LogLevel::Error;
+    if (ours && text_ != nullptr) {
+        CHECK(text_->TryAppend(event.message));
+        CHECK(text_->TryAppend("\n"));
+    }
+
     return Result<void>::Success();
 }
 

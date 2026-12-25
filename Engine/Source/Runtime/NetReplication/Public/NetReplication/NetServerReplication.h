@@ -13,6 +13,7 @@
 
 namespace rocks::net {
 
+class NetFieldReports;
 class NetServerReferences;
 class NetSumReferences;
 class NetTextNotes;
@@ -96,6 +97,9 @@ struct NetServerReplicationDesc {
     uint32 lastRevision = 0;
     // 이 월드의 번호다. 하위 4 bit만 싣는다. 받는 쪽의 것과 다르면 받는 쪽이 frame을 건너뛴다.
     uint8 worldEpoch = 0;
+    // 복제하지 않는 객체를 가리켜도 알리지 않을 필드다(ReportMissingTargets). TryInitialize가
+    // 복사한다.
+    Span<const Guid> allowedMissing{};
 };
 
 // 연결 하나가 객체 하나를 어디까지 아는지다(6.6절).
@@ -392,6 +396,10 @@ public:
     // 적을 연결 번호다. 오류: 없는 연결이면 NotFound, out의 것.
     ROCKS_NETREPLICATION_API Result<void> DescribeState(uint32 connection, uint32 shownConnection,
                                                         StringBuilderBase& out) const noexcept;
+
+    // 5초 넘게 등록하지 않은 객체를 가리켜 받는 쪽에 null로만 가는 필드를 타입의 필드마다 한 번
+    // 경고한다. 송신 패스마다 부른다. nowNs는 줄지 않는다. 배포 빌드에서는 하지 않는다.
+    ROCKS_NETREPLICATION_API void ReportMissingTargets(uint64 nowNs) noexcept;
 
     // 다음 구간부터 객체와 필드마다 쓴 bit를 잴지다(net.stats.fields). 처음에는 재지 않는다.
     ROCKS_NETREPLICATION_API void SetTrafficDetail(bool detailed) noexcept;
@@ -691,6 +699,9 @@ private:
     bool HasConfirmed(const Connection& connection, uint32 index) const noexcept;
     // 이 부분의 필드 가운데 InitialOnly이거나 그렇게 정한 것이다.
     NetFieldMask InitialFieldsOf(const Slot& slot, const NetObjectPart& part) const noexcept;
+    // 이만큼 사이를 두고 훑는다. 두 번 이어서 보이면 알린다.
+    static constexpr uint64 MissingTargetNs = 5'000'000'000;
+    void NoteMissingTarget(NetStateRef user, uint32 field, uint64 target) noexcept;
 
     ObjectRegistry* registry_;
     ObjectAccessContext access_;
@@ -716,6 +727,10 @@ private:
     Array<NetSchemaTraffic> traffic_;
     // TryInitialize가 만든다.
     UniquePtr<NetTrafficMeter> meter_;
+    UniquePtr<NetFieldReports> missingTargets_;
+    // NetServerReplicationDesc::allowedMissing이다.
+    Array<Guid> allowedMissing_;
+    uint64 targetsSeenNs_ = 0;
     uint32 lastConnectionSerial_ = 0;
     uint32 maxObjects_ = 0;
     uint32 maxGroups_ = 0;

@@ -31,6 +31,9 @@ public:
     uint32 errors = 0;
     // NetReplication이 남긴 오류다. 시작에 실패한 객체의 오류가 여기에 든다.
     uint32 replicationErrors = 0;
+    // NetReplication의 경고와 Info다. 이쪽 코드의 쓰기, 오지 않는 참조, 적용 기록이 든다.
+    uint32 replicationWarnings = 0;
+    uint32 replicationNotes = 0;
 
 private:
     LogSystem logs_;

@@ -1,6 +1,7 @@
 #include "NetWorldSessionTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <NetReplication/NetReplicationStats.h>
 #include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
@@ -11,6 +12,7 @@ namespace rocks::net::test::net_host_diagnostics_tests_file {
 
 using namespace net_game;
 using world_fixture::ReplicatedActor;
+using world_fixture::ReplicatedAimActor;
 using world_fixture::ReplicatedPairActor;
 
 namespace {
@@ -146,6 +148,8 @@ TEST(NetHostDiagnostics_ServerFindsObjects) {
         CHECK((text.StartsWith(expected.View()) && Has(text, known.View())));
         CHECK(Has(text, "(up to date)"));
         CHECK(!Has(text, "is gone"));
+        // 코드의 이름(rocks::..., enabled_)이 아니라 도구 이름이다.
+        CHECK((Has(text, " enabled = true") && !Has(text, "enabled_") && !Has(text, "::")));
     }
 
     CHECK(Has(answer.Object(host, targets[0].View(), connection), known.View()));
@@ -303,6 +307,96 @@ TEST(NetHostDiagnostics_ClientWritesTheSameState) {
     answer.text.Clear();
     CHECK(host.DescribeSchemas(answer.text));
     CHECK(Has(answer.text.View(), " ReplicatedActor: "));
+}
+
+// 이쪽 코드의 쓰기와 적용 기록이다. 켠 것만 남고, 엔진이 스스로 하는 일은 세지 않는다.
+TEST(NetHostDiagnostics_ClientWritesAreReported) {
+    enum class From : uint8 {
+        Off,
+        Host, // NetHostDesc
+        Variables,
+    };
+    for (const From from : {From::Off, From::Host, From::Variables}) {
+        SettingsTable settings;
+        GameLogCounter logs(NetAllocator());
+        Joined game;
+        const bool on = from != From::Off;
+        if (from == From::Host) {
+            game.table.state.host.replication.warnClientWrites = true;
+            game.table.state.host.replication.logApply = true;
+        } else if (from == From::Variables) {
+            game.table.config.settings = &settings.fixture.Context();
+            settings.Set("net.debug.warn_client_write", "true");
+            settings.Set("net.debug.log_apply", "true");
+        }
+
+        ServerWorld& server = game.world.server;
+        const ObjectHandle actor = server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+        const ObjectHandle owned = server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true, actor);
+        game.Join();
+        REQUIRE(game.Settle());
+        SetScore(*server.world, actor, 5);
+        SetScore(*server.world, owned, 6);
+        REQUIRE(server.SetOwner(owned, ObjectHandle{}));
+        REQUIRE(game.Settle());
+        const NetStatBlock& stats = game.table.Host().ClientSession()->Endpoint().Stats().Host();
+        CHECK((stats.Total(StatReplClientWrites) == 0 && logs.replicationWarnings == 0));
+        CHECK((logs.replicationNotes > 0) == on);
+
+        SetScore(*game.table.Current(), game.Remote(actor), 40);
+        CHECK(logs.replicationWarnings == (on ? 1u : 0u));
+        game.Step();
+        CHECK(stats.Total(StatReplClientWrites) == (on ? 1.0 : 0.0));
+        SetScore(*server.world, actor, 7);
+        REQUIRE(game.Settle());
+        CHECK(ScoreOf(*game.table.Current(), game.Remote(actor)) == 7);
+        CHECK((logs.replicationWarnings == (on ? 1u : 0u) && logs.replicationErrors == 0));
+
+        if (from != From::Variables) {
+            continue;
+        }
+
+        // 적용 기록은 도는 동안에도 끄고 켠다.
+        for (const bool logged : {false, true}) {
+            settings.Set("net.debug.log_apply", logged ? "true" : "false");
+            game.Step();
+            const uint32 notes = logs.replicationNotes;
+            SetScore(*server.world, actor, logged ? 8 : 9);
+            REQUIRE(game.Settle());
+            CHECK((logs.replicationNotes > notes) == logged);
+        }
+    }
+}
+
+// 복제하지 않는 Actor를 오래 가리키는 필드를 알린다. 소유자와 원인 Actor는 그런 것이 흔하다.
+TEST(NetHostDiagnostics_LastingMissingTargetsAreReported) {
+    GameLogCounter logs(NetAllocator());
+    Table table(NetMode::DedicatedServer);
+    REQUIRE(table.Start());
+    World& world = *table.Current();
+    auto made = world.SpawnActor<ReplicatedAimActor>({});
+    REQUIRE(made);
+    const ObjectHandle actor = made.Value();
+    const ObjectHandle hidden = SpawnPlain(table, false);
+    REQUIRE(world.With<Actor>(actor, [hidden](Actor& value) noexcept {
+        CHECK(value.SetReplicated(true));
+        CHECK(value.SetOwner(hidden));
+        CHECK(value.SetInstigator(hidden));
+    }));
+    table.Run(11 * Second);
+    CHECK(!table.Host().ServerReplication()->Find(actor).IsNull());
+    CHECK((logs.replicationWarnings == 0 && logs.errors == 0));
+
+    REQUIRE(world.With<ReplicatedAimActor>(actor, [&](ReplicatedAimActor& value) noexcept {
+        value.aim = WeakObjectRef<Actor>(hidden);
+    }));
+    MarkField(world, actor, "aim");
+    table.Run(4 * Second);
+    CHECK(logs.replicationWarnings == 0);
+    table.Run(7 * Second);
+    CHECK(logs.replicationWarnings == (IsReleaseBuild ? 0u : 1u));
+    table.Run(6 * Second);
+    CHECK(logs.replicationWarnings == (IsReleaseBuild ? 0u : 1u));
 }
 
 // 메모리가 없으면 오류이고, 다음에는 된다.

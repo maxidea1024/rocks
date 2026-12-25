@@ -8,6 +8,7 @@
 #include <Core/Math/MathUtility.h>
 #include <NetBase/NetMemory.h>
 #include <NetGame/NetComponentState.generated.h>
+#include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -270,7 +271,7 @@ Result<void> NetComponentWriter::Write(const Target& target, bool teleported, bo
         Log::Error(LogNetGame,
                    "A {Type} of actor #{Slot} is at a place that is not finite; clients keep its "
                    "last place",
-                   type ? type.Value().Name() : StringView("component"), target.actor.slot);
+                   type ? NetTypeName(type.Value()) : StringView("component"), target.actor.slot);
     }
 
     // 새 값을 쓰기 전에 부른다. 새 값을 담은 패스에 함께 바뀐다. 더하는 중이면 더한 뒤에 한다.
@@ -352,7 +353,7 @@ Result<bool> NetComponentWriter::FindSocket(const Target& target, ObjectHandle l
         Log::Error(LogNetGame,
                    "The name of the socket a {Type} of actor #{Slot} is attached to cannot be "
                    "sent: {Error}. Clients see where it is, but not attached to that socket",
-                   type ? type.Value().Name() : StringView("component"), target.actor.slot,
+                   type ? NetTypeName(type.Value()) : StringView("component"), target.actor.slot,
                    ErrorCodeName(error));
     }
 
@@ -481,8 +482,8 @@ void NetComponentWriter::WarnUnnamed(ObjectHandle component, ObjectHandle parent
                  "attach it to the nearest component they know, and it is sent again whenever the "
                  "one between moves. Call SetReplicated on that component, or let the class "
                  "declare it",
-                 type ? type.Value().Name() : StringView("component"),
-                 attached ? attached.Value().Name() : StringView("component"));
+                 type ? NetTypeName(type.Value()) : StringView("component"),
+                 attached ? NetTypeName(attached.Value()) : StringView("component"));
 }
 
 } // namespace rocks::net

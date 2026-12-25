@@ -1,4 +1,5 @@
 #include "NetClientReferences.h"
+#include "NetClientWriteGuard.h"
 #include "NetCompareReferences.h"
 #include "NetFieldChange.h"
 #include "NetReplicationLog.h"
@@ -59,10 +60,14 @@ NetClientReplication::NetClientReplication(ObjectRegistry& registry,
       partPlacementType_(desc.partPlacementType), maxObjects_(desc.maxObjects),
       maxNewNames_(desc.maxNewNames), worldEpoch_(desc.worldEpoch),
       recordGuards_(desc.recordGuards), checksum_(desc.checksum) {
+    if (desc.warnClientWrites) {
+        AttachWriteGuard();
+    }
 }
 
 NetClientReplication::~NetClientReplication() {
     const Working working(*this);
+    UnwatchAll();
 }
 
 NetClientReplication::Working::Working(NetClientReplication& owner) noexcept : owner_(owner) {
@@ -220,6 +225,7 @@ Result<bool> NetClientReplication::OpenState(NetBitReader& reader, uint32 oldest
     indexBits_ = header.indexBits;
     references_->SetIndexBits(indexBits_);
     readRevision_ = header.revision;
+    stepRevision_ = header.revision;
     if (header.revision >= lastRevision_) {
         lastRevision_ = header.revision;
         lastServerTick_ = header.serverTick;
@@ -269,6 +275,7 @@ Result<void> NetClientReplication::ReadState(NetBitReader& reader,
     }
 
     ++frame_;
+    stepRevision_ = 0; // 머리를 읽으면 정해진다
     // 패킷은 번호 순으로만 온다.
     auto opened = OpenState(reader, lastRevision_, given);
     if (!opened) {
@@ -289,6 +296,7 @@ Result<void> NetClientReplication::ReadMessage(Span<const uint8> message,
     }
 
     ++frame_;
+    stepRevision_ = 0;
     NetBitReader reader(message);
     if (reader.ReadBits(NetBitsPerByte) != NetLargeRecordMessageKind) {
         return CloseRead(Corrupt(reader), given);
@@ -961,8 +969,11 @@ void NetClientReplication::RemovePart(uint32 index, Slot& slot, const Part& part
                                       uint32 number) noexcept {
     const NetObjectId id(index, slot.generation);
     if (part.made) {
-        (void)removals_.TryPushBack(Removal{
-            .id = id, .root = store_.Object(slot.parts[0].ref), .part = store_.Object(part.ref)});
+        (void)removals_.TryPushBack(
+            Removal{.id = id,
+                    .root = store_.Object(slot.parts[0].ref),
+                    .part = store_.Object(part.ref),
+                    .number = static_cast<usize>(&part - slot.parts.Data())});
     }
 
     if (slot.changes) {
@@ -977,6 +988,7 @@ void NetClientReplication::RemovePart(uint32 index, Slot& slot, const Part& part
 }
 
 void NetClientReplication::DropState(NetStateRef ref) noexcept {
+    UnwatchState(ref);
     uses_.RemoveState(ref);
     store_.Remove(ref);
 }

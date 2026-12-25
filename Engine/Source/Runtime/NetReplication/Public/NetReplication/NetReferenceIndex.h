@@ -62,6 +62,25 @@ public:
         }
     }
 
+    // 대상이 없는 기록 가운데 앞서 부를 때에도 있던 것마다 visit(const NetReferenceUser&, uint64
+    // target)를 부른다. 필드가 가리키는 것이 바뀌면 새 기록이라 다음 번에야 나온다. 안에서 이
+    // 기록을 바꾸지 않는다.
+    template <class Visitor>
+    void VisitLastingMissing(Visitor&& visit) noexcept {
+        for (usize at = 0; missing_ != 0 && at < nodes_.Size(); ++at) {
+            Node& node = nodes_[at];
+            if (!node.target.missing) {
+                continue;
+            }
+
+            if (node.seenMissing) {
+                visit(static_cast<const NetReferenceUser&>(node.user), uint64{node.target.key});
+            }
+
+            node.seenMissing = true;
+        }
+    }
+
     // 기록된 (필드, 대상)의 수다.
     usize Count() const noexcept {
         return count_;
@@ -81,6 +100,7 @@ private:
         uint32 previousOfTarget = None;
         uint32 nextOfTarget = None;
         uint32 nextOfState = None; // 빈 node면 다음 빈 node다
+        bool seenMissing = false;  // VisitLastingMissing이 본 적이 있다
     };
 
     struct StateKey {
