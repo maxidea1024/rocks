@@ -976,10 +976,10 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
                                          .chord = ui::KeyChord{.key = key}})
                 .IsHandled();
         };
-        CHECK(gizmo->OnLeftDown(pointer));
+        CHECK(gizmo->OnPress(pointer));
         CHECK(gizmo->IsDragging());
         CHECK(!press(input::Key::H) && !press(input::Key::Escape) && !press(input::Key::Delete));
-        gizmo->OnLeftUp(pointer);
+        gizmo->OnRelease(pointer);
         CHECK(!world->IsActorTemporarilyHiddenInEditor(child.created));
         CHECK(scene.levels->Document()->Selection().Contains(child.created));
     }
