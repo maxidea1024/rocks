@@ -12442,7 +12442,8 @@ void RunRadiaCardScene(graphics::Device& device, Allocator& allocator,
                        render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                        render::ShaderSet& projectShaders,
                        const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                       const MaterialMesh& cube, Array<render::RenderHandle>& removals) noexcept {
+                       const MaterialMesh& cube, RadiaCardSceneMode mode,
+                       Array<render::RenderHandle>& removals) noexcept {
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -12450,7 +12451,8 @@ void RunRadiaCardScene(graphics::Device& device, Allocator& allocator,
     render::RendererDesc desc;
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
-    desc.gpuSceneCapacity = 64;
+    // 묶음은 chunk 단위로 행을 잡는다.
+    desc.gpuSceneCapacity = 512;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
@@ -12507,6 +12509,7 @@ void RunRadiaCardScene(graphics::Device& device, Allocator& allocator,
             Span<const render::RenderMaterialId>(&instanceMaterials[index], 1);
     }
 
+    const RadiaCardSceneGroups groups(meshAdds[0].id, instanceMaterials);
     const render::ViewDesc view = MakeRadiaCardSceneView();
     RadiaCardSceneReadback read(allocator);
     for (uint32 step = 0; step < RadiaCardSceneFrames; ++step) {
@@ -12524,6 +12527,10 @@ void RunRadiaCardScene(graphics::Device& device, Allocator& allocator,
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.adds = instances;
+            if (mode == RadiaCardSceneMode::Groups) {
+                packet.changes.adds = groups.adds;
+                packet.changes.instanceGroupUpdates = groups.updates;
+            }
         }
 
         render::RenderGraphDesc graphDesc;
@@ -12579,7 +12586,7 @@ void RunRadiaCardScene(graphics::Device& device, Allocator& allocator,
             break;
         }
 
-        CheckRadiaCardScene(*radia, read, RadiaCardSceneDilates(step), &Check);
+        CheckRadiaCardScene(*radia, mode, read, RadiaCardSceneDilates(step), &Check);
     }
 
     close();
@@ -30852,9 +30859,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 RD(Radia 카드 캡처 — 37.5g절 RD3c).
-                RunRadiaCardScene(device, allocator, handles, *resources.Shaders(),
-                                  *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
-                                  content, cube, removals);
+                for (uint32 mode = 0; mode < static_cast<uint32>(RadiaCardSceneMode::Count);
+                     ++mode) {
+                    RunRadiaCardScene(device, allocator, handles, *resources.Shaders(),
+                                      *resources.ProjectShaders(),
+                                      cooked.Host().SharedConstantSlots(), content, cube,
+                                      static_cast<RadiaCardSceneMode>(mode), removals);
+                }
 
 #if SANDBOX_POLYTE_BUILD
                 // 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절).

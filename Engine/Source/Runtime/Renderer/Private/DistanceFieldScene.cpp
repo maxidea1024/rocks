@@ -202,8 +202,8 @@ uint32 DistanceFieldWantedMips(const Box<double>& bounds,
 }
 
 DistanceFieldScene::DistanceFieldScene(Allocator& allocator, uint32 maxObjects) noexcept
-    : objects_(allocator), objectOf_(allocator), groupRows_(allocator), objectOfGpuRow_(allocator),
-      dirtyGpuRows_(allocator), rows_(allocator), dirty_(allocator),
+    : objects_(allocator), objectOf_(allocator), groupRows_(allocator), isGroupListed_(allocator),
+      objectOfGpuRow_(allocator), dirtyGpuRows_(allocator), rows_(allocator), dirty_(allocator),
       modified_{Array<Box<double>>(allocator), Array<Box<double>>(allocator)},
       refined_{Array<Box<double>>(allocator), Array<Box<double>>(allocator)},
       firstOfAsset_(allocator), maxObjects_(maxObjects) {
@@ -316,8 +316,19 @@ Result<void> DistanceFieldScene::UpdateRow(uint32 row, const RenderScene& scene,
     }
 
     if (group != nullptr && isNew) {
-        if (auto pushed = groupRows_.TryPushBack(GroupRow{row, NoDistanceFieldGpuRow}); !pushed) {
-            return pushed;
+        while (isGroupListed_.Size() <= row) {
+            if (auto pushed = isGroupListed_.TryPushBack(uint8{0}); !pushed) {
+                return pushed;
+            }
+        }
+
+        if (isGroupListed_[row] == 0) {
+            if (auto pushed = groupRows_.TryPushBack(GroupRow{row, NoDistanceFieldGpuRow});
+                !pushed) {
+                return pushed;
+            }
+
+            isGroupListed_[row] = 1;
         }
     }
 
@@ -515,6 +526,7 @@ bool DistanceFieldScene::CollectMovedGroups(const RenderScene& scene,
     for (usize index = groupRows_.Size(); index-- > 0;) {
         GroupRow& entry = groupRows_[index];
         if (objectOf_.SlotCount(entry.row) == 0 || scene.InstanceGroup(entry.row) == nullptr) {
+            isGroupListed_[entry.row] = 0;
             entry = groupRows_.Last();
             (void)groupRows_.TryPopBack();
             continue;
@@ -619,6 +631,7 @@ void DistanceFieldScene::Clear(MeshDistanceFieldStreaming& streaming) noexcept {
 
     objectOf_.Clear();
     groupRows_.Clear();
+    isGroupListed_.Clear();
 
     // 지운 행을 하나씩 적지 않는다(할당에 실패할 수 있다).
     objectOfGpuRow_.Clear();

@@ -219,6 +219,8 @@ private:
     SceneInstanceMap objectOf_;
     // 객체를 둔 인스턴스 묶음이다. 닫힌 행은 다음 CollectMovedGroups가 뺀다.
     Array<GroupRow> groupRows_;
+    // 행마다 groupRows_에 있는가다(같은 적용에 다시 쓴 행을 두 번 넣지 않는다).
+    Array<uint8> isGroupListed_;
     Array<uint32> objectOfGpuRow_;
     DirtyElementList dirtyGpuRows_;
     Array<shader::ShaderFloat4> rows_;

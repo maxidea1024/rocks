@@ -9,6 +9,7 @@
 #include <Platform/Fatal.h>
 #include <RenderData/RenderInstancePayload.h>
 #include <RenderData/RenderInstanceSlotFlag.h>
+#include <RenderData/SceneChangeList.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/RenderInstanceGroup.h>
 #include <Renderer/RenderMeshTable.h>
@@ -165,6 +166,19 @@ inline render::RenderInstanceGroupValues GroupValues(uint32 slotCount,
     values.slotCount = slotCount;
     values.customDataCount = customDataCount;
     return values;
+}
+
+// 묶음 갱신 하나(와 그 묶음의 추가)만 든 변경 목록이다. 넘긴 값들이 목록보다 오래 살아야 한다.
+inline render::SceneChangeList
+GroupChanges(const render::RenderInstanceGroupUpdate& update,
+             const render::RenderInstanceAdd* add = nullptr) noexcept {
+    render::SceneChangeList changes;
+    changes.instanceGroupUpdates = Span<const render::RenderInstanceGroupUpdate>(&update, 1);
+    if (add != nullptr) {
+        changes.adds = Span<const render::RenderInstanceAdd>(add, 1);
+    }
+
+    return changes;
 }
 
 // 테이블 하나의 장치 쪽 사본이다. SceneTableBuffer처럼 바뀐 구간과 늘어난 끝만 옮긴다.
