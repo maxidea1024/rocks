@@ -143,7 +143,10 @@ Result<void> LevelActorTracker::CaptureActor(World& world, const Guid& entity,
         }
 
         isUsed = isUsed || object.isUsed;
-        if (captured.Value() == SavedFieldCapture::Unreadable && before != nullptr) {
+        // 읽지 못한 값은 앞의 기록을 이어 간다. 지운 Component가 마지막에 저장할 것이 없다고 했으면
+        // 버린다.
+        if (captured.Value() == SavedFieldCapture::Unreadable && object.isUsed &&
+            before != nullptr) {
             if (auto kept = KeepObject(*before, object.path.View(), object.type, next); !kept) {
                 return kept;
             }

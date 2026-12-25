@@ -124,6 +124,7 @@ Result<AbilityRestoreReport> AbilityStateRestorer::Run() noexcept {
         return Restored::Failure(ErrorCode::NotReady);
     }
 
+    state_.MarkRestored();
     if (!report_.IsClean()) {
         const AbilitySystemComponent& component = state_.Component();
         Log::Warning(LogAbilities,

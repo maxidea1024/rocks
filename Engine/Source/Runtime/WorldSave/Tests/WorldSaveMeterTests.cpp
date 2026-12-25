@@ -1,6 +1,7 @@
 #include "WorldSaveTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <SaveGame/SaveData.h>
 
 // Component가 저장할 필드를 그때그때 정하고 담기 바로 앞에 채우는 것이다(Docs/Design/SaveGame.ko.md
 // 7.1절 SV-D39).
@@ -17,6 +18,11 @@ constexpr int32 OtherValue = 9;
 constexpr int32 SerialValue = 5;
 constexpr Vec3d MovedPlace(50.0, 0.0, 0.0);
 constexpr Vec3d LaterPlace(80.0, 0.0, 0.0);
+
+// 리플렉션 없이 상태만 담는 저장 객체다.
+struct PlainSave final : SaveData {
+    using SaveData::SaveData;
+};
 
 struct MeterView {
     bool exists = false;
@@ -47,7 +53,15 @@ struct MeterScene : SaveScene {
                                                       })
                                 .IsOk();
         });
-        level = authored ? Load(body) : ObjectHandle{};
+        level = authored ? Load(body, MainMap()) : ObjectHandle{};
+    }
+
+    // World를 담을 수 있고, 게임이 만든 Actor가 돌아올 레벨이다.
+    static LevelAdoptOptions MainMap() noexcept {
+        LevelAdoptOptions options;
+        options.main = true;
+        options.levelAsset = MapAsset;
+        return options;
     }
 
     // 레벨을 내렸다 다시 올린다.
@@ -56,7 +70,7 @@ struct MeterScene : SaveScene {
             return false;
         }
 
-        level = Load(body);
+        level = Load(body, MainMap());
         return !level.IsNull();
     }
 
@@ -161,6 +175,31 @@ TEST(WorldSave_ComponentThatFailsToSaveKeepsItsRecord) {
     CHECK(scene.Read().readingAtRegister == LiveValue);
 }
 
+// 지금 World를 담아도 Component는 그대로 있다. 채운 값은 실패했을 때도 비운다.
+TEST(WorldSave_CaptureEmptiesWhatTheComponentFilled) {
+    MeterScene scene(65, true);
+    REQUIRE(scene.ready && !scene.level.IsNull());
+    PlainSave data(scene.allocator);
+    LogProbe log("could not be saved", LogLevel::Error);
+    REQUIRE(log.started);
+    int32 captures = 0;
+    for (const bool fails : {false, true}) {
+        REQUIRE(scene.EditMeter([fails](WorldSaveMeter& meter) noexcept {
+            meter.live = fails ? OtherValue : LiveValue;
+            meter.failsToSave = fails;
+        }));
+        REQUIRE(scene.save->Capture(*scene.world, data));
+        ++captures;
+        const MeterView view = scene.Read();
+        CHECK(view.reading == 0 && view.savingCalls == captures && view.savedCalls == captures);
+        CHECK(log.Count() == (fails ? 1u : 0u));
+    }
+
+    // 실패한 것은 앞에서 담은 값을 바꾸지 않았다.
+    REQUIRE(scene.Return());
+    CHECK(scene.Read().readingAtRegister == LiveValue);
+}
+
 // 게임이 지운 Component는 마지막 답을 쓴다. 값의 기록이 남고 위치도 담는다.
 TEST(WorldSave_RemovedComponentKeepsItsLastAnswer) {
     MeterScene scene(63, true);
@@ -171,6 +210,24 @@ TEST(WorldSave_RemovedComponentKeepsItsLastAnswer) {
     REQUIRE(scene.Frame() && !scene.Read().exists);
     REQUIRE(scene.Move(LaterPlace) && scene.Return());
     CHECK(scene.Read().readingAtRegister == LiveValue && scene.IsAt(LaterPlace));
+}
+
+// 지운 Component가 마지막에 저장할 것이 없다고 했으면 앞의 기록도 버린다.
+TEST(WorldSave_RemovedComponentThatSavedNothingIsForgotten) {
+    MeterScene scene(66, false);
+    REQUIRE(scene.ready && !scene.level.IsNull());
+    REQUIRE(scene.EditMeter([](WorldSaveMeter& meter) noexcept {
+        meter.live = LiveValue;
+        meter.savesReading = true;
+    }));
+    REQUIRE(scene.Return());
+    // 저장하지 않는 savesReading은 꺼진 채로 돌아왔다.
+    REQUIRE(scene.Read().readingAtRegister == LiveValue);
+    REQUIRE(scene.world->DestroyComponent(scene.MeterOf(scene.Find(FirstEntity))));
+    REQUIRE(scene.Frame() && !scene.Read().exists);
+    REQUIRE(scene.Return());
+    CHECK(scene.Read().readingAtRegister == 0);
+    CHECK(scene.save->SavedActorCount() == 0);
 }
 
 // 게임이 만든 Actor도 묻는다. 위치는 Component와 관계없이 담는다.

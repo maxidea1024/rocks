@@ -185,6 +185,20 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::abilities_fixture::TestHeroActor::abilities",
+      "id": "6ee551a48d074b1591c02ce47010a4cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::abilities_fixture::TestHeroActor::body",
+      "id": "ef3aca01939a4ca18b8bc1bbd8aacf3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::abilities_fixture::TestPlacedActor::barrel",
       "id": "1b3ad519d1fa406bbc4d81de2e8200e4",
       "aliases": [],
@@ -299,6 +313,13 @@
       "kind": "type",
       "name": "rocks::abilities_fixture::TestGuardVitalsSet",
       "id": "4efc409a37954a9eb71e86439b32a172",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestHeroActor",
+      "id": "655d647484204d8ebe9b4b0892d08ffb",
       "aliases": [],
       "retired": false
     },

@@ -199,6 +199,16 @@ public:
         return restorePhase_ != RestorePhase::None;
     }
 
+    // 저장한 상태로 바꾸었다.
+    void MarkRestored() noexcept {
+        restored_ = true;
+    }
+
+    // 지금 상태를 저장해도 되는지다. 시작하지도 복구하지도 않았으면 아직 처음 효과를 걸지 않았다.
+    bool HasStateToSave() const noexcept {
+        return restored_ || abilities_.HasBegun();
+    }
+
     // 효과와 능력을 새로 받지 않는 동안이다.
     bool IsReplacing() const noexcept {
         return restorePhase_ == RestorePhase::Replacing;
@@ -288,6 +298,7 @@ private:
     RestorePhase restorePhase_ = RestorePhase::None;
     bool flushing_ = false;
     bool closed_ = false;
+    bool restored_ = false;
     // AbilityWorldState::inputUsers에 있다.
     bool listedForInput_ = false;
 };

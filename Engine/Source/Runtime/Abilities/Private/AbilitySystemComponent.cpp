@@ -64,6 +64,11 @@ Result<void> AbilitySystemComponent::OnRegister() noexcept {
         return registered;
     }
 
+    if (hasSavedState_ && !savesWithWorld_) {
+        // 레벨을 고쳐 저장을 껐다. 받은 상태로 시작하면 끈 뜻과 다르다.
+        DropSavedState();
+    }
+
     // 편집 World처럼 Subsystem이 없으면 수치와 태그만 쓴다.
     auto* const subsystem = GetWorld().GetSubsystem<AbilityWorldSubsystem>();
     auto state = SharedPtr<detail::AbilitySystemState>::TryMake(
@@ -1211,7 +1216,7 @@ bool AbilitySystemComponent::SavesField(const Guid& field) const noexcept {
     const bool isOwn = field == Type::NotifyId<&AbilitySystemComponent::savesWithWorld_>() ||
                        field == Type::NotifyId<&AbilitySystemComponent::hasSavedState_>() ||
                        field == Type::NotifyId<&AbilitySystemComponent::savedState_>();
-    return isOwn ? savesWithWorld_ || hasSavedState_ : GameplayTasksComponent::SavesField(field);
+    return isOwn ? savesWithWorld_ : GameplayTasksComponent::SavesField(field);
 }
 
 Result<void> AbilitySystemComponent::OnSavingWorldState() noexcept {
@@ -1219,8 +1224,9 @@ Result<void> AbilitySystemComponent::OnSavingWorldState() noexcept {
         return saving;
     }
 
-    // 받은 상태를 아직 복구하지 않았으면 그것을 다시 담는다. 시작하지 않았으면 담을 상태가 없다.
-    if (!savesWithWorld_ || hasSavedState_ || !state_ || !state_->Abilities().HasBegun()) {
+    // 받은 상태를 아직 복구하지 않았으면 그것을 다시 담는다. 시작하지도 복구하지도 않았으면 담을
+    // 상태가 없다.
+    if (!savesWithWorld_ || hasSavedState_ || !state_ || !state_->HasStateToSave()) {
         return Result<void>::Success();
     }
 

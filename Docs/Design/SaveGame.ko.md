@@ -151,7 +151,7 @@ Sparks에서는 `Saves.CaptureWorld(hero)`와 `await Saves.RestoreWorld(hero)`�
   - **prefab은 인스턴스째 다룬다.** 살아 있는 Actor 가운데 하나라도 켜져 있으면 인스턴스 전부를 담고, 게임이 지운 Actor는 지운 것으로 적는다. 어느 prefab의 인스턴스인지는 만들 때만 알 수 있으므로(`WorldSaveSource::OnPrefabSpawned`, 그 인스턴스의 hook보다 먼저) prefab 안에서 켜 두어야 한다. 만든 뒤에 켠 것은 Warning을 남기고 담지 않는다. 만들 때 준 override는 담지 않고 Warning을 남긴다.
   - **맵 코드가 만든 것은 담지 않는다.** Play 전에 `MapDesc::populate`가 만든 Actor(출처가 Runtime이 아닌 것)와 prefab(`SpawnedPrefabInstance::byMapCode`)은 맵을 열 때마다 그 코드가 다시 만들므로, 담으면 둘이 된다. `savesWithWorld`를 켜 두었으면 담을 때 Warning을 한 번 남긴다.
   - **되살린 것은 다시 담긴다.** 주 레벨의 것은 Play 전에 되살아나지만 맵 코드가 만든 것이 아니다. 클래스로 만든 것은 `SpawnParams::spawnedDuringPlay`로 원래의 출처(Runtime)와 목록(`Level::SpawnedActors`)에 돌려놓고, prefab은 되살리는 중(`IsRespawning`)이면 맵 코드의 것으로 보지 않는다. 그래서 불러온 게임을 다시 저장해도 빠지지 않는다.
-  - **값은 모두 담는다.** 비교할 레벨 값이 없으므로 저장 표시 필드 전부를 담는다. 게임이 붙인 Component(출처가 Runtime)는 뺀다.
+  - **값은 모두 담는다.** 비교할 레벨 값이 없으므로 지금 저장할 필드(SV-D39) 전부를 담는다. 게임이 붙인 Component(출처가 Runtime)는 뺀다.
   - **위치는 루트마다 World 값이다.** 다시 만든 루트에 부모가 있으면 원형의 상대 값을 그대로 둔다. 클래스로 만든 것은 루트의 클래스 기본 자리를 곱하지 않는다(`SpawnParams::replacesRootTransform`). 부착과 소유자는 담지 않는다.
   - **레벨.** 에셋 ID, 레벨 인스턴스 Guid, 셀 번호로 찾는다. 영구 레벨의 것은 주 레벨이 올라왔을 때 만든다. 에셋이 아닌 레벨의 것은 다시 찾을 수 없으므로 Warning을 남기고 담지 않는다. 셀 번호는 맵을 다시 쿠킹하면 바뀔 수 있다. 그러면 다른 셀이 올라올 때 저장된 자리에 나타난다. 늘 있어야 하는 것은 영구 레벨에 만든다(`SpawnParams`의 기본값이다).
   - **다시 만드는 때.** 레벨의 본문과 배치가 모두 올라온 뒤, 레벨 스크립트보다 먼저다(`OnLevelReady`). 만드는 순서는 정하지 않는다. 만들지 못한 것은 Error를 남기고 상태에 그대로 두어 다음에 레벨이 올라올 때 다시 해 본다. 같은 ID의 Actor가 이미 있으면 있는 것을 두고 저장된 것을 버린다. 되살아나는 `OnAwake`가 스스로를 파괴하면 끝난 것으로 본다. 되살아나는 hook 안에서 담아도 그것이 빠지지 않고, 자리는 곧 놓일 자리다(`World::GetPendingRootWorld`). 되살아나다가 레벨을 내려 새로 담겼으면 옛 기록은 버린다.
@@ -176,7 +176,7 @@ Sparks에서는 `Saves.CaptureWorld(hero)`와 `await Saves.RestoreWorld(hero)`�
 
   - 지금 저장할 필드가 없는 Component는 담지 않고, 앞서 담은 값도 버린다. Actor와 다른 Component에도 저장할 필드가 없으면 위치도 담지 않는다(SV-D29).
   - `OnSavingWorldState`가 실패하면 읽지 못한 것과 같다. Error를 남기고, 레벨이 준 Actor면 앞서 담은 값을 그대로 둔다.
-  - 게임이 지운 Component는 마지막으로 물었을 때의 답을 쓴다. 레벨이 올라올 때와 담을 때마다 묻는다.
+  - 게임이 지운 Component는 마지막으로 물었을 때의 답을 쓴다. 레벨이 올라올 때와 담을 때마다 묻는다. 저장할 것이 있다고 했으면 앞의 기록을 이어 가고, 없다고 했으면 버린다.
   - 레벨이 준 값의 해시(SV-D25)는 묻거나 부르지 않고 모든 표시 필드로 구한다.
 
 ### 7.2 형식

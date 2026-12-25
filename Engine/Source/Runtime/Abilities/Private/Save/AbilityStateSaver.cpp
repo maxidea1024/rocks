@@ -27,7 +27,7 @@ Result<void> AbilityStateSaver::Check() const noexcept {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (!state_.Abilities().HasBegun()) {
+    if (!state_.HasStateToSave()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
