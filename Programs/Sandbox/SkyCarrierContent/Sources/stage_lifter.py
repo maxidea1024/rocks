@@ -53,11 +53,11 @@ class Hull:
     """Skin lofted through stations. A station lists the port half from the keel to the roof as (x, y, z) character points;
     cells: columns between neighbouring points, crown: outward swell of each of those plates in metres.
     windows: (station range, column range on the port half, material), mirrored to starboard. room: stations with an inner wall.
-    holes: (station range, columns to each side of the keel) without skin."""
+    holes: (station range, columns to each side of the keel) without skin. fine: pieces of a column, for a hull seen from inside."""
 
-    def __init__(self, stations, cells, crown, windows=(), room=None, holes=()):
+    def __init__(self, stations, cells, crown, windows=(), room=None, holes=(), fine=1):
         self.along, self.rows, self.cells, self.crown, self.windows, self.room = [q[0] for q in stations], [[(x, y * NARROW, z) for x, y, z in q[1:]] for q in stations], cells, crown, windows, room
-        self.half, self.cache, self.holes = sum(cells), {}, holes
+        self.half, self.cache, self.holes = sum(cells), {}, holes; self.fine = fine
 
     def points(self, s):
         if s not in self.cache:
@@ -111,14 +111,15 @@ class Hull:
 
     def build(self, p, step):
         marks = sorted({self.along[0], self.along[-1], *(self.room or ()), *(s for w in (*self.windows, *self.holes) for s in w[0])})
-        stations = [s for a, b in zip(marks, marks[1:]) for s in lib.spaced(a, b, step)[:-1]] + [self.along[-1]]
-        n = 2 * self.half
-        grid = [[p.bm.verts.new(self.at(s, j)) for j in range(n)] for s in stations]
+        close = lambda a: self.room and self.room[0] - 1e-6 < a < self.room[1] - 1e-6
+        stations = [s for a, b in zip(marks, marks[1:]) for s in lib.spaced(a, b, step / 2 if close(a) else step)[:-1]] + [self.along[-1]]
+        fine = self.fine; n = 2 * self.half * fine
+        grid = [[p.bm.verts.new(self.at(s, j / fine)) for j in range(n)] for s in stations]
         for i, (s0, s1) in enumerate(zip(stations, stations[1:])):
             centre = self.centre((s0 + s1) / 2)
             for j in range(n):
-                k, glass = (j + 1) % n, self.pane(s0, s1, j)
-                if any(a < (s0 + s1) / 2 < b and min(j, n - 1 - j) < wide for (a, b), wide in self.holes):
+                k, cell = (j + 1) % n, j // fine; glass = self.pane(s0, s1, cell)
+                if any(a < (s0 + s1) / 2 < b and min(cell, 2 * self.half - 1 - cell) < wide for (a, b), wide in self.holes):
                     continue
                 f = p.bm.faces.new((grid[i][j], grid[i][k], grid[i + 1][k], grid[i + 1][j]))
                 f.normal_update(); f.material_index = p.slot(glass or "LifterSkin")
@@ -130,7 +131,8 @@ class Hull:
             closed = hi < self.half                      # a pane that reaches the roof line joins its mirror image
             for mirror in (1, -1):
                 at = lambda s, j: Vector([a * b for a, b in zip((1, mirror, 1), self.at(s, j, .004))])
-                loop = [at(s1, j) for j in range(hi, lo, -1)] + [at(s, lo) for s in ss[::-1]] + [at(s0, j) for j in range(lo + 1, hi + 1)]
+                across = [lo + q / fine for q in range(1, (hi - lo) * fine + 1)]
+                loop = [at(s1, j) for j in across[::-1]] + [at(s, lo) for s in ss[::-1]] + [at(s0, j) for j in across]
                 if closed:
                     loop += [at(s, hi) for s in ss[1:]]
                 p.tube(loop[:-1] if closed else loop, .020, "JetDark", closed=closed)
@@ -145,16 +147,16 @@ class Hull:
         windows = [(a, b, lo, hi) for (a, b), (l, h), _ in self.windows for lo, hi in ((l, h), (n - h, n - l))]
         middle_s = (stations[0] + stations[-1]) / 2
         wide = [(self.at(middle_s, j + 1) - self.at(middle_s, j)).length for j in range(n)]
-        def cuts(lo, hi, size, first, last):
+        def cuts(lo, hi, size, first, last, parts):
             """Places between two columns or stations, close together where the sheet rolls over an edge."""
             near = [min(.5, ROLL * q / size) for q in roll]
-            t = {0.0, .5, 1.0} | ({round(q, 5) for q in near} if first else set()) | ({round(1 - q, 5) for q in near} if last else set())
+            t = {round(q / parts, 5) for q in range(parts + 1)} | ({round(q, 5) for q in near} if first else set()) | ({round(1 - q, 5) for q in near} if last else set())
             return [lo + (hi - lo) * q for q in sorted(t)]
         rows, columns = [stations[0]], [0.0]
         for a, b in zip(stations, stations[1:]):
-            rows += cuts(a, b, b - a, any(abs(a - e) < 1e-6 for w in windows for e in w[:2]), any(abs(b - e) < 1e-6 for w in windows for e in w[:2]))[1:]
+            rows += cuts(a, b, b - a, any(abs(a - e) < 1e-6 for w in windows for e in w[:2]), any(abs(b - e) < 1e-6 for w in windows for e in w[:2]), 1 if self.fine > 1 else 2)[1:]
         for j in range(n):
-            columns += cuts(j, j + 1, wide[j], any(j == e for w in windows for e in w[2:]), any(j + 1 == e for w in windows for e in w[2:]))[1:]
+            columns += cuts(j, j + 1, wide[j], any(j == e for w in windows for e in w[2:]), any(j + 1 == e for w in windows for e in w[2:]), max(2, self.fine))[1:]
         reach = [0.0]                                    # metres round the section, for the texture
         for a, b in zip(columns, columns[1:]):
             reach.append(reach[-1] + (self.at(middle_s, b) - self.at(middle_s, a)).length)
@@ -170,9 +172,9 @@ class Hull:
         def skin(i, k, share):
             """Point between the edge of the skin and the lining; the skin is straight between its own corners."""
             if (i, k, share) not in made:
-                s, j = rows[i], columns[k]; low = max(0, min(len(stations) - 2, sum(q <= s for q in stations) - 1)); j0 = math.floor(j)
-                u, w = (s - stations[low]) / (stations[low + 1] - stations[low]), j - j0
-                a, b = [self.at(q, j0).lerp(self.at(q, j0 + 1), w) for q in stations[low:low + 2]]
+                s, j = rows[i], columns[k]; low = max(0, min(len(stations) - 2, sum(q <= s for q in stations) - 1)); j0 = math.floor(j * self.fine + 1e-3) / self.fine
+                u, w = (s - stations[low]) / (stations[low + 1] - stations[low]), max(0.0, j - j0) * self.fine
+                a, b = [self.at(q, j0).lerp(self.at(q, j0 + 1 / self.fine), w) for q in stations[low:low + 2]]
                 made[i, k, share] = p.bm.verts.new(a.lerp(b, u).lerp(wall(i, k).co, share))
             return made[i, k, share]
         made, walls, count = {}, [], len(columns) - 1
@@ -243,7 +245,7 @@ HEAD = Hull([
     (7.46, (7.03, 0, 2.11), (7.03, .09, 2.12), (7.16, .16, 2.15), (7.40, .19, 2.18), (7.42, .18, 2.22), (7.41, .14, 2.25), (7.46, 0, 2.26))],
     (4, 4, 4, 5, 9, 20), (.0, .05, .03, .03, .05, .09),
     [((4.62, 5.80), (18, 25), "SmokedGlass"), ((4.95, 5.80), (14, 16), "SmokedGlass"),       # side windows
-     ((4.95, 6.40), (26, 31), "SmokedGlass"), ((4.95, 6.56), (32, 46), "SmokedGlass")], (3.5, 6.72), [(NOSE_BAY, 2)])      # windscreen: corner and centre panes
+     ((4.95, 6.40), (26, 31), "SmokedGlass"), ((4.95, 6.56), (32, 46), "SmokedGlass")], (3.5, 6.72), [(NOSE_BAY, 2)], 3)   # windscreen: corner and centre panes
 # keel, belly edge, lower side, side, shoulder, dome side, arch edge, roof
 TORSO = Hull([
     (-7.0, (-6.75, 0, 2.62), (-6.75, .62, 2.64), (-6.78, .84, 2.76), (-6.8, .94, 3.02), (-6.8, .94, 3.24), (-6.75, .84, 3.44), (-6.7, .46, 3.56), (-6.7, 0, 3.58)),
