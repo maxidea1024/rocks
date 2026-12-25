@@ -1,6 +1,7 @@
 #include "AnimationCompositionInstance.h"
 
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
+#include <AnimationRuntime/Composition/AnimationSlotSnapshot.h>
 #include <AnimationRuntime/RootMotionAccumulator.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
@@ -424,6 +425,40 @@ AnimationCompositionPlayer::CollectSlot(Name slot,
             if (auto added = out.TryPushBack(entry); !added) {
                 return added;
             }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationCompositionPlayer::SnapshotSlot(Name slot,
+                                                      AnimationSlotSnapshot& out) const noexcept {
+    out.Clear();
+    auto taken = CollectSlot(slot, out.playbacks);
+    if (taken) {
+        taken = ShareSources(out);
+    }
+
+    if (!taken) {
+        out.Clear();
+    }
+
+    return taken;
+}
+
+Result<void> AnimationCompositionPlayer::ShareSources(AnimationSlotSnapshot& out) const noexcept {
+    for (const AnimationSlotPlayback& playback : out.playbacks) {
+        const Instance& instance = *FindLive(playback.handle);
+        if (auto shared = out.sources.TryPushBack(instance.Source()); !shared) {
+            return shared;
+        }
+
+        if (playback.blendSteps.IsEmpty()) {
+            continue;
+        }
+
+        if (auto shared = instance.ShareBlendCurves(out.curves); !shared) {
+            return shared;
         }
     }
 

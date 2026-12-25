@@ -104,6 +104,8 @@ public:
     float WeightAt(double time) const noexcept;
     // 재생이 slot의 평가에 넘기는 값 가운데 가중과 블렌드다.
     void WriteBlend(double now, AnimationSlotPlayback& out) const noexcept;
+    // WriteBlend가 넘긴 단계의 커브를 out 뒤에 덧붙인다. 오류: 할당 실패.
+    Result<void> ShareBlendCurves(Array<SharedPtr<const TangentCurve>>& out) const noexcept;
     AnimationCompositionPosition Position() const noexcept;
     // 위치가 지금 섹션의 끝과 같은지다(7.1절 atSectionEnd).
     bool IsAtSectionEnd(const AnimationCompositionPosition& position) const noexcept;

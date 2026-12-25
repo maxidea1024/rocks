@@ -3,6 +3,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
 #include <AnimationRuntime/Composition/AnimationCompositionWeight.h>
 #include <AnimationRuntime/Composition/AnimationSlotPlayback.h>
+#include <AnimationRuntime/Composition/AnimationSlotSnapshot.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SharedPtr.h>
@@ -337,6 +338,42 @@ TEST(CompositionPlayerProfile_KeepsPastCurve) {
     // 끝난 재생은 다음 프레임을 시작할 때 지운다.
     REQUIRE(fixture.Frame(0.5) && fixture.Frame(0.125));
     CHECK(!fixture.player.Find(handle) && !kept.Lock());
+}
+
+// 슬롯 스냅숏은 블렌드 단계의 커브를 쥔다. 재생이 사라져도 담은 때의 본 가중이 나온다.
+TEST(CompositionPlayerProfile_SnapshotKeepsCurves) {
+    ProfileFixture fixture;
+    AnimationCompositionPlaySettings settings;
+    settings.blendIn = ProfileBlend(fixture, 0.25f, "In");
+    {
+        auto curve = SharedPtr<TangentCurve>::TryMake(fixture.allocator, fixture.allocator);
+        REQUIRE(curve && curve.Value()->TryAddKey(0.0f, 0.0f) &&
+                curve.Value()->TryAddKey(1.0f, 1.0f));
+        settings.blendIn->easing = BlendEasing::Custom;
+        settings.blendIn->customCurve = curve.Value();
+    }
+
+    const WeakPtr<const TangentCurve> kept = settings.blendIn->customCurve;
+    const AnimationCompositionHandle handle =
+        fixture.Play(fixture.MakeProfiled("Body", "In", "Out"), settings);
+    settings = {};
+    REQUIRE(!handle.IsNull() && fixture.Frame(0.0625));
+    // 정지하면 Custom 블렌드는 앞 단계가 된다.
+    REQUIRE(fixture.player.Stop(handle, ProfileBlend(fixture, 0.25f, "Given")));
+    const float before = fixture.ArmWeight(handle);
+    AnimationSlotSnapshot snapshot(fixture.allocator);
+    REQUIRE(fixture.player.SnapshotSlot(fixture.N("Upper"), snapshot));
+    REQUIRE(snapshot.playbacks.Size() == 1 && snapshot.curves.Size() == 1);
+
+    REQUIRE(fixture.Frame(0.5) && fixture.Frame(0.125));
+    REQUIRE(!fixture.player.Find(handle) && !kept.IsExpired());
+    constexpr uint16 Bones[] = {0, 1};
+    float weights[2] = {};
+    EvaluateBoneBlendWeights(fixture.bones, snapshot.playbacks[0].blendSteps,
+                             snapshot.playbacks[0].weight, Bones, weights);
+    CHECK(weights[1] == before);
+    snapshot.Clear();
+    CHECK(kept.IsExpired());
 }
 
 // 블렌드 인이 끝나기 전에 스스로 블렌드 아웃을 시작해도, 그것을 다시 정지해도 본이 이어진다.

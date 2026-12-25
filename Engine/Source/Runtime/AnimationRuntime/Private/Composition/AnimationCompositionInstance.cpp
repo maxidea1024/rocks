@@ -193,6 +193,20 @@ void AnimationCompositionInstance::WriteBlend(double now,
     out.blendSteps.PushBack(StepAt(now));
 }
 
+Result<void> AnimationCompositionInstance::ShareBlendCurves(
+    Array<SharedPtr<const TangentCurve>>& out) const noexcept {
+    for (const PastStep& past : pastSteps_) {
+        if (past.step.customCurve != nullptr) {
+            if (auto added = out.TryPushBack(past.curve); !added) {
+                return added;
+            }
+        }
+    }
+
+    return span_.customCurve != nullptr ? out.TryPushBack(blend_.customCurve)
+                                        : Result<void>::Success();
+}
+
 AnimationCompositionPosition AnimationCompositionInstance::Position() const noexcept {
     if (IsHandlingStart()) {
         // 섹션이 끝나는 순간이면 Locate는 이미 다음 섹션이다.

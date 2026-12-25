@@ -2,10 +2,12 @@
 
 #include <Animation/ClipSource.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
+#include <AnimationRuntime/Composition/AnimationSlotSnapshot.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -828,6 +830,69 @@ TEST(CompositionPlayer_CollectSlot) {
     CHECK(playbacks[1].composition == face.Get() && playbacks[1].track == 0);
     CHECK(playbacks[0].position == 0.125f && playbacks[0].weight == 0.5f &&
           !playbacks[0].atSectionEnd);
+}
+
+// 스냅숏은 CollectSlot과 같은 재생을 담고, 재생이 끝나 사라진 뒤에도 자료를 쥔다.
+TEST(CompositionPlayer_SnapshotSlot) {
+    PlayerFixture fixture;
+    MutableData body = fixture.Make("Body");
+    REQUIRE(body);
+    const Name slot = fixture.N("Upper");
+    AnimationCompositionTrack track(fixture.allocator);
+    track.slot = slot;
+    REQUIRE(body->tracks.TryPushBack(Move(track)));
+    const AnimationCompositionHandle handle = fixture.Play(body);
+    REQUIRE(!handle.IsNull() && fixture.Frame(0.125));
+
+    AnimationSlotSnapshot snapshot(fixture.allocator);
+    REQUIRE(fixture.player.SnapshotSlot(slot, snapshot));
+    REQUIRE(snapshot.playbacks.Size() == 1 && snapshot.sources.Size() == 1);
+    CHECK(snapshot.playbacks[0].handle == handle && snapshot.playbacks[0].position == 0.125f);
+    CHECK(snapshot.playbacks[0].binding == snapshot.sources[0].binding.Get());
+
+    const WeakPtr<AnimationCompositionData> kept = body;
+    body.Reset();
+    // 끝난 재생은 다음 프레임을 시작할 때 지운다.
+    REQUIRE(fixture.player.Stop(handle, LinearBlend(0.0f)) && fixture.Frame(0.125) &&
+            fixture.Frame(0.125));
+    REQUIRE(!fixture.player.Find(handle));
+    CHECK(!kept.IsExpired() && snapshot.playbacks[0].composition->tracks[0].slot == slot);
+
+    // 도는 재생이 없으면 비운다.
+    REQUIRE(fixture.player.SnapshotSlot(slot, snapshot));
+    CHECK(snapshot.playbacks.IsEmpty() && kept.IsExpired());
+}
+
+// 스냅숏이 실패하면 비어 있고, 다시 담을 수 있다.
+TEST(CompositionPlayer_SnapshotAllocationFailures) {
+    PlayerFixture fixture;
+    const MutableData body = fixture.Make("Body");
+    REQUIRE(body);
+    const Name slot = fixture.N("Upper");
+    AnimationCompositionTrack track(fixture.allocator);
+    track.slot = slot;
+    REQUIRE(body->tracks.TryPushBack(Move(track)));
+    REQUIRE(!fixture.Play(body).IsNull() && fixture.Frame(0.125));
+
+    constexpr uint64 MaxAttempts = 16;
+    uint64 failures = 0;
+    bool taken = false;
+    for (uint64 attempt = 1; attempt < MaxAttempts && !taken; ++attempt) {
+        NFailAllocator failing(fixture.allocator);
+        AnimationSlotSnapshot snapshot(failing);
+        failing.FailOnAttempt(attempt);
+        taken = fixture.player.SnapshotSlot(slot, snapshot).IsOk();
+        failing.DisableFailure();
+        if (taken) {
+            break;
+        }
+
+        ++failures;
+        CHECK(snapshot.playbacks.IsEmpty() && snapshot.sources.IsEmpty());
+        CHECK(fixture.player.SnapshotSlot(slot, snapshot) && snapshot.playbacks.Size() == 1);
+    }
+
+    CHECK(taken && failures > 0);
 }
 
 } // namespace composition_player_tests_file
