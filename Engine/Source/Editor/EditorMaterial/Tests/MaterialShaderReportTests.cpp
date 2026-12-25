@@ -61,6 +61,26 @@ TEST(MaterialShaderReport_VerdictFollowsTheSource) {
     CHECK(bench.report.shaderCount == 0);
 }
 
+// 노드 미리보기 묶음이 올라와도 이 머티리얼의 셰이더는 이미 컴파일했다(MaterialEditor 12.5b절).
+TEST(MaterialShaderReport_NodePreviewsDoNotDelayIt) {
+    ReportBench bench;
+    Allocator& allocator = bench.shaders.allocator;
+    REQUIRE(bench.shaders.Compile(ReportSource, {}));
+    auto previews =
+        SharedPtr<shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
+    REQUIRE(previews);
+    shader::MaterialShaderBundle preview;
+    preview.formatId = ResultFormat;
+    preview.shaderSetId.bytes[0] = 0xff;
+    preview.materialSource = "float4 preview;\n";
+    REQUIRE(previews.Value()->Add(preview));
+    REQUIRE(bench.shaders.table.Publish(previews.Value(),
+                                        shader::DevelopmentMaterialChannel::NodePreviews));
+    REQUIRE(bench.Read());
+    CHECK(bench.report.verdict == MaterialShaderVerdict::Compiled);
+    CHECK(bench.report.shaderCount == ResultShaders);
+}
+
 // 같은 묶음이 표에 다시 올라오면 결과를 기다리는 동안에도 수를 안다. 원문이 같은 묶음이 여럿이면 큰
 // 수고, 실패가 섞이면 모른다.
 TEST(MaterialShaderReport_CountsShadersOfTheSource) {

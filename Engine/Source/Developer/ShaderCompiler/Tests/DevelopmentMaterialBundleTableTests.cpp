@@ -136,6 +136,71 @@ TEST(DevelopmentMaterialBundles_TablePublishesAndWakes) {
     CHECK(current.generation == 2);
 }
 
+// 칸 둘(머티리얼, 노드 미리보기): 한 칸을 올리거나 놓아도 다른 칸의 묶음은 남고, 읽는 쪽은 이은
+// 목록 하나를 본다. 묶음이 있는 칸이 하나면 그 snapshot 그대로다.
+TEST(DevelopmentMaterialBundles_ChannelsStayApart) {
+    using namespace rocks::shader;
+    using Snapshot = rocks::SharedPtr<DevelopmentMaterialBundleSnapshot>;
+    rocks::Allocator& allocator = TestAllocator();
+    DevelopmentMaterialBundleTable table;
+    const auto snapshotOf = [&](rocks::Span<const rocks::uint8> seeds) noexcept {
+        auto made = Snapshot::TryMake(allocator, allocator);
+        for (const rocks::uint8 seed : seeds) {
+            CHECK(made && made.Value()->Add(Bundle("D3D12_SM6", SetId(seed))));
+        }
+
+        return made ? made.Value() : Snapshot();
+    };
+    const auto holds = [&](rocks::Span<const rocks::uint8> seeds) noexcept {
+        const DevelopmentMaterialBundleCurrent current = table.Current();
+        if (!current.snapshot || current.snapshot->Bundles().Size() != seeds.Size()) {
+            return false;
+        }
+
+        for (rocks::usize index = 0; index < seeds.Size(); ++index) {
+            if (!(current.snapshot->Bundles()[index]->shaderSetId == SetId(seeds[index]))) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+
+    constexpr DevelopmentMaterialChannel Previews = DevelopmentMaterialChannel::NodePreviews;
+    constexpr DevelopmentMaterialChannel Materials = DevelopmentMaterialChannel::Materials;
+    const rocks::uint8 firstMaterials[] = {1, 2};
+    const rocks::uint8 firstPreviews[] = {10};
+    REQUIRE(table.Publish(snapshotOf(firstPreviews), Previews));
+    CHECK(holds(firstPreviews));
+    CHECK(table.Current().GenerationOf(Previews) == 1);
+    CHECK(table.Current().GenerationOf(Materials) == 0);
+
+    REQUIRE(table.Publish(snapshotOf(firstMaterials)));
+    const rocks::uint8 joined[] = {1, 2, 10};
+    CHECK(holds(joined));
+    CHECK(table.Current().GenerationOf(Previews) == 1);
+    CHECK(table.Current().GenerationOf(Materials) == 2 && table.Generation() == 2);
+
+    // 다시 올린 칸만 바뀐다.
+    const rocks::uint8 nextPreviews[] = {11, 12};
+    REQUIRE(table.Publish(snapshotOf(nextPreviews), Previews));
+    const rocks::uint8 rejoined[] = {1, 2, 11, 12};
+    CHECK(holds(rejoined));
+    CHECK(table.Current().GenerationOf(Materials) == 2);
+
+    // 빈 칸은 없는 것과 같다.
+    const Snapshot materials = snapshotOf(firstMaterials);
+    REQUIRE(table.Publish(snapshotOf({}), Previews));
+    REQUIRE(table.Publish(materials));
+    CHECK(table.Current().snapshot.Get() == materials.Get());
+
+    REQUIRE(table.Publish(snapshotOf(nextPreviews), Previews));
+    table.Reset(Materials);
+    CHECK(holds(nextPreviews));
+    table.Reset(Previews);
+    CHECK(!table.Current().snapshot);
+}
+
 // 결과는 묶음 snapshot과 따로 바뀐다. 처음엔 없고, 올리거나 놓을 때마다 순번이 오르며, 실패와
 // 셰이더 수를 형식과 묶음 id로 찾는다.
 TEST(DevelopmentMaterialBundles_ResultsFollowTheirOwnRevision) {

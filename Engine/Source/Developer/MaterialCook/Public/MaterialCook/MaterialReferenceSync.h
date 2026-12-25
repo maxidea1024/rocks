@@ -16,6 +16,8 @@
 //   if (changed) { packages.MarkDirty(id); }
 namespace rocks {
 
+struct MaterialReferenceTables;
+
 // material의 두 필드를 모은 참조((역할, AssetId) 순 — 텍스처 다음 atlas, 중복 없음 — 열지 못한
 // 참조는 뺀다)로 바꾼다. changed는 필드가 바뀌었는가다. 오류: material이 Material이 아니면
 // TypeMismatch, 모으기 오류, Registry 참조 변경 오류, 할당 실패. 에디터 데이터 없는 빌드에서는
@@ -23,6 +25,13 @@ namespace rocks {
 ROCKS_MATERIALCOOK_API Result<void> SyncMaterialReferences(const MaterialCookGatherContext& context,
                                                            ObjectHandle material,
                                                            bool& changed) noexcept;
+
+// sources에서 모은 참조의 번호 공간이다(SyncMaterialReferences가 필드에 쓸 값과 같다 — 표마다 out을
+// 비우고 채운다). 아직 저장하지 않아 필드가 그래프보다 뒤처진 머티리얼을 메모리에서 번역할 때
+// ResolveMaterialReferenceTables 대신 쓴다(Docs/Design/MaterialEditor 12.5b절). 오류: 할당 실패.
+ROCKS_MATERIALCOOK_API Result<void>
+CollectMaterialReferenceTables(const MaterialCookSources& sources,
+                               MaterialReferenceTables& out) noexcept;
 
 // sources(같은 material 그래프에서 모은 결과)의 텍스처·atlas·컬렉션 참조가 material 필드 안에
 // 모두 있는가다. 빠진 첫 참조의 AssetId를 missing에 쓴다. 오류: Registry 조회 오류.

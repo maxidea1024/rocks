@@ -151,7 +151,8 @@ Result<void> ReadMaterialShaderReport(const shader::DevelopmentMaterialBundleTab
 
     if (failed) {
         out.verdict = MaterialShaderVerdict::Failed;
-    } else if (known && judged.generation >= current.generation) {
+    } else if (known && judged.generation >=
+                            current.GenerationOf(shader::DevelopmentMaterialChannel::Materials)) {
         out.verdict = MaterialShaderVerdict::Compiled;
     }
 
