@@ -9,6 +9,7 @@
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Splines/TerrainSplinesComponent.generated.h>
 #include <Terrain/Splines/TerrainSplinesComponent.h>
+#include <Terrain/Splines/TerrainSplineMeshesActor.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 
@@ -1138,6 +1139,7 @@ Result<void> TerrainWorldSubsystem::RequestSplineUpdate(const Guid& terrainGuid)
 
     ++splineRequestSerial_;
     info->splineRequest_ = splineRequestSerial_;
+    info->splineMeshRequest_ = splineRequestSerial_;
     return Result<void>::Success();
 }
 
@@ -1155,6 +1157,57 @@ uint64 TerrainWorldSubsystem::SplineRequest(const Guid& terrainGuid) const noexc
 void TerrainWorldSubsystem::FinishSplineUpdate(const Guid& terrainGuid) noexcept {
     if (TerrainInfo* info = FindMutableInfo(terrainGuid)) {
         info->splineRequest_ = 0;
+    }
+}
+
+Result<void> TerrainWorldSubsystem::RequestSplineMeshUpdate(const Guid& terrainGuid) noexcept {
+    TerrainInfo* info = FindMutableInfo(terrainGuid);
+    if (info == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    ++splineRequestSerial_;
+    info->splineMeshRequest_ = splineRequestSerial_;
+    return Result<void>::Success();
+}
+
+void TerrainWorldSubsystem::RequestAllSplineMeshUpdates() noexcept {
+    for (usize index = 0; index < InfoCount(); ++index) {
+        (void)RequestSplineMeshUpdate(InfoAt(index).TerrainGuid());
+    }
+}
+
+uint64 TerrainWorldSubsystem::SplineMeshRequest(const Guid& terrainGuid) const noexcept {
+    const TerrainInfo* info = FindInfo(terrainGuid);
+    return info != nullptr ? info->splineMeshRequest_ : 0;
+}
+
+void TerrainWorldSubsystem::FinishSplineMeshUpdate(const Guid& terrainGuid) noexcept {
+    if (TerrainInfo* info = FindMutableInfo(terrainGuid)) {
+        info->splineMeshRequest_ = 0;
+    }
+}
+
+void TerrainWorldSubsystem::RegisterSplineMeshes(const TerrainSplineMeshesActor& actor) noexcept {
+    const ObjectHandle handle = actor.Handle();
+    if (world_ == nullptr || splineMeshActors_.Contains(handle)) {
+        return;
+    }
+
+    if (auto added = splineMeshActors_.TryPushBack(handle); !added) {
+        Log::Error(terrain::LogTerrain,
+                   "The terrain spline meshes of actor '{Name}' (slot {Slot}) will not be updated: "
+                   "{Error}",
+                   TerrainWorldObjectName(*world_, handle).View(), handle.slot,
+                   ErrorCodeName(added.Error()));
+    }
+}
+
+void TerrainWorldSubsystem::UnregisterSplineMeshes(const TerrainSplineMeshesActor& actor) noexcept {
+    for (usize index = splineMeshActors_.Size(); index > 0; --index) {
+        if (splineMeshActors_[index - 1] == actor.Handle()) {
+            (void)splineMeshActors_.TryRemoveAt(index - 1, 1);
+        }
     }
 }
 

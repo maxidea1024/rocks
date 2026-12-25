@@ -13,6 +13,7 @@
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Object/ModuleRegistration.h>
+#include <Object/NativeClass.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -64,12 +65,34 @@ constexpr usize PickInstanceSlots = 8;
 // 가짜 편집 요소 표를 남긴 packet 프레임 번호다.
 constexpr uint64 PickElementFrame = 21;
 
+// 정해 준 Actor를 누른 것으로 치는 Actor다.
+class PickForwarder final : public Actor {
+    ROCKS_NATIVE_TYPE(PickForwarder, Actor, 0x5069636b466f7277ull, 0x0000000000000001ull)
+
+public:
+    explicit PickForwarder(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+
+    ObjectHandle PickTarget() const noexcept override {
+        return target;
+    }
+
+    ObjectHandle target{};
+};
+
 // 편집 World 하나와 그 문서·명령, 가짜 인스턴스 표다(소멸: 문서 표 해제 → 문서 → World → 등록).
 struct PickFixture {
     PickFixture() noexcept
         : types(allocator), modules(types, allocator), documents(allocator),
           commands(allocator, documents), picking(allocator) {
         registered = RegisterWorldTypes(modules).IsOk();
+        auto token = RegisterNativeClass<PickForwarder>(types);
+        registered = registered && token;
+        if (token) {
+            forwarderToken = token.Value();
+            forwarderRegistered = true;
+        }
+
         WorldDesc desc;
         desc.name = "LevelViewportPicking";
         desc.context = {0x4C5650494B31ull, 1u};
@@ -95,6 +118,10 @@ struct PickFixture {
 
         document.Reset();
         world.Reset();
+        if (forwarderRegistered) {
+            CHECK(types.Unregister(forwarderToken).IsOk());
+        }
+
         CHECK(modules.Unregister().IsOk());
     }
 
@@ -119,8 +146,9 @@ struct PickFixture {
     }
 
     // 루트 BoxComponent를 가진 Actor를 Spawn하고 인스턴스 칸 slot에 그 컴포넌트를 건다(기록 없이).
+    template <class T = Actor>
     ObjectHandle Spawn(usize slot) noexcept {
-        auto spawned = world->SpawnActor<Actor>(SpawnParams{});
+        auto spawned = world->SpawnActor<T>(SpawnParams{});
         if (!spawned) {
             return {};
         }
@@ -259,6 +287,8 @@ struct PickFixture {
     UniquePtr<WorldDocument> document;
     LevelViewportPicking picking;
     ObjectHandle components[PickInstanceSlots]{};
+    TypeRegistrationToken forwarderToken{};
+    bool forwarderRegistered = false;
     bool registered = false;
     bool started = false;
 };
@@ -445,6 +475,46 @@ TEST(LevelViewportPicking_PicksEditorElements) {
     fixture.picking.ApplyResult(result);
     const ObjectHandle both[] = {mesh, trigger};
     CHECK(fixture.SelectionIs(both));
+}
+
+// 다른 Actor가 만든 Actor(Actor::PickTarget — 지형 spline의 메시)를 누르면 만든 Actor가 골라진다.
+// 그 Actor가 없거나 지워지면 빈 곳이다. 사각형은 만든 Actor와 겹치지 않게 하나만 고른다.
+TEST(LevelViewportPicking_FollowsPickTarget) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle maker = fixture.Spawn(0);
+    const ObjectHandle made = fixture.Spawn<PickForwarder>(1);
+    REQUIRE(!maker.IsNull() && !made.IsNull());
+    const auto forward = [&](ObjectHandle target) noexcept {
+        CHECK(fixture.world->With<PickForwarder>(
+            made, [&](PickForwarder& value) noexcept { value.target = target; }));
+    };
+    const ObjectHandle onlyMaker[] = {maker};
+    forward(maker);
+    fixture.Click(EditorViewportButton::Left, NoKeys, 1);
+    CHECK(fixture.SelectionIs(onlyMaker));
+    // 만든 Actor가 골라진 채 두 번 눌러도 눌린 Actor의 컴포넌트를 고르지 않는다.
+    fixture.Click(EditorViewportButton::Left, NoKeys, 1, true);
+    CHECK(fixture.SelectionIs(onlyMaker));
+
+    const usize slots[] = {0, 1};
+    fixture.Marquee(NoKeys, false, slots);
+    CHECK(fixture.SelectionIs(onlyMaker));
+
+    forward({});
+    fixture.Click(EditorViewportButton::Left, NoKeys, 1);
+    CHECK(fixture.document->Selection().Count() == 0);
+
+    // 자신을 돌려주면 여느 Actor와 같다.
+    forward(made);
+    fixture.Click(EditorViewportButton::Left, NoKeys, 1);
+    const ObjectHandle onlyMade[] = {made};
+    CHECK(fixture.SelectionIs(onlyMade));
+
+    forward(maker);
+    REQUIRE(fixture.world->DestroyActor(maker));
+    fixture.Click(EditorViewportButton::Left, NoKeys, 1);
+    CHECK(fixture.document->Selection().Count() == 0);
 }
 
 // 지형(Renderer 45.2.13절 TNR1e): 지형 칸은 그 component의 actor다. 지난 generation은 빈 곳이다.

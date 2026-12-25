@@ -13,12 +13,12 @@
 #include <RenderBase/LcgFractionStream.h>
 #include <Terrain/Splines/TerrainSplineGeometry.h>
 #include <Terrain/Splines/TerrainSplineNetwork.h>
-#include <TerrainTools/Spline/TerrainSplineMeshBoxes.h>
 #include <TerrainTools/Spline/TerrainSplineMeshPlan.h>
 #include <TestSupport/Test.h>
 #include <WorldIntegration/Components/SplineMeshCurve.h>
 
 #include "../../../Runtime/Terrain/Tests/TerrainSplineSocketTestSupport.h"
+#include "TerrainTestSplineMeshBoxes.h"
 
 namespace rocks::test::terrain_spline_mesh_plan_tests_file {
 
@@ -30,43 +30,6 @@ constexpr double PlanTolerance = 0.05;
 constexpr AssetId PlanRoad{Guid{0x726f616400000000ull, 1}};
 constexpr AssetId PlanCurb{Guid{0x6375726200000000ull, 2}};
 constexpr AssetId PlanWall{Guid{0x77616c6c00000000ull, 3}};
-
-// 정해 준 상자나 오류로 답한다. 모르는 메시는 NotFound다.
-class PlanBoxes final : public TerrainSplineMeshBoxes {
-public:
-    void Set(const AssetId& mesh, const Vec3d& origin, const Vec3d& extent,
-             ErrorCode error = ErrorCode::None) noexcept {
-        for (Entry& entry : entries_) {
-            if (entry.mesh.IsNull() || entry.mesh == mesh) {
-                entry = Entry{mesh, ComponentBounds{origin, extent, extent.Length()}, error};
-                return;
-            }
-        }
-
-        CHECK(false);
-    }
-
-    Result<ComponentBounds> Find(const SoftObjectRef<StaticMesh>& mesh) noexcept override {
-        for (const Entry& entry : entries_) {
-            if (entry.mesh == mesh.asset) {
-                return entry.error == ErrorCode::None
-                           ? Result<ComponentBounds>::Success(entry.box)
-                           : Result<ComponentBounds>::Failure(entry.error);
-            }
-        }
-
-        return Result<ComponentBounds>::Failure(ErrorCode::NotFound);
-    }
-
-private:
-    struct Entry {
-        AssetId mesh;
-        ComponentBounds box;
-        ErrorCode error = ErrorCode::None;
-    };
-
-    Entry entries_[4];
-};
 
 TerrainSplineSegmentMesh PlanMesh(const AssetId& mesh) noexcept {
     TerrainSplineSegmentMesh entry(TerrainAllocator());
@@ -124,7 +87,7 @@ struct PlanScene {
     }
 
     TerrainSplineNetwork network;
-    PlanBoxes boxes;
+    FakeSplineMeshBoxes boxes;
     TerrainSplineMeshPlan plan;
 };
 

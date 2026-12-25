@@ -35,6 +35,9 @@ class TerrainCollisionComponent;
 class TerrainComponent;
 class TerrainProxy;
 class TerrainRegion;
+#if ROCKS_WITH_EDITOR_DATA
+class TerrainSplineMeshesActor;
+#endif
 
 // 지형 World subsystem이다(Docs/Design/Terrain 2.7절 TN2c1 — UE ULandscapeSubsystem과
 // ULandscapeInfoMap). GUID → TerrainInfo를 갖고 LOD 그룹 구성원(TND16)을 찾는다. Terrain 모듈
@@ -207,6 +210,8 @@ public:
     //       if (TerrainSplineLayerUpdate::Process(...)) { subsystem->FinishSplineUpdate(guid); }
     //   }
     //
+    // 만든 메시도 낡으므로 아래의 메시 요청을 함께 한다.
+    //
     // 오류: 지형이 색인에 없으면 NotFound다. 할당하지 않는다.
     Result<void> RequestSplineUpdate(const Guid& terrainGuid) noexcept;
 
@@ -219,6 +224,23 @@ public:
 
     // 요청을 지운다. 없는 지형이면 아무것도 하지 않는다.
     void FinishSplineUpdate(const Guid& terrainGuid) noexcept;
+
+    // spline의 점과 segment가 만드는 메시를 다시 맞추라는 요청이다(8.13.6절). 규칙은 위와 같고
+    // 처리는 TerrainTools TerrainSplineMeshUpdate다. spline은 그대로이고 메시만 낡았을 때(메시
+    // 에셋, 지형의 자리, region의 격자) 이것만 요청한다.
+    //
+    // 사용 예:
+    //   (void)subsystem->RequestSplineMeshUpdate(guid);
+    Result<void> RequestSplineMeshUpdate(const Guid& terrainGuid) noexcept;
+    void RequestAllSplineMeshUpdates() noexcept;
+    uint64 SplineMeshRequest(const Guid& terrainGuid) const noexcept;
+    void FinishSplineMeshUpdate(const Guid& terrainGuid) noexcept;
+
+    // World에 등록된 TerrainSplineMeshesActor 모두다(등록 순). 지형이 먼저 사라졌으면 주인 없는
+    // 것도 들어 있다. 등록과 해제가 무효로 한다.
+    Span<const ObjectHandle> SplineMeshActors() const noexcept {
+        return splineMeshActors_.View();
+    }
 
     // 렌더 자료 예약이다(3.10.3절 TN4c — 병합 예약과 따로 둔다). 처리는 TerrainTools
     // TerrainWorldRenderData::Process다. subsystem이 스스로 예약하는 곳: component가 칸 테이블에
@@ -365,6 +387,13 @@ private:
     friend class TerrainCollisionComponent;
     friend class TerrainComponent;
     friend class TerrainGrassSystem;
+#if ROCKS_WITH_EDITOR_DATA
+    friend class TerrainSplineMeshesActor;
+
+    // spline 메시의 Actor를 넣고 뺀다. 자리를 못 잡으면 Error 로그를 남기고 넣지 않는다.
+    void RegisterSplineMeshes(const TerrainSplineMeshesActor& actor) noexcept;
+    void UnregisterSplineMeshes(const TerrainSplineMeshesActor& actor) noexcept;
+#endif
 
     // proxy를 등록한다(TerrainProxy::OnFrameworkComponentsRegistered — proxy를 빌린 채). GUID
     // null은 등록하지 않는다. 크기가 다르면 Error 로그와 함께 등록하지 않는다. 에디터 데이터
@@ -498,7 +527,9 @@ private:
     TerrainGrassSystem grass_;
 #if ROCKS_WITH_EDITOR_DATA
     uint64 renderRequestSerial_ = 0;
+    // spline layer와 spline 메시의 요청이 함께 쓴다.
     uint64 splineRequestSerial_ = 0;
+    Array<ObjectHandle> splineMeshActors_{TerrainAllocator()};
     uint64 restoredMergeSerial_ = 0;
     uint64 grassInputSerial_ = 0;
     // 마지막으로 준 병합 번호다(TerrainInfo::MergedRevision).

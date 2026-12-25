@@ -80,6 +80,10 @@ TerrainEditorMerge* TerrainToolTarget::Merge() const noexcept {
     return service_.Find(world_);
 }
 
+TerrainEditorSplineMeshUpdate* TerrainToolTarget::SplineMeshes() const noexcept {
+    return service_.FindSplineMeshUpdate(world_);
+}
+
 bool TerrainToolTarget::HasOwner() const noexcept {
     const TerrainInfo* info = Info();
     return info != nullptr && !info->Owner().IsNull();

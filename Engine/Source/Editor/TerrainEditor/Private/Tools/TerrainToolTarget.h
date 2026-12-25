@@ -25,6 +25,7 @@
 namespace rocks {
 
 class TerrainEditorMerge;
+class TerrainEditorSplineMeshUpdate;
 class TerrainEditorWorldService;
 class TerrainInfo;
 class TerrainSelection;
@@ -83,6 +84,7 @@ public:
     TerrainSelection* Selection() const noexcept;
     TerrainWorldDisplay* Display() const noexcept;
     TerrainEditorMerge* Merge() const noexcept;
+    TerrainEditorSplineMeshUpdate* SplineMeshes() const noexcept;
 
     // 대상의 주인 Terrain Actor가 열린 레벨에 있는지다. 주인이 없으면 component를 만들거나 지울 수
     // 없다.

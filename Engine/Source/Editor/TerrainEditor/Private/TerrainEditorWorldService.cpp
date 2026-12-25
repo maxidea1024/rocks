@@ -19,6 +19,7 @@
 #include <TerrainEditor/Grass/TerrainGrassBuilder.h>
 #include <TerrainEditor/TerrainEditorHoleCheck.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
+#include <TerrainEditor/TerrainEditorSplineMeshUpdate.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainMaterial/TerrainMaterialLayers.h>
 #include <TerrainTools/Display/TerrainWorldDisplay.h>
@@ -76,6 +77,12 @@ TerrainEditorMerge* TerrainEditorWorldService::Find(const World& world) noexcept
     return index < entries_.Size() ? entries_[index].merge.Get() : nullptr;
 }
 
+TerrainEditorSplineMeshUpdate*
+TerrainEditorWorldService::FindSplineMeshUpdate(const World& world) noexcept {
+    const usize index = IndexOf(world);
+    return index < entries_.Size() ? entries_[index].splineMeshes.Get() : nullptr;
+}
+
 TerrainEditorHoleCheck* TerrainEditorWorldService::FindHoleCheck(const World& world) noexcept {
     const usize index = IndexOf(world);
     return index < entries_.Size() ? entries_[index].holes.Get() : nullptr;
@@ -99,6 +106,7 @@ TerrainGrassBuildSummary TerrainEditorWorldService::BuildGrassMaps(World& world)
 
     const Entry& entry = entries_[index];
     entry.merge->ProcessBeforeSave();
+    entry.splineMeshes->ProcessBeforeSave(true);
     TerrainGrassBuildSummary summary = entry.grass->Finish();
     summary.unsaved = static_cast<uint32>(entry.grass->MarkUnsaved());
     entry.grassProgress->Update(entry.grass->PendingCount());
@@ -163,6 +171,17 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
         return Result<void>::Failure(made.Error());
     }
 
+    auto boxes = UniquePtr<TerrainSplineWorldMeshBoxes>::TryMake(TerrainAllocator(), world);
+    auto meshes = boxes ? UniquePtr<TerrainEditorSplineMeshUpdate>::TryMake(
+                              TerrainAllocator(), world, history, *boxes.Value())
+                        : Result<UniquePtr<TerrainEditorSplineMeshUpdate>>::Failure(boxes.Error());
+    if (!meshes) {
+        Log::Error(LogTerrainEditor,
+                   "The update of the terrain spline meshes could not be made: {Error}",
+                   ErrorCodeName(meshes.Error()));
+        return Result<void>::Failure(meshes.Error());
+    }
+
     auto holes = UniquePtr<TerrainEditorHoleCheck>::TryMake(TerrainAllocator(), world, history,
                                                             self.holeMaterials_);
     if (!holes) {
@@ -199,6 +218,8 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
     entry.world = &world;
     entry.history = &history;
     entry.merge = Move(made.Value());
+    entry.splineMeshBoxes = Move(boxes.Value());
+    entry.splineMeshes = Move(meshes.Value());
     entry.holes = Move(holes.Value());
     entry.display = Move(display.Value());
     entry.grass = Move(grass.Value());
@@ -287,6 +308,11 @@ void TerrainEditorWorldService::Saving(void* context, World& world, AssetId leve
         merge->ProcessBeforeSave();
     }
 
+    // 자동 저장의 사본은 메시를 다 읽기를 기다리지 않는다.
+    if (TerrainEditorSplineMeshUpdate* meshes = self.FindSplineMeshUpdate(world)) {
+        meshes->ProcessBeforeSave(!copy);
+    }
+
     // 자동 저장은 사용자를 멈추지 않는다: 낡은 map은 그대로 저장되고 다시 열면 이어서 만든다.
     if (TerrainGrassBuilder* grass = copy ? nullptr : self.FindGrassBuilder(world)) {
         grass->ProcessBeforeSave();
@@ -304,6 +330,10 @@ void TerrainEditorWorldService::PackagesChanged(void* context, World& world,
         merge->ReservePaintLayersChanged(packages);
         merge->ReservePhysicalMaterialsChanged(packages);
         merge->ReserveSplineMeshesChanged(packages);
+    }
+
+    if (TerrainEditorSplineMeshUpdate* meshes = self.FindSplineMeshUpdate(world)) {
+        meshes->PackagesChanged(packages);
     }
 
     // 지형 머티리얼의 부모가 바뀌었을 수도 있어 packages로 거르지 않는다.
@@ -337,6 +367,7 @@ void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
 
     Entry& entry = self.entries_[index];
     entry.merge->Tick();
+    entry.splineMeshes->Tick();
     if (entry.holes->Tick(entry.merge->RenderProcessCount())) {
         (void)self.onInvisibleHoles_.ExecuteIfBound();
     }

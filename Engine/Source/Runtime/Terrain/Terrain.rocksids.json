@@ -1039,6 +1039,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainSplineMeshRecord::component",
+      "id": "bd76a8792f9244cf827ff26a79d182b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineMeshRecord::key",
+      "id": "429ed9da913649e9afcdef634ee15437",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineMeshRecord::number",
+      "id": "d3c8b8a77308403e8de1e71f657877dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineMeshRecord::source",
+      "id": "05072d5182074be3b3d4db1c3082ff11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainSplineMeshSettings::castShadow",
       "id": "7fb9bbdc24954748a2ae275534efa0b4",
       "aliases": [],
@@ -1097,6 +1125,34 @@
       "kind": "field",
       "name": "rocks::TerrainSplineMeshSettings::translucencySortPriority",
       "id": "ae7768c5d17c4cde9d521ea876ea2b21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineMeshesActor::cell",
+      "id": "0cb8ad8372dc4af7acd71b9def10276d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineMeshesActor::isCell",
+      "id": "b5373e37822043929eb0b5bed250c666",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineMeshesActor::meshes",
+      "id": "c259adbe4106460ab1eaae42929dab23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineMeshesActor::terrainGuid",
+      "id": "0db193b2e57c4dd3bbaae556ffbf0eb4",
       "aliases": [],
       "retired": false
     },
@@ -1409,6 +1465,13 @@
       "retired": false
     },
     {
+      "kind": "subobject",
+      "name": "rocks::TerrainSplineMeshesActor::sceneRoot",
+      "id": "11e31e391f934df699053088b69a5b77",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::GrassInstancedStaticMeshComponent",
       "id": "712d74d923a94306994a57a3efe4e1de",
@@ -1564,8 +1627,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TerrainSplineMeshRecord",
+      "id": "d75b30ac2f3347bc8d568c87d5aefe16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TerrainSplineMeshSettings",
       "id": "36fcaaa2136245a8871b4749fb601de2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainSplineMeshesActor",
+      "id": "bd744f7d57e1434c806b77008f7ea444",
       "aliases": [],
       "retired": false
     },

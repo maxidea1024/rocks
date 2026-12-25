@@ -26,10 +26,12 @@
 #include <Terrain/Splines/TerrainSplineNetwork.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
+#include <TerrainEditor/TerrainEditorSplineMeshUpdate.h>
 #include <TerrainEditor/TerrainEditorSplineUpdate.h>
 #include <TerrainTools/Spline/TerrainSplineEdit.h>
 #include <TerrainTools/Spline/TerrainSplineLayerIssue.h>
 #include <TerrainTools/Spline/TerrainSplineLayerUpdate.h>
+#include <TerrainTools/Spline/TerrainSplineMeshIssue.h>
 #include <UiCore/Element.h>
 #include <World/World.h>
 
@@ -50,6 +52,24 @@ void LogSplineDeletion(ErrorCode error) noexcept {
     Log::Error(LogTerrainEditor,
                "The selected terrain splines could not be deleted; nothing was changed: {Error}",
                ErrorCodeName(error));
+}
+
+// 만들어 둔 메시가 옛것으로 남은 문제가 놓지 않은 메시보다 급하다. 문제가 없으면 비어 있다.
+Optional<TerrainEditNotice> SplineMeshNotice(Span<const TerrainSplineMeshIssue> issues) noexcept {
+    const TerrainSplineMeshIssue* worst = nullptr;
+    for (const TerrainSplineMeshIssue& issue : issues) {
+        if (worst == nullptr || worst->kind == TerrainSplineMeshIssueKind::FlatMesh) {
+            worst = &issue;
+        }
+    }
+
+    if (worst == nullptr) {
+        return {};
+    }
+
+    const bool isStale = worst->kind != TerrainSplineMeshIssueKind::FlatMesh;
+    return TerrainEditNotice{.kind = isStale ? ui::NoticeKind::Error : ui::NoticeKind::Warning,
+                             .message = TerrainSplineMeshIssueText(worst->kind)};
 }
 
 } // namespace
@@ -197,6 +217,20 @@ Optional<TerrainEditNotice> TerrainEditMode::SplineNotice() const noexcept {
         return Notice{.kind = ui::NoticeKind::Error, .message = TerrainSplinesFailedText()};
     }
 
+    // 메시의 Error는 Warning보다 먼저다. layer가 없는 지형도 메시는 놓는다.
+    Optional<Notice> meshes;
+    if (const TerrainEditorSplineMeshUpdate* const update = target_->SplineMeshes()) {
+        if (update->HasFailed(target_->TerrainGuid())) {
+            return Notice{.kind = ui::NoticeKind::Error,
+                          .message = TerrainSplineMeshesFailedText()};
+        }
+
+        meshes = SplineMeshNotice(update->Issues(target_->TerrainGuid()));
+        if (meshes && meshes->kind == ui::NoticeKind::Error) {
+            return meshes;
+        }
+    }
+
     if (LacksSplineLayer()) {
         return Notice{.kind = ui::NoticeKind::Warning, .message = TerrainSplinesNoLayerText()};
     }
@@ -211,7 +245,7 @@ Optional<TerrainEditNotice> TerrainEditMode::SplineNotice() const noexcept {
     }
 
     if (worst == nullptr) {
-        return {};
+        return meshes;
     }
 
     const auto name = target_->GetWorld().Objects().Names()->Acquire(worst->layerName);

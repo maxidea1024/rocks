@@ -21,6 +21,7 @@ using Rocks.Build.Rules;
 // Stages TN12a2 and TN12a3 add the cook of the terrain components of a level and their collision (TerrainTools/Cook).
 // Stage TN11e1 adds the grass maps to the cooked components and the cook processor of the grass types.
 // Stage TN10b1 adds the sockets of the control point meshes to the spline edits (TerrainSplineMeshSource) and to the spline text.
+// Stage TN10b2 adds the placement of the spline meshes and the actors that hold them (TerrainSplineMeshUpdate).
 // Games carry only cooked data, so none of this is in the runtime Terrain module.
 public sealed class TerrainTools : EngineModuleRules
 {
@@ -45,6 +46,8 @@ public sealed class TerrainTools : EngineModuleRules
     // (Docs/Design/Renderer section 45.2.12). RasterCodec: the PNG height files. ReflectionText: the mesh settings in the
     // spline text (TerrainSplineText). Compression: the clipboard
     // text of a copied region (TerrainRegionText). TerrainMaterial, MaterialCook, MaterialSchema, Material: the terrain cook reads
-    // the grass outputs of the terrain material to check the saved grass maps (section 6.8.2).
-    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "Compression", "Material", "MaterialCook", "MaterialSchema", "RasterCodec", "ReflectionText", "RenderData", "TerrainMaterial"];
+    // the grass outputs of the terrain material to check the saved grass maps (section 6.8.2). ContentHashing: the key of the
+    // values of a spline mesh and the identity of its actor. EngineAssets: the asset manager of the World, which loads the
+    // spline meshes to measure them (TerrainSplineWorldMeshBoxes — section 8.13.6).
+    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "Compression", "ContentHashing", "EngineAssets", "Material", "MaterialCook", "MaterialSchema", "RasterCodec", "ReflectionText", "RenderData", "TerrainMaterial"];
 }

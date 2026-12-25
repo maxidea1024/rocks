@@ -28,12 +28,14 @@
 #include <TerrainEditor/TerrainEditorSplineMeshes.h>
 #include <TerrainEditor/TerrainEditorSplineModulation.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
+#include <TerrainTools/Spline/TerrainSplineWorldMeshBoxes.h>
 
 namespace rocks {
 
 class ObjectRegistry;
 class TerrainEditorHoleCheck;
 class TerrainEditorMerge;
+class TerrainEditorSplineMeshUpdate;
 class TerrainGrassBuilder;
 class TerrainGrassMapRenderer;
 class TerrainGrassProgress;
@@ -53,6 +55,7 @@ class TransactionHistory;
 // 소스(TerrainEditorPaintLayers)와 충돌 값 소스(TerrainEditorCollisionSource — 4.6절 5 TN3c1)는
 // 등록할 같은 서비스 목록으로 만든다. spline 감쇠 변조(TerrainEditorSplineModulation — 8.12.3절)도
 // 같고, 레벨을 열거나 그 텍스처나 콘솔 변수가 바뀌면 모든 지형의 spline layer를 다시 만들게 한다.
+// 병합 뒤에는 spline이 놓는 메시를 맞춘다(TerrainEditorSplineMeshUpdate — 8.13.6절).
 // 처리기 Tick 뒤에는 구멍이 보이지 않는 지형을 찾고
 // (TerrainEditorHoleCheck — 14.7.4절), 새로 생겼으면 SetOnInvisibleHoles의 콜백을 부른다. 그다음
 // 편집 표시(TerrainWorldDisplay — 7.8절)에 보기 모드 콘솔 변수를 넘기고 바뀐 것을 장면에 보낸다.
@@ -113,6 +116,9 @@ public:
     // world의 처리기다(없으면 nullptr — 시험과 저장 전 처리가 쓴다). 포인터는 그 World의
     // ended(레벨 닫기·토큰 놓기)까지 유효하다.
     TerrainEditorMerge* Find(const World& world) noexcept;
+
+    // world의 spline 메시 갱신이다(없으면 nullptr). 포인터 수명은 Find와 같다.
+    TerrainEditorSplineMeshUpdate* FindSplineMeshUpdate(const World& world) noexcept;
 
     // world의 구멍 검사다(없으면 nullptr). 포인터 수명은 Find와 같다.
     TerrainEditorHoleCheck* FindHoleCheck(const World& world) noexcept;
@@ -227,6 +233,9 @@ private:
         World* world = nullptr;
         editor::TransactionHistory* history = nullptr;
         UniquePtr<TerrainEditorMerge> merge;
+        // splineMeshes가 빌리므로 먼저 두어 나중에 부순다.
+        UniquePtr<TerrainSplineWorldMeshBoxes> splineMeshBoxes;
+        UniquePtr<TerrainEditorSplineMeshUpdate> splineMeshes;
         UniquePtr<TerrainEditorHoleCheck> holes;
         UniquePtr<TerrainWorldDisplay> display;
         UniquePtr<TerrainGrassBuilder> grass;

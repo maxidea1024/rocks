@@ -114,6 +114,21 @@ constexpr TextLiteral SplineNoticeUnreadable =
     Loc("TerrainEditor.Splines.UnreadableModulation",
         "The splines could not paint the layer \"{Layer}\", so it keeps its old weights: its "
         "falloff modulation texture could not be read. The Output Log has the details.");
+constexpr TextLiteral SplineNoticeMeshesFailed =
+    Loc("TerrainEditor.Splines.MeshesFailed",
+        "The meshes of the splines could not be updated. The Output Log has the details.");
+constexpr TextLiteral SplineNoticeUnreadableMesh =
+    Loc("TerrainEditor.Splines.UnreadableMesh",
+        "A mesh of the splines could not be read, so the segments that use it keep their old "
+        "meshes. The Output Log has the details.");
+constexpr TextLiteral SplineNoticeFlatMesh =
+    Loc("TerrainEditor.Splines.FlatMesh",
+        "A mesh of the splines is not placed, because it has no size along its forward or side "
+        "axis. The Output Log has the details.");
+constexpr TextLiteral SplineNoticeBadPlacement =
+    Loc("TerrainEditor.Splines.BadPlacement",
+        "A mesh of the splines could not be placed, because its placement is not finite. The "
+        "Output Log has the details.");
 constexpr TextLiteral NewNoticeFailed =
     Loc("TerrainEditor.New.CreateFailed",
         "The terrain could not be created. The Output Log has the details.");
@@ -399,6 +414,23 @@ Text TerrainSplineIssueText(TerrainSplineLayerIssueKind kind, StringView layer) 
     }
 
     return text->Format({{"Layer", Text::FromValue(layer)}});
+}
+
+Text TerrainSplineMeshesFailedText() noexcept {
+    return Text(SplineNoticeMeshesFailed);
+}
+
+Text TerrainSplineMeshIssueText(TerrainSplineMeshIssueKind kind) noexcept {
+    switch (kind) {
+    case TerrainSplineMeshIssueKind::FlatMesh:
+        return Text(SplineNoticeFlatMesh);
+    case TerrainSplineMeshIssueKind::BadPlacement:
+        return Text(SplineNoticeBadPlacement);
+    case TerrainSplineMeshIssueKind::UnreadableMesh:
+        break;
+    }
+
+    return Text(SplineNoticeUnreadableMesh);
 }
 
 Text TerrainNewSizeChangedText() noexcept {

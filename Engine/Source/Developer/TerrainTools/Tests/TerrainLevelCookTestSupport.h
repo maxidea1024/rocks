@@ -27,6 +27,7 @@
 #include <Core/Move.h>
 #include <Core/Optional.h>
 #include <Core/Text/StringBuilder.h>
+#include <EngineAssets/ComponentAssetLoader.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssets/LevelLoader.h>
@@ -98,7 +99,7 @@ inline constexpr double LevelTraceTop = 10000.0;
 inline constexpr double LevelHitTolerance = 0.05;
 // 레벨 요청 하나가 끝날 때까지 돌리는 진행 횟수의 상한이다(시간에 기대지 않는다).
 inline constexpr uint32 LevelLoadRounds = 16;
-inline constexpr usize LevelSubsystemCount = 3;
+inline constexpr usize LevelSubsystemCount = 4;
 inline const QueryFilter LevelStaticBodies =
     QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic));
 
@@ -138,6 +139,16 @@ public:
     Result<void> Run(const CookArtifactRequest&, CookArtifactSink&) noexcept override {
         return Result<void>::Success();
     }
+};
+
+// 시험이 더하는 쿠킹 처리기다. 등록한 것들은 쿠킹이 끝날 때까지 산다.
+class LevelCookExtension {
+public:
+    virtual Result<void> Register(LevelCookProcessor& level,
+                                  CookProcessorTable& processors) noexcept = 0;
+
+protected:
+    ~LevelCookExtension() = default;
 };
 
 // 지형 하나를 저장한 레벨의 프로젝트다. 편집 World를 열어 둔 채 고쳐 다시 저장하고 쿠킹한다.
@@ -346,6 +357,12 @@ struct LevelCookProject {
             return added;
         }
 
+        if (extension != nullptr) {
+            if (auto added = extension->Register(levelCook, processors); !added) {
+                return added;
+            }
+        }
+
         CookSettings settings(env.allocator);
         String maps(env.allocator);
         if (!maps.TryAssign(MapsDirectory) || !settings.alwaysCook.TryPushBack(Move(maps))) {
@@ -407,6 +424,8 @@ struct LevelCookProject {
     Array<uint16> heights;
     // 있으면 쿠킹이 이것으로 파생 에셋을 만든다(이 객체보다 오래 산다).
     const DerivedAssetGenerator* generator = nullptr;
+    // 있으면 쿠킹이 이것의 처리기도 쓴다(이 객체보다 오래 산다).
+    LevelCookExtension* extension = nullptr;
     bool ready = false;
 };
 
@@ -428,6 +447,7 @@ struct LevelCookedGame {
         subsystems[0] = PhysicsWorldSubsystem::Type();
         subsystems[1] = TerrainWorldSubsystem::Type();
         subsystems[2] = LevelLoader::Type();
+        subsystems[3] = ComponentAssetLoader::Type();
     }
 
     ~LevelCookedGame() {
@@ -509,10 +529,12 @@ struct LevelCookedGame {
 
         world = Move(made.Value());
         loader = world->GetSubsystem<LevelLoader>();
+        auto* const assets = world->GetSubsystem<ComponentAssetLoader>();
         LevelLoadOptions options;
         options.main = project.shape.cellSize != 0;
-        return loader != nullptr && loader->BindManager(*rig.manager) &&
-               loader->SetStreamingDriver(&driver) && LoadLevel(options, main);
+        return loader != nullptr && loader->BindManager(*rig.manager) && assets != nullptr &&
+               assets->BindManager(*rig.manager) && loader->SetStreamingDriver(&driver) &&
+               LoadLevel(options, main);
     }
 
     // options의 본문을 올려 out에 받는다.
@@ -563,29 +585,32 @@ struct LevelCookedGame {
     // 칸 (x, y)의 셀 번호다(없으면 NoStreamingCell). count가 있으면 셀 수를 둔다.
     int32 CellAt(int64 x, int64 y, usize* count = nullptr) noexcept {
         int32 found = NoStreamingCell;
-        auto lease = rig.manager->LoadBlocking(asset_test::RequestOf(LevelId), "TerrainLevelCook");
-        if (!lease) {
-            return found;
-        }
-
-        (void)rig.manager->With(lease.Value(), [&](ObjectHandle object) noexcept {
-            const LevelAsset* level = Pointer<LevelAsset>(rig.manager->Registry(), object);
-            if (level == nullptr) {
-                return;
-            }
-
-            for (usize index = 0; index < level->streamingCells.Size(); ++index) {
-                const StreamingCellRecord& cell = level->streamingCells[index];
+        (void)WithLevelAsset([&](const LevelAsset& asset) noexcept {
+            for (usize index = 0; index < asset.streamingCells.Size(); ++index) {
+                const StreamingCellRecord& cell = asset.streamingCells[index];
                 if (cell.x == x && cell.y == y) {
                     found = static_cast<int32>(index);
                 }
             }
 
             if (count != nullptr) {
-                *count = level->streamingCells.Size();
+                *count = asset.streamingCells.Size();
             }
         });
         return found;
+    }
+
+    // 쿠킹한 LevelAsset을 fn에 준다. 열지 못하면 거짓이다.
+    template <class Fn>
+    bool WithLevelAsset(Fn&& fn) noexcept {
+        auto lease = rig.manager->LoadBlocking(asset_test::RequestOf(LevelId), "TerrainLevelCook");
+        bool isOpen = false;
+        return lease && rig.manager->With(lease.Value(), [&](ObjectHandle object) noexcept {
+            if (const auto* asset = Pointer<LevelAsset>(rig.manager->Registry(), object)) {
+                isOpen = true;
+                fn(*asset);
+            }
+        }) && isOpen;
     }
 
     TerrainWorldSubsystem& Subsystem() noexcept {

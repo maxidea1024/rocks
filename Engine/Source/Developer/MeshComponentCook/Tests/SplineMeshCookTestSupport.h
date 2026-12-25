@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../../../Runtime/MeshSource/Tests/MeshSourceTestSupport.h"
 #include "../../../Runtime/WorldIntegration/Tests/SplineMeshTestSupport.h"
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 #include "../../LevelAssetsEditor/Tests/CookedLevelTestSupport.h"
+#include "StaticMeshPackageTestSupport.h"
 
 #include <AssetCooker/CookProcessor.h>
 #include <AssetCooker/EditorDependencyOpener.h>
@@ -36,29 +36,10 @@ namespace rocks::test::spline_mesh_cook {
 using namespace rocks::cooked_level_test;
 using namespace rocks::test::spline_mesh_test_support;
 
-// 메시는 x 0–100, y 0–100의 사각형이다(BuildQuad). 충돌 상자는 그 위아래 5 cm다.
-inline constexpr double QuadSide = 100.0;
-inline constexpr double QuadBoxHalfHeight = 5.0;
 // 비탈의 길이와 높이다(cm).
 inline constexpr double SlopeLength = 1000.0;
 inline constexpr double SlopeHeight = 300.0;
 inline constexpr uint64 SplineCookLevelId = 5601;
-
-// 정적 메시 패키지 하나의 내용이다.
-struct SplineCookMesh {
-    uint64 id = 0;
-    // 복잡 충돌 메시다(앞에서 만든 것). 0이면 없다.
-    uint64 complex = 0;
-    // 충돌 LOD다.
-    int32 lodForCollision = 0;
-    // LOD마다 y 배율이다. 0이면 그 LOD가 없다.
-    double scaleY[2] = {1.0, 0.0};
-    bool hasBox = true;
-    // 물리가 거부하는 껍질(한 점) 하나를 상자 뒤에 둔다.
-    bool hasBadHull = false;
-    CollisionComplexity complexity = CollisionComplexity::Default;
-    const char* profile = "";
-};
 
 // 메시를 한쪽 끝만 높인 비탈로 늘이는 값이다. 윗면은 x에 비례해 오른다.
 inline SplineMeshParams SlopeParams() noexcept {
@@ -70,16 +51,10 @@ inline SplineMeshParams SlopeParams() noexcept {
 }
 
 struct SplineCookScene {
-    // 만들고 있는 메시다(앞의 메시를 복잡 충돌 메시로 찾는다).
-    struct BuiltMesh {
-        uint64 id = 0;
-        ObjectHandle asset{};
-    };
-
     explicit SplineCookScene(const char* tag) noexcept
         : root(tag), project(env.allocator, root.Root()), hooks(env.allocator, env.types),
-          built(env.allocator), warnings(env.allocator), profile(env.allocator),
-          level(env.allocator), cooker(env.allocator) {
+          warnings(env.allocator), profile(env.allocator), level(env.allocator),
+          cooker(env.allocator) {
     }
 
     // 메시들을 저장하고 집합을 연다. 복잡 충돌 메시는 쓰는 메시보다 앞에 둔다.
@@ -90,14 +65,14 @@ struct SplineCookScene {
         }
 
         auto registered = RegisterLevelAssetHooks(hooks);
-        Array<RootRef<Package>> packages(env.allocator);
         bool made = registered.IsOk();
-        for (const SplineCookMesh& mesh : meshes) {
-            made = made && AddMesh(mesh, packages);
+        {
+            StaticMeshPackageWriter writer(env, project.files, "");
+            for (const SplineCookMesh& mesh : meshes) {
+                made = made && writer.Add(mesh);
+            }
         }
 
-        built.Clear();
-        packages.Clear();
         if (!made || !project.Rebuild()) {
             return false;
         }
@@ -113,94 +88,6 @@ struct SplineCookScene {
         set = Move(opened.Value());
         level.id = FixedId(SplineCookLevelId);
         return true;
-    }
-
-    // 메시 패키지 하나를 만들어 프로젝트에 둔다.
-    bool AddMesh(const SplineCookMesh& desc, Array<RootRef<Package>>& packages) noexcept {
-        ObjectRegistry& registry = *env.source;
-        const ObjectAccessContext access = registry.OwnerAccess();
-        auto package = NewPackage(registry, access, FixedId(desc.id), PackageKind::Editor);
-        if (!package) {
-            return false;
-        }
-
-        const ObjectHandle owner = package.Value().Handle();
-        const ObjectHandle asset = Make<StaticMesh>(registry, IdOf<StaticMesh>(), owner, "");
-        MemoryBulkSource bulk(env.allocator);
-        MeshSource quad(env.allocator);
-        if (asset.IsNull() || !packages.TryPushBack(Move(package.Value())) ||
-            !mesh_source_test::BuildQuad(quad)) {
-            return false;
-        }
-
-        const bool filled = WithBorrow<StaticMesh>(registry, asset, [&](StaticMesh& mesh) noexcept {
-            return Fill(desc, quad, bulk, asset, mesh);
-        });
-        PackageWriteOptions options = EditorOptions();
-        options.bulkSource = &bulk;
-        const Array<uint8> bytes = Write(env.allocator, registry, owner, options);
-        const bool listed = built.TryPushBack(BuiltMesh{desc.id, asset}).IsOk();
-        char file[32];
-        (void)snprintf(file, sizeof(file), "Mesh%llu.rasset",
-                       static_cast<unsigned long long>(desc.id));
-        return listed && filled && !bytes.IsEmpty() && project.files.AddFile(file, bytes.View());
-    }
-
-    bool Fill(const SplineCookMesh& desc, const MeshSource& quad, MemoryBulkSource& bulk,
-              ObjectHandle asset, StaticMesh& mesh) noexcept {
-        ObjectRegistry& registry = *env.source;
-        const ObjectAccessContext access = registry.OwnerAccess();
-        bool filled = registry.AddElement(access, asset, mesh.materialSlots).IsOk();
-        for (const double scale : desc.scaleY) {
-            if (scale == 0.0) {
-                continue;
-            }
-
-            StaticMeshSourceLod lod(env.allocator);
-            lod.hasSource = true;
-            lod.build.buildScale = Vec3d(1.0, scale, 1.0);
-            filled = filled && quad.Store(bulk, env.names, lod.source).IsOk() &&
-                     mesh.sourceLods.TryPushBack(Move(lod)).IsOk();
-        }
-
-        if (desc.hasBox) {
-            CollisionBox box;
-            box.center = Vec3d(QuadSide * 0.5, QuadSide * 0.5, 0.0);
-            box.size = Vec3d(QuadSide, QuadSide, QuadBoxHalfHeight * 2.0);
-            filled = filled && mesh.simpleCollision.boxes.TryPushBack(box).IsOk();
-        }
-
-        if (desc.hasBadHull) {
-            ConvexGeometry geometry(env.allocator);
-            CollisionConvex convex;
-            filled = filled && geometry.vertices.TryResize(4).IsOk() &&
-                     StoreConvexGeometry(geometry, bulk, convex).IsOk() &&
-                     mesh.simpleCollision.convexes.TryPushBack(convex).IsOk();
-        }
-
-        mesh.lodForCollision = desc.lodForCollision;
-        mesh.complexity = desc.complexity;
-        filled = filled && mesh.defaultCollision.profileName.TryAssign(desc.profile).IsOk();
-        if (desc.complex != 0) {
-            filled = filled && SetComplex(desc.complex, asset, mesh);
-        }
-
-        return filled;
-    }
-
-    // 앞에서 만든 패키지의 메시를 복잡 충돌 메시로 단다.
-    bool SetComplex(uint64 id, ObjectHandle asset, StaticMesh& mesh) noexcept {
-        ObjectRegistry& registry = *env.source;
-        for (const BuiltMesh& mine : built) {
-            if (mine.id == id) {
-                return registry
-                    .SetReference(registry.OwnerAccess(), asset, mesh.complexCollisionMesh,
-                                  mine.asset)
-                    .IsOk();
-            }
-        }
-
-        return false;
     }
 
     // 열린 메시를 고쳐 저장한다. 색인의 지문이 바뀐다.
@@ -373,7 +260,6 @@ struct SplineCookScene {
     AssetTypeHookRegistration registration;
     AssetDatabaseLock lock;
     UniquePtr<EditorPackageSet> set;
-    Array<BuiltMesh> built;
     LevelComponentCookRow row;
     Array<CookDiagnostic> warnings;
     AssetDiagnostic failure;

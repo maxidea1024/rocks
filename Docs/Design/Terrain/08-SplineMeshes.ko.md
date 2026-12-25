@@ -116,8 +116,9 @@ UE는 만든 컴포넌트를 지형 Actor의 spline component에 붙이고, Worl
 - **지형 Actor에 두지 않는 까닭.** 만든 것은 spline에서 구하는 값이라 undo에 기록하지 않는다. 지형이나 region의 삭제와 되살리기는 그 Actor의 컴포넌트를 통째로 기록하므로, 거기 섞으면 되살아난 것과 다시 만든 것이 겹친다. Inspector의 컴포넌트 목록에도 수백 개가 섞이지 않는다.
 - **저장한다.** 쿠킹, 충돌 행(46.6절), 라이트맵, 내비게이션이 저장된 컴포넌트를 읽는다.
 - **정체성이 바뀌지 않는다.** Actor의 GUID는 (지형 GUID, 칸)의 해시다. 컴포넌트는 출처(점이나 segment의 이름과 번호)로 찾아 값만 고친다. 그래서 길을 고쳐도 구운 라이트맵이 이어지고, 모양이 바뀐 것은 라이트맵 지문이 알아본다. segment를 지웠다가 되돌리면 컴포넌트가 새로 생기므로 그 라이트맵은 다시 굽는다.
-- 사용자가 고르거나 고칠 수 없다: `IsListedInOutliner`가 거짓이고 피커에 없다. 화면에서 만든 메시를 누르면 지형이 골라진다. 새 virtual `Actor::PickTarget()`(기본은 자신)을 viewport가 따른다.
-- 필드는 `terrain`(`SoftEntityId`), `terrainGuid`, `cell`, `isCell`(칸의 것인지, 늘 로드되는 하나인지)과 EditorOnly인 출처 목록이다. 출처 하나는 컴포넌트, 점이나 segment의 이름, 번호, 넣은 값의 해시다. root는 Static이고 자리는 spline component와 같다.
+- 사용자가 고르거나 고칠 수 없다: `IsListedInOutliner`가 거짓이고 피커에 없다. 화면에서 만든 메시를 누르면 지형이 골라진다. 새 virtual `Actor::PickTarget()`(기본은 자신)을 viewport가 따른다([RocksStrata 42.9절](../RocksStrata/42-LevelViewportEditing.ko.md) 4).
+- 필드는 모두 EditorOnly다: `terrainGuid`, `cell`, `isCell`(칸의 것인지, 늘 로드되는 하나인지), 출처 목록 `meshes`. 출처 하나(`TerrainSplineMeshRecord`)는 컴포넌트의 약한 참조, 점이나 segment의 이름, 번호, 넣은 값의 해시다. 주인은 `terrainGuid`로 지형 색인에서 찾는다. 지형을 지웠다가 되돌려도 끊기지 않는다.
+- root는 Static이다. 방향과 크기는 spline component와 같다. 자리는 칸의 것이면 그 칸 땅의 가운데(지형 좌표의 높이 0), 아니면 spline component의 자리다. 스트리밍 셀은 저장할 때 읽혀 있는 메시의 상자로 정하고, 읽히지 않았으면 root의 자리로 정한다. 그래서 메시를 읽기 전에 저장해도 셀이 맞다. UE도 셀의 가운데에 만든다(`UActorPartitionSubsystem`).
 
 #### 8.13.6 갱신(TN10b2)
 
@@ -129,18 +130,21 @@ UE는 만든 컴포넌트를 지형 Actor의 spline component에 붙이고, Worl
 4. 모두 같으면 아무것도 쓰지 않는다. 레벨이 바뀐 것으로 표시되지 않는다.
 
 - 계산을 모두 한 뒤에 쓴다. 없애기와 만들기는 sink의 목록 함수로 종류마다 한 번이다.
-- **기록하지 않는다.** 그래서 열린 Transaction이나 끌기 안에서는 돌지 않는다. 에디터의 병합 처리기가 Tick에서 기록 없는 구간을 열고 부른다. 끄는 동안은 선만 따라오고, 메시는 놓은 다음 프레임에 바뀐다. UE는 끄는 내내 옮긴다.
-- **저장 전에는 남은 것을 끝낸다.** 읽는 중인 메시는 기다린다.
+- **기록하지 않는다.** 그래서 열린 Transaction이나 끌기 안에서는 돌지 않는다. 에디터의 `TerrainEditorSplineMeshUpdate`가 병합 처리기 다음 차례의 Tick에서 기록 없는 구간을 열고 부른다. sink는 기록하지 않는 구간에서만 구조를 바꾸는 `TerrainEditorUnrecordedSink`다. 바뀐 Actor의 패키지는 저장할 것으로 표시한다. 끄는 동안은 선만 따라오고, 메시는 놓은 다음 프레임에 바뀐다. UE는 끄는 내내 옮긴다.
+- **저장 전에는 남은 것을 끝낸다.** 읽는 중인 메시는 기다린다. 자동 저장의 사본은 기다리지 않는다. 끝내지 못했으면 옛 메시로 저장된다고 Warning 하나를 남기고, 다음에 레벨을 열 때 맞춘다.
+- **메시를 읽는 곳**은 World의 컴포넌트가 쓰는 `AssetManager`다(`TerrainSplineWorldMeshBoxes`). 처음 물으면 읽기 시작하고 `NotReady`를 답한다. 다 읽으면 번호(`ReadySerial`)가 오르고, 그 지형을 다시 계산한다. 번호가 그대로면 다시 묻지 않는다. 읽지 못한 메시는 그 패키지가 바뀌거나 저장할 때 다시 읽는다. 읽은 뒤에는 상자만 두고 에셋을 놓는다.
+- **머티리얼 덮어쓰기**가 컴포넌트의 슬롯 상한(64)을 넘으면 넘는 것은 쓰지 않는다. 메시의 슬롯도 그 수까지다.
+- **지형의 값은 살핀다.** 지형의 자리, region의 격자, 스트리밍 값, spline component의 자리는 요청 없이 Tick마다 해시(`OwnerKey`)를 견줘 알아챈다. 값을 바꾸는 길이 여럿이라(Inspector, gizmo, undo) 길마다 요청을 걸면 빠지는 것이 생긴다.
 - **언제.** 지형 색인의 요청을 spline layer와 나눠 쓴다. `RequestSplineUpdate` 하나가 두 번호를 함께 올리고, 끝내는 것은 따로다(`FinishSplineMeshUpdate`). 메시만 낡으면 `RequestSplineMeshUpdate`다. layer가 없는 지형도 메시는 만든다. 요청은 8.12.3절의 테이블에 다음을 더한다.
 
 | 일 | 요청 |
 | --- | --- |
 | 쓰는 메시 에셋을 저장했거나 다시 가져옴 | 상자를 읽어 둔 메시면 모든 지형. socket의 숨은 값은 8.13.3절이 다시 적는다 |
-| 지형 Actor를 옮기거나 돌리거나 크기를 바꿈 | 그 지형 |
-| region의 격자나 `newRegionsSpatiallyLoaded`, `runtimeGrid`, `worldLayers`가 바뀜 | 그 지형 |
+| 지형 Actor를 옮기거나 돌리거나 크기를 바꿈 | 그 지형(값을 살핀다) |
+| region의 격자나 `newRegionsSpatiallyLoaded`, `runtimeGrid`, `worldLayers`가 바뀜 | 그 지형(값을 살핀다) |
 | 주인 없는 `TerrainSplineMeshesActor`가 있음(지형을 지움) | 그것을 없앤다 |
 
-- 문제의 로그와 패널 안내는 spline layer의 것과 같은 길이다(`TerrainEditorSplineUpdate`가 두 갱신을 함께 맡는다).
+- 문제는 처음 나왔을 때 한 번만 로그에 남긴다. 읽지 못한 메시와 유한하지 않은 자리는 Error, 납작한 메시는 Warning이다. 없어졌다가 다시 나오면 다시 남긴다. 패널에서는 spline layer의 문제와 같은 자리에 보인다. layer의 문제가 갱신을 막은 것이면 그것이 먼저다.
 - 지형의 Resize와 격자 바꾸기는 따로 할 일이 없다. 새 지형의 spline이 새 메시를 만들고, 옛 지형의 것은 주인이 없어져 사라진다.
 
 #### 8.13.7 쿠킹과 실행(TN10b2)
@@ -163,7 +167,9 @@ UE는 만든 컴포넌트를 지형 Actor의 spline component에 붙이고, Worl
 - **연결**: UE 식을 옮긴 참조와 대조(메시 배율이 축마다 다를 때, 돌린 socket), socket 고르기의 점수와 동점, 이름이 없어진 socket, 메시를 뗐을 때의 접선 부호, 숨은 값이 다시 적힘.
 - **점의 래스터**: 단면 둘, 셋, 넷의 높이와 칠을 손으로 구한 값과 대조, yaw가 ±180도 근처, segment가 위에 덮음, 옵션 끔, 칸 경계.
 - **놓기**: UE 식을 옮긴 참조와 무작위로 대조(축 여섯 쌍, 폭이 변함, 난수로 고름, 음수 배율, 20개 상한), 이웃한 메시의 끝과 시작이 같음, 확장한 상자가 아니라 원본 상자로 이음, 쓸 수 없는 메시.
-- **갱신**: 만들기, 값만 고치기(객체가 그대로), 줄이기, 두 번째는 아무것도 쓰지 않음, undo와 redo 뒤의 같은 정체성, 지형을 지우고 되돌리기, 칸을 넘어 옮기기, 격자 바꾸기, `placesInRegions`, 읽지 못한 메시의 것이 남음, 저장하고 다시 열어 바뀐 것이 없음, 열린 Transaction 안에서는 돌지 않음.
-- **쿠킹**: 셀마다 자기 메시와 충돌 행, spline 데이터가 빠짐, 쿠킹한 길 위로 trace.
+- **갱신**: 만들기, 값만 고치기(객체가 그대로), 줄이기, 두 번째는 아무것도 쓰지 않음, undo와 redo 뒤의 같은 정체성, 지형을 지우고 되돌리기, 칸을 넘어 옮기기, 칸마다 root의 자리, 격자 바꾸기, `placesInRegions`, 읽지 못한 메시의 것이 남음, 저장하고 다시 열어 바뀐 것이 없음, 열린 Transaction 안에서는 돌지 않음.
+- **쿠킹**: 셀마다 자기 메시와 충돌 행, spline 데이터가 빠짐, 쿠킹한 길 위로 trace, 셀을 내렸다 다시 올리기.
+- **메시의 상자**: 읽는 중과 다 읽은 뒤, 기다려 읽기, 바뀐 패키지, 읽지 못한 메시와 다시 읽기, 에셋을 읽는 곳이 없는 World, 읽는 도중에 없어진 소스.
+- **viewport**: `PickTarget`이 다른 Actor, 없음, 지워지는 Actor일 때의 클릭과 사각형 선택.
 - **도구**: 실제 viewport 입력으로 메시를 눌러 고르기, 옮긴 뒤의 socket, 접선 손잡이, Inspector로 메시를 바꾸고 undo, 글의 왕복과 판 1, `SplineComponent`로 복사한 곡선.
 - **끝 확인**: 산맥 장면에 도로와 교차로를 놓은 그림(CM6b4 뒤).

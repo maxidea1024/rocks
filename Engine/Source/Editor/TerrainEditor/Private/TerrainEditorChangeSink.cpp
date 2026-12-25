@@ -3,8 +3,8 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainEditorLog.h"
+#include "TerrainEditorStructuralEdits.h"
 
-#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -21,23 +21,11 @@
 #include <TerrainEditor/TerrainRectChangeStep.h>
 #include <TerrainTools/Edit/TerrainActorSpawn.h>
 #include <TerrainTools/Edit/TerrainComponentAdd.h>
-#include <TerrainTools/Edit/TerrainComponentPrepare.h>
-#include <TerrainTools/Edit/TerrainSpawnPrepare.h>
 #include <World/World.h>
 
 namespace rocks {
 
 namespace {
-
-// 기록 Spawn의 준비 단계다(user는 TerrainSpawnPrepare — SpawnActor 호출 동안 산다).
-Result<void> EditorSinkSpawnPrepare(World& world, ObjectHandle actor, void* user) noexcept {
-    return static_cast<TerrainSpawnPrepare*>(user)->Prepare(world, actor);
-}
-
-// 기록 component 추가의 준비 단계다(user는 TerrainComponentPrepare — AddComponent 호출 동안 산다).
-Result<void> EditorSinkComponentPrepare(World& world, ObjectHandle component, void* user) noexcept {
-    return static_cast<TerrainComponentPrepare*>(user)->Prepare(world, component);
-}
 
 // component의 소유 proxy Actor와 그 지형 GUID다.
 struct EditorSinkOwner {
@@ -258,17 +246,7 @@ Result<void> TerrainEditorChangeSink::SpawnActors(World& world,
         return checked;
     }
 
-    Array<editor::ActorSpawn> wrapped(TerrainAllocator());
-    if (auto reserved = wrapped.TryReserve(spawns.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const TerrainActorSpawn& spawn : spawns) {
-        (void)wrapped.TryPushBack(
-            editor::ActorSpawn{spawn.type, spawn.params, {&EditorSinkSpawnPrepare, spawn.prepare}});
-    }
-
-    return editor::SpawnActorsRecorded(history_, world, wrapped.View(), spawned);
+    return TerrainEditorStructuralEdits::SpawnActors(history_, world, spawns, spawned);
 }
 
 Result<void> TerrainEditorChangeSink::DestroyActors(World& world,
@@ -287,17 +265,7 @@ Result<void> TerrainEditorChangeSink::AddComponents(World& world,
         return checked;
     }
 
-    Array<editor::ComponentAdd> wrapped(TerrainAllocator());
-    if (auto reserved = wrapped.TryReserve(adds.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const TerrainComponentAdd& add : adds) {
-        (void)wrapped.TryPushBack(
-            editor::ComponentAdd{add.actor, add.type, {&EditorSinkComponentPrepare, add.prepare}});
-    }
-
-    return editor::AddComponentsRecorded(history_, world, wrapped.View(), added);
+    return TerrainEditorStructuralEdits::AddComponents(history_, world, adds, added);
 }
 
 Result<void>

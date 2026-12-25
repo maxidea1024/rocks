@@ -2,6 +2,8 @@
 
 #include "../LevelEditorLog.h"
 
+#include <World/Actor.generated.h>
+
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -10,6 +12,7 @@
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionSet.h>
+#include <World/Actor.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
@@ -286,6 +289,14 @@ LevelViewportPicking::HitOfComponent(const Optional<ObjectHandle>& component) co
     // 지워지는 중인 actor는 화면에서 곧 사라진다(Outliner 행과 같다 — 고르지 않는다).
     if (actor.IsNull() || world_->IsPendingDestroy(actor)) {
         return {};
+    }
+
+    const auto target =
+        world_->With<Actor>(actor, [](Actor& value) noexcept { return value.PickTarget(); });
+    if (target && !(target.Value() == actor)) {
+        const bool isGone = target.Value().IsNull() || world_->IsPendingDestroy(target.Value());
+        return isGone ? LevelViewportPickHit{}
+                      : LevelViewportPickHit{.actor = target.Value(), .component = {}};
     }
 
     return LevelViewportPickHit{.actor = actor, .component = component.Value()};

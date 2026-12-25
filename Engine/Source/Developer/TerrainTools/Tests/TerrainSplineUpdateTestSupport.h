@@ -6,8 +6,13 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Core/Error.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Move.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Object/AssetId.h>
+#include <Terrain/Splines/TerrainSplineSegmentMesh.h>
+#include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Spline/TerrainSplineModulation.h>
 #include <TerrainTools/Spline/TerrainSplineModulationSource.h>
 
@@ -66,6 +71,30 @@ inline UpdateSpline AddUpdateSpline(World& world, ObjectHandle terrain, const Ve
     }
 
     return made;
+}
+
+// 길의 메시로 쓰는 id다. 에셋은 없다.
+inline constexpr AssetId UpdateRoad{Guid{0x726f616400000000ull, 11}};
+
+// 길이가 10이고 폭이 AddUpdateSpline의 길과 같은 메시의 상자 반이다. 늘어나지 않고 10마다 하나씩
+// 놓인다.
+inline constexpr Vec3d UpdateRoadExtent(5.0, static_cast<double>(UpdateHalfWidth), 1.0);
+
+// spline의 segment에 mesh를 놓게 한다. 기록하지 않는다.
+inline bool AddUpdateRoad(World& world, const UpdateSpline& spline,
+                          const AssetId& mesh = UpdateRoad) noexcept {
+    return world
+        .With<TerrainSplineSegment>(
+            spline.segment,
+            [&](TerrainSplineSegment& segment) noexcept -> Result<void> {
+                TerrainSplineSegmentMesh entry(TerrainAllocator());
+                if (auto assigned = entry.mesh.TryAssign(mesh, StringView()); !assigned) {
+                    return assigned;
+                }
+
+                return segment.meshes.TryPushBack(Move(entry));
+            })
+        .IsOk();
 }
 
 // 정해 준 변조나 오류를 주는 소스다.

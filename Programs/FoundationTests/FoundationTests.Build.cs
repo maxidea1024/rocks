@@ -386,8 +386,10 @@ public abstract class TestsModule : ModuleRules
         // The terrain tryout copy test (Docs/Design/Terrain section 12.1 "edit source hook", TN2f) encodes an edit World level with
         // LevelAssetsEditor and adopts it into a Tryout World with types registered by the asset test support; TN3c3 traces the copied
         // collision pairs in both Worlds with the physics subsystem. The editor display tests (section 7.8.6, TN6a3) draw a terrain with
-        // the render send fixture of the Terrain tests, which registers the terrain console variables through a config fixture.
-        ["TerrainTools"] = ["AssetDatabase", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "LevelAssetsEditor", "ObjectSerialization", "Physics"],
+        // the render send fixture of the Terrain tests, which registers the terrain console variables through a config fixture. The
+        // spline mesh cook tests (section 8.13.9, TN10b2) cook a road mesh and its bent collision and load them into a game World.
+        ["TerrainTools"] = ["AssetDatabase", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "EngineAssets", "LevelAssetsEditor",
+            "MeshComponentCook", "MeshSource", "MeshTools", "ObjectSerialization", "Physics", "PhysicsAssets", "WorldIntegration"],
         // The lighting data asset tests (Docs/Design/Ignis section 14.6, IG1a) save and read LevelLightingData and its atlas texture
         // packages with the asset test support, which includes ContentHashing.
         ["StaticLighting"] = ["AssetTestFixtures", "ContentHashing", "ObjectSerialization"],

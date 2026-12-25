@@ -343,3 +343,8 @@
   - 읽지 못한 메시와 유한하지 않은 socket은 Warning을 남긴다. 글에서 읽은 메시 값의 범위를 검사하고, 읽지 못한 첫 까닭을 로그에 남긴다.
   - TN10b2의 세부(8.13.4–8.13.7절)를 적었다: 단면의 자리, 상자를 묻는 곳, 값의 해시, 요청과 때.
   - 이 장을 둘로 나눴다(개정 0–149는 13-RevisionsEarly.ko.md).
+- 개정 241(2026-12-25): TN10b2 구현(8.13.4–8.13.7절). 미빌드.
+  - `TerrainSplineMeshesActor`, `TerrainSplineMeshUpdate`, `TerrainSplineWorldMeshBoxes`, 에디터의 `TerrainEditorSplineMeshUpdate`와 `TerrainEditorUnrecordedSink`.
+  - 설계에서 바뀐 것: 만든 Actor의 필드를 모두 EditorOnly로 하고 지형은 GUID로 찾는다. 칸의 Actor는 root를 칸 땅의 가운데에 둔다. 갱신은 병합 처리기나 `TerrainEditorSplineUpdate`가 아니라 따로 둔 클래스가 한다. 지형의 자리와 스트리밍 값은 요청 대신 Tick마다 살핀다.
+  - `Actor::PickTarget`을 더했다(RocksStrata 42.9절 4, 42장 개정 14).
+  - 레벨 쿠킹 시험 도구에 처리기를 더하는 길과 `ComponentAssetLoader`를 넣고, 정적 메시 패키지를 만드는 시험 도구를 MeshComponentCook의 시험에서 꺼내 함께 쓴다.
