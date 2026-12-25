@@ -1,9 +1,10 @@
 #include "AnimationBlendTriangulation.h"
 
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
-#include <Core/Containers/BitArray.h>
+#include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 
 namespace rocks::animation_blend_detail {
@@ -25,8 +26,10 @@ enum class CircleSide : uint8 {
 
 struct WorkTriangle {
     TriangleVertices vertices;
-    // 이웃과 함께 이미 검사했고 뒤집을 변이 없었다. 두 삼각형이 모두 참이면 다시 보지 않는다.
+    // 지금 이웃과의 변을 모두 검사했고 뒤집을 것이 없었다. 이웃이 바뀌면 새 이웃 쪽에서 검사한다.
     bool settled = false;
+    // 변을 뒤집어 없어졌다. 번호가 밀리지 않게 자리만 남기고 Compact가 지운다.
+    bool removed = false;
 };
 
 double Cross(Vec2d left, Vec2d right) noexcept {
@@ -78,13 +81,22 @@ private:
     }
 
     bool HasEdge(uint16 from, uint16 to) const noexcept {
-        return edges_[EdgeIndex(from, to)];
+        return edges_[EdgeIndex(from, to)] != 0;
     }
 
-    void MarkEdges(const TriangleVertices& triangle, bool used) noexcept {
+    // 삼각형 index의 변마다 번호를 적는다.
+    void MarkEdges(uint32 index) noexcept {
+        SetEdges(triangles_[index].vertices, index + 1);
+    }
+
+    void ClearEdges(uint32 index) noexcept {
+        SetEdges(triangles_[index].vertices, 0);
+    }
+
+    void SetEdges(const TriangleVertices& triangle, uint32 value) noexcept {
         for (uint32 edge = 0; edge < TriangleVertices::Count; ++edge) {
             edges_[EdgeIndex(triangle.points[edge],
-                             triangle.points[(edge + 1) % TriangleVertices::Count])] = used;
+                             triangle.points[(edge + 1) % TriangleVertices::Count])] = value;
         }
     }
 
@@ -97,12 +109,33 @@ private:
             }
         }
 
-        if (auto pushed = triangles_.TryPushBack(WorkTriangle{triangle, false}); !pushed) {
+        return PushTriangle(triangle);
+    }
+
+    Result<void> PushTriangle(const TriangleVertices& triangle) noexcept {
+        if (auto pushed = triangles_.TryPushBack(WorkTriangle{triangle}); !pushed) {
             return pushed;
         }
 
-        MarkEdges(triangle, true);
+        MarkEdges(static_cast<uint32>(triangles_.Size() - 1));
         return Result<void>::Success();
+    }
+
+    // 뒤집어 없어진 삼각형을 순서를 지키며 지운다.
+    void Compact() noexcept {
+        uint32 count = 0;
+        for (uint32 index = 0; index < triangles_.Size(); ++index) {
+            if (triangles_[index].removed) {
+                continue;
+            }
+
+            triangles_[count] = triangles_[index];
+            MarkEdges(count);
+            ++count;
+        }
+
+        // 줄이기만 하므로 실패하지 않는다.
+        (void)triangles_.TryResize(count);
     }
 
     // a와 b를 이은 변에 point를 잇는다. 한 직선이면 건너뛴다.
@@ -137,9 +170,18 @@ private:
             }
         }
 
-        while (FlipFirst()) {
+        for (;;) {
+            auto flipped = FlipFirst();
+            if (!flipped) {
+                return Result<void>::Failure(flipped.Error());
+            }
+
+            if (!flipped.Value()) {
+                break;
+            }
         }
 
+        Compact();
         return Result<void>::Success();
     }
 
@@ -199,82 +241,81 @@ private:
         return count == FlippedCount;
     }
 
+    // 변 from → to를 가진 삼각형의 번호다. 없으면 NoTriangle이다.
     uint32 FindTriangle(uint16 from, uint16 to) const noexcept {
-        if (!HasEdge(from, to)) {
-            return NoTriangle;
-        }
+        const uint32 value = edges_[EdgeIndex(from, to)];
+        return value != 0 ? value - 1 : NoTriangle;
+    }
 
-        for (uint32 index = 0; index < triangles_.Size(); ++index) {
-            const TriangleVertices& triangle = triangles_[index].vertices;
-            for (uint32 edge = 0; edge < TriangleVertices::Count; ++edge) {
-                if (triangle.points[edge] == from &&
-                    triangle.points[(edge + 1) % TriangleVertices::Count] == to) {
-                    return index;
-                }
+    // 뒤집을 두 삼각형과 그 자리에 놓을 두 삼각형이다. 번호가 작은 쌍이 먼저다.
+    struct Flip {
+        uint32 first = NoTriangle;
+        uint32 second = NoTriangle;
+        TriangleVertices flipped[FlippedCount];
+    };
+
+    // 삼각형 index의 변마다 뒤집을 수 있는지 보고, best보다 앞선 쌍이면 best를 바꾼다. 뒤집을 변이
+    // 없음을 모두 확인했으면 참이다.
+    bool CheckTriangle(uint32 index, Flip& best) const noexcept {
+        const TriangleVertices& triangle = triangles_[index].vertices;
+        bool settled = true;
+        for (uint32 edge = 0; edge < TriangleVertices::Count; ++edge) {
+            const uint32 other = FindTriangle(triangle.points[(edge + 1) % TriangleVertices::Count],
+                                              triangle.points[edge]);
+            if (other == NoTriangle) {
+                continue;
+            }
+
+            Flip flip;
+            flip.first = math::Min(index, other);
+            flip.second = math::Max(index, other);
+            if (flip.first > best.first ||
+                (flip.first == best.first && flip.second >= best.second)) {
+                // 지금은 차례가 아니라 검사하지 않는다.
+                settled = false;
+                continue;
+            }
+
+            if (TryFlip(triangles_[flip.first].vertices, OppositePoint(flip.first, flip.second),
+                        flip.flipped)) {
+                settled = false;
+                best = flip;
             }
         }
 
-        return NoTriangle;
+        return settled;
     }
 
     // 뒤집을 수 있는 쌍 가운데 번호가 가장 작은 것을 뒤집는다. 없으면 거짓이다. UE는 뒤집을 때마다
     // 모든 쌍을 처음부터 다시 보지만, 이미 본 쌍의 결과는 같으므로 새 삼각형이 낀 쌍만 본다.
     //
     // 끝나는 까닭: 뒤집을 때마다 점을 포물면에 올린 면의 부피가 OnCircleTolerance에 비례해 준다.
-    bool FlipFirst() noexcept {
-        uint32 bestFirst = NoTriangle;
-        uint32 bestSecond = NoTriangle;
-        TriangleVertices best[FlippedCount];
+    Result<bool> FlipFirst() noexcept {
+        Flip best;
         for (uint32 index = 0; index < triangles_.Size(); ++index) {
-            if (triangles_[index].settled) {
-                continue;
-            }
-
-            const TriangleVertices& triangle = triangles_[index].vertices;
-            for (uint32 edge = 0; edge < TriangleVertices::Count; ++edge) {
-                const uint32 other = FindTriangle(
-                    triangle.points[(edge + 1) % TriangleVertices::Count], triangle.points[edge]);
-                if (other == NoTriangle) {
-                    continue;
-                }
-
-                const uint32 first = math::Min(index, other);
-                const uint32 second = math::Max(index, other);
-                if (first > bestFirst || (first == bestFirst && second >= bestSecond)) {
-                    continue;
-                }
-
-                TriangleVertices flipped[FlippedCount];
-                if (TryFlip(triangles_[first].vertices, OppositePoint(first, second), flipped)) {
-                    bestFirst = first;
-                    bestSecond = second;
-                    best[0] = flipped[0];
-                    best[1] = flipped[1];
-                }
+            WorkTriangle& triangle = triangles_[index];
+            if (!triangle.removed && !triangle.settled) {
+                triangle.settled = CheckTriangle(index, best);
             }
         }
 
-        if (bestFirst == NoTriangle) {
-            for (WorkTriangle& triangle : triangles_) {
-                triangle.settled = true;
+        if (best.first == NoTriangle) {
+            return Result<bool>::Success(false);
+        }
+
+        // 뒤에 둘을 붙이고 앞의 둘을 없앤다. 순서가 다음에 뒤집을 쌍을 정한다.
+        for (const uint32 index : {best.first, best.second}) {
+            ClearEdges(index);
+            triangles_[index].removed = true;
+        }
+
+        for (const TriangleVertices& triangle : best.flipped) {
+            if (auto pushed = PushTriangle(triangle); !pushed) {
+                return Result<bool>::Failure(pushed.Error());
             }
-
-            return false;
         }
 
-        // 뒤에 둘을 붙이고 앞의 둘을 지운다. 순서가 다음에 뒤집을 쌍을 정한다.
-        MarkEdges(triangles_[bestFirst].vertices, false);
-        MarkEdges(triangles_[bestSecond].vertices, false);
-        // 번호가 배열 안이라 실패하지 않는다. 뒤의 것을 먼저 지워야 앞의 번호가 맞는다.
-        (void)triangles_.TryRemoveAt(bestSecond);
-        (void)triangles_.TryRemoveAt(bestFirst);
-        for (const TriangleVertices& triangle : best) {
-            // 둘을 지운 자리가 있어 실패하지 않는다.
-            (void)triangles_.TryPushBack(WorkTriangle{triangle, false});
-            MarkEdges(triangle, true);
-        }
-
-        return true;
+        return Result<bool>::Success(true);
     }
 
     // second의 꼭짓점 가운데 first에 없는 것이다. 둘은 변 하나를 함께 쓴다.
@@ -295,8 +336,8 @@ private:
 
     Span<TriangulationPoint> points_;
     Array<WorkTriangle> triangles_;
-    // 방향이 있는 변마다 그것을 가진 삼각형이 있는지다.
-    BitArray edges_;
+    // 방향이 있는 변마다 그것을 가진 삼각형의 번호 + 1이다. 없으면 0이다.
+    Array<uint32> edges_;
 };
 
 // 두 변이 축과 나란한 직각삼각형이면 빗변의 번호, 아니면 TriangleVertices::Count다.
@@ -356,12 +397,12 @@ void Triangulator::AlignDiagonals(AnimationBlendDiagonal diagonal) noexcept {
             continue;
         }
 
-        MarkEdges(first, false);
-        MarkEdges(second, false);
+        ClearEdges(index);
+        ClearEdges(other);
         first.points[(firstEdge + 1) % Count] = second.points[(secondEdge + 2) % Count];
         second.points[(secondEdge + 1) % Count] = first.points[(firstEdge + 2) % Count];
-        MarkEdges(first, true);
-        MarkEdges(second, true);
+        MarkEdges(index);
+        MarkEdges(other);
     }
 }
 

@@ -257,15 +257,93 @@ TEST(BlendLayout_SlantedLine) {
     // 허용 오차보다 벗어나면 얇은 삼각형이다. 표본 위와 그 둘레에서 결과가 튀지 않는다.
     Scene thin(allocator);
     REQUIRE(thin.axes.TryPushBack(Axis(0.0f, 1.0f)) && thin.axes.TryPushBack(Axis(0.0f, 1.0f)));
-    REQUIRE(thin.Fill({{0.0f, 0.0f}, {1.0f, 1.0f}, {0.5f, 0.50005f}}) && thin.Build());
+    REQUIRE(thin.Fill({{0.0f, 0.0f}, {1.0f, 1.0f}, {0.5f, 0.503f}}) && thin.Build());
     CHECK(thin.layout.triangles.Size() == 1);
-    constexpr double Distances[] = {-0.2, -5.0e-5, -1.0e-5, 0.0, 2.0e-5, 5.0e-5, 9.0e-5, 0.2};
+    constexpr double Distances[] = {-0.2, -1.0e-5, -1.0e-13, 0.0, 1.0e-13, 5.0e-4, 2.0e-3, 0.2};
     for (double distance : Distances) {
         const AnimationBlendWeights weights = thin.Find(0.25 - distance, 0.25 + distance);
         CHECK(IsWellFormed(weights));
-        const Vec2d blended = BlendPosition(thin, weights);
-        CHECK(Near(blended.x, 0.25, 1.0e-4) && Near(blended.y, 0.25, 1.0e-4));
+        CHECK(IsClosestInHull(thin, Vec2d(0.25 - distance, 0.25 + distance),
+                              BlendPosition(thin, weights), 1.0e-6));
     }
+}
+
+// 직선에 손으로 놓은 표본은 소수 자리를 반올림한 만큼 벗어난다. 이웃한 표본끼리만 섞는다.
+TEST(BlendLayout_RoundedLine) {
+    constexpr uint32 SampleCount = 8;
+    constexpr uint32 InputCount = 200;
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.axes.TryPushBack(Axis(0.0f, 600.0f)) &&
+            scene.axes.TryPushBack(Axis(-180.0f, 180.0f)));
+    REQUIRE(scene.Fill({{0.0f, -180.0f},
+                        {85.7f, -128.6f},
+                        {171.4f, -77.1f},
+                        {257.1f, -25.7f},
+                        {342.9f, 25.7f},
+                        {428.6f, 77.1f},
+                        {514.3f, 128.6f},
+                        {600.0f, 180.0f}}) &&
+            scene.Build());
+    CHECK(scene.layout.line.Size() == SampleCount && scene.layout.triangles.IsEmpty());
+    for (uint32 input = 0; input <= InputCount; ++input) {
+        const double share = static_cast<double>(input) / InputCount;
+        const AnimationBlendWeights weights = scene.Find(600.0 * share, -180.0 + 360.0 * share);
+        CHECK(IsWellFormed(weights) && weights.Size() <= 2);
+        CHECK(weights.Size() < 2 || weights[0].sample + 1 == weights[1].sample ||
+              weights[1].sample + 1 == weights[0].sample);
+    }
+}
+
+// 거의 한 직선이거나 한곳에 몰린 배치: 어느 삼각형에서 찾기 시작해도 표본 위의 입력은 그 표본이다.
+// 뾰족한 끝을 지난 점을 삼각형 안으로 보면 먼 표본이 나온다.
+TEST(BlendLayout_EveryStart) {
+    constexpr uint32 ClusterCount = 20;
+    SystemAllocator allocator;
+    Scene flat(allocator);
+    Scene cluster(allocator);
+    Scene zigzag(allocator);
+    Scene* const scenes[] = {&flat, &cluster, &zigzag};
+    for (Scene* scene : scenes) {
+        REQUIRE(scene->axes.TryPushBack(Axis(0.0f, 1.0f)) &&
+                scene->axes.TryPushBack(Axis(0.0f, 1.0f)));
+    }
+
+    REQUIRE(
+        flat.Fill({{0.0f, 0.0f}, {1.0f, 0.0f}, {0.5f, 0.00005f}, {0.5f, 1.0f}, {0.51f, 0.0001f}}));
+    REQUIRE(cluster.Fill({{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f}}));
+    Random random(3);
+    for (uint32 index = 0; index < ClusterCount; ++index) {
+        REQUIRE(cluster.Add({0.5f + 0.01f * random.Unit(), 0.5f + 0.01f * random.Unit()}));
+    }
+
+    // 직선에서 벗어난 거리에 견주어 간격이 짧아 직선이 아니다.
+    REQUIRE(zigzag.Fill({{0.0f, 0.0f}, {1.0f, 1.0f}, {0.5f, 0.5005f}, {0.501f, 0.5f}}));
+    for (const Scene* scene : scenes) {
+        REQUIRE(const_cast<Scene*>(scene)->Build() && scene->layout.triangles.Size() > 1);
+        for (uint32 sample = 0; sample < scene->samples.Size(); ++sample) {
+            const Vec2 at = scene->samples[sample].position;
+            for (uint32 start = 0; start <= scene->layout.triangles.Size(); ++start) {
+                const AnimationBlendWeights weights =
+                    scene->Find(static_cast<double>(at.x), static_cast<double>(at.y), start);
+                CHECK(weights[0].sample == sample && weights[0].weight > 0.9999f);
+            }
+        }
+    }
+}
+
+// 감싸는 축은 찾기에서도 이어진다. 끝의 입력은 넘어간 쪽의 끝이다.
+TEST(BlendLayout_WrappedAxis) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.axes.TryPushBack(Axis(-180.0f, 180.0f)));
+    scene.axes[0].wrapInput = true;
+    REQUIRE(scene.Fill({{-180.0f, 0.0f}, {0.0f, 0.0f}, {180.0f, 0.0f}}) && scene.Build());
+    CHECK(Near(WeightOf(scene.Find(270.0, 0.0), 0), 0.5f, WeightTolerance) &&
+          Near(WeightOf(scene.Find(270.0, 0.0), 1), 0.5f, WeightTolerance));
+    CHECK(Near(WeightOf(scene.Find(-225.0, 0.0), 2), 0.75f, WeightTolerance));
+    CHECK(scene.Find(180.0, 0.0)[0].sample == 2 && scene.Find(-180.0, 0.0)[0].sample == 0 &&
+          scene.Find(540.0, 0.0)[0].sample == 2);
 }
 
 // 2차원: 삼각형 안의 무게중심 좌표, 변 위, 둘레 밖, 모서리 밖이다.
@@ -350,12 +428,75 @@ TEST(BlendLayout_Diagonals) {
     }
 }
 
+// 원점을 둘러싼 3×3: 사분면마다 대각선의 방향이 다르다.
+TEST(BlendLayout_DiagonalQuadrants) {
+    constexpr uint32 Side = 3;
+    SystemAllocator allocator;
+    for (const AnimationBlendDiagonal diagonal :
+         {AnimationBlendDiagonal::Tangential, AnimationBlendDiagonal::Radial}) {
+        Scene scene(allocator);
+        REQUIRE(scene.axes.TryPushBack(Axis(-1.0f, 1.0f)) &&
+                scene.axes.TryPushBack(Axis(-1.0f, 1.0f)));
+        for (uint32 index = 0; index < Side * Side; ++index) {
+            REQUIRE(scene.Add({static_cast<float>(index % Side) - 1.0f,
+                               static_cast<float>(index / Side) - 1.0f}));
+        }
+
+        REQUIRE(scene.Build(false, diagonal) && scene.layout.triangles.Size() == 8);
+        for (uint32 cell = 0; cell < 4; ++cell) {
+            const uint32 column = cell % 2;
+            const uint32 row = cell / 2;
+            const uint32 low = row * Side + column;
+            // 오른쪽 위와 왼쪽 아래 칸에서는 원점을 향하는 대각선이 올라간다.
+            const bool rising = (column == row) == (diagonal == AnimationBlendDiagonal::Radial);
+            const AnimationBlendWeights center =
+                scene.Find(static_cast<double>(column) - 0.5, static_cast<double>(row) - 0.5);
+            CHECK(center.Size() == 2 && center[0].sample == (rising ? low : low + 1) &&
+                  center[1].sample == (rising ? low + Side + 1 : low + Side));
+        }
+    }
+
+    // 빗변 건너편이 직각삼각형이 아니면 바꾸지 않는다.
+    Scene uneven(allocator);
+    REQUIRE(uneven.axes.TryPushBack(Axis(0.0f, 100.0f)) &&
+            uneven.axes.TryPushBack(Axis(0.0f, 100.0f)));
+    REQUIRE(uneven.Fill({{0.0f, 0.0f}, {100.0f, 0.0f}, {0.0f, 100.0f}, {90.0f, 100.0f}}) &&
+            uneven.Build());
+    const AnimationBlendWeights kept = uneven.Find(45.0, 50.0);
+    CHECK(Near(WeightOf(kept, 0), 0.5f, WeightTolerance) &&
+          Near(WeightOf(kept, 3), 0.5f, WeightTolerance));
+}
+
+// 한 원 위의 점 여덟은 뒤집는 순서가 결과를 정한다. UE의 생성기를 옮긴 것과 같은 결과다.
+TEST(BlendLayout_CircleOrder) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.axes.TryPushBack(Axis(-4.0f, 4.0f)) && scene.axes.TryPushBack(Axis(-4.0f, 4.0f)));
+    REQUIRE(scene.Fill({{3.0f, 1.0f},
+                        {1.0f, 3.0f},
+                        {-1.0f, 3.0f},
+                        {-3.0f, 1.0f},
+                        {-3.0f, -1.0f},
+                        {-1.0f, -3.0f},
+                        {1.0f, -3.0f},
+                        {3.0f, -1.0f}}) &&
+            scene.Build(false, AnimationBlendDiagonal::None));
+    constexpr uint16 Expected[][3] = {{5, 6, 4}, {6, 7, 4}, {7, 3, 4},
+                                      {7, 0, 3}, {0, 2, 3}, {0, 1, 2}};
+    REQUIRE(scene.layout.triangles.Size() == sizeof(Expected) / sizeof(Expected[0]));
+    for (usize index = 0; index < scene.layout.triangles.Size(); ++index) {
+        for (usize vertex = 0; vertex < 3; ++vertex) {
+            CHECK(scene.layout.triangles[index].samples[vertex] == Expected[index][vertex]);
+        }
+    }
+}
+
 // 무작위 배치: 섞은 위치가 표본들의 볼록한 영역에서 입력에 가장 가깝다. 표본 위의 입력은 그
 // 표본이다. 검색의 시작점과 표본의 순서가 결과를 바꾸지 않는다.
 TEST(BlendLayout_RandomPlacements) {
     constexpr uint32 SceneCount = 120;
     constexpr uint32 InputCount = 24;
-    constexpr double PositionTolerance = 3.0e-4;
+    constexpr double PositionTolerance = 1.0e-5;
     SystemAllocator allocator;
     uint32 triangulated = 0;
     for (uint32 seed = 1; seed <= SceneCount; ++seed) {
@@ -389,7 +530,7 @@ TEST(BlendLayout_RandomPlacements) {
             const Vec2 at = scene.samples[sample].position;
             const AnimationBlendWeights weights =
                 scene.Find(static_cast<double>(at.x), static_cast<double>(at.y));
-            CHECK(weights[0].sample == sample && weights[0].weight > 0.999f);
+            CHECK(weights[0].sample == sample && weights[0].weight > 0.9999f);
         }
 
         // 순서를 뒤집은 배치다.
@@ -413,7 +554,7 @@ TEST(BlendLayout_RandomPlacements) {
                 scene.Find(x, y, random.Below(static_cast<uint32>(scene.samples.Size()) * 2 + 1));
             const AnimationBlendWeights turned = reversed.Find(x, y);
             for (const AnimationBlendWeight& weight : weights) {
-                constexpr float SearchTolerance = 2.0e-2f;
+                constexpr float SearchTolerance = 1.0e-4f;
                 CHECK(Near(WeightOf(other, weight.sample), weight.weight, SearchTolerance));
                 CHECK(Near(WeightOf(turned, last - weight.sample), weight.weight, SearchTolerance));
             }
@@ -476,8 +617,12 @@ TEST(BlendLayout_MaxSamples) {
     REQUIRE(scene.Build(true));
     CHECK(scene.layout.triangles.Size() == (Side - 1) * (Side - 1) * 2 &&
           scene.layout.perimeter.Size() == (Side - 1) * 4 && scene.layout.grid.Size() == 65 * 65);
-    const AnimationBlendWeights weights = scene.Find(7.0, 9.0);
-    CHECK(weights[0].sample == 9 * Side + 7 && weights[0].weight > 0.9f);
+    // (7, 9)는 격자점이 아니라서 결과가 무뎌진다. 격자를 쓰지 않으면 그 표본 하나다.
+    constexpr uint32 Center = 9 * Side + 7;
+    const AnimationBlendWeights blurred = scene.Find(7.0, 9.0);
+    CHECK(IsWellFormed(blurred) && blurred[0].sample == Center && blurred[0].weight > 0.75f);
+    REQUIRE(scene.Build());
+    CHECK(scene.Find(7.0, 9.0).Size() == 1 && scene.Find(7.0, 9.0)[0].sample == Center);
 }
 
 // 격자: 격자점 위에서는 삼각형의 결과와 같고, 사이에서는 네 점을 섞는다.
@@ -560,6 +705,19 @@ TEST(BlendLayout_MergedSamples) {
     const AnimationBlendWeights different = scene.Find(2.5, 0.0);
     CHECK(different.Size() == 2 && different[0].sample == 1 && different[1].sample == 3);
     CHECK(scene.Find(3.5, 0.0).Size() == 2);
+
+    // 격자에서는 둘러싼 네 점의 표본을 합친다. 네 모서리가 모두 같은 한 장이다.
+    Scene grid(allocator);
+    REQUIRE(grid.axes.TryPushBack(Axis(0.0f, 1.0f, 1)) &&
+            grid.axes.TryPushBack(Axis(0.0f, 1.0f, 1)));
+    REQUIRE(grid.Fill({{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f}}));
+    for (AnimationBlendSample& sample : grid.samples) {
+        sample.useSingleFrame = true;
+    }
+
+    REQUIRE(grid.Build(true));
+    const AnimationBlendWeights same = grid.Find(0.25, 0.75);
+    CHECK(same.Size() == 1 && same[0].sample == 0 && same[0].weight == 1.0f);
 }
 
 TEST(BlendLayout_AllocationFailures) {
@@ -579,6 +737,9 @@ TEST(BlendLayout_AllocationFailures) {
         uint32 failures = 0;
         for (uint32 attempt = 1; attempt <= MaxAttempts; ++attempt) {
             AnimationBlendLayout layout(failing);
+            // 이미 만든 배치에 다시 만든다. 실패하면 앞의 것이 남는다.
+            REQUIRE(BuildAnimationBlendLayout(scene->axes.View(), scene->samples.View().Left(1),
+                                              false, AnimationBlendDiagonal::Tangential, layout));
             failing.FailOnAttempt(attempt);
             const auto built =
                 BuildAnimationBlendLayout(scene->axes.View(), scene->samples.View(), true,
@@ -589,7 +750,8 @@ TEST(BlendLayout_AllocationFailures) {
                 break;
             }
 
-            CHECK(built.Error() == ErrorCode::OutOfMemory && layout.positions.IsEmpty());
+            CHECK(built.Error() == ErrorCode::OutOfMemory && layout.positions.Size() == 1 &&
+                  layout.line.Size() == 1 && layout.triangles.IsEmpty() && layout.grid.IsEmpty());
             ++failures;
         }
 

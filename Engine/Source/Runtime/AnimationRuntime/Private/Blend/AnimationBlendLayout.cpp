@@ -13,9 +13,13 @@ namespace animation_blend_layout {
 
 using namespace animation_blend_detail;
 
-// 표본이 이 거리 안에서 한 직선에 모이면 직선으로 본다(범위로 나눈 좌표). 같은 위치로 보는 차이의
-// 절반이다. 그래서 직선 위의 자리가 같은 두 표본은 나오지 않는다.
-constexpr double LineTolerance = AnimationBlendNormalizedTolerance * 0.5;
+// 표본이 이 거리 안에서 한 직선에 모이면 직선으로 본다(범위로 나눈 좌표). 비스듬한 직선에 손으로
+// 놓은 표본은 소수 자리를 반올림한 만큼 벗어난다. 삼각형으로 나누면 얇은 삼각형이 먼 표본끼리
+// 잇는다.
+constexpr double LineTolerance = 1.0e-3;
+// 이웃한 표본의 간격이 직선에서 벗어난 거리의 이 배수보다 짧으면 직선으로 보지 않는다. 벗어난 것이
+// 반올림인지 놓은 모양인지 가릴 수 없고, 직선 위의 자리가 겹칠 수도 있다.
+constexpr double LineSpacingRatio = 10.0;
 
 double AxisValue(Vec2d value, uint32 axis) noexcept {
     return axis == 0 ? value.x : value.y;
@@ -86,7 +90,7 @@ Result<void> BuildLine(Vec2d origin, Vec2d step, AnimationBlendLayout& out) noex
     out.lineStep = step;
     for (uint16 sample = 0; sample < out.positions.Size(); ++sample) {
         AnimationBlendLayout::LinePoint point;
-        point.time = Dot(out.positions[sample] - origin, step);
+        point.offset = Dot(out.positions[sample] - origin, step);
         point.sample = sample;
         // 자리를 이미 잡아 실패하지 않는다.
         (void)out.line.TryPushBack(point);
@@ -94,7 +98,7 @@ Result<void> BuildLine(Vec2d origin, Vec2d step, AnimationBlendLayout& out) noex
 
     out.line.Sort([](const AnimationBlendLayout::LinePoint& left,
                      const AnimationBlendLayout::LinePoint& right) noexcept {
-        return left.time < right.time;
+        return left.offset < right.offset;
     });
     return Result<void>::Success();
 }
@@ -126,14 +130,25 @@ Result<bool> TryBuildSlantedLine(AnimationBlendLayout& out) noexcept {
     const Vec2d direction = end - start;
     const double lengthSquared = Dot(direction, direction);
     const double length = math::Sqrt(lengthSquared);
+    double deviation = 0.0;
     for (const Vec2d& position : positions) {
-        if (math::Abs(Cross(direction, position - start)) > LineTolerance * length) {
-            return Result<bool>::Success(false);
-        }
+        deviation = math::Max(deviation, math::Abs(Cross(direction, position - start)) / length);
+    }
+
+    if (deviation > LineTolerance) {
+        return Result<bool>::Success(false);
     }
 
     if (auto built = BuildLine(start, direction * (1.0 / lengthSquared), out); !built) {
         return Result<bool>::Failure(built.Error());
+    }
+
+    for (usize index = 1; index < out.line.Size(); ++index) {
+        const double spacing = (out.line[index].offset - out.line[index - 1].offset) * length;
+        if (spacing <= deviation * LineSpacingRatio) {
+            out.line.Clear();
+            return Result<bool>::Success(false);
+        }
     }
 
     return Result<bool>::Success(true);

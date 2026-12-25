@@ -6,9 +6,10 @@
 namespace rocks::animation_blend_detail {
 namespace animation_blend_geometry {
 
-// 삼각형의 변을 이만큼 벗어나도 안으로 본다(범위로 나눈 좌표 — UE UE_KINDA_SMALL_NUMBER). 이웃한 두
-// 삼각형이 서로를 가리키며 도는 것을 막는다.
-constexpr double EdgeTolerance = 1.0e-4;
+// 삼각형의 변을 이만큼 벗어나도 안으로 본다(범위로 나눈 좌표). double의 반올림보다 조금 큰 값이라
+// 이웃한 두 삼각형이 서로를 가리키며 돌지 않는다. UE는 거리를 float로 재므로 0.0001인데, 그러면
+// 얇은 삼각형의 뾰족한 끝을 한참 지난 점도 세 변에 모두 가까워 안으로 보인다.
+constexpr double EdgeTolerance = 1.0e-12;
 
 constexpr uint32 VertexCount = AnimationBlendTriangle::VertexCount;
 
@@ -75,7 +76,7 @@ BlendedSamples BlendOnEdge(const AnimationBlendTriangle& triangle, uint32 edge,
 }
 
 // 삼각형 안이면 무게중심 좌표로, 허용 오차만큼 벗어났으면 가장 가까운 변의 점에서 섞는다. 얇은
-// 삼각형에서는 조금만 벗어나도 무게중심 좌표가 아주 커지므로 잘라 쓰지 않는다.
+// 삼각형에서는 반올림만큼 벗어나도 무게중심 좌표가 크게 바뀌므로 잘라 쓰지 않는다.
 BlendedSamples BlendInTriangle(const AnimationBlendLayout& layout,
                                const AnimationBlendTriangle& triangle, Vec2d point) noexcept {
     double areas[VertexCount];
@@ -124,21 +125,21 @@ void ClosestSegment::Test(uint32 id, Vec2d start, Vec2d end) noexcept {
     }
 }
 
-BlendedSamples BlendOnLine(const AnimationBlendLayout& layout, double time) noexcept {
+BlendedSamples BlendOnLine(const AnimationBlendLayout& layout, double offset) noexcept {
     ROCKS_ASSERT(!layout.line.IsEmpty());
     BlendedSamples out;
-    const usize after = algo::LowerBound(layout.line.View(), time,
+    const usize after = algo::LowerBound(layout.line.View(), offset,
                                          [](const AnimationBlendLayout::LinePoint& point,
-                                            double key) noexcept { return point.time < key; });
+                                            double key) noexcept { return point.offset < key; });
     if (after == 0 || after == layout.line.Size()) {
         out.Add(layout.line[after == 0 ? 0 : after - 1].sample, 1.0);
         return out;
     }
 
-    // before.time < time ≤ next.time이라 폭이 0보다 크다.
+    // before.offset < offset ≤ next.offset이라 폭이 0보다 크다.
     const AnimationBlendLayout::LinePoint& before = layout.line[after - 1];
     const AnimationBlendLayout::LinePoint& next = layout.line[after];
-    const double fraction = (time - before.time) / (next.time - before.time);
+    const double fraction = (offset - before.offset) / (next.offset - before.offset);
     out.Add(before.sample, 1.0 - fraction);
     out.Add(next.sample, fraction);
     return out;

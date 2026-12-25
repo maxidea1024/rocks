@@ -57,8 +57,8 @@ private:
     uint32 id_ = 0;
 };
 
-// 직선 위의 자리 time에서 이웃한 두 표본을 섞는다. 양 끝을 넘으면 끝 표본이다.
-BlendedSamples BlendOnLine(const AnimationBlendLayout& layout, double time) noexcept;
+// 직선 위의 자리 offset에서 이웃한 두 표본을 섞는다. 양 끝을 넘으면 끝 표본이다.
+BlendedSamples BlendOnLine(const AnimationBlendLayout& layout, double offset) noexcept;
 
 // 삼각형들이 덮는 영역에서 point에 가장 가까운 곳의 표본을 섞는다. 영역 밖에서의 거리는
 // outsideScale로 잰다. triangle은 검색의 시작점이고 끝난 곳으로 바뀐다.

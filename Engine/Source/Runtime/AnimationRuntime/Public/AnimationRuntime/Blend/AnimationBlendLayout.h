@@ -17,10 +17,13 @@ namespace rocks {
 // 보간하면 grid도 채운다. BuildAnimationBlendLayout으로 만들고 그 뒤 바꾸지 않는다.
 //
 // 좌표는 축마다 범위로 나눈 값(0에서 1)이다.
+//
+// 수명: 할당기는 이 값보다 오래 살아야 한다. 스레드: 만든 뒤에는 여러 스레드가 동시에 읽어도 된다.
 struct AnimationBlendLayout {
-    // 직선 위의 표본 하나다. time은 직선을 따라 잰 자리다.
+    // 직선 위의 표본 하나다. offset은 직선을 따라 잰 자리다. 한 축에만 퍼져 있으면 그 축의
+    // 좌표이고, 비스듬한 직선이면 시작에서 0, 끝에서 1이다.
     struct LinePoint {
-        double time = 0.0;
+        double offset = 0.0;
         uint16 sample = 0;
     };
 
@@ -37,9 +40,9 @@ struct AnimationBlendLayout {
 
     // 표본 번호 순서다.
     Array<Vec2d> positions;
-    // time 순서다. 표본이 하나면 하나, triangles를 쓰면 비어 있다.
+    // offset 순서다. 표본이 하나면 하나, triangles를 쓰면 비어 있다.
     Array<LinePoint> line;
-    // 입력 p의 time은 dot(p − lineOrigin, lineStep)이다.
+    // 입력 p의 offset은 dot(p − lineOrigin, lineStep)이다.
     Vec2d lineOrigin;
     Vec2d lineStep;
     Array<AnimationBlendTriangle> triangles;
@@ -56,7 +59,7 @@ struct AnimationBlendLayout {
 // samples의 배치에서 out을 만든다. ReadAnimationBlendData가 부른다.
 //
 // 계약(ROCKS_ASSERT): axes와 samples는 ValidateAnimationBlend를 통과한 값이다. 결과는 표본의 순서와
-// 상관없이 같은 배치다. 비용은 표본 수의 제곱에 비례하므로 재생 중에는 부르지 않는다.
+// 상관없이 같은 배치다. 비용은 표본 수의 제곱보다 빨리 늘므로 재생 중에는 부르지 않는다.
 // 오류: 할당 실패. 실패하면 out은 그대로다.
 ROCKS_ANIMATIONRUNTIME_API Result<void>
 BuildAnimationBlendLayout(Span<const AnimationBlendAxis> axes,
@@ -67,7 +70,8 @@ BuildAnimationBlendLayout(Span<const AnimationBlendAxis> axes,
 // 표본 번호 순서다. 늘 하나 이상 있다.
 //
 // 인자: input은 축 값이고 범위 밖이어도 된다(ClampAnimationBlendInput). triangle은 지난 호출이 남긴
-// 검색의 시작점이다. 처음에는 0을 넣는다. 어떤 값을 넣어도 결과는 같고 비용만 다르다.
+// 검색의 시작점이다. 처음에는 0을 넣는다. 어떤 값을 넣어도 결과는 같고 비용만 다르다. 직선이나
+// 격자를 쓰는 배치에서는 보지도 바꾸지도 않는다.
 // 계약: layout은 axes로 만든 것이고 input은 유한하다. 할당하지 않는다.
 //
 // 사용 예:
