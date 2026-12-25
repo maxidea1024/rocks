@@ -39,7 +39,6 @@
 #include <Plume/Vector2CurvePort.generated.h>
 #include <Plume/Vector4CurvePort.generated.h>
 #include <Plume/VectorCurvePort.generated.h>
-#include <PlumeTestFixtures/CurvePort.generated.h>
 #include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 #include <PlumeTestFixtures/PlumeFixturePorts.h>
 #include <PlumeVm/PlumeVmExecution.h>
@@ -84,8 +83,6 @@ constexpr uint64 WrongHash = 0x5151;
 constexpr StringView OtherExposedName = "Other Curve";
 constexpr StringView OtherFunction = "SampleSomethingElse";
 constexpr uint32 OtherFunctionVersion = 1;
-constexpr StringView NameUsedTemplate =
-    "Plume port type name {Port} is already used by another type";
 constexpr uint32 ConcurrentFinders = 4;
 // 변조 사본 이름이다(원본 아래, 변조 하나에 하나).
 constexpr StringView MutationNames[] = {
@@ -844,21 +841,9 @@ TEST(PlumeCurvePort_Registration) {
     CHECK(PlumePortRegistry::FindByObjectType(TypeIdOf<CurvePortBase>()).Error() ==
           ErrorCode::NotFound);
 
-    // 이름 예약: 다른 namespace의 같은 이름 class·대소문자를 바꾼 enum·struct·데이터 포트.
-    const PlumePortClassDesc* curveDesc =
-        PlumePortRegistry::Find(PlumeTypeRegistry::Find("CurvePort").Value());
-    REQUIRE(curveDesc != nullptr);
-    const PlumePortClassDesc namesake{.objectType = TypeIdOf<plume_fixture::CurvePort>(),
-                                      .memberPinName = "Curve",
-                                      .functions = curveDesc->functions,
-                                      .targets = PlumePortTargets::Cpu,
-                                      .upgrade = nullptr,
-                                      .instanceDataSize = 0,
-                                      .runtime = PlumePortRuntimeFlags::None};
-    auto clash = PlumePortRegistry::Register(scene.env.types, namesake);
-    CHECK((!clash && clash.Error() == ErrorCode::AlreadyExists));
-    CHECK(logs.CountWith(LogLevel::Error, NameUsedTemplate, "Port=CurvePort;") >= 1);
-    CHECK(!PlumePortRegistry::FindByObjectType(TypeIdOf<plume_fixture::CurvePort>()));
+    // 이름 예약: 대소문자를 바꾼 enum·struct·데이터 포트 이름은 AlreadyExists다. 같은 이름의 다른
+    // 포트 class는 MetaCompiler가 만들지 못하게 한다(RMC2203 — 모듈과 import 사이 이름
+    // 유일, 9.11.7절).
     const PlumeEnumValue enumValues[] = {{"A", 0, false}};
     CHECK(PlumeTypeRegistry::RegisterEnum("curveport", enumValues).Error() ==
           ErrorCode::AlreadyExists);

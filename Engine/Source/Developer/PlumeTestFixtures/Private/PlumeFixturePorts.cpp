@@ -5,7 +5,6 @@
 #include <Plume/PlumeModule.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortRoles.h>
-#include <PlumeTestFixtures/CurvePort.h>
 #include <PlumeTestFixtures/PlumeFixtureClashPort.h>
 #include <PlumeTestFixtures/PlumeFixtureLatePort.h>
 #include <PlumeTestFixtures/PlumeFixtureLossyPort.generated.h>
@@ -266,11 +265,6 @@ bool PlumeFixtureLatePort::Equals(const PlumeDataPort& other) const noexcept {
     return true;
 }
 
-bool plume_fixture::CurvePort::Equals(const PlumeDataPort& other) const noexcept {
-    (void)other;
-    return true;
-}
-
 Result<void> PlumeFixturePort::CopyToInternal(const PlumePortCopyTarget& target,
                                               PlumeDataPort& destination) const noexcept {
     (void)target;
@@ -308,13 +302,6 @@ Result<void> PlumeFixtureClashPort::CopyToInternal(const PlumePortCopyTarget& ta
 
 Result<void> PlumeFixtureLatePort::CopyToInternal(const PlumePortCopyTarget& target,
                                                   PlumeDataPort& destination) const noexcept {
-    (void)target;
-    (void)destination;
-    return Result<void>::Success();
-}
-
-Result<void> plume_fixture::CurvePort::CopyToInternal(const PlumePortCopyTarget& target,
-                                                      PlumeDataPort& destination) const noexcept {
     (void)target;
     (void)destination;
     return Result<void>::Success();
