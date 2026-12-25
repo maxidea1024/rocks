@@ -155,7 +155,7 @@ UE `FEnvQueryInstance`. Rocks `EnvQueryInstance : EnvQueryResult`(C++, `SharedPt
 
 ### 11.9 `EnvQueryManager`(AI8a)
 
-UE `UEnvQueryManager : UAISubsystem`. Rocks는 따로 WorldSubsystem이다(AID52 선례). 생성 정보 이름 `EnvQueryManager`, Game·Tryout·Preview World(AiSystem과 같다).
+UE `UEnvQueryManager : UAISubsystem`. Rocks는 따로 WorldSubsystem이다(AID52 선례). 생성 정보 이름 `EnvQueryManager`, Game·Editor·Tryout·Preview World(AiSystem과 같다). 편집 World에서는 Tick하지 않는다(16.1절).
 
 - **요청** `EnvQueryRequest`: `SharedPtr<const EnvQueryTemplate>`, 주인 handle, 이름 있는 매개변수(`SetFloatParam`·`SetIntParam`·`SetBoolParam`·`SetNamedParam(EnvNamedValue)`·`SetNamedParams` — 형식 있는 값 `EnvQueryParamValue`, AID68). `Execute(world, runMode, delegate) → int32`: 주인이 무효면 Warning `Unknown owner of request: {Query}`, manager가 없으면 Warning `Missing EQS manager!` 뒤 무효 id.
 - **`RunQuery(request, runMode, delegate) → int32`**: instance를 만들어(template 없음은 Warning `Error creating query instance for QueryTemplate: NONE - Owner: {Owner}` 뒤 무효 id) 실행 목록에 넣고 id를 돌려준다. `RunQuery(instance, delegate)`도 있다.

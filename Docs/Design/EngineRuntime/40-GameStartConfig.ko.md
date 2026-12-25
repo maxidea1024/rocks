@@ -4,7 +4,7 @@
 
 ## 40. 게임 시작 설명(SP-GM1)
 
-설계일 2026-12-14(리뷰 반영 개정 1 — 같은 날, 개정 2 2026-12-16 — `ScriptWorldSubsystem`을 catalog에 올림, [ScriptRuntime 32.93절](../ScriptRuntime/35-EI6f.ko.md) f-D1, 개정 3 2026-12-26 — 빠져 있던 `EnvQueryManager`를 catalog에 올림). [Strata Tryout](../RocksStrata/35-Tryout.ko.md)의 선행 작업 SP-GM1(STD178)이다.
+설계일 2026-12-14(리뷰 반영 개정 1 — 같은 날, 개정 2 2026-12-16 — `ScriptWorldSubsystem`을 catalog에 올림, [ScriptRuntime 32.93절](../ScriptRuntime/35-EI6f.ko.md) f-D1, 개정 3 2026-12-26 — 빠져 있던 `EnvQueryManager`를 catalog에 올림, 개정 4 2026-12-26 — `EqsTestSubsystem`을 올리고 `AiSystem`과 `EnvQueryManager`를 편집 World에도 만듦). [Strata Tryout](../RocksStrata/35-Tryout.ko.md)의 선행 작업 SP-GM1(STD178)이다.
 
 게임 실행 파일과 Tryout이 **같은 설명**으로 `GameInstanceConfig`(18.6절)를 만들게 하는 것이 목표다. 이 장은 그 재료 셋을 정한다:
 
@@ -178,9 +178,10 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 | `NavigationWorldSubsystem`("Navigation") | Navigation | Game·Tryout·Editor | 없음 | 설정이 없으면 기본값 | 넣음 |
 | `LineBatchSubsystem`("LineBatch") | World | 기본 판정 | 없음 | — | 넣음 |
 | `DebugTextSubsystem`("DebugText") | World | 기본 판정 | 없음 | — | 넣음 |
-| `AiSystem` | Ai | Game·Tryout·Preview | 없음 | — | 넣음 |
+| `AiSystem` | Ai | Game·Editor·Tryout·Preview | 없음 | — | 넣음 |
 | `AiPerceptionSystem` | Ai | Game·Tryout·Preview | 없음 | 설정이 없으면 기본값 | 넣음 |
-| `EnvQueryManager` | Ai | Game·Tryout·Preview | 없음 | 설정이 없으면 기본값 | 넣음(개정 3 — 그 전에는 빠져서 엔진으로 시작한 게임의 EQS 질의가 모두 시작하지 못했다) |
+| `EqsTestSubsystem`("EqsTest") | Ai | Game·Editor·Tryout·Preview | 없음 | `ComponentAssetLoader`가 없으면 질의를 로드하지 못한다 | 넣음(AiRuntime 16.1절) |
+| `EnvQueryManager` | Ai | Game·Editor·Tryout·Preview | 없음 | 설정이 없으면 기본값 | 넣음(개정 3 — 그 전에는 빠져서 엔진으로 시작한 게임의 EQS 질의가 모두 시작하지 못했다) |
 | `LevelLoader` | LevelAssets | 기본 판정 | 없음 | `EngineAssetsSubsystem`이 없으면 에셋 연결 없이 돈다 | 넣음 |
 | `PrefabSubsystem`("Prefab") | Prefab | Game | 없음 | `EngineAssetsSubsystem`이 없으면 에셋 연결 없이 돈다 | 넣음 |
 | `StateTreeDebugSubsystem`("StateTreeDebug") | GameplayStateTree | Game·Tryout·Preview(Release 구성에서는 만들지 않음) | 없음 | — | 넣음(StateTree 14.7절) |

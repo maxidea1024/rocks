@@ -3,6 +3,7 @@
 #include <Ai/AiModule.h>
 #include <Ai/AiSystem.h>
 #include <Ai/Eqs/EnvQueryManager.h>
+#include <Ai/Eqs/EqsTestSubsystem.h>
 #include <Ai/Perception/AiPerceptionSystem.h>
 #include <Ai/AiOptionFlag.generated.h>
 #include <Ai/AiSettings.generated.h>
@@ -128,7 +129,8 @@ public:
     // ERD135 — GameInstanceConfig::moduleSubsystems로 시작한 게임 World가 만든다).
     Result<void> Startup(ModuleStartContext& context) noexcept override {
         static const WorldSubsystemType types[] = {AiSystem::Type(), AiPerceptionSystem::Type(),
-                                                   EnvQueryManager::Type()};
+                                                   EnvQueryManager::Type(),
+                                                   EqsTestSubsystem::Type()};
         if (auto offered = offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(), "Ai",
                                         Span<const WorldSubsystemType>(types));
             !offered) {

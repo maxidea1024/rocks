@@ -11,6 +11,8 @@ constexpr Color WinnerColor(0, 255, 97);
 constexpr Color OtherColor(0, 124, 44);
 constexpr Color DiscardedColor(0, 0, 203, 153);
 constexpr Color UntestedColor(124, 255, 255);
+constexpr float Best5PctFraction = 0.95f;
+constexpr float Best25PctFraction = 0.75f;
 
 // 0이 빨강, 0.5가 노랑, 1이 초록이다.
 Color RedToGreen(float fraction) noexcept {
@@ -40,12 +42,28 @@ Color EqsItemMarks::ColorOf(usize item) const noexcept {
         return item == 0 ? WinnerColor : OtherColor;
     }
 
-    if (record_.TestCount() == 0) {
+    if (record_.testsRun == 0) {
         return UntestedColor;
     }
 
     const float range = highest_ - lowest_;
     return RedToGreen(range > 0.0f ? (record_.items[item].score - lowest_) / range : 0.0f);
+}
+
+bool EqsItemMarks::IsHighlighted(usize item, EqsHighlightMode mode) const noexcept {
+    if (mode == EqsHighlightMode::All) {
+        return true;
+    }
+
+    if (item >= record_.validCount || record_.testsRun == 0) {
+        return false;
+    }
+
+    // 점수가 음수여도 가장 높은 item은 든다.
+    const float fraction =
+        mode == EqsHighlightMode::Best5Pct ? Best5PctFraction : Best25PctFraction;
+    const float threshold = math::Min(highest_, highest_ * fraction);
+    return (record_.singleResult && item == 0) || record_.items[item].score >= threshold;
 }
 
 void EqsItemMarks::AppendLabel(usize item, StringBuilderBase& out) const noexcept {
@@ -62,7 +80,7 @@ void EqsItemMarks::AppendLabel(usize item, StringBuilderBase& out) const noexcep
 
     if (record_.singleResult && item == 0) {
         out.AppendFormat("Winner {:.2f}", entry.score);
-    } else if (record_.TestCount() != 0) {
+    } else if (record_.testsRun != 0) {
         out.AppendFormat("{:.2f}", entry.score);
     }
 }

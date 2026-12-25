@@ -2474,6 +2474,90 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EqsDrawComponent::drawOnlyWhenSelected",
+      "id": "f8f6171021c04346b0299f2b0da1a0b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EqsTestPawn::drawFailedItems",
+      "id": "04b6fc0d67eb494a85c94f6221faf875",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EqsTestPawn::drawLabels",
+      "id": "84f2c647a37146ec92b04486be317d3a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EqsTestPawn::highlightMode",
+      "id": "f4cb0bc4b8d54030887cf3fc3d2e2201",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EqsTestPawn::queryConfig",
+      "id": "d55e84251e5144f1b614f14f5f5d8caf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EqsTestPawn::queryTemplate",
+      "id": "659a1acf0ac8478da2b8c8d7f1007f70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EqsTestPawn::queryingMode",
+      "id": "6c582ee9dc8b4f1a890c17a3011cb222",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EqsTestPawn::rerunOnSelectionChange",
+      "id": "6eb6bc14d4b04acb8cb33a5df3ffb18b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EqsTestPawn::rerunOnlyOnFinishedMove",
+      "id": "9d81ee74212640b69ca4ebd56592f640",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EqsTestPawn::runInGame",
+      "id": "00506072a2cf4768b13aeff4f2655060",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EqsTestPawn::stepTimeLimitMs",
+      "id": "a144b9f270c241abb9949d12157597fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EqsTestPawn::stepToDraw",
+      "id": "75efbd45310d455e81894683ef44fbef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ValueOrBlackboardKeyBool::defaultValue",
       "id": "828382e8f17c4981a6ded90f6dd6f6ab",
       "aliases": [],
@@ -3344,6 +3428,13 @@
       "kind": "function",
       "name": "rocks::EnvQueryScriptObject::QuerierActor",
       "id": "67823b9fbf1a47e1ac707e9c7a516b6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::EqsTestPawn::drawComponent",
+      "id": "6b59680532dd4bb4ab59757e554ef9fa",
       "aliases": [],
       "retired": false
     },
@@ -4464,6 +4555,27 @@
       "kind": "type",
       "name": "rocks::EnvTraceShape",
       "id": "316a9388f1bc4c01bebbdfa7405d3637",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EqsDrawComponent",
+      "id": "4f7a61d9de1b4f1eb7e8cf56f65c7f96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EqsHighlightMode",
+      "id": "ee95361e4b07465aa5112566762f103b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EqsTestPawn",
+      "id": "5baaf9c4c4ff4a368b4c4a0f6d322d2f",
       "aliases": [],
       "retired": false
     },

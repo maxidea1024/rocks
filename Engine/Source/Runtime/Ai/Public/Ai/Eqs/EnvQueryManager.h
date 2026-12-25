@@ -30,7 +30,8 @@ class ObjectRegistry;
 
 // World 하나의 EQS 질의 관리자다(UE UEnvQueryManager — Docs/Design/AiRuntime 11.9절). 질의를 받아
 // Tick마다 시간 한도 안에서 한 단계씩 돌리고 끝나면 완료 delegate를 부른다. 에셋별 template 캐시와
-// context 실행 객체(형식마다 하나)를 가진다. Game·Tryout·Preview World에 생긴다.
+// context 실행 객체(형식마다 하나)를 가진다. Game·Tryout·Preview·Editor World에 생긴다. Editor
+// World에서는 Tick하지 않아 RunQuery로 시작한 질의가 나아가지 않는다(16.1절).
 //
 // Ai 모듈이 World Subsystem 목록에 올린다. 모듈의 목록을 쓰지 않는 호스트는 직접 넣는다:
 //   (void)config.worldSubsystems.TryPushBack(EnvQueryManager::Type());
@@ -48,7 +49,7 @@ public:
     explicit EnvQueryManager(Allocator& allocator) noexcept;
     ~EnvQueryManager() noexcept override;
 
-    // World Subsystem 목록에 넣을 생성 정보다(이름 "EnvQueryManager", Game·Tryout·Preview World).
+    // World Subsystem 목록에 넣을 생성 정보다(이름 "EnvQueryManager").
     static WorldSubsystemType Type() noexcept;
 
     // 설정(AiSettings, 없으면 AiEqsDefaults)을 읽는다.

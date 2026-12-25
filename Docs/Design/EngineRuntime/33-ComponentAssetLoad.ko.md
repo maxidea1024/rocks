@@ -82,6 +82,7 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 | 9 | `ComponentSoundCategoryAssetSlot` | AudioComponent 사운드 분류 에셋(AudioSystem 3.63.5절 AU11b) |
 | 10 | `ComponentStateTreeAssetSlot` | StateTreeComponent가 돌릴 에셋(StateTree 12.7절 SR6c) |
 | 11 | `ComponentSmartObjectAssetSlot` | SmartObjectComponent 정의 에셋(SmartObject 4.9절 SMO3) |
+| 12 | `ComponentEnvQueryAssetSlot` | EqsTestPawn이 돌릴 질의(AiRuntime 16.2절 GD4b) |
 | 16 + i (i < 64) | `ComponentMaterialSlotFirst`·`ComponentMaterialSlotCount` | MeshComponent override 머티리얼 슬롯 i(PhysicsModule 7.1.32절 PH7b1b) — 준비 통지 하나에 시스템별 몫이 붙는다(물리: 머티리얼 사슬의 물리 재질 값, 렌더: RS0b3 섹션 머티리얼). override 수가 64를 넘으면 등록을 거부한다(오류 로그) |
 | 80 + i (i < 64) | `ComponentBodyOverrideSlotFirst`·`ComponentBodyOverrideSlotCount` | SkeletalMeshComponent physics asset body override 물리 재질 i(서로 다른 에셋 순 — PhysicsModule 9.9.12절 PH9e13b). 64개를 넘는 에셋은 Warning 뒤 그 override 없이 둔다 |
 | 144 + i (i < 33) | `ComponentAnimationCompositionSlotFirst`·`ComponentAnimationCompositionSlotCount` | SkeletalMeshComponent가 재생하는 애니메이션 컴포지션 i(AnimationComposition 6.9절 — 항목이 가득 차면 쓰지 않는 것부터 놓는다) |

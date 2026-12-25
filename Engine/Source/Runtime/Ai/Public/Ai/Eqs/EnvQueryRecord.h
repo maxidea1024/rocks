@@ -17,9 +17,10 @@ class EnvQueryItemType;
 class EnvQueryRuntimeTest;
 class World;
 
-// 끝난 질의 하나의 사본이다(Docs/Design/AiRuntime 15.7.1절, UE FEnvQueryDebugData). 결과에서 버린
-// item과 시험마다의 값까지 있어서 왜 그 item을 골랐는지 볼 수 있다. EnvQueryManager가 남기고, 남긴
-// 뒤에는 바뀌지 않는다.
+// 질의 하나의 사본이다(Docs/Design/AiRuntime 15.7.1절, UE FEnvQueryDebugData). 결과에서 버린 item과
+// 시험마다의 값까지 있어서 왜 그 item을 골랐는지 볼 수 있다. EnvQueryManager가 끝난 질의의 것을
+// 남기고, EnvQueryInstance::RecordSteps를 켠 질의는 단계마다 하나씩 준다. 만든 뒤에는 바뀌지
+// 않는다.
 //
 // 시험 번호는 돈 차례의 번호다(에셋의 차례와 다를 수 있다).
 //
@@ -79,16 +80,20 @@ public:
     ObjectHandle owner;
     int32 queryId = EnvQueryInvalidId;
     EnvQueryRunMode mode = EnvQueryRunMode::SingleResult;
-    // 끝난 World 게임 시각(초)이다.
+    // 기록한 World 게임 시각(초)이다.
     double time = 0.0;
     // 마지막으로 돈 option이다(template 안 번호).
     usize option = 0;
+    // 그 option에서 돈 시험의 수다. 0이면 item에 점수가 없다. 끝난 질의도 item이 모두 떨어지면
+    // TestCount()보다 작다.
+    usize testsRun = 0;
     // 하나를 고르는 질의다. 유효한 item이 있으면 0번이 고른 것이다.
     bool singleResult = false;
     // items 앞의 유효한 item 수다.
     usize validCount = 0;
     const EnvQueryItemType* itemType = nullptr;
-    // 고른 하나, 나머지 유효한 item, 떨어진 item의 차례다.
+    // 고른 하나, 나머지 유효한 item, 떨어진 item의 차례다. 끝난 질의는 유효한 item이 점수 차례이고,
+    // 끝나기 전의 기록은 생성기가 낸 차례다.
     Array<Item> items;
     Array<uint8> rawData;
     // item마다 TestCount()개씩이다.

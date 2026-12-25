@@ -96,6 +96,22 @@ public:
     // 없는 매개변수 경고를 이 질의에서 name마다 한 번만 내도록 표지한다. 처음이면 참이다.
     bool MarkMissingParamWarned(Name name) noexcept;
 
+    // 생성기와 시험이 끝날 때마다 기록을 남기게 한다(Docs/Design/AiRuntime 16.2.3절). 첫 단계 전에
+    // 부른다. CVar ai.eqs.recorded_queries와 관계없다. manager의 기록에는 들어가지 않으므로
+    // 단계마다 TakeRecord로 가져간다.
+    //
+    // 사용 예:
+    //   query->RecordSteps();
+    //   while (!query->IsFinished()) {
+    //       query->ExecuteOneStep(EnvQueryUnlimitedStepTime);
+    //       if (auto record = query->TakeRecord()) { steps.TryPushBack(Move(record)); }
+    //   }
+    void RecordSteps() noexcept;
+
+    // 마지막 ExecuteOneStep이 끝낸 단계의 기록이다. 시간이 모자라 단계가 끝나지 않았거나, 이미
+    // 가져갔거나, 기록할 메모리가 없었으면 null이다.
+    SharedPtr<const EnvQueryRecord> TakeRecord() noexcept;
+
     // 한 단계를 돌린다(UE ExecuteOneStep — 11.8절). timeLimit(초)이 0 이하면 시간 제한 없음.
     void ExecuteOneStep(double timeLimit) noexcept;
 
@@ -227,8 +243,12 @@ private:
     // 디버거에 남길 기록이다(15.7.1절). 기록하지 않는 질의에서는 아무 일도 하지 않는다.
     void NoteFailure(usize item, Optional<float> value) noexcept;
     void NoteScore(usize item, usize test, float score) noexcept;
-    // item을 버리기 전에 부른다. chosen은 고른 item이다.
+    // 끝난 질의의 기록이다. item을 버리기 전에 부른다. chosen은 고른 item이다.
     void CaptureRecord(usize chosen) noexcept;
+    // 끝나지 않은 질의의 단계 기록이다.
+    void CaptureStepRecord() noexcept;
+    // 지금 상태를 record_에 옮긴다. chosen이 유효한 item이면 맨 앞에 둔다.
+    void BuildRecord(usize chosen, bool singleResult) noexcept;
     // 메모리가 모자라 기록을 그만둔다. 질의는 그대로 돈다.
     void StopRecording(ErrorCode error) noexcept;
 
@@ -256,10 +276,13 @@ private:
     double totalExecutionTime_ = 0.0;
     double currentStepTimeLimit_ = 0.0;
     bool recording_ = false;
+    bool recordsSteps_ = false;
+    // 지금 option에서 끝났거나 도는 시험의 수다.
+    usize testsRun_ = 0;
     // testResults_와 같은 자리의 점수(가중치 뒤)다. 기록할 때만 채운다.
     Array<float> weightedScores_;
     Array<ItemFailure> failures_;
-    // 끝난 질의의 기록이다. manager가 가져간다.
+    // manager나 TakeRecord가 가져간다.
     SharedPtr<EnvQueryRecord> record_;
 };
 

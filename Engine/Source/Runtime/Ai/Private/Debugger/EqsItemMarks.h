@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Ai/Eqs/EnvQueryRecord.h>
+#include <Ai/Eqs/EqsHighlightMode.h>
 #include <Base/Types.h>
 #include <Core/Math/Color.h>
 #include <Core/Text/StringBuilder.h>
@@ -22,7 +23,10 @@ public:
     explicit EqsItemMarks(const EnvQueryRecord& record) noexcept;
 
     Color ColorOf(usize item) const noexcept;
-    // 시험이 없는 질의의 item처럼 보일 값이 없으면 아무것도 붙이지 않는다.
+    // 크게 그릴 item인지다. mode가 All이면 모두 참이다. 아니면 고른 item과 가장 높은 점수의 95%나
+    // 75%에 드는 item만 참이다.
+    bool IsHighlighted(usize item, EqsHighlightMode mode) const noexcept;
+    // 시험을 돌지 않은 item처럼 보일 값이 없으면 아무것도 붙이지 않는다.
     void AppendLabel(usize item, StringBuilderBase& out) const noexcept;
 
 private:

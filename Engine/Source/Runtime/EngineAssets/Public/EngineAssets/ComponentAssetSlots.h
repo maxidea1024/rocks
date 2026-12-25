@@ -30,6 +30,9 @@ inline constexpr uint32 ComponentSoundCategoryAssetSlot = 9;
 inline constexpr uint32 ComponentStateTreeAssetSlot = 10;
 // Smart Object 정의 에셋 slot이다(SmartObjectComponent — SmartObject 4.9절 SMO3).
 inline constexpr uint32 ComponentSmartObjectAssetSlot = 11;
+// EQS 질의 에셋 slot이다. 키의 객체가 컴포넌트가 아니라 시험용 Pawn이다(EqsTestPawn — AiRuntime
+// 16.2.1절).
+inline constexpr uint32 ComponentEnvQueryAssetSlot = 12;
 
 // MeshComponent override 머티리얼 slot 범위다(override 슬롯 i → 시작 + i). 준비 통지 하나에
 // 시스템별 몫이 붙는다(물리 PH7b1b, 렌더 RS0b3). override 수가 크기를 넘으면 등록을 거부한다.
@@ -90,7 +93,7 @@ inline constexpr uint32 ComponentStateTreeOverrideSlotFirst =
     ComponentPlumeUserObjectSlotFirst + ComponentPlumeUserObjectSlotCount;
 inline constexpr uint32 ComponentStateTreeOverrideSlotCount = 64;
 
-static_assert(ComponentMaterialSlotFirst > ComponentSmartObjectAssetSlot,
+static_assert(ComponentMaterialSlotFirst > ComponentEnvQueryAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 
 } // namespace rocks

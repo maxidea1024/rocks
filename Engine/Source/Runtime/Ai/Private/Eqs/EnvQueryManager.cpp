@@ -21,13 +21,6 @@ namespace rocks {
 
 namespace {
 
-// UE는 AI 시스템이 있는 게임 World에서 EQS 관리자를 만든다(AiSystem과 같은 World 종류).
-bool EnvQueryManagerWanted(const void* owner) noexcept {
-    const auto* world = static_cast<const World*>(owner);
-    const WorldKind kind = world->Kind();
-    return kind == WorldKind::Game || kind == WorldKind::Tryout || kind == WorldKind::Preview;
-}
-
 // 초 → 밀리초다(로그).
 constexpr double EqsLogMillisecondsPerSecond = 1000.0;
 
@@ -54,7 +47,8 @@ WorldSubsystemType EnvQueryManager::Type() noexcept {
         return Result<UniquePtr<WorldSubsystem>>::Success(
             UniquePtr<WorldSubsystem>(Move(created.Value())));
     };
-    type.shouldCreate = &EnvQueryManagerWanted;
+    // AiSystem과 같은 World에 있다. 편집 World에서는 Tick하지 않는다(Docs/Design/AiRuntime 16.1절).
+    type.shouldCreate = &WorldSubsystemWithPreview;
     return type;
 }
 

@@ -193,6 +193,11 @@ void EnvQueryInstance::ExecuteOneStep(double timeLimit) noexcept {
     const EnvQueryTemplate::Option& option = options[static_cast<usize>(optionIndex)];
     const int32 testCount = static_cast<int32>(option.Order(mode_).Size());
     const double stepStart = Now();
+    testsRun_ = static_cast<usize>(currentTest_ + 1);
+    if (recordsSteps_) {
+        record_.Reset();
+    }
+
     const bool doingLastTest = currentTest_ >= testCount - 1;
     bool stepDone = true;
     currentStepTimeLimit_ = timeLimit;
@@ -260,9 +265,13 @@ void EnvQueryInstance::ExecuteOneStep(double timeLimit) noexcept {
         } else if (static_cast<usize>(optionIndex) + 1 >= options.Size()) {
             FinalizeQuery();
         } else {
+            // 다음 option이 item을 지우기 전에 남긴다.
+            CaptureStepRecord();
             ++optionIndex;
             currentTest_ = -1;
         }
+    } else if (!IsFinished() && stepDone) {
+        CaptureStepRecord();
     }
 }
 
@@ -516,14 +525,34 @@ void EnvQueryInstance::StopRecording(ErrorCode error) noexcept {
     failures_.Clear();
 }
 
+void EnvQueryInstance::RecordSteps() noexcept {
+    recording_ = true;
+    recordsSteps_ = true;
+}
+
+SharedPtr<const EnvQueryRecord> EnvQueryInstance::TakeRecord() noexcept {
+    return Move(record_);
+}
+
 void EnvQueryInstance::CaptureRecord(usize chosen) noexcept {
+    BuildRecord(chosen, mode_ != EnvQueryRunMode::AllMatching);
+}
+
+void EnvQueryInstance::CaptureStepRecord() noexcept {
+    if (recordsSteps_) {
+        // 아직 고른 item이 없다.
+        BuildRecord(items.Size(), false);
+    }
+}
+
+void EnvQueryInstance::BuildRecord(usize chosen, bool singleResult) noexcept {
     // option이 하나도 없는 질의는 남길 것이 없다.
     if (!recording_ || storageFailed_ || optionIndex < 0 ||
         static_cast<usize>(optionIndex) >= template_->Options().Size()) {
         return;
     }
 
-    Allocator& allocator = manager_->GetAllocator();
+    Allocator& allocator = manager_ != nullptr ? manager_->GetAllocator() : rawData.GetAllocator();
     auto made = SharedPtr<EnvQueryRecord>::TryMake(allocator, allocator, template_);
     if (!made) {
         StopRecording(made.Error());
@@ -556,7 +585,8 @@ void EnvQueryInstance::CaptureRecord(usize chosen) noexcept {
     record.mode = mode_;
     record.time = world_->Clock().GameTimeSeconds();
     record.option = static_cast<usize>(optionIndex);
-    record.singleResult = mode_ != EnvQueryRunMode::AllMatching;
+    record.testsRun = testsRun_;
+    record.singleResult = singleResult;
     record.itemType = itemType;
     const auto add = [&](usize index) noexcept {
         const EnvQueryItem& item = items[index];
