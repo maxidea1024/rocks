@@ -415,3 +415,7 @@
   - 내부 데이터를 병합마다 float로 풀지 않는다(4096²이면 평면마다 64 MB였다).
   - 높이의 반올림을 담기와 섞기의 짝으로 나눴다(`TerrainPatchHeightRounding`). 반 칸에 놓인 패치와 음수 scale.Z에서 한 칸이 달라졌다.
   - 해상도를 줄였다는 Warning은 담은 뒤에만 남긴다. 담은 weight 패치가 없으면 패치 전체의 alpha를 그대로 둔다.
+- 개정 255(2026-12-25): TN15d의 설계 — 패치의 화면(15.11절, TND39).
+  - 지형을 고르는 행과 edit layer 목록은 Inspector의 공용 기능을 넓혀 만든다(RocksStrata 29장 ST6d13, 18.6절 `SetEntityReference`, EditorMetadata 2.6절).
+  - 지형을 바꾸면 같은 편집에서 layer가 따라간다. 패치 layer가 없는 지형이면 Transaction이 닫힐 때 만든다.
+  - 단추 셋, 선택 사각형, 붙지 않은 패치의 알림.

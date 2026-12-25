@@ -20,7 +20,7 @@ MetaCompiler(헤더 파서·Clang 둘 다 — 지정자 해석은 `Specifiers.cs
 | RMC3412 | 편집 조건 형식 규칙(3.2절 표 — 비트 시험 결과의 비교 포함), 표 길이 한도 |
 | RMC3413 | `InlineToggle`: bool이 아님, `Edit`이 아님, 체크 상자를 보이는 `EnableIf` 필드 없음(`NoInlineToggle`은 세지 않는다), `EditScope` 불일치 |
 | RMC3414 | `Options`: 함수 없음·Pure 아님·인자 있음·반환 형식·EditorOnly, String·Name이 아닌 필드, struct 멤버의 멤버 함수 형식 |
-| RMC3415 | `AllowedTypes`·`ExcludedTypes`·`MustImplement`: 못 푼 이름, interface가 아님(`MustImplement`), 기대 타입과 무관한 타입, 대상이 아닌 필드(2.6절 — 참조·AssetId·InstancedStruct), InstancedStruct에 클래스 이름 |
+| RMC3415 | `AllowedTypes`·`ExcludedTypes`·`MustImplement`: 못 푼 이름, interface가 아님(`MustImplement`), 기대 타입과 무관한 타입, 대상이 아닌 필드(2.6절 — 참조·AssetId·SoftEntityId·InstancedStruct), InstancedStruct에 클래스 이름 |
 | RMC3416 | `ElementTitle`: 원소가 struct가 아님, 모르는 멤버, 자리표시자 문법 |
 | RMC3417 | `DisplayAfter`: 모르는 필드·자기 자신·순환·다른 범주 |
 | RMC3418 | 타입 단위 지정자(7.3 (e)): 범주 목록 문법, `NotPlaceable`이 WorldOnly가 아님, `PrioritizeCategories` 등 지정자 위치 |

@@ -86,7 +86,7 @@ UE `MaxLength`·`PasswordField`·`AllowedCharacters`·`PropertyValidator`·`GetK
 
 ### 2.6 객체·클래스 필터
 
-`ObjectRef`·`WeakObjectRef`·`SoftObjectRef`·`ClassRef` 필드(ValueKind `ObjectReference`·`WeakObjectReference`·`SoftObjectReference`·`ClassReference`), `AssetId` 필드(자산 선택 목록의 자산 타입 필터), `InstancedStruct` 필드(struct 선택 목록 — 이름은 struct 타입, UE `BaseStruct`·`ExcludeBaseStruct`)와 그 컨테이너에 쓴다. Map은 값에만 쓰고 키 필터는 미룬다(2.10절). 소프트 클래스 참조 형식은 아직 없다.
+`ObjectRef`·`WeakObjectRef`·`SoftObjectRef`·`ClassRef` 필드(ValueKind `ObjectReference`·`WeakObjectReference`·`SoftObjectReference`·`ClassReference`), `AssetId` 필드(자산 선택 목록의 자산 타입 필터), `SoftEntityId` 필드(레벨의 객체를 고르는 목록 — 개정 27, RocksStrata 29장 ST6d13), `InstancedStruct` 필드(struct 선택 목록 — 이름은 struct 타입, UE `BaseStruct`·`ExcludeBaseStruct`)와 그 컨테이너에 쓴다. Map은 값에만 쓰고 키 필터는 미룬다(2.10절). 소프트 클래스 참조 형식은 아직 없다.
 
 | Rocks | UE 5.8 | 의미 |
 |---|---|---|

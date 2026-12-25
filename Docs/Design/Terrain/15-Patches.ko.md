@@ -254,11 +254,36 @@ static Result<void> Rebind(World& world, ObjectHandle oldTerrain, Span<const Gui
 | 옛 `ALandscapePatchManager`와 옮기기 명령 | UE의 옛 저장 형식이다 |
 | 지형 proxy를 로드할 때 패치 Actor를 함께 로드하기 | 대신 빠진 패치를 행에 남기고 쿠킹이 거절한다(15.7절) |
 
-### 15.11 화면
+### 15.11 화면(TN15d, TND39)
+
+Inspector와 선택 표시는 엔진의 공용 기능을 넓혀 쓰고, 지형은 무엇을 보일지만 준다(TND39). 지형만의 칸이나 그리기 경로는 없다.
 
 - **넣기.** 컴포넌트 더하기 메뉴의 Terrain 묶음에 "Terrain Circle Height Patch"와 "Terrain Texture Patch"가 나온다.
-- **Inspector.** `terrain`은 Actor 고르기 행, `editLayer`는 그 지형의 패치 layer 이름 목록이다("None"과, 찾지 못한 GUID면 "Layer not found"). 텍스처 패치의 조작 단추(Reinitialize Height, Reinitialize Weights, Snap To Terrain)는 UE의 묶음 이름과 자리를 따른다. 값이 쓰이지 않는 필드는 UE와 같은 조건으로 끈다.
-- **선택 표시.** 고른 텍스처 패치가 켜져 있으면 사각형을 빨간 선으로 그린다(두께 3, 지형 앞에). 원 패치는 UE에 표시가 없다.
+- **지형 고르기.** `terrain`은 레벨의 지형 Actor를 고르는 행이다(RocksStrata 29장 ST6d13, `AllowedTypes = "rocks::Terrain"`). region은 고를 수 없다. 로드되지 않은 레벨의 지형이면 "Not Loaded"다.
+- **지형을 바꾼 뒤.** 사용자가 `terrain`을 바꾸면 `editLayer`가 같은 편집에서 따라간다(UE `SetLandscape`). undo 하나로 둘 다 돌아간다.
+
+  | 새 값 | `editLayer` |
+  | --- | --- |
+  | 비었다 | 비운다 |
+  | 지금 layer가 새 지형의 패치 layer다 | 그대로 둔다 |
+  | 새 지형에 패치 layer가 있다 | 첫 패치 layer |
+  | 새 지형에 패치 layer가 없다 | 비우고, Transaction이 닫힐 때 "Patches" layer를 만들어 붙인다 |
+  | 풀리지 않는다 | 그대로 둔다. 로드되면 15.8절의 검사가 본다 |
+
+  layer 만들기는 구조 편집이라 필드 편집 안에서 할 수 없다. 그래서 `TerrainPatchComponent::AfterEdit`는 subsystem에 붙일 패치로 적기만 하고, 새 패치를 붙이는 자리(`TerrainEditorPatchBindings`, Transaction이 닫히기 직전)가 함께 처리한다. 취소된 Transaction의 기록은 버린다.
+- **edit layer 고르기.** `editLayer`는 그 지형의 패치 layer 이름 목록이다. 맨 앞은 "None"이고, 찾지 못한 GUID는 "Layer Not Found"다. 고른 패치들의 지형이 서로 다르면 목록이 비고 "None"만 고를 수 있다.
+- **단추.** UE의 `CallInEditor` 함수와 같은 범주에 둔다. 고른 패치 모두에 undo 하나로 적용한다.
+
+  | 범주 | 단추 | 하는 일(15.9절) |
+  | --- | --- | --- |
+  | Height Patch | Reinitialize Height | 지금 땅의 높이를 패치에 담는다 |
+  | Weight Patches | Reinitialize Weights | 지금 땅의 weight를 패치에 담는다 |
+  | Initialization | Snap To Terrain | 자리와 크기를 지형의 정점에 맞춘다 |
+
+  읽기 전용 레벨과 prefab 에셋에서는 꺼진다. 거절하면 까닭을 에디터 알림으로 보인다. 여럿 가운데 일부만 거절하면 나머지는 적용하고 거절한 수와 첫 까닭을 알린다.
+- **선택 표시.** 고른 텍스처 패치가 켜져 있으면 사각형을 빨간 선으로 그린다(두께 3, 지형에 가리지 않는다). 가운데는 패치의 자리, 크기는 덮는 크기에 배율을 곱한 값이다. 원 패치는 UE에 표시가 없다.
+  - 컴포넌트의 선택 선(`AppendEditorSelectionLines`)은 지금까지 아이콘이 있는 컴포넌트에만 불렸다. `HasEditorSelectionLines()`를 참으로 재정의하면 아이콘이 없어도 불린다. 선마다 앞에 그릴지를 정한다(`ShapeLine::isForeground`). 둘 다 다른 컴포넌트도 쓴다.
+- **알림.** 붙지 않은 패치가 있으면 지형 모드의 알림 자리에 "N terrain patches are not assigned to an edit layer."와 "Fix Patch Bindings" 단추를 둔다. 수는 패치나 지형이 바뀐 뒤에만 다시 센다. 다른 알림이 있으면 그것이 먼저다.
 - **edit layer 목록.** 패치 layer의 줄에는 도구로 고칠 수 없는 layer의 표시가 나온다(spline layer와 같다).
 
 ### 15.12 단계
@@ -270,6 +295,6 @@ static Result<void> Rebind(World& world, ObjectHandle oldTerrain, Span<const Gui
 | TN15a3 | 적용한 패치 행(편집 소스 형식 5), 판정, 처음 붙이기, 검사와 고치기 | 옮기기, undo, 다시 열기에 병합 없음, 지형 옮기기, 내려간 레벨(같은 레벨을 둘 놓고 하나만 내리기 포함)과 쿠킹 거절, 칠 layer 정보 바꾸기, 높이만 병합한 뒤의 weight, 여럿 복사, 크기 바꾸기, layer 만들기가 든 undo 한 번 |
 | TN15b | 텍스처 패치(에셋 소스), weight 패치, 텍스처 값 소스 | 감쇠와 부호화의 식, 에셋 다시 가져오기, 읽지 못한 텍스처 |
 | TN15c | 내부 데이터(15.9절): c1 데이터 묶음과 소스 바꾸기, c2 병합, c3 Reinitialize와 Snap | 담은 뒤 지형이 그대로, 저장과 다시 열기, undo, weight 패치 배열의 지우기와 복제, 읽지 못한 에셋 |
-| TN15d | Inspector, 메뉴, 선택 표시, 알림과 단추 | 실제 UI 경로, 화면 직접 확인 |
+| TN15d | 15.11절: d1 Inspector의 엔티티 참조 행과 Guid 후보, d2 지형과 layer 고르기, 단추, d3 선택 선과 알림 | 지형을 바꾼 뒤의 네 경우와 undo, 취소, 여럿 고르기, 단추의 적용과 거절, 아이콘 없는 컴포넌트의 선, 실제 UI 경로, 화면 직접 확인 |
 
 TN15의 나머지(Polyte 지형, RVT, 스크립트 brush, 물리 머티리얼 출력, 위치 오프셋 충돌, render target)는 10장의 행 그대로이고 선행을 기다린다.

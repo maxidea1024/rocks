@@ -584,13 +584,19 @@ TEST(TerrainEditor_TexturePatchDataUndo) {
     CHECK(last.data == Guid{} && !scene.HasHeight(204));
     const int32 groundHeight = last.height;
 
-    change([&]() noexcept {
+    {
+        // 맞출 것이 있게 기록 없이 어긋나게 둔다(직접 부른 setter는 undo 기록이 아니다).
+        auto unrecorded = history.BeginUnrecorded();
+        REQUIRE(unrecorded);
         CHECK(world.With<TerrainTexturePatch>(scene.patch, [](TerrainTexturePatch& patch) noexcept {
             Transform place = patch.RelativeTransform();
             place.translation.x += 30.0;
             CHECK(patch.SetRelativeTransform(place));
             CHECK(patch.SetUnscaledCoverage(patch.UnscaledCoverage() + Vec2d(20.0, 20.0)));
         }));
+    }
+
+    change([&]() noexcept {
         const auto done = TerrainTexturePatchOps::SnapToTerrain(world, scene.patch);
         CHECK(done && done.Value() == TerrainTexturePatchRefusal::None);
     });
