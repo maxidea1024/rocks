@@ -1518,24 +1518,41 @@ public:
     }
 
     bool SupportsFullscreenSize(IntVec2 size, uint32 index) const noexcept override {
-        MONITORINFOEXW monitor{};
-        DEVMODEW mode{};
-        if (index != CurrentMonitor) {
-            const MonitorList monitors = ListMonitors();
-            return index < monitors.count &&
-                   FindDisplayMode(monitors.items[index].szDevice, size, mode);
+        AssertOwnerThread();
+        const MonitorList& monitors = KnownMonitors();
+        const uint32 place = index != CurrentMonitor ? index : MonitorIndex();
+        if (place >= monitors.count) {
+            return false;
         }
 
-        return FindMonitor(monitor) && FindDisplayMode(monitor.szDevice, size, mode);
+        DisplaySizes& sizes = knownSizes_[place];
+        if (!sizes.read) {
+            ReadDisplaySizes(monitors.items[place].szDevice, sizes);
+        }
+
+        for (uint32 known = 0; known < sizes.count; ++known) {
+            if (sizes.items[known] == size) {
+                return true;
+            }
+        }
+
+        DEVMODEW mode{};
+        return sizes.more && FindDisplayMode(monitors.items[place].szDevice, size, mode);
     }
 
     uint32 MonitorCount() const noexcept override {
-        return math::Max(ListMonitors().count, 1u);
+        AssertOwnerThread();
+        return math::Max(KnownMonitors().count, 1u);
     }
 
     uint32 MonitorIndex() const noexcept override {
+        AssertOwnerThread();
         MONITORINFOEXW monitor{};
-        const MonitorList monitors = ListMonitors();
+        const MonitorList& monitors = KnownMonitors();
+        if (monitors.count == 0) {
+            return 0;
+        }
+
         return FindMonitor(monitor) ? math::Min(monitors.Find(monitor.szDevice), monitors.count - 1)
                                     : 0;
     }
@@ -2217,6 +2234,67 @@ private:
         return list;
     }
 
+    // 모니터 하나의 해상도다. OS에 모드를 하나씩 묻는 데 모니터에 따라 수십 ms가 걸리므로 한 번
+    // 읽어 둔다.
+    struct DisplaySizes {
+        static constexpr uint32 MaxCount = 96;
+
+        IntVec2 items[MaxCount];
+        uint32 count = 0;
+        bool read = false;
+        // 자리가 모자라 다 담지 못했다.
+        bool more = false;
+    };
+
+    // 물어볼 때 쓰는 모니터 목록이다. 구성이 바뀌면(WM_DISPLAYCHANGE) 다시 읽는다. 해상도를 바꾸는
+    // 도중의 코드는 OS에 바로 묻는다(ListMonitors).
+    const MonitorList& KnownMonitors() const noexcept {
+        if (!monitorsKnown_) {
+            knownMonitors_ = ListMonitors();
+            for (DisplaySizes& sizes : knownSizes_) {
+                sizes = DisplaySizes{};
+            }
+
+            monitorsKnown_ = true;
+        }
+
+        return knownMonitors_;
+    }
+
+    static void ReadDisplaySizes(const wchar_t* device, DisplaySizes& sizes) noexcept {
+        sizes.read = true;
+        DEVMODEW chosen{};
+        if (!ReadChosenMode(device, chosen)) {
+            return;
+        }
+
+        DEVMODEW mode{};
+        mode.dmSize = sizeof(mode);
+        for (DWORD index = 0; EnumDisplaySettingsExW(device, index, &mode, 0) != FALSE; ++index) {
+            const IntVec2 size(static_cast<int32>(mode.dmPelsWidth),
+                               static_cast<int32>(mode.dmPelsHeight));
+            // 같은 해상도의 주사율은 이어서 온다.
+            if (mode.dmBitsPerPel != chosen.dmBitsPerPel ||
+                (sizes.count > 0 && sizes.items[sizes.count - 1] == size)) {
+                continue;
+            }
+
+            if (sizes.count == DisplaySizes::MaxCount) {
+                sizes.more = true;
+                return;
+            }
+
+            sizes.items[sizes.count++] = size;
+        }
+    }
+
+    // 사용자가 정해 둔 표시 모드다. 없으면 지금 모드다.
+    static bool ReadChosenMode(const wchar_t* device, DEVMODEW& chosen) noexcept {
+        chosen.dmSize = sizeof(chosen);
+        return EnumDisplaySettingsExW(device, ENUM_REGISTRY_SETTINGS, &chosen, 0) != FALSE ||
+               EnumDisplaySettingsExW(device, ENUM_CURRENT_SETTINGS, &chosen, 0) != FALSE;
+    }
+
     // 보통 창을 모니터의 작업 영역 가운데로 옮긴다. 최대화한 창은 거기서 다시 최대화한다.
     void MoveWindowed(const MONITORINFOEXW& target) noexcept {
         const bool maximized = IsZoomed(window_) != FALSE;
@@ -2286,9 +2364,7 @@ private:
     // 가장 높은 값이다. 지금 값은 이 창이 낮춘 것일 수 있어 보지 않는다.
     static bool FindDisplayMode(const wchar_t* device, IntVec2 size, DEVMODEW& found) noexcept {
         DEVMODEW chosen{};
-        chosen.dmSize = sizeof(chosen);
-        if (EnumDisplaySettingsExW(device, ENUM_REGISTRY_SETTINGS, &chosen, 0) == FALSE &&
-            EnumDisplaySettingsExW(device, ENUM_CURRENT_SETTINGS, &chosen, 0) == FALSE) {
+        if (!ReadChosenMode(device, chosen)) {
             return false;
         }
 
@@ -2815,6 +2891,7 @@ private:
 
             return 0;
         case WM_DISPLAYCHANGE:
+            monitorsKnown_ = false;
             CoverMonitor();
             break;
         case WM_ACTIVATE:
@@ -3277,6 +3354,10 @@ private:
     bool ownsDisplay_ = false;
     IntVec2 fullscreenSize_;
     wchar_t changedDisplay_[CCHDEVICENAME] = {};
+    // 물어볼 때 채운다(KnownMonitors).
+    mutable MonitorList knownMonitors_;
+    mutable DisplaySizes knownSizes_[MonitorList::MaxCount];
+    mutable bool monitorsKnown_ = false;
     bool trackingMouse_ = false;
     // 최대화 버튼 위 비클라이언트 이동을 추적 중인지다(WM_NCMOUSELEAVE).
     bool trackingNonClient_ = false;

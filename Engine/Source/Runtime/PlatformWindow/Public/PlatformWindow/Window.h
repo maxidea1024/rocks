@@ -434,7 +434,9 @@ public:
     //         (void)window.SetWindowMode(WindowMode::Fullscreen);
     //     }
     virtual Result<void> SetFullscreenSize(IntVec2 size) noexcept;
-    // monitor가 이 해상도를 갖는지다. 정하지 않으면 창이 놓인 모니터다.
+    // monitor가 이 해상도를 갖는지다. 정하지 않으면 창이 놓인 모니터다. 이 함수와 MonitorCount,
+    // MonitorIndex는 OS에 물은 답을 모니터 구성이 바뀔 때까지 기억하므로 프레임마다 불러도 된다.
+    // 창을 만든 스레드에서 부른다.
     virtual bool SupportsFullscreenSize(IntVec2 size,
                                         uint32 monitor = CurrentMonitor) const noexcept;
     // 데스크톱에 연결된 모니터의 수다. 창 backend가 없는 플랫폼은 1이다.

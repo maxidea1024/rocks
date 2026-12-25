@@ -62,6 +62,7 @@
   - 다른 앱으로 옮기면(`WM_ACTIVATEAPP` 해제) 해상도를 되돌리고 창을 내린다. 돌아오면 다시 바꾼다. 창을 부수면 되돌리고, 프로세스가 죽으면 OS가 되돌린다(`CDS_FULLSCREEN`).
   - 전체 화면 창은 모니터의 크기나 배율이 바뀌면(`WM_DISPLAYCHANGE`·`WM_DPICHANGED`) 새 크기로 다시 덮는다. 전체 화면을 나올 때 배율이 들어올 때와 다르면, 원래 배율이 돌아온 뒤 기억한 자리와 크기를 다시 준다.
   - 모니터는 `MonitorCount()`·`MonitorIndex()`로 알고 `MoveToMonitor(index)`로 옮긴다. 번호는 OS가 붙인 장치 번호의 순서다(UE `FDisplayMetrics::MonitorInfo`). 옮겨도 창 모드는 그대로이고, 전체 화면에서 돌아올 자리도 새 모니터의 가운데로 옮긴다. `Fullscreen`의 해상도를 새 모니터가 갖지 않으면 Unsupported이고 아무것도 바뀌지 않는다. UE는 게임 창을 모니터 번호로 옮기는 함수가 없어 게임이 좌표를 계산하지만, 배율과 해상도 되돌리기를 함께 다뤄야 하므로 창이 맡는다.
+  - 모니터 목록과 모니터마다의 해상도는 처음 물을 때 읽어 두고 `WM_DISPLAYCHANGE`가 오면 버린다. OS는 표시 모드를 하나씩 알려 주므로, 해상도와 주사율이 많은 모니터에서는 물을 때마다 한 프레임보다 오래 걸릴 수 있다. 화면을 그리며 프레임마다 묻는 옵션창이 이것 때문에 느려졌다. 해상도를 바꾸는 코드는 기억한 값을 쓰지 않고 OS에 바로 묻는다.
   - 크기를 픽셀로 정할 때는 `SetClientPixels`를 쓴다. `SetClientSize`의 논리 크기로는 배율 150 %에서 너비 1600 픽셀을 나타낼 수 없다.
   - `GetWindowMode()`는 실제 모드를 돌려준다(UE).
   - Android는 `WindowedFullscreen`(몰입 모드)만 되고, 다른 값은 Unsupported다.
