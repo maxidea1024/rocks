@@ -107,6 +107,7 @@ void MaterialNodePreviews::Stop() noexcept {
     }
 
     started_ = false;
+    StopReading();
     for (NodeState& state : states_) {
         // 노드 요소는 캔버스가 더 오래 쥘 수 있다.
         if (const SharedPtr<MaterialNodePicture> picture = state.picture.Lock()) {
@@ -216,6 +217,7 @@ void MaterialNodePreviews::Update(bool canTranslate) noexcept {
     }
 
     brushesStale_ = false;
+    UpdateValues();
     textures_.ReleaseRetired();
 }
 
@@ -225,7 +227,7 @@ bool MaterialNodePreviews::NeedsFrames(bool canTranslate) const noexcept {
     }
 
     if (brushesStale_ || textures_.NeedsUpdate() || (canTranslate && IsGraphStale()) ||
-        args_.bundles.Table().ResultsRevision() != notedResults_) {
+        args_.bundles.Table().ResultsRevision() != notedResults_ || NeedsValues()) {
         return true;
     }
 
@@ -322,6 +324,98 @@ bool MaterialNodePreviews::IsSettled() const noexcept {
     }
 
     return true;
+}
+
+const MaterialNodePreviews::NodeState* MaterialNodePreviews::FindHovered() const noexcept {
+    for (const NodeState& state : states_) {
+        const SharedPtr<MaterialNodePicture> picture = state.picture.Lock();
+        if (picture && picture->IsHovered() && state.shown && state.shown->brush) {
+            return &state;
+        }
+    }
+
+    return nullptr;
+}
+
+bool MaterialNodePreviews::IsReading(const NodeState& state) const noexcept {
+    return reading_.node == state.node && reading_.material == state.shown->brush->Id();
+}
+
+bool MaterialNodePreviews::NeedsValues() const noexcept {
+    const NodeState* hovered = FindHovered();
+    if (hovered == nullptr) {
+        // 나간 뒤에 한 번 거둔다.
+        return !(reading_.material == ui::NoUiMaterial);
+    }
+
+    return !IsReading(*hovered) || reading_.request != 0 ||
+           (!reading_.hasFailed &&
+            (isRealtime_ || !reading_.hasRead || !hovered->picture.Lock()->HasValues()));
+}
+
+void MaterialNodePreviews::UpdateValues() noexcept {
+    const NodeState* hovered = FindHovered();
+    if (hovered == nullptr) {
+        StopReading();
+        return;
+    }
+
+    if (!IsReading(*hovered)) {
+        StopReading();
+        reading_.node = hovered->node;
+        reading_.material = hovered->shown->brush->Id();
+    }
+
+    const SharedPtr<MaterialNodePicture> picture = hovered->picture.Lock();
+    if (reading_.request != 0) {
+        Array<LinearColor> values(allocator_);
+        auto taken = args_.renderer.TakeMaterialValues(reading_.request, values);
+        if (!taken && taken.Error() == ErrorCode::NotReady) {
+            return;
+        }
+
+        reading_.request = 0;
+        if (taken) {
+            taken = picture->SetValues(Move(values), hovered->shown->preview.components);
+        }
+
+        if (!taken) {
+            FailValues(*picture, taken.Error());
+            return;
+        }
+
+        reading_.hasRead = true;
+    }
+
+    // 시간이 멈춰 있으면 같은 그림의 값은 달라지지 않는다.
+    if (reading_.hasFailed || (reading_.hasRead && !isRealtime_ && picture->HasValues())) {
+        return;
+    }
+
+    auto request = args_.renderer.RequestMaterialValues(reading_.material, MaterialNodeValueSide,
+                                                        MaterialNodeValueSide);
+    if (!request) {
+        FailValues(*picture, request.Error());
+        return;
+    }
+
+    reading_.request = request.Value();
+}
+
+void MaterialNodePreviews::FailValues(MaterialNodePicture& picture, ErrorCode error) noexcept {
+    reading_.hasFailed = true;
+    picture.ClearValues();
+    Log::Warning(LogEditorMaterial,
+                 "The value of the material node {Node} could not be read ({Error})", reading_.node,
+                 ErrorCodeName(error));
+}
+
+void MaterialNodePreviews::StopReading() noexcept {
+    if (reading_.request != 0) {
+        args_.renderer.CancelMaterialValues(reading_.request);
+    }
+
+    reading_ = {};
 }
 
 const MaterialNodePreviews::NodeState* MaterialNodePreviews::FindState(Guid node) const noexcept {

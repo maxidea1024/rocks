@@ -22,6 +22,7 @@
 #include <Localization/Text.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <Object/ObjectHandle.h>
+#include <UiCore/Rendering/UiMaterial.h>
 
 namespace rocks {
 
@@ -164,6 +165,27 @@ private:
         UniquePtr<Drawing> pending;
     };
 
+    // 마우스가 있는 그림의 값을 읽는 일이다.
+    struct ValueReading {
+        Guid node{};
+        // 읽는 머티리얼이다. 그림이 바뀌면 새로 시작한다.
+        ui::UiMaterialId material = ui::NoUiMaterial;
+        // 렌더러에 보낸 요청이다(0이면 없다).
+        uint64 request = 0;
+        // 이 머티리얼의 값을 한 번 받았다.
+        bool hasRead = false;
+        // 읽지 못했다. 마우스가 나갔다가 들어오거나 그림이 바뀔 때까지 다시 하지 않는다.
+        bool hasFailed = false;
+    };
+
+    // 마우스가 있고 값을 읽을 수 있는 그림의 노드다.
+    const NodeState* FindHovered() const noexcept;
+    bool IsReading(const NodeState& state) const noexcept;
+    // 마우스가 있는 그림의 값을 읽는다(12.5b절 ME6d4 세부).
+    void UpdateValues() noexcept;
+    bool NeedsValues() const noexcept;
+    void FailValues(MaterialNodePicture& picture, ErrorCode error) noexcept;
+    void StopReading() noexcept;
     NodeState* FindState(Guid node) noexcept;
     const NodeState* FindState(Guid node) const noexcept;
     // 화면에 없는 노드의 상태를 놓는다.
@@ -210,6 +232,7 @@ private:
     MaterialNodeChanges changes_;
     MaterialDependencies dependencies_;
     Array<NodeState> states_;
+    ValueReading reading_{};
     // 마지막으로 본 문서 revision이다(0은 아직 보지 않았다).
     uint64 notedRevision_ = 0;
     // 마지막으로 본 셰이더 결과의 순번이다.

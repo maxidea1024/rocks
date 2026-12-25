@@ -13,6 +13,7 @@ namespace detail {
 
 struct UiUploadFence;
 struct UiUploadQueue;
+struct UiMaterialReadState;
 
 } // namespace detail
 
@@ -80,6 +81,12 @@ public:
     Result<void> WaitCapture(uint64 capture) noexcept override;
     Result<void> TakeCapture(uint64 capture, Array<uint8>& rgba) noexcept override;
     Result<void> Flush() noexcept override;
+    // 머티리얼 값 읽기(LaneUiRendererValues.cpp — 41.11절 12항): 렌더 lane 작업이 그리고 비동기
+    // readback을 건다. 어느 lane도 기다리지 않는다.
+    Result<uint64> RequestMaterialValues(UiMaterialId material, uint32 width,
+                                         uint32 height) noexcept override;
+    Result<void> TakeMaterialValues(uint64 request, Array<LinearColor>& values) noexcept override;
+    void CancelMaterialValues(uint64 request) noexcept override;
     // 머티리얼(41.11절 b3a): 기술을 부르는 동안 깊게 복사해 렌더 lane
     // 표(UiLaneRenderer::Materials)로 넘긴다. 텍스처 칸은 id마다 없음·해제·살아 있음(렌더
     // handle·크기)으로 바꿔 넘긴다. UpdateMaterial은 검사 뒤 값만 보류하고
@@ -163,6 +170,16 @@ private:
         uint32 height = 0;
     };
 
+    // 끝나지 않은 머티리얼 값 요청이다.
+    struct ValueRequest {
+        uint64 id = 0;
+        SharedPtr<detail::UiMaterialReadState> state;
+        uint32 width = 0;
+        uint32 height = 0;
+        // 거두었다. readback이 끝나면 결과를 버린다.
+        bool cancelled = false;
+    };
+
     // 게임 lane 머티리얼 기록이다(갱신 검사·텍스처 변경 재게시 — 41.11절 4항, 보류 갱신 — 41.12절
     // 4항).
     struct MaterialEntry {
@@ -206,6 +223,12 @@ private:
     // Docs/Design/UiToolkit 41.15절 b7b1 7항). 다른 머티리얼의 보류는 그대로 둬서 다음 프레임의
     // 다시 그리기 요청(HasPendingMaterialUpdates — 41.12절 4항)이 빠지지 않는다.
     void FlushMaterialUpdatesUsing(UiTextureId texture) noexcept;
+    // 요청의 결과를 렌더 lane에서 꺼낸다. 아직이면 NotReady다.
+    Result<render::RenderBlob> TakeValueBlob(const ValueRequest& request) noexcept;
+    // 거둔 요청 가운데 끝난 것을 버린다.
+    void DropCancelledValues() noexcept;
+    // 모든 요청을 거둔다(소멸자).
+    void CancelAllValues() noexcept;
     // 렌더 lane 머티리얼 표를 비운다(소멸자 — 41.11절 b3a 리뷰 2항).
     void ClearMaterials() noexcept;
 
@@ -224,6 +247,10 @@ private:
     // 가른다).
     Array<uint64> captures_;
     uint64 nextCapture_ = 0;
+    Array<ValueRequest> valueRequests_;
+    uint64 nextValueRequest_ = 0;
+    // 마지막으로 기록한 프레임의 머티리얼 시간이다.
+    UiMaterialTime materialTime_{};
     uint64 framesSubmitted_ = 0;
     // 텍스처 내용 바뀜 수다(41.18절 — 창이 마지막으로 본 값과 비교한다).
     uint64 textureContentRevision_ = 0;

@@ -139,6 +139,8 @@ public:
         // 실행한 그래프가 연 장치 기록(제출) 수의 합이다(RenderGraph GraphStats::recordings — 장치
         // timestamp 칸은 기록마다 하나다, Docs/Design/UiToolkit 50.2절 "timestamp 칸").
         uint64 recordings = 0;
+        // 값을 읽으려고 따로 그린 머티리얼 수다(ReadMaterialValues).
+        uint64 materialReads = 0;
     };
 
     explicit UiLaneRenderer(Allocator& allocator) noexcept;
@@ -319,6 +321,16 @@ public:
     void SetMaterialQuality(material::MaterialQualityLevel quality) noexcept;
     material::MaterialQualityLevel MaterialQuality() const noexcept;
 
+    // material을 uv 0–1인 사각형으로 width x height RGBA16F 대상에 그리고 비동기 readback을 건다
+    // (UiLaneRendererValues.cpp — 렌더 lane, LaneUiRenderer::RequestMaterialValues 작업). 프레임
+    // 함수 사이에서만 부른다. 돌려준 번호로 RenderLane::TakeReadback을 부른다. 검은 바탕에 창의
+    // 블렌드 식으로 그리고 감마 부호화는 하지 않는다. 대체 머티리얼로 바꿔 그리지 않는다. 오류:
+    // 닫혀 있으면 NotReady, 모르는 id NotFound, 크기 0 InvalidArgument, 그 머티리얼로 그리지
+    // 못하면 DependencyFailed, 그래프·readback 오류는 그 오류.
+    Result<uint64> ReadMaterialValues(render::RenderLaneContext& context, UiMaterialId material,
+                                      uint32 width, uint32 height,
+                                      const UiMaterialTime& time) noexcept;
+
     // 모든 창의 색각 보정·흉내를 정한다(렌더 lane — LaneUiRenderer::SetColorVision 작업). 다음
     // AddPasses부터 창 대상의 마지막 pass로 건다(Docs/Design/Renderer 51.8.8절).
     void SetColorVision(const ColorVisionSettings& settings) noexcept;
@@ -486,6 +498,13 @@ private:
                                                         graphics::PixelFormat format, bool noEncode,
                                                         const UiPipelineStencil& stencil) noexcept;
     graphics::TextureHandle MaterialWhiteTexture(graphics::Device& device) noexcept;
+    // material 하나를 새 RGBA16F 텍스처에 그리는 pass를 넣는다(ReadMaterialValues). 돌려준
+    // 텍스처는 그래프 소유다.
+    Result<render::GraphTexture> AddMaterialValuesPass(render::RenderGraph& graph,
+                                                       graphics::Device& device,
+                                                       UiMaterialId material, uint32 width,
+                                                       uint32 height,
+                                                       const UiMaterialTime& time) noexcept;
     // 모르는 id·tint 로그를 id마다 한 번 남긴다.
     void ReportMaterial(UiMaterialId id, const UiMaterialRow* own,
                         UiMaterialChoice choice) noexcept;

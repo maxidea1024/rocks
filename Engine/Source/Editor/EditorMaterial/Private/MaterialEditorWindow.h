@@ -379,6 +379,8 @@ private:
     // 경고이며, 실시간과 모두 다시 만들기 명령이 그림을 다시 만든다. 그래프는 처음과 같아진다. 노드
     // 그림이 없거나 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckNodePreviews(const PanelSelfCheckContext& context) noexcept;
+    // Texture Coordinate 노드 node의 그림 위에 커서를 두고 값 툴팁을 본다(12.5b절 ME6d4 세부).
+    bool SelfCheckNodeValue(const PanelSelfCheckContext& context, Guid node) noexcept;
     // 노드 보기 self-check다(MaterialEditor 12.5b절 ME6d3): 더한 노드를 보이면 미리보기 그림이
     // 바뀌고 멈추면 돌아온다. 보는 노드를 지우면 멈춘다. 그래프는 처음과 같아진다. 읽기 전용이거나
     // 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.

@@ -18,6 +18,8 @@ public:
         uint64 materialUpdates = 0;
         // 그린 흐림 pass 수다(passesDrawn에도 든다 — Docs/Design/UiToolkit 45.6절 5항).
         uint64 blurPassesDrawn = 0;
+        // 받은 머티리얼 값 읽기 요청 수다.
+        uint64 materialValueRequests = 0;
     };
 
     explicit NullUiRenderer(Allocator& allocator) noexcept;
@@ -55,6 +57,11 @@ public:
     Result<uint64> RequestCapture(UiTextureId target) noexcept override;
     Result<void> WaitCapture(uint64 capture) noexcept override;
     Result<void> TakeCapture(uint64 capture, Array<uint8>& rgba) noexcept override;
+    // 모든 칸이 SetMaterialValue의 색인 결과를 바로 준다.
+    Result<uint64> RequestMaterialValues(UiMaterialId material, uint32 width,
+                                         uint32 height) noexcept override;
+    Result<void> TakeMaterialValues(uint64 request, Array<LinearColor>& values) noexcept override;
+    void CancelMaterialValues(uint64 request) noexcept override;
     Result<void> Flush() noexcept override;
     uint64 DroppedTargetCount() const noexcept override {
         return droppedTargets_;
@@ -69,6 +76,11 @@ public:
     usize LiveTextures() const noexcept;
     usize LiveWindowSurfaces() const noexcept;
     usize LiveMaterials() const noexcept;
+    // 가져가거나 거두지 않은 머티리얼 값 요청 수다.
+    usize LiveMaterialValueRequests() const noexcept;
+    // 머티리얼 값 읽기의 결과다(시험). state가 None이면 모든 칸이 value이고, 아니면
+    // TakeMaterialValues가 그 오류를 돌려준다(NotReady면 요청이 남는다).
+    void SetMaterialValue(const LinearColor& value, ErrorCode state = ErrorCode::None) noexcept;
     // SetDefaultMaterial로 정한 대체 머티리얼이다(없으면 NoUiMaterial).
     UiMaterialId DefaultMaterial() const noexcept;
     // 마지막 DrawWindows 버퍼의 머티리얼 시간이다(호스트 시간 시험 — 41.15절).
@@ -100,6 +112,12 @@ private:
         uint32 height = 0;
     };
 
+    struct ValueRequest {
+        uint64 id = 0;
+        uint32 width = 0;
+        uint32 height = 0;
+    };
+
     // 텍스처 내용이 마지막으로 바뀐 때의 전체 revision이다(41.18절 — 바뀐 적 없는 텍스처는 목록에
     // 없다).
     struct ContentMark {
@@ -115,9 +133,13 @@ private:
     UiMaterialId defaultMaterial_ = NoUiMaterial;
     UiMaterialTime lastMaterialTime_{};
     Array<Capture> captures_;
+    Array<ValueRequest> valueRequests_;
+    LinearColor materialValue_{};
+    ErrorCode materialValueState_ = ErrorCode::None;
     Array<ContentMark> contentMarks_;
     uint64 textureContentRevision_ = 0;
     uint64 nextCapture_ = 0;
+    uint64 nextValueRequest_ = 0;
     Stats stats_;
     // 렌더러 생존 표지다(첫 CreateMaterial 때 만든다 — 41.12절 6항).
     SharedPtr<UiRendererLifetime> lifetime_;

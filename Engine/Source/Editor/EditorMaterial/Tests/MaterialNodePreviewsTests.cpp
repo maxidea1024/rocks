@@ -275,6 +275,28 @@ struct PictureBench {
         return picture.OnPaint(list, 0).IsOk();
     }
 
+    // 마우스를 picture 안의 point(요소 좌표)로 옮긴다.
+    static void MoveTo(MaterialNodePicture& picture, Vec2 point) noexcept {
+        const ui::PointerReply reply =
+            picture.OnPointerEvent({.type = ui::PointerEventType::Move, .position = point});
+        CHECK(!reply.handled);
+    }
+
+    // 마우스가 picture에 들어와 값 칸 (x, y)의 가운데에 있다.
+    static bool Hover(MaterialNodePicture& picture, uint32 x, uint32 y) noexcept {
+        constexpr float Cell = editor::MaterialNodePictureSize / editor::MaterialNodeValueSide;
+        const Vec2 size{editor::MaterialNodeBodySize, editor::MaterialNodeBodySize};
+        if (!picture.Arrange(ui::Geometry::Root(size, {}))) {
+            return false;
+        }
+
+        picture.OnMouseEnter(0);
+        MoveTo(picture,
+               Vec2{editor::MaterialNodePicturePadding, editor::MaterialNodePicturePadding} +
+                   Vec2{static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f} * Cell);
+        return true;
+    }
+
     // 번역하고, 셰이더를 컴파일해 렌더러가 바꾼 것까지 끝낸다.
     bool Finish() noexcept {
         previews->Update(true);
@@ -763,6 +785,183 @@ TEST(MaterialNodePreviews_RealtimeRedraws) {
     previews.Update(true);
     REQUIRE(bench.Paint(*picture));
     CHECK(!previews.NeedsFrames(true) && !bench.preferences.Values().realtimeNodes);
+}
+
+// 마우스가 있는 칸의 값을 채널 수만큼 두 자리로 쓴다. 그림 밖의 여백과 값이 없는 동안에는 툴팁을
+// 감춘다.
+TEST(MaterialNodePicture_WritesValues) {
+    PictureBench bench;
+    REQUIRE(bench.ok && bench.Add(PictureConstant, "Material.Constant"));
+    const SharedPtr<MaterialNodePicture> picture = bench.Show(PictureConstant);
+    REQUIRE(picture);
+    CHECK(!picture->HasToolTip());
+    REQUIRE(bench.Finish() && picture->HasBrush());
+    CHECK(picture->HasToolTip());
+    auto tip = picture->MakeToolTip();
+    REQUIRE(tip);
+    CHECK(tip.Value()->GetVisibility() == ui::Visibility::Collapsed);
+
+    // 칸마다 값이 다르다.
+    const auto fill = [&](uint32 components) noexcept {
+        Array<LinearColor> values(bench.nodes.env.allocator);
+        for (uint32 y = 0; y < editor::MaterialNodeValueSide; ++y) {
+            for (uint32 x = 0; x < editor::MaterialNodeValueSide; ++x) {
+                if (!values.TryPushBack({static_cast<float>(x), static_cast<float>(y) * 0.01234f,
+                                         -1234.0f, 0.5f})) {
+                    return false;
+                }
+            }
+        }
+
+        return picture->SetValues(Move(values), components).IsOk();
+    };
+    REQUIRE(bench.Hover(*picture, 4, 10));
+    CHECK(picture->IsHovered() && picture->ValueText().IsEmpty());
+    // 값이 늦게 와도 열린 툴팁에 나온다.
+    REQUIRE(fill(1));
+    CHECK(picture->ValueText() == "4" && tip.Value()->GetVisibility() == ui::Visibility::Visible);
+    REQUIRE(fill(2));
+    CHECK(picture->ValueText() == "4, 0.12");
+    REQUIRE(fill(3));
+    CHECK(picture->ValueText() == "4, 0.12, -1.2e+03");
+    // 그림에는 알파가 없다.
+    REQUIRE(fill(4));
+    CHECK(picture->ValueText() == "4, 0.12, -1.2e+03");
+    Array<LinearColor> wrong(bench.nodes.env.allocator);
+    CHECK(picture->SetValues(Move(wrong), 1).Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(fill(1));
+    constexpr float First = editor::MaterialNodePicturePadding;
+    constexpr float Last = First + editor::MaterialNodePictureSize;
+    bench.MoveTo(*picture, {First, First});
+    CHECK(picture->ValueText() == "0");
+    bench.MoveTo(*picture, {Last - 0.1f, Last - 0.1f});
+    CHECK(picture->ValueText() == "15");
+    bench.MoveTo(*picture, {Last, Last - 0.1f});
+    CHECK(picture->ValueText().IsEmpty() && picture->HasValues());
+    CHECK(tip.Value()->GetVisibility() == ui::Visibility::Collapsed);
+    bench.MoveTo(*picture, {First, First - 0.1f});
+    CHECK(picture->ValueText().IsEmpty());
+
+    // 나가면 버리고, 그림을 거두면 툴팁도 없다.
+    bench.MoveTo(*picture, {First, First});
+    CHECK(picture->ValueText() == "0");
+    picture->OnMouseLeave(0);
+    CHECK(!picture->IsHovered() && !picture->HasValues() && picture->ValueText().IsEmpty());
+    REQUIRE(bench.Hover(*picture, 1, 1) && fill(1));
+    CHECK(picture->ValueText() == "1");
+    picture->ShowProblem(Text(Invariant("Broken")));
+    CHECK(picture->HasToolTip() && !picture->HasValues() && picture->ValueText().IsEmpty());
+    picture->Clear();
+    CHECK(!picture->HasToolTip());
+}
+
+// 마우스가 있는 그림 하나만 읽는다. 시간이 멈춰 있으면 그림이 바뀔 때만, 실시간이면 끝날 때마다
+// 다시 읽는다.
+TEST(MaterialNodePreviews_ReadsHoveredValue) {
+    PictureBench bench;
+    REQUIRE(bench.ok);
+    MaterialNodePreviews& previews = *bench.previews;
+    REQUIRE(bench.Add(PictureConstant, "Material.Constant") &&
+            bench.Add(PictureOther, "Material.Constant"));
+    const SharedPtr<MaterialNodePicture> picture = bench.Show(PictureConstant);
+    const SharedPtr<MaterialNodePicture> other = bench.Show(PictureOther);
+    REQUIRE(picture && other && bench.Finish());
+    const auto requests = [&]() noexcept {
+        return bench.renderer.Statistics().materialValueRequests;
+    };
+    const auto live = [&]() noexcept { return bench.renderer.LiveMaterialValueRequests(); };
+    previews.Update(true);
+    CHECK(requests() == 0 && !previews.NeedsFrames(true));
+
+    bench.renderer.SetMaterialValue({0.25f, 0.25f, 0.25f, 1.0f}, ErrorCode::NotReady);
+    REQUIRE(bench.Hover(*picture, 3, 3));
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    previews.Update(true);
+    CHECK(requests() == 1 && live() == 1 && picture->ValueText().IsEmpty());
+    CHECK(previews.NeedsFrames(true));
+    bench.renderer.SetMaterialValue({0.25f, 0.25f, 0.25f, 1.0f});
+    previews.Update(true);
+    CHECK(picture->ValueText() == "0.25" && live() == 0 && !previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(requests() == 1);
+
+    // 그림이 바뀌면 새 값이 올 때까지 앞 값을 보인다.
+    bench.renderer.SetMaterialValue({0.5f, 0.5f, 0.5f, 1.0f}, ErrorCode::NotReady);
+    REQUIRE(bench.SetConstant(PictureConstant, 0.5f) && bench.Finish());
+    CHECK(requests() == 2 && live() == 1 && picture->ValueText() == "0.25");
+    // 기다리는 동안 또 바뀌면 앞 요청을 거둔다.
+    REQUIRE(bench.SetConstant(PictureConstant, 0.75f) && bench.Finish());
+    CHECK(requests() == 3 && live() == 1);
+    // 다른 노드로 옮겨도 요청은 하나다.
+    picture->OnMouseLeave(0);
+    REQUIRE(bench.Hover(*other, 3, 3));
+    previews.Update(true);
+    CHECK(requests() == 4 && live() == 1);
+    bench.renderer.SetMaterialValue({0.5f, 0.5f, 0.5f, 1.0f});
+    previews.Update(true);
+    CHECK(other->ValueText() == "0.5" && picture->ValueText().IsEmpty() && live() == 0);
+
+    // 프레임 사이에 나갔다가 들어와도 다시 읽는다.
+    other->OnMouseLeave(0);
+    REQUIRE(bench.Hover(*other, 3, 3));
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    previews.Update(true);
+    CHECK(requests() == 5 && other->ValueText() == "0.5");
+
+    // 움직이는 그림은 앞 읽기가 끝날 때마다 다시 읽는다.
+    previews.SetRealtime(true);
+    previews.Update(true);
+    CHECK(requests() == 6 && live() == 1);
+    previews.Update(true);
+    previews.Update(true);
+    CHECK(requests() == 8 && live() == 1 && other->ValueText() == "0.5");
+    previews.SetRealtime(false);
+    previews.Update(true);
+    CHECK(requests() == 9 && live() == 1);
+
+    // 나가면 거둔다.
+    other->OnMouseLeave(0);
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(live() == 0 && !previews.NeedsFrames(true));
+
+    // 닫아도 거둔다.
+    REQUIRE(bench.Hover(*other, 3, 3));
+    previews.Update(true);
+    CHECK(live() == 1);
+    previews.Stop();
+    CHECK(live() == 0 && !other->HasToolTip());
+}
+
+// 읽지 못하면 툴팁을 보이지 않고, 마우스가 다시 들어올 때까지 다시 하지 않는다.
+TEST(MaterialNodePreviews_ValueFailsOnce) {
+    PictureBench bench;
+    REQUIRE(bench.ok && bench.Add(PictureConstant, "Material.Constant"));
+    MaterialNodePreviews& previews = *bench.previews;
+    const SharedPtr<MaterialNodePicture> picture = bench.Show(PictureConstant);
+    REQUIRE(picture && bench.Finish());
+    bench.renderer.SetMaterialValue({}, ErrorCode::DependencyFailed);
+    REQUIRE(bench.Hover(*picture, 3, 3));
+    for (int32 frame = 0; frame < 4; ++frame) {
+        previews.Update(true);
+    }
+
+    const auto requests = [&]() noexcept {
+        return bench.renderer.Statistics().materialValueRequests;
+    };
+    CHECK(requests() == 1 && picture->ValueText().IsEmpty() && !previews.NeedsFrames(true));
+    bench.renderer.SetMaterialValue({1.0f, 1.0f, 1.0f, 1.0f});
+    previews.Update(true);
+    CHECK(requests() == 1);
+    picture->OnMouseLeave(0);
+    previews.Update(true);
+    REQUIRE(bench.Hover(*picture, 3, 3));
+    previews.Update(true);
+    previews.Update(true);
+    CHECK(requests() == 2 && picture->ValueText() == "1");
 }
 
 // 결과 노드처럼 출력이 없는 노드와 모르는 종류에는 그림이 없다.

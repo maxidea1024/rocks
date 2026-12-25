@@ -255,7 +255,8 @@ Result<Span<const T>> CopySpan(FrameArena& arena, Span<const T> source) noexcept
 LaneUiRenderer::LaneUiRenderer(Allocator& allocator, render::RenderLane& lane,
                                UiLaneRenderer& laneRenderer) noexcept
     : UiRenderer(allocator), allocator_(allocator), lane_(lane), laneRenderer_(laneRenderer),
-      textures_(allocator), windows_(allocator), materials_(allocator), captures_(allocator) {
+      textures_(allocator), windows_(allocator), materials_(allocator), captures_(allocator),
+      valueRequests_(allocator) {
     if (auto queue = SharedPtr<UiUploadQueue>::TryMake(allocator, allocator); queue) {
         uploadQueue_ = Move(queue.Value());
     }
@@ -264,6 +265,7 @@ LaneUiRenderer::LaneUiRenderer(Allocator& allocator, render::RenderLane& lane,
 LaneUiRenderer::~LaneUiRenderer() noexcept {
     // 렌더러보다 오래 사는 MaterialBrush가 더는 해제를 부르지 않게 표지를 먼저 놓는다.
     lifetime_.Reset();
+    CancelAllValues();
     ClearMaterials();
     // 대기 중인 추적 업로드를 handle Retire보다 먼저 제출한다(lane FIFO — 장치 Retire의 마지막
     // 사용은 그때까지 제출한 fence다, Device.h Retire 계약).
@@ -708,6 +710,7 @@ Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
     // 프레임마다 대기 중인 추적 업로드의 완료 지점을 정한다(완료를 묻지 않는 호스트도 한 프레임
     // 안에 정해진다).
     PostUploadSubmit();
+    materialTime_ = buffer.MaterialTime();
     const Span<const UiDrawTarget> sources = buffer.Targets();
     auto targets = arena.TryNewArray<UiFrameTarget>(sources.Size());
     if (!targets) {

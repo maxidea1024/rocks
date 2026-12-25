@@ -224,4 +224,97 @@ TEST(UiRender_LaneRendererFollowsProjectShaders) {
     REQUIRE(bench.lane.Shutdown());
 }
 
+// 머티리얼 값 읽기(41.11절 12항): 기다리지 않고 요청과 받기로 나뉜다. 그 머티리얼로 그리지 못하면
+// 다른 색을 주지 않고 실패한다.
+TEST(UiRender_LaneRendererReadsMaterialValues) {
+    // 기록 장치의 readback은 16 byte라 2x1 RGBA16F와 크기가 같다. 0x3C3C는 1 + 60/1024다.
+    constexpr uint8 HalfByte = 0x3C;
+    constexpr float HalfValue = 1.05859375f;
+    testing::LaneBench bench;
+    testing::UiShaderRegistry types(bench.allocator);
+    REQUIRE(types.ready);
+    render::testing::RegistryShaderSet shaders(bench.allocator, bench.device, types.registry,
+                                               &testing::FillUiLayout);
+    const ProjectMaterial source(bench.allocator);
+    REQUIRE(shaders.ready && source.ready);
+    ProjectShaders empty(bench.allocator, bench.device, types.registry, nullptr, 0);
+    ProjectShaders cooked(bench.allocator, bench.device, types.registry, &source, 0);
+    REQUIRE(empty.ready && cooked.ready);
+    REQUIRE(bench.Start());
+    bench.device.SetReadbackFill(HalfByte);
+    REQUIRE(bench.laneRenderer.Open(bench.device, shaders.set, testing::SurfaceFormat, &empty.set));
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        auto material = renderer.CreateMaterial(source.Desc());
+        REQUIRE(material);
+        Array<LinearColor> values(bench.allocator);
+        CHECK(renderer.RequestMaterialValues(NoUiMaterial, 2, 1).Error() == ErrorCode::NotFound);
+        CHECK(renderer.RequestMaterialValues(material.Value(), 0, 1).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(renderer
+                  .RequestMaterialValues(material.Value(), UiRenderer::MaxMaterialValueSize + 1, 1)
+                  .Error() == ErrorCode::InvalidArgument);
+        CHECK(renderer.TakeMaterialValues(1, values).Error() == ErrorCode::NotFound);
+
+        // 셰이더가 없으면 그리지 못했다고 하고 요청을 끝낸다.
+        auto unready = renderer.RequestMaterialValues(material.Value(), 2, 1);
+        REQUIRE(unready);
+        REQUIRE(bench.Settle());
+        CHECK(renderer.TakeMaterialValues(unready.Value(), values).Error() ==
+              ErrorCode::DependencyFailed);
+        CHECK(renderer.TakeMaterialValues(unready.Value(), values).Error() == ErrorCode::NotFound);
+        CHECK(bench.laneRenderer.Statistics().materialReads == 0);
+
+        // GPU가 끝나기 전에는 NotReady이고 기다리지 않는다.
+        REQUIRE(bench.laneRenderer.ReplaceProjectShaders(bench.device, &cooked.set));
+        bench.device.HoldCompletions(true);
+        auto request = renderer.RequestMaterialValues(material.Value(), 2, 1);
+        REQUIRE(request);
+        REQUIRE(bench.Settle());
+        CHECK(renderer.TakeMaterialValues(request.Value(), values).Error() == ErrorCode::NotReady);
+        bench.device.CompleteAll();
+        bench.device.HoldCompletions(false);
+        REQUIRE(bench.Settle());
+        REQUIRE(renderer.TakeMaterialValues(request.Value(), values));
+        REQUIRE(values.Size() == 2);
+        CHECK((values[1] == LinearColor{HalfValue, HalfValue, HalfValue, HalfValue}));
+        CHECK(renderer.TakeMaterialValues(request.Value(), values).Error() == ErrorCode::NotFound);
+        CHECK(bench.laneRenderer.Statistics().materialReads == 1);
+        // 읽기용 파이프라인은 형식이 달라 따로 하나다.
+        CHECK(bench.laneRenderer.MaterialDiagnostics().pipelines == 1);
+
+        // 크기가 다른 결과는 값으로 읽지 않는다.
+        auto larger = renderer.RequestMaterialValues(material.Value(), 4, 4);
+        REQUIRE(larger);
+        REQUIRE(bench.Settle());
+        CHECK(renderer.TakeMaterialValues(larger.Value(), values).Error() ==
+              ErrorCode::DependencyFailed);
+
+        // 거둔 요청은 모르는 번호가 되고, 결과는 다음 호출이 버린다.
+        auto cancelled = renderer.RequestMaterialValues(material.Value(), 2, 1);
+        REQUIRE(cancelled);
+        renderer.CancelMaterialValues(cancelled.Value());
+        renderer.CancelMaterialValues(cancelled.Value());
+        CHECK(renderer.TakeMaterialValues(cancelled.Value(), values).Error() ==
+              ErrorCode::NotFound);
+        REQUIRE(bench.Settle());
+        auto after = renderer.RequestMaterialValues(material.Value(), 2, 1);
+        REQUIRE(after);
+        REQUIRE(bench.Settle());
+        CHECK(renderer.TakeMaterialValues(after.Value(), values));
+
+        // 해제한 머티리얼의 요청은 받지 않는다. 남은 요청은 소멸자가 거둔다.
+        auto pending = renderer.RequestMaterialValues(material.Value(), 2, 1);
+        REQUIRE(pending);
+        renderer.ReleaseMaterial(material.Value());
+        CHECK(renderer.RequestMaterialValues(material.Value(), 2, 1).Error() ==
+              ErrorCode::NotFound);
+        CHECK(bench.device.ValidationErrorCount() == 0);
+    }
+
+    REQUIRE(bench.Settle());
+    bench.laneRenderer.Close(bench.device);
+    REQUIRE(bench.lane.Shutdown());
+}
+
 } // namespace rocks::ui

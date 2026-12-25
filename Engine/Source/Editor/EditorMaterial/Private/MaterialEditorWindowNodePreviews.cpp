@@ -20,6 +20,7 @@
 #include <GraphView/GraphSessionModel.h>
 #include <Localization/Loc.h>
 #include <Platform/Clock.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
@@ -40,17 +41,25 @@ constexpr TextLiteral NodePreviewDisableToolTip =
         "Disables realtime previewing of this expression node");
 
 // self-check가 더하는 노드다: 값이 있는 노드, 입력이 빠져 그릴 수 없는 노드, 시간에 따라 달라지는
-// 노드.
+// 노드, 자리마다 값이 다른 노드.
 constexpr StringView NodePreviewCheckColor = "Constant3";
 constexpr StringView NodePreviewCheckBroken = "Normalize";
 constexpr StringView NodePreviewCheckTime = "Time";
+constexpr StringView NodePreviewCheckCoordinate = "Texture Coordinate";
 constexpr Vec2 NodePreviewCheckColorPlace{-260, -160};
 constexpr Vec2 NodePreviewCheckBrokenPlace{-60, -160};
 constexpr Vec2 NodePreviewCheckTimePlace{140, -160};
-constexpr usize NodePreviewCheckEdits = 3;
+constexpr Vec2 NodePreviewCheckCoordinatePlace{-460, -160};
+constexpr usize NodePreviewCheckEdits = 4;
 constexpr StringView NodePreviewCapture = "MaterialNodePreviews.ppm";
 // 셰이더 컴파일을 기다리는 한도다(초). 캐시가 빈 첫 실행은 오래 걸린다.
 constexpr double NodePreviewCheckSeconds = 300.0;
+// 값 툴팁을 볼 칸과 그 칸 가운데의 텍스처 좌표다: (4.5 / 16, 10.5 / 16).
+constexpr Vec2 NodeValueCheckCell{4, 10};
+constexpr StringView NodeValueCheckText = "0.28, 0.66";
+constexpr StringView NodeValueCapture = "MaterialNodeValue.ppm";
+// 툴팁이 뜨고 값이 오기를 기다리는 한도다(초).
+constexpr double NodeValueCheckSeconds = 30.0;
 
 } // namespace
 
@@ -141,6 +150,51 @@ void MaterialEditorWindow::ReleaseNodePreviews() noexcept {
     nodePreviews_->Stop();
 }
 
+bool MaterialEditorWindow::SelfCheckNodeValue(const PanelSelfCheckContext& context,
+                                              Guid node) noexcept {
+    const SharedPtr<MaterialNodePicture> picture = nodePreviews_->FindPicture(node);
+    ui::Application* const app = ui::Application::Find(*canvas_);
+    if (!picture || app == nullptr) {
+        return false;
+    }
+
+    const Vec2 cell = Vec2{MaterialNodePictureSize, MaterialNodePictureSize} /
+                      static_cast<float>(MaterialNodeValueSide);
+    const Vec2 local = Vec2{MaterialNodePicturePadding, MaterialNodePicturePadding} +
+                       (NodeValueCheckCell + Vec2{0.5f, 0.5f}) * cell;
+    const Vec2 point = picture->GetGeometry().render.Apply(local);
+    if (!app->RoutePointer({.type = ui::PointerEventType::Move, .position = point})) {
+        return false;
+    }
+
+    const double frequency = static_cast<double>(platform::MonotonicTickFrequency());
+    const uint64 start = platform::MonotonicTicks();
+    bool drawn = true;
+    while (drawn && (picture->ValueText().IsEmpty() || !app->IsToolTipOpen(0)) &&
+           static_cast<double>(platform::MonotonicTicks() - start) / frequency <
+               NodeValueCheckSeconds) {
+        drawn = context.drawFrames.Execute();
+        Update();
+    }
+
+    // 마지막 Update가 넣은 글을 그린다.
+    drawn = drawn && context.drawFrames.Execute();
+    const bool isRight = picture->ValueText() == NodeValueCheckText && app->IsToolTipOpen(0);
+    if (!isRight) {
+        Log::Error(LogEditorMaterial,
+                   "The value tooltip shows \"{Text}\" instead of \"{Expected}\"",
+                   picture->ValueText(), NodeValueCheckText);
+    }
+
+    const bool captured = !context.capture.IsBound() || context.capture.Execute(NodeValueCapture);
+    // 캔버스 귀퉁이로 옮기면 툴팁이 닫히고 읽기를 거둔다.
+    const Vec2 away = canvas_->GetGeometry().render.Apply({1, 1});
+    const bool left =
+        app->RoutePointer({.type = ui::PointerEventType::Move, .position = away}).IsOk();
+    Update();
+    return drawn && isRight && captured && left && picture->ValueText().IsEmpty();
+}
+
 bool MaterialEditorWindow::SelfCheckNodePreviews(const PanelSelfCheckContext& context) noexcept {
     if (!nodePreviews_ || !context.drawFrames.IsBound()) {
         return true;
@@ -186,12 +240,14 @@ bool MaterialEditorWindow::SelfCheckNodePreviews(const PanelSelfCheckContext& co
     const Guid color = add(NodePreviewCheckColor, NodePreviewCheckColorPlace);
     const Guid broken = add(NodePreviewCheckBroken, NodePreviewCheckBrokenPlace);
     const Guid time = add(NodePreviewCheckTime, NodePreviewCheckTimePlace);
+    const Guid coordinate = add(NodePreviewCheckCoordinate, NodePreviewCheckCoordinatePlace);
     canvas_->ClearSelection();
     usize edits = 0;
-    if (expect(!(color == Guid{}) && !(broken == Guid{}) && !(time == Guid{}),
-               "three nodes can be added")) {
+    if (expect(!(color == Guid{}) && !(broken == Guid{}) && !(time == Guid{}) &&
+                   !(coordinate == Guid{}),
+               "four nodes can be added")) {
         edits = NodePreviewCheckEdits;
-        const Guid added[] = {color, broken, time};
+        const Guid added[] = {color, broken, time, coordinate};
         for (const Guid& node : added) {
             const GraphNodeElement* element = canvas_->FindNodeElement(node);
             if (expect(element != nullptr && element->Content().bodyArrow,
@@ -207,11 +263,14 @@ bool MaterialEditorWindow::SelfCheckNodePreviews(const PanelSelfCheckContext& co
             return picture && picture->HasBrush();
         };
         expect(settle(), "the node previews are compiled and drawn");
-        expect(hasBrush(color) && hasBrush(time), "nodes show their result");
+        expect(hasBrush(color) && hasBrush(time) && hasBrush(coordinate),
+               "nodes show their result");
         const SharedPtr<MaterialNodePicture> problem = pictureOf(broken);
         expect(problem && problem->HasProblem(), "a node with a missing input shows a warning");
         expect(!context.capture.IsBound() || context.capture.Execute(NodePreviewCapture),
                "the node previews can be captured");
+        expect(SelfCheckNodeValue(context, coordinate),
+               "the tooltip of a node preview shows the value under the cursor");
 
         const bool wasRealtime = nodePreviews_->IsRealtime();
         const bool toggled = commands_->Execute(MaterialEditorRealtimeNodesCommand);
