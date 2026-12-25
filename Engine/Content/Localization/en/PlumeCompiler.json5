@@ -299,6 +299,14 @@
       "source": "A switch node pin exists but is being set directly using Set node! Please use the stack UI to resolve the conflict. Output Pin: {Name}",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
+    "Plume.Compile.StaticVariableInconsistent": {
+      "source": "Static variable {Name} is not set to a consistent value; make all values equal",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
+    "Plume.Compile.StaticVariableScriptsDiffer": {
+      "source": "Static variable {Name} has different values in system spawn and system update; the system update value is used",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
     "Plume.Compile.SubtractPositions": {
       "source": "The subtract operation cannot be used for more than two positions."
     },

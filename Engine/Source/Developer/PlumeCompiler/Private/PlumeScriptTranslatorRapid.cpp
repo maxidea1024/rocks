@@ -365,7 +365,7 @@ bool PlumeScriptTranslator::LowerAssignment(uint32 node) noexcept {
         // 대상 이름에 쓰기 규칙으로 쓴다(별칭 규칙 적용 — StackContext·Module).
         const Name written = AliasName(node, target, id, target);
         if (!written.IsNone()) {
-            head = WriteParameter(node, head, written, target, value, id, target);
+            head = WriteParameter(node, head, written, target, value, id, target, type.isStatic);
         }
     }
 
