@@ -951,11 +951,13 @@ public:
     //
     // 재생 중인 자세에서 고른 본만 더 옮긴다. 자식 본은 함께 움직이고 나머지는 애니메이션을 그대로
     // 따른다. skinning, 소켓, 물리 body, 천이 모두 옮긴 자세를 쓴다. 저장하지 않으며, 본 이름으로
-    // 기억하므로 메시나 클립을 바꿔도 남는다. 메시에 없거나 지금 LOD에서 계산하지 않는 본의 값은
-    // 기억만 한다. leader의 자세를 따르거나, enableAnimation이 꺼졌거나, noSkeletonUpdate나
-    // forceRefPose를 켠 동안에는 보이지 않는다. EvaluateAnimationBones의 결과에는 들지 않는다.
+    // 기억하므로 메시나 클립을 바꿔도 남는다(UE는 클립을 바꾸면 비운다). 메시에 없는 본의 값은
+    // 기억만 한다. forceRefPose를 켜거나 leader의 자세를 따르는 동안에는 보이지 않는다.
+    // enableAnimation이 꺼졌거나 noSkeletonUpdate를 켠 동안에는 자세가 멈춰 있어, 다시 켠 뒤에
+    // 바뀐 목록을 따른다. EvaluateAnimationBones의 결과에는 들지 않는다.
 
-    // 본의 값을 넣거나 바꾸고 자세를 바로 다시 계산한다(UE ModifyBone). offset은 재생 중인 본의
+    // 본의 값을 넣거나 바꾸고 자세를 바로 다시 계산한다(UE ModifyBone). 애니메이션 이벤트의 처리기
+    // 안에서 바꾸면 그 진행이 끝난 뒤의 계산이 따른다. offset은 재생 중인 본의
     // 좌표계에서 더하는 변환이다: 새 local = offset × 재생 중인 local. bone은 World의 이름 풀에
     // 있는 이름이다.
     //
@@ -966,7 +968,8 @@ public:
     //   if (auto set = mesh.SetPreviewBoneOffset(headName, offset); !set) { return set; }
     //
     // 오류: 이름이 비었거나 offset이 유한한 단위 회전 변환이 아니면 InvalidArgument, 할당 실패.
-    // 실패하면 그대로다.
+    // 실패하면 그대로다. 자세를 계산할 버퍼를 잡지 못한 것은 오류가 아니다. Warning을 남기고 다음
+    // Tick이 다시 계산한다.
     Result<void> SetPreviewBoneOffset(Name bone, const Transform& offset) noexcept;
     // 목록을 통째로 바꾼다. 여러 본을 함께 끌거나 실행 취소로 되돌릴 때 자세를 한 번만 계산한다.
     // 오류: SetPreviewBoneOffset과 같고, 같은 본이 두 번 있으면 InvalidArgument다.
@@ -975,6 +978,14 @@ public:
     Span<const PreviewBoneOffset> PreviewBoneOffsets() const noexcept;
     // 본의 값이다. 넣지 않았으면 비었다(UE FindModifiedBone).
     Optional<Transform> FindPreviewBoneOffset(Name bone) const noexcept;
+    // 옮기지 않았을 때의 본 자리다(component 공간). 부모를 옮겼으면 그것은 들어 있다. gizmo와 숫자
+    // 칸이 새 offset을 셈하는 기준이다: 본의 변환 = offset × 기준. 메시를 로드하지 않았거나 메시에
+    // 없는 본이면 비었다.
+    //
+    // 사용 예(본을 component 공간의 wanted로 옮기는 값):
+    //   const Optional<Transform> base = mesh.FindPreviewBoneBase(headName);
+    //   if (base) { offset = wanted.RelativeToDiscardShear(*base); }
+    Optional<Transform> FindPreviewBoneBase(Name bone) const noexcept;
     // 본의 값을 빼고 자세를 다시 계산한다(UE RemoveBoneModification). 있었으면 참이다.
     bool RemovePreviewBoneOffset(Name bone) noexcept;
     // 모두 뺀다(UE ResetModifiedBone).
@@ -1893,7 +1904,7 @@ private:
 #if ROCKS_WITH_EDITOR_DATA
     // 목록이 없으면 만든다. 오류: 할당 실패.
     Result<void> MakePreviewPose() noexcept;
-    // 목록이 바뀐 뒤 자세를 다시 계산한다.
+    // 목록이 바뀐 뒤 자세를 다시 계산한다. 시간을 진행하는 중이면 그 뒤의 평가에 맡긴다.
     void RefreshPreviewPose() noexcept;
 #endif
 
@@ -2180,10 +2191,9 @@ private:
     // EvaluateAnimationBones의 작업 버퍼다(처음 부를 때 만든다).
     ROCKS_NATIVE() UniquePtr<SkeletalMeshBoneQuery> boneQuery_;
 
-#if ROCKS_WITH_EDITOR_DATA
-    // 편집 미리 보기가 옮긴 본이다. 비면 다음 평가가 없앤다.
+    // 편집 미리 보기가 옮긴 본이다. 비면 다음 평가가 없앤다. 에디터 데이터가 없는 빌드에서는 늘
+    // null이다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshPreviewPose> previewPose_;
-#endif
     // morph override(UE transient MorphTargetCurves — 저장하지 않는다)다. 같은 순서의 이름·값이다.
     ROCKS_NATIVE() Array<Name> morphOverrideNames_;
     ROCKS_NATIVE() Array<float> morphOverrideValues_;

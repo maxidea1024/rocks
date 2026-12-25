@@ -240,6 +240,12 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
     clipLocalShown_ = false;
     clipCurves_.Clear();
     RebuildClipBinding();
+    // 클립이 있으면 위에서 평가했다. 물리 body와 천은 옮긴 자세에서 만든다.
+    if (!hasClipBinding_ && HasPreviewPose() && enableAnimation_ && !noSkeletonUpdate_ &&
+        !useRefPoseOnInitAnim_ && LeaderPoseComponent().IsNull()) {
+        EvaluateAnimationPose();
+    }
+
     // per-poly 대체 재질(슬롯 0)이 새 메시 값을 따른다(곧 물리 상태를 다시 만든다 — PhysicsModule
     // 9.9.1절 PH9e2b2). 새 메시의 원천 없음은 다시 알린다(이유가 다를 수 있다).
     UpdateBodyMaterialValue();

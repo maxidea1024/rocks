@@ -31,6 +31,9 @@ struct SkeletalMeshPreviewPose {
     Array<PreviewBoneOffset> offsets;
     // Fill이 돌려놓을 local 값이다(offsets와 길이가 같다).
     Array<Transform3f> kept;
+    // 목록을 바꾼 뒤 아직 자세를 채우지 않았다. 다음 채우기는 지금 LOD에서 계산하지 않는 본까지
+    // 채워, 뺀 값이 그 본에 남지 않게 한다.
+    bool changed = false;
 };
 
 } // namespace rocks

@@ -119,9 +119,12 @@ Result<void> SkeletalMeshComponent::SetPreviewBoneOffset(Name bone,
         return made;
     }
 
-    auto set = previewPose_->Set(value);
+    if (auto set = previewPose_->Set(value); !set) {
+        return set;
+    }
+
     RefreshPreviewPose();
-    return set;
+    return Result<void>::Success();
 }
 
 Result<void>
@@ -161,6 +164,28 @@ Optional<Transform> SkeletalMeshComponent::FindPreviewBoneOffset(Name bone) cons
     return found != nullptr ? Optional<Transform>(found->offset) : Optional<Transform>();
 }
 
+Optional<Transform> SkeletalMeshComponent::FindPreviewBoneBase(Name bone) const noexcept {
+    const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
+    const Span<const Transform3f> component = ComponentSpaceTransforms();
+    const int32 index = mesh != nullptr ? mesh->bones.FindBone(bone) : -1;
+    if (index < 0 || component.Size() != mesh->bones.BoneCount()) {
+        return {};
+    }
+
+    const usize slot = static_cast<usize>(index);
+    if (!clipLocalShown_) {
+        // 참조 자세이거나 밖에서 쓴 자세다.
+        return component[slot].ToTransform();
+    }
+
+    const int32 parent = mesh->bones.ParentIndex(static_cast<uint32>(index));
+    const Transform3f base =
+        parent < 0 ? clipLocal_[slot]
+                   : Transform3f::MultiplyDiscardShear(clipLocal_[slot],
+                                                       component[static_cast<usize>(parent)]);
+    return base.ToTransform();
+}
+
 bool SkeletalMeshComponent::RemovePreviewBoneOffset(Name bone) noexcept {
     if (!previewPose_ || !previewPose_->Remove(bone)) {
         return false;
@@ -196,8 +221,10 @@ Result<void> SkeletalMeshComponent::MakePreviewPose() noexcept {
 }
 
 void SkeletalMeshComponent::RefreshPreviewPose() noexcept {
-    // 평가할 수 없으면 다시 평가할 수 있게 된 뒤의 Tick이 맞춘다.
-    if (CanAnimate()) {
+    previewPose_->changed = true;
+    // 평가할 수 없으면 다시 평가할 수 있게 된 뒤의 Tick이 맞춘다. 시간을 진행하는 중에 평가하면
+    // 관성 블렌드가 이번 시간을 진행 전 자세로 쓴다.
+    if (CanAnimate() && !isAnimationBusy_) {
         EvaluateAnimationPose();
     }
 }

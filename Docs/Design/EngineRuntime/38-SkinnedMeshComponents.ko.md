@@ -407,6 +407,7 @@ UE `ULODSyncComponent`(`LODSyncComponent.h`·`.cpp` — 5.8)다. 한 Actor의 �
 | `SetPreviewBoneOffsets(offsets)` | (없음) | 목록을 통째로 바꾼다. 여러 본을 함께 끌 때와 실행 취소에 쓴다 |
 | `PreviewBoneOffsets()` | `GetBoneControllers` | 지금 목록이다(넣은 순서) |
 | `FindPreviewBoneOffset(bone)` | `FindModifiedBone` | 본의 값이다 |
+| `FindPreviewBoneBase(bone)` | (없음) | 옮기지 않았을 때의 본 자리다(component 공간) |
 | `RemovePreviewBoneOffset(bone)` | `RemoveBoneModification` | 본의 값을 뺀다 |
 | `ClearPreviewBoneOffsets()` | `ResetModifiedBone` | 모두 뺀다 |
 
@@ -414,18 +415,20 @@ UE `ULODSyncComponent`(`LODSyncComponent.h`·`.cpp` — 5.8)다. 한 Actor의 �
 
 **뜻.** 값은 재생 중인 본의 좌표계에서 더하는 변환이다. 새 local = `offset` × 재생 중인 local이고, scale, 회전, 이동 순으로 적용한다. 부모 기준 값을 통째로 바꾸는 것이 아니므로 클립을 재생하면 애니메이션 위에서 함께 움직인다. UE의 `Replace`와 `BCS_BoneSpace`가 같은 결과다. UE는 component 공간을 거치므로 부모의 scale이 축마다 다르고 회전이 섞이면 조금 다를 수 있다. 자식은 함께 움직이고 다른 본은 애니메이션을 그대로 따른다.
 
-gizmo와 숫자 칸은 옮기기 전의 본 자리를 기준으로 셈한다. 옮긴 본의 월드 변환이 `offset` × 기준이므로 기준은 `offset`의 역변환 × 본의 월드 변환이다(UE `GetRelativeTransformReverse`).
+gizmo와 숫자 칸은 옮기지 않았을 때의 본 자리를 기준으로 셈한다. `FindPreviewBoneBase`가 준다. 옮긴 본의 변환이 `offset` × 기준이다. UE는 `offset`의 역변환을 본의 변환에 곱해 구하는데(`GetRelativeTransformReverse`), scale이 0이거나 축마다 다른 scale에 회전이 섞이면 구할 수 없다.
 
 **넣는 자리.** 단일 클립, 컴포지션, 관성 블렌드까지 끝난 local에 곱해 component 공간을 채우고, local은 곱하기 전 값으로 돌려놓는다. 관성 블렌드와 다음 평가가 옮긴 값을 다시 읽지 않는다. 컴포넌트의 자세가 곧 옮긴 자세이므로 skinning, 소켓, kinematic body, motor 목표, 물리 섞기, 천이 따로 할 일 없이 모두 그것을 쓴다. morph와 커브는 그대로다.
 
 **규칙.**
 
-- 바꾸면 자세를 바로 다시 계산한다. 물리와 천은 다음 Tick에 따라온다. 클립이 없으면 참조 자세 위에 더한다.
-- 본 이름으로 기억하므로 메시, 클립, 애니메이션 모드를 바꿔도, 다시 등록해도 남는다. 메시에 없거나 지금 LOD에서 계산하지 않는 본의 값은 기억만 한다. 이름은 World의 이름 풀에 있는 것이다.
+- 바꾸면 자세를 바로 다시 계산한다. 물리와 천은 다음 Tick에 따라온다. 클립이 없으면 참조 자세 위에 더한다. 애니메이션 이벤트의 처리기 안에서 바꾸면 그 진행이 끝난 뒤의 계산이 따른다.
+- 본 이름으로 기억하므로 메시, 클립, 애니메이션 모드를 바꿔도, 다시 등록해도 남는다. UE는 클립을 바꾸면 비운다(`UAnimPreviewInstance::SetAnimationAsset`). 비우려면 부르는 쪽이 `ClearPreviewBoneOffsets`를 부른다. 메시에 없는 본의 값은 기억만 한다. 이름은 World의 이름 풀에 있는 것이다.
+- 메시를 다시 읽으면 옮긴 자세에서 물리 body와 천을 만든다.
+- 지금 LOD에서 계산하지 않는 본은 목록을 바꿀 때만 기준 local로 한 번 맞춘다. 뺀 값이 그 본에 남지 않는다.
 - 항등 값도 목록에 남는다. 없애려면 뺀다.
 - 자세를 계산하지 않는 동안(leader를 따름, `enableAnimation`이 꺼짐, `noSkeletonUpdate`)에는 자세가 바뀌지 않는다. 다시 계산하면 그때 목록을 따른다. `forceRefPose`를 켜면 옮긴 본도 보이지 않는다(UE와 같다). follower는 leader의 옮긴 자세를 쓰고 자기 목록은 쓰지 않는다.
 - `EvaluateAnimationBones`는 애니메이션의 자세를 묻는 함수라 옮긴 값을 넣지 않는다.
 - 이름이 비었거나 유한한 단위 회전 변환이 아니면 `InvalidArgument`다. 목록에 같은 본이 두 번 있어도 그렇다. 실패하면 그대로다.
 - UE의 커브 컨트롤러(`bCurveController`)와 키 넣기(`SetKey`)는 애니메이션 편집기의 일이라 하지 않는다.
 
-시험 `SkeletalMeshPreviewPose_*`(`SkeletalMeshPreviewPoseTests.cpp`): 참조 자세 위, 재생 중인 본의 좌표계(회전·이동·scale과 자식), 재생을 따라감과 단일 노드 끝, 목록 바꾸기, 쓸 수 없는 값, 메시 다시 읽기와 없는 본, 계산하지 않는 동안, 관성 블렌드와 본 질의, 할당 실패, 물리 body와 소켓.
+시험 `SkeletalMeshPreviewPose_*`(`SkeletalMeshPreviewPoseTests.cpp`): 참조 자세 위, 재생 중인 본의 좌표계(회전·이동·scale과 자식), 재생을 따라감과 단일 노드 끝, 목록 바꾸기, 쓸 수 없는 값, 메시 다시 읽기와 새 body의 자리, 없는 본, 계산하지 않는 동안과 leader, 계산하지 않는 LOD의 본, 이벤트 처리기 안, 옮기지 않은 자리, 관성 블렌드와 본 질의, 할당 실패, 물리 body와 소켓.

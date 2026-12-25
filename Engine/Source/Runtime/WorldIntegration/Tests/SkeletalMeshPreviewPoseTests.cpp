@@ -212,13 +212,125 @@ TEST(SkeletalMeshPreviewPose_SurvivesAMeshReload) {
     PreviewRig rig;
     REQUIRE(rig.ready && rig.Set("tail", Shift(ArmShift)));
     CHECK(rig.IsReference() && rig.Count() == 1);
-    REQUIRE(rig.Set("arm", Shift(ArmShift)) && rig.ApplyMesh(HeroAsset) && rig.Tick(HalfBlend));
+    REQUIRE(rig.Set("arm", Shift(ArmShift)) && rig.ApplyMesh(HeroAsset));
     CHECK(rig.IsPose(0.0f, ReferenceArm + 5.0f) && rig.Count() == 2);
     // 메시를 놓은 동안에도 값을 넣고 뺄 수 있다.
     REQUIRE(rig.SetMesh({}));
     CHECK(rig.Set("root", Shift(RootShift)) && rig.Remove("tail"));
-    REQUIRE(rig.SetMesh(HeroAsset) && rig.ApplyMesh(HeroAsset) && rig.Tick(HalfBlend));
+    REQUIRE(rig.SetMesh(HeroAsset) && rig.ApplyMesh(HeroAsset));
     CHECK(rig.IsPose(2.0f, ReferenceArm + 5.0f));
+    // 멈춘 동안 다시 읽으면 기준 pose로 두고, 풀린 뒤에 따른다.
+    const auto setFrozen = [&](bool value) noexcept {
+        return rig.With([&](SkeletalMeshComponent& c) noexcept {
+            c.SetNoSkeletonUpdate(value);
+            return true;
+        });
+    };
+    REQUIRE(setFrozen(true) && rig.ApplyMesh(HeroAsset));
+    CHECK(rig.IsReference());
+    REQUIRE(setFrozen(false) && rig.Tick(HalfBlend));
+    CHECK(rig.IsPose(2.0f, ReferenceArm + 5.0f));
+}
+
+// 지금 LOD에서 계산하지 않는 본에도 뺀 값이 남지 않는다.
+TEST(SkeletalMeshPreviewPose_ReachesBonesTheLodSkips) {
+    // SetForcedLodModel의 값이다(1부터). 둘째 LOD는 root만 계산한다.
+    constexpr int32 AllBones = 1;
+    constexpr int32 RootOnly = 2;
+    constexpr uint32 Lods = 2;
+    PreviewRig rig;
+    REQUIRE(rig.ready);
+    const auto mesh = rig.assets.ReadWithLods(rig.fixture.allocator, Lods, 0, SkeletonAsset, true);
+    REQUIRE(mesh && rig.With([&](SkeletalMeshComponent& c) noexcept {
+        return c.ApplyLoadedSkinnedMesh(HeroAsset, mesh).IsOk();
+    }));
+    const auto useLod = [&](int32 model) noexcept {
+        return rig.With([&](SkeletalMeshComponent& c) noexcept {
+            return c.SetForcedLodModel(model).IsOk();
+        }) && rig.Tick(0.0) &&
+               rig.Tick(0.0);
+    };
+    REQUIRE(rig.HoldClip(0.5f) && rig.Set("arm", Shift(ArmShift)) && useLod(AllBones));
+    REQUIRE(rig.IsPose(0.0f, HeldArm + 5.0f) && useLod(RootOnly));
+    REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept { return c.PredictedLod() == 1; }));
+    REQUIRE(rig.Remove("arm"));
+    CHECK(rig.IsReference());
+    REQUIRE(rig.Set("root", Shift(RootShift)));
+    CHECK(rig.IsPose(2.0f, ReferenceArm));
+    REQUIRE(rig.Set("arm", Shift(ArmShift)));
+    CHECK(rig.IsPose(2.0f, ReferenceArm + 5.0f));
+    REQUIRE(useLod(AllBones));
+    CHECK(rig.IsPose(2.0f, HeldArm + 5.0f));
+}
+
+// leader를 따르는 동안의 변경은 기억했다가, 놓으면 따른다.
+TEST(SkeletalMeshPreviewPose_WaitsWhileFollowingALeader) {
+    PreviewRig rig;
+    REQUIRE(rig.ready && rig.Set("arm", Shift(ArmShift)));
+    const ObjectHandle leader = rig.fixture.AddMesh();
+    const auto follow = [&](ObjectHandle target) noexcept {
+        return rig.With([&](SkeletalMeshComponent& c) noexcept {
+            return c.SetLeaderPoseComponent(target).IsOk();
+        });
+    };
+    REQUIRE(!leader.IsNull() && follow(leader) && rig.Set("root", Shift(RootShift)));
+    REQUIRE(rig.Tick(HalfBlend) && rig.Count() == 2);
+    REQUIRE(follow({}) && rig.Tick(HalfBlend));
+    CHECK(rig.IsPose(2.0f, ReferenceArm + 5.0f));
+}
+
+// 시간을 진행하는 중의 처리기가 바꾸면 그 진행이 끝난 평가가 따른다.
+TEST(SkeletalMeshPreviewPose_ChangesInsideAnEventHandler) {
+    constexpr float PlayedArm = 30.0f;
+    bool waited = false;
+    PreviewRig rig;
+    const MutableComposition data = rig.Pose("Body", "DefaultSlot", 0.0f, PlayedArm);
+    REQUIRE(rig.ready && data && rig.AddEvent(data, "Hit", 0.4f, 0.0f, true));
+    REQUIRE(rig.Apply(Attack, data));
+    const Name arm = rig.N("arm");
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        return c.clipEvent
+            .TryAddLambda([&rig, &waited, arm](WeakObjectRef<SkeletalMeshComponent>,
+                                               const SkeletalMeshClipEvent&) noexcept {
+                (void)rig.With([&](SkeletalMeshComponent& mesh) noexcept {
+                    const float before = mesh.ComponentSpaceTransforms()[Arm].translation.x;
+                    waited = mesh.SetPreviewBoneOffset(arm, Shift(ArmShift)).IsOk() &&
+                             mesh.ComponentSpaceTransforms()[Arm].translation.x == before;
+                    return true;
+                });
+            })
+            .IsOk();
+    }));
+    REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(0.3) && !waited);
+    CHECK(rig.IsPose(0.0f, PlayedArm));
+    REQUIRE(rig.Tick(0.2));
+    CHECK(waited && rig.IsPose(0.0f, PlayedArm + 5.0f) && rig.Count() == 1);
+}
+
+// 옮기지 않았을 때의 자리는 자기 값만 빼고 부모의 값은 넣는다. 역변환이 없는 값이어도 된다.
+TEST(SkeletalMeshPreviewPose_FindsTheBaseOfABone) {
+    PreviewRig rig;
+    REQUIRE(rig.ready);
+    const auto isBase = [&](StringView bone, const Vec3d& expected) noexcept {
+        const Name name = rig.N(bone);
+        return rig.With([&](SkeletalMeshComponent& c) noexcept {
+            const auto base = c.FindPreviewBoneBase(name);
+            return base && (base->translation - expected).Length() <= PoseTolerance &&
+                   base->scale == Vec3d::One();
+        });
+    };
+    CHECK(isBase("arm", Vec3d(ReferenceArm, 0.0, 0.0)));
+    REQUIRE(rig.HoldClip(0.5f) && rig.Set("root", QuarterTurn()));
+    const Transform flat(Quatd::Identity(), Vec3d(ArmShift, 0.0, 0.0), Vec3d::Zero());
+    REQUIRE(rig.Set("arm", flat));
+    CHECK(isBase("root", Vec3d::Zero()) && isBase("arm", Vec3d(0.0, HeldArm, 0.0)));
+    const Name missing = rig.N("tail");
+    CHECK(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        return !c.FindPreviewBoneBase(missing) && !c.FindPreviewBoneBase(Name{});
+    }));
+    REQUIRE(rig.SetMesh({}));
+    const Name arm = rig.N("arm");
+    CHECK(rig.With([&](SkeletalMeshComponent& c) noexcept { return !c.FindPreviewBoneBase(arm); }));
 }
 
 // 자세를 계산하지 않는 동안에는 보이지 않거나 멈춰 있고, 다시 계산하면 그때 목록을 따른다.
@@ -347,6 +459,24 @@ TEST(SkeletalMeshPreviewPose_MovesBodiesAndSockets) {
     rig.Frames(Frames);
     CHECK(ragdoll_test_support::Near(rig.Read(body).location.z, Lift));
     CHECK(ragdoll_test_support::Near(rig.Read(body).location.x, BoneSpacing * 2.0));
+
+    // 섞이는 본의 부모를 옮겨도 프레임마다 쌓이지 않는다.
+    const Name root = rig.assets.Intern("root");
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.SetPreviewBoneOffset(root, up));
+    });
+    rig.Frames(Frames * 2);
+    CHECK(ragdoll_test_support::Near(rig.Read(body).location.z, Lift * 2.0));
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.RemovePreviewBoneOffset(root));
+    });
+
+    // 메시를 다시 읽으면 새 body가 옮긴 자리에 생긴다.
+    REQUIRE(rig.ApplyMesh(mesh, rig.MakePhysics(BodyCollisionResponse::Enabled, false)));
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        body = component.PhysicsBodies()[static_cast<usize>(HandBody)];
+    });
+    CHECK(ragdoll_test_support::Near(rig.Read(body).location.z, Lift));
     rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
         component.ClearPreviewBoneOffsets();
     });
