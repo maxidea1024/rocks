@@ -12,7 +12,7 @@ class World;
 namespace rocks::detail {
 
 // 상태와 AbilityStateData의 글 사이의 변환이다(Docs/Design/Abilities 10.3절).
-struct AbilityStateText {
+struct ROCKS_ABILITIES_API AbilityStateText {
     // 오류: 할당 실패, Record의 크기 한도를 넘으면 CapacityExceeded. 실패하면 out은 그대로다.
     static Result<void> Write(World& world, const AbilitySaveState& state, String& out) noexcept;
 

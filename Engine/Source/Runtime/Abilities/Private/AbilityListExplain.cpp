@@ -116,7 +116,7 @@ private:
 
     // 능력에 묻지 못했다. 이미 막혔으면 CanActivate는 여기까지 오지 않으므로 그 까닭을 답한다.
     Result<void> Unasked(StringView what, AbilityFailure failure, ErrorCode error) noexcept {
-        if (grant_.IsLost()) {
+        if (!list_.IsKept(grant_)) {
             return CheckKept();
         }
 
@@ -132,7 +132,7 @@ private:
     // 능력에 물은 바로 뒤, 그 답을 적기 전에 부른다. 묻는 동안 능력이 빠졌으면 더 볼 것이 없다.
     // 이미 막혔으면 CanActivate는 여기까지 묻지 않았으므로 lost_를 켜고 그 까닭을 답한다.
     Result<void> CheckKept() noexcept {
-        if (!grant_.IsLost()) {
+        if (list_.IsKept(grant_)) {
             return Result<void>::Success();
         }
 

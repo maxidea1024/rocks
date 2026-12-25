@@ -208,7 +208,11 @@ TEST(WorldSave_RemovedComponentKeepsItsLastAnswer) {
     REQUIRE(scene.Move(MovedPlace) && scene.Return());
     REQUIRE(scene.world->DestroyComponent(scene.MeterOf(scene.Find(FirstEntity))));
     REQUIRE(scene.Frame() && !scene.Read().exists);
+    // 지워진 Component를 읽으려 하지 않는다. 읽으면 Error가 남는다.
+    LogProbe log("could not be saved", LogLevel::Error);
+    REQUIRE(log.started);
     REQUIRE(scene.Move(LaterPlace) && scene.Return());
+    CHECK(log.Count() == 0);
     CHECK(scene.Read().readingAtRegister == LiveValue && scene.IsAt(LaterPlace));
 }
 

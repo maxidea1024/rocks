@@ -61,11 +61,6 @@ struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
         return leaving != Leaving::No;
     }
 
-    // 이미 뺐거나 빼기로 했다. 능력에 물은 뒤에 본다.
-    bool IsLost() const noexcept {
-        return gone || IsLeaving();
-    }
-
     // 이미 더 세게 빼기로 했으면 그대로다.
     void Leave(Leaving how) noexcept {
         leaving = leaving < how ? how : leaving;

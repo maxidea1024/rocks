@@ -21,6 +21,9 @@ using abilities_fixture::TestRuleProbe;
 // 저장한 상태가 같은지다. 시각은 아주 작은 차이를 같게 본다. 다르면 어디가 다른지 출력한다.
 bool Same(const AbilitySaveState& left, const AbilitySaveState& right) noexcept;
 
+// 저장한 attribute의 바탕값이다. 없으면 Fatal이다.
+float& SavedBase(AbilitySaveState& state, const AttributeKey& attribute) noexcept;
+
 // 효과와 능력을 쿠킹해 두고, 컴포넌트에 걸고, 저장하고 복구한다. 게임 규칙의 호출은 rules에 적는다.
 struct SaveScene : GrantPreloadScene {
     // 효과를 만드는 함수가 쓰는 태그다.

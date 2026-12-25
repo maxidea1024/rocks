@@ -81,6 +81,9 @@ public static partial class PolicyChecks
         // 시험이 콘솔 명령을 직접 등록하고 묶는다(Abilities AB10b — EngineModular 링크).
         "Engine/Source/Runtime/Abilities/Private/AbilityCommands.h",
         "Engine/Source/Runtime/Abilities/Private/AbilityConsole.h",
+        "Engine/Source/Runtime/Abilities/Private/AbilityConsoleSubsystem.h",
+        // 시험이 저장한 상태의 글을 직접 쓰고 읽는다(Abilities AB8c — EngineModular 링크).
+        "Engine/Source/Runtime/Abilities/Private/Script/AbilityStateText.h",
         // 시험이 수치의 합산과 다시 세는 순서, 태그의 수, 적용 값의 셈, 효과의 일정을 직접 돌린다(Abilities AB1·AB2 — EngineModular 링크).
         "Engine/Source/Runtime/Abilities/Private/AbilitySystemAccess.h",
         "Engine/Source/Runtime/Abilities/Private/AbilitySystemState.h",

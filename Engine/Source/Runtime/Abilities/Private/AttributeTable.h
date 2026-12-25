@@ -90,6 +90,11 @@ public:
     Result<void> SetBase(const AttributeKey& key, float value) noexcept;
     Result<void> Apply(const AttributeKey& key, AttributeOp op, float magnitude) noexcept;
 
+    // 붙은 순서의 묶음이다.
+    Span<const UniquePtr<AttributeSetRecord>> Sets() const noexcept {
+        return sets_.View();
+    }
+
     // 값이 있는 수치마다 붙은 순서로 visit(node)를 부른다. 반환이 실패면 멈추고 그것을 돌려준다.
     template <class Visit>
     Result<void> ForEachValue(const Visit& visit) const noexcept {

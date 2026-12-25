@@ -126,6 +126,16 @@ bool SameKit(const AbilitySavedKit& left, const AbilitySavedKit& right) noexcept
 
 } // namespace
 
+float& SavedBase(AbilitySaveState& state, const AttributeKey& attribute) noexcept {
+    for (AbilitySavedAttribute& saved : state.attributes) {
+        if (saved.attribute == attribute.field) {
+            return saved.baseValue;
+        }
+    }
+
+    platform::Fatal("Test attribute was not saved");
+}
+
 bool Same(const AbilitySaveState& left, const AbilitySaveState& right) noexcept {
     const bool sameAttributes =
         SameItems("attributes", left.attributes, right.attributes,

@@ -211,8 +211,10 @@ Result<SavedFieldCapture> LevelActorTracker::CaptureObject(World& world, ObjectH
         }
 
         object = found.Value();
-        // 게임이 파괴를 요청해 곧 사라질 Component다. 지운 것과 같다.
-        if (world.IsPendingDestroy(object)) {
+        // 파괴를 요청했거나, 파괴했지만 아직 회수하지 않은 Component다. 지운 것과 같다.
+        const auto lifecycle = objects.InspectLifecycle(world.Access(), object);
+        if (world.IsPendingDestroy(object) || !lifecycle ||
+            lifecycle.Value() != ObjectLifecycle::Alive) {
             return Out::Success(SavedFieldCapture::Unreadable);
         }
     }
