@@ -86,11 +86,14 @@ Result<void> MeshSkeletonTools::Start(const StartArgs& args) noexcept {
     if (started) {
         started = detailsTab.Value()->Start({.state = state.Value(),
                                              .editing = editing.Value(),
+                                             .curves = args.curves,
+                                             .curveEdits = args.curveEdits,
                                              .shaper = args.shaper,
                                              .platform = args.platform});
     }
 
     if (!started) {
+        tab.Value()->Release();
         commands.Value()->Release();
         editing.Value()->Release();
         state.Value()->Release();

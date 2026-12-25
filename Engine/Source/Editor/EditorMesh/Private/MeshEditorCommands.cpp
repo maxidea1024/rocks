@@ -6,6 +6,7 @@
 
 #include "Clothing/Paint/ClothPaintCommands.h"
 #include "Collision/MeshCollisionCommands.h"
+#include "Curves/CurveInfoCommands.h"
 #include "Sockets/MeshSocketMenus.h"
 #include "EditorMeshLog.h"
 #include "MeshEditorRegistration.h"
@@ -290,6 +291,13 @@ Result<void> DefineMeshEditorCommands(MeshEditorKind kind, ui::CommandSet& set) 
         Log::Error(LogEditorMesh, "The socket commands could not be defined ({Error})",
                    ErrorCodeName(sockets.Error()));
         return sockets;
+    }
+
+    auto curves = DefineCurveInfoCommands(set, names.category);
+    if (!curves) {
+        Log::Error(LogEditorMesh, "The curve commands could not be defined ({Error})",
+                   ErrorCodeName(curves.Error()));
+        return curves;
     }
 
     auto views = DefineSkeletalMeshViewCommands(set, names.category);

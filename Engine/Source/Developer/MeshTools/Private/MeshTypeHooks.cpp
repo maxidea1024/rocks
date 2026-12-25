@@ -1,5 +1,6 @@
 #include <MeshTools/MeshTypeHooks.h>
 
+#include <AnimationTools/AnimationTypeHooks.h>
 #include <AssetRuntime/OutermostPackage.h>
 #include <Core/Text/NamePool.h>
 #include <MaterialSchema/VertexInputUsage.h>
@@ -7,6 +8,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <MeshSource/MeshSourceTypes.h>
+#include <MeshTools/MorphTargetEditing.h>
 #include <Object/ObjectRegistry.h>
 
 // 메시 에셋 정점 입력 태그 hook이다(Docs/Design/MeshAnimationAssets 5.6절 MA8, MaterialSystem
@@ -77,6 +79,32 @@ Result<void> StaticMeshTags(const AssetTypeHookContext& context, AssetTagSink& s
     return sink.Add(material::VertexInputTypeTagKey, material::StaticMeshVertexInputName);
 }
 
+// 커브 정보와 morph target의 이름이다(Docs/Design/MeshEditor 17.12절 MX9h1 2). 쿠킹이 읽지 않는
+// 원본의 morph도 남긴다: 이름을 바꿀 때 함께 바뀐다.
+Result<void> AddNameTags(const SkeletalMesh& mesh, NamePool& names, AssetTagSink& sink) noexcept {
+    if (auto added = AddCurveInfoTags(&names, mesh.curves, sink); !added) {
+        return added;
+    }
+
+    Array<Name> morphs(mesh.sourceLods.GetAllocator());
+    if (auto collected = CollectMorphTargetNames(mesh, names, morphs); !collected) {
+        return collected;
+    }
+
+    for (const Name morph : morphs) {
+        const auto text = names.Acquire(morph);
+        if (!text) {
+            return Result<void>::Failure(text.Error());
+        }
+
+        if (auto added = sink.Add(MorphTargetTagKey, text.Value().View()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> SkeletalMeshTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
     if (auto base = context.CallBaseTags(sink); !base) {
         return base;
@@ -105,6 +133,10 @@ Result<void> SkeletalMeshTags(const AssetTypeHookContext& context, AssetTagSink&
     if (auto added =
             sink.Add(material::VertexInputTypeTagKey, material::SkinnedMeshVertexInputName);
         !added) {
+        return added;
+    }
+
+    if (auto added = AddNameTags(*value.Value(), *names, sink); !added) {
         return added;
     }
 

@@ -2,6 +2,7 @@
 
 #include "../EditorMeshLog.h"
 #include "MorphTargetEdits.h"
+#include "MorphTargetImport.h"
 #include "MorphTargetList.h"
 #include "MorphTargetState.h"
 
@@ -9,8 +10,10 @@
 #include <Core/Move.h>
 #include <Localization/Loc.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/StackPanel.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -22,6 +25,9 @@ namespace morph_target_panel_file {
 namespace {
 
 constexpr TextLiteral SearchHint = Loc("MorphTargets.SearchHint", "Search...");
+constexpr TextLiteral ImportText = Loc("MorphTargets.ImportNew", "Import Morph Target");
+constexpr TextLiteral ImportToolTip =
+    Loc("MorphTargets.ImportNewToolTip", "Import a new morph target from a file.");
 constexpr float PartGap = 4.0f;
 
 } // namespace
@@ -39,7 +45,7 @@ Result<void> MorphTargetPanel::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!args.state || !args.edits || !args.shaper) {
+    if (!args.state || !args.edits || !args.import || !args.shaper) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -51,8 +57,9 @@ Result<void> MorphTargetPanel::Initialize(Args&& args) noexcept {
         SharedPtr<MorphTargetList>::TryMake(allocator_, allocator_,
                                             MorphTargetList::Args{.state = Move(args.state),
                                                                   .edits = Move(args.edits),
+                                                                  .import = Move(args.import),
                                                                   .commands = args.commands,
-                                                                  .shaper = Move(args.shaper),
+                                                                  .shaper = args.shaper,
                                                                   .platform = args.platform});
     auto column =
         SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Vertical);
@@ -91,6 +98,10 @@ Result<void> MorphTargetPanel::Initialize(Args&& args) noexcept {
     }
 
     if (ready) {
+        ready = AddImportButton(*column.Value(), list.Value(), args.shaper);
+    }
+
+    if (ready) {
         ready = column.Value()->TryAddSlot(top.Value(), {.after = PartGap});
     }
 
@@ -111,6 +122,50 @@ Result<void> MorphTargetPanel::Initialize(Args&& args) noexcept {
     return ready;
 }
 
+Result<void> MorphTargetPanel::AddImportButton(ui::StackPanel& column,
+                                               const SharedPtr<MorphTargetList>& list,
+                                               const SharedPtr<ui::TextShaper>& shaper) noexcept {
+    auto button = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
+    auto label = ui::MakePlainLabel(allocator_, shaper, Text(ImportText), ui::NormalFontSize);
+    if (!button || !label) {
+        return Result<void>::Failure(!button ? button.Error() : label.Error());
+    }
+
+    // 목록은 이 패널의 자식이라 단추보다 먼저 사라질 수 있다.
+    const WeakPtr<MorphTargetList> target(list);
+    auto ready =
+        button.Value()->Construct({.content = label.Value(),
+                                   .horizontalAlignment = ui::StackAlignment::Center,
+                                   .verticalAlignment = ui::StackAlignment::Center,
+                                   .onClicked = Delegate<void()>::CreateLambda([target]() noexcept {
+                                       if (const SharedPtr<MorphTargetList> shown = target.Lock()) {
+                                           shown->ImportNew();
+                                       }
+                                   })});
+    if (ready) {
+        ready = button.Value()->BindEnabled(Delegate<bool()>::CreateLambda([target]() noexcept {
+            const SharedPtr<MorphTargetList> shown = target.Lock();
+            return shown && shown->CanImportNew();
+        }));
+    }
+
+    if (ready) {
+        ready = ui::SetTextToolTip(*button.Value(), allocator_, shaper, Text(ImportToolTip));
+    }
+
+    if (ready) {
+        ready = column.TryAddSlot(
+            button.Value(),
+            {.after = PartGap, .crossBefore = PartGap, .alignment = ui::StackAlignment::Start});
+    }
+
+    if (ready) {
+        import_ = Move(button.Value());
+    }
+
+    return ready;
+}
+
 void MorphTargetPanel::Disconnect() noexcept {
     if (list_) {
         list_->Disconnect();
@@ -119,6 +174,10 @@ void MorphTargetPanel::Disconnect() noexcept {
 
 MorphTargetList* MorphTargetPanel::List() const noexcept {
     return list_.Get();
+}
+
+ui::Button* MorphTargetPanel::ImportButton() const noexcept {
+    return import_.Get();
 }
 
 ui::SearchBox* MorphTargetPanel::Search() const noexcept {

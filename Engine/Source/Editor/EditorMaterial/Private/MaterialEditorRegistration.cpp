@@ -336,7 +336,7 @@ void MaterialEditorRegistration::Release() noexcept {
     if (catalog_) {
         // 셸이 살아 있으면 이 등록부의 그래프 세션을 닫는다(창을 닫아도 세션은 남는다 — 5.1절).
         // 셸이 끝났으면 세션은 셸 그래프 편집 기반과 함께 이미 없다(5.8절 ME1c 세부 8).
-        GraphEditing* graphs = extensions_ != nullptr ? extensions_->Graphs() : nullptr;
+        GraphEditing* const graphs = Graphs();
         if (graphs != nullptr) {
             if (auto closed = graphs->CloseSessions(catalog_->Registry()); !closed) {
                 Log::Error(LogEditorMaterial,
@@ -737,6 +737,24 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
                         : Result<void>::Failure(ErrorCode::NotReady);
         });
     return Result<AssetEditorContent>::Success(Move(content));
+}
+
+GraphEditing* MaterialEditorRegistration::Graphs() const noexcept {
+    return extensions_ != nullptr ? extensions_->Graphs() : nullptr;
+}
+
+Result<nodegraph::NodeTypeRegistry*> MaterialEditorRegistration::NodeTypes() noexcept {
+    EditorAssetSession* const session =
+        extensions_ != nullptr ? extensions_->AssetSession() : nullptr;
+    if (session == nullptr || !session->IsOpen()) {
+        return Result<nodegraph::NodeTypeRegistry*>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto ready = EnsureCatalog(session->Packages().Registry().Names()); !ready) {
+        return Result<nodegraph::NodeTypeRegistry*>::Failure(ready.Error());
+    }
+
+    return Result<nodegraph::NodeTypeRegistry*>::Success(&catalog_->MutableRegistry());
 }
 
 Result<AssetId> MaterialEditorRegistration::Create(const AssetCreateArgs& args) noexcept {

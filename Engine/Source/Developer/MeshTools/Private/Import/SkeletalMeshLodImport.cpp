@@ -15,6 +15,7 @@
 
 #include "../SkeletalBoneRemap.h"
 #include "MeshLodImportSections.h"
+#include "MorphFileRecords.h"
 
 // 스킨 메시 LOD 임포트의 데이터 단계다(Docs/Design/MeshEditor 10.14절 3).
 namespace rocks {
@@ -353,6 +354,7 @@ Result<void> ReplaceLodSource(SkeletalMesh& mesh, const MeshLodImportContext& co
     target.hasBakedSource = false;
     target.bakedSource = MeshSourceData(allocator);
     target.importedWithBase = base;
+    KeepMorphFiles(target.morphFiles, input.keptMorphs);
     target.lodMaterialMap = Move(materialMap);
     mesh.sectionInfo = Move(sections);
     return AttachCloth(mesh, clothContext, lod, bindings.View(), previousOf.View(), unbound);

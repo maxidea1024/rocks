@@ -80,6 +80,12 @@ public:
         return modelChanged_;
     }
 
+    // 블렌드 프로필 말고 보이는 값이나 소켓 거르기가 바뀔 때마다 오르는 번호다. OnModelChanged에서
+    // 번호가 그대로면 프로필만 바뀐 것이라, 듣는 쪽이 행을 다시 만들지 않아도 된다.
+    uint64 ItemsRevision() const noexcept {
+        return itemsRevision_;
+    }
+
     // 에셋을 다시 읽을 때마다 부른다. 모델에 없는 값(Force Always Animated 등)만 바뀌었어도 부른다.
     // 모델과 고른 것은 이미 새 값이고, 모델도 달라졌으면 OnModelChanged가 뒤따른다.
     MulticastDelegate<void()>& OnAssetsRead() noexcept {
@@ -133,6 +139,7 @@ private:
     SkeletonSocketFilter socketFilter_ = SkeletonSocketFilter::Active;
     // 마지막 읽기가 실패했고 이미 알렸다.
     bool readFailed_ = false;
+    uint64 itemsRevision_ = 0;
     MulticastDelegate<void()> modelChanged_;
     MulticastDelegate<void()> assetsRead_;
     Optional<SkeletonSocketPreview> preview_{};

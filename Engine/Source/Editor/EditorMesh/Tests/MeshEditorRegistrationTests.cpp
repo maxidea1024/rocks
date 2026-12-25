@@ -100,7 +100,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     CHECK(shell.extensions.AssetEditorDisplayName(skeletalMesh)->SourcePattern() ==
           "SkeletalMeshEditor");
     // 창 크기는 정하지 않는다(작업 영역의 65%로 연다). 배치 판은 종류마다 따로 오른다(6.5절
-    // 1·16.5절 2·17.10절 1).
+    // 1·16.5절 2·17.12절 MX9h2 1).
     const TypeId meshTypes[] = {staticMesh, skeletalMesh};
     for (const TypeId type : meshTypes) {
         uint32 width = 1;
@@ -108,7 +108,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
         CHECK(shell.extensions.AssetEditorWindowSize(type, width, height));
         CHECK(width == 0);
         CHECK(height == 0);
-        CHECK(shell.extensions.AssetEditorLayoutVersion(type) == (type == staticMesh ? 3u : 5u));
+        CHECK(shell.extensions.AssetEditorLayoutVersion(type) == (type == staticMesh ? 3u : 7u));
     }
 
     // 명령 셋 둘에는 재임포트 넷씩이 있고 부모가 없다(6.6절·10.13절·10.14절 7). 정적 메시에는 충돌
@@ -127,7 +127,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
           staticSet->Find(editor::StaticMeshReimportNewFileCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsNewFileCommand) != nullptr);
-    CHECK(skeletalSet->Commands().Size() == 30 &&
+    CHECK(skeletalSet->Commands().Size() == 31 &&
           skeletalSet->Find(editor::SkeletalMeshClothPaintCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportNewFileCommand) != nullptr &&

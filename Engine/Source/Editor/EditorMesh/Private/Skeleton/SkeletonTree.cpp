@@ -1,6 +1,7 @@
 #include "SkeletonTree.h"
 
 #include "../EditorMeshLog.h"
+#include "SkeletonBlendHeader.h"
 #include "SkeletonEditing.h"
 #include "SkeletonModel.h"
 #include "SkeletonSelection.h"
@@ -50,13 +51,16 @@ SkeletonTree::SkeletonTree(Allocator& allocator, Args&& args) noexcept
       rename_(PendingRowRename::FindEditor::CreateLambda([this](uint32) noexcept {
           const SkeletonTreeRow* const row = FindRow(State().Model().Find(renaming_));
           return row != nullptr ? row->Editor() : nullptr;
-      })) {
+      })),
+      blendRename_(PendingRowRename::FindEditor::CreateLambda(
+          [this](uint32) noexcept { return blendHeader_->Editor(); })) {
 }
 
 SkeletonTree::~SkeletonTree() noexcept {
     Disconnect();
     if (tree_) {
         tree_->SetOnSelectionChanged({});
+        tree_->SetOnItemClicked({});
         tree_->SetOnExpansionChanged({});
         tree_->SetOnItemDoubleClicked({});
         tree_->SetOnRowDragDetected({});
@@ -64,6 +68,7 @@ SkeletonTree::~SkeletonTree() noexcept {
 
     if (header_) {
         header_->SetOnColumnsChanged({});
+        (void)header_->SetColumnMenu(SkeletonBlendColumn, {});
     }
 
     if (contextMenu_) {
@@ -103,7 +108,9 @@ Result<void> SkeletonTree::Initialize() noexcept {
         return ready;
     }
 
-    if (auto heard = args_.state->OnModelChanged().TryAddRaw(this, &SkeletonTree::Sync); !heard) {
+    if (auto heard =
+            args_.state->OnModelChanged().TryAddRaw(this, &SkeletonTree::HandleModelChanged);
+        !heard) {
         return Result<void>::Failure(heard.Error());
     }
 
@@ -120,6 +127,10 @@ Result<void> SkeletonTree::Initialize() noexcept {
     tree_->SetSelectionMode(ui::ListSelectionMode::Multi);
     tree_->SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateRaw(
         this, &SkeletonTree::HandleTreeSelectionChanged));
+    // 이미 고른 행을 누르면 고른 것이 그대로라 위의 알림이 오지 않는다. Details는 다시 그것을
+    // 보인다.
+    tree_->SetOnItemClicked(Delegate<void(uint64)>::CreateLambda(
+        [this](uint64) noexcept { State().Selection().NotifyPicked(); }));
     tree_->SetOnExpansionChanged(
         Delegate<void(uint64, bool)>::CreateRaw(this, &SkeletonTree::HandleExpansionChanged));
     tree_->SetOnItemDoubleClicked(
@@ -158,6 +169,10 @@ Result<void> SkeletonTree::BuildHeader() noexcept {
     }
 
     if (ready) {
+        ready = AddBlendColumn(row);
+    }
+
+    if (ready) {
         ready = TryAddChild(header.Value());
     }
 
@@ -180,7 +195,9 @@ void SkeletonTree::Disconnect() noexcept {
     if (tree_) {
         args_.editing->SetOnPicked({});
         rename_.Cancel();
+        blendRename_.Cancel();
         CancelEditing();
+        CancelBlendCells();
     }
 }
 
@@ -250,6 +267,7 @@ void SkeletonTree::Sync() noexcept {
         return;
     }
 
+    itemsRevision_ = State().ItemsRevision();
     syncing_ = true;
     if (auto collected = Collect(); !collected) {
         WarnTree(collected, "read the bones and sockets");
@@ -257,8 +275,12 @@ void SkeletonTree::Sync() noexcept {
         (void)filter_.Apply(SkeletonModel(allocator_), {});
     }
 
-    // 행을 반납하면 초점을 잃은 칸이 확정한다. 고치던 소켓이 없어졌을 수도 있으므로 먼저 버린다.
+    // 행을 반납하면 초점을 잃은 칸이 확정한다. 고치던 소켓이나 본이 없어졌을 수도 있으므로 먼저
+    // 버린다.
     CancelEditing();
+    CancelBlendCells();
+    DropMissingBlendProfile();
+    SyncBlendHeader();
     ApplyExpansion();
     tree_->Refresh();
     syncing_ = false;

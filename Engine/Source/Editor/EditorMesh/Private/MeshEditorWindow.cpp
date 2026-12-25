@@ -31,6 +31,11 @@
 #include "Preview/MeshSectionSelfCheck.h"
 #include "Preview/PreviewSceneTab.h"
 #include "Sockets/MeshSocketEditing.h"
+#include "Curves/CurveInfoSelfCheck.h"
+#include "Curves/CurveInfoState.h"
+#include "Curves/MeshCurveTools.h"
+#include "FindReplace/NameFindSelfCheck.h"
+#include "FindReplace/NameFindTab.h"
 #include "Morphs/MeshMorphTools.h"
 #include "Morphs/MorphTargetSelfCheck.h"
 #include "Skeleton/MeshSkeletonTools.h"
@@ -57,6 +62,7 @@
 #include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Core/Text/NamePool.h>
 #include <Localization/Loc.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
@@ -67,10 +73,12 @@
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/File.h>
+#include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -121,6 +129,10 @@ constexpr TextLiteral SkeletalMeshEditorDetailsText =
     Loc("SkeletalMeshEditor.Tab.Details", "Details");
 constexpr TextLiteral SkeletalMeshEditorMorphTargetsText =
     Loc("SkeletalMeshEditor.Tab.MorphTargets", "Morph Target Previewer");
+constexpr TextLiteral SkeletalMeshEditorAnimCurvesText =
+    Loc("SkeletalMeshEditor.Tab.AnimCurves", "Anim Curves");
+constexpr TextLiteral SkeletalMeshEditorFindReplaceText =
+    Loc("SkeletalMeshEditor.Tab.FindReplace", "Find/Replace");
 constexpr TextLiteral SkeletalMeshEditorSkeletonTreeText =
     Loc("SkeletalMeshEditor.Tab.SkeletonTree", "Skeleton Tree");
 constexpr TextLiteral StaticMeshEditorConvexDecompositionText =
@@ -484,11 +496,19 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
     if (ready && args.kind == MeshEditorKind::Skeletal) {
         ready = RegisterClothing(args, area);
         if (ready) {
+            ready = RegisterCurves(args, area);
+        }
+
+        if (ready) {
             ready = RegisterSkeleton(args, area);
         }
 
         if (ready) {
             ready = RegisterMorphTargets(args, area);
+        }
+
+        if (ready && args.editor->details.assets != nullptr) {
+            ready = RegisterNameFind(args, area);
         }
     }
 
@@ -529,9 +549,16 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
     if (ready && morphs_) {
         ready = area.Dock(SkeletalMeshEditorMorphTargetsTab, SkeletalMeshEditorSkeletonTreeTab,
                           ui::DockSide::Center);
-        if (ready) {
-            ready = area.ActivateTab(SkeletalMeshEditorSkeletonTreeTab);
-        }
+    }
+
+    // Anim Curves는 그 뒤의 탭이다(17.11절 MX9g2 1).
+    if (ready && curves_) {
+        ready = area.Dock(SkeletalMeshEditorAnimCurvesTab, SkeletalMeshEditorSkeletonTreeTab,
+                          ui::DockSide::Center);
+    }
+
+    if (ready && skeleton_) {
+        ready = area.ActivateTab(SkeletalMeshEditorSkeletonTreeTab);
     }
 
     // 고른 본과 소켓의 값은 에셋 세부의 뒤쪽 탭이다(17.8절 1).
@@ -557,6 +584,13 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
     if (ready && args.kind == MeshEditorKind::Skeletal) {
         ready =
             area.SetClosedPlace(SkeletalMeshEditorClothingTab, tabs.details, ui::DockSide::Center);
+    }
+
+    // Find/Replace 탭은 viewport 아래에 열린다(17.12절 MX9h2 1).
+    if (ready && nameFind_) {
+        constexpr float FindReplaceShare = 0.4f;
+        ready = area.SetClosedPlace(SkeletalMeshEditorFindReplaceTab, tabs.viewport,
+                                    ui::DockSide::Bottom, FindReplaceShare);
     }
 
     // Socket Manager는 세부의 뒤쪽 탭으로 열려 있다(16.5절 2).
@@ -646,6 +680,68 @@ Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args
     return area.SetTabIcon(SkeletalMeshEditorClothingTab, panel_icons::Clothing);
 }
 
+Result<void> MeshEditorWindow::RegisterCurves(const MeshEditorWindowArgs& args,
+                                              ui::DockManager& area) noexcept {
+    auto made = UniquePtr<MeshCurveTools>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const AssetEditorArgs& editor = *args.editor;
+    EditorAssetSession* const assets = editor.details.assets;
+    // RegisterNameFind와 같은 조건이다.
+    Delegate<void(Name)> findUses;
+    if (assets != nullptr) {
+        findUses = Delegate<void(Name)>::CreateRaw(this, &MeshEditorWindow::FindCurveUses);
+    }
+
+    if (auto started =
+            made.Value()->Start({.document = editor.details.document,
+                                 .owner = editor.details.object,
+                                 .shaper = editor.details.shaper,
+                                 .packages = assets != nullptr ? &assets->Packages() : nullptr,
+                                 .commands = args.commands,
+                                 .window = editor.window,
+                                 .findUses = Move(findUses)});
+        !started) {
+        return started;
+    }
+
+    curves_ = Move(made.Value());
+    return RegisterLazyTab(allocator_, area, editor.details.shaper, SkeletalMeshEditorAnimCurvesTab,
+                           SkeletalMeshEditorAnimCurvesText, panel_icons::AnimCurves,
+                           curves_->Tab());
+}
+
+Result<void> MeshEditorWindow::RegisterNameFind(const MeshEditorWindowArgs& args,
+                                                ui::DockManager& area) noexcept {
+    auto made = SharedPtr<NameFindTab>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const AssetDetailsArgs& details = args.editor->details;
+    auto started = made.Value()->Start(
+        {.packages = &details.assets->Packages(),
+         .ui = {.shaper = details.shaper,
+                .platform = {.readClipboardText = &platform::ReadClipboardText,
+                             .writeClipboardText = &platform::WriteClipboardText},
+                .fontSize = ui::NormalFontSize,
+                .assets = {.assets = details.assets,
+                           .browsing = details.browsing,
+                           .kinds = details.kinds}},
+         .history = &details.document->History(),
+         .parameters = args.materialParameters,
+         .window = args.editor->window});
+    if (!started) {
+        return started;
+    }
+
+    nameFind_ = Move(made.Value());
+    return RegisterLazyTab(allocator_, area, details.shaper, SkeletalMeshEditorFindReplaceTab,
+                           SkeletalMeshEditorFindReplaceText, panel_icons::FindResults, nameFind_);
+}
+
 Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args,
                                                 ui::DockManager& area) noexcept {
     auto made = UniquePtr<MeshSkeletonTools>::TryMake(allocator_, allocator_);
@@ -663,7 +759,9 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
                                  .services = args.settingsServices,
                                  .packages = assets != nullptr ? &assets->Packages() : nullptr,
                                  .commands = args.commands,
-                                 .window = editor.window});
+                                 .window = editor.window,
+                                 .curves = curves_->State(),
+                                 .curveEdits = curves_->Edits()});
         !started) {
         return started;
     }
@@ -701,6 +799,8 @@ Result<void> MeshEditorWindow::RegisterMorphTargets(const MeshEditorWindowArgs& 
                                  .mesh = editor.details.object,
                                  .assets = editor.details.assets,
                                  .commands = args.commands,
+                                 .editCommands = editor.details.commands,
+                                 .readers = args.readers,
                                  .window = editor.window,
                                  .shaper = editor.details.shaper,
                                  .requestRedraw = Delegate<void()>::CreateLambda([this]() noexcept {
@@ -994,6 +1094,35 @@ void MeshEditorWindow::SetClothPaintActive(bool active) noexcept {
     clothing_->Paint().SetActive(active);
 }
 
+void MeshEditorWindow::FindCurveUses(Name curve) noexcept {
+    if (released_ || !nameFind_) {
+        return;
+    }
+
+    auto shown = docks_->IsOpen(SkeletalMeshEditorFindReplaceTab)
+                     ? Result<void>::Success()
+                     : docks_->OpenTab(SkeletalMeshEditorFindReplaceTab);
+    if (shown) {
+        shown = docks_->ActivateTab(SkeletalMeshEditorFindReplaceTab);
+    }
+
+    if (shown && curve.IsNone()) {
+        shown = nameFind_->FindUses({.kind = AnimationNameKind::Curve});
+    } else if (shown) {
+        const CurveInfoItem* const item = curves_ ? curves_->State()->Find(curve) : nullptr;
+        shown = item != nullptr ? nameFind_->FindUses({.kind = AnimationNameKind::Curve,
+                                                       .name = item->text.View(),
+                                                       .morphTargets = item->info.isMorphTarget,
+                                                       .materials = item->info.isMaterial})
+                                : Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!shown) {
+        Log::Warning(LogEditorMesh, "The uses of a curve could not be found ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
 bool MeshEditorWindow::HasUnapplied() const noexcept {
     return layout_ && layout_->HasUnapplied();
 }
@@ -1063,6 +1192,9 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         MeshEditorSelfExpect(document_ != nullptr &&
                                  CheckSkeletonRetargeting(*this, document_->History(), context),
                              "the skeleton tree shows the retargeting column", passed);
+        MeshEditorSelfExpect(document_ != nullptr &&
+                                 CheckSkeletonBlendProfiles(*this, document_->History(), context),
+                             "the skeleton tree shows a blend profile", passed);
     }
 
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {
@@ -1080,6 +1212,20 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                                                     .mesh = mesh_},
                                                    context),
                              "the morph target previewer shows the morph targets", passed);
+        MeshEditorSelfExpect(curves_ && skeleton_ && document_ != nullptr &&
+                                 CheckCurveInfos({.docks = *docks_,
+                                                  .tools = *curves_,
+                                                  .details = *skeleton_->DetailsTab(),
+                                                  .history = document_->History()},
+                                                 context),
+                             "the curve tab and the details show the curves", passed);
+        MeshEditorSelfExpect(curves_ && nameFind_ && document_ != nullptr &&
+                                 CheckNameFind({.docks = *docks_,
+                                                .tab = *nameFind_,
+                                                .curves = *curves_,
+                                                .history = document_->History()},
+                                               context),
+                             "the Find/Replace tab finds the curves", passed);
         MeshEditorSelfExpect(clothing_ && document_ != nullptr && assets_ != nullptr &&
                                  CheckClothingTab({.docks = *docks_,
                                                    .tab = *clothing_,
@@ -1304,6 +1450,14 @@ void MeshEditorWindow::Release() noexcept {
     if (const UniquePtr<MeshSkeletonTools> skeleton = Move(skeleton_)) {
         preview_->SetSkinnedLodShown({});
         skeleton->Release();
+    }
+
+    if (const SharedPtr<NameFindTab> nameFind = Move(nameFind_)) {
+        nameFind->Release();
+    }
+
+    if (const UniquePtr<MeshCurveTools> curves = Move(curves_)) {
+        curves->Release();
     }
 
     if (const UniquePtr<MeshMorphTools> morphs = Move(morphs_)) {

@@ -20,6 +20,7 @@ namespace rocks::editor {
 class AssetKindRegistry;
 class EditorPreviewViewport;
 class EditorViewportModuleApi;
+class MaterialParameterEditor;
 class MenuRegistry;
 class ShellExtensions;
 
@@ -46,6 +47,8 @@ public:
         const MeshFileReaderRegistry* readers = nullptr;
         // Preview Scene Settings 탭을 만든다(없으면 그 탭이 없다).
         EditorViewportModuleApi* viewports = nullptr;
+        // 머티리얼의 파라미터를 고친다(없으면 Find/Replace가 머티리얼을 고치지 못한다).
+        MaterialParameterEditor* materialParameters = nullptr;
         // 천 칠하기 설정을 고치는 모듈이다(없으면 칠하기 설정 자리에 안내 글이 있다).
         MeshSettingsServices settingsServices{};
     };
@@ -107,6 +110,7 @@ private:
     const MeshFileReaderRegistry* readers_ = nullptr;
     const EditorCommands* commands_ = nullptr;
     EditorViewportModuleApi* viewports_ = nullptr;
+    MaterialParameterEditor* materialParameters_ = nullptr;
     MeshSettingsServices settingsServices_{};
     // 창들이 함께 쓴다(창을 모두 놓은 뒤 멈춘다).
     CollisionWorker collisionWorker_;

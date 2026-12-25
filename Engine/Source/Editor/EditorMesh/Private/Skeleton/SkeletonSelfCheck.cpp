@@ -10,6 +10,8 @@
 #include "../Viewport/ViewportSelfCheck.h"
 #include "BoneDrawSize.h"
 #include "MeshSkeletonTools.h"
+#include "SkeletonBlendHeader.h"
+#include "SkeletonEditing.h"
 #include "SkeletalMeshViewTool.h"
 #include "SkeletonDetailsPanel.h"
 #include "SkeletonTree.h"
@@ -22,9 +24,12 @@
 #include <EditorMesh/MeshEditorIds.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <ToolElements/Controls/ActionButton.h>
+#include <ToolElements/Controls/InlineEditableText.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
+#include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 
 namespace rocks::editor {
 
@@ -35,6 +40,9 @@ namespace {
 constexpr StringView SkeletonTreeCaptureName = "SkeletalMeshSkeletonTree.ppm";
 constexpr StringView BonePickerCaptureName = "SkeletalMeshVirtualBonePicker.ppm";
 constexpr StringView RetargetingCaptureName = "SkeletalMeshRetargeting.ppm";
+constexpr StringView BlendProfileCaptureName = "SkeletalMeshBlendProfile.ppm";
+constexpr StringView BlendNameCaptureName = "SkeletalMeshBlendProfileName.ppm";
+constexpr StringView SelfCheckProfileName = "RocksSelfCheck";
 constexpr StringView BonesCaptureName = "SkeletalMeshViewportBones.ppm";
 constexpr StringView BonesMenuCaptureName = "SkeletalMeshViewportBonesMenu.ppm";
 constexpr StringView SocketCaptureName = "SkeletalMeshSocketGizmo.ppm";
@@ -334,6 +342,71 @@ bool CheckSkeletonRetargeting(MeshEditorWindow& window, TransactionHistory& hist
     tree.SetRetargetingShown(false);
     state.Selection().Clear();
     return Expect(context.drawFrames.Execute() && !tree.IsRetargetingShown(),
+                  "the tree draws without the column", passed) &&
+           passed;
+}
+
+bool CheckSkeletonBlendProfiles(MeshEditorWindow& window, TransactionHistory& history,
+                                const PanelSelfCheckContext& context) noexcept {
+    if (!context.drawFrames.IsBound() || !context.capture.IsBound()) {
+        return true;
+    }
+
+    bool passed = true;
+    const MeshSkeletonTools* const tools = window.Skeleton();
+    const SkeletonTreePanel* const panel =
+        tools != nullptr && tools->Tab() ? tools->Tab()->Panel() : nullptr;
+    if (!Expect(panel != nullptr && panel->Tree() != nullptr && tools->State() &&
+                    !tools->State()->Model().Items().IsEmpty(),
+                "the tab has its bones", passed)) {
+        return false;
+    }
+
+    if (!tools->Editing()->CanEdit(SkeletonItemKind::Bone)) {
+        Log::Info(LogEditorMesh, "Skeleton self check: the skeleton is read-only; the blend "
+                                 "profile column is not checked");
+        return true;
+    }
+
+    SkeletonTree& tree = *panel->Tree();
+    // 항목의 배열은 편집이 다시 만든다.
+    const SkeletonItemRef bone = tools->State()->Model().Items()[0].ref;
+    const usize records = history.UndoCount();
+    const auto made = tools->Editing()->CreateBlendProfile(SelfCheckProfileName,
+                                                           BoneBlendProfileMode::WeightFactor);
+    if (!Expect(made.IsOk(), "a blend profile is created", passed)) {
+        return false;
+    }
+
+    tree.PickBlendProfile(made.Value());
+    Expect(tree.SetBlendScale(made.Value(), bone, 2.5f, false), "a blend scale is set", passed);
+    Expect(context.drawFrames.Execute() && tree.IsBlendColumnShown(), "the column is shown",
+           passed);
+    ui::MenuAnchor* const menu = tree.Header()->ColumnMenuButton(SkeletonBlendColumn);
+    if (Expect(menu != nullptr && menu->OpenFocused().IsOk(), "the menu of the column opens",
+               passed)) {
+        Expect(context.drawFrames.Execute() && menu->IsOpen() &&
+                   context.capture.Execute(BlendProfileCaptureName),
+               "the capture of the blend profile column is written", passed);
+        menu->Close();
+    }
+
+    tree.BeginRenameBlendProfile();
+    Expect(context.drawFrames.Execute() && tree.BlendHeader()->IsEditing() &&
+               context.capture.Execute(BlendNameCaptureName),
+           "the capture of the profile name editor is written", passed);
+    tree.BlendHeader()->Cancel();
+
+    tree.PickBlendProfile({});
+    while (history.UndoCount() > records) {
+        if (!Expect(history.Undo().IsOk(), "the blend profile is undone", passed)) {
+            break;
+        }
+    }
+
+    Expect(tree.Header()->SetColumnVisible(SkeletonBlendColumn, false).IsOk(),
+           "the column is hidden", passed);
+    return Expect(context.drawFrames.Execute() && !tree.IsBlendColumnShown(),
                   "the tree draws without the column", passed) &&
            passed;
 }

@@ -51,8 +51,8 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
           contentSources(allocator), sourceLods(allocator), sectionInfo(allocator),
 #endif
-          materialSlots(allocator), sockets(allocator), skinWeightProfiles(allocator),
-          minLod(allocator), renderData(allocator) {
+          materialSlots(allocator), sockets(allocator), curves(allocator),
+          skinWeightProfiles(allocator), minLod(allocator), renderData(allocator) {
     }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -111,6 +111,9 @@ public:
     StructRefArray<MeshMaterialSlot> materialSlots;
     // 메시 전용 소켓이다(스켈레톤 소켓과 합쳐 쓴다 — UE USkeletalMesh::Sockets).
     ROCKS_PROPERTY() Array<BoneSocket> sockets;
+    // 메시의 커브 정보다(UE는 메시의 UAnimCurveMetaData). 런타임은 morph 표시를 스켈레톤의 것과
+    // 합친다. 메시 편집기의 Anim Curves 탭이 고친다(Docs/Design/MeshEditor 17.11절).
+    ROCKS_PROPERTY() Array<SkeletonCurveInfo> curves;
     ROCKS_PROPERTY(Edit, Category = "Skin Weights", FixedSize, NoReset)
     Array<SkinWeightProfileInfo> skinWeightProfiles;
     // bounds 확장이다(cm — 확장 bounds는 SkeletalMeshExtendedBounds가 계산한다).

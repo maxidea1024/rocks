@@ -45,10 +45,11 @@ constexpr TextLiteral SkeletalMeshEditorDisplayText =
     Loc("SkeletalMeshEditor.Name", "SkeletalMeshEditor");
 // 기본 배치의 판이다. 바뀐 종류만 올린다(저장한 배치를 버린다). 스킨 메시는 판 2부터 Preview Scene
 // Settings 탭이, 판 3부터 Skeleton Tree 탭이(17.4절 1), 판 4부터 고른 것의 Details 탭이(17.8절 1),
-// 판 5부터 Morph Target Previewer 탭이 있고(17.10절), 정적 메시는 판 3부터 Socket Manager 탭이
+// 판 5부터 Morph Target Previewer 탭이(17.10절), 판 6부터 Anim Curves 탭이(17.11절), 판 7부터
+// Find/Replace 탭의 닫힌 자리가 있고(17.12절), 정적 메시는 판 3부터 Socket Manager 탭이
 // 있다(16.5절 2).
 constexpr uint32 StaticMeshLayoutVersion = 3;
-constexpr uint32 SkeletalMeshLayoutVersion = 5;
+constexpr uint32 SkeletalMeshLayoutVersion = 7;
 // 메시 썸네일을 그리는 법의 판이다(그림이 달라지게 고치면 올린다).
 constexpr uint32 MeshThumbnailVersion = 1;
 
@@ -125,6 +126,7 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
     readers_ = shell.readers;
     commands_ = &shell.commands;
     viewports_ = shell.viewports;
+    materialParameters_ = shell.materialParameters;
     settingsServices_ = shell.settingsServices;
     return Result<void>::Success();
 }
@@ -135,6 +137,7 @@ void MeshEditorRegistration::Release() noexcept {
     readers_ = nullptr;
     commands_ = nullptr;
     viewports_ = nullptr;
+    materialParameters_ = nullptr;
     settingsServices_ = {};
 }
 
@@ -294,6 +297,7 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
              .readers = readers_,
              .commands = commands_,
              .viewports = viewports_,
+             .materialParameters = materialParameters_,
              .settingsServices = settingsServices_,
              .commandSet = kind == MeshEditorKind::Skeletal ? skeletalCommands_ : staticCommands_,
              .collisionWorker = &collisionWorker_});

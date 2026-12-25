@@ -192,7 +192,8 @@ void ToolBarBuilder::AddButton(const Text& label, VectorImageKey icon, MenuActio
 }
 
 void ToolBarBuilder::AddToggle(const Text& label, VectorImageKey icon, Delegate<bool()> isChecked,
-                               Delegate<void(bool)> onChanged, const Text& toolTip) noexcept {
+                               Delegate<void(bool)> onChanged, const Text& toolTip,
+                               Delegate<bool()> isVisible) noexcept {
     if (!status_) {
         return;
     }
@@ -212,6 +213,7 @@ void ToolBarBuilder::AddToggle(const Text& label, VectorImageKey icon, Delegate<
     block->check = MenuCheckKind::Check;
     block->isChecked = Move(isChecked);
     block->onToggled = Move(onChanged);
+    block->isVisible = Move(isVisible);
     Push(Move(block));
 }
 

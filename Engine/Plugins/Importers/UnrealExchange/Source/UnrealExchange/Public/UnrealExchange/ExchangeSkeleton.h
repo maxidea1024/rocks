@@ -6,6 +6,7 @@
 #include <Core/Text/Json.h>
 #include <Core/Text/String.h>
 #include <Object/ObjectRegistry.h>
+#include <UnrealExchange/ExchangeCurveInfos.h>
 #include <UnrealExchange/ExchangeMeshSource.h>
 #include <UnrealExchange/ExchangeSettings.h>
 
@@ -63,8 +64,7 @@ public:
     }
 
 private:
-    // 커브 하나의 연결 본 범위(linkedBones_ 안) 또는 슬롯 그룹 하나의 슬롯 범위(slots_ 안),
-    // 블렌드 프로필 하나의 본 범위(blendScales_ 안)다.
+    // 슬롯 그룹 하나의 슬롯 범위(slots_ 안) 또는 블렌드 프로필 하나의 본 범위(blendScales_ 안)다.
     struct NameRange {
         usize start = 0;
         usize count = 0;
@@ -79,9 +79,7 @@ private:
     Array<BoneTranslationRetarget> retargetModes_;
     Array<SkeletonImportVirtualBone> virtualBones_;
     Array<SkeletonImportSocket> sockets_;
-    Array<SkeletonImportCurve> curves_;
-    Array<NameRange> curveBones_;
-    Array<StringView> linkedBones_;
+    ExchangeCurveInfos curves_;
     Array<SkeletonImportSlotGroup> slotGroups_;
     Array<NameRange> groupSlots_;
     Array<StringView> slots_;

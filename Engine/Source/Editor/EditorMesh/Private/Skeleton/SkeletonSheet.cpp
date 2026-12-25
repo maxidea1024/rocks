@@ -100,6 +100,7 @@ Result<void> SkeletonSheet::Read(EditDocument& document, ObjectHandle mesh) noex
     virtualBones_.Clear();
     virtualBonesChanged_ = false;
     retargeting_.Clear();
+    blendProfiles_.Clear();
     return VisitAssets(document, mesh,
                        AssetsVisitor::CreateLambda([this, mesh](const SkeletalMesh& value,
                                                                 const Skeleton* skeleton,
@@ -116,7 +117,11 @@ Result<void> SkeletonSheet::Read(EditDocument& document, ObjectHandle mesh) noex
                                copied = virtualBones_.TryAppend(skeleton->virtualBones.View());
                            }
 
-                           return copied ? retargeting_.Read(*skeleton) : Move(copied);
+                           if (copied) {
+                               copied = retargeting_.Read(*skeleton);
+                           }
+
+                           return copied ? blendProfiles_.Read(*skeleton) : Move(copied);
                        }));
 }
 
@@ -215,8 +220,14 @@ Result<void> SkeletonSheet::StoreSkeleton(Skeleton& value) noexcept {
         }
     }
 
-    return retargeting_.IsChanged() ? Store(value.retargetModes, retargeting_.Modes())
-                                    : Result<void>::Success();
+    if (retargeting_.IsChanged()) {
+        if (auto stored = Store(value.retargetModes, retargeting_.Modes()); !stored) {
+            return stored;
+        }
+    }
+
+    return blendProfiles_.IsChanged() ? CopyBlendProfiles(blendProfiles_.All(), value.blendProfiles)
+                                      : Result<void>::Success();
 }
 
 Result<void> SkeletonSheet::StoreAssets(EditDocument& document) noexcept {

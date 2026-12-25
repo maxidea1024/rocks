@@ -27,6 +27,7 @@ inline constexpr ui::VectorImageKey SkeletonTree =
     ui::VectorImageKey::FromPath("Tabs/SkeletonTree");
 inline constexpr ui::VectorImageKey MorphTargets =
     ui::VectorImageKey::FromPath("Tabs/MorphTargets");
+inline constexpr ui::VectorImageKey AnimCurves = ui::VectorImageKey::FromPath("Tabs/AnimCurves");
 inline constexpr ui::VectorImageKey ConvexDecomposition =
     ui::VectorImageKey::FromPath("Tabs/ConvexDecomposition");
 // 정적 메시 viewport의 소켓 그림과 같다.

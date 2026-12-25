@@ -38,6 +38,11 @@ constexpr TextLiteral RetargetingOptionToolTip =
     Loc("SkeletonTree.Option.RetargetingToolTip", "Show retargeting options for each bone.");
 constexpr TextLiteral BonesHeading = Loc("SkeletonTree.Filter.Bones", "Bones");
 constexpr TextLiteral CreateHeading = Loc("SkeletonTree.New.Create", "Create");
+constexpr TextLiteral BlendHeading = Loc("SkeletonTree.New.Blend", "Blend");
+constexpr TextLiteral BlendProfilesText =
+    Loc("SkeletonTree.Filter.BlendProfiles", "Blend Profiles");
+constexpr TextLiteral BlendProfilesToolTip =
+    Loc("SkeletonTree.Filter.BlendProfilesToolTip", "Edit Blend Profiles in this Skeleton");
 constexpr TextLiteral SocketsHeading = Loc("SkeletonTree.Filter.Sockets", "Sockets");
 
 constexpr float SearchGap = 4.0f;
@@ -321,6 +326,8 @@ Result<SharedPtr<ui::Element>> SkeletonTreePanel::MakeNewMenu() noexcept {
     menu.BeginSection(Text(CreateHeading));
     commands_->AddTo(menu, SkeletalMeshAddSocketCommand);
     tree_->AddVirtualBoneMenu(menu, new_);
+    menu.BeginSection(Text(BlendHeading));
+    tree_->AddNewBlendProfiles(menu);
     auto panel = menu.MakePanel();
     return panel ? ElementResult::Success(panel.Value()) : ElementResult::Failure(panel.Error());
 }
@@ -396,6 +403,12 @@ Result<SharedPtr<ui::Element>> SkeletonTreePanel::MakeFilterMenu() noexcept {
     }
 
     ui::MenuBuilder menu(context.Value(), button_.Get());
+    menu.BeginSection(Text(BlendProfilesText));
+    menu.AddSubMenu(Text(BlendProfilesText),
+                    ui::MenuFill::CreateLambda([this](ui::MenuBuilder& sub) noexcept {
+                        return tree_->FillBlendMenu(sub);
+                    }),
+                    {.toolTip = Text(BlendProfilesToolTip)});
     menu.BeginSection(Text(OptionsHeading));
     menu.AddEntry(Text(RetargetingOptionText),
                   {.execute = Delegate<void()>::CreateLambda([this]() noexcept {

@@ -9,6 +9,7 @@
 
 namespace rocks::ui {
 
+class Button;
 class SearchBox;
 class StackPanel;
 class TextShaper;
@@ -19,11 +20,12 @@ namespace rocks::editor {
 
 class EditorCommands;
 class MorphTargetEdits;
+class MorphTargetImport;
 class MorphTargetList;
 class MorphTargetState;
 
 // Morph Target Previewer 탭의 내용이다(Docs/Design/MeshEditor 17.10절 MX9f1 1): 위에서부터 메시
-// 이름, 찾기 칸, 목록이다. 소유 스레드 전용이다.
+// 이름, "Import Morph Target" 단추(MX9f3), 찾기 칸, 목록이다. 소유 스레드 전용이다.
 //
 // 사용 예:
 //   auto panel = SharedPtr<MorphTargetPanel>::TryMake(allocator, allocator);
@@ -36,6 +38,7 @@ public:
     struct Args {
         SharedPtr<MorphTargetState> state{};
         SharedPtr<MorphTargetEdits> edits{};
+        SharedPtr<MorphTargetImport> import{};
         // F2·Delete의 명령이다. 요소보다 오래 산다. null이면 키가 없다(Warning).
         const EditorCommands* commands = nullptr;
         Text meshName{};
@@ -51,14 +54,20 @@ public:
     void Disconnect() noexcept;
 
     MorphTargetList* List() const noexcept;
+    ui::Button* ImportButton() const noexcept;
     ui::SearchBox* Search() const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
 
 private:
+    // list에 새 morph를 넣는 단추를 column 끝에 더한다.
+    Result<void> AddImportButton(ui::StackPanel& column, const SharedPtr<MorphTargetList>& list,
+                                 const SharedPtr<ui::TextShaper>& shaper) noexcept;
+
     Allocator& allocator_;
     SharedPtr<ui::StackPanel> column_;
+    SharedPtr<ui::Button> import_;
     SharedPtr<ui::SearchBox> search_;
     SharedPtr<MorphTargetList> list_;
 };

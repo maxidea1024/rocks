@@ -31,8 +31,8 @@ class EditDocument;
 class SkeletonSheet;
 class SkeletonState;
 
-// 스킨 메시 창의 소켓·가상 본·translation retargeting 편집이다(Docs/Design/MeshEditor 17.7·17.9절 —
-// UE FEditableSkeleton·SSkeletonTree). 메시의 소켓과 스켈레톤의 소켓을 함께 다룬다. 명령 하나가
+// 스킨 메시 창의 소켓·가상 본·translation retargeting·블렌드 프로필 편집이다(MeshEditor 17.7·17.9절
+// — UE FEditableSkeleton·SSkeletonTree). 메시의 소켓과 스켈레톤의 소켓을 함께 다룬다. 명령 하나가
 // 실행 취소 하나이고, 끝나면 고른 것(SkeletonState::Selection)을 맞춘다. 실패하면 두 에셋과 고른
 // 것은 그대로이고 알림과 Warning으로 알린다. 소유 스레드 전용이다.
 //
@@ -130,6 +130,31 @@ public:
     // 방식이면 기록하지 않는다. 오류: 스켈레톤에 없는 본 InvalidArgument, Edit의 오류.
     Result<void> SetRetargetMode(Name bone, BoneTranslationRetarget mode) noexcept;
 
+    // ---- 블렌드 프로필(17.9절 MX9e3) ----
+
+    // text를 프로필 이름으로 쓸 수 있는지다. 아니면 error에 까닭을 준다. current는 지금 이름이고
+    // 빈 이름이면 새 프로필이다.
+    bool ValidateBlendProfileName(Name current, StringView text, Text& error) const noexcept;
+    // 앞뒤 빈칸을 뗀 text의 빈 프로필을 더하고 그 이름을 돌려준다. 있는 이름이면 더하지 않고 있는
+    // 프로필의 이름을 돌려준다(방식은 보지 않는다). 오류: 쓸 수 없는 이름 InvalidArgument, Edit의
+    // 오류.
+    Result<Name> CreateBlendProfile(StringView text, BoneBlendProfileMode mode) noexcept;
+    // 새 이름을 돌려준다. 같은 글이면 기록하지 않는다. 이 이름을 쓰는 컴포지션은 고치지 않는다.
+    // 오류: 쓸 수 없는 이름이나 없는 프로필 InvalidArgument, Edit의 오류.
+    Result<Name> RenameBlendProfile(Name profile, StringView text) noexcept;
+    // 오류: 없는 프로필 InvalidArgument, Edit의 오류.
+    Result<void> RemoveBlendProfile(Name profile) noexcept;
+    // 본이나 가상 본 joint 하나의 값을 바꾼다. dragged는 실행 취소 글을 정한다. 이미 그 값이면
+    // 기록하지 않는다. 오류: 스켈레톤에 없는 것이나 없는 프로필 InvalidArgument, Edit의 오류.
+    Result<void> SetBlendScale(Name profile, const SkeletonItemRef& joint, float scale,
+                               bool dragged) noexcept;
+    // 고른 본의 값을 스켈레톤 계층의 모든 자손과 그 본들에서 나온 가상 본에 쓴다. 고른 것 가운데
+    // 본이 하나이고 그 본이 스켈레톤에 있어야 켜진다. 오류: 꺼져 있음 InvalidArgument, Edit의 오류.
+    bool CanSetBlendScaleRecursive(Name profile) const noexcept;
+    Result<void> SetBlendScaleRecursive(Name profile) noexcept;
+    // 고른 것 가운데 본(가상 본이 아닌)이 하나면 그것이다.
+    Optional<Name> SingleBlendBone() const noexcept;
+
     // socket을 bone(본이나 가상 본)에 놓을 수 있는지다. 옮기기는 지금 부모에 놓을 수 없고 복제는
     // 된다.
     bool CanDrop(const SkeletonItemRef& socket, const SkeletonItemRef& bone,
@@ -177,7 +202,8 @@ private:
     enum class Subject : uint8 {
         Sockets,
         VirtualBones,
-        RetargetModes
+        RetargetModes,
+        BlendProfiles
     };
 
     // 두 에셋을 읽어 apply로 고치고 title로 쓴 뒤 select를 고른다. select가 비면 고른 것을 그대로

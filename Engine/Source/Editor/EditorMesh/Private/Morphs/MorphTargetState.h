@@ -39,6 +39,17 @@ struct MorphTargetInfo {
     bool operator==(const MorphTargetInfo&) const noexcept = default;
 };
 
+// 원본 LOD 하나에 파일로 넣은 morph target이다.
+struct MorphTargetFile {
+    explicit MorphTargetFile(Allocator& allocator) noexcept : path(allocator) {
+    }
+
+    Name target{};
+    uint32 lod = 0;
+    // 메시에 기록된 자리다(소스 폴더 안이면 상대 경로).
+    String path;
+};
+
 // 스킨 메시 창의 morph target 상태다(Docs/Design/MeshEditor 17.10절): 문서의 morph target과 화면의
 // 메시에서 읽은 값, 미리보기에 덮어쓴 가중치다. 문서가 바뀌면 다시 읽고, 없어진 morph의 가중치는
 // 버린다. 이름은 문서의 pool 것이다. 소유 스레드 전용이다.
@@ -77,11 +88,18 @@ public:
 
     // 없으면 null이다. 목록이 바뀔 때까지 산다.
     const MorphTargetInfo* Find(Name target) const noexcept;
+    // target을 LOD lod에 파일로 넣은 기록이다. 없으면 null이다. 목록이 바뀔 때까지 산다.
+    const MorphTargetFile* FindFile(Name target, uint32 lod) const noexcept;
+
+    // LOD lod에 morph를 넣을 원본이 있는지다(FindMorphTargetBase).
+    bool HasSource(uint32 lod) const noexcept {
+        return ((sourceLods_ >> lod) & 1u) != 0;
+    }
 
     // target의 이름 글을 out 끝에 쓴다. 오류: Start 전 NotReady, 이름 읽기와 할당의 오류.
     Result<void> AppendName(Name target, String& out) const noexcept;
 
-    // Targets가 달라질 때마다 부른다.
+    // Targets나 파일 기록, 원본이 있는 LOD가 달라질 때마다 부른다.
     MulticastDelegate<void()>& OnTargetsChanged() noexcept {
         return targetsChanged_;
     }
@@ -127,13 +145,24 @@ private:
         Optional<uint32> vertices{};
     };
 
+    // 문서에서 읽은 값이다.
+    struct Read {
+        explicit Read(Allocator& allocator) noexcept : entries(allocator), files(allocator) {
+        }
+
+        Array<MorphTargetEntry> entries;
+        Array<MorphTargetFile> files;
+        // LOD 번호의 비트다.
+        uint32 sourceLods = 0;
+    };
+
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
-    Result<void> ReadEntries(Array<MorphTargetEntry>& out) noexcept;
+    Result<void> ReadMesh(Read& out) noexcept;
     Result<void> ReadDrawn(const SkinnedMeshShared& mesh, Array<Drawn>& out) const noexcept;
     // 문서를 다시 읽는다.
     void Refresh() noexcept;
-    // entries_와 drawn_으로 목록을 만들고, 달라졌으면 알린다.
-    void Rebuild() noexcept;
+    // entries_와 drawn_으로 목록을 만들고, 달라졌거나 changed면 알린다.
+    void Rebuild(bool changed) noexcept;
     void DropLostWeights() noexcept;
     void NotifyWeights() noexcept;
 
@@ -142,6 +171,8 @@ private:
     NamePool* names_ = nullptr;
     ObjectHandle mesh_{};
     Array<MorphTargetEntry> entries_;
+    Array<MorphTargetFile> files_;
+    uint32 sourceLods_ = 0;
     Array<Drawn> drawn_;
     Array<MorphTargetInfo> targets_;
     MorphTargetWeights weights_;
