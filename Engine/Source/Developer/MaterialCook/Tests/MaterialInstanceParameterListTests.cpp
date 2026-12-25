@@ -1,0 +1,310 @@
+#include "MaterialCookProcessorTestSupport.h"
+
+#include <MaterialCook/MaterialInstanceParameterList.h>
+#include <MaterialSchema/ScalarParameterOverride.h>
+
+// 인스턴스 편집기의 파라미터 목록과 값 시험이다(Docs/Design/MaterialEditor 15.4절): 묶음과 순서,
+// 키의 소유 에셋, 부모의 값, 인스턴스가 덮은 값, None으로 덮은 텍스처, static 값의 키 규칙을 본다.
+namespace rocks::material_cook_test {
+
+namespace {
+
+constexpr uint64 ListInstanceBase = 0xb40;
+constexpr Guid ListParameterBase{0x71, 0};
+constexpr Guid ListNodeBase{0x72, 0};
+constexpr Guid ListTextureParameter{0x71, 0x20};
+constexpr Guid ListSwitchParameter{0x71, 0x21};
+constexpr float RootGloss = GlossDefault;
+constexpr float ParentGloss = 0.5f;
+
+struct ListScene {
+    ListScene() noexcept : catalog(scene.env.allocator, *scene.env.source->Names()) {
+        ready = scene.ready && static_cast<bool>(catalog.Initialize());
+    }
+
+    MaterialCookGatherContext Gather() noexcept {
+        return MaterialCookGatherContext{scene.env.source.Get(), scene.env.source->OwnerAccess(),
+                                         &scene.opener};
+    }
+
+    bool List(ObjectHandle asset, Array<MaterialInstanceParameter>& out) noexcept {
+        return ListMaterialInstanceParameters(Gather(), catalog, nullptr, asset, out).IsOk();
+    }
+
+    // 부모가 parent인 인스턴스를 만들고 edit으로 채운다.
+    template <typename Edit>
+    bool MakeInstance(usize index, ObjectHandle parent, Edit&& edit) noexcept {
+        ObjectRegistry& registry = *scene.env.source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        const AssetId id = asset_test::FixedId(ListInstanceBase + index);
+        auto made = NewPackage(registry, access, id, PackageKind::Editor);
+        if (!made) {
+            return false;
+        }
+
+        packages[index] = Move(made.Value());
+        instances[index] = asset_test::Make<MaterialInstance>(
+            registry, GeneratedType<MaterialInstance>::Id(), packages[index].Handle(), "");
+        return !instances[index].IsNull() && scene.opener.Add(id, packages[index].Handle()) &&
+               asset_test::WithBorrow<MaterialInstance>(
+                   registry, instances[index], [&](MaterialInstance& value) noexcept {
+                       return (parent.IsNull() ||
+                               registry.SetReference(access, instances[index], value.parent, parent)
+                                   .IsOk()) &&
+                              edit(registry, value);
+                   });
+    }
+
+    // 루트 그래프에 이어지지 않은 스칼라 파라미터를 더한다.
+    bool AddScalar(uint64 index, StringView name, StringView group, int32 priority,
+                   bool usesPrimitiveData = false) noexcept {
+        ObjectRegistry& registry = *scene.env.source;
+        return asset_test::WithBorrow<Material>(
+            registry, scene.material, [&](Material& value) noexcept {
+                material::ScalarParameterProperties properties =
+                    scene.Parameter(name, Guid{ListParameterBase.high, index}, 0.0f);
+                properties.group = registry.Names()->TryIntern(group).Value();
+                properties.sortPriority = priority;
+                properties.useCustomPrimitiveData = usesPrimitiveData;
+                return scene.AddNode(value.graph, Guid{ListNodeBase.high, index},
+                                     "Material.ScalarParameter", &properties);
+            });
+    }
+
+    ProcessorScene scene;
+    MaterialCookCatalog catalog;
+    RootRef<Package> packages[4];
+    ObjectHandle instances[4];
+    bool ready = false;
+};
+
+const MaterialInstanceParameter* FindListed(const Array<MaterialInstanceParameter>& list,
+                                            Guid parameterId) noexcept {
+    for (const MaterialInstanceParameter& item : list) {
+        if (item.key.parameterId == parameterId) {
+            return &item;
+        }
+    }
+
+    return nullptr;
+}
+
+bool AddGlossOverride(ObjectRegistry& registry, MaterialInstance& value, AssetId owner,
+                      float gloss) noexcept {
+    material::ScalarParameterOverride item(registry.ObjectAllocator());
+    item.key.ownerAssetId = owner;
+    item.key.parameterId = GlossId;
+    item.value = gloss;
+    return value.scalarOverrides.TryPushBack(Move(item)).IsOk();
+}
+
+} // namespace
+
+// 묶음은 이름 순이고 이름 없는 묶음(과 "Global")이 맨 뒤다. 묶음 안은 sortPriority, 이름 순이다.
+// 이어지지 않은 파라미터도 나오되 보이지 않음이다. custom primitive data를 쓰는 것은 없다.
+TEST(MaterialInstanceParameterList_Order) {
+    ListScene list;
+    REQUIRE(list.ready);
+    REQUIRE(list.AddScalar(1, "Zeta", "Wear", 0));
+    REQUIRE(list.AddScalar(2, "alpha", "wear", 0));
+    REQUIRE(list.AddScalar(3, "First", "Wear", -1));
+    REQUIRE(list.AddScalar(4, "Tone", "Color", 5));
+    REQUIRE(list.AddScalar(5, "Amount", "global", 0));
+    REQUIRE(list.AddScalar(6, "From Primitive", "Color", 0, true));
+    Array<MaterialInstanceParameter> found(list.scene.env.allocator);
+    REQUIRE(list.List(list.scene.material, found));
+    const StringView names[] = {"Tone", "First", "alpha", "Zeta", "Amount", "Gloss"};
+    constexpr usize NameCount = sizeof(names) / sizeof(names[0]);
+    REQUIRE(found.Size() == NameCount);
+    for (usize index = 0; index < NameCount; ++index) {
+        CHECK(found[index].name.View() == names[index]);
+        CHECK(found[index].isVisible == (names[index] == StringView("Gloss")));
+        CHECK(found[index].key.ownerAssetId == asset_test::FixedId(MaterialIdValue));
+        CHECK(found[index].key.scope.kind == material::ParameterScopeKind::Global);
+    }
+
+    CHECK(found[4].group.IsEmpty());
+    CHECK(found[5].group.IsEmpty());
+    CHECK(found[5].node == ParameterNodeId);
+    CHECK(!found[5].properties.IsEmpty());
+    CHECK(found[5].defaultValue.numbers[0] == static_cast<double>(RootGloss));
+}
+
+// 값은 가까운 인스턴스의 override, 없으면 노드의 기본값이다. 소유 에셋이 다른 키는 다른
+// 파라미터다.
+TEST(MaterialInstanceParameterList_ParentValue) {
+    ListScene list;
+    REQUIRE(list.ready);
+    const AssetId root = asset_test::FixedId(MaterialIdValue);
+    REQUIRE(list.MakeInstance(0, list.scene.material,
+                              [&](ObjectRegistry& registry, MaterialInstance& value) noexcept {
+                                  return AddGlossOverride(registry, value, root, ParentGloss);
+                              }));
+    REQUIRE(list.MakeInstance(
+        1, list.instances[0], [&](ObjectRegistry& registry, MaterialInstance& value) noexcept {
+            return AddGlossOverride(registry, value, asset_test::FixedId(BrickIdValue), 1.0f);
+        }));
+    Array<MaterialInstanceParameter> found(list.scene.env.allocator);
+    REQUIRE(list.List(list.instances[1], found));
+    const MaterialInstanceParameter* gloss = FindListed(found, GlossId);
+    REQUIRE(gloss != nullptr);
+    CHECK(gloss->isVisible);
+    ObjectRegistry& registry = *list.scene.env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    const struct {
+        ObjectHandle asset;
+        float expected;
+    } cases[] = {{list.scene.material, RootGloss},
+                 {list.instances[0], ParentGloss},
+                 {list.instances[1], ParentGloss}};
+    for (const auto& item : cases) {
+        MaterialParameterValue value;
+        REQUIRE(ReadMaterialParameterValue(registry, access, item.asset, *gloss, value));
+        CHECK(value.numbers[0] == static_cast<double>(item.expected));
+    }
+
+    // 스스로 덮은 값만 본다.
+    const bool expected[] = {true, false};
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(asset_test::WithBorrow<MaterialInstance>(
+            registry, list.instances[index], [&](MaterialInstance& value) noexcept {
+                MaterialParameterValue own;
+                auto read = FindMaterialParameterOverride(registry, access, value, *gloss, own);
+                return read && read.Value() == expected[index];
+            }));
+    }
+}
+
+// 텍스처를 None으로 덮은 인스턴스는 덮은 것으로 보이되 값은 부모의 것이다.
+TEST(MaterialInstanceParameterList_TextureOverride) {
+    ListScene list;
+    REQUIRE(list.ready);
+    ObjectRegistry& registry = *list.scene.env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    REQUIRE(asset_test::WithBorrow<Material>(
+        registry, list.scene.material, [&](Material& value) noexcept {
+            material::TextureSampleParameter2DProperties sample(registry.ObjectAllocator());
+            sample.parameterName = registry.Names()->TryIntern("Albedo").Value();
+            sample.parameterId = ListTextureParameter;
+            sample.texture.assetId = asset_test::FixedId(BrickIdValue);
+            return list.scene.AddNode(value.graph, Guid{ListNodeBase.high, 1},
+                                      "Material.TextureSampleParameter2D", &sample);
+        }));
+    REQUIRE(list.MakeInstance(
+        0, list.scene.material, [&](ObjectRegistry& owner, MaterialInstance& value) noexcept {
+            auto at =
+                owner.AddElement(owner.OwnerAccess(), list.instances[0], value.textureOverrides);
+            if (!at) {
+                return false;
+            }
+
+            value.textureOverrides[at.Value()].key.ownerAssetId =
+                asset_test::FixedId(MaterialIdValue);
+            value.textureOverrides[at.Value()].key.parameterId = ListTextureParameter;
+            return true;
+        }));
+    Array<MaterialInstanceParameter> found(list.scene.env.allocator);
+    REQUIRE(list.List(list.instances[0], found));
+    const MaterialInstanceParameter* albedo = FindListed(found, ListTextureParameter);
+    REQUIRE(albedo != nullptr);
+    CHECK(albedo->type == material::MaterialParameterType::Texture);
+    CHECK(albedo->defaultValue.asset == asset_test::FixedId(BrickIdValue).value);
+    MaterialParameterValue value;
+    REQUIRE(ReadMaterialParameterValue(registry, access, list.instances[0], *albedo, value));
+    CHECK(value.asset == asset_test::FixedId(BrickIdValue).value);
+    CHECK(asset_test::WithBorrow<MaterialInstance>(
+        registry, list.instances[0], [&](MaterialInstance& instance) noexcept {
+            MaterialParameterValue own;
+            auto read = FindMaterialParameterOverride(registry, access, instance, *albedo, own);
+            return read && read.Value() && own.asset == Guid{};
+        }));
+}
+
+// static 값은 키의 소유 에셋과 호출 경로를 가리지 않는다(쿠킹과 같다). 인스턴스의 값에 따라 닿는
+// 쪽이 바뀐다.
+TEST(MaterialInstanceParameterList_StaticSwitch) {
+    ListScene list;
+    REQUIRE(list.ready);
+    ObjectRegistry& registry = *list.scene.env.source;
+    const Guid switchNode{ListNodeBase.high, 0x10};
+    REQUIRE(list.AddScalar(1, "When On", "", 0));
+    REQUIRE(list.AddScalar(2, "When Off", "", 0));
+    REQUIRE(asset_test::WithBorrow<Material>(
+        registry, list.scene.material, [&](Material& value) noexcept {
+            material::StaticSwitchParameterProperties flag;
+            flag.parameterName = registry.Names()->TryIntern("Use On").Value();
+            flag.parameterId = ListSwitchParameter;
+            flag.defaultValue = true;
+            // Gloss가 이어진 간선을 스위치로 바꾼다.
+            value.graph.graphs[0].edges[0].fromNode = switchNode;
+            return list.scene.AddNode(value.graph, switchNode, "Material.StaticSwitchParameter",
+                                      &flag) &&
+                   list.scene.Connect(value.graph, Guid{ListNodeBase.high, 1}, "Result", switchNode,
+                                      "A") &&
+                   list.scene.Connect(value.graph, Guid{ListNodeBase.high, 2}, "Result", switchNode,
+                                      "B");
+        }));
+    REQUIRE(list.MakeInstance(0, list.scene.material,
+                              [&](ObjectRegistry& owner, MaterialInstance& value) noexcept {
+                                  material::StaticSwitchOverride item(owner.ObjectAllocator());
+                                  item.key.parameterId = ListSwitchParameter;
+                                  item.key.scope.kind = material::ParameterScopeKind::FunctionCall;
+                                  item.value = false;
+                                  return item.key.scope.callPath.TryPushBack(CallNodeId).IsOk() &&
+                                         value.staticSwitchOverrides.TryPushBack(Move(item)).IsOk();
+                              }));
+    const struct {
+        ObjectHandle asset;
+        bool isOn;
+    } cases[] = {{list.scene.material, true}, {list.instances[0], false}};
+    for (const auto& item : cases) {
+        Array<MaterialInstanceParameter> found(list.scene.env.allocator);
+        REQUIRE(list.List(item.asset, found));
+        const MaterialInstanceParameter* whenOn =
+            FindListed(found, Guid{ListParameterBase.high, 1});
+        const MaterialInstanceParameter* whenOff =
+            FindListed(found, Guid{ListParameterBase.high, 2});
+        const MaterialInstanceParameter* flag = FindListed(found, ListSwitchParameter);
+        REQUIRE(whenOn != nullptr);
+        REQUIRE(whenOff != nullptr);
+        REQUIRE(flag != nullptr);
+        CHECK(whenOn->isVisible == item.isOn);
+        CHECK(whenOff->isVisible == !item.isOn);
+        CHECK(flag->isVisible);
+        MaterialParameterValue value;
+        REQUIRE(
+            ReadMaterialParameterValue(registry, registry.OwnerAccess(), item.asset, *flag, value));
+        CHECK(value.numbers[0] == (item.isOn ? 1.0 : 0.0));
+    }
+}
+
+// 부모가 없는 인스턴스는 NotFound이고 목록은 빈다.
+TEST(MaterialInstanceParameterList_MissingParent) {
+    ListScene list;
+    REQUIRE(list.ready);
+    REQUIRE(list.MakeInstance(0, ObjectHandle{},
+                              [](ObjectRegistry&, MaterialInstance&) noexcept { return true; }));
+    Array<MaterialInstanceParameter> found(list.scene.env.allocator);
+    auto listed = ListMaterialInstanceParameters(list.Gather(), list.catalog, nullptr,
+                                                 list.instances[0], found);
+    REQUIRE(!listed);
+    CHECK(listed.Error() == ErrorCode::NotFound);
+    CHECK(found.IsEmpty());
+}
+
+// 종류가 쓰는 칸만 견준다.
+TEST(MaterialInstanceParameterList_SameValues) {
+    MaterialParameterValue left;
+    MaterialParameterValue right;
+    right.numbers[1] = 1.0;
+    right.asset = Guid{1, 2};
+    CHECK(SameMaterialParameterValues(material::MaterialParameterType::Scalar, left, right));
+    CHECK(!SameMaterialParameterValues(material::MaterialParameterType::Vector, left, right));
+    CHECK(!SameMaterialParameterValues(material::MaterialParameterType::Texture, left, right));
+    right.asset = Guid{};
+    right.fontPage = 1;
+    CHECK(SameMaterialParameterValues(material::MaterialParameterType::Texture, left, right));
+    CHECK(!SameMaterialParameterValues(material::MaterialParameterType::Font, left, right));
+}
+
+} // namespace rocks::material_cook_test

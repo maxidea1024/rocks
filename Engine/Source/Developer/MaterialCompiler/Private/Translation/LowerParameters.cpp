@@ -417,51 +417,6 @@ Result<void> LowerChannelMaskParameter(LoweringContext& context) noexcept {
         context.Binary(IrOp::Dot, vector.Value(), parameter.Value(), NumberRule::FloatOnly));
 }
 
-// static Bool 파라미터 값이다(번역 입력 → 노드 defaultValue — UE StaticBoolParameter,
-// HLSLMaterialTranslator.cpp:8947–8965). 읽지 못하면 found가 거짓이다.
-Result<bool> StaticBoolValue(LoweringContext& context, bool& found) noexcept {
-    found = false;
-    // static 값 키는 노드의 원래 parameterId다(6.10절 — 함수 사본의 정체가 아니다).
-    Guid id;
-    auto idRead = context.ReadRawParameterId(id);
-    if (!idRead || !idRead.Value()) {
-        return idRead ? Result<bool>::Success(false) : Result<bool>::Failure(idRead.Error());
-    }
-
-    bool value = false;
-    auto read = context.ReadBool("defaultValue", false, value);
-    if (!read || !read.Value()) {
-        return read ? Result<bool>::Success(false) : Result<bool>::Failure(read.Error());
-    }
-
-    found = true;
-    // 머티리얼 인스턴스 static 값이 먼저, 없으면 함수 인스턴스 override(12.9절 MS6c 2항).
-    const MaterialStaticParameterValue* overridden = nullptr;
-    if (!context.SampledCopy()) {
-        auto found = context.FindStaticParameter(id, MaterialStaticParameterKind::Bool);
-        if (!found) {
-            return Result<bool>::Failure(found.Error());
-        }
-
-        overridden = found.Value();
-    }
-
-    if (overridden != nullptr) {
-        value = overridden->value;
-    } else {
-        auto function = context.FunctionOverride(MaterialParameterType::StaticSwitch);
-        if (!function) {
-            return Result<bool>::Failure(function.Error());
-        }
-
-        if (function.Value() != nullptr) {
-            value = function.Value()->values[0] != 0.0;
-        }
-    }
-
-    return Result<bool>::Success(value);
-}
-
 Result<void> LowerStaticBoolParameter(LoweringContext& context) noexcept {
     bool found = false;
     auto value = StaticBoolValue(context, found);
@@ -1023,6 +978,49 @@ constexpr LoweringEntry ParameterEntries[] = {
 };
 
 } // namespace
+
+Result<bool> StaticBoolValue(LoweringContext& context, bool& found) noexcept {
+    found = false;
+    // static 값 키는 노드의 원래 parameterId다(6.10절 — 함수 사본의 정체가 아니다).
+    Guid id;
+    auto idRead = context.ReadRawParameterId(id);
+    if (!idRead || !idRead.Value()) {
+        return idRead ? Result<bool>::Success(false) : Result<bool>::Failure(idRead.Error());
+    }
+
+    bool value = false;
+    auto read = context.ReadBool("defaultValue", false, value);
+    if (!read || !read.Value()) {
+        return read ? Result<bool>::Success(false) : Result<bool>::Failure(read.Error());
+    }
+
+    found = true;
+    // 머티리얼 인스턴스 static 값이 먼저, 없으면 함수 인스턴스 override(12.9절 MS6c 2항).
+    const MaterialStaticParameterValue* overridden = nullptr;
+    if (!context.SampledCopy()) {
+        auto found = context.FindStaticParameter(id, MaterialStaticParameterKind::Bool);
+        if (!found) {
+            return Result<bool>::Failure(found.Error());
+        }
+
+        overridden = found.Value();
+    }
+
+    if (overridden != nullptr) {
+        value = overridden->value;
+    } else {
+        auto function = context.FunctionOverride(MaterialParameterType::StaticSwitch);
+        if (!function) {
+            return Result<bool>::Failure(function.Error());
+        }
+
+        if (function.Value() != nullptr) {
+            value = function.Value()->values[0] != 0.0;
+        }
+    }
+
+    return Result<bool>::Success(value);
+}
 
 Span<const LoweringEntry> ParameterLowerings() noexcept {
     return ParameterEntries;

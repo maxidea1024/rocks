@@ -1,0 +1,436 @@
+#include "MaterialTranslationGather.h"
+
+#include <Base/Compiler.h>
+#include <Core/Algorithms.h>
+#include <Core/Move.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
+#include <Material/MaterialInstanceParameters.h>
+#include <MaterialCompiler/MaterialParameterDefaults.h>
+#include <MaterialCompiler/MaterialParameterQuery.h>
+#include <MaterialCompiler/MaterialStaticParameterValue.h>
+#include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialCook/MaterialInstanceParameterList.h>
+#include <MaterialCook/MaterialTranslationPrepared.h>
+#include <NodeGraph/GraphNameOrder.h>
+#include <NodeGraph/NodePropertyReader.h>
+#include <Object/ObjectRegistry.h>
+
+// 인스턴스 편집기가 보일 파라미터 목록과 그 값이다(Docs/Design/MaterialEditor 15.4절).
+namespace rocks {
+
+namespace {
+
+// 이름 없는 묶음을 보이는 이름이다(MaterialEditor 13.5절 MED72). 같은 이름을 적은 묶음은 그 묶음에
+// 합친다.
+constexpr StringView UnnamedParameterGroup = "Global";
+
+bool IsAssetParameter(material::MaterialParameterType type) noexcept {
+    switch (type) {
+    case material::MaterialParameterType::Texture:
+    case material::MaterialParameterType::TextureCollection:
+    case material::MaterialParameterType::Font:
+    case material::MaterialParameterType::RuntimeVirtualTexture:
+    case material::MaterialParameterType::SparseVolumeTexture:
+    case material::MaterialParameterType::ParameterCollection:
+        return true;
+    case material::MaterialParameterType::Scalar:
+    case material::MaterialParameterType::Vector:
+    case material::MaterialParameterType::DoubleVector:
+    case material::MaterialParameterType::StaticSwitch:
+    case material::MaterialParameterType::StaticComponentMask:
+    case material::MaterialParameterType::StaticEnum:
+    case material::MaterialParameterType::DynamicBool:
+        return false;
+    }
+
+    return false;
+}
+
+// override의 키가 parameter를 가리키는가다. static 값은 호출 위치와 소유 에셋을 가리지 않는다
+// (MaterialStaticParameterValue::scope).
+bool IsKeyOf(const material::ParameterKey& key,
+             const MaterialInstanceParameter& parameter) noexcept {
+    const bool isStatic = parameter.type == material::MaterialParameterType::StaticSwitch ||
+                          parameter.type == material::MaterialParameterType::StaticComponentMask ||
+                          parameter.type == material::MaterialParameterType::StaticEnum;
+    if (!isStatic) {
+        return material::CompareParameterKeys(key, parameter.key) == 0;
+    }
+
+    const bool isLayered = material::IsLayerStaticScope(parameter.key.scope.kind);
+    if (!(key.parameterId == parameter.key.parameterId) ||
+        material::IsLayerStaticScope(key.scope.kind) != isLayered) {
+        return false;
+    }
+
+    return !isLayered || (key.scope.kind == parameter.key.scope.kind &&
+                          key.scope.layer == parameter.key.scope.layer);
+}
+
+template <typename List>
+auto FindOverride(const List& overrides, const MaterialInstanceParameter& parameter) noexcept {
+    decltype(&overrides[0]) found = nullptr;
+    for (usize index = 0; index < overrides.Size() && found == nullptr; ++index) {
+        found = IsKeyOf(overrides[index].key, parameter) ? &overrides[index] : nullptr;
+    }
+
+    return found;
+}
+
+} // namespace
+
+bool SameMaterialParameterValues(material::MaterialParameterType type,
+                                 const MaterialParameterValue& left,
+                                 const MaterialParameterValue& right) noexcept {
+    if (IsAssetParameter(type)) {
+        return left.asset == right.asset &&
+               (type != material::MaterialParameterType::Font || left.fontPage == right.fontPage);
+    }
+
+    const bool hasComponents = type == material::MaterialParameterType::Vector ||
+                               type == material::MaterialParameterType::DoubleVector ||
+                               type == material::MaterialParameterType::StaticComponentMask;
+    const usize count = hasComponents ? material::MaterialParameterComponents : 1;
+    for (usize index = 0; index < count; ++index) {
+        if (left.numbers[index] != right.numbers[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+Result<bool> FindMaterialParameterOverride(ObjectRegistry& registry,
+                                           const ObjectAccessContext& access,
+                                           const MaterialInstance& instance,
+                                           const MaterialInstanceParameter& parameter,
+                                           MaterialParameterValue& out) noexcept {
+    out = MaterialParameterValue{};
+    const auto number = [&](const auto* item) noexcept {
+        out.numbers[0] = item != nullptr ? static_cast<double>(item->value) : 0.0;
+        return Result<bool>::Success(item != nullptr);
+    };
+    const auto reference = [&](const auto* item) noexcept {
+        out.asset = item != nullptr ? item->value.assetId.value : Guid{};
+        return Result<bool>::Success(item != nullptr);
+    };
+    const auto object = [&](const auto* item) noexcept {
+        if (item == nullptr || item->value.Handle().IsNull()) {
+            return Result<bool>::Success(item != nullptr);
+        }
+
+        auto id = detail::MaterialPackageAssetId(registry, access, item->value.Handle());
+        if (!id) {
+            return Result<bool>::Failure(id.Error());
+        }
+
+        out.asset = id.Value().value;
+        return Result<bool>::Success(true);
+    };
+    switch (parameter.type) {
+    case material::MaterialParameterType::Scalar:
+        return number(FindOverride(instance.scalarOverrides, parameter));
+    case material::MaterialParameterType::DynamicBool:
+        return number(FindOverride(instance.dynamicBoolOverrides, parameter));
+    case material::MaterialParameterType::StaticSwitch:
+        return number(FindOverride(instance.staticSwitchOverrides, parameter));
+    case material::MaterialParameterType::StaticEnum:
+        return number(FindOverride(instance.staticEnumOverrides, parameter));
+    case material::MaterialParameterType::Vector:
+        if (const auto* item = FindOverride(instance.vectorOverrides, parameter)) {
+            const float values[] = {item->value.r, item->value.g, item->value.b, item->value.a};
+            for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
+                out.numbers[index] = static_cast<double>(values[index]);
+            }
+
+            return Result<bool>::Success(true);
+        }
+
+        break;
+    case material::MaterialParameterType::DoubleVector:
+        if (const auto* item = FindOverride(instance.doubleVectorOverrides, parameter)) {
+            const double values[] = {item->x, item->y, item->z, item->w};
+            for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
+                out.numbers[index] = values[index];
+            }
+
+            return Result<bool>::Success(true);
+        }
+
+        break;
+    case material::MaterialParameterType::StaticComponentMask:
+        if (const auto* item = FindOverride(instance.staticComponentMaskOverrides, parameter)) {
+            const bool values[] = {item->r, item->g, item->b, item->a};
+            for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
+                out.numbers[index] = values[index] ? 1.0 : 0.0;
+            }
+
+            return Result<bool>::Success(true);
+        }
+
+        break;
+    case material::MaterialParameterType::Texture:
+        return object(FindOverride(instance.textureOverrides, parameter));
+    case material::MaterialParameterType::SparseVolumeTexture:
+        return object(FindOverride(instance.sparseVolumeTextureOverrides, parameter));
+    case material::MaterialParameterType::TextureCollection:
+        return reference(FindOverride(instance.textureCollectionOverrides, parameter));
+    case material::MaterialParameterType::RuntimeVirtualTexture:
+        return reference(FindOverride(instance.virtualTextureOverrides, parameter));
+    case material::MaterialParameterType::ParameterCollection:
+        return reference(FindOverride(instance.collectionOverrides, parameter));
+    case material::MaterialParameterType::Font:
+        if (const auto* item = FindOverride(instance.fontOverrides, parameter)) {
+            out.asset = item->font.assetId.value;
+            out.fontPage = item->page;
+            return Result<bool>::Success(true);
+        }
+
+        break;
+    }
+
+    return Result<bool>::Success(false);
+}
+
+Result<void> ReadMaterialParameterValue(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                        ObjectHandle asset,
+                                        const MaterialInstanceParameter& parameter,
+                                        MaterialParameterValue& out) noexcept {
+    out = MaterialParameterValue{};
+    ObjectHandle current = asset;
+    // 루트까지 인스턴스가 MaxMaterialInstanceChain개를 넘으면 사슬이 돈다.
+    for (usize step = 0; step <= MaxMaterialInstanceChain; ++step) {
+        if (current.IsNull()) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        auto lease = registry.Resolve<MaterialInstance>(access, current);
+        if (!lease) {
+            if (lease.Error() != ErrorCode::TypeMismatch) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            // 루트 Material이다.
+            out = parameter.defaultValue;
+            return Result<void>::Success();
+        }
+
+        auto instance = lease.Value().Get();
+        if (!instance) {
+            return Result<void>::Failure(instance.Error());
+        }
+
+        MaterialParameterValue value;
+        auto found =
+            FindMaterialParameterOverride(registry, access, *instance.Value(), parameter, value);
+        if (!found) {
+            return Result<void>::Failure(found.Error());
+        }
+
+        // 텍스처를 None으로 덮으면 실행은 부모의 값을 쓴다(ApplyMaterialInstanceOverrides).
+        const bool isEmptyTexture =
+            value.asset == Guid{} &&
+            (parameter.type == material::MaterialParameterType::Texture ||
+             parameter.type == material::MaterialParameterType::SparseVolumeTexture);
+        if (found.Value() && !isEmptyTexture) {
+            out = value;
+            return Result<void>::Success();
+        }
+
+        current = instance.Value()->parent.Handle();
+    }
+
+    return Result<void>::Failure(ErrorCode::CorruptData);
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+
+namespace {
+
+// 앞에 설 파라미터인지다.
+bool InstanceParameterBefore(const MaterialInstanceParameter& left,
+                             const MaterialInstanceParameter& right) noexcept {
+    if (left.group.IsEmpty() != right.group.IsEmpty()) {
+        return right.group.IsEmpty();
+    }
+
+    if (const int group = nodegraph::CompareNameText(left.group.View(), right.group.View());
+        group != 0) {
+        return group < 0;
+    }
+
+    if (left.sortPriority != right.sortPriority) {
+        return left.sortPriority < right.sortPriority;
+    }
+
+    if (const int name = nodegraph::CompareNameText(left.name.View(), right.name.View());
+        name != 0) {
+        return name < 0;
+    }
+
+    // 이름이 같으면 차례가 흔들리지 않게 키로 정한다.
+    if (const int32 key = material::CompareParameterKeys(left.key, right.key); key != 0) {
+        return key < 0;
+    }
+
+    return left.type < right.type;
+}
+
+Result<void> FillParameterKey(const material::IrParameterOrigin& origin, AssetId root,
+                              material::ParameterKey& out) noexcept {
+    out.ownerAssetId = origin.owner == Guid{} ? root : AssetId{origin.owner};
+    out.parameterId = origin.parameterId;
+    out.scope.kind = origin.scope;
+    out.scope.layer = origin.layer;
+    return out.scope.callPath.TryAppend(origin.callPath.View());
+}
+
+// 노드의 표시 정보와 기본값을 out에 채운다. custom primitive data를 쓰면 false다. 오류: 할당 실패,
+// 속성을 읽지 못함(목록에 든 노드이므로 이미 한 번 읽혔다).
+Result<bool> FillParameterMetadata(const material::MaterialListedParameter& listed,
+                                   const material::MaterialNodeCatalog& catalog,
+                                   const MaterialCookSources& sources,
+                                   MaterialInstanceParameter& out) noexcept {
+    const material::MaterialNodeDefinition* definition = catalog.Find(listed.node->type);
+    if (definition == nullptr) {
+        return Result<bool>::Failure(ErrorCode::NotFound);
+    }
+
+    SystemAllocator scratch;
+    auto reader = nodegraph::NodePropertyReader::Open(scratch, listed.node->properties.bytes.View(),
+                                                      definition->propertiesSchema());
+    if (!reader) {
+        return Result<bool>::Failure(reader.Error());
+    }
+
+    material::MaterialParameterMetadata metadata;
+    if (auto read = definition->parameterValue(reader.Value(), metadata); !read) {
+        return read;
+    }
+
+    if (metadata.primitiveDataIndex != material::NoPrimitiveDataIndex) {
+        return Result<bool>::Success(false);
+    }
+
+    Result<void> copied = out.name.TryAssign(metadata.name);
+    if (copied && nodegraph::CompareNameText(metadata.group, UnnamedParameterGroup) != 0) {
+        copied = out.group.TryAssign(metadata.group);
+    }
+
+    if (copied) {
+        copied = out.properties.TryAppend(listed.node->properties.bytes.View());
+    }
+
+    if (!copied) {
+        return Result<bool>::Failure(copied.Error());
+    }
+
+    out.sortPriority = metadata.sortPriority;
+    // 커브가 atlas에 없으면 번역이 진단한다. 여기서는 노드에 적힌 값을 보인다.
+    double defaults[material::MaxIrComponents] = {};
+    (void)material::ResolveParameterDefaults(metadata, sources.FindCurveAtlas(metadata.atlas),
+                                             defaults);
+    for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
+        out.defaultValue.numbers[index] = listed.functionOverride != nullptr
+                                              ? listed.functionOverride->values[index]
+                                              : defaults[index];
+    }
+
+    out.defaultValue.asset =
+        listed.functionOverride != nullptr ? listed.functionOverride->texture : metadata.texture;
+    return Result<bool>::Success(true);
+}
+
+Result<void> AppendInstanceParameter(const material::MaterialListedParameter& listed,
+                                     const material::MaterialNodeCatalog& catalog,
+                                     const MaterialTranslationPrepared& prepared,
+                                     Array<MaterialInstanceParameter>& out) noexcept {
+    MaterialInstanceParameter parameter(out.GetAllocator());
+    parameter.type = listed.type;
+    parameter.node = listed.node->id;
+    parameter.nodeType = listed.node->type;
+    parameter.isVisible = listed.reachesResult;
+    auto filled = FillParameterMetadata(listed, catalog, prepared.Sources(), parameter);
+    if (!filled || !filled.Value()) {
+        return filled ? Result<void>::Success() : Result<void>::Failure(filled.Error());
+    }
+
+    if (auto keyed = FillParameterKey(listed.origin, prepared.RootId(), parameter.key); !keyed) {
+        return keyed;
+    }
+
+    for (const String& call : listed.calls) {
+        String name(out.GetAllocator());
+        if (auto assigned = name.TryAssign(call.View()); !assigned) {
+            return assigned;
+        }
+
+        if (auto added = parameter.calls.TryPushBack(Move(name)); !added) {
+            return added;
+        }
+    }
+
+    return out.TryPushBack(Move(parameter));
+}
+
+Result<void> CollectInstanceParameters(const MaterialCookGatherContext& context,
+                                       const MaterialCookCatalog& catalog,
+                                       const material::MaterialAttributeTable* attributes,
+                                       ObjectHandle asset,
+                                       Array<MaterialInstanceParameter>& out) noexcept {
+    SystemAllocator scratch;
+    MaterialTranslationPrepared prepared(scratch);
+    if (auto done = prepared.Prepare(context, catalog, asset); !done) {
+        return done;
+    }
+
+    // 품질과 기능 스위치는 모든 쪽을 따라가므로 대상은 결과를 바꾸지 않는다.
+    const material::MaterialTranslationTarget target{};
+    Array<material::MaterialListedParameter> listed(scratch);
+    if (auto collected = material::ListMaterialParameters(
+            scratch, prepared.Input(catalog, *context.registry->Names(), attributes, target),
+            listed);
+        !collected) {
+        return collected;
+    }
+
+    for (const material::MaterialListedParameter& item : listed) {
+        if (auto added = AppendInstanceParameter(item, catalog.Catalog(), prepared, out); !added) {
+            return added;
+        }
+    }
+
+    algo::Sort(out.View(), &InstanceParameterBefore);
+    return Result<void>::Success();
+}
+
+} // namespace
+
+#endif // ROCKS_WITH_EDITOR_DATA
+
+Result<void> ListMaterialInstanceParameters(const MaterialCookGatherContext& context,
+                                            const MaterialCookCatalog& catalog,
+                                            const material::MaterialAttributeTable* attributes,
+                                            ObjectHandle asset,
+                                            Array<MaterialInstanceParameter>& out) noexcept {
+    out.Clear();
+#if !ROCKS_WITH_EDITOR_DATA
+    (void)context;
+    (void)catalog;
+    (void)attributes;
+    (void)asset;
+    return Result<void>::Failure(ErrorCode::Unsupported);
+#else
+    auto collected = CollectInstanceParameters(context, catalog, attributes, asset, out);
+    if (!collected) {
+        out.Clear();
+    }
+
+    return collected;
+#endif
+}
+
+} // namespace rocks

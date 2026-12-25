@@ -219,24 +219,37 @@ Result<void> Translator::RecordParameterOrigin(Guid node, Guid identity, Guid pa
                                                StringView name, bool shared,
                                                const FunctionOverrideHit& override) noexcept {
     IrParameterOrigin origin(allocator_);
-    origin.identity = identity;
-    origin.parameterId = parameterId;
-    if (override.entry != nullptr) {
-        origin.overrideFunction = override.function;
-        origin.overrideCalls = override.calls;
+    if (auto described =
+            DescribeParameterOrigin(node, identity, parameterId, name, shared, override, origin);
+        !described) {
+        return described;
     }
 
-    if (auto assigned = origin.name.TryAssign(name); !assigned) {
+    return builder_.AddParameterOrigin(Move(origin));
+}
+
+Result<void> Translator::DescribeParameterOrigin(Guid node, Guid identity, Guid parameterId,
+                                                 StringView name, bool shared,
+                                                 const FunctionOverrideHit& override,
+                                                 IrParameterOrigin& out) const noexcept {
+    out.identity = identity;
+    out.parameterId = parameterId;
+    if (override.entry != nullptr) {
+        out.overrideFunction = override.function;
+        out.overrideCalls = override.calls;
+    }
+
+    if (auto assigned = out.name.TryAssign(name); !assigned) {
         return assigned;
     }
 
     const ExpandedOrigin* own = origins_.Find(node);
-    origin.owner = own != nullptr ? snapshots_[own->snapshot]->asset : Guid{};
+    out.owner = own != nullptr ? snapshots_[own->snapshot]->asset : Guid{};
     // 레이어 scope 파라미터의 소유는 기반 함수다(12.10절 MS7a 6항 — 레이어 자리의 F를 FI(F)로
     // 바꿔도 머티리얼 인스턴스 override 키가 남는다, UE는 (이름, 레이어 index)로 찾는다).
     const Guid baseOwner = own != nullptr && !(snapshots_[own->snapshot]->baseAsset == Guid{})
                                ? snapshots_[own->snapshot]->baseAsset
-                               : origin.owner;
+                               : out.owner;
     if (!shared) {
         // 원본 id다(사본이면 그 원본, 주 그래프 노드면 그대로).
         const auto original = [&](Guid at) noexcept {
@@ -253,11 +266,11 @@ Result<void> Translator::RecordParameterOrigin(Guid node, Guid identity, Guid pa
                     // 가장 안쪽 레이어 합성 호출이 scope다(합성 id는 경로에 넣지 않는다).
                     if (!layered) {
                         layered = true;
-                        origin.layer = layer->layer;
-                        origin.scope = layer->blend ? ParameterScopeKind::LayerBlend
-                                                    : ParameterScopeKind::Layer;
+                        out.layer = layer->layer;
+                        out.scope = layer->blend ? ParameterScopeKind::LayerBlend
+                                                 : ParameterScopeKind::Layer;
                     }
-                } else if (auto pushed = origin.callPath.TryPushBack(original(call)); !pushed) {
+                } else if (auto pushed = out.callPath.TryPushBack(original(call)); !pushed) {
                     return pushed;
                 }
 
@@ -266,7 +279,7 @@ Result<void> Translator::RecordParameterOrigin(Guid node, Guid identity, Guid pa
             }
 
             if (const Guid* owner = syntheticOwners_.Find(at)) {
-                if (auto pushed = origin.callPath.TryPushBack(original(*owner)); !pushed) {
+                if (auto pushed = out.callPath.TryPushBack(original(*owner)); !pushed) {
                     return pushed;
                 }
 
@@ -278,22 +291,22 @@ Result<void> Translator::RecordParameterOrigin(Guid node, Guid identity, Guid pa
         }
 
         // 안 → 바깥으로 모았으니 뒤집는다.
-        const usize count = origin.callPath.Size();
+        const usize count = out.callPath.Size();
         for (usize index = 0; index < count / 2; ++index) {
-            const Guid swap = origin.callPath[index];
-            origin.callPath[index] = origin.callPath[count - 1 - index];
-            origin.callPath[count - 1 - index] = swap;
+            const Guid swap = out.callPath[index];
+            out.callPath[index] = out.callPath[count - 1 - index];
+            out.callPath[count - 1 - index] = swap;
         }
 
         if (!layered) {
-            origin.scope = origin.callPath.IsEmpty() ? ParameterScopeKind::Global
-                                                     : ParameterScopeKind::FunctionCall;
+            out.scope = out.callPath.IsEmpty() ? ParameterScopeKind::Global
+                                               : ParameterScopeKind::FunctionCall;
         } else {
-            origin.owner = baseOwner;
+            out.owner = baseOwner;
         }
     }
 
-    return builder_.AddParameterOrigin(Move(origin));
+    return Result<void>::Success();
 }
 
 Guid Translator::CopiedNodeId(Guid consumer, Guid original) const noexcept {

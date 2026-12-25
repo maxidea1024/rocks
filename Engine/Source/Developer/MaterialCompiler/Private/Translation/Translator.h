@@ -13,6 +13,7 @@
 #include <MaterialCompiler/MaterialIrBuilder.h>
 #include <MaterialCompiler/MaterialIrModule.h>
 #include <MaterialCompiler/MaterialTranslation.h>
+#include <MaterialCompiler/MaterialListedParameter.h>
 #include <MaterialCompiler/MaterialTargetField.h>
 #include <MaterialCompiler/MaterialTranslationInput.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
@@ -92,6 +93,16 @@ public:
 
     // 번역 전체다(색인 → V8 → 출력 핀 → 진입점 → V4 → 모듈).
     Result<void> Run() noexcept;
+
+    // 지금 static 값과 레이어 표시로 결과에 닿는 노드(펼친 id)를 out에 더한다(MaterialEditor
+    // 15.4절). Run 대신 한 번만 부른다. 오류: 문서 도메인이 다르거나 출력 노드가 없으면
+    // InvalidArgument, 할당 실패.
+    Result<void> CollectReachedNodes(HashMap<Guid, bool>& out) noexcept;
+
+    // 펼친 그래프의 파라미터 노드를 out에 더한다(MaterialEditor 15.4절). reached는
+    // CollectReachedNodes의 결과다. Run 대신 한 번만 부른다. 오류: CollectReachedNodes와 같다.
+    Result<void> ListParameters(const HashMap<Guid, bool>& reached,
+                                Array<MaterialListedParameter>& out) noexcept;
 
     // consumer 노드 입력 pin에 연결된 값이다. 연결이 없으면(비활성 노드가 통과 쌍 없이 끊은 경우
     // 포함) connected가 거짓이고 NoIrValue다.
@@ -282,9 +293,13 @@ public:
     // 경로(바깥 → 안), 가장 안쪽 레이어 합성 호출의 레이어. 공유 파라미터는 경로·레이어 없이
     // Global이다(IR 정체가 호출·레이어를 섞지 않는다). override는 기본값을 덮은 함수
     // 인스턴스(FindFunctionOverride 결과 — entry가 null이면 없음)다. 오류: 할당 실패.
-
     Result<void> RecordParameterOrigin(Guid node, Guid identity, Guid parameterId, StringView name,
                                        bool shared, const FunctionOverrideHit& override) noexcept;
+    // RecordParameterOrigin이 기록할 출처를 out에 채운다(out은 빈 채로 들어온다). 오류: 할당 실패.
+    Result<void> DescribeParameterOrigin(Guid node, Guid identity, Guid parameterId,
+                                         StringView name, bool shared,
+                                         const FunctionOverrideHit& override,
+                                         IrParameterOrigin& out) const noexcept;
 
     // consumer 사본 노드의 속성이 가리키는 원본 그래프 노드 id를 같은 호출의 사본 id로 바꾼다
     // (NamedRerouteUsage declaration — 6.12절 MS2e2 노드 id 속성). 주 그래프 노드면 그대로다.
@@ -330,6 +345,28 @@ private:
         PinKey input;
     };
 
+    // 번역할 그래프를 정한다: 주 그래프를 찾아 하위 그래프를 평탄하게 하고, 노드 미리보기면 그
+    // 상류를 고르고, 함수와 레이어를 펼쳐 색인한 뒤 출력 노드를 찾는다. 미리볼 노드의 문제를
+    // 진단했으면 false다. 오류: 문서 도메인이 다르거나 출력 노드가 없으면 InvalidArgument, 할당
+    // 실패.
+    Result<bool> PrepareGraph() noexcept;
+    // node의 종류 이름이 type인가다.
+    bool IsNodeType(const nodegraph::GraphNode& node, StringView type) const noexcept;
+    // consumer의 pin이 기대는 노드 색인을 out에 더한다(이어지지 않았으면 그대로).
+    Result<void> AddReachSource(const nodegraph::GraphNode& consumer, StringView pin,
+                                Array<usize>& out) noexcept;
+    // node가 static 스위치면 지금 값의 쪽만 out에 더하고 true다.
+    Result<bool> AddStaticSwitchSources(const nodegraph::GraphNode& node,
+                                        Array<usize>& out) noexcept;
+    // 노드가 결과에 닿을 때 함께 닿는 노드다(out을 비우고 채운다).
+    Result<void> CollectReachSources(usize index, Array<usize>& out) noexcept;
+    // 닿는 노드 찾기의 시작이다: 활성 출력 핀의 출발 노드와 custom 출력 노드.
+    Result<void> CollectReachStarts(Array<usize>& out) noexcept;
+    // 사본 node까지 부른 함수의 이름이다(바깥 → 안).
+    Result<void> CollectCallNames(Guid node, Array<String>& out) const noexcept;
+    // node가 인스턴스에 보일 파라미터면 out을 채우고 true다(reachesResult는 채우지 않는다).
+    Result<bool> DescribeListedParameter(const nodegraph::GraphNode& node,
+                                         MaterialListedParameter& out) noexcept;
     // 함수 호출·MaterialSample을 펼친 그래프를 만든다(6.12절 MS2e2 — BuildIndex 전, 펼칠 노드가
     // 없으면 주 그래프 그대로).
     Result<void> ExpandFunctions() noexcept;
@@ -497,8 +534,9 @@ private:
                                                                : statesPixel_;
     }
 
-    // node가 기대는 노드들이다(들어오는 간선의 출발 노드, 이름 있는 재경유의 선언).
-    Result<void> CollectDependencies(usize node, Array<Dependency>& out) noexcept;
+    // node가 기대는 노드들이다(들어오는 간선의 출발 노드, 이름 있는 재경유의 선언). isPlan이면 늦은
+    // 입력(번역할 때 고르는 스위치의 가지)을 뺀다.
+    Result<void> CollectDependencies(usize node, bool isPlan, Array<Dependency>& out) noexcept;
     // 이름 있는 재경유 usage가 가리키는 선언 노드의 id다(펼치기 전의 id). 읽지 못하면 0이다.
     Guid NamedRerouteDeclaration(const nodegraph::GraphNode& usage) const noexcept;
     // 노드 미리보기의 그래프를 만들어 graph_로 삼는다(MaterialEditor 12.5b절). problem은 하위
