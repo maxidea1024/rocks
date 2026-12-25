@@ -1,5 +1,5 @@
 #include <AssetRuntime/AssetDuplicateGroup.h>
-#include <Core/Text/FixedStringBuilder.h>
+#include <Core/Text/StringBuilder.h>
 #include <LevelAssets/LevelInstanceActor.generated.h>
 #include <LevelAssets/LevelInstanceActor.h>
 #include <LevelAssets/LevelMeshBatchActor.generated.h>

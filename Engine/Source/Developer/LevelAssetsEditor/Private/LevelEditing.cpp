@@ -1303,7 +1303,7 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
 Result<LevelOpenResult> OpenLevelInstance(Allocator& allocator, EditorPackageSet& set, World& world,
                                           AssetId asset, const LevelInstanceOpen& instance,
                                           AssetDiagnostic* failure) noexcept {
-    if (instance.instance.IsNull()) {
+    if (instance.instance == Guid{}) {
         Log::Error(LogLevelEditing, "Level {Level} cannot be opened as an instance without an id",
                    asset.value);
         return LevelEditFail<LevelOpenResult>(failure, AssetDiagnosticCode::None,
