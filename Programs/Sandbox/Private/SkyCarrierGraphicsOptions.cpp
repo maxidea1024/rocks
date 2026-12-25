@@ -84,8 +84,7 @@ constexpr Choice Brightness[] = {
 constexpr const char* UpscalerCompanions =
     "render.upscaler_quality=2 render.anti_aliasing.method=2";
 constexpr Choice Upscalers[] = {
-    {"Off", "render.temporal_upscaler=0 render.screen_percentage=100 window.upscaling=0",
-     "render.upscaler_quality=0"},
+    {"Off", "window.upscaling=0 render.screen_percentage=100", "render.upscaler_quality=0"},
     {"Built-in", "render.temporal_upscaler=0 render.temporal_aa.upsampling=1 window.upscaling=1",
      "render.upscaler_quality=0 render.screen_percentage=67 render.anti_aliasing.method=2"},
     {"AMD FSR", "render.temporal_upscaler=1 window.upscaling=1", UpscalerCompanions},
@@ -108,9 +107,20 @@ constexpr Choice FsrSharpness[] = {{"Off", "render.fsr.sharpness=0"},
                                    {"50 %", "render.fsr.sharpness=0.5"},
                                    {"75 %", "render.fsr.sharpness=0.75"},
                                    {"100 %", "render.fsr.sharpness=1.0"}};
+// 업스케일러를 출력 해상도 그대로 쓰면 안티에일리어싱이다(DLAA). Temporal의 값을 포함하므로 앞에
+// 둔다.
 constexpr Choice AntiAliasing[] = {{"Off", "render.anti_aliasing.method=0"},
                                    {"FXAA", "render.anti_aliasing.method=1"},
                                    {"SMAA", "render.anti_aliasing.method=5"},
+                                   {"NVIDIA DLAA", "render.anti_aliasing.method=2 "
+                                                   "render.temporal_upscaler=2 "
+                                                   "render.upscaler_quality=1"},
+                                   {"AMD FSR Native", "render.anti_aliasing.method=2 "
+                                                      "render.temporal_upscaler=1 "
+                                                      "render.upscaler_quality=1"},
+                                   {"Intel XeSS Native", "render.anti_aliasing.method=2 "
+                                                         "render.temporal_upscaler=3 "
+                                                         "render.upscaler_quality=1"},
                                    {"Temporal", "render.anti_aliasing.method=2"}};
 constexpr Choice SmaaQualities[] = {{"Low", "render.smaa.quality=0"},
                                     {"Medium", "render.smaa.quality=1"},
@@ -184,9 +194,9 @@ constexpr Choice CloudSamples[] = {
     {"Medium", "render.volumetric_cloud.view_ray_sample_max_count=384"},
     {"High", "render.volumetric_cloud.view_ray_sample_max_count=768"},
     {"Ultra", "render.volumetric_cloud.view_ray_sample_max_count=1536"}};
+// 구름을 16프레임에 걸쳐 나눠 그리는 방식(mode 2)은 없다: 가까운 구름을 뚫고 날면 길게 끌린다.
 constexpr Choice CloudTargets[] = {{"Quarter", "render.volumetric_render_target.mode=0"},
                                    {"Half", "render.volumetric_render_target.mode=1"},
-                                   {"Full, Rebuilt", "render.volumetric_render_target.mode=2"},
                                    {"Full", "render.volumetric_render_target.mode=3"}};
 constexpr Choice CloudShadows[] = {
     {"Off", "render.volumetric_cloud.shadow_map=0"},
@@ -285,13 +295,13 @@ constexpr Option Options[] = {
     {Tab::Scaling, "Upscaler",
      "Rebuilds the full picture from fewer pixels. Off draws every pixel.", Upscalers},
     {Tab::Scaling, "Upscaler Quality", "Render Scale uses a percentage of your own.",
-     UpscalerQualities, "render.temporal_upscaler!=0"},
+     UpscalerQualities, "window.upscaling=1 render.temporal_upscaler!=0"},
     {Tab::Scaling, "Render Scale", "Size of the rendered picture. Auto follows the output size.",
      RenderScales, "window.upscaling=1 render.upscaler_quality=0"},
     {Tab::Scaling, "FSR Sharpness", "Sharpening after AMD FSR.", FsrSharpness,
      "render.temporal_upscaler=1"},
-    {Tab::Scaling, "Anti-Aliasing", "Smooths edges. An upscaler brings its own.", AntiAliasing,
-     "window.upscaling=0"},
+    {Tab::Scaling, "Anti-Aliasing", "Smooths edges at full resolution. An upscaler brings its own.",
+     AntiAliasing, "window.upscaling=0"},
     {Tab::Scaling, "SMAA Quality", "Smoothness of SMAA.", SmaaQualities,
      "window.upscaling=0 render.anti_aliasing.method=5"},
 

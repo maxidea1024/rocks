@@ -63,7 +63,7 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 | 구름 속 반투명 | 캐노피와 화염은 `applyCloudFogging`을 켠다. 구름은 불투명 장면 위에 합성되고 반투명은 그 뒤에 그려지므로, 켜지 않으면 유리와 화염이 앞의 구름을 뚫고 보인다. 구름을 다 덮는 거리(`render.volumetric_cloud.soft_blending_distance_on_translucent`)는 0.06 km로 준다(`Main.cpp`가 넣는다, 직접 주면 그 값). 기체가 카메라에서 수백 m 안이라 기본 0.5 km로는 하늘을 등진 화염이 구름에 거의 덮이지 않는다 |
 | 구름 속 항모 | 구름 광선의 최소 표본 수(`render.volumetric_cloud.sample_min_count`)를 64로 준다(`Main.cpp`가 넣는다, 직접 주면 그 값). 항모가 구름을 뚫는 동안 카메라와 갑판 사이는 수백 m라 기본 2로는 표본이 몇 개뿐이고 갑판에 얼룩이 진다. 윤곽의 네모는 렌더러 44.5g절 VC8c 9에서 고쳤다 |
 | 구름 속 조종석 | 조종석 장면에서만 `render.volumetric_cloud.distance_to_sample_max_count`를 15에서 3 km로 줄여 구름 표본 간격을 20 m에서 4 m로 좁힌다(`SkyCarrierTourCamera`가 범위 임시 변경 층에 넣고, 장면이 끝나거나 투어를 끄면 뺀다). 옅은 구름을 뚫고 나올 때 표본이 뜸하면 첫 표본을 흔드는 잡음이 알갱이로 보인다. GTX 1060·1080p에서 구름 추적이 이 장면은 평균 1.3 → 2.7 ms지만, 구름이 화면을 채우는 다른 장면은 5.6–7.5 → 13.4–14.7 ms라 켜지 않는다. 터널 장면은 10 km다. 3 km로 두면 구름 바다가 화면을 채우는 출구에서 구름 추적이 두 배가 된다 |
-| 가려진 구름의 그림자 | `render.volumetric_cloud.shadow.occluded_sample_reduction`을 0.8로 준다(`Main.cpp`가 넣는다, 직접 주면 그 값). 앞의 구름에 가려진 표본은 햇빛 그림자를 덜 걷는다(렌더러 44.5g절 VC8c 14). GTX 1060·1280×720에서 구름 추적이 터널 출구(184초)는 14.7 → 7.6 ms(터널 거리 10 km 포함), 100초는 7.3 → 5.3 ms이고 화면은 눈으로 구별되지 않는다 |
+| 가려진 구름의 그림자 | `render.volumetric_cloud.shadow.occluded_sample_reduction`을 0.8로 준다(`Main.cpp`가 넣는다, 직접 주면 그 값). 앞의 구름에 가려진 표본은 햇빛 그림자를 덜 걷는다(렌더러 44.5g절 VC8c 14). GTX 1060·1280×720에서 구름 추적이 100초는 7.7 → 5.8 ms, 터널을 나온 204초는 6.8 → 5.3 ms다 |
 
 구름:
 
@@ -284,7 +284,7 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 | --- | --- |
 | Display | 품질 묶음(Low–Ultra), 창 모드(Fullscreen, Borderless, Windowed), 모니터(둘 이상 연결된 때만 보인다), 해상도, HDR 출력, 밝기 |
 | FPS | 수직 동기화, 프레임 상한. 화질이 아니므로 품질 묶음에 들지 않고, 바꿔도 묶음이 Custom이 되지 않는다 |
-| Scaling | 업스케일러(Off, Built-in, FSR, DLSS, XeSS), 품질 모드, 렌더 배율, FSR 선명도, 안티에일리어싱 방식, SMAA 품질 |
+| Scaling | 업스케일러(Off, Built-in, FSR, DLSS, XeSS), 품질 모드, 렌더 배율, FSR 선명도, 안티에일리어싱(Off, FXAA, SMAA, DLAA, FSR Native, XeSS Native, Temporal), SMAA 품질 |
 | Lighting | 간접광(Off, SVOTI 세 방식), SVOTI의 voxel 크기·도달 거리·반사 횟수, 화면 공간 반사, AO 세기, 그림자 필터, 그림자 해상도, cascade 수, 그림자 거리, 접촉 그림자 |
 | Sky | 구름 켬·끔, 구름 표본 수, 구름 해상도, 구름 그림자, 볼륨 안개, 광선 축, 반투명 조명 볼륨 |
 | Effects | bloom, 렌즈 플레어, 모션 블러, 피사계 심도, 필름 그레인, 색수차, 비네트, 자동 노출 |
@@ -296,6 +296,8 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 - 설정 이름(`render.*`): 콘솔 층에 태그 `graphics-options`로 쓴다. 다음 프레임부터 적용된다.
 - 후처리 값(간접광 방식, AO, bloom 등): 옵션 전용 `PostProcessComponent`(범위 없음, 우선순위 100)에 고른 값만 덮어쓴다. 데모의 후처리와 터널의 노출 조정은 건드리지 않는다.
 - 창 값: 창 모드와 크기는 `platform::Window`가 함께 바꾼다. Fullscreen은 모니터의 해상도를 고른 크기로 바꾸고, Borderless는 늘 모니터의 지금 해상도다. 그래서 Borderless에서 해상도를 고르면 Fullscreen이 되고, Borderless를 고르면 해상도 선택이 지워진다. 모니터에 없는 해상도는 Windowed에서만 쓸 수 있다. 모니터를 바꾸면 창 모드를 지킨 채 옮기고, 해상도는 새 모니터의 것으로 판단한다. 번호는 OS가 붙인 장치 번호의 순서다. 끌어서 옮긴 창은 모니터 줄을 바꿀 때만 다시 옮긴다. 수직 동기화는 창 표면을 다시 만들어 바꾼다. 프레임 상한은 호스트 루프가 지킨다(기본 60). 데모 프로세스는 DPI를 스스로 다룬다고 알린다(`EnableHighDpiAwareness`). 알리지 않으면 배율이 100 %보다 큰 화면에서 OS가 작게 그린 창을 늘려 흐려진다.
+
+안티에일리어싱의 DLAA, FSR Native, XeSS Native는 외부 업스케일러를 화면 해상도 그대로 돌리는 방식이다(`render.temporal_upscaler`와 `render.upscaler_quality=1`). 업스케일러를 고르면 그 업스케일러가 안티에일리어싱을 맡으므로 이 값들은 업스케일러가 Off일 때 쓴다. 구름 해상도에는 16프레임에 걸쳐 나눠 그리는 방식(`render.volumetric_render_target.mode=2`)을 넣지 않는다. 가까운 구름을 뚫고 나는 장면에서 구름이 길게 끌린다.
 
 업스케일러를 쓸 수 있는지는 렌더러가 등록하며 정한 `TemporalUpscalerAvailability`를 게임 lane이 받아 판단한다. DLSS는 `render.dlss.project_id`가 있어야 켜진다. NVIDIA가 준 id가 없는 프로젝트는 GUID를 쓰므로 데모가 자기 GUID를 넣는다(Main.cpp `SkyCarrierSettings`). 배포 묶음에는 `nvngx_dlss.dll`과 `libxess.dll`이 실행 파일 옆에 있어야 한다.
 

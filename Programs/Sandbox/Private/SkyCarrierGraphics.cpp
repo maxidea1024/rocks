@@ -407,6 +407,18 @@ void SkyCarrierGraphics::Apply() noexcept {
         postChosen_[index] = false;
     }
 
+    // 업스케일을 껐으면 설정 파일이나 시작 인자가 고른 업스케일러도 끈다. 업스케일러로
+    // 안티에일리어싱을 하는 줄(DLAA)은 아래에서 다시 고른다.
+    StringView upscaling;
+    if (FindValue(chosen_, UpscalingName, upscaling) && Same(upscaling, "0")) {
+        if (auto added = settings->AddAssignment(config::ConfigLayer::Console, SettingsTag,
+                                                 UpscalerName, "0");
+            !added) {
+            Log::Error(LogSkyCarrierGraphics, "The upscaler could not be turned off: {Error}",
+                       ErrorCodeName(added.Error()));
+        }
+    }
+
     const auto options = SkyCarrierGraphicsOptions();
     for (usize option = 0; option < options.Size(); ++option) {
         if (chosen_[option] == Custom) {
