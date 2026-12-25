@@ -2,9 +2,9 @@
 #include <AnimationTools/CurveInfoImport.h>
 
 #include <AnimationTools/NameReplacePlan.h>
-#include <AnimationTools/NameText.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Move.h>
+#include <Core/Text/NameText.h>
 
 namespace rocks {
 

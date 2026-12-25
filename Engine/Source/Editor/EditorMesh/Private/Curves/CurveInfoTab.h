@@ -35,6 +35,9 @@ public:
         const EditorCommands* commands = nullptr;
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
+        // 커브를 쓰는 곳을 찾는 화면을 연다. 빈 이름이면 찾는 글을 바꾸지 않는다. 비면 그 단추와
+        // 메뉴가 없다.
+        Delegate<void(Name)> findUses{};
     };
 
     explicit CurveInfoTab(Allocator& allocator) noexcept;

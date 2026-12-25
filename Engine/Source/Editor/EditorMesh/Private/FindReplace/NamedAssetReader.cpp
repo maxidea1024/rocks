@@ -1,5 +1,7 @@
 #include "NamedAssetReader.h"
 
+#include "../ObjectValue.h"
+
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Skeleton.generated.h>
 #include <AssetDatabase/AssetIndex.h>
@@ -33,18 +35,6 @@ bool HoldsNames(TypeId type, AnimationNameKind kind) noexcept {
 
 bool IsMaterialType(TypeId type) noexcept {
     return type == TypeIdOf<Material>() || type == TypeIdOf<MaterialInstance>();
-}
-
-// 읽을 값을 빌려 fn(값)을 부른다.
-template <class T, class Fn>
-Result<void> WithValue(EditorPackageSet& packages, ObjectHandle object, Fn&& fn) noexcept {
-    auto borrowed = packages.Registry().Resolve<T>(packages.Access(), object);
-    if (!borrowed) {
-        return Result<void>::Failure(borrowed.Error());
-    }
-
-    const auto value = borrowed.Value().Get();
-    return value ? fn(*value.Value()) : Result<void>::Failure(value.Error());
 }
 
 Result<void> AddMaterial(Array<AssetId>& materials, AssetId material) noexcept {
@@ -185,9 +175,10 @@ Result<void> NamedAssetReader::ReadOpen(const EditorPackageInfo& info, Animation
 Result<void> NamedAssetReader::ReadSkeleton(ObjectHandle object, NamedAsset& out) noexcept {
     out.skeleton = out.id;
     Array<Name> names(allocator_);
-    auto read = WithValue<Skeleton>(packages_, object, [&names](const Skeleton& value) noexcept {
-        return CollectCurveInfoNames(value.curves.View(), names);
-    });
+    auto read = ReadObject<Skeleton>(packages_.Registry(), packages_.Access(), object,
+                                     [&names](const Skeleton& value) noexcept {
+                                         return CollectCurveInfoNames(value.curves.View(), names);
+                                     });
     return read ? AddTexts(names.View(), out.names) : Move(read);
 }
 
@@ -197,8 +188,9 @@ Result<void> NamedAssetReader::ReadMesh(ObjectHandle object, NamedAsset& out) no
     Array<ObjectHandle> materials(allocator_);
     Array<Name> names(allocator_);
     Array<Name> morphs(allocator_);
-    auto read = WithValue<SkeletalMesh>(
-        packages_, object, [&](const SkeletalMesh& mesh) noexcept -> Result<void> {
+    auto read = ReadObject<SkeletalMesh>(
+        packages_.Registry(), packages_.Access(), object,
+        [&](const SkeletalMesh& mesh) noexcept -> Result<void> {
             skeleton = mesh.skeleton.Handle();
             for (usize index = 0; index < mesh.materialSlots.Size(); ++index) {
                 const MeshMaterialSlot& slot = mesh.materialSlots[index];
@@ -245,11 +237,11 @@ Result<void> NamedAssetReader::ReadClip(ObjectHandle object, AnimationNameKind k
                                         NamedAsset& out) noexcept {
     ObjectHandle skeleton{};
     Array<Name> names(allocator_);
-    auto read =
-        WithValue<AnimationClip>(packages_, object, [&](const AnimationClip& clip) noexcept {
-            skeleton = clip.skeleton.Handle();
-            return CollectClipNames(clip, kind, names);
-        });
+    auto read = ReadObject<AnimationClip>(packages_.Registry(), packages_.Access(), object,
+                                          [&](const AnimationClip& clip) noexcept {
+                                              skeleton = clip.skeleton.Handle();
+                                              return CollectClipNames(clip, kind, names);
+                                          });
     if (read) {
         read = AddTexts(names.View(), out.names);
     }
@@ -292,8 +284,8 @@ Result<AssetId> NamedAssetReader::FindBaseMaterial(AssetId material) noexcept {
             }
 
             ObjectHandle target{};
-            if (auto read = WithValue<MaterialInstance>(
-                    packages_, object.Value(),
+            if (auto read = ReadObject<MaterialInstance>(
+                    packages_.Registry(), packages_.Access(), object.Value(),
                     [&target](const MaterialInstance& instance) noexcept {
                         target = instance.parent.Handle();
                         return Result<void>::Success();
@@ -355,9 +347,11 @@ Result<void> NamedAssetReader::ReadParameters(AssetId material, Array<NameTextId
     }
 
     Array<Name> names(allocator_);
-    auto read = WithValue<Material>(packages_, object.Value(), [&](const Material& value) noexcept {
-        return CollectMaterialScalarParameterNames(Names(), value.graph, names);
-    });
+    auto read = ReadObject<Material>(packages_.Registry(), packages_.Access(), object.Value(),
+                                     [&](const Material& value) noexcept {
+                                         return CollectMaterialScalarParameterNames(
+                                             Names(), value.graph, names);
+                                     });
     return read ? AddTexts(names.View(), out) : Move(read);
 }
 

@@ -239,7 +239,8 @@ Result<const Array<NameTextId>*> NameFinder::Parameters(AssetId material) noexce
     return NamesResult::Success(parameters_.Find(material));
 }
 
-Result<void> NameFinder::AddParameters(const NamedAsset& asset, Array<NameTextId>& out) noexcept {
+Result<void> NameFinder::AddParameters(const NamedAsset& asset, const NameFindSettings& settings,
+                                       NameFindResult& out) noexcept {
     NameTextSet known(allocator_);
     for (const AssetId material : asset.materials) {
         const auto names = Parameters(material);
@@ -247,7 +248,23 @@ Result<void> NameFinder::AddParameters(const NamedAsset& asset, Array<NameTextId
             return Result<void>::Failure(names.Error());
         }
 
-        if (auto added = AddNew(known, names.Value()->View(), out); !added) {
+        // 머티리얼은 처음 물을 때 읽으므로 테이블에 새 글이 들 수 있다.
+        Array<NameTextId> matching(allocator_);
+        auto added = MatchTexts(settings);
+        if (added) {
+            added = AddMatches(names.Value()->View(), matching);
+        }
+
+        if (added && !matching.IsEmpty()) {
+            added = AddNew(known, matching.View(), out.parameters);
+            // 읽지 못하는 부모면 위에서 이름이 비었다.
+            const auto base = reader_.FindBaseMaterial(material);
+            if (added && base && !out.materials.Contains(base.Value())) {
+                added = out.materials.TryPushBack(base.Value());
+            }
+        }
+
+        if (!added) {
             return added;
         }
     }
@@ -311,16 +328,7 @@ Result<void> NameFinder::FindIn(const NamedAsset& asset, const NameFindSettings&
     }
 
     if (found && settings.materials) {
-        Array<NameTextId> parameters(allocator_);
-        found = AddParameters(asset, parameters);
-        if (found) {
-            // 머티리얼은 처음 물을 때 읽으므로 테이블에 새 글이 들 수 있다.
-            found = MatchTexts(settings);
-        }
-
-        if (found) {
-            found = AddMatches(parameters.View(), result.parameters);
-        }
+        found = AddParameters(asset, settings, result);
     }
 
     if (!found) {

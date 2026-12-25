@@ -3,6 +3,7 @@
 #include "../EditorMeshLog.h"
 #include "../MeshNotice.h"
 #include "../NoneName.h"
+#include "../ObjectValue.h"
 #include "MorphTargetRenameDialog.h"
 #include "MorphTargetState.h"
 
@@ -105,15 +106,10 @@ Result<void> MorphTargetEdits::Edit(StringView title, const MeshWrite& write) no
     const ObjectHandle mesh = args_.mesh;
     const auto edited = EditRecorded(
         history, *args_.packages, title, Span<const ObjectHandle>(&mesh, 1),
-        RecordedWrite::CreateLambda([&]() noexcept -> Result<void> {
-            auto borrowed =
-                history.Registry().ResolveForWrite<SkeletalMesh>(history.Access(), mesh);
-            if (!borrowed) {
-                return Result<void>::Failure(borrowed.Error());
-            }
-
-            const auto value = borrowed.Value().Get();
-            return value ? write.Execute(*value.Value()) : Result<void>::Failure(value.Error());
+        RecordedWrite::CreateLambda([&]() noexcept {
+            return WriteObject<SkeletalMesh>(
+                history.Registry(), history.Access(), mesh,
+                [&write](SkeletalMesh& value) noexcept { return write.Execute(value); });
         }));
     return edited ? Result<void>::Success() : NotifyFailed(title, edited.Error());
 }

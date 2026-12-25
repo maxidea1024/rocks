@@ -27,6 +27,9 @@ namespace {
 
 constexpr TextLiteral AddText = Loc("AnimCurves.Add", "Add Curve");
 constexpr TextLiteral AddToolTip = Loc("AnimCurves.AddToolTip", "Add a new curve metadata entry");
+constexpr TextLiteral FindText = Loc("AnimCurves.FindReplace", "Find/Replace Curves...");
+constexpr TextLiteral FindToolTip =
+    Loc("AnimCurves.FindReplaceToolTip", "Find and replace curves across multiple assets");
 constexpr TextLiteral SearchHint = Loc("AnimCurves.SearchHint", "Search...");
 constexpr TextLiteral FiltersHeading = Loc("AnimCurves.Filter.Heading", "Curve Filters");
 constexpr TextLiteral FiltersToolTip =
@@ -77,10 +80,15 @@ Result<void> CurveInfoPanel::Initialize(Args&& args) noexcept {
     }
 
     shaper_ = args.shaper;
+    findUses_ = Move(args.findUses);
     const ui::Platform platform = args.platform;
     auto ready = BuildList(Move(args));
     if (ready) {
         ready = BuildAddButton();
+    }
+
+    if (ready && findUses_.IsBound()) {
+        ready = BuildFindButton();
     }
 
     if (ready) {
@@ -95,6 +103,11 @@ Result<void> CurveInfoPanel::Initialize(Args&& args) noexcept {
 }
 
 Result<void> CurveInfoPanel::BuildList(Args&& args) noexcept {
+    Delegate<void(Name)> findUses;
+    if (findUses_.IsBound()) {
+        findUses = Delegate<void(Name)>::CreateRaw(this, &CurveInfoPanel::FindUses);
+    }
+
     auto list = SharedPtr<CurveInfoList>::TryMake(
         allocator_, allocator_,
         CurveInfoList::Args{.state = Move(args.state),
@@ -103,7 +116,8 @@ Result<void> CurveInfoPanel::BuildList(Args&& args) noexcept {
                             .shaper = Move(args.shaper),
                             .platform = args.platform,
                             .clearFilters =
-                                Delegate<void()>::CreateRaw(this, &CurveInfoPanel::ClearFilters)});
+                                Delegate<void()>::CreateRaw(this, &CurveInfoPanel::ClearFilters),
+                            .findUses = Move(findUses)});
     if (!list) {
         return Result<void>::Failure(list.Error());
     }
@@ -137,6 +151,25 @@ Result<void> CurveInfoPanel::BuildAddButton() noexcept {
     }
 
     return ready;
+}
+
+Result<void> CurveInfoPanel::BuildFindButton() noexcept {
+    auto button = SharedPtr<ui::ActionButton>::TryMake(allocator_, allocator_, shaper_);
+    if (!button) {
+        return Result<void>::Failure(button.Error());
+    }
+
+    find_ = Move(button.Value());
+    auto ready = find_->Initialize(
+        {.text = Text(FindText),
+         .onClicked = Delegate<void()>::CreateLambda([this]() noexcept { FindUses(Name()); })});
+    return ready ? ui::SetTextToolTip(*find_, allocator_, shaper_, Text(FindToolTip)) : Move(ready);
+}
+
+void CurveInfoPanel::FindUses(Name curve) noexcept {
+    if (findUses_.IsBound()) {
+        findUses_.Execute(curve);
+    }
 }
 
 Result<void> CurveInfoPanel::BuildFilterButton() noexcept {
@@ -183,7 +216,9 @@ Result<void> CurveInfoPanel::BuildColumn() noexcept {
         SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Vertical);
     auto top =
         SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Horizontal);
-    if (!column || !top) {
+    auto buttons =
+        SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Horizontal);
+    if (!column || !top || !buttons) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -197,10 +232,19 @@ Result<void> CurveInfoPanel::BuildColumn() noexcept {
     }
 
     if (ready) {
-        ready = column.Value()->TryAddSlot(add_, {.before = PartGap,
-                                                  .after = PartGap,
-                                                  .crossBefore = PartGap,
-                                                  .alignment = ui::StackAlignment::Start});
+        ready = buttons.Value()->TryAddSlot(add_, {.after = PartGap});
+    }
+
+    if (ready && find_) {
+        ready = buttons.Value()->TryAddSlot(find_, {});
+    }
+
+    if (ready) {
+        ready =
+            column.Value()->TryAddSlot(buttons.Value(), {.before = PartGap,
+                                                         .after = PartGap,
+                                                         .crossBefore = PartGap,
+                                                         .alignment = ui::StackAlignment::Start});
     }
 
     if (ready) {
@@ -223,6 +267,7 @@ Result<void> CurveInfoPanel::BuildColumn() noexcept {
 }
 
 void CurveInfoPanel::Disconnect() noexcept {
+    findUses_.Unbind();
     if (list_) {
         list_->Disconnect();
     }
@@ -290,6 +335,10 @@ CurveInfoList* CurveInfoPanel::List() const noexcept {
 
 ui::ActionButton* CurveInfoPanel::AddButton() const noexcept {
     return add_.Get();
+}
+
+ui::ActionButton* CurveInfoPanel::FindButton() const noexcept {
+    return find_.Get();
 }
 
 ui::MenuAnchor* CurveInfoPanel::FilterButton() const noexcept {

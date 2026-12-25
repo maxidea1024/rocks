@@ -21,10 +21,15 @@ class MaterialCookCatalog;
 class NamePool;
 } // namespace rocks
 
+namespace rocks::nodegraph {
+class NodeTypeRegistry;
+} // namespace rocks::nodegraph
+
 namespace rocks::editor {
 
 class AssetKindRegistry;
 class EditorNotifications;
+class GraphEditing;
 class GraphVisualRegistry;
 class MaterialEditorWindow;
 class ShellExtensions;
@@ -82,6 +87,12 @@ public:
     bool IsRegistered() const noexcept {
         return extensions_ != nullptr;
     }
+
+    // 셸의 그래프 편집 기반이다. 셸에 에셋 편집이 없거나 등록 전이면 null이다.
+    GraphEditing* Graphs() const noexcept;
+    // 편집기 창과 같은 노드 종류 등록부다. 없으면 만든다. 오류: 셸 에셋 세션이 없음 NotReady,
+    // catalog를 만드는 오류.
+    Result<nodegraph::NodeTypeRegistry*> NodeTypes() noexcept;
 
     // 편집기 노드 catalog다(첫 창을 열기 전이면 null — 시험).
     const MaterialCookCatalog* Catalog() const noexcept {

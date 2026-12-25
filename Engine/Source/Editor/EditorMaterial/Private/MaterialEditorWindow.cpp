@@ -10,6 +10,7 @@
 
 #include "EditorMaterialLog.h"
 #include "MaterialEditorCommands.h"
+#include "MaterialGraphBinding.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
@@ -54,9 +55,6 @@ namespace rocks::editor {
 
 namespace {
 
-// 머티리얼 그래프 결합 필드 이름이다(Material::graph·layout — 5.8절).
-constexpr StringView MaterialGraphField = "graph";
-constexpr StringView MaterialLayoutField = "layout";
 // 기본 배치다(5.8절 — 왼쪽 기둥 0.2, 그 안 위·아래 1:1, UE v17 두 stack에 계수가 없다 — 1.1절).
 constexpr float MaterialEditorLeftColumnShare = 0.2f;
 constexpr float MaterialEditorDetailsShare = 0.5f;
@@ -193,8 +191,7 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
 
 Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& args) noexcept {
     const AssetEditorArgs& editor = *args.editor;
-    const GraphBinding binding = MakeGraphBinding<Material, &Material::graph, &Material::layout>(
-        *args.registry, MaterialGraphField, MaterialLayoutField);
+    const GraphBinding binding = MakeMaterialGraphBinding(*args.registry);
     if (!binding.IsValid()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

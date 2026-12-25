@@ -15,7 +15,8 @@ namespace rocks::editor {
 // NameTextTable의 번호다.
 struct NameFindResult {
     explicit NameFindResult(Allocator& allocator) noexcept
-        : path(allocator), names(allocator), morphs(allocator), parameters(allocator) {
+        : path(allocator), names(allocator), morphs(allocator), parameters(allocator),
+          materials(allocator) {
     }
 
     // 경로의 마지막 조각이다. path를 빌린다.
@@ -30,6 +31,8 @@ struct NameFindResult {
     // 맞은 morph target과 머티리얼의 스칼라 파라미터다. 켰을 때만 찬다.
     Array<NameTextId> morphs;
     Array<NameTextId> parameters;
+    // 맞은 파라미터를 가진 머티리얼이다. 슬롯이 인스턴스면 부모의 끝에 있는 것이다.
+    Array<AssetId> materials;
 };
 
 } // namespace rocks::editor

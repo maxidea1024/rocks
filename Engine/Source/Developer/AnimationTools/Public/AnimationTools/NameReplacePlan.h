@@ -1,7 +1,6 @@
 #pragma once
 
 #include <AnimationTools/NameMatch.h>
-#include <AnimationTools/NameText.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -10,6 +9,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/NameText.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks {

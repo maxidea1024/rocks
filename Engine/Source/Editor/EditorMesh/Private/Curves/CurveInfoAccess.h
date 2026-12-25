@@ -33,9 +33,6 @@ Result<void> WriteCurveInfos(TransactionHistory& history, ObjectHandle owner,
 // from의 모든 값을 to에 쓴다. 오류: 할당 실패(to의 연결 본은 그대로일 수 있다).
 Result<void> CopyCurveInfo(const SkeletonCurveInfo& from, SkeletonCurveInfo& to) noexcept;
 
-// 두 이름이 화면에서도 같은 글인지다. 대소문자만 다르면 Name은 같지만 글은 다르다.
-bool IsSameShownName(Name left, Name right) noexcept;
-
 // 이름을 뺀 값이 모두 같은지다.
 bool IsSameCurveValues(const SkeletonCurveInfo& left, const SkeletonCurveInfo& right) noexcept;
 

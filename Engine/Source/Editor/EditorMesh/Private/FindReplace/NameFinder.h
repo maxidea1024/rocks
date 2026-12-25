@@ -67,8 +67,9 @@ private:
     uint64 OpenStamp() const noexcept;
     Result<void> ReadClosed() noexcept;
     Result<void> ReadOpen() noexcept;
-    // asset이 쓰는 머티리얼의 스칼라 파라미터를 out 끝에 더한다(같은 글은 한 번).
-    Result<void> AddParameters(const NamedAsset& asset, Array<NameTextId>& out) noexcept;
+    // asset이 쓰는 머티리얼의 맞는 스칼라 파라미터와 그것을 가진 머티리얼을 out에 더한다.
+    Result<void> AddParameters(const NamedAsset& asset, const NameFindSettings& settings,
+                               NameFindResult& out) noexcept;
     Result<const Array<NameTextId>*> Parameters(AssetId material) noexcept;
     // 테이블에 새로 든 글이 찾는 글에 맞는지 본다. 글마다 한 번이다.
     Result<void> MatchTexts(const NameFindSettings& settings) noexcept;

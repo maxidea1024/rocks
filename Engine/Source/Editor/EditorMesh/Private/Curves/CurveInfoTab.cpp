@@ -53,11 +53,22 @@ Result<SharedPtr<ui::Element>> CurveInfoTab::Content() noexcept {
             return ElementResult::Failure(panel.Error());
         }
 
+        // 짓기가 실패하면 다시 지으므로 준 것을 넘기지 않고 전한다.
+        Delegate<void(Name)> findUses;
+        if (args_.findUses.IsBound()) {
+            findUses = Delegate<void(Name)>::CreateLambda([this](Name curve) noexcept {
+                if (args_.findUses.IsBound()) {
+                    args_.findUses.Execute(curve);
+                }
+            });
+        }
+
         if (auto ready = panel.Value()->Initialize({.state = args_.state,
                                                     .edits = args_.edits,
                                                     .commands = args_.commands,
                                                     .shaper = args_.shaper,
-                                                    .platform = args_.platform});
+                                                    .platform = args_.platform,
+                                                    .findUses = Move(findUses)});
             !ready) {
             return ElementResult::Failure(ready.Error());
         }

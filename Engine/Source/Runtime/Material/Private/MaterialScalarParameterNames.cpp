@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/NameText.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
 #include <NodeGraph/NodePropertyReader.h>
@@ -30,7 +31,7 @@ Result<Name> ReadParameterName(NamePool& names, const nodegraph::GraphNode& node
 
 bool ContainsText(const Array<Name>& names, usize first, Name name) noexcept {
     for (usize index = first; index < names.Size(); ++index) {
-        if (names[index] == name && names[index].displayId == name.displayId) {
+        if (IsSameNameText(names[index], name)) {
             return true;
         }
     }

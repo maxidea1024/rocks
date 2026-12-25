@@ -82,6 +82,7 @@ public:
     Text TypeText(TypeId type) const noexcept;
     // 행 키의 결과다(목록에 없으면 null). 다시 찾을 때까지 산다.
     const NameFindResult* ItemOf(uint64 key) const noexcept;
+    bool HasSelection() const noexcept;
     // 고른 에셋을 목록 차례로 out에 더한다. 오류: 할당 실패.
     Result<void> CollectSelected(Array<AssetId>& out) const noexcept;
 

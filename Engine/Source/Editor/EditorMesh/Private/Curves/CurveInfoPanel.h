@@ -43,6 +43,9 @@ public:
         const EditorCommands* commands = nullptr;
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
+        // 커브를 쓰는 곳을 찾는 화면을 연다. 빈 이름이면 찾는 글을 바꾸지 않는다. 비면 그 단추와
+        // 메뉴가 없다.
+        Delegate<void(Name)> findUses{};
     };
 
     explicit CurveInfoPanel(Allocator& allocator) noexcept;
@@ -55,6 +58,8 @@ public:
 
     CurveInfoList* List() const noexcept;
     ui::ActionButton* AddButton() const noexcept;
+    // "Find/Replace Curves..."다. 찾는 화면이 없으면 null이다.
+    ui::ActionButton* FindButton() const noexcept;
     ui::MenuAnchor* FilterButton() const noexcept;
     ui::SearchBox* Search() const noexcept;
 
@@ -64,6 +69,8 @@ public:
 private:
     Result<void> BuildList(Args&& args) noexcept;
     Result<void> BuildAddButton() noexcept;
+    Result<void> BuildFindButton() noexcept;
+    void FindUses(Name curve) noexcept;
     Result<void> BuildFilterButton() noexcept;
     Result<void> BuildSearch(const ui::Platform& platform) noexcept;
     Result<void> BuildColumn() noexcept;
@@ -77,6 +84,8 @@ private:
     SharedPtr<ui::TextShaper> shaper_;
     SharedPtr<ui::StackPanel> column_;
     SharedPtr<ui::ActionButton> add_;
+    SharedPtr<ui::ActionButton> find_;
+    Delegate<void(Name)> findUses_;
     SharedPtr<ui::MenuAnchor> filter_;
     SharedPtr<ui::Frame> filterIcon_;
     SharedPtr<ui::SearchBox> search_;

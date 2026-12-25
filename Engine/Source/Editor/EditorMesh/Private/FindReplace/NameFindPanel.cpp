@@ -1,6 +1,7 @@
 #include "NameFindPanel.h"
 
 #include "../EditorMeshLog.h"
+#include "../MeshNotice.h"
 #include "NameFindList.h"
 
 #include <Animation/Skeleton.generated.h>
@@ -10,6 +11,7 @@
 #include <Inspector/InspectorAssetEntryBox.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
+#include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiCore/Styles/CoreIcons.h>
@@ -72,6 +74,40 @@ constexpr ui::VectorImageKey MorphsIcon =
 constexpr ui::VectorImageKey MaterialsIcon =
     ui::VectorImageKey::FromPath("MeshEditor/CurveMaterial");
 
+// 단추 하나의 글이다.
+struct ButtonText {
+    TextLiteral label;
+    TextLiteral toolTip;
+};
+
+// ButtonIndex의 차례이고 화면의 차례다(UE).
+constexpr NameFindPanel::Action ButtonActions[] = {
+    {.remove = true}, {.remove = true, .all = true}, {}, {.all = true}};
+constexpr ButtonText ButtonTexts[] = {
+    {Loc("NameFind.Remove", "Remove"), Loc("NameFind.RemoveToolTip", "Remove selected items")},
+    {Loc("NameFind.RemoveAll", "Remove All"),
+     Loc("NameFind.RemoveAllToolTip", "Remove all matching items")},
+    {Loc("NameFind.ReplaceSelected", "Replace"),
+     Loc("NameFind.ReplaceSelectedToolTip", "Replace selected items")},
+    {Loc("NameFind.ReplaceAll", "Replace All"),
+     Loc("NameFind.ReplaceAllToolTip", "Replace all matching items")},
+};
+
+constexpr usize ButtonIndex(NameFindPanel::Action action) noexcept {
+    return (action.remove ? 0u : 2u) + (action.all ? 1u : 0u);
+}
+
+constexpr TextLiteral ReplaceFailedText =
+    Loc("NameFind.ReplaceFailed",
+        "{Names, plural, one {# name} other {# names}} in {Assets, plural, one {# asset} other {# "
+        "assets}} could not be replaced.");
+constexpr TextLiteral RemoveFailedText =
+    Loc("NameFind.RemoveFailed",
+        "{Names, plural, one {# name} other {# names}} in {Assets, plural, one {# asset} other {# "
+        "assets}} could not be removed.");
+constexpr TextLiteral EditFailedText =
+    Loc("NameFind.EditFailed", "The names could not be changed.");
+
 constexpr float BoxGap = 4.0f;
 constexpr float SkeletonBoxWidth = 260.0f;
 
@@ -99,7 +135,7 @@ Result<void> NameFindPanel::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!args.state || !args.ui.shaper) {
+    if (!args.state || !args.ui.shaper || !args.replacer) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -128,13 +164,17 @@ Result<void> NameFindPanel::Initialize(Args&& args) noexcept {
 
         findBox_ = Move(find.Value());
         replaceBox_ = Move(replace.Value());
+        ready = BuildButtons();
+    }
+
+    if (ready) {
         ready = BuildColumn();
     }
 
     if (ready) {
         // 보이는 동안 프레임마다 묻는다. 다시 찾는 것은 배치가 한다.
         ready = BindEnabled(Delegate<bool()>::CreateLambda([this]() noexcept {
-            if (connected_) {
+            if (connected_ && !running_) {
                 ReadTextBoxes();
                 if (args_.state->IsStale()) {
                     InvalidateArrangement();
@@ -155,15 +195,23 @@ void NameFindPanel::Disconnect() noexcept {
     }
 }
 
-Result<void> NameFindPanel::Find(AnimationNameKind kind, StringView text) noexcept {
+Result<void> NameFindPanel::Find(AnimationNameKind kind, StringView text, bool wholeWord) noexcept {
     if (!connected_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    ReadTextBoxes();
     args_.state->SetKind(kind);
     auto set = args_.state->SetFind(text);
+    args_.state->SetWholeWord(wholeWord);
     ShowSettings();
     return set;
+}
+
+void NameFindPanel::ShowKind(AnimationNameKind kind) noexcept {
+    if (connected_) {
+        SetKind(kind);
+    }
 }
 
 // ---- 도구 줄 ----
@@ -378,6 +426,125 @@ void NameFindPanel::ShowReplaceProblem() noexcept {
     }
 }
 
+// ---- 바꾸기와 지우기 ----
+
+Result<void> NameFindPanel::BuildButtons() noexcept {
+    auto row =
+        SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Horizontal);
+    if (!row) {
+        return Result<void>::Failure(row.Error());
+    }
+
+    for (usize index = 0; index < sizeof(ButtonActions) / sizeof(ButtonActions[0]); ++index) {
+        const Action action = ButtonActions[index];
+        auto button = SharedPtr<ui::ActionButton>::TryMake(allocator_, allocator_, args_.ui.shaper);
+        if (!button) {
+            return Result<void>::Failure(button.Error());
+        }
+
+        auto ready = button.Value()->Initialize({.text = Text(ButtonTexts[index].label),
+                                                 .onClicked = Delegate<void()>::CreateLambda(
+                                                     [this, action]() noexcept { Run(action); })});
+        if (ready) {
+            ready = ui::SetTextToolTip(*button.Value(), allocator_, args_.ui.shaper,
+                                       Text(ButtonTexts[index].toolTip));
+        }
+
+        if (ready) {
+            ready = button.Value()->BindEnabled(Delegate<bool()>::CreateLambda(
+                [this, action]() noexcept { return CanRun(action); }));
+        }
+
+        if (ready) {
+            ready = row.Value()->TryAddSlot(button.Value(), {.after = BoxGap});
+        }
+
+        if (!ready) {
+            return ready;
+        }
+
+        buttons_[index] = Move(button.Value());
+    }
+
+    buttonRow_ = Move(row.Value());
+    return Result<void>::Success();
+}
+
+bool NameFindPanel::CanRun(Action action) const noexcept {
+    if (!connected_ || running_) {
+        return false;
+    }
+
+    const NameFindState& state = *args_.state;
+    const bool found = action.all ? !state.Results().IsEmpty() : list_->HasSelection();
+    return found && (action.remove ||
+                     (!state.Settings().replace.IsEmpty() && state.ReplaceProblem().IsEmpty()));
+}
+
+Result<void> NameFindPanel::CollectAssets(Action action, Array<AssetId>& out) const noexcept {
+    if (!action.all) {
+        return list_->CollectSelected(out);
+    }
+
+    for (const NameFindResult& result : args_.state->Results()) {
+        if (auto added = out.TryPushBack(result.id); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void NameFindPanel::Run(Action action) noexcept {
+    if (!connected_ || running_) {
+        return;
+    }
+
+    // 누르기 직전에 친 글도 쓴다.
+    ReadTextBoxes();
+    UpdateResults();
+    if (!CanRun(action)) {
+        return;
+    }
+
+    // 도는 동안 진행 창이 화면을 그린다. 그 사이 탭이 놓여도 쓰는 것은 남는다.
+    const SharedPtr<NameFindState> state = args_.state;
+    const SharedPtr<NameReplacer> replacer = args_.replacer;
+    Array<AssetId> assets(allocator_);
+    if (auto collected = CollectAssets(action, assets); !collected) {
+        Notify(Result<NameReplaceOutcome>::Failure(collected.Error()), action.remove);
+        return;
+    }
+
+    running_ = true;
+    const auto done = replacer->Run({.kind = state->Kind(),
+                                     .settings = state->Settings(),
+                                     .results = state->Results(),
+                                     .assets = assets.View(),
+                                     .remove = action.remove});
+    running_ = false;
+    Notify(done, action.remove);
+}
+
+void NameFindPanel::Notify(const Result<NameReplaceOutcome>& done, bool remove) noexcept {
+    AssetEditorWindow* const window = connected_ ? args_.window : nullptr;
+    if (!done) {
+        Log::Warning(LogEditorMesh, "The names could not be {Action}: {Error}",
+                     remove ? StringView("removed") : StringView("replaced"),
+                     ErrorCodeName(done.Error()));
+        ShowMeshNotice(allocator_, window, Text(EditFailedText));
+        return;
+    }
+
+    const NameReplaceOutcome& outcome = done.Value();
+    if (outcome.failedNames != 0) {
+        ShowMeshNotice(
+            allocator_, window,
+            (remove ? RemoveFailedText : ReplaceFailedText)
+                .Format({{"Names", outcome.failedNames}, {"Assets", outcome.failedAssets}}));
+    }
+}
+
 // ---- 배치 ----
 
 Result<void> NameFindPanel::BuildColumn() noexcept {
@@ -398,6 +565,11 @@ Result<void> NameFindPanel::BuildColumn() noexcept {
 
     if (ready) {
         ready = column.Value()->TryAddSlot(list_, {.rule = ui::StackSizeRule::Fill});
+    }
+
+    if (ready) {
+        ready = column.Value()->TryAddSlot(
+            buttonRow_, {.before = BoxGap, .after = BoxGap, .alignment = ui::StackAlignment::End});
     }
 
     if (ready) {
@@ -441,6 +613,15 @@ void NameFindPanel::RequestFocus() noexcept {
     focusTimer_ = Move(timer.Value());
 }
 
+void NameFindPanel::UpdateResults() noexcept {
+    if (args_.state->IsStale()) {
+        WarnPanel(args_.state->Update(), "find names");
+        list_->Sync();
+        // 고른 스켈레톤의 이름도 바뀌었을 수 있다.
+        ShowSkeleton();
+    }
+}
+
 Vec2 NameFindPanel::ComputeDesiredSize(float) const noexcept {
     return column_ ? column_->GetDesiredSize() : Vec2{};
 }
@@ -451,11 +632,8 @@ Result<void> NameFindPanel::Arrange(const ui::Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
-    if (connected_ && args_.state->IsStale()) {
-        WarnPanel(args_.state->Update(), "find names");
-        list_->Sync();
-        // 고른 스켈레톤의 이름도 바뀌었을 수 있다.
-        ShowSkeleton();
+    if (connected_ && !running_) {
+        UpdateResults();
     }
 
     RequestFocus();
@@ -484,6 +662,10 @@ ui::SuggestionTextBox* NameFindPanel::ReplaceBox() const noexcept {
 
 NameFindList* NameFindPanel::List() const noexcept {
     return list_.Get();
+}
+
+ui::ActionButton* NameFindPanel::Button(Action action) const noexcept {
+    return buttons_[ButtonIndex(action)].Get();
 }
 
 } // namespace rocks::editor

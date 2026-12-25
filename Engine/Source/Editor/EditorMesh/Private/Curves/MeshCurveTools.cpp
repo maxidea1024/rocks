@@ -8,7 +8,7 @@ MeshCurveTools::~MeshCurveTools() noexcept {
     Release();
 }
 
-Result<void> MeshCurveTools::Start(const StartArgs& args) noexcept {
+Result<void> MeshCurveTools::Start(StartArgs&& args) noexcept {
     if (args.document == nullptr || !args.shaper) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -39,7 +39,8 @@ Result<void> MeshCurveTools::Start(const StartArgs& args) noexcept {
                                       .edits = edits.Value(),
                                       .commands = args.commands,
                                       .shaper = args.shaper,
-                                      .platform = args.platform});
+                                      .platform = args.platform,
+                                      .findUses = Move(args.findUses)});
     }
 
     if (!started) {

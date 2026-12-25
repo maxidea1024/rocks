@@ -127,7 +127,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
           staticSet->Find(editor::StaticMeshReimportNewFileCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsNewFileCommand) != nullptr);
-    CHECK(skeletalSet->Commands().Size() == 30 &&
+    CHECK(skeletalSet->Commands().Size() == 31 &&
           skeletalSet->Find(editor::SkeletalMeshClothPaintCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportNewFileCommand) != nullptr &&

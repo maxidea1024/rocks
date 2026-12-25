@@ -122,6 +122,7 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
     readers_ = shell.readers;
     commands_ = &shell.commands;
     viewports_ = shell.viewports;
+    materialParameters_ = shell.materialParameters;
     settingsServices_ = shell.settingsServices;
     return Result<void>::Success();
 }
@@ -132,6 +133,7 @@ void MeshEditorRegistration::Release() noexcept {
     readers_ = nullptr;
     commands_ = nullptr;
     viewports_ = nullptr;
+    materialParameters_ = nullptr;
     settingsServices_ = {};
 }
 
@@ -256,6 +258,7 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
              .readers = readers_,
              .commands = commands_,
              .viewports = viewports_,
+             .materialParameters = materialParameters_,
              .settingsServices = settingsServices_,
              .commandSet = kind == MeshEditorKind::Skeletal ? skeletalCommands_ : staticCommands_,
              .collisionWorker = &collisionWorker_});

@@ -7,6 +7,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/NameText.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
@@ -256,7 +257,7 @@ void MorphTargetState::Rebuild(bool changed) noexcept {
     for (usize index = 0; same && index < next.Size(); ++index) {
         // 대소문자만 바뀐 이름은 같은 이름이지만 보이는 글이 다르다.
         same = next[index] == targets_[index] &&
-               next[index].entry.name.displayId == targets_[index].entry.name.displayId;
+               IsSameNameText(next[index].entry.name, targets_[index].entry.name);
     }
 
     if (!same || changed) {

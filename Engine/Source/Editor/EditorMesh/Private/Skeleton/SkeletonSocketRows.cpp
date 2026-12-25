@@ -13,6 +13,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/NameText.h>
 #include <Core/Text/StringBuilder.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/Loc.h>
@@ -159,7 +160,7 @@ bool SkeletonSocketRows::SyncSockets() noexcept {
     for (usize index = 0; same && index < before.Size(); ++index) {
         // 대소문자만 바꾼 이름은 같은 소켓이지만 보이는 글이 다르다.
         const SkeletonItemRef& ref = (*next.Value())[index];
-        same = before[index] == ref && before[index].name.displayId == ref.name.displayId;
+        same = before[index] == ref && IsSameNameText(before[index].name, ref.name);
     }
 
     if (same) {

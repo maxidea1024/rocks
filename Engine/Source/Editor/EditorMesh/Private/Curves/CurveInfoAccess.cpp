@@ -1,7 +1,10 @@
 #include "CurveInfoAccess.h"
 
+#include "../ObjectValue.h"
+
 #include <Animation/Skeleton.generated.h>
 #include <Core/Move.h>
+#include <Core/Text/NameText.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
@@ -16,25 +19,15 @@ namespace {
 template <class T>
 Result<void> ReadFrom(TransactionHistory& history, ObjectHandle owner,
                       const CurveInfoReader& read) noexcept {
-    auto borrowed = history.Registry().Resolve<T>(history.Access(), owner);
-    if (!borrowed) {
-        return Result<void>::Failure(borrowed.Error());
-    }
-
-    const auto value = borrowed.Value().Get();
-    return value ? read.Execute(value.Value()->curves) : Result<void>::Failure(value.Error());
+    return ReadObject<T>(history.Registry(), history.Access(), owner,
+                         [&read](const T& value) noexcept { return read.Execute(value.curves); });
 }
 
 template <class T>
 Result<void> WriteTo(TransactionHistory& history, ObjectHandle owner,
                      const CurveInfoWriter& write) noexcept {
-    auto borrowed = history.Registry().ResolveForWrite<T>(history.Access(), owner);
-    if (!borrowed) {
-        return Result<void>::Failure(borrowed.Error());
-    }
-
-    const auto value = borrowed.Value().Get();
-    return value ? write.Execute(value.Value()->curves) : Result<void>::Failure(value.Error());
+    return WriteObject<T>(history.Registry(), history.Access(), owner,
+                          [&write](T& value) noexcept { return write.Execute(value.curves); });
 }
 
 bool IsMesh(TransactionHistory& history, ObjectHandle owner) noexcept {
@@ -73,22 +66,18 @@ Result<void> CopyCurveInfo(const SkeletonCurveInfo& from, SkeletonCurveInfo& to)
     return Result<void>::Success();
 }
 
-bool IsSameShownName(Name left, Name right) noexcept {
-    return left == right && left.displayId == right.displayId;
-}
-
 bool IsSameCurveValues(const SkeletonCurveInfo& left, const SkeletonCurveInfo& right) noexcept {
     bool same = left.isMaterial == right.isMaterial && left.isMorphTarget == right.isMorphTarget &&
                 left.maxLod == right.maxLod && left.linkedBones.Size() == right.linkedBones.Size();
     for (usize index = 0; same && index < left.linkedBones.Size(); ++index) {
-        same = IsSameShownName(left.linkedBones[index], right.linkedBones[index]);
+        same = IsSameNameText(left.linkedBones[index], right.linkedBones[index]);
     }
 
     return same;
 }
 
 bool IsSameCurveInfo(const SkeletonCurveInfo& left, const SkeletonCurveInfo& right) noexcept {
-    return IsSameShownName(left.name, right.name) && IsSameCurveValues(left, right);
+    return IsSameNameText(left.name, right.name) && IsSameCurveValues(left, right);
 }
 
 } // namespace rocks::editor

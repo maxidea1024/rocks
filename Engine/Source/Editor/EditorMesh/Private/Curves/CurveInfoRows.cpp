@@ -6,6 +6,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Core/Text/NameText.h>
 #include <Core/Text/String.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/Loc.h>
@@ -71,14 +72,9 @@ uint32 BoneIndexOf(uint64 key) noexcept {
     return static_cast<uint32>(key - FirstBoneKey);
 }
 
-// 대소문자만 다른 이름도 보이는 글이 다르다.
-bool IsSameShown(Name left, Name right) noexcept {
-    return left == right && left.displayId == right.displayId;
-}
-
 bool IsSameShown(const Optional<Name>& left, const Optional<Name>& right) noexcept {
     return left.HasValue() == right.HasValue() &&
-           (!left.HasValue() || IsSameShown(left.Value(), right.Value()));
+           (!left.HasValue() || IsSameNameText(left.Value(), right.Value()));
 }
 
 template <class Item>
@@ -158,7 +154,7 @@ Result<void> CurveInfoRows::Collect(Array<Name>& curves, Array<SharedBone>& bone
                     return added;
                 }
             } else if (bones[index].HasValue() &&
-                       !IsSameShown(bones[index].Value(), linked[index])) {
+                       !IsSameNameText(bones[index].Value(), linked[index])) {
                 bones[index] = SharedBone();
             }
         }

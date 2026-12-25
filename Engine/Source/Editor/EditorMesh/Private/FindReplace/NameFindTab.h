@@ -21,7 +21,11 @@ class Element;
 
 namespace rocks::editor {
 
+class AssetEditorWindow;
+class MaterialParameterEditor;
 class NameFindPanel;
+class NameReplacer;
+class TransactionHistory;
 
 // Find/Replace 탭이다(Docs/Design/MeshEditor 17.12절 MX9h2 1): 탭을 처음 놓을 때 내용을 만들고,
 // 탭을 닫아도 창이 살아 있는 동안 같은 내용을 쥔다. 창과 탭 생성기가 함께 쥔다. 소유 스레드
@@ -35,6 +39,12 @@ public:
         // 이름을 찾을 에셋이다. Release까지 산다.
         EditorPackageSet* packages = nullptr;
         InspectorRowUi ui{};
+        // 바꾸고 지운 것이 드는 실행 취소 기록이다.
+        TransactionHistory* history = nullptr;
+        // null이면 머티리얼의 파라미터는 고치지 못한다.
+        MaterialParameterEditor* parameters = nullptr;
+        // 고치지 못한 것을 알릴 창이다. 없어도 된다.
+        AssetEditorWindow* window = nullptr;
     };
 
     explicit NameFindTab(Allocator& allocator) noexcept;
@@ -52,6 +62,10 @@ public:
     // Start 전·Release 뒤 NotReady, 내용 짓기의 오류.
     Result<SharedPtr<ui::Element>> Content() noexcept;
 
+    // 내용에 종류를 보이고, text가 비지 않으면 그 이름을 쓰는 곳을 찾는다(전체 일치). 탭은 부르는
+    // 쪽이 연다. 오류: Content의 오류, 할당 실패.
+    Result<void> FindUses(AnimationNameKind kind, StringView text) noexcept;
+
     // 찾는 조건과 결과다(Start 전이면 null).
     NameFindState* State() const noexcept;
     // 만든 내용이다(아직 없으면 null).
@@ -62,6 +76,8 @@ private:
     InspectorRowUi ui_{};
     // 내용의 요소도 함께 쥔다.
     SharedPtr<NameFindState> state_;
+    SharedPtr<NameReplacer> replacer_;
+    AssetEditorWindow* window_ = nullptr;
     SharedPtr<NameFindPanel> panel_;
     bool started_ = false;
 };

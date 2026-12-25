@@ -286,6 +286,10 @@ const NameFindResult* NameFindList::ItemOf(uint64 key) const noexcept {
     return nullptr;
 }
 
+bool NameFindList::HasSelection() const noexcept {
+    return !list_->SelectedKeys().IsEmpty();
+}
+
 Result<void> NameFindList::CollectSelected(Array<AssetId>& out) const noexcept {
     HashSet<uint64> selected(allocator_);
     for (const uint64 key : list_->SelectedKeys()) {

@@ -1,6 +1,7 @@
 #include "NameFindTab.h"
 
 #include "NameFindPanel.h"
+#include "NameReplacer.h"
 
 #include <Core/Move.h>
 
@@ -14,7 +15,7 @@ NameFindTab::~NameFindTab() noexcept {
 }
 
 Result<void> NameFindTab::Start(StartArgs&& args) noexcept {
-    if (args.packages == nullptr || !args.ui.shaper) {
+    if (args.packages == nullptr || args.history == nullptr || !args.ui.shaper) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -23,12 +24,18 @@ Result<void> NameFindTab::Start(StartArgs&& args) noexcept {
     }
 
     auto state = SharedPtr<NameFindState>::TryMake(allocator_, allocator_, *args.packages);
-    if (!state) {
-        return Result<void>::Failure(state.Error());
+    auto replacer = SharedPtr<NameReplacer>::TryMake(
+        allocator_, allocator_,
+        NameReplacer::Args{
+            .history = args.history, .packages = args.packages, .parameters = args.parameters});
+    if (!state || !replacer) {
+        return Result<void>::Failure(!state ? state.Error() : replacer.Error());
     }
 
     state_ = Move(state.Value());
+    replacer_ = Move(replacer.Value());
     ui_ = Move(args.ui);
+    window_ = args.window;
     started_ = true;
     return Result<void>::Success();
 }
@@ -44,8 +51,10 @@ void NameFindTab::Release() noexcept {
         panel_->Disconnect();
     }
 
+    replacer_->Release();
     state_->Release();
     ui_ = {};
+    window_ = nullptr;
 }
 
 Result<SharedPtr<ui::Element>> NameFindTab::Content() noexcept {
@@ -60,7 +69,9 @@ Result<SharedPtr<ui::Element>> NameFindTab::Content() noexcept {
             return ElementResult::Failure(panel.Error());
         }
 
-        if (auto ready = panel.Value()->Initialize({.state = state_, .ui = ui_}); !ready) {
+        if (auto ready = panel.Value()->Initialize(
+                {.state = state_, .ui = ui_, .replacer = replacer_, .window = window_});
+            !ready) {
             return ElementResult::Failure(ready.Error());
         }
 
@@ -68,6 +79,19 @@ Result<SharedPtr<ui::Element>> NameFindTab::Content() noexcept {
     }
 
     return ElementResult::Success(panel_);
+}
+
+Result<void> NameFindTab::FindUses(AnimationNameKind kind, StringView text) noexcept {
+    if (auto content = Content(); !content) {
+        return Result<void>::Failure(content.Error());
+    }
+
+    if (text.IsEmpty()) {
+        panel_->ShowKind(kind);
+        return Result<void>::Success();
+    }
+
+    return panel_->Find(kind, text, true);
 }
 
 NameFindState* NameFindTab::State() const noexcept {

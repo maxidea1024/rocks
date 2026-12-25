@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NameFindState.h"
+#include "NameReplacer.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -14,6 +15,7 @@
 
 namespace rocks::ui {
 
+class ActionButton;
 class StackPanel;
 class SuggestionTextBox;
 class TextComboBox;
@@ -24,16 +26,17 @@ class UiTimer;
 
 namespace rocks::editor {
 
+class AssetEditorWindow;
 class InspectorAssetEntryBox;
 class NameFindList;
 
-// Find/Replace 탭의 내용이다(Docs/Design/MeshEditor 17.12절 MX9h2 2–5): 위에서부터 도구 줄, 찾을
-// 글과 바꿀 글, 결과 목록이다. 보이는 동안 상태가 낡았으면 그 프레임의 배치에서 한 번 다시 찾는다.
-// 화면에 놓일 때마다 찾는 칸에 초점을 둔다. 소유 스레드 전용이다.
+// Find/Replace 탭의 내용이다(Docs/Design/MeshEditor 17.12절 MX9h2 2–5, MX9h3 1): 위에서부터 도구
+// 줄, 찾을 글과 바꿀 글, 결과 목록, 단추 줄이다. 보이는 동안 상태가 낡았으면 그 프레임의 배치에서
+// 한 번 다시 찾는다. 화면에 놓일 때마다 찾는 칸에 초점을 둔다. 소유 스레드 전용이다.
 //
 // 사용 예:
 //   auto panel = SharedPtr<NameFindPanel>::TryMake(allocator, allocator);
-//   auto ready = panel.Value()->Initialize({.state = state, .ui = rowUi});
+//   auto ready = panel.Value()->Initialize({.state = state, .ui = rowUi, .replacer = replacer});
 class NameFindPanel final : public ui::Element {
     ROCKS_UI_ELEMENT(NameFindPanel, ui::Element)
 
@@ -42,6 +45,10 @@ public:
         SharedPtr<NameFindState> state{};
         // 스켈레톤 칸의 재료다. kinds는 결과를 여는 데도 쓴다. 가리키는 것은 Disconnect까지 산다.
         InspectorRowUi ui{};
+        // 찾은 이름을 바꾸고 지운다.
+        SharedPtr<NameReplacer> replacer{};
+        // 고치지 못한 것을 알릴 창이다. 없어도 된다.
+        AssetEditorWindow* window = nullptr;
     };
 
     explicit NameFindPanel(Allocator& allocator) noexcept;
@@ -52,9 +59,24 @@ public:
     // 상태와 에셋을 그만 쓴다. 요소가 더 살아 있어도 된다.
     void Disconnect() noexcept;
 
-    // 종류와 찾을 글을 바꾸고 칸에 보인다. 결과는 다음 배치에서 바뀐다. 오류: 할당 실패, Disconnect
-    // 뒤 NotReady.
-    Result<void> Find(AnimationNameKind kind, StringView text) noexcept;
+    // 종류와 찾을 글을 바꾸고 칸에 보인다. wholeWord면 이름 전체가 같은 것만 찾게 한다. 결과는 다음
+    // 배치에서 바뀐다. 오류: 할당 실패, Disconnect 뒤 NotReady.
+    Result<void> Find(AnimationNameKind kind, StringView text, bool wholeWord) noexcept;
+    // 종류만 바꾸고 칸에 보인다.
+    void ShowKind(AnimationNameKind kind) noexcept;
+
+    // 아래 단추 하나의 일이다.
+    struct Action {
+        bool remove = false;
+        // 고른 에셋이 아니라 찾은 에셋 모두다.
+        bool all = false;
+    };
+
+    // 단추를 누를 수 있는지다. 대상이 없거나, 바꾸는데 바꿀 글이 비거나 이름이 될 수 없으면
+    // 거짓이다.
+    bool CanRun(Action action) const noexcept;
+    // 지금 찾은 이름을 바꾸거나 지운다. 고치지 못한 것은 알린다.
+    void Run(Action action) noexcept;
 
     // 시험이 보는 부품이다.
     ui::ToolBar* Tools() const noexcept;
@@ -63,6 +85,7 @@ public:
     ui::SuggestionTextBox* FindBox() const noexcept;
     ui::SuggestionTextBox* ReplaceBox() const noexcept;
     NameFindList* List() const noexcept;
+    ui::ActionButton* Button(Action action) const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -82,7 +105,12 @@ private:
     Result<SharedPtr<ui::Element>> MakeKindCombo() noexcept;
     Result<SharedPtr<ui::Element>> MakeSkeletonBox() noexcept;
     Result<SharedPtr<ui::SuggestionTextBox>> MakeTextBox(Field field) noexcept;
+    Result<void> BuildButtons() noexcept;
     Result<void> BuildColumn() noexcept;
+    // 낡았으면 다시 찾고 보인다.
+    void UpdateResults() noexcept;
+    Result<void> CollectAssets(Action action, Array<AssetId>& out) const noexcept;
+    void Notify(const Result<NameReplaceOutcome>& done, bool remove) noexcept;
 
     void SetKind(AnimationNameKind kind) noexcept;
     // 두 칸의 글을 상태에 옮긴다. 화살표로 제안을 고르는 동안의 글은 알림이 없으므로 보이는 동안
@@ -109,9 +137,14 @@ private:
     SharedPtr<ui::SuggestionTextBox> findBox_;
     SharedPtr<ui::SuggestionTextBox> replaceBox_;
     SharedPtr<NameFindList> list_;
+    SharedPtr<ui::StackPanel> buttonRow_;
+    // ButtonIndex의 차례다.
+    SharedPtr<ui::ActionButton> buttons_[4];
     SharedPtr<ui::UiTimer> focusTimer_;
     bool focusRequested_ = false;
     bool connected_ = false;
+    // Run이 도는 동안이다. 진행 창이 화면을 그려도 다시 찾지 않는다.
+    bool running_ = false;
 };
 
 } // namespace rocks::editor

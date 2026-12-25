@@ -67,6 +67,9 @@ public:
         // 편집한 커브가 걸러져 보이지 않는다. 찾는 글과 종류 거르기를 모두 푼다. 묶지 않으면 목록이
         // 스스로 푼다.
         Delegate<void()> clearFilters{};
+        // 커브를 쓰는 곳을 찾는 화면을 연다. 빈 이름이면 찾는 글을 바꾸지 않는다. 비면 그 단추와
+        // 메뉴가 없다.
+        Delegate<void(Name)> findUses{};
     };
 
     CurveInfoList(Allocator& allocator, Args&& args) noexcept;
@@ -124,6 +127,9 @@ public:
     void CopySelected() noexcept;
     bool CanPaste() const noexcept;
     void Paste() noexcept;
+    bool CanFindUses() const noexcept;
+    // 고른 커브 가운데 보이는 것이 하나면 그 커브를 쓰는 곳을 찾는다.
+    void FindUses() noexcept;
     // 이름을 바꾸고, 걸러져 보이지 않게 되면 거르기를 푼다. 실패는 편집이 알린다.
     void Rename(Name curve, StringView typed) noexcept;
     // 새 커브의 이름을 받는 메뉴다. 이름을 받으면 anchor를 닫고 더한다.
@@ -162,6 +168,7 @@ private:
     Result<void> BuildHeader() noexcept;
     Result<void> BuildMenus() noexcept;
     Result<void> MapCommands() noexcept;
+    Result<void> MapFindUses() noexcept;
     Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
     void OpenAddMenu() noexcept;
     void AddCurve(StringView typed) noexcept;
@@ -198,6 +205,8 @@ private:
     SharedPtr<ui::MenuAnchor> contextMenu_;
     SharedPtr<ui::MenuAnchor> addMenu_;
     SharedPtr<ui::CommandList> commands_;
+    // 스킨 메시 편집기의 명령이다.
+    SharedPtr<ui::CommandList> meshCommands_;
     PendingRowRename rename_;
     String searchText_;
     // 켠 종류의 비트다.

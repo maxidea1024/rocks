@@ -60,6 +60,7 @@
 #include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Core/Text/NamePool.h>
 #include <Localization/Loc.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
@@ -653,13 +654,20 @@ Result<void> MeshEditorWindow::RegisterCurves(const MeshEditorWindowArgs& args,
 
     const AssetEditorArgs& editor = *args.editor;
     EditorAssetSession* const assets = editor.details.assets;
+    // RegisterNameFind와 같은 조건이다.
+    Delegate<void(Name)> findUses;
+    if (assets != nullptr) {
+        findUses = Delegate<void(Name)>::CreateRaw(this, &MeshEditorWindow::FindCurveUses);
+    }
+
     if (auto started =
             made.Value()->Start({.document = editor.details.document,
                                  .owner = editor.details.object,
                                  .shaper = editor.details.shaper,
                                  .packages = assets != nullptr ? &assets->Packages() : nullptr,
                                  .commands = args.commands,
-                                 .window = editor.window});
+                                 .window = editor.window,
+                                 .findUses = Move(findUses)});
         !started) {
         return started;
     }
@@ -692,7 +700,10 @@ Result<void> MeshEditorWindow::RegisterNameFind(const MeshEditorWindowArgs& args
                 .fontSize = ui::NormalFontSize,
                 .assets = {.assets = details.assets,
                            .browsing = details.browsing,
-                           .kinds = details.kinds}}});
+                           .kinds = details.kinds}},
+         .history = &details.document->History(),
+         .parameters = args.materialParameters,
+         .window = args.editor->window});
     if (!started) {
         return started;
     }
@@ -1084,6 +1095,34 @@ void MeshEditorWindow::SetClothPaintActive(bool active) noexcept {
     }
 
     clothing_->Paint().SetActive(active);
+}
+
+void MeshEditorWindow::FindCurveUses(Name curve) noexcept {
+    if (released_ || !nameFind_) {
+        return;
+    }
+
+    auto shown = docks_->IsOpen(SkeletalMeshEditorFindReplaceTab)
+                     ? Result<void>::Success()
+                     : docks_->OpenTab(SkeletalMeshEditorFindReplaceTab);
+    if (shown) {
+        shown = docks_->ActivateTab(SkeletalMeshEditorFindReplaceTab);
+    }
+
+    if (shown && curve.IsNone()) {
+        shown = nameFind_->FindUses(AnimationNameKind::Curve, {});
+    } else if (shown) {
+        NamePool* const names = document_->History().Registry().Names();
+        const auto text = names != nullptr ? names->Acquire(curve)
+                                           : Result<NameLease>::Failure(ErrorCode::NotReady);
+        shown = text ? nameFind_->FindUses(AnimationNameKind::Curve, text.Value().View())
+                     : Result<void>::Failure(text.Error());
+    }
+
+    if (!shown) {
+        Log::Warning(LogEditorMesh, "The uses of a curve could not be found ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
 }
 
 bool MeshEditorWindow::HasUnapplied() const noexcept {

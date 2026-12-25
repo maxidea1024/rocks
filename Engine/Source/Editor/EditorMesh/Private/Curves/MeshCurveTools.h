@@ -48,6 +48,9 @@ public:
         // 클립보드다. 시험이 바꾼다.
         ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
                               .writeClipboardText = &platform::WriteClipboardText};
+        // 커브를 쓰는 곳을 찾는 화면을 연다. 빈 이름이면 찾는 글을 바꾸지 않는다. 비면 그 단추와
+        // 메뉴가 없다.
+        Delegate<void(Name)> findUses{};
     };
 
     explicit MeshCurveTools(Allocator& allocator) noexcept : allocator_(allocator) {
@@ -59,7 +62,7 @@ public:
     MeshCurveTools& operator=(const MeshCurveTools&) = delete;
 
     // 오류: 재료가 모자람 InvalidArgument, 두 번 AlreadyExists, 상태·탭의 오류.
-    Result<void> Start(const StartArgs& args) noexcept;
+    Result<void> Start(StartArgs&& args) noexcept;
     // 탭 내용, 편집, 상태 차례로 놓는다.
     void Release() noexcept;
 

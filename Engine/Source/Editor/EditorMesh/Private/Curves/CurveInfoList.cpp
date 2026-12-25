@@ -11,6 +11,7 @@
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorMesh/MeshEditorIds.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -125,6 +126,7 @@ void CurveInfoList::Disconnect() noexcept {
         (void)args_.state->OnPicked().RemoveAll(this);
     }
 
+    args_.findUses.Unbind();
     if (list_) {
         rename_.Cancel();
         ForEachRow([](CurveInfoRow& row) noexcept { row.CancelEditing(); });
@@ -161,6 +163,10 @@ Result<void> CurveInfoList::Initialize() noexcept {
 
     if (ready) {
         ready = MapCommands();
+    }
+
+    if (ready) {
+        ready = MapFindUses();
     }
 
     if (!ready) {
@@ -705,6 +711,47 @@ void CurveInfoList::OpenAddMenu() noexcept {
              "ask the name of a new curve");
 }
 
+Result<void> CurveInfoList::MapFindUses() noexcept {
+    if (!args_.findUses.IsBound()) {
+        return Result<void>::Success();
+    }
+
+    const EditorCommands* const shell = args_.commands;
+    const ui::CommandSet* const set =
+        shell != nullptr ? shell->FindSet(SkeletalMeshEditorCommandSetName) : nullptr;
+    if (set == nullptr) {
+        Log::Warning(LogEditorMesh, "The curve list has no skeletal mesh editor command set; its "
+                                    "Find Curve Uses key is unavailable");
+        return Result<void>::Success();
+    }
+
+    auto commands =
+        SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *set, shell->Bindings());
+    if (!commands) {
+        return Result<void>::Failure(commands.Error());
+    }
+
+    auto mapped = commands.Value()->Map(
+        SkeletalMeshFindCurveUsesCommand,
+        {.execute = Delegate<void()>::CreateRaw(this, &CurveInfoList::FindUses),
+         .canExecute = Delegate<bool()>::CreateRaw(this, &CurveInfoList::CanFindUses)});
+    if (mapped) {
+        meshCommands_ = Move(commands.Value());
+    }
+
+    return mapped;
+}
+
+bool CurveInfoList::CanFindUses() const noexcept {
+    return args_.findUses.IsBound() && !OnlySelected().IsNone();
+}
+
+void CurveInfoList::FindUses() noexcept {
+    if (const Name curve = OnlySelected(); !curve.IsNone() && args_.findUses.IsBound()) {
+        args_.findUses.Execute(curve);
+    }
+}
+
 Result<SharedPtr<ui::Element>> CurveInfoList::MakeContextMenu() noexcept {
     using ElementResult = Result<SharedPtr<ui::Element>>;
     auto context = ui::MenuContext::ForElement(allocator_, *this, args_.shaper, *contextMenu_);
@@ -743,6 +790,10 @@ Result<SharedPtr<ui::Element>> CurveInfoList::MakeContextMenu() noexcept {
                    .canExecute = Delegate<bool()>::CreateLambda(
                        [this]() noexcept { return Edits().CanEdit(); }),
                    .toolTip = Text(AddToolTip)});
+    if (meshCommands_) {
+        menu.AddCommand(SkeletalMeshFindCurveUsesCommand, *meshCommands_);
+    }
+
     auto panel = menu.MakePanel();
     return panel ? ElementResult::Success(panel.Value()) : ElementResult::Failure(panel.Error());
 }
@@ -757,9 +808,13 @@ bool CurveInfoList::IsEditingName() const noexcept {
 
 ui::KeyReply CurveInfoList::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     // 이름을 고치는 동안의 키는 글의 것이다.
-    if (commands_ && key.input.type == input::InputEventType::KeyDown && !IsEditingName() &&
-        commands_->Process(key.chord, key.input.repeat)) {
-        return ui::KeyReply::Handled();
+    if (key.input.type == input::InputEventType::KeyDown && !IsEditingName()) {
+        const SharedPtr<ui::CommandList>* const lists[] = {&commands_, &meshCommands_};
+        for (const SharedPtr<ui::CommandList>* const list : lists) {
+            if (*list && (*list)->Process(key.chord, key.input.repeat)) {
+                return ui::KeyReply::Handled();
+            }
+        }
     }
 
     return Element::OnKeyEvent(key);
