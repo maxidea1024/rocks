@@ -50,19 +50,27 @@ public:
 
 } // namespace
 
+void MarkField(World& world, ObjectHandle object, StringView name) noexcept {
+    auto type = world.Objects().AcquireType(world.Access(), object);
+    REQUIRE(type);
+    uint32 marked = 0;
+    for (const FieldSchema& field : type.Value().Schema().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == name) {
+            CHECK(world.Objects().MarkNetDirty(world.Access(), object, field.id));
+            ++marked;
+        }
+    }
+
+    CHECK(marked == 1);
+}
+
 void SetScore(World& world, ObjectHandle actor, int32 score) noexcept {
     auto borrow = world.Objects().Resolve<world_fixture::ReplicatedActor>(world.Access(), actor);
     REQUIRE(borrow);
     auto value = borrow.Value().Get();
     REQUIRE(value);
     value.Value()->score = score;
-    auto type = world.Objects().AcquireType(world.Access(), actor);
-    REQUIRE(type);
-    for (const FieldSchema& field : type.Value().Schema().fields) {
-        if (StringView(field.name.Data(), field.name.Size()) == StringView("score")) {
-            CHECK(world.Objects().MarkNetDirty(world.Access(), actor, field.id));
-        }
-    }
+    MarkField(world, actor, "score");
 }
 
 int32 ScoreOf(World& world, ObjectHandle actor) noexcept {
@@ -92,10 +100,7 @@ ClientWorld::ClientWorld(bool playing, Span<const WorldSubsystemType> subsystems
         REQUIRE(world->BeginPlay());
     }
 
-    auto receives = UniquePtr<NetWorldReceiver>::TryMake(NetAllocator(), *world);
-    REQUIRE(receives);
-    REQUIRE(receives.Value()->TryOpen({}));
-    receiver = Move(receives.Value());
+    Open({});
 }
 
 ClientWorld::~ClientWorld() {
@@ -108,6 +113,14 @@ ClientWorld::~ClientWorld() {
     world.Reset();
     CHECK(modules.Unregister());
     CHECK(names.Shutdown());
+}
+
+void ClientWorld::Open(const NetClientReplicationDesc& desc) noexcept {
+    receiver.Reset();
+    auto receives = UniquePtr<NetWorldReceiver>::TryMake(NetAllocator(), *world);
+    REQUIRE(receives);
+    REQUIRE(receives.Value()->TryOpen(desc));
+    receiver = Move(receives.Value());
 }
 
 void ClientWorld::Frame() noexcept {

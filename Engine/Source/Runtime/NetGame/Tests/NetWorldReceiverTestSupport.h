@@ -9,6 +9,9 @@
 // 세션 없이 서버 World와 클라이언트 World를 잇는 시험 도구다(Docs/Design/GameNetworking 6.24절).
 namespace rocks::net::test {
 
+// object의 필드 하나를 바뀐 것으로 표시한다. field는 선언한 이름이다.
+void MarkField(World& world, ObjectHandle object, StringView field) noexcept;
+
 // ReplicatedActor의 값이다. 쓰면 바뀐 것으로 표시한다.
 void SetScore(World& world, ObjectHandle actor, int32 score) noexcept;
 int32 ScoreOf(World& world, ObjectHandle actor) noexcept;
@@ -20,6 +23,8 @@ struct ClientWorld {
                          Span<const WorldSubsystemType> subsystems = {}) noexcept;
     ~ClientWorld();
 
+    // 받기를 새로 연다. 아직 받은 것이 없을 때 부른다.
+    void Open(const NetClientReplicationDesc& desc) noexcept;
     void Frame() noexcept;
 
     ObjectHandle Find(NetObjectId id) const noexcept {
