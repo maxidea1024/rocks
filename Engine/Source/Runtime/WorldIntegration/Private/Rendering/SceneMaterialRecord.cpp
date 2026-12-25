@@ -28,23 +28,12 @@ SceneMaterialRecord::SceneMaterialRecord(Allocator& allocator,
                                          SharedPtr<SceneMaterialInstance> instance,
                                          SlotHandle slot) noexcept
     : allocator_(allocator), instance_(Move(instance)), slot_(slot), tables_(allocator),
-      values_(allocator), parentTextures_(allocator), parentExtents_(allocator), held_(allocator) {
+      values_(allocator), parentTextures_(allocator), parentExtents_(allocator), held_(allocator),
+      filledParent_(allocator), sentParent_(allocator) {
 }
 
-Result<void> SceneMaterialRecord::AddTable(const MaterialRenderInfo& parent) noexcept {
-    const render::RenderMaterialDesc& desc = *parent.desc;
-    auto made =
-        DynamicMaterialInstance::TryCreate(desc.parameters, desc.referencedTextureCount,
-                                           desc.referencedSparseVolumeTextureCount, allocator_);
-    if (!made) {
-        return Result<void>::Failure(made.Error());
-    }
-
-    if (auto counted = made.Value().SetTextureCount(textureCount_); !counted) {
-        return counted;
-    }
-
-    if (auto added = tables_.TryEmplaceBack(Move(made.Value())); !added) {
+Result<void> SceneMaterialRecord::AddTable(DynamicMaterialInstance&& values) noexcept {
+    if (auto added = tables_.TryEmplaceBack(Move(values)); !added) {
         return Result<void>::Failure(added.Error());
     }
 
@@ -75,10 +64,35 @@ void SceneMaterialRecord::NoteParentChanged() noexcept {
         return;
     }
 
-    prepared_ = false;
-    ++parentVersion_;
+    parentChanged_ = true;
     replaceNeeded = added;
-    dirty_ = true;
+}
+
+Result<void> SceneMaterialRecord::AdoptParent(const MaterialRenderInfo& parent) noexcept {
+    if (prepared_ && !parentChanged_) {
+        return Result<void>::Success();
+    }
+
+    // 실패하면 prepared_가 거짓으로 남아 다음에 처음부터 다시 한다.
+    parentVersion_ += prepared_ ? 1u : 0u;
+    prepared_ = false;
+    parentChanged_ = false;
+    if (auto resolved = Resolve(parent); !resolved) {
+        return resolved;
+    }
+
+    ResolveAgain(parent);
+    return Result<void>::Success();
+}
+
+bool SceneMaterialRecord::CanSendOldParent() const noexcept {
+    bool sent = false;
+    for (const Table& table : tables_) {
+        sent =
+            sent || (table.state == TableState::Current && table.parentVersion == parentVersion_);
+    }
+
+    return added && prepared_ && sent;
 }
 
 Result<void> SceneMaterialRecord::Resolve(const MaterialRenderInfo& parent) noexcept {
@@ -99,7 +113,18 @@ Result<void> SceneMaterialRecord::Resolve(const MaterialRenderInfo& parent) noex
         textureCount_ += parameter.type == MaterialParameterType::Texture ? 1u : 0u;
     }
 
-    if (auto added = AddTable(parent); !added) {
+    auto made =
+        DynamicMaterialInstance::TryCreate(desc.parameters, desc.referencedTextureCount,
+                                           desc.referencedSparseVolumeTextureCount, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto counted = made.Value().SetTextureCount(textureCount_); !counted) {
+        return counted;
+    }
+
+    if (auto added = AddTable(Move(made.Value())); !added) {
         return added;
     }
 
@@ -331,14 +356,6 @@ void SceneMaterialRecord::PollTexture(RenderSceneConnection& connection, Value& 
 
 Result<void> SceneMaterialRecord::Sync(RenderSceneConnection& connection,
                                        const MaterialRenderInfo& parent) noexcept {
-    if (!prepared_) {
-        if (auto resolved = Resolve(parent); !resolved) {
-            return resolved;
-        }
-
-        ResolveAgain(parent);
-    }
-
     const Span<const SceneMaterialInstance::Parameter> parameters = instance_->Parameters();
     if (seenRevision_ != instance_->Revision()) {
         if (auto sized = values_.TryResize(parameters.Size()); !sized) {
@@ -444,8 +461,7 @@ void SceneMaterialRecord::Apply(DynamicMaterialInstance& table) const noexcept {
     }
 }
 
-Result<void> SceneMaterialRecord::WriteTable(const render::RenderLane& lane,
-                                             const MaterialRenderInfo& parent) noexcept {
+Result<void> SceneMaterialRecord::WriteTable(const render::RenderLane& lane) noexcept {
     TrimTables(lane);
     usize free = NoTable;
     for (usize index = 0; index < tables_.Size() && free == NoTable; ++index) {
@@ -457,7 +473,13 @@ Result<void> SceneMaterialRecord::WriteTable(const render::RenderLane& lane,
     }
 
     if (free == NoTable) {
-        if (auto added = AddTable(parent); !added) {
+        // 부모의 새 판이 이미 보일 수 있으므로 부모 표가 아니라 가진 표에서 만든다.
+        auto made = Layout().TryClone(allocator_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto added = AddTable(Move(made.Value())); !added) {
             return added;
         }
 
@@ -507,6 +529,10 @@ Result<void> SceneMaterialRecord::FillDesc(FrameArena& arena,
     return Result<void>::Success();
 }
 
+Result<void> SceneMaterialRecord::KeepParent(const render::RenderMaterialDesc& desc) noexcept {
+    return filledParent_.Assign(desc);
+}
+
 bool SceneMaterialRecord::Commit(RenderSceneConnection& connection, bool accepted) noexcept {
     const usize written = inFlightTable_;
     inFlightTable_ = NoTable;
@@ -529,6 +555,10 @@ bool SceneMaterialRecord::Commit(RenderSceneConnection& connection, bool accepte
         added = true;
         replaceNeeded = replaceNeeded && !replaced;
         dirty_ = false;
+        // 앞 것의 배열은 다음에 다시 쓴다.
+        SceneMaterialParent previous = Move(sentParent_);
+        sentParent_ = Move(filledParent_);
+        filledParent_ = Move(previous);
         for (Value& value : values_) {
             value.sent = value.drawing;
         }

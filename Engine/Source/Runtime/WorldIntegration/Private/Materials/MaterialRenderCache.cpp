@@ -520,7 +520,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             return;
         }
 
-        entry.info.names = registry.Names();
+        version.info.names = registry.Names();
         storage.rootMaterial = root.Id();
         storage.isInstance = object != resolved.Value().root;
         if (auto post = ResolvePostProcess(registry, access, object, ownerParameters, storage);

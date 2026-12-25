@@ -78,6 +78,25 @@ DynamicMaterialInstance::TryCreate(Span<const MaterialParameterInfo> parent, uin
                                                     textureCount, sparseVolumeTextureCount));
 }
 
+Result<DynamicMaterialInstance>
+DynamicMaterialInstance::TryClone(Allocator& allocator) const noexcept {
+    using Cloned = Result<DynamicMaterialInstance>;
+    auto parameters = TryCopyMaterialParameters(parameters_.View(), allocator);
+    if (!parameters) {
+        return Cloned::Failure(parameters.Error());
+    }
+
+    Array<uint32> parentTextures(allocator);
+    if (auto copied = parentTextures.TryAppend(parentTextures_.View()); !copied) {
+        return Cloned::Failure(copied.Error());
+    }
+
+    DynamicMaterialInstance clone(Move(parameters.Value()), Move(parentTextures), baseTextureCount_,
+                                  sparseVolumeTextureCount_);
+    clone.textureCount_ = textureCount_;
+    return Cloned::Success(Move(clone));
+}
+
 DynamicMaterialInstance::DynamicMaterialInstance(Array<MaterialParameterInfo>&& parameters,
                                                  Array<uint32>&& parentTextures,
                                                  uint32 textureCount,

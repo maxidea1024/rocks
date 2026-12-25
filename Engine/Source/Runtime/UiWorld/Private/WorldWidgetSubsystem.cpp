@@ -1031,6 +1031,7 @@ Result<uint32> WorldWidgetSubsystem::Draw(uint64 frame, UiDrawBuffer& buffer) no
             continue;
         }
 
+        component.ReleaseReplacedMaterials();
         if (!ShouldDraw(*entry, component)) {
             if (entry->presenter) {
                 entry->presenter->SkipFrame();

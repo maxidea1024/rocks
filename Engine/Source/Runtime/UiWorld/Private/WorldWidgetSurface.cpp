@@ -1,6 +1,7 @@
 #include <UiWorld/WorldWidgetComponent.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include "WidgetSurfaceMaterials.h"
 #include "WidgetSurfaceShape.h"
@@ -25,6 +26,21 @@ const SceneMaterialInstance::Parameter* FindValue(const SceneMaterialInstance& i
     }
 
     return nullptr;
+}
+
+// 그림 파라미터가 texture인지다(다른 위젯이 바꿔 넣었으면 거짓).
+bool HoldsTexture(const SceneMaterialInstance& instance,
+                  render::RenderTextureRef texture) noexcept {
+    const auto* held = FindValue(instance, WidgetTextureParameter);
+    return held != nullptr && held->usesRenderTexture && held->renderTexture == texture;
+}
+
+// 넣어 둔 texture를 뺀다(다른 위젯이 넣은 것은 둔다).
+void ClearTexture(SceneMaterialInstance& instance, render::RenderTextureRef texture) noexcept {
+    if (HoldsTexture(instance, texture)) {
+        // 이미 있는 값을 바꾸는 것이라 할당하지 않는다.
+        (void)instance.SetTexture(WidgetTextureParameter, AssetId{});
+    }
 }
 
 // 엔진의 불투명 위젯 머티리얼인지다. 불투명도 파라미터가 없다.
@@ -172,12 +188,14 @@ Result<void> WorldWidgetComponent::ApplySurfaceMaterial() noexcept {
         return set;
     }
 
-    // 앞 머티리얼은 다른 곳이 계속 쥘 수 있으므로 타깃을 놓게 한다.
-    if (shownMaterial_ != material.Value()) {
-        ReleaseShownTexture();
+    // 앞 머티리얼은 새 머티리얼이 준비될 때까지 장면이 그릴 수 있다. 기억하지 못하면 타깃을 뺀다.
+    if (shownMaterial_ && shownMaterial_ != material.Value() &&
+        !replacedMaterials_.TryPushBack(shownMaterial_)) {
+        ClearTexture(*shownMaterial_, shownTexture_);
     }
 
     shownMaterial_ = Move(material.Value());
+    UpdateReplacedMaterials();
     shownTexture_ = surfaceTexture_;
     // 기본값은 머티리얼에 맡긴다. 그 파라미터가 없는 머티리얼(불투명 머티리얼, 사용자가 건 것)에
     // 없는 값을 넣어 Warning을 남기지 않는다.
@@ -201,16 +219,44 @@ Result<void> WorldWidgetComponent::ApplySurfaceMaterial() noexcept {
 
 void WorldWidgetComponent::ReleaseShownTexture() noexcept {
     if (shownMaterial_) {
-        const auto* held = FindValue(*shownMaterial_, WidgetTextureParameter);
-        if (held != nullptr && held->usesRenderTexture && held->renderTexture == shownTexture_) {
-            // 이미 있는 값을 바꾸는 것이라 할당하지 않는다.
-            (void)shownMaterial_->SetTexture(WidgetTextureParameter, AssetId{});
-        }
-
+        ClearTexture(*shownMaterial_, shownTexture_);
         shownMaterial_.Reset();
     }
 
+    for (const SharedPtr<SceneMaterialInstance>& replaced : replacedMaterials_) {
+        ClearTexture(*replaced, shownTexture_);
+    }
+
+    replacedMaterials_.Clear();
     shownTexture_ = {};
+}
+
+void WorldWidgetComponent::UpdateReplacedMaterials() noexcept {
+    const auto* scene = HasWorld() ? GetWorld().GetSubsystem<RenderSceneSubsystem>() : nullptr;
+    for (usize index = replacedMaterials_.Size(); index-- > 0;) {
+        SceneMaterialInstance& instance = *replacedMaterials_[index];
+        // 다시 건 머티리얼은 이미 지금 타깃을 가졌고, 다른 위젯이 바꿔 넣은 것은 그 위젯이 맡는다.
+        const bool ours =
+            replacedMaterials_[index] != shownMaterial_ && HoldsTexture(instance, shownTexture_);
+        if (ours && scene != nullptr && scene->UsesMaterialInstance(instance)) {
+            // 이미 있는 값을 바꾸는 것이라 할당하지 않는다.
+            (void)instance.SetRenderTexture(WidgetTextureParameter, surfaceTexture_,
+                                            surfaceExtent_);
+            continue;
+        }
+
+        if (ours) {
+            ClearTexture(instance, shownTexture_);
+        }
+
+        (void)replacedMaterials_.TryRemoveAt(index);
+    }
+}
+
+void WorldWidgetComponent::ReleaseReplacedMaterials() noexcept {
+    if (!replacedMaterials_.IsEmpty()) {
+        UpdateReplacedMaterials();
+    }
 }
 
 void WorldWidgetComponent::ApplySurfaceColors() noexcept {
@@ -242,8 +288,7 @@ Result<void> WorldWidgetComponent::CreateSystemState(SystemStateKind kind) noexc
 
     if (!surfaceMesh_ || surfaceMeshStale_) {
         WidgetSurfaceShape shape;
-        shape.size = {static_cast<float>(surfaceExtent_.x),
-                      static_cast<float>(surfaceExtent_.y)};
+        shape.size = {static_cast<float>(surfaceExtent_.x), static_cast<float>(surfaceExtent_.y)};
         shape.pivot = pivot_;
         shape.mode = geometryMode_;
         shape.arcDegrees = cylinderArcAngle_;

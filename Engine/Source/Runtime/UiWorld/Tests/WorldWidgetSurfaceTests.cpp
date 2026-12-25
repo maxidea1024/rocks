@@ -754,7 +754,70 @@ TEST(UiWorld_WidgetSurfaceChoosesItsMaterial) {
         return widget.SetMaterialInstance(0, nullptr);
     }));
     CHECK(shown() == MaterialAsset);
+    // 옛 면을 뺀 packet이 나간 다음 그리기에서 놓는다.
+    REQUIRE(bench.Frame() != nullptr);
     CHECK(!given->Parameters()[0].usesRenderTexture && given->Parameters()[0].texture.IsNull());
+}
+
+// 바꾼 머티리얼을 읽는 동안 앞 면을 그리므로, 앞 머티리얼도 지금 타깃을 따라간다. 새 머티리얼이
+// 보이면 놓고, 그 전에 위젯을 숨겨도 놓는다.
+TEST(UiWorld_WidgetSurfaceKeepsTheOldMaterialWhileLoading) {
+    for (const bool hides : {false, true}) {
+        SurfaceBench bench;
+        REQUIRE(bench.ready);
+        SharedPtr<SceneMaterialInstance> old;
+        REQUIRE(bench.Frame() != nullptr);
+        REQUIRE(bench.Frame() != nullptr);
+        const AssetId next = WidgetSurfaceMaterialId(WidgetBlendMode::Opaque, false);
+        bench.resources.Ensure(next).state = MaterialRenderState::Loading;
+        REQUIRE(bench.Edit([&](WorldWidgetComponent& widget) noexcept {
+            old = widget.MaterialInstance(0);
+            widget.SetBlendMode(WidgetBlendMode::Opaque);
+            return Result<void>::Success();
+        }));
+        REQUIRE(old && old->Parameters().Size() == 1);
+        const auto holds = [&](render::RenderTextureRef target) noexcept {
+            const SceneMaterialInstance::Parameter& value = old->Parameters()[0];
+            return value.usesRenderTexture && value.renderTexture == target;
+        };
+        const render::RenderTextureRef first = bench.Target();
+        const render::SceneChangeList* changes = bench.Frame();
+        REQUIRE(changes != nullptr);
+        CHECK(changes->adds.IsEmpty() && changes->removes.IsEmpty() && holds(first));
+
+        // 기다리는 동안 크기가 바뀌면 앞 타깃이 놓이므로 새 타깃을 그린다.
+        REQUIRE(bench.Edit(
+            [](WorldWidgetComponent& widget) noexcept { return widget.SetDrawSize({60, 20}); }));
+        changes = bench.Frame();
+        REQUIRE(changes != nullptr);
+        const render::RenderTextureRef second = bench.Target();
+        CHECK(!(second == first) && holds(second));
+        CHECK(changes->adds.IsEmpty() && changes->removes.IsEmpty());
+        REQUIRE(changes->materialUpdates.Size() == 1);
+        CHECK(BoundTexture(changes->materialUpdates[0].parameters,
+                           changes->materialUpdates[0].textures) == second);
+
+        // 그대로면 보낼 것이 없다.
+        changes = bench.Frame();
+        REQUIRE(changes != nullptr);
+        CHECK(changes->materialUpdates.IsEmpty() && holds(second));
+
+        if (hides) {
+            REQUIRE(bench.Edit([](WorldWidgetComponent& widget) noexcept {
+                widget.HideSurface();
+                return Result<void>::Success();
+            }));
+            CHECK(!old->Parameters()[0].usesRenderTexture);
+            continue;
+        }
+
+        bench.resources.Ensure(next).state = MaterialRenderState::Ready;
+        changes = bench.Frame();
+        REQUIRE(changes != nullptr);
+        CHECK(changes->adds.Size() == 1 && changes->removes.Size() == 1);
+        REQUIRE(bench.Frame() != nullptr);
+        CHECK(!old->Parameters()[0].usesRenderTexture);
+    }
 }
 
 // 색과 불투명도는 다시 그리지 않고 머티리얼에 들어간다. 배경색은 타깃을 지우는 색이라 간격과 수동

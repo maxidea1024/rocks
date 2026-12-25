@@ -35,7 +35,8 @@ Result<void> RegisterUiWorldTypes(ModuleRegistration& registration) noexcept {
 }
 
 WorldWidgetComponent::WorldWidgetComponent(Allocator& allocator) noexcept
-    : MeshComponent(allocator), widgetAsset_(allocator), window_(allocator) {
+    : MeshComponent(allocator), widgetAsset_(allocator), window_(allocator),
+      replacedMaterials_(allocator) {
 }
 
 ObjectHandle WorldWidgetComponent::GetWidget() const noexcept {

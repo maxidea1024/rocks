@@ -174,6 +174,8 @@ public:
                              const render::RenderTextureExtent& extent) noexcept;
     // 면을 장면에서 빼고 텍스처를 놓는다. 보이지 않았으면 아무것도 하지 않는다.
     void HideSurface() noexcept;
+    // 장면이 더 그리지 않는 옛 머티리얼에서 타깃을 뺀다(매 프레임).
+    void ReleaseReplacedMaterials() noexcept;
     // 지금 보이는 타깃이다(없으면 null).
     render::RenderTextureRef SurfaceTexture() const noexcept;
     // 면이 장면에 있는지다. 숨겼거나 장면 상태를 만들지 못했으면 거짓이다.
@@ -233,8 +235,11 @@ private:
     // 크기나 모양이 바뀌었다: bounds와 충돌 상자, 면을 맞춘다. 면은 보이는 타깃의 크기를 따르므로
     // 그리기 크기만 바뀌었으면(reshaped가 거짓) 다시 그릴 때까지 그대로다.
     void RefreshShape(bool reshaped) noexcept;
-    // shownMaterial_에 넣어 둔 타깃을 뺀다. 같은 인스턴스를 쓰는 다른 위젯이 넣은 것은 두고 간다.
+    // shownMaterial_과 replacedMaterials_에 넣어 둔 타깃을 뺀다. 같은 인스턴스를 쓰는 다른 위젯이
+    // 넣은 것은 두고 간다.
     void ReleaseShownTexture() noexcept;
+    // 장면이 그리는 옛 머티리얼에 지금 타깃을 넣고, 더 그리지 않는 것은 타깃을 빼고 놓는다.
+    void UpdateReplacedMaterials() noexcept;
     // 면의 로컬 y 너비다(원통이면 현의 길이 — UE ComputeComponentWidth).
     double PlaneWidth() const noexcept;
     Result<Vec2> CylinderRayToLocal(const Vec3d& at, const Vec3d& ray,
@@ -335,6 +340,9 @@ private:
     ROCKS_NATIVE() SharedPtr<SceneMaterialInstance> surfaceMaterial_;
     ROCKS_NATIVE() SharedPtr<SceneMaterialInstance> shownMaterial_;
     ROCKS_NATIVE() render::RenderTextureRef shownTexture_ {};
+    // 바꾸기 전의 머티리얼이다. 새 머티리얼이 준비될 때까지 장면이 앞 면을 그리므로 타깃을 계속
+    // 넣어 준다.
+    ROCKS_NATIVE() Array<SharedPtr<SceneMaterialInstance>> replacedMaterials_;
 };
 
 ROCKS_UIWORLD_API Result<void> RegisterUiWorldTypes(ModuleRegistration& registration) noexcept;

@@ -923,6 +923,8 @@ TEST(WorldIntegration_MaterialRenderCacheRefresh) {
     const MaterialRenderInfo fresh = rig.InfoOf(RootMaterial);
     REQUIRE(fresh.state == MaterialRenderState::Ready && fresh.desc != nullptr);
     REQUIRE(fresh.subsurfaceProfileAssets.Size() == 2 && old.subsurfaceProfileAssets.Size() == 2);
+    // 이름으로 넣은 동적 머티리얼 값은 이 pool에서 자리를 찾는다(판마다 있어야 한다).
+    CHECK(old.names != nullptr && fresh.names == old.names);
     CHECK(fresh.desc != old.desc && fresh.subsurfaceProfileAssets[0] == FixedId(ProfileB));
     CHECK(fresh.subsurfaceProfileSettings[0].meanFreePathDistance == DistanceB);
     CHECK(!old.refreshFailed && !fresh.refreshFailed);

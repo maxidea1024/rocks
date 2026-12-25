@@ -200,6 +200,8 @@ public:
     // 인스턴스의 렌더 머티리얼 id다(잡은 사용자가 없으면 null).
     render::RenderMaterialId
     MaterialInstanceIdOf(const SceneMaterialInstance& instance) const noexcept;
+    // 어느 프리미티브가 인스턴스를 쓰는가다. 새것이 준비되기를 기다리며 옛 모습을 그리는 것도 쓴다.
+    bool IsMaterialInstanceUsed(const SceneMaterialInstance& instance) const noexcept;
     // 인스턴스 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸는가다.
     bool IsMaterialInstanceSendable(const SceneMaterialInstance& instance) const noexcept;
 
@@ -546,7 +548,7 @@ private:
     // 실패.
     Result<void> FillMaterialInstances(FrameArena& arena, Span<render::RenderMaterialAdd> adds,
                                        Span<render::RenderMaterialAdd> replaces,
-                                       Span<render::RenderMaterialUpdate> updates) const noexcept;
+                                       Span<render::RenderMaterialUpdate> updates) noexcept;
     // packet이 받아들여졌는지를 알린다. 바뀐 표가 있으면 참이다(마커를 달아야 한다).
     bool CommitMaterialInstances(bool accepted) noexcept;
     void MarkMaterialInstanceTables(const render::LaneMarker* marker) noexcept;

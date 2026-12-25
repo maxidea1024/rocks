@@ -6,6 +6,7 @@
 #include <Core/Text/NamePool.h>
 #include <Material/MaterialBase.generated.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
+#include <MaterialSchema/MaterialPostProcessTraits.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -686,14 +687,22 @@ TEST(WorldIntegration_RenderSceneMaterialInstanceFollowsParentRefresh) {
     CHECK(scene.rig.resources.released.materials == 2);
 }
 
-// 부모의 새 판이 읽는 중인 SVT를 기다리면 인스턴스도 기다린다. 그동안 옛 판을 놓지 않고, 바꾼 값도
-// 새 판과 함께 간다.
+// 부모의 새 판이 읽는 중인 SVT를 기다리면 인스턴스도 옛 판에 남는다. 그동안 옛 판을 놓지 않고,
+// 바꾼 값은 옛 판 배치의 갱신으로 바로 간다(렌더 텍스처의 주인은 옛 handle을 놓을 수 있다).
 TEST(WorldIntegration_RenderSceneMaterialInstanceWaitsWithParentRefresh) {
     InstanceScene scene;
     ParentMaterial edited(ParentLayout::Edited);
     REQUIRE(edited.ready && scene.Begin(true));
     edited.info.sparseVolumeTextureAssets = Span<const AssetId>(&ParentVolume, 1);
+    edited.desc.maxWorldPositionOffset = 5.0f;
+    scene.parent.desc.maxWorldPositionOffset = 3.0f;
+    material::MaterialPostProcessTraits traits;
+    traits.priority = 7;
+    scene.parent.desc.postProcess = &traits;
+    const render::RenderTextureRef target{SlotHandle{94, 1}};
+    const render::RenderTextureRef resized{SlotHandle{95, 1}};
     REQUIRE(scene.instance->SetScalar("Glow", 0.5f));
+    REQUIRE(scene.instance->SetRenderTexture("Mask", target, {4, 2, 1}));
     REQUIRE(scene.Assign(scene.component, scene.instance));
     const render::SceneChangeList* changes = scene.Build();
     REQUIRE(changes != nullptr);
@@ -702,12 +711,38 @@ TEST(WorldIntegration_RenderSceneMaterialInstanceWaitsWithParentRefresh) {
     REQUIRE(Accept(scene.rig));
 
     scene.RefreshParent(edited);
-    REQUIRE(scene.instance->SetScalar("Glow", 1.0f));
+    // 부모가 준 옛 후처리 속성은 새 판이 보인 뒤에 읽지 않는다.
+    traits.priority = 0;
     changes = scene.Build();
     REQUIRE(changes != nullptr);
     CHECK(changes->materialReplaces.IsEmpty() && changes->materialUpdates.IsEmpty());
     REQUIRE(Accept(scene.rig));
-    CHECK(scene.rig.resources.released.materials == 0);
+
+    REQUIRE(scene.instance->SetScalar("Glow", 1.0f));
+    REQUIRE(scene.instance->SetRenderTexture("Mask", resized, {8, 4, 1}));
+    for (const bool accepted : {false, true}) {
+        changes = scene.Build();
+        REQUIRE(changes != nullptr);
+        CHECK(changes->materialReplaces.IsEmpty());
+        REQUIRE(changes->materialUpdates.Size() == 1);
+        const render::RenderMaterialUpdate& update = changes->materialUpdates[0];
+        REQUIRE(update.id == id && update.parameters.Size() == scene.parent.table.Size());
+        CHECK(update.parameters[GlowSlot].defaults[0] == 1.0);
+        CHECK(update.parameters[MaskSlot].texture == MaskRuntime);
+        REQUIRE(update.textures.Size() == InstanceTextures);
+        CHECK(update.textures[MaskRuntime] == resized && update.textureExtents[MaskRuntime].x == 8);
+        CHECK(update.sparseVolumeTextures.IsEmpty() && update.maxWorldPositionOffset == 3.0f);
+        REQUIRE(update.postProcess != nullptr);
+        CHECK(update.postProcess->priority == 7);
+        scene.rig.connection->Commit(accepted);
+        REQUIRE(scene.rig.Settle());
+        CHECK(scene.rig.resources.released.materials == 0);
+    }
+
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialReplaces.IsEmpty() && changes->materialUpdates.IsEmpty());
+    REQUIRE(Accept(scene.rig));
 
     scene.rig.resources.Ensure(ParentVolume).svtState = SparseVolumeTextureRenderState::Ready;
     changes = scene.Build();
@@ -717,8 +752,49 @@ TEST(WorldIntegration_RenderSceneMaterialInstanceWaitsWithParentRefresh) {
     REQUIRE(replaced != nullptr && replaced->sparseVolumeTextures.Size() == 1);
     CHECK(replaced->sparseVolumeTextures[0] == changes->sparseVolumeTextureAdds[0].id);
     CHECK(replaced->parameters[EditedGlowSlot].defaults[0] == 1.0);
+    REQUIRE(replaced->textures.Size() == EditedInstanceTextures);
+    CHECK(replaced->textures[MaskRuntime] == resized && replaced->maxWorldPositionOffset == 5.0f);
     REQUIRE(Accept(scene.rig));
     CHECK(scene.rig.resources.released.materials == 1);
+}
+
+// 새 판을 실은 packet이 거절된 뒤 부모가 또 새 판을 기다리면, 렌더러가 모르는 배치의 갱신을 보내지
+// 않는다. 바꾼 값은 다음 판과 함께 간다.
+TEST(WorldIntegration_RenderSceneMaterialInstanceWaitsAfterRejectedRefresh) {
+    InstanceScene scene;
+    ParentMaterial edited(ParentLayout::Edited);
+    REQUIRE(edited.ready && scene.Begin(true));
+    REQUIRE(scene.instance->SetScalar("Glow", 0.5f));
+    REQUIRE(scene.Assign(scene.component, scene.instance));
+    REQUIRE(scene.Build() != nullptr);
+    REQUIRE(Accept(scene.rig));
+
+    scene.RefreshParent(edited);
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialReplaces.Size() == 2);
+    scene.rig.connection->Commit(false);
+    REQUIRE(scene.rig.Settle());
+
+    scene.parent.info.sparseVolumeTextureAssets = Span<const AssetId>(&ParentVolume, 1);
+    scene.RefreshParent(scene.parent);
+    REQUIRE(scene.instance->SetScalar("Glow", 2.0f));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialReplaces.IsEmpty() && changes->materialUpdates.IsEmpty());
+    REQUIRE(Accept(scene.rig));
+
+    scene.rig.resources.Ensure(ParentVolume).svtState = SparseVolumeTextureRenderState::Ready;
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialReplaces.Size() == 2);
+    for (const render::RenderMaterialAdd& replaced : changes->materialReplaces) {
+        REQUIRE(replaced.desc.parameters.Size() == scene.parent.table.Size());
+        const double glow = replaced.desc.parameters[GlowSlot].defaults[0];
+        CHECK(glow == 2.0 || glow == static_cast<double>(ParentGlow));
+    }
+
+    REQUIRE(Accept(scene.rig));
 }
 
 // 인스턴스가 그리는 텍스처의 새 판은 인스턴스만 교체하고, 부모가 쓰는 텍스처의 새 판은 부모와

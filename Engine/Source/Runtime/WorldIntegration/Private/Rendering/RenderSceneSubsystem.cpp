@@ -376,6 +376,11 @@ void RenderSceneSubsystem::RemovePrimitive(RenderPrimitiveId id) noexcept {
     }
 }
 
+bool RenderSceneSubsystem::UsesMaterialInstance(
+    const SceneMaterialInstance& instance) const noexcept {
+    return connection_ != nullptr && connection_->IsMaterialInstanceUsed(instance);
+}
+
 void RenderSceneSubsystem::SetEditorSelection(ObjectHandle component,
                                               EditorSelectionMark mark) noexcept {
     if (component.IsNull()) {

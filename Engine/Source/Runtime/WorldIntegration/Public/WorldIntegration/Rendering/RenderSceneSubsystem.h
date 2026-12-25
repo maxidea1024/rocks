@@ -120,6 +120,10 @@ public:
     // 그대로 그리고, 새 인스턴스의 추가와 같은 packet에서 뺀다(Docs/Design/RocksStrata 49.5절).
     // 모르는 id는 무동작이다.
     void RemovePrimitive(RenderPrimitiveId primitive) noexcept;
+    // 동적 머티리얼을 쓰는 프리미티브가 있는가다. RemovePrimitive 뒤 새것을 기다리며 옛 모습을
+    // 그리는 동안에도 참이다. 인스턴스에 렌더 텍스처를 넣은 쪽은 거짓이 될 때까지 살아 있는
+    // 텍스처를 넣어 둔다. 연결이 없으면 거짓이다.
+    bool UsesMaterialInstance(const SceneMaterialInstance& instance) const noexcept;
     // 변환 마커를 세운다(아직 추가 전이면 무동작 — 추가 때 최종 변환을 읽는다).
     void MarkTransformDirty(RenderPrimitiveId primitive) noexcept;
     // 다음 변환 갱신에서 이전 변환을 현재 변환으로 둔다(velocity 0 — Docs/Design/Renderer 53.4절).

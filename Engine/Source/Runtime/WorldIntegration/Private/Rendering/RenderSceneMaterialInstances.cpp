@@ -110,6 +110,12 @@ RenderSceneConnection::MaterialInstanceIdOf(const SceneMaterialInstance& instanc
                              : render::RenderMaterialId{};
 }
 
+bool RenderSceneConnection::IsMaterialInstanceUsed(
+    const SceneMaterialInstance& instance) const noexcept {
+    const SharedPtr<SceneMaterialRecord>* record = materialInstances_.Find(&instance);
+    return record != nullptr && (*record)->users != 0;
+}
+
 bool RenderSceneConnection::IsMaterialInstanceSendable(
     const SceneMaterialInstance& instance) const noexcept {
     const SharedPtr<SceneMaterialRecord>* record = materialInstances_.Find(&instance);
@@ -165,16 +171,23 @@ void RenderSceneConnection::PrepareMaterialInstances(usize& adds, usize& replace
             }
 
             // 새 판 부모가 이번에 실리지 않으면 인스턴스도 옛 판에 둔다(부모의 새 profile·SVT id가
-            // 아직 정해지지 않았다).
+            // 아직 정해지지 않았다). 그동안 바뀐 값은 옛 판의 갱신으로 보낸다.
             const Shared& shared = *materials_.Find(parent);
-            if (shared.replaceNeeded && !shared.replaceInFlight) {
+            const bool waits = shared.replaceNeeded && !shared.replaceInFlight;
+            if (waits && !record.CanSendOldParent()) {
                 return;
             }
 
-            auto ready = record.Sync(*this, info);
-            const bool send = ready && (!record.added || record.IsDirty());
+            record.sendsOldParent = waits;
+            auto ready = waits ? Result<void>::Success() : record.AdoptParent(info);
+            if (ready) {
+                ready = record.Sync(*this, info);
+            }
+
+            const bool replace = record.replaceNeeded && !waits;
+            const bool send = ready && (!record.added || replace || record.IsDirty());
             if (send) {
-                ready = record.WriteTable(lane_, info);
+                ready = record.WriteTable(lane_);
             }
 
             if (!ready) {
@@ -192,8 +205,8 @@ void RenderSceneConnection::PrepareMaterialInstances(usize& adds, usize& replace
 
             record.failureReported = false;
             record.addInFlight = send && !record.added;
-            record.replaceInFlight = send && record.replaceNeeded;
-            record.updateInFlight = send && record.added && !record.replaceNeeded;
+            record.replaceInFlight = send && replace;
+            record.updateInFlight = send && record.added && !replace;
             adds += record.addInFlight ? 1u : 0u;
             replaces += record.replaceInFlight ? 1u : 0u;
             updates += record.updateInFlight ? 1u : 0u;
@@ -202,15 +215,14 @@ void RenderSceneConnection::PrepareMaterialInstances(usize& adds, usize& replace
 
 Result<void> RenderSceneConnection::FillMaterialInstances(
     FrameArena& arena, Span<render::RenderMaterialAdd> adds,
-    Span<render::RenderMaterialAdd> replaces,
-    Span<render::RenderMaterialUpdate> updates) const noexcept {
+    Span<render::RenderMaterialAdd> replaces, Span<render::RenderMaterialUpdate> updates) noexcept {
     usize add = 0;
     usize replace = 0;
     usize update = 0;
     Result<void> filled = Result<void>::Success();
     materialInstances_.ForEach([&](const SceneMaterialInstance* const&,
-                                   const SharedPtr<SceneMaterialRecord>& entry) noexcept {
-        const SceneMaterialRecord& record = *entry;
+                                   SharedPtr<SceneMaterialRecord>& entry) noexcept {
+        SceneMaterialRecord& record = *entry;
         const AssetId parent = record.Instance().Parent();
         MaterialRenderInfo info;
         if (!filled || !(record.addInFlight || record.replaceInFlight || record.updateInFlight) ||
@@ -218,14 +230,23 @@ Result<void> RenderSceneConnection::FillMaterialInstances(
             return;
         }
 
-        render::RenderMaterialDesc desc = *info.desc;
-        filled = FillProfileIds(arena, parent, desc);
-        if (filled) {
-            filled = FillSparseVolumeIds(arena, parent, desc);
+        render::RenderMaterialDesc desc;
+        if (record.sendsOldParent) {
+            record.OldParent().Fill(desc);
+        } else {
+            desc = *info.desc;
+            filled = FillProfileIds(arena, parent, desc);
+            if (filled) {
+                filled = FillSparseVolumeIds(arena, parent, desc);
+            }
         }
 
         if (filled) {
             filled = record.FillDesc(arena, desc);
+        }
+
+        if (filled) {
+            filled = record.KeepParent(desc);
         }
 
         if (!filled) {
