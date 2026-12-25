@@ -190,9 +190,8 @@ TEST(MaterialPlatformTable_ExplainsEstimates) {
               .View()
               .Contains("Estimated from 308 DXIL instructions"));
     CHECK(bench.Shown(bench.Value("Pixel Shader", 1).text).View() == "308");
-    CHECK(bench.Shown(bench.Value("Pixel Shader", 1).toolTip)
-              .View()
-              .Contains("intermediate SPIR-V"));
+    CHECK(
+        bench.Shown(bench.Value("Pixel Shader", 1).toolTip).View().Contains("intermediate SPIR-V"));
     CHECK(!bench.Shown(bench.Value("Pixel Shader", 2).toolTip).View().Contains("Estimated"));
 }
 
@@ -216,7 +215,8 @@ TEST(MaterialPlatformTable_ShowsBrokenColumns) {
             bench.Answer(1, {.source = ShaderStatisticsSource::SpirV, .instructions = 9}));
     REQUIRE(bench.Build());
     CHECK(bench.table.rows.Size() > 2);
-    CHECK(bench.Value("Pixel Shader", 0).text.IsEmpty() && bench.Value("Samplers", 0).text.IsEmpty());
+    CHECK(bench.Value("Pixel Shader", 0).text.IsEmpty() &&
+          bench.Value("Samplers", 0).text.IsEmpty());
     CHECK(bench.Shown(bench.Value("Pixel Shader", 1).text).View() == "9");
 }
 

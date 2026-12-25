@@ -262,7 +262,8 @@ TEST(MaterialNodeFavorites_Save) {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-// Platform Stats에서 고른 형식은 처음 값과 다른 것만 남고, 품질은 값마다 남는다. 떼면 마지막 값이다.
+// Platform Stats에서 고른 형식은 처음 값과 다른 것만 남고, 품질은 값마다 남는다. 떼면 마지막
+// 값이다.
 TEST(MaterialPlatformChoice_Save) {
     SystemAllocator allocator;
     editor::MaterialPlatform drawn;

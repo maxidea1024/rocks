@@ -44,10 +44,9 @@ struct MaterialPlatformShader {
 //   Array<MaterialPlatformShader> shaders(allocator);
 //   (void)CollectMaterialPlatformShaders(prepared.Traits(), inputs.View(), shaders);
 //   for (const MaterialPlatformShader& item : shaders) { (void)slots.TryPushBack(item.slot); }
-Result<void>
-CollectMaterialPlatformShaders(const material::MaterialTraitsDesc& traits,
-                               Span<const shader::VertexInputTypeId> vertexInputs,
-                               Array<MaterialPlatformShader>& out) noexcept;
+Result<void> CollectMaterialPlatformShaders(const material::MaterialTraitsDesc& traits,
+                                            Span<const shader::VertexInputTypeId> vertexInputs,
+                                            Array<MaterialPlatformShader>& out) noexcept;
 
 } // namespace rocks::editor
 

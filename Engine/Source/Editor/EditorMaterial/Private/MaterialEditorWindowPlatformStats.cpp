@@ -8,6 +8,7 @@
 #include "MaterialDiagnosis.h"
 #include "MaterialEditorCommands.h"
 #include "MaterialSelfCheckMenus.h"
+#include "NodeTitles/MaterialAssetTitles.h"
 #include "PlatformStats/MaterialPlatformChoice.h"
 #include "PlatformStats/MaterialPlatformStats.h"
 #include "PlatformStats/MaterialPlatformStatsTab.h"
@@ -15,6 +16,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Documents/EditDocument.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorMaterial/MaterialEditorIds.h>
@@ -121,11 +123,16 @@ bool MaterialEditorWindow::IsShowingPlatformStats() const noexcept {
     return platformTab_ && docks_ && docks_->IsActive(MaterialEditorPlatformStatsTab);
 }
 
+uint64 MaterialEditorWindow::TranslationRevision() const noexcept {
+    return diagnosisCount_ == 0 || !titles_ ? diagnosisCount_
+                                            : diagnosisCount_ + titles_->Revision();
+}
+
 void MaterialEditorWindow::UpdatePlatformStats() noexcept {
     const bool isShown = IsShowingPlatformStats();
     if (platformStats_) {
-        platformStats_->Update(diagnosisCount_, CanReadGraph(), isShown,
-                               platform::MonotonicNanoseconds());
+        platformStats_->Update(TranslationRevision(), document_->Revision(), CanReadGraph(),
+                               isShown, platform::MonotonicNanoseconds());
     }
 
     if (platformTab_) {
@@ -135,9 +142,9 @@ void MaterialEditorWindow::UpdatePlatformStats() noexcept {
 
 bool MaterialEditorWindow::PlatformStatsNeedFrames() const noexcept {
     const bool isShown = IsShowingPlatformStats();
-    return (platformStats_ &&
-            platformStats_->NeedsFrames(diagnosisCount_, CanReadGraph(), isShown,
-                                        platform::MonotonicNanoseconds())) ||
+    return (platformStats_ && platformStats_->NeedsFrames(
+                                  TranslationRevision(), document_->Revision(), CanReadGraph(),
+                                  isShown, platform::MonotonicNanoseconds())) ||
            (platformTab_ && platformTab_->NeedsFrames(isShown));
 }
 
@@ -159,7 +166,7 @@ bool MaterialEditorWindow::WaitForPlatformStats(const PanelSelfCheckContext& con
     const double frequency = static_cast<double>(platform::MonotonicTickFrequency());
     const uint64 start = platform::MonotonicTicks();
     // self-test의 프레임은 확장의 갱신을 부르지 않을 수 있다.
-    for (Update(); platformStats_->IsWorking(diagnosisCount_); Update()) {
+    for (Update(); platformStats_->IsWorking(TranslationRevision()); Update()) {
         if (!platformStats_->View().isServed) {
             Log::Error(LogEditorMaterial,
                        "The shaders of the Platform Stats tab cannot be compiled in this shell");
@@ -205,10 +212,9 @@ bool MaterialEditorWindow::SelfCheckPlatformStats(const PanelSelfCheckContext& c
         isShown && (!context.capture.IsBound() || context.capture.Execute(PlatformCheckCapture));
     // 갈래의 하위 메뉴까지 펼친 모습이다.
     ui::ActionButton& settings = *platformTab_->SettingsButton();
-    ui::MenuRow* category =
-        settings.Open() && context.drawFrames.Execute()
-            ? FindMenuRow(settings.MenuContent(), PlatformCheckCategoryRow)
-            : nullptr;
+    ui::MenuRow* category = settings.Open() && context.drawFrames.Execute()
+                                ? FindMenuRow(settings.MenuContent(), PlatformCheckCategoryRow)
+                                : nullptr;
     const bool isMenuShown =
         category != nullptr && category->Open() && context.drawFrames.Execute() &&
         FindMenuRow(category->MenuContent(), PlatformCheckFormatRow) != nullptr &&
@@ -238,8 +244,8 @@ bool MaterialEditorWindow::SelfCheckPlatformErrors(const PanelSelfCheckContext& 
     }
 
     platformChoice_->BeginTrial();
-    const bool isOpened = docks_->OpenTab(MaterialEditorPlatformStatsTab).IsOk() &&
-                          WaitForPlatformStats(context);
+    const bool isOpened =
+        docks_->OpenTab(MaterialEditorPlatformStatsTab).IsOk() && WaitForPlatformStats(context);
     bool hasErrors = false;
     for (const MaterialPlatformColumn& column : platformStats_->View().columns) {
         hasErrors = hasErrors || column.HasErrors();

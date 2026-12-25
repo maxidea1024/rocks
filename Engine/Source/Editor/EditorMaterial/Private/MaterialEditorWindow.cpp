@@ -598,7 +598,8 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     // 기본 배치: 가운데 Graph, 왼쪽 기둥(위 Viewport·아래 Details), 오른쪽 옆줄에 접은 Palette와
     // Named Reroutes, Graph 아래 Stats, Viewport·Graph 탭 줄 숨김(UE). Stats와 Find Results는 같은
     // 자리를 선언해 한 묶음이 된다. 닫아 둔 HLSL Code와 Platform Stats도 그 묶음이다. Parameters,
-    // Nodes Overview, 닫아 둔 Preview Scene Settings와 Custom Primitive Data는 Details와 같은 묶음이다(UE).
+    // Nodes Overview, 닫아 둔 Preview Scene Settings와 Custom Primitive Data는 Details와 같은
+    // 묶음이다(UE).
     if (ready) {
         ready = area.OpenTab(MaterialEditorGraphTab);
     }

@@ -52,8 +52,8 @@ ui::CommandAction MaterialTabToggle(const WeakPtr<ui::DockManager>& docks,
                 const bool open = area->IsOpen(tab);
                 const Result<void> toggled = open ? area->CloseTab(tab) : area->OpenTab(tab);
                 if (!toggled) {
-                    Log::Error(LogEditorMaterial, "The tab {Tab} could not be {Action} ({Error})", tab,
-                               open ? "closed" : "opened", ErrorCodeName(toggled.Error()));
+                    Log::Error(LogEditorMaterial, "The tab {Tab} could not be {Action} ({Error})",
+                               tab, open ? "closed" : "opened", ErrorCodeName(toggled.Error()));
                 }
             }),
             .canExecute = Delegate<bool()>::CreateLambda(

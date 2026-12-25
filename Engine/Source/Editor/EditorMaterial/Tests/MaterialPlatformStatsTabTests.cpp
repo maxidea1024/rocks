@@ -192,8 +192,7 @@ TEST(MaterialPlatformStatsTab_ShowsTheTable) {
 
     REQUIRE(bench.stats.AnswerAll(70) == 2 && bench.Refresh());
     CHECK(bench.tab->NoticeCount() == 0);
-    ui::TextLabel* count =
-        bench.tab->Grid().Label(3, editor::MaterialPlatformNameColumns);
+    ui::TextLabel* count = bench.tab->Grid().Label(3, editor::MaterialPlatformNameColumns);
     REQUIRE(count != nullptr);
     CHECK(count->GetText() == "70");
     ui::ActionButton& copy = *bench.tab->CopyButton();

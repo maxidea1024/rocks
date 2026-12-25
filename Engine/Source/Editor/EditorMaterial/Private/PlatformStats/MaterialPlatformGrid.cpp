@@ -129,9 +129,8 @@ MaterialPlatformGrid::MakeLabel(const MaterialPlatformCell& cell) const noexcept
     return label;
 }
 
-Result<void> MaterialPlatformGrid::MakeLabels(Span<const MaterialPlatformCell> cells,
-                                              usize columns, Labels& out,
-                                              Array<float>& widths) const noexcept {
+Result<void> MaterialPlatformGrid::MakeLabels(Span<const MaterialPlatformCell> cells, usize columns,
+                                              Labels& out, Array<float>& widths) const noexcept {
     for (usize column = 0; column < columns; ++column) {
         SharedPtr<ui::TextLabel> shown;
         if (column < cells.Size()) {
@@ -147,8 +146,7 @@ Result<void> MaterialPlatformGrid::MakeLabels(Span<const MaterialPlatformCell> c
             // 재는 폭에 칸의 여백과 아이콘을 더한다.
             const float extra = -CellLabelWidth(0.0f, cells[column].hasError);
             const float wanted = math::Ceil(shown->ComputeDesiredSize(1.0f).x + extra);
-            widths[column] =
-                math::Clamp(wanted, widths[column], PlatformValueColumnMaximum);
+            widths[column] = math::Clamp(wanted, widths[column], PlatformValueColumnMaximum);
         }
 
         if (auto added = out.TryPushBack(Move(shown)); !added) {
@@ -161,8 +159,8 @@ Result<void> MaterialPlatformGrid::MakeLabels(Span<const MaterialPlatformCell> c
 
 Result<SharedPtr<ui::HorizontalStack>>
 MaterialPlatformGrid::MakeRow(Span<const MaterialPlatformCell> cells,
-                              Span<const SharedPtr<ui::TextLabel>> labels,
-                              Span<const float> widths, bool isHeader) const noexcept {
+                              Span<const SharedPtr<ui::TextLabel>> labels, Span<const float> widths,
+                              bool isHeader) const noexcept {
     using Made = Result<SharedPtr<ui::HorizontalStack>>;
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
     if (!row) {
@@ -190,12 +188,12 @@ MaterialPlatformGrid::MakeRow(Span<const MaterialPlatformCell> cells,
             }
 
             icon.Value()->SetDesiredSize(ui::icons::Icon16);
-            ready = icon.Value()->SetStyleBrush(ui::StyleBrush::Svg(
-                ui::icons::Error, ui::icons::Icon16, ui::ThemeSlot::Error));
+            ready = icon.Value()->SetStyleBrush(
+                ui::StyleBrush::Svg(ui::icons::Error, ui::icons::Icon16, ui::ThemeSlot::Error));
             if (ready) {
-                ready = line.Value()->TryAddSlot(icon.Value(),
-                                                 {.after = PlatformCellIconGap,
-                                                  .alignment = ui::StackAlignment::Center});
+                ready = line.Value()->TryAddSlot(
+                    icon.Value(),
+                    {.after = PlatformCellIconGap, .alignment = ui::StackAlignment::Center});
             }
         }
 
@@ -208,8 +206,7 @@ MaterialPlatformGrid::MakeRow(Span<const MaterialPlatformCell> cells,
             }
 
             if (ready) {
-                ready = line.Value()->TryAddSlot(label,
-                                                 {.alignment = ui::StackAlignment::Center});
+                ready = line.Value()->TryAddSlot(label, {.alignment = ui::StackAlignment::Center});
             }
         }
 
@@ -223,8 +220,8 @@ MaterialPlatformGrid::MakeRow(Span<const MaterialPlatformCell> cells,
             frame.SetContentAlignment(isName && !isHeader ? ui::StackAlignment::Start
                                                           : ui::StackAlignment::Center,
                                       ui::StackAlignment::Center);
-            ready = row.Value()->TryAddSlot(
-                cell.Value(), {.minSize = widths[column], .maxSize = widths[column]});
+            ready = row.Value()->TryAddSlot(cell.Value(),
+                                            {.minSize = widths[column], .maxSize = widths[column]});
         }
 
         if (!ready) {
@@ -279,9 +276,9 @@ Result<void> MaterialPlatformGrid::Show(const MaterialPlatformTable& table) noex
 
     for (usize index = 0; made && index < table.rows.Size(); ++index) {
         auto frame = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-        auto cells = MakeRow(table.rows[index].cells.View(),
-                             labels.View().Slice((index + 1) * columns, columns), widths.View(),
-                             false);
+        auto cells =
+            MakeRow(table.rows[index].cells.View(),
+                    labels.View().Slice((index + 1) * columns, columns), widths.View(), false);
         if (!frame || !cells) {
             return Result<void>::Failure(!frame ? frame.Error() : cells.Error());
         }

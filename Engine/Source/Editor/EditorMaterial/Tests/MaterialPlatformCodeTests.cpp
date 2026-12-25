@@ -109,9 +109,9 @@ struct PlatformCodeBench {
         constexpr TextLiteral Title = Invariant("Code");
         auto spawner = ui::MakeDockTabSpawner(allocator, shaper, Title, tab->Content());
         app.SetRoot(docks);
-        return spawner && docks->RegisterSpawner(editor::MaterialEditorHlslCodeTab, Text(Title), {},
-                                                 ui::DockRole::Panel, true, true,
-                                                 Move(spawner.Value()));
+        return spawner &&
+               docks->RegisterSpawner(editor::MaterialEditorHlslCodeTab, Text(Title), {},
+                                      ui::DockRole::Panel, true, true, Move(spawner.Value()));
     }
 
     // 다시 진단하고 고른 형식의 코드와 탭을 갱신한다.

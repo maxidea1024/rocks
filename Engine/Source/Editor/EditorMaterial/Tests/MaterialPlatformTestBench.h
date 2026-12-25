@@ -137,18 +137,17 @@ struct PlatformStatsBench {
         table.SetServed(true);
         auto made = UniquePtr<MaterialPlatformStats>::TryMake(
             allocator, allocator,
-            MaterialPlatformStats::Sources{.translation = {.packages = *diagnosed.nodes.set,
-                                                           .index = diagnosed.nodes.project.index,
-                                                           .catalog = diagnosed.nodes.catalog,
-                                                           .material = diagnosed.material,
-                                                           .platforms = platforms,
-                                                           .titles = diagnosed.titles.Get()},
-                                           .choice = choice,
-                                           .table = table,
-                                           .readName = Delegate<Result<void>(String&)>::CreateLambda(
-                                               [](String& out) noexcept {
-                                                   return out.TryAssign("M_Diagnosed");
-                                               })});
+            MaterialPlatformStats::Sources{
+                .translation = {.packages = *diagnosed.nodes.set,
+                                .index = diagnosed.nodes.project.index,
+                                .catalog = diagnosed.nodes.catalog,
+                                .material = diagnosed.material,
+                                .platforms = platforms,
+                                .titles = diagnosed.titles.Get()},
+                .choice = choice,
+                .table = table,
+                .readName = Delegate<Result<void>(String&)>::CreateLambda(
+                    [](String& out) noexcept { return out.TryAssign("M_Diagnosed"); })});
         if (made) {
             stats = Move(made.Value());
             ok = true;
@@ -160,14 +159,14 @@ struct PlatformStatsBench {
     }
 
     void Update(bool isShown = true, bool canRead = true) noexcept {
-        stats->Update(revision, canRead, isShown, now);
+        stats->Update(revision, document, canRead, isShown, now);
     }
 
     // 답을 기다리는 일만 남을 때까지 갱신한다.
     bool Settle() noexcept {
         constexpr usize MaximumFrames = 32;
         for (usize frame = 0; frame < MaximumFrames; ++frame) {
-            if (!stats->NeedsFrames(revision, true, true, now)) {
+            if (!stats->NeedsFrames(revision, document, true, true, now)) {
                 return true;
             }
 
@@ -184,19 +183,19 @@ struct PlatformStatsBench {
     // 고친 그래프를 다시 읽게 한다.
     void NoteEdit() noexcept {
         ++revision;
+        ++document;
         now += MaterialPlatformStats::RestartIntervalNanoseconds;
     }
 
     // 기다리는 물음에 모두 답한다. 답한 수를 돌려준다.
-    usize AnswerAll(uint32 instructions,
-                    shader::MaterialShaderSlotStatus status =
-                        shader::MaterialShaderSlotStatus::Counted,
-                    StringView diagnostics = {}) noexcept {
+    usize
+    AnswerAll(uint32 instructions,
+              shader::MaterialShaderSlotStatus status = shader::MaterialShaderSlotStatus::Counted,
+              StringView diagnostics = {}) noexcept {
         usize answered = 0;
         while (const Optional<shader::ShaderStatisticsTicket> ticket = table.Next()) {
-            const shader::ShaderStatistics statistics{.source =
-                                                          shader::ShaderStatisticsSource::Dxbc,
-                                                      .instructions = instructions};
+            const shader::ShaderStatistics statistics{
+                .source = shader::ShaderStatisticsSource::Dxbc, .instructions = instructions};
             if (!table.Complete(*ticket, MakeTestAnswer(diagnosed.nodes.env.allocator,
                                                         ticket->request->slots.Size(), statistics,
                                                         status, diagnostics))) {
@@ -225,6 +224,7 @@ struct PlatformStatsBench {
     shader::DevelopmentShaderStatisticsTable table;
     UniquePtr<MaterialPlatformStats> stats;
     uint64 revision = 1;
+    uint64 document = 1;
     uint64 now = MaterialPlatformStats::RestartIntervalNanoseconds;
     bool ok = false;
 };

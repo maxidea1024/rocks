@@ -30,8 +30,8 @@ MaterialPlatformScrollArea::Initialize(const SharedPtr<ui::Element>& table,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto sideways = SharedPtr<ui::ScrollView>::TryMake(allocator_, allocator_,
-                                                       ui::StackDirection::Horizontal);
+    auto sideways =
+        SharedPtr<ui::ScrollView>::TryMake(allocator_, allocator_, ui::StackDirection::Horizontal);
     auto bar = SharedPtr<ui::ScrollBar>::TryMake(allocator_, allocator_);
     if (!sideways || !bar) {
         return Result<void>::Failure(!sideways ? sideways.Error() : bar.Error());
@@ -74,23 +74,24 @@ Result<void> MaterialPlatformScrollArea::Arrange(const ui::Geometry& geometry) n
         return Result<void>::Success();
     }
 
-    // 앞 배치의 막대로 놓아 보고, 넘침이 달라졌으면 한 번 더 놓는다.
+    // 막대 없이 놓아 보고, 행이 넘치면 막대의 자리를 비우고 다시 놓는다. 앞 배치에서 시작하면 막대
+    // 하나가 다른 하나를 부르는 크기에서 필요 없는 막대가 남는다.
     const float thickness = bar_->GetStyle().thickness;
     Vec2 size = geometry.size;
-    for (bool isAgain = false;; isAgain = true) {
-        size.x = math::Max(0.0f, geometry.size.x - (overflows_ ? thickness : 0.0f));
+    overflows_ = false;
+    for (;;) {
         auto placed =
             sideways_->ArrangeIfNeeded(GetGeometry().MakeChild(size, {1, 0, 0, 1, 0, 0}, {}, {}));
         if (!placed) {
             return placed;
         }
 
-        const bool overflows = rows_->GetMaxScrollOffset() > 0;
-        if (overflows == overflows_ || isAgain) {
+        if (overflows_ || rows_->GetMaxScrollOffset() <= 0) {
             break;
         }
 
-        overflows_ = overflows;
+        overflows_ = true;
+        size.x = math::Max(0.0f, geometry.size.x - thickness);
     }
 
     bar_->SetVisibility(overflows_ ? ui::Visibility::Visible : ui::Visibility::Collapsed);
@@ -109,8 +110,8 @@ Result<void> MaterialPlatformScrollArea::Arrange(const ui::Geometry& geometry) n
     }
 
     const Vec2 rows = inverse.Compose(rows_->GetGeometry().layout).Apply({0, 0});
-    return bar_->ArrangeIfNeeded(GetGeometry().MakeChild(
-        {thickness, rows_->GetGeometry().size.y}, {1, 0, 0, 1, size.x, rows.y}, {}, {}));
+    return bar_->ArrangeIfNeeded(GetGeometry().MakeChild({thickness, rows_->GetGeometry().size.y},
+                                                         {1, 0, 0, 1, size.x, rows.y}, {}, {}));
 }
 
 } // namespace rocks::editor

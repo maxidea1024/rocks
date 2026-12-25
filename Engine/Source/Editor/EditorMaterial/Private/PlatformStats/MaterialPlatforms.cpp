@@ -62,8 +62,8 @@ const KnownMaterialPlatform* FindKnownMaterialPlatform(StringView id) noexcept {
 }
 
 // 표에 없는 형식의 갈래다(프로젝트나 플러그인이 더한 형식).
-MaterialPlatformCategory GuessMaterialPlatformCategory(
-    const shader::ShaderFormatFacts& facts) noexcept {
+MaterialPlatformCategory
+GuessMaterialPlatformCategory(const shader::ShaderFormatFacts& facts) noexcept {
     if ((facts.platformClasses & shader::ShaderPlatformClassConsole) != 0) {
         return MaterialPlatformCategory::Console;
     }

@@ -18,7 +18,7 @@
 | ME6 | [12장](12-ApplyAndLiveUpdate.ko.md)(ME6a–ME6e). Apply와 Live Update 콤보, Viewport의 남은 부분(MED10 — "Shaders: N", 툴바의 빠진 묶음, UI 미리보기), Preview Scene Settings 탭, 노드 미리보기(E7) | ME5 | 12.3절 |
 | ME7 | [13장](13-GraphToolsAndTabs.ko.md)(ME7a–ME7d3). Parameters·Overview 탭(Overview = 텍스처별 참조 수 표), Hide Unrelated 토글과 옵션 콤보, Clean Graph 콤보(Clean Up·Hide Unconnected Pins·Fixup mismatched samplers), Hide Unrelated로 가린 노드의 선 색(UE `InactivePinColor`), Overview 줄을 누르면 그 노드를 Details에, 노드 변환(Convert to Parameter·Constant·Texture Object·Sample, Promote to Double·Float), Use Current Texture(Asset Browser 선택), Favorites, Named Reroutes 탭 | ME6 | 명령마다 UE와 같은 결과·undo 하나 |
 | ME8 | [14장](14-PlatformStats.ko.md)(ME8a–ME8d). Platform Stats 탭과 토글, Preview State 콤보, 생성 원문 보기(E8), 형식별 명령 수 | ME7, ShaderCompiler 결과 | 표 값이 컴파일 결과와 같음 |
-| ME9 | Material Function·Material Instance 편집기(같은 모듈), Hierarchy 콤보(이 머티리얼을 쓰는 인스턴스 목록) | ME8 | 함수 열기·편집·저장, 인스턴스 파라미터 override·reset, Hierarchy로 인스턴스 열기 |
+| ME9 | [15장](15-InstancesAndFunctions.ko.md)(ME9a–ME9g). Material Function·Material Instance 편집기(같은 모듈), Hierarchy 콤보(이 머티리얼을 쓰는 인스턴스 목록) | ME8 | 함수 열기·편집·저장, 인스턴스 파라미터 override·reset, Hierarchy로 인스턴스 열기 |
 
 - NodeGraph NG6c(연결선 편집 — Break Link 포함)·NG6f(격자 색인·측정)는 ME4 뒤 ME5 앞에 한다.
 - NG7(diff·접기 화면 — 머티리얼 Diff 포함)은 ME7 뒤다.

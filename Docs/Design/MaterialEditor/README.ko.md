@@ -26,6 +26,7 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [12-ApplyAndLiveUpdate](12-ApplyAndLiveUpdate.ko.md) | ME6: Apply·Live Update·닫기 물음, 미리보기 에셋, Preview Scene Settings 탭, 노드 미리보기(MED27–MED52) |
 | [13-GraphToolsAndTabs](13-GraphToolsAndTabs.ko.md) | ME7: Hide Unrelated·Clean Graph, 노드 변환과 메뉴 명령, Parameters·Overview·Custom Primitive Data·Named Reroutes 탭(MED59–MED86) |
 | [14-PlatformStats](14-PlatformStats.ko.md) | ME8: Preview State, HLSL Code 탭, 셰이더 통계와 Platform Stats 탭(MED87–MED100) |
+| [15-InstancesAndFunctions](15-InstancesAndFunctions.ko.md) | ME9: 머티리얼 인스턴스·함수·함수 인스턴스 창, Hierarchy, Layer Parameters 탭(MED101–MED117) |
 
 ## 요약
 
@@ -127,3 +128,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 75 | 2026-12-26 | 14.5절: ME8c2·ME8c3 — 통계 요청의 표, 형식과 품질마다의 번역(MED95), 자원 수 세기(MED97) |
 | 76 | 2026-12-26 | 14.6절: ME8d — Platform Stats 탭의 표(MED93), 대표 셰이더(MED98), 고르기와 저장(MED99), 다시 하는 때(MED100) |
 | 77 | 2026-12-26 | 14.6a절: ME8e — HLSL Code 탭의 형식과 품질 콤보(MED96). ME8d 리뷰 반영: 막대의 자리, 번역 중의 편집, 셰이더 스레드에 넘기는 것의 수명 |
+| 78 | 2026-12-26 | 15장 추가: ME9를 일곱으로 나눔(ME9a–ME9g), MED101–MED117. ME8e 리뷰 반영(14장 개정 6) |

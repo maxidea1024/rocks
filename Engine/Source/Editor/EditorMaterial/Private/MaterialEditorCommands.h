@@ -44,13 +44,13 @@ SharedPtr<GraphFindResults> OpenMaterialFindResults(const WeakPtr<ui::DockManage
                                                     const WeakPtr<GraphFindResults>& find) noexcept;
 
 // 머티리얼 편집기 창 명령 목록을 만든다(Docs/Design/MaterialEditor 5.8절 ME1c2 세부 3): Home·연결선
-// Curve·Line은 캔버스에, Search, Stats, Platform Stats는 자기 탭에 잇는다(10.2절 MEF2, 11.2절 MES9). Stats는 독
-// 영역이 있는 동안 켜진다. Apply는 적용할 것이 있을 때만 켜진다(12.4절). 나머지는 캔버스에 모델이
-// 있는 동안만 켜진다(창 release가 모델을 뗀다 — AssetEditorContent 계약). 목록은 창보다 오래
-// 산다(host 메뉴 막대·툴바 문맥이 창이 닫힐 때까지 쥔다): 그래서 람다는 창이 아니라 부품을 약하게
-// 잡고(부품이 부서지면 꺼짐·체크 없음·실행 안 됨), 셋은 공유 소유로 잡는다(목록은 셋을 참조로 쥔다
-// — 모듈 등록이 먼저 부서져도 목록이 사는 동안 셋이 산다). outputType은 결과 노드 종류
-// 이름이다(Home이 찾는다 — 빈 이름이면 InvalidArgument). 오류: 할당 실패, 셋에 없는 명령
+// Curve·Line은 캔버스에, Search, Stats, Platform Stats는 자기 탭에 잇는다(10.2절 MEF2, 11.2절
+// MES9). Stats는 독 영역이 있는 동안 켜진다. Apply는 적용할 것이 있을 때만 켜진다(12.4절). 나머지는
+// 캔버스에 모델이 있는 동안만 켜진다(창 release가 모델을 뗀다 — AssetEditorContent 계약). 목록은
+// 창보다 오래 산다(host 메뉴 막대·툴바 문맥이 창이 닫힐 때까지 쥔다): 그래서 람다는 창이 아니라
+// 부품을 약하게 잡고(부품이 부서지면 꺼짐·체크 없음·실행 안 됨), 셋은 공유 소유로 잡는다(목록은
+// 셋을 참조로 쥔다 — 모듈 등록이 먼저 부서져도 목록이 사는 동안 셋이 산다). outputType은 결과 노드
+// 종류 이름이다(Home이 찾는다 — 빈 이름이면 InvalidArgument). 오류: 할당 실패, 셋에 없는 명령
 // NotFound(Map).
 //
 // 사용 예(창 Build):

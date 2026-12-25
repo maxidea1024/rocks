@@ -137,9 +137,9 @@ TEST(MaterialPlatformShaders_FollowTheDomain) {
     };
 
     constexpr Case Cases[] = {
-        {MaterialDomain::Surface, 2},     {MaterialDomain::DeferredDecal, 2},
+        {MaterialDomain::Surface, 2},       {MaterialDomain::DeferredDecal, 2},
         {MaterialDomain::LightFunction, 1}, {MaterialDomain::Volume, 3},
-        {MaterialDomain::PostProcess, 1}, {MaterialDomain::UserInterface, 2},
+        {MaterialDomain::PostProcess, 1},   {MaterialDomain::UserInterface, 2},
     };
     for (const Case& item : Cases) {
         material::MaterialTraitsDesc traits;
@@ -176,16 +176,16 @@ TEST(MaterialPlatformShaders_FollowTheDomain) {
 TEST(MaterialPlatformStats_TranslatesAColumnEachFrame) {
     PlatformStatsBench bench;
     REQUIRE(bench.ok);
-    CHECK(!bench.stats->NeedsFrames(bench.revision, true, false, bench.now));
+    CHECK(!bench.stats->NeedsFrames(bench.revision, bench.document, true, false, bench.now));
     bench.Update(false);
     CHECK(bench.stats->TranslationCount() == 0);
     // 아직 진단하지 않은 문서와 끄는 중인 문서는 읽지 않는다.
-    bench.stats->Update(0, true, true, bench.now);
+    bench.stats->Update(0, bench.document, true, true, bench.now);
     CHECK(bench.stats->TranslationCount() == 0);
     bench.Update(true, false);
     CHECK(bench.stats->TranslationCount() == 0);
 
-    REQUIRE(bench.stats->NeedsFrames(bench.revision, true, true, bench.now));
+    REQUIRE(bench.stats->NeedsFrames(bench.revision, bench.document, true, true, bench.now));
     const uint64 before = bench.stats->Revision();
     bench.Update();
     CHECK(bench.stats->TranslationCount() == 1);
@@ -225,9 +225,9 @@ TEST(MaterialPlatformStats_ReadsTheAnswers) {
         CHECK(!column.HasErrors());
     }
 
-    REQUIRE(bench.stats->NeedsFrames(bench.revision, true, false, bench.now));
+    REQUIRE(bench.stats->NeedsFrames(bench.revision, bench.document, true, false, bench.now));
     bench.Update(false);
-    CHECK(!bench.stats->NeedsFrames(bench.revision, true, false, bench.now));
+    CHECK(!bench.stats->NeedsFrames(bench.revision, bench.document, true, false, bench.now));
     CHECK(!bench.table.Find(*bench.Columns()[0].request));
     CHECK(bench.Columns()[0].answer);
 
@@ -293,6 +293,48 @@ TEST(MaterialPlatformStats_RestartsWhenTheGraphChanges) {
     CHECK(!bench.IsWorking());
 }
 
+// 진단하지 않은 편집(Live Update가 꺼짐)은 새로 시작하게 하지 않지만, 번역하는 중이면 처음부터 다시
+// 한다. 한도를 넘겨 섞였을 수 있는 결과는 간격이 지나면 다시 한다.
+TEST(MaterialPlatformStats_DoesNotMixGraphs) {
+    PlatformStatsBench bench;
+    REQUIRE(bench.ok);
+    bench.Update();
+    CHECK(bench.stats->TranslationCount() == 1);
+    ++bench.document;
+    REQUIRE(bench.Settle());
+    CHECK(bench.stats->TranslationCount() == 3);
+    REQUIRE(bench.AnswerAll(70) == 2 && bench.Settle());
+    CHECK(!bench.IsWorking());
+
+    ++bench.document;
+    bench.now += MaterialPlatformStats::RestartIntervalNanoseconds;
+    REQUIRE(bench.Settle());
+    CHECK(bench.stats->TranslationCount() == 3 && !bench.IsWorking());
+
+    // 고른 것을 바꾼 것은 다시 시작한 횟수에 들지 않는다.
+    REQUIRE(bench.choice.Show(MaterialQualityLevel::Low, true));
+    bench.Update();
+    REQUIRE(bench.choice.Show(MaterialQualityLevel::Low, false));
+    bench.Update();
+    uint32 translations = bench.stats->TranslationCount();
+    for (uint32 restart = 0; restart < MaterialPlatformStats::MaximumRestarts; ++restart) {
+        ++bench.document;
+        bench.Update();
+    }
+
+    ++bench.document;
+    bench.Update();
+    translations += MaterialPlatformStats::MaximumRestarts + 1;
+    CHECK(bench.stats->TranslationCount() == translations);
+    CHECK(bench.IsWorking());
+
+    bench.now += MaterialPlatformStats::RestartIntervalNanoseconds;
+    REQUIRE(bench.Settle());
+    CHECK(bench.stats->TranslationCount() == translations + 2);
+    REQUIRE(bench.AnswerAll(70) == 0 || bench.Settle());
+    CHECK(!bench.IsWorking());
+}
+
 // 번역 오류는 노드 이름과 함께 열에 남고 셰이더를 묻지 않는다. 셰이더 오류는 답에서 읽는다.
 TEST(MaterialPlatformStats_KeepsTheErrors) {
     PlatformStatsBench bench;
@@ -342,7 +384,7 @@ TEST(MaterialPlatformStats_StopsAndKeepsTheResult) {
 
     bench.NoteEdit();
     bench.stats->Stop();
-    CHECK(!bench.stats->NeedsFrames(bench.revision, true, true, bench.now));
+    CHECK(!bench.stats->NeedsFrames(bench.revision, bench.document, true, true, bench.now));
     bench.Update();
     CHECK(bench.stats->TranslationCount() == 2 && bench.Columns().Size() == 2);
     CHECK(!bench.table.Next() && !bench.table.Find(*bench.Columns()[0].request));

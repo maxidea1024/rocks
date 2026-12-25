@@ -18,8 +18,7 @@ using render::StaticMeshVertexInputName;
 
 constexpr TextLiteral DecalShaderText = Loc("MaterialEditor.PlatformStats.Decal", "Decal");
 
-constexpr shader::MaterialShaderSlot
-MeshPixelSlot(shader::VertexInputTypeId vertexInput) noexcept {
+constexpr shader::MaterialShaderSlot MeshPixelSlot(shader::VertexInputTypeId vertexInput) noexcept {
     return {.types = {render::LayeredGBufferPixelType.hash, render::GBufferPixelType.hash,
                       render::SingleLayerWaterGBufferPixelType.hash,
                       render::SingleLayerWaterForwardPixelType.hash,
@@ -68,50 +67,59 @@ constexpr MaterialPlatformShader SurfaceVertexShaders[] = {
 };
 
 constexpr MaterialPlatformShader DecalShaders[] = {
-    {Pixel, DecalShaderText,
+    {Pixel,
+     DecalShaderText,
      Loc("MaterialEditor.PlatformStats.DecalPixelDescription", "Decal pixel shader"),
      {.types = {render::DeferredDecalPixelType.hash, render::DBufferDecalPixelType.hash,
                 render::DeferredDecalEmissivePixelType.hash,
                 render::DeferredDecalAmbientOcclusionPixelType.hash}}},
-    {Vertex, DecalShaderText,
+    {Vertex,
+     DecalShaderText,
      Loc("MaterialEditor.PlatformStats.DecalVertexDescription", "Decal vertex shader"),
      {.types = {render::DeferredDecalVertexType.hash}}},
 };
 
 constexpr MaterialPlatformShader LightFunctionShaders[] = {
-    {Pixel, Loc("MaterialEditor.PlatformStats.LightFunction", "Light Function"),
+    {Pixel,
+     Loc("MaterialEditor.PlatformStats.LightFunction", "Light Function"),
      Loc("MaterialEditor.PlatformStats.LightFunctionDescription",
          "Pixel shader that draws the light function into its atlas"),
      {.types = {render::LightFunctionAtlasPixelType.hash}}},
 };
 
 constexpr MaterialPlatformShader VolumeShaders[] = {
-    {Pixel, Loc("MaterialEditor.PlatformStats.VolumetricFog", "Volumetric Fog"),
+    {Pixel,
+     Loc("MaterialEditor.PlatformStats.VolumetricFog", "Volumetric Fog"),
      Loc("MaterialEditor.PlatformStats.VolumetricFogDescription",
          "Pixel shader that writes the volume into the volumetric fog"),
      {.types = {render::VolumetricFogVoxelizePixelType.hash},
       .vertexInputType = StaticMeshVertexInputName.hash}},
-    {Pixel, Loc("MaterialEditor.PlatformStats.VolumetricCloud", "Volumetric Cloud"),
+    {Pixel,
+     Loc("MaterialEditor.PlatformStats.VolumetricCloud", "Volumetric Cloud"),
      Loc("MaterialEditor.PlatformStats.VolumetricCloudDescription",
          "Pixel shader that traces the clouds"),
      {.types = {render::VolumetricCloudTracePixelType.hash}}},
-    {Compute, Loc("MaterialEditor.PlatformStats.HeterogeneousVolume", "Heterogeneous Volume"),
+    {Compute,
+     Loc("MaterialEditor.PlatformStats.HeterogeneousVolume", "Heterogeneous Volume"),
      Loc("MaterialEditor.PlatformStats.HeterogeneousVolumeDescription",
          "Compute shader that lights the heterogeneous volume"),
      {.types = {render::HeterogeneousVolumeSingleScatteringComputeType.hash}}},
 };
 
 constexpr MaterialPlatformShader PostProcessShaders[] = {
-    {Pixel, Loc("MaterialEditor.PlatformStats.PostProcess", "Post Process"),
+    {Pixel,
+     Loc("MaterialEditor.PlatformStats.PostProcess", "Post Process"),
      Loc("MaterialEditor.PlatformStats.PostProcessDescription", "Post process pixel shader"),
      {.types = {render::PostMaterialPixelType.hash}}},
 };
 
 constexpr MaterialPlatformShader UiShaders[] = {
-    {Pixel, Loc("MaterialEditor.PlatformStats.UiPixel", "UI Pixel Shader"),
+    {Pixel,
+     Loc("MaterialEditor.PlatformStats.UiPixel", "UI Pixel Shader"),
      Loc("MaterialEditor.PlatformStats.UiPixelDescription", "User interface pixel shader"),
      {.types = {ui::UiMaterialPixelType.hash}}},
-    {Vertex, Loc("MaterialEditor.PlatformStats.UiVertex", "UI Vertex Shader"),
+    {Vertex,
+     Loc("MaterialEditor.PlatformStats.UiVertex", "UI Vertex Shader"),
      Loc("MaterialEditor.PlatformStats.UiVertexDescription", "User interface vertex shader"),
      {.types = {ui::UiMaterialVertexType.hash}}},
 };
@@ -174,10 +182,9 @@ Result<void> AppendSurfaceShaders(const material::MaterialTraitsDesc& traits,
 
 } // namespace
 
-Result<void>
-CollectMaterialPlatformShaders(const material::MaterialTraitsDesc& traits,
-                               Span<const shader::VertexInputTypeId> vertexInputs,
-                               Array<MaterialPlatformShader>& out) noexcept {
+Result<void> CollectMaterialPlatformShaders(const material::MaterialTraitsDesc& traits,
+                                            Span<const shader::VertexInputTypeId> vertexInputs,
+                                            Array<MaterialPlatformShader>& out) noexcept {
     out.Clear();
     switch (traits.domain) {
     case MaterialDomain::DeferredDecal:

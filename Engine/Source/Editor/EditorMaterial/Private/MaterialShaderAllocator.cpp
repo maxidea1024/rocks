@@ -9,8 +9,7 @@ namespace {
 
 // 정적 저장소에 만들고 소멸자를 부르지 않는다(MaterialCookAllocator와 같은 방식).
 struct MaterialShaderAllocatorStorage {
-    MaterialShaderAllocatorStorage() noexcept
-        : allocator(InitializeAt<SystemAllocator>(bytes)) {
+    MaterialShaderAllocatorStorage() noexcept : allocator(InitializeAt<SystemAllocator>(bytes)) {
     }
 
     alignas(SystemAllocator) unsigned char bytes[sizeof(SystemAllocator)];

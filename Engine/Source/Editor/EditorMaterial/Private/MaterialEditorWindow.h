@@ -447,6 +447,9 @@ private:
                                        ui::DockManager& area) noexcept;
     void ReleasePlatformStats() noexcept;
     bool IsShowingPlatformStats() const noexcept;
+    // 형식마다의 번역을 다시 할 때가 될 때마다 달라지는 수다. 다시 진단했거나 오류에 쓰는 에셋의
+    // 이름이 바뀐 때다. 0은 아직 진단하지 않았다.
+    uint64 TranslationRevision() const noexcept;
     void UpdatePlatformStats() noexcept;
     bool PlatformStatsNeedFrames() const noexcept;
     // 고른 형식과 품질이 만드는 열의 수다.

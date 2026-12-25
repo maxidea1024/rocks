@@ -66,7 +66,7 @@ MaterialPlatformStatsView MaterialPlatformStats::View() const noexcept {
 }
 
 bool MaterialPlatformStats::IsWorking(uint64 materialRevision) const noexcept {
-    if (next_ || startedMaterial_ == 0 || startedMaterial_ != materialRevision ||
+    if (next_ || isMixed_ || startedMaterial_ == 0 || startedMaterial_ != materialRevision ||
         startedChoice_ != sources_.choice.Revision()) {
         return true;
     }
@@ -80,7 +80,8 @@ bool MaterialPlatformStats::IsWorking(uint64 materialRevision) const noexcept {
     return false;
 }
 
-bool MaterialPlatformStats::WantsBatch(uint64 materialRevision, uint64 now) const noexcept {
+bool MaterialPlatformStats::WantsBatch(uint64 materialRevision, uint64 documentRevision,
+                                       uint64 now) const noexcept {
     if (materialRevision == 0) {
         return false;
     }
@@ -90,15 +91,16 @@ bool MaterialPlatformStats::WantsBatch(uint64 materialRevision, uint64 now) cons
         return true;
     }
 
-    if (materialRevision == startedMaterial_) {
+    const bool isStale = next_ ? documentRevision != startedDocument_ : isMixed_;
+    if (materialRevision == startedMaterial_ && !isStale) {
         return false;
     }
 
     return next_ ? restarts_ < MaximumRestarts : now - startedAt_ >= RestartIntervalNanoseconds;
 }
 
-bool MaterialPlatformStats::NeedsFrames(uint64 materialRevision, bool canRead, bool isShown,
-                                        uint64 now) const noexcept {
+bool MaterialPlatformStats::NeedsFrames(uint64 materialRevision, uint64 documentRevision,
+                                        bool canRead, bool isShown, uint64 now) const noexcept {
     if (client_ == 0) {
         return false;
     }
@@ -107,13 +109,13 @@ bool MaterialPlatformStats::NeedsFrames(uint64 materialRevision, bool canRead, b
         return isSubmitted_;
     }
 
-    return (canRead && (next_ || WantsBatch(materialRevision, now))) ||
+    return (canRead && (next_ || WantsBatch(materialRevision, documentRevision, now))) ||
            (!next_ && startedMaterial_ != 0 && !isSubmitted_) ||
            sources_.table.Revision() != seenAnswers_;
 }
 
-void MaterialPlatformStats::Update(uint64 materialRevision, bool canRead, bool isShown,
-                                   uint64 now) noexcept {
+void MaterialPlatformStats::Update(uint64 materialRevision, uint64 documentRevision, bool canRead,
+                                   bool isShown, uint64 now) noexcept {
     if (client_ == 0) {
         return;
     }
@@ -123,10 +125,13 @@ void MaterialPlatformStats::Update(uint64 materialRevision, bool canRead, bool i
         return;
     }
 
-    if (canRead && WantsBatch(materialRevision, now)) {
-        restarts_ = next_ ? restarts_ + 1 : 0;
+    if (canRead && WantsBatch(materialRevision, documentRevision, now)) {
+        // 고른 것을 바꾼 것은 횟수에 들지 않는다.
+        restarts_ = next_ && startedChoice_ == sources_.choice.Revision() ? restarts_ + 1 : 0;
         // 실패해도 다음 변경까지 되풀이하지 않는다.
         startedMaterial_ = materialRevision;
+        startedDocument_ = documentRevision;
+        isMixed_ = false;
         startedChoice_ = sources_.choice.Revision();
         startedAt_ = now;
         if (auto begun = BeginBatch(); !begun) {
@@ -147,6 +152,7 @@ void MaterialPlatformStats::Update(uint64 materialRevision, bool canRead, bool i
     }
 
     if (next_ && nextColumn_ >= next_->columns.Size()) {
+        isMixed_ = documentRevision != startedDocument_ && !next_->columns.IsEmpty();
         FinishBatch();
     }
 
@@ -194,10 +200,9 @@ Result<void> MaterialPlatformStats::BeginBatch() noexcept {
 
 Result<void> MaterialPlatformStats::TranslateColumn(MaterialPlatformColumn& column) noexcept {
     ++translations_;
-    if (auto translated = TranslateMaterialPlatform(allocator_, sources_.translation,
-                                                    *column.platform, column.quality,
-                                                    column.statistics, column.errors,
-                                                    &next_->shaders);
+    if (auto translated = TranslateMaterialPlatform(
+            allocator_, sources_.translation, *column.platform, column.quality, column.statistics,
+            column.errors, &next_->shaders);
         !translated) {
         return translated;
     }
@@ -339,13 +344,12 @@ MaterialPlatformStats::ReadShaderErrors(MaterialPlatformColumn& column) const no
         }
 
         Array<shader::ShaderDiagnostic> found(allocator_);
-        if (auto parsed = shader::ParseShaderDiagnostics(slot.diagnostics.View(), found);
-            !parsed) {
+        if (auto parsed = shader::ParseShaderDiagnostics(slot.diagnostics.View(), found); !parsed) {
             return parsed;
         }
 
-        auto added = AppendMaterialShaderErrors(found.View(), column.statistics.locations.View(),
-                                                errors);
+        auto added =
+            AppendMaterialShaderErrors(found.View(), column.statistics.locations.View(), errors);
         if (!added) {
             return Result<void>::Failure(added.Error());
         }
@@ -373,10 +377,10 @@ MaterialPlatformStats::ReadShaderErrors(MaterialPlatformColumn& column) const no
     }
 
     for (const MaterialErrorLine& error : errors) {
-        if (auto added = AddMaterialPlatformError(
-                allocator_, translation, root.Value()->graph,
-                column.statistics.expandedSites.View(), error.node, error.message.View(),
-                column.shaderErrors);
+        if (auto added =
+                AddMaterialPlatformError(allocator_, translation, root.Value()->graph,
+                                         column.statistics.expandedSites.View(), error.node,
+                                         error.message.View(), column.shaderErrors);
             !added) {
             return added;
         }

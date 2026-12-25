@@ -40,8 +40,7 @@ constexpr TextLiteral PlatformSettingsText =
 constexpr TextLiteral PlatformSettingsToolTip =
     Loc("MaterialEditor.PlatformStats.SettingsToolTip",
         "Choose the platforms and the material qualities to analyze");
-constexpr TextLiteral PlatformsHeading =
-    Loc("MaterialEditor.PlatformStats.Platforms", "Platforms");
+constexpr TextLiteral PlatformsHeading = Loc("MaterialEditor.PlatformStats.Platforms", "Platforms");
 constexpr TextLiteral PlatformQualitiesHeading =
     Loc("MaterialEditor.PlatformStats.GlobalQuality", "Global Quality Settings");
 constexpr TextLiteral PlatformUncompilableToolTip =
@@ -175,17 +174,17 @@ Result<void> MaterialPlatformStatsTab::BuildButtons(const Args& args) noexcept {
          .icon = ui::icons::Copy,
          .onClicked = Delegate<void()>::CreateRaw(this, &MaterialPlatformStatsTab::CopyStats)});
     if (built) {
-        built = ui::SetTextToolTip(*copy.Value(), allocator_, args.shaper,
-                                   Text(PlatformCopyToolTip));
+        built =
+            ui::SetTextToolTip(*copy.Value(), allocator_, args.shaper, Text(PlatformCopyToolTip));
     }
 
     if (built) {
-        built = settings.Value()->Initialize(
-            {.text = Text(PlatformSettingsText),
-             .icon = ui::icons::Settings,
-             .makeMenu = ui::MenuAnchor::MenuFactory::CreateRaw(
-                 this, &MaterialPlatformStatsTab::MakeSettingsMenu),
-             .hasDownArrow = true});
+        built =
+            settings.Value()->Initialize({.text = Text(PlatformSettingsText),
+                                          .icon = ui::icons::Settings,
+                                          .makeMenu = ui::MenuAnchor::MenuFactory::CreateRaw(
+                                              this, &MaterialPlatformStatsTab::MakeSettingsMenu),
+                                          .hasDownArrow = true});
     }
 
     if (built) {
@@ -261,8 +260,8 @@ void MaterialPlatformStatsTab::Refresh() noexcept {
     }
 }
 
-Result<void> MaterialPlatformStatsTab::ShowNotices(
-    Span<const MaterialPlatformNotice> notices) noexcept {
+Result<void>
+MaterialPlatformStatsTab::ShowNotices(Span<const MaterialPlatformNotice> notices) noexcept {
     auto list = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     if (!list) {
         return Result<void>::Failure(list.Error());
@@ -385,18 +384,16 @@ Result<void> MaterialPlatformStatsTab::FillPlatforms(ui::MenuBuilder& menu,
         Text description = MaterialPlatformDescription(platform);
         menu.AddEntry(
             MaterialPlatformLabel(platform),
-            {.execute = Delegate<void()>::CreateLambda(
-                 [this, item]() noexcept { TogglePlatform(*item); }),
+            {.execute =
+                 Delegate<void()>::CreateLambda([this, item]() noexcept { TogglePlatform(*item); }),
              .canExecute = Delegate<bool()>::CreateLambda(
                  [this, item]() noexcept { return choice_ != nullptr && item->canCompile; }),
-             .isChecked = Delegate<bool()>::CreateLambda([this, item]() noexcept {
-                 return choice_ != nullptr && choice_->IsShown(*item);
-             }),
+             .isChecked = Delegate<bool()>::CreateLambda(
+                 [this, item]() noexcept { return choice_ != nullptr && choice_->IsShown(*item); }),
              .check = ui::MenuCheckKind::Check,
-             .toolTip = platform.canCompile
-                            ? Move(description)
-                            : Text::Format(Text(PlatformUncompilableToolTip),
-                                           {{"Description", Move(description)}}),
+             .toolTip = platform.canCompile ? Move(description)
+                                            : Text::Format(Text(PlatformUncompilableToolTip),
+                                                           {{"Description", Move(description)}}),
              .keepsMenuOpen = true});
     }
 

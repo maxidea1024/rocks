@@ -32,7 +32,8 @@ class MaterialPlatformChoice;
 // 동안만 일하고, 프레임마다 열 하나를 번역한다. 새 결과는 모든 열을 번역한 뒤 한꺼번에 바뀐다.
 //
 // 사용 예(프레임마다):
-//   stats.Update(diagnosedCount, canReadGraph, isTabShown, platform::MonotonicNanoseconds());
+//   stats.Update(diagnosedCount, document.Revision(), canReadGraph, isTabShown,
+//                platform::MonotonicNanoseconds());
 //   if (stats.Revision() != shown) {
 //       shown = stats.Revision();
 //       (void)BuildMaterialPlatformTable(allocator, stats.View(), table);
@@ -65,10 +66,13 @@ public:
     MaterialPlatformStats& operator=(const MaterialPlatformStats&) = delete;
 
     // materialRevision은 그래프나 의존 에셋을 다시 읽을 때가 될 때마다 커지는 수다(0이면 아직 읽지
-    // 않는다). canRead가 거짓이면(노드를 끄는 중) 번역하지 않는다.
-    void Update(uint64 materialRevision, bool canRead, bool isShown, uint64 now) noexcept;
+    // 않는다). documentRevision은 문서가 바뀔 때마다 커지는 수다. 이것만 바뀌면 새로 시작하지는
+    // 않지만(Live Update가 꺼진 동안의 편집), 번역하는 중이면 처음부터 다시 한다. canRead가
+    // 거짓이면(노드를 끄는 중) 번역하지 않는다.
+    void Update(uint64 materialRevision, uint64 documentRevision, bool canRead, bool isShown,
+                uint64 now) noexcept;
     // 다음 Update가 할 일이 있는가다.
-    bool NeedsFrames(uint64 materialRevision, bool canRead, bool isShown,
+    bool NeedsFrames(uint64 materialRevision, uint64 documentRevision, bool canRead, bool isShown,
                      uint64 now) const noexcept;
 
     // 요청을 거두고 멈춘다(여러 번 불러도 된다). 마지막 결과는 남는다.
@@ -108,7 +112,7 @@ private:
         bool hasQuality = false;
     };
 
-    bool WantsBatch(uint64 materialRevision, uint64 now) const noexcept;
+    bool WantsBatch(uint64 materialRevision, uint64 documentRevision, uint64 now) const noexcept;
     // 고른 열을 비운 채로 만든다.
     Result<void> BeginBatch() noexcept;
     // next_의 열 하나를 번역한다. 못 한 까닭은 그 열의 errors에 남긴다. 오류: 할당 실패.
@@ -134,8 +138,12 @@ private:
     uint32 restarts_ = 0;
     // 마지막으로 시작한 때의 것이다. 0은 시작한 적이 없다.
     uint64 startedMaterial_ = 0;
+    uint64 startedDocument_ = 0;
     uint64 startedChoice_ = 0;
     uint64 startedAt_ = 0;
+    // 다시 시작할 한도를 넘겨, shown_의 열이 서로 다른 그래프에서 나왔을 수 있는가다. 간격이 지나면
+    // 다시 한다.
+    bool isMixed_ = false;
     // shown_의 요청이 표에 있는가다.
     bool isSubmitted_ = false;
     bool isServed_ = false;

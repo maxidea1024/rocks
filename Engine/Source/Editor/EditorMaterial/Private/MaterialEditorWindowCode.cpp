@@ -113,7 +113,7 @@ bool MaterialEditorWindow::IsShowingCode() const noexcept {
 void MaterialEditorWindow::UpdateCode() noexcept {
     const bool isShown = IsShowingCode();
     if (platformCode_) {
-        platformCode_->Update(diagnosisCount_, CanReadGraph(), isShown);
+        platformCode_->Update(TranslationRevision(), CanReadGraph(), isShown);
     }
 
     if (code_) {
@@ -124,7 +124,7 @@ void MaterialEditorWindow::UpdateCode() noexcept {
 bool MaterialEditorWindow::CodeNeedsFrames() const noexcept {
     const bool isShown = IsShowingCode();
     return (platformCode_ &&
-            platformCode_->NeedsFrames(diagnosisCount_, CanReadGraph(), isShown)) ||
+            platformCode_->NeedsFrames(TranslationRevision(), CanReadGraph(), isShown)) ||
            (code_ && code_->NeedsFrames(isShown));
 }
 
@@ -156,12 +156,12 @@ bool MaterialEditorWindow::SelfCheckPlatformCode(const PanelSelfCheckContext& co
     ui::MenuRow* platform = combo != nullptr && combo->Open() && context.drawFrames.Execute()
                                 ? FindMenuRow(combo->MenuContent(), CodeCheckPlatformRow)
                                 : nullptr;
-    ui::MenuRow* quality =
-        platform != nullptr && platform->Open() && context.drawFrames.Execute()
-            ? FindMenuRow(platform->MenuContent(), CodeCheckQualityRow)
-            : nullptr;
-    const bool isCaptured = quality != nullptr && (!context.capture.IsBound() ||
-                                                   context.capture.Execute(CodeCheckPlatformCapture));
+    ui::MenuRow* quality = platform != nullptr && platform->Open() && context.drawFrames.Execute()
+                               ? FindMenuRow(platform->MenuContent(), CodeCheckQualityRow)
+                               : nullptr;
+    const bool isCaptured =
+        quality != nullptr &&
+        (!context.capture.IsBound() || context.capture.Execute(CodeCheckPlatformCapture));
     if (quality != nullptr) {
         quality->Invoke();
     }

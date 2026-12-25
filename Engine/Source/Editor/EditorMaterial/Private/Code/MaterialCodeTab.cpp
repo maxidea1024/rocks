@@ -53,6 +53,9 @@ constexpr TextLiteral MaterialCodeChosenText =
 constexpr TextLiteral MaterialCodePlatformNoticeText =
     Loc("MaterialEditor.Code.PlatformNotice",
         "This material cannot be translated for {Chosen}. {Error}");
+constexpr TextLiteral MaterialCodePlatformFailedText =
+    Loc("MaterialEditor.Code.PlatformFailed",
+        "The code for {Chosen} is not available. See the Output Log.");
 constexpr float MaterialCodeButtonGap = 4.0f;
 
 // 단추 줄과 안내의 여백이다(왼쪽, 위, 오른쪽, 아래).
@@ -289,16 +292,15 @@ Result<SharedPtr<ui::Element>> MaterialCodeTab::MakePlatformMenu() noexcept {
             menu.BeginSection(MaterialPlatformCategoryLabel(item->category));
         }
 
-        menu.AddSubMenu(
-            MaterialPlatformLabel(*item),
-            ui::MenuFill::CreateLambda([this, item](ui::MenuBuilder& child) noexcept {
-                return FillQualities(child, *item);
-            }),
-            {.isChecked = Delegate<bool()>::CreateLambda([this, item]() noexcept {
-                 return platformCode_ != nullptr && platformCode_->Platform() == item;
-             }),
-             .check = ui::MenuCheckKind::Radio,
-             .toolTip = MaterialPlatformDescription(*item)});
+        menu.AddSubMenu(MaterialPlatformLabel(*item),
+                        ui::MenuFill::CreateLambda([this, item](ui::MenuBuilder& child) noexcept {
+                            return FillQualities(child, *item);
+                        }),
+                        {.isChecked = Delegate<bool()>::CreateLambda([this, item]() noexcept {
+                             return platformCode_ != nullptr && platformCode_->Platform() == item;
+                         }),
+                         .check = ui::MenuCheckKind::Radio,
+                         .toolTip = MaterialPlatformDescription(*item)});
     }
 
     auto panel = menu.MakePanel();
@@ -326,24 +328,29 @@ Result<void> MaterialCodeTab::FillQualities(ui::MenuBuilder& menu,
 void MaterialCodeTab::RefreshPlatform() noexcept {
     shownPlatform_ = platformCode_->Revision();
     const StringView source = platformCode_->Source();
-    if (source.IsEmpty()) {
-        const Span<const String> errors = platformCode_->Errors();
+    const Span<const String> errors = platformCode_->Errors();
+    if (source.IsEmpty() && !errors.IsEmpty()) {
         SetNoticeText(Text::Format(
             Text(MaterialCodePlatformNoticeText),
-            {{"Chosen", ChosenLabel()},
-             {"Error", Text::FromValue(errors.IsEmpty() ? StringView() : errors[0].View())}}));
+            {{"Chosen", ChosenLabel()}, {"Error", Text::FromValue(errors[0].View())}}));
         SetNotice(true);
         return;
     }
 
-    Result<void> shown = ShowSource(source);
-    if (shown) {
+    // 까닭 없이 비었으면 번역하지 못한 것이고 로그가 이미 있다.
+    const bool isFailed = source.IsEmpty();
+    Result<void> shown = isFailed ? Result<void>::Success() : ShowSource(source);
+    if (shown && !isFailed) {
         shown = editor_->View().SetDiagnostics({});
     }
 
-    SetNotice(!shown);
+    SetNotice(isFailed || !shown);
+    if (isFailed || !shown) {
+        SetNoticeText(
+            Text::Format(Text(MaterialCodePlatformFailedText), {{"Chosen", ChosenLabel()}}));
+    }
+
     if (!shown) {
-        SetNoticeText(Text(MaterialCodeNoticeText));
         Log::Warning(LogEditorMaterial, "The material shader code could not be shown ({Error})",
                      ErrorCodeName(shown.Error()));
     }

@@ -48,8 +48,7 @@ bool CollectFormat(const platform::DirectoryEntry& entry, void* context) noexcep
 
 } // namespace
 
-Result<void> LoadMaterialCookFormats(Allocator& allocator,
-                                     Array<shader::ShaderFormatFacts>& out,
+Result<void> LoadMaterialCookFormats(Allocator& allocator, Array<shader::ShaderFormatFacts>& out,
                                      Array<String>* compilable) noexcept {
     out.Clear();
     if (compilable != nullptr) {

@@ -76,9 +76,10 @@ private:
     Result<void> MakeLabels(Span<const MaterialPlatformCell> cells, usize columns, Labels& out,
                             Array<float>& widths) const noexcept;
     // 레이블로 행 하나를 짓는다.
-    Result<SharedPtr<ui::HorizontalStack>>
-    MakeRow(Span<const MaterialPlatformCell> cells, Span<const SharedPtr<ui::TextLabel>> labels,
-            Span<const float> widths, bool isHeader) const noexcept;
+    Result<SharedPtr<ui::HorizontalStack>> MakeRow(Span<const MaterialPlatformCell> cells,
+                                                   Span<const SharedPtr<ui::TextLabel>> labels,
+                                                   Span<const float> widths,
+                                                   bool isHeader) const noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;

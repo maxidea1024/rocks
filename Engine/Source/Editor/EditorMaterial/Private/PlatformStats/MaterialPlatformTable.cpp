@@ -34,9 +34,8 @@ constexpr TextLiteral PlatformQualityRowToolTip =
     Loc("MaterialEditor.PlatformStats.QualityToolTip", "Material quality level");
 constexpr TextLiteral PlatformInstructionsText =
     Loc("MaterialEditor.PlatformStats.InstructionCount", "Instruction Count");
-constexpr TextLiteral PlatformInstructionsToolTip =
-    Loc("MaterialEditor.PlatformStats.InstructionCountToolTip",
-        "Number of instructions in the shader");
+constexpr TextLiteral PlatformInstructionsToolTip = Loc(
+    "MaterialEditor.PlatformStats.InstructionCountToolTip", "Number of instructions in the shader");
 constexpr TextLiteral PlatformUnavailableText =
     Loc("MaterialEditor.PlatformStats.NotAvailable", "n/a");
 constexpr TextLiteral PlatformUnusedText = Loc("MaterialEditor.PlatformStats.NotUsed", "Not used");
@@ -45,8 +44,8 @@ constexpr TextLiteral PlatformUnusedToolTip =
         "The material does not use this shader on this platform");
 constexpr TextLiteral PlatformFailedToolTip = Loc("MaterialEditor.PlatformStats.FailedToolTip",
                                                   "The shader has errors. See the messages above");
-constexpr TextLiteral PlatformNotCompiledText = Loc("MaterialEditor.PlatformStats.NotCompiled",
-                                                    "The shader could not be compiled");
+constexpr TextLiteral PlatformNotCompiledText =
+    Loc("MaterialEditor.PlatformStats.NotCompiled", "The shader could not be compiled");
 
 // 명령 수의 툴팁이다.
 constexpr TextLiteral PlatformInstructionsLine =
@@ -91,9 +90,10 @@ constexpr TextLiteral PlatformInterpolatorsToolTip =
 constexpr TextLiteral PlatformInterpolatorsDetail =
     Loc("MaterialEditor.PlatformStats.InterpolatorsDetail",
         "User interpolators: {Used, number}/{Limit, number} scalars ({Vectors, plural, "
-        "one {# vector} other {# vectors}})\nTexture coordinates: {Coordinates, number}\nCustom: {Custom, number}");
-constexpr TextLiteral PlatformRatioText = Loc("MaterialEditor.PlatformStats.UsedOfLimit",
-                                              "{Used, number}/{Limit, number}");
+        "one {# vector} other {# vectors}})\nTexture coordinates: {Coordinates, number}\nCustom: "
+        "{Custom, number}");
+constexpr TextLiteral PlatformRatioText =
+    Loc("MaterialEditor.PlatformStats.UsedOfLimit", "{Used, number}/{Limit, number}");
 constexpr TextLiteral PlatformShaderCountText =
     Loc("MaterialEditor.PlatformStats.ShaderCount", "Shader Count");
 constexpr TextLiteral PlatformShaderCountToolTip =
@@ -168,8 +168,8 @@ constexpr TextLiteral PlatformNotServedText =
         "This run does not compile shaders, so the instruction counts stay empty.");
 constexpr TextLiteral PlatformErrorText =
     Loc("MaterialEditor.PlatformStats.ColumnError", "[{Material}/{Platform}: {Quality}] {Message}");
-constexpr TextLiteral PlatformUncountedText = Loc("MaterialEditor.PlatformStats.Uncounted",
-                                                  "{Platform}: {Reason}");
+constexpr TextLiteral PlatformUncountedText =
+    Loc("MaterialEditor.PlatformStats.Uncounted", "{Platform}: {Reason}");
 constexpr TextLiteral PlatformWaitingText =
     Loc("MaterialEditor.PlatformStats.Compiling",
         "Compiling shaders: {Count, plural, one {# column} other {# columns}} left");
@@ -253,8 +253,7 @@ MaterialPlatformCell MakeInstructionCell(const MaterialPlatformColumn& column,
                                     {{"Text", Move(cell.toolTip)},
                                      {"Count", static_cast<uint64>(statistics.instructions)}});
     } else if (IsIntermediateCount(*column.platform, statistics)) {
-        cell.toolTip =
-            Text::Format(Text(PlatformIntermediateLine), {{"Text", Move(cell.toolTip)}});
+        cell.toolTip = Text::Format(Text(PlatformIntermediateLine), {{"Text", Move(cell.toolTip)}});
     }
 
     cell.toolTip =
@@ -269,17 +268,17 @@ MaterialPlatformCell MakeSamplerCell(const MaterialPlatformColumn& column) noexc
     const uint64 used = column.statistics.samplers;
     const uint64 limit = column.statistics.maxSamplers;
     return {.text = Text::Format(Text(PlatformRatioText), {{"Used", used}, {"Limit", limit}}),
-            .toolTip = Text::Format(Text(PlatformSamplersDetail),
-                                    {{"Used", used}, {"Limit", limit}})};
+            .toolTip =
+                Text::Format(Text(PlatformSamplersDetail), {{"Used", used}, {"Limit", limit}})};
 }
 
 MaterialPlatformCell MakeLookupCell(const MaterialPlatformColumn& column) noexcept {
     const uint64 vertex = column.statistics.use.vertex.textureLookups;
     const uint64 pixel = column.statistics.use.pixel.textureLookups;
-    return {.text = Text::Format(Text(PlatformLookupsValue),
-                                 {{"Vertex", vertex}, {"Pixel", pixel}}),
-            .toolTip = Text::Format(Text(PlatformLookupsDetail),
-                                    {{"Vertex", vertex}, {"Pixel", pixel}})};
+    return {.text =
+                Text::Format(Text(PlatformLookupsValue), {{"Vertex", vertex}, {"Pixel", pixel}}),
+            .toolTip =
+                Text::Format(Text(PlatformLookupsDetail), {{"Vertex", vertex}, {"Pixel", pixel}})};
 }
 
 MaterialPlatformCell MakeInterpolatorCell(const MaterialPlatformColumn& column) noexcept {
@@ -311,11 +310,11 @@ MaterialPlatformCell MakeShaderCountCell(const MaterialPlatformColumn& column) n
 
 MaterialPlatformCell MakePreshaderCell(const MaterialPlatformColumn& column) noexcept {
     MaterialPlatformCell cell;
-    cell.text = Text::Format(
-        Text(PlatformPreshadersValue),
-        {{"Outputs", static_cast<uint64>(column.statistics.constantOutputs)},
-         {"Parameters", static_cast<uint64>(column.statistics.constantParameters)},
-         {"Operations", static_cast<uint64>(column.statistics.constantOperations)}});
+    cell.text =
+        Text::Format(Text(PlatformPreshadersValue),
+                     {{"Outputs", static_cast<uint64>(column.statistics.constantOutputs)},
+                      {"Parameters", static_cast<uint64>(column.statistics.constantParameters)},
+                      {"Operations", static_cast<uint64>(column.statistics.constantOperations)}});
     cell.toolTip = cell.text.Clone();
     return cell;
 }
@@ -329,9 +328,9 @@ MaterialPlatformCell MakeDoubleCell(const MaterialPlatformColumn& column) noexce
             continue;
         }
 
-        Text line = Text::Format(Text(PlatformDoublesLine), {{"Kind", Text(PlatformDoubleKinds[kind])},
-                                                             {"Vertex", vertex},
-                                                             {"Pixel", pixel}});
+        Text line = Text::Format(
+            Text(PlatformDoublesLine),
+            {{"Kind", Text(PlatformDoubleKinds[kind])}, {"Vertex", vertex}, {"Pixel", pixel}});
         cell.text = cell.text.IsEmpty()
                         ? Move(line)
                         : Text::Format(Text(PlatformLinesText),
@@ -436,8 +435,9 @@ Result<void> AddShaderRows(const MaterialPlatformStatsView& view,
             isFirst = false;
             auto added = AddPlatformRow(
                 view,
-                MakePlatformRow(allocator, Move(group), MakeNameCell(item.name, item.description),
-                                MakeNameCell(PlatformInstructionsText, PlatformInstructionsToolTip)),
+                MakePlatformRow(
+                    allocator, Move(group), MakeNameCell(item.name, item.description),
+                    MakeNameCell(PlatformInstructionsText, PlatformInstructionsToolTip)),
                 false,
                 [&item, shader](const MaterialPlatformColumn& column) noexcept {
                     return MakeInstructionCell(column, item, shader);
@@ -471,14 +471,14 @@ Result<void> AddColumnErrors(const MaterialPlatformStatsView& view,
     const Array<String>* const lists[] = {&column.errors, &column.shaderErrors};
     for (const Array<String>* list : lists) {
         for (const String& error : *list) {
-            auto added = AddNotice(
-                MaterialPlatformNoticeKind::Error,
-                Text::Format(Text(PlatformErrorText),
-                             {{"Material", Text::FromValue(view.materialName)},
-                              {"Platform", MaterialPlatformLabel(*column.platform)},
-                              {"Quality", MaterialPlatformQualityLabel(column.quality)},
-                              {"Message", Text::FromValue(error.View())}}),
-                out);
+            auto added =
+                AddNotice(MaterialPlatformNoticeKind::Error,
+                          Text::Format(Text(PlatformErrorText),
+                                       {{"Material", Text::FromValue(view.materialName)},
+                                        {"Platform", MaterialPlatformLabel(*column.platform)},
+                                        {"Quality", MaterialPlatformQualityLabel(column.quality)},
+                                        {"Message", Text::FromValue(error.View())}}),
+                          out);
             if (!added) {
                 return added;
             }
@@ -493,10 +493,9 @@ Result<void> AddUncountedNotice(const MaterialPlatformStatsView& view, usize ind
                                 MaterialPlatformTable& out) noexcept {
     const auto findSlot = [](const MaterialPlatformColumn& column) noexcept {
         const shader::MaterialShaderSlotResult* found = nullptr;
-        const usize count =
-            column.answer && column.answer->error == ErrorCode::None
-                ? column.answer->report.slots.Size()
-                : 0;
+        const usize count = column.answer && column.answer->error == ErrorCode::None
+                                ? column.answer->report.slots.Size()
+                                : 0;
         for (usize slot = 0; found == nullptr && slot < count; ++slot) {
             const shader::MaterialShaderSlotResult& result = column.answer->report.slots[slot];
             if (result.status == shader::MaterialShaderSlotStatus::Unsupported ||
@@ -530,16 +529,16 @@ Result<void> AddUncountedNotice(const MaterialPlatformStatsView& view, usize ind
 Result<void> AddNotices(const MaterialPlatformStatsView& view,
                         MaterialPlatformTable& out) noexcept {
     if (!view.hasQuality) {
-        if (auto added = AddNotice(MaterialPlatformNoticeKind::Warning, Text(PlatformNoQualityText),
-                                   out);
+        if (auto added =
+                AddNotice(MaterialPlatformNoticeKind::Warning, Text(PlatformNoQualityText), out);
             !added) {
             return added;
         }
     }
 
     if (!view.hasPlatform) {
-        if (auto added = AddNotice(MaterialPlatformNoticeKind::Warning,
-                                   Text(PlatformNoPlatformText), out);
+        if (auto added =
+                AddNotice(MaterialPlatformNoticeKind::Warning, Text(PlatformNoPlatformText), out);
             !added) {
             return added;
         }
@@ -598,9 +597,9 @@ MaterialPlatformCell MakeMaterialNameCell(const MaterialPlatformStatsView& view,
     const Array<String>* const lists[] = {&column.errors, &column.shaderErrors};
     for (const Array<String>* list : lists) {
         for (const String& error : *list) {
-            cell.toolTip = Text::Format(
-                Text(PlatformLinesText),
-                {{"Text", Move(cell.toolTip)}, {"Line", Text::FromValue(error.View())}});
+            cell.toolTip =
+                Text::Format(Text(PlatformLinesText), {{"Text", Move(cell.toolTip)},
+                                                       {"Line", Text::FromValue(error.View())}});
         }
     }
 
@@ -609,8 +608,7 @@ MaterialPlatformCell MakeMaterialNameCell(const MaterialPlatformStatsView& view,
 
 Result<void> AppendPlatformText(const Text& text, StringBuilderBase& out) noexcept {
     auto shown = ResolveText(text, TextContextSnapshot::Source());
-    return shown ? out.TryAppend(shown.Value().value.View())
-                 : Result<void>::Failure(shown.Error());
+    return shown ? out.TryAppend(shown.Value().value.View()) : Result<void>::Failure(shown.Error());
 }
 
 // 셰이더 하나의 구분선, 이름, 설명, 명령 수다.
@@ -674,8 +672,7 @@ Result<void> BuildMaterialPlatformTable(const MaterialPlatformStatsView& view,
                 return MaterialPlatformCell{
                     .text = MaterialPlatformQualityLabel(column.quality),
                     .toolTip = MaterialPlatformQualityLabel(column.quality),
-                    .color =
-                        ui::ColorRef::FromTheme(MaterialPlatformQualityColor(column.quality)),
+                    .color = ui::ColorRef::FromTheme(MaterialPlatformQualityColor(column.quality)),
                     .isBold = true};
             },
             out);
@@ -733,7 +730,8 @@ Result<void> WriteMaterialPlatformStatsText(const MaterialPlatformStatsView& vie
                 }
 
                 if (written) {
-                    written = AppendPlatformText(MaterialPlatformQualityLabel(column.quality), text);
+                    written =
+                        AppendPlatformText(MaterialPlatformQualityLabel(column.quality), text);
                 }
             }
 

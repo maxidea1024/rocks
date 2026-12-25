@@ -78,9 +78,9 @@ Result<void> MaterialPlatformChoice::Show(const MaterialPlatform& platform, bool
     const bool isHiddenList = platform.isShownByDefault;
     Array<String> next(allocator_);
     StringBuilder<> text(allocator_);
-    if (auto made = ToggleMaterialName(
-            isHiddenList ? Values().hiddenFormats.View() : Values().shownFormats.View(), id,
-            isShown != isHiddenList, next, text);
+    if (auto made = ToggleMaterialName(isHiddenList ? Values().hiddenFormats.View()
+                                                    : Values().shownFormats.View(),
+                                       id, isShown != isHiddenList, next, text);
         !made) {
         Log::Error(LogEditorMaterial, "The shown shader formats could not be changed ({Error})",
                    ErrorCodeName(made.Error()));
@@ -89,8 +89,8 @@ Result<void> MaterialPlatformChoice::Show(const MaterialPlatform& platform, bool
 
     Result<void> written = Result<void>::Success();
     if (IsSaved()) {
-        written = writer_.Write(isHiddenList ? HiddenFormatsTarget : ShownFormatsTarget,
-                                text.View());
+        written =
+            writer_.Write(isHiddenList ? HiddenFormatsTarget : ShownFormatsTarget, text.View());
     } else {
         (isHiddenList ? Unsaved().hiddenFormats : Unsaved().shownFormats) = Move(next);
     }
@@ -173,8 +173,7 @@ void MaterialPlatformChoice::Detach() noexcept {
             own_.*(field.value) = attached_->*(field.value);
         }
 
-        Result<void> kept =
-            CopyMaterialNames(attached_->shownFormats.View(), own_.shownFormats);
+        Result<void> kept = CopyMaterialNames(attached_->shownFormats.View(), own_.shownFormats);
         if (kept) {
             kept = CopyMaterialNames(attached_->hiddenFormats.View(), own_.hiddenFormats);
         }
