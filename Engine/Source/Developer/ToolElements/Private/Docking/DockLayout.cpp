@@ -1,6 +1,10 @@
+#include "DockLayoutFormat.h"
+
 #include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Docking/DockTabGroup.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Encoding/ByteReader.h>
+#include <Core/ScopeExit.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/NumberText.h>
 #include <ToolElements/Drawers/DrawerOverlay.h>
@@ -13,9 +17,7 @@ constexpr LogCategory LogDockLayout{"ToolElements.DockManager"};
 
 // 저장 형식의 탭 묶음 한 항목 최소 크기(byte)다.
 constexpr uint32 MinTabRecordBytes = 5;
-// JSON 배치 문서의 형식 버전이다(SaveLayout이 쓰는 formatVersion). 2는 묶음에 사이드바 탭을
-// (Docs/Design/RocksStrata 44.4.4절 6), 3은 닫힌 탭을 더했다(UiToolkit 33.19절 1). 1부터 읽는다.
-constexpr uint64 DockLayoutJsonFormat = 3;
+// 읽는 JSON 배치 문서의 옛 형식 버전이다(지금 형식은 DockLayoutFormat.h).
 constexpr uint64 SidebarLayoutJsonFormat = 2;
 constexpr uint64 OldestDockLayoutJsonFormat = 1;
 // 숨은 탭(접었거나 닫힌 탭)의 줄 순서·묶음 순번 상한이다(손상된 문서의 큰 값을 거른다).
@@ -122,11 +124,11 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
     StringBuilder<> text(output.GetAllocator());
     JsonWriter writer(text);
     (void)writer.BeginObject();
-    (void)writer.Key("formatVersion");
+    (void)writer.Key(DockLayoutFormatKey);
     (void)writer.UInt64(DockLayoutJsonFormat);
-    (void)writer.Key("layoutVersion");
+    (void)writer.Key(DockLayoutVersionKey);
     (void)writer.UInt64(version);
-    (void)writer.Key("root");
+    (void)writer.Key(DockLayoutRootKey);
 
     // 묶음의 접은 탭을 줄 순서로 쓴다. 순서는 줄 전체에서 센 값이다.
     const auto writeSidebar = [&](SlotHandle stack, DockSidebarSide side,
@@ -230,6 +232,12 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
         (void)writer.EndObject();
     };
     writeNode(writeNode, root_);
+    if (group_ != nullptr) {
+        if (auto floating = group_->WriteFloatingWindows(*this, writer); !floating) {
+            return floating;
+        }
+    }
+
     (void)writer.EndObject();
     auto written = writer.Finish();
     if (!written) {
@@ -449,9 +457,9 @@ Result<void> DockManager::RestoreLayout(uint32 version, Span<const uint8> bytes)
     }
 
     const auto top = document.Root();
-    const auto format = top.Find("formatVersion").TryGetUInt64();
-    const auto layout = top.Find("layoutVersion").TryGetUInt64();
-    const auto rootValue = top.Find("root");
+    const auto format = top.Find(DockLayoutFormatKey).TryGetUInt64();
+    const auto layout = top.Find(DockLayoutVersionKey).TryGetUInt64();
+    const auto rootValue = top.Find(DockLayoutRootKey);
     if (!format || !layout || !rootValue.IsValid()) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
@@ -460,6 +468,22 @@ Result<void> DockManager::RestoreLayout(uint32 version, Span<const uint8> bytes)
     if (format.Value() < OldestDockLayoutJsonFormat || format.Value() > DockLayoutJsonFormat ||
         layout.Value() != version) {
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 집 영역이면 떠 있는 창들의 탭을 거둔다(33.25절 4). 실패하면 묶음이 그 창들을 되살린다.
+    DockTabGroup* const group = group_;
+    bool restored = false;
+    ROCKS_ON_SCOPE_EXIT {
+        if (group != nullptr) {
+            group->EndRestore(*this, restored);
+        }
+    };
+    if (group != nullptr) {
+        const JsonValue floating =
+            format.Value() >= DockLayoutJsonFormat ? top.Find(DockLayoutFloatingKey) : JsonValue();
+        if (auto begun = group->BeginRestore(*this, floating); !begun) {
+            return begun;
+        }
     }
 
     RestoreState state(allocator_);
@@ -658,7 +682,9 @@ Result<void> DockManager::RestoreLayout(uint32 version, Span<const uint8> bytes)
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    return ApplyLayout(Move(state), root);
+    auto applied = ApplyLayout(Move(state), root);
+    restored = applied.IsOk();
+    return applied;
 }
 
 Result<void> DockManager::RestoreLegacyLayout(uint32 version, Span<const uint8> bytes) noexcept {

@@ -7,6 +7,7 @@
 #include <Core/Diagnostics/LogCategory.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Rect.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
 #include <Core/Text/String.h>
@@ -86,6 +87,10 @@ struct WindowDesc {
     bool useDesktopPosition = false;
     IntVec2 desktopPosition{};
     bool positionClientOrigin = false;
+    // 저장해 둔 자리에 여는 창이 켠다(UE SWindow SaneWindowPlacement). desktopPosition이 모든
+    // 모니터를 감싼 사각형 밖이면 그 자리를 버리고 centerOnOwner·centerInWorkArea로 놓는다. 그
+    // 사각형보다 큰 창은 그 축을 줄인다. Windows만 본다.
+    bool requireOnScreen = false;
     // Custom은 Windows만 지원한다(다른 플랫폼은 Unsupported). Custom 창의 width·height는 창 전체
     // 크기다(OS 테두리가 없어 client와 같다).
     WindowFrame frame = WindowFrame::System;
@@ -113,6 +118,16 @@ struct WindowDesc {
     // 최대화해 보인다. 복원 크기는 width·height다. resizable·maximizable이 모두 참일 때만이고, 다른
     // 플랫폼은 무시한다.
     bool initiallyMaximized = false;
+};
+
+// 창을 있던 자리에 다시 여는 데 쓰는 값이다(Window::RestoredPlacement).
+struct WindowPlacement {
+    // 복원 상태의 client 왼쪽 위다(바탕화면 물리 픽셀 — positionClientOrigin과 함께
+    // WindowDesc::desktopPosition에 준다).
+    IntVec2 desktopPosition{};
+    // 복원 상태의 client 크기다(96 DPI 논리 크기 — WindowDesc::width·height).
+    Vec2 size{};
+    bool maximized = false;
 };
 
 // 창 계층의 로그 카테고리다(Docs/Design/LoggingSystem.ko.md 13절). 창 생성 실패는 창을 여는
@@ -416,6 +431,20 @@ public:
     virtual void ToggleMaximize() noexcept;
     virtual void RequestClose() noexcept;
     virtual bool IsMaximized() const noexcept;
+    // 복원했을 때의 자리와 크기다. 최대화·최소화·전체 화면이어도 그 전 자리를 준다(UE
+    // FGenericWindow::GetRestoredDimensions). 자리를 모르는 플랫폼은 Unsupported, OS 실패는
+    // DependencyFailed다.
+    //
+    // 사용 예(닫은 창을 나중에 그 자리에 연다):
+    //   if (auto placed = window.RestoredPlacement(); placed) {
+    //       desc.useDesktopPosition = desc.positionClientOrigin = desc.requireOnScreen = true;
+    //       desc.desktopPosition = placed.Value().desktopPosition;
+    //       desc.initiallyMaximized = placed.Value().maximized;
+    //   }
+    virtual Result<WindowPlacement> RestoredPlacement() const noexcept;
+    // 화면에 보인 창인지다. 숨긴 채 만든 창(WindowDesc::visible)은 ShowAndActivate 전까지 거짓이다.
+    // 최소화한 창은 참이다. 구분하지 않는 플랫폼은 언제나 참이다.
+    virtual bool IsShown() const noexcept;
     // 창 모드를 바꾼다(UE SWindow::SetWindowMode). 메뉴 "Enable Fullscreen"(Shift+F11 — UE
     // MainFrame ToggleFullscreen)과 전체 화면 제목 줄 두 번 누르기가 부른다. backend는 스스로
     // 모드를 바꾸지 않는다. 같은 모드면 아무것도 하지 않는다. 지원하지 않는 모드는 Unsupported다(창

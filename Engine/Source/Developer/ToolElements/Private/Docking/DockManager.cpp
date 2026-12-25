@@ -70,6 +70,19 @@ void DockManager::CloseWindowTabs() noexcept {
     RebuildChildren();
 }
 
+void DockManager::CloseTabsInPlace() noexcept {
+    for (usize i = 0; i < tabs_.Size(); ++i) {
+        if (!tabs_[i].stack.IsNull()) {
+            CloseAt(i);
+        }
+    }
+}
+
+bool DockManager::KeepsPlace(StringView id) const noexcept {
+    const usize index = FindTab(id);
+    return index != MaxSize && !LocationOf(tabs_[index]).IsNull();
+}
+
 void DockManager::SetWindowHitTest(DockWindowHitTest&& callback) noexcept {
     EndDrag();
     windowHitTest_ = Move(callback);
@@ -844,6 +857,11 @@ Result<void> DockManager::CloseTab(StringView id) noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    CloseAt(i);
+    return Result<void>::Success();
+}
+
+void DockManager::CloseAt(usize i) noexcept {
     EndDrag();
     const auto stack = tabs_[i].stack;
     // 빈 묶음도 트리에 남아 자리를 지킨다(UE ETabState::ClosedTab — 자리를 차지하지는 않는다). 탭의
@@ -854,7 +872,6 @@ Result<void> DockManager::CloseTab(StringView id) noexcept {
     tabs_[i].hiddenPlace = place;
     RebuildChildren();
     DropViews(i);
-    return Result<void>::Success();
 }
 
 Result<void> DockManager::Dock(StringView id, StringView relativeTo, DockSide side,

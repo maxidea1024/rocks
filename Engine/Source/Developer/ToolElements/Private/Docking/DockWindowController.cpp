@@ -391,8 +391,18 @@ Result<bool> DockWindowController::RevealTab(UiWindow& home, StringView id) noex
 
 Result<bool> DockWindowController::RestoreFloatingTab(UiWindow& home, StringView id) noexcept {
     Entry* entry = FindTab(FindHome(home), id, false);
-    if (entry == nullptr || entry->IsHome() || entry->area->IsOpen(id)) {
+    if (entry == nullptr || entry->area->IsOpen(id)) {
         return Result<bool>::Success(false);
+    }
+
+    if (entry->IsHome()) {
+        const usize record = FindRecord(*entry, id);
+        if (record == MaxSize) {
+            return Result<bool>::Success(false);
+        }
+
+        auto opened = OpenRecord(*entry, record, id);
+        return opened ? Result<bool>::Success(true) : Result<bool>::Failure(opened.Error());
     }
 
     if (auto opened = entry->area->OpenTab(id); !opened) {
@@ -433,8 +443,10 @@ Result<bool> DockWindowController::CloseTab(UiWindow& home, StringView id) noexc
     return Result<bool>::Success(true);
 }
 
-Result<void> DockWindowController::OpenTabWindow(Entry& source, StringView id,
-                                                 const TabWindowPlacement& placement) noexcept {
+Result<DockWindowController::Entry*>
+DockWindowController::OpenAreaWindow(Entry& source, StringView id,
+                                     const TabWindowPlacement& placement) noexcept {
+    using Opened = Result<Entry*>;
     platform::Window& sourceWindow = source.window->NativeWindow();
     // 떠 있는 탭 창도 에디터 창처럼 직접 그린 테두리다(UE 떠 있는 탭 창의 SWindow 제목 막대). 내용
     // (도킹 영역)이 미리보기 자리에 오도록 창은 테두리 여백과 제목 막대만큼 크고 위·왼쪽으로
@@ -446,7 +458,7 @@ Result<void> DockWindowController::OpenTabWindow(Entry& source, StringView id,
     const Text* name = source.area->DisplayName(id);
     const Text title = name != nullptr ? name->Clone() : Text::FromValue(id);
     if (!title.IsValid()) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+        return Opened::Failure(ErrorCode::OutOfMemory);
     }
 
     // 제목 높이를 재지 못하면 제목 없는 막대 높이로 연다(메모리 부족만 실패).
@@ -454,7 +466,7 @@ Result<void> DockWindowController::OpenTabWindow(Entry& source, StringView id,
     auto label = windows_.MakeTitle(title, frameStyle.title.font);
     if (!label) {
         if (label.Error() == ErrorCode::OutOfMemory) {
-            return Result<void>::Failure(label.Error());
+            return Opened::Failure(label.Error());
         }
 
         Log::Warning(LogToolElements,
@@ -477,14 +489,18 @@ Result<void> DockWindowController::OpenTabWindow(Entry& source, StringView id,
     String shownTitle(allocator_);
     if (auto shown = source.area->ResolveDisplayText(title, shownTitle);
         !shown && shown.Error() == ErrorCode::OutOfMemory) {
-        return Result<void>::Failure(shown.Error());
+        return Opened::Failure(shown.Error());
     }
 
     desc.title = shownTitle.IsEmpty() ? id : shownTitle.View();
     // 크기는 논리 크기(창이 놓인 모니터의 DPI로 키운다), desktopPosition은 물리 픽셀이다(19.2절).
     // 테두리·제목 막대도 논리 크기다.
     const float scale = sourceWindow.DpiScale();
-    Vec2 content = placement.size;
+    const Vec2 frame{inset.x + inset.z, inset.y + inset.w + barHeight};
+    // 창 전체 크기로 받은 자리는 내용 크기로 바꿔 셈한다.
+    Vec2 content = placement.wholeWindow ? Vec2(math::Max(placement.size.x - frame.x, 1.0f),
+                                                math::Max(placement.size.y - frame.y, 1.0f))
+                                         : placement.size;
     IntVec2 desktop = placement.desktop;
     if (placement.centered) {
         // UE EAutoCenter::PreferredWorkArea — source 창 가운데 점이 놓인 모니터 작업 영역 가운데다.
@@ -495,12 +511,11 @@ Result<void> DockWindowController::OpenTabWindow(Entry& source, StringView id,
         auto origin = work ? sourceWindow.ClientToDesktop(work.Value().min)
                            : Result<IntVec2>::Failure(work.Error());
         if (!origin) {
-            return Result<void>::Failure(origin.Error());
+            return Opened::Failure(origin.Error());
         }
 
         const Vec2 area{static_cast<float>(work.Value().max.x - work.Value().min.x) / scale,
                         static_cast<float>(work.Value().max.y - work.Value().min.y) / scale};
-        const Vec2 frame{inset.x + inset.z, inset.y + inset.w + barHeight};
         content.x = math::Min(content.x, math::Max(area.x - frame.x, 1.0f));
         content.y = math::Min(content.y, math::Max(area.y - frame.y, 1.0f));
         const Vec2 offset{(area.x - content.x - frame.x) * 0.5f,
@@ -510,12 +525,23 @@ Result<void> DockWindowController::OpenTabWindow(Entry& source, StringView id,
                    origin.Value().y + static_cast<int32>((offset.y + inset.y + barHeight) * scale)};
     }
 
-    desc.width = static_cast<uint32>(content.x + inset.x + inset.z);
-    desc.height = static_cast<uint32>(content.y + inset.y + inset.w + barHeight);
+    desc.width = static_cast<uint32>(content.x + frame.x);
+    desc.height = static_cast<uint32>(content.y + frame.y);
     desc.positionClientOrigin = true;
     desc.useDesktopPosition = true;
     desc.desktopPosition = {desktop.x - static_cast<int32>(inset.x * scale),
                             desktop.y - static_cast<int32>((inset.y + barHeight) * scale)};
+    // 있던 자리에 다시 여는 창은 창 전체의 자리와 크기를 그대로 쓴다(33.25절).
+    const bool inPlace = placement.wholeWindow && !placement.centered;
+    if (inPlace) {
+        desc.width = static_cast<uint32>(math::Round(placement.size.x));
+        desc.height = static_cast<uint32>(math::Round(placement.size.y));
+        desc.desktopPosition = placement.desktop;
+        desc.requireOnScreen = true;
+        desc.centerOnOwner = true;
+    }
+
+    desc.initiallyMaximized = placement.maximized;
     desc.frame = platform::WindowFrame::Custom;
     desc.visible = !windows_.AreWindowsHidden();
     desc.icons = windows_.WindowIcons();
@@ -527,19 +553,22 @@ Result<void> DockWindowController::OpenTabWindow(Entry& source, StringView id,
     // 직접 그린 테두리를 지원하지 않는 플랫폼은 OS 테두리로 연다.
     if (!window && window.Error() == ErrorCode::Unsupported) {
         desc.frame = platform::WindowFrame::System;
-        desc.width = static_cast<uint32>(content.x);
-        desc.height = static_cast<uint32>(content.y);
-        desc.desktopPosition = desktop;
+        if (!inPlace) {
+            desc.width = static_cast<uint32>(content.x);
+            desc.height = static_cast<uint32>(content.y);
+            desc.desktopPosition = desktop;
+        }
+
         window = MakeWindow(desc);
     }
 
     if (!window) {
-        return Result<void>::Failure(window.Error());
+        return Opened::Failure(window.Error());
     }
 
     auto area = SharedPtr<DockManager>::TryMake(allocator_, allocator_);
     if (!area) {
-        return Result<void>::Failure(area.Error());
+        return Opened::Failure(area.Error());
     }
 
     // 떼어 낸 창의 탭 머리도 같은 셰이퍼로 툴팁을 단다.
@@ -549,31 +578,44 @@ Result<void> DockWindowController::OpenTabWindow(Entry& source, StringView id,
 
     auto added = windows_.Add(Move(window.Value()), area.Value(), title);
     if (!added) {
-        return Result<void>::Failure(added.Error());
+        return Opened::Failure(added.Error());
     }
 
-    // 닫힌 탭(새 창 열기)은 닫힌 채 옮겨 새 창에서 연다.
-    const bool wasOpen = source.area->IsOpen(id);
     auto attached = AttachEntry(*added.Value(), area.Value(), source.home, {});
     if (attached && source.home->opened.IsBound()) {
         attached = source.home->opened.Execute(*added.Value());
     }
 
-    if (attached) {
-        attached = source.area->TransferTabTo(id, *area.Value());
-    }
-
-    if (attached && !wasOpen) {
-        attached = area.Value()->OpenTab(id);
-        // 열지 못한 탭은 원래 영역으로 돌린다(닫힌 채).
-        if (!attached) {
-            (void)area.Value()->TransferTabTo(id, *source.area);
-        }
-    }
-
     // 아직 그리지 않은 창이므로 바로 뺀다(OnWindowRemoved가 항목을 지운다).
     if (!attached) {
         windows_.Remove(*added.Value());
+        return Opened::Failure(attached.Error());
+    }
+
+    return Opened::Success(Find(*added.Value()));
+}
+
+Result<void> DockWindowController::OpenTabWindow(Entry& source, StringView id,
+                                                 const TabWindowPlacement& placement) noexcept {
+    auto window = OpenAreaWindow(source, id, placement);
+    if (!window) {
+        return Result<void>::Failure(window.Error());
+    }
+
+    // 닫힌 탭(새 창 열기)은 닫힌 채 옮겨 새 창에서 연다.
+    DockManager& area = *window.Value()->area;
+    const bool wasOpen = source.area->IsOpen(id);
+    auto attached = source.area->TransferTabTo(id, area);
+    if (attached && !wasOpen) {
+        attached = area.OpenTab(id);
+        // 열지 못한 탭은 원래 영역으로 돌린다(닫힌 채).
+        if (!attached) {
+            (void)area.TransferTabTo(id, *source.area);
+        }
+    }
+
+    if (!attached) {
+        windows_.Remove(*window.Value()->window);
     }
 
     return attached;
@@ -703,6 +745,13 @@ void DockWindowController::OnWindowFrame(UiWindow& window, bool visible) noexcep
         Log::Warning(LogToolElements, "The floating tab preview could not be drawn: {Error}",
                      ErrorCodeName(previewed.Error()));
     }
+
+    // 되살린 창들은 집 창이 화면에 나온 뒤에 연다(33.25절 4). 모달이 떠 있으면 물음을 가리지 않게
+    // 닫힐 때까지 기다린다.
+    if (entry->IsHome() && windows_.ActiveModalWindow() == nullptr &&
+        (windows_.AreWindowsHidden() || window.NativeWindow().IsShown())) {
+        OpenRestoredWindows(*entry);
+    }
 }
 
 bool DockWindowController::ShouldCloseWindow(UiWindow& window) noexcept {
@@ -752,8 +801,21 @@ Result<void> DockWindowController::OnWindowClosing(UiWindow& window, bool closeR
         return Result<void>::Success();
     }
 
-    // OS 닫기든 Run 끝이든 그 창의 탭을 닫고 등록은 집으로 되돌린다(Docs/Design/UiToolkit 33.19절 —
-    // 열린 채 집 영역에 붙이면 종료 저장 배치에 떠 있던 패널이 집 창 자리로 들어간다).
+    // 창의 자리와 배치를 기록한다(33.25절). 사용자가 닫은 창은 탭을 닫은 채, Run 끝의 창은 다음
+    // 실행에 그대로 열리게 지금 모습으로 적는다.
+    if (closeRequested) {
+        entry->area->CloseTabsInPlace();
+    }
+
+    if (auto recorded = RecordWindow(*entry); !recorded) {
+        Log::Warning(LogToolElements,
+                     "The place of a closed floating window could not be kept ({Error}); its tabs "
+                     "open in a new window next time",
+                     ErrorCodeName(recorded.Error()));
+    }
+
+    // 그 창의 탭을 닫고 등록은 집으로 되돌린다(Docs/Design/UiToolkit 33.19절 — 열린 채 집 영역에
+    // 붙이면 종료 저장 배치에 떠 있던 패널이 집 창 자리로 들어간다).
     entry->area->CloseWindowTabs();
     return ReturnTabs(*entry);
 }

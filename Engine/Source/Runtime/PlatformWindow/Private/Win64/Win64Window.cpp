@@ -812,10 +812,16 @@ public:
             AdjustWindowRectEx(&rectangle, style, FALSE, 0);
         }
 
-        int x = desc.useDesktopPosition
+        // 저장해 둔 자리가 화면 밖이면(모니터를 뺐다) 자리를 버린다(UE SWindow::Construct).
+        const RECT screens = VirtualScreen();
+        const bool useDesktopPosition =
+            desc.useDesktopPosition &&
+            (!desc.requireOnScreen ||
+             PtInRect(&screens, {desc.desktopPosition.x, desc.desktopPosition.y}));
+        int x = useDesktopPosition
                     ? desc.desktopPosition.x + (desc.positionClientOrigin ? rectangle.left : 0)
                     : CW_USEDEFAULT;
-        int y = desc.useDesktopPosition
+        int y = useDesktopPosition
                     ? desc.desktopPosition.y + (desc.positionClientOrigin ? rectangle.top : 0)
                     : CW_USEDEFAULT;
         LONG createWidth = rectangle.right - rectangle.left;
@@ -826,7 +832,7 @@ public:
             desc.owner ? static_cast<HWND>(desc.owner->NativeHandle().window) : nullptr;
         // owner 가운데면 처음부터 owner 모니터의 DPI 크기로 그 자리에 만든다(숨긴 창은 다른
         // 모니터로 옮겨도 WM_DPICHANGED를 받지 않는다).
-        const bool centerOwner = desc.centerOnOwner && owner && !desc.useDesktopPosition;
+        const bool centerOwner = desc.centerOnOwner && owner && !useDesktopPosition;
         if (centerOwner) {
             const UINT ownerDpi =
                 GetDpiForWindow(owner) != 0 ? GetDpiForWindow(owner) : USER_DEFAULT_SCREEN_DPI;
@@ -875,14 +881,14 @@ public:
         const UINT dpi = windowDpi != 0 ? windowDpi : USER_DEFAULT_SCREEN_DPI;
         dpiScale_ = static_cast<float>(dpi) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
         ApplyIcons(desc.icons, dpi);
-        const bool center = desc.centerInWorkArea && !desc.useDesktopPosition && !centerOwner;
+        const bool center = desc.centerInWorkArea && !useDesktopPosition && !centerOwner;
         if (centerOwner) {
             RECT client{};
             if (GetClientRect(window_, &client)) {
                 width_ = static_cast<uint32>(client.right - client.left);
                 height_ = static_cast<uint32>(client.bottom - client.top);
             }
-        } else if (center || dpi != USER_DEFAULT_SCREEN_DPI) {
+        } else if (center || dpi != USER_DEFAULT_SCREEN_DPI || desc.requireOnScreen) {
             RECT scaled = {0, 0, MulDiv(static_cast<int>(desc.width), dpi, USER_DEFAULT_SCREEN_DPI),
                            MulDiv(static_cast<int>(desc.height), dpi, USER_DEFAULT_SCREEN_DPI)};
             if (!customFrame_) {
@@ -894,6 +900,11 @@ public:
             int top = 0;
             LONG width = scaled.right - scaled.left;
             LONG height = scaled.bottom - scaled.top;
+            if (desc.requireOnScreen) {
+                width = math::Min(width, screens.right - screens.left);
+                height = math::Min(height, screens.bottom - screens.top);
+            }
+
             if (center) {
                 MONITORINFO monitor{};
                 monitor.cbSize = sizeof(monitor);
@@ -909,7 +920,7 @@ public:
                 height = height < workHeight ? height : workHeight;
                 left = work.left + (workWidth - width) / 2;
                 top = work.top + (workHeight - height) / 2;
-            } else if (desc.useDesktopPosition && desc.positionClientOrigin) {
+            } else if (useDesktopPosition && desc.positionClientOrigin) {
                 // client 원점이 desktopPosition에 오도록 비client 두께만큼 옮긴다.
                 left = desc.desktopPosition.x + scaled.left;
                 top = desc.desktopPosition.y + scaled.top;
@@ -1522,6 +1533,56 @@ public:
         return IsZoomed(window_) != FALSE;
     }
 
+    Result<WindowPlacement> RestoredPlacement() const noexcept override {
+        const bool fullscreen = fullscreenStyle_ != 0;
+        if (!fullscreen && !IsZoomed(window_) && !IsIconic(window_)) {
+            return Window::RestoredPlacement();
+        }
+
+        WINDOWPLACEMENT placement{};
+        placement.length = sizeof(placement);
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        if (fullscreen) {
+            placement = windowedPlacement_;
+        } else if (!GetWindowPlacement(window_, &placement)) {
+            return Result<WindowPlacement>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        // rcNormalPosition은 작업 영역 기준이다(도구 창이 아닌 창). 화면 좌표로 바꾼다.
+        if (!GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            return Result<WindowPlacement>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        RECT client = placement.rcNormalPosition;
+        OffsetRect(&client, monitor.rcWork.left - monitor.rcMonitor.left,
+                   monitor.rcWork.top - monitor.rcMonitor.top);
+        if (!customFrame_) {
+            RECT frame{};
+            const auto style = static_cast<DWORD>(
+                fullscreen ? fullscreenStyle_ : GetWindowLongPtrW(window_, GWL_STYLE));
+            if (!AdjustWindowRectExForDpi(&frame, style, FALSE, 0, GetDpiForWindow(window_))) {
+                return Result<WindowPlacement>::Failure(ErrorCode::DependencyFailed);
+            }
+
+            client = {client.left - frame.left, client.top - frame.top, client.right - frame.right,
+                      client.bottom - frame.bottom};
+        }
+
+        return Result<WindowPlacement>::Success(
+            {.desktopPosition = {static_cast<int32>(client.left), static_cast<int32>(client.top)},
+             .size = Vec2(static_cast<float>(client.right - client.left),
+                          static_cast<float>(client.bottom - client.top)) /
+                     DpiScale(),
+             .maximized = placement.showCmd == SW_SHOWMAXIMIZED ||
+                          (placement.showCmd == SW_SHOWMINIMIZED &&
+                           (placement.flags & WPF_RESTORETOMAXIMIZED) != 0)});
+    }
+
+    bool IsShown() const noexcept override {
+        return IsWindowVisible(window_) != FALSE;
+    }
+
     bool IsActive() const noexcept override {
         return active_;
     }
@@ -1625,6 +1686,14 @@ public:
         ShowWindow(window_, TakeFirstShowCommand(IsIconic(window_) ? SW_RESTORE : SW_SHOW));
         UpdateWindow(window_);
         (void)SetForegroundWindow(window_);
+    }
+
+    // 모든 모니터를 감싼 사각형이다(화면 좌표).
+    static RECT VirtualScreen() noexcept {
+        const int left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        const int top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        return {left, top, left + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                top + GetSystemMetrics(SM_CYVIRTUALSCREEN)};
     }
 
     // 처음 보이는 명령이다: 처음 최대화가 남았으면 SW_SHOWMAXIMIZED로 한 번만 바꾼다

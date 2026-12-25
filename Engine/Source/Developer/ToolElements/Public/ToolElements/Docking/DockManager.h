@@ -173,6 +173,12 @@ public:
     bool CanRestoreTab(StringView id) const noexcept;
     // 창 자체를 닫을 때는 개별 탭의 닫기 버튼 유무와 관계없이 모두 닫는다.
     void CloseWindowTabs() noexcept;
+    // 닫기 버튼 유무와 관계없이 열린 탭을 모두 닫되, CloseTab처럼 묶음과 순번을 남긴다. 닫는 창의
+    // 배치를 적기 전에 부른다(33.25절 2).
+    void CloseTabsInPlace() noexcept;
+    // 탭 id가 이 영역의 묶음에 자리가 있는지다: 열려 있거나, 사이드바에 접었거나, 닫힌 채 자리를
+    // 지킨다. SetClosedPlace로 선언만 한 자리와 모르는 id는 거짓이다.
+    bool KeepsPlace(StringView id) const noexcept;
     // 분할 도킹 시 새 탭이 차지할 초기 비율이다. 기존 배치를 복원하면 저장된 비율을 쓴다.
     Result<void> Dock(StringView id, StringView relativeTo, DockSide side,
                       float share = 0.5f) noexcept;
@@ -306,13 +312,16 @@ public:
     // 이 창의 도킹 트리를 들여쓰기한 UTF-8 JSON으로 쓴다. 탭은 등록 ID로 식별하며
     // 묶음 안의 순서와 활성 탭, 분할 방향과 첫 영역의 비율, 닫힌 탭의 자리(33.19절)를 보존한다. 연
     // 적이 없는 창은 root가 null이다.
-    // version은 에디터가 정한 배치 버전이다. 저장에 성공한 경우에만 output을 교체한다.
+    // version은 에디터가 정한 배치 버전이다. 저장에 성공한 경우에만 output을 교체한다. 창 제어에
+    // 붙인 집 영역이면 거기서 떠난 창들의 자리·크기·배치도 쓴다(33.25절).
     Result<void> SaveLayout(uint32 version, Array<uint8>& output) const noexcept;
     // 탭 또는 생성기를 먼저 등록한 뒤 호출한다. 실패하면 기존 배치를 유지한다: 문서가 손상됐으면
     // CorruptData, 형식·배치 버전이 다르면 Unsupported다. 등록하지 않은 탭 ID는 빼고 나머지를
     // 복원하며 Warning을 하나 남긴다(빈 묶음·분할은 정리한다 — UiToolkit 6.2절). 문서에 탭이 있는데
     // 등록한 탭이 하나도 없으면 NotFound다(빈 창으로 바꾸지 않는다). 문서에 없는 등록 탭은 성공 시
-    // 닫히고 닫힌 자리를 잊는다. 문서에 닫힌 채 적힌 탭은 닫힌 채로 자리를 되찾는다.
+    // 닫히고 닫힌 자리를 잊는다. 문서에 닫힌 채 적힌 탭은 닫힌 채로 자리를 되찾는다. 집 영역이면
+    // 떠 있는 창도 문서대로 바꾼다: 지금 떠 있는 창은 거두고, 문서에서 열려 있던 창은 집 창이 보인
+    // 뒤 첫 프레임에 연다(33.25절 4).
     Result<void> RestoreLayout(uint32 version, Span<const uint8> bytes) noexcept;
 
     // 이전 바이너리 .layout 파일을 한 번 가져올 때 쓴다. 다음 SaveLayout은 JSON을 생성한다. 오류는
@@ -458,6 +467,8 @@ private:
     Result<void> EnsureViews(usize index) noexcept;
     void DropViews(usize index) noexcept;
     void RebuildChildren() noexcept;
+    // 열린 탭을 닫고 묶음과 순번을 남긴다.
+    void CloseAt(usize index) noexcept;
     // 묶음에서 뺀다. 접거나 닫힌 탭까지 센 순번을 돌려준다(닫힌 탭이면 0).
     usize DetachTab(usize index) noexcept;
     // 탭 줄 목록에서 탭을 빼고 앞 탭 순번을 맞춘다(Tab::stack은 그대로다).

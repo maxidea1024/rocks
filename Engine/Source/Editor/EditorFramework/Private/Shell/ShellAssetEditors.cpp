@@ -324,9 +324,6 @@ Result<void> ShellAssetEditors::OpenNew(AssetId id) noexcept {
         return fail(content.Error(), "the editor content");
     }
 
-    // 저장 배치는 공장의 기본 배치 위에 덮는다(ME1b3 세부 9 — 없거나 거부면 기본 배치가 남는다).
-    RestoreLayout(entry);
-
     // 문서를 닫기 전에 내용을 놓는다(되돌림 경로 공통).
     const auto undoContent = [&entry, &undo]() noexcept {
         if (entry.content.release.IsBound()) {
@@ -421,6 +418,12 @@ Result<void> ShellAssetEditors::OpenNew(AssetId id) noexcept {
     Result<void> attached = AddWindowCommands(entry, *entry.window);
     if (attached) {
         attached = AttachDocks(entry);
+    }
+
+    // 저장 배치는 공장의 기본 배치 위에 덮는다(ME1b3 세부 9 — 없거나 거부면 기본 배치가 남는다). 떠
+    // 있던 창까지 되살리므로 독 창 제어에 붙인 뒤다(MeshEditor 12.3절 5).
+    if (attached) {
+        RestoreLayout(entry);
     }
 
     // 툴바 둘은 그 창 Application으로 짓는다(ME1b2b 세부 6).

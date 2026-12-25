@@ -2206,6 +2206,39 @@ TEST(AssetEditorHost_Layouts) {
     CHECK(docks->IsOpen(HostTabB));
 }
 
+// 띄운 탭의 창도 편집기 배치에 남는다(MeshEditor 12.3절 5): 창을 띄운 채 닫은 편집기를 다시 열면
+// 떠 있던 창이 다시 열리고, 거기서도 편집기 명령이 듣는다.
+TEST(AssetEditorHost_LayoutsKeepFloatingTabs) {
+    HostBench bench;
+    bench.editorLog.withDocks = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    String directory(bench.env.allocator);
+    String file(bench.env.allocator);
+    REQUIRE(HostLayoutPaths(bench, directory, file));
+    REQUIRE(host.EnableLayoutFiles(directory.View()));
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    REQUIRE(HostFloatTab(bench) != nullptr && bench.windows.Step());
+    REQUIRE(host.Close(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    Array<ui::UiWindow*> left(bench.env.allocator);
+    REQUIRE(bench.windows.CollectWindows(left));
+    CHECK(left.Size() == 1);
+
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    ui::UiWindow* window = host.FindWindow(FixedId(GraphHostId));
+    REQUIRE(window != nullptr && bench.windows.Step());
+    REQUIRE(bench.docks.FloatingWindowCount(*window) == 1);
+    auto docks = bench.editorLog.docks.Lock();
+    REQUIRE(docks);
+    CHECK(docks->IsOpenInGroup(HostTabHidden) && !docks->IsOpen(HostTabHidden));
+    CHECK(docks->IsOpen(HostTabA) && docks->IsOpen(HostTabB));
+    ui::UiWindow* const floating = bench.docks.FloatingWindow(*window, 0);
+    auto commands = bench.editorLog.commands.Lock();
+    REQUIRE(floating != nullptr && commands);
+    CHECK(floating->App().AddWindowCommands(commands).Error() == ErrorCode::AlreadyExists);
+}
+
 // 배치(ME1b3 세부 9): 셸 끝(host Detach)에도 저장한다.
 TEST(AssetEditorHost_LayoutsShellEnd) {
     HostBench bench;

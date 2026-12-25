@@ -23,6 +23,9 @@ namespace rocks::ui {
 // (에셋 편집기 창이 둘이면 "Details" 탭도 둘이다). home을 받는 함수에는 집 창이나 그 집의 떠 있는
 // 창을 준다.
 //
+// 떠 있는 창의 자리·크기·배치는 집이 기억한다(33.25절 — UE의 접힌 영역). 닫은 창의 탭을 다시 부르면
+// 그 자리에 창을 되살리고, 집 영역의 SaveLayout·RestoreLayout이 떠 있는 창까지 저장하고 되살린다.
+//
 // 수명: 집합보다 늦게 만들고 먼저 부순다(소멸자가 listener와 독 영역 콜백을 떼고, 주 창이 아닌 집의
 // 떠 있는 창을 뺀다). 집 창이 집합에서 빠지면 그 집의 떠 있는 창이 먼저 빠진다. UI 스레드 전용이다.
 //
@@ -86,7 +89,8 @@ public:
     // 거짓이다. 오류: 탭 앞으로 하기 오류.
     Result<bool> RevealTab(UiWindow& home, StringView id) noexcept;
     // 닫혔지만 아직 떠 있는 창에 등록이 남은 탭 id를 그 창에 되살리고 창을 앞으로 낸다(탭 둘을 띄운
-    // 창에서 하나만 닫은 뒤). 그런 탭이 아니면 거짓이다. 오류: 탭 열기 오류.
+    // 창에서 하나만 닫은 뒤). 창까지 닫혔으면 그 창을 있던 자리·크기·배치로 다시 만들고 그 탭을
+    // 연다(33.25절). 그런 탭이 아니면 거짓이다. 오류: 탭 열기·창 만들기 오류.
     Result<bool> RestoreFloatingTab(UiWindow& home, StringView id) noexcept;
     // RevealTab 뒤 그 탭을 깜빡인다(UE FTabManager::DrawAttention — 다른 창의 명령이 탭으로 데려갈
     // 때). 결과는 RevealTab과 같다.
@@ -103,9 +107,39 @@ public:
     void OnWindowRemoved(UiWindow& window) noexcept override;
 
 private:
+    // 떠 있는 창 자리다. centered면 owner 작업 영역 가운데(desktop은 쓰지 않는다), 아니면 독 영역
+    // 내용 왼쪽 위가 desktop(물리 픽셀)이다. size는 독 영역 내용 논리 크기다. wholeWindow면
+    // desktop과 size가 창 client 전체 기준이다(기록한 창).
+    struct TabWindowPlacement {
+        Vec2 size{};
+        IntVec2 desktop{};
+        bool centered = false;
+        bool wholeWindow = false;
+        bool maximized = false;
+    };
+
+    // 기록한 창의 탭 하나다.
+    struct RecordedTab {
+        String id;
+        // 창을 되살릴 때 열려 있을 탭이다(사이드바에 접은 탭 포함).
+        bool open = false;
+    };
+
+    // 닫았거나 아직 열지 않은 떠 있는 창이다(33.25절). layout은 그 창 영역의 배치 문서다.
+    struct WindowRecord {
+        explicit WindowRecord(Allocator& allocator) noexcept : tabs(allocator), layout(allocator) {
+        }
+
+        TabWindowPlacement placement;
+        // 이 기록에 속한 탭이다. 열린 탭이 앞이다.
+        Array<RecordedTab> tabs;
+        Array<uint8> layout;
+    };
+
     // 창 하나다. 집의 항목이 그 집의 탭 묶음이다(떠 있는 창의 영역도 집 항목을 단다).
     struct Entry final : DockTabGroup {
-        explicit Entry(DockWindowController& controller) noexcept : owner(controller) {
+        explicit Entry(DockWindowController& controller) noexcept
+            : owner(controller), records(controller.allocator_), staged(controller.allocator_) {
         }
 
         bool IsHome() const noexcept {
@@ -118,6 +152,10 @@ private:
         bool IsTabActive(StringView id) const noexcept override;
         Result<bool> CloseTab(StringView id) noexcept override;
         bool FlashTab(StringView id) noexcept override;
+        Result<void> WriteFloatingWindows(const DockManager& saved,
+                                          JsonWriter& writer) noexcept override;
+        Result<void> BeginRestore(DockManager& restoring, JsonValue floating) noexcept override;
+        void EndRestore(DockManager& restoring, bool restored) noexcept override;
 
         DockWindowController& owner;
         UiWindow* window = nullptr;
@@ -129,6 +167,9 @@ private:
         UniquePtr<platform::DragImage> dragImage;
         uint64 previewGesture = 0;
         IntVec2 previewPosition{};
+        // 집만 쓴다: 기록한 창들과, 배치를 되살리는 동안 문서에서 읽어 둔 창들이다.
+        Array<UniquePtr<WindowRecord>> records;
+        Array<UniquePtr<WindowRecord>> staged;
     };
 
     Entry* Find(const UiWindow& window) const noexcept;
@@ -144,13 +185,10 @@ private:
     Result<UniquePtr<platform::Window>> MakeWindow(const platform::WindowDesc& desc) noexcept;
     SharedPtr<DockManager> FindArea(Entry& source, Vec2 point, Vec2& clientPoint) noexcept;
     Result<void> FloatTab(Entry& source, StringView id) noexcept;
-    // 떠 있는 창 자리다. centered면 owner 작업 영역 가운데(desktop은 쓰지 않는다), 아니면 독 영역
-    // 내용 왼쪽 위가 desktop(물리 픽셀)이다. size는 독 영역 내용 논리 크기다.
-    struct TabWindowPlacement {
-        Vec2 size{};
-        IntVec2 desktop{};
-        bool centered = false;
-    };
+    // 빈 독 영역을 단 떠 있는 창을 source의 집에 연다. id는 창 제목이 될 탭이다(source 영역에
+    // 등록됨). 실패하면 창은 남지 않는다.
+    Result<Entry*> OpenAreaWindow(Entry& source, StringView id,
+                                  const TabWindowPlacement& placement) noexcept;
     // source 영역의 탭 id를 같은 집의 새 떠 있는 창으로 옮긴다(FloatTab·OpenTabInNewWindow 공통 —
     // 열린 탭은 열린 채, 닫힌 탭은 새 창에서 연다).
     Result<void> OpenTabWindow(Entry& source, StringView id,
@@ -161,6 +199,22 @@ private:
     // 떠 있는 창의 탭을 모두 닫고 집으로 돌려놓는다(실패는 Error 로그).
     void CloseTabsOf(Entry& entry) noexcept;
     void ResetDragImage(Entry& entry) noexcept;
+
+    // 떠 있는 창의 기록이다(33.25절, DockWindowRecords.cpp).
+    // 떠 있는 창의 지금 모습이다.
+    Result<UniquePtr<WindowRecord>> MakeRecord(const Entry& entry) const noexcept;
+    // 떠 있는 창을 집의 기록에 더한다. 등록한 탭이 없는 창이면 아무 일도 없다.
+    Result<void> RecordWindow(Entry& entry) noexcept;
+    // 닫힌 탭 id가 든 기록이다(없으면 MaxSize). 집 영역에 자리가 있는 탭은 기록의 탭이 아니다.
+    usize FindRecord(const Entry& home, StringView id) const noexcept;
+    static bool IsAwayFromHome(const Entry& home, StringView id) noexcept;
+    // 기록한 창을 다시 만든다. id가 있으면 그 탭을 열고 창을 앞으로 낸다. 실패하면 기록이 닫은
+    // 창으로 남는다.
+    Result<void> OpenRecord(Entry& home, usize index, StringView id) noexcept;
+    // 열린 탭이 있는 기록을 모두 연다.
+    void OpenRestoredWindows(Entry& home) noexcept;
+    Result<void> WriteRecord(JsonWriter& writer, const WindowRecord& record) const noexcept;
+    Result<UniquePtr<WindowRecord>> ReadRecord(JsonValue value) const noexcept;
 
     Allocator& allocator_;
     UiWindowSet& windows_;
