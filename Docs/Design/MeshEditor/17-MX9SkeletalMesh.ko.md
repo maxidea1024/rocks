@@ -355,6 +355,8 @@ UE 근거는 `PE/SAnimCurveMetadataEditor.cpp`, `AnimCurveMetadata.h`, `EditorAn
 
 RocksExport가 메시의 `UAnimCurveMetaData`를 스켈레톤의 `curves`와 같은 꼴로 내보내고, 임포트 명세 `SkeletalMeshImportSpec::curves`가 받는다. 설정을 보존하는 재임포트에서는 스켈레톤과 같은 규칙으로 합친다: 같은 이름은 표시만 더하고 연결 본과 Max LOD는 둔다(메시·애니메이션 에셋 6.7.3절 5). 교환 경로는 Unreal이 정본이라 명세 값으로 바꾼다. 형식은 UnrealExchange 6.3절 3번과 6.4절 2번이 정한다.
 
+UE 5.8.4에서 RocksExport를 빌드하고 자기 시험(`-run=RocksExport -SelfTest`)을 돌려 메시 커브 정보까지 통과함을 확인했다(2026-12-25). `-nullrhi`로 돌렸으므로 그리기가 필요한 `MaterialBaking`과 Substrate를 켜야 하는 `SubstrateExtraction`은 이 확인에 들지 않는다.
+
 ### 시험
 
 - 데이터와 런타임: 저장하고 다시 읽기, 쿠킹 뒤에 남음, 두 에셋의 morph 표시를 합침, 재임포트에 남음.
