@@ -1,3 +1,4 @@
+#include "AbilityConsole.h"
 #include "AbilitySystemState.h"
 #include "AbilityTaskAccess.h"
 #include "AbilityTemplateStore.h"
@@ -179,6 +180,10 @@ void AbilityWorldSubsystem::ClearCueSink(const IAbilityCueSink& sink) noexcept {
 void AbilityWorldSubsystem::OnTick(World& world, const TickContext& context) noexcept {
     ++state_->frame;
     state_->wasPaused = context.paused;
+    if (state_->console != nullptr) {
+        state_->console->Update();
+    }
+
     if (context.paused) {
         TickAbilityInputs(*state_, true);
         return;

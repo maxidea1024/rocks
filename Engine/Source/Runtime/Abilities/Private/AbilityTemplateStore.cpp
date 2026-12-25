@@ -216,7 +216,7 @@ AbilityTemplateStore::Build(TypeId type, const AssetLease& lease) noexcept {
     auto opened = manager_->With(lease, [&](ObjectHandle asset) noexcept {
         ObjectRegistry& assets = manager_->Registry();
         auto built = TemplateAssetKindOf(type).build(assets, assets.OwnerAccess(), asset,
-                                                     *dictionary_, *allocator_);
+                                                     *dictionary_, *allocator_, manager_);
         if (built) {
             templates = Move(built.Value());
         } else {

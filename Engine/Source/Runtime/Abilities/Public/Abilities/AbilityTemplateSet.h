@@ -19,6 +19,7 @@
 
 namespace rocks {
 
+class AssetManager;
 struct ObjectAccessContext;
 class ObjectRegistry;
 
@@ -107,6 +108,9 @@ private:
 // 한다. 붙은 효과가 사본을 쥐므로 World가 끝날 때까지라고 보면 된다. 오류:
 // 위와 에셋을 읽지 못함, 할당 실패.
 //
+// 사본의 name은 에셋의 이름이다. 패키지의 대표 에셋은 이름이 없으므로 manager가 아는 경로이고,
+// 그것도 없으면 에셋 id다. 예: "/Game/Abilities/Burn".
+//
 // 사용 예:
 //   auto made = BuildAbilityTemplateSet(assets, access, effect, dictionary, allocator);
 //   if (!made) { return made.Error(); }
@@ -114,7 +118,7 @@ private:
 ROCKS_ABILITIES_API Result<SharedPtr<const AbilityTemplateSet>>
 BuildAbilityTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
                         ObjectHandle effect, const tags::TagDictionary& dictionary,
-                        Allocator& allocator) noexcept;
+                        Allocator& allocator, const AssetManager* manager = nullptr) noexcept;
 
 // 효과 하나의 잘못을 모두 out 끝에 더한다. 늘지 않으면 맞는 효과다. out에 이미 있던 것은 그대로
 // 둔다. 이 효과가 가리키는 다른 효과나 능력의 잘못은 보지 않는다. 로그를 남기지 않는다. 오류:
@@ -137,7 +141,7 @@ ROCKS_ABILITIES_API Result<void> ValidateAbilityEffect(ObjectRegistry& assets,
 ROCKS_ABILITIES_API Result<SharedPtr<const AbilityTemplateSet>>
 BuildTagEffectTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
                           ObjectHandle table, const tags::TagDictionary& dictionary,
-                          Allocator& allocator) noexcept;
+                          Allocator& allocator, const AssetManager* manager = nullptr) noexcept;
 
 // 태그 효과 테이블의 잘못을 모두 out 끝에 더한다. 계약과 오류는 ValidateAbilityEffect와 같다.
 ROCKS_ABILITIES_API Result<void> ValidateTagEffectTable(ObjectRegistry& assets,
@@ -150,7 +154,8 @@ ROCKS_ABILITIES_API Result<void> ValidateTagEffectTable(ObjectRegistry& assets,
 ROCKS_ABILITIES_API Result<SharedPtr<const AbilityTemplateSet>>
 BuildAbilityDefinitionTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
                                   ObjectHandle definition, const tags::TagDictionary& dictionary,
-                                  Allocator& allocator) noexcept;
+                                  Allocator& allocator,
+                                  const AssetManager* manager = nullptr) noexcept;
 
 // 능력 정의의 잘못을 모두 out 끝에 더한다. 계약과 오류는 ValidateAbilityEffect와 같다.
 ROCKS_ABILITIES_API Result<void>
@@ -162,7 +167,8 @@ ValidateAbilityDefinition(ObjectRegistry& assets, const ObjectAccessContext& acc
 ROCKS_ABILITIES_API Result<SharedPtr<const AbilityTemplateSet>>
 BuildAbilityInputMapTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
                                 ObjectHandle map, const tags::TagDictionary& dictionary,
-                                Allocator& allocator) noexcept;
+                                Allocator& allocator,
+                                const AssetManager* manager = nullptr) noexcept;
 
 // 능력 입력 표의 잘못을 모두 out 끝에 더한다. 계약과 오류는 ValidateAbilityEffect와 같다.
 ROCKS_ABILITIES_API Result<void> ValidateAbilityInputMap(ObjectRegistry& assets,

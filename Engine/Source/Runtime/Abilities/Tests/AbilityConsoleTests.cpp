@@ -6,10 +6,14 @@
 #include <Config/Tests/ConfigTestSupport.h>
 
 #include <AbilitiesTestFixtures/AbilitiesTestFixtures.module.generated.h>
+#include <Abilities/AbilityEffectEvent.h>
+#include <Abilities/AbilityEvent.h>
 #include <Abilities/EffectGrantedTags.generated.h>
 #include <Abilities/EffectGrantedTags.h>
 #include <Abilities/EffectTagConditions.generated.h>
 #include <Abilities/EffectTagConditions.h>
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Config/CVar.h>
 #include <Config/ConfigContext.h>
 #include <Core/Containers/Array.h>
@@ -37,6 +41,7 @@ using ability_test::EffectScene;
 using ability_test::GrantPreloadScene;
 using ability_test::PreloadScene;
 using ability_test::SetSpec;
+using ability_test::TestAbility;
 using ability_test::TestVitalsSet;
 using detail::AbilityConsole;
 
@@ -166,6 +171,72 @@ private:
     StringBuilder<> path_{world.system};
 };
 
+// 모듈이 올린 콘솔 Subsystem이 있는 엔진의 게임이다. 첫 로컬 플레이어의 Pawn이 있다.
+struct ConsoleGame {
+    ConsoleGame(PreloadScene& cooked, config::ConfigContext& settings) noexcept
+        : consoles(cooked.world.system), game(&cooked.assets.env.allocator) {
+        const auto* const catalog =
+            test::ProcessModules().Services().Find<GameInstanceSubsystemCatalog>();
+        Array<GameInstanceSubsystemType> offered(cooked.world.system);
+        if (catalog == nullptr || !catalog->Collect(offered)) {
+            platform::Fatal("Test subsystems could not be listed");
+        }
+
+        for (const GameInstanceSubsystemType& type : offered) {
+            if (catalog->OwnerOf(type.key) == "Abilities" && !consoles.TryPushBack(type)) {
+                platform::Fatal("Test subsystems could not be listed");
+            }
+        }
+
+        game.subsystems[1] = AbilityWorldSubsystem::Type();
+        game.game.subsystems = consoles.View();
+        game.config.registerModuleTypes = &RegisterAbilityFixtures;
+        game.config.settings = &settings;
+        if (consoles.Size() != 1 || !game.Start(*cooked.cooked.manager) ||
+            !World().GetSubsystem<AbilityWorldSubsystem>()->BindManager(*cooked.cooked.manager)) {
+            platform::Fatal("Test game could not be started");
+        }
+
+        for (const ObjectHandle controller :
+             World().GetSubsystem<GameplayWorldSubsystem>()->Controllers()) {
+            (void)World().With<Controller>(controller, [&](const Controller& it) noexcept {
+                pawn = it.PawnHandle();
+                playerState = it.PlayerStateHandle();
+            });
+        }
+
+        if (pawn.IsNull() || playerState.IsNull()) {
+            platform::Fatal("Test game has no local player");
+        }
+    }
+
+    rocks::World& World() noexcept {
+        return game.Current();
+    }
+
+    bool HasWorld() noexcept {
+        const auto open = game.client->WithInstance(
+            [](GameInstance& instance) noexcept { return instance.CurrentWorld() != nullptr; });
+        return open && open.Value();
+    }
+
+    // actor에 시험 묶음이 있는 능력 컴포넌트를 더한다.
+    ObjectHandle AddVitals(ObjectHandle actor) noexcept {
+        const SetSpec vitals{TypeIdOf<TestVitalsSet>(), {}};
+        return AddAbilities(World(), actor, Span<const SetSpec>(&vitals, 1));
+    }
+
+    Array<GameInstanceSubsystemType> consoles;
+    ai_cooked::AiAssetWorld game;
+    ObjectHandle pawn;
+    ObjectHandle playerState;
+};
+
+// 열 수 없는 맵이다.
+Result<void> RefuseToPopulate(World&, PreparedLevel*, void*) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 // 콘솔의 한 줄을 돌린다.
 struct ConsoleLine {
     explicit ConsoleLine(Allocator& allocator) noexcept
@@ -206,8 +277,8 @@ TEST(AbilityConsole_ListsTheActorsWithAnAbilitySystem) {
     const uint32 slot = scene.Actor().slot;
     scene.Say([](AbilityConsole& it, StringBuilderBase& out) noexcept { it.List(out); });
     CHECK(scene.Said("Actor#{}: avatar Actor#{}, abilities 1, effects 0\n", slot, slot));
+    // 파괴를 요청한 Actor는 대상으로 고를 수 없으므로 적지 않는다.
     REQUIRE(scene.world.world->DestroyActor(scene.Actor()));
-    REQUIRE(scene.world.Frame());
     scene.Say([](AbilityConsole& it, StringBuilderBase& out) noexcept { it.List(out); });
     CHECK(scene.Said("no Actor has an ability system\n"));
 }
@@ -281,6 +352,22 @@ TEST(AbilityConsole_GivesAnAbility) {
     });
     CHECK(scene.Said("Actor#{} has {} as ability 2, level 1\n", slot, id.View()));
     CHECK(scene.Abilities().AbilityLevel(AbilityHandle(scene.component, 1)).ValueOr(0.0f) == 2.5f);
+
+    // 쓸 수 없는 수는 Actor의 이름으로 읽지 않는다.
+    for (const StringView level : {StringView("nan"), StringView("-inf"), StringView("1e400")}) {
+        StringBuilder<> arguments(scene.world.system);
+        arguments.AppendFormat("{} Actor", level);
+        scene.Say([&](AbilityConsole& it, StringBuilderBase& out) noexcept {
+            it.Give(scene.Path(1), arguments.View(), out);
+        });
+        CHECK(scene.Said("{} can't be a level\n", level));
+        scene.Say([&](AbilityConsole& it, StringBuilderBase& out) noexcept {
+            it.Apply(scene.Path(4), arguments.View(), out);
+        });
+        CHECK(scene.Said("{} can't be a level\n", level));
+    }
+
+    CHECK(!scene.Abilities().HasAbility(AbilityHandle(scene.component, 3)));
 }
 
 TEST(AbilityConsole_RefusesAWrongAsset) {
@@ -311,7 +398,7 @@ TEST(AbilityConsole_StartsAndCancelsAnAbility) {
     scene.Publish();
     const AbilityHandle dash = scene.GiveDash();
     StringBuilder<> name(scene.world.system);
-    name.AppendFormat("{}", PreloadScene::Id(1));
+    name.Append(scene.Path(1));
     const auto activate = [&](StringView ability) noexcept {
         scene.Say([&](AbilityConsole& it, StringBuilderBase& out) noexcept {
             it.Activate(ability, "Actor", out);
@@ -345,6 +432,28 @@ TEST(AbilityConsole_StartsAndCancelsAnAbility) {
     CHECK(scene.Mentions("(ability 1) can start\n"));
 }
 
+// 시작하는 사이에 끝난 능력은 다시 물으면 막는 것이 없다.
+TEST(AbilityConsole_TellsThatTheStartWasStopped) {
+    ConsoleScene scene;
+    scene.Publish();
+    const AbilityHandle dash = scene.GiveDash();
+    auto watcher = AbilitySystemComponent::AbilityWatcher::TryCreate(
+        scene.world.system, [&](const AbilityEvent& event) noexcept {
+            if (event.kind == AbilityEventKind::Activated) {
+                CHECK(scene.Abilities().CancelAbility(dash));
+            }
+        });
+    REQUIRE(watcher);
+    const auto watch = scene.Abilities().WatchAbilities(Move(watcher.Value()));
+    REQUIRE(watch);
+    scene.Say([](AbilityConsole& it, StringBuilderBase& out) noexcept {
+        it.Activate("1", "Actor", out);
+    });
+    CHECK(scene.Said("{} didn't start: Cancelled\n"
+                     "nothing blocks it now, so something stopped it while it was starting\n",
+                     scene.Path(1)));
+}
+
 // 이름의 일부로도 고른다. 여럿이면 번호와 함께 적는다.
 TEST(AbilityConsole_ChoosesByAPartOfTheName) {
     ConsoleScene scene;
@@ -356,18 +465,25 @@ TEST(AbilityConsole_ChoosesByAPartOfTheName) {
     });
     scene.Settle();
     StringBuilder<> first(scene.world.system);
-    first.AppendFormat("{}", PreloadScene::Id(1));
+    first.Append(scene.Path(1));
     StringBuilder<> second(scene.world.system);
-    second.AppendFormat("{}", PreloadScene::Id(5));
+    second.Append(scene.Path(5));
     const auto why = [&](StringView ability) noexcept {
         scene.Say([&](AbilityConsole& it, StringBuilderBase& out) noexcept {
             it.Why(ability, "Actor", out);
         });
     };
-    why("-000041420005");
+    // 경로의 마지막 조각이다.
+    StringBuilder<> last(scene.world.system);
+    last.AppendFormat("p{}", EffectScene::FirstPackage + 5);
+    why(last.View());
     CHECK(scene.Mentions("(ability 2) can start\n"));
-    why("-00004142000");
-    CHECK(scene.Said("more than one ability matches \"-00004142000\", so choose one of these:\n"
+    last.Clear();
+    last.AppendFormat("me/P{}", EffectScene::FirstPackage + 1);
+    why(last.View());
+    CHECK(scene.Mentions("(ability 1) can start\n"));
+    why("game/p");
+    CHECK(scene.Said("more than one ability matches \"game/p\", so choose one of these:\n"
                      "  1 {}\n  2 {}\n",
                      first.View(), second.View()));
     // 온 이름이 같으면 일부만 같은 것은 보지 않지만, 같은 능력이 둘이면 번호로 골라야 한다.
@@ -398,11 +514,12 @@ TEST(AbilityConsole_AppliesAnEffectWhenItIsLoaded) {
     CHECK(scene.EffectCount() == 0);
     scene.Settle();
     CHECK(scene.EffectCount() == 0);
-    scene.console.Update();
+    // World의 Tick이 건다.
+    REQUIRE(scene.world.Frame());
     CHECK(scene.EffectCount() == 1);
     CHECK(scene.world.Current(scene.component, scene.keys.maxHealth) == 125.0f);
     // 한 번만 건다.
-    scene.console.Update();
+    REQUIRE(scene.world.Frame());
     CHECK(scene.EffectCount() == 1);
     apply("3 Actor");
     CHECK(scene.Said("Actor#{}: {} was applied at level 3 as effect 2\n", scene.Actor().slot,
@@ -421,6 +538,8 @@ TEST(AbilityConsole_AppliesAnEffectWhenItIsLoaded) {
 // 읽는 동안 대상이나 World가 떠나면 걸지 않고 알린다.
 TEST(AbilityConsole_DropsAnEffectWithoutATarget) {
     ConsoleScene scene;
+    (void)scene.AddMaxHealth(1.0f, EffectDurationPolicy::Infinite);
+    (void)scene.AddMaxHealth(1.0f, EffectDurationPolicy::Infinite);
     AbilityLogs logs;
     scene.Publish();
     const auto apply = [&]() noexcept {
@@ -439,14 +558,58 @@ TEST(AbilityConsole_DropsAnEffectWithoutATarget) {
     expected.AppendFormat("{} is not applied, because gone#{} left the world", scene.Path(4), slot);
     CHECK(logs.Took(0, 1, expected.View()));
 
+    // 컴포넌트만 사라졌다.
     scene.component = scene.world.MakeWith<TestVitalsSet>();
-    apply();
+    const uint32 stays = scene.Actor().slot;
+    StringBuilder<> other(scene.world.system);
+    other.Append(scene.Path(5));
+    scene.Say([&](AbilityConsole& it, StringBuilderBase& out) noexcept {
+        it.Apply(other.View(), "Actor", out);
+    });
+    CHECK(scene.Mentions("is loading"));
+    REQUIRE(scene.world.world->DestroyComponent(scene.component));
+    REQUIRE(scene.world.Frame());
+    scene.Settle();
+    (void)logs.Took(0);
+    scene.console.Update();
+    expected.Clear();
+    expected.AppendFormat("{} is not applied, because Actor#{} has no ability system any more",
+                          other.View(), stays);
+    CHECK(logs.Took(0, 1, expected.View()));
+
+    scene.component = scene.world.MakeWith<TestVitalsSet>();
+    StringBuilder<> third(scene.world.system);
+    third.Append(scene.Path(6));
+    scene.Say([&](AbilityConsole& it, StringBuilderBase& out) noexcept {
+        StringBuilder<> actor(scene.world.system);
+        actor.AppendFormat("#{}", scene.Actor().slot);
+        it.Apply(third.View(), actor.View(), out);
+    });
+    CHECK(scene.Mentions("is loading"));
     scene.console.Close(*scene.world.world);
     CHECK(logs.Took(0, 1, "is not applied, because the world closed"));
     scene.Settle();
     scene.console.Open(*scene.world.world);
     scene.console.Update();
     CHECK(scene.EffectCount() == 0 && logs.Took(0));
+}
+
+TEST(AbilityConsole_ReportsAnEffectThatCannotLoad) {
+    ConsoleScene scene;
+    AbilityLogs logs;
+    // 기간이 없는 Timed다.
+    scene.assets.Edit(scene.assets.Effect()).durationPolicy = EffectDurationPolicy::Timed;
+    scene.Publish();
+    scene.Say([&](AbilityConsole& it, StringBuilderBase& out) noexcept {
+        it.Apply(scene.Path(5), "Actor", out);
+    });
+    scene.Settle();
+    // 효과의 잘못 하나와 읽지 못했다는 것이다.
+    CHECK(logs.Took(2));
+    // World의 Tick이 결과를 알린다.
+    REQUIRE(scene.world.Frame());
+    CHECK(logs.Took(0, 1, "is not applied, because it couldn't be loaded (InvalidArgument)"));
+    CHECK(scene.EffectCount() == 0);
 }
 
 TEST(AbilityConsole_TellsWhyAnEffectWasRefused) {
@@ -489,7 +652,12 @@ TEST(AbilityConsole_ChangesTheBaseOfAnAttribute) {
 
 // --- 콘솔 ---
 
+// 출시 빌드에는 치트 명령이 없으므로 시험할 것도 없다. 아래의 치트를 쓰는 시험이 모두 그렇다.
 TEST(AbilityConsole_CommandsReachTheConsole) {
+    if constexpr (IsReleaseBuild) {
+        return;
+    }
+
     ConsoleScene scene;
     scene.Publish();
     (void)scene.GiveDash();
@@ -522,6 +690,10 @@ TEST(AbilityConsole_CommandsReachTheConsole) {
 
 // 치트를 켜면 비용과 대기를 보지도 내지도 않는다.
 TEST(AbilityConsole_IgnoresTheCostAndTheCooldown) {
+    if constexpr (IsReleaseBuild) {
+        return;
+    }
+
     ConsoleScene scene;
     scene.Publish();
     const AbilityHandle dash = scene.GiveDash();
@@ -560,52 +732,126 @@ TEST(AbilityConsole_IgnoresTheCostAndTheCooldown) {
     CHECK(asks() == AbilityFailure::None);
 }
 
+// 비용을 무시하면 능력이 짠 비용도 묻거나 내지 않는다. 하나씩 내는 것도 무시한다(ABD18).
+TEST(AbilityConsole_IgnoresTheExtraCostAndSinglePayments) {
+    if constexpr (IsReleaseBuild) {
+        return;
+    }
+
+    ConsoleScene scene;
+    scene.Publish();
+    const AbilityHandle dash = scene.GiveDash();
+    ConsoleLine line(scene.world.system);
+    uint32 asked = 0;
+    uint32 paid = 0;
+    auto affords = decltype(scene.probe.affordsExtra)::TryCreate(scene.world.system,
+                                                                 [&](const TestAbility&) noexcept {
+                                                                     ++asked;
+                                                                     return false;
+                                                                 });
+    auto pay = decltype(scene.probe.payExtra)::TryCreate(scene.world.system,
+                                                         [&](TestAbility&) noexcept { ++paid; });
+    REQUIRE(affords && pay);
+    scene.probe.affordsExtra = Move(affords.Value());
+    scene.probe.payExtra = Move(pay.Value());
+    AbilitySystemComponent& abilities = scene.Abilities();
+    CHECK(abilities.CanActivate(dash).Value() == AbilityFailure::Cost && asked == 1);
+    (void)line.Run("game.abilities.ignore_cost true");
+    const auto started = abilities.TryActivate(dash);
+    REQUIRE(started && started.Value().IsStarted());
+    TestAbility& object = scene.world.Get<TestAbility>(abilities.AbilityObject(dash));
+    CHECK(object.CommitCost() && object.Commit() && scene.Mana() == StartMana);
+    CHECK(asked == 1 && paid == 0 && scene.EffectCount() == 1);
+    (void)line.Run("game.abilities.ignore_cooldown true");
+    CHECK(object.CommitCooldown() && scene.EffectCount() == 1);
+    (void)line.Run("game.abilities.ignore_cooldown false");
+    CHECK(!object.CommitCooldown());
+    (void)line.Run("game.abilities.ignore_cost false");
+    CHECK(!object.CommitCost() && asked == 2 && paid == 0 && scene.Mana() == StartMana);
+    scene.probe.affordsExtra.Reset();
+    scene.probe.payExtra.Reset();
+}
+
 // 엔진의 게임에서는 모듈이 올린 Subsystem이 명령을 World에 잇는다. 대상을 쓰지 않으면 첫 로컬
 // 플레이어다.
 TEST(AbilityConsole_FollowsTheGame) {
+    if constexpr (IsReleaseBuild) {
+        return;
+    }
+
     PreloadScene cooked;
     cooked.Publish();
     ConsoleLine line(cooked.world.system);
-    const auto* const catalog =
-        test::ProcessModules().Services().Find<GameInstanceSubsystemCatalog>();
-    REQUIRE(catalog != nullptr);
-    Array<GameInstanceSubsystemType> offered(cooked.world.system);
-    REQUIRE(catalog->Collect(offered));
-    Array<GameInstanceSubsystemType> consoles(cooked.world.system);
-    for (const GameInstanceSubsystemType& type : offered) {
-        if (catalog->OwnerOf(type.key) == "Abilities") {
-            REQUIRE(consoles.TryPushBack(type));
-        }
-    }
-
-    REQUIRE(consoles.Size() == 1);
     {
-        ai_cooked::AiAssetWorld game(&cooked.assets.env.allocator);
-        game.subsystems[1] = AbilityWorldSubsystem::Type();
-        game.game.subsystems = consoles.View();
-        game.config.registerModuleTypes = &RegisterAbilityFixtures;
-        game.config.settings = &line.context;
-        REQUIRE(game.Start(*cooked.cooked.manager));
+        ConsoleGame game(cooked, line.context);
         CHECK(line.Run("game.abilities.list") == "no Actor has an ability system\n");
         CHECK(line.Run("game.abilities.dump").Contains("there is no local player with an ability"));
-        World& world = game.Current();
-        ObjectHandle pawn;
-        for (const ObjectHandle controller :
-             world.GetSubsystem<GameplayWorldSubsystem>()->Controllers()) {
-            const auto found = world.With<Controller>(
-                controller, [](const Controller& it) noexcept { return it.PawnHandle(); });
-            pawn = found ? found.Value() : pawn;
-        }
-
-        REQUIRE(!pawn.IsNull());
-        const SetSpec vitals{TypeIdOf<TestVitalsSet>(), {}};
-        (void)AddAbilities(world, pawn, Span<const SetSpec>(&vitals, 1));
+        // Pawn에 없으면 PlayerState의 것이고, 있으면 Pawn의 것이다.
+        (void)game.AddVitals(game.playerState);
+        CHECK(line.Run("game.abilities.dump").StartsWith("owner PlayerState#"));
+        const ObjectHandle own = game.AddVitals(game.pawn);
+        CHECK(!line.Run("game.abilities.dump").StartsWith("owner PlayerState#"));
         CHECK(line.Run("game.abilities.set_attribute mana 5") ==
               "TestVitalsSet.mana is 5 (base 5)\n");
-        REQUIRE(game.engine->RunFrame());
+        const auto changed = game.World().With<AbilitySystemComponent>(
+            own, [&](AbilitySystemComponent& abilities) noexcept {
+                const auto mana = abilities.Attribute(cooked.keys.mana);
+                return mana.HasValue() ? mana.Value().baseValue : 0.0f;
+            });
+        CHECK(changed && changed.Value() == 5.0f);
+        REQUIRE(game.game.engine->RunFrame());
     }
 
     CHECK(line.Run("game.abilities.list") == "no game is running\n");
+}
+
+// 콘솔로 건 효과를 들은 게임이 맵을 바꾼다. 읽느라 늦게 건 것도 같다.
+TEST(AbilityConsole_AnAppliedEffectMayOpenAMap) {
+    if constexpr (IsReleaseBuild) {
+        return;
+    }
+
+    for (const bool opens : {true, false}) {
+        PreloadScene cooked;
+        (void)cooked.AddMaxHealth(25.0f, EffectDurationPolicy::Infinite);
+        cooked.Publish();
+        ConsoleLine line(cooked.world.system);
+        ConsoleGame game(cooked, line.context);
+        const ObjectHandle component = game.AddVitals(game.pawn);
+        uint32 applied = 0;
+        auto watcher = AbilitySystemComponent::EffectWatcher::TryCreate(
+            cooked.world.system, [&](const AbilityEffectEvent& event) noexcept {
+                if (event.kind != AbilityEffectEventKind::Applied) {
+                    return;
+                }
+
+                ++applied;
+                MapDesc next;
+                next.name = "Next";
+                next.populate = opens ? nullptr : &RefuseToPopulate;
+                CHECK(game.game.client->WithInstance(
+                    [&](GameInstance& instance) noexcept { return instance.OpenWorld(next); }));
+            });
+        REQUIRE(watcher);
+        const auto watch = game.World().With<AbilitySystemComponent>(
+            component, [&](AbilitySystemComponent& abilities) noexcept {
+                return abilities.WatchEffects(Move(watcher.Value()));
+            });
+        REQUIRE(watch);
+        StringBuilder<> command(cooked.world.system);
+        command.AppendFormat("game.abilities.apply /Game/P{}", EffectScene::FirstPackage + 1);
+        CHECK(line.Run(command.View()).Contains("is loading"));
+        cooked.Settle();
+        CHECK(applied == 0);
+        REQUIRE(game.game.engine->RunFrame());
+        CHECK(applied == 1);
+        // 맵은 다음 프레임에 바뀐다.
+        (void)game.game.engine->RunFrame();
+        CHECK(applied == 1 && game.HasWorld() == opens);
+        CHECK(line.Run("game.abilities.list") ==
+              (opens ? StringView("no Actor has an ability system\n")
+                     : StringView("no game world is open\n")));
+    }
 }
 
 // 규칙을 정하지 않는 클라이언트는 보기만 한다.

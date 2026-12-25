@@ -1,5 +1,6 @@
 #include "ConsoleChoices.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NumberText.h>
@@ -12,13 +13,19 @@ bool IsSameName(StringView name, StringView text) noexcept {
     return EqualsIgnoringAsciiCase(name, text);
 }
 
-// "HealthSet.health"는 "health"로도 고른다.
+// "HealthSet.health"는 "health"로, "/Game/Abilities/Dash"는 "Dash"로도 고른다.
 bool IsSameLastPart(StringView name, StringView text) noexcept {
-    StringView before;
-    StringView last;
-    return name.Split(".", before, last, StringComparison::CaseSensitive,
-                      StringSearchDirection::FromEnd) &&
-           EqualsIgnoringAsciiCase(last, text);
+    for (const StringView separator : {StringView("."), StringView("/")}) {
+        StringView before;
+        StringView last;
+        if (name.Split(separator, before, last, StringComparison::CaseSensitive,
+                       StringSearchDirection::FromEnd) &&
+            EqualsIgnoringAsciiCase(last, text)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool IsPartOfName(StringView name, StringView text) noexcept {

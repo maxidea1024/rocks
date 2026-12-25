@@ -33,8 +33,9 @@ void AppendTagNames(const tags::TagDictionary& dictionary, Span<const tags::TagI
 // "HealthSet.health"다. 값이 있는 수치여야 한다.
 void AppendAttributeName(const AttributeNode& node, StringBuilderBase& out) noexcept;
 
-// 에셋의 이름이다. 아직 읽고 있으면 에셋 id다.
-void AppendAbilityName(const AbilityGrant& grant, StringBuilderBase& out) noexcept;
+// 에셋의 이름이다. 아직 읽고 있으면 경로이고, 경로를 모르면 에셋 id다.
+void AppendAbilityName(const World& world, const AbilityGrant& grant,
+                       StringBuilderBase& out) noexcept;
 
 } // namespace detail
 } // namespace rocks

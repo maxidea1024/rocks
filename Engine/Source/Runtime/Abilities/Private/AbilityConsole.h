@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Abilities/AbilityFailure.h>
 #include <Abilities/AbilityTemplateLease.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -45,7 +46,8 @@ public:
     // 않는다.
     void Close(const World& world) noexcept;
 
-    // 프레임마다 부른다. 다 읽은 효과를 걸고 결과를 로그에 남긴다.
+    // 다 읽은 효과를 걸고 결과를 로그에 남긴다. 기다리는 효과가 있으면 AbilityWorldSubsystem이
+    // World의 Tick에서 부른다. 효과를 들은 게임이 맵을 바꿔도 World가 그 안에서 사라지지 않는다.
     void Update() noexcept;
 
     void List(StringBuilderBase& out) noexcept;
@@ -56,7 +58,7 @@ public:
     void Give(StringView asset, StringView arguments, StringBuilderBase& out) noexcept;
     void Activate(StringView ability, StringView actor, StringBuilderBase& out) noexcept;
     void Cancel(StringView ability, StringView actor, StringBuilderBase& out) noexcept;
-    // arguments는 `[level] [actor]`다. 효과를 읽어야 하면 걸기는 Update로 미룬다.
+    // arguments는 `[level] [actor]`다. 효과를 읽어야 하면 걸기는 다음 Tick으로 미룬다.
     void Apply(StringView asset, StringView arguments, StringBuilderBase& out) noexcept;
     void Remove(StringView effect, StringView actor, StringBuilderBase& out) noexcept;
     void SetAttribute(StringView attribute, float value, StringView actor,
@@ -106,8 +108,9 @@ private:
     Optional<AssetId> FindAsset(StringView asset, TypeId type, StringView kind,
                                 StringBuilderBase& out) noexcept;
 
-    // ability의 시작 조건을 적는다.
-    void Explain(const Target& target, const Chosen& ability, StringBuilderBase& out) noexcept;
+    // ability의 시작 조건을 적는다. 답은 막은 첫 까닭이다. 묻지 못했으면 그것을 적고 비었다.
+    Optional<AbilityFailure> Explain(const Target& target, const Chosen& ability,
+                                     StringBuilderBase& out) noexcept;
     // 다 읽은 효과를 건다. 반환: 걸었는지다. 대상이 받지 않은 것도 거짓이다.
     bool ApplyLoaded(const PendingEffect& effect, StringBuilderBase& out) noexcept;
 

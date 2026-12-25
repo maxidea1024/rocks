@@ -853,20 +853,24 @@ TEST(AbilityExplain_WaitsForTheAsset) {
     StringBuilder<TextBytes> text(scene.world.system);
     const auto early = abilities.ExplainActivation(given.Value(), text);
     CHECK(early && early.Value() == AbilityFailure::NotReady);
+    // 읽기 전에도 경로로 부른다.
+    StringBuilder<> path(scene.world.system);
+    path.AppendFormat("/Game/P{}", ability_test::EffectScene::FirstPackage + 1);
     StringBuilder<> expected(scene.world.system);
     expected.AppendFormat("{} (ability 1) can't start: NotReady\n"
                           "  BLOCKED its assets aren't ready yet\n",
-                          PreloadScene::Id(1));
+                          path.View());
     CHECK(text.View() == expected.View());
     text.Clear();
     REQUIRE(DescribeAbilities(*scene.world.world, component, text));
     expected.Clear();
-    expected.AppendFormat("  1 {}: level 2, loading\n", PreloadScene::Id(1));
+    expected.AppendFormat("  1 {}: level 2, loading\n", path.View());
     CHECK(text.View().Find(expected.View()) != IndexNone);
     scene.Settle();
     text.Clear();
     const auto ready = abilities.ExplainActivation(given.Value(), text);
     CHECK(ready && ready.Value() == AbilityFailure::None);
+    CHECK(text.View().StartsWith(path.View()));
 }
 
 } // namespace ability_describe_tests_file

@@ -53,8 +53,4 @@ void AbilityConsoleSubsystem::OnWorldClosing(GameInstance&, World& world) noexce
     console_->Close(world);
 }
 
-void AbilityConsoleSubsystem::OnInstanceTick(GameInstance&) noexcept {
-    console_->Update();
-}
-
 } // namespace rocks::detail

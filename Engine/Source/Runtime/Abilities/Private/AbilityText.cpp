@@ -4,6 +4,8 @@
 #include "AttributeNode.h"
 #include "AttributeSetRecord.h"
 
+#include <Abilities/AbilityWorldSubsystem.h>
+#include <AssetRuntime/AssetManager.h>
 #include <Object/Object.h>
 #include <World/World.h>
 
@@ -46,9 +48,19 @@ void AppendAttributeName(const AttributeNode& node, StringBuilderBase& out) noex
     out.AppendFormat("{}.{}", ShortTypeName(node.set->type.Name()), node.name);
 }
 
-void AppendAbilityName(const AbilityGrant& grant, StringBuilderBase& out) noexcept {
+void AppendAbilityName(const World& world, const AbilityGrant& grant,
+                       StringBuilderBase& out) noexcept {
     if (grant.templates) {
         out.Append(grant.Definition().name.View());
+        return;
+    }
+
+    const auto* const subsystem = world.GetSubsystem<AbilityWorldSubsystem>();
+    const AssetManager* const manager = subsystem != nullptr ? subsystem->Manager() : nullptr;
+    const auto path = manager != nullptr ? manager->PathOf(grant.asset)
+                                         : Result<StringView>::Failure(ErrorCode::NotFound);
+    if (path) {
+        out.Append(path.Value());
     } else {
         out.AppendFormat("{}", grant.asset);
     }

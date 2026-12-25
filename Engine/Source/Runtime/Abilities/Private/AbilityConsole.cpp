@@ -5,6 +5,7 @@
 #include "AbilitySystemAccess.h"
 #include "AbilitySystemState.h"
 #include "AbilityText.h"
+#include "AbilityWorldState.h"
 #include "ActiveEffect.h"
 #include "ConsoleChoices.h"
 #include "ConsoleTarget.h"
@@ -23,6 +24,7 @@
 #include <Abilities/DescribeAbilities.h>
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NumberText.h>
 #include <Object/SoftObjectRef.h>
@@ -34,15 +36,22 @@ namespace {
 
 constexpr float DefaultLevel = 1.0f;
 
-// arguments가 수로 시작하면 그것을 떼어 돌려준다. 아니면 1이다.
-float TakeLevel(StringView& arguments) noexcept {
+// arguments가 수로 시작하면 그것을 떼어 돌려준다. 아니면 1이다. 쓸 수 없는 수면 out에 알리고
+// 비었다.
+Optional<float> TakeLevel(StringView& arguments, StringBuilderBase& out) noexcept {
     const StringView text = arguments.TrimAscii();
     usize end = 0;
     while (end < text.ByteCount() && text.Data()[end] != ' ' && text.Data()[end] != '\t') {
         ++end;
     }
 
-    const auto level = TryParseFloat(text.SliceBytes(0, end));
+    const StringView number = text.SliceBytes(0, end);
+    const auto level = TryParseFloat(number);
+    if (level ? !math::IsFinite(level.Value()) : level.Error() == ErrorCode::Overflow) {
+        out.AppendFormat("{} can't be a level\n", number);
+        return {};
+    }
+
     if (!level) {
         return DefaultLevel;
     }
@@ -98,6 +107,11 @@ void AbilityConsole::Close(const World& world) noexcept {
     }
 
     pending_.Clear();
+    const auto* const subsystem = world_->GetSubsystem<AbilityWorldSubsystem>();
+    if (subsystem != nullptr && subsystem->State() && subsystem->State()->console == this) {
+        subsystem->State()->console = nullptr;
+    }
+
     world_ = nullptr;
 }
 
@@ -108,6 +122,7 @@ void AbilityConsole::Update() noexcept {
             continue;
         }
 
+        // 효과를 들은 게임 코드가 콘솔을 다시 쓸 수 있으므로 먼저 뺀다.
         const PendingEffect effect = Move(pending_[index]);
         (void)pending_.TryRemoveAt(index, 1);
         StringBuilder<> text(*allocator_);
@@ -156,8 +171,9 @@ Optional<AbilityConsole::Chosen> AbilityConsole::FindAbility(const Target& targe
     ConsoleChoices choices("ability", *allocator_);
     for (const SharedPtr<AbilityGrant>& grant : target.state->Abilities().Grants()) {
         if (!grant->gone && !grant->IsLeaving()) {
-            choices.Add(grant->serial,
-                        [&](StringBuilderBase& name) noexcept { AppendAbilityName(*grant, name); });
+            choices.Add(grant->serial, [&](StringBuilderBase& name) noexcept {
+                AppendAbilityName(*world_, *grant, name);
+            });
         }
     }
 
@@ -203,14 +219,21 @@ Optional<AssetId> AbilityConsole::FindAsset(StringView asset, TypeId type, Strin
     }
 
     auto id = manager->FindByPath(asset);
-    if (!id) {
-        // 이름이 없는 에셋은 id로 적힌다.
-        id = AssetId::TryParse(asset);
+    if (!id && id.Error() == ErrorCode::NotFound) {
+        // 경로를 모르는 에셋은 id로 적힌다.
+        const auto parsed = AssetId::TryParse(asset);
+        id = parsed ? Result<AssetId>::Success(parsed.Value())
+                    : Result<AssetId>::Failure(ErrorCode::NotFound);
     }
 
     const auto found = id ? manager->AssetType(id.Value()) : Result<TypeId>::Failure(id.Error());
     if (!found) {
-        out.AppendFormat("there is no asset \"{}\"\n", asset);
+        if (found.Error() == ErrorCode::NotFound) {
+            out.AppendFormat("there is no asset \"{}\"\n", asset);
+        } else {
+            out.AppendFormat("can't look for \"{}\" ({})\n", asset, ErrorCodeName(found.Error()));
+        }
+
         return {};
     }
 
@@ -232,6 +255,11 @@ void AbilityConsole::List(StringBuilderBase& out) noexcept {
 
     bool found = false;
     world_->ForEachActor([&](ObjectHandle actor) noexcept {
+        // 대상으로 고를 수 없는 것이다.
+        if (world_->IsDestroyRequested(actor)) {
+            return;
+        }
+
         const ObjectHandle component =
             world_->FindComponent(actor, TypeIdOf<AbilitySystemComponent>());
         const SharedPtr<AbilitySystemState> state =
@@ -272,12 +300,12 @@ void AbilityConsole::Why(StringView ability, StringView actor, StringBuilderBase
 
     if (const Optional<Chosen> chosen = FindAbility(target.Value(), ability, out);
         chosen.HasValue()) {
-        Explain(target.Value(), chosen.Value(), out);
+        (void)Explain(target.Value(), chosen.Value(), out);
     }
 }
 
-void AbilityConsole::Explain(const Target& target, const Chosen& ability,
-                             StringBuilderBase& out) noexcept {
+Optional<AbilityFailure> AbilityConsole::Explain(const Target& target, const Chosen& ability,
+                                                 StringBuilderBase& out) noexcept {
     const auto explained = world_->With<AbilitySystemComponent>(
         target.component, [&](AbilitySystemComponent& abilities) noexcept {
             return abilities.ExplainActivation(AbilityHandle(target.component, ability.serial),
@@ -286,14 +314,18 @@ void AbilityConsole::Explain(const Target& target, const Chosen& ability,
     if (!explained) {
         out.AppendFormat("can't check {} ({})\n", ability.name.View(),
                          ErrorCodeName(explained.Error()));
+        return {};
     }
+
+    return explained.Value();
 }
 
 // --- 능력 ---
 
 void AbilityConsole::Give(StringView asset, StringView arguments, StringBuilderBase& out) noexcept {
-    const float level = TakeLevel(arguments);
-    const Optional<Target> target = FindTarget(arguments, Use::Change, out);
+    const Optional<float> level = TakeLevel(arguments, out);
+    const Optional<Target> target =
+        level.HasValue() ? FindTarget(arguments, Use::Change, out) : Optional<Target>{};
     if (!target.HasValue()) {
         return;
     }
@@ -312,7 +344,7 @@ void AbilityConsole::Give(StringView asset, StringView arguments, StringBuilderB
                 return Given::Failure(assigned.Error());
             }
 
-            auto made = abilities.GiveAbility(definition, level);
+            auto made = abilities.GiveAbility(definition, level.Value());
             isLoading = made && abilities.AbilityData(made.Value()) == nullptr;
             return made;
         });
@@ -322,8 +354,8 @@ void AbilityConsole::Give(StringView asset, StringView arguments, StringBuilderB
     }
 
     AppendObjectName(*world_, target.Value().actor, out);
-    out.AppendFormat(" has {} as ability {}, level {:.6g}{}\n", asset, given.Value().serial, level,
-                     isLoading ? StringView("; it is still loading") : StringView());
+    out.AppendFormat(" has {} as ability {}, level {:.6g}{}\n", asset, given.Value().serial,
+                     level.Value(), isLoading ? StringView("; it is still loading") : StringView());
 }
 
 void AbilityConsole::Activate(StringView ability, StringView actor,
@@ -362,7 +394,13 @@ void AbilityConsole::Activate(StringView ability, StringView actor,
 
     out.AppendFormat("{} didn't start: {}\n", chosen.name.View(),
                      AbilityFailureName(activated.Value().failure));
-    Explain(target.Value(), chosen, out);
+    StringBuilder<> why(*allocator_);
+    const Optional<AbilityFailure> now = Explain(target.Value(), chosen, why);
+    if (now.HasValue() && now.Value() == AbilityFailure::None) {
+        out.Append("nothing blocks it now, so something stopped it while it was starting\n");
+    } else {
+        out.Append(why.View());
+    }
 }
 
 void AbilityConsole::Cancel(StringView ability, StringView actor, StringBuilderBase& out) noexcept {
@@ -395,8 +433,9 @@ void AbilityConsole::Cancel(StringView ability, StringView actor, StringBuilderB
 
 void AbilityConsole::Apply(StringView asset, StringView arguments,
                            StringBuilderBase& out) noexcept {
-    const float level = TakeLevel(arguments);
-    const Optional<Target> target = FindTarget(arguments, Use::Change, out);
+    const Optional<float> level = TakeLevel(arguments, out);
+    const Optional<Target> target =
+        level.HasValue() ? FindTarget(arguments, Use::Change, out) : Optional<Target>{};
     if (!target.HasValue()) {
         return;
     }
@@ -407,15 +446,16 @@ void AbilityConsole::Apply(StringView asset, StringView arguments,
     }
 
     PendingEffect effect{
-        {}, String(*allocator_), target.Value().component, target.Value().actor, level};
+        {}, String(*allocator_), target.Value().component, target.Value().actor, level.Value()};
     SoftObjectRef<AbilityEffect> ref(*allocator_);
+    auto* const subsystem = world_->GetSubsystem<AbilityWorldSubsystem>();
     auto prepared = effect.asset.TryAppend(asset);
     if (prepared) {
         prepared = ref.TryAssign(id.Value(), {});
     }
 
     if (prepared) {
-        auto lease = world_->GetSubsystem<AbilityWorldSubsystem>()->Preload(ref);
+        auto lease = subsystem->Preload(ref);
         prepared = lease ? Result<void>::Success() : Result<void>::Failure(lease.Error());
         if (lease) {
             effect.lease = Move(lease.Value());
@@ -425,6 +465,7 @@ void AbilityConsole::Apply(StringView asset, StringView arguments,
     if (prepared && !effect.lease.IsFinished()) {
         prepared = pending_.TryPushBack(Move(effect));
         if (prepared) {
+            subsystem->State()->console = this;
             out.AppendFormat("{} is loading; the result goes to the log\n", asset);
             return;
         }
@@ -446,11 +487,12 @@ bool AbilityConsole::ApplyLoaded(const PendingEffect& effect, StringBuilderBase&
         return false;
     }
 
-    // 읽는 동안 Actor가 사라졌을 수 있다.
+    // 읽는 동안 Actor나 컴포넌트가 사라졌을 수 있다.
     if (!AbilitySystemAccess::StateOf(*world_, effect.component)) {
         out.AppendFormat("{} is not applied, because ", asset);
         AppendObjectName(*world_, effect.actor, out);
-        out.Append(" left the world\n");
+        out.Append(world_->HasActor(effect.actor) ? StringView(" has no ability system any more\n")
+                                                  : StringView(" left the world\n"));
         return false;
     }
 

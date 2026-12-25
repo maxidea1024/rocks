@@ -172,10 +172,10 @@ usize CountRunning(const AbilityGrant& grant) noexcept {
     return running;
 }
 
-void DescribeAbility(const AbilityList& abilities, const AbilityGrant& grant,
+void DescribeAbility(const World& world, const AbilityList& abilities, const AbilityGrant& grant,
                      const tags::TagDictionary& dictionary, StringBuilderBase& out) noexcept {
     out.AppendFormat("  {} ", grant.serial);
-    detail::AppendAbilityName(grant, out);
+    detail::AppendAbilityName(world, grant, out);
     out.AppendFormat(": level {:.6g}", grant.level);
     // 빼는 가운데의 능력도 prepared가 꺼져 있다.
     if (!grant.prepared && !grant.IsLeaving()) {
@@ -246,7 +246,7 @@ void Describe(World& world, const AbilitySystemState& state, StringBuilderBase& 
 
     for (const SharedPtr<AbilityGrant>& grant : abilities.Grants()) {
         if (!grant->gone) {
-            DescribeAbility(abilities, *grant, owned->Dictionary(), out);
+            DescribeAbility(world, abilities, *grant, owned->Dictionary(), out);
         }
     }
 

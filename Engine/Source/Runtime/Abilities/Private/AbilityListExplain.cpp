@@ -82,7 +82,7 @@ public:
         }
 
         StringBuilder<> text(*list_.allocator_);
-        AppendAbilityName(grant_, text);
+        AppendAbilityName(list_.owner_.Component().GetWorld(), grant_, text);
         text.AppendFormat(" (ability {}) ", grant_.serial);
         if (failure_ == AbilityFailure::None) {
             text.Append("can start\n");

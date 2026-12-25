@@ -20,7 +20,6 @@ public:
     Result<void> OnWorldOpening(GameInstance& game, World& world,
                                 const MapDesc& map) noexcept override;
     void OnWorldClosing(GameInstance& game, World& world) noexcept override;
-    void OnInstanceTick(GameInstance& game) noexcept override;
 
 private:
     UniquePtr<AbilityConsole> console_;

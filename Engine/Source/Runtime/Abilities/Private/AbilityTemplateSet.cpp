@@ -6,6 +6,7 @@
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityEffect.h>
 #include <Abilities/AbilityTemplateSet.h>
+#include <AssetRuntime/AssetManager.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/Log.h>
@@ -86,9 +87,10 @@ private:
 class AbilityTemplateBuilder {
 public:
     AbilityTemplateBuilder(ObjectRegistry& assets, const ObjectAccessContext& access,
-                           const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
+                           const tags::TagDictionary& dictionary, Allocator& allocator,
+                           const AssetManager* manager) noexcept
         : assets_(assets), access_(access), dictionary_(dictionary), allocator_(allocator),
-          effects_(allocator), abilities_(allocator) {
+          manager_(manager), effects_(allocator), abilities_(allocator) {
     }
 
     // 뿌리 효과가 effect인 사본이다.
@@ -363,7 +365,7 @@ private:
         return Result<void>::Success();
     }
 
-    // 패키지의 대표 에셋은 이름이 비어 있으므로 에셋 id로 부른다.
+    // 패키지의 대표 에셋은 이름이 비어 있으므로 경로로 부른다. 경로를 모르면 에셋 id다.
     Result<void> ReadName(ObjectHandle handle, AssetId asset, String& out) noexcept {
         if (auto named = assets_.GetName(access_, handle, out); !named) {
             return named;
@@ -371,6 +373,12 @@ private:
 
         if (!out.IsEmpty()) {
             return Result<void>::Success();
+        }
+
+        if (manager_ != nullptr) {
+            if (const auto path = manager_->PathOf(asset)) {
+                return out.TryAssign(path.Value());
+            }
         }
 
         StringBuilder<AssetIdTextBytes> text(allocator_);
@@ -385,6 +393,8 @@ private:
     const ObjectAccessContext& access_;
     const tags::TagDictionary& dictionary_;
     Allocator& allocator_;
+    // 없어도 된다.
+    const AssetManager* manager_;
     AssetNumbers effects_;
     AssetNumbers abilities_;
     bool broken_ = false;
@@ -392,27 +402,28 @@ private:
 
 Built BuildAbilityTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
                               ObjectHandle effect, const tags::TagDictionary& dictionary,
-                              Allocator& allocator) noexcept {
-    return AbilityTemplateBuilder(assets, access, dictionary, allocator).RunEffect(effect);
+                              Allocator& allocator, const AssetManager* manager) noexcept {
+    return AbilityTemplateBuilder(assets, access, dictionary, allocator, manager).RunEffect(effect);
 }
 
 Built BuildTagEffectTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
                                 ObjectHandle table, const tags::TagDictionary& dictionary,
-                                Allocator& allocator) noexcept {
-    return AbilityTemplateBuilder(assets, access, dictionary, allocator).RunTable(table);
+                                Allocator& allocator, const AssetManager* manager) noexcept {
+    return AbilityTemplateBuilder(assets, access, dictionary, allocator, manager).RunTable(table);
 }
 
 Built BuildAbilityDefinitionTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
                                         ObjectHandle definition,
-                                        const tags::TagDictionary& dictionary,
-                                        Allocator& allocator) noexcept {
-    return AbilityTemplateBuilder(assets, access, dictionary, allocator).RunDefinition(definition);
+                                        const tags::TagDictionary& dictionary, Allocator& allocator,
+                                        const AssetManager* manager) noexcept {
+    return AbilityTemplateBuilder(assets, access, dictionary, allocator, manager)
+        .RunDefinition(definition);
 }
 
 Built BuildAbilityInputMapTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
                                       ObjectHandle map, const tags::TagDictionary& dictionary,
-                                      Allocator& allocator) noexcept {
-    return AbilityTemplateBuilder(assets, access, dictionary, allocator).RunInputMap(map);
+                                      Allocator& allocator, const AssetManager* manager) noexcept {
+    return AbilityTemplateBuilder(assets, access, dictionary, allocator, manager).RunInputMap(map);
 }
 
 Result<void> ValidateAbilityEffect(ObjectRegistry& assets, const ObjectAccessContext& access,
