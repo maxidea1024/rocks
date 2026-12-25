@@ -16,6 +16,7 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Localization/Text.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Clock.h>
 #include <Progress/ProgressBinding.h>
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressScope.h>
@@ -42,9 +43,18 @@ constexpr uint32 DefaultGrassMapsRendering = 3;
 // Tick마다 계산하는 생성 키 수다. 큰 지형을 처음 열어도 프레임이 멈추지 않게 한다.
 constexpr usize GrassKeysPerTick = 32;
 
-// Finish가 component 하나를 다시 요청하는 횟수의 한도다. 렌더러의 Wait가 요청마다 셰이더와 텍스처를
-// 진행하므로 보통은 몇 번이면 된다. 넘으면 낡은 것으로 남기고 다음 Tick이 이어 간다.
+// Finish가 component 하나를 다시 요청하는 횟수의 한도다. 렌더러가 읽는 중일 때의 요청은 세지
+// 않으므로 보통은 몇 번이면 된다. 넘으면 낡은 것으로 남기고 다음 Tick이 이어 간다.
 constexpr uint32 MaxGrassFinishRetries = 256;
+
+// Finish에서 렌더러가 읽는 것도 없는데 결과가 이어서 오지 않은 Wait의 한도다. 넘으면 그리지 못하는
+// 것으로 보고 그만둔다(렌더러의 결함으로 저장이나 명령이 끝나지 않는 일을 막는다).
+constexpr uint32 MaxGrassIdleWaits = 1024;
+
+// Finish에서 읽는 것의 수가 바뀌지 않는 시간의 기본 한도다. UE는 30초지만 셰이더를 그 안에서 강제로
+// 컴파일한다. 여기서는 다른 스레드의 컴파일을 기다리므로 큰 셰이더 하나보다 훨씬 길게 둔다.
+constexpr uint32 DefaultLoadingStallMilliseconds = 10 * 60 * 1000;
+constexpr uint64 NanosecondsPerMillisecond = 1'000'000;
 
 // Tick마다 다시 묻는 숨긴 component의 한도다. 지형 Actor마다 하나씩 묻는다.
 constexpr uint32 MaxHiddenGrassProbes = 16;
@@ -69,7 +79,8 @@ double NearestViewDistanceSquared(Span<const Vec3d> views, const Vec3d& center) 
 TerrainGrassBuilder::TerrainGrassBuilder(World& world, editor::TransactionHistory& history,
                                          TerrainGrassMaterialSource& materials) noexcept
     : world_(world), history_(history), materials_(materials),
-      maxRendering_(DefaultGrassMapsRendering) {
+      maxRendering_(DefaultGrassMapsRendering),
+      loadingStallMilliseconds_(DefaultLoadingStallMilliseconds) {
 }
 
 TerrainGrassBuilder::~TerrainGrassBuilder() {
@@ -90,6 +101,10 @@ void TerrainGrassBuilder::SetRenderer(TerrainGrassMapRenderer* renderer) noexcep
 
 void TerrainGrassBuilder::SetMaxRendering(uint32 count) noexcept {
     maxRendering_ = count == 0 ? 1 : count;
+}
+
+void TerrainGrassBuilder::SetLoadingStallLimit(uint32 milliseconds) noexcept {
+    loadingStallMilliseconds_ = milliseconds;
 }
 
 bool TerrainGrassBuilder::IsGone(ErrorCode error) noexcept {
@@ -121,6 +136,7 @@ void TerrainGrassBuilder::Tick() noexcept {
     ++tick_;
     isSuspended_ = false;
     isSaveCancelled_ = false;
+    isStalled_ = false;
     warnedCount_ = 0;
     if (IsEditing()) {
         UpdatePending();
@@ -392,7 +408,7 @@ void TerrainGrassBuilder::SpreadHidden(const Entry& asked, bool isShown) noexcep
 void TerrainGrassBuilder::Retry(Entry& entry, State state) noexcept {
     entry.state = state;
     entry.triedTick = tick_;
-    entry.retryCount += isFinishing_ ? 1 : 0;
+    entry.retryCount += isFinishing_ && renderer_->LoadingCount(world_) == 0 ? 1 : 0;
 }
 
 Result<void> TerrainGrassBuilder::CaptureInputs(Entry& entry,
@@ -463,7 +479,7 @@ Result<void> TerrainGrassBuilder::CaptureInputs(Entry& entry,
 uint32 TerrainGrassBuilder::TakeResults() noexcept {
     uint32 stored = 0;
     TerrainGrassMapResult result;
-    while (renderer_->Take(result)) {
+    while (renderer_->Take(world_, result)) {
         Entry* entry = nullptr;
         for (Entry& candidate : entries_) {
             if (candidate.state == State::Rendering && candidate.ticket == result.ticket) {
@@ -614,7 +630,7 @@ TerrainGrassBuildSummary TerrainGrassBuilder::Finish() noexcept {
                                ? ProgressBinding::Bind(task.Id(), ProgressBindingRole::Primary)
                                : Result<ProgressBinding>::Failure(ErrorCode::NotReady);
             ProgressScope progress(static_cast<double>(pending));
-            summary.built = FinishRequests(progress, summary.isCancelled);
+            FinishRequests(progress, summary);
         }
 
         if (task.IsValid()) {
@@ -626,7 +642,7 @@ TerrainGrassBuildSummary TerrainGrassBuilder::Finish() noexcept {
         CheckEntries(NumericLimits<usize>::Max());
     }
 
-    if (summary.isCancelled) {
+    if (summary.isCancelled && !summary.isUnknown) {
         // 견주지 못한 것을 낡았다고 세지 않게 마저 견준다. 그리지는 않는다.
         CheckEntries(NumericLimits<usize>::Max());
     }
@@ -636,14 +652,39 @@ TerrainGrassBuildSummary TerrainGrassBuilder::Finish() noexcept {
     }
 
     isFinishing_ = false;
-    CountRemaining(summary);
+    if (!summary.isUnknown) {
+        CountRemaining(summary);
+    }
+
     UpdatePending();
     return summary;
 }
 
-uint32 TerrainGrassBuilder::FinishRequests(ProgressScope& progress, bool& isCancelled) noexcept {
-    uint32 built = 0;
+void TerrainGrassBuilder::FinishRequests(ProgressScope& progress,
+                                         TerrainGrassBuildSummary& summary) noexcept {
+    uint32 idleWaits = 0;
+    uint64 loadingCount = renderer_->LoadingCount(world_);
+    uint64 loadingChangedAt = platform::MonotonicNanoseconds();
     while (!progress.IsCancellationRequested()) {
+        // 그리는 동안 장치를 잃을 수 있다.
+        if (!CanRender() || idleWaits >= MaxGrassIdleWaits) {
+            Log::Error(LogTerrainEditor,
+                       "The renderer stopped before the grass maps were finished; {Count} of them "
+                       "were being drawn",
+                       static_cast<uint64>(RenderingCount()));
+            isStalled_ = true;
+            CancelAll();
+            return;
+        }
+
+        // 장면을 진행하는 동안 머티리얼이나 지형이 바뀔 수 있다.
+        if (!ScanIfChanged()) {
+            summary.isUnknown = true;
+            CancelAll();
+            return;
+        }
+
+        RefreshBusy();
         // 한 Tick에 한 번씩만 시도하므로 돌 때마다 센다.
         ++tick_;
         CheckEntries(GrassKeysPerTick);
@@ -658,26 +699,52 @@ uint32 TerrainGrassBuilder::FinishRequests(ProgressScope& progress, bool& isCanc
             }
 
             if (!isLeft) {
-                return built;
+                return;
             }
 
             progress.Tick();
             continue;
         }
 
+        const usize rendering = RenderingCount();
         renderer_->Wait(world_);
         const uint32 stored = TakeResults();
-        built += stored;
+        const uint64 left = renderer_->LoadingCount(world_);
+        const bool isIdle = RenderingCount() == rendering && left == 0;
+        idleWaits = isIdle ? idleWaits + 1 : 0;
+        summary.built += stored;
         if (stored == 0) {
             progress.Tick();
         } else {
             progress.EnterStep(static_cast<double>(stored));
         }
+
+        if (stored == 0 && renderer_->IsPostponed(world_)) {
+            Log::Warning(LogTerrainEditor,
+                         "Saved assets have not reached the terrain yet; its grass maps are built "
+                         "after the next editor update");
+            CancelAll();
+            return;
+        }
+
+        const uint64 now = platform::MonotonicNanoseconds();
+        if (stored != 0 || left != loadingCount) {
+            loadingCount = left;
+            loadingChangedAt = now;
+        } else if (left != 0 && now - loadingChangedAt >=
+                                    loadingStallMilliseconds_ * NanosecondsPerMillisecond) {
+            Log::Error(LogTerrainEditor,
+                       "The grass maps were not finished: {Count} assets or shaders are still "
+                       "loading and made no progress for {Milliseconds} ms",
+                       left, loadingStallMilliseconds_);
+            isStalled_ = true;
+            CancelAll();
+            return;
+        }
     }
 
     CancelAll();
-    isCancelled = true;
-    return built;
+    summary.isCancelled = true;
 }
 
 void TerrainGrassBuilder::CountRemaining(TerrainGrassBuildSummary& summary) const noexcept {
@@ -695,7 +762,7 @@ void TerrainGrassBuilder::CountRemaining(TerrainGrassBuildSummary& summary) cons
 }
 
 void TerrainGrassBuilder::ProcessBeforeSave() noexcept {
-    if (isSaveCancelled_ || !CanRender()) {
+    if (isSaveCancelled_ || isStalled_ || !CanRender()) {
         return;
     }
 

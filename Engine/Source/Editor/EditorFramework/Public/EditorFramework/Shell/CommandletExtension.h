@@ -28,6 +28,10 @@ struct CommandletExtension {
     // 소문자, 숫자, '-'다. 등록을 놓을 때까지 산다(모듈 상수).
     StringView name{};
     Run run{};
+    // 머티리얼을 그려야 하는 명령이다(53.3.1절). 호스트가 그래픽 backend를 싣고 셸이 장치와 장면
+    // 연결을 연 뒤에 run을 부른다. 열지 못하면 부르지 않는다. 장치와 셰이더를 기다리므로 필요한
+    // 명령만 켠다.
+    bool needsScene = false;
     // 등록이 남은 동안 run의 코드를 보존한다.
     ModuleLease lease{};
 };

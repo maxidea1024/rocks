@@ -1,4 +1,5 @@
 #include "StrataCommand.h"
+#include "StrataGraphics.h"
 #include "StrataLog.h"
 #include "StrataModules.h"
 #include "StrataSettings.h"
@@ -12,7 +13,6 @@
 #include <Core/Move.h>
 #include <Core/Optional.h>
 #include <Core/Text/StringBuilder.h>
-#include <Graphics/GraphicsBackendRegistry.h>
 #include <ModuleLoader/HostServices.h>
 #include <EditorShellApi/EditorShell.h>
 #include <HostConfig/HostSettings.h>
@@ -70,13 +70,6 @@ constexpr rocks::splash::StartupStep StrataStartupSteps[] = {
 constexpr rocks::StringView StrataStartupProfileRelative = "Saved/Startup/StartupProfile.json";
 constexpr rocks::StringView StrataStartupProfileTarget = "RocksStrata";
 constexpr rocks::usize StrataStartupProfilePathBytes = EngineDirectoryBytes + 64;
-// 그래픽 backend 선택이다(`--graphics=D3D11` 등 — BackendName 철자,
-// Docs/Design/RocksStrata 16.12절).
-constexpr rocks::StringView GraphicsArgument = "--graphics=";
-// 플랫폼 기본 backend다(Windows D3D12, 그 밖 Vulkan — 전처리기 분기는 native backend 폴더만 쓴다).
-constexpr rocks::graphics::Backend DefaultGraphicsBackend =
-    ROCKS_PLATFORM_WINDOWS ? rocks::graphics::Backend::D3D12 : rocks::graphics::Backend::Vulkan;
-
 // Output Log 패널이 쥐는 최근 로그 건수다(Docs/Design/RocksStrata 21장 STD38 — 가장 오래된 것부터
 // 덮는다).
 constexpr rocks::usize StrataOutputLogCapacity = 10000;
@@ -136,30 +129,6 @@ rocks::StringView ArgumentValue(rocks::Span<const rocks::StringView> arguments,
     }
 
     return {};
-}
-
-// `--graphics=<이름>` 값이다(없으면 플랫폼 기본, 모르는 이름은 Error와 함께 실패).
-rocks::Result<rocks::graphics::Backend>
-SelectGraphicsBackend(rocks::Span<const rocks::StringView> arguments) noexcept {
-    for (const rocks::StringView argument : arguments) {
-        if (!argument.StartsWith(GraphicsArgument)) {
-            continue;
-        }
-
-        const rocks::StringView name = argument.SliceBytes(
-            GraphicsArgument.ByteCount(), argument.ByteCount() - GraphicsArgument.ByteCount());
-        auto parsed = rocks::graphics::ParseBackendName(name);
-        if (!parsed || rocks::graphics::BackendModuleName(parsed.Value()).IsEmpty()) {
-            rocks::Log::Error(rocks::editor::LogRocksStrata,
-                              "Unknown or unavailable graphics backend '{Backend}'", name);
-            return rocks::Result<rocks::graphics::Backend>::Failure(
-                rocks::ErrorCode::InvalidArgument);
-        }
-
-        return parsed;
-    }
-
-    return rocks::Result<rocks::graphics::Backend>::Success(DefaultGraphicsBackend);
 }
 
 // 호스트 범위 진행 중계다(Docs/Design/RocksStrata 28장 STD98, ProgressReporting 7.1절). 켜지
@@ -652,28 +621,17 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         args.hideSplash = &HideSplash;
     }
 
-    auto backend = SelectGraphicsBackend(arguments);
+    auto backend = rocks::editor::SelectStrataGraphicsBackend(arguments);
     if (!backend) {
         return GraphicsBackendFailed;
     }
 
     args.graphicsBackend = backend.Value();
-    // 그래픽 backend 등록부다(16.12절). backend 모듈 Shutdown이 프로세스 끝 로더 종료에서도 이
-    // 객체에 닿으므로 프로세스 수명이다. 서비스 등록은 셸이 끝나면 뗀다.
-    static rocks::graphics::GraphicsBackendRegistry graphicsBackends;
-    if (auto registered = context.Modules().Services().Register(graphicsBackends); !registered) {
-        rocks::Log::Error(rocks::editor::LogRocksStrata,
-                          "The graphics backend registry could not be registered ({Error})",
-                          rocks::ErrorCodeName(registered.Error()));
+    // 그래픽 backend 등록부다(16.12절). 서비스 등록은 셸이 끝나면 뗀다.
+    rocks::editor::StrataGraphicsBackends graphicsBackends(context.Modules());
+    if (!graphicsBackends.IsRegistered()) {
         return GraphicsBackendFailed;
     }
-
-    struct ServiceScope {
-        rocks::ModuleLoader& modules;
-        ~ServiceScope() {
-            (void)modules.Services().Unregister(graphicsBackends);
-        }
-    } serviceScope{context.Modules()};
 
     // 셰이더 호스트 시작은 셰이더 타입 등록만 한다(컴파일은 셸의 lane 시작 — HostServices에 둔다).
     rocks::ui::StandaloneShaderHost shaderHost(context.Modules());
@@ -699,7 +657,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
 
     splash.Enter(rocks::splash::StartupStep::Content);
     if (const int failed = rocks::editor::LoadStrataModules(context.Modules(), args.graphicsBackend,
-                                                            graphicsBackends);
+                                                            graphicsBackends.Registry());
         failed != 0) {
         return failed;
     }

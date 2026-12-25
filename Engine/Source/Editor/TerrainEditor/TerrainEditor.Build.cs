@@ -43,7 +43,8 @@ public sealed class TerrainEditor : EngineModuleRules
     // (section 8.9.4, stage TN7c3) and of the spline falloff modulation (section 8.12.3).
     // AssetCooker, MaterialCook and MaterialSchema: reading the grass outputs of saved terrain materials (section 6.8.2, stage TN11d1).
     // ContentHashing: the state of a texture that terrain texture patches read (section 15.5).
-    // Progress: the window shown while grass maps are finished before a save.
+    // Progress: the window shown while grass maps are finished before a save. Engine: the list of background work, which tells whether
+    // the shaders that a grass map waits for still make progress.
     protected override string[] PrivateDependencies => ["Config", "AssetCooker", "AssetDatabase", "AssetRuntime", "ContentHashing", "DesktopDialogs", "PhysicsAssets", "ModuleLoader", "EditorShellApi",
-        "EditorFramework", "EditorViewport", "Input", "Inspector", "LevelEditor", "Localization", "MaterialCook", "MaterialSchema", "PlatformWindow", "Progress", "ReflectionText", "Task", "TextureTools", "ToolElements", "UiCore", "UiFramework"];
+        "EditorFramework", "EditorViewport", "Engine", "Input", "Inspector", "LevelEditor", "Localization", "MaterialCook", "MaterialSchema", "PlatformWindow", "Progress", "ReflectionText", "Task", "TextureTools", "ToolElements", "UiCore", "UiFramework"];
 }

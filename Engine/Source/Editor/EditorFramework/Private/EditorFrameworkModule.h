@@ -70,6 +70,10 @@ public:
 
     Result<void> CollectCommandlets(Array<StringView>& out) const noexcept override;
 
+    bool CommandletNeedsScene(StringView name) const noexcept override {
+        return extensions_.CommandletNeedsScene(name);
+    }
+
     Result<int32> RunCommandlet(const ShellCommandletArgs& args,
                                 CommandletOutput& output) noexcept override;
 

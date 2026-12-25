@@ -9,7 +9,7 @@
 #include <TerrainMaterial/Nodes/TerrainPhysicalMaterialOutputProperties.generated.h>
 
 // 지형 출력 노드(grass, 물리 재질)의 번역 시험이다(Docs/Design/Terrain 14.6.3절): 번호와 연결 없는
-// 입력, 최대 수, 물리 재질이 빈 원소, 읽는 곳이 없다는 Warning.
+// 입력, 최대 수, 물리 재질이 빈 원소, 물리 재질의 출력을 읽는 곳이 없다는 Warning.
 namespace rocks::terrain_material_test {
 
 namespace terrain_output_tests_file {
@@ -114,7 +114,7 @@ TEST(TerrainOutputs_GrassWeights) {
     CHECK(OutputConstant(out, "GrassWeight0") == OutputValue);
     CHECK(OutputConstant(out, "GrassWeight1") == 0.0f);
     CHECK(OutputConstant(out, "GrassWeight2") == OutputValue);
-    CHECK(UnreadWarnings(out) == 1);
+    CHECK(UnreadWarnings(out) == 0);
     CHECK(UnsetWarnings(out) == 0);
 }
 
@@ -206,7 +206,7 @@ TEST(TerrainOutputs_InputLimits) {
             MaterialTranslation out(scene.env.allocator);
             REQUIRE(scene.Translate(fixture, out));
             CHECK(out.succeeded == (count == maximum));
-            CHECK(UnreadWarnings(out) == (count == maximum ? 1u : 0u));
+            CHECK(UnreadWarnings(out) == (!grass && count == maximum ? 1u : 0u));
             if (count > maximum) {
                 CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::BudgetExceeded, node));
             }

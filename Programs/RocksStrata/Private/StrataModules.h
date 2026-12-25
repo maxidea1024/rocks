@@ -28,6 +28,10 @@ StringView StrataBuildConfiguration() noexcept;
 int LoadStrataModules(ModuleLoader& modules, graphics::Backend backend,
                       graphics::GraphicsBackendRegistry& registry) noexcept;
 
+// 그래픽 backend 모듈만 싣는다(장면을 그리는 명령 — 53.3절). 결과는 같다.
+int LoadStrataGraphicsBackend(ModuleLoader& modules, graphics::Backend backend,
+                              graphics::GraphicsBackendRegistry& registry) noexcept;
+
 // LoadStrataModules에서 그래픽 backend만 뺀 것이다(창 없는 명령 — 53.3절). 결과는 같다.
 int LoadStrataEditorModules(ModuleLoader& modules) noexcept;
 

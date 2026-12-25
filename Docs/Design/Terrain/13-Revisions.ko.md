@@ -427,3 +427,4 @@
 - 개정 257(2026-12-25): 14.4.1절 — 부모 머티리얼과 텍스처의 새 판을 런타임 머티리얼에 잇는다(RocksStrata 49장의 새 판 교체와 합침).
 - 개정 258(2026-12-25): 8.9.7절 — 영역을 붙일 때 이름만 있는 칠 layer에 복사본의 layer info를 넣는다(TN8이 맡았던 남은 일). 병합에서 바뀐 정점의 개발용 표시는 만들지 않는다(TND40).
 - 개정 259(2026-12-26): 6.8.4절 — TN11c에서 미룬 둘. 컴포넌트 하나의 인스턴스 수를 장치가 담는 수의 1/4 아래로 자르고(`TerrainGrassConsoleValues::LimitedTo`), grass를 에디터 picking에서 뺀다(`PrimitiveComponent::SetSelectable`, 렌더러 49.4절). 인스턴스 컴포넌트가 장면에 연결되어(EngineRuntime 43.12절 CM6a4b) grass가 화면에 나온다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 260(2026-12-26): 6.8.2절 TN11d2 — 렌더 장면으로 grass map을 그린다(`TerrainSceneGrassRenderer`). `terrain-grass`가 창 없이 장면을 연다(RocksStrata 53.3.1절). 장면이 저장된 머티리얼을 다 받기 전에는 그리지 않고, 장치를 잃거나 결과가 오지 않으면 그만둔다. 지형 편집 모드가 grass 만들기를 우선하고, 머티리얼의 "읽는 곳이 없음" Warning을 지웠다. 빌드와 시험 실행은 다음 묶음이다.

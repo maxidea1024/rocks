@@ -268,6 +268,13 @@ public:
         return renderState_.IsSent();
     }
 
+    // 지금 렌더 연결에 보낸 이 component의 handle이다(RenderTerrainScene::AddComponent가 준 것).
+    // 보내지 않았거나 연결이 바뀌었으면 null이다. 다음 보내기나 Render 상태 다시 만들기까지 쓴다.
+    //
+    // 사용 예(지형 에디터의 grass map):
+    //   auto request = scene->RequestGrassMap(component.RenderSceneComponent(), weightCount);
+    SlotHandle RenderSceneComponent() const noexcept;
+
     // 그리는 런타임 머티리얼이다(UE GetMaterialInstanceDynamic). index는 원본 머티리얼 목록
     // (TerrainCombinations::sources)의 번호이고, LOD 머티리얼을 따로 두지 않았으면 0 하나다. 주인의
     // useDynamicMaterialInstance가 꺼졌거나 그리지 않거나 번호가 밖이면 null이다. 이 번호에 직접

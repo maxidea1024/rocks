@@ -479,6 +479,13 @@ bool TerrainComponent::WantsRenderValues(uint64 connectionSerial) const noexcept
     return connectionSerial != 0 && heightmapSlot_.heightmap && (IsVisible() || hiddenCaster);
 }
 
+SlotHandle TerrainComponent::RenderSceneComponent() const noexcept {
+    const RenderTerrainScene* scene = HasWorld() ? GetWorld().GetRenderTerrainScene() : nullptr;
+    const bool isCurrent = scene != nullptr && renderState_.IsSent() &&
+                           renderState_.connectionSerial == scene->ConnectionSerial();
+    return isCurrent ? renderState_.component : SlotHandle{};
+}
+
 void TerrainComponent::SendRenderValues() noexcept {
     RenderTerrainScene* scene = GetWorld().GetRenderTerrainScene();
     const uint64 serial = scene != nullptr ? scene->ConnectionSerial() : 0;

@@ -102,11 +102,9 @@ StringView StrataBuildConfiguration() noexcept {
     return ROCKS_BUILD_DEBUG ? "Debug" : ROCKS_BUILD_DEVELOPMENT ? "Development" : "Release";
 }
 
-int LoadStrataModules(ModuleLoader& modules, graphics::Backend backend,
-                      graphics::GraphicsBackendRegistry& registry) noexcept {
-    splash::StartupModuleLoads loads(1 + StrataEditorModuleCount);
+int LoadStrataGraphicsBackend(ModuleLoader& modules, graphics::Backend backend,
+                              graphics::GraphicsBackendRegistry& registry) noexcept {
     const StringView backendModule = graphics::BackendModuleName(backend);
-    loads.Loading(backendModule);
     const ModuleLoadReport backendLoaded = modules.Load(backendModule);
     if (!backendLoaded.IsOk() || registry.Factory(backend) == nullptr) {
         Log::Error(LogRocksStrata,
@@ -114,6 +112,17 @@ int LoadStrataModules(ModuleLoader& modules, graphics::Backend backend,
                    "({Message})",
                    backendModule, StringView(backendLoaded.message));
         return GraphicsBackendLoadFailed;
+    }
+
+    return 0;
+}
+
+int LoadStrataModules(ModuleLoader& modules, graphics::Backend backend,
+                      graphics::GraphicsBackendRegistry& registry) noexcept {
+    splash::StartupModuleLoads loads(1 + StrataEditorModuleCount);
+    loads.Loading(graphics::BackendModuleName(backend));
+    if (const int failed = LoadStrataGraphicsBackend(modules, backend, registry); failed != 0) {
+        return failed;
     }
 
     return LoadEditorModules(modules, loads);

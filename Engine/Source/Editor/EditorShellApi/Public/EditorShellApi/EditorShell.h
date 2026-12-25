@@ -250,10 +250,15 @@ public:
     // 이름은 그 모듈이 등록을 놓을 때까지 산다. 오류: 할당 실패.
     virtual Result<void> CollectCommandlets(Array<StringView>& out) const noexcept = 0;
 
-    // 명령 하나를 창, 장치, 주 루프 없이 돌린다(53.3절 — 호스트의 `--run=<명령>`). 프로젝트의 에셋
+    // name 명령이 장면을 그리는가다(53.3.1절 — 없는 이름은 거짓). 참이면 호스트가 그래픽 backend
+    // 모듈을 싣고 셰이더 타입 등록을 닫은 뒤 ShellCommandletArgs::graphicsBackend를 채워 부른다.
+    virtual bool CommandletNeedsScene(StringView name) const noexcept = 0;
+
+    // 명령 하나를 창과 주 루프 없이 돌린다(53.3절 — 호스트의 `--run=<명령>`). 프로젝트의 에셋
     // 세션과 레벨 세션을 열어 명령에 주고, 끝나면 열린 레벨을 버리고 닫는다. 결과는 명령의 종료
-    // 코드다. 프로젝트를 열지 못하면 Error 로그와 1이다. 오류: 할당자나 모듈 로더가 없으면
-    // InvalidArgument, 등록되지 않은 이름 NotFound, 그 밖은 명령의 오류.
+    // 코드다. 프로젝트를 열지 못하거나 장면이 필요한데 장치를 열지 못하면 Error 로그와 1이다. 오류:
+    // 할당자나 모듈 로더가 없으면 InvalidArgument, 등록되지 않은 이름 NotFound, 그 밖은 명령의
+    // 오류.
     //
     // 사용 예(호스트):
     //   auto code = shell->RunCommandlet({.allocator = &allocator, .modules = &modules,

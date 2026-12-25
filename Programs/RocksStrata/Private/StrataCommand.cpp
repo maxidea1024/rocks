@@ -1,5 +1,6 @@
 #include "StrataCommand.h"
 
+#include "StrataGraphics.h"
 #include "StrataLog.h"
 #include "StrataModules.h"
 #include "StrataSettings.h"
@@ -21,6 +22,7 @@
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
 #include <Platform/StandardStream.h>
+#include <UiWindowHost/Rendering/StandaloneShaderHost.h>
 
 namespace rocks::editor {
 
@@ -35,7 +37,7 @@ constexpr StringView StrataCommandProjectArgument = "--project=";
 // 옵션 인자 접두다. 이것으로 시작하지 않는 인자는 Launch가 푼 프로젝트 위치 인자다(Launch
 // StartProject와 같은 규칙).
 constexpr StringView StrataCommandOptionPrefix = "--";
-// 설정 대입 인자 접두다. 기능 모듈의 명령에서는 호스트가 쓴다(53.3절).
+// 설정 대입 인자 접두다. 기능 모듈의 명령에서는 `--graphics=`와 함께 호스트가 쓴다(53.3절).
 constexpr StringView StrataCommandSetArgument = "--set=";
 // 모르는 명령 오류에 싣는 명령 이름 목록의 처음 크기다(넘치면 할당한다).
 constexpr usize StrataCommandNamesBytes = 256;
@@ -258,48 +260,30 @@ int RunHostCommand(launch::ApplicationContext& context, const StrataCommandRow& 
     return exitCode;
 }
 
-// 엔진 모듈 묶음을 시작하고 셸, 런타임, 기능 모듈을 싣는다. 창을 띄우는 실행에서는 셰이더 호스트가
-// 묶음을 시작한다. 소멸 때 묶음을 내린다.
-class StrataCommandModules {
-public:
-    explicit StrataCommandModules(ModuleLoader& modules) noexcept : modules_(modules) {
-        const ModuleLoadReport started = modules_.StartEngineGroup();
-        isStarted_ = started.IsOk();
-        if (!isStarted_) {
-            Log::Error(LogRocksStrata,
-                       "The engine modules could not start: {Failed} at {Stage}: {Message}",
-                       StringView(started.failed), StringView(started.stage),
-                       StringView(started.message));
-        }
+// 셸, 런타임, 기능 모듈을 싣고 셸을 찾는다(엔진 모듈 묶음은 셰이더 호스트가 시작했다). 싣지 못하면
+// null이다(까닭은 Error 로그).
+EditorShell* LoadCommandShell(ModuleLoader& modules) noexcept {
+    if (LoadStrataEditorModules(modules) != 0) {
+        return nullptr;
     }
 
-    ~StrataCommandModules() noexcept {
-        if (isStarted_) {
-            modules_.ShutdownEngineGroup();
-        }
+    auto* shell = modules.Find<EditorShell>(EditorShell::ModuleName);
+    if (shell == nullptr) {
+        Log::Error(LogRocksStrata, "The shell module loaded but has no shell");
     }
 
-    StrataCommandModules(const StrataCommandModules&) = delete;
-    StrataCommandModules& operator=(const StrataCommandModules&) = delete;
+    return shell;
+}
 
-    // 셸이다. 싣지 못하면 null이다(까닭은 Error 로그).
-    EditorShell* LoadShell() noexcept {
-        if (!isStarted_ || LoadStrataEditorModules(modules_) != 0) {
-            return nullptr;
-        }
-
-        auto* shell = modules_.Find<EditorShell>(EditorShell::ModuleName);
-        if (shell == nullptr) {
-            Log::Error(LogRocksStrata, "The shell module loaded but has no shell");
-        }
-
-        return shell;
-    }
-
-private:
-    ModuleLoader& modules_;
-    bool isStarted_ = false;
-};
+// 장면을 그리는 명령의 그래픽 backend를 싣고 셰이더 타입 등록을 닫는다(53.3절 6). 까닭은 Error
+// 로그에 있다.
+bool PrepareCommandGraphics(ModuleLoader& modules, graphics::Backend backend,
+                            StrataGraphicsBackends& backends,
+                            ui::StandaloneShaderHost& shaderHost) noexcept {
+    return backends.IsRegistered() &&
+           LoadStrataGraphicsBackend(modules, backend, backends.Registry()) == 0 &&
+           static_cast<bool>(shaderHost.Freeze());
+}
 
 // 기능 모듈이 등록한 명령을 셸로 돌린다(53.3절).
 int RunShellCommand(launch::ApplicationContext& context, StringView name,
@@ -318,7 +302,9 @@ int RunShellCommand(launch::ApplicationContext& context, StringView name,
     }
 
     for (usize index = args.Size(); index > 0; --index) {
-        if (args[index - 1].StartsWith(StrataCommandSetArgument, StringComparison::CaseSensitive)) {
+        const StringView argument = args[index - 1];
+        if (argument.StartsWith(StrataCommandSetArgument, StringComparison::CaseSensitive) ||
+            argument.StartsWith(StrataGraphicsArgument, StringComparison::CaseSensitive)) {
             (void)args.TryRemoveAt(index - 1);
         }
     }
@@ -326,8 +312,16 @@ int RunShellCommand(launch::ApplicationContext& context, StringView name,
     // 명령의 진단은 실행 메시지라 원문(영어)이다.
     SourceTextContextProvider texts;
     const TextContextProviderScope textScope(&texts);
-    StrataCommandModules modules(context.Modules());
-    EditorShell* shell = modules.LoadShell();
+    ModuleLoader& modules = context.Modules();
+    StrataGraphicsBackends graphicsBackends(modules);
+    // 셰이더 호스트가 엔진 모듈 묶음을 시작한다. 장면을 그리지 않는 명령에서는 셰이더 타입이 등록될
+    // 자리일 뿐이다(컴파일은 장치를 연 뒤에 한다).
+    ui::StandaloneShaderHost shaderHost(modules);
+    if (!shaderHost.IsStarted()) {
+        return StrataCommandFailed;
+    }
+
+    EditorShell* shell = LoadCommandShell(modules);
     if (shell == nullptr) {
         return StrataCommandFailed;
     }
@@ -344,15 +338,27 @@ int RunShellCommand(launch::ApplicationContext& context, StringView name,
         return StrataCommandUsage;
     }
 
+    graphics::Backend backend{};
+    if (shell->CommandletNeedsScene(name)) {
+        const auto selected = SelectStrataGraphicsBackend(context.Arguments());
+        if (!selected ||
+            !PrepareCommandGraphics(modules, selected.Value(), graphicsBackends, shaderHost)) {
+            return StrataCommandFailed;
+        }
+
+        backend = selected.Value();
+    }
+
     CommandletOutput output{&WriteStrataCommandOutput, nullptr};
     const auto ran = shell->RunCommandlet({.allocator = &allocator,
-                                           .modules = &context.Modules(),
+                                           .modules = &modules,
                                            .settings = &settings.Context(),
                                            .name = name,
                                            .arguments = args.View(),
                                            .projectDirectory = project.directory,
                                            .projectName = project.name,
-                                           .buildConfiguration = StrataBuildConfiguration()},
+                                           .buildConfiguration = StrataBuildConfiguration(),
+                                           .graphicsBackend = backend},
                                           output);
     return StrataCommandExitCode(name, ran);
 }

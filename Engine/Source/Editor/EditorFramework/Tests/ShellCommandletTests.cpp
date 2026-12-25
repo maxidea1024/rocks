@@ -101,6 +101,16 @@ TEST(ShellCommandlet_RegisterRules) {
           extensions.CommandletNameAt(1) == "another-2" &&
           extensions.CommandletNameAt(2).IsEmpty());
 
+    // 장면이 필요한지는 등록이 정한다. 모르는 이름은 거짓이다.
+    auto drawing =
+        extensions.RegisterCommandlet({.name = "drawing", .run = EmptyRun(), .needsScene = true});
+    REQUIRE(drawing);
+    CHECK(extensions.CommandletNeedsScene("drawing") &&
+          !extensions.CommandletNeedsScene(CommandName) &&
+          !extensions.CommandletNeedsScene("missing"));
+    drawing.Value().Reset();
+    CHECK(!extensions.CommandletNeedsScene("drawing"));
+
     // 토큰을 놓으면 그것만 사라지고, 같은 이름을 다시 쓸 수 있다.
     first.Value().Reset();
     CHECK(!extensions.HasCommandlet(CommandName) && extensions.HasCommandlet("another-2"));

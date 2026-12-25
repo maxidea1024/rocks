@@ -5,6 +5,8 @@
 
 #include "Commandlets/TerrainGrassCommand.h"
 #include "Commandlets/TerrainTransferCommands.h"
+#include "Grass/TerrainSceneGrassRenderer.h"
+#include "Grass/TerrainShellSceneDriver.h"
 #include "Menus/TerrainBuildMenu.h"
 #include "Mode/TerrainEditCommands.h"
 #include "Mode/TerrainEditMode.h"
@@ -31,6 +33,7 @@
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorShellApi/EditorShell.h>
+#include <Engine/PendingWorkRegistry.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
 #include <EditorViewport/Modes/EditorModeToken.h>
 #include <Inspector/InspectorModuleApi.h>
@@ -110,6 +113,12 @@ public:
             return Result<void>::Failure(token.Error());
         }
 
+        if (auto attached = AttachGrassRenderer(*shell, context, *made.Value()); !attached) {
+            Log::Error(LogTerrainEditor, "The terrain grass renderer could not be made: {Error}",
+                       ErrorCodeName(attached.Error()));
+            return attached;
+        }
+
         notice_ = Move(notice.Value());
         service_ = Move(made.Value());
         token_ = Move(token.Value());
@@ -142,6 +151,8 @@ public:
         importToken_.Reset();
         token_.Reset();
         service_.Reset();
+        grassRenderer_.Reset();
+        grassDriver_.Reset();
         notice_.Reset();
         commandsToken_.Reset();
     }
@@ -160,6 +171,28 @@ private:
         }
 
         commandsToken_ = Move(token.Value());
+        return Result<void>::Success();
+    }
+
+    // 편집 World의 grass map을 셸의 장면으로 그리게 한다(6.8.2절 "그리는 쪽"). 셸이 장치를 열기
+    // 전과 장면이 없는 명령에서는 그릴 수 없다고 답한다.
+    Result<void> AttachGrassRenderer(editor::EditorShell& shell, ModuleStartContext& context,
+                                     TerrainEditorWorldService& service) noexcept {
+        auto driver = UniquePtr<TerrainShellSceneDriver>::TryMake(
+            TerrainAllocator(), shell.Extensions(), context.Services().Find<PendingWorkRegistry>());
+        if (!driver) {
+            return Result<void>::Failure(driver.Error());
+        }
+
+        auto renderer =
+            UniquePtr<TerrainSceneGrassRenderer>::TryMake(TerrainAllocator(), *driver.Value());
+        if (!renderer) {
+            return Result<void>::Failure(renderer.Error());
+        }
+
+        grassDriver_ = Move(driver.Value());
+        grassRenderer_ = Move(renderer.Value());
+        service.SetGrassRenderer(grassRenderer_.Get());
         return Result<void>::Success();
     }
 
@@ -197,6 +230,7 @@ private:
         };
         auto grass = shell.Extensions().RegisterCommandlet({.name = TerrainGrassCommandName,
                                                             .run = Run::CreateLambda(buildGrass),
+                                                            .needsScene = true,
                                                             .lease = context.Lease()});
         if (!grass) {
             return Result<void>::Failure(grass.Error());
@@ -301,6 +335,9 @@ private:
     editor::CommandSetToken commandsToken_;
     // 서비스의 콜백이 부르므로 서비스보다 먼저 선언된다.
     UniquePtr<TerrainEditorHoleNotice> notice_;
+    // 서비스가 그리는 쪽을 빌린다.
+    UniquePtr<TerrainShellSceneDriver> grassDriver_;
+    UniquePtr<TerrainSceneGrassRenderer> grassRenderer_;
     // 서비스가 토큰보다 먼저 선언된다(소멸은 거꾸로 — 토큰이 등록을 푼 뒤 서비스가 부서진다).
     UniquePtr<TerrainEditorWorldService> service_;
     editor::EditorWorldServiceToken token_;

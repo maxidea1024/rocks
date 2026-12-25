@@ -111,6 +111,17 @@ public:
         return isAvailable;
     }
 
+    uint64 LoadingCount(const World& world) const noexcept override {
+        (void)world;
+        const uint32 left = waits < loadingUntilWaits ? loadingUntilWaits - waits : 0;
+        return isLoadingStuck ? 1 : left;
+    }
+
+    bool IsPostponed(const World& world) const noexcept override {
+        (void)world;
+        return isPostponed;
+    }
+
     Result<uint64> Begin(World& world, const TerrainGrassMapRequest& request) noexcept override {
         (void)world;
         ++begins;
@@ -145,7 +156,8 @@ public:
         }
     }
 
-    bool Take(TerrainGrassMapResult& out) noexcept override {
+    bool Take(World& world, TerrainGrassMapResult& out) noexcept override {
+        (void)world;
         if (done.IsEmpty()) {
             return false;
         }
@@ -158,6 +170,11 @@ public:
     void Wait(World& world) noexcept override {
         (void)world;
         ++waits;
+        if (changedAtFirstWait != nullptr) {
+            changedAtFirstWait->SetHash(changedHash);
+            changedAtFirstWait = nullptr;
+        }
+
         if (isCancelling) {
             // RequestCancelAllTopLevel은 뒤에 시작하는 작업까지 취소한다.
             uint64 cursor = 0;
@@ -167,6 +184,15 @@ public:
                 CHECK(ProgressHub::Get().RequestCancel(task.id));
             }
 
+            return;
+        }
+
+        if (waits == loseAtWait) {
+            isAvailable = false;
+            return;
+        }
+
+        if (isStuck) {
             return;
         }
 
@@ -219,6 +245,19 @@ public:
     // Wait가 내는 결과의 오류다. waitErrorsLeft번 뒤에는 성공한다(0이면 계속 이 값).
     ErrorCode waitError = ErrorCode::None;
     uint32 waitErrorsLeft = 0;
+    // Wait가 이 횟수가 될 때까지는 읽는 중이라고 답한다. 남은 수는 Wait마다 하나씩 준다.
+    uint32 loadingUntilWaits = 0;
+    // 읽는 것이 하나 남은 채 나아가지 않는다.
+    bool isLoadingStuck = false;
+    // 새 내용이 다음 프레임에 온다고 답한다.
+    bool isPostponed = false;
+    // 있으면 다음 Wait가 그 소스의 GrassGround를 changedHash로 바꾼다.
+    GrassTable* changedAtFirstWait = nullptr;
+    uint8 changedHash = 0;
+    // 이 번째 Wait에서 장치를 잃은 것처럼 결과 없이 IsAvailable이 거짓이 된다(0이면 잃지 않는다).
+    uint32 loseAtWait = 0;
+    // Wait가 결과를 내지 않는다.
+    bool isStuck = false;
     // Wait가 결과 대신 진행 창의 취소를 누른다.
     bool isCancelling = false;
     bool isAvailable = true;

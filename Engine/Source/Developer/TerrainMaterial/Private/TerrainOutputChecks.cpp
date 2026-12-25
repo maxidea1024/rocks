@@ -172,13 +172,7 @@ Result<void> CheckGrassOutput(MaterialLoweringContext& context) noexcept {
         return checked ? Result<void>::Success() : Result<void>::Failure(checked.Error());
     }
 
-    if (auto warned = WarnRepeatedGrassNames(context); !warned) {
-        return warned;
-    }
-
-    // TODO(TN11d): grass map이 이 출력을 읽으면 지운다.
-    return context.Warning(MaterialDiagnosticCode::PrerequisiteMissing, StringView(),
-                           "Terrain grass is not generated yet, so nothing reads these weights");
+    return WarnRepeatedGrassNames(context);
 }
 
 Result<void> CheckPhysicalMaterialOutput(MaterialLoweringContext& context) noexcept {

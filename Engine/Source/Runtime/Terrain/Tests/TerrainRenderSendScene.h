@@ -14,6 +14,7 @@
 #include <TestSupport/Test.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <World/Terrain/RenderTerrainScene.h>
+#include <World/Terrain/SceneTerrainGrassMap.h>
 #include <World/Terrain/SceneTerrainOverlay.h>
 
 namespace rocks::test::terrain_render_send {
@@ -70,6 +71,15 @@ public:
         Array<uint8> pixels{TerrainAllocator()};
     };
 
+    // 취소하거나 결과를 받지 않은 grass map 요청이다.
+    struct GrassRequest {
+        uint32 number = 0;
+        SlotHandle component{};
+        uint32 weightCount = 0;
+        bool isDone = false;
+        ErrorCode error = ErrorCode::None;
+    };
+
     uint64 ConnectionSerial() const noexcept override {
         return connected ? serial : 0;
     }
@@ -84,6 +94,7 @@ public:
         connected = false;
         textureCount = 0;
         componentCount = 0;
+        grassRequests.Clear();
     }
 
     Result<SlotHandle> AddTexture(const render::TerrainTextureDesc& desc,
@@ -235,16 +246,68 @@ public:
         ++unknownHandles;
     }
 
-    // grass map 그리기는 지형 에디터 시험이 따로 본다.
-    Result<uint32> RequestGrassMap(SlotHandle, uint32) noexcept override {
-        return Result<uint32>::Failure(ErrorCode::NotFound);
+    Result<uint32> RequestGrassMap(SlotHandle component, uint32 weightCount) noexcept override {
+        if (!connected || failGrassMap != ErrorCode::None) {
+            return Result<uint32>::Failure(connected ? failGrassMap : ErrorCode::NotFound);
+        }
+
+        bool isKnown = false;
+        for (usize index = 0; index < componentCount; ++index) {
+            isKnown = isKnown || components[index].handle == component;
+        }
+
+        if (!isKnown) {
+            ++unknownHandles;
+            return Result<uint32>::Failure(ErrorCode::StaleHandle);
+        }
+
+        CHECK(grassRequests.TryPushBack(GrassRequest{++lastGrassRequest, component, weightCount}));
+        return Result<uint32>::Success(lastGrassRequest);
     }
 
-    void CancelGrassMap(uint32) noexcept override {
+    void CancelGrassMap(uint32 request) noexcept override {
+        for (usize index = 0; index < grassRequests.Size(); ++index) {
+            if (grassRequests[index].number == request) {
+                CHECK(grassRequests.TryRemoveAt(index, 1));
+                ++grassCancels;
+                return;
+            }
+        }
     }
 
-    bool TakeGrassMap(SceneTerrainGrassMap&) noexcept override {
+    // 끝낸 요청의 결과를 낸다. 높이와 weight는 요청 번호로 채운다.
+    bool TakeGrassMap(SceneTerrainGrassMap& out) noexcept override {
+        for (usize index = 0; index < grassRequests.Size(); ++index) {
+            const GrassRequest request = grassRequests[index];
+            if (!request.isDone) {
+                continue;
+            }
+
+            CHECK(grassRequests.TryRemoveAt(index, 1));
+            out.request = request.number;
+            out.error = request.error;
+            out.heights.Clear();
+            out.weights.Clear();
+            if (request.error == ErrorCode::None) {
+                CHECK(out.heights.TryPushBack(static_cast<uint16>(request.number)));
+                CHECK(out.weights.TryResize(request.weightCount));
+                for (uint8& weight : out.weights) {
+                    weight = static_cast<uint8>(request.number);
+                }
+            }
+
+            return true;
+        }
+
         return false;
+    }
+
+    // 기다리는 grass map 요청을 모두 끝낸다.
+    void FinishGrassMaps(ErrorCode error = ErrorCode::None) noexcept {
+        for (GrassRequest& request : grassRequests) {
+            request.isDone = true;
+            request.error = error;
+        }
     }
 
     // 지금 연결에 있는 텍스처인지다.
@@ -300,6 +363,11 @@ public:
     bool failUpdateComponent = false;
     bool failEditorDisplay = false;
     int32 failRegionMip = -1;
+    // None이 아니면 RequestGrassMap이 이 오류로 실패한다.
+    ErrorCode failGrassMap = ErrorCode::None;
+    Array<GrassRequest> grassRequests{TerrainAllocator()};
+    uint32 lastGrassRequest = 0;
+    uint32 grassCancels = 0;
     // UpdateTextureRegion이 올린 texel 수(모든 mip)와 잘못된 사각형의 수다.
     usize uploadedTexels = 0;
     uint32 badRegions = 0;

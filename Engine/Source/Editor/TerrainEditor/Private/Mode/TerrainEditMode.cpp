@@ -258,6 +258,8 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     // UE도 모드에 들어갈 때 모두 다시 만든다. 결과가 같으면 아무것도 바뀌지 않는다.
     if (auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>()) {
         subsystem->RequestAllSplineUpdates();
+        // 칠한 자리의 grass가 빨리 따라오게 한다(6.8.2절 "우선 모드").
+        subsystem->Grass().SetPrioritized(true);
     }
 
     return Result<void>::Success();
@@ -338,6 +340,10 @@ void TerrainEditMode::Stop() noexcept {
     }
 
     if (target_) {
+        if (TerrainWorldSubsystem* subsystem = target_->Subsystem()) {
+            subsystem->Grass().SetPrioritized(false);
+        }
+
         target_->ReleaseEditLayers(keptEditLayers_);
         ClearBrush();
         if (TerrainWorldDisplay* display = target_->Display(); display != nullptr) {

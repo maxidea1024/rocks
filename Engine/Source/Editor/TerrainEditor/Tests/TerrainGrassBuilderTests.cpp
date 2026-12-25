@@ -368,6 +368,104 @@ TEST(TerrainEditor_GrassBuildFinishesBeforeSave) {
     CHECK(scene.builder.Finish().IsComplete());
 }
 
+// 렌더러가 읽는 동안에는 다시 시도한 수를 세지 않는다. 읽는 것도 결과도 없으면 저장을 붙잡지
+// 않는다.
+TEST(TerrainEditor_GrassBuildWaitsWhileLoading) {
+    constexpr uint32 LongLoad = 2000;
+    GrassScene scene;
+    REQUIRE(scene.ready);
+    scene.renderer.loadingUntilWaits = LongLoad;
+    scene.renderer.waitError = ErrorCode::NotReady;
+    scene.renderer.waitErrorsLeft = LongLoad;
+    const TerrainGrassBuildSummary built = scene.builder.Finish();
+    CHECK(built.built == 2 && built.IsComplete());
+    CHECK(scene.renderer.waits > LongLoad && scene.editor.EditorErrors() == 0);
+
+    scene.table.SetHash(2);
+    scene.renderer.isStuck = true;
+    const TerrainGrassBuildSummary stuck = scene.builder.Finish();
+    CHECK(stuck.built == 0 && stuck.outdated == 2 && !stuck.isCancelled);
+    CHECK(scene.renderer.waiting.IsEmpty() && scene.editor.EditorErrors() == 1);
+    scene.renderer.isStuck = false;
+    CHECK(scene.builder.Finish().IsComplete());
+}
+
+// 읽는 것이 나아가지 않으면 한도에서 그만두고, 이어지는 저장은 다시 기다리지 않는다.
+TEST(TerrainEditor_GrassBuildStopsWhenLoadingStalls) {
+    GrassScene scene;
+    REQUIRE(scene.ready);
+    scene.builder.SetLoadingStallLimit(0);
+    // 남은 수가 줄어드는 동안에는 기다린다.
+    constexpr uint32 Loads = 8;
+    scene.renderer.loadingUntilWaits = Loads;
+    scene.renderer.waitError = ErrorCode::NotReady;
+    scene.renderer.waitErrorsLeft = Loads;
+    CHECK(scene.builder.Finish().IsComplete() && scene.editor.EditorErrors() == 0);
+
+    scene.table.SetHash(2);
+    scene.renderer.isLoadingStuck = true;
+    scene.renderer.waitError = ErrorCode::NotReady;
+    const uint32 waits = scene.renderer.waits;
+    const TerrainGrassBuildSummary stalled = scene.builder.Finish();
+    CHECK(stalled.built == 0 && stalled.outdated == 2 && !stalled.isCancelled);
+    CHECK(scene.renderer.waits == waits + 1 && scene.renderer.waiting.IsEmpty());
+    CHECK(scene.editor.EditorErrors() == 1);
+    scene.builder.ProcessBeforeSave();
+    CHECK(scene.renderer.waits == waits + 1);
+
+    // Tick 뒤에는 다시 한다.
+    scene.renderer.isLoadingStuck = false;
+    scene.renderer.waitError = ErrorCode::None;
+    scene.builder.Tick();
+    scene.builder.ProcessBeforeSave();
+    CHECK(scene.builder.PendingCount() == 0 && scene.builder.OutdatedCount() == 0);
+}
+
+// 새 내용이 다음 프레임에 오면 기다리지 않고 낡은 채로 둔다.
+TEST(TerrainEditor_GrassBuildPostponesOutdatedContent) {
+    GrassScene scene;
+    REQUIRE(scene.ready);
+    scene.renderer.isPostponed = true;
+    scene.renderer.waitError = ErrorCode::NotReady;
+    const TerrainGrassBuildSummary postponed = scene.builder.Finish();
+    CHECK(postponed.built == 0 && postponed.outdated == 2 && !postponed.isCancelled);
+    CHECK(scene.renderer.waits == 1 && scene.renderer.waiting.IsEmpty());
+    CHECK(scene.editor.EditorErrors() == 0);
+    scene.renderer.isPostponed = false;
+    scene.renderer.waitError = ErrorCode::None;
+    CHECK(scene.builder.Finish().IsComplete());
+}
+
+// 끝까지 만드는 동안 머티리얼이 바뀌면 새 머티리얼의 map까지 만든다.
+TEST(TerrainEditor_GrassBuildFollowsChangesWhileFinishing) {
+    GrassScene scene;
+    REQUIRE(scene.ready);
+    scene.renderer.changedAtFirstWait = &scene.table;
+    scene.renderer.changedHash = 2;
+    CHECK(scene.builder.Finish().IsComplete());
+    CHECK(scene.table.ground.hash.bytes[0] == 2);
+    const ContentHash owner = CurrentKey(scene.GetWorld(), scene.Owner(), scene.table.ground.hash);
+    const ContentHash region =
+        CurrentKey(scene.GetWorld(), scene.Region(), scene.table.ground.hash);
+    CHECK(scene.Read(scene.Owner()).key == owner && scene.Read(scene.Region()).key == region);
+}
+
+// 그리는 동안 장치를 잃으면 요청을 버리고 끝낸다. 앞의 map은 그대로다.
+TEST(TerrainEditor_GrassBuildStopsWhenRendererIsLost) {
+    GrassScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.BuildAll());
+    const ContentHash kept = scene.Read(scene.Owner()).key;
+    scene.table.SetHash(2);
+    scene.renderer.loseAtWait = 1;
+    const TerrainGrassBuildSummary lost = scene.builder.Finish();
+    CHECK(lost.built == 0 && lost.outdated == 2 && !lost.isCancelled);
+    CHECK(scene.renderer.waits == 1 && scene.renderer.waiting.IsEmpty());
+    CHECK(scene.Read(scene.Owner()).key == kept && scene.editor.EditorErrors() == 1);
+    scene.renderer.isAvailable = true;
+    CHECK(scene.builder.Finish().IsComplete());
+}
+
 // 진행 창에서 취소하면 멈추고, 다음 Tick까지 다시 묻지 않는다.
 TEST(TerrainEditor_GrassBuildCancelsBeforeSave) {
     SystemAllocator allocator;

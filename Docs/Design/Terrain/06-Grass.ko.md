@@ -29,7 +29,7 @@
 
 **이름으로 잇는다.** 머티리얼 `Terrain.GrassOutput` 원소에 필드 `grassType`(`material::MaterialAssetReference`)을 더한다. 지형의 공유 속성 `grassTypeOverrides`(이름 → `TerrainGrassType`, region마다 바꿀 수 있음 — UE `GrassTypesOverrides`)가 같은 이름의 에셋을 바꾼다. grass map과 캐시의 키는 에셋이 아니라 이름이다. 그 지형의 어느 머티리얼에도 없는 이름을 적었으면 지형마다 Warning 한 번이다(UE `ValidateGrassTypeOverrides` — `Landscape.cpp:712–745`). 머티리얼의 이름을 아는 TN11d가 더한다.
 
-원소의 에셋이 비어 있고 바꾸는 값도 없으면 그 이름은 인스턴스를 만들지 않는다. 머티리얼 쿠킹은 `CheckGrassOutput`이 원소마다 "Grass type not set." Warning을 낸다. 지금의 "읽는 곳이 없음" Warning은 grass map이 이 출력을 읽는 TN11d2가 지운다. 노드의 참조는 새 역할 `MaterialAssetReferenceRole::Opaque`다: Build 의존이고, 머티리얼 모듈은 이 에셋의 클래스를 모르므로 읽는 쪽이 확인한다. UnrealExchange는 노드의 `GrassType` 참조를 물리 재질과 같은 규칙으로 옮긴다(TN11a). `ULandscapeGrassType` 에셋을 옮기는 것은 UE 쪽 추출이 함께 있어야 하므로 TN11f다.
+원소의 에셋이 비어 있고 바꾸는 값도 없으면 그 이름은 인스턴스를 만들지 않는다. 머티리얼 쿠킹은 `CheckGrassOutput`이 원소마다 "Grass type not set." Warning을 낸다. grass map이 이 출력을 읽으므로 "읽는 곳이 없음" Warning은 내지 않는다(TN11d2가 지웠다). 노드의 참조는 새 역할 `MaterialAssetReferenceRole::Opaque`다: Build 의존이고, 머티리얼 모듈은 이 에셋의 클래스를 모르므로 읽는 쪽이 확인한다. UnrealExchange는 노드의 `GrassType` 참조를 물리 재질과 같은 규칙으로 옮긴다(TN11a). `ULandscapeGrassType` 에셋을 옮기는 것은 UE 쪽 추출이 함께 있어야 하므로 TN11f다.
 
 #### 6.8.2 grass map
 
@@ -54,7 +54,7 @@
 
 **byte 형식**(`TerrainGrassMapFormat`, 판 1). 같은 map은 늘 같은 byte다: 평면은 이름 순서이고, 0 평면이나 순서가 다른 byte는 `CorruptData`다. 이름은 문자열로 저장한다(이름 풀의 번호는 실행마다 다르다). 편집 데이터에는 생성 키, 자리의 해시와 함께 붙는다(2.3절 byte 형식 판 4).
 
-**에디터에서 만들기**(`TerrainEditor`의 `TerrainGrassBuilder`). 병합이 끝난 component의 키를 견주고, 다르면 요청 목록에 넣는다. 그리기는 `TerrainGrassMapRenderer`, 머티리얼 읽기는 `TerrainGrassMaterialSource` 뒤에 둔다. 앞의 것은 TN11d2가 TNR10으로 구현한다. 그리는 쪽이 없으면(TN11d2 앞) 낡은 map을 그대로 두고, grass 출력이 없는 머티리얼의 map만 지운다.
+**에디터에서 만들기**(`TerrainEditor`의 `TerrainGrassBuilder`). 병합이 끝난 component의 키를 견주고, 다르면 요청 목록에 넣는다. 그리기는 `TerrainGrassMapRenderer`, 머티리얼 읽기는 `TerrainGrassMaterialSource` 뒤에 둔다. 앞의 것은 렌더러 55.7절로 구현한다(아래 "그리는 쪽"). 그리는 쪽이 없으면 낡은 map을 그대로 두고, grass 출력이 없는 머티리얼의 map만 지운다.
 
 - **언제 견주나.** `TerrainWorldSubsystem::GrassInputSerial`이 바뀌었거나 머티리얼이 바뀐 Tick에만 component 목록을 훑는다. 이 번호는 component가 들고 날 때, 병합 결과나 편집 소스가 바뀔 때, component의 렌더 값(머티리얼, 자리)을 다시 보낼 때 커진다. 높이와 weight의 해시는 `TerrainInfo::MergedRevision`이나 머티리얼 해시가 달라진 component만 다시 계산하고, 한 Tick에 32개까지다(레벨을 연 직후의 멈춤을 막는다).
 - **저장하지 않은 머티리얼(TND32).** 머티리얼이나 그것이 쓰는 함수에 저장하지 않은 편집이 있으면 그 머티리얼의 component는 견주지 않고 앞의 map을 둔다. 화면과 쿠킹은 저장한 내용을 쓰므로, 편집 중인 그래프의 해시로 저장하면 옛 머티리얼로 그린 값이 새 키를 갖는다. 저장하면 다음 Tick에 견준다.
@@ -88,7 +88,22 @@
 - 종료 코드는 0 성공(할 일이 없던 것 포함), 1 실패, 2 사용법 오류다.
 - 하나라도 만들지 못하면 만든 것은 저장하고, 못 만든 component를 표준 오류에 16줄까지 까닭과 함께 쓰고 1로 끝난다. 까닭은 숨김, 머티리얼을 읽을 수 없거나 저장하지 않음, 그리기 실패(로그), 아직 그리지 못함이다. 레벨을 저장하는 동안 마저 만든 것은 만든 수에 든다.
 - 읽기 전용 레벨은 열기만 하고 1로 끝난다.
-- 그릴 수 없는 프로세스에서 낡은 map이 있으면 그 수를 말하고 1로 끝난다. 명령줄 프로세스에 그리는 쪽을 다는 것은 TN11d2다.
+- 장면을 그리는 명령이다([RocksStrata 53.3.1절](../RocksStrata/53-ShellCommandlets.ko.md)). 그래픽 장치를 열 수 없으면 레벨을 열지 않고 1로 끝난다. 엔진 셰이더를 처음 컴파일하는 기계에서는 시작이 오래 걸린다.
+
+**그리는 쪽(TN11d2).** `TerrainSceneGrassRenderer`(`TerrainEditor/Grass/`)가 `TerrainGrassMapRenderer`를 렌더 장면(`World::GetRenderTerrainScene`)의 grass map 요청으로 구현한다. 모듈이 하나를 갖고 모든 편집 World에 쓴다.
+
+- `IsAvailable`: 장면 렌더 서비스가 있고 World가 렌더 연결에 붙어 있다.
+- `Begin`: component가 렌더 장면에 있으면 `RequestGrassMap`을 부르고 번호를 준다. component가 다시 보내기를 기다리는 중이거나 장면이 저장된 머티리얼을 아직 다 받지 않았으면(`ShellSceneContent` — RocksStrata 53.3.1절) 번호를 주고 결과를 `NotReady`로 둔다. 그대로 그리면 옛 값으로 그린 map이 새 키를 갖는다. 그 밖에 장면에 없으면(숨김, heightmap 없음, 보내기 실패) `NotFound`다.
+- `Wait`: World의 미룬 변경을 처리하고 장면을 한 걸음 진행한다(`ShellSceneRendering::Advance`). 결과가 나오지 않고 돌아올 수 있다: 셰이더를 컴파일하는 동안에도 사람이 취소할 수 있어야 한다.
+- `Take`: World마다 따로 꺼낸다. 여러 World의 builder가 렌더러 하나를 함께 쓴다.
+- `LoadingCount`: 장면이 아직 읽거나 컴파일하는 것(셰이더, 텍스처, 메시, 저장된 새 내용)의 수다. 0이 아닐 때의 `NotReady`는 다시 시도한 수에 넣지 않는다. 지형 머티리얼 하나의 컴파일이 256번보다 오래 걸린다.
+- 저장과 명령의 완성(`Finish`)은 장치를 잃었거나, 읽는 것이 없는데도 결과가 1024번 이어서 오지 않으면 Error를 남기고 그만둔다. 읽는 것이 있어도 그 수가 10분 동안 바뀌지 않으면 마찬가지다. 저장은 그대로 끝나고 남은 map은 낡은 것으로 센다. 이어지는 저장은 다음 Tick까지 다시 기다리지 않는다. UE(`FLandscapeGrassMapsBuilder::BuildGrassMapsNowForComponents`)는 바뀐 것 없이 30초가 지나면 그만둔다. UE는 그 안에서 셰이더를 강제로 컴파일해 끝내지만 Rocks는 다른 스레드의 컴파일을 기다리므로 더 길게 둔다.
+- `IsPostponed`: 저장된 새 내용이 에디터의 다음 프레임에 전해진다(`Outdated`). `Finish`는 장면을 한 번 진행한 뒤에도 이러면 기다리지 않고 Warning을 남긴다. 그 map은 다음 Tick이 만든다.
+- `Finish`는 돌 때마다 입력이 바뀌었는지 다시 본다. 장면을 진행하는 동안 머티리얼이나 지형이 바뀌면 새 입력으로 다시 만든다.
+- 저장하지 않은 텍스처 편집은 가리지 않는다. 텍스처의 내용은 생성 키에 들어가지 않으므로 그동안 만든 map은 화면에 보이는 텍스처의 값이고, 텍스처를 되돌려도 다시 만들지 않는다. 모두 다시 만들기(`RebuildAll`)로 맞춘다.
+- 저장하지 않은 편집은 요청하지 않는다(TND32). 화면이 저장하지 않은 편집본을 보이는 동안(RocksStrata 50장)에는 그 머티리얼의 component가 이미 기다리는 상태다.
+
+**우선 모드.** 지형 편집 모드에 있는 동안 `TerrainGrassSystem::SetPrioritized(true)`다. 모드를 나가거나 World가 바뀌면 끈다. UE에는 켜는 함수(`ULandscapeSubsystem::PrioritizeGrassCreation`)만 있고 엔진 안에 부르는 곳이 없다. 모드가 켜는 것은 Rocks가 정한 것이다: 칠한 자리의 grass가 빨리 따라온다.
 
 - **dirty와 undo.** map은 다른 데이터에서 계산한 값이라 undo 기록에 들지 않는다. undo가 높이나 weight를 되돌리면 키가 달라져 다시 만든다. map이 새로 생겨도 레벨을 dirty로 만들지 않는다(높이나 weight를 고친 편집이 이미 dirty로 만들었다). 머티리얼만 바뀐 레벨은 dirty가 아니므로 새 map이 저장되지 않은 채 남는다. `TerrainGrassBuilder`는 map을 넣거나 지운 때의 패키지 저장 수(`TransactionHistory::FindPackageState`)를 적어 두고, 그 뒤 저장하지 않은 map을 낡은 것과 함께 센다(TND34). "Build Grass Maps"와 `terrain-grass`가 그 레벨을 dirty로 만든다.
 - **빼는 속성을 두지 않는다**(TND31). UE의 `bStripGrassWhenCookedServer`, `bStripGrassWhenCookedClient`에 대응하는 필드가 없다. 그래픽 backend가 없는 서버는 grass를 읽는 곳이 없어 늘 빼고, 화면이 있는 대상에서 빼는 것은 grass를 없애는 것과 같아 `SetGrassEnabled`나 머티리얼이 할 일이다.
@@ -128,7 +143,7 @@ seed는 이름 키, grass type 에셋의 id, component 자리, 구역, variety �
 **Tick 한 번.**
 1. component마다 가장 먼 끝 거리로 먼저 거른다. 놓은 것도 도는 작업도 없는 component의 상자가 유지 거리 밖이면 구역을 보지 않는다. 그 뒤 component → 이름 → variety → 구역 순서로 본다.
 2. 필요 거리 = 끝 거리 × `cull_distance_scale`. 구역 상자까지 거리가 필요 거리 × `guard_band_multiplier` 안이면 만들고, `guard_band_discard_multiplier` 안이면 유지한다.
-3. 만들 것은 가까운 순으로 프레임당 `max_create_per_frame`개, 동시에 `max_async_tasks`개다. `TerrainGrassSystem::SetPrioritized(true)`인 동안에는 4배다(UE `SetGrassCreationPrioritized`). 에디터의 지형 모드가 켜는 것은 TN11d2다. 작업 스레드가 없는 World는 그 자리에서 계산하고(그때는 다시 놓는 것도 `max_create_per_frame`에 센다), 대기열이 찼으면 다음 Tick에 다시 넣는다. 구역 하나에 도는 작업은 늘 하나다. 작업이 도는 동안 입력이 또 바뀌어도 새로 만들지 않는다.
+3. 만들 것은 가까운 순으로 프레임당 `max_create_per_frame`개, 동시에 `max_async_tasks`개다. `TerrainGrassSystem::SetPrioritized(true)`인 동안에는 4배다(UE `SetGrassCreationPrioritized`). 에디터의 지형 모드가 켠다(6.8.2절 "우선 모드"). 작업 스레드가 없는 World는 그 자리에서 계산하고(그때는 다시 놓는 것도 `max_create_per_frame`에 센다), 대기열이 찼으면 다음 Tick에 다시 넣는다. 구역 하나에 도는 작업은 늘 하나다. 작업이 도는 동안 입력이 또 바뀌어도 새로 만들지 않는다.
 4. 작업이 끝나면 게임 스레드가 프레임당 하나씩(우선할 때는 넷) 받아 컴포넌트에 넣는다. 받을 때 구역이 이미 없어졌거나 구역 수가 달라졌으면 결과를 버린다. 그사이 입력만 바뀌었으면 결과를 넣고 새 입력으로 다시 놓는다. 넣는 결과는 화면에 있던 것보다 늘 새것이다. 버리면 입력이 프레임마다 바뀌는 동안(움직이는 제외 상자, 칠하기) 화면이 멈춘다.
 5. 유지 거리 밖에 `min_time_to_keep`초와 `min_frames_to_keep` 프레임이 모두 지난 것을 프레임당 하나씩 지운다.
 
@@ -165,7 +180,7 @@ seed는 이름 키, grass type 에셋의 id, component 자리, 구역, variety �
 | TN11e1 | 머티리얼 해시와 이름 읽기, 종류 테이블 저장, 쿠킹, `TerrainGrassTypeCookProcessor` | TN11c, TN12a2 |
 | TN11d1 | `TerrainGrassBuilder`(그리기 요청은 interface 뒤에 둔다): 견주기, 가까운 순서, 멈춤, 다시 시도, 저장 전 완성 | TN11e1 |
 | TN11e2 | `terrain-grass` 명령, 에디터 화면(6.8.5절)(2026-12-25 구현, 미빌드) | TN11d1 |
-| TN11d2 | TNR10 연결, 우선 모드 연결, "nothing reads" Warning 지우기 | TN11d1, TNR10, `render-fu13` |
+| TN11d2 | TNR10 연결(`TerrainSceneGrassRenderer`, `ShellSceneRendering::Advance`), 창 없는 명령의 장면(RocksStrata 53.3.1절), 우선 모드 연결, "nothing reads" Warning 지우기(2026-12-26 구현, 미빌드) | TN11d1, TNR10, `render-fu13` |
 
 TN11f는 `ULandscapeGrassType` 교환이다(2026-12-25 구현, 미빌드): UE 추출과 Rocks 임포터이고 선행은 TN11a다. 설계는 [UnrealExchange 23장](../UnrealExchange/23-GrassType.ko.md)이다.
 

@@ -11,6 +11,7 @@ namespace rocks::editor {
 class EditorAssetSession;
 class EditorLevelSession;
 class EditorWorldServices;
+class ShellSceneRendering;
 
 // 기능 모듈의 명령이 쓰는 셸 재료다(Docs/Design/RocksStrata 53.3절). 창을 띄우는 셸과 같은 재료로
 // 연 세션이고, 레벨은 아직 열려 있지 않다. 가리키는 것은 명령이 끝날 때까지 산다.
@@ -27,6 +28,9 @@ struct ShellCommandletContext {
     EditorLevelSession& levels;
     EditorWorldServices& worldServices;
     CommandletOutput& output;
+    // 장면 렌더 서비스다(CommandletExtension::needsScene이 아니면 null). 프레임 루프가 없으므로
+    // 그리기를 기다리는 동안 Advance를 부른다.
+    ShellSceneRendering* scenes = nullptr;
 
     // 서식 결과를 stream에 쓴다. 줄바꿈은 format에 적는다. 오류: 할당 실패, 출력 실패. 명령은 이
     // 오류를 그대로 돌려준다.

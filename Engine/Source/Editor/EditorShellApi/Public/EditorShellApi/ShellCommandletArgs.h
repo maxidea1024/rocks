@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
+#include <GraphicsTypes/GraphicsBackend.h>
 
 namespace rocks {
 
@@ -36,6 +37,9 @@ struct ShellCommandletArgs {
     StringView projectName{};
     // 이 Strata의 빌드 구성 이름이다(EditorShellArgs::buildConfiguration과 같다).
     StringView buildConfiguration{};
+    // 장면을 그리는 명령이 쓰는 장치의 backend다. 그 모듈을 호스트가 먼저 실었다(다른 명령에서는
+    // 쓰지 않는다).
+    graphics::Backend graphicsBackend = graphics::Backend::D3D12;
 };
 
 } // namespace rocks::editor

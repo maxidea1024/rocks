@@ -37,6 +37,7 @@ class CommandList;
 namespace rocks::editor {
 
 class EditorAssetSession;
+class ShellSceneRendering;
 class ShellTryoutHost;
 
 // 확장 패널의 기본 배치 자리다(셸이 기본 배치를 만들 때 쓴다 — Docs/Design/RocksStrata 20장
@@ -223,6 +224,17 @@ public:
     // 셸의 Tryout이다(걸기 전이나 뗀 뒤면 null). Detach와 무관하다.
     ShellTryoutHost* Tryout() const noexcept {
         return tryoutHost_;
+    }
+
+    // 셸의 장면 렌더 서비스를 건다(장치를 연 셸 실행이나 장면을 그리는 명령이 걸고 null로 뗀다).
+    // scenes는 뗄 때까지 산다.
+    void AttachScenes(ShellSceneRendering* scenes) noexcept {
+        scenes_ = scenes;
+    }
+
+    // 셸의 장면 렌더 서비스다(걸기 전이나 뗀 뒤, 장치가 없는 명령이면 null). Detach와 무관하다.
+    ShellSceneRendering* Scenes() const noexcept {
+        return scenes_;
     }
 
     // 셸 실행이 확장을 panels에 올리고 기본 배치 자리에 연다(셸 기본 패널을 연 뒤). 순서는 배치
@@ -420,6 +432,9 @@ public:
     Result<ShellExtensionToken> RegisterCommandlet(CommandletExtension&& extension) noexcept;
 
     bool HasCommandlet(StringView name) const noexcept;
+
+    // name 명령이 장면을 그리는가다(CommandletExtension::needsScene — 없는 이름은 거짓).
+    bool CommandletNeedsScene(StringView name) const noexcept;
 
     usize CommandletCount() const noexcept {
         return commandlets_.Size();
@@ -645,6 +660,7 @@ private:
     // Tryout 확장이다(등록 순서).
     Array<TryoutEntry> tryouts_;
     ShellTryoutHost* tryoutHost_ = nullptr;
+    ShellSceneRendering* scenes_ = nullptr;
     uint64 nextHandle_ = 1;
 };
 

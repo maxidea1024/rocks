@@ -74,6 +74,10 @@ public:
     // 한 번에 그리는 component 수다(1 이상 — 콘솔 변수 terrain.grass.map.max_rendering).
     void SetMaxRendering(uint32 count) noexcept;
 
+    // Finish가 렌더러의 읽기를 기다리는 한도다: 남은 수가 이 시간 동안 그대로면 그만둔다. 처음 값은
+    // 10분이고, 0이면 나아가지 않은 첫 Wait에서 그만둔다.
+    void SetLoadingStallLimit(uint32 milliseconds) noexcept;
+
     // 끝난 결과를 저장하고 다음 일을 한다. 매 프레임 부른다.
     void Tick() noexcept;
 
@@ -264,8 +268,8 @@ private:
     void CancelRequest(Entry& entry) noexcept;
     void CancelAll() noexcept;
     usize RenderingCount() const noexcept;
-    // 남은 것을 모두 견주고 그린다. 저장한 수를 주고, 취소했으면 isCancelled를 참으로 둔다.
-    uint32 FinishRequests(ProgressScope& progress, bool& isCancelled) noexcept;
+    // 남은 것을 모두 견주고 그린다. summary의 built, isCancelled, isUnknown을 채운다.
+    void FinishRequests(ProgressScope& progress, TerrainGrassBuildSummary& summary) noexcept;
     void UpdatePending() noexcept;
     // 지금 상태의 수를 summary에 담는다.
     void CountRemaining(TerrainGrassBuildSummary& summary) const noexcept;
@@ -280,6 +284,7 @@ private:
     Array<TerrainState> terrains_{TerrainAllocator()};
     Array<UnknownOverride> unknownOverrides_{TerrainAllocator()};
     uint32 maxRendering_;
+    uint32 loadingStallMilliseconds_;
     uint64 tick_ = 0;
     // 마지막으로 훑은 때의 번호다.
     uint64 scannedInputs_ = 0;
@@ -295,6 +300,9 @@ private:
     bool isFinishing_ = false;
     // 저장 전에 만들기를 사용자가 취소했다. Tick이 거짓으로 되돌린다.
     bool isSaveCancelled_ = false;
+    // Finish가 멈춘 렌더러를 기다리다 그만두었다. 이어지는 저장이 같은 시간을 다시 기다리지 않게
+    // 한다. Tick이 거짓으로 되돌린다.
+    bool isStalled_ = false;
 };
 
 } // namespace rocks
