@@ -369,6 +369,52 @@ TEST(NodeGraph_PinValueWriterRecordAndExcept) {
     CHECK(refused.CopyFieldsExcept(reader.Value(), unknown).Error() == ErrorCode::NotFound);
 }
 
+// 다른 종류의 Record에서는 이름과 형이 같은 필드만 온다. 이미 쓴 필드와 뺀 필드는 그대로다.
+TEST(NodeGraph_PinValueWriterMatchingFields) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    const TypeSchema& retainedSchema = GeneratedType<RetainedPin>::Schema();
+    const TypeSchema& entrySchema = GeneratedType<PinValueEntry>::Schema();
+    const TypeSchema& valueSchema = GeneratedType<PropertyRecord>::Schema();
+    NodePropertyWriter value(env.allocator, valueSchema);
+    auto valueBytes = value.Finish();
+    REQUIRE(valueBytes);
+
+    NodePropertyWriter retained(env.allocator, retainedSchema);
+    REQUIRE(retained.WriteInteger("lastType", 7));
+    REQUIRE(retained.WriteRecord("value", valueSchema, valueBytes.Value().View()));
+    auto bytes = retained.Finish();
+    REQUIRE(bytes);
+    auto source = NodePropertyReader::Open(env.allocator, bytes.Value().View(), retainedSchema);
+    REQUIRE(source);
+
+    NodePropertyWriter entry(env.allocator, entrySchema);
+    REQUIRE(entry.WriteText("pin", "A"));
+    REQUIRE(entry.CopyMatchingFields(source.Value(), {}));
+    auto entryBytes = entry.Finish();
+    REQUIRE(entryBytes);
+    auto shown = NodePropertyReader::Open(env.allocator, entryBytes.Value().View(), entrySchema);
+    REQUIRE(shown);
+    CHECK(shown.Value().ReadText("pin").Value() == "A");
+    auto copied = shown.Value().Find("value");
+    CHECK(copied && copied.Value());
+
+    // 뺀 필드와 이미 쓴 필드는 옮기지 않는다. 없는 이름을 빼도 된다.
+    const StringView except[] = {"value", "missing"};
+    NodePropertyWriter without(env.allocator, entrySchema);
+    REQUIRE(without.CopyMatchingFields(source.Value(), except));
+    auto withoutBytes = without.Finish();
+    REQUIRE(withoutBytes);
+    auto empty = NodePropertyReader::Open(env.allocator, withoutBytes.Value().View(), entrySchema);
+    REQUIRE(empty);
+    auto left = empty.Value().Find("value");
+    CHECK(left && !left.Value());
+
+    NodePropertyWriter twice(env.allocator, entrySchema);
+    REQUIRE(twice.WriteRecord("value", valueSchema, valueBytes.Value().View()));
+    CHECK(twice.CopyMatchingFields(source.Value(), {}));
+}
+
 // 목록을 이어 붙이면 순서가 그대로고 옮긴 쪽은 빈다. 자신은 붙이지 못한다.
 TEST(NodeGraph_CommandListAppend) {
     TestEnv env;
