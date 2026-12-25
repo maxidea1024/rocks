@@ -361,3 +361,6 @@
 - 개정 244(2026-12-25): TN10b3 리뷰 반영(8.13.8절, 빌드와 시험 전).
   - `CopyTerrainSpline`은 두 끝이 같은 점인 segment를 거절한다. 점 하나인 닫힌 spline이 되어 곡선을 잃었다. `componentToWorld`는 행렬로 받는다(`TerrainSplineEdit::ComponentToWorld()`를 그대로 넘긴다).
   - 시험: 벌어진 고리의 점 수 기대값을 고치고, 메시 에셋의 socket을 Inspector 행에서 고르는 시험(접선, undo 한 번, 빈 값이면 다시 가장 잘 보는 socket)을 더했다.
+- 개정 245(2026-12-25): 패치의 설계(15장, TND36, TND37).
+  - 데이터를 저장하지 않는 edit layer, 원 패치와 텍스처 패치의 식, 패치마다 따로 섞는 병합, weight 평면의 제외 상태, component마다 저장하는 적용 기록, 처음 붙이기와 검사.
+  - 단계는 TN15a1–TN15a3(원 패치까지), TN15b(에셋 텍스처), TN15c(내부 데이터), TN15d(화면)다.

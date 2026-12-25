@@ -39,7 +39,7 @@ UE `Landscape` 런타임 모듈과 `LandscapeEditor` 에디터 모듈의 기능�
 | runtime virtual texture 그리기 | 후속 TN15 | 렌더러에 RVT가 없다 |
 | ray tracing 지형 형상 | 후속 | 렌더러 RS11 `RayScene` 뒤 |
 | Blueprint brush(`ALandscapeBlueprintBrushBase`)·Blueprint 사용자 도구(`LE/Private/LandscapeEdModeBPCustomTools.cpp`) | 후속 TN15에서 Sparks 스크립트 brush·사용자 도구로 | Rocks에는 Blueprint가 없다. 같은 자리(절차 edit layer)는 5장이 먼저 마련한다 |
-| LandscapePatch 플러그인(`Engine/Plugins/Editor/LandscapePatch` — 메시에 붙는 patch edit layer) | 후속 TN15 | 절차 edit layer 위에 선다 |
+| LandscapePatch 플러그인(`Engine/Plugins/Editor/LandscapePatch` — 메시에 붙는 patch edit layer) | TN15a–TN15d(15장) | 절차 edit layer 위에 선다 |
 | GPU 물리 머티리얼 출력(`LandscapePhysicalMaterial.cpp`) | 후속 TN15 | 우세 layer 방식(4.3절)이 먼저 |
 | 머티리얼 위치 오프셋을 충돌에 굽기(`bBakeMaterialPositionOffsetIntoCollision` — `L/Classes/LandscapeProxy.h:868`) | 후속 TN15 | GPU 머티리얼 읽기(TNR10)와 같은 경로를 쓴다 |
 | render target으로 그리기·가져오기·내보내기(`ALandscape::RenderHeightmap`·`RenderWeightmap(s)` — `L/Classes/Landscape.h:355–381`, `LandscapeProxy.h:1259·1575–1586`) | 후속 TN15 | Rocks에 render target 에셋이 생길 때. 같은 데이터는 파일 가져오기·내보내기(8.8절)로 다룬다 |
@@ -77,6 +77,8 @@ Rocks 이름은 Terrain이다(2026-12-15 사용자 결정). UE 이름은 이 테
 | `ULandscapeEditLayer` | `TerrainStandardLayer` | 도구로 고치는 표준 layer |
 | `ULandscapeEditLayerSplines` | `TerrainSplineLayer` | |
 | `ULandscapeEditLayerProcedural` | `TerrainProceduralLayer`(추상) | |
+| `ULandscapePatchEditLayer`, `ULandscapePatchComponent` | `TerrainPatchLayer`, `TerrainPatchComponent` | 15장 |
+| `ULandscapeCircleHeightPatch`, `ULandscapeTexturePatch` | `TerrainCircleHeightPatch`, `TerrainTexturePatch` | 15장 |
 | `FLandscapeEditDataInterface` | `TerrainEditData` | 편집 읽기·쓰기 접점(TerrainTools) |
 | `FChange`(지형 편집 기록) | `TerrainRectChangeStep` | Strata `StructuralStep` 구현(5.7절) |
 | `ULandscapeSubsystem` | `TerrainWorldSubsystem` | |
