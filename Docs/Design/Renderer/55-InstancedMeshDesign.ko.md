@@ -2,9 +2,9 @@
 
 [목차](README.ko.md)
 
-## 55. 인스턴스 묶음 설계(2026-12-26, 개정 738)
+## 55. 인스턴스 묶음 설계(2026-12-26, 개정 739)
 
-`InstancedStaticMeshComponent`([엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md))를 그린다. 지형 세션이 설계하고 구현한다(렌더 세션 동의). `render-fu13`이 본선에 들어온 뒤에 코드를 고친다. 53장과 54장은 렌더 세션 브랜치가 쓴다. 개정 731은 설계 리뷰를 반영했다: 자리마다의 표시, 그림자 캐시, 음수 scale, chunk 상자, 늘리기 순서, 소비자 테이블. 개정 732는 `RenderData` 형식을 구현한 그대로 적었다(55.2절). 개정 733은 55.2절의 계약 둘을 더했다. 개정 736은 55.5절을 다시 정했다: 구간 목록 대신 보이는 chunk 목록과 bit, index 버퍼 하나, 거리 배율의 자리, 정적 caster 조건, velocity 하한(MRD36–MRD39). 개정 737은 거리의 자리를 고쳤다: 배율을 곱한 값을 묶음 테이블에 담는다(MRD40). fade도 인스턴스 bounds의 중심에서 재고(UE), 머티리얼 공급과 그림자 카메라, 바인딩을 구체로 적었다(55.4·55.5절). 개정 738은 RSI2b 리뷰를 반영했다: 정점 단계의 Local → World와 `ObjectPosition`은 인스턴스 값이다(MRD41). 개정 735는 RSI1 구현에 맞춰 갱신 계약(55.2절), 부호 bit(55.3절), 할당기와 버퍼 늘리기 순서(55.4절)를 고쳤다.
+`InstancedStaticMeshComponent`([엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md))를 그린다. 지형 세션이 설계하고 구현한다(렌더 세션 동의). `render-fu13`이 본선에 들어온 뒤에 코드를 고친다. 53장과 54장은 렌더 세션 브랜치가 쓴다. 개정 731은 설계 리뷰를 반영했다: 자리마다의 표시, 그림자 캐시, 음수 scale, chunk 상자, 늘리기 순서, 소비자 테이블. 개정 732는 `RenderData` 형식을 구현한 그대로 적었다(55.2절). 개정 733은 55.2절의 계약 둘을 더했다. 개정 736은 55.5절을 다시 정했다: 구간 목록 대신 보이는 chunk 목록과 bit, index 버퍼 하나, 거리 배율의 자리, 정적 caster 조건, velocity 하한(MRD36–MRD39). 개정 737은 거리의 자리를 고쳤다: 배율을 곱한 값을 묶음 테이블에 담는다(MRD40). fade도 인스턴스 bounds의 중심에서 재고(UE), 머티리얼 공급과 그림자 카메라, 바인딩을 구체로 적었다(55.4·55.5절). 개정 738은 RSI2b 리뷰를 반영했다: 정점 단계의 Local → World와 `ObjectPosition`은 인스턴스 값이다(MRD41). 개정 739는 장치 self-test 장면 IG를 적었다(55.8절). 개정 735는 RSI1 구현에 맞춰 갱신 계약(55.2절), 부호 bit(55.3절), 할당기와 버퍼 늘리기 순서(55.4절)를 고쳤다.
 
 ### 55.1 근거(UE 5.8)와 목표
 
@@ -219,6 +219,18 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 6. fade(끝 ≤ 시작, 시작 0, 끝 0), 최소·끝 거리, random, custom data를 색으로 내보내는 머티리얼로 픽셀 값 대조.
 7. weight가 1, 2, 3, 6, 32개인 머티리얼의 결과가 소스 weight와 같음, 높이가 heightmap과 같음, WPO가 더해짐, 준비 전 `NotReady`, revision이 다르면 `NotReady`, world 위치와 경사를 쓰는 머티리얼.
 8. 다시 준 자리에 늦게 온 picking 답이 아무것도 고르지 않음. `MeshPass`의 모든 값이 소비자 테이블에 있음.
+
+**장면 IG**(RSI2c — `Programs/Sandbox/Private/MaterialSceneInstanceGroups.{h,cpp}`). 시험 5와 6을 장치에서 본다. 같은 cube 216개를 두 렌더 경로에서 방법마다 그린다. 묶음은 셋이고 머티리얼이 다르다(조명, 마스크, 정점 변위). 묶음마다 자리 사이에 빈 자리가 있고 다섯에 하나는 음수 scale이다. 다섯 프레임 동안 더하기, 그대로, 몇 개 이동, 몇 개 지우기와 컴포넌트 이동, 다시 더하기와 카메라 이동을 한다. view는 둘이다: 원근 view와 옆의 직교 view. 태양과 spot 하나가 비추고, spot 그림자는 두 view가 나눠 쓴다.
+
+| 비교 | 기준 | 허용 |
+|---|---|---|
+| 묶음 | 같은 변환의 낱개 메시 | 화면, 깊이, velocity, 그림자 atlas에서 물체 경계의 화소(0.4 %). 변환을 float로 다시 곱하기 때문이다 |
+| 거리 제한이 있는 묶음(520–640 cm) | 같은 제한의 낱개 메시 | 위와 같음. 직교 view는 자르지 않는다 |
+| 처음 256행에서 버퍼를 늘리는 묶음 | 묶음 | 모든 프레임이 bit까지 같음 |
+| 그림자 캐시를 끈 묶음 | 묶음 | 모든 프레임이 bit까지 같음 |
+| custom data, random, fade를 색으로 내는 묶음과 낱개 메시 | CPU 식 | 0.002 |
+
+거리에 걸리는 인스턴스가 한도에서 0.01 cm 넘게 떨어져 있는지 먼저 확인한다. 물체가 움직인 프레임에 velocity 화소가 늘었는지, 버퍼가 실제로 늘었는지도 본다. 머티리얼은 `M_InstanceValues`와 `M_InstanceSpace`다. 뒤의 것은 정점 변위에 Local → World 변환과 `ObjectPosition`을 써서 MRD41을 확인한다. 시험 5의 `VoxelSun`은 VCT가 묶음을 받는 RSI3에서 더한다.
 
 ### 55.9 결정
 

@@ -61,6 +61,7 @@
 #include "MaterialSceneTranslucentHoldout.h"
 #include "MaterialSceneLocalFogVolume.h"
 #include "MaterialSceneHeterogeneousVolume.h"
+#include "MaterialSceneInstanceGroups.h"
 #include "MaterialSceneLightShaft.h"
 #include "MaterialSceneVolumeMaterial.h"
 #include "MaterialSceneVolumetricCloud.h"
@@ -393,6 +394,9 @@ enum class TestMaterial : uint8 {
     PolyteMasked,
     PolyteOffset,
     PolyteMotion,
+    // 장면 IG(인스턴스 묶음 — 55.8절 RSI2c)가 쓴다.
+    InstanceValues,
+    InstanceSpace,
     Count
 };
 
@@ -543,7 +547,9 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_PolyteAttributes",
     "/Game/Materials/M_PolyteMasked",
     "/Game/Materials/M_PolyteOffset",
-    "/Game/Materials/M_PolyteMotion"};
+    "/Game/Materials/M_PolyteMotion",
+    "/Game/Materials/M_InstanceValues",
+    "/Game/Materials/M_InstanceSpace"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -581,7 +587,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.25f, 0.5f, 0.75f},  {0.1f, 0.4f, 0.9f},   {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f},
     {0.25f, 0.5f, 0.75f},  {0.5f, 0.25f, 1.0f},  {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.3f, 0.6f, 0.2f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1723,9 +1729,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 130, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 132, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -13647,6 +13655,237 @@ void RunParticleScene(const ParticleSceneCase& scene, graphics::Device& device,
     if (complete) {
         scene.check(colors, velocity, &Check);
     }
+}
+
+// 장면 IG(인스턴스 묶음 — 55.8절 RSI2c, MaterialSceneInstanceGroups.h)를 mode의 방법으로 그리고
+// 프레임마다 읽는다.
+void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
+                           graphics::Device& device, Allocator& allocator,
+                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                           render::ShaderSet& projectShaders,
+                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                           const MaterialMesh& cube, const MaterialMesh& plane,
+                           Array<render::RenderHandle>& removals,
+                           InstanceGroupSceneReadback& out) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    const InstanceGroupSceneLimits limits = InstanceGroupSceneLimitsOf(mode);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = limits.capacity;
+    desc.gpuSceneGrowthRows = limits.growthRows;
+    desc.shadows.cache.cacheWholeScene = limits.cachesShadows;
+    desc.shadows.cache.csmCaching = limits.cachesShadows;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene IG renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RendererSystemSettings settings;
+    settings.shadows = desc.shadows;
+    settings.shadows.csmMaxCascades = 1;
+    renderer.SetSystemSettings(settings);
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshId cubeMesh{SlotHandle{0, 1}};
+    const render::RenderMeshId planeMesh{SlotHandle{1, 1}};
+    const render::RenderMeshAdd meshAdds[] = {{cubeMesh, MeshDescOf(cube, false)},
+                                              {planeMesh, MeshDescOf(plane, true)}};
+    render::RenderLightAdd lightAdds[InstanceGroupSceneLightCount];
+    MakeInstanceGroupSceneLights(lightAdds);
+    const InstanceGroupSceneMaterials materials = {{MaterialIdOf(TestMaterial::LitConstant),
+                                                    MaterialIdOf(TestMaterial::Masked),
+                                                    MaterialIdOf(TestMaterial::InstanceSpace)},
+                                                   MaterialIdOf(TestMaterial::InstanceValues)};
+    const bool isValues = mode == InstanceGroupSceneMode::Values;
+    const uint32 frameCount = InstanceGroupSceneFramesOf(mode);
+    bool complete = true;
+    for (uint32 step = 0; complete && step < frameCount; ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        InstanceGroupSceneChanges changes(allocator);
+        bool ok = changes.Build(mode, step, materials, cubeMesh, planeMesh) &&
+                  out.frames.TryPushBack(InstanceGroupSceneReadback::Frame(allocator));
+        Check(ok, "scene IG builds its changes");
+        if (!ok) {
+            break;
+        }
+
+        render::ViewDesc views[InstanceGroupSceneViewCount];
+        MakeInstanceGroupSceneViews(path, step, views);
+        render::RendererFramePacket packet;
+        packet.scene = InstanceGroupSceneId;
+        packet.views = Span<const render::ViewDesc>(views, isValues ? 1 : 2);
+        changes.AppendTo(packet.changes);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = meshAdds;
+            packet.changes.lightAdds = lightAdds;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        constexpr uint32 ExportCount = 5;
+        render::RenderHandle exported[ExportCount] = {};
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, InstanceGroupSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, InstanceGroupSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == packet.views.Size() &&
+                 (isValues || (!outputs[0].velocity.IsNull() && !outputs[0].shadowAtlas.IsNull()));
+            Check(ok, "scene IG applies, uploads and adds the scene passes");
+            if (ok) {
+                const render::GraphTexture textures[ExportCount] = {
+                    isValues ? outputs[0].sceneColor : outputs[0].displayColor, outputs[0].depth,
+                    outputs[0].velocity, outputs[0].shadowAtlas,
+                    outputs[isValues ? 0 : 1].displayColor};
+                for (uint32 index = 0; ok && index < (isValues ? 1u : ExportCount); ++index) {
+                    auto handle = graph.ExportTexture(textures[index]);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                Check(ok, "scene IG exports the images to compare");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene IG graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene IG frame");
+        if (ok) {
+            InstanceGroupSceneReadback::Frame& record = out.frames[step];
+            const usize pixels = static_cast<usize>(InstanceGroupSceneSize.x) *
+                                 static_cast<usize>(InstanceGroupSceneSize.y);
+            if (isValues) {
+                ok = ReadExported(device, handles, exported[0], pixels * 8, record.sceneColor);
+            } else {
+                Array<uint8> stencil(allocator);
+                const usize atlasSize = renderer.Shadows().atlas.size;
+                const usize atlasBytes =
+                    atlasSize * atlasSize *
+                    graphics::GetPixelFormatInfo(render::RendererShadowAtlasFormat).blockBytes;
+                ok = ReadExported(device, handles, exported[0], pixels * 4, record.display) &&
+                     ReadExportedDepthStencil(device, handles, exported[1], gpu.SceneDepthFormat(),
+                                              pixels, record.depth, stencil) &&
+                     ReadSceneVelocity(device, handles, exported[2], pixels, record.velocity) &&
+                     ReadExported(device, handles, exported[3], atlasBytes, record.atlas) &&
+                     ReadExported(device, handles, exported[4], pixels * 4, record.side);
+            }
+
+            const render::GpuScene* const gpuScene = renderer.FindGpuScene(InstanceGroupSceneId);
+            ok = ok && gpuScene != nullptr;
+            if (ok) {
+                record.capacity = gpuScene->Capacity();
+                record.waiting = static_cast<uint32>(gpuScene->WaitingRows().Size());
+            }
+
+            Check(ok, "scene IG images read back");
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            if (!handle.IsNull()) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        complete = ok;
+    }
+
+    close();
+    out.present = complete && out.frames.Size() == frameCount;
+}
+
+// 장면 IG의 모든 run을 그리고 대조한다.
+void RunInstanceGroupScenes(render::RenderPath path, graphics::Device& device, Allocator& allocator,
+                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                            render::ShaderSet& projectShaders,
+                            const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                            const MaterialMesh& cube, const MaterialMesh& plane,
+                            Array<render::RenderHandle>& removals) noexcept {
+    const bool cooked =
+        content.materials[static_cast<uint32>(TestMaterial::InstanceValues)] != nullptr &&
+        content.materials[static_cast<uint32>(TestMaterial::InstanceSpace)] != nullptr;
+    Check(cooked, "scene IG materials are cooked");
+    if (!cooked) {
+        return;
+    }
+
+    printf("  instance group scene IG, %s\n",
+           path == render::RenderPath::Deferred ? "deferred" : "forward");
+    Array<InstanceGroupSceneReadback> runs(allocator);
+    for (uint32 mode = 0; mode < InstanceGroupSceneModeCount; ++mode) {
+        if (!runs.TryPushBack(InstanceGroupSceneReadback(allocator))) {
+            Check(false, "scene IG reserves its readbacks");
+            return;
+        }
+
+        RunInstanceGroupScene(static_cast<InstanceGroupSceneMode>(mode), path, device, allocator,
+                              handles, engineShaders, projectShaders, slots, content, cube, plane,
+                              removals, runs[mode]);
+    }
+
+    const auto run =
+        [&runs](InstanceGroupSceneMode mode) noexcept -> const InstanceGroupSceneReadback& {
+        return runs[static_cast<uint32>(mode)];
+    };
+    CheckInstanceGroupScenePair("groups", run(InstanceGroupSceneMode::Meshes),
+                                run(InstanceGroupSceneMode::Groups), false, &Check);
+    CheckInstanceGroupScenePair("growing buffer", run(InstanceGroupSceneMode::Groups),
+                                run(InstanceGroupSceneMode::GrowingGroups), true, &Check);
+    CheckInstanceGroupScenePair("without shadow caches", run(InstanceGroupSceneMode::Groups),
+                                run(InstanceGroupSceneMode::UncachedGroups), true, &Check);
+    CheckInstanceGroupScenePair("distance limits", run(InstanceGroupSceneMode::LimitedMeshes),
+                                run(InstanceGroupSceneMode::LimitedGroups), false, &Check);
+    CheckInstanceGroupSceneRuns(runs.View(), &Check);
+    CheckInstanceGroupSceneValues(run(InstanceGroupSceneMode::Values), &Check);
 }
 
 // 장면 DS(decal의 장면 텍스처와 굴절 pass의 장면 값 — 53.7절 FU7, MaterialSceneDecalSupply.h)를
@@ -30584,6 +30823,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                          cooked.Host().SharedConstantSlots(), content, cube,
                                          particlePath, removals);
                     }
+                }
+
+                // 장면 IG(인스턴스 묶음 — 55.8절 RSI2c): 같은 두 렌더 경로다.
+                for (const render::RenderPath groupPath : skyPaths) {
+                    RunInstanceGroupScenes(groupPath, device, allocator, handles,
+                                           *resources.Shaders(), *resources.ProjectShaders(),
+                                           cooked.Host().SharedConstantSlots(), content, cube,
+                                           plane, removals);
                 }
 
                 // 장면 PM(후처리 머티리얼 — 51.9.6절 PP6c): Deferred, Forward+ 1표본, Forward+
