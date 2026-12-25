@@ -201,6 +201,7 @@
 | ERD203 | Actor 관찰자는 여럿이고 알림은 구조체 하나(`ActorNotice`)다. `Starting`은 `OnStart`보다 먼저이고 꺼진 Actor에도 온다 | 복제와 AI perception이 함께 듣는다. `OnStart`가 쓴 값과 꺼 둔 채 만든 Actor를 놓치지 않는다 |
 | ERD204 | `owner`·`instigator`·`enabled`·`hidden`은 `Actor`의 복제 필드, `enabled`는 `Component`의 복제 필드다. `owner`·`instigator`는 저장하지 않는다 | UE `AActor`와 같다. 켜짐은 UE에 없는 상태라 더한다 |
 | ERD205 | 미룬 편집 효과를 대기열에 넣지 못하면 다음 flush가 World를 모두 훑는다 | 효과를 버리면 꺼졌다고 답하는데 Tick은 도는 Actor가 남는다 |
+| ERD206 | 복제 설정의 알림은 `replication` setter의 `Apply` 한 곳에서 낸다. 함께 복제할 객체의 목록은 Actor 레코드가 갖는다 | 편집 화면에서 바꾼 것도 놓치지 않는다. 목록의 수명을 따로 돌보지 않는다 |
 
 ### 44.11 시험(완료 조건)
 
@@ -279,8 +280,18 @@ NW4c를 셋으로 나눈다. **c1**은 이 장의 World·Gameplay 부분이고, 
 | `ComponentAdded` | `Starting`과 `Ending` 사이에 더한 component의 등록과 `OnAwake`가 끝난 뒤 |
 | `ComponentRemoving` | `Starting`과 `Ending` 사이에 component 하나를 정리하기 앞. World API 밖에서 파괴된 것도 온다. 그때는 객체에 접근할 수 없다. 다른 component의 `OnAwake`가 더한 component는 먼저 끝나므로 `ComponentAdded`도 먼저 온다 |
 
+NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `object`가 된다.
+
+| 알림 | 시점 |
+|---|---|
+| `ReplicationChanged` | 복제 설정(`Actor::Replication`)이 바뀌었거나 `SetReplicated(true)`가 끝낸 복제를 다시 켠 뒤 |
+| `ReplicationStopped` | `Actor::StopReplication` 뒤. `keepOnClients`가 함께 온다 |
+| `SubobjectAdded`·`SubobjectRemoved` | 함께 복제할 객체를 목록에 넣거나 뺀 뒤. 객체는 이미 없을 수 있다 |
+
+- 버린 객체를 다음 `AddReplicatedSubobject`가 치울 때도 `SubobjectRemoved`가 온다.
+- 넷 다 `Starting`과 `Ending` 사이에만 온다. 함수의 규칙은 게임 네트워킹 6.23절에 있다.
 - 더한 순서로 부른다. 알림 도중에 더한 관찰자는 다음 알림부터 받고, 뺀 관찰자는 그 뒤로 받지 않는다.
-- 관찰자는 hook 범위 안에서 돈다. World 구조는 바꾸지 않는다(계약). `OwnerChanged`는 그 Actor를 쓰는 중에 온다.
+- 관찰자는 hook 범위 안에서 돈다. World 구조는 바꾸지 않는다(계약). 소유자, 복제 설정, 함께 복제할 객체도 바꾸지 않는다. 바꾸면 뒤의 관찰자가 새 알림을 지금 알림보다 먼저 받는다. `OwnerChanged`는 그 Actor를 쓰는 중에 온다.
 - 편집 World처럼 Actor가 시작하지 않는 World에서는 오지 않는다.
 - `Ending`의 조건이 "`Started`를 받은 Actor"에서 "`Starting`을 받은 Actor"로 넓어졌다. `Started`에서 만든 것을 `Ending`에서 지우는 쪽은 만든 적 없는 Actor의 `Ending`을 견뎌야 한다.
 

@@ -59,15 +59,15 @@ ApplyRig::~ApplyRig() {
 NetObjectId ApplyRig::Add(uint32 baseSubobjects) noexcept {
     Served served;
     served.root = server.Make<Listener>();
-    ObjectHandle subobjects[2];
+    NetBasePart subobjects[2];
     for (uint32 part = 0; part < baseSubobjects; ++part) {
         served.base[part] = server.Make<ReplicatedWriter>();
-        subobjects[part] = served.base[part].Handle();
+        subobjects[part].object = served.base[part].Handle();
     }
 
     auto id = server.replication.Register(
         {.root = served.root.Handle(),
-         .subobjects = Span<const ObjectHandle>(subobjects, baseSubobjects)},
+         .subobjects = Span<const NetBasePart>(subobjects, baseSubobjects)},
         server.context);
     CHECK(id);
     served.id = id.Value();

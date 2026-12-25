@@ -161,6 +161,9 @@ inline constexpr char DiagComponentOverlapUnsupported[] = "ComponentOverlapUnsup
 inline constexpr char DiagComponentQueryTargetMissing[] = "ComponentQueryTargetMissing";
 inline constexpr char DiagAutoTickPrerequisiteCycleSkipped[] = "AutoTickPrerequisiteCycleSkipped";
 inline constexpr char DiagBeginPlayDispatchContractViolated[] = "BeginPlayDispatchContractViolated";
+// - ReplicationChangeOnClient: 서버에서 받은 Actor의 복제 설정이나 함께 복제할 객체를
+//   클라이언트에서 바꾸려 했다(Warning — Docs/Design/GameNetworking 6.23절).
+inline constexpr char DiagReplicationChangeOnClient[] = "ReplicationChangeOnClient";
 // 레벨 스크립트 규칙(Docs/Design/LevelScript 4.9·11.4절):
 // - LevelScriptSpawnRejected: SpawnActor·AdoptActors·RestoreActor에 LevelScript 파생(Error — 편집
 //   World SetLevelScript만 만든다).

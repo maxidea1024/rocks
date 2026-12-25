@@ -7,7 +7,7 @@
 ## 6.1 복제 객체와 ID
 
 - 복제 단위는 **루트 복제 객체**(대개 Actor)와 그에 딸린 **subobject**(컴포넌트, 소유한 객체 — 6.7절)다. 범위·우선순위·생성·파괴는 루트 단위로 정한다.
-- 등록: Actor의 복제 설정이 켜져 있으면 권한 측 `BeginPlay` 앞에서 `NetObjectRegistry`에 등록되고 `EndPlay`에서 풀린다. 게임 코드가 직접 부를 일은 드물다.
+- 등록: Actor의 복제 설정이 켜져 있으면 권한 측 `BeginPlay` 앞에서 `NetObjectRegistry`에 등록되고 `EndPlay`에서 풀린다. 게임 코드가 직접 부를 일은 드물다. 시작한 뒤에 바꾸는 함수는 `Actor`에 있다(6.23절).
 
 ```cpp
 ROCKS_STRUCT()

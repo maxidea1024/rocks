@@ -394,7 +394,9 @@ public abstract class TestsModule : ModuleRules
         // The registered type tests build schemas from the reflection fixture classes (Docs/Design/GameNetworking section 6.16). The object record
         // tests also run over the in-process connection bed (section 6.17).
         ["NetReplication"] = ["CoreTypeBindings", "Localization", "NetTestFixtures", "ReflectionTestFixtures"],
-        ["NetGame"] = ["Config", "ConfigTestFixtures", "Engine", "Gameplay", "Input"],
+        // The world replication tests (Docs/Design/GameNetworking section 6.23) spawn the replicated fixture actors and place actors in a level
+        // through the graph codec. A type registered after the world opened comes from the reflection fixture.
+        ["NetGame"] = ["Config", "ConfigTestFixtures", "Engine", "Gameplay", "Input", "NetReplication", "ObjectSerialization", "ReflectionTestFixtures", "World", "WorldTestFixtures"],
         // The component request tests (Docs/Design/ModularGameplay section 3.8, MG2) run a game with the engine and the dump command in a
         // settings context. The init state tests (section 4.8, MG3) use the participants of the fixture module and
         // the script tests (MG4) compile Sparks sources against a session subsystem shared with the GameplayInteractions tests.

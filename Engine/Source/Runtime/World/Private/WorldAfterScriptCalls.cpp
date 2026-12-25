@@ -6,7 +6,7 @@
 
 namespace rocks {
 
-// --- 스크립트가 돌아온 뒤에 부르기(Docs/Design/EngineRuntime 7.4절 ERD206) ---
+// --- 스크립트가 돌아온 뒤에 부르기(Docs/Design/EngineRuntime 7.4절 ERD221) ---
 
 Result<bool> World::RunAfterScriptCall(AfterScriptCall run, void* context) noexcept {
     if (run == nullptr) {
