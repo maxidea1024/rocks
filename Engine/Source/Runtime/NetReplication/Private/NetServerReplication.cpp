@@ -219,6 +219,37 @@ Result<void> NetServerReplication::TryAddPart(uint32 index, ObjectHandle object,
     return done;
 }
 
+// 규칙은 TryAddPart와 같다.
+Result<void> NetServerReplication::TryAddBasePart(uint32 index, const NetBasePart& part,
+                                                  const NetValueContext& context) noexcept {
+    Array<NetObjectPart>& parts = slots_[index].parts;
+    if (part.object.IsNull()) {
+        if (part.type == TypeId{}) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const uint32 schema = table_->Find(part.type);
+        if (schema == NetSchemaTable::NotFound) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        return parts.TryPushBack(NetObjectPart{.schema = schema});
+    }
+
+    if (auto added = TryAddPart(index, part.object, 0, context); !added) {
+        return added;
+    }
+
+    // 순서가 어긋난 채 보내면 받는 쪽이 다른 타입의 객체에 값을 쓴다.
+    if (part.type != TypeId{} && table_->Find(part.type) != parts.Last().schema) {
+        DropPart(parts.Last());
+        (void)parts.TryPopBack();
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
 // 부분 하나의 등록을 푼다. parts에서 빼는 것은 부른 쪽이 한다.
 void NetServerReplication::DropPart(const NetObjectPart& part) noexcept {
     if (part.object.IsNull()) {
@@ -261,7 +292,7 @@ Result<NetObjectId> NetServerReplication::Register(const NetObjectDesc& desc,
     }
 
     for (usize number = 0; done && number < desc.subobjects.Size(); ++number) {
-        done = TryAddPart(index, desc.subobjects[number], 0, context);
+        done = TryAddBasePart(index, desc.subobjects[number], context);
     }
 
     if (done && !desc.group.IsNull()) {
@@ -793,6 +824,29 @@ Result<void> NetServerReplication::SetGroupMember(NetGroupId group, uint32 conne
     groups_.Users(group).ForEach([&](uint32 index) noexcept {
         Rescope(connection, index, HasFieldGroup(slots_[index], group));
     });
+
+    return Result<void>::Success();
+}
+
+Result<void> NetServerReplication::SetFilter(NetObjectId id, NetObjectFilter filter,
+                                             bool keepWhenOutOfScope) noexcept {
+    RequireNotSending();
+    Slot* slot = SlotOf(id);
+    if (slot == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (slot->filter == filter && slot->keepWhenOutOfScope == keepWhenOutOfScope) {
+        return Result<void>::Success();
+    }
+
+    slot->filter = filter;
+    slot->keepWhenOutOfScope = keepWhenOutOfScope;
+    for (uint32 number = 1; number <= connections_.Size(); ++number) {
+        if (connections_[number - 1]) {
+            Rescope(number, id.Index(), false);
+        }
+    }
 
     return Result<void>::Success();
 }

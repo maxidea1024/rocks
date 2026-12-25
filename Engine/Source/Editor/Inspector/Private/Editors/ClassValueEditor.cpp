@@ -57,6 +57,24 @@ struct ClassEdit {
         return -1;
     }
 
+    // 고름이 없을 때 머리 글이다: 다르면 "Multiple Values", 후보 밖 클래스면 그 이름(UE
+    // SPropertyEditorClass — 거르기와 무관하게 지금 클래스 이름을 보인다).
+    Text EmptyText(const InspectorValueArgs& args) const noexcept {
+        FieldValue value(args.allocator);
+        if (args.item.undetermined || !args.handle.Read(value) || value.guid == TypeId{} ||
+            ReadIndex(args) >= 0) {
+            return InspectorEmptyComboText(args);
+        }
+
+        auto name = args.handle.ClassName(value.guid);
+        if (!name) {
+            WarnHandleError(args.handle, "name the class of", name.Error());
+            return Text{};
+        }
+
+        return Move(name.Value());
+    }
+
     void Selected(int32 option, ui::SelectionCause cause) noexcept {
         // 코드가 고른 것(Direct)은 사용자 편집이 아니다.
         if (option < 0 || static_cast<usize>(option) >= views.Size() ||
@@ -122,7 +140,8 @@ Result<InspectorValueCell> MakeClassValue(const InspectorValueArgs& args) noexce
              }),
          .labelFor = ui::TextComboBox::LabelFactory::CreateLambda([shared](usize index) noexcept {
              return InspectorTypeComboText(shared->choices.View(), index, shared->clearable);
-         })});
+         }),
+         .emptyText = state.EmptyText(args)});
     if (!made) {
         return Result<InspectorValueCell>::Failure(made.Error());
     }
@@ -133,6 +152,10 @@ Result<InspectorValueCell> MakeClassValue(const InspectorValueArgs& args) noexce
         auto* shown = ui::ElementCast<ui::TextComboBox>(&element);
         if (shown == nullptr) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        if (auto emptied = shown->SetEmptyText(shared->EmptyText(next)); !emptied) {
+            return emptied;
         }
 
         const int32 index = shared->ReadIndex(next);

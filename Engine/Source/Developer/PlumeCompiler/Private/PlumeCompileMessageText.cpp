@@ -425,6 +425,17 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
             "ignored for execution order",
             {.note = "Plume compile message. Name is the variable, type, node, emitter or "
                      "operation name."});
+    case PlumeCompileMessageCode::StaticVariableInconsistent:
+        return Loc("Plume.Compile.StaticVariableInconsistent",
+                   "Static variable {Name} is not set to a consistent value; make all values equal",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::StaticVariableScriptsDiffer:
+        return Loc("Plume.Compile.StaticVariableScriptsDiffer",
+                   "Static variable {Name} has different values in system spawn and system update; "
+                   "the system update value is used",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     }
 
     return Optional<TextLiteral>();
@@ -472,6 +483,7 @@ PlumeCompileSeverity PlumeCompileMessageSeverity(PlumeCompileMessageCode code) n
     case PlumeCompileMessageCode::DefaultPinLinkIgnored:
     case PlumeCompileMessageCode::EventSourceDisabled:
     case PlumeCompileMessageCode::EmitterOrderCycle:
+    case PlumeCompileMessageCode::StaticVariableScriptsDiffer:
         return PlumeCompileSeverity::Warning;
     case PlumeCompileMessageCode::OutputTagNotConstant:
         return PlumeCompileSeverity::Display;

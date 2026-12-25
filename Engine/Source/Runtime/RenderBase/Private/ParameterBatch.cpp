@@ -27,7 +27,7 @@ Result<void> Fail(const char** reason, const char* text,
 bool ComponentFits(shader::ShaderComponentType component, graphics::PixelFormat format) noexcept {
     const graphics::PixelShaderType wanted = graphics::PixelShaderTypeOf(component);
     return wanted == graphics::PixelShaderType::None ||
-           graphics::GetPixelFormatInfo(format).shaderType == wanted;
+           graphics::SampledShaderType(format) == wanted;
 }
 
 // 버퍼 view 요약이 셰이더 자리의 모양을 받는가.
@@ -245,6 +245,7 @@ Result<void> ParameterBatch::Validate(graphics::Device& device, const char** rea
 
             break;
         }
+
         case ResourceParameterKind::Sampler: {
             const bool shared = !placements.IsEmpty() && placements[0].sharedSampler;
             if (shared && !value.given) {
@@ -272,6 +273,7 @@ Result<void> ParameterBatch::Validate(graphics::Device& device, const char** rea
 
             break;
         }
+
         case ResourceParameterKind::BufferView: {
             if (!value.given || value.handle.IsNull()) {
                 return Fail(reason, "a buffer view of the parameter batch has no value or is null");
@@ -358,6 +360,7 @@ Result<void> ParameterBatch::Apply(graphics::CommandContext& commands,
 
                 break;
             }
+
             case ResourceParameterKind::BufferView:
                 commands.SetBufferView(placement.slot, graphics::BufferViewHandle{value.handle});
                 break;

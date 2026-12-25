@@ -12,7 +12,7 @@
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
-#include <Inspector/InspectorDefaultsProvider.h>
+#include <EditorBackend/InspectorDefaultsProvider.h>
 #include <Inspector/InspectorEditGate.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>

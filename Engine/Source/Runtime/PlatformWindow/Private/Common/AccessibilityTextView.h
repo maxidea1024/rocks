@@ -24,7 +24,7 @@ struct AccessibilityText;
 //   AccessibilityTextRange line = view.Expand(AccessibilityTextUnit::Line, caret);
 //   int32 moved = 0;
 //   const uint32 next = view.MoveOffset(AccessibilityTextUnit::Word, caret, 1, moved);
-struct AccessibilityTextView {
+struct ROCKS_PLATFORMWINDOW_API AccessibilityTextView {
     static AccessibilityTextView Of(const AccessibilityText& text) noexcept;
 
     uint32 Length() const noexcept;
@@ -69,12 +69,14 @@ private:
 
 // 두 글의 위치를 문서 순서로 비교한다: 앞이면 음수, 같으면 0, 뒤면 양수다. 첫 줄이 다르면 문서 줄
 // 번호와 줄 안의 자리로 비교한다.
-int32 CompareTextOffsets(const AccessibilityTextView& left, uint32 leftOffset,
-                         const AccessibilityTextView& right, uint32 rightOffset) noexcept;
+ROCKS_PLATFORMWINDOW_API int32 CompareTextOffsets(const AccessibilityTextView& left,
+                                                  uint32 leftOffset,
+                                                  const AccessibilityTextView& right,
+                                                  uint32 rightOffset) noexcept;
 
 // from의 위치 offset과 같은 문서 자리를 to에서 찾는다. 첫 줄이 다르면(두 발행 사이에 스크롤됨)
 // 문서 줄 번호와 줄 안의 자리로 옮기고, to가 담지 않은 줄이면 처음이나 끝으로 맞춘다.
-uint32 ConvertTextOffset(const AccessibilityTextView& from, uint32 offset,
-                         const AccessibilityTextView& to) noexcept;
+ROCKS_PLATFORMWINDOW_API uint32 ConvertTextOffset(const AccessibilityTextView& from, uint32 offset,
+                                                  const AccessibilityTextView& to) noexcept;
 
 } // namespace rocks::platform

@@ -86,6 +86,8 @@ constexpr usize MaterialCompileCorpusMinimumNodes = 185;
 // noise 시스템 텍스처 선언을 빼는 시험 pass 정의와 LUT 손 모음 이름, 그 판이 낼 #error 문구다.
 constexpr char OmitNoiseTexturesDefine[] = "MATERIAL_TEST_OMIT_NOISE_TEXTURES";
 constexpr StringView NoiseHandMaterial = "Noise";
+// 기울기를 직접 계산하는 판의 pass 정의다(7.9절).
+constexpr char AnalyticDerivativesDefine[] = "MATERIAL_ANALYTIC_DERIVATIVES";
 // 입자 공급 함수의 실제 원문을 쓰는 시험 pass 표지와 그림자 깊이 판 표지다(6.9절 "입자 공급 함수").
 constexpr char ParticleSupplyDefine[] = "MATERIAL_TEST_PARTICLE_SUPPLY";
 constexpr char ParticleShadowDefine[] = "MATERIAL_PASS_SPHERICAL_OPACITY_FOR_SHADOW_DEPTHS";
@@ -307,6 +309,7 @@ public:
             fixture.Connect(node, pin, mask, "Input");
             return Push(mask, "Result");
         }
+
         case MaterialPinType::Float1:
         case MaterialPinType::Float2:
         case MaterialPinType::Float3:
@@ -1169,11 +1172,15 @@ enum class SupplyPermutation : uint8 {
     All = 1,
     // 공급 표지 전부에서 noise 시스템 텍스처만 뺀 판이다(LUT 머티리얼은 #error로 실패해야 한다 —
     // 6.13절 MS2f3, view만 공급하는 pass).
-    AllWithoutNoiseTextures = 2
+    AllWithoutNoiseTextures = 2,
+    // 공급 표지 전부에 기울기를 직접 계산하는 판이다(7.9절 — 두 판을 내는 원문의 픽셀 엔트리만).
+    AllWithDerivatives = 3
 };
 
 StringView PermutationName(SupplyPermutation permutation) noexcept {
     return permutation == SupplyPermutation::All ? StringView("supply-all")
+           : permutation == SupplyPermutation::AllWithDerivatives
+               ? StringView("supply-all-with-derivatives")
            : permutation == SupplyPermutation::AllWithoutNoiseTextures
                ? StringView("supply-all-without-noise-textures")
                : StringView("supply-none");
@@ -1502,6 +1509,15 @@ TEST(MaterialShaders_CompileCorpus) {
     REQUIRE(supplyWithoutNoise.TryPushBack(
         shader::ShaderDefine{StringView(OmitNoiseTexturesDefine), "1"}));
 
+    // 기울기를 직접 계산하는 pass다.
+    Array<shader::ShaderDefine> supplyWithDerivatives(env.allocator);
+    for (const shader::ShaderDefine& define : supplyAll) {
+        REQUIRE(supplyWithDerivatives.TryPushBack(define));
+    }
+
+    REQUIRE(supplyWithDerivatives.TryPushBack(
+        shader::ShaderDefine{StringView(AnalyticDerivativesDefine), "1"}));
+
     // 컴파일이다(워커·도구 저장소가 없으면 SKIP).
     CompileBench bench;
     const char* skip = nullptr;
@@ -1524,16 +1540,24 @@ TEST(MaterialShaders_CompileCorpus) {
         for (usize index = 0; index < corpus.materials.Size(); ++index) {
             const CorpusMaterial& material = *corpus.materials[index];
             for (SupplyPermutation permutation : {SupplyPermutation::None, SupplyPermutation::All,
-                                                  SupplyPermutation::AllWithoutNoiseTextures}) {
+                                                  SupplyPermutation::AllWithoutNoiseTextures,
+                                                  SupplyPermutation::AllWithDerivatives}) {
                 const bool omitted = permutation == SupplyPermutation::AllWithoutNoiseTextures;
                 // 텍스처를 뺀 판은 LUT 손 모음의 픽셀 엔트리만이다.
                 if (omitted && material.name.View() != NoiseHandMaterial) {
                     continue;
                 }
 
+                const bool derivatives = permutation == SupplyPermutation::AllWithDerivatives;
+                if (derivatives &&
+                    !material.source.text.View().Contains(StringView(AnalyticDerivativesDefine),
+                                                          StringComparison::CaseSensitive)) {
+                    continue;
+                }
+
                 const bool all = permutation != SupplyPermutation::None;
                 for (bool vertex : {false, true}) {
-                    if (vertex && (!material.vertex || omitted)) {
+                    if (vertex && (!material.vertex || omitted || derivatives)) {
                         continue;
                     }
 
@@ -1542,9 +1566,10 @@ TEST(MaterialShaders_CompileCorpus) {
                     job.entryPath = StringView(PassEntry);
                     job.entryPoint = vertex ? StringView(VertexEntry) : StringView(PixelEntry);
                     job.stage = vertex ? shader::ShaderStageVertex : shader::ShaderStagePixel;
-                    job.defines = omitted ? supplyWithoutNoise.View()
-                                  : all   ? supplyAll.View()
-                                          : Span<const shader::ShaderDefine>();
+                    job.defines = omitted       ? supplyWithoutNoise.View()
+                                  : derivatives ? supplyWithDerivatives.View()
+                                  : all         ? supplyAll.View()
+                                                : Span<const shader::ShaderDefine>();
                     job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
                     // 공급 없음은 머티리얼 job 정책대로 경고를 오류로 하지 않는다(MD15 0 기본값의
                     // 상수 접기 — 7.8절 판정). 공급 전부는 기본(경고는 오류 — 생성기 경고를
@@ -1622,7 +1647,7 @@ TEST(MaterialShaders_CompileCorpus) {
             // 실패마다 머티리얼·엔트리·퍼뮤테이션과 진단을 찍고 원문을 쓴다(형식마다 앞 몇 개).
             if (reported++ < FailureReportLimit) {
                 const CorpusMaterial& material = *corpus.materials[owners[index]];
-                const bool all = permutations[index] == SupplyPermutation::All;
+                const bool all = permutations[index] != SupplyPermutation::None;
                 const StringView permutation = PermutationName(permutations[index]);
                 fprintf(
                     stderr, "%.*s %.*s %.*s %.*s: %s (stub lines %zu)\n%.*s\n",

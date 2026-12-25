@@ -426,9 +426,8 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 Plume cutout 굽기 경고다(Docs/Design/Plume/10-Renderers/
-    // 10.13-Pu6bCutoutBake.ko.md 10.13.4절 PU6b).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::PlumeCutoutDegenerateHull);
+    // 마지막 값은 Polyte 쿠킹 경고다(Docs/Design/Polyte 3.6절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::PolyteUnreducible);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -444,6 +443,8 @@ TEST(AssetPackage_DiagnosticNames) {
           StringView("CorruptPackage"));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StaleIndexTags));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::LocalizedVariantTypeNotSupported));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::AnimationCompositionNotPlayable));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAnimationComposition));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapUvPackFailed));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapSettingAdjusted));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidStreamingSettings));
@@ -462,5 +463,9 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeSystemCompileWarning));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutUnsupportedFormat));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutDegenerateHull));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeMeshLodBindingUnresolved));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooManyMaterials));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooLarge));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteUnreducible));
 }
 } // namespace package_load_tests_file

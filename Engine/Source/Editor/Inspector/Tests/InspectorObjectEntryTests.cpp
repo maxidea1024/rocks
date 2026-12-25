@@ -15,7 +15,7 @@
 #include <Inspector/InspectorValueEditors.h>
 #include <Platform/File.h>
 #include <UiFramework/Layout/Frame.h>
-#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/StackPanel.h>
 
 // Inspector 공개 에셋 칸 시험이다(Docs/Design/RocksStrata 29장 ST6d 세부 7 ST6d5 — UE
 // SObjectPropertyEntryBox): 디스크 임시 프로젝트 세션에 EditableAsset 둘(/Game/Kit/Axle, 닫아 둔
@@ -226,8 +226,8 @@ SharedPtr<InspectorObjectEntryBox> MakeBox(Scene& scene, InspectorObjectEntryArg
     return made ? made.Value() : SharedPtr<InspectorObjectEntryBox>{};
 }
 
-ui::HorizontalStack* LineOf(ui::Element& box) noexcept {
-    auto* line = ui::ElementCast<ui::HorizontalStack>(box.ChildAt(LineChild));
+ui::StackPanel* LineOf(ui::Element& box) noexcept {
+    auto* line = ui::ElementCast<ui::StackPanel>(box.ChildAt(LineChild));
     return line != nullptr && line->ChildCount() > BrowseChild ? line : nullptr;
 }
 
@@ -263,7 +263,7 @@ TEST(InspectorObjectEntry_LabelAndPick) {
     CHECK(scene.editing->History().UndoCount() == undo);
     REQUIRE(box->Refresh().IsOk());
     CHECK(LabelIs(*menu, StringView("Wheel")) && menu->Read().pickable);
-    ui::HorizontalStack* line = LineOf(*box);
+    ui::StackPanel* line = LineOf(*box);
     REQUIRE(line != nullptr);
     CHECK(line->ChildAt(BrowseChild)->IsEnabled());
 
@@ -367,7 +367,7 @@ TEST(InspectorObjectEntry_ClearTypeAndEnabled) {
     scene.browsing.SetPickerSource(nullptr, {});
 
     // enabled: 꺼지면 콤보·Use Selected가 꺼지고 찾아가기는 값이 있어 켜져 있다.
-    ui::HorizontalStack* line = LineOf(*box);
+    ui::StackPanel* line = LineOf(*box);
     REQUIRE(line != nullptr);
     CHECK(line->ChildAt(ComboChild)->IsEnabled() && line->ChildAt(UseChild)->IsEnabled());
     owner.enabled = false;
@@ -398,7 +398,7 @@ TEST(InspectorObjectEntry_RefreshAndContent) {
     REQUIRE(box);
     REQUIRE(box->ChildCount() == 2u);
     CHECK(box->ChildAt(ContentChild) == content.Value().Get());
-    ui::HorizontalStack* line = LineOf(*box);
+    ui::StackPanel* line = LineOf(*box);
     REQUIRE(line != nullptr);
     CHECK(!line->ChildAt(BrowseChild)->IsEnabled());
 
@@ -473,7 +473,7 @@ TEST(InspectorAssetEntry_PickAndClear) {
     menu.Pick(FixedId(AxleId));
     CHECK(changes == 3u && value == FixedId(WheelId));
     REQUIRE(box.Refresh().IsOk());
-    ui::HorizontalStack* line = LineOf(box);
+    ui::StackPanel* line = LineOf(box);
     REQUIRE(line != nullptr);
     CHECK(!line->ChildAt(ComboChild)->IsEnabled() && !line->ChildAt(UseChild)->IsEnabled());
     CHECK(line->ChildAt(BrowseChild)->IsEnabled());

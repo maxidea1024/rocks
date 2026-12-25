@@ -1,0 +1,13 @@
+// 놓은 page를 빈 page 목록에 돌려주는 CS다(엔진 셰이더 타입 GlobalDistanceFieldReturnCompute — Docs/Design/Renderer
+// 37.5c절 3.3, UE PageFreeListReturnCS). 스레드 하나가 page 하나다(간접).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldReturnParameters.rsh"
+
+[numthreads(64, 1, 1)]
+void GlobalDistanceFieldReturnCompute(uint3 threadId : SV_DispatchThreadID) {
+    if (threadId.x < globalFieldReturned.Load(0u)) {
+        uint remaining = 0u;
+        globalFieldFreePagesOutput.InterlockedAdd(0u, 1u, remaining);
+        globalFieldFreePagesOutput.Store(4u + remaining * 4u, globalFieldReturned.Load(4u + threadId.x * 4u));
+    }
+}

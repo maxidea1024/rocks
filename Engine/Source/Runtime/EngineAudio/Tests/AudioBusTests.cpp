@@ -385,6 +385,40 @@ TEST(EngineAudio_BusSendsAndOverrides) {
     CHECK(Near(Measure(fixture, quiet), 0.0f, LevelTolerance));
 }
 
+// 재생 중 바꾼 감쇠의 버스 send를 바로 쓰고, 빈 참조가 사운드 감쇠의 send로 되돌린다.
+TEST(EngineAudio_BusSendsFollowPlaybackAttenuation) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const AudioSceneId scene = fixture.audio->RegisterScene();
+    SoundAttenuation plain;
+    plain.attenuate = false;
+    plain.spatialize = false;
+    SoundAttenuation sending = plain;
+    sending.enableBusSends = true;
+    sending.busSendCount = 1;
+    sending.busSends[0] = Send(Bus(fixture.allocator, {{SendBusKey, 1.0f}}), 0.5f);
+    SoundPlayable playable;
+    playable.pcm = MakeConstantPcm(fixture.allocator, SourceValue, TestRate);
+    playable.looping = true;
+    playable.attenuation = plain;
+    auto sound = SoundSourceRef::TryCreate(fixture.allocator, playable);
+    auto changed = SharedPtr<SoundAttenuation>::TryMake(fixture.allocator, sending);
+    REQUIRE(sound && changed);
+    auto handle = fixture.audio->PlayAtInScene(scene, sound.Value(), Vec3d(100.0, 0.0, 0.0));
+    REQUIRE(handle);
+    REQUIRE(fixture.Frames(StartFrames));
+    CHECK(Near(Peak(fixture), DirectLevel, LevelTolerance));
+    REQUIRE(fixture.audio->SetPlaybackAttenuation(handle.Value(),
+                                                  SoundAttenuationRef(Move(changed.Value()))));
+    REQUIRE(fixture.Frames(StartFrames));
+    CHECK(Near(Peak(fixture), DirectLevel * 1.5f, LevelTolerance));
+    REQUIRE(fixture.audio->SetPlaybackAttenuation(handle.Value(), {}));
+    REQUIRE(fixture.Frames(StartFrames));
+    CHECK(Near(Peak(fixture), DirectLevel, LevelTolerance));
+    REQUIRE(fixture.audio->Stop(handle.Value(), 0));
+    REQUIRE(fixture.RunUntilIdle());
+}
+
 // 실행 배수는 버스가 생기기 전에 걸어도 남는다. Master 에셋은 Master 값을 정하고, 그 키를 가리키는
 // 사운드 bus는 Master로 간다(새 칸을 쓰지 않는다).
 TEST(EngineAudio_BusMasterAndModifiers) {

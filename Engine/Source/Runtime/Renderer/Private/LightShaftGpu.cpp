@@ -560,7 +560,7 @@ Result<void> AddLightShaftBloomPasses(RenderGraph& graph, PipelineCache& cache, 
     apply.pixel = &opened.apply;
     apply.what = "bloom apply";
     apply.name = &LightShaftApplyPassName;
-    apply.target = inputs.sceneColor;
+    apply.target = inputs.bloomTarget.IsNull() ? inputs.sceneColor : inputs.bloomTarget;
     apply.outputMin = inputs.viewRectMin;
     apply.outputSize = inputs.renderSize;
     apply.additive = true;

@@ -102,7 +102,8 @@ Result<InspectorValueCell> MakeInstancedStructValue(const InspectorValueArgs& ar
              }),
          .labelFor = ui::TextComboBox::LabelFactory::CreateLambda([shared](usize index) noexcept {
              return InspectorTypeComboText(shared->choices.View(), index, true);
-         })});
+         }),
+         .emptyText = InspectorEmptyComboText(args)});
     if (!made) {
         return Result<InspectorValueCell>::Failure(made.Error());
     }
@@ -114,6 +115,10 @@ Result<InspectorValueCell> MakeInstancedStructValue(const InspectorValueArgs& ar
         auto* shown = ui::ElementCast<ui::TextComboBox>(&element);
         if (shown == nullptr) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        if (auto emptied = shown->SetEmptyText(InspectorEmptyComboText(next)); !emptied) {
+            return emptied;
         }
 
         const int32 index = shared->ReadIndex(next);

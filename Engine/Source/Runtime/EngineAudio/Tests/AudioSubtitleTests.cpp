@@ -506,7 +506,7 @@ TEST(EngineAudio_SubtitleComponentFields) {
     const auto play = [&](bool suppress, bool replace) noexcept {
         return static_cast<bool>(scope.world->With<AudioComponent>(
             component.Value(), [&](AudioComponent& audio) noexcept {
-                audio.SetSound(line);
+                (void)audio.SetSound(line);
                 audio.suppressSubtitles = suppress;
                 audio.overrideSubtitlePriority = replace;
                 audio.subtitlePriority = 7.0f;

@@ -57,6 +57,12 @@ Result<void> DynamicRenderMaterial::Apply(const render::RenderMaterialDesc& pare
     return Result<void>::Success();
 }
 
+void DynamicRenderMaterial::Rebind() noexcept {
+    instance_.Reset();
+    reported_.Clear();
+    ++layout_;
+}
+
 Result<Span<const material::MaterialParameterInfo>> DynamicRenderMaterial::BeginSend() noexcept {
     using Sent = Result<Span<const material::MaterialParameterInfo>>;
     if (!instance_.HasValue() || sending_ != NoTable) {
@@ -69,20 +75,24 @@ Result<Span<const material::MaterialParameterInfo>> DynamicRenderMaterial::Begin
         ++index;
     }
 
-    if (index == tables_.Size()) {
+    const bool added = index == tables_.Size();
+    if (added || tables_[index].layout != layout_) {
         auto copied = material::TryCopyMaterialParameters(source, allocator_);
         if (!copied) {
             return Sent::Failure(copied.Error());
         }
 
-        if (auto made = tables_.TryEmplaceBack(allocator_); !made) {
-            return Sent::Failure(made.Error());
+        if (added) {
+            if (auto made = tables_.TryEmplaceBack(allocator_); !made) {
+                return Sent::Failure(made.Error());
+            }
         }
 
         tables_[index].parameters = Move(copied.Value());
+        tables_[index].layout = layout_;
     }
 
-    // 표의 모양은 모두 같으므로 바뀔 수 있는 값만 옮긴다.
+    // 같은 판의 표는 모양이 같으므로 바뀔 수 있는 값만 옮긴다.
     Table& table = tables_[index];
     for (usize slot = 0; slot < source.Size(); ++slot) {
         for (usize component = 0; component < material::MaterialParameterComponents; ++component) {

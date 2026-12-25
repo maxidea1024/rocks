@@ -253,18 +253,7 @@ Result<MixBusSendValue> MakeMixBusSendValue(const MixBusSend& send, Allocator& a
 
     MixBusSendValue value;
     value.bus = busRef.Value();
-    value.levelMethod = send.levelMethod;
-    value.level = send.level;
-    value.disableLevelClamp = send.disableLevelClamp;
-    value.minLevel = send.minLevel;
-    value.maxLevel = send.maxLevel;
-    value.minDistance = send.minDistance;
-    value.maxDistance = send.maxDistance;
-    value.lowPassEnabled = send.lowPassEnabled;
-    value.lowPassHz = send.lowPassHz;
-    value.highPassEnabled = send.highPassEnabled;
-    value.highPassHz = send.highPassHz;
-    value.stage = send.stage;
+    static_cast<MixBusSendSettings&>(value) = send;
     if (send.levelMethod == MixBusSendLevelMethod::DistanceCurve) {
         if (auto flattened = audio_assets_detail::FlattenCurve(send.levelCurve, allocator, registry,
                                                                access, value.levelCurve);

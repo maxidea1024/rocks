@@ -1,8 +1,8 @@
 #pragma once
 
+#include <Animation/BranchFilter.h>
 #include <AnimationRuntime/BlendMaskEntry.h>
 #include <AnimationRuntime/BoneMaskWeight.h>
-#include <AnimationRuntime/BranchFilter.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>

@@ -1,7 +1,9 @@
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Text.h>
 #include <TestSupport/Test.h>
+#include <ToolElements/Drawers/BarSection.h>
 #include <ToolElements/Drawers/DrawerBar.h>
 #include <ToolElements/Drawers/DrawerOverlay.h>
 #include <UiCore/ManualClock.h>
@@ -9,6 +11,7 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
@@ -198,8 +201,8 @@ TEST(ToolElements_DrawerOpensToFractionWithInjectedClock) {
 
     const Vec2 host = bench.layer->GetGeometry().size;
     const float expected = host.y * DrawerInitialFraction;
-    CHECK(math::Abs(overlay->TargetHeight() - expected) < DrawerTolerance);
-    CHECK(math::Abs(overlay->CurrentHeight() - expected) < DrawerTolerance);
+    CHECK(math::Abs(overlay->TargetExtent() - expected) < DrawerTolerance);
+    CHECK(math::Abs(overlay->CurrentExtent() - expected) < DrawerTolerance);
     const Geometry body = overlay->BodyGeometry();
     const Vec2 bottom = body.render.Apply(body.size);
     const Vec2 hostBottom = bench.layer->GetGeometry().render.Apply(host);
@@ -275,6 +278,41 @@ TEST(ToolElements_DrawerSwitchesTogglesAndClosesOnEscape) {
     CHECK(bench.made == 2);
 }
 
+// 서랍을 닫으면 열기 전 요소로 초점이 돌아간다.
+TEST(ToolElements_DrawerReturnsFocusWhenItCloses) {
+    DrawerBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.app.SetFocus(0, *bench.background));
+    // 단추·Esc·서랍 바꾸기 어느 쪽이든 열기 전 요소로 돌아간다.
+    REQUIRE(bench.bar->Open(FirstDrawer) && bench.Settle());
+    CHECK(bench.app.GetFocus(0).Get() == bench.bar->FindOverlay(FirstDrawer));
+    CHECK(bench.bar->Dismiss());
+    CHECK(bench.app.GetFocus(0).Get() == bench.background.Get());
+    REQUIRE(bench.Settle());
+    CHECK(bench.app.GetFocus(0).Get() == bench.background.Get());
+    REQUIRE(bench.bar->Open(FirstDrawer) && bench.Settle());
+    REQUIRE(bench.bar->Open(SecondDrawer) && bench.Settle());
+    CHECK(bench.app.GetFocus(0).Get() == bench.bar->FindOverlay(SecondDrawer));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Escape)));
+    CHECK(!bench.bar->IsOpen(SecondDrawer));
+    CHECK(bench.app.GetFocus(0).Get() == bench.background.Get());
+
+    // 열려 있는 동안 다른 요소로 옮긴 초점은 건드리지 않는다.
+    auto other = SharedPtr<Button>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(other && other.Value()->Construct({}) && bench.root->TryAddChild(other.Value()));
+    REQUIRE(bench.bar->Open(FirstDrawer) && bench.Settle());
+    REQUIRE(bench.app.SetFocus(0, *other.Value()));
+    CHECK(bench.bar->Dismiss());
+    CHECK(bench.app.GetFocus(0).Get() == other.Value().Get());
+
+    // 열기 전에 초점이 없었으면 닫을 때 비운다.
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>()));
+    REQUIRE(bench.bar->Open(FirstDrawer) && bench.Settle());
+    CHECK(bench.bar->Dismiss());
+    CHECK(!bench.app.GetFocus(0));
+}
+
 // 위 가장자리 띠를 끌면 높이가 바뀌고 최대(층 × 0.9)·최소(120)에서 잘린다. 놓으면 비율을
 // 알린다.
 TEST(ToolElements_DrawerResizeClampsToMinimumAndMaximum) {
@@ -293,13 +331,13 @@ TEST(ToolElements_DrawerResizeClampsToMinimumAndMaximum) {
     CHECK(overlay->IsResizing());
     REQUIRE(bench.app.RoutePointer({PointerEventType::Move, {grab.x, grab.y - DrawerViewport.y}}));
     REQUIRE(bench.Step());
-    CHECK(math::Abs(overlay->TargetHeight() - hostHeight * DrawerMaxFraction) < DrawerTolerance);
+    CHECK(math::Abs(overlay->TargetExtent() - hostHeight * DrawerMaxFraction) < DrawerTolerance);
     REQUIRE(bench.app.RoutePointer({PointerEventType::Move, {grab.x, grab.y + DrawerViewport.y}}));
     REQUIRE(bench.Step());
-    CHECK(math::Abs(overlay->TargetHeight() - DrawerMinHeight) < DrawerTolerance);
+    CHECK(math::Abs(overlay->TargetExtent() - DrawerMinExtent) < DrawerTolerance);
     REQUIRE(bench.app.RoutePointer({PointerEventType::Up, {grab.x, grab.y + DrawerViewport.y}}));
     CHECK(!overlay->IsResizing());
-    CHECK(math::Abs(bench.reported - DrawerMinHeight / hostHeight) < DrawerTolerance);
+    CHECK(math::Abs(bench.reported - DrawerMinExtent / hostHeight) < DrawerTolerance);
     CHECK(math::Abs(bench.bar->Fraction(FirstDrawer) - bench.reported) < DrawerTolerance);
     // 끌기는 바깥 닫기가 아니다.
     CHECK(bench.bar->IsOpen(FirstDrawer));
@@ -424,6 +462,161 @@ TEST(ToolElements_DrawerButtonsFollowOrder) {
     CHECK(bench.bar->ChildAt(0) == bench.bar->FindButton(FirstDrawer));
     CHECK(bench.bar->ChildAt(2) == bench.bar->FindButton("Late"));
     REQUIRE(bench.Step());
+}
+
+// 구획 모양을 주면 단추와 곁 요소가 저마다 구획(BarSection)에 들고, 곁 요소는 자기 단추 바로 뒤에
+// 서며, 내용이 접힌 구획은 폭이 0이다. 빈 곁 요소는 등록을 거부한다(44.4.3 1).
+TEST(ToolElements_DrawerSectionsHoldButtonsAndBarContent) {
+    DrawerBench bench;
+    REQUIRE(bench.Make());
+    constexpr Vec4 margin{1, 0, 1, 0};
+    constexpr Vec4 padding{6, 0, 6, 0};
+    constexpr float rowHeight = 32;
+    constexpr Vec2 besideSize{40, 10};
+    DrawerStyle style = DefaultDrawerStyle();
+    style.section = StyleBrush::Color(ThemeSlot::Panel);
+    style.sectionMargin = margin;
+    style.sectionPadding = padding;
+    auto made =
+        SharedPtr<DrawerBar>::TryMake(bench.allocator, bench.allocator, bench.shaper, style);
+    auto beside = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    auto box = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
+    auto root = SharedPtr<Overlay>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(made && beside && box && root);
+    DrawerBar& bar = *made.Value();
+    beside.Value()->SetDesiredSize(besideSize);
+    const auto makeContent = [&bench]() noexcept -> Result<SharedPtr<Element>> {
+        auto content = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+        if (!content) {
+            return Result<SharedPtr<Element>>::Failure(content.Error());
+        }
+
+        return Result<SharedPtr<Element>>::Success(content.Value());
+    };
+    const SharedPtr<Element> besideElement = beside.Value();
+    REQUIRE(bar.Register({.id = SecondDrawer,
+                          .buttonText = Text::FromValue(SecondDrawer),
+                          .makeContent = DrawerContentFactory::CreateLambda(makeContent),
+                          .order = 1}));
+    REQUIRE(bar.Register(
+        {.id = FirstDrawer,
+         .buttonText = Text::FromValue(FirstDrawer),
+         .makeContent = DrawerContentFactory::CreateLambda(makeContent),
+         .makeBarContent = DrawerContentFactory::CreateLambda([besideElement]() noexcept {
+             return Result<SharedPtr<Element>>::Success(besideElement);
+         })}));
+    CHECK(bar.Register({.id = "Empty",
+                        .buttonText = Text::FromValue("Empty"),
+                        .makeContent = DrawerContentFactory::CreateLambda(makeContent),
+                        .makeBarContent = DrawerContentFactory::CreateLambda([]() noexcept {
+                            return Result<SharedPtr<Element>>::Success(SharedPtr<Element>());
+                        })})
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(bar.DrawerCount() == 2 && bar.FindBarContent(FirstDrawer) == besideElement);
+    CHECK(!bar.FindBarContent(SecondDrawer));
+
+    REQUIRE(box.Value()->SetHeightOverride(rowHeight));
+    REQUIRE(box.Value()->SetSlotPlacement(
+        {.horizontal = StackAlignment::Start, .vertical = StackAlignment::Start}));
+    REQUIRE(box.Value()->TryAddChild(made.Value()));
+    REQUIRE(root.Value()->TryAddChild(box.Value()));
+    bench.app.SetRoot(root.Value());
+    REQUIRE(bench.Step());
+    REQUIRE(bar.ChildCount() == 3);
+    auto* firstSection = ElementCast<BarSection>(bar.ChildAt(0));
+    auto* besideSection = ElementCast<BarSection>(bar.ChildAt(1));
+    auto* secondSection = ElementCast<BarSection>(bar.ChildAt(2));
+    REQUIRE(firstSection && besideSection && secondSection);
+    CHECK(firstSection->ChildAt(0) == bar.FindButton(FirstDrawer));
+    CHECK(besideSection->ChildAt(0) == besideElement.Get());
+    CHECK(secondSection->ChildAt(0) == bar.FindButton(SecondDrawer));
+    // 구획은 줄 높이를 채우고, 단추는 구획을 채우고, 곁 요소는 세로 가운데다.
+    CHECK(firstSection->GetGeometry().size.y == rowHeight);
+    CHECK(bar.FindButton(FirstDrawer)->GetGeometry().size.y == rowHeight);
+    CHECK(besideSection->GetGeometry().size.x ==
+          besideSize.x + margin.x + margin.z + padding.x + padding.z);
+    const Vec2 top = besideElement->GetGeometry().render.Apply({0, 0});
+    const Vec2 sectionTop = besideSection->GetGeometry().render.Apply({0, 0});
+    CHECK(math::Abs(top.y - sectionTop.y - (rowHeight - besideSize.y) * 0.5f) < DrawerTolerance);
+    CHECK(math::Abs(top.x - sectionTop.x - margin.x - padding.x) < DrawerTolerance);
+
+    // 내용이 접히면 구획도 여백까지 접힌다.
+    const float before = bar.GetDesiredSize().x;
+    const float width = besideSection->GetGeometry().size.x;
+    besideElement->SetVisibility(Visibility::Collapsed);
+    REQUIRE(bench.Step());
+    CHECK(besideSection->IsEmptySection());
+    CHECK(math::Abs(before - bar.GetDesiredSize().x - width) < DrawerTolerance);
+    besideElement->SetVisibility(Visibility::Visible);
+    REQUIRE(bench.Step());
+    CHECK(!besideSection->IsEmptySection());
+    CHECK(math::Abs(before - bar.GetDesiredSize().x) < DrawerTolerance);
+
+    REQUIRE(bar.Unregister(FirstDrawer));
+    CHECK(bar.ChildCount() == 1 && bar.ChildAt(0) == secondSection);
+    REQUIRE(bench.Step());
+}
+
+// 구획은 음수·비유한 여백과 빈 내용을 거부하고 한 번만 짓는다.
+TEST(ToolElements_BarSectionRejectsInvalidArguments) {
+    SystemAllocator allocator;
+    auto content = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto section = SharedPtr<BarSection>::TryMake(allocator, allocator);
+    REQUIRE(content && section);
+    const StyleBrush panel = StyleBrush::Color(ThemeSlot::Panel);
+    CHECK(section.Value()->Initialize({.background = panel}).Error() == ErrorCode::InvalidArgument);
+    CHECK(
+        section.Value()
+            ->Initialize({.content = content.Value(), .background = panel, .margin = {-1, 0, 0, 0}})
+            .Error() == ErrorCode::InvalidArgument);
+    CHECK(section.Value()
+              ->Initialize({.content = content.Value(),
+                            .background = panel,
+                            .padding = {0, platform::PlatformMath::QuietNaN<float>(), 0, 0}})
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(section.Value()->IsEmptySection() && section.Value()->ChildCount() == 0);
+    REQUIRE(section.Value()->Initialize({.content = content.Value(), .background = panel}));
+    CHECK(section.Value()->Initialize({.content = content.Value(), .background = panel}).Error() ==
+          ErrorCode::AlreadyExists);
+}
+
+// 내용 폭이 최소 폭보다 좁은 구획은 바탕만 남기고 내용을 그리지 않는다(잘린 글 조각이 남지
+// 않게). 넓어지면 돌아온다. 최소 폭이 0인 구획과 최소 폭은 넘는 구획은 그대로 그린다.
+TEST(ToolElements_BarSectionHidesClippedContent) {
+    SystemAllocator allocator;
+    constexpr float Half = DrawerContentSize * 0.5f;
+    const struct {
+        float minimum;
+        bool hides;
+    } cases[] = {{0.0f, false},
+                 {Half * 0.5f, false},
+                 {Half + 1.0f, true},
+                 // 원하는 폭보다 큰 최소 폭은 원하는 폭으로 본다.
+                 {DrawerContentSize * 2.0f, true}};
+    for (const auto& [minimum, hides] : cases) {
+        auto content = SharedPtr<Frame>::TryMake(allocator, allocator);
+        auto section = SharedPtr<BarSection>::TryMake(allocator, allocator);
+        REQUIRE(content && section);
+        content.Value()->SetDesiredSize({DrawerContentSize, DrawerContentSize});
+        REQUIRE(section.Value()->Initialize({.content = content.Value(),
+                                             .background = StyleBrush::Color(ThemeSlot::Panel),
+                                             .minVisibleContentWidth = minimum}));
+        Application app(allocator);
+        app.SetRoot(section.Value());
+        const auto paintedBoxes = [&](float width) noexcept -> usize {
+            const auto cache =
+                app.UpdatePaintCache(Geometry::Root({width, DrawerContentSize}, {}), 1);
+            return cache ? cache.Value()->List().Boxes().Size() : 0;
+        };
+        // 바탕과 내용 상자 둘이다.
+        CHECK(paintedBoxes(DrawerContentSize) == 2);
+        CHECK(!section.Value()->HidesContent());
+        CHECK(paintedBoxes(Half) == (hides ? 1u : 2u));
+        CHECK(section.Value()->HidesContent() == hides);
+        CHECK(paintedBoxes(DrawerContentSize) == 2);
+        CHECK(!section.Value()->HidesContent());
+        app.SetRoot({});
+    }
 }
 
 // FinishAnimations는 열기·닫기 애니메이션을 끝값으로 바로 끝낸다(닫힘은 층에서 뗀다).

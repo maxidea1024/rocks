@@ -13,6 +13,13 @@
 #define MATERIAL_MAX_TEXCOORDS 8
 #define MATERIAL_MAX_INTERPOLANT_VECTORS 4
 
+// 1 when the pass evaluates pixels whose hardware neighbors may belong to another surface
+// (Docs/Design/MaterialSystem 7.9). Generated source then computes texture gradients from the
+// material inputs one pixel to the right and one pixel down, which the pass must fill.
+#ifndef MATERIAL_ANALYTIC_DERIVATIVES
+#define MATERIAL_ANALYTIC_DERIVATIVES 0
+#endif
+
 // Supply flags (0 unless the pass defines them).
 #ifndef MATERIAL_SUPPLY_VIEW
 #define MATERIAL_SUPPLY_VIEW 0
@@ -85,6 +92,11 @@
 #endif
 #ifndef MATERIAL_SUPPLY_USER_INTERFACE
 #define MATERIAL_SUPPLY_USER_INTERFACE 0
+#endif
+
+// Substitute function flags (0 unless the pass defines them).
+#ifndef MATERIAL_PASS_HAS_OBJECT_SPHERE
+#define MATERIAL_PASS_HAS_OBJECT_SPHERE 0
 #endif
 
 struct MaterialVertexInputs {
@@ -179,6 +191,9 @@ struct MaterialVertexInputs {
 
 struct MaterialInputs {
     float4 interpolants[MATERIAL_MAX_INTERPOLANT_VECTORS];
+#if MATERIAL_ANALYTIC_DERIVATIVES
+    uint derivativeCorner;
+#endif
     float3 cameraVector;
     float deltaTime;
     float3 lightVector;
@@ -254,6 +269,12 @@ struct MaterialInputs {
     float materialTextureMipBias;
     float materialTextureDerivativeMultiply;
 };
+
+#if MATERIAL_ANALYTIC_DERIVATIVES
+// Inputs of the same surface one pixel to the right and one pixel down.
+static MaterialInputs MaterialNeighborX;
+static MaterialInputs MaterialNeighborY;
+#endif
 
 // Accessors (MaterialContext<Name>, previous frame MaterialContextPrevious<Name>).
 
@@ -775,7 +796,11 @@ struct MaterialInputs {
 #define MaterialContextParticleSubUvCoords0(c) float2(0.0, 0.0)
 #define MaterialContextParticleSubUvCoords1(c) float2(0.0, 0.0)
 #define MaterialContextParticleSubUvLerp(c) (0.0)
+#if MATERIAL_PASS_HAS_OBJECT_SPHERE
+#define MaterialContextSphericalParticleOpacity(c, a0) MaterialPassSphericalObjectOpacity(c, a0)
+#else
 #define MaterialContextSphericalParticleOpacity(c, a0) (0.0)
+#endif
 #define MaterialContextGetParticleToWorld(c) ((float4x4)0)
 #define MaterialContextGetWorldToParticle(c) ((float4x4)0)
 #define MaterialContextParticleToWorld(c) ((float4x4)0)

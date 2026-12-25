@@ -31,31 +31,8 @@ Result<void> RegisterFixtureTypes(ModuleRegistration& fixtures,
                                   ModuleRegistration& editor) noexcept;
 
 struct SettingsFixture {
-    explicit SettingsFixture(const config::ConfigContextOptions& options = {}) noexcept
-        : types(allocator), registration(types, allocator), editorRegistration(types, allocator),
-          names(allocator), objects(allocator, types, {0x53455454, 1}, MakeRegistryOptions(names)) {
-        REQUIRE(names.Initialize());
-        REQUIRE(RegisterFixtureTypes(registration, editorRegistration));
-        auto made =
-            UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects, options);
-        REQUIRE(made);
-        config = Move(made.Value());
-        REQUIRE(config->Initialize());
-        REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeEditor>());
-        REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeRules>());
-        REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeRender>());
-        REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeHidden>());
-        REQUIRE(config->Sync());
-    }
-
-    ~SettingsFixture() noexcept {
-        config = nullptr;
-        REQUIRE(objects.Shutdown(objects.OwnerAccess()));
-        CHECK(editorRegistration.Unregister());
-        CHECK(registration.Unregister());
-        CHECK(names.Shutdown());
-        CHECK(types.Shutdown());
-    }
+    explicit SettingsFixture(const config::ConfigContextOptions& options = {}) noexcept;
+    ~SettingsFixture() noexcept;
 
     SystemAllocator allocator;
     TypeRegistry types;

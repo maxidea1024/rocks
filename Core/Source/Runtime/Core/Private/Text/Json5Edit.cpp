@@ -1,3 +1,4 @@
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/Json5Edit.h>

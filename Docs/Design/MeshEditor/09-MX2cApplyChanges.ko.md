@@ -68,7 +68,7 @@
 ### 9.5 빌드 묶음(정적 메시)
 
 1. **자리와 조건.** Screen Size 뒤다(S 4110행). 원본이 있는 LOD에만 있다(`hasSource` — UE `IsMeshDescriptionValid`). 이름은 "Build Settings", tag는 `BuildSettings`, 처음에는 접혀 있다.
-2. **행 차례**(S 584–943행): `recomputeNormals`, `recomputeTangents`, `useMikkTSpace`, `computeWeightedNormals`, `removeDegenerates`, `buildReversedIndexBuffer`, `useHighPrecisionTangentBasis`, `useFullPrecisionUVs`, `generateLightmapUVs`, `minLightmapResolution`, `srcLightmapIndex`, `dstLightmapIndex`, `buildScale`, `distanceFieldResolutionScale`, `generateDistanceFieldAsIfTwoSided`, `maxLumenMeshCards`, 그리고 "Apply Changes" 단추다. tag는 필드 도구 이름이다.
+2. **행 차례**(S 584–943행): `recomputeNormals`, `recomputeTangents`, `useMikkTSpace`, `computeWeightedNormals`, `removeDegenerates`, `buildReversedIndexBuffer`, `useHighPrecisionTangentBasis`, `useFullPrecisionUVs`, `generateLightmapUVs`, `minLightmapResolution`, `srcLightmapIndex`, `dstLightmapIndex`, `buildScale`, `distanceFieldResolutionScale`, `generateDistanceFieldAsIfTwoSided`, `maxRadiaMeshCards`, 그리고 "Apply Changes" 단추다. tag는 필드 도구 이름이다.
 3. **칸.** bool은 체크, 정수와 실수는 숫자 칸(필드의 `Min`·`Max`), `buildScale`은 벡터 칸이다.
    - 숫자 칸은 끄는 동안의 값도 모은 값에 바로 쓴다(UE `OnValueChanged`).
    - `buildScale` 성분이 0에 가깝거나(1e-8 이하 — S 1238행) 빌드가 거절할 값이면 받지 않고 칸을 앞 값으로 되돌린다. 빌드의 판정(float 범위, 유한한 역수)은 MeshTools `IsMeshBuildScaleAxisValid` 하나로 나눠 쓴다.
@@ -138,7 +138,7 @@
 
 ### 9.9 축소기 뒤에 할 일(MX2c4)
 
-축소기를 만드는 단계는 이 문서가 아니라 MeshAnimationAssets가 정한다. 담당은 아직 없다.
+정적 메시 축소기는 생겼고 쿠킹이 이미 쓴다([MeshAnimationAssets 5.7절](../MeshAnimationAssets/05-StaticMesh.ko.md), 렌더 세션). 스킨 메시 축소기는 뒤 단계다. 아래를 만드는 단계가 `IsMeshReductionAvailable()`을 참으로 바꾼다.
 
 1. **정적 축소 묶음**(S 1385–1740행): Termination, Percent Triangles, Max Triangles Count, Percent Vertices, Max Vertices Count, Welding Threshold, Base LOD, Apply Changes. 비율은 0–100으로 보인다. Base LOD 상한은 원본이 있으면 그 LOD 번호, 없으면 하나 앞이다.
 2. **LOD 더하기**(SM 5946행 `SetNumSourceModels`): 새 LOD의 `baseLod`는 바로 앞의 직접 만든 LOD이고, 삼각형 비율은 `0.5^(번호 − baseLod)`다. 줄이면 9.8절 3처럼 섹션 정보를 지운다.
@@ -175,6 +175,6 @@
   - 치던 칸: 실행 취소·다시 짓기·LOD 수 바뀜 뒤 초점을 잃어도 옛 값이 모이지 않음.
   - `buildScale` 0 거부, Polyte 켜면 `removeDegenerates` 꺼짐, 읽기 전용이면 모두 꺼짐, 창을 닫은 뒤 부르면 아무 일 없음.
   - Remove LOD(MX2c3): 행은 LOD 1부터 맨 끝, 스킨 메시에는 없음, 물음 글·No·Yes, 제목, 실행 취소·다시 하기(섹션 정보 포함), LOD 0과 없는 번호 거부, 묻는 동안 문서가 바뀌거나 읽기 전용이 됨, Release 뒤 답, 모은 값 버림, LOD 체크 옮기기, 옛 단추, 물음 창.
-- **닫기 물음**(MX2c2): 셸 쪽 시험은 RocksStrata 33.15절 6이다. 메시 편집기 쪽은 모은 값이 없거나 읽기 전용이면 `hasUnapplied`가 거짓, Yes → 적용과 참, Yes인데 적용 실패 → 거짓과 모은 값 유지, No → 참과 모은 값 유지, Cancel → 거짓, 물음 중 두 번째 호출은 Busy, 물음 중 `Release` → 답 없음이다.
+- **닫기 물음**(MX2c2): 셸 쪽 시험은 RocksStrata 33.15절 7이다. 메시 편집기 쪽은 모은 값이 없거나 읽기 전용이면 `hasUnapplied`가 거짓, Yes → 적용과 참, Yes인데 적용 실패 → 거짓과 모은 값 유지, No → 참과 모은 값 유지, Cancel → 거짓, 물음 중 두 번째 호출은 Busy, 물음 중 `Release` → 답 없음이다.
 - **bulk**(MX2c3): 지우기 → 저장 → 실행 취소 → 원본 읽기 → 저장 → 다시 열기. 두 번 저장한 뒤 실행 취소, 저장 뒤 다시 하기, 임포트 → 실행 취소 → 저장 → 다시 하기, 다른 패키지 저장, 기록이 비거나 밀려나면 놓음. 실행 취소 기록이 없으면 지금처럼 빠짐. `sourceLods` 길이 실행 취소가 bulk 참조까지 되돌리는지도 본다.
 - **self-test**: 정적 메시 창 내용 검사가 빈 메시에 원본 LOD를 하나 넣고, 펼친 Build Settings를 `StaticMeshBuildSettings.ppm`에 쓴 뒤 설정 하나를 모아 둔다. 셸 검사가 이어서 끝내기 물음(`MeshCloseQuestion.ppm`)의 Cancel, No → Save Content → Don't Save, 창 닫기 요청의 Yes를 본다. LOD Settings 범주와 두 캡처는 사람이 하듯 직접 본다.

@@ -2,6 +2,7 @@
 
 #include "ProjectsAllocator.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/FileRead.h>
 #include <Platform/File.h>
 #include <Projects/DescriptorValues.h>

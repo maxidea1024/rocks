@@ -95,6 +95,75 @@ enum class PreExposureMode : uint8 {
 };
 inline constexpr uint8 LastPreExposureMode = static_cast<uint8>(PreExposureMode::Automatic);
 
+// 거리장 시각화다(Renderer 37.5d절 RD2c — UE show flag VisualizeMeshDistanceFields·
+// VisualizeGlobalDistanceField). Mesh는 메시마다의 거리장을, Global은 그것을 카메라 둘레에 합친
+// 전역 거리장을 그린다.
+enum class DistanceFieldVisualization : uint8 {
+    None = 0,
+    Mesh = 1,
+    Global = 2
+};
+inline constexpr uint8 LastDistanceFieldVisualization =
+    static_cast<uint8>(DistanceFieldVisualization::Global);
+
+// Radia 시각화다(Renderer 37.5f절 4.3·37.5j절 5 — UE r.Lumen.Visualize). CardPlacement는 메시마다
+// 놓은 surface cache 카드의 상자를 장면 위에 그린다. 나머지는 카메라 광선이 거리장에서 맞은 자리를
+// surface cache에서 읽어 장면 색을 덮는다.
+enum class RadiaVisualization : uint8 {
+    None = 0,
+    CardPlacement = 1,
+    // 최종 조명이다. 읽지 못한 곳은 검정이다.
+    Scene = 2,
+    // 최종 조명이다. 카드가 없는 곳은 노랑, 카드는 있는데 읽지 못한 곳은 분홍이다.
+    SurfaceCache = 3,
+    // 거리장의 법선이다.
+    GeometryNormals = 4,
+    // 카드로 찍은 색, 법선, 자체 발광이다.
+    Albedo = 5,
+    Normals = 6,
+    Emissive = 7,
+    // 섞은 카드마다의 색과 texel 격자다.
+    CardWeights = 8,
+    // 직접광의 조도다.
+    DirectLighting = 9,
+    // 마지막으로 비춘 뒤 지난 프레임이다: 이번이면 흰색, 오래될수록 빨강에서 파랑이다.
+    DirectLightingUpdates = 10,
+    // 간접광(radiosity)의 조도와 그 갱신이다.
+    IndirectLighting = 11,
+    IndirectLightingUpdates = 12,
+    // 간접광의 시간 누적에 센 수다: 상한이면 흰색, 이력이 없으면 검정이다.
+    RadiosityFrames = 13
+};
+inline constexpr uint8 LastRadiaVisualization =
+    static_cast<uint8>(RadiaVisualization::RadiosityFrames);
+
+// Polyte 시각화다(Docs/Design/Polyte 6.5절 — UE r.Nanite.Visualize). 보통 메시와 빈 곳은 어둡다.
+enum class PolyteVisualization : uint8 {
+    None = 0,
+    Triangles = 1,
+    Clusters = 2,
+    // cluster를 그린 방식이다: 소프트웨어면 파랑, 하드웨어면 주황이다.
+    RasterMode = 3,
+    // Polyte가 그린 픽셀은 모두 초록이다.
+    Mask = 4,
+    // 함께 자세해지고 거칠어지는 cluster 묶음, 인스턴스, page 자리다.
+    Groups = 5,
+    Instances = 6,
+    Pages = 7,
+    // 래스터와 셰이딩의 머티리얼 묶음이다. 고정 기능 래스터는 어두운 보라다.
+    RasterBins = 8,
+    ShadingBins = 9,
+    // cluster에 든 섹션 구간의 수다.
+    MaterialCount = 10,
+    // 픽셀을 덮은 삼각형 수다. 밝을수록 많다.
+    Overdraw = 11,
+    // 원래 화면과 위의 종류를 칸마다 함께 보인다.
+    Overview = 12,
+    // 보통 메시로 그린 인스턴스와 그 이유다. Polyte가 그린 픽셀은 초록이다.
+    Fallback = 13
+};
+inline constexpr uint8 LastPolyteVisualization = static_cast<uint8>(PolyteVisualization::Fallback);
+
 // view 노출 설정이다(Renderer 51.4.6절 PP1f1·PP1f2 — UE r.EyeAdaptation.MethodOverride·
 // r.EyeAdaptationQuality·LensAttenuation·BlackHistogramBucketInfluence·ExponentialTransitionDistance·
 // r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange·r.AutoExposure.LuminanceMethod·
@@ -285,7 +354,8 @@ struct ViewDesc {
     // DOF 품질·방식(CVar 값 — 호스트가 render::FillViewDepthOfFieldSettings로 채운다)이다.
     ViewDepthOfFieldSettings depthOfFieldSettings;
     // 화면이 매 프레임 이어서 갱신되는가(UE FSceneViewFamily::bRealtimeUpdate — Renderer 51.6.2절
-    // PP3)다. 거짓이면 motion blur를 그리지 않는다. 게임 화면과 realtime viewport가 켠다.
+    // PP3)다. 거짓이면 motion blur를 그리지 않고, 이력을 쌓는 anti-aliasing 대신 FXAA를 쓴다
+    // (54.10절). 게임 화면과 realtime viewport가 켠다.
     bool realtimeUpdate = false;
     // motion blur(UE show flag MotionBlur)다. 끄면 post.motionBlur와 상관없이 그리지 않는다.
     bool motionBlur = true;
@@ -294,6 +364,19 @@ struct ViewDesc {
     bool visualizeMotionBlur = false;
     // 이전 프레임 재투영 가시화(UE show flag VisualizeReprojection — PP3e)다.
     bool visualizeReprojection = false;
+    // temporal super resolution 가시화(UE show flag VisualizeTSR — Renderer 54.9절 TS5d)다. 그
+    // 방식을 쓰는 view만 보이고, bloom과 motion blur를 그리지 않는다. 보일 값은 설정
+    // render.tsr.visualization_mode다.
+    bool visualizeSuperResolution = false;
+    // 장면 색을 거리장 그림으로 덮는다(Renderer 37.5d절 RD2c — 에디터 보기 메뉴·시험). 켜면 필요한
+    // 거리장을 만들고, 끄면 몇 초 뒤에 놓는다. 만들 수 없으면 한 번 알리고 장면을 그대로 그린다.
+    DistanceFieldVisualization distanceFieldVisualization = DistanceFieldVisualization::None;
+    // 장면 위에 Radia의 상태를 그린다(Renderer 37.5f절 4.3 — 에디터 보기 메뉴·시험). 켜면 Radia
+    // 장면을 만들고, 끄면 몇 초 뒤에 놓는다. 만들 수 없으면 한 번 알리고 장면을 그대로 그린다.
+    RadiaVisualization radiaVisualization = RadiaVisualization::None;
+    // 톤 매핑한 화면을 Polyte의 상태로 덮는다(Docs/Design/Polyte 6.5절 — 에디터 보기 메뉴·시험).
+    // 장치가 Polyte를 지원하지 않으면 한 번 알리고 화면을 그대로 둔다.
+    PolyteVisualization polyteVisualization = PolyteVisualization::None;
     // 카메라 움직임으로도 흐리는가(UE FSceneView::bCameraMotionBlur)다. 거짓이면 물체 움직임에서
     // 카메라 몫을 뺀다.
     bool cameraMotionBlur = true;

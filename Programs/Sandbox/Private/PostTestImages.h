@@ -4,9 +4,12 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/FrameArena.h>
 #include <Graphics/Device.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
+#include <RenderBase/RenderLane.h>
+#include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
 
 // 후처리(DOF·motion blur) self-test들이 같이 쓰는 CPU 이미지와 그래프
@@ -79,6 +82,12 @@ public:
     bool Add(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size, bool color,
              rocks::uint32 mip = 0) noexcept;
 
+    // RGBA16Float 텍스처를 읽고, 놓지 않은 handle을 kept로 준다(다음 그래프가 이력으로 읽는다).
+    // 실행하지 못하면 kept는 그대로다. 호출자가 GraphSession::Retire로 놓는다. kept는 Run이 끝날
+    // 때까지 살아 있어야 한다.
+    bool AddKept(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size,
+                 rocks::render::RenderHandle& kept) noexcept;
+
     // RGBA8Unorm 텍스처를 [0, 1] 색으로 읽는다.
     bool AddLdr(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size) noexcept;
 
@@ -89,10 +98,7 @@ public:
     bool AddFloat(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size) noexcept;
 
 private:
-    friend bool RunGraph(rocks::graphics::Device&, rocks::Allocator&,
-                         bool (*)(void*, rocks::render::RenderGraph&, rocks::render::PipelineCache&,
-                                  Captures&) noexcept,
-                         void*, Captures&, void (*)(bool, const char*) noexcept) noexcept;
+    friend class GraphSession;
 
     // readback한 texel의 형식이다.
     enum class Encoding : rocks::uint8 {
@@ -120,6 +126,7 @@ private:
         Encoding encoding = Encoding::Half;
         rocks::uint32 mip = 0;
         rocks::render::RenderHandle handle;
+        rocks::render::RenderHandle* kept = nullptr;
     };
 
     static constexpr rocks::uint32 Capacity = 32;
@@ -127,12 +134,55 @@ private:
     rocks::uint32 count_ = 0;
 };
 
+// 그래프에 pass를 넣는 함수와 결과를 알리는 함수다.
+using AddPassesFunction = bool (*)(void* user, rocks::render::RenderGraph& graph,
+                                   rocks::render::PipelineCache& cache,
+                                   Captures& captures) noexcept;
+using CheckFunction = void (*)(bool condition, const char* what) noexcept;
+
+// 그래프 여럿을 이어 돌린다. handle 표·텍스처 pool·파이프라인 캐시가 그래프 사이에 남아, 앞
+// 그래프가 내보낸 텍스처를 뒤 그래프가 읽는다(이력을 잇는 temporal 시험).
+//
+// 사용 예:
+//   post_test::GraphSession session(device, allocator, &Check);
+//   session.Run(&AddFrame, &frame, captures);  // 프레임마다
+//   session.Retire(oldHistory);
+class GraphSession {
+public:
+    GraphSession(rocks::graphics::Device& device, rocks::Allocator& allocator,
+                 CheckFunction check) noexcept;
+    // 내보낸 handle이 남아 있으면 check로 알린다.
+    ~GraphSession();
+
+    GraphSession(const GraphSession&) = delete;
+    GraphSession& operator=(const GraphSession&) = delete;
+
+    // 그래프 하나를 만들어 addPasses로 pass를 넣고, 실행하고, 장치가 끝나기를 기다려 captures를
+    // 읽는다. captures가 내보낸 텍스처는 놓는다. 모두 읽었으면 참이다.
+    bool Run(AddPassesFunction addPasses, void* user, Captures& captures) noexcept;
+
+    // addPasses가 직접 내보낸 handle을 놓는다(null이면 아무것도 하지 않는다). Run 사이에 부른다.
+    void Retire(rocks::render::RenderHandle handle) noexcept;
+
+    rocks::render::PipelineCache& Cache() noexcept {
+        return cache_;
+    }
+
+private:
+    rocks::graphics::Device& device_;
+    rocks::Allocator& allocator_;
+    CheckFunction check_ = nullptr;
+    rocks::render::RenderHandleTable handles_;
+    rocks::render::GraphResourcePool pool_;
+    rocks::FrameArena arena_;
+    rocks::render::PipelineCache cache_;
+    rocks::uint64 frame_ = 0;
+};
+
 // 그래프 하나를 만들어 addPasses(user, …)로 pass를 넣고, 실행하고, captures를 읽는다. 단계마다
 // check로 결과를 알린다. 모두 읽었으면 참이다.
 bool RunGraph(rocks::graphics::Device& device, rocks::Allocator& allocator,
-              bool (*addPasses)(void* user, rocks::render::RenderGraph& graph,
-                                rocks::render::PipelineCache& cache, Captures& captures) noexcept,
-              void* user, Captures& captures,
-              void (*check)(bool condition, const char* what) noexcept) noexcept;
+              AddPassesFunction addPasses, void* user, Captures& captures,
+              CheckFunction check) noexcept;
 
 } // namespace sandbox::post_test

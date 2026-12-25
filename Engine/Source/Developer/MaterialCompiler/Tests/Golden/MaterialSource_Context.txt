@@ -102,8 +102,15 @@ float EvaluateMaterialOpacityMask(in MaterialInputs c) {
 }
 
 float EvaluateMaterialPixelDepthOffset(in MaterialInputs c) {
+#if MATERIAL_ANALYTIC_DERIVATIVES
+    const float m15 = MaterialContextPixelDepth(c);
+    const float m15x = MaterialContextPixelDepth(MaterialNeighborX);
+    const float m15y = MaterialContextPixelDepth(MaterialNeighborY);
+    const float m16 = (m15x - m15);
+#else
     const float m15 = MaterialContextPixelDepth(c);
     const float m16 = ddx(m15);
+#endif
     return m16;
 }
 

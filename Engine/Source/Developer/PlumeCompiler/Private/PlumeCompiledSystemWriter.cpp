@@ -4,6 +4,7 @@
 #include "PlumeCompilerLog.h"
 
 #include <Core/Encoding/ByteWriter.h>
+#include <Core/Text/StringView.h>
 #include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeCompiledSystemData.h>
@@ -239,7 +240,7 @@ struct CompiledWriteSections {
         : systemScripts(allocator), emitterScripts(allocator), particleLayouts(allocator),
           systemLayout(allocator), parameterLayouts(allocator), liveConstants(allocator),
           stats(allocator), eventGenerators(allocator), eventHandlers(allocator),
-          emitterOrder(allocator) {
+          emitterOrder(allocator), staticVariables(allocator) {
     }
 
     Array<uint8> systemScripts;
@@ -252,6 +253,7 @@ struct CompiledWriteSections {
     Array<uint8> eventGenerators;
     Array<uint8> eventHandlers;
     Array<uint8> emitterOrder;
+    Array<uint8> staticVariables;
 };
 
 Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
@@ -388,6 +390,35 @@ Result<void> CompiledWriteLiveConstants(const PlumeCompiledSystem& compiled,
     return writer.Status();
 }
 
+// static 변수 기록 구역이다(10.17.2절 — 기록이 없으면 구역도 없다).
+Result<void> CompiledWriteStaticVariables(const PlumeCompiledSystem& compiled,
+                                          CompiledWriteSections& sections) noexcept {
+    if (compiled.staticVariables.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 읽기가 거절할 차례(ASCII 대소문자 무시 순이 아니거나 같은 이름)는 쓰지 않는다.
+    for (usize index = 1; index < compiled.staticVariables.Size(); ++index) {
+        if (CompareIgnoringAsciiCase(compiled.staticVariables[index - 1].name.View(),
+                                     compiled.staticVariables[index].name.View()) >= 0) {
+            return CompiledWriteInvalid("static variable names are not in order or appear twice");
+        }
+    }
+
+    ByteWriter writer(sections.staticVariables);
+    writer.WriteU32LE(static_cast<uint32>(compiled.staticVariables.Size()));
+    for (const PlumeCompiledStaticVariable& variable : compiled.staticVariables) {
+        CompiledWriteText(writer, variable.name.View());
+        if (!CompiledWriteType(writer, variable.type)) {
+            return CompiledWriteInvalid("static variable type is not registered");
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(variable.value));
+    }
+
+    return writer.Status();
+}
+
 // 이벤트 생성기·처리기·실행 순서 구역이다(08.21.4절 — 이벤트가 없어도 쓴다).
 Result<void> CompiledWriteEvents(const PlumeCompiledSystem& compiled,
                                  CompiledWriteSections& sections) noexcept {
@@ -481,6 +512,10 @@ Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
         return written;
     }
 
+    if (auto written = CompiledWriteStaticVariables(compiled, sections); !written) {
+        return written;
+    }
+
     const PlumeCompiledSectionView views[] = {
         {PlumeCompiledSection::SystemScripts, sections.systemScripts.View()},
         {PlumeCompiledSection::EmitterScripts, sections.emitterScripts.View()},
@@ -491,7 +526,8 @@ Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
         {PlumeCompiledSection::Stats, sections.stats.View()},
         {PlumeCompiledSection::EventGenerators, sections.eventGenerators.View()},
         {PlumeCompiledSection::EventHandlers, sections.eventHandlers.View()},
-        {PlumeCompiledSection::EmitterOrder, sections.emitterOrder.View()}};
+        {PlumeCompiledSection::EmitterOrder, sections.emitterOrder.View()},
+        {PlumeCompiledSection::StaticVariables, sections.staticVariables.View()}};
     if (auto written = WritePlumeCompiledSystem(Span<const PlumeCompiledSectionView>(views), out);
         !written) {
         return written;

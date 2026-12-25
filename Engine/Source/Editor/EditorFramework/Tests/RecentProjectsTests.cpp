@@ -5,6 +5,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/FileRead.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/Path.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/File.h>
 #include <Platform/Process.h>
@@ -21,7 +22,9 @@ using namespace rocks::editor;
 namespace {
 
 // 호스트 절대 경로 접두다(저장소는 상대 경로를 받지 않는다).
-constexpr StringView AbsoluteRoot = IsWindows ? "C:/Games/" : "/games/";
+StringView AbsoluteRoot() noexcept {
+    return Path::HostStyle() == PathStyle::Windows ? "C:/Games/" : "/games/";
+}
 
 constexpr StringView FirstTime = "2026-12-11T09:30:00Z";
 constexpr StringView SecondTime = "2026-12-11T10:00:00Z";
@@ -51,10 +54,10 @@ struct TempFolder {
     bool made = false;
 };
 
-// AbsoluteRoot + name + "/" + name + ".rocksproject"다.
+// AbsoluteRoot() + name + "/" + name + ".rocksproject"다.
 String ProjectPath(Allocator& allocator, StringView name) noexcept {
     String path(allocator);
-    if (!path.TryAppend(AbsoluteRoot) || !path.TryAppend(name) || !path.TryAppend("/") ||
+    if (!path.TryAppend(AbsoluteRoot()) || !path.TryAppend(name) || !path.TryAppend("/") ||
         !path.TryAppend(name) || !path.TryAppend(".rocksproject")) {
         path.Clear();
     }
@@ -292,7 +295,7 @@ TEST(RecentProjects_TruncatesEntriesBeyondTheCap) {
     for (usize index = 0; index < MaxRecentProjects + 3; ++index) {
         REQUIRE(text.TryAppendFormat("{}{{ \"path\": \"{}P{}/P.rocksproject\", \"openedUtc\": "
                                      "\"{}\" }}",
-                                     index == 0 ? "" : ",", AbsoluteRoot, index, FirstTime));
+                                     index == 0 ? "" : ",", AbsoluteRoot(), index, FirstTime));
     }
 
     REQUIRE(text.TryAppend("] }"));

@@ -1,0 +1,493 @@
+#include "CharacterMovementTestSupport.h"
+
+#include <World/Movement/IRootMotionProvider.generated.h>
+#include <WorldTestFixtures/RootMotionFixture.generated.h>
+#include <WorldTestFixtures/RootMotionFixture.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+
+#include <Base/InitializerList.h>
+
+// 애니메이션 root motion으로 움직이는 캐릭터의 시험이다(Docs/Design/EngineRuntime 35.16절).
+// 움직임은 애니메이션 대신 RootMotionFixture가 준다.
+using namespace rocks;
+namespace gameplay_character_movement_root_motion_tests_file {
+
+using namespace character_movement_test_support;
+using world_fixture::RootMotionFixture;
+
+constexpr float Speed = 300.0f;
+constexpr int Frames = 30;
+constexpr double Seconds = Frames * FrameSeconds;
+constexpr double Distance = static_cast<double>(Speed) * Seconds;
+// float로 받은 움직임을 double 위치에 더한 오차(cm)다.
+constexpr double MotionTolerance = 1.0e-2;
+constexpr double HighAbove = 5000.0;
+
+struct Rig {
+    explicit Rig(bool withPhysics) noexcept : fixture(withPhysics) {
+        fixture.config.registerModuleTypes = [](ModuleRegistration& modules) noexcept {
+            return generated::WorldTestFixtures::RegisterModuleTypes(modules);
+        };
+    }
+
+    // 캐릭터를 놓는다. 물리가 있으면 바닥에 세운다.
+    bool Start(bool onFloor) noexcept {
+        if (!fixture.Start() || (onFloor && fixture.Floor().IsNull()) ||
+            !fixture.SpawnCharacter(Vec3d(0.0, 0.0, onFloor ? StandHeight : HighAbove), character,
+                                    movement)) {
+            return false;
+        }
+
+        if (onFloor) {
+            fixture.Frames(2);
+        }
+
+        origin = Location();
+        return !onFloor || Mode() == MovementMode::Walking;
+    }
+
+    World& Current() noexcept {
+        return fixture.Current();
+    }
+
+    // capsule에 붙인 fixture다. yaw는 capsule에서 본 방향이다.
+    ObjectHandle AddMotion(const Vec3& velocity, double yaw = 0.0, bool attach = true) noexcept {
+        World& world = Current();
+        auto added = world.AddComponent<RootMotionFixture>(character);
+        if (!added) {
+            return {};
+        }
+
+        auto root = world.With<Actor>(character,
+                                      [](Actor& actor) noexcept { return actor.RootComponent(); });
+        const bool placed =
+            root && world
+                        .With<RootMotionFixture>(
+                            added.Value(),
+                            [&](RootMotionFixture& motion) noexcept -> Result<void> {
+                                motion.velocity = velocity;
+                                if (attach) {
+                                    if (auto attached = motion.AttachTo(root.Value()); !attached) {
+                                        return attached;
+                                    }
+                                }
+
+                                return motion.SetRelativeRotation(
+                                    Rotator<double>(0.0, yaw, 0.0).ToQuaternion());
+                            })
+                        .IsOk();
+        return placed ? added.Value() : ObjectHandle{};
+    }
+
+    template <class Call>
+    bool Motion(ObjectHandle component, Call&& call) noexcept {
+        return Current()
+            .With<RootMotionFixture>(component,
+                                     [&](RootMotionFixture& motion) noexcept { call(motion); })
+            .IsOk();
+    }
+
+    template <class Call>
+    bool Settings(Call&& call) noexcept {
+        bool set = false;
+        return WithMovement(Current(), movement,
+                            [&](CharacterMovementComponent& value) noexcept {
+                                CharacterMovementSettings settings = value.Settings();
+                                call(settings);
+                                set = value.SetSettings(settings).IsOk();
+                            }) &&
+               set;
+    }
+
+    void SetMode(MovementMode mode) noexcept {
+        CHECK(WithMovement(Current(), movement, [&](CharacterMovementComponent& value) noexcept {
+            value.SetMovementMode(mode);
+        }));
+    }
+
+    bool SetVelocity(const Vec3d& velocity) noexcept {
+        bool set = false;
+        return WithMovement(Current(), movement,
+                            [&](CharacterMovementComponent& value) noexcept {
+                                set = value.SetVelocity(velocity).IsOk();
+                            }) &&
+               set;
+    }
+
+    void RunWithInput(int count, const Vec3d& input) noexcept {
+        for (int frame = 0; frame < count; ++frame) {
+            Push(Current(), character, input);
+            fixture.Frames(1);
+        }
+    }
+
+    MovementMode Mode() noexcept {
+        return ModeOf(Current(), movement);
+    }
+
+    Vec3d Location() noexcept {
+        return LocationOf(Current(), character);
+    }
+
+    Vec3d Moved() noexcept {
+        return Location() - origin;
+    }
+
+    Vec3d Velocity() noexcept {
+        return VelocityOf(Current(), movement);
+    }
+
+    Fixture fixture;
+    ObjectHandle character;
+    ObjectHandle movement;
+    Vec3d origin;
+};
+
+// 걷는 동안 메시 방향의 속도로 움직이고 입력은 쓰지 않는다. 시간은 프레임마다 한 번만 흐른다.
+TEST(CharacterMovementRootMotion_Walks) {
+    Rig rig(true);
+    REQUIRE(rig.Start(true));
+    // 메시가 capsule에서 90도 돌아가 있어 component +X는 World +Y다.
+    const ObjectHandle motion = rig.AddMotion(Vec3(Speed, 0.0f, 0.0f), 90.0);
+    REQUIRE(!motion.IsNull());
+    rig.RunWithInput(Frames, Vec3d(1.0, 0.0, 0.0));
+    CHECK(rig.Mode() == MovementMode::Walking);
+    CHECK(NearVector(rig.Moved(), Vec3d(0.0, Distance, 0.0), MotionTolerance));
+    CHECK(NearVector(rig.Velocity(), Vec3d(0.0, Speed, 0.0), MotionTolerance));
+    CHECK(rig.Motion(motion, [](RootMotionFixture& value) noexcept {
+        CHECK(value.advances == static_cast<uint32>(Frames) &&
+              Near(value.advancedSeconds, Seconds, Tolerance));
+        CHECK(value.ticks >= static_cast<uint32>(Frames) - 1 &&
+              value.advancesAtTick == value.advances);
+    }));
+    // 이동하는 동안에만 참이다.
+    CHECK(WithMovement(rig.Current(), rig.movement, [](CharacterMovementComponent& value) noexcept {
+        CHECK(!value.HasRootMotion());
+    }));
+
+    // 재생이 끝나면 다시 입력으로 움직인다.
+    REQUIRE(rig.Motion(motion, [](RootMotionFixture& value) noexcept { value.isPlaying = false; }));
+    rig.origin = rig.Location();
+    rig.RunWithInput(Frames, Vec3d(1.0, 0.0, 0.0));
+    CHECK(rig.Moved().x > 50.0);
+    CHECK(rig.Motion(motion, [](RootMotionFixture& value) noexcept {
+        CHECK(value.advances == static_cast<uint32>(Frames));
+    }));
+}
+
+// 재생 중이어도 움직임이 없는 프레임에는 입력으로 움직인다.
+TEST(CharacterMovementRootMotion_WithoutMotionUsesInput) {
+    Rig rig(true);
+    REQUIRE(rig.Start(true));
+    const ObjectHandle motion = rig.AddMotion(Vec3(0.0f, Speed, 0.0f));
+    REQUIRE(!motion.IsNull() &&
+            rig.Motion(motion, [](RootMotionFixture& value) noexcept { value.moves = false; }));
+    rig.RunWithInput(Frames, Vec3d(1.0, 0.0, 0.0));
+    CHECK(rig.Moved().x > 50.0 && Near(rig.Moved().y, 0.0, MotionTolerance));
+    CHECK(rig.Motion(motion, [](RootMotionFixture& value) noexcept {
+        CHECK(value.advances == static_cast<uint32>(Frames));
+    }));
+}
+
+// 배율은 이동에만 곱한다. 진행하는 동안 바꾼 배율은 다음 이동부터 쓴다.
+TEST(CharacterMovementRootMotion_TranslationScale) {
+    Rig rig(true);
+    REQUIRE(rig.Start(true));
+    const ObjectHandle motion = rig.AddMotion(Vec3(Speed, 0.0f, 0.0f));
+    REQUIRE(!motion.IsNull());
+    Character* target = nullptr;
+    REQUIRE(rig.Current().With<Character>(rig.character, [&](Character& value) noexcept {
+        target = &value;
+        CHECK(value.RootMotionTranslationScale() == 1.0 && value.IsPlayingRootMotion() &&
+              value.ConsumesRootMotion());
+        CHECK(value.SetRootMotionTranslationScale(2.0));
+        CHECK(!value.SetRootMotionTranslationScale(platform::PlatformMath::Infinity<double>()));
+        CHECK(value.RootMotionTranslationScale() == 2.0);
+    }));
+    rig.fixture.Frames(Frames);
+    CHECK(NearVector(rig.Moved(), Vec3d(2.0 * Distance, 0.0, 0.0), 2.0 * MotionTolerance));
+
+    REQUIRE(rig.Motion(motion, [&](RootMotionFixture& value) noexcept {
+        value.hookUser = target;
+        value.hook = [](void* user) noexcept {
+            CHECK(static_cast<Character*>(user)->SetRootMotionTranslationScale(1.0));
+        };
+    }));
+    rig.origin = rig.Location();
+    rig.fixture.Frames(1);
+    CHECK(Near(rig.Moved().x, 2.0 * static_cast<double>(Speed) * FrameSeconds, MotionTolerance));
+    rig.origin = rig.Location();
+    rig.fixture.Frames(1);
+    CHECK(Near(rig.Moved().x, static_cast<double>(Speed) * FrameSeconds, MotionTolerance));
+}
+
+// 떨어지는 중에는 수평만 root motion이고 중력은 그대로다. 공중 조작은 없다.
+TEST(CharacterMovementRootMotion_FallingKeepsGravity) {
+    Rig rig(false);
+    REQUIRE(rig.Start(false));
+    REQUIRE(rig.Mode() == MovementMode::Falling);
+    REQUIRE(!rig.AddMotion(Vec3(Speed, 0.0f, 900.0f)).IsNull());
+    rig.RunWithInput(Frames, Vec3d(0.0, 1.0, 0.0));
+    CHECK(rig.Mode() == MovementMode::Falling);
+    CHECK(NearVector(rig.Velocity(), Vec3d(Speed, 0.0, GravityZ * Seconds), MotionTolerance));
+    CHECK(NearVector(rig.Moved(), Vec3d(Distance, 0.0, 0.5 * GravityZ * Seconds * Seconds),
+                     MotionTolerance));
+}
+
+// 날 때는 위로도 움직이고 마찰로 느려지지 않는다.
+TEST(CharacterMovementRootMotion_Flies) {
+    Rig rig(false);
+    REQUIRE(rig.Start(false));
+    rig.SetMode(MovementMode::Flying);
+    REQUIRE(!rig.AddMotion(Vec3(Speed, 0.0f, Speed)).IsNull());
+    rig.fixture.Frames(Frames);
+    CHECK(NearVector(rig.Moved(), Vec3d(Distance, 0.0, Distance), MotionTolerance));
+    CHECK(NearVector(rig.Velocity(), Vec3d(Speed, 0.0, Speed), MotionTolerance));
+}
+
+// 헤엄칠 때는 부력과 물의 마찰이 속도를 바꾸지 않는다.
+TEST(CharacterMovementRootMotion_Swims) {
+    Rig rig(true);
+    REQUIRE(rig.Start(false));
+    VolumeDesc pool;
+    pool.center = Vec3d(0.0, 0.0, HighAbove);
+    pool.halfExtent = Vec3d(1000.0, 1000.0, 1000.0);
+    pool.water = true;
+    REQUIRE(!SpawnVolume(rig.Current(), pool).IsNull());
+    rig.fixture.Frames(2);
+    REQUIRE(rig.Mode() == MovementMode::Swimming);
+    // 위 속도는 물 밖으로 튀지 않게 줄이는 한계(maxSwimSpeed의 1/3)보다 크다.
+    REQUIRE(!rig.AddMotion(Vec3(0.0f, Speed, Speed)).IsNull());
+    rig.origin = rig.Location();
+    rig.fixture.Frames(Frames);
+    CHECK(rig.Mode() == MovementMode::Swimming);
+    CHECK(NearVector(rig.Moved(), Vec3d(0.0, Distance, Distance), MotionTolerance));
+    CHECK(NearVector(rig.Velocity(), Vec3d(0.0, Speed, Speed), MotionTolerance));
+}
+
+// 벽에 막히면 벽을 따라서만 움직이고 속도는 root motion의 속도 그대로다.
+TEST(CharacterMovementRootMotion_BlockedByWall) {
+    constexpr double WallFace = 60.0;
+    constexpr double ContactSlack = 1.0;
+    Rig rig(true);
+    REQUIRE(rig.Start(true));
+    REQUIRE(!rig.fixture.Block(Vec3d(WallFace + 50.0, 0.0, 500.0), Vec3d(50.0, 2000.0, 500.0))
+                 .IsNull());
+    REQUIRE(!rig.AddMotion(Vec3(Speed, Speed, 0.0f)).IsNull());
+    rig.fixture.Frames(Frames);
+    CHECK(Near(rig.Location().x, WallFace - static_cast<double>(Character::DefaultCapsuleRadius),
+               ContactSlack));
+    CHECK(rig.Moved().y > Distance * 0.9);
+    CHECK(NearVector(rig.Velocity(), Vec3d(Speed, Speed, 0.0), MotionTolerance));
+}
+
+// 떨어지다 벽에 부딪혀도 수평 속도는 root motion의 것이다. 벽을 따라 계속 간다.
+TEST(CharacterMovementRootMotion_FallingAlongWall) {
+    constexpr double WallFace = 60.0;
+    constexpr double ContactSlack = 1.0;
+    Rig rig(true);
+    REQUIRE(rig.Start(false));
+    REQUIRE(rig.Mode() == MovementMode::Falling);
+    REQUIRE(!rig.fixture.Block(Vec3d(WallFace + 50.0, 0.0, HighAbove), Vec3d(50.0, 2000.0, 1000.0))
+                 .IsNull());
+    REQUIRE(!rig.AddMotion(Vec3(Speed, Speed, 0.0f)).IsNull());
+    rig.fixture.Frames(Frames);
+    CHECK(rig.Mode() == MovementMode::Falling);
+    CHECK(Near(rig.Location().x, WallFace - static_cast<double>(Character::DefaultCapsuleRadius),
+               ContactSlack));
+    CHECK(rig.Moved().y > Distance * 0.9);
+    CHECK(Near(rig.Velocity().x, Speed, MotionTolerance) &&
+          Near(rig.Velocity().y, Speed, MotionTolerance) && rig.Velocity().z < 0.0);
+}
+
+// 뛰어올라 착지하는 프레임에도 수평으로 간 거리는 그대로다.
+TEST(CharacterMovementRootMotion_Lands) {
+    constexpr double JumpSpeed = 200.0;
+    constexpr double LandingSlack = 1.0;
+    Rig rig(true);
+    REQUIRE(rig.Start(true));
+    rig.SetMode(MovementMode::Falling);
+    REQUIRE(rig.SetVelocity(Vec3d(0.0, 0.0, JumpSpeed)));
+    REQUIRE(!rig.AddMotion(Vec3(Speed, 0.0f, 0.0f)).IsNull());
+    rig.fixture.Frames(1);
+    REQUIRE(rig.Mode() == MovementMode::Falling);
+    rig.fixture.Frames(Frames - 1);
+    CHECK(rig.Mode() == MovementMode::Walking);
+    CHECK(NearVector(rig.Moved(), Vec3d(Distance, 0.0, 0.0), LandingSlack));
+    CHECK(NearVector(rig.Velocity(), Vec3d(Speed, 0.0, 0.0), MotionTolerance));
+}
+
+// component의 scale은 움직인 거리에 곱해진다.
+TEST(CharacterMovementRootMotion_ComponentScale) {
+    constexpr double Scale = 2.0;
+    Rig rig(true);
+    REQUIRE(rig.Start(true));
+    const ObjectHandle motion = rig.AddMotion(Vec3(Speed, 0.0f, 0.0f));
+    REQUIRE(!motion.IsNull() && rig.Motion(motion, [&](RootMotionFixture& value) noexcept {
+        CHECK(value.SetRelativeScale(Vec3d(Scale, Scale, Scale)).IsOk());
+    }));
+    rig.fixture.Frames(Frames);
+    CHECK(NearVector(rig.Moved(), Vec3d(Scale * Distance, 0.0, 0.0), Scale * MotionTolerance));
+}
+
+// 이동을 여러 단계로 나눠도 애니메이션은 한 번 진행하고 거리가 같다.
+TEST(CharacterMovementRootMotion_Substeps) {
+    // 가장 작은 단계 설정이다. 한 프레임(1/60초)이 두 단계가 된다.
+    constexpr double SmallestStep = 0.0166;
+    Rig rig(true);
+    REQUIRE(rig.Start(true));
+    REQUIRE(rig.Settings([](CharacterMovementSettings& settings) noexcept {
+        settings.maxSimulationTimeStep = SmallestStep;
+    }));
+    const ObjectHandle motion = rig.AddMotion(Vec3(Speed, 0.0f, 0.0f));
+    REQUIRE(!motion.IsNull());
+    rig.fixture.Frames(Frames);
+    CHECK(NearVector(rig.Moved(), Vec3d(Distance, 0.0, 0.0), MotionTolerance));
+    CHECK(rig.Motion(motion, [](RootMotionFixture& value) noexcept {
+        CHECK(value.advances == static_cast<uint32>(Frames));
+    }));
+}
+
+// 회전은 이동 뒤에 capsule에 더한다. 이동 방향으로 도는 설정은 켜야 함께 돈다.
+TEST(CharacterMovementRootMotion_Rotation) {
+    constexpr double DegreesPerFrame = 1.0;
+    constexpr double AngleTolerance = 1.0e-2;
+    for (const bool allowsPhysicsRotation : {false, true}) {
+        Rig rig(true);
+        REQUIRE(rig.Start(true));
+        REQUIRE(rig.Settings([&](CharacterMovementSettings& settings) noexcept {
+            settings.orientRotationToMovement = true;
+            settings.allowPhysicsRotationDuringRootMotion = allowsPhysicsRotation;
+        }));
+        REQUIRE(rig.Current().With<Pawn>(rig.character, [](Pawn& value) noexcept {
+            value.SetUseControllerRotation(false, false, false);
+        }));
+        const ObjectHandle motion = rig.AddMotion(Vec3());
+        REQUIRE(!motion.IsNull() && rig.Motion(motion, [](RootMotionFixture& value) noexcept {
+            value.turn = Quat::FromUnitAxisAngle(
+                Vec3(0.0f, 0.0f, 1.0f),
+                static_cast<float>(math::DegreesToRadians(DegreesPerFrame)));
+        }));
+        // 입력은 −Y(yaw −90)다.
+        rig.RunWithInput(Frames, Vec3d(0.0, -1.0, 0.0));
+        const double yaw = YawOf(rig.Current(), rig.character);
+        if (allowsPhysicsRotation) {
+            // −90도까지 돈 뒤에도 매 프레임 애니메이션의 회전을 더한다.
+            CHECK(Near(yaw, DegreesPerFrame - 90.0, AngleTolerance));
+        } else {
+            CHECK(Near(yaw, Frames * DegreesPerFrame, AngleTolerance));
+        }
+
+        CHECK(NearVector(rig.Moved(), Vec3d(), MotionTolerance));
+    }
+}
+
+// Controller가 없어도 재생하는 동안은 이동을 실행한다.
+TEST(CharacterMovementRootMotion_WithoutController) {
+    Rig rig(true);
+    REQUIRE(rig.Start(true));
+    REQUIRE(rig.Current().With<Controller>(rig.fixture.controller,
+                                           [](Controller& value) noexcept { value.UnPossess(); }));
+    rig.SetMode(MovementMode::Walking);
+    rig.fixture.Frames(1);
+    const ObjectHandle motion = rig.AddMotion(Vec3(Speed, 0.0f, 0.0f));
+    REQUIRE(!motion.IsNull());
+    rig.origin = rig.Location();
+    rig.fixture.Frames(Frames);
+    CHECK(NearVector(rig.Moved(), Vec3d(Distance, 0.0, 0.0), MotionTolerance));
+    REQUIRE(rig.Motion(motion, [](RootMotionFixture& value) noexcept { value.isPlaying = false; }));
+    rig.origin = rig.Location();
+    rig.fixture.Frames(Frames);
+    CHECK(NearVector(rig.Moved(), Vec3d(), MotionTolerance));
+}
+
+// 이동 모드가 None이거나 물리가 움직이면 시간만 진행하고 움직이지 않는다.
+TEST(CharacterMovementRootMotion_DiscardsWhenImmobile) {
+    Rig rig(true);
+    REQUIRE(rig.Start(true));
+    const ObjectHandle motion = rig.AddMotion(Vec3(Speed, 0.0f, 0.0f));
+    REQUIRE(!motion.IsNull());
+    rig.SetMode(MovementMode::None);
+    rig.fixture.Frames(Frames);
+    CHECK(NearVector(rig.Moved(), Vec3d(), Tolerance));
+    CHECK(rig.Motion(motion, [](RootMotionFixture& value) noexcept {
+        CHECK(value.advances == static_cast<uint32>(Frames));
+        value.advances = 0;
+    }));
+
+    rig.SetMode(MovementMode::Walking);
+    auto root = rig.Current().With<Actor>(
+        rig.character, [](Actor& actor) noexcept { return actor.RootComponent(); });
+    REQUIRE(root && rig.Current().With<PrimitiveComponent>(root.Value(),
+                                                           [](PrimitiveComponent& value) noexcept {
+                                                               value.SetSimulatePhysics(true);
+                                                           }));
+    rig.fixture.Frames(Frames);
+    CHECK(Near(rig.Moved().x, 0.0, 1.0));
+    CHECK(rig.Motion(motion, [](RootMotionFixture& value) noexcept {
+        CHECK(value.advances == static_cast<uint32>(Frames));
+    }));
+}
+
+// 진행하는 동안 이벤트 처리기가 Character를 파괴해도 이동은 거기서 멈춘다.
+TEST(CharacterMovementRootMotion_DestroyedWhileAdvancing) {
+    Rig rig(true);
+    REQUIRE(rig.Start(true));
+    const ObjectHandle motion = rig.AddMotion(Vec3(Speed, 0.0f, 0.0f));
+    REQUIRE(!motion.IsNull() && rig.Motion(motion, [&](RootMotionFixture& value) noexcept {
+        value.hookUser = &rig;
+        value.hook = [](void* user) noexcept {
+            Rig& target = *static_cast<Rig*>(user);
+            CHECK(target.Current().DestroyActor(target.character));
+        };
+    }));
+    rig.fixture.Frames(3);
+    CHECK(!rig.Current().With<Character>(rig.character, [](Character&) noexcept {}));
+}
+
+// 이동보다 먼저 Tick하던 컴포넌트도 움직임을 가져간 뒤로는 이동 뒤에 Tick한다. 바뀌면 새
+// 컴포넌트에 걸고 앞의 것은 원래 순서로 돌아간다.
+TEST(CharacterMovementRootMotion_TicksAfterMovement) {
+    Rig rig(true);
+    REQUIRE(rig.Start(true));
+    const ObjectHandle first = rig.AddMotion(Vec3(Speed, 0.0f, 0.0f), 0.0, false);
+    const ObjectHandle second = rig.AddMotion(Vec3(0.0f, Speed, 0.0f), 0.0, false);
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    constexpr int32 BeforeMovement = -1;
+    REQUIRE(rig.Current().SetTickPriority(first, BeforeMovement) &&
+            rig.Current().SetTickPriority(second, BeforeMovement));
+    const auto runsAfterMovement = [&](ObjectHandle component) noexcept {
+        bool isAfter = false;
+        return rig.Motion(component, [&](RootMotionFixture& value) noexcept {
+            isAfter = value.advances > 0 && value.advancesAtTick == value.advances;
+        }) && isAfter;
+    };
+    rig.fixture.Frames(3);
+    // 목록에서 앞의 것만 움직인다.
+    CHECK(runsAfterMovement(first) && rig.Moved().x > 0.0 &&
+          Near(rig.Moved().y, 0.0, MotionTolerance));
+    CHECK(
+        rig.Motion(second, [](RootMotionFixture& value) noexcept { CHECK(value.advances == 0); }));
+
+    // 이동이 둘째를 진행할 때 첫째가 Tick한 횟수다.
+    struct Order {
+        const RootMotionFixture* first = nullptr;
+        uint32 firstTicks = 0;
+    } order;
+    REQUIRE(rig.Motion(first, [&](RootMotionFixture& value) noexcept {
+        value.isPlaying = false;
+        order.first = &value;
+    }));
+    REQUIRE(rig.Motion(second, [&](RootMotionFixture& value) noexcept {
+        value.hookUser = &order;
+        value.hook = [](void* user) noexcept {
+            Order& seen = *static_cast<Order*>(user);
+            seen.firstTicks = seen.first->ticks;
+        };
+    }));
+    rig.fixture.Frames(3);
+    CHECK(runsAfterMovement(second) && rig.Moved().y > 0.0);
+    CHECK(order.firstTicks > 0 && order.firstTicks == order.first->ticks);
+}
+
+} // namespace gameplay_character_movement_root_motion_tests_file

@@ -9,9 +9,6 @@
 
 namespace rocks {
 
-class ModuleLoader;
-class TypeRegistry;
-
 namespace config {
 
 class ConfigContext;
@@ -25,6 +22,7 @@ namespace rocks::editor {
 class EditorAssetSession;
 class EditorLevelSession;
 class EditorNotifications;
+class ShellHostProfile;
 class ShellLightingPreferences;
 class ShellLightingResults;
 class ShellTryoutState;
@@ -44,8 +42,7 @@ struct ShellLightBakeDesc {
     // 쓰기 잠금을 다른 프로세스가 쥐고 있을 때 다시 해 보는 간격이다.
     static constexpr uint32 DefaultLockRetryMilliseconds = 1000;
 
-    ModuleLoader* modules = nullptr;
-    TypeRegistry* types = nullptr;
+    ShellHostProfile* hostProfile = nullptr;
     EditorAssetSession* assets = nullptr;
     EditorLevelSession* levels = nullptr;
     const ShellTryoutState* tryout = nullptr;

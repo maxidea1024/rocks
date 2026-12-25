@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Memory/SharedPtr.h>
 #include <UiCore/Element.h>
 #include <UiCore/ElementType.h>

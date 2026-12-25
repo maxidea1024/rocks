@@ -17,7 +17,8 @@ public sealed class World : EngineModuleRules
     // CoreTypeBindings: SceneComponent's Transform field imports that module's Binds mirror.
     // Config: a World owns a CVar scope in the host config context (Docs/Design/CVarSystem/README.ko.md section 14.2).
     // StaticLightingTypes: the bake settings type of WorldSettings lightBakeSettings (Docs/Design/Ignis section 14.8.1, IGD31).
-    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "Config", "Collision", "StaticLightingTypes"];
+    // WorldAudioTypes: the audio defaults of WorldSettings (Docs/Design/AudioSystem section 3.63.11, AU11e).
+    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "Config", "Collision", "StaticLightingTypes", "WorldAudioTypes"];
 
     // ContentHashing: DeriveGuid for level instance entity ids (Docs/Design/WorldEditing.ko.md section 2.3).
     // ObjectSerialization: level save checks walk references with the graph encoder's external reference hook

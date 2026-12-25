@@ -121,6 +121,29 @@ TEST(MaterialSupply_SphericalParticleOpacityDepth) {
     CHECK(out.succeeded);
 }
 
+// 입자 공급이 꺼진 pass의 SphericalParticleOpacity는 물체 구 표시가 있으면 대체 함수, 없으면
+// 0이다(6.9절 MRD20). 입자 공급이 켜지면 표시와 상관없이 입자 함수다.
+TEST(MaterialSupply_SphericalParticleOpacitySubstitute) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    String text(env.allocator);
+    REQUIRE(WriteMaterialContextSource(env.allocator, text));
+    CHECK(HasText(text.View(), "#ifndef MATERIAL_PASS_HAS_OBJECT_SPHERE\n"
+                               "#define MATERIAL_PASS_HAS_OBJECT_SPHERE 0\n"
+                               "#endif\n"));
+    CHECK(HasText(text.View(), "#define MaterialContextParticleSubUvLerp(c) (0.0)\n"
+                               "#if MATERIAL_PASS_HAS_OBJECT_SPHERE\n"
+                               "#define MaterialContextSphericalParticleOpacity(c, a0) "
+                               "MaterialPassSphericalObjectOpacity(c, a0)\n"
+                               "#else\n"
+                               "#define MaterialContextSphericalParticleOpacity(c, a0) (0.0)\n"
+                               "#endif\n"));
+    CHECK(HasText(text.View(),
+                  "#define MaterialContextParticleSubUvLerp(c) ((c).particleSubUvLerp)\n"
+                  "#define MaterialContextSphericalParticleOpacity(c, a0) "
+                  "MaterialPassSphericalParticleOpacity(c, a0)\n"));
+}
+
 // 하늘: 광원 번호는 0–1로 자르고, 원판 각이 없으면 −1이다.
 TEST(MaterialSupply_SkyDefaults) {
     TranslatorEnv env;

@@ -9,6 +9,7 @@
 #include <Localization/Loc.h>
 #include <PlatformWindow/Window.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
@@ -119,7 +120,24 @@ Result<void> ProjectsWindow::Open() noexcept {
         return Result<void>::Failure(window.Error());
     }
 
-    auto added = windows_->Add(Move(window.Value()), view.Value(), Text(ProjectsWindowTitleText));
+    // 창 바탕은 다른 대화상자와 같은 패널 색이다.
+    auto background = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    if (!background) {
+        return Result<void>::Failure(background.Error());
+    }
+
+    Result<void> filled =
+        background.Value()->SetStyleBrush(ui::StyleBrush::Color(ui::ThemeSlot::Panel));
+    if (filled) {
+        filled = background.Value()->TryAddChild(view.Value());
+    }
+
+    if (!filled) {
+        return filled;
+    }
+
+    auto added =
+        windows_->Add(Move(window.Value()), background.Value(), Text(ProjectsWindowTitleText));
     if (!added) {
         return Result<void>::Failure(added.Error());
     }

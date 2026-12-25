@@ -24,6 +24,7 @@
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <Material/MaterialReferenceTables.h>
 #include <MaterialCook/MaterialArtifactBuild.h>
+#include <MaterialCook/MaterialCookFormats.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookProcessor.h>
 #include <MaterialCook/MaterialUsageDerivation.h>
@@ -66,17 +67,6 @@ struct MaterialCookTargetSlot {
     // values 번호다.
     usize value = 0;
 };
-
-const shader::ShaderFormatFacts* FindFacts(Span<const shader::ShaderFormatFacts> formats,
-                                           StringView id) noexcept {
-    for (const shader::ShaderFormatFacts& facts : formats) {
-        if (facts.FormatId() == id) {
-            return &facts;
-        }
-    }
-
-    return nullptr;
-}
 
 // 두 값 part가 byte로 같은가(verify 대조).
 bool SameParts(Span<const NuggetValue> left, Span<const NuggetValue> right) noexcept {
@@ -416,17 +406,44 @@ private:
             }
         }
 
-        return AddImpliedStaticMeshInput();
+        if (auto added = AddImpliedStaticMeshInput(); !added) {
+            return added;
+        }
+
+        return AddImpliedPolyteInput();
     }
 
-    // 스킨 입력이 있으면 기본 StaticMesh 입력을 더한다(8.4절 개정 126 — UE LocalVertexFactory skin
-    // cache passthrough, 렌더러가 스킨 pass 전에 기본 pass 완전성을 본다). 최종 목록에서 판정한다.
+    // Polyte를 켠 대상은 정적 메시에 쓰는 머티리얼마다 Polyte 판을
+    // 더한다(Docs/Design/Polyte 6.2.3절). 어느 메시가 Polyte인지는 메시 설정이라, 머티리얼은 메시를
+    // 묻지 않고 늘 준비한다.
+    Result<void> AddImpliedPolyteInput() noexcept {
+        if (context_.profile == nullptr || !context_.profile->polyte) {
+            return Result<void>::Success();
+        }
+
+        const uint64 staticMesh = shader::ShaderTypeNameHash(material::StaticMeshVertexInputName);
+        for (const uint64 id : bundles.vertexInputTypes) {
+            if (id == staticMesh) {
+                return AddVertexInput(shader::ShaderTypeNameHash(material::PolyteVertexInputName));
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 스킨이나 입자 입력이 있으면 기본 StaticMesh 입력을 더한다(8.4절 개정 126·167 — UE
+    // LocalVertexFactory skin cache passthrough, 렌더러가 그 pass를 열기 전에 기본 pass 완전성을
+    // 본다). 최종 목록에서 판정한다.
     Result<void> AddImpliedStaticMeshInput() noexcept {
         const uint64 skinned = shader::ShaderTypeNameHash(material::SkinnedMeshVertexInputName);
         const uint64 morph = shader::ShaderTypeNameHash(material::SkinnedMeshMorphVertexInputName);
         const uint64 cloth = shader::ShaderTypeNameHash(material::SkinnedMeshClothVertexInputName);
+        const uint64 sprite = shader::ShaderTypeNameHash(material::PlumeSpriteVertexInputName);
+        const uint64 ribbon = shader::ShaderTypeNameHash(material::PlumeRibbonVertexInputName);
+        const uint64 mesh = shader::ShaderTypeNameHash(material::PlumeMeshVertexInputName);
         for (const uint64 id : bundles.vertexInputTypes) {
-            if (id == skinned || id == morph || id == cloth) {
+            if (id == skinned || id == morph || id == cloth || id == sprite || id == ribbon ||
+                id == mesh) {
                 return AddVertexInput(
                     shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
             }
@@ -1003,6 +1020,8 @@ void MaterialCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
     (void)entry;
     // 계약·형식 버전이다.
     writer.WriteU32(MaterialTranslationKeyLayoutVersion);
+    // 번역 너겟 버전이다. 번역 결과가 바뀌면 이미 쿠킹한 패키지도 다시 쿠킹한다(12.8절).
+    writer.WriteGuid(MaterialTranslationNuggetId.version);
     writer.WriteU32(material::MaterialTranslationRuleVersion);
     writer.WriteU32(MaterialCommonContractVersion);
     writer.WriteU32(material::MaterialConstantProgramVersion);
@@ -1080,7 +1099,7 @@ Result<void> AddProfileTargets(CookContext& context, Span<const shader::ShaderFo
         }
 
         for (const String& format : list->formats) {
-            const shader::ShaderFormatFacts* facts = FindFacts(formats, format.View());
+            const shader::ShaderFormatFacts* facts = FindMaterialCookFormat(formats, format.View());
             if (facts == nullptr) {
                 Log::Error(LogMaterialCook, "Shader format {Format} has no format definition facts",
                            format.View());

@@ -5,6 +5,7 @@
 
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
 
 #include <Core/Diagnostics/Log.h>
@@ -53,7 +54,8 @@ Result<void> RegisterShellMessageLog(PanelRegistry& panels, MessageLogRegistry& 
     PanelDesc desc{.id = ShellMessageLogPanelId,
                    .displayName = MessageLogNameText,
                    .owner = ShellModuleName,
-                   .makeContent = MessageLogPanel()};
+                   .makeContent = MessageLogPanel(),
+                   .icon = panel_icons::MessageLog};
     if (auto registered = panels.Register(Move(desc)); !registered) {
         Log::Error(LogEditorFramework, "Shell panel '{Panel}' could not be registered ({Error})",
                    ShellMessageLogPanelId, ErrorCodeName(registered.Error()));

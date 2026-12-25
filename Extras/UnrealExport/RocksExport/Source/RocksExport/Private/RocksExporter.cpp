@@ -4,8 +4,10 @@
 #include "HAL/IConsoleManager.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
+#include "Curves/CurveFloat.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture.h"
@@ -17,7 +19,9 @@
 #include "RocksJsonWriter.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "PhysicsEngine/PhysicsAsset.h"
+#include "RocksAnimMontageExtractor.h"
 #include "RocksAnimSequenceExtractor.h"
+#include "RocksCurveFloatExtractor.h"
 #include "RocksMaterialBaker.h"
 #include "RocksMaterialExtractor.h"
 #include "RocksPhysicalMaterialExtractor.h"
@@ -26,11 +30,14 @@
 #include "RocksSkeletonExtractor.h"
 #include "RocksStaticMeshExtractor.h"
 #include "RocksTextureExtractor.h"
+#include "UObject/StrongObjectPtr.h"
 
 namespace RocksExporterPrivate
 {
 	// 플러그인 서술자를 찾지 못했을 때의 버전 문자열이다(정상 설치에서는 쓰이지 않는다).
 	static const TCHAR* const UnknownValue = TEXT("unknown");
+
+	static const TCHAR* const MontageClass = TEXT("AnimMontage");
 
 	static FString PluginVersion()
 	{
@@ -114,7 +121,7 @@ namespace RocksExporterPrivate
 		}
 	}
 
-	// 범위 안 종류의 본문을 만든다(UX2a 텍스처, UX3a 정적 메시, UX7a 스켈레톤·스킨 메시, UX8a 애니메이션, UX4a 머티리얼 계열, UX9a 물리 재질, UX12a 물리 에셋). 로드 실패는 에셋 수준
+	// 범위 안 종류의 본문을 만든다(UX2a 텍스처, UX3a 정적 메시, UX7a 스켈레톤·스킨 메시, UX8a 애니메이션, UX4a 머티리얼 계열, UX9a 물리 재질, UX12a 물리 에셋, ACM9b 커브, ACM9c montage). 로드 실패는 에셋 수준
 	// error 진단이다. blob 쓰기 실패만 false다.
 	static bool ExtractBody(FRocksExportAsset& Asset, const TArray<FRocksExportRedirect>& Redirects, int32 BakeSize, FRocksBundleWriter& Bundle,
 		FRocksAssetBody& OutBody, FString& OutError)
@@ -122,7 +129,7 @@ namespace RocksExporterPrivate
 		const bool bTexture = FRocksTextureExtractor::IsTextureClass(Asset.ClassName);
 		const bool bKnown = bTexture || Asset.ClassName == TEXT("StaticMesh") || Asset.ClassName == TEXT("Skeleton") || Asset.ClassName == TEXT("SkeletalMesh")
 			|| Asset.ClassName == TEXT("AnimSequence") || FRocksMaterialExtractor::IsMaterialClass(Asset.ClassName) || Asset.ClassName == TEXT("PhysicalMaterial")
-			|| Asset.ClassName == TEXT("PhysicsAsset");
+			|| Asset.ClassName == TEXT("PhysicsAsset") || Asset.ClassName == TEXT("CurveFloat") || Asset.ClassName == MontageClass;
 		if (!Asset.bInScope || !bKnown)
 		{
 			return true;
@@ -161,6 +168,14 @@ namespace RocksExporterPrivate
 		else if (UPhysicsAsset* PhysicsAsset = Cast<UPhysicsAsset>(Object))
 		{
 			FRocksPhysicsAssetExtractor::Extract(*PhysicsAsset, OutBody);
+		}
+		else if (UCurveFloat* Curve = Cast<UCurveFloat>(Object))
+		{
+			FRocksCurveFloatExtractor::Extract(*Curve, OutBody);
+		}
+		else if (UAnimMontage* Montage = Cast<UAnimMontage>(Object))
+		{
+			FRocksAnimMontageExtractor::Extract(*Montage, OutBody);
 		}
 		else
 		{
@@ -389,6 +404,18 @@ bool FRocksExporter::Export(const FRocksExportOptions& Options, FRocksExportResu
 	}
 
 	TArray<FRocksExportAsset> Assets = Closure.GetAssets();
+
+	// montage는 로드될 때 스켈레톤에 없는 슬롯을 등록한다(UAnimMontage::PostLoad). 스켈레톤을 언제 추출하든 같은 슬롯
+	// 그룹이 나오게, 묶음의 montage를 먼저 모두 로드해 내보내기가 끝날 때까지 잡아 둔다(21.2절).
+	TArray<TStrongObjectPtr<UObject>> Montages;
+	for (const FRocksExportAsset& Asset : Assets)
+	{
+		if (Asset.ClassName == RocksExporterPrivate::MontageClass)
+		{
+			Montages.Emplace(FSoftObjectPath(Asset.ObjectPath).TryLoad());
+		}
+	}
+
 	bool bBaked = false;
 	for (FRocksExportAsset& Asset : Assets)
 	{

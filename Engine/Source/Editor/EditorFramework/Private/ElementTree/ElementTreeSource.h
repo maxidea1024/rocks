@@ -2,6 +2,7 @@
 
 #include "ElementTreeEntry.h"
 
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <UiFramework/Lists/TableRowSource.h>
 

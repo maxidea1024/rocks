@@ -15,6 +15,7 @@
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
+#include <World/ActorReplication.h>
 #include <World/Component.h>
 #include <World/Physics/HitResult.h>
 #include <World/WorldTypes.h>
@@ -376,6 +377,20 @@ public:
     static constexpr StringView SpatiallyLoadedFieldName = "spatiallyLoaded";
 
 #if ROCKS_WITH_EDITOR_DATA
+    // 편집기에서 잠시 숨겼는가다(UE IsTemporarilyHiddenInEditor — Docs/Design/RocksStrata 44.4.2절
+    // 1). 편집 World의 표시만 끈다(SceneComponent::IsVisible). 저장·복제·Tryout에 들어가지 않아
+    // 레벨을 다시 열면 모두 보인다.
+    bool IsTemporarilyHiddenInEditor() const noexcept {
+        return temporarilyHiddenInEditor_;
+    }
+
+    // 숨기거나 보인다. 값이 바뀌면 이 Actor의 모든 SceneComponent에 가시성 효과를 낸다(부착된 다른
+    // Actor는 그대로다). undo 기록은 편집기 명령(WorldCommands::SetActorsHidden)이 한다.
+    //
+    // 사용 예:
+    //   actor.SetTemporarilyHiddenInEditor(true);   // 편집 viewport에서 사라진다
+    void SetTemporarilyHiddenInEditor(bool hidden) noexcept;
+
     // 표시 이름이다(UE ActorLabel — 편집 전용, LevelPackage 6.1절 LP-W2). 정체성이 아니고 유일하지
     // 않아도 된다. 비어 있으면 편집기가 타입 도구 이름을 보인다. 쿠킹 본문·에디터 데이터 없는
     // 빌드에는 없다.
@@ -390,6 +405,20 @@ public:
     // 사용 예:
     //   (void)actor.SetLabel("Main Door");
     Result<void> SetLabel(StringView label) noexcept;
+
+    // 이 Actor가 든 레벨 폴더의 id다(Level::Folders — Docs/Design/RocksStrata 46.3절, UE
+    // AActor::GetFolderGuid). 영이면 레벨 맨 위다. 부착된 Actor는 맨 위 부모와 같은 값을 갖는다
+    // (편집 명령이 맞춘다 — STD291).
+    static constexpr StringView FolderIdFieldName = "folderId";
+
+    const Guid& FolderId() const noexcept {
+        return folderId_;
+    }
+
+    // 폴더를 바꾼다. 되돌리기 기록과 자손 맞추기는 편집 명령(EditorBackend ActorFolders)이 한다.
+    void SetFolderId(const Guid& folder) noexcept {
+        folderId_ = folder;
+    }
 
     // --- 월드 스트리밍 편집 값(Docs/Design/WorldStreaming 2.3절 — UE AActor RuntimeGrid·
     // bIsSpatiallyLoaded·DataLayerAssets). 레벨 저장이 Actor 기술자로 옮겨 적고 쿠킹이 셀을
@@ -459,6 +488,45 @@ public:
     // 사용 예(Sparks):
     //   if (Owner.HasAuthority) { Health -= amount; }
     ROCKS_FUNCTION(Pure, ScriptGetter = "HasAuthority") bool HasAuthority() const noexcept;
+
+    // --- 복제(Docs/Design/GameNetworking 6.23절) ---
+    // 바꾸는 함수는 서버에서 부른다. 서버에서 받은 Actor에 부르면 InvalidArgument이고 경고를
+    // 남긴다. 서버와 클라이언트가 함께 도는 코드에서는 HasAuthority로 가른다. World 밖이면
+    // SetReplicated만 되고 나머지는 InvalidArgument, 파괴 대기면 Destroyed다.
+
+    // 복제 설정이다. 클래스 기본값은 생성자가 PrimaryReplication으로 정한다.
+    const ActorReplication& Replication() const noexcept {
+        return replication_;
+    }
+
+    // 클라이언트에 이 Actor를 만들지 정한다(UE AActor::SetReplicates). 켜면 클라이언트에 생기고
+    // 끄면 없어진다. StopReplication으로 끝낸 복제도 다시 켠다. 그때는 새로 만든 Actor로 가므로,
+    // 클라이언트에 남겨 둔 것이 있으면 둘이 된다. 변경을 듣는 쪽을 부르다 실패하면 값은 바뀐 채
+    // 오류를 돌려준다.
+    Result<void> SetReplicated(bool replicated) noexcept;
+
+    // 복제를 끝낸다(UE AActor::TearOff). keepOnClients가 참이면 클라이언트는 지금 모습의 Actor를
+    // 갖고 있고 서버는 더 보내지 않는다. 거짓이면 클라이언트에서도 지운다. 복제하지 않는 Actor면
+    // 아무것도 하지 않는다.
+    //
+    // 사용 예(쓰러진 몸은 저마다 움직이게 둔다):
+    //   (void)StopReplication(true);
+    Result<void> StopReplication(bool keepOnClients) noexcept;
+
+    // Component가 아닌 소유 객체를 이 Actor와 함께 복제한다(UE AActor::AddReplicatedSubObject).
+    // object는 Outer 사슬에 이 Actor가 있고 복제 필드가 있는 객체다. 목록은 handle만 가지므로
+    // 객체를 살려 두는 것은 게임 몫이고, 다 쓰면 뺀다. Component는 저절로 복제하므로 더하지 않는다.
+    //
+    // 오류: 조건에 맞지 않는 객체 InvalidArgument, 이미 더한 객체 AlreadyExists, 없는 객체
+    // StaleHandle 또는 Destroyed, 스크립트 재생성이 handle을 옮기는 중 Busy, 할당 실패 OutOfMemory.
+    //
+    // 사용 예:
+    //   auto made = objects.NewObject<Inventory>(access, type, Handle());
+    //   ...
+    //   auto added = AddReplicatedSubobject(inventory);
+    Result<void> AddReplicatedSubobject(ObjectHandle object) noexcept;
+    // 더한 객체를 뺀다. 클라이언트의 것도 없어진다. 목록에 없으면 NotFound다.
+    Result<void> RemoveReplicatedSubobject(ObjectHandle object) noexcept;
 
     // 눈 시점(위치 cm·회전 도)이다(UE AActor::GetActorEyesViewPoint — Docs/Design/AiRuntime 9.3절).
     // 기본은 ActorLocation()과 뿌리 SceneComponent의 월드 회전(뿌리가 없으면 0)이고 참이다.
@@ -569,6 +637,14 @@ public:
         return true;
     }
 
+    // 애니메이션의 root motion을 이 Actor가 직접 가져다 쓰는지다(기본 거짓 —
+    // Docs/Design/AnimationComposition 8.3.3절). 거짓이면 root motion을 재생하는 컴포넌트가 Actor의
+    // root를 옮긴다. 이동 컴포넌트가 있는 Character는 참이다. 참을 돌려주는 Actor는 매 이동마다
+    // FindRootMotionProvider로 찾은 컴포넌트의 AdvanceRootMotion을 불러 스스로 움직인다.
+    virtual bool ConsumesRootMotion() const noexcept {
+        return false;
+    }
+
     // 초기화 hook이다. 실패를 반환하면 Spawn이 실패하고 Actor는 OnDestroy 없이 정리된다.
     virtual Result<void> OnAwake() noexcept {
         return Result<void>::Success();
@@ -667,6 +743,11 @@ protected:
         return tickSettings_;
     }
 
+    // 복제 설정의 클래스 기본값을 정한다(생성자 전용 — ActorReplication의 예).
+    ActorReplication& PrimaryReplication() noexcept {
+        return replication_;
+    }
+
     // 공간 로드의 클래스 기본값을 정한다(생성자 전용 — Docs/Design/WorldStreaming 2.3절 표).
     // 에디터 데이터 없는 빌드에서는 아무것도 하지 않는다. 예:
     //   explicit HeightFog(Allocator& allocator) noexcept : Actor(allocator) {
@@ -750,6 +831,8 @@ private:
     void OnInitialLifeSpanAssigned() noexcept;
     // owner setter의 Apply다. 소유자가 바뀌었음을 Actor 관찰자에게 알리는 곳은 여기 하나다.
     void OnOwnerAssigned() noexcept;
+    // replication setter의 Apply다. 설정이 바뀌었음을 Actor 관찰자에게 알린다.
+    void OnReplicationAssigned() noexcept;
     // 아직 시작하지 않은 새 Actor의 소유자와 원인을 쓴다(검사와 알림 없음 — World의 Spawn과 편입).
     void LinkOwnership(ObjectHandle owner, ObjectHandle instigator) noexcept;
 #if ROCKS_WITH_EDITOR_DATA
@@ -778,7 +861,7 @@ private:
     // SetEnabled).
     ROCKS_PROPERTY(
         ReadOnly, Replicated, Notify, Apply = "OnEnabledAssigned", Name = "enabled", ScriptReadOnly,
-        Edit, Category = "Activation",
+        Edit, Category = "Activation", DisplayName = "Actor Enabled",
         Help = "Whether the actor is enabled. A disabled actor and its components do not tick.")
     bool enabled_ = true;
     ROCKS_SETTER(AssignEnabled, enabled_)
@@ -796,6 +879,12 @@ private:
                    Name = "actorEnableCollision", ScriptReadOnly)
     bool actorEnableCollision_ = true;
     ROCKS_SETTER(AssignActorEnableCollision, actorEnableCollision_)
+    // 복제 설정이다(Docs/Design/GameNetworking 6.1절). 설정 자체는 복제하지 않는다. 실행 중 API는
+    // SetReplicated다.
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnReplicationAssigned", Name = "replication", Edit,
+                   Category = "Replication", FlattenStruct)
+    ActorReplication replication_;
+    ROCKS_SETTER(AssignReplication, replication_)
     // 시작할 때 거는 LifeSpan(초 — UE InitialLifeSpan, 0 이하는 없음)이다. SetLifeSpan도 쓴다.
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnInitialLifeSpanAssigned", Name = "initialLifeSpan",
                    ScriptReadOnly, Edit, Category = "Actor", DisplayName = "Initial Life Span",
@@ -826,6 +915,10 @@ private:
     ROCKS_PROPERTY(EditorOnly, Edit, Name = "label", Category = "Actor",
                    Help = "Display name of the actor in the editor. It does not have to be unique.")
     String label_;
+    // 레벨 폴더 id다(FolderId — label_처럼 편집 경로가 바로 쓴다. Details는 보이지 않는다).
+    ROCKS_PROPERTY(EditorOnly, Edit, Name = "folderId", Category = "Actor",
+                   Help = "Identity of the level folder that contains the actor.")
+    Guid folderId_;
     // 월드 스트리밍 칸 셋이다(Docs/Design/WorldStreaming 2.3절 — label_처럼 편집 경로가 바로 쓴다).
     ROCKS_PROPERTY(EditorOnly, Edit, Advanced, Name = "runtimeGrid", Category = "Actor Streaming",
                    Help = "Name of the streaming grid this actor belongs to. Empty uses the main "
@@ -840,6 +933,10 @@ private:
                    Help = "World layers this actor belongs to.")
     Array<SoftObjectRef<Object>> worldLayers_;
 #endif
+    // 편집기 임시 숨김이다(44.4.2절 1 — 리플렉션 필드가 아니라 저장·복제·Details에 없다). 자리는
+    // 모든 빌드에 있고 쿠킹 빌드에서는 늘 거짓이다(리플렉션 선언은 조건 블록 안에 둘 수 없다 —
+    // RMC2501).
+    ROCKS_NATIVE() bool temporarilyHiddenInEditor_ = false;
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
     ROCKS_NATIVE() uint8 pendingEditEffects_ = 0;
     ROCKS_NATIVE() bool tickEnabled_ = true;

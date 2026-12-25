@@ -50,7 +50,8 @@ const char* RenderLightTable::ValidateDesc(const RenderLightDesc& desc) noexcept
         !math::IsFinite(desc.invCosConeDifference) || !math::IsFinite(desc.sourceRadius) ||
         !math::IsFinite(desc.softSourceRadius) || !math::IsFinite(desc.sourceLength) ||
         !math::IsFinite(desc.specularScale) || !math::IsFinite(desc.diffuseScale) ||
-        !math::IsFinite(desc.maxDrawDistance) || !math::IsFinite(desc.maxDistanceFadeRange)) {
+        !math::IsFinite(desc.indirectLightingScale) || !math::IsFinite(desc.maxDrawDistance) ||
+        !math::IsFinite(desc.maxDistanceFadeRange)) {
         return "light values are not finite";
     }
 

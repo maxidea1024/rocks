@@ -299,10 +299,13 @@ bool MeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {
 
 Result<void> MeshComponent::CreateRenderPrimitive(bool hasMesh) noexcept {
     // 숨은 컴포넌트는 장면에 넣지 않는다 — 숨은 그림자 caster(castHiddenShadow)는 그림자만 그리게
-    // 넣는다(UE ShouldComponentAddToScene, Renderer 26.7절).
+    // 넣는다(UE ShouldComponentAddToScene, Renderer 26.7절). 숨어도 간접 조명에 기여하는 컴포넌트는
+    // 아무것도 그리지 않게 넣어 거리장 장면만 채운다(Renderer 37.5b절).
     auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>();
     const bool hiddenCaster = CastsHiddenShadow() && CastsShadow() && CastsDynamicShadow();
-    if (scene == nullptr || !(IsVisible() || hiddenCaster) || !hasMesh) {
+    const bool hiddenContributor =
+        AffectsIndirectLightingWhileHidden() && AffectsDynamicIndirectLighting();
+    if (scene == nullptr || !(IsVisible() || hiddenCaster || hiddenContributor) || !hasMesh) {
         return Result<void>::Success();
     }
 
@@ -459,6 +462,12 @@ void MeshComponent::OnMaterialReady(const ComponentAssetReady& ready) noexcept {
         if (!opened) {
             error = opened.Error();
         }
+    }
+
+    if (error != ErrorCode::None && ready.refreshed) {
+        // 새 판을 읽지 못했다. 옛 값을 그대로 쓴다.
+        ready.loader->KeepCurrentVersion(ready, error);
+        return;
     }
 
     // 2) 범위를 나와 World 범위에서 넣는다. 컴포넌트가 이미 사라졌으면 With가 실패한다(무동작).

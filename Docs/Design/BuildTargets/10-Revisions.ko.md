@@ -54,3 +54,4 @@
 | 50 | 2026-12-23 | 3.7절 BS7c 구현 세부: `DedicatedServer` 모듈(frame 박자 `ServerFramePacer`, 루프 `ServerLoop`, 부트 `RunDedicatedServer`), 사용자 설정 층을 읽지 않음, 오디오 엔진 없음, CVar `net.tick.rate`, 첫 Server 실행 파일 `Programs/SandboxServer` |
 | 51 | 2026-12-23 | 3.10절 2항: 에셋 명령은 프로젝트가 켠 플러그인의 링크된 Runtime·ClientOnly·ServerOnly 모듈을 시작해 에셋 타입을 등록한다. C++ `PluginResolveContext::hostTool`(호스트에서 도는 도구 — `targetPlatforms`에 호스트가 없어도 되고 호스트를 지원하지 않는 플러그인은 뺀다)은 빌드 도구(C#)에 대응이 없다(빌드는 늘 대상 플랫폼으로 해석한다) |
 | 52 | 2026-12-23 | 3.12절 BD47a: 서드파티 manifest의 선택 칸 `ispc`(폭·주소 폭). OpenImageDenoise가 폭 8과 64비트 주소를 요구한다(Ignis 14.15.5절) |
+| 53 | 2026-12-26 | 3.10절 4항: 셰이더 타입 모듈이 등록부보다 먼저 시작했으면 `asset-cook`이 모듈 이름을 알리고 멈춘다. 교환 임포터(UnrealExchange)는 등록부 뒤에 시작한다(메시 도구 → RenderBase 의존 때문에 RenderBase 타입이 라이브러리에서 빠졌다) |

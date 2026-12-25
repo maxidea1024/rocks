@@ -128,27 +128,53 @@ uint32 RenderSceneConnection::LiveDynamicMaterials() const noexcept {
     return live;
 }
 
-void RenderSceneConnection::ScheduleDynamicMaterials(usize& adds, usize& updates) noexcept {
+void RenderSceneConnection::RenewDynamicMaterials(AssetId parent, bool rebind) noexcept {
+    dynamicMaterials_.ForEach([&](const uint64&, UniquePtr<DynamicMaterial>& entry) noexcept {
+        if (entry->released || entry->material.Parent() != parent) {
+            return;
+        }
+
+        entry->replaceNeeded = entry->added;
+        if (rebind) {
+            entry->material.Rebind();
+        }
+    });
+}
+
+void RenderSceneConnection::ScheduleDynamicMaterials(usize& adds, usize& replaces,
+                                                     usize& updates) noexcept {
     dynamicMaterials_.ForEach([&](const uint64&, UniquePtr<DynamicMaterial>& entry) noexcept {
         if (entry->released || !entry->material.IsReady()) {
             return;
         }
 
-        entry->addInFlight = !entry->added && IsMaterialSendable(entry->material.Parent());
-        entry->updateInFlight = entry->added && entry->material.NeedsUpdate();
+        // parent가 교체를 기다리면 렌더러에는 옛 판이 있다. 새 기술을 먼저 보내지 않는다.
+        const Shared* parent = materials_.Find(entry->material.Parent());
+        if (parent == nullptr || !(parent->added || parent->addInFlight) ||
+            (parent->replaceNeeded && !parent->replaceInFlight)) {
+            return;
+        }
+
+        entry->addInFlight = !entry->added;
+        entry->replaceInFlight = entry->added && entry->replaceNeeded;
+        entry->updateInFlight =
+            entry->added && !entry->replaceNeeded && entry->material.NeedsUpdate();
         adds += entry->addInFlight ? 1u : 0u;
+        replaces += entry->replaceInFlight ? 1u : 0u;
         updates += entry->updateInFlight ? 1u : 0u;
     });
 }
 
 Result<void>
 RenderSceneConnection::FillDynamicMaterials(FrameArena& arena, Span<render::RenderMaterialAdd> adds,
+                                            Span<render::RenderMaterialAdd> replaces,
                                             Span<render::RenderMaterialUpdate> updates) noexcept {
     usize add = 0;
+    usize replace = 0;
     usize update = 0;
     Result<void> filled = Result<void>::Success();
     dynamicMaterials_.ForEach([&](const uint64&, UniquePtr<DynamicMaterial>& entry) noexcept {
-        if (!filled || !(entry->addInFlight || entry->updateInFlight)) {
+        if (!filled || !(entry->addInFlight || entry->replaceInFlight || entry->updateInFlight)) {
             return;
         }
 
@@ -167,7 +193,11 @@ RenderSceneConnection::FillDynamicMaterials(FrameArena& arena, Span<render::Rend
 
         render::RenderMaterialDesc desc = *info.desc;
         desc.parameters = parameters.Value();
-        filled = FillProfileIds(arena, parent, desc);
+        filled = CopyTextures(arena, desc);
+        if (filled) {
+            filled = FillProfileIds(arena, parent, desc);
+        }
+
         if (filled) {
             filled = FillSparseVolumeIds(arena, parent, desc);
         }
@@ -179,6 +209,11 @@ RenderSceneConnection::FillDynamicMaterials(FrameArena& arena, Span<render::Rend
         const render::RenderMaterialId id{entry->slot};
         if (entry->addInFlight) {
             adds[add++] = render::RenderMaterialAdd{id, desc};
+            return;
+        }
+
+        if (entry->replaceInFlight) {
+            replaces[replace++] = render::RenderMaterialAdd{id, desc};
             return;
         }
 
@@ -199,6 +234,8 @@ void RenderSceneConnection::CommitDynamicMaterials(bool accepted) noexcept {
     dynamicMaterials_.ForEach([&](const uint64&, UniquePtr<DynamicMaterial>& entry) noexcept {
         entry->added = entry->added || (accepted && entry->addInFlight);
         entry->addInFlight = false;
+        entry->replaceNeeded = entry->replaceNeeded && !(accepted && entry->replaceInFlight);
+        entry->replaceInFlight = false;
         entry->updateInFlight = false;
         entry->material.EndSend(accepted, marker ? &marker.Value() : nullptr);
     });

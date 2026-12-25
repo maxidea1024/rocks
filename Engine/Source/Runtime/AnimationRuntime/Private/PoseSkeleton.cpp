@@ -62,7 +62,7 @@ PoseSkeleton::PoseSkeleton(Allocator& allocator) noexcept
     : names_(allocator), parents_(allocator), referenceLocal_(allocator),
       referenceComponent_(allocator), skeletonReferenceLocal_(allocator),
       meshToSkeleton_(allocator), skeletonToMesh_(allocator), retargetModes_(allocator),
-      sockets_(allocator), virtualBones_(allocator) {
+      sockets_(allocator), virtualBones_(allocator), blendProfiles_(allocator) {
 }
 
 int32 PoseSkeleton::FindBone(Name name) const noexcept {
@@ -83,6 +83,16 @@ int32 PoseSkeleton::FindSocket(Name name) const noexcept {
     }
 
     return -1;
+}
+
+const PoseBlendProfile* PoseSkeleton::FindBlendProfile(Name name) const noexcept {
+    for (const PoseBlendProfile& profile : blendProfiles_) {
+        if (profile.name == name) {
+            return &profile;
+        }
+    }
+
+    return nullptr;
 }
 
 Result<void> BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleton,
@@ -254,6 +264,32 @@ Result<void> BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleto
         if (auto added = addSocket(socket); !added) {
             return added;
         }
+    }
+
+    if (auto reserved = built.blendProfiles_.TryReserve(skeleton.blendProfiles.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const BoneBlendProfile& source : skeleton.blendProfiles) {
+        PoseBlendProfile profile(allocator);
+        profile.name = source.name;
+        profile.mode = source.mode;
+        if (auto sized = profile.scales.TryResize(built.names_.Size()); !sized) {
+            return sized;
+        }
+
+        for (float& scale : profile.scales) {
+            scale = 1.0f;
+        }
+
+        // 스켈레톤에는 있고 이 메시에는 없는 본이 흔하므로 알리지 않는다(UE FillBoneScalesArray).
+        for (const BoneBlendScale& bone : source.bones) {
+            if (const int32 index = built.FindBone(bone.boneName); index >= 0) {
+                profile.scales[static_cast<usize>(index)] = bone.scale;
+            }
+        }
+
+        (void)built.blendProfiles_.TryPushBack(Move(profile));
     }
 
     out = Move(built);

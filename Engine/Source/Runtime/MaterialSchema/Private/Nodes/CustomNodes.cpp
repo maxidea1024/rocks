@@ -26,10 +26,11 @@ constexpr MaterialPinDefinition PerInstanceCustomDataPins[] = {
     MaterialOutput("Result", MaterialPinType::Numeric, ""),
 };
 
-// UE 기본값은 Float3 상수다(ConstDefaultValue R·G·B — HLSLMaterialTranslator.cpp:14661).
+// UE 기본값은 Float3 상수다(ConstDefaultValue R·G·B — HLSLMaterialTranslator.cpp:14661). 필드가
+// LinearColor라 핀 값은 색 견본이다.
 constexpr MaterialPinDefinition PerInstanceCustomData3Pins[] = {
     MaterialInput("DefaultValue", MaterialPinType::Numeric, "DefaultValue",
-                  MaterialPinDefault::Vector3(0.0f, 0.0f, 0.0f)),
+                  MaterialPinDefault::Vector3(0.0f, 0.0f, 0.0f), MaterialPinFlags::ColorValue),
     MaterialOutput("Result", MaterialPinType::Numeric, ""),
 };
 

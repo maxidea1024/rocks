@@ -92,6 +92,9 @@ public:
     ROCKS_NETREPLICATION_API Result<SharedPtr<const NetTypeSchema>>
     Find(const TypeLease& type) noexcept;
 
+    // Find가 이 타입은 복제할 수 없다고 정했는지다. Find의 다른 실패(메모리 등)와 가른다.
+    ROCKS_NETREPLICATION_API bool IsRejected(TypeId type) const noexcept;
+
     // 새 revision으로 바뀐 타입의 것을 놓는다. 놓은 수를 돌려준다. 지금 등록된 타입의 것은 남는다.
     ROCKS_NETREPLICATION_API usize Trim() noexcept;
 

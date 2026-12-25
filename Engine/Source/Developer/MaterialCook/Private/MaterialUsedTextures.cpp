@@ -11,6 +11,7 @@
 #include <MaterialCompiler/MaterialTranslation.h>
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <MaterialCook/MaterialCookSources.h>
+#include <MaterialCook/MaterialOutputNode.h>
 #include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialCook/MaterialUsedTextures.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
@@ -86,30 +87,6 @@ Result<ObjectHandle> ChainOverride(const MaterialCookGatherContext& context, Obj
     // 상한 안에 루트에 닿지 못했으면 런타임처럼 깨진 사슬이다(남은 override를 조용히 빼지 않는다).
     return current == root ? Result<ObjectHandle>::Success(ObjectHandle{})
                            : Result<ObjectHandle>::Failure(ErrorCode::CorruptData);
-}
-
-// 번역할 수 있는 모양인지다: 머티리얼 domain이고 주 그래프에 출력 노드가 있다. 새로 만든 빈
-// 머티리얼은 아니다(TranslateMaterial은 이것과 내부 오류를 같은 InvalidArgument로 준다).
-bool HasMaterialOutput(const nodegraph::GraphDocument& document, const NamePool& names) noexcept {
-    auto domain = names.TryFind(material::MaterialDomainName);
-    auto output = names.TryFind(material::MaterialOutputNodeTypeName);
-    if (!domain || !output || !(document.domain == domain.Value())) {
-        return false;
-    }
-
-    for (const nodegraph::Graph& graph : document.graphs) {
-        if (graph.id != document.mainGraph) {
-            continue;
-        }
-
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            if (node.type == output.Value()) {
-                return true;
-            }
-        }
-    }
-
-    return false;
 }
 
 Result<void> AddUnique(ObjectHandle texture, Array<ObjectHandle>& out) noexcept {

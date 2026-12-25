@@ -41,6 +41,10 @@ public:
     Result<void> Apply(const render::RenderMaterialDesc& parent,
                        const DynamicMaterialValues& values) noexcept;
 
+    // 부모가 새 판으로 바뀌었다. 값 표를 버린다: 다음 Apply가 새 부모로 다시 만든다. 보낸 표는
+    // 렌더러가 놓을 때까지 그대로다.
+    void Rebind() noexcept;
+
     // 값 표가 있는가다(Apply가 한 번 성공했다 — 렌더러에 추가할 수 있다).
     bool IsReady() const noexcept {
         return instance_.HasValue();
@@ -76,6 +80,8 @@ private:
         }
 
         Array<material::MaterialParameterInfo> parameters;
+        // 이 표를 만든 부모의 판이다(layout_과 다르면 모양이 다를 수 있다).
+        uint32 layout = 0;
         // 렌더러가 읽을 수 있다(보내는 중이거나, 지금 표이거나, 마커를 기다린다).
         bool busy = false;
         bool waits = false;
@@ -90,6 +96,7 @@ private:
     Array<Name> reported_;
     usize sending_ = NoTable;
     usize current_ = NoTable;
+    uint32 layout_ = 0;
     uint64 sendingVersion_ = 0;
     uint64 sentVersion_ = 0;
 };

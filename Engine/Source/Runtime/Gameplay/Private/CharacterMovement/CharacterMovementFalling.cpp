@@ -79,8 +79,9 @@ void CharacterMovementComponent::NotifyJumpApex() noexcept {
 
 Vec3d CharacterMovementComponent::GetFallingLateralAcceleration(double deltaSeconds) noexcept {
     // UE GetFallingLateralAcceleration: 수평 가속만, air control로 줄이고 최대 가속으로 자른다.
+    // root motion 중에는 줄이지 않는다.
     Vec3d fallAcceleration = ProjectToGravityFloor(acceleration_);
-    if (fallAcceleration.LengthSquared() > 0.0) {
+    if (!hasRootMotion_ && fallAcceleration.LengthSquared() > 0.0) {
         fallAcceleration = GetAirControl(deltaSeconds, settings_.airControl, fallAcceleration);
         fallAcceleration = math::ClampedToMaxSize(fallAcceleration, MaxAcceleration());
     }
@@ -258,6 +259,8 @@ void CharacterMovementComponent::PhysFalling(double deltaSeconds, int32 iteratio
         }
 
         velocity_ = NewFallVelocity(velocity_, gravity, gravityTime);
+        // root motion은 수평 속도만 정하고 중력은 그대로 받는다.
+        ApplyRootMotionToVelocity();
         // 꼭대기를 정확히 지나도록 substep한다(UE CVar ForceJumpPeakSubstep 1).
         const double oldVelocityZ = GravitySpaceZ(oldVelocity);
         if (oldVelocityZ > 0.0 && GravitySpaceZ(velocity_) <= 0.0 &&
@@ -380,10 +383,11 @@ void CharacterMovementComponent::PhysFalling(double deltaSeconds, int32 iteratio
                 const Vec3d contactVelocity =
                     MovementBaseVelocity(hit.component) +
                     MovementBaseTangentialVelocity(hit.component, hit.impactPoint);
-                velocity_ = velocity_ -
-                            hit.impactNormal * Dot(velocity_ - contactVelocity, hit.impactNormal);
+                velocity_ = DeflectedVelocity(
+                    velocity_ -
+                    hit.impactNormal * Dot(velocity_ - contactVelocity, hit.impactNormal));
             } else if (subTimeTickRemaining > KindaSmallNumber && !justTeleported_) {
-                velocity_ = delta * (1.0 / subTimeTickRemaining);
+                velocity_ = DeflectedVelocity(delta * (1.0 / subTimeTickRemaining));
             }
 
             if (subTimeTickRemaining > KindaSmallNumber && Dot(delta, adjusted) > 0.0) {
@@ -426,7 +430,7 @@ void CharacterMovementComponent::PhysFalling(double deltaSeconds, int32 iteratio
                     }
 
                     if (subTimeTickRemaining > KindaSmallNumber && !justTeleported_) {
-                        velocity_ = delta * (1.0 / subTimeTickRemaining);
+                        velocity_ = DeflectedVelocity(delta * (1.0 / subTimeTickRemaining));
                     }
 
                     // 둘 다 못 서는 두 경사 사이(도랑)에 끼었는지다.
@@ -536,13 +540,14 @@ void CharacterMovementComponent::SetPostLandedPhysics(const HitResult& hit) noex
 // --- 날기 ---
 
 void CharacterMovementComponent::PhysFlying(double deltaSeconds, int32) noexcept {
-    // UE PhysFlying(root motion·치트 비행 제외). 유체 마찰은 지금 물리 볼륨 값이다(35.14절).
+    // UE PhysFlying(치트 비행 제외). 유체 마찰은 지금 물리 볼륨 값이다(35.14절).
     if (deltaSeconds < MinTickTime) {
         return;
     }
 
     const double friction = FluidFrictionScale * PhysicsVolumeValues().fluidFriction;
     CalcVelocity(deltaSeconds, friction, true, MaxBrakingDeceleration());
+    ApplyRootMotionToVelocity();
     justTeleported_ = false;
     Vec3d oldLocation = UpdatedLocation();
     const Vec3d adjusted = velocity_ * deltaSeconds;
@@ -570,7 +575,7 @@ void CharacterMovementComponent::PhysFlying(double deltaSeconds, int32) noexcept
         }
     }
 
-    if (!justTeleported_) {
+    if (!justTeleported_ && !hasRootMotion_) {
         velocity_ = (UpdatedLocation() - oldLocation) * (1.0 / deltaSeconds);
     }
 }

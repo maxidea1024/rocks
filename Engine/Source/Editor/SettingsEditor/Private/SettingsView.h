@@ -3,6 +3,7 @@
 #include "SettingsContainer.h"
 #include "StartupProjectLayout.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>

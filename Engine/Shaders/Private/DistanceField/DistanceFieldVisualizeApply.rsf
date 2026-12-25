@@ -1,0 +1,14 @@
+// 거리장 시각화를 장면 색에 덮는 PS다(엔진 셰이더 타입 DistanceFieldVisualizeApplyPixel — Docs/Design/Renderer
+// 37.5d절, UE VisualizeDistanceFieldUpsamplePS). FullscreenTriangleVertex와 짝이고, 줄인 해상도의 그림을 bilinear로
+// 넓힌다. root 상수 DistanceFieldVisualizeApplyRoot: applyRect = (view 사각형의 왼쪽 위 xy, 줄인 배율, 0), applyTexture =
+// (1 ÷ 그림의 폭·높이, 0, 0).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DistanceFieldVisualizeApplyParameters.rsh"
+#include "/Engine/Generated/RendererShaders/DistanceFieldVisualizeApplyConstants.rsh"
+
+float4 DistanceFieldVisualizeApplyPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const float2 pixel = (svPosition.xy - DistanceFieldVisualizeApplyRoot.applyRect.xy) /
+                         DistanceFieldVisualizeApplyRoot.applyRect.z;
+    const float2 uv = pixel * DistanceFieldVisualizeApplyRoot.applyTexture.xy;
+    return float4(distanceFieldVisualizeImage.SampleLevel(distanceFieldVisualizeImageSampler, uv, 0.0).rgb, 1.0);
+}

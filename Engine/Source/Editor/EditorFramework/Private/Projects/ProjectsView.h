@@ -2,6 +2,7 @@
 
 #include "ProjectsRow.h"
 
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>

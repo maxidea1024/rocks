@@ -1,4 +1,6 @@
 #include <Object/ConstructionContext.h>
+
+#include <Base/Compiler.h>
 #include <Object/ObjectSlotHold.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/DeriveGuid.h>
@@ -1354,9 +1356,9 @@ void World::FlushEditEffects(ObjectHandle object) noexcept {
         return;
     }
 
-    constexpr uint8 SceneEffects = EditEffectBit(EditEffect::Transform) |
-                                   EditEffectBit(EditEffect::AbsoluteFlags) |
-                                   EditEffectBit(EditEffect::Visibility);
+    constexpr uint8 SceneEffects =
+        EditEffectBit(EditEffect::Transform) | EditEffectBit(EditEffect::AbsoluteFlags) |
+        EditEffectBit(EditEffect::Visibility) | EditEffectBit(EditEffect::Geometry);
     if ((bits & SceneEffects) != 0) {
         (void)With<SceneComponent>(
             object, [bits](SceneComponent& value) noexcept { value.ApplyEditEffects(bits); });
@@ -1399,6 +1401,13 @@ bool World::IsActorHiddenInGame(ObjectHandle actor) const noexcept {
     return record != nullptr && record->hidden;
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+bool World::IsActorTemporarilyHiddenInEditor(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr && record->temporarilyHiddenInEditor;
+}
+#endif
+
 bool World::IsActorCollisionEnabled(ObjectHandle actor) const noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     return record == nullptr || record->collisionEnabled;
@@ -1412,6 +1421,9 @@ void World::SyncActorFlags(ObjectHandle actor) noexcept {
 
     (void)With<Actor>(actor, [record](Actor& value) noexcept {
         record->hidden = value.hidden_;
+#if ROCKS_WITH_EDITOR_DATA
+        record->temporarilyHiddenInEditor = value.temporarilyHiddenInEditor_;
+#endif
         record->collisionEnabled = value.actorEnableCollision_;
         record->initialLifeSpan = value.initialLifeSpan_;
     });

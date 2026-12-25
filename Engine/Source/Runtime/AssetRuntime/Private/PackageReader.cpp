@@ -398,6 +398,7 @@ Result<ClassDefaultsJudgement> JudgeClassDefaults(Allocator& allocator, const Ty
         judgement.same = stored != nullptr && stored->fingerprint == now;
         break;
     }
+
     case ClassDefaultsAvailability::WithoutRecord:
         judgement.same = stored == nullptr;
         break;
@@ -1271,6 +1272,18 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PlumeCutoutUnsupportedFormat";
     case AssetDiagnosticCode::PlumeCutoutDegenerateHull:
         return "PlumeCutoutDegenerateHull";
+    case AssetDiagnosticCode::PlumeMeshLodBindingUnresolved:
+        return "PlumeMeshLodBindingUnresolved";
+    case AssetDiagnosticCode::InvalidAnimationComposition:
+        return "InvalidAnimationComposition";
+    case AssetDiagnosticCode::AnimationCompositionNotPlayable:
+        return "AnimationCompositionNotPlayable";
+    case AssetDiagnosticCode::PolyteTooManyMaterials:
+        return "PolyteTooManyMaterials";
+    case AssetDiagnosticCode::PolyteTooLarge:
+        return "PolyteTooLarge";
+    case AssetDiagnosticCode::PolyteUnreducible:
+        return "PolyteUnreducible";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1441,6 +1454,10 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::PlumeSystemCompileWarning:
     case AssetDiagnosticCode::PlumeCutoutUnsupportedFormat:
     case AssetDiagnosticCode::PlumeCutoutDegenerateHull:
+    case AssetDiagnosticCode::PlumeMeshLodBindingUnresolved:
+    case AssetDiagnosticCode::PolyteTooManyMaterials:
+    case AssetDiagnosticCode::PolyteTooLarge:
+    case AssetDiagnosticCode::PolyteUnreducible:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:
@@ -1497,6 +1514,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::KeptLodDropped:
     case AssetDiagnosticCode::MissingSourceIgnored:
     case AssetDiagnosticCode::RecordedSourceUsed:
+    case AssetDiagnosticCode::AnimationCompositionNotPlayable:
         return true;
     default:
         return false;

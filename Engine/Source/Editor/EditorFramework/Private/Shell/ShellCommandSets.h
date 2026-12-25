@@ -24,6 +24,8 @@ inline constexpr ui::KeyChord OpenElementTreeChord{
 // 서랍 기본 단축키다(UE OpenContentBrowserDrawer Ctrl+Space·OpenOutputLogDrawer Alt+~).
 inline constexpr ui::KeyChord ContentDrawerChord{.key = input::Key::Space, .control = true};
 inline constexpr ui::KeyChord OutputLogDrawerChord{.key = input::Key::Grave, .alt = true};
+// 콘솔 입력이다(UE OpenConsoleCommandBox — `~`).
+inline constexpr ui::KeyChord ConsoleChord{.key = input::Key::Grave};
 // Tryout Play·Stop 기본 단축키다(UE FPlayWorldCommands RepeatLastPlay Alt+P·StopPlaySession Esc).
 inline constexpr ui::KeyChord PlayWorldPlayChord{.key = input::Key::P, .alt = true};
 inline constexpr ui::KeyChord PlayWorldStopChord{.key = input::Key::Escape};

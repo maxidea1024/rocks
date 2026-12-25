@@ -9,6 +9,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Result.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/IndirectLighting.h>
 #include <Renderer/PostExposure.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
@@ -101,6 +102,9 @@ struct RenderView {
     RenderPath renderPath = RenderPath::ForwardPlus;
     // post.exposureMethod는 결정된 노출 방식이다(51.4.6절 PP1f1 — ResolveAutoExposureMethod).
     PostSettings post;
+    // post의 GI·반사 요청을 장치 능력으로 정한 결과다(35.2절). 렌더러가 넣는다. MakeRenderView가
+    // 만든 값은 능력이 없다고 본 것이다.
+    IndirectLightingResolution indirectLighting;
     // 노출 선택(CVar·show flag·고정 노출·디버그 보기 — 51.4.6절 PP1f1)이다.
     EyeAdaptationOptions eyeAdaptation;
     // 피사계 심도 show flag·가시화·품질 설정(ViewDesc 값 그대로 — 51.5.2절 PP2)이다. 그리는가는
@@ -116,6 +120,13 @@ struct RenderView {
     bool motionBlur = true;
     bool visualizeMotionBlur = false;
     bool visualizeReprojection = false;
+    // temporal super resolution 가시화(ViewDesc 값 그대로 — 54.9절 TS5d)다. 그리는가는 고른
+    // 업스케일러를 아는 RendererGpu가 정한다.
+    bool visualizeSuperResolution = false;
+    // 거리장 시각화(ViewDesc 값 그대로 — 37.5d절 RD2c)다. capture view는 그리지 않는다.
+    DistanceFieldVisualization distanceFieldVisualization = DistanceFieldVisualization::None;
+    RadiaVisualization radiaVisualization = RadiaVisualization::None;
+    PolyteVisualization polyteVisualization = PolyteVisualization::None;
     bool cameraMotionBlur = true;
     ViewMotionBlurSettings motionBlurSettings;
     // custom depth 설정(51.9.5절 PP6b — ViewDesc 값 그대로)이다.

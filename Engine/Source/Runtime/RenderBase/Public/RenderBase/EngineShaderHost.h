@@ -262,7 +262,8 @@ public:
     void Retire(graphics::Device& device) noexcept;
 
     // 감시 재컴파일의 셰이더 교체를 프레임 경계에서 적용한다(Docs/Design/RenderBase 9.8절 "SH4
-    // 연결", ShaderSystem 16.3절 SSD76). 주인(렌더 lane 처리기)이 프레임 작업 맨 앞에서 부른다:
+    // 연결", ShaderSystem 16.3절 SSD76). 주인(렌더 lane 처리기)이나 그 자원으로 연 lane 렌더러(UI·
+    // 장면)가 프레임 작업 맨 앞에서 부른다(새 revision이 없으면 하는 일이 없다):
     // 공급자로 연 집합이고 공급자 revision이 지금 집합보다 크면 같은 형식의 새 집합을 열어
     // ShaderSetSlot에 Propose하고(검사 실패면 거부 — Error 로그, 그 revision은 다시 열지 않는다),
     // Project 집합도 같은 규칙으로 바꾸고 채택 묶음을 다시 게시한다(교체는 ProjectShaders()의 집합

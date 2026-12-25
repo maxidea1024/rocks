@@ -1,0 +1,72 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Base/Guid.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <MaterialCompiler/MaterialSourceLocation.h>
+
+namespace rocks::shader {
+
+class DevelopmentMaterialBundleTable;
+
+} // namespace rocks::shader
+
+namespace rocks::editor {
+
+// 생성 원문 하나를 개발 셰이더 공급자가 어떻게 끝냈는지다.
+enum class MaterialShaderVerdict : uint8 {
+    // 아직 컴파일이 끝나지 않았거나 그 원문의 묶음이 없다.
+    Pending,
+    Compiled,
+    Failed
+};
+
+// 목록에 보일 오류 한 줄이다.
+struct MaterialErrorLine {
+    explicit MaterialErrorLine(Allocator& allocator) noexcept : message(allocator) {
+    }
+
+    // 셰이더 오류의 글은 MES16의 모양이다.
+    String message;
+    // 오류 줄의 값을 낸 노드다(찾지 못했으면 0).
+    Guid node{};
+};
+
+struct MaterialShaderReport {
+    explicit MaterialShaderReport(Allocator& allocator) noexcept : errors(allocator) {
+    }
+
+    MaterialShaderVerdict verdict = MaterialShaderVerdict::Pending;
+    // Failed면 하나 이상이다. 같은 노드의 같은 글은 하나다.
+    Array<MaterialErrorLine> errors;
+};
+
+// source로 만든 셰이더의 컴파일 결과를 table에서 읽는다(Docs/Design/MaterialEditor 11.6절
+// MES14–MES16). 원문이 같은 묶음만 보므로 편집 뒤 아직 컴파일하지 않은 동안은 Pending이다. out은
+// 갓 만든 빈 값이어야 한다. 오류: 할당 실패.
+//
+// 사용 예:
+//   MaterialShaderReport report(allocator);
+//   auto read = ReadMaterialShaderReport(shader::DevelopmentMaterialBundles(), source.text.View(),
+//                                        source.locations.View(), report);
+//   if (read && report.verdict == MaterialShaderVerdict::Failed) { Show(report.errors); }
+Result<void> ReadMaterialShaderReport(const shader::DevelopmentMaterialBundleTable& table,
+                                      StringView source,
+                                      Span<const material::MaterialSourceLocation> locations,
+                                      MaterialShaderReport& out) noexcept;
+
+// 두 목록이 같은 순서의 같은 오류인지다.
+bool SameMaterialErrorLines(Span<const MaterialErrorLine> left,
+                            Span<const MaterialErrorLine> right) noexcept;
+
+} // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA

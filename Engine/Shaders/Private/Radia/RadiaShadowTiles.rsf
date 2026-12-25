@@ -1,0 +1,36 @@
+// 타일 묶음의 타일마다 객체를 판정한다(엔진 셰이더 타입 RadiaShadowTilesCompute — Docs/Design/Renderer 37.5i절 4).
+// 묶음 하나가 dispatch 묶음 하나이고 두 번 돈다. 먼저 타일마다의 수를 세고(shadowLimits.z = 0), 목록의 자리를 받은
+// 뒤 같은 판정으로 객체 번호를 쓴다(1).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaShadowGridParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaShadowGridConstants.rsh"
+#include "/Engine/Private/Radia/RadiaShadowGrid.rsh"
+
+[numthreads(8, 8, 1)]
+void RadiaShadowTilesCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID) {
+    const uint4 control = RadiaShadowRoot.shadowControl;
+    const uint index = UnwrapLinearGroupId(groupId);
+    if (index < min(radiaShadowState.Load(RadiaShadowStateBlocks * 4u), control.w)) {
+        const uint2 block = radiaShadowBlocks.Load2(index * RadiaShadowBlockUints * 4u);
+        const RadiaShadowGrid grid = LoadRadiaShadowGrid(control.z, block.y >> RadiaShadowBlockGridShift);
+        const uint2 corner =
+            uint2(block.y & RadiaShadowBlockMask, (block.y >> RadiaShadowBlockYShift) & RadiaShadowBlockMask);
+        const uint2 tile = corner * RadiaShadowBlockTiles + thread.xy;
+        if (RadiaShadowTilesTouch(grid, LoadRadiaShadowBox(grid, block.x), tile, 1u)) {
+            const uint address = RadiaShadowTileIndex(grid, tile) * RadiaShadowTileUints * 4u;
+            if (RadiaShadowRoot.shadowLimits.z == 0u) {
+                radiaShadowTiles.InterlockedAdd(address + RadiaShadowTileCount * 4u, 1u);
+            } else {
+                const uint2 list = radiaShadowTiles.Load2(address);
+                if (list.x != RadiaShadowNoList) {
+                    uint slot = 0u;
+                    radiaShadowTiles.InterlockedAdd(address + RadiaShadowTileWritten * 4u, 1u, slot);
+                    if (slot < list.y) {
+                        radiaShadowObjects.Store((list.x + slot) * 4u, block.x);
+                    }
+                }
+            }
+        }
+    }
+}

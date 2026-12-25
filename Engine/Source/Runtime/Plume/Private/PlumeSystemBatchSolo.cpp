@@ -1,4 +1,5 @@
 #include "PlumeAllocator.h"
+#include "PlumeSimUserChecks.h"
 
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
@@ -8,7 +9,9 @@
 #include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <Plume/PlumeTickTime.h>
+#include <Plume/PlumeTypeClass.h>
 #include <Plume/PlumeTypeId.h>
+#include <Plume/PlumeTypeRegistry.h>
 
 // solo 묶음·인스턴스 옮기기·warmup 값이다(Docs/Design/Plume/08-Simulation/
 // 08.20-Pu5fTimeAndDeterminism.ko.md 8.20.3절 — UE SetSolo·TransferInstance·SetWarmupSettings).
@@ -67,6 +70,10 @@ Result<UniquePtr<PlumeSystemBatch>> PlumeSystemBatch::CreateSolo(PlumeSystemBatc
         }
 
         if (auto pushed = solo.userTypes_.TryPushBack(home.userTypes_[index]); !pushed) {
+            return BatchResult::Failure(pushed.Error());
+        }
+
+        if (auto pushed = solo.userObjects_.TryPushBack(home.userObjects_[index]); !pushed) {
             return BatchResult::Failure(pushed.Error());
         }
 
@@ -245,8 +252,24 @@ PlumeSystemBatch::ApplyInstanceSettings(PlumeSystemInstance& instance,
     PlumeParameterStore& users = instance.users_;
     for (const PlumeSimUserParameter& user : settings.userValues) {
         auto index = users.FindIndex(user.name);
-        if (!index || users.TypeAt(index.Value()) != user.type) {
+        if (!index || users.TypeAt(index.Value()) != user.type ||
+            !PlumeSimUserDeclarationValid(user)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 객체 값은 object 칸이고(값 byte 없음), DataPort 처음 값은 PU15 전까지 받지
+        // 않는다(PU7d3a).
+        const PlumeTypeClass typeClass = PlumeTypeRegistry::Layout(user.type)->typeClass;
+        if (typeClass == PlumeTypeClass::DataPort) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (typeClass == PlumeTypeClass::Object) {
+            if (auto set = users.SetObject(user.name, user.object); !set) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            continue;
         }
 
         if (user.type == PlumeTypes::Position) {

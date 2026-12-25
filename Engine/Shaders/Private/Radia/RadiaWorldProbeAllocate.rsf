@@ -1,0 +1,34 @@
+// 표시만 남은 칸에 자리를 준다(엔진 셰이더 타입 RadiaWorldProbeAllocateCompute — Docs/Design/Renderer 37.5n절 5, UE
+// LumenRadianceCacheUpdate.usf AllocateUsedProbesCS). 빈 자리 목록에서 먼저 꺼내고, 없으면 새 번호를 쓴다. 두 수는 원자
+// 연산으로 범위를 넘어갈 수 있고, RadiaWorldProbeSettle이 고친다.
+#include "/Engine/Private/Radia/RadiaWorldProbeCommon.rsh"
+
+[numthreads(64, 1, 1)]
+void RadiaWorldProbeAllocateCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint number = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (number < RadiaWorldProbeCellCount() &&
+        radiaWorldProbeCellsTarget.Load(number * 4u) == RadiaWorldProbeMarked) {
+        uint probe = RadiaWorldProbeNone;
+        uint left = 0u;
+        // 하나 뺀다(2의 보수).
+        radiaWorldProbeStateTarget.InterlockedAdd(RadiaWorldProbeStateFree * 4u, ~0u, left);
+        if (int(left) > 0) {
+            probe = radiaWorldProbeStateTarget.Load(RadiaWorldProbeFreeAddress(left - 1u));
+        } else {
+            uint fresh = 0u;
+            radiaWorldProbeStateTarget.InterlockedAdd(RadiaWorldProbeStateTaken * 4u, 1u, fresh);
+            if (fresh < RadiaWorldProbeCapacity()) {
+                probe = fresh;
+            }
+        }
+
+        if (probe != RadiaWorldProbeNone) {
+            radiaWorldProbeStateTarget.Store(RadiaWorldProbeUsedAddress(probe),
+                                             RadiaWorldProbeRoot.worldProbeUpdate.x);
+            radiaWorldProbeStateTarget.Store(RadiaWorldProbeTracedAddress(probe), 0u);
+            probe |= RadiaWorldProbeUnreadable;
+        }
+
+        radiaWorldProbeCellsTarget.Store(number * 4u, probe);
+    }
+}

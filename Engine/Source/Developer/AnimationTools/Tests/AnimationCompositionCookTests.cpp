@@ -1,0 +1,233 @@
+#include <Animation/Tests/CompositionTestSupport.h>
+
+#include <AnimationTools/AnimationClipCook.h>
+#include <AnimationTools/AnimationCompositionCook.h>
+#include <AnimationTools/AnimationTypeHooks.h>
+#include <AssetRuntime/MemoryBulkSource.h>
+#include <AssetRuntime/PackageWriter.h>
+#include <TestSupport/Test.h>
+
+// 애니메이션 컴포지션 쿠킹 시험이다(Docs/Design/AnimationComposition 4.3절 — ACM1): 쿠킹 클립과
+// 함께 로드한 쿠킹 컴포지션이 검증을 통과, 규칙 위반·스켈레톤 없음·타입 거부, 클립과 스켈레톤의
+// Build 의존, 처리기 등록.
+using namespace rocks;
+namespace animation_composition_cook_tests_file {
+
+using namespace rocks::composition_test;
+
+namespace {
+
+struct CookedFile {
+    explicit CookedFile(Allocator& allocator) noexcept : sink(allocator), warnings(allocator) {
+    }
+
+    MemoryPackageSink sink;
+    AssetDiagnostic failure;
+    Array<CookDiagnostic> warnings;
+};
+
+struct CookFixture {
+    CookFixture() noexcept
+        : registered(env.Ready() && RegisterAnimationTypes(env.modules).IsOk()),
+          scene(env, *env.source), bulk(env.allocator), profile(env.allocator),
+          entry(env.allocator) {
+        ready = registered && scene.ready && profile.id.TryAssign("Windows").IsOk();
+    }
+
+    Result<void> Cook(const CookProcessor& processor, const SceneAsset& asset, uint64 id,
+                      CookedFile& out) noexcept {
+        entry.id = asset_test::FixedId(id);
+        CookContext context;
+        context.allocator = &env.allocator;
+        context.registry = env.source.Get();
+        context.access = env.source->OwnerAccess();
+        context.package = asset.package;
+        context.entry = &entry;
+        context.profile = &profile;
+        context.cookerVersion = 1;
+        context.bulkSource = &bulk;
+        context.sink = &out.sink;
+        context.failure = &out.failure;
+        context.warnings = &out.warnings;
+        return processor.Cook(context);
+    }
+
+    asset_test::AssetEnv env;
+    bool registered = false;
+    CompositionScene scene;
+    MemoryBulkSource bulk;
+    TargetProfile profile;
+    AssetIndexEntry entry;
+    AnimationCompositionCookProcessor processor;
+    bool ready = false;
+};
+
+} // namespace
+
+// 쿠킹 패키지: 원본이 없는 쿠킹 클립(길이는 표본에서 구한다)과 함께 로드해도 검증을 통과한다.
+TEST(AnimationCompositionCook_CookedPackage) {
+    CookFixture fixture;
+    REQUIRE(fixture.ready);
+    CompositionScene& scene = fixture.scene;
+    Allocator& allocator = fixture.env.allocator;
+    DefaultCookProcessor fallback;
+    AnimationClipCookProcessor clipCook;
+    CookedFile skeleton(allocator);
+    CookedFile swing(allocator);
+    CookedFile recover(allocator);
+    CookedFile curve(allocator);
+    CookedFile composition(allocator);
+    REQUIRE(fixture.Cook(fallback, scene.skeleton, SkeletonPackageId, skeleton));
+    REQUIRE(fixture.Cook(clipCook, scene.swing, SwingPackageId, swing));
+    REQUIRE(fixture.Cook(clipCook, scene.recover, RecoverPackageId, recover));
+    REQUIRE(fixture.Cook(fallback, scene.curve, CurvePackageId, curve));
+    REQUIRE(fixture.Cook(fixture.processor, scene.composition, CompositionPackageId, composition));
+    CHECK(composition.warnings.IsEmpty());
+
+    constexpr usize Count = 5;
+    Array<uint8> files[Count] = {asset_test::Copy(allocator, skeleton.sink.Bytes()),
+                                 asset_test::Copy(allocator, swing.sink.Bytes()),
+                                 asset_test::Copy(allocator, recover.sink.Bytes()),
+                                 asset_test::Copy(allocator, curve.sink.Bytes()),
+                                 asset_test::Copy(allocator, composition.sink.Bytes())};
+    ObjectRegistry& target = *fixture.env.target;
+    RootRef<Object> roots[Count];
+    ObjectHandle handles[Count];
+    REQUIRE(asset_test::LoadAll(fixture.env, target, files, PackageKind::Cooked, nullptr, roots,
+                                handles));
+    auto found = target.FindObject(target.OwnerAccess(), handles[Count - 1], StringView());
+    REQUIRE(found);
+    const AnimationComposition* loaded =
+        asset_test::Pointer<AnimationComposition>(target, found.Value());
+    REQUIRE(loaded != nullptr && loaded->clips.Size() == 2);
+    const AnimationClip* clip = asset_test::Pointer<AnimationClip>(target, loaded->clips[1]);
+    REQUIRE(clip != nullptr);
+    CHECK(clip->source.frameCount == 0 && clip->playback.sampleCount == 16);
+    CHECK(AnimationClipLength(*clip) == 0.5);
+    CHECK(ValidateAnimationComposition(target, target.OwnerAccess(), *loaded));
+}
+
+// 실패: 규칙 위반은 그 위치, 비어 있는 스켈레톤은 MissingDependency, 다른 타입은 TypeMismatch다.
+TEST(AnimationCompositionCook_Failures) {
+    CookFixture fixture;
+    REQUIRE(fixture.ready);
+    CompositionScene& scene = fixture.scene;
+    Allocator& allocator = fixture.env.allocator;
+    scene.Value()->sections[1].startTime = 0.0f;
+    CookedFile invalid(allocator);
+    CHECK(
+        fixture.Cook(fixture.processor, scene.composition, CompositionPackageId, invalid).Error() ==
+        ErrorCode::InvalidArgument);
+    CHECK(invalid.failure.code == AssetDiagnosticCode::InvalidAnimationComposition &&
+          invalid.failure.detail == 1 &&
+          invalid.failure.asset == asset_test::FixedId(CompositionPackageId));
+    CHECK(invalid.sink.Bytes().IsEmpty());
+    scene.Value()->sections[1].startTime = 0.5f;
+
+    // 클립이 짧아지면 다시 쿠킹할 때 드러난다.
+    scene.Clip(scene.swing)->source.frameCount = 15;
+    CookedFile shorter(allocator);
+    CHECK(!fixture.Cook(fixture.processor, scene.composition, CompositionPackageId, shorter));
+    CHECK(shorter.failure.code == AssetDiagnosticCode::InvalidAnimationComposition);
+    scene.Clip(scene.swing)->source.frameCount = 30;
+
+    CookedFile mismatch(allocator);
+    CHECK(fixture.Cook(fixture.processor, scene.swing, SwingPackageId, mismatch).Error() ==
+          ErrorCode::TypeMismatch);
+    CHECK(mismatch.failure.code == AssetDiagnosticCode::TypeMismatch);
+
+    REQUIRE(scene.SetSkeleton(scene.composition.object, scene.Value(), ObjectHandle{}));
+    CookedFile missing(allocator);
+    CHECK(!fixture.Cook(fixture.processor, scene.composition, CompositionPackageId, missing));
+    CHECK(missing.failure.code == AssetDiagnosticCode::MissingDependency);
+}
+
+// Build 의존: 컴포지션은 스켈레톤, 두 클립, Custom 블렌드 커브다. 비어 있는 클립과 커브는
+// 건너뛴다(만들다 만 에셋도 저장해야 한다). 클립은 스켈레톤과 가산 기준 클립이다.
+TEST(AnimationCompositionCook_BuildDependencies) {
+    CookFixture fixture;
+    REQUIRE(fixture.ready);
+    CompositionScene& scene = fixture.scene;
+    ObjectRegistry& registry = *fixture.env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    AssetTypeHookTable table(fixture.env.allocator, fixture.env.types);
+    Array<AssetTypeHookRegistration> tokens(fixture.env.allocator);
+    REQUIRE(RegisterAnimationTypeHooks(nullptr, table, tokens));
+    CHECK(tokens.Size() == 3);
+    const TypeId type = GeneratedType<AnimationComposition>::Id();
+    const AssetId id = asset_test::FixedId(CompositionPackageId);
+    AssetDependencySink full(fixture.env.allocator);
+    REQUIRE(
+        table.CollectBuildDependencies(registry, access, scene.composition.object, type, id, full));
+    REQUIRE(full.Dependencies().Size() == 4);
+    CHECK(full.Dependencies()[0].asset == asset_test::FixedId(SkeletonPackageId) &&
+          full.Dependencies()[1].asset == asset_test::FixedId(SwingPackageId) &&
+          full.Dependencies()[2].asset == asset_test::FixedId(RecoverPackageId) &&
+          full.Dependencies()[3].asset == asset_test::FixedId(CurvePackageId));
+
+    // 기준 클립은 컴포지션이 아니라 그것을 가리키는 클립의 의존이다. Custom이 아닌 블렌드의 커브는
+    // 의존이 아니다.
+    SceneAsset base;
+    REQUIRE(scene.CreateClip(BasePackageId, 30, 1.0f, base));
+    REQUIRE(scene.MakeAdditive(scene.swing, AdditiveBasePose::Scaled, base.object));
+    scene.Value()->blendOut.easing = BlendEasing::Linear;
+    AssetDependencySink additive(fixture.env.allocator);
+    REQUIRE(table.CollectBuildDependencies(registry, access, scene.composition.object, type, id,
+                                           additive));
+    REQUIRE(additive.Dependencies().Size() == 3);
+    CHECK(additive.Dependencies()[1].asset == asset_test::FixedId(SwingPackageId) &&
+          additive.Dependencies()[2].asset == asset_test::FixedId(RecoverPackageId));
+    const AssetId swingId = asset_test::FixedId(SwingPackageId);
+    AssetDependencySink scaled(fixture.env.allocator);
+    REQUIRE(table.CollectBuildDependencies(registry, access, scene.swing.object, ClipType(),
+                                           swingId, scaled));
+    REQUIRE(scaled.Dependencies().Size() == 2);
+    CHECK(scaled.Dependencies()[0].asset == asset_test::FixedId(SkeletonPackageId) &&
+          scaled.Dependencies()[1].asset == asset_test::FixedId(BasePackageId));
+    // 기준 클립을 쓰지 않는 기준 pose면 참조가 남아 있어도 의존이 아니다.
+    REQUIRE(scene.MakeAdditive(scene.swing, AdditiveBasePose::RefPose, base.object));
+    AssetDependencySink referencePose(fixture.env.allocator);
+    REQUIRE(table.CollectBuildDependencies(registry, access, scene.swing.object, ClipType(),
+                                           swingId, referencePose));
+    CHECK(referencePose.Dependencies().Size() == 1);
+
+    REQUIRE(asset_test::WithBorrow<AnimationComposition>(
+        registry, scene.composition.object, [&](AnimationComposition& value) noexcept {
+            return registry
+                .SetReferenceAt(access, scene.composition.object, value.clips, 0, ObjectHandle{})
+                .IsOk();
+        }));
+    AssetDependencySink partial(fixture.env.allocator);
+    REQUIRE(table.CollectBuildDependencies(registry, access, scene.composition.object, type, id,
+                                           partial));
+    CHECK(partial.Dependencies().Size() == 2);
+    // 마지막 등록(컴포지션)만 겹쳐도 앞의 등록이 남지 않는다.
+    tokens.Clear();
+    AssetTypeHooks marker;
+    marker.buildDependencies = [](const AssetTypeHookContext&, AssetDependencySink&) noexcept {
+        return Result<void>::Success();
+    };
+    auto occupied = table.Register(type, marker);
+    REQUIRE(occupied);
+    CHECK(RegisterAnimationTypeHooks(nullptr, table, tokens).Error() == ErrorCode::AlreadyExists);
+    CHECK(tokens.IsEmpty());
+    CHECK(table.Register(TypeIdOf<AnimationAsset>(), marker));
+    CHECK(table.Register(ClipType(), marker));
+}
+
+// 처리기 등록과 정체성.
+TEST(AnimationCompositionCook_Registration) {
+    CookFixture fixture;
+    REQUIRE(fixture.ready);
+    DefaultCookProcessor fallback;
+    CookProcessorTable table(fixture.env.allocator, fixture.env.types, fallback);
+    CHECK(RegisterAnimationCompositionCookProcessor(nullptr, table).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(RegisterAnimationCompositionCookProcessor(&fixture.processor, table));
+    auto found = table.Find(TypeIdOf<AnimationComposition>());
+    REQUIRE(found);
+    CHECK(found.Value() == &fixture.processor &&
+          fixture.processor.Identity().processor == AnimationCompositionCookProcessorId.processor);
+}
+
+} // namespace animation_composition_cook_tests_file

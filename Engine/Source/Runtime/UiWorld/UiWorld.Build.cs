@@ -17,6 +17,7 @@ public sealed class UiWorld : EngineModuleRules
     protected override string[] PublicDependencies => ["World", "UiWidget", "UiRender", "WorldIntegration", "Gameplay", "Engine", "UiScreens"];
 
     // EngineAssets: the engine AssetManager the players' screen input contexts are leased from when the host sets none
-    // (Docs/Design/UiToolkit section 51.6, UG2c2).
+    // (Docs/Design/UiToolkit section 51.6, UG2c2), and the world ComponentAssetLoader whose AssetManager prepares widget assets of
+    // world widgets (section 53.11.3).
     protected override string[] PrivateDependencies => ["EngineAssets"];
 }

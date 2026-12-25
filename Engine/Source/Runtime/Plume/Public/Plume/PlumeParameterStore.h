@@ -78,6 +78,13 @@ public:
     // RemoveParameter가 값 저장소를 다시 잡거나 옮기면 무효다.
     Span<const uint8> ValueAt(int32 index) const noexcept;
 
+    // 객체 매개변수 값이다(Object 등급이 아니면 빈 handle — Docs/Design/Plume/10-Renderers/
+    // 10.17-Pu7dMeshPrep.ko.md 10.17.5절, 렌더러 User 객체 읽기). 전제: 0 ≤ index < Count().
+    //
+    // 사용 예:
+    //   const ObjectHandle mesh = users.ObjectAt(index);
+    ObjectHandle ObjectAt(int32 index) const noexcept;
+
     // 값 byte를 쓴다. 크기가 타입 값 크기와 달라야 InvalidArgument, 객체·포트·position은
     // TypeMismatch(전용 함수를 쓴다). 전제: 0 ≤ index < Count().
     Result<void> SetValueAt(int32 index, Span<const uint8> bytes) noexcept;

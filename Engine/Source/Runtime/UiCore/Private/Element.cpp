@@ -117,6 +117,12 @@ void Element::NotifyUiHostAttached() noexcept {
     styleHost_ = nullptr;
     styleRevision_ = 0;
     textRevision_ = NotAppliedTextRevision;
+    if (watchesHostAttachment_) {
+        if (const UiHostServices* host = FindUiHostServices()) {
+            host->NotifyAttached(*this);
+        }
+    }
+
     OnUiHostServicesChanged();
     for (usize i = 0; i < children_.Size(); ++i) {
         children_[i]->NotifyUiHostAttached();
@@ -470,6 +476,10 @@ Result<void> Element::ResolveDisplayText(const Text& text, String& out) const no
 }
 
 void Element::OnUiHostServicesChanged() noexcept {
+}
+
+void Element::WatchHostAttachment() noexcept {
+    watchesHostAttachment_ = true;
 }
 
 NavigationBoundary Element::OnNavigation(uint32, FocusDirection direction) noexcept {
@@ -1327,7 +1337,14 @@ void Element::ApplyVisibility(Visibility visibility) noexcept {
         (void)parent_->MarkLayoutDirty();
     }
 
-    InvalidateLayout();
+    if (collapsedChanged) {
+        InvalidateLayout();
+    } else {
+        // 숨긴 요소도 보일 때와 같이 잰다. 다시 재지 않고 배치와 그리기만 다시 한다.
+        (void)MarkPaintPlanDirty();
+        InvalidateArrangement();
+    }
+
     NoteInputPathChanged();
 }
 

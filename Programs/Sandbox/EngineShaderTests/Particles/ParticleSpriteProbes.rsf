@@ -1,0 +1,81 @@
+// sprite 입자의 기저·모서리·SubUV 식 probe다(Docs/Design/Renderer 53.13절 7절 FU13a). 사례마다 정렬 방식 3 ×
+// facing 5를 돌아가며 고르고, 나머지 입력은 난수다. CPU(Sandbox ParticleSpriteSelfTest.cpp)가 같은 입력으로
+// double 기준을 계산해 대조한다.
+//
+// 사례마다 기록 다섯(uint4)이다.
+// 0: 오른쪽 축(float bit), cutout 정점 번호 | 프레임 번호 << 8
+// 1: 위 축, 0
+// 2: SubUV 프레임 둘의 UV
+// 3: 뒤집기를 적용한 UV, 뒤집힌 cutout 위치
+// 4: 모서리 이동, 0
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Particles/ParticleSpriteMath.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+static const uint ProbeRecordsPerCase = 5u;
+
+float2 ProbeSigned2(uint c, uint stream, int exponent) {
+    return float2(ProbeSigned(c, stream, exponent), ProbeSigned(c, stream + 1u, exponent));
+}
+
+float2 ProbeUnit2(uint c, uint stream) {
+    return float2(ProbeUnit(c, stream), ProbeUnit(c, stream + 1u));
+}
+
+[numthreads(64, 1, 1)]
+void ParticleSpriteProbe(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    const uint c = dispatchThreadId.x;
+
+    // 식 자체를 재므로 축과 방향은 정규화하지 않은 정확한 입력이다.
+    ParticleSpriteViewAxes view;
+    view.right = ProbeVector(c, 0u);
+    view.up = ProbeVector(c, 3u);
+    view.planeFacing = ProbeVector(c, 6u);
+    ParticleSpriteOrientation sprite;
+    sprite.alignment = c % 3u;
+    sprite.facing = (c / 3u) % 5u;
+    sprite.translatedPosition = ProbeVector(c, 9u) * 1024.0;
+    sprite.customFacing = ProbeVector(c, 12u);
+    sprite.customAlignment = ProbeVector(c, 15u);
+    sprite.direction = ProbeVector(c, 18u);
+    sprite.rotation = ProbeSigned(c, 21u, 2);
+    sprite.distanceBlend = float2(ProbeUnit(c, 22u) * ProbePowerOfTwo(-20), ProbeUnit(c, 23u));
+    const ParticleSpriteBasis basis = ParticleSpriteAxes(view, sprite);
+
+    const uint grid = ProbeBits(c, 24u);
+    const float2 cells = float2(float(1u + (grid & 7u)), float(1u + ((grid >> 3) & 7u)));
+    const float4 subImageSize = float4(cells, 1.0 / cells);
+    // 셋 가운데 하나는 정수라 프레임 경계에 놓인다.
+    const float subImage = c % 3u == 0u ? float((grid >> 8) & 127u) : ProbeSigned(c, 25u, 6);
+    const float4 subUvs = ParticleSubUvs(subImageSize, subImage, ProbeUnit2(c, 26u));
+
+    // 여덟 가운데 하나는 크기 x가 0이다.
+    const float2 randomSize = ProbeSigned2(c, 28u, 4);
+    const float2 size = float2((c & 7u) == 0u ? 0.0 : randomSize.x, randomSize.y);
+    const float2 uvScale = ProbeSigned2(c, 30u, 1);
+    const float2 sizeSign = ParticleNonZeroSign(size);
+    const float2 flip = sizeSign * ParticleNonZeroSign(uvScale);
+    const uint cutoutVertices = (grid & 0x8000u) != 0u ? 8u : 4u;
+    const uint vertexId = (grid >> 16) & 15u;
+    const uint cutoutVertex = ParticleCutoutVertex(vertexId, cutoutVertices, flip);
+    const float2 shape = ParticleFlipShape(ProbeUnit2(c, 32u), flip);
+    const float2 corner = ParticleQuadCorner(vertexId);
+    const float2 texturing = ParticleTexturingUv(corner, uvScale, sizeSign);
+
+    ParticleSpriteBasis exactBasis;
+    exactBasis.right = view.right;
+    exactBasis.up = view.up;
+    const float3 offset = ParticleSpriteCornerOffset(exactBasis, size, corner, ProbeUnit2(c, 34u));
+
+    const uint firstRecord = c * ProbeRecordsPerCase;
+    if (c < ProbeWidth()) {
+        const uint numbers = cutoutVertex | (ParticleSubImageFrame(subImageSize, subImage) << 8);
+        ProbeRecords[firstRecord] = uint4(asuint(basis.right), numbers);
+        ProbeRecords[firstRecord + 1u] = uint4(asuint(basis.up), 0u);
+        ProbeRecords[firstRecord + 2u] = asuint(subUvs);
+        ProbeRecords[firstRecord + 3u] = asuint(float4(texturing, shape));
+        ProbeRecords[firstRecord + 4u] = uint4(asuint(offset), 0u);
+    }
+}

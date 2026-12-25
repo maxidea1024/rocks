@@ -972,6 +972,15 @@ TEST(AssetEditing_PreSaveHookRunsBeforeSave) {
     CHECK(probe.dirtyAtCall);
     CHECK(!scene.Info(HeroEditId).dirty && scene.Info(HeroEditId).saves == 2);
 
+    // 저장하지 않고 쓰기 전에 맞추기도 같은 hook이다. 패키지와 undo 목록은 그대로다.
+    REQUIRE(scene.SetLevel(*hero, HeroEditId, EditedLevel + 1).IsSuccess());
+    const usize undos = scene.History().UndoCount();
+    REQUIRE(scene.editing->PrepareWrite(FixedId(HeroEditId)));
+    CHECK(probe.calls == 2 && probe.asset == FixedId(HeroEditId) && probe.dirtyAtCall);
+    CHECK(scene.Info(HeroEditId).dirty && scene.Info(HeroEditId).saves == 2);
+    CHECK(scene.History().UndoCount() == undos);
+    probe.calls = 1;
+
     // 끌기 중 앞검사 Busy면 hook을 부르지 않는다.
     PropertyPathBuffer path;
     REQUIRE(scene.LevelPath(HeroEditId, path));

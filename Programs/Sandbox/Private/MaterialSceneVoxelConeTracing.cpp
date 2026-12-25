@@ -36,7 +36,7 @@ double VoxelSceneDepthAt(const rocks::Array<rocks::uint8>& depth, rocks::usize p
     return value;
 }
 
-// 셰이더 VoxelSvPositionToTranslatedWorld와 같은 식(double)이다.
+// 셰이더 ScreenToTranslatedWorld와 같은 식(double)이다.
 rocks::Vec3d VoxelSceneTranslated(const rocks::render::RenderView& view, double svX, double svY,
                                   double deviceZ) noexcept {
     const double ndcX =
@@ -53,7 +53,7 @@ double VoxelSceneSmallerDelta(double left, double mid, double right) noexcept {
     return rocks::math::Abs(a) < rocks::math::Abs(b) ? a : b;
 }
 
-// 셰이더 VoxelReconstructNormal과 같은 깊이 재구성 법선(정규화 안 함)이다.
+// 셰이더 ReconstructNormalFromDepth과 같은 깊이 재구성 법선(정규화 안 함)이다.
 rocks::Vec3d VoxelSceneDepthNormal(const rocks::render::RenderView& view,
                                    const rocks::Array<rocks::uint8>& depth, rocks::IntVec2 size,
                                    rocks::int32 x, rocks::int32 y) noexcept {

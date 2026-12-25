@@ -224,6 +224,18 @@ public:
         cameraPath_ = path;
     }
 
+    // 장면 시계(카메라 경로와 view의 프레임 번호)를 내용이 처음 다 준비된 프레임을 0으로 센다(Start
+    // 전에 부른다 — `--capture-after-scene-ready`, Docs/Design/Renderer 29.9절). 읽는 데 걸린
+    // 프레임 수가 화면을 바꾸지 않는다. 부르지 않으면 제출한 프레임 번호다.
+    void StartSceneClockWhenReady() noexcept {
+        sceneClockWhenReady_ = true;
+    }
+
+    // 내용이 처음 다 준비된 뒤 제출한 프레임 수다. 그 프레임도 센다. 아직 준비되지 않았으면 0이다.
+    uint64 ContentFrames() const noexcept {
+        return contentFrames_;
+    }
+
     // 렌더 lane을 시작하고 창 표면(스왑체인)을 만든다. 창 표면 생성은 lane 시작(엔진 셰이더
     // 준비)까지 기다린다(펌프하며). pump는 대기 중 창 메시지를 펌프하는 hook이다(5.3절 — 창
     // 스레드가 게임 lane). 실패: lane 시작 오류(RenderLane::Start), 창 표면 생성 오류(lane 시작
@@ -435,9 +447,14 @@ private:
     // 창 크기로 창 표면을 만들어 surface_와 크기를 정한다.
     Result<void> CreateWindowSurface(platform::Window& window) noexcept;
     // 게임 viewport UI와 상태 패널(overlay가 참일 때)의 UI 프레임을 그 프레임 arena에 만든다.
-    Result<ui::UiFramePacket> RecordUi(FrameArena& arena, bool overlay) noexcept;
+    Result<ui::UiFramePacket> RecordUi(FrameArena& arena, bool overlay, GameInstanceClient* client,
+                                       const ScreenView& view) noexcept;
     // 게임 viewport UI를 지금 창 크기로 맞추고 창 대상으로 buffer에 더한다.
-    Result<void> RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept;
+    Result<void> RecordGameViewport(ui::UiDrawBuffer& buffer, GameInstanceClient* client,
+                                    const ScreenView& view) noexcept;
+    // 첫 플레이어의 시점을 view로 정하고 게임 World의 디버그 글자를 게임 viewport에 보인다(없으면
+    // 지운다 — Docs/Design/EngineRuntime 45.3절).
+    void ShowGameDebugTexts(GameInstanceClient* client, const ScreenView& view) noexcept;
     Result<uint32> AppendEntry(StringView name, const InspectorTexture& texture,
                                InspectorEntryState state) noexcept;
 
@@ -451,6 +468,11 @@ private:
     bool SceneContentStarting(World& world) noexcept;
     // 프로젝트 기본값·카메라 위치의 볼륨·카메라 층을 섞어 view 후처리에 싣는다(SceneViewOf가
     // 부른다).
+    // 카메라 경로와 view의 프레임 번호다(StartSceneClockWhenReady).
+    uint64 SceneFrame() const noexcept {
+        return sceneClockWhenReady_ ? contentFrames_ : submitted_;
+    }
+
     void ApplyPostProcess(World& world, render::ViewDesc& out) noexcept;
 
     Allocator& allocator_;
@@ -472,6 +494,9 @@ private:
     bool contentLoadSeen_ = false;
     // 이번 프레임에 처음 준비됐다(제출이 실패하면 다음 프레임이 다시 첫 프레임이다).
     bool contentReadyThisFrame_ = false;
+    // ContentFrames와 StartSceneClockWhenReady의 값이다.
+    uint64 contentFrames_ = 0;
+    bool sceneClockWhenReady_ = false;
     // 이번 프레임 카메라 쪽 후처리 층이다(CameraDirector 값을 가리킨다 — 프레임 안에서만 쓴다).
     Array<PostProcessLayer> scenePostLayers_;
     ScreenCameraPath cameraPath_ = ScreenCameraPath::None;
@@ -515,6 +540,8 @@ private:
     bool overlayWarned_ = false;
     // 게임 viewport UI를 빼고 보낸 프레임의 Warning을 이미 남겼다.
     bool gameViewportWarned_ = false;
+    // 디버그 글자의 실패가 이어지는 동안 한 번만 알린다.
+    bool debugTextsWarned_ = false;
     bool hdrOutputWarned_ = false;
     // 게임 UI 글꼴 갱신 실패의 Warning을 이미 남겼다(성공한 프레임이 오면 되돌린다).
     bool fontsWarned_ = false;

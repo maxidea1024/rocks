@@ -1,0 +1,26 @@
+// Radia 카드 캡처다(머티리얼 셰이더 타입 RadiaCardCaptureVertex·RadiaCardCapturePixel — Docs/Design/Renderer
+// 37.5g절 3.1, UE LumenCardVertexShader.usf·LumenCardBasePass.ush). 카드 앞면에서 안쪽을 보는 직교 View
+// (Renderer/RadiaCardView.h)로 메시 표면을 임시 캡처 atlas에 그린다. 값은 RadiaCardSurface.rsh다.
+//
+// 대상: 0 = (√확산 색, 1), 1 = (view 공간 법선 xy × 0.5 + 0.5, 0, 표면 있음 1), 2 = 자체 발광 × 노출 배율.
+// 노출 배율은 View의 preExposure다(카드 View는 고정된 값을 넣는다).
+//
+// 경로를 가리지 않는 pass라 렌더 경로 조건은 둘 다 거짓이다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Radia/RadiaCardSurface.rsh"
+
+VertexInputVaryings RadiaCardCaptureVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    return RadiaCardVertex(input, instanceId);
+}
+
+void RadiaCardCapturePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
+                           out float4 albedo : SV_Target0, out float4 normal : SV_Target1,
+                           out float4 emissive : SV_Target2) {
+    const RadiaCardTexel texel = MakeRadiaCardTexel(varyings, isFrontFace);
+    albedo = texel.albedo;
+    normal = texel.normal;
+    emissive = texel.emissive;
+}

@@ -317,7 +317,7 @@
 
    | backend | 텍스처 | 샘플러 |
    |---|---|---|
-   | D3D12 | 단계 SRV table의 range(register마다 하나 — 텍스처·버퍼 view 함께, 지금과 같다) | 단계 Sampler table: 샘플러 register마다 range 하나. 원본은 CPU 전용 sampler heap(desc 캐시 256칸)이고 그리기 때 shader-visible sampler ring(queue마다 `OnlineSamplersPerQueue` 1024칸 — 두 queue 합 2048 = D3D12 shader-visible sampler heap 최대)으로 복사한다. 같은 기록이 이미 복사한 원본 목록이면 그 구간을 다시 쓴다(`SamplerTableCache`, 개정 98 — UE `FD3D12SamplerMap` 대응. SRV table은 바로 앞 목록과만 견준다) |
+   | D3D12 | 단계 SRV table의 range(register마다 하나 — 텍스처·버퍼 view 함께, 지금과 같다) | 단계 Sampler table: 샘플러 register마다 range 하나. 원본은 CPU 전용 sampler heap(desc 캐시 256칸)이고 그리기 때 shader-visible sampler ring(queue마다 `OnlineSamplersPerQueue` 1024칸 — 두 queue 합 2048 = D3D12 shader-visible sampler heap 최대)으로 복사한다. 같은 기록이 이미 복사한 원본 목록이면 그 구간을 다시 쓴다(`SamplerTableCache`, 개정 99 — UE `FD3D12SamplerMap` 대응. SRV table은 바로 앞 목록과만 견준다) |
    | D3D11 | 그리기 때 파이프라인 slot 표대로 `XSSetShaderResources(t)` | `XSSetSamplers(s)` |
    | Vulkan | set = 단계의 binding = slot, `SAMPLED_IMAGE` | 같은 set의 `SAMPLER` binding |
    | OpenGL ES | 텍스처 유닛 = slot | 유닛의 샘플러 출처(3항) |

@@ -1632,9 +1632,10 @@ TEST(World_NativeDerivedTypesInheritReflectedBase) {
         usize fields;
     };
 
-    // 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더 있다(label —
-    // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절).
-    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 4 : 0;
+    // 에디터 데이터 빌드는 Actor에 편집 전용 필드가 다섯 더 있다(label —
+    // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절, folderId
+    // — RocksStrata 46.3절).
+    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 5 : 0;
     // Component에도 편집 전용 이름(componentLabel)이 하나 더 있다(Docs/Design/RocksStrata 47장
     // CT3).
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
@@ -1644,11 +1645,11 @@ TEST(World_NativeDerivedTypesInheritReflectedBase) {
         // WorldSettings 3.4.1절 포함).
         {NativeTypeIdOf<LoggingComponent>(), ObjectTypeIdOf<Component>(),
          3 + ComponentEditorFields},
-        {NativeTypeIdOf<LoggingActor>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields},
-        {NativeTypeIdOf<PhaseActor>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields},
-        {NativeTypeIdOf<PausedTicker>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields},
-        {NativeTypeIdOf<BuilderActor>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields},
-        {NativeTypeIdOf<BadTickActor>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields},
+        {NativeTypeIdOf<LoggingActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
+        {NativeTypeIdOf<PhaseActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
+        {NativeTypeIdOf<PausedTicker>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
+        {NativeTypeIdOf<BuilderActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
+        {NativeTypeIdOf<BadTickActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
         {NativeTypeIdOf<TickingScene>(), ObjectTypeIdOf<SceneComponent>(),
          15 + ComponentEditorFields},
     };

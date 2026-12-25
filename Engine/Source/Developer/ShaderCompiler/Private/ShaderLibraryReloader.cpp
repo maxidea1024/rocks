@@ -3,6 +3,7 @@
 #include <Core/Move.h>
 #include <ShaderCompiler/DevelopmentMaterialBundles.h>
 #include <Platform/Memory.h>
+#include <ShaderCore/ShaderLibrary.h>
 #include <stdio.h>
 
 // 개발 실행의 형식 라이브러리와 다시 만들기(Docs/Design/ShaderSystem 16.3절 SSD69–SSD71)다. 규칙은
@@ -38,14 +39,42 @@ struct DropDecision {
     }
 };
 
-bool HasDrop(const Array<ShaderDroppedBundle>& drops, uint64 bundleId) noexcept {
-    for (const ShaderDroppedBundle& drop : drops) {
+ShaderDroppedBundle* FindDrop(Array<ShaderDroppedBundle>& drops, uint64 bundleId) noexcept {
+    for (ShaderDroppedBundle& drop : drops) {
         if (drop.bundleId == bundleId) {
-            return true;
+            return &drop;
         }
     }
 
-    return false;
+    return nullptr;
+}
+
+// from의 뺀 묶음을 into 끝으로 옮긴다(이미 있는 묶음은 버린다).
+Result<void> MoveDrops(Array<ShaderDroppedBundle>& from,
+                       Array<ShaderDroppedBundle>& into) noexcept {
+    for (ShaderDroppedBundle& drop : from) {
+        if (FindDrop(into, drop.bundleId) != nullptr) {
+            continue;
+        }
+
+        if (auto pushed = into.TryPushBack(Move(drop)); !pushed) {
+            return pushed;
+        }
+    }
+
+    from.Clear();
+    return Result<void>::Success();
+}
+
+// failure의 진단을 drop에 합친다.
+Result<void> AddDiagnostics(const ShaderLibraryCookJobFailure& failure,
+                            ShaderDroppedBundle& drop) noexcept {
+    Array<ShaderDiagnostic> parsed(drop.diagnostics.GetAllocator());
+    if (auto read = ParseShaderDiagnostics(failure.diagnostics.View(), parsed); !read) {
+        return read;
+    }
+
+    return MergeShaderDiagnostics(drop.diagnostics, parsed);
 }
 
 ShaderBundleDropReason ReasonOf(ShaderLibraryBundleProblemKind kind) noexcept {
@@ -73,15 +102,15 @@ Result<void> DecideDrops(const Result<void>& compiled, const ShaderLibraryCookRe
     if (bundleFailed) {
         for (const ShaderLibraryBundleProblem& problem : report.bundleProblems) {
             if (problem.bundleId == EngineShaderBundleId ||
-                HasDrop(decision.drops, problem.bundleId)) {
+                FindDrop(decision.drops, problem.bundleId) != nullptr) {
                 continue;
             }
 
-            ShaderDroppedBundle drop;
+            ShaderDroppedBundle drop(decision.drops.GetAllocator());
             drop.bundleId = problem.bundleId;
             drop.asset = problem.asset;
             drop.reason = ReasonOf(problem.kind);
-            if (auto pushed = decision.drops.TryPushBack(drop); !pushed) {
+            if (auto pushed = decision.drops.TryPushBack(Move(drop)); !pushed) {
                 return pushed;
             }
         }
@@ -100,16 +129,21 @@ Result<void> DecideDrops(const Result<void>& compiled, const ShaderLibraryCookRe
             return Result<void>::Success();
         }
 
-        if (HasDrop(decision.drops, failure.bundleId)) {
-            continue;
+        ShaderDroppedBundle* drop = FindDrop(decision.drops, failure.bundleId);
+        if (drop == nullptr) {
+            auto added = decision.drops.TryEmplaceBack(decision.drops.GetAllocator());
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            drop = added.Value();
+            drop->bundleId = failure.bundleId;
+            drop->asset = failure.asset;
+            drop->reason = ShaderBundleDropReason::JobFailed;
         }
 
-        ShaderDroppedBundle drop;
-        drop.bundleId = failure.bundleId;
-        drop.asset = failure.asset;
-        drop.reason = ShaderBundleDropReason::JobFailed;
-        if (auto pushed = decision.drops.TryPushBack(drop); !pushed) {
-            return pushed;
+        if (auto described = AddDiagnostics(failure, *drop); !described) {
+            return described;
         }
     }
 
@@ -205,7 +239,7 @@ struct ShaderLibraryReloader::State {
             }
 
             if (compiled) {
-                return Result<void>::Success();
+                return DropEmptyBundles(out);
             }
 
             for (const ShaderLibraryCookFormat& line : cooked.formats) {
@@ -229,24 +263,64 @@ struct ShaderLibraryReloader::State {
                 return Result<void>::Failure(compiled.Error());
             }
 
-            for (const ShaderDroppedBundle& drop : decision.drops) {
-                if (!HasDrop(out.dropped, drop.bundleId) && !out.dropped.TryPushBack(drop)) {
-                    return Result<void>::Failure(ErrorCode::OutOfMemory);
-                }
-            }
-
             Array<MaterialShaderBundle> kept(allocator);
             for (const MaterialShaderBundle& bundle : out.accepted) {
-                if (!HasDrop(decision.drops, MaterialShaderBundleId(bundle.shaderSetId)) &&
+                if (FindDrop(decision.drops, MaterialShaderBundleId(bundle.shaderSetId)) ==
+                        nullptr &&
                     !kept.TryPushBack(bundle)) {
                     return Result<void>::Failure(ErrorCode::OutOfMemory);
                 }
             }
 
             out.accepted = Move(kept);
+            if (auto moved = MoveDrops(decision.drops, out.dropped); !moved) {
+                return moved;
+            }
         }
 
         return Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    // 만든 라이브러리에 항목이 하나도 없는 묶음을 받아들인 목록에서 뺀다(NoShaders). 라이브러리
+    // byte는 그대로다. 오류: 라이브러리를 열지 못함 CorruptData, 할당 실패.
+    Result<void> DropEmptyBundles(BundleCompile& out) noexcept {
+        using namespace library_reloader_detail;
+        if (out.accepted.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        ShaderLibraryView view;
+        if (!view.Open(out.bytes.View())) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        Array<MaterialShaderBundle> kept(allocator);
+        for (const MaterialShaderBundle& bundle : out.accepted) {
+            const uint64 id = MaterialShaderBundleId(bundle.shaderSetId);
+            bool found = false;
+            for (uint32 index = 0; !found && index < view.EntryCount(); ++index) {
+                found = view.Entry(index).key.bundleId == id;
+            }
+
+            if (found) {
+                if (!kept.TryPushBack(bundle)) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                continue;
+            }
+
+            ShaderDroppedBundle drop(allocator);
+            drop.bundleId = id;
+            drop.asset = bundle.asset;
+            drop.reason = ShaderBundleDropReason::NoShaders;
+            if (FindDrop(out.dropped, id) == nullptr && !out.dropped.TryPushBack(Move(drop))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        out.accepted = Move(kept);
+        return Result<void>::Success();
     }
 
     // 받아들인 묶음을 형식에 저장할 사본으로 만든다(libraryGate 밖 — 바꾸기는 호출자가 잠금 아래).
@@ -399,6 +473,8 @@ const char* ShaderBundleDropReasonName(ShaderBundleDropReason reason) noexcept {
         return "Inconsistent";
     case ShaderBundleDropReason::UnknownVertexInput:
         return "UnknownVertexInput";
+    case ShaderBundleDropReason::NoShaders:
+        return "NoShaders";
     }
 
     return "unknown";
@@ -585,11 +661,15 @@ Result<void> ShaderLibraryReloader::Reload(Span<const StringView> changed, bool 
         const Result<void> outcome =
             state.CompileWithBundles(&format->snapshot, stored.View(), control, compiled);
         report.failedJobs += compiled.failedJobs;
-        if (!report.dropped.TryAppend(compiled.dropped.View())) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        const bool anyDropped = !compiled.dropped.IsEmpty();
+        // 뺀 묶음과 진단은 복사할 수 없어(할당 실패 가능) 옮긴다. 같은 묶음 id가 다른 형식에서도
+        // 빠질 수 있으므로 형식마다 모두 남긴다.
+        for (ShaderDroppedBundle& drop : compiled.dropped) {
+            if (!report.dropped.TryPushBack(Move(drop))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
         }
 
-        // 진단은 복사할 수 없어(할당 실패 가능) 옮긴다.
         for (ShaderDiagnostic& diagnostic : compiled.diagnostics) {
             if (!report.diagnostics.TryPushBack(Move(diagnostic))) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -612,14 +692,14 @@ Result<void> ShaderLibraryReloader::Reload(Span<const StringView> changed, bool 
 
         Array<DevelopmentMaterialBundle> kept(state.allocator);
         Array<uint64> ready(state.allocator);
-        if (!compiled.dropped.IsEmpty()) {
+        if (anyDropped) {
             if (auto copied = state.CopyAccepted(compiled.accepted.View(), kept, ready); !copied) {
                 return copied;
             }
         }
 
         platform::LockGuard library(state.libraryGate);
-        if (!compiled.dropped.IsEmpty()) {
+        if (anyDropped) {
             // stored가 가리키던 옛 사본을 바꾸기 전에 compiled.accepted는 더 쓰지 않는다.
             format->bundles = Move(kept);
             format->ready = Move(ready);

@@ -9,6 +9,7 @@
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
+#include <ToolElements/Drawers/BarSection.h>
 #include <ToolElements/Drawers/DrawerBar.h>
 #include <ToolElements/Drawers/DrawerOverlay.h>
 #include <ToolElements/ToolElementsLog.h>
@@ -23,6 +24,10 @@ struct DrawerBar::Entry {
     String id;
     DrawerDesc desc;
     SharedPtr<Button> button;
+    SharedPtr<Element> barContent;
+    // 줄에 놓은 칸이다(구획이 없으면 단추·곁 요소 자신). 곁 요소가 없으면 뒤 칸은 null이다.
+    SharedPtr<Element> buttonCell;
+    SharedPtr<Element> barContentCell;
     SharedPtr<Element> content;
     SharedPtr<DrawerOverlay> overlay;
     float fraction = DrawerInitialFraction;
@@ -35,7 +40,7 @@ DrawerBar::DrawerBar(Allocator& allocator, SharedPtr<TextShaper> shaper,
 }
 
 DrawerBar::~DrawerBar() noexcept {
-    StopObserving();
+    presses_.Stop();
     // host는 이 줄보다 오래 살 수 있다 — 붙인 몸체를 뗀다.
     for (UniquePtr<Entry>& entry : entries_) {
         Detach(*entry);
@@ -85,6 +90,33 @@ Result<void> DrawerBar::Register(DrawerDesc&& desc) noexcept {
     }
 
     made.button = button.Value();
+    auto buttonCell = MakeCell(made.button, {}, StackAlignment::Fill);
+    if (!buttonCell) {
+        return Result<void>::Failure(buttonCell.Error());
+    }
+
+    made.buttonCell = Move(buttonCell.Value());
+    if (desc.makeBarContent.IsBound()) {
+        auto content = desc.makeBarContent.Execute();
+        if (!content) {
+            return Result<void>::Failure(content.Error());
+        }
+
+        if (!content.Value()) {
+            Log::Error(LogToolElements, "Drawer '{Drawer}' bar content factory returned nothing",
+                       desc.id);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        made.barContent = Move(content.Value());
+        auto cell = MakeCell(made.barContent, style_.sectionPadding, StackAlignment::Center);
+        if (!cell) {
+            return Result<void>::Failure(cell.Error());
+        }
+
+        made.barContentCell = Move(cell.Value());
+    }
+
     made.desc = Move(desc);
     made.desc.id = made.id.View();
     usize at = entries_.Size();
@@ -92,13 +124,18 @@ Result<void> DrawerBar::Register(DrawerDesc&& desc) noexcept {
         --at;
     }
 
-    if (auto added = TryAddSlot(made.button, StackSlot{.alignment = StackAlignment::Center});
-        !added) {
+    Result<void> added = TryAddSlot(made.buttonCell, StackSlot{});
+    if (added && made.barContentCell) {
+        added = TryAddSlot(made.barContentCell, StackSlot{});
+    }
+
+    if (!added) {
+        RemoveCells(made);
         return added;
     }
 
     if (auto stored = entries_.TryInsert(Move(entry.Value()), at); !stored) {
-        RemoveSlot(*made.button);
+        RemoveCells(made);
         return stored;
     }
 
@@ -115,11 +152,11 @@ Result<void> DrawerBar::Unregister(StringView id) noexcept {
 
         if (opened_ == &entry) {
             opened_ = nullptr;
-            StopObserving();
+            presses_.Stop();
         }
 
         Detach(entry);
-        RemoveSlot(*entry.button);
+        RemoveCells(entry);
         auto removed = entries_.TryRemoveAt(i);
         ArrangeButtons();
         return removed;
@@ -185,7 +222,9 @@ bool DrawerBar::Dismiss() noexcept {
 
     Entry& entry = *opened_;
     opened_ = nullptr;
-    StopObserving();
+    presses_.Stop();
+    // 몸체가 떨어지며 초점이 비기 전에 돌린다(닫기가 바로 끝나면 층에서 떨어진다).
+    focus_.Restore(*this, *entry.overlay, entry.id.View());
     entry.overlay->Dismiss();
     entry.desc.onDismissed.ExecuteIfBound();
     return true;
@@ -194,7 +233,7 @@ bool DrawerBar::Dismiss() noexcept {
 void DrawerBar::CloseImmediately() noexcept {
     Entry* closing = opened_;
     opened_ = nullptr;
-    StopObserving();
+    presses_.Stop();
     for (UniquePtr<Entry>& entry : entries_) {
         Detach(*entry);
     }
@@ -237,6 +276,11 @@ DrawerOverlay* DrawerBar::FindOverlay(StringView id) const noexcept {
 SharedPtr<Element> DrawerBar::FindContent(StringView id) const noexcept {
     const Entry* entry = Find(id);
     return entry != nullptr ? entry->content : SharedPtr<Element>();
+}
+
+SharedPtr<Element> DrawerBar::FindBarContent(StringView id) const noexcept {
+    const Entry* entry = Find(id);
+    return entry != nullptr ? entry->barContent : SharedPtr<Element>();
 }
 
 float DrawerBar::Fraction(StringView id) const noexcept {
@@ -377,13 +421,9 @@ Result<void> DrawerBar::EnsureOverlay(Entry& entry) noexcept {
     overlay.Value()->SetTargetFraction(entry.fraction);
     overlay.Value()->SetOnDismissed(
         Delegate<void()>::CreateLambda([this, target]() noexcept { OnOverlayDismissed(*target); }));
-    overlay.Value()->SetOnDismissRequested(
-        Delegate<void()>::CreateLambda([this, target]() noexcept {
-            if (opened_ == target) {
-                (void)Dismiss();
-            }
-        }));
-    overlay.Value()->SetOnHeightChanged(
+    overlay.Value()->SetOnDismissRequested(Delegate<bool()>::CreateLambda(
+        [this, target]() noexcept { return opened_ == target && Dismiss(); }));
+    overlay.Value()->SetOnExtentChanged(
         Delegate<void(float)>::CreateLambda([this, target](float fraction) noexcept {
             target->fraction = fraction;
             onHeightChanged_.ExecuteIfBound(target->id.View(), fraction);
@@ -401,39 +441,70 @@ void DrawerBar::FinishAnimations() noexcept {
     }
 }
 
+Result<SharedPtr<Element>> DrawerBar::MakeCell(const SharedPtr<Element>& content, Vec4 padding,
+                                               StackAlignment alignment) noexcept {
+    if (!style_.section) {
+        return Result<SharedPtr<Element>>::Success(content);
+    }
+
+    auto section = SharedPtr<BarSection>::TryMake(allocator_, allocator_);
+    if (!section) {
+        return Result<SharedPtr<Element>>::Failure(section.Error());
+    }
+
+    if (auto ready = section.Value()->Initialize({.content = content,
+                                                  .background = *style_.section,
+                                                  .margin = style_.sectionMargin,
+                                                  .padding = padding,
+                                                  .verticalAlignment = alignment});
+        !ready) {
+        return Result<SharedPtr<Element>>::Failure(ready.Error());
+    }
+
+    return Result<SharedPtr<Element>>::Success(section.Value());
+}
+
+void DrawerBar::RemoveCells(Entry& entry) noexcept {
+    (void)RemoveSlot(*entry.buttonCell);
+    if (entry.barContentCell) {
+        (void)RemoveSlot(*entry.barContentCell);
+    }
+}
+
 void DrawerBar::ArrangeButtons() noexcept {
     // 슬롯을 모두 떼고 순서대로 다시 단다(뗀 만큼이라 할당하지 않는다).
     for (const UniquePtr<Entry>& entry : entries_) {
-        RemoveSlot(*entry->button);
+        RemoveCells(*entry);
     }
 
-    for (usize i = 0; i < entries_.Size(); ++i) {
-        const StackSlot slot{.before = i == 0 ? 0.0f : style_.buttonSpacing,
-                             .alignment = StackAlignment::Center};
-        if (auto added = TryAddSlot(entries_[i]->button, slot); !added) {
+    // 구획은 줄 높이를 채우고 사이 간격은 구획 여백이 만든다.
+    const float spacing = style_.section ? 0.0f : style_.buttonSpacing;
+    const StackAlignment alignment = style_.section ? StackAlignment::Fill : StackAlignment::Center;
+    bool first = true;
+    const auto place = [&](const Entry& entry, const SharedPtr<Element>& cell) noexcept {
+        const StackSlot slot{.before = first ? 0.0f : spacing, .alignment = alignment};
+        first = false;
+        if (auto added = TryAddSlot(cell, slot); !added) {
             Log::Error(LogToolElements, "Drawer '{Drawer}' button could not be placed ({Error})",
-                       entries_[i]->id.View(), ErrorCodeName(added.Error()));
+                       entry.id.View(), ErrorCodeName(added.Error()));
+        }
+    };
+    for (const UniquePtr<Entry>& entry : entries_) {
+        place(*entry, entry->buttonCell);
+        if (entry->barContentCell) {
+            place(*entry, entry->barContentCell);
         }
     }
 }
 
 void DrawerBar::FocusOpened(Entry& entry) noexcept {
-    Application* app = Application::Find(*this);
-    if (app == nullptr) {
-        // 트리 밖 줄(시험) — 초점 줄 곳이 없다.
-        return;
-    }
-
     SharedPtr<Element> target =
         entry.desc.focus.IsBound() ? entry.desc.focus.Execute(entry.content) : SharedPtr<Element>();
     if (!target) {
         target = entry.overlay;
     }
 
-    if (auto focused = app->SetFocus(0, target, FocusCause::Direct); !focused) {
-        Log::Warning(LogToolElements, "Drawer '{Drawer}' could not take keyboard focus ({Error})",
-                     entry.id.View(), ErrorCodeName(focused.Error()));
-    }
+    focus_.Take(*this, target, entry.id.View());
 }
 
 void DrawerBar::OnOverlayDismissed(Entry& entry) noexcept {
@@ -473,48 +544,8 @@ void DrawerBar::DismissIfOutside(Span<const SharedPtr<Element>> path) noexcept {
 }
 
 void DrawerBar::StartObserving() noexcept {
-    if (pressObserver_ != 0) {
-        return;
-    }
-
-    Application* app = Application::Find(*this);
-    if (app == nullptr) {
-        // 트리 밖 줄(시험) — 바깥 누름 닫기만 빠진다.
-        return;
-    }
-
-    auto weak = app->WeakContext();
-    auto observer = app->AddPressObserver(Application::PressObserver::CreateLambda(
-        [this](const PointerEvent&, Span<const SharedPtr<Element>> path) noexcept {
-            DismissIfOutside(path);
-        }));
-    if (!weak || !observer) {
-        Log::Warning(LogToolElements,
-                     "The drawer bar cannot watch presses ({Error}); clicking elsewhere does not "
-                     "close the drawer",
-                     ErrorCodeName(!weak ? weak.Error() : observer.Error()));
-        if (observer) {
-            app->RemovePressObserver(observer.Value());
-        }
-
-        return;
-    }
-
-    app_ = Move(weak.Value());
-    pressObserver_ = observer.Value();
-}
-
-void DrawerBar::StopObserving() noexcept {
-    if (pressObserver_ == 0) {
-        return;
-    }
-
-    if (auto app = app_.Lock(); app && *app) {
-        (*app)->RemovePressObserver(pressObserver_);
-    }
-
-    pressObserver_ = 0;
-    app_ = {};
+    presses_.Start(*this,
+                   OutsidePressWatcher::Handler::CreateRaw(this, &DrawerBar::DismissIfOutside));
 }
 
 } // namespace rocks::ui

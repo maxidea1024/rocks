@@ -76,7 +76,7 @@ void AudioDeviceContext::DecideSpatialization(Record& record) noexcept {
         return;
     }
 
-    const SoundAttenuation& attenuation = playable.attenuation.Value();
+    const SoundAttenuation& attenuation = *AttenuationOf(record);
     if (!attenuation.spatialize ||
         attenuation.spatialization != SoundSpatializationMethod::Plugin) {
         return;
@@ -131,9 +131,10 @@ audio::AudioSpatialParams AudioDeviceContext::SpatialParamsFor(Record& record) n
     if (playable.ChannelCount() == 2) {
         const double length = toSource.Length();
         Vec3d offset;
-        if (length > MinSpatialDirectionLength && playable.attenuation.HasValue()) {
-            const double half = StereoHalfSpreadRatio *
-                                static_cast<double>(playable.attenuation.Value().stereoSpread);
+        const SoundAttenuation* attenuation = AttenuationOf(record);
+        if (length > MinSpatialDirectionLength && attenuation != nullptr) {
+            const double half =
+                StereoHalfSpreadRatio * static_cast<double>(attenuation->stereoSpread);
             offset = Cross(toSource / length, Vec3d(0.0, 0.0, 1.0)) * half;
         }
 

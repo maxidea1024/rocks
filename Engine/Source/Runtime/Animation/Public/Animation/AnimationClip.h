@@ -98,6 +98,10 @@ struct ClipEvent {
     ROCKS_PROPERTY(Edit, Category = "Anim Notify Trigger Settings", Min = 0,
                    DisplayName = "Notify Filter LOD")
     int32 filterLod = 0;
+    // 즉시 이벤트다(UE Branching Point — Docs/Design/AnimationComposition 8.2절). 닿는 순간
+    // 처리기를 부르고, 처리기가 섹션을 옮기면 그 프레임의 남은 시간이 새 섹션에서 흐른다.
+    // 컴포지션의 events에서만 쓴다. 클립에 있으면 클립 검증이 거부한다(ClipIssue::ImmediateEvent).
+    ROCKS_PROPERTY() bool immediate = false;
 };
 
 // 동기 마커 하나다(UE FAnimSyncMarker).
@@ -281,7 +285,7 @@ public:
 //   ValidateAnimationClip(*clip, scratch, &failure);
 //
 // 스레드: 에셋 객체 Registry의 소유 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class AnimationClip final : public AnimationAsset {
     ROCKS_GENERATED_BODY()
 

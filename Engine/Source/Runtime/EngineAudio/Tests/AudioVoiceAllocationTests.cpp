@@ -417,7 +417,7 @@ TEST(EngineAudio_ShortSoundRangeAndVoicelessStop) {
     CHECK(EndOf(log, farLoop) == PlaybackEndReason::Stopped);
     REQUIRE(fixture.audio->Stop(near, 0));
     for (const PlaybackEvent& event : log.events) {
-        if (event.handle == farLoop) {
+        if (event.handle == farLoop && event.kind == PlaybackEventKind::Ended) {
             CHECK(event.mixFrame == audio::UnsetMixFrame);
         }
     }

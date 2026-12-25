@@ -116,6 +116,10 @@ void SceneComponent::ApplyEditEffects(uint8 effects) noexcept {
     if ((effects & EditEffectBit(EditEffect::Visibility)) != 0) {
         NotifyVisibilityChanged();
     }
+
+    if ((effects & EditEffectBit(EditEffect::Geometry)) != 0) {
+        OnGeometryEdited();
+    }
 }
 
 void SceneComponent::NotifyVisibilityChanged() noexcept {
@@ -579,6 +583,19 @@ SceneComponent::TryRelativeTransformForWorld(const Vec3d& location,
     return Result<Transform>::Success(relative);
 }
 
+void SceneComponent::NotifyChildrenShapeChanged() noexcept {
+    if (children_.Size() == 0 || !HasWorld()) {
+        return;
+    }
+
+    World& world = GetWorld();
+    for (usize index = 0; index < children_.Size(); ++index) {
+        (void)world.With<SceneComponent>(children_[index], [](SceneComponent& component) noexcept {
+            component.OnParentShapeChanged();
+        });
+    }
+}
+
 void SceneComponent::NotifyChildSocketsChanged() noexcept {
     // UE UpdateChildTransforms: 자식의 월드 행렬을 무효로 하고 Transform 통지를 보낸다.
     if (children_.Size() == 0 || !HasWorld()) {
@@ -688,6 +705,15 @@ bool SceneComponent::IsVisible() const noexcept {
         return false;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 World는 소유 Actor의 편집기 숨김을 본다(UE ShouldRender — IsTemporarilyHiddenInEditor,
+    // Docs/Design/RocksStrata 44.4.2절 2).
+    if (HasWorld() && GetWorld().Kind() == WorldKind::Editor &&
+        GetWorld().IsActorTemporarilyHiddenInEditor(GetOwner())) {
+        return false;
+    }
+#endif
+
     const bool gameWorld = HasWorld() && (GetWorld().Kind() == WorldKind::Game ||
                                           GetWorld().Kind() == WorldKind::Tryout);
     // 게임 World는 소유 Actor의 숨김도 본다(UE ShouldRender — IsVisible && !Owner->IsHidden).
@@ -720,6 +746,9 @@ Optional<Color> SceneComponent::DisplayedEditorArrowColor() const noexcept {
         return actor.RootComponent() == self ? actor.RootEditorArrowColor() : Optional<Color>{};
     });
     return fromActor ? fromActor.Value() : Optional<Color>{};
+}
+
+void SceneComponent::AppendEditorSelectionLines(ShapeLineList&) const noexcept {
 }
 
 bool SceneComponent::WantsSystemState(SystemStateKind kind) const noexcept {

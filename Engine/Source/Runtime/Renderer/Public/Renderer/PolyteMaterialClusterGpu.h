@@ -1,0 +1,87 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <RenderBase/ShaderSet.h>
+#include <RenderGraph/GraphTypes.h>
+#include <Renderer/PostShaderPass.h>
+
+namespace rocks::render {
+
+struct PolyteBinding;
+struct PolyteCullOutput;
+struct SceneGpuFrame;
+
+struct PolyteMaterialClusterInputs {
+    const PolyteCullOutput* culled = nullptr;
+    const PolyteBinding* meshes = nullptr;
+    // 섹션 상태 표(R32Uint)다.
+    GraphBufferView sections;
+    // 이번 단계의 cluster 수가 든 간접 인자다(PolyteRasterGpu::AddRaster나
+    // PolyteRasterArgsGpu::AddArguments의 결과).
+    GraphBuffer rasterArguments;
+    // 쓰는 bin 번호의 끝(가장 큰 번호 + 1)이다. 0이면 넣을 것이 없다. columns가 0일 때만 본다.
+    uint32 binLimit = 0;
+    // 0이 아니면 모든 보이는 섹션을 view마다 columns칸으로 나눈다(5.8.1절 — 깊이만 그리는 view).
+    // 줄 번호는 view * columns + 칸이고, 고정 기능 섹션은 칸 0, 머티리얼이 깊이를 정하는 섹션은
+    // binRemap(R32Uint, 셰이딩 bin 번호마다 하나)의 칸에 든다.
+    uint32 columns = 0;
+    uint32 viewCount = 0;
+    GraphBufferView binRemap;
+    // columns와 함께 쓴다. 고정 기능 섹션도 binRemap의 칸에 넣는다(5.8.4절).
+    bool everyBin = false;
+};
+
+// 줄(메인 view는 bin)마다의 cluster 목록이다. 만든 그래프에서만 쓴다. 배치는
+// Shared/PolyteShadingLayout.h의 bin 상태이고, 줄 하나를 더 둔 뒤에 목록이 이어진다.
+struct PolyteMaterialClusterOutput {
+    GraphBuffer bins;
+    // 줄마다 DrawIndirectArguments 하나다(PolyteShadingGpu::ArgumentOffset).
+    GraphBuffer arguments;
+
+    bool IsEmpty() const noexcept {
+        return bins.IsNull();
+    }
+};
+
+// 셰이더마다 간접 그리기 하나로 그릴 수 있게, 이번 단계에 고른 cluster를 목록으로 나눈다
+// (Docs/Design/Polyte 5.7절과 5.8.1절, UE NaniteRasterBinning). Main과 Post마다 한 번 부른다.
+//
+// 사용 예:
+//   auto clusters = binning.AddClusters(frame, inputs);
+//   ... bin마다 commands.DrawIndirect(arguments, PolyteShadingGpu::ArgumentOffset(bin)) ...
+//
+// 스레드: 렌더 lane 전용이다.
+class ROCKS_RENDERER_API PolyteMaterialClusterGpu {
+public:
+    explicit PolyteMaterialClusterGpu(Allocator& allocator) noexcept;
+    PolyteMaterialClusterGpu(const PolyteMaterialClusterGpu&) = delete;
+    PolyteMaterialClusterGpu& operator=(const PolyteMaterialClusterGpu&) = delete;
+
+    // 엔진 셰이더에서 CS 셋을 연다. 오류: 집합에 없으면 NotFound, 할당 실패.
+    Result<void> Open(ShaderSet& shaders) noexcept;
+
+    bool IsOpen() const noexcept {
+        return shaders_.list.map != nullptr;
+    }
+
+    // 고른 cluster나 줄이 없으면 빈 결과다. 목록이 넘치면 뒤의 cluster가 빠지고, 필요한 수가
+    // culling의 카운터에 남는다. 오류: 입력이 모자라면 InvalidArgument, 할당·그래프·파이프라인
+    // 오류.
+    Result<PolyteMaterialClusterOutput>
+    AddClusters(const SceneGpuFrame& frame,
+                const PolyteMaterialClusterInputs& inputs) const noexcept;
+
+private:
+    struct Shaders {
+        PostShaderPass count;
+        PostShaderPass arguments;
+        PostShaderPass list;
+    };
+
+    Allocator* allocator_;
+    Shaders shaders_;
+};
+
+} // namespace rocks::render

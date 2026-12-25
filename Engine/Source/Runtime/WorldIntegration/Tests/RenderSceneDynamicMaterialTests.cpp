@@ -1,5 +1,6 @@
 #include "RenderSceneTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -21,6 +22,8 @@ constexpr float SecondSpeed = 240.0f;
 constexpr double ParentSpeed = 5.0;
 constexpr float MaxOffset = 12.5f;
 constexpr Guid SpeedId{0x5253445953504400ull, 1};
+constexpr Guid ExtraId{0x5253445953504400ull, 2};
+constexpr double ExtraValue = 3.0;
 // 표 수가 더 늘지 않는지 보는 프레임 수다.
 constexpr uint32 AnimatedFrames = 12;
 constexpr uint32 AnimatedTableLimit = 3;
@@ -321,6 +324,71 @@ TEST(WorldIntegration_RenderSceneDynamicMaterialIndexReuse) {
     const auto kept = connection.ApplyDynamicMaterial(reused, values);
     CHECK(kept && kept.Value());
     CHECK(connection.ApplyDynamicMaterial(old, values).Error() == ErrorCode::NotFound);
+}
+
+// 부모를 다시 저장하면 인스턴스도 부모와 같은 packet에서 교체된다: 새 부모의 파라미터 모양에
+// 자기 값을 다시 얹고, 거부되면 다시 싣는다. 옛 판은 둘 다 받아들여진 뒤에 놓인다.
+TEST(WorldIntegration_RenderSceneDynamicMaterialFollowsParentReplace) {
+    DynamicRig scene;
+    REQUIRE(scene.ready);
+    ObjectHandle actor;
+    const ObjectHandle mesh = scene.AddDynamicMesh(actor, FirstSpeed);
+    REQUIRE(!mesh.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(scene.rig.Frame(frame));
+    const render::RenderMaterialId own = frame.packets[0].changes.adds[0].desc.sectionMaterials[0];
+    REQUIRE(scene.Accept());
+
+    // 새 부모는 Speed 앞에 파라미터 하나가 더 있다.
+    Array<material::MaterialParameterInfo> grown(scene.allocator);
+    material::MaterialParameterInfo extra(scene.allocator);
+    extra.name = scene.missing;
+    extra.key.parameterId = ExtraId;
+    extra.type = material::MaterialParameterType::Scalar;
+    extra.defaults[0] = ExtraValue;
+    REQUIRE(grown.TryPushBack(Move(extra)));
+    material::MaterialParameterInfo speed(scene.allocator);
+    speed.name = scene.speed;
+    speed.key.parameterId = SpeedId;
+    speed.type = material::MaterialParameterType::Scalar;
+    speed.defaults[0] = ParentSpeed;
+    REQUIRE(grown.TryPushBack(Move(speed)));
+    render::RenderMaterialDesc next = scene.rig.resources.materialDesc;
+    next.parameters = grown.View();
+    scene.rig.resources.Ensure(MaterialAsset).desc = &next;
+    scene.rig.resources.listedMaterials[0] = MaterialAsset;
+
+    for (const bool accepted : {false, true}) {
+        REQUIRE(scene.rig.Frame(frame));
+        const render::SceneChangeList& changes = frame.packets[0].changes;
+        CHECK(changes.materialAdds.IsEmpty() && changes.materialRemoves.IsEmpty());
+        CHECK(changes.materialUpdates.IsEmpty() && changes.adds.IsEmpty());
+        REQUIRE(changes.materialReplaces.Size() == 2);
+        CHECK(!(changes.materialReplaces[0].id == own));
+        CHECK(changes.materialReplaces[1].id == own);
+        const Span<const material::MaterialParameterInfo> sent =
+            changes.materialReplaces[1].desc.parameters;
+        REQUIRE(sent.Size() == 2);
+        CHECK(sent[0].defaults[0] == ExtraValue);
+        CHECK(sent[1].defaults[0] == static_cast<double>(FirstSpeed));
+        CHECK(scene.rig.resources.released.materials == 0);
+        scene.rig.connection->Commit(accepted);
+    }
+
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(scene.rig.Frame(frame));
+    CHECK(frame.packets[0].changes.materialReplaces.IsEmpty());
+    CHECK(scene.rig.resources.released.materials == 1);
+    REQUIRE(scene.Accept());
+
+    // 교체 뒤의 값 갱신은 새 모양으로 간다.
+    REQUIRE(scene.Set(mesh, scene.speed, SecondSpeed));
+    REQUIRE(scene.rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.materialUpdates.Size() == 1);
+    const render::RenderMaterialUpdate& update = frame.packets[0].changes.materialUpdates[0];
+    REQUIRE(update.id == own && update.parameters.Size() == 2);
+    CHECK(update.parameters[1].defaults[0] == static_cast<double>(SecondSpeed));
+    REQUIRE(scene.Accept());
 }
 
 // 부모가 준비되기 전에 적은 값도 준비된 뒤 첫 추가에 실린다. 실패한 부모는 null로 그리고 인스턴스를

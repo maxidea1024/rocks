@@ -39,6 +39,15 @@ struct AnimationEventBench {
         app.SetClock(clock.Function());
     }
 
+    ~AnimationEventBench() noexcept {
+        // 화면의 해체 통지가 Registry가 살아 있을 때 전달되게 앱을 먼저 닫는다.
+        if (objects) {
+            const auto access = objects->OwnerAccess();
+            ObjectAccessScope scope(access);
+            app.Shutdown();
+        }
+    }
+
     bool Build() noexcept {
         if (!names.Initialize() || !RegisterWidgetTypes(registration) ||
             !generated::UiWidgetTestFixtures::RegisterModuleTypes(registration)) {

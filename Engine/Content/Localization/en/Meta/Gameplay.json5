@@ -168,10 +168,6 @@
       "source": "Frequency",
       "context": "rocks::CameraShakeOscillator::frequency DisplayName"
     },
-    "1a28db63-cd25-4052-0804-ea587de97015": {
-      "source": "Attenuation",
-      "context": "Category Attenuation"
-    },
     "1aa50cc5-d521-af40-c4b3-e42888604ad6": {
       "source": "Default Ortho Width",
       "context": "rocks::CameraDirector::defaultOrthoWidth_ DisplayName"
@@ -283,6 +279,10 @@
     "2a1ea06c-829b-7b55-d87b-422cc375cb3d": {
       "source": "Acceleration",
       "context": "rocks::FloatingPawnMovement::acceleration_ DisplayName"
+    },
+    "2a2ae0ff-4ac9-1570-546e-09974e7c7fce": {
+      "source": "Also applies the rotation settings while animation root motion moves the character.",
+      "context": "rocks::CharacterMovementSettings::allowPhysicsRotationDuringRootMotion Help"
     },
     "2b01c76b-f0b6-7eb6-46d0-d7ac0b062c1f": {
       "source": "Stop Ai Logic on Unpossess",
@@ -555,6 +555,10 @@
     "51b1dfe6-f1ff-72e9-54bc-5e2beb67c747": {
       "source": "Refine the path corridor with short local searches.",
       "context": "rocks::CrowdFollowingComponent::optimizeTopology_ Help"
+    },
+    "51d65079-0b89-9883-20d0-536af7d9fdf7": {
+      "source": "Allow Physics Rotation During Root Motion",
+      "context": "rocks::CharacterMovementSettings::allowPhysicsRotationDuringRootMotion DisplayName"
     },
     "51e1f81f-63d1-88da-21f7-309d862ab8ef": {
       "source": "Orthographic",

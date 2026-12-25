@@ -6,12 +6,11 @@
 #include <Platform/Memory.h>
 #include <Plume/PlumeParameterStore.h>
 #include <Plume/PlumeTypeRegistry.h>
+#include <Plume/PlumeUserNamespace.h>
 
 namespace rocks {
 
 namespace {
-
-constexpr StringView UserPrefix = "User.";
 
 uint32 AlignValueOffset(uint32 value, uint32 alignment) noexcept {
     return (value + alignment - 1) / alignment * alignment;
@@ -23,13 +22,13 @@ bool IsSlotClass(PlumeTypeClass typeClass) noexcept {
 
 // candidate가 "User." + name인가(ASCII 대소문자 무시).
 bool IsUserRedirect(StringView candidate, StringView name) noexcept {
-    if (candidate.ByteCount() != UserPrefix.ByteCount() + name.ByteCount()) {
+    if (candidate.ByteCount() != PlumeUserPrefix.ByteCount() + name.ByteCount()) {
         return false;
     }
 
-    auto prefix = candidate.TryLeftBytes(UserPrefix.ByteCount());
+    auto prefix = candidate.TryLeftBytes(PlumeUserPrefix.ByteCount());
     auto rest = candidate.TryRightBytes(name.ByteCount());
-    return prefix && rest && EqualsIgnoringAsciiCase(prefix.Value(), UserPrefix) &&
+    return prefix && rest && EqualsIgnoringAsciiCase(prefix.Value(), PlumeUserPrefix) &&
            EqualsIgnoringAsciiCase(rest.Value(), name);
 }
 
@@ -172,6 +171,15 @@ Span<const uint8> PlumeParameterStore::ValueAt(int32 index) const noexcept {
     }
 
     return Span<const uint8>(ValueData() + parameter.offset, parameter.bytes);
+}
+
+ObjectHandle PlumeParameterStore::ObjectAt(int32 index) const noexcept {
+    const Parameter& parameter = parameters_[static_cast<usize>(index)];
+    if (parameter.typeClass != PlumeTypeClass::Object) {
+        return ObjectHandle{};
+    }
+
+    return objects_[static_cast<usize>(parameter.slot)];
 }
 
 Result<void> PlumeParameterStore::SetValueAt(int32 index, Span<const uint8> bytes) noexcept {

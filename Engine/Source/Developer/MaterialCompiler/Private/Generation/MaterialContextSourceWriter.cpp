@@ -23,7 +23,20 @@ constexpr StringView ContextHeader =
     "#include \"/Engine/Private/Material/MaterialDouble.rsh\"\n\n"
     "// UV channel and custom interpolant vector limits (Docs/Design/MaterialSystem 6.9).\n"
     "#define MATERIAL_MAX_TEXCOORDS 8\n"
-    "#define MATERIAL_MAX_INTERPOLANT_VECTORS 4\n";
+    "#define MATERIAL_MAX_INTERPOLANT_VECTORS 4\n\n"
+    "// 1 when the pass evaluates pixels whose hardware neighbors may belong to another surface\n"
+    "// (Docs/Design/MaterialSystem 7.9). Generated source then computes texture gradients from "
+    "the\n"
+    "// material inputs one pixel to the right and one pixel down, which the pass must fill.\n"
+    "#ifndef MATERIAL_ANALYTIC_DERIVATIVES\n#define MATERIAL_ANALYTIC_DERIVATIVES 0\n#endif\n";
+
+// 이웃 자리의 문맥이다(7.9절).
+constexpr StringView NeighborInputs =
+    "\n#if MATERIAL_ANALYTIC_DERIVATIVES\n"
+    "// Inputs of the same surface one pixel to the right and one pixel down.\n"
+    "static MaterialInputs MaterialNeighborX;\n"
+    "static MaterialInputs MaterialNeighborY;\n"
+    "#endif\n";
 
 } // namespace
 
@@ -164,6 +177,26 @@ Result<void> AppendAccessor(StringBuilder<>& out, const MaterialContextValue& va
     return out.Status();
 }
 
+// 공급하지 않은 값의 접근자다. 대체 함수가 있으면 표시를 켠 pass는 그 함수를, 아니면 기본값을 쓴다.
+Result<void> AppendUnsuppliedAccessor(StringBuilder<>& out, const MaterialContextValue& value,
+                                      bool previous) noexcept {
+    if (value.substituteDefine.IsEmpty()) {
+        return AppendAccessor(out, value, previous, false);
+    }
+
+    out << "#if " << value.substituteDefine << "\n#define MaterialContext" << value.name;
+    AppendParameters(out, value.argumentCount);
+    out << " MaterialPass" << value.substituteName;
+    AppendParameters(out, value.argumentCount);
+    out << "\n#else\n";
+    if (auto fallback = AppendAccessor(out, value, previous, false); !fallback) {
+        return fallback;
+    }
+
+    out << "#endif\n";
+    return out.Status();
+}
+
 // stage 단계 구조체의 칸들이다.
 Result<void> AppendStruct(StringBuilder<>& out, StringView name, MaterialStageMask stage,
                           Span<const MaterialContextValue> table) noexcept {
@@ -173,6 +206,9 @@ Result<void> AppendStruct(StringBuilder<>& out, StringView name, MaterialStageMa
         // SvPosition 칸이다(6.13절 MS2f2 — 따로 내면 같은 이름의 칸이 둘이 된다, 7.8절 MS2 완료
         // 컴파일 확인).
         out << "    float4 interpolants[MATERIAL_MAX_INTERPOLANT_VECTORS];\n";
+        // 0 이 픽셀, 1 오른쪽, 2 아래다. 문맥 구조체에 칸이 없는 값(TexCoord)을 자리마다
+        // 고른다(7.9절).
+        out << "#if MATERIAL_ANALYTIC_DERIVATIVES\n    uint derivativeCorner;\n#endif\n";
     }
 
     for (const MaterialContextValue& value : table) {
@@ -212,6 +248,14 @@ Result<void> WriteMaterialContextSource(Allocator& allocator, String& out) noexc
              << " 0\n#endif\n";
     }
 
+    text << "\n// Substitute function flags (0 unless the pass defines them).\n";
+    for (const MaterialContextValue& value : table) {
+        if (!value.substituteDefine.IsEmpty()) {
+            text << "#ifndef " << value.substituteDefine << "\n#define " << value.substituteDefine
+                 << " 0\n#endif\n";
+        }
+    }
+
     if (auto vertex = AppendStruct(text, "MaterialVertexInputs", MaterialVertexStage, table);
         !vertex) {
         return vertex;
@@ -221,6 +265,7 @@ Result<void> WriteMaterialContextSource(Allocator& allocator, String& out) noexc
         return pixel;
     }
 
+    text << NeighborInputs;
     text << "\n// Accessors (MaterialContext<Name>, previous frame "
             "MaterialContextPrevious<Name>).\n";
     for (uint32 feature = 0; feature < MaterialContextFeatureCount; ++feature) {
@@ -248,9 +293,10 @@ Result<void> WriteMaterialContextSource(Allocator& allocator, String& out) noexc
 
                 for (uint32 variant = 0; variant < (value.hasPrevious ? 2u : 1u); ++variant) {
                     // 고정 칸은 공급 표지와 상관없이 칸을 읽는다(7.3절).
-                    if (auto accessor = AppendAccessor(text, value, variant == 1,
-                                                       supplied == 2 || value.alwaysSupplied);
-                        !accessor) {
+                    const bool reads = supplied == 2 || value.alwaysSupplied;
+                    auto accessor = reads ? AppendAccessor(text, value, variant == 1, true)
+                                          : AppendUnsuppliedAccessor(text, value, variant == 1);
+                    if (!accessor) {
                         return accessor;
                     }
                 }

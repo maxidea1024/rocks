@@ -1,9 +1,12 @@
+#include "GraphCommentLayer.h"
+#include "GraphLayoutLookup.h"
 #include "GraphNodeLayer.h"
 #include "GraphOverlayLayer.h"
 #include "GraphViewClipboard.h"
 #include "GraphWireLayer.h"
 #include "GraphViewLog.h"
 
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <GraphView/GraphCanvas.h>
@@ -34,121 +37,29 @@ constexpr uint8 GraphNodeDirtyLayout = 2;
 constexpr usize GraphCanvasMaxDirtyNodes = 256;
 // 한 배치에 모을 간선 더하기·빼기 상한이다(넘으면 전부 다시 만든다).
 constexpr usize GraphCanvasMaxPendingEdges = 1024;
-// 조회할 노드가 이보다 많으면 id 색인 표를 만든다(적으면 선형 탐색).
-constexpr usize GraphCanvasLinearLookupLimit = 8;
 
-const nodegraph::GraphLayout* FindGraphLayout(const nodegraph::GraphDocumentLayout& layout,
-                                              Guid graph) noexcept {
-    for (const nodegraph::GraphLayout& candidate : layout.graphs) {
-        if (candidate.graph == graph) {
-            return &candidate;
-        }
-    }
-
-    return nullptr;
+// 정규 순서(id 순 — GI 불변식)인 노드 목록에서 id를 찾는다(없으면 null).
+const nodegraph::GraphNode* FindGraphNode(const nodegraph::Graph& graph, Guid id) noexcept {
+    const usize at = algo::LowerBound(
+        graph.nodes.View(), id, [](const nodegraph::GraphNode& node, const Guid& key) noexcept {
+            return nodegraph::CompareGuid(node.id, key) < 0;
+        });
+    return at < graph.nodes.Size() && graph.nodes[at].id == id ? &graph.nodes[at] : nullptr;
 }
 
-// 그래프 노드·노드 배치 id 조회다(조회가 많으면 색인 표, 적으면 선형).
-class GraphNodeIndex {
-public:
-    GraphNodeIndex(Allocator& allocator, const nodegraph::Graph& graph,
-                   const nodegraph::GraphLayout* layout, usize queries) noexcept
-        : graph_(graph), layout_(layout), nodes_(allocator), layouts_(allocator) {
-        if (queries <= GraphCanvasLinearLookupLimit) {
-            return;
-        }
-
-        auto built = Build();
-        if (!built) {
-            nodes_.Clear();
-            layouts_.Clear();
-            Log::Warning(LogGraphView,
-                         "A graph canvas could not index its nodes ({Error}); using linear lookup",
-                         ErrorCodeName(built.Error()));
-            return;
-        }
-
-        indexed_ = true;
-    }
-
-    const nodegraph::GraphNode* Node(Guid id) const noexcept {
-        if (indexed_) {
-            const usize* found = nodes_.Find(id);
-            return found != nullptr ? &graph_.nodes[*found] : nullptr;
-        }
-
-        // 노드는 정규 순서(id 순 — GI 불변식)라 이진 탐색이다.
-        usize low = 0;
-        usize high = graph_.nodes.Size();
-        while (low < high) {
-            const usize middle = low + (high - low) / 2;
-            if (nodegraph::CompareGuid(graph_.nodes[middle].id, id) < 0) {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-
-        return low < graph_.nodes.Size() && graph_.nodes[low].id == id ? &graph_.nodes[low]
-                                                                       : nullptr;
-    }
-
-    const nodegraph::NodeLayout* Layout(Guid id) const noexcept {
-        if (layout_ == nullptr) {
-            return nullptr;
-        }
-
-        if (indexed_) {
-            const usize* found = layouts_.Find(id);
-            return found != nullptr ? &layout_->nodes[*found] : nullptr;
-        }
-
-        for (const nodegraph::NodeLayout& node : layout_->nodes) {
-            if (node.node == id) {
-                return &node;
-            }
-        }
-
+// 정규 순서인 노드 배치 목록에서 id를 찾는다(배치가 없으면 null).
+const nodegraph::NodeLayout* FindNodeLayout(const nodegraph::GraphLayout* layout,
+                                            Guid id) noexcept {
+    if (layout == nullptr) {
         return nullptr;
     }
 
-private:
-    Result<void> Build() noexcept {
-        if (auto reserved = nodes_.Reserve(graph_.nodes.Size()); !reserved) {
-            return reserved;
-        }
-
-        for (usize index = 0; index < graph_.nodes.Size(); ++index) {
-            if (auto inserted = nodes_.Insert(Guid(graph_.nodes[index].id), usize(index));
-                !inserted) {
-                return Result<void>::Failure(inserted.Error());
-            }
-        }
-
-        if (layout_ == nullptr) {
-            return Result<void>::Success();
-        }
-
-        if (auto reserved = layouts_.Reserve(layout_->nodes.Size()); !reserved) {
-            return reserved;
-        }
-
-        for (usize index = 0; index < layout_->nodes.Size(); ++index) {
-            if (auto inserted = layouts_.Insert(Guid(layout_->nodes[index].node), usize(index));
-                !inserted) {
-                return Result<void>::Failure(inserted.Error());
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    const nodegraph::Graph& graph_;
-    const nodegraph::GraphLayout* layout_;
-    HashMap<Guid, usize> nodes_;
-    HashMap<Guid, usize> layouts_;
-    bool indexed_ = false;
-};
+    const usize at = algo::LowerBound(
+        layout->nodes.View(), id, [](const nodegraph::NodeLayout& node, const Guid& key) noexcept {
+            return nodegraph::CompareGuid(node.node, key) < 0;
+        });
+    return at < layout->nodes.Size() && layout->nodes[at].node == id ? &layout->nodes[at] : nullptr;
+}
 
 // 노드 배치에서 다시 채울 값(고급 펼침·말풍선)이 바뀌었는지다.
 bool LayoutContentChanged(const nodegraph::NodeLayout* layout, bool showAdvanced,
@@ -195,23 +106,36 @@ Guid GraphOwningNode(const nodegraph::GraphDocument& document, Guid node) noexce
     return Guid{};
 }
 
-float Length(Vec2 value) noexcept {
-    return math::Sqrt(value.x * value.x + value.y * value.y);
-}
-
 } // namespace
 
 GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), defaultVisuals_(allocator),
       diagnostics_(allocator), nodes_(allocator), dirtyNodes_(allocator), edgeOps_(allocator),
-      loggedPinFailures_(allocator), states_(allocator), gridLines_(allocator),
-      selection_(allocator), preview_(allocator), dragNodes_(allocator), connectPins_(allocator),
+      loggedPinFailures_(allocator), staleWireNodes_(allocator), staleLookNodes_(allocator),
+      states_(allocator), gridLines_(allocator), selection_(allocator), preview_(allocator),
+      commentSelection_(allocator), commentPreview_(allocator), shownSelection_(allocator),
+      dragNodes_(allocator), dragComments_(allocator), connectPins_(allocator),
       connectChecks_(allocator), connectMessages_(allocator), connectTexts_(allocator),
-      menuPins_(allocator), menuEntries_(allocator), contextLinks_(allocator),
-      contextLinkNodes_(allocator), contextBreakLabels_(allocator), contextJumpLabels_(allocator),
-      contextStraightenLabels_(allocator), selectionScratch_(allocator),
-      platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
+      connectDimmed_(allocator), menuPins_(allocator), menuEntries_(allocator),
+      contextLinks_(allocator), contextLinkNodes_(allocator), contextBreakLabels_(allocator),
+      contextJumpLabels_(allocator), contextStraightenLabels_(allocator),
+      selectionScratch_(allocator), platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
     SetClipToBounds(true);
+    // 주석 층이 맨 아래다(GD-V90 — 격자 위, 연결선 아래).
+    auto comments = SharedPtr<GraphCommentLayer>::TryMake(allocator, allocator, shaper_);
+    if (!comments) {
+        Log::Error(LogGraphView, "A graph canvas could not create its comment layer ({Error})",
+                   ErrorCodeName(comments.Error()));
+        return;
+    }
+
+    if (auto added = TryAddChild(comments.Value()); !added) {
+        Log::Error(LogGraphView, "A graph canvas could not attach its comment layer ({Error})",
+                   ErrorCodeName(added.Error()));
+        return;
+    }
+
+    commentLayer_ = comments.Value();
     // 연결선 층이 노드 층보다 먼저(아래)다(GD-V17).
     auto wires = SharedPtr<GraphWireLayer>::TryMake(allocator, allocator);
     if (!wires) {
@@ -297,9 +221,12 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
 
 GraphCanvas::~GraphCanvas() noexcept {
     // drag 중에 부서지면 bracket을 되돌린다(모델은 캔버스보다 오래 산다 — 열린 채 두면 Busy).
-    if (leftGesture_ == LeftGesture::NodeDrag) {
+    if (DragBracketOpen()) {
         FinishNodeDrag(false);
     }
+
+    // 이름 칸도 캔버스보다 오래 살 수 있다. 고치던 글은 버린다.
+    DetachCommentRename();
 
     if (connectMove_) {
         connectMove_ = false;
@@ -327,9 +254,12 @@ GraphCanvas::~GraphCanvas() noexcept {
 }
 
 Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexcept {
-    // 옛 모델의 노드 drag는 취소한다(선택은 새 모델에서 뜻이 없다).
+    // 옛 모델의 노드 drag는 취소한다(선택은 새 모델에서 뜻이 없다). 고치던 이름은 옛 모델에
+    // 넣는다(초점을 잃을 때와 같다).
     (void)CancelInteraction();
+    CloseCommentRename(true, CommentRenameFocused());
     ClearSelection();
+    SetMarkedPin({});
     // 메뉴 항목은 옛 문서·등록표를 빌린다.
     CloseActionMenu();
     CloseContextMenu();
@@ -345,6 +275,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     jumpPending_.Reset();
     fitSelectionPending_ = false;
     pastePoint_.Reset();
+    heldChord_.Reset();
     graphCheckPending_ = false;
     panning_ = false;
     loggedPinFailures_.Clear();
@@ -404,14 +335,17 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
     }
 
     // 선택은 그래프마다다(UE 패널 하나에 선택 하나 — 그래프를 바꾸면 비운다). 열린 노드 메뉴의
-    // 자리·끈 핀은 예전 그래프 것이라 닫는다.
+    // 자리·끈 핀은 예전 그래프 것이라 닫는다. 고치던 이름은 예전 그래프에 넣는다.
     (void)CancelInteraction();
+    CloseCommentRename(true, CommentRenameFocused());
     ClearSelection();
+    SetMarkedPin({});
     CloseActionMenu();
     CloseContextMenu();
     jumpPending_.Reset();
     fitSelectionPending_ = false;
     pastePoint_.Reset();
+    heldChord_.Reset();
     // 아직 맞추지 않은 보기는 저장하지 않는다(다시 오면 처음처럼 전체 보기).
     if (!(graph_ == Guid{}) && !fitPending_) {
         if (auto stored = states_.Store(graph_, view_); !stored) {
@@ -516,7 +450,8 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
     // 모은 노드 변경을 반영하고 새·다시 채운 노드를 이 배치 안에서 잰다(측정은 이번 프레임
     // Prepass 뒤라 직접 부른다 — 끝점·상자·전체 보기가 측정 상자를 쓴다).
     SyncNodes();
-    // 사라진 노드를 선택에서 뺀다(GD-V20).
+    SyncComments();
+    // 사라진 노드와 주석을 선택에서 뺀다(GD-V20).
     PruneSelection();
     // 연결 drag 중 바깥 변경이 있었으면 시작 핀·대상·흐림을 다시 본다(NG5d1).
     if (leftGesture_ == LeftGesture::Connect && connectStale_) {
@@ -526,13 +461,26 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
         // 이 배치에서 반영한다(배치가 끝나면 무효화 표지가 지워진다).
         if (moving && leftGesture_ != LeftGesture::Connect) {
             SyncNodes();
+            SyncComments();
             PruneSelection();
         }
     }
 
+    // 표시한 핀과의 판정은 바깥 변경으로 바뀔 수 있다.
+    if (markStale_) {
+        markStale_ = false;
+        ShowMarkFeedback(hoveredPin_, true);
+    }
+
+    if (commentLayer_.Get() != nullptr) {
+        const float scale = MeasuredLayoutScale();
+        if (auto measured = commentLayer_->Prepass(scale > 0.0f ? scale : 1.0f); !measured) {
+            Log::Warning(LogGraphView, "A graph canvas could not measure its comments ({Error})",
+                         ErrorCodeName(measured.Error()));
+        }
+    }
+
     if (nodeLayer_.Get() != nullptr) {
-        // 상세 등급(레이블 보이기)을 측정 앞에서 맞춘다 — 뒤에서 바꾸면 다음 프레임에 다시 잰다.
-        nodeLayer_->SetView(view_);
         const float scale = MeasuredLayoutScale();
         if (auto measured = nodeLayer_->Prepass(scale > 0.0f ? scale : 1.0f); !measured) {
             Log::Warning(LogGraphView, "A graph canvas could not measure its nodes ({Error})",
@@ -570,6 +518,18 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
         gridLines_.Clear();
     }
 
+    if (commentLayer_.Get() != nullptr) {
+        commentLayer_->SetView(view_);
+        if (auto arranged = commentLayer_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {}));
+            !arranged) {
+            return arranged;
+        }
+    }
+
+    if (auto placed = PlaceCommentRename(geometry); !placed) {
+        return placed;
+    }
+
     if (nodeLayer_.Get() == nullptr) {
         return Result<void>::Success();
     }
@@ -580,13 +540,21 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
         return arranged;
     }
 
+    // 배치 안에서 정한 보기(전체 보기 등)도 값 편집기를 보일 수 있다.
+    pinEditorsShown_ = pinEditorsShown_ || view_.Detail() >= GraphDetail::Medium;
+    ApplyVisibleConnectDims();
+
     // 연결선은 노드를 놓은 뒤의 핀 자리로 잇는다(GD-V10).
     if (wireLayer_.Get() == nullptr) {
         return Result<void>::Success();
     }
 
-    PlaceWires(geometry.size);
+    if (auto placed = PlaceWires(geometry.size); !placed) {
+        return placed;
+    }
+
     PlaceConnectPreview();
+    PlaceSlice();
     if (auto wired = wireLayer_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {})); !wired) {
         return wired;
     }
@@ -676,12 +644,7 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
             break;
         }
 
-        // UE: 오른쪽 버튼은 바로 capture·고정밀 이동(커서 잠금)이고 움직이면 pan이다.
-        panning_ = true;
-        panGraphPoint_ = view_.PanelToGraph(*local);
-        panTravel_ = 0.0f;
-        panLastWindow_ = event.position;
-        return {.handled = true, .capture = true, .lockCursor = true};
+        return BeginPan(event, *local);
     case ui::PointerEventType::Move: {
         if (!panning_) {
             // capture 없는 이동은 hover 핀·연결선을 기억한다(강조 — NG5b2).
@@ -700,6 +663,9 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
 
             SetHover(pin, wire);
             SetHoverNode(node);
+            // 표시한 핀이 있으면 그 핀과 이을 수 있는지 보인다(11.4.15절 GD-V129).
+            ShowMarkFeedback(pin, false);
+            AnchorMarkFeedback(*local);
             // 화살표 줄 단추 바탕이다(11.4.11절 ME0c — 바꿀 수 있을 때만). 누르는 중의 바탕은
             // 누른 포인터의 이동만 바꾼다(다른 포인터 hover가 지우지 않게).
             if (leftGesture_ != LeftGesture::ArrowPress) {
@@ -712,83 +678,20 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
             break;
         }
 
-        const Vec2 windowDelta = event.hasDelta ? event.delta : event.position - panLastWindow_;
-        panLastWindow_ = event.position;
-        panTravel_ += Length(windowDelta);
-        // 창 이동량을 로컬 이동량으로 바꾼다(부모 배율·회전).
-        const Optional<Vec2> from = Local(event.position);
-        const Optional<Vec2> to = Local(event.position + windowDelta);
-        if (from && to && !(windowDelta.x == 0.0f && windowDelta.y == 0.0f)) {
-            fitPending_ = false;
-            jumpPending_.Reset();
-            fitSelectionPending_ = false;
-            view_.Pan(*to - *from);
-            ViewChanged();
-        }
-
-        // pan 중이면 붙이는 자리는 패널 가운데다(UE — 커서가 패널 밖일 수 있다).
-        pastePoint_ = view_.PanelToGraph(GetGeometry().size * 0.5f);
-        return {.handled = true};
+        return MovePan(event);
     }
-    case ui::PointerEventType::Up: {
-        if (!panning_ || event.button != input::MouseButton::Right) {
+    case ui::PointerEventType::Up:
+        if (!panning_) {
             break;
         }
 
-        panning_ = false;
-        ui::PointerReply reply{.handled = true, .releaseCapture = true};
-        if (panTravel_ <= ui::PointerDragThreshold) {
-            // 움직이지 않은 오른쪽 클릭은 문맥 메뉴다(UE SGraphPanel dead zone). 노드·핀이면 그
-            // 노드가 선택에 없을 때 그 노드 하나로 바꾼다. 처리기가 있으면 그것, 없으면 핀 메뉴·
-            // 노드 메뉴·노드 생성 메뉴다(11.4.7절 GD-V58–GD-V60).
-            GraphHit hit = HitTestGraph(view_.GraphToPanel(panGraphPoint_));
-            // 고급 핀 화살표 줄은 노드 메뉴다(11.4.11절 ME0c).
-            if (hit.kind == GraphHitKind::AdvancedArrow) {
-                hit.kind = GraphHitKind::Node;
-            }
-
-            const GraphPinRef pin{hit.node, hit.pin, hit.direction};
-            if (hit.kind == GraphHitKind::Node || hit.kind == GraphHitKind::Pin) {
-                SelectForContextMenu(hit.node);
-            }
-
-            if (onContextMenu_.IsBound()) {
-                const GraphContextMenuKind kind =
-                    hit.kind == GraphHitKind::Pin    ? GraphContextMenuKind::Pin
-                    : hit.kind == GraphHitKind::Node ? GraphContextMenuKind::Node
-                    : hit.kind == GraphHitKind::Wire ? GraphContextMenuKind::Wire
-                                                     : GraphContextMenuKind::Empty;
-                const nodegraph::GraphEdge wire =
-                    hit.kind == GraphHitKind::Wire ? hit.edge : nodegraph::GraphEdge{};
-                // 노드·핀이 아니면 노드·핀은 빈 값이다(GraphContextMenuContext 주석).
-                const bool onNode = hit.kind == GraphHitKind::Node || hit.kind == GraphHitKind::Pin;
-                const Guid node = onNode ? hit.node : Guid{};
-                const GraphPinRef target =
-                    hit.kind == GraphHitKind::Pin ? pin : GraphPinRef{node, Name(), {}};
-                const GraphContextMenuContext context =
-                    MakeContextMenuContext(kind, node, target, wire, panGraphPoint_, event.userId);
-                onContextMenu_.Execute(context);
-                return reply;
-            }
-
-            if (hit.kind == GraphHitKind::Pin) {
-                (void)OpenPinContextMenu(pin, panGraphPoint_, event.userId);
-            } else if (hit.kind == GraphHitKind::Node) {
-                (void)OpenNodeContextMenu(hit.node, panGraphPoint_, event.userId);
-            } else {
-                (void)OpenActionMenu(panGraphPoint_, {}, event.userId);
-            }
-
-            return reply;
+        if (event.button != input::MouseButton::Right) {
+            // 확대에 쓴 버튼을 떼면 다시 보기 옮기기다. 왼쪽 몸짓에서 넘어왔으면 capture가 왼쪽
+            // 버튼의 것이라, 다시 청하지 않으면 여기서 풀린다.
+            return {.handled = true, .capture = true};
         }
 
-        // 누른 그래프 점의 지금 자리(패널 안으로 자름)에 커서를 둔다(UE SoftwareCursorPosition).
-        const Vec2 size = GetGeometry().size;
-        const Vec2 panel = view_.GraphToPanel(panGraphPoint_);
-        const Vec2 clamped{math::Clamp(panel.x, 0.0f, size.x), math::Clamp(panel.y, 0.0f, size.y)};
-        reply.releaseCursorAt = GetGeometry().render.Apply(clamped);
-        return reply;
-    }
+        return EndPan(event);
     default:
         break;
     }
@@ -800,7 +703,7 @@ void GraphCanvas::OnPointerCaptureLost(ui::PointerSource source, uint32 user,
                                        uint32 pointer) noexcept {
     panning_ = false;
     // 노드 drag는 commit하고 marquee는 버린다(UE OnMouseCaptureLost → FinalizeNodeMovements).
-    if (leftGesture_ == LeftGesture::NodeDrag) {
+    if (DragBracketOpen()) {
         FinishNodeDrag(true);
     }
 
@@ -813,6 +716,7 @@ void GraphCanvas::OnPointerCaptureLost(ui::PointerSource source, uint32 user,
 
 void GraphCanvas::OnMouseLeave(uint32 user) noexcept {
     SetHover({}, {});
+    ShowMarkFeedback({}, false);
     SetHoverNode({});
     // 누르는 중이 아니면 화살표 줄 바탕도 지운다(누르는 중은 capture가 사건을 받는다).
     if (leftGesture_ != LeftGesture::ArrowPress) {
@@ -877,6 +781,12 @@ void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool)
             }
 
             break;
+        case Kind::CommentChanged:
+            if (change.graph == graph_) {
+                RequestCommentSync();
+            }
+
+            break;
         case Kind::NodeLayoutChanged:
             if (change.graph == graph_) {
                 MarkNodeDirty(change.node, GraphNodeDirtyLayout);
@@ -884,7 +794,7 @@ void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool)
 
             break;
         default:
-            // EdgeOrderChanged·주석·책갈피·그래프 더하기·이름 바꾸기는 노드 모양과 무관하다
+            // EdgeOrderChanged·책갈피·그래프 더하기·이름 바꾸기는 노드 모양과 무관하다
             // (GraphBoundaryChanged는 함께 오는 NodePinsChanged로 처리한다).
             break;
         }
@@ -903,13 +813,24 @@ void GraphCanvas::OnModelClosed() noexcept {
                   "connected");
         ResetLeftGesture();
         leftGesture_ = LeftGesture::Ended;
+    } else if (leftGesture_ == LeftGesture::Slice || leftGesture_ == LeftGesture::PinMark) {
+        ResetLeftGesture();
+        leftGesture_ = LeftGesture::Ended;
     }
 
+    SetMarkedPin({});
+    // 고치던 이름을 넣을 문서도 없다.
+    CloseCommentRename(false, false);
     // 닫힌 모델은 다시 읽을 수 없다 — 예전 노드를 남기지 않는다.
     ClearNodes();
+    if (commentLayer_.Get() != nullptr) {
+        commentLayer_->ClearComments();
+    }
+
     dirtyNodes_.Clear();
     edgeOps_.Clear();
     nodeRebuildPending_ = false;
+    commentsPending_ = false;
     InvalidateArrangement();
     InvalidatePaint();
 }
@@ -929,9 +850,13 @@ bool GraphCanvas::ControlDown(uint32 user) const noexcept {
 }
 
 void GraphCanvas::ViewChanged() noexcept {
-    // 값 편집기가 숨는 등급이면 초점 있는 칸을 지금(배치 전) 확정한다(GD-V52 — 배치 안에서 Execute·
-    // 초점 이동을 하지 않는다. 반영 통지는 다음 배치의 SyncNodes가 받는다).
-    if (view_.Detail() < GraphDetail::Medium) {
+    // 값 편집기가 숨는 순간 초점 있는 칸을 지금(배치 전) 확정한다(GD-V52 — 배치 안에서 Execute·
+    // 초점 이동을 하지 않는다. 반영 통지는 다음 배치의 SyncNodes가 받는다). 숨은 동안에는 초점을
+    // 받을 칸이 없다.
+    const bool editorsShown = view_.Detail() >= GraphDetail::Medium;
+    const bool hidden = pinEditorsShown_ && !editorsShown;
+    pinEditorsShown_ = editorsShown;
+    if (hidden) {
         nodes_.ForEach([](const Guid&, NodeEntry& entry) noexcept {
             if (entry.element.Get() != nullptr) {
                 entry.element->FlushPinValueEdits();
@@ -1046,6 +971,39 @@ void GraphCanvas::SetPinVisibility(GraphPinVisibility visibility) noexcept {
     RequestNodeRebuild();
 }
 
+void GraphCanvas::SetPinPresenter(const SharedPtr<GraphPinPresenter>& presenter) noexcept {
+    pinPresenter_ = presenter;
+    RequestNodeRebuild();
+}
+
+void GraphCanvas::RefreshPinPresentation() noexcept {
+    if (!pinPresenter_) {
+        return;
+    }
+
+    pinPresentationPending_ = true;
+    InvalidateArrangement();
+}
+
+void GraphCanvas::MarkAllNodesDirty() noexcept {
+    // 배치 안에서 불린다 — 다시 배치를 청하지 않는다.
+    bool recorded = nodes_.Count() <= GraphCanvasMaxDirtyNodes;
+    nodes_.ForEach([&](const Guid& id, NodeEntry&) noexcept {
+        if (!recorded) {
+            return;
+        }
+
+        auto added = dirtyNodes_.FindOrAdd(Guid(id), uint8(0));
+        recorded = added.IsOk();
+        if (recorded) {
+            *added.Value().value |= GraphNodeDirtyFill;
+        }
+    });
+    if (!recorded) {
+        nodeRebuildPending_ = true;
+    }
+}
+
 void GraphCanvas::SetWireShape(GraphWireShape shape) noexcept {
     if (shape == wireShape_) {
         return;
@@ -1058,124 +1016,151 @@ void GraphCanvas::SetWireShape(GraphWireShape shape) noexcept {
 
 Result<void>
 GraphCanvas::SetDiagnostics(Span<const nodegraph::GraphDiagnostic> diagnostics) noexcept {
-    diagnostics_.Clear();
-    RequestNodeRebuild();
+    HashMap<Guid, DiagnosticMark> next(allocator_);
     for (const nodegraph::GraphDiagnostic& diagnostic : diagnostics) {
         if (diagnostic.node == Guid{} ||
             diagnostic.severity == nodegraph::GraphDiagnosticSeverity::Info) {
             continue;
         }
 
-        // 노드마다 가장 높은 심각도의 첫 문구를 쥔다(오류가 경고보다 앞 — UE ErrorMsg).
-        DiagnosticMark* mark = diagnostics_.Find(diagnostic.node);
-        if (mark != nullptr && mark->severity >= diagnostic.severity) {
-            continue;
-        }
-
+        // 띠는 가장 심한 것이고 툴팁은 받은 순서의 글 전부다.
+        DiagnosticMark* mark = next.Find(diagnostic.node);
         if (mark == nullptr) {
-            auto added = diagnostics_.FindOrAdd(Guid(diagnostic.node), DiagnosticMark(allocator_));
+            auto added = next.FindOrAdd(Guid(diagnostic.node), DiagnosticMark(allocator_));
             if (!added) {
-                diagnostics_.Clear();
                 return Result<void>::Failure(added.Error());
             }
 
             mark = added.Value().value;
         }
 
-        mark->severity = diagnostic.severity;
-        if (auto copied = mark->message.TryAssign(diagnostic.message.View()); !copied) {
-            diagnostics_.Clear();
-            return copied;
+        if (diagnostic.severity > mark->severity) {
+            mark->severity = diagnostic.severity;
+        }
+
+        Result<void> joined =
+            mark->message.IsEmpty() ? Result<void>::Success() : mark->message.TryAppend("\n");
+        if (joined) {
+            joined = mark->message.TryAppend(diagnostic.message.View());
+        }
+
+        if (!joined) {
+            return joined;
         }
     }
 
+    // 표지가 바뀐 노드만 다시 채운다. 다른 노드의 입력 중인 칸은 그대로다.
+    diagnostics_.ForEach([&](const Guid& node, DiagnosticMark&) noexcept {
+        if (next.Find(node) == nullptr) {
+            MarkNodeDirty(node, GraphNodeDirtyFill);
+        }
+    });
+    next.ForEach([&](const Guid& node, DiagnosticMark& mark) noexcept {
+        const DiagnosticMark* before = diagnostics_.Find(node);
+        if (before == nullptr || before->severity != mark.severity ||
+            !(before->message.View() == mark.message.View())) {
+            MarkNodeDirty(node, GraphNodeDirtyFill);
+        }
+    });
+    diagnostics_ = Move(next);
+    InvalidatePaint();
     return Result<void>::Success();
 }
 
 GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
     GraphHit hit;
-    if (nodeLayer_.Get() == nullptr) {
+    if (nodeLayer_.Get() == nullptr || HitTestNodes(panelPoint, hit)) {
         return hit;
     }
 
+    // 노드 밖에서만 주석과 연결선을 본다(UE SGraphPanel — 노드 위 hover가 앞선다).
+    if (!HitTestComments(view_.PanelToGraph(panelPoint), hit)) {
+        (void)HitTestWires(panelPoint, hit);
+    }
+
+    return hit;
+}
+
+bool GraphCanvas::HitTestNodes(Vec2 panelPoint, GraphHit& hit) const noexcept {
     const Vec2 graphPoint = view_.PanelToGraph(panelPoint);
-    const bool pins = view_.Detail() >= GraphDetail::Medium;
-    // 위에 그린 노드부터 본다(그리기 역순 — 선택 노드가 위다).
-    const usize count = nodeLayer_->NodeCount();
-    for (usize step = 0; step < count * 2; ++step) {
-        const bool selectedPass = step < count;
-        const usize index = count - 1 - (selectedPass ? step : step - count);
-        const GraphNodeElement* node = nodeLayer_->NodeAt(index);
-        if (node == nullptr || node->Selected() != selectedPass) {
-            continue;
-        }
-
-        const GraphNodeLayout& layout = node->Layout();
-        const Vec2 local = graphPoint - node->GraphPosition();
-        if (!BoxContains(Box2<float>({0.0f, 0.0f}, layout.size), local)) {
-            continue;
-        }
-
-        hit.node = node->Content().node;
-        if (pins) {
-            // 핀 위젯 상자다(slot 여백은 노드 — UE SGraphPin geometry).
-            const GraphNodeContent& content = node->Content();
-            for (usize index = 0; index < layout.inputs.Size() && index < content.inputs.Size();
-                 ++index) {
-                // 값 편집기 자리는 노드다(꺼진 편집기 누름은 노드 drag — 11.4.7절 GD-V56, 켜진
-                // 편집기는 누름을 먼저 받는다).
-                if (content.inputs[index].value.info.kind != nodegraph::GraphPinValueKind::None &&
-                    BoxContains(layout.inputs[index].editor, local)) {
-                    hit.kind = GraphHitKind::Node;
-                    return hit;
-                }
-
-                if (BoxContains(layout.inputs[index].widget, local)) {
-                    hit.kind = GraphHitKind::Pin;
-                    hit.pin = content.inputs[index].key;
-                    hit.direction = nodegraph::PinDirection::Input;
-                    return hit;
-                }
-            }
-
-            for (usize index = 0; index < layout.outputs.Size() && index < content.outputs.Size();
-                 ++index) {
-                if (BoxContains(layout.outputs[index].widget, local)) {
-                    hit.kind = GraphHitKind::Pin;
-                    hit.pin = content.outputs[index].key;
-                    hit.direction = nodegraph::PinDirection::Output;
-                    return hit;
-                }
-            }
-
-            // 고급 핀 화살표 줄이다(11.4.11절 ME0c — 핀처럼 Medium 상세 이상).
-            if (layout.hasAdvancedArrow && BoxContains(layout.advancedArrow, local)) {
-                hit.kind = GraphHitKind::AdvancedArrow;
-                return hit;
-            }
-        }
-
-        hit.kind = GraphHitKind::Node;
-        return hit;
+    const GraphNodeElement* node = nodeLayer_->TopNodeAt(graphPoint);
+    if (node == nullptr) {
+        return false;
     }
 
-    // 노드 밖에서만 연결선을 본다(UE SGraphPanel — 노드 위 hover가 앞선다). 가장 가까운 선이다.
+    const GraphNodeContent& content = node->Content();
+    hit.kind = GraphHitKind::Node;
+    hit.node = content.node;
+    if (view_.Detail() < GraphDetail::Medium) {
+        return true;
+    }
+
+    const GraphNodeLayout& layout = node->Layout();
+    const Vec2 local = graphPoint - node->GraphPosition();
+    if (content.reroute) {
+        // 재경유 점이다. 두 핀이 한 자리라 출력으로 본다(11.4.15절 GD-V121). 연결 drag는
+        // 시작 핀과 반대 방향을 다시 고른다.
+        if (!layout.outputs.IsEmpty() && BoxContains(layout.outputs[0].widget, local)) {
+            hit.kind = GraphHitKind::Pin;
+            hit.pin = content.outputs[0].key;
+            hit.direction = nodegraph::PinDirection::Output;
+        }
+
+        return true;
+    }
+
+    // 핀 위젯 상자다(slot 여백은 노드 — UE SGraphPin geometry).
+    for (usize index = 0; index < layout.inputs.Size() && index < content.inputs.Size(); ++index) {
+        // 값 편집기 자리는 노드다(꺼진 편집기 누름은 노드 drag — 11.4.7절 GD-V56, 켜진 편집기는
+        // 누름을 먼저 받는다).
+        if (content.inputs[index].value.info.kind != nodegraph::GraphPinValueKind::None &&
+            BoxContains(layout.inputs[index].editor, local)) {
+            return true;
+        }
+
+        if (BoxContains(layout.inputs[index].widget, local)) {
+            hit.kind = GraphHitKind::Pin;
+            hit.pin = content.inputs[index].key;
+            hit.direction = nodegraph::PinDirection::Input;
+            return true;
+        }
+    }
+
+    for (usize index = 0; index < layout.outputs.Size() && index < content.outputs.Size();
+         ++index) {
+        if (BoxContains(layout.outputs[index].widget, local)) {
+            hit.kind = GraphHitKind::Pin;
+            hit.pin = content.outputs[index].key;
+            hit.direction = nodegraph::PinDirection::Output;
+            return true;
+        }
+    }
+
+    // 고급 핀 화살표 줄이다(11.4.11절 ME0c — 핀처럼 Medium 상세 이상).
+    if (layout.hasAdvancedArrow && BoxContains(layout.advancedArrow, local)) {
+        hit.kind = GraphHitKind::AdvancedArrow;
+    }
+
+    return true;
+}
+
+bool GraphCanvas::HitTestWires(Vec2 panelPoint, GraphHit& hit) const noexcept {
     if (wireLayer_.Get() == nullptr) {
-        return hit;
+        return false;
     }
 
+    // 가장 가까운 선이다.
     float best = 0.0f;
-    for (usize index = 0; index < wireLayer_->WireCount(); ++index) {
-        const GraphWireEntry& wire = wireLayer_->WireAt(index);
-        if (!wire.placed || !wire.visible) {
-            continue;
-        }
-
+    bool found = false;
+    for (usize index = 0; index < wireLayer_->VisibleWireCount(); ++index) {
+        const GraphWireEntry& wire = wireLayer_->VisibleWireAt(index);
         const GraphWireHover hover =
-            TestWireHover(ComputeWirePath(wire.start, wire.end, wireLayer_->WireForm()), panelPoint,
-                          wire.look.thickness);
-        if (hover.hover && (hit.kind != GraphHitKind::Wire || hover.distanceSquared < best)) {
+            TestWireHover(ComputeWirePath(wire.start, wire.end, wireLayer_->WireForm(),
+                                          wire.startDirection, wire.endDirection),
+                          panelPoint, wire.look.thickness);
+        if (hover.hover && (!found || hover.distanceSquared < best)) {
             best = hover.distanceSquared;
+            found = true;
             hit.kind = GraphHitKind::Wire;
             hit.edge = wire.edge;
             // 선의 시작은 출력 핀, 끝은 입력 핀이다(GD-V40 — 가까운 끝).
@@ -1185,7 +1170,7 @@ GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
         }
     }
 
-    return hit;
+    return found;
 }
 
 GraphCanvas::PinSlot GraphCanvas::FindPinSlot(const GraphPinRef& pin) const noexcept {
@@ -1206,7 +1191,29 @@ GraphCanvas::PinSlot GraphCanvas::FindPinSlot(const GraphPinRef& pin) const noex
     return {};
 }
 
+bool GraphCanvas::PinHidden(const GraphPinRef& pin) const noexcept {
+    const NodeEntry* entry = nodes_.Find(pin.node);
+    if (entry == nullptr || entry->element.Get() == nullptr) {
+        return false;
+    }
+
+    const GraphNodeContent& content = entry->element->Content();
+    const bool input = pin.direction == nodegraph::PinDirection::Input;
+    for (const GraphHiddenPin& hidden : input ? content.hiddenInputs : content.hiddenOutputs) {
+        if (hidden.key == pin.pin) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Optional<Vec2> GraphCanvas::PinEndpoint(const GraphPinRef& pin) const noexcept {
+    const Optional<Vec2> endpoint = PinGraphEndpoint(pin);
+    return endpoint ? Optional<Vec2>(view_.GraphToPanel(*endpoint)) : Optional<Vec2>();
+}
+
+Optional<Vec2> GraphCanvas::PinGraphEndpoint(const GraphPinRef& pin) const noexcept {
     const PinSlot slot = FindPinSlot(pin);
     if (slot.node == nullptr) {
         return {};
@@ -1219,7 +1226,7 @@ Optional<Vec2> GraphCanvas::PinEndpoint(const GraphPinRef& pin) const noexcept {
         return {};
     }
 
-    return view_.GraphToPanel(slot.node->GraphPosition() + rows[slot.index].endpoint);
+    return slot.node->GraphPosition() + rows[slot.index].endpoint;
 }
 
 usize GraphCanvas::WireCount() const noexcept {
@@ -1252,107 +1259,49 @@ void GraphCanvas::SetHover(const Optional<GraphPinRef>& pin,
         hoveredWire_ = wire;
         InvalidatePaint();
         if (pinChanged) {
-            UpdatePinToolTip();
+            UpdatePinCues(false);
         }
+
+        UpdatePinToolTip();
     }
 
+    UpdateEmphasis();
+}
+
+void GraphCanvas::UpdateEmphasis() noexcept {
     if (wireLayer_.Get() == nullptr) {
         return;
     }
 
-    GraphWireEmphasis emphasis;
-    if (hoveredPin_) {
-        const PinSlot slot = FindPinSlot(*hoveredPin_);
-        const bool input = hoveredPin_->direction == nodegraph::PinDirection::Input;
-        if (slot.node != nullptr &&
-            (input ? slot.node->Content().inputs : slot.node->Content().outputs)[slot.index]
-                .connected) {
-            emphasis.pin = hoveredPin_;
+    const auto follow = [this](const GraphPinRef& pin, Array<GraphPinRef>& out) noexcept {
+        if (auto collected = CollectEmphasisPins(pin, out); !collected) {
+            Log::Warning(LogGraphView, "A graph canvas could not follow a pin's wires ({Error})",
+                         ErrorCodeName(collected.Error()));
+            out.Clear();
         }
+    };
+
+    GraphWireEmphasis emphasis;
+    Array<GraphPinRef> pins(allocator_);
+    if (hoveredPin_) {
+        follow(*hoveredPin_, pins);
     } else if (hoveredWire_) {
         emphasis.wire = hoveredWire_;
     }
 
+    // 표시한 핀의 연결선은 기다림 없이 강조한다(11.4.15절 GD-V129 — UE MarkedPin).
+    if (markedPin_) {
+        Array<GraphPinRef> marked(allocator_);
+        follow(*markedPin_, marked);
+        emphasis.immediate = !marked.IsEmpty();
+        if (auto appended = pins.TryAppend(marked.View()); !appended) {
+            Log::Warning(LogGraphView, "A graph canvas could not follow a pin's wires ({Error})",
+                         ErrorCodeName(appended.Error()));
+        }
+    }
+
+    emphasis.pins = pins.View();
     wireLayer_->SetEmphasis(emphasis, Visuals().HoverDeemphasisDarkFraction(nodesDomain_));
-}
-
-void GraphCanvas::UpdateWireLooks() noexcept {
-    if (wireLayer_.Get() == nullptr) {
-        return;
-    }
-
-    const GraphVisualRegistry& visuals = Visuals();
-    for (usize index = 0; index < wireLayer_->WireCount(); ++index) {
-        GraphWireEntry& wire = wireLayer_->WireAt(index);
-        const PinSlot from = FindPinSlot(
-            GraphPinRef{wire.edge.fromNode, wire.edge.fromPin, nodegraph::PinDirection::Output});
-        const PinSlot to = FindPinSlot(
-            GraphPinRef{wire.edge.toNode, wire.edge.toPin, nodegraph::PinDirection::Input});
-        if (from.node == nullptr || to.node == nullptr) {
-            // 끝 핀이 없는 선은 그리지 않는다(배치가 경고를 남긴다).
-            wire.look = ComputeWireLook(visuals.DefaultPinColor(nodesDomain_),
-                                        nodegraph::PinKind::Data, false, false);
-            continue;
-        }
-
-        const GraphNodeContent& source = from.node->Content();
-        const GraphNodeContent& target = to.node->Content();
-        const GraphNodePinContent& output = source.outputs[from.index];
-        const GraphNodePinContent& input = target.inputs[to.index];
-        // 자리 노드·핀 목록 실패 노드의 핀은 타입을 모른다 — 출력 쪽이면 도메인 기본 핀 색이고,
-        // 입력 쪽이면 입력 타입을 모르는 것으로 넘긴다.
-        const nodegraph::PinTypeId inputType =
-            target.issue != GraphNodeIssue::None ? nodegraph::UnresolvedPinType : input.type;
-        const LinearColor base =
-            source.issue != GraphNodeIssue::None
-                ? visuals.DefaultPinColor(nodesDomain_)
-                : visuals.WireColor(nodesDomain_, output.kind, output.type, inputType);
-        // 비활성 노드에 닿은 선은 흐리지만 그 노드의 통과 핀에 닿은 선은 그대로다(UE
-        // BlueprintConnectionDrawingPolicy).
-        const bool disabledEnd =
-            (source.disabled && !output.passThrough) || (target.disabled && !input.passThrough);
-        wire.look = ComputeWireLook(base, output.kind, output.orphan || input.orphan, disabledEnd);
-    }
-
-    wireLayer_->InvalidatePaint();
-}
-
-void GraphCanvas::PlaceWires(Vec2 size) noexcept {
-    // 모양과 배율은 층이 그리기에 쓰고 hover 적중도 같은 값을 읽는다(GD-V36).
-    const GraphWireForm form{wireShape_, view_.Zoom()};
-    wireLayer_->SetWireForm(form);
-    for (usize index = 0; index < wireLayer_->WireCount(); ++index) {
-        GraphWireEntry& wire = wireLayer_->WireAt(index);
-        const Optional<Vec2> start = PinEndpoint(
-            GraphPinRef{wire.edge.fromNode, wire.edge.fromPin, nodegraph::PinDirection::Output});
-        const Optional<Vec2> end = PinEndpoint(
-            GraphPinRef{wire.edge.toNode, wire.edge.toPin, nodegraph::PinDirection::Input});
-        wire.placed = start && end;
-        if (!wire.placed) {
-            wire.visible = false;
-            if (!wire.loggedMissing) {
-                wire.loggedMissing = true;
-                Log::Warning(LogGraphView,
-                             "A graph wire from node {From} to node {To} has no pin endpoint; it "
-                             "is not drawn",
-                             wire.edge.fromNode, wire.edge.toNode);
-            }
-
-            continue;
-        }
-
-        wire.loggedMissing = false;
-        wire.start = *start;
-        wire.end = *end;
-        // 화면 밖 선은 모양 상자(곡선은 4/27 접선 기여, 꺾은선은 네 점)로 거른다. 강조 두께만큼
-        // 넓힌다.
-        const Box2<float> bounds = ComputeWireBounds(ComputeWirePath(*start, *end, form));
-        const float margin = wire.look.thickness * GraphWireEmphasisThinScale;
-        wire.visible = bounds.max.x + margin >= 0.0f && bounds.min.x - margin <= size.x &&
-                       bounds.max.y + margin >= 0.0f && bounds.min.y - margin <= size.y;
-    }
-
-    wireLayer_->InvalidatePaint();
 }
 
 Optional<Box2<float>> GraphCanvas::NodeBounds(Guid node) const noexcept {
@@ -1395,6 +1344,7 @@ void GraphCanvas::RequestNodeRebuild() noexcept {
     nodeRebuildPending_ = true;
     dirtyNodes_.Clear();
     edgeOps_.Clear();
+    RequestCommentSync();
     InvalidateArrangement();
     InvalidatePaint();
 }
@@ -1465,6 +1415,11 @@ void GraphCanvas::ClearNodes() noexcept {
     }
 
     nodes_.Clear();
+    staleWireNodes_.Clear();
+    staleLookNodes_.Clear();
+    staleWiresAll_ = false;
+    staleLooksAll_ = false;
+    connectDimmed_.Clear();
     nodesGraph_ = Guid{};
     SetHover({}, {});
     hoveredNode_.Reset();
@@ -1474,22 +1429,6 @@ void GraphCanvas::ClearNodes() noexcept {
         arrowNode_.Reset();
         arrowState_ = GraphAdvancedArrowState::Normal;
     }
-}
-
-usize GraphCanvas::LayerIndexFor(const nodegraph::Graph& graph, Guid node) const noexcept {
-    usize index = 0;
-    for (const nodegraph::GraphNode& candidate : graph.nodes) {
-        if (candidate.id == node) {
-            break;
-        }
-
-        const NodeEntry* entry = nodes_.Find(candidate.id);
-        if (entry != nullptr && entry->element.Get() != nullptr) {
-            ++index;
-        }
-    }
-
-    return index;
 }
 
 void GraphCanvas::SyncNodes() noexcept {
@@ -1512,7 +1451,8 @@ void GraphCanvas::SyncNodes() noexcept {
         nodeRebuildPending_ = true;
     }
 
-    if (!nodeRebuildPending_ && dirtyNodes_.IsEmpty() && edgeOps_.IsEmpty()) {
+    if (!nodeRebuildPending_ && dirtyNodes_.IsEmpty() && edgeOps_.IsEmpty() &&
+        !pinPresentationPending_) {
         return;
     }
 
@@ -1535,6 +1475,19 @@ void GraphCanvas::SyncNodes() noexcept {
         return;
     }
 
+    pinPresentationPending_ = false;
+    if (pinPresenter_ && pinPresenter_->Update(read.Value().View(), graph_) &&
+        !nodeRebuildPending_) {
+        MarkAllNodesDirty();
+        // 끄는 연결의 시작 핀이 숨었을 수 있고, 떠 있는 툴팁의 글이 바뀌었을 수 있다.
+        connectStale_ = connectStale_ || leftGesture_ == LeftGesture::Connect;
+        pinPresentationChanged_ = true;
+    }
+
+    if (!nodeRebuildPending_ && dirtyNodes_.IsEmpty() && edgeOps_.IsEmpty()) {
+        return;
+    }
+
     const bool rebuild = nodeRebuildPending_;
     nodeRebuildPending_ = false;
     Result<void> synced =
@@ -1547,7 +1500,10 @@ void GraphCanvas::SyncNodes() noexcept {
                      ErrorCodeName(synced.Error()));
         ClearNodes();
         nodeRebuildPending_ = true;
+        return;
     }
+
+    ValidateMark();
 }
 
 Result<void> GraphCanvas::RebuildNodes(const GraphViewRead& read,
@@ -1558,7 +1514,6 @@ Result<void> GraphCanvas::RebuildNodes(const GraphViewRead& read,
     nodesReadOnly_ = model_->IsReadOnly();
     nodesDomain_ = read.Document().domain;
     const nodegraph::GraphLayout* layout = FindGraphLayout(read.Layout(), graph.id);
-    const GraphNodeIndex index(allocator_, graph, layout, graph.nodes.Size());
     if (auto reserved = nodes_.Reserve(graph.nodes.Size()); !reserved) {
         return reserved;
     }
@@ -1585,7 +1540,7 @@ Result<void> GraphCanvas::RebuildNodes(const GraphViewRead& read,
     // 인접 표와 연결선 표다(간선 한 번 훑기 — O(N + E)).
     for (const nodegraph::GraphEdge& edge : graph.edges) {
         if (wireLayer_.Get() != nullptr) {
-            if (auto added = wireLayer_->AppendWire(edge); !added) {
+            if (auto added = wireLayer_->AddWire(edge); !added) {
                 return added;
             }
         }
@@ -1604,22 +1559,24 @@ Result<void> GraphCanvas::RebuildNodes(const GraphViewRead& read,
     }
 
     const nodegraph::GraphReadView view = read.View();
-    for (usize position = 0; position < graph.nodes.Size(); ++position) {
-        const nodegraph::GraphNode& node = graph.nodes[position];
+    for (const nodegraph::GraphNode& node : graph.nodes) {
         NodeEntry* entry = nodes_.Find(node.id);
         if (entry == nullptr) {
             continue;
         }
 
-        if (auto filled = FillNode(view, graph, node, index.Layout(node.id), *entry); !filled) {
+        if (auto filled = FillNode(view, graph, node, FindNodeLayout(layout, node.id), *entry);
+            !filled) {
             return filled;
         }
 
-        if (auto inserted = nodeLayer_->InsertNode(position, entry->element); !inserted) {
+        if (auto inserted = nodeLayer_->InsertNode(node.id, entry->element); !inserted) {
             return inserted;
         }
     }
 
+    staleLooksAll_ = true;
+    staleWiresAll_ = true;
     UpdateWireLooks();
     RestoreArrowLook();
     return Result<void>::Success();
@@ -1628,29 +1585,26 @@ Result<void> GraphCanvas::RebuildNodes(const GraphViewRead& read,
 Result<void> GraphCanvas::ApplyDirtyNodes(const GraphViewRead& read,
                                           const nodegraph::Graph& graph) noexcept {
     const nodegraph::GraphLayout* layout = FindGraphLayout(read.Layout(), graph.id);
-    const GraphNodeIndex index(allocator_, graph, layout, dirtyNodes_.Count());
-    nodesDomain_ = read.Document().domain;
-    // 간선이 바뀌었거나 노드를 다시 채우면 연결선 모양을 다시 정한다(위치만 바뀌면 그대로).
-    bool looksDirty = !edgeOps_.IsEmpty();
+    if (!(nodesDomain_ == read.Document().domain)) {
+        nodesDomain_ = read.Document().domain;
+        staleLooksAll_ = true;
+    }
 
-    // 1. 지운 노드를 먼저 모두 뺀다(더한 노드의 층 자리를 셀 때 남은 노드가 그래프와 맞게).
+    // 1. 지운 노드를 뺀다.
     dirtyNodes_.ForEach([&](const Guid& id, uint8& flags) noexcept {
-        if (index.Node(id) != nullptr) {
+        if (FindGraphNode(graph, id) != nullptr) {
             return;
         }
 
-        if (NodeEntry* entry = nodes_.Find(id)) {
-            if (entry->element.Get() != nullptr) {
-                nodeLayer_->RemoveNode(*entry->element);
-            }
-
+        if (nodes_.Contains(id)) {
+            nodeLayer_->RemoveNode(id);
             (void)nodes_.Erase(id);
         }
 
         flags = 0;
     });
 
-    // 2. 더한 노드를 그래프 순서 자리에 넣는다.
+    // 2. 더한 노드를 넣는다(노드 층이 id 순 자리를 찾는다).
     Result<void> failed = Result<void>::Success();
     dirtyNodes_.ForEach([&](const Guid& id, uint8& flags) noexcept {
         if (!failed || flags == 0 || nodes_.Contains(id)) {
@@ -1670,8 +1624,7 @@ Result<void> GraphCanvas::ApplyDirtyNodes(const GraphViewRead& read,
             return;
         }
 
-        if (auto placed = nodeLayer_->InsertNode(LayerIndexFor(graph, id), element.Value());
-            !placed) {
+        if (auto placed = nodeLayer_->InsertNode(id, element.Value()); !placed) {
             failed = Result<void>::Failure(placed.Error());
             return;
         }
@@ -1695,13 +1648,13 @@ Result<void> GraphCanvas::ApplyDirtyNodes(const GraphViewRead& read,
             return;
         }
 
-        const nodegraph::GraphNode* node = index.Node(id);
+        const nodegraph::GraphNode* node = FindGraphNode(graph, id);
         NodeEntry* entry = nodes_.Find(id);
         if (node == nullptr || entry == nullptr || entry->element.Get() == nullptr) {
             return;
         }
 
-        const nodegraph::NodeLayout* nodeLayout = index.Layout(id);
+        const nodegraph::NodeLayout* nodeLayout = FindNodeLayout(layout, id);
         bool fill = (flags & GraphNodeDirtyFill) != 0;
         if (!fill && (flags & GraphNodeDirtyLayout) != 0) {
             fill = LayoutContentChanged(nodeLayout, entry->showAdvanced, entry->bubbleVisible,
@@ -1709,7 +1662,9 @@ Result<void> GraphCanvas::ApplyDirtyNodes(const GraphViewRead& read,
         }
 
         if (fill) {
-            looksDirty = true;
+            // 자리만 바뀐 노드는 색이 그대로다.
+            MarkLooksStale(id);
+            MarkWiresStale(id);
             failed = FillNode(view, graph, *node, nodeLayout, *entry);
         } else if (nodeLayout != nullptr) {
             entry->element->SetGraphPosition(nodeLayout->position);
@@ -1720,10 +1675,7 @@ Result<void> GraphCanvas::ApplyDirtyNodes(const GraphViewRead& read,
         return failed;
     }
 
-    if (looksDirty) {
-        UpdateWireLooks();
-    }
-
+    UpdateWireLooks();
     ValidateHover();
     return Result<void>::Success();
 }
@@ -1750,6 +1702,13 @@ Result<void> GraphCanvas::ApplyEdgeOps() noexcept {
     };
 
     for (const PendingEdge& op : edgeOps_) {
+        // 양 끝에 닿은 선은 재경유의 색과 방향도 바뀔 수 있다.
+        const Guid ends[] = {op.edge.fromNode, op.edge.toNode};
+        for (const Guid& end : ends) {
+            MarkLooksStale(end);
+            MarkWiresStale(end);
+        }
+
         NodeEntry* to = nodes_.Find(op.edge.toNode);
         NodeEntry* from = nodes_.Find(op.edge.fromNode);
         if (!op.added) {
@@ -1804,6 +1763,13 @@ void GraphCanvas::ValidateHover() noexcept {
 
     // 남은 핀의 연결 여부가 바뀌었을 수 있어 강조 대상도 다시 정한다.
     SetHover(pin, wire);
+    if (pinPresentationChanged_) {
+        pinPresentationChanged_ = false;
+        if (hoveredPin_) {
+            UpdatePinToolTip();
+        }
+    }
+
     // 다시 만든 노드 Element에도 hover 테두리를 맞춘다(노드가 사라졌으면 지운다).
     const Optional<Guid> node = hoveredNode_;
     hoveredNode_.Reset();
@@ -1862,7 +1828,8 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
                                       mark != nullptr ? mark->severity
                                                       : nodegraph::GraphDiagnosticSeverity::Info,
                                       mark != nullptr ? mark->message.View() : StringView(),
-                                      model_.Get() == nullptr || model_->IsReadOnly()};
+                                      model_.Get() == nullptr || model_->IsReadOnly(),
+                                      pinPresenter_.Get()};
     GraphNodeContent content(allocator_);
     if (auto built = BuildGraphNodeContent(allocator_, input, content); !built) {
         // 부른 쪽(SyncNodes)이 로그를 남기고 다음 배치에서 전부 다시 만든다.
@@ -1886,12 +1853,8 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
                      ErrorCodeName(filled.Error()));
     }
 
-    // 다시 채우면 흐림이 지워진다 — 연결 drag 중이면 이 노드만 다시 판정한다(GD-V29). 바깥 변경
-    // 뒤면 RevalidateConnect가 이번 배치에서 모두 다시 판정하므로 건너뛴다.
-    if (leftGesture_ == LeftGesture::Connect && !connectStale_) {
-        ApplyConnectDims(view, *entry.element);
-    }
-
+    // 다시 채우면 흐림이 지워진다. 연결 drag 중이면 배치가 이 노드를 다시 정한다(GD-V29).
+    entry.dimEpoch = 0;
     return Result<void>::Success();
 }
 

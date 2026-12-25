@@ -33,6 +33,7 @@ render::ViewDesc TemporalView() noexcept {
     desc.nearPlane = 10.0;
     desc.renderSize = IntVec2(1920, 1080);
     desc.bufferSize = IntVec2(1920, 1080);
+    desc.realtimeUpdate = true;
     desc.post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
     return desc;
 }

@@ -20,10 +20,13 @@ enum class PlumeCompiledSection : uint32 {
     // 08.21-Pu5gEvents.ko.md 8.21.4절).
     EventGenerators = 10,
     EventHandlers = 11,
-    EmitterOrder = 12
+    EmitterOrder = 12,
+    // 시스템 단계 static 변수 기록이다(형식 7 — 선택 구역, Docs/Design/Plume/10-Renderers/
+    // 10.17-Pu7dMeshPrep.ko.md 10.17.2절).
+    StaticVariables = 13
 };
 
 // 구역 종류 수다(값 1..PlumeCompiledSectionCount).
-inline constexpr uint32 PlumeCompiledSectionCount = 12;
+inline constexpr uint32 PlumeCompiledSectionCount = 13;
 
 } // namespace rocks

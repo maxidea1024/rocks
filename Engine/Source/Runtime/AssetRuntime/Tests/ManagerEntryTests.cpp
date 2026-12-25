@@ -131,6 +131,29 @@ TEST(AssetManagerEntries_AddedEntriesLoad) {
     CHECK(lease.IsOk());
 }
 
+// 경로는 표에 있는 동안 id로 찾는다(FindByPath의 반대).
+TEST(AssetManagerEntries_PathOf) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ManagerEntryRig entries(env);
+    entries.rig.scene.Add(1);
+    entries.rig.scene.Add(2);
+    REQUIRE(entries.Start({1}));
+    AssetManager& manager = *entries.rig.manager;
+    auto first = manager.PathOf(FixedId(1));
+    CHECK(first && first.Value() == "/Game/P1");
+    CHECK(manager.PathOf(FixedId(2)).Error() == ErrorCode::NotFound);
+    REQUIRE(entries.Add({2}));
+    auto second = manager.PathOf(FixedId(2));
+    CHECK(second && second.Value() == "/Game/P2");
+    const AssetId removed[] = {FixedId(2)};
+    REQUIRE(manager.AddEntries({}, Span<const AssetId>(removed)));
+    CHECK(manager.PathOf(FixedId(2)).Error() == ErrorCode::NotFound);
+    CHECK(manager.PathOf(AssetId{}).Error() == ErrorCode::NotFound);
+    REQUIRE(manager.Shutdown());
+    CHECK(manager.PathOf(FixedId(1)).Error() == ErrorCode::ShuttingDown);
+}
+
 // 상주 칸을 덮거나 빼면 Busy이고 두 표는 그대로다. Discard 뒤에는 같은 칸을 덮고 새 항목으로 다시
 // 로드한다.
 TEST(AssetManagerEntries_ReplaceAfterDiscard) {

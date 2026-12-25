@@ -1,5 +1,7 @@
 #include "RendererSelfTest.h"
+#include "SceneVelocityReadback.h"
 #include "SandboxShaders.h"
+#include "SelfTestMaterial.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
@@ -10,10 +12,6 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/FrameArena.h>
-#include <MaterialSchema/MaterialArtifact.h>
-#include <MaterialSchema/MaterialFormatArtifact.h>
-#include <MaterialSchema/MaterialParameterInfo.h>
-#include <MaterialSchema/MaterialShaderTraits.h>
 #include <RenderBase/BuiltinResources.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
@@ -27,6 +25,7 @@
 #include <Renderer/RenderScene.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/VoxelConeTracing.h>
+#include <Shared/VelocityLayout.h>
 #include <Task/WorkerScheduler.h>
 #include <math.h>
 #include <stdio.h>
@@ -299,9 +298,10 @@ uint32 CompareDepth(const char* label, const render::RenderView& view, Span<cons
     return mismatches;
 }
 
-// velocity 비교 허용 오차(viewport UV)다(RG16Float 반올림은 0.1 크기에서 약 5e-5 — float 보간
-// 여유를 둔다).
+// velocity 비교 허용 오차(viewport UV)다(half 반올림은 0.1 크기에서 약 5e-5 — float 보간 여유를
+// 둔다). 깊이 비는 half의 상대 정밀도(약 5e-4)가 넘게 둔다.
 constexpr double VelocityTolerance = 1e-3;
+constexpr double DepthRatioTolerance = 2e-3;
 // 2부 장면 C의 view 수다(원근, 직교).
 constexpr uint32 VelocityViewCount = 2;
 
@@ -321,17 +321,27 @@ struct VelocityTally {
     // cube 0 표본의 GPU x 성분 합과 수다(부호 확인).
     double cube0SumX = 0.0;
     uint32 cube0Samples = 0;
+    // 기대 깊이 비의 가장 큰 크기다(깊이 이동이 시험에 있는지 본다).
+    double largestDepthRatio = 0.0;
 };
 
-// velocity readback(RG16Float)을 CPU 참조와 대조한다. 참조: 맞은 면의 인스턴스가 moving이면 맞은
-// 점(현재 view의 translated world)을 local로 되돌려 previous 변환으로 옮기고 이전 view의 카메라
-// 기준으로 이전 view 행렬로 투영한 UV − 맞은 점의 현재 UV(성분마다 ±2로 자름), 아니면 표지
-// (65504, 0)다. 경계(이웃 8 픽셀의 맞은 면이 다름)는 뺀다.
+// translated world 점의 device Z다(w 아래 한계 — VelocityEncoding.rsh와 같은 식).
+double DeviceDepth(const Mat4d& translatedWorldToClip, const Vec3d& position) noexcept {
+    const Vec4d clip =
+        translatedWorldToClip.TransformVector4(Vec4d(position.x, position.y, position.z, 1.0));
+    return clip.z / math::Max(clip.w, static_cast<double>(render::RendererVelocityMinClipW));
+}
+
+// velocity readback(화면 이동 half 둘)을 CPU 참조와 대조한다. 참조: 맞은 면의 인스턴스가 moving이면
+// 맞은 점(현재 view의 translated world)을 local로 되돌려 previous 변환으로 옮기고 이전 view의
+// 카메라 기준으로 이전 view 행렬로 투영한 UV − 맞은 점의 현재 UV(성분마다 ±2로 자름), 아니면 표지
+// (65504, 0)다. 경계(이웃 8 픽셀의 맞은 면이 다름)는 뺀다. depth(깊이 비·화소 표시 half 둘 —
+// 형식에 없으면 빈다)는 이전 device Z ÷ 현재 device Z − 1과 표시 0이다(54.1절 5).
 VelocityTally CompareVelocity(const char* label, const render::RenderView& view,
                               const render::RenderView& previousView, Span<const uint16> gpu,
-                              Span<const TestInstance> instances, Span<const Mat4d> previous,
-                              Span<const bool> moving, const Array<uint32>& hitIds,
-                              const Array<Vec3d>& points) noexcept {
+                              Span<const uint16> depth, Span<const TestInstance> instances,
+                              Span<const Mat4d> previous, Span<const bool> moving,
+                              const Array<uint32>& hitIds, const Array<Vec3d>& points) noexcept {
     VelocityTally tally;
     const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
     const Mat4d toPreviousCameraRelative = Mat4d::Translation(-previousView.cameraLocation);
@@ -360,6 +370,7 @@ VelocityTally CompareVelocity(const char* label, const render::RenderView& view,
             bool same = false;
             double ex = render::RendererVelocityNotWrittenMarker;
             double ey = 0.0;
+            double ez = 0.0;
             if (instance != NoHit && moving[instance]) {
                 const Mat4d current = instances[instance].localToWorld * toCameraRelative;
                 const Mat4d before = previous[instance] * toPreviousCameraRelative;
@@ -371,6 +382,12 @@ VelocityTally CompareVelocity(const char* label, const render::RenderView& view,
                 ey = math::Clamp(velocity.y, -limit, limit);
                 same = math::Abs(gx - ex) <= VelocityTolerance &&
                        math::Abs(gy - ey) <= VelocityTolerance;
+                const double previousDepth =
+                    DeviceDepth(previousView.translatedWorldToClip, before.TransformPoint(local));
+                ez = math::Clamp(
+                    previousDepth / DeviceDepth(view.translatedWorldToClip, points[pixel]) - 1.0,
+                    -static_cast<double>(render::VelocityMaxDepthRatio),
+                    static_cast<double>(render::VelocityMaxDepthRatio));
                 ++tally.written;
                 if (instance == 0) {
                     tally.cube0SumX += gx;
@@ -378,6 +395,21 @@ VelocityTally CompareVelocity(const char* label, const render::RenderView& view,
                 }
             } else {
                 same = gx == render::RendererVelocityNotWrittenMarker && gy == 0.0;
+            }
+
+            if (!depth.IsEmpty()) {
+                const double gz = Float16::FromBits(depth[pixel * 2]).ToFloat();
+                const double flags = Float16::FromBits(depth[pixel * 2 + 1]).ToFloat();
+                const bool depthSame =
+                    math::Abs(gz - ez) <= DepthRatioTolerance * (1.0 + math::Abs(ez)) &&
+                    flags == 0.0;
+                if (!depthSame && tally.mismatches < 4) {
+                    printf("    %s (%d, %d): depth ratio %.6f, expected %.6f, flags %.1f\n", label,
+                           x, y, gz, ez, flags);
+                }
+
+                same = same && depthSame;
+                tally.largestDepthRatio = math::Max(tally.largestDepthRatio, math::Abs(ez));
             }
 
             if (!same) {
@@ -394,45 +426,6 @@ VelocityTally CompareVelocity(const char* label, const render::RenderView& view,
 
     return tally;
 }
-
-// self-test 머티리얼이다(Renderer 23.4절 — section 판정이 Draw여야 그린다). Unlit·Opaque·단면이고
-// 상수·텍스처가 없다. RS0a pass(위치 전용 depth·velocity·HZB)는 머티리얼 셰이더를 쓰지 않으므로
-// 묶음 판정 hook은 늘 Complete다. 형식 id는 이 self-test 안에서만 쓰는 이름이다.
-constexpr StringView SelfTestMaterialFormat = "SANDBOX_SELF_TEST";
-constexpr render::RenderMaterialId SelfTestMaterialId{SlotHandle{0, 1}};
-constexpr render::RenderMaterialId SelfTestSectionMaterials[1] = {SelfTestMaterialId};
-
-struct SelfTestMaterial {
-    explicit SelfTestMaterial(Allocator& allocator) noexcept
-        : parameters(allocator), artifacts(allocator), formatArtifacts(allocator) {
-        material::MaterialShaderTraits traits(allocator);
-        traits.shadingModels = 1u << static_cast<uint32>(ShadingModel::Unlit);
-        ready = artifacts.TryEmplaceBack(allocator).IsOk() &&
-                material::WriteMaterialShaderTraits(traits, artifacts[0].traits).IsOk() &&
-                formatArtifacts.TryEmplaceBack(allocator).IsOk() &&
-                formatArtifacts[0].formatId.TryAppend(SelfTestMaterialFormat).IsOk();
-        (void)shader::SetShaderFormatFactsId(context.format, SelfTestMaterialFormat);
-        context.bundleState = [](void*, uint64,
-                                 const material::MaterialShaderTraitsFixed&) noexcept {
-            return render::MaterialBundleState::Complete;
-        };
-    }
-
-    render::RenderMaterialAdd Add() const noexcept {
-        render::RenderMaterialAdd add;
-        add.id = SelfTestMaterialId;
-        add.desc.parameters = parameters.View();
-        add.desc.artifacts = artifacts.View();
-        add.desc.formatArtifacts = formatArtifacts.View();
-        return add;
-    }
-
-    Array<material::MaterialParameterInfo> parameters;
-    Array<material::MaterialArtifact> artifacts;
-    Array<material::MaterialFormatArtifact> formatArtifacts;
-    render::RendererMaterialContext context;
-    bool ready = false;
-};
 
 render::RenderInstanceDesc InstanceDesc(render::RenderMeshId mesh,
                                         const Mat4d& localToWorld) noexcept {
@@ -765,18 +758,15 @@ VelocityResult RunVelocityFrame(VelocityBench& bench, const render::RendererFram
         const render::RenderView& previousView =
             previousFrame.recorded ? previousFrame.views[index] : view;
         const usize pixels = static_cast<usize>(view.bufferSize.x) * view.bufferSize.y;
-        auto texture = bench.handles->Texture(velocityHandle);
-        Array<uint16> halfs(*bench.allocator);
+        Array<uint8> motion(*bench.allocator);
+        Array<uint8> depth(*bench.allocator);
         Array<double> viewZ(*bench.allocator);
         Array<uint32> hitIds(*bench.allocator);
         Array<Vec3d> points(*bench.allocator);
-        const bool read = texture && halfs.TryResize(pixels * 2) && viewZ.TryResize(pixels) &&
-                          hitIds.TryResize(pixels) && points.TryResize(pixels) &&
-                          bench.device
-                              ->ReadTexture(texture.Value(), 0, 0,
-                                            Span<uint8>(reinterpret_cast<uint8*>(halfs.Data()),
-                                                        pixels * 2 * sizeof(uint16)))
-                              .IsOk();
+        const bool read = viewZ.TryResize(pixels) && hitIds.TryResize(pixels) &&
+                          points.TryResize(pixels) &&
+                          ::sandbox::ReadSceneVelocity(*bench.device, *bench.handles,
+                                                       velocityHandle, pixels, motion, &depth);
         Check(read, "the scene velocity reads back");
         if (!read) {
             continue;
@@ -784,8 +774,12 @@ VelocityResult RunVelocityFrame(VelocityBench& bench, const render::RendererFram
 
         ReferenceDepth(view, instances, viewZ, hitIds, &points);
         VelocityTally& tally = result.tallies[index];
-        tally = CompareVelocity(ViewLabels[index], view, previousView, halfs.View(), instances,
-                                previous, moving, hitIds, points);
+        const auto halfsOf = [](const Array<uint8>& bytes) noexcept {
+            return Span<const uint16>(reinterpret_cast<const uint16*>(bytes.Data()),
+                                      bytes.Size() / sizeof(uint16));
+        };
+        tally = CompareVelocity(ViewLabels[index], view, previousView, halfsOf(motion),
+                                halfsOf(depth), instances, previous, moving, hitIds, points);
         if (tally.mismatches != 0) {
             printf("    %s %s: %u mismatched velocity pixels\n", input.label, ViewLabels[index],
                    tally.mismatches);
@@ -891,6 +885,9 @@ void RunVelocityChecks(VelocityBench& bench, render::RenderMeshId cubeMesh,
           "a cube moving to the screen right has negative velocity x (previous - current)");
     Check(c2.tallies[0].written > c2.tallies[0].cube0Samples,
           "the cube entering from behind the camera writes clamped velocity");
+    Check(::sandbox::SceneVelocityPixelBytes(*bench.device) == 2 * sizeof(uint16) ||
+              c2.tallies[0].largestDepthRatio > 1.0,
+          "the moves cover a large device depth ratio");
     settle();
 
     // C3: 갱신 없음 — 이동 다음 프레임은 이전 = 현재다.
@@ -2026,6 +2023,7 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
                               "the last frame's HZB handles are handed back for retire");
                     }
                 }
+
                 for (const render::RenderViewResult& view : renderer.Views()) {
                     (void)recordedA.TryPushBack(view.view);
                 }
@@ -2046,6 +2044,7 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
                     Check(!output.hzbFurthest.IsNull() && !output.hzbClosest.IsNull(),
                           "every view outputs both HZB pyramids");
                 }
+
                 for (const render::RenderViewResult& view : renderer.Views()) {
                     (void)recordedB.TryPushBack(view.view);
                 }

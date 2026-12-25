@@ -69,6 +69,7 @@ Result<void> ComboBox::Construct(Args&& args) noexcept {
     SetOptionFactory(Move(args.makeOption));
     makeHeader_ = Move(args.makeHeader);
     decorateRow_ = Move(args.decorateRow);
+    makeEmpty_ = Move(args.makeEmpty);
     SetFocusMenuOnOpen(makeHeader_.IsBound());
     SetOnSelectionChanged(Move(args.onSelectionChanged));
     SetOnOpening(Move(args.onOpening));
@@ -79,6 +80,7 @@ void ComboBox::DisconnectModel() noexcept {
     DisconnectMenu();
     makeOption_.Unbind();
     decorateRow_.Unbind();
+    makeEmpty_.Unbind();
     selectionChanged_.Unbind();
     UpdateOptions(0, -1);
 }
@@ -122,7 +124,20 @@ Result<void> ComboBox::SetDisplay(int32 index) noexcept {
         }
 
         display = Move(made.Value());
-        if (!display || display->Parent() || IsWithin(*display)) {
+        if (!display) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    } else if (makeEmpty_.IsBound()) {
+        auto made = makeEmpty_.Execute();
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        display = Move(made.Value());
+    }
+
+    if (display) {
+        if (display->Parent() || IsWithin(*display)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -145,6 +160,10 @@ Result<void> ComboBox::SetDisplay(int32 index) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ComboBox::RefreshDisplay() noexcept {
+    return SetDisplay(selected_);
 }
 
 Result<void> ComboBox::Refresh(usize count, int32 selected) noexcept {
@@ -179,8 +198,13 @@ void ComboBox::UpdateOptions(usize count, int32 selected) noexcept {
     const bool cleared = selected_ >= 0 && selected < 0;
     selected_ = selected;
     if (selected < 0) {
-        if (auto display = ChildRefAt(0)) {
-            (void)RemoveChild(*display);
+        if (auto emptied = SetDisplay(-1); !emptied) {
+            // 지워진 항목의 표시를 남기지 않는다.
+            Log::Warning(LogComboBox, "Could not show the empty combo header: {Error}",
+                         ErrorCodeName(emptied.Error()));
+            if (auto display = ChildRefAt(0)) {
+                (void)RemoveChild(*display);
+            }
         }
     }
 

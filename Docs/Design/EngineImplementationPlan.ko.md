@@ -1281,6 +1281,8 @@ indirect buffer overflow와 page request overflow는 counter와 제한을 가진
 
 ### 13.2 Nanite 유사 가상화 지오메트리
 
+상세 설계는 [Polyte 설계](Polyte/README.ko.md)다.
+
 공개 Nanite 발표의 cluster hierarchy·streaming·rasterization 개념을 참고하되 자체 구현의 품질·지원 범위를 독립 검증한다. [S7](https://advances.realtimerendering.com/s2021/index.html)
 
 **오프라인:** mesh partition → cluster boundary 보존 simplification → error metric → parent/child hierarchy 또는 DAG → quantization/compression → page packing → 상위 fallback 저장. **런타임:** projected error 기반 cut 선택 → resident page 확인 → missing request 집계 → 안전한 parent fallback → hardware/compute raster → visibility/material resolve.

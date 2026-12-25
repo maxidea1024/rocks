@@ -131,6 +131,9 @@
     "Inspector.ComponentTree.Rename.TooLong": {
       "source": "The name is too long."
     },
+    "Inspector.ComponentTree.RowToolTip": {
+      "source": "{Name}\n{Details}"
+    },
     "Inspector.ComponentTree.SceneToolTip": {
       "source": "Class: {Class}\nSource: {Source}\nMobility: {Mobility}\nEditor Only: {EditorOnly}"
     },
@@ -277,6 +280,9 @@
     },
     "Inspector.Text.LocalizeToolTip": {
       "source": "Whether to give this text an id so it can be translated.\nIf off, the text is not localized and shows its source in every language."
+    },
+    "Inspector.Text.NoCodeSelected": {
+      "source": "None"
     },
     "Inspector.Text.NoCodeTexts": {
       "source": "No code texts available"

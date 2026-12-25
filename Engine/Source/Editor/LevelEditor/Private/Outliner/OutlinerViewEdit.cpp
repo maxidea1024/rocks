@@ -5,7 +5,7 @@
 #include "OutlinerRow.h"
 #include "OutlinerViewWarnings.h"
 #include "../LevelEditorTryoutKeys.h"
-#include "../Selection/LevelEditorCommands.h"
+#include "../Selection/LevelCommandMapping.h"
 #include "../Selection/LevelSelection.h"
 #include "../Viewport/LevelViewportTracker.h"
 
@@ -37,6 +37,11 @@ namespace {
 // 이름 편집 오류다(UE FActorTreeItem::ValidateLabel — 24.5절 세부 11).
 constexpr TextLiteral EmptyNameText = Loc("Outliner.Rename.Empty", "The name cannot be empty");
 constexpr TextLiteral LongNameText = Loc("Outliner.Rename.TooLong", "The name is too long");
+// 폴더 이름 오류다(UE ValidateFolderName — 46.1절).
+constexpr TextLiteral FolderCharacterText =
+    Loc("Outliner.Rename.FolderCharacter", "Folder names cannot contain / or \\.");
+constexpr TextLiteral FolderExistsText =
+    Loc("Outliner.Rename.FolderExists", "A folder with this name already exists at this level");
 
 } // namespace
 
@@ -52,7 +57,7 @@ bool OutlinerView::SelectedActors(Array<ObjectHandle>& out) const noexcept {
 
     for (const uint64 key : tree_->SelectedKeys()) {
         const uint32 index = model_.FindByKey(key);
-        if (index != OutlinerNoItem && !out.TryPushBack(model_.Item(index).actor)) {
+        if (model_.IsActor(index) && !out.TryPushBack(model_.Item(index).actor)) {
             Log::Warning(LogLevelEditor, "The Outliner selection could not be listed");
             return false;
         }
@@ -105,6 +110,7 @@ void OutlinerView::OnTreeSelectionChanged(ui::SelectionCause cause) noexcept {
         return;
     }
 
+    RememberOwnSelection();
     Array<ObjectHandle> actors(allocator_);
     if (!SelectedActors(actors)) {
         SyncTreeSelection();
@@ -118,6 +124,22 @@ void OutlinerView::OnTreeSelectionChanged(ui::SelectionCause cause) noexcept {
     if (result.status != CommandStatus::Success) {
         WarnOutlinerCommand(result, "select the actors");
         SyncTreeSelection();
+        return;
+    }
+
+    // 문서 선택이 이미 같았으면 알림이 오지 않는다 — 트리가 맞춘 것은 여기서 기억한다.
+    RememberSyncedActors();
+}
+
+void OutlinerView::RememberOwnSelection() noexcept {
+    ownSelection_.Clear();
+    for (const uint64 key : tree_->SelectedKeys()) {
+        const bool own = key == OutlinerWorldItemKey || model_.IsFolder(model_.FindByKey(key));
+        if (own && !ownSelection_.TryPushBack(key)) {
+            Log::Warning(LogLevelEditor,
+                         "The Outliner could not remember the selected World and folder rows");
+            return;
+        }
     }
 }
 
@@ -136,31 +158,37 @@ void OutlinerView::SelectOnlyRow(uint64 key) noexcept {
     OnTreeSelectionChanged(ui::SelectionCause::Pointer);
 }
 
-bool OutlinerView::TreeShowsDocumentSelection(Span<const uint64> wanted) const noexcept {
-    if (document_ == nullptr) {
-        return false;
-    }
-
-    // 문서 선택에 보이지 않는 Actor가 있으면(검색·접힘) 트리가 다 보이지 않는다. 컴포넌트는 행이
-    // 없으므로 세지 않는다(47장 STD292).
-    LevelSelectionView selected(allocator_);
+bool OutlinerView::DocumentActors(Array<ObjectHandle>& out) const noexcept {
+    out.Clear();
     World* world = Target().world;
-    if (world == nullptr || !selected.Read(*world, document_->Selection().Elements()) ||
-        wanted.Size() != selected.Actors().Size()) {
+    if (document_ == nullptr || world == nullptr) {
+        return true;
+    }
+
+    // 컴포넌트는 행이 없으므로 그 Actor로 본다(47장 STD292).
+    LevelSelectionView selected(allocator_);
+    if (selected.Read(*world, document_->Selection().Elements()) &&
+        out.TryAppend(selected.Actors())) {
+        return true;
+    }
+
+    Log::Warning(LogLevelEditor, "The Outliner could not read the level selection");
+    out.Clear();
+    return false;
+}
+
+void OutlinerView::RememberSyncedActors() noexcept {
+    (void)DocumentActors(syncedActors_);
+}
+
+bool OutlinerView::IsDocumentSelectionSynced() const noexcept {
+    Array<ObjectHandle> selected(allocator_);
+    if (!DocumentActors(selected) || selected.Size() != syncedActors_.Size()) {
         return false;
     }
 
-    usize actorKeys = 0;
-    for (const uint64 key : tree_->SelectedKeys()) {
-        actorKeys += key != OutlinerWorldItemKey ? 1u : 0u;
-    }
-
-    if (actorKeys != wanted.Size()) {
-        return false;
-    }
-
-    for (const uint64 key : wanted) {
-        if (!tree_->IsSelected(key)) {
+    for (const ObjectHandle actor : selected) {
+        if (!syncedActors_.Contains(actor)) {
             return false;
         }
     }
@@ -178,13 +206,22 @@ void OutlinerView::SyncTreeSelection() noexcept {
         return;
     }
 
-    // World 줄 고름은 트리에만 있다(문서 선택에 World가 없다 — 41장 41.4절 3): Outliner가 보낸
-    // 선택이거나, 트리의 Actor 고름이 문서 선택 그대로면(숨은 선택 없이 — 다시 만들기·검색) 남고,
-    // 밖에서 Actor 선택이 바뀌면 풀린다(UE 레벨 선택 동기).
-    if (tree_->IsSelected(OutlinerWorldItemKey) &&
-        (applyingSelection_ || TreeShowsDocumentSelection(wanted.View())) &&
-        !wanted.TryPushBack(OutlinerWorldItemKey)) {
-        Log::Warning(LogLevelEditor, "The Outliner could not keep the World row selected");
+    // World 줄·폴더 고름은 트리에만 있다(문서 선택에 없다 — 41장 41.4절 3·46.5절): 문서에서 고른
+    // Actor가 마지막으로 맞춘 것 그대로면(Outliner가 보낸 선택·다시 만들기·검색·접기) 남고, 밖에서
+    // 바뀌면 풀린다(UE 레벨 선택 동기). 접히거나 걸러져 행이 없는 것은 기억만 하고 다시 보일 때
+    // 고른다.
+    const bool keepOwn = IsDocumentSelectionSynced();
+    RememberSyncedActors();
+    if (!keepOwn) {
+        ownSelection_.Clear();
+    }
+
+    for (const uint64 key : ownSelection_) {
+        if (tree_->FindIndex(key) && !wanted.TryPushBack(key)) {
+            Log::Warning(LogLevelEditor,
+                         "The Outliner could not keep the World and folder rows selected");
+            break;
+        }
     }
 
     bool same = wanted.Size() == tree_->SelectedKeys().Size();
@@ -224,8 +261,16 @@ void OutlinerView::RevealLastSelected() noexcept {
 
     // 접힌 조상을 펼친 뒤 굴린다(UE SSceneOutliner::ScrollItemIntoView — 부모를 펼친다). 펼치면
     // 숨어 있던 선택이 보이므로 트리 선택을 다시 맞춘다. 검색에 빠진 항목은 보일 행이 없다.
+    if (ExpandAncestors(index)) {
+        SyncTreeSelection();
+    }
+
+    RevealKey(model_.Item(index).key);
+}
+
+bool OutlinerView::ExpandAncestors(uint32 index) noexcept {
     bool expanded = false;
-    // World 줄은 모든 Actor의 조상이다(41장 41.4절 1).
+    // World 줄은 모든 항목의 조상이다(41장 41.4절 1).
     if (!tree_->IsExpanded(OutlinerWorldItemKey)) {
         WarnOutlinerFailure(tree_->SetExpanded(OutlinerWorldItemKey, true), "expand the World row");
         expanded = true;
@@ -235,16 +280,12 @@ void OutlinerView::RevealLastSelected() noexcept {
          parent = model_.Item(parent).parent) {
         const uint64 key = model_.Item(parent).key;
         if (!tree_->IsExpanded(key)) {
-            WarnOutlinerFailure(tree_->SetExpanded(key, true), "expand a selected actor's parent");
+            WarnOutlinerFailure(tree_->SetExpanded(key, true), "expand a parent row");
             expanded = true;
         }
     }
 
-    if (expanded) {
-        SyncTreeSelection();
-    }
-
-    RevealKey(model_.Item(index).key);
+    return expanded;
 }
 
 void OutlinerView::RunSelectionReveal() noexcept {
@@ -298,7 +339,29 @@ uint64 OutlinerView::RowKeyAt(Vec2 window) const noexcept {
     return OutlinerNoItem;
 }
 
-bool OutlinerView::ValidateName(StringView text, Text& error) noexcept {
+bool OutlinerView::ValidateName(uint64 key, StringView text, Text& error) noexcept {
+    const uint32 index = model_.FindByKey(key);
+    if (model_.IsFolder(index)) {
+        switch (ActorFolders::CheckName(model_.Folders(), model_.Item(index).folder, text)) {
+        case ActorFolderNameIssue::None:
+            return true;
+        case ActorFolderNameIssue::Empty:
+            error = EmptyNameText;
+            return false;
+        case ActorFolderNameIssue::TooLong:
+            error = LongNameText;
+            return false;
+        case ActorFolderNameIssue::InvalidCharacter:
+            error = FolderCharacterText;
+            return false;
+        case ActorFolderNameIssue::AlreadyExists:
+            error = FolderExistsText;
+            return false;
+        }
+
+        return false;
+    }
+
     switch (OutlinerActions::ValidateLabel(text)) {
     case OutlinerLabelIssue::None:
         return true;
@@ -325,11 +388,14 @@ void OutlinerView::CommitRename(uint64 key, StringView text, ui::TextCommitReaso
         return;
     }
 
+    const OutlinerItem& item = model_.Item(index);
     const CommandResult result =
-        OutlinerActions::Rename(Target(), document->Revision(), model_.Item(index).actor, text);
+        item.kind == OutlinerItemKind::Folder
+            ? OutlinerFolderActions::Rename(Target(), document->Revision(), item.folder, text)
+            : OutlinerActions::Rename(Target(), document->Revision(), item.actor, text);
     if (result.status != CommandStatus::Success) {
         // 행이 입력한 글을 보이고 있다 — 다시 만들어 모델 이름으로 되돌린다.
-        WarnOutlinerCommand(result, "rename the actor");
+        WarnOutlinerCommand(result, "rename the item");
         ScheduleRebuild(false);
         return;
     }
@@ -367,8 +433,18 @@ void OutlinerView::BeginRename(uint32 user, bool deferred) noexcept {
 }
 
 void OutlinerView::DeleteSelection() noexcept {
-    // viewport의 Delete와 같은 길이다(47.6.1절 9 — 컴포넌트를 골랐으면 컴포넌트를 지운다).
-    WarnOutlinerCommand(LevelSelection::Delete(Target()), "delete the selection");
+    Array<Guid> folders(allocator_);
+    const WorldDocument* document = session_.Document();
+    if (document == nullptr || !SelectedFolders(folders)) {
+        return;
+    }
+
+    // viewport의 Delete와 같은 길이다(47.6.1절 9 — 컴포넌트를 골랐으면 컴포넌트를 지운다). 폴더도
+    // 골랐으면 한 기록으로 함께 지운다(46.5절).
+    WarnOutlinerCommand(folders.IsEmpty() ? LevelSelection::Delete(Target())
+                                          : OutlinerFolderActions::Delete(
+                                                Target(), document->Revision(), folders.View()),
+                        "delete the selection");
 }
 
 Result<void> OutlinerView::BuildCommands() noexcept {
@@ -390,16 +466,15 @@ Result<void> OutlinerView::BuildCommands() noexcept {
     // Rename은 키·메뉴 어느 쪽이든 다음 프레임에 연다(메뉴가 닫혀 초점이 돌아온 뒤 — 26.5절 4).
     OutlinerView* self = this;
     auto mapped = list.Value()->Map(
-        GenericRenameCommand, {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
-                                   self->BeginRename(self->CommandUser(), true);
-                               }),
-                               // 고른 것이 Actor 하나일 때다(World 줄은 이름이 없다 — 41.4절 2).
-                               .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-                                   return self->session_.IsOpen() && self->tree_ &&
-                                          self->tree_->SelectedKeys().Size() == 1 &&
-                                          self->model_.FindByKey(self->tree_->SelectedKeys()[0]) !=
-                                              OutlinerNoItem;
-                               })});
+        GenericRenameCommand,
+        {.execute = Delegate<void()>::CreateLambda(
+             [self]() noexcept { self->BeginRename(self->CommandUser(), true); }),
+         // 고른 것이 Actor나 폴더 하나일 때다(World 줄은 이름이 없다 — 41.4절 2).
+         .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+             return self->session_.IsOpen() && self->tree_ &&
+                    self->tree_->SelectedKeys().Size() == 1 &&
+                    self->model_.FindByKey(self->tree_->SelectedKeys()[0]) != OutlinerNoItem;
+         })});
     if (mapped) {
         // 지울 것을 골랐을 때다(World 줄만이면 꺼짐 — 41.4절 3).
         mapped = list.Value()->Map(
@@ -407,8 +482,14 @@ Result<void> OutlinerView::BuildCommands() noexcept {
             {.execute =
                  Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); }),
              .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-                 return self->session_.IsOpen() && LevelSelection::CanDelete(self->Target());
+                 return self->session_.IsOpen() &&
+                        (self->HasSelectedFolder() || LevelSelection::CanDelete(self->Target()));
              })});
+    }
+
+    // Ctrl+A다(트리 밖에 초점이 있을 때도 — 트리 초점이면 목록이 먼저 받는다).
+    if (mapped) {
+        mapped = MapLevelSelectAllCommand(*list.Value(), allocator_, session_);
     }
 
     if (!mapped) {
@@ -434,16 +515,8 @@ Result<void> OutlinerView::BuildLevelCommands() noexcept {
     }
 
     OutlinerView* self = this;
-    for (const LevelEditorSelectionCommand& command : LevelEditorSelectionCommands) {
-        const LevelSelectionKind kind = command.kind;
-        auto mapped = list.Value()->Map(
-            command.id, {.execute = Delegate<void()>::CreateLambda(
-                             [self, kind]() noexcept { self->ApplySelection(kind); }),
-                         .canExecute = Delegate<bool()>::CreateLambda(
-                             [self, kind]() noexcept { return self->CanApplySelection(kind); })});
-        if (!mapped) {
-            return mapped;
-        }
+    if (auto mapped = MapLevelCommands(*list.Value(), allocator_, session_); !mapped) {
+        return mapped;
     }
 
     // Detach(36.3절 19 — 문맥 메뉴 Actor Options·Attach To "None" 행).
@@ -488,16 +561,8 @@ Result<void> OutlinerView::BuildLevelCommands() noexcept {
     return Result<void>::Success();
 }
 
-bool OutlinerView::CanApplySelection(LevelSelectionKind kind) const noexcept {
-    return session_.IsOpen() && LevelSelection::CanApply(session_.Document(), kind);
-}
-
 bool OutlinerView::YieldsToTryout(const ui::KeyChord& chord) const noexcept {
     return LevelEditorYieldsToTryout(menuContext_.tryout, shellCommands_, chord);
-}
-
-void OutlinerView::ApplySelection(LevelSelectionKind kind) noexcept {
-    WarnOutlinerCommand(LevelSelection::Apply(Target(), kind), "change the selection");
 }
 
 uint32 OutlinerView::CommandUser() const noexcept {
@@ -593,7 +658,12 @@ void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder&
     }
 
     if (section == OutlinerMenuSection::World) {
-        FillWorldSection(menu);
+        FillHierarchySection(menu);
+        return;
+    }
+
+    if (section == OutlinerMenuSection::CurrentFolder) {
+        FillCurrentFolder(menu);
         return;
     }
 
