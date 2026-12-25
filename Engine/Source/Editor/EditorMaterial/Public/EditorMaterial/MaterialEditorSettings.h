@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Math/Color.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
 
@@ -17,10 +18,27 @@ enum class MaterialPreviewShape : uint8 {
     Mesh = 5
 };
 
-// 머티리얼 편집기 사용자 설정이다(Docs/Design/MaterialEditor 6.3절 7 — UE UMaterialEditorOptions).
-// 미리보기 툴바에서 마지막으로 고른 도형을 다음에 여는 머티리얼이 쓴다. 머티리얼에
-// `preview.mesh`가 있으면 그 메시가 먼저다. 툴바가 고치므로 설정 화면에는 나오지 않는다(Edit
-// 아님). EditorMaterial 모듈이 등록한다.
+// UI 머티리얼의 평면 미리보기 뒤에 까는 것이다(UE EBackgroundType).
+ROCKS_ENUM()
+enum class MaterialPreviewBackground : uint8 {
+    SolidColor ROCKS_ENUMERATOR(DisplayName = "Solid Color") = 0,
+    Checkerboard ROCKS_ENUMERATOR(DisplayName = "Checkerboard") = 1
+};
+
+// 평면 미리보기의 처음 크기(UI 단위)와 그 범위다(UE DefaultPreviewWidth·Height).
+inline constexpr int32 MaterialFlatDefaultSize = 250;
+inline constexpr int32 MaterialFlatMinSize = 1;
+inline constexpr int32 MaterialFlatMaxSize = 4096;
+// 바둑판 무늬 한 벌(칸 둘)의 폭(UI 단위)과 그 범위다(UE FCheckerboardSettings::Size).
+inline constexpr int32 MaterialCheckerDefaultSize = 32;
+inline constexpr int32 MaterialCheckerMinSize = 2;
+inline constexpr int32 MaterialCheckerMaxSize = 4096;
+
+// 머티리얼 편집기 사용자 설정이다(Docs/Design/MaterialEditor 6.3절 7 — UE UMaterialEditorOptions·
+// UMaterialEditorSettings). 미리보기 툴바에서 마지막으로 고른 도형을 다음에 여는 머티리얼이 쓴다.
+// 머티리얼에 `preview.mesh`가 있으면 그 메시가 먼저다. 툴바에서 바꾸는 값은 설정 화면에 나오지
+// 않고(Edit 아님), UI 머티리얼의 평면 미리보기 값만 Editor Preferences의 Material Editor 절에
+// 선다(12.5c절 MED57). EditorMaterial 모듈이 등록한다.
 //
 // 사용 예:
 //   const MaterialEditorSettings* settings = config.Find<MaterialEditorSettings>();
@@ -44,6 +62,43 @@ struct MaterialEditorSettings {
     // 그래프를 고칠 때마다 모든 노드의 그림을 다시 만든다(12.5b절 MED46 — UE
     // bAlwaysRefreshAllPreviews). 끄면 바뀐 노드만이다.
     ROCKS_PROPERTY(UserConfig) bool allNodePreviews = true;
+
+    // UI 머티리얼의 평면 미리보기다(12.5c절). 크기, 배경 종류, 경계선은 창을 열 때의 처음 값이고
+    // 색과 바둑판은 열린 창이 바로 따라간다.
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "User Interface Domain",
+                   DisplayName = "Default Preview Width", Min = 1, Max = 4096,
+                   Help = "The width of the preview when the editor of a User Interface material "
+                          "opens.")
+    int32 flatPreviewWidth = MaterialFlatDefaultSize;
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "User Interface Domain",
+                   DisplayName = "Default Preview Height", Min = 1, Max = 4096,
+                   Help = "The height of the preview when the editor of a User Interface material "
+                          "opens.")
+    int32 flatPreviewHeight = MaterialFlatDefaultSize;
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "User Interface Domain",
+                   DisplayName = "Background Type",
+                   Help = "What is drawn behind the preview when its editor opens.")
+    MaterialPreviewBackground flatBackground = MaterialPreviewBackground::SolidColor;
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "User Interface Domain",
+                   DisplayName = "Background Color")
+    Color flatBackgroundColor{0, 0, 0, 255};
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "User Interface Domain",
+                   DisplayName = "Checker Color One")
+    Color flatCheckerColorOne{128, 128, 128, 255};
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "User Interface Domain",
+                   DisplayName = "Checker Color Two")
+    Color flatCheckerColorTwo{64, 64, 64, 255};
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "User Interface Domain",
+                   DisplayName = "Checker Size", Min = 2, Max = 4096,
+                   Help = "The width of the checkerboard pattern, which is two squares wide.")
+    int32 flatCheckerSize = MaterialCheckerDefaultSize;
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "User Interface Domain",
+                   DisplayName = "Show Border",
+                   Help = "Draw a line around the preview when its editor opens.")
+    bool flatShowsBorder = false;
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "User Interface Domain",
+                   DisplayName = "Border Color")
+    Color flatBorderColor{255, 255, 255, 255};
 };
 
 } // namespace rocks::editor

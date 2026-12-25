@@ -91,6 +91,7 @@
      - 레벨 viewport의 가운데 끌기 반전 설정은 아직 미리보기에 닿지 않는다. 그 설정이 LevelEditor에 있어서다. 공용 자리로 옮길 때 함께 잇는다.
    - 대상이 없거나 재료가 서지 않았으면 가운데에 글을 보인다. 대상 준비 중이면 "Preparing preview"와 진행 표시를 보인다. 실패하면 그 까닭을 보인다.
    - `SetAssetDrop(drop)`: Asset Browser에서 끌어 놓은 에셋을 받는다. 편집기는 받을 타입인지 답하는 함수와 놓았을 때 부를 함수를 준다. 받는 에셋이 여럿이면 첫 것이다. 주지 않으면 끌기를 받지 않는다. 받을 수 있으면 viewport 둘레에 놓기 표시를 그린다.
+   - `SetReplacement(view, toolBar)`·`ShowReplacement(shown)`: 3D 화면과 툴바 자리에 편집기의 다른 화면을 보인다(머티리얼 편집기의 UI 도메인 — [MaterialEditor 12.5c절](../MaterialEditor/12-ApplyAndLiveUpdate.ko.md)). 안내 글, 알림 글, 띠는 그대로 그 위에 선다. 보이는 동안 장면을 그리지 않고, 장면이 없어도 "The preview is not available"을 보이지 않으며, 3D 화면의 키와 끌어 놓기를 받지 않는다. 3D 화면으로 돌아오면 다시 그린다.
 5. **고르기.** 이 장의 viewport는 고르기 입구(`CollectEditorPicks`·결과)를 편집기에 넘기기만 한다. 섹션·소켓 고르기는 편집기 몫이다.
 
 6. **`EditorPreviewMesh`.** 미리보기 World에 놓는 메시 하나다. 정적 메시이거나 기준 자세의 스킨 메시다. 메시·머티리얼 편집기가 함께 쓴다.
@@ -187,6 +188,7 @@ ShaderBall 도형은 직접 만든 메시가 있어야 하므로 AP5 뒤로 둔�
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 11 | 2026-12-25 | `SetReplacement`: 3D 화면 자리에 편집기의 다른 화면(MaterialEditor ME6e 요청) |
 | 10 | 2026-12-25 | ME6c 리뷰 반영: 켜고 끄기는 프로필의 그 값만 바꿈, 적용 실패 때 돌지 않음, 프로필 수 바뀜, 하늘빛 갱신 간격, Realtime 꺼짐에서도 프레임 유지, 화면 공간 반사 끄기, UE 기본 프로필 셋과의 차이(48.9절 8) |
 | 9 | 2026-12-25 | 48.10절: 프로필 메뉴, 후처리(P)와 프로필 넘기기 키, 조명 돌리기(MaterialEditor ME6c 요청) |
 | 8 | 2026-12-25 | `EditorPreviewMesh`(정적·스킨 메시 공용)와 `SetAssetDrop`(MaterialEditor ME6b2 요청). 조명 끌기를 UE와 맞춤: 세 단추, 빛 방향 화살표, 돌린 각과 바닥·배경 켜고 끄기를 프로필에 저장 |

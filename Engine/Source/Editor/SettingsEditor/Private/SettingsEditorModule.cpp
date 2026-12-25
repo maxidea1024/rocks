@@ -1,9 +1,11 @@
 #include "LanguageOptionCells.h"
 #include "SessionSectionEditing.h"
+#include "SettingsCatalog.h"
 #include "SettingsEditorLog.h"
 #include "SettingsPanel.h"
 #include "SettingsProjectWrite.h"
 #include "SettingsSessionHost.h"
+#include "SettingsView.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -166,7 +168,41 @@ public:
         return SessionSectionEditing::Make(allocator_, sessions_, config, modules, type);
     }
 
+    Result<void> ShowSection(config::ConfigContext& config, TypeId type) noexcept override {
+        Result<void> shown = SelectSection(config, type);
+        if (!shown) {
+            Log::Warning(LogSettingsEditor, "The settings section could not be shown ({Error})",
+                         ErrorCodeName(shown.Error()));
+        }
+
+        return shown;
+    }
+
 private:
+    Result<void> SelectSection(config::ConfigContext& config, TypeId type) noexcept {
+        auto container = SettingsCatalog::FindContainer(allocator_, config, type);
+        if (!container) {
+            return Result<void>::Failure(container.Error());
+        }
+
+        for (usize index = 0; index < SettingsPanelCount; ++index) {
+            if (SettingsPanelInfos[index].container != container.Value()) {
+                continue;
+            }
+
+            if (auto opened = shell_->Extensions().OpenPanel(SettingsPanelInfos[index].id);
+                !opened) {
+                return opened;
+            }
+
+            const SharedPtr<SettingsPanel> panel = openPanels_[index].Lock();
+            return panel && panel->View() != nullptr ? panel->View()->Select(type)
+                                                     : Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
     // Edit › Configuration과 주 툴바 Settings 콤보(Docs/Design/RocksStrata 20.11절 STD166 — UE
     // Quick Settings)에 항목 둘씩이다(누르면 패널을 연다 — 실패는 Warning).
     Result<void> RegisterMenus(ModuleStartContext& context) noexcept {
@@ -235,6 +271,7 @@ private:
             return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
         }
 
+        openPanels_[index] = panel.Value();
         return Result<SharedPtr<ui::Element>>::Success(panel.Value());
     }
 
@@ -244,6 +281,8 @@ private:
     EditorShell* shell_ = nullptr;
     InspectorModuleApi* inspector_ = nullptr;
     ShellExtensionToken panels_[SettingsPanelCount];
+    // 마지막으로 만든 패널 내용이다(닫으면 빈다).
+    WeakPtr<SettingsPanel> openPanels_[SettingsPanelCount];
     MenuOwnerToken menus_;
 };
 

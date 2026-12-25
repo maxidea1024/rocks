@@ -9,6 +9,7 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Object/AssetId.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderBase/RenderNotices.h>
@@ -210,6 +211,18 @@ public:
     // 붙은 머티리얼 캐시다(없으면 null — 머티리얼 미리보기가 그 머티리얼의 준비·실패를 읽는다,
     // Docs/Design/MaterialEditor 6.3절 4).
     const MaterialRenderCache* Materials() const noexcept;
+
+    // material을 장면 없이 쓴다고 캐시에 알린다(MaterialRenderCache::Acquire). UI 머티리얼
+    // 미리보기가 레벨과 같은 판을 얻는다. 오류: 연결이 없음 NotReady, 캐시의 오류.
+    //
+    // 사용 예:
+    //   (void)scenes.AcquireMaterial(id);
+    //   MaterialRenderInfo info;
+    //   if (scenes.Materials()->Find(id, info) && info.desc != nullptr) { ... }
+    //   scenes.ReleaseMaterial(id);
+    Result<void> AcquireMaterial(AssetId material) noexcept;
+    // 사용을 그친다. 연결이 이미 없으면(셸 종료) 무동작이다.
+    void ReleaseMaterial(AssetId material) noexcept;
 
     // 장면이 쓰는 메시·머티리얼·텍스처의 로드나 업로드, 머티리얼 셰이더 컴파일이 남았는가다(연결이
     // 없으면 거짓). 컴파일이 실패한 머티리얼은 기다리지 않는다.

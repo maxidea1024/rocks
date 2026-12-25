@@ -17,6 +17,9 @@ constexpr StringView MaterialLivePreviewTarget = "Editor.MaterialEditor.livePrev
 constexpr StringView MaterialRealtimeNodesTarget = "Editor.MaterialEditor.realtimeNodes";
 constexpr StringView MaterialAllNodePreviewsTarget = "Editor.MaterialEditor.allNodePreviews";
 
+constexpr StringView MaterialFlatBackgroundTarget = "Editor.MaterialEditor.flatBackground";
+constexpr StringView MaterialFlatBorderTarget = "Editor.MaterialEditor.flatShowsBorder";
+
 StringView NameOf(MaterialPreviewShape shape) noexcept {
     switch (shape) {
     case MaterialPreviewShape::Cylinder:
@@ -78,6 +81,27 @@ Result<void> MaterialEditorPreferences::SetRealtimeNodes(bool isRealtime) noexce
 Result<void> MaterialEditorPreferences::SetAllNodePreviews(bool showsAll) noexcept {
     return SetFlag(&MaterialEditorSettings::allNodePreviews, MaterialAllNodePreviewsTarget,
                    showsAll);
+}
+
+Result<void>
+MaterialEditorPreferences::SetFlatBackground(MaterialPreviewBackground background) noexcept {
+    if (!writer_.IsAttached()) {
+        own_.flatBackground = background;
+        return Result<void>::Success();
+    }
+
+    if (Values().flatBackground == background) {
+        return Result<void>::Success();
+    }
+
+    return writer_.Write(MaterialFlatBackgroundTarget,
+                         background == MaterialPreviewBackground::Checkerboard
+                             ? StringView("Checkerboard")
+                             : StringView("SolidColor"));
+}
+
+Result<void> MaterialEditorPreferences::SetFlatBorder(bool showsBorder) noexcept {
+    return SetFlag(&MaterialEditorSettings::flatShowsBorder, MaterialFlatBorderTarget, showsBorder);
 }
 
 Result<void> MaterialEditorPreferences::SetFlag(bool MaterialEditorSettings::* flag,

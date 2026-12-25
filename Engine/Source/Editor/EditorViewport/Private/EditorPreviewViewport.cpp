@@ -57,6 +57,9 @@ constexpr Vec4 PreviewBannerPadding{8.0f, 0.0f, 8.0f, 0.0f};
 constexpr usize MinimumProfilesToStep = 2;
 
 // 자식 자리의 평행 이동이다.
+// 끼운 화면은 3D 화면 바로 위, 안내 글 아래에 선다.
+constexpr usize ReplacementChildIndex = 1;
+
 constexpr ui::AffineTransform2D PreviewOffset(float x, float y) noexcept {
     return {1, 0, 0, 1, x, y};
 }
@@ -380,6 +383,69 @@ Result<void> EditorPreviewViewport::ArrangeCorners(const ui::Geometry& geometry,
     return arranged;
 }
 
+Result<void> EditorPreviewViewport::SetReplacement(SharedPtr<ui::Element> view,
+                                                   SharedPtr<ui::Element> toolBar) noexcept {
+    if (!view != !toolBar) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!initialized_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    ShowReplacement(false);
+    if (replacement_) {
+        (void)RemoveChild(*replacement_);
+        (void)RemoveChild(*replacementBar_);
+        replacement_.Reset();
+        replacementBar_.Reset();
+    }
+
+    if (!view) {
+        return Result<void>::Success();
+    }
+
+    view->SetVisibility(ui::Visibility::Collapsed);
+    toolBar->SetVisibility(ui::Visibility::Collapsed);
+    // 안내 글과 띠는 새 화면보다 위에 그린다.
+    if (auto added = TryInsertChild(ReplacementChildIndex, view); !added) {
+        return added;
+    }
+
+    if (auto added = TryAddChild(toolBar); !added) {
+        (void)RemoveChild(*view);
+        return added;
+    }
+
+    replacement_ = Move(view);
+    replacementBar_ = Move(toolBar);
+    return Result<void>::Success();
+}
+
+void EditorPreviewViewport::ShowReplacement(bool isShown) noexcept {
+    if (isReplaced_ == isShown || !replacement_) {
+        return;
+    }
+
+    // 눌린 키의 뗌은 바뀐 화면이 받지 않는다.
+    EndRigDrag();
+    OnViewFocusLost();
+    dropHint_.Reset(*this);
+    isReplaced_ = isShown;
+    const ui::Visibility scene = isShown ? ui::Visibility::Collapsed : ui::Visibility::Visible;
+    const ui::Visibility other = isShown ? ui::Visibility::Visible : ui::Visibility::Collapsed;
+    view_->SetVisibility(scene);
+    toolBarHost_->SetVisibility(scene);
+    replacement_->SetVisibility(other);
+    replacementBar_->SetVisibility(other);
+    if (!isShown) {
+        view_->RequestRedraw();
+    }
+
+    UpdateHint();
+    InvalidateLayout();
+}
+
 const ui::CommandList* EditorPreviewViewport::Commands() const noexcept {
     return commands_.Get();
 }
@@ -575,7 +641,8 @@ void EditorPreviewViewport::BuildToolBar() noexcept {
 
 Vec2 EditorPreviewViewport::ComputeDesiredSize(float) const noexcept {
     // 독 칸이 크기를 정한다(viewport는 바라는 크기가 없다).
-    return toolBarHost_ ? Vec2{0.0f, toolBarHost_->GetDesiredSize().y} : Vec2{};
+    const ui::Element* bar = isReplaced_ ? replacementBar_.Get() : toolBarHost_.Get();
+    return bar != nullptr ? Vec2{0.0f, bar->GetDesiredSize().y} : Vec2{};
 }
 
 Result<void> EditorPreviewViewport::Arrange(const ui::Geometry& geometry) noexcept {
@@ -604,13 +671,15 @@ Result<void> EditorPreviewViewport::Arrange(const ui::Geometry& geometry) noexce
 
     UpdateHint();
     const float width = geometry.size.x;
-    const float desired = toolBarHost_->GetDesiredSize().y;
+    ui::Element& shownBar = isReplaced_ ? *replacementBar_ : *toolBarHost_;
+    ui::Element& shownView = isReplaced_ ? *replacement_ : *view_;
+    const float desired = shownBar.GetDesiredSize().y;
     const float bar = desired < geometry.size.y ? desired : geometry.size.y;
     const float below = geometry.size.y - bar;
-    Result<void> arranged = toolBarHost_->ArrangeIfNeeded(
-        geometry.MakeChild({width, bar}, PreviewOffset(0, 0), {}, {}));
+    Result<void> arranged =
+        shownBar.ArrangeIfNeeded(geometry.MakeChild({width, bar}, PreviewOffset(0, 0), {}, {}));
     if (arranged) {
-        arranged = view_->ArrangeIfNeeded(
+        arranged = shownView.ArrangeIfNeeded(
             geometry.MakeChild({width, below}, PreviewOffset(0, bar), {}, {}));
     }
 
@@ -634,6 +703,10 @@ Result<void> EditorPreviewViewport::Arrange(const ui::Geometry& geometry) noexce
 EditorPreviewHint EditorPreviewViewport::CurrentHint() const noexcept {
     if (!problem_.IsEmpty()) {
         return EditorPreviewHint::Problem;
+    }
+
+    if (isReplaced_) {
+        return isPreparing_ ? EditorPreviewHint::Preparing : EditorPreviewHint::None;
     }
 
     if (scene_ == nullptr || !registration_.IsActive()) {
@@ -706,7 +779,7 @@ bool EditorPreviewViewport::TryFrame() noexcept {
 
 bool EditorPreviewViewport::FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept {
     // 가린 탭은 트리에서 빠져 있다 — 그리지 않는다(STD308).
-    if (scene_ == nullptr || ui::Application::Find(*this) == nullptr) {
+    if (scene_ == nullptr || isReplaced_ || ui::Application::Find(*this) == nullptr) {
         return false;
     }
 
@@ -784,6 +857,10 @@ Result<void> EditorPreviewViewport::DrawSceneViewElements(const render::ViewDesc
 }
 
 ui::KeyReply EditorPreviewViewport::OnKeyEvent(const ui::KeyEvent& key) noexcept {
+    if (isReplaced_) {
+        return Element::OnKeyEvent(key);
+    }
+
     const bool down = key.input.type == input::InputEventType::KeyDown;
     const bool up = key.input.type == input::InputEventType::KeyUp;
     const bool plain = !key.chord.control && !key.chord.alt && !key.chord.shift;
@@ -948,7 +1025,7 @@ EditorPreviewViewport::AcceptedItem(const AssetDragOperation& operation) const n
 
 ui::DragOverReply EditorPreviewViewport::OnDragOver(const ui::DragEvent& event) noexcept {
     auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
-    if (operation == nullptr || !assetDrop_.accepts.IsBound()) {
+    if (operation == nullptr || isReplaced_ || !assetDrop_.accepts.IsBound()) {
         return ui::DragOverReply::Unhandled;
     }
 
@@ -968,7 +1045,8 @@ void EditorPreviewViewport::OnDragLeave(const ui::DragEvent& event) noexcept {
 bool EditorPreviewViewport::OnDrop(const ui::DragEvent& event) noexcept {
     dropHint_.Reset(*this);
     const auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
-    const AssetDragItem* item = operation != nullptr ? AcceptedItem(*operation) : nullptr;
+    const AssetDragItem* item =
+        operation != nullptr && !isReplaced_ ? AcceptedItem(*operation) : nullptr;
     if (item == nullptr) {
         return false;
     }

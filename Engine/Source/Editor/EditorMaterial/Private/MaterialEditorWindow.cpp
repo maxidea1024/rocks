@@ -361,6 +361,47 @@ Result<void> MaterialEditorWindow::BuildPalette(const MaterialEditorWindowArgs& 
                                *canvas_, args.editor->details.shaper);
 }
 
+Result<MaterialFlatServices>
+MaterialEditorWindow::MakeFlatServices(const MaterialEditorWindowArgs& args) noexcept {
+    const AssetEditorPreviewArgs& preview = args.editor->preview;
+    MaterialFlatServices services;
+    if (preview.scenes != nullptr) {
+        auto materials = MakeShellMaterialAccess(allocator_, *preview.scenes);
+        if (!materials) {
+            return Result<MaterialFlatServices>::Failure(materials.Error());
+        }
+
+        services.materials = Move(materials.Value());
+    }
+
+    if (preview.textures != nullptr) {
+        auto textures = MakeShellNodeTextureAccess(allocator_, *preview.textures);
+        if (!textures) {
+            return Result<MaterialFlatServices>::Failure(textures.Error());
+        }
+
+        services.textures = Move(textures.Value());
+    }
+
+    services.renderer = preview.renderer;
+    if (args.openSettings != nullptr && args.openSettings->IsBound() &&
+        preview.settings != nullptr) {
+        services.openSettings = Delegate<void()>::CreateLambda(
+            [open = args.openSettings, settings = preview.settings]() noexcept {
+                open->Execute(*settings);
+            });
+    }
+
+    if (!services.CanDraw()) {
+        Log::Info(LogEditorMaterial,
+                  "The material {Asset} has no preview as a User Interface material: this run "
+                  "cannot draw it",
+                  asset_);
+    }
+
+    return Result<MaterialFlatServices>::Success(Move(services));
+}
+
 Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& args) noexcept {
     const SharedPtr<ui::TextShaper>& shaper = args.editor->details.shaper;
     auto docks = SharedPtr<ui::DockManager>::TryMake(allocator_, allocator_);
@@ -369,8 +410,13 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
         return Result<void>::Failure(!docks ? docks.Error() : preview.Error());
     }
 
-    if (auto built =
-            preview.Value()->Build(*args.editor, *args.preferences, apply_.Get(), args.viewports);
+    auto flat = MakeFlatServices(args);
+    if (!flat) {
+        return Result<void>::Failure(flat.Error());
+    }
+
+    if (auto built = preview.Value()->Build(*args.editor, *args.preferences, apply_.Get(),
+                                            args.viewports, Move(flat.Value()));
         !built) {
         return built;
     }
@@ -1010,6 +1056,11 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
 
     // 노드 보기(12.5b절): 고른 노드가 뷰포트의 메시에 보이고 멈추면 돌아온다.
     if (!SelfCheckNodeViewing(context)) {
+        passed = false;
+    }
+
+    // 평면 화면(12.5c절): UI 도메인으로 바꾸면 3D 대신 보인다.
+    if (!SelfCheckFlatPreview(context)) {
         passed = false;
     }
 

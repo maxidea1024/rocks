@@ -33,7 +33,7 @@
 
   | 때 | 글 |
   |---|---|
-  | 도메인이 Surface가 아님 | "The preview supports Surface materials only." — 도형은 보이지 않는다 |
+  | 도메인이 Surface도 User Interface도 아님 | "The preview supports Surface and User Interface materials only." — 도형은 보이지 않는다. UI 머티리얼은 평면 그림이다(12.5c절) |
   | 머티리얼 로드·해석 실패, 셰이더 컴파일 실패 | "The material could not be shown. See the Output Log for details." |
   | 메시 로드 실패 | "The preview mesh could not be shown. See the Output Log for details." |
 

@@ -73,6 +73,15 @@ public:
     //   if (!editing) { /* 안내 글을 보인다 */ }
     virtual Result<UniquePtr<SettingsSectionEditing>>
     EditSection(config::ConfigContext& config, ModuleLoader& modules, TypeId type) noexcept = 0;
+
+    // 설정 struct type의 절을 설정 화면에서 보인다(31장 세부 18 — UE ISettingsModule::ShowViewer).
+    // branch가 `Editor`면 Editor Preferences, 아니면 Project Settings 패널을 앞에 세우고 그 절을
+    // 고른다. config는 셸의 설정이다. 오류: 등록되지 않은 설정이나 화면에 서지 않는 절 NotFound,
+    // 패널을 열지 못함(그 오류). 원인은 이 모듈이 LogSettingsEditor로 남긴다.
+    //
+    // 사용 예(편집기의 "Settings" 메뉴 항목):
+    //   (void)settings->ShowSection(config, GeneratedType<ProbeSettings>::Id());
+    virtual Result<void> ShowSection(config::ConfigContext& config, TypeId type) noexcept = 0;
 };
 
 } // namespace rocks::editor

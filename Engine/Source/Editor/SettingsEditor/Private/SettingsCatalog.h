@@ -44,6 +44,13 @@ public:
     // type의 절이다(없으면 null). 다음 Build까지 유효하다.
     const SettingsCatalogSection* Find(TypeId type) const noexcept;
 
+    // branch의 설정이 서는 화면이다.
+    static SettingsContainer ContainerOf(StringView branch) noexcept;
+    // 목록을 만들지 않고 type이 서는 화면을 찾는다. 오류: 등록되지 않은 설정 NotFound,
+    // GetSettingsTypes의 오류.
+    static Result<SettingsContainer>
+    FindContainer(Allocator& allocator, const config::ConfigContext& config, TypeId type) noexcept;
+
     // branch의 기본 범주다.
     static StringView DefaultCategory(StringView branch) noexcept;
 

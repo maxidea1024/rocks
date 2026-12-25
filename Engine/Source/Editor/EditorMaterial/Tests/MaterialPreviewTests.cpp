@@ -3,6 +3,7 @@
 #include "../Private/Preview/MaterialEditorPreferences.h"
 #include "../Private/Preview/MaterialPreview.h"
 #include "../Private/Preview/MaterialPreviewToolBar.h"
+#include "MaterialFlatTestSupport.h"
 #include "MaterialPreviewTestSupport.h"
 
 #include <Base/Compiler.h>
@@ -139,8 +140,66 @@ TEST(MaterialPreview_TellsLiveUpdateIsOff) {
     flow.Value()->Stop();
 }
 
-// 노드 하나를 보는 동안에는 메시에 쓸 수 없는 도메인도 보인다. UI와 Post Process는 노드도 그
-// 도메인이라 그대로 보이지 않는다(12.5b절 MED49). 띠는 멈추면 사라진다.
+// UI 도메인은 평면 화면이고 그동안 메시는 숨는다. Live Update를 끄면 편집한 도메인이 아니라 화면에
+// 있는 판의 도메인을 따른다(12.5c절 MED54).
+TEST(MaterialPreview_SwitchesToTheFlatScreen) {
+    MaterialBench bench;
+    Allocator& allocator = bench.env.allocator;
+    material_flat_test::FlatFakes fakes(allocator);
+    auto flow = SharedPtr<MaterialApplyFlow>::TryMake(allocator, allocator);
+    REQUIRE(bench.ok && bench.WriteMesh(PreviewMeshA) && fakes.ok && flow);
+    REQUIRE(flow.Value()->Start(
+        {.material = FixedId(PreviewMaterialId), .preferences = &bench.preferences}));
+    REQUIRE(fakes.materials->Finish(MaterialDomain::Surface));
+    REQUIRE(bench.preview->Build(bench.Args(), bench.preferences, flow.Value().Get(), nullptr,
+                                 fakes.Services()));
+    editor::EditorPreviewViewport& viewport = *bench.preview->Viewport();
+    CHECK(bench.preview->Flat() && !bench.preview->IsFlatShown() && bench.IsMeshVisible());
+    CHECK(fakes.materials->held == 0);
+
+    // 새 판이 올 때까지 준비 중이다.
+    REQUIRE(bench.WriteDomain(MaterialDomain::UserInterface));
+    bench.SceneFrame();
+    CHECK(bench.preview->IsFlatShown() && viewport.IsReplacementShown());
+    CHECK(!bench.IsMeshVisible() && viewport.Hint() == EditorPreviewHint::Preparing);
+    CHECK(fakes.materials->held == 1);
+    REQUIRE(fakes.materials->Finish(MaterialDomain::UserInterface));
+    bench.SceneFrame();
+    CHECK(bench.preview->Problem() == MaterialPreviewProblem::None);
+    CHECK(viewport.Hint() == EditorPreviewHint::None && bench.preview->Flat()->Image()->Brush());
+
+    // 노드를 보아도 UI 머티리얼이다.
+    bench.preview->SetViewedNode(Guid{0x4d53, 2}, Invariant("Previewing: Add"));
+    CHECK(bench.preview->IsFlatShown() && viewport.IsBannerShown());
+    bench.preview->SetViewedNode({}, Text());
+
+    flow.Value()->SetLive(false);
+    REQUIRE(bench.WriteDomain(MaterialDomain::Surface));
+    bench.SceneFrame();
+    CHECK(bench.preview->IsFlatShown() && viewport.IsNoticeShown());
+    REQUIRE(fakes.materials->Finish(MaterialDomain::Surface));
+    bench.SceneFrame();
+    CHECK(!bench.preview->IsFlatShown() && !viewport.IsReplacementShown());
+    CHECK(bench.IsMeshVisible() && fakes.materials->held == 0);
+    CHECK(!bench.preview->NeedsFrames());
+
+    flow.Value()->SetLive(true);
+    REQUIRE(bench.WriteDomain(MaterialDomain::UserInterface));
+    bench.SceneFrame();
+    CHECK(bench.preview->IsFlatShown());
+    REQUIRE(bench.WriteDomain(MaterialDomain::PostProcess));
+    bench.SceneFrame();
+    CHECK(!bench.preview->IsFlatShown() && !bench.IsMeshVisible());
+    CHECK(bench.preview->Problem() == MaterialPreviewProblem::Domain);
+
+    bench.preview->Release();
+    CHECK(fakes.IsClean());
+    flow.Value()->Stop();
+}
+
+// 노드 하나를 보는 동안에는 메시에 쓸 수 없는 도메인도 보인다. Post Process는 노드도 그 도메인이라
+// 그대로 보이지 않는다(12.5b절 MED49). 평면 화면을 만들 수 없는 실행이면 UI 도메인은 문제다. 띠는
+// 멈추면 사라진다.
 TEST(MaterialPreview_ViewedNodeDomain) {
     MaterialBench bench;
     REQUIRE(bench.ok && bench.WriteMesh(PreviewMeshA));
@@ -155,7 +214,8 @@ TEST(MaterialPreview_ViewedNodeDomain) {
 
     REQUIRE(bench.WriteDomain(MaterialDomain::UserInterface));
     bench.SceneFrame();
-    CHECK(bench.preview->Problem() == MaterialPreviewProblem::Domain);
+    CHECK(bench.preview->Problem() == MaterialPreviewProblem::Material);
+    CHECK(!bench.IsMeshVisible());
     REQUIRE(bench.WriteDomain(MaterialDomain::PostProcess));
     bench.SceneFrame();
     CHECK(bench.preview->Problem() == MaterialPreviewProblem::Domain);

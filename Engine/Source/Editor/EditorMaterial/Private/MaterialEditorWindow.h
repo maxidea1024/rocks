@@ -3,6 +3,8 @@
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 
+#include "Preview/MaterialSettingsOpener.h"
+
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector2.h>
@@ -19,6 +21,7 @@
 namespace rocks {
 
 class MaterialCookCatalog;
+struct FieldValue;
 
 } // namespace rocks
 
@@ -71,9 +74,11 @@ class MaterialPreview;
 class MaterialStatsListing;
 struct MaterialApplyErrors;
 struct MaterialDiagnosisChange;
+struct MaterialFlatServices;
 class MessageLogListView;
 class PreviewSceneTab;
 class ShellExtensions;
+struct CommandResult;
 struct GraphContextMenuContext;
 struct PanelSelfCheckContext;
 
@@ -110,6 +115,9 @@ struct MaterialEditorWindowArgs {
     // 미리보기에서 바꾼 조명을 저장하고 Preview Scene Settings 탭의 내용을 만드는 모듈이다(없으면
     // 바꾼 조명은 그 창에만 남고 탭이 없다).
     EditorViewportModuleApi* viewports = nullptr;
+    // 머티리얼 편집기 설정 화면을 여는 함수다(12.5c절 MED58 — 없거나 비면 Settings 항목이 없다).
+    // 창보다 오래 산다.
+    const MaterialSettingsOpener* openSettings = nullptr;
 };
 
 // 머티리얼 편집기 창 내용이다(Docs/Design/MaterialEditor 5.8절 ME1c1 — UE FMaterialEditor의 탭
@@ -305,6 +313,8 @@ private:
     // Update의 진단 부분이다.
     void RefreshDiagnosis() noexcept;
     Result<void> BuildDocks(const MaterialEditorWindowArgs& args) noexcept;
+    // UI 머티리얼의 평면 화면이 쓸 셸 서비스다(없는 것은 비어 있다).
+    Result<MaterialFlatServices> MakeFlatServices(const MaterialEditorWindowArgs& args) noexcept;
     // Preview Scene Settings 탭을 등록한다(MaterialEditorWindowPreviewScene.cpp). 뷰포트 모듈이
     // 없으면 아무것도 하지 않는다.
     Result<void> RegisterPreviewScene(const MaterialEditorWindowArgs& args,
@@ -385,6 +395,12 @@ private:
     // 바뀌고 멈추면 돌아온다. 보는 노드를 지우면 멈춘다. 그래프는 처음과 같아진다. 읽기 전용이거나
     // 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckNodeViewing(const PanelSelfCheckContext& context) noexcept;
+    // 평면 화면 self-check다(MaterialEditor 12.5c절): 도메인을 User Interface로 바꾸면 평면 화면이
+    // 보이고, 되돌리면 3D 화면으로 돌아온다. 그래프와 설정은 처음과 같아진다. 읽기 전용이거나
+    // 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckFlatPreview(const PanelSelfCheckContext& context) noexcept;
+    // self-check가 머티리얼의 field를 편집 명령으로 바꾼다(undo 하나). field가 없으면 Failed다.
+    CommandResult WriteMaterialField(StringView field, const FieldValue& value) noexcept;
     // 그래프에서 아무것도 없는 자리다(창 좌표, 없으면 빈 Optional).
     Optional<Vec2> EmptyGraphPoint() const noexcept;
     // 결과 노드에 있는 핀이 규칙이 보이라고 한 핀과 같은지다.

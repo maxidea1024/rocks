@@ -916,6 +916,7 @@ TEST(WorldIntegration_MaterialRenderCacheRefresh) {
     CHECK(cache.HasReadyNext() && rig.InfoOf(RootMaterial).desc == old.desc);
     CHECK(rig.PublishAll(MaterialNextVerdict::Wait) == 0 && rig.changed.IsEmpty());
     CHECK(cache.HasReadyNext() && rig.InfoOf(RootMaterial).desc == old.desc);
+    CHECK(old.version != 0 && rig.InfoOf(RootMaterial).version == old.version);
 
     CHECK(rig.PublishAll() == 1);
     REQUIRE(rig.changed.Size() == 1);
@@ -924,6 +925,7 @@ TEST(WorldIntegration_MaterialRenderCacheRefresh) {
     REQUIRE(fresh.state == MaterialRenderState::Ready && fresh.desc != nullptr);
     REQUIRE(fresh.subsurfaceProfileAssets.Size() == 2 && old.subsurfaceProfileAssets.Size() == 2);
     CHECK(fresh.desc != old.desc && fresh.subsurfaceProfileAssets[0] == FixedId(ProfileB));
+    CHECK(fresh.version != 0 && fresh.version != old.version);
     CHECK(fresh.subsurfaceProfileSettings[0].meanFreePathDistance == DistanceB);
     CHECK(!old.refreshFailed && !fresh.refreshFailed);
     CHECK(old.subsurfaceProfileAssets[0] == FixedId(ProfileA) &&

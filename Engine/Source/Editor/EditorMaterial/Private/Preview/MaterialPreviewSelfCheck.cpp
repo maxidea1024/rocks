@@ -6,6 +6,7 @@
 
 #include "MaterialPreview.h"
 
+#include "../Apply/MaterialApplyFlow.h"
 #include "../EditorMaterialLog.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -38,6 +39,8 @@ constexpr StringView MaterialPreviewArrowCaptureName = "MaterialLightArrow.ppm";
 constexpr StringView MaterialPreviewMenuCaptureName = "MaterialPreviewSceneMenu.ppm";
 constexpr StringView MaterialPreviewNoPostCaptureName = "MaterialPreviewNoPost.ppm";
 constexpr StringView MaterialPreviewSkeletalCaptureName = "MaterialSkeletalMesh.ppm";
+constexpr StringView MaterialFlatCaptureName = "MaterialFlatPreview.ppm";
+constexpr StringView MaterialFlatMenuCaptureName = "MaterialFlatMenu.ppm";
 // self-test가 메시·머티리얼 준비를 기다리는 상한(초)이다(실패 판정만 — 준비 신호로 끝난다).
 constexpr double MaterialPreviewReadySeconds = 300.0;
 // 구를 큐브로 바꿨을 때 바뀌어야 하는 창 그림의 몫이다(창의 5분의 1인 미리보기에서 두 도형의
@@ -97,24 +100,40 @@ bool CaptureSlotMenu(ui::Element& viewport, MaterialPreviewShape shape,
     return shown;
 }
 
-// 툴바의 프로필 메뉴를 펼쳐 캡처한다.
-bool CaptureSceneMenu(ui::Element& viewport, const PanelSelfCheckContext& context) noexcept {
-    ui::ToolBarComboButton* combo = FindIconCombo(viewport, panel_icons::PreviewScene);
+// 아이콘이 icon인 툴바 메뉴를 펼쳐 캡처한다.
+bool CaptureToolBarMenu(ui::Element& root, const ui::VectorImageKey& icon, StringView capture,
+                        const PanelSelfCheckContext& context) noexcept {
+    ui::ToolBarComboButton* combo = FindIconCombo(root, icon);
     if (combo == nullptr || !combo->Open()) {
         return false;
     }
 
     const bool shown = context.drawFrames.Execute() && combo->MenuContent() != nullptr &&
-                       context.capture.Execute(MaterialPreviewMenuCaptureName);
+                       context.capture.Execute(capture);
     combo->Close();
     return shown;
+}
+
+// isShown()이 참이 될 때까지 프레임을 그린다. 문제가 생기거나(hasFailed) 너무 오래 걸리면 거짓이다.
+template <class IsShown, class HasFailed>
+bool DrawUntil(const PanelSelfCheckContext& context, const IsShown& isShown,
+               const HasFailed& hasFailed) noexcept {
+    const double frequency = static_cast<double>(platform::MonotonicTickFrequency());
+    const uint64 start = platform::MonotonicTicks();
+    while (!isShown()) {
+        const double elapsed = static_cast<double>(platform::MonotonicTicks() - start) / frequency;
+        if (hasFailed() || elapsed > MaterialPreviewReadySeconds || !context.drawFrames.Execute()) {
+            return false;
+        }
+    }
+
+    // 마지막으로 올라온 자원까지 그린 다음 프레임을 찍는다.
+    return context.drawFrames.Execute();
 }
 
 } // namespace
 
 bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexcept {
-    const double frequency = static_cast<double>(platform::MonotonicTickFrequency());
-    const uint64 start = platform::MonotonicTicks();
     const auto isShown = [this]() noexcept {
         MaterialRenderInfo info;
         const MaterialRenderCache* materials = scenes_->Materials();
@@ -125,16 +144,33 @@ bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexc
         return !viewport_->IsFramePending() && viewport_->Hint() == EditorPreviewHint::None &&
                viewport_->View().HasSceneImage() && !scenes_->IsContentLoading() && isMaterialReady;
     };
-    while (!isShown()) {
-        const double elapsed = static_cast<double>(platform::MonotonicTicks() - start) / frequency;
-        if (problem_ != MaterialPreviewProblem::None || elapsed > MaterialPreviewReadySeconds ||
-            !context.drawFrames.Execute()) {
-            return false;
-        }
+    return DrawUntil(context, isShown,
+                     [this]() noexcept { return problem_ != MaterialPreviewProblem::None; });
+}
+
+bool MaterialPreview::SelfCheckFlat(const PanelSelfCheckContext& context) noexcept {
+    const auto isShown = [this]() noexcept {
+        // 앞 판의 그림이 남아 있을 수 있으므로 사본을 쓰고 새 판이 올 때까지 기다린다.
+        return IsFlatShown() && viewport_->Hint() == EditorPreviewHint::None &&
+               !flat_->Image()->IsWaiting() && flat_->Image()->Brush() &&
+               flat_->View()->IsPainted() && !scenes_->IsContentLoading() &&
+               (applying_ == nullptr || !applying_->IsUpdating());
+    };
+    if (!DrawUntil(context, isShown,
+                   [this]() noexcept { return problem_ != MaterialPreviewProblem::None; })) {
+        return false;
     }
 
-    // 마지막으로 올라온 자원까지 그린 다음 프레임을 찍는다.
-    return context.drawFrames.Execute();
+    (void)HasChanged(context, 0.0f);
+    const MaterialFlatLook before = flat_->Look();
+    flat_->ShowLook(MaterialPreviewBackground::Checkerboard, true);
+    const bool passed = context.drawFrames.Execute() &&
+                        HasChanged(context, MaterialPreviewMinimumChange) &&
+                        context.capture.Execute(MaterialFlatCaptureName) &&
+                        CaptureToolBarMenu(*flat_->ToolBar().Root(), MaterialFlatViewIcon,
+                                           MaterialFlatMenuCaptureName, context);
+    flat_->ShowLook(before.background, before.showsBorder);
+    return passed;
 }
 
 bool MaterialPreview::CaptureLightArrow(const PanelSelfCheckContext& context) noexcept {
@@ -245,7 +281,9 @@ bool MaterialPreview::SelfCheck(const PanelSelfCheckContext& context) noexcept {
                       HasChanged(context, 0.0f),
                   "the preview shows its material") &&
            expect(CaptureLightArrow(context), "turning the light shows its direction") &&
-           expect(CaptureSceneMenu(*viewport_, context), "the preview scene menu opens") &&
+           expect(CaptureToolBarMenu(*viewport_, panel_icons::PreviewScene,
+                                     MaterialPreviewMenuCaptureName, context),
+                  "the preview scene menu opens") &&
            expect(CheckPostProcessing(context), "post processing changes the picture") &&
            expect(showsShape(MaterialPreviewShape::Cube, MaterialPreviewCubeCaptureName),
                   "the cube shows the material") &&

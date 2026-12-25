@@ -175,7 +175,7 @@ bool MaterialEditorWindow::NeedsDiagnosis() const noexcept {
 }
 
 bool MaterialEditorWindow::NeedsFrames() const noexcept {
-    return NeedsDiagnosis() ||
+    return NeedsDiagnosis() || (preview_ && !released_ && preview_->NeedsFrames()) ||
            (nodePreviews_ && !released_ && nodePreviews_->NeedsFrames(CanReadGraph()));
 }
 

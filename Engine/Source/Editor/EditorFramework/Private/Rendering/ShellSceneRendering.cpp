@@ -780,6 +780,22 @@ const MaterialRenderCache* ShellSceneRendering::Materials() const noexcept {
     return caches_ != nullptr ? &caches_->Materials() : nullptr;
 }
 
+Result<void> ShellSceneRendering::AcquireMaterial(AssetId material) noexcept {
+    return caches_ != nullptr ? caches_->Materials().Acquire(material)
+                              : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+void ShellSceneRendering::ReleaseMaterial(AssetId material) noexcept {
+    if (caches_ == nullptr || caches_->Materials().IsShutDown()) {
+        return;
+    }
+
+    if (auto released = caches_->Materials().Release(material); !released) {
+        Log::Error(LogEditorFramework, "A previewed material could not be released ({Error})",
+                   ErrorCodeName(released.Error()));
+    }
+}
+
 bool ShellSceneRendering::IsContentLoading() const noexcept {
     return connection_ != nullptr && (SceneLoadsInFlight(*connection_, *caches_, *textures_) ||
                                       connection_->IsWaitingForMaterialShaders());

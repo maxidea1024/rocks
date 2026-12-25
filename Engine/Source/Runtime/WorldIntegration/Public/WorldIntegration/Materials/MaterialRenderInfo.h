@@ -31,6 +31,9 @@ ROCKS_WORLDINTEGRATION_API const char* MaterialRenderStateName(MaterialRenderSta
 // artifact span은 캐시가 잡은 lease가 살린다(RenderMaterialDesc 수명 규칙).
 struct MaterialRenderInfo {
     MaterialRenderState state = MaterialRenderState::Loading;
+    // 판마다 다른 번호다(0은 항목이 없음). desc를 옮겨 만든 것(에디터의 UI 머티리얼 미리보기)이
+    // 새 판인지 안다. 텍스처만 새 판이 되면 그대로다.
+    uint64 version = 0;
     ErrorCode error = ErrorCode::None;
     const render::RenderMaterialDesc* desc = nullptr;
     // desc.textures 칸마다 텍스처 에셋 id다(null이면 텍스처 없음 — 요청 실패 칸 포함). desc와 같은

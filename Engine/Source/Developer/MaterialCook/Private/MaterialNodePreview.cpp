@@ -14,6 +14,7 @@
 #include <MaterialCook/MaterialTranslationLinker.h>
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
+#include <MaterialCook/UiMaterialLimit.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 
 // 노드 미리보기 만들기다(Docs/Design/MaterialEditor 12.5b절). 규칙은 공개 헤더 주석을 따른다.
@@ -86,16 +87,15 @@ Result<void> TakeProblem(const nodegraph::GraphDiagnosticList& diagnostics,
     return out.problem.TryAssign(NoReasonMessage);
 }
 
-// UI 렌더러가 그리지 못하는 값을 읽으면 그 까닭이다(UiToolkit 41.11절). 그릴 수 있으면 비었다.
-StringView FindUiLimit(const material::MaterialArtifact& artifact) noexcept {
-    if (!artifact.collections.IsEmpty()) {
+// 그리지 못하는 까닭의 글이다. 그릴 수 있으면 비었다.
+StringView LimitMessage(UiMaterialLimit limit) noexcept {
+    switch (limit) {
+    case UiMaterialLimit::ParameterCollection:
         return CollectionMessage;
-    }
-
-    for (const material::MaterialTextureSlot& slot : artifact.textures) {
-        if (slot.kind != material::MaterialTextureKind::Texture2D) {
-            return TextureKindMessage;
-        }
+    case UiMaterialLimit::TextureKind:
+        return TextureKindMessage;
+    case UiMaterialLimit::None:
+        break;
     }
 
     return {};
@@ -139,7 +139,7 @@ Result<void> LinkNodePreview(Allocator& allocator, const MaterialNodePreviewInpu
         return made;
     }
 
-    if (const StringView limit = FindUiLimit(artifact); !limit.IsEmpty()) {
+    if (const StringView limit = LimitMessage(FindUiMaterialLimit(artifact)); !limit.IsEmpty()) {
         return out.problem.TryAssign(limit);
     }
 

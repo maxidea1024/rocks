@@ -43,14 +43,23 @@ namespace rocks::editor {
 namespace {
 
 constexpr StringView MaterialPreviewWorldName = "MaterialPreview";
-constexpr TextLiteral MaterialPreviewDomainText = Loc(
-    "MaterialEditor.Preview.DomainNotSupported", "The preview supports Surface materials only.");
+constexpr TextLiteral MaterialPreviewDomainText =
+    Loc("MaterialEditor.Preview.DomainNotSupported",
+        "The preview supports Surface and User Interface materials only.");
 constexpr TextLiteral MaterialPreviewMaterialText =
     Loc("MaterialEditor.Preview.MaterialFailed",
         "The material could not be shown. See the Output Log for details.");
 constexpr TextLiteral MaterialPreviewMeshText =
     Loc("MaterialEditor.Preview.MeshFailed",
         "The preview mesh could not be shown. See the Output Log for details.");
+constexpr TextLiteral MaterialPreviewTextureText =
+    Loc("MaterialEditor.Preview.TextureFailed",
+        "A texture of the material could not be shown. See the Output Log for details.");
+constexpr TextLiteral MaterialPreviewCollectionText =
+    Loc("MaterialEditor.Preview.ParameterCollection",
+        "User Interface materials cannot read parameter collections.");
+constexpr TextLiteral MaterialPreviewTextureKindText = Loc(
+    "MaterialEditor.Preview.TextureKind", "User Interface materials can only read 2D textures.");
 constexpr TextLiteral MaterialPreviewOldText =
     Loc("MaterialEditor.Preview.OldVersion",
         "The latest changes could not be shown. See the Output Log for details.");
@@ -77,6 +86,12 @@ Text ProblemText(MaterialPreviewProblem problem) noexcept {
         return Text(MaterialPreviewMeshText);
     case MaterialPreviewProblem::Material:
         return Text(MaterialPreviewMaterialText);
+    case MaterialPreviewProblem::Texture:
+        return Text(MaterialPreviewTextureText);
+    case MaterialPreviewProblem::ParameterCollection:
+        return Text(MaterialPreviewCollectionText);
+    case MaterialPreviewProblem::TextureKind:
+        return Text(MaterialPreviewTextureKindText);
     case MaterialPreviewProblem::None:
         break;
     }
@@ -95,6 +110,23 @@ Text NoticeText(MaterialPreviewNotice notice) noexcept {
     }
 
     return Text();
+}
+
+MaterialPreviewProblem ProblemOf(MaterialFlatProblem problem) noexcept {
+    switch (problem) {
+    case MaterialFlatProblem::Material:
+        return MaterialPreviewProblem::Material;
+    case MaterialFlatProblem::Texture:
+        return MaterialPreviewProblem::Texture;
+    case MaterialFlatProblem::ParameterCollection:
+        return MaterialPreviewProblem::ParameterCollection;
+    case MaterialFlatProblem::TextureKind:
+        return MaterialPreviewProblem::TextureKind;
+    case MaterialFlatProblem::None:
+        break;
+    }
+
+    return MaterialPreviewProblem::None;
 }
 
 uint64 SlotBit(usize slot) noexcept {
@@ -117,8 +149,8 @@ MaterialPreview::~MaterialPreview() noexcept {
 
 Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
                                     MaterialEditorPreferences& preferences,
-                                    MaterialApplyFlow* applying,
-                                    EditorViewportModuleApi* viewports) noexcept {
+                                    MaterialApplyFlow* applying, EditorViewportModuleApi* viewports,
+                                    MaterialFlatServices&& flat) noexcept {
     const AssetDocument* document =
         editor.details.document != nullptr ? editor.details.document->AsAssetDocument() : nullptr;
     if (document == nullptr) {
@@ -143,6 +175,7 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
     }
 
     edited_ = edited.Value();
+    shownDomain_ = edited_.domain;
     choice_ = InitialMaterialPreviewChoice(edited_.mesh, preferences.Values());
     auto viewport = SharedPtr<EditorPreviewViewport>::TryMake(
         allocator_, allocator_, editor.details.shaper,
@@ -182,6 +215,21 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
     }
 
     host_ = editor.preview.worlds;
+    materials_ = flat.materials;
+    if (flat.CanDraw()) {
+        auto made = MaterialFlatPreview::Create(allocator_, shaper_, preferences, Move(flat));
+        const Result<void> placed =
+            made ? viewport_->SetReplacement(made.Value()->View(), made.Value()->ToolBar().Root())
+                 : Result<void>::Failure(made.Error());
+        if (placed) {
+            flat_ = Move(made.Value());
+        } else {
+            Log::Error(LogEditorMaterial,
+                       "The preview of User Interface materials could not be built ({Error})",
+                       ErrorCodeName(placed.Error()));
+        }
+    }
+
     MaterialPreview* self = this;
     viewport_->SetTargetBounds(EditorPreviewViewport::TargetBounds::CreateLambda(
         [self]() noexcept { return self->TargetBounds(); }));
@@ -193,6 +241,7 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
                  self->Choose({.shape = MaterialPreviewShape::Mesh, .mesh = item.asset});
              })});
     viewport_->SetScene(scene_.Get());
+    UpdateScreen();
     Show(choice_);
     return Result<void>::Success();
 }
@@ -226,8 +275,15 @@ void MaterialPreview::Release() noexcept {
         viewport_->SetScene(nullptr);
         viewport_->SetTargetBounds({});
         viewport_->SetAssetDrop({});
+        (void)viewport_->SetReplacement({}, {});
     }
 
+    if (flat_) {
+        flat_->Release();
+        flat_.Reset();
+    }
+
+    materials_.Reset();
     mesh_.Forget();
     scene_.Reset();
     document_ = nullptr;
@@ -256,12 +312,43 @@ Result<MaterialPreview::EditedValues> MaterialPreview::ReadEdited() const noexce
 }
 
 bool MaterialPreview::IsDomainShown() const noexcept {
-    if (viewedNode_ == Guid{}) {
-        return edited_.domain == MaterialDomain::Surface;
+    return viewedNode_ == Guid{} ? shownDomain_ == MaterialDomain::Surface
+                                 : shownDomain_ != MaterialDomain::PostProcess;
+}
+
+bool MaterialPreview::IsMeshShown() const noexcept {
+    return !isFlat_ && IsDomainShown();
+}
+
+void MaterialPreview::UpdateScreen() noexcept {
+    const MaterialFlatReading version =
+        materials_ ? materials_->Read(shownAsset_) : MaterialFlatReading{};
+    const bool isKnown = version.state == MaterialFlatState::Ready;
+    // 편집한 값이 화면에 갈 길이 없으면 화면에 있는 판을 따른다.
+    const bool followsEdits = applying_ == nullptr ||
+                              (applying_->IsLive() && (!applying_->HasUnapplied() ||
+                                                       !(shownAsset_ == document_->GetAssetId())));
+    if (followsEdits) {
+        shownDomain_ = edited_.domain;
+    } else if (isKnown) {
+        shownDomain_ = version.domain;
     }
 
-    return edited_.domain != MaterialDomain::UserInterface &&
-           edited_.domain != MaterialDomain::PostProcess;
+    const bool isFlat = shownDomain_ == MaterialDomain::UserInterface;
+    isDomainPending_ = isKnown && !version.isRefreshFailed &&
+                       (version.domain == MaterialDomain::UserInterface) != isFlat;
+    if (isFlat != isFlat_) {
+        isFlat_ = isFlat;
+        viewport_->ShowReplacement(isFlat);
+    }
+
+    if (flat_) {
+        flat_->Show(isFlat ? shownAsset_ : AssetId{});
+    }
+
+    if (IsMeshShown() != isMeshPlaced_) {
+        PlaceMeshOrWarn();
+    }
 }
 
 void MaterialPreview::SetViewedNode(Guid node, const Text& banner) noexcept {
@@ -277,6 +364,7 @@ void MaterialPreview::SetViewedNode(Guid node, const Text& banner) noexcept {
     viewedNode_ = node;
     isSwitchingNode_ = applying_ != nullptr;
     if (scene_) {
+        UpdateScreen();
         UpdateProblem();
     }
 }
@@ -440,12 +528,21 @@ Result<void> MaterialPreview::PlaceMesh() noexcept {
     const Quatd rotation = choice_.shape == MaterialPreviewShape::Plane
                                ? MaterialPreviewPlaneRotation.ToQuaternion()
                                : Quatd::Identity();
-    const bool isVisible = problem_ != MaterialPreviewProblem::Domain;
+    const bool isVisible = IsMeshShown();
+    isMeshPlaced_ = isVisible;
     return scene_->GetWorld().With<rocks::MeshComponent>(
         mesh_.Component(), [&rotation, isVisible](rocks::MeshComponent& value) noexcept {
             value.SetVisibility(isVisible);
             return value.SetRelativeRotation(rotation);
         });
+}
+
+void MaterialPreview::PlaceMeshOrWarn() noexcept {
+    if (auto set = PlaceMesh(); !set) {
+        Log::Warning(LogEditorMaterial, "The preview mesh could not be {State} ({Error})",
+                     isMeshPlaced_ ? StringView("shown") : StringView("hidden"),
+                     ErrorCodeName(set.Error()));
+    }
 }
 
 Result<void> MaterialPreview::SetSlots(usize first, usize count) noexcept {
@@ -470,10 +567,15 @@ Result<void> MaterialPreview::SetSlots(usize first, usize count) noexcept {
         });
 }
 
-void MaterialPreview::UpdateFrame(double) noexcept {
+void MaterialPreview::UpdateFrame(double seconds) noexcept {
     ReadDocument();
     UpdateKind();
     UpdateAsset();
+    UpdateScreen();
+    if (IsFlatShown()) {
+        flat_->Update(seconds);
+    }
+
     const Result<void> updated = mesh_.Update(0);
     if (!updated && !meshUpdateFailed_) {
         Log::Warning(LogEditorMaterial, "The preview mesh could not be updated ({Error})",
@@ -552,47 +654,22 @@ void MaterialPreview::UpdateProblem() noexcept {
         isSwitchingNode_ = false;
     }
 
-    MaterialPreviewProblem problem = MaterialPreviewProblem::None;
-    bool isOld = false;
-    bool isPreparing = false;
-    if (!IsDomainShown()) {
-        problem = MaterialPreviewProblem::Domain;
+    ScreenState screen;
+    if (isFlat_) {
+        screen = ReadFlatScreen();
+    } else if (IsDomainShown()) {
+        screen = ReadMeshScreen();
     } else {
-        const EditorPreviewMeshState mesh = mesh_.Read();
-        MaterialRenderInfo info;
-        const MaterialRenderCache* materials = scenes_ != nullptr ? scenes_->Materials() : nullptr;
-        const bool isKnown = materials != nullptr && materials->Find(shownAsset_, info);
-        // 모든 슬롯을 껐으면 편집 중인 머티리얼을 기다리지 않는다.
-        const bool isWanted = !mesh.isLoaded || ShowsMaterial(mesh.slots);
-        const bool isMissing = isWanted && materials != nullptr && !isKnown && mesh.isLoaded &&
-                               !mesh.isPending && !scenes_->IsContentLoading();
-        if (!isMissing) {
-            unknownFrames_ = 0;
-        } else if (unknownFrames_ < MaterialRequestFrames) {
-            ++unknownFrames_;
-        }
-
-        if (meshMissing_ || (!mesh.isPending && !mesh.isLoaded)) {
-            problem = MaterialPreviewProblem::Mesh;
-        } else if (isWanted && ((isKnown && info.state == MaterialRenderState::Failed) ||
-                                unknownFrames_ == MaterialRequestFrames)) {
-            problem = MaterialPreviewProblem::Material;
-        } else {
-            isOld = isWanted && isKnown && info.refreshFailed;
-            // 셰이더가 서기 전에는 장면이 검거나 비어 보이고, 스킨 메시의 셰이더가 서기 전에는 기본
-            // 머티리얼이 보인다 — 준비 중임을 알린다.
-            isPreparing = isWanted && materials != nullptr &&
-                          (!isKnown || info.state != MaterialRenderState::Ready || isAdapting_ ||
-                           isSwitchingNode_);
-        }
+        screen.problem = MaterialPreviewProblem::Domain;
     }
 
     // 사본을 쓸 수 없는 머티리얼은 저장된 모습으로 보인다.
-    isOld = isOld || (applying_ != nullptr && applying_->IsLive() && applying_->HasUnapplied() &&
-                      shownAsset_ == document_->GetAssetId());
-    viewport_->SetPreparing(isPreparing);
+    screen.isOld =
+        screen.isOld || (applying_ != nullptr && applying_->IsLive() && applying_->HasUnapplied() &&
+                         shownAsset_ == document_->GetAssetId());
+    viewport_->SetPreparing(screen.isPreparing);
     MaterialPreviewNotice notice = MaterialPreviewNotice::None;
-    if (isOld) {
+    if (screen.isOld) {
         notice = MaterialPreviewNotice::OldVersion;
     } else if (applying_ != nullptr && !applying_->IsLive()) {
         notice = MaterialPreviewNotice::LiveUpdateOff;
@@ -603,21 +680,56 @@ void MaterialPreview::UpdateProblem() noexcept {
         viewport_->SetNotice(NoticeText(notice));
     }
 
-    if (problem == problem_) {
-        return;
+    if (screen.problem != problem_) {
+        problem_ = screen.problem;
+        viewport_->SetProblem(ProblemText(problem_));
+    }
+}
+
+MaterialPreview::ScreenState MaterialPreview::ReadMeshScreen() noexcept {
+    ScreenState screen;
+    const EditorPreviewMeshState mesh = mesh_.Read();
+    MaterialRenderInfo info;
+    const MaterialRenderCache* materials = scenes_ != nullptr ? scenes_->Materials() : nullptr;
+    const bool isKnown = materials != nullptr && materials->Find(shownAsset_, info);
+    // 모든 슬롯을 껐으면 편집 중인 머티리얼을 기다리지 않는다.
+    const bool isWanted = !mesh.isLoaded || ShowsMaterial(mesh.slots);
+    const bool isMissing = isWanted && materials != nullptr && !isKnown && mesh.isLoaded &&
+                           !mesh.isPending && !scenes_->IsContentLoading();
+    if (!isMissing) {
+        unknownFrames_ = 0;
+    } else if (unknownFrames_ < MaterialRequestFrames) {
+        ++unknownFrames_;
     }
 
-    const bool wasHidden = problem_ == MaterialPreviewProblem::Domain;
-    const bool isHidden = problem == MaterialPreviewProblem::Domain;
-    problem_ = problem;
-    viewport_->SetProblem(ProblemText(problem));
-    if (wasHidden != isHidden) {
-        if (auto set = PlaceMesh(); !set) {
-            Log::Warning(LogEditorMaterial, "The preview mesh could not be {State} ({Error})",
-                         isHidden ? StringView("hidden") : StringView("shown"),
-                         ErrorCodeName(set.Error()));
-        }
+    if (meshMissing_ || (!mesh.isPending && !mesh.isLoaded)) {
+        screen.problem = MaterialPreviewProblem::Mesh;
+    } else if (isWanted && ((isKnown && info.state == MaterialRenderState::Failed) ||
+                            unknownFrames_ == MaterialRequestFrames)) {
+        screen.problem = MaterialPreviewProblem::Material;
+    } else {
+        screen.isOld = isWanted && isKnown && info.refreshFailed;
+        // 셰이더가 서기 전에는 장면이 검거나 비어 보이고, 스킨 메시의 셰이더가 서기 전에는 기본
+        // 머티리얼이 보인다 — 준비 중임을 알린다.
+        screen.isPreparing = isWanted && materials != nullptr &&
+                             (!isKnown || info.state != MaterialRenderState::Ready || isAdapting_ ||
+                              isSwitchingNode_ || isDomainPending_);
     }
+
+    return screen;
+}
+
+MaterialPreview::ScreenState MaterialPreview::ReadFlatScreen() const noexcept {
+    if (!flat_) {
+        // 까닭은 Build가 남겼다.
+        return {.problem = MaterialPreviewProblem::Material};
+    }
+
+    const MaterialFlatImage& image = *flat_->Image();
+    return {.problem = ProblemOf(image.Problem()),
+            .isOld = image.IsOld(),
+            .isPreparing = image.Problem() == MaterialFlatProblem::None &&
+                           (image.IsPreparing() || isSwitchingNode_ || isDomainPending_)};
 }
 
 Optional<Box<double>> MaterialPreview::TargetBounds() const noexcept {

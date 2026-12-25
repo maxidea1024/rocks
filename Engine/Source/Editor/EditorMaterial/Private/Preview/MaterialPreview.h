@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MaterialFlatPreview.h"
 #include "MaterialPreviewChoice.h"
 #include "MaterialPreviewSlots.h"
 
@@ -34,12 +35,18 @@ struct PanelSelfCheckContext;
 // 미리보기가 머티리얼을 보일 수 없는 까닭이다(Docs/Design/MaterialEditor 6.2절 MED17).
 enum class MaterialPreviewProblem : uint8 {
     None,
-    // 도메인이 Surface가 아니다. 도형을 숨긴다(기본 머티리얼을 자기 머티리얼로 오해하지 않게).
+    // 보일 방법이 없는 도메인이다(Post Process 등). 도형을 숨긴다(기본 머티리얼을 자기 머티리얼로
+    // 오해하지 않게).
     Domain,
     // 메시를 찾거나 로드하지 못했다.
     Mesh,
     // 머티리얼을 로드하거나 풀지 못했다.
-    Material
+    Material,
+    // 평면 그림의 텍스처를 읽지 못했다.
+    Texture,
+    // UI 렌더러가 그리지 못하는 머티리얼이다(12.5c절 MED55).
+    ParameterCollection,
+    TextureKind
 };
 
 // 그림이 마지막 변경이 아닐 때의 안내다.
@@ -56,7 +63,8 @@ enum class MaterialPreviewNotice : uint8 {
 // 슬롯에 넣는다(처음은 0번 — 12.5절 MED35). 도형은 정적 메시나 스킨 메시이고, 메시를 viewport에
 // 끌어 놓아 고를 수도 있다(12.5절 MED37). 머티리얼은 적용하지 않은 변경까지 든 미리보기
 // 에셋이다(12.2절 MED28). 도형은 머티리얼의 preview.mesh, 없으면 사용자 설정으로 정하고,
-// 툴바(MaterialPreviewToolBar)에서 바꾼다.
+// 툴바(MaterialPreviewToolBar)에서 바꾼다. UI 도메인이면 3D 화면 대신 평면 화면을
+// 보인다(MaterialFlatPreview — 12.5c절).
 //
 // 사용 예(창 내용 짓기):
 //   auto preview = SharedPtr<MaterialPreview>::TryMake(allocator, allocator);
@@ -79,10 +87,12 @@ public:
     // viewport만 두고 성공이다 — 까닭은 로그와 안내 글이고 그래프는 그대로 편집한다. 오류: 문서가
     // 에셋 문서가 아님 InvalidArgument, 머티리얼 객체를 읽지 못함, viewport 만들기의 오류.
     // applying이 보일 에셋과 Live Update를 정한다(Release까지 산다). 없으면 머티리얼 에셋을 보인다.
-    // viewports는 viewport에서 바꾼 조명을 저장할 모듈이다(없으면 이 창에만 남는다).
+    // viewports는 viewport에서 바꾼 조명을 저장할 모듈이다(없으면 이 창에만 남는다). flat은 UI
+    // 머티리얼을 그릴 서비스다(없으면 UI 머티리얼은 문제 글이다).
     Result<void> Build(const AssetEditorArgs& editor, MaterialEditorPreferences& preferences,
                        MaterialApplyFlow* applying = nullptr,
-                       EditorViewportModuleApi* viewports = nullptr) noexcept;
+                       EditorViewportModuleApi* viewports = nullptr,
+                       MaterialFlatServices&& flat = {}) noexcept;
 
     // 장면을 부수고 문서·설정에서 손을 뗀다(여러 번 불러도 된다).
     void Release() noexcept;
@@ -97,6 +107,20 @@ public:
 
     MaterialPreviewProblem Problem() const noexcept {
         return problem_;
+    }
+
+    // 평면 화면이다(만들지 못했으면 null). 보이는 것은 UI 도메인일 때다.
+    const SharedPtr<MaterialFlatPreview>& Flat() const noexcept {
+        return flat_;
+    }
+
+    bool IsFlatShown() const noexcept {
+        return isFlat_ && flat_;
+    }
+
+    // 평면 화면이 다음 프레임을 바라는가다(3D 화면은 셸 장면이 이어 그린다).
+    bool NeedsFrames() const noexcept {
+        return IsFlatShown() && flat_->NeedsFrames();
     }
 
     // 도형을 놓은 장면이다(장면을 만들지 못했거나 Release 뒤면 null).
@@ -160,6 +184,10 @@ public:
     // expectsChange면 앞의 검사 뒤로 그림이 바뀌었어야 한다.
     bool SelfCheckPicture(const PanelSelfCheckContext& context, StringView capture,
                           bool expectsChange) noexcept;
+    // self-test 검사다: UI 도메인의 평면 화면이 보일 때까지 기다려 바둑판과 경계선을 켠 그림
+    // (MaterialFlatPreview.ppm)과 펼친 보기 메뉴(MaterialFlatMenu.ppm)를 남긴다. 설정은 저장하지
+    // 않고 배경과 경계선은 되돌린다. CanSelfCheck가 참일 때만 부른다.
+    bool SelfCheckFlat(const PanelSelfCheckContext& context) noexcept;
 
 private:
     // --- PreviewWorldFrameClient --- 문서·메시·머티리얼의 바뀜을 본다(6.3절 4).
@@ -191,9 +219,22 @@ private:
     void UpdateAsset() noexcept;
     void UpdateSlots() noexcept;
     void UpdateProblem() noexcept;
-    // 편집 중인 머티리얼을 메시에 보일 수 있는 도메인인가다. 노드 하나는 UI와 Post Process만 빼고
-    // Surface로 보인다(12.5b절 MED49).
+    // 화면에 있는 머티리얼의 도메인을 정하고 3D와 평면 화면을 바꾼다(12.5c절 MED54).
+    void UpdateScreen() noexcept;
+    // 두 화면이 함께 쓰는 상태다.
+    struct ScreenState {
+        MaterialPreviewProblem problem = MaterialPreviewProblem::None;
+        bool isOld = false;
+        bool isPreparing = false;
+    };
+
+    ScreenState ReadMeshScreen() noexcept;
+    ScreenState ReadFlatScreen() const noexcept;
+    bool IsMeshShown() const noexcept;
+    // 보이는 머티리얼을 메시에 보일 수 있는 도메인인가다. 노드 하나는 Post Process만 빼고 Surface로
+    // 보인다(12.5b절 MED49).
     bool IsDomainShown() const noexcept;
+    void PlaceMeshOrWarn() noexcept;
     Optional<Box<double>> TargetBounds() const noexcept;
     // --- self-test --- (사용자 설정은 건드리지 않는다)
     bool WaitUntilShown(const PanelSelfCheckContext& context) noexcept;
@@ -223,6 +264,15 @@ private:
     EditorPreviewMesh mesh_;
     MaterialPreviewChoice choice_{};
     EditedValues edited_{};
+    // 화면에 있는 머티리얼의 도메인이다. Live Update가 꺼져 있으면 edited_와 다를 수 있다.
+    MaterialDomain shownDomain_ = MaterialDomain::Surface;
+    // 화면에 온 판의 도메인이 shownDomain_과 다르다.
+    bool isDomainPending_ = false;
+    bool isFlat_ = false;
+    // 메시가 보이는 상태로 놓였는가다.
+    bool isMeshPlaced_ = true;
+    SharedPtr<MaterialFlatAccess> materials_{};
+    SharedPtr<MaterialFlatPreview> flat_{};
     // ReadDocument가 본 문서 revision이다.
     uint64 seenRevision_ = 0;
     // 고른 슬롯의 비트 묶음이다(MaterialEditorSettings::previewSlots).

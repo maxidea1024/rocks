@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Preview/MaterialEditorPreferences.h"
+#include "Preview/MaterialSettingsOpener.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
@@ -80,6 +81,8 @@ public:
         EditorViewportModuleApi* viewports = nullptr;
         // 셰이더 호스트다. 실행 중 컴파일하는 공급자가 붙어 있어야 노드에 그림이 보인다.
         const render::EngineShaderHost* shaders = nullptr;
+        // 머티리얼 편집기 설정 화면을 여는 함수다(Release까지 산다. 없으면 그 메뉴 항목이 없다).
+        const MaterialSettingsOpener* openSettings = nullptr;
     };
 
     explicit MaterialEditorRegistration(Allocator& allocator) noexcept;
@@ -161,6 +164,7 @@ private:
     EditorNotifications* notifications_ = nullptr;
     EditorViewportModuleApi* viewports_ = nullptr;
     const render::EngineShaderHost* shaders_ = nullptr;
+    const MaterialSettingsOpener* openSettings_ = nullptr;
     // 창들이 나눠 쓴다(등록 토큰보다 먼저 선언해 창보다 오래 산다).
     UniquePtr<MaterialNodePreviewBundles> previewBundles_;
     // 미리보기 사용자 설정이다(창들이 나눠 쓴다 — 등록 토큰보다 먼저 선언해 창보다 오래 산다).

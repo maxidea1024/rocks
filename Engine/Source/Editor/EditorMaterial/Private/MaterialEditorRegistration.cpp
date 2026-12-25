@@ -339,6 +339,7 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
     commands_ = &shell.commands;
     notifications_ = shell.notifications;
     viewports_ = shell.viewports;
+    openSettings_ = shell.openSettings;
     shaders_ = shell.shaders;
     return Result<void>::Success();
 }
@@ -449,6 +450,7 @@ void MaterialEditorRegistration::Release() noexcept {
     commands_ = nullptr;
     notifications_ = nullptr;
     viewports_ = nullptr;
+    openSettings_ = nullptr;
 }
 
 Result<void> MaterialEditorRegistration::RegisterCommands(const Shell& shell,
@@ -825,7 +827,8 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         .nodeCommands = nodeCommandSet_,
         .bindings = commands_ != nullptr ? &commands_->Bindings() : nullptr,
         .preferences = &preferences_,
-        .viewports = viewports_};
+        .viewports = viewports_,
+        .openSettings = openSettings_};
     if (auto built = window.Value()->Build(windowArgs); !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }

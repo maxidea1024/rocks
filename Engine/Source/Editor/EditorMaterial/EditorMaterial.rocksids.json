@@ -10,6 +10,69 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatBackground",
+      "id": "6c631557e8ed446a8bc333f34db41bf2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatBackgroundColor",
+      "id": "eafb9f63a6fe4d0a85d2d02e7470db79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatBorderColor",
+      "id": "e4584a3a943246a6b97e0645480e463c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatCheckerColorOne",
+      "id": "5eda7625b1dd4b7e8acc76e3cac233dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatCheckerColorTwo",
+      "id": "4a8294c230814a26978f4aa9a6305c74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatCheckerSize",
+      "id": "0f097ebe9e76474a87e3bde88054fc2b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatPreviewHeight",
+      "id": "fc061cba499f41d1b5ae07bcfd81d04f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatPreviewWidth",
+      "id": "93fba1bbe231474682d2da27ab9797a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatShowsBorder",
+      "id": "4f460b8a99cd45efaa5af0fe105b0f2a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::MaterialEditorSettings::livePreview",
       "id": "f2f94354dadd4168bac4b2917806fced",
       "aliases": [],
@@ -47,6 +110,13 @@
       "kind": "type",
       "name": "rocks::editor::MaterialEditorSettings",
       "id": "6a349bf4be3a4029b7a8a0304a394706",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialPreviewBackground",
+      "id": "59ddae1754474b1bba9735b06076822d",
       "aliases": [],
       "retired": false
     },

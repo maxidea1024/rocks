@@ -19,10 +19,13 @@
 #include <EditorViewport/EditorViewportView.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
 #include <World/Lights/DirectionalLightComponent.h>
 #include <World/Lights/SkyLightComponent.generated.h>
@@ -841,6 +844,68 @@ TEST(EditorPreviewViewport_AssetDrop) {
     viewport.SetAssetDrop({});
     event = bench.DragOver(items);
     CHECK(viewport.OnDragOver(event) == ui::DragOverReply::Unhandled);
+}
+
+// 끼운 화면을 보이는 동안 3D 장면을 그리지 않고 단축키와 끌어 놓기를 받지 않는다. 두 화면은 같은
+// 자리를 쓰고 안내 글과 띠를 함께 쓴다.
+TEST(EditorPreviewViewport_Replacement) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    Allocator& allocator = bench.host.allocator;
+    viewport.SetScene(bench.scene.Get());
+    viewport.SetTargetBounds(EditorPreviewViewport::TargetBounds::CreateLambda([]() noexcept {
+        return Optional<Box<double>>(Box<double>{Vec3d::Splat(-50.0), Vec3d::Splat(50.0)});
+    }));
+    auto view = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    auto bar = ui::MakePlainLabel(allocator, bench.text, Invariant("Bar"), ui::NormalFontSize);
+    REQUIRE(view && bar);
+    const usize children = viewport.ChildCount();
+    CHECK(viewport.SetReplacement(view.Value(), {}).Error() == ErrorCode::InvalidArgument);
+    viewport.ShowReplacement(true);
+    CHECK(!viewport.IsReplacementShown());
+    REQUIRE(viewport.SetReplacement(view.Value(), bar.Value()));
+    CHECK(viewport.ChildCount() == children + 2 && !viewport.IsReplacementShown());
+
+    viewport.ShowReplacement(true);
+    viewport.SetBanner(Invariant("Previewing: Add"));
+    REQUIRE(bench.Frame());
+    CHECK(viewport.IsReplacementShown() && viewport.Hint() == EditorPreviewHint::None);
+    const Box2<float> shown = view.Value()->GetGeometry().WindowBounds().Value();
+    CHECK(shown.min.y == bar.Value()->GetGeometry().size.y && shown.max.y == PreviewViewSize.y);
+    CHECK(viewport.IsBannerShown());
+    CHECK(bench.SceneFrame() == 0 && viewport.IsFramePending());
+    viewport.SetPreparing(true);
+    CHECK(viewport.Hint() == EditorPreviewHint::Preparing);
+    viewport.SetProblem(Invariant("Problem"));
+    CHECK(viewport.Hint() == EditorPreviewHint::Problem);
+    viewport.SetProblem(Text());
+    viewport.SetPreparing(false);
+
+    // K를 누르고 끌어도 조명이 돌지 않는다.
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<ui::Element>(bench.viewport)));
+    CHECK(!bench.Key(input::Key::K, true));
+    const AssetDragItem items[] = {
+        {.path = "/Game/A", .asset = AssetId{Guid{0x5044, 11}}, .type = PreviewDropType}};
+    viewport.SetAssetDrop({.accepts = Delegate<bool(const AssetDragItem&)>::CreateLambda(
+                               [](const AssetDragItem&) noexcept { return true; }),
+                           .drop = Delegate<void(const AssetDragItem&)>::CreateLambda(
+                               [](const AssetDragItem&) noexcept { CHECK(false); })});
+    const ui::DragEvent event = bench.DragOver(items);
+    CHECK(viewport.OnDragOver(event) == ui::DragOverReply::Unhandled && !viewport.OnDrop(event));
+
+    viewport.ShowReplacement(false);
+    REQUIRE(bench.Frame());
+    (void)bench.SceneFrame();
+    CHECK(!viewport.IsFramePending());
+    CHECK(viewport.OnDragOver(event) == ui::DragOverReply::Accept);
+    viewport.OnDragLeave(event);
+
+    // 보이는 채로 빼면 3D로 돌아간다.
+    viewport.ShowReplacement(true);
+    REQUIRE(viewport.SetReplacement({}, {}));
+    CHECK(!viewport.IsReplacementShown() && viewport.ChildCount() == children);
+    REQUIRE(bench.Frame());
 }
 
 // 왼쪽 아래 알림 글과 오른쪽 아래 글은 자리가 있으면 한 줄이고, 겹치면 알림 글이 위로 간다.

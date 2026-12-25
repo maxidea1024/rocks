@@ -17,6 +17,7 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <RenderBase/EngineShaderHost.h>
+#include <SettingsEditor/SettingsEditorModuleApi.h>
 
 namespace rocks::editor {
 
@@ -68,6 +69,9 @@ public:
                          StringView(EditorViewportModuleApi::ModuleName));
         }
 
+        loader_ = &context.Loader();
+        openSettings_ =
+            MaterialSettingsOpener::CreateRaw(this, &EditorMaterialModule::OpenSettings);
         auto registered =
             registration_.Register({.extensions = shell->Extensions(),
                                     .kinds = shell->AssetKinds(),
@@ -75,7 +79,8 @@ public:
                                     .menus = shell->Menus(),
                                     .notifications = &shell->Notifications(),
                                     .viewports = viewports,
-                                    .shaders = context.Services().Find<render::EngineShaderHost>()},
+                                    .shaders = context.Services().Find<render::EngineShaderHost>(),
+                                    .openSettings = &openSettings_},
                                    context.Lease());
         if (!registered) {
             ReleaseCell();
@@ -91,6 +96,21 @@ public:
     }
 
 private:
+    // Editor Preferences의 Material Editor 절을 연다. 설정 화면 모듈은 이 모듈 뒤에 실릴 수 있어
+    // 누를 때 찾는다.
+    void OpenSettings(config::ConfigContext& settings) noexcept {
+        auto* editor = loader_->Find<SettingsEditorModuleApi>(SettingsEditorModuleApi::ModuleName);
+        const Result<void> shown =
+            editor != nullptr
+                ? editor->ShowSection(settings, GeneratedType<MaterialEditorSettings>::Id())
+                : Result<void>::Failure(ErrorCode::NotFound);
+        if (!shown) {
+            Log::Error(LogEditorMaterial,
+                       "The settings of the material editor could not be opened ({Error})",
+                       ErrorCodeName(shown.Error()));
+        }
+    }
+
     void ReleaseCell() noexcept {
         if (inspector_ != nullptr) {
             (void)inspector_->ValueEditors().UnregisterOwner(MaterialReferenceCellOwner);
@@ -99,6 +119,8 @@ private:
     }
 
     SystemAllocator allocator_;
+    ModuleLoader* loader_ = nullptr;
+    MaterialSettingsOpener openSettings_{};
     InspectorModuleApi* inspector_ = nullptr;
     MaterialEditorRegistration registration_;
 };

@@ -193,6 +193,25 @@ public:
     // 있어도 "Preparing preview..."를 보인다. 기본은 거짓이다.
     void SetPreparing(bool preparing) noexcept;
 
+    // 3D 장면 대신 보일 다른 화면과 그 툴바를 끼운다(48.4절 4 — UE FMaterialEditor가 UI 머티리얼에
+    // 다른 viewport를 보이는 자리). 처음에는 숨어 있고 ShowReplacement가 바꿔 보인다. 둘 다
+    // null이면 뺀다(3D로 돌아간다). 오류: 하나만 null InvalidArgument, Initialize 전 NotReady, 할당
+    // 실패.
+    //
+    // 사용 예(머티리얼 편집기의 평면 화면):
+    //   (void)viewport->SetReplacement(flat->View(), flat->ToolBar().Root());
+    //   viewport->ShowReplacement(domain == MaterialDomain::UserInterface);
+    Result<void> SetReplacement(SharedPtr<ui::Element> view,
+                                SharedPtr<ui::Element> toolBar) noexcept;
+    // 끼운 화면을 보이거나 3D로 돌아간다. 보이는 동안 장면을 그리지 않고 viewport의 단축키와 에셋
+    // 끌어 놓기를 받지 않는다. 안내 글, 알림 글, 띠는 두 화면이 함께 쓴다. 끼운 것이 없으면
+    // 무동작이다.
+    void ShowReplacement(bool isShown) noexcept;
+
+    bool IsReplacementShown() const noexcept {
+        return isReplaced_;
+    }
+
     // 알림 글이 지금 보이는가다(시험·진단).
     bool IsNoticeShown() const noexcept;
     bool IsCornerTextShown() const noexcept;
@@ -306,6 +325,10 @@ private:
     bool isPreparing_ = false;
     SharedPtr<EditorViewportView> view_{};
     SharedPtr<ui::Overlay> toolBarHost_{};
+    // 3D 장면 대신 보일 화면과 툴바다(없으면 null).
+    SharedPtr<ui::Element> replacement_{};
+    SharedPtr<ui::Element> replacementBar_{};
+    bool isReplaced_ = false;
     SharedPtr<ui::TextLabel> hint_{};
     CornerBox notice_{};
     CornerBox cornerText_{};
