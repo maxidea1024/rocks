@@ -12813,7 +12813,7 @@ render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, uint32 objec
         return section == 0 ? MaterialIdOf(Upper[object]) : lower;
     }
 
-    if (scene == PolyteSceneCase::Still) {
+    if (scene == PolyteSceneCase::Still || scene == PolyteSceneCase::Baked) {
         return section == 0 ? MaterialIdOf(TestMaterial::PolyteAttributes)
                             : EngineDefaultMaterialId;
     }
@@ -12982,10 +12982,30 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     const uint32 instanceCount = PolyteSceneInstanceCount(run.scene);
     const bool lit = run.scene == PolyteSceneCase::Shadowed;
     const bool editor = run.scene == PolyteSceneCase::Editor;
+    const bool baked = run.scene == PolyteSceneCase::Baked;
     render::RenderLightAdd lightAdds[PolyteSceneLights];
-    for (uint32 index = 0; index < PolyteSceneLights; ++index) {
+    const uint32 lightCount = lit ? PolyteSceneLights : baked ? 1u : 0u;
+    for (uint32 index = 0; index < lightCount; ++index) {
         lightAdds[index].id = render::RenderLightId{SlotHandle{index, 1}};
-        lightAdds[index].desc = PolyteSceneLight(index, castShadows);
+        lightAdds[index].desc =
+            baked ? VolumeLightmapSceneLight(VolumeLightmapSceneFrame::SunMasked, Vec3d())
+                  : PolyteSceneLight(index, castShadows);
+    }
+
+    // 구운 그림의 볼륨은 첫 프레임에 올리고 다음 프레임에 켠다. 카메라 둘레의 두 구를 덮는다.
+    VolumeLightmapSceneVolume volume(allocator);
+    render::RenderVolumeLightmapAdd volumeAdd;
+    volumeAdd.id = render::RenderVolumeLightmapId{SlotHandle{0, 1}};
+    const render::RenderVolumeLightmapUse volumeUse{volumeAdd.id, true};
+    if (baked) {
+        const bool built = volume.Build(Vec3d(), false);
+        Check(built, "scene PY the volume lightmap is built");
+        if (!built) {
+            return close(false);
+        }
+
+        volumeAdd.desc = volume.Desc();
+        renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
     }
 
     uint32 pageCount = 0;
@@ -13009,6 +13029,10 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         if (lit) {
             instance.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow |
                                   (index == 0 ? render::RenderInstanceCastShadowTwoSided : 0u);
+        }
+
+        if (baked && index == 0) {
+            instance.desc.flags |= render::RenderInstanceSingleSampleStationaryShadow;
         }
 
         instance.desc.flags |= PolyteSceneEditorFlags(run.scene, index);
@@ -13055,8 +13079,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             packet.changes.meshAdds =
                 Span<const render::RenderMeshAdd>(meshAdds, PolyteSceneObjects);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, instanceCount);
-            packet.changes.lightAdds =
-                Span<const render::RenderLightAdd>(lightAdds, lit ? PolyteSceneLights : 0u);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lightAdds, lightCount);
+            packet.changes.volumeLightmapAdds =
+                Span<const render::RenderVolumeLightmapAdd>(&volumeAdd, baked ? 1u : 0u);
         } else if (run.scene == PolyteSceneCase::Moving) {
             for (uint32 index = 0; index < PolyteSceneObjects; ++index) {
                 render::RenderInstanceTransform& transform = transforms[index];
@@ -13067,6 +13092,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
 
             packet.changes.transforms =
                 Span<const render::RenderInstanceTransform>(transforms, PolyteSceneObjects);
+        } else if (baked && step == 1) {
+            packet.changes.volumeLightmapUses =
+                Span<const render::RenderVolumeLightmapUse>(&volumeUse, 1);
         }
 
         render::RenderGraphDesc graphDesc;
@@ -13100,7 +13128,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             if (finished) {
                 skipped = layered && outputs[0].layeredSurface.IsNull();
                 const render::RenderViewResult& drawn = renderer.Views()[0];
-                const uint32 materialCount = run.scene == PolyteSceneCase::Still ? 2 : 4;
+                const uint32 materialCount = run.scene == PolyteSceneCase::Still || baked ? 2 : 4;
                 Check(drawn.polyte.candidates.Size() == (polyte ? instanceCount : 0u) &&
                           drawn.polyte.bins.Size() == (polyte ? materialCount : 0u),
                       "scene PY draws the objects the requested way");
@@ -13109,6 +13137,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 Check(!editor || PolyteSceneEditorFollows(drawn, polyte),
                       "scene PY draws custom depth, hit proxies and the selection the requested "
                       "way");
+                Check(!baked || drawn.readsStaticShadows,
+                      "scene PY the baked view reads the static shadows");
                 Check(!cardScene || PolyteSceneCardsFollow(renderer, allocator, polyte),
                       "scene PY captures the cards the requested way");
                 const render::GraphTexture textures[ExportCount] = {
@@ -13132,10 +13162,19 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                        graph.LastError().Data());
             }
 
+            if (baked) {
+                gpu.FinishVolumeLightmaps(executed.IsOk(), frameRetired);
+            }
+
             ok = executed.IsOk();
         }
 
         Check(device.WaitIdle().IsOk(), "the device finishes the scene PY frame");
+        if (ok && baked && step == 0) {
+            ok = volume.IsReady();
+            Check(ok, "scene PY uploads its volume lightmap in one frame");
+        }
+
         // 그리지 못했으면 그 뒤로 대체 메시로 그린다.
         Check(!polyte || renderer.Polyte().IsActive(), "scene PY Polyte stays available");
         if (ok && finished) {
@@ -13218,6 +13257,8 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
                 CheckPolyteSceneEditor(polyte, ordinary, &Check);
             } else if (run.scene == PolyteSceneCase::Cards) {
                 CheckPolyteSceneCards(polyte, ordinary, &Check);
+            } else if (run.scene == PolyteSceneCase::Baked) {
+                CheckPolyteSceneBaked(polyte, ordinary, &Check);
             }
         }
 
@@ -15533,6 +15574,14 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
                                                            render::RenderInstanceCastsStaticShadow |
                                                            render::RenderInstanceBakedOccluder;
     const render::RenderInstanceId unmarkedOnlyRemoves[] = {marked.id, lightmapped.id};
+    const render::RenderInstanceId particleRemoves[] = {
+        instances[static_cast<uint32>(VolumeLightmapScenePlate::Unmarked)].id};
+    render::RenderInstanceAdd particleObject;
+    particleObject.id = render::RenderInstanceId{SlotHandle{InstanceCount, 1}};
+    particleObject.desc = VolumeLightmapSceneParticleObject(origin);
+    ParticleSceneFrame particles(allocator);
+    complete = complete && BuildVolumeLightmapSceneParticle(particleObject.id, material,
+                                                            meshAdds[0].id, origin, particles);
 
     VolumeLightmapSceneVolume base(allocator);
     VolumeLightmapSceneVolume part(allocator);
@@ -15603,6 +15652,12 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
         case VolumeLightmapSceneFrame::Disabled:
             useVolume(baseAdd.id, false);
             break;
+        case VolumeLightmapSceneFrame::MeshParticle:
+            useVolume(baseAdd.id, true);
+            packet.changes.removes = particleRemoves;
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&particleObject, 1);
+            packet.particles = particles.Packet();
+            break;
         default:
             break;
         }
@@ -15626,6 +15681,8 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
                      .IsOk() &&
                  outputs.Size() == 1;
             Check(ok, "scene VL applies, uploads and adds the scene passes");
+            Check(renderer.Particles().ContractViolations() == 0,
+                  "scene VL particle batches keep their contract");
             Check(!ok || !layeredStorage ||
                       outputs[0].deferredStorage == render::DeferredStorage::LayeredSurface,
                   "scene VL draws with the requested surface storage");

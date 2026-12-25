@@ -172,6 +172,12 @@ Mat4d BoxTransform(const Vec3d& low, const Vec3d& high, const Vec3d& origin) noe
     return Mat4d::Scale((high - low) / MeshSide) * Mat4d::Translation(origin + (low + high) * 0.5);
 }
 
+// BoxTransform이 만든 변환의 배율이다.
+Vec3d BoxScale(const Mat4d& transform) noexcept {
+    return Vec3d(transform.GetScaledAxis(0).x, transform.GetScaledAxis(1).y,
+                 transform.GetScaledAxis(2).z);
+}
+
 // 조도 ÷ π를 하늘 색으로 나눈 값이다(아래 반구만 빛난다).
 double SkyLobe(const Vec3d& lookup) noexcept {
     return (1.0 - lookup.z) * 0.5;
@@ -694,6 +700,50 @@ Mat4d VolumeLightmapScenePlateTransform(VolumeLightmapScenePlate plate,
     return BoxTransform(low, high, origin);
 }
 
+render::RenderInstanceDesc VolumeLightmapSceneParticleObject(const Vec3d& origin) noexcept {
+    using namespace material_scene_volume_lightmap_cpp;
+    const Mat4d plate =
+        VolumeLightmapScenePlateTransform(VolumeLightmapScenePlate::Unmarked, origin);
+    render::RenderInstanceDesc desc;
+    desc.kind = render::RenderInstanceKind::Particles;
+    desc.localToWorld = Mat4d::Translation(plate.GetTranslation());
+    desc.actorWorldPosition = plate.GetTranslation();
+    desc.localBounds.extent = BoxScale(plate) * (MeshSide / 2);
+    desc.localBounds.sphereRadius = desc.localBounds.extent.Length();
+    desc.flags = render::RenderInstanceVisible;
+    return desc;
+}
+
+bool BuildVolumeLightmapSceneParticle(render::RenderInstanceId object,
+                                      render::RenderMaterialId material, render::RenderMeshId mesh,
+                                      const Vec3d& origin, ParticleSceneFrame& frame) noexcept {
+    using namespace material_scene_volume_lightmap_cpp;
+    const Mat4d plate =
+        VolumeLightmapScenePlateTransform(VolumeLightmapScenePlate::Unmarked, origin);
+    const Vec3 scale = particle_scene::ToFloat(BoxScale(plate));
+    const float values[] = {0.0f, 0.0f, 0.0f, scale.x, scale.y, scale.z};
+    MeshSceneBatch* const data = frame.AddMesh();
+    if (data == nullptr || !frame.values.TryAppend(Span<const float>(values, 6))) {
+        return false;
+    }
+
+    data->sections[0][0].material = material;
+    data->lods[0].mesh = mesh;
+    data->lods[0].sections = Span<const render::RenderMeshParticleSection>(data->sections[0], 1);
+    data->mesh.lods = Span<const render::RenderMeshParticleLod>(data->lods, 1);
+    data->mesh.attributes.Bind(render::RenderMeshParticleAttribute::Position, 0);
+    data->mesh.attributes.Bind(render::RenderMeshParticleAttribute::Scale, 3);
+    data->mesh.settings.worldOrigin = plate.GetTranslation();
+    render::RenderParticleBatch batch;
+    batch.object = object;
+    batch.castShadow = false;
+    batch.count = 1;
+    batch.floatStride = 1;
+    batch.shape = render::RenderParticleShape::Mesh;
+    batch.mesh = &data->mesh;
+    return frame.batches.TryPushBack(batch).IsOk();
+}
+
 Mat4d VolumeLightmapSceneBlocker(const Vec3d& origin) noexcept {
     using namespace material_scene_volume_lightmap_cpp;
     const Vec3d center = SpotPosition + (SpotTarget - SpotPosition) * BlockerFraction;
@@ -724,6 +774,7 @@ render::RenderLightDesc VolumeLightmapSceneLight(VolumeLightmapSceneFrame frame,
         break;
     case Frame::SunMasked:
     case Frame::UnmarkedOnly:
+    case Frame::MeshParticle:
         makeStationary(0);
         break;
     case Frame::SunOtherChannel:
@@ -813,6 +864,7 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
     double markedSun = 0.0;
     double otherChannel = 0.0;
     double unmarkedOnly = 0.0;
+    double meshParticle = 0.0;
     double blocked = 0.0;
     double weakestSpot = 1.0e9;
     uint32 covered = 0;
@@ -876,6 +928,9 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                     unmarkedOnly =
                         math::Max(unmarkedOnly, RelativeError(at(Frame::UnmarkedOnly, pixel),
                                                               at(Frame::SunMasked, pixel)));
+                    meshParticle =
+                        math::Max(meshParticle, RelativeError(at(Frame::MeshParticle, pixel),
+                                                              at(Frame::UnmarkedOnly, pixel)));
                     dark =
                         math::Max(dark, (at(Frame::Disabled, pixel) - emissive).MaxAbsComponent());
                 } else {
@@ -895,8 +950,8 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
     printf("    scene VL sky: dynamic %.5f, low quality %.5f, high quality %.5f, lightmap %.5f\n",
            skyDynamic, skyLow, skyHigh, lightmapSky);
     printf("    scene VL sun: single sample %.5f, unmarked %.5f, other channel %.5f, unmarked only "
-           "%.5f; spot at least %.4f, blocked %.5f\n",
-           markedSun, unmarkedSun, otherChannel, unmarkedOnly, weakestSpot, blocked);
+           "%.5f, mesh particle %.5f; spot at least %.4f, blocked %.5f\n",
+           markedSun, unmarkedSun, otherChannel, unmarkedOnly, meshParticle, weakestSpot, blocked);
     check(irradiance <= IrradianceTolerance,
           "scene VL volume lightmap diffuse matches the CPU sample at every pixel");
     check(covered > 0 && uncovered > 0 && partIrradiance <= IrradianceTolerance,
@@ -920,6 +975,8 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
           "scene VL suns outside channel 0 do not use the volume shadow");
     check(unmarkedOnly <= KeptTolerance,
           "scene VL views with only unmarked objects draw the same image");
+    check(meshParticle <= KeptTolerance,
+          "scene VL mesh particles read the volume lightmap like the ordinary mesh");
     check(weakestSpot >= MinimumSpot && blocked <= BlockedTolerance,
           "scene VL static objects block stationary local lights from marked objects");
 }

@@ -1415,8 +1415,9 @@ ROCKS_RENDERERSHADERS_API bool
 StaticLightingPassFitsFormat(StaticLightingPass pass, shader::VertexInputTypeId vertexInputType,
                              const shader::ShaderFormatFacts& format) noexcept;
 // 이 조합의 정적 조명 정책 퍼뮤테이션을 컴파일하는가다. 셰이더 거르기, 묶음 완결 검사, 렌더러가
-// 여는 조건이 모두 이 함수다. 정책 없음은 늘 참이다. 라이트맵은 StaticMesh만, 볼륨은 메시 정점
-// 입력 모두와 불투명 pass의 지형이 받는다(30.7.7절 RS7e5d).
+// 여는 조건이 모두 이 함수다. 정책 없음은 늘 참이다. 라이트맵은 StaticMesh만, 볼륨은 메시와
+// 입자의 정점 입력 모두, 불투명 pass의 지형, GBuffer pass의 Polyte가 받는다(30.7.7절
+// RS7e5d·30.7.13절 RS7e5f).
 //
 // 예: StaticLightingPolicyNeeded(StaticLightingPass::GBuffer, StaticLightingPolicy::Volume, traits,
 //                                TerrainVertexInputName.hash, library.Facts())
@@ -1550,8 +1551,9 @@ ROCKS_RENDERERSHADERS_API MaterialBundleState MaterialBundlePasses(
 
 // 묶음이 Polyte로 그릴 셰이더를 다 가졌는가다(Docs/Design/Polyte 6.2.3절): 집합의 Deferred 경로마다
 // 그 base pass 둘의 Polyte 판이 있어야 하고, 머티리얼이 필요로 하면 머티리얼 래스터 둘과 velocity
-// 둘도 있어야 한다. Deferred 경로나 Polyte 형식이 없으면 거짓이다. 거짓인 머티리얼을 쓰는
-// 인스턴스는 대체 메시로 그린다. 쿠킹 profile이 Polyte를 켜지 않은 묶음이 그렇다.
+// 둘도, 정적 조명을 쿠킹하는 형식이면 base pass의 볼륨 정책도 있어야 한다. Deferred 경로나 Polyte
+// 형식이 없으면 거짓이다. 거짓인 머티리얼을 쓰는 인스턴스는 대체 메시로 그린다. 쿠킹 profile이
+// Polyte를 켜지 않은 묶음이 그렇다.
 ROCKS_RENDERERSHADERS_API bool
 MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
                         const material::MaterialShaderTraitsFixed& traits) noexcept;

@@ -12381,6 +12381,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 polyteBase.targets = Span<const GraphColorTarget>(baseTargets, baseTargetCount);
                 polyteBase.layeredStorage = layeredTargets.storage;
                 polyteBase.attached = gbufferTargets;
+                if (hasVolumeLightmap) {
+                    polyteBase.volumeLightmap = {buffers.volumeLightmap.GraphStack(),
+                                                 buffers.volumeLightmap.GraphAmbient()};
+                }
+
                 GraphPassAccesses polyteAccesses(graph);
                 declareSystemTextures(polyteAccesses);
                 declareBaseReads(polyteAccesses);

@@ -45,7 +45,10 @@ enum class PolyteSceneCase : rocks::uint8 {
     Editor,
     // Shadowed의 머티리얼을 쓴 두 구의 카드를 프레임마다 모두 찍는다. 카드에는 마스크로 버린
     // 자리가 남고 WPO가 없다. 광원은 없다.
-    Cards
+    Cards,
+    // Still의 두 구를 켜진 볼륨 라이트맵(장면 VL의 바탕)과 채널 0인 Stationary 태양 아래에 둔다.
+    // 왼쪽 구만 볼륨에서 한 점 그림자를 읽는다(Docs/Design/Renderer 30.7.13절).
+    Baked
 };
 
 struct PolyteSceneRun {
@@ -66,7 +69,9 @@ inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
     {PolyteSceneCase::Shadowed, false, true, "with shadows"},
     {PolyteSceneCase::Editor, false, true, "custom depth, picking and selection"},
     {PolyteSceneCase::Cards, false, true, "Radia cards"},
-    {PolyteSceneCase::Still, false, true, "still, pages on request", true}};
+    {PolyteSceneCase::Still, false, true, "still, pages on request", true},
+    {PolyteSceneCase::Baked, false, true, "volume lightmap, GBuffer storage"},
+    {PolyteSceneCase::Baked, true, true, "volume lightmap, layered storage"}};
 
 constexpr rocks::uint32 PolyteSceneInstanceCount(PolyteSceneCase scene) noexcept {
     return scene == PolyteSceneCase::Shadowed ? PolyteSceneMaxInstances : PolyteSceneObjects;
@@ -125,6 +130,9 @@ bool CollectPolyteSceneCards(const rocks::render::RadiaScene& radia,
                              const RadiaCardSceneReadback& read,
                              PolyteSceneImages& images) noexcept;
 void CheckPolyteSceneCards(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
+                           PolyteSceneCheck check) noexcept;
+// 구운 그림의 정적 조명 표지(GBuffer B 알파)와 간접 조도(C 알파)를 대조한다.
+void CheckPolyteSceneBaked(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
                            PolyteSceneCheck check) noexcept;
 // 그림자가 화면에서 뚜렷한지 본다. 그렇지 않으면 위의 대조가 그림자를 보지 않는다.
 void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteSceneImages& unshadowed,

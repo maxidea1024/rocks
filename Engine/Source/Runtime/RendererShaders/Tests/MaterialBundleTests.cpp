@@ -366,6 +366,41 @@ TEST(RendererShaders_MaterialBundlePolytePasses) {
     CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, responsive));
 }
 
+// 정적 조명을 쿠킹하는 형식에서 lit 머티리얼의 Polyte 판은 base pass의 볼륨 정책도 있어야 한다
+// (Renderer 30.7.13절). 라이트맵 정책은 보지 않는다.
+TEST(RendererShaders_MaterialBundlePolyteVolumePolicy) {
+    const shader::ShaderTypeName gbuffer[] = {render::GBufferVertexType, render::GBufferPixelType,
+                                              render::PolyteRadiaCardVertexType,
+                                              render::PolyteRadiaCardPixelType};
+    const shader::ShaderTypeName layered[] = {
+        render::LayeredGBufferVertexType, render::LayeredGBufferPixelType,
+        render::PolyteRadiaCardVertexType, render::PolyteRadiaCardPixelType};
+    material::MaterialShaderTraitsFixed lit;
+    lit.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    const material::MaterialShaderTraitsFixed unlit = UnlitTraits();
+    const struct {
+        Span<const shader::ShaderTypeName> types;
+        uint32 renderPaths;
+        uint32 features;
+    } storages[] = {
+        {Span<const shader::ShaderTypeName>(gbuffer, 4), shader::ShaderRenderPathDeferred, 0},
+        {Span<const shader::ShaderTypeName>(layered, 4), shader::ShaderRenderPathDeferredLayered,
+         shader::ShaderFeatureAdaptiveSurface | shader::ShaderFeaturePixelStorage}};
+    for (const auto& storage : storages) {
+        const auto drawsPolyte = [&](BundleLighting lighting,
+                                     const material::MaterialShaderTraitsFixed& traits) noexcept {
+            BundleSet bundle(storage.types, storage.renderPaths, 6, storage.features,
+                             render::PolyteVertexInputName.hash, lighting, 128);
+            CHECK(bundle.ready);
+            return bundle.ready && render::MaterialHasPolytePasses(*bundle.set, Bundle, traits);
+        };
+        CHECK(drawsPolyte(BundleLighting::None, lit));
+        CHECK(drawsPolyte(BundleLighting::VolumeOnly, lit));
+        CHECK(!drawsPolyte(BundleLighting::LightmapOnly, lit));
+        CHECK(drawsPolyte(BundleLighting::LightmapOnly, unlit));
+    }
+}
+
 // 후처리 영역은 전체 화면 PS 하나가 있어야 한다(51.9.6절 PP6c). 메시 pass 타입으로는 불완전이다.
 TEST(RendererShaders_MaterialBundlePostProcess) {
     material::MaterialShaderTraitsFixed traits = UnlitTraits();

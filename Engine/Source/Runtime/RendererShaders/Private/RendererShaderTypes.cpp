@@ -4231,12 +4231,18 @@ bool StaticLightingPolicyNeeded(StaticLightingPass pass, StaticLightingPolicy po
     }
 
     bool drawn = false;
-    bool drawsTerrain = false;
+    // 지형은 불투명 pass 둘에만, Polyte는 GBuffer pass에만 있다.
+    bool drawsVertexInput =
+        IsMeshVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType);
     switch (pass) {
     case StaticLightingPass::ForwardOpaque:
+        drawn = OpaquePassNeeded(traits);
+        drawsVertexInput = drawsVertexInput || vertexInputType == TerrainVertexInputName.hash;
+        break;
     case StaticLightingPass::GBuffer:
         drawn = OpaquePassNeeded(traits);
-        drawsTerrain = true;
+        drawsVertexInput = drawsVertexInput || vertexInputType == TerrainVertexInputName.hash ||
+                           vertexInputType == PolyteVertexInputName.hash;
         break;
     case StaticLightingPass::Translucent:
         drawn = TranslucentPassNeeded(traits);
@@ -4253,8 +4259,7 @@ bool StaticLightingPolicyNeeded(StaticLightingPass pass, StaticLightingPolicy po
         return drawn && vertexInputType == StaticMeshVertexInputName.hash;
     }
 
-    return drawn && (IsMeshVertexInput(vertexInputType) ||
-                     (drawsTerrain && vertexInputType == TerrainVertexInputName.hash));
+    return drawn && drawsVertexInput;
 }
 
 bool GBufferPassFitsFormat(const material::MaterialShaderTraitsFixed& traits,
@@ -4490,6 +4495,17 @@ bool MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
     const auto found = [&](const shader::ShaderTypeDesc& type) noexcept {
         return set.FindMaterialEntry(bundleId, type.nameHash, PolyteVertexInputName.hash).IsOk();
     };
+    // base pass는 볼륨 정책도 있어야 한다(Renderer 30.7.13절). 없으면 볼륨이 켜진 장면에서 그
+    // 표면만 구운 간접광을 잃는다.
+    const auto foundBasePass = [&](const shader::ShaderTypeDesc& type) noexcept {
+        const StaticLightingPolicy volume = StaticLightingPolicy::Volume;
+        return found(type) &&
+               (!StaticLightingPolicyNeeded(StaticLightingPass::GBuffer, volume, traits,
+                                            PolyteVertexInputName.hash, facts) ||
+                set.FindMaterialEntry(bundleId, type.nameHash, PolyteVertexInputName.hash,
+                                      static_cast<uint32>(volume))
+                    .IsOk());
+    };
     const bool gbuffer = shader::ShaderTypeAvailableInFormat(GBufferPixelDesc, facts) &&
                          GBufferPassFitsFormat(traits, facts);
     const bool layered = shader::ShaderTypeAvailableInFormat(LayeredGBufferPixelDesc, facts);
@@ -4505,8 +4521,9 @@ bool MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
             (found(VelocityMaterialVertexDesc) && found(VelocityMaterialPixelDesc))) &&
            (!PolyteMaterialShadowNeeded(traits) ||
             (found(PolyteShadowMaterialVertexDesc) && found(PolyteShadowMaterialPixelDesc))) &&
-           (!gbuffer || (found(GBufferVertexDesc) && found(GBufferPixelDesc))) &&
-           (!layered || (found(LayeredGBufferVertexDesc) && found(LayeredGBufferPixelDesc)));
+           (!gbuffer || (foundBasePass(GBufferVertexDesc) && foundBasePass(GBufferPixelDesc))) &&
+           (!layered ||
+            (foundBasePass(LayeredGBufferVertexDesc) && foundBasePass(LayeredGBufferPixelDesc)));
 }
 
 Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept {

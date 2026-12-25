@@ -6,8 +6,9 @@
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/StaticLighting/StaticSurfaceLighting.rsh"
 
-// 이 화소의 표본 입력이다. 위치는 PDO를 옮긴 뒤의 셰이딩 위치다.
-StaticLightingSource BasePassStaticLightingSource(VertexInputVaryings varyings, MaterialInputs inputs) {
+// 이 화소의 표본 입력이다. 위치는 PDO를 옮긴 뒤의 셰이딩 위치다. varyings는 PS가 받은 단계 입력이고 라이트맵 정책만
+// 읽는다(그 정책은 정적 메시에만 있어 VertexInputVaryings와 같은 타입이다).
+StaticLightingSource BasePassStaticLightingSource(MeshPassPixelInput varyings, MaterialInputs inputs) {
 #if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
     StaticLightingSource source;
     source.instanceIndex = VertexInputGetInstanceIndex(varyings);

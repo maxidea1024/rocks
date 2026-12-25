@@ -12,17 +12,29 @@ namespace rocks::render {
 Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
     const MaterialGpu& material, const MaterialPassShaders& shaders, GraphPassAccesses& accesses,
-    Array<ImportedTexture>& importedTextures, Array<GraphTexture>& declared) noexcept {
+    Array<ImportedTexture>& importedTextures, Array<GraphTexture>& declared,
+    const VolumeLightmapTextures& volumeLightmap) noexcept {
     using Out = Result<const MaterialDraw*>;
     auto draw = graph.Arena().TryNew<MaterialDraw>();
     auto textures = graph.Arena().TryNewArray<MaterialTextureBinding>(
-        material.textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1);
+        material.textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1 +
+        StaticLightingTextureCount);
     auto sparseVolumes = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
         material.sparseVolumeSlots.Size() * MaterialStageCount + 1);
     if (!draw || !textures || !sparseVolumes) {
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 
+    const auto declare = [&](GraphTexture texture) noexcept -> Result<void> {
+        for (const GraphTexture& entry : declared) {
+            if (entry == texture) {
+                return Result<void>::Success();
+            }
+        }
+
+        accesses.Texture(texture, graphics::ResourceAccess::SrvGraphics);
+        return declared.TryPushBack(texture);
+    };
     uint32 textureCount = 0;
     for (usize slot = 0; slot < material.textures.Size(); ++slot) {
         // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
@@ -36,16 +48,8 @@ Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
             return Out::Failure(texture.Error());
         }
 
-        bool seen = false;
-        for (const GraphTexture& entry : declared) {
-            seen = seen || entry == texture.Value();
-        }
-
-        if (!seen) {
-            accesses.Texture(texture.Value(), graphics::ResourceAccess::SrvGraphics);
-            if (auto pushed = declared.TryPushBack(texture.Value()); !pushed) {
-                return Out::Failure(pushed.Error());
-            }
+        if (auto added = declare(texture.Value()); !added) {
+            return Out::Failure(added.Error());
         }
 
         for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
@@ -66,6 +70,26 @@ Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
         return Out::Failure(appended.Error());
     }
 
+    const struct {
+        uint32 slot;
+        GraphTexture texture;
+    } volumeTextures[] = {
+        {shaders.staticLightingSlots.textures[VolumeLightmapStackTexture], volumeLightmap.stack},
+        {shaders.staticLightingSlots.textures[VolumeLightmapAmbientTexture],
+         volumeLightmap.ambient}};
+    for (const auto& entry : volumeTextures) {
+        if (entry.slot == NoMaterialBindingSlot || entry.texture.IsNull()) {
+            continue;
+        }
+
+        if (auto added = declare(entry.texture); !added) {
+            return Out::Failure(added.Error());
+        }
+
+        textures.Value()[textureCount++] =
+            MaterialTextureBinding{graphics::ShaderStage::Pixel, entry.slot, entry.texture};
+    }
+
     MaterialDraw& bound = *draw.Value();
     bound.slotMap = shaders.slotMap;
     bound.resourceMap = shaders.resourceMap.Get();
@@ -80,6 +104,7 @@ Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
     bound.textureCount = textureCount;
     bound.sparseVolumes = sparseVolumes.Value().Data();
     bound.sparseVolumeCount = sparseVolumeCount;
+    bound.staticLightingSlots = shaders.staticLightingSlots;
     return Out::Success(draw.Value());
 }
 

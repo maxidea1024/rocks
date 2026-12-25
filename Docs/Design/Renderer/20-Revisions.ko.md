@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 755(2026-12-26): 볼륨 라이트맵 정책을 Polyte와 입자(sprite, ribbon, mesh)의 정점 입력에도 컴파일한다(30.7.13절 RS7e5f, 결정 RL24). 전에는 볼륨이 켜진 장면에서 이 표면들이 구운 간접광을 받지 못했다.
 - 개정 754(2026-12-26): RS7e2b–e5와 라이트맵 보기 모드를 Polyte·Radia와 합쳤다. 라이트맵이 없는 물체의 채널·해상도·texel 상태를 GPU Scene 항목 9번 w의 음수로, atlas 번호를 라이트맵 행 float4 7의 y로 옮겼다. 정적 조명 view 표시는 bit 10, 한 점 그림자 물체 표시는 GPU Scene 비트 6, 인스턴스 표시 셋은 bit 21–23이다. Radia view도 구운 안개 조명을 쓰지 않고, Polyte의 base pass는 정적 그림자 대상이 붙은 view에서 그 대상을 쓰지 않는다.
 - 개정 753(2026-12-26): RS7e1을 Polyte·Radia와 합쳤다(30.6절). 인스턴스의 라이트맵 행 번호를 GPU Scene 항목 9번의 w로, 라이트맵 UV 채널을 라이트맵 행으로 옮겼다(11번의 z·w는 Polyte가 쓴다). 라이트맵을 가진 인스턴스는 대체 메시로 그리고, Polyte의 라이트맵은 단계 RS7e6으로 둔다. Radia view도 voxel GI처럼 구운 하늘빛을 동적 하늘빛으로 바꾼다.
 - 개정 723(2026-12-26): 묶음의 렌더러 self-test에서 나온 것을 고쳤다. 후처리가 시간 누적 upscaler에 view 번호를 넘기지 않아, 한 장면의 여러 view가 TSR·FSR·DLSS·XeSS의 이력 하나를 함께 썼다(`PostChainInputs::view`). MSAA view의 반투명 velocity는 대상의 표본이 하나이므로 표본 수가 1인 View 블록을 묶는다(54.6절). Radia self-test의 CPU 답은 알고리즘이 저장하는 꼴로 구한다: radiosity와 반투명 볼륨은 SH 두 단계(37.5k절·37.5p절), 화면 probe의 거친 반사는 밝기로 누른 평균(37.5o절 4.2). 빛이 바뀐 뒤에는 world probe를 모두 다시 추적할 만큼 기다린다.

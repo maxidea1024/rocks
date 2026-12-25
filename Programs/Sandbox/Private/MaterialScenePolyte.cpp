@@ -68,6 +68,15 @@ constexpr ValueRule ValueRules[PolyteSceneValueCount] = {
 // 광원이 있는 그림에서 자체발광 대신 보는 값이다. 그림자의 경계에서만 크게 다를 수 있다.
 constexpr ValueRule ShadowedColorRule = {"scene PY Polyte casts the shadows of the ordinary mesh",
                                          0.15, 0.02, 0.03};
+constexpr ValueRule BakedColorRule = {
+    "scene PY Polyte adds the baked lighting of the ordinary mesh", 0.15, 0.02, 0.03};
+constexpr ValueRule IndirectIrradianceRule = {
+    "scene PY Polyte writes the indirect irradiance of the ordinary mesh", 0.03, 0.006};
+// GBufferShadingModel.rsh의 정적 조명 표지다: 라이트맵, 볼륨 라이트맵, 한 점 그림자.
+constexpr uint32 LightmapMark = 0x20;
+constexpr uint32 VolumeLightmapMark = 0x40;
+constexpr uint32 SingleSampleMark = 0x80;
+constexpr uint32 StaticLightingMarks = LightmapMark | VolumeLightmapMark | SingleSampleMark;
 // 편집 그림의 장치 깊이다. 큰 쪽에 대한 비로 견준다.
 constexpr ValueRule CustomDepthRule = {
     "scene PY Polyte writes the custom depth of the ordinary mesh", 0.002, 0.0005};
@@ -159,10 +168,17 @@ bool IsCovered(const PolyteSceneImages& images, usize pixel) noexcept {
 }
 
 const ValueRule& RuleOf(PolyteSceneCase scene, uint32 value) noexcept {
-    return scene == PolyteSceneCase::Shadowed &&
-                   value == static_cast<uint32>(PolyteSceneValue::Emissive)
-               ? ShadowedColorRule
-               : ValueRules[value];
+    if (value == static_cast<uint32>(PolyteSceneValue::Emissive)) {
+        if (scene == PolyteSceneCase::Shadowed) {
+            return ShadowedColorRule;
+        }
+
+        if (scene == PolyteSceneCase::Baked) {
+            return BakedColorRule;
+        }
+    }
+
+    return ValueRules[value];
 }
 
 uint32 ProxyWordOf(const Array<uint8>& image, usize pixel) noexcept {
@@ -541,6 +557,57 @@ void CheckPolyteSceneCards(const PolyteSceneImages& polyte, const PolyteSceneIma
                   sums[rule].outliers <= count * CardRules[rule].outlierRatio,
               CardRules[rule].what);
     }
+}
+
+void CheckPolyteSceneBaked(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
+                           PolyteSceneCheck check) noexcept {
+    const usize pixels =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
+    if (!HasSize(polyte, pixels) || !HasSize(meshes, pixels)) {
+        check(false, "scene PY images have the view size");
+        return;
+    }
+
+    uint32 covered = 0;
+    uint32 marked = 0;
+    // 표지가 다른 픽셀과, 물체의 표지가 아닌 픽셀이다.
+    uint32 different = 0;
+    uint32 wrong = 0;
+    ValueSum irradiance;
+    const usize width = static_cast<usize>(PolyteSceneSize.x);
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        if (!IsCovered(polyte, pixel) || !IsCovered(meshes, pixel)) {
+            continue;
+        }
+
+        ++covered;
+        const uint32 marks = polyte.gbufferB[pixel * 4 + 3] & StaticLightingMarks;
+        const bool isLeft = pixel % width < width / 2;
+        different += marks != (meshes.gbufferB[pixel * 4 + 3] & StaticLightingMarks) ? 1u : 0u;
+        wrong += marks != (isLeft ? VolumeLightmapMark | SingleSampleMark : VolumeLightmapMark)
+                     ? 1u
+                     : 0u;
+        marked += (marks & SingleSampleMark) != 0 ? 1u : 0u;
+        const double difference = math::Abs(ByteOf(polyte.gbufferC, pixel * 4 + 3) -
+                                            ByteOf(meshes.gbufferC, pixel * 4 + 3));
+        const bool outlier = difference > IndirectIrradianceRule.outlier;
+        irradiance.total += outlier ? 0.0 : difference;
+        irradiance.largest = math::Max(irradiance.largest, difference);
+        irradiance.outliers += outlier ? 1u : 0u;
+    }
+
+    const double count = static_cast<double>(math::Max(covered, 1u));
+    printf("    scene PY baked: %u pixels, %u with a single sample shadow, %u marks differ, %u "
+           "wrong; irradiance mean %.5f, largest %.4f, outliers %u\n",
+           covered, marked, different, wrong, irradiance.total / count, irradiance.largest,
+           irradiance.outliers);
+    check(covered > pixels / 8 && different == 0 && wrong == 0,
+          "scene PY every baked pixel has the static lighting marks of its object");
+    check(marked > pixels / 32 && marked < covered,
+          "scene PY only the marked object reads the single sample shadow");
+    check(irradiance.total / count <= IndirectIrradianceRule.mean &&
+              irradiance.outliers <= count * IndirectIrradianceRule.outlierRatio,
+          IndirectIrradianceRule.what);
 }
 
 void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteSceneImages& unshadowed,

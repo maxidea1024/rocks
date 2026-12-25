@@ -15,6 +15,7 @@
 #include <StaticLighting/Volume/VolumeLightmapView.h>
 
 #include "MaterialSceneDecals.h"
+#include "MaterialSceneParticleCommon.h"
 
 // 장면 VL(볼륨 라이트맵 정책 — Docs/Design/Renderer 30.6.10절 RS7e4c)이다. 카메라가 볼륨 안의 판
 // 셋(M_LitConstant)을 본다. 왼쪽 위는 표지 없는 물체, 오른쪽 위는 볼륨에서 한 점 그림자를 읽는
@@ -69,6 +70,9 @@ enum class VolumeLightmapSceneFrame : rocks::uint8 {
     // 바탕을 끈다. 뒤의 것은 안개를 켠다.
     Disabled,
     FogDisabled,
+    // 바탕을 다시 켜고, 표지 없는 판을 같은 자리의 메시 입자로 바꾼다. 태양은 UnmarkedOnly와 같다
+    // (30.7.13절 RS7e5f).
+    MeshParticle,
     Count
 };
 
@@ -137,6 +141,13 @@ rocks::render::RenderHeightFogDesc VolumeLightmapSceneFog(VolumeLightmapSceneFra
 // 판과 막는 상자(cube 메시)다.
 rocks::Mat4d VolumeLightmapScenePlateTransform(VolumeLightmapScenePlate plate,
                                                const rocks::Vec3d& origin) noexcept;
+// 표지 없는 판의 자리에 메시 입자 하나를 두는 물체와 그 입자다. 할당하지 못하면 거짓이다.
+rocks::render::RenderInstanceDesc
+VolumeLightmapSceneParticleObject(const rocks::Vec3d& origin) noexcept;
+bool BuildVolumeLightmapSceneParticle(rocks::render::RenderInstanceId object,
+                                      rocks::render::RenderMaterialId material,
+                                      rocks::render::RenderMeshId mesh, const rocks::Vec3d& origin,
+                                      ParticleSceneFrame& frame) noexcept;
 rocks::Mat4d VolumeLightmapSceneBlocker(const rocks::Vec3d& origin) noexcept;
 rocks::render::RenderLightDesc VolumeLightmapSceneLight(VolumeLightmapSceneFrame frame,
                                                         const rocks::Vec3d& origin) noexcept;

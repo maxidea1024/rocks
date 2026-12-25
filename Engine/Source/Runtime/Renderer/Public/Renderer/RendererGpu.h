@@ -2535,15 +2535,25 @@ private:
                                     uint32 textureCount, uint32 renderPaths,
                                     MaterialGpu& target) noexcept;
 
+    // 볼륨 정책 셰이더가 읽는 텍스처 둘이다(30.6.10절 RS7e4c). 켜진 볼륨이 없으면 null이다.
+    struct VolumeLightmapTextures {
+        GraphTexture stack;
+        GraphTexture ambient;
+
+        bool IsNull() const noexcept {
+            return stack.IsNull();
+        }
+    };
+
     // 그리기 하나의 머티리얼 상수·텍스처 묶기를 그래프 arena에 만들고 텍스처 접근을 선언한다(SVT는
-    // 프레임 0). declared는 accesses에 이미 선언한 머티리얼 텍스처다. 오류: 할당·import 실패.
-    Result<const MaterialDraw*> RecordMaterialDraw(graphics::Device& device,
-                                                   const RenderHandleTable& handles,
-                                                   RenderGraph& graph, const MaterialGpu& material,
-                                                   const MaterialPassShaders& shaders,
-                                                   GraphPassAccesses& accesses,
-                                                   Array<ImportedTexture>& importedTextures,
-                                                   Array<GraphTexture>& declared) noexcept;
+    // 프레임 0). declared는 accesses에 이미 선언한 텍스처다. volumeLightmap은 볼륨 정책 셰이더일
+    // 때만 묶는다. 오류: 할당·import 실패.
+    Result<const MaterialDraw*>
+    RecordMaterialDraw(graphics::Device& device, const RenderHandleTable& handles,
+                       RenderGraph& graph, const MaterialGpu& material,
+                       const MaterialPassShaders& shaders, GraphPassAccesses& accesses,
+                       Array<ImportedTexture>& importedTextures, Array<GraphTexture>& declared,
+                       const VolumeLightmapTextures& volumeLightmap = {}) noexcept;
 
     // 머티리얼 SVT slot의 묶기를 더한다(48.10절 4). slot마다 FindSparseVolumeTextureBinding(id,
     // frame)의 page table·tile A·B를 textures에(단계마다 자리가 있는 것만), packed 두 값의 그래프
@@ -2897,12 +2907,14 @@ private:
     uint32 ViewShadingModelMask(graphics::Device& device, Span<const InstanceBatch> batches,
                                 bool layered) noexcept;
     // bin 하나의 그리기를 out에 적는다. state는 pass의 상태이고 셰이더와 그리기 상수는 이 함수가
-    // 채운다. 거짓이면 그리지 않는다(이유는 머티리얼마다 한 번 로그에).
+    // 채운다. volumeLightmap은 볼륨 정책 셰이더일 때 준다. 거짓이면 그리지 않는다(이유는
+    // 머티리얼마다 한 번 로그에).
     bool RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteShadingBin& bin,
                              MaterialGpu& material, const MaterialPassShaders& shaders,
                              const graphics::PipelineDesc& state, GraphPassAccesses& accesses,
                              Array<ImportedTexture>& importedTextures,
-                             Array<GraphTexture>& declared, polyte_bins::Draw& out) noexcept;
+                             Array<GraphTexture>& declared, polyte_bins::Draw& out,
+                             const VolumeLightmapTextures& volumeLightmap = {}) noexcept;
     // 머티리얼이 깊이를 정하는 섹션을 visibility buffer에 그리는 pass의 입력이다(Docs/Design/Polyte
     // 5.7절). view 하나의 Main과 Post가 같은 값을 쓴다.
     struct PolyteMaterialRasterInputs {
@@ -3071,6 +3083,8 @@ private:
         GraphTextureView layeredStorage;
         // targets에 붙은 선택 대상이다.
         GBufferOptionalTargets attached;
+        // null이 아니면 조명을 받는 머티리얼을 볼륨 정책으로 그린다(Renderer 30.7.13절).
+        VolumeLightmapTextures volumeLightmap;
     };
 
     // 보통 메시의 base pass 바로 뒤에 부른다. accesses에는 부르는 쪽이 parameters가 읽는 자원을

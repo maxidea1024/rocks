@@ -1309,8 +1309,9 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
 // 거르기 테이블이다(21.4절): traits 조합 × 형식 등급마다 네 타입의 컴파일 여부가 스펙 식과 같다.
 // 라이트맵·볼륨 정책 퍼뮤테이션(Docs/Design/Renderer 30.6.4절 RS7e1·30.6.10절 RS7e4c)은 정적 조명을
 // 쿠킹하는 형식, 조명을 받는 불투명·Masked 표면에서만 컴파일한다. 라이트맵은 StaticMesh만, 볼륨은
-// 지형(30.7.7절 RS7e5d)까지 모두 받는다. 지형의 Forward+는 화소 텍스처가 16장인 형식에서 정책이
-// 없다(30.7.9절 RL18). 정책 없음은 설정과 상관없이 그대로다.
+// 지형(30.7.7절 RS7e5d), 입자, Polyte(30.7.13절 RS7e5f — GBuffer pass만)까지 모두 받는다. 지형의
+// Forward+는 화소 텍스처가 16장인 형식에서 정책이 없다(30.7.9절 RL18). 정책 없음은 설정과 상관없이
+// 그대로다.
 TEST(RendererShaders_StaticLightingPolicyFilter) {
     constexpr uint32 None = static_cast<uint32>(render::StaticLightingPolicy::None);
     constexpr uint32 Lightmap = static_cast<uint32>(render::StaticLightingPolicy::Lightmap);
@@ -1392,16 +1393,27 @@ TEST(RendererShaders_StaticLightingPolicyFilter) {
             CHECK(compiles(litBytes, terrain, None, other));
             CHECK(compiles(litBytes, terrain, Volume, other) == (!row.isLimited || !isForward));
             CHECK(compiles(litBytes, staticMesh, Volume, other));
+            CHECK(compiles(litBytes, render::PlumeSpriteVertexInputName.hash, Volume, other));
         }
 
-        for (const uint64 skinned :
+        for (const uint64 volumeOnly :
              {render::SkinnedMeshVertexInputName.hash, render::SkinnedMeshMorphVertexInputName.hash,
-              render::SkinnedMeshClothVertexInputName.hash}) {
-            CHECK(compiles(litBytes, skinned, None, format));
-            CHECK(!compiles(litBytes, skinned, Lightmap, format));
-            CHECK(compiles(litBytes, skinned, Volume, format));
-            CHECK(!compiles(litBytes, skinned, Volume, disallowed));
+              render::SkinnedMeshClothVertexInputName.hash, render::PlumeSpriteVertexInputName.hash,
+              render::PlumeRibbonVertexInputName.hash, render::PlumeMeshVertexInputName.hash}) {
+            CHECK(compiles(litBytes, volumeOnly, None, format));
+            CHECK(!compiles(litBytes, volumeOnly, Lightmap, format));
+            CHECK(compiles(litBytes, volumeOnly, Volume, format));
+            CHECK(!compiles(unlitBytes, volumeOnly, Volume, format));
+            CHECK(!compiles(litBytes, volumeOnly, Volume, disallowed));
         }
+
+        const uint64 polyte = render::PolyteVertexInputName.hash;
+        CHECK(compiles(litBytes, polyte, None, format));
+        CHECK(!compiles(litBytes, polyte, Lightmap, format));
+        CHECK(compiles(litBytes, polyte, Volume, format) == !isForward);
+        CHECK(compiles(engineDefaultBytes, polyte, Volume, format) == !isForward);
+        CHECK(!compiles(unlitBytes, polyte, Volume, format));
+        CHECK(!compiles(litBytes, polyte, Volume, disallowed));
     }
 }
 
@@ -1485,16 +1497,21 @@ TEST(RendererShaders_StaticLightingPolicyFilterForTranslucentAndWater) {
             CHECK(compiles(row.lit, staticMesh, None, disallowed));
             CHECK(compiles(row.lit, staticMesh, Lightmap, format) == fits);
             CHECK(compiles(row.lit, staticMesh, Volume, format) == fits);
-            CHECK(compiles(row.lit, render::SkinnedMeshVertexInputName.hash, Volume, format) ==
-                  fits);
-            CHECK(!compiles(row.lit, render::SkinnedMeshVertexInputName.hash, Lightmap, format));
+            for (const uint64 volumeOnly :
+                 {render::SkinnedMeshVertexInputName.hash, render::PlumeSpriteVertexInputName.hash,
+                  render::PlumeRibbonVertexInputName.hash, render::PlumeMeshVertexInputName.hash}) {
+                CHECK(compiles(row.lit, volumeOnly, Volume, format) == fits);
+                CHECK(!compiles(row.lit, volumeOnly, Lightmap, format));
+            }
+
             for (const uint32 policy : {Lightmap, Volume}) {
                 CHECK(!compiles(row.lit, staticMesh, policy, disallowed));
                 CHECK(!compiles(unlitBytes, staticMesh, policy, format));
                 // 엔진 기본 머티리얼도 불투명이므로 이 pass들의 정책을 만들지 않는다.
                 CHECK(!compiles(opaqueBytes, staticMesh, policy, format));
-                // 지형은 불투명 pass에서만 정책을 갖는다.
+                // 지형과 Polyte는 불투명 pass에서만 정책을 갖는다.
                 CHECK(!compiles(row.lit, render::TerrainVertexInputName.hash, policy, format));
+                CHECK(!compiles(row.lit, render::PolyteVertexInputName.hash, policy, format));
             }
         }
     }
