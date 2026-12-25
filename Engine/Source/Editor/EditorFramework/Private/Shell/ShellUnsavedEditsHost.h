@@ -23,9 +23,10 @@ public:
     // asset을 absolutePath의 편집본으로 읽게 한다. 실패하면 앞의 상태다.
     virtual Result<void> UseCopy(AssetId asset, StringView absolutePath) noexcept = 0;
     // 색인에 없는 미리보기 에셋 preview를 absolutePath의 사본으로 읽게 한다. 타입은 original의
-    // 것이다. 실패하면 앞의 상태다.
-    virtual Result<void> UsePreviewCopy(AssetId preview, AssetId original,
-                                        StringView absolutePath) noexcept = 0;
+    // 것이다. shownOn은 preview를 보이는 에셋이고(없으면 null) 그 에셋이 쓰는 셰이더도 쿠킹한다.
+    // 실패하면 앞의 상태다.
+    virtual Result<void> UsePreviewCopy(AssetId preview, AssetId original, StringView absolutePath,
+                                        AssetId shownOn) noexcept = 0;
     // asset을 저장된 파일로 읽게 한다. 미리보기 에셋이면 거둔다. 실패하면 앞의 상태다.
     virtual Result<void> UseSaved(AssetId asset) noexcept = 0;
     // absolutePath를 아직 읽을 수 있는가다. 거짓이면 파일을 지워도 된다.

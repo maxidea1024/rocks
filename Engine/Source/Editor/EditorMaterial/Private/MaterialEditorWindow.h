@@ -48,6 +48,7 @@ namespace rocks::editor {
 class EditCommands;
 class EditDocument;
 class EditorAssetSession;
+class EditorViewportModuleApi;
 class GraphCanvas;
 class GraphFindResults;
 class GraphNodeEditing;
@@ -94,6 +95,8 @@ struct MaterialEditorWindowArgs {
     ui::BindingManager* bindings = nullptr;
     // 미리보기 사용자 설정이다(6.3절 7 — 없으면 Build InvalidArgument).
     MaterialEditorPreferences* preferences = nullptr;
+    // 미리보기에서 바꾼 조명을 저장할 모듈이다(없으면 그 창에만 남는다).
+    EditorViewportModuleApi* viewports = nullptr;
 };
 
 // 머티리얼 편집기 창 내용이다(Docs/Design/MaterialEditor 5.8절 ME1c1 — UE FMaterialEditor의 탭

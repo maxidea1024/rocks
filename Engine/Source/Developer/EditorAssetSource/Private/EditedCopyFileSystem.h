@@ -22,6 +22,8 @@ struct EditedCopy {
 
     AssetId asset{};
     AssetId original{};
+    // 미리보기 사본을 보이는 에셋이다(없으면 null).
+    AssetId shownOn{};
     // EditorPackageSet::WriteCopy·WriteAliasCopy가 쓴 asset id 사본의 절대 경로다.
     String path;
     // 미리보기 사본의 논리 경로다(편집본이면 빈다).

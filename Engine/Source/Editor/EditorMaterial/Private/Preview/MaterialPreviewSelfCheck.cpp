@@ -1,3 +1,5 @@
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -7,13 +9,18 @@
 #include "../EditorMaterialLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportView.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Object/NativeClass.h>
 #include <Platform/Clock.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
+#include <UiCore/KeyEvent.h>
 #include <UiFramework/Menus/MenuRow.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 
@@ -26,6 +33,8 @@ constexpr StringView MaterialPreviewCaptureName = "MaterialPreview.ppm";
 constexpr StringView MaterialPreviewCubeCaptureName = "MaterialPreviewCube.ppm";
 constexpr StringView MaterialPreviewShaderBallCaptureName = "MaterialShaderBall.ppm";
 constexpr StringView MaterialPreviewSlotsCaptureName = "MaterialSlots.ppm";
+constexpr StringView MaterialPreviewArrowCaptureName = "MaterialLightArrow.ppm";
+constexpr StringView MaterialPreviewSkeletalCaptureName = "MaterialSkeletalMesh.ppm";
 // self-test가 메시·머티리얼 준비를 기다리는 상한(초)이다(실패 판정만 — 준비 신호로 끝난다).
 constexpr double MaterialPreviewReadySeconds = 300.0;
 // 구를 큐브로 바꿨을 때 바뀌어야 하는 창 그림의 몫이다(창의 5분의 1인 미리보기에서 두 도형의
@@ -48,6 +57,11 @@ ui::ToolBarComboButton* FindShapeCombo(ui::Element& root, const ui::VectorImageK
     }
 
     return nullptr;
+}
+
+// 그림이 앞 비교 뒤로 least 이상 바뀌었는가다. 비교 함수가 없으면 참이다.
+bool HasChanged(const PanelSelfCheckContext& context, float least) noexcept {
+    return !context.imageChange.IsBound() || context.imageChange.Execute() >= least;
 }
 
 // root 아래 마지막 하위 메뉴 줄이다(도형 메뉴의 "Material Slots").
@@ -89,10 +103,12 @@ bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexc
     const auto isShown = [this]() noexcept {
         MaterialRenderInfo info;
         const MaterialRenderCache* materials = scenes_->Materials();
+        // 모든 슬롯을 껐으면 편집 중인 머티리얼을 아무도 쓰지 않는다.
+        const bool isMaterialReady = !ShowsMaterial(mesh_.Read().slots) ||
+                                     (materials != nullptr && materials->Find(shownAsset_, info) &&
+                                      info.state == MaterialRenderState::Ready);
         return !viewport_->IsFramePending() && viewport_->Hint() == EditorPreviewHint::None &&
-               viewport_->View().HasSceneImage() && !scenes_->IsContentLoading() &&
-               materials != nullptr && materials->Find(shownAsset_, info) &&
-               info.state == MaterialRenderState::Ready;
+               viewport_->View().HasSceneImage() && !scenes_->IsContentLoading() && isMaterialReady;
     };
     while (!isShown()) {
         const double elapsed = static_cast<double>(platform::MonotonicTicks() - start) / frequency;
@@ -106,38 +122,102 @@ bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexc
     return context.drawFrames.Execute();
 }
 
+bool MaterialPreview::CaptureLightArrow(const PanelSelfCheckContext& context) noexcept {
+    EditorViewportView& view = viewport_->View();
+    const Result<Box2<float>> bounds = view.GetGeometry().WindowBounds();
+    if (!bounds) {
+        return false;
+    }
+
+    const ui::KeyChord chord{.key = input::Key::L};
+    const input::InputEvent down = input::InputEvent::KeyDown(chord.key);
+    const input::InputEvent up = input::InputEvent::KeyUp(chord.key);
+    ui::PointerEvent pointer{ui::PointerEventType::Down, bounds.Value().Center()};
+    pointer.button = input::MouseButton::Left;
+    // 움직이지 않으므로 조명이 그대로이고 저장할 것도 없다.
+    const bool shown = viewport_->OnKeyEvent({.input = down, .chord = chord}).IsHandled() &&
+                       view.OnPointerEvent(pointer).handled && context.drawFrames.Execute() &&
+                       (!context.imageChange.IsBound() || context.imageChange.Execute() > 0.0f) &&
+                       context.capture.Execute(MaterialPreviewArrowCaptureName);
+    pointer.type = ui::PointerEventType::Up;
+    (void)view.OnPointerEvent(pointer);
+    (void)viewport_->OnKeyEvent({.input = up, .chord = chord});
+    return shown;
+}
+
+bool MaterialPreview::CheckSlotToggle(const PanelSelfCheckContext& context) noexcept {
+    const uint64 chosen = slots_;
+    const auto show = [this, &context](uint64 slots) noexcept {
+        slots_ = slots;
+        return SetSlots(0, filledSlots_).IsOk() && WaitUntilShown(context) &&
+               HasChanged(context, MaterialPreviewMinimumChange);
+    };
+    const bool isOff = show(0);
+    const bool isOn = show(chosen);
+    return isOff && isOn;
+}
+
+bool MaterialPreview::CaptureSkeletalMesh(const PanelSelfCheckContext& context) noexcept {
+    if (assets_ == nullptr) {
+        return true;
+    }
+
+    const AssetIndex& index = assets_->Service().Index();
+    bool isFound = false;
+    for (usize at = 0; at < index.Count(); ++at) {
+        if (index.At(at).type != ObjectTypeIdOf<SkeletalMesh>()) {
+            continue;
+        }
+
+        isFound = true;
+        Show({.shape = MaterialPreviewShape::Mesh, .mesh = index.At(at).id});
+        // 내용이 없는 메시(막 만든 에셋)는 지나친다.
+        if (WaitUntilShown(context) && mesh_.Read().bounds.boxExtent.Length() > 0.0) {
+            return HasChanged(context, MaterialPreviewMinimumChange) &&
+                   context.capture.Execute(MaterialPreviewSkeletalCaptureName);
+        }
+    }
+
+    return !isFound;
+}
+
 bool MaterialPreview::SelfCheck(const PanelSelfCheckContext& context) noexcept {
     if (!context.drawFrames.IsBound() || !context.capture.IsBound() || !scene_ ||
         scenes_ == nullptr) {
         return true;
     }
 
-    // 사용자 설정은 건드리지 않는다(Choose가 아니라 Show).
+    // 사용자 설정은 건드리지 않는다(Choose가 아니라 Show). 하나라도 틀리면 뒤 단계는 하지 않는다.
     const MaterialPreviewChoice before = choice_;
-    const bool canCompare = context.imageChange.IsBound();
-    bool passed = WaitUntilShown(context) && context.capture.Execute(MaterialPreviewCaptureName) &&
-                  (!canCompare || context.imageChange.Execute() >= 0.0f);
-    if (passed) {
-        Show({.shape = MaterialPreviewShape::Cube});
-        passed = WaitUntilShown(context) &&
-                 context.capture.Execute(MaterialPreviewCubeCaptureName) &&
-                 (!canCompare || context.imageChange.Execute() >= MaterialPreviewMinimumChange);
-    }
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView what) noexcept {
+        if (!condition) {
+            Log::Error(LogEditorMaterial, "The material preview check failed: {What}", what);
+            passed = false;
+        }
 
-    if (passed) {
-        Show({.shape = MaterialPreviewShape::ShaderBall});
-        passed = WaitUntilShown(context) &&
-                 context.capture.Execute(MaterialPreviewShaderBallCaptureName) &&
-                 (!canCompare || context.imageChange.Execute() >= MaterialPreviewMinimumChange) &&
-                 CaptureSlotMenu(*viewport_, choice_.shape, context);
-    }
-
+        return passed;
+    };
+    const auto showsShape = [&](MaterialPreviewShape shape, StringView capture) noexcept {
+        Show({.shape = shape});
+        return WaitUntilShown(context) && context.capture.Execute(capture) &&
+               HasChanged(context, MaterialPreviewMinimumChange);
+    };
+    // 첫 비교는 기준 그림을 남긴다.
+    (void)(expect(WaitUntilShown(context) && context.capture.Execute(MaterialPreviewCaptureName) &&
+                      HasChanged(context, 0.0f),
+                  "the preview shows its material") &&
+           expect(CaptureLightArrow(context), "turning the light shows its direction") &&
+           expect(showsShape(MaterialPreviewShape::Cube, MaterialPreviewCubeCaptureName),
+                  "the cube shows the material") &&
+           expect(CheckSlotToggle(context), "a slot turns the material off and on") &&
+           expect(
+               showsShape(MaterialPreviewShape::ShaderBall, MaterialPreviewShaderBallCaptureName),
+               "the shader ball shows the material") &&
+           expect(CaptureSlotMenu(*viewport_, choice_.shape, context),
+                  "the slot menu opens over the preview") &&
+           expect(CaptureSkeletalMesh(context), "a skeletal mesh shows the material"));
     Show(before);
-
-    if (!passed) {
-        Log::Error(LogEditorMaterial, "The material preview did not show its material");
-    }
-
     return passed;
 }
 

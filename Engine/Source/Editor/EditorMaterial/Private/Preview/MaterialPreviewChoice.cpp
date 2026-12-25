@@ -20,7 +20,7 @@ constexpr MaterialPreviewShapeInfo MaterialPreviewShapeRows[] = {
          {.note = "A preview mesh made to judge materials: a ball on a stand."}),
      ui::VectorImageKey::FromPath("ClassIcons/ShaderBall"), "/Engine/Editor/Preview/ShaderBall"},
     {MaterialPreviewShape::Mesh,
-     Loc("MaterialEditor.Preview.StaticMesh", "Static Mesh"),
+     Loc("MaterialEditor.Preview.Mesh", "Mesh"),
      ui::VectorImageKey::FromPath("AssetBrowser/StaticMesh"),
      {}},
 };

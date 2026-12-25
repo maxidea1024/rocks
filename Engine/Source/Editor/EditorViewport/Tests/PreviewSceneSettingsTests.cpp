@@ -1,8 +1,10 @@
 #include "../../../Developer/ToolElements/Tests/DialogTestBench.h"
 #include "../../SettingsEditor/Tests/SettingsSectionTestSupport.h"
+#include "../Private/PreviewSettings/PreviewProfileEdits.h"
 #include "../Private/PreviewSettings/PreviewSceneSettingsSetup.h"
 #include "PreviewTestHost.h"
 
+#include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Config/ConfigLoader.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -13,10 +15,17 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorViewport/AssetPreviewSettings.generated.h>
 #include <EditorViewport/AssetPreviewSettings.h>
 #include <EditorViewport/EditorPreviewScene.h>
+#include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewport.module.generated.h>
+#include <EditorViewport/EditorViewportCommandIds.h>
+#include <EditorViewport/EditorViewportCommands.h>
+#include <EditorViewport/EditorViewportModuleApi.h>
+#include <EditorViewport/EditorViewportView.h>
+#include <EditorViewport/PreviewRigState.h>
 #include <EditorViewport/PreviewSceneSettings.h>
 #include <Inspector/FieldHandle.h>
 #include <Inspector/InspectorValueEditors.h>
@@ -31,16 +40,19 @@
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/TextComboBox.h>
+#include <UiFramework/Layout/Overlay.h>
 
 // Preview Scene Settings 탭 내용의 시험이다(Docs/Design/MeshEditor 13.7·13.9절 MX5d): 고친 값이
 // 열린 미리보기 모두에 감, 끄는 동안은 자기 창만, 저장과 다시 읽기, 더하기·복제·지우기·고르기,
-// 묻는 사이 바뀐 목록, 단추 켜짐, 바깥 변경, 실행 취소 키, 안내 글.
+// 묻는 사이 바뀐 목록, 단추 켜짐, 바깥 변경, 실행 취소 키, 안내 글, viewport에서 바꾼 조명의 저장.
 namespace preview_scene_settings_tests_file {
 
 using namespace rocks;
 using editor::AssetPreviewProfile;
 using editor::AssetPreviewSettings;
 using editor::EditorPreviewScene;
+using editor::PreviewProfileEdits;
+using editor::PreviewRigState;
 using editor::PreviewSceneSettings;
 using editor_viewport_test::PreviewHost;
 using settings_section_test::SectionSessions;
@@ -308,7 +320,194 @@ struct TabBench {
     bool ready = false;
 };
 
+// 조명을 bench의 설정 세션에 저장하는 뷰포트 모듈 대역이다.
+struct RigStore final : editor::EditorViewportModuleApi {
+    explicit RigStore(TabBench& owner) noexcept : bench(owner) {
+    }
+
+    Result<SharedPtr<PreviewSceneSettings>>
+    MakePreviewSceneSettings(editor::PreviewSceneSettingsArgs) noexcept override {
+        return Result<SharedPtr<PreviewSceneSettings>>::Failure(ErrorCode::Unsupported);
+    }
+
+    Result<void> StorePreviewRig(config::ConfigContext& settings,
+                                 const PreviewRigState& rig) noexcept override {
+        CHECK(&settings == bench.rig.config.Get());
+        ++stores;
+        return PreviewProfileEdits(bench.rig.allocator, *bench.section).SetRig(rig);
+    }
+
+    TabBench& bench;
+    int32 stores = 0;
+};
+
+// bench의 own 장면을 보이는 viewport다. 창 host에 붙는다.
+struct RigViewport {
+    explicit RigViewport(TabBench& owner) noexcept
+        : bench(owner), store(owner), views(owner.rig.allocator), commands(owner.rig.allocator),
+          set(owner.rig.allocator) {
+        Allocator& allocator = owner.rig.allocator;
+        if (!editor::DefineEditorViewportCommands(set)) {
+            return;
+        }
+
+        auto registered = commands.RegisterSet(editor::EditorViewportCommandSetName, set);
+        auto made = SharedPtr<editor::EditorPreviewViewport>::TryMake(
+            allocator, allocator, owner.window.owner.shaper,
+            editor::EditorPreviewViewportArgs{
+                .views = &views, .commands = &commands, .profiles = &store});
+        if (!registered || !made || !made.Value()->Initialize()) {
+            return;
+        }
+
+        token = Move(registered.Value());
+        element = made.Value();
+        element->SetScene(owner.own.Get());
+        ready = owner.window.owner.host->TryAddChild(element).IsOk() && owner.window.owner.Frame();
+    }
+
+    ~RigViewport() noexcept {
+        if (element) {
+            element->SetScene(nullptr);
+            (void)bench.window.owner.host->RemoveChild(*element);
+        }
+    }
+
+    // key를 누른 채 아래로 끈다. by가 0이면 움직이지 않는다.
+    bool Drag(input::Key key, float by) noexcept {
+        auto bounds = element->View().GetGeometry().WindowBounds();
+        if (!bounds) {
+            return false;
+        }
+
+        const input::InputEvent down = input::InputEvent::KeyDown(key);
+        const input::InputEvent up = input::InputEvent::KeyUp(key);
+        ui::PointerEvent pointer{ui::PointerEventType::Down, bounds.Value().Center()};
+        pointer.button = input::MouseButton::Left;
+        const bool taken =
+            element->OnKeyEvent({.input = down, .chord = {.key = key}}).IsHandled() &&
+            element->View().OnPointerEvent(pointer).handled;
+        if (by != 0.0f) {
+            pointer.type = ui::PointerEventType::Move;
+            pointer.position.y += by;
+            (void)element->View().OnPointerEvent(pointer);
+        }
+
+        pointer.type = ui::PointerEventType::Up;
+        (void)element->View().OnPointerEvent(pointer);
+        return taken && element->OnKeyEvent({.input = up, .chord = {.key = key}}).IsHandled();
+    }
+
+    TabBench& bench;
+    RigStore store;
+    editor::SceneViewRegistry views;
+    editor::EditorCommands commands;
+    ui::CommandSet set;
+    editor::CommandSetToken token;
+    SharedPtr<editor::EditorPreviewViewport> element;
+    bool ready = false;
+};
+
 } // namespace
+
+// 조명 상태를 한 번에 쓴다: 실행 취소 하나이고 열린 미리보기와 행이 따라간다. 같은 값이면 기록하지
+// 않는다.
+TEST(PreviewSceneSettings_SetRig) {
+    UserFolder folder("preview-rig");
+    {
+        TabBench bench(folder.Options(), ThreeProfiles);
+        REQUIRE(bench.ready);
+        PreviewProfileEdits edits(bench.rig.allocator, *bench.section);
+        PreviewRigState rig = bench.own->Rig();
+        CHECK(rig.skyRotation == 20.0);
+        REQUIRE(edits.SetRig(rig));
+        CHECK(bench.History().UndoCount() == 0u);
+
+        rig = {.lightPitch = -10.0,
+               .lightYaw = 30.0,
+               .skyRotation = 90.0,
+               .showEnvironment = false,
+               .showFloor = false};
+        REQUIRE(edits.SetRig(rig));
+        bench.Refresh();
+        CHECK(bench.History().UndoCount() == 1u);
+        const AssetPreviewProfile& stored = bench.rig.Settings().profiles[1];
+        CHECK(stored.directionalLightPitch == -10.0f && stored.directionalLightYaw == 30.0f);
+        CHECK(stored.skyRotation == 90.0f && !stored.showEnvironment && !stored.showFloor);
+        CHECK(bench.rig.Settings().profiles[0].skyRotation == 10.0f);
+        CHECK(bench.RowNumber(RotationRow) == 90.0f);
+        for (EditorPreviewScene* scene : {bench.own.Get(), bench.other.Get()}) {
+            CHECK(scene->LightPitch() == -10.0 && scene->LightYaw() == 30.0);
+            CHECK(scene->SkyRotation() == 90.0);
+            CHECK(!scene->IsEnvironmentVisible() && !scene->IsFloorVisible());
+        }
+
+        REQUIRE(edits.SetRig(rig));
+        CHECK(bench.History().UndoCount() == 1u);
+        REQUIRE(bench.History().Undo());
+        bench.Refresh();
+        CHECK(bench.other->SkyRotation() == 20.0 && bench.other->IsFloorVisible());
+        REQUIRE(bench.History().Redo());
+    }
+
+    SettingsRig again(folder.Options());
+    REQUIRE(again.ready);
+    REQUIRE(again.Settings().profiles.Size() == 3);
+    CHECK(again.Settings().profiles[1].skyRotation == 90.0f);
+    CHECK(!again.Settings().profiles[1].showFloor);
+}
+
+// 고칠 프로필이 없으면 아무것도 쓰지 않고, 쓸 층이 없으면 거절한다.
+TEST(PreviewSceneSettings_SetRigWithoutProfile) {
+    UserFolder folder("preview-rig-empty");
+    TabBench empty(folder.Options(), NoProfiles);
+    REQUIRE(empty.ready);
+    PreviewProfileEdits edits(empty.rig.allocator, *empty.section);
+    REQUIRE(edits.SetRig({.skyRotation = 45.0}));
+    CHECK(empty.rig.Settings().profiles.IsEmpty());
+    CHECK(empty.History().UndoCount() == 0u);
+
+    TabBench readOnly;
+    REQUIRE(readOnly.ready);
+    PreviewProfileEdits refused(readOnly.rig.allocator, *readOnly.section);
+    CHECK(refused.SetRig({.skyRotation = 45.0}).Error() == ErrorCode::PermissionDenied);
+    CHECK(readOnly.rig.Settings().profiles[0].skyRotation == 0.0f);
+}
+
+// viewport에서 돌린 조명은 놓을 때 한 번 저장되고 다른 미리보기도 따라간다. 돌리지 않았으면
+// 저장하지 않는다. 바닥 켜고 끄기도 저장한다.
+TEST(PreviewSceneSettings_ViewportStoresRig) {
+    UserFolder folder("preview-rig-view");
+    TabBench bench(folder.Options());
+    REQUIRE(bench.ready);
+    {
+        RigViewport viewport(bench);
+        REQUIRE(viewport.ready);
+        REQUIRE(viewport.Drag(input::Key::L, 0.0f));
+        CHECK(viewport.store.stores == 0);
+
+        const double pitch = bench.own->LightPitch();
+        constexpr float dragged = 50.0f;
+        REQUIRE(viewport.Drag(input::Key::L, dragged));
+        CHECK(viewport.store.stores == 1);
+        CHECK(bench.own->LightPitch() > pitch);
+        CHECK(bench.other->LightPitch() == bench.own->LightPitch());
+        CHECK(static_cast<double>(bench.rig.Settings().profiles[0].directionalLightPitch) ==
+              bench.own->LightPitch());
+        CHECK(bench.History().UndoCount() == 1u);
+
+        REQUIRE(viewport.element->Commands() != nullptr);
+        CHECK(viewport.element->Commands()->Execute(editor::EditorViewportToggleFloorCommand));
+        CHECK(!bench.rig.Settings().profiles[0].showFloor);
+        CHECK(!bench.other->IsFloorVisible());
+        CHECK(
+            viewport.element->Commands()->Execute(editor::EditorViewportToggleEnvironmentCommand));
+        CHECK(!bench.rig.Settings().profiles[0].showEnvironment);
+        CHECK(viewport.store.stores == 3 && bench.History().UndoCount() == 3u);
+        REQUIRE(bench.History().Undo());
+        CHECK(bench.own->IsEnvironmentVisible() && bench.other->IsEnvironmentVisible());
+    }
+}
 
 // 행에 쓴 값은 설정과 열린 미리보기 둘에 가고 사용자 층에 저장된다. 새 세션이 그 값을 읽는다.
 TEST(PreviewSceneSettings_EditReachesScenesAndUserLayer) {

@@ -17,8 +17,8 @@ inline constexpr uint32 ShaderBallHullSides = 16;
 // 메시를 짓는다. u는 둘레, v는 위 극에서 아래 극까지 단면 길이다. 오류: 할당 실패.
 Result<void> BuildShaderBallMesh(BasicShapeWriter& writer) noexcept;
 
-// 셰이더 볼을 감싸는 볼록 단면의 (반지름, z)를 아래에서 위로 더한다. 위 극 (0, 50)은 넣지 않는다.
-// 오류: 할당 실패.
+// 셰이더 볼을 어림하는 볼록 단면의 (반지름, z)를 아래에서 위로 더한다. 공의 곡면은 꺾은선이라
+// 메시가 1 cm쯤 나온다. 위 극 (0, 50)은 넣지 않는다. 오류: 할당 실패.
 Result<void> AppendShaderBallHullOutline(Array<Vec2>& outline) noexcept;
 
 } // namespace rocks

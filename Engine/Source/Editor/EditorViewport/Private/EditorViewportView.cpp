@@ -338,7 +338,7 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
         return reply;
     }
 
-    // 입력 hook이 받은 왼쪽 누름은 뗄 때까지 hook 몫이다(42.8절 2 STD251 — 다른 단추는 삼킨다).
+    // 입력 hook이 받은 누름은 뗄 때까지 hook 몫이다(42.8절 2 STD251 — 다른 단추는 삼킨다).
     if (interactionPress_) {
         reply.handled = true;
         const Optional<EditorViewportPointer> pointer = PointerOf(event.position, event.userId);
@@ -348,7 +348,7 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
                 interaction_->OnLeftDrag(*pointer);
             }
         } else if (event.type == ui::PointerEventType::Up &&
-                   event.button == input::MouseButton::Left) {
+                   ViewportButtonOf(event.button) == interactionButton_) {
             if (pointer) {
                 interactionPress_ = false;
                 interaction_->OnLeftUp(*pointer);
@@ -381,19 +381,21 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             }
         }
 
-        const bool hookFirst =
-            *button == EditorViewportButton::Left && !pressOpen_ && interaction_ != nullptr;
+        const bool hookFirst = !pressOpen_ && interaction_ != nullptr;
+        const bool isLeft = *button == EditorViewportButton::Left;
         const Optional<EditorViewportPointer> pointer =
             hookFirst ? PointerOf(event.position, event.userId) : Optional<EditorViewportPointer>();
-        if (hookFirst && !pointer) {
+        if (hookFirst && isLeft && !pointer) {
             // 자기 창 자리를 모르면(배치 전) hook이 판단할 수 없다 — 카메라 끌기로 돌리지 않고
             // 삼킨다(잡을 gizmo 위였을 수 있다).
             reply.handled = true;
             return reply;
         }
 
-        if (pointer && interaction_->OnLeftDown(*pointer)) {
+        if (pointer &&
+            (isLeft ? interaction_->OnLeftDown(*pointer) : interaction_->OnOtherDown(*pointer))) {
             interactionPress_ = true;
+            interactionButton_ = *button;
             reply.handled = true;
             reply.capture = true;
             return reply;

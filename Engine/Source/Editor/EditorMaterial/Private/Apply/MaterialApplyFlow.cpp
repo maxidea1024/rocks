@@ -145,6 +145,10 @@ void MaterialApplyFlow::SetLive(bool live) noexcept {
     (void)preferences_->SetLivePreview(live);
 }
 
+void MaterialApplyFlow::SetShownOn(AssetId mesh) noexcept {
+    hold_.SetShownOn(mesh);
+}
+
 void MaterialApplyFlow::SetQuestionHook(QuestionHook&& hook) noexcept {
     hook_ = Move(hook);
 }

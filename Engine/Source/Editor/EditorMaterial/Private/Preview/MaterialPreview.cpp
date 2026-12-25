@@ -24,13 +24,16 @@
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/SoftObjectRef.h>
 #include <World/World.h>
-#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
-#include <WorldIntegration/Actors/StaticMeshActor.h>
-#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
-#include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <WorldIntegration/Components/MeshComponent.generated.h>
+#include <WorldIntegration/Components/MeshComponent.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
 
@@ -94,29 +97,18 @@ Text NoticeText(MaterialPreviewNotice notice) noexcept {
     return Text();
 }
 
-// 미리보기 메시의 로드 상태다.
-struct PreviewMeshState {
-    bool isPending = false;
-    bool isLoaded = false;
-    usize slots = 0;
-};
-
 uint64 SlotBit(usize slot) noexcept {
     return slot < ComponentMaterialSlotCount ? uint64{1} << slot : 0;
 }
 
-PreviewMeshState ReadMeshState(World& world, ObjectHandle component) noexcept {
-    auto read = world.With<StaticMeshComponent>(component, [](StaticMeshComponent& value) noexcept {
-        return PreviewMeshState{.isPending = value.IsMeshLoadPending(),
-                                .isLoaded = value.HasLoadedMeshInfo(),
-                                .slots = value.NumMaterials()};
-    });
-    return read ? read.Value() : PreviewMeshState{};
+bool IsPreviewMeshType(TypeId type) noexcept {
+    return type == ObjectTypeIdOf<StaticMesh>() || type == ObjectTypeIdOf<SkeletalMesh>();
 }
 
 } // namespace
 
-MaterialPreview::MaterialPreview(Allocator& allocator) noexcept : allocator_(allocator) {
+MaterialPreview::MaterialPreview(Allocator& allocator) noexcept
+    : allocator_(allocator), mesh_(allocator) {
 }
 
 MaterialPreview::~MaterialPreview() noexcept {
@@ -125,7 +117,8 @@ MaterialPreview::~MaterialPreview() noexcept {
 
 Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
                                     MaterialEditorPreferences& preferences,
-                                    const MaterialApplyFlow* applying) noexcept {
+                                    MaterialApplyFlow* applying,
+                                    EditorViewportModuleApi* viewports) noexcept {
     const AssetDocument* document =
         editor.details.document != nullptr ? editor.details.document->AsAssetDocument() : nullptr;
     if (document == nullptr) {
@@ -157,7 +150,8 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
                                   .commands = editor.preview.commands,
                                   .menus = editor.preview.menus,
                                   .initialPitch = MaterialPreviewPitch,
-                                  .initialYaw = MaterialPreviewYaw});
+                                  .initialYaw = MaterialPreviewYaw,
+                                  .profiles = viewports});
     if (!viewport) {
         return Result<void>::Failure(viewport.Error());
     }
@@ -181,7 +175,7 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
     if (!built) {
         Log::Error(LogEditorMaterial, "The material preview scene could not be built ({Error})",
                    ErrorCodeName(built.Error()));
-        component_ = {};
+        mesh_.Forget();
         scene_.Reset();
         viewport_->SetProblem(Text(MaterialPreviewMaterialText));
         return Result<void>::Success();
@@ -191,38 +185,34 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
     MaterialPreview* self = this;
     viewport_->SetTargetBounds(EditorPreviewViewport::TargetBounds::CreateLambda(
         [self]() noexcept { return self->TargetBounds(); }));
+    viewport_->SetAssetDrop(
+        {.accepts = Delegate<bool(const AssetDragItem&)>::CreateLambda(
+             [](const AssetDragItem& item) noexcept { return IsPreviewMeshType(item.type); }),
+         .drop = Delegate<void(const AssetDragItem&)>::CreateLambda(
+             [self](const AssetDragItem& item) noexcept {
+                 self->Choose({.shape = MaterialPreviewShape::Mesh, .mesh = item.asset});
+             })});
     viewport_->SetScene(scene_.Get());
     Show(choice_);
     return Result<void>::Success();
 }
 
 Result<void> MaterialPreview::BuildScene(const AssetEditorArgs& editor) noexcept {
-    const AssetPreviewProfile fallback(allocator_);
-    const AssetPreviewProfile* profile = ConfiguredPreviewProfile(editor.preview.settings);
     auto scene =
         EditorPreviewScene::Create(allocator_, *editor.preview.worlds, MaterialPreviewWorldName,
-                                   profile != nullptr ? *profile : fallback);
+                                   AssetPreviewProfile(allocator_));
     if (!scene) {
         return Result<void>::Failure(scene.Error());
     }
 
     scene_ = Move(scene.Value());
-    World& world = scene_->GetWorld();
-    auto actor = world.SpawnActor<StaticMeshActor>();
-    if (!actor) {
-        return Result<void>::Failure(actor.Error());
+    if (editor.preview.settings != nullptr) {
+        if (auto followed = scene_->FollowSettings(*editor.preview.settings); !followed) {
+            return followed;
+        }
     }
 
-    auto component =
-        world.With<StaticMeshActor>(actor.Value(), [](StaticMeshActor& value) noexcept {
-            return value.StaticMeshComponentHandle();
-        });
-    if (!component) {
-        return Result<void>::Failure(component.Error());
-    }
-
-    component_ = component.Value();
-    return SetSlots(0, 1);
+    return mesh_.Show(scene_->GetWorld(), EditorPreviewMeshKind::Static, {});
 }
 
 void MaterialPreview::Release() noexcept {
@@ -235,9 +225,10 @@ void MaterialPreview::Release() noexcept {
         // view 토큰을 World보다 먼저 놓는다.
         viewport_->SetScene(nullptr);
         viewport_->SetTargetBounds({});
+        viewport_->SetAssetDrop({});
     }
 
-    component_ = {};
+    mesh_.Forget();
     scene_.Reset();
     document_ = nullptr;
     assets_ = nullptr;
@@ -280,35 +271,37 @@ bool MaterialPreview::IsSlotShown(usize slot) const noexcept {
 }
 
 void MaterialPreview::ShowSlot(usize slot, bool isShown) noexcept {
-    ChangeSlots(isShown ? slots_ | SlotBit(slot) : slots_ & ~SlotBit(slot));
+    ChangeSlots(SlotBit(slot), isShown ? SlotBit(slot) : 0);
 }
 
 void MaterialPreview::ShowAllSlots(bool isShown) noexcept {
-    uint64 slots = slots_;
+    uint64 all = 0;
     for (usize slot = 0; slot < SlotCount(); ++slot) {
-        slots = isShown ? slots | SlotBit(slot) : slots & ~SlotBit(slot);
+        all |= SlotBit(slot);
     }
 
-    ChangeSlots(slots);
+    ChangeSlots(all, isShown ? all : 0);
 }
 
 usize MaterialPreview::SlotCount() const noexcept {
-    return scene_ ? ReadMeshState(scene_->GetWorld(), component_).slots : 0;
+    return mesh_.Read().slots;
 }
 
 Result<void> MaterialPreview::ReadSlots(Array<MaterialPreviewSlot>& out) const noexcept {
-    return scene_ ? ReadMaterialPreviewSlots(scene_->GetWorld(), component_, out)
+    return scene_ ? ReadMaterialPreviewSlots(scene_->GetWorld(), mesh_.Component(), out)
                   : Result<void>::Failure(ErrorCode::NotReady);
 }
 
-void MaterialPreview::ChangeSlots(uint64 slots) noexcept {
-    if (preferences_ == nullptr || slots == slots_) {
+void MaterialPreview::ChangeSlots(uint64 changed, uint64 slots) noexcept {
+    const uint64 mine = (slots_ & ~changed) | slots;
+    if (preferences_ == nullptr || mine == slots_) {
         return;
     }
 
-    slots_ = slots;
-    // 저장하지 못한 까닭은 preferences가 남긴다.
-    (void)preferences_->SetPreviewSlots(slots);
+    slots_ = mine;
+    // 바꾼 슬롯만 저장한다(다른 창이 저장한 나머지 슬롯을 지우지 않는다). 저장하지 못한 까닭은
+    // preferences가 남긴다.
+    (void)preferences_->SetPreviewSlots((preferences_->Values().previewSlots & ~changed) | slots);
     if (!scene_) {
         return;
     }
@@ -359,6 +352,18 @@ AssetId MaterialPreview::MeshOf(const MaterialPreviewChoice& choice) const noexc
     return entry ? entry.Value()->id : AssetId{};
 }
 
+EditorPreviewMeshKind MaterialPreview::KindOf(AssetId mesh) const noexcept {
+    // 색인에 없는 메시는 정적 메시로 다룬다(로드가 실패한 까닭을 보인다).
+    if (assets_ != nullptr && !mesh.IsNull()) {
+        auto entry = assets_->Service().Index().FindById(mesh);
+        if (entry && entry.Value()->type == ObjectTypeIdOf<SkeletalMesh>()) {
+            return EditorPreviewMeshKind::Skeletal;
+        }
+    }
+
+    return EditorPreviewMeshKind::Static;
+}
+
 void MaterialPreview::Show(const MaterialPreviewChoice& choice) noexcept {
     choice_ = choice;
     if (viewport_) {
@@ -371,22 +376,23 @@ void MaterialPreview::Show(const MaterialPreviewChoice& choice) noexcept {
     }
 
     const AssetId mesh = MeshOf(choice);
+    const EditorPreviewMeshKind kind = KindOf(mesh);
     meshMissing_ = mesh.IsNull();
+    meshUpdateFailed_ = false;
     filledSlots_ = 1;
-    SoftObjectRef<StaticMesh> reference(allocator_);
-    Result<void> shown = meshMissing_ ? Result<void>::Success() : reference.TryAssign(mesh, {});
-    if (shown) {
-        const Quatd rotation = choice.shape == MaterialPreviewShape::Plane
-                                   ? MaterialPreviewPlaneRotation.ToQuaternion()
-                                   : Quatd::Identity();
-        shown = scene_->GetWorld().With<StaticMeshComponent>(
-            component_, [&reference, &rotation](StaticMeshComponent& value) noexcept {
-                if (auto turned = value.SetRelativeRotation(rotation); !turned) {
-                    return turned;
-                }
+    if (applying_ != nullptr) {
+        // 머티리얼에 없는 스킨 메시 용도는 미리보기 에셋에만 더한다(12.5절 MED38).
+        applying_->SetShownOn(kind == EditorPreviewMeshKind::Skeletal ? mesh : AssetId{});
+    }
 
-                return value.SetStaticMesh(reference);
-            });
+    Result<void> shown = mesh_.Show(scene_->GetWorld(), kind, mesh);
+    if (shown) {
+        // 종류가 바뀌면 새 컴포넌트다.
+        shown = PlaceMesh();
+    }
+
+    if (shown) {
+        shown = SetSlots(0, 1);
     }
 
     if (!shown || meshMissing_) {
@@ -400,6 +406,18 @@ void MaterialPreview::Show(const MaterialPreviewChoice& choice) noexcept {
     UpdateProblem();
 }
 
+Result<void> MaterialPreview::PlaceMesh() noexcept {
+    const Quatd rotation = choice_.shape == MaterialPreviewShape::Plane
+                               ? MaterialPreviewPlaneRotation.ToQuaternion()
+                               : Quatd::Identity();
+    const bool isVisible = problem_ != MaterialPreviewProblem::Domain;
+    return scene_->GetWorld().With<rocks::MeshComponent>(
+        mesh_.Component(), [&rotation, isVisible](rocks::MeshComponent& value) noexcept {
+            value.SetVisibility(isVisible);
+            return value.SetRelativeRotation(rotation);
+        });
+}
+
 Result<void> MaterialPreview::SetSlots(usize first, usize count) noexcept {
     SoftObjectRef<MaterialBase> edited(allocator_);
     if (auto assigned = edited.TryAssign(shownAsset_, {}); !assigned) {
@@ -408,8 +426,8 @@ Result<void> MaterialPreview::SetSlots(usize first, usize count) noexcept {
 
     // 빈 참조면 메시의 원래 머티리얼이 보인다.
     const SoftObjectRef<MaterialBase> original(allocator_);
-    return scene_->GetWorld().With<StaticMeshComponent>(
-        component_, [&](StaticMeshComponent& value) noexcept {
+    return scene_->GetWorld().With<rocks::MeshComponent>(
+        mesh_.Component(), [&](rocks::MeshComponent& value) noexcept {
             for (usize slot = first; slot < count; ++slot) {
                 if (auto set = value.SetMaterial(static_cast<int32>(slot),
                                                  IsSlotShown(slot) ? edited : original);
@@ -425,6 +443,13 @@ Result<void> MaterialPreview::SetSlots(usize first, usize count) noexcept {
 void MaterialPreview::UpdateFrame(double) noexcept {
     ReadDocument();
     UpdateAsset();
+    const Result<void> updated = mesh_.Update(0);
+    if (!updated && !meshUpdateFailed_) {
+        Log::Warning(LogEditorMaterial, "The preview mesh could not be updated ({Error})",
+                     ErrorCodeName(updated.Error()));
+    }
+
+    meshUpdateFailed_ = !updated;
     UpdateSlots();
     UpdateProblem();
 }
@@ -466,7 +491,7 @@ void MaterialPreview::UpdateAsset() noexcept {
 
 void MaterialPreview::UpdateSlots() noexcept {
     // 메시가 로드돼야 슬롯 수를 안다(새 판이 와서 늘 수도 있다).
-    const PreviewMeshState mesh = ReadMeshState(scene_->GetWorld(), component_);
+    const EditorPreviewMeshState mesh = mesh_.Read();
     const usize slots =
         mesh.slots < ComponentMaterialSlotCount ? mesh.slots : usize{ComponentMaterialSlotCount};
     if (slots <= filledSlots_) {
@@ -490,7 +515,7 @@ void MaterialPreview::UpdateProblem() noexcept {
     if (!edited_.isSurface) {
         problem = MaterialPreviewProblem::Domain;
     } else {
-        const PreviewMeshState mesh = ReadMeshState(scene_->GetWorld(), component_);
+        const EditorPreviewMeshState mesh = mesh_.Read();
         MaterialRenderInfo info;
         const MaterialRenderCache* materials = scenes_ != nullptr ? scenes_->Materials() : nullptr;
         const bool isKnown = materials != nullptr && materials->Find(shownAsset_, info);
@@ -542,12 +567,7 @@ void MaterialPreview::UpdateProblem() noexcept {
     problem_ = problem;
     viewport_->SetProblem(ProblemText(problem));
     if (wasHidden != isHidden) {
-        auto set = scene_->GetWorld().With<StaticMeshComponent>(
-            component_, [isHidden](StaticMeshComponent& value) noexcept {
-                value.SetVisibility(!isHidden);
-                return Result<void>::Success();
-            });
-        if (!set) {
+        if (auto set = PlaceMesh(); !set) {
             Log::Warning(LogEditorMaterial, "The preview mesh could not be {State} ({Error})",
                          isHidden ? StringView("hidden") : StringView("shown"),
                          ErrorCodeName(set.Error()));
@@ -556,17 +576,13 @@ void MaterialPreview::UpdateProblem() noexcept {
 }
 
 Optional<Box<double>> MaterialPreview::TargetBounds() const noexcept {
-    auto read = scene_->GetWorld().With<StaticMeshComponent>(
-        component_, [](StaticMeshComponent& value) noexcept {
-            if (!value.HasLoadedMeshInfo()) {
-                return Optional<Box<double>>();
-            }
+    const EditorPreviewMeshState mesh = mesh_.Read();
+    if (!mesh.isLoaded) {
+        return {};
+    }
 
-            const ComponentBounds bounds = value.Bounds();
-            return Optional<Box<double>>(
-                Box<double>{bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent});
-        });
-    return read ? read.Value() : Optional<Box<double>>();
+    return Box<double>{mesh.bounds.origin - mesh.bounds.boxExtent,
+                       mesh.bounds.origin + mesh.bounds.boxExtent};
 }
 
 } // namespace rocks::editor

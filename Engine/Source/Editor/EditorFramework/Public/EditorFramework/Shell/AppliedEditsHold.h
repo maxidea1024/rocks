@@ -39,6 +39,10 @@ public:
     bool HasUnapplied() const noexcept;
     // 미리보기 에셋이 변경을 따라가는지 정한다. 켜면 바로 지금 상태로 맞춘다.
     void SetLive(bool live) noexcept;
+    // 미리보기 에셋을 보이는 에셋을 정한다(없으면 null). 색인에 없는 미리보기 에셋은 아무도 쓰지
+    // 않으므로, 그 에셋이 쓰는 셰이더(스킨 메시의 정점 입력)를 여기서 알린다. 원래 에셋의 값은
+    // 바뀌지 않는다.
+    void SetShownOn(AssetId shownOn) noexcept;
     // 지금 상태를 적용한다. 미리보기도 맞춘다. 오류: 놓았으면 NotReady, 고치는 도중 Busy, 사본
     // 쓰기 실패. 실패하면 적용한 상태는 그대로다.
     Result<void> Apply() noexcept;

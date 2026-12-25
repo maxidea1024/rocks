@@ -1,3 +1,4 @@
+#include <Core/Math/IntVector.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <MeshSource/MeshSourceValidation.h>
@@ -170,9 +171,38 @@ TEST(BasicShape_ShaderBallIsClosedAndSmooth) {
     // 닫힌 구면 위상이다(V − E + F = 2).
     CHECK(ball.Count(MeshElement::Vertex) + ball.Count(MeshElement::Polygon) ==
           ball.Count(MeshElement::Edge) + 2);
+    // 모든 변을 삼각형 둘이 나누고(닫힌 면), 두 삼각형은 변을 반대로 지난다(감김이 같다).
+    Array<IntVec2> uses(allocator);
+    REQUIRE(uses.TryResize(ball.Count(MeshElement::Edge)));
+    for (uint32 polygon = 0; polygon < ball.Count(MeshElement::Polygon); ++polygon) {
+        const Span<const uint32> corners = ball.PolygonCorners(polygon);
+        for (usize index = 0; index < corners.Size(); ++index) {
+            const uint32 from = ball.CornerVertices()[corners[index]];
+            const uint32 to = ball.CornerVertices()[corners[(index + 1) % corners.Size()]];
+            usize edge = 0;
+            while (edge < ball.Edges().Size() &&
+                   !(ball.Edges()[edge].first == from && ball.Edges()[edge].second == to) &&
+                   !(ball.Edges()[edge].first == to && ball.Edges()[edge].second == from)) {
+                ++edge;
+            }
+
+            REQUIRE(edge < uses.Size());
+            ++(ball.Edges()[edge].first == from ? uses[edge].x : uses[edge].y);
+        }
+    }
+
+    for (const IntVec2& use : uses) {
+        CHECK(use == IntVec2(1, 1));
+    }
+
     const uint32 normal = ball.FindAttribute(MeshElement::Corner, MeshAttributeName::Normal);
     const Vec3 center(0.0f, 0.0f, 10.0f);
     uint32 onBall = 0;
+    // 홈 위쪽 가장자리(위 극에서 98°)의 코너다. 공의 법선과 홈 벽의 법선으로 나뉜다.
+    const float lipAngle = math::DegreesToRadians(98.0f);
+    const float lipZ = 10.0f + 40.0f * math::Cos(lipAngle);
+    uint32 lipBall = 0;
+    uint32 lipWall = 0;
     for (uint32 corner = 0; corner < ball.Count(MeshElement::Corner); ++corner) {
         const Vec3 position = ball.Positions()[ball.CornerVertices()[corner]];
         const Vec3 fromCenter = position - center;
@@ -184,6 +214,13 @@ TEST(BasicShape_ShaderBallIsClosedAndSmooth) {
             CHECK(NearFloat(Dot(n, fromCenter), 40.0f, 1.0e-3f));
         }
 
+        if (NearFloat(position.z, lipZ, 1.0e-3f) &&
+            NearFloat(fromCenter.Length(), 40.0f, 1.0e-3f)) {
+            const float outward = Dot(n, fromCenter) / 40.0f;
+            CHECK(NearFloat(outward, 1.0f) || NearFloat(outward, 0.0f));
+            ++(outward > 0.5f ? lipBall : lipWall);
+        }
+
         // 바닥은 평평하다.
         if (position.x == 0.0f && position.y == 0.0f && position.z < 0.0f) {
             CHECK(NearFloat(n.z, -1.0f));
@@ -191,6 +228,7 @@ TEST(BasicShape_ShaderBallIsClosedAndSmooth) {
     }
 
     CHECK(onBall > 0);
+    CHECK(lipBall > 0 && lipWall == lipBall);
 }
 
 TEST(BasicShape_RejectsNonEmptyMesh) {

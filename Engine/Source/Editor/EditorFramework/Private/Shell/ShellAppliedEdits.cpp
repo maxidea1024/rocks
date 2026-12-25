@@ -47,6 +47,12 @@ void AppliedEditsHold::SetLive(bool live) noexcept {
     }
 }
 
+void AppliedEditsHold::SetShownOn(AssetId shownOn) noexcept {
+    if (owner_ != nullptr) {
+        owner_->edits_.SetShownOn(asset_, shownOn);
+    }
+}
+
 Result<void> AppliedEditsHold::Apply() noexcept {
     return owner_ != nullptr ? owner_->Apply(asset_) : Result<void>::Failure(ErrorCode::NotReady);
 }

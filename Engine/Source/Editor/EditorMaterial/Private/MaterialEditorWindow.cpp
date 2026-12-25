@@ -358,7 +358,8 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
         return Result<void>::Failure(!docks ? docks.Error() : preview.Error());
     }
 
-    if (auto built = preview.Value()->Build(*args.editor, *args.preferences, apply_.Get());
+    if (auto built =
+            preview.Value()->Build(*args.editor, *args.preferences, apply_.Get(), args.viewports);
         !built) {
         return built;
     }

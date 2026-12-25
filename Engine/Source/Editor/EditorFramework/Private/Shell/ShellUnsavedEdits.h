@@ -73,6 +73,10 @@ public:
     void Release(AssetId asset) noexcept;
     // 미리보기 에셋을 변경마다 다시 쓸지 정한다. 켜면 다음 Tick이 지금 상태로 맞춘다.
     void SetLive(AssetId asset, bool live) noexcept;
+    // 미리보기 에셋을 보이는 에셋을 정한다(머티리얼 창의 스킨 메시 — 없으면 null). 그 에셋이 쓰는
+    // 셰이더도 쿠킹한다. 바뀌면 같은 사본을 다시 읽히므로 SetLive(false)여도 모습은 그대로다.
+    // 사본이 아직 없으면 쓸 때 넘긴다. 실패는 Error 로그이고 다음에 사본을 쓸 때 다시 넘긴다.
+    void SetShownOn(AssetId asset, AssetId shownOn) noexcept;
     // 적용한 뒤 바뀌었는가다(붙잡지 않았으면 거짓).
     bool HasUnapplied(AssetId asset) const noexcept;
     // 미리보기 에셋을 읽을 수 있는가다.
@@ -128,6 +132,8 @@ private:
         uint64 generation = 0;
         // 미리보기 에셋의 사본이다(asset이 미리보기 에셋 id다).
         Edit preview;
+        // 미리보기 에셋을 보이는 에셋이다(없으면 null).
+        AssetId shownOn{};
         bool live = true;
     };
 

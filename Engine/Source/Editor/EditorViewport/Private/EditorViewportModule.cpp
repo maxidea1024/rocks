@@ -1,5 +1,6 @@
 #include "EditorThumbnailStage.h"
 #include "EditorViewportLog.h"
+#include "PreviewSettings/PreviewProfileEdits.h"
 #include "PreviewSettings/PreviewSceneSettingsSetup.h"
 
 #include <Config/ConfigContext.h>
@@ -24,6 +25,7 @@
 #include <ModuleLoader/ModuleStartContext.h>
 #include <PlatformWindow/Clipboard.h>
 #include <SettingsEditor/SettingsEditorModuleApi.h>
+#include <SettingsEditor/SettingsSectionEditing.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -135,17 +137,33 @@ public:
         return element;
     }
 
+    Result<void> StorePreviewRig(config::ConfigContext& settings,
+                                 const PreviewRigState& rig) noexcept override {
+        SettingsEditorModuleApi* editor = FindSettingsEditor();
+        if (editor == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        auto editing =
+            editor->EditSection(settings, *loader_, GeneratedType<AssetPreviewSettings>::Id());
+        return editing ? PreviewProfileEdits(allocator_, *editing.Value()).SetRig(rig)
+                       : Result<void>::Failure(editing.Error());
+    }
+
 private:
     using AppendCombos = Result<void> (*)(ui::ToolBarBuilder&, Allocator&,
                                           const EditorViewportToolbarTarget&) noexcept;
 
+    SettingsEditorModuleApi* FindSettingsEditor() const noexcept {
+        return loader_ != nullptr
+                   ? loader_->Find<SettingsEditorModuleApi>(SettingsEditorModuleApi::ModuleName)
+                   : nullptr;
+    }
+
     // 설정 화면·Inspector 모듈에서 탭의 재료를 찾는다. 없으면 까닭을 남기고 비워 둔다(탭은 안내
     // 글을 보인다).
     void FindSettings(config::ConfigContext* settings, PreviewSceneSettingsSetup& setup) noexcept {
-        auto* editor =
-            loader_ != nullptr
-                ? loader_->Find<SettingsEditorModuleApi>(SettingsEditorModuleApi::ModuleName)
-                : nullptr;
+        SettingsEditorModuleApi* editor = FindSettingsEditor();
         auto* inspector = loader_ != nullptr
                               ? loader_->Find<InspectorModuleApi>(InspectorModuleApi::ModuleName)
                               : nullptr;

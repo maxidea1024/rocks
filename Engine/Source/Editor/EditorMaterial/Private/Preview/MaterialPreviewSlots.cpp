@@ -4,10 +4,12 @@
 
 #include "MaterialPreviewSlots.h"
 
+#include "../EditorMaterialLog.h"
 #include "MaterialPreview.h"
 
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Delegate.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -20,6 +22,8 @@
 #include <Material/EngineMaterialIds.h>
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialBase.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Object/ObjectRegistry.h>
@@ -62,6 +66,8 @@ constexpr ui::VectorImageKey PreviewSlotIcon =
 
 using PreviewRef = WeakPtr<MaterialPreview>;
 
+// 슬롯에 정한 머티리얼이다. 정하지 않았으면 엔진 기본 머티리얼이다. 정했는데 읽지 못하면 null이고
+// 까닭을 남긴다(그림 자리에 종류 아이콘이 남는다).
 AssetId SlotMaterialAsset(ObjectRegistry& registry, ObjectHandle material) noexcept {
     if (material.IsNull()) {
         return EngineDefaultSurfaceMaterialId;
@@ -70,18 +76,18 @@ AssetId SlotMaterialAsset(ObjectRegistry& registry, ObjectHandle material) noexc
     auto borrowed = registry.Resolve<MaterialBase>(registry.OwnerAccess(), material);
     auto value =
         borrowed ? borrowed.Value().Get() : Result<MaterialBase*>::Failure(borrowed.Error());
-    return value ? value.Value()->Id() : EngineDefaultSurfaceMaterialId;
-}
-
-Result<void> ReadSlots(ObjectRegistry& registry, ObjectHandle object,
-                       Array<MaterialPreviewSlot>& out) noexcept {
-    auto borrowed = registry.Resolve<StaticMesh>(registry.OwnerAccess(), object);
-    auto mesh = borrowed ? borrowed.Value().Get() : Result<StaticMesh*>::Failure(borrowed.Error());
-    if (!mesh) {
-        return Result<void>::Failure(mesh.Error());
+    if (!value) {
+        Log::Warning(LogEditorMaterial,
+                     "The material of a preview mesh slot could not be read ({Error})",
+                     ErrorCodeName(value.Error()));
+        return {};
     }
 
-    const auto& sources = mesh.Value()->materialSlots;
+    return value.Value()->Id();
+}
+
+Result<void> ReadSlotsOf(ObjectRegistry& registry, const StructRefArray<MeshMaterialSlot>& sources,
+                         Array<MaterialPreviewSlot>& out) noexcept {
     for (usize index = 0; index < sources.Size(); ++index) {
         const MeshMaterialSlot& source = sources[index];
         MaterialPreviewSlot slot(out.GetAllocator());
@@ -103,6 +109,29 @@ Result<void> ReadSlots(ObjectRegistry& registry, ObjectHandle object,
     }
 
     return Result<void>::Success();
+}
+
+// object가 T이면 그 슬롯을 읽고 참을 준다.
+template <class T>
+Result<bool> TryReadSlots(ObjectRegistry& registry, ObjectHandle object,
+                          Array<MaterialPreviewSlot>& out) noexcept {
+    auto borrowed = registry.Resolve<T>(registry.OwnerAccess(), object);
+    if (!borrowed) {
+        return borrowed.Error() == ErrorCode::TypeMismatch
+                   ? Result<bool>::Success(false)
+                   : Result<bool>::Failure(borrowed.Error());
+    }
+
+    auto mesh = borrowed.Value().Get();
+    if (!mesh) {
+        return Result<bool>::Failure(mesh.Error());
+    }
+
+    if (auto read = ReadSlotsOf(registry, mesh.Value()->materialSlots, out); !read) {
+        return Result<bool>::Failure(read.Error());
+    }
+
+    return Result<bool>::Success(true);
 }
 
 ui::MenuAction AllSlotsAction(const PreviewRef& preview, bool isShown,
@@ -201,6 +230,20 @@ Result<void> AddSlotRow(ui::MenuBuilder& menu, Allocator& allocator,
 
 } // namespace
 
+Result<void> ReadMeshMaterialSlots(ObjectRegistry& registry, ObjectHandle mesh,
+                                   Array<MaterialPreviewSlot>& out) noexcept {
+    Result<bool> read = TryReadSlots<StaticMesh>(registry, mesh, out);
+    if (read && !read.Value()) {
+        read = TryReadSlots<SkeletalMesh>(registry, mesh, out);
+    }
+
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    return read.Value() ? Result<void>::Success() : Result<void>::Failure(ErrorCode::TypeMismatch);
+}
+
 Result<void> ReadMaterialPreviewSlots(World& world, ObjectHandle component,
                                       Array<MaterialPreviewSlot>& out) noexcept {
     out.Clear();
@@ -214,24 +257,20 @@ Result<void> ReadMaterialPreviewSlots(World& world, ObjectHandle component,
     AssetManager& manager = *loader->Manager();
     Result<void> read = Result<void>::Success();
     auto opened = manager.With(*lease, [&](ObjectHandle object) noexcept {
-        read = ReadSlots(manager.Registry(), object, out);
+        read = ReadMeshMaterialSlots(manager.Registry(), object, out);
     });
     return opened ? Move(read) : Move(opened);
 }
 
 Result<void> FillMaterialPreviewSlotMenu(ui::MenuBuilder& menu, Allocator& allocator,
-                                         const SharedPtr<MaterialPreview>& preview) noexcept {
+                                         const SharedPtr<MaterialPreview>& preview,
+                                         Span<const MaterialPreviewSlot> slots) noexcept {
     const PreviewRef weak(preview);
     menu.AddEntry(Text(MaterialPreviewAllSlotsLabel),
                   AllSlotsAction(weak, true, MaterialPreviewAllSlotsToolTip));
     menu.AddEntry(Text(MaterialPreviewNoSlotsLabel),
                   AllSlotsAction(weak, false, MaterialPreviewNoSlotsToolTip));
     menu.AddSeparator();
-    Array<MaterialPreviewSlot> slots(allocator);
-    if (auto read = preview->ReadSlots(slots); !read) {
-        return read;
-    }
-
     for (usize index = 0; index < slots.Size() && index < ComponentMaterialSlotCount; ++index) {
         if (auto added = AddSlotRow(menu, allocator, preview, index, slots[index]); !added) {
             return added;

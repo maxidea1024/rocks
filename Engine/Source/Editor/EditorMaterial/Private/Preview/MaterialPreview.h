@@ -10,6 +10,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <EditorFramework/Rendering/PreviewWorldHost.h>
+#include <EditorViewport/EditorPreviewMesh.h>
 #include <Object/AssetId.h>
 #include <Object/Object.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -21,6 +22,7 @@ class AssetThumbnailService;
 class EditorAssetSession;
 class EditorPreviewScene;
 class EditorPreviewViewport;
+class EditorViewportModuleApi;
 class MaterialApplyFlow;
 class MaterialEditorPreferences;
 class ShellAssetBrowsing;
@@ -50,7 +52,8 @@ enum class MaterialPreviewNotice : uint8 {
 
 // 머티리얼 편집기의 미리보기다(Docs/Design/MaterialEditor 6장 — UE
 // SMaterialEditor3DPreviewViewport). 미리보기 장면에 도형 하나를 놓고 편집 중인 머티리얼을 고른
-// 슬롯에 넣는다(처음은 0번 — 12.5절 MED35). 머티리얼은 적용하지 않은 변경까지 든 미리보기
+// 슬롯에 넣는다(처음은 0번 — 12.5절 MED35). 도형은 정적 메시나 스킨 메시이고, 메시를 viewport에
+// 끌어 놓아 고를 수도 있다(12.5절 MED37). 머티리얼은 적용하지 않은 변경까지 든 미리보기
 // 에셋이다(12.2절 MED28). 도형은 머티리얼의 preview.mesh, 없으면 사용자 설정으로 정하고,
 // 툴바(MaterialPreviewToolBar)에서 바꾼다.
 //
@@ -75,8 +78,10 @@ public:
     // viewport만 두고 성공이다 — 까닭은 로그와 안내 글이고 그래프는 그대로 편집한다. 오류: 문서가
     // 에셋 문서가 아님 InvalidArgument, 머티리얼 객체를 읽지 못함, viewport 만들기의 오류.
     // applying이 보일 에셋과 Live Update를 정한다(Release까지 산다). 없으면 머티리얼 에셋을 보인다.
+    // viewports는 viewport에서 바꾼 조명을 저장할 모듈이다(없으면 이 창에만 남는다).
     Result<void> Build(const AssetEditorArgs& editor, MaterialEditorPreferences& preferences,
-                       const MaterialApplyFlow* applying = nullptr) noexcept;
+                       MaterialApplyFlow* applying = nullptr,
+                       EditorViewportModuleApi* viewports = nullptr) noexcept;
 
     // 장면을 부수고 문서·설정에서 손을 뗀다(여러 번 불러도 된다).
     void Release() noexcept;
@@ -98,9 +103,10 @@ public:
         return scene_.Get();
     }
 
-    // 머티리얼을 입은 StaticMeshComponent다(장면이 없으면 null handle).
+    // 머티리얼을 입은 메시 컴포넌트다(정적 메시나 스킨 메시, 장면이 없으면 null handle). 메시의
+    // 종류를 바꾸면 달라진다.
     ObjectHandle MeshComponent() const noexcept {
-        return component_;
+        return mesh_.Component();
     }
 
     // 툴바에서 도형을 고른다: 이 창에 보이고 다음에 여는 창의 처음 도형으로 저장한다. 머티리얼은
@@ -121,7 +127,7 @@ public:
     // 오른쪽 아래에 셰이더 수를 보인다("Shaders: N" — 12.5절 MED34). 0이면 지운다.
     void SetShaderCount(uint32 count) noexcept;
 
-    // 정적 메시 선택기에 쓰는 셸 서비스다(셸 밖이면 null).
+    // 메시 선택기에 쓰는 셸 서비스다(셸 밖이면 null).
     ShellAssetBrowsing* Browsing() const noexcept {
         return browsing_;
     }
@@ -135,9 +141,11 @@ public:
         return shaper_;
     }
 
-    // self-test 검사다: 머티리얼이 보일 때까지 프레임을 돌리고 처음 도형(MaterialPreview.ppm)과
-    // Cube(MaterialPreviewCube.ppm)를 캡처한 뒤 도형을 되돌린다. context에 프레임·캡처 함수가
-    // 없으면 아무것도 보지 않고 참이다.
+    // self-test 검사다: 머티리얼이 보일 때까지 프레임을 돌리고 처음 도형(MaterialPreview.ppm),
+    // Cube(MaterialPreviewCube.ppm), 셰이더 볼(MaterialShaderBall.ppm)과 슬롯 메뉴
+    // (MaterialSlots.ppm), 조명 화살표(MaterialLightArrow.ppm), 스킨 메시
+    // (MaterialSkeletalMesh.ppm — 프로젝트에 하나라도 있을 때)를 캡처한 뒤 처음으로 되돌린다.
+    // context에 프레임·캡처 함수가 없으면 아무것도 보지 않고 참이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
 private:
@@ -155,9 +163,12 @@ private:
     // choice를 장면에 놓는다. 실패는 로그와 Mesh 문제로 남는다.
     void Show(const MaterialPreviewChoice& choice) noexcept;
     AssetId MeshOf(const MaterialPreviewChoice& choice) const noexcept;
+    EditorPreviewMeshKind KindOf(AssetId mesh) const noexcept;
+    // 메시 컴포넌트를 돌리고 보이거나 숨긴다.
+    Result<void> PlaceMesh() noexcept;
     Result<void> SetSlots(usize first, usize count) noexcept;
-    // 고른 슬롯을 바꿔 저장하고 메시에 넣는다.
-    void ChangeSlots(uint64 slots) noexcept;
+    // 고른 슬롯 가운데 changed 비트를 slots 값으로 바꿔 저장하고 메시에 넣는다.
+    void ChangeSlots(uint64 changed, uint64 slots) noexcept;
     // 메시에 편집 중인 머티리얼로 보이는 슬롯이 있는가다.
     bool ShowsMaterial(usize slots) const noexcept;
     void ReadDocument() noexcept;
@@ -166,7 +177,13 @@ private:
     void UpdateSlots() noexcept;
     void UpdateProblem() noexcept;
     Optional<Box<double>> TargetBounds() const noexcept;
+    // --- self-test --- (사용자 설정은 건드리지 않는다)
     bool WaitUntilShown(const PanelSelfCheckContext& context) noexcept;
+    bool CaptureLightArrow(const PanelSelfCheckContext& context) noexcept;
+    // 지금 메시의 슬롯을 모두 껐다 켠다. 그림이 두 번 다 바뀌어야 한다.
+    bool CheckSlotToggle(const PanelSelfCheckContext& context) noexcept;
+    // 프로젝트의 스킨 메시 가운데 처음으로 그려지는 것에 머티리얼을 보인다. 하나도 없으면 참이다.
+    bool CaptureSkeletalMesh(const PanelSelfCheckContext& context) noexcept;
 
     Allocator& allocator_;
     SharedPtr<EditorPreviewViewport> viewport_{};
@@ -179,11 +196,11 @@ private:
     SharedPtr<ui::TextShaper> shaper_{};
     const AssetDocument* document_ = nullptr;
     MaterialEditorPreferences* preferences_ = nullptr;
-    const MaterialApplyFlow* applying_ = nullptr;
+    MaterialApplyFlow* applying_ = nullptr;
     ObjectHandle material_{};
     // 슬롯에 넣은 에셋이다.
     AssetId shownAsset_{};
-    ObjectHandle component_{};
+    EditorPreviewMesh mesh_;
     MaterialPreviewChoice choice_{};
     EditedValues edited_{};
     // ReadDocument가 본 문서 revision이다.
@@ -193,6 +210,8 @@ private:
     // 값을 정한 슬롯 수다.
     usize filledSlots_ = 0;
     bool meshMissing_ = false;
+    // 메시를 갱신하지 못한 까닭을 한 번만 남긴다.
+    bool meshUpdateFailed_ = false;
     // 메시가 보이고 로드가 끝났는데 머티리얼이 렌더 캐시에 없는 프레임 수다.
     uint32 unknownFrames_ = 0;
     MaterialPreviewProblem problem_ = MaterialPreviewProblem::None;

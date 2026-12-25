@@ -336,17 +336,23 @@ TEST(AssetIndexCopy_MarkCopy) {
     AssetIndex snapshot(env.allocator, copyScene.scene.layout);
     REQUIRE(copyScene.index.CopyTo(snapshot));
     const uint64 revision = snapshot.Revision();
-    REQUIRE(snapshot.MarkCopy(FixedId(VillainId), FixedId(HeroId)));
+    REQUIRE(snapshot.MarkCopy(FixedId(VillainId), FixedId(HeroId), FixedId(LeafId)));
     CHECK(snapshot.Revision() == revision);
     CHECK(EntryOf(snapshot, VillainId)->copyOf == FixedId(HeroId));
+    CHECK(EntryOf(snapshot, VillainId)->shownOn == FixedId(LeafId));
     CHECK(EntryOf(copyScene.index, VillainId)->copyOf.IsNull());
 
     AssetIndex second(env.allocator, copyScene.scene.layout);
     REQUIRE(snapshot.CopyTo(second));
     CHECK(EntryOf(second, VillainId)->copyOf == FixedId(HeroId));
+    CHECK(EntryOf(second, VillainId)->shownOn == FixedId(LeafId));
+    // 다시 적으면 보이는 에셋도 바뀐다.
+    REQUIRE(second.MarkCopy(FixedId(VillainId), FixedId(HeroId)));
+    CHECK(EntryOf(second, VillainId)->shownOn.IsNull());
     REQUIRE(snapshot.Refresh(copyScene.scene.files, AssetMount::Game, "Villain.rasset",
                              CacheSceneReadOptions()));
     CHECK(EntryOf(snapshot, VillainId)->copyOf.IsNull());
+    CHECK(EntryOf(snapshot, VillainId)->shownOn.IsNull());
 
     CHECK(snapshot.MarkCopy(FixedId(VillainId), AssetId{}).Error() == ErrorCode::InvalidArgument);
     CHECK(snapshot.MarkCopy(FixedId(VillainId), FixedId(VillainId)).Error() ==

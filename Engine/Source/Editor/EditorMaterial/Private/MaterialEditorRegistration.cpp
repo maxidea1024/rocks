@@ -302,6 +302,7 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
     extensions_ = &shell.extensions;
     commands_ = &shell.commands;
     notifications_ = shell.notifications;
+    viewports_ = shell.viewports;
     return Result<void>::Success();
 }
 
@@ -356,6 +357,7 @@ void MaterialEditorRegistration::Release() noexcept {
     extensions_ = nullptr;
     commands_ = nullptr;
     notifications_ = nullptr;
+    viewports_ = nullptr;
 }
 
 Result<void> MaterialEditorRegistration::RegisterCommands(const Shell& shell,
@@ -686,7 +688,8 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
             commands_ != nullptr ? commands_->FindSet(GraphEditorCommandSetName) : nullptr,
         .nodeCommands = nodeCommandSet_,
         .bindings = commands_ != nullptr ? &commands_->Bindings() : nullptr,
-        .preferences = &preferences_};
+        .preferences = &preferences_,
+        .viewports = viewports_};
     if (auto built = window.Value()->Build(windowArgs); !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }

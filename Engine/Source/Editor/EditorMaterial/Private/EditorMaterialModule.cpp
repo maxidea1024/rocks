@@ -12,6 +12,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorMaterial/MaterialEditorSettings.generated.h>
 #include <EditorShellApi/EditorShell.h>
+#include <EditorViewport/EditorViewportModuleApi.h>
 #include <Inspector/InspectorModuleApi.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
@@ -56,11 +57,22 @@ public:
             return cell;
         }
 
+        // 없으면 까닭을 남기고, 미리보기 조명은 창마다 따로 둔다.
+        auto* viewports =
+            context.Loader().Find<EditorViewportModuleApi>(EditorViewportModuleApi::ModuleName);
+        if (viewports == nullptr) {
+            Log::Warning(LogEditorMaterial,
+                         "The preview lighting of the material editor is not saved: the module "
+                         "{Module} is missing",
+                         StringView(EditorViewportModuleApi::ModuleName));
+        }
+
         auto registered = registration_.Register({.extensions = shell->Extensions(),
                                                   .kinds = shell->AssetKinds(),
                                                   .commands = shell->Commands(),
                                                   .menus = shell->Menus(),
-                                                  .notifications = &shell->Notifications()},
+                                                  .notifications = &shell->Notifications(),
+                                                  .viewports = viewports},
                                                  context.Lease());
         if (!registered) {
             ReleaseCell();

@@ -496,6 +496,64 @@ TEST(ShellUnsavedEdits_FirstPreviewWaitsForTheDrag) {
     CHECK(rig.host.previewCalls == 1);
 }
 
+// 미리보기를 보이는 메시를 바꾸면 같은 사본을 새 용도로 다시 읽힌다. 따라가기를 꺼 두었어도 같고,
+// 같은 메시면 아무 일도 없다. 넘기지 못한 메시는 다음에 사본을 쓸 때 넘긴다.
+TEST(ShellUnsavedEdits_ShownOnReusesTheCopy) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    const AssetId mesh = FixedId(OtherEditId);
+    edits.SetShownOn(hero, mesh);
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), false));
+    CHECK(rig.host.ShownOn(PreviewEditId).IsNull());
+    edits.Tick();
+    REQUIRE(rig.host.refreshCalls == 1);
+    String path(rig.env.allocator);
+    REQUIRE(path.TryAssign(rig.host.PathOf(PreviewEditId)));
+
+    edits.SetShownOn(hero, mesh);
+    CHECK(rig.host.ShownOn(PreviewEditId) == mesh);
+    CHECK(rig.host.PathOf(PreviewEditId) == path.View());
+    CHECK(rig.host.previewCalls == 2 && edits.HasPendingWork());
+    edits.Tick();
+    REQUIRE(rig.host.refreshCalls == 2 && rig.host.refreshed.Size() == 1);
+    CHECK(rig.host.refreshed[0] == FixedId(PreviewEditId));
+    CHECK(rig.FileExists(path.View()));
+    edits.SetShownOn(hero, mesh);
+    CHECK(rig.host.previewCalls == 2 && !edits.HasPendingWork());
+
+    rig.host.previewError = ErrorCode::OutOfMemory;
+    edits.SetShownOn(hero, {});
+    CHECK(rig.host.ShownOn(PreviewEditId) == mesh && !edits.HasPendingWork());
+    rig.host.previewError = ErrorCode::None;
+    edits.SetLive(hero, true);
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    edits.Tick();
+    CHECK(rig.host.ShownOn(PreviewEditId).IsNull());
+    CHECK(!(rig.host.PathOf(PreviewEditId) == path.View()));
+}
+
+// 사본을 쓰기 전에 정한 메시는 첫 사본에 실린다.
+TEST(ShellUnsavedEdits_ShownOnWaitsForTheFirstCopy) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    rig.host.isEditing = true;
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), true));
+    edits.SetShownOn(hero, FixedId(OtherEditId));
+    CHECK(rig.host.previewCalls == 0);
+    rig.host.isEditing = false;
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 1);
+    CHECK(rig.host.ShownOn(PreviewEditId) == FixedId(OtherEditId));
+}
+
 // 가리키는 에셋을 찾지 못한 패키지는 사본을 쓸 수 없다. 레벨이 그대로이므로 적용도 실패로 알린다.
 TEST(ShellUnsavedEdits_RefusesToApplyBrokenReferences) {
     EditsScene rig;

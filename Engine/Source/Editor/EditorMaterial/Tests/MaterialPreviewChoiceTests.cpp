@@ -2,6 +2,7 @@
 #include "../Private/Preview/MaterialEditorPreferences.h"
 #include "../Private/Preview/MaterialPreviewChoice.h"
 
+#include <Base/InitializerList.h>
 #include <EditorMaterial/EditorMaterial.module.generated.h>
 #include <EditorMaterial/MaterialEditorSettings.generated.h>
 
@@ -74,6 +75,9 @@ TEST(MaterialPreview_PreferencesDetached) {
     CHECK(preferences.Values().livePreview);
     REQUIRE(preferences.SetLivePreview(false));
     CHECK(!preferences.Values().livePreview);
+    CHECK(preferences.Values().previewSlots == 1);
+    REQUIRE(preferences.SetPreviewSlots(0));
+    CHECK(preferences.Values().previewSlots == 0);
 }
 
 // 모든 도형이 설정 글자를 거쳐 같은 값으로 돌아오고 사용자 파일에 남는다.
@@ -119,6 +123,19 @@ TEST(MaterialPreview_PreferencesSave) {
     CHECK(!stored.livePreview);
     const String live = tree.Read(allocator, ChoiceUserFile, &exists);
     CHECK(live.View().Contains("livePreview") && live.View().Contains("Cube"));
+
+    // 슬롯 비트는 64칸을 모두 쓴다. 빈 값도 0번 하나와 다른 값이다.
+    constexpr uint64 HighestSlot = uint64{1} << 63;
+    for (const uint64 slots : {uint64{0b101}, HighestSlot | 1, uint64{0}}) {
+        REQUIRE(preferences.SetPreviewSlots(slots));
+        CHECK(stored.previewSlots == slots);
+        MaterialEditorPreferences next;
+        REQUIRE(next.Attach(fixture.Context(), platform::PhysicalFileSystem()));
+        CHECK(next.Values().previewSlots == slots);
+    }
+
+    const String slotted = tree.Read(allocator, ChoiceUserFile, &exists);
+    CHECK(slotted.View().Contains("previewSlots"));
 
     // 떼면 마지막 값이 남는다.
     preferences.Detach();

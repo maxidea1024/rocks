@@ -27,6 +27,22 @@ Result<void> UsageDerivationAddName(Array<String>& out, StringView value) noexce
     return out.TryPushBack(Move(name));
 }
 
+// entry의 VertexInputType 태그 값을 out에 더한다.
+Result<void> UsageDerivationAddInputTags(const AssetIndexEntry& entry,
+                                         Array<String>& out) noexcept {
+    for (const PackageTag& tag : entry.tags) {
+        if (!(tag.key.View() == material::VertexInputTypeTagKey) || tag.value.IsEmpty()) {
+            continue;
+        }
+
+        if (auto added = UsageDerivationAddName(out, tag.value.View()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 참조자의 TerrainMaterial 태그 값이 지금 따라가는 머티리얼·instance를 가리키는가다(12.8절 TNR4a).
 // 읽지 못하는 값(빈 값 포함)과 null id는 태그를 내는 지형 코드의 결함이라 건너뛰지 않는다 — 영어
 // Log Error와 InvalidArgument.
@@ -59,6 +75,15 @@ Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId materia
         entry && !entry.Value()->copyOf.IsNull() ? entry.Value()->copyOf : material;
     if (auto pushed = pending.TryPushBack(start); !pushed) {
         return pushed;
+    }
+
+    // 사본을 보이는 메시도 이 머티리얼을 쓴다(색인에 없으면 더할 것이 없다).
+    if (entry && !entry.Value()->shownOn.IsNull()) {
+        if (auto shown = index.FindById(entry.Value()->shownOn)) {
+            if (auto added = UsageDerivationAddInputTags(*shown.Value(), out); !added) {
+                return added;
+            }
+        }
     }
 
     while (!pending.IsEmpty()) {
@@ -107,33 +132,29 @@ Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId materia
                 continue;
             }
 
+            if (auto added = UsageDerivationAddInputTags(*referencer, out); !added) {
+                return added;
+            }
+
             for (const PackageTag& tag : referencer->tags) {
                 // 지형 태그는 값이 가리키는 머티리얼 하나에만 붙는다(12.8절 TNR4a).
-                if (tag.key.View() == material::TerrainMaterialTagKey) {
-                    auto matched = UsageDerivationTerrainTagMatches(*referencer, tag, current);
-                    if (!matched) {
-                        // 실패면 정렬 전 중간 목록을 남기지 않는다.
-                        out.Clear();
-                        return Result<void>::Failure(matched.Error());
-                    }
-
-                    if (!matched.Value()) {
-                        continue;
-                    }
-
-                    if (auto added = UsageDerivationAddName(out, material::TerrainVertexInputName);
-                        !added) {
-                        return added;
-                    }
-
+                if (!(tag.key.View() == material::TerrainMaterialTagKey)) {
                     continue;
                 }
 
-                if (!(tag.key.View() == material::VertexInputTypeTagKey) || tag.value.IsEmpty()) {
+                auto matched = UsageDerivationTerrainTagMatches(*referencer, tag, current);
+                if (!matched) {
+                    // 실패면 정렬 전 중간 목록을 남기지 않는다.
+                    out.Clear();
+                    return Result<void>::Failure(matched.Error());
+                }
+
+                if (!matched.Value()) {
                     continue;
                 }
 
-                if (auto added = UsageDerivationAddName(out, tag.value.View()); !added) {
+                if (auto added = UsageDerivationAddName(out, material::TerrainVertexInputName);
+                    !added) {
                     return added;
                 }
             }

@@ -95,6 +95,34 @@ void ShellUnsavedEdits::SetLive(AssetId asset, bool live) noexcept {
     }
 }
 
+void ShellUnsavedEdits::SetShownOn(AssetId asset, AssetId shownOn) noexcept {
+    const usize at = FindHeld(asset);
+    if (at == held_.Size() || held_[at].shownOn == shownOn) {
+        return;
+    }
+
+    held_[at].shownOn = shownOn;
+    const Edit& preview = held_[at].preview;
+    if (preview.path.View().IsEmpty()) {
+        return;
+    }
+
+    // 원천이 옮긴 뒤에는 실패하지 않게 자리를 먼저 잡는다.
+    Result<void> used = refresh_.TryEnsureCapacity(refresh_.Size() + 1);
+    if (used) {
+        used = host_.UsePreviewCopy(preview.asset, asset, preview.path.View(), shownOn);
+    }
+
+    if (!used) {
+        Log::Error(LogEditorFramework,
+                   "The preview of {Asset} could not be prepared for the mesh {Mesh} ({Error})",
+                   asset, shownOn, ErrorCodeName(used.Error()));
+        return;
+    }
+
+    (void)refresh_.TryPushBack(preview.asset);
+}
+
 Result<void> ShellUnsavedEdits::ShowApplied(AssetId asset) noexcept {
     const usize at = FindHeld(asset);
     const EditorPackageInfo* package = packages_.Find(asset);

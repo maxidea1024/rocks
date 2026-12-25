@@ -280,9 +280,10 @@ private:
     bool gridVisible_ = true;
     // 이번 끌기에서 커서 잠금을 요청했는가다(처음 Move에 한 번 — capture가 풀리면 지운다).
     bool cursorLocked_ = false;
-    // 입력 hook과 그것이 받은 왼쪽 누름이 진행 중인가다.
+    // 입력 hook과 그것이 받은 누름이 진행 중인가, 그 단추다.
     EditorViewportInteraction* interaction_ = nullptr;
     bool interactionPress_ = false;
+    EditorViewportButton interactionButton_ = EditorViewportButton::Left;
     // 카메라·사각형 누름이다(42.9절 2 — hook이 받은 누름은 따로 센다). 첫 단추·문턱 전 쌓인 움직임
     // (물리 픽셀)·끌기 여부·다른 단추가 끼었는가·왼쪽 더블클릭·연 때의 조작 revision이다.
     bool pressOpen_ = false;

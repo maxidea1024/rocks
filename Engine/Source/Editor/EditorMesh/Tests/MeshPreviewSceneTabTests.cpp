@@ -48,6 +48,11 @@ struct FakeViewports final : editor::EditorViewportModuleApi {
                                                         ui::Platform{});
     }
 
+    Result<void> StorePreviewRig(config::ConfigContext&,
+                                 const editor::PreviewRigState&) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     Allocator& allocator;
     editor::EditorPreviewScene* scene = nullptr;
     uint32 asked = 0;

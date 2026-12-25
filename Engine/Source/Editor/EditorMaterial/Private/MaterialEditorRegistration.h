@@ -29,6 +29,7 @@ namespace rocks::editor {
 
 class AssetKindRegistry;
 class EditorNotifications;
+class EditorViewportModuleApi;
 class GraphVisualRegistry;
 class MaterialEditorWindow;
 class MenuFillContext;
@@ -69,6 +70,8 @@ public:
         MenuRegistry& menus;
         // 새 머티리얼 만들기 실패 알림이다(null이면 로그만 — 시험).
         EditorNotifications* notifications = nullptr;
+        // 미리보기 조명을 저장할 모듈이다(없으면 그 창에만 남는다).
+        EditorViewportModuleApi* viewports = nullptr;
     };
 
     explicit MaterialEditorRegistration(Allocator& allocator) noexcept;
@@ -135,6 +138,7 @@ private:
     ShellExtensions* extensions_ = nullptr;
     EditorCommands* commands_ = nullptr;
     EditorNotifications* notifications_ = nullptr;
+    EditorViewportModuleApi* viewports_ = nullptr;
     // 미리보기 사용자 설정이다(창들이 나눠 쓴다 — 등록 토큰보다 먼저 선언해 창보다 오래 산다).
     MaterialEditorPreferences preferences_;
     // 명령 셋 정의다(첫 Register가 만든다 — 다시 시작하면 같은 정의를 올린다, ME1c2 세부 2). 열린

@@ -1,6 +1,7 @@
 #include <EditorViewport/EditorPreviewViewport.h>
 
 #include "EditorViewportLog.h"
+#include "PreviewLightArrow.h"
 #include "ViewportTextBox.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -13,6 +14,8 @@
 #include <EditorViewport/EditorViewportCommandIds.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGrid.h>
+#include <EditorViewport/EditorViewportModuleApi.h>
+#include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/EditorViewportViewCommands.h>
 #include <Localization/Loc.h>
@@ -23,6 +26,9 @@
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
+#include <World/Lights/DirectionalLightComponent.generated.h>
+#include <World/Lights/DirectionalLightComponent.h>
+#include <World/World.h>
 
 // 에셋 미리보기 viewport다(Docs/Design/RocksStrata 48.4절 4).
 namespace rocks::editor {
@@ -158,7 +164,7 @@ void EditorPreviewViewport::SetScene(EditorPreviewScene* scene) noexcept {
         return;
     }
 
-    drag_ = RigDrag::None;
+    EndRigDrag();
     registration_.Reset();
     scene_ = scene;
     if (view_) {
@@ -180,6 +186,11 @@ void EditorPreviewViewport::SetScene(EditorPreviewScene* scene) noexcept {
 
     framePending_ = scene_ != nullptr;
     UpdateHint();
+}
+
+void EditorPreviewViewport::SetAssetDrop(EditorPreviewAssetDrop&& drop) noexcept {
+    assetDrop_ = Move(drop);
+    dropHint_.Reset(*this);
 }
 
 void EditorPreviewViewport::SetTargetBounds(TargetBounds&& bounds) noexcept {
@@ -335,6 +346,7 @@ Result<void> EditorPreviewViewport::BuildCommands() noexcept {
             list.Value()->Map(EditorViewportToggleFloorCommand,
                               {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
                                    self->scene_->SetFloorVisible(!self->scene_->IsFloorVisible());
+                                   self->StoreRig();
                                    self->view_->RequestRedraw();
                                }),
                                .canExecute = Delegate<bool()>::CreateLambda(
@@ -349,6 +361,7 @@ Result<void> EditorPreviewViewport::BuildCommands() noexcept {
             EditorViewportToggleEnvironmentCommand,
             {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
                  self->scene_->SetEnvironmentVisible(!self->scene_->IsEnvironmentVisible());
+                 self->StoreRig();
                  self->view_->RequestRedraw();
              }),
              .canExecute = Delegate<bool()>::CreateLambda(
@@ -556,6 +569,12 @@ void EditorPreviewViewport::OnSceneChanged() noexcept {
 Result<void> EditorPreviewViewport::DrawSceneViewElements(const render::ViewDesc&,
                                                           SceneViewElements& out) noexcept {
     lastGridLines_ = 0;
+    if (drag_ == RigDrag::Light) {
+        if (auto added = AppendLightArrow(out); !added) {
+            return added;
+        }
+    }
+
     if (!view_->IsGridVisible()) {
         return Result<void>::Success();
     }
@@ -579,15 +598,23 @@ ui::KeyReply EditorPreviewViewport::OnKeyEvent(const ui::KeyEvent& key) noexcept
     const bool down = key.input.type == input::InputEventType::KeyDown;
     const bool up = key.input.type == input::InputEventType::KeyUp;
     const bool plain = !key.chord.control && !key.chord.alt && !key.chord.shift;
-    // K·L은 왼쪽 끌기의 뜻을 바꾼다(UE Sky·Light Rotation interaction). 뗌은 수정키와 무관하게
-    // 받는다.
+    // K·L은 끌기의 뜻을 바꾼다(UE Sky·Light Rotation interaction). 뗌은 수정키와 무관하게 받는다.
+    // 끄는 도중에 떼면 거기서 끝난다.
     if (key.input.key == input::Key::K && (up || (down && plain))) {
         skyKeyDown_ = down;
+        if (up && drag_ == RigDrag::Sky) {
+            EndRigDrag();
+        }
+
         return ui::KeyReply::Handled();
     }
 
     if (key.input.key == input::Key::L && (up || (down && plain))) {
         lightKeyDown_ = down;
+        if (up && drag_ == RigDrag::Light) {
+            EndRigDrag();
+        }
+
         return ui::KeyReply::Handled();
     }
 
@@ -610,8 +637,14 @@ bool EditorPreviewViewport::OnLeftDown(const EditorViewportPointer& pointer) noe
     }
 
     drag_ = skyKeyDown_ ? RigDrag::Sky : RigDrag::Light;
+    dragTurned_ = false;
     dragPixel_ = pointer.pixel;
+    view_->RequestRedraw();
     return true;
+}
+
+bool EditorPreviewViewport::OnOtherDown(const EditorViewportPointer& pointer) noexcept {
+    return OnLeftDown(pointer);
 }
 
 void EditorPreviewViewport::OnLeftDrag(const EditorViewportPointer& pointer) noexcept {
@@ -632,15 +665,118 @@ void EditorPreviewViewport::OnLeftDrag(const EditorViewportPointer& pointer) noe
                      ErrorCodeName(turned.Error()));
     }
 
+    dragTurned_ = true;
     view_->RequestRedraw();
 }
 
 void EditorPreviewViewport::OnLeftUp(const EditorViewportPointer&) noexcept {
-    drag_ = RigDrag::None;
+    EndRigDrag();
 }
 
 void EditorPreviewViewport::OnLeftLost() noexcept {
+    EndRigDrag();
+}
+
+void EditorPreviewViewport::EndRigDrag() noexcept {
+    if (drag_ == RigDrag::None) {
+        return;
+    }
+
     drag_ = RigDrag::None;
+    if (dragTurned_) {
+        StoreRig();
+    }
+
+    // 화살표를 지운다.
+    view_->RequestRedraw();
+}
+
+void EditorPreviewViewport::StoreRig() noexcept {
+    config::ConfigContext* settings = scene_ != nullptr ? scene_->Settings() : nullptr;
+    if (args_.profiles == nullptr || settings == nullptr) {
+        return;
+    }
+
+    if (auto stored = args_.profiles->StorePreviewRig(*settings, scene_->Rig()); !stored) {
+        Log::Warning(LogEditorViewport,
+                     "The preview lighting could not be saved in the profile ({Error})",
+                     ErrorCodeName(stored.Error()));
+    }
+}
+
+Result<void> EditorPreviewViewport::AppendLightArrow(SceneViewElements& out) const noexcept {
+    const Optional<EditorViewportProjection> projection =
+        EditorViewportProjection::Make(view_->Navigation().Camera(), view_->PixelSize());
+    if (scene_ == nullptr || !projection) {
+        return Result<void>::Success();
+    }
+
+    auto color = scene_->GetWorld().With<DirectionalLightComponent>(
+        scene_->DirectionalLight(),
+        [](DirectionalLightComponent& light) noexcept { return light.LightColor(); });
+    if (!color) {
+        return Result<void>::Failure(color.Error());
+    }
+
+    return AppendPreviewLightArrow(
+        *projection, dragPixel_,
+        Rotator<double>(scene_->LightPitch(), scene_->LightYaw(), 0.0).ToQuaternion(),
+        color.Value(), out);
+}
+
+const AssetDragItem*
+EditorPreviewViewport::AcceptedItem(const AssetDragOperation& operation) const noexcept {
+    if (!assetDrop_.accepts.IsBound() || !assetDrop_.drop.IsBound()) {
+        return nullptr;
+    }
+
+    for (const AssetDragItem& item : operation.Items()) {
+        if (!item.asset.IsNull() && assetDrop_.accepts.Execute(item)) {
+            return &item;
+        }
+    }
+
+    return nullptr;
+}
+
+ui::DragOverReply EditorPreviewViewport::OnDragOver(const ui::DragEvent& event) noexcept {
+    auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
+    if (operation == nullptr || !assetDrop_.accepts.IsBound()) {
+        return ui::DragOverReply::Unhandled;
+    }
+
+    const ui::DragOverReply verdict =
+        AcceptedItem(*operation) != nullptr ? ui::DragOverReply::Accept : ui::DragOverReply::Reject;
+    operation->SetVerdict(verdict);
+    return dropHint_.Set(*this, verdict);
+}
+
+void EditorPreviewViewport::OnDragLeave(const ui::DragEvent& event) noexcept {
+    dropHint_.Reset(*this);
+    if (auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get())) {
+        operation->SetVerdict(ui::DragOverReply::Unhandled);
+    }
+}
+
+bool EditorPreviewViewport::OnDrop(const ui::DragEvent& event) noexcept {
+    dropHint_.Reset(*this);
+    const auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
+    const AssetDragItem* item = operation != nullptr ? AcceptedItem(*operation) : nullptr;
+    if (item == nullptr) {
+        return false;
+    }
+
+    assetDrop_.drop.Execute(*item);
+    return true;
+}
+
+void EditorPreviewViewport::ApplyStyles(const ui::UiHostServices& host) noexcept {
+    dropHint_.ApplyStyles(host);
+}
+
+Result<void> EditorPreviewViewport::OnPaintOverlay(ui::PaintList& list,
+                                                   int32 layer) const noexcept {
+    return dropHint_.Paint(list, layer, GetGeometry());
 }
 
 void EditorPreviewViewport::OnHover(const Optional<EditorViewportPointer>&) noexcept {

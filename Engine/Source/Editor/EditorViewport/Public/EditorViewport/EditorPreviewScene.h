@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <EditorFramework/Rendering/PreviewWorldHost.h>
+#include <EditorViewport/PreviewRigState.h>
 #include <Object/AssetId.h>
 #include <Object/Object.h>
 #include <World/World.h>
@@ -96,6 +97,20 @@ public:
 
     double LightYaw() const noexcept {
         return lightYaw_;
+    }
+
+    // 지금 조명 상태다(viewport가 프로필에 저장할 값).
+    PreviewRigState Rig() const noexcept {
+        return {.lightPitch = lightPitch_,
+                .lightYaw = lightYaw_,
+                .skyRotation = skyRotation_,
+                .showEnvironment = environmentVisible_,
+                .showFloor = floorVisible_};
+    }
+
+    // 따라가는 사용자 설정이다(FollowSettings 전이면 null).
+    config::ConfigContext* Settings() const noexcept {
+        return settings_;
     }
 
     void SetEnvironmentVisible(bool visible) noexcept;

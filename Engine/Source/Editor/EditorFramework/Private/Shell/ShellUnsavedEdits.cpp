@@ -377,7 +377,8 @@ Result<void> ShellUnsavedEdits::WriteCopyOf(AssetId asset, Edit& edit) noexcept 
         return copied;
     }
 
-    if (auto used = isPreview ? host_.UsePreviewCopy(edit.asset, asset, path.View())
+    if (auto used = isPreview ? host_.UsePreviewCopy(edit.asset, asset, path.View(),
+                                                     held_[FindHeld(asset)].shownOn)
                               : host_.UseCopy(asset, path.View());
         !used) {
         DeleteFile(path.View());

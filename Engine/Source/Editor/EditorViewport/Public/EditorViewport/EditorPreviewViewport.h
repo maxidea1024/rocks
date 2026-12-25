@@ -6,6 +6,8 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
+#include <EditorFramework/DragDrop/EditorDropHint.h>
 #include <EditorFramework/Rendering/SceneViewProvider.h>
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
 #include <EditorViewport/EditorViewportInteraction.h>
@@ -29,6 +31,7 @@ namespace rocks::editor {
 class EditorCommands;
 class EditorPreviewScene;
 class EditorPreviewViewport;
+class EditorViewportModuleApi;
 class EditorViewportView;
 class MenuRegistry;
 class SceneViewRegistry;
@@ -77,11 +80,23 @@ struct EditorPreviewViewportArgs {
     // 궤도 yaw는 물체를 돌리는 각이라 카메라 yaw는 90 − 궤도 yaw다.
     double initialPitch = -11.25;
     double initialYaw = -112.5;
+    // 선택 — viewport에서 바꾼 조명(방향광·하늘 회전, 배경·바닥 보이기)을 고른 프로필에 저장할
+    // 모듈이다. 장면이 설정을 따라갈 때(EditorPreviewScene::FollowSettings)만 저장한다. 없으면 이
+    // 창에만 남는다.
+    EditorViewportModuleApi* profiles = nullptr;
+};
+
+// 미리보기에 끌어 놓는 에셋을 받는 함수 둘이다. 셸 UI 스레드에서 부른다.
+struct EditorPreviewAssetDrop {
+    // 그 에셋을 받을 수 있는가다.
+    Delegate<bool(const AssetDragItem&)> accepts{};
+    // 놓은 에셋이다(accepts가 참인 첫 항목).
+    Delegate<void(const AssetDragItem&)> drop{};
 };
 
 // 에셋 편집기의 미리보기 viewport다(Docs/Design/RocksStrata 48.4절 4 — UE SEditorViewport +
 // FAdvancedPreviewScene viewport client). 장면(EditorPreviewScene) 하나를 그리고 카메라 조작,
-// F(대상 맞추기), K·L 왼쪽 끌기(하늘·빛 회전), 툴바와 안내 글을 붙인다.
+// F(대상 맞추기), K·L 끌기(하늘·빛 회전 — 어느 단추든), 에셋 끌어 놓기, 툴바와 안내 글을 붙인다.
 //
 // 대상 맞추기: 쓰는 쪽은 대상 경계를 답하는 함수를 준다. RequestFrame 뒤 경계가 나오는 첫 장면
 // 프레임에 바닥과 카메라를 맞춘다. 로드가 끝나기 전에는 빈 값이라 안내 글이 남고, 끝난 프레임에
@@ -122,6 +137,16 @@ public:
     EditorPreviewScene* Scene() const noexcept {
         return scene_;
     }
+
+    // Asset Browser에서 끌어 놓은 에셋을 받는다. 받지 않으려면 빈 값을 준다.
+    //
+    // 사용 예(머티리얼 편집기 — 놓은 메시에 머티리얼을 입힌다):
+    //   viewport->SetAssetDrop(
+    //       {.accepts = Delegate<bool(const AssetDragItem&)>::CreateLambda(
+    //            [](const AssetDragItem& item) noexcept { return IsMesh(item.type); }),
+    //        .drop = Delegate<void(const AssetDragItem&)>::CreateLambda(
+    //            [this](const AssetDragItem& item) noexcept { ShowMesh(item.asset); })});
+    void SetAssetDrop(EditorPreviewAssetDrop&& drop) noexcept;
 
     void SetTargetBounds(TargetBounds&& bounds) noexcept;
     // 다음에 경계를 알게 되는 장면 프레임에 바닥과 카메라를 맞춘다.
@@ -181,6 +206,12 @@ public:
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
 
+    ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
+    void OnDragLeave(const ui::DragEvent& event) noexcept override;
+    bool OnDrop(const ui::DragEvent& event) noexcept override;
+    void ApplyStyles(const ui::UiHostServices& host) noexcept override;
+    Result<void> OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept override;
+
     // --- SceneViewProvider ---
     bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override;
     void OnSceneViewDrawn() noexcept override;
@@ -196,13 +227,22 @@ private:
         Light
     };
 
-    // --- EditorViewportInteraction --- (K·L이 눌려 있을 때만 왼쪽 누름을 받는다)
+    // --- EditorViewportInteraction --- (K·L이 눌려 있을 때만 누름을 받는다)
     bool OnLeftDown(const EditorViewportPointer& pointer) noexcept override;
+    bool OnOtherDown(const EditorViewportPointer& pointer) noexcept override;
     void OnLeftDrag(const EditorViewportPointer& pointer) noexcept override;
     void OnLeftUp(const EditorViewportPointer& pointer) noexcept override;
     void OnLeftLost() noexcept override;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
     void OnViewFocusLost() noexcept override;
+
+    // 조명 끌기를 끝낸다. 돌렸으면 프로필에 저장한다.
+    void EndRigDrag() noexcept;
+    // 장면의 조명 상태를 고른 프로필에 저장한다.
+    void StoreRig() noexcept;
+    Result<void> AppendLightArrow(SceneViewElements& out) const noexcept;
+    // 끄는 에셋 가운데 받을 수 있는 첫 항목이다(없으면 null).
+    const AssetDragItem* AcceptedItem(const AssetDragOperation& operation) const noexcept;
 
     Result<void> BuildCommands() noexcept;
     void BuildToolBar() noexcept;
@@ -251,7 +291,11 @@ private:
     bool skyKeyDown_ = false;
     bool lightKeyDown_ = false;
     RigDrag drag_ = RigDrag::None;
+    // 이번 조명 끌기에서 돌렸는가다.
+    bool dragTurned_ = false;
     Vec2d dragPixel_{};
+    EditorPreviewAssetDrop assetDrop_{};
+    EditorDropHint dropHint_{};
 };
 
 } // namespace rocks::editor

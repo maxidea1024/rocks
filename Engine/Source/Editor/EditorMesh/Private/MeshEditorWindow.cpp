@@ -331,7 +331,8 @@ Result<void> MeshEditorWindow::BuildViewport(const MeshEditorWindowArgs& args) n
         return Result<void>::Failure(preview.Error());
     }
 
-    if (auto built = preview.Value()->Build(*args.editor, args.kind, previewState_); !built) {
+    if (auto built = preview.Value()->Build(*args.editor, args.kind, previewState_, args.viewports);
+        !built) {
         return built;
     }
 

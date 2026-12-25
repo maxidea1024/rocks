@@ -52,11 +52,12 @@ struct EditedScene {
     }
 
     // 메모리의 Edited를 PreviewId의 이름으로 relative에 쓰고 미리보기 사본으로 둔다.
-    bool SetPreview(StringView relative) noexcept {
+    bool SetPreview(StringView relative, AssetId shownOn = {}) noexcept {
         AbsolutePath path(thread.scene.env.allocator);
         return Publish(thread.scene, relative, edited, FixedId(PreviewId)) &&
                Absolute(relative, path) &&
-               rig.source->SetPreviewCopy(FixedId(PreviewId), FixedId(EditedId), path.View());
+               rig.source->SetPreviewCopy(FixedId(PreviewId), FixedId(EditedId), path.View(),
+                                          shownOn);
     }
 
     bool IsReading(StringView relative) noexcept {
@@ -301,6 +302,7 @@ TEST(EditorAssetSource_PreviewCopyIsSeparateAsset) {
     // 사본의 항목만 원본을 가리킨다(EPS20).
     CHECK(scene.thread.processor.LastCopy() == FixedId(PreviewId));
     CHECK(scene.thread.processor.LastCopyOf() == FixedId(EditedId));
+    CHECK(scene.thread.processor.LastShownOn().IsNull());
 
     // 원본의 편집본과 함께: 앞의 사본에는 없는 의존이 원본에만 있다.
     REQUIRE(LinkHard(scene.thread.scene, scene.edited, scene.second));
@@ -312,11 +314,13 @@ TEST(EditorAssetSource_PreviewCopyIsSeparateAsset) {
     REQUIRE(entry != nullptr);
     CHECK(!EntryReferences(*entry, FixedId(SecondDependencyId)));
 
-    REQUIRE(scene.SetPreview(NextPreviewCopy));
+    REQUIRE(scene.SetPreview(NextPreviewCopy, FixedId(FirstDependencyId)));
     CHECK(!scene.IsReading(PreviewCopy) && scene.IsReading(NextPreviewCopy));
     entry = CookEdited(scene, sink, PreviewId);
     REQUIRE(entry != nullptr);
     CHECK(EntryReferences(*entry, FixedId(SecondDependencyId)));
+
+    CHECK(scene.thread.processor.LastShownOn() == FixedId(FirstDependencyId));
 
     // 셸 색인이 바뀐 다음에도 남는다.
     CHECK(index.Count() == indexed && index.Revision() == revision);

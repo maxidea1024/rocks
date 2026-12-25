@@ -3194,6 +3194,19 @@ TEST(MaterialCook_UsageDerivation) {
     REQUIRE(DeriveMaterialVertexInputs(snapshot, preview, derived));
     REQUIRE(derived.Size() == 1);
     CHECK(derived[0].View() == TestVertexInputName);
+
+    // 사본을 보이는 메시의 용도도 더한다. 원본을 아무도 쓰지 않아도 되고, 색인에 없는 메시는
+    // 더할 것이 없다. 원본의 용도는 그대로다.
+    REQUIRE(snapshot.MarkCopy(preview, asset_test::FixedId(UsageMeshIdValue),
+                              asset_test::FixedId(UsageOtherMeshIdValue)));
+    REQUIRE(DeriveMaterialVertexInputs(snapshot, preview, derived));
+    REQUIRE(derived.Size() == 1);
+    CHECK(derived[0].View() == TestVertexInputName);
+    REQUIRE(DeriveMaterialVertexInputs(snapshot, asset_test::FixedId(UsageMeshIdValue), derived));
+    CHECK(derived.IsEmpty());
+    REQUIRE(snapshot.MarkCopy(preview, asset_test::FixedId(UsageMeshIdValue), AssetId{Guid{7, 7}}));
+    REQUIRE(DeriveMaterialVertexInputs(snapshot, preview, derived));
+    CHECK(derived.IsEmpty());
     const ContentHash after = derivedKey();
     CHECK(!(after == ContentHash{}));
     CHECK(!(before == after));
