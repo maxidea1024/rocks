@@ -5,7 +5,7 @@
 
 namespace rocks {
 
-// 레벨 패키지를 여는 맵이다(Docs/Design/EngineRuntime 40장 ERD203 — UE UEngine::LoadMap이 URL의
+// 레벨 패키지를 여는 맵이다(Docs/Design/EngineRuntime 40장 ERD230 — UE UEngine::LoadMap이 URL의
 // 레벨 패키지를 여는 것). 쿠킹한 콘텐츠와 에디터 에셋 소스에서 같다. 연 레벨이 World의 주 Level이
 // 되므로 그 WorldSettings가 게임에 쓰인다.
 //

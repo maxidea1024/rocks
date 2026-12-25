@@ -261,7 +261,7 @@ struct SpawnParams {
     // 담긴다. 편집 World에는 게임 중이 없으므로 보지 않는다.
     bool spawnedDuringPlay = false;
     // 참이면 어느 종류의 World에서든 저장하지 않는 Actor다(UE RF_Transient — Docs/Design/
-    // EngineRuntime 17.3절 ERD209): Runtime 출처와 Level::SpawnedActors라 레벨 저장과 Tryout 복사가
+    // EngineRuntime 17.3절 ERD236): Runtime 출처와 Level::SpawnedActors라 레벨 저장과 Tryout 복사가
     // 부분 트리째 뺀다. 엔진이 다른 데이터에서 만들어 내는 Actor(지형의 grass)에 쓴다. 게임 중
     // Spawn 순번을 쓰지 않으므로 만드는 때가 달라져도 다른 Actor의 난수 seed가 바뀌지 않는다.
     // entityGuid와 함께 줄 수 없다(InvalidArgument).
@@ -779,6 +779,22 @@ public:
     // 전에 부른다. 되돌리지 않는다(복제가 끊겨 남은 Actor도 권한이 없다). 오류: 이 World에 없는
     // handle이면 StaleHandle.
     Result<void> MarkActorReceived(ObjectHandle actor) noexcept;
+
+    // --- Actor의 복제(Docs/Design/GameNetworking 6.23절) ---
+
+    // actor를 클라이언트에 만들어야 하는지다: 복제가 켜져 있고(ActorReplication::enabled), 게임이
+    // 끝내지 않았고(Actor::StopReplication), 복제 계층이 포기하지 않았다. 이 World에 없는
+    // handle이면 거짓이다. 서버에서만 뜻이 있고, 파괴 대기는 따로 본다.
+    bool WantsActorReplication(ObjectHandle actor) noexcept;
+
+    // 복제 계층이 actor를 복제할 수 없어 포기했다고 적는다(다시 해도 될 수 없는 까닭 — 상한, 복제할
+    // 수 없는 타입). Actor::SetReplicated(true)가 지운다. 메모리를 쓰지 않는다. 오류: 이 World에
+    // 없는 handle이면 StaleHandle.
+    Result<void> MarkActorReplicationRefused(ObjectHandle actor) noexcept;
+
+    // actor와 함께 복제할 객체다(Actor::AddReplicatedSubobject로 더한 순서). 이미 없어진 객체의
+    // handle이 남아 있을 수 있다. 목록을 바꾸거나 Actor가 정리될 때까지만 유효하다.
+    Span<const ObjectHandle> ReplicatedSubobjects(ObjectHandle actor) const noexcept;
 
     // --- 스크립트 객체(Docs/Design/ScriptRuntime/46-ScriptObjects.ko.md 33.12절 so-D2) ---
 
@@ -2837,7 +2853,7 @@ public:
     }
 
     // 마지막으로 그린 프레임에서 이 World를 본 카메라들의 world 위치(cm)다(UE UWorld::
-    // ViewLocationsRenderedLastFrame — Docs/Design/EngineRuntime 43.12절 ERD208). 카메라 둘레에
+    // ViewLocationsRenderedLastFrame — Docs/Design/EngineRuntime 43.12절 ERD235). 카메라 둘레에
     // 만들고 버리는 시스템(지형의 grass)이 게임 화면과 에디터 viewport를 같은 길로 본다. 아직
     // 그리지 않았으면 비어 있고, 그리기를 멈추면 마지막 값이 남는다. 다음 SetViewLocations까지
     // 유효하다.
@@ -2976,6 +2992,14 @@ private:
         bool spawnedList = false;
         // 레벨이 준 Actor다(레벨 본문이나 배치 prefab). 게임이 지우면 저장 상태 접점에 알린다.
         bool fromLevel = false;
+        // 게임이 복제를 끝냈다(Actor::StopReplication).
+        bool netStopped = false;
+        // 복제 계층이 복제를 포기했다(MarkActorReplicationRefused).
+        bool netRefused = false;
+        // 받은 Actor의 복제를 바꾸려 해서 경고했다. Actor마다 한 번이다.
+        bool netChangeWarned = false;
+        // 함께 복제할 객체다(ReplicatedSubobjects). 처음 더할 때 만든다.
+        UniquePtr<Array<ObjectHandle>> netSubobjects;
         // 복제 클래스다(IsReplicatedClass).
         bool netClass = false;
         // Actor나 그 Component에 복제 클래스가 있다. Component 하나를 뺄 때만 다시 센다. Actor를
@@ -3228,6 +3252,9 @@ private:
     // fresh가 채운 열린 자리를 채우지 않음으로 되돌린다(새 Actor 레코드 삭제 — 32.77절 c6a3-D1,
     // 32.78절 c6a4-D2).
     void UnfillRegenerationSlot(ObjectHandle fresh) noexcept;
+    // 레코드를 지우기 직전에, 그 Actor의 열린 재생성 자리에 복제 상태를 맡긴다. 자리를 되돌리기
+    // 전에 부른다.
+    void KeepReplicationForRegeneration(ActorRecord& record) noexcept;
     usize FindOpenRegenerationSlot(Guid entity) const noexcept;
     // level의 지금 자리 position을 테이블의 기준 목록 자리로 바꾼다(테이블의 앞 count 자리 중
     // 채우지 않은 자리가 빠진 Actor다 — 32.76절 c6a2-D3).
@@ -3423,6 +3450,21 @@ private:
                               ObjectHandle component) noexcept;
     // 관찰자를 더한 순서로 hook 범위 안에서 부른다.
     void NotifyActorObservers(const ActorNotice& notice) noexcept;
+    // 복제 설정을 바꿀 수 있는 Actor의 레코드다. 없으면 StaleHandle, 파괴 대기면 Destroyed,
+    // 서버에서 받은 것이면 경고를 남기고 InvalidArgument다.
+    Result<ActorRecord*> FindReplicationRecord(ObjectHandle actor) noexcept;
+    // 함께 복제할 객체의 목록에서 이미 없어진 것을 빼고 SubobjectRemoved를 알린다.
+    void DropLostSubobjects(ObjectHandle actor) noexcept;
+    // Actor의 같은 이름 함수가 부른다.
+    Result<void> SetActorReplicated(ObjectHandle actor, bool replicated) noexcept;
+    Result<void> StopActorReplication(ObjectHandle actor, bool keepOnClients) noexcept;
+    Result<void> AddReplicatedSubobject(ObjectHandle actor, ObjectHandle object) noexcept;
+    Result<void> RemoveReplicatedSubobject(ObjectHandle actor, ObjectHandle object) noexcept;
+    // object의 Outer 사슬에 actor가 있는지다(자기 자신은 아니다).
+    bool IsWithinActor(ObjectHandle object, ObjectHandle actor) const noexcept;
+    // 함께 복제할 객체의 handle을 재생성한 것으로 옮기고 바뀐 것을 알린다.
+    uint32 RemapReplicatedSubobjects(ActorRecord& record, ActorRegenerationRemap remap,
+                                     void* user) noexcept;
     // 파괴 큐가 빌 때까지 정리한다(Tick 밖 정리 — Settle·EndPlay·Shutdown).
     void FlushDestroys() noexcept;
     // Tick 안 정리다: rounds가 남은 동안 round를 돌고 쓴 만큼 줄인다. 큐가 비었으면 참이다.
@@ -3815,6 +3857,11 @@ private:
         bool transient = false;
         bool fromLevel = false;
         bool netReceived = false;
+        bool netStopped = false;
+        bool netRefused = false;
+        // 옛 Actor와 함께 복제하던 객체다. 옛 Actor를 정리하는 끝에 받는다. 자리를 채운 Actor가
+        // 갖고, 채우기를 되돌리면 돌아온다.
+        UniquePtr<Array<ObjectHandle>> netSubobjects;
         ObjectOrigin origin = ObjectOrigin::Default;
         uint32 ledgerEntry = 0;
         uint32 ledgerInstance = 0;

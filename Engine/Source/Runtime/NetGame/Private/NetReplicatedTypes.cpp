@@ -1,0 +1,115 @@
+#include "NetReplicatedTypes.h"
+
+#include <Core/Move.h>
+#include <NetBase/NetMemory.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
+#include <World/Component.generated.h>
+#include <World/World.h>
+
+namespace rocks::net {
+
+Result<void> NetReplicatedTypes::TryBuild(TypeRegistry& types) noexcept {
+    Array<TypeVersionEntry> listed(NetAllocator());
+    if (auto done = types.ListTypeVersions(listed); !done) {
+        return done;
+    }
+
+    auto component = types.Acquire(ObjectTypeIdOf<Component>());
+    if (!component) {
+        return Result<void>::Failure(component.Error());
+    }
+
+    // 모든 component가 물려받는 필드다. 이것뿐인 component는 복제하지 않는다.
+    const uint32 shared = component.Value().NetFieldCount();
+    Array<SharedPtr<const NetTypeSchema>> found(NetAllocator());
+    for (const TypeVersionEntry& entry : listed) {
+        if (entry.kind != TypeKind::Class) {
+            continue;
+        }
+
+        auto type = types.Acquire(entry.type);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        const uint32 inherited = type.Value().IsA(component.Value().Id()) ? shared : 0;
+        if (type.Value().Ops().construct == nullptr || type.Value().NetFieldCount() <= inherited) {
+            continue;
+        }
+
+        auto schema = schemas_.Find(type.Value());
+        if (!schema) {
+            // 잠시 못 만든 타입을 빼면 뒤의 번호가 상대와 어긋난다.
+            if (!schemas_.IsRejected(type.Value().Id())) {
+                return Result<void>::Failure(schema.Error());
+            }
+
+            continue;
+        }
+
+        if (auto added = found.TryPushBack(schema.Value()); !added) {
+            return added;
+        }
+    }
+
+    auto table = NetSchemaTable::TryMake(found.View());
+    if (!table) {
+        return Result<void>::Failure(table.Error());
+    }
+
+    table_ = Move(table.Value());
+    return Result<void>::Success();
+}
+
+Result<void> NetReplicatedTypes::ReadBaseParts(World& world, ObjectHandle actor,
+                                               Array<NetBasePart>& parts) const noexcept {
+    parts.Clear();
+    ObjectRegistry& objects = world.Objects();
+    auto type = objects.AcquireType(world.Access(), actor);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    DeclaredSubobjectValue declared[MaxClassSubobjects];
+    auto count = objects.ReadDeclaredSubobjects(world.Access(), actor, declared);
+    if (!count) {
+        return Result<void>::Failure(count.Error());
+    }
+
+    const Span<const SubobjectSchema> schemas = type.Value().Schema().subobjects;
+    for (usize index = 0; index < count.Value(); ++index) {
+        const TypeId expected = schemas[index].type;
+        const uint32 number = table_.Find(expected);
+        if (number == NetSchemaTable::NotFound ||
+            !table_.At(number)->Type().IsA(ObjectTypeIdOf<Component>())) {
+            continue;
+        }
+
+        NetBasePart part;
+        part.type = expected;
+        const ObjectHandle object = declared[index].object;
+        auto state = world.GetComponentState(object);
+        if (state && state.Value() != ComponentState::PendingDestroy &&
+            world.GetOwningActor(object) == actor) {
+            auto actual = objects.AcquireType(world.Access(), object);
+            bool used = !actual || actual.Value().Id() != expected;
+            // 두 필드가 한 객체를 가리킬 수 있다.
+            for (const NetBasePart& earlier : parts) {
+                used = used || earlier.object == object;
+            }
+
+            if (!used) {
+                part.object = object;
+            }
+        }
+
+        if (auto added = parts.TryPushBack(part); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::net

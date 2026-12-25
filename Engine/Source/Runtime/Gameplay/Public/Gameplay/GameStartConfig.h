@@ -76,7 +76,7 @@ public:
     // 설정을 읽어 out을 채운다. out을 먼저 비운다(앞 결과는 버린다).
     //   - 맵: 전용 서버면 MapsSettings::serverDefaultMap, 아니면 gameDefaultMap(UE처럼 서로
     //     대신하지 않는다 — 비면 빈 이름이고 StartGameInstance가 InvalidArgument다). 차 있으면 그
-    //     경로의 레벨 패키지를 여는 LevelPackageMap이다(ERD203).
+    //     경로의 레벨 패키지를 여는 LevelPackageMap이다(ERD230).
     //   - Director 클래스 이름: 전용 서버이고 globalDefaultServerDirector가 차 있으면 그것, 아니면
     //     globalDefaultDirector.
     //   - GameInstance·LocalPlayer 클래스 이름: MapsSettings::gameInstanceClass·

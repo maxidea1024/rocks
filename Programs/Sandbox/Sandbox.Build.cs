@@ -41,7 +41,7 @@ using Rocks.Build.Rules;
 // The source loads the cook modules, which read EditorOnly data, so only the SandboxSource module (the same sources, built by the Program target
 // SandboxSource with editor data — STD217) has it; the Game target Sandbox has no editor data and rejects the option.
 // LevelAssets and Terrain: --level=<path> opens a cooked level package the way a game does (LevelPackageMap, Docs/Design/EngineRuntime section 40
-// ERD203), and the levels saved from the showcases have terrains (Docs/Design/Terrain section 9.7.7). The game World takes its subsystems from the
+// ERD230), and the levels saved from the showcases have terrains (Docs/Design/Terrain section 9.7.7). The game World takes its subsystems from the
 // catalogs that the linked modules fill, so linking these modules is enough.
 // TerrainTools: the renderer self-test scene TW and the terrain showcases create terrains in a World (Docs/Design/Terrain sections 3.10.4 and
 // 14.7); creating and merging a terrain needs editor data, so only SandboxSource has it. AssetDatabase and LevelAssetsEditor save such a scene as a

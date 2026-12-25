@@ -258,7 +258,7 @@ ComponentBounds SplineMeshCurve::DeformBounds() const noexcept {
             continue;
         }
 
-        // 두 근을 q / a와 c / q로 구한다. a가 0에 가까워도 c / q가 1차식의 근으로 이어진다(ERD211 —
+        // 두 근을 q / a와 c / q로 구한다. a가 0에 가까워도 c / q가 1차식의 근으로 이어진다(ERD238 —
         // UE는 a가 0이면 건너뛰어 접선이 대칭인 활의 꼭대기를 놓친다).
         const double root = math::Sqrt(discriminant);
         const double q = -0.5 * (b + (b < 0.0 ? -root : root));

@@ -270,7 +270,7 @@ TEST(SplineMesh_DegenerateInputsStayFinite) {
     CHECK(empty.RatioAlong(30.0) == 0.0);
     CHECK(NearVector(empty.DeformPoint(Vec3d(30.0, 4.0, 5.0)), Vec3d(0.0, 4.0, 5.0)));
 
-    // 나란하면 단면이 곡선 위의 점으로 준다(ERD210).
+    // 나란하면 단면이 곡선 위의 점으로 준다(ERD237).
     SplineMeshParams vertical;
     vertical.endPos = vertical.startTangent = vertical.endTangent = Vec3d(0.0, 0.0, 100.0);
     const SplineMeshCurve upright = CurveOf(vertical);
@@ -458,7 +458,7 @@ TEST(SplineMesh_FitsSourceBounds) {
     CHECK(Near(bounded.MinRatio(), -0.5) && Near(bounded.MaxRatio(), 1.5));
 }
 
-// 휜 상자: 곧으면 메시 상자 그대로이고, 접선이 대칭인 활의 꼭대기(ERD211)와 S자의 두 극값이 든다.
+// 휜 상자: 곧으면 메시 상자 그대로이고, 접선이 대칭인 활의 꼭대기(ERD238)와 S자의 두 극값이 든다.
 TEST(SplineMesh_BoundsCoverBends) {
     const SplineMeshParams straight;
     const ComponentBounds same = CurveOf(straight).DeformBounds();
