@@ -383,6 +383,59 @@ TEST(EngineAudio_ReverbZoneBusSend) {
     CHECK(Near(CapturePeak(fixture, chunk).left, outside * SendFactor));
 }
 
+// 값 비교는 모든 필드를 본다. 하나라도 놓치면 RefreshZone이 바뀐 값을 내지 않는다.
+TEST(EngineAudio_ReverbZoneSameValue) {
+    SystemAllocator allocator;
+    auto bus = SharedPtr<MixBusChain>::TryMake(allocator);
+    auto curve = SharedPtr<TangentCurve>::TryMake(allocator, allocator);
+    REQUIRE(bus && curve);
+    ReverbZoneValue base = Zone(1.0f, RoomPresetKey);
+    base.sendCount = 1;
+    base.sends[0].send.bus = MixBusRef(bus.Value());
+    CHECK(SameReverbZoneValue(base, base));
+    const auto differs = [&](auto&& change) noexcept {
+        ReverbZoneValue changed = base;
+        change(changed);
+        return !SameReverbZoneValue(base, changed) && !SameReverbZoneValue(changed, base);
+    };
+    const auto sendDiffers = [&](auto&& change) noexcept {
+        return differs([&](ReverbZoneValue& value) noexcept { change(value.sends[0].send); });
+    };
+    CHECK(differs([](ReverbZoneValue& value) noexcept { value.sends[0].listenerInside = false; }));
+    CHECK(differs([](ReverbZoneValue& value) noexcept {
+        value.preset.Value().kind = ReverbPresetKind::Convolution;
+    }));
+    CHECK(differs(
+        [](ReverbZoneValue& value) noexcept { value.preset.Value().convolutionBlockFrames *= 2; }));
+    CHECK(
+        differs([](ReverbZoneValue& value) noexcept { value.preset.Value().params.gain = 0.5f; }));
+    CHECK(differs(
+        [](ReverbZoneValue& value) noexcept { value.preset.Value().params.wetLevel = 2.0f; }));
+    CHECK(differs(
+        [](ReverbZoneValue& value) noexcept { value.preset.Value().params.dryLevel = 2.0f; }));
+    CHECK(differs(
+        [](ReverbZoneValue& value) noexcept { value.preset.Value().params.bypass = true; }));
+    CHECK(differs([](ReverbZoneValue& value) noexcept { value.interior.exteriorVolume = 0.5f; }));
+    CHECK(differs(
+        [](ReverbZoneValue& value) noexcept { value.interior.interiorLowPassTime = 3.0f; }));
+    CHECK(sendDiffers([](MixBusSendValue& send) noexcept {
+        send.levelMethod = MixBusSendLevelMethod::DistanceLinear;
+    }));
+    CHECK(sendDiffers([](MixBusSendValue& send) noexcept { send.level = 0.5f; }));
+    CHECK(sendDiffers([](MixBusSendValue& send) noexcept { send.disableLevelClamp = true; }));
+    CHECK(sendDiffers([](MixBusSendValue& send) noexcept { send.minLevel = 0.5f; }));
+    CHECK(sendDiffers([](MixBusSendValue& send) noexcept { send.maxLevel = 0.5f; }));
+    CHECK(sendDiffers([](MixBusSendValue& send) noexcept { send.minDistance = 5.0f; }));
+    CHECK(sendDiffers([](MixBusSendValue& send) noexcept { send.maxDistance = 5.0f; }));
+    CHECK(sendDiffers([](MixBusSendValue& send) noexcept { send.lowPassEnabled = true; }));
+    CHECK(sendDiffers([](MixBusSendValue& send) noexcept { send.lowPassHz = 500.0f; }));
+    CHECK(sendDiffers([](MixBusSendValue& send) noexcept { send.highPassEnabled = true; }));
+    CHECK(sendDiffers([](MixBusSendValue& send) noexcept { send.highPassHz = 500.0f; }));
+    CHECK(sendDiffers(
+        [](MixBusSendValue& send) noexcept { send.stage = MixBusSendStage::PreAttenuation; }));
+    CHECK(sendDiffers([&](MixBusSendValue& send) noexcept { send.levelCurve = curve.Value(); }));
+}
+
 // 등록 검사·용량: 죽은 scene·잘못된 값은 InvalidArgument, MaxReverbZones를 넘으면 CapacityExceeded.
 TEST(EngineAudio_ReverbZoneRegistration) {
     AudioEngine fixture(DeterministicOptions(true));
@@ -450,6 +503,26 @@ TEST(EngineAudio_ReverbZoneComponent) {
     audio->SetListener(Vec3d(BeyondHysteresis * 4.0, 0.0, 0.0), Quatd::Identity());
     REQUIRE(fixture.Frames(SettleFrames));
     CHECK(Stats(fixture).reverbZoneId == 0);
+
+    // 상자를 키우면 같은 영역이 그만큼 커진다. 줄이면 다시 밖이다.
+    const auto resize = [&](double halfExtent) noexcept {
+        return world.With<BoxComponent>(box.Value(), [&](BoxComponent& shape) noexcept {
+            return shape.SetBoxExtent(Vec3d(halfExtent, halfExtent, halfExtent));
+        });
+    };
+    REQUIRE(resize(BeyondHysteresis * 8.0));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(Stats(fixture).reverbZoneId == id);
+    REQUIRE(resize(ZoneHalfExtent));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(Stats(fixture).reverbZoneId == 0);
+
+    // scale로 키운 것도 같다.
+    REQUIRE(world.With<BoxComponent>(box.Value(), [](BoxComponent& shape) noexcept {
+        return shape.SetRelativeScale(Vec3d(100.0, 100.0, 100.0));
+    }));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(Stats(fixture).reverbZoneId == id);
     REQUIRE(fixture.engine.DestroyWorld(&world));
 }
 

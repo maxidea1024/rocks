@@ -142,6 +142,8 @@ struct MaterialTraitsDesc {
     ROCKS_PROPERTY(Edit, Category = "Mobile", DisplayName = "Use Lightmap Directionality",
                    EnableIf = "domain == MaterialDomain::Surface")
     bool lightmapDirectionality = true;
+    // 읽지 않는 옛 칸이다. 굴절을 쓰는지는 refractionMethod가 정한다(MaterialSystem 5.6.1절 개정
+    // 172 — UsesDistortion). 이 칸을 쓰는 다른 작업이 병합되면 지운다.
     ROCKS_PROPERTY() bool usesDistortion = false;
     ROCKS_PROPERTY(Edit, Category = "Refraction")
     RefractionMethod refractionMethod = RefractionMethod::None;
@@ -197,11 +199,12 @@ struct MaterialTraitsDesc {
 };
 
 // 굴절(distortion pass)을 쓰는가다(UE IsDistorted — Renderer 28.4절): 블렌드가
-// Translucent·Additive·AlphaComposite이고 usesDistortion이며 굴절 방식이 None이 아니다.
+// Translucent·Additive·AlphaComposite이고 굴절 방식이 None이 아니다. UE도 bUsesDistortion을 굴절
+// 방식에서 다시 정한다(Material.cpp:5392).
 constexpr bool UsesDistortion(const MaterialTraitsDesc& desc) noexcept {
     return (desc.blendMode == BlendMode::Translucent || desc.blendMode == BlendMode::Additive ||
             desc.blendMode == BlendMode::AlphaComposite) &&
-           desc.usesDistortion && desc.refractionMethod != RefractionMethod::None;
+           desc.refractionMethod != RefractionMethod::None;
 }
 
 // SingleLayerWater 머티리얼인가다(Renderer 32.13절 RS9d3b — UE

@@ -5,12 +5,17 @@
 
 #include "RocksExportGoldenLibrary.generated.h"
 
+class UAnimMontage;
+class UAnimSequence;
 class UClothingAssetBase;
+class UCurveFloat;
 class UPhysicsAsset;
 class USkeletalMesh;
+class USkeleton;
 
-// golden 콘텐츠 생성 스크립트(Scripts/Golden/make_golden_content.py)와 자기 시험이 쓰는 도우미다(UnrealExchange 20.1절
-// 5번). UE에는 천을 만드는 스크립트 API가 없어(UClothingAssetFactory는 C++ 전용) 여기에 둔다. 내보내기는 쓰지 않는다.
+// golden 콘텐츠 생성 스크립트(Scripts/Golden/make_golden_content.py)와 자기 시험이 쓰는 도우미다(UnrealExchange 12.3절,
+// 20.1절 5번). Python이 쓸 수 없는 프로퍼티(montage의 슬롯 트랙과 섹션, 커브 에셋의 키)를 채우고, UE에 스크립트 API가 없는
+// 일(천 만들기 — UClothingAssetFactory는 C++ 전용)을 한다. 내보내기는 쓰지 않는다.
 //
 // 사용 예(Python):
 //   cape = unreal.RocksExportGoldenLibrary.create_cloth_from_section(mesh, 0, 1, "Cape")
@@ -23,6 +28,29 @@ class ROCKSEXPORT_API URocksExportGoldenLibrary : public UBlueprintFunctionLibra
 	GENERATED_BODY()
 
 public:
+	// Folder(예: "/Game/RxGolden") 아래에 커브 C_GoldenBlend와 montage AM_Golden을 만들고, Clip의 스켈레톤에 블렌드
+	// 프로필을 더한다. 저장은 부르는 쪽이 한다(스켈레톤도). Clip이 null이거나 스켈레톤이 없으면 거짓이다.
+	UFUNCTION(BlueprintCallable, Category = "Rocks Export")
+	static bool CreateMontageAssets(const FString& Folder, UAnimSequence* Clip);
+
+	// 빈 커브에 키 셋(Cubic·Constant·Linear), 외삽, 기본값을 넣는다.
+	static void FillCurve(UCurveFloat& Curve);
+
+	// 스켈레톤에 블렌드 프로필 RxFast(TimeFactor — 마지막 본 0.5, 그 부모 0)와 RxSoft(WeightFactor — 마지막 본 0.25)를
+	// 더한다. 본이 둘 이상이어야 한다. 같은 이름이 있으면 그대로 둔다.
+	static void AddBlendProfiles(USkeleton& Skeleton);
+
+	// 블렌드 인에 RxFast, 블렌드 아웃에 RxSoft와 관성 블렌드를 쓰게 한다. Skeleton에 AddBlendProfiles를 불렀어야 한다.
+	static void UseBlendProfiles(UAnimMontage& Montage, USkeleton& Skeleton);
+
+	// 새 montage를 채운다. 클립 길이를 L이라 하면:
+	// - 트랙 DefaultSlot: 두 번 반복(2L), 역재생으로 앞 절반(L/2).
+	// - 트랙 RxUpperBody: 배율 0인 세그먼트(UE는 1배로 재생 — L).
+	// - 섹션 Start(0) → Loop(L) → Loop, End(2L)는 다음이 없다.
+	// - 이벤트 RxHit(L/2)와 branching point RxWindow(L), float 커브 RxCurve.
+	// - 블렌드 인 0.1초 Custom(Curve), 아웃 0.3초 CubicInOut, 트리거 0.2초, RateScale 1.5.
+	static void FillMontage(UAnimMontage& Montage, UAnimSequence& Clip, UCurveFloat& Curve);
+
 	// 스킨 메시 편집기의 "Create Clothing Data from Section"과 "Apply Clothing Data"를 이어서 한다: LodIndex LOD의
 	// SectionIndex 섹션을 시뮬레이션 메시로 하는 천 Name을 만들어 메시에 넣고 그 섹션에 묶는다(천의 LOD 0). 섹션은 메시에
 	// 남는다. 이미 천이 붙은 섹션이면 실패다.

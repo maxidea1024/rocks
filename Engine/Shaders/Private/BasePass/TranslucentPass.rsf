@@ -525,10 +525,14 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     const float4 fog = TranslucentFog(inputs);
     // VoxelConeTracing 반투명 GI 볼륨(36.4e절 VC7a — sky 확산과 같은 조건, 볼륨이 없으면 0)이다.
     const ShadingParameters giShading = ForwardShadingParameters(inputs, surface);
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE && STATIC_LIGHTING_IGNORES_DYNAMIC_GI
+    const float3 voxelDiffuse = float3(0.0, 0.0, 0.0);
+#else
     const float3 voxelDiffuse = giShading.shadingModel != ShadingModelUnlit && giShading.supported
                                     ? ForwardVoxelTranslucencyDiffuse(giShading.diffuseColor, inputs.svPosition,
                                                                       inputs.translatedWorldPosition)
                                     : float3(0.0, 0.0, 0.0);
+#endif
     const TranslucentBakedLighting baked = EvaluateTranslucentBakedLighting(varyings, inputs, surface, giShading);
     TranslucentPixelOutput output;
     // holdout 덮개다(46.7절 HO4 — ThinTranslucent는 아래에서 surface coverage로 바꾼다).

@@ -504,7 +504,7 @@ TEST(EngineAudioWorld_ComponentSetPaused) {
 
     // 재생 없을 때는 값만 남는다.
     REQUIRE(scope.world->With<AudioComponent>(component, [&](AudioComponent& audio) noexcept {
-        audio.SetSound(loop);
+        (void)audio.SetSound(loop);
         return audio.SetPaused(true);
     }));
     REQUIRE(scope.world->With<AudioComponent>(

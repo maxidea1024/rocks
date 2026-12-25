@@ -324,6 +324,11 @@ void SkinnedMeshComponent::CopyLeaderPose(const SkinnedMeshComponent& leader) no
     }
 }
 
+bool SkinnedMeshComponent::RefreshesFollowerSkinning() const noexcept {
+    return IsPoseVisible() || visibilityBasedPoseTick_ ==
+                                  rocks::VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones;
+}
+
 void SkinnedMeshComponent::RefreshFollowerPose() noexcept {
     if (leader_.IsNull()) {
         return;

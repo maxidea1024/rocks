@@ -24,6 +24,10 @@ constexpr double Metallic = 0.25;
 constexpr double Emissive = 0.01;
 constexpr Vec3d SunColor(4.0, 3.0, 2.0);
 constexpr double RelativeTolerance = 0.01;
+// voxel GI를 켠 프레임에서 라이트맵 휘도에 대한 비율이다. 끄면 emissive가 돌려주는 빛만 조금
+// 남고, 그대로 두면 voxel 가림이 곱해져도 대부분 남는다.
+constexpr double VoxelGiResidualLimit = 0.05;
+constexpr double VoxelGiKeptRatio = 0.7;
 // mask는 8 bit로 GBuffer를 지나고(반 칸 0.002), 태양이 장면 색 half에서 라이트맵과 더해진다.
 constexpr double MaskTolerance = 0.01;
 
@@ -266,6 +270,10 @@ render::ViewDesc MakeLightmapSceneView(render::RenderPath path, LightmapSceneFra
             frame == Frame::OcclusionApplied || frame == Frame::SunOcclusionApplied;
         desc.post.ambientOcclusionIntensity = OcclusionIntensity;
         desc.post.ambientOcclusionStaticFraction = applied ? 1.0f : 0.0f;
+    }
+
+    if (frame == Frame::BakedWithVoxelGi) {
+        desc.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::VoxelConeTracing;
     }
 
     if (IsLightmapDensityFrame(frame)) {
@@ -934,9 +942,12 @@ Mat4d LightmapSceneTurnedWall() noexcept {
 }
 
 void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool layered,
-                        bool readsMasks, bool readsSkyOcclusion, DecalCheck check) noexcept {
+                        bool readsMasks, bool readsSkyOcclusion, LightmapSceneVoxelGi voxelGi,
+                        DecalCheck check) noexcept {
     const Array<uint8>& bakedImage = frames[static_cast<usize>(LightmapSceneFrame::Baked)];
     const Array<uint8>& maskedImage = frames[static_cast<usize>(LightmapSceneFrame::Masked)];
+    const Array<uint8>& voxelImage =
+        frames[static_cast<usize>(LightmapSceneFrame::BakedWithVoxelGi)];
     const Array<uint8>& litImage = frames[static_cast<usize>(LightmapSceneFrame::Unbaked)];
     const Vec3d expected[LightmapSceneSideCount] = {ExpectedLightmap(0), ExpectedLightmap(1)};
     const Vec3d emissive(Emissive, Emissive, Emissive);
@@ -952,6 +963,8 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool l
     double maskErrors[LightmapSceneSideCount] = {};
     double maskSample[LightmapSceneSideCount] = {};
     double weakest = 1.0e9;
+    double voxelLowest = 1.0e9;
+    double voxelHighest = 0.0;
     Vec3d sample[LightmapSceneSideCount];
     for (int32 y = FirstRow; y < LastRow; ++y) {
         for (int32 x = FirstColumn; x < LastColumn; ++x) {
@@ -963,6 +976,14 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool l
             for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
                 sample[side] = PixelAt(bakedImage, pixels[side]) - emissive;
                 errors[side] = math::Max(errors[side], RelativeError(sample[side], expected[side]));
+                const Vec3d voxel = PixelAt(voxelImage, pixels[side]) - emissive;
+                const double ratios[] = {voxel.x / expected[side].x, voxel.y / expected[side].y,
+                                         voxel.z / expected[side].z};
+                for (const double ratio : ratios) {
+                    voxelLowest = math::Min(voxelLowest, ratio);
+                    voxelHighest = math::Max(voxelHighest, ratio);
+                }
+
                 const Vec3d lit = PixelAt(litImage, pixels[side]) - emissive;
                 weakest = math::Min(
                     weakest, math::Min(lit.x / sun.x, math::Min(lit.y / sun.y, lit.z / sun.z)));
@@ -986,6 +1007,8 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool l
                side == 0 ? "high" : "low", maskSample[side], masks[side], maskErrors[side]);
     }
 
+    printf("    scene LM with voxel GI: %.4f to %.4f of the lightmap light\n", voxelLowest,
+           voxelHighest);
     printf("    scene LM without lightmaps: at least %.4f of the sun diffuse\n", weakest);
     check(errors[0] <= RelativeTolerance,
           "scene LM high quality lightmap matches the CPU decoding and the baked sun adds nothing");
@@ -995,6 +1018,15 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool l
           "scene LM stationary sun is multiplied by its baked shadow channel");
     check(maskErrors[1] <= MaskTolerance,
           "scene LM stationary sun is shadowed where the lightmap has no channel for it");
+    if (voxelGi == LightmapSceneVoxelGi::ReplacesLightmap) {
+        check(math::Abs(voxelLowest) <= VoxelGiResidualLimit &&
+                  math::Abs(voxelHighest) <= VoxelGiResidualLimit,
+              "scene LM lightmaps are off in a view that draws voxel diffuse GI");
+    } else {
+        check(voxelLowest >= VoxelGiKeptRatio && voxelHighest <= 1.0 + VoxelGiResidualLimit,
+              "scene LM lightmaps stay on when they do not get voxel diffuse GI");
+    }
+
     check(weakest >= 1.0 - RelativeTolerance,
           "scene LM walls without lightmaps are lit by the sun again");
     CheckLightmapSceneSky(frames, layered, readsSkyOcclusion, check);

@@ -28,6 +28,23 @@
 #error "StaticSurfaceLighting.rsh needs a static lighting policy"
 #endif
 
+// 1이면 정적 조명 정책의 화소는 동적 확산 GI를 읽지 않고 구운 간접광을 늘 유지한다(30.6.5절). GLES 형식의 텍스처 16장
+// 가운데 머티리얼 몫을 한 장 지킨다.
+#if defined(ROCKS_BACKEND_GLES)
+#define STATIC_LIGHTING_IGNORES_DYNAMIC_GI 1
+#else
+#define STATIC_LIGHTING_IGNORES_DYNAMIC_GI 0
+#endif
+
+// 구운 간접광의 배율이다. 동적 GI가 확산 간접광을 맡은 view에서는 0이다.
+float3 StaticLightingIndirectScale() {
+#if STATIC_LIGHTING_IGNORES_DYNAMIC_GI
+    return indirectLightingColorScale.rgb;
+#else
+    return precomputedIndirectLightingColorScale.rgb;
+#endif
+}
+
 struct StaticSurfaceLighting {
     // 확산 휘도다(preExposure 전).
     float3 diffuse;
@@ -43,8 +60,8 @@ struct StaticSurfaceLighting {
 LightmapLighting StaticIncomingLighting(StaticLightingSample fetched, float3 direction) {
     LightmapLighting lighting = StaticIrradiance(fetched, direction);
     const LightmapLighting sky = StaticSkyLight(fetched, direction);
-    lighting.diffuse = lighting.diffuse * precomputedIndirectLightingColorScale.rgb + sky.diffuse;
-    lighting.subsurface = lighting.subsurface * precomputedIndirectLightingColorScale.rgb + sky.subsurface;
+    lighting.diffuse = lighting.diffuse * StaticLightingIndirectScale() + sky.diffuse;
+    lighting.subsurface = lighting.subsurface * StaticLightingIndirectScale() + sky.subsurface;
     return lighting;
 }
 

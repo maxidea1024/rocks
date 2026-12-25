@@ -54,6 +54,7 @@
 #include <PlumeCompiler/PlumeCompiledUniform.h>
 #include <PlumeCompiler/PlumeIrBuilder.h>
 #include <PlumeCompiler/PlumeScriptCompileRequest.h>
+#include <PlumeCompiler/PlumeStaticVariableWrite.h>
 #include <PlumeSchema/PlumeNodeKind.h>
 #include <PlumeSchema/PlumeOp.h>
 #include <PlumeSchema/PlumePinTypeRef.h>
@@ -117,6 +118,11 @@ public:
     // 입자 생성 단계가 맵 사슬 쓰기로 커밋한 속성이다(중복 없음, 순서 없음 — 06.12.20절 PUD116).
     Span<const Name> ChainWritten() const noexcept {
         return chainWritten_.View();
+    }
+
+    // 커밋한 맵 사슬의 static 변수 쓰기다(주 데이터셋 이름, 이름마다 하나, 순서 없음 — 10.17.2절).
+    Array<PlumeStaticVariableWrite>& StaticWritten() noexcept {
+        return staticWritten_;
     }
 
     // 이 스크립트가 쓴 이벤트(데이터셋 번호 차례)와 읽은 이벤트(0개 또는 1개)다(08.21.3절).
@@ -460,9 +466,14 @@ private:
     uint32 AttributeDefault(StringView text, PlumeTypeId type, Guid node, Name pin) noexcept;
     // at은 쓰는 노드(틀 문맥 — 쓰기 이름공간 규칙)다.
     // original은 별칭 전 이름이다(입자 단계 외부 상수 쓰기 검사 — UE는 별칭 전 이름으로 본다).
+    // staticWrite는 쓰는 핀 타입이 static인가다(같은 이름의 static·static 아닌 쓰기가 섞이면
+    // TypeMismatch — UE는 다른 타입, 10.17.2절).
     uint32 WriteParameter(uint32 at, uint32 head, Name name, Name original, uint32 value, Guid node,
-                          Name pin) noexcept;
+                          Name pin, bool staticWrite) noexcept;
     bool LatestWrite(uint32 head, Name name, uint32& value) const noexcept;
+    // 사슬의 static 변수 쓰기를 staticWritten_에 더한다(주 데이터셋 이름 — 값이 다르면
+    // StaticVariableInconsistent, 자리 node). 할당 실패면 false다.
+    bool CommitStatics(uint32 head, Guid node) noexcept;
     int32 FindStatic(Name name, int32 fallback) const noexcept;
     const FrontAttribute* FindAttribute(Name name) const noexcept;
     // 요청 discardedAttributes에 있는가(다듬기가 버린 속성 — 06.12.11 PU4e2b).
@@ -983,6 +994,8 @@ private:
     Name readDefaultPin_;
     // 입자 생성 단계가 맵 사슬 쓰기로 커밋한 속성 이름이다(attributesChainWritten — PUD116 규칙 7).
     Array<Name> chainWritten_;
+    // 커밋한 static 변수 쓰기다(StaticWritten).
+    Array<PlumeStaticVariableWrite> staticWritten_;
     // 컴파일 태그(같은 이름·타입은 마지막 값 — PUD118)다.
     Array<PlumeCompileTag> compileTags_;
     Array<PlumeCompileTag> compileTagsEditorOnly_;

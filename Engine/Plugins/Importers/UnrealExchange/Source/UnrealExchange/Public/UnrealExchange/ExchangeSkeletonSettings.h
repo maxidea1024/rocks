@@ -6,14 +6,16 @@
 // 키마다 행 하나다. 경고 detail은 이 표의 행 번호다.
 namespace rocks {
 
-// 표의 행 수다(명세로 옮김 2, 코드가 봄 1, 버림 6, Rocks 필드 없음 6).
+// 표의 행 수다(명세로 옮김 4, 코드가 봄 1, 버림 6, Rocks 필드 없음 4).
 inline constexpr usize ExchangeSkeletonSettingRowCount = 15;
 
 // 표에서 명세로 옮기거나 코드가 보는 행의 번호다.
 enum class ExchangeSkeletonSettingRow : uint32 {
     VirtualBones = 0,
     Sockets = 1,
-    AssetUserData = 2
+    AssetUserData = 2,
+    SlotGroups = 3,
+    BlendProfiles = 4
 };
 
 ROCKS_UNREALEXCHANGE_API Span<const ExchangeSettingRow> ExchangeSkeletonSettingRows() noexcept;

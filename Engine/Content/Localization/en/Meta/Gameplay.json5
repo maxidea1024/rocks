@@ -284,6 +284,10 @@
       "source": "Acceleration",
       "context": "rocks::FloatingPawnMovement::acceleration_ DisplayName"
     },
+    "2a2ae0ff-4ac9-1570-546e-09974e7c7fce": {
+      "source": "Also applies the rotation settings while animation root motion moves the character.",
+      "context": "rocks::CharacterMovementSettings::allowPhysicsRotationDuringRootMotion Help"
+    },
     "2b01c76b-f0b6-7eb6-46d0-d7ac0b062c1f": {
       "source": "Stop Ai Logic on Unpossess",
       "context": "rocks::AiController::stopAiLogicOnUnpossess_ DisplayName"
@@ -555,6 +559,10 @@
     "51b1dfe6-f1ff-72e9-54bc-5e2beb67c747": {
       "source": "Refine the path corridor with short local searches.",
       "context": "rocks::CrowdFollowingComponent::optimizeTopology_ Help"
+    },
+    "51d65079-0b89-9883-20d0-536af7d9fdf7": {
+      "source": "Allow Physics Rotation During Root Motion",
+      "context": "rocks::CharacterMovementSettings::allowPhysicsRotationDuringRootMotion DisplayName"
     },
     "51e1f81f-63d1-88da-21f7-309d862ab8ef": {
       "source": "Orthographic",

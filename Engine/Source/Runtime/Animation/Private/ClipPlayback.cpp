@@ -114,25 +114,6 @@ bool IsVirtualBone(const Skeleton& skeleton, Name name) noexcept {
     return false;
 }
 
-Result<void> CopyCurves(Span<const ClipCurve> curves, Array<ClipCurve>& out) noexcept {
-    for (const ClipCurve& curve : curves) {
-        ClipCurve copy(out.GetAllocator());
-        copy.name = curve.name;
-        copy.editable = curve.editable;
-        copy.metadata = curve.metadata;
-        copy.disabled = curve.disabled;
-        if (auto copied = copy.curve.TryCopyFrom(curve.curve); !copied) {
-            return copied;
-        }
-
-        if (auto pushed = out.TryPushBack(Move(copy)); !pushed) {
-            return pushed;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 Result<void> BuildInEnvironment(const ClipBuildInput& input, ClipPlayback& out,
                                 ClipBuildReport& report, ClipDiagnostic* failure) noexcept {
     const ClipSource& source = *input.source;
@@ -183,7 +164,7 @@ Result<void> BuildInEnvironment(const ClipBuildInput& input, ClipPlayback& out,
         report.skippedTransformCurves += curve.disabled ? 0 : 1;
     }
 
-    return CopyCurves(input.curves, out.curves);
+    return CopyClipCurves(input.curves, out.curves);
 }
 
 struct BuildJob {
@@ -286,7 +267,7 @@ Result<void> StoreClipPlayback(const ClipPlayback& playback, MemoryBulkSource& b
     }
 
     Array<ClipCurve> curves(allocator);
-    if (auto copied = CopyCurves(playback.curves.View(), curves); !copied) {
+    if (auto copied = CopyClipCurves(playback.curves.View(), curves); !copied) {
         return copied;
     }
 
@@ -378,6 +359,25 @@ Result<void> DecodePlaybackTrack(animation_detail::ClipByteReader& reader, uint3
 
 } // namespace
 
+Result<void> CopyClipCurves(Span<const ClipCurve> curves, Array<ClipCurve>& out) noexcept {
+    for (const ClipCurve& curve : curves) {
+        ClipCurve copy(out.GetAllocator());
+        copy.name = curve.name;
+        copy.editable = curve.editable;
+        copy.metadata = curve.metadata;
+        copy.disabled = curve.disabled;
+        if (auto copied = copy.curve.TryCopyFrom(curve.curve); !copied) {
+            return copied;
+        }
+
+        if (auto pushed = out.TryPushBack(Move(copy)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> LoadClipPlayback(const ClipPlaybackData& data, const Package& package,
                               ClipPlayback& out, ClipDiagnostic* failure) noexcept {
     if (data.sampleCount == 0) {
@@ -427,7 +427,7 @@ Result<void> LoadClipPlayback(const ClipPlaybackData& data, const Package& packa
         return appended;
     }
 
-    if (auto copied = CopyCurves(data.curves.View(), loaded.curves); !copied) {
+    if (auto copied = CopyClipCurves(data.curves.View(), loaded.curves); !copied) {
         return copied;
     }
 

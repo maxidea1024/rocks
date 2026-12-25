@@ -1,7 +1,6 @@
 #include "PlumeLog.h"
 #include "PlumeRendererLayoutBuilder.h"
 
-#include <Core/Move.h>
 #include <Plume/PlumeBindingNames.h>
 #include <Plume/PlumeDataSetLayout.h>
 #include <Plume/PlumeRibbonLayout.h>
@@ -53,7 +52,7 @@ static_assert(sizeof(RibbonLayoutPreviousSlots) / sizeof(RibbonLayoutPreviousSlo
 } // namespace
 
 PlumeRibbonLayout::PlumeRibbonLayout(Allocator& allocator) noexcept
-    : parameterBindings_(allocator) {
+    : parameterBindings_(allocator), enabledBinding_(allocator) {
 }
 
 const PlumeRendererColumn& PlumeRibbonLayout::Column(PlumeRibbonLayoutSlot slot) const noexcept {
@@ -72,6 +71,7 @@ void PlumeRibbonLayout::Reset() noexcept {
     materialParamValidMask_ = 0;
     preciseMotionVectors_ = false;
     parameterBindings_.Clear();
+    PlumeLayoutClearParameter(enabledBinding_);
 }
 
 Result<void> PlumeRibbonLayout::Build(const PlumeRibbonRendererProperties& ribbon,
@@ -108,6 +108,12 @@ Result<void> PlumeRibbonLayout::BuildColumns(const PlumeRibbonRendererProperties
     const StringView emitter = context.sourceEmitterName;
     PlumeLayoutPlacement placement(allocator);
 
+    if (auto placed = PlumeLayoutPlaceEnabled(ribbon.enabledBinding, mode, emitter, particles,
+                                              placement, enabledBinding_);
+        !placed) {
+        return placed;
+    }
+
     // binding 하나를 자리에 푼다. 입자가 아니면 매개변수 목록에 둔다.
     auto place = [&](const PlumeAttributeBinding& binding,
                      PlumeRibbonLayoutSlot slot) noexcept -> Result<void> {
@@ -118,12 +124,9 @@ Result<void> PlumeRibbonLayout::BuildColumns(const PlumeRibbonRendererProperties
         }
 
         switch (placement.status) {
-        case PlumeLayoutPlaceStatus::Parameter: {
-            PlumeRendererParameterBinding parameter(allocator);
-            parameter.slot = static_cast<uint32>(slot);
-            parameter.name = Move(placement.name);
-            return parameterBindings_.TryPushBack(Move(parameter));
-        }
+        case PlumeLayoutPlaceStatus::Parameter:
+            return PlumeLayoutPushParameter(placement, static_cast<uint32>(slot),
+                                            parameterBindings_);
         case PlumeLayoutPlaceStatus::WrongType:
             Log::Warning(LogPlume,
                          "Plume ribbon renderer {Renderer} binding {Binding} has a type the slot "

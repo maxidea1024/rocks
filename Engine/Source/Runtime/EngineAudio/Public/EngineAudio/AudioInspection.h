@@ -70,6 +70,9 @@ struct AudioPlaybackSnapshot {
     float volume = 0.0f;
     float attenuation = 1.0f;
     float occlusionVolume = 1.0f;
+    // 차폐가 건 저역 통과 주파수다(차폐되지 않으면 MaxAttenuationFilterFrequency). lowPassHz는
+    // 이것과 거리, 모듈레이션, 재생 값을 모두 합친 결과다.
+    float occlusionLowPassHz = MaxAttenuationFilterFrequency;
     // 마지막 차폐 질의의 답이다.
     bool occluded = false;
     float focusVolume = 1.0f;

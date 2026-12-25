@@ -1,4 +1,5 @@
 #include <Renderer/IndirectLighting.h>
+#include <RendererShaders/RendererShaderParameters.h>
 
 // 동적 GI·반사 방식 결정과 간접광 배율이다(Docs/Design/Renderer 35.2절 RS11a).
 namespace rocks::render {
@@ -91,6 +92,16 @@ ResolveIndirectLightingMethods(const PostSettings& post,
 
 bool DynamicGiReplacesBakedDiffuse(const IndirectLightingResolution& resolution) noexcept {
     return resolution.gi == DynamicGiMethod::Radia;
+}
+
+void TurnOffBakedDiffuse(ViewConstants& constants) noexcept {
+    shader::ShaderFloat4& scale = constants.precomputedIndirectLightingColorScale;
+    scale = {0.0f, 0.0f, 0.0f, scale.w};
+}
+
+RenderSkyLightDiffuse SkyLightDiffuseWithDynamicGi(RenderSkyLightDiffuse baked,
+                                                   bool lightmapKeepsBaked) noexcept {
+    return lightmapKeepsBaked ? baked : RenderSkyLightDiffuse::Dynamic;
 }
 
 IndirectLightingScales

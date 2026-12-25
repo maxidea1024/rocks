@@ -69,8 +69,9 @@ void FailPlannedMember(const ExchangeImportUnit& unit, uint32 member,
 
 // 묶음 안 Hard 대상을 본다(10.5절 8번). 이번 실행에서 실패한 대상은 9.3절대로 실패를 전파한다.
 // 건너뛴 대상(임포터 없음)은 기존 에셋이 있으면 그것에 잇고, 없으면 비워 둘 수 있는 대상(텍스처·
-// 머티리얼 계열·물리 재질 — IsExchangeReplaceableTarget)은 경고 뒤 비우고 그 밖은 실패다. blocked면
-// 그 에셋은 실패다.
+// 머티리얼 계열·물리 재질·커브 — IsExchangeReplaceableTarget)은 경고 뒤 비우고 그 밖은 실패다.
+// 임포터가 참조로 옮기지 않는 대상(IsExchangeReferenceTarget)은 보지 않는다. blocked면 그 에셋은
+// 실패다.
 Result<void> CheckRunDependencies(const ExchangeAsset& asset, uint32 member,
                                   Span<const AssetId> resolved,
                                   Span<const ExchangeAssetOutcome> outcomes,
@@ -79,7 +80,7 @@ Result<void> CheckRunDependencies(const ExchangeAsset& asset, uint32 member,
     blocked = false;
     for (const ExchangeDependency& dependency : asset.dependencies) {
         if (dependency.kind != ExchangeDependencyKind::Hard ||
-            dependency.targetClass == ExchangeClass::Unsupported ||
+            !IsExchangeReferenceTarget(dependency.targetClass) ||
             dependency.target == ExchangeNoIndex || dependency.target == member) {
             continue;
         }

@@ -2,6 +2,7 @@
 
 #include <Animation/AnimationDiagnostic.h>
 #include <Animation/Skeleton.h>
+#include <AnimationRuntime/PoseBlendProfile.h>
 #include <AnimationRuntime/PoseSkeletonReport.h>
 #include <AnimationRuntime/PoseSocket.h>
 #include <AnimationRuntime/PoseVirtualBone.h>
@@ -20,8 +21,8 @@ class PoseSkeleton;
 // 차례: 호환 판정(MergeBoneHierarchy — UE IsCompatibleMesh 부모 사슬 검사), 메시 본(기준 pose는
 // float로 반올림), 가상 본(원본·대상 둘 다 있을 때 — 부모 = 원본, 기준 local = 대상 component를
 // 원본 component 기준으로), 기준 component pose(MultiplyDiscardShear), 대응 표, 리타깃 방식, 소켓
-// 표. report.warnings는 시작할 때 비우고, 버린 가상 본과 본 없는 소켓을 더한다(UE는 말없이
-// 건너뛴다).
+// 표, 본별 블렌드 프로필. report.warnings는 시작할 때 비우고, 버린 가상 본과 본 없는 소켓을
+// 더한다(UE는 말없이 건너뛴다).
 //
 // 전제: mesh·skeleton은 로드 검증(ValidateSkeletalMesh·ValidateSkeleton)을 통과했고 Name은 같은
 // pool이 발급했다. 에셋 객체는 그 Registry 소유 스레드에서 읽는다.
@@ -127,6 +128,10 @@ public:
     // 이름의 소켓 표 번호다(없으면 −1). O(소켓 수).
     int32 FindSocket(Name name) const noexcept;
 
+    // 이름의 본별 블렌드 프로필이다. 없으면(빈 이름 포함) null이다. 수명은 이 객체와 같다. O(프로필
+    // 수).
+    const PoseBlendProfile* FindBlendProfile(Name name) const noexcept;
+
     // 가상 본 목록(본 번호 오름차순 — RawBoneCount()부터 끝까지)이다.
     Span<const PoseVirtualBone> VirtualBones() const noexcept {
         return virtualBones_.View();
@@ -147,6 +152,7 @@ private:
     Array<BoneTranslationRetarget> retargetModes_;
     Array<PoseSocket> sockets_;
     Array<PoseVirtualBone> virtualBones_;
+    Array<PoseBlendProfile> blendProfiles_;
     uint32 rawBoneCount_ = 0;
 };
 

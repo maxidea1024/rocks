@@ -15,12 +15,15 @@
 #include <World/Lights/PointLight.h>
 #include <World/Lights/PointLightComponent.generated.h>
 #include <World/Lights/PointLightComponent.h>
+#include <World/Primitives/ShapeLineList.h>
+#include <World/SceneComponent.generated.h>
 #include <WorldIntegration/Components/ArrowComponent.generated.h>
 #include <WorldIntegration/Components/ArrowComponent.h>
 
 // 뷰포트 액터 아이콘의 렌더 장면·에셋 시험이다(Docs/Design/RocksStrata 45.6절): Ready 전 없음,
 // Ready 뒤 sprite 하나(자리·반 크기 16·기준 0.3·흰색), 부모 scale 무시, 화면 크기 배율, 숨김, 요소
-// id → 라이트 컴포넌트, 늦은 연결, 저장소 에셋과 고정 id 대조.
+// id → 라이트 컴포넌트, 늦은 연결, 저장소 에셋과 고정 id 대조. 고른 컴포넌트의 선도 본다
+// (Docs/Design/AudioSystem 3.63.14절 5).
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace rocks::test::render_scene_editor_sprite_tests_file {
@@ -35,6 +38,27 @@ constexpr Vec3d LightLocation(300.0, -40.0, 120.0);
 // 라이트에서 카메라까지의 거리다(90° 시야면 배율 = 거리 × 0.0025).
 constexpr double NearDistance = 100.0;
 constexpr float NearScale = 0.25f;
+
+// 고르면 구 하나를 그리는 컴포넌트다.
+class SelectionLineComponent final : public SceneComponent {
+    ROCKS_NATIVE_TYPE(SelectionLineComponent, SceneComponent, 0x51c7e02a9d4b4f63ull,
+                      0x8e2f6ab30c7d1594ull)
+
+public:
+    static constexpr double Radius = 64.0;
+    static constexpr usize LineCount = 16 * 3;
+
+    explicit SelectionLineComponent(Allocator& allocator) noexcept : SceneComponent(allocator) {
+    }
+
+    AssetId EditorSprite() const noexcept override {
+        return editor_sprites::PointLight;
+    }
+
+    void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override {
+        lines.AddSphere(WorldLocation(), ShapeAxes{}, Radius, Color::Yellow());
+    }
+};
 
 // 라이트 바로 앞 카메라다.
 uint32 NearView(void*, World&, Span<render::ViewDesc> views) noexcept {
@@ -90,6 +114,8 @@ struct EditorSpriteRig {
         }
 
         count = 0;
+        lineCount = 0;
+        pickableLines = 0;
         for (const render::RendererFramePacket& packet : frame.packets) {
             if (packet.scene != scene->SceneId()) {
                 continue;
@@ -101,6 +127,11 @@ struct EditorSpriteRig {
                     out = sprite;
                     ++count;
                 }
+
+                lineCount += set.lines.Size();
+                for (const render::RenderSimpleLine& line : set.lines) {
+                    pickableLines += line.hitProxy != 0 ? 1 : 0;
+                }
             }
         }
 
@@ -111,6 +142,9 @@ struct EditorSpriteRig {
     SceneRig rig;
     RenderSceneSubsystem* scene = nullptr;
     FakeResources::Entry* icon = nullptr;
+    // 마지막 프레임의 에디터 World 선 수와, 그 가운데 고르기 id가 있는 선 수다.
+    usize lineCount = 0;
+    usize pickableLines = 0;
 };
 
 TEST(EditorSprite_RenderSceneDrawsLightIcon) {
@@ -192,6 +226,51 @@ TEST(EditorSprite_RenderSceneLateConnection) {
     REQUIRE(sprites.Frame(count, sprite));
     CHECK(count == 1);
     REQUIRE(sprites.scene->AttachConnection(nullptr));
+}
+
+// 고른 컴포넌트의 선은 표시가 있는 동안만 있고, 숨기면 없으며, 눌러서 고를 수 없다. 아이콘 텍스처를
+// 기다리지 않는다.
+TEST(EditorSprite_RenderSceneDrawsSelectionLines) {
+    EditorSpriteRig sprites;
+    auto token = RegisterNativeClass<SelectionLineComponent>(sprites.rig.types);
+    REQUIRE(token);
+    REQUIRE(sprites.Begin() && sprites.Attach());
+    World& world = *sprites.rig.secondWorld;
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto component = world.AddComponent<SelectionLineComponent>(actor.Value());
+    REQUIRE(component);
+    uint32 count = 0;
+    render::RenderSimpleSprite sprite;
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == 0);
+
+    sprites.scene->SetEditorSelection(component.Value(), EditorSelectionMark::Selected);
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 0 && sprites.lineCount == SelectionLineComponent::LineCount);
+    sprites.icon->textureState = TextureRenderState::Ready;
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 1 && sprite.hitProxy != 0);
+    CHECK(sprites.lineCount == SelectionLineComponent::LineCount && sprites.pickableLines == 0);
+
+    // 같은 Actor의 다른 컴포넌트를 골라 약하게 표시됐을 때도 그린다.
+    sprites.scene->SetEditorSelection(component.Value(), EditorSelectionMark::Subdued);
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == SelectionLineComponent::LineCount);
+
+    REQUIRE(world.With<SceneComponent>(
+        component.Value(), [](SceneComponent& value) noexcept { value.SetVisibility(false); }));
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == 0);
+    REQUIRE(world.With<SceneComponent>(
+        component.Value(), [](SceneComponent& value) noexcept { value.SetVisibility(true); }));
+    sprites.scene->SetEditorSelection(component.Value(), EditorSelectionMark::None);
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 1 && sprites.lineCount == 0);
+
+    REQUIRE(sprites.scene->AttachConnection(nullptr));
+    sprites.rig.secondWorld.Reset();
+    CHECK(sprites.rig.types.Unregister(token.Value()).IsOk());
 }
 
 // Directional Light의 화살표: 텍스처가 없어도 그리고, 라이트가 보는 쪽으로 80 cm이며, 라이트

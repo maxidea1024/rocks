@@ -613,6 +613,21 @@ bool SchemaClean(GraphEnv& env, Allocator& allocator, const Attempt& attempt) no
     return true;
 }
 
+// UE Guid 덤프({"A": …, "D": …} — 부호 있는 32비트 넷)를 Rocks Guid로 읽는다.
+bool ReadDumpedGuid(JsonValue value, Guid& out) noexcept {
+    const auto a = value.Find("A").TryGetInt64();
+    const auto b = value.Find("B").TryGetInt64();
+    const auto c = value.Find("C").TryGetInt64();
+    const auto d = value.Find("D").TryGetInt64();
+    if (!a || !b || !c || !d) {
+        return false;
+    }
+
+    out = Guid{(uint64{static_cast<uint32>(a.Value())} << 32) | static_cast<uint32>(b.Value()),
+               (uint64{static_cast<uint32>(c.Value())} << 32) | static_cast<uint32>(d.Value())};
+    return true;
+}
+
 } // namespace
 
 // golden M_Golden: Constant3Vector → BaseColor, ScalarParameter → Roughness. 노드 셋(상수·파라미터·
@@ -646,10 +661,12 @@ TEST(UnrealExchange_MaterialGraphGolden) {
         auto roughness = env.names.TryFind("Roughness");
         CHECK(roughness && properties.parameterName == roughness.Value());
         CHECK(properties.defaultValue > 0.59f && properties.defaultValue < 0.61f);
-        // ExpressionGUID {-1411924973, 1142335838, 273459098, -584260576}.
-        const Guid expected{(uint64{static_cast<uint32>(-1411924973)} << 32) | 1142335838u,
-                            (uint64{273459098} << 32) | static_cast<uint32>(-584260576)};
-        CHECK(properties.parameterId == expected);
+        // GUID는 golden을 다시 만들 때마다 바뀌므로 묶음에서 읽는다(노드 1 = 스칼라 파라미터).
+        const JsonValue dumped = bundle.Assets()[golden].data.Find("nodes").At(1);
+        REQUIRE(dumped.Find("class").GetString() == "MaterialExpressionScalarParameter");
+        Guid expected;
+        REQUIRE(ReadDumpedGuid(dumped.Find("properties").Find("ExpressionGUID"), expected));
+        CHECK(expected != Guid{} && properties.parameterId == expected);
         CHECK(first.layout.graphs[0].nodes.Size() == 3);
 
         Attempt second(allocator);

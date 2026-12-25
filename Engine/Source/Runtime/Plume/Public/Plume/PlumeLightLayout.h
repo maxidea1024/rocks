@@ -33,7 +33,8 @@ public:
     // light의 binding을 layout에서 찾는다. 규칙은 Sprite layout과 같다(PUD200). LightId는
     // Particles.UniqueID 고정이다(Particles 소스 모드만). 다시 부르면 앞 결과를 지운다.
     //
-    // 오류: OutOfMemory(모든 자리가 비고 목록이 빈 상태로 돌아간다).
+    // 오류: OutOfMemory, 엔진 타입 등록 오류(binding 타입 찾기 — PlumeTypeRegistry::Find). 오류면
+    // 모든 자리가 비고 목록이 빈 상태로 돌아간다.
     Result<void> Build(const PlumeLightRendererProperties& light,
                        const PlumeDataSetLayout& particles,
                        const PlumeRendererBindingContext& context, StringView label) noexcept;
@@ -47,6 +48,13 @@ public:
         return parameterBindings_.View();
     }
 
+    // 렌더러 enabled binding이 입자가 아닌 값이면 그 이름·타입이다(slot 0, 이름이 비었으면 없음 —
+    // 입자 binding은 무시, Docs/Design/Plume/10-Renderers/10.16-Pu7cLightGather.ko.md 10.16.5절).
+    // 다음 Build나 이동 전까지만 유효하다.
+    const PlumeRendererParameterBinding& EnabledBinding() const noexcept {
+        return enabledBinding_;
+    }
+
 private:
     void Reset() noexcept;
     Result<void> BuildColumns(const PlumeLightRendererProperties& light,
@@ -56,6 +64,7 @@ private:
 
     PlumeRendererColumn columns_[PlumeLightLayoutSlotCount];
     Array<PlumeRendererParameterBinding> parameterBindings_;
+    PlumeRendererParameterBinding enabledBinding_;
 };
 
 } // namespace rocks

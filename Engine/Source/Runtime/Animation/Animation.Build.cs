@@ -10,8 +10,10 @@ using Rocks.Build.Rules;
 // TangentCurve float and transform curves), events, sync markers and playback settings, the in-memory ClipSource and ClipPlayback forms
 // with validation, store/load, sampling and the pure source-to-cooked conversion BuildClipPlayback. Cook handlers, import services and
 // re-cooking after skeleton merges come with stage MA6b.
+// Animation compositions (Docs/Design/AnimationComposition, stage ACM1): the AnimationComposition asset class with its slot tracks,
+// segments, sections and blend settings under <Animation/Composition/>, and ValidateAnimationComposition shared by cooking and loading.
 // Engine Runtime module: AssetRuntime for Asset and diagnostics, CoreTypeBindings for the Transform, Rotator<double>, Vec3d and
-// FrameRate mirrors, Curves for TangentCurve.
+// FrameRate mirrors, Curves for TangentCurve, CurveAssets for the custom blend curve asset.
 // Generated headers are <Animation/BoneHierarchy.generated.h>, <Animation/Skeleton.generated.h> and
 // <Animation/AnimationClip.generated.h>, module registration is
 // rocks::generated::Animation::RegisterModuleTypes (called by RegisterAnimationTypes), and the identity spec is Animation.rocksids.json.
@@ -22,5 +24,5 @@ public sealed class Animation : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    protected override string[] PublicDependencies => ["AssetRuntime", "CoreTypeBindings", "Curves"];
+    protected override string[] PublicDependencies => ["AssetRuntime", "CoreTypeBindings", "Curves", "CurveAssets"];
 }

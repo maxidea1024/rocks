@@ -121,10 +121,14 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
 #endif
     const float3 sky = ForwardSkyLight(inputs, surface, indirectIrradiance, indirectOcclusion, ssr);
     // VoxelConeTracing 확산 GI(36.4b절 VC4c — sky 확산과 같은 조건)다.
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE && STATIC_LIGHTING_IGNORES_DYNAMIC_GI
+    const float3 voxelDiffuse = float3(0.0, 0.0, 0.0);
+#else
     const float3 voxelDiffuse = giShading.shadingModel != ShadingModelUnlit && giShading.supported
                                     ? ForwardVoxelIndirectDiffuse(giShading.diffuseColor * SkyLightingDiffuseScale(giShading),
                                                                   inputs.svPosition)
                                     : float3(0.0, 0.0, 0.0);
+#endif
     float3 lighting = direct + sky + voxelDiffuse;
 #if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
     // 구운 확산(30.6.5절 RS7e1)이다. 화면 AO도 곱한다(UE forward IndirectOcclusion).

@@ -480,9 +480,8 @@ AudioDeviceContext::RouteOutcome AudioDeviceContext::BuildRoute(Record& record,
     pending = false;
     record.distanceSends = false;
     route.sendCount = 0;
-    const float distance = record.spatialized && playable.attenuation.Value().spatialize
-                               ? record.listenerDistance
-                               : 0.0f;
+    const float distance =
+        record.spatialized && AttenuationOf(record)->spatialize ? record.listenerDistance : 0.0f;
     uint32 baseIndex = NoBusEntry;
     const auto add = [&](const MixBusRef& ref, float level, audio::AudioSendStage stage,
                          const MixBusSendValue* filters, bool base) noexcept {
@@ -593,10 +592,11 @@ AudioDeviceContext::RouteOutcome AudioDeviceContext::BuildRoute(Record& record,
         add(reverbReturnRef_, reverbLevel, audio::AudioSendStage::PostAttenuation, nullptr, false);
     }
 
-    if (playable.attenuation.HasValue() && playable.attenuation.Value().enableBusSends) {
-        const SoundAttenuation& attenuation = playable.attenuation.Value();
-        for (uint32 index = 0; index < attenuation.busSendCount; ++index) {
-            addValue(attenuation.busSends[index], true);
+    // 2D 재생은 감쇠를 쓰지 않는다(UE bHasAttenuationSettings — 3.63.5절).
+    const SoundAttenuation* attenuation = record.spatialized ? AttenuationOf(record) : nullptr;
+    if (attenuation != nullptr && attenuation->enableBusSends) {
+        for (uint32 index = 0; index < attenuation->busSendCount; ++index) {
+            addValue(attenuation->busSends[index], true);
         }
     }
 

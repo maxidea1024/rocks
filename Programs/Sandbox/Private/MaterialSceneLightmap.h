@@ -31,8 +31,19 @@
 // 켜서 ambientOcclusionStaticFraction 0과 1을 견준다.
 namespace sandbox {
 
+// voxel 확산 GI를 켠 프레임에서 라이트맵 화소가 어떻게 되는가다(30.6.5절).
+enum class LightmapSceneVoxelGi : rocks::uint8 {
+    // voxel GI가 확산 간접광을 맡아 라이트맵이 꺼진다.
+    ReplacesLightmap,
+    // voxel GI를 그리지 못하거나(잘못된 설정, 장치 능력) 라이트맵 화소가 읽지 않아(GLES
+    // Forward+) 그대로 남는다.
+    KeepsLightmap
+};
+
 enum class LightmapSceneFrame : rocks::uint8 {
     Baked,
+    // voxel 확산 GI를 켠다. 라이트맵이 꺼지거나, GI를 그리지 못하면 남는다(30.6.5절).
+    BakedWithVoxelGi,
     Masked,
     SkyBaked,
     SkyDynamic,
@@ -141,6 +152,6 @@ rocks::Mat4d LightmapSceneTurnedWall() noexcept;
 // 정확하다.
 void CheckLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& frames, bool deferred,
                         bool layered, bool readsMasks, bool readsSkyOcclusion,
-                        DecalCheck check) noexcept;
+                        LightmapSceneVoxelGi voxelGi, DecalCheck check) noexcept;
 
 } // namespace sandbox

@@ -1,10 +1,8 @@
 #include "RocksAnimSequenceExtractor.h"
 
 #include "Animation/AnimData/IAnimationDataModel.h"
-#include "Animation/AnimNotifies/AnimNotify.h"
-#include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "Animation/AnimSequence.h"
-#include "Curves/RichCurve.h"
+#include "RocksAnimationDataWriter.h"
 #include "RocksAssetBody.h"
 #include "RocksBundleWriter.h"
 #include "RocksExportCommon.h"
@@ -41,57 +39,6 @@ namespace RocksAnimSequenceExtractorPrivate
 		Ref.WriteTo(Writer);
 		return true;
 	}
-
-	static void WriteCurveFlags(const FAnimCurveBase& Curve, FRocksJsonWriter& Writer)
-	{
-		Writer.Key(TEXT("name"));
-		Writer.String(Curve.GetName().ToString());
-		Writer.Key(TEXT("flags"));
-		Writer.Int(Curve.GetCurveTypeFlags());
-	}
-}
-
-void FRocksAnimSequenceExtractor::WriteRichCurve(const FRichCurve& Curve, FRocksJsonWriter& Writer)
-{
-	const UEnum* InterpModes = StaticEnum<ERichCurveInterpMode>();
-	const UEnum* TangentModes = StaticEnum<ERichCurveTangentMode>();
-	const UEnum* WeightModes = StaticEnum<ERichCurveTangentWeightMode>();
-	const UEnum* Extrapolations = StaticEnum<ERichCurveExtrapolation>();
-	Writer.BeginObject();
-	Writer.Key(TEXT("keys"));
-	Writer.BeginArray();
-	for (const FRichCurveKey& Key : Curve.GetConstRefOfKeys())
-	{
-		Writer.BeginObject();
-		Writer.Key(TEXT("interpMode"));
-		Writer.String(InterpModes->GetNameStringByValue(Key.InterpMode));
-		Writer.Key(TEXT("tangentMode"));
-		Writer.String(TangentModes->GetNameStringByValue(Key.TangentMode));
-		Writer.Key(TEXT("tangentWeightMode"));
-		Writer.String(WeightModes->GetNameStringByValue(Key.TangentWeightMode));
-		Writer.Key(TEXT("time"));
-		Writer.Float(Key.Time);
-		Writer.Key(TEXT("value"));
-		Writer.Float(Key.Value);
-		Writer.Key(TEXT("arriveTangent"));
-		Writer.Float(Key.ArriveTangent);
-		Writer.Key(TEXT("arriveTangentWeight"));
-		Writer.Float(Key.ArriveTangentWeight);
-		Writer.Key(TEXT("leaveTangent"));
-		Writer.Float(Key.LeaveTangent);
-		Writer.Key(TEXT("leaveTangentWeight"));
-		Writer.Float(Key.LeaveTangentWeight);
-		Writer.EndObject();
-	}
-
-	Writer.EndArray();
-	Writer.Key(TEXT("preInfinityExtrap"));
-	Writer.String(Extrapolations->GetNameStringByValue(Curve.PreInfinityExtrap));
-	Writer.Key(TEXT("postInfinityExtrap"));
-	Writer.String(Extrapolations->GetNameStringByValue(Curve.PostInfinityExtrap));
-	Writer.Key(TEXT("defaultValue"));
-	Writer.Float(Curve.GetDefaultValue());
-	Writer.EndObject();
 }
 
 bool FRocksAnimSequenceExtractor::Extract(UAnimSequence& Sequence, FRocksBundleWriter& Bundle, FRocksAssetBody& OutBody, FString& OutError)
@@ -184,18 +131,7 @@ bool FRocksAnimSequenceExtractor::Extract(UAnimSequence& Sequence, FRocksBundleW
 
 	Data.EndArray();
 
-	Data.Key(TEXT("curves"));
-	Data.BeginArray();
-	for (const FFloatCurve& Curve : Model->GetFloatCurves())
-	{
-		Data.BeginObject();
-		WriteCurveFlags(Curve, Data);
-		Data.Key(TEXT("curve"));
-		WriteRichCurve(Curve.FloatCurve, Data);
-		Data.EndObject();
-	}
-
-	Data.EndArray();
+	FRocksAnimationDataWriter::WriteFloatCurves(Model->GetFloatCurves(), Data);
 
 	// transform 커브는 커브 9개(이동 x·y·z, 회전 x·y·z, 크기 x·y·z — MeshAnimationAssets 7.5절 5)다.
 	Data.Key(TEXT("transformCurves"));
@@ -203,14 +139,14 @@ bool FRocksAnimSequenceExtractor::Extract(UAnimSequence& Sequence, FRocksBundleW
 	for (const FTransformCurve& Curve : Model->GetTransformCurves())
 	{
 		Data.BeginObject();
-		WriteCurveFlags(Curve, Data);
+		FRocksAnimationDataWriter::WriteCurveFlags(Curve, Data);
 		Data.Key(TEXT("channels"));
 		Data.BeginArray();
 		for (const FVectorCurve* Part : {&Curve.TranslationCurve, &Curve.RotationCurve, &Curve.ScaleCurve})
 		{
 			for (int32 Axis = 0; Axis < VectorCurveAxes; ++Axis)
 			{
-				WriteRichCurve(Part->FloatCurves[Axis], Data);
+				FRocksAnimationDataWriter::WriteRichCurve(Part->FloatCurves[Axis], Data);
 			}
 		}
 
@@ -220,66 +156,7 @@ bool FRocksAnimSequenceExtractor::Extract(UAnimSequence& Sequence, FRocksBundleW
 
 	Data.EndArray();
 
-	// 이벤트: 계산한 절대 시간·길이(7.3절 — link 방식은 쓰지 않는다)와 종류 클래스, notify 객체 덤프.
-	Data.Key(TEXT("events"));
-	Data.BeginArray();
-	for (const FAnimNotifyEvent& Event : Sequence.Notifies)
-	{
-		const UObject* Notify = Event.Notify != nullptr ? static_cast<const UObject*>(Event.Notify.Get()) : static_cast<const UObject*>(Event.NotifyStateClass.Get());
-		Data.BeginObject();
-		Data.Key(TEXT("time"));
-		Data.Float(Event.GetTriggerTime());
-		Data.Key(TEXT("duration"));
-		Data.Float(Event.GetDuration());
-		Data.Key(TEXT("track"));
-		Data.Int(Event.TrackIndex);
-		Data.Key(TEXT("name"));
-		Data.String(Event.NotifyName.IsNone() ? FString() : Event.NotifyName.ToString());
-		Data.Key(TEXT("type"));
-		if (Notify != nullptr)
-		{
-			Data.String(Notify->GetClass()->GetPathName());
-		}
-		else
-		{
-			Data.Null();
-		}
-
-		Data.Key(TEXT("triggerChance"));
-		Data.Float(Event.NotifyTriggerChance);
-		Data.Key(TEXT("triggerOnDedicatedServer"));
-		Data.Bool(Event.bTriggerOnDedicatedServer);
-		Data.Key(TEXT("triggerOnFollower"));
-		Data.Bool(Event.bTriggerOnFollower);
-		Data.Key(TEXT("triggerWeightThreshold"));
-		Data.Float(Event.TriggerWeightThreshold);
-		Data.Key(TEXT("filterType"));
-		Data.String(Event.NotifyFilterType == ENotifyFilterType::LOD ? TEXT("LOD") : TEXT("NoFiltering"));
-		Data.Key(TEXT("filterLod"));
-		Data.Int(Event.NotifyFilterLOD);
-		Data.Key(TEXT("properties"));
-		if (Notify != nullptr)
-		{
-			Dumper.DumpObject(Notify, Data);
-		}
-		else
-		{
-			Data.Null();
-		}
-
-		Data.EndObject();
-	}
-
-	Data.EndArray();
-
-	Data.Key(TEXT("eventTracks"));
-	Data.BeginArray();
-	for (const FAnimNotifyTrack& Track : Sequence.AnimNotifyTracks)
-	{
-		Data.String(Track.TrackName.ToString());
-	}
-
-	Data.EndArray();
+	FRocksAnimationDataWriter::WriteEvents(Sequence, false, Dumper, Data);
 
 	Data.Key(TEXT("syncMarkers"));
 	Data.BeginArray();

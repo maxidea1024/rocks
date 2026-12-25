@@ -523,10 +523,9 @@ uint32 PlumeScriptTranslator::MaskBoundary(uint32 head, bool closing, usize call
             continue;
         }
 
-        FrontMapEntry copy;
+        // 쓰기의 모든 표지(static 쓰기 등)를 지닌 채 부모만 바꾼다.
+        FrontMapEntry copy = entry;
         copy.parent = rebuilt;
-        copy.name = entry.name;
-        copy.value = entry.value;
         if (!entries_.TryPushBack(copy)) {
             outOfMemory_ = true;
             return head;

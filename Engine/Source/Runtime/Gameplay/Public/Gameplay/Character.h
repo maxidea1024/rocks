@@ -140,6 +140,27 @@ public:
     // 웅크릴 수 있는지다(UE CanCrouch — 웅크리지 않음 + canCrouch + root 시뮬레이션 아님).
     bool CanCrouch() const noexcept;
 
+    // --- root motion(Docs/Design/EngineRuntime 35.16절) ---
+
+    // 애니메이션의 움직임으로 움직이는 재생이 있는지다(UE IsPlayingRootMotion). 일시정지했거나 끝에
+    // 머문 재생도 센다.
+    bool IsPlayingRootMotion() const noexcept;
+
+    // 애니메이션의 이동에 곱하는 배율이다(UE AnimRootMotionTranslationScale — 기본 1). 회전에는
+    // 곱하지 않는다. 저장하지 않는다.
+    //
+    // 사용 예(목표까지 남은 거리에 맞춰 도약을 늘린다):
+    //   (void)character.SetRootMotionTranslationScale(distance / authoredDistance);
+    double RootMotionTranslationScale() const noexcept {
+        return rootMotionTranslationScale_;
+    }
+
+    // 오류: 비유한.
+    Result<void> SetRootMotionTranslationScale(double scale) noexcept;
+
+    // 이동 컴포넌트가 있으면 참이다. 이동이 움직임을 가져가 충돌하며 움직인다.
+    bool ConsumesRootMotion() const noexcept override;
+
     // 처음 등록 때 capsule 크기(unscaled cm — UE class default 대신, 35.12절)다.
     float StandingCapsuleRadius() const noexcept {
         return standingCapsuleRadius_;
@@ -272,6 +293,7 @@ private:
     ROCKS_NATIVE() double jumpForceTimeRemaining_ = 0.0;
     ROCKS_NATIVE() int32 jumpCurrentCount_ = 0;
     ROCKS_NATIVE() int32 jumpCurrentCountPreJump_ = 0;
+    ROCKS_NATIVE() double rootMotionTranslationScale_ = 1.0;
 };
 
 } // namespace rocks

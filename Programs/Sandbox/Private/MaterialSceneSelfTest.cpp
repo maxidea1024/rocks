@@ -13147,7 +13147,7 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
                       render::ShaderSet& projectShaders,
                       const render::SharedConstantSlotTable& slots, LoadedContent& content,
                       const MaterialMesh& cube, render::RenderPath path, bool layeredStorage,
-                      Array<render::RenderHandle>& removals) noexcept {
+                      bool validVoxelSettings, Array<render::RenderHandle>& removals) noexcept {
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -13166,10 +13166,24 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
     gpuDesc.layeredSurfaceStorage = layeredStorage;
+    // 둘째 프레임의 voxel 확산 GI 설정이다. 페이지 수는 짝수여야 하므로 홀수면 GI를 그리지 못한다.
+    constexpr uint32 InvalidPagesPerAxis = 7;
+    gpuDesc.voxelConeTracing.integrationMode = 1;
+    if (!validVoxelSettings) {
+        gpuDesc.voxelConeTracing.pagesPerAxis = InvalidPagesPerAxis;
+    }
+
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     bool complete = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                     gpu.InstallMaterialContext(handles).IsOk();
     Check(complete, "the scene LM renderer opens with its material context");
+    const render::IndirectLightingCaps indirectCaps = gpu.IndirectLightingCapsFor(device);
+    renderer.SetIndirectLightingCaps(indirectCaps);
+    const bool lightmapIgnoresDynamicGi =
+        path == render::RenderPath::ForwardPlus &&
+        projectShaders.Library().Facts().backend == shader::ShaderBackend::OpenGL;
+    const bool replaced =
+        validVoxelSettings && indirectCaps.voxelConeTracingDevice && !lightmapIgnoresDynamicGi;
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
@@ -13508,7 +13522,10 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         const bool readsSkyOcclusion =
             path == render::RenderPath::Deferred || backend != graphics::Backend::OpenGL;
         CheckLightmapScene(images, path == render::RenderPath::Deferred, layeredStorage, readsMasks,
-                           readsSkyOcclusion, &Check);
+                           readsSkyOcclusion,
+                           replaced ? LightmapSceneVoxelGi::ReplacesLightmap
+                                    : LightmapSceneVoxelGi::KeepsLightmap,
+                           &Check);
         const auto imageOf = [&images](LightmapSceneFrame frame) noexcept -> const Array<uint8>& {
             return images[static_cast<usize>(frame)];
         };
@@ -28435,12 +28452,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                              capturePath, removals);
                 }
 
-                // 장면 LM(구운 라이트맵 — 30.6.5절 RS7e1): 같은 두 렌더 경로다.
+                // 장면 LM(구운 라이트맵 — 30.6.5절 RS7e1): 같은 두 렌더 경로에서 voxel 설정이 맞을
+                // 때와 잘못됐을 때다.
+                const bool voxelSettingsValid[] = {true, false};
                 for (const render::RenderPath lightmapPath : skyPaths) {
-                    RunLightmapScene(device, allocator, handles, *resources.Shaders(),
-                                     *resources.ProjectShaders(),
-                                     cooked.Host().SharedConstantSlots(), content, cube,
-                                     lightmapPath, false, removals);
+                    for (const bool validVoxelSettings : voxelSettingsValid) {
+                        RunLightmapScene(device, allocator, handles, *resources.Shaders(),
+                                         *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content, cube,
+                                         lightmapPath, false, validVoxelSettings, removals);
+                    }
                     RunLightOverlapScene(device, allocator, handles, *resources.Shaders(),
                                          *resources.ProjectShaders(),
                                          cooked.Host().SharedConstantSlots(), content, cube,
@@ -29010,7 +29031,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     RunLightmapScene(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube,
-                                     render::RenderPath::Deferred, true, removals);
+                                     render::RenderPath::Deferred, true, true, removals);
                     RunVolumeLightmapScene(
                         device, allocator, handles, *resources.Shaders(),
                         *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content,
