@@ -343,4 +343,4 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 - 추적 표시와 목록은 복제를 켠 World에서만 쓴다. 단독 실행에서는 이동마다 bool 하나를 읽는 비용이다.
 - ERD210은 네트워크와 무관하게 모든 World에 적용된다. Level을 내릴 때도 다른 Level에 남는 자식에 적용한다. `EndPlay`가 Actor를 없애는 동안에도 적용한다. World의 메모리를 걷는 정리(`TearingDown`)에만 적용하지 않는다.
 - `PrimitiveComponent`는 받은 용접 여부를 기억한다. 자기나 조상의 body가 늦게 생기거나 다시 만들어져도 서버와 같게 합친다(게임 네트워킹 6.33절). 떼면 잊고, 놓은 뒤에는 이쪽 설정이 정한다.
-- `Actor::Velocity()`는 루트가 시뮬레이션하면 body의 선속도다(언리얼 `GetVelocity`와 같다).
+- `Actor::Velocity()`는 루트가 시뮬레이션하면 body의 선속도다(언리얼 `GetVelocity`와 같다). 루트가 용접돼 있고 용접 루트가 시뮬레이션하지 않으면 용접 루트의 `ComponentVelocity`다. 언리얼은 자기 `ComponentVelocity`를 돌려주어 클라이언트에서 용접된 것의 속도가 0이다.
