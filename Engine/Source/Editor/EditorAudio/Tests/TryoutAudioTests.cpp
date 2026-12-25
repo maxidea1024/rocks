@@ -223,6 +223,8 @@ TEST(EditorAudio_TryoutSessionShowsSubtitles) {
     audio->Device()->NullOutput()->CaptureTo(Span<float>(chunk.Data(), chunk.Size()));
     frames(AppearFrames);
     CHECK(shows("Who goes there?"));
+    // 장치가 실제로 다 받은 뒤의 0이다.
+    CHECK(audio->Device()->NullOutput()->CapturedSamples() == chunk.Size());
     CHECK(MaxAbs(Span<const float>(chunk.Data(), chunk.Size())) == 0.0f);
     frames(DisappearFrames);
     CHECK(subtitles->Visible(SubtitleType::Subtitle) == nullptr);
