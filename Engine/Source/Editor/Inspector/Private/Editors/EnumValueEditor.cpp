@@ -93,7 +93,8 @@ Result<InspectorValueCell> MakeEnumValue(const InspectorValueArgs& args) noexcep
          .toolTipFor = ui::TextComboBox::LabelFactory::CreateLambda([shared](usize index) noexcept {
              const Array<Text>& helps = shared->options.helps;
              return index < helps.Size() ? helps[index].Clone() : Text{};
-         })});
+         }),
+         .emptyText = InspectorEmptyComboText(args)});
     if (!made) {
         return Result<InspectorValueCell>::Failure(made.Error());
     }
@@ -104,6 +105,10 @@ Result<InspectorValueCell> MakeEnumValue(const InspectorValueArgs& args) noexcep
         auto* shown = ui::ElementCast<ui::TextComboBox>(&element);
         if (shown == nullptr) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        if (auto emptied = shown->SetEmptyText(InspectorEmptyComboText(next)); !emptied) {
+            return emptied;
         }
 
         const int32 index = shared->ReadIndex(next);

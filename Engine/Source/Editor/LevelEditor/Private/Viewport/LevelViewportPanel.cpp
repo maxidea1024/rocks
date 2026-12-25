@@ -3,6 +3,8 @@
 #include "../LevelEditorLog.h"
 #include "../LevelEditorTryoutKeys.h"
 #include "../Outliner/OutlinerLevelTarget.h"
+#include "../Selection/LevelCommandMapping.h"
+#include "../Selection/LevelEditorCommands.h"
 #include "../Selection/LevelSelection.h"
 #include "LevelViewportFocus.h"
 #include "LevelViewportGizmo.h"
@@ -34,6 +36,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -50,10 +53,16 @@ constexpr TextLiteral LevelViewportNoSceneHint =
     Loc("LevelEditor.Viewport.NoScene", "Scene rendering needs the editor asset source");
 
 // 구운 조명이 낡았다는 알림이다(Docs/Design/Ignis 14.16.7절 — UE "LIGHTING NEEDS TO BE REBUILT").
-constexpr TextLiteral LevelViewportRebuildLightingText = Loc(
-    "LevelEditor.Viewport.RebuildLighting", "LIGHTING NEEDS TO BE REBUILT ({N} unbuilt objects)");
+constexpr TextLiteral LevelViewportRebuildLightingText =
+    Loc("LevelEditor.Viewport.RebuildLighting",
+        "LIGHTING NEEDS TO BE REBUILT ({N, plural, one {# unbuilt object} other {# unbuilt "
+        "objects}})");
 // 알림과 viewport 왼쪽 위 모서리 사이다.
 constexpr float LevelViewportNoticeMargin = 8.0f;
+// 알림 바탕 상자다. 격자선이나 밝은 장면 위에서도 글이 읽힌다(UE는 바탕 없이 글자만 그린다).
+constexpr Vec4 LevelViewportNoticePadding{8.0f, 4.0f, 8.0f, 4.0f};
+constexpr float LevelViewportNoticeRadius = 4.0f;
+constexpr float LevelViewportNoticeOpacity = 0.85f;
 
 // 다른 패널(Outliner)에서 넘겨 받는 명령이다(37.17절 2 — 선택에 쓰는 것만, viewport 자체를
 // 바꾸는 보기 종류·보기 모드·Realtime·격자는 넣지 않는다).
@@ -151,6 +160,17 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         return Result<void>::Failure(lightingNotice.Error());
     }
 
+    auto lightingNoticeBox = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    if (!lightingNoticeBox) {
+        return Result<void>::Failure(lightingNoticeBox.Error());
+    }
+
+    if (auto made = lightingNoticeBox.Value()->Construct(
+            {.content = lightingNotice.Value(), .padding = LevelViewportNoticePadding});
+        !made) {
+        return made;
+    }
+
     viewport_ = Move(viewport.Value());
     auto guide = SharedPtr<EditorViewportGizmoGuideView>::TryMake(allocator_, allocator_, shaper_);
     if (!guide) {
@@ -189,11 +209,18 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         [picker]() noexcept { picker->viewport_->RequestRedraw(); }));
     toolBarHost_ = Move(host.Value());
     hint_ = Move(hint.Value());
-    hint_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    hint_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     hint_->SetVisibility(ui::Visibility::Collapsed);
     lightingNotice_ = Move(lightingNotice.Value());
     lightingNotice_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::AccentRed));
-    lightingNotice_->SetVisibility(ui::Visibility::Collapsed);
+    lightingNoticeBox_ = Move(lightingNoticeBox.Value());
+    lightingNoticeBox_->SetVisibility(ui::Visibility::Collapsed);
+    ui::StyleBrush noticeBackground =
+        ui::StyleBrush::RoundedBox(ui::ThemeSlot::Panel, LevelViewportNoticeRadius);
+    noticeBackground.opacity = LevelViewportNoticeOpacity;
+    if (auto styled = lightingNoticeBox_->SetStyleBrush(noticeBackground); !styled) {
+        return styled;
+    }
 
     // Realtime 초깃값은 처리기를 달기 전에 둔다(시작 값을 다시 저장하지 않는다 — STD197·STD203).
     if (args_.preferences != nullptr && args_.settings != nullptr) {
@@ -241,6 +268,10 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     }
 
     if (built) {
+        built = BuildLevelCommands();
+    }
+
+    if (built) {
         built = TryAddChild(viewport_);
     }
 
@@ -253,7 +284,7 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     }
 
     if (built) {
-        built = TryAddChild(lightingNotice_);
+        built = TryAddChild(lightingNoticeBox_);
     }
 
     if (built) {
@@ -439,9 +470,9 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
             {}));
     }
 
-    if (arranged && lightingNotice_->GetVisibility() != ui::Visibility::Collapsed) {
-        arranged = lightingNotice_->ArrangeIfNeeded(geometry.MakeChild(
-            lightingNotice_->GetDesiredSize(),
+    if (arranged && lightingNoticeBox_->GetVisibility() != ui::Visibility::Collapsed) {
+        arranged = lightingNoticeBox_->ArrangeIfNeeded(geometry.MakeChild(
+            lightingNoticeBox_->GetDesiredSize(),
             LevelViewportOffset(LevelViewportNoticeMargin, bar + LevelViewportNoticeMargin), {},
             {}));
     }
@@ -452,9 +483,13 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
 ui::KeyReply LevelViewportPanel::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     // viewport 요소가 먼저 받는다(비행 키). 받지 않은 키가 목록으로 간다(UE SEditorViewport
     // OnKeyDown ProcessCommandBindings — Outliner와 같은 꼴, Tryout 키는 창 목록에 양보한다).
+    // gizmo를 끄는 동안의 편집은 그 기록 안에 들어가 놓을 때 함께 되돌려질 수 있어 받지 않는다.
+    const bool draggingGizmo = gizmo_ && gizmo_->IsDragging();
     if (key.input.type == input::InputEventType::KeyDown && !YieldsToTryout(key.chord) &&
         ((commands_ && commands_->Process(key.chord, key.input.repeat)) ||
-         (genericCommands_ && genericCommands_->Process(key.chord, key.input.repeat)))) {
+         (!draggingGizmo &&
+          ((genericCommands_ && genericCommands_->Process(key.chord, key.input.repeat)) ||
+           (levelCommands_ && levelCommands_->Process(key.chord, key.input.repeat)))))) {
         return ui::KeyReply::Handled();
     }
 
@@ -618,10 +653,37 @@ Result<void> LevelViewportPanel::BuildGenericCommands() noexcept {
          .canExecute = Delegate<bool()>::CreateLambda(
              [self]() noexcept { return self->CanDeleteSelection(); })});
     if (mapped) {
+        mapped = MapLevelSelectAllCommand(*list.Value(), allocator_, session_);
+    }
+
+    if (mapped) {
         genericCommands_ = Move(list.Value());
     }
 
     return mapped;
+}
+
+Result<void> LevelViewportPanel::BuildLevelCommands() noexcept {
+    const ui::CommandSet* level =
+        args_.commands != nullptr ? args_.commands->FindSet(LevelEditorCommandSetName) : nullptr;
+    if (level == nullptr) {
+        Log::Warning(LogLevelEditor, "The level viewport has no level editor command set; the "
+                                     "selection and visibility shortcuts are unavailable");
+        return Result<void>::Success();
+    }
+
+    auto list = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *level,
+                                                    args_.commands->Bindings());
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    if (auto mapped = MapLevelCommands(*list.Value(), allocator_, session_); !mapped) {
+        return mapped;
+    }
+
+    levelCommands_ = Move(list.Value());
+    return Result<void>::Success();
 }
 
 Result<void> LevelViewportPanel::BuildCommands() noexcept {
@@ -818,7 +880,7 @@ void LevelViewportPanel::UpdateHint() noexcept {
 }
 
 StringView LevelViewportPanel::LightingNoticeText() const noexcept {
-    return lightingNotice_->GetVisibility() != ui::Visibility::Collapsed
+    return lightingNoticeBox_->GetVisibility() != ui::Visibility::Collapsed
                ? lightingNotice_->GetText()
                : StringView();
 }
@@ -838,8 +900,8 @@ void LevelViewportPanel::UpdateLightingNotice() noexcept {
     }
 
     // 누름은 viewport가 받는다.
-    lightingNotice_->SetVisibility(count != 0 ? ui::Visibility::HitTestInvisible
-                                              : ui::Visibility::Collapsed);
+    lightingNoticeBox_->SetVisibility(count != 0 ? ui::Visibility::HitTestInvisible
+                                                 : ui::Visibility::Collapsed);
     InvalidateLayout();
 }
 

@@ -2,12 +2,14 @@
 
 #include "AssetBrowserFolder.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Text/String.h>
+#include <Object/AssetId.h>
 
 namespace rocks::editor {
 
 // 에셋 번호가 없음을 뜻한다(모델 FindItemByKey).
-inline constexpr uint32 AssetBrowserNoItem = ~uint32{0};
+inline constexpr uint32 AssetBrowserNoItem = NumericLimits<uint32>::Max();
 
 // Asset Browser 에셋 하나다(Docs/Design/RocksStrata 22.5절 ST8a4 4 — 색인 항목 하나). 색인 항목
 // 포인터를 프레임 너머로 쥐지 않으려고 표시에 쓰는 값을 복사해 둔다. 번호(모델 ItemAt)는 Rebuild
@@ -16,6 +18,8 @@ struct AssetBrowserItem {
     explicit AssetBrowserItem(Allocator& allocator) noexcept : path(allocator), key(allocator) {
     }
 
+    // 색인의 에셋 id다(이름 짓기 중인 임시 항목은 null).
+    AssetId id{};
     // 논리 경로("/Engine/Materials/M_DefaultSurface")와 비교
     // 키("engine/materials/m_defaultsurface")다.
     String path;

@@ -1,6 +1,7 @@
 #include "../../../Developer/AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "../../../Developer/AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>

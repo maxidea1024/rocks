@@ -2,6 +2,7 @@
 
 #include "ProjectsRow.h"
 
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
@@ -116,7 +117,7 @@ public:
     }
 
     static usize IndexOf(uint64 key) noexcept {
-        return key == 0 ? static_cast<usize>(-1) : static_cast<usize>(key - 1);
+        return key == 0 ? IndexNone : static_cast<usize>(key - 1);
     }
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;

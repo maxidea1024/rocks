@@ -258,8 +258,8 @@ TEST(GraphView_ReconnectReadOnly) {
 }
 
 // 모듈이 셸에 올리는 정의(DefineGraphEditorCommands)다: id 영역 "STRAGRED", 기본 단축키
-// Shift+Delete·Shift+BackSpace, 범주 Graph Editor, 다시 불러도 정리 명령까지 15개. 부모 Generic과
-// 겹침 검사 범위가 이어져 Delete(Generic)와 Shift+Delete(GraphEditor)가 따로 찾아진다.
+// Shift+Delete·Shift+BackSpace, 범주 Graph Editor, 다시 불러도 늘지 않는다. 부모
+// Generic과 겹침 검사 범위가 이어져 Delete(Generic)와 Shift+Delete(GraphEditor)가 따로 찾아진다.
 TEST(GraphView_ReconnectCommandDefinition) {
     CHECK(GraphDeleteAndReconnectCommand.high == 0x5354524147524544ull);
     CHECK(GraphDeleteAndReconnectCommand.low == 1);
@@ -267,7 +267,7 @@ TEST(GraphView_ReconnectCommandDefinition) {
     ui::CommandSet set(allocator);
     REQUIRE(editor::DefineGraphEditorCommands(set));
     REQUIRE(editor::DefineGraphEditorCommands(set));
-    CHECK(set.Commands().Size() == 15);
+    CHECK(set.Commands().Size() == editor::test::GraphEditorCommandCount);
     const ui::CommandInfo* info = set.Find(GraphDeleteAndReconnectCommand);
     REQUIRE(info != nullptr);
     const ui::KeyChord shiftDelete{.key = input::Key::Delete, .shift = true};
@@ -318,8 +318,9 @@ TEST(GraphView_ReconnectCommandSets) {
         REQUIRE(empty.SetParent(&commands.generic));
         REQUIRE(commands.bindings.Register(empty));
         REQUIRE(canvas.SetCommands(&commands.generic, &empty, &commands.bindings));
-        // 빈 셋이면 명령 15개 모두 Warning이다.
-        CHECK(logs.Count(LogLevel::Warning, ReconnectMissingLog) == 15);
+        // 빈 셋이면 명령마다 Warning이다. 보기 북마크 명령은 묶어서 한 번이다.
+        CHECK(logs.Count(LogLevel::Warning, ReconnectMissingLog) ==
+              editor::test::GraphEditorCommandCount - editor::GraphQuickJumpCount * 3);
         CHECK(canvas.GraphEditorCommands() != nullptr);
         CHECK(!edit.Key(input::Key::Delete, true));
         CHECK(edit.RerouteIntact());

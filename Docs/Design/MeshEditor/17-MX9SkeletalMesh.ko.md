@@ -17,17 +17,23 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 | MX9d | 본 자세 미리보기: Details의 본 변환 값, gizmo로 돌리기·옮기기, Reset Bone Transforms | MX9c, 요청 MXR19(17.6절) |
 | MX9e1 | 가상 본 더하기·이름 바꾸기·지우기(17.9절) | MX9c1 |
 | MX9e2 | Translation Retargeting 열과 메뉴(17.9절) | MX9e1 |
+| MX9e3 | Blend Profile 열과 메뉴(17.9절) | MX9e2, 스켈레톤의 `blendProfiles`(AnimationComposition ACM11a) |
 | MX9f1 | Morph Target Previewer: 목록, 가중치 미리 보기, 이름 복사(17.10절) | MX5 |
 | MX9f2 | morph target 이름 바꾸기·지우기(17.10절) | MX9f1 |
-| MX9f3 | 파일에서 morph target 임포트·재임포트(17.10절) | MX9f2 |
-| MX9g | Anim Curves(스켈레톤 커브 정보 편집) | MX9a |
-| MX9h | Find/Replace(소켓·커브 이름) | MX9c, MX9g |
+| MX9f3a | 파일에서 넣은 morph target의 기록과 원본 쓰기, 재임포트가 남기는 일(17.10절) | MX9f2 |
+| MX9f3b | morph target 임포트·재임포트의 단추, 메뉴, 흐름(17.10절) | MX9f3a |
+| MX9g1 | 메시의 커브 정보 데이터와 런타임(17.11절) | MX9a |
+| MX9g2 | Anim Curves 탭과 고른 커브의 Details(17.11절) | MX9g1, MX9c2 |
+| MX9g3 | 메시 커브 정보의 Unreal 교환(17.11절) | MX9g1 |
+| MX9h1 | Find/Replace의 이름 태그와 데이터 함수(17.12절) | MX9g1, MX9f2 |
+| MX9h2 | Find/Replace 탭과 찾기(17.12절) | MX9h1 |
+| MX9h3 | 여러 에셋의 바꾸기와 지우기(17.12절) | MX9h2, MX9g2 |
 | MX9i | 에셋 가족 줄, Toolbox | 스켈레톤·애니메이션 편집기(EditorAnimation) |
 
 만들지 않고 미루는 것과 까닭이다.
 
 - Mesh Controller Mapping: Control Rig 대응이 없다.
-- Blend Profile 열과 메뉴: 스켈레톤 데이터에 blend profile이 없다. 애니메이션 쪽이 데이터를 만들면 MX9e2의 열 구조에 더한다.
+- 블렌드 마스크(UE Add Blend Mask, 열 메뉴의 "Blend Masks" 묶음): 스켈레톤의 블렌드 프로필에 마스크 방식이 없다(`BoneBlendProfileMode`는 Time과 Weight뿐). 데이터가 생기면 MX9e3의 메뉴에 더한다.
 - Attached Assets(Add Preview Asset): 스켈레톤·메시에 미리보기 부착 데이터가 없다.
 - LOD Bone Reduction(Remove Selected…): 메시 축소기와 함께 한다(MX2c4).
 - Selected Bone Weight·Selected Morph Target Vertices 겹쳐 보기: 렌더러의 보기가 먼저 있어야 한다(MX8h와 함께).
@@ -36,7 +42,7 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 ## 17.2 결정
 
 - **MXD36 두 에셋.** 본 계층은 메시와 스켈레톤이 저마다 갖고, 소켓도 둘 다 가질 수 있다. 트리는 메시의 본을 바탕으로 하고, 스켈레톤에만 있는 본도 보인다(UE는 스켈레톤의 본을 모두 보이고 메시에 없는 본을 흐리게 그린다). 메시에 스켈레톤이 없으면 메시의 본과 메시 소켓만 보이고 스켈레톤을 고치는 명령은 꺼진다.
-- **MXD37 두 에셋의 편집.** 소켓과 가상 본, 커브 정보는 편집 필드로 드러난 값이 아니다. 그러므로 `EditRecorded`로 고칠 에셋의 객체만 기록하고 쓴다(11.4절 1과 같은 길). 스켈레톤을 고치면 스켈레톤 패키지가 dirty가 된다. 메시 창의 Save는 메시만 저장한다. UE도 같다. 스켈레톤이 읽기 전용이면 스켈레톤 명령만 꺼진다.
+- **MXD37 두 에셋의 편집.** 소켓과 가상 본, 커브 정보는 편집 필드로 드러난 값이 아니다. 그러므로 `EditRecorded`로 고칠 에셋의 객체만 기록하고 쓴다(11.4절 1과 같은 길). 스켈레톤을 고치면 스켈레톤 패키지가 dirty가 된다. 메시 창의 Save는 메시만 저장한다. UE도 같다. 스켈레톤이 읽기 전용이면 스켈레톤 명령만 꺼진다. 메시 창의 Anim Curves는 메시의 커브 정보를 고친다(17.11절).
 - **MXD38 고르기.** 본·가상 본·소켓은 번호가 아니라 종류와 이름, 어느 에셋의 것인지로 고른다. 문서가 바뀌면 이름으로 다시 찾는다. 고르기는 실행 취소 대상이 아니다(MX8d와 같다). UE의 selection도 이름으로 되찾는다(`SK/SSkeletonTree.cpp` FScopedSavedSelection).
 - **MXD39 섹션 고르기와의 관계.** viewport의 클릭은 본과 소켓이 먼저, 섹션이 다음이다. 클릭은 앞에 고른 본·소켓과 섹션 강조를 모두 지우고 누른 것 하나만 고른다(UE `HandleClick`이 먼저 모두 지운다). 빈 곳을 누르면 아무것도 고르지 않은 채가 된다. Ctrl로 본·소켓을 더하거나 뺄 때는 아무것도 지우지 않는다. Ctrl을 누르고 본·소켓이 아닌 곳을 누르면 아무 일도 없다. Skeleton 탭에서 고를 때는 섹션 강조가 그대로다.
 - **MXD40 표시 설정의 자리.** 본 그리기 종류, 로컬 축, 여러 색, 트리의 거르기 옵션(펼친 채 거르기·부모 숨기기·본 번호)은 사용자 설정(`SkeletonViewSettings`)에 저장한다. UE의 `UPersonaOptions`에 있는 값이다. 소켓 보기와 본 이름은 창마다 있고 처음은 꺼져 있다. 본 거르기(All 등)와 소켓 거르기도 창을 열 때마다 처음 값이다(UE와 같다). 본 크기는 메시 에셋에 있다(17.5절 5).
@@ -230,7 +236,29 @@ UE 근거는 `SK/EditableSkeleton.cpp` 249–275·603–620·831–848·927–96
 
 3. **자손까지.** 열이 보이고 본을 골랐으면 문맥 메뉴에 "Bone Translation Retargeting" 묶음이 있다. "Recursively Set Translation Retargeting {Skeleton, Animation, AnimationScaled, AnimationRelative, OrientAndScale}" 다섯(이 차례)은 고른 본과 스켈레톤 계층의 모든 자손을 바꾼다. 실행 취소 글은 "Set Bone Translation Retargeting Mode Recursive"다. 가상 본은 대상이 아니다. 고른 본 가운데 스켈레톤에 없는 본이 있거나, 방식의 수가 본의 수와 다른 에셋이거나, 스켈레톤을 고칠 수 없으면 항목이 꺼진다.
 4. 바뀌는 것이 없으면 기록하지 않는다. 실패하면 "The retargeting modes could not be changed."를 알린다.
-5. 문맥 메뉴의 묶음 차례는 UE와 같다: Selected Item Actions, Selected Bone Actions, Bone Translation Retargeting, Selected Virtual Bone Actions, Selected Socket Actions.
+5. 문맥 메뉴의 묶음 차례는 UE와 같다: Selected Item Actions, Selected Bone Actions, Blend Profile(MX9e3), Bone Translation Retargeting, Selected Virtual Bone Actions, Selected Socket Actions.
+
+### MX9e3 — Blend Profile
+
+UE 근거는 `SK/SSkeletonTree.cpp` 693–725·875–905·1733–1903·2080–2140·2422–2460행, `SK/SBlendProfilePicker.cpp` 456–560행, `SK/SkeletonTreeBoneItem.cpp` 150–211·400–455행, `SK/SkeletonTreeVirtualBoneItem.cpp` 118–235행, `UBlendProfile`이다. 데이터는 `Skeleton::blendProfiles`(AnimationComposition 7.3절)다.
+
+1. **고른 프로필.** 트리가 프로필 하나의 이름을 간직한다. 창을 열 때는 없다. 저장하지 않고 실행 취소에도 넣지 않는다. 실행 취소로 그 이름의 프로필이 없어지면 고르지 않은 것으로 보이고, 다시 생기면 다시 고른 것이 된다(UE와 같다).
+2. **열.** 셋째 열이고 폭 비율은 0.25, 창을 열 때 숨어 있다. 머리글 줄 메뉴의 이름은 "Blend Profile"이다. 프로필을 고르거나 만들면 열이 보인다. 고르기를 풀어도 열은 그대로다.
+3. **머리글.** 고른 프로필의 이름이고, 없으면 "NoBlend"다. 고른 프로필이 있으면 그 자리에서 이름을 고친다. 마우스를 올리면 오른쪽 끝에 메뉴 단추가 나온다(UiToolkit 26.5절의 열 메뉴 단추).
+4. **메뉴.** 머리글의 단추와 거르기 메뉴의 "Blend Profiles" 하위 메뉴(맨 위 묶음 "Blend Profiles", 도움말 "Edit Blend Profiles in this Skeleton")가 같은 내용을 연다.
+   - "Blend Profiles - Time"과 "Blend Profiles - Weight" 묶음: 그 방식의 프로필들이다. 고른 것에 표시가 있다. 도움말은 "Select this blend profile for editing."이다. 프로필이 없는 묶음은 보이지 않는다.
+   - "Edit" 묶음(고른 프로필이 있을 때): "Clear Selected"(도움말 "Clear the selected blend profile/mask."), "Rename {이름}"(도움말 "Rename the active blend profile for this skeleton"), "Delete {이름}"(도움말 "Delete the active blend profile for this skeleton").
+   - "New" 묶음: "Add Time Blend Profile"(도움말 "Add a new time blend profile for this skeleton"), "Add Weight Blend Profile"(도움말 "Add a new weight blend profile for this skeleton"). "+" 메뉴의 "Blend" 묶음에도 있다.
+   - 고치는 항목은 스켈레톤을 고칠 수 없으면 꺼진다.
+5. **만들기.** 고르기를 풀고 열을 보인 뒤 머리글의 이름 칸을 비워 연다(힌트 "Profile Name"). Enter나 초점 이동으로 확정하면 만들고 고른다. Esc나 빈 채로 나가면 만들지 않는다. 있는 이름이면 만들지 않고 그것을 고른다(UE와 같다). 실행 취소 글은 "Create new blend profile."이다. UE의 칸은 "NoBlend"라는 글로 열리고, 그대로 나가면 그 이름의 프로필이 생긴다.
+6. **이름과 지우기.** 빈 이름은 "Blend profiles must have a name!", 다른 프로필이 쓰는 이름은 "Name in use!"로 막는다(UE는 아무 말 없이 바꾸지 않는다). 저장할 수 없는 글도 막는다. 실행 취소 글은 "Rename Blend Profile"과 "Remove Blend Profile"이다. 지우면 고르기가 풀린다. 컴포지션은 프로필을 이름으로 가리키므로, 이름을 바꾸거나 지우면 그 이름을 쓰는 컴포지션의 블렌드는 쿠킹 때 진단이 난다(UE는 객체를 가리켜 이름을 따라간다). 다른 에셋은 고치지 않는다(MX9e1 3과 같다).
+7. **칸.** 프로필을 골랐으면 스켈레톤에 있는 본과 가상 본의 행에 값 칸이 있다. 스켈레톤에 없는 본과 소켓에는 없다. 적지 않은 본의 값은 1이다. 최소는 0, 한 단계는 0.01이고, 끄는 범위는 Weight가 1에서 10, Time이 0에서 1이다. 그 본만 바꾸고 자손은 그대로다. 1로 바꾸면 적은 것을 뺀다(UE와 같다).
+   - 끄는 동안에는 칸만 바뀌고 놓을 때 에셋에 한 번 쓴다. 실행 취소 글은 "Modify Blend Profile Value"이고, 글로 치거나 화살표 키로 바꾸면 "Set Blend Profile Value"다. 그만둔 끌기와 값이 그대로인 확정은 기록하지 않는다. UE는 끄는 동안 에셋에 쓰지만, 메시 창에는 그 값으로 보이는 것이 칸뿐이다.
+   - 친 값은 끄는 범위를 넘을 수 있다. 화살표 키는 끄기와 같이 끄는 범위 안에서 움직이므로, 범위 밖의 값에서 누르면 범위의 끝이 된다(UE `SSpinBox`와 같다).
+   - 블렌드 프로필만 바뀌면(값 쓰기와 그 실행 취소) 트리는 행을 다시 만들지 않고 머리글과 값 칸만 맞춘다. 그래서 화살표 키를 이어서 누를 수 있고, 값을 치다가 다른 칸을 눌러도 그 누름이 산다. 이때 치던 값은 남는다.
+   - 치거나 끌던 값은 고른 프로필이 없어지거나 행을 다시 만들 때, 창을 닫을 때 버린다. 다른 프로필을 고르면 앞의 프로필에 쓴다. 거절된 값은 한 번만 알린다. 값을 치는 동안의 키는 트리의 명령이 아니다.
+8. **자손까지.** 프로필을 골랐고 고른 것 가운데 본(가상 본이 아닌)이 하나면 문맥 메뉴에 "Blend Profile" 묶음의 "Recursively Set Blend Scales To {값}"(도움말 "Sets all child bones to use the same blend profile scale as the selected bone")이 있다. 스켈레톤 계층의 모든 자손과 그 본들에서 나온 가상 본에 고른 본의 값을 쓴다. 실행 취소 글은 "Recursively Set Blend Profile Scales"다. 본이 스켈레톤에 없거나 스켈레톤을 고칠 수 없으면 꺼진다.
+9. 바뀌는 것이 없으면 기록하지 않는다. 실패하면 "The blend profiles could not be changed."를 알린다.
 
 ### 시험
 
@@ -238,7 +266,9 @@ UE 근거는 `SK/EditableSkeleton.cpp` 249–275·603–620·831–848·927–96
 - 편집: 여럿 더하기와 실행 취소 하나, 소켓이 따르는 이름 바꾸기와 지우기, 소켓과 함께 지우기, 읽기 전용 스켈레톤과 메시.
 - 고르개: 찾기, 누르기와 Enter, 메뉴 닫힘, 스켈레톤에 없는 본과 가상 본이 없음.
 - 트리: 접두사와 이름 칸, 메뉴의 묶음과 켜짐, F2와 두 번 누르기, 열 켜기와 칸의 있음, 방식 바꾸기와 자손까지.
-- self-test 캡처: `SkeletalMeshRetargeting.ppm`(열과 가상 본), `SkeletalMeshVirtualBonePicker.ppm`.
+- 블렌드 프로필의 규칙(순수): 만들기·이름 바꾸기·지우기, 1이면 적은 것을 빼기, 자손과 가상 본, 없는 본과 없는 프로필의 거절. 끝난 배열은 `ValidateSkeleton`을 지난다.
+- 블렌드 프로필의 트리: 고르기와 풀기, 머리글에서 만들기·이름 바꾸기와 취소, 칸의 있음과 범위, 놓을 때 기록 하나, 이어서 누르는 화살표 키와 치다가 다른 칸 누르기, 버리는 값과 남는 값, 실행 취소로 없어진 프로필, 읽기 전용.
+- self-test 캡처: `SkeletalMeshRetargeting.ppm`(열과 가상 본), `SkeletalMeshVirtualBonePicker.ppm`, `SkeletalMeshBlendProfile.ppm`(값 칸과 열린 메뉴), `SkeletalMeshBlendProfileName.ppm`(이름을 고치는 머리글).
 
 ## 17.10 MX9f — Morph Target Previewer
 
@@ -270,9 +300,20 @@ UE 근거는 `PE/SMorphTargetViewer.cpp`, `InterchangeMeshUtilities.cpp`의 `Imp
 
 ### MX9f3 — 임포트
 
-1. 위의 "Import Morph Target" 단추(도움말 "Import a new morph target from a file.")는 파일을 고르게 하고 LOD 0에 새 morph를 더한다. 행의 메뉴에는 LOD마다 "LOD {n}" 하위 메뉴가 있고 "Import"·"Reimport"·"Reimport With New File"이 있다. 파일에서 임포트한 morph에만 있다.
-2. 파일은 LOD 임포트와 같은 길로 읽는다(13장). 그 LOD의 원본과 정점 수, 면의 꼭짓점 차례가 같아야 한다. 다르면 "The file must have the same topology as LOD {n}."을 알린다. 차이가 있는 정점과 코너 노멀만 값으로 넣는다.
-3. 이름은 파일의 메시 이름이고, 재임포트면 그 morph의 이름이다. LOD와 morph마다 원본 파일을 적어 둔다. 기본 메시를 재임포트해도 따로 넣은 morph는 토폴로지가 같으면 남고, 다르면 빠지고 경고한다.
+MX9f3a는 데이터(기록, 원본 쓰기, 재임포트가 morph를 남기는 일)이고 MX9f3b는 편집기의 흐름과 화면이다.
+
+1. **기록.** 원본 LOD마다 `morphFiles`(morph의 이름과 파일의 자리)를 둔다(UE `ImportedMorphTargetSourceFilename`). 파일로 넣은 morph에만 있다. 이름 바꾸기와 지우기는 모든 LOD의 기록을 함께 고친다. 쿠킹 키에는 넣지 않는다.
+2. **원본.** 쿠킹이 그 LOD에서 읽는 원본(생성 LOD는 baked)에 쓴다. 원본이 없는 LOD에는 넣을 수 없다. 파일은 LOD 임포트와 같은 길로, 형상만 읽는다(13장). 정점 수와 면의 꼭짓점 차례가 그 원본과 같아야 한다. UE는 정점 수만 본다. 차이가 있는 정점의 위치 차를 `Morph-<이름>`으로 쓴다. 그 LOD가 노멀을 다시 계산하지 않고 파일에 노멀이 있으면 코너 노멀의 차도 `MorphNormal-<이름>`으로 쓴다. UE는 위치만 쓴다.
+3. **이름.** 새 morph는 파일 이름(확장자와 앞뒤 빈칸 없이, NFC로 맞춘 것)이다. UE는 임포트한 메시 에셋의 이름을 쓰고, 그 처음 값이 파일 이름이다. 이름이 될 수 없으면 실패한다. 같은 이름의 morph가 있으면 바꾸고 있던 표기를 지킨다(바꾸는 것은 UE와 같다). 재임포트는 고른 morph의 이름이다.
+4. **재임포트가 남기는 것.** 기본 메시의 재임포트, LOD 임포트, Reimport Geometry는 기록이 있는 morph를 새 원본으로 옮긴다. 옛 원본과 새 원본의 토폴로지가 같을 때만이다. 위치와 노멀의 차를 그대로 옮기므로, 기본 형상이 바뀌면 morph도 따라간다. 새 파일에 같은 이름의 morph가 있어도 파일로 넣은 것이 이긴다. 옮기지 못한 morph는 기록과 함께 빠지고 Warning을 남긴다(기본 메시는 진단 `ImportedMorphDropped`). 옛 morph는 넣을 때 쓴 원본에서 읽는다(생성 LOD는 baked). 옛 원본을 읽지 못해도 빠진 것으로 본다. 새 파일의 LOD 수가 줄어 없어지는 LOD의 morph도 같은 진단으로 알린다. 설정까지 바꾸는 재임포트(`replaceSettingsOnReimport`)는 남기지 않는다.
+5. **단추.** 찾기 칸 위의 "Import Morph Target"(도움말 "Import a new morph target from a file.")은 "Choose a file to import a morph target for LOD{0}"으로 파일을 묻고 LOD 0에 넣는다. 넣은 morph의 행을 고른다. 찾는 글에 걸리지 않는 이름이면 고르지 않는다. LOD 0에 원본이 없으면 단추가 꺼진다.
+6. **메뉴.** 고른 것이 모두 LOD 0에 파일로 넣은 morph이면, 메뉴의 맨 앞에 원본이 있는 LOD마다 "LOD {n}" 하위 메뉴가 있고 구분선이 온다.
+   - "Import": 하나를 골랐고 그 LOD에 아직 넣지 않았을 때다. 파일을 묻는다.
+   - "Reimport": 고른 것을 모두 그 LOD에 넣었을 때다. 기록된 파일을 하나씩 다시 읽는다. 파일이 없으면 묻는다.
+   - "Reimport With New File": 하나를 골랐고 그 LOD에 넣었을 때다. 파일을 묻고 기록을 바꾼다.
+   - 도움말은 UE 글이다. 임포트할 수 없는 창(읽기 전용, 세션이나 읽을 형식이 없음, 다른 임포트가 도는 중)에서는 항목과 단추가 꺼진다.
+7. **행.** 이름 뒤의 상태가 LOD 0에 파일로 넣은 것이면 "{Name} (Imported by File)"이다. 도움말은 "This morph target was imported from source filename: {File}"과 LOD마다의 "LOD {n} was imported from source filename: {File}"이다. 파일은 기록된 자리다.
+8. **끝맺음.** morph마다 실행 취소 하나다("Import Morph Target"). 성공은 알림 "Morph target imported successfully!"를 끝에 한 번, 실패는 까닭을 모아 창 하나로 알린다. 까닭의 글은 "Failed to import the morph target '{Name}' for LOD{n}: {까닭}."이고, 토폴로지가 다르면 까닭이 "the file must have the same topology as LOD {n}"이다. 여럿을 하나씩 할 때 물음을 취소하거나 실패한 것은 건너뛰고 다음 것을 한다. 어느 정점도 옮기지 않는 파일이면 넣고 Warning을 남긴다. 화면에는 저장한 뒤에 나온다(MX9f1 4항).
 
 ### 시험
 
@@ -280,5 +321,117 @@ UE 근거는 `PE/SMorphTargetViewer.cpp`, `InterchangeMeshUtilities.cpp`의 `Imp
 - 가중치: 넣기·Auto·상한, 고른 행 모두, 문서에서 없어질 때, 탭을 닫을 때.
 - 컴포넌트: 자세가 그대로일 때 가중치만 바꾸면 pose가 나가고, 멈추면 더 나가지 않음. 멈춘 World.
 - 목록: 찾기와 강조, 다시 읽어도 남는 고르기, 화면에 없는 morph의 꺼진 칸, 메뉴와 복사.
-- 이름 바꾸기와 지우기: 모든 LOD, 속성 차례, 겹친 이름, 실행 취소. 임포트: 토폴로지 거절, 이름, 재임포트.
+- 이름 바꾸기와 지우기: 모든 LOD, 속성 차례, 겹친 이름, 실행 취소. 임포트: 토폴로지 거절, 이름, 기록, 재임포트 셋이 남기는 것과 빠지는 것, 메뉴의 조건, 없는 파일을 묻기.
 - self-test 캡처: `SkeletalMeshMorphTargets.ppm`(가중치를 쓴 행과 화면에 없어 꺼진 행).
+
+## 17.11 MX9g — Anim Curves
+
+UE 근거는 `PE/SAnimCurveMetadataEditor.cpp`, `AnimCurveMetadata.h`, `EditorAnimCurveBoneLinks.h`, `BoneContainer.cpp` `CacheRequiredAnimCurves`다.
+
+### MX9g1 — 데이터와 런타임
+
+1. **어느 에셋인가.** UE의 커브 정보(`UAnimCurveMetaData`)는 스켈레톤과 스킨 메시에 저마다 있다. 스킨 메시 편집기의 탭은 메시의 것을, 스켈레톤 편집기의 탭은 스켈레톤의 것을 고친다(`SkeletalMeshEditorMode.cpp` 48행이 편집하는 메시를 넘긴다). Rocks에는 스켈레톤의 것(`Skeleton::curves`)만 있었다. `SkeletalMesh::curves`(`Array<SkeletonCurveInfo>`)를 더한다. 쿠킹 뒤에도 남는다.
+2. **런타임.** morph 커브 이름은 스켈레톤의 morph 표시와 메시의 morph 표시를 합친 것이다(엔진 런타임 38.5절). 메시의 연결 본과 Max LOD는 UE처럼 저장만 하고 런타임이 쓰지 않는다.
+3. **검사.** 로드 때 막지 않는다. 메시 소켓과 같다. 이름이 겹치면 앞의 것이 이기고, 뒤의 것은 다음에 고칠 때 빠진다. 스켈레톤에 없는 연결 본은 그대로 남기고 화면에 이름을 보인다.
+4. **재임포트.** 메시의 커브 정보는 그대로 남는다.
+
+### MX9g2 — 탭과 Details
+
+1. **탭.** 오른쪽 위 묶음에서 Morph Target Previewer 뒤의 "Anim Curves"다. 위에서부터 단추 줄("Add Curve", 도움말 "Add a new curve metadata entry"), 거르기 단추와 찾기 칸, 목록이다. 스킨 메시의 배치 판을 6으로 올린다. 처음에는 Skeleton Tree가 앞에 있다. "Find/Replace Curves..."와 메뉴의 "Find Curve Uses"(F3)는 MX9h3이 더한다.
+2. **목록.** 이름 차례(대소문자 무시)다. 여럿을 고를 수 있고, 고른 것은 이름으로 남는다. 열은 다음과 같다.
+   - "Curve Name": 이름을 칸 안에서 고친다. 찾는 글을 강조한다.
+   - "Type": 켜고 끄는 아이콘 둘("MorphTarget", "Material")이다. 열의 도움말은 "The type of the curve (e.g. morph target, material)."이다. 누른 행만 바꾼다(UE와 같다).
+   - "Bones": 연결 본의 수다("The number of bones linked to this curve.").
+   - "Max LOD": 숫자다("The max LOD this curve is used with.").
+3. **거르기.** 거르기 단추의 메뉴 묶음 "Curve Filters"에 "Morph Target"("Show morph target curves")과 "Material"("Show material curves")이 있다. 켠 것이 있으면 그 표시가 하나라도 있는 커브만 보인다. 찾는 글과 함께 건다. UE는 표시로 거르면 찾는 글을 무시한다(결함으로 보고 따르지 않는다). 켠 거르기가 있으면 단추에 표시가 난다. 숨은 커브는 고른 채로 남지만 메뉴와 키는 보이는 것만 다룬다. 이름 바꾸기도 고른 것 가운데 보이는 것이 하나면 된다. Ctrl로 고를 때도 숨은 것은 남고, 그냥 누르거나 Shift로 고르면 버린다(소켓 트리와 같다). 더하거나 붙이거나 이름을 바꾼 커브가 가려지면 거르기와 찾는 글을 비운다.
+4. **더하기.** 단추와 메뉴 "Add Curve"("Add a curve to the Skeleton"은 스켈레톤 편집기의 글이라 "Add a new curve metadata entry"로 쓴다)는 "New Name" 칸을 연다. 단추면 단추 아래, 문맥 메뉴면 메뉴가 열렸던 자리다. Enter로 더하고 새 행을 고른다. 빈 글이면 아무 일도 없이 닫는다. 쓸 수 없는 이름이면 칸에 까닭을 보이고 열어 둔다. UE는 말없이 닫는다. 실행 취소 글은 "Add Curve Metadata"다. 표시는 "Set Curve Material Flag"와 "Set Curve Morph Target Flag", 지우기는 "Remove Curve Metadata"다.
+5. **이름.** 앞뒤 빈칸을 떼고, 다른 커브가 쓰거나 이름이 될 수 없으면 "The name \"{InvalidName}\" is invalid or already used."로 막는다. 대소문자만 바꾸는 것은 된다. 저장할 수 없는 글은 morph 이름과 같은 글로 막는다. 실행 취소 글은 "Rename Curve Metadata"다. 이름을 바꿔도 morph target과 애니메이션은 고치지 않는다(UE와 같다).
+6. **메뉴와 키.** 묶음 "Curve Actions"에 "Rename Curve"(F2, 하나일 때), "Delete Curve"(Delete), Copy, Paste, "Add Curve"다. 고른 것이 없어도 메뉴가 열린다. 붙여넣기는 있는 이름이면 연결 본·Max LOD·표시를 덮고, 없으면 더한다. 실행 취소 글은 "Paste Curves" 하나다. 붙인 것을 고른다. 지울 것이 없거나 붙일 값이 이미 같으면 실행 취소 기록을 남기지 않는다. 클립보드의 글은 판 번호가 있는 JSON이다(17.7절 5와 같은 꼴). 앞뒤에 빈칸이 있는 이름도 그대로 받는다: 가져온 에셋의 본이나 커브에 그런 이름이 있을 수 있다. 저장할 수 없는 이름은 거절한다.
+7. **Details.** Details 탭은 마지막에 고른 것을 보인다: 소켓이면 소켓 행, 커브면 커브 행이다. 이미 고른 행을 다시 눌러도 그쪽으로 바뀐다. 고른 것을 비우는 것으로는 바뀌지 않는다. 고른 커브가 없으면 "Select an object to view details."다. 커브의 범주는 "Curve"이고 행은 "Curve Name"(읽기 전용), "Connected Bones"(배열), "Max LOD"(0–255)다. 배열의 원소는 스켈레톤의 본을 고르는 칸이고(제목 "Select...", 도움말 "Bone: {Bone}"과 "Click to choose a different bone"), 더하기·비우기·끼우기·지우기·복제는 격자의 배열 단추다. 더한 원소는 빈 본(None)이다. Max LOD의 도움말은 UE의 설명을 쓴다. 여럿을 고르면 같은 값은 그 값, 다르면 "Multiple Values"이고, Max LOD는 고른 것 모두에 쓴다. 연결 본의 수가 다르면 배열을 고칠 수 없다. 값을 치다가 다른 커브를 고르면 앞의 커브에 쓴다. 실행 취소 글은 "Set Curve Bone Links"다.
+8. **고칠 수 없는 창.** 메시가 읽기 전용이면 더하기·이름·표시·붙여넣기·Details의 칸이 꺼진다. 복사는 된다. 고치지 못하면 알림 "The curves could not be changed."와 Warning이다.
+9. **구조.** `Private/Curves/`에 둔다. 상태(`CurveInfoState`)와 편집(`CurveInfoEdits`)은 커브를 가진 객체 하나만 알고, 메시인지 스켈레톤인지는 읽고 쓰는 함수 한 곳이 가른다. 스켈레톤 편집기가 같은 탭을 쓴다(MXD12). 상태는 객체가 든 패키지의 문서를 받아야 하고, 다른 패키지의 문서면 시작을 거절한다: 문서는 자기 패키지의 편집만 알린다. 창은 `MeshCurveTools`를 갖고, 이것이 상태·편집·탭(`CurveInfoTab` → `CurveInfoPanel` → `CurveInfoList`·`CurveInfoRow`)을 만든다. Details는 `CurveDetailsPanel`과 그 행 `CurveInfoRows`다. 클립보드의 글은 `CurveInfoClip`이 읽고 쓴다.
+
+### MX9g3 — 교환
+
+RocksExport가 메시의 `UAnimCurveMetaData`를 스켈레톤의 `curves`와 같은 꼴로 내보내고, 임포트 명세 `SkeletalMeshImportSpec::curves`가 받는다. 설정을 보존하는 재임포트에서는 스켈레톤과 같은 규칙으로 합친다: 같은 이름은 표시만 더하고 연결 본과 Max LOD는 둔다(메시·애니메이션 에셋 6.7.3절 5). 교환 경로는 Unreal이 정본이라 명세 값으로 바꾼다. 형식은 UnrealExchange 6.3절 3번과 6.4절 2번이 정한다.
+
+UE 5.8.4에서 RocksExport를 빌드하고 자기 시험(`-run=RocksExport -SelfTest`)을 돌려 메시 커브 정보까지 통과함을 확인했다(2026-12-25). `-nullrhi`로 돌렸으므로 그리기가 필요한 `MaterialBaking`과 Substrate를 켜야 하는 `SubstrateExtraction`은 이 확인에 들지 않는다.
+
+### 시험
+
+- 데이터와 런타임: 저장하고 다시 읽기, 쿠킹 뒤에 남음, 두 에셋의 morph 표시를 합침, 재임포트에 남음.
+- 상태와 편집: 차례, 없어진 커브를 고른 것에서 뺌, 더하기·이름·지우기·표시·붙여넣기마다 실행 취소 하나, 겹친 이름과 쓸 수 없는 이름, 읽기 전용.
+- 클립보드: 되돌아옴, 틀린 글과 다른 판.
+- 목록: 찾기와 거르기를 함께, 표시 아이콘, 이름 칸의 확정과 까닭, 메뉴와 키, 더하기 칸(확정·까닭·빈 글), 읽기 전용.
+- Details: 소켓과 커브를 번갈아 고르기(이미 고른 것 다시 누르기까지), 본 고르기, 늦은 확정, 배열의 다섯 동작, 여럿의 다른 값.
+- 교환: 메시의 `data.curves` 읽기와 형식 거부, 옮긴 것과 옮기지 못한 `AssetUserData`의 경고, 임포트·합치기·교체, 겹친 이름과 빈 이름, Unreal 쪽 자기 시험.
+- self-test 캡처: `SkeletalMeshAnimCurves.ppm`(표시와 고른 커브의 Details).
+
+## 17.12 MX9h — Find/Replace
+
+UE Persona의 "Find/Replace" 탭이다(`Persona/Private/SAnimAssetFindReplace.cpp`, `AnimAssetFindReplace*.cpp`). 여러 에셋에서 커브·이벤트·동기 마커의 이름을 찾아 한 번에 바꾸거나 지운다. 소켓은 찾지 않는다(UE도 없다). 단계는 셋이다.
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| MX9h1 | 이름 태그와 이름을 모으고 바꾸고 지우는 함수 | MX9g1, MX9f2 |
+| MX9h2 | 탭과 찾기 | MX9h1 |
+| MX9h3 | 여러 에셋의 바꾸기와 지우기, Anim Curves 탭의 진입점 | MX9h2, MX9g2 |
+
+### MX9h1 — 태그와 데이터 함수
+
+1. **종류와 에셋.** 찾는 종류는 셋이고 에셋은 다음과 같다.
+
+   | 종류 | 스켈레톤 | 스킨 메시 | 클립 | 컴포지션 |
+   |---|---|---|---|---|
+   | Curves | 커브 정보 | 커브 정보. 켜면 morph target, 머티리얼 파라미터 | 원본 커브 | 커브, `timeStretchCurve` |
+   | Notifies | — | — | 이벤트 이름 | 이벤트 이름 |
+   | Sync Markers | — | — | 동기 마커 | — |
+
+   UE의 스켈레톤은 알림과 마커의 이름 목록도 갖지만 Rocks의 `Skeleton`에는 그 목록이 없다. 뼈대마다 쓰는 이름은 태그에서 모은다. PoseAsset은 생기면 더한다. 클립의 transform 커브는 본의 이름이라 다루지 않는다(UE는 Float 커브만 다룬다).
+2. **태그.** 저장할 때 이름마다 태그 하나를 쓴다. 키는 `Animation.Curve`, `Animation.Notify`, `Animation.SyncMarker`, `Mesh.MorphTarget`이다. 이름이 하나도 없으면 태그도 없다. morph는 쿠킹이 읽지 않는 원본의 것도 넣는다: 이름을 바꿀 때 함께 바뀐다. 스켈레톤으로 거르는 것은 색인의 의존을 쓴다.
+3. **머티리얼 파라미터.** UE는 스킨 메시의 태그에 머티리얼의 스칼라 파라미터 이름을 넣는다. 머티리얼을 고치고 메시를 다시 저장하지 않으면 낡는다. Rocks는 머티리얼이 자기 그래프의 스칼라 파라미터 이름을 `Material.ScalarParameter`로 쓰고, 찾을 때 색인의 의존을 따라 메시 → 머티리얼(인스턴스면 부모의 끝)로 잇는다. 스칼라 파라미터는 ScalarParameter와 CurveAtlasRowParameter 노드다. 머티리얼 함수 안의 파라미터는 다루지 않는다: 함수는 여러 머티리얼이 함께 쓴다(UE는 찾기만 하고 바꾸지 못한다). 대소문자만 다른 파라미터는 번역이 하나로 보므로 처음 나온 글 하나로 모으고, 바꾸고 지울 때도 함께 고친다.
+4. **이름 바꾸기 계획.** 에셋 하나의 이름들과 찾는 글·바꿀 글·조건을 받아 (앞 이름, 새 이름)의 목록과 거절한 것의 목록을 만드는 순수 함수다. 에셋마다 다음 규칙을 쓴다.
+   - 전체 일치면 이름을 바꿀 글로 바꾼다. 부분 일치면 이름 안의 찾는 글을 모두 바꾼다. 대소문자를 가리지 않으면 ASCII 대소문자를 무시한다(`Name`과 같다).
+   - 새 이름은 앞 이름들에서 한 번에 정한다. UE는 하나씩 차례로 바꾸므로 "Smile"과 "SmileX"에서 "Smile"을 "SmileX"로 바꾸면 결과가 차례에 달려 있다.
+   - 이름이 될 수 없거나 저장할 수 없으면 거절한다. 에셋마다의 조건(morph 이름의 길이)은 부르는 쪽이 더한다.
+   - 이벤트와 마커는 대소문자만 다른 이름을 따로 가질 수 있어 글 그대로 찾는다. morph는 LOD마다 대소문자가 달라도 하나이고, 처음 나온 글로 계획한다.
+   - 같은 에셋의 다른 이름과 겹치면 거절한다. 그 다른 이름도 함께 바뀌어 자리가 비면 거절하지 않는다. 커브 정보만은 겹치면 합친다: 있던 것의 연결 본과 Max LOD를 두고 표시만 더한다(메시·애니메이션 에셋 6.7.3절 5와 같은 규칙). UE는 새 이름이 이미 있으면 그 이름을 바꾸지 않고 둔다(`UAnimCurveMetaData::RenameCurveMetaData`). 그러면 커브는 새 이름인데 정보는 앞 이름에 남는다. 합치는 것은 에셋마다 정하므로, 새 이름이 있어 클립의 커브는 거절되고 스켈레톤과 메시의 정보는 합쳐질 수 있다. 이때 클립에 남은 앞 이름에는 정보가 없다. 거절은 알림과 로그로 보이고, 실행 취소 하나로 모두 돌아온다. 이벤트와 동기 마커는 같은 이름이 여럿일 수 있어 겹침을 보지 않는다.
+5. **고치는 함수.** 클립과 컴포지션은 `AnimationTools`의 `AnimationNameEditing`이, morph target은 `MeshTools`의 `MorphTargetEditing`이 맡는다. 커브 정보도 `AnimationNameEditing`이 고치고, 합치기는 임포트와 같은 `MergeCurveInfo`를 쓴다. 파라미터의 이름은 `Material`의 `MaterialScalarParameterNames`가 모은다. 파라미터를 바꾸고 지우는 것은 열린 머티리얼 편집기와 실행 취소를 함께 써야 하므로 MX9h3가 그래프 명령으로 한다: 바꾸기는 노드의 `parameterName`을 고치고, 지우기는 노드를 지우며 연결도 끊는다. 이름이 그대로인 값(키, 이벤트의 시각, 본)은 바꾸지 않는다. 컴포지션은 애니메이션 쪽의 데이터를 병합한 뒤 더한다. 컴포지션의 `timeStretchCurve`는 가리키는 커브를 따라 바뀌고, 그 커브를 지우면 빈다. UE는 두고 가므로 시간 늘이기가 조용히 꺼진다.
+
+### MX9h2 — 탭과 찾기
+
+1. **자리.** 뷰포트 아래 묶음의 "Find/Replace"다. UE의 탭 도움말("This tab lets you search and replace curve and notify names across multiple assets")은 독의 탭이 아직 도움말을 받지 않아 붙이지 않는다. 처음에는 닫혀 있고 Window 메뉴로 연다. 열면 찾는 칸에 초점을 둔다. 스킨 메시의 배치 판을 7로 올린다.
+2. **도구 줄.** 왼쪽부터 "Find:"와 종류 콤보(Curves·Notifies·Sync Markers), "Refresh"("Refresh search results."), "Match Case"("Whether to match case when searching."), "Match Whole Word"("Whether to match the whole word or just part of the word when searching."), "Skeleton"과 에셋 칸("Choose a Skeleton asset to filter results by.")이다. Curves일 때만 "Morph Targets"("Whether to search morph targets in skeletal meshes while searching for curves.")와 "Materials"("Whether to search material parameters in skeletal meshes while searching for curves.")가 이어진다. 종류를 바꿔도 종류마다의 설정은 남는다.
+3. **글 칸.** "Find"와 "Replace With"다. 둘 다 그 종류의 이름을 모두 모은 목록에서 고를 수 있다(이름 차례, 한 번에 100개 — 더 있으면 글을 쳐서 좁힌다). 고르면 바로 그 글로 찾고, 화살표로 옮기는 동안에도 칸에 보이는 글로 찾는다. 바꿀 글이 이름이 될 수 없으면 칸에 까닭을 보인다.
+4. **결과.** 찾는 글이 비면 없다. 있으면 이름이 맞는 에셋의 목록이고, 열은 "Name", "Results"("The matching results that are in each asset"), 형식, 경로다. Results는 맞은 이름을 쉼표로 잇고, morph는 "Morph targets: ", 파라미터는 "Material parameters: "를 앞에 붙인다. 여럿을 고를 수 있고 두 번 누르면 그 에셋의 편집기를 연다.
+   - 목록은 이 모듈의 것이다(`NameFindList`). UE는 에셋 선택기에 열을 더해 쓴다. Rocks의 선택기는 에셋 브라우저의 색인 모형으로 항목을 고르므로, 저장하지 않은 편집까지 읽은 결과를 넣으려면 모형을 둘 두어야 한다. 열을 누르면 정렬하고("Results"는 맞은 이름의 수), 처음은 이름 차례다. 아래에 항목 수와 고른 수를 보인다. 다시 찾아도 남은 에셋은 고른 채다. `/Engine` 에셋은 고칠 수 없으면 뺀다.
+   - 열린 패키지는 지금 객체의 이름을 읽고, 닫힌 패키지는 태그를 읽는다. 저장하지 않은 편집도 결과에 나온다. 머티리얼 파라미터도 같다.
+   - 태그가 없던 때 저장한 에셋은 다시 저장해야 나온다. UE의 "could not be indexed" 링크는 만들지 않는다(옛 에셋을 고려하지 않는다).
+   - 이름의 글은 찾는 쪽의 테이블(`NameTextTable`)이 갖는다. 태그는 프로젝트의 모든 이름이라, 지울 수 없는 세션의 이름 풀에 넣지 않는다. 맞는지는 글마다 한 번만 본다.
+   - 읽지 못한 에셋은 빼고 에셋마다 한 번 Warning을 남긴다.
+5. **갱신.** 글과 조건을 바꾸거나 Refresh를 누르거나 색인이나 열린 에셋이 바뀌면 다음 프레임에 한 번 다시 찾는다. 찾는 글이 비면 에셋을 읽지 않는다.
+
+### MX9h3 — 바꾸기와 지우기
+
+1. **단추.** 아래 오른쪽에 "Remove"("Remove selected items"), "Remove All"("Remove all matching items"), "Replace"("Replace selected items"), "Replace All"("Replace all matching items")이다. 앞의 것은 고른 에셋, All은 찾은 에셋 모두다. Replace는 바꿀 글이 비어 있거나 이름이 될 수 없으면 꺼진다. 대상이 없으면 모두 꺼진다.
+2. **흐름.** 대상 패키지를 열고(메시면 파라미터를 켰을 때 머티리얼까지), 에셋마다 계획을 만들고, 바뀌는 객체를 모두 실행 취소 기록 하나로 고친다("Replace {종류}", "Remove {종류}"). 여는 동안 진행 창 "Replacing {종류} in {수} Assets..."("Removing …")이 뜨고 취소할 수 있다. UE는 취소하면 앞의 에셋만 바뀐 채로 끝난다. Rocks는 고치기 전에 모두 열므로 취소하면 아무것도 바뀌지 않는다. 마지막 에셋을 여는 동안 누른 취소도 받는다. 취소하면 못 고친 것도 알리지 않는다.
+   - 차례는 대상 모으기 → 열기(진행 창) → 계획 → 머티리얼의 그래프 세션 열기 → 닫을 것 닫기 → 기록이다. 세션을 먼저 여는 것은, 열지 못한 머티리얼도 닫을 것에 들게 하려는 것이다. 머티리얼은 맞는 파라미터가 있는 것만 연다.
+   - 에셋의 객체는 `EditRecorded`가 통째로 기록하고, 머티리얼의 그래프 명령은 그 안에서 같은 실행 취소 기록에 든다. 바뀌는 것이 머티리얼뿐이면 기록을 직접 연다.
+   - 진행 창은 `EditorFramework`의 `ItemProgress`다(여러 항목을 한 번에 처리하는 동작의 창 — 임포트의 `ImportProgress`가 쓰던 것을 떼어 함께 쓴다). 열 에셋이 둘 이상일 때 취소할 수 있다.
+   - 도는 동안에는 탭이 다시 찾지 않는다. 끝나면 한 번 다시 찾는다.
+3. **열린 패키지.** 바뀐 패키지는 열린 채 dirty로 남아 Save All이 저장한다(UE와 같다). 바뀌지 않은 패키지는 이 동작이 연 것만 고치기 전에 닫는다. 바뀔 패키지가 강하게 참조하는 패키지는 끊기지 않게 열어 둔다. 닫기는 `CloseTemporary`다: `CloseOpened`는 실행 취소 기록을 비운다. 기록이 실패해 되돌린 패키지는 열린 채 둔다(깨끗하다).
+4. **못 고친 것.** 열지 못한 에셋, 읽기 전용 에셋, 거절한 이름이 있으면 나머지를 고치고 알림 하나로 센다: "{수} names in {수} assets could not be replaced." 지우기면 "… could not be removed."다. 까닭은 에셋마다 로그의 Warning에 남긴다. 열지 못한 에셋의 이름은 색인의 태그에서 센다. 기록이 실패하면 모두 되돌리고 "The names could not be changed."를 알린다. 다른 편집이 열려 있을 때도 같다.
+5. **머티리얼.** 그래프 결합과 노드 등록부는 머티리얼 편집기의 것이라 `EditorMaterial`이 공개 모듈 API로 고치기를 맡는다(`EditorMaterialModuleApi::ParameterEditor()` → `MaterialParameterEditor`). 함수는 둘이다: `Open(package)`은 문서와 그래프 세션을 열고(실행 취소 기록이 쉬는 동안), `Change(package, changes, title)`는 열린 기록 안에서 이름을 바꾸거나(노드의 `parameterName`) 노드를 지운다(새 이름이 None). 머티리얼 편집기 창이 열려 있으면 같은 세션을 쓰므로 그래프가 바로 따라 바뀐다. 모듈이 없으면 머티리얼은 고치지 못한 것으로 센다. 같은 머티리얼의 다른 파라미터와 이름이 겹치면 거절한다. 벡터·텍스처·정적 스위치 같은 다른 종류도 본다: 종류가 다른 파라미터가 한 이름을 쓰면 번역이 실패한다.
+   여러 메시가 한 머티리얼을 쓰면 한 번만 고친다. 머티리얼을 고치면 그 머티리얼을 쓰는 다른 메시에도 미친다. 인스턴스가 덮어쓴 값은 이름이 아니라 노드의 `parameterId`로 찾으므로 이름을 바꿔도 남는다. UE는 부분 일치로 지울 때 파라미터 이름 대신 morph 이름을 쓴다. 결함으로 보고 따르지 않는다.
+6. **진입점.** Anim Curves 탭의 단추 줄에 "Find/Replace Curves..."("Find and replace curves across multiple assets")를, 문맥 메뉴에 "Find Curve Uses"("Open the find/replace tab to find all uses of this curve", F3, 하나일 때)를 더한다. 둘 다 고른 첫 커브를 찾는 글로 넣고 전체 일치를 켜며, "Morph Targets"와 "Materials"를 그 커브의 표시대로 켜거나 끈다(UE `FindReplaceCurves`). 고른 것이 없으면 단추는 탭을 Curves로 열기만 한다. 고른 스켈레톤은 그대로 둔다(UE와 같다).
+
+### 시험
+
+- 태그: 종류마다의 이름, 겹친 이름은 하나, 이름이 없으면 태그 없음, 저장하고 색인에서 읽기.
+- 계획: 전체·부분·대소문자, 이름 여럿이 이어 바뀌기, 겹침의 거절과 합치기, 거절이 다른 거절을 부르는 때, 대소문자만 바꾸기, 이름이 될 수 없는 글.
+- 데이터: 종류마다 바꾸기와 지우기, 나머지 값이 그대로, `timeStretchCurve`.
+- 찾기: 열린 에셋과 닫힌 에셋, 스켈레톤 거르기, morph와 파라미터의 켜고 끄기, 인스턴스를 거친 머티리얼, 빈 글.
+- 바꾸기: 여러 에셋의 실행 취소 하나, 읽기 전용이 섞인 것, 첫 에셋과 마지막 에셋에서의 취소, 다른 종류의 파라미터가 쓰는 이름, 같은 머티리얼을 쓰는 두 메시, 바뀌지 않은 패키지를 닫음, 바뀔 패키지가 참조하는 패키지는 남음, 기록 실패의 되돌리기.
+- 머티리얼 파라미터(`EditorMaterial`): 두 종류의 노드, 하위 그래프, 이름과 지우기, 대소문자만 다른 이름, 나머지 속성이 그대로, 실행 취소, 다른 에셋과 한 기록으로 고치기와 되돌리기, 세션 없이 고치기의 거절.
+- 탭: 단추의 켜짐, 고른 것과 모두, 진입점 둘, 종류마다 남는 설정.
+- self-test 캡처: `SkeletalMeshFindReplace.ppm`.

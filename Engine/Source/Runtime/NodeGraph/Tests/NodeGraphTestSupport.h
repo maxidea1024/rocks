@@ -267,6 +267,27 @@ public:
         return reasonCode == TestDenyReasonCode ? TestDenyReasonMessage : StringView();
     }
 
+    // 새 노드의 속성이다: newNodeStruct 종류면 newNodeProperties 바이트(빈 바이트면 struct
+    // 기본값), 그 밖은 기본(속성이 있으면 Unsupported)이다.
+    Result<void> WriteNewNodeProperties(const GraphReadView& view, const NodeTypeDescriptor& type,
+                                        GraphIdSource* ids, Allocator& allocator,
+                                        Array<uint8>& out) const noexcept override {
+        if (newNodeStruct == Guid{} || type.propertiesStruct != newNodeStruct) {
+            return GraphSchema::WriteNewNodeProperties(view, type, ids, allocator, out);
+        }
+
+        out.Clear();
+        return out.TryAppend(newNodeProperties);
+    }
+
+    // newNodeStruct 종류의 식별 필드다(시험이 배열을 쥔다).
+    Span<const StringView>
+    NodeIdentityFields(const NodeTypeDescriptor& type) const noexcept override {
+        return newNodeStruct != Guid{} && type.propertiesStruct == newNodeStruct
+                   ? identityFields
+                   : Span<const StringView>();
+    }
+
     // 붙여넣기 판정(NG2c): deniedPasteType 종류의 노드는 거부한다.
     PasteDecision CanPasteNode(const GraphReadView& view,
                                const GraphNode& node) const noexcept override {
@@ -313,6 +334,10 @@ public:
     // vectorKind다(Color로 바꿔 색 bracket을 시험한다).
     bool pinValues = false;
     GraphPinValueKind vectorKind = GraphPinValueKind::Vector3;
+    // 새 노드의 속성이다(시험이 바이트를 쥔다).
+    Guid newNodeStruct;
+    Span<const uint8> newNodeProperties;
+    Span<const StringView> identityFields;
     // 붙여넣기 판정 시험용이다(기본은 거부 없음·바깥 간선 끊기).
     Name deniedPasteType;
     bool reconnectExternal = false;

@@ -1,6 +1,7 @@
 #include "SkeletonTree.h"
 
 #include "../EditorMeshLog.h"
+#include "SkeletonBlendHeader.h"
 #include "SkeletonBonePicker.h"
 #include "SkeletonCommands.h"
 #include "SkeletonEditing.h"
@@ -128,6 +129,7 @@ Result<SharedPtr<ui::Element>> SkeletonTree::MakeContextMenu() noexcept {
         AddVirtualBoneMenu(menu, contextMenu_);
     }
 
+    AddRecursiveBlend(menu);
     if (joints != virtualBones && IsRetargetingShown()) {
         AddRetargetMenu(menu);
     }
@@ -317,8 +319,8 @@ ui::PointerReply SkeletonTree::OnPointerEvent(const ui::PointerEvent& event) noe
 }
 
 ui::KeyReply SkeletonTree::OnKeyEvent(const ui::KeyEvent& key) noexcept {
-    // 이름을 고치는 동안의 키는 글의 것이다.
-    if (!IsEditingName() && args_.commands->ProcessKey(key)) {
+    // 이름이나 값을 치는 동안의 키는 글의 것이다.
+    if (!IsEditingName() && !IsTypingBlend() && args_.commands->ProcessKey(key)) {
         return ui::KeyReply::Handled();
     }
 
@@ -350,6 +352,10 @@ void SkeletonTree::BeginRename(const SkeletonItemRef& renamed, uint32 user) noex
 }
 
 bool SkeletonTree::IsEditingName() const noexcept {
+    if (blendHeader_ && blendHeader_->IsEditing()) {
+        return true;
+    }
+
     for (usize index = 0; tree_ && index < tree_->RowCount(); ++index) {
         const auto* row = ui::ElementCast<SkeletonTreeRow>(tree_->ChildAt(index));
         if (row != nullptr && row->Editor() != nullptr && row->Editor()->IsInEditMode()) {
@@ -361,6 +367,7 @@ bool SkeletonTree::IsEditingName() const noexcept {
 }
 
 void SkeletonTree::CancelEditing() noexcept {
+    blendHeader_->Cancel();
     for (usize index = 0; index < tree_->RowCount(); ++index) {
         if (auto* row = ui::ElementCast<SkeletonTreeRow>(tree_->ChildAt(index)); row != nullptr) {
             row->CancelEditing();

@@ -260,4 +260,27 @@ TEST(GraphDiff_EdgeLinesIgnoreTokenOrder) {
     CHECK(Contains(first.View(), ".Alpha -> "));
 }
 
+// 주석의 새 필드(GD-V88)만 달라도 바뀐 주석이다.
+TEST(GraphDiff_CommentOptionalFields) {
+    ToolsEnv tools;
+    REQUIRE(tools.ready);
+    const auto changes = [&tools](auto&& change) noexcept {
+        Sample before(tools.env);
+        Sample after(tools.env);
+        if (!before.ok || !after.ok) {
+            return false;
+        }
+
+        change(after.layout.graphs[0].comments[0]);
+        Array<GraphDiffEntry> entries(tools.env.allocator);
+        return ComputeGraphDiff(before.document, &before.layout, after.document, &after.layout,
+                                tools.env.names, {}, entries) &&
+               entries.Size() == 1 &&
+               HasEntry(entries, GraphDiffKind::CommentChanged, SampleComment);
+    };
+    CHECK(changes([](CommentBox& comment) noexcept { comment.moveContents = false; }));
+    CHECK(changes([](CommentBox& comment) noexcept { comment.showBubble = true; }));
+    CHECK(changes([](CommentBox& comment) noexcept { comment.colorBubble = true; }));
+}
+
 } // namespace graph_diff_tests_file

@@ -44,7 +44,7 @@ constexpr TextLiteral FailedText =
 constexpr TextLiteral TestPageName = Loc("ToolPartsGalleryTests.Page", "Test Page");
 constexpr float GalleryTestGlyphAdvance = 7.0f;
 
-// 글자마다 같은 폭으로 자르는 시험 shaper다(고르기 머리 글자).
+// 코드 포인트마다 같은 폭으로 자르는 시험 shaper다(고르기 머리 글자).
 class GalleryTestShaper final : public ui::TextShaper {
 public:
     explicit GalleryTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
@@ -75,6 +75,13 @@ private:
     Result<void> ShapePlain(ui::TextLabel& label, StringView plain, float size) noexcept {
         Array<text::TextCluster> clusters(allocator_);
         for (usize i = 0; i < plain.ByteCount(); ++i) {
+            // 이어지는 UTF-8 byte는 앞 클러스터에 붙인다(말줄임 표지 "…").
+            const bool continuation = (static_cast<uint8>(plain.Data()[i]) & 0xC0) == 0x80;
+            if (continuation && !clusters.IsEmpty()) {
+                clusters[clusters.Size() - 1].byteEnd = i + 1;
+                continue;
+            }
+
             if (auto added =
                     clusters.TryPushBack({.byteEnd = i + 1, .advance = GalleryTestGlyphAdvance});
                 !added) {

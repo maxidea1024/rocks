@@ -1,7 +1,9 @@
 #include <Platform/PlatformMath.h>
 #include <AssetRuntime/AssetTypeHooks.h>
+#include <AssetRuntime/PackageFormat.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -15,6 +17,7 @@
 #include <Material/MaterialFunctionBase.generated.h>
 #include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialFunctionInstance.h>
+#include <Material/MaterialFunctionLibraryTags.h>
 #include <Material/MaterialGraphReferences.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
@@ -27,6 +30,7 @@
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
 #include <Material/MaterialReferenceTables.h>
+#include <Material/MaterialScalarParameterNames.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.generated.h>
@@ -35,6 +39,10 @@
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputProperties.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputProperties.h>
+#include <MaterialSchema/Nodes/Functions/FunctionOutputProperties.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionOutputProperties.h>
 #include <MaterialSchema/Nodes/Functions/MaterialSampleProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/MaterialSampleProperties.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.generated.h>
@@ -43,6 +51,8 @@
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.h>
+#include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Parameters/VectorParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
 #include <MaterialSchema/ToonProfileDefaults.h>
@@ -818,6 +828,148 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
     CHECK(functionSink.Dependencies()[1].asset == asset_test::FixedId(0x6a6));
     // CurveAtlasRowParameter는 atlas(행 목록)만이다 — 커브 값은 atlas가 굽는다(6.10절 MS2c5).
     CHECK(functionSink.Dependencies()[2].asset == asset_test::FixedId(0x6a7));
+    registrations.Clear();
+}
+
+// 라이브러리에 드러낸 General 함수만 색인 태그를 남긴다(MaterialEditor 9.2절 MEN2b): 분류마다
+// 하나, 이름, 설명(긴 값은 글자 경계에서 자름), 입력의 핀 타입, 출력 표시.
+TEST(Material_FunctionLibraryTags) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    RootRef<Package> package;
+    const ObjectHandle function = MakeAsset<MaterialFunction>(env, 0x6b0, package);
+    REQUIRE(!function.IsNull());
+    AssetTypeHookTable table(env.allocator, env.types);
+    Array<AssetTypeHookRegistration> registrations(env.allocator);
+    REQUIRE(RegisterMaterialAssetHooks(table, registrations));
+
+    const auto edit = [&](auto&& change) noexcept {
+        return asset_test::WithBorrow<MaterialFunction>(source, function,
+                                                        [&](MaterialFunction& value) noexcept {
+                                                            change(value);
+                                                            return true;
+                                                        });
+    };
+    // 태그를 모아 look에 넘긴다.
+    const auto collect = [&](auto&& look) noexcept {
+        AssetTagSink sink(env.allocator);
+        CHECK(table.CollectTags(source, source.OwnerAccess(), function, TypeOf<MaterialFunction>(),
+                                asset_test::FixedId(0x6b0), sink));
+        look(sink.Tags());
+    };
+    const auto count = [](Span<const PackageTag> tags, StringView key, StringView value) noexcept {
+        usize found = 0;
+        for (const PackageTag& tag : tags) {
+            found += tag.key.View() == key && tag.value.View() == value ? 1 : 0;
+        }
+
+        return found;
+    };
+
+    // 세 byte 글자로 상한을 넘긴다(상한은 3의 배수가 아니다).
+    constexpr StringView Letter = "\xEA\xB0\x80";
+    constexpr usize Letters = PackageMaxStringBytes / 3 + 1;
+    REQUIRE(edit([&](MaterialFunction& value) noexcept {
+        material::FunctionInputProperties scalar(source.ObjectAllocator());
+        scalar.inputType = material::FunctionInputType::Scalar;
+        material::FunctionInputProperties texture(source.ObjectAllocator());
+        texture.inputType = material::FunctionInputType::Texture2D;
+        material::FunctionOutputProperties output(source.ObjectAllocator());
+        value.graph.domain = source.Names()->TryIntern("MaterialFunction").Value();
+        CHECK(AddGraphNode(env, value.graph, Guid{0x31, 1}, "Material.FunctionInput", scalar));
+        CHECK(AddGraphNode(env, value.graph, Guid{0x31, 2}, "Material.FunctionInput", scalar));
+        CHECK(AddGraphNode(env, value.graph, Guid{0x31, 3}, "Material.FunctionInput", texture));
+        CHECK(AddGraphNode(env, value.graph, Guid{0x31, 4}, "Material.FunctionOutput", output));
+        for (const StringView category : {"Blends", "", "Math|Color"}) {
+            String text(source.ObjectAllocator());
+            CHECK(text.TryAssign(category) && value.libraryCategories.TryPushBack(Move(text)));
+        }
+
+        CHECK(value.userExposedCaption.TryAssign("Soft Blend"));
+        for (usize index = 0; index < Letters; ++index) {
+            CHECK(value.description.TryAppend(Letter));
+        }
+    }));
+    collect([](Span<const PackageTag> tags) noexcept { CHECK(tags.IsEmpty()); });
+
+    REQUIRE(edit([](MaterialFunction& value) noexcept { value.exposeToLibrary = true; }));
+    collect([&](Span<const PackageTag> tags) noexcept {
+        CHECK(count(tags, MaterialFunctionLibraryTagKey, MaterialFunctionLibraryTagValue) == 1);
+        CHECK(count(tags, MaterialFunctionCategoryTagKey, "Blends") == 1);
+        CHECK(count(tags, MaterialFunctionCategoryTagKey, "Math|Color") == 1);
+        CHECK(count(tags, MaterialFunctionCaptionTagKey, "Soft Blend") == 1);
+        CHECK(count(tags, MaterialFunctionInputTagKey, "Float1") == 1);
+        CHECK(count(tags, MaterialFunctionInputTagKey, "Texture2D") == 1);
+        CHECK(count(tags, MaterialFunctionOutputTagKey, "Any") == 1);
+        // 분류 둘, 입력 타입 둘, 나머지는 하나씩이다.
+        CHECK(tags.Size() == 8);
+        for (const PackageTag& tag : tags) {
+            if (tag.key.View() == MaterialFunctionDescriptionTagKey) {
+                CHECK(tag.value.View().ByteCount() == (Letters - 1) * Letter.ByteCount());
+            }
+        }
+    });
+
+    REQUIRE(edit([](MaterialFunction& value) noexcept {
+        value.usage = material::MaterialFunctionUsage::Layer;
+    }));
+    collect([](Span<const PackageTag> tags) noexcept { CHECK(tags.IsEmpty()); });
+    registrations.Clear();
+}
+
+// 머티리얼은 스칼라 파라미터의 이름을 태그로 남긴다(MeshEditor 17.12절 MX9h1 3). 빈 이름과 다른
+// 종류의 파라미터는 남기지 않고, 대소문자만 다른 이름은 하나다. 나머지 종류의 이름은 따로 모은다.
+TEST(Material_TagsScalarParameterNames) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    RootRef<Package> package;
+    const ObjectHandle material = MakeAsset<Material>(env, 0x6c0, package);
+    REQUIRE(!material.IsNull());
+    AssetTypeHookTable table(env.allocator, env.types);
+    Array<AssetTypeHookRegistration> registrations(env.allocator);
+    REQUIRE(RegisterMaterialAssetHooks(table, registrations));
+
+    AssetTagSink none(env.allocator);
+    REQUIRE(table.CollectTags(source, source.OwnerAccess(), material, TypeOf<Material>(),
+                              asset_test::FixedId(0x6c0), none));
+    CHECK(none.Tags().IsEmpty());
+
+    const auto name = [&source](StringView text) noexcept {
+        return source.Names()->TryIntern(text).Value();
+    };
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        material::ScalarParameterProperties smile;
+        smile.parameterName = name("Smile");
+        material::ScalarParameterProperties unnamed;
+        material::CurveAtlasRowParameterProperties blink;
+        blink.parameterName = name("Blink");
+        material::VectorParameterProperties color(source.ObjectAllocator());
+        color.parameterName = name("Color");
+        material::ScalarParameterProperties lower;
+        lower.parameterName = name("smile");
+        value.graph.domain = name("Material");
+        return AddGraphNode(env, value.graph, Guid{0x20, 1}, "Material.ScalarParameter", smile) &&
+               AddGraphNode(env, value.graph, Guid{0x20, 2}, "Material.ScalarParameter", unnamed) &&
+               AddGraphNode(env, value.graph, Guid{0x20, 3}, "Material.CurveAtlasRowParameter",
+                            blink) &&
+               AddGraphNode(env, value.graph, Guid{0x20, 4}, "Material.VectorParameter", color) &&
+               AddGraphNode(env, value.graph, Guid{0x20, 5}, "Material.ScalarParameter", lower);
+    }));
+    Array<Name> others(env.allocator);
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return CollectMaterialOtherParameterNames(*source.Names(), value.graph, others).IsOk();
+    }));
+    CHECK(others.Size() == 1 && others[0] == name("Color"));
+    AssetTagSink sink(env.allocator);
+    REQUIRE(table.CollectTags(source, source.OwnerAccess(), material, TypeOf<Material>(),
+                              asset_test::FixedId(0x6c0), sink));
+    REQUIRE(sink.Tags().Size() == 2);
+    CHECK(sink.Tags()[0].key.View() == MaterialScalarParameterTagKey &&
+          sink.Tags()[0].value.View() == "Blink" && sink.Tags()[1].value.View() == "Smile");
     registrations.Clear();
 }
 

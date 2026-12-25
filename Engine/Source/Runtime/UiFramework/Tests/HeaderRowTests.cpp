@@ -64,6 +64,23 @@ bool HeaderNear(float a, float b) noexcept {
     return math::Abs(a - b) <= 0.01f;
 }
 
+// element 아래의 글자를 칸 순서로 labels에 모은다(모으지 못하면 거짓).
+bool FindHeaderLabels(Element& element, Array<TextLabel*>& labels) noexcept {
+    for (usize at = 0; at < element.ChildCount(); ++at) {
+        Element* child = element.ChildAt(at);
+        auto* label = ElementCast<TextLabel>(child);
+        if (label != nullptr && !labels.TryPushBack(label)) {
+            return false;
+        }
+
+        if (label == nullptr && child != nullptr && !FindHeaderLabels(*child, labels)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 TEST(UiFramework_HeaderRowLaysOutSortsHidesAndResizesColumns) {
@@ -137,6 +154,75 @@ TEST(UiFramework_HeaderRowLaysOutSortsHidesAndResizesColumns) {
     app.SetRoot({});
 }
 
+// 열이 머리 글자보다 좁으면 "…"로 줄이고 정렬 화살표는 칸 안에 남긴다. 넓은 열의 글자는 그대로다.
+TEST(UiFramework_HeaderRowShortensALabelWiderThanItsColumn) {
+    constexpr float NarrowWidth = 60.0f;
+    constexpr float WideWidth = 200.0f;
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize));
+    REQUIRE(header.AddColumn({.id = "Narrow",
+                              .label = Text::FromValue("Distance Attenuation"),
+                              .sizing = HeaderColumnSizing::Fixed,
+                              .width = NarrowWidth}));
+    REQUIRE(header.AddColumn({.id = "Wide",
+                              .label = Text::FromValue("Distance"),
+                              .sizing = HeaderColumnSizing::Fixed,
+                              .width = WideWidth}));
+    REQUIRE(header.SetSortMode(0, ColumnSortMode::Ascending));
+    Application app(allocator);
+    app.SetRoot(made.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({HeaderTestWidth, 40}, {}), 1));
+
+    Array<TextLabel*> labels(allocator);
+    REQUIRE(FindHeaderLabels(header, labels));
+    REQUIRE(labels.Size() == 2);
+    CHECK(labels[0]->IsTruncated());
+    CHECK(labels[0]->GetGeometry().size.x < NarrowWidth);
+    CHECK(!labels[1]->IsTruncated());
+    app.SetRoot({});
+}
+
+// 열 폭의 합이 머리보다 좁으면 마지막 열 오른쪽도 열 바탕으로 칠한다(머리 줄이 끊겨 보이지 않게).
+TEST(UiFramework_HeaderRowPaintsTheRestLikeAColumn) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize));
+    constexpr float ColumnWidth = 120.0f;
+    REQUIRE(header.AddColumn({.id = "Type",
+                              .label = Text::FromValue("Type"),
+                              .sizing = HeaderColumnSizing::Fixed,
+                              .width = ColumnWidth}));
+    Application app(allocator);
+    app.SetRoot(made.Value());
+    const auto countReaching = [&](float width) noexcept {
+        PaintList list(allocator);
+        int32 found = 0;
+        if (!app.UpdatePaintCache(Geometry::Root({width, 40}, {}), 1) || !header.OnPaint(list, 0)) {
+            return -1;
+        }
+
+        // 바탕·구분선은 왼쪽 끝에서 시작한다. 남은 자리는 열 뒤에서 시작해 오른쪽 끝에 닿는다.
+        for (const PaintBox& box : list.Boxes()) {
+            const float left = box.geometry.render.Apply({}).x;
+            found += left >= ColumnWidth && HeaderNear(left + box.geometry.size.x, width) ? 1 : 0;
+        }
+
+        return found;
+    };
+    CHECK(countReaching(HeaderTestWidth) == 1);
+    CHECK(countReaching(ColumnWidth) == 0);
+    app.SetRoot({});
+}
+
 TEST(UiFramework_HeaderRowOpensColumnMenuOnRightReleaseAndTogglesAll) {
     SystemAllocator allocator;
     auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
@@ -189,6 +275,115 @@ TEST(UiFramework_HeaderRowOpensColumnMenuOnRightReleaseAndTogglesAll) {
     REQUIRE(header.OpenColumnMenu({50, 5}));
     header.SetCanSelectColumns(false);
     CHECK(!header.ColumnMenu()->IsOpen());
+    app.SetRoot({});
+}
+
+// 열의 메뉴 단추는 머리 칸에 마우스가 있거나 메뉴가 열려 있을 때만 보이고, 누르면 메뉴만 연다.
+TEST(UiFramework_HeaderRowShowsColumnMenuButtonOnHover) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(shaper && root);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize));
+    REQUIRE(header.AddColumn({.id = "Label", .label = Text::FromValue("Label")}));
+    auto content = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(content);
+    REQUIRE(header.AddColumn({.id = "Blend", .content = content.Value()}));
+    REQUIRE(root.Value()->TryAddChild(made.Value()));
+    Application app(allocator);
+    app.SetRoot(root.Value());
+    const auto layout = [&]() noexcept {
+        return static_cast<bool>(
+            app.UpdatePaintCache(Geometry::Root({HeaderTestWidth, 200}, {}), 1));
+    };
+    int sorted = 0;
+    header.SetOnSort(HeaderRow::SortRequest::CreateLambda(
+        [&sorted](usize, ColumnSortMode) noexcept { ++sorted; }));
+    int opened = 0;
+    const auto makeMenu = [&]() noexcept {
+        ++opened;
+        auto menu = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+        return menu ? Result<SharedPtr<Element>>::Success(menu.Value())
+                    : Result<SharedPtr<Element>>::Failure(menu.Error());
+    };
+    CHECK(header.SetColumnMenu(2, MenuAnchor::MenuFactory::CreateLambda(makeMenu)).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(header.ColumnMenuButton(1) == nullptr && header.ColumnMenuButton(2) == nullptr);
+    REQUIRE(header.SetColumnMenu(1, MenuAnchor::MenuFactory::CreateLambda(makeMenu)));
+    REQUIRE(layout());
+    MenuAnchor* const button = header.ColumnMenuButton(1);
+    REQUIRE(button != nullptr);
+    CHECK(button->GetVisibility() == Visibility::Collapsed);
+    const HeaderColumnLayout place = header.ColumnLayout(1);
+    // 칸 여백 4를 뺀 폭을 내용이 모두 채운다.
+    CHECK(HeaderNear(content.Value()->GetGeometry().size.x, place.width - 8));
+
+    // 마우스가 들어오면 오른쪽 끝에 폭 14로 보인다.
+    const float rowHeight = header.GetDesiredSize().y;
+    (void)app.RoutePointer(
+        {.type = PointerEventType::Move, .position = {place.x + place.width - 20, 10}});
+    REQUIRE(layout());
+    CHECK(button->GetVisibility() == Visibility::Visible &&
+          HeaderNear(button->GetGeometry().size.x, 14));
+    CHECK(content.Value()->GetGeometry().size.x < place.width - 8 - 13);
+    CHECK(HeaderNear(header.GetDesiredSize().y, rowHeight));
+    const Vec2 center = button->GetGeometry().render.Apply(button->GetGeometry().size * 0.5f);
+    CHECK(HeaderNear(center.x, place.x + place.width - 4 - 7));
+    // 단추는 방금 나타났으므로 다음 이동이 그 위의 hover를 정한다.
+    (void)app.RoutePointer({.type = PointerEventType::Move, .position = center});
+    (void)app.RoutePointer(
+        {.type = PointerEventType::Down, .position = center, .button = input::MouseButton::Left});
+    (void)app.RoutePointer(
+        {.type = PointerEventType::Up, .position = center, .button = input::MouseButton::Left});
+    REQUIRE(layout());
+    CHECK(button->IsOpen() && opened == 1 && sorted == 0);
+
+    // 메뉴가 열려 있으면 마우스가 나가도 남고, 닫으면 사라진다.
+    (void)app.RoutePointer({.type = PointerEventType::Move, .position = {20, 10}});
+    CHECK(button->GetVisibility() == Visibility::Visible);
+    button->Close();
+    CHECK(button->GetVisibility() == Visibility::Collapsed);
+
+    // 빈 함수를 주면 단추가 없다.
+    REQUIRE(header.SetColumnMenu(1, {}));
+    REQUIRE(layout());
+    CHECK(header.ColumnMenuButton(1) == nullptr);
+    app.SetRoot({});
+}
+
+// 끝에 맞춘 열은 메뉴 단추가 있어도 내용이 끝에 있고, 단추가 나오면 그 앞으로 물러난다.
+TEST(UiFramework_HeaderRowKeepsAlignmentWithColumnMenu) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    auto content = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(shaper && made && content);
+    REQUIRE(content.Value()->BindText(Text::FromValue("Size"), shaper.Value(),
+                                      {.size = HeaderTestFontSize}));
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize));
+    REQUIRE(
+        header.AddColumn({.id = "Size", .align = StackAlignment::End, .content = content.Value()}));
+    REQUIRE(header.SetColumnMenu(0, MenuAnchor::MenuFactory::CreateLambda([]() noexcept {
+                                     return Result<SharedPtr<Element>>::Failure(
+                                         ErrorCode::Unsupported);
+                                 })));
+    Application app(allocator);
+    app.SetRoot(made.Value());
+    const auto end = [&]() noexcept {
+        (void)app.UpdatePaintCache(Geometry::Root({HeaderTestWidth, 40}, {}), 1);
+        const Geometry& geometry = content.Value()->GetGeometry();
+        return geometry.render.Apply(geometry.size).x;
+    };
+    const float hidden = end();
+    const HeaderColumnLayout shown = header.ColumnLayout(0);
+    CHECK(HeaderNear(hidden, shown.x + shown.width - 4) &&
+          content.Value()->GetGeometry().size.x < shown.width * 0.5f);
+    (void)app.RoutePointer({.type = PointerEventType::Move, .position = {shown.x + 20, 10}});
+    CHECK(end() < hidden - 13);
     app.SetRoot({});
 }
 

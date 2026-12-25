@@ -1,0 +1,269 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "MaterialPaletteFeed.h"
+
+#include "EditorMaterialLog.h"
+#include "MaterialFunctionLibrary.h"
+#include "MaterialNodeKeys.h"
+#include "MaterialPalette.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <EditorFramework/Shell/ShellAssetEvents.h>
+#include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphCommentAction.h>
+#include <GraphView/GraphPalette.h>
+#include <MaterialSchema/MaterialGraphTypes.h>
+#include <MaterialSchema/MaterialNodeCatalog.h>
+#include <MaterialSchema/MaterialNodeDefinition.h>
+#include <NodeGraph/NodeTypeRegistry.h>
+#include <NodeGraphTools/GraphActions.h>
+#include <UiFramework/Application/Commands.h>
+
+namespace rocks::editor {
+
+MaterialPaletteFeed::MaterialPaletteFeed(Allocator& allocator) noexcept : allocator_(allocator) {
+}
+
+MaterialPaletteFeed::~MaterialPaletteFeed() noexcept {
+    Stop();
+}
+
+Result<void> MaterialPaletteFeed::Start(const Sources& sources, GraphCanvas& canvas,
+                                        const SharedPtr<ui::TextShaper>& shaper) noexcept {
+    if (palette_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    const NamePool& names = sources.registry.Names();
+    auto call = names.TryFind(material::MaterialFunctionCallNodeTypeName);
+    auto domain = names.TryFind(material::MaterialDomainName);
+    if (!call || !domain) {
+        Log::Error(LogEditorMaterial,
+                   "The material node registry has no {Type} node type; the material editor does "
+                   "not open",
+                   material::MaterialFunctionCallNodeTypeName);
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto palette = SharedPtr<MaterialPalette>::TryMake(allocator_, allocator_, shaper);
+    auto functions =
+        UniquePtr<MaterialFunctionLibrary>::TryMake(allocator_, allocator_, sources.index);
+    if (!palette || !functions) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (auto ready = palette.Value()->Initialize(); !ready) {
+        return ready;
+    }
+
+    if (auto refreshed = functions.Value()->Refresh(); !refreshed) {
+        return Result<void>::Failure(refreshed.Error());
+    }
+
+    functionCallType_ = call.Value();
+    functions_ = Move(functions.Value());
+    palette_ = Move(palette.Value());
+    auto started = ShowExpressions(sources, domain.Value());
+    if (started) {
+        started = ShowFunctions();
+    }
+
+    if (started && sources.events != nullptr) {
+        auto subscribed = sources.events->Subscribe(ShellAssetEvents::Listener::CreateLambda(
+            [this](uint64) noexcept { RefreshFunctions(); }));
+        started = subscribed ? Result<void>::Success() : Result<void>::Failure(subscribed.Error());
+        if (subscribed) {
+            events_ = sources.events;
+            eventsHandle_ = subscribed.Value();
+        }
+    }
+
+    if (!started) {
+        Stop();
+        palette_.Reset();
+        functions_ = nullptr;
+        return started;
+    }
+
+    canvas_ = &canvas;
+    if (auto connected = ConnectKeys(sources, canvas); !connected) {
+        Stop();
+        palette_.Reset();
+        functions_ = nullptr;
+        return connected;
+    }
+
+    canvas.SetMenuEntrySource(GraphCanvas::MenuEntrySource::CreateLambda(
+        [this](const nodegraph::GraphMenuQuery& query,
+               Array<nodegraph::GraphActionEntry>& entries) noexcept {
+            return AppendMenuFunctions(query, entries);
+        }));
+    return Result<void>::Success();
+}
+
+void MaterialPaletteFeed::Stop() noexcept {
+    if (events_ != nullptr) {
+        events_->Unsubscribe(eventsHandle_);
+        events_ = nullptr;
+    }
+
+    if (canvas_ != nullptr) {
+        canvas_->SetNodeKeySource({});
+        canvas_->SetMenuEntrySource({});
+        canvas_->CloseActionMenu();
+        canvas_ = nullptr;
+    }
+
+    // 탭 생성기가 쥔 Palette는 이 객체보다 오래 살 수 있다. 등록부와 함수 목록의 글을 놓게 한다.
+    if (palette_) {
+        palette_->Actions()->SetKeyTextSource({});
+        (void)palette_->SetExpressions({});
+        (void)palette_->SetFunctions({});
+    }
+
+    keys_.Reset();
+}
+
+Result<void> MaterialPaletteFeed::ConnectKeys(const Sources& sources,
+                                              GraphCanvas& canvas) noexcept {
+    if (!sources.nodeCommands || sources.bindings == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto keys = UniquePtr<MaterialNodeKeys>::TryMake(allocator_, allocator_);
+    if (!keys) {
+        return Result<void>::Failure(keys.Error());
+    }
+
+    GraphPalette* actions = palette_->Actions();
+    if (auto started =
+            keys.Value()->Start(sources.registry, sources.nodeCommands, *sources.bindings,
+                                MaterialNodeKeys::ChangedHandler::CreateLambda(
+                                    [actions]() noexcept { actions->RefreshKeyTexts(); }));
+        !started) {
+        return started;
+    }
+
+    keys_ = Move(keys.Value());
+    canvas.SetNodeKeySource(GraphCanvas::NodeKeySource::CreateLambda(
+        [this](const ui::KeyChord& chord) noexcept { return keys_->EntryOf(chord); }));
+    actions->SetKeyTextSource(
+        GraphActionKeyText::CreateLambda([this](const nodegraph::GraphActionEntry& entry) noexcept {
+            return keys_->TextOf(entry);
+        }));
+    actions->RefreshKeyTexts();
+    return Result<void>::Success();
+}
+
+Result<void> MaterialPaletteFeed::ShowExpressions(const Sources& sources, Name domain) noexcept {
+    Array<nodegraph::GraphActionEntry> listed(allocator_);
+    if (auto collected =
+            nodegraph::CollectNodeTypeActions(sources.registry, domain, allocator_, listed);
+        !collected) {
+        return collected;
+    }
+
+    // 결과 노드는 늘 하나 있으므로 목록에서 뺀다(UE는 식이 아니라 목록에 없다). 주석은 식 목록에
+    // 든다(UE GetPaletteActions).
+    Array<nodegraph::GraphActionEntry> expressions(allocator_);
+    for (const nodegraph::GraphActionEntry& entry : listed) {
+        const material::MaterialNodeDefinition* definition = sources.nodes.Find(entry.nodeType);
+        if (definition != nullptr &&
+            material::HasNodeFlag(definition->flags,
+                                  material::MaterialNodeFlags::HiddenFromPalette)) {
+            continue;
+        }
+
+        if (auto added = expressions.TryPushBack(entry); !added) {
+            return added;
+        }
+    }
+
+    if (auto added = expressions.TryPushBack(MakeCommentAction(false)); !added) {
+        return added;
+    }
+
+    return palette_->SetExpressions(expressions.View());
+}
+
+Result<void>
+MaterialPaletteFeed::AppendMenuFunctions(const nodegraph::GraphMenuQuery& query,
+                                         Array<nodegraph::GraphActionEntry>& entries) noexcept {
+    if (query.fromPins.IsEmpty()) {
+        return functions_->AppendAll(functionCallType_, entries);
+    }
+
+    if (query.view == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 메뉴의 다른 종류와 같이 첫 핀으로 거른다.
+    const nodegraph::GraphMenuPin& from = query.fromPins[0];
+    const nodegraph::Graph* graph = query.view->FindGraph(query.graph);
+    const nodegraph::GraphNode* node =
+        graph != nullptr ? query.view->FindNode(*graph, from.pin.node) : nullptr;
+    if (node == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    nodegraph::PinList pins(allocator_);
+    if (auto collected = query.view->CollectPins(*graph, *node, pins); !collected) {
+        return collected;
+    }
+
+    for (const nodegraph::PinDescriptor& pin : pins.View()) {
+        if (pin.key == from.pin.pin && pin.direction == from.direction) {
+            return functions_->AppendConnectable(functionCallType_, pin.type, pin.direction,
+                                                 entries);
+        }
+    }
+
+    // 정의에서 사라진 핀(고아)과는 새로 이을 수 없다.
+    return Result<void>::Success();
+}
+
+void MaterialPaletteFeed::RefreshFunctions() noexcept {
+    auto refreshed = functions_->Refresh();
+    if (refreshed && refreshed.Value()) {
+        functionsPending_ = true;
+    }
+
+    if (refreshed && !functionsPending_) {
+        return;
+    }
+
+    auto shown = refreshed ? Result<void>::Success() : Result<void>::Failure(refreshed.Error());
+    if (shown) {
+        // 열린 메뉴는 바뀌기 전 목록의 글을 빌리고 있다.
+        canvas_->CloseActionMenu();
+        shown = ShowFunctions();
+    }
+
+    if (!shown) {
+        Log::Warning(LogEditorMaterial,
+                     "The material function list could not be refreshed ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
+Result<void> MaterialPaletteFeed::ShowFunctions() noexcept {
+    functionsPending_ = true;
+    Array<nodegraph::GraphActionEntry> entries(allocator_);
+    if (auto listed = functions_->AppendAll(functionCallType_, entries); !listed) {
+        // 앞 목록의 글을 가리키는 항목을 남기지 않는다.
+        (void)palette_->SetFunctions({});
+        return listed;
+    }
+
+    auto shown = palette_->SetFunctions(entries.View());
+    functionsPending_ = !shown;
+    return shown;
+}
+
+} // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA

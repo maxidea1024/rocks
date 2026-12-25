@@ -2,6 +2,7 @@
 
 #include "SkeletonItemRef.h"
 
+#include <Animation/BoneBlendProfile.h>
 #include <Animation/BoneHierarchy.h>
 #include <Animation/Skeleton.h>
 #include <Base/NumericLimits.h>
@@ -113,6 +114,8 @@ public:
 
     // 보이는 값이 모두 같은지다.
     bool IsSame(const SkeletonModel& other) const noexcept;
+    // 블렌드 프로필 말고 보이는 값이 모두 같은지다(같으면 트리의 행도 같다).
+    bool HasSameItems(const SkeletonModel& other) const noexcept;
 
     Span<const SkeletonItem> Items() const noexcept {
         return items_.View();
@@ -138,6 +141,11 @@ public:
 
     bool HasSkeleton() const noexcept {
         return hasSkeleton_;
+    }
+
+    // 스켈레톤의 블렌드 프로필들이다. 스켈레톤이 없으면 비어 있다. 다음 Build까지 유효하다.
+    Span<const BoneBlendProfile> BlendProfiles() const noexcept {
+        return blendProfiles_.View();
     }
 
 private:
@@ -168,6 +176,7 @@ private:
     HashMap<Name, uint32> virtualBones_;
     HashMap<Name, uint32> skeletonSockets_;
     HashMap<Name, uint32> meshSockets_;
+    Array<BoneBlendProfile> blendProfiles_;
     bool hasSkeleton_ = false;
 };
 

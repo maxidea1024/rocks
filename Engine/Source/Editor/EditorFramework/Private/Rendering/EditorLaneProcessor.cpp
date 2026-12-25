@@ -41,7 +41,8 @@ EditorLaneProcessor::EditorLaneProcessor(Allocator& allocator,
                                          const render::RendererStartupSettings& startup) noexcept
     : slots_(slots), resources_(allocator), ui_(allocator), scheduler_(allocator),
       scenes_(allocator, MakeEditorRendererDesc(scheduler_, startup),
-              MakeEditorRendererGpuDesc(resources_, startup)) {
+              MakeEditorRendererGpuDesc(resources_, startup)),
+      texturePreview_(allocator) {
 }
 
 Result<void> EditorLaneProcessor::OnLaneStart(render::RenderLaneContext& context) noexcept {
@@ -60,9 +61,16 @@ Result<void> EditorLaneProcessor::OnLaneStart(render::RenderLaneContext& context
         return opened;
     }
 
-    // 자원 판이다: Project 집합 교체(epoch)를 따른다. 교체 적용은 UI 프레임 맨 앞이 한다.
+    // 자원 판이다: 장면 프레임 맨 앞에서도 셰이더 교체를 받고 Project 집합 교체(epoch)를 따른다.
     if (auto opened = scenes_.Open(context, resources_, slots_); !opened) {
         Log::Error(LogEditorFramework, "The editor scene renderer could not be opened ({Error})",
+                   ErrorCodeName(opened.Error()));
+        return opened;
+    }
+
+    // 자원 판이다: 셰이더 교체를 따른다.
+    if (auto opened = texturePreview_.Open(context, resources_); !opened) {
+        Log::Error(LogEditorFramework, "The texture preview renderer could not be opened ({Error})",
                    ErrorCodeName(opened.Error()));
         return opened;
     }
@@ -71,6 +79,7 @@ Result<void> EditorLaneProcessor::OnLaneStart(render::RenderLaneContext& context
 }
 
 void EditorLaneProcessor::OnLaneStop(render::RenderLaneContext& context) noexcept {
+    texturePreview_.Close();
     scenes_.Close(context);
     ui_.Close(context.Device());
     resources_.Retire(context.Device());

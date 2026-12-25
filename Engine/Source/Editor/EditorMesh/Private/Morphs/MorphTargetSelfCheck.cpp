@@ -44,6 +44,7 @@ struct AddedMorph {
 };
 
 constexpr AddedMorph Added[] = {{"Smile", "Morph-Smile", 0}, {"Blink", "Morph-Blink", 1}};
+constexpr StringView MorphFilePath = "Shapes/Smile.fbx";
 constexpr uint32 DrawnVertices = 128;
 constexpr float DrawnWeight = 0.5f;
 
@@ -86,12 +87,26 @@ Result<void> AddMorphs(const MorphTargetSelfCheckArgs& args) noexcept {
             }
 
             const auto name = names->TryIntern(morph.attribute);
-            if (!name) {
-                return Result<void>::Failure(name.Error());
+            const auto target = names->TryIntern(morph.name);
+            if (!name || !target) {
+                return Result<void>::Failure(!name ? name.Error() : target.Error());
             }
 
             SkeletalMeshSourceLod& lod = mesh.sourceLods[morph.lod];
             lod.hasSource = true;
+            // 화면에 있는 morph는 파일에서 넣은 것으로 보인다.
+            if (morph.lod == 0) {
+                SkeletalMeshMorphFile file(lod.morphFiles.GetAllocator());
+                file.morph = target.Value();
+                if (auto path = file.file.path.TryAssign(MorphFilePath); !path) {
+                    return path;
+                }
+
+                if (auto added = lod.morphFiles.TryPushBack(Move(file)); !added) {
+                    return added;
+                }
+            }
+
             MeshAttributeRecord record;
             record.name = name.Value();
             record.element = MeshElement::Vertex;
@@ -163,6 +178,8 @@ bool CheckMorphTargets(const MorphTargetSelfCheckArgs& args,
                    "both morph targets have rows", passed)) {
             Expect(row->Weight()->IsEnabled() && !blocked->Weight()->IsEnabled(),
                    "only the drawn morph target has a weight", passed);
+            Expect(state.FindFile(target, 0) != nullptr && state.HasSource(0),
+                   "the drawn morph target keeps its file", passed);
             Expect(list.List()->SetItemSelection(row->Item().key, true).IsOk() &&
                        context.drawFrames.Execute() &&
                        row->Weight()->Value() == static_cast<double>(DrawnWeight),

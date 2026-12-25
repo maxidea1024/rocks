@@ -2,6 +2,7 @@
 
 #include "ProjectsAllocator.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/FileRead.h>
 #include <Platform/File.h>
 #include <Projects/DescriptorValues.h>
@@ -18,8 +19,8 @@ constexpr usize MaxDescriptorIdentifierBytes = 64;
 constexpr usize ListTextBytes = 256;
 constexpr usize WhatTextBytes = 192;
 // 32비트 정수 범위다(C# TryGetInt32).
-constexpr int64 MinInt32 = -2147483647 - 1;
-constexpr int64 MaxInt32 = 2147483647;
+constexpr int64 MinInt32 = NumericLimits<int32>::Min();
+constexpr int64 MaxInt32 = NumericLimits<int32>::Max();
 
 constexpr StringView ModuleKeys[] = {"name", "type", "loadingPhase", "platforms",
                                      "requiresEditorData"};
@@ -213,8 +214,8 @@ bool DescriptorReader::Parse(JsonDocument& document) noexcept {
             return Corrupt("descriptor file is not valid UTF-8.");
         }
 
-        return Corrupt("invalid JSON at {}:{}: {}.", parsed.position.line,
-                       parsed.position.column, StringView(JsonErrorMessage(parsed.code)));
+        return Corrupt("invalid JSON at {}:{}: {}.", parsed.position.line, parsed.position.column,
+                       StringView(JsonErrorMessage(parsed.code)));
     }
 
     if (!document.Root().IsObject()) {
@@ -299,8 +300,8 @@ bool DescriptorReader::RequiredInt(JsonValue owner, StringView key, int64& out) 
         return Corrupt("'{}' is required.", key);
     }
 
-    const Result<int64> number = value.IsNumber() ? value.TryGetInt64()
-                                                  : Result<int64>::Failure(ErrorCode::InvalidArgument);
+    const Result<int64> number =
+        value.IsNumber() ? value.TryGetInt64() : Result<int64>::Failure(ErrorCode::InvalidArgument);
     if (!number || number.Value() < MinInt32 || number.Value() > MaxInt32) {
         return Corrupt("'{}' must be an integer.", key);
     }

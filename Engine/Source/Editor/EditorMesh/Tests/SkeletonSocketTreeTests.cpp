@@ -2,12 +2,14 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Skeleton/SkeletonSocketDragOperation.h"
 #include "SkeletonTreeEditTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <EditorFramework/DragDrop/EditorDragOperation.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <UiCore/DragEvent.h>
 #include <UiCore/DropHintState.h>
 #include <UiFramework/Lists/ExpanderArrow.h>
 
@@ -241,6 +243,36 @@ TEST(SkeletonSocketTree_DragAndDrop) {
     // 본은 끌 수 없다.
     bench.Drag(*bench.Bone("hand"), *bench.Bone("tail"), input::Key::None,
                [&]() noexcept { CHECK(label() == nullptr); });
+}
+
+// 접힌 본에 놓으면 그 본을 펼쳐 옮긴 소켓을 보인다.
+TEST(SkeletonSocketTree_DropExpandsTheBone) {
+    SocketTreeBench bench;
+    REQUIRE(bench.ready);
+    bench.Click(*bench.Bone("hand")->Expander());
+    REQUIRE(bench.Socket(OnMesh, "Grip") == nullptr && bench.Socket(OnSkeleton, "Back") != nullptr);
+    bench.Drag(*bench.Socket(OnSkeleton, "Back"), *bench.Bone("hand"), input::Key::None,
+               []() noexcept {});
+    CHECK(bench.IsUnder(OnSkeleton, "Back", "hand") &&
+          bench.Socket(OnSkeleton, "Back") != nullptr && bench.Socket(OnMesh, "Grip") != nullptr);
+}
+
+// 다른 창의 트리에서 끌어 온 소켓은 받지 않는다.
+TEST(SkeletonSocketTree_IgnoresOtherWindows) {
+    SocketTreeBench bench;
+    REQUIRE(bench.ready);
+    Allocator& allocator = bench.assets.scene.allocator;
+    auto other = SharedPtr<SkeletonState>::TryMake(allocator, allocator);
+    REQUIRE(other);
+    auto drag = SharedPtr<editor::SkeletonSocketDragOperation>::TryMake(
+        allocator, bench.assets.scene.shaper, other.Value(), bench.assets.Ref(OnSkeleton, "Back"),
+        Text::FromValue(StringView("Back")));
+    REQUIRE(drag);
+    ui::DragEvent event;
+    event.operation = drag.Value();
+    SkeletonTreeRow& tail = *bench.Bone("tail");
+    CHECK(tail.OnDragOver(event) == ui::DragOverReply::Unhandled && !tail.OnDrop(event));
+    CHECK(bench.IsUnder(OnSkeleton, "Back", "spine"));
 }
 
 // Shift는 기준 자세에서 자리를 지킨다.

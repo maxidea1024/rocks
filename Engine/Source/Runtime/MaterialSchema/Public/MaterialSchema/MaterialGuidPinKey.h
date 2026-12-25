@@ -20,6 +20,9 @@ namespace rocks::material {
 // prefix 최대 byte 수다.
 inline constexpr usize MaxMaterialGuidPinKeyPrefixBytes = 8;
 
+// 함수 호출 노드의 입출력 핀 접두다.
+inline constexpr StringView MaterialFunctionCallPinPrefix = "P_";
+
 ROCKS_MATERIALSCHEMA_API Result<Name> MaterialGuidPinKey(NamePool& names, StringView prefix,
                                                          Guid id) noexcept;
 

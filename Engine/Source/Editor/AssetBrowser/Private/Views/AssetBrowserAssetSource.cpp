@@ -39,4 +39,8 @@ void AssetBrowserAssetSource::SetRowSelected(ui::Element& row, ui::TableItem,
     ui::StaticElementCast<AssetBrowserAssetRow>(row).SetSelected(selected);
 }
 
+void AssetBrowserAssetSource::ReleaseRow(ui::Element& row, ui::TableItem) noexcept {
+    ui::StaticElementCast<AssetBrowserAssetRow>(row).ReleaseThumbnail();
+}
+
 } // namespace rocks::editor

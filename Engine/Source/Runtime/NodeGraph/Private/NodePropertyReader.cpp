@@ -50,6 +50,10 @@ Result<NodePropertyReader> NodePropertyReader::Open(Allocator& allocator, Span<c
     return Result<NodePropertyReader>::Success(Move(reader));
 }
 
+uint32 NodePropertyReader::StoredVersion() const noexcept {
+    return record_ ? record_->SchemaVersion() : schema_->version;
+}
+
 Result<Optional<FieldView>> NodePropertyReader::Find(StringView field) noexcept {
     auto id = PropertyFieldId(*schema_, field);
     if (!id) {

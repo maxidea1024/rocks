@@ -214,7 +214,7 @@ Result<void> ReferenceViewerPanel::BuildBody() noexcept {
         }
     }
 
-    hint.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    hint.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     empty.Value()->SetContentAlignment(ui::StackAlignment::Center, ui::StackAlignment::Center);
     auto ready = empty.Value()->TryAddChild(hint.Value());
     if (ready) {
@@ -363,7 +363,7 @@ ReferenceViewerRowLook ReferenceViewerPanel::LookOf(const ReferenceViewerRow& ro
     if (row.kind == ReferenceViewerNodeKind::More) {
         return {.icon = ui::icons::Ellipsis,
                 .tint = ui::ThemeSlot::White25,
-                .nameColor = ui::ColorRef::FromTheme(ui::ThemeSlot::White25)};
+                .nameColor = ui::ColorRef{ui::ColorSource::SubduedForeground}};
     }
 
     if (row.entry == nullptr) {

@@ -39,13 +39,16 @@ public sealed class EditorMesh : EngineModuleRules
     // PlatformBase (showing the source file), PhysicsAssets (the simple collision shapes).
     // Static mesh viewport drawing (section 16.6 MX8e): EngineAssets (the loaded mesh of the preview component), GraphicsTypes (the
     // vertex formats of the render streams).
+    // Find/Replace (section 17.12 MX9h2): AnimationTools (name matching and the name tags of curves, notifies and sync markers).
+    // Find/Replace changes (section 17.12 MX9h3): EditorMaterial (renaming and removing material parameters through the graph session of the
+    // material editor).
     // The later stages add their own dependencies (section 6.2 item 2).
     protected override string[] PrivateDependencies =>
     [
         "ModuleLoader", "EditorShellApi", "EditorFramework", "Mesh", "ToolElements", "UiFramework", "UiCore",
         "Localization", "Inspector", "EditorBackend", "MeshTools", "MeshSource", "AssetRuntime", "AssetDatabase",
         "Material", "Config", "ReflectionText", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture",
-        "EditorViewport", "World", "WorldIntegration", "PlatformBase", "PlatformWindow", "Animation",
-        "SettingsEditor", "RenderData", "PhysicsAssets", "Collision", "Task", "EngineAssets", "GraphicsTypes"
+        "EditorViewport", "EditorMaterial", "World", "WorldIntegration", "PlatformBase", "PlatformWindow", "Animation",
+        "AnimationTools", "SettingsEditor", "RenderData", "PhysicsAssets", "Collision", "Task", "EngineAssets", "GraphicsTypes"
     ];
 }

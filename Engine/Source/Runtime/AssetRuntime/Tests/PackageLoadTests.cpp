@@ -427,7 +427,7 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
     // 마지막 값은 빈 메시 쿠킹 경고다(Docs/Design/MeshAnimationAssets 5.5.2절 5).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::EmptyMesh);
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::ImportedMorphDropped);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -465,5 +465,6 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutDegenerateHull));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeMeshLodBindingUnresolved));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::EmptyMesh));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::ImportedMorphDropped));
 }
 } // namespace package_load_tests_file

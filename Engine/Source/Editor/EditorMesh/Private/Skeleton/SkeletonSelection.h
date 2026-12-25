@@ -21,7 +21,7 @@ class SkeletonModel;
 class SkeletonSelection final {
 public:
     explicit SkeletonSelection(Allocator& allocator) noexcept
-        : items_(allocator), changed_(allocator) {
+        : items_(allocator), changed_(allocator), picked_(allocator) {
     }
 
     SkeletonSelection(const SkeletonSelection&) = delete;
@@ -52,9 +52,20 @@ public:
         return changed_;
     }
 
+    // 고를 때마다 부른다. 같은 것을 다시 골라도 부른다: Details는 마지막에 고른 것을 보인다.
+    MulticastDelegate<void()>& OnPicked() noexcept {
+        return picked_;
+    }
+
+    // 이미 고른 것을 다시 눌렀다. OnPicked로만 알린다.
+    void NotifyPicked() noexcept {
+        picked_.Broadcast();
+    }
+
 private:
     Array<SkeletonItemRef> items_;
     MulticastDelegate<void()> changed_;
+    MulticastDelegate<void()> picked_;
 };
 
 } // namespace rocks::editor

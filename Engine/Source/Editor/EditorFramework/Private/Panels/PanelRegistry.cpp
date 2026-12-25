@@ -3,6 +3,8 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <UiCore/Styles/FontStyle.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 namespace rocks::editor {
 
@@ -45,7 +47,8 @@ const PanelRegistry::Entry* PanelRegistry::Find(StringView id) const noexcept {
 Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
     if (desc.id.IsEmpty() || desc.displayName.IsEmpty() || !desc.makeContent.IsBound() ||
         !math::IsFinite(desc.windowSize.x) || !math::IsFinite(desc.windowSize.y) ||
-        desc.windowSize.x <= 0 || desc.windowSize.y <= 0) {
+        ((desc.windowSize.x <= 0 || desc.windowSize.y <= 0) &&
+         desc.windowSize != PanelEditorWindowSize)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -117,6 +120,12 @@ Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
         }
     }
 
+    if (auto set = area_.SetTabIcon(desc.id, desc.icon); !set) {
+        Log::Error(LogEditorFramework, "The icon of panel '{Panel}' could not be set ({Error})",
+                   desc.id, ErrorCodeName(set.Error()));
+        return set;
+    }
+
     return entries_.TryPushBack(Move(made.Value()));
 }
 
@@ -136,8 +145,20 @@ Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocato
         return Result<ui::DockTabViews>::Failure(header.Error());
     }
 
+    // 탭이 좁아지면 이름 끝을 줄인다(UE SDockTab LabelOverflowPolicy 기본값 Ellipsis). 실패해도
+    // 탭은 뜬다.
+    if (services_.shaper) {
+        if (auto shortened = ui::EnableEllipsis(*header.Value(), allocator, services_.shaper,
+                                                ui::FontStyle{}.size);
+            !shortened) {
+            Log::Warning(LogEditorFramework,
+                         "The tab name of panel '{Panel}' cannot be shortened ({Error})", id,
+                         ErrorCodeName(shortened.Error()));
+        }
+    }
+
     // 탭 내용은 등록부가 든 자리다(id는 spawner가 쥔 고정 문자열이다).
-    auto content = Build(*entry, allocator, this, id);
+    auto content = Build(*entry, allocator, this, id, {});
     if (!content) {
         return Result<ui::DockTabViews>::Failure(content.Error());
     }
@@ -146,20 +167,21 @@ Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocato
     return Result<ui::DockTabViews>::Success(ui::DockTabViews{header.Value(), content.Value()});
 }
 
-Result<SharedPtr<ui::Element>> PanelRegistry::MakeContent(StringView id, Allocator& allocator,
-                                                          PanelHost* host,
-                                                          StringView panel) noexcept {
+Result<SharedPtr<ui::Element>>
+PanelRegistry::MakeContent(StringView id, Allocator& allocator, PanelHost* host, StringView panel,
+                           const SharedPtr<ui::Element>& barEnd) noexcept {
     Entry* entry = Find(id);
     if (entry == nullptr) {
         Log::Warning(LogEditorFramework, "Panel '{Panel}' is not registered", id);
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
     }
 
-    return Build(*entry, allocator, host, panel);
+    return Build(*entry, allocator, host, panel, barEnd);
 }
 
 Result<SharedPtr<ui::Element>> PanelRegistry::Build(Entry& entry, Allocator& allocator,
-                                                    PanelHost* host, StringView panel) noexcept {
+                                                    PanelHost* host, StringView panel,
+                                                    const SharedPtr<ui::Element>& barEnd) noexcept {
     const PanelContext context{.allocator = allocator,
                                .shaper = services_.shaper,
                                .assets = services_.assets,
@@ -182,8 +204,10 @@ Result<SharedPtr<ui::Element>> PanelRegistry::Build(Entry& entry, Allocator& all
                                .scenes = services_.scenes,
                                .startupProject = services_.startupProject,
                                .levelKeys = services_.levelKeys,
+                               .thumbnails = services_.thumbnails,
                                .host = host,
-                               .panel = panel};
+                               .panel = panel,
+                               .barEnd = barEnd};
     auto content = entry.makeContent.Execute(context);
     if (!content) {
         Log::Error(LogEditorFramework, "Panel '{Panel}' could not be created ({Error})",
@@ -298,6 +322,20 @@ Result<void> PanelRegistry::Open(StringView id) noexcept {
     }
 
     return windowHost_->OpenInNewWindow(id, entry->windowSize);
+}
+
+Result<void> PanelRegistry::OpenWithAttention(StringView id) noexcept {
+    if (auto opened = Open(id); !opened) {
+        return opened;
+    }
+
+    if (windowHost_ == nullptr) {
+        (void)area_.FlashTab(id);
+        return Result<void>::Success();
+    }
+
+    auto drawn = windowHost_->DrawAttention(id);
+    return drawn ? Result<void>::Success() : Result<void>::Failure(drawn.Error());
 }
 
 Result<void> PanelRegistry::SetClosedPlace(StringView id, StringView relativeTo, ui::DockSide side,

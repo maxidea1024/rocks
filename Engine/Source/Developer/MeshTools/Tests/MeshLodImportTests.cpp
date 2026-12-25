@@ -9,6 +9,7 @@
 #include <MeshTools/Clothing/ClothingEditing.h>
 #include <MeshTools/Import/MeshFileReaderRegistry.h>
 #include <MeshTools/Import/MeshLodImport.h>
+#include <MeshTools/Import/SkeletalContentImport.h>
 #include <MeshTools/Import/SkeletalMeshLodImport.h>
 #include <MeshTools/MeshSectionEditing.h>
 #include <TestSupport/Test.h>
@@ -199,6 +200,45 @@ TEST(MeshLodImport_SkeletalLodStopsReducing) {
                                     scene.Input(quad, other, {}), unbound)
                       .Error() == ErrorCode::CapacityExceeded &&
               mesh.sourceLods.Size() == SkeletalMeshMaxLods && mesh.materialSlots.Size() == 1);
+    }));
+}
+
+// 새 원본으로 옮긴 morph target의 파일 기록만 남는다(Docs/Design/MeshEditor 17.10절 MX9f3 4). LOD
+// 임포트와 형상만 바꾸기가 같다.
+TEST(MeshLodImport_KeepsCarriedMorphFiles) {
+    LodScene<SkeletalMesh> scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext& context) noexcept {
+        REQUIRE(ChainBones(scene.names, SceneBones, mesh.bones));
+        MeshSource quad(scene.allocator);
+        REQUIRE(mesh_source_test::BuildQuad(quad) && RigidWeights(quad, 1) != MeshNoAttribute);
+        const Name smile = scene.Intern("Smile");
+        for (uint32 index = 0; index < 2; ++index) {
+            SkeletalMeshSourceLod lod(scene.allocator);
+            lod.hasSource = true;
+            for (const Name name : {smile, scene.Intern("Blink")}) {
+                SkeletalMeshMorphFile file(scene.allocator);
+                file.morph = name;
+                REQUIRE(lod.morphFiles.TryPushBack(Move(file)));
+            }
+
+            REQUIRE(mesh.sourceLods.TryPushBack(Move(lod)));
+        }
+
+        const StringView groups[] = {"A"};
+        Array<uint32> unbound(scene.allocator);
+        for (uint32 lod = 0; lod < 2; ++lod) {
+            MeshLodImportInput input = scene.Input(quad, groups, {});
+            input.keptMorphs = Span<const Name>(&smile, 1);
+            REQUIRE(lod == 0 ? ImportSkeletalGeometry(mesh, context, Move(input), unbound)
+                             : ImportSkeletalMeshLod(mesh, context, lod, Move(input), unbound));
+            const auto& files = mesh.sourceLods[lod].morphFiles;
+            CHECK(files.Size() == 1u && files[0].morph == smile);
+        }
+
+        // 옮긴 것을 말하지 않으면 모두 지운다.
+        REQUIRE(ImportSkeletalMeshLod(mesh, context, 1, scene.Input(quad, groups, {}), unbound));
+        CHECK(mesh.sourceLods[1].morphFiles.IsEmpty());
     }));
 }
 

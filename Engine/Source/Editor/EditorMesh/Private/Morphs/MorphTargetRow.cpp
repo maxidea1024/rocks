@@ -28,12 +28,17 @@ namespace {
 
 constexpr TextLiteral ImportedSuffix =
     Loc("MorphTargets.Suffix.Imported", "(Imported with LOD geometry)");
+constexpr TextLiteral FileSuffix = Loc("MorphTargets.Suffix.File", "(Imported by File)");
 constexpr TextLiteral EmptySuffix =
     Loc("MorphTargets.Suffix.Empty", "(Empty or invalid Morph Data)");
 constexpr TextLiteral ImportedToolTip =
     Loc("MorphTargets.ToolTip.Imported", "This morph target was imported with the LOD geometry.");
 constexpr TextLiteral LodImportedToolTip =
     Loc("MorphTargets.ToolTip.LodImported", "LOD {Lod} was imported with the LOD geometry");
+constexpr TextLiteral FileToolTip =
+    Loc("MorphTargets.ToolTip.File", "This morph target was imported from source filename: {File}");
+constexpr TextLiteral LodFileToolTip =
+    Loc("MorphTargets.ToolTip.LodFile", "LOD {Lod} was imported from source filename: {File}");
 constexpr TextLiteral NextLineToolTip = Loc("MorphTargets.ToolTip.NextLine", "{Lines}\n{Line}");
 constexpr TextLiteral NotDrawnToolTip =
     Loc("MorphTargets.ToolTip.NotDrawn", "Save the mesh to preview this morph target.");
@@ -44,14 +49,26 @@ constexpr float WeightInset = 1.0f;
 // 끄는 범위의 끝이다(UE 슬라이더 −1..1).
 constexpr double SliderLimit = 1.0;
 
-Text ToolTipOf(const MorphTargetEntry& entry) noexcept {
-    Text lines = entry.HasLod(0) ? Text(ImportedToolTip) : Text();
-    for (uint32 lod = 1; lod < SkeletalMeshMaxLods; ++lod) {
+Text SourceLineOf(const MorphTargetState& state, Name target, uint32 lod) noexcept {
+    const auto number = static_cast<int64>(lod);
+    const MorphTargetFile* const file = state.FindFile(target, lod);
+    if (file == nullptr) {
+        return lod == 0 ? Text(ImportedToolTip) : LodImportedToolTip.Format({{"Lod", number}});
+    }
+
+    const Text path = Text::FromValue(file->path.View());
+    return lod == 0 ? FileToolTip.Format({{"File", path}})
+                    : LodFileToolTip.Format({{"Lod", number}, {"File", path}});
+}
+
+Text ToolTipOf(const MorphTargetState& state, const MorphTargetEntry& entry) noexcept {
+    Text lines;
+    for (uint32 lod = 0; lod < SkeletalMeshMaxLods; ++lod) {
         if (!entry.HasLod(lod)) {
             continue;
         }
 
-        Text line = LodImportedToolTip.Format({{"Lod", static_cast<int64>(lod)}});
+        Text line = SourceLineOf(state, entry.name, lod);
         lines = lines.IsEmpty() ? Move(line)
                                 : NextLineToolTip.Format({{"Lines", lines}, {"Line", line}});
     }
@@ -205,16 +222,19 @@ Result<void> MorphTargetRow::BindName(const MorphTargetInfo& info) noexcept {
     }
 
     if (bound) {
-        bound = ui::BindPlainLabel(*suffix_, list_.Shaper(),
-                                   Text(info.entry.HasLod(0) ? ImportedSuffix : EmptySuffix),
-                                   ui::NormalFontSize);
+        const bool fromFile = list_.State().FindFile(info.entry.name, 0) != nullptr;
+        const TextLiteral& suffix = !info.entry.HasLod(0) ? EmptySuffix
+                                    : fromFile            ? FileSuffix
+                                                          : ImportedSuffix;
+        bound = ui::BindPlainLabel(*suffix_, list_.Shaper(), Text(suffix), ui::NormalFontSize);
     }
 
     return bound;
 }
 
 Result<void> MorphTargetRow::BindToolTips(const MorphTargetInfo& info) noexcept {
-    auto bound = ui::SetTextToolTip(*name_, allocator_, list_.Shaper(), ToolTipOf(info.entry));
+    auto bound = ui::SetTextToolTip(*name_, allocator_, list_.Shaper(),
+                                    ToolTipOf(list_.State(), info.entry));
     const Text blocked = info.drawn ? Text() : Text(NotDrawnToolTip);
     if (bound) {
         bound = ui::SetTextToolTip(*weight_, allocator_, list_.Shaper(), blocked);

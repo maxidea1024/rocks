@@ -87,6 +87,13 @@ Result<MenuOwnerToken> RegisterOutlinerMenus(MenuRegistry& registry, ModuleLease
                                                 OutlinerViewSection(OutlinerMenuSection::History));
     }
 
+    if (registered) {
+        registered = registry.AddDynamicSection(
+            owner.Value(), OutlinerContextMenuName,
+            {.name = OutlinerCurrentFolderSection, .heading = Text(OutlinerCurrentFolderHeading)},
+            OutlinerViewSection(OutlinerMenuSection::CurrentFolder));
+    }
+
     if (!registered) {
         return Result<MenuOwnerToken>::Failure(registered.Error());
     }

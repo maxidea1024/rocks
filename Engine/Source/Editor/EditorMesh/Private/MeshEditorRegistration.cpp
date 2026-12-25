@@ -13,6 +13,7 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/MeshThumbnail.h>
 
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
@@ -42,15 +43,15 @@ constexpr TextLiteral StaticMeshEditorDisplayText =
     Loc("StaticMeshEditor.Name", "StaticMesh Editor");
 constexpr TextLiteral SkeletalMeshEditorDisplayText =
     Loc("SkeletalMeshEditor.Name", "SkeletalMeshEditor");
-// 첫 창 크기다(6.5절 — UE FallbackWindowSize 1000×600).
-constexpr uint32 MeshEditorWindowWidth = 1000;
-constexpr uint32 MeshEditorWindowHeight = 600;
 // 기본 배치의 판이다. 바뀐 종류만 올린다(저장한 배치를 버린다). 스킨 메시는 판 2부터 Preview Scene
 // Settings 탭이, 판 3부터 Skeleton Tree 탭이(17.4절 1), 판 4부터 고른 것의 Details 탭이(17.8절 1),
-// 판 5부터 Morph Target Previewer 탭이 있고(17.10절), 정적 메시는 판 3부터 Socket Manager 탭이
+// 판 5부터 Morph Target Previewer 탭이(17.10절), 판 6부터 Anim Curves 탭이(17.11절), 판 7부터
+// Find/Replace 탭의 닫힌 자리가 있고(17.12절), 정적 메시는 판 3부터 Socket Manager 탭이
 // 있다(16.5절 2).
 constexpr uint32 StaticMeshLayoutVersion = 3;
-constexpr uint32 SkeletalMeshLayoutVersion = 5;
+constexpr uint32 SkeletalMeshLayoutVersion = 7;
+// 메시 썸네일을 그리는 법의 판이다(그림이 달라지게 고치면 올린다).
+constexpr uint32 MeshThumbnailVersion = 1;
 
 // 종류별 등록 값이다.
 struct MeshEditorKindRow {
@@ -90,8 +91,8 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    // 명령 셋 → 툴바 → 종류·편집기(정적) → 종류·편집기(스킨) 순서다. 하나라도 실패하면 올린 것을
-    // 모두 놓는다(6.5절 3).
+    // 명령 셋 → 툴바 → 종류·편집기(정적) → 종류·편집기(스킨) → 썸네일 순서다. 하나라도 실패하면
+    // 올린 것을 모두 놓는다(6.5절 3).
     Result<void> ready = RegisterCommands(shell, lease);
     if (ready) {
         // 툴바는 host가 창을 열 때 등록한다(등록 전 이름에도 더한다 — RocksStrata 25장 STD74).
@@ -112,6 +113,10 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
             RegisterKind(shell, MeshEditorKind::Skeletal, lease, skeletalKind_, skeletalEditor_);
     }
 
+    if (ready) {
+        ready = RegisterThumbnail(shell, lease);
+    }
+
     if (!ready) {
         ReleaseTokens();
         return ready;
@@ -121,6 +126,7 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
     readers_ = shell.readers;
     commands_ = &shell.commands;
     viewports_ = shell.viewports;
+    materialParameters_ = shell.materialParameters;
     settingsServices_ = shell.settingsServices;
     return Result<void>::Success();
 }
@@ -131,10 +137,13 @@ void MeshEditorRegistration::Release() noexcept {
     readers_ = nullptr;
     commands_ = nullptr;
     viewports_ = nullptr;
+    materialParameters_ = nullptr;
     settingsServices_ = {};
 }
 
 void MeshEditorRegistration::ReleaseTokens() noexcept {
+    skeletalThumbnail_.Reset();
+    staticThumbnail_.Reset();
     // 편집기 등록을 먼저 놓는다(host가 그 창 내용을 놓는다).
     staticEditor_.Reset();
     skeletalEditor_.Reset();
@@ -222,8 +231,6 @@ Result<void> MeshEditorRegistration::RegisterKind(const Shell& shell, MeshEditor
          .displayName = Text(row.editorText),
          .make = AssetEditorFactory::CreateLambda(
              [self, kind](const AssetEditorArgs& args) noexcept { return self->Make(kind, args); }),
-         .windowWidth = MeshEditorWindowWidth,
-         .windowHeight = MeshEditorWindowHeight,
          .layoutVersion =
              kind == MeshEditorKind::Static ? StaticMeshLayoutVersion : SkeletalMeshLayoutVersion,
          .selfCheck = AssetEditorSelfCheck::CreateLambda(
@@ -241,6 +248,41 @@ Result<void> MeshEditorRegistration::RegisterKind(const Shell& shell, MeshEditor
     return Result<void>::Success();
 }
 
+Result<void> MeshEditorRegistration::RegisterThumbnail(const Shell& shell,
+                                                       const ModuleLease& lease) noexcept {
+    const auto add = [&shell, &lease](TypeId type, MeshThumbnailKind kind,
+                                      ShellExtensionToken& token) noexcept -> Result<void> {
+        const TypeId types[] = {type};
+        auto thumbnail = shell.extensions.RegisterAssetThumbnail(
+            Span<const TypeId>(types),
+            {.make =
+                 AssetThumbnailMaker::CreateLambda([kind](const AssetThumbnailArgs& args) noexcept {
+                     return MakeMeshThumbnail(args, {.mesh = args.asset, .kind = kind});
+                 }),
+             .version = MeshThumbnailVersion,
+             .lease = lease});
+        if (!thumbnail) {
+            return Result<void>::Failure(thumbnail.Error());
+        }
+
+        token = Move(thumbnail.Value());
+        return Result<void>::Success();
+    };
+    Result<void> added =
+        add(ObjectTypeIdOf<StaticMesh>(), MeshThumbnailKind::Static, staticThumbnail_);
+    if (added) {
+        added =
+            add(ObjectTypeIdOf<SkeletalMesh>(), MeshThumbnailKind::Skeletal, skeletalThumbnail_);
+    }
+
+    if (!added) {
+        Log::Error(LogEditorMesh, "The mesh thumbnails could not be registered ({Error})",
+                   ErrorCodeName(added.Error()));
+    }
+
+    return added;
+}
+
 Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
                                                         const AssetEditorArgs& args) noexcept {
     auto window = SharedPtr<MeshEditorWindow>::TryMake(allocator_, allocator_);
@@ -255,6 +297,7 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
              .readers = readers_,
              .commands = commands_,
              .viewports = viewports_,
+             .materialParameters = materialParameters_,
              .settingsServices = settingsServices_,
              .commandSet = kind == MeshEditorKind::Skeletal ? skeletalCommands_ : staticCommands_,
              .collisionWorker = &collisionWorker_});

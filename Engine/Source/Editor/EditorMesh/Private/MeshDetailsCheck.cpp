@@ -27,7 +27,11 @@ Result<SharedPtr<ui::CheckBox>> MakeMeshCheck(Allocator& allocator, const Inspec
         text.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     }
 
-    auto made = check.Value()->TryAddChild(text.Value());
+    auto made = ui::EnableEllipsis(*text.Value(), allocator, ui.shaper, ui.fontSize);
+    if (made) {
+        made = check.Value()->AddLabel(text.Value());
+    }
+
     if (made) {
         made = check.Value()->SetState(MeshCheckState(checked));
     }

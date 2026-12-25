@@ -2,7 +2,9 @@
 
 #include "SkeletalMeshLodChoice.h"
 
-#include <Base/InitializerList.h>
+#include <AnimationTools/NameReplacePlan.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
@@ -72,26 +74,30 @@ Result<void> CollectFrom(const MeshSourceData& source, uint32 lod, NamePool& nam
     return Result<void>::Success();
 }
 
-// record가 target의 속성인지다. 읽은 이름을 pool에 더하지 않는다:
-// 찾는 morph는 이미 pool에 있으므로, 없는 이름은 다른 morph다.
-Result<bool> IsMorphRecord(const MeshAttributeRecord& record, NamePool& names,
-                           Name target) noexcept {
+// record가 morph의 속성이면 그 이름이고, 아니면 None이다. 읽은 이름을 pool에 더하지 않는다: 부르는
+// 쪽이 찾는 morph는 이미 pool에 있으므로, 없는 이름은 다른 morph다.
+Result<Name> FindMorphOf(const MeshAttributeRecord& record, NamePool& names) noexcept {
     const auto text = names.Acquire(record.name);
     if (!text) {
-        return Result<bool>::Failure(text.Error());
+        return Result<Name>::Failure(text.Error());
     }
 
     const StringView morph = MorphNameOf(record, text.Value().View());
     if (morph.IsEmpty()) {
-        return Result<bool>::Success(false);
+        return Result<Name>::Success(Name());
     }
 
-    const auto found = names.TryFind(morph);
-    if (!found && found.Error() != ErrorCode::NotFound) {
-        return Result<bool>::Failure(found.Error());
-    }
+    auto found = names.TryFind(morph);
+    return !found && found.Error() == ErrorCode::NotFound ? Result<Name>::Success(Name())
+                                                          : Move(found);
+}
 
-    return Result<bool>::Success(found && found.Value() == target);
+// record가 target의 속성인지다.
+Result<bool> IsMorphRecord(const MeshAttributeRecord& record, NamePool& names,
+                           Name target) noexcept {
+    const auto morph = FindMorphOf(record, names);
+    return morph ? Result<bool>::Success(!target.IsNone() && morph.Value() == target)
+                 : Result<bool>::Failure(morph.Error());
 }
 
 // 모든 원본과 baked에 fn(원본)을 부른다.
@@ -110,64 +116,19 @@ Result<void> ForEachMorphSource(Mesh& mesh, Fn&& fn) noexcept {
     return Result<void>::Success();
 }
 
-// 왼쪽이 저장 차례(요소, 이름의 UTF-8 byte)에서 뒤인지다.
-Result<bool> IsAfter(const MeshAttributeRecord& left, const MeshAttributeRecord& right,
-                     NamePool& names) noexcept {
-    if (left.element != right.element) {
-        return Result<bool>::Success(static_cast<uint8>(left.element) >
-                                     static_cast<uint8>(right.element));
-    }
+// records를 저장 차례(요소, 이름의 UTF-8 byte)로 맞춘다. 이름은 모두 읽을 수 있어야 한다.
+void SortRecords(Array<MeshAttributeRecord>& records, NamePool& names) noexcept {
+    records.Sort(
+        [&names](const MeshAttributeRecord& left, const MeshAttributeRecord& right) noexcept {
+            if (left.element != right.element) {
+                return static_cast<uint8>(left.element) < static_cast<uint8>(right.element);
+            }
 
-    const auto leftText = names.Acquire(left.name);
-    const auto rightText = names.Acquire(right.name);
-    if (!leftText || !rightText) {
-        return Result<bool>::Failure(!leftText ? leftText.Error() : rightText.Error());
-    }
-
-    return Result<bool>::Success(
-        StringView::CompareBytes(leftText.Value().View(), rightText.Value().View()) > 0);
-}
-
-// 나머지가 차례대로인 records에서 index번 record를 제자리로 옮긴다.
-Result<void> SettleRecord(Array<MeshAttributeRecord>& records, usize index,
-                          NamePool& names) noexcept {
-    const auto step = [&](usize first) noexcept -> Result<bool> {
-        auto after = IsAfter(records[first], records[first + 1], names);
-        if (after && after.Value()) {
-            MeshAttributeRecord later = Move(records[first]);
-            records[first] = Move(records[first + 1]);
-            records[first + 1] = Move(later);
-        }
-
-        return after;
-    };
-    while (index > 0) {
-        const auto moved = step(index - 1);
-        if (!moved) {
-            return Result<void>::Failure(moved.Error());
-        }
-
-        if (!moved.Value()) {
-            break;
-        }
-
-        --index;
-    }
-
-    while (index + 1 < records.Size()) {
-        const auto moved = step(index);
-        if (!moved) {
-            return Result<void>::Failure(moved.Error());
-        }
-
-        if (!moved.Value()) {
-            break;
-        }
-
-        ++index;
-    }
-
-    return Result<void>::Success();
+            const auto leftText = names.Acquire(left.name);
+            const auto rightText = names.Acquire(right.name);
+            return leftText && rightText &&
+                   StringView::CompareBytes(leftText.Value().View(), rightText.Value().View()) < 0;
+        });
 }
 
 // prefix + name인 속성 이름이다.
@@ -180,6 +141,70 @@ Result<Name> AttributeNameOf(Allocator& allocator, StringView prefix, StringView
     }
 
     return built ? names.TryIntern(text.View()) : Result<Name>::Failure(built.Error());
+}
+
+// morph 하나의 새 이름과 두 속성의 새 이름이다.
+struct MorphRename {
+    Name to{};
+    Name vertex{};
+    Name corner{};
+};
+
+// 앞 이름마다의 새 이름이다. 대소문자만 다른 이름은 한 morph다.
+using MorphRenames = HashMap<Name, MorphRename>;
+
+Result<void> AddRename(Allocator& allocator, MorphRenames& renames, NamePool& names, Name from,
+                       Name to) noexcept {
+    const auto text = names.Acquire(to);
+    if (!text) {
+        return Result<void>::Failure(text.Error());
+    }
+
+    const StringView name = text.Value().View();
+    const auto vertex = AttributeNameOf(allocator, MeshAttributeName::MorphPrefix, name, names);
+    const auto corner =
+        AttributeNameOf(allocator, MeshAttributeName::MorphNormalPrefix, name, names);
+    if (!vertex || !corner) {
+        return Result<void>::Failure(!vertex ? vertex.Error() : corner.Error());
+    }
+
+    const auto added = renames.InsertOrAssign(
+        from, MorphRename{.to = to, .vertex = vertex.Value(), .corner = corner.Value()});
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
+// 모든 원본과 baked, 파일 기록의 이름을 한 번에 바꾸고 속성의 차례를 다시 맞춘다.
+Result<void> ApplyRenames(SkeletalMesh& mesh, NamePool& names,
+                          const MorphRenames& renames) noexcept {
+    for (SkeletalMeshSourceLod& lod : mesh.sourceLods) {
+        for (SkeletalMeshMorphFile& entry : lod.morphFiles) {
+            if (const MorphRename* const rename = renames.Find(entry.morph)) {
+                entry.morph = rename->to;
+            }
+        }
+    }
+
+    return ForEachMorphSource(mesh, [&](MeshSourceData& source) noexcept -> Result<void> {
+        bool changed = false;
+        for (MeshAttributeRecord& record : source.attributes) {
+            const auto morph = FindMorphOf(record, names);
+            if (!morph) {
+                return Result<void>::Failure(morph.Error());
+            }
+
+            if (const MorphRename* const rename = renames.Find(morph.Value())) {
+                record.name =
+                    record.element == MeshElement::Vertex ? rename->vertex : rename->corner;
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            SortRecords(source.attributes, names);
+        }
+
+        return Result<void>::Success();
+    });
 }
 
 } // namespace
@@ -266,34 +291,39 @@ Result<void> RenameMorphTarget(SkeletalMesh& mesh, NamePool& names, Name target,
     }
 
     Allocator& allocator = mesh.sourceLods.GetAllocator();
-    const auto vertex = AttributeNameOf(allocator, MeshAttributeName::MorphPrefix, to, names);
-    const auto corner = AttributeNameOf(allocator, MeshAttributeName::MorphNormalPrefix, to, names);
-    if (!vertex || !corner) {
-        return Result<void>::Failure(!vertex ? vertex.Error() : corner.Error());
+    MorphRenames renames(allocator);
+    if (auto added = AddRename(allocator, renames, names, target, renamed.Value()); !added) {
+        return added;
     }
 
-    return ForEachMorphSource(mesh, [&](MeshSourceData& source) noexcept -> Result<void> {
-        // 요소마다 하나뿐이다. 옮긴 record는 같은 요소 안에 남는다.
-        for (const MeshElement element : {MeshElement::Vertex, MeshElement::Corner}) {
-            for (usize index = 0; index < source.attributes.Size(); ++index) {
-                MeshAttributeRecord& record = source.attributes[index];
-                if (record.element != element) {
-                    continue;
-                }
+    return ApplyRenames(mesh, names, renames);
+}
 
-                const auto same = IsMorphRecord(record, names, target);
-                if (!same) {
-                    return Result<void>::Failure(same.Error());
-                }
+Result<void> CollectMorphTargetNames(const SkeletalMesh& mesh, NamePool& names,
+                                     Array<Name>& out) noexcept {
+    HashSet<Name> known(out.GetAllocator());
+    return ForEachMorphSource(mesh, [&](const MeshSourceData& source) noexcept -> Result<void> {
+        for (const MeshAttributeRecord& record : source.attributes) {
+            const auto text = names.Acquire(record.name);
+            if (!text) {
+                return Result<void>::Failure(text.Error());
+            }
 
-                if (same.Value()) {
-                    record.name = element == MeshElement::Vertex ? vertex.Value() : corner.Value();
-                    if (auto settled = SettleRecord(source.attributes, index, names); !settled) {
-                        return settled;
-                    }
+            const auto name = names.TryIntern(MorphNameOf(record, text.Value().View()));
+            if (!name) {
+                return Result<void>::Failure(name.Error());
+            }
 
-                    break;
-                }
+            if (name.Value().IsNone() || known.Contains(name.Value())) {
+                continue;
+            }
+
+            if (auto marked = known.Add(name.Value()); !marked) {
+                return Result<void>::Failure(marked.Error());
+            }
+
+            if (auto added = out.TryPushBack(name.Value()); !added) {
+                return added;
             }
         }
 
@@ -301,8 +331,32 @@ Result<void> RenameMorphTarget(SkeletalMesh& mesh, NamePool& names, Name target,
     });
 }
 
+Result<void> ReplaceMorphTargetNames(SkeletalMesh& mesh, NamePool& names,
+                                     const NameReplacePlan& plan) noexcept {
+    Allocator& allocator = mesh.sourceLods.GetAllocator();
+    MorphRenames renames(allocator);
+    for (const NameReplacePlan::Change& change : plan.Changes()) {
+        if (auto added = AddRename(allocator, renames, names, change.from, change.to); !added) {
+            return added;
+        }
+    }
+
+    return renames.IsEmpty() ? Result<void>::Success() : ApplyRenames(mesh, names, renames);
+}
+
 Result<void> RemoveMorphTargets(SkeletalMesh& mesh, NamePool& names,
                                 Span<const Name> targets) noexcept {
+    for (SkeletalMeshSourceLod& lod : mesh.sourceLods) {
+        for (usize index = lod.morphFiles.Size(); index > 0; --index) {
+            for (const Name& target : targets) {
+                if (lod.morphFiles[index - 1].morph == target) {
+                    (void)lod.morphFiles.TryRemoveAt(index - 1);
+                    break;
+                }
+            }
+        }
+    }
+
     return ForEachMorphSource(mesh, [&](MeshSourceData& source) noexcept -> Result<void> {
         for (usize index = source.attributes.Size(); index > 0; --index) {
             bool removed = false;

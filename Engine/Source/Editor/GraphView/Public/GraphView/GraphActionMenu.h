@@ -1,13 +1,11 @@
 #pragma once
 
-#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <GraphView/GraphActionMenuStyle.h>
-#include <NodeGraphTools/GraphActionSearch.h>
 #include <NodeGraphTools/GraphActions.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/MenuStyle.h>
@@ -25,7 +23,7 @@ class TreeView;
 
 namespace rocks::editor {
 
-class GraphActionMenuSource;
+class GraphActionTree;
 
 // 노드 생성 메뉴다(Docs/Design/NodeGraph 11.4.7절 GD-V49 — UE
 // SGraphEditorActionMenu·SGraphActionMenu). 위 검색 상자 + 분류 나무(TreeView)다.
@@ -84,16 +82,12 @@ public:
     }
 
     // 정렬한 항목 수와 index번째 항목이다(index는 정렬 순서 — 범위 밖은 Fatal이 아니라 빈 항목).
-    usize EntryCount() const noexcept {
-        return entries_.Size();
-    }
+    usize EntryCount() const noexcept;
 
     const nodegraph::GraphActionEntry& EntryAt(usize index) const noexcept;
 
     // 지금 검색어에 맞아 보이는(접힌 분류 안 포함) 항목 수다.
-    usize ShownEntryCount() const noexcept {
-        return shownCount_;
-    }
+    usize ShownEntryCount() const noexcept;
 
     // 지금 고른 항목(정렬 순서 번호)이다. 분류 칸을 골랐거나 고른 것이 없으면 비었다.
     Optional<usize> SelectedEntry() const noexcept;
@@ -132,7 +126,7 @@ public:
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
 
-    // 행 원본·행이 쓰는 나무 조회다(키는 마디 번호 — 0은 보이지 않는 뿌리이고 ChildCount(0)·
+    // 분류 나무 조회다(키는 마디 번호 — 0은 보이지 않는 뿌리이고 ChildCount(0)·
     // ChildKey(0, i)가 뿌리 행이다).
     uint32 ChildCount(uint64 key) const noexcept;
     uint64 ChildKey(uint64 key, uint32 index) const noexcept;
@@ -143,49 +137,19 @@ public:
     // 마디 이름 안 검색어 일치 구간(이름 byte — 대소문자 무시 ASCII 일치)을 out에 넣는다(비우고
     // 채운다). 오류: 할당 실패.
     Result<void> KeyHighlights(uint64 key, Array<ui::TextByteRange>& out) const noexcept;
-    const SharedPtr<ui::TextShaper>& Shaper() const noexcept {
-        return shaper_;
-    }
-
-    Allocator& RowAllocator() const noexcept {
-        return allocator_;
-    }
 
 protected:
     void ApplyStyles(const ui::UiHostServices& host) noexcept override;
 
 private:
-    // 분류 나무 마디다. 0번은 뿌리(보이지 않음)다. entry가 NoEntry면 분류다.
-    struct MenuNode {
-        StringView label;
-        uint32 parent = 0;
-        uint32 entry = 0;
-        // 정렬한 자식 목록(children_)의 시작과 수다.
-        uint32 firstChild = 0;
-        uint32 childCount = 0;
-        // 정렬 묶음이다(분류는 안의 항목 중 가장 큰 값).
-        int32 grouping = 0;
-    };
-
     Result<void> BuildParts() noexcept;
     // 검색어로 보이는 항목을 고르고 분류 나무를 다시 만든 뒤 나무를 새로 고친다.
     Result<void> Rebuild() noexcept;
-    Result<void> BuildTree(Span<const uint32> shown) noexcept;
-    // parent 아래 이름이 label인 분류 마디(없으면 만든다)다.
-    Result<uint32> FindOrAddCategory(uint32 parent, StringView label, int32 grouping) noexcept;
-    // 정렬한 항목 번호의 잎 마디 키다(보이지 않으면 0).
-    uint64 KeyOfEntry(uint32 entry) const noexcept;
-    // 나무에서 key 하나만 고르고 보이게 한다(0이면 고름을 비운다).
-    void SelectKey(uint64 key) noexcept;
-    // 펼친 분류를 따라 보이는 잎 키를 위에서부터 모은다.
-    Result<void> CollectVisibleLeaves(uint32 node, Array<uint64>& out) const noexcept;
     void OnSearchChanged(StringView text) noexcept;
     void OnSearchCommitted(StringView text, ui::TextCommitReason reason) noexcept;
     void OnItemClicked(uint64 key) noexcept;
     // 처리기를 부른다(자기 참조를 쥐고 항목을 복사한다).
-    void Run(uint32 entry) noexcept;
-
-    static constexpr uint32 NoEntry = NumericLimits<uint32>::Max();
+    void Run(usize entry) noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -193,16 +157,8 @@ private:
     GraphActionMenuStyle style_;
     ui::MenuStyle menuStyle_;
     ChooseHandler onChoose_;
-    Array<nodegraph::GraphActionEntry> entries_;
-    Array<nodegraph::GraphActionSearchText> texts_;
-    nodegraph::GraphActionTerms terms_;
     String search_;
-    Array<MenuNode> nodes_;
-    Array<uint32> children_;
-    // 정렬한 항목 번호 → 잎 마디 번호(보이지 않으면 0)다.
-    Array<uint32> entryNodes_;
-    usize shownCount_ = 0;
-    SharedPtr<GraphActionMenuSource> source_;
+    SharedPtr<GraphActionTree> actions_;
     SharedPtr<ui::SearchBox> searchBox_;
     SharedPtr<ui::TreeView> tree_;
     bool initialized_ = false;

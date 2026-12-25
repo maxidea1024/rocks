@@ -7,6 +7,7 @@
 #include <Platform/File.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompilerCommon/ShaderFormatDefinition.h>
+#include <TargetProfiles/TargetProfile.h>
 #include <stdio.h>
 
 // 머티리얼 쿠킹 처리기의 형식 사실 읽기다(Docs/Design/MaterialSystem 12.8절 MS3d4).
@@ -105,6 +106,30 @@ Result<void> LoadMaterialCookFormats(Allocator& allocator,
     }
 
     return Result<void>::Success();
+}
+
+const shader::ShaderFormatFacts*
+FindMaterialCookFormat(Span<const shader::ShaderFormatFacts> formats, StringView id) noexcept {
+    for (const shader::ShaderFormatFacts& facts : formats) {
+        if (facts.FormatId() == id) {
+            return &facts;
+        }
+    }
+
+    return nullptr;
+}
+
+const shader::ShaderFormatFacts*
+FindHostMaterialFormat(const TargetProfile& profile,
+                       Span<const shader::ShaderFormatFacts> formats) noexcept {
+    if (ShaderCookBackendCount(profile) == 0) {
+        return nullptr;
+    }
+
+    const ShaderFormatList* list = profile.shaderFormats.Find(ShaderCookBackendAt(profile, 0));
+    return list == nullptr || list->formats.IsEmpty()
+               ? nullptr
+               : FindMaterialCookFormat(formats, list->formats[0].View());
 }
 
 } // namespace rocks

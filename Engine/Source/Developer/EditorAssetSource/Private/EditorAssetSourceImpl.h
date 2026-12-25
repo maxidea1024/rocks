@@ -1,5 +1,6 @@
 #pragma once
 
+#include "EditedCopyFileSystem.h"
 #include "EditorAssetSourceInternal.h"
 #include "EditorPrepareWorker.h"
 
@@ -131,7 +132,7 @@ struct EditorAssetSource::Impl {
         : allocator(owner), profile(owner), settings(owner), header(owner), record(owner),
           root(owner), verified(owner), classDefaults(owner), judge(owner), handles(owner),
           freeHandles(owner), records(owner), freeRecords(owner), job(owner), listeners(owner),
-          listenerOrder(owner), clients(owner) {
+          listenerOrder(owner), editedCopies(owner), clients(owner) {
     }
 
     Allocator& allocator;
@@ -170,6 +171,15 @@ struct EditorAssetSource::Impl {
     // listener를 부르는 중인지다(재진입 — 중첩 없음).
     bool inListener = false;
     CookRootLock cookLock;
+    // 편집본 목록(Game — 다음 넘기기가 쓴다)과, 마지막으로 스냅숏을 만든 뒤 바뀌었는지다(22.10절).
+    Array<EditedCopy> editedCopies;
+    bool editedCopiesChanged = false;
+    // 쿠킹 쪽 파일 시스템이다(Thread만 — config.files가 이것을 가리킨다. 돌리기 표는 마지막으로
+    // 넘긴 일의 것이고 준비 스레드가 쉴 때만 바꾼다).
+    UniquePtr<EditedCopyFileSystem> editedFiles;
+    // 스냅숏을 복사할 때의 셸 색인 revision이다. 편집본을 덮으면 스냅숏 revision이 올라 직접 비교할
+    // 수 없다.
+    uint64 snapshotSource = 0;
     // 원천 색인 스냅숏이다(Thread만 — 셸 색인과 같은 layout, 일을 넘기기 직전에 갱신한다, 22.4.2
     // 4).
     UniquePtr<AssetIndex> snapshot;
@@ -212,6 +222,22 @@ Result<void> BuildEditorSourceSet(EditorAssetSource::Impl& impl) noexcept;
 // (launcher InvalidArgument는 InvalidArgument, 그 밖은 OutOfMemory)와 시작 단계 오류다 — 실패하면
 // 스레드는 멈춤을 기다린다(원천 상태 파괴가 join한다).
 Result<void> StartEditorPrepareThread(EditorAssetSource::Impl& impl) noexcept;
+
+// 셸 색인이나 편집본이 바뀌었으면 스냅숏과 돌리기 표를 다시 만든다(Thread, 넘기기 직전 — 준비
+// 스레드가 쉰다). 실패하면 다음 넘기기가 다시 만든다. 오류: 할당 실패, 색인 다시 읽기의 오류.
+Result<void> RefreshEditorSnapshot(EditorAssetSource::Impl& impl) noexcept;
+
+// 원천이 에셋 하나를 물을 때의 답이다. 미리보기 사본이면 entry는 원본의 셸 색인 항목이고(타입·
+// 의존·Primary 판정이 같다) path는 사본의 논리 경로다.
+struct EditorSourceEntry {
+    const AssetIndexEntry* entry = nullptr;
+    StringView path{};
+};
+
+// 셸 색인에서 asset을 찾고, 없으면 미리보기 사본을 찾는다(22.10절 EPS19). 오류는
+// AssetIndex::FindById와 같다(원본이 색인에 없는 사본도 NotFound).
+Result<EditorSourceEntry> FindEditorSourceEntry(const EditorAssetSource::Impl& impl,
+                                                AssetId asset) noexcept;
 
 // 일을 한다(준비 쪽 — 쿠킹 2–5, Cooked면 OnPrepared, 원천 집합이 연 패키지 닫기). 결과는 일 칸에만
 // 쓴다.

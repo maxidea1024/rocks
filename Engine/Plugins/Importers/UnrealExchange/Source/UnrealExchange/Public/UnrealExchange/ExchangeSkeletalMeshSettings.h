@@ -8,7 +8,7 @@
 // 13번)의 슬롯 번역 경고는 ExchangeSkeletalMeshMaterialsDetail이다.
 namespace rocks {
 
-// 표의 행 수다(명세로 옮김 8, 버림 16, Rocks 필드 없음 29, 천 — 코드가 읽음 1).
+// 표의 행 수다(명세로 옮김 8, 버림 16, Rocks 필드 없음 27, 천·AssetUserData 둘 — 코드가 읽음 3).
 inline constexpr usize ExchangeSkeletalMeshSettingRowCount = 54;
 
 // data.materials 번역 경고의 detail이다(settings 표 밖 — 행 수와 같은 값).
@@ -27,12 +27,15 @@ enum class ExchangeSkeletalMeshSettingRow : uint32 {
     // 물리 에셋 참조다(22.3절 — 명세로 옮김).
     PhysicsAsset = 34,
     // 천(20.2절 — 테이블 밖 코드가 읽는다. 천 설정 경고의 detail).
-    MeshClothingAssets = 42
+    MeshClothingAssets = 42,
+    // 커브 메타데이터가 아닌 원소를 코드가 알린다(6.4절 4번).
+    AssetUserData = 44,
+    AssetUserDataEditorOnly = 45
 };
 
 ROCKS_UNREALEXCHANGE_API Span<const ExchangeSettingRow> ExchangeSkeletalMeshSettingRows() noexcept;
 
-// data 객체에서 materials만 슬롯으로 번역하는 표다(bones·lods는 버림).
+// data 객체에서 materials만 슬롯으로 번역하는 표다(bones·lods·curves는 변환 코드가 읽는다).
 ROCKS_UNREALEXCHANGE_API Span<const ExchangeSettingRow> ExchangeSkeletalMeshDataRows() noexcept;
 
 } // namespace rocks

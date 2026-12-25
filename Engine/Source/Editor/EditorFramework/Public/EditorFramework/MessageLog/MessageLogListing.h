@@ -26,9 +26,12 @@ enum class MessageLogSeverity : uint8 {
     Info,
 };
 
-// 메시지의 원천 위치다. line이 0이면 줄 위치가 없고, path도 비면 위치가 없다.
+// 메시지의 위치다. 파일이면 path와 줄이고, 파일이 아닌 것(에셋, 그래프 노드)은 name만 줄 수 있다.
+// 둘 다 비면 위치가 없다.
 struct MessageLogLocation {
     StringView path{};
+    // 경로 대신 보일 이름이다(비면 경로의 파일 이름과 줄).
+    StringView name{};
     // 1부터다(0은 줄 위치 없음).
     uint32 line = 0;
     // 1부터다(0은 줄의 처음).
@@ -36,6 +39,10 @@ struct MessageLogLocation {
 
     bool HasPath() const noexcept {
         return !path.IsEmpty();
+    }
+
+    bool HasText() const noexcept {
+        return HasPath() || !name.IsEmpty();
     }
 };
 
@@ -80,6 +87,17 @@ public:
     // 메시지 목록 위 줄의 상태 글이다(compile 중·빠진 메시지 등). 무효 Text면 칸이 없다.
     virtual Text StatusText() const noexcept {
         return Text();
+    }
+
+    // 상태 글의 툴팁이다. 무효 Text면 줄여 보일 때만 전체 글을 툴팁으로 보인다.
+    virtual Text StatusToolTip() const noexcept {
+        return Text();
+    }
+
+    // 메시지가 없을 때 화면이 "없음" 안내 글을 보일지다. 아직 만들지 못한 목록이면 거짓이다(까닭은
+    // StatusText에 적는다).
+    virtual bool ShowsEmptyText() const noexcept {
+        return true;
     }
 
     // index 메시지의 위치를 listing이 여는지다(물체·에셋처럼 파일이 아닌 위치 — Docs/Design/Ignis

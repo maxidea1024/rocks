@@ -52,6 +52,9 @@ public:
         // 스타일, Docs/Design/RocksStrata 44.4.1 1 — UE FMultiBlock::StyleNameOverride). 내용은
         // 툴바로 옮겨진다.
         Array<String>* styleNames = nullptr;
+        // 툴바가 따를 활성 항목 이름이다(비면 종류 이름 — UE FMultiBoxBuilder::SetStyle). style이
+        // 있으면 쓰지 않는다.
+        StringView styleName{};
     };
 
     ToolBar(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
@@ -135,6 +138,10 @@ private:
     ToolBarStyle style_{};
     // 명시 스타일을 받았는지다(받았으면 활성 항목을 따르지 않는다).
     bool explicitStyle_ = false;
+    // 따를 활성 항목 이름이다(비면 종류 이름).
+    String styleName_;
+    // 그 이름이 활성 집합에 없다고 이미 알렸는지다.
+    bool reportedMissingStyle_ = false;
     // 다음 프레임에 받을 활성 항목이다(배치 중에 읽고 다음 프레임 시작에 적용한다).
     Optional<ToolBarStyle> pendingStyle_{};
     SharedPtr<UiTimer> restyle_;

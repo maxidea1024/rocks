@@ -1279,6 +1279,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "AnimationCompositionNotPlayable";
     case AssetDiagnosticCode::EmptyMesh:
         return "EmptyMesh";
+    case AssetDiagnosticCode::ImportedMorphDropped:
+        return "ImportedMorphDropped";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1451,6 +1453,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::PlumeCutoutDegenerateHull:
     case AssetDiagnosticCode::PlumeMeshLodBindingUnresolved:
     case AssetDiagnosticCode::EmptyMesh:
+    case AssetDiagnosticCode::ImportedMorphDropped:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:

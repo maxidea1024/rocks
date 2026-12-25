@@ -20,6 +20,7 @@ class CommandList;
 class HeaderRow;
 class ListView;
 class MenuAnchor;
+class MenuBuilder;
 class TextShaper;
 
 } // namespace rocks::ui
@@ -28,9 +29,11 @@ namespace rocks::editor {
 
 class EditorCommands;
 class MorphTargetEdits;
+class MorphTargetImport;
 class MorphTargetRow;
 class MorphTargetState;
 struct MorphTargetInfo;
+enum class AssetReimportMode : uint8;
 
 inline constexpr float MorphTargetRowHeight = 24.0f;
 
@@ -41,7 +44,8 @@ inline constexpr usize MorphTargetAutoColumn = 2;
 inline constexpr usize MorphTargetVerticesColumn = 3;
 
 // Morph Target Previewer 탭의 목록이다(Docs/Design/MeshEditor 17.10절 MX9f1): 열 머리, 여럿 고르기,
-// 이름으로 찾기, 이름 바꾸기·지우기·복사 메뉴와 F2·Delete 키(MX9f2). 항목과 가중치는
+// 이름으로 찾기, 이름 바꾸기·지우기·복사 메뉴와 F2·Delete 키(MX9f2), 파일로 넣은 morph의 LOD마다의
+// 임포트 메뉴(MX9f3). 항목과 가중치는
 // MorphTargetState의 것이고, 고른 것은 목록이 갖는다. 고른 것은 이름으로 남아 문서를 다시 읽어도
 // 그대로고, 이름을 바꾸면 새 이름을 따른다. 소유 스레드 전용이다.
 //
@@ -57,6 +61,7 @@ public:
     struct Args {
         SharedPtr<MorphTargetState> state{};
         SharedPtr<MorphTargetEdits> edits{};
+        SharedPtr<MorphTargetImport> import{};
         const EditorCommands* commands = nullptr;
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
@@ -110,6 +115,11 @@ public:
     // 고른 morph를 모든 LOD에서 지운다. 실패는 Warning이나 알림으로 남긴다.
     void DeleteSelected() noexcept;
 
+    // 새 morph를 LOD 0에 넣을 수 있는지다.
+    bool CanImportNew() const noexcept;
+    // 파일을 물어 새 morph를 LOD 0에 넣고 그 행을 고른다. 실패는 Warning이나 창으로 알린다.
+    void ImportNew() noexcept;
+
     ui::HeaderRow* Header() const noexcept;
     ui::ListView* List() const noexcept;
     ui::MenuAnchor* ContextMenu() const noexcept;
@@ -142,6 +152,11 @@ private:
     Result<void> BuildContextMenu() noexcept;
     Result<void> MapCommands() noexcept;
     Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
+    // 고른 것이 모두 LOD 0에 파일로 넣은 morph이면 원본이 있는 LOD마다 하위 메뉴를 넣는다.
+    Result<void> AddImportMenus(ui::MenuBuilder& menu) noexcept;
+    bool CanImport() const noexcept;
+    void ImportSelected(uint32 lod, AssetReimportMode mode) noexcept;
+    void HandleImported(Name target) noexcept;
     Result<void> CollectShown(Array<Shown>& out) noexcept;
     // 상태에 맞춘다. 보일 morph가 그대로면 보이는 행의 값만 맞춘다.
     void Sync() noexcept;

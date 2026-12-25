@@ -29,6 +29,7 @@ namespace rocks::editor {
 class AssetBrowserAssetSource;
 class AssetBrowserScrollPanel;
 class AssetKindRegistry;
+class AssetThumbnailService;
 class EditorAssetSession;
 
 // 에셋 선택기다(Docs/Design/RocksStrata 33.13절 3 — UE SAssetPicker): [검색 상자] / [타일 또는
@@ -78,6 +79,11 @@ public:
         lease_ = Move(lease);
     }
 
+    // 타일이 쓰는 썸네일 서비스다(52장 — Initialize 전에 준다, null이면 종류 그림만 보인다).
+    void SetThumbnails(AssetThumbnailService* thumbnails) noexcept {
+        thumbnails_ = thumbnails;
+    }
+
     // 초점을 받으면 검색 칸으로(config focusSearch — UE bFocusSearchBoxWhenOpened), 아니면
     // 목록으로 넘긴다.
     SharedPtr<ui::Element> FocusDelegate() const noexcept override;
@@ -103,6 +109,10 @@ public:
 
     Span<const uint64> Shown() const noexcept override {
         return shown_.View();
+    }
+
+    AssetThumbnailService* Thumbnails() const noexcept override {
+        return thumbnails_;
     }
 
     StringView FolderLabel(uint32 folder) const noexcept override;
@@ -140,6 +150,7 @@ private:
     EditorAssetSession& session_;
     TypeRegistry* types_;
     const AssetKindRegistry* kinds_;
+    AssetThumbnailService* thumbnails_ = nullptr;
     // 마지막으로 다시 지을 때의 종류 등록부 Revision이다.
     uint64 kindsRevision_ = 0;
     SharedPtr<ui::TextShaper> shaper_;

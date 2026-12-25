@@ -1,0 +1,156 @@
+#pragma once
+
+#include "MaterialApplyQuestion.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <EditorFramework/Shell/AppliedEditsHold.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <Localization/Text.h>
+#include <Object/AssetId.h>
+
+namespace rocks::editor {
+
+class MaterialEditorPreferences;
+class ShellAppliedEdits;
+
+// 적용하기 전에 보일 머티리얼의 오류다.
+struct MaterialApplyErrors {
+    explicit MaterialApplyErrors(Allocator& allocator) noexcept : lines(allocator) {
+    }
+
+    usize count = 0;
+    // 앞의 몇 개다(MaterialApplyErrorLines까지).
+    Array<String> lines;
+};
+
+// 물음에 보이는 오류 줄 수의 상한이다.
+inline constexpr usize MaterialApplyErrorLines = 3;
+
+// 미리보기 에셋의 id다. 머티리얼마다 늘 같다(12.2절 MED28 — 창을 다시 열어도 쿠킹 결과가 쌓이지
+// 않는다).
+AssetId MaterialPreviewAssetId(AssetId material) noexcept;
+
+// 머티리얼 창의 적용한 상태다(Docs/Design/MaterialEditor 12.4절). 그래프의 변경은 이 창의
+// 미리보기에만 보이고, 적용하거나 저장해야 레벨에 보인다. 적용·저장·닫기 앞의 물음과 Live Update도
+// 여기서 정한다.
+//
+// 사용 예(창 짓기):
+//   auto flow = SharedPtr<MaterialApplyFlow>::TryMake(allocator, allocator);
+//   (void)flow.Value()->Start({.edits = args.appliedEdits, .material = id, .preferences = prefs,
+//                              .shaper = shaper, .anchor = docks, .readErrors = readErrors});
+//   preview.Show(flow.Value()->ShownAsset());
+//   flow.Value()->Stop();   // 문서를 닫기 전
+//
+// 수명: 명령 목록과 셸 연결점은 이 객체를 약하게 잡는다(창보다 오래 산다). preferences와 edits는
+// Stop까지 산다. 스레드: UI 스레드 전용이다.
+class MaterialApplyFlow final : public EnableSharedFromThis<MaterialApplyFlow> {
+public:
+    using ReadErrors = Delegate<Result<void>(MaterialApplyErrors&)>;
+    // 물음 창 대신 답하는 함수다(시험).
+    using QuestionHook =
+        Delegate<void(MaterialApplyQuestionKind, const Text&, MaterialApplyQuestion::Answer&&)>;
+
+    struct Args {
+        // 없으면(셸 밖) 저장된 머티리얼을 보이고 적용할 것이 없다.
+        ShellAppliedEdits* edits = nullptr;
+        AssetId material{};
+        // 엔진이 실패한 머티리얼 대신 그리는 머티리얼이다. 오류가 있으면 적용·저장하지 않는다.
+        bool isEngineFallback = false;
+        MaterialEditorPreferences* preferences = nullptr;
+        SharedPtr<ui::TextShaper> shaper{};
+        // 물음 창을 띄울 창의 요소다.
+        WeakPtr<ui::Element> anchor{};
+        // 그래프를 지금 진단하고 오류를 준다. 실패하면 물음 없이 적용한다(까닭은 부르는 쪽이
+        // 남긴다).
+        ReadErrors readErrors{};
+        // 물음에 쓰는 머티리얼 이름이다.
+        Delegate<Result<void>(String&)> readName{};
+    };
+
+    explicit MaterialApplyFlow(Allocator& allocator) noexcept;
+    ~MaterialApplyFlow() noexcept;
+
+    MaterialApplyFlow(const MaterialApplyFlow&) = delete;
+    MaterialApplyFlow& operator=(const MaterialApplyFlow&) = delete;
+
+    // 지금 상태를 적용한 상태로 붙잡는다. 한 번만 부른다. 붙잡지 못해도 창은 열린다(화면 갱신이
+    // 꺼진 실행이면 조용히, 그 밖은 Error 로그). 오류: preferences가 없으면 InvalidArgument.
+    Result<void> Start(Args&& args) noexcept;
+    // 물음을 닫고 붙잡은 상태를 놓는다(여러 번 불러도 된다). 그 뒤 답을 부르지 않는다.
+    void Stop() noexcept;
+
+    // Start와 Stop 사이다.
+    bool IsStarted() const noexcept {
+        return started_;
+    }
+
+    // 미리보기가 보일 에셋이다: 미리보기 에셋, 없으면 머티리얼.
+    AssetId ShownAsset() const noexcept;
+    bool HasUnapplied() const noexcept;
+
+    // Live Update의 Preview Material이다. 끄면 미리보기와 진단이 멈추고, 켜면 바로 맞춘다. 다음에
+    // 여는 창의 처음 값으로 저장한다.
+    bool IsLive() const noexcept {
+        return isLive_;
+    }
+
+    void SetLive(bool live) noexcept;
+
+    // 적용한다. 오류가 있으면 먼저 묻는다. 적용할 것이 없으면 무동작이다.
+    void Apply() noexcept;
+
+    // 창을 닫기 전에 묻는다(AssetEditorContent::confirmClose). Yes는 적용, No는 적용한 상태로
+    // 되돌리기다. 되돌리기는 실행 취소 단계 하나다. 오류: 물음이 열려 있으면 Busy, 창을 띄우지
+    // 못함.
+    Result<void> AskBeforeClose(AssetEditorCloseReply&& reply) noexcept;
+    // 저장하기 전에 묻는다(AssetEditorContent::confirmSave). 오류가 없으면 바로 참이다.
+    Result<void> AskBeforeSave(AssetEditorCloseReply&& reply) noexcept;
+
+    void SetQuestionHook(QuestionHook&& hook) noexcept;
+
+private:
+    // 물음이 끝난 뒤 할 일이다.
+    enum class Purpose : uint8 {
+        None,
+        Apply,
+        Close,
+        Save
+    };
+
+    Result<void> Ask(MaterialApplyQuestionKind kind, Text&& message) noexcept;
+    void Answer(MaterialApplyQuestionKind kind, ui::AppReturnType answer) noexcept;
+    void AnswerClose(ui::AppReturnType answer) noexcept;
+    // 오류를 확인하고 purpose_를 이어 간다. 물음을 열면 답이 온 뒤 이어 간다.
+    Result<void> CheckErrors() noexcept;
+    // CheckErrors와 같고, 물음을 띄우지 못하면 적용하지 않고 끝낸다.
+    void CheckErrorsOrFinish() noexcept;
+    // 오류 확인이 끝났다. accepted면 purpose_에 따라 적용한다.
+    void Continue(bool accepted) noexcept;
+    // 적용하지 못한 까닭을 알리고 끝낸다.
+    void Refuse(Text&& message) noexcept;
+    // purpose_를 끝내고 답을 돌려준다. 답을 받은 셸이 이 객체를 Stop할 수 있다.
+    void Finish(bool accepted) noexcept;
+
+    Allocator& allocator_;
+    AppliedEditsHold hold_;
+    AssetId material_{};
+    bool isEngineFallback_ = false;
+    MaterialEditorPreferences* preferences_ = nullptr;
+    SharedPtr<ui::TextShaper> shaper_;
+    WeakPtr<ui::Element> anchor_;
+    ReadErrors readErrors_;
+    Delegate<Result<void>(String&)> readName_;
+    QuestionHook hook_;
+    MaterialApplyQuestion question_;
+    AssetEditorCloseReply reply_;
+    Purpose purpose_ = Purpose::None;
+    bool isLive_ = true;
+    bool started_ = false;
+};
+
+} // namespace rocks::editor

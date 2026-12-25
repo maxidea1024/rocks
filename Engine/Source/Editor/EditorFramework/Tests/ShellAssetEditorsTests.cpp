@@ -1,5 +1,6 @@
 #include "../../../Runtime/NodeGraph/Tests/NodeGraphMutatorTestSupport.h"
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
+#include "../Private/Shell/EditorWindowSize.h"
 #include "../Private/Shell/ShellAssetEditing.h"
 #include "../Private/Shell/ShellAssetEditors.h"
 #include "../Private/Shell/ShellCommandSets.h"
@@ -10,6 +11,7 @@
 #include "../Private/Shell/ShellReadOnlyBadge.h"
 #include "../Private/Shell/ShellSaveContent.h"
 #include "ShellNotificationTestSupport.h"
+#include "ShellTestShaper.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -148,7 +150,6 @@ constexpr StringView GenericMainMenu = "AssetEditor.GenericAssetEditor.MainMenu"
 constexpr uint32 GraphEditorWidth = 900;
 constexpr uint32 GraphEditorHeight = 500;
 constexpr uint32 HostWindowFallback = 320;
-constexpr float HostGlyphAdvance = 8.0f;
 constexpr usize AssetEditorBarMenus = 6;
 // 주 창 Window 메뉴에 시험이 더하는 묶음이다(에셋 편집기 Window가 물려받는지 본다).
 constexpr StringView HostShellWindowSection = "HostShellPanels";
@@ -259,54 +260,6 @@ private:
     platform::WindowFrame frame_;
 };
 
-// 코드 포인트마다 폭을 같게 셰이핑하는 시험 셰이퍼다(메뉴 레이블은 Text에 묶여야 한다).
-class HostTestShaper final : public ui::TextShaper {
-public:
-    explicit HostTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
-    }
-
-    Result<void> Shape(ui::TextLabel& label, const Text& text, float size) noexcept override {
-        TextPersistentView view;
-        if (auto got = text.TryGetPersistentForm(view); !got) {
-            return got;
-        }
-
-        return ShapePlain(label, view.source, size);
-    }
-
-    // 묶인 레이블(메뉴 묶음 머리글 대문자 포함)은 양식을 보지 않고 같은 폭으로 셰이핑한다.
-    Result<void> ShapeStyled(ui::TextLabel& label, StringView resolved,
-                             const ui::FontStyle& style) noexcept override {
-        return ShapePlain(label, resolved, style.size);
-    }
-
-private:
-    Result<void> ShapePlain(ui::TextLabel& label, StringView source, float size) noexcept {
-        auto count = source.TryCountCodePoints();
-        if (!count) {
-            return Result<void>::Failure(count.Error());
-        }
-
-        Array<text::TextCluster> clusters(allocator_);
-        for (usize index = 1; index <= count.Value(); ++index) {
-            auto offset = source.TryByteOffsetOfCodePoint(index);
-            if (!offset) {
-                return Result<void>::Failure(offset.Error());
-            }
-
-            auto added =
-                clusters.TryPushBack({.byteEnd = offset.Value(), .advance = HostGlyphAdvance});
-            if (!added) {
-                return added;
-            }
-        }
-
-        return label.SetShapedText(source, clusters.View(), {}, size, false);
-    }
-
-    Allocator& allocator_;
-};
-
 // 찾아가기 provider다(보인 에셋을 남긴다).
 class HostBrowsingProvider final : public AssetBrowsingProvider {
 public:
@@ -340,11 +293,13 @@ public:
     explicit HostEditorListener(Allocator& allocator) noexcept : types(allocator) {
     }
 
-    void OnAssetEditorReleasing(TypeId type) noexcept override {
-        (void)types.TryPushBack(type);
+    void OnAssetEditorReleasing(Span<const TypeId> released) noexcept override {
+        ++calls;
+        (void)types.TryAppend(released);
     }
 
     Array<TypeId> types;
+    uint32 calls = 0;
 };
 
 // 초점을 잃을 때 칸의 값을 확정하는 내용이다(치던 칸 — 확정되면 committed가 참이고 onCommit을
@@ -422,6 +377,9 @@ struct HostEditorLog {
     // 물음 수와 아직 답하지 않은 물음이다.
     int asks = 0;
     AssetEditorCloseReply reply;
+    // 참이면 저장 물음 연결점을 준다. 답은 reply로 한다.
+    bool withSaveHook = false;
+    int saveAsks = 0;
     // None이 아니면 물음을 열지 못한다. answerNow면 묻지 않고 바로 참을 답한다.
     ErrorCode askFail = ErrorCode::None;
     bool answerNow = false;
@@ -583,6 +541,24 @@ AssetEditorFactory MakeHostEditorFactory(HostEditorLog& log) noexcept {
                     self->reimport = nullptr;
                 }
             })};
+        if (self->withSaveHook) {
+            content.confirmSave = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
+                [self](AssetEditorCloseReply&& reply) noexcept -> Result<void> {
+                    ++self->saveAsks;
+                    if (self->askFail != ErrorCode::None) {
+                        return Result<void>::Failure(self->askFail);
+                    }
+
+                    if (self->answerNow) {
+                        reply.Execute(true);
+                    } else {
+                        self->reply = Move(reply);
+                    }
+
+                    return Result<void>::Success();
+                });
+        }
+
         if (self->withCloseHooks) {
             if (!self->onlyQuestion) {
                 content.hasUnapplied =
@@ -676,6 +652,14 @@ bool HostTextsHave(const Array<String>& texts, StringView text) noexcept {
     }
 
     return false;
+}
+
+// 에셋 창의 Save 명령을 부른다(꺼져 있으면 거짓).
+bool HostSave(editor::ShellAssetEditors& host, AssetId asset) noexcept {
+    const editor::ShellMenuBar* bar = host.FindMenuBar(asset);
+    const ui::CommandList* commands =
+        bar != nullptr ? bar->FillContext().FindCommands(editor::AssetEditorSaveCommand) : nullptr;
+    return commands != nullptr && commands->Execute(editor::AssetEditorSaveCommand);
 }
 
 // 에셋 창 Save 명령이 켜져 있는지다(창 메뉴 막대 채우기 문맥의 목록 — 툴바 단추와 같은 질의).
@@ -804,7 +788,7 @@ struct HostBench {
                                            &EditableGraphAsset::layout>(nodes.registry, "graph",
                                                                         "layout", &ids);
         editorLog.binding = &binding;
-        auto shaped = SharedPtr<HostTestShaper>::TryMake(env.allocator, env.allocator);
+        auto shaped = SharedPtr<editor::ShellTestShaper>::TryMake(env.allocator, env.allocator);
         if (!shaped || !binding.IsValid()) {
             return false;
         }
@@ -1215,6 +1199,88 @@ TEST(AssetEditorHost_RegisterValidates) {
     CHECK(extensions.AssetEditorName(ProbeType).IsEmpty());
     empty.Value().Reset();
     extensions.SetAssetEditorListener(nullptr);
+}
+
+// 여러 타입이 편집기 하나를 나눠 쓴다(TextureEditor 7.3절): 어느 타입으로 찾아도 같은 편집기고, 빈
+// 목록·빈 타입·같은 타입 두 번은 InvalidArgument, 하나라도 이미 있으면 AlreadyExists이고 나머지도
+// 올리지 않는다. 놓으면 알림 하나에 타입을 모두 담고 모두 빠진다. 받은 목록은 복사한다.
+TEST(AssetEditorHost_RegisterSharedByTypes) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    HostEditorListener listener(allocator);
+    extensions.SetAssetEditorListener(&listener);
+    HostEditorLog log(allocator);
+    REQUIRE(log.Initialize());
+    constexpr TypeId FirstType{0x48, 0x11};
+    constexpr TypeId SecondType{0x48, 0x12};
+    constexpr TypeId ThirdType{0x48, 0x13};
+    const auto make = [&log](StringView name) noexcept {
+        return AssetEditorDesc{.name = name,
+                               .displayName = Invariant("Shared Editor"),
+                               .make = MakeHostEditorFactory(log),
+                               .windowWidth = GraphEditorWidth,
+                               .windowHeight = GraphEditorHeight};
+    };
+
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(Span<const TypeId>(), make("Shared"))) ==
+          ErrorCode::InvalidArgument);
+    const TypeId withEmpty[] = {FirstType, TypeId{}};
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(
+              Span<const TypeId>(withEmpty), make("Shared"))) == ErrorCode::InvalidArgument);
+    const TypeId repeated[] = {FirstType, SecondType, FirstType};
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(
+              Span<const TypeId>(repeated), make("Shared"))) == ErrorCode::InvalidArgument);
+    CHECK(extensions.AssetEditorName(FirstType).IsEmpty());
+
+    TypeId types[] = {FirstType, SecondType};
+    auto shared = extensions.RegisterAssetEditor(Span<const TypeId>(types), make("Shared"));
+    REQUIRE(shared);
+    types[0] = ThirdType;
+    CHECK(extensions.AssetEditorName(FirstType) == "Shared");
+    CHECK(extensions.AssetEditorName(SecondType) == "Shared");
+    CHECK(extensions.AssetEditorDisplayName(FirstType) ==
+          extensions.AssetEditorDisplayName(SecondType));
+    CHECK(extensions.AssetEditorName(ThirdType).IsEmpty());
+
+    // 하나라도 이미 있으면 나머지 타입도 올리지 않는다.
+    const TypeId overlapping[] = {ThirdType, SecondType};
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(
+              Span<const TypeId>(overlapping), make("Overlapping"))) == ErrorCode::AlreadyExists);
+    CHECK(extensions.AssetEditorName(ThirdType).IsEmpty());
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(SecondType, make("Single"))) ==
+          ErrorCode::AlreadyExists);
+
+    shared.Value().Reset();
+    CHECK(listener.calls == 1);
+    REQUIRE(listener.types.Size() == 2);
+    CHECK(listener.types[0] == FirstType);
+    CHECK(listener.types[1] == SecondType);
+    CHECK(extensions.AssetEditorName(FirstType).IsEmpty());
+    CHECK(extensions.AssetEditorName(SecondType).IsEmpty());
+    extensions.SetAssetEditorListener(nullptr);
+}
+
+// 크기를 정하지 않은 편집기의 창은 작업 영역의 65%다(UE MainFrameModule.cpp).
+TEST(AssetEditorHost_UnsizedEditorFollowsWorkArea) {
+    const Vec2 size = editor::EditorWindowSizeFor({{100, 0}, {2660, 1400}}, 1.0f);
+    CHECK(size.x == 1664.0f && size.y == 910.0f);
+    const Vec2 scaled = editor::EditorWindowSizeFor({{0, 0}, {2560, 1400}}, 2.0f);
+    CHECK(scaled.x == 832.0f && scaled.y == 455.0f);
+
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    HostEditorLog log(allocator);
+    REQUIRE(log.Initialize());
+    constexpr TypeId UnsizedType{0x48, 0x21};
+    auto token =
+        extensions.RegisterAssetEditor(UnsizedType, {.name = "Unsized",
+                                                     .displayName = Invariant("Unsized Editor"),
+                                                     .make = MakeHostEditorFactory(log)});
+    REQUIRE(token);
+    uint32 width = 1;
+    uint32 height = 1;
+    CHECK(extensions.AssetEditorWindowSize(UnsizedType, width, height));
+    CHECK(width == 0 && height == 0);
 }
 
 // 여는 순서(ME1b2 세부 1): 종류 open이 있으면 그것, 없으면 정확한 타입의 등록 편집기, 없으면 기본
@@ -2230,6 +2296,47 @@ TEST(AssetEditorHost_CloseQuestion) {
     log.answerNow = true;
     REQUIRE(HostPressClose(bench, graph));
     CHECK(host.Count() == 0 && log.asks == 4);
+}
+
+// 저장 물음(MaterialEditor 12.4절): 참일 때만 저장하고, 묻는 동안 온 저장은 새 물음을 열지 않는다.
+// 묻지 못하면 저장하지 않고, 창이 닫힌 뒤 온 답은 버린다.
+TEST(AssetEditorHost_SaveQuestion) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    log.withSaveHook = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    EditorPackageSet& set = bench.scene.session.Packages();
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(host.Open(graph));
+    REQUIRE(set.MarkDirty(graph));
+    REQUIRE(HostSave(host, graph));
+    CHECK(log.saveAsks == 1 && set.Find(graph)->dirty);
+    REQUIRE(HostSave(host, graph));
+    CHECK(log.saveAsks == 1);
+    REQUIRE(HostAnswer(log, false));
+    CHECK(set.Find(graph)->dirty);
+    REQUIRE(HostSave(host, graph));
+    REQUIRE(HostAnswer(log, true));
+    CHECK(log.saveAsks == 2 && !set.Find(graph)->dirty);
+
+    REQUIRE(set.MarkDirty(graph));
+    log.askFail = ErrorCode::NotReady;
+    REQUIRE(HostSave(host, graph));
+    CHECK(log.saveAsks == 3 && set.Find(graph)->dirty);
+    log.askFail = ErrorCode::None;
+    log.answerNow = true;
+    REQUIRE(HostSave(host, graph));
+    CHECK(log.saveAsks == 4 && !set.Find(graph)->dirty);
+
+    log.answerNow = false;
+    REQUIRE(set.MarkDirty(graph));
+    REQUIRE(HostSave(host, graph));
+    log.window->RequestClose();
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 0);
+    REQUIRE(HostAnswer(log, true));
+    CHECK(set.Find(graph) != nullptr && set.Find(graph)->dirty);
 }
 
 // 치던 칸은 묻기 전에 확정된다.

@@ -2,7 +2,10 @@
 
 #include "ValueEditorSupport.h"
 
+#include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Inspector/InspectorAssetContext.h>
+#include <Inspector/InspectorAssetReferenceCell.h>
 #include <UiFramework/Application/Platform.h>
 
 namespace rocks::ui {
@@ -12,8 +15,6 @@ class Element;
 } // namespace rocks::ui
 
 namespace rocks::editor {
-
-class ShellAssetBrowsing;
 
 // 에셋 칸 메뉴 Browse 선택기 크기다(UE SPropertyMenuAssetPicker 300×300 — 33.13절 5).
 inline constexpr Vec2 InspectorAssetBrowserSize{300.0f, 300.0f};
@@ -56,8 +57,8 @@ public:
     virtual Result<void> BrowseTo() const noexcept = 0;
     virtual bool CanEditAsset() const noexcept = 0;
     virtual Result<void> EditAsset() const noexcept = 0;
-    // 선택기 공장을 줄 브라우저 연결이다(없으면 null).
-    virtual ShellAssetBrowsing* Browsing() const noexcept = 0;
+    // 에셋 문맥이다(선택기 공장·썸네일·종류 — 없는 것은 null).
+    virtual InspectorAssetContext Context() const noexcept = 0;
     // 연결 동작 오류를 Warning 한 줄로 알린다(action은 "copy the asset of" 같은 동사구).
     virtual void Warn(StringView action, ErrorCode error) const noexcept = 0;
 };
@@ -85,6 +86,12 @@ public:
                                                           const ui::Platform& platform,
                                                           bool readOnly) noexcept;
 
+    // struct 행 연결 메뉴다(InspectorAssetReferenceCell — 에셋 멤버와 형식 이름 멤버를 함께 쓴다).
+    // 오류: 에셋 멤버가 없는 행 NotFound, 에셋 id가 아닌 멤버 TypeMismatch, 할당 실패.
+    static Result<SharedPtr<InspectorAssetMenu>>
+    ForStruct(Allocator& allocator, const FieldHandle& handle, const ui::Platform& platform,
+              bool readOnly, const InspectorAssetReferenceArgs& reference) noexcept;
+
     bool IsReadOnly() const noexcept {
         return value_->IsReadOnly();
     }
@@ -95,6 +102,15 @@ public:
 
     Current Read() const noexcept {
         return value_->Read();
+    }
+
+    InspectorAssetContext Context() const noexcept {
+        return value_->Context();
+    }
+
+    // 칸 동작 오류를 Warning 한 줄로 알린다(값 연결 Warn).
+    void Warn(StringView action, ErrorCode error) const noexcept {
+        value_->Warn(action, error);
     }
 
     // 콤보 글이다: 에셋 이름, 빈 값 "None", 대상마다 다르면 "Multiple Values", 색인에 없으면
@@ -117,6 +133,10 @@ public:
     // asset을 쓴다(값 연결 Write).
     void Pick(AssetId asset) noexcept;
     void UseSelected() noexcept;
+
+    // 끌어 온 asset을 이 칸에 놓을 수 있는지다. 오류: 읽기 전용 PermissionDenied, 맞지 않는 형식과
+    // 색인에 없는 에셋 TypeMismatch, 그 밖은 값 연결 Accepts의 오류다.
+    Result<void> CheckDrop(AssetId asset) const noexcept;
     void Browse() const noexcept;
     // 찾아가기는 모든 대상이 같은 비어 있지 않은 값을 가리킬 때만 켠다.
     bool CanBrowse() const noexcept;

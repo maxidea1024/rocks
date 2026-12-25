@@ -1,6 +1,6 @@
 ## 44. 툴바·아웃라이너·상태바 마감(UD 상세 설계)
 
-상태: 개정 14(2026-12-23 — 44.4.1 1 선택지 콤보 `MenuEntryDesc::settingsCombo`). 개정 13(2026-12-23 — 44.4.4 UD4 구현 결정과 리뷰 반영: 줄 요소를 따로 두지 않음, 배치 전 접기, 두 서랍 사이 초점). 개정 12(2026-12-23 — UD3 리뷰 반영: 긴 제안 목록 스크롤, 서랍 초점 되돌리기, 거부한 이력 보관. UD4 서랍 내용은 접을 때 옮김). 개정 11(2026-12-23 — 44.4.4 UD4 세부: 사이드바 탭, UD3c 정정). 개정 10(2026-12-23 — UD3a·UD3b 구현 결정: 이력 파일, 콘솔 키 글자, 구획 요소). 개정 9(2026-12-23 — 44.4.3 UD3 세부: 상태바 구획, 콘솔 입력, Dock in Layout). 개정 8(2026-12-23 — 44.4.2 UD2 구현 결정: 숨김 통지 경로, 끌어 칠하기의 World 줄, 보이기 명령의 켜짐 조건, viewport가 받는 선택 명령). 개정 7(2026-12-22 — 툴바 단추 여백과 viewport 툴바 구분선을 앞당김, STD298). 개정 6(2026-12-22 — 44.4.2 UD2 세부: 렌더 요청 없이 `IsVisible`에서 숨김, 내용 아닌 구조 단계로 기록). 개정 5(2026-12-22 — 툴바·상태바 높이와 묶음 구분선, 사이드바 탭 UD4). 개정 4(UD1 구현 중 정정). 개정 3(44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 17(2026-12-24 — 44.4.1 1 선택지 콤보 `MenuEntryDesc::settingsCombo`). 개정 16(2026-12-24 — 44.4.5 11–13: 좁은 상태 표시줄, 정렬·잘림·여백 마감, 그래프 노드 띠). 개정 15(2026-12-24 — 44.4.5 화면 다듬기: 서랍 도킹·Settings는 아이콘만, 글자 단추 좌우 여백 8, 말줄임, 탭 아이콘, 빈 콤보 글). 개정 14(2026-12-23 — 지운 Actor를 되살리면 편집기 숨김도 돌아온다). 개정 13(2026-12-23 — 44.4.4 UD4 구현 결정과 리뷰 반영: 줄 요소를 따로 두지 않음, 배치 전 접기, 두 서랍 사이 초점). 개정 12(2026-12-23 — UD3 리뷰 반영: 긴 제안 목록 스크롤, 서랍 초점 되돌리기, 거부한 이력 보관. UD4 서랍 내용은 접을 때 옮김). 개정 11(2026-12-23 — 44.4.4 UD4 세부: 사이드바 탭, UD3c 정정). 개정 10(2026-12-23 — UD3a·UD3b 구현 결정: 이력 파일, 콘솔 키 글자, 구획 요소). 개정 9(2026-12-23 — 44.4.3 UD3 세부: 상태바 구획, 콘솔 입력, Dock in Layout). 개정 8(2026-12-23 — 44.4.2 UD2 구현 결정: 숨김 통지 경로, 끌어 칠하기의 World 줄, 보이기 명령의 켜짐 조건, viewport가 받는 선택 명령). 개정 7(2026-12-22 — 툴바 단추 여백과 viewport 툴바 구분선을 앞당김, STD298). 개정 6(2026-12-22 — 44.4.2 UD2 세부: 렌더 요청 없이 `IsVisible`에서 숨김, 내용 아닌 구조 단계로 기록). 개정 5(2026-12-22 — 툴바·상태바 높이와 묶음 구분선, 사이드바 탭 UD4). 개정 4(UD1 구현 중 정정). 개정 3(44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
 
 사용자 보고(2026-12-19, UE 5.8 스크린샷과 함께)가 범위를 정했다.
 
@@ -125,7 +125,7 @@ Rocks 코드(`feature/rocks-strata` 2026-12-19):
 | STD269 | **플레이 묶음은 UE 순서·스타일이다.** Play(LeftPlay) · Resume/Pause(Left — 세션이 돌 때 Play 자리) · Skip(Center — UE SingleFrameAdvance) · Stop(CenterStop) · "Play Options" 콤보(RightCombo, ⋮, 툴팁 "Change Play Mode and Play Settings")다. 콤보는 Tryout이 돌 때 꺼진다. 메뉴는 Tryout이 가진 것만 UE 순서로 둔다: 모드 묶음 "Selected Viewport"(누르면 바로 Tryout 시작, 마지막 모드 체크 표시), 안내 글 묶음(구분선 + UE 문구). "Spawn player at..."·"Multiplayer Options"·"Advanced Settings..."는 Tryout에 플레이어 시작 위치·여러 인스턴스·Tryout 설정 절이 없어 두지 않는다. 없는 모드(Mobile Preview·New Editor Window·Standalone·Simulate·VR)도 넣지 않는다(11장 차이표 — Tryout이 갖추면 같은 자리에 더한다. "Advanced Settings..."는 Editor Tryout 설정 절과 설정 화면을 절로 여는 공개 API가 생길 때다) | 콤보 없이 — UE 묶음의 오른쪽 마감이 없다. 빈 설정 절을 여는 "Advanced Settings..." — 열 것이 없다 | 권장안 |
 | STD270 | **Add 콤보 아이콘은 바탕 + 초록 겹침이다(UE `FSlateIcon` overlay).** 툴바 단추 아이콘에 겹침 아이콘 칸(`MenuAction::overlayIcon`, 색 `AccentGreen`)을 더하고 Add 콤보가 쓴다. 넘침 메뉴(툴바 폭이 모자랄 때의 메뉴)에서도 같이 그린다. SVG는 직접 만든다: UE `PlaceActorsBase`·`ToolBadgePlus`는 치수 기준(바탕은 오른쪽 아래 9–20을 비움)으로만 쓰고 복사하지 않는다 | 한 장 SVG에 초록을 박기 — 테마 색을 따르지 않는다 | 권장안 |
 | STD271 | **잠금 해제 아이콘은 고리를 옆으로 연 모양이다.** 몸통은 왼쪽으로 1.5 옮기고, 고리는 오른쪽으로 비켜 왼쪽 다리만 몸통 안에 꽂힌다(흔한 "열린 자물쇠" 모양 — 사용자 보고). 잠금 아이콘과 같은 선 굵기 1.5·모서리 1이다. UI 세션의 자체 제작 아이콘(UW4s)이므로 바꾼 뒤 알린다 | 고리 다리만 끊기(지금) — 16픽셀에서 잠금과 구분되지 않는다 | 사용자 요청 |
-| STD272 | **아웃라이너 눈(Visibility) 열을 UE Gutter 그대로 둔다(24장 STD63의 "viewport 뒤" 해소).** 열 머리 고정 폭 24·머리 아이콘 눈·열 메뉴 이름 "Visibility", 칸 아이콘 넷·색 규칙·누르기(선택 전체 또는 그 항목)·끌어 칠하기·자식(부착 Actor) 전파·폴더 행 규칙·기록 "Set Item Visibility"·정렬(종류 다음 보임)을 44.1대로 한다. 상태는 Actor의 에디터 전용 임시 숨김(`temporarilyHiddenInEditor` — transient, 저장하지 않음)이다. 기록은 되나 패키지를 dirty로 만들지 않는다(EditorBackend "dirty 없는 기록" 선행). Outliner는 이 바뀜을 보고 다시 그린다. 레벨을 다시 열면 모두 보임으로 돌아간다. Tryout 복제에서는 숨김이 빠진다(EditorOnly 빼기, 35장 STD176 — UE PIE와 같다). 숨긴 Actor의 컴포넌트는 에디터 viewport에 그리지 않고 picking·사각형 선택에서 뺀다(렌더 요청 SP-RN3). "Unsaved"·"Pinned"·"Revision Control" 열은 Rocks에 파티션 World·외부 Actor·버전 관리 연결이 없어 두지 않는다(11장 차이표 — 생기면 같은 조건으로 더한다) | 컴포넌트 `visible` 값 바꾸기 — 저장 값을 dirty로 만들고 게임에도 남는다. 셋 다 지금 두기 — 누를 일이 없는 열이다 | 권장안 |
+| STD272 | **아웃라이너 눈(Visibility) 열을 UE Gutter 그대로 둔다(24장 STD63의 "viewport 뒤" 해소).** 열 머리 고정 폭 24·머리 아이콘 눈·열 메뉴 이름 "Visibility", 칸 아이콘 넷·색 규칙·누르기(선택 전체 또는 그 항목)·끌어 칠하기·자식(부착 Actor) 전파·폴더 행 규칙·기록 "Set Item Visibility"·정렬(종류 다음 보임)을 44.1대로 한다. 상태는 Actor의 에디터 전용 임시 숨김(`temporarilyHiddenInEditor` — transient, 저장하지 않음)이다. 기록은 되나 패키지를 dirty로 만들지 않는다(EditorBackend "dirty 없는 기록" 선행). Outliner는 이 바뀜을 보고 다시 그린다. 지운 Actor를 되돌리기로 되살리면 지울 때의 숨김도 돌아온다(저장하지 않는 값이라 삭제 기록이 따로 쥔다 — UE는 같은 객체를 되살려 남는다). 레벨을 다시 열면 모두 보임으로 돌아간다. Tryout 복제에서는 숨김이 빠진다(EditorOnly 빼기, 35장 STD176 — UE PIE와 같다). 숨긴 Actor의 컴포넌트는 에디터 viewport에 그리지 않고 picking·사각형 선택에서 뺀다(렌더 요청 SP-RN3). "Unsaved"·"Pinned"·"Revision Control" 열은 Rocks에 파티션 World·외부 Actor·버전 관리 연결이 없어 두지 않는다(11장 차이표 — 생기면 같은 조건으로 더한다) | 컴포넌트 `visible` 값 바꾸기 — 저장 값을 dirty로 만들고 게임에도 남는다. 셋 다 지금 두기 — 누를 일이 없는 열이다 | 권장안 |
 | STD275 | **숨기기 명령을 UE 이름·키로 둔다.** Toggle Selected Hierarchy Visibility(H), Show Selected Hierarchy(Shift+H), Show All(Ctrl+H), Show Only Selected, Show Selected, Hide Selected, Toggle Selected Visibility, Hide Selected Hierarchy다. 레벨 편집 명령 문맥(viewport·Outliner)에 등록하고, UE처럼 viewport·Outliner 문맥 메뉴의 Visibility 묶음에서 부른다. 모두 STD272와 같은 기록·같은 상태를 쓴다 | 눈 열만 — 기본 조작 키가 빠진다 | 권장안 |
 | STD273 | **상태바는 UE 구성·치수다.** 높이 32, 구획(서랍 단추마다 · 콘솔 입력 · 메시지 채움 · 오른쪽 툴바 · 진행)마다 Panel 바탕, 구획 좌우 여백 1(이웃 틈 2픽셀), 단추 스타일 `StatusBar.StatusBarButton`이다. 콘솔 입력("Cmd" 콤보 + 입력 상자 — UE `SConsoleInputBox`)은 Output Log 서랍의 덧붙임 위젯이고 Rocks 콘솔 명령 실행(`ConfigContext::ExecuteConsoleLine` — CVar 콘솔)에 잇는다. Tryout이 돌면 Tryout 세션 문맥으로, 아니면 셸 문맥으로 보낸다(UE PIE 규칙). 21장 STD39("콘솔 입력 줄은 두지 않는다")를 고친다. 주 창과 에셋 에디터 창이 같은 상태바를 쓴다(지금처럼, UE와 같음) | 지금(46픽셀, 한 덩어리 바탕) — 사용자 보고 "두껍고 정리가 안 되어 있다" | 사용자 요청 |
 | STD274 | **"Dock in Layout"은 UE 흐름 그대로 한 Output Log 탭을 앞으로 가져온다(UE `OnDockInLayoutClicked` + nomad 탭).** 서랍 필터 설정을 넘긴 뒤 주 창의 Output Log 패널을 연다. 이미 열려 있으면 그 패널을 앞으로 가져온다. 어느 경우든 **주 창을 앞으로 올리고 패널 탭을 깜빡인다**(UE `DrawAttention`). 서랍은 닫는다. 패널이 이미 있으면 단추 글은 "Focus On Docked"다. 에셋 에디터 창은 자기 Output Log 패널을 두지 않는다(UE 한 인스턴스 규칙). 20장 STD161(설정 복사 안 함)을 고친다 | 서랍을 단 창의 배치에 붙이기 — UE와 다르고 Output Log가 창마다 여럿 생긴다. 지금(주 창 패널만 열고 창은 그대로) — 에셋 에디터에서 누르면 보이는 변화가 없다(사용자 보고) | 권장안(UE) |
@@ -191,7 +191,7 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 
 #### 44.4.2 UD2 세부(개정 6·8)
 
-**1. 숨김 상태(World).** `Actor`에 `ROCKS_NATIVE() bool temporarilyHiddenInEditor_`(`#if ROCKS_WITH_EDITOR_DATA`)와 `IsTemporarilyHiddenInEditor`·`SetTemporarilyHiddenInEditor`를 둔다.
+**1. 숨김 상태(World).** `Actor`에 `ROCKS_NATIVE() bool temporarilyHiddenInEditor_`를 둔다. 자리는 모든 빌드에 있다(리플렉션 선언은 조건 블록 안에 둘 수 없다 — RMC2501). 읽고 쓰는 `IsTemporarilyHiddenInEditor`·`SetTemporarilyHiddenInEditor`는 `#if ROCKS_WITH_EDITOR_DATA` 안에 있어 쿠킹 빌드에서는 늘 거짓이다.
 - 리플렉션 필드가 아니다. 저장·복제·Tryout 복제·Details에 저절로 나오지 않는다(STD272의 "transient"를 가장 좁게 지킨다).
 - setter는 값이 바뀌면 이 Actor의 SceneComponent마다 보임 바뀜(`NotifyVisibilityChanged`)을 알린다. 부착 자식은 건드리지 않는다(전파는 편집기 몫 — UE도 항목마다 준다).
 
@@ -291,7 +291,7 @@ UE 확인(개정 11):
 - `Dock`·`TransferTabTo`로 옮기면 사이드바에서 빠진다. 옮기다 실패하면 원래 묶음에 되돌린 채로 둔다(개정 13).
 
 **3. 사이드바 줄.** 줄 요소를 따로 두지 않는다. 단추(`DockSidebarButton`, ToolElements `Docking/`, 비공개)와 서랍은 `DockManager`의 직접 자식이다(개정 13 — 줄이 할 일이 배치뿐이다). 탭이 없으면 폭 0이다. `TabHeader`는 접은 탭이면 단추를 돌려준다.
-- 폭은 탭 줄 높이다(가로 탭의 가로세로를 바꾼 것). 독 내용과의 틈은 2다. 단추 길이는 탭 최대 폭이고, 모자라면 고르게 줄인다.
+- 폭은 탭 모양의 높이다(가로 탭의 가로세로를 바꾼 것). 첫 단추 위에는 가로 탭과 같은 틈(`topGap`)을 둔다. 독 내용과의 틈은 2다. 단추 길이는 탭 최대 폭이고, 모자라면 고르게 줄인다.
 - 단추는 위부터 아이콘 16, 세로 글자, 고정 단추 16이다. 여백은 위아래 5이고 아이콘과 글자 사이는 4다. 글자는 넘치면 말줄임이다. 툴팁은 탭 이름이다.
 - 글자는 90도 돌린 `TextLabel`이다. 왼쪽 줄은 아래에서 위로, 오른쪽 줄은 위에서 아래로 읽는다. UE는 서랍이 열리면 글자 방향을 뒤집는데, 읽던 글자가 도는 까닭이 없어 따르지 않는다.
 - 누르는 순간 서랍을 연다. 열린 탭의 단추를 다시 누르면 닫는다. 고정한 탭의 단추는 닫지 않는다.
@@ -322,6 +322,31 @@ UE 확인(개정 11):
 
 나눔: UD4a(1–4), UD4b(5·6), UD4c(7과 셸 self-test: Outliner를 접고 펴고 고정해 캡처한다).
 
+#### 44.4.5 화면 다듬기(개정 15·16)
+
+사용자 보고(2026-12-24): "히든 아이콘이 찌그러졌다", "아웃라이너의 톱니도 세로로 길다", "Dock in Layout은 아이콘 단추로, 톱니 Settings는 톱니만으로 알아본다", "단추 좌우 여백이 너무 없는 경우가 있다". 모든 self-test 캡처를 확대해 보고 고친 것이다.
+
+1. **서랍의 도킹 단추는 아이콘이다.** 셸 서랍 위의 따로 된 머리 줄을 없애고, Dock in Layout·Focus On Docked(아이콘 `Toolbar/DockInLayout`·`Toolbar/FocusOnDocked`, 이름과 설명은 툴팁·접근성)를 패널 내용의 도구 줄 오른쪽 끝에 둔다(UE도 내용 도구 줄에 둔다).
+   - 셸은 `PanelContext::barEnd`(없을 수 있음)로 요소를 주고, 패널이 자기 도구 줄에 넣는다(Output Log는 `OutputLog::Args::barEnd`, Asset Browser는 `AssetBrowserView::SetBarEnd`). 넣지 않은 패널이면(만든 뒤 부모가 없음) 셸이 내용 위에 줄 하나를 만들어 둔다.
+2. **Settings는 톱니뿐이다.** 주 툴바와 Asset Browser의 Settings 단추는 글자도 아래 화살표도 없다. 이름은 툴팁과 접근성에 남는다. 화살표는 `ToolBarBuilder::SetNextBlockDownArrow(false)`와 `MenuEntryDesc::downArrow`로 끈다.
+3. **글자가 있는 바탕 없는 단추는 좌우 8이다.** UE SimpleButton 여백 (2, 1)은 아이콘 단추에 맞는 값이라 글자를 넣으면 올림 바탕이 글자에 붙는다. 스타일 `SimpleLabelButton`(여백 (8, 1), 눌림 (8, 2, 8, 0))을 더하고, 바탕 없는 콤보도 같은 여백을 쓴다. 아이콘 단추는 `SimpleButton` 그대로다.
+4. **아이콘은 정사각형으로 그린다.** 도구 줄의 아이콘 단추는 줄 높이에 맞춰 늘이지 않고 가운데에 둔다. 눈 아이콘(보임·숨김)은 둥근 눈 모양으로 다시 그린다.
+5. **칸보다 긴 글은 "…"로 줄인다.** `ui::EnableEllipsis`가 표지·넘침 정책·자르기·전체 글 툴팁을 한 번에 건다. 콤보의 고른 값, Asset Browser 이름·형식·경로, World 줄 이름에 쓴다. 자기 툴팁이 있는 레이블(World 줄)은 표지와 정책만 건다.
+6. **고름이 없는 콤보는 까닭을 보인다.** `TextComboBox`·`SearchableComboBox`의 `emptyText`(`SetEmptyText`)다. Inspector 콤보는 값이 다르면 "Multiple Values", 클래스 칸의 값이 후보 밖이면 그 클래스 이름, 에디터 언어가 비면 지금 쓰는 언어를 보인다.
+7. **SlimToolBar 넘침 단추는 옆 단추와 같은 모양이다.** UE의 밝은 상자와 구분선은 빈 묶음이 하나 더 있는 것처럼 보여 쓰지 않는다.
+8. **대화 상자**: 둘레 여백은 8이다(UE 4 — 글과 단추가 테두리에 붙는다). 제목을 주지 않은 `MessageDialog`의 제목은 "Message"다(UE FMessageDialog). 체크 상자의 글자는 상자에서 4 띄운다(`CheckBox::AddLabel`).
+9. **그 밖**: 아이콘이 없던 탭(Element Tree·Keyboard Shortcuts·Members·Parts·Reference Viewer)에 아이콘, 흐린 글자는 `SubduedForeground`, Rebuild 창 안쪽 여백, Projects 창 바탕 Panel, Keyboard Shortcuts 둘레 여백 4, SoundGraph 왼쪽 열 몫 0.25, 메시 슬롯 이름 칸 최소 폭 40(72는 좁은 Details에서 오른쪽이 잘렸다).
+10. **확인**: 단위 시험(`UiFramework_TextComboBoxShowsEmptyTextWithoutASelection`, `UiFramework_EnableEllipsisSetsUpTheLabel`, `ToolElements_SearchableComboBoxShowsEmptyTextWithoutASelection`, `ToolElements_OutputLogPutsTheBarEndInItsTopBar`)과 self-test 캡처 전부를 확대해 직접 본다.
+
+11. **좁은 상태 표시줄(`ShellStatusRow`).** 남는 폭은 상태 글이 받는다. 폭이 모자라면 상태 글을 말줄임하고, 80보다 좁게 남으면 숨긴다(`BarSection::InitArgs::minVisibleContentWidth` — "Ready"가 한 글자 조각으로 남지 않게). 그래도 모자라면 도구 막대를 통째로 뺀다(일부만 남기면 넘침 단추가 왼쪽 콘솔 입력을 덮고 누름을 가로챈다). 마지막으로 진행 영역을 줄인다(이름은 말줄임, 막대는 비율대로). 콘솔 입력이 든 서랍 단추 줄은 줄지 않는다. 일반 에셋 창의 기본 폭은 760이다: 도는 작업이 없으면 다 들어가고, 작업이 돌면 진행 영역이 남은 폭에 맞춰 준다.
+12. **정렬·잘림·여백.** 개정 15 뒤의 캡처 107장을 확대해 보고 고쳤다.
+    - 정렬: Inspector 고급 행의 화살표는 범주 행과 같은 크기다(이름 왼쪽이 맞는다). 메뉴 위젯의 이름은 묶음 제목과 왼쪽을 맞춘다. Restore Assets의 경로·시각·표시는 세로 가운데다.
+    - 잘림: 읽기 전용 값(Guid 등)과 탭 이름은 "…"로 줄인다(UE `SDockTab`도 Ellipsis). 스킨 메시 Details의 기본 몫은 정적 메시와 같다(UE v5 0.2는 기본 창 폭에서 줄이 잘린다).
+    - 여백: 단축키 칸 글 왼쪽 8, 진행 펼침 목록 둘레 8, 진행 창 Cancel 위 16, Open Project 단추 사이와 둘레 8, 툴바 위젯 이름 왼쪽 6.
+    - 바탕: 목록 머리는 마지막 열 오른쪽도 열 바탕으로 칠한다. 일반 에셋 창의 내용은 Panel 바탕이다.
+    - 글: Actor의 활성 칸은 "Actor Enabled"다(루트 컴포넌트의 "Enabled"와 나란히 보인다). 코드 문구를 고르지 않은 콤보는 "None"이다. 툴바 위젯 이름은 옆 단추 글자와 같은 색이다. 머티리얼 미리보기는 셰이더가 서기 전에 "Preparing preview..."를 보인다(`EditorPreviewViewport::SetPreparing`).
+13. **그래프 노드의 가는 띠.** 제목 띠는 테두리보다 나중에 그린다(테두리가 띠의 첫 픽셀을 덮어 축소하면 띠가 사라졌다). 축 색 막대는 축소한 화면에서도 1 장치 픽셀보다 얇아지지 않는다.
+
 ### 44.5 시험
 
 - EditorTests:
@@ -347,7 +372,7 @@ UE 확인(개정 11):
   - `HeaderRow` 아이콘 열 머리와 열 메뉴 이름.
 - EditorBackend: dirty 없는 기록(UE `SaveToTransactionBuffer(bMarkDirty=false)`)과 transient·EditorOnly 필드 기록 확인. 문서 revision이 오르지 않는 바뀜도 Outliner가 다시 그리도록 알림을 정한다(24장 STD64).
 - (취소 — 44.4.2 2) 렌더 SP-RN3: 에디터 숨김 표시(`SetEditorHidden(ObjectHandle, bool)` — SP-RN2 선택 표시와 같은 자리, 에디터 view만, 게임·Tryout view는 무시). picking 결과에서도 뺀다. SP-RN2가 push된 뒤 요청한다.
-- Actor(`Engine/Source/Runtime` World·Components): `temporarilyHiddenInEditor_`는 `#if ROCKS_WITH_EDITOR_DATA` 안의 native 값이다(44.4.2 1 — Components 세션에 알림).
+- Actor(`Engine/Source/Runtime` World·Components): `temporarilyHiddenInEditor_`는 native 값이고 접근 함수만 `#if ROCKS_WITH_EDITOR_DATA` 안에 있다(44.4.2 1 — Components 세션에 알림).
 - 고칠 문서: 24장 STD63(눈 열)·STD64(정렬에 보임)·STD69(견본 눈은 이 장으로), 21장 STD39(콘솔 입력), 20장 STD161(설정 넘김·주 창 앞으로), 11장 차이표(빠진 열·Play 모드·Spawn player at·Multiplayer Options·Advanced Settings), 35장(Play Options 메뉴), 26장(숨기기 명령).
 
 ### 44.7 단계
@@ -376,4 +401,7 @@ UE 확인(개정 11):
 | 11 | 2026-12-23 | 44.4.4 UD4 세부: 사이드바 탭은 자기 묶음에 남음, 서랍은 `DrawerOverlay`에 여는 쪽을 더해 함께 씀, 쪽마다 고정 하나, 배치 형식 2(1도 읽음), 탭 아이콘, 나눔 UD4a–c. UD3c 정정: "Focus On Docked" 글은 서랍을 열 때 정함, 깜빡임은 탭 글자 아래 |
 | 12 | 2026-12-23 | UD3 리뷰 반영: 제안 목록 스크롤, 서랍·콘솔 초점 되돌리기, "Focus On Docked"는 단추 둘 중 하나만 보임, 툴팁 키 이름은 단축키를 따름, 거부한 이력 파일 보관, 빈 툴바는 자리 없음. UD4: 탭 내용은 접을 때 서랍으로, 사이드바 상태는 탭이 쥠 |
 | 13 | 2026-12-23 | UD4 구현 결정과 리뷰 반영: 줄 요소 없이 단추·서랍이 `DockManager`의 직접 자식, 접는 쪽·폭은 분할 비율에서 셈함, 두 서랍 사이 초점 넘겨받기, 고정 서랍의 Esc 넘김, 단추 메뉴는 안쪽 누름, 닫히는 서랍도 아래를 가림, 서랍 위 끌어 놓기 없음, 복원할 수 없는 접은 탭은 탭 줄에 둠, `order`·`index` 상한 |
-| 14 | 2026-12-23 | 44.4.1 1: `MenuEntryDesc::settingsCombo`(UE `bSimpleComboBox` — 앞 단추의 선택지 콤보), 메시 편집기 재임포트가 씀 |
+| 14 | 2026-12-23 | 시험에서 찾은 결함: 숨긴 Actor를 지웠다 되살리면 숨김이 풀렸다. 삭제 기록(`SubtreeRecord`)이 숨김을 쥐고 되살린 뒤 다시 건다(STD272) |
+| 15 | 2026-12-24 | 44.4.5 화면 다듬기: 서랍 도킹·Settings 아이콘 단추, `SimpleLabelButton`, `EnableEllipsis`, 콤보 `emptyText`, 넘침 단추 모양, 탭 아이콘 |
+| 16 | 2026-12-24 | 44.4.5 11–13: `ShellStatusRow`(좁으면 상태 글·도구 막대 순으로 줄임), 고급 행·메뉴 위젯 이름·Restore Assets 정렬, 읽기 전용 값·탭 이름 말줄임, 여백, 목록 머리 남는 자리 바탕, "Actor Enabled", 머티리얼 미리보기 준비 글, 노드 제목 띠 그리는 순서, 축 색 막대 최소 1픽셀 |
+| 17 | 2026-12-24 | 44.4.1 1: `MenuEntryDesc::settingsCombo`(UE `bSimpleComboBox` — 앞 단추의 선택지 콤보), 메시 편집기 재임포트가 씀 |

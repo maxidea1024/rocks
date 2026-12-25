@@ -58,6 +58,8 @@ struct ToolBarBlock {
     // ComboButton 블록이 앞 단추의 선택지 콤보다(AddSettingsComboButton — 툴바에서는 세로 말줄임만,
     // 넘침 메뉴에서는 label 하위 메뉴).
     bool settings = false;
+    // ComboButton 블록이 아래 화살표를 보이는가다(SetNextBlockDownArrow).
+    bool downArrow = true;
     // Widget 블록의 factory다.
     SharedPtr<ToolBarWidgetFactory> widget{};
 };

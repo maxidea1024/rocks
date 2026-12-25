@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../Curves/CurveInfoEdits.h"
+#include "../Curves/CurveInfoState.h"
 #include "../MeshSettingsServices.h"
 #include "SkeletonCommands.h"
 #include "SkeletonDetailsTab.h"
@@ -70,6 +72,9 @@ public:
         EditorPackageSet* packages = nullptr;
         const EditorCommands* commands = nullptr;
         AssetEditorWindow* window = nullptr;
+        // Details 탭이 소켓과 함께 보일 커브다. 없어도 된다.
+        SharedPtr<CurveInfoState> curves{};
+        SharedPtr<CurveInfoEdits> curveEdits{};
         // 클립보드다. 시험이 바꾼다.
         ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
                               .writeClipboardText = &platform::WriteClipboardText};
@@ -117,7 +122,7 @@ public:
         return tab_;
     }
 
-    // 고른 본과 소켓의 값 탭이다.
+    // 고른 본과 소켓, 커브의 값 탭이다.
     const SharedPtr<SkeletonDetailsTab>& DetailsTab() const noexcept {
         return detailsTab_;
     }

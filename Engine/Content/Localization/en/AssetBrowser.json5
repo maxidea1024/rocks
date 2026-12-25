@@ -500,6 +500,15 @@
     "AssetBrowser.Settings.ShowEngineContent": {
       "source": "Show Engine Content"
     },
+    "AssetBrowser.Settings.ThumbnailSize": {
+      "source": "Thumbnail Size"
+    },
+    "AssetBrowser.Settings.ThumbnailSizeToolTip": {
+      "source": "Adjust the size of thumbnails. You can also hold Ctrl and turn the mouse wheel over the tiles."
+    },
+    "AssetBrowser.Settings.Thumbnails": {
+      "source": "Thumbnails"
+    },
     "AssetBrowser.Settings.Tiles": {
       "source": "Tiles"
     },
@@ -511,6 +520,24 @@
     },
     "AssetBrowser.Sync.EngineContentShownOne": {
       "source": "To show this asset, the following setting has been changed for the active Asset Browser:\n    Show Engine Content"
+    },
+    "AssetBrowser.ThumbnailSize.Huge": {
+      "source": "Huge"
+    },
+    "AssetBrowser.ThumbnailSize.Large": {
+      "source": "Large"
+    },
+    "AssetBrowser.ThumbnailSize.Medium": {
+      "source": "Medium"
+    },
+    "AssetBrowser.ThumbnailSize.Small": {
+      "source": "Small"
+    },
+    "AssetBrowser.ThumbnailSize.Tiny": {
+      "source": "Tiny"
+    },
+    "AssetBrowser.ThumbnailSize.XLarge": {
+      "source": "X Large"
     },
     "AssetBrowser.Type.Folder": {
       "source": "Folder"

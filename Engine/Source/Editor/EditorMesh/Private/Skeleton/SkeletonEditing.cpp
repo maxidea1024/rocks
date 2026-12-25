@@ -37,6 +37,8 @@ constexpr TextLiteral VirtualBoneEditFailedText =
     Loc("SkeletonTree.VirtualBone.EditFailed", "The virtual bones could not be changed.");
 constexpr TextLiteral RetargetEditFailedText =
     Loc("SkeletonTree.Retarget.EditFailed", "The retargeting modes could not be changed.");
+constexpr TextLiteral BlendProfileEditFailedText =
+    Loc("SkeletonTree.BlendProfile.EditFailed", "The blend profiles could not be changed.");
 
 bool IsBone(const SkeletonItemRef& ref) noexcept {
     return !ref.IsSocket();
@@ -257,6 +259,8 @@ Result<void> SkeletonEditing::NotifyFailed(StringView action, ErrorCode error,
         return NotifyFailed(action, error, Text(VirtualBoneEditFailedText));
     case Subject::RetargetModes:
         return NotifyFailed(action, error, Text(RetargetEditFailedText));
+    case Subject::BlendProfiles:
+        return NotifyFailed(action, error, Text(BlendProfileEditFailedText));
     }
 
     return NotifyFailed(action, error, SocketEditFailedText());

@@ -10,6 +10,7 @@
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorMaterial/EditorMaterialModuleApi.h>
 #include <EditorMesh/ClothEditSettings.generated.h>
 #include <EditorMesh/ClothEditSettings.h>
 #include <EditorMesh/ClothPaintSettings.generated.h>
@@ -79,6 +80,12 @@ public:
         }
 
         auto& loader = context.Loader();
+        auto* materials = loader.Find<EditorMaterialModuleApi>(EditorMaterialModuleApi::ModuleName);
+        if (materials == nullptr) {
+            Log::Warning(LogEditorMesh, "The mesh editors have no material editor module; "
+                                        "Find/Replace cannot change material parameters");
+        }
+
         const MeshSettingsServices settingsServices{
             .settings = loader.Find<SettingsEditorModuleApi>(SettingsEditorModuleApi::ModuleName),
             .inspector = loader.Find<InspectorModuleApi>(InspectorModuleApi::ModuleName),
@@ -89,14 +96,16 @@ public:
                          "settings and skeleton view options stay off");
         }
 
-        return registration_.Register({.extensions = shell->Extensions(),
-                                       .kinds = shell->AssetKinds(),
-                                       .commands = shell->Commands(),
-                                       .menus = shell->Menus(),
-                                       .readers = readers,
-                                       .viewports = viewports,
-                                       .settingsServices = settingsServices},
-                                      context.Lease());
+        return registration_.Register(
+            {.extensions = shell->Extensions(),
+             .kinds = shell->AssetKinds(),
+             .commands = shell->Commands(),
+             .menus = shell->Menus(),
+             .readers = readers,
+             .viewports = viewports,
+             .materialParameters = materials != nullptr ? &materials->ParameterEditor() : nullptr,
+             .settingsServices = settingsServices},
+            context.Lease());
     }
 
     void Shutdown() noexcept override {

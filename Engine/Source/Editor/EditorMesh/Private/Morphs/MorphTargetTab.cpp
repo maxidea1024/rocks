@@ -1,6 +1,7 @@
 #include "MorphTargetTab.h"
 
 #include "MorphTargetEdits.h"
+#include "MorphTargetImport.h"
 #include "MorphTargetPanel.h"
 
 #include <Core/Move.h>
@@ -15,7 +16,7 @@ MorphTargetTab::~MorphTargetTab() noexcept {
 }
 
 Result<void> MorphTargetTab::Start(StartArgs&& args) noexcept {
-    if (!args.state || !args.edits || !args.shaper) {
+    if (!args.state || !args.edits || !args.import || !args.shaper) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -56,6 +57,7 @@ Result<SharedPtr<ui::Element>> MorphTargetTab::Content() noexcept {
 
         if (auto ready = panel.Value()->Initialize({.state = args_.state,
                                                     .edits = args_.edits,
+                                                    .import = args_.import,
                                                     .commands = args_.commands,
                                                     .meshName = args_.meshName.Clone(),
                                                     .shaper = args_.shaper,

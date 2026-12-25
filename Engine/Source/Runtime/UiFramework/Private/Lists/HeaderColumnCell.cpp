@@ -1,6 +1,9 @@
 #include "HeaderColumnCell.h"
+#include "HeaderMenuIcon.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/Image.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -23,7 +26,10 @@ Result<void> HeaderColumnCell::Initialize(const SharedPtr<Element>& content,
     StackPanel::SlotArgs slots[2] = {};
     usize count = 0;
     if (content) {
-        slots[count++] = {.align = StackAlignment::Center, .content = content};
+        // 넓을 때는 제 폭 그대로이고(weight 0) 좁을 때만 줄어든다.
+        slots[count++] = {.size = {.rule = StackSizeRule::FillContent, .weight = 0},
+                          .align = StackAlignment::Center,
+                          .content = content};
     }
 
     slots[count++] = {.align = StackAlignment::Center, .content = icon.Value()};
@@ -41,6 +47,8 @@ Result<void> HeaderColumnCell::Initialize(const SharedPtr<Element>& content,
 
     row_ = row.Value();
     sortIcon_ = icon.Value();
+    content_ = content;
+    align_ = align;
     sortIcon_->SetVisibility(Visibility::Collapsed);
     return Result<void>::Success();
 }
@@ -97,6 +105,108 @@ void HeaderColumnCell::RefreshSortIcon() noexcept {
 void HeaderColumnCell::SetFixedWidth(Optional<float> width) noexcept {
     width_ = width;
     InvalidateLayout();
+}
+
+Result<void> HeaderColumnCell::SetMenu(MenuAnchor::MenuFactory&& makeMenu) noexcept {
+    if (!makeMenu.IsBound()) {
+        RemoveMenuButton();
+        return Result<void>::Success();
+    }
+
+    if (!menu_) {
+        if (auto added = AddMenuButton(); !added) {
+            return added;
+        }
+    }
+
+    menu_->SetMenuFactory(Move(makeMenu));
+    return Result<void>::Success();
+}
+
+Result<void> HeaderColumnCell::AddMenuButton() noexcept {
+    auto icon = SharedPtr<HeaderMenuIcon>::TryMake(allocator_, allocator_);
+    auto menu = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
+    if (!icon || !menu) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    auto ready = icon.Value()->Initialize();
+    if (ready) {
+        ready = menu.Value()->Construct({.content = icon.Value()});
+    }
+
+    if (ready) {
+        ready = menu.Value()->SetStyle(NoBorderButtonStyle());
+    }
+
+    if (ready) {
+        ready = menu.Value()->SetContentPadding({});
+    }
+
+    if (ready) {
+        ready = row_->TryAddSlot(menu.Value(), {});
+    }
+
+    if (ready && content_) {
+        // 칸이 남은 폭을 채워 단추를 오른쪽 끝으로 민다. 가운데나 끝에 맞춘 열은 그 안에서 맞춘다.
+        ready = row_->SetSlotLayout(
+            *content_,
+            {.rule = StackSizeRule::Fill,
+             .alignment = StackAlignment::Center,
+             .mainAlignment = align_ == StackAlignment::Start ? StackAlignment::Fill : align_});
+        if (!ready) {
+            (void)row_->RemoveSlot(*menu.Value());
+        }
+    }
+
+    if (!ready) {
+        return ready;
+    }
+
+    menu_ = Move(menu.Value());
+    menu_->SetFocusable(false);
+    menu_->SetOnOpenChanged(
+        Delegate<void(bool)>::CreateLambda([this](bool) noexcept { RefreshMenuButton(); }));
+    SetContentAlignment(StackAlignment::Fill, StackAlignment::Fill);
+    RefreshMenuButton();
+    return ready;
+}
+
+void HeaderColumnCell::RemoveMenuButton() noexcept {
+    if (!menu_) {
+        return;
+    }
+
+    menu_->SetOnOpenChanged({});
+    menu_->DisconnectMenu();
+    (void)row_->RemoveSlot(*menu_);
+    menu_.Reset();
+    if (content_) {
+        (void)row_->SetSlotLayout(*content_, {.alignment = StackAlignment::Center});
+    }
+
+    SetContentAlignment(align_, StackAlignment::Center);
+}
+
+void HeaderColumnCell::RefreshMenuButton() noexcept {
+    if (menu_) {
+        menu_->SetVisibility(IsHovered() || menu_->IsOpen() ? Visibility::Visible
+                                                            : Visibility::Collapsed);
+    }
+}
+
+MenuAnchor* HeaderColumnCell::MenuButton() const noexcept {
+    return menu_.Get();
+}
+
+void HeaderColumnCell::OnMouseEnter(uint32 user) noexcept {
+    Button::OnMouseEnter(user);
+    RefreshMenuButton();
+}
+
+void HeaderColumnCell::OnMouseLeave(uint32 user) noexcept {
+    Button::OnMouseLeave(user);
+    RefreshMenuButton();
 }
 
 float HeaderColumnCell::ContentWidth() const noexcept {

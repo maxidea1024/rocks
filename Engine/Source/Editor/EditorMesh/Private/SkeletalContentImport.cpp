@@ -16,6 +16,7 @@
 #include <EditorFramework/Import/ImportReport.h>
 #include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <MeshTools/Import/MeshFileReaderRegistry.h>
+#include <MeshTools/Import/MorphTargetImport.h>
 #include <MeshTools/Import/SkeletalContentImport.h>
 #include <MeshTools/Import/SkeletalSkinImport.h>
 #include <MeshTools/MeshSectionEditing.h>
@@ -461,11 +462,17 @@ Result<usize> SkeletalContentImport::ImportGeometry(StringView path, bool record
         return failed(unmatched.Error());
     }
 
+    NamePool& pool = *document_->History().Registry().Names();
+    CarriedMorphs morphs(allocator_);
     Array<StringView> previousGroups(allocator_);
     Array<uint32> unbound(allocator_);
-    auto done = ViewNames(names.View(), previousGroups);
+    auto done = CarryImportedMorphs(target_, pool, 0, file.mesh.source, morphs);
     if (done) {
-        done = WriteGeometry(file, record, previousGroups.View(), unbound);
+        done = ViewNames(names.View(), previousGroups);
+    }
+
+    if (done) {
+        done = WriteGeometry(file, record, previousGroups.View(), morphs.kept.View(), unbound);
     }
 
     if (!done) {
@@ -479,14 +486,16 @@ Result<usize> SkeletalContentImport::ImportGeometry(StringView path, bool record
                      unmatched.Value(), path);
     }
 
-    WarnUnboundCloths(allocator_, target_, *document_->History().Registry().Names(), 0,
-                      unbound.View());
-    return Result<usize>::Success(unbound.Size() + (unmatched.Value() != 0 ? 1 : 0) +
+    WarnDroppedMorphs(allocator_, pool, 0, morphs.dropped.View());
+    WarnUnboundCloths(allocator_, target_, pool, 0, unbound.View());
+    return Result<usize>::Success(morphs.dropped.Size() + unbound.Size() +
+                                  (unmatched.Value() != 0 ? 1 : 0) +
                                   ReportMeshFile(GeometrySubject, path, file, record));
 }
 
 Result<void> SkeletalContentImport::WriteGeometry(const MeshFile& file, bool record,
                                                   Span<const StringView> previousGroups,
+                                                  Span<const Name> keptMorphs,
                                                   Array<uint32>& unbound) noexcept {
     TransactionHistory& history = document_->History();
     ObjectRegistry& registry = history.Registry();
@@ -504,7 +513,8 @@ Result<void> SkeletalContentImport::WriteGeometry(const MeshFile& file, bool rec
     MeshLodImportInput input{.source = MeshSourceData(objects),
                              .groups = groups.View(),
                              .previousGroups = previousGroups,
-                             .file = MeshLodImportFile(objects)};
+                             .file = MeshLodImportFile(objects),
+                             .keptMorphs = keptMorphs};
     if (auto described = DescribeMeshInput(file, record, input); !described) {
         return described;
     }

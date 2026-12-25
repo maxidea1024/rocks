@@ -433,7 +433,10 @@ enum class AssetDiagnosticCode : uint16 {
     PlumeMeshLodBindingUnresolved,
     // 원본 LOD가 하나도 없는 정적·스킨 메시를 LOD 없이 쿠킹했다(Docs/Design/MeshAnimationAssets
     // 5.5.2절 5, 6.7.2절 — 경고, 막 만든 빈 에셋은 오류가 아니다).
-    EmptyMesh
+    EmptyMesh,
+    // 스킨 메시 재임포트의 경고다(Docs/Design/MeshEditor 17.10절 MX9f3 — detail = LOD 번호): 새
+    // 원본의 위상이 달라, 파일에서 따로 넣은 morph target을 뺐다.
+    ImportedMorphDropped
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

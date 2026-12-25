@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Optional.h>
 #include <Core/Text/StringView.h>
 #include <NodeGraph/GraphSchema.h>
 
@@ -95,6 +96,9 @@ ROCKS_MATERIALSCHEMA_API const nodegraph::PinTypeTable& MaterialPinTypes() noexc
 
 // 영어 이름이다. 범위 밖이면 "Invalid"다.
 ROCKS_MATERIALSCHEMA_API StringView MaterialPinTypeName(MaterialPinType type) noexcept;
+
+// 이름이 name인 타입이다(MaterialPinTypeName의 역 — 색인 태그에서 읽을 때). 없으면 빈 Optional이다.
+ROCKS_MATERIALSCHEMA_API Optional<MaterialPinType> FindMaterialPinType(StringView name) noexcept;
 
 // 타입 군이다. 범위 밖이면 Pending이다.
 ROCKS_MATERIALSCHEMA_API MaterialPinTypeClass
