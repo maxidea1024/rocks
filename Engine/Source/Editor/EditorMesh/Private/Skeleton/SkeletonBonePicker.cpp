@@ -6,6 +6,7 @@
 #include "SkeletonState.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Input/InputTypes.h>
 #include <Localization/Loc.h>
@@ -309,9 +310,11 @@ Result<void> SkeletonBonePicker::Arrange(const ui::Geometry& geometry) noexcept 
     }
 
     RequestFocus();
+    // 창이 좁으면 메뉴 자리가 여백보다 작을 수 있다. 음수 크기는 창 전체의 배치를 실패시킨다.
+    const Vec2 inner{math::Max(0.0f, geometry.size.x - PickerPadding * 2.0f),
+                     math::Max(0.0f, geometry.size.y - PickerPadding * 2.0f)};
     return column_->ArrangeIfNeeded(
-        geometry.MakeChild(geometry.size - Vec2{PickerPadding, PickerPadding} * 2.0f,
-                           {1, 0, 0, 1, PickerPadding, PickerPadding}, {}, {}));
+        geometry.MakeChild(inner, {1, 0, 0, 1, PickerPadding, PickerPadding}, {}, {}));
 }
 
 } // namespace rocks::editor

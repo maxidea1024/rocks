@@ -20,6 +20,7 @@ namespace skeletal_mesh_view_tool_tests_file {
 using namespace skeletal_mesh_view_test;
 using editor::MeshSectionRef;
 using editor::SkeletonSocketFilter;
+using settings_section_test::UserFolder;
 
 namespace {
 
@@ -261,7 +262,8 @@ TEST(SkeletalMeshViewTool_Focus) {
 
 // Bone Names는 그린 본의 이름을 번호와 함께 쓴다. 가상 본도 쓰고, 고른 본을 두 번 쓰지 않는다.
 TEST(SkeletalMeshViewTool_BoneNames) {
-    PaintRig rig({});
+    UserFolder folder("bone-view");
+    PaintRig rig(folder.Options());
     REQUIRE(rig.ready);
     ViewBench bench(&rig);
     REQUIRE(bench.ready);
@@ -286,7 +288,8 @@ TEST(SkeletalMeshViewTool_BoneNames) {
 
 // 이름이나 선이 너무 많으면 그것만 빼고 까닭을 화면에 쓴다.
 TEST(SkeletalMeshViewTool_TooMany) {
-    PaintRig rig({});
+    UserFolder folder("bone-view");
+    PaintRig rig(folder.Options());
     REQUIRE(rig.ready);
     ViewBench bench(&rig);
     REQUIRE(bench.ready);
@@ -383,13 +386,15 @@ TEST(SkeletalMeshViewTool_BoneSize) {
 
 // 고칠 수 없는 창에서는 본 크기를 쓰지 않는다.
 TEST(SkeletalMeshViewTool_BoneSizeReadOnly) {
-    ViewBench bench(nullptr, nullptr, false);
-    REQUIRE(bench.ready);
-    editor::BoneDrawSize& size = bench.Tool().BoneSize();
-    const usize records = bench.assets.scene.bodyDoc->History().UndoCount();
-    CHECK(!size.CanEdit());
-    size.Commit(3.0);
-    CHECK(size.Value() == 1.0 && bench.assets.scene.bodyDoc->History().UndoCount() == records);
+    {
+        ViewBench bench(nullptr, nullptr, false);
+        REQUIRE(bench.ready);
+        editor::BoneDrawSize& size = bench.Tool().BoneSize();
+        const usize records = bench.assets.scene.bodyDoc->History().UndoCount();
+        CHECK(!size.CanEdit());
+        size.Commit(3.0);
+        CHECK(size.Value() == 1.0 && bench.assets.scene.bodyDoc->History().UndoCount() == records);
+    }
 
     // 읽기 전용 문서도 같다.
     ViewBench locked;

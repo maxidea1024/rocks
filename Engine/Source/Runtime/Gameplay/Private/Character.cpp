@@ -7,6 +7,7 @@
 #include <Gameplay/Pawn.generated.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Movement/RootMotionMove.h>
 #include <World/Primitives/CapsuleComponent.generated.h>
 #include <World/Primitives/CapsuleComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
@@ -44,6 +45,23 @@ ObjectHandle Character::MovementBaseComponent() const noexcept {
     auto base = GetWorld().With<CharacterMovementComponent>(
         movement, [](CharacterMovementComponent& value) noexcept { return value.MovementBase(); });
     return base ? base.Value() : ObjectHandle{};
+}
+
+bool Character::IsPlayingRootMotion() const noexcept {
+    return HasWorld() && !FindRootMotionProvider(GetWorld(), Handle()).IsNull();
+}
+
+Result<void> Character::SetRootMotionTranslationScale(double scale) noexcept {
+    if (!math::IsFinite(scale)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    rootMotionTranslationScale_ = scale;
+    return Result<void>::Success();
+}
+
+bool Character::ConsumesRootMotion() const noexcept {
+    return !CharacterMovementHandle().IsNull();
 }
 
 Result<void> Character::InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept {

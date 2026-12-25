@@ -285,8 +285,15 @@ TEST(SkeletonDetails_Name) {
     DetailsBench bench;
     REQUIRE(bench.ready && bench.Show(OnSkeleton, "Back"));
     ui::EditableText& editor = bench.NameEditor();
-    editor.OnFocusReceived(SectionTestUser);
-    REQUIRE(editor.SetText("none"));
+    // 붉은 알림은 친 글에만 뜬다(코드가 넣은 글은 바뀜을 알리지 않는다).
+    REQUIRE(bench.app.SetFocus(SectionTestUser, editor));
+    editor.SelectAllText();
+    for (const char letter : StringView("none")) {
+        CHECK(bench.app.RouteKey(SectionTestUser,
+                                 input::InputEvent::Text(static_cast<uint32>(letter))));
+    }
+
+    REQUIRE(editor.GetText() == "none");
     CHECK(bench.Rows().TextBox(SkeletonSocketRow::Name)->HasError());
     editor.OnFocusLost(SectionTestUser);
     CHECK(!bench.Rows().TextBox(SkeletonSocketRow::Name)->HasError() &&

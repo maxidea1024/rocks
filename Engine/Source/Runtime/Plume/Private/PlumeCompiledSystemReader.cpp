@@ -13,6 +13,7 @@
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
+#include <Plume/PlumeUserNamespace.h>
 #include <PlumeVm/PlumeVmProgram.h>
 
 namespace rocks {
@@ -42,7 +43,6 @@ constexpr int32 CompiledReadNone = -1;
 // 이름 표 첫 마디다: 엔진 상수 표 이름은 Engine.·Emitter.(이미터가 주는 값)로 시작한다.
 constexpr StringView CompiledReadEnginePrefix = "Engine.";
 constexpr StringView CompiledReadEmitterPrefix = "Emitter.";
-constexpr StringView CompiledReadUserPrefix = "User.";
 // 이미터 값 엔진 이름의 첫 마디다(활성 이미터 번호가 있어야 한다 — Emitter.도 이미터 값이다).
 constexpr StringView CompiledReadEmitterEnginePrefix = "Engine.Emitter.";
 
@@ -1112,7 +1112,7 @@ Result<bool> CompiledReadNameTable(CompiledReadCursor& cursor, PlumeCompiledSyst
 
             entry = CompiledReadName{PlumeUniformSourceKind::Engine,
                                      static_cast<int32>(constant - engine.Data())};
-        } else if (name.StartsWith(CompiledReadUserPrefix, StringComparison::CaseSensitive)) {
+        } else if (name.StartsWith(PlumeUserPrefix, StringComparison::CaseSensitive)) {
             String user(detail::PlumeAllocator());
             if (!user.TryAppend(name) || !data.userNames.TryPushBack(Move(user))) {
                 return Result<bool>::Failure(ErrorCode::OutOfMemory);

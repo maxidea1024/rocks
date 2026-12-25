@@ -346,12 +346,15 @@ TEST(MeshSocketTools_EditMenu) {
 // 셸에 Generic 셋이 없으면 Warning을 남기고 명령 없이 연다. 창 내용을 놓으면 명령은 모두 꺼지고
 // 문서를 따라가지 않는다. 스킨 메시 창에는 소켓 도구가 없다.
 TEST(MeshSocketTools_Lifetime) {
-    WarningCapture warnings;
-    ToolBench without(false);
-    REQUIRE(without.ready);
-    CHECK(warnings.Take() == 1u);
-    CHECK(!without.Tools().Commands());
-    CHECK(without.Sockets().Create() && without.SocketCount() == 4u);
+    {
+        WarningCapture warnings;
+        ToolBench without(false);
+        REQUIRE(without.ready);
+        // viewport도 없는 명령 셋을 하나 알린다.
+        CHECK(warnings.Take() == 2u);
+        CHECK(!without.Tools().Commands());
+        CHECK(without.Sockets().Create() && without.SocketCount() == 4u);
+    }
 
     ToolBench bench;
     REQUIRE(bench.ready);

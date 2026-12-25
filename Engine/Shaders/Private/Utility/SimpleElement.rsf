@@ -52,6 +52,10 @@ SimpleElementVaryings SimpleElementVertex(SimpleElementAttributes input) {
     return output;
 }
 
+// 같은 그룹을 가리는 삼각형의 깊이만 쓰는 pass(39.5f절)의 빈 PS다.
+void SimpleElementDepthPixel() {
+}
+
 #if SIMPLE_ELEMENT_HIT_PROXY
 // 요소 id와 섹션(늘 0)이다.
 struct SimpleElementHitProxyTargets {

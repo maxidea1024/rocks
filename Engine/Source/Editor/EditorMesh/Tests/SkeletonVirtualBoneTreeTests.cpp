@@ -182,6 +182,15 @@ TEST(SkeletonBonePicker_ShowsTheSkeletonBones) {
     CHECK(picker->List()->RowCount() == 2 && picker->FindRow("handle") != nullptr);
 }
 
+// 창이 좁아 메뉴를 놓을 자리가 여백보다 작아도 창의 배치는 이어진다.
+TEST(SkeletonBonePicker_NarrowWindow) {
+    PickerBench bench;
+    REQUIRE(bench.ready);
+    bench.windowSize = {320.0f, 900.0f};
+    bench.Frames();
+    CHECK(bench.OpenPicker(StringView("root")) != nullptr);
+}
+
 // 행을 누르면 그 본을 타깃으로 더하고 메뉴를 모두 닫는다. 더한 것이 보이고 골라져 있다.
 TEST(SkeletonBonePicker_Click) {
     PickerBench bench;

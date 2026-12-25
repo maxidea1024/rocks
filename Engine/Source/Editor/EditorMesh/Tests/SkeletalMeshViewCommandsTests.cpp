@@ -25,6 +25,7 @@
 namespace skeletal_mesh_view_commands_tests_file {
 
 using namespace skeletal_mesh_view_test;
+using settings_section_test::UserFolder;
 
 namespace {
 
@@ -195,7 +196,8 @@ struct CommandBench : PreviewToolBarMenus, ViewBench {
 
 // 그리는 본과 로컬 축은 하나씩만 골라지고 사용자 설정에 저장된다.
 TEST(SkeletalMeshViewCommands_Modes) {
-    PaintRig rig({});
+    UserFolder folder("bone-view-commands");
+    PaintRig rig(folder.Options());
     REQUIRE(rig.ready);
     CommandBench bench(&rig);
     REQUIRE(bench.ready);
@@ -225,7 +227,8 @@ TEST(SkeletalMeshViewCommands_Modes) {
 
 // Shift+B는 None과 All을 오간다. 다른 보기에서 누르면 먼저 끈다.
 TEST(SkeletalMeshViewCommands_ToggleBones) {
-    PaintRig rig({});
+    UserFolder folder("bone-view-commands");
+    PaintRig rig(folder.Options());
     REQUIRE(rig.ready);
     CommandBench bench(&rig);
     REQUIRE(bench.ready);
@@ -263,7 +266,8 @@ TEST(SkeletalMeshViewCommands_WithoutSettings) {
 
 // Show 메뉴에는 Bones 펼침 하나가 있고, 그 안의 줄과 표시가 UE와 같다. 본 크기 칸은 메시를 고친다.
 TEST(SkeletalMeshViewCommands_BonesMenu) {
-    PaintRig rig({});
+    UserFolder folder("bone-view-commands");
+    PaintRig rig(folder.Options());
     REQUIRE(rig.ready);
     CommandBench bench(&rig);
     REQUIRE(bench.ready);

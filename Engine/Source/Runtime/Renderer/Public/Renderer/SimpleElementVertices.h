@@ -74,12 +74,20 @@ struct SimpleElementBatch {
     Array<SimpleElementRange> occluders;
 };
 
-// view 하나의 정점이다([수집][깊이 그룹]).
+// hit proxy 그림에서 메시 위에 덮는 요소(RenderSimpleElementSet::hitProxyOnTop)의 묶음 번호와, 깊이
+// 그룹까지 더한 묶음 수다(49.8절 2). 화면 정점에는 이 묶음이 비어 있다.
+inline constexpr uint32 SimpleElementHitProxyTopLayer = RenderDepthGroupCount;
+inline constexpr uint32 SimpleElementLayerCount = RenderDepthGroupCount + 1;
+
+// view 하나의 정점이다([수집][깊이 그룹 또는 SimpleElementHitProxyTopLayer]).
 struct SimpleElementViewVertices {
     explicit SimpleElementViewVertices(Allocator& allocator) noexcept
-        : batches{{SimpleElementBatch(allocator), SimpleElementBatch(allocator)},
-                  {SimpleElementBatch(allocator), SimpleElementBatch(allocator)},
-                  {SimpleElementBatch(allocator), SimpleElementBatch(allocator)}} {
+        : batches{{SimpleElementBatch(allocator), SimpleElementBatch(allocator),
+                   SimpleElementBatch(allocator)},
+                  {SimpleElementBatch(allocator), SimpleElementBatch(allocator),
+                   SimpleElementBatch(allocator)},
+                  {SimpleElementBatch(allocator), SimpleElementBatch(allocator),
+                   SimpleElementBatch(allocator)}} {
     }
 
     SimpleElementBatch& At(RenderSimpleElementCollection collection,
@@ -92,16 +100,25 @@ struct SimpleElementViewVertices {
         return batches[static_cast<uint32>(collection)][static_cast<uint32>(group)];
     }
 
+    // 그 수집에서 hit proxy 그림이 메시 위에 덮는 묶음이다.
+    SimpleElementBatch& HitProxyTop(RenderSimpleElementCollection collection) noexcept {
+        return batches[static_cast<uint32>(collection)][SimpleElementHitProxyTopLayer];
+    }
+
+    const SimpleElementBatch& HitProxyTop(RenderSimpleElementCollection collection) const noexcept {
+        return batches[static_cast<uint32>(collection)][SimpleElementHitProxyTopLayer];
+    }
+
     void Clear() noexcept;
     bool IsEmpty() const noexcept;
     uint32 VertexCount() const noexcept;
 
-    SimpleElementBatch batches[RenderSimpleElementCollectionCount][RenderDepthGroupCount];
+    SimpleElementBatch batches[RenderSimpleElementCollectionCount][SimpleElementLayerCount];
 };
 
 // 집합이 그릴 수 있는 값인가다(유한한 좌표·두께·크기, 두께 ≥ 0, 크기 ≥ 1, sprite 텍스처 있음·
-// 기준값 [0, 1], 삼각형 꼭짓점 유한, occludesGroup은 Debug·Editor Foreground만). 모르는 view는
-// 호출자가 본다.
+// 기준값 [0, 1], 삼각형 꼭짓점 유한, occludesGroup은 Debug·Editor Foreground만, hitProxyOnTop은
+// Foreground만). 모르는 view는 호출자가 본다.
 ROCKS_RENDERER_API bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept;
 
 // 정점을 만드는 투영이다. Jittered는 TAA jitter가 든 view 행렬(장면 안에 그려 TAA를 거치는 수집),
@@ -141,7 +158,8 @@ struct SimpleElementHitProxyBuild {
 
 // hitProxy가 0이 아닌 요소만 편집 hit proxy 정점으로 out 뒤에 붙인다(49.8절 SP-RN2c — UE
 // FBatchedElements::Draw(bHitTesting)). 색 칸은 id | EditorPickElementMarker(R = 하위 byte)이고
-// 투영은 jitter 없는 행렬, pixelSize는 hit proxy 대상 크기다. 나머지 규칙(수집·view·상한)은
+// 투영은 jitter 없는 행렬, pixelSize는 hit proxy 대상 크기다. hitProxyOnTop
+// 집합은 Foreground 대신 HitProxyTop 묶음에 붙인다. 나머지 규칙(수집·view·상한)은
 // BuildSimpleElementVertices와 같다.
 //
 // 사용 예(렌더러 — picking 요청이 있는 편집 view):

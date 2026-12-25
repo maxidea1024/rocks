@@ -101,6 +101,35 @@ void CaptureBonePicker(const SkeletonTreePanel& panel, const PanelSelfCheckConte
     add.Close();
 }
 
+// 지금 열린 Show 메뉴의 Bones 항목이다. 메뉴가 닫혀 있으면 null이다.
+ui::MenuRow* FindBonesRow(MeshEditorWindow& window) noexcept {
+    ui::ToolBarComboButton* const show = FindViewportShowCombo(*window.Viewport());
+    return show != nullptr && show->IsOpen() ? FindRow(show->MenuContent(), BonesMenuLabel)
+                                             : nullptr;
+}
+
+// Show 메뉴에서 Bones 하위 메뉴를 열어 찍는다. 툴바는 viewport 안에 있다. 앞의 검사가 툴바를 다시
+// 짓게 했으면 다음 프레임에 단추가 바뀌므로, 먼저 그리고 그린 뒤에는 단추와 항목을 다시 찾는다.
+void CaptureBonesMenu(MeshEditorWindow& window, const PanelSelfCheckContext& context,
+                      bool& passed) noexcept {
+    const bool drawn = DrawViewportScene(context);
+    ui::ToolBarComboButton* const show = FindViewportShowCombo(*window.Viewport());
+    ui::MenuRow* const closed =
+        drawn && show != nullptr && show->Open().IsOk() && context.drawFrames.Execute()
+            ? FindBonesRow(window)
+            : nullptr;
+    if (Expect(closed != nullptr, "the Show menu opens", passed)) {
+        const bool opened = closed->OpenSubMenuFocused(0).IsOk() && context.drawFrames.Execute();
+        const ui::MenuRow* const bones = opened ? FindBonesRow(window) : nullptr;
+        Expect(bones != nullptr && bones->IsOpen() && context.capture.Execute(BonesMenuCaptureName),
+               "the capture of the Bones menu is written", passed);
+    }
+
+    if (ui::ToolBarComboButton* const opened = FindViewportShowCombo(*window.Viewport())) {
+        opened->Close();
+    }
+}
+
 } // namespace
 
 } // namespace skeleton_self_check_file
@@ -182,22 +211,7 @@ bool CheckSkeletalMeshView(MeshEditorWindow& window,
     }
 
     selection.Clear();
-
-    // 툴바는 viewport 안에 있다.
-    ui::ToolBarComboButton* const show = FindViewportShowCombo(*window.Viewport());
-    if (Expect(show != nullptr && show->Open().IsOk() && context.drawFrames.Execute() &&
-                   show->IsOpen(),
-               "the Show menu opens", passed)) {
-        ui::MenuRow* const bones = FindRow(show->MenuContent(), BonesMenuLabel);
-        Expect(bones != nullptr && bones->OpenSubMenuFocused(0).IsOk() &&
-                   context.drawFrames.Execute() && bones->IsOpen() &&
-                   context.capture.Execute(BonesMenuCaptureName),
-               "the capture of the Bones menu is written", passed);
-        if (ui::ToolBarComboButton* const opened = FindViewportShowCombo(*window.Viewport())) {
-            opened->Close();
-        }
-    }
-
+    CaptureBonesMenu(window, context, passed);
     return Expect(DrawViewportScene(context) && tool->Overlay()->Names().IsEmpty(),
                   "the viewport draws without a selection", passed) &&
            passed;

@@ -6,6 +6,7 @@
 #include "MeshPreviewTestSupport.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorViewport/EditorPreviewAssets.h>
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportCommands.h>
@@ -65,8 +66,9 @@ struct SectionRenderer {
         return connection && scene != nullptr && scene->AttachConnection(connection.Get()).IsOk();
     }
 
-    // 바닥에 메시를 준다. 다음 Frame이 그 인스턴스를 other에 적는다.
+    // 바닥에 메시와 머티리얼을 준다. 다음 Frame이 그 인스턴스를 other에 적는다.
     bool GiveFloor(editor::EditorPreviewScene& preview) noexcept {
+        resources.Ensure(editor::PreviewFloorMaterialId).state = MaterialRenderState::Ready;
         auto given = worlds.last->With<StaticMeshComponent>(
             preview.Floor(), [this](StaticMeshComponent& component) noexcept {
                 StaticMeshLoadInfo info(allocator);

@@ -42,7 +42,8 @@ using mesh_cloth_paint_window_test::PaintWindowSettings;
 using mesh_editor_window_test::GenericCommands;
 using mesh_import_flow_test::RecordingWindow;
 
-constexpr Vec2 TreeWindow{400, 900};
+// 행의 메뉴와 그 하위 메뉴가 옆에 놓일 폭이다.
+constexpr Vec2 TreeWindow{1000, 900};
 
 inline bool IsCollapsed(const ui::Element& element) noexcept {
     return element.GetVisibility() == ui::Visibility::Collapsed;
@@ -111,8 +112,13 @@ struct TreeBench {
         for (uint32 frame = 0; frame < 4; ++frame) {
             clock.Advance(0.016);
             app.BeginFrame();
-            CHECK(app.PrepareLayout(ui::Geometry::Root(TreeWindow, {}), SectionTestDpi));
+            CHECK(app.PrepareLayout(ui::Geometry::Root(windowSize, {}), SectionTestDpi));
         }
+    }
+
+    void Paint() noexcept {
+        app.BeginFrame();
+        CHECK(app.UpdatePaintCache(ui::Geometry::Root(windowSize, {}), SectionTestDpi));
     }
 
     SkeletonTreePanel& Panel() noexcept {
@@ -173,6 +179,8 @@ struct TreeBench {
         }
 
         send(ui::PointerEventType::Move, start + Vec2{0.0f, 12.0f});
+        // 놓을 자리는 끌기가 시작된 뒤 그린 화면에서 찾는다.
+        Paint();
         send(ui::PointerEventType::Move, end);
         over();
         send(ui::PointerEventType::Up, end);
@@ -283,6 +291,7 @@ struct TreeBench {
     ui::Application app;
     UniquePtr<PaintWindowSettings> settings;
     MeshSkeletonTools tools;
+    Vec2 windowSize = TreeWindow;
     bool ready = false;
 };
 

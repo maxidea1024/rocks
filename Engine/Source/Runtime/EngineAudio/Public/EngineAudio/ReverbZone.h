@@ -8,48 +8,15 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
-#include <Meta/Annotations.h>
+#include <WorldAudioTypes/ZoneInteriorSettings.h>
 
 // 리버브 존 값이다(Docs/Design/AudioSystem 3.48.5절 AU7h2, UE AAudioVolume·FInteriorSettings·
 // FAudioVolumeSubmixOverrideSettings). ReverbZoneComponent가 만들어 AudioWorldSubsystem에 등록하고
 // 제어 쪽이 공유 참조로 읽는다.
 namespace rocks {
 
-// 영역 안팎 설정이다(UE FInteriorSettings — 볼륨 선형, LPF Hz, 시간 s). exterior는 리스너가 안일 때
-// 바깥 소리, interior는 리스너가 밖일 때 안쪽 소리에 쓴다(AU7h2b).
-ROCKS_STRUCT()
-struct ZoneInteriorSettings {
-    ROCKS_GENERATED_BODY()
-
-    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Max = 1,
-                   Help = "Volume of sounds outside the zone heard from inside.")
-    float exteriorVolume = 1.0f;
-    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Units = "Seconds",
-                   Help = "Time to fade to the exterior volume.")
-    float exteriorTime = 0.5f;
-    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Max = 20000, Units = "Hertz",
-                   DisplayName = "Exterior LPF",
-                   Help = "Low pass cutoff for sounds outside the zone heard from inside.")
-    float exteriorLowPassFrequency = MaxAttenuationFilterFrequency;
-    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Units = "Seconds",
-                   DisplayName = "Exterior LPFTime",
-                   Help = "Time to fade to the exterior low pass cutoff.")
-    float exteriorLowPassTime = 0.5f;
-    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Max = 1,
-                   Help = "Volume of sounds inside the zone heard from outside.")
-    float interiorVolume = 1.0f;
-    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Units = "Seconds",
-                   Help = "Time to fade to the interior volume.")
-    float interiorTime = 0.5f;
-    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Max = 20000, Units = "Hertz",
-                   DisplayName = "Interior LPF",
-                   Help = "Low pass cutoff for sounds inside the zone heard from outside.")
-    float interiorLowPassFrequency = MaxAttenuationFilterFrequency;
-    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Units = "Seconds",
-                   DisplayName = "Interior LPFTime",
-                   Help = "Time to fade to the interior low pass cutoff.")
-    float interiorLowPassTime = 0.5f;
-};
+static_assert(MaxInteriorLowPassFrequency == MaxAttenuationFilterFrequency,
+              "the interior low pass range matches the attenuation filters");
 
 // 영역 안에서 버스 효과 체인을 바꾼다(UE FAudioVolumeSubmixOverrideSettings — chain이 비면 건너뜀).
 struct ZoneBusOverrideValue {

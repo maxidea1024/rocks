@@ -117,6 +117,11 @@ struct RenderSimpleElementSet {
     // 삼각형을 그린 순서와 무관하게 앞의 것이 보이게 한다). Debug·Editor 수집의 Foreground에만
     // 쓴다. 다른 자리에 켜면 집합이 잘못된 것이라 그리지 않는다.
     bool occludesGroup = false;
+    // 편집 hit proxy 그림도 메시 위에 덮는가다(49.8절 2 — UE View.TopBatchedViewElements). 화면이
+    // 직접 그린 요소(편집기의 본·손잡이 — 화면에 보이는 대로 골라진다)가 켠다. 끄면 컴포넌트
+    // 시각화처럼 메시에 가린 자리는 골라지지 않는다(UE SimpleElementCollector). Foreground에만
+    // 쓴다. 다른 자리에 켜면 집합이 잘못된 것이라 그리지 않는다.
+    bool hitProxyOnTop = false;
 };
 
 } // namespace rocks::render

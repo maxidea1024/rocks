@@ -690,8 +690,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize VolumetricFogTypeCount = 4;
         // 단순 요소 VS 하나, PS 퍼뮤테이션 여섯(출력 부호화 둘·hit proxy 하나 × sprite — 39.5a절
         // RS13a·39.5c절 RS13c·49.8절 SP-RN2c), 합성 PS 퍼뮤테이션 넷(sprite × 그룹
-        // 깊이 — 39.5f절, 모든 경로)이다.
-        constexpr usize SimpleElementTypeCount = 11;
+        // 깊이)과 그룹 깊이 pass의 빈 PS 하나(39.5f절, 모든 경로)다.
+        constexpr usize SimpleElementTypeCount = 12;
         // 그림자 캐시 복사 PS 하나(43.5c절 BW3a — 모든 경로)다.
         constexpr usize ShadowCacheCopyTypeCount = 1;
         // 광선 축 PS 다섯(40.5g절 LS1b — 모든 경로)이다.

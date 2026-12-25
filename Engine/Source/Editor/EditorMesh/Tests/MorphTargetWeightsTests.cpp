@@ -28,6 +28,7 @@ Name Intern(NamePool& names, StringView text) noexcept {
 TEST(MorphTargetWeights_SetAndRemove) {
     SystemAllocator allocator;
     NamePool names(allocator);
+    REQUIRE(names.Initialize());
     MorphTargetWeights weights(allocator);
     const Name both[] = {Intern(names, "Smile"), Intern(names, "Blink")};
     const Name smile = both[0];
@@ -52,6 +53,7 @@ TEST(MorphTargetWeights_SetAndRemove) {
 TEST(MorphTargetWeights_OutOfMemoryChangesNothing) {
     SystemAllocator allocator;
     NamePool names(allocator);
+    REQUIRE(names.Initialize());
     test::NFailAllocator failing(allocator);
     MorphTargetWeights weights(failing);
     const Name both[] = {Intern(names, "Smile"), Intern(names, "Blink")};

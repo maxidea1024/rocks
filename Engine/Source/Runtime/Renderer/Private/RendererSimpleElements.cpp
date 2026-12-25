@@ -27,9 +27,11 @@ constexpr uint32 SimpleElementClipLocation = 0;
 constexpr uint32 SimpleElementColorLocation = 1;
 constexpr uint32 SimpleElementTexcoordLocation = 2;
 constexpr uint32 SimpleElementAttributeCount = 3;
-// 텍스처 없는 그리기 수 상한(수집 셋 × (World 선·삼각형 + Foreground 두 번 × 선·삼각형))이다.
-// sprite run 그리기는 그 위에 더한다.
-constexpr uint32 MaxSimpleElementUntexturedDraws = RenderSimpleElementCollectionCount * 6;
+// 묶음을 그리는 단계의 최대 수다(hit proxy — World, Foreground, 덮는 묶음 두 번)와 텍스처 없는
+// 그리기 수 상한(수집 셋 × 단계 × 선·삼각형)이다. sprite run 그리기는 그 위에 더한다.
+constexpr uint32 MaxSimpleElementSteps = 4;
+constexpr uint32 MaxSimpleElementUntexturedDraws =
+    RenderSimpleElementCollectionCount * MaxSimpleElementSteps * 2;
 
 // 깊이 방식이다: 시험(GreaterEqual)·쓰기, Always·쓰기.
 enum class SimpleDepthMode : uint8 {
@@ -282,12 +284,19 @@ Result<GraphTexture> AddSimpleElementGroupDepthPass(RenderGraph& graph, Pipeline
                                                     Span<SimpleElementRange> ranges,
                                                     IntVec2 size) noexcept {
     using ResultType = Result<GraphTexture>;
+    // 파이프라인에는 PS가 꼭 있어야 한다. 이 PS는 아무것도 쓰지 않는다.
+    auto pixel = shaders.FindEntry(SimpleElementDepthPixelType.hash, shader::NoVertexInputType, 0);
+    if (!pixel) {
+        return ResultType::Failure(ErrorCode::NotFound);
+    }
+
     graphics::VertexAttribute attributes[SimpleElementAttributeCount];
     graphics::VertexStream stream;
     FillSimpleElementLayout(attributes, stream);
     GraphicsPipelineRequest request;
     request.set = &shaders;
     request.vertexEntry = vertexEntry;
+    request.pixelEntry = pixel.Value();
     request.state.layout.attributes =
         Span<const graphics::VertexAttribute>(attributes, SimpleElementAttributeCount);
     request.state.layout.streams = Span<const graphics::VertexStream>(&stream, 1);
@@ -434,7 +443,7 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
         return cache.FindOrCreate(request);
     };
 
-    // 정점을 그리기 순(World → Foreground Always → Foreground 시험)으로 한 버퍼에 잇는다.
+    // 정점을 묶음 차례로 한 버퍼에 잇는다.
     const bool spritesDrawable = HasSimpleElementTextureSource(inputs.textures);
     const usize runCount =
         spritesDrawable ? SimpleSpriteRunCount(*inputs.vertices, inputs.collectionMask) : 0;
@@ -443,7 +452,7 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
         return Result<void>::Failure(record.Error());
     }
 
-    // sprite run은 Foreground에서 두 번 그린다(그 묶음의 선·삼각형과 같다).
+    // sprite run은 덮는 묶음에서 두 번 그린다(그 묶음의 선·삼각형과 같다).
     auto drawStorage = graph.Arena().TryNewArray<SimpleElementDraw>(
         MaxSimpleElementUntexturedDraws + runCount * 2);
     if (!drawStorage) {
@@ -454,7 +463,7 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
     record.Value()->sprite = spriteSlots.Value();
 
     const uint32 total = inputs.vertices->VertexCount();
-    // Foreground는 두 번 그리므로 정점은 한 번만 싣고 그리기 둘이 같은 구간을 쓴다.
+    // 두 번 그리는 묶음도 정점은 한 번만 싣고 그리기 둘이 같은 구간을 쓴다.
     auto bytes =
         graph.Arena().TryNewArray<uint8>(static_cast<usize>(total) * SimpleElementVertexStride);
     if (!bytes) {
@@ -474,11 +483,11 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
         uint32 first = 0;
         uint32 count = 0;
     };
-    Range lines[RenderSimpleElementCollectionCount][RenderDepthGroupCount];
-    Range triangles[RenderSimpleElementCollectionCount][RenderDepthGroupCount];
-    Range sprites[RenderSimpleElementCollectionCount][RenderDepthGroupCount];
+    Range lines[RenderSimpleElementCollectionCount][SimpleElementLayerCount];
+    Range triangles[RenderSimpleElementCollectionCount][SimpleElementLayerCount];
+    Range sprites[RenderSimpleElementCollectionCount][SimpleElementLayerCount];
     for (uint32 collection = 0; collection < RenderSimpleElementCollectionCount; ++collection) {
-        for (uint32 group = 0; group < RenderDepthGroupCount; ++group) {
+        for (uint32 group = 0; group < SimpleElementLayerCount; ++group) {
             const SimpleElementBatch& batch = inputs.vertices->batches[collection][group];
             lines[collection][group] = {append(batch.lines),
                                         static_cast<uint32>(batch.lines.Size())};
@@ -542,35 +551,42 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
     };
     const uint32 world = static_cast<uint32>(RenderDepthGroup::World);
     const uint32 foreground = static_cast<uint32>(RenderDepthGroup::Foreground);
-    const SimpleDepthMode modes[3] = {SimpleDepthMode::Test, SimpleDepthMode::Always,
-                                      SimpleDepthMode::Test};
-    const uint32 groups[3] = {world, foreground, foreground};
-    for (uint32 step = 0; step < 3; ++step) {
-        // hit proxy pass는 UE 수집기 단순 요소처럼 Foreground도 깊이 시험만 한다
-        // (SceneHitProxyRendering.cpp:478–482 — 덮어 그리기는 view의 Top 요소만이다, 49.8절 2).
-        if (inputs.hitProxy && modes[step] == SimpleDepthMode::Always) {
-            continue;
-        }
-
+    // 덮는 묶음은 두 번 그린다: 앞의 물체를 덮어쓴 뒤, 그 묶음 안의 앞뒤를 맞춘다. 화면 그림은
+    // Foreground가 덮고, hit proxy 그림은 UE 수집기 단순 요소처럼 Foreground는 깊이 시험만 하고
+    // view가 직접 그린 요소만 덮는다(SceneHitProxyRendering.cpp:478–482·529–573, 49.8절 2).
+    struct Step {
+        uint32 layer = 0;
+        SimpleDepthMode mode = SimpleDepthMode::Test;
+    };
+    const Step sceneSteps[] = {{world, SimpleDepthMode::Test},
+                               {foreground, SimpleDepthMode::Always},
+                               {foreground, SimpleDepthMode::Test}};
+    const Step hitProxySteps[MaxSimpleElementSteps] = {
+        {world, SimpleDepthMode::Test},
+        {foreground, SimpleDepthMode::Test},
+        {SimpleElementHitProxyTopLayer, SimpleDepthMode::Always},
+        {SimpleElementHitProxyTopLayer, SimpleDepthMode::Test}};
+    for (const Step& step :
+         inputs.hitProxy ? Span<const Step>(hitProxySteps) : Span<const Step>(sceneSteps)) {
         for (uint32 collection = 0; collection < RenderSimpleElementCollectionCount; ++collection) {
             if ((inputs.collectionMask & (1u << collection)) == 0) {
                 continue;
             }
 
-            if (auto added = addDraw(lines[collection][groups[step]],
-                                     graphics::PrimitiveTopology::LineList, modes[step]);
+            if (auto added = addDraw(lines[collection][step.layer],
+                                     graphics::PrimitiveTopology::LineList, step.mode);
                 !added) {
                 return added;
             }
 
-            if (auto added = addDraw(triangles[collection][groups[step]],
-                                     graphics::PrimitiveTopology::TriangleList, modes[step]);
+            if (auto added = addDraw(triangles[collection][step.layer],
+                                     graphics::PrimitiveTopology::TriangleList, step.mode);
                 !added) {
                 return added;
             }
 
-            if (auto added = addSprites(inputs.vertices->batches[collection][groups[step]],
-                                        sprites[collection][groups[step]], modes[step]);
+            if (auto added = addSprites(inputs.vertices->batches[collection][step.layer],
+                                        sprites[collection][step.layer], step.mode);
                 !added) {
                 return added;
             }

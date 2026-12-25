@@ -117,7 +117,10 @@ TEST(SkeletonSocketTree_ClearsTheSearch) {
 
     // 고르지 않았으면 더할 수 없다.
     bench.State().Selection().Clear();
-    CHECK(!add->IsEnabled());
+    auto without = bench.Panel().MakeNewMenu();
+    REQUIRE(without);
+    const ui::MenuRow* const off = TreeBench::Entry(without.Value().Get(), "Add Socket");
+    CHECK(off != nullptr && !off->IsEnabled());
 }
 
 // 메뉴의 묶음과 항목은 고른 것을 따른다.

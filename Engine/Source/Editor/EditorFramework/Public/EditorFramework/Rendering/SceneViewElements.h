@@ -132,6 +132,8 @@ public:
             set.group = source.group;
             set.view = view;
             set.occludesGroup = source.occluders;
+            // 화면이 직접 그린 앞쪽 요소는 메시 안에 있어도 보이는 대로 골라진다.
+            set.hitProxyOnTop = source.group == render::RenderDepthGroup::Foreground;
             set.triangles = source.occluders ? OccluderTriangles() : Triangles(source.group);
             if (!source.occluders) {
                 set.lines = Lines(source.group);

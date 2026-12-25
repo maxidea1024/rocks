@@ -15,7 +15,8 @@ namespace {
 
 // 이름 칸과 값 칸의 비율과 여백이다(UE SSplitter 0.3·0.7, 왼쪽 여백 16·12).
 constexpr float ClothFieldNameShare = 0.3f;
-constexpr float ClothFieldValueShare = 0.7f;
+// 메뉴 안 설정 판의 이름 칸 몫이다. 최소 폭 300에서 "Remove from Mesh"가 들어간다.
+constexpr float ClothPanelNameShare = 0.45f;
 constexpr float ClothFieldNameInset = 16.0f;
 constexpr float ClothFieldValueInset = 12.0f;
 constexpr float ClothFieldRowGap = 2.0f;
@@ -23,12 +24,9 @@ constexpr float ClothFieldRowGap = 2.0f;
 constexpr float ClothPanelPadding = 2.0f;
 constexpr float ClothPanelHeadingGap = 4.0f;
 
-} // namespace
-
-Result<void> AddClothFieldRow(ui::StackPanel& rows, Allocator& allocator,
-                              const SharedPtr<ui::TextShaper>& shaper, const Text& name,
-                              const Text& toolTip, const SharedPtr<ui::Element>& value,
-                              bool fill) noexcept {
+Result<void> AddRow(ui::StackPanel& rows, Allocator& allocator,
+                    const SharedPtr<ui::TextShaper>& shaper, const Text& name, const Text& toolTip,
+                    const SharedPtr<ui::Element>& value, bool fill, float nameShare) noexcept {
     auto line =
         SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, ui::StackDirection::Horizontal);
     auto label = ui::MakePlainLabel(allocator, shaper, name, ui::NormalFontSize);
@@ -47,7 +45,7 @@ Result<void> AddClothFieldRow(ui::StackPanel& rows, Allocator& allocator,
 
     if (made) {
         made = line.Value()->TryAddSlot(label.Value(), {.rule = ui::StackSizeRule::Fill,
-                                                        .weight = ClothFieldNameShare,
+                                                        .weight = nameShare,
                                                         .before = ClothFieldNameInset,
                                                         .alignment = ui::StackAlignment::Center});
     }
@@ -55,7 +53,7 @@ Result<void> AddClothFieldRow(ui::StackPanel& rows, Allocator& allocator,
     if (made) {
         made = line.Value()->TryAddSlot(
             value, {.rule = ui::StackSizeRule::Fill,
-                    .weight = ClothFieldValueShare,
+                    .weight = 1.0f - nameShare,
                     .before = ClothFieldValueInset,
                     .after = ClothFieldNameInset,
                     .alignment = ui::StackAlignment::Center,
@@ -67,6 +65,22 @@ Result<void> AddClothFieldRow(ui::StackPanel& rows, Allocator& allocator,
     }
 
     return rows.TryAddSlot(line.Value(), {.before = ClothFieldRowGap, .after = ClothFieldRowGap});
+}
+
+} // namespace
+
+Result<void> AddClothFieldRow(ui::StackPanel& rows, Allocator& allocator,
+                              const SharedPtr<ui::TextShaper>& shaper, const Text& name,
+                              const Text& toolTip, const SharedPtr<ui::Element>& value,
+                              bool fill) noexcept {
+    return AddRow(rows, allocator, shaper, name, toolTip, value, fill, ClothFieldNameShare);
+}
+
+Result<void> AddClothPanelRow(ui::StackPanel& rows, Allocator& allocator,
+                              const SharedPtr<ui::TextShaper>& shaper, const Text& name,
+                              const Text& toolTip, const SharedPtr<ui::Element>& value,
+                              bool fill) noexcept {
+    return AddRow(rows, allocator, shaper, name, toolTip, value, fill, ClothPanelNameShare);
 }
 
 Result<void> AddClothHeading(ui::StackPanel& rows, Allocator& allocator,

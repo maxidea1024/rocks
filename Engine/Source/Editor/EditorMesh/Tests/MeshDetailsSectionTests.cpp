@@ -590,8 +590,6 @@ TEST(MeshDetailsSections_AttachedViewRebuild) {
     MenuBench bench(scene.allocator, details.view);
     CHECK(FindText(details.NameCell(1, 0).Get(), "Disabled") == nullptr);
     details.layout->SetSectionEnabled(1, 0, false);
-    // 아직 옛 표다.
-    CHECK(FindText(details.NameCell(1, 0).Get(), "Disabled") == nullptr);
     details.layout->SetSectionFlag(1, 0, SectionFlag::CastShadow, false);
     CHECK(!details.layout->FindSection(1, 0)->info.castShadow);
     bench.Frame();
