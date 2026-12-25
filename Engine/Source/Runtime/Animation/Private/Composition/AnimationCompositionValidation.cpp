@@ -286,7 +286,7 @@ Result<void> CheckBlend(ObjectRegistry& registry, const ObjectAccessContext& acc
         return Invalid(failure, Issue::BlendEasingRange, index);
     }
 
-    if (static_cast<uint32>(blend.mode) >= AnimationBlendModeCount) {
+    if (static_cast<uint32>(blend.mode) >= CompositionBlendModeCount) {
         return Invalid(failure, Issue::BlendModeRange, index);
     }
 

@@ -28,7 +28,7 @@ struct AnimationCompositionBlend {
     float time = 0.25f;              // 초
     BlendEasing easing = BlendEasing::Hermite;
     ObjectRef<FloatCurveAsset> customCurve;   // easing이 Custom일 때
-    AnimationBlendMode mode = AnimationBlendMode::Standard;   // Inertial이면 관성 블렌드(7.4절)
+    CompositionBlendMode mode = CompositionBlendMode::Standard;   // Inertial이면 관성 블렌드(7.4절)
     Name boneProfile;                // 스켈레톤의 본별 블렌드 프로필(7.3절). 비어 있으면 쓰지 않는다
 };
 ```

@@ -22,7 +22,7 @@ TEST(CompositionData_Read) {
     REQUIRE(fixture.ready);
     fixture.scene.Value()->blendIn.boneProfile = fixture.scene.N("FastHead");
     fixture.scene.Value()->blendOut.boneProfile = fixture.scene.N("SoftSpine");
-    fixture.scene.Value()->blendOut.mode = AnimationBlendMode::Inertial;
+    fixture.scene.Value()->blendOut.mode = CompositionBlendMode::Inertial;
     fixture.scene.Value()->timeStretchCurve = fixture.scene.N("heat");
     REQUIRE(fixture.Load());
     AnimationCompositionData data(fixture.env.allocator);
@@ -65,8 +65,8 @@ TEST(CompositionData_Read) {
           data.blendOut.customCurve.Evaluate(1.0f) == 1.0f);
     CHECK(data.blendIn.boneProfile == fixture.scene.N("FastHead") &&
           data.blendOut.boneProfile == fixture.scene.N("SoftSpine"));
-    CHECK(data.blendIn.mode == AnimationBlendMode::Standard &&
-          data.blendOut.mode == AnimationBlendMode::Inertial);
+    CHECK(data.blendIn.mode == CompositionBlendMode::Standard &&
+          data.blendOut.mode == CompositionBlendMode::Inertial);
     CHECK(data.blendOutTriggerTime == 0.75f && !data.autoBlendOut && data.rateScale == 1.5f);
     // Heat는 0초의 1에서 1초의 2까지 곧게 오른다. 세기는 0.5에서 1이고, 이웃한 표본은 0.0083 차이라
     // 하나씩 걸러 남는다.

@@ -252,9 +252,9 @@ TEST(UnrealExchangeAnimMontage_Converts) {
         CHECK(spec.blendIn.time == 0.125f && spec.blendIn.easing == BlendEasing::Linear &&
               spec.blendIn.customCurve.IsNull() && spec.blendOut.time == 0.5f &&
               spec.blendOut.easing == BlendEasing::Custom && spec.blendOut.customCurve == CurveId);
-        CHECK(spec.blendIn.mode == AnimationBlendMode::Standard &&
+        CHECK(spec.blendIn.mode == CompositionBlendMode::Standard &&
               spec.blendIn.boneProfile == "Fast" &&
-              spec.blendOut.mode == AnimationBlendMode::Inertial &&
+              spec.blendOut.mode == CompositionBlendMode::Inertial &&
               spec.blendOut.boneProfile.IsEmpty());
         CHECK(spec.blendOutTriggerTime == 0.75f && !spec.autoBlendOut && spec.rateScale == 1.5f);
 

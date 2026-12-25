@@ -1,6 +1,6 @@
 #include "SlotLayerRig.h"
 
-#include <Animation/Composition/AnimationBlendMode.h>
+#include <Animation/Composition/CompositionBlendMode.h>
 #include <AnimationRuntime/InertialOffset.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
@@ -37,11 +37,11 @@ struct InertialRig : SlotRig {
     MutableComposition Inertial(bool in, bool out, float morph = -1.0f) noexcept {
         const MutableComposition data = Pose("Body", "DefaultSlot", PlayedRoot, PlayedArm, morph);
         if (data && in) {
-            data->blendIn.mode = AnimationBlendMode::Inertial;
+            data->blendIn.mode = CompositionBlendMode::Inertial;
         }
 
         if (data && out) {
-            data->blendOut.mode = AnimationBlendMode::Inertial;
+            data->blendOut.mode = CompositionBlendMode::Inertial;
         }
 
         return data;
@@ -68,7 +68,7 @@ struct InertialRig : SlotRig {
 AnimationCompositionBlendOverride InertialOverride() noexcept {
     AnimationCompositionBlendOverride blend;
     blend.time = BlendTime;
-    blend.mode = AnimationBlendMode::Inertial;
+    blend.mode = CompositionBlendMode::Inertial;
     return blend;
 }
 

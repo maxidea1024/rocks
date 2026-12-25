@@ -202,10 +202,10 @@ void CheckSettings(NamePool& names, const AnimationCompositionData& data) {
     };
     CHECK(data.rateScale == 1.5f && Close(data.blendOutTriggerTime, 0.2) && data.autoBlendOut);
     CHECK(Close(data.blendIn.time, 0.1) && data.blendIn.easing == BlendEasing::Custom &&
-          data.blendIn.mode == AnimationBlendMode::Standard &&
+          data.blendIn.mode == CompositionBlendMode::Standard &&
           is(data.blendIn.boneProfile, "RxFast") && data.blendIn.customCurve.KeyCount() == 3);
     CHECK(Close(data.blendOut.time, 0.3) && data.blendOut.easing == BlendEasing::CubicInOut &&
-          data.blendOut.mode == AnimationBlendMode::Inertial &&
+          data.blendOut.mode == CompositionBlendMode::Inertial &&
           is(data.blendOut.boneProfile, "RxSoft"));
 
     REQUIRE(data.sections.Size() == 3);

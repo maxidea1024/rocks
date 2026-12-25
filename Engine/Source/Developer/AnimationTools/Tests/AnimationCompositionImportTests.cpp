@@ -171,9 +171,9 @@ struct SpecData {
         spec.curves = curves;
         spec.events = events;
         spec.eventTracks = eventTracks;
-        spec.blendIn = {0.125f, BlendEasing::Linear, AssetId{}, AnimationBlendMode::Standard,
+        spec.blendIn = {0.125f, BlendEasing::Linear, AssetId{}, CompositionBlendMode::Standard,
                         "FastHead"};
-        spec.blendOut = {0.5f, BlendEasing::Custom, CurveAsset, AnimationBlendMode::Inertial,
+        spec.blendOut = {0.5f, BlendEasing::Custom, CurveAsset, CompositionBlendMode::Inertial,
                          "SoftSpine"};
         spec.blendOutTriggerTime = 0.75f;
         spec.autoBlendOut = false;
@@ -257,9 +257,9 @@ TEST(AnimationCompositionImport_FillsFields) {
           made->blendOut.customCurve.Handle() == scene.curve.object &&
           made->blendOutTriggerTime == 0.75f && !made->autoBlendOut && made->rateScale == 1.5f &&
           made->timeStretchCurve == scene.N("Glow"));
-    CHECK(made->blendIn.mode == AnimationBlendMode::Standard &&
+    CHECK(made->blendIn.mode == CompositionBlendMode::Standard &&
           made->blendIn.boneProfile == scene.N("FastHead") &&
-          made->blendOut.mode == AnimationBlendMode::Inertial &&
+          made->blendOut.mode == CompositionBlendMode::Inertial &&
           made->blendOut.boneProfile == scene.N("SoftSpine"));
 }
 
@@ -406,7 +406,7 @@ TEST(AnimationCompositionImport_Reimport) {
     CHECK(made->sections.Size() == 1 && made->curves.IsEmpty());
     CHECK(made->events.Size() == 2 && made->eventTracks.Size() == 2 && !made->autoBlendOut &&
           made->rateScale == 1.5f && made->blendOut.customCurve.Handle() == scene.curve.object &&
-          made->blendOut.mode == AnimationBlendMode::Inertial &&
+          made->blendOut.mode == CompositionBlendMode::Inertial &&
           made->blendOut.boneProfile == scene.N("SoftSpine") &&
           made->timeStretchCurve == scene.N("Glow"));
 
@@ -420,7 +420,7 @@ TEST(AnimationCompositionImport_Reimport) {
           made->rateScale == 1.0f && made->blendOutTriggerTime == -1.0f &&
           made->blendOut.easing == BlendEasing::Hermite &&
           made->blendOut.customCurve.Handle().IsNull() &&
-          made->blendOut.mode == AnimationBlendMode::Standard &&
+          made->blendOut.mode == CompositionBlendMode::Standard &&
           made->blendOut.boneProfile.IsNone() && made->timeStretchCurve.IsNone());
 }
 

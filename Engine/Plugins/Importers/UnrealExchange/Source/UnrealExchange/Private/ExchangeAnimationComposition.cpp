@@ -28,10 +28,10 @@ constexpr StringView EasingNames[] = {
 static_assert(sizeof(EasingNames) / sizeof(EasingNames[0]) == BlendEasingCount,
               "easing names must list every BlendEasing value in order");
 
-// Rocks 열거자 이름(번역 EnumMap의 결과 — AnimationBlendMode 열거 순서)이다.
+// Rocks 열거자 이름(번역 EnumMap의 결과 — CompositionBlendMode 열거 순서)이다.
 constexpr StringView BlendModeNames[] = {"Standard", "Inertial"};
-static_assert(sizeof(BlendModeNames) / sizeof(BlendModeNames[0]) == AnimationBlendModeCount,
-              "blend mode names must list every AnimationBlendMode value in order");
+static_assert(sizeof(BlendModeNames) / sizeof(BlendModeNames[0]) == CompositionBlendModeCount,
+              "blend mode names must list every CompositionBlendMode value in order");
 
 // UE 하위 객체 경로("/Game/A/Sk.Sk:Fast")에서 에셋과 하위 객체를 나누는 글자다.
 constexpr char SubobjectSeparator = ':';
@@ -246,12 +246,12 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
 
         StringView name;
         const usize mode =
-            ReadString(value, name) ? FindName(BlendModeNames, name) : AnimationBlendModeCount;
-        if (mode == AnimationBlendModeCount) {
+            ReadString(value, name) ? FindName(BlendModeNames, name) : CompositionBlendModeCount;
+        if (mode == CompositionBlendModeCount) {
             return Corrupt(static_cast<uint64>(row));
         }
 
-        blend.mode = static_cast<AnimationBlendMode>(mode);
+        blend.mode = static_cast<CompositionBlendMode>(mode);
         return Result<void>::Success();
     }
 

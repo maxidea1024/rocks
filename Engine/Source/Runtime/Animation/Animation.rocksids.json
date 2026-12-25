@@ -945,13 +945,6 @@
     },
     {
       "kind": "type",
-      "name": "rocks::AnimationBlendMode",
-      "id": "e115189721ef4ba69029529608e25709",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "type",
       "name": "rocks::AnimationClip",
       "id": "8afe9a85d2d8455ea9b7de9b167ff1a0",
       "aliases": [],
@@ -1132,6 +1125,15 @@
       "name": "rocks::ClipTransformCurve",
       "id": "91277614b7c842f6815e785ccca78f4a",
       "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CompositionBlendMode",
+      "id": "e115189721ef4ba69029529608e25709",
+      "aliases": [
+        "rocks::AnimationBlendMode"
+      ],
       "retired": false
     },
     {

@@ -133,7 +133,7 @@ AnimationCompositionInstance::ReadBlend(const AnimationCompositionPlaySettings& 
     const bool blendsIn = resume.phase == AnimationCompositionBlendPhase::In;
     AnimationCompositionPlayBlend blend = resume.blend;
     // 시작한 순간의 자세 차이를 모르므로 받은 시간대로 섞는다(7.4절).
-    blend.mode = AnimationBlendMode::Standard;
+    blend.mode = CompositionBlendMode::Standard;
     if (blend.easing == BlendEasing::Custom && !blend.customCurve) {
         const AnimationCompositionPlayBlend asset = AnimationCompositionAssetBlend(
             source_.data, blendsIn ? Data().blendIn : Data().blendOut);
@@ -163,7 +163,7 @@ void AnimationCompositionInstance::RequestInertialBlendIn() noexcept {
 
 void AnimationCompositionInstance::RequestInertialBlend(const AnimationCompositionPlayBlend& blend,
                                                         float duration) noexcept {
-    if (blend.mode != AnimationBlendMode::Inertial) {
+    if (blend.mode != CompositionBlendMode::Inertial) {
         return;
     }
 
@@ -267,7 +267,7 @@ void AnimationCompositionInstance::Interrupt(const AnimationCompositionPlayBlend
         // 이미 내려가는 중이면 UE처럼 시간만 바꾼다.
         AnimationCompositionPlayBlend next = wasActive ? blend : blend_;
         next.time = blend.time;
-        next.mode = wasActive ? blend.mode : AnimationBlendMode::Standard;
+        next.mode = wasActive ? blend.mode : CompositionBlendMode::Standard;
         RequestInertialBlend(next, next.time);
         SetSpan(next, WeightAt(now), 0.0f, now);
     }
@@ -525,7 +525,7 @@ void AnimationCompositionInstance::SetSpan(const AnimationCompositionPlayBlend& 
     span_.from = from;
     span_.to = to;
     span_.blendTime =
-        blend.mode == AnimationBlendMode::Inertial ? 0.0 : static_cast<double>(blend.time);
+        blend.mode == CompositionBlendMode::Inertial ? 0.0 : static_cast<double>(blend.time);
     span_.easing = blend.easing;
     span_.customCurve = blend.easing == BlendEasing::Custom ? blend_.customCurve.Get() : nullptr;
 }
@@ -608,7 +608,7 @@ void AnimationCompositionInstance::BeginAutoBlendOut() noexcept {
 }
 
 double AnimationCompositionInstance::AutoBlendOutSpan() const noexcept {
-    return Data().blendOut.mode == AnimationBlendMode::Inertial ? 0.0 : blendOutTime_;
+    return Data().blendOut.mode == CompositionBlendMode::Inertial ? 0.0 : blendOutTime_;
 }
 
 void AnimationCompositionInstance::End(double time) noexcept {

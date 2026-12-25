@@ -30,7 +30,7 @@ constexpr ExchangeSettingRow EasingValues[] = {
     EnumValue("Custom", "Custom"),
 };
 
-// UE EMontageBlendMode(AnimMontage.h) → AnimationBlendMode.
+// UE EMontageBlendMode(AnimMontage.h) → CompositionBlendMode.
 constexpr ExchangeSettingRow BlendModeValues[] = {
     EnumValue("Standard", "Standard"),
     EnumValue("Inertialization", "Inertial"),

@@ -1,6 +1,6 @@
 #include "SkeletalMeshAnimationCompositions.h"
 
-#include <Animation/Composition/AnimationBlendMode.h>
+#include <Animation/Composition/CompositionBlendMode.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -67,8 +67,8 @@ Result<void> SkeletalMeshAnimationCompositions::EnsureInertializer() noexcept {
 
 void SkeletalMeshAnimationCompositions::PrepareInertializer(const LoadedAsset& loaded) noexcept {
     const AnimationCompositionShared* data = loaded.composition.Get();
-    if (data != nullptr && (data->blendIn.mode == AnimationBlendMode::Inertial ||
-                            data->blendOut.mode == AnimationBlendMode::Inertial)) {
+    if (data != nullptr && (data->blendIn.mode == CompositionBlendMode::Inertial ||
+                            data->blendOut.mode == CompositionBlendMode::Inertial)) {
         // 실패해도 재생할 때 다시 만든다. 처음 관성 블렌드가 속도 없이 시작할 뿐이다.
         (void)EnsureInertializer();
     }
