@@ -1,5 +1,7 @@
 #include "StartingAssetList.h"
 
+#include "AbilitySystemAccess.h"
+
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilitySystemComponent.h>
 #include <Abilities/AbilityTemplateSet.h>
@@ -24,13 +26,6 @@ void ReportStartingAsset(const AbilitySystemComponent& component, const char* ki
     Log::Error(LogAbilities,
                "The ability system of actor {Owner} starts without {Kind} {Asset}: {Reason}",
                component.GetWorld().GetEntityId(component.GetOwner()), kind, asset, reason);
-}
-
-// 없어지는 중이면 참이다. 파괴는 프레임 끝에 끝나므로 등록은 그때까지 남아 있다.
-bool IsLeaving(const AbilitySystemComponent& component) noexcept {
-    const World& world = component.GetWorld();
-    return !component.IsRegistered() || world.IsDestroyRequested(component.Handle()) ||
-           world.IsDestroyRequested(component.GetOwner());
 }
 
 } // namespace
@@ -102,7 +97,7 @@ bool StartingAssetList::Apply(AbilitySystemComponent& component) noexcept {
     const Array<Item> effects = Move(effects_);
     const Array<Item> abilities = Move(abilities_);
     for (const Item& item : effects) {
-        if (IsLeaving(component)) {
+        if (AbilitySystemAccess::IsLeaving(component)) {
             return false;
         }
 
@@ -125,7 +120,7 @@ bool StartingAssetList::Apply(AbilitySystemComponent& component) noexcept {
     }
 
     for (const Item& item : abilities) {
-        if (IsLeaving(component)) {
+        if (AbilitySystemAccess::IsLeaving(component)) {
             return false;
         }
 
@@ -139,7 +134,7 @@ bool StartingAssetList::Apply(AbilitySystemComponent& component) noexcept {
         }
     }
 
-    return !IsLeaving(component);
+    return !AbilitySystemAccess::IsLeaving(component);
 }
 
 } // namespace rocks::detail

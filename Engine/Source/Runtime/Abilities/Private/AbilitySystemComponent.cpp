@@ -39,14 +39,20 @@ detail::AbilitySystemAccess::StateOf(World& world, ObjectHandle component) noexc
     return found ? Move(found.Value()) : SharedPtr<AbilitySystemState>{};
 }
 
+bool detail::AbilitySystemAccess::IsLeaving(const AbilitySystemComponent& component) noexcept {
+    const World& world = component.GetWorld();
+    return !component.IsRegistered() || world.IsDestroyRequested(component.Handle()) ||
+           world.IsDestroyRequested(component.GetOwner());
+}
+
 AbilitySystemComponent::AbilitySystemComponent(Allocator& allocator) noexcept
     : GameplayTasksComponent(allocator), abilityGranted(allocator), abilityRemoved(allocator),
       abilityActivated(allocator), abilityCommitted(allocator), abilityEnded(allocator),
       abilityFailed(allocator), effectApplied(allocator), effectAppliedToTarget(allocator),
       effectUpdated(allocator), effectRemoved(allocator), attributeSets_(allocator),
       startingEffects_(allocator), tagEffects_(allocator), startingAbilities_(allocator),
-      inputMap_(allocator), attributeSetObjects_(allocator), abilityObjects_(allocator),
-      allocator_(&allocator) {
+      inputMap_(allocator), savedState_(allocator), attributeSetObjects_(allocator),
+      abilityObjects_(allocator), allocator_(&allocator) {
 }
 
 AbilitySystemComponent::~AbilitySystemComponent() noexcept = default;
@@ -68,29 +74,39 @@ Result<void> AbilitySystemComponent::OnRegister() noexcept {
         return Result<void>::Failure(state.Error());
     }
 
-    state_ = Move(state.Value());
     // 다른 쪽이 정한 효과는 복제로 온다.
     const auto* const gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>();
     if (subsystem != nullptr && (gameplay == nullptr || gameplay->HasAuthority())) {
-        state_->StartingAssets().Load(*this, *subsystem, startingEffects_, startingAbilities_);
-        state_->TagEffects().Load(*this, *subsystem, tagEffects_);
+        if (hasSavedState_) {
+            auto lease = AbilityStateLease::Load(*subsystem, savedState_, *allocator_);
+            if (!lease) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            state.Value()->ReceivedLease().Emplace(Move(lease.Value()));
+        } else {
+            state.Value()->StartingAssets().Load(*this, *subsystem, startingEffects_,
+                                                 startingAbilities_);
+        }
+
+        state.Value()->TagEffects().Load(*this, *subsystem, tagEffects_);
     }
 
+    state_ = Move(state.Value());
     return Result<void>::Success();
 }
 
 bool AbilitySystemComponent::IsReadyToStart() const noexcept {
-    return GameplayTasksComponent::IsReadyToStart() &&
-           (!state_ ||
-            (state_->StartingAssets().IsFinished() && state_->TagEffects().IsFinished()));
+    return GameplayTasksComponent::IsReadyToStart() && (!state_ || state_->IsReadyToStart());
 }
 
 void AbilitySystemComponent::OnStart() noexcept {
     GameplayTasksComponent::OnStart();
     if (state_) {
         const SharedPtr<detail::AbilitySystemState> state = state_;
-        // 처음 효과나 능력이 부른 게임 코드가 컴포넌트를 없앴으면 더 하지 않는다.
-        if (state->StartingAssets().Apply(*this)) {
+        // 처음 효과나 능력, 복구가 부른 게임 코드가 컴포넌트를 없앴으면 더 하지 않는다.
+        if (state->ReceivedLease().HasValue() ? RestoreReceivedState(*state)
+                                              : state->StartingAssets().Apply(*this)) {
             // 받은 능력이 모두 있는 뒤에 스스로 시작하는 능력을 시작한다.
             state->Abilities().Begin();
             state->TagEffects().Start(*this);
@@ -98,6 +114,32 @@ void AbilitySystemComponent::OnStart() noexcept {
 
         state->Flush();
     }
+}
+
+bool AbilitySystemComponent::RestoreReceivedState(detail::AbilitySystemState& state) noexcept {
+    // 복구하는 가운데 게임 코드가 World를 저장하면 받은 상태를 그대로 다시 담는다. 그래서 끝난 뒤에
+    // 비운다.
+    const AbilityStateLease lease = Move(state.ReceivedLease().Value());
+    state.ReceivedLease().Reset();
+    const auto report = RestoreState(savedState_, lease);
+    if (state.IsClosed()) {
+        return false;
+    }
+
+    if (!report) {
+        Log::Error(LogAbilities,
+                   "The saved state of the ability system of actor {Owner} could not be restored: "
+                   "{Error}. It starts without effects and abilities",
+                   GetWorld().GetEntityId(GetOwner()), ErrorCodeName(report.Error()));
+        DropSavedState();
+    }
+
+    return !detail::AbilitySystemAccess::IsLeaving(*this);
+}
+
+void AbilitySystemComponent::DropSavedState() noexcept {
+    hasSavedState_ = false;
+    savedState_ = AbilitySaveState(*allocator_);
 }
 
 Result<void> AbilitySystemComponent::OnAwake() noexcept {
@@ -1154,7 +1196,52 @@ AbilitySystemComponent::RestoreState(const AbilitySaveState& state,
 
     // 바꾸는 동안 부른 게임 코드가 컴포넌트를 World에서 뺄 수 있다.
     const SharedPtr<detail::AbilitySystemState> hold = state_;
-    return detail::AbilityStateRestorer(*hold, state, lease, *allocator_).Run();
+    auto report = detail::AbilityStateRestorer(*hold, state, lease, *allocator_).Run();
+    if (report && !hold->IsClosed()) {
+        // World 상태에서 받은 것은 이제 옛 상태다.
+        hold->ReceivedLease().Reset();
+        DropSavedState();
+    }
+
+    return report;
+}
+
+bool AbilitySystemComponent::SavesField(const Guid& field) const noexcept {
+    using Type = GeneratedType<AbilitySystemComponent>;
+    const bool isOwn = field == Type::NotifyId<&AbilitySystemComponent::savesWithWorld_>() ||
+                       field == Type::NotifyId<&AbilitySystemComponent::hasSavedState_>() ||
+                       field == Type::NotifyId<&AbilitySystemComponent::savedState_>();
+    return isOwn ? savesWithWorld_ || hasSavedState_ : GameplayTasksComponent::SavesField(field);
+}
+
+Result<void> AbilitySystemComponent::OnSavingWorldState() noexcept {
+    if (auto saving = GameplayTasksComponent::OnSavingWorldState(); !saving) {
+        return saving;
+    }
+
+    // 받은 상태를 아직 복구하지 않았으면 그것을 다시 담는다. 시작하지 않았으면 담을 상태가 없다.
+    if (!savesWithWorld_ || hasSavedState_ || !state_ || !state_->Abilities().HasBegun()) {
+        return Result<void>::Success();
+    }
+
+    auto saved = SaveState();
+    if (!saved) {
+        return Result<void>::Failure(saved.Error());
+    }
+
+    savedState_ = Move(saved.Value());
+    hasSavedState_ = true;
+    filledSavedState_ = true;
+    return Result<void>::Success();
+}
+
+void AbilitySystemComponent::OnWorldStateSaved() noexcept {
+    if (filledSavedState_) {
+        filledSavedState_ = false;
+        DropSavedState();
+    }
+
+    GameplayTasksComponent::OnWorldStateSaved();
 }
 
 } // namespace rocks

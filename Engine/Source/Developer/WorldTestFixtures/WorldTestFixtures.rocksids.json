@@ -2322,6 +2322,76 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::failsToSave",
+      "id": "5f1ffd6afcc645e99c49fb2588d0ae19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::live",
+      "id": "be7b2b561ef149cca9d1e48a1a73b777",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::reading",
+      "id": "1466994ae71e40b38ad0630d4abbd7eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::readingAtRegister",
+      "id": "292a2156ebbb4f90bb3525c748a6030b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::savedCalls",
+      "id": "1c2e5968186d4c189c4f79fd29fadfc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::savesReading",
+      "id": "6afdb9cc68064974bcb2db2b1c66ccf6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::savesSerial",
+      "id": "2455eee4665c462996cf6b21d2d4805c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::savingCalls",
+      "id": "166eebda03714b918901cc9a50ca4c97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::serial",
+      "id": "9ea9458b94b4408d997edb6b2ec6bdc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::serialAtRegister",
+      "id": "ad20c4e4ee9c4d078a7f3a7b8196727a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::WorldSaveStaleActor::coins",
       "id": "a90fcf6d308f422989c2051362e4843a",
       "aliases": [],
@@ -2597,6 +2667,13 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::WorldSaveDrop::battery",
       "id": "ae11bfcec5d6493fb211a226936c417f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::WorldSaveMeterBox::meter",
+      "id": "d9d3093892b0434abdbc51069ad2ebba",
       "aliases": [],
       "retired": false
     },
@@ -3591,6 +3668,20 @@
       "kind": "type",
       "name": "rocks::world_fixture::WorldSaveLinkActor",
       "id": "ed117e688f4242c697089723f1018052",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::WorldSaveMeter",
+      "id": "37f62d4cfb3146e2b17f0b9fddf7f270",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::WorldSaveMeterBox",
+      "id": "b4a267be6a91453f86bedd3731559d9a",
       "aliases": [],
       "retired": false
     },

@@ -23,6 +23,35 @@ Result<void> WorldSaveBattery::OnRegister() noexcept {
     return SceneComponent::OnRegister();
 }
 
+Result<void> WorldSaveMeter::OnRegister() noexcept {
+    readingAtRegister = reading;
+    serialAtRegister = serial;
+    live = reading;
+    reading = 0;
+    return SceneComponent::OnRegister();
+}
+
+bool WorldSaveMeter::SavesField(const Guid& field) const noexcept {
+    using Type = GeneratedType<WorldSaveMeter>;
+    if (field == Type::NotifyId<&WorldSaveMeter::reading>()) {
+        return savesReading;
+    }
+
+    return field == Type::NotifyId<&WorldSaveMeter::serial>() ? savesSerial
+                                                              : SceneComponent::SavesField(field);
+}
+
+Result<void> WorldSaveMeter::OnSavingWorldState() noexcept {
+    ++savingCalls;
+    reading = live;
+    return failsToSave ? Result<void>::Failure(ErrorCode::Busy) : Result<void>::Success();
+}
+
+void WorldSaveMeter::OnWorldStateSaved() noexcept {
+    ++savedCalls;
+    reading = 0;
+}
+
 Result<Array<uint8>> WorldSaveVersionedActor::Migrate(Allocator& allocator, TypeId type,
                                                       uint32 from, uint32 to,
                                                       Span<const uint8> source) noexcept {

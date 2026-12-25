@@ -433,6 +433,37 @@ protected:
     }
 #endif
 
+    // --- World 상태 저장(Docs/Design/SaveGame.ko.md 7.1절 SV-D39) ---
+    // 저장할 값의 주인이 필드가 아니라 실행 중의 상태인 Component가 재정의한다. 파생은 자기 필드가
+    // 아니면 기반을 부른다.
+    //
+    // 사용 예(켰을 때만 저장하는 상태):
+    //   bool SavesField(const Guid& field) const noexcept override {
+    //       return field == GeneratedType<Meter>::NotifyId<&Meter::saved_>()
+    //                  ? isOn_ : Component::SavesField(field);
+    //   }
+    //   Result<void> OnSavingWorldState() noexcept override { return Fill(saved_); }
+    //   void OnWorldStateSaved() noexcept override { saved_.Clear(); }
+
+    // 저장 표시(SaveGame)가 있는 최상위 필드를 지금 저장할지다. 거짓이면 그 필드는 지금 없는 것처럼
+    // 다룬다. 저장할 필드가 없는 Component는 담지 않는다.
+    virtual bool SavesField(const Guid& field) const noexcept {
+        (void)field;
+        return true;
+    }
+
+    // World 상태를 담으려고 저장 필드를 읽기 바로 앞에 부른다. 저장할 필드가 하나라도 있을 때만
+    // 부른다. 자기 저장 필드를 채운다. 게임 코드를 부르지 않는다. 오류면 Error 로그를 남기고 이
+    // Component를 담지 않는다.
+    virtual Result<void> OnSavingWorldState() noexcept {
+        return Result<void>::Success();
+    }
+
+    // 저장 필드를 읽은 뒤에 부른다. OnSavingWorldState를 불렀으면 실패했어도 부른다. 채운 것을
+    // 비운다.
+    virtual void OnWorldStateSaved() noexcept {
+    }
+
     // 값을 쓴 뒤 통지가 실패했음을 남긴다.
     void WarnFieldNotify(ErrorCode error) const noexcept;
 

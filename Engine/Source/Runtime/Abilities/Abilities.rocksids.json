@@ -1277,8 +1277,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilitySystemComponent::hasSavedState_",
+      "id": "be048fa28747464b924ade23b4c45654",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilitySystemComponent::inputMap_",
       "id": "835d7ae8ffe6425f8a275fb1cdd7e23a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilitySystemComponent::savedState_",
+      "id": "b8d91914794a4fd69d2cc7e1e93b28a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilitySystemComponent::savesWithWorld_",
+      "id": "2074acf2f59343a988c9baa5f28fad2e",
       "aliases": [],
       "retired": false
     },

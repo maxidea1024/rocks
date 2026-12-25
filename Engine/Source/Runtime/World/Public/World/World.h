@@ -726,6 +726,13 @@ public:
     // OnActorArriving 안에서 부른다. 스크립트가 없는 World면 아무것도 하지 않는다.
     void NotifySavedValuesRestored(ObjectHandle object) noexcept;
 
+    // 저장 상태 접점이 object(Actor나 Component)의 저장 필드를 읽을 때 부르는 셋이다. Component의
+    // 같은 이름 함수에 넘긴다(Component::SavesField, OnSavingWorldState, OnWorldStateSaved).
+    // Actor의 필드는 늘 저장하고 할 일이 없다. NotifySavingState의 오류: Component가 준 것.
+    bool SavesField(ObjectHandle object, const Guid& field) noexcept;
+    Result<void> NotifySavingState(ObjectHandle object) noexcept;
+    void NotifyStateSaved(ObjectHandle object) noexcept;
+
     // EndPlay를 시작했는지다. Shutdown이 끝날 때까지 참이다. 참이면 Actor가 이미 정리됐거나
     // 정리되는 중이라 World의 상태를 담을 수 없다.
     bool HasEndedPlay() const noexcept {

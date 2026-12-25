@@ -642,6 +642,18 @@ public:
     Result<AbilityRestoreReport> RestoreState(const AbilitySaveState& state,
                                               const AbilityStateLease& lease) noexcept;
 
+    // World 상태를 저장할 때(WorldSave 모듈) 이 컴포넌트의 상태도 함께 담는지다. 켜 두면 Actor가
+    // 레벨과 함께 돌아올 때 SaveState와 RestoreState를 부르지 않아도 처음 효과와 능력 대신 저장한
+    // 상태로 시작한다. 기본은 끔이다. 게임이 만든 Actor는 Actor::SetSavesWithWorld도 켠다. 켜면 이
+    // Actor의 Movable 루트의 위치도 저장된다.
+    bool SavesWithWorld() const noexcept {
+        return savesWithWorld_;
+    }
+
+    void SetSavesWithWorld(bool saves) noexcept {
+        ChangeField(&AbilitySystemComponent::AssignSavesWithWorld, saves);
+    }
+
     // --- 입력(Docs/Design/Abilities 6.7절) ---
 
     // 입력을 누르고 뗀다(UE AbilityLocalInputPressed, AbilityLocalInputReleased). 플레이어의 입력은
@@ -978,6 +990,9 @@ protected:
     Result<void> OnAwake() noexcept override;
     void OnStart() noexcept override;
     void OnUnregister() noexcept override;
+    bool SavesField(const Guid& field) const noexcept override;
+    Result<void> OnSavingWorldState() noexcept override;
+    void OnWorldStateSaved() noexcept override;
     uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
 
 private:
@@ -985,6 +1000,9 @@ private:
     friend class detail::AttributeTable;
     friend struct detail::AbilitySystemAccess;
 
+    // World 상태에서 받은 상태로 바꾸고 받은 것을 비운다. 반환: 컴포넌트가 World에 남는지다.
+    bool RestoreReceivedState(detail::AbilitySystemState& state) noexcept;
+    void DropSavedState() noexcept;
     // 태그 함수의 공통 검사다.
     Result<void> CheckTagUse(tags::TagId tag) const noexcept;
     Result<void> CheckCueUse(tags::TagId tag) const noexcept;
@@ -1027,6 +1045,19 @@ private:
     SoftObjectRef<AbilityInputMap> inputMap_;
     ROCKS_SETTER(AssignInputMap, inputMap_)
 
+    ROCKS_PROPERTY(ReadOnly, Notify, SaveGame, Name = "savesWithWorld", ScriptWritable, Edit,
+                   Category = "Saving",
+                   Help = "Saves the attributes, effects and abilities with the world state. The "
+                          "component restores them when its actor comes back.")
+    bool savesWithWorld_ = false;
+    ROCKS_SETTER(AssignSavesWithWorld, savesWithWorld_)
+
+    // World 상태와 함께 담는 상태가 있는지다. 담는 동안과, 받아서 복구하기 전에만 참이다.
+    ROCKS_PROPERTY(ReadOnly, Notify, SaveGame, Name = "hasSavedState")
+    bool hasSavedState_ = false;
+    ROCKS_PROPERTY(ReadOnly, Notify, SaveGame, Name = "savedState")
+    AbilitySaveState savedState_;
+
     // 붙은 묶음 객체다. 저장하지 않는다.
     ROCKS_PROPERTY(Transient, ReadOnly, Name = "attributeSetObjects")
     ObjectRefArray<AttributeSet> attributeSetObjects_;
@@ -1034,6 +1065,8 @@ private:
     ROCKS_PROPERTY(Transient, ReadOnly, Name = "abilityObjects")
     ObjectRefArray<Ability> abilityObjects_;
     ROCKS_NATIVE() Allocator* allocator_ = nullptr;
+    // savedState_를 담으려고 채웠다. 받은 것이 아니다.
+    ROCKS_NATIVE() bool filledSavedState_ = false;
     // 등록되어 있는 동안만 있다.
     ROCKS_NATIVE() SharedPtr<detail::AbilitySystemState> state_;
     // SetActors로 정한 것이다. null이면 이 컴포넌트의 Actor다.

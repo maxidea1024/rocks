@@ -401,8 +401,9 @@ public abstract class TestsModule : ModuleRules
         // The ability system tests (Docs/Design/Abilities section 11.4, AB1) attach the attribute sets of the fixture module to actors of a world with
         // a tag dictionary and look for the abilities of a pawn in its player state. The preload tests load cooked effects with the cooked scene
         // support of the AI tests. The script tests (AB7a) compile Sparks abilities and bind them to the world and the asset registry.
+        // The world save tests (AB8b) take level bodies down and up with the scene support of the WorldSave tests.
         ["Abilities"] = ["AbilitiesTestFixtures", "Ai", "AssetTestFixtures", "Collision", "Config", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "Input",
-            "InputActions", "Physics", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "WorldIntegration"],
+            "InputActions", "LevelAssets", "Physics", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "WorldIntegration", "WorldSave", "WorldTestFixtures"],
         // The cue asset tests (AB6a) make cues with the effect test support and the elements of the fixture module.
         // The play tests (AB6b) read cooked cues with the cooked scene support of the AI tests. The element tests (AB6c) play cooked clips on the
         // deterministic audio engine and hand made Plume systems. The script tests (AB7f) bind Sparks cue actors with the script support of Abilities.

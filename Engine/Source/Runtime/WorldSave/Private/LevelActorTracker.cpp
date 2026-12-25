@@ -33,6 +33,7 @@ Result<void> LevelActorTracker::TrackObject(World& world, ObjectHandle actor, Ob
 
     TrackedObject tracked(allocator_);
     tracked.type = type.Value().Schema().id;
+    tracked.isUsed = UsesSavedFields(world, object, type.Value());
     if (object != actor) {
         if (auto path = objects.GetObjectPath(world.Access(), object, tracked.path); !path) {
             return path;
@@ -134,13 +135,15 @@ Result<void> LevelActorTracker::CaptureActor(World& world, const Guid& entity,
 
     SavedActor* before = saved_.actors.Find(entity);
     SavedActor next(allocator_);
-    for (const TrackedObject& object : actor.objects) {
-        auto captured = CaptureObject(world, handle, entity, object, next);
+    bool isUsed = false;
+    for (TrackedObject& object : actor.objects) {
+        const auto captured = CaptureObject(world, handle, entity, object, next);
         if (!captured) {
             return Result<void>::Failure(captured.Error());
         }
 
-        if (!captured.Value() && before != nullptr) {
+        isUsed = isUsed || object.isUsed;
+        if (captured.Value() == SavedFieldCapture::Unreadable && before != nullptr) {
             if (auto kept = KeepObject(*before, object.path.View(), object.type, next); !kept) {
                 return kept;
             }
@@ -165,7 +168,14 @@ Result<void> LevelActorTracker::CaptureActor(World& world, const Guid& entity,
         }
     }
 
-    CaptureRoot(world, handle, entity, before, actor, next);
+    if (isUsed) {
+        CaptureRoot(world, handle, entity, before, actor, next);
+    } else if (before != nullptr && before->hasRoot && !next.IsEmpty()) {
+        // 지금 레벨에 없는 객체의 기록만 이어 간다. 자리도 그 기록의 것이다.
+        next.hasRoot = true;
+        next.rootWorld = before->rootWorld;
+    }
+
     if (next.IsEmpty()) {
         saved_.actors.Erase(entity);
         return Result<void>::Success();
@@ -180,48 +190,49 @@ Result<void> LevelActorTracker::CaptureActor(World& world, const Guid& entity,
     return inserted ? Result<void>::Success() : Result<void>::Failure(inserted.Error());
 }
 
-// 객체 하나의 달라진 값을 out에 넣는다. 읽지 못했으면 거짓이고 실패는 할당뿐이다.
-Result<bool> LevelActorTracker::CaptureObject(World& world, ObjectHandle actor, const Guid& entity,
-                                              const TrackedObject& tracked,
-                                              SavedActor& out) noexcept {
-    using Out = Result<bool>;
+// 객체 하나의 달라진 값을 out에 넣는다. 게임이 지운 Component도 Unreadable이다. 실패는 할당뿐이다.
+Result<SavedFieldCapture> LevelActorTracker::CaptureObject(World& world, ObjectHandle actor,
+                                                           const Guid& entity,
+                                                           TrackedObject& tracked,
+                                                           SavedActor& out) noexcept {
+    using Out = Result<SavedFieldCapture>;
     ObjectRegistry& objects = world.Objects();
     ObjectHandle object = actor;
     if (!tracked.path.IsEmpty()) {
         auto found = objects.FindObject(world.Access(), actor, tracked.path.View());
         if (!found) {
             // 게임이 지운 Component다. 지운 사실은 담지 않는다.
-            return found.Error() == ErrorCode::OutOfMemory ? Out::Failure(found.Error())
-                                                           : Out::Success(false);
+            return found.Error() == ErrorCode::OutOfMemory
+                       ? Out::Failure(found.Error())
+                       : Out::Success(SavedFieldCapture::Unreadable);
         }
 
         object = found.Value();
         // 게임이 파괴를 요청해 곧 사라질 Component다. 지운 것과 같다.
         if (world.IsPendingDestroy(object)) {
-            return Out::Success(false);
+            return Out::Success(SavedFieldCapture::Unreadable);
         }
     }
 
-    auto record = EncodeSavedFields(allocator_, objects, world.Access(), object,
-                                    SavedObjectName{entity, tracked.path.View()});
-    if (!record) {
-        if (record.Error() == ErrorCode::OutOfMemory) {
-            return Out::Failure(record.Error());
-        }
-
-        Log::Error(LogWorldSave,
-                   "The values of {Object} in actor {Entity} could not be saved: {Error}",
-                   tracked.path.View(), entity, ErrorCodeName(record.Error()));
-        return Out::Success(false);
+    Array<uint8> record(allocator_);
+    auto captured = CaptureSavedFields(allocator_, world, object,
+                                       SavedObjectName{entity, tracked.path.View()}, record);
+    if (!captured) {
+        return captured;
     }
 
-    auto changed = KeepChangedFields(allocator_, record.Value().View(), tracked.baseline.View());
+    tracked.isUsed = captured.Value() != SavedFieldCapture::Unused;
+    if (captured.Value() != SavedFieldCapture::Captured) {
+        return captured;
+    }
+
+    auto changed = KeepChangedFields(allocator_, record.View(), tracked.baseline.View());
     if (!changed) {
         return Out::Failure(changed.Error());
     }
 
     if (changed.Value().IsEmpty()) {
-        return Out::Success(true);
+        return captured;
     }
 
     SavedObject entry(allocator_);
@@ -235,7 +246,7 @@ Result<bool> LevelActorTracker::CaptureObject(World& world, ObjectHandle actor, 
         return Out::Failure(pushed.Error());
     }
 
-    return Out::Success(true);
+    return captured;
 }
 
 Result<void> LevelActorTracker::KeepObject(const SavedActor& from, StringView path, TypeId type,

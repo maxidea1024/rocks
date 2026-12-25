@@ -19,6 +19,9 @@ struct ROCKS_ABILITIES_API AbilitySystemAccess {
 
     // component가 가리키는 AbilitySystemComponent의 상태다. 사라졌거나 등록되지 않았으면 null이다.
     static SharedPtr<AbilitySystemState> StateOf(World& world, ObjectHandle component) noexcept;
+
+    // 없어지는 중이면 참이다. 파괴는 프레임 끝에 끝나므로 등록은 그때까지 남아 있다.
+    static bool IsLeaving(const AbilitySystemComponent& component) noexcept;
 };
 
 } // namespace detail

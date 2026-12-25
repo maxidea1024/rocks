@@ -18,6 +18,7 @@
 #include <Abilities/AbilityEventData.h>
 #include <Abilities/AttributeChange.h>
 #include <Abilities/ConfirmAnswer.h>
+#include <Abilities/Save/AbilityStateLease.h>
 #include <Abilities/TagCountChange.h>
 #include <Base/Types.h>
 #include <Core/Math/RandomStream.h>
@@ -124,6 +125,18 @@ public:
 
     const StartingAssetList& StartingAssets() const noexcept {
         return startingAssets_;
+    }
+
+    // World 상태에서 돌아온 컴포넌트가 시작할 때 쓸 에셋이다(10.3절). 그런 컴포넌트가 아니면
+    // 비었다.
+    Optional<AbilityStateLease>& ReceivedLease() noexcept {
+        return receivedLease_;
+    }
+
+    // 시작할 때 쓸 에셋의 읽기가 모두 끝났는지다.
+    bool IsReadyToStart() const noexcept {
+        return startingAssets_.IsFinished() && tagEffects_.IsFinished() &&
+               (!receivedLease_.HasValue() || receivedLease_.Value().IsFinished());
     }
 
     // 태그가 거는 효과다.
@@ -264,6 +277,7 @@ private:
     AbilityCueList cues_;
     ActiveEffectList effects_;
     StartingAssetList startingAssets_;
+    Optional<AbilityStateLease> receivedLease_;
     TagEffectResponder tagEffects_;
     AbilityList abilities_;
     AbilityInputBinder input_;
