@@ -82,13 +82,18 @@ float4 VertexInputDrawLimits(GpuSceneInstance instance) {
 // 그룹 격자 칸 cell(격자 좌표)의 section LOD다(UE GetSectionLod — min(view LOD + bias, LastLOD), :42–55).
 // view LOD bias(UE FarShadowStaticMeshLODBias)는 Rocks에 먼 그림자 cascade가 없어 0이다. 빈 칸(−1)은 이웃
 // 섞기의 max가 자기 LOD로 바꾼다(UE는 빈 칸이 0 — 같은 결과, 지형 9.5절).
+// TERRAIN_VERTEX_FULL_DETAIL을 정의한 pass(TerrainGrassPass.rsf)는 LOD 블록을 읽지 않고 모든 정점을 LOD 0에 둔다.
 float TerrainSectionLod(TerrainRecord record, int2 cell) {
+#if defined(TERRAIN_VERTEX_FULL_DETAIL)
+    return 0.0;
+#else
     const int2 gridMin = int2(record.group.yz);
     const int sizeX = int(record.group.w);
     const int local = (cell.y - gridMin.y) * sizeX + (cell.x - gridMin.x);
     const uint cellIndex = MeshDraw.instanceListOffset + uint(record.group.x) + uint(local);
     const float4 cells = sceneResources_terrainData.Load(int(cellIndex >> 2));
     return min(cells[cellIndex & 3u], record.lod.y);
+#endif
 }
 
 // subsection 안 정규화 좌표 xy·subsection 번호의 연속 LOD다(UE CalcLOD — :121–150). 가까운 변의 이웃

@@ -588,8 +588,8 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       aoRandom_(allocator), sparseVolumeTextureGpu_(allocator),
       sparseVolumeTextureUpdates_(allocator), outputTargetsWritten_(allocator),
       temporalUpscalerRetired_(allocator), editorPickResults_(allocator),
-      editorPickAnswered_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
-      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
+      terrainGrassResults_(allocator), editorPickAnswered_(allocator), preintegratedGf_(allocator),
+      ltcTable_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
       lastFrameTerrainDraws_(allocator), distanceFields_(allocator),
@@ -2178,6 +2178,10 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
+    for (UniquePtr<ConstantBlock>& block : scene.terrainGrassViewConstants) {
+        block->Release(device);
+    }
+
     for (UniquePtr<ConstantBlock>& block : scene.shadowConstants) {
         block->Release(device);
     }
@@ -3075,6 +3079,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     }
 
     editorPickResults_.Clear();
+    DropTerrainGrassResults(retired);
     distanceFields_.Release(retired);
     globalDistanceFields_.Release(retired);
     polyte_.Release(device, retired);
@@ -5379,6 +5384,23 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             }
         }
 
+        // 지형 grass map(55.7절 TNR10)이다. 지형 정점 입력에만 있다.
+        if (!meshless && meshInput == TerrainVertexInputName.hash &&
+            TerrainGrassMaterialNeeded(traits)) {
+            auto grassVertex = project_->FindMaterialEntry(found->bundleId,
+                                                           TerrainGrassVertexType.hash, meshInput);
+            auto grassPixel =
+                project_->FindMaterialEntry(found->bundleId, TerrainGrassPixelType.hash, meshInput);
+            if (grassVertex && grassPixel) {
+                if (!OpenMaterialPass(*project_, grassVertex.Value(), *project_, grassPixel.Value(),
+                                      textureCount, target->terrainGrass)) {
+                    return "terrain grass map binding maps could not be built";
+                }
+
+                target->hasTerrainGrass = true;
+            }
+        }
+
         return nullptr;
     };
 
@@ -6297,6 +6319,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     editorPickResultsFrame_ = renderer_->FrameNumber();
+    if (terrainGrassResultsFrame_ != renderer_->FrameNumber()) {
+        DropTerrainGrassResults(retired);
+        terrainGrassResultsFrame_ = renderer_->FrameNumber();
+    }
 
     // view·묶음은 마지막 ApplyFrame 것이다(다른 장면의 버퍼에 쓰지 않게 장면을 맞춘다).
     SceneBuffers* found = FindScene(scene);
@@ -7221,6 +7247,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                          graphics::ResourceAccess::SrvGraphics);
         }
     };
+    // 지형 grass map(55.7절 TNR10)이다. view가 없어도 그린다.
+    if (!renderer_->TerrainGrassMaps().IsEmpty()) {
+        const GraphBufferView grassReads[] = {
+            instanceDataView.Value(), groupViews.groups,       groupViews.custom,
+            skinDataView.Value(),     terrainDataView.Value(), particleDataView.Value(),
+            morphDeltasView,          clothVerticesView,       instanceIndicesView.Value()};
+        if (auto added = AddTerrainGrassPasses(terrainDraw, *parameters, grassReads); !added) {
+            return added;
+        }
+    }
+
     // 머티리얼 pass는 Project 집합이 있을 때만이다. 없으면 depth prepass가 깊이의 유일한 생산자라
     // 늘 그린다(23.5절).
     const bool materials = project_ != nullptr;

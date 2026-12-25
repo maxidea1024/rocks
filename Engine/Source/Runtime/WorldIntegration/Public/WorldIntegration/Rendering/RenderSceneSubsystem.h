@@ -13,6 +13,7 @@
 #include <RenderData/EditorPickInstanceSlot.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderSimpleElements.h>
+#include <RenderData/RendererFramePacket.h>
 #include <RenderData/ViewDesc.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderData/SceneChangeList.h>
@@ -22,6 +23,7 @@
 #include <World/Terrain/RenderTerrainScene.h>
 #include <WorldIntegration/Rendering/EditorSelectionOutlineIds.h>
 #include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
+#include <WorldIntegration/Rendering/TerrainGrassMapQueue.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <WorldIntegration/Materials/RuntimeMaterialScene.h>
@@ -270,6 +272,9 @@ public:
     Result<void> SetEditorDisplay(SlotHandle component, Span<const SceneMaterialRef> baseMaterials,
                                   Span<const SceneTerrainOverlay> overlays) noexcept override;
     void RemoveComponent(SlotHandle component) noexcept override;
+    Result<uint32> RequestGrassMap(SlotHandle component, uint32 weightCount) noexcept override;
+    void CancelGrassMap(uint32 request) noexcept override;
+    bool TakeGrassMap(SceneTerrainGrassMap& out) noexcept override;
     // 장면에 들어온 지형 component 수(보내기 전 포함)와 살아 있는 삽입 텍스처 수다.
     uint32 LiveTerrainComponents() const noexcept;
     uint32 LiveTerrainTextures() const noexcept {
@@ -282,6 +287,14 @@ public:
     render::RenderTextureExtent TerrainTextureExtent(SlotHandle texture) const noexcept;
 
     // --- 연결(RenderSceneConnection이 부른다) ---
+    // 기다리는 grass map 요청(Renderer 55.7절 TNR10)을 packet에 싣거나 끝낸다. packet.changes를
+    // 만든 뒤에 부른다. 오류: arena 할당 실패.
+    Result<void> BuildTerrainGrassMaps(FrameArena& arena,
+                                       render::RendererFramePacket& packet) noexcept;
+    // grass map 결과 하나를 받는다. 이 월드가 기다리는 요청이 아니면 거짓이다.
+    bool DeliverTerrainGrassMap(uint32 request, ErrorCode error, Span<const uint8> pixels) noexcept;
+    // lane이 통지를 잃었다. 보낸 grass map 요청을 끝낸다.
+    void NoteNoticesLost() noexcept;
     // 대기 프리미티브를 다시 본다(메시·머티리얼 준비). 오류: 할당 실패.
     Result<void> Prepare() noexcept;
     // 새 판으로 바뀐 텍스처·머티리얼을 쓰는 광원·sky·구름·볼륨을 다시 보내게 한다(Docs/Design/
@@ -692,7 +705,16 @@ private:
         bool inFlight = false;
         uint32 waitFrames = 0;
         bool waitReported = false;
+        // 값을 받을 때마다 오른다(grass map 요청이 요청한 때의 값인지 본다).
+        uint64 valueSerial = 0;
     };
+
+    // 요청이 그릴 데이터가 요청한 때의 것이고 이번 packet까지 보내면 렌더러에 있는가다. 아니면
+    // 요청을 끝낼 오류다.
+    Result<void> CheckGrassMapRequest(const TerrainGrassMapQueue::Entry& request) noexcept;
+    // component가 LOD 0에 그리는 머티리얼과, 그것이 런타임 머티리얼이면 값의 번호다(아니면 0).
+    static const SceneMaterialRef& GrassMapMaterial(const TerrainEntry& entry) noexcept;
+    uint64 GrassMapMaterialVersion(const TerrainEntry& entry) const noexcept;
 
     // 지형 항목을 찾는다(모르는 handle은 null).
     TerrainEntry* FindTerrain(SlotHandle component) noexcept;
@@ -861,6 +883,9 @@ private:
     Array<render::RenderTerrainId> terrainRemoves_;
     usize terrainRemovesInFlight_ = 0;
     TerrainEditorDisplaySender terrainEditorDisplays_;
+    TerrainGrassMapQueue terrainGrassMaps_;
+    // 삽입 텍스처의 내용이 바뀔 때마다 오른다(머티리얼이 어느 것을 읽는지는 모른다).
+    uint64 terrainTextureSerial_ = 0;
     bool planeCaptureReported_ = false;
     bool multipleSkyReported_ = false;
     bool multipleCloudReported_ = false;

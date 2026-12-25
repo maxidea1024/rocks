@@ -31,6 +31,8 @@ constexpr uint32 SingleLayerWaterModels = 1u << static_cast<uint32>(ShadingModel
 // first person custom 출력 이름이다(6.11절 MS2d3 테이블 — UE HasFirstPersonOutput).
 constexpr StringView FirstPersonOutputName = "FirstPersonOutput";
 constexpr StringView TemporalResponsivenessOutputName = "TemporalResponsivenessOutput";
+// 지형 머티리얼 모듈(TerrainMaterialNodes)이 등록하는 이름이다.
+constexpr StringView TerrainGrassOutputName = "GrassWeight";
 constexpr StringView MotionVectorOffsetOutputName = "MotionVectorWorldOffsetOutput";
 // usedSceneTextures 비트 수다(UE UsedSceneTextures u32 — 그 위 id는 사용자 scene texture).
 constexpr uint64 SceneTextureMaskBits = 32;
@@ -142,12 +144,14 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     bool firstPerson = false;
     out.usesTemporalResponsiveness = false;
     out.usesMotionVectorOffset = false;
+    out.usesTerrainGrass = false;
     for (const IrCustomOutput& output : module.CustomOutputs()) {
         firstPerson = firstPerson || output.name == FirstPersonOutputName;
         out.usesTemporalResponsiveness =
             out.usesTemporalResponsiveness || output.name == TemporalResponsivenessOutputName;
         out.usesMotionVectorOffset =
             out.usesMotionVectorOffset || output.name == MotionVectorOffsetOutputName;
+        out.usesTerrainGrass = out.usesTerrainGrass || output.name == TerrainGrassOutputName;
     }
 
     const bool movesMesh = out.usesWpo || out.usesPdo || firstPerson;

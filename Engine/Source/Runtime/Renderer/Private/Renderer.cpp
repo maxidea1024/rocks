@@ -52,9 +52,10 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       sparseVolumeTextureStreaming_(allocator), distanceFields_(allocator), polyte_(allocator),
       radia_(allocator), radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
       instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
-      editorPickInstanceIds_(allocator), editorSelectedRows_(allocator), editorPickRows_(allocator),
-      listMeshRows_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
-      gpuSceneGrowthRows_(desc.gpuSceneGrowthRows), maxInstanceIndices_(desc.maxInstanceIndices),
+      terrainGrassMaps_(allocator), editorPickInstanceIds_(allocator),
+      editorSelectedRows_(allocator), editorPickRows_(allocator), listMeshRows_(allocator),
+      gpuSceneCapacity_(desc.gpuSceneCapacity), gpuSceneGrowthRows_(desc.gpuSceneGrowthRows),
+      maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
       localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
@@ -211,6 +212,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     instanceIndices_.Clear();
     instanceCandidates_.Clear();
     editorPicks_.Clear();
+    terrainGrassMaps_.Clear();
     editorPickInstanceIds_.Clear();
     sceneConstants_ = SceneConstants{};
     // 프레임 번호는 장면마다 단조 증가한다(장면을 만들거나 메시를 추가하기 전에 본다 — 실패하면
@@ -231,6 +233,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     // 개정 23).
     if (auto reserved = scene.Reserve(packet.changes); !reserved) {
         return reserved;
+    }
+
+    if (auto copied = terrainGrassMaps_.TryAppend(packet.terrainGrassMaps); !copied) {
+        return copied;
     }
 
     if (auto reserved = meshes_.Reserve(packet.changes.meshAdds); !reserved) {

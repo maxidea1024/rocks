@@ -1104,6 +1104,11 @@ public:
         return editorPicks_.View();
     }
 
+    // 마지막 ApplyFrame packet의 grass map 요청이다(55.7절 TNR10).
+    Span<const RenderTerrainGrassMapRequest> TerrainGrassMaps() const noexcept {
+        return terrainGrassMaps_.View();
+    }
+
     // GPU Scene 행마다 (장면 행, generation, 묶음의 자리, 자리 세대) 네 칸이다(Ok 요청이 있는
     // 프레임만 — 아니면 빈다). 빈 행은 generation이 0이고, 묶음이 아닌 행은 뒤의 둘이 0이다. 지형
     // 행의 첫 칸은 지형 테이블 행 | EditorPickTerrainMarker다.
@@ -1281,6 +1286,7 @@ private:
     Array<uint32> instanceCandidates_;
     // 편집 picking(49.4절): 판정, GPU Scene 행 → 인스턴스 id, 선택 행 모음(임시)이다.
     Array<EditorPickPlan> editorPicks_;
+    Array<RenderTerrainGrassMapRequest> terrainGrassMaps_;
     Array<uint32> editorPickInstanceIds_;
     Array<uint32> editorSelectedRows_;
     // 고를 수 있는 행이다(AppendEditorBatches의 임시 목록).

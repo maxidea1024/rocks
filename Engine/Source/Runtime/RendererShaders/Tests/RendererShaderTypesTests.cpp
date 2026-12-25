@@ -165,7 +165,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Polyte 셰이딩 준비 타입 다섯(6.2.2절 PY7b)과 Overdraw·Fallback 타입 넷(6.5절 PY10b)이
     // 더해졌다.
     // 지형 voxel화 CS(머티리얼 — 45.2.12절 TNR1d3c)가 더해졌다.
-    REQUIRE(types.Size() == 448);
+    REQUIRE(types.Size() == 450);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -200,11 +200,11 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(inputs[4].id == shader::ShaderTypeNameHash(material::TerrainVertexInputName));
     CHECK(inputs[4].id == render::TerrainVertexInputName.hash);
     CHECK(inputs[4].sourcePath == StringView("/Engine/Private/VertexInput/TerrainVertexInput.rsh"));
-    CHECK(
-        inputs[0].usedWithMaterials && inputs[1].usedWithMaterials && inputs[2].usedWithMaterials &&
-        inputs[3].usedWithMaterials && inputs[4].usedWithMaterials && inputs[5].usedWithMaterials &&
-        inputs[6].usedWithMaterials && inputs[7].usedWithMaterials && inputs[8].usedWithMaterials &&
-        inputs[9].usedWithMaterials);
+    CHECK(inputs[0].usedWithMaterials && inputs[1].usedWithMaterials &&
+          inputs[2].usedWithMaterials && inputs[3].usedWithMaterials &&
+          inputs[4].usedWithMaterials && inputs[5].usedWithMaterials &&
+          inputs[6].usedWithMaterials && inputs[7].usedWithMaterials &&
+          inputs[8].usedWithMaterials && inputs[9].usedWithMaterials);
     CHECK(inputs[5].id == shader::ShaderTypeNameHash(material::PlumeSpriteVertexInputName));
     CHECK(inputs[5].id == render::PlumeSpriteVertexInputName.hash);
     CHECK(inputs[5].sourcePath ==
@@ -730,9 +730,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize VoxelizeTypeCount = 8;
         // 위치 전용 depth 하나 + 그림자 엔진 메시 타입 둘 + Wireframe 엔진 타입 둘(42.5c절 RN6c) ×
         // 그리는 정점 입력 여섯(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절
-        // RS12c, SkinnedMeshCloth — 38.5e절 RS12e, Terrain — 45.2.8절 TNR1b2, SplineMesh — 56.5절)과
-        // velocity 엔진 타입 둘 × 메시 정점 입력 다섯(지형은 velocity pass에 없다 — 45.2.6절)이다. hit proxy VS·PS와
-        // 선택 깊이 PS(49장 SP-RN2)도 그리는 정점 입력마다다.
+        // RS12c, SkinnedMeshCloth — 38.5e절 RS12e, Terrain — 45.2.8절 TNR1b2, SplineMesh
+        // — 56.5절)과 velocity 엔진 타입 둘 × 메시 정점 입력 다섯(지형은 velocity pass에 없다
+        // — 45.2.6절)이다. hit proxy VS·PS와 선택 깊이 PS(49장 SP-RN2)도 그리는 정점 입력마다다.
         constexpr usize DrawnEngineMeshTypeCount = 8;
         constexpr usize DrawnVertexInputCount = 6;
         constexpr usize VelocityTypeCount = 2;
@@ -1031,6 +1031,37 @@ TEST(RendererShaders_TranslucentAndWaterReadCloudShadowSampling) {
         REQUIRE(type != nullptr);
         REQUIRE(type->parameterLayouts.Size() == 8);
         CHECK(type->parameterLayouts[7].name == StringView("CloudShadowSampling"));
+    }
+}
+
+// grass map 셰이더는 GrassWeight 출력이 있는 Surface 머티리얼의 Terrain 정점 입력에만 있다.
+TEST(RendererShaders_TerrainGrassNeedsTheOutput) {
+    for (const bool grass : {false, true}) {
+        MaterialShaderTraits traits(manager_test::TestAllocator());
+        traits.shadingModels = Bit(ShadingModel::DefaultLit);
+        traits.usesTerrainGrass = grass;
+        const Array<uint8> bytes = TraitsBytes(traits);
+        for (const StringView format : {StringView("D3D12_SM6"), StringView("D3D11_SM5"),
+                                        StringView("VULKAN_SM5"), StringView("GLES31_PC")}) {
+            Array<shader::ShaderLibraryCombination> plans(manager_test::TestAllocator());
+            REQUIRE(shader::EnumerateMaterialShaderCombinations(
+                render::RendererShaderTypes(), render::RendererVertexInputTypes(),
+                FormatFacts(format), bytes.View(), 7, false, plans));
+            usize terrain = 0;
+            usize other = 0;
+            for (const shader::ShaderLibraryCombination& plan : plans) {
+                if (plan.type->nameHash != render::TerrainGrassVertexType.hash &&
+                    plan.type->nameHash != render::TerrainGrassPixelType.hash) {
+                    continue;
+                }
+
+                const bool isTerrain = plan.vertexInputType == render::TerrainVertexInputName.hash;
+                terrain += isTerrain ? 1u : 0u;
+                other += isTerrain ? 0u : 1u;
+            }
+
+            CHECK(terrain == (grass ? 2u : 0u) && other == 0);
+        }
     }
 }
 

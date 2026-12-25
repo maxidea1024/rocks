@@ -324,8 +324,9 @@ bool IsMeshVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
            vertexInputType == SplineMeshVertexInputName.hash;
 }
 
-// 그리는 정점 입력(메시 다섯과 지형 — 45.2.8절 TNR1b2)인가다. 머티리얼 pass와 위치 전용 depth·그림자·
-// Wireframe이 받는다. velocity는 메시 다섯만이다(지형은 velocity pass에 없다 — 45.2.6절).
+// 그리는 정점 입력(메시 다섯과 지형 — 45.2.8절 TNR1b2)인가다. 머티리얼 pass와 위치 전용
+// depth, 그림자, Wireframe이 받는다. velocity는 메시 다섯만이다(지형은 velocity pass에 없다
+// — 45.2.6절).
 bool IsDrawnVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
     return IsMeshVertexInput(vertexInputType) || vertexInputType == TerrainVertexInputName.hash;
 }
@@ -418,7 +419,8 @@ bool MeshVertexInputOnly(shader::VertexInputTypeId vertexInputType, uint32,
     return IsMeshVertexInput(vertexInputType);
 }
 
-// 엔진 메시 타입의 거르기: 그리는 정점 입력(메시 다섯과 Terrain — 위치 전용 depth·그림자·Wireframe).
+// 엔진 메시 타입의 거르기: 그리는 정점 입력(메시 다섯과 Terrain — 위치 전용
+// depth·그림자·Wireframe).
 bool DrawnVertexInputOnly(shader::VertexInputTypeId vertexInputType, uint32,
                           const shader::ShaderFormatFacts&) noexcept {
     return IsDrawnVertexInput(vertexInputType);
@@ -720,6 +722,21 @@ constexpr shader::ShaderTypeDesc HitProxyMaterialPixelDesc = MakeMaterialPass(
 constexpr shader::ShaderTypeDesc EditorSelectionMaterialPixelDesc = MakeMaterialPass(
     EditorSelectionMaterialPixelType, HitProxyMaterialSource, "EditorSelectionMaterialPixel",
     shader::ShaderStagePixel, &MaterialPassShouldCompile<&HitProxyMaterialNeeded>, 0);
+
+// 지형 grass map(55.7절)이다. 엔진 기본 머티리얼에는 GrassWeight 출력이 없다.
+constexpr shader::ShaderTypeDesc MakeTerrainGrassPass(shader::ShaderTypeName name,
+                                                      uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeMaterialPass(name, "/Engine/Private/BasePass/TerrainGrassPass.rsf", name.name, stage,
+                         &MaterialPassShouldCompile<&TerrainGrassMaterialNeeded>, 0);
+    desc.flags |= shader::ShaderTypeDomainSpecific;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TerrainGrassVertexDesc =
+    MakeTerrainGrassPass(TerrainGrassVertexType, shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc TerrainGrassPixelDesc =
+    MakeTerrainGrassPass(TerrainGrassPixelType, shader::ShaderStagePixel);
 
 // 그림자 depth 타입(26.6절 RS3b): 메시 pass 파라미터 넷 + ShadowDepth다.
 constexpr shader::ShaderParameterLayout ShadowPassLayouts[] = {
@@ -3429,6 +3446,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &HitProxyMaterialVertexDesc,
     &HitProxyMaterialPixelDesc,
     &EditorSelectionMaterialPixelDesc,
+    &TerrainGrassVertexDesc,
+    &TerrainGrassPixelDesc,
     &HzbBuildComputeDesc,
     &LightGridCountComputeDesc,
     &LightGridScanGroupComputeDesc,
@@ -3872,9 +3891,9 @@ bool IsPolyteOnlyMaterialType(const shader::ShaderTypeDesc& type) noexcept {
 
 // 정점 입력마다 없는 머티리얼 pass다. 머티리얼과 상관없는 사실이라 여기서 거른다(쿠킹의 완결 검사
 // DefaultMaterialComplete가 이 거르기를 읽는다). 지형은 움직이지 않아 velocity가 없고(45.2.6절),
-// 입자와 스플라인 메시는 재질 voxel화에 넣지 않으며(53.13·56.7절), Radia 카드는 정적 메시에만 있다(37.5g절 3.1).
-// Polyte 전용 pass는 다른 정점 입력에 없고, sprite 입자 voxel화(53.13d절)는 PlumeSprite만이며,
-// OpenGL에는 Radia가 없다.
+// 입자와 스플라인 메시는 재질 voxel화에 넣지 않으며(53.13·56.7절), Radia 카드는 정적 메시에만
+// 있다(37.5g절 3.1). grass map(55.7절)은 지형만 그리고, Polyte 전용 pass는 다른 정점 입력에 없고,
+// sprite 입자 voxel화(53.13d절)는 PlumeSprite만이며, OpenGL에는 Radia가 없다.
 template <uint64 Input>
 bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
                                       const shader::ShaderFormatFacts& format) noexcept {
@@ -3885,6 +3904,11 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
     if (type.nameHash == VolumetricFogVoxelizeSpriteVertexType.hash ||
         type.nameHash == VolumetricFogVoxelizeSpritePixelType.hash) {
         return Input == PlumeSpriteVertexInputName.hash;
+    }
+
+    if (type.nameHash == TerrainGrassVertexType.hash ||
+        type.nameHash == TerrainGrassPixelType.hash) {
+        return Input == TerrainVertexInputName.hash;
     }
 
     const bool radia = format.backend != shader::ShaderBackend::OpenGL;
@@ -4141,6 +4165,10 @@ bool WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) 
 bool HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::Surface &&
            (traits.usesOpacityMask || traits.twoSided || traits.usesWpo || traits.usesPdo);
+}
+
+bool TerrainGrassMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface && traits.usesTerrainGrass;
 }
 
 bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {

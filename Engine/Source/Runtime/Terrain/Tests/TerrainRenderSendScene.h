@@ -235,6 +235,18 @@ public:
         ++unknownHandles;
     }
 
+    // grass map 그리기는 지형 에디터 시험이 따로 본다.
+    Result<uint32> RequestGrassMap(SlotHandle, uint32) noexcept override {
+        return Result<uint32>::Failure(ErrorCode::NotFound);
+    }
+
+    void CancelGrassMap(uint32) noexcept override {
+    }
+
+    bool TakeGrassMap(SceneTerrainGrassMap&) noexcept override {
+        return false;
+    }
+
     // 지금 연결에 있는 텍스처인지다.
     bool HasTexture(SlotHandle texture) const noexcept {
         for (usize index = 0; index < textureCount; ++index) {

@@ -901,6 +901,14 @@ public:
                                  Span<const RendererFramePacket> packets,
                                  Array<RenderHandle>& retired) noexcept;
 
+    // 이번 프레임 AddScenePasses가 그린 grass map(55.7절 TNR10)의 readback을 lane에 게시하고
+    // handle을 retired에 붙인다. PostEditorPickReadbacks와 같은 때에 부른다. packets의 모든 요청이
+    // 통지를 꼭 하나 받는다: 그린 것은 그림, 그리지 못한 것은 그 오류, 장면을 기록하지 않은 것은
+    // NotReady다(tag EncodeTerrainGrassMapTag).
+    void PostTerrainGrassReadbacks(RenderLane& lane, bool executed,
+                                   Span<const RendererFramePacket> packets,
+                                   Array<RenderHandle>& retired) noexcept;
+
     // 마지막 AddScenePasses가 export한 view의 노출 텍스처(29.3절 — PostExposureFormat 1×1, 다음
     // 프레임의 이력, 시험 readback)다. 없으면 null이다.
     RenderHandle LatestExposure(RenderSceneId scene, ViewId view) const noexcept;
@@ -1539,15 +1547,16 @@ private:
         explicit SceneBuffers(Allocator& allocator) noexcept
             : replacedInstanceData(allocator), viewConstants(allocator),
               editorViewConstants(allocator), customDepthViewConstants(allocator),
-              shadowConstants(allocator), shadowViewConstants(allocator),
-              translucentShadowConstants(allocator), shadowCache(allocator),
-              voxelMaterialConstants(allocator), radiaViewConstants(allocator),
-              postMaterialConstants(allocator), postMaterialOverrides(allocator),
-              particleMaterialConstants(allocator), fogConstants(allocator),
-              skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
-              captureSkyLightConstants(allocator), volumetricCloudConstants(allocator),
-              volumetricCloudShadowConstants(allocator), latestVolumetricCloudShadow(allocator),
-              cloudShadowSamplingConstants(allocator), cloudSkyAoSamplingConstants(allocator),
+              terrainGrassViewConstants(allocator), shadowConstants(allocator),
+              shadowViewConstants(allocator), translucentShadowConstants(allocator),
+              shadowCache(allocator), voxelMaterialConstants(allocator),
+              radiaViewConstants(allocator), postMaterialConstants(allocator),
+              postMaterialOverrides(allocator), particleMaterialConstants(allocator),
+              fogConstants(allocator), skyAtmosphereConstants(allocator),
+              forwardSsrConstants(allocator), captureSkyLightConstants(allocator),
+              volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
+              latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
+              cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
               translucencyVolumeMarkViewConstants(allocator),
               translucencyVolumeMarkConstants(allocator),
@@ -1598,6 +1607,8 @@ private:
         Array<UniquePtr<ConstantBlock>> editorViewConstants;
         // view 순번마다 custom depth pass(51.9.5절 PP6b)의 View 상수 블록이다.
         Array<UniquePtr<ConstantBlock>> customDepthViewConstants;
+        // grass map 요청 순번마다 View 상수 블록이다(55.7절 TNR10).
+        Array<UniquePtr<ConstantBlock>> terrainGrassViewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
         Array<UniquePtr<ConstantBlock>> shadowConstants;
         // 그림자 view 순번마다 머티리얼 문맥 View 상수 블록이다(53.3절).
@@ -2253,15 +2264,15 @@ private:
             : base(allocator), gbuffer(allocator), layeredGBuffer(allocator), depth(allocator),
               velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
               editorSelection(allocator), polyteCustomDepth(allocator), voxel(allocator),
-              radia(allocator), frontLayer(allocator), translucent(allocator),
-              translucentVolume(allocator), translucencyVolumeMark(allocator),
-              translucentShadowDepth(allocator), distortion(allocator), water(allocator),
-              waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
-              decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
-              postMaterial(allocator), volumetricFogVoxelize(allocator),
-              volumetricFogVoxelizeSprite(allocator), volumetricCloud(allocator),
-              volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
-              volumetricCloudComputeLocalLights(allocator),
+              radia(allocator), frontLayer(allocator), terrainGrass(allocator),
+              translucent(allocator), translucentVolume(allocator),
+              translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
+              distortion(allocator), water(allocator), waterGBuffer(allocator),
+              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
+              decalAmbientOcclusion(allocator), lightFunction(allocator), postMaterial(allocator),
+              volumetricFogVoxelize(allocator), volumetricFogVoxelizeSprite(allocator),
+              volumetricCloud(allocator), volumetricCloudCompute(allocator),
+              volumetricCloudMinMaxCompute(allocator), volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
               heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
@@ -2325,6 +2336,10 @@ private:
         // 알렸는가다.
         MaterialPassShaders frontLayer;
         bool hasFrontLayer = false;
+        // 지형 grass map(55.7절 TNR10 — terrain 묶음만, GrassWeight 출력이 있는 머티리얼, 묶음 필수
+        // pass 아님)이다. 셰이더가 없으면 요청이 DependencyFailed를 받는다.
+        MaterialPassShaders terrainGrass;
+        bool hasTerrainGrass = false;
         bool frontLayerMissingReported = false;
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
@@ -2756,6 +2771,36 @@ private:
         MaterialGpu* owner = nullptr;
         MaterialGpu* passes = nullptr;
     };
+
+    // 지형 grass map이다(55.7절 TNR10 — RendererTerrainGrass.cpp).
+    //
+    // 요청 하나의 결과다. error가 None이면 handle이 내보낸 그림이다. pass가 실행되다 실패하면
+    // error를 적는다(handle은 회수한다).
+    struct TerrainGrassExport {
+        uint32 request = 0;
+        ErrorCode error = ErrorCode::None;
+        RenderHandle handle;
+    };
+
+    // 이번 장면의 요청을 모두 그린다. parameters는 장면 자원을 채운 메시 pass 파라미터이고
+    // bufferReads는 그 가운데 pass가 읽는다고 선언할 view다. 그리지 못한 요청은 오류를 남기고
+    // 넘어간다. 오류: 할당 실패.
+    Result<void> AddTerrainGrassPasses(TerrainDrawFrame& frame,
+                                       const MeshPassParameters& parameters,
+                                       Span<const GraphBufferView> bufferReads) noexcept;
+    // 요청 하나를 그리고 내보낸 handle을 준다. 오류는 요청의 결과다(55.7절 "실패").
+    Result<RenderHandle> AddTerrainGrassPass(TerrainDrawFrame& frame,
+                                             const RenderTerrainGrassMapRequest& request,
+                                             usize index, const MeshPassParameters& parameters,
+                                             Span<const GraphBufferView> bufferReads) noexcept;
+    // 요청한 행을 그릴 머티리얼 pass다. 오류: NotReady(기다림)·DependencyFailed(그릴 수 없음).
+    Result<TerrainMaterialPasses> TerrainGrassPassesOf(TerrainDrawFrame& frame,
+                                                       uint32 row) noexcept;
+    Result<ConstantBlock*> TerrainGrassViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    // 그래프가 실행되는 동안 그 요청이 실패했다고 적는다.
+    void FailTerrainGrass(uint32 request, ErrorCode error) noexcept;
+    // 게시하지 않은 결과를 버린다(handle은 retired로).
+    void DropTerrainGrassResults(Array<RenderHandle>& retired) noexcept;
 
     // request 묶음의 지형 그리기를 만든다(그래프 arena — 직접 그리기, instance 1). 그리지 못한
     // 항목은 건너뛰고 outcome에 적는다(원인 로그는 한 번). 오류: 할당·그래프 기록 실패.
@@ -3818,6 +3863,10 @@ private:
         uint64 request = 0;
     };
     Array<EditorPickExport> editorPickResults_;
+    // 이번 프레임 AddScenePasses가 남긴 grass map 결과(요청마다 하나)와 그 프레임 번호다.
+    // PostTerrainGrassReadbacks가 게시하고 비운다.
+    Array<TerrainGrassExport> terrainGrassResults_;
+    uint64 terrainGrassResultsFrame_ = 0;
     // PostEditorPickReadbacks가 게시한 요청 번호다(재사용 — 거부 결과 고르기).
     Array<uint64> editorPickAnswered_;
     uint64 editorPickResultsFrame_ = 0;

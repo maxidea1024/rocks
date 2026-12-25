@@ -193,6 +193,7 @@ Result<void> RenderSceneSubsystem::UpdateTextureRegion(SlotHandle texture, uint3
         return updated;
     }
 
+    ++terrainTextureSerial_;
     // 내용 revision을 올리고 바뀐 texel을 읽는 살아 있는 component만 값 교체로 다시 보낸다(그림자
     // 캐시 서명·voxel 바뀜 추적이 읽는다 — Renderer 45.2.12절. 같은 텍스처를 여러 component가
     // 나누므로 한 component의 갱신이 이웃의 캐시를 버리지 않는다).
@@ -306,6 +307,7 @@ RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry, const render::Terrai
     entry.desc.heightmapSize =
         IntVec2{static_cast<int32>(heightmap->width), static_cast<int32>(heightmap->height)};
     entry.desc.heightmapRevision = heightmapRevision;
+    ++entry.valueSerial;
     entry.dirty = true;
     entry.waitFrames = 0;
     entry.waitReported = false;
@@ -780,6 +782,7 @@ void RenderSceneSubsystem::CommitTerrain(bool accepted) noexcept {
         entry.dirty = false;
     }
 
+    terrainGrassMaps_.Commit(accepted);
     if (connection_ != nullptr) {
         terrainEditorDisplays_.Commit(accepted, *connection_);
     }
@@ -902,6 +905,7 @@ void RenderSceneSubsystem::ClearTerrain() noexcept {
 
     terrainRemoves_.Clear();
     terrainRemovesInFlight_ = 0;
+    terrainGrassMaps_.FinishAll(ErrorCode::NotReady);
     if (connection_ != nullptr) {
         terrainEditorDisplays_.Clear(*connection_);
     }

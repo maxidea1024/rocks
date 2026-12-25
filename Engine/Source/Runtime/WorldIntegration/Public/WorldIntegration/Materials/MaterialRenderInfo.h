@@ -74,6 +74,13 @@ struct MaterialRenderInfo {
     // 가장 나중의 새 판을 보이지 못했는가다(Docs/Design/RocksStrata 50.4절 — 로드·셰이더 실패. 이
     // 값들은 마지막으로 성공한 판이다). 다음 새 판이 보이면 거짓이 된다. 새 판이 없으면 거짓이다.
     bool refreshFailed = false;
+    // 더 새로운 판이 있거나 있을 수 있는가다: 새 판을 준비하고 있거나, 텍스처의 새 판을 기다리는
+    // 칸이 있거나, 에셋 바꾸기(AssetManager::RefreshAssets)가 아직 끝나지 않았다. 저장한 내용
+    // 그대로 그린 것만 받는 쪽(지형 grass map)이 본다. 화면은 이 동안 지금 판을 그린다.
+    bool refreshPending = false;
+    // 이 값의 번호다. 새 판을 보이거나 텍스처의 새 판으로 칸을 바꾸면 오른다. 캐시 안에서 0이
+    // 아니고 겹치지 않는다(에셋을 놓았다가 다시 잡아도 새 번호다).
+    uint64 revision = 0;
     // 첫 SVT 파라미터의 유효 값이다(FindFirstSparseVolumeTextureParameter — Docs/Design/Renderer
     // 47.5g절 6). 이종 볼륨이 해상도·프레임을 받고 스트리밍을 요청할 SVT다. 파라미터가 없거나 값이
     // null이면 null이다.

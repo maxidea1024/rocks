@@ -108,6 +108,16 @@ struct FakeResources final : public RenderSceneResources {
         usize volumeCount = 0;
         // 이 머티리얼만의 기술이다(null이면 공용 materialDesc).
         const render::RenderMaterialDesc* desc = nullptr;
+        // 머티리얼의 새 판을 준비하고 있거나 마지막 새 판이 실패했다.
+        bool refreshPending = false;
+        bool refreshFailed = false;
+        // 머티리얼이 보이는 값의 번호다.
+        uint64 revision = 1;
+        // Ready 머티리얼의 텍스처 칸이다(desc의 textures와 같은 순서).
+        Span<const AssetId> textures;
+        // 텍스처의 새 판을 준비하고 있거나 마지막 새 판이 실패했다.
+        bool textureRefreshing = false;
+        bool textureRefreshFailed = false;
         // Ready 머티리얼의 첫 SVT 파라미터 값이다(Renderer 47.5g절 6).
         AssetId firstVolume{};
     };
@@ -185,6 +195,10 @@ struct FakeResources final : public RenderSceneResources {
             entry->desc != nullptr ? entry->desc : &materialDesc;
         out.state = entry->state;
         out.desc = ready ? desc : nullptr;
+        out.refreshPending = entry->refreshPending;
+        out.refreshFailed = entry->refreshFailed;
+        out.revision = entry->revision;
+        out.textureAssets = ready ? entry->textures : Span<const AssetId>{};
         out.subsurfaceProfileAssets =
             Span<const AssetId>(entry->profiles, ready ? entry->profileCount : 0);
         out.subsurfaceProfileSettings = Span<const material::SubsurfaceProfileSettings>(
@@ -220,6 +234,8 @@ struct FakeResources final : public RenderSceneResources {
         }
 
         out.state = entry->textureState;
+        out.refreshing = entry->textureRefreshing;
+        out.refreshFailed = entry->textureRefreshFailed;
         out.dimension = entry->dimension;
         out.mips = entry->textureMips;
         out.baseMip = entry->textureBaseMip;

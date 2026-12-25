@@ -926,6 +926,7 @@ TEST(WorldIntegration_MaterialRenderCacheRefresh) {
     CHECK(fresh.desc != old.desc && fresh.subsurfaceProfileAssets[0] == FixedId(ProfileB));
     CHECK(fresh.subsurfaceProfileSettings[0].meanFreePathDistance == DistanceB);
     CHECK(!old.refreshFailed && !fresh.refreshFailed);
+    CHECK(old.revision != 0 && fresh.revision > old.revision);
     CHECK(old.subsurfaceProfileAssets[0] == FixedId(ProfileA) &&
           old.desc->subsurfaceProfileCount == 2);
     CHECK(cache.NextCount() == 0 && cache.RetiredCount() == 1);
@@ -1082,7 +1083,10 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshTexture) {
     CHECK(rig.changed.IsEmpty() && rig.refilled[0] == FixedId(TexturedMaterial));
     const render::RenderHandle newTexture = rig.TextureOf(TextureA).handle;
     CHECK(!(newTexture == oldTexture));
+    // 같은 기술의 칸만 바뀌어도 번호가 오른다. 다른 머티리얼은 그대로다.
     CHECK(rig.InfoOf(TexturedMaterial).desc == old.desc);
+    CHECK(rig.InfoOf(TexturedMaterial).revision > old.revision);
+    CHECK(rig.InfoOf(OtherMaterial).revision == other.revision);
     CHECK(old.desc->textures[0].slot == newTexture.slot);
     CHECK(old.desc->textures[1].slot == rig.TextureOf(TextureB).handle.slot);
 

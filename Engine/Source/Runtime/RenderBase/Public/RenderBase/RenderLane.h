@@ -370,8 +370,8 @@ public:
 
     // 렌더 타깃 텍스처의 비동기 readback을 요청하고 번호를 돌려준다(GX8). lane이 지금까지의 그리기
     // 뒤에 복사를 제출하고, 그 fence가 끝나면 결과를 보관하고 ReadbackReady 통지(frame = 번호)를
-    // 보낸다. 게임 lane은 TakeReadback으로 결과를 가져간다. 실패: 모르는 handle StaleHandle, 게시
-    // 실패는 그 오류다.
+    // 보낸다. 게임 lane은 TakeReadback으로 결과를 가져간다. 통지에 오류가 있으면 가져갈 결과가
+    // 없다. 실패: 모르는 handle StaleHandle, 게시 실패는 그 오류다.
     Result<uint64> RequestReadback(RenderHandle texture) noexcept {
         return RequestReadback(texture, 0);
     }
@@ -387,7 +387,8 @@ public:
     // GPU 복사 없이 이미 만든 결과를 readback으로 게시한다(RenderBase 개정 92 — 렌더 lane이 결과를
     // CPU에서 만들 때: Docs/Design/Renderer 49.4절 SP-RN2a 거부 결과). 번호를 잡고 결과를 보관한 뒤
     // 바로 ReadbackReady 통지(frame = 번호, value = tag, 오류 없음)를 보낸다. 게임 lane은
-    // RequestReadback 결과와 똑같이 TakeReadback으로 가져간다. 실패: 할당 실패(결과는 버린다).
+    // RequestReadback 결과와 똑같이 TakeReadback으로 가져간다. 실패: 할당 실패(결과는 버리고,
+    // 기다리는 쪽이 알도록 같은 tag에 그 오류를 실은 통지를 보낸다).
     //
     // 사용 예(렌더 lane 처리기):
     //   auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(bytes.Data(), bytes.Size()));

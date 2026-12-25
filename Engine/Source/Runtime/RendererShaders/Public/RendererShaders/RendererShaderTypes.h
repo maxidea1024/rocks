@@ -1043,6 +1043,10 @@ ROCKS_SHADER_TYPE_NAME(EditorSelectionPixelType, "EditorSelectionPixel");
 ROCKS_SHADER_TYPE_NAME(HitProxyMaterialVertexType, "HitProxyMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(HitProxyMaterialPixelType, "HitProxyMaterialPixel");
 ROCKS_SHADER_TYPE_NAME(EditorSelectionMaterialPixelType, "EditorSelectionMaterialPixel");
+// 지형 component의 grass map이다(55.7절, 원문 /Engine/Private/BasePass/TerrainGrassPass.rsf —
+// 머티리얼 타입, Terrain 정점 입력만, TerrainGrassMaterialNeeded일 때만).
+ROCKS_SHADER_TYPE_NAME(TerrainGrassVertexType, "TerrainGrassVertex");
+ROCKS_SHADER_TYPE_NAME(TerrainGrassPixelType, "TerrainGrassPixel");
 // 편집 picking 모음 CS(49.4절, 원문 /Engine/Private/Editor/EditorPick.rsf — 엔진 타입)다.
 // 퍼뮤테이션 EDITOR_PICK_STEP(EditorPickStep 값 — 0 점, 1–5 사각형 지우기·표시·세기·scan·쓰기, 6
 // 거부), 파라미터 EditorPickConstants(루트 상수)·EditorPickParameters, 1차원 64 스레드(감싼
@@ -1383,6 +1387,9 @@ WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexc
 // 않는 머티리얼은 기본 머티리얼로 그린다, SceneHitProxyRendering.cpp:840–884). 블렌드와 무관하다.
 ROCKS_RENDERERSHADERS_API bool
 HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// TerrainGrass*: Surface 영역이고 GrassWeight 출력이 있다(Renderer 55.7절).
+ROCKS_RENDERERSHADERS_API bool
+TerrainGrassMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;

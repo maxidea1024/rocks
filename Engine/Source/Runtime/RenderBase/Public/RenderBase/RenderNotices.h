@@ -22,7 +22,7 @@ enum class RenderNoticeKind : uint8 {
     // 렌더 lane 작업이 치명 오류를 보고했다(error).
     LaneFailed,
     // 비동기 readback이 끝났다(frame 칸이 readback 번호, handle이 대상 텍스처, value가 요청 tag —
-    // 기본 0). 결과는 RenderLane::TakeReadback으로 가져간다. 실패면 error다.
+    // 기본 0). 결과는 RenderLane::TakeReadback으로 가져간다. 실패면 error이고 가져갈 결과가 없다.
     ReadbackReady,
     // GPU가 끝낸 프레임의 timestamp 결과 하나다(GX9). frame 칸이 CommandContext::WriteTimestamp가
     // 돌려준 번호, value가 GPU tick(DeviceInfo::timestampFrequency)이다. 구간이 끊겨 값이

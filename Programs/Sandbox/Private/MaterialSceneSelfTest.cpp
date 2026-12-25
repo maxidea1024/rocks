@@ -46,6 +46,7 @@
 #include "MaterialSceneTerrain.h"
 #include "MaterialSceneTerrainBlend.h"
 #include "MaterialSceneTerrainContent.h"
+#include "MaterialSceneTerrainGrass.h"
 #include "MaterialSceneTerrainDisplay.h"
 #include "MaterialSceneTerrainOcclusion.h"
 #include "MaterialSceneTerrainPick.h"
@@ -399,6 +400,8 @@ enum class TestMaterial : uint8 {
     // 장면 IG(인스턴스 묶음 — 55.8절 RSI2c)가 쓴다.
     InstanceValues,
     InstanceSpace,
+    // 장면 TG(지형 grass map — 55.7절 TNR10)가 쓴다.
+    TerrainGrass,
     Count
 };
 
@@ -551,7 +554,8 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_PolyteOffset",
     "/Game/Materials/M_PolyteMotion",
     "/Game/Materials/M_InstanceValues",
-    "/Game/Materials/M_InstanceSpace"};
+    "/Game/Materials/M_InstanceSpace",
+    "/Game/Materials/M_TerrainGrass"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -589,7 +593,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.25f, 0.5f, 0.75f},  {0.1f, 0.4f, 0.9f},   {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f},
     {0.25f, 0.5f, 0.75f},  {0.5f, 0.25f, 1.0f},  {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.3f, 0.6f, 0.2f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.3f, 0.6f, 0.2f},
+    {0.1f, 0.5f, 0.2f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1733,9 +1738,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 132, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 133, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -21491,6 +21497,46 @@ void RunTerrainPickScene(graphics::Device& device, Allocator& allocator, render:
     close();
 }
 
+// 장면 TG(MaterialSceneTerrainGrass.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다.
+void RunTerrainGrassContent(const char* name, graphics::Device& device, Allocator& allocator,
+                            render::RenderLane& lane, render::EngineRenderResources& resources,
+                            const render::EngineShaderHost& shaderHost, LoadedContent& content,
+                            Array<render::RenderHandle>& removals) noexcept {
+    const bool cooked =
+        content.materials[static_cast<uint32>(TestMaterial::TerrainGrass)] != nullptr;
+    Check(cooked, "the terrain grass test material is cooked");
+    if (!cooked) {
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    TerrainGrassSceneInput input;
+    input.name = name;
+    input.device = &device;
+    input.allocator = &allocator;
+    input.lane = &lane;
+    input.engineShaders = resources.Shaders();
+    input.projectShaders = resources.ProjectShaders();
+    input.slots = &shaderHost.SharedConstantSlots();
+    input.gpuDesc.screenSpaceReflectionQuality = 0;
+    input.gpuDesc.builtinResources = content.builtins;
+    input.gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    input.gpuDesc.irisNormal = content.irisNormal;
+    input.gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    input.gpuDesc.depthPrepass = true;
+    // 엔진 기본 머티리얼이 늘 마지막이다.
+    input.defaultMaterial = materialAdds[materialAddCount - 1];
+    for (uint32 index = 0; index < materialAddCount; ++index) {
+        if (materialAdds[index].id == MaterialIdOf(TestMaterial::TerrainGrass)) {
+            input.grassMaterial = materialAdds[index];
+        }
+    }
+
+    input.removals = &removals;
+    RunTerrainGrassScene(input, &Check);
+}
+
 #if SANDBOX_EDITOR_SOURCE
 // 장면 TW(MaterialSceneTerrainWorld.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다.
 void RunTerrainWorldContent(const char* name, graphics::Device& device, Allocator& allocator,
@@ -31334,6 +31380,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckTerrainVoxelScene(name, terrainOnly, floorShadow, &Check);
+            }
+
+            // 장면 TG(지형 grass map — 55.7절 TNR10): 머티리얼의 weight와 옮긴 높이가 CPU 식과
+            // 같다.
+            if (testContent) {
+                RunTerrainGrassContent(name, device, allocator, lane, resources, cooked.Host(),
+                                       content, removals);
             }
 
             // 장면 TW(World 지형 — 지형 3.10.4절 TN4d, 45.4절 TNR1b4): World에서 만든 지형의 깊이가

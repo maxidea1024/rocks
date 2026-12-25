@@ -414,6 +414,29 @@ bool RuntimeMaterialRenderCache::IsRebuildPending(RuntimeMaterialId id) const no
     return entry != nullptr && entry->rebuildPending;
 }
 
+Result<void> RuntimeMaterialRenderCache::CheckLatest(RuntimeMaterialId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    const AttachedStore* attached = StoreOf(id);
+    const RuntimeMaterialStore::Record* record =
+        attached != nullptr ? attached->store->Find(id) : nullptr;
+    if (entry == nullptr || record == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!entry->current || !entry->seen || entry->seenVersion != record->version || entry->dirty ||
+        entry->waiting || entry->rebuildPending) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    for (const Cell& cell : entry->cells) {
+        if (cell.hasWanted && cell.rejected) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 bool RuntimeMaterialRenderCache::HasPendingRefresh() const noexcept {
     bool pending = false;
     entries_.ForEach([&pending](const RuntimeMaterialId&, const UniquePtr<Entry>& entry) noexcept {
