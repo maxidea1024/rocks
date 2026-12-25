@@ -6,6 +6,7 @@
 #include "LoweringContext.h"
 #include "LoweringTable.h"
 #include "ParameterValues.h"
+#include "PreviewColor.h"
 #include "Translator.h"
 
 // 텍스처 노드 lowering이다(Docs/Design/MaterialSystem 6.10절 MS2c3a). 텍스처는 IR Texture 값(slot —
@@ -1751,6 +1752,29 @@ constexpr LoweringEntry TextureEntries[] = {
 };
 
 } // namespace
+
+Result<IrValueId> PreviewTextureSample(LoweringContext& context, IrValueId texture) noexcept {
+    IrTexture slot;
+    const MaterialTextureFacts* facts = FactsOf(context, texture, slot);
+    if (facts == nullptr) {
+        if (auto reported = context.Error(MaterialDiagnosticCode::MissingInput, "EmissiveColor",
+                                          "Requires valid texture");
+            !reported) {
+            return Result<IrValueId>::Failure(reported.Error());
+        }
+
+        return Result<IrValueId>::Success(NoIrValue);
+    }
+
+    const SampleSettings settings;
+    auto uv = CoordinatesOrTexCoord(context, settings);
+    if (!uv || uv.Value() == NoIrValue) {
+        return uv;
+    }
+
+    return SampleAt(context, texture, uv.Value(), settings,
+                    static_cast<uint8>(MaterialTextureSamplerType(*facts)), false);
+}
 
 Span<const LoweringEntry> TextureLowerings() noexcept {
     return TextureEntries;

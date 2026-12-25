@@ -161,6 +161,8 @@ struct SurfaceRecord {
     // 물 계수(Scattering·Absorption·PhaseG·ColorScaleBehindWater — MS2d3
     // SingleLayerWaterMaterialOutput 출력)다.
     IrValueId water[4] = {NoIrValue, NoIrValue, NoIrValue, NoIrValue};
+    // SingleLayerWater BSDF의 WaterAlbedo다(노드 미리보기 색 — MaterialEditor 12.5b절).
+    IrValueId waterAlbedo = NoIrValue;
     // VolumetricFogCloud의 AO 핀이 연결되었는가(UE bBSDFWritesAmbientOcclusion — MS2d3
     // MATERIAL_VOLUMETRIC_ADVANCED_OVERRIDE_AMBIENT_OCCLUSION).
     bool writesOcclusion = false;

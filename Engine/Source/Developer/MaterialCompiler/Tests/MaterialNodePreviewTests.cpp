@@ -1,0 +1,309 @@
+#include <Base/InitializerList.h>
+#include <MaterialSchema/Nodes/Constants/StaticBoolProperties.generated.h>
+#include <MaterialSchema/Nodes/Constants/StaticBoolProperties.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceSelectProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceSelectProperties.h>
+
+#include "MaterialFunctionFixture.h"
+#include "MaterialIrEvaluator.h"
+
+// 노드 미리보기 번역 시험이다(Docs/Design/MaterialEditor 12.5b절 MED42): 출력 타입마다 색으로
+// 바꾸는 규칙, 상류만 번역하기, 이름 있는 재경유와 함수 호출, 표면 색, 없는 노드.
+using namespace rocks;
+using namespace rocks::material;
+namespace material_node_preview_tests_file {
+
+using namespace material_graph_fixture;
+using namespace material_function_fixture;
+
+namespace {
+
+constexpr uint64 PreviewIdHigh = 0x505245564945574eull;
+constexpr Guid PreviewFunction{PreviewIdHigh, 1};
+constexpr Guid PreviewFunctionInput{PreviewIdHigh, 2};
+constexpr Guid PreviewFunctionOutput{PreviewIdHigh, 3};
+constexpr float ColorTolerance = 1e-5f;
+
+struct PreviewRun {
+    explicit PreviewRun(GraphFixture& fixture, Guid node,
+                        const MaterialSourceProvider* sources = nullptr) noexcept
+        : out(fixture.env.allocator) {
+        // 노드 그림의 traits다(MED43).
+        const MaterialTraitsDesc traits = Traits(BlendMode::Opaque, MaterialDomain::UserInterface);
+        MaterialTranslationInput input{fixture.document, fixture.env.catalog, fixture.env.names,
+                                       traits,           TestAssetId,         {}};
+        input.sources = sources;
+        input.previewNode = node;
+        done = fixture.ready ? TranslateMaterial(fixture.env.allocator, input, out)
+                             : Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 번역한 색이 (r, g, b)이고 바꾸기 전 채널 수가 components인가.
+    bool Is(float r, float g, float b, uint8 components) const noexcept {
+        if (!done || !out.succeeded || out.previewComponents != components) {
+            return false;
+        }
+
+        const IrResult* emissive = nullptr;
+        for (const IrResult& result : out.module.Results()) {
+            if (result.entry == IrEntry::Surface && result.slot == StringView("Emissive")) {
+                emissive = &result;
+            }
+        }
+
+        material_ir_evaluator::EvaluatedIr color;
+        if (emissive == nullptr ||
+            !material_ir_evaluator::EvaluateIr(out, emissive->value, color) || color.count != 3) {
+            return false;
+        }
+
+        const float expected[] = {r, g, b};
+        for (usize at = 0; at < 3; ++at) {
+            const float difference = color.values[at] - expected[at];
+            if (difference > ColorTolerance || difference < -ColorTolerance) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    MaterialTranslation out;
+    Result<void> done = Result<void>::Success();
+};
+
+Guid PreviewConstant3(GraphFixture& fixture, float r, float g, float b) noexcept {
+    Constant3Properties properties;
+    properties.constant = LinearColor{r, g, b, 1.0f};
+    return fixture.Add("Material.Constant3", fixture.env.Save(properties));
+}
+
+// DiffuseAlbedo가 상수인 slab이다(F0는 유전체라 색에 섞이지 않는다).
+Guid PreviewSlab(GraphFixture& fixture, float r, float g, float b) noexcept {
+    const Guid slab = fixture.Add("Material.SurfaceSlab");
+    fixture.Connect(PreviewConstant3(fixture, r, g, b), "Result", slab, "DiffuseAlbedo");
+    fixture.Connect(PreviewConstant3(fixture, 0.04f, 0.04f, 0.04f), "Result", slab, "F0");
+    return slab;
+}
+
+} // namespace
+
+// 수 값: 스칼라는 되풀이, 두 칸은 (x, y, 0), 네 칸은 앞 세 칸, bool은 0과 1이다.
+TEST(MaterialNodePreview_NumbersBecomeColors) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid scalar = AddConstant(fixture, 0.25f);
+    Constant2Properties two;
+    two.r = 0.1f;
+    two.g = 0.2f;
+    const Guid pair = fixture.Add("Material.Constant2", env.Save(two));
+    const Guid triple = PreviewConstant3(fixture, 0.1f, 0.2f, 0.3f);
+    Constant4Properties four;
+    four.constant = LinearColor{0.1f, 0.2f, 0.3f, 0.4f};
+    const Guid quad = fixture.Add("Material.Constant4", env.Save(four));
+    StaticBoolProperties yes;
+    yes.value = true;
+    const Guid on = fixture.Add("Material.StaticBool", env.Save(yes));
+    const Guid off = fixture.Add("Material.StaticBool", env.Save(StaticBoolProperties{}));
+    CHECK(PreviewRun(fixture, scalar).Is(0.25f, 0.25f, 0.25f, 1));
+    CHECK(PreviewRun(fixture, pair).Is(0.1f, 0.2f, 0.0f, 2));
+    CHECK(PreviewRun(fixture, triple).Is(0.1f, 0.2f, 0.3f, 3));
+    CHECK(PreviewRun(fixture, quad).Is(0.1f, 0.2f, 0.3f, 4));
+    CHECK(PreviewRun(fixture, on).Is(1.0f, 1.0f, 1.0f, 1));
+    CHECK(PreviewRun(fixture, off).Is(0.0f, 0.0f, 0.0f, 1));
+}
+
+// 고른 노드의 상류만 번역한다. 다른 곳의 오류와 출력 노드에 적은 값은 결과에 닿지 않고, 문서는
+// 바뀌지 않는다.
+TEST(MaterialNodePreview_TranslatesUpstreamOnly) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid sum = fixture.Add("Material.Add");
+    fixture.Connect(AddConstant(fixture, 0.25f), "Result", sum, "A");
+    fixture.Connect(AddConstant(fixture, 0.5f), "Result", sum, "B");
+    // 그래프의 다른 곳이 틀렸다: 없는 선언을 읽는 재경유다.
+    NamedRerouteUsageProperties dangling;
+    dangling.declaration = Guid{5, 5};
+    const Guid broken = fixture.Add("Material.NamedRerouteUsage", env.Save(dangling));
+    fixture.Connect(broken, "Result", OutputNodeId, "Opacity");
+    fixture.Connect(broken, "Result", OutputNodeId, "EmissiveColor");
+    fixture.SetValue(OutputNodeId, "EmissiveColor", PinValue(0.9f, 3));
+    const usize nodes = fixture.Main().nodes.Size();
+    const usize edges = fixture.Main().edges.Size();
+    const PreviewRun run(fixture, sum);
+    CHECK(run.Is(0.75f, 0.75f, 0.75f, 1));
+    CHECK(run.out.diagnostics.items.IsEmpty());
+    CHECK(fixture.Main().nodes.Size() == nodes && fixture.Main().edges.Size() == edges);
+
+    const PreviewRun lost(fixture, broken);
+    CHECK(lost.done && !lost.out.succeeded);
+    CHECK(HasOnlyErrorAt(lost.out, MaterialDiagnosticCode::InvalidProperty, broken));
+}
+
+// 이름 있는 재경유의 쓰임을 보면 선언 쪽도 번역한다. 선언을 보아도 같은 값이다.
+TEST(MaterialNodePreview_FollowsNamedReroutes) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid declaration = fixture.Add("Material.NamedRerouteDeclaration");
+    fixture.Connect(AddConstant(fixture, 0.5f), "Result", declaration, "Input");
+    NamedRerouteUsageProperties usage;
+    usage.declaration = declaration;
+    const Guid use = fixture.Add("Material.NamedRerouteUsage", env.Save(usage));
+    CHECK(PreviewRun(fixture, use).Is(0.5f, 0.5f, 0.5f, 1));
+    CHECK(PreviewRun(fixture, declaration).Is(0.5f, 0.5f, 0.5f, 1));
+}
+
+// 함수 호출은 펼친 함수의 첫 출력이다.
+TEST(MaterialNodePreview_ShowsFunctionCallResult) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    FunctionFixture function(env, PreviewFunction, "MF_Double");
+    const Guid in =
+        AddFunctionInput(function.graph, PreviewFunctionInput, FunctionInputType::Scalar);
+    const Guid twice = function.graph.Add("Material.Add");
+    function.graph.Connect(in, "Result", twice, "A");
+    function.graph.Connect(in, "Result", twice, "B");
+    function.graph.Connect(twice, "Result",
+                           AddFunctionOutput(function.graph, PreviewFunctionOutput), "A");
+    REQUIRE(function.graph.ready);
+    MemorySources sources(env.allocator);
+    REQUIRE(sources.AddFunction(function.snapshot));
+
+    GraphFixture main(env);
+    const Guid inputs[] = {PreviewFunctionInput};
+    const Guid outputs[] = {PreviewFunctionOutput};
+    const Guid call = AddCall(main, PreviewFunction, inputs, outputs);
+    main.Connect(AddConstant(main, 0.25f), "Result", call, PinKey(env, PreviewFunctionInput));
+    CHECK(PreviewRun(main, call, &sources).Is(0.5f, 0.5f, 0.5f, 1));
+}
+
+// 속성 집합은 Base Color(없으면 그 기본값 0), shading model은 0이다.
+TEST(MaterialNodePreview_AttributesShowBaseColor) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid make = fixture.Add("Material.MakeAttributes");
+    fixture.Connect(PreviewConstant3(fixture, 0.1f, 0.2f, 0.3f), "Result", make, "BaseColor");
+    fixture.Connect(AddConstant(fixture, 0.9f), "Result", make, "Metallic");
+    const Guid empty = fixture.Add("Material.MakeAttributes");
+    const Guid model = fixture.Add("Material.ShadingModel", env.Save(ShadingModelProperties{}));
+    CHECK(PreviewRun(fixture, make).Is(0.1f, 0.2f, 0.3f, 3));
+    CHECK(PreviewRun(fixture, empty).Is(0.0f, 0.0f, 0.0f, 3));
+    CHECK(PreviewRun(fixture, model).Is(0.0f, 0.0f, 0.0f, 1));
+}
+
+// 잎 표면: slab은 metallic만큼 F0로 가고, Unlit은 방출 색, 고전 preset은 Base Color다(Unlit이면
+// 방출 색).
+TEST(MaterialNodePreview_SurfaceLeaves) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid dielectric = PreviewSlab(fixture, 0.2f, 0.4f, 0.6f);
+    const Guid metal = fixture.Add("Material.SurfaceSlab");
+    fixture.Connect(PreviewConstant3(fixture, 0.9f, 0.8f, 0.7f), "Result", metal, "F0");
+    const Guid unlit = fixture.Add("Material.SurfaceUnlit");
+    fixture.Connect(PreviewConstant3(fixture, 0.3f, 0.2f, 0.1f), "Result", unlit, "EmissiveColor");
+    CHECK(PreviewRun(fixture, dielectric).Is(0.2f, 0.4f, 0.6f, 3));
+    CHECK(PreviewRun(fixture, metal).Is(0.9f, 0.8f, 0.7f, 3));
+    CHECK(PreviewRun(fixture, unlit).Is(0.3f, 0.2f, 0.1f, 3));
+
+    for (const ShadingModelPreset preset :
+         {ShadingModelPreset::DefaultLit, ShadingModelPreset::Unlit}) {
+        SurfaceFromShadingModelProperties properties;
+        properties.shadingModelOverride = preset;
+        const Guid classic = fixture.Add("Material.SurfaceFromShadingModel", env.Save(properties));
+        fixture.Connect(PreviewConstant3(fixture, 0.1f, 0.2f, 0.3f), "Result", classic,
+                        "BaseColor");
+        fixture.Connect(PreviewConstant3(fixture, 0.6f, 0.5f, 0.4f), "Result", classic,
+                        "EmissiveColor");
+        const PreviewRun run(fixture, classic);
+        CHECK(preset == ShadingModelPreset::Unlit ? run.Is(0.6f, 0.5f, 0.4f, 3)
+                                                  : run.Is(0.1f, 0.2f, 0.3f, 3));
+    }
+}
+
+// 표면 연산은 색도 같은 방식으로 섞는다: 섞기는 비율대로, 쌓기는 반씩, 더하기·무게·고르기.
+TEST(MaterialNodePreview_SurfaceOperators) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid first = PreviewSlab(fixture, 0.2f, 0.0f, 0.4f);
+    const Guid second = PreviewSlab(fixture, 0.6f, 0.4f, 0.0f);
+    const Guid quarter = AddConstant(fixture, 0.25f);
+    const Guid mix = fixture.Add("Material.SurfaceHorizontalMix");
+    fixture.Connect(first, "Result", mix, "Background");
+    fixture.Connect(second, "Result", mix, "Foreground");
+    fixture.Connect(quarter, "Result", mix, "Mix");
+    CHECK(PreviewRun(fixture, mix).Is(0.3f, 0.1f, 0.3f, 3));
+
+    const Guid layer = fixture.Add("Material.SurfaceVerticalLayer");
+    fixture.Connect(first, "Result", layer, "Top");
+    fixture.Connect(second, "Result", layer, "Base");
+    CHECK(PreviewRun(fixture, layer).Is(0.4f, 0.2f, 0.2f, 3));
+
+    const Guid sum = fixture.Add("Material.SurfaceAdd");
+    fixture.Connect(first, "Result", sum, "A");
+    fixture.Connect(second, "Result", sum, "B");
+    CHECK(PreviewRun(fixture, sum).Is(0.8f, 0.4f, 0.4f, 3));
+
+    const Guid weight = fixture.Add("Material.SurfaceWeight");
+    fixture.Connect(first, "Result", weight, "A");
+    fixture.Connect(quarter, "Result", weight, "Weight");
+    CHECK(PreviewRun(fixture, weight).Is(0.05f, 0.0f, 0.1f, 3));
+
+    SurfaceSelectProperties properties;
+    properties.threshold = 0.5f;
+    for (const float value : {0.25f, 0.75f}) {
+        const Guid select = fixture.Add("Material.SurfaceSelect", env.Save(properties));
+        fixture.Connect(first, "Result", select, "A");
+        fixture.Connect(second, "Result", select, "B");
+        fixture.Connect(AddConstant(fixture, value), "Result", select, "SelectValue");
+        const PreviewRun run(fixture, select);
+        CHECK(value > properties.threshold ? run.Is(0.6f, 0.4f, 0.0f, 3)
+                                           : run.Is(0.2f, 0.0f, 0.4f, 3));
+    }
+}
+
+// 함께 쓰는 표면은 한 번만 계산한다: 두 입력이 같은 섞기를 겹치면 경로는 두 배씩 늘지만 값의 수는
+// 깊이에 비례한다.
+TEST(MaterialNodePreview_SharedSurfacesStayLinear) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    constexpr uint32 Depth = 40;
+    constexpr usize MaxValues = 4000;
+    Guid surface = PreviewSlab(fixture, 0.2f, 0.4f, 0.6f);
+    for (uint32 at = 0; at < Depth; ++at) {
+        const Guid mix = fixture.Add("Material.SurfaceHorizontalMix");
+        fixture.Connect(surface, "Result", mix, "Background");
+        fixture.Connect(surface, "Result", mix, "Foreground");
+        surface = mix;
+    }
+
+    const PreviewRun run(fixture, surface);
+    CHECK(run.Is(0.2f, 0.4f, 0.6f, 3));
+    CHECK(run.out.module.Values().Size() < MaxValues);
+}
+
+// 없는 노드와 출력 없는 노드는 InvalidArgument다. UI 도메인에 없는 값에 닿으면 진단이다.
+TEST(MaterialNodePreview_Rejects) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid depth = fixture.Add("Material.SceneDepth");
+    const PreviewRun missing(fixture, Guid{9, 9});
+    CHECK(!missing.done && missing.done.Error() == ErrorCode::InvalidArgument);
+    const PreviewRun output(fixture, OutputNodeId);
+    CHECK(!output.done && output.done.Error() == ErrorCode::InvalidArgument);
+    const PreviewRun scene(fixture, depth);
+    CHECK(scene.done && !scene.out.succeeded && CountErrors(scene.out) > 0);
+}
+
+} // namespace material_node_preview_tests_file

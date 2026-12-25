@@ -1,0 +1,242 @@
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <MaterialSchema/MaterialGraphTypes.h>
+#include <MaterialSchema/MaterialNodeCatalog.h>
+#include <NodeGraph/GraphClone.h>
+
+#include "FunctionNodeNames.h"
+#include "LoweringContext.h"
+#include "PreviewColor.h"
+#include "Translator.h"
+
+// 노드 미리보기 번역의 그래프다(Docs/Design/MaterialEditor 12.5b절 MED42). 출력 노드의 연결을 모두
+// 떼고 고른 노드의 첫 출력을 Emissive Color에 잇는다. 그 노드의 상류만 남긴다. 그래서 그래프의 다른
+// 곳이 틀려도 이 노드의 그림은 나온다.
+namespace rocks::material::detail {
+
+namespace {
+
+// 노드마다 들어오는 간선의 연결 목록이다. 값은 간선 번호 + 1이고 0이면 끝이다.
+struct IncomingEdges {
+    explicit IncomingEdges(Allocator& allocator) noexcept
+        : nodes(allocator), first(allocator), next(allocator) {
+    }
+
+    Result<void> Build(const nodegraph::Graph& graph) noexcept {
+        if (auto sized = first.TryResize(graph.nodes.Size()); !sized) {
+            return sized;
+        }
+
+        if (auto sized = next.TryResize(graph.edges.Size()); !sized) {
+            return sized;
+        }
+
+        for (usize index = 0; index < graph.nodes.Size(); ++index) {
+            first[index] = 0;
+            if (auto added = nodes.InsertOrAssign(graph.nodes[index].id, index); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+
+        for (usize index = 0; index < graph.edges.Size(); ++index) {
+            next[index] = 0;
+            if (const usize* target = nodes.Find(graph.edges[index].toNode)) {
+                next[index] = first[*target];
+                first[*target] = index + 1;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    HashMap<Guid, usize> nodes;
+    Array<usize> first;
+    Array<usize> next;
+};
+
+} // namespace
+
+bool Translator::IsPreviewInput(const nodegraph::GraphNode& consumer) const noexcept {
+    return !(input_.previewNode == Guid{}) && outputNode_ != nullptr &&
+           consumer.id == outputNode_->id;
+}
+
+Result<IrValueId> Translator::PreviewInput(LoweringContext& context, IrValueId value) noexcept {
+    if (previewIsShadingModel_) {
+        // shading model은 색이 없다(UE UMaterialExpressionShadingModel::CompilePreview).
+        out_.previewComponents = 1;
+        return context.Zero(IrFloat(3));
+    }
+
+    return PreviewColorOf(context, value, out_.previewComponents);
+}
+
+Result<bool> Translator::FirstOutputPin(const nodegraph::GraphNode& node, Name& pin) noexcept {
+    const MaterialNodeDefinition* definition = input_.catalog.Find(node.type);
+    if (definition == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    for (const MaterialPinDefinition& item : definition->pins) {
+        if (item.direction == nodegraph::PinDirection::Output) {
+            auto name = input_.names.TryIntern(item.key);
+            if (!name) {
+                return Result<bool>::Failure(name.Error());
+            }
+
+            pin = name.Value();
+            previewIsShadingModel_ = item.type == MaterialPinType::ShadingModel;
+            return Result<bool>::Success(true);
+        }
+    }
+
+    if (definition->dynamicPins == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    nodegraph::PinList pins(allocator_);
+    const nodegraph::DynamicPinsInput input{input_.document, *graph_, node, input_.names};
+    if (auto computed = definition->dynamicPins(input, pins); !computed) {
+        // 속성을 읽지 못한 노드에는 출력이 없다.
+        return computed.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(computed.Error())
+                                                          : Result<bool>::Success(false);
+    }
+
+    for (const nodegraph::PinDescriptor& item : pins.View()) {
+        if (item.direction == nodegraph::PinDirection::Output) {
+            pin = item.key;
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
+Result<bool> Translator::SelectPreviewNode() noexcept {
+    SystemAllocator scratch;
+    IncomingEdges incoming(scratch);
+    if (auto built = incoming.Build(*graph_); !built) {
+        return Result<bool>::Failure(built.Error());
+    }
+
+    auto outputType = input_.names.TryFind(MaterialOutputNodeTypeName);
+    const nodegraph::GraphNode* output = nullptr;
+    for (const nodegraph::GraphNode& node : graph_->nodes) {
+        if (outputType && output == nullptr && node.type == outputType.Value()) {
+            output = &node;
+        }
+    }
+
+    const usize* previewed = incoming.nodes.Find(input_.previewNode);
+    if (previewed == nullptr && failed_) {
+        // 하위 그래프를 펼치지 못했다. 까닭은 이미 진단했다.
+        return Result<bool>::Success(false);
+    }
+
+    auto emissive = input_.names.TryIntern("EmissiveColor");
+    if (!emissive) {
+        return Result<bool>::Failure(emissive.Error());
+    }
+
+    Name pin;
+    Result<bool> hasOutput = previewed != nullptr && output != nullptr
+                                 ? FirstOutputPin(graph_->nodes[*previewed], pin)
+                                 : Result<bool>::Success(false);
+    if (!hasOutput || !hasOutput.Value()) {
+        return Result<bool>::Failure(hasOutput ? ErrorCode::InvalidArgument : hasOutput.Error());
+    }
+
+    // 고른 노드에서 간선과 이름 있는 재경유를 거슬러 닿는 노드를 모은다.
+    Array<bool> reached(scratch);
+    Array<usize> pending(scratch);
+    if (auto sized = reached.TryResize(graph_->nodes.Size()); !sized) {
+        return Result<bool>::Failure(sized.Error());
+    }
+
+    for (bool& mark : reached) {
+        mark = false;
+    }
+
+    const auto reach = [&](Guid id) noexcept -> Result<void> {
+        const usize* index = incoming.nodes.Find(id);
+        if (index == nullptr || reached[*index]) {
+            return Result<void>::Success();
+        }
+
+        reached[*index] = true;
+        return pending.TryPushBack(*index);
+    };
+    if (auto added = reach(input_.previewNode); !added) {
+        return Result<bool>::Failure(added.Error());
+    }
+
+    auto usageType = input_.names.TryFind(NamedRerouteUsageTypeName);
+    while (!pending.IsEmpty()) {
+        const usize at = pending[pending.Size() - 1];
+        if (auto removed = pending.TryRemoveAt(pending.Size() - 1); !removed) {
+            return Result<bool>::Failure(removed.Error());
+        }
+
+        for (usize edge = incoming.first[at]; edge != 0; edge = incoming.next[edge - 1]) {
+            if (auto added = reach(graph_->edges[edge - 1].fromNode); !added) {
+                return Result<bool>::Failure(added.Error());
+            }
+        }
+
+        const nodegraph::GraphNode& node = graph_->nodes[at];
+        if (usageType && node.type == usageType.Value()) {
+            if (auto added = reach(NamedRerouteDeclaration(node)); !added) {
+                return Result<bool>::Failure(added.Error());
+            }
+        }
+    }
+
+    preview_.id = graph_->id;
+    for (usize index = 0; index < graph_->nodes.Size(); ++index) {
+        const nodegraph::GraphNode& node = graph_->nodes[index];
+        const bool isOutput = node.id == output->id;
+        if (!reached[index] && !isOutput) {
+            continue;
+        }
+
+        nodegraph::GraphNode copy(allocator_);
+        if (auto cloned = nodegraph::CloneGraphNode(node, copy); !cloned) {
+            return Result<bool>::Failure(cloned.Error());
+        }
+
+        if (isOutput) {
+            // 출력 핀에 적은 값은 미리보는 노드의 것이 아니다.
+            copy.inputDefaults.Clear();
+        }
+
+        if (auto added = preview_.nodes.TryPushBack(Move(copy)); !added) {
+            return Result<bool>::Failure(added.Error());
+        }
+    }
+
+    for (const nodegraph::GraphEdge& edge : graph_->edges) {
+        const usize* target = incoming.nodes.Find(edge.toNode);
+        if (target == nullptr || !reached[*target] || edge.toNode == output->id) {
+            continue;
+        }
+
+        if (auto added = preview_.edges.TryPushBack(edge); !added) {
+            return Result<bool>::Failure(added.Error());
+        }
+    }
+
+    nodegraph::GraphEdge shown;
+    shown.fromNode = input_.previewNode;
+    shown.fromPin = pin;
+    shown.toNode = output->id;
+    shown.toPin = emissive.Value();
+    if (auto added = preview_.edges.TryPushBack(shown); !added) {
+        return Result<bool>::Failure(added.Error());
+    }
+
+    graph_ = &preview_;
+    return Result<bool>::Success(true);
+}
+
+} // namespace rocks::material::detail

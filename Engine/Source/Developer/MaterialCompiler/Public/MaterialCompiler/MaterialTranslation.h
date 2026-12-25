@@ -84,6 +84,9 @@ struct MaterialTranslation {
     uint32 samplers = 0;
     // 정점에서 픽셀로 보내는 scalar 수다. 텍스처 좌표(채널마다 둘)와 사용자 보간을 합친다.
     uint32 interpolants = 0;
+    // 미리보는 노드의 첫 출력이 색으로 바뀌기 전에 가진 채널 수(1–4)다. 색으로 바뀌는 값(속성 집합,
+    // 표면)은 3이다. 노드 미리보기 번역이 아니면 0이다.
+    uint8 previewComponents = 0;
     bool succeeded = false;
 };
 

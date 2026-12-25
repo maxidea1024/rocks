@@ -1,5 +1,6 @@
 #include "MaterialFunctionFixture.h"
 
+#include <Base/InitializerList.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 
 // 하위 그래프(Graph.Collapsed — UE Composite) 평탄화 시험이다(Docs/Design/MaterialSystem 6.12절
@@ -141,6 +142,32 @@ TEST(MaterialCollapsed_PassThroughAndUnconnected) {
         MultiplyByTwo(main, collapsed);
         EmitEmissive(main, collapsed.node, OutKey);
         CHECK(Translate(main) == 0.0f);
+    }
+}
+
+// 노드 미리보기(MaterialEditor 12.5b절 MED42): 하위 그래프 안의 노드도 보고, 접힌 노드 자신도 본다.
+TEST(MaterialCollapsed_PreviewsNodeInside) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture main(env);
+    const Collapsed collapsed = AddCollapsed(main, 0, OuterGraphId);
+    const Guid multiply =
+        AddNodeTo(main, collapsed.graphIndex, "Material.Multiply", Array<uint8>(env.allocator));
+    const Guid two = ConstantIn(main, collapsed.graphIndex, Two);
+    ConnectIn(main, collapsed.graphIndex, collapsed.input, InKey, multiply, "A");
+    ConnectIn(main, collapsed.graphIndex, two, "Result", multiply, "B");
+    ConnectIn(main, collapsed.graphIndex, multiply, "Result", collapsed.output, OutKey);
+    main.Connect(AddConstant(main, Quarter), "Result", collapsed.node, InKey);
+    REQUIRE(main.ready);
+    const MaterialTraitsDesc traits = Traits(BlendMode::Opaque, MaterialDomain::UserInterface);
+    MaterialTranslationInput input{main.document, env.catalog, env.names, traits, TestAssetId, {}};
+    for (const Guid node : {multiply, two}) {
+        input.previewNode = node;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateMaterial(env.allocator, input, out));
+        REQUIRE(out.succeeded);
+        CHECK(out.previewComponents == 1);
+        CHECK(EmissiveConstant(out) == (node == multiply ? Quarter * Two : Two));
     }
 }
 

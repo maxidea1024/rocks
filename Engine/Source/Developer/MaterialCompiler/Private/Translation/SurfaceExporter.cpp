@@ -21,9 +21,8 @@ constexpr float ExportEpsilon = 1e-10f;
 constexpr float ExportDefaultThicknessCm = 0.01f;
 constexpr float ExportSimpleVolumeThicknessCm = 100.0f;
 constexpr float ExportCentimeterToMeter = 0.01f;
-// 유전체 F0 기준(UE F0ToMetallic·F0ToDielectricSpecular — SC:107–197)이다.
-constexpr float ExportDielectricF0 = 0.08f;
-constexpr float ExportMetalF0Range = 0.4f - 0.08f;
+// 유전체 F0 기준(UE F0ToDielectricSpecular — SC:107–197)이다.
+constexpr float ExportDielectricF0 = SurfaceDielectricF0;
 // F90 굽기의 Fresnel 늦춤 배율(UE Pow5((1 − NoV) × 1.2) — S:3686)과 거칠기 페이드 배율이다.
 constexpr float ExportF90FresnelShift = 1.2f;
 constexpr float ExportF90RoughnessFade = 2.0f;
@@ -1231,8 +1230,7 @@ Result<void> SurfaceExporter::ExportSlab(const SurfaceSlab& input, const Guid& o
     const IrValueId roughness = slab[SlabValue::Roughness];
     const IrValueId f0 = slab[SlabValue::F0];
     const IrValueId f0Max = m.Max3(f0);
-    const IrValueId metal =
-        m.Saturate(m.Div(m.Sub(f0Max, m.Scalar(ExportDielectricF0)), m.Scalar(ExportMetalF0Range)));
+    const IrValueId metal = m.MetallicOfF0(f0Max);
     const SlabModelConditions is = SlabConditions(slab);
     const IrValueId model = SlabModel(is);
     // 표로 나타낼 수 없는 조합은 우선순위로 하나를 고르고 경고한다(10.3절).

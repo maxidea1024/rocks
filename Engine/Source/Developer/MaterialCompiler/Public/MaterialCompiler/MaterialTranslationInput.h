@@ -55,6 +55,11 @@ struct MaterialTranslationInput {
     // defaultLayers 대신 이 목록을 읽는다(MaterialSample 사본 안 레이어 노드에는 걸지 않는다).
     Span<const MaterialLayerOverride> layers{};
     bool overridesLayers = false;
+    // 노드 미리보기다(Docs/Design/MaterialEditor 12.5b절 MED42). 0이 아니면 출력 노드의 연결 대신
+    // 이 노드의 첫 출력을 색으로 바꿔 Emissive Color에 넣고, 그 노드의 상류만 번역한다. 하위 그래프
+    // 안의 노드도 된다. 이 노드가 없거나 출력이 없으면 번역은 InvalidArgument다. traits는 부르는
+    // 쪽이 정한다(노드 그림은 UserInterface·Opaque).
+    Guid previewNode{};
     // 머티리얼이 참조하는 sparse volume texture 에셋 사실이다(6.14절 6항 — 없는 asset 참조는
     // "Requires valid SparseVolumeTexture" 오류다).
     Span<const MaterialSparseVolumeTextureFacts> sparseVolumeTextures{};
