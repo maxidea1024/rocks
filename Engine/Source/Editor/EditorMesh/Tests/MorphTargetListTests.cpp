@@ -271,6 +271,24 @@ TEST(MorphTargetList_TypesWeights) {
     bench.Frames();
     CHECK(bench.Weight("Blink") == turned && bench.Weight("Smile") == turned);
 
+    // Esc는 휠을 돌리기 전으로 되돌린다. 고른 다른 morph는 그대로이고, Auto였으면 Auto로 간다.
+    for (const bool automatic : {false, true}) {
+        const Name blink = bench.morphs.Of("Blink");
+        bench.State().SetAutomatic(Span<const Name>(&blink, 1), automatic);
+        bench.Frames();
+        const Optional<float> before = bench.Weight("Blink");
+        REQUIRE(bench.Pick(two) && before.HasValue() != automatic);
+        bench.Click(weight);
+        REQUIRE(weight.IsEditing() && bench.app.RoutePointer(wheel));
+        CHECK(bench.Weight("Blink") != before);
+        bench.Key(input::Key::Escape);
+        CHECK(bench.Weight("Blink") == before);
+        REQUIRE(bench.app.SetFocus(SectionTestUser, *bench.tools.Tab()->Panel()->Search()));
+        bench.Frames();
+        CHECK(bench.Weight("Blink") == before && bench.Weight("Smile") == turned &&
+              IsAutomatic(*bench.Row("Blink")) == automatic);
+    }
+
     REQUIRE(bench.Pick(two));
     bench.Click(weight);
     REQUIRE(weight.IsEditing() && weight.Editor() != nullptr);
@@ -344,8 +362,8 @@ TEST(MorphTargetList_RenamesSelected) {
     CHECK(entry->IsEnabled() && TipShows(entry, "Rename the selected morph targets"));
     entry->Invoke();
     bench.Frames();
-    REQUIRE(bench.Answer("Wink") && bench.Picked("Wink Smile"));
-    REQUIRE(bench.Answer("Grin") && bench.Picked("Wink Grin"));
+    REQUIRE(bench.Answer("Wink") && bench.Picked("Smile Wink"));
+    REQUIRE(bench.Answer("Grin") && bench.Picked("Grin Wink"));
     CHECK(bench.modals.Value()->opens == 2u && bench.List().RootCount() == 3u);
     // 저장하지 않은 이름은 화면의 메시에 없다.
     CHECK(!bench.Row("Wink")->Weight()->IsEnabled());

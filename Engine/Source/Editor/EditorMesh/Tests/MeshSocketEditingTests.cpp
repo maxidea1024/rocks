@@ -130,6 +130,9 @@ TEST(MeshSocketEditing_Rename) {
     CHECK(bench.Names(names) && bench.Selected(grip));
 
     CHECK(NameError(bench, Grip, "   ", "Sockets must have a name!"));
+    // NFC가 아닌 한글은 저장할 수 없다.
+    CHECK(NameError(bench, Grip, "\u1100\u1161",
+                    "The name is too long or has characters that cannot be saved."));
     CHECK(NameError(bench, Grip, "none", "\"none\" cannot be used as a name."));
     // 번호뿐인 글도 빈 이름이 된다.
     CHECK(NameError(bench, Grip, " _5 ", "\"_5\" cannot be used as a name."));

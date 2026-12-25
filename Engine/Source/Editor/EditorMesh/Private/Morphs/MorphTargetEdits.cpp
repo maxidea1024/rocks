@@ -118,8 +118,9 @@ Result<void> MorphTargetEdits::Edit(StringView title, const MeshWrite& write) no
     return edited ? Result<void>::Success() : NotifyFailed(title, edited.Error());
 }
 
-Text MorphTargetEdits::NameProblem(Name target, StringView text) const noexcept {
-    if (text.TrimAscii().IsEmpty()) {
+Text MorphTargetEdits::NameProblem(Name target, StringView typed) const noexcept {
+    const StringView text = typed.TrimAscii();
+    if (text.IsEmpty()) {
         return Text(NoNameText);
     }
 
@@ -133,6 +134,19 @@ Text MorphTargetEdits::NameProblem(Name target, StringView text) const noexcept 
         return Text(EditFailedText);
     }
 
+    auto borrowed = args_.document->History().Registry().Resolve<SkeletalMesh>(
+        args_.document->History().Access(), args_.mesh);
+    const auto mesh =
+        borrowed ? borrowed.Value().Get() : Result<SkeletalMesh*>::Failure(borrowed.Error());
+    if (!mesh) {
+        return Text(EditFailedText);
+    }
+
+    if (auto valid = ValidateMorphTargetName(*mesh.Value(), text); !valid) {
+        return valid.Error() == ErrorCode::InvalidArgument ? UnstorableNameText()
+                                                           : Text(EditFailedText);
+    }
+
     // 없는 이름을 pool에 더하지 않고 찾는다.
     const auto name = names->TryFind(text);
     if (!name) {
@@ -143,15 +157,7 @@ Text MorphTargetEdits::NameProblem(Name target, StringView text) const noexcept 
         return {};
     }
 
-    auto borrowed = args_.document->History().Registry().Resolve<SkeletalMesh>(
-        args_.document->History().Access(), args_.mesh);
-    if (!borrowed) {
-        return Text(EditFailedText);
-    }
-
-    const auto mesh = borrowed.Value().Get();
-    const auto used = mesh ? HasMorphTarget(*mesh.Value(), *names, name.Value())
-                           : Result<bool>::Failure(mesh.Error());
+    const auto used = HasMorphTarget(*mesh.Value(), *names, name.Value());
     if (!used) {
         return Text(EditFailedText);
     }
@@ -159,7 +165,8 @@ Text MorphTargetEdits::NameProblem(Name target, StringView text) const noexcept 
     return used.Value() ? Text(NameInUseText) : Text();
 }
 
-Result<void> MorphTargetEdits::Rename(Name target, StringView text) noexcept {
+Result<void> MorphTargetEdits::Rename(Name target, StringView typed) noexcept {
+    const StringView text = typed.TrimAscii();
     if (args_.document == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -221,7 +228,7 @@ Result<void> MorphTargetEdits::Delete(Span<const Name> targets) noexcept {
 
 void MorphTargetEdits::BeginRename(Span<const Name> targets,
                                    const SharedPtr<ui::Element>& from) noexcept {
-    if (dialog_ || targets.IsEmpty() || !from) {
+    if (args_.document == nullptr || dialog_ || targets.IsEmpty() || !from) {
         return;
     }
 

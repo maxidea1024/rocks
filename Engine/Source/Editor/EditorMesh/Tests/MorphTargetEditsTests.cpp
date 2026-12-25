@@ -140,17 +140,18 @@ TEST(MorphTargetEdits_Renames) {
     bench.State().SetWeight(Span<const Name>(&blink, 1), 0.5f);
     const usize records = bench.Records();
     REQUIRE(bench.edits.Rename(blink, "Wink"));
-    CHECK(bench.Records() == records + 1u && bench.Lists("Wink Smile Frown") &&
-          bench.State().Targets()[0].entry.lods == 0b011u);
+    // 원본의 속성 차례를 따르므로 새 이름의 자리로 간다.
+    CHECK(bench.Records() == records + 1u && bench.Lists("Smile Wink Frown") &&
+          bench.State().Targets()[1].entry.lods == 0b011u);
     CHECK(bench.renames == 1u && bench.renamedFrom == blink && bench.renamedTo == bench.Of("Wink"));
     CHECK(bench.State().Weight(bench.Of("Wink")) == Optional<float>(0.5f) &&
           !bench.State().Weight(blink).HasValue());
 
     // 글이 같으면 기록하지 않고, 대소문자만 바꾸면 기록한다.
-    REQUIRE(bench.edits.Rename(bench.Of("Wink"), "Wink"));
+    REQUIRE(bench.edits.Rename(bench.Of("Wink"), " Wink "));
     CHECK(bench.Records() == records + 1u && bench.renames == 1u);
     REQUIRE(bench.edits.Rename(bench.Of("Wink"), "WINK"));
-    CHECK(bench.Records() == records + 2u && bench.Lists("WINK Smile Frown") &&
+    CHECK(bench.Records() == records + 2u && bench.Lists("Smile WINK Frown") &&
           bench.State().Weight(bench.Of("Wink")) == Optional<float>(0.5f));
 
     REQUIRE(bench.morphs.assets.Undo() && bench.morphs.assets.Undo());
@@ -166,6 +167,9 @@ TEST(MorphTargetEdits_RejectsNames) {
     CHECK(ShowsAs(bench.edits.NameProblem(smile, " "), "Morph targets must have a name!"));
     CHECK(ShowsAs(bench.edits.NameProblem(smile, "None"), "\"None\" cannot be used as a name."));
     CHECK(ShowsAs(bench.edits.NameProblem(smile, "FROWN"), "Name in use!"));
+    CHECK(ShowsAs(bench.edits.NameProblem(smile, "Frown "), "Name in use!"));
+    CHECK(ShowsAs(bench.edits.NameProblem(smile, "\u1100\u1161"),
+                  "The name is too long or has characters that cannot be saved."));
     CHECK(bench.edits.NameProblem(smile, "SMILE").IsEmpty() &&
           bench.edits.NameProblem(smile, "Position").IsEmpty());
     const usize records = bench.Records();
@@ -232,7 +236,7 @@ TEST(MorphTargetEdits_AsksForEachName) {
     bench.Type("Wink");
     CHECK(!bench.Box().HasError() && bench.Dialog()->ButtonAt(RenameButton)->IsEnabled());
     CHECK(bench.dialogApp.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)));
-    CHECK(bench.Lists("Wink Smile Frown") && bench.modals->closes == 1u);
+    CHECK(bench.Lists("Smile Wink Frown") && bench.modals->closes == 1u);
 
     REQUIRE(bench.modals->opens == 2u && bench.Dialog() != nullptr);
     CHECK(bench.Box().Editor().GetText() == StringView("Smile"));
@@ -241,11 +245,11 @@ TEST(MorphTargetEdits_AsksForEachName) {
     CHECK(bench.Box().Editor().GetText() == StringView("Frown"));
     bench.Type("Pout");
     REQUIRE(bench.Dialog()->PressButton(RenameButton));
-    CHECK(bench.Lists("Wink Smile Pout") && bench.Dialog() == nullptr &&
+    CHECK(bench.Lists("Smile Wink Pout") && bench.Dialog() == nullptr &&
           bench.modals->opens == 3u && bench.modals->closes == 3u && bench.renames == 2u);
     // 이름마다 기록 하나다.
     REQUIRE(bench.morphs.assets.Undo());
-    CHECK(bench.Lists("Wink Smile Frown"));
+    CHECK(bench.Lists("Smile Wink Frown"));
 }
 
 // 기다리는 동안 없어진 morph는 묻지 않고, 놓으면 열린 대화상자가 답 없이 닫힌다.

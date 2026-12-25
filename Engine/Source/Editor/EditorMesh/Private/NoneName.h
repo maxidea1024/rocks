@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Memory/Allocator.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
 
@@ -11,5 +12,11 @@ bool IsNoneName(StringView text) noexcept;
 
 // text를 이름으로 쓸 수 없다는 글이다.
 Text NoneNameText(StringView text) noexcept;
+
+// text를 Name 필드로 저장할 수 있는지다(NFC, 길이의 상한). 검사할 메모리가 없으면 거짓이다.
+bool IsStorableName(Allocator& allocator, StringView text) noexcept;
+
+// 저장할 수 없는 글이라 이름으로 쓸 수 없다는 글이다.
+Text UnstorableNameText() noexcept;
 
 } // namespace rocks::editor

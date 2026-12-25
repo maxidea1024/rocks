@@ -11,6 +11,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <MeshSource/MeshSourceData.h>
 #include <MeshSource/MeshSourceTypes.h>
+#include <Object/NameField.h>
 
 namespace rocks {
 
@@ -222,8 +223,32 @@ Result<bool> HasMorphTarget(const SkeletalMesh& mesh, NamePool& names, Name targ
     return searched ? Result<bool>::Success(found) : Result<bool>::Failure(searched.Error());
 }
 
+Result<void> ValidateMorphTargetName(const SkeletalMesh& mesh, StringView name) noexcept {
+    if (NameTextEquals(name, "")) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 두 접두사 가운데 긴 쪽이 되면 짧은 쪽도 된다.
+    Allocator& allocator = mesh.sourceLods.GetAllocator();
+    String text(allocator);
+    auto valid = text.TryAssign(MeshAttributeName::MorphNormalPrefix);
+    if (valid) {
+        valid = text.TryAppend(name);
+    }
+
+    if (valid) {
+        valid = ValidateNameFieldText(text.View(), allocator);
+    }
+
+    return valid;
+}
+
 Result<void> RenameMorphTarget(SkeletalMesh& mesh, NamePool& names, Name target,
                                StringView to) noexcept {
+    if (auto valid = ValidateMorphTargetName(mesh, to); !valid) {
+        return valid;
+    }
+
     const auto renamed = names.TryIntern(to);
     if (!renamed || renamed.Value().IsNone() || target.IsNone()) {
         return Result<void>::Failure(!renamed ? renamed.Error() : ErrorCode::InvalidArgument);

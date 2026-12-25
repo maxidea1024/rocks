@@ -120,7 +120,7 @@ UE 근거는 `UnrealEd/Private/SSocketManager.cpp`, `StaticMeshEditor.cpp` 173�
    - **행:** 이름 칸(누른 채 다시 누르면 고친다)과, 임포트한 소켓이면 오른쪽 아이콘이다. 아이콘의 도움말은 "Socket was imported from the source mesh."다.
    - **아래:** 고른 소켓의 Details다. 없으면 가운데에 "Select a Socket"이다.
 3. **거르기.** 이름에 글이 들어 있으면 보인다(대소문자 무시). 거르기를 바꿔 보이지 않게 된 소켓은 고른 것에서 뺀다. 보이지 않는 소켓을 지우지 않게 하기 위해서다(UE는 목록이 바뀌면 모두 비운다). 새로 만들거나 복제하거나 이름을 바꾼 소켓이 걸러지면 거르기를 비운다.
-4. **이름.** 앞뒤 빈칸은 뗀다. 빈 이름은 "Sockets must have a name!", 다른 소켓이 쓰는 이름은 "Socket name in use!"로 막는다(대소문자 무시). "None"은 빈 이름과 같은 값이라 막는다(UE는 막지 않는다).
+4. **이름.** 앞뒤 빈칸은 뗀다. 빈 이름은 "Sockets must have a name!", 다른 소켓이 쓰는 이름은 "Socket name in use!"로 막는다(대소문자 무시). "None"은 빈 이름과 같은 값이라 막는다(UE는 막지 않는다). Name 필드로 저장할 수 없는 글(NFC가 아님, 너무 긺)은 "The name is too long or has characters that cannot be saved."로 막는다. 스킨 메시의 소켓과 가상 본도 같다.
 5. **편집**(`MeshSocketEditing`). 명령 하나가 실행 취소 하나다. 실패하면 메시와 고른 것은 그대로이고 "The sockets could not be changed."를 알린다.
 
    | 명령 | 실행 취소 글 | 하는 일 |

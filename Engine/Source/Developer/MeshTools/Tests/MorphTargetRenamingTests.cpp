@@ -24,6 +24,7 @@ struct Attribute {
 
 struct RenameRig {
     RenameRig() noexcept : names(allocator), mesh(allocator) {
+        ready = names.Initialize().IsOk();
         for (uint32 lod = 0; ready && lod < 2; ++lod) {
             SkeletalMeshSourceLod made(allocator);
             made.hasSource = true;
@@ -89,7 +90,7 @@ struct RenameRig {
     SystemAllocator allocator;
     NamePool names;
     SkeletalMesh mesh;
-    bool ready = true;
+    bool ready = false;
 };
 
 constexpr StringView Untouched = "Morph-Blink:1 Morph-Smile:2 Position:3 MorphNormal-Frown:4 "
@@ -132,6 +133,21 @@ TEST(MorphTargetRenaming_Rejects) {
           ErrorCode::AlreadyExists);
     for (const StringView empty : {StringView(""), StringView("None")}) {
         CHECK(RenameMorphTarget(rig.mesh, rig.names, smile, empty).Error() ==
+              ErrorCode::InvalidArgument);
+    }
+
+    // Name 필드로 저장할 수 없는 글이다: NFC가 아닌 한글(자모)과, 접두사를 붙이면 넘는 길이.
+    constexpr StringView decomposed = "\u1100\u1161";
+    String longest(rig.allocator);
+    while (longest.View().ByteCount() < 1023u - 12u) {
+        REQUIRE(longest.TryAppend("a"));
+    }
+
+    CHECK(ValidateMorphTargetName(rig.mesh, longest.View()));
+    REQUIRE(longest.TryAppend("a"));
+    for (const StringView refused : {decomposed, longest.View()}) {
+        CHECK(ValidateMorphTargetName(rig.mesh, refused).Error() == ErrorCode::InvalidArgument);
+        CHECK(RenameMorphTarget(rig.mesh, rig.names, smile, refused).Error() ==
               ErrorCode::InvalidArgument);
     }
 

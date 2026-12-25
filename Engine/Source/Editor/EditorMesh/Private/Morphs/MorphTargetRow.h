@@ -67,6 +67,16 @@ private:
         bool canceled = false;
     };
 
+    struct Wheel {
+        // 덮어쓴 값이다. 빈 값이면 Auto였다.
+        Optional<float> prior{};
+
+        // 가중치 칸이 보이던 값이다.
+        float Shown() const noexcept {
+            return prior.HasValue() ? prior.Value() : 0.0f;
+        }
+    };
+
     Result<void> BuildWeight() noexcept;
     Result<void> BindName(const MorphTargetInfo& info) noexcept;
     Result<void> BindToolTips(const MorphTargetInfo& info) noexcept;
@@ -75,6 +85,8 @@ private:
     void HandleChanged(double value) noexcept;
     void HandleCommitted(double value, ui::SpinCommitReason reason) noexcept;
     void HandleAutomatic(ui::CheckState state) noexcept;
+    // target을 앞의 상태로 되돌린다. 빈 값이면 Auto다.
+    void RestoreWeight(Name target, Optional<float> prior) noexcept;
     float ShownWeight(Name target) const noexcept;
 
     Allocator& allocator_;
@@ -89,8 +101,8 @@ private:
     // 가중치 칸이 보이는 morph다. 고치는 동안 행이 다른 항목을 받으면 확정은 앞 morph의 것이다.
     Name weightTarget_{};
     Optional<Drag> drag_{};
-    // 글을 치는 동안 휠로 값을 바꿨다. 초점이 나가면 고른 것 모두에 쓴다.
-    bool wheeled_ = false;
+    // 글을 치는 동안 휠로 바꾸기 전의 상태다. 바꾼 채로 초점이 나가면 고른 것 모두에 쓴다.
+    Optional<Wheel> wheel_{};
 };
 
 } // namespace rocks::editor

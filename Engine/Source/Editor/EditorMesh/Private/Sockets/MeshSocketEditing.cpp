@@ -372,7 +372,7 @@ bool MeshSocketEditing::ValidateName(uint32 socket, StringView text, Text& error
 
         return false;
     });
-    return ValidateSocketName(Names(), text, used, error);
+    return ValidateSocketName(allocator_, Names(), text, used, error);
 }
 
 Result<void> MeshSocketEditing::Rename(uint32 socket, StringView name) noexcept {

@@ -251,7 +251,7 @@ UE 근거는 `PE/SMorphTargetViewer.cpp`, `InterchangeMeshUtilities.cpp`의 `Imp
 3. **열.** "Morph Target Name", "Weight", "Auto", "Vert Count"다.
    - 이름 뒤에 LOD 0의 상태가 붙는다: 원본이 있으면 "{Name} (Imported with LOD geometry)", 없으면 "{Name} (Empty or invalid Morph Data)"다. 도움말은 LOD마다 한 줄이다. 찾는 글을 강조한다. 찾기는 이름만 본다.
    - Vert Count는 화면의 메시(저장된 메시)의 LOD 0에서 그 morph가 옮기는 렌더 정점 수다. 화면의 메시에 없으면 비운다.
-4. **가중치.** 끄는 범위는 −1에서 1이고, 치는 값은 `render.morph_target.max_blend_weight`(기본 5)의 부호 양쪽까지다. 끄는 동안에는 그 행만 바뀌고, 놓거나 확정하면 고른 행 모두에 같은 값을 쓴다. 고르지 않은 행을 고치면 그 행만이다. 글을 치는 중의 휠도 그 행만 바꾸고 초점이 나가면 모두에 쓴다. Esc로 그만둔 끌기는 앞의 값이나 Auto로 돌아간다. 값을 바꾸지 않고 초점만 나간 칸은 아무것도 쓰지 않는다(UE는 보이던 값을 쓴다).
+4. **가중치.** 끄는 범위는 −1에서 1이고, 치는 값은 `render.morph_target.max_blend_weight`(기본 5)의 부호 양쪽까지다. 끄는 동안에는 그 행만 바뀌고, 놓거나 확정하면 고른 행 모두에 같은 값을 쓴다. 고르지 않은 행을 고치면 그 행만이다. 글을 치는 중의 휠도 그 행만 바꾸고 초점이 나가면 모두에 쓴다. Esc로 그만둔 끌기와 되돌린 휠은 앞의 값이나 Auto로 돌아가고, 고른 다른 행은 그대로다. 값을 바꾸지 않고 초점만 나간 칸은 아무것도 쓰지 않는다(UE는 보이던 값을 쓴다).
    - Auto는 값을 덮어쓰지 않는 상태이고 처음은 켜져 있다. 가중치를 고치면 꺼진다. 끄면 지금 보이는 값으로 덮어쓰고(0이어도 남는다), 켜면 덮어쓰기를 뺀다. 고른 행의 체크를 누르면 고른 행이 모두 따른다(UE는 누른 행만 바꾼다). Auto인 행은 0을 보인다. 메시 창에는 재생하는 애니메이션이 없다. 재생이 생기면 커브의 값을 보인다.
    - 화면의 메시에 없는 morph(저장하지 않은 임포트나 이름 바꾸기)는 칸이 꺼지고, 도움말이 "Save the mesh to preview this morph target."이다.
    - 가중치는 창의 값이다. 에셋에 쓰지 않고 실행 취소에도 넣지 않는다. UE는 미리보기 컴포넌트를 고치는 기록을 남긴다. 탭을 닫으면 모두 지운다(UE와 같다). 문서에서 없어진 morph의 가중치도 지운다. 실행 취소로 돌아오면 Auto다.
@@ -262,7 +262,7 @@ UE 근거는 `PE/SMorphTargetViewer.cpp`, `InterchangeMeshUtilities.cpp`의 `Imp
 
 ### MX9f2 — 이름 바꾸기와 지우기
 
-1. "Rename"(도움말 "Rename the selected morph targets")은 고른 것마다 차례로 "Rename Morph target" 대화상자를 연다. "Current Name:"과 "New Name:" 칸, Rename·Cancel 단추다. 빈 이름은 "Morph targets must have a name!", 다른 morph가 쓰는 이름은 "Name in use!"로 막는다. UE는 겹친 이름을 막지 않는다. 대소문자만 바꾸는 것은 된다. Cancel이나 창 닫기는 다음 것으로 넘어간다. 바꾼 morph가 고른 것이었으면 새 이름의 행을 고른다. 찾는 글에 걸리지 않으면 고르지 않는다.
+1. "Rename"(도움말 "Rename the selected morph targets")은 고른 것마다 차례로 "Rename Morph target" 대화상자를 연다. "Current Name:"과 "New Name:" 칸, Rename·Cancel 단추다. 빈 이름은 "Morph targets must have a name!", 다른 morph가 쓰는 이름은 "Name in use!"로 막는다. 앞뒤 빈칸은 뗀다. Name 필드로 저장할 수 없는 글(NFC가 아님, `MorphNormal-`을 붙이면 상한을 넘음)은 "The name is too long or has characters that cannot be saved."로 막는다. 받으면 메시를 저장하지 못한다. UE는 겹친 이름을 막지 않는다. 대소문자만 바꾸는 것은 된다. Cancel이나 창 닫기는 다음 것으로 넘어간다. 바꾼 morph가 고른 것이었으면 새 이름의 행을 고른다. 찾는 글에 걸리지 않으면 고르지 않는다.
 2. 이름을 바꾸면 모든 LOD의 원본과 baked의 속성 이름을 바꾸고 속성 차례(요소, 이름)를 다시 맞춘다. bulk는 그대로다. 스켈레톤 커브와 애니메이션은 고치지 않는다(UE와 같다). 실행 취소 글은 "Rename Morph Target"이고 하나마다 기록 하나다.
 3. "Delete"(도움말 "Deletes the selected morph targets.")는 속성을 모든 LOD에서 뺀다. 실행 취소 글은 "Delete Morph Targets"이고 하나다.
 4. 덮어쓴 가중치는 새 이름을 따른다. 화면의 메시는 저장할 때까지 옛것이므로 칸은 꺼진다(MX9f1 4항).

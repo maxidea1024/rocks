@@ -300,6 +300,11 @@ void EditableText::NotifyStateChanged() noexcept {
 }
 
 void EditableText::SetOnTextChanged(Delegate<void(StringView)>&& callback) noexcept {
+    if (!callback.IsBound()) {
+        changed_.Unbind();
+        return;
+    }
+
     changed_ = Move(callback);
 }
 
@@ -309,6 +314,11 @@ void EditableText::SetOnKeyPreview(Delegate<KeyReply(const KeyEvent&)>&& preview
 
 void EditableText::SetOnTextCommitted(
     Delegate<void(StringView, TextCommitReason)>&& callback) noexcept {
+    if (!callback.IsBound()) {
+        committed_.Unbind();
+        return;
+    }
+
     committed_ = Move(callback);
 }
 

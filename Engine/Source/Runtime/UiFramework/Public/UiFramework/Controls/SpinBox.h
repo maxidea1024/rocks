@@ -187,7 +187,8 @@ private:
     void CommitValue(double value, double spinValue, CommitMethod method,
                      Optional<SpinCommitReason> committed) noexcept;
     // 지금 모드에서 보일 글을 text에 쓴다.
-    Result<void> WriteText(String& text) const noexcept;
+    // 지금 모드에서 value를 보이는 글이다.
+    Result<void> WriteText(double value, String& text) const noexcept;
     Result<void> RefreshText() noexcept;
     void EnterTextMode(uint32 user, FocusCause cause) noexcept;
     void ExitTextMode() noexcept;
@@ -263,6 +264,8 @@ private:
     bool tracking_ = false;
     bool dragging_ = false;
     bool editing_ = false;
+    // 글자 모드에서 휠을 처음 돌리기 전의 값이다. 확정하거나 되돌리면 빈다.
+    Optional<double> wheelBase_{};
     bool filtering_ = false;
     // 편집기에서 초점을 되찾는 중이다(OnFocusReceived가 글자 모드로 들어가지 않는다).
     bool reclaimingFocus_ = false;

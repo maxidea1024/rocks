@@ -19,6 +19,7 @@ namespace {
 
 struct MorphRig {
     MorphRig() noexcept : names(allocator), mesh(allocator), targets(allocator) {
+        CHECK(names.Initialize());
     }
 
     // 원본 LOD를 하나 더한다. generated면 줄인 LOD다.

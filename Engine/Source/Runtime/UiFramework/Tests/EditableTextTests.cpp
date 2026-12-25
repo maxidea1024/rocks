@@ -206,6 +206,32 @@ TEST(UiFramework_EditableTextCommitsOnEnterAndFocusLoss) {
     CHECK(bench.commits.Size() == 2);
 }
 
+// 통지 안에서 그 통지를 끊을 수 있다: 확정을 받은 쪽이 그 자리에서 사라지는 대화상자다.
+TEST(UiFramework_EditableTextCallbacksCanBeClearedWhileRunning) {
+    SystemAllocator allocator;
+    EditBench bench(allocator);
+    REQUIRE(MakeEditor(allocator, bench));
+    auto& editor = *bench.editor;
+    REQUIRE(editor.Initialize("", EditFontSize));
+    int changes = 0;
+    int commits = 0;
+    editor.SetOnTextChanged(Delegate<void(StringView)>::CreateLambda([&](StringView) noexcept {
+        ++changes;
+        editor.SetOnTextChanged({});
+    }));
+    editor.SetOnTextCommitted(Delegate<void(StringView, TextCommitReason)>::CreateLambda(
+        [&](StringView, TextCommitReason) noexcept {
+            ++commits;
+            editor.SetOnTextCommitted({});
+        }));
+    editor.OnFocusReceived(EditUser);
+    Type(editor, 'x');
+    Type(editor, 'y');
+    Press(editor, input::Key::Enter);
+    editor.OnFocusLost(EditUser);
+    CHECK(changes == 1 && commits == 1 && editor.GetText() == "xy");
+}
+
 TEST(UiFramework_EditableTextPasswordAndHintBeforeInitialize) {
     SystemAllocator allocator;
     EditBench bench(allocator);

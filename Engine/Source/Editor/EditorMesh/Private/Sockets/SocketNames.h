@@ -40,7 +40,7 @@ Result<Name> FindFreeSocketName(Allocator& allocator, NamePool& names, StringVie
 
 // 앞뒤 빈칸을 뗀 text를 소켓 이름으로 쓸 수 있는지다. 아니면 error에 까닭을 준다. used는 고치는
 // 소켓을 뺀 나머지를 본다. names가 null이면 겹침을 보지 않는다.
-bool ValidateSocketName(NamePool* names, StringView text, const SocketNameUsed& used,
-                        Text& error) noexcept;
+bool ValidateSocketName(Allocator& allocator, NamePool* names, StringView text,
+                        const SocketNameUsed& used, Text& error) noexcept;
 
 } // namespace rocks::editor

@@ -79,11 +79,11 @@ public:
     // 뜰 창의 요소다. 앞의 물음이 열려 있으면 아무것도 하지 않는다. 실패는 알린다.
     void BeginRename(Span<const Name> targets, const SharedPtr<ui::Element>& from) noexcept;
 
-    // target에 text를 줄 수 없는 까닭이다. 줄 수 있으면 빈 글이다.
-    Text NameProblem(Name target, StringView text) const noexcept;
-    // 이름을 바꾼다. 글이 그대로면 아무것도 하지 않는다. 오류: 고칠 수 없음 PermissionDenied, 쓸 수
-    // 없는 이름 InvalidArgument, 편집의 오류.
-    Result<void> Rename(Name target, StringView text) noexcept;
+    // target에 앞뒤 빈칸을 뗀 typed를 줄 수 없는 까닭이다. 줄 수 있으면 빈 글이다.
+    Text NameProblem(Name target, StringView typed) const noexcept;
+    // 이름을 앞뒤 빈칸을 뗀 typed로 바꾼다. 글이 그대로면 아무것도 하지 않는다. 오류: 고칠 수 없음
+    // PermissionDenied, 쓸 수 없는 이름 InvalidArgument, 편집의 오류.
+    Result<void> Rename(Name target, StringView typed) noexcept;
     // targets를 모든 LOD에서 지운다. 없는 이름은 건너뛴다. 오류: 고칠 수 없음 PermissionDenied,
     // 편집의 오류.
     Result<void> Delete(Span<const Name> targets) noexcept;

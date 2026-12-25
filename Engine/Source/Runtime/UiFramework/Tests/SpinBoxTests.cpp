@@ -467,6 +467,37 @@ TEST(UiFramework_SpinBoxKeepsTheExactValueWhenTheTextIsUntouched) {
     bench.app.Shutdown();
 }
 
+// 글자 모드에서 휠로 바꾼 값은 Esc로 되돌아가고, 읽지 못할 글을 남기고 나가면 확정된다.
+TEST(UiFramework_SpinBoxWheelInTextModeRevertsOrCommits) {
+    SystemAllocator allocator;
+    SpinBench bench(allocator);
+    REQUIRE(bench.Build(allocator));
+    REQUIRE(bench.spin->SetFractionalDigits(0, 2));
+    REQUIRE(bench.spin->SetValue(1.23456));
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Up, {10, 12}));
+    REQUIRE(bench.spin->IsEditing());
+    PointerEvent wheel{.type = PointerEventType::Wheel, .position = {10, 12}};
+    wheel.wheel = 1;
+    REQUIRE(bench.app.RoutePointer(wheel));
+    REQUIRE(bench.app.RoutePointer(wheel));
+    CHECK(SpinNear(bench.spin->Value(), 3.23456) && bench.commits == 0);
+    REQUIRE(bench.Key(input::Key::Escape));
+    CHECK(bench.spin->Value() == 1.23456 && bench.lastChanged == 1.23456 &&
+          bench.Shown() == "1.23" && bench.commits == 0);
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
+    CHECK(bench.spin->Value() == 1.23456 && bench.commits == 1);
+
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Up, {10, 12}));
+    REQUIRE(bench.app.RoutePointer(wheel));
+    bench.Type("-");
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
+    CHECK(SpinNear(bench.lastCommitted, 2.23456) && bench.commits == 2 &&
+          bench.lastReason == SpinCommitReason::FocusLost && !bench.spin->IsEditing());
+    bench.app.Shutdown();
+}
+
 TEST(UiFramework_SpinBoxRejectsInvertedEffectiveRanges) {
     SystemAllocator allocator;
     SpinBench bench(allocator);

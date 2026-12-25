@@ -278,20 +278,45 @@ void MorphTargetRow::HandleDragCanceled() noexcept {
     }
 }
 
+void MorphTargetRow::RestoreWeight(Name target, Optional<float> prior) noexcept {
+    if (prior.HasValue()) {
+        list_.State().SetWeight(Span<const Name>(&target, 1), prior.Value());
+    } else {
+        list_.State().SetAutomatic(Span<const Name>(&target, 1), true);
+    }
+}
+
 void MorphTargetRow::HandleChanged(double value) noexcept {
     // 확정은 HandleCommitted가 이미 썼다. 끌거나 치는 중에 휠을 돌리는 동안에는 이 morph만
     // 따라간다.
-    const bool editing = weight_->IsEditing();
-    wheeled_ = wheeled_ || (editing && static_cast<float>(value) != ShownWeight(weightTarget_));
-    if (drag_.HasValue() || editing) {
-        list_.State().SetWeight(Span<const Name>(&weightTarget_, 1), static_cast<float>(value));
+    const float weight = static_cast<float>(value);
+    if (drag_.HasValue()) {
+        list_.State().SetWeight(Span<const Name>(&weightTarget_, 1), weight);
+        return;
+    }
+
+    if (!weight_->IsEditing() || weight == ShownWeight(weightTarget_)) {
+        return;
+    }
+
+    if (!wheel_.HasValue()) {
+        wheel_ = Wheel{.prior = list_.State().Weight(weightTarget_)};
+    }
+
+    if (weight == wheel_.Value().Shown()) {
+        // 앞의 값으로 돌아왔다(Esc). 바꾸지 않은 것과 같다.
+        const Wheel wheel = wheel_.Value();
+        wheel_ = {};
+        RestoreWeight(weightTarget_, wheel.prior);
+    } else {
+        list_.State().SetWeight(Span<const Name>(&weightTarget_, 1), weight);
     }
 }
 
 void MorphTargetRow::HandleCommitted(double value, ui::SpinCommitReason reason) noexcept {
     const Name target = weightTarget_;
-    const bool wheeled = wheeled_;
-    wheeled_ = false;
+    const Optional<Wheel> wheel = wheel_;
+    wheel_ = {};
     if (drag_.HasValue() && reason != ui::SpinCommitReason::Spin) {
         // 끄는 중의 화살표 키다. 끌기는 이어진다.
         list_.State().SetWeight(Span<const Name>(&target, 1), static_cast<float>(value));
@@ -303,13 +328,15 @@ void MorphTargetRow::HandleCommitted(double value, ui::SpinCommitReason reason) 
         drag_ = {};
         if (!drag.canceled) {
             list_.WriteWeight(target, static_cast<float>(value));
-        } else if (drag.prior.HasValue()) {
-            // 그만둔 끌기는 앞의 값으로 되돌린다.
-            list_.State().SetWeight(Span<const Name>(&target, 1), drag.prior.Value());
         } else {
-            list_.State().SetAutomatic(Span<const Name>(&target, 1), true);
+            // 그만둔 끌기는 앞의 값으로 되돌린다.
+            RestoreWeight(target, drag.prior);
         }
-    } else if (reason != ui::SpinCommitReason::FocusLost || wheeled ||
+    } else if (reason == ui::SpinCommitReason::FocusLost && wheel.HasValue() &&
+               static_cast<float>(value) == wheel.Value().Shown()) {
+        // 글을 앞의 값으로 고치고 나갔다.
+        RestoreWeight(target, wheel.Value().prior);
+    } else if (reason != ui::SpinCommitReason::FocusLost || wheel.HasValue() ||
                static_cast<float>(value) != ShownWeight(target)) {
         // 칸을 지나가기만 한 초점은 Auto를 끄지 않는다.
         list_.WriteWeight(target, static_cast<float>(value));

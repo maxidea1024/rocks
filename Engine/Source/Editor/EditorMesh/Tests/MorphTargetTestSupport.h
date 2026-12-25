@@ -44,18 +44,31 @@ struct DrawnMorph {
 // Body 메시의 원본에 morph "Blink"(LOD 0·1), "Smile"(LOD 0), "Frown"(LOD 1)을 넣은 장면이다.
 struct MorphScene {
     MorphScene() noexcept : pool(assets.scene.allocator) {
-        ready = assets.ready &&
+        ready = assets.ready && pool.Initialize() &&
                 assets.Change<SkeletalMesh>(assets.scene.body, [this](SkeletalMesh& mesh) noexcept {
                     return Add(mesh, 0, "Morph-Blink") && Add(mesh, 0, "Morph-Smile") &&
                            Add(mesh, 1, "Morph-Blink") && Add(mesh, 1, "Morph-Frown");
                 });
     }
 
+    // 원본의 저장 차례(요소, 이름의 byte)에 맞는 자리에 넣는다.
     bool Add(SkeletalMesh& mesh, uint32 lod, StringView attribute) noexcept {
+        NamePool* const names = assets.scene.Registry().Names();
+        Array<MeshAttributeRecord>& records = mesh.sourceLods[lod].source.attributes;
+        usize index = 0;
+        while (index < records.Size() && records[index].element == MeshElement::Vertex) {
+            const auto name = names->Acquire(records[index].name);
+            if (!name || StringView::CompareBytes(name.Value().View(), attribute) > 0) {
+                break;
+            }
+
+            ++index;
+        }
+
         MeshAttributeRecord record;
         record.name = assets.scene.Intern(attribute);
         record.element = MeshElement::Vertex;
-        return mesh.sourceLods[lod].source.attributes.TryPushBack(Move(record)).IsOk();
+        return records.TryInsert(Move(record), index).IsOk();
     }
 
     // LOD 0의 morph attribute를 실행 취소 기록 하나로 지운다.
