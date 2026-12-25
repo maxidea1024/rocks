@@ -318,6 +318,7 @@ public:
         uint32 detached = 0;
         uint32 roles = 0;
         uint32 subobjects = 0;
+        uint32 emptyParts = 0;
         uint32 restarts = 0;
         uint32 reclaimed = 0;
         uint32 shortages = 0;
@@ -520,7 +521,7 @@ private:
                                 .group = desc.group};
         entry.partRemoved = false;
         entry.doomed = false;
-        ObjectHandle subobjects[1];
+        NetBasePart subobjects[1];
         const uint32 kind = random_.NextUInt32Below(4);
         if (kind == 0) {
             entry.references = server_.Make<ReplicatedReferences>();
@@ -533,9 +534,17 @@ private:
             desc.root = entry.links.Handle();
         } else {
             entry.inventory = server_.Make<ReplicatedInventory>();
-            entry.part = server_.Make<ReplicatedWriter>();
             desc.root = entry.inventory.Handle();
-            subobjects[0] = entry.part.Handle();
+            subobjects[0].type = TypeIdOf<ReplicatedWriter>();
+            // 등록하기 전에 이미 없어진 것은 빈 자리다.
+            entry.partRemoved = random_.NextUInt32Below(4) == 0;
+            if (entry.partRemoved) {
+                ++seen_.emptyParts;
+            } else {
+                entry.part = server_.Make<ReplicatedWriter>();
+                subobjects[0].object = entry.part.Handle();
+            }
+
             desc.subobjects = subobjects;
         }
 
@@ -1224,6 +1233,7 @@ TEST(NetReplication_ConvergesAfterRandomChangesAndLoss) {
         total.detached += seen.detached;
         total.roles += seen.roles;
         total.subobjects += seen.subobjects;
+        total.emptyParts += seen.emptyParts;
         total.resolved += seen.resolved;
         total.missing += seen.missing;
         total.strongResolved += seen.strongResolved;
@@ -1243,7 +1253,7 @@ TEST(NetReplication_ConvergesAfterRandomChangesAndLoss) {
     }
 
     CHECK((total.large > 100.0 && total.detached > 100));
-    CHECK((total.roles > 100 && total.subobjects > 100));
+    CHECK((total.roles > 100 && total.subobjects > 100 && total.emptyParts > 100));
     CHECK((total.resolved > 300 && total.missing > 300));
     CHECK((total.strongResolved > 500 && total.strongMissing > 500));
     CHECK((total.restarts > 50 && total.reclaimed > 100));

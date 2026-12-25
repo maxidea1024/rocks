@@ -49,10 +49,10 @@ TEST(NetReplication_StoppedObjectsFollowTheGroupsWhileSending) {
             auto root = server.Make<ReplicatedModel>();
             server.Get(root).alertness = 0.5f;
             RootRef<ReplicatedWriter> parts[8];
-            ObjectHandle subobjects[8];
+            NetBasePart subobjects[8];
             for (usize index = 0; index < 8; ++index) {
                 parts[index] = server.Make<ReplicatedWriter>();
-                subobjects[index] = parts[index].Handle();
+                subobjects[index].object = parts[index].Handle();
                 for (int32 mark = 0; large && mark < 64; ++mark) {
                     REQUIRE(server.Get(parts[index]).AddMark(mark * 30'000'000));
                 }
@@ -518,7 +518,7 @@ TEST(NetReplication_NumbersOfDetachedObjectsStayUntilReused) {
         auto root = server.Make<ReplicatedWriter>();
         auto base = server.Make<ReplicatedWriter>();
         auto added = server.Make<ReplicatedWriter>();
-        const ObjectHandle subobjects[] = {base.Handle()};
+        const NetBasePart subobjects[] = {{.object = base.Handle()}};
         const NetObjectId id = Register(server, {.root = from.Handle()});
         const NetObjectId target =
             Register(server, {.root = root.Handle(), .subobjects = subobjects});
@@ -1052,7 +1052,7 @@ TEST(NetReplication_PartsMayChangeAfterFailedReads) {
         const uint32 connection = Connect(server);
         auto root = server.Make<ReplicatedInventory>();
         auto base = server.Make<ReplicatedWriter>();
-        const ObjectHandle subobjects[] = {base.Handle()};
+        const NetBasePart subobjects[] = {{.object = base.Handle()}};
         const NetObjectId id = Register(server, {.root = root.Handle(), .subobjects = subobjects});
         server.Pass();
         (void)Deliver(server, client, connection);
