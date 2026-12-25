@@ -150,7 +150,8 @@ bool AddLine(RadiaBench& bench, uint32 count, uint32 customDataCount = 0) noexce
     return bench.Apply(GroupChanges(update.View(), &add)) && bench.Settle();
 }
 
-// 회전·거울상·비균일 배율·너무 작은 인스턴스·직각이 아닌 변환·빈 자리가 섞인 묶음이다.
+// 회전, 거울상, 비균일 배율, 너무 작은 인스턴스, 기울어진 변환, 빈 자리가 섞인 묶음이다. 인스턴스의
+// 축은 GPU Scene에 올릴 때 직각이 되므로(InstanceWorldMatrix) 기울어진 자리도 카드를 갖는다.
 TEST(RadiaInstances_MatchSingleMeshes) {
     RadiaBench bench;
     REQUIRE(bench.ready);
@@ -170,8 +171,9 @@ TEST(RadiaInstances_MatchSingleMeshes) {
                        Mat4d::Translation(Vec3d(300.0, 200.0, -300.0));
     const RenderInstanceAdd add = GroupAddOf(0, root);
     REQUIRE(bench.Apply(GroupChanges(update.View(), &add)) && bench.Settle());
-    CHECK(bench.radia.CandidateCount() == 5 && bench.radia.PlacedCount() == 4);
-    CHECK(bench.radia.MeshCardsOf(0, 5) == NoRadiaMeshCards);
+    CHECK(bench.radia.CandidateCount() == 5 && bench.radia.PlacedCount() == 5);
+    CHECK(bench.radia.MeshCardsOf(0, 5) != NoRadiaMeshCards);
+    CHECK(bench.radia.MeshCardsOf(0, 4) == NoRadiaMeshCards);
     CHECK(MatchesSingles(bench));
 
     // 묶음이 움직이면 모든 카드가 따라가고, 놓은 카드의 번호는 그대로다.

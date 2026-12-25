@@ -293,8 +293,44 @@ TEST(DistanceFieldInstances_FollowTheMovedGpuRange) {
     // 행 1의 두 객체는 그대로다.
     CHECK(DirtyRowCount(bench) == 65);
     CHECK(MatchesSingles(bench));
-    // 자리는 그대로이므로 전역 거리장은 새 인스턴스만 다시 합친다.
-    CHECK(bench.objects.ModifiedStaticBounds().Size() == 1);
+    // 전역 거리장의 object grid가 옛 행을 담고 있으므로 옮겨진 인스턴스의 자리도 다시 합친다.
+    CHECK(bench.objects.ModifiedStaticBounds().Size() == 65);
+}
+
+// 묶음이 GPU Scene 구간을 잃으면 객체는 행을 기다리고, 다시 받으면 새 행을 가리킨다.
+TEST(DistanceFieldInstances_FollowTheLostGpuRange) {
+    Bench bench(128);
+    REQUIRE(bench.ready && AddLine(bench, 0, 64) && AddLine(bench, 1, 64, 2000.0));
+    REQUIRE(bench.gpu.GroupRowsOf(0).count == 64 && bench.gpu.GroupRowsOf(1).count == 64);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    bench.objects.MarkUploaded();
+    GroupUpdate grow(bench.allocator, GroupId(0), GroupValues(65));
+    grow.Spawn(64, GroupLocalAt(64.0 * SlotSpacing, 0.0, 0.0));
+    REQUIRE(bench.Apply(GroupChanges(grow.View())));
+    REQUIRE(bench.gpu.GroupRowsOf(0).count == 0);
+    CHECK(bench.objects.ObjectCount() == 129 && DirtyRowCount(bench) == 65);
+    CHECK(bench.objects.ModifiedStaticBounds().Size() == 65);
+    CHECK(MatchesSingles(bench));
+
+    // 놓은 행을 다른 메시가 받아도 옛 객체를 가리키지 않는다.
+    const RenderInstanceAdd single = InstanceAddOf(2, TranslationOf(0.0, 5000.0));
+    REQUIRE(bench.Add(Span<const RenderInstanceAdd>(&single, 1)));
+    for (uint32 step = 0; step < 8 && bench.gpu.GpuRowOf(2) == NoGpuSceneRow; ++step) {
+        REQUIRE(bench.Apply(SceneChangeList{}));
+    }
+
+    REQUIRE(bench.gpu.GpuRowOf(2) != NoGpuSceneRow);
+    CHECK(AreGpuRowsLinked(bench));
+    REQUIRE(bench.Remove(1) && bench.Remove(2));
+    bool filled = false;
+    for (uint32 step = 0; step < 8 && !filled; ++step) {
+        bench.objects.MarkUploaded();
+        REQUIRE(bench.Apply(SceneChangeList{}));
+        filled = bench.gpu.GroupRowsOf(0).count != 0;
+        CHECK(bench.objects.ModifiedStaticBounds().Size() == (filled ? 65u : 0u));
+    }
+
+    CHECK(filled && MatchesSingles(bench));
 }
 
 // GPU Scene 구간을 기다리는 묶음은 받은 적용에 모두 올린다.

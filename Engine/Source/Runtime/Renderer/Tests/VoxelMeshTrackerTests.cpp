@@ -469,8 +469,8 @@ TEST(VoxelMesh_PadsByWorldOffset) {
 TEST(VoxelMesh_PageTakesOverlappingInstances) {
     TrackerScene bench;
     REQUIRE(bench.ready && bench.Fill());
-    // 행 1은 X 8000의 낱개, 행 2는 같은 곳의 동적 낱개다.
-    const Mat4d place = Mat4d::Translation(Vec3d(8000.0, 0.0, 0.0));
+    // 행 1은 X 8800의 낱개, 행 2는 같은 곳의 동적 낱개다.
+    const Mat4d place = Mat4d::Translation(Vec3d(8800.0, 0.0, 0.0));
     RenderInstanceAdd singles[] = {
         {GroupId(1), bench.Desc(place, render::RenderInstanceKind::StaticMesh)},
         {GroupId(2), bench.Desc(place, render::RenderInstanceKind::StaticMesh)}};
@@ -481,8 +481,8 @@ TEST(VoxelMesh_PageTakesOverlappingInstances) {
 
     Array<uint32> rows(bench.allocator);
     VisibleInstances instances(bench.allocator);
-    // X 8000..8800에 닿는 자리는 곳 50..55다.
-    const VoxelBounds page{Vec3d(8000.0, 0.0, 0.0), Vec3d(8800.0, 800.0, 800.0)};
+    // X 8800..9600에 닿는 곳은 55..60이고, 그 자리는 chunk 셋에 흩어져 있다.
+    const VoxelBounds page{Vec3d(8800.0, 0.0, 0.0), Vec3d(9600.0, 800.0, 800.0)};
     uint64 expected[3] = {};
     uint32 expectedCount = 0;
     for (uint32 slot = 0; slot < Slots; ++slot) {
@@ -493,7 +493,7 @@ TEST(VoxelMesh_PageTakesOverlappingInstances) {
         }
     }
 
-    REQUIRE(expectedCount == 6);
+    REQUIRE(expectedCount == 6 && expected[0] != 0 && expected[1] != 0 && expected[2] != 0);
     REQUIRE(bench.tracker.AppendPageRows(page, false, rows, instances));
     REQUIRE(rows.Size() == 2 && rows[0] == 0 && rows[1] == 1);
     REQUIRE(instances.groups.Size() == 1 && instances.groups[0].row == 0);
@@ -522,7 +522,7 @@ TEST(VoxelMesh_PageTakesOverlappingInstances) {
     // 자리 사이의 빈틈에는 행이 없다. 묶음과 chunk의 합친 상자 안이다.
     rows.Clear();
     instances.Clear();
-    const VoxelBounds gap{Vec3d(8020.0, 0.0, 0.0), Vec3d(8140.0, 20.0, 20.0)};
+    const VoxelBounds gap{Vec3d(8820.0, 0.0, 0.0), Vec3d(8940.0, 20.0, 20.0)};
     REQUIRE(bench.tracker.AppendPageRows(gap, false, rows, instances));
     CHECK(rows.IsEmpty() && instances.groups.IsEmpty() && instances.chunks.IsEmpty());
 

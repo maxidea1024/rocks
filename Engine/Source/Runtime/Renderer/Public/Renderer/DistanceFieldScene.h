@@ -163,8 +163,6 @@ private:
         uint32 asset = 0;
         uint32 wanted = 1;
         bool moving = false;
-        // GPU Scene 행을 아직 받지 못했다.
-        bool waitsForGpuRow = false;
         // 전역 거리장에 들어가는가다(보이거나, 숨어도 간접 조명에 기여한다).
         bool composited = false;
         // 발광 표면이 광원 구실을 한다(전역 거리장이 작은 객체도 남긴다).
@@ -179,8 +177,8 @@ private:
 
     struct GroupRow {
         uint32 row = 0;
-        // 객체를 마지막으로 이은 GPU 행 구간의 시작이다.
-        uint32 firstGpuRow = NoDistanceFieldGpuRow;
+        // 객체를 마지막으로 이은 GPU 행 구간이다. 구간이 없으면 수가 0이다.
+        ElementRange gpuRows;
     };
 
     Result<void> Refresh(const RenderScene& scene, const GpuScene& gpuScene,
@@ -200,10 +198,15 @@ private:
                                 MeshDistanceFieldStreaming& streaming) noexcept;
     // 행의 객체를 모두 빼고 행을 닫는다.
     Result<void> RemoveRow(uint32 row, MeshDistanceFieldStreaming& streaming) noexcept;
-    // GPU 행 구간이 옮겨진 묶음이 있는가다. 닫힌 행은 목록에서 뺀다.
-    bool CollectMovedGroups(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
-    // GPU Scene 행이 달라진 객체를 다시 잇는다.
-    Result<void> RebindGpuRows(const GpuScene& gpuScene) noexcept;
+    // row를 lists 가운데 하나에 적는다. bit는 RowLists의 값이다. 이미 있으면 그대로다.
+    template <typename Entry>
+    Result<void> ListRow(Array<Entry>& list, uint8 bit, uint32 row, const Entry& entry) noexcept;
+    // GPU 행 구간을 옮기거나 잃은 묶음의 객체를 다시 잇는다. 닫힌 행은 목록에서 뺀다.
+    Result<void> RebindMovedGroups(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
+    // GPU 행을 기다리던 낱개 객체 가운데 받은 것을 잇는다. 기다리지 않는 행은 목록에서 뺀다.
+    Result<void> RebindWaitingRows(const GpuScene& gpuScene) noexcept;
+    // 객체의 GPU 행이 달라졌으면(잃은 것도) 테이블과 칸을 고치고 바뀐 자리로 적는다.
+    Result<void> RebindObject(uint32 object, const GpuScene& gpuScene) noexcept;
     Result<void> RemoveObject(uint32 object, MeshDistanceFieldStreaming& streaming) noexcept;
     // 객체를 GPU Scene 행의 표에 올린다. 오류: 할당 실패.
     Result<void> BindGpuRow(uint32 object, uint32 gpuRow) noexcept;
@@ -217,10 +220,12 @@ private:
 
     Array<Object> objects_;
     SceneInstanceMap objectOf_;
-    // 객체를 둔 인스턴스 묶음이다. 닫힌 행은 다음 CollectMovedGroups가 뺀다.
+    // 객체를 둔 인스턴스 묶음이다. 닫힌 행은 다음 RebindMovedGroups가 뺀다.
     Array<GroupRow> groupRows_;
-    // 행마다 groupRows_에 있는가다(같은 적용에 다시 쓴 행을 두 번 넣지 않는다).
-    Array<uint8> isGroupListed_;
+    // GPU 행을 기다리는 낱개 행이다.
+    Array<uint32> waitingRows_;
+    // 행마다 위의 두 목록 가운데 어디에 있는가다(같은 적용에 다시 쓴 행을 두 번 넣지 않는다).
+    Array<uint8> rowLists_;
     Array<uint32> objectOfGpuRow_;
     DirtyElementList dirtyGpuRows_;
     Array<shader::ShaderFloat4> rows_;
@@ -237,7 +242,6 @@ private:
     float surfaceExpand_ = 0.0f;
     // 원하는 mip 수를 나눠 훑는 자리다.
     uint32 scanCursor_ = 0;
-    uint32 waitingGpuRows_ = 0;
     uint32 maxObjects_;
     bool limitReported_ = false;
     bool synced_ = false;
