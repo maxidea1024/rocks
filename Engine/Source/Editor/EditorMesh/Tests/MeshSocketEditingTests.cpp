@@ -4,6 +4,7 @@
 
 #include "MeshSocketTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <UiFramework/Controls/RotatorInputBox.h>
 
 // 소켓 편집 시험이다(Docs/Design/MeshEditor 16.5절 4–6): 명령마다 값, 고른 것, 실행 취소 하나와

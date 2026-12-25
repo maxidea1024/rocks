@@ -6,6 +6,7 @@
 #include "../Private/Morphs/MorphTargetRenameDialog.h"
 #include "MorphTargetTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Dialogs/CustomDialog.h>

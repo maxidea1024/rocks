@@ -10,6 +10,7 @@
 #include "GenericCommandsTestSupport.h"
 #include "MeshSocketTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Optional.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>

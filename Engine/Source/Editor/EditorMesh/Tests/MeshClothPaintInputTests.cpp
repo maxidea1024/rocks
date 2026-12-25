@@ -11,6 +11,7 @@
 #include "MeshClothPaintTestSupport.h"
 #include "MeshClothPaintWindowTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportProjection.h>

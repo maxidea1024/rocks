@@ -6,6 +6,7 @@
 #include "../Private/Preview/MeshPreviewState.h"
 #include "MeshDetailsTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <UiFramework/Controls/CheckBox.h>
 
 // 섹션·슬롯 행의 Highlight·Isolate 체크 시험이다(Docs/Design/MeshEditor 13.5절 2): 체크가 창

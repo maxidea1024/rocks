@@ -6,6 +6,7 @@
 #include "../Private/Skeleton/SkeletonSocketRows.h"
 #include "SkeletonSocketEditTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/UniquePtr.h>
 #include <ToolElements/Controls/SearchableComboBox.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>

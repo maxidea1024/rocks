@@ -21,14 +21,12 @@
 #include <EditorMesh/ClothEditSettings.h>
 #include <EditorMesh/ClothPaintSettings.generated.h>
 #include <EditorMesh/ClothPaintSettings.h>
-#include <EditorMesh/EditorMesh.module.generated.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <EditorMesh/SkeletonViewSettings.generated.h>
 #include <EditorMesh/SkeletonViewSettings.h>
 #include <Inspector/InspectorModuleApi.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Object/ObjectRegistry.h>
-#include <SettingsEditor/SettingsEditor.module.generated.h>
 #include <SettingsEditor/SettingsEditorModuleApi.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -42,13 +40,12 @@ using editor::MeshEditorKind;
 using editor::MeshEditorWindow;
 using settings_section_test::SectionSessions;
 
+// 메시 편집기와 설정 편집기 모듈의 형식을 모두 등록한다(MeshClothPaintWindowTestSupport.cpp).
+Result<void> RegisterPaintSettingsTypes(ModuleRegistration& registration) noexcept;
+
 inline Result<void> RegisterPaintTypes(ModuleRegistration& registration,
                                        const ModuleLease&) noexcept {
-    if (auto mesh = generated::EditorMesh::RegisterModuleTypes(registration); !mesh) {
-        return mesh;
-    }
-
-    return generated::SettingsEditor::RegisterModuleTypes(registration);
+    return RegisterPaintSettingsTypes(registration);
 }
 
 inline const ModuleEntry& PaintSettingsEntry() noexcept {
@@ -89,8 +86,7 @@ struct PaintRig {
     }
 
     bool Make(const config::ConfigContextOptions& options) noexcept {
-        if (!names.Initialize() || !generated::EditorMesh::RegisterModuleTypes(registration) ||
-            !generated::SettingsEditor::RegisterModuleTypes(registration)) {
+        if (!names.Initialize() || !RegisterPaintSettingsTypes(registration)) {
             return false;
         }
 
