@@ -268,13 +268,7 @@ Result<bool> MaterialDiagnosis::NoteErrors(MaterialShaderVerdict verdict) noexce
 }
 
 bool MaterialDiagnosis::HasDependencyChanges() const noexcept {
-    for (const EditorPackageStamp& seen : dependencies_) {
-        if (!SameEditorPackageContent(seen, StampEditorPackage(sources_.packages, seen.id))) {
-            return true;
-        }
-    }
-
-    return false;
+    return dependencies_.HasChanges(sources_.packages);
 }
 
 Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged) noexcept {
@@ -286,9 +280,7 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged) noexcept
     }
 
     // 여기서 실패해도 같은 변경을 되풀이해 보지 않는다.
-    for (EditorPackageStamp& seen : dependencies_) {
-        seen = StampEditorPackage(sources_.packages, seen.id);
-    }
+    dependencies_.Refresh(sources_.packages);
 
     // 연 의존 패키지는 열어 둔다. 닫으면 편집할 때마다 다시 읽는다.
     uint64 opens = 0;
@@ -302,8 +294,8 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged) noexcept
         return ready;
     }
 
-    if (auto stamped = StampDependencies(prepared); !stamped) {
-        return stamped;
+    if (auto tracked = dependencies_.Track(sources_.packages, prepared); !tracked) {
+        return tracked;
     }
 
     asset_ = prepared.RootId();
@@ -472,29 +464,6 @@ Result<void> MaterialDiagnosis::AddFinding(const nodegraph::GraphDiagnostic& dia
     return out.diagnostics.Add(diagnostic.severity, diagnostic.code, diagnostic.asset,
                                diagnostic.graph, diagnostic.node, diagnostic.pin,
                                diagnostic.message.View());
-}
-
-Result<void>
-MaterialDiagnosis::StampDependencies(const MaterialTranslationPrepared& prepared) noexcept {
-    dependencies_.Clear();
-    for (const MaterialCookReference& reference : prepared.Sources().References()) {
-        // 역할만 다른 같은 에셋이 잇달아 올 수 있다. 두 번 보아도 답은 같다.
-        if (auto stamped =
-                dependencies_.TryPushBack(StampEditorPackage(sources_.packages, reference.asset));
-            !stamped) {
-            return stamped;
-        }
-    }
-
-    // 함수 인스턴스의 부모와 컬렉션의 base는 참조 선언에 없다.
-    for (const AssetId& base : prepared.Sources().BaseAssets()) {
-        if (auto stamped = dependencies_.TryPushBack(StampEditorPackage(sources_.packages, base));
-            !stamped) {
-            return stamped;
-        }
-    }
-
-    return Result<void>::Success();
 }
 
 MaterialDiagnosisChange MaterialDiagnosis::Compare(const Findings& next) const noexcept {

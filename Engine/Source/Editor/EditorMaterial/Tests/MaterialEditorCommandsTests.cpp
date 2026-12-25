@@ -46,7 +46,13 @@ bool DefineMaterialTestCommands(ui::CommandSet& set) noexcept {
            set.Add(editor::MaterialEditorStatsCommand, Text(Invariant("Stats")), {}) &&
            set.Add(editor::MaterialEditorApplyCommand, Text(Invariant("Apply")), {}) &&
            set.Add(editor::MaterialEditorLivePreviewCommand, Text(Invariant("Preview Material")),
-                   {});
+                   {}) &&
+           set.Add(editor::MaterialEditorRealtimeNodesCommand, Text(Invariant("Realtime Nodes")),
+                   {}) &&
+           set.Add(editor::MaterialEditorAllNodePreviewsCommand,
+                   Text(Invariant("All Node Previews")), {}) &&
+           set.Add(editor::MaterialEditorRefreshPreviewsCommand,
+                   Text(Invariant("Force Refresh Previews")), {});
 }
 
 TEST(MaterialEditor_WindowCommandsOutliveTheWindow) {
@@ -87,6 +93,10 @@ TEST(MaterialEditor_WindowCommandsOutliveTheWindow) {
     CHECK(!list->IsEnabled(editor::MaterialEditorApplyCommand));
     CHECK(!list->IsEnabled(editor::MaterialEditorLivePreviewCommand) &&
           !list->IsChecked(editor::MaterialEditorLivePreviewCommand));
+    // 노드 그림이 없으면 그 명령도 꺼져 있다.
+    CHECK(!list->IsEnabled(editor::MaterialEditorRealtimeNodesCommand) &&
+          !list->IsEnabled(editor::MaterialEditorAllNodePreviewsCommand) &&
+          !list->IsEnabled(editor::MaterialEditorRefreshPreviewsCommand));
 
     const int32 zoom = bench.canvas->View().zoomLevel;
     REQUIRE(list->Execute(editor::MaterialEditorHomeCommand));

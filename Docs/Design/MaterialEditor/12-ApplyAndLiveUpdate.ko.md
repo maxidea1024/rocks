@@ -227,10 +227,19 @@ UE 5.8의 viewport 툴바 오른쪽은 Camera, View Modes, Performance and Scala
 
 1. **번역기.** 평탄하게 만든 뒤 함수를 펼치기 전에 연결을 바꾼다. 함수 호출 노드의 출력이 펼치기를 거쳐야 하기 때문이다. 문서에 없는 노드와 출력 노드는 InvalidArgument이고, 출력이 없는 노드는 그 노드의 진단이다.
 2. **만들기.** `MaterialCook`의 `BuildMaterialNodePreview(prepared, …, out)`가 번역, 원문 쓰기, 상수, 연결(`MaterialTranslationLinker`), artifact까지 쿠킹과 같은 함수로 만든다. 결과는 파라미터 표, artifact, 형식 표, 셰이더 묶음, 값의 채널 수, 실패 이유다. 패키지와 너겟은 쓰지 않는다.
-3. **그림.** `MaterialNodePreviews`(EditorMaterial)가 노드마다 결과와 브러시를 쥔다. 텍스처는 머티리얼 참조 표의 순서로 UI 텍스처를 등록한다. 창마다 하나다. 여러 창의 묶음은 모듈이 모아 한 번에 올린다.
+3. **그림.** `MaterialNodePreviews`(EditorMaterial)가 창마다 하나 있고, 펼친 노드마다 결과와 브러시를 쥔다. 일을 넷으로 나눈다.
+   - `MaterialNodeChanges`: 앞에 본 그래프와 견주어 바뀐 노드를 고른다. 속성이 바뀌면 그 노드와 하류, 연결이 바뀌면 그 입력을 가진 노드다. 노드 자리와 주석은 보지 않는다.
+   - `MaterialNodePreviewBundles`: 여러 창의 셰이더 묶음을 모아 노드 미리보기 칸에 한 번에 올린다. 모듈에 하나다. 앞에 올린 것과 머티리얼 칸의 컴파일이 끝날 때까지 새로 올리지 않는다(MED45). 놓은 묶음은 다음에 올릴 때 빠진다.
+   - `MaterialNodeTextures`: 노드들이 함께 쓰는 텍스처를 UI 텍스처로 잇는다(TextureEditor 7.2절 `ShareTexture`). 새 판이 올라오면 브러시를 새 텍스처로 다시 만든 뒤 앞 것을 놓는다.
+   - `MaterialNodePicture`: 노드 안의 Element다. 그림, 어두운 바탕, 경고 아이콘 가운데 하나를 보인다.
+   - 순서: 화면에 한 번이라도 그린 노드만 번역한다. 렌더러가 새 셰이더로 바꾼 뒤에 브러시를 만든다. 먼저 만들면 준비되지 않은 머티리얼이 단색으로 보인다.
+   - 창은 할 일이 있을 때만 프레임을 부른다. 셰이더나 텍스처를 기다리기만 하는 동안에는 부르지 않는다. 컴파일이 끝나면 렌더러가 새 셰이더로 바꾸도록 600프레임까지 이어 그린다.
+   - 함수나 텍스처 같은 다른 에셋이 바뀌면 모두 다시 만든다. 문제가 있던 노드는 그래프가 바뀔 때마다 다시 해 본다.
+   - 실행 환경에 셰이더 공급자나 렌더러가 없으면 본문을 두지 않고 그 까닭을 로그에 남긴다.
 4. **노드 본문.** GraphView는 도메인이 준 본문을 핀 열 아래에 놓는 자리만 안다(NodeGraph 11.4.17절 `GraphNodeBodySource`). 재경유 점과 주석에는 본문이 없다. 멀리 줄인 배율에서도 본문을 그린다(UE도 같다).
-5. **시간.** UI 머티리얼 기술에 `freezeTime`을 더한다. 켜면 시간 셋이 0이다. Realtime Nodes가 꺼져 있으면 켠다. UI 렌더러는 편집 중에 바뀐 Project 셰이더 집합을 따라간다(UiToolkit 41.11절 12항).
-6. **값 툴팁(ME6d4).** UI 렌더러가 머티리얼 하나를 16×16 RGBA16F 대상에 감마 없이 그려 읽는 요청을 받는다. 마우스가 그림 위에 있는 동안만 요청하고, 앞 요청이 끝나기 전에는 새로 보내지 않는다.
+5. **시간.** UI 머티리얼 기술에 `freezeTime`을 더한다. 켜면 시간 셋이 0이다. Realtime Nodes가 꺼져 있으면 켠다. Realtime Nodes를 켜면 화면에 보이는 그림이 있는 동안만 이어 그린다. UI 렌더러는 편집 중에 바뀐 Project 셰이더 집합을 따라간다(UiToolkit 41.11절 12항).
+6. **명령.** Live Update 콤보에 Realtime Nodes와 All Node Previews를 두고, 고른 값은 사용자 설정에 저장한다(`realtimeNodes`, `allNodePreviews`). Force Refresh Previews(Space)는 노드 그림을 모두 다시 만든다. 툴바에는 없다(UE와 같다). Enable·Disable Realtime Preview는 노드 메뉴의 Node Actions 묶음에 있고, 노드 하나만 골랐을 때 켜진다. 값은 `NodeLayout::bodyLive`에 저장하고 undo할 수 있다(GD-V142).
+7. **값 툴팁(ME6d4).** UI 렌더러가 머티리얼 하나를 16×16 RGBA16F 대상에 감마 없이 그려 읽는 요청을 받는다. 마우스가 그림 위에 있는 동안만 요청하고, 앞 요청이 끝나기 전에는 새로 보내지 않는다.
 
 ### 12.6 시험
 
@@ -243,6 +252,7 @@ UE 5.8의 viewport 툴바 오른쪽은 Camera, View Modes, Performance and Scala
 - **ME6b2**: 종류를 바꾸면 앞 액터가 사라지고 슬롯의 머티리얼이 옮겨 감, 같은 종류는 액터를 다시 씀, 끌어 놓기(메시, 여럿 가운데 첫 메시, 메시 아님, 놓은 뒤), `shownOn`이 용도에 더해지고 비우면 M과 같음, 같은 값이면 다시 읽히지 않음, 사본을 쓰기 전에 정한 값, 바꾸기 실패 뒤 다음 쓰기, Live Update를 끈 채 바꾸기. 창 둘이 저장한 슬롯이 서로를 지우지 않음. self-test는 슬롯을 끄고 켜 그림이 바뀌는지 보고, 빛을 돌리는 화면 `MaterialLightArrow.ppm`과 스킨 메시를 고른 `MaterialSkeletalMesh.ppm`을 남긴다.
 - **ME6c**: 창의 탭은 self-test가 본다. 처음에 닫혀 있고, 툴바 메뉴의 길로 Details 묶음 앞에 열리고, 닫으면 Details가 앞에 남는다. `MaterialPreviewScene.ppm`(탭), `MaterialPreviewSceneMenu.ppm`(펼친 프로필 메뉴), `MaterialPreviewNoPost.ppm`(후처리를 끈 그림 — 켠 그림과 달라야 한다)을 남긴다. 내용을 한 번만 만들고 창과 함께 놓는 것은 메시 창 시험이 같은 클래스로 본다(MeshEditor 13.9절). 나머지는 Strata 48.10절이다.
 - **ME6d**: 번역기 — 출력 타입마다의 색, 텍스처 객체·속성 집합·표면·shading model, 하위 그래프와 함수 호출, 다른 가지의 오류가 섞이지 않음, 없는 노드. 만들기 — 같은 그래프는 같은 묶음, 파라미터와 텍스처 연결, UI에 없는 값의 이유. 묶음 표 — 칸 둘의 합침, 한 칸만 바꾸기, 같은 묶음, 비우기. 편집기 — 바뀐 노드만 올림, 머티리얼을 기다림, 접기의 undo, 핀 수에 따른 자리, 새 노드의 첫 값. 뷰포트 — 켜고 끄기, 지운 노드, 도메인마다의 traits. self-test는 `MaterialNodePreviews.ppm`·`MaterialPreviewingNode.ppm`을 남긴다.
+- **ME6d2**: 바뀐 노드 고르기(속성, 연결, 자리, 지운 노드), 묶음을 나눠 올리는 순서와 여러 창의 같은 묶음, 텍스처의 새 판과 놓는 순서, 그려지지 않은 노드는 번역하지 않음, 앞 그림이 남는 동안, 문제가 풀린 노드, All Node Previews를 끈 때의 번역 수, 실시간일 때만 이어 그리기, 창을 닫은 뒤 렌더러에 남는 것이 없음, 파라미터 컬렉션과 큐브 텍스처의 까닭.
 - **self-test**: 머티리얼을 쓰는 메시 창을 레벨 대신 연다(둘 다 적용한 머티리얼을 본다). 구는 바뀌고 큐브는 그대로인지, Apply 뒤 큐브가 바뀌는지, undo 뒤에도 적용한 모습이 남는지를 픽셀 수로 본다(Strata 50.6절). 창 검사는 Apply와 Live Update가 켜지고 꺼지는 때를 본다. `MaterialApply*.ppm`을 남기고 눈으로 본다.
 
 ### 12.7 알려진 차이
@@ -252,6 +262,9 @@ UE 5.8의 viewport 툴바 오른쪽은 Camera, View Modes, Performance and Scala
 - UE는 닫기 물음에서 Yes를 고르고 오류 물음에서 Abort해도 창을 닫는다. Rocks는 닫지 않는다. 변경을 말없이 잃지 않게 한다.
 - 저장 전 hook이 값을 맞춘 뒤 파일 쓰기가 실패하면, 고친 것이 없어도 Apply가 켜질 수 있다. 누르면 같은 모습을 다시 적용할 뿐이다. 취소한 끌기도 같다.
 - UE의 "Shaders: N"은 컴파일할 셰이더 형식의 수다. Rocks는 실제로 컴파일한 셰이더의 수다(MED33). 셰이더를 나누는 방식도 달라 두 수는 견줄 수 없다.
+- 노드 그림은 UI 렌더러가 그린다. 그래서 파라미터 컬렉션, 큐브·볼륨·배열 텍스처, sparse volume texture를 읽는 노드에는 그림 대신 까닭이 보인다. UE는 그린다. UI 머티리얼이 이 값들을 받게 되면 없앤다.
+- UE의 노드별 실시간 표시는 노드의 속성(`bRealtimePreview`)이라 Details에도 있다. Rocks는 배치 정보라 노드 메뉴에만 있고, 셰이더와 쿠킹에 영향이 없다.
+- UE는 All Node Previews가 기본으로 꺼져 있다. Rocks는 켜져 있다(MED46).
 - UE는 Apply 때 셰이더 파일을 디스크에서 다시 읽는다. Rocks는 셰이더 파일이 바뀌면 바로 다시 읽으므로 할 일이 없다.
 
 ### 12.8 개정 이력
@@ -266,3 +279,4 @@ UE 5.8의 viewport 툴바 오른쪽은 Camera, View Modes, Performance and Scala
 | 6 | 2026-12-25 | ME6c 세부(12.5a절): MED39–MED41, 공용 부분은 Strata 48.10절 |
 | 7 | 2026-12-25 | ME6d 세부(12.5b절): MED32를 바꿔 노드 미리보기는 메모리에서 번역해 UI 머티리얼로 그림, MED42–MED48, 단계 ME6d1–ME6d4 |
 | 8 | 2026-12-25 | ME6d1 리뷰 반영과 ME6d2 착수: 볼 수 없는 노드의 진단, 묶음 칸별 판정, 노드 본문은 NodeGraph 11.4.17절, UI 렌더러의 셰이더 집합 교체 |
+| 9 | 2026-12-25 | ME6d2 구현: 노드 그림의 일 나눔과 순서, 프레임을 부르는 때, 명령 자리, 그릴 수 없는 노드의 까닭과 알려진 차이 |

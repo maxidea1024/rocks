@@ -16,6 +16,7 @@
 #include <Inspector/InspectorModuleApi.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <RenderBase/EngineShaderHost.h>
 
 namespace rocks::editor {
 
@@ -67,13 +68,15 @@ public:
                          StringView(EditorViewportModuleApi::ModuleName));
         }
 
-        auto registered = registration_.Register({.extensions = shell->Extensions(),
-                                                  .kinds = shell->AssetKinds(),
-                                                  .commands = shell->Commands(),
-                                                  .menus = shell->Menus(),
-                                                  .notifications = &shell->Notifications(),
-                                                  .viewports = viewports},
-                                                 context.Lease());
+        auto registered =
+            registration_.Register({.extensions = shell->Extensions(),
+                                    .kinds = shell->AssetKinds(),
+                                    .commands = shell->Commands(),
+                                    .menus = shell->Menus(),
+                                    .notifications = &shell->Notifications(),
+                                    .viewports = viewports,
+                                    .shaders = context.Services().Find<render::EngineShaderHost>()},
+                                   context.Lease());
         if (!registered) {
             ReleaseCell();
         }

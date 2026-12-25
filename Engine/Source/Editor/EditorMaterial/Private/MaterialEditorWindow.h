@@ -11,6 +11,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/StringView.h>
 #include <GraphView/GraphHit.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <Object/AssetId.h>
@@ -59,6 +60,8 @@ class MaterialDiagnosis;
 class MaterialEditorPreferences;
 class MaterialFindWords;
 class MaterialNodeAssets;
+class MaterialNodePreviewBundles;
+class MaterialNodePreviews;
 class MaterialPalette;
 class MaterialPaletteFeed;
 class MaterialPinPresenter;
@@ -87,6 +90,10 @@ struct MaterialEditorWindowArgs {
     // 진단하지 못한다고 알린다.
     const MaterialCookCatalog* catalog = nullptr;
     Optional<material::MaterialTranslationTarget> target{};
+    // 노드 그림의 셰이더를 만들 형식(부르는 동안만 빌린다)과 컴파일을 맡길 곳이다. 하나라도 없으면
+    // 노드에 그림이 없다(12.5b절).
+    StringView formatId{};
+    MaterialNodePreviewBundles* previewBundles = nullptr;
     // 캔버스 그래프 색 테이블이다(ME1c2b 세부 5 — 없으면 Build InvalidArgument).
     SharedPtr<const GraphVisualRegistry> visuals;
     const ui::CommandSet* generic = nullptr;
@@ -178,6 +185,11 @@ public:
         return apply_;
     }
 
+    // 노드 그림이다(그릴 수 없는 실행이면 null — 시험·self-test).
+    const SharedPtr<MaterialNodePreviews>& NodePreviews() const noexcept {
+        return nodePreviews_;
+    }
+
     // Viewport 탭의 미리보기다(툴바 묶음·시험).
     const SharedPtr<MaterialPreview>& Preview() const noexcept {
         return preview_;
@@ -211,6 +223,9 @@ public:
     // 다음 Update가 진단할지다. 끄는 동안에는 거짓이고, 그 끝이 프레임을 부른다.
     bool NeedsDiagnosis() const noexcept;
 
+    // 다음 Update가 할 일이 있는가다(진단과 노드 그림).
+    bool NeedsFrames() const noexcept;
+
     // 창 명령 목록이다(편집기 셋 — Home·연결선 Curve·Line·Search, 5.8절 ME1c2 세부 3).
     const SharedPtr<ui::CommandList>& Commands() const noexcept {
         return commands_;
@@ -239,6 +254,13 @@ private:
     Result<void> BuildStats(const MaterialEditorWindowArgs& args) noexcept;
     // Stats 목록에서 진단을 뗀다.
     void ReleaseStats() noexcept;
+    // 노드 그림을 만들고 노드 메뉴에 실시간 항목을 잇는다(MaterialEditorWindowNodePreviews.cpp). 이
+    // 실행이 그릴 수 없으면 Info 로그를 남기고 그림 없이 연다.
+    Result<void> BuildNodePreviews(const MaterialEditorWindowArgs& args) noexcept;
+    // 캔버스에서 그림과 메뉴 항목을 떼고 셰이더와 텍스처를 놓는다.
+    void ReleaseNodePreviews() noexcept;
+    // 끄거나 상자를 치는 중이 아니라 그래프를 읽어도 되는지다.
+    bool CanReadGraph() const noexcept;
     // 지금 진단해도 되는지다(끄는 중이거나 놓은 창이면 거짓).
     bool CanDiagnose() const noexcept;
     // Update가 그래프를 다시 진단할지다. Live Update가 꺼져 있으면 처음 한 번만 한다.
@@ -327,6 +349,10 @@ private:
     // Surface를 잇거나 Use Material Attributes를 켜면 핀이 바뀌며 undo 하나로 되돌아간다. 프레임을
     // 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckOutputPins(const PanelSelfCheckContext& context) noexcept;
+    // 노드 그림 self-check다(MaterialEditor 12.5b절): 더한 노드에 결과가 보이고, 입력이 빠진 노드는
+    // 경고이며, 실시간과 모두 다시 만들기 명령이 그림을 다시 만든다. 그래프는 처음과 같아진다. 노드
+    // 그림이 없거나 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckNodePreviews(const PanelSelfCheckContext& context) noexcept;
     // 그래프에서 아무것도 없는 자리다(창 좌표, 없으면 빈 Optional).
     Optional<Vec2> EmptyGraphPoint() const noexcept;
     // 결과 노드에 있는 핀이 규칙이 보이라고 한 핀과 같은지다.
@@ -366,6 +392,8 @@ private:
     uint64 diagnosedRevision_ = 0;
     // 마지막 진단이 성공했는지다.
     bool diagnosed_ = false;
+    // 노드 그림이다(Release가 캔버스에서 뗀 뒤 멈춘다).
+    SharedPtr<MaterialNodePreviews> nodePreviews_;
     // 미리보기가 빌린다(Release가 미리보기를 놓은 뒤 멈춘다).
     SharedPtr<MaterialApplyFlow> apply_;
     SharedPtr<MaterialPreview> preview_;

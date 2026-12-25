@@ -39,6 +39,11 @@ struct MaterialEditorSettings {
     // 편집 중인 머티리얼로 보일 메시 슬롯이다(12.5절 MED35 — UE PreviewMeshMaterialSlots). 비트 n이
     // 슬롯 n이고 처음에는 0번 슬롯 하나다.
     ROCKS_PROPERTY(UserConfig) uint64 previewSlots = 1;
+    // 시간에 따라 달라지는 노드의 그림을 움직인다(12.5b절 — UE bRealtimeExpressionViewport).
+    ROCKS_PROPERTY(UserConfig) bool realtimeNodes = false;
+    // 그래프를 고칠 때마다 모든 노드의 그림을 다시 만든다(12.5b절 MED46 — UE
+    // bAlwaysRefreshAllPreviews). 끄면 바뀐 노드만이다.
+    ROCKS_PROPERTY(UserConfig) bool allNodePreviews = true;
 };
 
 } // namespace rocks::editor

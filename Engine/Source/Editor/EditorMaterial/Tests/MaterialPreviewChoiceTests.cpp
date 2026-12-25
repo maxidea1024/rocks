@@ -123,6 +123,12 @@ TEST(MaterialPreview_PreferencesSave) {
     CHECK(!stored.livePreview);
     const String live = tree.Read(allocator, ChoiceUserFile, &exists);
     CHECK(live.View().Contains("livePreview") && live.View().Contains("Cube"));
+    // 노드 그림은 처음에 움직이지 않고, 편집마다 모두 다시 만든다.
+    CHECK(!stored.realtimeNodes && stored.allNodePreviews);
+    REQUIRE(preferences.SetRealtimeNodes(true) && preferences.SetAllNodePreviews(false));
+    CHECK(stored.realtimeNodes && !stored.allNodePreviews);
+    const String nodes = tree.Read(allocator, ChoiceUserFile, &exists);
+    CHECK(nodes.View().Contains("realtimeNodes") && nodes.View().Contains("allNodePreviews"));
 
     // 슬롯 비트는 64칸을 모두 쓴다. 빈 값도 0번 하나와 다른 값이다.
     constexpr uint64 HighestSlot = uint64{1} << 63;

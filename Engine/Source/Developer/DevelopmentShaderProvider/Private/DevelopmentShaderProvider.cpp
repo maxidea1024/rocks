@@ -876,7 +876,16 @@ struct DevelopmentShaderProvider::State {
 
             for (ShaderDroppedBundle& drop : report.dropped) {
                 ++dropped;
-                if (drop.reason == ShaderBundleDropReason::NoShaders) {
+                const auto& materials =
+                    current.channels[static_cast<usize>(DevelopmentMaterialChannel::Materials)];
+                if (!materials || !materials->Contains(format.View(), drop.bundleId)) {
+                    // 노드 그림만 쓰는 묶음이다. 레벨의 머티리얼은 그대로이고, 까닭은 그 노드가
+                    // 보인다.
+                    Log::Info(LogDevelopmentShaderProvider,
+                              "A node preview of material {Asset} did not compile for {Format} "
+                              "({Reason})",
+                              drop.asset, format.View(), ShaderBundleDropReasonName(drop.reason));
+                } else if (drop.reason == ShaderBundleDropReason::NoShaders) {
                     // 컴파일 실패가 아니라 쓰임을 켜지 않은 머티리얼이다(기다리지 않게 실패로
                     // 둔다).
                     Log::Warning(LogDevelopmentShaderProvider,

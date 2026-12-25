@@ -1,0 +1,676 @@
+#include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
+#include "../Private/NodePreviews/MaterialNodeChanges.h"
+#include "../Private/NodePreviews/MaterialNodePicture.h"
+#include "../Private/NodePreviews/MaterialNodePreviewBundles.h"
+#include "../Private/NodePreviews/MaterialNodePreviews.h"
+#include "../Private/NodePreviews/MaterialNodeTextures.h"
+#include "../Private/Preview/MaterialEditorPreferences.h"
+#include "MaterialNodeAssetsTestBench.h"
+
+#include <Base/Compiler.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
+#include <MaterialSchema/MaterialGraphTypes.h>
+#include <ShaderCompiler/DevelopmentMaterialBundles.h>
+#include <ShaderCore/ShaderLibrary.h>
+#include <TestSupport/Test.h>
+#include <UiCore/PaintList.h>
+#include <UiCore/Rendering/NullUiRenderer.h>
+
+// 노드 안의 결과 그림 시험이다(Docs/Design/MaterialEditor 12.5b절): 바뀐 노드 고르기, 셰이더 묶음
+// 올리기, 텍스처 잇기, 그림이 준비되어 바뀌는 순서.
+#if ROCKS_WITH_EDITOR_DATA
+
+namespace material_node_previews_tests_file {
+
+using namespace material_node_assets_test;
+using editor::MaterialNodeChanges;
+using editor::MaterialNodePicture;
+using editor::MaterialNodePreviewBundles;
+using editor::MaterialNodePreviews;
+using editor::MaterialNodeShaderState;
+using editor::MaterialNodeTextureAccess;
+using editor::MaterialNodeTextureReading;
+using editor::MaterialNodeTextures;
+using editor::MaterialNodeTextureState;
+
+namespace {
+
+constexpr uint64 PicturedMaterialId = 4330;
+constexpr StringView PictureFormat = "D3D12_SM6";
+constexpr Guid PictureOutput{0x4e50, 1};
+constexpr Guid PictureConstant{0x4e50, 2};
+constexpr Guid PictureSum{0x4e50, 3};
+constexpr Guid PictureNormalize{0x4e50, 4};
+constexpr Guid PictureTexture{0x4e50, 5};
+constexpr Guid PictureOther{0x4e50, 6};
+
+// 텍스처를 시험이 정한 때에 준비하는 대역이다.
+struct FakeNodeTextures final : MaterialNodeTextureAccess {
+    explicit FakeNodeTextures(ui::UiRenderer& used) noexcept : renderer(used) {
+    }
+
+    Result<void> Acquire(AssetId) noexcept override {
+        ++held;
+        return Result<void>::Success();
+    }
+
+    void Release(AssetId) noexcept override {
+        --held;
+    }
+
+    MaterialNodeTextureReading Read(AssetId) const noexcept override {
+        return reading;
+    }
+
+    Result<ui::UiTextureId> Share(AssetId) noexcept override {
+        const uint8 pixel[] = {255, 255, 255, 255};
+        auto made = renderer.CreateTexture({.width = 1, .height = 1}, pixel);
+        shared += made ? 1 : 0;
+        return made;
+    }
+
+    void Unshare(ui::UiTextureId texture) noexcept override {
+        renderer.ReleaseTexture(texture);
+        --shared;
+    }
+
+    // 새 판이 준비됐다.
+    void Finish(uint32 version) noexcept {
+        reading.state = MaterialNodeTextureState::Ready;
+        reading.handle.slot.index = version;
+        reading.handle.slot.generation = 1;
+    }
+
+    ui::UiRenderer& renderer;
+    MaterialNodeTextureReading reading{};
+    int32 held = 0;
+    int32 shared = 0;
+};
+
+// 표에 오른 묶음을 모두 컴파일한 것으로 한다. failing 형식 묶음은 실패다.
+bool FinishShaders(Allocator& allocator, shader::DevelopmentMaterialBundleTable& table,
+                   uint64 failing = 0) noexcept {
+    auto results = SharedPtr<shader::DevelopmentMaterialResults>::TryMake(allocator, allocator);
+    if (!results) {
+        return false;
+    }
+
+    if (failing != 0 && !results.Value()->AddFailure(PictureFormat, failing,
+                                                     shader::ShaderBundleDropReason::JobFailed,
+                                                     Array<shader::ShaderDiagnostic>(allocator))) {
+        return false;
+    }
+
+    return table.PublishResults(results.Value(), table.Generation()).IsOk();
+}
+
+MaterialNodePreviewBundles::Bundle MakeBundle(Allocator& allocator, uint8 set) noexcept {
+    shader::MaterialShaderBundle bundle;
+    bundle.formatId = PictureFormat;
+    bundle.shaderSetId.bytes[0] = set;
+    bundle.materialSource = "source";
+    auto made = shader::MakeDevelopmentMaterialBundle(allocator, bundle);
+    return made ? made.Value() : MaterialNodePreviewBundles::Bundle{};
+}
+
+uint64 BundleId(const MaterialNodePreviewBundles::Bundle& bundle) noexcept {
+    return shader::MaterialShaderBundleId(bundle->shaderSetId);
+}
+
+// 머티리얼 하나와 그 노드 그림이다.
+struct PictureBench {
+    PictureBench() noexcept : renderer(nodes.env.allocator) {
+        ok = Make();
+    }
+
+    ~PictureBench() {
+        shown.Clear();
+        previews.Reset();
+        bundles.Reset();
+    }
+
+    bool Make() noexcept {
+        Allocator& allocator = nodes.env.allocator;
+        if (!nodes.ok || !nodes.MakeAsset<Material>("M_Pictured", PicturedMaterialId)) {
+            return false;
+        }
+
+        material = RepresentativeOf(*nodes.set, PicturedMaterialId);
+        const bool filled =
+            WithBorrow<Material>(nodes.set->Registry(), material, [&](Material& value) noexcept {
+                Allocator& objects = nodes.set->Registry().ObjectAllocator();
+                value.graph.domain = nodes.Intern(rocks::material::MaterialDomainName);
+                value.graph.mainGraph = NodeAssetsGraph;
+                value.graph.graphs.Clear();
+                value.layout.graphs.Clear();
+                Graph main(objects);
+                main.id = NodeAssetsGraph;
+                GraphLayout place(objects);
+                place.graph = NodeAssetsGraph;
+                return value.graph.graphs.TryPushBack(Move(main)).IsOk() &&
+                       value.layout.graphs.TryPushBack(Move(place)).IsOk();
+            });
+        auto shaper = SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(allocator, allocator);
+        auto hub = UniquePtr<MaterialNodePreviewBundles>::TryMake(
+            allocator, allocator, table,
+            MaterialNodePreviewBundles::IsAdopted::CreateLambda(
+                [this](uint64) noexcept { return adopted; }));
+        auto access = SharedPtr<FakeNodeTextures>::TryMake(allocator, renderer);
+        if (!filled || !shaper || !hub || !access) {
+            return false;
+        }
+
+        bundles = Move(hub.Value());
+        textures = access.Value();
+        auto made = SharedPtr<MaterialNodePreviews>::TryMake(
+            allocator, allocator,
+            MaterialNodePreviews::Args{
+                .packages = *nodes.set,
+                .catalog = nodes.catalog,
+                .readRevision =
+                    Delegate<uint64()>::CreateLambda([this]() noexcept { return revision; }),
+                .material = material,
+                .formatId = PictureFormat,
+                .renderer = renderer,
+                .shaper = SharedPtr<ui::TextShaper>(shaper.Value()),
+                .bundles = *bundles,
+                .textures = SharedPtr<MaterialNodeTextureAccess>(access.Value()),
+                .preferences = preferences});
+        if (!made || !made.Value()->Initialize()) {
+            return false;
+        }
+
+        previews = Move(made.Value());
+        return Add(PictureOutput, rocks::material::MaterialOutputNodeTypeName);
+    }
+
+    template <typename Edit>
+    bool Change(Edit&& edit) noexcept {
+        ++revision;
+        return WithBorrow<Material>(nodes.set->Registry(), material, [&](Material& value) noexcept {
+            return edit(value.graph.graphs[0], value.layout);
+        });
+    }
+
+    bool Add(Guid id, StringView type) noexcept {
+        return Add(id, type, nodes.Record(type));
+    }
+
+    bool Add(Guid id, StringView type, const Array<uint8>& properties) noexcept {
+        Allocator& objects = nodes.set->Registry().ObjectAllocator();
+        GraphNode node(objects);
+        node.id = id;
+        node.type = nodes.Intern(type);
+        node.typeSchemaVersion = 1;
+        NodeLayout place(objects);
+        place.node = id;
+        return node.properties.bytes.TryAppend(properties.View()) &&
+               Change([&](Graph& graph, GraphDocumentLayout& layout) noexcept {
+                   return graph.nodes.TryPushBack(Move(node)).IsOk() &&
+                          layout.graphs[0].nodes.TryPushBack(Move(place)).IsOk();
+               });
+    }
+
+    bool Wire(Guid from, Guid to, StringView toPin) noexcept {
+        return Change([&](Graph& graph, GraphDocumentLayout&) noexcept {
+            return graph.edges
+                .TryPushBack(
+                    NodeAssetsBench::Edge(from, nodes.Intern("Result"), to, nodes.Intern(toPin)))
+                .IsOk();
+        });
+    }
+
+    bool SetConstant(Guid id, float value) noexcept {
+        const material::MaterialNodeDefinition* definition =
+            nodes.catalog.Catalog().Find(nodes.Intern("Material.Constant"));
+        NodePropertyWriter writer(nodes.env.allocator, definition->propertiesSchema());
+        if (!writer.WriteFloat("value", value)) {
+            return false;
+        }
+
+        auto bytes = writer.Finish();
+        return bytes && Change([&](Graph& graph, GraphDocumentLayout&) noexcept {
+                   for (GraphNode& node : graph.nodes) {
+                       if (node.id == id) {
+                           node.properties.bytes.Clear();
+                           return node.properties.bytes.TryAppend(bytes.Value().View()).IsOk();
+                       }
+                   }
+
+                   return false;
+               });
+    }
+
+    bool SetLive(Guid id, bool live) noexcept {
+        return Change([&](Graph&, GraphDocumentLayout& layout) noexcept {
+            for (NodeLayout& node : layout.graphs[0].nodes) {
+                if (node.node == id) {
+                    node.bodyLive = live;
+                    return true;
+                }
+            }
+
+            return false;
+        });
+    }
+
+    // id의 본문을 만들고 한 번 그린다.
+    SharedPtr<MaterialNodePicture> Show(Guid id) noexcept {
+        auto body = previews->MakeBody(id);
+        CHECK(body);
+        if (!body || !shown.TryPushBack(body.Value())) {
+            return {};
+        }
+
+        const SharedPtr<MaterialNodePicture> picture = previews->FindPicture(id);
+        CHECK(picture && Paint(*picture));
+        return picture;
+    }
+
+    bool Paint(MaterialNodePicture& picture) noexcept {
+        ui::PaintList list(nodes.env.allocator);
+        return picture.OnPaint(list, 0).IsOk();
+    }
+
+    // 번역하고, 셰이더를 컴파일해 렌더러가 바꾼 것까지 끝낸다.
+    bool Finish() noexcept {
+        previews->Update(true);
+        previews->PublishShaders();
+        const bool finished = FinishShaders(nodes.env.allocator, table);
+        adopted = true;
+        previews->Update(true);
+        return finished;
+    }
+
+    NodeAssetsBench nodes;
+    ui::NullUiRenderer renderer;
+    shader::DevelopmentMaterialBundleTable table;
+    editor::MaterialEditorPreferences preferences;
+    UniquePtr<MaterialNodePreviewBundles> bundles;
+    SharedPtr<FakeNodeTextures> textures;
+    SharedPtr<MaterialNodePreviews> previews;
+    Array<SharedPtr<ui::Element>> shown{nodes.env.allocator};
+    ObjectHandle material{};
+    uint64 revision = 1;
+    // 렌더러가 새 셰이더로 바꾸었는가다.
+    bool adopted = false;
+    bool ok = false;
+};
+
+bool Holds(const Array<Guid>& nodes, Guid node) noexcept {
+    for (const Guid& found : nodes) {
+        if (found == node) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
+// 속성을 바꾸면 그 노드와 뒤의 노드, 연결을 바꾸면 그 입력을 가진 노드만 바뀐다. 이은 것이 없는
+// 노드를 지우면 바뀐 노드는 없지만 그래프는 바뀌었다.
+TEST(MaterialNodeChanges_FollowsEdges) {
+    NodeAssetsBench bench;
+    REQUIRE(bench.ok);
+    Allocator& allocator = bench.env.allocator;
+    MaterialNodeChanges changes(allocator);
+    Array<Guid> stale(allocator);
+    auto first = changes.Note(bench.document, stale);
+    REQUIRE(first);
+    CHECK(first.Value() && stale.Size() == bench.document.graphs[0].nodes.Size());
+
+    stale.Clear();
+    auto same = changes.Note(bench.document, stale);
+    REQUIRE(same);
+    CHECK(!same.Value() && stale.IsEmpty());
+
+    // Constant → Call → NextCall → Sum에서 Call의 속성을 바꾼다.
+    for (GraphNode& node : bench.document.graphs[0].nodes) {
+        if (node.id == CallNode) {
+            const Array<uint8> next = bench.CallRecord(TwinFunctionId);
+            node.properties.bytes.Clear();
+            REQUIRE(node.properties.bytes.TryAppend(next.View()));
+        }
+    }
+
+    auto edited = changes.Note(bench.document, stale);
+    REQUIRE(edited);
+    CHECK(edited.Value() && stale.Size() == 3 && !Holds(stale, ConstantNode));
+    CHECK(Holds(stale, CallNode) && Holds(stale, NextCallNode) && Holds(stale, SumNode));
+
+    // NextCall로 들어오는 연결을 끊으면 NextCall만이다.
+    stale.Clear();
+    Array<GraphEdge>& edges = bench.document.graphs[0].edges;
+    for (usize index = edges.Size(); index > 0; --index) {
+        if (edges[index - 1].toNode == NextCallNode) {
+            REQUIRE(edges.TryRemoveAt(index - 1));
+        }
+    }
+
+    auto unwired = changes.Note(bench.document, stale);
+    REQUIRE(unwired);
+    CHECK(unwired.Value() && stale.Size() == 1 && Holds(stale, NextCallNode));
+
+    stale.Clear();
+    REQUIRE(edges.Size() != 0);
+    edges.Clear();
+    REQUIRE(changes.Note(bench.document, stale));
+    stale.Clear();
+    REQUIRE(bench.document.graphs[0].nodes.TryRemoveAt(0));
+    auto removed = changes.Note(bench.document, stale);
+    REQUIRE(removed);
+    CHECK(removed.Value() && stale.IsEmpty());
+}
+
+// 새 묶음은 앞에 올린 것의 결과가 나온 뒤에 한 번에 오른다. 같은 묶음을 둘이 쓰면 하나만 오르고,
+// 놓은 묶음은 다음에 올릴 때 빠진다. 부서지면 표에서 뺀다.
+TEST(MaterialNodePreviewBundles_PublishesInBatches) {
+    SystemAllocator allocator;
+    shader::DevelopmentMaterialBundleTable table;
+    uint64 adopted = 0;
+    const auto count = [&]() noexcept {
+        const auto current = table.Current();
+        return current.snapshot ? current.snapshot->Bundles().Size() : usize{0};
+    };
+    {
+        MaterialNodePreviewBundles bundles(
+            allocator, table,
+            MaterialNodePreviewBundles::IsAdopted::CreateLambda(
+                [&adopted](uint64 id) noexcept { return adopted == id; }));
+        CHECK(!bundles.CanPublish());
+        CHECK(bundles.Add({}).Error() == ErrorCode::InvalidArgument);
+        const auto first = MakeBundle(allocator, 1);
+        const auto twin = MakeBundle(allocator, 1);
+        const auto second = MakeBundle(allocator, 2);
+        REQUIRE(first && twin && second);
+        REQUIRE(bundles.Add(first) && bundles.Add(twin));
+        CHECK(bundles.StateOf(*first) == MaterialNodeShaderState::Waiting);
+        REQUIRE(bundles.CanPublish());
+        bundles.Publish();
+        CHECK(count() == 1 && !bundles.CanPublish());
+
+        // 컴파일하는 동안 는 묶음은 결과를 기다린다.
+        REQUIRE(bundles.Add(second));
+        CHECK(!bundles.CanPublish());
+        CHECK(bundles.StateOf(*first) == MaterialNodeShaderState::Waiting);
+        REQUIRE(FinishShaders(allocator, table));
+        CHECK(bundles.StateOf(*first) == MaterialNodeShaderState::Compiled);
+        CHECK(bundles.StateOf(*second) == MaterialNodeShaderState::Waiting);
+        adopted = BundleId(first);
+        CHECK(bundles.StateOf(*first) == MaterialNodeShaderState::Ready);
+        REQUIRE(bundles.CanPublish());
+        bundles.Remove(*first);
+        bundles.Publish();
+        CHECK(count() == 2);
+        REQUIRE(FinishShaders(allocator, table, BundleId(second)));
+        CHECK(bundles.StateOf(*second) == MaterialNodeShaderState::Failed);
+
+        // 놓기만으로는 다시 올리지 않는다. 다음 묶음과 함께 빠진다.
+        bundles.Remove(*twin);
+        CHECK(!bundles.CanPublish());
+        REQUIRE(bundles.Add(MakeBundle(allocator, 3)));
+        bundles.Publish();
+        CHECK(count() == 2);
+    }
+
+    CHECK(count() == 0);
+}
+
+// 텍스처 하나를 둘이 나눠 쓰고, 새 판이 오면 새 id로 바뀐 뒤 앞 id를 놓는다.
+TEST(MaterialNodeTextures_SharesAndReplaces) {
+    SystemAllocator allocator;
+    ui::NullUiRenderer renderer(allocator);
+    auto access = SharedPtr<FakeNodeTextures>::TryMake(allocator, renderer);
+    REQUIRE(access);
+    FakeNodeTextures& fake = *access.Value();
+    const AssetId asset = FixedId(NormalTextureId);
+    {
+        MaterialNodeTextures textures(allocator,
+                                      SharedPtr<MaterialNodeTextureAccess>(access.Value()));
+        REQUIRE(textures.Hold(asset) && textures.Hold(asset));
+        CHECK(fake.held == 1 && !textures.NeedsUpdate() && !textures.Update());
+        CHECK(textures.StateOf(asset) == MaterialNodeTextureState::Waiting);
+
+        fake.Finish(1);
+        CHECK(textures.NeedsUpdate());
+        // 처음 이은 것은 바뀐 것이 아니다.
+        CHECK(!textures.Update() && !textures.NeedsUpdate());
+        CHECK(textures.StateOf(asset) == MaterialNodeTextureState::Ready);
+        const ui::UiTextureId before = textures.Find(asset);
+        CHECK(!(before == ui::NoUiTexture));
+
+        // 새 판을 읽는 동안은 앞 판이다.
+        fake.reading.state = MaterialNodeTextureState::Waiting;
+        CHECK(!textures.Update() && textures.Find(asset) == before);
+        fake.Finish(2);
+        CHECK(textures.Update());
+        CHECK(!(textures.Find(asset) == before) && fake.shared == 2);
+        textures.ReleaseRetired();
+        CHECK(fake.shared == 1);
+
+        textures.Drop(asset);
+        textures.ReleaseRetired();
+        CHECK(fake.held == 1 && fake.shared == 1);
+        textures.Drop(asset);
+        textures.ReleaseRetired();
+        CHECK(fake.held == 0 && fake.shared == 0);
+
+        fake.reading.state = MaterialNodeTextureState::Failed;
+        REQUIRE(textures.Hold(asset));
+        CHECK(!textures.Update());
+        CHECK(textures.StateOf(asset) == MaterialNodeTextureState::Failed);
+    }
+
+    CHECK(fake.held == 0);
+}
+
+// 화면에 나온 노드만 번역하고, 셰이더가 준비되면 그림이 바뀐다. 그때까지 프레임은 할 일이 있을
+// 때만 부른다. 고친 뒤에는 새 그림이 준비될 때까지 앞 그림이 남는다.
+TEST(MaterialNodePreviews_ShowsWhenReady) {
+    PictureBench bench;
+    REQUIRE(bench.ok);
+    MaterialNodePreviews& previews = *bench.previews;
+    REQUIRE(bench.Add(PictureConstant, "Material.Constant"));
+    auto body = previews.MakeBody(PictureConstant);
+    REQUIRE(body);
+    const SharedPtr<MaterialNodePicture> picture = previews.FindPicture(PictureConstant);
+    REQUIRE(picture);
+    previews.Update(true);
+    CHECK(previews.TranslationCount() == 0 && !previews.NeedsFrames(true));
+
+    REQUIRE(bench.Paint(*picture));
+    CHECK(previews.NeedsFrames(true) && !previews.NeedsFrames(false));
+    // 끄는 동안에는 그래프를 읽지 않는다.
+    previews.Update(false);
+    CHECK(previews.TranslationCount() == 0);
+    previews.Update(true);
+    CHECK(previews.TranslationCount() == 1 && !picture->HasBrush());
+    // 셰이더를 기다리기만 하는 동안에는 프레임이 없다.
+    CHECK(!previews.NeedsFrames(true) && !previews.IsSettled());
+    REQUIRE(bench.bundles->CanPublish());
+    previews.PublishShaders();
+    CHECK(!previews.NeedsFrames(true));
+    REQUIRE(FinishShaders(bench.nodes.env.allocator, bench.table));
+    // 컴파일이 끝나면 렌더러가 바꾸도록 프레임을 그린다.
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(!picture->HasBrush());
+    bench.adopted = true;
+    previews.Update(true);
+    CHECK(picture->HasBrush() && previews.IsSettled() && !previews.NeedsFrames(true));
+    CHECK(bench.renderer.LiveMaterials() == 1);
+
+    // 값을 바꾸면 앞 그림을 보이다가 바꾼다.
+    bench.adopted = false;
+    REQUIRE(bench.SetConstant(PictureConstant, 0.25f));
+    previews.Update(true);
+    CHECK(previews.TranslationCount() == 2 && picture->HasBrush() && !previews.IsSettled());
+    REQUIRE(bench.Finish());
+    CHECK(picture->HasBrush() && previews.IsSettled() && bench.renderer.LiveMaterials() == 1);
+
+    // 노드 요소를 다시 만들어도 그림이 이어진다.
+    auto again = previews.MakeBody(PictureConstant);
+    REQUIRE(again);
+    CHECK(previews.FindPicture(PictureConstant)->HasBrush() && !picture->HasBrush());
+
+    // 노드가 사라지면 그림도 놓는다.
+    again.Value().Reset();
+    previews.Update(true);
+    CHECK(!previews.FindPicture(PictureConstant) && bench.renderer.LiveMaterials() == 0);
+}
+
+// 입력이 빠진 노드는 까닭을 보이고, 다른 편집이 그래프를 바꾸면 다시 해 본다. 컴파일하지 못한
+// 셰이더도 까닭을 보인다.
+TEST(MaterialNodePreviews_ShowsProblems) {
+    PictureBench bench;
+    REQUIRE(bench.ok);
+    MaterialNodePreviews& previews = *bench.previews;
+    REQUIRE(bench.Add(PictureNormalize, "Material.Normalize") &&
+            bench.Add(PictureConstant, "Material.Constant"));
+    const SharedPtr<MaterialNodePicture> broken = bench.Show(PictureNormalize);
+    REQUIRE(broken);
+    previews.Update(true);
+    CHECK(broken->HasProblem() && !broken->HasBrush() && previews.IsSettled());
+    CHECK(!bench.bundles->CanPublish());
+    CHECK(broken->HasToolTip());
+
+    REQUIRE(bench.Wire(PictureConstant, PictureNormalize, "VectorInput"));
+    previews.Update(true);
+    previews.PublishShaders();
+    const auto snapshot = bench.table.Current().snapshot;
+    REQUIRE(snapshot && snapshot->Bundles().Size() == 1);
+    const uint64 id = BundleId(snapshot->Bundles()[0]);
+    REQUIRE(FinishShaders(bench.nodes.env.allocator, bench.table, id));
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(broken->HasProblem() && previews.IsSettled());
+
+    previews.RefreshAll();
+    CHECK(previews.NeedsFrames(true));
+    REQUIRE(bench.Finish());
+    CHECK(broken->HasBrush() && !broken->HasProblem());
+    CHECK(!broken->HasToolTip());
+}
+
+// All Node Previews를 끄면 바뀐 노드와 실시간으로 정한 노드만 다시 만들고, 켜면 모두 만든다.
+TEST(MaterialNodePreviews_LimitsUpdates) {
+    PictureBench bench;
+    REQUIRE(bench.ok);
+    MaterialNodePreviews& previews = *bench.previews;
+    CHECK(previews.ShowsAllChanges());
+    REQUIRE(bench.Add(PictureConstant, "Material.Constant") &&
+            bench.Add(PictureOther, "Material.Constant") && bench.Add(PictureSum, "Material.Add") &&
+            bench.Wire(PictureConstant, PictureSum, "A"));
+    REQUIRE(bench.Show(PictureConstant) && bench.Show(PictureOther) && bench.Show(PictureSum));
+    REQUIRE(bench.Finish());
+    CHECK(previews.TranslationCount() == 3 && previews.IsSettled());
+
+    REQUIRE(bench.SetConstant(PictureOther, 0.5f));
+    REQUIRE(bench.Finish());
+    CHECK(previews.TranslationCount() == 6);
+
+    previews.SetShowsAllChanges(false);
+    CHECK(!bench.preferences.Values().allNodePreviews);
+    REQUIRE(bench.SetConstant(PictureOther, 0.75f));
+    REQUIRE(bench.Finish());
+    CHECK(previews.TranslationCount() == 7);
+    // 뒤로 이어진 Add도 바뀐다.
+    REQUIRE(bench.SetConstant(PictureConstant, 0.75f));
+    REQUIRE(bench.Finish());
+    CHECK(previews.TranslationCount() == 9);
+
+    // 실시간으로 정하면 그때 한 번, 그 뒤로는 편집마다 다시 만든다. 자리만 바꾼 편집은 아니다.
+    REQUIRE(bench.SetLive(PictureSum, true));
+    REQUIRE(bench.Finish());
+    CHECK(previews.TranslationCount() == 10);
+    ++bench.revision;
+    REQUIRE(bench.Finish());
+    CHECK(previews.TranslationCount() == 10);
+    REQUIRE(bench.SetConstant(PictureOther, 1.0f));
+    REQUIRE(bench.Finish());
+    CHECK(previews.TranslationCount() == 12);
+
+    previews.SetShowsAllChanges(true);
+    REQUIRE(bench.Finish());
+    CHECK(previews.TranslationCount() == 15 && bench.preferences.Values().allNodePreviews);
+}
+
+// 텍스처를 읽는 노드는 텍스처가 올라온 뒤에 그림이 나온다. 새 판이 오면 새 텍스처로 바꾸고 앞
+// 것을 놓는다. 멈추면 렌더러에 남는 것이 없다.
+TEST(MaterialNodePreviews_WaitsForTextures) {
+    PictureBench bench;
+    REQUIRE(bench.ok);
+    MaterialNodePreviews& previews = *bench.previews;
+    REQUIRE(bench.Add(
+        PictureTexture, "Material.TextureSample",
+        bench.nodes.Filled("Material.TextureSample", {FixedId(MaskTextureId), AssetId{}})));
+    const SharedPtr<MaterialNodePicture> picture = bench.Show(PictureTexture);
+    REQUIRE(picture);
+    REQUIRE(bench.Finish());
+    CHECK(!picture->HasBrush() && !picture->HasProblem() && bench.textures->held == 1);
+    CHECK(!previews.NeedsFrames(true));
+
+    bench.textures->Finish(1);
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(picture->HasBrush() && bench.textures->shared == 1);
+
+    bench.textures->Finish(2);
+    previews.Update(true);
+    CHECK(picture->HasBrush() && bench.textures->shared == 1);
+    CHECK(bench.renderer.LiveMaterials() == 1);
+
+    previews.Stop();
+    CHECK(!picture->HasBrush() && !previews.IsStarted());
+    CHECK(bench.renderer.LiveMaterials() == 0 && bench.renderer.LiveTextures() == 0);
+    CHECK(bench.textures->held == 0);
+    CHECK(previews.MakeBody(PictureTexture).Error() == ErrorCode::NotReady);
+}
+
+// 실시간이면 화면에 보이는 동안만 이어 그린다. 켜고 끄면 브러시를 다시 만든다.
+TEST(MaterialNodePreviews_RealtimeRedraws) {
+    PictureBench bench;
+    REQUIRE(bench.ok);
+    MaterialNodePreviews& previews = *bench.previews;
+    REQUIRE(bench.Add(PictureConstant, "Material.Constant"));
+    const SharedPtr<MaterialNodePicture> picture = bench.Show(PictureConstant);
+    REQUIRE(picture && bench.Finish());
+    CHECK(!previews.IsRealtime() && !previews.NeedsFrames(true));
+
+    previews.SetRealtime(true);
+    CHECK(bench.preferences.Values().realtimeNodes && previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(picture->HasBrush() && bench.renderer.LiveMaterials() == 1);
+    // 다시 그리지 않았으면 보이지 않는 것이다.
+    CHECK(!previews.NeedsFrames(true));
+    REQUIRE(bench.Paint(*picture));
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(!previews.NeedsFrames(true));
+
+    previews.SetRealtime(false);
+    previews.Update(true);
+    REQUIRE(bench.Paint(*picture));
+    CHECK(!previews.NeedsFrames(true) && !bench.preferences.Values().realtimeNodes);
+}
+
+// 결과 노드처럼 출력이 없는 노드와 모르는 종류에는 그림이 없다.
+TEST(MaterialNodePreviews_PicksNodes) {
+    PictureBench bench;
+    REQUIRE(bench.ok);
+    GraphNode node(bench.nodes.env.allocator);
+    const auto has = [&](StringView type) noexcept {
+        node.type = bench.nodes.Intern(type);
+        return bench.previews->HasBody(node);
+    };
+    CHECK(has("Material.Constant") && has("Material.TextureSample") &&
+          has("Material.FunctionCall"));
+    CHECK(!has(rocks::material::MaterialOutputNodeTypeName) && !has("Material.Unknown"));
+}
+
+} // namespace material_node_previews_tests_file
+
+#endif // ROCKS_WITH_EDITOR_DATA

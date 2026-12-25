@@ -42,6 +42,12 @@ inline constexpr Guid MaterialEditorStatsCommand{MaterialEditorCommandDomain, 5}
 inline constexpr Guid MaterialEditorApplyCommand{MaterialEditorCommandDomain, 6};
 // 편집을 미리보기에 바로 보일지다(토글 — UE ToggleLivePreview).
 inline constexpr Guid MaterialEditorLivePreviewCommand{MaterialEditorCommandDomain, 7};
+// 시간에 따라 달라지는 노드의 그림을 움직일지다(토글 — UE ToggleRealtimeExpressions).
+inline constexpr Guid MaterialEditorRealtimeNodesCommand{MaterialEditorCommandDomain, 8};
+// 그래프를 고칠 때마다 모든 노드의 그림을 다시 만들지다(토글 — UE AlwaysRefreshAllPreviews).
+inline constexpr Guid MaterialEditorAllNodePreviewsCommand{MaterialEditorCommandDomain, 9};
+// 모든 노드의 그림을 지금 다시 만든다(UE ForceRefreshPreviews).
+inline constexpr Guid MaterialEditorRefreshPreviewsCommand{MaterialEditorCommandDomain, 10};
 
 // 키로 노드를 만드는 명령 셋이다(9.2절 MEN4 — UE FMaterialEditorSpawnNodeCommands, 부모 없음). 키를
 // 누른 채 그래프를 클릭하면 노드가 생긴다. 명령은 어느 목록에도 매핑하지 않는다. 단축키 표에서

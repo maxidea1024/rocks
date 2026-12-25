@@ -10,6 +10,7 @@
 #include "MaterialEditorCommands.h"
 #include "MaterialPinPresenter.h"
 #include "MaterialStatsListing.h"
+#include "NodePreviews/MaterialNodePreviews.h"
 #include "Preview/MaterialPreview.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -125,6 +126,10 @@ void MaterialEditorWindow::Update() noexcept {
     }
 
     canvas_->SyncReadOnly();
+    if (nodePreviews_) {
+        nodePreviews_->Update(CanReadGraph());
+    }
+
     if (!CanDiagnose()) {
         return;
     }
@@ -146,9 +151,12 @@ void MaterialEditorWindow::RefreshDiagnosis() noexcept {
     }
 }
 
+bool MaterialEditorWindow::CanReadGraph() const noexcept {
+    return !released_ && document_->OpenDrags() == 0 && model_->InteractionOwner() == nullptr;
+}
+
 bool MaterialEditorWindow::CanDiagnose() const noexcept {
-    return !released_ && diagnosis_ && docks_ && document_->OpenDrags() == 0 &&
-           model_->InteractionOwner() == nullptr;
+    return CanReadGraph() && diagnosis_ && docks_;
 }
 
 bool MaterialEditorWindow::WantsDiagnosis() const noexcept {
@@ -161,6 +169,11 @@ bool MaterialEditorWindow::IsDiagnosisStale() const noexcept {
 
 bool MaterialEditorWindow::NeedsDiagnosis() const noexcept {
     return CanDiagnose() && (WantsDiagnosis() || diagnosis_->HasShaderChanges());
+}
+
+bool MaterialEditorWindow::NeedsFrames() const noexcept {
+    return NeedsDiagnosis() ||
+           (nodePreviews_ && !released_ && nodePreviews_->NeedsFrames(CanReadGraph()));
 }
 
 void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& changed) noexcept {

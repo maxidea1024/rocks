@@ -1,8 +1,14 @@
 #include "MaterialCookProcessorTestSupport.h"
 
+#include <Material/ParameterCollection.generated.h>
+#include <Material/ParameterCollection.h>
 #include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialNodePreview.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
+#include <MaterialSchema/Nodes/Constants/Constant3Properties.generated.h>
+#include <MaterialSchema/Nodes/Constants/Constant3Properties.h>
+#include <MaterialSchema/Nodes/Parameters/ParameterCollectionValueProperties.generated.h>
+#include <MaterialSchema/Nodes/Parameters/ParameterCollectionValueProperties.h>
 
 // 노드 하나를 그리는 머티리얼을 메모리에서 만드는 시험이다(Docs/Design/MaterialEditor 12.5b절).
 namespace rocks::material_cook_test {
@@ -203,6 +209,50 @@ TEST(MaterialNodePreviewBuild_IgnoresUnusedPrimitiveData) {
     REQUIRE(scene.Build(ParameterNodeId, preview));
     CHECK(preview.IsReady() && preview.problem.IsEmpty());
     CHECK(preview.parameters.Size() == 1);
+}
+
+// UI 렌더러가 그리지 못하는 값을 읽는 노드는 셰이더를 만들지 않고 그 까닭을 남긴다.
+TEST(MaterialNodePreviewBuild_ExplainsUiLimits) {
+    constexpr uint64 SkyIdValue = 0x9f0;
+    constexpr uint64 CollectionIdValue = 0x9f1;
+    constexpr Guid DirectionNode{0x11, 0x54};
+    constexpr Guid SkyNode{0x11, 0x55};
+    constexpr Guid CollectionNode{0x11, 0x56};
+    constexpr Guid FogParameter{0x73, 1};
+    NodePreviewScene scene;
+    REQUIRE(scene.ready);
+    ProcessorScene& cook = scene.scene;
+    const ObjectHandle sky = cook.MakeAsset<TextureCube>(SkyIdValue, 2);
+    const ObjectHandle collection = cook.MakeAsset<ParameterCollection>(CollectionIdValue, 3);
+    REQUIRE(!sky.IsNull() && !collection.IsNull());
+    REQUIRE(asset_test::WithBorrow<ParameterCollection>(
+        *cook.env.source, collection, [&](ParameterCollection& value) noexcept {
+            material::ScalarCollectionParameter fog;
+            fog.id = FogParameter;
+            return value.scalars.TryPushBack(fog).IsOk();
+        }));
+    REQUIRE(scene.EditGraph([&](Material& value) noexcept {
+        const material::Constant3Properties direction;
+        material::TextureSampleProperties sample(cook.env.source->ObjectAllocator());
+        sample.texture.assetId = asset_test::FixedId(SkyIdValue);
+        material::ParameterCollectionValueProperties fog;
+        fog.collection.assetId = asset_test::FixedId(CollectionIdValue);
+        fog.parameterId = FogParameter;
+        return cook.AddNode(value.graph, DirectionNode, "Material.Constant3", &direction) &&
+               cook.AddNode(value.graph, SkyNode, "Material.TextureSample", &sample) &&
+               cook.Connect(value.graph, DirectionNode, "Result", SkyNode, "Coordinates") &&
+               cook.AddNode(value.graph, CollectionNode, "Material.ParameterCollectionValue", &fog);
+    }));
+    REQUIRE(scene.Prepare());
+    MaterialNodePreview preview(cook.env.allocator);
+    REQUIRE(scene.Build(SkyNode, preview));
+    CHECK(!preview.IsReady() && preview.artifacts.IsEmpty());
+    CHECK(preview.problem.View() == "Only 2D textures can be previewed on a node");
+    REQUIRE(scene.Build(CollectionNode, preview));
+    CHECK(!preview.IsReady());
+    CHECK(preview.problem.View() == "A node that uses a parameter collection cannot be previewed");
+    REQUIRE(scene.Build(SampleNodeId, preview));
+    CHECK(preview.IsReady());
 }
 
 } // namespace rocks::material_cook_test

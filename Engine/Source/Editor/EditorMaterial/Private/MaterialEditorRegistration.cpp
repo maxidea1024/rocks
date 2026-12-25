@@ -10,6 +10,7 @@
 #include "MaterialEditorVisuals.h"
 #include "MaterialEditorWindow.h"
 #include "MaterialNodeKeys.h"
+#include "NodePreviews/MaterialNodePreviewBundles.h"
 #include "Preview/MaterialPreview.h"
 #include "Preview/MaterialPreviewToolBar.h"
 
@@ -55,6 +56,9 @@
 #include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
 #include <Platform/File.h>
+#include <RenderBase/EngineShaderHost.h>
+#include <RenderBase/ProjectBundlePublication.h>
+#include <ShaderCompiler/DevelopmentMaterialBundles.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <TargetProfiles/TargetProfile.h>
 #include <ToolElements/Docking/DockManager.h>
@@ -122,8 +126,22 @@ constexpr TextLiteral MaterialEditorLivePreviewText =
 constexpr TextLiteral MaterialEditorLivePreviewToolTip =
     Loc("MaterialEditor.Commands.LivePreviewToolTip",
         "Toggles real time update of the preview material.");
+constexpr TextLiteral MaterialEditorRealtimeNodesText =
+    Loc("MaterialEditor.Commands.RealtimeNodes", "Realtime Nodes");
+constexpr TextLiteral MaterialEditorRealtimeNodesToolTip =
+    Loc("MaterialEditor.Commands.RealtimeNodesToolTip",
+        "Nodes impacted by time-based functions such as panners, etc. will update realtime.");
+constexpr TextLiteral MaterialEditorAllNodePreviewsText =
+    Loc("MaterialEditor.Commands.AllNodePreviews", "All Node Previews");
+constexpr TextLiteral MaterialEditorAllNodePreviewsToolTip =
+    Loc("MaterialEditor.Commands.AllNodePreviewsToolTip",
+        "All node previews are updated upon any change to the graph.");
+constexpr TextLiteral MaterialEditorRefreshPreviewsText =
+    Loc("MaterialEditor.Commands.RefreshPreviews", "Force Refresh Previews");
+constexpr TextLiteral MaterialEditorRefreshPreviewsToolTip =
+    Loc("MaterialEditor.Commands.RefreshPreviewsToolTip", "Forces a refresh of all previews");
 
-// 명령 정의 한 줄이다(단축키는 UE와 같이 Search에만 있다).
+// 명령 정의 한 줄이다(단축키는 UE와 같다).
 struct MaterialEditorCommandRow {
     Guid id;
     TextLiteral label;
@@ -144,6 +162,14 @@ constexpr MaterialEditorCommandRow MaterialEditorCommandRows[] = {
     {MaterialEditorApplyCommand, MaterialEditorApplyText, MaterialEditorApplyToolTip},
     {MaterialEditorLivePreviewCommand, MaterialEditorLivePreviewText,
      MaterialEditorLivePreviewToolTip},
+    {MaterialEditorRealtimeNodesCommand, MaterialEditorRealtimeNodesText,
+     MaterialEditorRealtimeNodesToolTip},
+    {MaterialEditorAllNodePreviewsCommand, MaterialEditorAllNodePreviewsText,
+     MaterialEditorAllNodePreviewsToolTip},
+    {MaterialEditorRefreshPreviewsCommand,
+     MaterialEditorRefreshPreviewsText,
+     MaterialEditorRefreshPreviewsToolTip,
+     {.primary = {.key = input::Key::Space}, .secondary = {}}},
 };
 
 // 메뉴 소유자 이름은 모듈 이름이다(다른 편집기 모듈과 같은 관례 — AssetBrowser·Inspector).
@@ -153,6 +179,8 @@ constexpr StringView MaterialEditorApplyEntry = "Apply";
 constexpr StringView MaterialEditorSearchEntry = "Search";
 constexpr StringView MaterialEditorLiveUpdateEntry = "LiveUpdate";
 constexpr StringView MaterialEditorLivePreviewEntry = "LivePreview";
+constexpr StringView MaterialEditorRealtimeNodesEntry = "RealtimeNodes";
+constexpr StringView MaterialEditorAllNodePreviewsEntry = "AllNodePreviews";
 constexpr ui::VectorImageKey MaterialEditorApplyIcon =
     ui::VectorImageKey::FromPath("MaterialEditor/Apply");
 constexpr ui::VectorImageKey MaterialEditorLiveUpdateIcon =
@@ -303,6 +331,7 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
     commands_ = &shell.commands;
     notifications_ = shell.notifications;
     viewports_ = shell.viewports;
+    shaders_ = shell.shaders;
     return Result<void>::Success();
 }
 
@@ -312,17 +341,59 @@ void MaterialEditorRegistration::Tick() noexcept {
             window->Update();
         }
     }
+
+    PublishPreviewBundles();
+}
+
+void MaterialEditorRegistration::PublishPreviewBundles() noexcept {
+    if (!previewBundles_ || !previewBundles_->CanPublish()) {
+        return;
+    }
+
+    // 편집한 머티리얼이 먼저다. 그 셰이더가 표에 오른 뒤 함께 컴파일한다.
+    for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
+        const SharedPtr<MaterialEditorWindow> window = weak.Lock();
+        if (window && window->Applying() && window->Applying()->IsUpdating()) {
+            return;
+        }
+    }
+
+    previewBundles_->Publish();
+}
+
+MaterialNodePreviewBundles* MaterialEditorRegistration::EnsurePreviewBundles() noexcept {
+    if (shaders_ == nullptr || shaders_->Provider() == nullptr) {
+        return nullptr;
+    }
+
+    if (!previewBundles_) {
+        const render::EngineShaderHost* host = shaders_;
+        auto made = UniquePtr<MaterialNodePreviewBundles>::TryMake(
+            allocator_, allocator_, shader::DevelopmentMaterialBundles(),
+            MaterialNodePreviewBundles::IsAdopted::CreateLambda([host](uint64 bundle) noexcept {
+                return host->ProjectBundles().Contains(bundle);
+            }));
+        if (!made) {
+            Log::Error(LogEditorMaterial, "The material node previews could not start ({Error})",
+                       ErrorCodeName(made.Error()));
+            return nullptr;
+        }
+
+        previewBundles_ = Move(made.Value());
+    }
+
+    return previewBundles_.Get();
 }
 
 bool MaterialEditorRegistration::NeedsFrames() const noexcept {
     for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
         const SharedPtr<MaterialEditorWindow> window = weak.Lock();
-        if (window && window->NeedsDiagnosis()) {
+        if (window && window->NeedsFrames()) {
             return true;
         }
     }
 
-    return false;
+    return previewBundles_ && previewBundles_->CanPublish();
 }
 
 void MaterialEditorRegistration::Release() noexcept {
@@ -353,6 +424,8 @@ void MaterialEditorRegistration::Release() noexcept {
     }
 
     visuals_.Reset();
+    previewBundles_.Reset();
+    shaders_ = nullptr;
     preferences_.Detach();
     extensions_ = nullptr;
     commands_ = nullptr;
@@ -525,6 +598,22 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
                                                       ui::MenuCheckKind::Check));
     }
 
+    if (added) {
+        added =
+            menus.AddEntry(token, MaterialEditorLiveUpdateMenuName, MaterialEditorLiveUpdateSection,
+                           MaterialEditorCommandEntry(MaterialEditorRealtimeNodesEntry,
+                                                      MaterialEditorRealtimeNodesCommand, {},
+                                                      ui::MenuCheckKind::Check));
+    }
+
+    if (added) {
+        added =
+            menus.AddEntry(token, MaterialEditorLiveUpdateMenuName, MaterialEditorLiveUpdateSection,
+                           MaterialEditorCommandEntry(MaterialEditorAllNodePreviewsEntry,
+                                                      MaterialEditorAllNodePreviewsCommand, {},
+                                                      ui::MenuCheckKind::Check));
+    }
+
     // Auto Arrange는 캔버스 GraphEditor 목록에서 찾는다(창 내용 elementCommands — 세부 4).
     if (added) {
         added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorGraphSection,
@@ -628,7 +717,7 @@ Result<void> MaterialEditorRegistration::SyncReferences(const AssetPreSaveArgs& 
 }
 
 Optional<material::MaterialTranslationTarget>
-MaterialEditorRegistration::ReadTarget(ShellHostProfile* host) noexcept {
+MaterialEditorRegistration::ReadTarget(ShellHostProfile* host, String& formatId) noexcept {
     if (host == nullptr) {
         Log::Info(LogEditorMaterial,
                   "The material editor has no host profile; materials are not checked");
@@ -648,6 +737,12 @@ MaterialEditorRegistration::ReadTarget(ShellHostProfile* host) noexcept {
         Log::Error(LogEditorMaterial, "The target profile has no known shader format; materials "
                                       "are not checked");
         return {};
+    }
+
+    // 이름이 없으면 노드 그림만 없다.
+    if (auto named = formatId.TryAssign(format->FormatId()); !named) {
+        Log::Error(LogEditorMaterial, "The shader format could not be named ({Error})",
+                   ErrorCodeName(named.Error()));
     }
 
     return MakeMaterialCookTarget(material::MaterialQualityLevel::None, *format,
@@ -674,6 +769,9 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         return Result<AssetEditorContent>::Failure(window.Error());
     }
 
+    String formatId(allocator_);
+    const Optional<material::MaterialTranslationTarget> target =
+        ReadTarget(args.hostProfile, formatId);
     const MaterialEditorWindowArgs windowArgs{
         .editor = &args,
         .commandSet = commandSet_,
@@ -681,7 +779,9 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         .registry = &catalog_->MutableRegistry(),
         .nodes = &catalog_->Catalog(),
         .catalog = catalog_.Get(),
-        .target = ReadTarget(args.hostProfile),
+        .target = target,
+        .formatId = formatId.View(),
+        .previewBundles = EnsurePreviewBundles(),
         .visuals = visuals_,
         .generic = commands_ != nullptr ? commands_->FindSet(GenericCommandSetName) : nullptr,
         .graphEditor =

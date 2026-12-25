@@ -30,6 +30,7 @@ public sealed class EditorMaterial : EngineModuleRules
     // Inspector, CurveAssets, CurveAtlas, Texture, PhysicsAssets: the asset cell of material asset references and the classes it accepts.
     // TargetProfiles, ShaderCore: the shader format the diagnosis translates for (section 11). PlatformWindow: copying diagnostics.
     // ShaderCompiler: the compile failures of material shaders (section 11.6). ContentHashing: telling edits the translation key leaves out.
+    // RenderBase, MaterialRuntime: the pictures inside the nodes (section 12.5b): the shader host, the texture handles and the slots.
     // Config: the user settings. PlatformBase: the self-test wait limit and the file system of the user settings.
     protected override string[] PrivateDependencies =>
     [
@@ -37,6 +38,6 @@ public sealed class EditorMaterial : EngineModuleRules
         "AssetCooker", "MaterialCook", "MaterialCompiler", "Material", "MaterialSchema", "NodeGraph", "NodeGraphTools", "ToolElements", "UiFramework", "UiCore",
         "Localization", "EditorViewport", "World", "WorldIntegration", "EngineAssets", "AssetRuntime", "Mesh", "RenderData", "Config", "PlatformBase",
         "Inspector", "CurveAssets", "CurveAtlas", "Texture", "PhysicsAssets", "TargetProfiles", "ShaderCore", "PlatformWindow",
-        "ShaderCompiler", "ContentHashing"
+        "ShaderCompiler", "ContentHashing", "RenderBase", "MaterialRuntime"
     ];
 }

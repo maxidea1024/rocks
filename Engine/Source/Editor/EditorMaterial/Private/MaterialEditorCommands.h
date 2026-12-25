@@ -16,6 +16,7 @@ namespace rocks::editor {
 class GraphCanvas;
 class GraphFindResults;
 class MaterialApplyFlow;
+class MaterialNodePreviews;
 
 // 창 명령이 움직이는 부품이다. 목록이 창보다 오래 살므로 약하게 쥔다.
 struct MaterialEditorCommandTargets {
@@ -25,6 +26,8 @@ struct MaterialEditorCommandTargets {
     WeakPtr<GraphFindResults> find{};
     // Apply와 Live Update가 쓰는 적용한 상태다(없으면 그 명령이 꺼진다).
     WeakPtr<MaterialApplyFlow> apply{};
+    // 노드 그림이다(그릴 수 없는 실행이면 없고, 그 명령이 꺼진다).
+    WeakPtr<MaterialNodePreviews> previews{};
 };
 
 // 머티리얼 편집기 창 명령 목록을 만든다(Docs/Design/MaterialEditor 5.8절 ME1c2 세부 3): Home·연결선

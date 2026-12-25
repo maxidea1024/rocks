@@ -14,6 +14,8 @@ constexpr StringView MaterialPreviewSlotsTarget = "Editor.MaterialEditor.preview
 // uint64의 십진 글자 수와 끝 문자다.
 constexpr usize PreviewSlotsTextBytes = 21;
 constexpr StringView MaterialLivePreviewTarget = "Editor.MaterialEditor.livePreview";
+constexpr StringView MaterialRealtimeNodesTarget = "Editor.MaterialEditor.realtimeNodes";
+constexpr StringView MaterialAllNodePreviewsTarget = "Editor.MaterialEditor.allNodePreviews";
 
 StringView NameOf(MaterialPreviewShape shape) noexcept {
     switch (shape) {
@@ -66,15 +68,28 @@ Result<void> MaterialEditorPreferences::SetPreview(const MaterialPreviewChoice& 
 }
 
 Result<void> MaterialEditorPreferences::SetLivePreview(bool isLive) noexcept {
+    return SetFlag(&MaterialEditorSettings::livePreview, MaterialLivePreviewTarget, isLive);
+}
+
+Result<void> MaterialEditorPreferences::SetRealtimeNodes(bool isRealtime) noexcept {
+    return SetFlag(&MaterialEditorSettings::realtimeNodes, MaterialRealtimeNodesTarget, isRealtime);
+}
+
+Result<void> MaterialEditorPreferences::SetAllNodePreviews(bool showsAll) noexcept {
+    return SetFlag(&MaterialEditorSettings::allNodePreviews, MaterialAllNodePreviewsTarget,
+                   showsAll);
+}
+
+Result<void> MaterialEditorPreferences::SetFlag(bool MaterialEditorSettings::* flag,
+                                                StringView target, bool value) noexcept {
     if (!writer_.IsAttached()) {
-        own_.livePreview = isLive;
+        own_.*flag = value;
         return Result<void>::Success();
     }
 
-    return Values().livePreview == isLive
+    return Values().*flag == value
                ? Result<void>::Success()
-               : writer_.Write(MaterialLivePreviewTarget,
-                               isLive ? StringView("true") : StringView("false"));
+               : writer_.Write(target, value ? StringView("true") : StringView("false"));
 }
 
 Result<void> MaterialEditorPreferences::SetPreviewSlots(uint64 slots) noexcept {

@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::allNodePreviews",
+      "id": "cf4dc87846d64f22a89d238333749f5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::MaterialEditorSettings::livePreview",
       "id": "f2f94354dadd4168bac4b2917806fced",
       "aliases": [],
@@ -26,6 +33,13 @@
       "kind": "field",
       "name": "rocks::editor::MaterialEditorSettings::previewSlots",
       "id": "e37394e704154bbb854e726c3e2d44f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::realtimeNodes",
+      "id": "94a4d94b911b4581b997c870919450f4",
       "aliases": [],
       "retired": false
     },

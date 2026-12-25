@@ -4,9 +4,9 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "MaterialDependencies.h"
 #include "MaterialShaderReport.h"
 
-#include <AssetDatabase/EditorPackageStamp.h>
 #include <Core/Containers/Array.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
@@ -189,7 +189,6 @@ private:
     Result<bool> NoteErrors(MaterialShaderVerdict verdict) noexcept;
     static Result<void> AddFinding(const nodegraph::GraphDiagnostic& diagnostic, String&& title,
                                    Findings& out) noexcept;
-    Result<void> StampDependencies(const MaterialTranslationPrepared& prepared) noexcept;
     MaterialDiagnosisChange Compare(const Findings& next) const noexcept;
 
     Allocator& allocator_;
@@ -211,7 +210,7 @@ private:
     ContentHash properties_{};
     // 머티리얼의 에셋이다(첫 번역 뒤).
     AssetId asset_{};
-    Array<EditorPackageStamp> dependencies_;
+    MaterialDependencies dependencies_;
     uint32 translations_ = 0;
 };
 

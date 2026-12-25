@@ -20,6 +20,7 @@
 #include "MaterialPaletteFeed.h"
 #include "MaterialPinPresenter.h"
 #include "MaterialStatsListing.h"
+#include "NodePreviews/MaterialNodePreviews.h"
 #include "Preview/MaterialPreview.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -189,6 +190,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
 
     if (built) {
         built = BuildApply(args);
+    }
+
+    if (built) {
+        built = BuildNodePreviews(args);
     }
 
     if (built) {
@@ -529,7 +534,8 @@ Result<void> MaterialEditorWindow::BuildCommands(const MaterialEditorWindowArgs&
                                       {.canvas = WeakPtr<GraphCanvas>(canvas_),
                                        .docks = WeakPtr<ui::DockManager>(docks_),
                                        .find = WeakPtr<GraphFindResults>(find_),
-                                       .apply = WeakPtr<MaterialApplyFlow>(apply_)},
+                                       .apply = WeakPtr<MaterialApplyFlow>(apply_),
+                                       .previews = WeakPtr<MaterialNodePreviews>(nodePreviews_)},
                                       output.Value());
     if (!commands) {
         return Result<void>::Failure(commands.Error());
@@ -991,6 +997,11 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // 노드 그림(12.5b절): 결과와 경고가 노드 안에 보인다.
+    if (!SelfCheckNodePreviews(context)) {
+        passed = false;
+    }
+
     // 적용(12.4절): 바꾼 뒤에만 Apply가 켜지고, Live Update를 끄면 미리보기가 멈춘다.
     if (!SelfCheckApply(context)) {
         passed = false;
@@ -1023,6 +1034,7 @@ void MaterialEditorWindow::Release() noexcept {
         apply_->Stop();
     }
 
+    ReleaseNodePreviews();
     ReleaseFind();
     ReleaseStats();
     // 캔버스가 클립보드 문맥과 세션 모델에서 손을 뗀 뒤 문맥·모델을 놓는다(캔버스는 탭 생성기가
