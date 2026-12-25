@@ -19,7 +19,7 @@ PlumeCookScriptResolver::PlumeCookScriptResolver(Allocator& allocator, ObjectReg
                                                  CookDependencyOpener& opener,
                                                  AssetId owner) noexcept
     : allocator_(&allocator), registry_(&registry), access_(access), opener_(&opener),
-      owner_(owner), opened_(allocator), resolved_(allocator) {
+      owner_(owner), opened_(allocator), resolved_(allocator), versions_(allocator) {
 }
 
 Result<void> PlumeCookScriptResolver::Open(Span<const Guid> roots) noexcept {
@@ -221,8 +221,20 @@ Result<PlumeResolvedScript> PlumeCookScriptResolver::ResolveScript(AssetId scrip
         return discard("a script variable type is unknown", built.Error());
     }
 
-    return Result<PlumeResolvedScript>::Success(PlumeResolvedScript{
-        &picked.Value()->graph, entry.variables.View(), picked.Value()->version.id});
+    const Guid pickedVersion = picked.Value()->version.id;
+    bool recorded = false;
+    for (const PlumeCookResolvedVersion& earlier : versions_) {
+        recorded = recorded || (earlier.script == script && earlier.version == pickedVersion);
+    }
+
+    if (!recorded && !versions_.TryPushBack(
+                         PlumeCookResolvedVersion{script, pickedVersion, entry.borrow.Handle()})) {
+        (void)resolved_.TryPopBack();
+        return Result<PlumeResolvedScript>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<PlumeResolvedScript>::Success(
+        PlumeResolvedScript{&picked.Value()->graph, entry.variables.View(), pickedVersion});
 }
 
 } // namespace rocks

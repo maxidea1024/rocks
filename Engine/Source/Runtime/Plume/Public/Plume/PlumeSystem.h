@@ -12,6 +12,7 @@
 #include <Object/ObjectRefs.h>
 #include <Object/StructRefArray.h>
 #include <Plume/PlumeCookOptions.h>
+#include <Plume/PlumeDataPort.h>
 #include <Plume/PlumeEmitterSlot.h>
 #include <Plume/PlumeGraphPortDefault.h>
 #include <Plume/PlumeLibraryVisibility.h>
@@ -43,7 +44,8 @@ class ROCKS_PLUME_API PlumeSystem final : public Asset {
 
 public:
     explicit PlumeSystem(Allocator& allocator) noexcept
-        : emitters(allocator), userParameters(allocator), userParameterObjects(allocator)
+        : emitters(allocator), userParameters(allocator), userParameterObjects(allocator),
+          portObjects(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           graph(allocator), graphLayout(allocator), portDefaults(allocator),
@@ -80,6 +82,10 @@ public:
     ROCKS_PROPERTY() int32 maxPoolSize = 32;
     // 컴파일 결과 byte다(PlumeCompiledFormat).
     ROCKS_PROPERTY() BulkDataRef compiled;
+    // 컴파일 결과 포트 근원(PortSources) 차례의 실행 포트 객체다(Docs/Design/Plume/09-DataPorts/
+    // 09.9-Pu8cPortCook.ko.md 9.9.6절 — 쿠킹이 채우고, 원소는 이 객체의 하위 객체
+    // "PlumePort_<번호>", User 근원 자리는 null). 에디터 객체에서는 비어 있다.
+    ROCKS_PROPERTY() ObjectRefArray<PlumeDataPort> portObjects;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 쿠킹 때 컴파일 결과를 다듬는 선택이다(UE bBakeOutRapidIteration 등 — 편집 전용).
@@ -88,7 +94,8 @@ public:
     // 하나를 두 단계가 함께 쓴다, PUD81).
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocument graph;
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocumentLayout graphLayout;
-    // 포트 타입 Plume.Input 노드의 기본 포트 객체 표다(이 객체의 하위 객체 — 09.7.4절, PUD246).
+    // 포트 타입 Plume.Input 노드의 기본 포트 객체 표다(객체는 이 객체 아래 holder "PortDefaults"의
+    // 하위 객체 — 09.7.4·09.9.5절, PUD246·PUD262).
     ROCKS_PROPERTY(EditorOnly) StructRefArray<PlumeGraphPortDefault> portDefaults;
     // 시스템 안 인라인 모듈이다(UE ScratchPadScripts).
     ROCKS_PROPERTY(EditorOnly) ObjectRefArray<PlumeScript> inlineScripts;

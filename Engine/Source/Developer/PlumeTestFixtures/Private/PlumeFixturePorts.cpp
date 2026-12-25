@@ -6,6 +6,7 @@
 #include <Plume/PlumePortRoles.h>
 #include <PlumeTestFixtures/PlumeFixtureClashPort.h>
 #include <PlumeTestFixtures/PlumeFixtureLatePort.h>
+#include <PlumeTestFixtures/PlumeFixtureLossyPort.generated.h>
 #include <PlumeTestFixtures/PlumeFixtureOtherPort.generated.h>
 #include <PlumeTestFixtures/PlumeFixturePort.generated.h>
 #include <PlumeTestFixtures/PlumeFixturePorts.h>
@@ -221,6 +222,45 @@ bool PlumeFixtureClashPort::Equals(const PlumeDataPort& other) const noexcept {
 bool PlumeFixtureLatePort::Equals(const PlumeDataPort& other) const noexcept {
     (void)other;
     return true;
+}
+
+Result<void> PlumeFixturePort::CopyToInternal(const PlumePortCopyTarget& target,
+                                              PlumeDataPort& destination) const noexcept {
+    (void)target;
+    static_cast<PlumeFixturePort&>(destination).scale = scale;
+    return Result<void>::Success();
+}
+
+Result<void> PlumeFixtureOtherPort::CopyToInternal(const PlumePortCopyTarget& target,
+                                                   PlumeDataPort& destination) const noexcept {
+    (void)target;
+    (void)destination;
+    return Result<void>::Success();
+}
+
+Result<void> PlumeFixtureClashPort::CopyToInternal(const PlumePortCopyTarget& target,
+                                                   PlumeDataPort& destination) const noexcept {
+    (void)target;
+    (void)destination;
+    return Result<void>::Success();
+}
+
+Result<void> PlumeFixtureLatePort::CopyToInternal(const PlumePortCopyTarget& target,
+                                                  PlumeDataPort& destination) const noexcept {
+    (void)target;
+    (void)destination;
+    return Result<void>::Success();
+}
+
+bool PlumeFixtureLossyPort::Equals(const PlumeDataPort& other) const noexcept {
+    return static_cast<const PlumeFixtureLossyPort&>(other).scale == scale;
+}
+
+Result<void> PlumeFixtureLossyPort::CopyToInternal(const PlumePortCopyTarget& target,
+                                                   PlumeDataPort& destination) const noexcept {
+    (void)target;
+    (void)destination;
+    return Result<void>::Success();
 }
 
 const PlumePortClassDesc& PlumeFixturePortDesc() noexcept {

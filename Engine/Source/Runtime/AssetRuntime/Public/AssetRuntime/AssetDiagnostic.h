@@ -430,7 +430,16 @@ enum class AssetDiagnosticCode : uint16 {
     // Plume Mesh LOD 값 쿠킹(Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md 10.17.2절
     // PU7d1 — 경고, setting = 메시 원소 번호, binding 이름은 로그): 원소의 지금 lodMode가 쓰는 LOD
     // binding이 시스템이 기록한 static int 변수를 가리키지 않아 binding 기본값을 썼다.
-    PlumeMeshLodBindingUnresolved
+    PlumeMeshLodBindingUnresolved,
+    // Plume 포트 객체 쿠킹(Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md 9.9.6절 PU8c2):
+    // 실행이 쓰는 노드의 기본값 표 원소가 규칙을 어겼다(PlumePortDefaultInvalid — 오류, detail =
+    // PlumePortDefaultIssueKind 값, related = 주인 에셋 id — 이미터 사본이면 slot id), User 포트
+    // 매개변수 객체가 없거나 class가 다르다(PlumeUserPortParameterInvalid — 오류, detail 1 = null,
+    // 2 = class 다름), 실행이 쓰지 않는 시스템·이미터 표 원소가 규칙을 어겼다
+    // (PlumePortDefaultUnused — 경고, setting = PlumePortDefaultIssueKind 값).
+    PlumePortDefaultInvalid,
+    PlumeUserPortParameterInvalid,
+    PlumePortDefaultUnused
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

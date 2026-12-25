@@ -93,7 +93,8 @@ public:
     ROCKS_PROPERTY(EditorOnly) ObjectRef<PlumeEmitter> parentAtLastMerge;
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocument graph;
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocumentLayout graphLayout;
-    // 포트 타입 Plume.Input 노드의 기본 포트 객체 표다(이 객체의 하위 객체 — 09.7.4절, PUD246).
+    // 포트 타입 Plume.Input 노드의 기본 포트 객체 표다(객체는 이 객체 아래 holder "PortDefaults"의
+    // 하위 객체 — 09.7.4·09.9.5절, PUD246·PUD262).
     ROCKS_PROPERTY(EditorOnly) StructRefArray<PlumeGraphPortDefault> portDefaults;
     ROCKS_PROPERTY(EditorOnly) ObjectRefArray<PlumeScript> inlineScripts;
     // 시스템에 넣을 때 요약 보기로 보일지다(UE AddEmitterDefaultViewState).

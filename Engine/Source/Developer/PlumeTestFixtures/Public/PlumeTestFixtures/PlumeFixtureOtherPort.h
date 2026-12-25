@@ -18,6 +18,10 @@ public:
 
     // 설정 필드가 없어 같은 class면 늘 참이다.
     bool Equals(const PlumeDataPort& other) const noexcept override;
+
+    // 설정 필드가 없어 복사할 것이 없다.
+    Result<void> CopyToInternal(const PlumePortCopyTarget& target,
+                                PlumeDataPort& destination) const noexcept override;
 };
 
 } // namespace rocks

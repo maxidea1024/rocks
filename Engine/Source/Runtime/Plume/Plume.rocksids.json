@@ -2740,6 +2740,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeSystem::portObjects",
+      "id": "06812b0bfc3e420bb6beedd3818e3acc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeSystem::randomSeed",
       "id": "818ef393deed42a490bd10f1c1cf824d",
       "aliases": [],
@@ -3204,6 +3211,13 @@
       "kind": "type",
       "name": "rocks::PlumePixelCoverageMode",
       "id": "21c1aaea0c1840f59494a488cd49fc65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumePortDefaultObjects",
+      "id": "eef23234ea9c4b61b682e38a718b9a50",
       "aliases": [],
       "retired": false
     },

@@ -12,6 +12,8 @@ namespace rocks {
 // - Duplicate: 같은 노드에 앞 원소가 이미 있다.
 // - Null: port가 null이거나 살아 있지 않다.
 // - ClassMismatch: port class가 노드 포트 타입의 class와 다르다(하위 클래스도 다르다).
+// - OutsideHolder: port의 Outer가 그 주인의 기본값 holder(PlumePortDefaultObjects — 09.9.5절)가
+//   아니다(쿠킹 결과에 남거나 다른 주인의 객체를 가리킨다).
 enum class PlumePortDefaultIssueKind : uint8 {
     NodeMissing,
     NotInput,
@@ -19,6 +21,7 @@ enum class PlumePortDefaultIssueKind : uint8 {
     Duplicate,
     Null,
     ClassMismatch,
+    OutsideHolder,
 };
 
 } // namespace rocks

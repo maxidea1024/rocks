@@ -2,8 +2,10 @@
 
 #include <Base/Compiler.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
+#include <Plume/PlumePortCopyTarget.h>
 
 namespace rocks {
 
@@ -27,6 +29,23 @@ public:
     // 객체는 동적 타입을 갖지 않으므로 부르는 쪽이 둘의 class가 같음을 먼저 확인한다(Registry).
     // 하위 클래스는 자기 필드를 비교한다(기반 필드가 있는 중간 클래스면 그 Equals도 부른다).
     virtual bool Equals(const PlumeDataPort& other) const noexcept = 0;
+
+    // 이 객체의 설정 칸을 destination에 복사한다(UE CopyToInternal — 공용 함수 PlumeCopyPort가
+    // 부른다, Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md 9.9.5절). destination은 같은
+    // class이고 쓰기로 빌려 있다. 값 칸은 대입하고, 객체 참조 칸은 target.registry.SetReference로
+    // 쓴다. 원본 부분 트리(그래프 주인의 기본값 holder 아래)를 가리키는 참조를 남기지 않는다(사본
+    // 패키지가 쿠킹에서 빠진 객체를 import하게 된다). 칸을 빠뜨리면 PlumeCopyPort의 Equals 확인이
+    // Unsupported로 잡는다.
+    // 사용 예(값 칸 scale 하나인 하위 클래스):
+    //   Result<void> CopyToInternal(const PlumePortCopyTarget& target,
+    //                               PlumeDataPort& destination) const noexcept override {
+    //       (void)target;
+    //       static_cast<MyPort&>(destination).scale = scale;
+    //       return Result<void>::Success();
+    //   }
+    // 오류: SetReference 오류, 할당 실패.
+    virtual Result<void> CopyToInternal(const PlumePortCopyTarget& target,
+                                        PlumeDataPort& destination) const noexcept = 0;
 };
 
 } // namespace rocks

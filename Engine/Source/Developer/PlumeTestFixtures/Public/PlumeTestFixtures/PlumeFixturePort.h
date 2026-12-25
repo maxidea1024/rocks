@@ -20,6 +20,10 @@ public:
     // scale이 같으면 참이다(other는 같은 class — 부르는 쪽이 class를 본다).
     bool Equals(const PlumeDataPort& other) const noexcept override;
 
+    // scale을 복사한다.
+    Result<void> CopyToInternal(const PlumePortCopyTarget& target,
+                                PlumeDataPort& destination) const noexcept override;
+
     ROCKS_PROPERTY() float scale = 1.0f;
 };
 
