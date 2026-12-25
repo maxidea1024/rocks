@@ -188,8 +188,8 @@ prefab이 아니라 레벨에 직접 있는 `LevelMeshBatchActor`를 원본에�
 | MR4 | 내용의 key가 `batchKey`와 같으면 바꾸지 않고 기록도 남기지 않는다. `force`면 같아도 다시 만든다. | MB13과 같다. 구운 컴포넌트를 손으로 고친 것은 key로 알 수 없다. |
 | MR5 | prefab 인스턴스에 속한 Actor는 거부한다(`InvalidTarget`). | 그 값은 prefab이 정한다. prefab을 다시 묶으면 모든 인스턴스가 바뀐다(PF9c1b). UE도 Blueprint가 있으면 Blueprint를 갱신한다. |
 | MR6 | Actor가 있는 레벨을 원본의 바깥 레벨로 본다. 원본이 그 레벨을 담으면 고리로 실패한다. | 레벨을 저장한 뒤에야 고리가 드러나면 그때는 어느 쪽도 다시 묶을 수 없다. |
-| MR8 | root가 Static이 아니면 거부한다(`InvalidTarget`). | 묶음은 Static이라 움직이는 부모에 붙일 수 없다(MB14). prefab 경로는 root를 되돌리지만, 놓인 Actor의 값은 사람이 정한 것이라 바꾸지 않는다. |
 | MR7 | `World::AddComponent`에 이름과 공개 전 채우기를 받는 함수를 더한다. 이름이 이미 쓰이면 `AlreadyExists`다. | 묶음 컴포넌트의 이름(`MeshBatch_`)은 도구가 만든 것을 알아보는 표시이고 prefab 경로의 열쇠다. record는 공개 전 객체에만 쓸 수 있다(`ApplyPartialRecord`). |
+| MR8 | root가 Static이 아니면 거부한다(`InvalidTarget`). | 묶음은 Static이라 움직이는 부모에 붙일 수 없다(MB14). prefab 경로는 root를 되돌리지만, 놓인 Actor의 값은 사람이 정한 것이라 바꾸지 않는다. |
 
 ```cpp
 // LevelMeshBatching: 원본을 읽어 나눈 내용이다. 컴포넌트마다 이름과 record, 인스턴스를 쥔다.
