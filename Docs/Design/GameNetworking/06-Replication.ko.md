@@ -46,7 +46,6 @@ struct ActorReplication {                  // Actor::replication. 편집 가능�
 | `NetRange = "min..max"` | 정수·실수의 범위. bit 수와 수신 검증에 쓴다 | 없음(손으로 쓴 NetSerialize) |
 | `NetPrecision = 값` | 실수·벡터의 양자화 단위 | `FVector_NetQuantize*` |
 | `NetQuantize = "Full" \| "Direction" \| "Scale"` | 타입별 방식 선택(6.3절) | 타입별 NetSerializer |
-| `NetBundle = "이름"` | 이름이 같은 필드는 하나가 바뀌면 모두 바뀐 것으로 친다(6.35절, NW6d5d) | 없음 |
 | `NetBits = N` | 회전 성분(4–20)과 방향 성분(4–20)의 bit 수 | 없음 |
 | `Predicted` | 예측 대상 필드(9.4절). 예측 정밀도로 저장한다(6.3절) | NetworkPrediction sync state |
 | `NetMaxCount = N` | 컨테이너의 원소 수, 문자열의 byte 수 상한 | 없음 |
