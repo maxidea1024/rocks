@@ -226,3 +226,4 @@
 - [24.114 PU7d1·PU7d2 구현 리뷰](24-Revisions/24.114-Pu7d12ImplementationReview.ko.md)
 - [24.115 PU7d3a·PU7d3b 구현 리뷰](24-Revisions/24.115-Pu7d3ImplementationReview.ko.md)
 - [24.116 PU7d4 구현 리뷰](24-Revisions/24.116-Pu7d4ImplementationReview.ko.md)
+- [24.117 PU8 세부 단계·PU8a 포트 기반 설계 리뷰](24-Revisions/24.117-Pu8aDesignReview.ko.md)
