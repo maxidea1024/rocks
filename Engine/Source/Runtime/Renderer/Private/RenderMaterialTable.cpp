@@ -806,6 +806,16 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
         material.formatArtifacts, context_.format.FormatId(), context_.quality);
 
     if (chosen == nullptr) {
+        // 영역은 형식과 상관없다. 다른 형식의 것에서 읽어 두면 볼륨·decal 머티리얼을 표면으로 잘못
+        // 보고 엔진 기본 머티리얼로 바꾸지 않는다(53.13d절).
+        material::MaterialShaderTraitsFixed traits;
+        usize consumed = 0;
+        if (!material.artifacts.IsEmpty() &&
+            material::ReadMaterialShaderTraitsFixed(material.artifacts[0].traits.View(), traits,
+                                                    consumed)) {
+            material.traits.domain = traits.domain;
+        }
+
         fail("the material has no artifact for the device shader format");
         return;
     }
