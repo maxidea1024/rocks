@@ -17,7 +17,7 @@ struct MaterialTranslationLinkSource {
     Span<const material::IrParameter> parameters{};
     Span<const material::IrTexture> textures{};
     Span<const material::IrCollection> collections{};
-    // 상수 식 단계다(SubsurfaceProfile 연산만 읽는다).
+    // 상수 식 단계다(SubsurfaceProfile·ToonProfile 연산만 읽는다).
     Span<const material::IrValue> steps{};
 };
 

@@ -17,6 +17,7 @@
 #include <Plume/PlumeMeshRendererProperties.generated.h>
 #include <Plume/PlumeMeshRendererProperties.h>
 #include <Plume/PlumeModule.h>
+#include <Plume/PlumeRibbonGeneration.h>
 #include <Plume/PlumeRibbonRendererProperties.h>
 #include <Plume/PlumeSimSeeds.h>
 #include <Plume/PlumeSpriteRendererProperties.h>
@@ -30,7 +31,8 @@
 // PU7a 실행 설정 렌더러 풀기 시험이다(Docs/Design/Plume/10-Renderers/10.14-Pu7RibbonMeshLight.ko.md
 // 10.14.5·10.14.6·10.14.9절): 종류별 runtime 목록과 렌더러 번호, 경계 서술 차례, Light 열 이름이
 // 실행 설정으로 옮겨진 뒤에도 살아 있음, Mesh 경계 찾기 없음 오류, 찾지 못한 메시 경고가 읽기
-// 하나에 한 번, Ribbon·Mesh·Light만 있는 Dynamic 이미터의 tick 뒤 경계를 본다.
+// 하나에 한 번, Ribbon·Mesh·Light만 있는 Dynamic 이미터의 tick 뒤 경계를 본다. PU7b(10.15-
+// Pu7bRibbonVertexData.ko.md 10.15.8·10.15.11절): Ribbon 단면·설정 복사와 경고 둘.
 namespace engine_plume_runtime_renderer_tests_file {
 
 using namespace rocks;
@@ -45,6 +47,17 @@ constexpr double LightRadiusScale = 2.0;
 // Light 반경 열이 없을 때의 반경이다(LightRadius attribute 기본값 — UE RadiusAccessor 기본).
 constexpr double LightDefaultRadius = 100.0;
 constexpr double BoundsTolerance = 1.0e-3;
+constexpr int32 RibbonTubeSubdivisions = 4;
+constexpr int32 RibbonFactor = 5;
+constexpr float RibbonTension = 0.25f;
+// FU13b 사각형 상한(512)을 하나 넘는 Custom 정점 수다.
+constexpr usize RibbonTooManyVertices = PlumeRibbonMaxSlicePairs + 1;
+constexpr const char* RibbonCustomWarning =
+    "Plume ribbon renderer {Renderer} has {Count} custom vertices, more than {Max}; the renderer "
+    "draws a plane";
+constexpr const char* RibbonTilingWarning =
+    "Plume ribbon renderer {Renderer} UV{Channel} tiling length is 0; the channel uses a U scale "
+    "of 1";
 constexpr const char* MissingMeshWarning =
     "Plume mesh renderer {Renderer} mesh {Slot}:{Generation} was not found; the mesh is left out "
     "of the emitter bounds";
@@ -366,6 +379,91 @@ TEST(EnginePlume_RuntimeDataLightBoundsValues) {
             CHECK(math::Abs(bounds.max[axis] - (point + reach)) < BoundsTolerance);
         }
     }
+}
+
+// Ribbon 렌더러의 단면·나눔 설정·정점 자료 설정·UV 설정이 실행 설정으로 복사된다(Tube 자산 →
+// Tube 단면). 경고는 없다.
+TEST(EnginePlume_RuntimeDataRibbonSettings) {
+    BatchLogs logs;
+    LogInstallScope installed(logs.logs);
+    HandOptions options;
+    options.positions = true;
+    RuntimeSource source(options);
+    PlumeRibbonRendererProperties ribbon(TestAllocator());
+    ribbon.shape = PlumeRibbonShapeMode::Tube;
+    ribbon.tubeSubdivisions = RibbonTubeSubdivisions;
+    ribbon.tessellationMode = PlumeRibbonTessellationMode::Custom;
+    ribbon.tessellationFactor = RibbonFactor;
+    ribbon.useConstantFactor = true;
+    ribbon.curveTension = RibbonTension;
+    ribbon.uv1Settings.distributionMode = PlumeRibbonUvDistributionMode::ScaledUniformly;
+    const PlumeRendererProperties* renderers[] = {&ribbon};
+    PlumeSlotRenderers slots[1];
+    slots[0].renderers = renderers;
+    PlumeSystemRuntimeInput input = source.Input();
+    input.emitterRenderers = slots;
+    auto made = MakePlumeSystemRuntimeData(source.Compiled(), input, TestAllocator());
+    REQUIRE(made);
+    REQUIRE(made.Value()->ribbonRenderers.Size() == 1);
+    const PlumeRuntimeRibbonRenderer& runtime = made.Value()->ribbonRenderers[0];
+    CHECK(runtime.shape.shape == PlumeRibbonShapeMode::Tube);
+    CHECK(runtime.shape.sliceVertices.Size() == static_cast<usize>(RibbonTubeSubdivisions) + 1);
+    CHECK(runtime.tessellation.mode == PlumeRibbonTessellationMode::Custom);
+    CHECK(runtime.tessellation.customFactor == RibbonFactor);
+    CHECK(runtime.tessellation.useConstantFactor);
+    CHECK(runtime.generation.wantsConstantTessellation);
+    CHECK(!runtime.generation.wantsAutomaticTessellation);
+    CHECK(runtime.generation.curveTension == RibbonTension);
+    CHECK(runtime.generation.ribbonIdKind == runtime.layout.RibbonIdKind());
+    CHECK(runtime.uv0.distributionMode ==
+          PlumeRibbonUvDistributionMode::ScaledUsingRibbonSegmentLength);
+    CHECK(runtime.uv1.distributionMode == PlumeRibbonUvDistributionMode::ScaledUniformly);
+    CHECK(logs.Count(RibbonCustomWarning) == 0 && logs.Count(RibbonTilingWarning) == 0);
+}
+
+// Custom 정점 513개는 Plane 단면과 경고 한 번이다(PUD228). Tiled 채널의 tiling 길이 0은 채널마다
+// 경고 한 번이고, U 덮어쓰기 열이 있는 채널은 U를 계산하지 않아 경고가 없다(PUD227).
+TEST(EnginePlume_RuntimeDataRibbonWarnings) {
+    BatchLogs logs;
+    LogInstallScope installed(logs.logs);
+    HandOptions options;
+    options.positions = true;
+    PlumeRibbonRendererProperties ribbon(TestAllocator());
+    ribbon.shape = PlumeRibbonShapeMode::Custom;
+    REQUIRE(ribbon.customVertices.TryResize(RibbonTooManyVertices));
+    ribbon.uv0Settings.distributionMode = PlumeRibbonUvDistributionMode::TiledOverRibbonLength;
+    ribbon.uv0Settings.tilingLength = 0.0f;
+    ribbon.uv1Settings.distributionMode =
+        PlumeRibbonUvDistributionMode::TiledFromStartOverRibbonLength;
+    ribbon.uv1Settings.tilingLength = 0.0f;
+    const PlumeRendererProperties* renderers[] = {&ribbon};
+    PlumeSlotRenderers slots[1];
+    slots[0].renderers = renderers;
+    {
+        RuntimeSource source(options);
+        PlumeSystemRuntimeInput input = source.Input();
+        input.emitterRenderers = slots;
+        auto made = MakePlumeSystemRuntimeData(source.Compiled(), input, TestAllocator());
+        REQUIRE(made);
+        REQUIRE(made.Value()->ribbonRenderers.Size() == 1);
+        CHECK(made.Value()->ribbonRenderers[0].shape.shape == PlumeRibbonShapeMode::Plane);
+        CHECK(logs.Count(RibbonCustomWarning) == 1);
+        CHECK(logs.Count(RibbonTilingWarning) == 2);
+    }
+
+    // UV0 덮어쓰기를 입자 float 열(Particles.Age)에 묶으면 UV1만 경고한다.
+    ribbon.uv0Settings.enablePerParticleUOverride = true;
+    REQUIRE(PlumeSetBindingName(ribbon.u0OverrideBinding, "Particles.Age",
+                                PlumeRendererSourceMode::Particles, "A"));
+    RuntimeSource source(options);
+    PlumeSystemRuntimeInput input = source.Input();
+    input.emitterRenderers = slots;
+    auto made = MakePlumeSystemRuntimeData(source.Compiled(), input, TestAllocator());
+    REQUIRE(made);
+    REQUIRE(made.Value()->ribbonRenderers.Size() == 1);
+    CHECK(made.Value()->ribbonRenderers[0].generation.hasCustomU0);
+    CHECK(logs.Count(RibbonCustomWarning) == 2);
+    CHECK(logs.Count(RibbonTilingWarning) == 3);
 }
 
 } // namespace engine_plume_runtime_renderer_tests_file

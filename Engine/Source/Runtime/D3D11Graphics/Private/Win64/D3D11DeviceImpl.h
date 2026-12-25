@@ -237,7 +237,7 @@ public:
 // immediate context를 쓰므로 소유 스레드(장치 잠금 안)에서만 부른다.
 class QueryTimestampSource final : public TimestampSource {
 public:
-    TimestampReadState ReadTimestamps(uint32 first, uint32 count, uint64* ticks) noexcept override;
+    TimestampReadState ReadTimestamps(TimestampRange range, uint64* ticks) noexcept override;
 
     ID3D11DeviceContext* context = nullptr;
     ComRef<ID3D11Query>* disjoint = nullptr;
@@ -775,9 +775,9 @@ private:
     uint64 dedicatedUploads_ = 0;
     SystemStagingSource stagingSource_;
     UniquePtr<StagingPool> staging_;
-    // GPU 계측(GX9): 프레임 slot별 disjoint query, timestamp query, calibration용 query다. 지원하지
+    // GPU 계측(GX9): 제출 slot별 disjoint query, timestamp query, calibration용 query다. 지원하지
     // 않으면 timestampFrequency_가 0이다.
-    ComRef<ID3D11Query> disjointQueries_[TimestampFrameSlots];
+    ComRef<ID3D11Query> disjointQueries_[TimestampSubmissions];
     ComRef<ID3D11Query> timestampQueries_[TimestampQueryCount];
     ComRef<ID3D11Query> calibrationDisjoint_;
     ComRef<ID3D11Query> calibrationTimestamp_;

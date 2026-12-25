@@ -1,6 +1,5 @@
 #pragma once
 
-#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -8,16 +7,40 @@
 #include <Core/Result.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/SceneChangeList.h>
+#include <Renderer/ReflectionCapture.h>
 
 namespace rocks::render {
-
-// slot이 없음을 뜻하는 값이다.
-inline constexpr uint32 ReflectionCaptureNoSlot = NumericLimits<uint32>::Max();
 
 // 이번 프레임에 찍을 capture 하나다(행과 cube array slot).
 struct ReflectionCaptureJob {
     uint32 row = 0;
     uint32 slot = ReflectionCaptureNoSlot;
+};
+
+// 프레임 capture 계획의 입력이다(30.3절 찍는 시점·예산, 53.9절).
+struct ReflectionCapturePlanInputs {
+    // 장면 sky light가 있는가와 그 거리 문턱(cm)이다. 바뀌면 모두 다시 찍는다(capture α가
+    // 달라진다).
+    bool skyLightPresent = false;
+    double skyDistanceThreshold = 0.0;
+    // 셰이딩하는 capture 수 한도다. slot 수도 이 안이다.
+    uint32 limit = DefaultMaxReflectionCaptures;
+    // 첫 적재 뒤 프레임마다 찍는 수다(0이면 대기 전부).
+    uint32 capturesPerFrame = DefaultReflectionCapturesPerFrame;
+    // 거짓이면(장면이 아직 그릴 준비가 안 됐다 — RS7b4) 찍지 않고 셰이딩 목록만 만든다.
+    bool allowCapture = true;
+    // 대기가 없으면 runtimeCapture를 켠 capture를 오래된 것부터 다시 찍는다.
+    bool continuous = false;
+    // 거리 순서의 기준이다(hasViewOrigin이 거짓이면 거리를 보지 않는다).
+    bool hasViewOrigin = false;
+    Vec3d viewOrigin;
+    // 실시간으로 갱신하는 view가 있는가다. 거짓이면 진행 중인 fade와 섞기를 바로 끝내고 계속 찍지
+    // 않는다.
+    bool animate = false;
+    // 이번 프레임의 실제 시간(초, ≥ 0)과 fade-in·섞기 길이(초, 0이면 바로)다.
+    float deltaSeconds = 0.0f;
+    float fadeInSeconds = DefaultReflectionCaptureFadeInTime;
+    float smoothBlendSeconds = DefaultReflectionCaptureSmoothBlendTime;
 };
 
 // 프레임 capture 계획이다(30.3절 RS7b2 — ReflectionCaptureTable::PlanCaptures).
@@ -29,9 +52,9 @@ struct ReflectionCapturePlan {
     // 셰이딩 순서(정렬 — 먼저가 위) 행이다. 이번 프레임에 찍는 것과 이미 찍힌 것만(slot 있음 — 다시
     // 찍기 대기 중인 행은 옛 cube로 남는다).
     Array<uint32> shadingRows;
-    // 이번 프레임에 찍을 capture(대기 순서 — 내용 판 오름차순)다.
+    // 이번 프레임에 찍을 capture(찍는 순서)다.
     Array<ReflectionCaptureJob> captures;
-    // 필요한 cube 수(가장 큰 slot + 1, 없으면 0)다.
+    // 필요한 cube 수(섞는 옛 slot까지 가장 큰 slot + 1, 없으면 0)다.
     uint32 slotCount = 0;
     // 한도 때문에 뺀 capture 수와 sky light 변화로 모두 다시 찍는가다(진단·시험).
     uint32 dropped = 0;
@@ -40,11 +63,12 @@ struct ReflectionCapturePlan {
 
 // 장면 반사 capture 표다(Docs/Design/Renderer 30.3절 RS7b — UE FReflectionEnvironmentSceneData의
 // 등록 목록 몫). 광원 표(RenderLightTable)와 같은 slot handle 규칙으로 SceneChangeList의 capture
-// 제거 → 추가 → 값 교체를 적용한다. 계약 위반 명령(죽은 id·오래된 generation·잘못된 값)은 Error
-// 로그 뒤 무시하고 센다.
+// 제거 → 추가 → 값 교체 → 다시 찍기 요청을 적용한다. 계약 위반 명령(죽은 id·오래된 generation·
+// 잘못된 값)은 Error 로그 뒤 무시하고 센다.
 //
-// 행마다 등록 순서(추가 때 늘어나는 번호 — UE RegisteredReflectionCaptures 순서)와 내용 판(추가·값
-// 교체 때마다 늘어남 — 다시 찍을지 판정)을 둔다. 셰이딩 순서는 BuildSortedRows가 정한다.
+// 행마다 등록 순서(추가 때 늘어나는 번호 — UE RegisteredReflectionCaptures 순서)와 내용 판(추가,
+// 찍은 그림이 달라지는 값 교체, 다시 찍기 요청마다 늘어남 — 다시 찍을지 판정)을 둔다. 셰이딩
+// 순서는 BuildSortedRows가 정한다.
 //
 // 스레드: 렌더러 lane 전용이다.
 //
@@ -65,7 +89,7 @@ public:
     // 추가 id의 행까지 열 용량을 확보한다(Apply 전에 부른다 — 실패는 OutOfMemory, 표는 그대로).
     Result<void> Reserve(const SceneChangeList& changes) noexcept;
 
-    // 제거 → 추가 → 값 교체 순으로 적용한다(Reserve가 성공한 뒤에만 부른다).
+    // 제거 → 추가 → 값 교체 → 다시 찍기 요청 순으로 적용한다(Reserve가 성공한 뒤에만 부른다).
     void Apply(const SceneChangeList& changes) noexcept;
 
     uint32 RowCount() const noexcept {
@@ -108,27 +132,32 @@ public:
     // capture가 먼저(위)다. 반환은 한도 때문에 뺀 수다. 실패는 out의 OutOfMemory뿐이다.
     Result<uint32> BuildSortedRows(uint32 limit, Array<uint32>& out) const noexcept;
 
-    // 프레임 capture 계획을 세우고 찍을 capture를 찍은 것으로 표시한다(30.3절 찍는 시점·예산). sky
-    // light가 생기거나 없어지거나 문턱이 바뀌면 모두 다시 찍는다(capture α가 달라진다). 한도 밖으로
-    // 밀린 capture는 slot을 놓고 다시 들어오면 다시 찍는다. capturesPerFrame 0은 대기 전부다. 첫
-    // 적재분(대기가 처음 빌 때까지)은 capturesPerFrame과 상관없이 모두 찍는다(개정 628 — UE처럼
-    // 찍히지 않은 capture가 있는 첫 화면을 보이지 않는다).
-    // 실패는 out의 OutOfMemory뿐이다(그때 표의 capture 상태는 바뀌지 않는다).
-    // allowCapture가 거짓이면(장면이 아직 그릴 준비가 안 됐다 — 30.3절 RS7b4) 이번 프레임에 찍지
-    // 않고 셰이딩 목록만 만든다.
-    Result<void> PlanCaptures(bool skyLightPresent, double skyDistanceThreshold, uint32 limit,
-                              uint32 capturesPerFrame, bool allowCapture,
+    // 프레임 capture 계획을 세우고 찍을 capture를 찍은 것으로 표시한다(30.3절 찍는 시점·예산,
+    // 53.9절). 순서는 fade 진행 → sky 변화 → 한도 밖 slot 놓기 → 찍을 capture 고르기다. 첫
+    // 적재분(대기가 처음 빌 때까지)은 예산 없이 모두 찍는다(개정 628 — 찍히지 않은 capture가 있는
+    // 첫 화면을 보이지 않는다). 그 뒤는 immediate 요청(예산에 넣지 않는다) → 다시 찍기 요청 →
+    // 가까운 것 → 먼저 바뀐 것 순이다. 실패는 out의 OutOfMemory뿐이다(그때 표는 바뀌지 않는다).
+    //
+    // 예:
+    //   ReflectionCapturePlanInputs inputs;
+    //   inputs.capturesPerFrame = 1;
+    //   (void)table.PlanCaptures(inputs, plan);
+    //   for (const ReflectionCaptureJob& job : plan.captures) { ... job.slot에 찍는다 ... }
+    Result<void> PlanCaptures(const ReflectionCapturePlanInputs& inputs,
                               ReflectionCapturePlan& out) noexcept;
 
     // 찍은 행을 아직 찍지 않은 것으로 되돌린다(capture view가 준비 안 된 메시를 건너뛰었다 — 다음
-    // 계획이 다시 찍고, 그동안 셰이딩에서 빠진다). slot은 그대로다. 죽은 행이면 아무것도 하지
-    // 않는다.
+    // 계획이 다시 찍고, 그동안 셰이딩에서 빠진다). 이번 계획에서 부드러운 다시 찍기를 시작한 행은
+    // 옛 slot으로 돌아가 계속 셰이딩한다. 죽은 행이면 아무것도 하지 않는다.
     void MarkNotCaptured(uint32 row) noexcept;
 
     // 행의 cube array slot(없으면 ReflectionCaptureNoSlot)이다.
     uint32 Slot(uint32 row) const noexcept {
         return slots_[row];
     }
+
+    // 행의 slot과 fade·섞기(셰이딩 데이터 — 마지막 PlanCaptures 기준)다.
+    ReflectionCaptureSlotUse SlotUse(uint32 row) const noexcept;
 
     // desc가 렌더러 계약에 맞는지 본다(맞으면 null, 아니면 이유 문자열 — 영어 상수).
     static const char* ValidateDesc(const RenderReflectionCaptureDesc& desc) noexcept;
@@ -138,6 +167,38 @@ private:
     void Violation(const char* command, RenderReflectionCaptureId id, const char* reason) noexcept;
     void ReleaseSlot(uint32 row) noexcept;
     Result<uint32> AcquireSlot() noexcept;
+    uint32 UsedSlots() const noexcept;
+    // 제거 → 추가·값 교체 뒤의 다시 찍기 요청이다.
+    void ApplyRefreshes(const SceneChangeList& changes) noexcept;
+    // PlanCaptures의 단계다.
+    void AdvanceFades(const ReflectionCapturePlanInputs& inputs) noexcept;
+    void ApplySkyChange(const ReflectionCapturePlanInputs& inputs,
+                        ReflectionCapturePlan& out) noexcept;
+    void ReleaseUnshadedSlots(const ReflectionCapturePlan& out) noexcept;
+    void SelectCaptures(const ReflectionCapturePlanInputs& inputs,
+                        ReflectionCapturePlan& out) noexcept;
+    void StartCapture(const ReflectionCapturePlanInputs& inputs,
+                      ReflectionCaptureJob& job) noexcept;
+    // 대기 순서다(참이면 left가 먼저).
+    bool CapturesBefore(const ReflectionCapturePlanInputs& inputs, uint32 left,
+                        uint32 right) const noexcept;
+
+    // 행마다의 fade·섞기·요청 상태다(53.9절).
+    struct Refresh {
+        // 기여 비율과 새 내용의 비율이다(1이면 끝).
+        float fade = 1.0f;
+        float blend = 1.0f;
+        // 섞는 옛 내용의 slot이다.
+        uint32 blendSlot = ReflectionCaptureNoSlot;
+        // 마지막으로 찍은 순서다(계속 찍기가 가장 작은 것을 고른다).
+        uint64 captureOrder = 0;
+        // 처리하지 않은 요청이다.
+        bool requested = false;
+        bool immediate = false;
+        bool smooth = false;
+        // 이번 계획에서 섞기를 시작했다(MarkNotCaptured가 되돌린다).
+        bool blendStarted = false;
+    };
 
     Array<uint32> generations_;
     Array<bool> alive_;
@@ -147,6 +208,7 @@ private:
     // 찍은 내용 판(0이면 아직 — 셰이딩에서 빠진다)과 cube array slot이다.
     Array<uint64> capturedVersions_;
     Array<uint32> slots_;
+    Array<Refresh> refreshes_;
     // slot 사용 표지(index = slot)다.
     Array<bool> slotUsed_;
     // 첫 적재분을 다 찍었는가다(그 뒤부터 capturesPerFrame을 지킨다).
@@ -156,6 +218,7 @@ private:
     double skyThreshold_ = 0.0;
     uint64 nextOrder_ = 0;
     uint64 nextVersion_ = 0;
+    uint64 nextCapture_ = 0;
     uint32 liveCount_ = 0;
     uint64 contractViolations_ = 0;
 };

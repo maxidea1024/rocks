@@ -260,6 +260,7 @@ TEST(MaterialSurfaceBudget_TraitsRoundTrip) {
     traits.surface.uintPerPixel = 9;
     traits.surface.features = EdgeAndFuzz;
     traits.surface.simplified = true;
+    traits.surface.layeredShadingModels = 0x8012;
     Array<uint8> bytes(env.allocator);
     REQUIRE(WriteMaterialShaderTraits(traits, bytes));
     MaterialShaderTraits read(env.allocator);
@@ -271,6 +272,15 @@ TEST(MaterialSurfaceBudget_TraitsRoundTrip) {
     CHECK(read.surface.uintPerPixel == 9);
     CHECK(read.surface.features == EdgeAndFuzz);
     CHECK(read.surface.simplified);
+    CHECK(read.surface.layeredShadingModels == 0x8012);
+
+    // 없는 shading model 비트는 손상이다.
+    traits.surface.layeredShadingModels = 0x10000;
+    Array<uint8> unknown(env.allocator);
+    REQUIRE(WriteMaterialShaderTraits(traits, unknown));
+    CHECK(ReadMaterialShaderTraits(unknown.View(), read, consumed).Error() ==
+          ErrorCode::CorruptData);
+    traits.surface.layeredShadingModels = 0;
 
     // closure 0은 손상이다.
     traits.surface.closureCount = 0;

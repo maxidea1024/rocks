@@ -17,6 +17,8 @@ struct LightGridPipelines {
     graphics::PipelineHandle scanGroup;
     graphics::PipelineHandle scanAdd;
     graphics::PipelineHandle write;
+    // 넘침 진단(53.4절)이다.
+    graphics::PipelineHandle feedback;
 };
 
 // 엔진 셰이더 집합에서 파이프라인 넷을 만든다. 오류: 셰이더 항목이 없음(NotFound — Log Error),
@@ -61,5 +63,13 @@ struct LightGridGraphOutput {
 ROCKS_RENDERER_API Result<void>
 AddLightGridPasses(RenderGraph& graph, const LightGridPipelines& pipelines, const RenderView& view,
                    const ViewLightGrid& grid, LightGridGraphOutput& out) noexcept;
+
+// view 하나의 light grid에 필요한 목록 항목 수와 용량을 판(LightGridFeedbackFormat,
+// LightGridFeedbackWidth × 1)에 쓰는 pass를 더하고 그 판을 돌려준다(53.4절 FU4). 부르는 쪽이
+// export해 readback으로 읽는다. local 광원도 capture도 없는 grid는 머리가 없으므로 부르지 않는다.
+// 오류: 그래프 자원·pass 선언 오류.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddLightGridFeedbackPass(RenderGraph& graph, const LightGridPipelines& pipelines,
+                         const ViewLightGrid& grid, GraphBufferView gridView) noexcept;
 
 } // namespace rocks::render

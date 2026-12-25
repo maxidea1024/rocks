@@ -63,6 +63,8 @@ bool UsedSurfaceResult(const IrResult& result, bool normalChannel) noexcept {
     case IrEntry::Preview:
     case IrEntry::CustomOutputVertex:
     case IrEntry::CustomOutputVertexPrevious:
+    // closure 여럿으로 내보낸 표면이다. 굽기는 함께 있는 Surface 결과(표면 하나)를 쓴다.
+    case IrEntry::LayeredSurface:
         return false;
     }
 

@@ -20,15 +20,6 @@ void FillPerpendicularBasis(TranslucentShadowSetup& setup) noexcept {
     setup.axisY = Cross(z, setup.axisX);
 }
 
-uint32 CeilLogTwo(uint32 value) noexcept {
-    uint32 log = 0;
-    while (value > 1u && (1u << log) < value) {
-        ++log;
-    }
-
-    return log;
-}
-
 struct PackItem {
     uint32 index = 0;
     uint32 tile = 0;
@@ -119,38 +110,17 @@ double TranslucentShadowScreenRadius(const RenderView& view, const Vec3d& center
 LocalShadowResolution ComputeTranslucentShadowResolution(double screenRadius, float resolutionScale,
                                                          uint32 atlasSize,
                                                          const ShadowSettings& settings) noexcept {
-    const double unclamped = screenRadius * settings.texelsPerPixel;
-    // fade와 안쪽 0 판정은 local 그림자와 같은 식이다(UE ClampShadowResolution →
-    // CalculateShadowFadeAlpha).
+    // 불투명 물체별 그림자의 해상도를 구해 절반으로 내린다(UE SizeX ÷
+    // GetTranslucentShadowDownsampleFactor).
     LocalShadowResolution result =
-        ComputeLocalShadowResolution(unclamped, resolutionScale, settings);
+        ComputeObjectShadowResolution(screenRadius, resolutionScale, settings);
     if (result.innerResolution == 0) {
-        result.fadeAlpha = 0.0f;
         return result;
     }
 
-    const uint32 maxInner =
-        settings.maxResolution > 2 * ShadowBorder ? settings.maxResolution - 2 * ShadowBorder : 1;
-    // UE ClampShadowRolution(배율 > 1이면 상한 앞, 아니면 뒤).
-    double clamped = unclamped;
-    if (resolutionScale > 1.0f) {
-        clamped *= resolutionScale;
-    }
-
-    clamped = math::Min(clamped, static_cast<double>(maxInner));
-    if (resolutionScale <= 1.0f) {
-        clamped *= resolutionScale;
-    }
-
-    // UE MaxDesiredResolution(정수 — 자름) → 2^(⌈log2⌉ − 1), 상한 → 반투명 ÷ 2.
-    const uint32 desired =
-        math::Max(static_cast<uint32>(clamped), math::Min(settings.minResolution, maxInner));
-    const uint32 log = CeilLogTwo(math::Max(desired, 1u));
-    uint32 opaque = log > 0 ? (1u << (log - 1)) : 1u;
-    opaque = math::Min(opaque, maxInner);
     const uint32 translucentMax = atlasSize > 2 * ShadowBorder ? atlasSize - 2 * ShadowBorder : 1u;
     result.innerResolution =
-        math::Clamp(opaque / TranslucentShadowDownsampleFactor, 1u, translucentMax);
+        math::Clamp(result.innerResolution / TranslucentShadowDownsampleFactor, 1u, translucentMax);
     return result;
 }
 

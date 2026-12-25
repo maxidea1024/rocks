@@ -344,6 +344,78 @@ TEST(SkyAtmosphere_PixelDiskAndAerialPerspective) {
     CHECK(Near(farPixel.transmittance, 0.5, 1.0e-6));
 }
 
+// 시험: 직교 view(53.6절)는 광선이 근평면의 화소 점에서 시작하고 방향이 모두 같다. 공중 원근의
+// 거리는 근평면부터 그 방향으로 재며, 상수가 표지·방향·근평면 거리를 싣는다. 지면보다 낮은 시작점은
+// 지면 + 5 m로 올린다. 원근 view의 시작점은 하늘 카메라 그대로다.
+TEST(SkyAtmosphere_OrthographicViewRays) {
+    const render::RenderSkyAtmosphereDesc atmosphere = UniformAtmosphere();
+    const Vec3d forward(1.0, 0.0, 0.0);
+    const Vec3d camera(0.0, 0.0, 200000.0);
+    render::SkyAtmosphereViewData view =
+        render::ComputeSkyAtmosphereViewData(atmosphere, camera, forward, 0.0);
+    const Vec3d eye = render::SkyAtmosphereRayStartKm(atmosphere, view, 0.7, -0.3);
+    CHECK(Near(eye.x, 0.0, 1.0e-9) && Near(eye.z, view.viewHeightCm * 1.0e-5, 1.0e-6));
+
+    // 폭 10 km·높이 8 km, 근평면은 카메라 앞 1 km·먼 평면은 101 km다(clip x = world y, y = world z,
+    // reversed-Z).
+    const double halfWidth = 500000.0;
+    const double halfHeight = 400000.0;
+    const double nearPlane = 100000.0;
+    const double farPlane = 10100000.0;
+    Mat4d clipToTranslated;
+    clipToTranslated.At(0, 0) = 0.0;
+    clipToTranslated.At(0, 1) = halfWidth;
+    clipToTranslated.At(1, 1) = 0.0;
+    clipToTranslated.At(1, 2) = halfHeight;
+    clipToTranslated.At(2, 0) = nearPlane - farPlane;
+    clipToTranslated.At(2, 2) = 0.0;
+    clipToTranslated.At(3, 0) = farPlane;
+    render::SetSkyAtmosphereOrthographicView(clipToTranslated, view);
+    REQUIRE(view.orthographic);
+    CHECK((view.orthographicDirection - forward).Length() < 1.0e-9);
+    CHECK(Near(view.orthographicNearOffsetKm, 1.0, 1.0e-6));
+    const Vec3d upper = render::SkyAtmosphereRayStartKm(atmosphere, view, 0.5, 0.5);
+    CHECK(Near(upper.x, 1.0, 1.0e-6) && Near(upper.y, 2.5, 1.0e-6));
+    CHECK(Near(upper.z, eye.z + 2.0, 1.0e-6));
+    // 카메라 높이 2 km에서 4 km 아래는 지면 밑이다.
+    const Vec3d lower = render::SkyAtmosphereRayStartKm(atmosphere, view, 0.0, -1.0);
+    CHECK(Near(lower.Length(), atmosphere.bottomRadiusKm + render::SkyCameraAboveGroundKm, 1.0e-6));
+
+    const render::SkyAtmosphereLight absent[render::RenderAtmosphereLightCount] = {};
+    const render::SkyAtmosphereConstants constants =
+        render::ComputeSkyAtmosphereConstants(atmosphere, view, absent);
+    CHECK((constants.atmosphereFlags.x & render::SkyAtmosphereFlagOrthographic) != 0u);
+    CHECK(Near(constants.atmosphereReferentialForward.w, 1.0, 1.0e-6));
+    CHECK(Near(constants.atmosphereReferentialLeft.w, 0.0, 1.0e-6));
+    CHECK(Near(constants.atmosphereReferentialUp.w, 0.0, 1.0e-6));
+    CHECK(Near(constants.atmosphereSkyCameraTranslated.w, 1.0, 1.0e-6));
+
+    // 공중 원근: 근평면의 점은 화면 어디든 기여가 없고, 같은 깊이면 화면 위치와 무관하게 같은
+    // 값이다.
+    Array<float> volume(TestAllocator());
+    REQUIRE(volume.TryResize(static_cast<usize>(render::SkyAerialPerspectiveLutSize) *
+                             render::SkyAerialPerspectiveLutSize *
+                             render::SkyAerialPerspectiveLutDepth * render::SkyLutChannels));
+    const usize sliceValues = static_cast<usize>(render::SkyAerialPerspectiveLutSize) *
+                              render::SkyAerialPerspectiveLutSize * render::SkyLutChannels;
+    for (usize index = 0; index < volume.Size(); ++index) {
+        volume[index] = static_cast<float>(index / sliceValues);
+    }
+
+    const auto sample = [&](double x, double ndcX) noexcept {
+        return render::SampleSkyAerialPerspective(
+            view, volume.View(), Vec3d(x, ndcX * halfWidth, 0.0), ndcX, 0.0,
+            view.aerialPerspectiveStartDepthKm, render::SkyAerialPerspectiveNearFadeInvKm);
+    };
+    const double start = view.aerialPerspectiveStartDepthKm * 1.0e5;
+    CHECK(sample(nearPlane + start, 0.9).x == 0.0);
+    const Vec4d center = sample(nearPlane + start + 2400000.0, 0.0);
+    const Vec4d side = sample(nearPlane + start + 2400000.0, 0.9);
+    // 24 km = 96 km의 1/4이라 비선형 깊이 0.5다(slice 중심 기준 7.5).
+    CHECK(Near(center.x, 7.5, 1.0e-5));
+    CHECK(Near(side.x, center.x, 1.0e-9));
+}
+
 // 시험: 먼 하늘빛 LUT 표본 방향(28.8절 RS5g)은 UE FUniformSphereSamplesBuffer와 같다. 기대값은
 // seed 0xDE4DC0DE의 LCG 분수(첫 쌍 0.7221493721008301·0.3354811668395996, 여덟 번째 쌍
 // 0.8202524185180664·0.857546329498291)를 따로 계산한 것이다. 칸 0은 (i, j) = (0, 0), 칸 1은
