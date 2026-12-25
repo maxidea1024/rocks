@@ -154,8 +154,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // (PP2f), motion blur 타입 여섯(51.6절 PP3b)과 움직임 가시화 PS 둘(PP3d·PP3e), 렌즈·필름 타입
     // 일곱(51.7절 PP4), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), custom stencil 복사 PS(51.9.5절
     // PP6b)와 후처리 머티리얼 PS·입력 복사 PS(51.9.6절 PP6c)가 더해졌다.
-    // 거친 굴절 타입 다섯(53.10절 FU10)이 더해졌다.
-    REQUIRE(types.Size() == 309);
+    // 거친 굴절 타입 다섯(53.10절 FU10)이 더해졌다. 단순 요소 묶음의 깊이 pass PS(39.5f절)가
+    // 더해졌다.
+    REQUIRE(types.Size() == 310);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");

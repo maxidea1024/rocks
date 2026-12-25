@@ -6,8 +6,8 @@ if (args.Length != 2 || args[0] != "--executable" || !File.Exists(args[1]))
     return 2;
 }
 
-// 시험 프로젝트의 최소 기술자다(필수 fileVersion만 — 에셋 명령이 기술자를 읽어 프로젝트가 켠 플러그인을 푼다, UiToolkit 53.7.5절 6항 b).
-const string MinimalProjectDescriptor = "{ \"fileVersion\": 1 }\n";
+// 시험 프로젝트의 최소 기술자다(필수 fileVersion·engineVersion만 — 에셋 명령이 기술자를 읽어 프로젝트가 켠 플러그인을 푼다, UiToolkit 53.7.5절 6항 b).
+const string MinimalProjectDescriptor = "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\" }\n";
 
 string executable = Path.GetFullPath(args[1]);
 string workingDirectory = Path.GetDirectoryName(executable)!;
@@ -457,11 +457,11 @@ try
     Directory.CreateDirectory(linkedPlugin);
     Directory.CreateDirectory(ghostDirectory);
     File.WriteAllText(Path.Combine(linkedPlugin, "LinkedPlugin.rocksproject"),
-        "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"UiInventorySample\", \"enabled\": true } ] }\n");
+        "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { \"name\": \"UiInventorySample\", \"enabled\": true } ] }\n");
     File.WriteAllText(Path.Combine(missingPlugin, "MissingPlugin.rocksproject"),
-        "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"GhostPlugin\", \"enabled\": true } ] }\n");
+        "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { \"name\": \"GhostPlugin\", \"enabled\": true } ] }\n");
     File.WriteAllText(Path.Combine(ghostDirectory, "GhostPlugin.rocksplugin"),
-        "{ \"fileVersion\": 1, \"modules\": [ { \"name\": \"GhostPlugin\", \"type\": \"Runtime\" } ] }\n");
+        "{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1.0\", \"friendlyName\": \"Ghost\", \"modules\": [ { \"name\": \"GhostPlugin\", \"type\": \"Runtime\" } ] }\n");
     Directory.CreateDirectory(noDescriptor);
     Directory.CreateDirectory(outside);
     void WriteContent(string root, string relative, byte[] bytes)
@@ -523,9 +523,10 @@ try
 
     await Check("asset-list empty project", ["asset-list", $"--project={empty}"], 0, "", "");
     // 켠 플러그인: 실행 파일에 실린 견본 플러그인은 조용히 시작하고, 실리지 않은 모듈은 경고 줄을 쓰고 계속한다
-    // (UiToolkit 53.7.5절 6항 b).
-    await Check("asset-list linked plugin", ["asset-list", $"--project={linkedPlugin}"], 0, "", "");
-    await Check("asset-list plugin that is not linked", ["asset-list", $"--project={missingPlugin}"], 0, "",
+    // (UiToolkit 53.7.5절 6항 b). --type이 있어야 타입을 등록하며 플러그인 모듈을 본다.
+    await Check("asset-list linked plugin", ["asset-list", "--type=Skeleton", "--mount=Game", $"--project={linkedPlugin}"], 0, "", "");
+    await Check("asset-list plugin that is not linked",
+        ["asset-list", "--type=Skeleton", "--mount=Game", $"--project={missingPlugin}"], 0, "",
         "asset-list: warning: GhostPlugin: plugin module is not linked into this host");
     await Check("asset-list content is a file", ["asset-list", $"--project={fileContent}"], 1, "", "cannot scan");
     await Check("asset-list help", ["asset-list", "--help"], 0, "usage: asset-list", "");
