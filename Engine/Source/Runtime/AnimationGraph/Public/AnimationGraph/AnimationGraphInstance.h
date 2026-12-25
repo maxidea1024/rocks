@@ -31,9 +31,11 @@
 namespace rocks {
 
 class AnimationStateMachineContext;
+class AnimationTransitionRequests;
 class AnimationValueContext;
 struct AnimationMachineState;
 struct AnimationStateMachine;
+struct AnimationTransitionRequestOptions;
 
 namespace animation_nodes {
 
@@ -141,6 +143,15 @@ public:
     // 지금 상태에 머문 시간(초)이다. 없는 상태 기계면 비어 있다.
     Optional<double> StateSeconds(Name machine) const noexcept;
 
+    // 모든 상태 기계에 전이를 부탁한다(17.2절). 조건의 TransitionRequested 노드가 읽는다.
+    // worldSeconds는 AnimationGraphStep::worldSeconds와 같은 시계의 지금 시각이다. 오류: 빈 이름,
+    // 0 이하이거나 유한하지 않은 lifetime은 InvalidArgument. 그때 아무 데도 넣지 않는다.
+    Result<void> RequestTransition(Name name, const AnimationTransitionRequestOptions& options,
+                                   double worldSeconds) noexcept;
+
+    // 그 이름의 요청을 모두 지운다. 빈 이름이면 전부다.
+    void ClearTransitionRequests(Name name = Name()) noexcept;
+
     // 마지막 갱신에서 바뀐 상태다. 일어난 순서다. 이벤트를 모으지 않는 갱신에서도 모은다. 갱신이
     // 실패하면 지우지 않고 다음에 성공한 갱신의 것과 함께 준다.
     Span<const AnimationStateChange> StateChanges() const noexcept {
@@ -205,7 +216,7 @@ private:
 
     // 이름이 비어 있으면 condition 번호의 상태 기계다. 없으면 nullptr이다.
     const AnimationMachineNode* FindMachine(Name name, uint32 condition) const noexcept;
-    const animation_nodes::StateMachineNode&
+    animation_nodes::StateMachineNode&
     MachineState(const AnimationMachineNode& machine) const noexcept;
     // state가 비어 있으면 지금 상태다.
     Optional<FoundState> FindState(Name machine, Name state, uint32 condition) const noexcept;
@@ -246,6 +257,8 @@ private:
     Array<QueuedClipEvent> events_;
     Array<AnimationStateChange> stateChanges_;
     Array<AnimationStateWarning> stateWarnings_;
+    // 상태 기계가 조건을 계산하는 동안만 그 상태 기계의 요청을 가리킨다.
+    AnimationTransitionRequests* askedRequests_ = nullptr;
     Array<ClipEventHit> clipHits_;
     Array<AnimationBlendEventHit> blendHits_;
     RootMotionAccumulator rootMotion_;

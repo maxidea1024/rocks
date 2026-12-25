@@ -52,6 +52,10 @@ public:
     float StateRemainingSeconds(Name machine, Name state) const noexcept;
     float StateRemainingFraction(Name machine, Name state) const noexcept;
 
+    // 지금 계산하는 조건의 전이가 쓸 수 있는 요청이 와 있는지다(17.2절). 그 전이가 일어나면
+    // 요청을 쓴 것이 된다. 상태 기계의 조건이 아니면 거짓이다.
+    bool IsTransitionRequested(Name name) const noexcept;
+
     // 그래프의 커브 표다. index는 AnimationSettingsReader::ReadReference가 준 번호다.
     const TangentCurve& Curve(uint32 index) const noexcept {
         return frame_.curves[index];

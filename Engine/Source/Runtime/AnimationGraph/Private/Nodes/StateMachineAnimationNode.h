@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../AnimationStateMachine.h"
+#include "../AnimationTransitionRequests.h"
 
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <Base/Types.h>
@@ -26,7 +27,7 @@ public:
     using Settings = AnimationStateMachine;
 
     explicit StateMachineNode(Allocator& allocator) noexcept
-        : states_(allocator), search_(allocator) {
+        : states_(allocator), search_(allocator), requests_(allocator) {
     }
 
     Result<void> Create(const AnimationGraphBinding& binding, const Settings& machine) noexcept;
@@ -60,6 +61,11 @@ public:
         return states_[state].entered;
     }
 
+    // 이 상태 기계에 온 전이 요청이다.
+    AnimationTransitionRequests& Requests() noexcept {
+        return requests_;
+    }
+
 private:
     // 상태 하나의 기억이다.
     struct StateRecord {
@@ -90,12 +96,17 @@ private:
         uint32 state = 0;
         // 다음에 볼 전이의 순서다.
         uint32 next = 0;
+        // 이 분기점으로 들어온 전이와, 그 조건들이 읽은 요청이다. 첫 단계에는 뜻이 없다.
+        uint32 transition = 0;
+        uint64 asked = 0;
     };
 
     struct FoundTransition {
         uint32 transition = 0;
         // 자동 전이가 늦은 시간(초)이다.
         double lateSeconds = 0.0;
+        // 조건이 읽은 요청이다.
+        uint64 asked = 0;
     };
 
     using Context = AnimationStateMachineContext;
@@ -115,6 +126,8 @@ private:
                         const FoundTransition& found, bool blends) noexcept;
     void Enter(AnimationUpdateContext& update, Context& context, const Settings& machine,
                uint32 state) noexcept;
+    // 방금 찾은 길의 조건들이 읽은 요청을 쓴 것으로 친다.
+    void UseRequests(const FoundTransition& found) noexcept;
     // 새 전이가 섞을 시간이다.
     double BlendSeconds(const AnimationMachineTransition& transition,
                         double lateSeconds) const noexcept;
@@ -129,6 +142,7 @@ private:
     Array<StateRecord> states_;
     // 찾기의 스택이다. 분기점의 수보다 하나 많은 자리를 잡아 둔다.
     Array<SearchStep> search_;
+    AnimationTransitionRequests requests_;
     uint64 searchCount_ = 0;
     ActiveTransition active_[AnimationMaxActiveTransitions];
     uint32 activeCount_ = 0;
@@ -142,6 +156,7 @@ private:
     // 경고는 한 번만 낸다. 처음 상태로 되돌려도 남는다.
     bool warnedBlocked_ = false;
     bool warnedTooMany_ = false;
+    bool warnedRequests_ = false;
 };
 
 } // namespace rocks::animation_nodes

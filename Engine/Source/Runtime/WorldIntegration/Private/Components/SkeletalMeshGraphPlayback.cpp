@@ -20,6 +20,9 @@ namespace skeletal_mesh_graph_playback {
 
 constexpr LogCategory LogSkeletalMeshGraphPlayback{"WorldIntegration.SkeletalMeshGraphPlayback"};
 
+// 재생을 기다리는 동안 적어 두는 전이 요청의 수다.
+constexpr usize MaxWaitingRequests = 64;
+
 const char* MissingName(AnimationGraphWarningKind kind) noexcept {
     switch (kind) {
     case AnimationGraphWarningKind::MissingBone:
@@ -107,8 +110,9 @@ Result<uint32> FindDeclared(const AnimationGraphData& data, Name name,
 } // namespace skeletal_mesh_graph_playback
 
 SkeletalMeshGraphPlayback::SkeletalMeshGraphPlayback(Allocator& allocator) noexcept
-    : allocator_(allocator), given_(allocator), values_(allocator), startEvents_(allocator),
-      events_(allocator), startChanges_(allocator), changes_(allocator), pose_(allocator) {
+    : allocator_(allocator), given_(allocator), values_(allocator), waitingRequests_(allocator),
+      startEvents_(allocator), events_(allocator), startChanges_(allocator), changes_(allocator),
+      pose_(allocator) {
 }
 
 // --- 자료 ---
@@ -121,6 +125,7 @@ void SkeletalMeshGraphPlayback::SetData(AssetId asset,
     failedMesh_ = 0;
     reportsInitialParameters_ = true;
     invalidValueReported_ = false;
+    droppedRequestReported_ = false;
 }
 
 void SkeletalMeshGraphPlayback::Release() noexcept {
@@ -233,6 +238,41 @@ Result<void> SkeletalMeshGraphPlayback::FillParameters(
     return Result<void>::Success();
 }
 
+// --- 전이 요청 ---
+
+Result<void> SkeletalMeshGraphPlayback::RequestTransition(
+    Name name, const AnimationTransitionRequestOptions& options, double worldSeconds) noexcept {
+    ROCKS_ASSERT(!name.IsNone() && options.IsValid());
+    if (IsPlaying()) {
+        return Instance().RequestTransition(name, options, worldSeconds);
+    }
+
+    if (waitingRequests_.Size() == skeletal_mesh_graph_playback::MaxWaitingRequests) {
+        (void)waitingRequests_.TryRemoveAt(0);
+        if (!droppedRequestReported_) {
+            droppedRequestReported_ = true;
+            Log::Warning(skeletal_mesh_graph_playback::LogSkeletalMeshGraphPlayback,
+                         "More than {Limit} animation transition requests wait for a graph to "
+                         "start; the oldest ones are dropped",
+                         skeletal_mesh_graph_playback::MaxWaitingRequests);
+        }
+    }
+
+    return waitingRequests_.TryPushBack(WaitingRequest{name, options});
+}
+
+void SkeletalMeshGraphPlayback::ClearTransitionRequests(Name name) noexcept {
+    for (usize index = waitingRequests_.Size(); index-- > 0;) {
+        if (name.IsNone() || waitingRequests_[index].name == name) {
+            (void)waitingRequests_.TryRemoveAt(index);
+        }
+    }
+
+    if (IsPlaying()) {
+        Instance().ClearTransitionRequests(name);
+    }
+}
+
 // --- 재생 ---
 
 bool SkeletalMeshGraphPlayback::CanStart(const SkinnedMeshShared& mesh) const noexcept {
@@ -331,6 +371,13 @@ Result<void> SkeletalMeshGraphPlayback::Update(const AnimationGraphStep& step) n
         return set;
     }
 
+    // 유지 시간은 재생을 시작한 지금부터 잰다.
+    for (const WaitingRequest& request : waitingRequests_) {
+        (void)instance.RequestTransition(request.name, request.options, step.worldSeconds);
+    }
+
+    waitingRequests_.Clear();
+
     auto updated = instance.Update(step);
     if (updated && instance.TakeInvalidValue() && !invalidValueReported_) {
         invalidValueReported_ = true;
@@ -359,6 +406,12 @@ void SkeletalMeshGraphPlayback::ReportStateWarnings(const SkinnedMeshShared& mes
                          "Animation graph {Asset} state machine {Machine} blends more than {Limit} "
                          "transitions at once; the oldest one ended early",
                          asset_, machine.View(), AnimationMaxActiveTransitions);
+            break;
+        case AnimationStateWarningKind::TooManyRequests:
+            Log::Warning(skeletal_mesh_graph_playback::LogSkeletalMeshGraphPlayback,
+                         "Animation graph {Asset} state machine {Machine} received more transition "
+                         "requests than its Max Transition Requests; the oldest one was dropped",
+                         asset_, machine.View());
             break;
         }
     }

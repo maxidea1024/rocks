@@ -79,6 +79,12 @@ Result<void> AnimationGraphCompilation::CheckNodes() noexcept {
             }
         }
 
+        if (type.key == AnimationTransitionRequestedNodeKey) {
+            if (auto checked = CheckRequestName(index, resolved); !checked) {
+                return checked;
+            }
+        }
+
         if (IsStateValueKey(type.key)) {
             if (auto checked = CheckStateValue(index); !checked) {
                 return checked;
@@ -338,6 +344,25 @@ Result<void> AnimationGraphCompilation::CheckReferences(uint32 index, bool& reso
     }
 
     return Result<void>::Success();
+}
+
+Result<void> AnimationGraphCompilation::CheckRequestName(uint32 index, bool& named) noexcept {
+    named = false;
+    auto reader = OpenAnimationNodeProperties(*nodes_[index].type, PropertiesOf(index), allocator_);
+    if (!reader) {
+        return ReportUnless(reader.Error(), Code::InvalidProperties, index, Name(),
+                            "The name of the transition request cannot be read");
+    }
+
+    auto text = reader.Value().ReadText("name");
+    if (!text) {
+        return ReportUnless(text.Error(), Code::InvalidProperties, index, Name(),
+                            "The name of the transition request cannot be read");
+    }
+
+    named = !text.Value().IsEmpty();
+    return named ? Result<void>::Success()
+                 : Report(Code::EmptyName, index, Name(), "The transition request has no name");
 }
 
 Result<void> AnimationGraphCompilation::CheckSlot(uint32 index, bool& named) noexcept {

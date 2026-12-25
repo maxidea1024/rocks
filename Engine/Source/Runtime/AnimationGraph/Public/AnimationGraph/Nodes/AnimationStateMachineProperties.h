@@ -23,9 +23,15 @@ struct AnimationStateMachineProperties {
     // 쓰이지 않다가 다시 쓰이면 입구로 돌아간다.
     ROCKS_PROPERTY(Edit, Category = "State Machine", DisplayName = "Reset When Relevant")
     bool resetOnRelevant = true;
+    // 쓰지 않은 채 남아 있을 수 있는 전이 요청의 수다. 0이면 요청을 받지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "State Machine", DisplayName = "Max Transition Requests",
+                   Min = 0, Max = 64)
+    uint32 maxRequests = 32;
 };
 
 // maxTransitionsPerFrame의 상한이다.
 inline constexpr uint32 AnimationMaxTransitionsPerFrame = 64;
+// maxRequests의 상한이다.
+inline constexpr uint32 AnimationMaxTransitionRequests = 64;
 
 } // namespace rocks

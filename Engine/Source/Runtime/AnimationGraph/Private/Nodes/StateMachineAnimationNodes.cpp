@@ -93,11 +93,13 @@ Result<void> ReadStateMachine(AnimationSettingsReader& reader,
     out.maxTransitionsPerFrame = defaults.maxTransitionsPerFrame;
     out.skipFirstTransition = defaults.skipFirstTransition;
     out.resetOnRelevant = defaults.resetOnRelevant;
+    out.maxRequests = defaults.maxRequests;
     AnimationPropertyFields fields(reader.Properties());
     fields.Count("maxTransitionsPerFrame", 1, AnimationMaxTransitionsPerFrame,
                  out.maxTransitionsPerFrame);
     fields.Bool("skipFirstTransition", out.skipFirstTransition);
     fields.Bool("resetOnRelevant", out.resetOnRelevant);
+    fields.Count("maxRequests", 0, AnimationMaxTransitionRequests, out.maxRequests);
     if (auto read = fields.Finish(); !read) {
         return read;
     }

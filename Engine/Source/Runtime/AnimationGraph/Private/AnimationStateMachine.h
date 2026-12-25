@@ -65,6 +65,7 @@ struct AnimationStateMachine {
     uint32 maxTransitionsPerFrame = 1;
     bool skipFirstTransition = true;
     bool resetOnRelevant = true;
+    uint32 maxRequests = 0;
 
     // AnimationGraphProgram::Machines의 번호다.
     uint32 index = 0;

@@ -50,7 +50,11 @@ Result<void> StateMachineNode::Create(const AnimationGraphBinding& binding,
         return sized;
     }
 
-    return search_.TryReserve(machine.junctionCount + 1);
+    if (auto reserved = search_.TryReserve(machine.junctionCount + 1); !reserved) {
+        return reserved;
+    }
+
+    return requests_.Create(machine.maxRequests, static_cast<uint32>(machine.transitions.Size()));
 }
 
 void StateMachineNode::Reset() noexcept {
@@ -61,6 +65,7 @@ void StateMachineNode::Reset() noexcept {
         state.searched = searched;
     }
 
+    requests_.Clear();
     activeCount_ = 0;
     current_ = 0;
     seconds_ = 0.0;
@@ -88,6 +93,16 @@ Result<void> StateMachineNode::Update(AnimationUpdateContext& update,
     const bool continuesEntry = entering_ != 0 && context.LastSucceededUpdate() < entering_;
     if (started_ && machine.resetOnRelevant && update.IsRestarted() && !continuesEntry) {
         Reset();
+    }
+
+    // 이번에 다루는 시간에 한순간이라도 남아 있던 요청은 본다. 긴 프레임이 요청을 삼키지 않는다.
+    requests_.RemoveExpired(context.WorldSeconds() - update.DeltaSeconds());
+    if (requests_.HasDropped() && !warnedRequests_) {
+        if (auto warned = context.Warn(AnimationStateWarningKind::TooManyRequests); !warned) {
+            return warned;
+        }
+
+        warnedRequests_ = true;
     }
 
     const bool isFirst = !started_ || entering_ != 0;
@@ -161,12 +176,14 @@ StateMachineNode::FindTransition(AnimationUpdateContext& update, Context& contex
         found.transition = outgoing[step.next];
         ++step.next;
         const AnimationMachineTransition& transition = machine.transitions[found.transition];
+        requests_.BeginTransition(found.transition);
         if (!IsReady(update, context, machine, transition, found.lateSeconds)) {
             continue;
         }
 
         const AnimationMachineState& target = machine.states[transition.target];
         if (!target.isJunction) {
+            found.asked = requests_.Asked();
             return Optional<FoundTransition>(found);
         }
 
@@ -177,8 +194,9 @@ StateMachineNode::FindTransition(AnimationUpdateContext& update, Context& contex
         }
 
         junction.searched = searchCount_;
-        if (context.IsTrue(target.condition)) {
-            (void)search_.TryPushBack(SearchStep{transition.target, 0});
+        if (context.IsTrue(target.condition, requests_)) {
+            (void)search_.TryPushBack(
+                SearchStep{transition.target, 0, found.transition, requests_.Asked()});
         }
     }
 
@@ -202,7 +220,7 @@ bool StateMachineNode::IsReady(AnimationUpdateContext& update, Context& context,
     }
 
     if (!transition.automatic) {
-        return context.IsTrue(transition.condition);
+        return context.IsTrue(transition.condition, requests_);
     }
 
     // 분기점으로 가는 전이는 섞지 않으므로 끝까지 기다린다.
@@ -252,6 +270,16 @@ void StateMachineNode::Enter(AnimationUpdateContext& update, Context& context,
     record.enteredWorldSeconds = context.WorldSeconds();
     current_ = state;
     seconds_ = 0.0;
+}
+
+void StateMachineNode::UseRequests(const FoundTransition& found) noexcept {
+    // 찾기가 끝난 스택에는 지금 상태와 지나온 분기점이 남아 있다.
+    for (usize step = 1; step < search_.Size(); ++step) {
+        requests_.Use(search_[step].asked, search_[step].transition);
+    }
+
+    requests_.Use(found.asked, found.transition);
+    requests_.RemoveUsed();
 }
 
 double StateMachineNode::BlendSeconds(const AnimationMachineTransition& transition,
@@ -335,6 +363,7 @@ Result<void> StateMachineNode::Follow(AnimationUpdateContext& update, Context& c
         ++activeCount_;
     }
 
+    UseRequests(found);
     Enter(update, context, machine, transition.target);
     // 이어지는 전이가 목적지의 가중을 본다.
     ComputeWeights(update.Binding(), machine);

@@ -493,6 +493,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationStateMachineProperties::maxRequests",
+      "id": "cdf396da3b004ebf9ba724cc8adfdc68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationStateMachineProperties::maxTransitionsPerFrame",
       "id": "da1a2bc4f7f749daa9f2515ac2b21f40",
       "aliases": [],
@@ -677,6 +684,34 @@
       "kind": "field",
       "name": "rocks::AnimationStateValueProperties::state",
       "id": "83eb8192e02f4c0fb7918daee3332670",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationTransitionRequestOptions::lifetime",
+      "id": "7c2c4e8be58649f08979878158bb797e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationTransitionRequestOptions::overwrite",
+      "id": "53b5dcb4749f44b2ad8270b8e09390f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationTransitionRequestOptions::queue",
+      "id": "c8f56e67afed45e1a4ea3c3def854a8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationTransitionRequestedProperties::name",
+      "id": "0a6868d872ec47a0be06636386df4064",
       "aliases": [],
       "retired": false
     },
@@ -1083,6 +1118,34 @@
       "kind": "type",
       "name": "rocks::AnimationTransitionMode",
       "id": "adf9d95231744214bda6e14d1568b321",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationTransitionOverwrite",
+      "id": "9070ebb400d44da3bd9f8bba764915e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationTransitionQueue",
+      "id": "f6fd7267b81e40729b74673ad6c2b7d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationTransitionRequestOptions",
+      "id": "9cf14b13b74b49aa9d60ec3be9a52f6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationTransitionRequestedProperties",
+      "id": "ad676bb4629c4e9dbdfd9a7f788f740e",
       "aliases": [],
       "retired": false
     },

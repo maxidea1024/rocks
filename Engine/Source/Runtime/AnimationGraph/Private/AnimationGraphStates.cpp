@@ -1,11 +1,14 @@
 #include "AnimationStateMachine.h"
 #include "AnimationStateMachineContext.h"
+#include "AnimationTransitionRequests.h"
 #include "Nodes/StateMachineAnimationNode.h"
 
 #include <AnimationGraph/AnimationGraphInstance.h>
+#include <AnimationGraph/AnimationTransitionRequestOptions.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
 #include <AnimationGraph/AnimationValueContext.h>
 #include <Base/NumericLimits.h>
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 
 // 상태 기계의 상태를 읽고 적는 부분이다(Docs/Design/AnimationGraph 16.7–16.10절).
@@ -44,10 +47,9 @@ const AnimationMachineNode* AnimationGraphInstance::FindMachine(Name name,
     return nullptr;
 }
 
-const animation_nodes::StateMachineNode&
+animation_nodes::StateMachineNode&
 AnimationGraphInstance::MachineState(const AnimationMachineNode& machine) const noexcept {
-    return *static_cast<const animation_nodes::StateMachineNode*>(
-        State(Program().Poses()[machine.pose]));
+    return *static_cast<animation_nodes::StateMachineNode*>(State(Program().Poses()[machine.pose]));
 }
 
 Optional<AnimationGraphInstance::FoundState>
@@ -93,6 +95,27 @@ Optional<double> AnimationGraphInstance::StateSeconds(Name machine) const noexce
     return found != nullptr ? Optional<double>(MachineState(*found).Seconds()) : Optional<double>();
 }
 
+Result<void> AnimationGraphInstance::RequestTransition(
+    Name name, const AnimationTransitionRequestOptions& options, double worldSeconds) noexcept {
+    ROCKS_ASSERT(binding_ && math::IsFinite(worldSeconds));
+    if (name.IsNone() || !options.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const AnimationMachineNode& machine : Program().Machines()) {
+        MachineState(machine).Requests().Add(name, options, worldSeconds);
+    }
+
+    return Result<void>::Success();
+}
+
+void AnimationGraphInstance::ClearTransitionRequests(Name name) noexcept {
+    ROCKS_ASSERT(binding_);
+    for (const AnimationMachineNode& machine : Program().Machines()) {
+        MachineState(machine).Requests().Remove(name);
+    }
+}
+
 // 상태의 재생 가운데 누적 가중이 가장 큰 것의 남은 시간이다(16.8절).
 AnimationRemainingTime AnimationGraphInstance::RemainingTime(const AnimationMachineState& state,
                                                              uint64 enteredUpdate) const noexcept {
@@ -134,8 +157,11 @@ double AnimationStateMachineContext::WorldSeconds() const noexcept {
     return instance_.step_.worldSeconds;
 }
 
-bool AnimationStateMachineContext::IsTrue(const AnimationCondition& condition) noexcept {
+bool AnimationStateMachineContext::IsTrue(const AnimationCondition& condition,
+                                          AnimationTransitionRequests& requests) noexcept {
+    instance_.askedRequests_ = &requests;
     instance_.values_.EvaluateAgain(condition.required, machine_.index);
+    instance_.askedRequests_ = nullptr;
     return instance_.values_.Value(condition.value).AsBool();
 }
 
@@ -207,6 +233,11 @@ float AnimationValueContext::StateRemainingSeconds(Name machine, Name state) con
 
 float AnimationValueContext::StateRemainingFraction(Name machine, Name state) const noexcept {
     return StateRemaining(machine, state).fraction;
+}
+
+bool AnimationValueContext::IsTransitionRequested(Name name) const noexcept {
+    return frame_.instance != nullptr && frame_.instance->askedRequests_ != nullptr &&
+           frame_.instance->askedRequests_->Ask(name);
 }
 
 } // namespace rocks

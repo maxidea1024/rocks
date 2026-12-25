@@ -11,6 +11,7 @@
 namespace rocks {
 
 class AnimationGraphInstance;
+class AnimationTransitionRequests;
 class AnimationUpdateContext;
 
 // 상태 기계 노드가 갱신하는 동안 인스턴스에서 읽고 쓰는 것이다(Docs/Design/AnimationGraph
@@ -26,8 +27,9 @@ public:
     uint64 LastSucceededUpdate() const noexcept;
     double WorldSeconds() const noexcept;
 
-    // 조건을 새로 계산한다.
-    bool IsTrue(const AnimationCondition& condition) noexcept;
+    // 조건을 새로 계산한다. 조건이 전이 요청을 물으면 requests에서 찾는다.
+    bool IsTrue(const AnimationCondition& condition,
+                AnimationTransitionRequests& requests) noexcept;
 
     // 앞 갱신이 끝났을 때의 남은 시간이다. enteredUpdate는 상태에 들어간 갱신의 번호다.
     AnimationRemainingTime RemainingTime(const AnimationMachineState& state,

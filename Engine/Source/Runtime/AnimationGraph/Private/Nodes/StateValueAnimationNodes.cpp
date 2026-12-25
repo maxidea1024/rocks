@@ -7,9 +7,11 @@
 #include <AnimationGraph/Nodes/AnimationStateSecondsProperties.h>
 #include <AnimationGraph/Nodes/AnimationStateValueProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationStateValueProperties.h>
+#include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.h>
 #include <Meta/GeneratedType.h>
 
-// 상태 기계의 상태를 값으로 읽는 노드다(Docs/Design/AnimationGraph 16.7절).
+// 상태 기계의 상태와 전이 요청을 값으로 읽는 노드다(Docs/Design/AnimationGraph 16.7·17.2절).
 namespace rocks::animation_nodes {
 namespace {
 
@@ -71,6 +73,52 @@ StateValueNode(StringView key, StringView displayName, AnimationValueFn evaluate
     return type;
 }
 
+// --- 전이 요청 ---
+
+constexpr AnimationNodePin TransitionRequestedPins[] = {
+    AnimationOutputPin("Value", AnimationPinType::Bool),
+};
+
+struct TransitionRequestedSettings {
+    Name name;
+};
+
+Result<void> ReadTransitionRequested(AnimationSettingsReader& reader,
+                                     TransitionRequestedSettings& out) noexcept {
+    auto name = reader.ReadName("name");
+    if (!name) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    if (name.Value().IsNone()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    out.name = name.Value();
+    return Result<void>::Success();
+}
+
+void EvaluateTransitionRequested(AnimationValueContext& context, const void* settings, ValueInputs,
+                                 ValueOutputs outputs) noexcept {
+    const auto& request = *static_cast<const TransitionRequestedSettings*>(settings);
+    outputs[0] = AnimationValueSlot::FromBool(context.IsTransitionRequested(request.name));
+}
+
+constexpr AnimationNodeType TransitionRequestedNode() noexcept {
+    AnimationNodeType type =
+        ValueNode(AnimationTransitionRequestedNodeKey, "Transition Requested", "State Machine",
+                  TransitionRequestedPins, &EvaluateTransitionRequested,
+                  "True while a transition request with this name is waiting. The transition uses "
+                  "the request when it happens.");
+    type.placement = AnimationNodePlacement::Conditions;
+    type.properties = &GeneratedType<AnimationTransitionRequestedProperties>::Schema;
+    type.settingsSize = sizeof(TransitionRequestedSettings);
+    type.settingsAlign = alignof(TransitionRequestedSettings);
+    type.readSettings =
+        &ReadAnimationSettings<TransitionRequestedSettings, &ReadTransitionRequested>;
+    return type;
+}
+
 constexpr AnimationNodeType StateValueTable[] = {
     StateValueNode<&ReadStateSeconds>(AnimationStateSecondsNodeKey, "Time in State",
                                       &EvaluateStateSeconds,
@@ -90,6 +138,7 @@ constexpr AnimationNodeType StateValueTable[] = {
         &EvaluateStateValue<&AnimationValueContext::StateRemainingFraction>,
         &GeneratedType<AnimationStateValueProperties>::Schema,
         "The part of the playback of the state that is left, from 0 to 1."),
+    TransitionRequestedNode(),
 };
 
 } // namespace

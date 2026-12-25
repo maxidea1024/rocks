@@ -22,6 +22,8 @@ public:
         notEvaluated += message.Contains("could not be evaluated", Exact) ? 1 : 0;
         notLoaded += message.Contains("failed to load", Exact) ? 1 : 0;
         tooManyTransitions += message.Contains("transitions at once", Exact) ? 1 : 0;
+        tooManyRequests += message.Contains("than its Max Transition Requests", Exact) ? 1 : 0;
+        droppedRequests += message.Contains("transition requests wait for a graph", Exact) ? 1 : 0;
         entryBlocked += message.Contains("cannot leave the junction it starts at", Exact) ? 1 : 0;
         return Result<void>::Success();
     }
@@ -35,6 +37,8 @@ public:
     uint32 notLoaded = 0;
     uint32 entryBlocked = 0;
     uint32 tooManyTransitions = 0;
+    uint32 tooManyRequests = 0;
+    uint32 droppedRequests = 0;
 };
 
 // 시험 동안의 기록을 GraphLogs로 보낸다. 앞 시험이 남긴 기록은 먼저 버린다. rig보다 먼저 만든다.

@@ -39,5 +39,6 @@ inline constexpr StringView AnimationStateRemainingSecondsNodeKey =
     "Animation.StateRemainingSeconds";
 inline constexpr StringView AnimationStateRemainingFractionNodeKey =
     "Animation.StateRemainingFraction";
+inline constexpr StringView AnimationTransitionRequestedNodeKey = "Animation.TransitionRequested";
 
 } // namespace rocks

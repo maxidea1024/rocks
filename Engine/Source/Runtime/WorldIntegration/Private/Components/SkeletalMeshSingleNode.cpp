@@ -60,6 +60,9 @@ void SkeletalMeshComponent::RefreshMainPlayback() noexcept {
     if (holdsGraph_ && !playsGraph()) {
         CloseAnimationGraph(true);
         ShowRemainingPose();
+    } else if (graphPlayback_ && animationMode_ != rocks::AnimationMode::AnimationGraph) {
+        // 등록하기 전에 방식을 바꿨다.
+        graphPlayback_->ForgetTransitionRequests();
     }
 
     RefreshSingleNode();

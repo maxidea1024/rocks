@@ -80,6 +80,7 @@ SkeletalMeshComponent::SetAnimationGraph(const SoftObjectRef<AnimationGraph>& gr
     if (changesGraph) {
         if (graphPlayback_) {
             graphPlayback_->ForgetParameters();
+            graphPlayback_->ForgetTransitionRequests();
         }
 
         // 지금 보이는 pose와 관성은 그대로 둔다. 새 그래프의 첫 pose가 이어받는다.
@@ -273,6 +274,33 @@ Optional<double> SkeletalMeshComponent::AnimationStateSeconds(Name machine) cons
                                      : Optional<double>();
 }
 
+// --- 전이 요청(17.2절) ---
+
+Result<void> SkeletalMeshComponent::RequestAnimationTransition(
+    Name name, const AnimationTransitionRequestOptions& options) noexcept {
+    if (name.IsNone() || !options.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (animationMode_ != rocks::AnimationMode::AnimationGraph || animationGraph_.IsNull()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto ensured = EnsureGraphPlayback(); !ensured) {
+        return ensured;
+    }
+
+    // 등록하기 전에는 World가 없다. 그때는 첫 갱신의 시각을 쓴다.
+    const double now = IsAnimationGraphPlaying() ? GetWorld().Clock().GameTimeSeconds() : 0.0;
+    return graphPlayback_->RequestTransition(name, options, now);
+}
+
+void SkeletalMeshComponent::ClearAnimationTransitionRequests(Name name) noexcept {
+    if (graphPlayback_) {
+        graphPlayback_->ClearTransitionRequests(name);
+    }
+}
+
 // --- 수명(15.5절) ---
 
 void SkeletalMeshComponent::OpenAnimationGraph() noexcept {
@@ -287,6 +315,10 @@ void SkeletalMeshComponent::OpenAnimationGraph() noexcept {
 void SkeletalMeshComponent::CloseAnimationGraph(bool broadcastEnded) noexcept {
     holdsGraph_ = false;
     ReleaseGraphLoad();
+    if (graphPlayback_) {
+        graphPlayback_->ForgetTransitionRequests();
+    }
+
     if (!graphPlayback_ || !graphPlayback_->Data()) {
         return;
     }

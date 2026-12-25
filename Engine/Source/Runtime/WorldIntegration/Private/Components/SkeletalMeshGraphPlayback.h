@@ -5,6 +5,7 @@
 #include <AnimationGraph/AnimationGraphInstance.h>
 #include <AnimationGraph/AnimationGraphStep.h>
 #include <AnimationGraph/AnimationStateChange.h>
+#include <AnimationGraph/AnimationTransitionRequestOptions.h>
 #include <AnimationGraph/AnimationValueSlot.h>
 #include <AnimationRuntime/Pose.h>
 #include <AnimationRuntime/QueuedClipEvent.h>
@@ -75,6 +76,20 @@ public:
         reportsInitialParameters_ = true;
     }
 
+    // --- 전이 요청(17.2절) ---
+
+    // 상태 기계에 전이를 부탁한다. 재생 중이 아니면 적어 두었다가 첫 갱신에 넣는다. 적어 둔 것이
+    // 너무 많으면 가장 오래된 것을 버리고 Warning을 낸다. 오류: 할당 실패. 계약(ROCKS_ASSERT):
+    // name이 비어 있지 않고 options.IsValid()다.
+    Result<void> RequestTransition(Name name, const AnimationTransitionRequestOptions& options,
+                                   double worldSeconds) noexcept;
+    // 그 이름의 요청을 모두 지운다. 빈 이름이면 전부다. 적어 둔 것도 지운다.
+    void ClearTransitionRequests(Name name) noexcept;
+    // 적어 둔 요청을 버린다(그래프나 재생 방식을 바꿨을 때).
+    void ForgetTransitionRequests() noexcept {
+        waitingRequests_.Clear();
+    }
+
     // --- 재생 ---
 
     // 인스턴스가 있는지다.
@@ -100,7 +115,7 @@ public:
     const AnimationGraphInstance& Instance() const noexcept;
     const AnimationGraphBinding& Binding() const noexcept;
 
-    // 파라미터를 넣고 갱신한다. 오류: AnimationGraphInstance::Update와 같다.
+    // 파라미터와 적어 둔 전이 요청을 넣고 갱신한다. 오류: AnimationGraphInstance::Update와 같다.
     Result<void> Update(const AnimationGraphStep& step) noexcept;
     // 방금 갱신에서 상태 기계가 알린 것을 Warning 로그로 낸다.
     void ReportStateWarnings(const SkinnedMeshShared& mesh) const noexcept;
@@ -144,6 +159,11 @@ public:
                           Span<Transform3f> local, CurveSet& curves) noexcept;
 
 private:
+    struct WaitingRequest {
+        Name name;
+        AnimationTransitionRequestOptions options;
+    };
+
     Result<void> FindBinding(const SharedPtr<const SkinnedMeshShared>& mesh) noexcept;
     Result<void> FillParameters(const SkinnedMeshShared& mesh,
                                 Span<const AnimationGraphParameterValue> initial) noexcept;
@@ -162,6 +182,9 @@ private:
     Array<AnimationValueSlot> values_;
     bool reportsInitialParameters_ = true;
     bool invalidValueReported_ = false;
+    // 재생을 기다리는 전이 요청이다. 온 순서다.
+    Array<WaitingRequest> waitingRequests_;
+    bool droppedRequestReported_ = false;
 
     Array<QueuedClipEvent> startEvents_;
     Array<QueuedClipEvent> events_;

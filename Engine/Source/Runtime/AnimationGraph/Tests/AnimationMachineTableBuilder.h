@@ -25,6 +25,7 @@ struct MachineOptions {
     uint32 maxTransitions = 3;
     bool skipFirstTransition = true;
     bool resetOnRelevant = true;
+    uint32 maxRequests = 32;
 };
 
 struct StateOptions {
@@ -170,7 +171,8 @@ struct MachineBuilder {
             return writer.WriteText("name", options.name) &&
                    writer.WriteInteger("maxTransitionsPerFrame", options.maxTransitions) &&
                    writer.WriteBool("skipFirstTransition", options.skipFirstTransition) &&
-                   writer.WriteBool("resetOnRelevant", options.resetOnRelevant);
+                   writer.WriteBool("resetOnRelevant", options.resetOnRelevant) &&
+                   writer.WriteInteger("maxRequests", options.maxRequests);
         });
 
         AnimationProgramMachine machine;

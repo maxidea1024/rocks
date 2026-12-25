@@ -2,6 +2,8 @@
 
 #include <AnimationGraph/AnimationGraphRole.h>
 #include <AnimationGraph/AnimationProgramLimits.h>
+#include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/RandomStream.h>
 #include <Platform/PlatformMath.h>
@@ -361,6 +363,28 @@ TEST(AnimationProgramMachine_MachineNamesAreUnique) {
                 }));
         }));
     }
+}
+
+// 요청의 수는 0에서 상한까지이고, 요청을 읽는 노드에는 이름이 있어야 한다.
+TEST(AnimationProgramMachine_TransitionRequests) {
+    GraphTestEnv env;
+    REQUIRE(env.ready);
+    const auto rejects = [&](uint32 count, StringView name) noexcept {
+        return IsCorrupt(env, [&](MachineTables& t) noexcept {
+            t.tables.poses[2].properties = t.Append(
+                t.Record<AnimationStateMachineProperties>([&](NodePropertyWriter& writer) noexcept {
+                    return writer.WriteText("name", "Inner") &&
+                           writer.WriteInteger("maxRequests", count);
+                }));
+            (void)t.Command(AnimationTransitionRequestedNodeKey, {});
+            t.CommandProperties<AnimationTransitionRequestedProperties>(
+                [&](NodePropertyWriter& writer) noexcept {
+                    return writer.WriteText("name", name).IsOk();
+                });
+        });
+    };
+    CHECK(!rejects(0, "Go") && !rejects(AnimationMaxTransitionRequests, "Go"));
+    CHECK(rejects(AnimationMaxTransitionRequests + 1, "Go") && rejects(1, ""));
 }
 
 // 상태의 pose 공간은 모두 같다.

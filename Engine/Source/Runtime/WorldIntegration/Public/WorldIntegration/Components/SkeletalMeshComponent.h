@@ -5,6 +5,7 @@
 #include <Animation/RootMotionMode.h>
 #include <AnimationGraph/AnimationGraph.h>
 #include <AnimationGraph/AnimationStateChange.h>
+#include <AnimationGraph/AnimationTransitionRequestOptions.h>
 #include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
@@ -937,6 +938,27 @@ public:
     // 사용 예: AnimationStateChange.h.
     ROCKS_PROPERTY(Category = "Animation", Params = "mesh,change")
     Event<WeakObjectRef<SkeletalMeshComponent>, const AnimationStateChange&> animationStateChanged;
+
+    // 상태 기계에 전이를 부탁한다(UE RequestTransitionEvent). 조건 그래프의 Transition Requested
+    // 노드가 읽고, 전이가 일어나면 사라진다. 점프 버튼처럼 한순간의 일을 놓치지 않고 두 번 쓰지도
+    // 않게 한다. 요청은 options.lifetime 동안 월드 시간으로 남는다.
+    //
+    // 그래프를 로드하기 전에도 부를 수 있다. 그때는 적어 두었다가 재생을 시작할 때 넣고, 유지
+    // 시간도 그때부터 잰다. 다른 그래프를 넣거나 모드를 바꾸면 사라진다.
+    //
+    // 사용 예:
+    //   (void)mesh.RequestAnimationTransition(jumpName);       // 버튼을 누른 순간 한 번
+    //
+    // 오류: 빈 이름, 0 이하이거나 유한하지 않은 lifetime은 InvalidArgument, 그래프를 넣지 않았거나
+    // 모드가 AnimationGraph가 아니면 NotReady, 할당 실패. 그런 이름을 읽는 조건이 없는 것은 오류가
+    // 아니다.
+    Result<void>
+    RequestAnimationTransition(Name name,
+                               const AnimationTransitionRequestOptions& options = {}) noexcept;
+
+    // 아직 쓰지 않은 그 이름의 요청을 모두 지운다. 빈 이름이면 전부다(UE ClearTransitionEvents,
+    // ClearAllTransitionEvents).
+    void ClearAnimationTransitionRequests(Name name = Name()) noexcept;
 
     // 그래프 로드 통지가 사본을 넣는다(시험과 AssetManager 없는 호스트도 부른다). 앞 사본의 구간
     // 이벤트를 끝내고, 메시가 있으면 바로 시작한다. 재생하지 못하면 Error 로그를 내고 참조 pose로

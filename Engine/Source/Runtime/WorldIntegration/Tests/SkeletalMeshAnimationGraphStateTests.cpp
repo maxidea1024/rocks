@@ -2,6 +2,9 @@
 
 #include <AnimationGraph/AnimationStateChange.generated.h>
 #include <AnimationGraph/AnimationStateChange.h>
+#include <AnimationGraph/AnimationTransitionRequestOptions.h>
+#include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.h>
 #include <AnimationGraph/Tests/AnimationMachineTableBuilder.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
@@ -9,7 +12,7 @@
 #include <Base/InitializerList.h>
 
 // 컴포넌트가 재생하는 상태 기계다(Docs/Design/AnimationGraph 16.10·16.11절): 상태를 묻는 함수,
-// animationStateChanged, 그래프의 알림, 월드 시간, 경고.
+// animationStateChanged, 그래프의 알림, 월드 시간, 전이 요청, 경고.
 namespace rocks::test {
 namespace skeletal_mesh_animation_graph_state_tests_file {
 
@@ -17,6 +20,7 @@ using namespace graph_component_fixture;
 using animation_graph_test::ConstantBool;
 using animation_graph_test::MachineBuilder;
 using animation_graph_test::MainMachine;
+using animation_graph_test::MakeCondition;
 using animation_graph_test::TransitionOptions;
 
 // Calm의 클립에 step이 있는 시각이다.
@@ -33,6 +37,8 @@ struct StateGraphSpec {
     bool startsBlocked = false;
     // Fast에서 End로 늘 넘어간다. 한 프레임에 상태 둘을 지난다.
     bool chains = false;
+    // Go를 요청해도 Calm에서 Fast로 간다. 섞지 않는다.
+    bool takesRequests = false;
 };
 
 // 늘 다음 상태로 넘어가는 줄의 길이다. 상태의 이름은 S0, S1, …이다.
@@ -80,6 +86,16 @@ struct StateRig : GraphRig {
         (void)machine.Go(second, first, rest, back);
         if (spec.chains) {
             (void)machine.Go(second, last, ConstantBool(t, true), back);
+        }
+
+        if (spec.takesRequests) {
+            const uint32 command = t.Command(AnimationTransitionRequestedNodeKey, {});
+            t.CommandProperties<AnimationTransitionRequestedProperties>(
+                [](NodePropertyWriter& writer) noexcept {
+                    return writer.WriteText("name", "Go").IsOk();
+                });
+            (void)machine.Go(first, second,
+                             MakeCondition(t, TableBuilder::Result(command), {command}), back);
         }
 
         uint32 entry = first;
@@ -226,6 +242,31 @@ struct StateRig : GraphRig {
         return With([&](SkeletalMeshComponent& c) noexcept {
             return !c.CurrentAnimationState(machine) && !c.AnimationStateWeight(machine, state) &&
                    !c.AnimationStateSeconds(machine);
+        });
+    }
+
+    ErrorCode RequestError(StringView name, float lifetime = 0.2f) noexcept {
+        AnimationTransitionRequestOptions options;
+        options.lifetime = lifetime;
+        const Name request = name.IsEmpty() ? Name{} : N(name);
+        ErrorCode error = ErrorCode::OutOfMemory;
+        (void)With([&](SkeletalMeshComponent& c) noexcept {
+            error = ErrorOf(c.RequestAnimationTransition(request, options));
+            return true;
+        });
+        return error;
+    }
+
+    bool Request(StringView name) noexcept {
+        return RequestError(name) == ErrorCode::None;
+    }
+
+    // 빈 이름이면 모두 지운다.
+    bool ClearRequests(StringView name) noexcept {
+        const Name request = name.IsEmpty() ? Name{} : N(name);
+        return With([&](SkeletalMeshComponent& c) noexcept {
+            c.ClearAnimationTransitionRequests(request);
+            return true;
         });
     }
 
@@ -431,6 +472,100 @@ TEST(SkeletalMeshGraphState_ReentryUsesWorldTime) {
     REQUIRE(clock.GameTimeSeconds() >= start + Reentry);
     REQUIRE(rig.Tick(ShortFrame));
     CHECK(rig.IsIn("Fast"));
+}
+
+TEST(SkeletalMeshGraphState_TransitionRequest) {
+    StateRig rig;
+    StateGraphSpec spec;
+    spec.takesRequests = true;
+    REQUIRE(rig.PlayStates(spec) && rig.Tick(ShortFrame));
+    REQUIRE(rig.Request("Go") && rig.ClearRequests("Go") && rig.Tick(ShortFrame));
+    CHECK(rig.IsIn("Calm"));
+    REQUIRE(rig.Request("Go") && rig.ClearRequests("Else") && rig.Tick(ShortFrame));
+    CHECK(rig.IsIn("Fast"));
+    // 한 번 쓰면 사라진다.
+    REQUIRE(rig.Set("Rest", true) && rig.Tick(ShortFrame) && rig.Tick(ShortFrame));
+    CHECK(rig.IsIn("Calm"));
+}
+
+TEST(SkeletalMeshGraphState_TransitionRequestErrors) {
+    StateRig rig;
+    REQUIRE(rig.ready);
+    CHECK(rig.RequestError("Go") == ErrorCode::NotReady);
+    REQUIRE(rig.SetGraph());
+    CHECK(rig.RequestError("") == ErrorCode::InvalidArgument);
+    CHECK(rig.RequestError("Go", 0.0f) == ErrorCode::InvalidArgument);
+    CHECK(rig.RequestError("Go") == ErrorCode::None);
+    REQUIRE(rig.SetPlayMode(AnimationMode::AnimationSingleNode));
+    CHECK(rig.RequestError("Go") == ErrorCode::NotReady);
+}
+
+// 로드하기 전의 요청은 재생을 시작할 때 쓴다. 유지 시간도 그때부터 잰다.
+TEST(SkeletalMeshGraphState_TransitionRequestBeforeLoad) {
+    enum class Act : uint8 {
+        None,
+        WaitLong,
+        Clear,
+        OtherGraph,
+        OtherMode
+    };
+    for (const Act act : {Act::None, Act::WaitLong, Act::Clear, Act::OtherGraph, Act::OtherMode}) {
+        StateRig rig;
+        StateGraphSpec spec;
+        spec.takesRequests = true;
+        REQUIRE(rig.ready && rig.SetGraph() && rig.Request("Go"));
+        bool keeps = false;
+        switch (act) {
+        case Act::None:
+            keeps = true;
+            break;
+        case Act::WaitLong:
+            keeps = true;
+            for (uint32 frame = 0; frame < 32; ++frame) {
+                REQUIRE(rig.fixture.world->Tick(1.0 / 32.0));
+            }
+
+            break;
+        case Act::Clear:
+            REQUIRE(rig.ClearRequests(""));
+            break;
+        case Act::OtherGraph:
+            REQUIRE(rig.SetGraph(OtherGraphAsset) && rig.SetGraph());
+            break;
+        case Act::OtherMode:
+            REQUIRE(rig.SetPlayMode(AnimationMode::AnimationSingleNode) &&
+                    rig.SetPlayMode(AnimationMode::AnimationGraph));
+            break;
+        }
+
+        REQUIRE(rig.UseGraph(rig.NewStateGraph(spec)));
+        CHECK(rig.IsIn(keeps ? "Fast" : "Calm"));
+    }
+}
+
+// 받지 못한 요청은 한 번만 알린다.
+TEST(SkeletalMeshGraphState_DroppedRequestsAreLoggedOnce) {
+    // 기억하는 수와 상태 기계가 받는 수보다 많다.
+    constexpr uint32 Requests = 80;
+    GraphLogCapture log;
+    StateRig rig;
+    StateGraphSpec spec;
+    spec.takesRequests = true;
+    REQUIRE(log.ready && rig.ready && rig.SetGraph());
+    const auto requestMany = [&]() noexcept {
+        bool requested = true;
+        for (uint32 request = 0; request < Requests; ++request) {
+            requested = rig.Request("Else") && requested;
+        }
+
+        return requested;
+    };
+    REQUIRE(requestMany());
+    CHECK(log.Pumped().droppedRequests == 1);
+    REQUIRE(rig.UseGraph(rig.NewStateGraph(spec)));
+    CHECK(log.Pumped().tooManyRequests == 1);
+    REQUIRE(requestMany() && rig.Tick(ShortFrame));
+    CHECK(log.Pumped().droppedRequests == 1 && log.Pumped().tooManyRequests == 1);
 }
 
 // 막힌 입구는 한 번만 알린다.

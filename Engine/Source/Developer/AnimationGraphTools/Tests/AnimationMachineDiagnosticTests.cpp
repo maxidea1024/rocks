@@ -3,6 +3,8 @@
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraph/Nodes/AnimationStateValueProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationStateValueProperties.h>
+#include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.h>
 #include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.h>
 #include <Core/Text/StringBuilder.h>
@@ -350,6 +352,27 @@ TEST(AnimationMachineDiagnostics_StateValues) {
         scene.Add(AnimationStateWeightNodeKey, env.Save(AnimationStateValueProperties()));
     scene.AddWeightOutput(value, "Value");
     CHECK(scene.FailsOnlyWith(Code::UnknownStateMachine, value));
+}
+
+TEST(AnimationMachineDiagnostics_TransitionRequestName) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    for (const StringView name : {StringView("Go"), StringView("")}) {
+        TwoStateDocument scene(env, {}, TestCondition::None);
+        AnimationTransitionRequestedProperties properties;
+        if (!name.IsEmpty()) {
+            properties.name = env.N(name);
+        }
+
+        const Guid requested =
+            scene.AddTo(scene.go.graph, AnimationTransitionRequestedNodeKey, env.Save(properties));
+        scene.ConnectIn(scene.go.graph, requested, "Value", scene.go.result, "Result");
+        if (name.IsEmpty()) {
+            CHECK(scene.FailsOnlyWith(Code::EmptyName, requested, scene.go.graph));
+        } else {
+            CHECK(scene.Compile());
+        }
+    }
 }
 
 TEST(AnimationMachineDiagnostics_ResultsOfSubgraphs) {

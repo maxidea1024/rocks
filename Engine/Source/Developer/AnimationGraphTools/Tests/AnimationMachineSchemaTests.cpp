@@ -297,6 +297,7 @@ TEST(AnimationMachineSchema_Placement) {
         {AnimationStateEntryNodeKey, false, true, false},
         {AnimationStateTransitionNodeKey, false, true, false},
         {AnimationConditionOutputNodeKey, false, false, true},
+        {AnimationTransitionRequestedNodeKey, false, false, true},
         {nodegraph::RerouteNodeTypeName, true, false, true},
         {nodegraph::CollapsedNodeTypeName, true, false, true},
     };

@@ -308,6 +308,7 @@ private:
     Result<void> CheckReferences(uint32 index, bool& resolved) noexcept;
     // 이름을 읽을 수 없거나 비었으면 진단하고 named를 거짓으로 한다.
     Result<void> CheckSlot(uint32 index, bool& named) noexcept;
+    Result<void> CheckRequestName(uint32 index, bool& named) noexcept;
     Result<void> CheckSettings(uint32 index) noexcept;
     Result<void> CheckPoseUses() noexcept;
     Result<void> CheckPoseSpaces() noexcept;
