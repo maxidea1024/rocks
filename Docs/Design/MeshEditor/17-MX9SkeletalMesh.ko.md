@@ -21,8 +21,10 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 | MX9f2 | morph target 이름 바꾸기·지우기(17.10절) | MX9f1 |
 | MX9f3a | 파일에서 넣은 morph target의 기록과 원본 쓰기, 재임포트가 남기는 일(17.10절) | MX9f2 |
 | MX9f3b | morph target 임포트·재임포트의 단추, 메뉴, 흐름(17.10절) | MX9f3a |
-| MX9g | Anim Curves(스켈레톤 커브 정보 편집) | MX9a |
-| MX9h | Find/Replace(소켓·커브 이름) | MX9c, MX9g |
+| MX9g1 | 메시의 커브 정보 데이터와 런타임(17.11절) | MX9a |
+| MX9g2 | Anim Curves 탭과 고른 커브의 Details(17.11절) | MX9g1, MX9c2 |
+| MX9g3 | 메시 커브 정보의 Unreal 교환(17.11절) | MX9g1 |
+| MX9h | Find/Replace(소켓·커브 이름) | MX9c, MX9g2 |
 | MX9i | 에셋 가족 줄, Toolbox | 스켈레톤·애니메이션 편집기(EditorAnimation) |
 
 만들지 않고 미루는 것과 까닭이다.
@@ -37,7 +39,7 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 ## 17.2 결정
 
 - **MXD36 두 에셋.** 본 계층은 메시와 스켈레톤이 저마다 갖고, 소켓도 둘 다 가질 수 있다. 트리는 메시의 본을 바탕으로 하고, 스켈레톤에만 있는 본도 보인다(UE는 스켈레톤의 본을 모두 보이고 메시에 없는 본을 흐리게 그린다). 메시에 스켈레톤이 없으면 메시의 본과 메시 소켓만 보이고 스켈레톤을 고치는 명령은 꺼진다.
-- **MXD37 두 에셋의 편집.** 소켓과 가상 본, 커브 정보는 편집 필드로 드러난 값이 아니다. 그러므로 `EditRecorded`로 고칠 에셋의 객체만 기록하고 쓴다(11.4절 1과 같은 길). 스켈레톤을 고치면 스켈레톤 패키지가 dirty가 된다. 메시 창의 Save는 메시만 저장한다. UE도 같다. 스켈레톤이 읽기 전용이면 스켈레톤 명령만 꺼진다.
+- **MXD37 두 에셋의 편집.** 소켓과 가상 본, 커브 정보는 편집 필드로 드러난 값이 아니다. 그러므로 `EditRecorded`로 고칠 에셋의 객체만 기록하고 쓴다(11.4절 1과 같은 길). 스켈레톤을 고치면 스켈레톤 패키지가 dirty가 된다. 메시 창의 Save는 메시만 저장한다. UE도 같다. 스켈레톤이 읽기 전용이면 스켈레톤 명령만 꺼진다. 메시 창의 Anim Curves는 메시의 커브 정보를 고친다(17.11절).
 - **MXD38 고르기.** 본·가상 본·소켓은 번호가 아니라 종류와 이름, 어느 에셋의 것인지로 고른다. 문서가 바뀌면 이름으로 다시 찾는다. 고르기는 실행 취소 대상이 아니다(MX8d와 같다). UE의 selection도 이름으로 되찾는다(`SK/SSkeletonTree.cpp` FScopedSavedSelection).
 - **MXD39 섹션 고르기와의 관계.** viewport의 클릭은 본과 소켓이 먼저, 섹션이 다음이다. 클릭은 앞에 고른 본·소켓과 섹션 강조를 모두 지우고 누른 것 하나만 고른다(UE `HandleClick`이 먼저 모두 지운다). 빈 곳을 누르면 아무것도 고르지 않은 채가 된다. Ctrl로 본·소켓을 더하거나 뺄 때는 아무것도 지우지 않는다. Ctrl을 누르고 본·소켓이 아닌 곳을 누르면 아무 일도 없다. Skeleton 탭에서 고를 때는 섹션 강조가 그대로다.
 - **MXD40 표시 설정의 자리.** 본 그리기 종류, 로컬 축, 여러 색, 트리의 거르기 옵션(펼친 채 거르기·부모 숨기기·본 번호)은 사용자 설정(`SkeletonViewSettings`)에 저장한다. UE의 `UPersonaOptions`에 있는 값이다. 소켓 보기와 본 이름은 창마다 있고 처음은 꺼져 있다. 본 거르기(All 등)와 소켓 거르기도 창을 열 때마다 처음 값이다(UE와 같다). 본 크기는 메시 에셋에 있다(17.5절 5).
@@ -294,3 +296,43 @@ MX9f3a는 데이터(기록, 원본 쓰기, 재임포트가 morph를 남기는 �
 - 목록: 찾기와 강조, 다시 읽어도 남는 고르기, 화면에 없는 morph의 꺼진 칸, 메뉴와 복사.
 - 이름 바꾸기와 지우기: 모든 LOD, 속성 차례, 겹친 이름, 실행 취소. 임포트: 토폴로지 거절, 이름, 기록, 재임포트 셋이 남기는 것과 빠지는 것, 메뉴의 조건, 없는 파일을 묻기.
 - self-test 캡처: `SkeletalMeshMorphTargets.ppm`(가중치를 쓴 행과 화면에 없어 꺼진 행).
+
+## 17.11 MX9g — Anim Curves
+
+UE 근거는 `PE/SAnimCurveMetadataEditor.cpp`, `AnimCurveMetadata.h`, `EditorAnimCurveBoneLinks.h`, `BoneContainer.cpp` `CacheRequiredAnimCurves`다.
+
+### MX9g1 — 데이터와 런타임
+
+1. **어느 에셋인가.** UE의 커브 정보(`UAnimCurveMetaData`)는 스켈레톤과 스킨 메시에 저마다 있다. 스킨 메시 편집기의 탭은 메시의 것을, 스켈레톤 편집기의 탭은 스켈레톤의 것을 고친다(`SkeletalMeshEditorMode.cpp` 48행이 편집하는 메시를 넘긴다). Rocks에는 스켈레톤의 것(`Skeleton::curves`)만 있었다. `SkeletalMesh::curves`(`Array<SkeletonCurveInfo>`)를 더한다. 쿠킹 뒤에도 남는다.
+2. **런타임.** morph 커브 이름은 스켈레톤의 morph 표시와 메시의 morph 표시를 합친 것이다(엔진 런타임 38.5절). 메시의 연결 본과 Max LOD는 UE처럼 저장만 하고 런타임이 쓰지 않는다.
+3. **검사.** 로드 때 막지 않는다. 메시 소켓과 같다. 이름이 겹치면 앞의 것이 이기고, 뒤의 것은 다음에 고칠 때 빠진다. 스켈레톤에 없는 연결 본은 그대로 남기고 화면에 이름을 보인다.
+4. **재임포트.** 메시의 커브 정보는 그대로 남는다.
+
+### MX9g2 — 탭과 Details
+
+1. **탭.** 오른쪽 위 묶음에서 Morph Target Previewer 뒤의 "Anim Curves"다. 위에서부터 단추 줄("Add Curve", 도움말 "Add a new curve metadata entry"), 거르기 단추와 찾기 칸, 목록이다. 스킨 메시의 배치 판을 하나 올린다. "Find/Replace Curves..."와 메뉴의 "Find Curve Uses"(F3)는 MX9h가 더한다.
+2. **목록.** 이름 차례(대소문자 무시)다. 여럿을 고를 수 있고, 고른 것은 이름으로 남는다. 열은 다음과 같다.
+   - "Curve Name": 이름을 칸 안에서 고친다. 찾는 글을 강조한다.
+   - "Type": 켜고 끄는 아이콘 둘("MorphTarget", "Material")이다. 열의 도움말은 "The type of the curve (e.g. morph target, material)."이다. 누른 행만 바꾼다(UE와 같다).
+   - "Bones": 연결 본의 수다("The number of bones linked to this curve.").
+   - "Max LOD": 숫자다("The max LOD this curve is used with.").
+3. **거르기.** 거르기 단추의 메뉴 묶음 "Curve Filters"에 "Morph Target"("Show morph target curves")과 "Material"("Show material curves")이 있다. 켠 것이 있으면 그 표시가 하나라도 있는 커브만 보인다. 찾는 글과 함께 건다. UE는 표시로 거르면 찾는 글을 무시한다(결함으로 보고 따르지 않는다). 켠 거르기가 있으면 단추에 표시가 난다.
+4. **더하기.** 단추와 메뉴 "Add Curve"("Add a curve to the Skeleton"은 스켈레톤 편집기의 글이라 "Add a new curve metadata entry"로 쓴다)는 누른 자리에 "New Name" 칸을 연다. Enter로 더하고 새 행을 고른다. 빈 글이면 아무 일도 없이 닫는다. 쓸 수 없는 이름이면 칸에 까닭을 보이고 열어 둔다. UE는 말없이 닫는다.
+5. **이름.** 앞뒤 빈칸을 떼고, 다른 커브가 쓰거나 이름이 될 수 없으면 "The name \"{InvalidName}\" is invalid or already used."로 막는다. 대소문자만 바꾸는 것은 된다. 저장할 수 없는 글은 morph 이름과 같은 글로 막는다. 실행 취소 글은 "Rename Curve Metadata"다. 이름을 바꿔도 morph target과 애니메이션은 고치지 않는다(UE와 같다).
+6. **메뉴와 키.** 묶음 "Curve Actions"에 "Rename Curve"(F2, 하나일 때), "Delete Curve"(Delete), Copy, Paste, "Add Curve"다. 고른 것이 없어도 메뉴가 열린다. 붙여넣기는 있는 이름이면 연결 본·Max LOD·표시를 덮고, 없으면 더한다. 실행 취소 글은 "Paste Curves" 하나다. 붙인 것을 고른다. 클립보드의 글은 판 번호가 있는 JSON이다(17.7절 5와 같은 꼴).
+7. **Details.** Details 탭은 마지막에 고른 것을 보인다: 소켓이면 소켓 행, 커브면 커브 행이다. 커브의 범주는 "Curve"이고 행은 "Curve Name"(읽기 전용), "Connected Bones"(배열), "Max LOD"(0–255)다. 배열의 원소는 스켈레톤의 본을 고르는 칸이고, 더하기·비우기·끼우기·지우기·복제는 격자의 배열 단추다. 더한 원소는 빈 본(None)이다. Max LOD의 도움말은 UE의 설명을 쓴다. 여럿을 고르면 같은 값은 그 값, 다르면 "Multiple Values"이고, Max LOD는 고른 것 모두에 쓴다. 연결 본의 수가 다르면 배열을 고칠 수 없다. 실행 취소 글은 "Set Curve Bone Links"다.
+8. **고칠 수 없는 창.** 메시가 읽기 전용이면 더하기·이름·표시·붙여넣기·Details의 칸이 꺼진다. 복사는 된다. 고치지 못하면 알림 "The curves could not be changed."와 Warning이다.
+9. **구조.** `Private/Curves/`에 둔다. 상태(`CurveInfoState`)와 편집(`CurveInfoEdits`)은 커브를 가진 객체 하나만 알고, 메시인지 스켈레톤인지는 읽고 쓰는 함수 한 곳이 가른다. 스켈레톤 편집기가 같은 탭을 쓴다(MXD12).
+
+### MX9g3 — 교환
+
+RocksExport가 메시의 `UAnimCurveMetaData`를 스켈레톤의 `curves`와 같은 꼴로 내보내고, 임포트 명세 `SkeletalMeshImportSpec::curves`가 받는다. 합치는 규칙은 스켈레톤과 같다(메시·애니메이션 에셋 6.7절). 형식 문서는 UnrealExchange 6장이 정한다.
+
+### 시험
+
+- 데이터와 런타임: 저장하고 다시 읽기, 쿠킹 뒤에 남음, 두 에셋의 morph 표시를 합침, 재임포트에 남음.
+- 상태와 편집: 차례, 없어진 커브를 고른 것에서 뺌, 더하기·이름·지우기·표시·붙여넣기마다 실행 취소 하나, 겹친 이름과 쓸 수 없는 이름, 읽기 전용.
+- 클립보드: 되돌아옴, 틀린 글과 다른 판.
+- 목록: 찾기와 거르기를 함께, 표시 아이콘, 이름 칸의 확정과 까닭, 메뉴와 키.
+- Details: 소켓과 커브를 번갈아 고르기, 배열의 다섯 동작, 여럿의 다른 값.
+- self-test 캡처: `SkeletalMeshAnimCurves.ppm`(표시와 고른 커브의 Details).

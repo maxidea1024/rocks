@@ -213,6 +213,21 @@ Result<void> FinishSkinnedMeshShared(const SkeletalMesh& mesh, AssetId skeleton,
     return Result<void>::Success();
 }
 
+// curve에 morph 표시가 있고 out에 없으면 이름을 더한다.
+Result<void> AddMorphCurve(const SkeletonCurveInfo& curve, Array<Name>& out) noexcept {
+    if (!curve.isMorphTarget) {
+        return Result<void>::Success();
+    }
+
+    for (const Name known : out) {
+        if (known == curve.name) {
+            return Result<void>::Success();
+        }
+    }
+
+    return out.TryPushBack(curve.name);
+}
+
 } // namespace
 
 Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& skeleton,
@@ -265,13 +280,16 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
         return values;
     }
 
-    // morph 커브: 스켈레톤 커브 정보의 isMorphTarget(메시 커브 정보는 Rocks 메시에 없다 —
-    // 38.5절).
+    // morph 커브: 스켈레톤과 메시의 커브 정보에서 isMorphTarget인 것을 합친다(38.5절).
     for (const SkeletonCurveInfo& curve : skeleton.curves) {
-        if (curve.isMorphTarget) {
-            if (auto added = out.morphCurves.TryPushBack(curve.name); !added) {
-                return added;
-            }
+        if (auto added = AddMorphCurve(curve, out.morphCurves); !added) {
+            return added;
+        }
+    }
+
+    for (const SkeletonCurveInfo& curve : mesh.curves) {
+        if (auto added = AddMorphCurve(curve, out.morphCurves); !added) {
+            return added;
         }
     }
 

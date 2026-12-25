@@ -1044,6 +1044,9 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
         mesh->skinWeightProfiles[0].defaultProfile.defaultValue = true;
         mesh->sockets[0].relativeLocation = Vec3d(9.0, 0.0, 0.0);
         mesh->positiveBoundsExtension = Vec3d(0.0, 0.0, 7.0);
+        SkeletonCurveInfo curve(scene.allocator);
+        curve.name = scene.Intern("Smile");
+        REQUIRE(mesh->curves.TryPushBack(Move(curve)));
     }
 
     SkeletonImportSocket foot;
@@ -1073,6 +1076,8 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
         REQUIRE(mesh->sockets.Size() == 2);
         CHECK(mesh->sockets[0].relativeLocation.x == 9.0 &&
               mesh->sockets[1].name == scene.Intern("Foot"));
+        REQUIRE(mesh->curves.Size() == 1);
+        CHECK(mesh->curves[0].name == scene.Intern("Smile"));
     }
 
     next.replaceSettingsOnReimport = true;

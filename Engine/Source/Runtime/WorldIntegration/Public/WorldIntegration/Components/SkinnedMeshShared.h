@@ -73,7 +73,8 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     // 메시 머티리얼 슬롯 수와 슬롯 머티리얼 에셋 id다(대표 에셋이 아니면 null).
     usize materialSlotCount = 0;
     Array<AssetId> renderSlotMaterials;
-    // morph 표시가 있는 커브 이름이다(스켈레톤 커브 정보 isMorphTarget — AnimationRuntime 9.3절).
+    // 스켈레톤이나 메시의 커브 정보에 morph 표시가 있는 커브 이름이다(겹치지 않는다 —
+    // AnimationRuntime 9.3절).
     Array<Name> morphCurves;
     // 쿠킹 LOD 순 렌더 몫이다.
     Array<SkinnedMeshLodInfo> lods;
