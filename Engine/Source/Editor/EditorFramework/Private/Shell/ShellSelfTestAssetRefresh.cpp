@@ -6,6 +6,7 @@
 #include "ShellCapture.h"
 #include "ShellMenuBar.h"
 #include "ShellPixelChecks.h"
+#include "ShellSelfTestMeshMaterial.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -20,14 +21,8 @@
 #include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
-#include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
-#include <EditorBackend/Commands/CommandTypes.h>
-#include <EditorBackend/Commands/EditCommands.h>
-#include <Object/ObjectRegistry.h>
-#include <Object/PropertyPath.h>
-#include <Object/RuntimeTypeOps.h>
 #include <Platform/Clock.h>
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
@@ -39,9 +34,8 @@ namespace {
 // 복사할 엔진 메시와 복사본을 둘 폴더다.
 constexpr StringView AssetRefreshMeshPath = "/Engine/BasicShapes/Cube";
 constexpr StringView AssetRefreshCopyDirectory = "/Game/SelfTest/AssetRefresh";
-// 바꿀 자리와 옛·새 머티리얼이다(단색 Unlit 빨강·파랑). 둘 다 엔진 기본 머티리얼의 회색과 달라,
+// 옛·새 머티리얼이다(단색 Unlit 빨강·파랑). 둘 다 엔진 기본 머티리얼의 회색과 달라,
 // 바뀌는 동안 기본 머티리얼이 잠깐 보이면 두 색 사이를 벗어난 픽셀로 드러난다.
-constexpr StringView AssetRefreshMaterialField = "materialSlots[0].material";
 constexpr StringView AssetRefreshBeforeMaterial = "/Engine/Editor/Tests/M_AssetRefreshBefore";
 constexpr StringView AssetRefreshAfterMaterial = "/Engine/Editor/Tests/M_AssetRefreshAfter";
 constexpr StringView AssetRefreshBeforeFileName = "AssetRefreshBefore.ppm";
@@ -240,38 +234,7 @@ bool CaptureChange(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
 bool ChangeMaterialAndSave(Allocator& allocator, ShellAssets& assets,
                            ShellAssetEditors& assetEditors, AssetId copy,
                            StringView materialPath) noexcept {
-    EditorPackageSet& packages = assets.Session().Packages();
-    const AssetDocument* document = assetEditors.FindDocument(copy);
-    auto path = ParseLogicalPath(allocator, materialPath);
-    if (document == nullptr || !path) {
-        return false;
-    }
-
-    auto material = packages.Open(path.Value());
-    if (!material) {
-        return false;
-    }
-
-    auto mesh = packages.Registry().FindChild(packages.Access(), document->Package(), "");
-    auto value = packages.Registry().FindChild(packages.Access(), material.Value(), "");
-    PropertyPathBuffer field;
-    if (!mesh || !value ||
-        !ParsePropertyPath(packages.Registry(), packages.Access(), mesh.Value(),
-                           AssetRefreshMaterialField, field)) {
-        return false;
-    }
-
-    FieldValue reference(allocator);
-    reference.kind = ValueKind::ObjectReference;
-    reference.reference = value.Value();
-    CommandHeader header;
-    header.document = document->Id();
-    const ObjectHandle targets[] = {mesh.Value()};
-    const CommandResult written =
-        assetEditors.Editing().Commands().SetProperty(header, targets, field.View(), reference);
-    if (written.status != CommandStatus::Success) {
-        Log::Error(LogEditorFramework, "The self-test mesh material could not be changed ({Error})",
-                   ErrorCodeName(written.error));
+    if (!SetSelfTestMeshMaterial(allocator, assets, assetEditors, copy, materialPath)) {
         return false;
     }
 
@@ -279,7 +242,7 @@ bool ChangeMaterialAndSave(Allocator& allocator, ShellAssets& assets,
     const ui::CommandList* save =
         bar != nullptr ? bar->FillContext().FindCommands(AssetEditorSaveCommand) : nullptr;
     const bool saved = save != nullptr && save->Execute(AssetEditorSaveCommand);
-    const EditorPackageInfo* package = packages.Find(copy);
+    const EditorPackageInfo* package = assets.Session().Packages().Find(copy);
     return saved && package != nullptr && !package->dirty;
 }
 

@@ -114,7 +114,7 @@ P는 사본을 쓰고 쿠킹한 다음에 보인다. 그때까지는 지금의 �
 - **EditorBackend**: `CaptureObject`·`RestoreObject`로 값과 참조가 돌아옴, undo·redo, 저장된 상태에서 뜬 것은 dirty가 지워짐, 뜬 뒤 저장했으면 dirty로 남음, 다른 패키지의 기록은 그대로임, 할당 실패.
 - **EditorFramework** `ShellAppliedEdits_*`: 잡은 뒤의 편집은 P만 씀, Apply가 M을 씀, 저장이 적용으로 셈, 저장된 상태로 undo한 뒤의 Apply, Live Update 끄고 켜기, hook이 올린 세대, 토큰 놓기, 잡지 않은 에셋은 50장 그대로.
 - **EditorMaterial**: Apply 단추가 켜지고 꺼지는 때, 오류 물음과 Cancel, 닫기 물음의 세 답과 끝내기 취소 뒤의 편집, 설정 저장.
-- **self-test**: 레벨에 놓은 머티리얼을 창에서 고친다. 구는 바뀌고 레벨 그림은 그대로인지, Apply 뒤 레벨 그림이 바뀌는지, No로 닫은 뒤 적용한 모습이 남는지를 픽셀 수로 본다. `MaterialApply*.ppm`을 남기고 눈으로 본다.
+- **self-test**: 머티리얼을 쓰는 메시 창을 레벨 대신 연다(둘 다 적용한 머티리얼을 본다). 구는 바뀌고 큐브는 그대로인지, Apply 뒤 큐브가 바뀌는지, undo 뒤에도 적용한 모습이 남는지를 픽셀 수로 본다(Strata 50.6절). 창 검사는 Apply와 Live Update가 켜지고 꺼지는 때를 본다. `MaterialApply*.ppm`을 남기고 눈으로 본다.
 
 ### 12.6 알려진 차이
 

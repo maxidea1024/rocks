@@ -57,7 +57,7 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 - **EditorTests** `AssetEditing_PreSaveHookRunsBeforeSave`: `PrepareWrite`가 같은 hook을 부르고 dirty·저장 수·undo 목록을 바꾸지 않는다.
 - **WorldIntegration**: `refreshFailed`가 실패마다 서고, 다음 판이 보일 때 지워짐.
 - **EditorAssetSource**: 실제 `AssetManager`로 편집본의 값을 읽고 되돌림(22.10절).
-- **self-test** `RunUnsavedEditsSelfTest`: 빨간 시험 머티리얼을 복사해 머티리얼 창으로 열고, 방출 색의 연결을 파란 노드로 옮긴다. 저장하지 않아도 구가 파래지고 undo하면 다시 빨개진다. 창 그림의 빨강·파랑 픽셀 수로 본다. 그동안 파일의 지문은 그대로다.
+- **self-test** `RunUnsavedEditsSelfTest`: 빨간 시험 머티리얼을 복사해 머티리얼 창으로 열고, 방출 색의 연결을 파란 노드로 옮긴다. 저장하지 않아도 구가 파래지고 undo하면 다시 빨개진다. 그 머티리얼을 쓰는 큐브의 메시 창은 Apply를 누르기 전까지 빨갛고, 누른 뒤에는 undo해도 파랗다. 창 그림의 빨강·파랑 픽셀 수로 본다. 그동안 파일의 지문은 그대로다.
 
 ### 50.7 단계
 
