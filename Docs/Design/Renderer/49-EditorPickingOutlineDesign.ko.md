@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 49. 편집 picking·선택 외곽선 설계(2026-12-19, 개정 494, 개정 512 — SP-RN2c 편집 요소 hit proxy, 개정 513 — 모든 길 결과·결과 텍스처 상한, 개정 519 — SP-RN2c4 GPU self-test)
+## 49. 편집 picking·선택 외곽선 설계(2026-12-19, 개정 494, 개정 512 — SP-RN2c 편집 요소 hit proxy, 개정 513 — 모든 길 결과·결과 텍스처 상한, 개정 519 — SP-RN2c4 GPU self-test, 개정 740 — 결과 형식 4)
 
 Strata 레벨 viewport의 클릭 선택·사각형 선택·선택 외곽선(Strata 42장 42.4절 계약 — SP-RN2a·SP-RN2b)을 렌더러에 들인다. UE 5.8의 hit proxy pass와 `PostProcessSelectionOutline`을 따른다. 클릭 결과가 다음 프레임에 오는 것(UE는 동기 렌더)만 다르다.
 
@@ -85,10 +85,10 @@ inline constexpr uint64 EditorPickReadbackTag = 0x4B434950u; // "PICK"
 
 **모음 CS**(요청마다, hit proxy pass 뒤).
 
-- 행 → 인스턴스 id 버퍼: Ok 요청이 있는 프레임에만 장면의 GPU Scene 행마다 (장면 행, generation)을 올린다. 지형 행은 지형 행 번호에 `EditorPickTerrainMarker`(bit 31)를 더한다(45.2.13절 TNR1e) (`Renderer::EditorPickInstanceIds` → `EditorPickInstanceIds` R32Uint 둘씩, 행 high water까지 — 렌더 장면 행 index가 곧 인스턴스 id index다).
-- 결과 텍스처: RGBA8Unorm `RenderTarget | Storage`, 폭 256, 높이 `ceil((16 + 2 × 용량) / 256)`이다. uint32 하나 = texel 하나(byte 순 R·G·B·A = little endian)다. 렌더러가 export해 PostEditorPickReadbacks까지 들고 있는다.
-- 헤더(texel 0–15): magic `0x4B434950`, 형식 3(`EditorPickFormatVersion`), 요청 번호 하위·상위, view index·generation, `kind | status << 8`, 원점 x·y, 크기 x·y, 항목 수, 깊이 유효, 장면 깊이(float bit), 0, 0.
-- 항목(texel 16부터, 항목마다 둘 — index, generation): 빈 칸은 (0, 0)(generation 0 = null id).
+- 행 → 인스턴스 id 버퍼: Ok 요청이 있는 프레임에만 장면의 GPU Scene 행마다 (장면 행, generation, 자리, 자리 세대)를 올린다. 자리는 인스턴스 묶음의 것이고 다른 행은 뒤의 둘이 0이다(55.5절 RSI3a). 지형 행은 지형 행 번호에 `EditorPickTerrainMarker`(bit 31)를 더한다(45.2.13절 TNR1e) (`Renderer::EditorPickInstanceIds` → `EditorPickInstanceIds` R32Uint 넷씩, 행 high water까지 — 렌더 장면 행 index가 곧 인스턴스 id index다).
+- 결과 텍스처: RGBA8Unorm `RenderTarget | Storage`, 폭 1024, 높이 `ceil((16 + 4 × 용량) / 1024)`이다. uint32 하나 = texel 하나(byte 순 R·G·B·A = little endian)다. 렌더러가 export해 PostEditorPickReadbacks까지 들고 있는다.
+- 헤더(texel 0–15): magic `0x4B434950`, 형식 4(`EditorPickFormatVersion`), 요청 번호 하위·상위, view index·generation, `kind | status << 8`, 원점 x·y, 크기 x·y, 항목 수, 깊이 유효, 장면 깊이(float bit), 0, 0.
+- 항목(texel 16부터, 항목마다 넷 — index, generation, 자리, 자리 세대): 빈 칸은 모두 0이다(generation 0 = null id). 자리 세대 0은 묶음의 인스턴스가 아니라는 뜻이다. 요소와 지형 항목은 뒤의 둘이 0이다.
 - CS는 `EditorPickCompute` 하나이고 단계가 permutation `EDITOR_PICK_STEP`(0–6 — Point, RectClear, RectMark, RectCount, RectScan, RectWrite, Reject)이다. 모두 1차원 64 스레드(감싼 dispatch — `ComputeDispatch.rsh`)다.
 - **점**(`Point`): 영역 픽셀마다 행 순서로 항목을 쓴다(항목 수 = 폭 × 높이, 최대 121). 클릭 픽셀에 인스턴스가 있으면 깊이 유효·장면 깊이 = 그 픽셀 hit proxy 깊이의 view 거리(cm — UE `ConvertFromDeviceZ`, 직교 포함)다. 영역에서 고르는 규칙은 Strata 몫이다(Strata 42.4절).
 - **사각형**(UE는 사각형 지도를 다 읽고 CPU가 모은다 — Rocks는 GPU에서 모아 readback을 줄인다):
@@ -115,7 +115,8 @@ struct EditorPickResult {
     EditorPickStatus status = EditorPickStatus::Ok;
     IntVec2 origin;            // 자른 영역의 왼쪽 위(출력 사각형 기준)
     IntVec2 size;              // 자른 영역 크기(사각형도 기록)
-    Array<RenderInstanceId> instances; // 점: 폭×높이 행 순(null = 빈 칸), 사각형: 중복 없는 집합
+    Array<RenderInstanceId> instances; // 점: 폭×높이 행 순(null = 빈 칸), 사각형: (인스턴스, 자리)의 집합
+    Array<EditorPickInstanceSlot> instanceSlots; // instances와 같은 칸 수(세대 0 = 묶음이 아님)
     bool depthValid = false;   // 점: 클릭 픽셀에 인스턴스가 있었다
     float sceneDepth = 0.0f;   // view 거리(cm)
 };

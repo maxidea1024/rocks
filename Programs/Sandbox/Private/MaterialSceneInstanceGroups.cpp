@@ -7,6 +7,7 @@
 #include <Core/Math/Vector3.h>
 #include <Platform/PlatformMath.h>
 #include <RenderData/RenderInstanceSlotFlag.h>
+#include <Renderer/InstanceChunk.h>
 #include <Renderer/RendererGpu.h>
 #include <stdio.h>
 #include <string.h>
@@ -60,13 +61,20 @@ constexpr uint32 FillerGroup = InstanceGroupSceneGroups;
 constexpr double WallDistance = 900.0;
 constexpr double WallScale = 24.0;
 
-// 버퍼를 늘리는 run의 처음 행 수와, 그 버퍼에 들어가지 않는 묶음의 자리 수다.
+// 버퍼를 늘리는 run의 처음 행 수와, 그 버퍼에 들어가지 않는 묶음의 자리 수다. GPU Scene은 묶음의
+// 행을 chunk로 올려 잡는다.
 constexpr uint32 SceneCapacity = 4096;
-constexpr uint32 SmallGrowthRows = 256;
+constexpr uint32 SmallGrowthRows = 512;
 constexpr uint32 FillerSlots = 400;
 const Vec3d FillerOrigin(-5000.0, 0.0, 0.0);
-static_assert(GroupSlots * InstanceGroupSceneGroups + 1 <= SmallGrowthRows &&
-                  GroupSlots * InstanceGroupSceneGroups + 1 + FillerSlots > SmallGrowthRows,
+constexpr uint32 RowsOfSlots(uint32 slots) noexcept {
+    return (slots + render::InstanceChunkSlots - 1) / render::InstanceChunkSlots *
+           render::InstanceChunkSlots;
+}
+
+constexpr uint32 FirstRows = RowsOfSlots(GroupSlots) * InstanceGroupSceneGroups + 1;
+static_assert(FirstRows <= SmallGrowthRows &&
+                  FirstRows + RowsOfSlots(FillerSlots) > SmallGrowthRows,
               "The groups fit in the first buffer and the filler group does not");
 
 // 값 run이다. 자리 0–2와 5–7에 cube가 있고, 낱개 메시가 그 오른쪽에 있다.
@@ -104,6 +112,8 @@ constexpr uint32 DisplayTolerance = 3;
 constexpr double DepthTolerance = 2.0e-6;
 constexpr double VelocityTolerance = 1.0e-4;
 constexpr uint32 AtlasTolerance = 2;
+// 캐시에 그려 옮긴 그림자 깊이와 atlas에 바로 그린 깊이의 차이(D16 단계)다.
+constexpr double AtlasCopyTolerance = 1.0;
 constexpr double EdgeFraction = 0.004;
 
 Vec3d CameraAt(uint32 step) noexcept {
@@ -622,7 +632,8 @@ usize NearPixels(const Array<float>& depth) noexcept {
 } // namespace
 
 void CheckInstanceGroupScenePair(const char* name, const InstanceGroupSceneReadback& expected,
-                                 const InstanceGroupSceneReadback& actual, bool exact,
+                                 const InstanceGroupSceneReadback& actual,
+                                 InstanceGroupSceneMatch match,
                                  InstanceGroupSceneCheck check) noexcept {
     const bool isPresent = expected.present && actual.present &&
                            expected.frames.Size() == InstanceGroupSceneFrames &&
@@ -639,6 +650,7 @@ void CheckInstanceGroupScenePair(const char* name, const InstanceGroupSceneReadb
             left.display.Size() == PixelCount * 4 && right.display.Size() == PixelCount * 4 &&
             left.side.Size() == PixelCount * 4 && right.side.Size() == PixelCount * 4 &&
             left.depth.Size() == PixelCount && right.depth.Size() == PixelCount &&
+            left.velocity.IsEmpty() == (step == 0) &&
             left.velocity.Size() == right.velocity.Size() && !left.atlas.IsEmpty() &&
             left.atlas.Size() == right.atlas.Size();
         check(isSized, "scene IG outputs have the same size in both runs");
@@ -659,15 +671,22 @@ void CheckInstanceGroupScenePair(const char* name, const InstanceGroupSceneReadb
                static_cast<unsigned long long>(depth.beyond), depth.largest,
                static_cast<unsigned long long>(velocity.beyond), velocity.largest,
                static_cast<unsigned long long>(atlas.beyond), atlas.largest);
-        if (exact) {
-            check(
-                display.any == 0 && side.any == 0 && depth.any == 0 && velocity.any == 0 &&
-                    atlas.any == 0,
-                "scene IG draws the same bits with a growing GPU Scene and without shadow caches");
+        const double pixels = static_cast<double>(PixelCount);
+        if (match == InstanceGroupSceneMatch::Bits) {
+            check(display.any == 0 && side.any == 0 && depth.any == 0 && velocity.any == 0 &&
+                      atlas.any == 0,
+                  "scene IG draws the same bits with a growing GPU Scene");
             continue;
         }
 
-        const double pixels = static_cast<double>(PixelCount);
+        if (match == InstanceGroupSceneMatch::ShadowDepthStep) {
+            check(depth.any == 0 && velocity.any == 0 && atlas.largest <= AtlasCopyTolerance &&
+                      display.beyond <= pixels * 4.0 * EdgeFraction &&
+                      side.beyond <= pixels * 4.0 * EdgeFraction,
+                  "scene IG shadow caches keep the groups' shadows within one depth step");
+            continue;
+        }
+
         check(display.beyond <= pixels * 4.0 * EdgeFraction &&
                   side.beyond <= pixels * 4.0 * EdgeFraction,
               "scene IG instance groups draw the same picture as single meshes");
@@ -707,9 +726,25 @@ void CheckInstanceGroupSceneRuns(Span<const InstanceGroupSceneReadback> runs,
     const InstanceGroupSceneReadback& groups = run(InstanceGroupSceneMode::Groups);
     const InstanceGroupSceneReadback& limited = run(InstanceGroupSceneMode::LimitedGroups);
     const InstanceGroupSceneReadback& growing = run(InstanceGroupSceneMode::GrowingGroups);
-    if (!groups.present || !limited.present || !growing.present) {
+    const InstanceGroupSceneReadback& uncached = run(InstanceGroupSceneMode::UncachedGroups);
+    if (!groups.present || !limited.present || !growing.present || !uncached.present) {
         return;
     }
+
+    // 묶음의 정적 그림자가 캐시에 담겨야 캐시를 끈 run과의 대조가 뜻이 있다.
+    uint32 cachedViews = 0;
+    for (const InstanceGroupSceneReadback::Frame& frame : uncached.frames) {
+        cachedViews += frame.shadowRefreshes + frame.shadowReuses;
+    }
+
+    printf("    scene IG shadow views: first frame %u refreshed, still frame %u reused, moved "
+           "frame %u refreshed, %u cached in the run without caches\n",
+           groups.frames[0].shadowRefreshes, groups.frames[1].shadowReuses,
+           groups.frames[MoveStepIndex].shadowRefreshes, cachedViews);
+    check(groups.frames[0].shadowRefreshes > 0 && groups.frames[1].shadowReuses > 0 &&
+              groups.frames[1].shadowRefreshes == 0 &&
+              groups.frames[MoveStepIndex].shadowRefreshes > 0 && cachedViews == 0,
+          "scene IG groups stay in the shadow caches until they change");
 
     const usize all = NearPixels(groups.frames[0].depth);
     const usize within = NearPixels(limited.frames[0].depth);
@@ -728,6 +763,7 @@ void CheckInstanceGroupSceneRuns(Span<const InstanceGroupSceneReadback> runs,
     check(moving > still && component > moving,
           "scene IG moved instances and a moved component write velocity");
     check(growing.frames[0].capacity == SmallGrowthRows && growing.frames[0].waiting == 0 &&
+              growing.frames[GrowStepIndex].waiting > 0 &&
               growing.frames[InstanceGroupSceneFrames - 1].capacity > SmallGrowthRows &&
               growing.frames[InstanceGroupSceneFrames - 1].waiting == 0,
           "scene IG GPU Scene buffer grows and every group gets its rows");

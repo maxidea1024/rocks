@@ -2,9 +2,9 @@
 
 [목차](README.ko.md)
 
-## 55. 인스턴스 묶음 설계(2026-12-26, 개정 739)
+## 55. 인스턴스 묶음 설계(2026-12-26, 개정 740)
 
-`InstancedStaticMeshComponent`([엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md))를 그린다. 지형 세션이 설계하고 구현한다(렌더 세션 동의). `render-fu13`이 본선에 들어온 뒤에 코드를 고친다. 53장과 54장은 렌더 세션 브랜치가 쓴다. 개정 731은 설계 리뷰를 반영했다: 자리마다의 표시, 그림자 캐시, 음수 scale, chunk 상자, 늘리기 순서, 소비자 테이블. 개정 732는 `RenderData` 형식을 구현한 그대로 적었다(55.2절). 개정 733은 55.2절의 계약 둘을 더했다. 개정 736은 55.5절을 다시 정했다: 구간 목록 대신 보이는 chunk 목록과 bit, index 버퍼 하나, 거리 배율의 자리, 정적 caster 조건, velocity 하한(MRD36–MRD39). 개정 737은 거리의 자리를 고쳤다: 배율을 곱한 값을 묶음 테이블에 담는다(MRD40). fade도 인스턴스 bounds의 중심에서 재고(UE), 머티리얼 공급과 그림자 카메라, 바인딩을 구체로 적었다(55.4·55.5절). 개정 738은 RSI2b 리뷰를 반영했다: 정점 단계의 Local → World와 `ObjectPosition`은 인스턴스 값이다(MRD41). 개정 739는 장치 self-test 장면 IG를 적었다(55.8절). 개정 735는 RSI1 구현에 맞춰 갱신 계약(55.2절), 부호 bit(55.3절), 할당기와 버퍼 늘리기 순서(55.4절)를 고쳤다.
+`InstancedStaticMeshComponent`([엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md))를 그린다. 지형 세션이 설계하고 구현한다(렌더 세션 동의). `render-fu13`이 본선에 들어온 뒤에 코드를 고친다. 53장과 54장은 렌더 세션 브랜치가 쓴다. 개정 731은 설계 리뷰를 반영했다: 자리마다의 표시, 그림자 캐시, 음수 scale, chunk 상자, 늘리기 순서, 소비자 테이블. 개정 732는 `RenderData` 형식을 구현한 그대로 적었다(55.2절). 개정 733은 55.2절의 계약 둘을 더했다. 개정 736은 55.5절을 다시 정했다: 구간 목록 대신 보이는 chunk 목록과 bit, index 버퍼 하나, 거리 배율의 자리, 정적 caster 조건, velocity 하한(MRD36–MRD39). 개정 737은 거리의 자리를 고쳤다: 배율을 곱한 값을 묶음 테이블에 담는다(MRD40). fade도 인스턴스 bounds의 중심에서 재고(UE), 머티리얼 공급과 그림자 카메라, 바인딩을 구체로 적었다(55.4·55.5절). 개정 738은 RSI2b 리뷰를 반영했다: 정점 단계의 Local → World와 `ObjectPosition`은 인스턴스 값이다(MRD41). 개정 740은 RSI3을 셋으로 나누고 picking, 물체별 반투명 그림자, VCT 복셀화를 구체로 적었다(55.5절 "RSI3a"). 개정 739는 장치 self-test 장면 IG를 적었다(55.8절). 개정 735는 RSI1 구현에 맞춰 갱신 계약(55.2절), 부호 bit(55.3절), 할당기와 버퍼 늘리기 순서(55.4절)를 고쳤다.
 
 ### 55.1 근거(UE 5.8)와 목표
 
@@ -182,6 +182,19 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 | Polyte shading bin, tile | 영향 없음(visibility buffer 뒤의 화면 단위) |
 | 스킨, 천 | 해당 없음(정적 메시만) |
 
+**RSI3a — picking, 물체별 반투명 그림자, VCT.**
+
+- **picking.** hit proxy 값은 GPU 행이라 셰이더는 그대로다. "GPU 행 → id" 버퍼의 칸을 둘에서 넷으로 늘린다: (장면 행, generation, 자리, 자리 세대). 묶음이 아닌 행은 뒤의 둘이 0이다(자리 세대는 1부터다). 결과 항목도 넷이다(형식 4 — 49.4절). 사각형은 (인스턴스, 자리)의 집합이라 같은 인스턴스 id가 자리마다 온다. 받는 쪽은 결과의 `instanceSlots`로 자리를 알고, 세대가 다르면 버린다. 레벨 편집기는 `InstancedStaticMeshComponent::FindInstance`로 그 자리가 아직 같은 인스턴스인지 본다. 아니면 아무것도 고르지 않는다.
+- **물체별 반투명 그림자.** 묶음 하나가 합친 경계로 그림자 하나를 갖고, 모든 인스턴스를 그린다. 거리로 버리는 것은 정점 셰이더다. 카메라는 화면 view의 묶음(그림자 묶음 0) 전부이고 `ShadowInstanceDistanceViews`가 고른다. self-shadow를 찾는 식은 GPU 행 하나가 아니라 구간이다: 그림자 테이블 행 8이 `(atlas, 광원 행, GPU 행 수, 첫 GPU 행)`이고 셰이더는 구간 안인지 본다.
+- **VCT 복셀화.** 점유, dirty, voxel로 만드는 구간의 단위가 chunk다.
+  - `VoxelMeshTracker`가 장면 행의 기억(옛 상자, 행렬, 메시, section)을 갖고, 묶음이면 chunk마다 상자와 내용 해시(점유 bit와 local 행렬)를 더한다. 프레임마다 점유 상자(낱개는 하나, 묶음은 인스턴스가 있는 chunk마다)와 다시 그릴 상자를 낸다. 행 전체 값(primitive 행렬, 메시, section, 층)이 바뀌면 모든 chunk가 대상이다. 그렇지 않고 갱신만 왔으면 `ChangedSlots`의 chunk만 해시를 다시 구하고, 다르면 옛 상자와 새 상자를 낸다. 한 프레임이라도 건너뛰었으면 모든 chunk를 본다.
+  - page마다 겹치는 chunk를 `VisibleInstances`로 만든다. 불투명도는 그 자리마다 section 하나를 넣는다(인스턴스 상자가 page와 겹치는 것만). 재질 voxel은 같은 목록을 `AppendInstanceBatches`에 준다. 둘이 같은 인스턴스를 그린다.
+  - GPU 행을 기다리는 행(묶음은 구간이 자리 수보다 짧은 행)이 걸린 page는 이번에 만들고 dirty로 남긴다. 재질 voxel이 GPU 행을 읽으므로 행을 받은 뒤 한 번 더 만들어야 한다. 낱개 행도 같다.
+  - `RenderInstanceNoDistanceField`나 `RenderInstanceNoDynamicIndirect`인 행은 넣지 않는다(낱개도). 거리장과 Radia 장면의 규칙과 같다(MRD42).
+- **`MeshPass` 시험.** 시험이 `MeshPass`마다 어떤 규칙으로 묶음을 그리는지 `switch`로 적는다(`default`가 없어 새 값을 더하면 컴파일되지 않는다). 화면 pass는 묶음의 모든 인스턴스가 묶음에 들어가는지 확인한다.
+
+RSI3b는 거리장과 Radia, RSI3c는 Polyte다.
+
 종류를 직접 비교하는 곳도 함께 고친다: `GpuScene.cpp`, `RenderScene.cpp`의 행 검사, `RendererShadows.cpp`의 `ShadowCasterOftenMoving`(정적 메시가 아니면 모두 움직이는 것으로 본다), `DistanceFieldScene.cpp`, `RadiaScene.cpp`. `MeshPass`의 모든 값이 위 테이블의 한 줄에 드는지를 시험이 본다(새 pass를 더하면 실패한다).
 
 ### 55.6 LOD
@@ -207,7 +220,7 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 |---|---|---|
 | RSI1 | RenderData 형식, `RenderInstanceGroup`, 구간 할당기, GPU Scene 행과 버퍼 늘리기 | 장치 없는 시험 1–3 |
 | RSI2 | a: chunk 판정, chunk 목록 입력 묶음, candidate, 주 view·그림자·velocity. b: 묶음 테이블 바인딩, 머티리얼 공급, 거리로 버리기, HZB. c: 장치 self-test | 시험 4–6, 화면, 작은 `gpuSceneGrowthRows`로 버퍼를 늘리는 장치 self-test(늘기 전후 그림이 같음) |
-| RSI3 | 나머지 소비자(55.5절 테이블), picking | 소비자마다 시험, 화면 |
+| RSI3 | 나머지 소비자(55.5절 테이블). a: picking, 물체별 반투명 그림자, VCT, `MeshPass` 시험. b: 거리장, Radia. c: Polyte | 소비자마다 시험, 화면 |
 | RSI4 | 측정(버퍼를 늘리는 두 프레임의 시간 — 새 버퍼를 0으로 채우고 다음 프레임에 모든 행을 올린다. 캐시를 그대로 쓰는 그림자 view가 정적 몫을 펼치는 시간 — 캐시 방식이 정해지기 전에 묶음을 만든다), 기준을 넘으면 GPU 펼치기 | 측정값을 이 절에 적음 |
 | TNR10 | 55.7절 | 시험 7 |
 
@@ -226,11 +239,11 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 |---|---|---|
 | 묶음 | 같은 변환의 낱개 메시 | 화면, 깊이, velocity, 그림자 atlas에서 물체 경계의 화소(0.4 %). 변환을 float로 다시 곱하기 때문이다 |
 | 거리 제한이 있는 묶음(520–640 cm) | 같은 제한의 낱개 메시 | 위와 같음. 직교 view는 자르지 않는다 |
-| 처음 256행에서 버퍼를 늘리는 묶음 | 묶음 | 모든 프레임이 bit까지 같음 |
-| 그림자 캐시를 끈 묶음 | 묶음 | 모든 프레임이 bit까지 같음 |
+| 처음 512행에서 버퍼를 늘리는 묶음 | 묶음 | 모든 프레임이 bit까지 같음 |
+| 그림자 캐시를 끈 묶음 | 묶음 | 깊이와 velocity는 bit까지 같고 그림자 atlas는 D16 한 단계까지, 화면은 물체 경계의 화소(0.4 %) |
 | custom data, random, fade를 색으로 내는 묶음과 낱개 메시 | CPU 식 | 0.002 |
 
-거리에 걸리는 인스턴스가 한도에서 0.01 cm 넘게 떨어져 있는지 먼저 확인한다. 물체가 움직인 프레임에 velocity 화소가 늘었는지, 버퍼가 실제로 늘었는지도 본다. 머티리얼은 `M_InstanceValues`와 `M_InstanceSpace`다. 뒤의 것은 정점 변위에 Local → World 변환과 `ObjectPosition`을 써서 MRD41을 확인한다. 시험 5의 `VoxelSun`은 VCT가 묶음을 받는 RSI3에서 더한다.
+거리에 걸리는 인스턴스가 한도에서 0.01 cm 넘게 떨어져 있는지 먼저 확인한다. 물체가 움직인 프레임에 velocity 화소가 늘었는지, 버퍼가 실제로 늘었는지, 묶음의 그림자가 캐시에 담겨 그대로 쓰였는지도 본다. velocity는 이전 프레임이 있는 둘째 프레임부터 대조한다. 머티리얼은 `M_InstanceValues`와 `M_InstanceSpace`다. 뒤의 것은 정점 변위에 Local → World 변환과 `ObjectPosition`을 써서 MRD41을 확인한다. 시험 5의 `VoxelSun`은 VCT가 묶음을 받는 RSI3에서 더한다.
 
 ### 55.9 결정
 
@@ -248,5 +261,8 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 | MRD40 | 거리 배율은 view 상수가 아니라 묶음 테이블의 값에 곱해 둔다 | `ViewConstants`에 빈 칸이 없고, 배율은 view마다가 아니라 렌더러 설정 하나다. WPO 끄기 거리도 이미 곱해서 담는다. 배율이 바뀌는 프레임에 거리 제한이 있는 묶음의 값(176 byte씩)만 다시 올린다 |
 | MRD41 | 묶음의 정점 단계는 Local → World와 `ObjectPosition`이 인스턴스 값이고 World → Local은 primitive 값이다. Polyte는 모두 primitive 값이다 | UE와 같다. 두 방향이 서로 역이 아니지만, 바꾸면 UE에서 가져온 바람과 pivot 머티리얼이 다르게 움직인다. 인스턴스 공간이 꼭 필요한 머티리얼은 방향과 그리기 방식에 상관없이 Instance 공간을 쓴다 |
 | MRD39 | velocity의 화면 크기 하한은 합친 경계로 잰다 | UE와 같다. 인스턴스마다 재면 같은 묶음 안에서 motion blur가 켜진 것과 꺼진 것이 섞인다 |
+
+| MRD42 | 간접 조명에 넣지 않는 행의 규칙은 거리장, Radia, VCT가 같다 | UE Lumen의 software 추적 장면은 `bAffectDistanceFieldLighting`과 `bAffectDynamicIndirectLighting`이 모두 켜진 물체만 넣는다. VCT만 이 표시를 무시하면 grass 수십만 개가 voxel이 되고, 사용자가 끈 표시가 방식에 따라 다르게 듣는다 |
+| MRD43 | picking 결과 항목은 모든 종류가 uint32 넷이다 | 자리와 세대를 따로 담는 둘째 목록을 두면 점 지도의 칸과 짝을 맞춰야 한다. 항목이 커지는 만큼 결과 텍스처 폭을 1024로 늘려 높이 상한(장치 2D 크기)에 걸리는 요청이 늘지 않게 한다 |
 
 **알려진 한계.** 움직이는 묶음은 움직인 프레임과 멈춘 다음 프레임에 모든 행을 다시 올린다(65536개면 12.6 MB). 인스턴스가 많은 묶음을 매 프레임 움직이는 용도는 측정 뒤 이전 변환을 나누는 안(MRD30)과 함께 본다.

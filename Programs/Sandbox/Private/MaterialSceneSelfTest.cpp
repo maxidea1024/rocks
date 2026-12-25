@@ -13768,7 +13768,8 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
                                     frameRetired)
                      .IsOk() &&
                  outputs.Size() == packet.views.Size() &&
-                 (isValues || (!outputs[0].velocity.IsNull() && !outputs[0].shadowAtlas.IsNull()));
+                 (isValues || (outputs[0].velocity.IsNull() == (step == 0) &&
+                               !outputs[0].shadowAtlas.IsNull()));
             Check(ok, "scene IG applies, uploads and adds the scene passes");
             if (ok) {
                 const render::GraphTexture textures[ExportCount] = {
@@ -13776,6 +13777,11 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
                     outputs[0].velocity, outputs[0].shadowAtlas,
                     outputs[isValues ? 0 : 1].displayColor};
                 for (uint32 index = 0; ok && index < (isValues ? 1u : ExportCount); ++index) {
+                    // 첫 프레임에는 velocity가 없다.
+                    if (textures[index].IsNull()) {
+                        continue;
+                    }
+
                     auto handle = graph.ExportTexture(textures[index]);
                     ok = handle.IsOk();
                     exported[index] = handle ? handle.Value() : render::RenderHandle{};
@@ -13811,7 +13817,8 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
                 ok = ReadExported(device, handles, exported[0], pixels * 4, record.display) &&
                      ReadExportedDepthStencil(device, handles, exported[1], gpu.SceneDepthFormat(),
                                               pixels, record.depth, stencil) &&
-                     ReadSceneVelocity(device, handles, exported[2], pixels, record.velocity) &&
+                     (exported[2].IsNull() ||
+                      ReadSceneVelocity(device, handles, exported[2], pixels, record.velocity)) &&
                      ReadExported(device, handles, exported[3], atlasBytes, record.atlas) &&
                      ReadExported(device, handles, exported[4], pixels * 4, record.side);
             }
@@ -13821,6 +13828,10 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
             if (ok) {
                 record.capacity = gpuScene->Capacity();
                 record.waiting = static_cast<uint32>(gpuScene->WaitingRows().Size());
+                for (const render::ShadowCacheMode cacheMode : gpu.LastFrameShadowCacheModes()) {
+                    record.shadowRefreshes += cacheMode == render::ShadowCacheMode::Refresh ? 1 : 0;
+                    record.shadowReuses += cacheMode == render::ShadowCacheMode::Reuse ? 1 : 0;
+                }
             }
 
             Check(ok, "scene IG images read back");
@@ -13877,13 +13888,17 @@ void RunInstanceGroupScenes(render::RenderPath path, graphics::Device& device, A
         return runs[static_cast<uint32>(mode)];
     };
     CheckInstanceGroupScenePair("groups", run(InstanceGroupSceneMode::Meshes),
-                                run(InstanceGroupSceneMode::Groups), false, &Check);
+                                run(InstanceGroupSceneMode::Groups), InstanceGroupSceneMatch::Edges,
+                                &Check);
     CheckInstanceGroupScenePair("growing buffer", run(InstanceGroupSceneMode::Groups),
-                                run(InstanceGroupSceneMode::GrowingGroups), true, &Check);
+                                run(InstanceGroupSceneMode::GrowingGroups),
+                                InstanceGroupSceneMatch::Bits, &Check);
     CheckInstanceGroupScenePair("without shadow caches", run(InstanceGroupSceneMode::Groups),
-                                run(InstanceGroupSceneMode::UncachedGroups), true, &Check);
+                                run(InstanceGroupSceneMode::UncachedGroups),
+                                InstanceGroupSceneMatch::ShadowDepthStep, &Check);
     CheckInstanceGroupScenePair("distance limits", run(InstanceGroupSceneMode::LimitedMeshes),
-                                run(InstanceGroupSceneMode::LimitedGroups), false, &Check);
+                                run(InstanceGroupSceneMode::LimitedGroups),
+                                InstanceGroupSceneMatch::Edges, &Check);
     CheckInstanceGroupSceneRuns(runs.View(), &Check);
     CheckInstanceGroupSceneValues(run(InstanceGroupSceneMode::Values), &Check);
 }

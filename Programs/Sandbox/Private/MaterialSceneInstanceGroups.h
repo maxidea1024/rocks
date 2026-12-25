@@ -145,7 +145,7 @@ struct InstanceGroupSceneReadback {
         // 직교 view의 화면이다(같은 형식).
         rocks::Array<rocks::uint8> side;
         rocks::Array<float> depth;
-        // 화소마다 half 둘이다.
+        // 화소마다 half 둘이다. 첫 프레임은 이전 프레임이 없어 비어 있다.
         rocks::Array<rocks::uint8> velocity;
         // D16이다.
         rocks::Array<rocks::uint8> atlas;
@@ -154,6 +154,9 @@ struct InstanceGroupSceneReadback {
         // 이 프레임을 그린 뒤 GPU Scene 버퍼의 행 수와, 자리를 기다리는 물체 수다.
         rocks::uint32 capacity = 0;
         rocks::uint32 waiting = 0;
+        // 캐시를 새로 그린 그림자 view와, 담긴 것을 그대로 쓴 그림자 view의 수다.
+        rocks::uint32 shadowRefreshes = 0;
+        rocks::uint32 shadowReuses = 0;
     };
 
     explicit InstanceGroupSceneReadback(rocks::Allocator& allocator) noexcept : frames(allocator) {
@@ -165,14 +168,25 @@ struct InstanceGroupSceneReadback {
 
 using InstanceGroupSceneCheck = void (*)(bool, const char*) noexcept;
 
-// 묶음 run을 기준 run과 대조한다. exact면 모든 값이 bit까지 같아야 한다(같은 묶음을 다른 버퍼에서
-// 읽는 run, 그림자 캐시를 끈 run). 아니면 변환을 float로 다시 곱한 만큼의 화소 경계 차이를
-// 허용한다.
+// 두 run이 얼마나 같아야 하는지다.
+enum class InstanceGroupSceneMatch : rocks::uint8 {
+    // 변환을 float로 다시 곱한 만큼의 화소 경계 차이를 허용한다.
+    Edges,
+    // 모든 값이 bit까지 같다. 같은 묶음을 다른 버퍼에서 읽는 run이다.
+    Bits,
+    // 깊이와 velocity는 같고 그림자 깊이는 D16 한 단계까지 다르다. 캐시에 그려 옮긴 깊이는 atlas에
+    // 바로 그린 깊이와 보간의 반올림이 다르다.
+    ShadowDepthStep
+};
+
+// 묶음 run을 기준 run과 match만큼 대조한다.
 void CheckInstanceGroupScenePair(const char* name, const InstanceGroupSceneReadback& expected,
-                                 const InstanceGroupSceneReadback& actual, bool exact,
+                                 const InstanceGroupSceneReadback& actual,
+                                 InstanceGroupSceneMatch match,
                                  InstanceGroupSceneCheck check) noexcept;
 
-// 거리 제한이 실제로 인스턴스를 뺐고 남겼는지, 버퍼가 실제로 늘었는지 본다. runs는 mode 순서다.
+// 거리 제한이 실제로 인스턴스를 뺐고 남겼는지, 버퍼가 실제로 늘었는지, 그림자 캐시가 묶음을
+// 담았는지 본다. runs는 mode 순서다.
 void CheckInstanceGroupSceneRuns(rocks::Span<const InstanceGroupSceneReadback> runs,
                                  InstanceGroupSceneCheck check) noexcept;
 
