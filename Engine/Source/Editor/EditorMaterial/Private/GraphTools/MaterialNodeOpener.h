@@ -3,10 +3,12 @@
 #include "MaterialNodeValue.h"
 
 #include <Base/Guid.h>
+#include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <EditorBackend/GraphEditing/GraphNodeEditing.h>
 #include <Object/AssetId.h>
 
 namespace rocks {
@@ -21,6 +23,12 @@ class MaterialNodeCatalog;
 
 } // namespace rocks::material
 
+namespace rocks::nodegraph {
+
+class GraphCommandList;
+
+} // namespace rocks::nodegraph
+
 namespace rocks::ui {
 
 class TextShaper;
@@ -34,11 +42,13 @@ class EditorNotifications;
 class GraphCanvas;
 class MaterialNodeActions;
 class ShellAssetBrowsing;
+struct MaterialGraphEditContext;
 
 // 노드를 두 번 누르면 할 일을 한다(Docs/Design/MaterialEditor 13.4절 MED70 — UE
 // FMaterialEditor::OnNodeDoubleClicked).
 //   - 색을 담는 노드(Constant3, Constant4, 벡터 파라미터, 함수 입력의 미리보기 값): 노드 아래에 색
-//     선택기를 연다. 색을 놓을 때마다 undo 하나이고, 취소하면 처음 색으로 돌아간다.
+//     선택기를 연다. 색을 놓을 때마다 undo 하나이고, 취소하면 처음 색으로 돌아간다. 이름이 같은
+//     파라미터 노드의 색도 함께 바뀐다(adjust — MED71).
 //   - 텍스처를 담는 노드: Asset Browser에서 그 텍스처를 보인다.
 //   - 함수나 파라미터 컬렉션을 담는 노드: 그 에셋의 편집기를 연다.
 //   - 이름 있는 재경유: 선언이면 사용들을, 사용이면 선언을 찾는다.
@@ -61,6 +71,8 @@ public:
         WeakPtr<GraphCanvas> canvas;
         WeakPtr<MaterialNodeActions> actions{};
         const material::MaterialNodeCatalog* catalog = nullptr;
+        // 색을 쓰기 전에 편집을 맞춘다(Details와 같은 처리기). 없으면 그 노드만 고친다.
+        GraphNodeEditing::PropertyChangeHandler adjust{};
         const AssetIndex* index = nullptr;
         ShellAssetBrowsing* browsing = nullptr;
         AssetKindRegistry* kinds = nullptr;
@@ -91,6 +103,10 @@ private:
     bool OpenColorPicker(Guid node, const LinearColor& color, bool usesAlpha) noexcept;
     // node의 색을 바꾼다. 같은 색이면 아무것도 하지 않는다.
     void ApplyColor(Guid node, const LinearColor& color) noexcept;
+    // node의 속성을 properties로 바꾸는 명령과 adjust가 더한 명령을 commands에 붙인다.
+    Result<void> AppendColorEdit(const MaterialGraphEditContext& context, Guid node,
+                                 Array<uint8>&& properties,
+                                 nodegraph::GraphCommandList& commands) noexcept;
     bool OpenAsset(AssetId asset, bool showsInBrowser) noexcept;
     // 재경유 명령은 고른 노드에 하므로 node를 고르고 실행한다.
     bool FollowReroute(Guid node, bool isDeclaration) noexcept;

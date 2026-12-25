@@ -168,7 +168,7 @@ ME7d의 세부(13.6절)는 착수할 때 이 문서에 더한다. 지금은 화�
 
 #### 이름이 같은 파라미터
 
-- **MED71 같은 이름과 종류의 파라미터 노드는 하나로 고친다.** UE `PropagateExpressionParameterChanges`와 같다. Details에서 고쳐도, Parameters 탭에서 고쳐도 같은 규칙이다.
+- **MED71 같은 이름과 종류의 파라미터 노드는 하나로 고친다.** UE `PropagateExpressionParameterChanges`와 같다. Details에서 고쳐도, Parameters 탭에서 고쳐도, 노드를 두 번 눌러 연 색 선택기(MED70)로 고쳐도 같은 규칙이다. UE의 색 선택기는 누른 노드만 고쳐 값이 갈라진다.
   - 까닭: 복사한 파라미터 노드는 원본과 같은 `parameterId`를 갖는다. 한쪽 값만 고치면 "has duplicates with different default values" 오류가 난다.
   - 종류는 노드 정의의 `MaterialParameterType`이다. 이름은 대소문자를 가리지 않고, 문서의 모든 그래프에서 찾는다. 빈 이름은 묶지 않는다.
   - 옮기는 값: 기본값(에셋 포함), `group`, `sortPriority`, `shared`. 노드 설명은 설명을 고칠 때 함께 바뀐다. 슬라이더 범위, 채널 이름, custom primitive data 번호는 노드마다 다르다(UE와 같다).

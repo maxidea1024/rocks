@@ -77,22 +77,6 @@ constexpr float ParametersMaskGap = 8.0f;
 // 줄의 이름이나 필드 경로를 담는 길이다(넘치면 할당한다).
 constexpr usize ParametersPathBytes = 96;
 
-// 분류 이름은 머티리얼과 묶음마다 다르다: 접힘이 머티리얼마다 따로 남는다. '|'는 분류 경로를 가르고
-// '/'는 줄의 저장 이름을 가르므로 바꾼다.
-Result<void> AppendParameterCategory(StringBuilder<ParametersPathBytes>& out, AssetId asset,
-                                     StringView group) noexcept {
-    Result<void> built = out.TryAppendFormat("{}:", asset);
-    for (usize index = 0; built && index < group.ByteCount(); ++index) {
-        const StringView letter = group.SliceBytes(index, 1);
-        built = out.TryAppend(letter == "%"   ? StringView("%25")
-                              : letter == "|" ? StringView("%7C")
-                              : letter == "/" ? StringView("%2F")
-                                              : letter);
-    }
-
-    return built;
-}
-
 Text ParameterRowName(const MaterialParameterRow& row) noexcept {
     return row.name.IsEmpty() ? Text(ParametersUnnamedText) : Text::FromValue(row.name.View());
 }
@@ -308,7 +292,7 @@ Result<void> MaterialParametersTab::BuildLayout(InspectorLayoutBuilder& layout) 
         if (index == 0 ||
             !SameMaterialParameterGroup(row.group.View(), rows_[index - 1].group.View())) {
             category.Clear();
-            built = AppendParameterCategory(category, args_.asset, row.group.View());
+            built = AppendMaterialParameterCategory(category, args_.asset, row.group.View());
             if (built) {
                 built =
                     layout.EditCategory(category.View(), InspectorCategoryPriority::Default,
@@ -590,7 +574,10 @@ void MaterialParametersTab::ResetMask(usize index) noexcept {
     }
 
     header.transactionId = begun.transactionId;
-    (void)nodes_->Commands().EndTransaction(header);
+    if (const CommandResult ended = nodes_->Commands().EndTransaction(header); !ended.IsSuccess()) {
+        Log::Error(LogEditorMaterial, "The component mask could not be reset ({Issue}, {Error})",
+                   CommandIssueName(ended.issue), ErrorCodeName(ended.error));
+    }
 }
 
 } // namespace rocks::editor

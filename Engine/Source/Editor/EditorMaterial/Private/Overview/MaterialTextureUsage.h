@@ -87,6 +87,9 @@ public:
     // 마지막 Count 뒤에 읽은 함수나 에셋 색인이 바뀌었는지다.
     bool HasChanges() const noexcept;
 
+    // 세지 못했을 때 지금의 에셋 색인까지 본 것으로 한다. 그 뒤에 바뀐 것만 HasChanges가 알린다.
+    void NoteFailed() noexcept;
+
 private:
     // Texture Sample 계열 노드 하나다.
     struct Sample {
@@ -114,7 +117,7 @@ private:
     Result<void> AddSample(const nodegraph::GraphReadView& view, Guid graph,
                            const nodegraph::GraphNode& node, AssetId texture,
                            Contents& out) noexcept;
-    // texture의 이름이다. 색인과 연 패키지에 없으면 거짓이다.
+    // texture의 이름이다(경로를 가를 수 없으면 경로 그대로). 색인과 연 패키지에 없으면 거짓이다.
     Result<bool> ReadTextureName(AssetId texture, String& out) noexcept;
     // functions_에서 function의 번호다. 처음이면 읽는다.
     Result<usize> ReadFunction(AssetId function) noexcept;

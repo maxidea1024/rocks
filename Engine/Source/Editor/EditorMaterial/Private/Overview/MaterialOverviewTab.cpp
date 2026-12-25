@@ -83,6 +83,8 @@ void MaterialOverviewTab::Update(bool canRead, bool isShown) noexcept {
 
     countedRevision_ = revision;
     if (!refreshed) {
+        // 문서나 에셋이 바뀔 때까지 다시 하지 않는다(프레임마다 같은 오류를 내지 않는다).
+        usage_->NoteFailed();
         Log::Error(LogEditorMaterial, "The textures of the material could not be counted ({Error})",
                    ErrorCodeName(refreshed.Error()));
     }

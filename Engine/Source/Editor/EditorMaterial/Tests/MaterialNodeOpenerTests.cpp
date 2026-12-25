@@ -2,6 +2,7 @@
 #include "../Private/GraphTools/MaterialNodeActions.h"
 #include "../Private/GraphTools/MaterialNodeOpener.h"
 #include "../Private/GraphTools/MaterialNodeValue.h"
+#include "../Private/Parameters/MaterialSameParameters.h"
 #include "MaterialGraphToolsTestBench.h"
 
 #include <Base/Compiler.h>
@@ -75,6 +76,12 @@ struct OpenerBench {
              opener->Start({.canvas = canvas,
                             .actions = actions,
                             .catalog = &catalog,
+                            .adjust = editor::GraphNodeEditing::PropertyChangeHandler::CreateLambda(
+                                [this](GraphNodePropertyChange& change) noexcept {
+                                    return editor::MatchSameMaterialParameters(
+                                        bench.nodes.env.allocator, bench.nodes.catalog.Catalog(),
+                                        bench.nodes.ids, change);
+                                }),
                             .index = &bench.nodes.project.index,
                             .browsing = &bench.nodes.browsing,
                             .kinds = &kinds,
@@ -182,6 +189,37 @@ TEST(MaterialNodeOpener_PicksAColor) {
     REQUIRE(opening.opener->Open(color) && opening.Paint() && opening.Picker() != nullptr);
     opening.Picker()->Cancel();
     CHECK(!opening.canvas->PopupOpen() && red() == 0.0 && !bench.model->CanUndo());
+}
+
+// 이름이 같은 벡터 파라미터의 색을 고르면 나머지 노드의 색도 undo 하나로 바뀐다(MED71).
+TEST(MaterialNodeOpener_ColorsSameParameters) {
+    constexpr StringView VectorType = "Material.VectorParameter";
+    GraphToolsBench bench;
+    REQUIRE(bench.ok);
+    const Guid first = ToolNode(1);
+    const Guid second = ToolNode(2);
+    NodePropertyWriter writer(
+        bench.nodes.env.allocator,
+        bench.nodes.catalog.Catalog().Find(bench.nodes.Intern(VectorType))->propertiesSchema());
+    REQUIRE(writer.WriteText("parameterName", "Tint") &&
+            writer.WriteGuid("parameterId", Guid{0x4f50, 1}));
+    const auto properties = writer.Finish();
+    REQUIRE(properties &&
+            bench.Add(0, first, bench.nodes.Intern(VectorType), properties.Value().View()) &&
+            bench.Add(0, second, bench.nodes.Intern(VectorType), properties.Value().View()) &&
+            bench.Open());
+    OpenerBench opening(bench);
+    REQUIRE(opening.ok);
+    const auto red = [&](Guid node) noexcept {
+        return opening.Value(node, VectorType, editor::MaterialVectorParameterColor).channels[0];
+    };
+    const double before = red(first);
+    REQUIRE(before != 1.0 && opening.opener->Open(second) && opening.Paint());
+    REQUIRE(opening.TypeHex("FF0000"));
+    opening.Picker()->Ok();
+    CHECK(red(first) == 1.0 && red(second) == 1.0);
+    REQUIRE(bench.model->Undo().IsSuccess());
+    CHECK(red(first) == before && red(second) == before && !bench.model->CanUndo());
 }
 
 // 선택기가 보일 수 없는 음수 색을 그대로 정하면 고치지 않는다. 멈춘 뒤에 정한 색도 버린다.

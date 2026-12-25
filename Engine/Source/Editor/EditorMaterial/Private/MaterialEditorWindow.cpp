@@ -1193,12 +1193,13 @@ void MaterialEditorWindow::Release() noexcept {
     assets_ = nullptr;
     material_ = {};
     clipboardText_.Reset();
-    model_.Reset();
+    // 세부 내용이 놓이며 적던 값을 쓸 수 있고, 그 편집을 맞추는 데 모델의 id 발급이 든다.
     if (details_.release.IsBound()) {
         Delegate<void()> release = Move(details_.release);
         release.Execute();
     }
 
+    model_.Reset();
     // 세부 내용이 대리 문서에서 손을 뗀 뒤 부순다.
     details_.retarget = {};
     nodes_ = nullptr;

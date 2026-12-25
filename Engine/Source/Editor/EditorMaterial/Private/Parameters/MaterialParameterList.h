@@ -10,11 +10,13 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/GraphEditing/GraphNodePlace.h>
 #include <MaterialSchema/MaterialParameterMetadata.h>
 #include <MaterialSchema/MaterialParameterType.h>
 #include <Meta/TypeSchema.h>
+#include <Object/AssetId.h>
 
 namespace rocks::material {
 
@@ -73,6 +75,12 @@ StringView MaterialParameterValueField(const material::MaterialNodeDefinition& d
 
 // 이름이 같은지다(대소문자를 가리지 않는다). 빈 이름은 무엇과도 같지 않다.
 bool SameMaterialParameterName(StringView left, StringView right) noexcept;
+
+// asset의 묶음 group에 쓰는 분류 이름을 out 뒤에 붙인다. 머티리얼과 묶음마다 달라서 접힘이
+// 머티리얼마다 따로 남는다. '|'는 분류 경로를, '/'는 줄의 저장 이름을 가르므로 %와 두 글자로
+// 바꾼다. 오류: 할당 실패.
+Result<void> AppendMaterialParameterCategory(StringBuilderBase& out, AssetId asset,
+                                             StringView group) noexcept;
 
 } // namespace rocks::editor
 

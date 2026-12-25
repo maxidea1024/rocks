@@ -119,6 +119,33 @@ bool SameMaterialParameterName(StringView left, StringView right) noexcept {
     return !left.IsEmpty() && nodegraph::CompareNameText(left, right) == 0;
 }
 
+Result<void> AppendMaterialParameterCategory(StringBuilderBase& out, AssetId asset,
+                                             StringView group) noexcept {
+    Result<void> built = out.TryAppendFormat("{}:", asset);
+    // 바꿀 글자 사이를 통째로 붙인다(한글 같은 여러 바이트 글자를 가르지 않는다).
+    usize start = 0;
+    for (usize index = 0; built && index <= group.ByteCount(); ++index) {
+        const StringView letter =
+            index < group.ByteCount() ? group.SliceBytes(index, 1) : StringView();
+        const StringView replaced = letter == "%"   ? StringView("%25")
+                                    : letter == "|" ? StringView("%7C")
+                                    : letter == "/" ? StringView("%2F")
+                                                    : StringView();
+        if (replaced.IsEmpty() && index < group.ByteCount()) {
+            continue;
+        }
+
+        built = out.TryAppend(group.SliceBytes(start, index - start));
+        if (built) {
+            built = out.TryAppend(replaced);
+        }
+
+        start = index + 1;
+    }
+
+    return built;
+}
+
 } // namespace rocks::editor
 
 #endif // ROCKS_WITH_EDITOR_DATA

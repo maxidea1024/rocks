@@ -167,6 +167,11 @@ bool MaterialTextureUsage::HasChanges() const noexcept {
     return false;
 }
 
+void MaterialTextureUsage::NoteFailed() noexcept {
+    seen_.Clear();
+    seenIndex_ = sources_.index.Revision();
+}
+
 Result<void> MaterialTextureUsage::ReadGraphs(const nodegraph::GraphReadView& view,
                                               Contents& out) noexcept {
     for (const nodegraph::Graph& graph : view.Document().graphs) {
@@ -259,13 +264,14 @@ Result<bool> MaterialTextureUsage::ReadTextureName(AssetId texture, String& out)
         return Result<bool>::Success(false);
     }
 
-    const auto path = ParseLogicalPath(allocator_, entry ? entry.Value()->path.View()
-                                                         : package->logicalPath.View());
-    if (!path) {
+    const StringView text = entry ? entry.Value()->path.View() : package->logicalPath.View();
+    const auto path = ParseLogicalPath(allocator_, text);
+    if (!path && path.Error() == ErrorCode::OutOfMemory) {
         return Result<bool>::Failure(path.Error());
     }
 
-    const Result<void> named = out.TryAssign(path.Value().Name());
+    // 가를 수 없는 경로도 목록에서 빠지지 않게 그대로 보인다.
+    const Result<void> named = out.TryAssign(path ? path.Value().Name() : text);
     return named ? Result<bool>::Success(true) : Result<bool>::Failure(named.Error());
 }
 

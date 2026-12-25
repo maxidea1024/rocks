@@ -15,6 +15,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <EditorBackend/GraphEditing/GraphNodeDescriptionEdit.h>
+#include <EditorBackend/GraphEditing/GraphNodePropertyEdit.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
@@ -413,7 +415,7 @@ void MaterialNodeOpener::ApplyColor(Guid node, const LinearColor& color) noexcep
             }
 
             auto record = writer.Finish();
-            return record ? commands.SetNodeProperties(context.graph, node, record.Value().View())
+            return record ? AppendColorEdit(context, node, Move(record.Value()), commands)
                           : Result<void>::Failure(record.Error());
         });
     if (!built) {
@@ -427,6 +429,46 @@ void MaterialNodeOpener::ApplyColor(Guid node, const LinearColor& color) noexcep
         (void)RunMaterialGraphEdit(*model, commands, Text(NodeOpenerColorTitle),
                                    "change the color of the node");
     }
+}
+
+Result<void> MaterialNodeOpener::AppendColorEdit(const MaterialGraphEditContext& context, Guid node,
+                                                 Array<uint8>&& properties,
+                                                 nodegraph::GraphCommandList& commands) noexcept {
+    Array<GraphNodePropertyEdit> edits(allocator_);
+    Array<GraphNodeDescriptionEdit> descriptions(allocator_);
+    nodegraph::GraphCommandList after(allocator_);
+    GraphNodePropertyEdit asked(allocator_);
+    asked.place = {.graph = context.graph, .node = node};
+    asked.properties = Move(properties);
+    if (auto added = edits.TryPushBack(Move(asked)); !added) {
+        return added;
+    }
+
+    if (args_.adjust.IsBound()) {
+        GraphNodePropertyChange change{.view = context.view,
+                                       .nodes = edits,
+                                       .descriptions = descriptions,
+                                       .before = commands,
+                                       .after = after};
+        if (auto adjusted = args_.adjust.Execute(change); !adjusted) {
+            return adjusted;
+        }
+    }
+
+    // 색만 바꾸므로 맞추기가 설명을 더할 일이 없다.
+    if (!descriptions.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    for (const GraphNodePropertyEdit& edit : edits) {
+        if (auto added = commands.SetNodeProperties(edit.place.graph, edit.place.node,
+                                                    edit.properties.View());
+            !added) {
+            return added;
+        }
+    }
+
+    return commands.Append(after);
 }
 
 bool MaterialNodeOpener::OpenAsset(AssetId asset, bool showsInBrowser) noexcept {

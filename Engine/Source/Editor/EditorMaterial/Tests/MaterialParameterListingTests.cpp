@@ -6,9 +6,12 @@
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
 #include <NodeGraph/GraphCommand.h>
+#include <Object/AssetId.h>
 #include <TestSupport/Test.h>
 
 // Parameters 탭의 줄, 묶음 이름 제안, 겹친 파라미터의 제목색 시험이다(Docs/Design/MaterialEditor
@@ -146,6 +149,25 @@ TEST(MaterialParameterListing_ValueFields) {
     CHECK(bench.ValueField("Material.StaticSwitchParameter") == StringView("defaultValue"));
     CHECK(bench.ValueField("Material.TextureSampleParameter2D") == StringView("texture"));
     CHECK(bench.ValueField("Material.StaticComponentMaskParameter").IsEmpty());
+}
+
+// 분류 이름은 여러 바이트 글자를 가르지 않고, 분류 경로와 저장 이름을 가르는 글자만 바꾼다.
+TEST(MaterialParameterListing_CategoryNames) {
+    SystemAllocator allocator;
+    const auto matches = [&allocator](StringView group, StringView expected) noexcept {
+        StringBuilder<> shown(allocator);
+        StringBuilder<> prefix(allocator);
+        return editor::AppendMaterialParameterCategory(shown, AssetId{}, group) &&
+               editor::AppendMaterialParameterCategory(prefix, AssetId{}, {}) &&
+               shown.View().SliceBytes(0, prefix.View().ByteCount()) == prefix.View() &&
+               shown.View().SliceBytes(prefix.View().ByteCount(),
+                                       shown.View().ByteCount() - prefix.View().ByteCount()) ==
+                   expected;
+    };
+    CHECK(matches("Surface", "Surface"));
+    CHECK(matches("표면", "표면"));
+    CHECK(matches("표면|색/밝기 50%", "표면%7C색%2F밝기 50%25"));
+    CHECK(matches("|/", "%7C%2F"));
 }
 
 // group 필드에만 그 머티리얼의 묶음 이름을 이름 순으로 제안한다. 대소문자만 다른 이름은 하나다.

@@ -90,14 +90,17 @@ Result<void> MaterialEditorWindow::BuildGraphTools(const MaterialEditorWindowArg
 
     opener_ = Move(opener.Value());
     const AssetDetailsArgs& details = args.editor->details;
-    return opener_->Start({.canvas = canvas_,
-                           .actions = actions_,
-                           .catalog = args.nodes,
-                           .index = &details.assets->Service().Index(),
-                           .browsing = details.browsing,
-                           .kinds = details.kinds,
-                           .notifications = args.notifications,
-                           .shaper = details.shaper});
+    return opener_->Start(
+        {.canvas = canvas_,
+         .actions = actions_,
+         .catalog = args.nodes,
+         .adjust = GraphNodeEditing::PropertyChangeHandler::CreateLambda(
+             [this](GraphNodePropertyChange& change) noexcept { return AdjustNodeEdit(change); }),
+         .index = &details.assets->Service().Index(),
+         .browsing = details.browsing,
+         .kinds = details.kinds,
+         .notifications = args.notifications,
+         .shaper = details.shaper});
 }
 
 void MaterialEditorWindow::ReleaseGraphTools() noexcept {
