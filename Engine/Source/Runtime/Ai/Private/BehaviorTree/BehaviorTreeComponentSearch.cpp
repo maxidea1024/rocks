@@ -69,8 +69,10 @@ void BehaviorTreeComponent::EvaluateBranch(BtNodeResult continueWithResult) noex
     const BtRuntimeComposite* parent = BehaviorTreeExecuteParent(active);
     const BtRuntimeNode& requestedBy =
         active.activeNode != nullptr ? *active.activeNode : *active.rootNode;
+    // 끝난 task는 결과로만 남긴다(UE).
+    constexpr bool IsRecorded = false;
     RequestExecution(*parent, static_cast<int32>(instanceStack_.Size()) - 1, requestedBy, -1,
-                     continueWithResult);
+                     continueWithResult, IsRecorded);
 }
 
 // --- decorator 중단 요청(5.3절) ---
@@ -301,7 +303,8 @@ bool BehaviorTreeComponent::FindCommonParent(const BtRuntimeComposite& nodeA, ui
 void BehaviorTreeComponent::RequestExecution(const BtRuntimeComposite& requestedOn,
                                              int32 instanceIndex, const BtRuntimeNode& requestedBy,
                                              int32 requestedByChildIndex,
-                                             BtNodeResult continueWithResult) noexcept {
+                                             BtNodeResult continueWithResult,
+                                             bool isRecorded) noexcept {
     if (!isRunning_ || activeInstanceIndex_ >= instanceStack_.Size()) {
         return;
     }
@@ -367,7 +370,7 @@ void BehaviorTreeComponent::RequestExecution(const BtRuntimeComposite& requested
 
     const BtNodeIndex searchEnd{instance, lastExecutionIndex};
     const auto addRequestStep = [&](bool isAccepted) noexcept {
-        if (stepWriter_) {
+        if (stepWriter_ && isRecorded) {
             stepWriter_->AddRequest(requestedBy, instance, isAccepted);
         }
     };

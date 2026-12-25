@@ -33,9 +33,11 @@ inline Span<const WorldSubsystemType> StepSubsystems() noexcept {
     return Span<const WorldSubsystemType>(types);
 }
 
-// BehaviorTreeDebugSubsystem이 있는 World다.
+// BehaviorTreeDebugSubsystem이 있는 World다. 단계는 worldMemory의 것이므로 단계를 쥔 것이 모두
+// worldMemory보다 먼저 사라져야 한다.
 struct StepWorld : BtWorld {
-    StepWorld() noexcept {
+    explicit StepWorld(Allocator& worldMemory) noexcept {
+        memory = &worldMemory;
         game.worldSubsystems = StepSubsystems();
     }
 

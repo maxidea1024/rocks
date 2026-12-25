@@ -190,10 +190,11 @@ public:
     void RequestExecution(BtNodeResult continueWithResult) noexcept;
 
     // 실행 요청 본체다(UE RequestExecution). requestedByChildIndex가 0 이상이고 Aborted면 그 가지로
-    // 범위를 좁혀 높은 우선순위로 바꾼다.
+    // 범위를 좁혀 높은 우선순위로 바꾼다. isRecorded가 거짓이면 실행 기록에 요청으로 적지 않는다(UE
+    // bStoreForDebugger).
     void RequestExecution(const BtRuntimeComposite& requestedOn, int32 instanceIndex,
                           const BtRuntimeNode& requestedBy, int32 requestedByChildIndex,
-                          BtNodeResult continueWithResult) noexcept;
+                          BtNodeResult continueWithResult, bool isRecorded = true) noexcept;
 
     // task가 끝났다(UE OnTaskFinished — latent 끝·latent 중단 끝도 이것).
     void OnTaskFinished(const BtRuntimeTask& task, BtNodeResult result) noexcept;
@@ -739,6 +740,8 @@ private:
     ROCKS_NATIVE() SharedPtr<const BehaviorTreeTemplateSet> noTemplates_;
     // 듣는 쪽이 있는 동안만 있다(17.2절).
     ROCKS_NATIVE() UniquePtr<detail::BehaviorTreeStepWriter> stepWriter_;
+    // stepWriter_를 만들지 못했다고 이미 알렸다.
+    ROCKS_NATIVE() bool hasReportedStepWriter_ = false;
     // 낸 단계의 수와 트리를 시작한 횟수다.
     ROCKS_NATIVE() uint64 stepNumber_ = 0;
     ROCKS_NATIVE() uint64 stepRun_ = 0;

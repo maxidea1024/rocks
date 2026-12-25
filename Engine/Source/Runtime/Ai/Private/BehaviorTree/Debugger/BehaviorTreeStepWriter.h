@@ -90,7 +90,7 @@ private:
     Allocator* allocator_;
     Array<TreeFlow> flows_;
     Array<KnownTree> knownTrees_;
-    // 이번 단계에서 떠난 하위 트리다. 떠난 차례라 안쪽이 앞이다.
+    // 다음 단계 앞에서 떠난 하위 트리다. 떠난 차례라 안쪽이 앞이다.
     Array<BehaviorTreeStepTree> leftTrees_;
     SharedPtr<const BehaviorTreeStepBlackboard> blackboard_;
     SharedPtr<BehaviorTreeStep> pending_;

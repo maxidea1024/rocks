@@ -210,6 +210,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 63(2026-12-16): AI8c 남은 시험 끝(13.16절) — 재귀 시험에 두 질의 동시 진행 확인, 질의 중 World 끝내기 Error 없음. manager 정리 때 살아 있는 component는 World 끝에서 생기지 않음(Actor 정리가 앞).
 - 개정 64(2026-12-18): AI7 상세 설계(14장) — 단계 AI7a–AI7d, Sparks 세션 선행 S1–S3(재정의 판정 공개판·World 범위 스크립트 객체·비동기 취소), 스크립트 기반 셋, 노드 instance 수명, 호출 규칙(호출마다 판정·빈 본문 표지·AI 버전), task·decorator·service 실행, 노드별 값·함수 모음, 결정 AID82–AID92. 설계 리뷰 반영(같은 날).
 - 개정 65(2026-12-18): AI7a 구현 세부(14.12절) — 받은 Sparks 기반 S1–S3·EI10f와 요청의 차이, 파일, 호출 상태·주인·목록 넣기·두 번 정리·자기 instance 상태(AID93–AID97), 로그 문구, 시험 장면, 비동기 취소 시험 미룸.
+- 개정 83(2026-12-26): AI9 실행 기록 리뷰 반영(17장) — 끝난 task는 요청으로 적지 않음, 단계 메모리의 수명, 떠나는 중에 멈춘 단계, UE와의 차이 셋 더함.
 - 개정 82(2026-12-26): AI9 behavior tree 실행 기록(17장, AID128–AID131) — 단계, `BehaviorTreeDebugSubsystem`, 새 모듈 `BehaviorTreeDebug`의 기록기와 중단점과 디버거 모델.
 - 개정 81(2026-12-26): GD4b 리뷰 반영 — 편집 World에서도 `EnvQueryManager`가 돈다, 고른 것을 아는 법의 제한, UE와의 차이, 16장.
 - 개정 80(2026-12-26): GD4b 구현(16장) — `EqsTestPawn`, `EqsDrawComponent`, `EqsTestSubsystem`, 단계의 기록. 그리는 차례, 고른 상태를 아는 법, 하위 객체 경로를 고쳐 적음.

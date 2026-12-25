@@ -81,7 +81,7 @@ TEST(BehaviorTreeRecorder_Limits) {
     ObjectHandle second;
     ObjectHandle third;
     {
-        StepWorld world;
+        StepWorld world(allocator);
         REQUIRE(world.Start());
         for (BehaviorTreeRecorder* const recorder : {&shortest, &smallest, &two}) {
             REQUIRE(world.Listen(*recorder));
@@ -149,7 +149,7 @@ TEST(BehaviorTreeRecorder_AllocationFailure) {
     NFailAllocator failing(system);
     BehaviorTreeRecorder recorder(failing);
     StepLog log;
-    StepWorld world;
+    StepWorld world(system);
     REQUIRE(world.Start());
     REQUIRE(world.Listen(recorder));
     REQUIRE(world.Listen(log));
@@ -192,7 +192,7 @@ TEST(BehaviorTreeRecorder_Breakpoints) {
     CHECK(recorder.Breakpoints().Size() == 1);
     CHECK(!recorder.RemoveBreakpoint(atB));
 
-    StepWorld world;
+    StepWorld world(allocator);
     REQUIRE(world.Start());
     REQUIRE(world.Listen(recorder));
     const ObjectHandle brain = world.SpawnBrain();
@@ -260,7 +260,7 @@ TEST(BehaviorTreeDebugger_Steps) {
     CHECK(!view.StepBackInto());
     CHECK(!view.StepForwardOver());
 
-    StepWorld world;
+    StepWorld world(allocator);
     REQUIRE(world.Start());
     REQUIRE(world.Listen(recorder));
     REQUIRE(world.Listen(shortest));
@@ -375,7 +375,7 @@ TEST(BehaviorTreeDebugger_NodeState) {
     SystemAllocator allocator;
     BehaviorTreeRecorder recorder(allocator);
     BehaviorTreeDebugger view(recorder);
-    StepWorld world;
+    StepWorld world(allocator);
     REQUIRE(world.Start());
     REQUIRE(world.Listen(recorder));
     const ObjectHandle brain = world.SpawnBrain();
@@ -414,10 +414,10 @@ TEST(BehaviorTreeDebugger_NodeState) {
     CHECK(both.wasSearched);
     CHECK(!both.hasPassed);
 
-    // "Root>P>W +D +M | M! M+"
+    // "Root>P>W +D +M | M+"
     view.FollowLatest();
     CHECK(state("M").isActiveAuxiliary);
-    CHECK(state("M").isTrigger);
+    CHECK(!state("M").isTrigger);
     CHECK(state("M").hasPassed);
     CHECK(view.NodeValue(node("P")) == "main task: active");
 

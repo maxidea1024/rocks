@@ -75,14 +75,14 @@ TEST(BehaviorTreeSteps_ActivePath) {
     REQUIRE(background);
 
     StepLog log;
-    StepWorld world;
+    StepWorld world(log.allocator);
     REQUIRE(world.Start());
     REQUIRE(world.Listen(log));
     const ObjectHandle first = world.SpawnBrain();
     REQUIRE(world.StartTree(first, plain.Value()));
     REQUIRE(world.WaitForSteps(log, 2));
     ExpectStep(log, 0, "Root>A +S +SA | Root!", __LINE__);
-    ExpectStep(log, 1, "Root>B +S +D | A! A+", __LINE__);
+    ExpectStep(log, 1, "Root>B +S +D | A+", __LINE__);
     CHECK(log.steps[0]->number == 1);
     CHECK(log.steps[1]->number == 2);
     CHECK(log.steps[0]->run == 1);
@@ -100,7 +100,7 @@ TEST(BehaviorTreeSteps_ActivePath) {
     REQUIRE(world.StartTree(second, background.Value()));
     REQUIRE(world.WaitForSteps(log, 2));
     ExpectStep(log, 0, "Root>P>M | Root!", __LINE__);
-    ExpectStep(log, 1, "Root>P>W +M | M! M+", __LINE__);
+    ExpectStep(log, 1, "Root>P>W +M | M+", __LINE__);
     // 번호는 component마다 센다.
     CHECK(log.steps[0]->number == 1);
 }
@@ -149,15 +149,15 @@ TEST(BehaviorTreeSteps_Flow) {
     REQUIRE(request);
 
     StepLog log;
-    StepWorld world;
+    StepWorld world(log.allocator);
     REQUIRE(world.Start());
     REQUIRE(world.Listen(log));
     const ObjectHandle searching = world.SpawnBrain();
     REQUIRE(world.StartTree(searching, search.Value()));
     REQUIRE(world.WaitForSteps(log, 3));
     ExpectStep(log, 0, "Root>C +D | Root! D- A-", __LINE__);
-    ExpectStep(log, 1, "Root>X>Y +D | C! C-", __LINE__);
-    ExpectStep(log, 2, "Root>B +D | Y! Y- X-", __LINE__);
+    ExpectStep(log, 1, "Root>X>Y +D | C-", __LINE__);
+    ExpectStep(log, 2, "Root>B +D | Y- X-", __LINE__);
 
     // 앞 가지로 들어간다. 중단한 B는 결과가 없다.
     scene.control.For("D").condition = true;
@@ -236,7 +236,7 @@ TEST(BehaviorTreeSteps_LogicOperations) {
     REQUIRE(built);
 
     StepLog log;
-    StepWorld world;
+    StepWorld world(log.allocator);
     REQUIRE(world.Start());
     REQUIRE(world.Listen(log));
     REQUIRE(world.StartTree(world.SpawnBrain(), built.Value()));
@@ -269,7 +269,7 @@ TEST(BehaviorTreeSteps_Values) {
     REQUIRE(built);
 
     StepLog log;
-    StepWorld world;
+    StepWorld world(log.allocator);
     REQUIRE(world.Start());
     REQUIRE(world.Listen(log));
     const ObjectHandle brain = world.SpawnBrain(true);
@@ -290,8 +290,8 @@ TEST(BehaviorTreeSteps_Values) {
     // First가 끝난 뒤, 다음 탐색 전에 바꾼다.
     REQUIRE(setCount(4));
     REQUIRE(world.WaitForSteps(log, 3));
-    ExpectStep(log, 1, "Root>P>W | First! First+", __LINE__);
-    ExpectStep(log, 2, "Root>P>L +W | W! W+", __LINE__);
+    ExpectStep(log, 1, "Root>P>W | First+", __LINE__);
+    ExpectStep(log, 2, "Root>P>L +W | W+", __LINE__);
 
     const char* const counts[] = {"3", "4", "4"};
     for (usize index = 0; index < 3; ++index) {
@@ -309,9 +309,10 @@ TEST(BehaviorTreeSteps_Values) {
         CHECK(hasAlert);
     }
 
-    // W의 값은 실행한 뒤의 것이다. P는 실행 전에 읽으므로 아직 활성이 아니다.
+    // W의 값은 실행한 뒤의 것이다. 기다리는 시간에는 이번 Tick의 시간이 더해져 있다. P는 실행 전에
+    // 읽으므로 아직 활성이 아니다.
     const BehaviorTreeStepTree& waiting = log.steps[1]->trees[0];
-    CHECK(StepValue(waiting, "W") == "remaining: 2.5s");
+    CHECK(StepValue(waiting, "W").StartsWith("remaining: 2.5"));
     CHECK(StepValue(waiting, "P") == "main task: not active");
     CHECK(StepValue(waiting, "L").IsEmpty());
     CHECK(waiting.values.Size() == 2);
@@ -339,16 +340,16 @@ TEST(BehaviorTreeSteps_Subtrees) {
     REQUIRE(trees.IsReady());
     StepLog log;
     {
-        StepWorld world;
+        StepWorld world(log.allocator);
         REQUIRE(world.Start());
         REQUIRE(world.Listen(log));
         REQUIRE(world.StartTree(world.SpawnBrain(), trees.set));
         REQUIRE(world.WaitForSteps(log, 5));
         ExpectStep(log, 0, "Root>First | Root!", __LINE__);
-        ExpectStep(log, 1, "Root>Run | First! First+", __LINE__);
+        ExpectStep(log, 1, "Root>Run | First+", __LINE__);
         ExpectStep(log, 2, "Root>Run / SubRoot>A | SubRoot!", __LINE__);
-        ExpectStep(log, 3, "Root>Run / SubRoot>B | A! A+", __LINE__);
-        ExpectStep(log, 4, "Root>Last | Run+ / left (SubRoot) | B! B+ SubRoot+", __LINE__);
+        ExpectStep(log, 3, "Root>Run / SubRoot>B | A+", __LINE__);
+        ExpectStep(log, 4, "Root>Last | Run+ / left (SubRoot) | B+ SubRoot+", __LINE__);
     }
 
     // World가 끝난 뒤에도 읽는다.
@@ -382,7 +383,7 @@ TEST(BehaviorTreeSteps_PauseAndFinish) {
     REQUIRE(built);
 
     StepLog log;
-    StepWorld world;
+    StepWorld world(log.allocator);
     REQUIRE(world.Start());
     REQUIRE(world.Listen(log));
     const ObjectHandle brain = world.SpawnBrain();
@@ -399,7 +400,7 @@ TEST(BehaviorTreeSteps_PauseAndFinish) {
     scene.control.For("A").finishOnTick = true;
     REQUIRE(world.WaitForSteps(log, 3));
     scene.control.For("A").finishOnTick = false;
-    ExpectStep(log, 2, "(Root) | A! A+ Root+", __LINE__);
+    ExpectStep(log, 2, "(Root) | A+ Root+", __LINE__);
     CHECK(!log.steps[2]->isPaused);
     REQUIRE(world.WaitForSteps(log, 4));
     ExpectStep(log, 3, "Root>A | Root!", __LINE__);
@@ -415,6 +416,112 @@ TEST(BehaviorTreeSteps_PauseAndFinish) {
     ExpectStep(log, 4, "Root>A | Root!", __LINE__);
     CHECK(log.steps[4]->run == 2);
     CHECK(log.steps[4]->number == 5);
+}
+
+// 17.1절: task가 실행 중에 논리를 멈추면 그 task의 단계가 먼저 나간다. 실행 중에 트리를 멈춰도 그
+// task의 단계는 있다.
+TEST(BehaviorTreeSteps_LogicChangedInExecute) {
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+    const char* const names[] = {"P", "S"};
+    TreeSet sets[2];
+    for (usize index = 0; index < 2; ++index) {
+        const ObjectHandle tree = scene.Tree(index + 1);
+        const ObjectHandle root = scene.Node<BtSequence>(tree, "Root");
+        REQUIRE(scene.SetRoot(tree, root));
+        REQUIRE(scene.AddChild(root, MakeTask(scene, tree, names[index])));
+        scene.control.For(names[index]).result = BtNodeResult::InProgress;
+        auto built = scene.Build(tree);
+        REQUIRE(built);
+        sets[index] = Move(built.Value());
+    }
+
+    scene.control.For("P").pauseOnExecute = true;
+    scene.control.For("S").stopOnExecute = true;
+
+    StepLog log;
+    StepWorld world(log.allocator);
+    REQUIRE(world.Start());
+    REQUIRE(world.Listen(log));
+    REQUIRE(world.StartTree(world.SpawnBrain(), sets[0]));
+    REQUIRE(world.WaitForSteps(log, 1));
+    REQUIRE(log.steps.Size() == 2);
+    ExpectStep(log, 0, "Root>P | Root!", __LINE__);
+    CHECK(!log.steps[0]->isPaused);
+    ExpectStep(log, 1, "Root>P", __LINE__);
+    CHECK(log.steps[1]->isPaused);
+    CHECK(log.steps[1]->number == 2);
+
+    log.steps.Clear();
+    const ObjectHandle stopper = world.SpawnBrain();
+    REQUIRE(world.StartTree(stopper, sets[1]));
+    REQUIRE(world.WaitForSteps(log, 1));
+    CHECK(!world.Started(stopper));
+    world.Frames(2);
+    CHECK(log.steps.Size() == 1);
+    ExpectStep(log, 0, "Root>S | Root!", __LINE__);
+}
+
+// 17.1절: 하위 트리를 떠나려고 latent 중단을 기다리는 동안 멈추면 그 트리는 아직 쌓여 있다. 떠난
+// 트리는 중단이 끝난 뒤의 단계에 붙는다.
+TEST(BehaviorTreeSteps_PauseWhileLeaving) {
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+
+    // Main: Root(selector) [Run(→ Sub), Last(latent)]
+    // Sub: SubRoot(selector) [A(latent, 중단도 latent, D Self)]
+    const ObjectHandle main = scene.Tree(1);
+    const ObjectHandle sub = scene.Tree(2);
+    const ObjectHandle root = scene.Node<BtSelector>(main, "Root");
+    const ObjectHandle run = scene.Node<BtTaskRunBehavior>(main, "Run");
+    const ObjectHandle subRoot = scene.Node<BtSelector>(sub, "SubRoot");
+    const ObjectHandle a = MakeTask(scene, sub, "A", ai_fixture::TestNotifyTick);
+    REQUIRE(scene.SetRoot(main, root));
+    REQUIRE(scene.AddChild(root, run));
+    REQUIRE(scene.AddChild(root, MakeTask(scene, main, "Last")));
+    REQUIRE(scene.SetSubtree(run, sub));
+    REQUIRE(scene.SetRoot(sub, subRoot));
+    REQUIRE(scene.AddChild(subRoot, a));
+    REQUIRE(
+        scene.AddDecorator<BtTaskNode>(a, MakeDecorator(scene, sub, "D", BtFlowAbortMode::Self)));
+    scene.control.For("A").result = BtNodeResult::InProgress;
+    scene.control.For("A").abortResult = BtNodeResult::InProgress;
+    scene.control.For("Last").result = BtNodeResult::InProgress;
+    auto built = scene.Build(main);
+    REQUIRE(built);
+    REQUIRE(built.Value()->TemplateCount() == 2);
+    const BtRuntimeNode* const guard = FindRuntimeNode(*built.Value()->Template(1), "D");
+    REQUIRE(guard != nullptr);
+    const auto& decorator = *static_cast<const BtRuntimeDecorator*>(guard);
+
+    StepLog log;
+    StepWorld world(log.allocator);
+    REQUIRE(world.Start());
+    REQUIRE(world.Listen(log));
+    const ObjectHandle brain = world.SpawnBrain();
+    REQUIRE(world.StartTree(brain, built.Value()));
+    REQUIRE(world.WaitForSteps(log, 2));
+    ExpectStep(log, 1, "Root>Run / SubRoot>A +D | SubRoot!", __LINE__);
+
+    scene.control.For("D").condition = false;
+    CHECK(world.On(brain, [&](BehaviorTreeComponent& value) noexcept {
+        decorator.ConditionalFlowAbort(value, BtDecoratorAbortRequest::ConditionResultChanged);
+    }));
+    REQUIRE(world.RunUntil([&]() noexcept {
+        return scene.events.CountOf("A", ai_fixture::TestEventKind::Abort) == 1;
+    }));
+    CHECK(world.On(brain, [](BehaviorTreeComponent& value) noexcept { value.PauseLogic("test"); }));
+    REQUIRE(log.steps.Size() == 3);
+    ExpectStep(log, 2, "Root>Run / SubRoot>A +D | D!", __LINE__);
+    CHECK(log.steps[2]->isPaused);
+    CHECK(log.steps[2]->StackSize() == 2);
+
+    CHECK(world.On(brain,
+                   [](BehaviorTreeComponent& value) noexcept { (void)value.ResumeLogic("test"); }));
+    scene.control.For("A").finishAbortOnTick = true;
+    REQUIRE(world.WaitForSteps(log, 4));
+    ExpectStep(log, 3, "Root>Last / left (SubRoot) | D! A- SubRoot-", __LINE__);
+    CHECK(log.steps[3]->StackSize() == 1);
 }
 
 // 17.2절: 듣는 이가 없으면 단계가 없다. 도는 중에 듣기 시작하고 그만둘 수 있고, 실행은 같다.
@@ -437,7 +544,7 @@ TEST(BehaviorTreeSteps_Listening) {
 
     StepLog log;
     StepLog paused;
-    StepWorld world;
+    StepWorld world(log.allocator);
     REQUIRE(world.Start());
     const ObjectHandle brain = world.SpawnBrain();
     REQUIRE(world.StartTree(brain, built.Value(), BtExecutionMode::SingleRun));
@@ -451,7 +558,7 @@ TEST(BehaviorTreeSteps_Listening) {
     CHECK(log.steps.IsEmpty());
     scene.control.For("A").finishOnTick = true;
     REQUIRE(world.WaitForSteps(log, 1));
-    ExpectStep(log, 0, "Root>B | A! A+", __LINE__);
+    ExpectStep(log, 0, "Root>B | A+", __LINE__);
     CHECK(log.steps[0]->number == 1);
     CHECK(log.steps[0]->run == 1);
 
@@ -493,7 +600,7 @@ TEST(BehaviorTreeSteps_AllocationFailure) {
     SystemAllocator system;
     NFailAllocator failing(system);
     StepLog log;
-    StepWorld world;
+    StepWorld world(log.allocator);
     REQUIRE(world.Start());
     const ObjectHandle brain = world.SpawnBrain(true);
     REQUIRE(!StartBlackboard(world, brain, built.Value()).IsNull());

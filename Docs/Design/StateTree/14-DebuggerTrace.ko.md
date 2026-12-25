@@ -183,7 +183,7 @@ debug->RemoveObserver(recorder);   // recorder가 사라지기 전에
 - `StateTreeBreakpoint`는 상태·task·전환의 id(Guid)와 종류다. UE도 편집기는 id로 저장하지만 디버거에는 번호로 바꿔 주고, 다시 컴파일할 때마다 다시 바꾼다. Rocks는 디버거가 id를 바로 받는다(SRD143).
 - 맞으면 `onBreakpoint`를 부르고 `Hit()`에 남긴다. `ClearHit`까지 뒤의 것은 무시한다(UE와 같다 — 한 프레임에 첫 번째만).
 - `SetBreakpointInstance`로 실행 하나만 볼 수 있다(UE 선택한 instance).
-- World를 멈추는 일은 듣는 쪽이 한다(UE도 편집기가 멈춘다). 실행기 안에서 불리므로 `World::SetPaused` 같은 요청만 하고 tree를 부르지 않는다. 지금 프레임은 끝까지 돌고 다음 프레임부터 멈춘다.
+- World를 멈추는 일은 듣는 쪽이 한다(UE도 편집기가 멈춘다). 실행기 안에서 불리므로 `World::SetDebugPaused` 같은 요청만 하고 tree를 부르지 않는다. 지금 프레임은 끝까지 돌고 다음 프레임부터 멈춘다.
 
 시간 이동(`StateTreeDebugger`):
 

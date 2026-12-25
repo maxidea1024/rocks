@@ -36,6 +36,8 @@ struct TestNodeControl {
     bool finishAbortOnTick = false;
     // 참이면 ExecuteTask가 StopTree(Safe)를 부른다(branch action 미루기 시험).
     bool stopOnExecute = false;
+    // 참이면 ExecuteTask가 PauseLogic을 부른다(실행 기록 시험).
+    bool pauseOnExecute = false;
     // 참이면 decorator의 조건 계산과 service의 OnSearchStart가 StopTree(Safe)나 Cleanup을 부른다
     // (탐색 콜백에서 미루기 시험).
     bool stopInSearch = false;

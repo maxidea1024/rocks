@@ -28,7 +28,7 @@ class TagDictionary;
 // 사용 예(Tryout World를 보는 편집기):
 //   StateTreeRecorder recorder(allocator, &world.Objects(), world.Access(), world.Tags());
 //   recorder.onBreakpoint = Delegate<void(const StateTreeBreakpointHit&)>::CreateLambda(
-//       [&world](const StateTreeBreakpointHit&) noexcept { world.SetPaused(true); });
+//       [&world](const StateTreeBreakpointHit&) noexcept { world.SetDebugPaused(true); });
 //   auto* debug = world.GetSubsystem<StateTreeDebugSubsystem>();
 //   if (debug != nullptr && !debug->AddObserver(recorder)) { ... }
 //   StateTreeDebugger view(recorder.Recording());

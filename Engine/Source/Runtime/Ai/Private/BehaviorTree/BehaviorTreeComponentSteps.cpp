@@ -30,12 +30,17 @@ void BehaviorTreeComponent::UpdateStepWriter() noexcept {
 
     auto made = UniquePtr<detail::BehaviorTreeStepWriter>::TryMake(*allocator_, *allocator_);
     if (!made) {
-        // 다음 Tick에 다시 한다.
-        Log::Warning(LogBehaviorTree, "Behavior tree ({Asset}) can't record its steps: {Error}",
-                     CurrentAssetName(), ErrorCodeName(made.Error()));
+        // 다음 Tick에 다시 한다. 알리는 것은 한 번이다.
+        if (!hasReportedStepWriter_) {
+            hasReportedStepWriter_ = true;
+            Log::Warning(LogBehaviorTree, "Behavior tree ({Asset}) can't record its steps: {Error}",
+                         CurrentAssetName(), ErrorCodeName(made.Error()));
+        }
+
         return;
     }
 
+    hasReportedStepWriter_ = false;
     stepWriter_ = Move(made.Value());
 }
 

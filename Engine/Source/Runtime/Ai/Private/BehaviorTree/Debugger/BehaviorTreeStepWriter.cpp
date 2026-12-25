@@ -249,7 +249,10 @@ void BehaviorTreeStepWriter::Begin(const BehaviorTreeComponent& owner, uint64 nu
 
     isIncomplete_ = false;
     flows_.Clear();
-    leftTrees_.Clear();
+    // latent 중단을 기다리다 멈췄으면 떠날 트리가 아직 쌓여 있다. 다음 task의 단계에 넣는다.
+    if (!owner.IsPaused()) {
+        leftTrees_.Clear();
+    }
 }
 
 Result<void> BehaviorTreeStepWriter::TryBegin(const BehaviorTreeComponent& owner, uint64 number,
@@ -271,7 +274,7 @@ Result<void> BehaviorTreeStepWriter::TryBegin(const BehaviorTreeComponent& owner
         }
     }
 
-    for (usize index = leftTrees_.Size(); index > 0; --index) {
+    for (usize index = owner.IsPaused() ? 0 : leftTrees_.Size(); index > 0; --index) {
         if (auto added = pending_->trees.TryPushBack(Move(leftTrees_[index - 1])); !added) {
             return added;
         }

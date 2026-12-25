@@ -20,12 +20,13 @@ namespace rocks {
 // 사용 예(Tryout World를 보는 편집기):
 //   BehaviorTreeRecorder recorder(allocator);
 //   recorder.onBreakpoint = Delegate<void(const BehaviorTreeBreakpointHit&)>::CreateLambda(
-//       [&world](const BehaviorTreeBreakpointHit&) noexcept { world.SetPaused(true); });
+//       [&world](const BehaviorTreeBreakpointHit&) noexcept { world.SetDebugPaused(true); });
 //   auto* debug = world.GetSubsystem<BehaviorTreeDebugSubsystem>();
 //   if (debug != nullptr && !debug->AddObserver(recorder)) { ... }
 //   BehaviorTreeDebugger view(recorder);
 //
-// World가 끝난 뒤에도 기록은 볼 수 있다. 스레드: World의 게임 스레드에서만 쓴다.
+// World가 끝난 뒤에도 기록은 볼 수 있다. 기록한 단계는 Engine에 준 allocator의 메모리라 그
+// allocator보다 먼저 사라지거나 Clear해야 한다. 스레드: World의 게임 스레드에서만 쓴다.
 class ROCKS_BEHAVIORTREEDEBUG_API BehaviorTreeRecorder final : public BehaviorTreeStepObserver {
 public:
     explicit BehaviorTreeRecorder(Allocator& allocator,
