@@ -187,6 +187,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 69(2026-12-25): 다시 저장된 에셋을 쓰는 때 — 12.7절(SRD151).
 - 개정 68(2026-12-25): DebugText task — 12.12절(SRD150).
 - 개정 67(2026-12-23): binding 경로 세그먼트(`StateTreeBindingSegment` → `PropertyBindingSegment`, 형식 id는 그대로)와 경로 풀기, 바꾼 매개변수의 규칙을 `PropertyBinding`으로 옮김(1.2·7장). Smart Object의 정의 매개변수가 같이 쓴다.
 - 개정 66(2026-12-23): Smart Object의 상호작용([SmartObject 6장](../SmartObject/06-Interaction.ko.md))이 쓰는 것을 더함 — 6.2절 `StateTreeNode::RequiredSchema`, 12.4절 `StateTreeActorContext::SetObject`, 12.7절 `BuildStateTreeTemplates` 공개.

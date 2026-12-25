@@ -106,6 +106,12 @@ public:
                                       : Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    // PrimaryInfo와 같이 PrimaryAsset이 없다고 답한다.
+    Result<void> ListPrimaryAssets(TypeId type, Array<AssetId>&) const noexcept override {
+        return type == TypeId{} ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                                : Result<void>::Success();
+    }
+
 private:
     struct Handle {
         bool used = true;

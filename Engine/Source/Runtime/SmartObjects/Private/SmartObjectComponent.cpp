@@ -265,6 +265,12 @@ void SmartObjectComponent::OnDefinitionReady(const ComponentAssetReady& ready) n
         }
     }
 
+    if (error != ErrorCode::None && ready.refreshed) {
+        // 새 판을 읽지 못했다. 옛 정의를 그대로 쓴다.
+        ready.loader->KeepCurrentVersion(ready, error);
+        return;
+    }
+
     if (error != ErrorCode::None) {
         Log::Warning(LogSmartObjects, "Smart object definition {Asset} failed to load: {Error}",
                      ready.asset, ErrorCodeName(error));
@@ -279,7 +285,8 @@ void SmartObjectComponent::OnDefinitionReady(const ComponentAssetReady& ready) n
 
 void SmartObjectComponent::ApplyLoadedDefinition(
     const AssetId& asset, SharedPtr<const SmartObjectTemplate> definition) noexcept {
-    // 늦게 끝난 옛 요청이 바뀐 에셋 자리에 들어가지 않게 대조한다(ERD64).
+    // 늦게 끝난 옛 요청이 바뀐 에셋 자리에 들어가지 않게 대조한다(ERD64). 등록한 동안 다시 저장된
+    // 정의는 다음 등록이 쓴다.
     if (definitionAsset_.asset != asset || object_.IsSet()) {
         return;
     }

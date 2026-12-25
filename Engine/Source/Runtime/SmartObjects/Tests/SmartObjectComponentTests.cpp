@@ -251,6 +251,39 @@ TEST(SmartObjectComponent_MissingDefinitionWarns) {
     CHECK(scene.world.Playing(actor) && !scene.ObjectOf(seat).IsSet());
 }
 
+// 등록한 Smart Object는 쓰던 정의를 지키고, 뒤에 등록하는 것이 다시 저장된 정의를 쓴다.
+TEST(SmartObjectComponent_NextRegistrationUsesTheNewDefinition) {
+    AssetSeatScene scene;
+    scene.cooked.refreshable = true;
+    REQUIRE(scene.Open());
+    ObjectHandle seats[2];
+    REQUIRE(!scene.Seat(DefinitionScene::DefinitionId, seats[0]).IsNull() && scene.Settle());
+    const SharedPtr<const SmartObjectTemplate> first = scene.DefinitionOf(seats[0]);
+    const SmartObjectHandle object = scene.ObjectOf(seats[0]);
+    REQUIRE(first && object.IsSet());
+    CHECK(first->Slots().Size() == 1);
+
+    // 자리가 둘인 판이다.
+    DefinitionScene next(PackageKind::Cooked);
+    const ObjectHandle behavior = next.Behavior<TestSlotBehavior>(1);
+    REQUIRE(next.Ready() && !next.Slot(1).IsNull() && !next.Slot(2).IsNull() &&
+            next.Add(next.definition, &SmartObjectDefinition::defaultBehaviors, behavior));
+    auto package = next.registry.TryPin<Package>(next.access, next.package.Handle());
+    test::ai_cooked::AiCookedScene version(next.env, CookedContextHigh);
+    REQUIRE(package && version.Add(Move(package.Value()), DefinitionScene::DefinitionId) &&
+            version.Publish() && scene.cooked.Save(version, DefinitionScene::DefinitionId));
+    scene.world.Loader()->RequestChangedAssets();
+    CHECK(scene.world.Loader()->Stats().refreshing == 1);
+    REQUIRE(scene.Settle());
+    CHECK(scene.world.Loader()->Stats().refreshing == 0);
+    CHECK(scene.DefinitionOf(seats[0]) == first && scene.ObjectOf(seats[0]) == object);
+
+    REQUIRE(!scene.Seat(DefinitionScene::DefinitionId, seats[1]).IsNull() && scene.Settle());
+    const SharedPtr<const SmartObjectTemplate> second = scene.DefinitionOf(seats[1]);
+    REQUIRE(second && scene.ObjectOf(seats[1]).IsSet());
+    CHECK(second->Slots().Size() == 2);
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 TEST(SmartObjectComponent_DefinitionField) {
     using namespace component_edit_test_support;

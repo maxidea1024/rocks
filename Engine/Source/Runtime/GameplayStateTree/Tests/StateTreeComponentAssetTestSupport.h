@@ -77,6 +77,16 @@ struct SharedTags {
     bool ready = false;
 };
 
+// 쿠킹하는 에셋들의 판이다. 다시 저장하는 시험이 내용을 바꾼다.
+struct TreeVersion {
+    // High로 들어가는 가장 작은 Value다.
+    int32 highValue = HighValue;
+    // Archer를 상태 없이 만든다. 그러면 template을 만들지 못한다.
+    bool emptyArcher = false;
+    // 뒤에 다시 저장할 수 있게 띄운다.
+    bool refreshable = false;
+};
+
 // 쿠킹한 에셋들이다. 전역 매개변수 Value의 기본값은 DefaultValue다.
 //   Guard: Root{High[Value >= HighValue], Low}
 //   Caller: Root{Call(태그 Game.Mode.Fight) → Guard, Fallback}
@@ -85,13 +95,14 @@ struct SharedTags {
 //   Broken: 상태가 없어 template을 만들지 못하는 tree
 //   BrokenCaller: Root{Call → Broken, Fallback}
 struct CookedTrees : ActorTree {
-    explicit CookedTrees(const SharedTags& tags) noexcept
+    explicit CookedTrees(const SharedTags& tags, const TreeVersion& made = {}) noexcept
         : ActorTree(GeneratedType<StateTreeComponentSchema>::Id(), PackageKind::Cooked),
-          guard(tree), cooked(scene.env, CookedContextHigh) {
+          guard(tree), cooked(scene.env, CookedContextHigh), version(made) {
+        cooked.refreshable = version.refreshable;
         ready = ready && AddChoice(root);
         const ObjectHandle caller = AddCaller(CallerTree, guard, tags.Of("Game.Mode.Fight"));
         static_cast<void>(Open(ArcherTree));
-        ready = ready && AddChoice(Root("Bow"));
+        ready = ready && (version.emptyArcher || AddChoice(Root("Bow")));
         tree = scene.Tree(ForeignTree);
         ready = ready && AddLeaf(Root("Root"), "Leaf") && AddOther();
         const ObjectHandle broken = Open(BrokenTree);
@@ -101,6 +112,7 @@ struct CookedTrees : ActorTree {
 
     ObjectHandle guard;
     test::ai_cooked::AiCookedScene cooked;
+    TreeVersion version;
 
 private:
     // 컴포넌트 스키마를 단 새 에셋을 만들고, 뒤이어 만드는 것이 거기 들어가게 한다.
@@ -142,7 +154,7 @@ private:
         }
 
         condition->comparison = StateTreeComparisonOperator::GreaterOrEqual;
-        condition->instance.right = HighValue;
+        condition->instance.right = version.highValue;
         return state_tree_parameter_test::Link(
                    *this, globals, state_tree_parameter_test::BagValue(), condition->id,
                    FieldSegment<StateTreeCompareIntConditionInstanceData>(*this, "left")) &&
@@ -213,8 +225,8 @@ inline bool ActivePathIs(const StateTreeInstanceData& data, StringView path) noe
 struct AssetBrainScene {
     // 로드 중에 끝난 요청의 통지 함수는 엔진보다 오래 사는 AssetManager가 쥔다. 그래서 엔진
     // 메모리도 에셋 쪽 allocator에서 받는다.
-    AssetBrainScene() noexcept
-        : installed(logs.logs), trees(tags), world(&trees.scene.env.allocator) {
+    explicit AssetBrainScene(const TreeVersion& version = {}) noexcept
+        : installed(logs.logs), trees(tags, version), world(&trees.scene.env.allocator) {
     }
 
     bool Open() noexcept {
@@ -290,6 +302,23 @@ struct AssetBrainScene {
         return On([&](StateTreeComponent& component) noexcept {
             return ActivePathIs(component.InstanceData(), path);
         });
+    }
+
+    void Stop() noexcept {
+        CHECK(world.Current().With<StateTreeComponent>(
+            brain, [](StateTreeComponent& component) noexcept { component.StopLogic("test"); }));
+    }
+
+    // 에셋 id를 version의 내용으로 다시 저장하고 새 판의 로드를 끝낸다.
+    bool Refresh(const CookedTrees& version, uint64 id) noexcept {
+        if (!version.ready ||
+            !trees.cooked.Save(version.cooked, state_tree_test::TreeIdBase + id)) {
+            return false;
+        }
+
+        world.Loader()->RequestChangedAssets();
+        return world.Loader()->Stats().refreshing != 0 && Settle() &&
+               world.Loader()->Stats().refreshing == 0;
     }
 
     // slot의 로드가 아직 끝나지 않았는지다.

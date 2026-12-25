@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
+#include <AssetRuntime/Tests/SavedEntriesPreparer.h>
 
 #include <Ai/AiSystem.h>
 #include <AssetRuntime/AssetManager.h>
@@ -40,10 +41,10 @@ inline constexpr uint32 SettleRounds = 1000;
 class AiCookedScene {
 public:
     AiCookedScene(asset_test::AssetEnv& env, uint64 contextHigh) noexcept
-        : manifest(env.allocator), io(env.allocator), worker(env.allocator), env_(env),
-          contextHigh_(contextHigh), packages_(env.allocator), ids_(env.allocator),
-          bulks_(env.allocator), files_(env.allocator), primaries_(env.allocator),
-          variants_(env.allocator) {
+        : manifest(env.allocator), io(env.allocator), worker(env.allocator),
+          preparer(env.allocator), env_(env), contextHigh_(contextHigh), packages_(env.allocator),
+          ids_(env.allocator), bulks_(env.allocator), files_(env.allocator),
+          primaries_(env.allocator), variants_(env.allocator) {
     }
 
     AiCookedScene(const AiCookedScene&) = delete;
@@ -117,10 +118,7 @@ public:
 
         // io는 byte를 Span으로 본다 — files_가 다 찬 뒤에 넣는다.
         for (usize index = 0; index < files_.Size(); ++index) {
-            StringBuilder<PathCapacity> path(env_.allocator);
-            if (!asset_test::LoaderPackagePath(path, Root, ids_[index],
-                                               manifest.entries[index].packageHash) ||
-                !io.Add(path.View(), files_[index].View())) {
+            if (!AddFile(*this, index)) {
                 return false;
             }
         }
@@ -138,6 +136,7 @@ public:
         config.loader.worker = &worker;
         config.registryContext = ContextId{contextHigh_, 1};
         config.registryOptions.names = env_.source->Names();
+        config.preparer = refreshable ? &preparer : nullptr;
         auto made = UniquePtr<AssetManager>::TryMake(env_.allocator, config);
         if (!made) {
             return false;
@@ -145,6 +144,21 @@ public:
 
         manager = Move(made.Value());
         return manager->Initialize().IsOk();
+    }
+
+    // 에셋 id를 version(Publish한 다른 장면)의 내용으로 다시 저장한다. refreshable이어야 한다.
+    // version은 이 장면보다 오래 살아야 한다(byte를 빌린다).
+    bool Save(const AiCookedScene& version, uint64 id) noexcept {
+        for (usize index = 0; index < version.ids_.Size(); ++index) {
+            if (version.ids_[index] == id) {
+                const AssetId asset = asset_test::FixedId(id);
+                return refreshable && AddFile(version, index) &&
+                       manager->RefreshAssets(Span<const AssetId>(&asset, 1)).IsOk() &&
+                       manager->Pump().IsOk();
+            }
+        }
+
+        return false;
     }
 
     // 로더 IO·worker를 내보내며 Pump를 로더 단위가 없어질 때까지 되풀이한다(횟수 상한).
@@ -180,9 +194,20 @@ public:
     CookedManifest manifest;
     asset_test::TestPackageIo io;
     asset_test::TestLoaderWorker worker;
+    asset_test::SavedEntriesPreparer preparer;
     AssetManagerConfig config;
+    // 참이면 Save로 에셋을 다시 저장할 수 있다. Publish 전에 정한다.
+    bool refreshable = false;
 
 private:
+    // from이 쿠킹한 index번 파일을 IO에, 그 항목을 준비자에 넣는다.
+    bool AddFile(const AiCookedScene& from, usize index) noexcept {
+        const CookedManifestEntry& entry = from.manifest.entries[index];
+        StringBuilder<PathCapacity> path(env_.allocator);
+        return asset_test::LoaderPackagePath(path, Root, from.ids_[index], entry.packageHash) &&
+               io.Add(path.View(), from.files_[index].View()) && preparer.Save(entry);
+    }
+
     struct Primary {
         uint64 id = 0;
         StringView bundle{};

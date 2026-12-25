@@ -286,6 +286,8 @@ private:
     void ReloadTree() noexcept;
     // 편집으로 바뀐 stateTree를 다시 로드한다. 도는 중이면 그대로 두고 다음 시작이 한다.
     void ReloadEditedTree() noexcept;
+    // 에셋 asset이 다시 저장됐다. 지금 tree는 그대로 두고 다음 시작이 새 판을 로드한다.
+    void ReloadTreeAtStart(const AssetId& asset) noexcept;
     // 바뀐 표를 다시 로드한다. 끝날 때까지 실행 data는 앞의 표를 쓴다.
     void ReloadEditedOverrides() noexcept;
 

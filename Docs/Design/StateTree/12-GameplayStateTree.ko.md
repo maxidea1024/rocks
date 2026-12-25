@@ -196,6 +196,7 @@ component.AddLinkedStateTreeOverride(combatTag, archer);
 | 번호 | 결정 | 까닭 |
 |---|---|---|
 | SRD120 | World 객체가 저장하는 참조는 에셋 안의 참조와 다른 형식이다 | World 객체의 필드는 에셋을 hard로 가리키지 못한다(에셋 객체는 다른 Registry에 있다). 에셋 안에서는 hard여야 함께 쿠킹되고 로드된다. UE는 한 Registry라 형식 하나로 둘을 한다 |
+| SRD151 | 다시 저장된 tree는 다음 시작부터 쓴다. 연결 에셋 표의 tree는 다음 선택부터 쓴다 | 도는 노드의 instance는 옛 tree의 배치를 따른다. 바꾸면 실행이 사라진다. 표는 원래 도는 중에도 바꿀 수 있다. 새 판을 읽지 못하면 옛 판을 계속 쓴다(EngineRuntime 33.3절 6) |
 | SRD121 | 로드하지 못한 항목의 상태는 선택되지 않는다 | 원래 에셋으로 돌아가면 궁수가 검사 tree로 싸운다. 잘못된 동작이 조용히 돈다 |
 
 시험:
@@ -212,6 +213,7 @@ component.AddLinkedStateTreeOverride(combatTag, archer);
 | `StateTreeComponentAssetOrder_StartBeforeRegistration`·`_StartFromANodeWhileLoading`·`_ReferenceChangesWhileLoading` | 등록 전의 시작, 로드 중에 노드가 부른 시작의 거부, 로드 중에 에셋 바꾸기 |
 | `StateTreeComponentAssetOrder_OverridesChangeTogether` | 일부만 로드된 표는 쓰지 않는다, 틀린 스키마의 항목 |
 | `StateTreeComponentAssetOrder_SubObjectPath`·`_BrokenLinkedAsset` | 하위 객체 참조, template을 만들지 못한 연결 에셋 |
+| `StateTreeRefresh_*` | 다시 저장된 tree와 표의 항목을 쓰는 때, 읽지 못한 새 판 |
 | `StateTreeGlobalParameters_*` | 고른 값만 얹기, 맞지 않는 서술, property ref, 할당 실패 |
 | `StateTreeLinkedTemplates_*` | 목록 바꾸기와 놓기, 실패하면 앞의 목록 |
 

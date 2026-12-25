@@ -354,6 +354,12 @@ void StateTreeComponent::OnAssetReady(const ComponentAssetReady& ready) noexcept
         }
     }
 
+    if (error != ErrorCode::None && ready.refreshed) {
+        // 새 판을 읽지 못했다. 옛 tree를 그대로 쓴다.
+        ready.loader->KeepCurrentVersion(ready, error);
+        return;
+    }
+
     if (error != ErrorCode::None) {
         Log::Warning(LogGameplayStateTree, "State Tree {Asset} failed to load: {Error}",
                      ready.asset, ErrorCodeName(error));
@@ -362,6 +368,11 @@ void StateTreeComponent::OnAssetReady(const ComponentAssetReady& ready) noexcept
     // 2) 범위를 나와 World 범위에서 넣는다. 컴포넌트가 이미 사라졌으면 할 일이 없다.
     static_cast<void>(ready.world->With<StateTreeComponent>(
         ready.component, [&](StateTreeComponent& component) noexcept {
+            if (ready.refreshed && ready.slot == ComponentStateTreeAssetSlot) {
+                component.ReloadTreeAtStart(ready.asset);
+                return;
+            }
+
             component.ApplyLoaded(ready.slot, ready.asset,
                                   loaded ? loaded->templates.View()
                                          : Span<const SharedPtr<const StateTreeTemplate>>());
@@ -545,6 +556,14 @@ void StateTreeComponent::ReloadEditedTree() noexcept {
     }
 
     ReloadTree();
+}
+
+void StateTreeComponent::ReloadTreeAtStart(const AssetId& asset) noexcept {
+    // 이미 다시 로드할 편집이 있으면 그것이 새 판을 읽는다.
+    if (stateTree_.asset.asset == asset && !treeEdited_) {
+        treeEdited_ = true;
+        treeReloadWaits_ = true;
+    }
 }
 
 void StateTreeComponent::ReloadEditedOverrides() noexcept {

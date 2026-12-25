@@ -232,7 +232,7 @@ Result<void> SkeletalMeshComponent::OverrideAnimationData(const SoftObjectRef<An
     // UE: SetAnimationMode(AnimationSingleNode) 뒤 TickAnimation(0)·RefreshBoneTransforms.
     SetAnimationMode(rocks::AnimationMode::AnimationSingleNode);
     RefreshBoneTransforms();
-    return Result<void>::Success();
+    return set;
 }
 
 void SkeletalMeshComponent::RefreshBoneTransforms() noexcept {

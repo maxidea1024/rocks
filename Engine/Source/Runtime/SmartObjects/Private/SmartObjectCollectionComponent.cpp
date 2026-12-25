@@ -113,6 +113,11 @@ void SmartObjectCollectionComponent::RequestDefinitions() noexcept {
 }
 
 void SmartObjectCollectionComponent::OnDefinitionReady(const ComponentAssetReady& ready) noexcept {
+    // 다시 저장된 정의는 다음 등록이 쓴다.
+    if (ready.refreshed) {
+        return;
+    }
+
     // World를 빌린 동안에는 에셋 Registry에 닿지 못하므로 바꿀 값을 먼저 꺼낸다.
     struct Wanted {
         explicit Wanted(Allocator& allocator) noexcept : changes(allocator) {

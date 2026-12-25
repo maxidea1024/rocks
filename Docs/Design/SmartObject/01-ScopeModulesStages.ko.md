@@ -112,3 +112,4 @@
 | 8 | SMO7 구현에서 정했다(2026-12-23). 생성기의 사용자 규칙과 실패(7.1절), `World.System<T>()`로 얻는 `SmartObjectSystem`의 함수 목록, 끝을 알리는 `SmartObjectUse`, 스크립트 조건과 `ScriptWorldAccess`(7.2절) |
 | 9 | SMO8a를 설계하고 구현했다(2026-12-23). 매개변수의 저장·적용·나눠 쓰기와 잘못된 binding의 목록(7.3절), StateTree와 같이 쓰는 경로·복사·바꾼 값의 규칙을 `PropertyBinding`으로 옮김. SMO8을 a·b로 나눔(1.5절). 스크립트의 `FindInActors`를 `FindInActor`로 바꿈(7.2절) |
 | 10 | SMO8b를 설계하고 구현했다(2026-12-23). 모음은 쿠킹이 아니라 레벨 저장이 채운다. 이를 위해 컴포넌트에 저장 알림 `OnLevelSaving`을 더함(7.4절, LevelPackage 6.3절). 묶이지 않은 모음 객체의 점유는 `NotReady`, 정의가 다르면 새로 만듦, `WorldStreaming`에 기대지 않음(1.3절). SMO8a 코드 리뷰: 해시와 값을 모두 비교해 나눠 씀, `RejectedBindingValue`, 조건 스키마도 고정, 자리가 많은 정의, 정의에 없는 형식의 값(7.3절) |
+| 11 | 정의가 다시 저장됐을 때를 정했다(2026-12-25). 등록한 객체는 쓰던 정의를 지키고 다음 등록이 새 정의를 쓴다(4.9절) |
