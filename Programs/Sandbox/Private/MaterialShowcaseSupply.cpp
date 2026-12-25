@@ -129,7 +129,7 @@ bool MaterialShowcaseSupply::Update(const rocks::RenderSceneConnection& connecti
                                     rocks::uint64 frame) noexcept {
     const rocks::render::ProjectBundlePublication& published = host.ProjectBundles();
     // 형식·목록을 따로 읽으므로 앞뒤 세대가 다르면 이번 프레임은 판정하지 않는다
-    // (JudgeRenderSceneShaderReadiness와 같다).
+    // (JudgeMaterialShaderReadiness와 같다).
     const rocks::uint64 generation = published.Generation();
     if (published.Source() != rocks::render::ProjectBundleSource::Provider) {
         return false;

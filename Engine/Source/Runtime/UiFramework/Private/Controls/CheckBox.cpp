@@ -136,6 +136,20 @@ const CheckBoxStyle& CheckBox::GetCheckBoxStyle() const noexcept {
     return checkStyle_;
 }
 
+Result<void> CheckBox::AddLabel(const SharedPtr<Element>& label) noexcept {
+    if (!label) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto placed = label->SetSlotPlacement({.padding = {CheckBoxLabelGap, 0.0f, 0.0f, 0.0f}});
+        !placed) {
+        return placed;
+    }
+
+    label->SetVisibility(Visibility::HitTestInvisible);
+    return TryAddChild(label);
+}
+
 void CheckBox::UpdateBoxPadding() noexcept {
     // 여백·상자 크기는 ApplyCheckBoxStyle이 검사했으므로(기본 스타일도 유효) 설정은 실패하지
     // 않는다.

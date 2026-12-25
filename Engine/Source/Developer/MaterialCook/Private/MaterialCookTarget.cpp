@@ -1,4 +1,5 @@
 #include <MaterialCook/MaterialCookTarget.h>
+#include <TargetProfiles/TargetProfile.h>
 
 // 쿠킹 번역 대상이다(Docs/Design/MaterialSystem 12.8절 MS3d3).
 namespace rocks {

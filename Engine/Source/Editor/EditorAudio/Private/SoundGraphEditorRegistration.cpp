@@ -53,9 +53,6 @@ namespace {
 constexpr TextLiteral GraphEditorText = Loc("SoundGraphEditor.Name", "Sound Graph Editor");
 constexpr TextLiteral PatchEditorText =
     Loc("SoundGraphEditor.PatchName", "Sound Graph Patch Editor");
-// 창의 첫 크기다(UE FallbackWindowSize).
-constexpr uint32 WindowWidth = 1000;
-constexpr uint32 WindowHeight = 600;
 // 기본 배치가 바뀌면 올린다. 저장한 옛 배치를 버린다.
 constexpr uint32 LayoutVersion = 3;
 
@@ -447,8 +444,6 @@ Result<void> SoundGraphEditorRegistration::RegisterEditor(SoundGraphEditorKind k
          .displayName = Text(patch ? PatchEditorText : GraphEditorText),
          .make = AssetEditorFactory::CreateLambda(
              [self, kind](const AssetEditorArgs& args) noexcept { return self->Make(kind, args); }),
-         .windowWidth = WindowWidth,
-         .windowHeight = WindowHeight,
          .layoutVersion = LayoutVersion,
          .selfCheck = AssetEditorSelfCheck::CreateLambda(
              [self](ui::Element& content, const PanelSelfCheckContext& context) noexcept {

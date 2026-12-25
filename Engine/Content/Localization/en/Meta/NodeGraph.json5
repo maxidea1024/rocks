@@ -5,7 +5,7 @@
   "domain": "NodeGraph",
   "texts": {
     "0377d9dc-235e-8016-a9f6-ac0d8292eb07": {
-      "source": "Color",
+      "source": "Comment Color",
       "context": "rocks::nodegraph::CommentBox::color DisplayName"
     },
     "09d527d8-8500-995b-dff4-7395820e4eba": {
@@ -43,6 +43,10 @@
     "2b86fdf5-9ed5-d3fa-5c01-3572f0506dd1": {
       "source": "Max Edges",
       "context": "rocks::nodegraph::GraphBoundaryPin::maxEdges DisplayName"
+    },
+    "2ca54e38-a920-c081-9258-8911f8fd7b4d": {
+      "source": "Group Mode",
+      "context": "rocks::nodegraph::CommentBox::moveContents DisplayName"
     },
     "30c0fc60-53b9-465d-5359-45b5d576151f": {
       "source": "Owner Node",
@@ -212,6 +216,10 @@
       "source": "Collapsed",
       "context": "rocks::nodegraph::NodeLayout::collapsed DisplayName"
     },
+    "956d9a70-5e06-4ca5-0afe-4371f8e164aa": {
+      "source": "Show Bubble When Zoomed",
+      "context": "rocks::nodegraph::CommentBox::showBubble DisplayName"
+    },
     "9989b3dc-b9ff-80f6-0734-f6ecb5838c33": {
       "source": "Direction",
       "context": "rocks::nodegraph::RetainedPin::direction DisplayName"
@@ -307,6 +315,10 @@
     "e0b20ad8-44ea-9650-35f7-e636501fd5ca": {
       "source": "To Pin",
       "context": "rocks::nodegraph::GraphEdge::toPin DisplayName"
+    },
+    "e0ff989a-aef7-dd47-591c-de396577b956": {
+      "source": "Color Bubble",
+      "context": "rocks::nodegraph::CommentBox::colorBubble DisplayName"
     },
     "e422dd5f-9d7e-25bc-92b2-f6a6b0ef7bf1": {
       "source": "Enable State",

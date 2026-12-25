@@ -1,5 +1,6 @@
 #include "ShellBoot.h"
 
+#include "../Console/ShellConsole.h"
 #include "../Projects/RecentProjects.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -138,6 +139,24 @@ bool LoadRecentProjects(Allocator& allocator, RecentProjects& recent) noexcept {
     }
 
     return true;
+}
+
+void LoadConsoleHistory(Allocator& allocator, ShellConsole& console) noexcept {
+    String directory(allocator);
+    auto found = UserDataDirectory(directory);
+    if (found) {
+        found = directory.TryAppend(RecentProjectsDirectory);
+    }
+
+    if (!found) {
+        Log::Warning(LogEditorFramework,
+                     "The console history folder was not found ({Error}); the history is kept for "
+                     "this run only",
+                     ErrorCodeName(found.Error()));
+        return;
+    }
+
+    console.EnableHistoryFile(directory.View());
 }
 
 } // namespace rocks::editor

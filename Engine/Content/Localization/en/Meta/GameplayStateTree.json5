@@ -20,10 +20,6 @@
       "source": "Default",
       "context": "rocks::StateTreeScheduledTickPolicy::Default DisplayName"
     },
-    "46b85353-79e8-05a3-d25d-84c847076231": {
-      "source": "Parameter",
-      "context": "Category Parameter"
-    },
     "5ee03ddb-7301-d2bb-2d31-2842808d9998": {
       "source": "Scheduled Tick Policy",
       "context": "rocks::StateTreeComponentSchema::scheduledTickPolicy DisplayName"

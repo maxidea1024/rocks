@@ -1,6 +1,6 @@
 #pragma once
 
-#include <UiCore/Style.h>
+#include <UiCore/ColorRef.h>
 #include <UiCore/ThemeColors.h>
 #include <UiCore/VectorImageKey.h>
 

@@ -53,7 +53,7 @@
       "context": "rocks::editor::LightingBuildUserSettings::showUnbuiltMessage Help"
     },
     "338d00ae-b152-f15b-7dcd-67d87f4e9884": {
-      "source": "Warning in seconds",
+      "source": "Warning in Seconds",
       "context": "rocks::editor::LoadingSavingSettings::warningSeconds DisplayName"
     },
     "38031434-551e-43c5-437f-2341dfd464f8": {
@@ -103,6 +103,10 @@
     "5fae25ec-0547-7772-4538-796ae80ceb8e": {
       "source": "Load the cells of a streaming level around the player, as the cooked game does. When off, Tryout loads the whole level at once.",
       "context": "rocks::editor::TryoutPlaySettings::worldStreaming Help"
+    },
+    "66f27128-094d-a522-c4a7-213920daa2ec": {
+      "source": "Has Description",
+      "context": "rocks::editor::GraphNodeObject::hasDescription DisplayName"
     },
     "68b095e0-757a-e562-0a8e-9d566de3637a": {
       "source": "Culture tag the game text uses in Tryout, such as ko or pt-BR. Empty uses the source language.",
@@ -192,6 +196,10 @@
       "source": "How the editor plays the open level.",
       "context": "rocks::editor::TryoutPlaySettings Help"
     },
+    "c125ad3d-29e6-8f29-b047-d0cccdd47ff2": {
+      "source": "Properties",
+      "context": "rocks::editor::GraphNodeObject::properties DisplayName"
+    },
     "c64d8b0e-9321-2995-b44c-4c3985677371": {
       "source": "Stream Cells",
       "context": "rocks::editor::TryoutPlaySettings::worldStreaming DisplayName"
@@ -212,6 +220,14 @@
       "source": "The number of seconds of warning before an autosave.",
       "context": "rocks::editor::LoadingSavingSettings::warningSeconds Help"
     },
+    "e2c94a5b-d5d3-8994-25cd-f415a248dc83": {
+      "source": "Description",
+      "context": "rocks::editor::GraphNodeObject::description DisplayName"
+    },
+    "e2d053a4-1e7c-32b9-59d5-0b2aae8d1b99": {
+      "source": "Graph Node Object",
+      "context": "rocks::editor::GraphNodeObject DisplayName"
+    },
     "e9c82193-9115-2907-464b-bf4d6f6c1070": {
       "source": "Last Level",
       "context": "rocks::editor::EditorStartupSettings::lastLevel DisplayName"
@@ -227,6 +243,10 @@
     "fd0ba228-6f1e-d171-b385-c27d5a50c935": {
       "source": "The minimum number of seconds to wait after the last user interaction before an autosave can start.",
       "context": "rocks::editor::LoadingSavingSettings::interactionDelaySeconds Help"
+    },
+    "fd5f37d5-87d1-0de2-b8ec-76cf7e44963e": {
+      "source": "A note shown above the node in the graph.",
+      "context": "rocks::editor::GraphNodeObject::description Help"
     },
     "fe61ecf1-7c0f-96c5-0aa9-1cbd1f1c08fb": {
       "source": "What the editor opened last.",

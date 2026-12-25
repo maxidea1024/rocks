@@ -3,6 +3,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
+#include <UiCore/Element.h>
 
 namespace rocks::ui {
 
@@ -31,6 +32,7 @@ class EditorAssetSession;
 class EditorCommands;
 class EditorNotifications;
 class EditorLevelSession;
+class AssetThumbnailService;
 class LevelViewportKeys;
 class MenuRegistry;
 class PanelHost;
@@ -114,11 +116,17 @@ struct PanelContext {
     // 받지 않은 키를 지금 레벨 viewport에 보내는 길이다(37.17절 STD276, 셸 수명). 패널보다 오래
     // 산다. 없을 수 있다(셸 밖 시험 패널 — 그때 키는 위로 올라간다).
     LevelViewportKeys* levelKeys = nullptr;
+    // 에셋 썸네일 서비스다(52장 — 셸 밖이면 null이고, 그때 타일은 종류 그림을 보인다).
+    AssetThumbnailService* thumbnails = nullptr;
     // 이 내용이 든 자리와 그 자리의 패널 id다(Docs/Design/RocksStrata 20.10절 STD162 — 독 탭이면
     // 패널 등록부, 서랍이면 셸 서랍). 셸 수명 동안 산다(id 문자열도). 없을 수 있다(셸 밖 시험
     // 패널).
     PanelHost* host = nullptr;
     StringView panel{};
+    // 자리가 도구 줄 오른쪽 끝에 두기를 바라는 요소다(서랍의 Dock in Layout 단추 — Docs/Design/
+    // RocksStrata 44.4.5절). 도구 줄이 있는 내용은 이것을 줄 끝에 붙인다. 붙이지 않으면(Parent가
+    // null) 자리가 내용 위에 줄을 하나 두고 거기에 놓는다. 독 탭이면 null이다.
+    SharedPtr<ui::Element> barEnd{};
 };
 
 } // namespace rocks::editor

@@ -136,7 +136,7 @@ constexpr MaterialNodeDefinition ConstantsDefinitions[] = {
     MaterialNode("Material.Time")
         .Properties(&GeneratedType<TimeProperties>::Schema)
         .Pins(TimePins)
-        .Menu("Time (Stopped)", "Constants", "Constants", "Time (Stopped).")
+        .Menu("Time", "Constants", "Constants", "Time.")
         .Features(ToMask(MaterialContextFeature::View)),
     MaterialNode("Material.DeltaTime")
         .Pins(DeltaTimePins)

@@ -172,6 +172,11 @@ struct SceneChangeList {
     // 추가 앞이라 머티리얼이 같은 packet의 새 SVT를 가리킬 수 있다. 값 교체는 없다(제거 + 추가).
     Span<const RenderSparseVolumeTextureAdd> sparseVolumeTextureAdds;
     Span<const RenderMaterialAdd> materialAdds;
+    // 살아 있는 머티리얼의 기술 전체를 새 것으로 바꾼다(Docs/Design/Renderer 23.4절 — 에디터에서
+    // 다시 쿠킹한 머티리얼). id와 그것을 쓰는 쪽은 그대로고 artifact·칸 수가 달라도 된다. 옛 기술이
+    // 빌린 데이터는 이 packet을 적용하고 그 프레임 GPU가 끝날 때까지 산다. 추가 다음, 갱신 앞에
+    // 적용한다.
+    Span<const RenderMaterialAdd> materialReplaces;
     Span<const RenderMaterialUpdate> materialUpdates;
     // 라이트맵 atlas 추가(렌더러 전역 테이블 — Docs/Design/Renderer 30.6.3절)다. 인스턴스 추가
     // 앞이라 인스턴스가 같은 packet의 새 atlas를 가리킬 수 있다. 값 교체는 없다(제거 + 추가).
@@ -273,15 +278,15 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.subsurfaceProfileAdds.IsEmpty() || !changes.subsurfaceProfileUpdates.IsEmpty() ||
         !changes.toonProfileAdds.IsEmpty() || !changes.toonProfileUpdates.IsEmpty() ||
         !changes.toonProfileRemoves.IsEmpty() || !changes.materialAdds.IsEmpty() ||
-        !changes.materialUpdates.IsEmpty() || !changes.meshAdds.IsEmpty() ||
-        !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
-        !changes.flagUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
-        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
-        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
-        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
-        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
-        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
-        !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.materialReplaces.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
+        !changes.meshAdds.IsEmpty() || !changes.removes.IsEmpty() || !changes.adds.IsEmpty() ||
+        !changes.transforms.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
+        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
+        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
+        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
+        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
+        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
+        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
         !changes.reflectionCaptureRefreshes.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
         !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
@@ -294,6 +299,13 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
            changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull() ||
            changes.releaseEngineDefaultMaterial;
+}
+
+// 이미 있는 전역 값(머티리얼·profile)의 내용을 바꾸는가다. 전역 값은 한 packet에만 실리지만 모든
+// 장면의 그림이 달라질 수 있으므로, 참이면 packet의 장면만이 아니라 모든 장면을 다시 그린다.
+inline bool HasSharedContentChanges(const SceneChangeList& changes) noexcept {
+    return !changes.materialReplaces.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
+           !changes.subsurfaceProfileUpdates.IsEmpty() || !changes.toonProfileUpdates.IsEmpty();
 }
 
 } // namespace rocks::render

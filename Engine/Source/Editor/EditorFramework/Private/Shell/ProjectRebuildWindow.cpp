@@ -144,6 +144,7 @@ Result<void> ProjectRebuildWindow::Open() noexcept {
         {.title = ProjectRebuildTitleText,
          .content = content.Value(),
          .buttons = buttons,
+         .contentAreaPadding = ContentPadding,
          // 목록은 최대 16줄이라 스크롤 없이 모두 보인다(아래 진행·까닭 줄이 가려지지 않게).
          .useScrollBox = false,
          .autoCloseOnButtonPress = false});

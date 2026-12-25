@@ -50,6 +50,8 @@ public:
 
     // client가 자기 AssetManager 표에 항목을 넘겼다(sink AddEntries 성공 직후). removed는 덮인 옛
     // 항목과 remove한 항목, added는 새 항목이다(둘 다 id 오름차순 — 같은 항목이라 뺀 것은 없다).
+    // 상주한 항목이 지난 판이 되면(AssetManager::RefreshAssets — 22.9절) 그 항목을 added로 한 번 더
+    // 부르고, 지난 판이 내려가면 removed로 부른다. 그래서 보유는 (id, cookKey)마다 수로 센다.
     // client 파괴 때는 그 client가 넘긴 항목 전부가 removed다. 호출 문맥은 client Pump 안(프레임
     // 안일 수 있다)이므로 무거운 일은 표시만 하고 미룬다.
     virtual void OnEntriesChanged(const EditorAssetSourceClient& client,

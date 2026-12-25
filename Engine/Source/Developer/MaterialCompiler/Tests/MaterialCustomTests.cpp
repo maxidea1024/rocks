@@ -242,6 +242,62 @@ TEST(MaterialCustom_ReturnKept) {
     CHECK(!Has(source, "return float3 x"));
 }
 
+// 함수의 모든 줄이 그 Custom 노드의 줄이고, 본문 줄은 노드가 쓴 HLSL 안의 줄 번호를 갖는다. 줄
+// 번호는 겹치지 않고 오른다.
+TEST(MaterialCustom_SourceLocations) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    CustomSpec spec(env);
+    spec.Code("float3 x = 1;\r\nx *= SCALE;\r\nreturn x;").Define("SCALE", "2");
+    const Guid custom = spec.Add(fixture);
+    ToEmissive(fixture, custom, "Result");
+    MaterialTranslation out(env.allocator);
+    MaterialGeneratedSource source(env.allocator);
+    REQUIRE(GenerateCustom(fixture, out, source));
+    const StringView text = source.text.View();
+    const auto lineOf = [text](StringView part) noexcept {
+        const usize at = text.Find(part);
+        uint32 line = at == IndexNone ? 0u : 1u;
+        for (usize index = 0; line != 0 && index < at; ++index) {
+            line += text.Data()[index] == '\n' ? 1u : 0u;
+        }
+
+        return line;
+    };
+    const auto locationAt = [&source](uint32 line) noexcept {
+        for (const MaterialSourceLocation& location : source.locations) {
+            if (location.line == line) {
+                return location;
+            }
+        }
+
+        return MaterialSourceLocation{};
+    };
+    struct Expected {
+        StringView part;
+        uint32 codeLine;
+    };
+    constexpr Expected Lines[] = {{"#define SCALE 2", 0},
+                                  {"(in MaterialInputs c)\n", 0},
+                                  {"float3 x = 1;", 1},
+                                  {"x *= SCALE;", 2},
+                                  {"return x;", 3}};
+    for (const Expected& expected : Lines) {
+        const uint32 line = lineOf(expected.part);
+        REQUIRE(line != 0);
+        const MaterialSourceLocation found = locationAt(line);
+        CHECK(found.node == custom);
+        CHECK(found.codeLine == expected.codeLine);
+    }
+
+    uint32 previous = 0;
+    for (const MaterialSourceLocation& location : source.locations) {
+        CHECK(location.line > previous);
+        previous = location.line;
+    }
+}
+
 // 입력 다섯은 인자 사슬 두 칸이고 원문 인자는 순서대로다.
 TEST(MaterialCustom_ArgumentChain) {
     TranslatorEnv env;

@@ -82,7 +82,7 @@ Result<void> ComponentPickerRow::Initialize() noexcept {
     name_->SetClipping(ui::ElementClipping::OnDemand);
     title_ = title.Value();
     title_->SetVisibility(ui::Visibility::Collapsed);
-    title_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    title_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     title_->SetClipping(ui::ElementClipping::OnDemand);
     initialized_ = true;
     return Result<void>::Success();

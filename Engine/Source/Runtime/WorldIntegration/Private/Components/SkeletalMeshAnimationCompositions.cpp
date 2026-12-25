@@ -418,6 +418,12 @@ void SkeletalMeshAnimationCompositions::OnClipReady(const ComponentAssetReady& r
 
 void SkeletalMeshAnimationCompositions::Deliver(const ComponentAssetReady& ready,
                                                 Result<LoadedAsset> loaded) noexcept {
+    if (!loaded && ready.refreshed) {
+        // 새 판을 읽지 못했다. 읽어 둔 판으로 계속 재생한다.
+        ready.loader->KeepCurrentVersion(ready, loaded.Error());
+        return;
+    }
+
     // 컴포넌트가 이미 사라졌으면 With가 실패하고 할 일이 없다.
     (void)ready.world->With<SkeletalMeshComponent>(
         ready.component, [&](SkeletalMeshComponent& component) noexcept {

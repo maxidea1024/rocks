@@ -151,10 +151,14 @@ Result<ObjectHandle> EffectComponent::GetObject(StringView name) const noexcept 
 }
 
 Result<void> EffectComponent::ApplyLoadedObject(uint32 index, AssetId requested,
-                                                ObjectHandle object, ErrorCode error) noexcept {
+                                                ObjectHandle object, ErrorCode error,
+                                                bool refreshed) noexcept {
     // 늦은 통지(자리가 바뀌었거나 이미 끝난 요청)는 넣지 않는다(33.3절 3).
-    if (index >= objectSlots_.Size() || objectSlots_[index].state != EffectObjectLoad::Pending ||
-        objectSlots_[index].asset != requested || requested.IsNull()) {
+    const EffectObjectLoad state = ObjectLoadState(index);
+    const bool isAwaited =
+        state == EffectObjectLoad::Pending ||
+        (refreshed && (state == EffectObjectLoad::Ready || state == EffectObjectLoad::Failed));
+    if (!isAwaited || objectSlots_[index].asset != requested || requested.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -582,11 +586,18 @@ void EffectComponent::PushObjectOverride(usize order) noexcept {
 }
 
 void EffectComponent::OnObjectReady(const ComponentAssetReady& ready) noexcept {
+    if (ready.refreshed && ready.error != ErrorCode::None) {
+        // 새 판을 읽지 못했다. 옛 객체를 그대로 쓴다.
+        ready.loader->KeepCurrentVersion(ready, ready.error);
+        return;
+    }
+
     // World 범위에서 넣는다. 컴포넌트가 사라졌으면 With가 실패한다(무동작). 늦은 통지는 버린다.
     (void)ready.world->With<EffectComponent>(
         ready.component, [&](EffectComponent& component) noexcept {
             const uint32 index = ready.slot - ComponentPlumeUserObjectSlotFirst;
-            (void)component.ApplyLoadedObject(index, ready.asset, ready.object, ready.error);
+            (void)component.ApplyLoadedObject(index, ready.asset, ready.object, ready.error,
+                                              ready.refreshed);
             return Result<void>::Success();
         });
 }

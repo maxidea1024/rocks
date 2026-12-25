@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
+#include <NodeGraph/GraphConnectCheck.h>
 #include <NodeGraph/GraphValidation.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodePropertyWriter.h>
@@ -145,13 +146,29 @@ public:
     }
 
     // replaceFlowOutputs: 이미 이은 흐름 출력은 출력 쪽을 바꾼다(K2 exec식 — 끈 출력 핀 끼우기
-    // 시험). convertAll: 모든 연결을 변환 노드 판정으로 낸다(자동 잇기가 받지 않는다).
+    // 시험). convertAll: 모든 연결을 변환 노드 판정으로 낸다(자동 잇기가 받지 않는다). makeAll: 찬
+    // 입력 핀에도 바꾸기 없는 잇기를 낸다(간선 수 한도에 걸린다). convertVectors: Vector 출력을
+    // 다른 타입의 입력에 Add 변환 노드로 잇는다.
     ConnectVerdict CanConnect(const GraphReadView& view,
                               const ConnectQuery& query) const noexcept override {
         if (convertAll) {
             ConnectVerdict verdict;
             verdict.action = ConnectAction::MakeWithConversion;
             verdict.conversionNodeType = constantType;
+            return verdict;
+        }
+
+        if (makeAll) {
+            ConnectVerdict verdict;
+            verdict.action = ConnectAction::Make;
+            return verdict;
+        }
+
+        if (convertVectors && query.fromPin != nullptr && query.toPin != nullptr &&
+            query.fromPin->type == TestVectorType && query.toPin->type == TestFloatType) {
+            ConnectVerdict verdict;
+            verdict.action = ConnectAction::MakeWithConversion;
+            verdict.conversionNodeType = addType;
             return verdict;
         }
 
@@ -178,6 +195,8 @@ public:
     bool addEmptyName = false;
     bool replaceFlowOutputs = false;
     bool convertAll = false;
+    bool makeAll = false;
+    bool convertVectors = false;
     PinTypeTable table{Span<const PinTypeInfo>(TestPinTypeInfos, TestPinTypeCount)};
 };
 
@@ -571,6 +590,70 @@ TEST(GraphActions_CollectFromPins) {
     CHECK(NamesAre(actions, {"Add", "Multiply", "Dynamic Input", "Reroute"}));
 }
 
+// 팔레트 항목은 문서 없이 모은다: 메뉴와 같은 종류이고, 문서에 하나만 둘 수 있는 종류도 든다.
+// 도메인 항목은 없다.
+TEST(GraphActions_CollectNodeTypes) {
+    MenuEnv menu;
+    REQUIRE(menu.ready);
+    Array<GraphActionEntry> actions(menu.env.allocator);
+    REQUIRE(
+        CollectNodeTypeActions(menu.env.registry, menu.schema.domain, menu.env.allocator, actions));
+    CHECK(NamesAre(actions, {"Output", "Sequence", "Add", "Multiply", "Constant", "Vector Length",
+                             "Dynamic Input", "Reroute"}));
+    for (const GraphActionEntry& entry : actions) {
+        CHECK(entry.kind == GraphActionKind::NodeType && entry.hostItem == Guid{});
+    }
+
+    // 모르는 도메인이면 공통 종류만이다.
+    REQUIRE(CollectNodeTypeActions(menu.env.registry, Name(), menu.env.allocator, actions));
+    CHECK(NamesAre(actions, {"Reroute"}));
+}
+
+// 놓을 수 있는지: 이미 있는 하나뿐인 종류, 핀과 맞지 않는 종류, 등록되지 않은 종류. 노드 종류가
+// 아닌 항목은 막지 않는다.
+TEST(GraphActions_CheckAction) {
+    MenuEnv menu;
+    REQUIRE(menu.ready);
+    MenuDocument doc(menu, true);
+    Array<GraphActionEntry> actions(menu.env.allocator);
+    REQUIRE(
+        CollectNodeTypeActions(menu.env.registry, menu.schema.domain, menu.env.allocator, actions));
+    const auto check = [&](const GraphMenuQuery& query, const GraphActionEntry& entry) noexcept {
+        auto checked = CheckGraphAction(query, entry, menu.env.allocator);
+        CHECK(checked);
+        return checked ? checked.Value() : GraphActionBlock::None;
+    };
+    const GraphMenuQuery empty = doc.Query({0.0f, 0.0f});
+    CHECK(check(empty, EntryNamed(actions, "Output")) == GraphActionBlock::AlreadyPlaced);
+    CHECK(check(empty, EntryNamed(actions, "Sequence")) == GraphActionBlock::None);
+
+    const GraphMenuPin from[] = {Pin(ConstantA, menu.pinValue, PinDirection::Output)};
+    const GraphMenuQuery wired = doc.Query({0.0f, 0.0f}, from);
+    CHECK(check(wired, EntryNamed(actions, "Multiply")) == GraphActionBlock::None);
+    CHECK(check(wired, EntryNamed(actions, "Reroute")) == GraphActionBlock::None);
+    CHECK(check(wired, EntryNamed(actions, "Sequence")) == GraphActionBlock::NoConnection);
+    CHECK(check(wired, EntryNamed(actions, "Constant")) == GraphActionBlock::NoConnection);
+    CHECK(check(wired, EntryNamed(actions, "Output")) == GraphActionBlock::AlreadyPlaced);
+
+    GraphActionEntry other;
+    other.kind = GraphActionKind::Comment;
+    CHECK(check(wired, other) == GraphActionBlock::None);
+    other.kind = GraphActionKind::Domain;
+    CHECK(check(wired, other) == GraphActionBlock::None);
+
+    GraphActionEntry unknown = EntryNamed(actions, "Add");
+    unknown.nodeType = Name();
+    CHECK(CheckGraphAction(empty, unknown, menu.env.allocator).Error() == ErrorCode::NotFound);
+    GraphMenuQuery broken = empty;
+    broken.view = nullptr;
+    CHECK(CheckGraphAction(broken, unknown, menu.env.allocator).Error() ==
+          ErrorCode::InvalidArgument);
+    broken = empty;
+    broken.graph = Id(99);
+    CHECK(CheckGraphAction(broken, unknown, menu.env.allocator).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
 TEST(GraphActions_CollectErrors) {
     MenuEnv menu;
     REQUIRE(menu.ready);
@@ -738,6 +821,14 @@ TEST(GraphActions_BuildPlacement) {
     REQUIRE(BuildGraphActionCommands(doc.Query({30.0f, 0.0f}, fromOutput), entry, ids,
                                      menu.env.allocator, list));
     CHECK(list.View()[0].layout.position.x == 32.0f);
+
+    // 주석 항목은 화면이 만든다(상자 크기를 화면이 안다 — 11.4.12절 GD-V92).
+    GraphActionEntry comment;
+    comment.kind = GraphActionKind::Comment;
+    GraphCommandList refused(menu.env.allocator);
+    CHECK(
+        BuildGraphActionCommands(doc.Query({0.0f, 0.0f}), comment, ids, menu.env.allocator, refused)
+            .Error() == ErrorCode::InvalidArgument);
 
     // 배치가 없으면 밀지 않는다.
     GraphMenuQuery noLayout = doc.Query({259.0f, 0.0f}, fromInput);
@@ -934,6 +1025,230 @@ TEST(GraphActions_BuildInsertFromOutput) {
     CHECK(IsConnect(commands.View()[2], SequenceNode, menu.pinThen, added, menu.pinIn));
 }
 
+// 연결선 시험의 종류를 더한다: Pack은 Float 입력과 Vector 출력(입력 끝에 맞지 않는다), Many는 간선
+// 넷까지 받는 Float 입력, Ordered는 간선 순서를 지키는 Float 출력이다.
+struct WireInsertTypes {
+    explicit WireInsertTypes(MenuEnv& menu) noexcept
+        : pack(menu.Intern("Menu.Pack")), many(menu.Intern("Menu.Many")),
+          ordered(menu.Intern("Menu.Ordered")) {
+        const PinDescriptor packPins[] = {InputPin(menu.pinX, TestFloatType, "X"),
+                                          OutputPin(menu.pinV, TestVectorType, "V")};
+        PinDescriptor items = InputPin(menu.pinIn, TestFloatType, "In");
+        items.maxEdges = 4;
+        const PinDescriptor manyPins[] = {items};
+        PinDescriptor steps = OutputPin(menu.pinThen, TestFloatType, "Then");
+        steps.ordered = true;
+        const PinDescriptor orderedPins[] = {steps};
+        const struct {
+            Name type;
+            Span<const PinDescriptor> pins;
+        } all[] = {{pack, packPins}, {many, manyPins}, {ordered, orderedPins}};
+        ready = !menu.env.internFailed;
+        for (const auto& item : all) {
+            NodeTypeDescriptor descriptor;
+            descriptor.type = item.type;
+            descriptor.staticPins = item.pins;
+            ready = ready && menu.env.registry.RegisterNodeType(menu.schema.domain, descriptor,
+                                                                ModuleLease());
+        }
+    }
+
+    Name pack;
+    Name many;
+    Name ordered;
+    bool ready = false;
+};
+
+// 주 그래프에 노드를 더하고 표준 순서로 만든다.
+bool AddWireNode(MenuEnv& menu, MenuDocument& doc, Guid id, Name type,
+                 std::initializer_list<GraphEdge> edges) noexcept {
+    Graph& main = doc.document.graphs[0];
+    NodeLayout layout(menu.env.allocator);
+    layout.node = id;
+    bool ok = main.nodes.TryPushBack(MakeNode(menu.env, id, type)) &&
+              doc.layout.graphs[0].nodes.TryPushBack(Move(layout));
+    for (const GraphEdge& edge : edges) {
+        ok = ok && main.edges.TryPushBack(edge);
+    }
+
+    return ok &&
+           CanonicalizeGraphDocument(doc.document, &doc.layout, menu.env.names, menu.env.allocator);
+}
+
+// 연결선에서 연 메뉴(끈 핀이 출력과 입력이고 둘이 이어졌다)는 새 노드를 그 사이에 끼운다(11.4.15절
+// GD-V131). 맞는 출력이 없으면 출력 핀만 잇고 원래 간선은 그대로다.
+TEST(GraphActions_BuildInsertOnWire) {
+    MenuEnv menu;
+    REQUIRE(menu.ready);
+    const WireInsertTypes types(menu);
+    REQUIRE(types.ready);
+    MenuDocument doc(menu);
+    SeededGraphIdSource ids(ActionSeed, ActionAsset);
+    const GraphMenuPin ends[] = {Pin(ConstantA, menu.pinValue, PinDirection::Output),
+                                 Pin(AddNode, menu.pinA, PinDirection::Input)};
+
+    // 항목은 출력 핀을 받을 수 있는 종류다(Constant는 입력이 없어 빠진다).
+    Array<GraphActionEntry> actions(menu.env.allocator);
+    REQUIRE(CollectGraphActions(doc.Query({0.0f, 0.0f}, ends), menu.env.allocator, actions));
+    CHECK(EntryNamed(actions, "Multiply").nodeType == menu.multiply);
+    CHECK(!(EntryNamed(actions, "Constant").nodeType == menu.constant));
+
+    // 입력 핀은 간선 하나만 받으므로 새 간선이 원래 간선을 밀어낸다(끊기 명령이 없다).
+    GraphActionEntry entry = Entry("Multiply", "", "");
+    entry.nodeType = menu.multiply;
+    GraphCommandList between(menu.env.allocator);
+    REQUIRE(BuildGraphActionCommands(doc.Query({0.0f, 0.0f}, ends), entry, ids, menu.env.allocator,
+                                     between));
+    REQUIRE(between.Size() == 3u);
+    const Guid added = between.View()[0].nodeData.id;
+    CHECK(IsConnect(between.View()[1], ConstantA, menu.pinValue, added, menu.pinA));
+    CHECK(IsConnect(between.View()[2], added, menu.pinResult, AddNode, menu.pinA));
+
+    // Vector 출력은 Add.A에 맞지 않는다.
+    entry.nodeType = types.pack;
+    GraphCommandList front(menu.env.allocator);
+    REQUIRE(BuildGraphActionCommands(doc.Query({0.0f, 0.0f}, ends), entry, ids, menu.env.allocator,
+                                     front));
+    REQUIRE(front.Size() == 2u);
+    CHECK(IsConnect(front.View()[1], ConstantA, menu.pinValue, front.View()[0].nodeData.id,
+                    menu.pinX));
+
+    // 변환 노드로만 이어지는 출력도 맞지 않는 출력이다. 입력 핀이 차 있어도 같다.
+    menu.schema.convertVectors = true;
+    {
+        const ConnectEnd vector{PinRef{Id(50), menu.pinV}, PinDirection::Output};
+        const GraphNode pack = MakeNode(menu.env, Id(50), types.pack);
+        auto check = CheckConnection(doc.view, MainGraph, vector,
+                                     ConnectEnd{PinRef{AddNode, menu.pinA}, PinDirection::Input},
+                                     menu.env.allocator, &pack);
+        REQUIRE(check);
+        CHECK(check.Value().block == ConnectBlock::EdgeLimit);
+        CHECK(check.Value().verdict.action == ConnectAction::MakeWithConversion);
+    }
+
+    GraphCommandList converted(menu.env.allocator);
+    REQUIRE(BuildGraphActionCommands(doc.Query({0.0f, 0.0f}, ends), entry, ids, menu.env.allocator,
+                                     converted));
+    CHECK(converted.Size() == 2u);
+}
+
+// 여러 간선을 받는 입력 핀은 원래 간선을 먼저 끊고 잇는다. 찬 핀에 바꾸기 없는 잇기를 내는
+// 도메인에서도 끼운다(끼울 간선이 자리를 비운다).
+TEST(GraphActions_BuildInsertOnWireDisconnects) {
+    MenuEnv menu;
+    REQUIRE(menu.ready);
+    const WireInsertTypes types(menu);
+    REQUIRE(types.ready);
+    MenuDocument doc(menu);
+    constexpr Guid ManyNode = Id(20);
+    REQUIRE(AddWireNode(menu, doc, ManyNode, types.many,
+                        {MakeEdge(ConstantA, menu.pinValue, ManyNode, menu.pinIn),
+                         MakeEdge(ConstantB, menu.pinValue, ManyNode, menu.pinIn)}));
+    SeededGraphIdSource ids(ActionSeed, ActionAsset);
+    GraphActionEntry entry = Entry("Add", "", "");
+    entry.nodeType = menu.add;
+    const auto disconnects = [&](Guid target, Name pin) noexcept {
+        const GraphMenuPin ends[] = {Pin(ConstantA, menu.pinValue, PinDirection::Output),
+                                     Pin(target, pin, PinDirection::Input)};
+        GraphCommandList commands(menu.env.allocator);
+        if (!BuildGraphActionCommands(doc.Query({0.0f, 0.0f}, ends), entry, ids, menu.env.allocator,
+                                      commands) ||
+            commands.Size() != 4u) {
+            return false;
+        }
+
+        const Guid added = commands.View()[0].nodeData.id;
+        const GraphCommand& cut = commands.View()[1];
+        return cut.kind == GraphCommandKind::Disconnect && cut.edge.fromNode == ConstantA &&
+               cut.edge.toNode == target && cut.edge.toPin == pin &&
+               IsConnect(commands.View()[2], ConstantA, menu.pinValue, added, menu.pinA) &&
+               IsConnect(commands.View()[3], added, menu.pinResult, target, pin);
+    };
+    CHECK(disconnects(ManyNode, menu.pinIn));
+
+    // 핀이 가득 차 바꾸는 잇기가 되어도 다른 간선은 남는다.
+    REQUIRE(AddWireNode(menu, doc, Id(21), menu.constant,
+                        {MakeEdge(Id(21), menu.pinValue, ManyNode, menu.pinIn)}));
+    REQUIRE(AddWireNode(menu, doc, Id(22), menu.constant,
+                        {MakeEdge(Id(22), menu.pinValue, ManyNode, menu.pinIn)}));
+    CHECK(disconnects(ManyNode, menu.pinIn));
+    menu.schema.makeAll = true;
+    CHECK(disconnects(AddNode, menu.pinA));
+}
+
+// 재경유 넣기(11.4.15절 GD-V127): 자리는 격자에 맞추지 않는다. 간선 순서를 지키는 출력이면 새
+// 간선이 원래 순번을 물려받는다. 없는 간선은 NotFound, 이을 수 없는 끝은 Unsupported다.
+TEST(GraphActions_BuildInsertReroute) {
+    MenuEnv menu;
+    REQUIRE(menu.ready);
+    const WireInsertTypes types(menu);
+    REQUIRE(types.ready);
+    MenuDocument doc(menu);
+    constexpr Guid OrderedNode = Id(20);
+    constexpr Guid SecondAdd = Id(21);
+    constexpr Vec2 Corner{113.25f, 7.5f};
+    REQUIRE(AddWireNode(menu, doc, SecondAdd, menu.add, {}));
+    REQUIRE(AddWireNode(menu, doc, OrderedNode, types.ordered,
+                        {MakeEdge(OrderedNode, menu.pinThen, AddNode, menu.pinB, 0),
+                         MakeEdge(OrderedNode, menu.pinThen, SecondAdd, menu.pinA, 1),
+                         MakeEdge(OrderedNode, menu.pinThen, SecondAdd, menu.pinB, 2)}));
+    SeededGraphIdSource ids(ActionSeed, ActionAsset);
+
+    // 순서가 없는 출력이다.
+    const GraphEdge plain = MakeEdge(ConstantA, menu.pinValue, AddNode, menu.pinA);
+    GraphCommandList first(menu.env.allocator);
+    auto made = BuildInsertRerouteCommands(doc.view, MainGraph, plain, Corner, ids,
+                                           menu.env.allocator, first);
+    REQUIRE(made);
+    REQUIRE(first.Size() == 3u);
+    CHECK(first.View()[0].nodeData.id == made.Value());
+    CHECK(first.View()[0].nodeData.type == menu.env.registry.RerouteType());
+    CHECK(first.View()[0].layout.position == Corner);
+    CHECK(IsConnect(first.View()[1], ConstantA, menu.pinValue, made.Value(), menu.pinIn));
+
+    // 가운데 간선을 나눈다. 문서에 넣으면 순번 1이 재경유로 간다.
+    const GraphEdge middle = MakeEdge(OrderedNode, menu.pinThen, SecondAdd, menu.pinA, 1);
+    GraphCommandList second(menu.env.allocator);
+    auto split = BuildInsertRerouteCommands(doc.view, MainGraph, middle, Corner, ids,
+                                            menu.env.allocator, second);
+    REQUIRE(split);
+    {
+        SeededGraphIdSource mutatorIds(ActionSeed + 1, ActionAsset);
+        GraphMutator mutator(doc.document, doc.layout, menu.env.registry, mutatorIds);
+        REQUIRE(mutator.Initialize());
+        GraphCommandFailure failure;
+        CHECK(mutator.Execute(TestSource, mutator.Revision(), second, &failure));
+        CHECK(failure.reason == GraphCommandReason::None);
+    }
+
+    const GraphReadView after(doc.document, menu.env.registry);
+    Array<GraphEdge> edges(menu.env.allocator);
+    REQUIRE(after.CollectEdgesFrom(doc.document.graphs[0], OrderedNode, menu.pinThen, edges));
+    REQUIRE(edges.Size() == 3u);
+    CHECK(edges[0].toNode == AddNode);
+    CHECK(edges[1].toNode == split.Value());
+    CHECK(edges[2].toNode == SecondAdd && edges[2].toPin == menu.pinB);
+
+    // 이제 없는 간선이고, 없는 그래프다.
+    GraphCommandList none(menu.env.allocator);
+    auto missing =
+        BuildInsertRerouteCommands(after, MainGraph, middle, Corner, ids, menu.env.allocator, none);
+    CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+    auto nowhere =
+        BuildInsertRerouteCommands(after, Id(999), plain, Corner, ids, menu.env.allocator, none);
+    CHECK(!nowhere && nowhere.Error() == ErrorCode::NotFound);
+    CHECK(none.Size() == 0u);
+
+    // 재경유는 Data 핀이라 Flow 연결에 들어가지 않는다.
+    REQUIRE(AddWireNode(menu, doc, SecondSequence, menu.sequence,
+                        {MakeEdge(SequenceNode, menu.pinThen, SecondSequence, menu.pinIn)}));
+    const GraphReadView flows(doc.document, menu.env.registry);
+    auto refused = BuildInsertRerouteCommands(
+        flows, MainGraph, MakeEdge(SequenceNode, menu.pinThen, SecondSequence, menu.pinIn), Corner,
+        ids, menu.env.allocator, none);
+    CHECK(!refused && refused.Error() == ErrorCode::Unsupported);
+}
+
 TEST(GraphActions_ConversionNotAutowired) {
     MenuEnv menu;
     REQUIRE(menu.ready);
@@ -1037,6 +1352,71 @@ TEST(GraphActions_NewNodeProperties) {
     GraphCommandFailure failure;
     CHECK(mutator.Execute(TestSource, mutator.Revision(), commands, &failure));
     CHECK(failure.reason == GraphCommandReason::None);
+
+    // 호스트 처리기(GD-V109): 문서에 넣을 노드에만 불리고, 고친 Record가 AddNode에 든다. 다른
+    // schema의 Record와 처리기 오류는 명령을 만들지 않는다.
+    struct {
+        uint32 calls = 0;
+        Guid item{1, 1};
+        bool fails = false;
+        bool checking = false;
+        const TypeSchema* schema = nullptr;
+    } host;
+    host.schema = &pointSchema;
+    const GraphNodePrepare prepare = GraphNodePrepare::CreateLambda(
+        [&](const GraphNodePrepareArgs& args, Array<uint8>& properties) noexcept {
+            ++host.calls;
+            host.item = args.hostItem;
+            host.checking = args.checking;
+            CHECK(args.type.type == entry.nodeType && !properties.IsEmpty());
+            NodePropertyWriter writer(menu.env.allocator, *host.schema);
+            if (host.schema == &pointSchema) {
+                CHECK(writer.WriteInteger("x", 11));
+            }
+
+            auto bytes = writer.Finish();
+            if (!bytes) {
+                return Result<void>::Failure(bytes.Error());
+            }
+
+            properties = Move(bytes.Value());
+            return host.fails ? Result<void>::Failure(ErrorCode::Busy) : Result<void>::Success();
+        });
+    GraphMenuQuery hosted = doc.Query({0.0f, 0.0f}, fromInput);
+    hosted.prepareNode = &prepare;
+    actions.Clear();
+    REQUIRE(CollectGraphActions(hosted, menu.env.allocator, actions));
+    CHECK(host.calls == 0);
+    GraphCommandList filled(menu.env.allocator);
+    REQUIRE(BuildGraphActionCommands(hosted, entry, ids, menu.env.allocator, filled));
+    CHECK(host.calls == 1 && host.item == Guid{} && !host.checking);
+    REQUIRE(filled.Size() == 2u);
+    auto filledReader = NodePropertyReader::Open(
+        menu.env.allocator, filled.View()[0].nodeData.properties.bytes.View(), pointSchema);
+    REQUIRE(filledReader);
+    CHECK(filledReader.Value().ReadInteger("x", 0).Value() == 11);
+    // 놓을 자리 판정도 호스트가 채운 노드로 보고, 처리기 오류는 그대로 넘긴다.
+    GraphActionEntry hostEntry = entry;
+    hostEntry.hostItem = Guid{0xA55E7, 3};
+    auto checked = CheckGraphAction(hosted, hostEntry, menu.env.allocator);
+    CHECK(checked && checked.Value() == GraphActionBlock::None);
+    CHECK(host.calls == 2 && host.item == hostEntry.hostItem && host.checking);
+    // 빈 곳에서는 호스트 항목만 채워 본다.
+    GraphMenuQuery empty = doc.Query({0.0f, 0.0f});
+    empty.prepareNode = &prepare;
+    CHECK(CheckGraphAction(empty, entry, menu.env.allocator) && host.calls == 2);
+    CHECK(CheckGraphAction(empty, hostEntry, menu.env.allocator) && host.calls == 3);
+    GraphCommandList hostRefused(menu.env.allocator);
+    host.fails = true;
+    CHECK(CheckGraphAction(hosted, hostEntry, menu.env.allocator).Error() == ErrorCode::Busy);
+    CHECK(CheckGraphAction(empty, hostEntry, menu.env.allocator).Error() == ErrorCode::Busy);
+    CHECK(BuildGraphActionCommands(hosted, entry, ids, menu.env.allocator, hostRefused).Error() ==
+          ErrorCode::Busy);
+    host.fails = false;
+    host.schema = &GeneratedType<InstancedScale>::Schema();
+    CHECK(BuildGraphActionCommands(hosted, entry, ids, menu.env.allocator, hostRefused).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(hostRefused.Size() == 0u);
 
     // 다른 schema의 Record는 InvalidArgument다(명령 없음).
     menu.schema.wrongRecord = true;

@@ -68,8 +68,9 @@ Result<void> DevelopmentMaterialBundleSnapshot::AddShared(
     return bundles_.TryPushBack(Move(bundle));
 }
 
-Result<void> DevelopmentMaterialBundleSnapshot::Views(StringView formatId,
-                                                      Array<MaterialShaderBundle>& out) const noexcept {
+Result<void>
+DevelopmentMaterialBundleSnapshot::Views(StringView formatId,
+                                         Array<MaterialShaderBundle>& out) const noexcept {
     out.Clear();
     for (const SharedPtr<const DevelopmentMaterialBundle>& bundle : bundles_) {
         if (bundle->formatId.View() != formatId) {
@@ -128,9 +129,9 @@ uint64 DevelopmentMaterialBundleTable::Generation() const noexcept {
 
 bool DevelopmentMaterialBundleTable::WaitForChange(uint64 afterGeneration,
                                                    uint32 timeoutMilliseconds) const noexcept {
-    const uint64 deadline = platform::MonotonicNanoseconds() +
-                            static_cast<uint64>(timeoutMilliseconds) *
-                                BundleTableNanosecondsPerMillisecond;
+    const uint64 deadline =
+        platform::MonotonicNanoseconds() +
+        static_cast<uint64>(timeoutMilliseconds) * BundleTableNanosecondsPerMillisecond;
     platform::LockGuard lock(gate_);
     while (generation_ <= afterGeneration) {
         const uint64 now = platform::MonotonicNanoseconds();
@@ -144,6 +145,41 @@ bool DevelopmentMaterialBundleTable::WaitForChange(uint64 afterGeneration,
     }
 
     return true;
+}
+
+Result<uint64> DevelopmentMaterialBundleTable::PublishFailures(
+    SharedPtr<const DevelopmentMaterialFailures> failures, uint64 generation) noexcept {
+    if (!failures) {
+        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 앞 목록은 잠금 밖에서 놓는다.
+    SharedPtr<const DevelopmentMaterialFailures> released;
+    platform::LockGuard lock(gate_);
+    released = Move(failures_);
+    failures_ = Move(failures);
+    failuresGeneration_ = generation;
+    return Result<uint64>::Success(++failuresRevision_);
+}
+
+DevelopmentMaterialFailuresCurrent DevelopmentMaterialBundleTable::Failures() const noexcept {
+    platform::LockGuard lock(gate_);
+    return {
+        .failures = failures_, .revision = failuresRevision_, .generation = failuresGeneration_};
+}
+
+uint64 DevelopmentMaterialBundleTable::FailuresRevision() const noexcept {
+    platform::LockGuard lock(gate_);
+    return failuresRevision_;
+}
+
+void DevelopmentMaterialBundleTable::ResetFailures() noexcept {
+    SharedPtr<const DevelopmentMaterialFailures> released;
+    platform::LockGuard lock(gate_);
+    released = Move(failures_);
+    failures_ = nullptr;
+    failuresGeneration_ = 0;
+    ++failuresRevision_;
 }
 
 void DevelopmentMaterialBundleTable::Reset() noexcept {

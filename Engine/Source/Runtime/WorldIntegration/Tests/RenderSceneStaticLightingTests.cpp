@@ -587,6 +587,102 @@ TEST(WorldIntegration_LightmapFollowsRenderLod) {
     }
 }
 
+// 새 LOD를 기다리며 남아 있는 옛 LOD 인스턴스도 화면에 있으므로 새 구운 조명을 받는다(놓인 atlas를
+// 가리키면 안 된다). 새 id로 바뀐 옛 인스턴스를 렌더러가 아직 모르면 제거를 싣지 않는다.
+TEST(WorldIntegration_WaitingLodKeepsInstanceLit) {
+    enum class Ending : uint8 {
+        // 라이트맵을 받은 옛 LOD가 렌더러에 간 뒤 새 LOD가 준비된다.
+        LodReadyLater,
+        // 라이트맵과 새 LOD가 같은 프레임에 준비된다.
+        LodReadyTogether,
+        // 라이트맵을 받은 옛 LOD를 렌더러가 거부한 뒤 그 LOD로 되돌아간다.
+        RevertAfterRejection
+    };
+
+    constexpr Ending Endings[] = {Ending::LodReadyLater, Ending::LodReadyTogether,
+                                  Ending::RevertAfterRejection};
+    for (const Ending ending : Endings) {
+        AssetEnv env;
+        REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+        LitRenderRig rig(env);
+        REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
+        const AuthoredLevel source = rig.scene.Author(true);
+        const ObjectHandle authored = rig.AuthorStaticMesh(source);
+        REQUIRE(!authored.IsNull());
+        LitSpec spec = SpecOf(LitAId, 1);
+        spec.instanceKey = rig.scene.AuthoredKey(authored);
+        rig.resources.meshDesc.texCoordCount = 1;
+        rig.resources.shareLightmapLods = true;
+        rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+        const ObjectHandle level = rig.Play(source, spec, [&](ObjectHandle) noexcept {
+            const ObjectHandle mesh = rig.scene.FindComponent(spec.instanceKey);
+            return SetTestMesh(*rig.scene.world, rig.allocator, mesh, MaterialAsset);
+        });
+        REQUIRE(!level.IsNull());
+        const auto forceLod = [&](int32 lod) noexcept {
+            return IsTrue(rig.scene.world->With<StaticMeshComponent>(
+                rig.scene.FindComponent(spec.instanceKey),
+                [lod](StaticMeshComponent& component) noexcept {
+                    // 1이 LOD 0이다.
+                    return component.SetForcedLodModel(lod + 1).IsOk();
+                }));
+        };
+        RenderSceneFrame frame;
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+        const render::RenderInstanceId unlit = frame.packets[0].changes.adds[0].id;
+        const render::RenderMeshId oldMesh = frame.packets[0].changes.adds[0].desc.mesh;
+
+        rig.resources.waitingLod = 1;
+        REQUIRE(forceLod(1));
+        REQUIRE(rig.Frame(frame));
+        CHECK((frame.packets[0].changes.adds.IsEmpty() &&
+               frame.packets[0].changes.removes.IsEmpty()));
+
+        MakeTexturesReady(rig.resources);
+        if (ending == Ending::LodReadyTogether) {
+            rig.resources.waitingLod = NumericLimits<uint32>::Max();
+        }
+
+        REQUIRE(rig.Frame(frame, ending != Ending::RevertAfterRejection));
+        REQUIRE((frame.packets[0].changes.adds.Size() == 1u &&
+                 frame.packets[0].changes.removes.Size() == 1u));
+        CHECK(frame.packets[0].changes.removes[0] == unlit);
+        const render::RenderInstanceId lit = frame.packets[0].changes.adds[0].id;
+        CHECK(!frame.packets[0].changes.adds[0].desc.staticLighting.atlas.IsNull());
+        CHECK((frame.packets[0].changes.adds[0].desc.mesh == oldMesh) ==
+              (ending != Ending::LodReadyTogether));
+
+        if (ending == Ending::LodReadyLater) {
+            REQUIRE(rig.Frame(frame));
+            CHECK((frame.packets[0].changes.adds.IsEmpty() &&
+                   frame.packets[0].changes.removes.IsEmpty()));
+            rig.resources.waitingLod = NumericLimits<uint32>::Max();
+            REQUIRE(rig.Frame(frame));
+            REQUIRE((frame.packets[0].changes.adds.Size() == 1u &&
+                     frame.packets[0].changes.removes.Size() == 1u));
+            CHECK(frame.packets[0].changes.removes[0] == lit);
+            CHECK(!(frame.packets[0].changes.adds[0].desc.mesh == oldMesh));
+            CHECK(!frame.packets[0].changes.adds[0].desc.staticLighting.atlas.IsNull());
+        } else if (ending == Ending::RevertAfterRejection) {
+            REQUIRE(forceLod(0));
+            REQUIRE(rig.Frame(frame));
+            REQUIRE((frame.packets[0].changes.adds.Size() == 1u &&
+                     frame.packets[0].changes.removes.Size() == 1u));
+            CHECK(frame.packets[0].changes.removes[0] == unlit);
+            CHECK(frame.packets[0].changes.adds[0].id == lit);
+            CHECK(frame.packets[0].changes.adds[0].desc.mesh == oldMesh);
+        }
+
+        REQUIRE(rig.Frame(frame));
+        CHECK((frame.packets[0].changes.adds.IsEmpty() &&
+               frame.packets[0].changes.removes.IsEmpty()));
+        CHECK(rig.subsystem->LivePrimitives() == 1u);
+        CHECK(rig.subsystem->PendingPrimitives() == 0u);
+        REQUIRE(rig.subsystem->AttachConnection(nullptr));
+    }
+}
+
 // 스트리밍 셀의 몫은 그 셀의 인스턴스만 다시 묻게 하고, 들고 날 때 반사 capture를 다시 찍게 하지
 // 않는다.
 TEST(WorldIntegration_StaticLightingCellChangesOnlyItself) {

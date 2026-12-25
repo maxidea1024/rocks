@@ -91,6 +91,12 @@ Result<void> GraphSchema::BuildMenuActionCommands(const GraphMenuQuery& query, u
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
+Span<const StringView>
+GraphSchema::NodeIdentityFields(const NodeTypeDescriptor& type) const noexcept {
+    (void)type;
+    return {};
+}
+
 Result<void> GraphSchema::WriteNewNodeProperties(const GraphReadView& view,
                                                  const NodeTypeDescriptor& type, GraphIdSource* ids,
                                                  Allocator& allocator,

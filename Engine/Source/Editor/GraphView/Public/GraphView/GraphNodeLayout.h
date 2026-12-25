@@ -28,6 +28,9 @@ struct GraphNodeLayoutInput {
     Vec2 errorSize{};
     // 고급 핀 화살표 줄을 둘지다.
     bool advancedArrow = false;
+    // 재경유 점인지다(11.4.15절 GD-V121). 크기는 rerouteSize이고 모든 핀이 가운데 한 점에 모인다.
+    // 제목·이름·편집기·띠·화살표는 보지 않는다.
+    bool reroute = false;
 };
 
 // 핀 줄 하나의 배치 결과다(노드 로컬 = 그래프 단위).
@@ -79,6 +82,9 @@ struct GraphNodeLayout {
 // 안쪽이다. LOD와 무관하다(GD-V6). 이름 + 간격 + 편집기 폭이 pinValueWrapWidth를
 // 넘으면 편집기를 이름 아래 줄(이름 왼쪽에 맞춤, 간격 pinValueWrapGap)로 내리고 그림·이름·끝점은 첫
 // 줄 가운데다(11.4.7절 GD-V53).
+//
+// 재경유 점이면 노드 크기가 rerouteSize로 고정이고 핀 그림·끝점이 그 가운데다. 오류 줄은 노드 상자
+// 아래에 가운데로 붙는다(노드 크기에 들지 않는다).
 //
 // 사용 예:
 //   GraphNodeLayout layout(allocator);
