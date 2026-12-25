@@ -43,19 +43,32 @@ constexpr TextLiteral AddText = Loc("AnimCurves.Add", "Add Curve");
 constexpr TextLiteral AddToolTip = Loc("AnimCurves.AddToolTip", "Add a new curve metadata entry");
 constexpr TextLiteral NewNameText = Loc("AnimCurves.NewName", "New Name");
 
+constexpr TextLiteral TypeColumnToolTip =
+    Loc("AnimCurves.Column.TypeToolTip", "The type of the curve (e.g. morph target, material).");
+constexpr TextLiteral BonesColumnToolTip =
+    Loc("AnimCurves.Column.BonesToolTip", "The number of bones linked to this curve.");
+constexpr TextLiteral MaxLodColumnToolTip =
+    Loc("AnimCurves.Column.MaxLodToolTip", "The max LOD this curve is used with.");
+
 struct ColumnText {
     StringView id;
     TextLiteral label;
+    // null이면 도움말이 없다.
+    const TextLiteral* toolTip = nullptr;
     ui::HeaderColumnSizing sizing = ui::HeaderColumnSizing::Fill;
     float width = 1.0f;
 };
 
 // CurveInfo…Column의 차례다.
 constexpr ColumnText Columns[] = {
-    {"Name", Loc("AnimCurves.Column.Name", "Curve Name"), ui::HeaderColumnSizing::Fill, 0.65f},
-    {"Type", Loc("AnimCurves.Column.Type", "Type"), ui::HeaderColumnSizing::Fixed, 48.0f},
-    {"Bones", Loc("AnimCurves.Column.Bones", "Bones"), ui::HeaderColumnSizing::Fill, 0.17f},
-    {"MaxLod", Loc("AnimCurves.Column.MaxLod", "Max LOD"), ui::HeaderColumnSizing::Fill, 0.17f},
+    {"Name", Loc("AnimCurves.Column.Name", "Curve Name"), nullptr, ui::HeaderColumnSizing::Fill,
+     0.65f},
+    {"Type", Loc("AnimCurves.Column.Type", "Type"), &TypeColumnToolTip,
+     ui::HeaderColumnSizing::Fixed, 48.0f},
+    {"Bones", Loc("AnimCurves.Column.Bones", "Bones"), &BonesColumnToolTip,
+     ui::HeaderColumnSizing::Fill, 0.17f},
+    {"MaxLod", Loc("AnimCurves.Column.MaxLod", "Max LOD"), &MaxLodColumnToolTip,
+     ui::HeaderColumnSizing::Fill, 0.17f},
 };
 
 constexpr uint8 BitOf(CurveInfoFlag flag) noexcept {
@@ -190,12 +203,14 @@ Result<void> CurveInfoList::BuildHeader() noexcept {
             return ready;
         }
 
-        const auto added = header.Value()->AddColumn({.id = column.id,
-                                                      .label = Text(column.label),
-                                                      .sizing = column.sizing,
-                                                      .width = column.width,
-                                                      .sortable = false,
-                                                      .hideable = false});
+        const auto added = header.Value()->AddColumn(
+            {.id = column.id,
+             .label = Text(column.label),
+             .toolTip = column.toolTip != nullptr ? Text(*column.toolTip) : Text(),
+             .sizing = column.sizing,
+             .width = column.width,
+             .sortable = false,
+             .hideable = false});
         ready = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     }
 
@@ -439,8 +454,9 @@ void CurveInfoList::HandleListSelection(ui::SelectionCause cause) noexcept {
 }
 
 void CurveInfoList::PickShown() noexcept {
+    // Ctrl은 고른 것에 더하고 빼는 것이라 걸러져 숨은 것도 고른 채로 둔다. 그냥 누르면 버린다.
     Array<Name> picked(allocator_);
-    Result<void> read = Result<void>::Success();
+    Result<void> read = IsControlHeld() ? CollectHidden(picked) : Result<void>::Success();
     for (const Shown& shown : shown_) {
         if (read && list_->IsSelected(shown.key)) {
             read = picked.TryPushBack(shown.curve);
@@ -459,9 +475,43 @@ void CurveInfoList::PickShown() noexcept {
     syncing_ = false;
 }
 
-void CurveInfoList::RevealPicked() noexcept {
+bool CurveInfoList::IsShown(Name curve) const noexcept {
+    for (const Shown& shown : shown_) {
+        if (shown.curve == curve) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> CurveInfoList::CollectHidden(Array<Name>& out) const noexcept {
+    for (const Name picked : State().Selected()) {
+        if (IsShown(picked)) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(picked); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool CurveInfoList::IsControlHeld() const noexcept {
+    const ui::Application* const app = ui::Application::Find(*this);
+    return app != nullptr && app->IsControlDown(app->LastInputUser());
+}
+
+void CurveInfoList::Reveal(Span<const Name> curves) noexcept {
+    if (curves.IsEmpty()) {
+        return;
+    }
+
     bool hidden = false;
-    for (const Name name : State().Selected()) {
+    const Name last = curves[curves.Size() - 1];
+    for (const Name name : curves) {
         const CurveInfoItem* const curve = State().Find(name);
         hidden = hidden || (curve != nullptr && !Passes(*curve));
     }
@@ -473,9 +523,8 @@ void CurveInfoList::RevealPicked() noexcept {
         WarnList(SetSearchText({}), "clear its search text");
     }
 
-    const Span<const Name> selected = State().Selected();
-    for (uint32 index = 0; !selected.IsEmpty() && index < shown_.Size(); ++index) {
-        if (shown_[index].curve == selected[selected.Size() - 1]) {
+    for (uint32 index = 0; index < shown_.Size(); ++index) {
+        if (shown_[index].curve == last) {
             WarnList(list_->ScrollIndexIntoView(index), "scroll to a curve");
         }
     }
@@ -493,17 +542,31 @@ Result<void> CurveInfoList::CollectSelected(Array<Name>& out) const noexcept {
     return Result<void>::Success();
 }
 
+Name CurveInfoList::OnlySelected() const noexcept {
+    Name only;
+    for (const Shown& shown : shown_) {
+        if (!State().IsSelected(shown.curve)) {
+            continue;
+        }
+
+        if (!only.IsNone()) {
+            return {};
+        }
+
+        only = shown.curve;
+    }
+
+    return only;
+}
+
 bool CurveInfoList::IsOnlySelected(Name curve) const noexcept {
-    const Span<const Name> selected = State().Selected();
-    return selected.Size() == 1 && selected[0] == curve;
+    return !curve.IsNone() && OnlySelected() == curve;
 }
 
 // ---- 명령 ----
 
 bool CurveInfoList::CanRenameSelected() const noexcept {
-    const Span<const Name> selected = State().Selected();
-    const CurveInfoItem* const curve = selected.Size() == 1 ? State().Find(selected[0]) : nullptr;
-    return list_ && curve != nullptr && Passes(*curve) && Edits().CanEdit();
+    return list_ && !OnlySelected().IsNone() && Edits().CanEdit();
 }
 
 void CurveInfoList::RenameSelected() noexcept {
@@ -511,7 +574,7 @@ void CurveInfoList::RenameSelected() noexcept {
         return;
     }
 
-    const Name curve = State().Selected()[0];
+    const Name curve = OnlySelected();
     for (uint32 index = 0; index < shown_.Size(); ++index) {
         if (shown_[index].curve == curve) {
             WarnList(list_->ScrollIndexIntoView(index), "scroll to a curve");
@@ -573,19 +636,26 @@ bool CurveInfoList::CanPaste() const noexcept {
 
 void CurveInfoList::Paste() noexcept {
     if (Edits().Paste()) {
-        RevealPicked();
+        Reveal(State().Selected());
     }
 }
 
 void CurveInfoList::Rename(Name curve, StringView typed) noexcept {
-    if (Edits().Rename(curve, typed)) {
-        RevealPicked();
+    // 바꾼 이름은 고른 것에서 같은 자리에 있다.
+    usize place = 0;
+    while (place < State().Selected().Size() && State().Selected()[place] != curve) {
+        ++place;
+    }
+
+    if (Edits().Rename(curve, typed) && place < State().Selected().Size()) {
+        const Name renamed = State().Selected()[place];
+        Reveal(Span<const Name>(&renamed, 1));
     }
 }
 
 void CurveInfoList::AddCurve(StringView typed) noexcept {
     if (Edits().Add(typed)) {
-        RevealPicked();
+        Reveal(State().Selected());
     }
 }
 

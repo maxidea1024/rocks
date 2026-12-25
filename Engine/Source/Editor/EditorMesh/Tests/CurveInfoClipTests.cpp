@@ -48,7 +48,7 @@ TEST(CurveInfoClip_RoundTrip) {
     REQUIRE(bench.ready);
     Array<SkeletonCurveInfo> written(bench.allocator);
     SkeletonCurveInfo smile(bench.allocator);
-    smile.name = bench.Of("Smile \"wide\"");
+    smile.name = bench.Of(" Smile \"wide\"");
     smile.isMorphTarget = true;
     smile.maxLod = 2;
     REQUIRE(smile.linkedBones.TryPushBack(bench.Of("jaw")) &&
@@ -97,10 +97,8 @@ TEST(CurveInfoClip_Rejects) {
              StringView("{\"rocksCurves\":1}"),
              StringView("{\"rocksCurves\":1,\"curves\":[1]}"),
              StringView("{\"rocksCurves\":1,\"curves\":[{\"name\":\"A\"}]}"),
-             // 이름 없는 커브, 앞에 빈칸이 있는 이름, 범위를 넘는 LOD, 수가 아닌 본이다.
+             // 이름 없는 커브, 범위를 넘는 LOD, 글이 아닌 본이다.
              StringView("{\"rocksCurves\":1,\"curves\":[{\"name\":\"\",\"morph\":true,"
-                        "\"material\":false,\"maxLod\":1,\"bones\":[]}]}"),
-             StringView("{\"rocksCurves\":1,\"curves\":[{\"name\":\" A\",\"morph\":true,"
                         "\"material\":false,\"maxLod\":1,\"bones\":[]}]}"),
              StringView("{\"rocksCurves\":1,\"curves\":[{\"name\":\"A\",\"morph\":true,"
                         "\"material\":false,\"maxLod\":256,\"bones\":[]}]}"),

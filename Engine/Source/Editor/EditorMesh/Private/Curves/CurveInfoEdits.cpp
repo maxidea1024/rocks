@@ -60,6 +60,11 @@ void DropHidden(Array<SkeletonCurveInfo>& curves) noexcept {
     }
 }
 
+// pasted를 붙여도 curve의 값이 그대로인지다. 붙여넣기는 있는 이름의 대소문자를 바꾸지 않는다.
+bool KeepsValues(const CurveInfoItem* curve, const SkeletonCurveInfo& pasted) noexcept {
+    return curve != nullptr && IsSameCurveValues(curve->info, pasted);
+}
+
 bool Contains(Span<const Name> names, Name wanted) noexcept {
     for (const Name name : names) {
         if (name == wanted) {
@@ -193,7 +198,9 @@ Result<void> CurveInfoEdits::Add(StringView typed) noexcept {
         return NotifyFailed(AddTitle, name.Error());
     }
 
+    // 고치는 동안의 알림이 이 편집을 놓을 수 있어 상태를 쥔다.
     const Name added = name.Value();
+    const SharedPtr<CurveInfoState> state = args_.state;
     if (auto edited = Edit(AddTitle, CurveInfoWriter::CreateLambda(
                                          [added](Array<SkeletonCurveInfo>& curves) noexcept {
                                              SkeletonCurveInfo curve(curves.GetAllocator());
@@ -204,7 +211,7 @@ Result<void> CurveInfoEdits::Add(StringView typed) noexcept {
         return edited;
     }
 
-    return args_.state->SelectOne(added);
+    return state->SelectOne(added);
 }
 
 Result<void> CurveInfoEdits::Rename(Name curve, StringView typed) noexcept {
@@ -262,6 +269,19 @@ Result<void> CurveInfoEdits::Rename(Name curve, StringView typed) noexcept {
 // ---- 고치기 ----
 
 Result<void> CurveInfoEdits::Delete(Span<const Name> curves) noexcept {
+    if (args_.document == nullptr) {
+        return NotifyFailed(DeleteTitle, ErrorCode::NotReady);
+    }
+
+    bool changes = false;
+    for (const Name curve : curves) {
+        changes = changes || args_.state->Find(curve) != nullptr;
+    }
+
+    if (!changes) {
+        return Result<void>::Success();
+    }
+
     return Edit(DeleteTitle,
                 CurveInfoWriter::CreateLambda([curves](Array<SkeletonCurveInfo>& written) noexcept {
                     for (usize index = 0; index < written.Size();) {
@@ -491,6 +511,10 @@ Result<void> CurveInfoEdits::Paste() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (!CanEdit()) {
+        return NotifyFailed(PasteTitle, ErrorCode::PermissionDenied);
+    }
+
     String text(allocator_);
     if (auto read = args_.platform.readClipboardText(text); !read) {
         return NotifyFailed(PasteTitle, read.Error());
@@ -518,6 +542,18 @@ Result<void> CurveInfoEdits::Paste() noexcept {
         return Result<void>::Success();
     }
 
+    const SharedPtr<CurveInfoState> state = args_.state;
+    bool changes = false;
+    for (const SkeletonCurveInfo& curve : pasted) {
+        changes = changes || !KeepsValues(state->Find(curve.name), curve);
+    }
+
+    if (!changes) {
+        // 이미 같은 값이면 실행 취소 기록 없이 고르기만 한다.
+        state->Select(Move(selected));
+        return Result<void>::Success();
+    }
+
     const auto write = [&pasted](Array<SkeletonCurveInfo>& curves) noexcept -> Result<void> {
         for (const SkeletonCurveInfo& curve : pasted) {
             SkeletonCurveInfo* const known = FindCurve(curves, curve.name);
@@ -537,7 +573,6 @@ Result<void> CurveInfoEdits::Paste() noexcept {
 
         return Result<void>::Success();
     };
-    const SharedPtr<CurveInfoState> state = args_.state;
     auto edited = Edit(PasteTitle, CurveInfoWriter::CreateLambda(write));
     if (edited) {
         state->Select(Move(selected));

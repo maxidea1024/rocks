@@ -322,6 +322,11 @@ bool CurveInfoRows::Describe(uint64 key, ui::PropertyGridItem& out) const noexce
 
 CurveInfoRows::ElementResult CurveInfoRows::MakeValueElement(const ui::PropertyGridItem& item,
                                                              Allocator& allocator) noexcept {
+    // 놓은 뒤에 격자가 미룬 다시 짓기를 할 수 있다.
+    if (!args_.shaper) {
+        return ElementResult::Failure(ErrorCode::NotReady);
+    }
+
     if (item.key == KeyOf(CurveInfoField::Name)) {
         return MakeName(allocator);
     }

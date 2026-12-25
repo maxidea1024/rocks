@@ -195,6 +195,48 @@ TEST(CurveDetails_FollowsTheLastPick) {
     CHECK(bench.Details().ShowsCurves());
 }
 
+// 연결 본의 편집을 되돌리고 다시 하면 보이는 행도 따라간다.
+TEST(CurveDetails_FollowsUndo) {
+    DetailsBench bench;
+    constexpr StringView one[] = {"Smile"};
+    REQUIRE(bench.ready && bench.Show(one));
+    bench.Rows().OnArrayDuplicate(CurveInfoRows::BoneKey(0));
+    bench.Frames();
+    REQUIRE(bench.Rows().ChildCount(BonesKey) == 2u && bench.curves.assets.Undo());
+    bench.Frames();
+    CHECK(bench.Rows().ChildCount(BonesKey) == 1u && bench.BoneShows(0, "hand"));
+    REQUIRE(bench.curves.assets.Redo());
+    bench.Frames();
+    CHECK(bench.Rows().ChildCount(BonesKey) == 2u && bench.BoneShows(1, "hand"));
+}
+
+// 값을 치는 동안 Details가 소켓 쪽으로 바뀌어도 친 값은 앞의 커브에 쓴다.
+TEST(CurveDetails_CommitsWhenTheSideChanges) {
+    DetailsBench bench;
+    constexpr StringView one[] = {"Smile"};
+    REQUIRE(bench.ready && bench.Show(one));
+    bench.Click(*bench.Rows().MaxLodBox()->Spin());
+    bench.Key(input::Key::A, input::Key::LeftControl);
+    bench.Type("7");
+    REQUIRE(bench.skeleton.State()->Selection().SelectOne(
+        bench.curves.assets.Ref(SkeletonItemKind::MeshSocket, "Grip")));
+    bench.Frames();
+    CHECK(!bench.Details().ShowsCurves() && bench.Curve("Smile").info.maxLod == 7u);
+}
+
+// 다시 지을 것이 남은 채로 놓아도 된다.
+TEST(CurveDetails_ReleasesWithARefreshPending) {
+    DetailsBench bench;
+    constexpr StringView one[] = {"Smile"};
+    REQUIRE(bench.ready && bench.Show(one));
+    const auto content = bench.skeleton.DetailsTab()->Content();
+    REQUIRE(content);
+    bench.Rows().OnArrayDuplicate(CurveInfoRows::BoneKey(0));
+    bench.skeleton.Release();
+    bench.tools.Release();
+    bench.Frames();
+}
+
 // 고칠 수 없는 창에서는 칸이 꺼진다.
 TEST(CurveDetails_ReadOnly) {
     DetailsBench bench;

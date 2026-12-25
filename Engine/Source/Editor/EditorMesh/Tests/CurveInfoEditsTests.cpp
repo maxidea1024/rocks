@@ -212,6 +212,32 @@ TEST(CurveInfoEdits_CopiesAndPastes) {
     CHECK(bench.Edits().Copy({}).Error() == ErrorCode::InvalidArgument);
 }
 
+// 바뀌는 것이 없으면 실행 취소 기록을 남기지 않는다. 붙인 것은 그래도 고른다.
+TEST(CurveInfoEdits_SkipsEqualChanges) {
+    EditsBench bench;
+    REQUIRE(bench.ready);
+    const usize records = bench.curves.Records();
+    const Name missing = bench.curves.Of("Gone");
+    CHECK(bench.Edits().Delete(Span<const Name>(&missing, 1)));
+    const Name wanted[] = {bench.curves.Of("Glow"), bench.curves.Of("Smile")};
+    REQUIRE(bench.Edits().Copy(wanted) && bench.Edits().Paste());
+    CHECK(PicksCurves(bench.State(), "Glow Smile") && bench.curves.Records() == records &&
+          bench.curves.window.notices == 0u);
+}
+
+// 앞뒤에 빈칸이 있는 이름도 복사한 그대로 붙는다.
+TEST(CurveInfoEdits_KeepsBlanksInNames) {
+    EditsBench bench;
+    REQUIRE(bench.ready);
+    const Name smile = bench.curves.Of("Smile");
+    const Name bone = bench.curves.Of(" jaw ");
+    REQUIRE(bench.Edits().SetBone(Span<const Name>(&smile, 1), 0, bone) &&
+            bench.Edits().Copy(Span<const Name>(&smile, 1)) &&
+            bench.Edits().Delete(Span<const Name>(&smile, 1)) && bench.Edits().Paste());
+    CHECK(bench.Info("Smile").linkedBones.Size() == 1u &&
+          bench.Info("Smile").linkedBones[0] == bone);
+}
+
 // 고칠 수 없는 메시에서는 복사만 된다.
 TEST(CurveInfoEdits_ReadOnly) {
     EditsBench bench;
@@ -236,6 +262,13 @@ TEST(CurveInfoEdits_EditsSkeletons) {
     MeshCurveTools tools(scene.assets.scene.allocator);
     MeshCurveTools::StartArgs args = scene.ToolArgs(nullptr);
     args.owner = scene.assets.skeleton;
+    // 메시의 문서는 스켈레톤의 편집을 알리지 않는다.
+    CurveInfoState foreign(scene.assets.scene.allocator);
+    CHECK(foreign.Start({.document = args.document, .owner = args.owner}).Error() ==
+          ErrorCode::InvalidArgument);
+    const auto document = scene.assets.scene.editing->OpenDocument(FixedId(BodySkeletonId));
+    REQUIRE(document);
+    args.document = document.Value();
     REQUIRE(tools.Start(args));
     CHECK(tools.State()->Curves().IsEmpty());
     REQUIRE(tools.Edits()->Add("Blink") &&

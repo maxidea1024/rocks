@@ -36,6 +36,9 @@ Result<void> CopyCurveInfo(const SkeletonCurveInfo& from, SkeletonCurveInfo& to)
 // 두 이름이 화면에서도 같은 글인지다. 대소문자만 다르면 Name은 같지만 글은 다르다.
 bool IsSameShownName(Name left, Name right) noexcept;
 
+// 이름을 뺀 값이 모두 같은지다.
+bool IsSameCurveValues(const SkeletonCurveInfo& left, const SkeletonCurveInfo& right) noexcept;
+
 // 화면에 보이는 값이 모두 같은지다(이름의 대소문자까지).
 bool IsSameCurveInfo(const SkeletonCurveInfo& left, const SkeletonCurveInfo& right) noexcept;
 

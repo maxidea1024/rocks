@@ -109,14 +109,14 @@ public:
 
     // 행 키의 커브다(목록에 없으면 null). 목록이 바뀔 때까지 산다.
     const CurveInfoItem* ItemOf(uint64 key) const noexcept;
-    // curve가 고른 것 하나뿐인지다.
+    // 고른 커브 가운데 보이는 것이 curve 하나뿐인지다.
     bool IsOnlySelected(Name curve) const noexcept;
     bool IsRefreshPending() const noexcept;
 
     // ---- 명령 ----
 
     bool CanRenameSelected() const noexcept;
-    // 고른 커브 하나의 이름 칸을 연다.
+    // 고른 커브 가운데 보이는 것이 하나면 그 이름 칸을 연다.
     void RenameSelected() noexcept;
     bool CanDeleteSelected() const noexcept;
     void DeleteSelected() noexcept;
@@ -176,8 +176,14 @@ private:
     void HandleListSelection(ui::SelectionCause cause) noexcept;
     // 목록에서 고른 것을 상태에 넣는다.
     void PickShown() noexcept;
-    // 고른 것이 걸러져 있으면 거르기를 풀고, 마지막에 고른 행으로 스크롤한다.
-    void RevealPicked() noexcept;
+    bool IsShown(Name curve) const noexcept;
+    // 고른 커브 가운데 걸러져 숨은 것들을 out에 더한다. 오류: 할당 실패.
+    Result<void> CollectHidden(Array<Name>& out) const noexcept;
+    bool IsControlHeld() const noexcept;
+    // 고른 커브 가운데 보이는 것이 하나면 그것이고, 아니면 빈 이름이다.
+    Name OnlySelected() const noexcept;
+    // curves가 걸러져 있으면 거르기를 풀고, 마지막 것의 행으로 스크롤한다.
+    void Reveal(Span<const Name> curves) noexcept;
     // 고른 커브 가운데 보이는 것들이다(목록 차례). 오류: 할당 실패.
     Result<void> CollectSelected(Array<Name>& out) const noexcept;
     void HandleColumnsChanged() noexcept;

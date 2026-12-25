@@ -41,8 +41,8 @@ public:
     CurveInfoState(const CurveInfoState&) = delete;
     CurveInfoState& operator=(const CurveInfoState&) = delete;
 
-    // 에셋을 읽고 듣기 시작한다. 읽지 못해도 시작하고 목록이 비어 있다. 오류: 재료가 모자람
-    // InvalidArgument, 두 번 AlreadyExists, 구독의 오류.
+    // 에셋을 읽고 듣기 시작한다. 읽지 못해도 시작하고 목록이 비어 있다. 오류: 재료가 모자라거나
+    // owner가 document의 것이 아님 InvalidArgument, 두 번 AlreadyExists, 구독의 오류.
     Result<void> Start(const StartArgs& args) noexcept;
     // 문서를 놓는다. 목록은 마지막 값으로 남는다.
     void Release() noexcept;

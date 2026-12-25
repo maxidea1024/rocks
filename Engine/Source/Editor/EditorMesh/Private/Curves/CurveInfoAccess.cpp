@@ -77,15 +77,18 @@ bool IsSameShownName(Name left, Name right) noexcept {
     return left == right && left.displayId == right.displayId;
 }
 
-bool IsSameCurveInfo(const SkeletonCurveInfo& left, const SkeletonCurveInfo& right) noexcept {
-    bool same = IsSameShownName(left.name, right.name) && left.isMaterial == right.isMaterial &&
-                left.isMorphTarget == right.isMorphTarget && left.maxLod == right.maxLod &&
-                left.linkedBones.Size() == right.linkedBones.Size();
+bool IsSameCurveValues(const SkeletonCurveInfo& left, const SkeletonCurveInfo& right) noexcept {
+    bool same = left.isMaterial == right.isMaterial && left.isMorphTarget == right.isMorphTarget &&
+                left.maxLod == right.maxLod && left.linkedBones.Size() == right.linkedBones.Size();
     for (usize index = 0; same && index < left.linkedBones.Size(); ++index) {
         same = IsSameShownName(left.linkedBones[index], right.linkedBones[index]);
     }
 
     return same;
+}
+
+bool IsSameCurveInfo(const SkeletonCurveInfo& left, const SkeletonCurveInfo& right) noexcept {
+    return IsSameShownName(left.name, right.name) && IsSameCurveValues(left, right);
 }
 
 } // namespace rocks::editor

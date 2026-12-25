@@ -8,6 +8,7 @@
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Text/TextLabel.h>
 
 // Anim Curves 탭의 화면 시험이다(Docs/Design/MeshEditor 17.11절 MX9g2 1–6).
@@ -19,6 +20,21 @@ namespace {
 
 bool IsOn(const CurveInfoRow& row, CurveInfoFlag flag) noexcept {
     return row.FlagBox(flag)->GetState() == ui::CheckState::Checked;
+}
+
+// root 아래(자기 포함)에 도움말이 tip인 요소가 있는지다.
+bool HasTip(ui::Element* root, StringView tip) noexcept {
+    if (root == nullptr || TipShows(root, tip)) {
+        return root != nullptr;
+    }
+
+    for (usize index = 0; index < root->ChildCount(); ++index) {
+        if (HasTip(root->ChildAt(index), tip)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace
@@ -89,6 +105,44 @@ TEST(CurveInfoList_Filters) {
     bench.Frames();
     CHECK(bench.List().RootCount() == 3u && bench.List().CanDeleteSelected() &&
           bench.List().List()->IsSelected(bench.Row("Glow")->Item().key));
+}
+
+// 걸러 숨은 커브를 골라 두었어도 Ctrl은 보이는 것만 더하고 뺀다. 그냥 누르거나 Shift면 숨은 것을
+// 버린다. 이름 바꾸기는 보이는 것이 하나면 된다.
+TEST(CurveInfoList_KeepsHiddenPicks) {
+    CurveBench bench;
+    REQUIRE(bench.ready && bench.ClickRow("Glow"));
+    bench.List().SetFlagFilter(CurveInfoFlag::MorphTarget, true);
+    bench.Frames();
+    REQUIRE(bench.Row("Glow") == nullptr &&
+            bench.ClickRow("Smile", input::MouseButton::Left, input::Key::LeftControl));
+    CHECK(PicksCurves(bench.State(), "Glow Smile") && bench.List().CanRenameSelected() &&
+          bench.List().IsOnlySelected(bench.curves.Of("Smile")));
+
+    // 고른 것이 가려져 있어도 이름을 바꾼 행이 보이면 거르기를 풀지 않는다.
+    bench.Key(input::Key::F2);
+    REQUIRE(bench.Row("Smile")->Editor()->IsInEditMode());
+    bench.Type("Beam");
+    bench.Key(input::Key::Enter);
+    CHECK(PicksCurves(bench.State(), "Glow Beam") &&
+          bench.List().IsFlagFiltered(CurveInfoFlag::MorphTarget));
+
+    REQUIRE(bench.ClickRow("Beam", input::MouseButton::Left, input::Key::LeftControl));
+    CHECK(PicksCurves(bench.State(), "Glow"));
+    REQUIRE(bench.ClickRow("Beam") &&
+            bench.ClickRow("Blink", input::MouseButton::Left, input::Key::LeftShift));
+    CHECK(PicksCurves(bench.State(), "Beam Blink"));
+}
+
+// 열의 도움말이다.
+TEST(CurveInfoList_ColumnToolTips) {
+    CurveBench bench;
+    REQUIRE(bench.ready);
+    for (const StringView tip : {StringView("The type of the curve (e.g. morph target, material)."),
+                                 StringView("The number of bones linked to this curve."),
+                                 StringView("The max LOD this curve is used with.")}) {
+        CHECK(HasTip(bench.List().Header(), tip));
+    }
 }
 
 // 단추는 이름 칸을 바로 치게 연다. 쓸 수 없으면 까닭을 보이고 열어 두고, 빈 글이면 그냥 닫는다.
@@ -176,6 +230,14 @@ TEST(CurveInfoList_RenamesInPlace) {
     bench.Key(input::Key::Escape);
     CHECK(!bench.Row("Beam")->Editor()->IsInEditMode() &&
           ListsCurves(bench.State(), "Beam Blink Glow Speed"));
+
+    // 대소문자만 바꾸는 것은 된다.
+    bench.Key(input::Key::F2);
+    bench.Key(input::Key::A, input::Key::LeftControl);
+    bench.Type("BEAM");
+    bench.Key(input::Key::Enter);
+    CHECK(ListsCurves(bench.State(), "BEAM Blink Glow Speed") &&
+          PicksCurves(bench.State(), "BEAM") && bench.curves.Records() == records + 2u);
 }
 
 // Delete, Ctrl+C, Ctrl+V다. 놓은 뒤에는 남은 요소가 마지막 모습으로 그려진다.

@@ -61,10 +61,11 @@ Result<void> Corrupt() noexcept {
     return Result<void>::Failure(ErrorCode::CorruptData);
 }
 
-// 앞뒤에 빈칸이 있거나 저장할 수 없는 글은 이름이 될 수 없다.
+// 저장할 수 없는 글은 이름이 될 수 없다. 앞뒤의 빈칸은 그대로 받는다: 가져온 에셋에 그런 이름이
+// 있을 수 있고, 복사한 것은 그대로 붙어야 한다.
 Result<void> ReadName(const JsonValue& value, NamePool& names, Allocator& allocator,
                       Name& out) noexcept {
-    if (!value.IsString() || value.GetString().TrimAscii() != value.GetString()) {
+    if (!value.IsString()) {
         return Corrupt();
     }
 

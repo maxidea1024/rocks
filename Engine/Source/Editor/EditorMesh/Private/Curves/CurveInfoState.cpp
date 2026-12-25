@@ -87,7 +87,8 @@ CurveInfoState::~CurveInfoState() noexcept {
 }
 
 Result<void> CurveInfoState::Start(const StartArgs& args) noexcept {
-    if (args.document == nullptr || args.owner.IsNull()) {
+    // 문서는 자기 패키지의 편집만 알린다. 다른 패키지의 에셋이면 목록이 낡는다.
+    if (args.document == nullptr || !args.document->Contains(args.owner)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

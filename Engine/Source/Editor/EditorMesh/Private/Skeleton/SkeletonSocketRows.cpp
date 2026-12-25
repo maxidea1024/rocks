@@ -367,6 +367,11 @@ void SkeletonSocketRows::OnResetToDefault(uint64 key) noexcept {
 SkeletonSocketRows::ElementResult
 SkeletonSocketRows::MakeValueElement(const ui::PropertyGridItem& item,
                                      Allocator& allocator) noexcept {
+    // 놓은 뒤에 격자가 미룬 다시 짓기를 할 수 있다.
+    if (!args_.shaper) {
+        return ElementResult::Failure(ErrorCode::NotReady);
+    }
+
     const Optional<SkeletonSocketRow> row = RowOf(item.key);
     if (!row.HasValue()) {
         return ElementResult::Failure(ErrorCode::InvalidArgument);
