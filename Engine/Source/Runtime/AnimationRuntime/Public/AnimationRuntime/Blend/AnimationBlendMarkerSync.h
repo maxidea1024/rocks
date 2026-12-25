@@ -61,14 +61,27 @@ public:
                                         Span<const AnimationBlendWeight> weights, uint32 leader,
                                         const AnimationBlendPositionMove& move, bool loop) noexcept;
 
+    // Follow와 같되 이끄는 표본이 지나갈 구간을 클립 시간으로 받는다. 동기 그룹이
+    // 쓴다(Docs/Design/AnimationGraph 18.7절). 구간의 시작이 StartSeconds와 다르면 이끄는 표본을
+    // 거기로 옮기고, 앞 진행에 있던 표본도 자기 시간에서 가까운 같은 지점으로 다시 옮긴다.
+    // 계약(ROCKS_ASSERT): Follow와 같다. travel의 두 시간은 이끄는 클립의 길이 안이다.
+    AnimationBlendPositionMove FollowWith(const AnimationBlendData& data,
+                                          Span<const AnimationBlendWeight> weights, uint32 leader,
+                                          double position, const ClipTravel& travel,
+                                          bool loop) noexcept;
+
+    // 다음 Follow에서 leader가 출발할 클립 시간이다. 인자는 거기에 줄 것과 같다.
+    double StartSeconds(const AnimationBlendData& data, uint32 leader, double position,
+                        bool loop) const noexcept;
+
     // 재생 위치가 move만큼 갔을 때, 0초부터 이끄는 표본이 지난 마커만큼 나머지를 0초부터 보낸
     // 시간을 구한다(AnimationBlendData::matchMarkerPhases). 상태를 남기지 않는다.
     // 계약(ROCKS_ASSERT): 위와 같다.
     void MatchPhases(const AnimationBlendData& data, Span<const AnimationBlendWeight> weights,
                      uint32 leader, const AnimationBlendPositionMove& move, bool loop) noexcept;
 
-    // 마지막 Follow나 MatchPhases에서 표본이 지나간 구간이다. 거기에 없던 표본이거나 마커로 맞추지
-    // 않는 표본이면 null이다. 이 객체를 바꿀 때까지 유효하다.
+    // 마지막 Follow, FollowTo, FollowWith, MatchPhases에서 표본이 지나간 구간이다. 거기에 없던
+    // 표본이거나 마커로 맞추지 않는 표본이면 null이다. 이 객체를 바꿀 때까지 유효하다.
     const ClipTravel* Travel(uint32 sample) const noexcept;
 
 private:
@@ -89,9 +102,18 @@ private:
         double laps = 0.0;
     };
 
+    // 이끄는 표본이 출발할 자리다.
+    struct LeaderStart {
+        double seconds = 0.0;
+        double coordinate = 0.0;
+    };
+
+    LeaderStart FindStart(const AnimationBlendData& data, uint32 leader, double position,
+                          bool loop) const noexcept;
     void BeginStep() noexcept;
     void AlignAll(const AnimationBlendData& data, Span<const AnimationBlendWeight> weights,
-                  uint32 leader, double position, bool loop) noexcept;
+                  uint32 leader, const LeaderStart& start, double position, bool keepsPlaces,
+                  bool loop) noexcept;
     void MoveAll(const AnimationBlendData& data, Span<const AnimationBlendWeight> weights,
                  uint32 leader, const LeaderEnd& target, bool loop) noexcept;
     bool WasInLastStep(uint32 sample) const noexcept;

@@ -47,6 +47,9 @@ double LeaderSpeed(const AnimationBlendData& data, uint32 leader) noexcept {
     return math::Abs(RateScaleOf(sample, clip)) / static_cast<double>(clip.playLength);
 }
 
+// 이 거리보다 가까운 두 재생 위치는 같다. 클립 시간에서 되돌리며 생긴 반올림이다.
+constexpr double SamePosition = 1.0e-9;
+
 } // namespace animation_blend_player
 
 Result<void> AnimationBlendPlayer::Initialize(const AnimationBlendData& data) noexcept {
@@ -83,11 +86,13 @@ void AnimationBlendPlayer::Reset() noexcept {
     smoothedInput_ = Vec2d();
     triangle_ = 0;
     loop_ = true;
+    isAdvancing_ = false;
 }
 
 // 입력을 완화하고 표본의 가중을 구한다.
 void AnimationBlendPlayer::AdvanceWeights(const AnimationBlendData& data,
                                           const AnimationBlendStep& step) noexcept {
+    ROCKS_ASSERT(!isAdvancing_);
     ROCKS_ASSERT(math::IsFinite(step.deltaSeconds) && step.deltaSeconds >= 0.0);
     smoothedInput_ = inputSmoother_.Advance(data.axes.View(), step.input, step.deltaSeconds);
     AnimationBlendWeights targets;
@@ -98,12 +103,144 @@ void AnimationBlendPlayer::AdvanceWeights(const AnimationBlendData& data,
 
 void AnimationBlendPlayer::Advance(const AnimationBlendData& data,
                                    const AnimationBlendStep& step) noexcept {
+    BeginAdvance(data, step);
+    EndAdvance(data);
+}
+
+void AnimationBlendPlayer::BeginAdvance(const AnimationBlendData& data,
+                                        const AnimationBlendStep& step) noexcept {
     ROCKS_ASSERT(math::IsFinite(step.playRate));
     AdvanceWeights(data, step);
-    const double rate =
-        static_cast<double>(step.playRate) *
-        AnimationBlendRateScale(data.axes.View(), data.rateAxis, step.input, smoothedInput_);
-    WriteSamples(data, MovePosition(data, step.deltaSeconds, rate));
+    deltaSeconds_ = step.deltaSeconds;
+    rate_ = static_cast<double>(step.playRate) *
+            AnimationBlendRateScale(data.axes.View(), data.rateAxis, step.input, smoothedInput_);
+    isAdvancing_ = true;
+}
+
+uint32 AnimationBlendPlayer::LeadingSample(const AnimationBlendData& data) const noexcept {
+    ROCKS_ASSERT(isAdvancing_);
+    return AnimationBlendMarkerSync::FindLeader(data, weightSmoother_.Weights());
+}
+
+double AnimationBlendPlayer::LeadingSeconds(const AnimationBlendData& data) const noexcept {
+    const uint32 leader = LeadingSample(data);
+    ROCKS_ASSERT(leader != NoAnimationBlendSample);
+    if (!data.matchMarkerPhases) {
+        return markerSync_.StartSeconds(data, leader, position_, loop_);
+    }
+
+    const AnimationBlendSample& sample = data.samples[leader];
+    return animation_blend_detail::ClipSeconds(sample, *data.clips[sample.clip].data, position_);
+}
+
+double AnimationBlendPlayer::LeadingRate(const AnimationBlendData& data) const noexcept {
+    const uint32 leader = LeadingSample(data);
+    ROCKS_ASSERT(leader != NoAnimationBlendSample);
+    const AnimationBlendSample& sample = data.samples[leader];
+    const AnimationClipData& clip = *data.clips[sample.clip].data;
+    const double scale = animation_blend_detail::RateScaleOf(sample, clip);
+    if (!data.matchMarkerPhases) {
+        return rate_ * scale;
+    }
+
+    const double speed = OwnPositionSpeed(data) * static_cast<double>(clip.playLength);
+    return scale < 0.0 ? -speed : speed;
+}
+
+double AnimationBlendPlayer::OwnPositionSpeed(const AnimationBlendData& data) const noexcept {
+    const uint32 leader = LeadingSample(data);
+    if (leader != NoAnimationBlendSample && !data.matchMarkerPhases) {
+        return rate_ * animation_blend_player::LeaderSpeed(data, leader);
+    }
+
+    return rate_ *
+           animation_blend_player::PositionSpeed(data, weightSmoother_.Weights()).ValueOr(0.0);
+}
+
+void AnimationBlendPlayer::EndAdvance(const AnimationBlendData& data) noexcept {
+    ROCKS_ASSERT(isAdvancing_);
+    const AnimationBlendPositionMove move = MovePosition(data);
+    isAdvancing_ = false;
+    WriteSamples(data, move);
+}
+
+void AnimationBlendPlayer::EndAdvanceWith(const AnimationBlendData& data,
+                                          const ClipTravel& travel) noexcept {
+    const uint32 leader = LeadingSample(data);
+    ROCKS_ASSERT(leader != NoAnimationBlendSample);
+    const Span<const AnimationBlendWeight> weights = weightSmoother_.Weights();
+    const AnimationBlendSample& sample = data.samples[leader];
+    const AnimationClipData& clip = *data.clips[sample.clip].data;
+    const double length = static_cast<double>(clip.playLength);
+    ROCKS_ASSERT(travel.startSeconds >= 0.0 && travel.startSeconds <= length);
+    ROCKS_ASSERT(travel.endSeconds >= 0.0 && travel.endSeconds <= length);
+    if (!data.matchMarkerPhases) {
+        FinishWith(data, markerSync_.FollowWith(data, weights, leader, position_, travel, loop_));
+        return;
+    }
+
+    const bool isReversed = animation_blend_detail::RateScaleOf(sample, clip) < 0.0;
+    const auto positionOf = [&](double seconds) noexcept {
+        return isReversed ? 1.0 - seconds / length : seconds / length;
+    };
+    AnimationBlendPositionMove move;
+    move.from = positionOf(travel.startSeconds);
+    if (math::Abs(move.from - position_) <= animation_blend_player::SamePosition) {
+        move.from = position_;
+    }
+
+    move.to = travel.Moved() ? positionOf(travel.endSeconds) : move.from;
+    move.loops = isReversed ? -travel.loops : travel.loops;
+    markerSync_.MatchPhases(data, weights, leader, move, loop_);
+    FinishWith(data, move);
+}
+
+void AnimationBlendPlayer::EndAdvanceWith(const AnimationBlendData& data,
+                                          const AnimationBlendPositionMove& move) noexcept {
+    ROCKS_ASSERT(move.from >= 0.0 && move.from <= 1.0 && move.to >= 0.0 && move.to <= 1.0);
+    const uint32 leader = LeadingSample(data);
+    const Span<const AnimationBlendWeight> weights = weightSmoother_.Weights();
+    if (leader == NoAnimationBlendSample) {
+        markerSync_.Reset();
+        FinishWith(data, move);
+        return;
+    }
+
+    if (data.matchMarkerPhases) {
+        markerSync_.MatchPhases(data, weights, leader, move, loop_);
+        FinishWith(data, move);
+        return;
+    }
+
+    const AnimationBlendSample& sample = data.samples[leader];
+    const AnimationClipData& clip = *data.clips[sample.clip].data;
+    const bool isReversed = animation_blend_detail::RateScaleOf(sample, clip) < 0.0;
+    const ClipTravel travel{animation_blend_detail::ClipSeconds(sample, clip, move.from),
+                            animation_blend_detail::ClipSeconds(sample, clip, move.to),
+                            isReversed ? -move.loops : move.loops};
+    AnimationBlendPositionMove moved =
+        markerSync_.FollowWith(data, weights, leader, position_, travel, loop_);
+    if (travel.Moved()) {
+        // 클립 시간에서 되돌린 값은 반올림이 다를 수 있다.
+        moved.to = move.to;
+    }
+
+    FinishWith(data, moved);
+}
+
+// 밖에서 정한 구간을 간 진행을 끝낸다.
+void AnimationBlendPlayer::FinishWith(const AnimationBlendData& data,
+                                      const AnimationBlendPositionMove& move) noexcept {
+    if (deltaSeconds_ > 0.0) {
+        positionSpeed_ = (move.to - move.from + static_cast<double>(move.loops)) / deltaSeconds_;
+    } else if (!hasMovingSample_) {
+        positionSpeed_ = OwnPositionSpeed(data);
+    }
+
+    hasMovingSample_ =
+        animation_blend_player::PositionSpeed(data, weightSmoother_.Weights()).HasValue();
+    isAdvancing_ = false;
+    WriteSamples(data, move);
 }
 
 void AnimationBlendPlayer::AdvanceTo(const AnimationBlendData& data, const AnimationBlendStep& step,
@@ -137,23 +274,22 @@ void AnimationBlendPlayer::AdvanceTo(const AnimationBlendData& data, const Anima
 }
 
 // 재생 위치를 진행하고, 마커를 쓰면 마커가 있는 표본의 구간도 정한다(6.2절).
-AnimationBlendPositionMove AnimationBlendPlayer::MovePosition(const AnimationBlendData& data,
-                                                              double deltaSeconds,
-                                                              double rate) noexcept {
+AnimationBlendPositionMove
+AnimationBlendPlayer::MovePosition(const AnimationBlendData& data) noexcept {
     const Span<const AnimationBlendWeight> weights = weightSmoother_.Weights();
     const uint32 leader = AnimationBlendMarkerSync::FindLeader(data, weights);
     if (leader != NoAnimationBlendSample && !data.matchMarkerPhases) {
-        positionSpeed_ = rate * animation_blend_player::LeaderSpeed(data, leader);
+        positionSpeed_ = rate_ * animation_blend_player::LeaderSpeed(data, leader);
         hasMovingSample_ = true;
-        return markerSync_.Follow(data, weights, leader, position_, deltaSeconds, rate, loop_);
+        return markerSync_.Follow(data, weights, leader, position_, deltaSeconds_, rate_, loop_);
     }
 
     // 배율과 속도를 먼저 곱한다. 둘의 곱은 유한하므로 시간이 아주 커도 NaN이 되지 않는다.
     const Optional<double> speed = animation_blend_player::PositionSpeed(data, weights);
     hasMovingSample_ = speed.HasValue();
-    positionSpeed_ = rate * speed.ValueOr(0.0);
+    positionSpeed_ = rate_ * speed.ValueOr(0.0);
     const double distance =
-        animation_blend_detail::ClampDistance(deltaSeconds * positionSpeed_, 1.0);
+        animation_blend_detail::ClampDistance(deltaSeconds_ * positionSpeed_, 1.0);
     const animation_blend_detail::WrappedValue to =
         animation_blend_detail::WrapToLength(position_ + distance, 1.0, loop_);
     const AnimationBlendPositionMove move{position_, to.value,
@@ -204,7 +340,7 @@ void AnimationBlendPlayer::WriteSamples(const AnimationBlendData& data,
 }
 
 void AnimationBlendPlayer::SetPosition(const AnimationBlendData& data, double position) noexcept {
-    ROCKS_ASSERT(math::IsFinite(position));
+    ROCKS_ASSERT(math::IsFinite(position) && !isAdvancing_);
     position_ = math::Clamp(position, 0.0, 1.0);
     markerSync_.Reset();
     const Span<const AnimationBlendWeight> weights = weightSmoother_.Weights();

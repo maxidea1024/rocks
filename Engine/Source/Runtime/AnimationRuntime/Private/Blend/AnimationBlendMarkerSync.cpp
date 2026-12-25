@@ -3,7 +3,7 @@
 #include <AnimationRuntime/Blend/AnimationBlendData.h>
 #include <AnimationRuntime/Blend/AnimationBlendMarkerSync.h>
 #include <AnimationRuntime/SyncMarkerCoordinate.h>
-#include <Base/NumericLimits.h>
+#include <AnimationRuntime/SyncMarkerPlace.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -54,47 +54,8 @@ double PhaseOffset(const AnimationBlendData& data, uint32 sample) noexcept {
     return static_cast<double>(TrackOf(data, sample).phase);
 }
 
-// 마커 좌표에 놓인 클립 시간과 그 좌표의 바퀴다.
-struct MarkerPlace {
-    double seconds = 0.0;
-    double laps = 0.0;
-    // 바퀴를 뺀 좌표다. 반복이 아니면 클립의 처음과 끝을 넘은 값도 그대로 둔다.
-    double coordinate = 0.0;
-};
-
-MarkerPlace PlaceAt(const SyncMarkerTimes& times, double coordinate) noexcept {
-    const double count = static_cast<double>(times.seconds.Size());
-    const WrappedValue wrapped =
-        WrapToLength(SyncMarkerSeconds(times, coordinate), times.playLength, times.loop);
-    return {wrapped.value, wrapped.laps, coordinate - wrapped.laps * count};
-}
-
-// phase와 같은 지점 가운데 near초에 가장 가까운 곳이다. 반복이면 클립의 끝과 처음을 이어 잰다.
-MarkerPlace FindNearest(const SyncMarkerTimes& times, uint32 period, double phase,
-                        double near) noexcept {
-    const double count = static_cast<double>(times.seconds.Size());
-    const double step = static_cast<double>(period);
-    // 반복이 아니면 클립 안의 좌표는 −1에서 마커 수까지다. 그 폭이 공통 순서보다 길므로 하나는
-    // 들어간다. 반올림으로 벗어난 값의 시간은 SyncMarkerSeconds가 자른다.
-    double coordinate = phase + math::Ceil((-1.0 - phase) / step) * step;
-    const double end = times.loop ? coordinate + count - 0.5 * step : count;
-    MarkerPlace nearest;
-    double best = NumericLimits<double>::Max();
-    for (; coordinate <= end; coordinate += step) {
-        const MarkerPlace place = PlaceAt(times, coordinate);
-        double distance = math::Abs(place.seconds - near);
-        if (times.loop) {
-            distance = math::Min(distance, times.playLength - distance);
-        }
-
-        if (distance < best) {
-            best = distance;
-            nearest = place;
-        }
-    }
-
-    return nearest;
-}
+// 이 비율 × 클립 길이보다 가까운 두 시간은 같은 자리다. 밖에서 구간을 만들며 생긴 반올림이다.
+constexpr double SamePlaceRatio = 1.0e-9;
 
 } // namespace animation_blend_marker_sync
 
@@ -128,39 +89,57 @@ uint32 AnimationBlendMarkerSync::FindLeader(const AnimationBlendData& data,
     return NoAnimationBlendSample;
 }
 
-// 새 진행을 시작하고, 이끄는 표본과 나머지를 같은 마커 지점에 놓는다.
-void AnimationBlendMarkerSync::AlignAll(const AnimationBlendData& data,
-                                        Span<const AnimationBlendWeight> weights, uint32 leader,
-                                        double position, bool loop) noexcept {
+AnimationBlendMarkerSync::LeaderStart
+AnimationBlendMarkerSync::FindStart(const AnimationBlendData& data, uint32 leader, double position,
+                                    bool loop) const noexcept {
     using namespace animation_blend_marker_sync;
     ROCKS_ASSERT(leader < states_.Size() && states_.Size() == data.samples.Size());
+    const SyncMarkerTimes times = TimesOf(data, leader, loop);
+    const double here = ClipSeconds(data.samples[leader], ClipOf(data, leader), position);
+    if (!synced_) {
+        return {here, SyncMarkerCoordinate(times, here)};
+    }
+
+    const State& lead = states_[leader];
+    if (lead.step != step_) {
+        // 따르지 않던 표본이다. phase_는 지난 진행의 반복 여부로 잰 값이고, 처음과 끝 구간에서
+        // 좌표가 다르다.
+        const double phase = loop == loop_
+                                 ? phase_
+                                 : SyncMarkerCoordinate(TimesOf(data, leader_, loop),
+                                                        states_[leader_].travel.endSeconds) +
+                                       PhaseOffset(data, leader_);
+        const SyncMarkerPlace place = FindNearestSyncMarker(
+            times, data.markers.period, phase - PhaseOffset(data, leader), here);
+        return {place.seconds, place.coordinate};
+    }
+
+    if (loop != loop_) {
+        return {lead.travel.endSeconds, SyncMarkerCoordinate(times, lead.travel.endSeconds)};
+    }
+
+    // 따르는 동안 처음이나 끝을 넘은 만큼은 이끌기 시작할 때 버린다.
+    return {lead.travel.endSeconds,
+            loop ? lead.coordinate
+                 : math::Clamp(lead.coordinate, -1.0, static_cast<double>(times.seconds.Size()))};
+}
+
+double AnimationBlendMarkerSync::StartSeconds(const AnimationBlendData& data, uint32 leader,
+                                              double position, bool loop) const noexcept {
+    return FindStart(data, leader, position, loop).seconds;
+}
+
+// 새 진행을 시작하고, 이끄는 표본을 start에, 나머지를 같은 마커 지점에 놓는다. keepsPlaces가 참이면
+// 앞 진행에 있던 표본은 그 자리에 둔다. 새로 나타난 표본은 재생 위치 position에서 찾는다.
+void AnimationBlendMarkerSync::AlignAll(const AnimationBlendData& data,
+                                        Span<const AnimationBlendWeight> weights, uint32 leader,
+                                        const LeaderStart& start, double position, bool keepsPlaces,
+                                        bool loop) noexcept {
+    using namespace animation_blend_marker_sync;
     BeginStep();
-    const bool keepsPlaces = synced_ && loop == loop_;
-    const AnimationBlendSample& leaderSample = data.samples[leader];
-    const AnimationClipData& leaderClip = ClipOf(data, leader);
-    const SyncMarkerTimes leaderTimes = TimesOf(data, leader, loop);
     State& lead = states_[leader];
-    if (synced_ && loop != loop_) {
-        // phase_는 지난 진행의 반복 여부로 잰 값이다. 처음과 끝 구간에서 좌표가 다르다.
-        phase_ =
-            SyncMarkerCoordinate(TimesOf(data, leader_, loop), states_[leader_].travel.endSeconds) +
-            PhaseOffset(data, leader_);
-    }
-
-    if (synced_ && !WasInLastStep(leader)) {
-        Align(data, leader, phase_, ClipSeconds(leaderSample, leaderClip, position), loop);
-    } else if (!keepsPlaces) {
-        if (!synced_) {
-            lead.travel.endSeconds = ClipSeconds(leaderSample, leaderClip, position);
-        }
-
-        lead.coordinate = SyncMarkerCoordinate(leaderTimes, lead.travel.endSeconds);
-    } else if (!loop) {
-        // 따르는 동안 처음이나 끝을 넘은 만큼은 이끌기 시작할 때 버린다.
-        lead.coordinate =
-            math::Clamp(lead.coordinate, -1.0, static_cast<double>(leaderTimes.seconds.Size()));
-    }
-
+    lead.travel.endSeconds = start.seconds;
+    lead.coordinate = start.coordinate;
     const double phase = lead.coordinate + PhaseOffset(data, leader);
     for (const AnimationBlendWeight& weight : weights) {
         const uint32 sample = weight.sample;
@@ -212,7 +191,8 @@ AnimationBlendPositionMove AnimationBlendMarkerSync::Follow(
     using namespace animation_blend_marker_sync;
     // 이끄는 표본이 그대로면 지난 위치를 그대로 돌려준다. 다시 나누면 반올림이 달라질 수 있다.
     const bool keepsPosition = !synced_ || leader == leader_;
-    AlignAll(data, weights, leader, position, loop);
+    AlignAll(data, weights, leader, FindStart(data, leader, position, loop), position,
+             synced_ && loop == loop_, loop);
     const AnimationBlendSample& sample = data.samples[leader];
     const AnimationClipData& clip = ClipOf(data, leader);
     const double length = static_cast<double>(clip.playLength);
@@ -234,7 +214,8 @@ AnimationBlendMarkerSync::FollowTo(const AnimationBlendData& data,
                                    const AnimationBlendPositionMove& move, bool loop) noexcept {
     using namespace animation_blend_marker_sync;
     const bool keepsPosition = !synced_ || leader == leader_;
-    AlignAll(data, weights, leader, move.from, loop);
+    AlignAll(data, weights, leader, FindStart(data, leader, move.from, loop), move.from,
+             synced_ && loop == loop_, loop);
     const AnimationBlendSample& sample = data.samples[leader];
     const AnimationClipData& clip = ClipOf(data, leader);
     const ClipTravel travel =
@@ -247,6 +228,31 @@ AnimationBlendMarkerSync::FollowTo(const AnimationBlendData& data,
     }
 
     return {PositionOf(sample, clip, travel.startSeconds), move.to,
+            RateScaleOf(sample, clip) < 0.0 ? -travel.loops : travel.loops};
+}
+
+AnimationBlendPositionMove AnimationBlendMarkerSync::FollowWith(
+    const AnimationBlendData& data, Span<const AnimationBlendWeight> weights, uint32 leader,
+    double position, const ClipTravel& travel, bool loop) noexcept {
+    using namespace animation_blend_marker_sync;
+    const AnimationBlendSample& sample = data.samples[leader];
+    const AnimationClipData& clip = ClipOf(data, leader);
+    const double length = static_cast<double>(clip.playLength);
+    LeaderStart start = FindStart(data, leader, position, loop);
+    const bool jumps = math::Abs(travel.startSeconds - start.seconds) > SamePlaceRatio * length;
+    if (jumps) {
+        start = {travel.startSeconds,
+                 SyncMarkerCoordinate(TimesOf(data, leader, loop), travel.startSeconds)};
+    }
+
+    const double from = !jumps && (!synced_ || leader == leader_)
+                            ? position
+                            : PositionOf(sample, clip, start.seconds);
+    AlignAll(data, weights, leader, start, jumps ? from : position,
+             synced_ && loop == loop_ && !jumps, loop);
+    const double end = travel.Moved() ? travel.endSeconds : start.seconds;
+    MoveAll(data, weights, leader, {start.seconds, end, static_cast<double>(travel.loops)}, loop);
+    return {from, travel.Moved() ? PositionOf(sample, clip, end) : from,
             RateScaleOf(sample, clip) < 0.0 ? -travel.loops : travel.loops};
 }
 
@@ -286,15 +292,16 @@ void AnimationBlendMarkerSync::MatchPhases(const AnimationBlendData& data,
 
         const SyncMarkerTimes times = TimesOf(data, sample, loop);
         const double first =
-            FindNearest(times, data.markers.period,
-                        origin + PhaseOffset(data, leader) - PhaseOffset(data, sample), 0.0)
+            FindNearestSyncMarker(times, data.markers.period,
+                                  origin + PhaseOffset(data, leader) - PhaseOffset(data, sample),
+                                  0.0)
                 .coordinate;
         const uint32 count = TrackOf(data, sample).count;
         const bool isWhole = leaderCount % count == 0;
         // 온전한 바퀴를 돌지 않으면 재생 위치가 바퀴를 넘을 때 뛴다. 뛴 뒤의 구간만 남긴다.
         const double from = isWhole || move.loops == 0 ? move.from : (move.loops > 0 ? 0.0 : 1.0);
-        const MarkerPlace start = PlaceAt(times, first + passed(from));
-        const MarkerPlace end = PlaceAt(times, first + passed(move.to));
+        const SyncMarkerPlace start = PlaceSyncMarker(times, first + passed(from));
+        const SyncMarkerPlace end = PlaceSyncMarker(times, first + passed(move.to));
         const double cycles =
             isWhole ? static_cast<double>(leaderLoops) * static_cast<double>(leaderCount / count)
                     : 0.0;
@@ -319,8 +326,8 @@ bool AnimationBlendMarkerSync::WasInLastStep(uint32 sample) const noexcept {
 void AnimationBlendMarkerSync::Align(const AnimationBlendData& data, uint32 sample, double phase,
                                      double near, bool loop) noexcept {
     using namespace animation_blend_marker_sync;
-    const MarkerPlace place = FindNearest(TimesOf(data, sample, loop), data.markers.period,
-                                          phase - PhaseOffset(data, sample), near);
+    const SyncMarkerPlace place = FindNearestSyncMarker(
+        TimesOf(data, sample, loop), data.markers.period, phase - PhaseOffset(data, sample), near);
     states_[sample].coordinate = place.coordinate;
     states_[sample].travel.endSeconds = place.seconds;
 }
@@ -338,7 +345,7 @@ void AnimationBlendMarkerSync::MoveTo(const AnimationBlendData& data, uint32 sam
         return;
     }
 
-    const MarkerPlace place = PlaceAt(TimesOf(data, sample, loop), coordinate);
+    const SyncMarkerPlace place = PlaceSyncMarker(TimesOf(data, sample, loop), coordinate);
     state.coordinate = place.coordinate;
     state.travel = {start, place.seconds, CountedLoops(place.laps)};
 }

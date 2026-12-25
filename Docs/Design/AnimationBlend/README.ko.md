@@ -1,6 +1,6 @@
 # 애니메이션 블렌드
 
-기준일: 2026-12-25, 개정 6(AB7 — 8장). 단계는 AB1–AB8([8장](08-StagesTests.ko.md)), 결정은 ABD1–ABD11([9장](09-Decisions.ko.md))이다.
+기준일: 2026-12-25, 개정 7(6.1절 — 나눈 진행. 개정 6: AB7 — 8장). 단계는 AB1–AB8([8장](08-StagesTests.ko.md)), 결정은 ABD1–ABD11([9장](09-Decisions.ko.md))이다.
 
 애니메이션 블렌드(`AnimationBlend`)는 클립을 축 위의 점에 놓고, 입력 값에 가까운 클립들을 섞어 재생하는 에셋이다. 속도와 방향으로 걷기와 달리기를 섞는 것이 대표적인 쓰임이다. UE 5.8의 Blend Space(1D, 2D, Aim Offset)에 대응한다.
 

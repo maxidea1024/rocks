@@ -6,6 +6,7 @@
 #include <AnimationRuntime/Blend/AnimationBlendSamplePlayback.h>
 #include <AnimationRuntime/Blend/AnimationBlendStep.h>
 #include <AnimationRuntime/Blend/AnimationBlendWeightSmoother.h>
+#include <AnimationRuntime/ClipTravel.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector2.h>
@@ -52,6 +53,48 @@ public:
     // deltaSeconds는 0 이상이다.
     void Advance(const AnimationBlendData& data, const AnimationBlendStep& step) noexcept;
 
+    // Advance를 둘로 나눈 앞부분이다. 입력과 가중을 완화한다. 동기 그룹처럼 블렌드가 갈 구간을
+    // 밖에서 정할 때 쓴다(Docs/Design/AnimationBlend 6.1절). 이어서 EndAdvance나 EndAdvanceWith를
+    // 꼭 한 번 부른다. 그 사이에는 아래 네 함수로 묻고, 다른 진행 함수는 부르지 않는다.
+    //
+    // 사용 예:
+    //   player.BeginAdvance(data, step);
+    //   if (player.LeadingSample(data) == NoAnimationBlendSample) {
+    //       player.EndAdvance(data);
+    //   } else {
+    //       player.EndAdvanceWith(data, group.TravelFrom(player.LeadingSeconds(data)));
+    //   }
+    //
+    // 계약(ROCKS_ASSERT): Advance와 같다. 앞의 진행이 끝났다.
+    void BeginAdvance(const AnimationBlendData& data, const AnimationBlendStep& step) noexcept;
+
+    // 마커를 대표하는 표본이다. 마커가 있는 움직이는 표본 가운데 가중이 가장 큰 것이고, 없으면
+    // NoAnimationBlendSample이다. 계약(ROCKS_ASSERT): BeginAdvance 뒤다. 아래 셋도 같다.
+    uint32 LeadingSample(const AnimationBlendData& data) const noexcept;
+
+    // 대표 표본이 출발할 클립 시간이다. 계약(ROCKS_ASSERT): 대표 표본이 있다. LeadingRate도 같다.
+    double LeadingSeconds(const AnimationBlendData& data) const noexcept;
+
+    // 대표 표본이 스스로 갈 때 1초에 가는 클립 시간이다. 거꾸로 가면 음수다.
+    double LeadingRate(const AnimationBlendData& data) const noexcept;
+
+    // 스스로 갈 때 재생 위치가 1초에 가는 거리다. 움직이는 표본이 없으면 0이다.
+    double OwnPositionSpeed(const AnimationBlendData& data) const noexcept;
+
+    // Advance를 둘로 나눈 뒷부분이다. 자기 속도로 간다.
+    // 계약(ROCKS_ASSERT): data는 BeginAdvance에 준 것과 같다. 아래 둘도 같다.
+    void EndAdvance(const AnimationBlendData& data) noexcept;
+
+    // 대표 표본이 travel을 가고, 나머지는 블렌드의 규칙으로 따라온다. 구간의 시작이
+    // LeadingSeconds와 다르면 먼저 거기로 옮긴다. 옮긴 만큼은 표본의 구간에 들어가지 않는다.
+    // 계약(ROCKS_ASSERT): 대표 표본이 있고, travel의 두 시간은 그 클립의 길이 안이다.
+    void EndAdvanceWith(const AnimationBlendData& data, const ClipTravel& travel) noexcept;
+
+    // 재생 위치가 move를 간다. 시작이 Position과 다르면 먼저 거기로 옮긴다.
+    // 계약(ROCKS_ASSERT): 두 위치는 0에서 1 사이다.
+    void EndAdvanceWith(const AnimationBlendData& data,
+                        const AnimationBlendPositionMove& move) noexcept;
+
     // 입력과 가중은 Advance처럼 완화하고, 재생 위치는 position으로 간다. 위치를 값으로 주는 표본이
     // 쓴다(Docs/Design/AnimationGraph 14.6절). step.playRate는 쓰지 않는다. passes가 참이면 지난
     // 위치에서 position까지 지나간 것으로 본다. 반복이면 가까운 쪽으로 간다(TravelClipTo). 거짓이면
@@ -74,7 +117,8 @@ public:
     }
 
     // 마지막 Advance에서 재생 위치가 1초에 가는 거리다. 뒤로 가면 음수다. 움직이는 표본이 없거나
-    // AdvanceTo로 옮겼으면 0이다. 마커를 쓰면 이끄는 표본의 속도다.
+    // AdvanceTo로 옮겼으면 0이다. 마커를 쓰면 이끄는 표본의 속도다. EndAdvanceWith로 갔으면 간 거리
+    // ÷ 진행 시간이고, 시간이 흐르지 않았으면 앞의 값이다. 앞의 값이 없으면 OwnPositionSpeed다.
     double PositionSpeed() const noexcept {
         return positionSpeed_;
     }
@@ -110,8 +154,9 @@ public:
 
 private:
     void AdvanceWeights(const AnimationBlendData& data, const AnimationBlendStep& step) noexcept;
-    AnimationBlendPositionMove MovePosition(const AnimationBlendData& data, double deltaSeconds,
-                                            double rate) noexcept;
+    AnimationBlendPositionMove MovePosition(const AnimationBlendData& data) noexcept;
+    void FinishWith(const AnimationBlendData& data,
+                    const AnimationBlendPositionMove& move) noexcept;
     void WriteSamples(const AnimationBlendData& data,
                       const AnimationBlendPositionMove& move) noexcept;
 
@@ -129,6 +174,11 @@ private:
     uint32 triangle_ = 0;
     // 마지막 진행의 AnimationBlendStep::loop다.
     bool loop_ = true;
+    // BeginAdvance와 EndAdvance의 사이다. 아래 둘은 그동안만 뜻이 있다.
+    bool isAdvancing_ = false;
+    double deltaSeconds_ = 0.0;
+    // 재생 배율이다. 축의 배율까지 곱했다.
+    double rate_ = 0.0;
 };
 
 } // namespace rocks

@@ -120,12 +120,15 @@ AG6의 구현 방법이다. 규칙은 [7장](07-SyncGroups.ko.md)이 정하고, 
 player.BeginAdvance(data, step);                 // 입력과 표본의 가중
 const uint32 sample = player.LeadingSample(data); // 마커를 대표하는 표본. 없으면 NoAnimationBlendSample
 const double seconds = player.LeadingSeconds(data); // 그 표본이 출발할 시간
+const double rate = player.LeadingRate(data);       // 스스로 갈 때 1초에 가는 클립 시간
+const double speed = player.OwnPositionSpeed(data); // 스스로 갈 때 1초에 가는 재생 위치
 
 player.EndAdvance(data);                          // 자기 속도로. Advance = BeginAdvance + EndAdvance
 player.EndAdvanceWith(data, clipTravel);          // 대표 표본이 이 구간을 간다
 player.EndAdvanceWith(data, positionMove);        // 재생 위치가 이 구간을 간다
 ```
 
+- 새로 들어온 블렌드가 이끌며 그룹의 지점으로 옮겨질 때는 그 지점에서 자기 빠르기로 가는 구간을 만들어 `EndAdvanceWith`에 준다.
 - `BeginAdvance` 뒤에는 `EndAdvance`나 `EndAdvanceWith`를 꼭 한 번 부른다(assert).
 - `EndAdvanceWith`에 준 구간의 시작이 `LeadingSeconds`나 지금 위치와 다르면 먼저 거기로 옮기고 나머지 표본을 다시 맞춘다. 나머지 표본은 블렌드의 규칙으로 따라온다. `matchMarkerPhases`도 자기 규칙을 그대로 쓴다.
 - 길이 비율로 맞출 때도 블렌드 안의 마커는 계속 쓴다. UE는 이때 안쪽의 맞추기까지 끈다.
