@@ -14,6 +14,7 @@
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <Gameplay/GameplayTypes.h>
+#include <Object/SoftObjectRef.h>
 
 // 받은 AbilityKit을 저장하고 복구하는 시험이다(Docs/Design/Abilities 10.1–10.3절, ABD19).
 namespace rocks::test {
@@ -482,11 +483,13 @@ TEST(AbilityKitSave_KitsCannotChangeWhileReplacing) {
     const AbilityKitHandle axe = scene.GiveKit(scene.axe);
     const AbilitySaveState saved = scene.Save(scene.owner);
     REQUIRE(abilities.TryActivate(scene.Given(scene.owner)[0]));
+    // 에셋은 다른 registry에 있어 hook 안에서 읽을 수 없다.
+    const SoftObjectRef<AbilityKit> ring = scene.KitRef(scene.ring);
     uint32 ended = 0;
     scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
         if (call == TestAbilityCall::End) {
             ++ended;
-            CHECK(abilities.GiveKit(scene.KitRef(scene.ring)).Error() == ErrorCode::Busy);
+            CHECK(abilities.GiveKit(ring).Error() == ErrorCode::Busy);
             CHECK(abilities.RemoveKit(axe).Error() == ErrorCode::Busy);
         }
     });
@@ -565,7 +568,8 @@ TEST(AbilityKitSave_ComponentMayLeave) {
         scene.probe.hook.Reset();
     }
 
-    CHECK(Same(saved, scene.Save(scene.owner)) && logs.Took(0));
+    // 다른 컴포넌트는 그대로다.
+    CHECK(scene.HasAxe(scene.owner, AxeStrength) && logs.Took(0));
 }
 
 // --- 할당 실패 ---

@@ -274,7 +274,9 @@ TEST(AbilityRestore_OthersHearAfterwards) {
         scene.world.system, [&](const AttributeChange& change) noexcept {
             ++told;
             if (told == 1) {
-                CHECK(change.now == 200.0f && abilities.SaveState());
+                CHECK(change.now == 200.0f);
+                // 능력은 아직 돌아오지 않아 저장할 수 없다.
+                CHECK(abilities.SaveState().Error() == ErrorCode::Busy);
                 CHECK(abilities.RemoveEffect(scene.Effects(second)[0]));
             }
         });

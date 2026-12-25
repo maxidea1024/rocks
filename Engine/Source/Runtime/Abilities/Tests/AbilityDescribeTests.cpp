@@ -183,8 +183,8 @@ TEST(AbilityDescribe_WritesTheWholeState) {
     expected.Append("attributes\n");
     expected.Append("  TestVitalsSet.health 75 (base 100)\n");
     expected.AppendFormat("    Add -25 from {} (effect {})\n", name.View(), effect.serial);
-    expected.Append("  TestVitalsSet.maxHealth 100\n");
     expected.Append("  TestVitalsSet.mana 50\n");
+    expected.Append("  TestVitalsSet.maxHealth 100\n");
     expected.Append("effects\n");
     expected.AppendFormat("  {} {}: level 1, endless, grants State.Stunned.Long\n", effect.serial,
                           name.View());

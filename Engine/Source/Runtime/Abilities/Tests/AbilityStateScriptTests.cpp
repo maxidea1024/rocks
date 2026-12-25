@@ -7,6 +7,7 @@
 #include <Abilities/Script/AbilityStateData.h>
 #include <Base/InitializerList.h>
 #include <Core/Text/String.h>
+#include <World/WorldCreationPermit.h>
 
 // Sparks가 능력 컴포넌트의 상태를 저장하고 복구하는 시험이다(Docs/Design/Abilities 10.3절 — AB8c).
 namespace rocks::test {
@@ -373,8 +374,11 @@ TEST(AbilityStateScript_RefusesAnUnregisteredComponent) {
     StateScene scene;
     REQUIRE(scene.ready);
     World& world = *scene.world.world;
+    auto permit = world.BeginExternalCreation();
+    REQUIRE(permit);
     auto made = world.Objects().NewObject<AbilitySystemComponent>(
-        world.Access(), TypeIdOf<AbilitySystemComponent>());
+        world.Access(), TypeIdOf<AbilitySystemComponent>(), {}, {}, permit.Value().CreationKey());
+    permit.Value().Release();
     REQUIRE(made);
     AbilityLogs logs;
     AbilitySystemComponent& loose = scene.world.Get<AbilitySystemComponent>(made.Value().Handle());

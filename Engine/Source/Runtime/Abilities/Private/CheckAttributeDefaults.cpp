@@ -1,3 +1,5 @@
+#include "AbilityText.h"
+
 #include <Abilities/AttributeKey.h>
 #include <Abilities/AttributeSet.generated.h>
 #include <Abilities/AttributeSet.h>
@@ -49,9 +51,10 @@ Result<void> CheckDefaultsEntry(ObjectRegistry& registry, usize index,
     }
 
     const TypeLease& set = type.Value();
+    const StringView setName = detail::ShortTypeName(set.Name());
     if (entry.initial.IsEmpty()) {
         return RejectDefaults(problem, "attribute defaults entry {} ({}) has no initial values",
-                              index, set.Name());
+                              index, setName);
     }
 
     NamePool* const names = registry.Names();
@@ -64,13 +67,13 @@ Result<void> CheckDefaultsEntry(ObjectRegistry& registry, usize index,
         const StringView attribute = name ? name.Value().View() : StringView();
         if (!AttributeKey::Find(set.Schema(), attribute).IsValid()) {
             return RejectDefaults(problem, "attribute defaults entry {}: {} has no attribute '{}'",
-                                  index, set.Name(), attribute);
+                                  index, setName, attribute);
         }
 
         if (!math::IsFinite(initial.value)) {
             return RejectDefaults(
                 problem, "attribute defaults entry {}: the value of {}.{} is not a finite number",
-                index, set.Name(), attribute);
+                index, setName, attribute);
         }
     }
 
