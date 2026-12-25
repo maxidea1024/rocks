@@ -1791,9 +1791,29 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
 
     // 첫째 정점 입력(StaticMesh)과 Terrain(45.2.8절 TNR1b2 — 정점 입력 축 타입 중 그 입력을 받는
     // 타입)으로 컴파일한다.
-    const StringView vertexInputSource = render::RendererVertexInputTypes()[0].sourcePath;
+    const shader::ShaderVertexInputType& staticMeshInput = render::RendererVertexInputTypes()[0];
+    const StringView vertexInputSource = staticMeshInput.sourcePath;
     const shader::ShaderVertexInputType& terrainInput = render::RendererVertexInputTypes()[4];
     REQUIRE(terrainInput.id == render::TerrainVertexInputName.hash);
+    // 정점 입력 축과 퍼뮤테이션을 함께 가진 머티리얼 타입(base pass의 정적 조명 정책)은 조명을 받는
+    // 불투명 머티리얼이 쓰는 조합만 쿠킹된다.
+    MaterialShaderTraits litTraits(allocator);
+    litTraits.shadingModels = Bit(ShadingModel::DefaultLit);
+    const Array<uint8> litBytes = TraitsBytes(litTraits);
+    const auto fitsVertexInput = [&](const shader::ShaderTypeDesc& type,
+                                     const shader::ShaderVertexInputType& input, uint32 permutation,
+                                     const shader::ShaderFormatFacts& facts) noexcept {
+        if (input.shouldCompile != nullptr && !input.shouldCompile(type, permutation, facts)) {
+            return false;
+        }
+
+        if (type.shouldCompile != nullptr && !type.shouldCompile(input.id, permutation, facts)) {
+            return false;
+        }
+
+        return permutation == 0 || type.materialShouldCompile == nullptr ||
+               type.materialShouldCompile(litBytes.View(), input.id, permutation, facts);
+    };
     Array<shader::ShaderCompileJob> jobs(allocator);
     Array<JobInfo> infos(allocator);
     Array<usize> formatBegins(allocator);
@@ -1807,7 +1827,9 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
     Array<UniquePtr<Array<shader::ShaderDefine>>> defineLists(allocator);
     for (const UniquePtr<shader::ShaderFormatSnapshot>& snapshot : snapshots) {
         REQUIRE(formatBegins.TryPushBack(jobs.Size()));
-        const shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot->definition);
+        shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot->definition);
+        // 프로젝트가 정적 조명을 쓰는 쿠킹이다(정책 퍼뮤테이션까지 컴파일한다).
+        facts.staticLighting = true;
         for (const shader::ShaderTypeDesc* type : render::RendererShaderTypes()) {
             // 쿠킹과 같이 형식에 없는 기능을 요구하는 타입은 job을 만들지 않는다(typed UAV load —
             // 구름 추적·이종 볼륨 CS는 D3D12만).
@@ -1823,12 +1845,13 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
             const auto permutationCount =
                 shader::ValidateShaderPermutationDomain(type->permutation);
             REQUIRE(permutationCount);
+            const bool vertexInputAxis = (type->flags & shader::ShaderTypeVertexInputAxis) != 0;
             if (type->permutation.dimensions.Size() == 1) {
                 const shader::ShaderPermutationDimension& dimension =
                     type->permutation.dimensions[0];
                 for (uint32 permutation = 0; permutation < permutationCount.Value();
                      ++permutation) {
-                    if (type->shouldCompile != nullptr &&
+                    if (!vertexInputAxis && type->shouldCompile != nullptr &&
                         !type->shouldCompile(shader::NoVertexInputType, permutation, facts)) {
                         continue;
                     }
@@ -1856,9 +1879,23 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
                             job.options.warningsAsErrors = false;
                         }
 
-                        REQUIRE(jobs.TryPushBack(job));
-                        REQUIRE(infos.TryPushBack(
-                            JobInfo{materialType ? sourceNames[index] : "", type}));
+                        const JobInfo info{materialType ? sourceNames[index] : "", type};
+                        if (!vertexInputAxis) {
+                            REQUIRE(jobs.TryPushBack(job));
+                            REQUIRE(infos.TryPushBack(info));
+                            continue;
+                        }
+
+                        for (const shader::ShaderVertexInputType* input :
+                             {&staticMeshInput, &terrainInput}) {
+                            if (!fitsVertexInput(*type, *input, permutation, facts)) {
+                                continue;
+                            }
+
+                            job.vertexInputSource = input->sourcePath;
+                            REQUIRE(jobs.TryPushBack(job));
+                            REQUIRE(infos.TryPushBack(info));
+                        }
                     }
 
                     REQUIRE(defines.TryPushBack(Move(made.Value())));
@@ -1867,7 +1904,6 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
                 continue;
             }
 
-            const bool vertexInputAxis = (type->flags & shader::ShaderTypeVertexInputAxis) != 0;
             const shader::VertexInputTypeId mainInput =
                 vertexInputAxis ? render::RendererVertexInputTypes()[0].id
                                 : shader::NoVertexInputType;
