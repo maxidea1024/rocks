@@ -1,6 +1,8 @@
 #include "MaterialCookLog.h"
 
 #include <Core/Algorithms.h>
+#include <Core/Text/NamePool.h>
+#include <Material/Material.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialStaticVariantRule.h>
@@ -166,6 +168,67 @@ Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId materia
         return StringView::CompareBytes(left.View(), right.View()) < 0;
     });
     return Result<void>::Success();
+}
+
+Result<void> AddVertexInputOnce(Array<shader::VertexInputTypeId>& inputs,
+                                shader::VertexInputTypeId id) noexcept {
+    return inputs.Contains(id) ? Result<void>::Success() : inputs.TryPushBack(id);
+}
+
+Result<void> CollectMaterialVertexInputs(NamePool& names, const Material& material,
+                                         const AssetIndex* index, AssetId asset,
+                                         Array<shader::VertexInputTypeId>& out,
+                                         Array<shader::VertexInputTypeId>* derived) noexcept {
+    out.Clear();
+    if (derived != nullptr) {
+        derived->Clear();
+    }
+
+    for (const Name& input : material.usage.vertexInputs) {
+        auto lease = names.Acquire(input);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        if (auto added = out.TryPushBack(shader::ShaderTypeNameHash(lease.Value().View()));
+            !added) {
+            return added;
+        }
+    }
+
+    if (index == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Array<String> found(out.GetAllocator());
+    if (auto listed = DeriveMaterialVertexInputs(*index, asset, found); !listed) {
+        return listed;
+    }
+
+    for (const String& name : found) {
+        const shader::VertexInputTypeId id = shader::ShaderTypeNameHash(name.View());
+        if (auto added = AddVertexInputOnce(out, id); !added) {
+            return added;
+        }
+
+        if (derived != nullptr) {
+            if (auto added = derived->TryPushBack(id); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AddImpliedVertexInputs(Array<shader::VertexInputTypeId>& inputs) noexcept {
+    const bool isSkinned =
+        inputs.Contains(shader::ShaderTypeNameHash(material::SkinnedMeshVertexInputName)) ||
+        inputs.Contains(shader::ShaderTypeNameHash(material::SkinnedMeshMorphVertexInputName)) ||
+        inputs.Contains(shader::ShaderTypeNameHash(material::SkinnedMeshClothVertexInputName));
+    return isSkinned ? AddVertexInputOnce(
+                           inputs, shader::ShaderTypeNameHash(material::StaticMeshVertexInputName))
+                     : Result<void>::Success();
 }
 
 } // namespace rocks

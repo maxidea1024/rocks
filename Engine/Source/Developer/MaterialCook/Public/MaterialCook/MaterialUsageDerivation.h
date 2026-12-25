@@ -3,6 +3,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
+#include <ShaderCore/ShaderType.h>
 
 // 머티리얼 사용 대상 유도다(Docs/Design/MaterialSystem 8.4절·12.8절 MS3g): 색인에서 머티리얼을
 // Hard로 참조하는 항목(MaterialInstance면 그 인스턴스의 참조자로 계속)의 `VertexInputType` 태그
@@ -18,6 +19,9 @@
 // 스레드: 색인 소유 스레드 전용이다.
 namespace rocks {
 
+class Material;
+class NamePool;
+
 // material 항목이 미리보기 사본이면(AssetIndexEntry::copyOf) 원본의 용도를 유도하고, 그 사본을
 // 보이는 에셋(copyUse.shownOn)의 `VertexInputType` 태그 값을 더한다.
 //
@@ -26,5 +30,22 @@ namespace rocks {
 // 참조자 id·값, out은 빈 목록).
 ROCKS_MATERIALCOOK_API Result<void>
 DeriveMaterialVertexInputs(const AssetIndex& index, AssetId material, Array<String>& out) noexcept;
+
+// material의 셰이더를 만들 정점 입력 타입이다: 사용 대상 선언 다음에 index에서 유도한 것(같은 id는
+// 한 번, index가 null이면 선언만). out을 비우고 담는다. derived가 있으면 유도한 id만 따로 담는다.
+// 쓸 때는 끝에 AddImpliedVertexInputs를 부른다. 오류: Name 조회 실패, 유도 실패, 할당 실패.
+ROCKS_MATERIALCOOK_API Result<void>
+CollectMaterialVertexInputs(NamePool& names, const Material& material, const AssetIndex* index,
+                            AssetId asset, Array<shader::VertexInputTypeId>& out,
+                            Array<shader::VertexInputTypeId>* derived = nullptr) noexcept;
+
+// id가 없으면 더한다.
+ROCKS_MATERIALCOOK_API Result<void> AddVertexInputOnce(Array<shader::VertexInputTypeId>& inputs,
+                                                       shader::VertexInputTypeId id) noexcept;
+
+// 스킨 입력이 있으면 기본 StaticMesh 입력을 더한다(8.4절 개정 126 — UE LocalVertexFactory skin
+// cache passthrough, 렌더러가 스킨 pass 전에 기본 pass 완전성을 본다).
+ROCKS_MATERIALCOOK_API Result<void>
+AddImpliedVertexInputs(Array<shader::VertexInputTypeId>& inputs) noexcept;
 
 } // namespace rocks

@@ -395,40 +395,14 @@ private:
     // 사용 대상 정점 입력 이름을 셰이더 타입 id(ShaderTypeNameHash)로 Record에 담는다(12.8절
     // MSR20 — 등록 전인 타입 이름도 담는다: 셰이더 컴파일이 등록된 타입만 짝짓는다).
     Result<void> RecordVertexInputs(const Material& material) noexcept {
+        // 선언 다음에 색인 역방향 Hard 참조자의 정점 입력 태그다(12.8절 MS3g). 변형은 자기 AssetId
+        // 아래만 유도한다(12.9절 MS6b 3항).
         NamePool& names = *context_.registry->Names();
-        bundles.vertexInputTypes.Clear();
-        for (const Name& input : material.usage.vertexInputs) {
-            auto lease = names.Acquire(input);
-            if (!lease) {
-                return Result<void>::Failure(lease.Error());
-            }
-
-            const uint64 id = shader::ShaderTypeNameHash(lease.Value().View());
-            if (auto pushed = bundles.vertexInputTypes.TryPushBack(id); !pushed) {
-                return pushed;
-            }
-        }
-
-        // 색인 역방향 Hard 참조자의 정점 입력 태그를 더한다(12.8절 MS3g — 선언 다음, 같은 id는 한
-        // 번). 변형은 자기 AssetId 아래만 유도한다(12.9절 MS6b 3항).
         Array<uint64> derivedIds(allocator_);
-        if (context_.index != nullptr) {
-            Array<String> derived(allocator_);
-            if (auto listed = DeriveMaterialVertexInputs(*context_.index, assetId_, derived);
-                !listed) {
-                return listed;
-            }
-
-            for (const String& name : derived) {
-                const uint64 id = shader::ShaderTypeNameHash(name.View());
-                if (auto added = AddVertexInput(id); !added) {
-                    return added;
-                }
-
-                if (auto pushed = derivedIds.TryPushBack(id); !pushed) {
-                    return pushed;
-                }
-            }
+        if (auto collected = CollectMaterialVertexInputs(names, material, context_.index, assetId_,
+                                                         bundles.vertexInputTypes, &derivedIds);
+            !collected) {
+            return collected;
         }
 
         if (variant_ != nullptr) {
@@ -437,23 +411,8 @@ private:
             }
         }
 
-        return AddImpliedStaticMeshInput();
-    }
-
-    // 스킨 입력이 있으면 기본 StaticMesh 입력을 더한다(8.4절 개정 126 — UE LocalVertexFactory skin
-    // cache passthrough, 렌더러가 스킨 pass 전에 기본 pass 완전성을 본다). 최종 목록에서 판정한다.
-    Result<void> AddImpliedStaticMeshInput() noexcept {
-        const uint64 skinned = shader::ShaderTypeNameHash(material::SkinnedMeshVertexInputName);
-        const uint64 morph = shader::ShaderTypeNameHash(material::SkinnedMeshMorphVertexInputName);
-        const uint64 cloth = shader::ShaderTypeNameHash(material::SkinnedMeshClothVertexInputName);
-        for (const uint64 id : bundles.vertexInputTypes) {
-            if (id == skinned || id == morph || id == cloth) {
-                return AddVertexInput(
-                    shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
-            }
-        }
-
-        return Result<void>::Success();
+        // 최종 목록에서 판정한다.
+        return AddImpliedVertexInputs(bundles.vertexInputTypes);
     }
 
     // 변형 사용 대상 override를 적용한다(derivedIds는 경고에 쓰는 유도 입력이다).
@@ -495,24 +454,14 @@ private:
                 return Result<void>::Failure(lease.Error());
             }
 
-            if (auto added = AddVertexInput(shader::ShaderTypeNameHash(lease.Value().View()));
+            if (auto added = AddVertexInputOnce(bundles.vertexInputTypes,
+                                                shader::ShaderTypeNameHash(lease.Value().View()));
                 !added) {
                 return added;
             }
         }
 
         return Result<void>::Success();
-    }
-
-    // 정점 입력 id를 Record에 더한다(이미 있으면 그대로).
-    Result<void> AddVertexInput(uint64 id) noexcept {
-        for (const uint64 existing : bundles.vertexInputTypes) {
-            if (existing == id) {
-                return Result<void>::Success();
-            }
-        }
-
-        return bundles.vertexInputTypes.TryPushBack(id);
     }
 
     Result<void> TranslateTarget(const Material& material, usize index) noexcept {
