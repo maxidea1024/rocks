@@ -1,4 +1,5 @@
 #include "../AiLog.h"
+#include "../AiVariables.h"
 #include "Script/EnvQueryScriptContextRuntime.h"
 #include "Script/EnvQueryScriptGeneratorRuntime.h"
 #include "Script/EnvQueryScriptInstance.h"
@@ -6,6 +7,7 @@
 #include <Ai/AiSettings.h>
 #include <Ai/Eqs/Contexts/EnvQueryContextRegistry.h>
 #include <Ai/Eqs/EnvQueryManager.h>
+#include <Ai/Eqs/EnvQueryRecord.h>
 #include <Ai/Eqs/Script/EnvQueryScriptGenerator.generated.h>
 #include <Core/Move.h>
 #include <Object/ObjectRegistry.h>
@@ -34,7 +36,7 @@ constexpr double EqsLogMillisecondsPerSecond = 1000.0;
 EnvQueryManager::EnvQueryManager(Allocator& allocator) noexcept
     : allocator_(allocator), timeSource_(&EnvQueryMonotonicSeconds), running_(allocator),
       external_(allocator), templates_(allocator), contexts_(allocator),
-      scriptGenerators_(allocator) {
+      scriptGenerators_(allocator), records_(allocator) {
 }
 
 EnvQueryManager::~EnvQueryManager() noexcept = default;
@@ -187,6 +189,7 @@ void EnvQueryManager::RunInstantQuery(const SharedPtr<EnvQueryInstance>& instanc
         instance->ExecuteOneStep(EnvQueryUnlimitedStepTime);
     }
 
+    StoreRecord(*instance);
     UnregisterExternalQuery(instance);
 }
 
@@ -346,6 +349,7 @@ void EnvQueryManager::ClearTemplateCache() noexcept {
     // 스크립트 객체의 끝내기는 스크립트를 부를 수 있다 — 목록에서 뺀 뒤에 없앤다.
     const Array<ScriptGeneratorEntry> removed = Move(scriptGenerators_);
     scriptGenerators_.Clear();
+    records_.Clear();
     templates_.Clear();
 }
 
@@ -396,6 +400,58 @@ EnvQueryManager::ScriptGenerator(const EnvQueryInstance& query,
     return Found::Success(created);
 }
 
+// --- 기록 ---
+
+bool EnvQueryManager::RecordsQueries() const noexcept {
+    return ai_variables::RecordedQueriesVar.GetOrDefault() > 0;
+}
+
+Result<void>
+EnvQueryManager::RecordsOf(ObjectHandle owner,
+                           Array<SharedPtr<const EnvQueryRecord>>& out) const noexcept {
+    const usize before = out.Size();
+    for (usize index = records_.Size(); index-- > 0;) {
+        if (!(records_[index]->owner == owner)) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(records_[index]); !pushed) {
+            (void)out.TryResize(before);
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void EnvQueryManager::StoreRecord(EnvQueryInstance& instance) noexcept {
+    const SharedPtr<const EnvQueryRecord> record = Move(instance.record_);
+    if (!record || instance.storageFailed_) {
+        return;
+    }
+
+    for (usize index = 0; index < records_.Size(); ++index) {
+        if (records_[index]->owner == record->owner && records_[index]->query == record->query) {
+            (void)records_.TryRemoveAt(index);
+            break;
+        }
+    }
+
+    if (auto stored = records_.TryPushBack(record); !stored) {
+        instance.StopRecording(stored.Error());
+        return;
+    }
+
+    TrimRecords();
+}
+
+void EnvQueryManager::TrimRecords() noexcept {
+    const auto limit = static_cast<usize>(ai_variables::RecordedQueriesVar.GetOrDefault());
+    if (records_.Size() > limit) {
+        (void)records_.TryRemoveAt(0, records_.Size() - limit);
+    }
+}
+
 // --- 설정 ---
 
 void EnvQueryManager::Configure(const EnvQueryManagerConfig& config) noexcept {
@@ -443,6 +499,7 @@ void EnvQueryManager::FinishQuery(usize index, double& handlingSeconds) noexcept
 
 void EnvQueryManager::Tick() noexcept {
     CheckQueryCount();
+    TrimRecords();
     double timeLeft = config_.maxAllowedTestingTime;
     int32 finishedDuringUpdate = 0;
     // 시작 때 수만큼만 돈다 — delegate가 더한 질의는 다음 Tick부터다(UE).
@@ -471,6 +528,7 @@ void EnvQueryManager::Tick() noexcept {
                     instance->hasLoggedTimeLimitWarning_ = true;
                 }
 
+                StoreRecord(*instance);
                 FinishQuery(static_cast<usize>(index), handlingSeconds);
                 ++finishedDuringUpdate;
                 ++index;

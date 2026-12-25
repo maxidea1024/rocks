@@ -109,6 +109,7 @@ perception component는 대상이 Pawn이면 `AiController`에 걸린 것, Pawn�
 
 - 걸러진 item은 어느 시험에서 떨어졌는지와 그때의 값을 가진다. UE는 떨어진 item의 값으로 늘 −1을 보인다. 값을 알아야 문턱을 고칠 수 있으므로 여기는 시험이 낸 값을 남긴다.
 - 사본은 item을 버리기 직전에 만든다. 하나를 고를 때(`PickSingleItem`), 모두 돌려줄 때 버린 item을 빼기 전, 유효한 item이 없어 비우기 전이다.
+- 마지막 거름에서 고른 item은 그 시험의 값과 점수가 0이다. 통과했는지만 보고 멈추기 때문이다. 아직 보지 않은 item도 유효한 쪽에 남는다. 둘 다 UE와 같다.
 - 시간 제한 안에서 끝난 질의와 `RunInstantQuery`를 남긴다. 중단된 질의, 주인이 사라진 질의, 저장에 실패한 질의는 남기지 않는다.
 - 같은 주인과 같은 template의 기록은 새것으로 바꾼다.
 - 기록의 수는 CVar `ai.eqs.recorded_queries`(기본 1024)로 정한다. 넘으면 오래된 것부터 버린다. 0이면 기록하지 않고, 있던 기록도 다음 Tick에 버린다. 디버그 그리기가 빠지는 빌드에서는 기본이 0이다.
@@ -126,14 +127,14 @@ perception component는 대상이 Pawn이면 `AiController`에 걸린 것, Pawn�
 | `DescribeTo(context, out)` | 제목 한 줄 | 노드 이름 | `GetDescriptionTitle` |
 | `DescribeDetailsTo(context, out)` | 거르기와 점수의 조건 한 줄 | `AppendRules` | `GetDescriptionDetails` |
 
-`AppendRules(context, condition, out)`은 `at least 100.00, prefer greater [x1.00]` 같은 글을 붙인다. 참거짓 시험은 `condition`을 써서 `require not hit, don't score`처럼 쓴다. provider에 묶인 값은 숫자 대신 매개변수 이름이나 provider의 형식 이름으로 나온다.
+`AppendRules(context, condition, out)`은 `at least 100.00, prefer greater [x1.00]` 같은 글을 붙인다. 참거짓 시험은 `condition`을 써서 `require not hit, don't score`처럼 쓴다. 참거짓 시험이 `Constant`가 아닌 식으로 점수를 주면 점수가 높은 쪽을 쓴다(`prefer not hit [x1.00]`). provider에 묶인 값은 숫자 대신 매개변수 이름이나 provider의 형식 이름으로 나온다.
 
 | 시험 | 제목 | 세부의 앞 |
 |---|---|---|
 | Distance | `노드: to Querier`. 방식이 있으면 노드 뒤에 `2D`, `Z`, `absolute Z` | — |
 | Dot | `노드: [Querier rotation] and [Querier to Item]` | 절댓값이면 `absolute` |
 | Trace | `노드: from Querier on Visibility` | `sphere (radius 10.00)`, `complex` |
-| Overlap | `노드: Box on WorldStatic` | 크기, `complex` |
+| Overlap | `노드: box (half extent 10.00 10.00 10.00) on WorldStatic` | `blocking only`, `complex` |
 | Volume | `노드: 문맥이나 클래스` | `complex shape`이나 `bounds only` |
 | Project | 노드 이름 | `navmesh`나 채널 |
 | Pathfinding | `노드: PathLength from Querier`. batch면 끝에 `[batch]` | `discard unreachable`이나 `score unreachable as 0` |
@@ -142,18 +143,18 @@ perception component는 대상이 Pawn이면 `AiController`에 걸린 것, Pawn�
 
 글(위에서부터):
 
-1. `Queries: 수, press [*] to cycle`. 하나뿐이면 키를 쓰지 않는다. 가장 최근의 다섯까지 보인다.
+1. `Queries: 수, press [NumpadMultiply] to cycle`. 하나뿐이면 키를 쓰지 않는다. 가장 최근의 다섯까지 보인다. 보고 있는 질의가 다섯 밖으로 밀리면 다섯 번째 자리에 남는다. 기록하지 않으면 `Queries are not recorded: ai.eqs.recorded_queries is 0`만 쓴다.
 2. 질의마다 `[번호] 이름`. 고른 것이 초록이고 나머지는 회색이다. 이름 차례로 놓는다.
 3. `Finished: 시각 (수 s ago), picks 방식`
 4. `Options: [이름] [이름]`. 쓴 option이 초록이다.
 5. 보고 있는 item. 유효하면 `Selected item: 번호`, 걸러졌으면 `Selected item 번호 (설명) failed test 번호: 제목 (세부)`와 `Value: 값`이다.
-6. `Details: on, press [/] to toggle`과 item의 표
+6. `Details: on, press [NumpadDivide] to toggle`과 item의 표
 
-표는 유효한 item 열 개까지다. 열은 item의 설명, 점수(아래에 막대), 시험마다의 점수와 값이다. 점수는 초록, 값은 밝은 회색이고, 점수가 0에 가까우면 둘 다 어둡다. 시험을 건너뛴 값은 `SKIP`이다. 보이는 item의 점수가 모두 0인 시험은 열을 두지 않고, 표 아래에 남은 시험의 제목과 세부를 쓴다. 보고 있는 item이 열 번째보다 뒤면 마지막 줄에 그 item을 넣고, 그 줄의 바탕은 노랗다.
+표는 유효한 item 열 개까지다. 첫 줄은 유효한 item의 수와 열의 이름이다. 열은 item의 설명(40 byte까지), 점수, 시험마다의 점수와 값이다. 점수는 시험 점수의 합이고(결과를 정규화하기 전), 아래의 막대는 보이는 줄 가운데 가장 높은 것을 가득 채운다. 점수는 초록, 값은 밝은 회색이고, 점수가 0에 가까우면 둘 다 어둡다. 시험을 건너뛴 값은 `SKIP`이다. 보이는 item의 점수가 모두 0인 시험은 열을 두지 않고, 표 아래에 남은 시험의 제목과 세부를 쓴다. 보고 있는 item이 열 번째보다 뒤면 마지막 줄에 그 item을 넣고, 그 줄의 바탕은 노랗다.
 
 월드 표시:
 
-- item마다 반지름 30cm의 점을 둔다. 하나를 고른 질의면 고른 것이 밝은 초록에 `Winner 점수`, 나머지가 어두운 초록에 점수다. 아니면 점수에 따라 빨강에서 초록이다. 시험이 없는 질의는 하늘색이다. 걸러진 item은 파랑이고 `노드 이름(시험 번호)`을 붙인다.
+- item마다 반지름 30cm의 점을 둔다. 하나를 고른 질의면 고른 것이 밝은 초록에 `Winner 점수`, 나머지가 어두운 초록에 점수다. 아니면 점수에 따라 빨강에서 초록이다. 모두 양수면 0이 빨강이다. 시험이 없는 질의는 하늘색이다. 걸러진 item은 파랑이고 `노드 이름(시험 번호)`을 붙인다.
 - 보고 있는 item에는 빨간 점과 위로 벌어진 원뿔을 겹친다. 보고 있는 item은 시점의 앞쪽에서 방향이 시선에 가장 가까운 것이다.
 - 2048개까지만 그린다. 넘으면 `Drawing 2048 of 수 items`를 쓴다.
 - 자리가 없는 item(위치 형식이 아니거나 Actor가 사라짐)은 그리지 않는다.
@@ -187,6 +188,8 @@ perception component는 대상이 Pawn이면 `AiController`에 걸린 것, Pawn�
 11. 대상의 머리 위에는 이름만 뜬다. UE는 더 큰 아이콘도 그린다. 이름은 한 가지 색이다.
 12. blackboard는 brain이 아니라 `AiController`에서 얻는다.
 13. 걸러진 item의 값이 −1이 아니라 시험이 낸 값이다(15.7.1절).
+14. 참거짓 시험의 `prefer`가 바라는 값도 본다. UE는 점수 계수의 부호만 봐서 `hit`이 아니기를 바라는 시험도 `prefer hit`으로 쓴다.
+15. 기준값이 있는 시험은 `prefer near 300.00`이나 `far from`으로 쓴다. UE는 `greater`나 `lesser`다.
 
 ## 15.10 시험
 

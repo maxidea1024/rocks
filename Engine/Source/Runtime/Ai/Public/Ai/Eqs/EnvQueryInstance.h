@@ -25,6 +25,7 @@ namespace rocks {
 
 class EnvQueryItemIterator;
 class EnvQueryManager;
+class EnvQueryRecord;
 class EnvQueryRuntimeTest;
 class World;
 
@@ -52,6 +53,7 @@ public:
     EnvQueryInstance(Allocator& allocator, SharedPtr<const EnvQueryTemplate> query,
                      EnvQueryRunMode mode, World& world, EnvQueryManager* manager,
                      EnvQueryTimeSource timeSource) noexcept;
+    ~EnvQueryInstance() noexcept;
 
     // 질의 이름(에셋 이름)이다.
     StringView QueryName() const noexcept {
@@ -198,6 +200,12 @@ private:
         bool failed = false;
     };
 
+    // 걸러진 item이 떨어진 시험과 그때의 값이다(기록할 때만 채운다).
+    struct ItemFailure {
+        int32 test = -1;
+        Optional<float> value;
+    };
+
     const EnvQueryTemplate::Option& CurrentOption() const noexcept {
         return template_->Options()[static_cast<usize>(optionIndex)];
     }
@@ -215,6 +223,14 @@ private:
     void PickSingleItem(usize index) noexcept;
     const EnvQueryContextData* CachedContextData(const Guid& context) noexcept;
     void RememberFailedContext(const Guid& context) noexcept;
+
+    // 디버거에 남길 기록이다(15.7.1절). 기록하지 않는 질의에서는 아무 일도 하지 않는다.
+    void NoteFailure(usize item, Optional<float> value) noexcept;
+    void NoteScore(usize item, usize test, float score) noexcept;
+    // item을 버리기 전에 부른다. chosen은 고른 item이다.
+    void CaptureRecord(usize chosen) noexcept;
+    // 메모리가 모자라 기록을 그만둔다. 질의는 그대로 돈다.
+    void StopRecording(ErrorCode error) noexcept;
 
     SharedPtr<const EnvQueryTemplate> template_;
     World* world_ = nullptr;
@@ -239,6 +255,12 @@ private:
     double startTime_ = 0.0;
     double totalExecutionTime_ = 0.0;
     double currentStepTimeLimit_ = 0.0;
+    bool recording_ = false;
+    // testResults_와 같은 자리의 점수(가중치 뒤)다. 기록할 때만 채운다.
+    Array<float> weightedScores_;
+    Array<ItemFailure> failures_;
+    // 끝난 질의의 기록이다. manager가 가져간다.
+    SharedPtr<EnvQueryRecord> record_;
 };
 
 } // namespace rocks

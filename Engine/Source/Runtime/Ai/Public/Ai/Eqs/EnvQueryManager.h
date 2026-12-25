@@ -22,6 +22,7 @@
 namespace rocks {
 
 struct ObjectAccessContext;
+class EnvQueryRecord;
 class EnvQueryRuntimeGenerator;
 class EnvQueryScriptGeneratorRuntime;
 class EnvQueryScriptInstance;
@@ -122,8 +123,16 @@ public:
         return allocator_;
     }
 
-    // template 캐시를 비운다(편집기가 에셋을 고칠 때). 스크립트 생성기 객체도 끝낸다 — 다음 질의가
-    // 새로 만든다(14.15절).
+    // 끝난 질의를 디버거에 남기는지다(CVar ai.eqs.recorded_queries가 0보다 크다 — 15.7.1절).
+    bool RecordsQueries() const noexcept;
+
+    // owner의 질의 기록을 새것부터 out에 붙인다(15.7.1절). 주인과 template마다 마지막 하나다. 오류:
+    // 할당 실패(out은 그대로다).
+    Result<void> RecordsOf(ObjectHandle owner,
+                           Array<SharedPtr<const EnvQueryRecord>>& out) const noexcept;
+
+    // template 캐시와 질의 기록을 비운다(편집기가 에셋을 고칠 때). 스크립트 생성기 객체도 끝낸다 —
+    // 다음 질의가 새로 만든다(14.15절).
     void ClearTemplateCache() noexcept;
 
     // context 형식의 실행 객체다(처음이면 전역 표의 공장으로 만든다 — UE PrepareLocalContext). 표에
@@ -196,6 +205,10 @@ private:
     void CheckQueryCount() noexcept;
     void LogQueryInfo(bool thresholdWarning) const noexcept;
     void FinishQuery(usize index, double& handlingSeconds) noexcept;
+    // 끝난 질의의 기록을 가져와 남긴다. 같은 주인과 template의 것은 새것으로 바꾼다.
+    void StoreRecord(EnvQueryInstance& instance) noexcept;
+    // 상한을 넘은 기록을 오래된 것부터 버린다.
+    void TrimRecords() noexcept;
 
     Allocator& allocator_;
     World* world_ = nullptr;
@@ -212,6 +225,8 @@ private:
     Array<CachedTemplate> templates_;
     Array<LocalContextEntry> contexts_;
     Array<ScriptGeneratorEntry> scriptGenerators_;
+    // 오래된 것부터다.
+    Array<SharedPtr<const EnvQueryRecord>> records_;
 };
 
 } // namespace rocks

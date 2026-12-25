@@ -2,6 +2,7 @@
 
 #include "AiDebuggerCategory.h"
 #include "BehaviorTreeDebuggerCategory.h"
+#include "EqsDebuggerCategory.h"
 #include "PerceptionDebuggerCategory.h"
 #include "PerceptionSystemDebuggerCategory.h"
 
@@ -28,6 +29,13 @@ GameplayDebuggerCategoryType BehaviorTreeType() noexcept {
     return type;
 }
 
+GameplayDebuggerCategoryType EqsType() noexcept {
+    auto type = MakeGameplayDebuggerCategoryType<EqsDebuggerCategory>("EQS");
+    type.enabledByDefault = false;
+    type.keys = EqsDebuggerCategory::Keys();
+    return type;
+}
+
 GameplayDebuggerCategoryType PerceptionType() noexcept {
     auto type = MakeGameplayDebuggerCategoryType<PerceptionDebuggerCategory>("Perception");
     type.enabledByDefault = false;
@@ -45,7 +53,7 @@ GameplayDebuggerCategoryType PerceptionSystemType() noexcept {
 } // namespace
 
 Span<const GameplayDebuggerCategoryType> AiDebuggerCategories() noexcept {
-    static const GameplayDebuggerCategoryType types[] = {AiType(), BehaviorTreeType(),
+    static const GameplayDebuggerCategoryType types[] = {AiType(), BehaviorTreeType(), EqsType(),
                                                          PerceptionType(), PerceptionSystemType()};
     return Span<const GameplayDebuggerCategoryType>(types);
 }

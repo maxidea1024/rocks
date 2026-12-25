@@ -1,10 +1,12 @@
 #include "../AiLog.h"
+#include "EnvQueryDescription.h"
 
 #include <Ai/AiEqsDefaults.h>
 #include <Ai/AiSystem.h>
 #include <Ai/AiTypes.h>
 #include <Ai/Eqs/EnvQueryInstance.h>
 #include <Ai/Eqs/EnvQueryManager.h>
+#include <Ai/Eqs/EnvQueryRecord.h>
 #include <Ai/Eqs/EnvQueryRuntimeTest.h>
 #include <Ai/Eqs/Contexts/EnvQueryContextItem.generated.h>
 #include <Ai/Eqs/Contexts/EnvQueryContextItem.h>
@@ -36,27 +38,6 @@ constexpr usize EqsTimeDescriptionBytes = 64;
 // 초 → 밀리초다.
 constexpr double EqsMillisecondsPerSecond = 1000.0;
 
-// context 형식 이름을 out에 붙인다(로그 — 등록 안 된 형식은 "unknown").
-void AppendEqsContextName(World& world, const Guid& context, String& out) noexcept {
-    TypeRegistry& types = world.Objects().Types();
-    auto lease = types.AcquireValueType(context, TypeKind::Struct);
-    const bool isStruct = lease.IsOk();
-    if (!isStruct) {
-        lease = types.Acquire(context);
-    }
-
-    if (!lease) {
-        (void)out.TryAppend("unknown");
-        return;
-    }
-
-    // 스크립트 클래스는 스크립트 로그와 같은 클래스 이름이다(도구 이름은 모듈 경로까지 있다).
-    const TypeSchema& schema = lease.Value().Schema();
-    const Span<const char> name =
-        isStruct && schema.toolName.Size() != 0 ? schema.toolName : schema.name;
-    (void)out.TryAppend(StringView(name.Data(), name.Size()));
-}
-
 } // namespace
 
 double EnvQueryMonotonicSeconds() noexcept {
@@ -69,9 +50,13 @@ EnvQueryInstance::EnvQueryInstance(Allocator& allocator, SharedPtr<const EnvQuer
     : EnvQueryResult(allocator), template_(Move(query)), world_(&world), manager_(manager),
       timeSource_(timeSource != nullptr ? timeSource : &EnvQueryMonotonicSeconds), mode_(mode),
       namedParams_(allocator), warnedMissingParams_(allocator), contextCache_(allocator),
-      preparingContexts_(allocator), testResults_(allocator) {
+      preparingContexts_(allocator), testResults_(allocator),
+      recording_(manager != nullptr && manager->RecordsQueries()), weightedScores_(allocator),
+      failures_(allocator) {
     startTime_ = timeSource_();
 }
+
+EnvQueryInstance::~EnvQueryInstance() noexcept = default;
 
 // --- 매개변수 ---
 
@@ -294,6 +279,26 @@ void EnvQueryInstance::FinalizeGeneration() noexcept {
     for (float& value : testResults_) {
         value = 0.0f;
     }
+
+    if (!recording_) {
+        return;
+    }
+
+    weightedScores_.Clear();
+    failures_.Clear();
+    auto recorded = weightedScores_.TryResize(testResults_.Size());
+    if (recorded) {
+        recorded = failures_.TryResize(items.Size());
+    }
+
+    if (!recorded) {
+        StopRecording(recorded.Error());
+        return;
+    }
+
+    for (float& score : weightedScores_) {
+        score = 0.0f;
+    }
 }
 
 void EnvQueryInstance::FinalizeTest() noexcept {
@@ -305,6 +310,7 @@ void EnvQueryInstance::FinalizeTest() noexcept {
 
 void EnvQueryInstance::FinalizeQuery() noexcept {
     if (numValidItems_ <= 0) {
+        CaptureRecord(0);
         items.Clear();
         MarkAsFailed();
         return;
@@ -333,11 +339,13 @@ void EnvQueryInstance::FinalizeQuery() noexcept {
         PickRandomItemOfScoreAtLeast(items[0].score * range);
     } else {
         SortScores();
-        // 버린 item을 뺀다(정렬로 유효한 것이 앞에 있다).
-        (void)items.TryResize(static_cast<usize>(numValidItems_));
         if (normalization != EnvQueryResultNormalization::Unaltered) {
             NormalizeScores();
         }
+
+        CaptureRecord(0);
+        // 버린 item을 뺀다(정렬로 유효한 것이 앞에 있다).
+        (void)items.TryResize(static_cast<usize>(numValidItems_));
     }
 
     if (!IsFinished()) {
@@ -409,6 +417,31 @@ void EnvQueryInstance::SortScores() noexcept {
 
     items = Move(sortedItems);
     testResults_ = Move(sortedResults);
+    if (!recording_) {
+        return;
+    }
+
+    Array<float> sortedScores(rawData.GetAllocator());
+    Array<ItemFailure> sortedFailures(rawData.GetAllocator());
+    made = sortedScores.TryReserve(weightedScores_.Size());
+    if (made) {
+        made = sortedFailures.TryReserve(count);
+    }
+
+    if (!made) {
+        StopRecording(made.Error());
+        return;
+    }
+
+    for (const uint32 index : order) {
+        (void)sortedFailures.TryPushBack(failures_[index]);
+        for (usize test = 0; test < tests; ++test) {
+            (void)sortedScores.TryPushBack(weightedScores_[index * tests + test]);
+        }
+    }
+
+    weightedScores_ = Move(sortedScores);
+    failures_ = Move(sortedFailures);
 }
 
 void EnvQueryInstance::PickRandomItemOfScoreAtLeast(float minScore) noexcept {
@@ -441,6 +474,7 @@ void EnvQueryInstance::PickSingleItem(usize index) noexcept {
         index = 0;
     }
 
+    CaptureRecord(index);
     // 고른 item의 점수를 그대로 쓴다(UE — 건너뛴 마지막 거름은 1이 아니다).
     const usize tests = items.IsEmpty() ? 0 : testResults_.Size() / items.Size();
     EnvQueryItem best;
@@ -456,6 +490,104 @@ void EnvQueryInstance::PickSingleItem(usize index) noexcept {
     numValidItems_ = 1;
 }
 
+// --- 기록 ---
+
+void EnvQueryInstance::NoteFailure(usize item, Optional<float> value) noexcept {
+    if (item < failures_.Size()) {
+        failures_[item] = ItemFailure{currentTest_, value};
+    }
+}
+
+void EnvQueryInstance::NoteScore(usize item, usize test, float score) noexcept {
+    const usize at = item * CurrentOption().Order(mode_).Size() + test;
+    if (at < weightedScores_.Size()) {
+        weightedScores_[at] = score;
+    }
+}
+
+void EnvQueryInstance::StopRecording(ErrorCode error) noexcept {
+    Log::Warning(LogEqs, "Query [{Query}] is not recorded for the debugger: {Error}", QueryName(),
+                 ErrorCodeName(error));
+    recording_ = false;
+    weightedScores_.Clear();
+    failures_.Clear();
+}
+
+void EnvQueryInstance::CaptureRecord(usize chosen) noexcept {
+    // option이 하나도 없는 질의는 남길 것이 없다.
+    if (!recording_ || storageFailed_ || optionIndex < 0 ||
+        static_cast<usize>(optionIndex) >= template_->Options().Size()) {
+        return;
+    }
+
+    Allocator& allocator = manager_->GetAllocator();
+    auto made = SharedPtr<EnvQueryRecord>::TryMake(allocator, allocator, template_);
+    if (!made) {
+        StopRecording(made.Error());
+        return;
+    }
+
+    EnvQueryRecord& record = *made.Value();
+    const usize count = items.Size();
+    const usize tests = CurrentOption().Order(mode_).Size();
+    auto sized = record.items.TryReserve(count);
+    if (sized) {
+        sized = record.values.TryReserve(count * tests);
+    }
+
+    if (sized) {
+        sized = record.scores.TryReserve(count * tests);
+    }
+
+    if (sized) {
+        sized = record.rawData.TryAppend(rawData.View());
+    }
+
+    if (!sized) {
+        StopRecording(sized.Error());
+        return;
+    }
+
+    record.owner = owner;
+    record.queryId = queryId;
+    record.mode = mode_;
+    record.time = world_->Clock().GameTimeSeconds();
+    record.option = static_cast<usize>(optionIndex);
+    record.singleResult = mode_ != EnvQueryRunMode::AllMatching;
+    record.itemType = itemType;
+    const auto add = [&](usize index) noexcept {
+        const EnvQueryItem& item = items[index];
+        const ItemFailure& failure = failures_[index];
+        (void)record.items.TryPushBack(EnvQueryRecord::Item{.dataOffset = item.dataOffset,
+                                                            .score = item.score,
+                                                            .failedTest = failure.test,
+                                                            .failedValue = failure.value});
+        for (usize test = 0; test < tests; ++test) {
+            (void)record.values.TryPushBack(testResults_[index * tests + test]);
+            (void)record.scores.TryPushBack(weightedScores_[index * tests + test]);
+        }
+    };
+
+    if (chosen < count && items[chosen].IsValid()) {
+        add(chosen);
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        if (index != chosen && items[index].IsValid()) {
+            add(index);
+        }
+    }
+
+    record.validCount = record.items.Size();
+    for (usize index = 0; index < count; ++index) {
+        if (!items[index].IsValid()) {
+            add(index);
+        }
+    }
+
+    record_ = Move(made.Value());
+}
+
 // --- context ---
 
 bool EnvQueryInstance::IsContextPerItem(const Guid& context) noexcept {
@@ -469,9 +601,9 @@ const EnvQueryContextData* EnvQueryInstance::CachedContextData(const Guid& conte
         }
     }
 
-    String name(rawData.GetAllocator());
+    StringBuilder<> name(rawData.GetAllocator());
     if (manager_ == nullptr) {
-        AppendEqsContextName(*world_, context, name);
+        eqs_text::AppendTypeName(*world_, context, name);
         Log::Error(LogEqs, "Query [{Query}] can't use context {Context}: no EQS manager",
                    QueryName(), name.View());
         RememberFailedContext(context);
@@ -480,7 +612,7 @@ const EnvQueryContextData* EnvQueryInstance::CachedContextData(const Guid& conte
 
     auto local = manager_->LocalContext(context);
     if (!local) {
-        AppendEqsContextName(*world_, context, name);
+        eqs_text::AppendTypeName(*world_, context, name);
         Log::Error(LogEqs, "Query [{Query}] can't use context {Context}: {Reason}", QueryName(),
                    name.View(), ErrorCodeName(local.Error()));
         RememberFailedContext(context);
@@ -489,7 +621,7 @@ const EnvQueryContextData* EnvQueryInstance::CachedContextData(const Guid& conte
 
     // 값을 내는 동안 같은 형식을 다시 준비하면 끝없이 돈다(사용자 context 실수 — UE도 같다).
     if (preparingContexts_.Contains(context)) {
-        AppendEqsContextName(*world_, context, name);
+        eqs_text::AppendTypeName(*world_, context, name);
         Log::Error(LogEqs, "Query [{Query}] context {Context} prepares itself", QueryName(),
                    name.View());
         return nullptr;
@@ -552,8 +684,8 @@ bool EnvQueryInstance::PrepareContext(const Guid& context, EnvQueryContextData& 
 
     // NavigationData context는 값 없이 고르기 값만 낸다(12.3절).
     if (out.numValues == 0 && !out.navigationData.HasValue()) {
-        String name(rawData.GetAllocator());
-        AppendEqsContextName(*world_, context, name);
+        StringBuilder<> name(rawData.GetAllocator());
+        eqs_text::AppendTypeName(*world_, context, name);
         const StringView testName =
             currentTest_ >= 0 ? OptionTest(currentTest_).NodeName() : StringView("Generator");
         Log::Info(LogEqs,
@@ -611,8 +743,8 @@ bool EnvQueryInstance::PrepareContext(const Guid& context, Array<Vec3d>& out) no
 
         const usize kept = out.Size() - before;
         if (kept != static_cast<usize>(data.numValues)) {
-            String name(rawData.GetAllocator());
-            AppendEqsContextName(*world_, context, name);
+            StringBuilder<> name(rawData.GetAllocator());
+            eqs_text::AppendTypeName(*world_, context, name);
             Log::Warning(LogEqs,
                          "PrepareContext found {Count} invalid vectors from context {Context}",
                          static_cast<usize>(data.numValues) - kept, name.View());
@@ -644,8 +776,8 @@ bool EnvQueryInstance::PrepareContext(const Guid& context, Array<Rotator<double>
 
         const usize kept = out.Size() - before;
         if (kept != static_cast<usize>(data.numValues)) {
-            String name(rawData.GetAllocator());
-            AppendEqsContextName(*world_, context, name);
+            StringBuilder<> name(rawData.GetAllocator());
+            eqs_text::AppendTypeName(*world_, context, name);
             Log::Warning(LogEqs,
                          "PrepareContext found {Count} invalid rotators from context {Context}",
                          static_cast<usize>(data.numValues) - kept, name.View());

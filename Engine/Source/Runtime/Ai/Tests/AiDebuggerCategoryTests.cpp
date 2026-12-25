@@ -1,11 +1,8 @@
-#include "../Private/AiVariables.h"
 #include "AiDebuggerTestSupport.h"
+#include "AiVariablesTestSupport.h"
 
 #include <Ai/BehaviorTree/Tasks/BtTaskWait.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskWait.h>
-#include <Config/Tests/ConfigTestSupport.h>
-
-#include <Config/ConfigContext.h>
 #include <Gameplay/Character.generated.h>
 #include <Gameplay/Character.h>
 #include <Gameplay/Components/CharacterMovementComponent.generated.h>
@@ -31,24 +28,6 @@ constexpr Color PassedPathColor(100, 100, 100);
 constexpr double PathHeight = 15.0;
 const Vec3d MoveStart(-300.0, MoveLineY, 0.0);
 const Vec3d MoveEnd(300.0, MoveLineY, 0.0);
-
-// 항목의 CVar를 콘솔로 바꾸는 설정이다.
-struct DebuggerVariables {
-    DebuggerVariables() noexcept : fixture(rocks::test::config::DevelopmentRules()) {
-        if (!ai_variables::Register(fixture.Context()) || !fixture.Context().Sync() ||
-            !fixture.Context().CompleteStartup()) {
-            platform::Fatal("Test settings could not be made");
-        }
-    }
-
-    bool Run(StringView line) noexcept {
-        const auto queued = fixture.Context().ExecuteConsoleLine(line, nullptr);
-        return queued && queued.Value() == config::ConsoleLineResult::Queued &&
-               fixture.Context().Sync();
-    }
-
-    rocks::test::config::ConfigFixture fixture;
-};
 
 // 목표까지 걷는 AI가 있는 바닥이다.
 struct WalkingAi {
@@ -127,7 +106,7 @@ struct BlackboardAi {
 
 } // namespace
 
-// 모듈이 항목 넷을 올린다. 자리와 처음 상태는 UE와 같다.
+// 모듈이 항목 다섯을 올린다. 자리와 처음 상태는 UE와 같다.
 TEST(AiDebugger_IsOfferedByTheModule) {
     auto* const catalog = ProcessModules().Services().Find<GameplayDebuggerCatalog>();
     REQUIRE(catalog != nullptr);
@@ -143,6 +122,7 @@ TEST(AiDebugger_IsOfferedByTheModule) {
     const Expected expected[] = {
         {.name = "AI", .slot = 1, .enabledByDefault = true, .needsTarget = false},
         {.name = "BehaviorTree", .slot = 2, .enabledByDefault = true, .needsTarget = true},
+        {.name = "EQS", .needsTarget = true},
         {.name = "Perception", .needsTarget = true},
         {.name = "PerceptionSystem"}};
     for (const Expected& wanted : expected) {
@@ -308,7 +288,7 @@ TEST(AiDebugger_DescribesACharacterWithoutAi) {
 
 // 머리 위의 표시다. 대상과 플레이어 자신의 Pawn은 뺀다.
 TEST(AiDebugger_MarksPawns) {
-    DebuggerVariables variables;
+    AiVariables variables;
     WalkingAi walking;
     World& world = walking.fixture.Current();
     const MoveAgent idle = SpawnMoveAgent(world, Vec3d(500.0, 0.0, 0.0));
@@ -351,7 +331,7 @@ TEST(AiDebugger_MarksPawns) {
 
 // 경로는 켰을 때만 그린다. 지난 점과 남은 점은 색이 다르다.
 TEST(AiDebugger_DrawsThePath) {
-    DebuggerVariables variables;
+    AiVariables variables;
     WalkingAi walking;
     World& world = walking.fixture.Current();
     REQUIRE(variables.Run("ai.debugger.draw_paths true"));
@@ -399,7 +379,7 @@ TEST(AiDebugger_DrawsThePath) {
 
 // 목표가 Actor이면 경로의 끝에서 그 자리까지 흰 선을 긋는다. 통로 없는 경로는 (direct)다.
 TEST(AiDebugger_DrawsTheGoalActor) {
-    DebuggerVariables variables;
+    AiVariables variables;
     MoveFixture fixture;
     REQUIRE(fixture.Start());
     World& world = fixture.Current();

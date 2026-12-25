@@ -105,6 +105,17 @@ struct DebuggerPanel {
         return Color(0, 0, 0, 0);
     }
 
+    // 자리가 location인 첫 글자다. 없으면 null이다.
+    const DebugTextLabel* LabelAt(const Vec3d& location) const noexcept {
+        for (const DebugTextLabel& label : report.Texts().Labels()) {
+            if (label.location == location) {
+                return &label;
+            }
+        }
+
+        return nullptr;
+    }
+
     // actor의 충돌 원기둥 꼭대기에 뜬 글자다. 없으면 null이다.
     const DebugTextLabel* LabelOver(World& world, ObjectHandle actor) const noexcept {
         const auto head = world.With<Actor>(actor, [](Actor& value) noexcept {
