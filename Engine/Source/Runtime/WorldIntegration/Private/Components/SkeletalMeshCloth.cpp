@@ -73,8 +73,6 @@ bool ClothLeaderBonesMissingFor(const SkeletalMeshComponent& follower) noexcept 
 
 } // namespace
 
-SkeletalMeshComponent::~SkeletalMeshComponent() noexcept = default;
-
 bool SkeletalMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
     if (!SkinnedMeshComponent::TryLocalBounds(local)) {
         return false;

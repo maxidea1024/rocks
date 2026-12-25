@@ -1,5 +1,6 @@
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
+#include <AnimationRuntime/Blend/AnimationBlendExtraction.h>
 #include <AnimationRuntime/ClipEventExtraction.h>
 #include <AnimationRuntime/ClipEventFilterContext.h>
 #include <AnimationRuntime/ClipEventQueue.h>
@@ -8,7 +9,6 @@
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
-#include <WorldIntegration/Components/AnimationClipShared.h>
 #include <WorldIntegration/Components/AnimationMode.generated.h>
 #include <WorldIntegration/Components/ClipEventPhase.generated.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.generated.h>
@@ -21,6 +21,8 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
+#include "SkeletalMeshAnimationSource.h"
+
 namespace rocks {
 
 namespace {
@@ -29,14 +31,17 @@ constexpr LogCategory LogSkeletalMeshClipEvents{"WorldIntegration.SkeletalMeshCl
 
 } // namespace
 
-void SkeletalMeshComponent::DispatchClipEvents(float startTime, float move, bool loop) noexcept {
-    if (!loadedClip_) {
+void SkeletalMeshComponent::DispatchClipEvents(
+    const ClipTravel& travel, Span<const AnimationBlendSamplePlayback> samples) noexcept {
+    // 처리기가 클립을 바꿔도 이번 발행의 이벤트 배열이 살아 있게 쥔다.
+    const SkeletalMeshAnimationSource source = AnimationSource();
+    if (source.IsEmpty()) {
         return;
     }
 
-    // 처리기 안(발행 중)에서 부른 SetPosition: 같은 클립 사본이면 구간을 모아 바깥 발행이 끝난 뒤
+    // 처리기 안(발행 중)에서 부른 SetPosition: 같은 재생 자료면 구간을 모아 바깥 발행이 끝난 뒤
     // 이어 낸다. 처리기가 클립을 바꾼 뒤의 구간은 낼 수 없다(옛 사본 차례가 끝나지 않았다).
-    if (clipEventsDispatching_ && loadedClip_.Get() != clipEventSource_) {
+    if (clipEventsDispatching_ && source.Identity() != clipEventSource_) {
         Log::Warning(LogSkeletalMeshClipEvents,
                      "Animation {Asset} position events requested inside an event handler of "
                      "another clip were dropped",
@@ -44,20 +49,18 @@ void SkeletalMeshComponent::DispatchClipEvents(float startTime, float move, bool
         return;
     }
 
-    // 처리기가 클립을 바꿔도 이번 발행의 이벤트 배열이 살아 있게 쥔다.
-    const SharedPtr<const AnimationClipShared> keep = loadedClip_;
-    const AnimationClipShared& clip = *keep;
-    if (clip.events.IsEmpty() && clipEventTracker_.Active().IsEmpty()) {
+    if (!source.HasEvents() && clipEventTracker_.Active().IsEmpty()) {
         return;
     }
 
-    if (auto found = ExtractClipEvents(clip.events.View(), clip.playLength, startTime, move, loop,
-                                       clipEventHits_);
-        !found) {
+    auto found = source.clip ? ExtractClipEvents(source.clip->events.View(),
+                                                 source.clip->playLength, travel, clipEventHits_)
+                             : ExtractAnimationBlendEvents(*source.blend, samples, blendEventHits_);
+    if (!found) {
         Log::Warning(LogSkeletalMeshClipEvents,
                      "Animation {Asset} events could not be extracted: {Error}", currentClip_.asset,
                      ErrorCodeName(found.Error()));
-        clipEventHits_.Clear();
+        ClearClipEventHits();
         return;
     }
 
@@ -66,28 +69,43 @@ void SkeletalMeshComponent::DispatchClipEvents(float startTime, float move, bool
     }
 
     clipEventsDispatching_ = true;
-    clipEventSource_ = &clip;
-    RunClipEventRounds(clip);
+    clipEventSource_ = source.Identity();
+    RunClipEventRounds(source);
     clipEventSource_ = nullptr;
     clipEventsDispatching_ = false;
 }
 
-void SkeletalMeshComponent::RunClipEventRounds(const AnimationClipShared& clip) noexcept {
+bool SkeletalMeshComponent::HasClipEventHits() const noexcept {
+    return !clipEventHits_.IsEmpty() || !blendEventHits_.IsEmpty();
+}
+
+void SkeletalMeshComponent::ClearClipEventHits() noexcept {
+    clipEventHits_.Clear();
+    blendEventHits_.Clear();
+}
+
+void SkeletalMeshComponent::RunClipEventRounds(const SkeletalMeshAnimationSource& source) noexcept {
     // 첫 차례는 hits가 비어도 돈다(이번 구간에 안 걸린 활성 구간을 끝낸다). 다음 차례는 처리기가
     // 부른 SetPosition 구간이다(UE도 그 자리에서 TriggerAnimNotifies를 다시 부른다).
     for (uint32 round = 0; round < MaxClipEventRounds && !clipEventEndPending_; ++round) {
-        if (round != 0 && clipEventHits_.IsEmpty()) {
+        if (round != 0 && !HasClipEventHits()) {
             break;
         }
 
-        // 단일 노드는 동기 그룹 leader이고 weight 1이다.
+        // 단일 노드는 동기 그룹 leader이고 weight 1이다. 블렌드의 표본 가중은 거르는 데 쓰지
+        // 않는다.
         ClipEventFilterContext filter;
         filter.predictedLod = PredictedLod();
         filter.dedicatedServer = IsOnDedicatedServer();
         clipEventQueue_.Clear();
-        auto queued = QueueClipEvents(clip.events.View(), &clip, clipEventHits_.View(), filter,
-                                      clipEventRandom_, clipEventQueue_);
-        clipEventHits_.Clear();
+        // 이벤트의 출처는 클립 데이터의 주소다(SkeletalMeshAnimationSource::FindClip).
+        const AnimationClipData* clip = source.clip.Get();
+        auto queued = clip != nullptr
+                          ? QueueClipEvents(clip->events.View(), clip, clipEventHits_.View(),
+                                            filter, clipEventRandom_, clipEventQueue_)
+                          : QueueAnimationBlendEvents(*source.blend, blendEventHits_.View(), filter,
+                                                      clipEventRandom_, clipEventQueue_);
+        ClearClipEventHits();
         if (!queued) {
             Log::Warning(LogSkeletalMeshClipEvents,
                          "Animation {Asset} events could not be queued: {Error}",
@@ -104,37 +122,38 @@ void SkeletalMeshComponent::RunClipEventRounds(const AnimationClipShared& clip) 
         }
 
         // UE TriggerAnimNotifies 차례: 일반 → 끝 → 시작 → 진행.
-        BroadcastClipEvents(ClipEventPhase::Triggered, clipEventDispatch_.triggered.View(), clip);
-        BroadcastClipEvents(ClipEventPhase::Ended, clipEventDispatch_.ended.View(), clip);
-        BroadcastClipEvents(ClipEventPhase::Began, clipEventDispatch_.began.View(), clip);
-        BroadcastClipEvents(ClipEventPhase::Ticked, clipEventDispatch_.ticked.View(), clip);
+        BroadcastClipEvents(ClipEventPhase::Triggered, clipEventDispatch_.triggered.View(), source);
+        BroadcastClipEvents(ClipEventPhase::Ended, clipEventDispatch_.ended.View(), source);
+        BroadcastClipEvents(ClipEventPhase::Began, clipEventDispatch_.began.View(), source);
+        BroadcastClipEvents(ClipEventPhase::Ticked, clipEventDispatch_.ticked.View(), source);
     }
 
-    if (!clipEventEndPending_ && !clipEventHits_.IsEmpty()) {
+    if (!clipEventEndPending_ && HasClipEventHits()) {
         Log::Warning(LogSkeletalMeshClipEvents,
                      "Animation {Asset} event handlers kept moving the position for {Rounds} "
                      "rounds; the remaining position events were dropped",
                      currentClip_.asset, MaxClipEventRounds);
-        clipEventHits_.Clear();
+        ClearClipEventHits();
     }
 
     // 처리기가 요청한 끝(클립 교체·단일 노드 끝)은 이번 프레임 목록을 다 낸 뒤 낸다(짝이 깨지지
     // 않게 — UE도 처리기 안 교체의 끝을 다음 TriggerAnimNotifies에서 낸다).
     if (clipEventEndPending_) {
         clipEventEndPending_ = false;
-        if (!clipEventHits_.IsEmpty()) {
+        if (HasClipEventHits()) {
             Log::Warning(LogSkeletalMeshClipEvents,
                          "Animation {Asset} position events requested before an event handler "
                          "changed the clip were dropped",
                          currentClip_.asset);
-            clipEventHits_.Clear();
+            ClearClipEventHits();
         }
 
-        EndActiveClipEvents(clip);
+        EndActiveClipEvents(source);
     }
 }
 
-void SkeletalMeshComponent::EndActiveClipEvents(const AnimationClipShared& clip) noexcept {
+void SkeletalMeshComponent::EndActiveClipEvents(
+    const SkeletalMeshAnimationSource& source) noexcept {
     if (auto ended = clipEventTracker_.EndAll(clipEventEndDispatch_); !ended) {
         Log::Warning(LogSkeletalMeshClipEvents,
                      "Animation {Asset} active event states could not be ended: {Error}",
@@ -143,16 +162,16 @@ void SkeletalMeshComponent::EndActiveClipEvents(const AnimationClipShared& clip)
         return;
     }
 
-    BroadcastClipEvents(ClipEventPhase::Ended, clipEventEndDispatch_.ended.View(), clip);
+    BroadcastClipEvents(ClipEventPhase::Ended, clipEventEndDispatch_.ended.View(), source);
     // 활성 구간을 다 끝냈으니 Ended 처리기가 다시 요청한 끝은 이미 채워졌다.
     clipEventEndPending_ = false;
     // Ended 처리기가 옮긴 위치는 끝나는 클립의 것이라 내지 않는다.
-    if (!clipEventHits_.IsEmpty()) {
+    if (HasClipEventHits()) {
         Log::Warning(LogSkeletalMeshClipEvents,
                      "Animation {Asset} position events requested while its event states ended "
                      "were dropped",
                      currentClip_.asset);
-        clipEventHits_.Clear();
+        ClearClipEventHits();
     }
 }
 
@@ -160,7 +179,7 @@ void SkeletalMeshComponent::EndClipEvents(bool broadcast) noexcept {
     // 발행 중이면 모은 구간은 끝을 낸 뒤 버린다(RunClipEventRounds가 Warning). 아니면 남은 구간이
     // 없다(SetPosition은 바로 낸다).
     if (!clipEventsDispatching_) {
-        clipEventHits_.Clear();
+        ClearClipEventHits();
     }
 
     // 발행 중(처리기 안)이면 바깥 발행이 이번 프레임 목록을 다 낸 뒤 바깥이 쥔 사본으로 끝을
@@ -176,23 +195,23 @@ void SkeletalMeshComponent::EndClipEvents(bool broadcast) noexcept {
     }
 
     // 끝을 내지 않는 경우(World 철거 중)와 낼 사본이 없는 경우는 비우기만 한다.
-    if (!broadcast || !loadedClip_ || !HasWorld()) {
+    const SkeletalMeshAnimationSource source = AnimationSource();
+    if (!broadcast || source.IsEmpty() || !HasWorld()) {
         clipEventEndPending_ = false;
         clipEventTracker_.Reset();
         return;
     }
 
-    const SharedPtr<const AnimationClipShared> keep = loadedClip_;
     clipEventsDispatching_ = true;
-    clipEventSource_ = keep.Get();
-    EndActiveClipEvents(*keep);
+    clipEventSource_ = source.Identity();
+    EndActiveClipEvents(source);
     clipEventSource_ = nullptr;
     clipEventsDispatching_ = false;
 }
 
-void SkeletalMeshComponent::BroadcastClipEvents(ClipEventPhase phase,
-                                                Span<const DispatchedClipEvent> events,
-                                                const AnimationClipShared& clip) noexcept {
+void SkeletalMeshComponent::BroadcastClipEvents(
+    ClipEventPhase phase, Span<const DispatchedClipEvent> events,
+    const SkeletalMeshAnimationSource& source) noexcept {
     if (events.IsEmpty()) {
         return;
     }
@@ -212,7 +231,8 @@ void SkeletalMeshComponent::BroadcastClipEvents(ClipEventPhase phase,
         }
 
         const QueuedClipEvent& queued = dispatched.event;
-        if (queued.source != &clip || queued.eventIndex >= clip.events.Size()) {
+        const AnimationClipData* clip = source.FindClip(queued.source);
+        if (clip == nullptr || queued.eventIndex >= clip->events.Size()) {
             // tracker는 이 클립 사본의 queue만 받는다(클립을 바꾸기 전에 끝을 낸다) — 계약
             // 위반이다.
             Log::Error(LogSkeletalMeshClipEvents,
@@ -221,13 +241,13 @@ void SkeletalMeshComponent::BroadcastClipEvents(ClipEventPhase phase,
             continue;
         }
 
-        const ClipEvent& source = clip.events[queued.eventIndex];
+        const ClipEvent& event = clip->events[queued.eventIndex];
         SkeletalMeshClipEvent value;
         value.phase = phase;
-        value.name = source.name;
-        value.type = source.type;
-        value.time = source.time;
-        value.duration = source.duration;
+        value.name = event.name;
+        value.type = event.type;
+        value.time = event.time;
+        value.duration = event.duration;
         value.instanceId = dispatched.instanceId;
         value.reachedEnd = queued.reachedEnd;
         clipEvent.Broadcast(context, WeakObjectRef<SkeletalMeshComponent>(Handle()), value);

@@ -46,7 +46,7 @@ constexpr uint32 MediaSoundWaitFrames = 64;
 constexpr usize MediaDescriptionBytes = 256;
 
 constexpr const char* NoClipTemplate =
-    "Behavior tree ({Asset}) task ({Node}) has no loaded animation clip";
+    "Behavior tree ({Asset}) task ({Node}) has no loaded animation";
 constexpr const char* CantUseSoundTemplate =
     "Behavior tree ({Tree}) task ({Node}) can't use sound ({Sound}): {Error}";
 

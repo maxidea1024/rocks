@@ -21,7 +21,6 @@
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/World.h>
-#include <WorldIntegration/Components/AnimationClipShared.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 
@@ -126,15 +125,14 @@ void BtRuntimePlayAnimation::TickTask(BehaviorTreeComponent& owner, uint8* memor
                                       float deltaSeconds) const noexcept {
     Memory& state = BtNodeMemory<Memory>::Get(memory);
     state.elapsed += deltaSeconds;
-    // UE는 시작 때 에셋 길이로 timer를 건다. 클립이 비동기 로드라 로드 뒤에 길이를 읽는다(AID48).
+    // UE는 시작 때 에셋 길이로 timer를 건다. 비동기 로드라 로드 뒤에 길이를 읽는다(AID48).
+    // 애니메이션 블렌드의 길이는 1이라 1초 뒤에 끝난다(UE와 같다).
     if (math::IsNaN(state.playLength)) {
         bool pending = false;
-        const AnimationClipShared* loaded = nullptr;
         auto read = owner.GetWorld().With<SkeletalMeshComponent>(
             state.mesh, [&](SkeletalMeshComponent& component) noexcept {
                 pending = component.IsClipLoadPending();
-                loaded = component.LoadedClip();
-                return loaded != nullptr ? loaded->playLength : 0.0f;
+                return component.AnimationLength();
             });
         if (!read) {
             Log::Warning(LogBehaviorTree,
@@ -148,16 +146,16 @@ void BtRuntimePlayAnimation::TickTask(BehaviorTreeComponent& owner, uint8* memor
             return;
         }
 
-        if (loaded == nullptr) {
+        if (!read.Value()) {
             Log::Warning(LogBehaviorTree,
-                         "Behavior tree ({Asset}) task ({Node}) has no loaded animation clip",
+                         "Behavior tree ({Asset}) task ({Node}) has no loaded animation",
                          OwnerTemplate().AssetName(), NodeName());
             CleanUp(owner, state);
             FinishLatentTask(owner, BtNodeResult::Failed);
             return;
         }
 
-        state.playLength = read.Value();
+        state.playLength = *read.Value();
         if (!(state.playLength > 0.0f)) {
             Log::Info(LogBehaviorTree,
                       "{Node}> Instant success due to having a valid AnimationToPlay and "

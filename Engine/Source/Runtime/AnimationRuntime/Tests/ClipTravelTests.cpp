@@ -103,5 +103,27 @@ TEST(ClipTravel_RootMotion) {
     }
 }
 
+// 반복하면 넘어간 바퀴를 세고, 아니면 끝에서 자른다.
+TEST(ClipTravel_Move) {
+    const auto same = [](const ClipTravel& actual, const ClipTravel& expected) noexcept {
+        return actual.startSeconds == expected.startSeconds &&
+               actual.endSeconds == expected.endSeconds && actual.loops == expected.loops;
+    };
+    for (const Case& entry : Cases) {
+        CHECK(same(MoveClipTime(entry.start, entry.move, Length, true), entry.travel));
+        const double end = math::Clamp(entry.start + entry.move, 0.0, Length);
+        CHECK(same(MoveClipTime(entry.start, entry.move, Length, false), {entry.start, end, 0}));
+    }
+
+    CHECK(!MoveClipTime(0.0, 1.0, 0.0, true).Moved());
+    constexpr double Far = 1.0e300;
+    for (const double move : {Far, -Far}) {
+        const ClipTravel travel = MoveClipTime(0.5, move, Length, true);
+        CHECK(travel.loops == (move > 0.0 ? MaxClipTravelLoops : -MaxClipTravelLoops));
+        CHECK(travel.endSeconds >= 0.0 && travel.endSeconds <= Length);
+        CHECK(MoveClipTime(0.5, move, Length, false).endSeconds == (move > 0.0 ? Length : 0.0));
+    }
+}
+
 } // namespace clip_travel_tests_file
 } // namespace rocks::test

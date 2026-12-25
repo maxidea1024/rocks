@@ -3,6 +3,8 @@
 #include "AnimationCompositionComponentTestSupport.h"
 #include "SkinnedMeshTestSupport.h"
 
+#include <Animation/Blend/AnimationBlend.generated.h>
+#include <Animation/Blend/AnimationBlend.h>
 #include <Animation/ClipSource.h>
 #include <Animation/Composition/AnimationCompositionSegment.generated.h>
 #include <AssetRuntime/AssetManager.h>
@@ -59,6 +61,14 @@ inline constexpr uint64 Foreign = 83;
 inline constexpr uint64 Broken = 84;
 inline constexpr uint64 Dash = 85;
 inline constexpr uint64 Slide = 86;
+// 애니메이션 블렌드와 그것이 쓰는 클립이다. 두 클립은 동기 마커의 순서가 다르다. Locomotion은
+// HeroClip(입력 0)과 MovingClip(입력 1), Unmatched는 MarkedClip과 ReversedClip을 쓰고, EmptyBlend는
+// 표본이 없어 읽을 수 없다.
+inline constexpr uint64 MarkedClip = 87;
+inline constexpr uint64 ReversedClip = 88;
+inline constexpr uint64 Locomotion = 89;
+inline constexpr uint64 Unmatched = 90;
+inline constexpr uint64 EmptyBlend = 91;
 // 항목을 채우는 컴포지션이다.
 inline constexpr uint64 FirstFiller = 100;
 inline constexpr uint64 FillerCount = 33;
@@ -206,8 +216,9 @@ struct LoadRig {
                WritePackage(id);
     }
 
-    // 길이 2초, 30 fps이고 트랙이 없는 클립이다.
-    bool AddClip(uint64 id, ObjectHandle skeleton, ObjectHandle& out) noexcept {
+    // 길이 2초, 30 fps이고 트랙이 없는 클립이다. markers의 동기 마커를 0.5초마다 둔다.
+    bool AddClip(uint64 id, ObjectHandle skeleton, ObjectHandle& out,
+                 Span<const StringView> markers = {}) noexcept {
         constexpr int32 FramesPerSecond = 30;
         constexpr uint32 FrameCount = 60;
         out = NewAsset<AnimationClip>(id);
@@ -221,6 +232,16 @@ struct LoadRig {
         clip->source.frameRate = rate.Value();
         clip->source.frameCount = FrameCount;
         clip->rootMotion.enable = id == MovingClip;
+        for (const StringView name : markers) {
+            constexpr float MarkerSeconds = 0.5f;
+            ClipSyncMarker marker;
+            marker.name = N(name);
+            marker.time = MarkerSeconds * static_cast<float>(clip->syncMarkers.Size());
+            if (!clip->syncMarkers.TryPushBack(marker)) {
+                return false;
+            }
+        }
+
         ClipPlayback playback(allocator);
         playback.sampleRate = rate.Value();
         playback.sampleCount = FrameCount + 1;
@@ -296,6 +317,51 @@ struct LoadRig {
                composition->sections.TryPushBack(end) && WritePackage(id);
     }
 
+    // 축 하나(0에서 1)에 clips를 차례로 놓는다. 비어 있으면 표본이 없다.
+    bool AddBlend(uint64 id, ObjectHandle skeleton, Span<const ObjectHandle> clips) noexcept {
+        const ObjectHandle handle = NewAsset<AnimationBlend>(id);
+        auto* blend = asset_test::Pointer<AnimationBlend>(*source, handle);
+        const ObjectAccessContext access = source->OwnerAccess();
+        if (blend == nullptr || !InitializeAnimationBlend(*blend, 1) ||
+            !source->SetReference(access, handle, blend->skeleton, skeleton)) {
+            return false;
+        }
+
+        blend->axes[0].max = 1.0f;
+        for (const ObjectHandle clip : clips) {
+            auto index = AddAnimationBlendClip(*source, access, handle, clip);
+            if (!index) {
+                return false;
+            }
+
+            AnimationBlendSample sample;
+            sample.clip = index.Value();
+            sample.position = Vec2(static_cast<float>(blend->samples.Size()), 0.0f);
+            if (!blend->samples.TryPushBack(sample)) {
+                return false;
+            }
+        }
+
+        return WritePackage(id);
+    }
+
+    bool WriteBlends(ObjectHandle skeleton, ObjectHandle heroClip,
+                     ObjectHandle movingClip) noexcept {
+        constexpr StringView Markers[] = {"A", "B", "C"};
+        constexpr StringView OtherMarkers[] = {"A", "C", "B"};
+        ObjectHandle marked;
+        ObjectHandle reversed;
+        if (!AddClip(MarkedClip, skeleton, marked, Markers) ||
+            !AddClip(ReversedClip, skeleton, reversed, OtherMarkers)) {
+            return false;
+        }
+
+        const ObjectHandle plain[] = {heroClip, movingClip};
+        const ObjectHandle unmatched[] = {marked, reversed};
+        return AddBlend(Locomotion, skeleton, plain) && AddBlend(Unmatched, skeleton, unmatched) &&
+               AddBlend(EmptyBlend, skeleton, {});
+    }
+
     bool WriteAssets() noexcept {
         ObjectHandle heroSkeleton;
         ObjectHandle otherSkeleton;
@@ -314,7 +380,8 @@ struct LoadRig {
             !AddComposition(Foreign, otherSkeleton, otherClip) ||
             !AddComposition(Broken, heroSkeleton, heroClip) ||
             !AddComposition(Dash, heroSkeleton, movingClip) ||
-            !AddComposition(Slide, heroSkeleton, movingClip)) {
+            !AddComposition(Slide, heroSkeleton, movingClip) ||
+            !WriteBlends(heroSkeleton, heroClip, movingClip)) {
             return false;
         }
 

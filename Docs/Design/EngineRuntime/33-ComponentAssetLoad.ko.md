@@ -73,7 +73,7 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 |---|---|---|
 | 0 | `ComponentMeshAssetSlot` | StaticMeshComponent 메시 |
 | 1 | `ComponentBodyMaterialAssetSlot` | body 물리 재질 override(PhysicsModule 7.1.31절 PH7a2 — `BodyMaterialResolverSubsystem`) |
-| 2 | `ComponentAnimationAssetSlot` | SkeletalMeshComponent 단일 클립(38.10절 CM7e1) |
+| 2 | `ComponentAnimationAssetSlot` | SkeletalMeshComponent 단일 재생의 클립이나 애니메이션 블렌드(38.10절 CM7e1, CM7e4) |
 | 4 | `ComponentBlackboardAssetSlot` | BlackboardComponent 기본 blackboard 에셋(AiRuntime 2.11.2절 AI1b) |
 | 5 | `ComponentBehaviorTreeAssetSlot` | BehaviorTreeComponent 기본 behavior tree 에셋(AiRuntime 6.6절 AI2d2) |
 | 6 | `ComponentPlumeSystemAssetSlot` | EffectComponent Plume 시스템 에셋(Plume 8.22.12절 PU5h3a) |

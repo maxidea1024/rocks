@@ -190,7 +190,8 @@ UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`Leade
 | `animationMode` | `AnimationMode` | `AnimationBlueprint` | UE `EAnimationMode` 세 값 그대로(`AnimationBlueprint` 0·`AnimationSingleNode` 1·`AnimationCustomMode` 2). 애니메이션 그래프(`AnimationBlueprint`)는 뒤 단계라 그때까지 pose를 평가하지 않는다. 표시 이름은 Rocks식 "Animation Graph"다(UE 이름 Animation Blueprint를 Inspector에 보이지 않게 — 2026-12-19 Strata 요청). 열거자·직렬화 이름 `AnimationBlueprint`는 애니메이션 그래프 단계에서 바꾼다(Polyte 필드와 같은 방식) |
 | `animationToPlay` | `SoftObjectRef<AnimationAsset>` | null | UE `AnimationData.AnimToPlay`(`FSingleAnimationPlayData` — 편집기는 `ShowOnlyInnerProperties`로 펼쳐 보인다. Rocks는 구조체 없이 펼친 필드로 둔다) |
 | `initialLooping`·`initialPlaying` | bool | 참 | UE `bSavedLooping`·`bSavedPlaying`(시작 값 — 지금 상태가 아니다. 지금 상태는 38.10절 실행 API) |
-| `initialPosition` | float | 0 (초) | UE `SavedPosition`. 비유한 거부(길이로 자르기는 재생 시작 — UE `ValidatePosition`) |
+| `initialPosition` | float | 0 | UE `SavedPosition`. 클립이면 초, 애니메이션 블렌드면 0에서 1이다. 비유한 거부(길이로 자르기는 재생 시작 — UE `ValidatePosition`) |
+| `initialBlendInput` | `Vec2` | (0, 0) | 애니메이션 블렌드의 시작 입력이다(축 값, 38.10절 CM7e4). 클립이면 쓰지 않는다. 비유한 거부. UE에는 저장 필드가 없고 실행 중 `SetBlendSpacePosition`으로만 준다 |
 | `initialPlayRate` | float | 1 | UE `SavedPlayRate`. 비유한 거부(음수는 거꾸로 재생 — UE 허용) |
 | `globalAnimRateScale` | float | 1 | 모든 애니메이션 속도 배율. 음수·비유한 거부(Rocks 결정 — UE는 검증 없음, 배율 필드 규칙) |
 | `pauseAnims` | bool | 거짓 | |
@@ -275,6 +276,17 @@ UE `AnimationSingleNode` 모드(`UAnimSingleNodeInstance` — `E/Private/Animati
 - **숨은 본 빼기**(UE `ExcludeHiddenBones` `:2296–2322`): `visibilityBasedPoseTick`이 `AlwaysTickPoseAndRefreshBones`(기본값)가 아니면 숨은 본(보이기 상태가 Visible이 아님 — 명시·부모 숨김)을 `RequiredBonesInput.excludedBones`로 넘긴다. 기본값은 숨은 본도 평가한다(부착·본 질의가 따라간다 — UE와 같다). 필요 본 캐시 키 = (LOD, 보이기 상태 세대 — 기반이 숨김 배열을 다시 계산할 때마다 늘린다, `visibilityBasedPoseTick`).
 - **`useRefPoseOnInitAnim`**(UE `InitAnim` `:1199–1219`): binding이 생기는 시작(단일 노드 시작·메시나 클립 사본이 붙어 binding을 만들 때)에 바로 진행 0으로 평가한다(UE `bTickAnimationOnSkeletalMeshInit` 기본 참). `useRefPoseOnInitAnim`이면 평가하지 않고 참조 pose로 둔다(다음 Tick부터 평가).
 - **follower 커브**(UE `bPropagateCurvesToFollowers` — leader `RefreshBoneTransforms`가 follower에 커브를 넘긴다): follower `RefreshMorphTargets`의 커브 갈래가 자기 커브 대신, leader가 `SkeletalMeshComponent`이고 `propagateCurvesToFollowers`면 leader의 지금 클립 커브를 자기 LOD target·`morphDriven`에 쓴다(override 갈래 앞).
+
+**CM7e4 — 애니메이션 블렌드**
+
+단일 재생은 클립 대신 애니메이션 블렌드(UE Blend Space)도 받는다. 규칙은 [AnimationBlend 6.6절](../AnimationBlend/06-Playback.ko.md)에 있고, 여기에는 위 절에서 달라진 것만 적는다.
+
+- `currentClip`, `HasClipBinding`, `IsClipLoadPending`의 "클립"은 클립이나 블렌드다. 둘 가운데 하나만 로드돼 있고, `LoadedClip()`과 `LoadedAnimationBlend()` 중 하나만 null이 아니다.
+- 로드: 같은 loader 슬롯을 쓴다. 대표 객체가 블렌드면 공유 값 `AnimationBlendShared`(`AnimationBlendData`)를 만들어 `ApplyLoadedAnimationBlend`로 넣는다. 클립도 블렌드도 아닌 애니메이션 에셋은 `TypeMismatch`다.
+- 시간: 블렌드의 `Position()`은 0에서 1이고 `AnimationLength()`는 1이다(UE `GetLength`). 클립은 초와 재생 길이다.
+- 진행 기록: 클립은 `ClipTravel` 하나, 블렌드는 표본마다 하나다(AnimationRuntime 8.1절). 클립도 이동량 대신 `ClipTravel`을 쓰므로 한 번에 두 바퀴 이상 돌아도 이벤트를 잃지 않는다(UE와 다르다).
+- 이벤트의 `QueuedClipEvent::source`는 클립 데이터(`AnimationClipData`)의 주소다. 블렌드는 표본의 클립마다 다르다.
+- 파일: `SkeletalMeshSingleNode`(모드와 본 연결), `SkeletalMeshAnimationLoad`(로드), `SkeletalMeshClipPlayback`(재생 API, 진행, 평가), `SkeletalMeshAnimationBlend`(입력 API), `SkeletalMeshBlendPlayback`(블렌드 재생 상태), `SkeletalMeshClipEvents`(이벤트).
 
 ### 38.11 PoseableMeshComponent(CM7f)
 

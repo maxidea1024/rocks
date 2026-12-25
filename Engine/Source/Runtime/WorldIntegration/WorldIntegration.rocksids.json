@@ -661,6 +661,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::initialBlendInput_",
+      "id": "f3be8b67c80249389727bde0d9466b4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshComponent::initialLooping_",
       "id": "43db74509bd34b348f88491a3dfef957",
       "aliases": [],
@@ -1459,6 +1466,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::AnimationBlendInput",
+      "id": "e007936b260640b586aeeebb3b30aa5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::SkeletalMeshComponent::PreloadAnimationComposition",
       "id": "e8501b3f08fd4f7fae0ad0f8ce3905ef",
       "aliases": [],
@@ -1543,6 +1557,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::SetAnimationBlendInput",
+      "id": "19eec229570a4b9b80f592f2f0853f05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::SkeletalMeshComponent::SetAnimationCompositionPaused",
       "id": "258d0334c82b495abb2aff81b0067984",
       "aliases": [],
@@ -1559,6 +1580,13 @@
       "kind": "function",
       "name": "rocks::SkeletalMeshComponent::SetAnimationCompositionPosition",
       "id": "e1917639fe6e4397896bee07ac106014",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::SmoothedAnimationBlendInput",
+      "id": "d363ff8d25534b24abfd4d92bcac807a",
       "aliases": [],
       "retired": false
     },

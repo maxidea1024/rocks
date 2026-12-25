@@ -3,6 +3,7 @@
 #include <Animation/AnimationClip.h>
 #include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Animation/RootMotionMode.h>
+#include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
 #include <AnimationRuntime/ClipEventDispatch.h>
@@ -58,8 +59,12 @@ namespace rocks {
 class AnimationComposition;
 class ClothSimulationInteractor;
 class SkeletalMeshAnimationCompositions;
+class SkeletalMeshBlendPlayback;
 class SkeletalMeshClothInstance;
+struct AnimationBlendSamplePlayback;
+struct AnimationBlendShared;
 struct ClothEnvironmentBody;
+struct SkeletalMeshAnimationSource;
 struct SkeletalMeshBoneQuery;
 struct ClothSimulationUpdate;
 struct SkeletalMeshClothSources;
@@ -140,7 +145,8 @@ public:
         Change(initialPlaying_, playing);
     }
 
-    // 시작 위치(초)다. 오류: 비유한(길이로 자르기는 재생 시작 때 — UE ValidatePosition).
+    // 시작 위치다. 단위는 Position과 같다. 오류: 비유한(길이로 자르기는 재생 시작 때 — UE
+    // ValidatePosition).
     float InitialPosition() const noexcept {
         return initialPosition_;
     }
@@ -153,6 +159,13 @@ public:
     }
 
     Result<void> SetInitialPlayRate(float rate) noexcept;
+
+    // animationToPlay가 애니메이션 블렌드일 때의 시작 입력이다. 오류: 비유한.
+    Vec2 InitialBlendInput() const noexcept {
+        return initialBlendInput_;
+    }
+
+    Result<void> SetInitialBlendInput(Vec2 input) noexcept;
 
     // 모든 애니메이션 속도 배율이다. 오류: 음수·비유한(Rocks 결정 — UE는 검증이 없다).
     float GlobalAnimRateScale() const noexcept {
@@ -686,7 +699,8 @@ public:
     // 기반 Tick(LOD·follower pose·skinning) 뒤 morph를 다시 쓴다(UE RefreshBoneTransforms 순서).
     void OnTick(const TickContext& context) noexcept override;
 
-    // --- 단일 클립(38.10절 — CM7e1) ---
+    // --- 단일 재생(38.10절 — CM7e1, 애니메이션 블렌드는 Docs/Design/AnimationBlend 6.6절) ---
+    // 재생하는 애니메이션은 클립이거나 애니메이션 블렌드다. 이름의 Clip은 둘 다를 뜻한다.
 
     // 단일 노드가 활성인지다(UE single node instance가 있음 — 등록된 AnimationSingleNode에서
     // enableAnimation일 때 시작하고, 해제·모드 바꿈이 끝낸다).
@@ -694,18 +708,25 @@ public:
         return singleNodeActive_;
     }
 
-    // 지금 단일 클립이다(UE single node CurrentAsset — 저장하지 않는다). 단일 노드가 시작할 때
+    // 지금 애니메이션이다(UE single node CurrentAsset — 저장하지 않는다). 단일 노드가 시작할 때
     // animationToPlay로 잡고, 끝나면 null이다.
     const SoftObjectRef<AnimationAsset>& CurrentClip() const noexcept {
         return currentClip_;
     }
 
-    // 로드된 클립 사본이다(없으면 nullptr).
+    // 로드된 클립 사본이다. 로드 전이거나 블렌드를 재생하면 nullptr이다.
     const AnimationClipShared* LoadedClip() const noexcept {
         return loadedClip_.Get();
     }
 
-    // 메시·클립 사본이 묶였는지다(같은 스켈레톤·가산 아님·binding 성공 — 38.10절 CM7e1 4·5).
+    // 로드된 블렌드 사본이다. 로드 전이거나 클립을 재생하면 nullptr이다.
+    const AnimationBlendShared* LoadedAnimationBlend() const noexcept;
+
+    // Position의 범위다. 클립이면 길이(초), 블렌드면 1이고, 로드 전이면 비어 있다(UE GetLength).
+    Optional<float> AnimationLength() const noexcept;
+
+    // 메시·애니메이션 사본이 묶였는지다(같은 스켈레톤·binding 성공, 가산 클립은 아님 — 38.10절
+    // CM7e1 4·5).
     bool HasClipBinding() const noexcept {
         return hasClipBinding_;
     }
@@ -734,9 +755,10 @@ public:
     // --- 단일 클립 재생 API(38.10절 CM7e2 — UE USkeletalMeshComponent 같은 이름) ---
     // enableAnimation 거짓이거나 단일 노드가 아니면 Warning 뒤 무동작이다(질의는 0·거짓).
 
-    // 지금 클립을 바꾸고 멈춘다(위치 0·rate 1·loop 거짓 — UE SetAnimationAsset(asset, false) 뒤
-    // SetPlaying(false)). 저장 필드 animationToPlay는 바꾸지 않는다. 오류: 잘못된 soft 참조, 할당
-    // 실패(지금 클립 그대로).
+    // 지금 애니메이션을 클립이나 애니메이션 블렌드로 바꾸고 멈춘다(위치 0·rate 1·loop 거짓 — UE
+    // SetAnimationAsset(asset, false) 뒤 SetPlaying(false)). 블렌드의 입력도 0으로 되돌리므로
+    // 입력은 그 뒤에 준다. 저장 필드 animationToPlay는 바꾸지 않는다. 오류: 잘못된 soft 참조,
+    // 할당 실패(지금 애니메이션 그대로).
     Result<void> SetAnimation(const SoftObjectRef<AnimationAsset>& clip) noexcept;
 
     // 단일 노드로 바꾸고 clip을 재생한다(UE PlayAnimation = SetAnimationMode·SetAnimation·Play).
@@ -752,14 +774,29 @@ public:
     // 지금 loop인지다(Rocks 질의 — UE는 instance에서 읽는다).
     bool IsLooping() const noexcept;
 
-    // 위치(초)를 [0, 길이]로 잘라 둔다(클립 사본이 아직 없으면 붙을 때 자른다). fireEvents는 이전 →
-    // 새 위치 구간 이벤트를 보낸다(CM7e3). 오류: 비유한(InvalidArgument).
+    // 위치를 [0, AnimationLength()]로 잘라 둔다(사본이 아직 없으면 붙을 때 자른다). 단위는 클립이면
+    // 초, 블렌드면 0에서 1이다. fireEvents는 이전 → 새 위치 구간 이벤트를 보낸다(CM7e3). 오류:
+    // 비유한(InvalidArgument).
     Result<void> SetPosition(float seconds, bool fireEvents = true) noexcept;
     float Position() const noexcept;
 
     // 재생 속도다(음수는 거꾸로). 오류: 비유한(InvalidArgument).
     Result<void> SetPlayRate(float rate) noexcept;
     float PlayRate() const noexcept;
+
+    // 애니메이션 블렌드의 입력이다(UE SetBlendSpacePosition). 다음 시간 진행부터 쓰고, 블렌드의
+    // 완화 설정에 따라 옮겨 간다. 재생을 시작하고 아직 시간이 흐르지 않았으면 이 입력에서 바로
+    // 시작한다. 축이 하나면 y는 쓰지 않는다. 클립을 재생하거나 로드 중이어도 값을 기억한다. 오류:
+    // 비유한(InvalidArgument).
+    //
+    // 사용 예:
+    //   (void)mesh.PlayAnimation(moveBlend, true);          // 한 번
+    //   (void)mesh.SetAnimationBlendInput(Vec2(speed, 0));  // 프레임마다
+    ROCKS_FUNCTION(ScriptCallable) Result<void> SetAnimationBlendInput(Vec2 input) noexcept;
+    // 마지막에 준 입력이다(UE GetBlendSpaceState). 단일 노드가 아니면 0이다.
+    ROCKS_FUNCTION(Pure, ScriptCallable) Vec2 AnimationBlendInput() const noexcept;
+    // 지금 자세가 쓰는 완화한 입력이다. 축 범위 밖일 수 있다. 블렌드를 로드하지 않았으면 0이다.
+    ROCKS_FUNCTION(Pure, ScriptCallable) Vec2 SmoothedAnimationBlendInput() const noexcept;
 
     // 저장 필드 다섯을 쓰고 단일 노드로 바꾼 뒤 진행 0으로 pose를 평가한다(UE
     // OverrideAnimationData — 이미 단일 노드면 실행 상태는 그대로). 오류: 비유한 위치·rate,
@@ -784,6 +821,10 @@ public:
     // 넣지 않고 성공이다(정상 경합).
     Result<void> ApplyLoadedClip(AssetId requested,
                                  SharedPtr<const AnimationClipShared> shared) noexcept;
+    // 애니메이션 블렌드의 사본을 넣는다. 나머지는 ApplyLoadedClip과 같다. 할당 실패도 오류다(재생
+    // 자료 없음).
+    Result<void> ApplyLoadedAnimationBlend(AssetId requested,
+                                           SharedPtr<const AnimationBlendShared> shared) noexcept;
 
     // --- 애니메이션 컴포지션(Docs/Design/AnimationComposition 6.1·6.9절 — UE Montage_*) ---
     // 단일 클립과 상관없이 재생한다. 시간은 단일 클립과 같은 조건에서 흐른다(pauseAnims·
@@ -1789,28 +1830,47 @@ private:
     void StopSingleNode(bool broadcastEnded, bool keepsCompositions = true) noexcept;
     void RequestClipLoad() noexcept;
     void ReleaseClipLoad() noexcept;
-    // 메시·클립 사본으로 binding을 다시 만든다(실패는 Warning 뒤 binding 없음).
+    // requested의 사본(주소 data)을 넣기 전에 앞 사본의 이벤트를 끝낸다. 처리기가 클립을 바꿔 이
+    // 사본이 낡았으면 거짓이다. 오류: 지금 클립의 사본이 아니면 InvalidArgument.
+    Result<bool> BeginLoadedAnimation(AssetId requested, const void* data) noexcept;
+    // 클립과 블렌드의 사본, binding을 놓는다.
+    void ReleaseLoadedAnimation() noexcept;
+    // 지금 재생 자료다. 로드 전이면 비어 있다.
+    SkeletalMeshAnimationSource AnimationSource() const noexcept;
+    // 메시·애니메이션 사본으로 binding을 다시 만든다(실패는 Warning 뒤 binding 없음).
     void RebuildClipBinding() noexcept;
+    bool BindLoadedClip(const SkinnedMeshShared& mesh) noexcept;
+    bool BindLoadedBlend(const SkinnedMeshShared& mesh) noexcept;
+    // skeleton이 메시의 스켈레톤인지다. 아니면 Warning을 낸다.
+    bool MatchesMeshSkeleton(const SkinnedMeshShared& mesh, AssetId skeleton) const noexcept;
+    // 블렌드를 재생하면 지금 입력과 위치에서 처음부터 다시 시작한다.
+    void RestartBlend() noexcept;
     // 단일 노드 API를 쓸 수 있는지다(아니면 Warning — api는 로그 이름).
     bool CanUseSingleNodeApi(const char* api) const noexcept;
-    // 위치를 클립 길이로 자른다(사본이 없으면 그대로).
+    // 위치를 AnimationLength로 자른다(사본이 없으면 그대로).
     void ClampClipTime() noexcept;
-    // 시간을 delta(초 — 배율 적용 전)만큼 진행한다(UE AdvanceTime·끝 정지). 클립 시간 진행량을
-    // 돌려준다(이벤트 구간 — 사본이 없으면 0).
-    float AdvanceClip(float deltaSeconds) noexcept;
-    // 구간(startTime에서 move, loop) 이벤트를 queue·tracker를 거쳐 바로 낸다(pose
-    // Tick·SetPosition). 발행 중(처리기 안)이면 구간을 모아 두고 바깥 발행이 끝난 뒤 이어 낸다.
-    void DispatchClipEvents(float startTime, float move, bool loop) noexcept;
+    // 단일 재생의 시간을 deltaSeconds(globalAnimRateScale을 곱한 값)만큼 진행한다(UE
+    // AdvanceTime·끝 정지). 클립이 지나간 구간을 돌려준다. 블렌드면 표본의 구간이
+    // SkeletalMeshBlendPlayback에 남고 결과는 뜻이 없다. 재생 자료가 있을 때만 부른다.
+    ClipTravel AdvanceSingleNode(double deltaSeconds) noexcept;
+    // 지나간 구간의 이벤트를 queue·tracker를 거쳐 바로 낸다(pose Tick·SetPosition). 클립은
+    // travel을, 블렌드는 samples를 쓴다. 발행 중(처리기 안)이면 구간을 모아 두고 바깥 발행이 끝난
+    // 뒤 이어 낸다.
+    void DispatchClipEvents(const ClipTravel& travel,
+                            Span<const AnimationBlendSamplePlayback> samples) noexcept;
+    // 모아 둔 구간의 이벤트다.
+    bool HasClipEventHits() const noexcept;
+    void ClearClipEventHits() noexcept;
     // 모은 구간으로 발행 차례를 돌고, 처리기가 요청한 끝(EndClipEvents)을 맨 뒤에 낸다.
-    void RunClipEventRounds(const AnimationClipShared& clip) noexcept;
+    void RunClipEventRounds(const SkeletalMeshAnimationSource& source) noexcept;
     // 활성 구간을 EndAll로 끝내고 Ended를 낸다(발행 중 표지 안에서).
-    void EndActiveClipEvents(const AnimationClipShared& clip) noexcept;
+    void EndActiveClipEvents(const SkeletalMeshAnimationSource& source) noexcept;
     // 활성 구간 이벤트를 끝낸다(broadcast면 Ended를 낸다, 아니면 비우기만). 발행 중이면 바깥
     // 발행이 끝난 뒤로 미룬다(UE는 처리기 안 클립 교체를 다음 TriggerAnimNotifies에서 끝낸다).
     void EndClipEvents(bool broadcast) noexcept;
     // events를 phase로 clipEvent에 낸다(파괴 대기면 Ended만 낸다 — 정리 기회).
     void BroadcastClipEvents(ClipEventPhase phase, Span<const DispatchedClipEvent> events,
-                             const AnimationClipShared& clip) noexcept;
+                             const SkeletalMeshAnimationSource& source) noexcept;
     // 지금 시간의 pose와 커브를 평가한다. 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮는다.
     void EvaluateAnimationPose() noexcept;
     // 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮은 local pose를 required의 평가 목록 칸에 쓴다.
@@ -1845,10 +1905,14 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "initialPlaying", Edit, Category = "Animation")
     bool initialPlaying_ = true;
     ROCKS_PROPERTY(ReadOnly, Name = "initialPosition", Edit, Category = "Animation",
-                   Units = "Seconds")
+                   Help = "Start position in seconds. For an animation blend, 0 is the start and "
+                          "1 is the end.")
     float initialPosition_ = 0.0f;
     ROCKS_PROPERTY(ReadOnly, Name = "initialPlayRate", Edit, Advanced, Category = "Animation")
     float initialPlayRate_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "initialBlendInput", Edit, Category = "Animation",
+                   Help = "Axis values an animation blend starts with. Clips ignore it.")
+    Vec2 initialBlendInput_;
     ROCKS_PROPERTY(ReadOnly, Name = "globalAnimRateScale", Edit, Advanced, Category = "Animation",
                    Min = 0, Help = "Speed scale of every animation on this mesh.")
     float globalAnimRateScale_ = 1.0f;
@@ -1966,7 +2030,11 @@ private:
     ROCKS_NATIVE() ClipBindingReport clipBindingReport_;
     ROCKS_NATIVE() bool hasClipBinding_ = false;
     ROCKS_NATIVE() bool singleNodeActive_ = false;
-    // UE proxy CurrentTime·PlayRate·bPlaying·bLooping이다.
+    // 블렌드를 처음 재생할 때 만든다. 자료가 있으면 loadedClip_은 비어 있다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshBlendPlayback> blendPlayback_;
+    // 마지막에 준 블렌드 입력이다.
+    ROCKS_NATIVE() Vec2 blendInput_;
+    // UE proxy CurrentTime·PlayRate·bPlaying·bLooping이다. 위치의 단위는 Position과 같다.
     ROCKS_NATIVE() float clipTime_ = 0.0f;
     ROCKS_NATIVE() float clipPlayRate_ = 1.0f;
     ROCKS_NATIVE() bool clipPlaying_ = false;
@@ -1983,16 +2051,18 @@ private:
     ROCKS_NATIVE() Array<uint16> clipExcludedBones_;
     // 이벤트(38.10절 CM7e3): 모은 구간 hit, queue, 활성 구간, 프레임 목록·끝 목록, 확률 난수열.
     ROCKS_NATIVE() Array<ClipEventHit> clipEventHits_;
+    ROCKS_NATIVE() Array<AnimationBlendEventHit> blendEventHits_;
     ROCKS_NATIVE() Array<QueuedClipEvent> clipEventQueue_;
     ROCKS_NATIVE() ClipEventStateTracker clipEventTracker_;
     ROCKS_NATIVE() ClipEventDispatch clipEventDispatch_;
     ROCKS_NATIVE() ClipEventDispatch clipEventEndDispatch_;
-    // 발행 중 표지, 발행 중 요청된 끝, 발행 중인 클립 사본(처리기 안 SetPosition 대조)이다.
+    // 발행 중 표지, 발행 중 요청된 끝, 발행 중인 재생 자료의 주소(처리기 안 SetPosition 대조)다.
     ROCKS_NATIVE() bool clipEventsDispatching_ = false;
-    // 지금 클립 참조를 바꿀 때마다 늘어난다(Ended 처리기가 바꿨는지 대조).
+    // 지금 클립의 참조나 사본을 바꿀 때마다 늘어난다(Ended 처리기가 바꿨는지, 진행한 구간이 지금
+    // 사본의 것인지 대조).
     ROCKS_NATIVE() uint32 clipChangeSerial_ = 0;
     ROCKS_NATIVE() bool clipEventEndPending_ = false;
-    ROCKS_NATIVE() const AnimationClipShared* clipEventSource_ = nullptr;
+    ROCKS_NATIVE() const void* clipEventSource_ = nullptr;
     ROCKS_NATIVE() RandomStream clipEventRandom_ { ClipEventRandomSeed };
     // 렌더 몫 없는 메시의 필요 본(모든 본)이다.
     ROCKS_NATIVE() Array<uint16> clipAllBones_;

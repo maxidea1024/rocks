@@ -1,0 +1,31 @@
+#pragma once
+
+#include <Core/Memory/SharedPtr.h>
+#include <WorldIntegration/Components/AnimationBlendShared.h>
+#include <WorldIntegration/Components/AnimationClipShared.h>
+
+namespace rocks {
+
+// 단일 재생이 쓰는 재생 자료 하나다. 클립이나 블렌드 가운데 하나만 있고, 로드 전이면 둘 다 없다.
+// 이벤트를 내는 동안 이 값을 쥐므로, 처리기가 에셋을 바꿔도 이벤트의 배열이 살아 있다.
+struct SkeletalMeshAnimationSource {
+    SharedPtr<const AnimationClipShared> clip;
+    SharedPtr<const AnimationBlendShared> blend;
+
+    bool IsEmpty() const noexcept {
+        return !clip && !blend;
+    }
+
+    // 같은 자료인지 견줄 주소다.
+    const void* Identity() const noexcept {
+        return clip ? static_cast<const void*>(clip.Get()) : static_cast<const void*>(blend.Get());
+    }
+
+    // 낼 이벤트가 하나라도 있는지다.
+    bool HasEvents() const noexcept;
+
+    // QueuedClipEvent::source가 가리키는 클립이다. 이 자료의 클립이 아니면 nullptr이다.
+    const AnimationClipData* FindClip(const void* eventSource) const noexcept;
+};
+
+} // namespace rocks

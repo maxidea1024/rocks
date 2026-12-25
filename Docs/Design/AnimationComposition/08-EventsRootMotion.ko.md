@@ -67,6 +67,8 @@ Transform3f ExtractAnimationCompositionRootMotion(
 
 **root 고정.** 움직임을 뽑은 클립의 root를 pose에서 고정하지 않으면 같은 움직임이 두 번 보인다. `None`이 아니면 `rootMotion.enable`을 켠 클립의 root를 고정한다. 단일 클립은 `AnimationCompositionsOnly`에서 움직임을 쓰지 않아도 root를 고정한다. UE의 단일 노드 재생과 같다. UE의 단일 노드는 `NoRootMotionExtraction`에서도 고정하지만 Rocks의 `None`은 단일 클립의 root도 풀어 준다.
 
+이 장의 "단일 클립"은 단일 재생이 쓰는 클립이나 [애니메이션 블렌드](../AnimationBlend/06-Playback.ko.md)다. 블렌드의 움직임은 표본의 움직임을 가중대로 합친 것이다.
+
 **`Everything`의 가중.** 화면에 보이는 비율대로 섞는다.
 
 - 온몸 레이어를 지나면 앞 결과의 몫은 그 슬롯의 바탕 가중(7.1절)만큼 남고, 재생의 몫은 그 슬롯에서의 가중이다. 가산 재생의 몫도 더한다.

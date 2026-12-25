@@ -1,17 +1,6 @@
-#include <Animation/AnimationClip.generated.h>
-#include <Animation/AnimationClip.h>
-#include <Animation/Skeleton.generated.h>
-#include <Animation/Skeleton.h>
 #include <AnimationRuntime/ClipBindingWarning.h>
-#include <AssetRuntime/Package.generated.h>
-#include <AssetRuntime/Package.h>
 #include <Core/Diagnostics/Log.h>
-#include <EngineAssets/ComponentAssetLoader.h>
-#include <EngineAssets/ComponentAssetSlots.h>
-#include <Meta/GeneratedType.h>
-#include <Platform/Atomics.h>
 #include <World/Component.generated.h>
-#include <World/ComponentValueChecks.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -27,93 +16,13 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshAnimationSource.h"
 
 namespace rocks {
 
 namespace {
 
 constexpr LogCategory LogSkeletalMeshSingleNode{"WorldIntegration.SkeletalMeshSingleNode"};
-
-// 로드 통지에서 클립 공유 사본을 읽는다(에셋 범위 안 — 33.4절). 오류: 대표 객체가 AnimationClip이
-// 아님(TypeMismatch), 스켈레톤·패키지 열기 오류, 읽기 오류. 공유 값 넣기 실패는 Warning 뒤 읽은
-// 사본을 돌려준다.
-Result<SharedPtr<const AnimationClipShared>>
-ReadSharedAnimationClip(const ComponentAssetReady& ready) noexcept {
-    using ReadResult = Result<SharedPtr<const AnimationClipShared>>;
-    auto made = SharedPtr<AnimationClipShared>::TryMake(*ready.allocator, *ready.allocator);
-    if (!made) {
-        return ReadResult::Failure(made.Error());
-    }
-
-    ErrorCode error = ErrorCode::None;
-    auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
-        ObjectRegistry& registry = ready.manager->Registry();
-        const auto access = registry.OwnerAccess();
-        auto clip = registry.Resolve<AnimationClip>(access, object);
-        if (!clip) {
-            error = clip.Error();
-            return;
-        }
-
-        auto clipValue = clip.Value().Get();
-        if (!clipValue) {
-            error = clipValue.Error();
-            return;
-        }
-
-        auto skeleton = registry.Resolve<Skeleton>(access, clipValue.Value()->skeleton.Handle());
-        if (!skeleton) {
-            error = skeleton.Error();
-            return;
-        }
-
-        auto skeletonValue = skeleton.Value().Get();
-        if (!skeletonValue) {
-            error = skeletonValue.Error();
-            return;
-        }
-
-        // 재생 bulk를 읽을 outermost Package다(33.5절 — 이미 상주).
-        auto outermost = registry.GetOutermost(access, object);
-        if (!outermost) {
-            error = outermost.Error();
-            return;
-        }
-
-        auto package = registry.Resolve<Package>(access, outermost.Value());
-        if (!package) {
-            error = package.Error();
-            return;
-        }
-
-        auto packageValue = package.Value().Get();
-        if (!packageValue) {
-            error = packageValue.Error();
-            return;
-        }
-
-        if (auto read = ReadAnimationClipData(*clipValue.Value(), *skeletonValue.Value(),
-                                              *packageValue.Value(), *made.Value());
-            !read) {
-            error = read.Error();
-        }
-    });
-    if (!opened) {
-        error = opened.Error();
-    }
-
-    if (error != ErrorCode::None) {
-        return ReadResult::Failure(error);
-    }
-
-    if (auto added = ready.loader->AddShared(ready, made.Value()); !added) {
-        Log::Warning(LogSkeletalMeshSingleNode,
-                     "Animation {Asset} load copy is not shared: {Error}", ready.asset,
-                     ErrorCodeName(added.Error()));
-    }
-
-    return ReadResult::Success(SharedPtr<const AnimationClipShared>(Move(made.Value())));
-}
 
 } // namespace
 
@@ -140,45 +49,6 @@ void SkeletalMeshComponent::SetEnableAnimation(bool value) noexcept {
 
     Change(enableAnimation_, value);
     RefreshSingleNode();
-}
-
-bool SkeletalMeshComponent::IsClipLoadPending() const noexcept {
-    if (!HasWorld() || !IsRegistered()) {
-        return false;
-    }
-
-    const auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
-    return loader != nullptr && loader->IsPending(Handle(), ComponentAnimationAssetSlot);
-}
-
-Result<void>
-SkeletalMeshComponent::ApplyLoadedClip(AssetId requested,
-                                       SharedPtr<const AnimationClipShared> shared) noexcept {
-    // 늦게 끝난 옛 요청이 새 클립에 옛 사본을 붙이지 않게 지금 참조와 대조한다(ERD64).
-    if (!singleNodeActive_ || !shared || requested.IsNull() || currentClip_.asset != requested ||
-        currentClip_.objectPath.ByteCount() != 0) {
-        return component_checks::Invalid();
-    }
-
-    // 옛 사본의 활성 구간 이벤트를 끝낸다(tracker는 한 사본의 이벤트만 쥔다). Ended 처리기가 클립을
-    // 바꿨으면 이 사본은 낡았다.
-    if (loadedClip_ != shared) {
-        EndClipEvents(true);
-        if (!singleNodeActive_ || currentClip_.asset != requested) {
-            // 정상 경합이라 성공(무동작)이다 — 부르는 쪽이 계약 위반 Error를 다시 남기지 않게.
-            Log::Warning(LogSkeletalMeshSingleNode,
-                         "Animation {Asset} copy was dropped because an event handler changed the "
-                         "clip while the previous clip ended",
-                         requested);
-            return Result<void>::Success();
-        }
-    }
-
-    loadedClip_ = Move(shared);
-    // 사본 전에 둔 위치를 길이로 자른다(38.10절 CM7e2 — 비동기 로드).
-    ClampClipTime();
-    RebuildClipBinding();
-    return Result<void>::Success();
 }
 
 Result<void> SkeletalMeshComponent::OnRegister() noexcept {
@@ -251,42 +121,6 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
     }
 }
 
-void SkeletalMeshComponent::OnClipReady(const ComponentAssetReady& ready) noexcept {
-    // 1) 같은 클립 객체의 공유 사본을 찾고, 없으면 에셋 범위에서 읽어 넣는다(33.4·33.5절).
-    ErrorCode error = ready.error;
-    SharedPtr<const AnimationClipShared> shared;
-    if (error == ErrorCode::None) {
-        shared = ready.loader->FindShared<AnimationClipShared>(ready);
-        if (!shared) {
-            auto read = ReadSharedAnimationClip(ready);
-            if (read) {
-                shared = Move(read.Value());
-            } else {
-                error = read.Error();
-            }
-        }
-    }
-
-    // 2) 범위를 나와 World 범위에서 넣는다. 컴포넌트가 이미 사라졌으면 With가 실패한다(무동작).
-    (void)ready.world->With<SkeletalMeshComponent>(
-        ready.component, [&](SkeletalMeshComponent& component) noexcept {
-            if (error != ErrorCode::None) {
-                // 실패는 준비로 친다(클립 없이 시작 — 33.4절). AnimationClip이 아닌 애니메이션
-                // 에셋은 TypeMismatch로 온다(단일 클립 모드는 클립만 — 38.10절).
-                Log::Warning(LogSkeletalMeshSingleNode, "Animation {Asset} failed to load: {Error}",
-                             ready.asset, ErrorCodeName(error));
-                return;
-            }
-
-            if (auto applied = component.ApplyLoadedClip(ready.asset, shared); !applied) {
-                // loader serial이 늦은 통지를 이미 거르므로 계약 위반이다(ERD77).
-                Log::Error(LogSkeletalMeshSingleNode,
-                           "Animation {Asset} load copy was rejected: {Error}", ready.asset,
-                           ErrorCodeName(applied.Error()));
-            }
-        });
-}
-
 bool SkeletalMeshComponent::WantsSingleNode() const noexcept {
     return enableAnimation_ && animationMode_ == rocks::AnimationMode::AnimationSingleNode;
 }
@@ -337,6 +171,7 @@ void SkeletalMeshComponent::StartSingleNode() noexcept {
     clipPlayRate_ = initialPlayRate_;
     clipPlaying_ = initialPlaying_;
     clipLooping_ = initialLooping_;
+    blendInput_ = initialBlendInput_;
     ++clipChangeSerial_;
     if (auto assigned = currentClip_.TryAssign(animationToPlay_); !assigned) {
         Log::Warning(LogSkeletalMeshSingleNode,
@@ -363,10 +198,10 @@ void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded, bool keepsCompos
     ++clipChangeSerial_;
     singleNodeActive_ = false;
     ReleaseClipLoad();
-    loadedClip_.Reset();
-    hasClipBinding_ = false;
+    ReleaseLoadedAnimation();
     clipTime_ = 0.0f;
     clipPlaying_ = false;
+    blendInput_ = Vec2();
     // 빈 경로라 할당하지 않아 실패하지 않는다.
     (void)currentClip_.TryAssign(AssetId{}, StringView{});
     // 그래프 모드(뒤 단계)는 참조 pose다(38.10절). 진행 중인 컴포지션과 관성 블렌드는 참조 pose
@@ -380,85 +215,59 @@ void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded, bool keepsCompos
     }
 }
 
-void SkeletalMeshComponent::RequestClipLoad() noexcept {
-    if (currentClip_.IsNull()) {
-        return;
-    }
-
-    auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
-    if (loader == nullptr || loader->Manager() == nullptr) {
-        // 호스트 구성 문제라 프로세스에서 처음 한 번만 남긴다(33.4절).
-        static uint32 reported = 0;
-        if (platform::AtomicExchange(&reported, 1u) == 0) {
-            Log::Warning(LogSkeletalMeshSingleNode,
-                         "Animation {Asset} is not loaded: the world has no ComponentAssetLoader "
-                         "bound to an AssetManager",
-                         currentClip_.asset);
-        }
-
-        return;
-    }
-
-    if (currentClip_.objectPath.ByteCount() != 0) {
-        Log::Warning(LogSkeletalMeshSingleNode,
-                     "Animation {Asset} is not loaded: sub-object paths are not supported",
-                     currentClip_.asset);
-        return;
-    }
-
-    auto requested = loader->Request(Handle(), ComponentAnimationAssetSlot, currentClip_.asset,
-                                     GeneratedType<AnimationAsset>::Id(), &OnClipReady);
-    if (!requested) {
-        Log::Warning(LogSkeletalMeshSingleNode, "Animation {Asset} could not be requested: {Error}",
-                     currentClip_.asset, ErrorCodeName(requested.Error()));
-    }
-}
-
-void SkeletalMeshComponent::ReleaseClipLoad() noexcept {
-    // OnUnregister에서는 World가 이미 등록 표지를 내렸으므로 World 연결로 판단한다.
-    if (!HasWorld()) {
-        return;
-    }
-
-    if (auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>()) {
-        loader->Release(Handle(), ComponentAnimationAssetSlot);
-    }
-}
-
 void SkeletalMeshComponent::RebuildClipBinding() noexcept {
     hasClipBinding_ = false;
     clipRequiredLod_ = NoClipRequiredLod;
     const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
-    if (mesh == nullptr || !loadedClip_) {
+    const SkeletalMeshAnimationSource source = AnimationSource();
+    if (mesh == nullptr || source.IsEmpty()) {
         return;
     }
 
+    hasClipBinding_ = source.clip ? BindLoadedClip(*mesh) : BindLoadedBlend(*mesh);
+    // UE InitAnim(:1199–1219): bTickAnimationOnSkeletalMeshInit(기본 참)이면 바로 진행 0으로
+    // 평가한다. useRefPoseOnInitAnim이면 참조 pose로 두고 다음 Tick부터 평가한다.
+    if (hasClipBinding_ && singleNodeActive_ && enableAnimation_ && !useRefPoseOnInitAnim_ &&
+        LeaderPoseComponent().IsNull()) {
+        EvaluateAnimationPose();
+    }
+}
+
+bool SkeletalMeshComponent::MatchesMeshSkeleton(const SkinnedMeshShared& mesh,
+                                                AssetId skeleton) const noexcept {
+    if (!skeleton.IsNull() && skeleton == mesh.skeleton) {
+        return true;
+    }
+
+    Log::Warning(LogSkeletalMeshSingleNode,
+                 "Animation {Asset} skeleton does not match skinned mesh {Mesh} skeleton; it is "
+                 "not played",
+                 currentClip_.asset, GetSkinnedAsset().asset);
+    return false;
+}
+
+bool SkeletalMeshComponent::BindLoadedClip(const SkinnedMeshShared& mesh) noexcept {
     const AnimationClipShared& clip = *loadedClip_;
     if (clip.additiveType != AdditiveType::None) {
         // UE SetAnimationAsset Warning — cooked 단일 노드는 가산 클립을 참조 pose로 둔다.
         Log::Warning(LogSkeletalMeshSingleNode,
                      "Animation {Asset} is additive; single-node playback shows the reference pose",
                      currentClip_.asset);
-        return;
+        return false;
     }
 
-    if (clip.skeleton.IsNull() || clip.skeleton != mesh->skeleton) {
-        Log::Warning(
-            LogSkeletalMeshSingleNode,
-            "Animation {Asset} skeleton does not match skinned mesh {Mesh} skeleton; it is "
-            "not played",
-            currentClip_.asset, GetSkinnedAsset().asset);
-        return;
+    if (!MatchesMeshSkeleton(mesh, clip.skeleton)) {
+        return false;
     }
 
     auto built =
-        BuildClipBinding(mesh->bones, clip.skeletonReference.View(), clip.retargetSources.View(),
+        BuildClipBinding(mesh.bones, clip.skeletonReference.View(), clip.retargetSources.View(),
                          clip.playback, clip.retargetSource, clipBinding_, clipBindingReport_);
     if (!built) {
         Log::Warning(LogSkeletalMeshSingleNode,
                      "Animation {Asset} could not be bound to skinned mesh {Mesh}: {Error}",
                      currentClip_.asset, GetSkinnedAsset().asset, ErrorCodeName(built.Error()));
-        return;
+        return false;
     }
 
     for (const ClipBindingWarning& warning : clipBindingReport_.warnings) {
@@ -475,16 +284,10 @@ void SkeletalMeshComponent::RebuildClipBinding() noexcept {
         Log::Warning(LogSkeletalMeshSingleNode,
                      "Animation {Asset} evaluation buffers could not be allocated",
                      currentClip_.asset);
-        return;
+        return false;
     }
 
-    hasClipBinding_ = true;
-    // UE InitAnim(:1199–1219): bTickAnimationOnSkeletalMeshInit(기본 참)이면 바로 진행 0으로
-    // 평가한다. useRefPoseOnInitAnim이면 참조 pose로 두고 다음 Tick부터 평가한다.
-    if (singleNodeActive_ && enableAnimation_ && !useRefPoseOnInitAnim_ &&
-        LeaderPoseComponent().IsNull()) {
-        EvaluateAnimationPose();
-    }
+    return true;
 }
 
 } // namespace rocks
