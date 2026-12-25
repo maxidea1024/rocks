@@ -661,7 +661,7 @@ public abstract class TestsModule : ModuleRules
             // The editor runner's single config test source (ConfigTestSupportSource) sees the config tests area like the config test group.
             .. (editor ? [new SourceGroup(ConfigTestSupportDirectory, "Config", TestGroupModules["Config"])] : Array.Empty<SourceGroup>()),
             // The editor runner's recording graphics device source (RecordingDeviceSource) sees the RenderBase tests area.
-            .. (editor ? [new SourceGroup(RecordingDeviceDirectory, "RenderBase", TestGroupModules.GetValueOrDefault("RenderBase", []))] : Array.Empty<SourceGroup>())];
+            .. (editor ? [new SourceGroup(RecordingDeviceDirectory, "RenderBase", [])] : Array.Empty<SourceGroup>())];
 
         // POSIX platforms use the shared test support implementation. Private/Common holds the platform-independent support (the
         // interleaving step scheduler state, Docs/Design/Synchronization section 14.3).
