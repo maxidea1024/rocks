@@ -20,6 +20,10 @@ constexpr double Metallic = 0.25;
 constexpr double Emissive = 0.01;
 constexpr Vec3d SunColor(4.0, 3.0, 2.0);
 constexpr double RelativeTolerance = 0.01;
+// voxel GI를 켠 프레임에서 라이트맵 휘도에 대한 비율이다. 끄면 emissive가 돌려주는 빛만 조금
+// 남고, 그대로 두면 voxel 가림이 곱해져도 대부분 남는다.
+constexpr double VoxelGiResidualLimit = 0.05;
+constexpr double VoxelGiKeptRatio = 0.7;
 
 // 벽이 쓰는 계수다. 방향 절반의 a는 고품질에서 LogL 잔차, 저품질에서 SH 상수항이다.
 constexpr Color ColorTexel(200, 150, 100, 180);
@@ -107,11 +111,12 @@ render::RenderLightDesc LightmapSceneSun(LightmapSceneFrame frame) noexcept {
     desc.direction = Vec3d(-0.8, 0.0, 0.6);
     desc.tangent = Vec3d(0.0, 1.0, 0.0);
     desc.color = SunColor;
-    desc.directLightingBaked = frame == LightmapSceneFrame::Baked;
+    desc.directLightingBaked = frame != LightmapSceneFrame::Unbaked;
     return desc;
 }
 
-void CheckLightmapScene(const Array<Array<uint8>>& frames, DecalCheck check) noexcept {
+void CheckLightmapScene(const Array<Array<uint8>>& frames, LightmapSceneVoxelGi voxelGi,
+                        DecalCheck check) noexcept {
     const Vec3d expected[LightmapSceneSideCount] = {ExpectedLightmap(0), ExpectedLightmap(1)};
     const Vec3d emissive(Emissive, Emissive, Emissive);
     // 태양 확산만의 휘도다(정반사가 있어 화소는 이보다 밝다).
@@ -121,6 +126,8 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, DecalCheck check) noe
                     BaseColor.z * SunColor.z * weight);
     double errors[LightmapSceneSideCount] = {};
     double weakest = 1.0e9;
+    double voxelLowest = 1.0e9;
+    double voxelHighest = 0.0;
     Vec3d sample[LightmapSceneSideCount];
     for (int32 y = FirstRow; y < LastRow; ++y) {
         for (int32 x = FirstColumn; x < LastColumn; ++x) {
@@ -132,7 +139,15 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, DecalCheck check) noe
             for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
                 sample[side] = PixelAt(frames[0], pixels[side]) - emissive;
                 errors[side] = math::Max(errors[side], RelativeError(sample[side], expected[side]));
-                const Vec3d lit = PixelAt(frames[1], pixels[side]) - emissive;
+                const Vec3d voxel = PixelAt(frames[1], pixels[side]) - emissive;
+                const double ratios[] = {voxel.x / expected[side].x, voxel.y / expected[side].y,
+                                         voxel.z / expected[side].z};
+                for (const double ratio : ratios) {
+                    voxelLowest = math::Min(voxelLowest, ratio);
+                    voxelHighest = math::Max(voxelHighest, ratio);
+                }
+
+                const Vec3d lit = PixelAt(frames[2], pixels[side]) - emissive;
                 weakest = math::Min(
                     weakest, math::Min(lit.x / sun.x, math::Min(lit.y / sun.y, lit.z / sun.z)));
             }
@@ -146,11 +161,22 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, DecalCheck check) noe
                expected[side].x, expected[side].y, expected[side].z, errors[side]);
     }
 
+    printf("    scene LM with voxel GI: %.4f to %.4f of the lightmap light\n", voxelLowest,
+           voxelHighest);
     printf("    scene LM without lightmaps: at least %.4f of the sun diffuse\n", weakest);
     check(errors[0] <= RelativeTolerance,
           "scene LM high quality lightmap matches the CPU decoding and the baked sun adds nothing");
     check(errors[1] <= RelativeTolerance,
           "scene LM low quality lightmap matches the CPU decoding and the baked sun adds nothing");
+    if (voxelGi == LightmapSceneVoxelGi::ReplacesLightmap) {
+        check(math::Abs(voxelLowest) <= VoxelGiResidualLimit &&
+                  math::Abs(voxelHighest) <= VoxelGiResidualLimit,
+              "scene LM lightmaps are off in a view that draws voxel diffuse GI");
+    } else {
+        check(voxelLowest >= VoxelGiKeptRatio && voxelHighest <= 1.0 + VoxelGiResidualLimit,
+              "scene LM lightmaps stay on when they do not get voxel diffuse GI");
+    }
+
     check(weakest >= 1.0 - RelativeTolerance,
           "scene LM walls without lightmaps are lit by the sun again");
 }

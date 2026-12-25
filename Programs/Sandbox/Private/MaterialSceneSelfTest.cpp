@@ -13052,7 +13052,7 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
                       render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                       render::ShaderSet& projectShaders,
                       const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                      const MaterialMesh& cube, render::RenderPath path,
+                      const MaterialMesh& cube, render::RenderPath path, bool validVoxelSettings,
                       Array<render::RenderHandle>& removals) noexcept {
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
@@ -13069,10 +13069,24 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
+    // 둘째 프레임의 voxel 확산 GI 설정이다. 페이지 수는 짝수여야 하므로 홀수면 GI를 그리지 못한다.
+    constexpr uint32 InvalidPagesPerAxis = 7;
+    gpuDesc.voxelConeTracing.integrationMode = 1;
+    if (!validVoxelSettings) {
+        gpuDesc.voxelConeTracing.pagesPerAxis = InvalidPagesPerAxis;
+    }
+
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     bool complete = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                     gpu.InstallMaterialContext(handles).IsOk();
     Check(complete, "the scene LM renderer opens with its material context");
+    const render::IndirectLightingCaps indirectCaps = gpu.IndirectLightingCapsFor(device);
+    renderer.SetIndirectLightingCaps(indirectCaps);
+    const bool lightmapIgnoresDynamicGi =
+        path == render::RenderPath::ForwardPlus &&
+        projectShaders.Library().Facts().backend == shader::ShaderBackend::OpenGL;
+    const bool replaced =
+        validVoxelSettings && indirectCaps.voxelConeTracingDevice && !lightmapIgnoresDynamicGi;
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
@@ -13107,7 +13121,9 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
 
     Check(complete, "scene LM creates its lightmap atlases");
     Array<Array<uint8>> images(allocator);
-    const render::ViewDesc view = MakeSpecifiedCaptureView(path);
+    const render::ViewDesc plainView = MakeSpecifiedCaptureView(path);
+    render::ViewDesc voxelView = plainView;
+    voxelView.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::VoxelConeTracing;
     const render::RenderLightId sunId{SlotHandle{0, 1}};
     const render::RenderLightAdd sunAdd{sunId, LightmapSceneSun(LightmapSceneFrame::Baked)};
     const render::RenderLightUpdate sunUpdate{sunId, LightmapSceneSun(LightmapSceneFrame::Unbaked)};
@@ -13115,8 +13131,11 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         const uint64 frame = FirstFrame + 1 + step;
         render::RendererFramePacket packet;
         packet.scene = LightmapSceneId;
+        const auto sceneFrame = static_cast<LightmapSceneFrame>(step);
+        const render::ViewDesc& view =
+            sceneFrame == LightmapSceneFrame::BakedWithVoxelGi ? voxelView : plainView;
         packet.views = Span<const render::ViewDesc>(&view, 1);
-        if (static_cast<LightmapSceneFrame>(step) == LightmapSceneFrame::Baked) {
+        if (sceneFrame == LightmapSceneFrame::Baked) {
             packet.changes.materialAdds =
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
@@ -13125,7 +13144,7 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
             packet.changes.lightmapAtlasAdds = atlases;
             packet.changes.adds = baked;
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&sunAdd, 1);
-        } else {
+        } else if (sceneFrame == LightmapSceneFrame::Unbaked) {
             packet.changes.removes = bakedIds;
             packet.changes.adds = unbaked;
             packet.changes.lightUpdates = Span<const render::RenderLightUpdate>(&sunUpdate, 1);
@@ -13187,8 +13206,13 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     }
 
     if (complete) {
-        printf("    scene LM %s\n", path == render::RenderPath::Deferred ? "Deferred" : "Forward+");
-        CheckLightmapScene(images, &Check);
+        printf("    scene LM %s%s\n",
+               path == render::RenderPath::Deferred ? "Deferred" : "Forward+",
+               validVoxelSettings ? "" : " with invalid voxel settings");
+        CheckLightmapScene(images,
+                           replaced ? LightmapSceneVoxelGi::ReplacesLightmap
+                                    : LightmapSceneVoxelGi::KeepsLightmap,
+                           &Check);
     }
 
     for (const render::RenderHandle handle : textures) {
@@ -27392,12 +27416,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                              capturePath, removals);
                 }
 
-                // 장면 LM(구운 라이트맵 — 30.6.5절 RS7e1): 같은 두 렌더 경로다.
+                // 장면 LM(구운 라이트맵 — 30.6.5절 RS7e1): 같은 두 렌더 경로에서 voxel 설정이 맞을
+                // 때와 잘못됐을 때다.
+                const bool voxelSettingsValid[] = {true, false};
                 for (const render::RenderPath lightmapPath : skyPaths) {
-                    RunLightmapScene(device, allocator, handles, *resources.Shaders(),
-                                     *resources.ProjectShaders(),
-                                     cooked.Host().SharedConstantSlots(), content, cube,
-                                     lightmapPath, removals);
+                    for (const bool validVoxelSettings : voxelSettingsValid) {
+                        RunLightmapScene(device, allocator, handles, *resources.Shaders(),
+                                         *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content, cube,
+                                         lightmapPath, validVoxelSettings, removals);
+                    }
                 }
 
                 // 장면 VR(원점이 아닌 view 사각형 — 53.12절 FU12): 두 렌더 경로를 같이 그린다.

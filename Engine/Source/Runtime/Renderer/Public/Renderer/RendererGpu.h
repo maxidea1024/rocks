@@ -1356,9 +1356,9 @@ private:
               postMaterialConstants(allocator), postMaterialOverrides(allocator),
               fogConstants(allocator), skyAtmosphereConstants(allocator),
               forwardSsrConstants(allocator), captureSkyLightConstants(allocator),
-              volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
-              latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
-              cloudSkyAoSamplingConstants(allocator),
+              dynamicGiSkyLightConstants(allocator), volumetricCloudConstants(allocator),
+              volumetricCloudShadowConstants(allocator), latestVolumetricCloudShadow(allocator),
+              cloudShadowSamplingConstants(allocator), cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
               translucencyVolumeMarkViewConstants(allocator),
               translucencyVolumeMarkConstants(allocator),
@@ -1420,6 +1420,9 @@ private:
         Array<UniquePtr<ConstantBlock>> forwardSsrConstants;
         // sky light 색 배율을 준 반사 capture의 상수 블록(job마다 하나 — 53.9절)이다.
         Array<UniquePtr<ConstantBlock>> captureSkyLightConstants;
+        // view 순번마다 구운 하늘빛 대신 동적 하늘빛을 받는 SkyLight 상수 블록이다(30.6.5절 — 동적
+        // 확산 GI를 그리고 sky light를 구운 view만 채운다).
+        Array<UniquePtr<ConstantBlock>> dynamicGiSkyLightConstants;
         // view 순번마다 VolumetricCloud 상수 블록이다(44.5b절 VC2 — 구름을 그리는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> volumetricCloudConstants;
         // 구름 맵 추적 상수(44.5d절 VC4·44.5e절 VC5b — view × 맵 칸(VolumetricCloudMapSlots)마다)와
@@ -1645,6 +1648,14 @@ private:
                                     VoxelConeTracingViewState& state,
                                     Array<ImportedBuffer>& imported,
                                     Array<RenderHandle>& retired) noexcept;
+    // 결정 GI가 VoxelConeTracing이고 이번 그래프에 voxel 자원이 있는 view의 상태다(없으면
+    // nullptr).
+    VoxelConeTracingViewState* FindVoxelView(SceneBuffers& buffers,
+                                             const RenderViewResult& view) const noexcept;
+    // view가 voxel 확산 GI를 그리는가다. AddVoxelAmbientOcclusion이 화면 irradiance를 쓰는 조건과
+    // 같다. 복셀 주입 뒤에 부른다.
+    bool DrawsVoxelDiffuse(SceneBuffers& buffers, const RenderViewResult& view, bool deferred,
+                           bool prepass) const noexcept;
     // 결정 GI가 VoxelConeTracing인 view의 화면 AO를 voxel AO로 바꾼다(36.4a절 VC3b — 화면 AO =
     // V × lerp(1, screen, ssaoAmount)). capture face view, 그 view의 voxel 상태가 없음(장치 능력·
     // 셰이더 없음 — 그쪽이 알린다)은 그대로 둔다. Forward+ prepass 끔은 Info 한 번, voxel AO
@@ -2607,6 +2618,15 @@ private:
     Result<ConstantBlock*> ViewSkyLightConstantBlock(graphics::Device& device, SceneBuffers& scene,
                                                      const RenderViewResult& view,
                                                      const SkyLightGraphResources& sky) noexcept;
+    // 동적 확산 GI를 그리는 view의 상수를 바꾼다(30.6.5절): 라이트맵 배율을 0으로 하고, 구운 sky
+    // light 확산은 동적으로 더하는 블록을 bindings에 다시 묶는다. constants는 이미 채운 view
+    // 상수이고 viewBlock은 그것을 올린 블록이다.
+    Result<void> UseDynamicDiffuseLighting(graphics::Device& device, SceneBuffers& buffers,
+                                           usize viewIndex, bool deferred,
+                                           const ViewConstants& constants,
+                                           const SkyLightGraphResources& sky,
+                                           ConstantBlock& viewBlock,
+                                           SharedConstantBindings& bindings) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> ShadowViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> TranslucentShadowConstantBlock(SceneBuffers& scene,

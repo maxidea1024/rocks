@@ -2054,6 +2054,10 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
+    for (UniquePtr<ConstantBlock>& block : scene.dynamicGiSkyLightConstants) {
+        block->Release(device);
+    }
+
     for (UniquePtr<ConstantBlock>& block : scene.translucencyVolumeMarkViewConstants) {
         block->Release(device);
     }
@@ -3488,6 +3492,57 @@ RendererGpu::ViewSkyLightConstantBlock(graphics::Device& device, SceneBuffers& s
     }
 
     return Result<ConstantBlock*>::Success(block);
+}
+
+Result<void> RendererGpu::UseDynamicDiffuseLighting(graphics::Device& device, SceneBuffers& buffers,
+                                                    usize viewIndex, bool deferred,
+                                                    const ViewConstants& constants,
+                                                    const SkyLightGraphResources& sky,
+                                                    ConstantBlock& viewBlock,
+                                                    SharedConstantBindings& bindings) noexcept {
+    ViewConstants dynamicView = constants;
+    TurnOffBakedDiffuse(dynamicView);
+    if (auto set = viewBlock.SetStruct(dynamicView); !set) {
+        return set;
+    }
+
+    if (auto committed = viewBlock.Commit(device); !committed) {
+        return committed;
+    }
+
+    // 텍스처가 16장인 형식의 Forward+ 라이트맵 화소는 구운 간접광을 유지한다(30.6.5절).
+    const bool lightmapKeepsBaked =
+        !deferred && project_ != nullptr &&
+        project_->Library().Facts().backend == shader::ShaderBackend::OpenGL;
+    SkyLightConstants values = sky.values;
+    const auto baked =
+        static_cast<RenderSkyLightDiffuse>(static_cast<uint32>(values.skyLightParameters.y));
+    const RenderSkyLightDiffuse diffuse = SkyLightDiffuseWithDynamicGi(baked, lightmapKeepsBaked);
+    if (diffuse == baked) {
+        return Result<void>::Success();
+    }
+
+    while (buffers.dynamicGiSkyLightConstants.Size() <= viewIndex) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_, shader::ShaderParameterLayoutOf<render::SkyLightConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !buffers.dynamicGiSkyLightConstants.TryPushBack(Move(block.Value()))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    ConstantBlock* skyBlock = buffers.dynamicGiSkyLightConstants[viewIndex].Get();
+    values.skyLightParameters.y = static_cast<float>(static_cast<uint32>(diffuse));
+    if (auto set = skyBlock->SetStruct(values); !set) {
+        return set;
+    }
+
+    if (auto committed = skyBlock->Commit(device); !committed) {
+        return committed;
+    }
+
+    return bindings.Bind("SkyLight", skyBlock);
 }
 
 Result<ConstantBlock*> RendererGpu::ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept {
@@ -9140,6 +9195,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         prepass = !wireframeView && (desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass ||
                                      viewSamples > 1 || layeredView);
+
+        // voxel 확산 GI를 그리는 view는 라이트맵을 끄고 하늘빛을 동적으로 더한다(30.6.5절). 앞에서
+        // 이 view의 상수를 올렸어도 pass는 그래프 실행 때 블록의 지금 값을 묶는다.
+        if (drawMaterials && DrawsVoxelDiffuse(buffers, view, deferred, prepass)) {
+            ViewConstants constants = view.constants;
+            constants.msaaSampleCount = viewConstantSamples;
+            if (auto changed =
+                    UseDynamicDiffuseLighting(device, buffers, viewIndex, deferred, constants, sky,
+                                              *viewBlock.Value(), bindings);
+                !changed) {
+                return changed;
+            }
+        }
 
         // view 사각형만 그린다(텍스처는 bufferSize, 투영은 renderSize — 22.4절).
         MeshPassRecord record{{},

@@ -142,16 +142,33 @@ TEST(IndirectLighting_ScalesFollowColorIntensityAndRadia) {
     CHECK(SameScale(scales.indirect, 0.0f, 0.0f, 0.0f));
 }
 
-// 확산 간접광을 맡은 동적 GI만 라이트맵을 대신한다: Radia는 늘, voxel은 적분 모드 1부터다.
+// 동적 확산 GI를 그리는 view의 상수다: 라이트맵 배율만 0이 되고, 구운 하늘빛은 동적으로 바뀐다.
+// 라이트맵 화소가 구운 간접광을 유지하는 형식에서는 그 화소에만 하늘빛을 더하지 않는다.
 TEST(IndirectLighting_DynamicDiffuseReplacesBakedLighting) {
     render::IndirectLightingResolution resolved;
-    CHECK(!render::DynamicGiReplacesBakedDiffuse(resolved, 2));
+    CHECK(!render::DynamicGiReplacesBakedDiffuse(resolved));
     resolved.gi = render::DynamicGiMethod::VoxelConeTracing;
-    CHECK(!render::DynamicGiReplacesBakedDiffuse(resolved, 0));
-    CHECK(render::DynamicGiReplacesBakedDiffuse(resolved, 1));
-    CHECK(render::DynamicGiReplacesBakedDiffuse(resolved, 2));
+    CHECK(!render::DynamicGiReplacesBakedDiffuse(resolved));
     resolved.gi = render::DynamicGiMethod::Radia;
-    CHECK(render::DynamicGiReplacesBakedDiffuse(resolved, 0));
+    CHECK(render::DynamicGiReplacesBakedDiffuse(resolved));
+
+    render::ViewConstants constants;
+    constants.indirectLightingColorScale = {1.0f, 2.0f, 3.0f, 0.0f};
+    constants.precomputedIndirectLightingColorScale = {1.0f, 2.0f, 3.0f, 4.0f};
+    constants.precomputedIndirectSpecularColorScale = {5.0f, 6.0f, 7.0f, 0.0f};
+    render::TurnOffBakedDiffuse(constants);
+    const shader::ShaderFloat4& baked = constants.precomputedIndirectLightingColorScale;
+    CHECK(baked.x == 0.0f && baked.y == 0.0f && baked.z == 0.0f && baked.w == 4.0f);
+    CHECK(constants.indirectLightingColorScale.y == 2.0f &&
+          constants.precomputedIndirectSpecularColorScale.y == 6.0f);
+
+    using Diffuse = render::RenderSkyLightDiffuse;
+    const Diffuse all[] = {Diffuse::Dynamic, Diffuse::Baked, Diffuse::BakedInLightmap};
+    for (const Diffuse mode : all) {
+        CHECK(render::SkyLightDiffuseWithDynamicGi(mode, false) == Diffuse::Dynamic);
+        CHECK(render::SkyLightDiffuseWithDynamicGi(mode, true) ==
+              (mode == Diffuse::Dynamic ? Diffuse::Dynamic : Diffuse::BakedInLightmap));
+    }
 }
 
 // 반사 방식 None이면 SSR 등급이 Off다(UE ReflectionMethod != None).
