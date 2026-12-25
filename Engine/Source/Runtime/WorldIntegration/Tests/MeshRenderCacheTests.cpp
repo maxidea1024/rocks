@@ -676,7 +676,7 @@ void RecordFieldRead(render::RenderStreamRead& read, ErrorCode error) noexcept {
 TEST(WorldIntegration_MeshRenderCacheDistanceField) {
     MeshRig rig;
     REQUIRE(rig.ready);
-    REQUIRE(rig.AddMesh({MeshA, false, false, FieldKind::Streamed}));
+    REQUIRE(rig.AddMesh({.id = MeshA, .field = FieldKind::Streamed}));
     REQUIRE(rig.AddMesh({MeshB}));
     REQUIRE(rig.Start());
     MeshRenderCache& cache = *rig.cache;
@@ -743,9 +743,10 @@ TEST(WorldIntegration_MeshRenderCacheCards) {
     constexpr uint64 MeshC = MeshB + 1;
     MeshRig rig;
     REQUIRE(rig.ready);
-    REQUIRE(rig.AddMesh({MeshA, false, false, FieldKind::Streamed, 5u}));
-    REQUIRE(rig.AddMesh({MeshB, false, false, FieldKind::None, 5u}));
-    REQUIRE(rig.AddMesh({MeshC, false, false, FieldKind::Streamed, StaticMeshCardDirections}));
+    REQUIRE(rig.AddMesh({.id = MeshA, .field = FieldKind::Streamed, .cardDirection = 5u}));
+    REQUIRE(rig.AddMesh({.id = MeshB, .field = FieldKind::None, .cardDirection = 5u}));
+    REQUIRE(rig.AddMesh(
+        {.id = MeshC, .field = FieldKind::Streamed, .cardDirection = StaticMeshCardDirections}));
     REQUIRE(rig.Start());
     MeshRenderCache& cache = *rig.cache;
     for (const uint64 mesh : {MeshA, MeshB, MeshC}) {
@@ -770,8 +771,8 @@ TEST(WorldIntegration_MeshRenderCacheCards) {
 TEST(WorldIntegration_MeshRenderCacheDistanceFieldFallback) {
     MeshRig rig;
     REQUIRE(rig.ready);
-    REQUIRE(rig.AddMesh({MeshA, false, false, FieldKind::InPackage}));
-    REQUIRE(rig.AddMesh({MeshB, false, false, FieldKind::WrongSize}));
+    REQUIRE(rig.AddMesh({.id = MeshA, .field = FieldKind::InPackage}));
+    REQUIRE(rig.AddMesh({.id = MeshB, .field = FieldKind::WrongSize}));
     REQUIRE(rig.Start());
     MeshRenderCache& cache = *rig.cache;
     REQUIRE(cache.Acquire(StaticKey(FixedId(MeshA))));
@@ -798,7 +799,7 @@ TEST(WorldIntegration_MeshRenderCacheDistanceFieldFallback) {
 TEST(WorldIntegration_MeshRenderCachePolyte) {
     MeshRig rig;
     REQUIRE(rig.ready);
-    MeshNode node{MeshA, false, false, FieldKind::Streamed};
+    MeshNode node{.id = MeshA, .field = FieldKind::Streamed};
     node.polyte = FieldKind::Streamed;
     node.lods = 2;
     REQUIRE(rig.AddMesh(node));
