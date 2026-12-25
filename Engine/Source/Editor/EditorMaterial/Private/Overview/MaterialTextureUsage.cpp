@@ -4,24 +4,15 @@
 
 #include "MaterialTextureUsage.h"
 
-#include "../EditorMaterialLog.h"
 #include "../MaterialNodeAssets.h"
 #include "../NodeTitles/MaterialAssetTitles.h"
-#include "../Parameters/MaterialParameterList.h"
 
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Algorithms.h>
-#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
-#include <Material/MaterialFunction.generated.h>
-#include <Material/MaterialFunction.h>
 #include <MaterialSchema/MaterialAssetReferenceField.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
-#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
-#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.h>
-#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
-#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
 #include <NodeGraph/GraphNameOrder.h>
 #include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphReadView.h>
@@ -39,11 +30,6 @@ using nodegraph::NodePropertyReader;
 // 텍스처를 담지만 읽지 않는 노드다(UE Texture Object는 Texture Sample 계열이 아니다. Texture
 // Object Parameter는 그 계열이다).
 constexpr StringView TextureUsageObjectType = "Material.TextureObject";
-// 레이어 노드가 레이어 목록을 담는 필드다.
-constexpr StringView TextureUsageLayersField = "defaultLayers";
-constexpr StringView TextureUsageLayerListField = "layers";
-constexpr StringView TextureUsageLayerField = "layer";
-constexpr StringView TextureUsageBlendField = "blend";
 
 bool TextureUseBefore(const MaterialTextureUse& left, const MaterialTextureUse& right) noexcept {
     if (left.count != right.count) {
@@ -56,49 +42,6 @@ bool TextureUseBefore(const MaterialTextureUse& left, const MaterialTextureUse& 
     }
 
     return GuidLess(left.key, right.key);
-}
-
-Result<void> AddTextureCall(AssetId function, Array<AssetId>& out) noexcept {
-    return function.IsNull() ? Result<void>::Success() : out.TryPushBack(function);
-}
-
-// 레이어마다 레이어와 혼합 함수를 더한다. 첫 레이어에는 혼합이 없다.
-Result<void> AddLayerCalls(NodePropertyReader& properties, Array<AssetId>& out) noexcept {
-    auto defaults = properties.OpenStruct(TextureUsageLayersField,
-                                          GeneratedType<material::LayerStackDefaults>::Schema());
-    if (!defaults) {
-        return Result<void>::Failure(defaults.Error());
-    }
-
-    auto layers = defaults.Value().OpenStructArray(
-        TextureUsageLayerListField, GeneratedType<material::LayerStackLayer>::Schema());
-    if (!layers) {
-        return Result<void>::Failure(layers.Error());
-    }
-
-    for (usize index = 0; index < layers.Value().Count(); ++index) {
-        auto layer = layers.Value().Element(index);
-        if (!layer) {
-            return Result<void>::Failure(layer.Error());
-        }
-
-        auto function = MaterialNodeAssets::ReadReference(layer.Value(), TextureUsageLayerField);
-        auto blend = MaterialNodeAssets::ReadReference(layer.Value(), TextureUsageBlendField);
-        if (!function || !blend) {
-            return Result<void>::Failure(!function ? function.Error() : blend.Error());
-        }
-
-        Result<void> added = AddTextureCall(function.Value(), out);
-        if (added && index != 0) {
-            added = AddTextureCall(blend.Value(), out);
-        }
-
-        if (!added) {
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
 }
 
 Result<void> AddTextureUse(Allocator& allocator, Guid key, StringView name,
@@ -129,8 +72,7 @@ Result<void> MaterialTextureUsage::Count(const nodegraph::GraphReadView& view,
                                          Array<MaterialTextureUse>& out) noexcept {
     out.Clear();
     functions_.Clear();
-    seen_.Clear();
-    seenIndex_ = sources_.index.Revision();
+    called_.Begin();
     Contents material(allocator_);
     if (auto read = ReadGraphs(view, material); !read) {
         return read;
@@ -154,25 +96,6 @@ Result<void> MaterialTextureUsage::Count(const nodegraph::GraphReadView& view,
     return Result<void>::Success();
 }
 
-bool MaterialTextureUsage::HasChanges() const noexcept {
-    if (seenIndex_ != sources_.index.Revision()) {
-        return true;
-    }
-
-    for (const EditorPackageStamp& seen : seen_) {
-        if (!SameEditorPackageContent(seen, StampEditorPackage(sources_.packages, seen.id))) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-void MaterialTextureUsage::NoteFailed() noexcept {
-    seen_.Clear();
-    seenIndex_ = sources_.index.Revision();
-}
-
 Result<void> MaterialTextureUsage::ReadGraphs(const nodegraph::GraphReadView& view,
                                               Contents& out) noexcept {
     for (const nodegraph::Graph& graph : view.Document().graphs) {
@@ -186,7 +109,7 @@ Result<void> MaterialTextureUsage::ReadGraphs(const nodegraph::GraphReadView& vi
         }
     }
 
-    return Result<void>::Success();
+    return called_.AppendCalls(view, out.calls);
 }
 
 Result<void> MaterialTextureUsage::ReadNode(const nodegraph::GraphReadView& view, Guid graph,
@@ -198,19 +121,14 @@ Result<void> MaterialTextureUsage::ReadNode(const nodegraph::GraphReadView& view
     }
 
     const MaterialAssetReferenceField* texture = nullptr;
-    const MaterialAssetReferenceField* function = nullptr;
     for (const MaterialAssetReferenceField& reference : definition->assetReferences) {
         if (reference.role == MaterialAssetReferenceRole::Texture &&
             definition->type != TextureUsageObjectType) {
             texture = &reference;
-        } else if (reference.role == MaterialAssetReferenceRole::Function) {
-            function = &reference;
         }
     }
 
-    const bool hasLayers =
-        HasMaterialNodeField(definition->propertiesSchema(), TextureUsageLayersField);
-    if (texture == nullptr && function == nullptr && !hasLayers) {
+    if (texture == nullptr) {
         return Result<void>::Success();
     }
 
@@ -220,18 +138,9 @@ Result<void> MaterialTextureUsage::ReadNode(const nodegraph::GraphReadView& view
         return Result<void>::Failure(reader.Error());
     }
 
-    if (hasLayers) {
-        return AddLayerCalls(reader.Value(), out.calls);
-    }
-
-    auto asset = MaterialNodeAssets::ReadReference(
-        reader.Value(), texture != nullptr ? texture->field : function->field);
-    if (!asset) {
-        return Result<void>::Failure(asset.Error());
-    }
-
-    return texture != nullptr ? AddSample(view, graph, node, asset.Value(), out)
-                              : AddTextureCall(asset.Value(), out.calls);
+    auto asset = MaterialNodeAssets::ReadReference(reader.Value(), texture->field);
+    return asset ? AddSample(view, graph, node, asset.Value(), out)
+                 : Result<void>::Failure(asset.Error());
 }
 
 Result<void> MaterialTextureUsage::AddSample(const nodegraph::GraphReadView& view, Guid graph,
@@ -259,10 +168,6 @@ Result<void> MaterialTextureUsage::AddSample(const nodegraph::GraphReadView& vie
     return out.samples.TryPushBack(Move(sample));
 }
 
-Result<void> MaterialTextureUsage::Track(AssetId asset) noexcept {
-    return seen_.TryPushBack(StampEditorPackage(sources_.packages, asset));
-}
-
 Result<usize> MaterialTextureUsage::ReadFunction(AssetId function) noexcept {
     for (usize index = 0; index < functions_.Size(); ++index) {
         if (functions_[index].function == function) {
@@ -272,54 +177,18 @@ Result<usize> MaterialTextureUsage::ReadFunction(AssetId function) noexcept {
 
     Contents contents(allocator_);
     contents.function = function;
-    if (auto read = ReadFunctionGraphs(contents); !read) {
-        if (read.Error() == ErrorCode::OutOfMemory) {
-            return Result<usize>::Failure(read.Error());
-        }
-
-        if (!logged_.Contains(function)) {
-            Log::Warning(LogEditorMaterial,
-                         "The material function {Function} could not be opened ({Error}); its "
-                         "textures are not counted",
-                         function.value, ErrorCodeName(read.Error()));
-            if (auto kept = logged_.TryPushBack(function); !kept) {
-                return Result<usize>::Failure(kept.Error());
-            }
-        }
-    }
-
-    // 연 뒤의 상태를 본 것으로 한다. 읽지 못한 함수도 바뀌면 다시 읽어 본다.
-    if (auto tracked = Track(function); !tracked) {
-        return Result<usize>::Failure(tracked.Error());
+    auto read = called_.Read(function,
+                             MaterialCalledFunctions::Reader::CreateLambda(
+                                 [this, &contents](const nodegraph::GraphReadView& view) noexcept {
+                                     return ReadGraphs(view, contents);
+                                 }));
+    if (!read) {
+        return Result<usize>::Failure(read.Error());
     }
 
     const usize at = functions_.Size();
     auto added = functions_.TryPushBack(Move(contents));
     return added ? Result<usize>::Success(at) : Result<usize>::Failure(added.Error());
-}
-
-Result<void> MaterialTextureUsage::ReadFunctionGraphs(Contents& out) noexcept {
-    auto source = sources_.assets.OpenFunction(out.function);
-    if (!source) {
-        return Result<void>::Failure(source.Error());
-    }
-
-    auto borrow = sources_.packages.Registry().Resolve<MaterialFunction>(sources_.packages.Access(),
-                                                                         source.Value());
-    auto pointer =
-        borrow ? borrow.Value().Get() : Result<MaterialFunction*>::Failure(borrow.Error());
-    if (!pointer) {
-        return Result<void>::Failure(pointer.Error());
-    }
-
-    // 함수 인스턴스는 그래프를 가진 함수도 본다.
-    if (const AssetId base = pointer.Value()->Id(); !(base == out.function)) {
-        if (auto tracked = Track(base); !tracked) {
-            return tracked;
-        }
-    }
-
-    return ReadGraphs(nodegraph::GraphReadView(pointer.Value()->graph, sources_.registry), out);
 }
 
 Result<void> MaterialTextureUsage::AddCall(AssetId function,

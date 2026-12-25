@@ -28,7 +28,9 @@ class MaterialTableRow final : public ui::Element {
     ROCKS_UI_ELEMENT(MaterialTableRow, ui::Element)
 
 public:
-    MaterialTableRow(Allocator& allocator, SharedPtr<ui::HeaderRow> header) noexcept;
+    // height는 목록의 SetRowHeight와 같은 값이다.
+    MaterialTableRow(Allocator& allocator, SharedPtr<ui::HeaderRow> header,
+                     float height = MaterialTableRowHeight) noexcept;
     ~MaterialTableRow() noexcept override;
 
     // 다음 열의 칸을 더한다. 칸은 열의 폭을 다 쓰고 위아래로 가운데에 선다. 오류: 열보다 많음
@@ -40,6 +42,7 @@ public:
 
 private:
     SharedPtr<ui::HeaderRow> header_;
+    float height_ = MaterialTableRowHeight;
 };
 
 // 열 폭이 바뀌면 붙은 행이 칸을 다시 놓게 잇는다. 둘은 같은 화면이 쥔다(머리가 목록보다 오래 살면

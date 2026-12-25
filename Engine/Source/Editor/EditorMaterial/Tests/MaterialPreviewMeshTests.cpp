@@ -289,6 +289,46 @@ TEST(MaterialPreview_SwitchesMeshKind) {
     bench.preview->Release();
 }
 
+// custom primitive data는 도형과 메시의 종류를 바꿔도 남는다. 짧은 목록은 앞의 긴 값을 남기지
+// 않는다.
+TEST(MaterialPreview_CustomPrimitiveData) {
+    MaterialBench bench;
+    REQUIRE(bench.ok);
+    MeshAssets assets(bench.env, "material-data-project", "material-data-engine");
+    REQUIRE(assets.ready);
+    AssetEditorArgs args = bench.Args();
+    args.details.assets = &assets.scene.session;
+    REQUIRE(bench.preview->Build(args, bench.preferences));
+    World& world = bench.preview->Scene()->GetWorld();
+    const auto holds = [&](Span<const float> expected) noexcept {
+        const auto same = world.With<MeshComponent>(
+            bench.preview->MeshComponent(), [&](MeshComponent& component) noexcept {
+                const Span<const float> data = component.CustomPrimitiveData();
+                bool isSame = data.Size() == expected.Size();
+                for (usize index = 0; isSame && index < data.Size(); ++index) {
+                    isSame = data[index] == expected[index];
+                }
+
+                return isSame && component.DefaultCustomPrimitiveData().IsEmpty();
+            });
+        return same && same.Value();
+    };
+    const float values[] = {0.5f, 0.0f, 2.0f};
+    bench.preview->SetCustomPrimitiveData(values);
+    CHECK(holds(values));
+    bench.preview->Choose(
+        {.shape = MaterialPreviewShape::Mesh, .mesh = FixedId(SlotSkeletalMeshId)});
+    CHECK(holds(values));
+    bench.preview->SetCustomPrimitiveData(Span<const float>(values, 1));
+    CHECK(holds(Span<const float>(values, 1)));
+    bench.preview->Choose({.shape = MaterialPreviewShape::Sphere});
+    CHECK(holds(Span<const float>(values, 1)));
+    bench.preview->SetCustomPrimitiveData({});
+    CHECK(holds({}));
+    // World는 에셋 세션보다 먼저 사라진다.
+    bench.preview->Release();
+}
+
 // 로드한 메시의 슬롯마다 고른 대로 넣는다. 슬롯이 는 새 판이 오면 는 슬롯도 채우고, 모두 켜고
 // 끄기는 메시에 있는 슬롯만 바꾼다.
 TEST(MaterialPreview_LoadedMeshSlots) {

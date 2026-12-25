@@ -4,9 +4,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include <AssetDatabase/AssetIndex.h>
-#include <AssetDatabase/EditorPackageSet.h>
-#include <AssetDatabase/EditorPackageStamp.h>
+#include "../MaterialCalledFunctions.h"
+
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -16,24 +15,14 @@
 #include <EditorBackend/GraphEditing/GraphNodePlace.h>
 #include <Object/AssetId.h>
 
-namespace rocks::material {
-
-class MaterialNodeCatalog;
-struct MaterialNodeDefinition;
-
-} // namespace rocks::material
-
 namespace rocks::nodegraph {
 
 class GraphReadView;
 struct GraphNode;
-class NodeTypeRegistry;
 
 } // namespace rocks::nodegraph
 
 namespace rocks::editor {
-
-class MaterialNodeAssets;
 
 // 텍스처 하나를 읽는 노드의 수다(Docs/Design/MaterialEditor 13.5절 MED75).
 struct MaterialTextureUse {
@@ -62,17 +51,9 @@ struct MaterialTextureUse {
 //   ... 프레임마다 if (usage.HasChanges()) { 다시 센다 }
 class MaterialTextureUsage final {
 public:
-    struct Sources {
-        MaterialNodeAssets& assets;
-        EditorPackageSet& packages;
-        const AssetIndex& index;
-        const material::MaterialNodeCatalog& catalog;
-        const nodegraph::NodeTypeRegistry& registry;
-    };
-
-    MaterialTextureUsage(Allocator& allocator, const Sources& sources) noexcept
-        : allocator_(allocator), sources_(sources), functions_(allocator), seen_(allocator),
-          logged_(allocator) {
+    MaterialTextureUsage(Allocator& allocator, const MaterialGraphSources& sources) noexcept
+        : allocator_(allocator), sources_(sources), called_(allocator, sources),
+          functions_(allocator) {
     }
 
     MaterialTextureUsage(const MaterialTextureUsage&) = delete;
@@ -85,10 +66,14 @@ public:
                        Array<MaterialTextureUse>& out) noexcept;
 
     // 마지막 Count 뒤에 읽은 함수나 에셋 색인이 바뀌었는지다.
-    bool HasChanges() const noexcept;
+    bool HasChanges() const noexcept {
+        return called_.HasChanges();
+    }
 
     // 세지 못했을 때 지금의 에셋 색인까지 본 것으로 한다. 그 뒤에 바뀐 것만 HasChanges가 알린다.
-    void NoteFailed() noexcept;
+    void NoteFailed() noexcept {
+        called_.NoteFailed();
+    }
 
 private:
     // Texture Sample 계열 노드 하나다.
@@ -119,20 +104,14 @@ private:
                            Contents& out) noexcept;
     // functions_에서 function의 번호다. 처음이면 읽는다.
     Result<usize> ReadFunction(AssetId function) noexcept;
-    Result<void> ReadFunctionGraphs(Contents& out) noexcept;
     // function을 부르는 노드 하나의 몫을 더한다.
     Result<void> AddCall(AssetId function, Array<MaterialTextureUse>& out) noexcept;
-    Result<void> Track(AssetId asset) noexcept;
 
     Allocator& allocator_;
-    Sources sources_;
+    MaterialGraphSources sources_;
+    MaterialCalledFunctions called_;
     // 이번에 읽은 함수다.
     Array<Contents> functions_;
-    // 읽은 함수의 그때 상태다.
-    Array<EditorPackageStamp> seen_;
-    uint64 seenIndex_ = 0;
-    // 읽지 못한다고 이미 알린 함수다.
-    Array<AssetId> logged_;
 };
 
 } // namespace rocks::editor

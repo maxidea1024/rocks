@@ -140,7 +140,7 @@ bool IsPreviewMeshType(TypeId type) noexcept {
 } // namespace
 
 MaterialPreview::MaterialPreview(Allocator& allocator) noexcept
-    : allocator_(allocator), mesh_(allocator) {
+    : allocator_(allocator), mesh_(allocator), primitiveData_(allocator) {
 }
 
 MaterialPreview::~MaterialPreview() noexcept {
@@ -527,6 +527,10 @@ void MaterialPreview::Show(const MaterialPreviewChoice& choice) noexcept {
         shown = SetSlots(0, 1);
     }
 
+    if (shown) {
+        shown = PlacePrimitiveData();
+    }
+
     if (!shown || meshMissing_) {
         meshMissing_ = true;
         Log::Error(LogEditorMaterial, "The preview mesh {Mesh} could not be shown ({Error})",
@@ -557,6 +561,37 @@ void MaterialPreview::PlaceMeshOrWarn() noexcept {
                      isMeshPlaced_ ? StringView("shown") : StringView("hidden"),
                      ErrorCodeName(set.Error()));
     }
+}
+
+void MaterialPreview::SetCustomPrimitiveData(Span<const float> values) noexcept {
+    primitiveData_.Clear();
+    Result<void> placed = primitiveData_.TryAppend(values);
+    if (!scene_) {
+        return;
+    }
+
+    if (placed) {
+        placed = PlacePrimitiveData();
+    }
+
+    if (!placed) {
+        Log::Warning(LogEditorMaterial,
+                     "The custom primitive data of the preview mesh could not be set ({Error})",
+                     ErrorCodeName(placed.Error()));
+    }
+
+    viewport_->RequestFrame();
+}
+
+Result<void> MaterialPreview::PlacePrimitiveData() noexcept {
+    return scene_->GetWorld().With<rocks::MeshComponent>(
+        mesh_.Component(), [this](rocks::MeshComponent& value) noexcept {
+            // 에셋을 고치지 않는 실행 중 값이다. 앞에서 넣은 더 긴 값을 남기지 않는다.
+            value.ResetCustomPrimitiveData();
+            return primitiveData_.IsEmpty()
+                       ? Result<void>::Success()
+                       : value.SetCustomPrimitiveData(0, primitiveData_.View());
+        });
 }
 
 Result<void> MaterialPreview::SetSlots(usize first, usize count) noexcept {

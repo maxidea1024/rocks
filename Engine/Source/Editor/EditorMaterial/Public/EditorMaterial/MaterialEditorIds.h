@@ -20,6 +20,8 @@ inline constexpr StringView MaterialEditorFindResultsTab = "MaterialEditor.FindR
 inline constexpr StringView MaterialEditorStatsTab = "MaterialEditor.Stats";
 inline constexpr StringView MaterialEditorPreviewSceneTab = "MaterialEditor.PreviewScene";
 inline constexpr StringView MaterialEditorParametersTab = "MaterialEditor.Parameters";
+inline constexpr StringView MaterialEditorCustomPrimitiveDataTab =
+    "MaterialEditor.CustomPrimitiveData";
 inline constexpr StringView MaterialEditorOverviewTab = "MaterialEditor.Overview";
 inline constexpr StringView MaterialEditorNamedReroutesTab = "MaterialEditor.NamedReroutes";
 

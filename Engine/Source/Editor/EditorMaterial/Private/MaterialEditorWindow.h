@@ -85,6 +85,7 @@ class MaterialParameterGroups;
 class MaterialParametersTab;
 class MaterialPinPresenter;
 class MaterialPreview;
+class MaterialPrimitiveDataTab;
 class MaterialStatsListing;
 struct MaterialApplyErrors;
 struct MaterialDiagnosisChange;
@@ -141,12 +142,14 @@ struct MaterialEditorWindowArgs {
 // 머티리얼 편집기 창 내용이다(Docs/Design/MaterialEditor 5.8절 ME1c1 — UE FMaterialEditor의 탭
 // 탭). 독 영역 하나에 Viewport(미리보기 — 6장)·Details(Inspector 세부 공장 — 머티리얼 객체)·
 // Graph(그래프 세션 캔버스)·Palette(9장)·Find Results(10장)·Stats(11장)·
-// Preview Scene Settings(12.5a절)·Parameters·Nodes Overview(13.5절)·Named Reroutes(13.6절) 탭을
+// Preview Scene Settings(12.5a절)·Parameters·Nodes Overview(13.5절)·Named Reroutes·
+// Custom Primitive Data(13.6절) 탭을
 // 등록하고 기본 배치(왼쪽 기둥 0.25 — 위 Viewport·아래 Details 1:1, 가운데 Graph, 오른쪽 옆줄에
 // 접은 Palette· Named Reroutes, Viewport·Graph 탭 줄 숨김, Graph 아래 Stats)로 연다. Find Results는
-// 닫혀 있고, 열면 Stats와 같은 자리다. Preview Scene Settings도 닫혀 있고, 열면 Details와 같은
-// 자리다. Parameters와 Nodes Overview는 Details 뒤에 열려 있다. Release는 캔버스 모델·세부 내용을
-// 놓는다(그 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent 계약). 소유 스레드 전용이다.
+// 닫혀 있고, 열면 Stats와 같은 자리다. Preview Scene Settings와 Custom Primitive Data도 닫혀 있고,
+// 열면 Details와 같은 자리다. Parameters와 Nodes Overview는 Details 뒤에 열려 있다. Release는
+// 캔버스 모델·세부 내용을 놓는다(그 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent 계약).
+// 소유 스레드 전용이다.
 //
 // 클립보드(5.8절 ME1c2b 세부 6): 창이 조각 JSON 문맥(에셋 Registry의 Name pool·Registry·접근
 // 문맥)을 쥐고 캔버스에 OS 클립보드로 단다(출처는 그래프 세션의 에셋 id). 결과 노드는 정의에
@@ -246,6 +249,11 @@ public:
         return parameters_.Get();
     }
 
+    // Custom Primitive Data 탭이다(시험·self-test).
+    MaterialPrimitiveDataTab* PrimitiveData() const noexcept {
+        return primitiveData_.Get();
+    }
+
     // Nodes Overview 탭이다(시험·self-test).
     MaterialOverviewTab* Overview() const noexcept {
         return overview_.Get();
@@ -283,7 +291,8 @@ public:
     // 다음 Update가 진단할지다. 끄는 동안에는 거짓이고, 그 끝이 프레임을 부른다.
     bool NeedsDiagnosis() const noexcept;
 
-    // 다음 Update가 할 일이 있는가다(진단, 노드 그림, Parameters·Nodes Overview·Named Reroutes 탭).
+    // 다음 Update가 할 일이 있는가다(진단, 노드 그림, Parameters·Custom Primitive Data·
+    // Nodes Overview·Named Reroutes 탭).
     bool NeedsFrames() const noexcept;
 
     // 창 명령 목록이다(편집기 셋 — Home·연결선 Curve·Line·Search, 5.8절 ME1c2 세부 3).
@@ -385,6 +394,12 @@ private:
                                     ui::DockManager& area) noexcept;
     void ReleaseParameters() noexcept;
     bool IsShowingParameters() const noexcept;
+    // Custom Primitive Data 탭의 표를 짓는다(MaterialEditorWindowPrimitiveData.cpp).
+    Result<void> BuildPrimitiveData(const MaterialEditorWindowArgs& args) noexcept;
+    Result<void> RegisterPrimitiveData(const SharedPtr<ui::TextShaper>& shaper,
+                                       ui::DockManager& area) noexcept;
+    void ReleasePrimitiveData() noexcept;
+    bool IsShowingPrimitiveData() const noexcept;
     // Nodes Overview 탭의 표를 짓는다(MaterialEditorWindowOverview.cpp).
     Result<void> BuildOverview(const MaterialEditorWindowArgs& args) noexcept;
     Result<void> RegisterOverview(const SharedPtr<ui::TextShaper>& shaper,
@@ -494,6 +509,13 @@ private:
     // 목록에 서고, 끌어 놓으면 같은 색의 사용 노드가 생긴다. 목록과 메뉴를 캡처하고 되돌린다. 읽기
     // 전용이거나 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckReroutes(const PanelSelfCheckContext& context) noexcept;
+    // Custom Primitive Data self-check다(MaterialEditor 13.6절 ME7d3a): 파라미터의 번호가 목록에
+    // 서고, 겹친 번호를 알리고, 켰을 때만 미리보기 메시에 들어간다. 목록과 메뉴를 캡처하고
+    // 되돌린다. 읽기 전용이거나 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckPrimitiveData(const PanelSelfCheckContext& context) noexcept;
+    bool AddPrimitiveDataNodes() noexcept;
+    // 미리보기 메시가 가진 custom primitive data의 수다.
+    usize PreviewPrimitiveDataCount() const noexcept;
     // self-check의 파라미터 노드를 undo 하나로 더하고 그 id를 added에 담는다.
     bool AddParameterNodes(Array<Guid>& added) noexcept;
     // self-check가 머티리얼의 field를 편집 명령으로 바꾼다(undo 하나). field가 없으면 Failed다.
@@ -565,6 +587,9 @@ private:
     UniquePtr<MaterialParameterGroups> parameterGroups_;
     // Parameters 탭이다(nodeAssets_를 쓴다 — Release가 모델을 놓기 전에 멈춘다).
     SharedPtr<MaterialParametersTab> parameters_;
+    // Custom Primitive Data 탭이다(nodeAssets_와 미리보기를 쓴다 — Release가 둘을 놓기 전에
+    // 멈춘다).
+    UniquePtr<MaterialPrimitiveDataTab> primitiveData_;
     // Nodes Overview 탭이다(nodeAssets_를 쓴다 — Release가 모델을 놓기 전에 멈춘다).
     UniquePtr<MaterialOverviewTab> overview_;
     // Named Reroutes 탭이다(Release가 모델을 놓기 전에 멈춘다).

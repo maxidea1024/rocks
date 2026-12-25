@@ -16,8 +16,9 @@ constexpr float MaterialTableCellPadding = 6.0f;
 
 } // namespace
 
-MaterialTableRow::MaterialTableRow(Allocator& allocator, SharedPtr<ui::HeaderRow> header) noexcept
-    : Element(allocator), header_(Move(header)) {
+MaterialTableRow::MaterialTableRow(Allocator& allocator, SharedPtr<ui::HeaderRow> header,
+                                   float height) noexcept
+    : Element(allocator), header_(Move(header)), height_(height) {
 }
 
 MaterialTableRow::~MaterialTableRow() noexcept = default;
@@ -29,7 +30,7 @@ Result<void> MaterialTableRow::AddCell(const SharedPtr<ui::Element>& cell) noexc
 }
 
 Vec2 MaterialTableRow::ComputeDesiredSize(float) const noexcept {
-    return {0.0f, MaterialTableRowHeight};
+    return {0.0f, height_};
 }
 
 Result<void> MaterialTableRow::Arrange(const ui::Geometry& geometry) noexcept {

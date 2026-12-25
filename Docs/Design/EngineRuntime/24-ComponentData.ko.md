@@ -278,6 +278,7 @@ UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUni
 | `ownerNoSee`·`onlyOwnerSee` | 거짓·거짓 | 소유자 시점에서 숨김·소유자만 보임 |
 | `holdout`·`treatAsBackgroundForOcclusion`·`useAsOccluder` | 거짓·거짓·**거짓**(메시 계열이 켠다) | |
 | `renderCustomDepth`·`customDepthStencilValue`·`customDepthStencilWriteMask` | 거짓·0·`Default` | 값은 [0, 255](UE setter clamp — `:5166`) |
+| `customPrimitiveData` | 빈 목록 | 머티리얼이 번호로 읽는 값의 기본값(24.3.10절) |
 | `translucencySortPriority`·`translucencySortDistanceOffset` | 0·0 | |
 | `lightingChannels` | {참, 거짓, 거짓} | |
 | `boundsScale` | 1 | bounds 배율(UE UI 1–10, clamp 없음). 0보다 커야 한다. UE도 메시 계열의 `CalcBounds`만 곱한다(Shape는 쓰지 않는다 — `SkinnedMeshComponent.cpp:2300`) |
@@ -401,7 +402,7 @@ UE `TriggerBase.cpp:12`, `TriggerActors.cpp:20–180`.
 | Shape `ShapeBodySetup`·`bUseArchetypeBodySetup`·`GetCollisionShape`·`CalcBoundingCylinder` | 물리 body(CR16) |
 | Trigger Actor 편집기 sprite·`bCollideWhenPlacing`·Spawn 충돌 처리·`SetCanBeDamaged(false)` | 편집기·물리 질의(CR16)·피해 체계 |
 | `bAffectIndirectLightingWhileHidden`·`bCastDistanceFieldIndirectShadow`·`bLightAsIfStatic`·`OcclusionBoundsSlack`·`bStaticWhenNotMoveable` | 해당 렌더 기능(RS 단계) |
-| `CustomPrimitiveData`·`RuntimeVirtualTextures`·가상 텍스처 필드 | 머티리얼 데이터·가상 텍스처 체계 |
+| `RuntimeVirtualTextures`·가상 텍스처 필드 | 머티리얼 데이터·가상 텍스처 체계 |
 | `bIgnoreRadialImpulse`·`bIgnoreRadialForce`·`MoveIgnoreActors` | 물리(CR16) |
 | Shape `bShouldCollideWhenPlacing`·`bAutoWeld`·`bUseEditorCompositing` | 편집기·물리 body |
 | Mesh 계열(`OverrideMaterials`·`OverlayMaterial`·`StaticMesh`·LOD·WPO·Nanite 플래그) | D2b(24.3.1절) |
@@ -421,3 +422,18 @@ UE `TriggerBase.cpp:12`, `TriggerActors.cpp:20–180`.
 4. Shape 크기 검증·캡슐 반 높이 올림, scaled 값(비균일·음수 scale — 부호가 원래 축에), bounds(회전·비균일 scale·0 scale 축 — UE 식 손계산 대조), 크기만 바꾼 뒤 bounds 갱신.
 5. Trigger Actor root·크기·색·profile, 선언 root(Spawn 전부터 있음·root 교체 뒤 접근자 — PF1e).
 6. 리플렉션 형태(Abstract·base·필드 수)와 저장 왕복.
+
+#### 24.3.10 custom primitive data
+
+머티리얼의 Scalar·Vector Parameter가 "Use Custom Primitive Data"를 켜면 파라미터 값 대신 컴포넌트가 가진 float를 번호로 읽는다(UE `FCustomPrimitiveData`). 머티리얼 인스턴스를 만들지 않고 컴포넌트마다 색이나 수를 다르게 준다.
+
+- 값은 float 36개까지다(UE `NumCustomPrimitiveDataFloats`). 모자란 번호는 0이다.
+- 저장하는 기본값과 실행 중 값이 따로 있다.
+  - 기본값(`customPrimitiveData`)은 Details에서 고치고 저장한다. 이름은 "Custom Primitive Data Defaults"다.
+  - 실행 중 값은 저장하지 않는다. 처음 정할 때 기본값에서 시작한다.
+  - 기본값을 `SetDefaultCustomPrimitiveData`로 고치면 실행 중 값을 버린다(UE와 같다).
+- 상한을 넘는 번호와 비유한 값은 `InvalidArgument`이고 값은 그대로다. UE는 넘는 값을 말없이 버린다.
+- 값이 바뀌면 Render 다시 보내기를 표시한다.
+- 셰이더에 넣는 일과, 파라미터 이름으로 번호를 찾는 함수(UE `SetScalarParameterForCustomPrimitiveData`)는 MaterialEditor 13.6절 ME7d3b에서 한다. 그 전에는 머티리얼이 0을 읽는다.
+
+시험: `Primitive_CustomPrimitiveData`, 저장 왕복은 `Primitive_ReflectionAndSaveRoundTrip`이다.

@@ -154,6 +154,11 @@ public:
     // 오른쪽 아래에 셰이더 수를 보인다("Shaders: N" — 12.5절 MED34). 0이면 지운다.
     void SetShaderCount(uint32 count) noexcept;
 
+    // 미리보기 메시에 custom primitive data를 넣는다(13.6절 MED86 — UE
+    // FMaterialEditor::SetCustomPrimitiveData). 빈 목록이면 뺀다. 메시의 종류를 바꿔도 그대로다.
+    // 실패는 Warning이다. Release 뒤에는 무동작이다.
+    void SetCustomPrimitiveData(Span<const float> values) noexcept;
+
     // 머티리얼 전체 대신 노드 node를 보인다고 알린다(12.5b절 MED52). 보일 내용은 applying의 사본이
     // 정하므로 MaterialApplyFlow::SetViewedNode를 먼저 부른다. banner는 뷰포트 위쪽의 띠에 쓸
     // 글이다. 0과 빈 글이면 머티리얼로 돌아간다. 새 모습이 올 때까지 준비 중이라고 알린다.
@@ -212,6 +217,7 @@ private:
     // 메시 컴포넌트를 돌리고 보이거나 숨긴다.
     Result<void> PlaceMesh() noexcept;
     Result<void> SetSlots(usize first, usize count) noexcept;
+    Result<void> PlacePrimitiveData() noexcept;
     // 고른 슬롯 가운데 changed 비트를 slots 값으로 바꿔 저장하고 메시에 넣는다.
     void ChangeSlots(uint64 changed, uint64 slots) noexcept;
     // 메시에 편집 중인 머티리얼로 보이는 슬롯이 있는가다.
@@ -273,6 +279,8 @@ private:
     AssetId shownAsset_{};
     EditorPreviewMesh mesh_;
     MaterialPreviewChoice choice_{};
+    // 메시에 넣은 custom primitive data다.
+    Array<float> primitiveData_;
     EditedValues edited_{};
     // 화면에 있는 머티리얼의 도메인이다. Live Update가 꺼져 있으면 edited_와 다를 수 있다.
     MaterialDomain shownDomain_ = MaterialDomain::Surface;

@@ -27,7 +27,7 @@ class MaterialTextureList;
 // Nodes Overview 탭의 재료다. document는 머티리얼의 문서다. showNode는 노드 하나를 Details에
 // 보인다(그래프의 선택은 그대로다). 모두 Stop까지 산다.
 struct MaterialOverviewTabArgs {
-    MaterialTextureUsage::Sources sources;
+    MaterialGraphSources sources;
     const EditDocument* document = nullptr;
     SharedPtr<GraphSessionModel> model;
     SharedPtr<ui::TextShaper> shaper;

@@ -642,7 +642,7 @@ TEST(Spline_ReflectionAndSaveRoundTrip) {
         // Component는 에디터 데이터 빌드에 편집 전용 componentLabel 필드가 하나 더 있다
         // (Docs/Design/RocksStrata/47-ComponentTree.ko.md).
         constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
-        CHECK(schema.fields.Size() == 82 + PrimitiveBakeFields + ComponentEditorFields);
+        CHECK(schema.fields.Size() == 83 + PrimitiveBakeFields + ComponentEditorFields);
     }
 
     World& world = *fixture.world;

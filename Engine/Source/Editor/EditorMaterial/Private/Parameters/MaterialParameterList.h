@@ -49,6 +49,8 @@ struct MaterialParameterEntry {
     int32 sortPriority = 0;
     // custom primitive data를 쓰지 않으면 NoPrimitiveDataIndex다.
     int32 primitiveDataIndex = material::NoPrimitiveDataIndex;
+    // 수 값의 기본값이다(Curve Atlas Row는 0이다 — 그 값은 커브 아틀라스의 행 번호다).
+    double defaults[material::MaterialParameterComponents] = {0.0, 0.0, 0.0, 0.0};
 };
 
 // view의 모든 그래프(접은 그래프 포함)에서 파라미터 노드를 문서 순서로 out에 담는다(먼저 비운다).
