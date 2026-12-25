@@ -54,6 +54,14 @@ Result<void> ReportCorruptRenderData(Result<void> failed, uint32 collisionLod,
     return failed;
 }
 
+ComponentBounds ComponentBoundsOf(const Box<double>& box, double sphereRadius) noexcept {
+    ComponentBounds bounds;
+    bounds.origin = (box.min + box.max) * 0.5;
+    bounds.boxExtent = (box.max - box.min) * 0.5;
+    bounds.sphereRadius = sphereRadius;
+    return bounds;
+}
+
 // 충돌 LOD의 충돌 켠 섹션 삼각형을 읽는다(7.1.29절 PH6d1b — UE GetPhysicsTriMeshData). 정점은
 // LOD 위치 전부, 삼각형은 v0·v1을 바꾼 기하 앞면 순서다(쿠킹과 같은
 // ExtractStaticMeshCollisionTriangles — UE bFlipNormals, StaticMesh.cpp:9343).
@@ -498,9 +506,8 @@ Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, const Package* packa
                                     StaticMeshLoadInfo& out) noexcept {
     out.Reset();
     const MeshBounds bounds = StaticMeshExtendedBounds(mesh);
-    out.bounds.origin = (bounds.box.min + bounds.box.max) * 0.5;
-    out.bounds.boxExtent = (bounds.box.max - bounds.box.min) * 0.5;
-    out.bounds.sphereRadius = bounds.sphereRadius;
+    out.bounds = ComponentBoundsOf(bounds.box, bounds.sphereRadius);
+    out.sourceBounds = ComponentBoundsOf(mesh.renderData.box, mesh.renderData.sphereRadius);
     out.materialSlotCount = mesh.materialSlots.Size();
     out.renderLodCount = static_cast<uint32>(mesh.renderData.lods.Size());
     out.complexity = mesh.complexity;
@@ -602,6 +609,7 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
     }
 
     loadedMesh_.bounds = info.bounds;
+    loadedMesh_.sourceBounds = info.sourceBounds;
     loadedMesh_.materialSlotCount = info.materialSlotCount;
     loadedMesh_.renderLodCount = info.renderLodCount;
     loadedMesh_.complexity = info.complexity;

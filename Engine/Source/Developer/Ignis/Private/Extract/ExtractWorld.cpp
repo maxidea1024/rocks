@@ -637,7 +637,18 @@ Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, Obje
 
     // 휘는 메시도 정적 메시의 파생이다.
     if (IsA<SplineMeshComponent>(world, component)) {
-        return CollectNotBaked(state, scope, actor, component, SplineMeshTarget);
+        auto mesh =
+            world.With<SplineMeshComponent>(component, [](SplineMeshComponent& value) noexcept {
+                return value.GetStaticMesh().asset;
+            });
+        if (!mesh) {
+            return Result<void>::Failure(mesh.Error());
+        }
+
+        // 메시를 고르지 않은 컴포넌트는 구울 것이 없다.
+        return mesh.Value().IsNull()
+                   ? Result<void>::Success()
+                   : CollectNotBaked(state, scope, actor, component, SplineMeshTarget);
     }
 
     // ISM은 정적 메시의 파생이다(인스턴스마다 가림 인스턴스 — 14.8.4절 IG3e1).

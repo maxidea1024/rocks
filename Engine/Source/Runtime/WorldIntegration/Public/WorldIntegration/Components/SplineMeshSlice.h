@@ -8,7 +8,7 @@ namespace rocks {
 // 휘는 메시 한 자리의 단면 좌표계다(UE CalcSliceTransform의 결과 —
 // Docs/Design/EngineRuntime 46.3절). axes[i]는 메시 i번 축이 놓이는 컴포넌트 local 방향이다.
 // quaternion 대신 축 벡터 셋을 두는 까닭은 진행 방향과 up이 나란할 때다: 단면의 두 축이 0 벡터가
-// 되어 단면이 한 점으로 줄고, 정점 셰이더와 결과가 같다(ERD210).
+// 되어 단면이 한 점으로 준다. quaternion은 그 값을 나타내지 못한다(ERD210).
 //
 // 사용 예:
 //   const SplineMeshSlice slice = curve.SliceAt(50.0);

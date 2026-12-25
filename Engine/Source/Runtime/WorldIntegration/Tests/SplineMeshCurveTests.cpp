@@ -50,7 +50,7 @@ ComponentBounds BoundsAlong(SplineMeshAxis axis) noexcept {
 SplineMeshCurve CurveOf(const SplineMeshParams& params, bool smooth = false,
                         double boundaryMin = 0.0, double boundaryMax = 0.0) noexcept {
     return SplineMeshCurve(params, Vec3d::UnitZ(), SplineMeshAxis::X, smooth, boundaryMin,
-                           boundaryMax, SlabBounds());
+                           boundaryMax, SlabBounds(), SlabBounds());
 }
 
 bool Near(double value, double expected, double tolerance = Tolerance) noexcept {
@@ -195,10 +195,10 @@ TEST(SplineMesh_StraightCurveKeepsPoints) {
         params.endPos = directions[index] * MeshLength;
         params.startTangent = params.endTangent = params.endPos;
         const SplineMeshCurve curve(params, ups[index], axes[index], false, 0.0, 0.0,
-                                    BoundsAlong(axes[index]));
+                                    BoundsAlong(axes[index]), BoundsAlong(axes[index]));
         CHECK(curve.ForwardAxis() == axes[index]);
         CHECK(curve.MinRatio() == 0.0 && curve.MaxRatio() == 1.0);
-        CHECK(!curve.FlipsWinding());
+        CHECK(!curve.IsMirroredAt(MeshLength * 0.5));
         for (const Vec3d& point : points) {
             CHECK(NearVector(curve.DeformPoint(point), point));
         }
@@ -266,7 +266,7 @@ TEST(SplineMesh_BoundariesAndExtrapolation) {
 TEST(SplineMesh_DegenerateInputsStayFinite) {
     const SplineMeshParams defaults;
     const SplineMeshCurve empty(defaults, Vec3d::UnitZ(), SplineMeshAxis::X, false, 0.0, 0.0,
-                                ComponentBounds{});
+                                ComponentBounds{}, ComponentBounds{});
     CHECK(empty.RatioAlong(30.0) == 0.0);
     CHECK(NearVector(empty.DeformPoint(Vec3d(30.0, 4.0, 5.0)), Vec3d(0.0, 4.0, 5.0)));
 
@@ -277,6 +277,15 @@ TEST(SplineMesh_DegenerateInputsStayFinite) {
     CHECK(NearVector(upright.DeformPoint(Vec3d(50.0, 20.0, 5.0)), Vec3d(0.0, 0.0, 50.0)));
     const Transform placed = upright.SliceAt(50.0).ToTransform();
     CHECK(NearVector(placed.rotation.RotateVector(Vec3d::UnitX()), Vec3d::UnitZ()));
+
+    // 계산 잔차만큼 기운 방향도 나란한 것으로 본다(안쪽 단면만 펼쳐지지 않는다).
+    vertical.endPos.x = 1.0e-13;
+    const SplineMeshCurve leaning = CurveOf(vertical);
+    CHECK(NearVector(leaning.DeformPoint(Vec3d(50.0, 20.0, 5.0)), Vec3d(0.0, 0.0, 50.0)));
+    // 눈에 보이게 기울면 단면이 선다.
+    vertical.endPos.x = 1.0;
+    const Vec3d side = CurveOf(vertical).DeformPoint(Vec3d(50.0, 20.0, 0.0));
+    CHECK(Near((side - CurveOf(vertical).DeformPoint(Vec3d(50.0, 0.0, 0.0))).Length(), 20.0));
 
     SplineMeshParams still;
     still.endPos = still.startTangent = still.endTangent = Vec3d::Zero();
@@ -294,7 +303,7 @@ TEST(SplineMesh_SliceTransformMatchesPoints) {
     for (int32 index = 0; index < RandomCurves; ++index) {
         const SplineMeshAxis axis = axes[index % 3];
         const SplineMeshCurve curve(RandomParams(random), Vec3d::UnitZ(), axis, index % 2 == 0, 0.0,
-                                    0.0, BoundsAlong(axis));
+                                    0.0, BoundsAlong(axis), BoundsAlong(axis));
         const SplineMeshSlice slice = curve.SliceAtRatio(Between(random, 0.0, 1.0));
         const Vec3d local = RandomVector(random, 50.0);
         REQUIRE(NearVector(slice.ToTransform().TransformPoint(local), slice.TransformPoint(local),
@@ -314,7 +323,8 @@ TEST(SplineMesh_MatchesUeFormula) {
         const bool hasBoundaries = index % 4 >= 2;
         const double low = hasBoundaries ? Between(random, -20.0, 40.0) : 0.0;
         const double high = hasBoundaries ? Between(random, 60.0, 120.0) : 0.0;
-        const SplineMeshCurve curve(params, up, axis, smooth, low, high, BoundsAlong(axis));
+        const SplineMeshCurve curve(params, up, axis, smooth, low, high, BoundsAlong(axis),
+                                    BoundsAlong(axis));
         const double first = hasBoundaries ? low : 0.0;
         const double range = hasBoundaries ? high - low : MeshLength;
         const double minT = hasBoundaries ? (0.0 - first) / range : 0.0;
@@ -335,26 +345,56 @@ TEST(SplineMesh_MatchesUeFormula) {
     }
 }
 
-// 단면 배율 하나만 끝까지 음수일 때만 앞뒤가 뒤집힌다.
-TEST(SplineMesh_FlipsWindingWithOneMirroredScale) {
+// 그 자리의 단면 배율 하나만 음수면 거울상이다. 뒤집힌 경계 값은 진행 축을 뒤집으므로 반대가 된다.
+TEST(SplineMesh_MirroredWhereOneScaleIsNegative) {
     struct Case {
         Vec2d start;
         Vec2d end;
-        bool flips;
+        // 메시의 앞(10 cm)과 뒤(90 cm)다.
+        bool front;
+        bool back;
     };
 
     const Case cases[] = {
-        {Vec2d(1.0, 1.0), Vec2d(2.0, 3.0), false},   {Vec2d(-1.0, 1.0), Vec2d(-2.0, 1.0), true},
-        {Vec2d(1.0, -1.0), Vec2d(1.0, -0.5), true},  {Vec2d(-1.0, -1.0), Vec2d(-1.0, -1.0), false},
-        {Vec2d(-1.0, 1.0), Vec2d(1.0, 1.0), false},  {Vec2d(-1.0, 1.0), Vec2d(1.0, -1.0), false},
-        {Vec2d(-1.0, 1.0), Vec2d(-1.0, 0.0), false},
+        {Vec2d(1.0, 1.0), Vec2d(2.0, 3.0), false, false},
+        {Vec2d(-1.0, 1.0), Vec2d(-2.0, 1.0), true, true},
+        {Vec2d(1.0, -1.0), Vec2d(1.0, -0.5), true, true},
+        {Vec2d(-1.0, -1.0), Vec2d(-1.0, -1.0), false, false},
+        // 가운데서 뒤집히는 메시다.
+        {Vec2d(-1.0, 1.0), Vec2d(1.0, 1.0), true, false},
+        {Vec2d(-1.0, 1.0), Vec2d(1.0, -1.0), true, true},
+        // 끝이 뾰족한 메시다.
+        {Vec2d(-1.0, 1.0), Vec2d(-1.0, 0.0), true, true},
     };
     for (const Case& entry : cases) {
         SplineMeshParams params;
         params.startScale = entry.start;
         params.endScale = entry.end;
-        CHECK(CurveOf(params).FlipsWinding() == entry.flips);
+        const SplineMeshCurve curve = CurveOf(params);
+        CHECK(curve.IsMirroredAt(10.0) == entry.front && curve.IsMirroredAt(90.0) == entry.back);
+        // 거꾸로 따라가므로 메시의 앞이 곡선의 뒤에 놓인다.
+        const SplineMeshCurve reversed = CurveOf(params, false, MeshLength, 0.0);
+        CHECK(reversed.IsMirroredAt(10.0) != entry.back);
+        CHECK(reversed.IsMirroredAt(90.0) != entry.front);
     }
+}
+
+// bounds 확장이 있는 메시는 확장하지 않은 상자로 곡선에 맞고, 휜 상자의 단면만 커진다.
+TEST(SplineMesh_FitsSourceBounds) {
+    ComponentBounds extended = SlabBounds();
+    extended.origin.x = MeshLength;
+    extended.boxExtent = Vec3d(MeshLength, MeshHalfWidth + 7.0, MeshHalfHeight);
+    const SplineMeshCurve curve(SplineMeshParams(), Vec3d::UnitZ(), SplineMeshAxis::X, false, 0.0,
+                                0.0, extended, SlabBounds());
+    CHECK(Near(curve.RatioAlong(MeshLength), 1.0));
+    const ComponentBounds bounds = curve.DeformBounds();
+    CHECK(NearVector(bounds.origin, Vec3d(MeshLength * 0.5, 0.0, 0.0)));
+    CHECK(
+        NearVector(bounds.boxExtent, Vec3d(MeshLength * 0.5, MeshHalfWidth + 7.0, MeshHalfHeight)));
+    // 경계 값의 범위도 확장하지 않은 상자로 잰다.
+    const SplineMeshCurve bounded(SplineMeshParams(), Vec3d::UnitZ(), SplineMeshAxis::X, false,
+                                  25.0, 75.0, extended, SlabBounds());
+    CHECK(Near(bounded.MinRatio(), -0.5) && Near(bounded.MaxRatio(), 1.5));
 }
 
 // 휜 상자: 곧으면 메시 상자 그대로이고, 접선이 대칭인 활의 꼭대기(ERD211)와 S자의 두 극값이 든다.

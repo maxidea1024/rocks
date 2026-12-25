@@ -2,7 +2,6 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/VectorUtility.h>
-#include <World/ComponentValueChecks.h>
 #include <WorldIntegration/Components/SplineMeshCurve.h>
 
 // 휘는 메시의 변형 계산이다(Docs/Design/EngineRuntime 46.3·46.5절 — UE
@@ -13,6 +12,15 @@ namespace {
 
 // 경계 값 둘과 메시 두께를 같다고 보는 차이다(UE IsNearlyEqual·UE_SMALL_NUMBER, cm).
 constexpr double SplineMeshNearlyEqual = 1.0e-8;
+// 길이 제곱이 이보다 작은 벡터는 방향이 없다고 본다(UE GetSafeNormal·UE_SMALL_NUMBER). 0만 거르면
+// up과 거의 나란한 방향의 단면이 계산 잔차의 방향으로 펼쳐진다.
+constexpr double SplineMeshMinSquaredLength = 1.0e-8;
+
+Vec3d SplineSafeNormal(const Vec3d& value) noexcept {
+    const double squared = Dot(value, value);
+    return squared < SplineMeshMinSquaredLength ? Vec3d::Zero()
+                                                : value * (1.0 / math::Sqrt(squared));
+}
 
 double SplineAxisValue(const Vec3d& value, SplineMeshAxis axis) noexcept {
     return axis == SplineMeshAxis::X ? value.x : (axis == SplineMeshAxis::Y ? value.y : value.z);
@@ -103,10 +111,11 @@ Transform SplineMeshSlice::ToTransform() const noexcept {
 
 SplineMeshCurve::SplineMeshCurve(const SplineMeshParams& params, const Vec3d& upDir,
                                  SplineMeshAxis axis, bool smooth, double boundaryMin,
-                                 double boundaryMax, const ComponentBounds& meshBounds) noexcept
+                                 double boundaryMax, const ComponentBounds& meshBounds,
+                                 const ComponentBounds& sourceBounds) noexcept
     : params_(params), upDir_(upDir), meshBounds_(meshBounds), axis_(axis), smooth_(smooth) {
-    const double center = SplineAxisValue(meshBounds.origin, axis);
-    const double extent = SplineAxisValue(meshBounds.boxExtent, axis);
+    const double center = SplineAxisValue(sourceBounds.origin, axis);
+    const double extent = SplineAxisValue(sourceBounds.boxExtent, axis);
     low_ = center - extent;
     range_ = 2.0 * extent;
     if (math::Abs(boundaryMax - boundaryMin) <= SplineMeshNearlyEqual) {
@@ -127,20 +136,26 @@ double SplineMeshCurve::RatioAlong(double distance) const noexcept {
     return math::Abs(range_) <= SplineMeshNearlyEqual ? 0.0 : (distance - low_) / range_;
 }
 
+double SplineMeshCurve::BlendAt(double ratio) const noexcept {
+    const double unit = math::Clamp(ratio, 0.0, 1.0);
+    return smooth_ ? unit * unit * (3.0 - 2.0 * unit) : ratio;
+}
+
+Vec2d SplineMeshCurve::ScaleAt(double ratio) const noexcept {
+    return params_.startScale + (params_.endScale - params_.startScale) * BlendAt(ratio);
+}
+
 SplineMeshSlice SplineMeshCurve::SliceAtRatio(double ratio) const noexcept {
     const SplineTangentTerms terms(params_);
     const double inside = math::Clamp(ratio, minRatio_, maxRatio_);
     const Vec3d tangent = terms.At(inside);
     const Vec3d position = SplinePositionAt(params_, inside) + tangent * (ratio - inside);
-    const Vec3d forward = component_checks::SafeNormal(tangent);
-    const Vec3d baseRight = component_checks::SafeNormal(Cross(upDir_, forward));
-    const Vec3d baseUp = component_checks::SafeNormal(Cross(forward, baseRight));
-
-    // roll·배율·offset은 0과 1 밖에서도 직선으로 잇는다(smoothstep은 스스로 자른다 — UE와 같다).
-    const double unit = math::Clamp(ratio, 0.0, 1.0);
-    const double blend = smooth_ ? unit * unit * (3.0 - 2.0 * unit) : ratio;
+    const Vec3d forward = SplineSafeNormal(tangent);
+    const Vec3d baseRight = SplineSafeNormal(Cross(upDir_, forward));
+    const Vec3d baseUp = SplineSafeNormal(Cross(forward, baseRight));
+    const double blend = BlendAt(ratio);
     const Vec2d offset = params_.startOffset + (params_.endOffset - params_.startOffset) * blend;
-    const Vec2d scale = params_.startScale + (params_.endScale - params_.startScale) * blend;
+    const Vec2d scale = ScaleAt(ratio);
     const double roll = params_.startRoll + (params_.endRoll - params_.startRoll) * blend;
     const double sine = math::Sin(roll);
     const double cosine = math::Cos(roll);
@@ -216,10 +231,10 @@ ComponentBounds SplineMeshCurve::DeformBounds() const noexcept {
     return bounds;
 }
 
-bool SplineMeshCurve::FlipsWinding() const noexcept {
-    const Vec2d& start = params_.startScale;
-    const Vec2d& end = params_.endScale;
-    return start.x * end.x > 0.0 && start.y * end.y > 0.0 && start.x * start.y < 0.0;
+bool SplineMeshCurve::IsMirroredAt(double distance) const noexcept {
+    const Vec2d scale = ScaleAt(RatioAlong(distance));
+    const double sign = scale.x * scale.y;
+    return range_ < 0.0 ? sign > 0.0 : sign < 0.0;
 }
 
 } // namespace rocks

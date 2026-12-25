@@ -38,6 +38,7 @@ struct StaticMeshLoadInfo {
     // 값을 비운다(할당기는 그대로).
     void Reset() noexcept {
         bounds = ComponentBounds{};
+        sourceBounds = ComponentBounds{};
         materialSlotCount = 0;
         collisionElements.Clear();
         complexity = CollisionComplexity::Default;
@@ -56,6 +57,10 @@ struct StaticMeshLoadInfo {
 
     // 메시 지역 공간의 확장 bounds다(UE GetBounds = ExtendedBounds — 원점·extent·반지름, cm).
     ComponentBounds bounds{};
+    // 에셋의 bounds 확장을 더하지 않은 LOD 0의 상자다(UE LODResources[0].SourceMeshBounds). 메시를
+    // 길이에 맞춰 놓는 계산이 쓴다: 확장한 상자로 맞추면 이웃 메시와 틈이 벌어진다(Docs/Design/
+    // EngineRuntime 46.3절).
+    ComponentBounds sourceBounds{};
     // 메시 머티리얼 슬롯 수다.
     usize materialSlotCount = 0;
 

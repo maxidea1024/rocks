@@ -104,7 +104,7 @@ struct SplineMeshWorld {
         CHECK(modules.Unregister().IsOk());
     }
 
-    // 새 Actor에 휘는 메시를 붙인다. 충돌은 모두 막는다.
+    // 새 Actor에 휘는 메시를 붙인다. 충돌은 모두 막고, 게임 중에 메시를 정할 수 있게 Movable이다.
     ObjectHandle Add() noexcept {
         auto spawned = world->SpawnActor<StaticMeshActor>();
         if (!spawned) {
@@ -118,6 +118,7 @@ struct SplineMeshWorld {
 
         auto blocking =
             world->With<SplineMeshComponent>(added.Value(), [](SplineMeshComponent& mesh) noexcept {
+                mesh.SetMobility(ComponentMobility::Movable);
                 return mesh.SetCollisionProfileName(StringView("BlockAll"));
             });
         return blocking ? added.Value() : ObjectHandle{};
@@ -137,6 +138,7 @@ inline bool MakeSlabInfo(Allocator& allocator, bool box, bool triangles,
     info.bounds.origin = Vec3d(SlabLength * 0.5, 0.0, 0.0);
     info.bounds.boxExtent = Vec3d(SlabLength * 0.5, SlabHalfWidth, SlabHalfHeight);
     info.bounds.sphereRadius = info.bounds.boxExtent.Length();
+    info.sourceBounds = info.bounds;
     if (box) {
         BodyShapeElement element = BodyShapeElement::Box(info.bounds.boxExtent);
         element.center = info.bounds.origin;

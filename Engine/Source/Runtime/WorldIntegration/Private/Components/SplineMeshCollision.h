@@ -22,8 +22,8 @@ Result<void> BendCollisionElements(const SplineMeshCurve& curve,
                                    Span<const BodyShapeElement> elements, bool allowHulls,
                                    Array<BodyShapeElement>& out, usize& skipped) noexcept;
 
-// 삼각형 메시의 정점을 휜 사본이다. 단면이 뒤집히는 곡선이면 삼각형 순서를 바꿔 바깥이 앞면으로
-// 남는다. 오류: 할당 실패.
+// 삼각형 메시의 정점을 휜 사본이다. 거울상이 되는 자리(IsMirroredAt)의 삼각형은 순서를 바꿔
+// 바깥이 앞면으로 남는다. 자리는 삼각형 중심으로 정한다. 오류: 할당 실패.
 Result<SharedPtr<TriangleMeshData>> BendTriangleMesh(const SplineMeshCurve& curve,
                                                      const TriangleMeshData& mesh,
                                                      Allocator& allocator) noexcept;

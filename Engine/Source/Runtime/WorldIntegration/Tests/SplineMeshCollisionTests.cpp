@@ -35,7 +35,8 @@ ComponentBounds SlabBox() noexcept {
 }
 
 SplineMeshCurve SlabCurve(const SplineMeshParams& params) noexcept {
-    return SplineMeshCurve(params, Vec3d::UnitZ(), SplineMeshAxis::X, false, 0.0, 0.0, SlabBox());
+    return SplineMeshCurve(params, Vec3d::UnitZ(), SplineMeshAxis::X, false, 0.0, 0.0, SlabBox(),
+                           SlabBox());
 }
 
 // +Y로 꺾고 단면 배율이 (2, 3)인 곧은 곡선이다. 메시 +X가 +Y로, +Y가 −X로 간다.
@@ -198,6 +199,20 @@ TEST(SplineMesh_BendsTriangles) {
     auto flipped = BendTriangleMesh(SlabCurve(mirrored), source, allocator);
     REQUIRE(flipped);
     CHECK(facesUp(*flipped.Value()));
+
+    // 끝이 뾰족한 메시와 거꾸로 따라가는 메시도 위가 앞면이다. 끝점의 삼각형은 폭이 남는다.
+    mirrored.endScale = Vec2d(0.1, 1.0);
+    mirrored.startScale = Vec2d(1.0, 1.0);
+    const SplineMeshCurve reversed(mirrored, Vec3d::UnitZ(), SplineMeshAxis::X, false, SlabLength,
+                                   0.0, SlabBox(), SlabBox());
+    auto backward = BendTriangleMesh(reversed, source, allocator);
+    REQUIRE(backward);
+    CHECK(facesUp(*backward.Value()));
+    mirrored.startScale = Vec2d(-1.0, 1.0);
+    mirrored.endScale = Vec2d(-0.1, 1.0);
+    auto pointed = BendTriangleMesh(SlabCurve(mirrored), source, allocator);
+    REQUIRE(pointed);
+    CHECK(facesUp(*pointed.Value()));
     CHECK(flipped.Value()->materialSlots[3] == 3u);
 }
 
@@ -275,7 +290,8 @@ TEST(SplineMesh_TracesHitBentRoad) {
     CHECK(!TraceDown(world, 450.0, true, hit) && !TraceDown(world, 450.0, false, hit));
 }
 
-// 뒤집은 단면의 도로도 위에서 맞는다(한 면 삼각형이라 순서를 바꾸지 않으면 뚫린다).
+// 뒤집은 단면의 도로와 거꾸로 따라가는 도로도 위에서 맞는다(한 면 삼각형이라 순서를 바꾸지 않으면
+// 뚫린다).
 TEST(SplineMesh_MirroredRoadStaysSolid) {
     SplineMeshWorld scene;
     REQUIRE(scene.started);
@@ -289,6 +305,14 @@ TEST(SplineMesh_MirroredRoadStaysSolid) {
     }));
     REQUIRE(scene.world->Tick(1.0 / 60.0));
     HitResult hit;
+    REQUIRE(TraceDown(*scene.world, 450.0, true, hit));
+    CHECK(hit.impactPoint.z > 490.0 && hit.impactPoint.z < 496.0);
+
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [&](SplineMeshComponent& mesh) noexcept {
+        CHECK(mesh.SetSpline(ArchParams()));
+        CHECK(mesh.SetSplineBoundaries(static_cast<float>(SlabLength), 0.0f));
+    }));
+    REQUIRE(scene.world->Tick(1.0 / 60.0));
     REQUIRE(TraceDown(*scene.world, 450.0, true, hit));
     CHECK(hit.impactPoint.z > 490.0 && hit.impactPoint.z < 496.0);
 }
@@ -313,6 +337,24 @@ TEST(SplineMesh_BodyGeometryFollowsMesh) {
         // 단순/복잡 규칙은 정적 메시와 같다.
         CHECK(both.View()[0].simpleQuery && !both.View()[0].complexQuery);
         CHECK(!both.View()[1].simpleQuery && both.View()[1].complexQuery);
+        for (const CollisionComplexity complexity :
+             {CollisionComplexity::ComplexAsSimple, CollisionComplexity::SimpleAsComplex}) {
+            StaticMeshLoadInfo info(scene.allocator);
+            REQUIRE(MakeSlabInfo(scene.allocator, true, true, info));
+            info.complexity = complexity;
+            REQUIRE(mesh.ApplyLoadedMeshInfo(SlabAsset, info));
+            BodyGeometry ruled(scene.allocator);
+            REQUIRE(primitive.BuildBodyGeometry(ruled));
+            REQUIRE(!ruled.IsEmpty());
+            const bool usesTriangles = complexity == CollisionComplexity::ComplexAsSimple;
+            for (const BodyShapeElement& element : ruled.View()) {
+                const bool isTriangles = element.kind == BodyGeometryKind::TriangleMesh;
+                // 고른 형상이 단순과 복잡 질의를 모두 받는다.
+                if (isTriangles == usesTriangles) {
+                    CHECK(element.simpleQuery && element.complexQuery);
+                }
+            }
+        }
 
         REQUIRE(ApplySlab(mesh, scene.allocator, true, false, OtherAsset));
         BodyGeometry simple(scene.allocator);

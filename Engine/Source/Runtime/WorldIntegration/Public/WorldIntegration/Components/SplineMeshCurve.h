@@ -17,7 +17,7 @@ namespace rocks {
 //
 // 사용 예:
 //   const SplineMeshCurve curve(params, Vec3d::UnitZ(), SplineMeshAxis::X, false, 0.0, 0.0,
-//                               meshBounds);
+//                               info.bounds, info.sourceBounds);
 //   const Vec3d bent = curve.DeformPoint(vertex);
 class ROCKS_WORLDINTEGRATION_API SplineMeshCurve {
 public:
@@ -27,11 +27,13 @@ public:
 
     // 인자: params는 양 끝 값, upDir은 단면의 위쪽을 정하는 local 단위 벡터, axis는 메시의 진행 축,
     // smooth는 roll·배율·offset을 smoothstep으로 잇는지, boundaryMin·boundaryMax는 곡선 0과 1에
-    // 놓을 메시 진행 축 값(cm, 둘이 같으면 meshBounds의 양 끝), meshBounds는 메시 local 상자다.
+    // 놓을 메시 진행 축 값(cm, 둘이 같으면 sourceBounds의 양 끝)이다. meshBounds는 휜 상자의 단면이
+    // 되는 메시 상자이고(bounds 확장 포함), sourceBounds는 메시를 곡선에 맞추는 상자다(확장 없음).
     // 값은 모두 유한해야 한다(NaN은 그대로 퍼진다).
     SplineMeshCurve(const SplineMeshParams& params, const Vec3d& upDir, SplineMeshAxis axis,
                     bool smooth, double boundaryMin, double boundaryMax,
-                    const ComponentBounds& meshBounds) noexcept;
+                    const ComponentBounds& meshBounds,
+                    const ComponentBounds& sourceBounds) noexcept;
 
     SplineMeshAxis ForwardAxis() const noexcept {
         return axis_;
@@ -40,7 +42,7 @@ public:
     // 메시 진행 축 값(cm)이 놓이는 곡선 자리다(0 = 시작, 1 = 끝). 메시 두께가 0이면 0이다.
     double RatioAlong(double distance) const noexcept;
 
-    // 메시 상자가 차지하는 곡선 자리의 범위다. 경계 값이 없으면 [0, 1]이다.
+    // 맞춤 상자가 차지하는 곡선 자리의 범위다. 경계 값이 없으면 [0, 1]이다.
     double MinRatio() const noexcept {
         return minRatio_;
     }
@@ -64,11 +66,16 @@ public:
     // 곡선의 x·y·z 극값 자리에 놓고 감싼다. 두 극값 사이에서 단면이 돌거나 커지는 몫은 들지 않는다.
     ComponentBounds DeformBounds() const noexcept;
 
-    // 휜 표면의 앞뒤가 뒤집히는지다: 두 단면 배율이 끝까지 부호를 지키고 곱이 음수다. 삼각형 순서를
-    // 바꿔야 바깥이 앞면으로 남는다.
-    bool FlipsWinding() const noexcept;
+    // 메시 진행 축 값(cm)의 자리에서 메시가 거울상이 되는지다. 단면 배율 하나만 음수이거나, 경계
+    // 값이 뒤집혀 메시가 곡선을 거꾸로 따라가면 그렇다(둘 다면 아니다). 그 자리의 삼각형은 순서를
+    // 바꿔야 바깥이 앞면으로 남는다. 배율이 바뀌는 메시는 자리마다 다를 수 있다.
+    bool IsMirroredAt(double distance) const noexcept;
 
 private:
+    // 양 끝 값을 잇는 비율이다. 0과 1 밖에서도 직선으로 잇고 smoothstep은 스스로 자른다(UE와 같다).
+    double BlendAt(double ratio) const noexcept;
+    Vec2d ScaleAt(double ratio) const noexcept;
+
     SplineMeshParams params_;
     Vec3d upDir_;
     ComponentBounds meshBounds_;

@@ -285,9 +285,15 @@ Result<SharedPtr<TriangleMeshData>> BendTriangleMesh(const SplineMeshCurve& curv
         (void)bent.vertices.TryPushBack(curve.DeformPoint(vertex));
     }
 
-    if (curve.FlipsWinding()) {
-        for (usize first = 0; first + TriangleMeshIndicesPerTriangle <= bent.indices.Size();
-             first += TriangleMeshIndicesPerTriangle) {
+    const SplineMeshAxis axis = curve.ForwardAxis();
+    for (usize first = 0; first + TriangleMeshIndicesPerTriangle <= bent.indices.Size();
+         first += TriangleMeshIndicesPerTriangle) {
+        double forward = 0.0;
+        for (usize corner = 0; corner < TriangleMeshIndicesPerTriangle; ++corner) {
+            forward += SplineForwardValue(mesh.vertices[mesh.indices[first + corner]], axis);
+        }
+
+        if (curve.IsMirroredAt(forward / static_cast<double>(TriangleMeshIndicesPerTriangle))) {
             const uint32 second = bent.indices[first + 1];
             bent.indices[first + 1] = bent.indices[first + 2];
             bent.indices[first + 2] = second;

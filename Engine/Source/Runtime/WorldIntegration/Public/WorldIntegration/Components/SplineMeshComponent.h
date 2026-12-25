@@ -21,14 +21,18 @@ namespace rocks {
 // 규약:
 // - setter는 잘못된 값(비유한 등)이면 InvalidArgument이고 바꾸지 않는다. 같은 값이면 아무것도 하지
 //   않는다.
-// - 마지막 인자가 Later면 값만 바뀌고 UpdateMesh()가 한 번에 반영한다. 여러 값을 바꿀 때는
-//   SetSpline 하나가 더 간단하다.
+// - 마지막 인자가 Later면 값만 바뀌고 UpdateMesh()가 한 번에 반영한다. 그 사이에 다른 이유로 다시
+//   만든 상태에는 새 값이 일부 들 수 있으므로 같은 틱 안에 부른다. 여러 값을 바꿀 때는 SetSpline
+//   하나가 더 간단하다.
 // - 기본 mobility는 Static이고 기본 충돌은 NoCollision이다. 도로처럼 밟는 메시는 충돌 profile을
 //   고른다.
+// - 게임이 시작된 뒤 Static 컴포넌트는 메시를 바꿀 수 없다(StaticMeshComponent와 같다). 실행 중에
+//   만들어 메시를 정하려면 Movable로 바꾼다. 곡선 값은 mobility와 관계없이 바꿀 수 있다.
 //
 // 사용 예:
 //   auto made = world.AddComponent<SplineMeshComponent>(actor);
 //   (void)world.With<SplineMeshComponent>(made.Value(), [&](SplineMeshComponent& road) noexcept {
+//       road.SetMobility(ComponentMobility::Movable);
 //       SplineMeshParams params;
 //       params.endPos = Vec3d(1000.0, 300.0, 0.0);
 //       params.startTangent = params.endTangent = Vec3d(1000.0, 0.0, 0.0);
@@ -160,6 +164,9 @@ protected:
     Result<void> OnRegister() noexcept override;
 
 private:
+    // 저장 데이터처럼 값을 곧바로 넣는 시험용이다.
+    friend struct SplineMeshTestAccess;
+
     // 값을 바꾼 setter의 끝이다.
     void NoteChange(SplineMeshUpdate update) noexcept;
     // 곡선 필드 직접 쓰기의 Apply다(인스펙터·prefab override·undo — 46.4절).

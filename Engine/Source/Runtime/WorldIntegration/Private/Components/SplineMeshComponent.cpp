@@ -233,11 +233,12 @@ void SplineMeshComponent::UpdateMesh() noexcept {
 }
 
 SplineMeshCurve SplineMeshComponent::Curve() const noexcept {
-    const ComponentBounds bounds =
-        HasLoadedMeshInfo() ? LoadedMeshInfo().bounds : ComponentBounds{};
-    return SplineMeshCurve(splineParams_, splineUpDir_, forwardAxis_, smoothInterpRollScale_,
-                           static_cast<double>(splineBoundaryMin_),
-                           static_cast<double>(splineBoundaryMax_), bounds);
+    const bool loaded = HasLoadedMeshInfo();
+    const ComponentBounds none;
+    return SplineMeshCurve(
+        splineParams_, splineUpDir_, forwardAxis_, smoothInterpRollScale_,
+        static_cast<double>(splineBoundaryMin_), static_cast<double>(splineBoundaryMax_),
+        loaded ? LoadedMeshInfo().bounds : none, loaded ? LoadedMeshInfo().sourceBounds : none);
 }
 
 // --- 필드 직접 변경 ---

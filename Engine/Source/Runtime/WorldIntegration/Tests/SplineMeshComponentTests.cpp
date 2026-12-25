@@ -11,6 +11,18 @@
 
 // 휘는 메시 컴포넌트의 값·bounds·저장 시험이다(Docs/Design/EngineRuntime 46.10절 시험 2·3·6).
 using namespace rocks;
+
+namespace rocks {
+
+// 저장 데이터처럼 setter를 거치지 않고 값을 넣는다.
+struct SplineMeshTestAccess {
+    static void LoadParams(SplineMeshComponent& mesh, const SplineMeshParams& params) noexcept {
+        mesh.splineParams_ = params;
+    }
+};
+
+} // namespace rocks
+
 namespace spline_mesh_component_tests_file {
 
 namespace {
@@ -170,10 +182,123 @@ TEST(SplineMesh_BoundsFollowSpline) {
         CHECK(NearVector(mesh.Bounds().boxExtent, arched.boxExtent * 2.0));
         CHECK(NearVector(mesh.Bounds().origin, arched.origin));
         CHECK(mesh.SetBoundsScale(1.0f));
-        mesh.SetMobility(ComponentMobility::Movable);
         CHECK(mesh.SetRelativeLocation(Vec3d(0.0, 0.0, 50.0)));
         CHECK(NearVector(mesh.Bounds().origin, arched.origin + Vec3d(0.0, 0.0, 50.0)));
+        // Z로 90° 돌리면 길이가 Y를 따른다.
+        CHECK(mesh.SetRelativeLocation(Vec3d::Zero()));
+        CHECK(mesh.SetRelativeRotation(Rotator<double>(0.0, 90.0, 0.0).ToQuaternion()));
+        CHECK(NearVector(mesh.Bounds().boxExtent,
+                         Vec3d(arched.boxExtent.y, arched.boxExtent.x, arched.boxExtent.z)));
+        CHECK(NearVector(mesh.Bounds().origin,
+                         Vec3d(-arched.origin.y, arched.origin.x, arched.origin.z)));
     }));
+}
+
+// 에셋의 bounds 확장은 휜 상자의 단면만 키운다. 맞춤은 확장하지 않은 상자라 메시가 구간을 꽉
+// 채운다.
+TEST(SplineMesh_BoundsExtensionKeepsFit) {
+    SplineMeshWorld scene;
+    REQUIRE(scene.started);
+    const ObjectHandle handle = scene.Add();
+    REQUIRE(!handle.IsNull());
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [&](SplineMeshComponent& mesh) noexcept {
+        REQUIRE(ApplySlab(mesh, scene.allocator, true, false));
+        StaticMeshLoadInfo info(scene.allocator);
+        REQUIRE(MakeSlabInfo(scene.allocator, true, false, info));
+        // +X로 100, 위아래로 15를 더한 상자다.
+        info.bounds.origin.x = SlabLength;
+        info.bounds.boxExtent.x = SlabLength;
+        info.bounds.boxExtent.z = SlabHalfHeight + 15.0;
+        REQUIRE(mesh.ApplyLoadedMeshInfo(SlabAsset, info));
+        CHECK(mesh.Curve().RatioAlong(SlabLength) == 1.0);
+        CHECK(NearVector(mesh.Curve().DeformPoint(Vec3d(SlabLength, 0.0, 0.0)),
+                         Vec3d(SlabLength, 0.0, 0.0)));
+        CHECK(NearVector(mesh.Bounds().boxExtent,
+                         Vec3d(SlabLength * 0.5, SlabHalfWidth, SlabHalfHeight + 15.0)));
+    }));
+}
+
+// 곡선의 나머지 값(up, 진행 축, 경계, smoothstep)도 각각 bounds와 body를 새로 만든다.
+TEST(SplineMesh_EveryCurveValueUpdatesState) {
+    SplineMeshWorld scene;
+    REQUIRE(scene.started);
+    const ObjectHandle handle = scene.Add();
+    REQUIRE(!handle.IsNull());
+    SplineMeshParams params = ArchParams();
+    params.endScale = Vec2d(3.0, 1.0);
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [&](SplineMeshComponent& mesh) noexcept {
+        CHECK(ApplySlab(mesh, scene.allocator, true, false));
+        return mesh.SetSpline(params);
+    }));
+    struct State {
+        ComponentBounds bounds;
+        PhysicsBodyHandle body;
+    };
+    const auto read = [&]() noexcept {
+        CHECK(scene.world->Tick(1.0 / 60.0));
+        State state;
+        CHECK(
+            scene.world->With<SplineMeshComponent>(handle, [&](SplineMeshComponent& mesh) noexcept {
+                state.bounds = mesh.Bounds();
+                state.body = mesh.PhysicsBody();
+            }));
+        return state;
+    };
+    const auto checkChanged = [&](State& last, bool movesBounds) noexcept {
+        const State now = read();
+        CHECK(!now.body.IsNull() && !(now.body == last.body));
+        CHECK((now.bounds.boxExtent == last.bounds.boxExtent) != movesBounds);
+        last = now;
+    };
+    const auto change = [&](auto&& apply) noexcept {
+        CHECK(scene.world->With<SplineMeshComponent>(handle, apply));
+    };
+    State last = read();
+    change([](SplineMeshComponent& mesh) noexcept { CHECK(mesh.SetSplineUpDir(Vec3d::UnitY())); });
+    checkChanged(last, true);
+    change([](SplineMeshComponent& mesh) noexcept { mesh.SetForwardAxis(SplineMeshAxis::Y); });
+    checkChanged(last, true);
+    change(
+        [](SplineMeshComponent& mesh) noexcept { CHECK(mesh.SetSplineBoundaries(-60.0f, 30.0f)); });
+    checkChanged(last, true);
+    // smoothstep은 양 끝의 값을 바꾸지 않아 상자는 같을 수 있다. body는 새로 만든다.
+    change([](SplineMeshComponent& mesh) noexcept { mesh.SetSmoothInterpRollScale(true); });
+    const State smoothed = read();
+    CHECK(!smoothed.body.IsNull() && !(smoothed.body == last.body));
+}
+
+// 저장된 잘못된 값은 등록할 때 고친다. 저장 데이터는 setter를 거치지 않는다.
+TEST(SplineMesh_RegisterRepairsSavedValues) {
+    SplineWarningCounter repairs("(SplineMeshValue)");
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(repairs));
+    LogInstallScope installed(logs);
+
+    SplineMeshWorld scene;
+    REQUIRE(scene.started);
+    auto actor = scene.world->SpawnActor<StaticMeshActor>();
+    REQUIRE(actor);
+    auto added = scene.world->AddComponentDeferred<SplineMeshComponent>(actor.Value());
+    REQUIRE(added);
+    REQUIRE(scene.world->With<SplineMeshComponent>(added.Value(),
+                                                   [](SplineMeshComponent& mesh) noexcept {
+                                                       SplineMeshParams bad;
+                                                       bad.endPos = Vec3d(300.0, 0.0, 0.0);
+                                                       bad.endRoll = Infinite;
+                                                       SplineMeshTestAccess::LoadParams(mesh, bad);
+                                                   }));
+    REQUIRE(scene.world->FinishAddingComponent(added.Value()));
+    REQUIRE(logs.Pump());
+    CHECK(repairs.warnings == 1u);
+    REQUIRE(scene.world->With<SplineMeshComponent>(added.Value(),
+                                                   [](SplineMeshComponent& mesh) noexcept {
+                                                       CHECK(mesh.GetSpline().endRoll == 0.0);
+                                                       CHECK(mesh.GetSpline().endPos.x == 300.0);
+                                                   }));
 }
 
 // 같은 값을 다시 넣으면 물리 body를 다시 만들지 않는다. 다른 값이면 만든다. Later로 남긴 변경은
@@ -281,6 +406,7 @@ TEST(SplineMesh_SaveRoundTrip) {
     params.endOffset = Vec2d(-3.0, 8.0);
     params.polyteClusterBoundsScale = 1.5f;
     REQUIRE(world.With<SplineMeshComponent>(added.Value(), [&](SplineMeshComponent& mesh) noexcept {
+        mesh.SetMobility(ComponentMobility::Movable);
         REQUIRE(ApplySlab(mesh, scene.allocator, true, false));
         CHECK(mesh.SetSpline(params));
         CHECK(mesh.SetSplineUpDir(Vec3d::UnitY()));
@@ -347,6 +473,7 @@ TEST(SplineMesh_HasNoRenderStateYet) {
     REQUIRE(bent);
     REQUIRE(
         rig.world->With<SplineMeshComponent>(bent.Value(), [&](SplineMeshComponent& mesh) noexcept {
+            mesh.SetMobility(ComponentMobility::Movable);
             return ApplySlab(mesh, rig.allocator, true, false);
         }));
     CHECK(rig.world->Tick(1.0 / 60.0));
