@@ -36,6 +36,7 @@ class MeshCollisionTools;
 class MeshSocketTools;
 class MeshDetailsLayout;
 class MeshLodImport;
+class MeshMorphTools;
 class EditorViewportModuleApi;
 class MeshPreview;
 class MeshSectionBounds;
@@ -176,6 +177,11 @@ public:
         return skeleton_.Get();
     }
 
+    // morph target 도구다(정적 메시이거나 Build 전·Release 뒤에는 null).
+    MeshMorphTools* Morphs() const noexcept {
+        return morphs_.Get();
+    }
+
     // 정적 메시 viewport의 그리기와 고르기다(스킨 메시이거나 Build 전·Release 뒤에는 null).
     StaticMeshViewTool* ViewTool() const noexcept {
         return viewTool_.Get();
@@ -251,6 +257,9 @@ private:
     Result<void> RegisterClothing(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
     // 스킨 메시의 스켈레톤 도구를 만들고 Skeleton Tree 탭을 등록한다(열지는 않는다).
     Result<void> RegisterSkeleton(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
+    // 스킨 메시의 morph target 도구를 만들고 Morph Target Previewer 탭을 등록한다(열지는 않는다).
+    Result<void> RegisterMorphTargets(const MeshEditorWindowArgs& args,
+                                      ui::DockManager& area) noexcept;
     // 스킨 메시의 섹션 메뉴를 미리보기에 잇는다.
     Result<void> StartSectionMenu(const MeshEditorWindowArgs& args) noexcept;
     // 천 칠하기 도구를 만든다(탭 등록 뒤).
@@ -285,6 +294,8 @@ private:
     SharedPtr<MeshSocketTools> sockets_;
     // 미리보기가 그리는 LOD를 여기에 알린다(Release가 먼저 푼다).
     UniquePtr<MeshSkeletonTools> skeleton_;
+    // 미리보기의 메시를 받고 그 컴포넌트에 가중치를 쓴다(Release가 먼저 푼다).
+    UniquePtr<MeshMorphTools> morphs_;
     AssetDetailsContent details_{};
     // Details 상태와 그 인스턴스 배치다(세부 내용이 빌린다 — release까지 산다). 행 요소는 상태를
     // 약하게 잡는다.

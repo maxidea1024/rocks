@@ -343,6 +343,10 @@ void MeshPreview::SetSkinnedLodShown(SkinnedLodShown&& shown) noexcept {
     shownLod_ = -1;
 }
 
+void MeshPreview::SetMorphWeights(MorphWeights&& weights) noexcept {
+    morphWeights_ = Move(weights);
+}
+
 void MeshPreview::SetElementPick(ElementPick&& pick) noexcept {
     elementPick_ = Move(pick);
 }
@@ -539,11 +543,28 @@ Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noe
 
             minimumLod = static_cast<uint32>(value.ComputeMinLod());
             NotifySkinnedLod(value);
-            if (value.HasSkinningFrame() && value.SkinningLod() == value.RenderLod()) {
+            if (!value.HasSkinningFrame() || value.SkinningLod() != value.RenderLod()) {
+                if (auto refreshed = value.RefreshSkinning(frame); !refreshed) {
+                    return refreshed;
+                }
+            }
+
+            if (!morphWeights_.IsBound()) {
                 return Result<void>::Success();
             }
 
-            return value.RefreshSkinning(frame);
+            // 가중치가 실패해도 메시와 천, 섹션 표시는 따라간다.
+            const auto written = morphWeights_.Execute(value);
+            if (!written && !morphFailureReported_) {
+                Log::Error(LogEditorMesh,
+                           "The skeletal mesh preview could not apply its morph target weights "
+                           "({Error})",
+                           ErrorCodeName(written.Error()));
+            }
+
+            morphFailureReported_ = !written;
+            value.ApplyMorphTargets(frame);
+            return Result<void>::Success();
         });
     if (minimumLod.HasValue()) {
         // 듣는 쪽이 World를 읽을 수 있게 컴포넌트를 놓은 뒤에 알린다.

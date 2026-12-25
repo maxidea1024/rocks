@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../MeshNotice.h"
+#include "../NoneName.h"
 #include "../Sockets/SocketNames.h"
 #include "SkeletonEditing.h"
 #include "SkeletonSheet.h"
@@ -62,7 +63,7 @@ bool SkeletonEditing::ValidateName(const SkeletonItemRef& item, StringView text,
         const SkeletonItemRef other{.kind = item.kind, .name = name};
         return other != item && args_.state->Model().Find(other) != NoSkeletonItem;
     });
-    return ValidateSocketName(Names(), text, used, error);
+    return ValidateSocketName(allocator_, Names(), text, used, error);
 }
 
 bool SkeletonEditing::ValidateVirtualBoneName(const SkeletonItemRef& bone, StringView text,
@@ -75,6 +76,11 @@ bool SkeletonEditing::ValidateVirtualBoneName(const SkeletonItemRef& bone, Strin
 
     // 풀에 없는 글이면 쓰는 본도 없다. 글을 잇지 못하면 바꿀 때 알린다.
     const auto full = TryFormat(allocator_, "{}{}", VirtualBonePrefix, rest);
+    if (full && !IsStorableName(allocator_, full.Value().View())) {
+        error = UnstorableNameText();
+        return false;
+    }
+
     const Result<Name> known = full && Names() != nullptr
                                    ? Names()->TryFind(full.Value().View())
                                    : Result<Name>::Failure(ErrorCode::NotReady);

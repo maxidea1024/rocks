@@ -118,6 +118,11 @@ struct SpinBench {
             ++ends;
             lastEnded = value;
         }));
+        // 그만둔 것은 되돌린 값의 확정보다 먼저 안다.
+        spin->SetOnDragCanceled(Delegate<void()>::CreateLambda([this]() noexcept {
+            ++cancels;
+            commitsAtCancel = commits;
+        }));
         app.SetRoot(spin);
         return Layout();
     }
@@ -152,6 +157,8 @@ struct SpinBench {
     int commits = 0;
     int begins = 0;
     int ends = 0;
+    int cancels = 0;
+    int commitsAtCancel = 0;
     double lastChanged = 0;
     double lastCommitted = 0;
     double lastEnded = 0;
@@ -272,7 +279,7 @@ TEST(UiFramework_SpinBoxDragsWithinTheSliderRangeAndLocksTheCursor) {
     CHECK(!bench.spin->IsDragging() && bench.ends == 1 && bench.lastEnded == 52);
     CHECK(bench.lastReason == SpinCommitReason::Spin && bench.lastCommitted == 52);
     CHECK(cursor.Value()->unlocks == 1 && cursor.Value()->releasedAt == Vec2(16, 12));
-    CHECK(!bench.spin->IsEditing());
+    CHECK(!bench.spin->IsEditing() && bench.cancels == 0);
     // 끄는 중 Esc는 끌기 전 값으로 되돌린다.
     REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
     REQUIRE(bench.Pointer(PointerEventType::Move, {20, 12}));
@@ -280,6 +287,7 @@ TEST(UiFramework_SpinBoxDragsWithinTheSliderRangeAndLocksTheCursor) {
     CHECK(bench.spin->Value() != 52);
     REQUIRE(bench.Key(input::Key::Escape));
     CHECK(bench.spin->Value() == 52 && bench.lastCommitted == 52 && !bench.spin->IsDragging());
+    CHECK(bench.cancels == 1 && bench.commitsAtCancel == bench.commits - 1);
     // Esc는 capture와 커서 잠금도 푼다(UE ReleaseMouseCapture) — 끌기 끝도 짝이 맞는다.
     CHECK(cursor.Value()->unlocks == 2 && bench.ends == 2);
     CHECK(!bench.app.HasPointerCapture(PointerSource::Mouse, 0, 0));
@@ -456,6 +464,37 @@ TEST(UiFramework_SpinBoxKeepsTheExactValueWhenTheTextIsUntouched) {
     bench.Type("1.2");
     REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
     CHECK(bench.spin->Value() == 1.2);
+    bench.app.Shutdown();
+}
+
+// 글자 모드에서 휠로 바꾼 값은 Esc로 되돌아가고, 읽지 못할 글을 남기고 나가면 확정된다.
+TEST(UiFramework_SpinBoxWheelInTextModeRevertsOrCommits) {
+    SystemAllocator allocator;
+    SpinBench bench(allocator);
+    REQUIRE(bench.Build(allocator));
+    REQUIRE(bench.spin->SetFractionalDigits(0, 2));
+    REQUIRE(bench.spin->SetValue(1.23456));
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Up, {10, 12}));
+    REQUIRE(bench.spin->IsEditing());
+    PointerEvent wheel{.type = PointerEventType::Wheel, .position = {10, 12}};
+    wheel.wheel = 1;
+    REQUIRE(bench.app.RoutePointer(wheel));
+    REQUIRE(bench.app.RoutePointer(wheel));
+    CHECK(SpinNear(bench.spin->Value(), 3.23456) && bench.commits == 0);
+    REQUIRE(bench.Key(input::Key::Escape));
+    CHECK(bench.spin->Value() == 1.23456 && bench.lastChanged == 1.23456 &&
+          bench.Shown() == "1.23" && bench.commits == 0);
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
+    CHECK(bench.spin->Value() == 1.23456 && bench.commits == 1);
+
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Up, {10, 12}));
+    REQUIRE(bench.app.RoutePointer(wheel));
+    bench.Type("-");
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
+    CHECK(SpinNear(bench.lastCommitted, 2.23456) && bench.commits == 2 &&
+          bench.lastReason == SpinCommitReason::FocusLost && !bench.spin->IsEditing());
     bench.app.Shutdown();
 }
 

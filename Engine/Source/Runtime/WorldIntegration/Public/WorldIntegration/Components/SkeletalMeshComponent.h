@@ -639,7 +639,7 @@ public:
     // --- morph override(38.9절 — UE SetMorphTarget) ---
 
     // 이름 target의 override 값을 넣거나 바꾼다. removeZeroWeight이고 |value| ≤
-    // MorphOverrideZeroWeight면 뺀다. 적용은 다음 Tick(RefreshMorphTargets)이다. 오류: None 이름·
+    // MorphOverrideZeroWeight면 뺀다. 적용은 다음 Tick(ApplyMorphTargets)이다. 오류: None 이름·
     // 비유한 값(InvalidArgument), 할당 실패(값 유지).
     // target은 메시를 읽은 Registry 이름 pool의 Name이어야 한다(본·소켓 Name API와 같은 계약 —
     // Name 비교는 pool을 구별하므로 다른 pool의 같은 원문은 어떤 target과도 맞지 않는다).
@@ -661,8 +661,19 @@ public:
     }
 
     // morph 가중치를 0으로 하고 override를 예측 LOD target에 쓴다(follower는 leader override 뒤
-    // 자기 override — 38.9절). disableMorphTarget면 0으로 둔다.
-    void RefreshMorphTargets() noexcept;
+    // 자기 override — 38.9절). disableMorphTarget면 0으로 둔다. 가중치가 달라졌으면 skinning을 다시
+    // 쓰게 표시하고 참이다.
+    bool RefreshMorphTargets() noexcept;
+
+    // RefreshMorphTargets를 부르고, 가중치가 달라졌으면 skinning을 다시 쓰게 해 렌더러가 새 값을
+    // 받게 한다(38.9절). Tick이 부른다. World가 멈춘 동안 값을 보여야 하는 쪽은 프레임마다 직접
+    // 부른다. frame은 World의 지금 프레임 번호다. 같은 프레임에 이미 쓴 skinning은 다시 쓰지
+    // 않는다.
+    //
+    // 사용 예(멈춘 미리보기 World):
+    //   (void)mesh.SetMorphTarget(smileName, 0.8f);
+    //   mesh.ApplyMorphTargets(world.LastStep().frameIndex);
+    void ApplyMorphTargets(uint64 frame) noexcept;
 
     // 기반 Tick(LOD·follower pose·skinning) 뒤 morph를 다시 쓴다(UE RefreshBoneTransforms 순서).
     void OnTick(const TickContext& context) noexcept override;
@@ -1540,6 +1551,8 @@ private:
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
     void RestoreReferencePose() noexcept;
 
+    // 가중치를 0으로 하고 커브와 override를 차례로 쓴다.
+    void WriteMorphWeights(Span<float> weights) noexcept;
     // names·values override를 weights(targets 순)에 쓴다. maxWeight는 처음 쓸 때 읽는다.
     static void ApplyMorphOverrides(Span<const Name> names, Span<const float> values,
                                     Span<const SkinnedMorphTarget> targets, Span<float> weights,
@@ -1705,6 +1718,8 @@ private:
     // morph override(UE transient MorphTargetCurves — 저장하지 않는다)다. 같은 순서의 이름·값이다.
     ROCKS_NATIVE() Array<Name> morphOverrideNames_;
     ROCKS_NATIVE() Array<float> morphOverrideValues_;
+    // RefreshMorphTargets가 앞의 가중치와 견줄 때 쓰는 임시 배열이다.
+    ROCKS_NATIVE() Array<float> previousMorphWeights_;
     // 래그돌 물리 상태(9.5절 상태 표)다: body handle·뼈 번호·무게·시뮬레이션 표지·생성
     // scale(physics asset body 순), constraint handle, 생성 때 선형 한계 scale, 루트 body와 그 기준
     // 컴포넌트 transform(UE RootBodyData), bBlendPhysics다. body 값은 GetPhysicsAsset() 사본에서

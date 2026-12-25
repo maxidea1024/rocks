@@ -62,8 +62,8 @@ Result<Name> FindFreeSocketName(Allocator& allocator, NamePool& names, StringVie
     return Result<Name>::Failure(ErrorCode::AlreadyExists);
 }
 
-bool ValidateSocketName(NamePool* names, StringView text, const SocketNameUsed& used,
-                        Text& error) noexcept {
+bool ValidateSocketName(Allocator& allocator, NamePool* names, StringView text,
+                        const SocketNameUsed& used, Text& error) noexcept {
     const StringView name = text.TrimAscii();
     if (name.IsEmpty()) {
         error = Text(NameEmptyText);
@@ -72,6 +72,11 @@ bool ValidateSocketName(NamePool* names, StringView text, const SocketNameUsed& 
 
     if (IsNoneName(name)) {
         error = NoneNameText(name);
+        return false;
+    }
+
+    if (!IsStorableName(allocator, name)) {
+        error = UnstorableNameText();
         return false;
     }
 

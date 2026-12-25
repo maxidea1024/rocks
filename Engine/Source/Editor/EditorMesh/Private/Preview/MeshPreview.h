@@ -108,6 +108,12 @@ public:
     using SkinnedLodShown = Delegate<void(const SkinnedMeshShared& mesh, uint32 lod)>;
     void SetSkinnedLodShown(SkinnedLodShown&& shown) noexcept;
 
+    // 프레임마다 미리보기 컴포넌트의 morph 가중치를 맞추는 함수다. 바뀐 가중치는 World가 멈춰
+    // 있어도 그려진다. 비우면 마지막 값이 남는다. 스킨 메시만 부르고, 메시가 로드된 뒤에만 부른다.
+    // 부르는 대상이 부서지기 전에 비운다.
+    using MorphWeights = Delegate<Result<void>(SkeletalMeshComponent&)>;
+    void SetMorphWeights(MorphWeights&& weights) noexcept;
+
     // 클릭의 답을 섹션보다 먼저 받는 함수다. 참이면 섹션을 고르지 않고 섹션 메뉴도 열지 않는다.
     // 스킨 메시만 부른다(본과 소켓 — 17.5절 7). 부르는 대상이 부서지기 전에 비운다.
     using ElementPick = Delegate<bool(const EditorPreviewPick&)>;
@@ -207,6 +213,8 @@ private:
     SectionBounds sectionBounds_{};
     SectionMenu sectionMenu_{};
     SkinnedLodShown skinnedLodShown_{};
+    MorphWeights morphWeights_{};
+    bool morphFailureReported_ = false;
     ElementPick elementPick_{};
     ElementFocus elementFocus_{};
     // skinnedLodShown_에 마지막으로 알린 메시(SkinnedMeshShared::generation)와 LOD다.

@@ -29,15 +29,15 @@ SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
       clipEventQueue_(allocator), clipEventTracker_(allocator), clipEventDispatch_(allocator),
       clipEventEndDispatch_(allocator), clipAllBones_(allocator), clipCurveValues_(allocator),
       clipCurves_(allocator), morphOverrideNames_(allocator), morphOverrideValues_(allocator),
-      bodies_(allocator), bodyBones_(allocator), bodyWeights_(allocator),
-      bodySimulating_(allocator), bodyScales_(allocator), bodyInstanceSettings_(allocator),
-      bodySceneMaterials_(allocator), bodyOverrideAssets_(allocator),
-      bodyOverrideValues_(allocator), bodyOverrideStates_(allocator),
-      bodyOverrideIndices_(allocator), constraints_(allocator), constraintValues_(allocator),
-      boneBodies_(allocator), animationPose_(allocator), blendLocal_(allocator),
-      blendWorld_(allocator), blendWorldReady_(allocator), perPolyBones_(allocator),
-      perPolyMatrices_(allocator), perPolyVertices_(allocator), clothData_(allocator),
-      boneTransformsFinalized_(allocator) {
+      previousMorphWeights_(allocator), bodies_(allocator), bodyBones_(allocator),
+      bodyWeights_(allocator), bodySimulating_(allocator), bodyScales_(allocator),
+      bodyInstanceSettings_(allocator), bodySceneMaterials_(allocator),
+      bodyOverrideAssets_(allocator), bodyOverrideValues_(allocator),
+      bodyOverrideStates_(allocator), bodyOverrideIndices_(allocator), constraints_(allocator),
+      constraintValues_(allocator), boneBodies_(allocator), animationPose_(allocator),
+      blendLocal_(allocator), blendWorld_(allocator), blendWorldReady_(allocator),
+      perPolyBones_(allocator), perPolyMatrices_(allocator), perPolyVertices_(allocator),
+      clothData_(allocator), boneTransformsFinalized_(allocator) {
     // UE SkeletalMeshComponent.cpp:449 SetGenerateOverlapEvents(false).
     generateOverlapEvents_ = false;
     // 천 항목 셋(UE ClothTickFunction·ClothEndTickFunction bCanEverTick — 13.3.3절·13.3.12절).
@@ -167,15 +167,45 @@ void SkeletalMeshComponent::ApplyMorphOverrides(Span<const Name> names, Span<con
     }
 }
 
-void SkeletalMeshComponent::RefreshMorphTargets() noexcept {
+bool SkeletalMeshComponent::RefreshMorphTargets() noexcept {
+    const Span<float> weights = MutableMorphWeights();
+    if (weights.IsEmpty()) {
+        return false;
+    }
+
+    previousMorphWeights_.Clear();
+    // 견줄 값을 남기지 못하면 달라진 것으로 본다(다시 보내는 것은 해가 없다).
+    const bool kept = previousMorphWeights_.TryAppend(weights).IsOk();
+    WriteMorphWeights(weights);
+    bool changed = !kept;
+    for (usize index = 0; !changed && index < weights.Size(); ++index) {
+        changed = weights[index] != previousMorphWeights_[index];
+    }
+
+    // 렌더 장면은 skinning 프레임이 새것일 때만 pose와 가중치를 보낸다.
+    if (changed) {
+        MarkSkinningDirty();
+    }
+
+    return changed;
+}
+
+void SkeletalMeshComponent::ApplyMorphTargets(uint64 frame) noexcept {
+    (void)RefreshMorphTargets();
+    // 물리 섞기가 미룬 skinning은 end physics가 쓴다.
+    if (!DefersSkinningRefresh() && (!HasSkinningFrame() || SkinningFrame() != frame)) {
+        RefreshPendingSkinning(frame);
+    }
+}
+
+void SkeletalMeshComponent::WriteMorphWeights(Span<float> weights) noexcept {
     // UE RefreshMorphTargets·ResetMorphTargetCurves: 0으로 하고 커브(CM7e)·override 순서로 덮는다.
-    Span<float> weights = MutableMorphWeights();
     for (float& weight : weights) {
         weight = 0.0f;
     }
 
     const SkinnedMeshShared* shared = LoadedSkinnedMesh();
-    if (weights.IsEmpty() || shared == nullptr || DisablesMorphTarget() || NumLods() == 0) {
+    if (shared == nullptr || DisablesMorphTarget() || NumLods() == 0) {
         return;
     }
 
@@ -253,7 +283,8 @@ void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
     if (HasWorld() && !GetWorld().IsTickFunctionRegistered(Handle(), ClothStartTickFunction)) {
         UpdateClothWhenNotTicking(static_cast<float>(context.deltaSeconds));
     }
-    RefreshMorphTargets();
+
+    ApplyMorphTargets(context.frameIndex);
 }
 
 } // namespace rocks
