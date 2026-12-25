@@ -253,7 +253,11 @@ void ActorKitGiver::GiveKits(ObjectHandle actor, uint64 serial) noexcept {
         // 불러온 게임에서는 기능이 다시 주므로 저장하지 않는다.
         const auto given = world_.With<AbilitySystemComponent>(
             component, [&kit](AbilitySystemComponent& abilities) noexcept {
-                return abilities.GiveKit(kit, {.savable = false});
+                // Actor의 OnAwake가 붙인 컴포넌트는 그 hook이 끝난 뒤에 등록된다.
+                return abilities.GetState() == ComponentState::Constructed &&
+                               !abilities.IsRegistered()
+                           ? Result<AbilityKitHandle>::Failure(ErrorCode::Busy)
+                           : abilities.GiveKit(kit, {.savable = false});
             });
         if (!HasWorld()) {
             return;

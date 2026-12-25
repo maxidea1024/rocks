@@ -13,6 +13,7 @@
 #include <Abilities/EffectChance.generated.h>
 #include <Abilities/EffectChance.h>
 #include <Base/InitializerList.h>
+#include <Object/SoftObjectRef.h>
 #include <Platform/PlatformMath.h>
 
 #include <cstdio>
@@ -230,7 +231,9 @@ TEST(AbilityKit_RefusesWrongInput) {
     // 편집 World와 태그 사전이 없는 World에는 능력이 없다.
     const auto built = scene.BuiltKit(kit);
     AbilityScene editor(WorldKind::Editor);
-    CHECK(editor.Abilities(editor.Make()).GiveKit(built).Error() == ErrorCode::NotReady);
+    SoftObjectRef<AbilityKit> ref(editor.system);
+    REQUIRE(ref.TryAssign(scene.assets.Get<AbilityKit>(kit).Id(), {}));
+    CHECK(editor.Abilities(editor.Make()).GiveKit(ref).Error() == ErrorCode::NotReady);
     AbilityScene untagged(WorldKind::Game, false);
     CHECK(untagged.Abilities(untagged.Make()).GiveKit(built).Error() == ErrorCode::Unsupported);
 }

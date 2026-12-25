@@ -27,6 +27,7 @@ using ability_test::AxeStrength;
 using ability_test::KitSaveScene;
 using ability_test::OwnMaxHealth;
 using ability_test::RaisedStrength;
+using ability_test::RingStrength;
 using ability_test::Same;
 using ability_test::TestAbility;
 using ability_test::TestAbilityCall;
@@ -406,7 +407,8 @@ TEST(AbilityKitKeep_CutStacksAreNotTakenFromTheKeptOnes) {
     CHECK(abilities.RemoveKit(scene.Find(scene.owner, scene.ring)));
     CHECK(abilities.RemoveKit(scene.Find(scene.owner, scene.ring)));
     CHECK(scene.MaxHealth(scene.owner) == 220.0f);
-    CHECK(abilities.RemoveKit(axes[1]) && scene.HasAxe(scene.owner, AxeStrength));
+    // 힘은 저장한 값으로 돌아왔다.
+    CHECK(abilities.RemoveKit(axes[1]) && scene.HasAxe(scene.owner, RingStrength));
     CHECK(abilities.RemoveKit(axes[0]) && scene.IsBare(scene.owner) && logs.Took(0));
 }
 
@@ -430,7 +432,7 @@ TEST(AbilityKitKeep_FullEffectsTakeNothing) {
 
     CHECK(logs.Took(0, 1) && scene.MaxHealth(scene.owner) == 160.0f);
     CHECK(abilities.RemoveKit(scene.Find(scene.owner, scene.ring)));
-    CHECK(scene.HasAxe(scene.owner, AxeStrength));
+    CHECK(scene.HasAxe(scene.owner, RingStrength));
     CHECK(abilities.RemoveKit(axe) && scene.IsBare(scene.owner) && logs.Took(0));
 }
 

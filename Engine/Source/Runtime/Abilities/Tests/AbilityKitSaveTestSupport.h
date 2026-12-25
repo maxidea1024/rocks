@@ -20,6 +20,8 @@ inline constexpr float ChargeHealth = 10.0f;
 inline constexpr uint32 ChargeLimit = 3;
 inline constexpr float AxeStrength = 25.0f;
 inline constexpr float RaisedStrength = 40.0f;
+// 반지만 준 TestPowerSet의 힘이다. 클래스의 기본값이다.
+inline constexpr float RingStrength = 10.0f;
 
 // 도끼는 힘 25인 TestPowerSet, 최대 체력 +50, 쌓이는 최대 체력 +10, 능력 하나를 준다. 반지는
 // TestPowerSet과 쌓이는 최대 체력 +10을 준다.
