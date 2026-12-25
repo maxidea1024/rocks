@@ -14,6 +14,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
+#include <World/ObjectName.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -190,7 +191,7 @@ void DescribeEffects(World& world, const AbilitySystemState& state,
 
         if (!(spec.context.instigator == owner)) {
             out.Append(", from ");
-            detail::AppendObjectName(world, spec.context.instigator, out);
+            AppendObjectName(world, spec.context.instigator, out);
         }
 
         out.Append("\n");
@@ -269,7 +270,7 @@ void DescribeKit(World& world, const AbilitySystemState& state, const GivenKit& 
     for (const GivenKit::Set& set : kit.sets) {
         if (const auto type = world.Objects().Types().Acquire(set.type)) {
             begin("sets", isFirst);
-            out.Append(" ").Append(detail::ShortTypeName(type.Value().Name()));
+            out.Append(" ").Append(ShortTypeName(type.Value().Name()));
         }
     }
 
@@ -291,7 +292,7 @@ void DescribeKit(World& world, const AbilitySystemState& state, const GivenKit& 
 
     if (!kit.sourceObject.IsNull()) {
         out.Append(lead).Append("from ");
-        detail::AppendObjectName(world, kit.sourceObject, out);
+        AppendObjectName(world, kit.sourceObject, out);
     }
 
     out.Append("\n");
@@ -319,9 +320,9 @@ Result<void> Describe(World& world, const AbilitySystemState& state,
                       StringBuilderBase& out) noexcept {
     const AbilitySystemComponent& component = state.Component();
     out.Append("owner ");
-    detail::AppendObjectName(world, component.OwnerActor(), out);
+    AppendObjectName(world, component.OwnerActor(), out);
     out.Append(", avatar ");
-    detail::AppendObjectName(world, component.AvatarActor(), out);
+    AppendObjectName(world, component.AvatarActor(), out);
     const AbilityList& abilities = state.Abilities();
     out.Append(abilities.IsInhibited() ? ", activation inhibited\n" : "\n");
     if (auto described = DescribeAttributes(state, out); !described) {

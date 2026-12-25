@@ -6,34 +6,10 @@
 
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <AssetRuntime/AssetManager.h>
-#include <Object/Object.h>
+#include <World/ObjectName.h>
 #include <World/World.h>
 
 namespace rocks::detail {
-
-StringView ShortTypeName(StringView name) noexcept {
-    StringView space;
-    StringView last;
-    return name.Split("::", space, last, StringComparison::CaseSensitive,
-                      StringSearchDirection::FromEnd)
-               ? last
-               : name;
-}
-
-void AppendObjectName(World& world, ObjectHandle object, StringBuilderBase& out) noexcept {
-    if (object.IsNull()) {
-        out.Append("none");
-        return;
-    }
-
-    const auto named = world.With<Object>(object, [&](Object& value) noexcept {
-        const TypeLease type = value.GetType();
-        out.AppendFormat("{}#{}", ShortTypeName(type.Name()), object.slot);
-    });
-    if (!named) {
-        out.AppendFormat("gone#{}", object.slot);
-    }
-}
 
 void AppendTagNames(const tags::TagDictionary& dictionary, Span<const tags::TagId> tags,
                     StringBuilderBase& out) noexcept {

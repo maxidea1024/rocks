@@ -334,6 +334,23 @@ TEST(Input_MouseTouchEmulation) {
           state.WasPressed(MouseButton::Left));
 }
 
+// 숨긴 키는 눌림도 edge도 없고 다른 키는 그대로다. 원본은 바뀌지 않는다.
+TEST(Input_HideKey) {
+    InputState state;
+    Frame(state, {InputEvent::KeyDown(Key::A), InputEvent::KeyDown(Key::B)});
+    InputState copy = state;
+    copy.Hide(Key::A);
+    CHECK(!copy.IsDown(Key::A) && !copy.WasPressed(Key::A));
+    CHECK(copy.IsDown(Key::B) && copy.WasPressed(Key::B));
+    CHECK(state.IsDown(Key::A) && state.WasPressed(Key::A));
+    Frame(state, {InputEvent::KeyUp(Key::A)});
+    copy = state;
+    copy.Hide(Key::A);
+    CHECK(!copy.WasReleased(Key::A) && state.WasReleased(Key::A));
+    copy.Hide(static_cast<Key>(255));
+    CHECK(copy.IsDown(Key::B));
+}
+
 // 손가락 번호 배정: 가장 작은 빈 번호, 끝난 번호는 EndFrame까지 잡아 둠, 11번째는 버림.
 TEST(Input_TouchIndexAllocator) {
     TouchIndexAllocator allocator;

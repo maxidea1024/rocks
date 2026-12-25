@@ -5,6 +5,7 @@
 #include <Core/Math/Vector3.h>
 #include <Gameplay/Camera/CameraDirector.h>
 #include <Gameplay/Controller.h>
+#include <Gameplay/PlayerInputInterceptor.h>
 #include <Input/InputState.h>
 #include <Input/TouchGestureRecognizer.h>
 #include <Input/MotorValues.h>
@@ -93,10 +94,17 @@ public:
     }
 
     // 이번 프레임 입력 스냅숏이다(TickPlayerInput이 입력 원천에서 복사한다 — 원천이 없으면 빈
-    // 상태).
+    // 상태). 가로채는 쪽(AddInputInterceptor)이 숨긴 키는 없다.
     const input::InputState& PlayerInput() const noexcept {
         return playerInput_;
     }
+
+    // interceptor가 매 프레임 입력을 게임보다 먼저 보게 한다. 부르는 차례는 더한 차례다.
+    // interceptor는 뺄 때까지 살아 있어야 한다. PlayerController가 재생성되면 새 객체에 다시
+    // 더한다. 오류: 이미 있음(AlreadyExists), 가로채는 중(WrongContext), 할당 실패(OutOfMemory).
+    Result<void> AddInputInterceptor(PlayerInputInterceptor& interceptor) noexcept;
+    // 오류: 없음(NotFound), 가로채는 중(WrongContext).
+    Result<void> RemoveInputInterceptor(PlayerInputInterceptor& interceptor) noexcept;
 
     ObjectHandle CameraDirectorHandle() const noexcept {
         return cameraDirector_;
@@ -439,6 +447,9 @@ protected:
 private:
     ROCKS_NATIVE() input::InputState playerInput_;
     ROCKS_NATIVE() const input::InputState* inputSource_ = nullptr;
+    ROCKS_NATIVE() Array<PlayerInputInterceptor*> inputInterceptors_;
+    // inputInterceptors_를 돌고 있다.
+    ROCKS_NATIVE() bool interceptingInput_ = false;
     ROCKS_NATIVE() input::TouchGestureRecognizer gestures_;
     ROCKS_NATIVE() bool gestureRecognizerEnabled_ = false;
     ROCKS_NATIVE() bool gestureRecognizerExplicit_ = false;

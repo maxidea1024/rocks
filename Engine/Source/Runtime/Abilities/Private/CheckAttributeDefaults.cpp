@@ -1,5 +1,3 @@
-#include "AbilityText.h"
-
 #include <Abilities/AttributeKey.h>
 #include <Abilities/AttributeSet.generated.h>
 #include <Abilities/AttributeSet.h>
@@ -10,6 +8,7 @@
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
+#include <World/ObjectName.h>
 
 namespace rocks {
 
@@ -51,7 +50,7 @@ Result<void> CheckDefaultsEntry(ObjectRegistry& registry, usize index,
     }
 
     const TypeLease& set = type.Value();
-    const StringView setName = detail::ShortTypeName(set.Name());
+    const StringView setName = ShortTypeName(set.Name());
     if (entry.initial.IsEmpty()) {
         return RejectDefaults(problem, "attribute defaults entry {} ({}) has no initial values",
                               index, setName);

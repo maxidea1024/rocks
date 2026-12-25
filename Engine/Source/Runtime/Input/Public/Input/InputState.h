@@ -64,6 +64,11 @@ public:
     bool WasPressed(Key key) const noexcept;
     bool WasReleased(Key key) const noexcept;
 
+    // key를 이 스냅샷에서 지운다. IsDown, WasPressed, WasReleased가 모두 거짓이 된다. 게임보다 먼저
+    // 입력을 쓰는 쪽이 사본에서 자기 키를 숨길 때 쓴다(PlayerInputInterceptor). 이번 프레임의
+    // 문자(Text)는 남는다.
+    void Hide(Key key) noexcept;
+
     bool IsDown(MouseButton button) const noexcept;
     bool WasPressed(MouseButton button) const noexcept;
     bool WasReleased(MouseButton button) const noexcept;

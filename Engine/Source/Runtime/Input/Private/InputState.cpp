@@ -510,6 +510,15 @@ bool InputState::WasReleased(Key key) const noexcept {
     return ToIndex(key) < KeyCount && keysReleased_.Get(ToIndex(key));
 }
 
+void InputState::Hide(Key key) noexcept {
+    const uint32 index = ToIndex(key);
+    if (index < KeyCount) {
+        keysDown_.Set(index, false);
+        keysPressed_.Set(index, false);
+        keysReleased_.Set(index, false);
+    }
+}
+
 bool InputState::IsDown(MouseButton button) const noexcept {
     const uint32 index = static_cast<uint32>(button);
     return index < MouseButtonCount && (mouseDown_ & Bit(index)) != 0;

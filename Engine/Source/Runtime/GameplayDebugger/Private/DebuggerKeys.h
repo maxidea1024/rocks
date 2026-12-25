@@ -1,0 +1,37 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Text/StringView.h>
+#include <Input/InputTypes.h>
+
+namespace rocks {
+
+struct GameplayDebuggerSettings;
+
+namespace detail {
+
+// 한 줄에 드는 항목의 수다.
+inline constexpr usize DebuggerSlotsPerRow = 10;
+
+// 디버거 본체가 받는 키다(Docs/Design/GameplayDebugger 3.4절).
+struct DebuggerKeys {
+    input::Key activation = input::Key::Apostrophe;
+    input::Key nextRow = input::Key::NumpadAdd;
+    input::Key previousRow = input::Key::NumpadSubtract;
+    input::Key slots[DebuggerSlotsPerRow] = {
+        input::Key::Numpad0, input::Key::Numpad1, input::Key::Numpad2, input::Key::Numpad3,
+        input::Key::Numpad4, input::Key::Numpad5, input::Key::Numpad6, input::Key::Numpad7,
+        input::Key::Numpad8, input::Key::Numpad9};
+
+    // 설정의 키다. settings가 null이거나 비운 칸은 기본 키다.
+    static DebuggerKeys From(const GameplayDebuggerSettings* settings) noexcept;
+
+    bool Contains(input::Key key) const noexcept;
+};
+
+// 이름이 적은 키보드 키다. 비었으면 fallback이고, 모르는 이름이나 키보드 키가 아니면
+// Key::None이다.
+input::Key ParseDebuggerKey(StringView name, input::Key fallback) noexcept;
+
+} // namespace detail
+} // namespace rocks

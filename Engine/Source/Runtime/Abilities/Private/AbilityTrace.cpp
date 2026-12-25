@@ -22,6 +22,7 @@
 #include <TraceCapture/TraceEventType.h>
 #include <TraceCapture/TraceSession.h>
 #include <TraceCapture/TraceWrite.h>
+#include <World/ObjectName.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -225,9 +226,9 @@ void WriteEffect(const detail::AbilitySystemState& owner, const EffectRecord& re
     fixed.bytes[InhibitedOffset] = record.inhibited ? 1 : 0;
     const AbilitySystemComponent& component = owner.Component();
     NameText actor;
-    detail::AppendObjectName(component.GetWorld(), component.GetOwner(), actor.Builder());
+    AppendObjectName(component.GetWorld(), component.GetOwner(), actor.Builder());
     NameText instigator;
-    detail::AppendObjectName(component.GetWorld(), context.instigator, instigator.Builder());
+    AppendObjectName(component.GetWorld(), context.instigator, instigator.Builder());
     NameText asset;
     asset.Builder().Append(data.name.View());
     const TraceVariablePart parts[] = {TraceVariablePart::FromString(record.event),

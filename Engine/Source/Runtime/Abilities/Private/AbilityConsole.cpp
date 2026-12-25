@@ -28,6 +28,7 @@
 #include <Core/Move.h>
 #include <Core/Text/NumberText.h>
 #include <Object/SoftObjectRef.h>
+#include <World/ObjectName.h>
 #include <World/World.h>
 
 namespace rocks::detail {

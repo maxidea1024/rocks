@@ -12,6 +12,7 @@
 #include <Abilities/AbilitySystemComponent.h>
 #include <Core/Math/MathUtility.h>
 #include <Tags/TagQuery.h>
+#include <World/ObjectName.h>
 #include <World/World.h>
 
 // 능력이 시작하지 못하는 까닭을 조건마다 적는다(Docs/Design/Abilities 11.1.1절). 조건의 차례는
