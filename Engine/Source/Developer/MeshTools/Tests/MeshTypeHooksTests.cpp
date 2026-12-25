@@ -250,7 +250,9 @@ TEST(MeshTypeHooks_SkeletalMeshNameTags) {
     REQUIRE(!mesh.IsNull());
     const StringView first[] = {"Position", "Morph-Smile", "Morph-Blink"};
     const StringView second[] = {"Morph-smile"};
-    REQUIRE(scene.AddLod(mesh, first, {}) && scene.AddLod(mesh, second, {}));
+    const StringView unused[] = {"Morph-Frown"};
+    REQUIRE(scene.AddLod(mesh, first, {}) && scene.AddLod(mesh, second, {}) &&
+            scene.AddLod(mesh, unused, {}));
     {
         auto borrowed = scene.registry->ResolveForWrite<SkeletalMesh>(scene.Access(), mesh);
         REQUIRE(borrowed);
@@ -259,6 +261,8 @@ TEST(MeshTypeHooks_SkeletalMeshNameTags) {
         SkeletonCurveInfo curve(scene.allocator);
         curve.name = scene.names.TryIntern("Jaw").Value();
         REQUIRE(value.Value()->curves.TryPushBack(Move(curve)));
+        // 쿠킹이 읽지 않는 원본의 morph도 이름을 바꿀 때 함께 바뀌므로 태그에 남는다.
+        value.Value()->sourceLods[2].hasSource = false;
     }
 
     AssetTagSink sink(scene.allocator);
@@ -272,9 +276,10 @@ TEST(MeshTypeHooks_SkeletalMeshNameTags) {
         return count == 1;
     };
     CHECK(has(AnimationNameTagKey(AnimationNameKind::Curve), "Jaw"));
-    CHECK(has(MorphTargetTagKey, "Smile") && has(MorphTargetTagKey, "Blink"));
-    // 정점 입력 둘과 이름 셋이다.
-    CHECK(sink.Tags().Size() == 5u);
+    CHECK(has(MorphTargetTagKey, "Smile") && has(MorphTargetTagKey, "Blink") &&
+          has(MorphTargetTagKey, "Frown"));
+    // 정점 입력 둘과 이름 넷이다.
+    CHECK(sink.Tags().Size() == 6u);
 }
 
 TEST(MeshTypeHooks_SkeletalMeshTags) {

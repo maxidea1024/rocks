@@ -1,4 +1,5 @@
 #include <AnimationTools/AnimationNameEditing.h>
+#include <AnimationTools/CurveInfoImport.h>
 
 #include <AnimationTools/NameReplacePlan.h>
 #include <AnimationTools/NameText.h>
@@ -167,8 +168,7 @@ void ReplaceCurveInfoNames(Array<SkeletonCurveInfo>& curves, const NameReplacePl
     for (usize index = 0; index < curves.Size(); ++index) {
         SkeletonCurveInfo& curve = curves[index];
         if (SkeletonCurveInfo* const kept = FindMergeTarget(curves, index, plan)) {
-            kept->isMaterial = kept->isMaterial || curve.isMaterial;
-            kept->isMorphTarget = kept->isMorphTarget || curve.isMorphTarget;
+            MergeCurveInfo(*kept, curve);
             curve.name = Name();
         }
     }

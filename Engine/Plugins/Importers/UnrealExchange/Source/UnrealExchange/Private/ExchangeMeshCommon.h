@@ -151,10 +151,12 @@ struct ExchangeMeshContext {
     // CorruptBundle(detail = 커브 번호)이다.
     Result<void> ReadCurves(JsonValue curves, ExchangeCurveInfos& out) noexcept;
 
-    // 덤프 원문의 AssetUserData를 본다. 옮길 수 없는 원소가 있으면 UnsupportedSetting 하나다.
+    // 덤프 원문의 AssetUserData나 AssetUserDataEditorOnly(key)를 본다. UE는 커브 메타데이터를 두 곳
+    // 모두에서 찾는다. 옮길 수 없는 원소가 있으면 UnsupportedSetting 하나다.
     // 커브 메타데이터는 data.curves로 옮겼을 때만(hasCurves) 옮긴 것이다. 배열이 아니면
     // CorruptBundle이다(detail은 설정 표의 행).
-    Result<void> CheckAssetUserData(JsonValue items, bool hasCurves, uint64 detail) noexcept;
+    Result<void> CheckAssetUserData(JsonValue settings, StringView key, bool hasCurves,
+                                    uint64 detail) noexcept;
 };
 
 } // namespace rocks::exchange_detail

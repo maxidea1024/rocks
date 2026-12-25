@@ -44,6 +44,11 @@ Result<void> InternCurveInfos(NamePool& names, Span<const SkeletonImportCurve> s
     return Result<void>::Success();
 }
 
+void MergeCurveInfo(SkeletonCurveInfo& kept, const SkeletonCurveInfo& other) noexcept {
+    kept.isMaterial = kept.isMaterial || other.isMaterial;
+    kept.isMorphTarget = kept.isMorphTarget || other.isMorphTarget;
+}
+
 Result<void> MergeCurveInfos(Array<SkeletonCurveInfo>& existing,
                              Array<SkeletonCurveInfo>& added) noexcept {
     const usize before = existing.Size();
@@ -56,8 +61,7 @@ Result<void> MergeCurveInfos(Array<SkeletonCurveInfo>& existing,
         }
 
         if (match != nullptr) {
-            match->isMaterial = match->isMaterial || item.isMaterial;
-            match->isMorphTarget = match->isMorphTarget || item.isMorphTarget;
+            MergeCurveInfo(*match, item);
             continue;
         }
 

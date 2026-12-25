@@ -146,11 +146,12 @@ Result<void> NameReplacePlan::RefuseUsed(Span<const Name> source) noexcept {
         return built;
     }
 
-    // 바꾼 뒤에 그 이름을 쓰는 것의 수다. 대소문자만 다른 이름은 한 이름이다.
-    HashMap<Name, uint32> counted(allocator_);
+    // 바꾼 뒤에 그 이름을 쓰는 것의 수다. 대소문자만 다른 이름은 한 이름이다. 앞 이름은 Resolve처럼
+    // 글 그대로 가려야 결과가 source의 차례에 달리지 않는다.
+    HashSet<Name, NameTextHash, NameTextEqual> counted(allocator_);
     HashMap<Name, uint32> users(allocator_);
-    const auto count = [](HashMap<Name, uint32>& map, Name name) noexcept {
-        auto entry = map.FindOrAdd(name, 0u);
+    const auto count = [&users](Name name) noexcept {
+        auto entry = users.FindOrAdd(name, 0u);
         if (entry) {
             ++*entry.Value().value;
         }
@@ -159,16 +160,15 @@ Result<void> NameReplacePlan::RefuseUsed(Span<const Name> source) noexcept {
                      : Result<uint32>::Failure(entry.Error());
     };
     for (const Name name : source) {
-        const auto seen = count(counted, name);
-        if (!seen) {
-            return Result<void>::Failure(seen.Error());
-        }
-
-        if (seen.Value() > 1) {
+        if (counted.Contains(name)) {
             continue;
         }
 
-        if (const auto used = count(users, Resolve(name)); !used) {
+        if (auto marked = counted.Add(name); !marked) {
+            return Result<void>::Failure(marked.Error());
+        }
+
+        if (const auto used = count(Resolve(name)); !used) {
             return Result<void>::Failure(used.Error());
         }
     }
@@ -190,7 +190,7 @@ Result<void> NameReplacePlan::RefuseUsed(Span<const Name> source) noexcept {
             }
 
             --*same;
-            if (const auto back = count(users, change.from); !back) {
+            if (const auto back = count(change.from); !back) {
                 return Result<void>::Failure(back.Error());
             }
 

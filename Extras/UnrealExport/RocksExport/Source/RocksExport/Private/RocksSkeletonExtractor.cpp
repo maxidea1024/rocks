@@ -77,7 +77,14 @@ void FRocksSkeletonExtractor::WriteCurves(const UAnimCurveMetaData* MetaData, FR
 	TArray<FCurve> Curves;
 	if (MetaData != nullptr)
 	{
-		MetaData->ForEachCurveMetaData([&Curves](FName Name, const FCurveMetaData& Data) { Curves.Add({Name, Data}); });
+		// 이름이 None인 항목은 어느 커브도 가리키지 않는다. 임포트는 빈 이름을 거부한다.
+		MetaData->ForEachCurveMetaData([&Curves](FName Name, const FCurveMetaData& Data)
+		{
+			if (!Name.IsNone())
+			{
+				Curves.Add({Name, Data});
+			}
+		});
 	}
 
 	Curves.Sort([](const FCurve& Left, const FCurve& Right) { return FRocksJsonWriter::CompareUtf8(Left.Name.ToString(), Right.Name.ToString()) < 0; });

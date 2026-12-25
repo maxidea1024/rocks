@@ -156,6 +156,19 @@ TEST(NameReplacePlan_RefusalsCascade) {
           rig.Refuses(2, "SS", NameRefusal::Used));
 }
 
+// 대소문자만 다른 앞 이름이 있어도 결과가 차례에 달리지 않는다.
+TEST(NameReplacePlan_RefusesUsedNamesInAnyOrder) {
+    PlanRig rig;
+    for (const bool lowerFirst : {true, false}) {
+        const StringView lower = lowerFirst ? "smile" : "Smile";
+        const StringView upper = lowerFirst ? "Smile" : "smile";
+        const StringView texts[] = {lower, upper, "Grin"};
+        REQUIRE(rig.Use(texts));
+        REQUIRE(rig.Make("Smile", "Grin", {.match = {.matchCase = true, .wholeWord = true}}));
+        CHECK(rig.plan.Changes().IsEmpty() && rig.Refuses(0, "Smile", NameRefusal::Used));
+    }
+}
+
 // 겹쳐도 되는 이름은 모두 바꾼다. 같은 이름이 여러 번 나와도 한 번만 정한다.
 TEST(NameReplacePlan_AllowsUsedNames) {
     PlanRig rig;

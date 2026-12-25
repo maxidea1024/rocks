@@ -410,9 +410,16 @@ Result<void> ExchangeSkeletalMesh::Build(const ExchangeSkeletalMeshInput& input,
         return done;
     }
 
-    if (auto done = builder.CheckAssetUserData(Member(input.asset->settings, "AssetUserData"),
-                                               curves.IsValid(),
-                                               static_cast<uint64>(SettingRow::AssetUserData));
+    if (auto done =
+            builder.CheckAssetUserData(input.asset->settings, "AssetUserData", curves.IsValid(),
+                                       static_cast<uint64>(SettingRow::AssetUserData));
+        !done) {
+        return done;
+    }
+
+    if (auto done = builder.CheckAssetUserData(
+            input.asset->settings, "AssetUserDataEditorOnly", curves.IsValid(),
+            static_cast<uint64>(SettingRow::AssetUserDataEditorOnly));
         !done) {
         return done;
     }

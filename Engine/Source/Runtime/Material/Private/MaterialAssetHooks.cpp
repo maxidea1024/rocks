@@ -153,7 +153,7 @@ Result<void> MaterialTags(const AssetTypeHookContext& context, AssetTagSink& sin
 
     NamePool* names = context.registry.Names();
     if (names == nullptr) {
-        return Result<void>::Success();
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     auto borrow = context.registry.Resolve<Material>(context.access, context.object);

@@ -2,6 +2,8 @@
 
 #include <Animation/Skeleton.h>
 #include <AnimationTools/SkeletonImport.h>
+#include <Base/NumericLimits.h>
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Text/NamePool.h>
@@ -29,9 +31,13 @@ ROCKS_ANIMATIONTOOLS_API Result<void> InternCurveInfos(NamePool& names,
                                                        Array<SkeletonCurveInfo>& out,
                                                        usize& failed) noexcept;
 
-// added를 existing에 합친다. 이름이 같은 커브는 머티리얼·morph 표시만 더하고(UE
-// AccumulateCurveMetaData) 연결 본과 maxLod의 편집은 둔다. 없는 커브는 뒤에 옮겨 넣는다.
-// 오류: 할당. 실패하면 일부만 합쳐져 있을 수 있다.
+// 이름이 같은 커브 other를 kept에 합친다. 머티리얼·morph 표시만 더하고(UE AccumulateCurveMetaData)
+// 연결 본과 maxLod의 편집은 둔다. 임포트와 이름 바꾸기가 함께 쓴다.
+ROCKS_ANIMATIONTOOLS_API void MergeCurveInfo(SkeletonCurveInfo& kept,
+                                             const SkeletonCurveInfo& other) noexcept;
+
+// added를 existing에 합친다. 이름이 같은 커브는 MergeCurveInfo로 합친다. 없는 커브는 뒤에 옮겨
+// 넣는다. 오류: 할당. 실패하면 일부만 합쳐져 있을 수 있다.
 ROCKS_ANIMATIONTOOLS_API Result<void> MergeCurveInfos(Array<SkeletonCurveInfo>& existing,
                                                       Array<SkeletonCurveInfo>& added) noexcept;
 

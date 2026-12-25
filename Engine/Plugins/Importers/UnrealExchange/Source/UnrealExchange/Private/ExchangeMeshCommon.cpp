@@ -389,8 +389,9 @@ Result<void> ExchangeMeshContext::ReadCurves(JsonValue curves, ExchangeCurveInfo
     return Result<void>::Success();
 }
 
-Result<void> ExchangeMeshContext::CheckAssetUserData(JsonValue items, bool hasCurves,
-                                                     uint64 detail) noexcept {
+Result<void> ExchangeMeshContext::CheckAssetUserData(JsonValue settings, StringView key,
+                                                     bool hasCurves, uint64 detail) noexcept {
+    const JsonValue items = Member(settings, key);
     if (!OptArray(items)) {
         return Corrupt(detail);
     }
@@ -401,7 +402,7 @@ Result<void> ExchangeMeshContext::CheckAssetUserData(JsonValue items, bool hasCu
         const bool moved = item.IsNull() || (hasCurves && ReadString(Member(item, "class"), type) &&
                                              type == CurveMetaDataClass);
         if (!moved) {
-            return Warn(AssetDiagnosticCode::UnsupportedSetting, detail, "AssetUserData");
+            return Warn(AssetDiagnosticCode::UnsupportedSetting, detail, key);
         }
     }
 

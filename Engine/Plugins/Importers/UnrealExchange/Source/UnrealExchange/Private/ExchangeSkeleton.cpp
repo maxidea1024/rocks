@@ -100,8 +100,15 @@ Result<void> ExchangeSkeleton::Build(const ExchangeSkeletonInput& input,
         return done;
     }
 
-    if (auto done = builder.CheckAssetUserData(Member(input.asset->settings, "AssetUserData"), true,
+    if (auto done = builder.CheckAssetUserData(input.asset->settings, "AssetUserData", true,
                                                static_cast<uint64>(SettingRow::AssetUserData));
+        !done) {
+        return done;
+    }
+
+    if (auto done =
+            builder.CheckAssetUserData(input.asset->settings, "AssetUserDataEditorOnly", true,
+                                       static_cast<uint64>(SettingRow::AssetUserDataEditorOnly));
         !done) {
         return done;
     }

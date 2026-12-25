@@ -365,6 +365,7 @@ TEST(UnrealExchange_SkeletonEdits) {
             {"settings.VirtualBones", VirtualBones},
             {"settings.Sockets", Sockets},
             {"settings.AssetUserData", UserData},
+            {"settings.AssetUserDataEditorOnly", UserData},
             {"settings.SlotGroups", R"([{"GroupName": "Default"}])"},
             {"settings.bUnknownThing", "1"},
             {"data.bones.1.retargetMode", R"("OrientAndScale")"},
@@ -385,7 +386,10 @@ TEST(UnrealExchange_SkeletonEdits) {
         CHECK(spec.retargetModes[1] == BoneTranslationRetarget::OrientAndScale);
         REQUIRE(spec.curves.Size() == 1 && spec.curves[0].linkedBones.Size() == 1);
         CHECK(spec.curves[0].linkedBones[0] == "Tip");
-        CHECK(attempt.skeleton.Warnings().Size() == 3);
+        CHECK(attempt.skeleton.Warnings().Size() == 4);
+        CHECK(CountWarnings(attempt.skeleton, AssetDiagnosticCode::UnsupportedSetting,
+                            SkeletonRow("AssetUserDataEditorOnly"),
+                            "AssetUserDataEditorOnly") == 1);
         CHECK(CountWarnings(attempt.skeleton, AssetDiagnosticCode::UnsupportedSetting,
                             SkeletonRow("AssetUserData"), "AssetUserData") == 1);
         CHECK(CountWarnings(attempt.skeleton, AssetDiagnosticCode::UnsupportedSetting,
@@ -625,6 +629,19 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
         // 앞 판 플러그인의 묶음이다: 커브 정보가 있는데 data.curves가 없으면 알린다.
         const JsonEdit notMoved[] = {{"data.curves", ""}, {"settings.AssetUserData", MetaDataOnly}};
         CHECK(warnsUserData(otherData, 1) && warnsUserData(notMoved, 1));
+        // UE는 AssetUserDataEditorOnly의 커브 메타데이터도 읽는다.
+        const JsonEdit editorOnly[] = {{"data.curves", Curves},
+                                       {"settings.AssetUserDataEditorOnly", MetaDataOnly}};
+        const JsonEdit editorOther[] = {{"data.curves", Curves},
+                                        {"settings.AssetUserDataEditorOnly", UserData}};
+        MeshAttempt moved(allocator);
+        RunMesh(env, allocator, golden, golden.column, editorOnly, moved);
+        CHECK(moved.error == ErrorCode::None && moved.mesh.Warnings().IsEmpty());
+        MeshAttempt extra(allocator);
+        RunMesh(env, allocator, golden, golden.column, editorOther, extra);
+        CHECK(extra.error == ErrorCode::None &&
+              CountWarnings(extra.mesh, AssetDiagnosticCode::UnsupportedSetting,
+                            MeshRow("AssetUserDataEditorOnly"), "AssetUserDataEditorOnly") == 1);
         CHECK(MeshRejects(env, allocator, golden, golden.column, {"data.curves", "{}"},
                           AssetDiagnosticCode::CorruptBundle, 0));
         CHECK(MeshRejects(env, allocator, golden, golden.column,
@@ -727,13 +744,17 @@ TEST(UnrealExchange_SkeletalSettingRows) {
 
     CHECK(skeleton[static_cast<usize>(ExchangeSkeletonSettingRow::AssetUserData)].ueKey ==
               "AssetUserData" &&
+          skeleton[static_cast<usize>(ExchangeSkeletonSettingRow::AssetUserDataEditorOnly)].ueKey ==
+              "AssetUserDataEditorOnly" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::SkinWeightProfiles)].ueKey ==
               "SkinWeightProfiles" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::Skeleton)].ueKey == "Skeleton" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::MeshClothingAssets)].ueKey ==
               "MeshClothingAssets" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::AssetUserData)].ueKey ==
-              "AssetUserData");
+              "AssetUserData" &&
+          mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::AssetUserDataEditorOnly)].ueKey ==
+              "AssetUserDataEditorOnly");
 }
 
 // 천(20.2절): 합성 천 덤프(golden SK_Column에 넣음)의 이름·physics asset·Chaos 설정 둘(값 struct·
