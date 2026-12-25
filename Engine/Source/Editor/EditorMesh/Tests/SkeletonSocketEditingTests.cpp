@@ -5,6 +5,8 @@
 #include "SkeletonSocketEditTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/NFailAllocator.h>
 
 // 스킨 메시 창의 소켓 편집 시험이다(Docs/Design/MeshEditor 17.7절): 명령마다 두 에셋의 값, 고른 것,
 // 실행 취소 하나, 이름, 부모 바꾸기, 클립보드, 고칠 수 없는 에셋.
@@ -71,6 +73,36 @@ TEST(SkeletonEditing_Delete) {
     const StringView both[] = {"Grip", "Back"};
     CHECK(bench.Names(OnMesh, {}) && bench.Names(OnSkeleton, left) &&
           bench.Picked(SkeletonItemKind::Bone, "hand"));
+    REQUIRE(bench.Undo());
+    CHECK(bench.Names(OnMesh, left) && bench.Names(OnSkeleton, both));
+}
+
+// 할당이 어디서 실패하든 두 에셋이 함께 바뀌거나 함께 그대로다. 앞 에셋을 쓴 뒤의 실패도 지난다.
+TEST(SkeletonEditing_FailureKeepsBothAssets) {
+    SystemAllocator system;
+    test::NFailAllocator failing(system);
+    EditBench bench(&failing);
+    REQUIRE(bench.ready);
+    const SkeletonItemRef picked[] = {bench.Ref(OnMesh, "Grip"), bench.Ref(OnSkeleton, "Back")};
+    const StringView left[] = {"Grip"};
+    const StringView both[] = {"Grip", "Back"};
+    WarningCapture warnings;
+    uint32 failures = 0;
+    bool done = false;
+    for (uint64 attempt = 1; !done && attempt < 1000; ++attempt) {
+        REQUIRE(bench.Pick(picked));
+        failing.FailOnAttempt(attempt);
+        done = bench.editing.DeleteSelected().IsOk();
+        failing.DisableFailure();
+        if (!done) {
+            ++failures;
+            REQUIRE(bench.Unchanged() && bench.Names(OnMesh, left) &&
+                    bench.Names(OnSkeleton, both));
+        }
+    }
+
+    CHECK(done && failures > 0u && bench.Recorded("Delete Sockets"));
+    CHECK(bench.Names(OnMesh, {}) && bench.Names(OnSkeleton, left));
     REQUIRE(bench.Undo());
     CHECK(bench.Names(OnMesh, left) && bench.Names(OnSkeleton, both));
 }

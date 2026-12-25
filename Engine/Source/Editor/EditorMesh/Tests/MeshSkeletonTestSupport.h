@@ -39,7 +39,9 @@ struct RigBone {
 // 가상 본 "VB hand"(spine → hand)와 소켓 "Grip"(hand)·"Back"(spine), 메시에 소켓 "Grip"(hand)이
 // 있다.
 struct SkeletonScene {
-    SkeletonScene() noexcept {
+    // sessionAllocator는 에셋 세션이 쓰는 allocator다(null이면 시험대의 것).
+    explicit SkeletonScene(Allocator* sessionAllocator = nullptr) noexcept
+        : scene(sessionAllocator) {
         if (!scene.ready ||
             !scene.Create("/Game/BodySkeleton", ObjectTypeIdOf<Skeleton>(), BodySkeletonId)) {
             return;

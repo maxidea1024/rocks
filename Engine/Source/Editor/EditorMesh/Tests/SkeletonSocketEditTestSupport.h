@@ -20,7 +20,9 @@ inline constexpr SkeletonItemKind OnMesh = SkeletonItemKind::MeshSocket;
 
 // SkeletonScene을 소켓 편집에 건 시험대다.
 struct EditBench {
-    EditBench() noexcept : window(assets.scene.allocator, ""), editing(assets.scene.allocator) {
+    explicit EditBench(Allocator* sessionAllocator = nullptr) noexcept
+        : assets(sessionAllocator), window(assets.scene.allocator, ""),
+          editing(assets.scene.allocator) {
         Scene& scene = assets.scene;
         auto made = SharedPtr<SkeletonState>::TryMake(scene.allocator, scene.allocator);
         if (!assets.ready || !made || !TestClipboard().TryAssign("") ||
