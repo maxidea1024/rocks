@@ -37,7 +37,6 @@
 #include <Platform/Thread.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 시험 실행기(Programs/FoundationTests/Private/Main.cpp)가 정의한다.
 namespace rocks::test {
@@ -327,6 +326,9 @@ inline crypto::ChannelServerKey MakeServerKey() noexcept {
 
 inline const GameInstanceSubsystemType netSubsystems[] = {NetInstanceSubsystem::Type()};
 
+// WorldTestFixtures의 타입을 등록한다.
+Result<void> RegisterTestModules(ModuleRegistration& modules) noexcept;
+
 // 엔진 하나와 상대들이다. 시험은 game·config·rules.host를 고치고 Start한다.
 struct Table {
     explicit Table(NetMode mode) noexcept {
@@ -344,9 +346,7 @@ struct Table {
         config.modules = &rocks::test::ProcessModules();
         config.fixedFrameDeltaSeconds = 1.0 / 60.0;
         config.registerTypes = &RegisterTestTypes;
-        config.registerModuleTypes = [](ModuleRegistration& modules) noexcept {
-            return generated::WorldTestFixtures::RegisterModuleTypes(modules);
-        };
+        config.registerModuleTypes = &RegisterTestModules;
         state.host.memoryNetwork = &network;
         state.host.auth = &openAuth;
         state.host.handler = &log;
