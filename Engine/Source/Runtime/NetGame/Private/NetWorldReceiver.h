@@ -5,6 +5,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
+#include <NetGame/NetComponentState.h>
 #include <NetGame/NetTransform.h>
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetObjectHost.h>
@@ -64,6 +65,8 @@ private:
 
         // 아래는 배치다(NetWorldReceiverPlacement.cpp). 위치를 나르는 NetTransform이다.
         ObjectHandle transform{};
+        // Spawn이 만든 부분의 수다. 뒤의 것은 실행 중에 더한 것이다.
+        uint32 baseParts = 0;
         // Place를 마친 적이 있다.
         bool placed = false;
         // 붙을 곳이 오지 않아 서버가 끝낼 때의 월드 자리를 쓴다.
@@ -96,6 +99,9 @@ private:
         ObjectHandle component{};
         // 부모 Actor의 번호다. 모르면 null이다.
         NetObjectId blocker{};
+        // 아직 시작하지 않은 component에 붙으면 NetPlacementAnswer::blockerPart와 같은 번호다.
+        // ready여도 있을 수 있다.
+        uint32 blockerPart = 0;
     };
 
     // 붙을 곳이 자기 아래에 있을 때, 그 사이에 있는 것이다.
@@ -104,6 +110,24 @@ private:
         ObjectHandle loose{};
         // 받은 배치와 다른 데 붙어 있는 객체다.
         NetObjectId misplaced{};
+    };
+
+    // 배치 부분(NetComponentState) 하나에서 읽은 것이다.
+    struct ReceivedPart {
+        ObjectHandle state{};
+        // 이쪽에 없으면 null이다.
+        ObjectHandle component{};
+        // 복제 부분이 아니라 선언된 것으로 가리켰다.
+        bool declared = false;
+        NetPlacement placement;
+        NetComponentShown shown;
+    };
+
+    // component 하나를 옮겨 본 결과다.
+    enum class PartMove : uint8 {
+        Done,  // 옮겼거나 할 일이 없다
+        Waits, // 붙을 곳을 기다린다
+        Failed // 메모리가 없다
     };
 
     Result<void> Spawn(const NetSpawnRequest& request, Span<ObjectHandle> parts) noexcept override;
@@ -140,13 +164,68 @@ private:
 
     // 받은 배치를 읽는다. NetTransform을 잃었으면 거짓이다.
     bool ReadPlacement(const Received& entry, ReceivedState& out) const noexcept;
-    Destination FindDestination(NetObjectId id, const NetPlacement& placement) const noexcept;
+    // part는 placement가 있는 배치 부분의 번호다. 루트의 것이면 0이다.
+    Destination FindDestination(NetObjectId id, usize part,
+                                const NetPlacement& placement) const noexcept;
+    // component에서 위로 가며 self를 만나기까지를 본다. 만나는 것을 먼저 확인하고 부른다.
     CycleLink InspectCycle(ObjectHandle component, ObjectHandle self) const noexcept;
+    // component가 받은 배치에서 붙을 곳이다. 서버가 정하지 않는 것이면 거짓이다.
+    bool FindWantedParent(ObjectHandle component, ObjectHandle& parent) const noexcept;
+    // 붙을 곳이 준비된 self를 component 아래에 옮길 수 있는지다. self가 루트면 옮기지 않은 조상도
+    // 본다.
+    NetPlacementAnswer AskAbove(ObjectHandle component, ObjectHandle self,
+                                bool isRoot) const noexcept;
     // 끝내기 전에 처음 자리와, 서버가 옮기는지를 정한다.
     void PrepareSpawn(NetObjectId id, ObjectHandle root) noexcept;
     // 루트를 받은 자리로 옮긴다. speed는 옮기기 전의 빠르기다. 다음에 다시 해야 하면 거짓이다.
     bool MoveRoot(NetObjectId id, ObjectHandle actor, Received& entry,
                   const NetPlacement& placement, double speed) noexcept;
+    // MoveTo에 넘기는 것이다.
+    struct MoveRequest {
+        // 배치 부분의 번호다. 루트면 0이다.
+        usize part = 0;
+        // 로그에 적을 객체다. 루트면 그 Actor다.
+        ObjectHandle named{};
+        ObjectHandle component{};
+        // 앞의 자리와 이어지지 않는다.
+        bool restarts = false;
+        // 이보다 멀리 옮기면 이어진 이동으로 보지 않는다(cm).
+        double reach = 0.0;
+        // 옮긴 뒤 채운다. 붙인 component다.
+        ObjectHandle parent{};
+        // 받은 값대로 옮겼다. 참을 돌려주고도 거짓이면 제자리에 두었다.
+        bool moved = false;
+    };
+    // component를 받은 자리로 옮긴다. 다음에 다시 해야 하면 거짓이다.
+    bool MoveTo(NetObjectId id, const NetPlacement& placement, MoveRequest& request) noexcept;
+    // component가 placement와 다른 데 붙어 있으면 지금 자리에 두고 뗀다. 뗐으면 참이다.
+    bool DetachMisplaced(NetObjectId id, usize part, ObjectHandle component,
+                         const NetPlacement& placement) noexcept;
+
+    // --- component의 배치(NetWorldReceiverParts.cpp) ---
+
+    // part가 배치 부분이면 읽고 참이다.
+    bool ReadPart(NetObjectId id, ObjectHandle root, usize part, ReceivedPart& out) const noexcept;
+    // component의 자리를 나르는 배치 부분의 번호다. 없으면 0이다.
+    usize FindPlacePart(NetObjectId id, ObjectHandle root, ObjectHandle component) const noexcept;
+    // 이 객체의 부분 가운데 object의 번호다. 없으면 0이다.
+    uint32 PartIndexOf(NetObjectId id, ObjectHandle object) const noexcept;
+    NetPlacementAnswer AskPart(NetObjectId id, usize part,
+                               const ReceivedPart& received) const noexcept;
+    // 이쪽의 다른 것이 자리를 정하지 않는, 살아 있는 component의 배치인지다.
+    bool IsPartPlaced(ObjectHandle root, const ReceivedPart& received) const noexcept;
+    // parts 가운데 part보다 먼저 옮길 것이 있으면 그것이고, 없으면 part다.
+    usize FirstToMove(NetObjectId id, ObjectHandle root, usize part,
+                      const NetFieldMask& parts) const noexcept;
+    PartMove MovePart(NetObjectId id, ObjectHandle root, usize part,
+                      NetPlacementAnswer& answer) noexcept;
+    // 받은 보임과 켜짐이 앞에 받은 것과 다르면 쓴다. 게임 코드가 돌 수 있다.
+    void WriteShown(const ReceivedPart& received) noexcept;
+    // 끝내기 전에 선언된 component를 옮기고, 서버가 옮기는지를 정한다.
+    void PrepareParts(NetObjectId id, ObjectHandle root) noexcept;
+    // 상태 객체를 없애기 앞이다. 그 component는 이제 이쪽 것이다.
+    void ReleasePart(ObjectHandle root, ObjectHandle state) noexcept;
+
     Result<Vec3d> LocationOf(ObjectHandle component) const noexcept;
     // 옮긴 자리를 적는다. restarts면 앞의 자리와 이어지지 않는다.
     void NoteSample(Received& entry, ObjectHandle root, ObjectHandle parent, const Vec3d& location,
@@ -155,9 +234,10 @@ private:
     void RequestRerooted() noexcept;
 
     StringView TypeNameOf(ObjectHandle object, TypeId& id) const noexcept;
-    void ReportLostTarget(ObjectHandle actor, ObjectHandle parent) noexcept;
-    void CheckSocket(ObjectHandle actor, ObjectHandle component, StringView socket) noexcept;
-    void ReportUnplaced(ObjectHandle actor, ErrorCode error) noexcept;
+    // object는 붙는 Actor나 component다.
+    void ReportLostTarget(ObjectHandle object, ObjectHandle parent) noexcept;
+    void CheckSocket(ObjectHandle object, ObjectHandle component, StringView socket) noexcept;
+    void ReportUnplaced(ObjectHandle object, ErrorCode error) noexcept;
 
     // object가 서버가 만들게 한 actor의 부분인지다.
     bool IsReceivedPart(ObjectHandle actor, ObjectHandle object) const noexcept;
@@ -165,6 +245,8 @@ private:
     // 서버가 놓아 이쪽에 남은 Actor인지다. 그 뒤로 이쪽 코드가 하는 일은 알리지 않는다.
     bool IsReleased(ObjectHandle actor) const noexcept;
 
+    // 이쪽 코드가 더했지만 서버가 복제할 component인지다.
+    bool IsLocalCopy(ObjectHandle actor, ObjectHandle component) const noexcept;
     // 서버에 없는 복제 클래스와, 이쪽 코드가 없앤 받은 객체를 타입마다 한 번 알린다.
     void CheckLocal(ObjectHandle actor) noexcept;
     void WarnLocal(ObjectHandle object) noexcept;
@@ -180,6 +262,8 @@ private:
     Array<ObjectHandle> components_;
     // RequestRerooted가 쓰는 자리다.
     Array<ObjectHandle> rerooted_;
+    // NetComponentState::placement다.
+    Guid partPlacementField_{};
     // 한 번 알린 타입이다.
     Array<TypeId> toldLocal_;
     Array<TypeId> toldDestroyed_;

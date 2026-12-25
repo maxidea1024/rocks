@@ -1,6 +1,8 @@
 #pragma once
 
+#include "NetComponentWriter.h"
 #include "NetOwnerTree.h"
+#include "NetPlacementSource.h"
 #include "NetPlacementWriter.h"
 #include "NetReplicatedTypes.h"
 
@@ -75,6 +77,10 @@ public:
         return owners_;
     }
 
+    const NetComponentWriter& Components() const noexcept {
+        return componentStates_;
+    }
+
 private:
     // 연결 하나에 마지막으로 적은 값이다.
     struct PlayerLink {
@@ -89,14 +95,24 @@ private:
     void SyncActor(ObjectHandle actor) noexcept;
     void Register(ObjectHandle actor) noexcept;
     void Unregister(ObjectHandle actor) noexcept;
-    // 등록을 풀고 NetTransform을 놓는다. 등록하지 않은 것이면 아무것도 하지 않는다.
+    // 등록을 풀고 NetTransform과 상태 객체를 놓는다. 등록하지 않은 것이면 아무것도 하지 않는다.
     void EndObject(ObjectHandle actor) noexcept;
     void StopObject(ObjectHandle actor) noexcept;
     void OnEnding(ObjectHandle actor) noexcept;
-    // 기본 부분이 아닌 component와 게임이 더한 객체 가운데 아직 없는 것을 더한다.
-    void SyncParts(ObjectHandle actor, NetObjectId object) noexcept;
+    // 모든 component를 SyncComponent로 맞추고 게임이 더한 객체 가운데 아직 없는 것을 더한다.
+    // 클래스가 선언한 component의 상태 객체를 메모리가 없어 만들지 못했으면 거짓이다. 다음
+    // Prepare가 다시 한다.
+    bool SyncParts(ObjectHandle actor, NetObjectId object) noexcept;
+    // component와 그 상태 객체(NetComponentState)를 지금 설정대로 더하거나 뺀다. 둘은 같은 패스에
+    // 더한다. 메모리가 없어 못 했으면 거짓이다.
+    bool SyncComponent(ObjectHandle actor, NetObjectId object, ObjectHandle component) noexcept;
     void AddPart(ObjectHandle actor, NetObjectId object, ObjectHandle part) noexcept;
     void RemovePart(ObjectHandle part) noexcept;
+    // 부분 하나를 더하지 못했다. 다시 하면 될 수 있으면 다음 Prepare가 하게 하고 참이다. 아니면 한
+    // 번 알린다.
+    bool NoteRefusal(ObjectHandle actor, ObjectHandle part, ErrorCode error) noexcept;
+    // 복제 필드가 있는데 표에 없는 타입을 한 번 알린다.
+    void ReportUnlisted(const TypeLease& type) noexcept;
     // World의 Actor를 모두 다시 맞춘다.
     void Sweep() noexcept;
     NetObjectFilter FilterOf(const ActorReplication& settings) noexcept;
@@ -109,7 +125,9 @@ private:
     NetStatBlock* stats_;
     NetReplicatedTypes types_;
     NetServerReplication replication_;
+    NetPlacementSource placementSource_;
     NetPlacementWriter placements_;
+    NetComponentWriter componentStates_;
     NetOwnerTree owners_;
     // 연결 번호 - 1의 자리다.
     Array<PlayerLink> players_;

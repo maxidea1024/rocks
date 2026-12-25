@@ -1,5 +1,7 @@
 #pragma once
 
+#include "NetPlacementSource.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <NetGame/NetTransform.h>
@@ -26,7 +28,9 @@ class NetServerReplication;
 //   placements.Drop(actor, transform.Value()); // 등록을 푼 뒤
 class NetPlacementWriter {
 public:
-    NetPlacementWriter(World& world, NetServerReplication& replication) noexcept;
+    // source는 이것보다 오래 산다.
+    NetPlacementWriter(World& world, NetServerReplication& replication,
+                       const NetPlacementSource& source) noexcept;
     NetPlacementWriter(const NetPlacementWriter&) = delete;
     NetPlacementWriter& operator=(const NetPlacementWriter&) = delete;
 
@@ -43,7 +47,7 @@ public:
     void Drop(ObjectHandle actor, ObjectHandle transform) noexcept;
 
     // actor의 배치를 다시 정할 일이 생겼다: 필터·소유 연결·그룹·replicateTransform이 바뀌었다.
-    // actor에 붙은 Actor도 다시 정한다. 메모리가 들지 않는다.
+    // actor의 component와 actor에 붙은 것도 다시 정한다. 메모리가 들지 않는다.
     void MarkChanged(ObjectHandle actor) noexcept;
 
     // 표시된 Actor의 배치를 쓴다. 쓰지 못한 것은 다음에 다시 한다. NetServerReplication::BeginPass
@@ -57,13 +61,6 @@ public:
     ObjectHandle TransformOf(NetObjectId object) const noexcept;
 
 private:
-    struct Attachment {
-        bool found = false;
-        NetPlacementTarget target = NetPlacementTarget::Root;
-        ObjectHandle parent{};
-        uint8 declared = 0;
-    };
-
     // object가 null이면 아직 등록하지 않았다. last면 끝내기 직전이다.
     Result<void> Write(ObjectHandle actor, NetObjectId object, ObjectHandle transform,
                        bool teleported, bool last) noexcept;
@@ -76,17 +73,15 @@ private:
     Result<void> SendOnlyFirst(ObjectHandle transform, bool first) noexcept;
     void MarkAttachedToActor(ObjectHandle actor) noexcept;
     // component에 붙은 것을 상대 값으로 보낼 수 있는지와 그 대상이다.
-    Attachment FindAttachment(ObjectHandle actor, NetObjectId object,
-                              ObjectHandle component) noexcept;
+    NetAttachment FindAttachment(ObjectHandle actor, NetObjectId object,
+                                 ObjectHandle component) noexcept;
     // 보낸 배치를 따라 parent에서 위로 가면 actor가 나오는지다. 서로의 다른 component에 붙은
     // Actor는 World에서는 고리가 아니지만, 받는 쪽은 서로가 먼저 생기기를 기다린다.
     bool WaitsFor(ObjectHandle parent, ObjectHandle actor) noexcept;
-    // socket의 이름이다. 보낼 수 없으면 값이 없는 오류다.
-    Result<Name> NameOf(StringView socket) const noexcept;
-    TypeId TypeOf(ObjectHandle object) const noexcept;
 
     World& world_;
     NetServerReplication& replication_;
+    const NetPlacementSource& source_;
     Array<MovedActor> moved_;
     // 이 Actor가 바뀌지 않아도 다음 Update가 다시 정할 것이다.
     Array<ObjectHandle> recheck_;

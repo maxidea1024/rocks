@@ -12,25 +12,37 @@
 #include <WorldTestFixtures/PlacementFixture.generated.h>
 #include <stdio.h>
 
-// 아무렇게나 옮기고 붙이고 떼고 없애며 패킷을 늦추거나 잃는다. 도중에도 이쪽의 배치는 서버가 한
-// 순번에 가졌던 묶음이고, 멈추면 서버와 같아야 한다(Docs/Design/GameNetworking 6.36절).
+// Actor와 그 component를 아무렇게나 옮기고 붙이고 떼고 없애며 패킷을 늦추거나 잃는다. 도중에도
+// 이쪽의 배치는 서버가 한 순번에 가졌던 묶음이고, 멈추면 서버와 같아야
+// 한다(Docs/Design/GameNetworking 6.36절).
 namespace rocks::net::test::net_transform_random_tests_file {
 
 namespace {
 
 constexpr usize MaxInFlight = 3;
 constexpr usize MaxActors = 7;
+constexpr usize MaxAdded = 8;
 
 // 서버가 한 순번에 가졌던 배치다. 섞이면 안 되는 것만 담는다.
 struct Shape {
     NetPlacementMode mode = NetPlacementMode::None;
     NetObjectId parent;
-    // 서버에서 붙은 component다.
+    // 배치가 가리키는 서버의 component다.
     ObjectHandle component;
     bool grips = false;
     Vec3d location;
     Quatd rotation = Quatd::Identity();
     double scale = 1.0;
+};
+
+// 서버 Actor의 component 하나다. 루트는 들지 않는다.
+struct Piece {
+    ObjectHandle actor;
+    ObjectHandle component;
+    // 실행 중에 더한 것이다.
+    bool added = false;
+    // 표지가 없어도 복제한다.
+    bool mount = false;
 };
 
 bool SocketIsGrip(World& world, ObjectHandle component) noexcept {
@@ -44,13 +56,18 @@ struct Model {
     ObjectHandle actor;
     Array<Shape> shapes;
 
+    // 서버가 component를 빼서 이쪽의 것도 없어질 수 있다. 거기에 붙어 있던 것은 새 배치가 올 때까지
+    // 엔진이 옮긴 데에 있다.
+    bool lostPiece = false;
+
     explicit Model(Allocator& allocator) noexcept : shapes(allocator) {
     }
 };
 
 struct RandomScene {
     explicit RandomScene(uint32 seed) noexcept
-        : random(seed), models(link.server.allocator), kept(link.server.allocator) {
+        : random(seed), models(link.server.allocator), pieces(link.server.allocator),
+          kept(link.server.allocator) {
         player = link.server.Spawn(ObjectTypeIdOf<Actor>(), false);
         other = link.server.Spawn(ObjectTypeIdOf<Actor>(), false);
         link.server.Frame();
@@ -66,7 +83,12 @@ struct RandomScene {
     }
 
     void Change() noexcept;
-    void Attach(ObjectHandle actor) noexcept;
+    void ChangePiece() noexcept;
+    // 아무 Actor의 루트나 component다.
+    ObjectHandle AnyComponent() noexcept;
+    void Attach(ObjectHandle component) noexcept;
+    void AddPiece() noexcept;
+    void RemovePieces(ObjectHandle actor) noexcept;
     // 지금 배치를 적는다. 보낸 뒤에 부른다.
     void Note() noexcept;
     // 패킷 하나를 보내고, 앞서 보낸 것 가운데 몇을 도착시키거나 잃는다.
@@ -79,6 +101,7 @@ struct RandomScene {
     PlacementLink link;
     RandomStream random;
     Array<Model> models;
+    Array<Piece> pieces;
     // 이쪽에 남기고 끝낸 것이다. 이쪽의 handle이다.
     Array<ObjectHandle> kept;
     UniquePtr<HeldPacket> flying[MaxInFlight];
@@ -87,19 +110,95 @@ struct RandomScene {
     ObjectHandle other;
 };
 
-void RandomScene::Attach(ObjectHandle actor) noexcept {
-    World& world = link.Server();
-    const ObjectHandle to = models[Pick(models.Size())].actor;
-    const ObjectHandle targets[] = {RootOf(world, to), ArmOf(world, to), MountOf(world, to)};
-    const ObjectHandle target = targets[Pick(3)];
+ObjectHandle RandomScene::AnyComponent() noexcept {
+    if (Pick(3) == 0) {
+        return RootOf(link.Server(), models[Pick(models.Size())].actor);
+    }
+
+    return pieces[Pick(pieces.Size())].component;
+}
+
+void RandomScene::Attach(ObjectHandle component) noexcept {
+    const ObjectHandle target = AnyComponent();
     const StringView socket = Pick(2) == 0 ? StringView("Grip") : StringView();
     // 자기 아래에 붙이는 것은 거절된다.
-    (void)world.With<SceneComponent>(RootOf(world, actor), [&](SceneComponent& scene) noexcept {
+    (void)link.Server().With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {
         return scene.AttachTo(target,
                               Pick(2) == 0 ? AttachmentRules::KeepRelativeTransform()
                                            : AttachmentRules::KeepWorldTransform(),
                               socket);
     });
+}
+
+void RandomScene::AddPiece() noexcept {
+    World& world = link.Server();
+    const ObjectHandle actor = models[Pick(models.Size())].actor;
+    const ObjectHandle parent = Pick(4) == 0 ? ObjectHandle{} : AnyComponent();
+    const Vec3d place(Pick(100), Pick(100), Pick(100));
+    const bool mount = Pick(2) == 0;
+    const ObjectHandle component = mount ? AddMount(world, actor, parent, place)
+                                         : AddArm(world, actor, parent, place, Pick(4) != 0);
+    REQUIRE(pieces.TryPushBack(
+        Piece{.actor = actor, .component = component, .added = true, .mount = mount}));
+}
+
+void RandomScene::RemovePieces(ObjectHandle actor) noexcept {
+    for (usize index = pieces.Size(); index-- > 0;) {
+        if (pieces[index].actor == actor) {
+            REQUIRE(pieces.TryRemoveAt(index));
+        }
+    }
+}
+
+void RandomScene::ChangePiece() noexcept {
+    World& world = link.Server();
+    usize added = 0;
+    for (const Piece& piece : pieces) {
+        added += piece.added ? 1 : 0;
+    }
+
+    const usize index = Pick(pieces.Size());
+    const Piece piece = pieces[index];
+    const uint32 kind = Pick(12);
+    if (kind < 3) {
+        if (added < MaxAdded) {
+            AddPiece();
+        }
+    } else if (kind < 5) {
+        MoveComponent(world, piece.component, Vec3d(Pick(100), Pick(100), Pick(100)));
+    } else if (kind < 7) {
+        Attach(piece.component);
+    } else if (kind == 7) {
+        DetachComponent(world, piece.component);
+    } else if (kind == 8) {
+        const bool follows = Pick(2) == 0;
+        REQUIRE(
+            world.With<SceneComponent>(piece.component, [follows](SceneComponent& scene) noexcept {
+                return scene.SetReplicateTransform(follows);
+            }));
+    } else if (kind == 9) {
+        const bool on = Pick(2) == 0;
+        REQUIRE(world.With<SceneComponent>(piece.component, [&](SceneComponent& scene) noexcept {
+            if (Pick(2) == 0) {
+                scene.SetVisibility(on);
+            } else {
+                scene.SetHiddenInGame(on);
+            }
+
+            return scene.SetEnabled(on);
+        }));
+    } else {
+        for (Model& model : models) {
+            model.lostPiece = true;
+        }
+
+        if (kind == 10) {
+            FlagComponent(world, piece.component, Pick(2) == 0);
+        } else if (piece.added) {
+            REQUIRE(world.DestroyComponent(piece.component));
+            REQUIRE(pieces.TryRemoveAt(index));
+        }
+    }
 }
 
 void RandomScene::Change() noexcept {
@@ -108,11 +207,20 @@ void RandomScene::Change() noexcept {
         Model model(link.server.allocator);
         model.actor = link.Add();
         MoveActor(world, model.actor, Place());
+        const ObjectHandle actor = model.actor;
         REQUIRE(models.TryPushBack(Move(model)));
+        REQUIRE((pieces.TryPushBack(Piece{.actor = actor, .component = ArmOf(world, actor)}) &&
+                 pieces.TryPushBack(
+                     Piece{.actor = actor, .component = MountOf(world, actor), .mount = true})));
         if (Pick(2) == 0) {
-            Attach(models[models.Size() - 1].actor);
+            Attach(RootOf(world, actor));
         }
 
+        return;
+    }
+
+    if (Pick(3) == 0) {
+        ChangePiece();
         return;
     }
 
@@ -122,7 +230,7 @@ void RandomScene::Change() noexcept {
     if (kind < 6) {
         MoveActor(world, actor, Place());
     } else if (kind < 11) {
-        Attach(actor);
+        Attach(RootOf(world, actor));
     } else if (kind < 13) {
         DetachActor(world, actor);
     } else if (kind == 13) {
@@ -156,6 +264,7 @@ void RandomScene::Change() noexcept {
             }
         }
 
+        RemovePieces(actor);
         REQUIRE(models.TryRemoveAt(index));
     }
 }
@@ -166,10 +275,16 @@ void RandomScene::Note() noexcept {
         Shape shape;
         shape.mode = placement.mode;
         shape.parent = link.server.Find(placement.parent.Handle());
+        const ObjectHandle parent = placement.parent.Handle();
         if (shape.mode == NetPlacementMode::Attached) {
-            const ObjectHandle root = RootOf(link.Server(), model.actor);
-            shape.component = ParentOf(link.Server(), root);
-            shape.grips = SocketIsGrip(link.Server(), root);
+            World& world = link.Server();
+            const ObjectHandle declared[] = {BaseOf(world, parent), ArmOf(world, parent),
+                                             MountOf(world, parent)};
+            shape.component = placement.target == NetPlacementTarget::Part ? placement.part.Handle()
+                              : placement.target == NetPlacementTarget::Declared
+                                  ? declared[placement.declared]
+                                  : RootOf(world, parent);
+            shape.grips = placement.socket != Name{};
         }
 
         shape.location = placement.location;
@@ -197,7 +312,8 @@ void RandomScene::Transfer(uint32 lossPercent) noexcept {
     auto packet = UniquePtr<HeldPacket>::TryMake(link.server.allocator);
     REQUIRE(packet);
     flying[flyingCount] = Move(packet.Value());
-    link.Hold(*flying[flyingCount++]);
+    // 들지 못한 것은 다음 패킷에 간다.
+    (void)link.HoldSome(*flying[flyingCount++]);
     Note();
     for (uint32 count = Pick(flyingCount + 1); count > 0; --count) {
         ResolveFirst(Pick(100) >= lossPercent);
@@ -217,15 +333,22 @@ bool RandomScene::IsConsistent(const Model& model) noexcept {
     const ObjectHandle parent = ParentOf(world, root);
     const Transform found = RelativeOf(world, root);
     NetObjectId parentId;
+    const ObjectHandle part = link.client.FindPart(link.server.Find(model.actor), 1);
+    auto received = world.With<NetTransform>(
+        part, [](NetTransform& value) noexcept { return value.Placement(); });
+    if (!received) {
+        return false;
+    }
+
+    const NetPlacement& placement = received.Value();
     if (parent.IsNull()) {
         // 아직 갈 수 없는 부모를 기다리면 어디에 서 있어도 된다.
-        const ObjectHandle part = link.client.FindPart(link.server.Find(model.actor), 1);
-        auto waits = world.With<NetTransform>(part, [](NetTransform& value) noexcept {
-            return value.Placement().mode == NetPlacementMode::Attached;
-        });
-        if (!waits || waits.Value()) {
-            return static_cast<bool>(waits);
+        if (placement.mode == NetPlacementMode::Attached) {
+            return true;
         }
+    } else if (model.lostPiece && placement.target == NetPlacementTarget::Part &&
+               !link.client.IsLiveComponent(placement.part.Handle())) {
+        return true; // 붙어 있던 것이 없어졌다. 새 배치가 곧 온다
     } else {
         parentId = link.client.receiver->Find(world.GetOwningActor(parent));
         if (parentId.IsNull()) {
@@ -270,6 +393,7 @@ bool RandomScene::IsConsistent() noexcept {
 TEST(NetTransform_RandomChangesSettle) {
     uint32 attached = 0;
     uint32 keptCount = 0;
+    uint32 attachedPieces = 0;
     for (uint32 round = 0; round < 80; ++round) {
         const uint32 seed = 0x504c4143 + round;
         RandomScene scene(seed);
@@ -296,6 +420,13 @@ TEST(NetTransform_RandomChangesSettle) {
             REQUIRE(link.server.Configure(model.actor, NetFilterKind::Always, true));
         }
 
+        for (const Piece& piece : scene.pieces) {
+            REQUIRE(link.Server().With<SceneComponent>(
+                piece.component, [](SceneComponent& component) noexcept {
+                    return component.SetReplicateTransform(true);
+                }));
+        }
+
         link.Settle(5);
         // 끝내 오지 않을 부모를 기다리던 것도 놓인다.
         link.client.nowNs += 6'000'000'000;
@@ -303,6 +434,21 @@ TEST(NetTransform_RandomChangesSettle) {
         for (const Model& model : scene.models) {
             passed = link.Matches(model.actor) && passed;
             attached += PlacementOf(link.server, model.actor).mode == NetPlacementMode::Attached;
+        }
+
+        for (const Piece& piece : scene.pieces) {
+            auto flagged = link.Server().With<SceneComponent>(
+                piece.component,
+                [](SceneComponent& component) noexcept { return component.IsReplicated(); });
+            REQUIRE(flagged);
+            if (piece.mount || flagged.Value()) {
+                passed = link.MatchesPart(piece.component) && passed;
+                const ObjectHandle parent = ParentOf(link.Server(), piece.component);
+                attachedPieces +=
+                    !parent.IsNull() && link.Server().GetOwningActor(parent) != piece.actor;
+            } else if (piece.added) {
+                passed = link.RemoteOf(piece.component).IsNull() && passed;
+            }
         }
 
         for (const ObjectHandle mine : scene.kept) {
@@ -319,7 +465,7 @@ TEST(NetTransform_RandomChangesSettle) {
     }
 
     // 시험이 보려는 것을 실제로 만들었다.
-    CHECK((attached > 80 && keptCount > 20));
+    CHECK((attached > 80 && keptCount > 20 && attachedPieces > 40));
 }
 
 } // namespace rocks::net::test::net_transform_random_tests_file

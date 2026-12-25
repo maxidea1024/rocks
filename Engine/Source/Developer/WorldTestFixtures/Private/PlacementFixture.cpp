@@ -13,6 +13,8 @@ struct PlacementHooks {
     void* movedUser = nullptr;
     PlacedMount::AwakeHook mount = nullptr;
     void* mountUser = nullptr;
+    PlacedMount::RegisterHook mountRegister = nullptr;
+    void* mountRegisterUser = nullptr;
     PlacedActor::Hook actor = nullptr;
     void* actorUser = nullptr;
     PlacedCrate::OverlapHook overlap = nullptr;
@@ -82,6 +84,19 @@ void PlacedMount::SetAwakeHook(AwakeHook hook, void* user) noexcept {
 Result<void> PlacedMount::OnAwake() noexcept {
     return placementHooks.mount != nullptr ? placementHooks.mount(*this, placementHooks.mountUser)
                                            : Result<void>::Success();
+}
+
+void PlacedMount::SetRegisterHook(RegisterHook hook, void* user) noexcept {
+    placementHooks.mountRegister = hook;
+    placementHooks.mountRegisterUser = user;
+}
+
+Result<void> PlacedMount::OnRegister() noexcept {
+    if (placementHooks.mountRegister != nullptr) {
+        placementHooks.mountRegister(*this, placementHooks.mountRegisterUser);
+    }
+
+    return PlacedArm::OnRegister();
 }
 
 void PlacedActor::SetHook(Hook hook, void* user) noexcept {

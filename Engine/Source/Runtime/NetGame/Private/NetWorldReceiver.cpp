@@ -1,10 +1,12 @@
 #include "NetWorldReceiver.h"
 
+#include "NetDeclared.h"
 #include "NetGameLog.h"
 #include "NetTold.h"
 
 #include <Core/Move.h>
 #include <NetBase/NetMemory.h>
+#include <NetGame/NetComponentState.generated.h>
 #include <NetGame/NetTransform.generated.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
@@ -38,9 +40,18 @@ NetWorldReceiver::~NetWorldReceiver() noexcept {
 Result<void> NetWorldReceiver::TryOpen(const NetClientReplicationDesc& options) noexcept {
     NetClientReplicationDesc desc = options;
     desc.placementType = ObjectTypeIdOf<NetTransform>();
+    desc.partPlacementType = ObjectTypeIdOf<NetComponentState>();
     ObjectRegistry& objects = world_.Objects();
     if (auto built = types_.TryBuild(objects.Types()); !built) {
         return built;
+    }
+
+    const NetSchemaTable& table = types_.Table();
+    for (const FieldSchema& field :
+         table.At(table.Find(desc.partPlacementType))->Type().Schema().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == StringView("placement")) {
+            partPlacementField_ = field.id;
+        }
     }
 
     NetObjectHost& host = *this;
@@ -141,6 +152,7 @@ Result<void> NetWorldReceiver::Adopt(const NetSpawnRequest& request, ObjectHandl
     Received entry;
     entry.id = request.id;
     entry.transform = transform.Value();
+    entry.baseParts = static_cast<uint32>(parts.Size());
     if (auto added = received_.InsertOrAssign(actor, entry); !added) {
         return Result<void>::Failure(added.Error());
     }
@@ -168,6 +180,7 @@ Result<NetFinishResult> NetWorldReceiver::FinishSpawn(NetObjectId id, ObjectHand
     auto state = world_.GetActorState(root);
     if (state && state.Value() == ActorState::Constructed) {
         PrepareSpawn(id, root);
+        PrepareParts(id, root);
         finished = world_.FinishSpawning(root);
     }
 
@@ -202,21 +215,26 @@ void NetWorldReceiver::Destroy(NetObjectId, ObjectHandle root, NetDestroyReason)
 
 Result<ObjectHandle> NetWorldReceiver::SpawnSubobject(NetObjectId, ObjectHandle root,
                                                       TypeId type) noexcept {
-    // 보낸 쪽의 타입이 이쪽에 없거나 이쪽 표에 없을 수 있다(NetServerReplication::AddSubobject의
-    // as).
-    const NetSchemaTable& table = types_.Table();
-    const uint32 number = table.Find(type);
-    if (number == NetSchemaTable::NotFound) {
-        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    // 자기 복제 필드가 없는 component는 표에 없다. 그래서 표가 아니라 타입으로 가린다. 보낸 쪽에만
+    // 있는 타입이면 NotFound다.
+    auto wanted = world_.Objects().Types().Acquire(type);
+    if (!wanted) {
+        return Result<ObjectHandle>::Failure(wanted.Error());
     }
 
-    if (table.At(number)->Type().IsA(ObjectTypeIdOf<Component>())) {
+    if (wanted.Value().IsA(ObjectTypeIdOf<Component>())) {
         auto added = world_.AddComponentDeferred(root, type);
         if (added) {
+            // Actor와 함께 시작하지 않는다. 붙을 곳이 준비되면 FinishSubobject가 온다.
             (void)world_.SetComponentReceived(added.Value(), true);
+            (void)world_.HoldComponentStart(added.Value());
         }
 
         return added;
+    }
+
+    if (!types_.Contains(type)) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
     }
 
     // 부분인 동안 World가 살려 둔다. 가리키는 필드가 늦게 올 수 있다.
@@ -225,7 +243,7 @@ Result<ObjectHandle> NetWorldReceiver::SpawnSubobject(NetObjectId, ObjectHandle 
 
 Result<void> NetWorldReceiver::FinishSubobject(NetObjectId, ObjectHandle,
                                                ObjectHandle object) noexcept {
-    // Component가 아니면 끝낼 것이 없다. Actor를 끝낼 때 함께 끝난 것도 그렇다.
+    // Component가 아니면 끝낼 것이 없다.
     auto finished = Result<void>::Success();
     auto state = world_.GetComponentState(object);
     if (state && state.Value() == ComponentState::Constructed) {
@@ -247,6 +265,7 @@ Result<void> NetWorldReceiver::FinishSubobject(NetObjectId, ObjectHandle,
 
 void NetWorldReceiver::DestroySubobject(NetObjectId, ObjectHandle root,
                                         ObjectHandle object) noexcept {
+    ReleasePart(root, object);
     if (!world_.DropNetObject(root, object)) {
         // 이미 없으면 할 일이 없다.
         (void)world_.DestroyComponent(object);
@@ -329,8 +348,7 @@ void NetWorldReceiver::OnActor(void* context, World& world, const ActorNotice& n
         self.CheckLocal(notice.actor);
         break;
     case ActorNoticeKind::ComponentAdded:
-        if (world.IsReplicatedClass(notice.object) && !self.IsReleased(notice.actor) &&
-            !self.IsReceivedPart(notice.actor, notice.object)) {
+        if (!self.IsReleased(notice.actor) && self.IsLocalCopy(notice.actor, notice.object)) {
             self.WarnLocal(notice.object);
         }
 
@@ -357,6 +375,22 @@ bool NetWorldReceiver::IsReleased(ObjectHandle actor) const noexcept {
     return world_.IsActorReceived(actor) && Find(actor).IsNull();
 }
 
+bool NetWorldReceiver::IsLocalCopy(ObjectHandle actor, ObjectHandle component) const noexcept {
+    if (IsReceivedPart(actor, component)) {
+        return false;
+    }
+
+    if (world_.IsReplicatedClass(component)) {
+        return true;
+    }
+
+    // 클래스가 선언한 것은 서버가 표지를 껐을 수 있다. 양쪽에 하나씩 있는 것이 맞다.
+    auto flagged = world_.With<Component>(
+        component, [](Component& value) noexcept { return value.IsReplicated(); });
+    return flagged && flagged.Value() &&
+           FindDeclared(world_, actor, component) == NetComponentState::NotDeclared;
+}
+
 void NetWorldReceiver::CheckLocal(ObjectHandle actor) noexcept {
     // 배치된 Actor는 서버에도 있다(NW6e).
     if (world_.HasActorAuthority(actor) || world_.IsActorFromLevel(actor) || IsReleased(actor)) {
@@ -377,8 +411,7 @@ void NetWorldReceiver::CheckLocal(ObjectHandle actor) noexcept {
 
     for (const ObjectHandle component : components_) {
         // 서버가 뺐거나 시작에 실패한 부분은 정리를 기다리는 동안 아직 목록에 있다.
-        if (world_.IsReplicatedClass(component) && !world_.IsPendingDestroy(component) &&
-            !IsReceivedPart(actor, component)) {
+        if (!world_.IsPendingDestroy(component) && IsLocalCopy(actor, component)) {
             WarnLocal(component);
         }
     }

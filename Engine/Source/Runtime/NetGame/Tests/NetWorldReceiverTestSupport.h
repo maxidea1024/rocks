@@ -37,6 +37,11 @@ struct ClientWorld {
         return world->HasActor(actor) && !world->IsPendingDestroy(actor);
     }
 
+    bool IsLiveComponent(ObjectHandle component) const noexcept {
+        auto state = world->GetComponentState(component);
+        return state && state.Value() != ComponentState::PendingDestroy;
+    }
+
     bool HasAuthority(ObjectHandle actor) noexcept;
 
     SystemAllocator allocator;

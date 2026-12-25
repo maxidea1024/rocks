@@ -1,5 +1,6 @@
 #include "NetWorldReplication.h"
 
+#include "NetDeclared.h"
 #include "NetGameLog.h"
 #include "NetTold.h"
 #include "NetWorldErrors.h"
@@ -9,15 +10,19 @@
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
 #include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 namespace rocks::net {
 NetWorldReplication::NetWorldReplication(World& world, NetStatBlock* stats) noexcept
     : world_(world), stats_(stats),
       replication_(world.Objects(), world.Access(), types_.Schemas(), types_.Table()),
-      placements_(world, replication_), owners_(world, replication_, &placements_),
-      players_(NetAllocator()), baseParts_(NetAllocator()), components_(NetAllocator()),
-      toldPrefabs_(NetAllocator()), toldTypes_(NetAllocator()), toldParts_(NetAllocator()) {
+      placementSource_(world, replication_), placements_(world, replication_, placementSource_),
+      componentStates_(world, replication_, placementSource_),
+      owners_(world, replication_, &placements_), players_(NetAllocator()),
+      baseParts_(NetAllocator()), components_(NetAllocator()), toldPrefabs_(NetAllocator()),
+      toldTypes_(NetAllocator()), toldParts_(NetAllocator()) {
 }
 
 NetWorldReplication::~NetWorldReplication() noexcept {
@@ -132,6 +137,7 @@ void NetWorldReplication::Prepare() noexcept {
 
 void NetWorldReplication::Capture(uint32 serverTick) noexcept {
     placements_.Update();
+    componentStates_.Update();
     auto captured = replication_.BeginPass(serverTick, Context());
     // 이어지는 실패는 처음 한 번만 남긴다.
     if (!captured && !captureFailed_) {
@@ -158,7 +164,6 @@ void NetWorldReplication::OnActor(void* context, World&, const ActorNotice& noti
         self.SyncActor(notice.actor);
         break;
     case ActorNoticeKind::Started:
-    case ActorNoticeKind::ComponentReplicationChanged: // NW6d5d3에서 부분과 상태 객체를 맞춘다
         break;
     case ActorNoticeKind::Ending:
         self.OnEnding(notice.actor);
@@ -167,8 +172,14 @@ void NetWorldReplication::OnActor(void* context, World&, const ActorNotice& noti
         self.owners_.OnOwnerChanged(notice.actor);
         break;
     case ActorNoticeKind::ComponentAdded:
-    case ActorNoticeKind::SubobjectAdded:
+    case ActorNoticeKind::ComponentReplicationChanged:
         // 등록하지 않은 Actor의 것은 등록할 때 읽는다.
+        if (const NetObjectId object = self.replication_.Find(notice.actor); !object.IsNull()) {
+            (void)self.SyncComponent(notice.actor, object, notice.object);
+        }
+
+        break;
+    case ActorNoticeKind::SubobjectAdded:
         if (const NetObjectId object = self.replication_.Find(notice.actor); !object.IsNull()) {
             self.AddPart(notice.actor, object, notice.object);
         }
@@ -221,7 +232,7 @@ void NetWorldReplication::SyncActor(ObjectHandle actor) noexcept {
         sweep_ = true;
     }
 
-    SyncParts(actor, object);
+    (void)SyncParts(actor, object);
 }
 
 NetObjectFilter NetWorldReplication::FilterOf(const ActorReplication& settings) noexcept {
@@ -310,11 +321,15 @@ void NetWorldReplication::Register(ObjectHandle actor) noexcept {
         return;
     }
 
+    // 선언된 component가 클래스의 기본 자리에 나타나지 않게, 하나라도 빠지면 처음부터 다시 한다.
+    if (!SyncParts(actor, object)) {
+        EndObject(actor);
+        return;
+    }
+
     if (!owners_.TryTrack(actor, object)) {
         sweep_ = true;
     }
-
-    SyncParts(actor, object);
 }
 
 void NetWorldReplication::EndObject(ObjectHandle actor) noexcept {
@@ -324,7 +339,10 @@ void NetWorldReplication::EndObject(ObjectHandle actor) noexcept {
     }
 
     const ObjectHandle transform = placements_.TransformOf(object);
+    NetComponentStates states;
+    componentStates_.Collect(object, states);
     replication_.Unregister(object);
+    componentStates_.Drop(actor, states);
     placements_.Drop(actor, transform);
 }
 
@@ -332,8 +350,12 @@ void NetWorldReplication::StopObject(ObjectHandle actor) noexcept {
     const NetObjectId object = replication_.Find(actor);
     if (!object.IsNull()) {
         const ObjectHandle transform = placements_.TransformOf(object);
+        NetComponentStates states;
+        componentStates_.Collect(object, states);
         placements_.WriteLast(actor);
+        componentStates_.WriteLast(actor, object, states);
         replication_.StopReplication(object, Context());
+        componentStates_.Drop(actor, states);
         placements_.Drop(actor, transform);
     }
 
@@ -350,27 +372,105 @@ void NetWorldReplication::OnEnding(ObjectHandle actor) noexcept {
     owners_.OnEnding(actor);
 }
 
-void NetWorldReplication::SyncParts(ObjectHandle actor, NetObjectId object) noexcept {
+bool NetWorldReplication::SyncParts(ObjectHandle actor, NetObjectId object) noexcept {
     components_.Clear();
     auto copied = world_.With<Actor>(
         actor, [this](Actor& value) noexcept { return components_.TryAppend(value.Components()); });
     if (!copied) {
-        sweep_ = sweep_ || copied.Error() == ErrorCode::OutOfMemory;
-        return;
+        const bool again = IsTransientError(copied.Error());
+        sweep_ = sweep_ || again;
+        return !again;
     }
 
+    bool complete = true;
     for (const ObjectHandle component : components_) {
-        // 끝내지 않은 것은 끝난 뒤에 ComponentAdded가 온다.
-        auto state = world_.GetComponentState(component);
-        if (state && (state.Value() == ComponentState::Initialized ||
-                      state.Value() == ComponentState::Playing)) {
-            AddPart(actor, object, component);
+        if (!SyncComponent(actor, object, component)) {
+            complete = complete &&
+                       FindDeclared(world_, actor, component) == NetComponentState::NotDeclared;
         }
     }
 
     for (const ObjectHandle part : world_.ReplicatedSubobjects(actor)) {
         AddPart(actor, object, part);
     }
+
+    return complete;
+}
+
+bool NetWorldReplication::SyncComponent(ObjectHandle actor, NetObjectId object,
+                                        ObjectHandle component) noexcept {
+    // 끝내지 않은 것은 끝난 뒤에 ComponentAdded가 온다.
+    auto state = world_.GetComponentState(component);
+    if (!state || (state.Value() != ComponentState::Initialized &&
+                   state.Value() != ComponentState::Playing)) {
+        return true;
+    }
+
+    auto type = world_.Objects().AcquireType(world_.Access(), component);
+    auto flagged = world_.With<Component>(
+        component, [](Component& value) noexcept { return value.IsReplicated(); });
+    if (!type || !flagged) {
+        // 알림은 Registry가 객체를 정리하는 동안에는 오지 않으므로 Busy가 아니다.
+        ROCKS_ASSERT(IsGoneError(type ? flagged.Error() : type.Error()));
+        return true;
+    }
+
+    const bool listed = types_.Contains(type.Value().Id());
+    const bool plain = !world_.IsReplicatedClass(component);
+    if (!listed && !plain) {
+        ReportUnlisted(type.Value());
+    }
+
+    const bool known = replication_.Find(component) == object;
+    if (!flagged.Value() && !listed) {
+        // 대부분은 복제하지 않는 component다.
+        if (known || componentStates_.Has(component)) {
+            RemovePart(component);
+        }
+
+        return true;
+    }
+
+    // 선언된 것은 클래스가 이쪽과 저쪽에 하나씩 만든다. 부분이 아니어도 자리로 가리킨다.
+    const uint32 declared = FindDeclared(world_, actor, component);
+    const bool isDeclared = declared != NetComponentState::NotDeclared;
+    const bool asPart = listed || (plain && !isDeclared);
+    if (!asPart && !isDeclared) {
+        return true; // 위에서 알렸다
+    }
+
+    bool added = false;
+    if (asPart && !known) {
+        auto done = replication_.AddSubobject(object, component, Context(),
+                                              listed ? TypeId{} : ObjectTypeIdOf<Component>());
+        if (!done) {
+            return !NoteRefusal(actor, component, done.Error());
+        }
+
+        added = true;
+    }
+
+    const bool scene =
+        static_cast<bool>(world_.With<SceneComponent>(component, [](SceneComponent&) noexcept {}));
+    if ((scene || !asPart) && !componentStates_.Has(component)) {
+        auto done =
+            componentStates_.TryAdd(actor, object, component,
+                                    asPart ? NetComponentState::NotDeclared : declared, Context());
+        if (!done) {
+            if (added) {
+                (void)replication_.RemoveSubobject(component);
+            }
+
+            return !NoteRefusal(actor, component, done.Error());
+        }
+    }
+
+    componentStates_.MarkChanged(component);
+    if (added) {
+        world_.MarkAttachedMoved(component); // 이제 가리킬 수 있다
+    }
+
+    return true;
 }
 
 void NetWorldReplication::AddPart(ObjectHandle actor, NetObjectId object,
@@ -381,44 +481,48 @@ void NetWorldReplication::AddPart(ObjectHandle actor, NetObjectId object,
 
     auto type = world_.Objects().AcquireType(world_.Access(), part);
     if (!type) {
-        // 알림은 Registry가 객체를 정리하는 동안에는 오지 않으므로 Busy가 아니다.
         ROCKS_ASSERT(IsGoneError(type.Error()));
         return;
     }
 
     if (!types_.Contains(type.Value().Id())) {
-        // component는 대부분 복제하지 않는다. 복제 필드가 있는데 표에 없는 것만 알린다.
-        const bool expected =
-            world_.GetOwningActor(part) != actor || world_.IsReplicatedClass(part);
-        if (expected && RememberFirst(toldTypes_, type.Value().Id())) {
-            Log::Error(LogNetGame,
-                       "{Type} is not replicated: it cannot be replicated or was registered "
-                       "after the world opened",
-                       type.Value().Name());
-        }
-
+        ReportUnlisted(type.Value());
         return;
     }
 
-    auto added = replication_.AddSubobject(object, part, Context());
-    if (added) {
-        world_.MarkAttachedMoved(part); // 이제 가리킬 수 있다
-        return;
-    }
-
-    if (IsGoneError(added.Error())) {
-        return;
-    }
-
-    if (IsTransientError(added.Error())) {
-        sweep_ = true;
-    } else if (IsFirstRefusal(part)) {
-        Log::Error(LogNetGame, "{Type} of actor #{Slot} cannot be replicated: {Error}",
-                   type.Value().Name(), actor.slot, ErrorCodeName(added.Error()));
+    if (auto added = replication_.AddSubobject(object, part, Context()); !added) {
+        (void)NoteRefusal(actor, part, added.Error());
     }
 }
 
+void NetWorldReplication::ReportUnlisted(const TypeLease& type) noexcept {
+    if (RememberFirst(toldTypes_, type.Id())) {
+        Log::Error(LogNetGame,
+                   "{Type} is not replicated: it cannot be replicated or was registered "
+                   "after the world opened",
+                   type.Name());
+    }
+}
+
+bool NetWorldReplication::NoteRefusal(ObjectHandle actor, ObjectHandle part,
+                                      ErrorCode error) noexcept {
+    if (IsTransientError(error)) {
+        sweep_ = true;
+        return true;
+    }
+
+    if (!IsGoneError(error) && IsFirstRefusal(part)) {
+        auto type = world_.Objects().AcquireType(world_.Access(), part);
+        Log::Error(LogNetGame, "{Type} of actor #{Slot} cannot be replicated: {Error}",
+                   type ? type.Value().Name() : StringView("an unknown type"), actor.slot,
+                   ErrorCodeName(error));
+    }
+
+    return false;
+}
+
 void NetWorldReplication::RemovePart(ObjectHandle part) noexcept {
+    componentStates_.Remove(part);
     // 등록하지 않은 것이면 하는 일이 없다.
     if (replication_.RemoveSubobject(part)) {
         world_.MarkAttachedMoved(part);

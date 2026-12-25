@@ -21,8 +21,9 @@ public:
     NetReplicatedTypes(const NetReplicatedTypes&) = delete;
     NetReplicatedTypes& operator=(const NetReplicatedTypes&) = delete;
 
-    // 등록된 클래스를 모은다. 복제할 수 없는 클래스는 까닭을 로그에 남기고 뺀다. 한 번 부른다.
-    // 오류: OutOfMemory, TypeRegistry의 오류, NetTransform이 등록되지 않았으면 NotFound.
+    // 등록된 클래스를 모은다. 자기 복제 필드가 있는 클래스와, 자기 필드가 없는 component가 함께
+    // 쓰는 Component 하나다. 복제할 수 없는 클래스는 까닭을 로그에 남기고 뺀다. 한 번 부른다. 오류:
+    // OutOfMemory, TypeRegistry의 오류, NetTransform이 등록되지 않았으면 NotFound.
     Result<void> TryBuild(TypeRegistry& types) noexcept;
 
     NetSchemaCache& Schemas() noexcept {
@@ -33,9 +34,9 @@ public:
         return table_;
     }
 
-    bool Contains(TypeId type) const noexcept {
-        return table_.Find(type) != NetSchemaTable::NotFound;
-    }
+    // 자기 복제 필드로 복제하는 타입인지다. 자기 필드가 없는 component는 표의 Component로
+    // 보낸다(NetServerReplication::AddSubobject의 as).
+    bool Contains(TypeId type) const noexcept;
 
     // Actor가 처음부터 갖는 복제 부분이다. 맨 앞은 위치를 나르는 NetTransform의 자리이고 객체는
     // 부르는 쪽이 만들어 채운다. 나머지는 Actor가 처음부터 갖는 복제 component다. 타입은 클래스가

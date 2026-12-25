@@ -57,7 +57,14 @@ public:
     ROCKS_WORLDTESTFIXTURES_API static void SetAwakeHook(AwakeHook hook, void* user) noexcept;
     ROCKS_WORLDTESTFIXTURES_API Result<void> OnAwake() noexcept override;
 
+    // OnRegister가 부른다. 끝나면 null로 돌려놓는다.
+    using RegisterHook = void (*)(PlacedMount& mount, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API static void SetRegisterHook(RegisterHook hook, void* user) noexcept;
+
     ROCKS_PROPERTY(Replicated) int32 charge = 0;
+
+protected:
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnRegister() noexcept override;
 };
 
 // 선언 subobject의 표는 base(루트), arm, mount의 차례다. 뒤의 둘은 base에 붙는다.

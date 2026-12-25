@@ -3,6 +3,48 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::net::NetComponentState::declared",
+      "id": "8b7b9133046940d4ade9f92081dd052b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetComponentState::enabled",
+      "id": "76cc6be146504e6880149ac01e43bc46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetComponentState::hiddenInGame",
+      "id": "f7f9e901328c402d8b645205fb4cceb3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetComponentState::part",
+      "id": "1081ab5bacaf46b588ee28de1278d42c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetComponentState::placement",
+      "id": "23a444c0475f43738462293aee52ec4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetComponentState::visible",
+      "id": "ecfb424420c74608af8a69e4bfcfd4aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::net::NetFinalPlace::location",
       "id": "17bf0bafef1344ceba067ad2fab903a4",
       "aliases": [],
@@ -131,6 +173,13 @@
       "kind": "field",
       "name": "rocks::net::NetTransform::velocity",
       "id": "998c46e11a484681a37bb973ea5a60c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::net::NetComponentState",
+      "id": "75f43be44dab4030a3aa2b4c4c9c0586",
       "aliases": [],
       "retired": false
     },

@@ -4,6 +4,7 @@
 
 #include <Core/Move.h>
 #include <NetBase/NetMemory.h>
+#include <NetGame/NetComponentState.generated.h>
 #include <NetGame/NetTransform.generated.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
@@ -23,7 +24,8 @@ Result<void> NetReplicatedTypes::TryBuild(TypeRegistry& types) noexcept {
         return Result<void>::Failure(component.Error());
     }
 
-    // 모든 component가 물려받는 필드다. 이것뿐인 component는 복제하지 않는다.
+    // 모든 component가 물려받는 필드다. 이것뿐인 클래스를 하나씩 넣으면 한쪽에만 있는 것 때문에 두
+    // 쪽의 표가 달라진다. Component 하나로 대신한다.
     const uint32 shared = component.Value().NetFieldCount();
     Array<SharedPtr<const NetTypeSchema>> found(NetAllocator());
     for (const TypeVersionEntry& entry : listed) {
@@ -37,7 +39,9 @@ Result<void> NetReplicatedTypes::TryBuild(TypeRegistry& types) noexcept {
         }
 
         const uint32 inherited = type.Value().IsA(component.Value().Id()) ? shared : 0;
-        if (type.Value().Ops().construct == nullptr || type.Value().NetFieldCount() <= inherited) {
+        const bool listed =
+            type.Value().Ops().construct != nullptr && type.Value().NetFieldCount() > inherited;
+        if (!listed && type.Value().Id() != component.Value().Id()) {
             continue;
         }
 
@@ -62,12 +66,17 @@ Result<void> NetReplicatedTypes::TryBuild(TypeRegistry& types) noexcept {
     }
 
     table_ = Move(table.Value());
-    if (!Contains(ObjectTypeIdOf<NetTransform>())) {
+    if (!Contains(ObjectTypeIdOf<NetTransform>()) ||
+        !Contains(ObjectTypeIdOf<NetComponentState>())) {
         Log::Error(LogNetGame, "The types of the NetGame module are not registered");
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     return Result<void>::Success();
+}
+
+bool NetReplicatedTypes::Contains(TypeId type) const noexcept {
+    return type != ObjectTypeIdOf<Component>() && table_.Find(type) != NetSchemaTable::NotFound;
 }
 
 Result<void> NetReplicatedTypes::ReadBaseParts(World& world, ObjectHandle actor,
@@ -93,9 +102,8 @@ Result<void> NetReplicatedTypes::ReadBaseParts(World& world, ObjectHandle actor,
     const Span<const SubobjectSchema> schemas = type.Value().Schema().subobjects;
     for (usize index = 0; index < count.Value(); ++index) {
         const TypeId expected = schemas[index].type;
-        const uint32 number = table_.Find(expected);
-        if (number == NetSchemaTable::NotFound ||
-            !table_.At(number)->Type().IsA(ObjectTypeIdOf<Component>())) {
+        if (!Contains(expected) ||
+            !table_.At(table_.Find(expected))->Type().IsA(ObjectTypeIdOf<Component>())) {
             continue;
         }
 

@@ -1,10 +1,11 @@
 #include "NetWorldReceiver.h"
 
+#include "NetDeclared.h"
 #include "NetGameLog.h"
 #include "NetTold.h"
 #include "NetWorldErrors.h"
+#include "NetWorldScene.h"
 
-#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <NetGame/NetTransform.generated.h>
@@ -26,52 +27,12 @@ constexpr double JumpSeconds = 0.25;
 // 멈췄다가 다시 움직인 것을 느린 이동으로 어림하지 않게 한다.
 constexpr double MaxSampleSeconds = 0.1;
 
-ObjectHandle ParentOf(World& world, ObjectHandle component) noexcept {
-    auto parent = world.With<SceneComponent>(
-        component, [](SceneComponent& scene) noexcept { return scene.Parent(); });
-    return parent ? parent.Value() : ObjectHandle{};
-}
-
-ObjectHandle RootOf(World& world, ObjectHandle actor) noexcept {
-    auto root =
-        world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
-    return root ? root.Value() : ObjectHandle{};
-}
-
-void DetachInPlace(World& world, ObjectHandle component) noexcept {
-    (void)world.With<SceneComponent>(component,
-                                     [](SceneComponent& scene) noexcept { scene.DetachInPlace(); });
-}
-
-// component에서 위로 가며 만나는 Actor마다 visit(actor, link, parent)를 부른다. link는 그 Actor의
-// component 가운데 밖에 붙은 것이고 parent가 붙은 곳이다(없으면 null). self를 만나면 부르지 않고
-// 참을 돌려준다.
-template <class Visitor>
-bool ClimbToActor(World& world, ObjectHandle component, ObjectHandle self,
-                  Visitor&& visit) noexcept {
-    while (!component.IsNull()) {
-        const ObjectHandle actor = world.GetOwningActor(component);
-        if (actor == self) {
-            return true;
-        }
-
-        ObjectHandle link = component;
-        ObjectHandle parent = ParentOf(world, link);
-        while (!parent.IsNull() && world.GetOwningActor(parent) == actor) {
-            link = parent;
-            parent = ParentOf(world, link);
-        }
-
-        visit(actor, link, parent);
-        component = parent;
+bool IsUnder(World& world, ObjectHandle component, ObjectHandle self) noexcept {
+    while (!component.IsNull() && component != self) {
+        component = ParentOf(world, component);
     }
 
-    return false;
-}
-
-bool IsUnder(World& world, ObjectHandle component, ObjectHandle actor) noexcept {
-    return ClimbToActor(world, component, actor,
-                        [](ObjectHandle, ObjectHandle, ObjectHandle) noexcept {});
+    return component == self && !self.IsNull();
 }
 
 // 받은 socket 이름의 문자열을 쥔다.
@@ -147,7 +108,8 @@ bool NetWorldReceiver::ReadPlacement(const Received& entry, ReceivedState& out) 
 }
 
 NetWorldReceiver::Destination
-NetWorldReceiver::FindDestination(NetObjectId id, const NetPlacement& placement) const noexcept {
+NetWorldReceiver::FindDestination(NetObjectId id, usize part,
+                                  const NetPlacement& placement) const noexcept {
     Destination to;
     if (placement.mode != NetPlacementMode::Attached) {
         return to;
@@ -155,9 +117,12 @@ NetWorldReceiver::FindDestination(NetObjectId id, const NetPlacement& placement)
 
     const ObjectHandle parent = placement.parent.Handle();
     auto state = world_.GetActorState(parent);
-    to.ready = state && state.Value() != ActorState::Constructed &&
-               state.Value() != ActorState::PendingDestroy;
-    to.blocker = Find(parent);
+    const NetObjectId other = Find(parent);
+    // component는 자기 Actor의 것에도 붙는다. 그 Actor를 기다리지는 않는다.
+    const bool own = part != 0 && other == id;
+    const bool starting = state && state.Value() == ActorState::Constructed;
+    to.ready = state && (own || !starting) && state.Value() != ActorState::PendingDestroy;
+    to.blocker = other;
     if (!state) {
         return to;
     }
@@ -166,59 +131,149 @@ NetWorldReceiver::FindDestination(NetObjectId id, const NetPlacement& placement)
     ObjectHandle named;
     if (placement.target == NetPlacementTarget::Part) {
         named = placement.part.Handle();
-        if (named.IsNull() && !replication_->IsPlacementPartLost(id)) {
+        if (named.IsNull() && !replication_->IsPlacementPartLost(
+                                  id, part, part != 0 ? partPlacementField_ : Guid{})) {
             to.ready = false;
+            to.blockerPart = NetPlacementAnswer::UnknownPart;
             return to;
         }
     } else if (placement.target == NetPlacementTarget::Declared) {
-        DeclaredSubobjectValue declared[MaxClassSubobjects];
-        auto count = world_.Objects().ReadDeclaredSubobjects(world_.Access(), parent, declared);
-        named = count && placement.declared < count.Value() ? declared[placement.declared].object
-                                                            : ObjectHandle{};
+        named = DeclaredAt(world_, parent, placement.declared);
     }
 
     if (placement.target != NetPlacementTarget::Root) {
-        auto part = world_.GetComponentState(named);
+        auto component = world_.GetComponentState(named);
         const bool scene =
-            part &&
+            component &&
             static_cast<bool>(world_.With<SceneComponent>(named, [](SceneComponent&) noexcept {}));
         // 없어지는 부모의 것은 그대로 가리킨다. 거기에 바르게 붙어 있던 것을 떼지 않는다.
-        if (scene && (part.Value() != ComponentState::PendingDestroy || !to.ready)) {
+        if (scene && (component.Value() != ComponentState::PendingDestroy || !to.ready)) {
             to.component = named;
-            to.ready = to.ready && part.Value() != ComponentState::Constructed;
+            if (component.Value() == ComponentState::Constructed) {
+                const uint32 number = PartIndexOf(other, named);
+                const Received* entry = received_.Find(parent);
+                // 자기 Actor와 함께 시작할 것에는 지금 붙여도 된다. 실행 중에 더한 것은 뒤에
+                // 시작한다.
+                const bool startsWithActor =
+                    starting && (entry == nullptr || number < entry->baseParts);
+                to.ready = to.ready && own && startsWithActor;
+                to.blockerPart =
+                    number != 0 ? number : static_cast<uint32>(FindPlacePart(other, parent, named));
+            }
+
             return to;
         }
     }
 
     // 이쪽에 없는 component는 기다려도 오지 않는다. 부모의 루트로 대신한다.
     to.component = RootOf(world_, parent);
+    if (own && starting && to.component.IsNull()) {
+        to.ready = false; // 루트를 시작하며 만드는 Actor다
+        return to;
+    }
+
     to.lost = to.ready && (placement.target != NetPlacementTarget::Root || to.component.IsNull());
     return to;
+}
+
+bool NetWorldReceiver::FindWantedParent(ObjectHandle component,
+                                        ObjectHandle& parent) const noexcept {
+    const ObjectHandle actor = world_.GetOwningActor(component);
+    const Received* entry = received_.Find(actor);
+    if (entry == nullptr || entry->releasing) {
+        return false;
+    }
+
+    NetPlacement placement;
+    usize part = 0;
+    if (component == RootOf(world_, actor)) {
+        ReceivedState state;
+        if (!ReadPlacement(*entry, state)) {
+            return false;
+        }
+
+        placement = state.placement;
+    } else {
+        ReceivedPart received;
+        part = FindPlacePart(entry->id, actor, component);
+        if (part == 0 || !ReadPart(entry->id, actor, part, received)) {
+            return false;
+        }
+
+        placement = received.placement;
+    }
+
+    if (!placement.Follows() || placement.mode == NetPlacementMode::None) {
+        return false;
+    }
+
+    parent = FindDestination(entry->id, part, placement).component;
+    return true;
 }
 
 NetWorldReceiver::CycleLink NetWorldReceiver::InspectCycle(ObjectHandle component,
                                                            ObjectHandle self) const noexcept {
     CycleLink result;
-    const auto visit = [&](ObjectHandle actor, ObjectHandle link, ObjectHandle parent) noexcept {
-        if (parent.IsNull() || !result.loose.IsNull()) {
-            return;
+    bool received = false;
+    // 서버가 정하지 않고 자기 Actor 안에서 붙은 것이다. 대개 클래스가 정한 계층이다.
+    ObjectHandle inner;
+    while (component != self && !component.IsNull()) {
+        const ObjectHandle parent = ParentOf(world_, component);
+        ObjectHandle wanted;
+        if (FindWantedParent(component, wanted)) {
+            received = true;
+            if (result.misplaced.IsNull() && wanted != parent) {
+                result.misplaced = Find(world_.GetOwningActor(component));
+            }
+        } else if (world_.GetOwningActor(parent) != world_.GetOwningActor(component)) {
+            result.loose = result.loose.IsNull() ? component : result.loose;
+        } else {
+            inner = inner.IsNull() ? component : inner;
         }
 
-        const Received* entry = received_.Find(actor);
-        ReceivedState state;
-        const bool placed = entry != nullptr && !entry->releasing && ReadPlacement(*entry, state) &&
-                            state.placement.Follows() &&
-                            state.placement.mode != NetPlacementMode::None &&
-                            link == RootOf(world_, actor);
-        if (!placed) {
-            result.loose = link;
-        } else if (result.misplaced.IsNull() &&
-                   FindDestination(entry->id, state.placement).component != parent) {
-            result.misplaced = entry->id;
-        }
-    };
-    (void)ClimbToActor(world_, component, self, visit);
+        component = parent;
+    }
+
+    // 받은 것이 사이에 있으면 그 값이 다시 와서 풀린다. 클래스의 계층을 깨지 않는다.
+    if (result.loose.IsNull() && !received) {
+        result.loose = inner;
+    }
+
     return result;
+}
+
+NetPlacementAnswer NetWorldReceiver::AskAbove(ObjectHandle component, ObjectHandle self,
+                                              bool isRoot) const noexcept {
+    if (IsUnder(world_, component, self)) {
+        const CycleLink link = InspectCycle(component, self);
+        // 서버가 정하지 않은 것이 사이에 있으면 옮기며 그것을 뗀다. 값이 다시 오지 않으므로 기다릴
+        // 수 없다.
+        return link.loose.IsNull() ? NetPlacementAnswer{.state = NetPlacementState::Cycle,
+                                                        .blocker = link.misplaced}
+                                   : NetPlacementAnswer{};
+    }
+
+    NetPlacementAnswer answer;
+    ObjectHandle actor;
+    NetObjectId object;
+    for (; !component.IsNull(); component = ParentOf(world_, component)) {
+        const ObjectHandle owner = world_.GetOwningActor(component);
+        if (owner != actor) {
+            actor = owner;
+            object = Find(actor);
+            if (!object.IsNull() && answer.placeFirst.IsNull() &&
+                replication_->WantsPartPlaces(object)) {
+                answer.placeFirst = object;
+            }
+        }
+
+        if (isRoot && !object.IsNull() && component == RootOf(world_, actor) &&
+            replication_->IsPlacePending(object)) {
+            return NetPlacementAnswer{.state = NetPlacementState::Behind, .blocker = object};
+        }
+    }
+
+    return answer;
 }
 
 NetPlacementAnswer NetWorldReceiver::PlacementOf(NetObjectId id, ObjectHandle root) const noexcept {
@@ -228,31 +283,14 @@ NetPlacementAnswer NetWorldReceiver::PlacementOf(NetObjectId id, ObjectHandle ro
         return NetPlacementAnswer{};
     }
 
-    const Destination to = FindDestination(id, state.placement);
+    const Destination to = FindDestination(id, 0, state.placement);
     if (!to.ready) {
-        return NetPlacementAnswer{.state = NetPlacementState::Missing, .blocker = to.blocker};
+        return NetPlacementAnswer{.state = NetPlacementState::Missing,
+                                  .blocker = to.blocker,
+                                  .blockerPart = to.blockerPart};
     }
 
-    NetObjectId pending;
-    const bool cycle = ClimbToActor(
-        world_, to.component, root, [&](ObjectHandle actor, ObjectHandle, ObjectHandle) noexcept {
-            const NetObjectId other = pending.IsNull() ? Find(actor) : NetObjectId{};
-            if (!other.IsNull() && replication_->IsPlacePending(other)) {
-                pending = other;
-            }
-        });
-    if (cycle) {
-        const CycleLink link = InspectCycle(to.component, root);
-        // 서버가 정하지 않은 것이 사이에 있으면 Place가 그것을 뗀다. 값이 다시 오지 않으므로
-        // 기다릴 수 없다.
-        return link.loose.IsNull() ? NetPlacementAnswer{.state = NetPlacementState::Cycle,
-                                                        .blocker = link.misplaced}
-                                   : NetPlacementAnswer{};
-    }
-
-    return pending.IsNull()
-               ? NetPlacementAnswer{}
-               : NetPlacementAnswer{.state = NetPlacementState::Behind, .blocker = pending};
+    return AskAbove(to.component, RootOf(world_, root), true);
 }
 
 void NetWorldReceiver::PrepareSpawn(NetObjectId id, ObjectHandle root) noexcept {
@@ -272,7 +310,7 @@ void NetWorldReceiver::PrepareSpawn(NetObjectId id, ObjectHandle root) noexcept 
         return;
     }
 
-    const Destination to = FindDestination(id, placement);
+    const Destination to = FindDestination(id, 0, placement);
     if (!to.ready || (to.lost && to.component.IsNull())) {
         return; // 아는 자리가 없다. Place가 알린다
     }
@@ -327,17 +365,43 @@ bool NetWorldReceiver::Place(NetObjectId id, ObjectHandle root) noexcept {
 
 bool NetWorldReceiver::MoveRoot(NetObjectId id, ObjectHandle actor, Received& entry,
                                 const NetPlacement& placement, double speed) noexcept {
-    Destination to = FindDestination(id, placement);
-    if (to.ready && IsUnder(world_, to.component, actor)) {
-        const ObjectHandle loose = InspectCycle(to.component, actor).loose;
+    const ObjectHandle root = RootOf(world_, actor);
+    if (root.IsNull()) {
+        // 루트가 생기면 다시 온다(World::TakeRerootedActors).
+        return FindDestination(id, 0, placement).ready;
+    }
+
+    const bool sameRoot = entry.placed && entry.root == root;
+    MoveRequest request;
+    request.named = actor;
+    request.component = root;
+    request.restarts = !sameRoot || entry.teleports != placement.teleports;
+    request.reach = JumpDistance + JumpSeconds * math::Max(speed, entry.speed);
+    if (!MoveTo(id, placement, request)) {
+        return false;
+    }
+
+    if (auto after = LocationOf(root); after && request.moved) {
+        NoteSample(entry, root, request.parent, after.Value(), request.restarts);
+    }
+
+    return true;
+}
+
+bool NetWorldReceiver::MoveTo(NetObjectId id, const NetPlacement& placement,
+                              MoveRequest& request) noexcept {
+    const ObjectHandle component = request.component;
+    Destination to = FindDestination(id, request.part, placement);
+    if (to.ready && IsUnder(world_, to.component, component)) {
+        const ObjectHandle loose = InspectCycle(to.component, component).loose;
         if (loose.IsNull()) {
             return false;
         }
 
         // 떼는 통지를 받은 코드가 붙을 곳을 바꿨을 수 있다.
         DetachInPlace(world_, loose);
-        to = FindDestination(id, placement);
-        if (IsUnder(world_, to.component, actor)) {
+        to = FindDestination(id, request.part, placement);
+        if (IsUnder(world_, to.component, component)) {
             return false;
         }
     }
@@ -346,54 +410,45 @@ bool NetWorldReceiver::MoveRoot(NetObjectId id, ObjectHandle actor, Received& en
         return false;
     }
 
-    const ObjectHandle root = RootOf(world_, actor);
-    if (root.IsNull()) {
-        return true; // 루트가 생기면 다시 온다(World::TakeRerootedActors)
-    }
-
     if (to.lost) {
-        ReportLostTarget(actor, placement.parent.Handle());
+        ReportLostTarget(request.named, placement.parent.Handle());
         if (to.component.IsNull()) {
-            DetachInPlace(world_, root);
+            DetachInPlace(world_, component);
             return true;
         }
     }
 
     const SocketText socket(world_, to.lost ? Name{} : placement.socket);
-    CheckSocket(actor, to.component, socket.View());
+    CheckSocket(request.named, to.component, socket.View());
     ReceivedPlacement next = ToReceived(placement, to.component, socket.View());
     auto target = WorldOf(world_, next);
-    auto before = LocationOf(root);
+    auto before = LocationOf(component);
     if (!target || !before) {
         return false;
     }
 
-    const bool sameRoot = entry.placed && entry.root == root;
-    const bool counted = !sameRoot || entry.teleports != placement.teleports;
-    const double reach = JumpDistance + JumpSeconds * math::Max(speed, entry.speed);
-    next.teleport = counted || (target.Value().translation - before.Value()).Length() > reach;
+    next.teleport =
+        request.restarts || (target.Value().translation - before.Value()).Length() > request.reach;
     const auto apply = [&next](SceneComponent& scene) noexcept {
         return scene.ApplyReceivedPlacement(next);
     };
-    if (auto applied = world_.With<SceneComponent>(root, apply); !applied) {
-        // 통지를 받은 코드가 붙을 곳을 이 Actor 아래에 두었거나 없앴으면 다시 정한다.
+    if (auto applied = world_.With<SceneComponent>(component, apply); !applied) {
+        // 통지를 받은 코드가 붙을 곳을 이것 아래에 두었거나 없앴으면 다시 정한다.
         if (IsTransientError(applied.Error()) || IsGoneError(applied.Error()) ||
-            IsUnder(world_, to.component, actor)) {
+            IsUnder(world_, to.component, component)) {
             return false;
         }
 
-        ReportUnplaced(actor, applied.Error());
+        ReportUnplaced(request.named, applied.Error());
         next = ReceivedPlacement{.transform = target.Value(), .teleport = next.teleport};
-        if (auto freed = world_.With<SceneComponent>(root, apply);
+        if (auto freed = world_.With<SceneComponent>(component, apply);
             !freed && IsTransientError(freed.Error())) {
             return false;
         }
     }
 
-    if (auto after = LocationOf(root); after) {
-        NoteSample(entry, root, next.parent, after.Value(), counted);
-    }
-
+    request.parent = next.parent;
+    request.moved = true;
     return true;
 }
 
@@ -432,14 +487,18 @@ bool NetWorldReceiver::Hold(NetObjectId id, ObjectHandle root) noexcept {
         (void)world_.SetActorMovedByServer(root, true);
     }
 
-    const ObjectHandle component = RootOf(world_, root);
+    return DetachMisplaced(id, 0, RootOf(world_, root), state.placement);
+}
+
+bool NetWorldReceiver::DetachMisplaced(NetObjectId id, usize part, ObjectHandle component,
+                                       const NetPlacement& placement) noexcept {
     const ObjectHandle parent = ParentOf(world_, component);
-    if (state.placement.mode != NetPlacementMode::Attached || parent.IsNull()) {
+    if (placement.mode != NetPlacementMode::Attached || parent.IsNull()) {
         return false;
     }
 
-    const Destination to = FindDestination(id, state.placement);
-    const SocketText socket(world_, to.lost ? Name{} : state.placement.socket);
+    const Destination to = FindDestination(id, part, placement);
+    const SocketText socket(world_, to.lost ? Name{} : placement.socket);
     auto same = world_.With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {
         return to.component == parent && scene.AttachSocketName() == socket.View();
     });
@@ -464,24 +523,6 @@ bool NetWorldReceiver::UseFinalPlace(NetObjectId, ObjectHandle root) noexcept {
     return entry->usesFinalPlace;
 }
 
-// partPlacementType을 정하지 않으므로 아래 셋은 오지 않는다. component의 배치는 NW6d5d3에서 한다.
-NetPartsPlaced NetWorldReceiver::PlaceParts(NetObjectId, ObjectHandle,
-                                            const NetFieldMask& parts) noexcept {
-    ROCKS_ASSERT(false);
-    return NetPartsPlaced{.done = parts};
-}
-
-NetPlacementAnswer NetWorldReceiver::PartPlacementOf(NetObjectId, ObjectHandle,
-                                                     ObjectHandle) const noexcept {
-    ROCKS_ASSERT(false);
-    return NetPlacementAnswer{};
-}
-
-bool NetWorldReceiver::HoldParts(NetObjectId, ObjectHandle, const NetFieldMask&) noexcept {
-    ROCKS_ASSERT(false);
-    return false;
-}
-
 void NetWorldReceiver::RequestRerooted() noexcept {
     if (!world_.TakeRerootedActors(rerooted_)) {
         return; // 적힌 것은 World에 남아 있다
@@ -490,6 +531,7 @@ void NetWorldReceiver::RequestRerooted() noexcept {
     const auto request = [this](ObjectHandle actor) noexcept {
         if (const NetObjectId id = Find(actor); !id.IsNull()) {
             replication_->RequestPlace(id);
+            replication_->RequestPlaceParts(id);
         }
     };
     for (const ObjectHandle actor : rerooted_) {
@@ -516,10 +558,10 @@ StringView NetWorldReceiver::TypeNameOf(ObjectHandle object, TypeId& id) const n
     return type ? type.Value().Name() : StringView("an unknown type");
 }
 
-void NetWorldReceiver::ReportLostTarget(ObjectHandle actor, ObjectHandle parent) noexcept {
+void NetWorldReceiver::ReportLostTarget(ObjectHandle object, ObjectHandle parent) noexcept {
     TypeId type;
     TypeId parentType;
-    const StringView name = TypeNameOf(actor, type);
+    const StringView name = TypeNameOf(object, type);
     const StringView parentName = TypeNameOf(parent, parentType);
     if (RememberFirst(toldLostTarget_, type)) {
         Log::Error(LogNetGame,
@@ -530,7 +572,7 @@ void NetWorldReceiver::ReportLostTarget(ObjectHandle actor, ObjectHandle parent)
     }
 }
 
-void NetWorldReceiver::CheckSocket(ObjectHandle actor, ObjectHandle component,
+void NetWorldReceiver::CheckSocket(ObjectHandle object, ObjectHandle component,
                                    StringView socket) noexcept {
     if (component.IsNull() || socket.IsEmpty()) {
         return;
@@ -544,7 +586,7 @@ void NetWorldReceiver::CheckSocket(ObjectHandle actor, ObjectHandle component,
 
     TypeId type;
     TypeId componentType;
-    const StringView name = TypeNameOf(actor, type);
+    const StringView name = TypeNameOf(object, type);
     const StringView componentName = TypeNameOf(component, componentType);
     if (RememberFirst(toldSocket_, type)) {
         Log::Warning(LogNetGame,
@@ -554,9 +596,9 @@ void NetWorldReceiver::CheckSocket(ObjectHandle actor, ObjectHandle component,
     }
 }
 
-void NetWorldReceiver::ReportUnplaced(ObjectHandle actor, ErrorCode error) noexcept {
+void NetWorldReceiver::ReportUnplaced(ObjectHandle object, ErrorCode error) noexcept {
     TypeId type;
-    const StringView name = TypeNameOf(actor, type);
+    const StringView name = TypeNameOf(object, type);
     if (RememberFirst(toldUnplaced_, type)) {
         Log::Error(LogNetGame,
                    "{Type} cannot be attached where the server attached it: {Error}. It stays at "

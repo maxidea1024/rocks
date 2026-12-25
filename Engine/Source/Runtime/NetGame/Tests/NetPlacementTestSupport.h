@@ -33,6 +33,21 @@ ObjectHandle BaseOf(World& world, ObjectHandle actor) noexcept;
 ObjectHandle ArmOf(World& world, ObjectHandle actor) noexcept;
 ObjectHandle MountOf(World& world, ObjectHandle actor) noexcept;
 
+// component의 상대 자리를 바꾸고, 상대 값을 지키며 붙이고, 월드 자리를 지키며 뗀다.
+void MoveComponent(World& world, ObjectHandle component, const Vec3d& location) noexcept;
+void AttachComponent(World& world, ObjectHandle component, ObjectHandle parent,
+                     StringView socket = {}) noexcept;
+void DetachComponent(World& world, ObjectHandle component) noexcept;
+Vec3d ComponentLocationOf(World& world, ObjectHandle component) noexcept;
+// Component::SetReplicated다.
+void FlagComponent(World& world, ObjectHandle component, bool replicated = true) noexcept;
+// 시작한 PlacedArm이나 PlacedMount를 parent에 붙여 더한다. parent가 null이면 붙이지 않는다.
+// PlacedMount는 표지가 없어도 복제한다.
+ObjectHandle AddArm(World& world, ObjectHandle actor, ObjectHandle parent,
+                    const Vec3d& location = {}, bool replicated = true) noexcept;
+ObjectHandle AddMount(World& world, ObjectHandle actor, ObjectHandle parent,
+                      const Vec3d& location = {}) noexcept;
+
 // 등록한 Actor의 NetTransform에 쓴 배치다.
 NetPlacement PlacementOf(ServerWorld& server, ObjectHandle actor) noexcept;
 
@@ -50,6 +65,11 @@ struct PlacementLink : WorldLink {
     // 받은 Actor의 부모·socket·상대 값·크기·월드 자리·속도가 서버와 같고 서버가 옮기는 것인지다.
     // 서버가 가리킬 수 없는 데 붙은 것이면 월드 자리만 견준다.
     bool Matches(ObjectHandle actor) noexcept;
+
+    // 복제하는 component가 이쪽에도 있고, 켜짐·보임과 (루트가 아니고 배치를 보내면) 부모·socket·
+    // 상대 값·월드 자리가 같고 서버가 옮기는 것인지다. 서버의 바로 위 부모가 이쪽에 없으면 이쪽에
+    // 있는 가장 가까운 조상에 붙은 것이 맞고, 상대 값 대신 월드 자리로 견준다.
+    bool MatchesPart(ObjectHandle component) noexcept;
 
     // 손실 없이 frame을 몇 번 돌린다.
     void Settle(uint32 steps = 3) noexcept;
