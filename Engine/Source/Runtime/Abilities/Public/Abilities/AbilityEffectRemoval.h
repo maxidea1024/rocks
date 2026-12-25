@@ -20,6 +20,8 @@ enum class AbilityEffectRemoval : uint8 {
     TagConditions,
     // 컴포넌트가 World를 떠났다.
     ComponentLeft,
+    // 저장한 상태로 바꾸느라 뗐다(10.3절).
+    Restored,
 };
 
 } // namespace rocks

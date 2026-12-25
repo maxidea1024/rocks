@@ -1,0 +1,599 @@
+#include "AbilityStateRestorer.h"
+
+#include "../AbilityWorldState.h"
+#include "../EffectAttachment.h"
+#include "AbilitySavedValues.h"
+
+#include <Abilities/AbilitiesLog.h>
+#include <Abilities/AbilityDefinition.generated.h>
+#include <Abilities/AbilityEffect.generated.h>
+#include <Abilities/AbilitySystemComponent.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <Tags/TagValues.h>
+#include <World/World.h>
+
+namespace rocks::detail {
+
+namespace {
+
+// 복구가 끝나면 어디서 돌아가든 보통 때로 돌린다.
+class [[nodiscard]] RestoreScope {
+public:
+    explicit RestoreScope(AbilitySystemState& state) noexcept : state_(state) {
+        state_.SetRestorePhase(AbilitySystemState::RestorePhase::Replacing);
+    }
+
+    ~RestoreScope() {
+        state_.SetRestorePhase(AbilitySystemState::RestorePhase::None);
+    }
+
+    RestoreScope(const RestoreScope&) = delete;
+    RestoreScope& operator=(const RestoreScope&) = delete;
+
+private:
+    AbilitySystemState& state_;
+};
+
+// 저장한 시간이 쓸 수 있는 값인지다. NaN도 여기서 걸린다.
+bool IsUsableTime(double seconds, double least) noexcept {
+    return math::IsFinite(seconds) && seconds >= least;
+}
+
+void ReportNotRestored(const ActiveEffect& effect, ErrorCode error) noexcept {
+    Log::Error(LogAbilities, "Ability Effect ({Asset}) could not be restored: {Error}",
+               effect.Spec().Effect().name, ErrorCodeName(error));
+}
+
+} // namespace
+
+AbilityStateRestorer::AbilityStateRestorer(AbilitySystemState& state, const AbilitySaveState& saved,
+                                           const AbilityStateLease& lease,
+                                           Allocator& allocator) noexcept
+    : state_(state), list_(state.Effects()), saved_(saved), lease_(lease), allocator_(&allocator),
+      items_(allocator) {
+}
+
+AbilityStateRestorer::~AbilityStateRestorer() {
+    // 목록에 넣지 못한 것의 일정을 버린다.
+    for (Item& item : items_) {
+        if (item.prepared) {
+            list_.ReleaseSlots(*item.prepared);
+        }
+    }
+}
+
+// --- 준비 ---
+
+Result<void> AbilityStateRestorer::Check() const noexcept {
+    if (state_.Attributes().IsInHook() || state_.IsFlushing() || state_.IsRestoring() ||
+        list_.IsLocked() || state_.Abilities().IsLocked()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (state_.IsClosed() || !state_.WorldState() ||
+        state_.Component().GetState() == ComponentState::Constructed || !lease_.IsFinished()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return state_.Abilities().HasAuthority() ? Result<void>::Success()
+                                             : Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+Result<AbilityRestoreReport> AbilityStateRestorer::Run() noexcept {
+    using Restored = Result<AbilityRestoreReport>;
+    if (auto checked = Check(); !checked) {
+        return Restored::Failure(checked.Error());
+    }
+
+    if (auto prepared = Prepare(); !prepared) {
+        return Restored::Failure(prepared.Error());
+    }
+
+    // 지운 효과의 자리를 지키고 상태를 쥔다. 여기서부터 부른 게임 코드가 컴포넌트를 World에서 뺄 수
+    // 있다.
+    const ActiveEffectList::Lock lock(list_);
+    const RestoreScope scope(state_);
+    RemoveCurrent();
+    if (state_.IsClosed()) {
+        return Restored::Failure(ErrorCode::NotReady);
+    }
+
+    RestoreTags();
+    RestoreAttributes();
+    AttachEffects();
+    state_.SetRestorePhase(AbilitySystemState::RestorePhase::Attaching);
+    list_.Settle();
+    GiveRemaining();
+    SettleAttributes();
+    using Step = void (AbilityStateRestorer::*)() noexcept;
+    constexpr Step GameSteps[] = {&AbilityStateRestorer::AttachRules,
+                                  &AbilityStateRestorer::TellRestored,
+                                  &AbilityStateRestorer::GiveAbilities};
+    for (const Step step : GameSteps) {
+        if (!state_.IsClosed()) {
+            (this->*step)();
+        }
+    }
+
+    if (state_.IsClosed()) {
+        return Restored::Failure(ErrorCode::NotReady);
+    }
+
+    if (!report_.IsClean()) {
+        const AbilitySystemComponent& component = state_.Component();
+        Log::Warning(LogAbilities,
+                     "The restored ability state of actor {Owner} differs from the saved one: "
+                     "{Effects} effects, {Abilities} abilities, {Attributes} attributes and {Tags} "
+                     "tags are left out, {Stacks} effects lost stacks, {Clamped} attributes were "
+                     "clamped",
+                     component.GetWorld().GetEntityId(component.GetOwner()), report_.skippedEffects,
+                     report_.skippedAbilities, report_.skippedAttributes, report_.skippedTags,
+                     report_.reducedStacks, report_.clampedAttributes);
+    }
+
+    return Restored::Success(report_);
+}
+
+Result<void> AbilityStateRestorer::Prepare() noexcept {
+    now_ = list_.Now();
+    if (auto sized = items_.TryResize(saved_.effects.Size()); !sized) {
+        return sized;
+    }
+
+    for (const AbilitySavedAbility& ability : saved_.abilities) {
+        const AssetId asset = ability.definition.asset;
+        if (!asset.IsNull() && lease_.Find(asset, TypeIdOf<AbilityDefinition>()) == nullptr) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    for (usize index = 0; index < saved_.effects.Size(); ++index) {
+        const AbilitySavedEffect& effect = saved_.effects[index];
+        const AbilityStateLease::Entry* const entry =
+            lease_.Find(effect.effect.asset, TypeIdOf<AbilityEffect>());
+        if (entry == nullptr && !effect.effect.asset.IsNull()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 에셋을 고쳐 즉시 효과가 되었으면 붙일 수 없다.
+        const SharedPtr<const AbilityTemplateSet> templates =
+            entry != nullptr ? entry->lease.Templates() : SharedPtr<const AbilityTemplateSet>{};
+        if (templates && !templates->Effect(AbilityTemplateSet::Root).IsInstant()) {
+            if (auto prepared = PrepareEffect(effect, templates, items_[index]); !prepared) {
+                return prepared;
+            }
+        }
+
+        report_.skippedEffects += items_[index].prepared ? 0u : 1u;
+    }
+
+    if (auto linked = PrepareLinks(); !linked) {
+        return linked;
+    }
+
+    return list_.effects_.TryReserve(list_.effects_.Size() + items_.Size());
+}
+
+Result<void>
+AbilityStateRestorer::PrepareEffect(const AbilitySavedEffect& saved,
+                                    const SharedPtr<const AbilityTemplateSet>& templates,
+                                    Item& item) noexcept {
+    // 크기를 셈하지 못한 것은 그 효과만 뺀다.
+    const auto skipOrFail = [](ErrorCode error) noexcept {
+        return error == ErrorCode::InvalidArgument ? Result<void>::Success()
+                                                   : Result<void>::Failure(error);
+    };
+    const auto spec =
+        EffectSpecState::TryRestore(templates, saved, state_, report_.skippedTags, *allocator_);
+    if (!spec) {
+        return skipOrFail(spec.Error());
+    }
+
+    const AbilityEffectTemplate& data = spec.Value()->Effect();
+    if (data.stacking != EffectStacking::None && data.stackLimit != 0 &&
+        spec.Value()->stackCount > data.stackLimit) {
+        spec.Value()->stackCount = data.stackLimit;
+        ++report_.reducedStacks;
+    }
+
+    auto made = UniquePtr<ActiveEffect>::TryMake(*allocator_, *allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    ActiveEffect& effect = *made.Value();
+    effect.serial = list_.nextSerial_;
+    ++list_.nextSerial_;
+    effect.reportedStacks = spec.Value()->stackCount;
+    auto attachment = UniquePtr<EffectAttachment>::TryMake(*allocator_, state_, spec.Value(),
+                                                           effect.serial, *allocator_);
+    if (!attachment) {
+        return Result<void>::Failure(attachment.Error());
+    }
+
+    effect.attachment = Move(attachment.Value());
+    auto rules = AttachedRules::TryMake(templates, AbilityTemplateSet::Root, *allocator_);
+    if (!rules) {
+        return Result<void>::Failure(rules.Error());
+    }
+
+    auto abilities = AttachedAbilities::TryMake(templates, AbilityTemplateSet::Root, *allocator_);
+    if (!abilities) {
+        return Result<void>::Failure(abilities.Error());
+    }
+
+    effect.rules = Move(rules.Value());
+    effect.abilities = Move(abilities.Value());
+    if (auto timed = PrepareTimes(saved, effect); !timed) {
+        return skipOrFail(timed.Error());
+    }
+
+    const auto slots = list_.MakeSlots(effect, *spec.Value());
+    if (!slots) {
+        return Result<void>::Failure(slots.Error());
+    }
+
+    // 여기부터는 소멸자가 자리를 버린다.
+    effect.expirySlot = slots.Value().expiry;
+    effect.periodSlot = slots.Value().period;
+    const bool conditions = saved.inhibitedByTags && !data.ongoingTags.IsEmpty();
+    // 규칙이 없어졌으면 풀어 줄 것도 없다.
+    const bool rule = saved.inhibitedByRule && static_cast<bool>(effect.rules);
+    effect.inhibitedBy = effect.InhibitedByWith(Inhibition::Conditions, conditions);
+    effect.inhibitedBy = effect.InhibitedByWith(Inhibition::Rule, rule);
+    effect.released = saved.released || !effect.IsInhibited();
+    effect.executesWhenReleased = saved.executesWhenReleased && data.HasPeriod();
+    item.prepared = Move(made.Value());
+    return Result<void>::Success();
+}
+
+Result<void> AbilityStateRestorer::PrepareTimes(const AbilitySavedEffect& saved,
+                                                ActiveEffect& effect) const noexcept {
+    const EffectSpecState& spec = effect.Spec();
+    effect.start = now_;
+    if (spec.Effect().durationPolicy == EffectDurationPolicy::Timed) {
+        // 0에 가까운 기간을 다시 세는 효과는 한 프레임에 끝없이 끝난다.
+        if (saved.hasDuration && IsUsableTime(saved.elapsed, 0.0) &&
+            math::IsFinite(saved.duration) &&
+            IsUsableTime(saved.fullDuration, AbilityMinimumSeconds)) {
+            effect.start = now_ - saved.elapsed;
+            effect.duration = saved.duration;
+            effect.fullDuration = saved.fullDuration;
+        } else {
+            const auto duration = spec.CalculateDuration(state_);
+            if (!duration) {
+                return Result<void>::Failure(duration.Error());
+            }
+
+            effect.duration = duration.Value();
+            effect.fullDuration = duration.Value();
+        }
+    } else if (IsUsableTime(saved.elapsed, 0.0)) {
+        effect.start = now_ - saved.elapsed;
+    }
+
+    if (!spec.Effect().HasPeriod()) {
+        return Result<void>::Success();
+    }
+
+    double untilNext = 0.0;
+    if (saved.hasPeriod && IsUsableTime(saved.period, AbilityMinimumSeconds) &&
+        IsUsableTime(saved.untilPeriod, 0.0)) {
+        effect.period = saved.period;
+        untilNext = math::Min(saved.untilPeriod, saved.period);
+    } else {
+        const auto period = spec.CalculatePeriod();
+        if (!period) {
+            return Result<void>::Failure(period.Error());
+        }
+
+        effect.period = period.Value();
+        untilNext = effect.period;
+    }
+
+    // 다음 주기의 시각이 now_ + untilNext가 된다(ActiveEffect::NextPeriodTime).
+    effect.periodStart = now_ + untilNext;
+    effect.periodCount = 0;
+    return Result<void>::Success();
+}
+
+Result<void> AbilityStateRestorer::PrepareLinks() noexcept {
+    for (usize index = 0; index < items_.Size(); ++index) {
+        if (!items_[index].prepared) {
+            continue;
+        }
+
+        for (const AbilitySavedLink& link : saved_.effects[index].linked) {
+            if (link.effect >= items_.Size() || link.effect == index ||
+                !items_[link.effect].prepared) {
+                continue;
+            }
+
+            if (auto added = items_[index].prepared->linked.TryPushBack(
+                    {items_[link.effect].prepared->serial, link.link, link.stacksToRemove});
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// --- 바꾸기 ---
+
+void AbilityStateRestorer::RemoveCurrent() noexcept {
+    // 끝나는 능력이 자기가 건 효과를 떼거나 태그를 풀 수 있으므로 능력이 먼저다.
+    state_.Abilities().RemoveAll();
+    // 여기서 부르는 게임 코드는 효과를 더 붙이지 못한다. 컴포넌트가 떠나면 떠나는 쪽이 모두 지운다.
+    for (usize index = 0; index < list_.effects_.Size(); ++index) {
+        ActiveEffect& effect = *list_.effects_[index];
+        if (effect.removed) {
+            continue;
+        }
+
+        list_.Detach(effect, AbilityEffectRemoval::Restored);
+        list_.TellRemoval(effect);
+        state_.ReleaseEffectWatches(effect.serial);
+    }
+
+    if (state_.IsClosed()) {
+        return;
+    }
+
+    if (TagCountMap* const counts = state_.Tags(); counts != nullptr) {
+        // 빼면 목록에서 사라질 수 있어 뒤에서부터 본다.
+        for (usize index = counts->Owned().Count(); index > 0; --index) {
+            const tags::TagId tag = counts->Owned().Tags()[index - 1];
+            (void)counts->Remove(tag, TagGrant::Loose, counts->GrantedCount(tag, TagGrant::Loose));
+        }
+    }
+
+    state_.StartingAssets().Clear();
+    state_.TagEffects().Restart();
+}
+
+void AbilityStateRestorer::RestoreTags() noexcept {
+    TagCountMap* const counts = state_.Tags();
+    for (const AbilitySavedTag& saved : saved_.tags) {
+        const tags::TagId tag =
+            counts != nullptr ? tags::Resolve(counts->Dictionary(), saved.tag) : tags::TagId{};
+        if (!tag.IsValid()) {
+            ++report_.skippedTags;
+            continue;
+        }
+
+        if (saved.count == 0) {
+            continue;
+        }
+
+        if (auto added = counts->TryAdd(tag, TagGrant::Loose, saved.count); !added) {
+            ++report_.skippedTags;
+            Log::Error(LogAbilities, "The saved tag {Tag} could not be restored: {Error}",
+                       counts->Dictionary().Name(tag), ErrorCodeName(added.Error()));
+        }
+    }
+}
+
+void AbilityStateRestorer::RestoreAttributes() noexcept {
+    for (const AbilitySavedAttribute& saved : saved_.attributes) {
+        if (!math::IsFinite(saved.baseValue) ||
+            !state_.Attributes().RestoreBase(AttributeKey{saved.attribute}, saved.baseValue)) {
+            ++report_.skippedAttributes;
+        }
+    }
+}
+
+void AbilityStateRestorer::AttachEffects() noexcept {
+    for (Item& item : items_) {
+        if (!item.prepared) {
+            continue;
+        }
+
+        item.effect = item.prepared.Get();
+        // 자리를 잡아 두었다.
+        (void)list_.effects_.TryPushBack(Move(item.prepared));
+        ++list_.stackRevision_;
+        ActiveEffect& effect = *item.effect;
+        if (effect.HasDuration()) {
+            state_.WorldState()->schedule.Start(effect.expirySlot, effect.EndTime());
+        }
+
+        if (effect.HasPeriod()) {
+            state_.WorldState()->schedule.Start(effect.periodSlot, effect.NextPeriodTime());
+        }
+    }
+
+    // 지금 읽는 수치는 다시 세기 전의 것이다. 다시 세면 살아 있는 크기는 따라 바뀐다. 억제된 효과도
+    // 셈한다. 풀릴 때 앞의 크기가 있어야 한다.
+    for (Item& item : items_) {
+        if (item.effect != nullptr) {
+            item.calculated = item.effect->Spec().CalculateModifiers(state_, false).IsOk();
+            Give(item);
+        }
+    }
+}
+
+void AbilityStateRestorer::Give(Item& item) noexcept {
+    if (!item.calculated || item.effect->IsInhibited()) {
+        return;
+    }
+
+    if (auto given = item.effect->attachment->Give(nullptr); !given) {
+        ReportNotRestored(*item.effect, given.Error());
+        Drop(item);
+    }
+}
+
+void AbilityStateRestorer::GiveRemaining() noexcept {
+    // 다른 효과의 수치를 읽는 효과는 그 효과가 돌아온 뒤에 셈할 수 있다.
+    for (bool progressed = true; progressed;) {
+        progressed = false;
+        for (Item& item : items_) {
+            if (item.effect == nullptr || item.calculated ||
+                !item.effect->Spec().CalculateModifiers(state_, false)) {
+                continue;
+            }
+
+            item.calculated = true;
+            progressed = true;
+            Give(item);
+            list_.Settle();
+        }
+    }
+
+    for (Item& item : items_) {
+        if (item.effect == nullptr || item.calculated) {
+            continue;
+        }
+
+        // 셈하지 못한 변경은 여기서 하나씩 알린다.
+        if (auto calculated = item.effect->Spec().CalculateModifiers(state_, true);
+            !calculated && calculated.Error() != ErrorCode::InvalidArgument) {
+            ReportNotRestored(*item.effect, calculated.Error());
+        }
+
+        Drop(item);
+    }
+}
+
+void AbilityStateRestorer::Drop(Item& item) noexcept {
+    ActiveEffect& effect = *item.effect;
+    effect.removed = true;
+    effect.removal = AbilityEffectRemoval::Restored;
+    effect.removalTold = true;
+    list_.ReleaseSlots(effect);
+    item.effect = nullptr;
+    ++report_.skippedEffects;
+}
+
+void AbilityStateRestorer::SettleAttributes() noexcept {
+    const auto clamped = state_.Attributes().SettleRestored();
+    if (clamped) {
+        report_.clampedAttributes = clamped.Value();
+    } else {
+        Log::Error(LogAbilities, "Restored attributes could not be recalculated: {Error}",
+                   ErrorCodeName(clamped.Error()));
+    }
+
+    state_.Attributes().MarkRestored();
+    // 신호의 크기는 다시 센 수치를 읽는다.
+    for (const Item& item : items_) {
+        if (item.effect != nullptr && !item.effect->removed && !item.effect->IsInhibited()) {
+            state_.Cues().Restore(item.effect->Spec());
+        }
+    }
+}
+
+void AbilityStateRestorer::AttachRules() noexcept {
+    for (const Item& item : items_) {
+        if (item.effect == nullptr || item.effect->removed || !item.effect->rules) {
+            continue;
+        }
+
+        ActiveEffect& effect = *item.effect;
+        const bool allowed = list_.AttachRules(effect, true);
+        if (effect.removed) {
+            continue;
+        }
+
+        if (auto changed = list_.ChangeInhibition(effect, Inhibition::Rule, !allowed); !changed) {
+            Log::Error(LogAbilities, "Ability Effect ({Asset}) stays inhibited: {Error}",
+                       effect.Spec().Effect().name, ErrorCodeName(changed.Error()));
+        }
+
+        // 억제되지 않은 채 돌아왔어도 규칙은 그것을 아직 모른다.
+        list_.TellInhibition(effect);
+    }
+}
+
+void AbilityStateRestorer::TellRestored() noexcept {
+    for (const Item& item : items_) {
+        if (item.effect == nullptr || item.effect->removed) {
+            continue;
+        }
+
+        ActiveEffect& effect = *item.effect;
+        effect.announced = true;
+        effect.reportedInhibited = effect.IsInhibited();
+        list_.Raise(AbilityEffectEventKind::Restored, effect);
+    }
+}
+
+void AbilityStateRestorer::GiveAbilities() noexcept {
+    list_.reviewsAgain_ = true;
+    state_.SetRestorePhase(AbilitySystemState::RestorePhase::Giving);
+    // 능력이 아직 없으므로 태그가 생길 때 시작하는 능력은 이 알림에 시작하지 않는다.
+    state_.Flush();
+    // 규칙이 붙는 동안 건 효과도 여기서 능력을 준다.
+    for (usize index = 0; index < list_.effects_.Size() && !state_.IsClosed(); ++index) {
+        list_.SyncAbilities(*list_.effects_[index]);
+    }
+
+    for (const AbilitySavedAbility& saved : saved_.abilities) {
+        if (state_.IsClosed()) {
+            return;
+        }
+
+        if (auto given = GiveAbility(saved); !given) {
+            ++report_.skippedAbilities;
+            Log::Error(LogAbilities, "Ability Definition {Asset} could not be restored: {Error}",
+                       saved.definition.asset, ErrorCodeName(given.Error()));
+        }
+    }
+}
+
+Result<void> AbilityStateRestorer::GiveAbility(const AbilitySavedAbility& saved) noexcept {
+    const AbilityStateLease::Entry* const entry =
+        lease_.Find(saved.definition.asset, TypeIdOf<AbilityDefinition>());
+    if (entry == nullptr) {
+        // 저장한 에셋이 비었다.
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const SharedPtr<const AbilityTemplateSet> templates = entry->lease.Templates();
+    if (!templates) {
+        return Result<void>::Failure(entry->error != ErrorCode::None ? entry->error
+                                                                     : entry->lease.Error());
+    }
+
+    if (!math::IsFinite(saved.level)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const tags::TagDictionary& dictionary = templates->Dictionary();
+    tags::TagIdSet dynamicTags(dictionary, *allocator_);
+    if (auto read =
+            AbilitySavedValues::ReadTags(saved.dynamicTags, dynamicTags, report_.skippedTags);
+        !read) {
+        return read;
+    }
+
+    const tags::TagId inputTag = tags::Resolve(dictionary, saved.inputTag);
+    report_.skippedTags += !inputTag.IsValid() && !(saved.inputTag == tags::Tag{}) ? 1u : 0u;
+    Array<EffectSpecState::CallerValue> callerValues(*allocator_);
+    if (auto read = AbilitySavedValues::ReadCallerValues(
+            state_.Component(), dictionary, saved.callerValues, callerValues, report_.skippedTags);
+        !read) {
+        return read;
+    }
+
+    const auto sourceObject =
+        AbilitySavedValues::FindObject(state_.Component(), saved.sourceObject);
+    if (!sourceObject) {
+        return Result<void>::Failure(sourceObject.Error());
+    }
+
+    const auto given =
+        state_.Abilities().Restore(saved.definition.asset, templates, saved.level,
+                                   {.sourceObject = sourceObject.Value(),
+                                    .dynamicTags = dynamicTags.Tags(),
+                                    .removeAfterActivation = saved.removeAfterActivation,
+                                    .inputTag = inputTag},
+                                   callerValues.View());
+    return given ? Result<void>::Success() : Result<void>::Failure(given.Error());
+}
+
+} // namespace rocks::detail

@@ -35,6 +35,7 @@ struct AbilityEffectQuery;
 
 namespace detail {
 
+class AbilityStateRestorer;
 class AbilitySystemState;
 struct AbilityWorldState;
 
@@ -145,6 +146,11 @@ public:
     // 하나로 센다. 억제된 효과는 세지 않는다.
     uint64 ExtraStacks(tags::TagId tag) const noexcept;
 
+    // 목록을 고치거나 도는 가운데인지다.
+    bool IsLocked() const noexcept {
+        return locks_ != 0;
+    }
+
     // 능력 체계의 지금(초)이다. 일정의 일을 하는 동안에는 그 일의 시각이다.
     double Now() const noexcept;
 
@@ -180,6 +186,9 @@ public:
     void Close() noexcept;
 
 private:
+    // 저장한 효과로 목록을 통째로 바꾼다(10.3절).
+    friend class AbilityStateRestorer;
+
     // 붙이기 전에 셈한 시간이다.
     struct Timing {
         double duration = 0.0;
@@ -318,8 +327,8 @@ private:
     EffectRuleCalls RulesOf(const ActiveEffect& effect) noexcept;
     // 새로 붙은 효과의 규칙을 시작하고 준 것을 준다. 오류: 할당 실패. 그때는 효과를 지웠다.
     Result<void> StartRules(ActiveEffect& effect) noexcept;
-    // 규칙마다 OnAttached를 부른다. 반환: 모두 참인지다.
-    bool AttachRules(const ActiveEffect& effect) noexcept;
+    // 규칙마다 OnAttached를 부른다. restored면 저장한 상태에서 돌아온 효과다. 반환: 모두 참인지다.
+    bool AttachRules(const ActiveEffect& effect, bool restored) noexcept;
     // 억제의 까닭을 더하거나 뺀다. 억제가 바뀌면 거두거나 주고 알린다. 오류: 다시 주다가 할당 실패.
     // 그때는 억제된 채다.
     Result<void> ChangeInhibition(ActiveEffect& effect, Inhibition cause, bool inhibited) noexcept;

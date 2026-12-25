@@ -41,8 +41,10 @@ Result<void> AbilityList::CheckUse() const noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    return AttributeSolver::IsSolving() ? Result<void>::Failure(ErrorCode::Busy)
-                                        : Result<void>::Success();
+    // 저장한 상태로 바꾸는 가운데 받은 것은 곧 버려진다.
+    return AttributeSolver::IsSolving() || owner_.IsReplacing()
+               ? Result<void>::Failure(ErrorCode::Busy)
+               : Result<void>::Success();
 }
 
 AbilityHandle AbilityList::HandleOf(const AbilityGrant& grant) const noexcept {
@@ -104,6 +106,37 @@ Result<uint64> AbilityList::Give(AssetId asset, AbilityTemplateLease&& lease,
     made.Value()->lease = Move(lease);
     made.Value()->templates = templates;
     return QueueGrant(Move(made.Value()));
+}
+
+Result<uint64>
+AbilityList::Restore(AssetId asset, const SharedPtr<const AbilityTemplateSet>& templates,
+                     float level, const AbilityGrantOptions& options,
+                     Span<const EffectSpecState::CallerValue> callerValues) noexcept {
+    auto made = MakeGrant(asset, level, options);
+    if (!made) {
+        return Result<uint64>::Failure(made.Error());
+    }
+
+    made.Value()->templates = templates;
+    if (auto copied = made.Value()->callerValues.TryAppend(callerValues); !copied) {
+        return Result<uint64>::Failure(copied.Error());
+    }
+
+    return QueueGrant(Move(made.Value()));
+}
+
+bool AbilityList::IsKept(const AbilityGrant& grant) const noexcept {
+    if (grant.gone || grant.IsLeaving()) {
+        return false;
+    }
+
+    for (const Change& change : changes_) {
+        if (change.kind == Change::Kind::Remove && change.grant.Get() == &grant) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 Result<SharedPtr<AbilityGrant>>
@@ -697,6 +730,10 @@ void AbilityList::Close() noexcept {
 
     closed_ = true;
     pressedInputs_.Clear();
+    RemoveAll();
+}
+
+void AbilityList::RemoveAll() noexcept {
     const Lock lock(*this);
     const Array<Change> waiting = Move(changes_);
     for (const Change& change : waiting) {

@@ -50,6 +50,12 @@ public:
         return static_cast<T*>(state_);
     }
 
+    // 저장한 상태에서 돌아온 효과의 OnAttached인지다(10.3절). 이 규칙이 전에 건 효과나 준 능력도
+    // 함께 돌아오므로 그때는 다시 하지 않는다. 다른 함수에서는 거짓이다.
+    bool IsRestored() const noexcept {
+        return restored_;
+    }
+
     // 0 이상 1 미만의 난수다. 대상 컴포넌트마다 흐름이 하나이고, World::Seed가 같으면 같은 순서로
     // 나온다.
     float RandomFloat() const noexcept;
@@ -66,13 +72,15 @@ private:
     friend struct detail::EffectRuleCalls;
 
     EffectRuleContext(detail::AbilitySystemState& owner, const detail::EffectSpecState& spec,
-                      const AbilityEffectHandle& effect, EffectRuleState* state) noexcept
-        : EffectSpecView(spec), owner_(owner), effect_(effect), state_(state) {
+                      const AbilityEffectHandle& effect, EffectRuleState* state,
+                      bool restored = false) noexcept
+        : EffectSpecView(spec), owner_(owner), effect_(effect), state_(state), restored_(restored) {
     }
 
     detail::AbilitySystemState& owner_;
     AbilityEffectHandle effect_;
     EffectRuleState* state_ = nullptr;
+    bool restored_ = false;
 };
 
 } // namespace rocks

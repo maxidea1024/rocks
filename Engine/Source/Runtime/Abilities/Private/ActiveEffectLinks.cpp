@@ -175,7 +175,8 @@ void ActiveEffectList::RemoveOthers(const EffectSpecState& spec) noexcept {
 
 AbilityEffectHandle ActiveEffectList::ApplyLinked(const EffectSpecState& spec, uint32 index,
                                                   EffectSpecState::LinkedData data) noexcept {
-    if (closing_) {
+    // 저장한 상태로 바꾸는 가운데 뗀 효과는 이어지는 효과를 부르지 않는다.
+    if (closing_ || owner_.IsReplacing()) {
         return {};
     }
 

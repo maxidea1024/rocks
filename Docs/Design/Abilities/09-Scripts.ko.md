@@ -193,7 +193,7 @@ class DashButton : ScriptableComponent {
 | `AbilityFailed(ability, definition, failure, reasons)` | 시작하지 못함. `reasons`는 까닭의 태그 |
 | `EffectApplied(notice)` | 이 컴포넌트에 붙거나 쌓였거나, 즉시 효과를 실행함 |
 | `EffectAppliedToTarget(notice)` | 이 컴포넌트가 쓴 효과가 어딘가에 적용됨 |
-| `EffectUpdated(notice)` | 쌓인 수, 시간, 억제가 바뀜. 주기 효과의 실행과 면역이 막은 것도 온다. `Kind`로 가른다 |
+| `EffectUpdated(notice)` | 쌓인 수, 시간, 억제가 바뀜. 주기 효과의 실행, 면역이 막은 것, 저장에서 복구한 것도 온다. `Kind`로 가른다 |
 | `EffectRemoved(notice)` | 떨어짐. 까닭은 `Removal` |
 
 - `AbilityEffectNotice`는 `Kind`, `Effect`, `EffectAsset`, `Target`, `Instigator`, `Causer`, `Level`, `OldStacks`, `Stacks`, `Inhibited`, `Removal`이다.

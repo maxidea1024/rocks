@@ -7,6 +7,7 @@
 #include <Abilities/AbilityTemplateSet.h>
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/TagEffectTable.h>
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -80,6 +81,32 @@ void TagEffectResponder::Start(const AbilitySystemComponent& component) noexcept
 
     templates_ = Move(templates);
     mustCount_ = true;
+}
+
+bool TagEffectResponder::Owns(uint64 serial) const noexcept {
+    for (const Entry& entry : entries_) {
+        for (const Array<Response>* const side : {&entry.positive, &entry.opposing}) {
+            for (const Response& response : *side) {
+                if (response.serial == serial) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    return false;
+}
+
+void TagEffectResponder::Restart() noexcept {
+    for (Entry& entry : entries_) {
+        for (Array<Response>* const side : {&entry.positive, &entry.opposing}) {
+            for (Response& response : *side) {
+                response = {};
+            }
+        }
+    }
+
+    mustCount_ = static_cast<bool>(templates_);
 }
 
 void TagEffectResponder::Close() noexcept {

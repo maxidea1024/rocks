@@ -4,6 +4,8 @@
 #include "AttributeSolver.h"
 #include "EffectSpecAccess.h"
 #include "EffectSpecState.h"
+#include "Save/AbilityStateRestorer.h"
+#include "Save/AbilityStateSaver.h"
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityEffectIssue.h>
@@ -1126,6 +1128,33 @@ Result<void> AbilitySystemComponent::RemoveCue(const AbilityCueHandle& cue) noex
 
     state_->Flush();
     return Result<void>::Success();
+}
+
+// --- 저장 ---
+
+Result<AbilitySaveState>
+AbilitySystemComponent::SaveState(const AbilitySaveOptions& options) const noexcept {
+    return state_ ? detail::AbilityStateSaver(*this, *state_, options, *allocator_).Run()
+                  : Result<AbilitySaveState>::Failure(ErrorCode::NotReady);
+}
+
+Result<AbilityStateLease>
+AbilitySystemComponent::PreloadState(const AbilitySaveState& state) noexcept {
+    auto* const subsystem = state_ ? GetWorld().GetSubsystem<AbilityWorldSubsystem>() : nullptr;
+    return subsystem != nullptr ? AbilityStateLease::Load(*subsystem, state, *allocator_)
+                                : Result<AbilityStateLease>::Failure(ErrorCode::NotReady);
+}
+
+Result<AbilityRestoreReport>
+AbilitySystemComponent::RestoreState(const AbilitySaveState& state,
+                                     const AbilityStateLease& lease) noexcept {
+    if (!state_) {
+        return Result<AbilityRestoreReport>::Failure(ErrorCode::NotReady);
+    }
+
+    // 바꾸는 동안 부른 게임 코드가 컴포넌트를 World에서 뺄 수 있다.
+    const SharedPtr<detail::AbilitySystemState> hold = state_;
+    return detail::AbilityStateRestorer(*hold, state, lease, *allocator_).Run();
 }
 
 } // namespace rocks

@@ -48,7 +48,7 @@ struct EffectRuleCalls {
         const usize count = attached ? attached->entries.Size() : 0;
         for (usize index = 0; index < count; ++index) {
             AttachedRules::Entry& entry = attached->entries[index];
-            EffectRuleContext context(owner, *spec, effect, entry.state.Get());
+            EffectRuleContext context(owner, *spec, effect, entry.state.Get(), restored);
             if (!call(attached->Rule(index), context, entry)) {
                 return;
             }
@@ -72,6 +72,8 @@ struct EffectRuleCalls {
     SharedPtr<AttachedRules> attached;
     // 즉시 효과이거나 아직 붙기 전이면 비었다.
     AbilityEffectHandle effect{};
+    // 저장한 상태에서 돌아온 효과를 붙이는 가운데다.
+    bool restored = false;
 };
 
 } // namespace rocks::detail

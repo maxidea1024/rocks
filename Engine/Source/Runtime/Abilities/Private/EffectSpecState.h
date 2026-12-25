@@ -18,6 +18,13 @@
 #include <Tags/TagId.h>
 #include <Tags/TagIdSet.h>
 
+namespace rocks {
+
+class AbilitySystemComponent;
+struct AbilitySavedEffect;
+
+} // namespace rocks
+
 namespace rocks::detail {
 
 class AbilitySystemState;
@@ -71,6 +78,21 @@ public:
     static Result<SharedPtr<EffectSpecState>>
     TryMakeLinked(const EffectSpecState& original, uint32 index, AbilitySystemState* source,
                   LinkedData data, Allocator& allocator) noexcept;
+
+    // --- 저장과 복구(10장) ---
+
+    // 저장할 값을 out에 적는다. owner는 이 적용 값이 붙은 컴포넌트다. 효과의 에셋과 시간은 붙은
+    // 효과가 적는다. 오류: 할당 실패.
+    Result<void> SaveTo(const AbilitySystemComponent& owner,
+                        AbilitySavedEffect& out) const noexcept;
+
+    // 저장한 효과의 적용 값이다. effects의 뿌리가 그 효과다. 굳힌 수치는 저장한 값이고, 살아 있는
+    // 수치는 주인이 있으면 다시 잡는다. 저장에 없는 수치는 지금 잡는다. 사전에 없는 태그의 수를
+    // skippedTags에 더한다. 크기는 셈하지 않는다. 오류: 레벨이 유한하지 않으면 InvalidArgument,
+    // 할당 실패.
+    static Result<SharedPtr<EffectSpecState>>
+    TryRestore(const SharedPtr<const AbilityTemplateSet>& effects, const AbilitySavedEffect& saved,
+               AbilitySystemState& target, uint32& skippedTags, Allocator& allocator) noexcept;
 
     // --- 잡기 ---
 
@@ -254,6 +276,14 @@ private:
     // 태그 조건이 보는 원본의 태그를 다시 모은다.
     Result<void> UpdateSourceTags() noexcept;
     Result<void> CaptureSide(AbilitySystemState& state, AttributeCaptureSide side) noexcept;
+    // 기간에 곱할 두 수치를 잡는다. source가 null이면 원본의 것은 없다.
+    Result<void> CaptureDurationScales(AbilitySystemState* source,
+                                       AbilitySystemState& target) noexcept;
+    // 저장한 문맥이다. 사라진 객체는 비운다.
+    static Result<AbilityEffectContext> ReadContext(const AbilitySystemComponent& owner,
+                                                    const AbilitySavedEffect& saved) noexcept;
+    Result<void> RestoreCaptures(const AbilitySavedEffect& saved, AbilitySystemState* source,
+                                 AbilitySystemState& target) noexcept;
     Evaluation Evaluate(const EffectMagnitudeTemplate& magnitude,
                         const AbilitySystemState& target) const noexcept;
     Evaluation EvaluateAttribute(const AttributeMagnitudeTemplate& magnitude) const noexcept;

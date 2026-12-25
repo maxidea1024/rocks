@@ -359,17 +359,17 @@ Result<void> AttributeTable::WriteInitial(const AttributeSetRecord& set) noexcep
     return Result<void>::Success();
 }
 
-Result<void> AttributeTable::EvaluateSet(const AttributeSetRecord& set) noexcept {
+Result<void> AttributeTable::EvaluateSet(const AttributeSetRecord* set) noexcept {
     usize count = 0;
     for (const SharedPtr<AttributeNode>& node : nodes_) {
-        count += node->set == &set ? 1u : 0u;
+        count += IsIn(*node, set) ? 1u : 0u;
     }
 
     // 수치마다 앞의 하나를 읽는 사슬이면 수치의 수만큼 돌아야 끝난다.
     bool changed = true;
     for (usize pass = 0; changed && pass <= count; ++pass) {
         for (const SharedPtr<AttributeNode>& node : nodes_) {
-            if (node->set == &set) {
+            if (IsIn(*node, set)) {
                 node->dirty = true;
                 node->attachValue = node->value.currentValue;
             }
@@ -387,7 +387,7 @@ Result<void> AttributeTable::EvaluateSet(const AttributeSetRecord& set) noexcept
 
         changed = false;
         for (const SharedPtr<AttributeNode>& node : nodes_) {
-            if (node->set != &set) {
+            if (!IsIn(*node, set)) {
                 continue;
             }
 
@@ -403,19 +403,19 @@ Result<void> AttributeTable::EvaluateSet(const AttributeSetRecord& set) noexcept
     return Result<void>::Success();
 }
 
-bool AttributeTable::ClampInitial(const AttributeSetRecord& set) noexcept {
-    bool changed = false;
+uint32 AttributeTable::ClampInitial(const AttributeSetRecord* set) noexcept {
+    uint32 changed = 0;
     for (const SharedPtr<AttributeNode>& node : nodes_) {
-        if (node->set != &set) {
+        if (!IsIn(*node, set)) {
             continue;
         }
 
         float clamped = node->base;
-        (void)CallSet(set, [&](AttributeSet& object) noexcept {
+        (void)CallSet(*node->set, [&](AttributeSet& object) noexcept {
             clamped = object.ClampBase(node->key, node->base);
         });
         if (platform::PlatformMath::IsFinite(clamped)) {
-            changed = changed || clamped != node->base;
+            changed += clamped != node->base ? 1u : 0u;
             node->base = clamped;
         } else {
             ReportClampBase(*node);
@@ -428,19 +428,19 @@ bool AttributeTable::ClampInitial(const AttributeSetRecord& set) noexcept {
 Result<void> AttributeTable::SettleInitial(const AttributeSetRecord& set) noexcept {
     // 살아 있는 효과가 최대 체력을 올리고 있을 수 있다. 바탕값을 자르기 전에 지금 값을 먼저 세야
     // 체력이 옛 최대에 잘리지 않는다.
-    if (auto evaluated = EvaluateSet(set); !evaluated) {
+    if (auto evaluated = EvaluateSet(&set); !evaluated) {
         return evaluated;
     }
 
     // 대상에 이 묶음이 없어 크기를 셈하지 못했던 변경도 자르기 전에 듣게 한다.
     if (owner_.Effects().OnAttributesAppeared()) {
-        if (auto evaluated = EvaluateSet(set); !evaluated) {
+        if (auto evaluated = EvaluateSet(&set); !evaluated) {
             return evaluated;
         }
     }
 
-    if (ClampInitial(set)) {
-        if (auto evaluated = EvaluateSet(set); !evaluated) {
+    if (ClampInitial(&set) != 0) {
+        if (auto evaluated = EvaluateSet(&set); !evaluated) {
             return evaluated;
         }
     }
@@ -840,6 +840,42 @@ Result<void> AttributeTable::Apply(const AttributeKey& key, AttributeOp op,
                            : Result<void>::Failure(ErrorCode::NotFound);
 }
 
+// --- 저장한 상태로 바꾸기 ---
+
+bool AttributeTable::RestoreBase(const AttributeKey& key, float value) noexcept {
+    auto* const node = const_cast<AttributeNode*>(Find(key));
+    if (node == nullptr) {
+        return false;
+    }
+
+    node->base = value;
+    node->dirty = true;
+    node->cause.Reset();
+    return true;
+}
+
+Result<uint32> AttributeTable::SettleRestored() noexcept {
+    using Settled = Result<uint32>;
+    if (auto evaluated = EvaluateSet(nullptr); !evaluated) {
+        return Settled::Failure(evaluated.Error());
+    }
+
+    const uint32 clamped = ClampInitial(nullptr);
+    if (clamped != 0) {
+        if (auto evaluated = EvaluateSet(nullptr); !evaluated) {
+            return Settled::Failure(evaluated.Error());
+        }
+    }
+
+    return Settled::Success(clamped);
+}
+
+void AttributeTable::MarkRestored() noexcept {
+    for (AttributeNode* node = firstPending_; node != nullptr; node = node->nextPending) {
+        node->restored.Emplace(node->value.currentValue);
+    }
+}
+
 // --- 살아 있는 변경 ---
 
 Result<uint64> AttributeTable::AddContribution(AttributeNode& node,
@@ -899,14 +935,22 @@ AttributeNode* AttributeTable::PopChanged(AttributeChange& change) noexcept {
             node.reported = node.value.currentValue;
             return &node;
         }
+
+        node.restored.Reset();
     }
 
     return nullptr;
 }
 
 void AttributeTable::NotifyCurrentChanged(AttributeNode& node, float old, float now) noexcept {
+    const float from = node.restored.ValueOr(old);
+    node.restored.Reset();
+    if (from == now) {
+        return;
+    }
+
     (void)CallSet(*node.set, [&](AttributeSet& object) noexcept {
-        object.OnCurrentChanged(node.key, old, now);
+        object.OnCurrentChanged(node.key, from, now);
     });
 }
 

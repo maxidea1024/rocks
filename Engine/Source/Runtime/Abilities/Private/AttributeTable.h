@@ -74,6 +74,35 @@ public:
     Result<void> SetBase(const AttributeKey& key, float value) noexcept;
     Result<void> Apply(const AttributeKey& key, AttributeOp op, float magnitude) noexcept;
 
+    // 값이 있는 수치마다 붙은 순서로 visit(node)를 부른다. 반환이 실패면 멈추고 그것을 돌려준다.
+    template <class Visit>
+    Result<void> ForEachValue(const Visit& visit) const noexcept {
+        for (const SharedPtr<AttributeNode>& node : nodes_) {
+            if (!node->HasValue()) {
+                continue;
+            }
+
+            if (auto visited = visit(static_cast<const AttributeNode&>(*node)); !visited) {
+                return visited;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // --- 저장한 상태로 바꾸기(10.3절) ---
+
+    // 바탕값을 그대로 적는다. 자르지도 세지도 않는다. value는 유한해야 한다. 반환: 그 수치가
+    // 있는지다.
+    bool RestoreBase(const AttributeKey& key, float value) noexcept;
+
+    // 모든 수치를 다시 세고, 바탕값을 ClampBase로 자르고, 잘린 것이 있으면 다시 센다. 반환: 자른
+    // 수치의 수다. 오류: 할당 실패, 묶음의 필드에 적지 못하면 DependencyFailed(까닭은 로그에 있다).
+    Result<uint32> SettleRestored() noexcept;
+
+    // 알림을 기다리는 수치의 지금 값을 돌아온 값으로 적는다(AttributeNode::restored).
+    void MarkRestored() noexcept;
+
     // --- 살아 있는 변경 ---
 
     // 효과의 변경 하나를 바탕값에 한다(4.2절): CanExecute → ClampBase → 쓰기 → OnEffectExecuted.
@@ -116,7 +145,7 @@ public:
 
     // 지금 값이 바뀐 다음 수치다. 없으면 null이다. change에 알릴 것을 적는다.
     AttributeNode* PopChanged(AttributeChange& change) noexcept;
-    // 묶음의 OnCurrentChanged를 부른다.
+    // 묶음의 OnCurrentChanged를 부른다. 저장한 상태에서 돌아온 값이면 거기서 더 바뀐 것만 알린다.
     void NotifyCurrentChanged(AttributeNode& node, float old, float now) noexcept;
 
 private:
@@ -137,11 +166,16 @@ private:
     Result<void> WriteInitial(const AttributeSetRecord& set) noexcept;
     // 처음 값을 자르고 센다. 오류: 할당 실패, 묶음의 필드에 적지 못하면 DependencyFailed.
     Result<void> SettleInitial(const AttributeSetRecord& set) noexcept;
+    // node가 set의 수치인지다. set이 null이면 어느 묶음이든 참이다.
+    static bool IsIn(const AttributeNode& node, const AttributeSetRecord* set) noexcept {
+        return node.HasValue() && (set == nullptr || node.set == set);
+    }
+
     // 묶음의 지금 값이 더 바뀌지 않을 때까지 센다. ClampCurrent가 다른 수치를 읽으므로 한 번으로는
-    // 모자랄 수 있다.
-    Result<void> EvaluateSet(const AttributeSetRecord& set) noexcept;
-    // 반환: 자른 것이 있는지다.
-    bool ClampInitial(const AttributeSetRecord& set) noexcept;
+    // 모자랄 수 있다. set이 null이면 모든 묶음이다.
+    Result<void> EvaluateSet(const AttributeSetRecord* set) noexcept;
+    // 바탕값을 ClampBase로 자른다. set이 null이면 모든 묶음이다. 반환: 자른 수치의 수다.
+    uint32 ClampInitial(const AttributeSetRecord* set) noexcept;
     // ClampBase가 유한하지 않은 값을 돌려줬다고 알린다.
     void ReportClampBase(const AttributeNode& node) const noexcept;
     // cause는 바꾸는 효과다. 코드가 바꾸면 null이다.

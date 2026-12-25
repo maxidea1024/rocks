@@ -16,6 +16,11 @@ namespace rocks::abilities_fixture {
 struct TestRuleProbe {
     static constexpr usize Capacity = 64;
 
+    // 쿠킹한 에셋에서 읽은 TestEffectRule은 자기 probe를 모른다. 그런 규칙이 대신 쓸 probe를
+    // 정한다. null이면 기록하지 않는다. 그 규칙을 쓰는 효과가 모두 떨어진 뒤에 null로 되돌린다.
+    ROCKS_ABILITIESTESTFIXTURES_API static void UseForCooked(TestRuleProbe* probe) noexcept;
+    ROCKS_ABILITIESTESTFIXTURES_API static TestRuleProbe* ForCooked() noexcept;
+
     struct Seen {
         TestRuleCall call = TestRuleCall::CanApply;
         AbilityEffectHandle effect{};

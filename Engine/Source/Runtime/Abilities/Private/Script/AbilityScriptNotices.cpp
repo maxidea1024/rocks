@@ -73,6 +73,7 @@ EffectNotice& EventOf(AbilitySystemComponent& component, AbilityEffectEventKind 
     case AbilityEffectEventKind::DurationEnded:
     case AbilityEffectEventKind::InhibitionChanged:
     case AbilityEffectEventKind::Blocked:
+    case AbilityEffectEventKind::Restored:
         break;
     }
 

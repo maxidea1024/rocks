@@ -30,6 +30,10 @@
 #include <Abilities/AttributeSetEntry.h>
 #include <Abilities/AttributeValue.h>
 #include <Abilities/IAbilitySystemOwner.h>
+#include <Abilities/Save/AbilityRestoreReport.h>
+#include <Abilities/Save/AbilitySaveOptions.h>
+#include <Abilities/Save/AbilitySaveState.h>
+#include <Abilities/Save/AbilityStateLease.h>
 #include <Abilities/Script/AbilityEffectNotice.h>
 #include <Abilities/Script/AbilityEffectSpecObject.h>
 #include <Abilities/Script/AbilityEventWatch.h>
@@ -602,6 +606,41 @@ public:
     // 없으면 Unsupported, 사전에 없는 태그나 빈 함수면 InvalidArgument, 할당 실패.
     Result<AbilityWatchHandle> WatchEvents(tags::TagId tag, EventWatcher&& function,
                                            bool exact = false) noexcept;
+
+    // --- 저장(Docs/Design/Abilities 10장) ---
+
+    // 지금의 수치, 능력, 효과, 코드가 건 태그를 저장할 값으로 옮긴다. 게임을 바꾸지 않는다. 도는
+    // 능력은 받은 것만 남는다. 에셋의 savable을 끈 효과와 태그 효과 테이블이 건 효과는 뺀다. 에셋
+    // 없이 만든 효과와 능력도 뺀다. 그때는 Warning이다. 오류: 아직 시작하지 않은 컴포넌트면
+    // NotReady, 크기 계산이나 묶음의 hook 안이거나 복구하는 가운데면 Busy, options의 질의가 다른
+    // 태그 사전의 것이면 InvalidArgument, 할당 실패.
+    //
+    // 사용 예(세이브 게임에 넣고, 불러온 뒤 되돌린다):
+    //   auto saved = abilities.SaveState();
+    //   if (saved) { save.abilities = Move(saved.Value()); }
+    //   ...
+    //   auto lease = abilities.PreloadState(save.abilities);
+    //   // lease.Value().IsFinished()가 참이 된 뒤
+    //   const auto report = abilities.RestoreState(save.abilities, lease.Value());
+    Result<AbilitySaveState> SaveState(const AbilitySaveOptions& options = {}) const noexcept;
+
+    // state가 가리키는 에셋을 읽기 시작한다. 읽을 수 없는 에셋이 있어도 lease는 끝나고, 그 항목은
+    // 복구할 때 뺀다. 오류: 등록되기 전이거나 World에 AbilityWorldSubsystem이 없으면 NotReady,
+    // 할당 실패.
+    Result<AbilityStateLease> PreloadState(const AbilitySaveState& state) noexcept;
+
+    // 지금 상태를 버리고 state로 바꾼다. 도는 능력은 취소되고, 붙은 효과는 까닭 Restored로
+    // 떨어진다. 되돌아온 효과는 Applied 대신 Restored를 알린다. 수치 묶음은 붙이지 않으므로 코드가
+    // 붙이는 묶음은 먼저 붙인다. 부르는 동안 state와 lease를 바꾸지 않는다. 바꾸는 동안 도는 게임
+    // 코드가 이 컴포넌트에 효과나 능력을 새로 주려 하면 Busy다.
+    //
+    // 반환: 되돌리지 못한 것의 수다. 있으면 Warning도 남긴다. 오류: 묶음을 만들기 전이거나
+    // lease가 끝나지 않았거나 World에 AbilityWorldSubsystem이 없거나 그 사이 컴포넌트가 떠났으면
+    // NotReady, 이 컴포넌트의 능력·효과·알림이 도는 가운데면 Busy, 게임 규칙을 정하는 쪽이 아니면
+    // Unsupported, lease가 다른 상태의 것이면 InvalidArgument, 할당 실패. 컴포넌트가 떠난 것이
+    // 아니면 아무것도 바뀌지 않았다.
+    Result<AbilityRestoreReport> RestoreState(const AbilitySaveState& state,
+                                              const AbilityStateLease& lease) noexcept;
 
     // --- 입력(Docs/Design/Abilities 6.7절) ---
 

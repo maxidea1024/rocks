@@ -236,6 +236,20 @@ Result<void> EffectSpecState::CaptureSide(AbilitySystemState& state,
     return Result<void>::Success();
 }
 
+Result<void> EffectSpecState::CaptureDurationScales(AbilitySystemState* source,
+                                                    AbilitySystemState& target) noexcept {
+    if (source != nullptr) {
+        // 쏜 때의 원본이 기간을 정한다. 날아가는 동안 버프가 끝나도 그대로다. UE도 굳힌다.
+        if (auto captured = CaptureAttribute(*source, OutgoingDurationKey(), true,
+                                             outgoingDuration_, *allocator_);
+            !captured) {
+            return captured;
+        }
+    }
+
+    return CaptureAttribute(target, IncomingDurationKey(), false, incomingDuration_, *allocator_);
+}
+
 Result<void> EffectSpecState::CaptureSource(AbilitySystemState& source) noexcept {
     if (const TagCountMap* const tags = source.Tags(); tags != nullptr) {
         if (auto copied = sourceActorTags_.TryCopyFrom(tags->Owned()); !copied) {
