@@ -3,10 +3,10 @@
 #include <AssetDatabase/AssetImporter.h>
 #include <UnrealExchange/ExchangeBundle.h>
 
-// 교환 montage A2f 임포터 unreal_anim_montage다(Docs/Design/UnrealExchange 21.6절): 에셋 JSON(역할
-// asset)을 다시 검사하고 ExchangeAnimationComposition 변환과 ImportAnimationComposition(21.5절)으로
-// AnimationComposition을 만든 뒤 태그를 단다. 종류별 임포터(ExchangeServiceKind)가 서비스 임포트로
-// 부른다.
+// 교환 AnimMontage A2f 임포터 unreal_anim_montage다(Docs/Design/UnrealExchange 21.6절): 에셋
+// JSON(역할 asset)을 다시 검사하고 ExchangeAnimationComposition 변환과
+// ImportAnimationComposition(21.5절)으로 AnimationComposition을 만든 뒤 태그를 단다. 종류별
+// 임포터(ExchangeServiceKind)가 서비스 임포트로 부른다.
 //
 // 사용 예(임포터 표 등록 — 묶음은 UnrealExchangeImporterSet):
 //   UnrealAnimMontageImporter importer;

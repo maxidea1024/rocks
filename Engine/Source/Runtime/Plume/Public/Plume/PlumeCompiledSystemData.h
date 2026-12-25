@@ -4,6 +4,7 @@
 #include <Core/Text/String.h>
 #include <Plume/PlumeCompiledEmitterData.h>
 #include <Plume/PlumeCompiledScriptData.h>
+#include <Plume/PlumeCompiledStaticVariable.h>
 #include <Plume/PlumeDataSetLayout.h>
 #include <Plume/PlumeLiveConstant.h>
 
@@ -17,6 +18,8 @@
 // - userNames: uniform 근원 User가 가리키는 User 매개변수 이름이다(처음 나온 순서).
 // - liveConstants: 즉시 상수 값이다(rapidIteration 컴파일에서만 있다).
 // - emitterOrder: 활성 이미터 slot의 실행 차례다(이벤트·의존 — 08.21.4절 EmitterOrder 구역).
+// - staticVariables: 시스템 단계 static 변수 기록이다(ASCII 대소문자 무시 순 — 10.17.2절
+//   StaticVariables 구역, 없으면 비어 있다). PlumeFindCompiledStaticVariable로 찾는다.
 //
 // 사용 예:
 //   PlumeCompiledSystemData data;
@@ -40,6 +43,13 @@ struct ROCKS_PLUME_API PlumeCompiledSystemData {
     Array<String> userNames;
     Array<PlumeLiveConstant> liveConstants;
     Array<int32> emitterOrder;
+    Array<PlumeCompiledStaticVariable> staticVariables;
 };
+
+// data.staticVariables에서 이름이 name(ASCII 대소문자 무시)인 기록을 이진 탐색으로 찾는다. 없으면
+// null이다. 타입은 부르는 쪽이 본다(UE GetCompiledStaticVariableValue는 이름·타입을 함께 비교).
+// 수명: 돌려준 포인터는 data가 바뀌거나 없어질 때까지 유효하다.
+ROCKS_PLUME_API const PlumeCompiledStaticVariable*
+PlumeFindCompiledStaticVariable(const PlumeCompiledSystemData& data, StringView name) noexcept;
 
 } // namespace rocks

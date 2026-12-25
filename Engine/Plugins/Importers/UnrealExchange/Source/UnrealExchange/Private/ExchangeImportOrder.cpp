@@ -672,7 +672,7 @@ Result<void> CheckBakedPaths(OrderState& state, const ExchangeOrderOptions& opti
     return Result<void>::Success();
 }
 
-// 간선(묶음 안 Hard 대상 — 임포터가 참조로 옮기지 않는 montage는 뺀다, 9.3절)을 만들고 묶음에
+// 간선(묶음 안 Hard 대상 — 임포터가 참조로 옮기지 않는 AnimMontage는 뺀다, 9.3절)을 만들고 묶음에
 // 없는 대상을 분류한다. 묶음 밖 대상의 기존 에셋 id는 의존마다 계획에 남긴다(10.6절 4번 —
 // ExternalTarget).
 Result<void> BuildEdges(OrderState& state, const ExchangeOrderOptions& options,

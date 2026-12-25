@@ -463,6 +463,7 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeSystemCompileWarning));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutUnsupportedFormat));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutDegenerateHull));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeMeshLodBindingUnresolved));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooManyMaterials));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooLarge));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteUnreducible));

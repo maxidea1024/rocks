@@ -1,0 +1,59 @@
+{
+  "objectPath": "/Game/RxGolden/C_GoldenBlend.C_GoldenBlend",
+  "class": "CurveFloat",
+  "ueClass": "/Script/Engine.CurveFloat",
+  "dependencies": [],
+  "diagnostics": [],
+  "settings": {
+    "bIsEventCurve": false,
+    "AssetImportData": {
+      "subobject": "AssetImportData",
+      "class": "/Script/Engine.AssetImportData",
+      "properties": {
+        "SourceData": {}
+      }
+    }
+  },
+  "data": {
+    "curve": {
+      "keys": [
+        {
+          "interpMode": "RCIM_Cubic",
+          "tangentMode": "RCTM_Break",
+          "tangentWeightMode": "RCTWM_WeightedLeave",
+          "time": 0,
+          "value": 0,
+          "arriveTangent": 0,
+          "arriveTangentWeight": 0,
+          "leaveTangent": 0.75,
+          "leaveTangentWeight": 0.125
+        },
+        {
+          "interpMode": "RCIM_Constant",
+          "tangentMode": "RCTM_Auto",
+          "tangentWeightMode": "RCTWM_WeightedNone",
+          "time": 0.5,
+          "value": 0.25,
+          "arriveTangent": 0,
+          "arriveTangentWeight": 0,
+          "leaveTangent": 0,
+          "leaveTangentWeight": 0
+        },
+        {
+          "interpMode": "RCIM_Linear",
+          "tangentMode": "RCTM_Auto",
+          "tangentWeightMode": "RCTWM_WeightedNone",
+          "time": 1,
+          "value": 1,
+          "arriveTangent": 0,
+          "arriveTangentWeight": 0,
+          "leaveTangent": 0,
+          "leaveTangentWeight": 0
+        }
+      ],
+      "preInfinityExtrap": "RCCE_Linear",
+      "postInfinityExtrap": "RCCE_Constant",
+      "defaultValue": 0.5
+    }
+  }
+}
