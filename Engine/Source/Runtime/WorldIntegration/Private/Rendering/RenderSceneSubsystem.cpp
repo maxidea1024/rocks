@@ -958,6 +958,14 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
                 return;
             }
 
+            // 옛 그림이 있으면 새 머티리얼의 셰이더까지 기다린다. 먼저 바꾸면 컴파일하는 동안 기본
+            // 머티리얼이 보인다(Docs/Design/RocksStrata 49.5절 3항). 만들지 못한 셰이더는 기다리지
+            // 않는다.
+            if (primitive.predecessor != NoPrimitive &&
+                connection_->ShaderReadinessOf(material) == RenderSceneShaderReadiness::Waiting) {
+                return;
+            }
+
             primitive.materialIds[section] = connection_->MaterialIdOf(material);
         }
 
@@ -1232,6 +1240,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     component.WorldPositionOffsetDisableDistance();
                 distances.worldPositionOffsetWritesVelocity =
                     component.WorldPositionOffsetWritesVelocity();
+                // 거리장 자기 그림자 거리(Renderer 37.5i절 RD4b)다. setter와 메시 로드가 render
+                // state를 다시 만들어 늘 추가로 실린다.
+                distances.distanceFieldSelfShadowBias =
+                    component.EffectiveDistanceFieldSelfShadowBias();
                 // custom depth(Renderer 51.9.5절 PP6b)다. setter가 render state를 다시 만들어
                 // 늘 추가로 실린다.
                 customDepth.enabled = component.RendersCustomDepth();
@@ -1303,6 +1315,34 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 if (component.IsSelfShadowOnly()) {
                     flags |= render::RenderInstanceSelfShadowOnly;
                 }
+
+                // 거리장 장면·동적 간접 조명(Renderer 37.5b절 RD2a — 앞 둘은 기본 참)이다.
+                if (!component.AffectsDistanceFieldLighting()) {
+                    flags |= render::RenderInstanceNoDistanceField;
+                }
+
+                if (!component.AffectsDynamicIndirectLighting()) {
+                    flags |= render::RenderInstanceNoDynamicIndirect;
+                }
+
+                if (component.AffectsIndirectLightingWhileHidden()) {
+                    flags |= render::RenderInstanceIndirectWhileHidden;
+                }
+
+                if (component.IsEmissiveLightSource()) {
+                    flags |= render::RenderInstanceEmissiveLightSource;
+                }
+            });
+        // Polyte를 쓰지 않거나 Masked 머티리얼에도 쓴다(Docs/Design/Polyte 1.3절 — 정적 메시만).
+        (void)world_->With<StaticMeshComponent>(
+            primitive.component, [&](StaticMeshComponent& component) noexcept {
+                if (component.DisallowsNanite() || component.ForcesDisableNanite()) {
+                    flags |= render::RenderInstanceNoPolyte;
+                }
+
+                if (component.ForcesNaniteForMasked()) {
+                    flags |= render::RenderInstancePolyteForceMasked;
+                }
             });
         // 편집 선택(Renderer 49.5절 SP-RN2b): 하위 선택은 선택과 함께 켠다.
         if (mark != EditorSelectionMark::None) {
@@ -1339,6 +1379,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 distances.worldPositionOffsetDisableDistance;
             entry.desc.worldPositionOffsetWritesVelocity =
                 distances.worldPositionOffsetWritesVelocity;
+            entry.desc.distanceFieldSelfShadowBias = distances.distanceFieldSelfShadowBias;
             entry.desc.sectionMaterials = materials.Value();
             entry.desc.staticLighting = primitive.lighting.desc;
             primitive.addInFlight = true;

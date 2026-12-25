@@ -132,6 +132,12 @@ struct EngineHostOptions {
     // captureAfterSupply와 같이 쓰지 않는다(Main이 확인한다). frames는 상한이다 — 그 전에 준비되지
     // 않거나 capture 전에 끝나면 실행 실패(1)다.
     rocks::uint64 captureAfterHudReady = 0;
+    // 0이 아니면 장면 내용이 처음 다 준비된 프레임 R의 이 수만큼 뒤(R + K)에 capture하고 R + K +
+    // 1에서 끝낸다(`--capture-after-scene-ready K` — Docs/Design/Renderer 29.9절). 준비될 때까지
+    // World를 멈추고, 카메라 경로와 view의 프레임 번호를 R부터 세므로 읽는 데 걸린 시간이 화면을
+    // 바꾸지 않는다. capturePath·창·frames가 있어야 하고 다른 캡처 프레임과 같이 쓰지 않는다(Main이
+    // 확인한다). frames는 상한이다 — 그 전에 준비되지 않거나 capture 전에 끝나면 실행 실패(1)다.
+    rocks::uint64 captureAfterSceneReady = 0;
     // 시험용 패드 주입이다(앞 padInjectionCount개 — frame이 2 이상씩 오른다. captureAfterHudReady가
     // 있어야 한다 — Main이 확인한다).
     EnginePadInjection padInjections[MaxEnginePadInjections] = {};

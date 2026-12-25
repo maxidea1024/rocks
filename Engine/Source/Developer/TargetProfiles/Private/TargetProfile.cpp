@@ -174,6 +174,22 @@ Result<void> CheckLayeredBudget(const TargetProfile& profile,
     return Result<void>::Success();
 }
 
+// 메시 거리장 설정 검증이다(Renderer 37.5a절).
+Result<void> CheckMeshDistanceFields(const TargetProfile& profile,
+                                     TargetProfileFailure* failure) noexcept {
+    const MeshDistanceFieldSettings& settings = profile.meshDistanceFields;
+    const bool resolution = settings.maxMeshResolution >= MeshDistanceFieldMinResolution &&
+                            settings.maxMeshResolution <= MeshDistanceFieldMaxResolution;
+    const bool density =
+        settings.voxelDensity > 0.0f && settings.voxelDensity <= MeshDistanceFieldMaxVoxelDensity;
+    if (!resolution || !density) {
+        return ProfileFail(failure, TargetProfileFile::None, TargetProfileField::MeshDistanceFields,
+                           ErrorCode::InvalidArgument, resolution ? 1u : 0u);
+    }
+
+    return Result<void>::Success();
+}
+
 // 셰이더 칸 구조 검증이다(10.3절 1항 — 형식 정의 대조는 비에셋 산출물 단계가 한다). backend
 // 번호는 graphicsBackends 뒤 previewGraphicsBackends로 이어 센다(Renderer 31.10절 RS8c2).
 Result<void> CheckShaderFields(const TargetProfile& profile,
@@ -499,6 +515,10 @@ Result<void> ReadTargetProfile(const TargetProfileContext& context, StringView i
     }
 
     if (auto checked = CheckLayeredBudget(out, failure); !checked) {
+        return checked;
+    }
+
+    if (auto checked = CheckMeshDistanceFields(out, failure); !checked) {
         return checked;
     }
 

@@ -120,6 +120,10 @@ struct RendererMaterialContext {
     // 묶음 완결이 아닐 때 공급자 상태다(MaterialSystem 11.6절 MDS-3 세부 — RendererGpu는 Project
     // 집합에 있는 묶음이면 Unknown, 없으면 공급자의 BundleProvision). null이면 Unknown이다.
     MaterialBundleProvision (*bundleProvision)(void* user, uint64 bundleId) = nullptr;
+    // 묶음에 Polyte로 셰이딩할 셰이더가 있는가다(Project 집합의 MaterialHasPolytePasses,
+    // Docs/Design/Polyte 6.2.3절). null이면 있다고 본다.
+    bool (*polyteShaders)(void* user, uint64 bundleId,
+                          const material::MaterialShaderTraitsFixed& traits) = nullptr;
     // 텍스처 자원 상태다. null이면 Ready다.
     RenderResourceState (*textureState)(void* user, RenderTextureRef texture) = nullptr;
 };
@@ -174,8 +178,17 @@ struct RenderMaterial {
     Array<float> constants;
     RenderMaterialVerdict verdict = RenderMaterialVerdict::Wait;
     RenderMaterialReason reason = RenderMaterialReason::NoContext;
+    // Draw 판정의 머티리얼이 Polyte 셰이더도 갖는가다. 거짓이면 쓰는 인스턴스를 대체 메시로 그린다.
+    bool polyteShaders = false;
     // 판정·렌더 상태·상수·텍스처가 바뀔 때마다 오른다(렌더러 GPU 자원이 이 값으로 다시 만든다).
     uint64 revision = 0;
+};
+
+// 텍스처 매개변수 하나를 다른 텍스처로 바꾸는 값이다(EvaluateConstants — 크기는 쿠킹 mip 0).
+struct RenderMaterialTextureOverride {
+    uint32 parameter = 0;
+    RenderTextureRef texture;
+    RenderTextureExtent extent;
 };
 
 class ROCKS_RENDERER_API RenderMaterialTable {
@@ -253,11 +266,13 @@ public:
 
     // id 머티리얼의 상수를 values(파라미터마다 숫자 값)로 다시 평가해 out 끝에 더한다(51.9.7절
     // PP6d — view만의 값으로 그리는 후처리 머티리얼). values는 머티리얼의 파라미터 표와 같은
-    // 순서·길이다. 텍스처 크기와 profile 행은 머티리얼의 것이다. 머티리얼은 바뀌지 않는다.
+    // 순서·길이다. 텍스처 크기는 textures가 바꾼 매개변수만 그 크기이고 나머지와 profile 행은
+    // 머티리얼의 것이다. 머티리얼은 바뀌지 않는다.
     // 오류(out은 그대로): StaleHandle(살아 있지 않은 id), InvalidArgument(판정이 Draw가 아님,
     // 길이가 다름), CorruptData(평가 실패), 할당 실패.
-    Result<void> EvaluateConstants(RenderMaterialId id, Span<const Vec4d> values,
-                                   Array<float>& out) noexcept;
+    Result<void>
+    EvaluateConstants(RenderMaterialId id, Span<const Vec4d> values, Array<float>& out,
+                      Span<const RenderMaterialTextureOverride> textures = {}) noexcept;
 
     bool Contains(RenderMaterialId id) const noexcept {
         return Find(id) != nullptr;

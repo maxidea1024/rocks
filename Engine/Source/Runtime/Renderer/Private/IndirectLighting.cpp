@@ -11,7 +11,24 @@ constexpr DynamicGiMethod IndirectGiOrder[] = {DynamicGiMethod::RayTraced, Dynam
                                                DynamicGiMethod::VoxelConeTracing,
                                                DynamicGiMethod::None};
 
-// 방식을 쓸 수 없는 사유다(쓸 수 있으면 None). Radia는 방식 스펙 단계 전이고, VoxelConeTracing은
+// Radia를 쓸 수 없는 사유다(GI와 반사가 같다 — 구현 → 장치 → 거리장 순서, 37.5a절 RDD8).
+IndirectLightingLowering RadiaLowering(const IndirectLightingCaps& caps) noexcept {
+    if (!caps.radiaImplemented) {
+        return IndirectLightingLowering::NotImplemented;
+    }
+
+    if (!caps.radiaDevice) {
+        return IndirectLightingLowering::NoDeviceSupport;
+    }
+
+    if (!caps.meshDistanceFields) {
+        return IndirectLightingLowering::NoMeshDistanceFields;
+    }
+
+    return caps.radiaEnabled ? IndirectLightingLowering::None : IndirectLightingLowering::TurnedOff;
+}
+
+// 방식을 쓸 수 없는 사유다(쓸 수 있으면 None). VoxelConeTracing은
 // 추적 단계(VC3) 전이거나 장치가 못 하면, RayTraced는 RayScene이 없거나(있어도 아직 구현 전) 쓸 수
 // 없다.
 IndirectLightingLowering IndirectGiLowering(DynamicGiMethod method,
@@ -30,13 +47,39 @@ IndirectLightingLowering IndirectGiLowering(DynamicGiMethod method,
         return caps.voxelConeTracingDevice ? IndirectLightingLowering::None
                                            : IndirectLightingLowering::NoDeviceSupport;
     case DynamicGiMethod::Radia:
-        break;
+        return RadiaLowering(caps);
     }
 
     return IndirectLightingLowering::NotImplemented;
 }
 
-IndirectLightingLowering IndirectReflectionLowering(ReflectionMethod method,
+// Radia 반사를 쓸 수 없는 사유다(37.5o절 6.4). 간접광과 같은 사유가 먼저다.
+IndirectLightingLowering RadiaReflectionLowering(DynamicGiMethod gi, RenderPath path,
+                                                 const IndirectLightingCaps& caps) noexcept {
+    if (!caps.radiaReflectionsImplemented) {
+        return IndirectLightingLowering::NotImplemented;
+    }
+
+    const IndirectLightingLowering radia = RadiaLowering(caps);
+    if (radia != IndirectLightingLowering::None) {
+        return radia;
+    }
+
+    if (!caps.radiaReflectionsEnabled) {
+        return IndirectLightingLowering::TurnedOff;
+    }
+
+    if (gi != DynamicGiMethod::Radia) {
+        return IndirectLightingLowering::NeedsRadiaGlobalIllumination;
+    }
+
+    return path == RenderPath::Deferred ? IndirectLightingLowering::None
+                                        : IndirectLightingLowering::NeedsDeferredPath;
+}
+
+// gi는 결정된 간접광 방식이다.
+IndirectLightingLowering IndirectReflectionLowering(ReflectionMethod method, DynamicGiMethod gi,
+                                                    RenderPath path,
                                                     const IndirectLightingCaps& caps) noexcept {
     switch (method) {
     case ReflectionMethod::None:
@@ -46,7 +89,7 @@ IndirectLightingLowering IndirectReflectionLowering(ReflectionMethod method,
         return caps.rayScene ? IndirectLightingLowering::NotImplemented
                              : IndirectLightingLowering::NoRayScene;
     case ReflectionMethod::Radia:
-        break;
+        return RadiaReflectionLowering(gi, path, caps);
     }
 
     return IndirectLightingLowering::NotImplemented;
@@ -64,26 +107,34 @@ Vec3 IndirectScaleOf(const PostSettings& post) noexcept {
 } // namespace
 
 IndirectLightingResolution
-ResolveIndirectLightingMethods(const PostSettings& post,
+ResolveIndirectLightingMethods(const PostSettings& post, RenderPath path,
                                const IndirectLightingCaps& caps) noexcept {
     IndirectLightingResolution out;
     out.requestedGi = post.dynamicGlobalIlluminationMethod;
     out.giLowering = IndirectGiLowering(out.requestedGi, caps);
     out.gi = out.requestedGi;
     if (out.giLowering != IndirectLightingLowering::None) {
-        // 요청 다음 순서에서 쓸 수 있는 첫 방식이다(None은 늘 쓸 수 있다).
+        // 요청 다음 순서에서 쓸 수 있는 첫 방식이다(None은 늘 쓸 수 있다). 설정으로 끈 방식에서
+        // 멈춘다.
+        out.gi = DynamicGiMethod::None;
         bool after = false;
         for (const DynamicGiMethod method : IndirectGiOrder) {
-            if (after && IndirectGiLowering(method, caps) == IndirectLightingLowering::None) {
+            after = after || method == out.requestedGi;
+            const IndirectLightingLowering lowering = IndirectGiLowering(method, caps);
+            if (after && lowering == IndirectLightingLowering::None) {
                 out.gi = method;
                 break;
             }
 
-            after = after || method == out.requestedGi;
+            if (after && lowering == IndirectLightingLowering::TurnedOff) {
+                break;
+            }
         }
     }
+
     out.requestedReflection = post.reflectionMethod;
-    out.reflectionLowering = IndirectReflectionLowering(out.requestedReflection, caps);
+    out.reflectionLowering =
+        IndirectReflectionLowering(out.requestedReflection, out.gi, path, caps);
     out.reflection = out.reflectionLowering == IndirectLightingLowering::None
                          ? out.requestedReflection
                          : ReflectionMethod::ScreenSpace;
@@ -110,11 +161,11 @@ ComputeIndirectLightingScales(const PostSettings& post,
                               const IndirectLightingResolution& resolution) noexcept {
     IndirectLightingScales out;
     out.indirect = IndirectScaleOf(post);
-    // Radia가 GI·반사를 맡으면 라이트맵 GI·반사 capture를 끈다(UE R/SceneRendering.cpp:2052–2067).
+    // Radia가 GI를 맡으면 라이트맵 GI를 끈다(UE R/SceneRendering.cpp:2052–2067). 반사 capture는
+    // 끄지 않는다(37.5o절 RDD134).
     out.precomputedDiffuse =
         DynamicGiReplacesBakedDiffuse(resolution) ? Vec3(0.0f, 0.0f, 0.0f) : out.indirect;
-    out.precomputedSpecular =
-        resolution.reflection == ReflectionMethod::Radia ? Vec3(0.0f, 0.0f, 0.0f) : out.indirect;
+    out.precomputedSpecular = out.indirect;
     return out;
 }
 
@@ -127,7 +178,16 @@ const char* IndirectLightingLoweringText(IndirectLightingLowering reason) noexce
     case IndirectLightingLowering::NoRayScene:
         return "no ray tracing scene is available";
     case IndirectLightingLowering::NoDeviceSupport:
-        return "the device lacks compute or RGBA8 3D storage textures";
+        return "the device lacks the compute or storage texture features the method needs";
+    case IndirectLightingLowering::NoMeshDistanceFields:
+        return "the project was cooked without mesh distance fields, or they are turned off";
+    case IndirectLightingLowering::NeedsRadiaGlobalIllumination:
+        return "the global illumination method of the view is not Radia";
+    case IndirectLightingLowering::NeedsDeferredPath:
+        return "the view uses the Forward+ render path";
+    case IndirectLightingLowering::TurnedOff:
+        return "render.radia.enabled or render.radia.reflection.enabled is off, see "
+               "quality.global_illumination and quality.reflections";
     }
 
     return "unknown";

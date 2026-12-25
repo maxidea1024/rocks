@@ -248,9 +248,8 @@ TEST(GpuScene_LightmapRowHoldsTheInstanceValues) {
     const shader::ShaderFloat4* lit = bench.Uploaded(1);
     const shader::ShaderFloat4* row = bench.Uploaded(2);
     REQUIRE(plain != nullptr && lit != nullptr && row != nullptr);
-    CHECK(plain[render::GpuSceneWorldOffsetFloat4].z == 0.0f);
-    CHECK(lit[render::GpuSceneWorldOffsetFloat4].z == 3.0f);
-    CHECK(lit[render::GpuSceneWorldOffsetFloat4].w == static_cast<float>(LightmapTexCoord));
+    CHECK(plain[render::GpuSceneBoundsExtentFloat4].w == 0.0f);
+    CHECK(lit[render::GpuSceneBoundsExtentFloat4].w == 3.0f);
 
     const RenderStaticLightingDesc expected = Lighting(Atlas(0));
     CHECK(row[render::GpuSceneLightmapHeaderFloat4].x == 5.0f);
@@ -265,6 +264,7 @@ TEST(GpuScene_LightmapRowHoldsTheInstanceValues) {
     }
 
     CHECK(SameFloat4(row[render::GpuSceneLightmapPenumbraFloat4], expected.invUniformPenumbraSize));
+    CHECK(row[render::GpuSceneLightmapMeshFloat4].x == static_cast<float>(LightmapTexCoord));
 }
 
 // 변환만 바뀌면 인스턴스 행만 다시 올리고, 라이트맵 행 번호는 그대로 남는다.
@@ -356,7 +356,7 @@ TEST(GpuScene_MovingALitInstanceKeepsItsLightmapRow) {
     changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
     REQUIRE(bench.Apply(changes));
     REQUIRE(bench.Uploaded(0) != nullptr);
-    CHECK(bench.Uploaded(0)[render::GpuSceneWorldOffsetFloat4].z == 2.0f);
+    CHECK(bench.Uploaded(0)[render::GpuSceneBoundsExtentFloat4].w == 2.0f);
     CHECK(bench.Uploaded(1) == nullptr);
 }
 
@@ -428,7 +428,7 @@ TEST(GpuScene_ResyncRestoresLightmapRows) {
     REQUIRE(bench.gpu.LightmapRowOf(1) != NoGpuSceneRow);
     const shader::ShaderFloat4* lit = bench.Uploaded(bench.gpu.GpuRowOf(1));
     REQUIRE(lit != nullptr);
-    CHECK(lit[render::GpuSceneWorldOffsetFloat4].z ==
+    CHECK(lit[render::GpuSceneBoundsExtentFloat4].w ==
           static_cast<float>(bench.gpu.LightmapRowOf(1) + 1));
 }
 

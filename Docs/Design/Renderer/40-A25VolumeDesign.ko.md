@@ -481,6 +481,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - atlas 배치는 격자만으로 정한다(최대 폭 4096 — `Shared/VolumetricFogVoxelizeLayout.h`, C++와 static_assert). 셀 위치 함수는 `Fog/VolumetricFogCell.rsh`로 옮겨 볼륨 안개 CS와 같이 쓴다.
   - **Volume 머티리얼을 그리게 한 곳 넷.** 메시 pass 항목 `MeshPass::VolumetricFogVoxelize`(RenderScene — 대체 없이 Own일 때만), 지원 판정(`RendererSupportsMaterial`), 묶음 완전 판정(`MaterialBundlePasses` — voxel화 PS), section 머티리얼 선택(`ChooseSectionMaterial` — Volume은 대체하지 않음). 넷 중 하나라도 빠지면 엔진 기본 머티리얼로 바뀌어 조용히 사라진다(장치 시험에서 차례로 드러남).
   - voxel화 pass는 GPU Scene buffer 넷(인스턴스 데이터·번호·skin·morph)을 pass 접근에 선언한다(VS·PS가 인스턴스를 읽는다 — 빠지면 자원 지도가 묶기를 거부한다). 묶기 실패 Error는 실패한 단계(공유 상수·장면 자원·머티리얼·draw 상수)를 남긴다.
+  - **입자(개정 664).** Volume 머티리얼을 쓰는 sprite 입자는 입자마다 구 하나를 채우고, ribbon·mesh 입자는 물체 상자를 채운다([53.13d절](53-FollowupStages/53.13d-FU13d-VolumeMaterials.ko.md)). 같은 개정에서 PS의 화면 위치 값을 셀 중심의 화면 픽셀로 고치고 대기 광원 값을 공급했다(그 전에는 ViewportUV·PixelPosition이 atlas 좌표였다).
   - CPU 참조는 `VolumetricFogColumnInputs::volumeBoxes`(축 정렬 상수 상자)다. 시험 머티리얼 `M_VolumeConstant`(albedo (0.8, 0.6, 0.4), 소멸 0.002/cm, 발광 (0.002, 0, 0))를 TestContent에 더했다.
   - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software): 장면 VV 상자 열 0.7441(CPU 0.7436, 상자 없음 0.0898), 먼 픽셀 53215개 같음, 숨긴 상자 같음.
 (그 뒤 단계는 구현 전에 덧붙인다.)

@@ -38,6 +38,7 @@ class Device;
 
 namespace rocks::render {
 
+class PolyteSectionTable;
 class RenderMeshTable;
 class RenderScene;
 
@@ -88,9 +89,16 @@ public:
     // 증가 — 22.7절은 lane 프레임 번호, lane에 붙기 전 RS0a2c는 렌더러 적용 번호). 필요한 용량을
     // 먼저 모두 확보한다. 오류: InvalidArgument(frame이 지난 번호 이하), 할당 실패(매핑은
     // 그대로이고 이번 프레임의 제거·변경 목록을 잃었으므로 다음 Update가 전체 행을 다시 맞춘다 —
-    // 재동기화).
-    Result<void> Update(const RenderScene& scene, const RenderMeshTable& meshes,
-                        uint64 frame) noexcept;
+    // 재동기화). sections는 이 장면의 Polyte 섹션 상태 표다(이번 프레임의 갱신을 마친 것 — 없으면
+    // 항목에 0을 적는다).
+    Result<void> Update(const RenderScene& scene, const RenderMeshTable& meshes, uint64 frame,
+                        const PolyteSectionTable* sections = nullptr) noexcept;
+
+    // 다음 Update가 전체 행을 다시 맞추게 한다. 장면 적용 뒤 Update에 이르지 못한 프레임에
+    // 부른다(그 프레임의 제거·변경 목록을 잃는다).
+    void RequestResync() noexcept {
+        resync_ = true;
+    }
 
     // 장면 밖 테이블(지형 — 45.2.3절 TNR1)의 GPU 행을 잡는다. 같은 GPU 배열·같은 항목 모양이고 다음
     // Update가 올린다. 장면 행처럼 놓은 행은 격리 뒤에만 다시 준다. 오류: 값이 유한하지 않음
@@ -182,7 +190,8 @@ private:
     bool HasFreeRows(uint32 count) const noexcept;
     // GPU 행을 받아 value(장면 행 값)를 적고 올릴 행에 넣는다(HasFreeRows가 참일 때만 부른다).
     uint32 AssignRow(uint32 value) noexcept;
-    void BuildUpload(const RenderScene& scene, const RenderMeshTable& meshes) noexcept;
+    void BuildUpload(const RenderScene& scene, const RenderMeshTable& meshes,
+                     const PolyteSectionTable* sections) noexcept;
 
     // 바깥 행 하나다(sceneRowOf_ 값 ExternalGpuSceneRowBit | 번호가 가리킨다).
     struct ExternalRow {
@@ -234,11 +243,16 @@ private:
     bool uploaded_ = true;
 };
 
+// 행을 Polyte로 그릴 수 있으면 그 메시의 PolytePageStreaming 행이고, 아니면 NoPolyteMesh다. 메시,
+// 인스턴스 플래그, 라이트맵, 머티리얼 구성만 본다(Docs/Design/Polyte 1.3절 1·3·5·6).
+ROCKS_RENDERER_API uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
+                                      const RenderMeshTable& meshes) noexcept;
+
 // GPU Scene 항목 하나(float4 12개 — 21.7절)를 채운다. out은 GpuSceneInstanceFloat4Count개다.
 // 라이트맵 행 번호는 GpuScene이 뒤에 적는다(여기서는 없음 0이다).
 ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow,
-                                          const RenderMeshTable& meshes,
-                                          shader::ShaderFloat4* out) noexcept;
+                                          const RenderMeshTable& meshes, shader::ShaderFloat4* out,
+                                          const PolyteSectionTable* sections = nullptr) noexcept;
 
 // 라이트맵 행 하나(30.6.3절 RS7e1)를 채운다. highQuality는 atlas의 인코딩이고 out은
 // GpuSceneInstanceFloat4Count개다.

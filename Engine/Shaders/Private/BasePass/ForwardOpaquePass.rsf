@@ -43,6 +43,8 @@
 #define FORWARD_OBJECT_SHADOW_RECEIVER                                                                                \
     ((MeshDraw.drawFlags & MESH_DRAW_FLAG_SELF_SHADOW_ONLY) != 0u ? ObjectShadowReceiverSelf                          \
                                                                   : ObjectShadowReceiverInset)
+// Radia view의 불투명 표면은 sky 확산을 화면 간접광으로 받는다(37.5m절 6).
+#define SKY_LIGHTING_DIFFUSE_FROM_SCREEN 1
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 #if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
 #include "/Engine/Private/StaticLighting/LightmapSample.rsh"
@@ -114,17 +116,16 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
 #endif
     const float indirectOcclusion = ForwardIndirectOcclusion(inputs.svPosition);
     const float3 sky = ForwardSkyLight(inputs, surface, indirectOcclusion, ssr);
-    // VoxelConeTracing 확산 GI(36.4b절 VC4c — sky 확산과 같은 조건)다.
+    // 화면 간접 확산광(VoxelConeTracing 36.4b절 VC4c, Radia 37.5m절 6)이다.
     const ShadingParameters giShading = ForwardShadingParameters(inputs, surface);
 #if STATIC_LIGHTING_IGNORES_DYNAMIC_GI
-    const float3 voxelDiffuse = float3(0.0, 0.0, 0.0);
+    const float3 indirectDiffuse = float3(0.0, 0.0, 0.0);
 #else
-    const float3 voxelDiffuse = giShading.shadingModel != ShadingModelUnlit && giShading.supported
-                                    ? ForwardVoxelIndirectDiffuse(giShading.diffuseColor * SkyLightingDiffuseScale(giShading),
-                                                                  inputs.svPosition)
-                                    : float3(0.0, 0.0, 0.0);
+    const float3 indirectDiffuse =
+        ScreenIndirectDiffuse(giShading, inputs.pixelNormal, inputs.cameraVector, saturate(surface.roughness),
+                              saturate(surface.ambientOcclusion), inputs.svPosition);
 #endif
-    float3 lighting = direct + sky + voxelDiffuse;
+    float3 lighting = direct + sky + indirectDiffuse;
 #if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
     // 라이트맵 확산(30.6.5절 RS7e1)이다. 화면 AO도 곱한다(UE forward IndirectOcclusion).
     lighting += StaticLightingDiffuse(giShading, surface.baseColor, inputs.pixelNormal, inputs.cameraVector,

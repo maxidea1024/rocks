@@ -1075,11 +1075,11 @@ struct GridDda {
 
 constexpr float DdaInfinity = 3.402823466e+38f;
 
-float AxisOf(const Vec3& value, int axis) noexcept {
+float VoxelAxisOf(const Vec3& value, int axis) noexcept {
     return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
 }
 
-float& AxisOf(Vec3& value, int axis) noexcept {
+float& VoxelAxisOf(Vec3& value, int axis) noexcept {
     return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
 }
 
@@ -1091,11 +1091,11 @@ GridDda StartDda(const Vec3& begin, const Vec3& end) noexcept {
     dda.length = delta.Length();
     dda.direction = dda.length > 0.0f ? delta / dda.length : Vec3(0.0f, 0.0f, 0.0f);
     for (int axis = 0; axis < 3; ++axis) {
-        const float along = AxisOf(dda.direction, axis);
-        const float at = AxisOf(begin, axis);
+        const float along = VoxelAxisOf(dda.direction, axis);
+        const float at = VoxelAxisOf(begin, axis);
         if (along == 0.0f) {
-            AxisOf(dda.step, axis) = 0.0f;
-            AxisOf(dda.boundsT, axis) = DdaInfinity;
+            VoxelAxisOf(dda.step, axis) = 0.0f;
+            VoxelAxisOf(dda.boundsT, axis) = DdaInfinity;
             continue;
         }
 
@@ -1107,8 +1107,8 @@ GridDda StartDda(const Vec3& begin, const Vec3& end) noexcept {
             hit += math::Abs(inverse);
         }
 
-        AxisOf(dda.step, axis) = math::Abs(inverse);
-        AxisOf(dda.boundsT, axis) = hit;
+        VoxelAxisOf(dda.step, axis) = math::Abs(inverse);
+        VoxelAxisOf(dda.boundsT, axis) = hit;
     }
 
     return dda;
@@ -1123,8 +1123,8 @@ float NextDdaDelta(GridDda& dda) noexcept {
         axis = dda.boundsT.y < dda.boundsT.z ? 1 : 2;
     }
 
-    float delta = AxisOf(dda.boundsT, axis) - dda.t;
-    AxisOf(dda.boundsT, axis) += AxisOf(dda.step, axis);
+    float delta = VoxelAxisOf(dda.boundsT, axis) - dda.t;
+    VoxelAxisOf(dda.boundsT, axis) += VoxelAxisOf(dda.step, axis);
     if (dda.t + delta > dda.length) {
         delta = dda.length - dda.t;
     }

@@ -30,7 +30,7 @@ ID는 이 문서가 부여한다(PF). 형식 부분을 A0-G에서 떼어 렌더 
 | D3D12 WARP | 60 | 42 | 5 | 26 |
 | D3D11·D3D11 WARP·OpenGL | 2 | 2 | 0 | 84 |
 
-D3D12의 능력 없음 26개는 DXGI 형식이 없는 ETC2·EAC 6, ASTC 15, `R8UnormSrgb`·`RG8UnormSrgb`·`RGB8Unorm`·`RGB8UnormSrgb`·`R64Uint`다(8.4절).
+D3D12의 능력 없음 25개는 DXGI 형식이 없는 ETC2·EAC 6, ASTC 15, `R8UnormSrgb`·`RG8UnormSrgb`·`RGB8Unorm`·`RGB8UnormSrgb`다(8.4절). `R64Uint`는 개정 9에서 `R32G32_UINT`로 연결했다.
 
 **스펙과 다르게 정한 것(개정 3).**
 - 깊이·스텐실 형식의 이미지 크기를 plane 합으로 정의하였다(PF1에서는 0). D3D12는 깊이 자원에도 CPU 데이터를 복사할 수 있고, plane별 크기를 합하면 비디오 형식과 같은 규칙이 된다. 초기 데이터 배치는 mip 0부터, mip 안은 plane 0 다음 plane 1이다. `PixelFormatPlaneCount`·`PixelFormatPlaneRowBytes`·`PixelFormatPlaneRows`를 더하였고, `PixelFormatRowBytes`는 단일 plane 형식만 값을 준다. 깊이 전용 형식의 `blockBytes`는 깊이 texel 바이트(D16 2·D24 4·D32F 4)다.

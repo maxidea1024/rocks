@@ -151,4 +151,7 @@
 - 개정 90(2026-12-22): 10절 — 너겟 일괄 요청을 `ShaderNuggetRequestItems`(128)개씩 나누고, `Dropped` 항목은 조정 스레드가 동기로 처리한다. 저장 실패는 Warning으로 남긴다. 엔진 셰이더 job이 293개에서 427개로 늘자 스케줄러 한도(256)를 넘은 뒤쪽 172개가 조회되지 않아, 캐시에 있는데도 실행할 때마다 다시 컴파일했다(Strata 시작에서 발견). 첫 실행에서는 같은 이유로 뒤쪽 결과가 저장되지도 않았다.
 - 개정 91(2026-12-23): 12절 — 다층 표면 LS2c1: 형식 기능 `adaptiveSurface`와 렌더 경로 `DeferredLayered`. 기능 정의가 하나 늘어 셰이더 너겟 키가 모두 바뀐다.
 - 개정 92(2026-12-24): 16.2절 SSD50 — 생성 padding 이름을 `rocksPadding<n>`에서 `rocksPadding<n>_<구조체>`로 바꿈. cbuffer 멤버는 셰이더 전역 이름이라, `SceneConstants`에 첫 padding이 생기자 `ViewConstants`와 함께 포함하는 셰이더에서 같은 이름이 두 번 선언되었다.
-- 개정 93(2026-12-25): 7.2절 4항·12.1절 — `D3D11_SM5`의 `sampledTextures`를 16에서 128로 올렸다(사용자 결정, Renderer 결정 RN13 개정 746). D3D11은 텍스처와 구조화·raw 버퍼가 t register 128개를 함께 쓰므로 register 끝 검사를 두 상한의 합 대신 128로 본다. 장치는 단계마다 묶은 SRV slot의 끝을 기억해 그만큼만 푼다. 형식 정의가 바뀌어 D3D11 셰이더를 모두 다시 쿠킹한다.
+- 개정 93(2026-12-25): 7.2절 1항·16.2절 SH3 — 64비트 정수 이미지. 형식 태그 `ShaderImageR64ui`(`r64ui`), 텍스처 원소 `uint64`(HLSL `uint64_t`), 리플렉션 원소 `ShaderComponentType::Uint64`. Polyte visibility buffer(PYR1)의 바탕이다.
+- 개정 94(2026-12-25): 7.2절 4항·12.1절 — `D3D11_SM5`의 `sampledTextures`를 16에서 128로 올렸다(사용자 결정, Renderer 결정 RN13 개정 746). D3D11은 텍스처와 구조화·raw 버퍼가 t register 128개를 함께 쓰므로 register 끝 검사를 두 상한의 합 대신 128로 본다. 장치는 단계마다 묶은 SRV slot의 끝을 기억해 그만큼만 푼다. 형식 정의가 바뀌어 D3D11 셰이더를 모두 다시 쿠킹한다.
+- 개정 95(2026-12-25): 7.2절 4항·12.1절 — `VULKAN_SM5`의 `storageBuffers`를 4에서 16으로 올렸다. Radia와 전역 거리장의 compute가 한 단계에서 구조화·raw 버퍼를 여덟까지 쓴다. 상한은 장치 요구이므로 `maxPerStageDescriptorStorageBuffers` ≥ 16인 장치가 필요하고, 데스크톱 Vulkan 장치는 모두 넘는다(개정 86의 storage image와 같은 판단). GLES와 Metal은 4 그대로다.
+- 개정 96(2026-12-26): 7.2절 1항 — 64비트 정수 이미지의 읽기 선언을 `Texture2D<uint2>`로 바꿨다(PixelFormat 개정 10).

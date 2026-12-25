@@ -13,12 +13,20 @@
 #include <Shared/StaticLightingPolicy.h>
 
 #include "DepthOfFieldShaderTypeDescs.h"
+#include "DistanceFieldTraceShaderTypeDescs.h"
 #include "FsrShaderTypeDescs.h"
 #include "BloomShaderTypeDescs.h"
 #include "ColorShaderTypeDescs.h"
 #include "LensShaderTypeDescs.h"
 #include "MotionBlurShaderTypeDescs.h"
+#include "PolyteShaderTypeDescs.h"
+#include "RadiaLightingShaderTypeDescs.h"
+#include "RadiaProbeShaderTypeDescs.h"
+#include "RadiaTranslucencyShaderTypeDescs.h"
+#include "RadiaWorldProbeShaderTypeDescs.h"
+#include "RadiaShaderTypeDescs.h"
 #include "RoughRefractionShaderTypeDescs.h"
+#include "SuperResolutionShaderTypeDescs.h"
 
 // 렌더러 셰이더 타입 desc와 거르기다(Docs/Design/Renderer 21.3–21.5절). 원문은 Engine/Shaders 아래
 // /Engine/Private/BasePass(pass)·/Engine/Private/VertexInput(정점 입력)이다(엔진 셰이더 3장 배치).
@@ -65,6 +73,7 @@ constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionA
 constexpr char DistortionApplyCompositeSource[] =
     "/Engine/Private/Distortion/DistortionApplyComposite.rsf";
 constexpr char SceneColorCopySource[] = "/Engine/Private/Translucency/SceneColorCopy.rsf";
+constexpr char MotionVectorOffsetSource[] = "/Engine/Private/BasePass/MotionVectorOffset.rsf";
 constexpr char CustomStencilCopySource[] = "/Engine/Private/Utility/CustomStencilCopy.rsf";
 constexpr char PostMaterialSource[] = "/Engine/Private/PostProcess/PostMaterial.rsf";
 constexpr char PostMaterialCopySource[] = "/Engine/Private/PostProcess/PostMaterialCopy.rsf";
@@ -79,6 +88,8 @@ constexpr char VolumetricFogVoxelizeVertexSource[] =
     "/Engine/Private/Fog/VolumetricFogVoxelizeVertex.rsf";
 constexpr char VolumetricFogVoxelizePixelSource[] =
     "/Engine/Private/Fog/VolumetricFogVoxelizePixel.rsf";
+constexpr char VolumetricFogVoxelizeSpriteSource[] =
+    "/Engine/Private/Fog/VolumetricFogVoxelizeSprite.rsf";
 constexpr char VolumetricCloudTraceSource[] = "/Engine/Private/Fog/VolumetricCloudTrace.rsf";
 constexpr char VolumetricCloudComposeSource[] = "/Engine/Private/Fog/VolumetricCloudCompose.rsf";
 constexpr char HeterogeneousVolumeSingleScatteringSource[] =
@@ -103,6 +114,36 @@ constexpr char UpdateSparseVolumeTextureSource[] =
     "/Engine/Private/SparseVolumeTexture/UpdateSparseVolumeTexture.rsf";
 constexpr char SparseVolumeTextureSampleSource[] =
     "/Engine/Private/SparseVolumeTexture/SparseVolumeTextureSample.rsf";
+constexpr char DistanceFieldAtlasUploadSource[] =
+    "/Engine/Private/DistanceField/DistanceFieldAtlasUpload.rsf";
+constexpr char DistanceFieldAtlasCopySource[] =
+    "/Engine/Private/DistanceField/DistanceFieldAtlasCopy.rsf";
+constexpr char DistanceFieldSampleSource[] =
+    "/Engine/Private/DistanceField/DistanceFieldSample.rsf";
+constexpr char GlobalDistanceFieldObjectsSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldObjects.rsf";
+constexpr char GlobalDistanceFieldPageTilesSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldPageTiles.rsf";
+constexpr char GlobalDistanceFieldObjectGridSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldObjectGrid.rsf";
+constexpr char GlobalDistanceFieldPagesSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldPages.rsf";
+constexpr char GlobalDistanceFieldReturnArgumentsSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldReturnArguments.rsf";
+constexpr char GlobalDistanceFieldReturnSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldReturn.rsf";
+constexpr char GlobalDistanceFieldInitializeSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldInitialize.rsf";
+constexpr char GlobalDistanceFieldPageObjectsSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldPageObjects.rsf";
+constexpr char GlobalDistanceFieldCompositeSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldComposite.rsf";
+constexpr char GlobalDistanceFieldMipSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldMip.rsf";
+constexpr char GlobalDistanceFieldMipPropagateSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldMipPropagate.rsf";
+constexpr char GlobalDistanceFieldSampleSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldSample.rsf";
 constexpr char TranslucencyLightingVolumeClearSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeClear.rsf";
 constexpr char TranslucencyLightingVolumeProbeSource[] =
@@ -240,6 +281,13 @@ constexpr char SkinnedMeshClothVertexInputSource[] =
     "/Engine/Private/VertexInput/SkinnedMeshClothVertexInput.rsh";
 constexpr char ClothDeformSource[] = "/Engine/Private/Skinning/ClothDeform.rsf";
 constexpr char TerrainVertexInputSource[] = "/Engine/Private/VertexInput/TerrainVertexInput.rsh";
+constexpr char PlumeSpriteVertexInputSource[] =
+    "/Engine/Private/VertexInput/PlumeSpriteVertexInput.rsh";
+constexpr char PlumeRibbonVertexInputSource[] =
+    "/Engine/Private/VertexInput/PlumeRibbonVertexInput.rsh";
+constexpr char PlumeMeshVertexInputSource[] =
+    "/Engine/Private/VertexInput/PlumeMeshVertexInput.rsh";
+constexpr char PolyteVertexInputSource[] = "/Engine/Private/VertexInput/PolyteVertexInput.rsh";
 constexpr char VolumetricFogSource[] = "/Engine/Private/Fog/VolumetricFog.rsf";
 constexpr char SimpleElementSource[] = "/Engine/Private/Utility/SimpleElement.rsf";
 constexpr char SimpleElementCompositeSource[] =
@@ -279,13 +327,28 @@ bool IsDrawnVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
     return IsMeshVertexInput(vertexInputType) || vertexInputType == TerrainVertexInputName.hash;
 }
 
+// 입자 정점 입력(53.13절 FU13 — PlumeSprite·PlumeRibbon·PlumeMesh)인가다. 정점이 view마다 달라
+// 머티리얼 pass만 있다.
+bool IsParticleVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
+    return vertexInputType == PlumeSpriteVertexInputName.hash ||
+           vertexInputType == PlumeRibbonVertexInputName.hash ||
+           vertexInputType == PlumeMeshVertexInputName.hash;
+}
+
+// 머티리얼 pass의 정점 입력(그리는 정점 입력 다섯, 입자, Polyte)인가다. Polyte가 어느 pass를
+// 갖는지는 그 정점 입력의 거르기가 정한다.
+bool IsMaterialPassVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
+    return IsDrawnVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType) ||
+           vertexInputType == PolyteVertexInputName.hash;
+}
+
 // 머티리얼 pass 타입의 공통 거르기: 메시 정점 입력·지원 머티리얼, 그리고 pass 조건. 렌더 경로
 // 조건은 desc의 renderPaths다(열거가 거르기 전에 본다 — ShaderTypeAvailableInFormat).
 template <bool (*PassCondition)(const material::MaterialShaderTraitsFixed&)>
 bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
                                shader::VertexInputTypeId vertexInputType, uint32,
                                const shader::ShaderFormatFacts& format) noexcept {
-    if (!IsDrawnVertexInput(vertexInputType)) {
+    if (!IsMaterialPassVertexInput(vertexInputType)) {
         return false;
     }
 
@@ -301,7 +364,8 @@ bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
 
     // 엔진 기본 머티리얼은 pass 조건과 상관없이 모든 머티리얼 pass 타입을 컴파일한다(UE special
     // 머티리얼 — 21.4절, 쿠킹 완결 검사가 요구한다 — 투명 pass 타입도).
-    return traits.engineDefaultMaterial || PassCondition(traits);
+    return traits.engineDefaultMaterial ||
+           PassCondition(MaterialTraitsForVertexInput(traits, vertexInputType));
 }
 
 // 불투명·마스크 머티리얼만이다(base pass 타입 — 투명은 투명 pass 타입이 그린다, 28.3절).
@@ -449,12 +513,153 @@ constexpr shader::ShaderTypeDesc ForwardOpaquePixelDesc = MakeStaticLightingPass
     shader::ShaderRenderPathForwardPlus);
 // GBuffer 거르기는 ForwardOpaque에 형식 조건을 더한 것이다(지원 머티리얼 — 모든 shading model이 두
 // 경로를 가진다, 14.2절. 다만 GBuffer D 모델은 MRT 5가 되는 형식만 — 32.3절 RS9a1).
-constexpr shader::ShaderTypeDesc GBufferVertexDesc = MakeStaticLightingPass(
-    GBufferVertexType, GBufferSource, "GBufferVertex", shader::ShaderStageVertex,
-    &StaticLightingPassShouldCompile<&GBufferPassShouldCompile>, shader::ShaderRenderPathDeferred);
-constexpr shader::ShaderTypeDesc GBufferPixelDesc = MakeStaticLightingPass(
-    GBufferPixelType, GBufferSource, "GBufferPixel", shader::ShaderStagePixel,
-    &StaticLightingPassShouldCompile<&GBufferPassShouldCompile>, shader::ShaderRenderPathDeferred);
+// 메시 pass 자원에 Polyte 정점 입력이 보이는 표면을 되찾는 자원을 더한 것이다(Docs/Design/Polyte
+// 6.2.3절).
+constexpr shader::ShaderParameterLayout PolyteSurfacePassLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
+    shader::ShaderParameterLayoutOf<PolyteSurfaceParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeGBufferPass(shader::ShaderTypeName name, StringView entry,
+                                                 uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeStaticLightingPass(name, GBufferSource, entry, stage,
+                               &StaticLightingPassShouldCompile<&GBufferPassShouldCompile>,
+                               shader::ShaderRenderPathDeferred);
+    desc.parameterLayouts = PolyteSurfacePassLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc GBufferVertexDesc =
+    MakeGBufferPass(GBufferVertexType, "GBufferVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc GBufferPixelDesc =
+    MakeGBufferPass(GBufferPixelType, "GBufferPixel", shader::ShaderStagePixel);
+
+// 메시 pass 자원에 visibility buffer로 래스터하는 자원을 더한 것이다(Docs/Design/Polyte 5.7절).
+constexpr shader::ShaderParameterLayout PolyteMaterialRasterLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
+    shader::ShaderParameterLayoutOf<PolyteMaterialRasterParameters>()};
+
+// 정점 입력 Polyte의 머티리얼 래스터 타입이다. 엔진 기본 머티리얼도 깊이를 정할 때만이다(고정 기능
+// 래스터가 그린다).
+bool PolyteMaterialRasterShouldCompile(Span<const uint8> traitsBytes,
+                                       shader::VertexInputTypeId vertexInputType,
+                                       uint32 permutationId,
+                                       const shader::ShaderFormatFacts& format) noexcept {
+    if (vertexInputType != PolyteVertexInputName.hash ||
+        !MaterialPassShouldCompile<&DepthPassVertexNeeded>(traitsBytes, vertexInputType,
+                                                           permutationId, format)) {
+        return false;
+    }
+
+    material::MaterialShaderTraitsFixed traits;
+    return ReadTraits(traitsBytes, traits) && DepthPassVertexNeeded(traits);
+}
+
+// Polyte는 Deferred view만 그린다. 저장 이미지는 PS만 쓴다.
+constexpr shader::ShaderTypeDesc MakePolyteMaterialRaster(shader::ShaderTypeName name,
+                                                          StringView entry, uint32 stage,
+                                                          uint32 requiredFeatures) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        name, "/Engine/Private/BasePass/PolyteMaterialRasterPass.rsf", entry, stage,
+        &PolyteMaterialRasterShouldCompile,
+        shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered);
+    desc.requiredFeatures = requiredFeatures;
+    // 깊이를 정하지 않는 엔진 기본 머티리얼은 고정 기능 래스터가 그려 이 타입이 없다.
+    desc.flags |= shader::ShaderTypeDomainSpecific;
+    desc.parameterLayouts = PolyteMaterialRasterLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PolyteMaterialRasterVertexDesc = MakePolyteMaterialRaster(
+    PolyteMaterialRasterVertexType, "PolyteMaterialRasterVertex", shader::ShaderStageVertex, 0);
+constexpr shader::ShaderTypeDesc PolyteMaterialRasterPixelDesc =
+    MakePolyteMaterialRaster(PolyteMaterialRasterPixelType, "PolyteMaterialRasterPixel",
+                             shader::ShaderStagePixel, shader::ShaderFeaturePixelStorage);
+
+// 정점 입력 Polyte의 그림자 타입이다(Docs/Design/Polyte 5.8.2절).
+constexpr shader::ShaderParameterLayout PolyteShadowMaterialLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<ShadowDepthConstants>(),
+    shader::ShaderParameterLayoutOf<PolyteClusterListParameters>()};
+
+bool PolyteShadowMaterialShouldCompile(Span<const uint8> traitsBytes,
+                                       shader::VertexInputTypeId vertexInputType,
+                                       uint32 permutationId,
+                                       const shader::ShaderFormatFacts& format) noexcept {
+    if (vertexInputType != PolyteVertexInputName.hash ||
+        !MaterialPassShouldCompile<&PolyteMaterialShadowNeeded>(traitsBytes, vertexInputType,
+                                                                permutationId, format)) {
+        return false;
+    }
+
+    material::MaterialShaderTraitsFixed traits;
+    return ReadTraits(traitsBytes, traits) && PolyteMaterialShadowNeeded(traits);
+}
+
+constexpr shader::ShaderTypeDesc MakePolyteShadowMaterial(shader::ShaderTypeName name,
+                                                          StringView entry, uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        name, "/Engine/Private/BasePass/PolyteShadowMaterialPass.rsf", entry, stage,
+        &PolyteShadowMaterialShouldCompile,
+        shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered);
+    // 깊이를 정하지 않는 엔진 기본 머티리얼은 고정 기능 래스터가 그려 이 타입이 없다.
+    desc.flags |= shader::ShaderTypeDomainSpecific;
+    desc.parameterLayouts = PolyteShadowMaterialLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PolyteShadowMaterialVertexDesc = MakePolyteShadowMaterial(
+    PolyteShadowMaterialVertexType, "PolyteShadowMaterialVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc PolyteShadowMaterialPixelDesc = MakePolyteShadowMaterial(
+    PolyteShadowMaterialPixelType, "PolyteShadowMaterialPixel", shader::ShaderStagePixel);
+
+// 정점 입력 Polyte의 custom depth, 집기, 선택 깊이 타입이다(Docs/Design/Polyte 5.8.3절). 머티리얼
+// 래스터가 필요한 머티리얼이면 넷 모두 있다.
+constexpr shader::ShaderParameterLayout PolyteViewDepthMaterialLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
+    shader::ShaderParameterLayoutOf<PolyteClusterListParameters>()};
+
+constexpr shader::ShaderTypeDesc MakePolyteViewDepthMaterial(shader::ShaderTypeName name,
+                                                             uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        name, "/Engine/Private/BasePass/PolyteViewDepthMaterialPass.rsf", name.name, stage,
+        &PolyteMaterialRasterShouldCompile,
+        shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered);
+    // 깊이를 정하지 않는 엔진 기본 머티리얼은 고정 기능 래스터가 그려 이 타입이 없다.
+    desc.flags |= shader::ShaderTypeDomainSpecific;
+    desc.parameterLayouts = PolyteViewDepthMaterialLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PolyteViewDepthMaterialVertexDesc =
+    MakePolyteViewDepthMaterial(PolyteViewDepthMaterialVertexType, shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc PolyteViewDepthMaterialPixelDesc =
+    MakePolyteViewDepthMaterial(PolyteViewDepthMaterialPixelType, shader::ShaderStagePixel);
+constexpr shader::ShaderTypeDesc PolyteHitProxyMaterialPixelDesc =
+    MakePolyteViewDepthMaterial(PolyteHitProxyMaterialPixelType, shader::ShaderStagePixel);
+constexpr shader::ShaderTypeDesc PolyteEditorSelectionMaterialPixelDesc =
+    MakePolyteViewDepthMaterial(PolyteEditorSelectionMaterialPixelType, shader::ShaderStagePixel);
 
 // 다층 표면 base pass(LayeredSurface 8.6절 LS2c — DeferredLayered만, 기능 adaptiveSurface). 저장
 // 이미지는 머티리얼에 따라 쓰지만 요구 기능은 타입 단위이므로 PS에 늘 적는다.
@@ -465,6 +670,7 @@ constexpr shader::ShaderTypeDesc MakeLayeredGBufferPass(shader::ShaderTypeName n
                                                    &MaterialPassShouldCompile<&OpaquePassNeeded>,
                                                    shader::ShaderRenderPathDeferredLayered);
     desc.requiredFeatures = requiredFeatures;
+    desc.parameterLayouts = PolyteSurfacePassLayouts;
     return desc;
 }
 
@@ -490,22 +696,42 @@ constexpr shader::ShaderTypeDesc VelocityPositionOnlyVertexDesc = MakeVelocityPa
 constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc = MakeVelocityPass(
     VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel", shader::ShaderStagePixel);
 
-// 머티리얼 velocity의 거르기다(53.5절 FU5): 머티리얼 depth와 같은 머티리얼, 메시 정점
-// 입력만이다(지형은 velocity pass에 없다).
+// 기본 머티리얼은 다른 pass처럼 늘 컴파일하고(쿠킹의 완결 검사), 나머지는 velocity를 바꿀
+// 때만이다(Docs/Design/Polyte 6.1.2절·6.2.5절).
+bool PolyteVelocityShouldCompile(Span<const uint8> traitsBytes) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    return ReadTraits(traitsBytes, traits) &&
+           (traits.engineDefaultMaterial || PolyteMaterialVelocityNeeded(traits));
+}
+
+// 머티리얼 velocity의 거르기다(53.5절 FU5·54.6절 TS5a): 메시와 입자 정점 입력만이다(지형은
+// velocity pass에 없다).
 bool VelocityMaterialShouldCompile(Span<const uint8> traitsBytes,
                                    shader::VertexInputTypeId vertexInputType, uint32 permutationId,
                                    const shader::ShaderFormatFacts& format) noexcept {
-    return IsMeshVertexInput(vertexInputType) &&
-           MaterialPassShouldCompile<&DepthPassVertexNeeded>(traitsBytes, vertexInputType,
-                                                             permutationId, format);
+    if (vertexInputType == PolyteVertexInputName.hash &&
+        !PolyteVelocityShouldCompile(traitsBytes)) {
+        return false;
+    }
+
+    return (IsMeshVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType) ||
+            vertexInputType == PolyteVertexInputName.hash) &&
+           MaterialPassShouldCompile<&VelocityMaterialNeeded>(traitsBytes, vertexInputType,
+                                                              permutationId, format);
 }
 
-constexpr shader::ShaderTypeDesc VelocityMaterialVertexDesc =
-    MakeMaterialPass(VelocityMaterialVertexType, VelocityMaterialSource, "VelocityMaterialVertex",
-                     shader::ShaderStageVertex, &VelocityMaterialShouldCompile, 0);
-constexpr shader::ShaderTypeDesc VelocityMaterialPixelDesc =
-    MakeMaterialPass(VelocityMaterialPixelType, VelocityMaterialSource, "VelocityMaterialPixel",
-                     shader::ShaderStagePixel, &VelocityMaterialShouldCompile, 0);
+constexpr shader::ShaderTypeDesc MakeVelocityMaterialPass(shader::ShaderTypeName name,
+                                                          StringView entry, uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(name, VelocityMaterialSource, entry, stage,
+                                                   &VelocityMaterialShouldCompile, 0);
+    desc.parameterLayouts = PolyteSurfacePassLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VelocityMaterialVertexDesc = MakeVelocityMaterialPass(
+    VelocityMaterialVertexType, "VelocityMaterialVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc VelocityMaterialPixelDesc = MakeVelocityMaterialPass(
+    VelocityMaterialPixelType, "VelocityMaterialPixel", shader::ShaderStagePixel);
 // 편집 Wireframe(42.5c절 RN6c)이다: 엔진 타입 둘(정점 입력 축)과 WPO 머티리얼 타입 둘이다.
 constexpr shader::ShaderTypeDesc WireframeVertexDesc = MakeEngineMeshPass(
     WireframeVertexType, WireframeSource, "WireframeVertex", shader::ShaderStageVertex);
@@ -573,11 +799,19 @@ constexpr shader::ShaderParameterLayout VoxelMaterialPassLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
     shader::ShaderParameterLayoutOf<VoxelMaterialConstants>()};
 
+// 입자는 재질 voxel화에 넣지 않는다(53.13절).
+bool VoxelMaterialShouldCompile(Span<const uint8> traitsBytes,
+                                shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                const shader::ShaderFormatFacts& format) noexcept {
+    return IsDrawnVertexInput(vertexInputType) &&
+           MaterialPassShouldCompile<&OpaquePassNeeded>(traitsBytes, vertexInputType, permutationId,
+                                                        format);
+}
+
 constexpr shader::ShaderTypeDesc VoxelMaterialPass(shader::ShaderTypeName name, StringView entry,
                                                    uint32 stage) noexcept {
-    shader::ShaderTypeDesc desc =
-        MakeMaterialPass(name, VoxelizeMaterialSource, entry, stage,
-                         &MaterialPassShouldCompile<&OpaquePassNeeded>, 0);
+    shader::ShaderTypeDesc desc = MakeMaterialPass(name, VoxelizeMaterialSource, entry, stage,
+                                                   &VoxelMaterialShouldCompile, 0);
     desc.parameterLayouts = VoxelMaterialPassLayouts;
     return desc;
 }
@@ -586,6 +820,66 @@ constexpr shader::ShaderTypeDesc VoxelMaterialVertexDesc =
     VoxelMaterialPass(VoxelMaterialVertexType, "VoxelMaterialVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc VoxelMaterialPixelDesc =
     VoxelMaterialPass(VoxelMaterialPixelType, "VoxelMaterialPixel", shader::ShaderStagePixel);
+
+// Radia 카드 캡처(37.5g절 3.1)의 거르기다. 카드는 정적 메시에만 있고(지형은 RD2d), OpenGL에는
+// Radia가 없다.
+bool RadiaCardCaptureShouldCompile(Span<const uint8> traitsBytes,
+                                   shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                   const shader::ShaderFormatFacts& format) noexcept {
+    return format.backend != shader::ShaderBackend::OpenGL &&
+           vertexInputType == StaticMeshVertexInputName.hash &&
+           MaterialPassShouldCompile<&OpaquePassNeeded>(traitsBytes, vertexInputType, permutationId,
+                                                        format);
+}
+
+constexpr char RadiaCardCaptureSource[] = "/Engine/Private/Radia/RadiaCardCapture.rsf";
+constexpr shader::ShaderTypeDesc RadiaCardCaptureVertexDesc =
+    MakeMaterialPass(RadiaCardCaptureVertexType, RadiaCardCaptureSource, "RadiaCardCaptureVertex",
+                     shader::ShaderStageVertex, &RadiaCardCaptureShouldCompile, 0);
+constexpr shader::ShaderTypeDesc RadiaCardCapturePixelDesc =
+    MakeMaterialPass(RadiaCardCapturePixelType, RadiaCardCaptureSource, "RadiaCardCapturePixel",
+                     shader::ShaderStagePixel, &RadiaCardCaptureShouldCompile, 0);
+
+// 정점 입력 Polyte의 카드 캡처다(Docs/Design/Polyte 5.8.4절). 불투명과 마스크 머티리얼이면 늘 있다.
+bool PolyteRadiaCardShouldCompile(Span<const uint8> traitsBytes,
+                                  shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                  const shader::ShaderFormatFacts& format) noexcept {
+    return vertexInputType == PolyteVertexInputName.hash &&
+           MaterialPassShouldCompile<&OpaquePassNeeded>(traitsBytes, vertexInputType, permutationId,
+                                                        format);
+}
+
+constexpr shader::ShaderTypeDesc MakePolyteRadiaCard(shader::ShaderTypeName name,
+                                                     uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        name, "/Engine/Private/Radia/PolyteRadiaCardCapture.rsf", name.name, stage,
+        &PolyteRadiaCardShouldCompile,
+        shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered);
+    desc.parameterLayouts = PolyteViewDepthMaterialLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PolyteRadiaCardVertexDesc =
+    MakePolyteRadiaCard(PolyteRadiaCardVertexType, shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc PolyteRadiaCardPixelDesc =
+    MakePolyteRadiaCard(PolyteRadiaCardPixelType, shader::ShaderStagePixel);
+
+// 앞층 반사의 표면(37.5r절 4.1)의 거르기다. OpenGL에는 Radia가 없다.
+bool RadiaFrontLayerShouldCompile(Span<const uint8> traitsBytes,
+                                  shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                  const shader::ShaderFormatFacts& format) noexcept {
+    return format.backend != shader::ShaderBackend::OpenGL &&
+           MaterialPassShouldCompile<&RadiaFrontLayerPassNeeded>(traitsBytes, vertexInputType,
+                                                                 permutationId, format);
+}
+
+constexpr char RadiaFrontLayerSource[] = "/Engine/Private/Radia/RadiaFrontLayer.rsf";
+constexpr shader::ShaderTypeDesc RadiaFrontLayerVertexDesc = MakeMaterialPass(
+    RadiaFrontLayerVertexType, RadiaFrontLayerSource, "RadiaFrontLayerVertex",
+    shader::ShaderStageVertex, &RadiaFrontLayerShouldCompile, shader::DeferredShaderRenderPaths);
+constexpr shader::ShaderTypeDesc RadiaFrontLayerPixelDesc = MakeMaterialPass(
+    RadiaFrontLayerPixelType, RadiaFrontLayerSource, "RadiaFrontLayerPixel",
+    shader::ShaderStagePixel, &RadiaFrontLayerShouldCompile, shader::DeferredShaderRenderPaths);
 
 constexpr shader::ShaderTypeDesc ShadowDepthPositionOnlyVertexDesc = ShadowEnginePass(
     ShadowDepthPositionOnlyVertexType, "ShadowDepthPositionOnlyVertex", shader::ShaderStageVertex);
@@ -1616,6 +1910,30 @@ constexpr shader::ShaderTypeDesc MakeVolumetricFogVoxelizePixel() noexcept {
     return desc;
 }
 
+bool VolumetricFogVoxelizeSpriteShouldCompile(Span<const uint8> traitsBytes,
+                                              shader::VertexInputTypeId vertexInputType,
+                                              uint32 permutationId,
+                                              const shader::ShaderFormatFacts& format) noexcept {
+    return vertexInputType == PlumeSpriteVertexInputName.hash &&
+           VolumetricFogVoxelizeShouldCompile(traitsBytes, vertexInputType, permutationId, format);
+}
+
+constexpr shader::ShaderTypeDesc MakeVolumetricFogVoxelizeSprite(shader::ShaderTypeName name,
+                                                                 uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, VolumetricFogVoxelizeSpriteSource, name.name, stage, shader::ShaderTypeOwner::Engine);
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeVertexInputAxis |
+                 shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &VolumetricFogVoxelizeSpriteShouldCompile;
+    desc.parameterLayouts = VolumetricFogVoxelizeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VolumetricFogVoxelizeSpriteVertexDesc =
+    MakeVolumetricFogVoxelizeSprite(VolumetricFogVoxelizeSpriteVertexType,
+                                    shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc VolumetricFogVoxelizeSpritePixelDesc =
+    MakeVolumetricFogVoxelizeSprite(VolumetricFogVoxelizeSpritePixelType, shader::ShaderStagePixel);
 constexpr shader::ShaderTypeDesc VolumetricFogVoxelizeVertexDesc =
     MakeVolumetricFogVoxelizeVertex();
 constexpr shader::ShaderTypeDesc VolumetricFogVoxelizePixelDesc = MakeVolumetricFogVoxelizePixel();
@@ -2105,6 +2423,120 @@ constexpr shader::ShaderTypeDesc MakeSparseVolumeTextureSampleCompute() noexcept
 constexpr shader::ShaderTypeDesc SparseVolumeTextureSampleComputeDesc =
     MakeSparseVolumeTextureSampleCompute();
 
+// 장면 거리장 CS 셋(37.5b절 3.4)이다. OpenGL은 r8 image가 없고 거리장을 쓰지 않는다(RDD16).
+bool DistanceFieldShouldCompile(shader::VertexInputTypeId, uint32,
+                                const shader::ShaderFormatFacts& format) noexcept {
+    return format.backend != shader::ShaderBackend::OpenGL;
+}
+
+constexpr shader::ShaderParameterLayout DistanceFieldAtlasUploadLayouts[] = {
+    shader::ShaderParameterLayoutOf<DistanceFieldAtlasUploadParameters>(),
+    shader::ShaderParameterLayoutOf<DistanceFieldAtlasUploadConstants>()};
+constexpr shader::ShaderParameterLayout DistanceFieldAtlasCopyLayouts[] = {
+    shader::ShaderParameterLayoutOf<DistanceFieldAtlasCopyParameters>()};
+constexpr shader::ShaderParameterLayout DistanceFieldSampleLayouts[] = {
+    shader::ShaderParameterLayoutOf<DistanceFieldSampleParameters>(),
+    shader::ShaderParameterLayoutOf<DistanceFieldSampleConstants>()};
+
+constexpr shader::ShaderTypeDesc
+MakeDistanceFieldCompute(const shader::ShaderTypeName& type, const char* source, const char* entry,
+                         Span<const shader::ShaderParameterLayout> layouts) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        type, source, entry, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute;
+    desc.shouldCompile = &DistanceFieldShouldCompile;
+    desc.parameterLayouts = layouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc DistanceFieldAtlasUploadComputeDesc =
+    MakeDistanceFieldCompute(DistanceFieldAtlasUploadComputeType, DistanceFieldAtlasUploadSource,
+                             "DistanceFieldAtlasUploadCompute", DistanceFieldAtlasUploadLayouts);
+constexpr shader::ShaderTypeDesc DistanceFieldAtlasCopyComputeDesc =
+    MakeDistanceFieldCompute(DistanceFieldAtlasCopyComputeType, DistanceFieldAtlasCopySource,
+                             "DistanceFieldAtlasCopyCompute", DistanceFieldAtlasCopyLayouts);
+constexpr shader::ShaderTypeDesc DistanceFieldSampleComputeDesc =
+    MakeDistanceFieldCompute(DistanceFieldSampleComputeType, DistanceFieldSampleSource,
+                             "DistanceFieldSampleCompute", DistanceFieldSampleLayouts);
+
+// 전역 거리장 CS들(37.5c절 3.3)이다. 형식 조건은 장면 거리장과 같다.
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldObjectsLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldObjectsParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldUpdateConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldPageTilesLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldPageTilesParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldUpdateConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldObjectGridLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldObjectGridParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldUpdateConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldPagesLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldPagesParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldUpdateConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldReturnArgumentsLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldReturnArgumentsParameters>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldReturnLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldReturnParameters>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldInitializeLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldInitializeParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldInitializeConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldPageObjectsLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldPageObjectsParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldUpdateConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldCompositeLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldCompositeParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldUpdateConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldMipLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldMipParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldMipConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldMipPropagateLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldMipPropagateParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldMipConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldSampleLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldSampleParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldSampleConstants>()};
+
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldObjectsComputeDesc = MakeDistanceFieldCompute(
+    GlobalDistanceFieldObjectsComputeType, GlobalDistanceFieldObjectsSource,
+    "GlobalDistanceFieldObjectsCompute", GlobalDistanceFieldObjectsLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldPageTilesComputeDesc = MakeDistanceFieldCompute(
+    GlobalDistanceFieldPageTilesComputeType, GlobalDistanceFieldPageTilesSource,
+    "GlobalDistanceFieldPageTilesCompute", GlobalDistanceFieldPageTilesLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldObjectGridComputeDesc =
+    MakeDistanceFieldCompute(
+        GlobalDistanceFieldObjectGridComputeType, GlobalDistanceFieldObjectGridSource,
+        "GlobalDistanceFieldObjectGridCompute", GlobalDistanceFieldObjectGridLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldPagesComputeDesc =
+    MakeDistanceFieldCompute(GlobalDistanceFieldPagesComputeType, GlobalDistanceFieldPagesSource,
+                             "GlobalDistanceFieldPagesCompute", GlobalDistanceFieldPagesLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldReturnArgumentsComputeDesc =
+    MakeDistanceFieldCompute(
+        GlobalDistanceFieldReturnArgumentsComputeType, GlobalDistanceFieldReturnArgumentsSource,
+        "GlobalDistanceFieldReturnArgumentsCompute", GlobalDistanceFieldReturnArgumentsLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldReturnComputeDesc =
+    MakeDistanceFieldCompute(GlobalDistanceFieldReturnComputeType, GlobalDistanceFieldReturnSource,
+                             "GlobalDistanceFieldReturnCompute", GlobalDistanceFieldReturnLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldInitializeComputeDesc =
+    MakeDistanceFieldCompute(
+        GlobalDistanceFieldInitializeComputeType, GlobalDistanceFieldInitializeSource,
+        "GlobalDistanceFieldInitializeCompute", GlobalDistanceFieldInitializeLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldCompositeComputeDesc = MakeDistanceFieldCompute(
+    GlobalDistanceFieldCompositeComputeType, GlobalDistanceFieldCompositeSource,
+    "GlobalDistanceFieldCompositeCompute", GlobalDistanceFieldCompositeLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldPageObjectsComputeDesc =
+    MakeDistanceFieldCompute(
+        GlobalDistanceFieldPageObjectsComputeType, GlobalDistanceFieldPageObjectsSource,
+        "GlobalDistanceFieldPageObjectsCompute", GlobalDistanceFieldPageObjectsLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldMipComputeDesc =
+    MakeDistanceFieldCompute(GlobalDistanceFieldMipComputeType, GlobalDistanceFieldMipSource,
+                             "GlobalDistanceFieldMipCompute", GlobalDistanceFieldMipLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldMipPropagateComputeDesc =
+    MakeDistanceFieldCompute(
+        GlobalDistanceFieldMipPropagateComputeType, GlobalDistanceFieldMipPropagateSource,
+        "GlobalDistanceFieldMipPropagateCompute", GlobalDistanceFieldMipPropagateLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldSampleComputeDesc =
+    MakeDistanceFieldCompute(GlobalDistanceFieldSampleComputeType, GlobalDistanceFieldSampleSource,
+                             "GlobalDistanceFieldSampleCompute", GlobalDistanceFieldSampleLayouts);
+
 // 반투명 조명 볼륨 clear·표본 대조 CS(52.5절 TLV1 — Deferred만, 볼륨은 Deferred view만 만든다)다.
 constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeClearLayouts[] = {
     shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeClearParameters>()};
@@ -2568,6 +3000,20 @@ constexpr shader::ShaderTypeDesc MakeSceneColorCopyMsaaPixel() noexcept {
 constexpr shader::ShaderTypeDesc SceneColorCopyPixelDesc = MakeSceneColorCopyPixel();
 constexpr shader::ShaderTypeDesc SceneColorCopyMsaaPixelDesc = MakeSceneColorCopyMsaaPixel();
 
+// motion vector offset 합치기 PS(54.7절 TS5b — 정점 입력 축 없음, 두 렌더 경로)다.
+constexpr shader::ShaderParameterLayout MotionVectorOffsetLayouts[] = {
+    shader::ShaderParameterLayoutOf<MotionVectorOffsetConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeMotionVectorOffsetPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        MotionVectorOffsetPixelType, MotionVectorOffsetSource, "MotionVectorOffsetPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = MotionVectorOffsetLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MotionVectorOffsetPixelDesc = MakeMotionVectorOffsetPixel();
+
 // custom stencil 복사 PS(51.9.5절 PP6b — 정점 입력 축 없음, 두 렌더 경로)다.
 constexpr shader::ShaderParameterLayout CustomStencilCopyLayouts[] = {
     shader::ShaderParameterLayoutOf<CustomStencilCopyParameters>()};
@@ -2983,6 +3429,16 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &GBufferPixelDesc,
     &LayeredGBufferVertexDesc,
     &LayeredGBufferPixelDesc,
+    &PolyteMaterialRasterVertexDesc,
+    &PolyteMaterialRasterPixelDesc,
+    &PolyteShadowMaterialVertexDesc,
+    &PolyteShadowMaterialPixelDesc,
+    &PolyteViewDepthMaterialVertexDesc,
+    &PolyteViewDepthMaterialPixelDesc,
+    &PolyteHitProxyMaterialPixelDesc,
+    &PolyteEditorSelectionMaterialPixelDesc,
+    &PolyteRadiaCardVertexDesc,
+    &PolyteRadiaCardPixelDesc,
     &DepthPositionOnlyVertexDesc,
     &VelocityPositionOnlyVertexDesc,
     &VelocityPositionOnlyPixelDesc,
@@ -3061,6 +3517,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &DistortionApplyCompositePixelDesc,
     &SceneColorCopyPixelDesc,
     &CustomStencilCopyPixelDesc,
+    &MotionVectorOffsetPixelDesc,
     &SceneColorCopyMsaaPixelDesc,
     &DeferredDecalVertexDesc,
     &DeferredDecalPixelDesc,
@@ -3072,6 +3529,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &PostMaterialCopyPixelDesc,
     &VolumetricFogVoxelizeVertexDesc,
     &VolumetricFogVoxelizePixelDesc,
+    &VolumetricFogVoxelizeSpriteVertexDesc,
+    &VolumetricFogVoxelizeSpritePixelDesc,
     &VolumetricCloudTracePixelDesc,
     &VolumetricCloudTraceComputeDesc,
     &VolumetricCloudTraceMinMaxComputeDesc,
@@ -3103,6 +3562,126 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SparseVolumeTextureUploadTilesComputeDesc,
     &SparseVolumeTexturePageTableUpdateComputeDesc,
     &SparseVolumeTextureSampleComputeDesc,
+    &DistanceFieldAtlasUploadComputeDesc,
+    &DistanceFieldAtlasCopyComputeDesc,
+    &DistanceFieldSampleComputeDesc,
+    &GlobalDistanceFieldObjectsComputeDesc,
+    &GlobalDistanceFieldPageTilesComputeDesc,
+    &GlobalDistanceFieldObjectGridComputeDesc,
+    &GlobalDistanceFieldPagesComputeDesc,
+    &GlobalDistanceFieldReturnArgumentsComputeDesc,
+    &GlobalDistanceFieldReturnComputeDesc,
+    &GlobalDistanceFieldInitializeComputeDesc,
+    &GlobalDistanceFieldCompositeComputeDesc,
+    &GlobalDistanceFieldPageObjectsComputeDesc,
+    &GlobalDistanceFieldMipComputeDesc,
+    &GlobalDistanceFieldMipPropagateComputeDesc,
+    &GlobalDistanceFieldSampleComputeDesc,
+    // 거리장 추적과 시각화(37.5d절 RD2c)다.
+    &distance_field_trace::TraceSampleComputeDesc,
+    &distance_field_trace::GlobalTraceSampleComputeDesc,
+    &distance_field_trace::VisualizeGlobalComputeDesc,
+    &distance_field_trace::VisualizeMeshComputeDesc,
+    &distance_field_trace::VisualizeApplyPixelDesc,
+    // Radia 장면 표의 대조와 카드 배치 시각화(37.5f절 RD3b2)다.
+    &radia::SceneSampleComputeDesc,
+    &radia::CardPlacementVertexDesc,
+    &radia::CardPlacementPixelDesc,
+    &radia::VisualizeSceneComputeDesc,
+    // Radia 카드 캡처(37.5g절 RD3c)다.
+    &RadiaCardCaptureVertexDesc,
+    &RadiaCardCapturePixelDesc,
+    &RadiaFrontLayerVertexDesc,
+    &RadiaFrontLayerPixelDesc,
+    &radia::SurfaceUpdateVertexDesc,
+    &radia::SurfaceUpdatePixelDesc,
+    // Radia surface cache 직접광(37.5h절 RD4a)이다.
+    &radia::LightingMoveComputeDesc,
+    &radia::LightingPlaceComputeDesc,
+    &radia::LightingHistogramComputeDesc,
+    &radia::LightingBucketComputeDesc,
+    &radia::LightingTilesComputeDesc,
+    &radia::LightingArgumentsComputeDesc,
+    &radia::TileLightsComputeDesc,
+    &radia::LightShadowComputeDesc,
+    &radia::ShadowObjectsComputeDesc,
+    &radia::ShadowTilesComputeDesc,
+    &radia::ShadowOffsetsComputeDesc,
+    &radia::DirectLightingComputeDesc,
+    &radia::LightingCombineComputeDesc,
+    &radia::RadiosityTilesComputeDesc,
+    &radia::RadiosityTraceComputeDesc,
+    &radia::RadiosityFilterComputeDesc,
+    &radia::RadiosityProbesComputeDesc,
+    &radia::RadiosityIntegrateComputeDesc,
+    // Radia 화면 probe(37.5m절)다.
+    &radia::ProbePlaceComputeDesc,
+    &radia::ProbeAdaptiveComputeDesc,
+    &radia::ProbeArgumentsComputeDesc,
+    &radia::ProbeRaysComputeDesc,
+    &radia::ProbeScreenTraceComputeDesc,
+    &radia::ProbeCompactComputeDesc,
+    &radia::ProbeFieldTraceComputeDesc,
+    &radia::ProbeCompositeComputeDesc,
+    &radia::ProbeFilterComputeDesc,
+    &radia::ProbeIrradianceComputeDesc,
+    &radia::ProbeRoughComputeDesc,
+    &radia::ProbeIntegrateComputeDesc,
+    &radia::GatherTemporalComputeDesc,
+    &radia::ShortRangeOcclusionComputeDesc,
+    &radia::ReflectionTilesComputeDesc,
+    &radia::ReflectionRaysComputeDesc,
+    &radia::ReflectionScreenTraceComputeDesc,
+    &radia::ReflectionCompactComputeDesc,
+    &radia::ReflectionFieldTraceComputeDesc,
+    &radia::ReflectionResolveComputeDesc,
+    &radia::ReflectionTemporalComputeDesc,
+    &radia::ReflectionSpatialComputeDesc,
+    &radia::WorldProbeMarkComputeDesc,
+    &radia::WorldProbeReuseComputeDesc,
+    &radia::WorldProbeAllocateComputeDesc,
+    &radia::WorldProbeSettleComputeDesc,
+    &radia::WorldProbeRankComputeDesc,
+    &radia::WorldProbeBudgetComputeDesc,
+    &radia::WorldProbeSelectComputeDesc,
+    &radia::WorldProbeTraceComputeDesc,
+    &radia::WorldProbeFilterComputeDesc,
+    &radia::TranslucencyMarkComputeDesc,
+    &radia::TranslucencyTraceComputeDesc,
+    &radia::TranslucencyFilterComputeDesc,
+    &radia::TranslucencyTemporalComputeDesc,
+    &radia::TranslucencyPackComputeDesc,
+    &polyte::InstanceCullComputeDesc,
+    &polyte::NodeCullComputeDesc,
+    &polyte::ClusterCullComputeDesc,
+    &polyte::CullArgsComputeDesc,
+    &polyte::CullCountersComputeDesc,
+    &polyte::ClearComputeDesc,
+    &polyte::RasterArgsComputeDesc,
+    &polyte::RasterSoftwareComputeDesc,
+    &polyte::RasterHardwareVertexDesc,
+    &polyte::RasterHardwarePixelDesc,
+    &polyte::ShadowDepthVertexDesc,
+    &polyte::ShadowDepthPixelDesc,
+    &polyte::ViewDepthVertexDesc,
+    &polyte::ViewDepthPixelDesc,
+    &polyte::HitProxyPixelDesc,
+    &polyte::EditorSelectionPixelDesc,
+    &polyte::MaterialClusterCountComputeDesc,
+    &polyte::MaterialClusterArgsComputeDesc,
+    &polyte::MaterialClusterListComputeDesc,
+    &polyte::DepthExportPixelDesc,
+    &polyte::VelocityExportPixelDesc,
+    &polyte::MaterialDepthPixelDesc,
+    &polyte::ShadingStencilPixelDesc,
+    &polyte::TileCountComputeDesc,
+    &polyte::TileArgsComputeDesc,
+    &polyte::TileListComputeDesc,
+    &polyte::VisualizePixelDesc,
+    &polyte::OverdrawVertexDesc,
+    &polyte::OverdrawPixelDesc,
+    &polyte::FallbackVertexDesc,
+    &polyte::FallbackPixelDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,
@@ -3270,6 +3849,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &lens::LensDistortionLutComputeDesc,
     &lens::LensDistortionPixelDesc,
     &lens::HitProxyDistortComputeDesc,
+    &lens::LensWarpComputeDesc,
     // 거친 굴절(53.10절 FU10)이다.
     &rough_refraction::CopyComputeDesc,
     &rough_refraction::FilterComputeDesc,
@@ -3287,29 +3867,118 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &fsr::AccumulateComputeDesc,
     &fsr::RcasComputeDesc,
     &fsr::GenerateReactiveComputeDesc,
+    // temporal super resolution(54.2절 TS2)이다.
+    &super_resolution::DilateVelocityComputeDesc,
+    &super_resolution::DecimateHistoryComputeDesc,
+    &super_resolution::DetectThinGeometryComputeDesc,
+    &super_resolution::MeasureFlickerComputeDesc,
+    &super_resolution::RejectShadingComputeDesc,
+    &super_resolution::SpatialAntiAliasingComputeDesc,
+    &super_resolution::UpdateHistoryComputeDesc,
+    &super_resolution::ResolveHistoryComputeDesc,
+    &super_resolution::VisualizeComputeDesc,
 };
 
-// 지형은 움직이지 않아 머티리얼 velocity를 쓰지 않는다(45.2.6절).
-bool TerrainVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
-                                     const shader::ShaderFormatFacts&) noexcept {
-    return type.nameHash != VelocityMaterialVertexType.hash &&
-           type.nameHash != VelocityMaterialPixelType.hash;
+// Polyte 정점 입력에만 있는 머티리얼 pass다: 머티리얼이 깊이를 정하는 섹션을 visibility buffer에
+// 그리는 pass(Docs/Design/Polyte 5.7절), 깊이만 그리는 pass(5.8절), Radia 카드.
+bool IsPolyteOnlyMaterialType(const shader::ShaderTypeDesc& type) noexcept {
+    return type.nameHash == PolyteMaterialRasterVertexType.hash ||
+           type.nameHash == PolyteMaterialRasterPixelType.hash ||
+           type.nameHash == PolyteShadowMaterialVertexType.hash ||
+           type.nameHash == PolyteShadowMaterialPixelType.hash ||
+           type.nameHash == PolyteViewDepthMaterialVertexType.hash ||
+           type.nameHash == PolyteViewDepthMaterialPixelType.hash ||
+           type.nameHash == PolyteHitProxyMaterialPixelType.hash ||
+           type.nameHash == PolyteEditorSelectionMaterialPixelType.hash ||
+           type.nameHash == PolyteRadiaCardVertexType.hash ||
+           type.nameHash == PolyteRadiaCardPixelType.hash;
+}
+
+// 정점 입력마다 없는 머티리얼 pass다. 머티리얼과 상관없는 사실이라 여기서 거른다(쿠킹의 완결 검사
+// DefaultMaterialComplete가 이 거르기를 읽는다). 지형은 움직이지 않아 velocity가 없고(45.2.6절),
+// 입자는 재질 voxel화에 넣지 않으며(53.13절), Radia 카드는 정적 메시에만 있다(37.5g절 3.1).
+// Polyte 전용 pass는 다른 정점 입력에 없고, sprite 입자 voxel화(53.13d절)는 PlumeSprite만이며,
+// OpenGL에는 Radia가 없다.
+template <uint64 Input>
+bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
+                                      const shader::ShaderFormatFacts& format) noexcept {
+    if (IsPolyteOnlyMaterialType(type)) {
+        return false;
+    }
+
+    if (type.nameHash == VolumetricFogVoxelizeSpriteVertexType.hash ||
+        type.nameHash == VolumetricFogVoxelizeSpritePixelType.hash) {
+        return Input == PlumeSpriteVertexInputName.hash;
+    }
+
+    const bool radia = format.backend != shader::ShaderBackend::OpenGL;
+    if (type.nameHash == VelocityMaterialVertexType.hash ||
+        type.nameHash == VelocityMaterialPixelType.hash) {
+        return Input != TerrainVertexInputName.hash;
+    }
+
+    if (type.nameHash == VoxelMaterialVertexType.hash ||
+        type.nameHash == VoxelMaterialPixelType.hash) {
+        return IsDrawnVertexInput(Input);
+    }
+
+    if (type.nameHash == RadiaCardCaptureVertexType.hash ||
+        type.nameHash == RadiaCardCapturePixelType.hash) {
+        return radia && Input == StaticMeshVertexInputName.hash;
+    }
+
+    if (type.nameHash == RadiaFrontLayerVertexType.hash ||
+        type.nameHash == RadiaFrontLayerPixelType.hash) {
+        return radia;
+    }
+
+    return true;
+}
+
+// Polyte는 visibility buffer를 GBuffer로 옮기는 base pass(Docs/Design/Polyte 6.2.3절), 머티리얼
+// velocity(6.1.2절)와 Polyte 전용 pass만 있다. Polyte는 Deferred view에서만 그린다.
+bool PolyteVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
+                                    const shader::ShaderFormatFacts& format) noexcept {
+    const bool pass =
+        type.nameHash == GBufferVertexType.hash || type.nameHash == GBufferPixelType.hash ||
+        type.nameHash == LayeredGBufferVertexType.hash ||
+        type.nameHash == LayeredGBufferPixelType.hash ||
+        type.nameHash == VelocityMaterialVertexType.hash ||
+        type.nameHash == VelocityMaterialPixelType.hash || IsPolyteOnlyMaterialType(type);
+    return pass && (format.renderPaths & shader::DeferredShaderRenderPaths) != 0 &&
+           polyte::FormatHasPolyte(format);
 }
 
 constexpr shader::ShaderVertexInputType VertexInputs[] = {
-    shader::MakeMaterialVertexInputType(StaticMeshVertexInputName, StaticMeshVertexInputSource,
-                                        shader::ShaderTypeOwner::Engine),
-    shader::MakeMaterialVertexInputType(SkinnedMeshVertexInputName, SkinnedMeshVertexInputSource,
-                                        shader::ShaderTypeOwner::Engine),
-    shader::MakeMaterialVertexInputType(SkinnedMeshMorphVertexInputName,
-                                        SkinnedMeshMorphVertexInputSource,
-                                        shader::ShaderTypeOwner::Engine),
-    shader::MakeMaterialVertexInputType(SkinnedMeshClothVertexInputName,
-                                        SkinnedMeshClothVertexInputSource,
-                                        shader::ShaderTypeOwner::Engine),
-    shader::MakeMaterialVertexInputType(TerrainVertexInputName, TerrainVertexInputSource,
+    shader::MakeMaterialVertexInputType(
+        StaticMeshVertexInputName, StaticMeshVertexInputSource, shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<StaticMeshVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(
+        SkinnedMeshVertexInputName, SkinnedMeshVertexInputSource, shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<SkinnedMeshVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(
+        SkinnedMeshMorphVertexInputName, SkinnedMeshMorphVertexInputSource,
+        shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<SkinnedMeshMorphVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(
+        SkinnedMeshClothVertexInputName, SkinnedMeshClothVertexInputSource,
+        shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<SkinnedMeshClothVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(
+        TerrainVertexInputName, TerrainVertexInputSource, shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<TerrainVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(
+        PlumeSpriteVertexInputName, PlumeSpriteVertexInputSource, shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<PlumeSpriteVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(
+        PlumeRibbonVertexInputName, PlumeRibbonVertexInputSource, shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<PlumeRibbonVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(
+        PlumeMeshVertexInputName, PlumeMeshVertexInputSource, shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<PlumeMeshVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(PolyteVertexInputName, PolyteVertexInputSource,
                                         shader::ShaderTypeOwner::Engine,
-                                        &TerrainVertexInputShouldCompile)};
+                                        &PolyteVertexInputShouldCompile)};
 
 } // namespace
 
@@ -3425,6 +4094,16 @@ bool TranslucentVolumePassNeeded(const material::MaterialShaderTraitsFixed& trai
                material::TranslucencyLightingMode::SurfacePerPixelLighting;
 }
 
+bool RadiaFrontLayerPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    const bool surfaceLighting =
+        traits.translucencyLightingMode ==
+            material::TranslucencyLightingMode::SurfacePerPixelLighting ||
+        traits.translucencyLightingMode == material::TranslucencyLightingMode::Surface;
+    return TranslucentPassNeeded(traits) && traits.frontLayerTranslucency && surfaceLighting &&
+           traits.translucencyPass != material::TranslucencyPass::AfterMotionBlur &&
+           (traits.shadingModels & ~ShadingModelBit(ShadingModel::Unlit)) != 0;
+}
+
 bool SingleLayerWaterPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::Surface &&
            (traits.blendMode == BlendMode::Opaque || traits.blendMode == BlendMode::Masked) &&
@@ -3451,6 +4130,36 @@ bool GBufferPassFitsFormat(const material::MaterialShaderTraitsFixed& traits,
 bool DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return !TranslucentPassNeeded(traits) && !SingleLayerWaterPassNeeded(traits) &&
            (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask);
+}
+
+bool TranslucentVelocityPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return TranslucentPassNeeded(traits) && traits.writesVelocity;
+}
+
+bool OpaqueMaterialVelocityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return DepthPassVertexNeeded(traits) ||
+           ((traits.usesTemporalResponsiveness || traits.usesMotionVectorOffset) &&
+            !TranslucentPassNeeded(traits) && !SingleLayerWaterPassNeeded(traits) &&
+            !SkyPassNeeded(traits));
+}
+
+bool MotionVectorOffsetPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.usesMotionVectorOffset && OpaqueMaterialVelocityNeeded(traits) &&
+           !SkyPassNeeded(traits);
+}
+
+bool PolyteMaterialVelocityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return OpaqueMaterialVelocityNeeded(traits) &&
+           (traits.usesWpo || traits.usesPdo || traits.usesTemporalResponsiveness ||
+            traits.usesMotionVectorOffset);
+}
+
+bool PolyteMaterialShadowNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return DepthPassVertexNeeded(traits) && (traits.usesWpo || traits.usesOpacityMask);
+}
+
+bool VelocityMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return OpaqueMaterialVelocityNeeded(traits) || TranslucentVelocityPassNeeded(traits);
 }
 
 bool WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
@@ -3488,10 +4197,20 @@ bool ShadowDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits
            (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask);
 }
 
+material::MaterialShaderTraitsFixed
+MaterialTraitsForVertexInput(const material::MaterialShaderTraitsFixed& traits,
+                             shader::VertexInputTypeId vertexInputType) noexcept {
+    material::MaterialShaderTraitsFixed result = traits;
+    result.usesWpo = traits.usesWpo || IsParticleVertexInput(vertexInputType);
+    return result;
+}
+
 MaterialBundleState
 MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
                      shader::VertexInputTypeId vertexInputType,
-                     const material::MaterialShaderTraitsFixed& traits) noexcept {
+                     const material::MaterialShaderTraitsFixed& materialTraits) noexcept {
+    const material::MaterialShaderTraitsFixed traits =
+        MaterialTraitsForVertexInput(materialTraits, vertexInputType);
     // 집합 라이브러리의 형식에서 쓰이지 않는 타입(쿠킹하지 않은 렌더 경로의 base pass — 25.2절)은
     // 요구하지 않는다. 쓰이는 타입은 needed일 때 있어야 한다.
     const shader::ShaderFormatFacts& facts = set.Library().Facts();
@@ -3566,7 +4285,8 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
     // — Deferred view가 그 그리기를 Error와 함께 뺀다, 32.3절 RS9a1 결정 RN4).
     const bool gbuffer = !translucent && !water && GBufferPassFitsFormat(traits, facts);
     const bool velocity =
-        IsMeshVertexInput(vertexInputType) && (all || DepthPassVertexNeeded(traits));
+        (IsMeshVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType)) &&
+        (all || VelocityMaterialNeeded(traits));
     const bool complete =
         present(ForwardOpaqueVertexDesc, !translucent && !water) &&
         present(ForwardOpaquePixelDesc, !translucent && !water) &&
@@ -3596,6 +4316,36 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         present(HitProxyMaterialPixelDesc, HitProxyMaterialNeeded(traits)) &&
         present(EditorSelectionMaterialPixelDesc, HitProxyMaterialNeeded(traits));
     return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
+}
+
+bool MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
+                             const material::MaterialShaderTraitsFixed& traits) noexcept {
+    const shader::ShaderFormatFacts& facts = set.Library().Facts();
+    if (!polyte::FormatHasPolyte(facts) || traits.domain != MaterialDomain::Surface ||
+        !OpaquePassNeeded(traits)) {
+        return false;
+    }
+
+    const auto found = [&](const shader::ShaderTypeDesc& type) noexcept {
+        return set.FindMaterialEntry(bundleId, type.nameHash, PolyteVertexInputName.hash).IsOk();
+    };
+    const bool gbuffer = shader::ShaderTypeAvailableInFormat(GBufferPixelDesc, facts) &&
+                         GBufferPassFitsFormat(traits, facts);
+    const bool layered = shader::ShaderTypeAvailableInFormat(LayeredGBufferPixelDesc, facts);
+    const bool raster = DepthPassVertexNeeded(traits);
+    return (gbuffer || layered) && found(PolyteRadiaCardVertexDesc) &&
+           found(PolyteRadiaCardPixelDesc) &&
+           (!raster ||
+            (found(PolyteMaterialRasterVertexDesc) && found(PolyteMaterialRasterPixelDesc) &&
+             found(PolyteViewDepthMaterialVertexDesc) && found(PolyteViewDepthMaterialPixelDesc) &&
+             found(PolyteHitProxyMaterialPixelDesc) &&
+             found(PolyteEditorSelectionMaterialPixelDesc))) &&
+           (!PolyteMaterialVelocityNeeded(traits) ||
+            (found(VelocityMaterialVertexDesc) && found(VelocityMaterialPixelDesc))) &&
+           (!PolyteMaterialShadowNeeded(traits) ||
+            (found(PolyteShadowMaterialVertexDesc) && found(PolyteShadowMaterialPixelDesc))) &&
+           (!gbuffer || (found(GBufferVertexDesc) && found(GBufferPixelDesc))) &&
+           (!layered || (found(LayeredGBufferVertexDesc) && found(LayeredGBufferPixelDesc)));
 }
 
 Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept {

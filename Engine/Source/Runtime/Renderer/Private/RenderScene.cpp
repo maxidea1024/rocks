@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Renderer/BasePassDrawState.h>
 #include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/RenderLightmapAtlasTable.h>
 #include <Renderer/RenderMeshTable.h>
@@ -52,6 +53,13 @@ constexpr double MinDisableDistanceSquared = 1e-6;
 // 유한한 0 이상 거리인가다.
 bool IsFiniteDistance(double value) noexcept {
     return math::IsFinite(value) && value >= 0.0;
+}
+
+// 호출자가 준 local bounds가 유한하고 크기가 음수가 아닌가다.
+bool IsValidLocalBounds(const RenderLocalBounds& bounds) noexcept {
+    return bounds.center.IsFinite() && bounds.extent.IsFinite() && bounds.extent.x >= 0.0 &&
+           bounds.extent.y >= 0.0 && bounds.extent.z >= 0.0 &&
+           IsFiniteDistance(bounds.sphereRadius);
 }
 
 // 아래 둘은 용량을 먼저 확보한 배열만 부른다(실패하지 않는다 — Reserve).
@@ -128,18 +136,20 @@ bool SameClothVectors(Span<const Vec3> left, Span<const Vec3> right) noexcept {
 
 RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
     : allocator_(&allocator), id_(id), generation_(allocator), alive_(allocator), mesh_(allocator),
-      localToWorld_(allocator), previousLocalToWorld_(allocator), actorWorldPosition_(allocator),
-      flags_(allocator), wireframeColor_(allocator), customDepth_(allocator),
-      staticLighting_(allocator), drawDistance_(allocator), evaluateWorldOffset_(allocator),
+      localBounds_(allocator), localToWorld_(allocator), previousLocalToWorld_(allocator),
+      actorWorldPosition_(allocator), flags_(allocator), wireframeColor_(allocator),
+      customDepth_(allocator), staticLighting_(allocator), drawDistance_(allocator),
+      distanceFieldSelfShadowBias_(allocator), evaluateWorldOffset_(allocator),
       worldOffsetWritesVelocity_(allocator), worldOffsetDisableDistance_(allocator),
-      meshBounds_(allocator), worldBounds_(allocator), dirtyPending_(allocator),
+      sortPriority_(allocator), sortDistanceOffset_(allocator), meshBounds_(allocator),
+      worldBounds_(allocator), dirtyPending_(allocator), sectionsChanged_(allocator),
       negativeDeterminant_(allocator), dirtyFrame_(allocator), shapeFrame_(allocator),
       transformFrame_(allocator), teleportFrame_(allocator), rows_(allocator), kind_(allocator),
       skins_(allocator), cloths_(allocator), clothScratchEntries_(allocator),
       clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
-      movedThisFrame_(allocator), movedLastFrame_(allocator), lights_(allocator),
-      captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
-      heterogeneousVolumes_(allocator), terrains_(allocator) {
+      changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
+      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
+      localFogVolumes_(allocator), heterogeneousVolumes_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -186,6 +196,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(generation_, rows);
     ensure(alive_, rows);
     ensure(mesh_, rows);
+    ensure(localBounds_, rows);
     ensure(localToWorld_, rows);
     ensure(previousLocalToWorld_, rows);
     ensure(actorWorldPosition_, rows);
@@ -194,12 +205,16 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(customDepth_, rows);
     ensure(staticLighting_, rows);
     ensure(drawDistance_, rows);
+    ensure(distanceFieldSelfShadowBias_, rows);
     ensure(evaluateWorldOffset_, rows);
     ensure(worldOffsetWritesVelocity_, rows);
     ensure(worldOffsetDisableDistance_, rows);
+    ensure(sortPriority_, rows);
+    ensure(sortDistanceOffset_, rows);
     ensure(meshBounds_, rows);
     ensure(worldBounds_, rows);
     ensure(dirtyPending_, rows);
+    ensure(sectionsChanged_, rows);
     ensure(negativeDeterminant_, rows);
     ensure(dirtyFrame_, rows);
     ensure(shapeFrame_, rows);
@@ -211,6 +226,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(cloths_, rows);
     ensure(dirtyRows_, rows);
     ensure(removedRows_, rows);
+    ensure(changedSectionRows_, rows);
     ensure(movedThisFrame_, rows);
     ensure(movedLastFrame_, rows);
     if (!reserved) {
@@ -220,6 +236,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(generation_, rows);
     ResizeReserved(alive_, rows);
     ResizeReserved(mesh_, rows);
+    ResizeReserved(localBounds_, rows);
     ResizeReserved(localToWorld_, rows);
     ResizeReserved(previousLocalToWorld_, rows);
     ResizeReserved(actorWorldPosition_, rows);
@@ -228,12 +245,16 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(customDepth_, rows);
     ResizeReserved(staticLighting_, rows);
     ResizeReserved(drawDistance_, rows);
+    ResizeReserved(distanceFieldSelfShadowBias_, rows);
     ResizeReserved(evaluateWorldOffset_, rows);
     ResizeReserved(worldOffsetWritesVelocity_, rows);
     ResizeReserved(worldOffsetDisableDistance_, rows);
+    ResizeReserved(sortPriority_, rows);
+    ResizeReserved(sortDistanceOffset_, rows);
     ResizeReserved(meshBounds_, rows);
     ResizeReserved(worldBounds_, rows);
     ResizeReserved(dirtyPending_, rows);
+    ResizeReserved(sectionsChanged_, rows);
     ResizeReserved(negativeDeterminant_, rows);
     ResizeReserved(dirtyFrame_, rows);
     ResizeReserved(shapeFrame_, rows);
@@ -385,21 +406,8 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             continue;
         }
 
-        if (desc.kind != RenderInstanceKind::StaticMesh &&
-            desc.kind != RenderInstanceKind::SkinnedMesh) {
-            Violation("add", add.id, "unknown instance kind");
-            continue;
-        }
-
-        const RenderMesh* mesh = meshes.Find(desc.mesh);
-        if (mesh == nullptr) {
-            Violation("add", add.id, "mesh id is not live");
-            continue;
-        }
-
-        // 종류와 메시가 맞아야 한다(38.5a절 RS12a — skinned는 skin 메시, 정적은 정적 메시).
-        if ((desc.kind == RenderInstanceKind::SkinnedMesh) != (mesh->boneCount != 0)) {
-            Violation("add", add.id, "instance kind does not match the mesh (skinned needs bones)");
+        if (const char* reason = AddKindViolation(desc, meshes, materials); reason != nullptr) {
+            Violation("add", add.id, reason);
             continue;
         }
 
@@ -410,31 +418,20 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
         if (!desc.localToWorld.IsFinite() || !desc.actorWorldPosition.IsFinite() ||
             !IsFiniteDistance(desc.maxDrawDistance) || !IsFiniteDistance(desc.minDrawDistance) ||
-            !IsFiniteDistance(desc.worldPositionOffsetDisableDistance)) {
+            !IsFiniteDistance(desc.worldPositionOffsetDisableDistance) ||
+            !IsFiniteDistance(static_cast<double>(desc.distanceFieldSelfShadowBias)) ||
+            !math::IsFinite(desc.translucencySortDistanceOffset)) {
             Violation("add", add.id,
                       "transform or a distance is not finite, or a distance is "
                       "negative");
             continue;
         }
 
-        if (desc.sectionMaterials.Size() != mesh->sections.Size()) {
-            Violation("add", add.id, "section material count differs from the mesh section count");
-            continue;
-        }
-
-        bool materialsLive = true;
-        for (const RenderMaterialId material : desc.sectionMaterials) {
-            materialsLive = materialsLive && (material.IsNull() || materials.Contains(material));
-        }
-
-        if (!materialsLive) {
-            Violation("add", add.id, "a section material id is not live");
-            continue;
-        }
-
         generation_[row] = add.id.slot.generation;
         alive_[row] = true;
+        const bool particles = desc.kind == RenderInstanceKind::Particles;
         mesh_[row] = desc.mesh;
+        localBounds_[row] = particles ? desc.localBounds : meshes.Find(desc.mesh)->bounds;
         localToWorld_[row] = desc.localToWorld;
         previousLocalToWorld_[row] = desc.localToWorld;
         actorWorldPosition_[row] = desc.actorWorldPosition;
@@ -443,9 +440,12 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         customDepth_[row] = desc.customDepth;
         staticLighting_[row] = desc.staticLighting;
         drawDistance_[row] = DrawDistanceRange{desc.minDrawDistance, desc.maxDrawDistance};
+        distanceFieldSelfShadowBias_[row] = desc.distanceFieldSelfShadowBias;
         evaluateWorldOffset_[row] = desc.evaluateWorldPositionOffset;
         worldOffsetWritesVelocity_[row] = desc.worldPositionOffsetWritesVelocity;
         worldOffsetDisableDistance_[row] = desc.worldPositionOffsetDisableDistance;
+        sortPriority_[row] = desc.translucencySortPriority;
+        sortDistanceOffset_[row] = desc.translucencySortDistanceOffset;
         dirtyPending_[row] = false;
         transformFrame_[row] = 0;
         teleportFrame_[row] = 0;
@@ -472,14 +472,16 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             }
         }
 
-        meshes.AddUser(desc.mesh);
+        if (!particles) {
+            meshes.AddUser(desc.mesh);
+        }
 
         if (HasLightmap(row)) {
             lightmapAtlases_->AddUser(desc.staticLighting.atlas);
         }
 
         ++liveCount_;
-        UpdateWorldState(row, meshes);
+        UpdateWorldState(row);
         (void)RebuildDrawItems(row, materials);
         MarkShapeDirty(row, frame);
     }
@@ -514,11 +516,30 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
 
         const bool wasNegative = negativeDeterminant_[row];
-        UpdateWorldState(row, meshes);
+        UpdateWorldState(row);
         if (negativeDeterminant_[row] != wasNegative) {
             (void)RebuildDrawItems(row, materials);
         }
 
+        MarkShapeDirty(row, frame);
+    }
+
+    // Particles 행의 bounds(53.13절 — 추가·변환 뒤)다.
+    for (const RenderInstanceBoundsUpdate& update : changes.boundsUpdates) {
+        if (!CheckLive(update.id, "bounds")) {
+            continue;
+        }
+
+        const uint32 row = update.id.slot.index;
+        if (kind_[row] != RenderInstanceKind::Particles ||
+            !IsValidLocalBounds(update.localBounds)) {
+            Violation("bounds", update.id,
+                      "the instance has no caller bounds or the bounds are not finite");
+            continue;
+        }
+
+        localBounds_[row] = update.localBounds;
+        UpdateWorldState(row);
         MarkShapeDirty(row, frame);
     }
 
@@ -612,6 +633,11 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
 
         const uint32 row = update.id.slot.index;
+        // Polyte의 셰이딩 bin은 그리기 상태를 담는다(Docs/Design/Polyte 6.2.1절).
+        if (BasePassDrawStateOf(flags_[row]) != BasePassDrawStateOf(update.flags)) {
+            MarkSectionsChanged(row);
+        }
+
         flags_[row] = update.flags;
         MarkShapeDirty(row, frame);
     }
@@ -1031,10 +1057,9 @@ void RenderScene::MarkShapeDirty(uint32 row, uint64 frame) noexcept {
     MarkDirty(row, frame);
 }
 
-void RenderScene::UpdateWorldState(uint32 row, const RenderMeshTable& meshes) noexcept {
-    const RenderMesh* mesh = meshes.Find(mesh_[row]);
-    const BoxSphereBounds<double> local{mesh->bounds.center, mesh->bounds.extent,
-                                        mesh->bounds.sphereRadius};
+void RenderScene::UpdateWorldState(uint32 row) noexcept {
+    const RenderLocalBounds& bounds = localBounds_[row];
+    const BoxSphereBounds<double> local{bounds.center, bounds.extent, bounds.sphereRadius};
     meshBounds_[row] = TransformBoxSphereBounds(local, localToWorld_[row]);
     UpdatePaddedBounds(row);
     negativeDeterminant_[row] = localToWorld_[row].Determinant() < 0.0;
@@ -1103,8 +1128,99 @@ const char* RenderScene::AddStaticLightingViolation(const RenderInstanceDesc& de
     return finite ? nullptr : "a lightmap value is not finite";
 }
 
+Result<void> RenderScene::SetParticleDraws(Span<const ParticleRowDraws> draws,
+                                           uint64 frame) noexcept {
+    // 용량을 먼저 확보한다(실패하면 직전 프레임 항목이 남지 않게 모두 비운다).
+    Result<void> reserved =
+        particleDrawRows_.TryEnsureCapacity(particleDrawRows_.Size() + draws.Size());
+    for (usize index = 0; reserved && index < draws.Size(); ++index) {
+        reserved = rows_[draws[index].row].items.TryEnsureCapacity(draws[index].items.Size());
+    }
+
+    for (const uint32 row : particleDrawRows_) {
+        if (kind_[row] == RenderInstanceKind::Particles) {
+            rows_[row].items.Clear();
+        }
+    }
+
+    if (!reserved) {
+        particleDrawRows_.Clear();
+        return reserved;
+    }
+
+    const usize dirtyCount = dirtyRows_.Size();
+    const usize previousCount = particleDrawRows_.Size();
+    for (const ParticleRowDraws& draw : draws) {
+        RowSections& sections = rows_[draw.row];
+        (void)sections.items.TryAppend(draw.items);
+        PushReserved(particleDrawRows_, draw.row);
+        const float extent = draw.worldOffsetActive ? draw.worldOffsetExtent : 0.0f;
+        if (extent != sections.worldOffsetExtent ||
+            draw.worldOffsetActive != sections.worldOffsetActive) {
+            sections.worldOffsetActive = draw.worldOffsetActive;
+            sections.worldOffsetExtent = extent;
+            UpdatePaddedBounds(draw.row);
+            MarkShapeDirty(draw.row, frame);
+        }
+    }
+
+    for (usize index = previousCount; index < particleDrawRows_.Size(); ++index) {
+        particleDrawRows_[index - previousCount] = particleDrawRows_[index];
+    }
+
+    (void)particleDrawRows_.TryResize(draws.Size());
+    if (dirtyRows_.Size() != dirtyCount) {
+        dirtyRows_.Sort();
+    }
+
+    return Result<void>::Success();
+}
+
+const char* RenderScene::AddKindViolation(const RenderInstanceDesc& desc,
+                                          const RenderMeshTable& meshes,
+                                          const RenderMaterialTable& materials) noexcept {
+    if (desc.kind == RenderInstanceKind::Particles) {
+        // 입자 물체(53.13절)는 메시와 section이 없다. 그릴 것은 프레임마다 묶음이 정한다.
+        if (!desc.mesh.IsNull() || !desc.sectionMaterials.IsEmpty()) {
+            return "a particle instance has no mesh and no section materials";
+        }
+
+        return IsValidLocalBounds(desc.localBounds) ? nullptr
+                                                    : "the particle bounds are not finite";
+    }
+
+    if (desc.kind != RenderInstanceKind::StaticMesh &&
+        desc.kind != RenderInstanceKind::SkinnedMesh) {
+        return "unknown instance kind";
+    }
+
+    const RenderMesh* mesh = meshes.Find(desc.mesh);
+    if (mesh == nullptr) {
+        return "mesh id is not live";
+    }
+
+    // 종류와 메시가 맞아야 한다(38.5a절 RS12a — skinned는 skin 메시, 정적은 정적 메시).
+    if ((desc.kind == RenderInstanceKind::SkinnedMesh) != (mesh->boneCount != 0)) {
+        return "instance kind does not match the mesh (skinned needs bones)";
+    }
+
+    if (desc.sectionMaterials.Size() != mesh->sections.Size()) {
+        return "section material count differs from the mesh section count";
+    }
+
+    for (const RenderMaterialId material : desc.sectionMaterials) {
+        if (!material.IsNull() && !materials.Contains(material)) {
+            return "a section material id is not live";
+        }
+    }
+
+    return nullptr;
+}
+
 bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept {
     RowSections& sections = rows_[row];
+    ++sections.materialStamp;
+    MarkSectionsChanged(row);
     missingDefault_ -= sections.missingDefault;
     sections.missingDefault = 0;
     waiting_ -= sections.waiting;
@@ -1114,6 +1230,14 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     // 그리는 모든 section의 켜진 WPO와 최대 변위다(UE bAnyMaterialHasWorldPositionOffset·
     // MaxWPOExtent — 변위는 WPO가 없는 머티리얼의 값도 센다).
     bool worldOffsetActive = false;
+    sections.pixelAnimation = false;
+    // 거리장 구성이다(37.5b절 1).
+    bool opaqueSection = false;
+    bool excludedSection = false;
+    // 모든 section을 불투명이나 마스크로 그릴 수 있어야 Polyte로 그린다(UE
+    // Nanite::IsSupportedMaterial — 한 section이라도 아니면 인스턴스 전체가 대체 메시다).
+    bool polyteSupported = sections.materials.Size() != 0;
+    bool maskedSection = false;
     float worldOffsetExtent = 0.0f;
     sections.items.Clear();
     const RenderMaterial* engineDefault = materials.FindEngineDefault();
@@ -1184,6 +1308,7 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         }
 
         if (volume) {
+            polyteSupported = false;
             if (state.choice == SectionMaterialChoice::Own) {
                 (void)sections.items.TryPushBack(DrawItemKey{MeshPass::VolumetricFogVoxelize,
                                                              mesh_[row], graphics::CullMode::None,
@@ -1194,6 +1319,7 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         }
 
         if (state.choice != SectionMaterialChoice::Own && !substituted) {
+            polyteSupported = false;
             continue;
         }
 
@@ -1201,6 +1327,13 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                             (material->traits.usesWpo &&
                              (evaluateWorldOffset_[row] || material->traits.alwaysEvaluatesWpo));
         worldOffsetExtent = math::Max(worldOffsetExtent, material->maxWorldPositionOffset);
+
+        opaqueSection = opaqueSection || !TranslucentPassNeeded(material->traits);
+        const bool ownPass =
+            SingleLayerWaterPassNeeded(material->traits) || SkyPassNeeded(material->traits);
+        excludedSection = excludedSection || ownPass;
+        polyteSupported = polyteSupported && !ownPass && !TranslucentPassNeeded(material->traits);
+        maskedSection = maskedSection || material->traits.blendMode == BlendMode::Masked;
 
         // 양면 머티리얼은 컬하지 않는다(21.3절 — UE DepthRendering.cpp:1016–1017).
         const graphics::CullMode cull =
@@ -1219,6 +1352,16 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
             if (DistortionPassNeeded(material->traits)) {
                 (void)sections.items.TryPushBack(
                     DrawItemKey{MeshPass::Distortion, mesh_[row], cull, id, section});
+            }
+
+            if (TranslucentVelocityPassNeeded(material->traits)) {
+                (void)sections.items.TryPushBack(
+                    DrawItemKey{MeshPass::TranslucentVelocity, mesh_[row], cull, id, section});
+            }
+
+            if (RadiaFrontLayerPassNeeded(material->traits)) {
+                (void)sections.items.TryPushBack(
+                    DrawItemKey{MeshPass::RadiaFrontLayer, mesh_[row], cull, id, section});
             }
 
             (void)sections.items.TryPushBack(
@@ -1262,11 +1405,22 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         (void)sections.items.TryPushBack(
             materialDepth ? DrawItemKey{MeshPass::MaterialDepth, mesh, cull, id, section}
                           : DrawItemKey{MeshPass::PositionDepth, mesh, cull, {}, section});
-        // 마스크·WPO·PDO section은 위치 전용 velocity가 틀린 값을 쓰므로 머티리얼
-        // velocity다(53.5절).
+        // 마스크·WPO·PDO section은 위치 전용 velocity가 틀린 값을 쓰고 temporal 반응성은 머티리얼이
+        // 화소마다 정하므로(54.6절) 머티리얼 velocity다(53.5절). motion vector offset을 내면 그
+        // pass다(54.7절). 위치 전용 항목은 화소 애니메이션
+        // 머티리얼만 번호를 갖는다(54.1절 5 — 그 묶음의 그리기가 표시를 쓴다).
+        const bool materialVelocity = OpaqueMaterialVelocityNeeded(material->traits);
+        const bool pixelAnimation = material->traits.hasPixelAnimation;
+        sections.pixelAnimation = sections.pixelAnimation || pixelAnimation ||
+                                  material->traits.usesTemporalResponsiveness ||
+                                  material->traits.usesMotionVectorOffset;
         (void)sections.items.TryPushBack(
-            materialDepth ? DrawItemKey{MeshPass::MaterialVelocity, mesh, cull, id, section}
-                          : DrawItemKey{MeshPass::Velocity, mesh, cull, {}, section});
+            materialVelocity ? DrawItemKey{MotionVectorOffsetPassNeeded(material->traits)
+                                               ? MeshPass::MotionVectorOffset
+                                               : MeshPass::MaterialVelocity,
+                                           mesh, cull, id, section}
+                             : DrawItemKey{MeshPass::Velocity, mesh, cull,
+                                           pixelAnimation ? id : RenderMaterialId{}, section});
         DrawItemKey baseItem{MeshPass::BasePass, mesh, cull, id, section};
         if (HasLightmap(row) && StaticLightingPassNeeded(material->traits)) {
             baseItem.lightmapAtlas = staticLighting_[row].atlas;
@@ -1290,8 +1444,15 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     skySections_ += sections.sky;
     ++drawItemRebuilds_;
     const float extent = worldOffsetActive ? worldOffsetExtent : 0.0f;
-    const bool changed =
-        extent != sections.worldOffsetExtent || worldOffsetActive != sections.worldOffsetActive;
+    const bool distanceField = opaqueSection && !excludedSection;
+    const PolyteMaterials polyte = !polyteSupported ? PolyteMaterials::Unsupported
+                                   : maskedSection  ? PolyteMaterials::Masked
+                                                    : PolyteMaterials::Opaque;
+    const bool changed = extent != sections.worldOffsetExtent ||
+                         worldOffsetActive != sections.worldOffsetActive ||
+                         distanceField != sections.distanceField || polyte != sections.polyte;
+    sections.polyte = polyte;
+    sections.distanceField = distanceField;
     sections.worldOffsetActive = worldOffsetActive;
     sections.worldOffsetExtent = extent;
     if (changed) {
@@ -1301,10 +1462,28 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     return changed;
 }
 
+void RenderScene::MarkSectionsChanged(uint32 row) noexcept {
+    if (!sectionsChanged_[row]) {
+        sectionsChanged_[row] = true;
+        PushReserved(changedSectionRows_, row);
+    }
+}
+
+void RenderScene::ClearChangedSectionRows() noexcept {
+    for (const uint32 row : changedSectionRows_) {
+        sectionsChanged_[row] = false;
+    }
+
+    changedSectionRows_.Clear();
+}
+
 void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
                             RenderMaterialTable& materials) noexcept {
     alive_[row] = false;
-    meshes.RemoveUser(mesh_[row]);
+    MarkSectionsChanged(row);
+    if (kind_[row] != RenderInstanceKind::Particles) {
+        meshes.RemoveUser(mesh_[row]);
+    }
 
     if (HasLightmap(row)) {
         lightmapAtlases_->RemoveUser(staticLighting_[row].atlas);

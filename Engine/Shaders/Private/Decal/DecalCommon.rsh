@@ -204,7 +204,7 @@ DecalPixelOutput DecalPixelMain(float4 svPosition) {
     inputs.translatedWorldPositionNoShaderOffsets = translated;
     inputs.worldPosition = MaterialPassDoubleFromParts(cameraPositionHigh, cameraPositionLow + translated);
     inputs.worldPositionNoShaderOffsets = inputs.worldPosition;
-    inputs.localPosition = MaterialPassTranslatedWorldPositionToLocal(translated);
+    inputs.localPosition = MaterialPassTranslatedWorldPositionToLocal(MaterialPassInstance, translated);
     inputs.localPositionNoShaderOffsets = inputs.localPosition;
     inputs.primitivePosition = inputs.localPosition;
     inputs.primitivePositionNoShaderOffsets = inputs.localPosition;

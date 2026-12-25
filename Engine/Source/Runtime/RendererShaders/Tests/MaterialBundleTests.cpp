@@ -5,6 +5,7 @@
 #include <Core/Move.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <RenderBase/ShaderSet.h>
+#include <RendererShaders/PolyteShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCore/ShaderBindingLayout.h>
 #include <ShaderCore/ShaderLibrary.h>
@@ -39,10 +40,12 @@ enum class BundleLighting : uint8 {
 // 머티리얼 묶음 하나의 Project 라이브러리를 types 항목으로 만들어 연다(라이브러리 렌더 경로
 // renderPaths, 형식의 MRT 수 renderTargets, 형식 기능 features, 정적 조명 lighting).
 struct BundleSet {
-    explicit BundleSet(Span<const shader::ShaderTypeName> types,
-                       uint32 renderPaths = shader::ShaderRenderPathForwardPlus,
-                       uint32 renderTargets = 0, uint32 features = 0,
-                       BundleLighting lighting = BundleLighting::None) noexcept
+    explicit BundleSet(
+        Span<const shader::ShaderTypeName> types,
+        uint32 renderPaths = shader::ShaderRenderPathForwardPlus, uint32 renderTargets = 0,
+        uint32 features = 0,
+        shader::VertexInputTypeId vertexInput = render::StaticMeshVertexInputName.hash,
+        BundleLighting lighting = BundleLighting::None) noexcept
         : registry(Allocator_()), device(Allocator_()) {
         if (!registry.Freeze()) {
             return;
@@ -60,6 +63,12 @@ struct BundleSet {
             const bool pixel = type.hash == render::ForwardOpaquePixelType.hash ||
                                type.hash == render::GBufferPixelType.hash ||
                                type.hash == render::LayeredGBufferPixelType.hash ||
+                               type.hash == render::PolyteMaterialRasterPixelType.hash ||
+                               type.hash == render::PolyteShadowMaterialPixelType.hash ||
+                               type.hash == render::PolyteViewDepthMaterialPixelType.hash ||
+                               type.hash == render::PolyteHitProxyMaterialPixelType.hash ||
+                               type.hash == render::PolyteEditorSelectionMaterialPixelType.hash ||
+                               type.hash == render::PolyteRadiaCardPixelType.hash ||
                                type.hash == render::ShadowDepthPixelType.hash ||
                                type.hash == render::VelocityMaterialPixelType.hash ||
                                type.hash == render::DepthPassPixelType.hash;
@@ -80,8 +89,7 @@ struct BundleSet {
             // 영역 전용 타입(후처리)은 정점 입력 축이 없다.
             const bool meshPass = type.hash != render::PostMaterialPixelType.hash;
             entry.key = shader::ShaderLibraryKey{
-                Bundle, type.hash,
-                meshPass ? render::StaticMeshVertexInputName.hash : shader::NoVertexInputType, 0};
+                Bundle, type.hash, meshPass ? vertexInput : shader::NoVertexInputType, 0};
             entry.typeName = type.name;
             entry.stage = stage;
             entry.layoutSignature =
@@ -242,6 +250,93 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
     CHECK(Judge(broken, traits) == render::MaterialBundleState::Incomplete);
 }
 
+// Polyte 판은 집합의 Deferred 경로마다 base pass 둘과 Radia 카드 둘이 모두 있어야 있는 것으로 본다
+// (Polyte 6.2.3절과 5.8.4절).
+TEST(RendererShaders_MaterialBundlePolytePasses) {
+    const shader::ShaderTypeName both[] = {render::GBufferVertexType, render::GBufferPixelType,
+                                           render::PolyteRadiaCardVertexType,
+                                           render::PolyteRadiaCardPixelType};
+    const shader::VertexInputTypeId polyte = render::PolyteVertexInputName.hash;
+    const uint32 deferred = shader::ShaderRenderPathDeferred;
+    BundleSet full(both, deferred, 5, 0, polyte);
+    BundleSet pixelMissing(Span<const shader::ShaderTypeName>(both, 1), deferred, 5, 0, polyte);
+    BundleSet cardMissing(Span<const shader::ShaderTypeName>(both, 3), deferred, 5, 0, polyte);
+    BundleSet meshOnly(both, deferred, 5);
+    BundleSet forward(both, shader::ShaderRenderPathForwardPlus, 5, 0, polyte);
+    BundleSet layeredMissing(
+        both, deferred | shader::ShaderRenderPathDeferredLayered, 5,
+        shader::ShaderFeatureAdaptiveSurface | shader::ShaderFeaturePixelStorage, polyte);
+    REQUIRE(full.ready && pixelMissing.ready && cardMissing.ready && meshOnly.ready &&
+            forward.ready && layeredMissing.ready);
+    const material::MaterialShaderTraitsFixed opaque = UnlitTraits();
+    CHECK(render::MaterialHasPolytePasses(*full.set, Bundle, opaque));
+    CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle + 1, opaque));
+    CHECK(!render::MaterialHasPolytePasses(*pixelMissing.set, Bundle, opaque));
+    CHECK(!render::MaterialHasPolytePasses(*cardMissing.set, Bundle, opaque));
+    CHECK(!render::MaterialHasPolytePasses(*meshOnly.set, Bundle, opaque));
+    CHECK(!render::MaterialHasPolytePasses(*forward.set, Bundle, opaque));
+    CHECK(!render::MaterialHasPolytePasses(*layeredMissing.set, Bundle, opaque));
+
+    material::MaterialShaderTraitsFixed translucent = UnlitTraits();
+    translucent.blendMode = BlendMode::Translucent;
+    CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, translucent));
+
+    // 깊이를 정하는 머티리얼은 머티리얼 래스터 둘과 custom depth·집기·선택 넷도, 그림자까지 정하면
+    // 그림자 둘도, velocity를 바꾸는 머티리얼은 velocity 둘도 있어야 한다(Polyte 5.7절, 5.8절,
+    // 6.1.2절).
+    const shader::ShaderTypeName withRaster[] = {render::GBufferVertexType,
+                                                 render::GBufferPixelType,
+                                                 render::PolyteRadiaCardVertexType,
+                                                 render::PolyteRadiaCardPixelType,
+                                                 render::PolyteMaterialRasterVertexType,
+                                                 render::PolyteMaterialRasterPixelType,
+                                                 render::PolyteViewDepthMaterialVertexType,
+                                                 render::PolyteViewDepthMaterialPixelType,
+                                                 render::PolyteHitProxyMaterialPixelType,
+                                                 render::PolyteEditorSelectionMaterialPixelType,
+                                                 render::PolyteShadowMaterialVertexType,
+                                                 render::PolyteShadowMaterialPixelType};
+    const shader::ShaderTypeName withVelocity[] = {render::GBufferVertexType,
+                                                   render::GBufferPixelType,
+                                                   render::PolyteRadiaCardVertexType,
+                                                   render::PolyteRadiaCardPixelType,
+                                                   render::VelocityMaterialVertexType,
+                                                   render::VelocityMaterialPixelType,
+                                                   render::PolyteMaterialRasterVertexType,
+                                                   render::PolyteMaterialRasterPixelType,
+                                                   render::PolyteViewDepthMaterialVertexType,
+                                                   render::PolyteViewDepthMaterialPixelType,
+                                                   render::PolyteHitProxyMaterialPixelType,
+                                                   render::PolyteEditorSelectionMaterialPixelType,
+                                                   render::PolyteShadowMaterialVertexType,
+                                                   render::PolyteShadowMaterialPixelType};
+    BundleSet raster(withRaster, deferred, 5, shader::ShaderFeaturePixelStorage, polyte);
+    BundleSet shadowMissing(Span<const shader::ShaderTypeName>(withRaster, 11), deferred, 5,
+                            shader::ShaderFeaturePixelStorage, polyte);
+    // pixel depth offset뿐이면 그림자는 없어도 되지만 선택의 PS는 있어야 한다.
+    BundleSet selectionMissing(Span<const shader::ShaderTypeName>(withRaster, 9), deferred, 5,
+                               shader::ShaderFeaturePixelStorage, polyte);
+    BundleSet velocity(withVelocity, deferred, 5, shader::ShaderFeaturePixelStorage, polyte);
+    REQUIRE(raster.ready && velocity.ready && shadowMissing.ready && selectionMissing.ready);
+    material::MaterialShaderTraitsFixed masked = UnlitTraits();
+    masked.usesOpacityMask = true;
+    material::MaterialShaderTraitsFixed offset = UnlitTraits();
+    offset.usesWpo = true;
+    material::MaterialShaderTraitsFixed responsive = UnlitTraits();
+    responsive.usesTemporalResponsiveness = true;
+    CHECK(render::MaterialHasPolytePasses(*raster.set, Bundle, masked));
+    CHECK(render::MaterialHasPolytePasses(*raster.set, Bundle, opaque));
+    CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, masked));
+    CHECK(!render::MaterialHasPolytePasses(*shadowMissing.set, Bundle, masked));
+    CHECK(render::MaterialHasPolytePasses(*shadowMissing.set, Bundle, opaque));
+    CHECK(!render::MaterialHasPolytePasses(*selectionMissing.set, Bundle, masked));
+    CHECK(render::MaterialHasPolytePasses(*selectionMissing.set, Bundle, opaque));
+    CHECK(render::MaterialHasPolytePasses(*velocity.set, Bundle, offset));
+    CHECK(render::MaterialHasPolytePasses(*velocity.set, Bundle, responsive));
+    CHECK(!render::MaterialHasPolytePasses(*raster.set, Bundle, offset));
+    CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, responsive));
+}
+
 // 후처리 영역은 전체 화면 PS 하나가 있어야 한다(51.9.6절 PP6c). 메시 pass 타입으로는 불완전이다.
 TEST(RendererShaders_MaterialBundlePostProcess) {
     material::MaterialShaderTraitsFixed traits = UnlitTraits();
@@ -317,11 +412,12 @@ TEST(RendererShaders_MaterialBundleStaticLighting) {
     REQUIRE(disallowed.ready);
     CHECK(Judge(disallowed, lit) == render::MaterialBundleState::Complete);
     BundleSet missing(basePasses, shader::AllShaderRenderPaths, 0, 0,
-                      BundleLighting::MissingLightmap);
+                      render::StaticMeshVertexInputName.hash, BundleLighting::MissingLightmap);
     REQUIRE(missing.ready);
     CHECK(Judge(missing, lit) == render::MaterialBundleState::Incomplete);
     CHECK(Judge(missing, UnlitTraits()) == render::MaterialBundleState::Complete);
-    BundleSet complete(basePasses, shader::AllShaderRenderPaths, 0, 0, BundleLighting::Lightmap);
+    BundleSet complete(basePasses, shader::AllShaderRenderPaths, 0, 0,
+                       render::StaticMeshVertexInputName.hash, BundleLighting::Lightmap);
     REQUIRE(complete.ready);
     CHECK(Judge(complete, lit) == render::MaterialBundleState::Complete);
 }

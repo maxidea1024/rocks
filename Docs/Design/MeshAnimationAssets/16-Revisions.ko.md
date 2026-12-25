@@ -52,3 +52,4 @@
 - 개정 42(2026-12-24): AnimationComposition ACM11a3 — 스켈레톤 임포트 명세에 본별 블렌드 프로필(6.6절 2–4).
 - 개정 43(2026-12-24): 스킨 메시 생성 LOD 판정(6.7.1절 4) — `baked`가 있는 inline 축소 LOD는 원본 정점·삼각형 수를 상한과 다시 견주지 않는다. UE는 쪼개진 렌더 정점으로 세므로 원본 수로는 "줄이지 않음"이 나와 `source`를 빌드하고, 천 바인딩의 섹션 번호(UnrealExchange 20.1절 3번)가 다른 묶음을 가리켰다. 축소를 끄면(비율 1) 전처럼 원본을 빌드한다. 임포트 명세에 메시 물리 에셋 칸 `physicsAsset`을 더했다(6.7.3절 5 — UnrealExchange 22.3절).
 - 개정 44(2026-12-24): 경고 진단 `AnimationCompositionNotPlayable`(11장). 규칙을 어긴 컴포지션의 임포트가 오류 코드로 경고를 내려다 실패하던 것을 고쳤다.
+- 개정 45(2026-12-24): 렌더 세션(Polyte PY1) — 5.7절: 정적 메시 LOD 축소(`ReduceStaticMeshLod`), 기준 LOD에서 만드는 LOD, 축소 오차로 정하는 자동 화면 크기, 정점 cache·fetch 순서. 너겟 머리 판 7, `StaticMeshBuildVersion` 2, 처리기 버전 9.

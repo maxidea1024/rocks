@@ -4,6 +4,7 @@
 #include "SandboxShaders.h"
 #include "UpscaleReference.h"
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector4.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/LensDistortion.h>
 #include <Renderer/LensDistortionGpu.h>
@@ -40,6 +41,8 @@ constexpr double ColorTolerance = 2.0 / 255.0;
 constexpr double DepthTolerance = 1.0e-6;
 // 가장 가까운 texel을 고를 때 GPU와 CPU가 다른 쪽을 고를 수 있는 경계의 폭(texel)이다.
 constexpr double NearestEdge = 0.01;
+// AddLensWarpPass가 화면 밖에 쓰는 값이다.
+constexpr Vec4 WarpOutside(0.75f, 0.0f, 0.25f, 0.5f);
 
 struct Case {
     const char* label;
@@ -66,7 +69,8 @@ constexpr Case Cases[] = {
 struct Images {
     explicit Images(Allocator& allocator) noexcept
         : scene(allocator), ids(allocator), depth(allocator), lut(allocator), result(allocator),
-          distortedIds(allocator), distortedDepth(allocator) {
+          distortedIds(allocator), distortedDepth(allocator), warped(allocator),
+          straightened(allocator) {
     }
 
     Image scene;
@@ -76,6 +80,8 @@ struct Images {
     Image result;
     Image distortedIds;
     Image distortedDepth;
+    Image warped;
+    Image straightened;
 };
 
 struct Context {
@@ -178,6 +184,26 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
 
     auto proxies = render::AddHitProxyDistortPass(graph, cache, context.set, context.opened, ids,
                                                   depth, RectSize, lut.Value(), plan.lutSize);
+    render::LensWarpInputs warp;
+    warp.color = scene;
+    warp.extent = TargetSize;
+    warp.rectMin = RectMin;
+    warp.rectSize = RectSize;
+    warp.lut = lut.Value();
+    warp.lutSize = plan.lutSize;
+    warp.outside = WarpOutside;
+    auto warped = render::AddLensWarpPass(graph, cache, context.set, context.opened, warp);
+    warp.straighten = true;
+    auto straightened = render::AddLensWarpPass(graph, cache, context.set, context.opened, warp);
+    warp.rectSize = TargetSize;
+    auto rejected = render::AddLensWarpPass(graph, cache, context.set, context.opened, warp);
+    Check(!rejected && rejected.Error() == ErrorCode::InvalidArgument,
+          "a warp rect outside the texture is rejected");
+    if (!warped || !straightened || !captures.Add(warped.Value(), images.warped, RectSize, true) ||
+        !captures.Add(straightened.Value(), images.straightened, RectSize, true)) {
+        return false;
+    }
+
     return proxies && captures.AddFloat(lut.Value(), images.lut, plan.lutSize) &&
            captures.AddLdr(output.Value(), images.result, TargetSize) &&
            captures.AddLdr(proxies.Value().ids, images.distortedIds, RectSize) &&
@@ -217,8 +243,8 @@ void CheckLut(const Context& context) noexcept {
     Check(matches, "the LUT matches the CPU projection");
 }
 
-// 출력 사각형 픽셀이 보는 곧은 화면의 UV다(LUT의 clamp bilinear 표본).
-render::PaniniPoint StraightUv(const Context& context, int32 x, int32 y) noexcept {
+// 픽셀의 UV에 LUT의 두 칸(clamp bilinear 표본)을 더한 것이다.
+render::PaniniPoint LutUv(const Context& context, int32 x, int32 y, uint32 first) noexcept {
     const Image& lut = context.images.lut;
     const IntVec2 size = lut.Size();
     const double u = (x + 0.5) / RectSize.x;
@@ -236,7 +262,12 @@ render::PaniniPoint StraightUv(const Context& context, int32 x, int32 y) noexcep
                                          static_cast<double>(lut.At(x1, y1, channel)), px - x0);
         return math::Lerp(top, bottom, py - y0);
     };
-    return {u + read(2), v + read(3)};
+    return {u + read(first), v + read(first + 1)};
+}
+
+// 출력 사각형 픽셀이 보는 곧은 화면의 UV다.
+render::PaniniPoint StraightUv(const Context& context, int32 x, int32 y) noexcept {
+    return LutUv(context, x, y, 2);
 }
 
 bool InsideScreen(render::PaniniPoint uv) noexcept {
@@ -250,27 +281,37 @@ bool OnScreenEdge(render::PaniniPoint uv) noexcept {
            math::Abs(uv.y - 1.0) < Edge;
 }
 
-// 출력 사각형 안 texel의 부호화 색이다(밖은 가장자리로 자름).
-Color LoadEncoded(const Image& scene, int32 x, int32 y) noexcept {
+// 출력 사각형 안 texel의 색이다(밖은 가장자리로 자름).
+Color LoadLinear(const Image& scene, int32 x, int32 y) noexcept {
     const int32 column = math::Clamp(x, 0, RectSize.x - 1) + RectMin.x;
     const int32 row = math::Clamp(y, 0, RectSize.y - 1) + RectMin.y;
     Color color;
     for (uint32 channel = 0; channel < 4; ++channel) {
-        const double value =
+        color.channel[channel] =
             PlatformMath::HalfToFloat(PlatformMath::FloatToHalf(scene.At(column, row, channel)));
-        color.channel[channel] = channel < 3 ? LinearToEncoded(value) : value;
     }
 
     return color;
 }
 
-Color SampleEncoded(const Image& scene, double u, double v) noexcept {
+// 표시 대상에 쓰기 앞의 부호화 색이다.
+Color LoadEncoded(const Image& scene, int32 x, int32 y) noexcept {
+    Color color = LoadLinear(scene, x, y);
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        color.channel[channel] = LinearToEncoded(color.channel[channel]);
+    }
+
+    return color;
+}
+
+template <class Load>
+Color SampleBilinear(Load&& load, double u, double v) noexcept {
     const double px = math::Clamp(u * RectSize.x - 0.5, 0.0, RectSize.x - 1.0);
     const double py = math::Clamp(v * RectSize.y - 0.5, 0.0, RectSize.y - 1.0);
     const int32 x0 = static_cast<int32>(px);
     const int32 y0 = static_cast<int32>(py);
-    const Color corners[] = {LoadEncoded(scene, x0, y0), LoadEncoded(scene, x0 + 1, y0),
-                             LoadEncoded(scene, x0, y0 + 1), LoadEncoded(scene, x0 + 1, y0 + 1)};
+    const Color corners[] = {load(x0, y0), load(x0 + 1, y0), load(x0, y0 + 1),
+                             load(x0 + 1, y0 + 1)};
     Color color;
     for (uint32 channel = 0; channel < 4; ++channel) {
         const double top =
@@ -281,6 +322,11 @@ Color SampleEncoded(const Image& scene, double u, double v) noexcept {
     }
 
     return color;
+}
+
+Color SampleEncoded(const Image& scene, double u, double v) noexcept {
+    return SampleBilinear([&scene](int32 x, int32 y) noexcept { return LoadEncoded(scene, x, y); },
+                          u, v);
 }
 
 // 모서리 넷을 뺀 Catmull-Rom이다. 축마다 가중 넷을 바로 계산하므로 셰이더의 표본 다섯과 유도가
@@ -440,6 +486,43 @@ void CheckColor(const Context& context) noexcept {
           "pixels off the straight view show only when the edges are not fitted");
 }
 
+// 장면 색을 옮기는 pass 둘이다: 곧은 색을 왜곡한 화면으로, 왜곡한 색을 곧은 화면으로.
+void CheckWarp(const Context& context, bool straighten) noexcept {
+    const Image& scene = context.images.scene;
+    const Image& result = straighten ? context.images.straightened : context.images.warped;
+    if (!result.Present()) {
+        Check(false, "the warped colors are read back");
+        return;
+    }
+
+    uint32 wrong = 0;
+    for (int32 y = 0; y < RectSize.y; ++y) {
+        for (int32 x = 0; x < RectSize.x; ++x) {
+            const render::PaniniPoint uv = LutUv(context, x, y, straighten ? 0 : 2);
+            if (!straighten && OnScreenEdge(uv)) {
+                continue;
+            }
+
+            const Color expected = straighten || InsideScreen(uv)
+                                       ? SampleBilinear(
+                                             [&scene](int32 texelX, int32 texelY) noexcept {
+                                                 return LoadLinear(scene, texelX, texelY);
+                                             },
+                                             uv.x, uv.y)
+                                       : Color{{double{WarpOutside.x}, double{WarpOutside.y},
+                                                double{WarpOutside.z}, double{WarpOutside.w}}};
+            wrong += PixelNear(result, IntVec2(x, y), expected) ? 0u : 1u;
+        }
+    }
+
+    if (wrong != 0) {
+        printf("    %u warped pixels differ\n", wrong);
+    }
+
+    Check(wrong == 0, straighten ? "a distorted color is straightened"
+                                 : "a straight color moves with the distorted view");
+}
+
 void CheckHitProxies(const Context& context) noexcept {
     const Images& images = context.images;
     uint32 wrong = 0;
@@ -509,6 +592,8 @@ void RunCase(graphics::Device& device, Allocator& allocator, render::ShaderSet& 
     CheckLut(context);
     CheckColor(context);
     CheckHitProxies(context);
+    CheckWarp(context, false);
+    CheckWarp(context, true);
 }
 
 } // namespace

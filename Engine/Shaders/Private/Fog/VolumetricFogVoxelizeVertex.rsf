@@ -21,7 +21,13 @@ struct VolumetricFogVoxelizeVaryings {
 VolumetricFogVoxelizeVaryings VolumetricFogVoxelizeVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
     const uint sliceCount = max(volumetricFogGridSize.z, 1u);
     const uint slice = instanceId % sliceCount;
-    const uint instanceIndex = GpuSceneInstanceIndex(instanceId / sliceCount);
+    // 입자 묶음은 목록 없이 물체 하나를 가리킨다(53.13d절).
+    uint instanceIndex = MeshDraw.instanceListOffset;
+    [branch]
+    if ((MeshDraw.drawFlags & MESH_DRAW_FLAG_OBJECT_ROW) == 0u) {
+        instanceIndex = GpuSceneInstanceIndex(instanceId / sliceCount);
+    }
+
     const GpuSceneInstance instance = LoadGpuSceneInstance(instanceIndex);
     VolumetricFogVoxelizeVaryings output;
     output.instanceIndex = instanceIndex;

@@ -62,6 +62,15 @@ struct SkySceneCaptureState {
     bool nearClampReported = false;
 };
 
+// 인스턴스의 머티리얼 구성이 Polyte로 그릴 수 있는가다(Docs/Design/Polyte 1.3절 5).
+enum class PolyteMaterials : uint8 {
+    // 반투명·물·하늘 머티리얼이 있거나 아직 정하지 못한 section이 있다. 대체 메시로 그린다.
+    Unsupported,
+    Opaque,
+    // Masked 머티리얼이 있다. render.polyte.allow_masked가 꺼지면 대체 메시로 그린다.
+    Masked
+};
+
 class ROCKS_RENDERER_API RenderScene {
 public:
     RenderScene(Allocator& allocator, RenderSceneId id) noexcept;
@@ -199,8 +208,23 @@ public:
         return cloths_[row].worldScale;
     }
 
+    // Particles 행은 null이다.
     RenderMeshId Mesh(uint32 row) const noexcept {
         return mesh_[row];
+    }
+
+    // 인스턴스의 local bounds다(메시 행은 메시 bounds, Particles 행은 호출자가 준 값 — 53.13절).
+    const RenderLocalBounds& LocalBounds(uint32 row) const noexcept {
+        return localBounds_[row];
+    }
+
+    // 투명 정렬의 우선순위와 거리 덧셈 값(cm)이다(RenderInstanceDesc — 53.13절 5.2).
+    int32 TranslucencySortPriority(uint32 row) const noexcept {
+        return sortPriority_[row];
+    }
+
+    float TranslucencySortDistanceOffset(uint32 row) const noexcept {
+        return sortDistanceOffset_[row];
     }
 
     const Mat4d& LocalToWorld(uint32 row) const noexcept {
@@ -246,6 +270,11 @@ public:
         return drawDistance_[row];
     }
 
+    // 거리장 그림자를 드리우지 않는 자기 표면까지의 거리(cm — 37.5i절)다.
+    float DistanceFieldSelfShadowBias(uint32 row) const noexcept {
+        return distanceFieldSelfShadowBias_[row];
+    }
+
     // 정점을 움직이는(WPO) 머티리얼이 켜져 있는가다(53.5절 — 끄기 거리는 view마다 셰이더가 본다).
     bool WorldOffsetActive(uint32 row) const noexcept {
         return rows_[row].worldOffsetActive;
@@ -264,6 +293,40 @@ public:
     // 서 있어도 WPO velocity를 쓰는가다(켜진 WPO가 있고 desc가 끄지 않았다 — 53.5절).
     bool WorldOffsetWritesVelocity(uint32 row) const noexcept {
         return WorldOffsetActive(row) && worldOffsetWritesVelocity_[row];
+    }
+
+    // 화소 애니메이션 머티리얼(54.1절 5 — UE AnyMaterialHasPixelAnimation)이나 temporal 반응성을
+    // 내는 불투명 머티리얼(54.6절)로 그리는 section이 있는가다. 서 있어도 velocity를 쓴다.
+    bool HasPixelAnimation(uint32 row) const noexcept {
+        return rows_[row].pixelAnimation;
+    }
+
+    // 머티리얼이 거리장에 넣을 수 있는 구성인가다(37.5b절 1 — UE StaticMeshSceneProxy):
+    // 불투명·마스크 section이 하나 이상이고 하늘·Single Layer Water section이 없다. 바뀌면 변경
+    // 행이 된다.
+    bool HasDistanceFieldMaterials(uint32 row) const noexcept {
+        return rows_[row].distanceField;
+    }
+
+    // 머티리얼 구성이 Polyte로 그릴 수 있는가다(Docs/Design/Polyte 1.3절 5). 바뀌면 변경 행이 된다.
+    PolyteMaterials PolyteMaterialsOf(uint32 row) const noexcept {
+        return rows_[row].polyte;
+    }
+
+    // 머티리얼을 기다리는(Wait) section이 있는가다.
+    bool HasWaitingSections(uint32 row) const noexcept {
+        return rows_[row].waiting != 0;
+    }
+
+    // 행의 모습을 정하는 머티리얼의 배정·판정·렌더 상태를 다시 본 횟수다. 값이 바뀌었으면 찍어 둔
+    // 표면(Radia surface cache — 37.5f절)을 다시 찍는다.
+    uint64 MaterialStamp(uint32 row) const noexcept {
+        return rows_[row].materialStamp;
+    }
+
+    // 그리기 거리와 WPO 끄기 거리의 배율이다(SetViewDistanceScale).
+    double ViewDistanceScale() const noexcept {
+        return viewDistanceScale_;
     }
 
     // WPO 끄기 거리 × 배율의 제곱(cm²)이다. 0이면 끄기 거리가 없다.
@@ -298,11 +361,15 @@ public:
         return rows_[row].items.View();
     }
 
-    // HZB occlusion 판정에서 빼는가다(53.5절 — UE CanBeOccluded): 변위 한도가 없는 WPO가 켜져
-    // 있거나(bounds 밖으로 움직일 수 있다) custom depth를 그린다.
+    // 변위 한도가 없는 WPO가 켜져 있는가다. bounds 밖으로 움직일 수 있어 bounds로 버리지 못한다.
+    bool HasUnboundedWorldOffset(uint32 row) const noexcept {
+        return rows_[row].worldOffsetActive && rows_[row].worldOffsetExtent <= 0.0f;
+    }
+
+    // HZB occlusion 판정에서 빼는가다(53.5절 — UE CanBeOccluded): bounds를 믿을 수 없거나 custom
+    // depth를 그린다.
     bool OcclusionExempt(uint32 row) const noexcept {
-        return (rows_[row].worldOffsetActive && rows_[row].worldOffsetExtent <= 0.0f) ||
-               customDepth_[row].enabled;
+        return HasUnboundedWorldOffset(row) || customDepth_[row].enabled;
     }
 
     // section 순 머티리얼과 판정이다.
@@ -313,6 +380,21 @@ public:
     Span<const SectionState> SectionStates(uint32 row) const noexcept {
         return rows_[row].states.View();
     }
+
+    // Particles 행 하나의 이번 프레임 그리기다(53.13절 FU13). items의 section은 입자 그리기 번호다.
+    struct ParticleRowDraws {
+        uint32 row = 0;
+        Span<const DrawItemKey> items;
+        // 켜진 WPO 머티리얼이 있는가와 최대 변위(cm, 0이면 제한 없음)다.
+        bool worldOffsetActive = false;
+        float worldOffsetExtent = 0.0f;
+    };
+
+    // Particles 행들의 이번 프레임 그리기를 바꾼다(ApplyInstanceChanges·RebuildRowsUsing 뒤, GPU
+    // Scene 갱신 앞에 부른다). draws에 없는 입자 행은 항목이 비고 그리지 않는다. 행은 살아 있는
+    // Particles 행이고 한 번씩만 나온다. 켜진 WPO나 변위가 바뀐 행은 변경 행이 된다. 오류: 할당
+    // 실패.
+    Result<void> SetParticleDraws(Span<const ParticleRowDraws> draws, uint64 frame) noexcept;
 
     // 지금 대체가 필요한데 기본 머티리얼이 없는 section 수다(23.6절 — 렌더러가 Fatal).
     uint64 MissingDefaultSections() const noexcept {
@@ -348,6 +430,16 @@ public:
     Span<const uint32> RemovedRows() const noexcept {
         return removedRows_.View();
     }
+
+    // section 머티리얼이나 그리기 항목, BasePassDrawState가 바뀐 행과 지운 행이다(중복 없음, 순서는
+    // 정하지 않는다).
+    // ClearChangedSectionRows까지 여러 적용에 걸쳐 쌓인다(Polyte 섹션 상태 표 — Docs/Design/Polyte
+    // 6.3절).
+    Span<const uint32> ChangedSectionRows() const noexcept {
+        return changedSectionRows_.View();
+    }
+
+    void ClearChangedSectionRows() noexcept;
 
     // 성공한 적용 수다(장면의 프레임 번호 — ViewHistory의 "직전 프레임" 판정, 22.4절 개정 24).
     uint64 ApplyCount() const noexcept {
@@ -446,13 +538,19 @@ private:
     void MarkDirty(uint32 row, uint64 frame) noexcept;
     // 모양 변경 프레임을 적고 변경 행으로 둔다.
     void MarkShapeDirty(uint32 row, uint64 frame) noexcept;
-    void UpdateWorldState(uint32 row, const RenderMeshTable& meshes) noexcept;
+    void UpdateWorldState(uint32 row) noexcept;
     // meshBounds_에 WPO 최대 변위를 더해 worldBounds_를 정한다(UE PadBounds).
     void UpdatePaddedBounds(uint32 row) noexcept;
     // section 판정과 그리기 항목을 다시 만든다. 켜진 WPO나 최대 변위가 바뀌었으면 참이다(GPU Scene
     // 항목과 bounds가 바뀐다 — 53.5절).
     bool RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept;
+    void MarkSectionsChanged(uint32 row) noexcept;
     void RemoveRow(uint32 row, RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
+
+    // 인스턴스 추가의 종류·메시·section 머티리얼 검사다(위반이면 이유 — 통과면 nullptr).
+    static const char* AddKindViolation(const RenderInstanceDesc& desc,
+                                        const RenderMeshTable& meshes,
+                                        const RenderMaterialTable& materials) noexcept;
 
     // 구운 정적 조명 값 검사다(위반이면 이유 — 통과면 nullptr).
     const char* AddStaticLightingViolation(const RenderInstanceDesc& desc,
@@ -476,6 +574,13 @@ private:
         // 켜진 WPO 머티리얼이 있는가와 그 최대 변위(cm, 0이면 제한 없음 — 53.5절)다.
         bool worldOffsetActive = false;
         float worldOffsetExtent = 0.0f;
+        // 화소 애니메이션 머티리얼의 불투명 section이 있는가다(54.1절 5).
+        bool pixelAnimation = false;
+        // 거리장에 넣을 수 있는 머티리얼 구성인가다(37.5b절 1).
+        bool distanceField = false;
+        PolyteMaterials polyte = PolyteMaterials::Unsupported;
+        // 판정을 다시 만든 횟수다(행을 다시 써도 이어 센다).
+        uint64 materialStamp = 0;
     };
 
     // 행 하나의 skin pose다(38.5a절 RS12a — skinned 인스턴스만 채운다).
@@ -536,6 +641,7 @@ private:
     Array<uint32> generation_;
     Array<bool> alive_;
     Array<RenderMeshId> mesh_;
+    Array<RenderLocalBounds> localBounds_;
     Array<Mat4d> localToWorld_;
     Array<Mat4d> previousLocalToWorld_;
     Array<Vec3d> actorWorldPosition_;
@@ -544,14 +650,19 @@ private:
     Array<RenderCustomDepthDesc> customDepth_;
     Array<RenderStaticLightingDesc> staticLighting_;
     Array<DrawDistanceRange> drawDistance_;
+    Array<float> distanceFieldSelfShadowBias_;
     Array<bool> evaluateWorldOffset_;
     Array<bool> worldOffsetWritesVelocity_;
     Array<double> worldOffsetDisableDistance_;
+    Array<int32> sortPriority_;
+    Array<float> sortDistanceOffset_;
     // WPO 변위를 더하기 전의 world bounds다.
     Array<BoxSphereBounds<double>> meshBounds_;
     Array<BoxSphereBounds<double>> worldBounds_;
     // 다음 적용이 변경 행으로 둘 행이다(적용 밖에서 바뀐 행).
     Array<bool> dirtyPending_;
+    // changedSectionRows_에 이미 있는가다.
+    Array<bool> sectionsChanged_;
     Array<bool> negativeDeterminant_;
     Array<uint64> dirtyFrame_;
     Array<uint64> shapeFrame_;
@@ -568,8 +679,11 @@ private:
     Array<Vec3> clothScratchValues_;
     Array<uint32> dirtyRows_;
     Array<uint32> removedRows_;
+    Array<uint32> changedSectionRows_;
     Array<uint32> movedThisFrame_;
     Array<uint32> movedLastFrame_;
+    // 항목이 있는 Particles 행이다(다음 SetParticleDraws가 비운다).
+    Array<uint32> particleDrawRows_;
     RenderLightTable lights_;
     ReflectionCaptureTable captures_;
     RenderDecalTable decals_;

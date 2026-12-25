@@ -68,12 +68,25 @@ enum class MeshPass : uint8 {
     // 하늘 메시(53.2절 FU2 — UE EMeshPass::SkyPass, isSky section만)다. base pass 셰이더로 base
     // pass의 마지막에 그리고 깊이는 시험만 한다. depth·velocity·base·그림자 항목이 없다.
     Sky = 18,
-    // 머티리얼 velocity(53.5절 FU5 — 마스크·WPO·PDO section, VelocityMaterialVertex·
-    // VelocityMaterialPixel)다. 움직인 행과 켜진 WPO가 있는 행만 그린다.
-    MaterialVelocity = 19
+    // 머티리얼 velocity(53.5절 FU5 — 마스크·WPO·PDO·temporal 반응성 section,
+    // VelocityMaterialVertex· VelocityMaterialPixel)다. 움직인 행과 켜진 WPO·화소 표시가 있는 행만
+    // 그린다.
+    MaterialVelocity = 19,
+    // 반투명 velocity(54.6절 TS5a — 머티리얼이 켠 반투명 section만, UE
+    // EMeshPass::TranslucentVelocity)다. 반투명 뒤에 깊이와 velocity를 함께 쓰고 서 있어도 그린다.
+    TranslucentVelocity = 20,
+    // motion vector offset을 내는 불투명·Masked section(54.7절 TS5b)이다. MaterialVelocity 대신
+    // 그리고 velocity와 offset 텍스처를 함께 쓴다. 서 있어도 그린다.
+    MotionVectorOffset = 21,
+    // Radia 카드 캡처(37.5g절 — 항목이 없는 그리기 전용 pass: 카드 주인 행의 BasePass 항목을 카드
+    // 카메라마다 RadiaCardCaptureVertex·RadiaCardCapturePixel로 그린다, UE LumenCardCapture)다.
+    RadiaCardCapture = 22,
+    // 앞층 반사의 표면(37.5r절 RD9c — 표면 조명을 받는 반투명 section만, UE
+    // EMeshPass::LumenFrontLayerTranslucencyGBuffer)이다. 깊이를 쓰며 맨 앞의 표면만 남긴다.
+    RadiaFrontLayer = 23
 };
 
-inline constexpr uint32 MeshPassCount = 20;
+inline constexpr uint32 MeshPassCount = 24;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;
@@ -84,7 +97,8 @@ struct DrawItemKey {
     // 머티리얼을 묶는 pass(MaterialDepth·MaterialVelocity·BasePass)의 section 머티리얼이다. 위치
     // 전용 pass는 null이라 머티리얼이 달라도 같은 묶음이 된다.
     RenderMaterialId material;
-    // 메시 section 번호다.
+    // 메시 section 번호다. Particles 행의 항목(메시가 null)은 입자 그리기 번호(ParticleDrawTable —
+    // 53.13절 FU13)다.
     uint32 section = 0;
     // 라이트맵으로 그리는 BasePass 항목의 atlas(30.6.3절 RS7e1 — 없으면 null)다. 텍스처 묶음이
     // atlas마다 다르다.

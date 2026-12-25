@@ -1,0 +1,63 @@
+// 반사 광선의 방향을 고른다(엔진 셰이더 타입 RadiaReflectionRaysCompute — Docs/Design/Renderer 37.5o절 5.2, UE
+// LumenReflections.usf ReflectionGenerateRaysCS). 묶음 하나가 타일 하나다. 방향과 원뿔의 반각, 쏜 픽셀의 깊이를 적는다.
+#include "/Engine/Private/Math/SampleWarping.rsh"
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Math/VectorMath.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionCommon.rsh"
+#include "/Engine/Private/Shading/MicrofacetTerms.rsh"
+
+// 이보다 매끈하면 거울 방향 하나다.
+static const float RadiaReflectionMirrorRoughness = 0.001;
+// 두 번째 잡음을 읽는 자리다.
+static const uint RadiaReflectionNoiseShift = 64u;
+
+// 방향과 원뿔의 반각(라디안)이다.
+float4 ChooseRadiaReflectionRay(uint2 texel, float3 normal, float roughness, float3 towardCamera) {
+    float4 ray = float4(reflect(-towardCamera, normal), 0.0);
+    [branch] if (roughness >= RadiaReflectionMirrorRoughness) {
+        const float alpha = roughness * roughness;
+        float3 tangent;
+        float3 bitangent;
+        BuildOrthonormalBasis(normal, tangent, bitangent);
+        const float3 view = normalize(float3(dot(towardCamera, tangent), dot(towardCamera, bitangent),
+                                             max(dot(towardCamera, normal), 1.0e-3)));
+        const uint frame = RadiaProbeRoot.probeTrace.w;
+        const float2 noise = float2(BlueNoiseScalar(radiaProbeNoise, texel, frame),
+                                    BlueNoiseScalar(radiaProbeNoise, texel + RadiaReflectionNoiseShift, frame));
+        // 원판의 가장자리는 lobe의 꼬리다. 조금 잘라 잡음을 줄인다.
+        const float2 point2 = noise * float2(1.0 - RadiaProbeRoot.probeScale.w, 1.0);
+        const float3 microNormal = SampleGgxVisibleNormal(view, float2(alpha, alpha), point2);
+        const float viewDotHalf = max(dot(view, microNormal), 1.0e-4);
+        const float pdf = GgxVisibleNormalPdf(SmithG1Ggx(alpha, view.z), viewDotHalf,
+                                              DistributionGgx(alpha, microNormal.z), view.z) /
+                          (4.0 * viewDotHalf);
+        float3 local = 2.0 * viewDotHalf * microNormal - view;
+        // 표면 아래로 간 방향은 되비친다.
+        local.z = abs(local.z);
+        ray = float4(normalize(local.x * tangent + local.y * bitangent + local.z * normal),
+                     RadiaConeAngleOfPdf(pdf));
+    }
+
+    return ray;
+}
+
+[numthreads(8, 8, 1)]
+void RadiaReflectionRaysCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID) {
+    const uint2 texel = RadiaReflectionTexelOf(RadiaReflectionTilePixel(groupId), thread.xy);
+    if (RadiaReflectionTraces(texel)) {
+        const uint2 pixel = RadiaReflectionPixelOf(texel);
+        const RadiaProbeSurface surface = LoadRadiaProbeSurface(pixel);
+        const RadiaReflectionSurface material = LoadRadiaReflectionSurface(pixel, surface.normal);
+        float4 ray = float4(0.0, 0.0, 0.0, 0.0);
+        float depth = 0.0;
+        if (surface.valid && RadiaReflectionFade(material) > 0.0) {
+            // 추적하는 반사는 맨 위 층의 것이다(clear coat는 coat의 법선과 거칠기).
+            ray = ChooseRadiaReflectionRay(texel, surface.normal, material.topRoughness,
+                                           RadiaTowardCamera(surface.position));
+            depth = surface.depth;
+        }
+
+        radiaReflectionRaysTarget[texel] = ray;
+        radiaReflectionRayDepthTarget[texel] = depth;
+    }
+}

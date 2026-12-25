@@ -16,6 +16,8 @@
 //   STATIC_MESH_LIGHTMAP_TEXCOORD  1이면 라이트맵 UV 채널이 든 UV 쌍(location 12)을 더 읽는다(30.6.3절 RS7e1).
 //   STATIC_MESH_CLOTH          1이면(SKINNED와 함께, MORPH 없이) 정점 번호를 더하고 skin 결과를 천 결과와 섞는다
 //                              (SkinnedMeshCloth — 38.5e절 RS12e).
+//   STATIC_MESH_POLYTE         1이면 픽셀 셰이더가 page에서 푼 정점을 넣는다(Polyte — Docs/Design/Polyte 6.2.3절).
+//                              instance 번호는 GPU Scene 행 그대로다.
 #pragma once
 
 #ifndef STATIC_MESH_SKINNED
@@ -36,6 +38,10 @@
 
 #if STATIC_MESH_LIGHTMAP_TEXCOORD && (STATIC_MESH_POSITION_ONLY || STATIC_MESH_SKINNED)
 #error "STATIC_MESH_LIGHTMAP_TEXCOORD needs the full StaticMesh vertex input"
+#endif
+
+#ifndef STATIC_MESH_POLYTE
+#define STATIC_MESH_POLYTE 0
 #endif
 
 #if STATIC_MESH_MORPH && !STATIC_MESH_SKINNED
@@ -109,7 +115,11 @@ struct VertexInputAttributes {
 // 그리기 instance의 GPU Scene 행이다(Renderer 45.2.9절 — 정점 입력 계약: 메시는 instance 번호 목록,
 // 지형은 레코드에서 읽는다).
 uint GetVertexInputInstanceIndex(uint instanceId) {
+#if STATIC_MESH_POLYTE
+    return instanceId;
+#else
     return GpuSceneInstanceIndex(instanceId);
+#endif
 }
 
 // local 위치(cm)다(skinned는 현재 pose로 skin한 값).
@@ -148,7 +158,12 @@ float2 GetVertexInputTexCoord(VertexInputAttributes input, uint channel) {
 #if STATIC_MESH_TEXCOORD_PAIRS == 0
     return float2(0.0, 0.0);
 #else
+#if STATIC_MESH_POLYTE
+    // 메시의 UV 수로 막는 일은 page를 풀 때 했다(LoadPolyteUv).
+    const uint clamped = channel;
+#else
     const uint clamped = min(channel, max(MeshDraw.texCoordCount, 1u) - 1u);
+#endif
     float4 pair = input.texCoords0;
 #if STATIC_MESH_TEXCOORD_PAIRS > 1
     pair = clamped >= 2u ? input.texCoords1 : pair;

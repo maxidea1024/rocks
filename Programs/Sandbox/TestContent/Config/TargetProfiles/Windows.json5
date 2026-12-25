@@ -9,5 +9,7 @@
     "D3D11": {"formats": ["D3D11_SM5"]},
     "Vulkan": {"formats": ["VULKAN_SM5"]},
     "OpenGL": {"formats": ["GLES31_PC"]}
-  }
+  },
+  // Every static mesh gets a distance field, which the Radia stages need (Docs/Design/Renderer 37.5a).
+  "meshDistanceFields": {"generate": true}
 }

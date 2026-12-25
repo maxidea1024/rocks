@@ -23,9 +23,13 @@
 //   float2 VertexInputGetLightmapUv(VertexInputVaryings)  (STATIC_LIGHTING_POLICY가 라이트맵인 base pass만 —
 //                              Renderer 30.6.3절 RS7e1, 이 정점 입력에만 있다)
 //   void VertexInputFinishMaterialInputs(inout MaterialInputs)  (EvaluateMaterialNormal → 반사 벡터)
+//
+// STATIC_MESH_PARTICLE이 1이면 mesh 입자다(PlumeMesh — Renderer 53.13c절 FU13c). instance 번호는 입자이고, 메시 →
+// 월드 변환은 입자마다 만든 값(MaterialPassParticle.transform)이다. 물체는 레코드가 정한 GPU Scene 행 하나다.
+// STATIC_MESH_POLYTE가 1이면 픽셀 셰이더가 정점 셋을 이 함수들로 계산해 스스로 보간한다(PolyteVertexInput.rsh).
+// 첫 include(VERTEX_INPUT_DECLARE_SUPPLY)는 공급 기능만 정한다 — 이 정점 입력은 더하는 기능이 없다(53.13절 4.2).
+#if !defined(VERTEX_INPUT_DECLARE_SUPPLY)
 #pragma once
-
-#include "/Engine/Shared/ViewFlagDefinitions.h"
 
 #if !defined(VERTEX_INPUT_POSITION_ONLY) || !defined(VERTEX_INPUT_MATERIAL_PASS)
 #error "VERTEX_INPUT_POSITION_ONLY and VERTEX_INPUT_MATERIAL_PASS must be defined before the vertex input"
@@ -35,8 +39,19 @@
 #error "a material pass cannot use the position-only vertex input"
 #endif
 
+#ifndef STATIC_MESH_PARTICLE
+#define STATIC_MESH_PARTICLE 0
+#endif
+
+#ifndef STATIC_MESH_POLYTE
+#define STATIC_MESH_POLYTE 0
+#endif
+
 #define STATIC_MESH_POSITION_ONLY VERTEX_INPUT_POSITION_ONLY
-#if VERTEX_INPUT_MATERIAL_PASS
+#if VERTEX_INPUT_MATERIAL_PASS && STATIC_MESH_PARTICLE && MATERIAL_NUM_TEXCOORDS == 0
+// SubUV가 메시 UV 채널 0을 읽으므로 한 쌍은 늘 읽는다.
+#define STATIC_MESH_TEXCOORD_PAIRS 1
+#elif VERTEX_INPUT_MATERIAL_PASS
 // 머티리얼이 읽는 UV 채널 수의 쌍(생성 원문 — 21.5절).
 #define STATIC_MESH_TEXCOORD_PAIRS ((MATERIAL_NUM_TEXCOORDS + 1) / 2)
 #elif !VERTEX_INPUT_POSITION_ONLY
@@ -45,7 +60,7 @@
 
 #include "/Engine/Shared/StaticLightingPolicy.h"
 #if VERTEX_INPUT_MATERIAL_PASS && defined(STATIC_LIGHTING_POLICY)
-#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP && !STATIC_MESH_PARTICLE
 #define STATIC_MESH_LIGHTMAP_TEXCOORD 1
 #endif
 #endif
@@ -97,14 +112,19 @@ static const float VertexInputPassScalarDefault = 1.0;
 struct VertexInputVaryings {
     // clip 위치(jitter 포함)다. precise다(21.3절 위치 불변 — SPIR-V 경로는 Invariant 장식, 7.2절 8항).
     precise float4 position : SV_Position;
+#if STATIC_MESH_PARTICLE
+    // 카메라 상대 위치(WPO 포함)와 메시 UV0의 u다. v는 tangentToWorld2.w다(SubUV — Renderer 53.13c절 5.2).
+    float4 translatedWorldPosition : TEXCOORD0;
+#else
     // 카메라 상대 위치(WPO 포함)다.
     float3 translatedWorldPosition : TEXCOORD0;
+#endif
     // T′와 N′·부호(w)다(UE TangentToWorld0·2). tangentToWorld0.w는 pass 전용 값 한 칸이다(TEXCOORD0–15가
     // 모두 차 있어 남는 성분에 싣는다 — 기본 1, 반투명·물 pass는 정점 구름 그림자, Renderer 44.5d절 VC4b3b).
     float4 tangentToWorld0 : TEXCOORD1;
     float4 tangentToWorld2 : TEXCOORD2;
     float4 vertexColor : TEXCOORD3;
-    // GPU Scene 인스턴스 번호(픽셀 PRIMITIVE 값)다.
+    // GPU Scene 인스턴스 번호(픽셀 PRIMITIVE 값)다. mesh 입자는 입자 번호와 기저 부호 bit(ParticleMeshNegativeBasisBit)다.
     nointerpolation uint instanceIndex : TEXCOORD4;
 #if MATERIAL_USES_WPO
     // WPO 전 위치다(NoShaderOffsets 값 — WPO가 없으면 위 위치와 같아 보내지 않는다).
@@ -179,19 +199,41 @@ struct VertexInputIntermediates {
     StaticMeshTangentBasis basis;
 };
 
+// 메시 local → world 변환이다. mesh 입자가 아니면 물체의 변환이다.
+GpuSceneInstance StaticMeshTransform(VertexInputIntermediates intermediates) {
+#if STATIC_MESH_PARTICLE
+    return MaterialPassParticle.transform;
+#else
+    return intermediates.instance;
+#endif
+}
+
 VertexInputIntermediates VertexInputGetIntermediates(VertexInputAttributes input, uint instanceId) {
     VertexInputIntermediates intermediates;
+#if STATIC_MESH_PARTICLE
+    intermediates.instanceIndex = ParticleInstanceIndex(instanceId);
+    intermediates.instance = LoadGpuSceneInstance(ParticleGpuSceneRow());
+    MaterialPassInstance = intermediates.instance;
+    LoadMaterialPassParticle(intermediates.instanceIndex);
+#else
     intermediates.instanceIndex = GetVertexInputInstanceIndex(instanceId);
     intermediates.instance = LoadGpuSceneInstance(intermediates.instanceIndex);
+#endif
     intermediates.localPosition = GetVertexInputLocalPosition(input);
     intermediates.previousLocalPosition = GetVertexInputPreviousLocalPosition(input);
     intermediates.translatedWorldPosition =
-        GpuSceneTranslatedWorldPosition(intermediates.instance, intermediates.localPosition);
+        GpuSceneTranslatedWorldPosition(StaticMeshTransform(intermediates), intermediates.localPosition);
     intermediates.previousTranslatedWorldPosition =
-        GpuScenePreviousTranslatedWorldPosition(intermediates.instance, intermediates.previousLocalPosition);
+        GpuScenePreviousTranslatedWorldPosition(StaticMeshTransform(intermediates),
+                                                intermediates.previousLocalPosition);
+#if STATIC_MESH_PARTICLE
+    // 입자 배율이 0인 축이 있어도 법선이 남게 배율을 뺀 축을 쓴다(UE LocalToWorldNoScale).
+    const float3x3 basisAxes = MaterialPassParticle.axesToWorld;
+#else
+    const float3x3 basisAxes = GpuSceneLocalToWorldLinear(intermediates.instance);
+#endif
     intermediates.basis =
-        GetVertexInputTangentBasis(input, GpuSceneLocalToWorldLinear(intermediates.instance),
-                                   GpuSceneDeterminantSign(intermediates.instance));
+        GetVertexInputTangentBasis(input, basisAxes, GpuSceneDeterminantSign(StaticMeshTransform(intermediates)));
     return intermediates;
 }
 
@@ -209,11 +251,12 @@ MaterialVertexInputs VertexInputGetMaterialVertexInputs(VertexInputAttributes in
     }
 
     const GpuSceneInstance instance = intermediates.instance;
-    const float3 relative = GpuSceneRelativePosition(instance.localToRelative0, instance.localToRelative1,
-                                                     instance.localToRelative2, intermediates.localPosition);
+    const GpuSceneInstance transform = StaticMeshTransform(intermediates);
+    const float3 relative = GpuSceneRelativePosition(transform.localToRelative0, transform.localToRelative1,
+                                                     transform.localToRelative2, intermediates.localPosition);
     const float3 previousRelative =
-        GpuSceneRelativePosition(instance.previousLocalToRelative0, instance.previousLocalToRelative1,
-                                 instance.previousLocalToRelative2, intermediates.previousLocalPosition);
+        GpuSceneRelativePosition(transform.previousLocalToRelative0, transform.previousLocalToRelative1,
+                                 transform.previousLocalToRelative2, intermediates.previousLocalPosition);
     const float3 previousActor = GpuScenePreviousActorRelative(instance);
 
     MaterialVertexInputs inputs = (MaterialVertexInputs)0;
@@ -230,13 +273,24 @@ MaterialVertexInputs VertexInputGetMaterialVertexInputs(VertexInputAttributes in
                                                      intermediates.basis.sign);
     inputs.translatedWorldPosition = intermediates.translatedWorldPosition;
     inputs.previousTranslatedWorldPosition = intermediates.previousTranslatedWorldPosition;
-    inputs.worldPosition = MaterialPassDoubleFromParts(instance.positionHigh, relative);
-    inputs.previousWorldPosition = MaterialPassDoubleFromParts(instance.previousPositionHigh, previousRelative);
+    inputs.worldPosition = MaterialPassDoubleFromParts(transform.positionHigh, relative);
+    inputs.previousWorldPosition = MaterialPassDoubleFromParts(transform.previousPositionHigh, previousRelative);
     inputs.worldPositionNoShaderOffsets = inputs.worldPosition;
     inputs.localPosition = intermediates.localPosition;
     inputs.previousLocalPosition = intermediates.previousLocalPosition;
+#if STATIC_MESH_PARTICLE
+    MaterialPassLocalSpace = transform;
+    const float4 subUvs = MaterialPassParticleMeshSubUvs(GetVertexInputTexCoord(input, 0u));
+    MATERIAL_PASS_FILL_PARTICLE_FIELDS(inputs, MaterialPassParticleColorValue(), subUvs);
+    inputs.previousParticlePositionTranslated = MaterialPassPreviousParticleCenter();
+    inputs.primitivePosition =
+        MaterialPassTranslatedWorldPositionToLocal(instance, intermediates.translatedWorldPosition);
+    inputs.previousPrimitivePosition =
+        MaterialPassPreviousTranslatedWorldPositionToLocal(instance, intermediates.previousTranslatedWorldPosition);
+#else
     inputs.primitivePosition = intermediates.localPosition;
     inputs.previousPrimitivePosition = intermediates.previousLocalPosition;
+#endif
     inputs.screenPosition = GpuSceneClipPosition(intermediates.translatedWorldPosition);
     return inputs;
 }
@@ -247,11 +301,19 @@ VertexInputVaryings VertexInputGetVaryings(VertexInputAttributes input, VertexIn
                                            float4 clipPosition) {
     VertexInputVaryings varyings = (VertexInputVaryings)0;
     varyings.position = clipPosition;
-    varyings.translatedWorldPosition = translatedWorldPosition;
     varyings.tangentToWorld0 = float4(intermediates.basis.tangent, VertexInputPassScalarDefault);
+#if STATIC_MESH_PARTICLE
+    const float2 uv0 = GetVertexInputTexCoord(input, 0u);
+    varyings.translatedWorldPosition = float4(translatedWorldPosition, uv0.x);
+    varyings.tangentToWorld2 = float4(intermediates.basis.normal, uv0.y);
+    varyings.instanceIndex =
+        intermediates.instanceIndex | (intermediates.basis.sign < 0.0 ? ParticleMeshNegativeBasisBit : 0u);
+#else
+    varyings.translatedWorldPosition = translatedWorldPosition;
     varyings.tangentToWorld2 = float4(intermediates.basis.normal, intermediates.basis.sign);
-    varyings.vertexColor = GetVertexInputColor(input);
     varyings.instanceIndex = intermediates.instanceIndex;
+#endif
+    varyings.vertexColor = GetVertexInputColor(input);
 #if MATERIAL_USES_WPO
     varyings.translatedWorldPositionNoOffsets = intermediates.translatedWorldPosition;
 #endif
@@ -309,15 +371,84 @@ float3 VertexInputGetPreviousPosition(VertexInputVaryings varyings) {
 }
 #endif
 
-// 이 화소가 속한 인스턴스의 GPU Scene 번호다.
+#if STATIC_MESH_POLYTE
+// 정점 셋의 값을 무게(합 1)로 보간한다. position은 호출자가 채운다.
+VertexInputVaryings VertexInputInterpolate(VertexInputVaryings vertices[3], float3 weights) {
+    VertexInputVaryings varyings = vertices[0];
+#define STATIC_MESH_INTERPOLATE(member)                                                                                \
+    varyings.member =                                                                                                  \
+        vertices[0].member * weights.x + vertices[1].member * weights.y + vertices[2].member * weights.z
+    STATIC_MESH_INTERPOLATE(translatedWorldPosition);
+    STATIC_MESH_INTERPOLATE(tangentToWorld0);
+    STATIC_MESH_INTERPOLATE(tangentToWorld2);
+    STATIC_MESH_INTERPOLATE(vertexColor);
+#if MATERIAL_USES_WPO
+    STATIC_MESH_INTERPOLATE(translatedWorldPositionNoOffsets);
+#endif
+#if STATIC_MESH_PREVIOUS_POSITION_SLOT
+    STATIC_MESH_INTERPOLATE(previousTranslatedWorldPosition);
+#endif
+#if STATIC_MESH_CUSTOMIZED_UV_PAIRS > 0
+    STATIC_MESH_INTERPOLATE(texCoords0);
+#endif
+#if STATIC_MESH_CUSTOMIZED_UV_PAIRS > 1
+    STATIC_MESH_INTERPOLATE(texCoords1);
+#endif
+#if STATIC_MESH_CUSTOMIZED_UV_PAIRS > 2
+    STATIC_MESH_INTERPOLATE(texCoords2);
+#endif
+#if STATIC_MESH_CUSTOMIZED_UV_PAIRS > 3
+    STATIC_MESH_INTERPOLATE(texCoords3);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 0
+    STATIC_MESH_INTERPOLATE(interpolant0);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 1
+    STATIC_MESH_INTERPOLATE(interpolant1);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 2
+    STATIC_MESH_INTERPOLATE(interpolant2);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 3
+    STATIC_MESH_INTERPOLATE(interpolant3);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 4
+    STATIC_MESH_INTERPOLATE(interpolant4);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 5
+    STATIC_MESH_INTERPOLATE(interpolant5);
+#endif
+#undef STATIC_MESH_INTERPOLATE
+    return varyings;
+}
+#endif
+
+// 그리는 물체의 GPU Scene 행이다(pass가 varyings.instanceIndex 대신 부른다).
 uint VertexInputGetInstanceIndex(VertexInputVaryings varyings) {
+#if STATIC_MESH_PARTICLE
+    return ParticleGpuSceneRow();
+#else
     return varyings.instanceIndex;
+#endif
+}
+
+// 래스터할 위치와 정점 조명을 구할 위치다(sprite 정점 입력만 다르다 — 53.13절).
+float3 VertexInputGetRasterPosition(VertexInputIntermediates intermediates, float3 translatedWorldPosition) {
+    return translatedWorldPosition;
+}
+
+float3 VertexInputGetVertexLightingPosition(VertexInputVaryings varyings) {
+    return varyings.translatedWorldPosition.xyz;
 }
 
 // 픽셀 문맥 구조체를 채우고 공급 상태(인스턴스·CustomizedUv)를 둔다(21.6.1절). pixelNormal·
 // reflectionVector는 pass가 EvaluateMaterialNormal 뒤에 채운다(21.9절 호출 계약).
 MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool isFrontFace) {
     MaterialPassInstance = LoadGpuSceneInstance(VertexInputGetInstanceIndex(varyings));
+#if STATIC_MESH_PARTICLE
+    LoadMaterialPassParticle(varyings.instanceIndex & ~ParticleMeshNegativeBasisBit);
+    MaterialPassLocalSpace = MaterialPassInstance;
+#endif
     [unroll] for (uint channel = 0; channel < MATERIAL_MAX_TEXCOORDS; ++channel) {
         MaterialPassTexCoords[channel] = float2(0.0, 0.0);
     }
@@ -339,28 +470,34 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
     MaterialPassTexCoords[7] = varyings.texCoords3.zw;
 #endif
 
-    const float3 translated = varyings.translatedWorldPosition;
+    const float3 translated = varyings.translatedWorldPosition.xyz;
 #if MATERIAL_USES_WPO
     const float3 translatedNoOffsets = varyings.translatedWorldPositionNoOffsets;
 #else
     const float3 translatedNoOffsets = translated;
 #endif
+#if STATIC_MESH_PARTICLE
+    const float tangentSign = (varyings.instanceIndex & ParticleMeshNegativeBasisBit) != 0u ? -1.0 : 1.0;
+#else
     const float tangentSign = varyings.tangentToWorld2.w;
+#endif
 
     MaterialInputs inputs = (MaterialInputs)0;
     MATERIAL_PASS_FILL_VIEW_FIELDS(inputs);
     MATERIAL_PASS_FILL_PRIMITIVE_FIELDS(inputs);
+#if STATIC_MESH_PARTICLE
+    const float4 subUvs =
+        MaterialPassParticleMeshSubUvs(float2(varyings.translatedWorldPosition.w, varyings.tangentToWorld2.w));
+    MATERIAL_PASS_FILL_PARTICLE_FIELDS(inputs, MaterialPassParticleColorValue(), subUvs);
+#endif
     inputs.svPosition = varyings.position;
     inputs.screenPosition = GpuSceneClipPosition(translated);
     // 표면에서 카메라로 향하는 방향이다(UE MaterialTemplate.ush:4702 — 직교면 −viewForward).
     const float3 viewForward =
         float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
     inputs.cameraVector = MaterialPassIsOrthographicView() ? -viewForward : normalize(-translated);
-    // 양면 머티리얼만 facing·view culling 부호·행렬식 부호를 곱한다(UE :4713–4728).
 #if MATERIAL_TWO_SIDED
-    inputs.twoSidedSign = (isFrontFace ? 1.0 : -1.0) *
-                          ((viewFlags & VIEW_FLAG_MIRRORED) != 0u ? -1.0 : 1.0) *
-                          GpuSceneDeterminantSign(MaterialPassInstance);
+    inputs.twoSidedSign = MaterialPassTwoSidedSign(isFrontFace);
 #else
     inputs.twoSidedSign = 1.0;
 #endif
@@ -375,10 +512,18 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
     inputs.translatedWorldPositionNoShaderOffsets = translatedNoOffsets;
     inputs.worldPositionNoShaderOffsets =
         MaterialPassDoubleFromParts(cameraPositionHigh, cameraPositionLow + translatedNoOffsets);
-    inputs.localPosition = MaterialPassTranslatedWorldPositionToLocal(translated);
-    inputs.localPositionNoShaderOffsets = MaterialPassTranslatedWorldPositionToLocal(translatedNoOffsets);
+    // local 위치는 메시 정점의 공간(mesh 입자는 입자), primitive 위치는 물체 공간이다.
+    inputs.localPosition = MaterialPassTranslatedWorldPositionToLocal(MaterialPassInstanceSpace, translated);
+    inputs.localPositionNoShaderOffsets =
+        MaterialPassTranslatedWorldPositionToLocal(MaterialPassInstanceSpace, translatedNoOffsets);
+#if STATIC_MESH_PARTICLE
+    inputs.primitivePosition = MaterialPassTranslatedWorldPositionToLocal(MaterialPassInstance, translated);
+    inputs.primitivePositionNoShaderOffsets =
+        MaterialPassTranslatedWorldPositionToLocal(MaterialPassInstance, translatedNoOffsets);
+#else
     inputs.primitivePosition = inputs.localPosition;
     inputs.primitivePositionNoShaderOffsets = inputs.localPositionNoShaderOffsets;
+#endif
 #if MATERIAL_NUM_INTERPOLANT_VECTORS > 0
     inputs.interpolants[0] = varyings.interpolant0;
 #endif
@@ -400,8 +545,12 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
     return inputs;
 }
 
-// 픽셀 노멀과 반사 벡터를 채운다(21.9절 호출 계약 — 노멀 먼저, UE CalcPixelMaterialInputs 순서와
-// ReflectionAboutCustomWorldNormal — MaterialTemplate.ush:4383).
+// 픽셀 노멀에 비친 시선이다(UE ReflectionAboutCustomWorldNormal — MaterialTemplate.ush:4383).
+float3 VertexInputReflectionVector(MaterialInputs inputs) {
+    return -inputs.cameraVector + inputs.pixelNormal * dot(inputs.pixelNormal, inputs.cameraVector) * 2.0;
+}
+
+// 픽셀 노멀과 반사 벡터를 채운다(21.9절 호출 계약 — 노멀 먼저, UE CalcPixelMaterialInputs 순서).
 void VertexInputFinishMaterialInputs(inout MaterialInputs inputs) {
     inputs.pixelNormal = EvaluateMaterialNormal(inputs);
     // Lighting Only·Reflections 보기 모드는 머티리얼 법선 대신 정점 법선이다(42.5b절 RN6b — UE 법선 재정의
@@ -410,8 +559,8 @@ void VertexInputFinishMaterialInputs(inout MaterialInputs inputs) {
         inputs.pixelNormal = normalize(inputs.tangentToWorld[2]) * inputs.twoSidedSign;
     }
 
-    inputs.reflectionVector =
-        -inputs.cameraVector + inputs.pixelNormal * dot(inputs.pixelNormal, inputs.cameraVector) * 2.0;
+    inputs.reflectionVector = VertexInputReflectionVector(inputs);
 }
 
+#endif
 #endif

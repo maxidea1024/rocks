@@ -42,6 +42,12 @@ Result<ContentHash> ComputeStaticMeshBakeShapeKey(ObjectRegistry& registry,
             !written) {
             return Result<ContentHash>::Failure(written.Error());
         }
+
+        // 축소하는 LOD만 쓴다. 축소가 없는 메시의 키는 축소기가 생기기 전과 같아 이미 구운 결과를
+        // 버리지 않는다.
+        if (input.reduces) {
+            mesh_cook::WriteReductionKey(writer, input);
+        }
     }
 
     return writer.Finish();

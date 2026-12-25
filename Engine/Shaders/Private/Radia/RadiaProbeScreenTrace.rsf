@@ -1,0 +1,68 @@
+// probe의 광선을 화면의 깊이로 추적한다(엔진 셰이더 타입 RadiaProbeScreenTraceCompute — Docs/Design/Renderer 37.5m절 4, UE
+// LumenScreenProbeTracing.usf ScreenProbeTraceScreenTexturesCS·LumenScreenTracing.ush·HZBTracing.ush). thread 하나가 광선
+// 하나다. 맞으면 지난 프레임의 장면 색을 적고, 아니면 멈춘 거리만 적는다. 그 광선은 RadiaProbeFieldTrace가 잇는다.
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Radia/RadiaProbeSky.rsh"
+#include "/Engine/Private/Radia/RadiaProbeSurface.rsh"
+#include "/Engine/Private/Radia/RadiaScreenTrace.rsh"
+#include "/Engine/Private/Radia/RadiaWorldProbeSampling.rsh"
+
+// 화면의 속도가 이 비율(깊이 대비)을 넘으면 움직인 것이다.
+static const float RadiaProbeMovingSpeed = 0.005;
+static const float RadiaProbeMovingMinDepth = 100.0;
+
+[numthreads(64, 1, 1)]
+void RadiaProbeScreenTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint side = RadiaProbeRoot.probeTrace.x;
+    const uint number = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    const uint index = number / (side * side);
+    const uint count = min(radiaProbeCounts.Load(0u), RadiaProbeRoot.probeControl.x);
+    if (index < count) {
+        const uint slot = number % (side * side);
+        const uint2 probeAtlas = RadiaProbeAtlasOf(index);
+        const uint2 texel = probeAtlas * side + uint2(slot % side, slot / side);
+        const float4 probe = radiaProbePosition.Load(int3(int2(probeAtlas), 0));
+        RadiaProbeHit hit;
+        hit.distanceAlong = 0.0;
+        // 표면이 없는 probe의 광선은 끝난 것으로 적어 뒤 pass가 건너뛰게 한다.
+        hit.found = probe.w <= 0.0;
+        hit.moving = false;
+        float3 radiance = float3(0.0, 0.0, 0.0);
+        if (!hit.found && RadiaProbeHas(RadiaProbeFlagPreviousScene) && RadiaProbeRoot.probeControl.z != 0u) {
+            const RadiaProbeNormal facing =
+                DecodeRadiaProbeNormal(radiaProbeNormal.Load(int3(int2(probeAtlas), 0)));
+            const float3 direction = RadiaProbeRayDirection(
+                UnpackRadiaProbeRay(radiaProbeRayInfo.Load(int3(int2(texel), 0))), RadiaProbeRayOffset(probeAtlas));
+            const float2 pixel = float2(UnpackRadiaProbePair(radiaProbePixels.Load(index * 4u)));
+            // 픽셀 하나의 크기만큼 표면에서 띄운다.
+            const float2 center = viewRectMin + pixel + 0.5;
+            const float3 corner = ScreenToTranslatedWorld(center + 0.5, ConvertToDeviceZ(probe.w));
+            const float bias = 2.0 * abs(dot(corner - probe.xyz, facing.normal)) + 1.0e-4 * probe.w;
+            // world probe가 덮는 자리에서는 그것이 보지 못하는 거리까지만 추적한다.
+            const RadiaWorldProbeCoverage coverage = RadiaWorldProbeCoverageAt(probe.xyz);
+            const float maxDistance = coverage.covered ? min(RadiaProbeRoot.probeScreen.z, coverage.shortDistance)
+                                                       : RadiaProbeRoot.probeScreen.z;
+            const RadiaScreenTrace trace =
+                TraceRadiaScreen(probe.xyz + facing.normal * bias, direction, maxDistance);
+            hit.distanceAlong = trace.distanceAlong;
+            // 잎 사이의 화면 추적은 잎 자신에 걸리므로 거리장에 맡긴다.
+            if (trace.found && !LoadRadiaProbeSurface(uint2(trace.pixel)).foliage) {
+                const float2 hitScreen = viewRectMin + trace.pixel;
+                const float3 position = ScreenToTranslatedWorld(hitScreen, trace.deviceZ);
+                const float depth = ConvertFromDeviceZ(trace.deviceZ);
+                const RadiaReprojection past = ReprojectRadiaSurface(trace.pixel, position, depth);
+                const RadiaReprojection own = ReprojectRadiaSurface(pixel, probe.xyz, probe.w);
+                const float noise = BlueNoiseScalar(radiaProbeNoise, texel, RadiaProbeRoot.probeTrace.w);
+                if (ReadRadiaPreviousScene(trace.pixel, past, noise, radiance)) {
+                    hit.found = true;
+                    const float speed = abs(past.motion - own.motion) / max(probe.w, RadiaProbeMovingMinDepth);
+                    hit.moving = speed > RadiaProbeMovingSpeed;
+                    radiance += RadiaProbeSkyLeak(direction, trace.distanceAlong);
+                }
+            }
+        }
+
+        radiaProbeRadianceTarget[texel] = float4(radiance, 0.0);
+        radiaProbeHitsTarget[texel] = PackRadiaProbeHit(hit);
+    }
+}

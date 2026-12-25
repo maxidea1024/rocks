@@ -1,6 +1,11 @@
 #include <Renderer/RendererGpu.h>
 
+#include "OwnedBuffer.h"
+#include "PolyteBinDraws.h"
+#include "PostPassHelpers.h"
+#include "PowerOfTwo.h"
 #include "RendererMaterialDraw.h"
+#include "RendererParticleGeometry.h"
 #include "RendererPostMaterials.h"
 #include "RendererSimpleElements.h"
 
@@ -37,11 +42,18 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/MsaaResolve.h>
+#include <Renderer/PolyteShadowView.h>
 #include <Renderer/PostDepthOfField.h>
 #include <Renderer/PostLocalExposure.h>
 #include <Renderer/PostVisualizeColorGrading.h>
 #include <Renderer/PostVisualizeDepthOfField.h>
 #include <Renderer/PostVisualizeHdr.h>
+#include <Renderer/PostVisualizeSuperResolution.h>
+#include <Renderer/RadiaCaptureDraws.h>
+#include <Renderer/PolyteFallbackRows.h>
+#include <Renderer/PolyteRowSource.h>
+#include <Renderer/RadiaCardView.h>
+#include <Renderer/RadiaScene.h>
 #include <Renderer/RectLightLtc.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/RendererSettings.h>
@@ -50,6 +62,9 @@
 #include <Renderer/SubsurfaceSeparable.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/TranslucencyComposition.h>
+#include <RendererShaders/PolyteShaderParameters.h>
+#include <RendererShaders/PolyteShaderParameters.shaderparams.h>
+#include <RendererShaders/RadiaShaderTypes.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -64,6 +79,8 @@ static_assert(RendererVelocityNotWrittenMarker == VelocityNotWrittenMarker &&
                   RendererVelocityMaxMagnitude == VelocityMaxMagnitude &&
                   RendererVelocityMinClipW == VelocityMinClipW,
               "Renderer velocity constants must match Shared/VelocityLayout.h");
+static_assert(MeshDrawFlagPixelAnimation == MESH_DRAW_FLAG_PIXEL_ANIMATION);
+static_assert(MeshDrawFlagVelocityFromDepth == MESH_DRAW_FLAG_VELOCITY_FROM_DEPTH);
 
 namespace {
 
@@ -75,8 +92,8 @@ bool IsEditorMeshPass(MeshPass pass) noexcept {
 
 // 편집 pass의 색 형식이다(hit proxy id RGBA8, 선택 코드 R8).
 graphics::PixelFormat EditorMeshPassColorFormat(MeshPass pass) noexcept {
-    return pass == MeshPass::EditorSelection ? graphics::PixelFormat::R8Unorm
-                                             : graphics::PixelFormat::RGBA8Unorm;
+    return pass == MeshPass::EditorSelection ? RendererEditorSelectionFormat
+                                             : RendererHitProxyFormat;
 }
 
 // 위치 전용·편집 pass의 로그 이름이다.
@@ -115,8 +132,9 @@ TraceScopeName CustomDepthPassName("Renderer.CustomDepth");
 TraceScopeName TranslucentPassName("Renderer.Translucent");
 TraceScopeName SingleLayerWaterPassName("Renderer.SingleLayerWater");
 TraceScopeName SingleLayerWaterCopyPassName("Renderer.SingleLayerWaterCopy");
-TraceScopeName ForwardSsrHistoryCopyPassName("Renderer.ForwardScreenSpaceReflectionHistory");
+TraceScopeName SceneColorHistoryPassName("Renderer.SceneColorHistory");
 TraceScopeName VoxelMaterialPassName("Renderer.VoxelMaterial");
+TraceScopeName RadiaCardCapturePassName("Renderer.RadiaCardCapture");
 TraceScopeName TranslucentModulatePassName("Renderer.TranslucentModulate");
 TraceScopeName TranslucentAfterDofPassName("Renderer.TranslucentAfterDOF");
 TraceScopeName TranslucentAfterDofModulatePassName("Renderer.TranslucentAfterDOFModulate");
@@ -127,6 +145,9 @@ TraceScopeName TranslucentHoldoutPassName("Renderer.TranslucentHoldout");
 constexpr graphics::ClearColor SeparatedTranslucencyColorClear{0.0f, 0.0f, 0.0f, 1.0f};
 constexpr graphics::ClearColor SeparatedTranslucencyTransmittanceClear{1.0f, 1.0f, 1.0f, 1.0f};
 TraceScopeName DistortionPassName("Renderer.DistortionAccumulate");
+TraceScopeName MotionVectorOffsetPassName("Renderer.MotionVectorOffset");
+TraceScopeName TranslucentVelocityPassName("Renderer.TranslucentVelocity");
+TraceScopeName RadiaFrontLayerPassName("Renderer.RadiaFrontLayer");
 TraceScopeName ShadowDepthPassName("Renderer.ShadowDepth");
 TraceScopeName TranslucentShadowDepthPassName("Renderer.TranslucentShadowDepth");
 TraceScopeName ShadowCacheStaticPassName("Renderer.ShadowCacheStatic");
@@ -250,6 +271,20 @@ graphics::RasterState RasterFor(graphics::CullMode cull) noexcept {
     return raster;
 }
 
+// 모양의 정점 입력 타입이다(이름은 머티리얼 사용 대상 이름과 같다).
+const shader::ShaderTypeName& ParticleVertexInputOf(RenderParticleShape shape) noexcept {
+    switch (shape) {
+    case RenderParticleShape::Ribbon:
+        return PlumeRibbonVertexInputName;
+    case RenderParticleShape::Mesh:
+        return PlumeMeshVertexInputName;
+    case RenderParticleShape::Sprite:
+        break;
+    }
+
+    return PlumeSpriteVertexInputName;
+}
+
 // pass 실행 때 그리기 하나다. 메시 값은 그래프 arena에 복사한다(실행은 기록 뒤 — 메시 테이블이 그
 // 사이 다른 장면 적용으로 바뀌어도 된다). 머티리얼 pass는 material이 있고 정점 stream이 여럿일 수
 // 있다.
@@ -293,11 +328,26 @@ struct DrawBatch {
     // 정점 입력 레코드 위치다(MeshDrawConstants::vertexInputRecord — skinned는 skin 레코드 헤더
     // 원소 번호(38.5a절 RS12a), 지형은 지형 레코드 첫 원소(45.2.8), 정적은 0).
     uint32 vertexInputRecord = 0;
+    // GPU 간추리기 목록에 없는 그리기(입자 — 53.13절 FU13)다. 간접 인자로 바꾸지 않고, 가려진
+    // 물체를 다시 그리는 2차 depth prepass에 넣지 않는다.
+    bool direct = false;
+    // 입자 색인 목록이 없다(입자 번호 = 인스턴스 번호 — 그리기 flag).
+    bool particleIdentity = false;
+    // 화소 애니메이션 머티리얼의 velocity 그리기다(54.1절 5 — 그리기 flag).
+    bool pixelAnimation = false;
+    // velocity를 깊이로만 구하는 반투명 velocity 그리기다(54.6절 TS5a — 그리기 flag).
+    bool velocityFromDepth = false;
     // 머티리얼 없는 그리기의 상수 자리·자원 지도다(38.5a절 RS12a — skinned 위치 전용 셰이더는
     // skin 자료 때문에 정적 셰이더와 자리가 다르다). 없으면 pass 값이다.
     const SharedConstantSlotMap* slotMap = nullptr;
     const ShaderResourceMap* resourceMap = nullptr;
 };
+
+// 위치 전용 velocity 묶음은 화소 애니메이션 머티리얼만 번호를 갖는다(54.1절 5 —
+// RenderScene::RebuildDrawItems).
+bool IsPixelAnimationVelocity(const InstanceBatch& batch) noexcept {
+    return batch.pass == MeshPass::Velocity && !batch.material.IsNull();
+}
 
 // morph gather dispatch 하나다(38.5c절 RS12c — pass 람다가 값으로 잡는다).
 struct MorphGatherDispatch {
@@ -478,7 +528,10 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             (draw.castContactShadow ? MeshDrawFlagCastContactShadow : 0u) |
             (draw.alphaHoldout ? MeshDrawFlagAlphaHoldout : 0u) |
             (draw.translucentHoldoutPass ? MeshDrawFlagTranslucentHoldoutPass : 0u) |
-            (draw.selfShadowOnly ? MeshDrawFlagSelfShadowOnly : 0u);
+            (draw.selfShadowOnly ? MeshDrawFlagSelfShadowOnly : 0u) |
+            (draw.particleIdentity ? MeshDrawFlagParticleIdentity : 0u) |
+            (draw.pixelAnimation ? MeshDrawFlagPixelAnimation : 0u) |
+            (draw.velocityFromDepth ? MeshDrawFlagVelocityFromDepth : 0u);
         const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags,
                                           draw.vertexInputRecord};
         (void)commands.SetDrawConstants(
@@ -488,8 +541,12 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             streams[index] = {pass.Buffer(draw.streams[index]), draw.streamOffsets[index]};
         }
 
-        commands.SetVertexBuffers(
-            0, Span<const graphics::VertexBufferBinding>(streams, draw.streamCount));
+        // 입자는 정점 stream이 없다(SV_VertexID로 모서리를 고른다).
+        if (draw.streamCount > 0) {
+            commands.SetVertexBuffers(
+                0, Span<const graphics::VertexBufferBinding>(streams, draw.streamCount));
+        }
+
         commands.SetIndexBuffer(pass.Buffer(draw.indexBuffer), draw.indexFormat, draw.indexOffset);
         for (uint32 index = 0; index < draw.sectionCount; ++index) {
             if (draw.indirect) {
@@ -532,16 +589,6 @@ void ExecuteHzb(GraphPassContext& pass, const HzbDispatch& dispatch) noexcept {
     }
 
     commands.Dispatch(dispatch.groups.x, dispatch.groups.y, dispatch.groups.z);
-}
-
-// 2의 거듭제곱으로 올린 값이다(1 이상).
-uint32 RoundUpToPowerOfTwo(uint32 value) noexcept {
-    uint32 result = 1;
-    while (result < value) {
-        result <<= 1;
-    }
-
-    return result;
 }
 
 // view 장면 색의 용도다(23.5절 RB5). 볼륨 구름 직접 배치 CS가 장면 색을 읽고 섞으면(44.5g절 VC8b —
@@ -606,7 +653,12 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       editorPickAnswered_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
       subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
-      simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator) {
+      simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
+      distanceFields_(allocator), globalDistanceFields_(allocator), polyte_(allocator),
+      polyteViews_(allocator), polyteShadowLists_(allocator), polyteViewLists_(allocator),
+      polyteCardLists_(allocator), radiaScenes_(allocator), radiaSurfaces_(allocator),
+      radiaLighting_(allocator), radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
+      radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
     // Automatic 노출 전 배율은 이 객체의 readback 값으로 정한다(51.4.1절 PP1a).
@@ -663,14 +715,26 @@ usize SelectLightGridFeedbackView(Span<const RenderViewResult> views, uint32 tur
 
 } // namespace
 
+PolyteStatistics RendererGpu::PolyteStatisticsNow() const noexcept {
+    PolyteStatistics statistics;
+    statistics.culling = polyteViews_.Culling().Counters();
+    statistics.overflows = polyteViews_.Culling().Overflows();
+    statistics.streaming = renderer_->Polyte().Streaming().Stats();
+    statistics.quality = renderer_->Polyte().Streaming().Quality();
+    return statistics;
+}
+
 void RendererGpu::CollectSceneReadbacks(graphics::Device& device, RenderSceneId scene) noexcept {
     lastFrameExposureReadbacksCollected_ = 0;
+    // 장면과 상관없이 하나다. 뒤 장면의 호출에는 남은 것이 없다.
+    polyte_.CollectRequests(device, renderer_->Polyte());
     SceneBuffers* buffers = FindScene(scene);
     if (buffers == nullptr) {
         return;
     }
 
     CollectLightGridFeedback(device, *buffers);
+    CollectRadiaFeedback(device, *buffers, scene);
     for (ExposureReadbackState& state : buffers->exposureReadbacks) {
         const ExposureReadbackCollect collected = CollectExposureReadbacks(
             state.ring,
@@ -1420,6 +1484,100 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 장면 거리장 CS(37.5b절)다. 옛 쿠킹이거나 OpenGL이면 없다(거리장 준비가 알린다).
+    DistanceFieldShaders distanceFieldShaders;
+    if (auto opened = OpenDistanceFieldShaders(*allocator_, shaders, distanceFieldShaders);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    // 전역 거리장 CS(37.5c절)다. 옛 쿠킹이거나 OpenGL이면 없다(전역 거리장 준비가 알린다).
+    GlobalDistanceFieldShaders globalDistanceFieldShaders;
+    if (auto opened =
+            OpenGlobalDistanceFieldShaders(*allocator_, shaders, globalDistanceFieldShaders);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    // 거리장 시각화(37.5d절)다. 옛 쿠킹이거나 OpenGL이면 없다(켠 view에서 Warning 한 번).
+    DistanceFieldVisualizeShaders distanceFieldVisualize;
+    if (auto opened =
+            OpenDistanceFieldVisualize(*allocator_, shaders, slots, distanceFieldVisualize);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    // Radia 장면 표의 대조 CS(37.5f절 4.2)다. 옛 쿠킹이거나 OpenGL이면 없다.
+    RadiaSceneShaders radiaSceneShaders;
+    if (auto opened = OpenRadiaSceneShaders(*allocator_, shaders, radiaSceneShaders);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    // Radia surface cache(37.5g절 3.2)다. 옛 쿠킹이거나 OpenGL이면 없다(카드를 찍지 않는다).
+    RadiaSurfaceShaders radiaSurfaceShaders;
+    if (auto opened = OpenRadiaSurfaceShaders(*allocator_, shaders, radiaSurfaceShaders);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    // surface cache 직접광(37.5h절)이다. 옛 쿠킹이거나 OpenGL이면 없다(비추지 않는다).
+    RadiaLightingShaders radiaLightingShaders;
+    if (auto opened = OpenRadiaLightingShaders(*allocator_, shaders, slots, radiaLightingShaders);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    // Radia 카드 배치 시각화(37.5f절 4.3)다. 옛 쿠킹이거나 OpenGL이면 없다(켠 view에서 Warning 한
+    // 번).
+    RadiaCardPlacementShaders radiaCardPlacement;
+    if (auto opened = OpenRadiaCardPlacement(*allocator_, shaders, radiaCardPlacement);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    // surface cache 시각화(37.5j절 5)다. 없는 까닭과 알림은 위와 같다.
+    RadiaVisualizeShaders radiaVisualize;
+    if (auto opened = OpenRadiaVisualize(*allocator_, shaders, slots, radiaVisualize);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    // Radia 화면 probe(37.5m절)다. 옛 쿠킹이거나 OpenGL이면 없다(Radia view에서 Error 한 번).
+    RadiaProbeShaders radiaProbes;
+    if (auto opened = OpenRadiaProbes(*allocator_, shaders, slots, radiaProbes);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    // 추적하는 반사(37.5o절)다. 없으면 반사를 요청한 view에서 Error 한 번이다.
+    RadiaReflectionShaders radiaReflections;
+    if (auto opened = OpenRadiaReflections(*allocator_, shaders, slots, radiaReflections);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    // 화면 probe가 읽는 world probe(37.5n절)다. 없는 까닭과 알림은 위와 같다.
+    RadiaWorldProbeShaders radiaWorldProbes;
+    if (auto opened = OpenRadiaWorldProbes(*allocator_, shaders, slots, radiaWorldProbes);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    // 반투명 간접광 볼륨(37.5p절)과, 그 볼륨만의 world probe다. 없으면 Radia view에서 Error 한
+    // 번이다.
+    RadiaTranslucencyShaders radiaTranslucency;
+    if (auto opened = OpenRadiaTranslucency(*allocator_, shaders, slots, radiaTranslucency);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    RadiaWorldProbeShaders radiaTranslucencyProbes;
+    if (auto opened = OpenRadiaWorldProbes(*allocator_, shaders, slots, radiaTranslucencyProbes);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 반투명 조명 볼륨 CS(52.5절 TLV1·52.6절 TLV2 — Deferred만)다. Deferred를 쿠킹하지 않은
     // 집합이면 없다(볼륨을 쓰려는 view에서 Error 한 번).
     TranslucencyLightingVolumeShaders translucencyLightingVolume;
@@ -1524,6 +1682,12 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // motion vector offset 합치기(54.7절 TS5b)다.
+    MotionVectorOffsetShaders motionVectorOffset;
+    if (auto opened = OpenMotionVectorOffset(shaders, motionVectorOffset); !opened) {
+        return opened;
+    }
+
     // custom stencil 복사(51.9.5절 PP6b)는 texture view가 없는 장치만 쓴다(없으면 쓸 때 알린다).
     CustomStencilCopyShaders customStencilCopy;
     if (auto opened = OpenCustomStencilCopy(*allocator_, shaders, slots, customStencilCopy);
@@ -1561,18 +1725,11 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         msaaResolveOpen = OpenMsaaResolve(shaders, msaaResolve).IsOk();
     }
 
-    // 물 없는 장면 깊이 복사 PS(32.13절 RS9d3a)는 표본 수와 무관하게 연다. 없으면(옛 쿠킹) 물
-    // pass가 복사 pass 거부(Error)로 빠진다.
-    if (msaaResolve.copyDepthToColorPixel == NoShaderSetEntry) {
-        if (auto copyDepth =
-                shaders.FindEntry(CopyDepthToColorPixelType.hash, shader::NoVertexInputType)) {
-            msaaResolve.copyDepthToColorPixel = copyDepth.Value();
-        } else {
-            Log::Error(LogRenderer,
-                       "Renderer depth copy needs CopyDepthToColorPixel in the engine shader set "
-                       "(recook the engine shaders): {Error}",
-                       ErrorCodeName(copyDepth.Error()));
-        }
+    // 깊이 복사 PS(물 없는 장면 깊이 32.13절 RS9d3a, Radia 앞층의 깊이 37.5r절)는 표본 수와
+    // 무관하게 연다. 없으면(옛 쿠킹 — 원인은 OpenDepthCopies가 Error로 남긴다) 물 pass는 복사 pass
+    // 거부(Error)로 빠지고 앞층의 반사는 없다.
+    if (!msaaResolveOpen) {
+        static_cast<void>(OpenDepthCopies(shaders, msaaResolve).IsOk());
     }
 
     // 엔진 집합 lease를 잡는다(MaterialSystem 11.6절 MDS-3 세부 — 다른 처리기가 교체한 옛 집합이
@@ -1612,6 +1769,39 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     heterogeneousVolumeVoxelGrid_ = Move(heterogeneousVolumeVoxelGrid);
     heterogeneousVolumeVoxelGridMissingReported_ = false;
     sparseVolumeTextureShaders_ = Move(sparseVolumeTextureShaders);
+    distanceFields_.SetShaders(Move(distanceFieldShaders));
+    globalDistanceFields_.SetShaders(Move(globalDistanceFieldShaders));
+    distanceFieldVisualize_ = Move(distanceFieldVisualize);
+    distanceFieldVisualizeReported_ = false;
+    polyteVisualizeReported_ = false;
+    // Polyte를 쿠킹하지 않는 backend면 NotFound이고 닫혀 있다.
+    if (auto opened = polyteViews_.Open(shaders);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        Log::Error(LogRenderer, "Polyte shaders could not be opened: {Error}",
+                   ErrorCodeName(opened.Error()));
+    }
+
+    if (auto opened = OpenPolyteLists(shaders, slots);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        Log::Error(LogRenderer, "Polyte cluster list shaders could not be opened: {Error}",
+                   ErrorCodeName(opened.Error()));
+    }
+
+    radiaScenes_.SetShaders(Move(radiaSceneShaders));
+    radiaSurfaces_.SetShaders(Move(radiaSurfaceShaders));
+    radiaLighting_.SetShaders(Move(radiaLightingShaders));
+    radiaBatchLimitReported_ = false;
+    radiaCardPlacement_ = Move(radiaCardPlacement);
+    radiaVisualize_ = Move(radiaVisualize);
+    radiaVisualizeReported_ = false;
+    radiaProbes_ = Move(radiaProbes);
+    radiaReflections_ = Move(radiaReflections);
+    radiaReflectionsReported_ = false;
+    radiaWorldProbes_.SetShaders(Move(radiaWorldProbes));
+    radiaTranslucency_ = Move(radiaTranslucency);
+    radiaTranslucencyReported_ = false;
+    radiaTranslucencyProbes_.SetShaders(Move(radiaTranslucencyProbes));
+    radiaGatherReported_ = false;
     translucencyLightingVolume_ = Move(translucencyLightingVolume);
     translucencyLightingVolumeMissingReported_ = false;
     translucencyLightingVolumeUnsupportedReported_ = false;
@@ -1642,6 +1832,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     distortion_ = Move(distortion);
     roughRefraction_ = Move(roughRefraction);
     sceneColorCopy_ = Move(sceneColorCopy);
+    motionVectorOffset_ = motionVectorOffset;
     customStencilCopy_ = Move(customStencilCopy);
     customStencilCopyMissingReported_ = false;
     postMaterialCopyMissingReported_ = false;
@@ -1912,6 +2103,11 @@ Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
         return MaterialBundlePasses(*self->project_, bundleId, StaticMeshVertexInputName.hash,
                                     traits);
     };
+    context_.polyteShaders = [](void* user, uint64 bundleId,
+                                const material::MaterialShaderTraitsFixed& traits) noexcept {
+        const RendererGpu* self = static_cast<const RendererGpu*>(user);
+        return MaterialHasPolytePasses(*self->project_, bundleId, traits);
+    };
     // 묶음 공급 상태(MaterialSystem 11.6절 MDS-3 세부): 지금 Project 집합에 있는 묶음은 지금
     // 규칙(Unknown), 없는 묶음만 공급자에 묻는다.
     context_.bundleProvision = [](void* user, uint64 bundleId) noexcept {
@@ -1933,6 +2129,11 @@ Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
     renderer_->SetMaterialContext(&context_);
     contextInstalled_ = true;
     return Result<void>::Success();
+}
+
+bool RendererGpu::HasDeferredShaders() const noexcept {
+    return project_ == nullptr ||
+           (project_->Library().Facts().renderPaths & shader::DeferredShaderRenderPaths) != 0;
 }
 
 Result<void> RendererGpu::ReplaceProjectShaders(PipelineCache& cache,
@@ -1994,6 +2195,46 @@ void RendererGpu::RefreshBundleProvision() noexcept {
     }
 }
 
+void RendererGpu::RetireConstantBuffers(graphics::Device& device,
+                                        Array<graphics::ConstantBufferHandle>& buffers) noexcept {
+    for (const graphics::ConstantBufferHandle buffer : buffers) {
+        if (!buffer.IsNull()) {
+            device.Retire(buffer);
+        }
+    }
+
+    buffers.Clear();
+}
+
+Result<void> RendererGpu::CreateParticleMaterialConstants(graphics::Device& device,
+                                                          SceneBuffers& scene) noexcept {
+    // 지난 프레임 버퍼는 마지막 사용 fence 뒤 놓인다.
+    RetireConstantBuffers(device, scene.particleMaterialConstants);
+    const ParticleMaterialOverrides& overrides = renderer_->Particles().MaterialOverrides();
+    for (const ParticleMaterialSet& set : overrides.Sets()) {
+        if (auto pushed = scene.particleMaterialConstants.TryPushBack({}); !pushed) {
+            return pushed;
+        }
+
+        const Span<const float> values = overrides.Constants(set);
+        if (values.IsEmpty()) {
+            continue;
+        }
+
+        auto created = device.CreateConstantBuffer(
+            graphics::ConstantBufferLifetime::SingleFrame,
+            Span<const uint8>(reinterpret_cast<const uint8*>(values.Data()),
+                              values.Size() * sizeof(float)));
+        if (!created) {
+            return Result<void>::Failure(created.Error());
+        }
+
+        scene.particleMaterialConstants.Last() = created.Value();
+    }
+
+    return Result<void>::Success();
+}
+
 void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
                                Array<RenderHandle>& retired) noexcept {
     // 그림자 캐시 항목(43.5c절 BW3a)이다.
@@ -2008,6 +2249,10 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     }
 
     for (UniquePtr<ConstantBlock>& block : scene.customDepthViewConstants) {
+        block->Release(device);
+    }
+
+    for (UniquePtr<ConstantBlock>& block : scene.translucentVelocityViewConstants) {
         block->Release(device);
     }
 
@@ -2027,16 +2272,17 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
+    for (UniquePtr<ConstantBlock>& block : scene.radiaViewConstants) {
+        block->Release(device);
+    }
+
     for (UniquePtr<ConstantBlock>& block : scene.postMaterialConstants) {
         block->Release(device);
     }
 
-    for (graphics::ConstantBufferHandle& buffer : scene.postMaterialOverrides) {
-        if (!buffer.IsNull()) {
-            device.Retire(buffer);
-            buffer = {};
-        }
-    }
+    RetireConstantBuffers(device, scene.postMaterialOverrides);
+
+    RetireConstantBuffers(device, scene.particleMaterialConstants);
 
     for (UniquePtr<ConstantBlock>& block : scene.fogConstants) {
         block->Release(device);
@@ -2075,6 +2321,7 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         }
     }
 
+    scene.polyteSections.Release(retired, PolyteSectionsLabel);
     if (auto pushed = retired.TryPushBack(scene.instanceData); !pushed) {
         Log::Error(LogRenderer,
                    "GPU Scene buffer handle {Index} could not be handed back for retire: {Error}",
@@ -2124,6 +2371,7 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.exposureReadbacks.Clear();
     ReleaseLightGridFeedback(device, scene, retired);
+    ReleaseRadiaFeedback(device, scene, retired);
     for (const TemporalHistoryEntry& entry : scene.latestTemporal) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -2171,6 +2419,7 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestGtaoHistory.Clear();
     scene.previousGtaoHistory.Clear();
+    scene.radiaGather.Release(retired);
     for (const ScreenSpaceReflectionHistoryEntry& entry : scene.latestSsrHistory) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -2887,6 +3136,29 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     }
 
     sparseVolumeTextureGpu_.Clear();
+    // 게시하지 못한 채 닫는 집기 결과다.
+    for (const EditorPickExport& result : editorPickResults_) {
+        if (auto pushed = retired.TryPushBack(result.handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "The editor pick result of request {Request} could not be handed back for "
+                       "retire",
+                       result.request);
+        }
+    }
+
+    editorPickResults_.Clear();
+    distanceFields_.Release(retired);
+    globalDistanceFields_.Release(retired);
+    polyte_.Release(device, retired);
+    polyteViews_.Release(device, retired);
+    polyteShadowLists_.Release(device, retired);
+    polyteViewLists_.Release(device, retired);
+    polyteCardLists_.Release(device, retired);
+    radiaScenes_.Release(retired);
+    radiaSurfaces_.Release(retired);
+    radiaLighting_.Release(retired);
+    radiaWorldProbes_.Release(retired);
+    radiaTranslucencyProbes_.Release(retired);
     sparseVolumeTextureBlack_ = GraphTexture{};
     sparseVolumeTextureBlackUint_ = GraphTexture{};
     sparseVolumeTextureZeroUniforms_ = GraphConstantBuffer{};
@@ -2898,6 +3170,19 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
 
         defaultStream_ = RenderHandle{};
         defaultStreamVertices_ = 0;
+    }
+
+    for (RenderHandle& indices : particleIndices_) {
+        if (indices.IsNull()) {
+            continue;
+        }
+
+        if (auto pushed = retired.TryPushBack(indices); !pushed) {
+            Log::Error(LogRenderer, "Renderer particle index buffer handle could not be handed "
+                                    "back for retire");
+        }
+
+        indices = RenderHandle{};
     }
 
     terrainGeometry_.Release(retired);
@@ -2989,6 +3274,19 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     heterogeneousVolumeVoxelGrid_ = HeterogeneousVolumeVoxelGridShaders{};
     heterogeneousVolumePreshaded_ = UniquePtr<HeterogeneousVolumePreshadedShaders>{};
     sparseVolumeTextureShaders_ = SparseVolumeTextureShaders{};
+    distanceFields_.SetShaders(DistanceFieldShaders{});
+    globalDistanceFields_.SetShaders(GlobalDistanceFieldShaders{});
+    distanceFieldVisualize_ = DistanceFieldVisualizeShaders{};
+    radiaScenes_.SetShaders(RadiaSceneShaders{});
+    radiaSurfaces_.SetShaders(RadiaSurfaceShaders{});
+    radiaLighting_.SetShaders(RadiaLightingShaders{});
+    radiaCardPlacement_ = RadiaCardPlacementShaders{};
+    radiaVisualize_ = RadiaVisualizeShaders{};
+    radiaProbes_ = RadiaProbeShaders{};
+    radiaReflections_ = RadiaReflectionShaders{};
+    radiaWorldProbes_.SetShaders(RadiaWorldProbeShaders{});
+    radiaTranslucency_ = RadiaTranslucencyShaders{};
+    radiaTranslucencyProbes_.SetShaders(RadiaWorldProbeShaders{});
     translucencyLightingVolume_ = TranslucencyLightingVolumeShaders{};
     translucencyLightingVolumeVisualize_ = TranslucencyLightingVolumeVisualizeShaders{};
     translucencyLightingVolumeDebug_ = TranslucencyLightingVolumeDebugShaders{};
@@ -3010,6 +3308,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     roughRefraction_ = RoughRefractionShaders{};
     roughRefractionUnsupportedReported_ = false;
     sceneColorCopy_ = SceneColorCopyShaders{};
+    motionVectorOffset_ = MotionVectorOffsetShaders{};
     customStencilCopy_ = CustomStencilCopyShaders{};
     shadowCacheCopy_ = FullscreenPixelShader{};
     shadowCacheCopyVertex_ = NoShaderSetEntry;
@@ -3043,6 +3342,13 @@ void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
 
     // 줄이기만 하므로 실패하지 않는다.
     (void)decalSkipReports_.TryResize(kept);
+    distanceFields_.RemoveScene(scene, retired);
+    globalDistanceFields_.RemoveScene(scene, retired);
+    radiaScenes_.RemoveScene(scene, retired);
+    radiaSurfaces_.RemoveScene(scene, retired);
+    radiaLighting_.RemoveScene(scene, retired);
+    radiaWorldProbes_.RemoveScene(scene, retired);
+    radiaTranslucencyProbes_.RemoveScene(scene, retired);
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->scene == scene) {
             ReleaseScene(device, *scenes_[index], retired);
@@ -3187,6 +3493,7 @@ Result<void> RendererGpu::PrepareSceneDepth(graphics::Device& device) noexcept {
             }
 
             sceneDepthFormat_ = format;
+            sceneVelocityFormat_ = RendererSceneVelocityFormatOf(device.Info().backend);
             return Result<void>::Success();
         }
     }
@@ -3376,6 +3683,21 @@ Result<ConstantBlock*> RendererGpu::CustomDepthViewConstantBlock(SceneBuffers& s
     }
 
     return Result<ConstantBlock*>::Success(scene.customDepthViewConstants[index].Get());
+}
+
+Result<ConstantBlock*> RendererGpu::TranslucentVelocityViewConstantBlock(SceneBuffers& scene,
+                                                                         usize index) noexcept {
+    while (scene.translucentVelocityViewConstants.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_, shader::ShaderParameterLayoutOf<render::ViewConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.translucentVelocityViewConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(scene.translucentVelocityViewConstants[index].Get());
 }
 
 void RendererGpu::PostEditorPickReadbacks(RenderLane& lane, bool executed,
@@ -3589,6 +3911,21 @@ Result<ConstantBlock*> RendererGpu::TranslucentShadowConstantBlock(SceneBuffers&
     }
 
     return Result<ConstantBlock*>::Success(scene.translucentShadowConstants[index].Get());
+}
+
+Result<ConstantBlock*> RendererGpu::RadiaViewConstantBlock(SceneBuffers& scene,
+                                                           usize index) noexcept {
+    while (scene.radiaViewConstants.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_, shader::ShaderParameterLayoutOf<render::ViewConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.radiaViewConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(scene.radiaViewConstants[index].Get());
 }
 
 Result<ConstantBlock*> RendererGpu::VoxelMaterialConstantBlock(SceneBuffers& scene,
@@ -3905,10 +4242,10 @@ RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode
     request.state.layout.attributes = Span<const graphics::VertexAttribute>(&attribute, 1);
     request.state.layout.streams = Span<const graphics::VertexStream>(&stream, 1);
     // depth prepass는 깊이 전용이다(색 attachment 없음 — 기본값 RGBA8 하나를 지운다). velocity는
-    // RG16Float 하나에 쓰고 깊이를 GreaterEqual로 읽기만 한다(22.9절 RA8).
+    // 장면 velocity 하나에 쓰고 깊이를 GreaterEqual로 읽기만 한다(22.9절 RA8).
     if (velocity) {
         request.state.colorTargetCount = 1;
-        request.state.colorFormats[0] = RendererSceneVelocityFormat;
+        request.state.colorFormats[0] = sceneVelocityFormat_;
         request.state.depthStencil = DepthRead();
     } else if (shadowDepth) {
         // 그림자 depth는 보통 Z다(26.6절 — LessEqual·쓰기, atlas 형식).
@@ -3973,7 +4310,7 @@ Result<graphics::PipelineHandle> RendererGpu::SkinnedPositionPipelineFor(
     // 정적 위치 전용 pass(PipelineFor)와 같은 타깃·깊이 상태다.
     if (velocity) {
         request.state.colorTargetCount = 1;
-        request.state.colorFormats[0] = RendererSceneVelocityFormat;
+        request.state.colorFormats[0] = sceneVelocityFormat_;
         request.state.depthStencil = DepthRead();
     } else if (shadowDepth) {
         request.state.colorTargetCount = 0;
@@ -4363,15 +4700,17 @@ RendererGpu::MeshState* RendererGpu::MeshStateOf(RenderMeshId mesh) noexcept {
     return &meshStates_[meshStates_.Size() - 1];
 }
 
-Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry,
-                                           ShaderSet& pixelSet, uint32 pixelEntry,
-                                           uint32 textureCount, MaterialPassShaders& out) noexcept {
+Result<void>
+RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
+                              uint32 pixelEntry, uint32 textureCount, MaterialPassShaders& out,
+                              const shader::ShaderParameterLayout* polyteLayout) noexcept {
     const shader::ShaderBindingLayout* stages[] = {vertexSet.BindingLayout(vertexEntry),
                                                    pixelSet.BindingLayout(pixelEntry)};
     if (stages[0] == nullptr || stages[1] == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const bool polyte = polyteLayout != nullptr;
     const char* reason = nullptr;
     auto slotMap = SharedConstantSlotMap::Build(*slots_, stages, &reason);
     if (!slotMap) {
@@ -4384,11 +4723,31 @@ Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEn
     // 이름으로 자리를 찾는다(23.5절).
     auto resourceMap = ShaderResourceMap::Build(
         *allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(), stages,
-        MeshPassBindingNames(), &reason, &IsMeshPassExternalResource);
+        polyte ? PolyteMeshPassBindingNames() : MeshPassBindingNames(), &reason,
+        polyte ? &IsPolyteMeshPassExternalResource : &IsMeshPassExternalResource);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer material resource map failed: {Reason}",
                    reason != nullptr ? reason : "no reason");
         return Result<void>::Failure(resourceMap.Error());
+    }
+
+    if (polyte) {
+        // 위 지도의 자원은 모두 이 지도의 바깥이다.
+        auto polyteMap = ShaderResourceMap::Build(
+            *allocator_, *polyteLayout, stages, PolyteMeshPassBindingNames(), &reason,
+            [](const shader::ShaderBindingResource&) noexcept { return true; });
+        if (!polyteMap) {
+            Log::Error(LogRenderer, "Renderer material Polyte resource map failed: {Reason}",
+                       reason != nullptr ? reason : "no reason");
+            return Result<void>::Failure(polyteMap.Error());
+        }
+
+        auto kept = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(polyteMap.Value()));
+        if (!kept) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        out.polyteMap = Move(kept.Value());
     }
 
     auto map = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(resourceMap.Value()));
@@ -4726,13 +5085,15 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     // 메시 pass(투명·물·base·GBuffer·머티리얼 depth·그림자·voxel)를 meshInput으로 target에 연다.
     // 실패 원인 또는 nullptr이다.
     const auto openMeshPasses = [&]() noexcept -> const char* {
+        const material::MaterialShaderTraitsFixed traits =
+            MaterialTraitsForVertexInput(found->traits, meshInput);
         // 투명 머티리얼(28.3절)은 투명 pass만 연다(base·depth·그림자 타입이 없다).
-        const bool translucent = !meshless && TranslucentPassNeeded(found->traits);
+        const bool translucent = !meshless && TranslucentPassNeeded(traits);
         // 라이트맵 정책의 base pass도 연다(30.6.4절 RS7e1 — 셰이더 거르기와 같은 조건).
         constexpr uint32 LightmapPermutation = static_cast<uint32>(StaticLightingPolicy::Lightmap);
         const bool lightmaps = !meshless && project_->Library().Facts().staticLighting &&
                                meshInput == StaticMeshVertexInputName.hash &&
-                               StaticLightingPassNeeded(found->traits);
+                               StaticLightingPassNeeded(traits);
         if (translucent) {
             if (const char* reason =
                     openBase(TranslucentVertexType, TranslucentPixelType, target->translucent)) {
@@ -4742,7 +5103,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             target->hasTranslucent = true;
             // 볼륨 조명 투명 pass(52.12절 TLV6a — Deferred 경로를 쿠킹한 집합만, 묶음 필수
             // pass)다. 없으면 hasTranslucentVolume 거짓이고 Deferred view가 그리기를 뺀다(Error).
-            target->translucentVolumeLighting = TranslucentVolumePassNeeded(found->traits);
+            target->translucentVolumeLighting = TranslucentVolumePassNeeded(traits);
             if (target->translucentVolumeLighting &&
                 (renderPaths & shader::DeferredShaderRenderPaths) != 0) {
                 auto volumeVertex = project_->FindMaterialEntry(
@@ -4761,7 +5122,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             }
 
             // 굴절 머티리얼(28.4절)은 굴절 누적 pass도 연다.
-            if (DistortionPassNeeded(found->traits)) {
+            if (DistortionPassNeeded(traits)) {
                 if (const char* reason =
                         openBase(DistortionVertexType, DistortionPixelType, target->distortion)) {
                     return reason;
@@ -4791,7 +5152,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             // 반투명 그림자를 드리우지 않는다)다. 마스크처럼 그림자를 드리우는 반투명(UE
             // CastDynamicShadowAsMasked — 반투명의 castsShadow)은 불투명 그림자가 맡으므로 Fourier
             // map에 그리지 않는다(UE TranslucentLighting.cpp:604).
-            target->translucentShadowAsMasked = found->traits.castsShadow;
+            target->translucentShadowAsMasked = traits.castsShadow;
             auto shadowVertex = project_->FindMaterialEntry(
                 found->bundleId, TranslucentShadowDepthVertexType.hash, meshInput);
             auto shadowPixel = project_->FindMaterialEntry(
@@ -4808,7 +5169,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
 
         // 물 머티리얼(32.13절 RS9d3a)은 경로마다 물 pass만 연다(base·GBuffer·depth 타입이 없다).
-        const bool water = !meshless && !translucent && SingleLayerWaterPassNeeded(found->traits);
+        const bool water = !meshless && !translucent && SingleLayerWaterPassNeeded(traits);
         if (water) {
             if ((renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
                 if (const char* reason =
@@ -4854,16 +5215,15 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 return reason;
             }
 
-            target->layeredUse =
-                GetLayeredMaterialUse(found->traits.shadingModels, found->traits.surface);
-            target->layeredDepthCompare = found->traits.usesPdo && target->layeredUse.writesStorage;
+            target->layeredUse = GetLayeredMaterialUse(traits.shadingModels, traits.surface);
+            target->layeredDepthCompare = traits.usesPdo && target->layeredUse.writesStorage;
         }
 
         if (!meshless && !translucent && !water &&
             (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
             // GBuffer D 모델 머티리얼은 MRT 4 형식(GLES)에 GBuffer pass가 없다(32.3절 RS9a1 — 결정
             // RN4: Forward+ view에서만 그리고 Deferred view는 기록 때 Error와 함께 뺀다).
-            if (!GBufferPassFitsFormat(found->traits, project_->Library().Facts())) {
+            if (!GBufferPassFitsFormat(traits, project_->Library().Facts())) {
                 target->gbufferUnsupported = true;
             } else if (const char* reason =
                            openBase(GBufferVertexType, GBufferPixelType, target->gbuffer)) {
@@ -4880,10 +5240,10 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         // 머티리얼 depth(21.4절): WPO·마스크·PDO면 머티리얼 VS, 마스크·PDO면 머티리얼 PS, 아니면
         // 엔진 DepthOnlyPixel(엔진 집합 — 파이프라인 요청의 pixelSet)이다.
         // custom depth만 쓰는 물·반투명도 같은 셰이더다(51.9.5절 PP6b).
-        if (!meshless && CustomDepthMaterialNeeded(found->traits)) {
+        if (!meshless && CustomDepthMaterialNeeded(traits)) {
             auto depthVertex =
                 project_->FindMaterialEntry(found->bundleId, DepthPassVertexType.hash, meshInput);
-            const bool materialPixel = CustomDepthPixelNeeded(found->traits);
+            const bool materialPixel = CustomDepthPixelNeeded(traits);
             ShaderSet& pixelSet = materialPixel ? *project_ : *shaders_;
             auto depthPixel =
                 materialPixel
@@ -4902,10 +5262,11 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             target->hasDepth = true;
         }
 
-        // 머티리얼 velocity(53.5절 FU5): 마스크·WPO·PDO와 엔진 기본 머티리얼이다(VS·PS 모두 Project
-        // 집합). 움직이지 않는 지형에는 셰이더가 없다(45.2.6절).
+        // 머티리얼 velocity(53.5절 FU5·54.6절 TS5a): 마스크·WPO·PDO·temporal 반응성, velocity를 켠
+        // 반투명과 엔진 기본 머티리얼이다(VS·PS 모두 Project 집합). 움직이지 않는 지형에는 셰이더가
+        // 없다(45.2.6절).
         if (!meshless && meshInput != TerrainVertexInputName.hash &&
-            (found->traits.engineDefaultMaterial || DepthPassVertexNeeded(found->traits))) {
+            (traits.engineDefaultMaterial || VelocityMaterialNeeded(traits))) {
             auto velocityVertex = project_->FindMaterialEntry(
                 found->bundleId, VelocityMaterialVertexType.hash, meshInput);
             auto velocityPixel = project_->FindMaterialEntry(
@@ -4924,8 +5285,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
         // 머티리얼 그림자 depth(26.5절): WPO·마스크와 엔진 기본 머티리얼이다(VS·PS 모두 Project
         // 집합).
-        if (!meshless &&
-            (found->traits.engineDefaultMaterial || ShadowDepthMaterialNeeded(found->traits))) {
+        if (!meshless && (traits.engineDefaultMaterial || ShadowDepthMaterialNeeded(traits))) {
             auto shadowVertex =
                 project_->FindMaterialEntry(found->bundleId, ShadowDepthVertexType.hash, meshInput);
             auto shadowPixel =
@@ -4944,7 +5304,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
         // WPO 머티리얼의 편집 Wireframe(42.5c절 RN6c — VS·PS 모두 Project 집합, 묶음 필수
         // pass)이다.
-        if (!meshless && WireframeMaterialNeeded(found->traits)) {
+        if (!meshless && WireframeMaterialNeeded(traits)) {
             auto wireVertex = project_->FindMaterialEntry(
                 found->bundleId, WireframeMaterialVertexType.hash, meshInput);
             auto wirePixel = project_->FindMaterialEntry(
@@ -4963,7 +5323,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
         // 편집 hit proxy·선택 깊이(49.4·49.5절 SP-RN2 — 마스크·양면·WPO·PDO 머티리얼, VS·PS 모두
         // Project 집합, 묶음 필수 pass)다.
-        if (!meshless && HitProxyMaterialNeeded(found->traits)) {
+        if (!meshless && HitProxyMaterialNeeded(traits)) {
             auto proxyVertex = project_->FindMaterialEntry(
                 found->bundleId, HitProxyMaterialVertexType.hash, meshInput);
             auto proxyPixel = project_->FindMaterialEntry(
@@ -4987,9 +5347,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크와 엔진 기본 머티리얼, VS·PS
         // 모두 Project 집합)다. 묶음 필수 pass가 아니라 셰이더가 없으면(옛 쿠킹) hasVoxel 거짓 —
         // 그릴 때 Warning 한 번이다.
-        if (!meshless &&
-            (found->traits.engineDefaultMaterial || (!TranslucentPassNeeded(found->traits) &&
-                                                     !SingleLayerWaterPassNeeded(found->traits)))) {
+        if (!meshless && (traits.engineDefaultMaterial || (!TranslucentPassNeeded(traits) &&
+                                                           !SingleLayerWaterPassNeeded(traits)))) {
             auto voxelVertex = project_->FindMaterialEntry(found->bundleId,
                                                            VoxelMaterialVertexType.hash, meshInput);
             auto voxelPixel = project_->FindMaterialEntry(found->bundleId,
@@ -5001,6 +5360,36 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 }
 
                 target->hasVoxel = true;
+            }
+
+            // Radia 카드 캡처(37.5g절 3.1)도 같은 머티리얼이다. 정적 메시 입력에만 있다.
+            auto cardVertex = project_->FindMaterialEntry(
+                found->bundleId, RadiaCardCaptureVertexType.hash, meshInput);
+            auto cardPixel = project_->FindMaterialEntry(found->bundleId,
+                                                         RadiaCardCapturePixelType.hash, meshInput);
+            if (cardVertex && cardPixel) {
+                if (!OpenMaterialPass(*project_, cardVertex.Value(), *project_, cardPixel.Value(),
+                                      textureCount, target->radia)) {
+                    return "Radia card capture binding maps could not be built";
+                }
+
+                target->hasRadia = true;
+            }
+        }
+
+        // Radia 앞층(37.5r절)이다. 셰이더가 없으면 그릴 때 알린다.
+        if (!meshless && (traits.engineDefaultMaterial || RadiaFrontLayerPassNeeded(traits))) {
+            auto layerVertex = project_->FindMaterialEntry(
+                found->bundleId, RadiaFrontLayerVertexType.hash, meshInput);
+            auto layerPixel = project_->FindMaterialEntry(found->bundleId,
+                                                          RadiaFrontLayerPixelType.hash, meshInput);
+            if (layerVertex && layerPixel) {
+                if (!OpenMaterialPass(*project_, layerVertex.Value(), *project_, layerPixel.Value(),
+                                      textureCount, target->frontLayer)) {
+                    return "Radia front layer binding maps could not be built";
+                }
+
+                target->hasFrontLayer = true;
             }
         }
 
@@ -5096,11 +5485,59 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         entry->terrain = Move(terrain.Value());
     }
 
-    if (!entry->textures.TryResize(textureCount)) {
+    // 입자용 pass(53.13절 FU13): 묶음이 그 정점 입력의 pass를 모두 가질 때만 연다(없으면 입자
+    // 그리기가 엔진 기본 머티리얼로 대체한다).
+    for (uint32 shape = 0; !meshless && shape < ParticleShapeCount; ++shape) {
+        const uint64 particleInput =
+            ParticleVertexInputOf(static_cast<RenderParticleShape>(shape)).hash;
+        if (MaterialBundlePasses(*project_, found->bundleId, particleInput, found->traits) !=
+            MaterialBundleState::Complete) {
+            continue;
+        }
+
+        auto particle = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
+        if (!particle) {
+            return fail("out of memory");
+        }
+
+        meshInput = particleInput;
+        target = particle.Value().Get();
+        target->id = id;
+        target->revision = found->revision;
+        target->shadingModels = found->traits.shadingModels;
+        if (const char* reason = openMeshPasses(); reason != nullptr) {
+            return fail(reason);
+        }
+
+        entry->particles[shape] = Move(particle.Value());
+    }
+
+    // Polyte용 pass(Docs/Design/Polyte 6.2.3절): 섹션 표가 Polyte로 그릴 수 있다고 본 머티리얼만
+    // 연다.
+    if (!meshless && found->polyteShaders) {
+        auto polyte = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
+        if (!polyte) {
+            return fail("out of memory");
+        }
+
+        polyte.Value()->id = id;
+        polyte.Value()->revision = found->revision;
+        polyte.Value()->shadingModels = found->traits.shadingModels;
+        if (const char* reason =
+                PreparePolytePasses(device, *found, textureCount, renderPaths, *polyte.Value())) {
+            return fail(reason);
+        }
+
+        entry->polyte = Move(polyte.Value());
+    }
+
+    if (!entry->textures.TryResize(textureCount) ||
+        !entry->textureParameters.TryResize(textureCount)) {
         return fail("out of memory");
     }
 
     for (uint32 slot = 0; slot < textureCount; ++slot) {
+        entry->textureParameters[slot] = artifact.textures[slot].parameter;
         const uint32 reference =
             material::MaterialTextureReference(artifact, found->parameters, slot);
         // SVT slot은 텍스처 handle이 없고 SVT id를 둔다(48.10절 4 — null id는 없음 binding).
@@ -5142,6 +5579,43 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     return entry;
 }
 
+Result<RenderHandle> RendererGpu::ParticleIndexBuffer(graphics::Device& device,
+                                                      RenderHandleTable& handles,
+                                                      RenderParticleShape shape) noexcept {
+    RenderHandle& indices = particleIndices_[static_cast<uint32>(shape)];
+    if (!indices.IsNull()) {
+        return Result<RenderHandle>::Success(indices);
+    }
+
+    Array<uint16> ribbon(*allocator_);
+    Span<const uint16> contents(SpriteIndices);
+    if (shape == RenderParticleShape::Ribbon) {
+        const uint32 count = MaxRenderRibbonSlicePairs * RibbonIndicesPerPair;
+        if (auto resized = ribbon.TryResize(count); !resized) {
+            return Result<RenderHandle>::Failure(resized.Error());
+        }
+
+        for (uint32 index = 0; index < count; ++index) {
+            const uint32 firstVertex = index / RibbonIndicesPerPair * RibbonVerticesPerPair;
+            ribbon[index] =
+                static_cast<uint16>(firstVertex + RibbonPairIndices[index % RibbonIndicesPerPair]);
+        }
+
+        contents = ribbon.View();
+    }
+
+    auto handle = CreateOwnedBuffer(
+        device, handles, graphics::BufferUsage::Index,
+        Span<const uint8>(reinterpret_cast<const uint8*>(contents.Data()),
+                          contents.Size() * sizeof(uint16)),
+        shape == RenderParticleShape::Ribbon ? "ribbon index buffer" : "sprite index buffer");
+    if (handle) {
+        indices = handle.Value();
+    }
+
+    return handle;
+}
+
 Result<RenderHandle> RendererGpu::DefaultStream(graphics::Device& device,
                                                 RenderHandleTable& handles, uint32 vertexCount,
                                                 Array<RenderHandle>& retired) noexcept {
@@ -5175,35 +5649,10 @@ Result<RenderHandle> RendererGpu::DefaultStream(graphics::Device& device,
         }
     }
 
-    auto handle = handles.Reserve(RenderResourceKind::Buffer);
+    auto handle = CreateOwnedBuffer(device, handles, graphics::BufferUsage::Vertex, contents.View(),
+                                    "default vertex stream");
     if (!handle) {
-        return Result<RenderHandle>::Failure(handle.Error());
-    }
-
-    graphics::BufferDesc desc;
-    desc.size = contents.Size();
-    desc.usage = graphics::BufferUsage::Vertex;
-    auto buffer = device.CreateBuffer(desc, contents.View());
-    const auto abandon = [&handles, &handle](ErrorCode error) noexcept {
-        (void)handles.MarkFailed(handle.Value(), error);
-        if (auto begun = handles.BeginRetire(handle.Value());
-            !begun || !handles.Remove(handle.Value())) {
-            Log::Error(LogRenderer,
-                       "Renderer default vertex stream handle {Index} could not be "
-                       "removed",
-                       handle.Value().slot.index);
-        }
-    };
-
-    if (!buffer) {
-        abandon(buffer.Error());
-        return Result<RenderHandle>::Failure(buffer.Error());
-    }
-
-    if (auto bound = handles.BindBuffer(handle.Value(), buffer.Value()); !bound) {
-        device.Retire(buffer.Value());
-        abandon(bound.Error());
-        return Result<RenderHandle>::Failure(bound.Error());
+        return handle;
     }
 
     if (!defaultStream_.IsNull()) {
@@ -5860,6 +6309,54 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return prepared;
     }
 
+    // 장면 거리장도 view pass보다 먼저다(37.5b절 — UE UpdateGpuScene 뒤의 distance field 갱신
+    // 자리).
+    const SceneGpuFrame sceneFrame{
+        device, handles, graph, cache, *shaders_, retired, renderer_->FrameNumber()};
+    // 장치가 담지 못하는 표는 그 기능만 끈다(표가 까닭을 한 번 알린다 — 읽는 곳은 binding을 찾지
+    // 못한다). 다른 오류는 장면을 멈춘다.
+    const auto stopsScene = [](const Result<void>& prepared) noexcept {
+        return !prepared && prepared.Error() != ErrorCode::CapacityExceeded;
+    };
+    if (auto prepared = distanceFields_.Prepare(sceneFrame, renderer_->DistanceFields(), scene);
+        stopsScene(prepared)) {
+        return prepared;
+    }
+
+    if (auto prepared = globalDistanceFields_.Prepare(sceneFrame, renderer_->DistanceFields(),
+                                                      distanceFields_, scene);
+        stopsScene(prepared)) {
+        return prepared;
+    }
+
+    // Polyte page와 표다(Docs/Design/Polyte 4.1절 — UE FStreamingManager::BeginAsyncUpdate 자리).
+    // 어떤 오류든 장면을 멈추지 않고 다음 프레임부터 대체 메시로 그린다(PYD24).
+    if (polyteViews_.TakeOpened()) {
+        renderer_->Polyte().MarkAvailable();
+    }
+
+    if (auto prepared = polyte_.Prepare(sceneFrame, renderer_->Polyte()); !prepared) {
+        renderer_->Polyte().MarkUnavailable(ErrorCodeName(prepared.Error()));
+    }
+
+    // Radia 표다(37.5f절 4.1 — UE UpdateLumenScene의 업로드 자리).
+    if (const GpuScene* gpuRows = renderer_->FindGpuScene(scene); gpuRows != nullptr) {
+        if (auto prepared = radiaScenes_.Prepare(sceneFrame, renderer_->Radia(), *gpuRows, scene);
+            stopsScene(prepared)) {
+            return prepared;
+        }
+    }
+
+    // surface cache atlas다(37.5g절 4.2). 카드는 그림자 뒤에 찍는다.
+    if (auto prepared = radiaSurfaces_.Prepare(sceneFrame, renderer_->Radia(), scene);
+        stopsScene(prepared)) {
+        return prepared;
+    }
+
+    if (auto prepared = PrepareRadiaLighting(sceneFrame, scene); stopsScene(prepared)) {
+        return prepared;
+    }
+
     SceneBuffers& buffers = *found;
     const Span<const RenderViewResult> frameViews = renderer_->Views();
     // 직전 HZB: 이번 프레임에도 있고 이어지며(historyReset 아님) 크기가 같고 handle이 Ready인(직전
@@ -5949,6 +6446,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 안이라 지금은 기록 중이 아니다).
     UpdateExposureReadbacks(device, handles, buffers, frameViews, retired);
     RequestLightGridFeedback(device, handles, buffers, retired);
+    RequestRadiaFeedback(device, handles, buffers, retired);
+    polyteViews_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
+    polyteShadowLists_.BeginFrame(sceneFrame, PolyteShadowSettingsOf(renderer_->Polyte().Settings(),
+                                                                     renderer_->ShadowConfig()));
+    polyteViewLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
+    polyteCardLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
     // 반투명 조명 볼륨 history(52.5절 TLV1)는 이번 프레임에 없는 view의 것을 놓는다(다른 view
     // 이력과 같은 규칙).
     for (usize index = buffers.translucencyLightingVolumeViews.Size(); index > 0; --index) {
@@ -6080,6 +6583,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestGtaoHistory.Clear();
+    if (auto begun = buffers.radiaGather.BeginFrame(handles, frameViews, retired); !begun) {
+        return begun;
+    }
+
     // 직전 SSR 시간 필터 출력(34.2절 RS10c): 이번 프레임에도 있고 이어지며(historyReset 아님)
     // handle이 Ready인 view만. 이번 프레임에 그 pass를 돌리지 않으면 import하지 않는다(UE
     // PrevFrameViewInfo — 한 프레임이라도 건너뛰면 사라진다).
@@ -6318,6 +6825,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return Result<void>::Failure(instanceData.Error());
     }
 
+    // 올리지 못하면 Polyte 후보를 그리는 view가 아래에서 실패로 알린다.
+    GraphBufferView polyteSections;
+    if (PolyteSectionTable* sections = renderer_->Polyte().FindSections(scene);
+        sections != nullptr && renderer_->Polyte().IsActive()) {
+        auto uploaded =
+            UploadPolyteSections(sceneFrame, *allocator_, buffers.polyteSections, *sections);
+        polyteSections = uploaded ? uploaded.Value() : GraphBufferView{};
+    }
+
     graphics::BufferViewDesc dataView;
     dataView.format = graphics::PixelFormat::RGBA32Float;
     auto instanceDataView = graph.CreateBufferView(instanceData.Value(), dataView);
@@ -6480,6 +6996,40 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     parameters->sceneResources.terrainData.view = terrainDataView.Value();
+    // 입자 자료(53.13절 FU13 — 레코드 + 값 + view마다의 색인, RGBA32Uint typed)다. 입자가 없으면 0
+    // 원소 하나다.
+    const uint32 zeroParticle[4] = {};
+    const Span<const uint32> particleWords = renderer_->Particles().Words();
+    const Span<const uint32> uploadParticles =
+        particleWords.IsEmpty() ? Span<const uint32>(zeroParticle, 4) : particleWords;
+    graphics::BufferDesc particleDesc;
+    particleDesc.size = uploadParticles.Size() * sizeof(uint32);
+    particleDesc.usage = graphics::BufferUsage::ShaderRead;
+    auto particleData = graph.CreateBuffer(particleDesc, "ParticleData");
+    if (!particleData) {
+        return Result<void>::Failure(particleData.Error());
+    }
+
+    if (auto uploaded = graph.UploadBuffer(
+            particleData.Value(),
+            Span<const uint8>(reinterpret_cast<const uint8*>(uploadParticles.Data()),
+                              particleDesc.size));
+        !uploaded) {
+        return uploaded;
+    }
+
+    graphics::BufferViewDesc particleView;
+    particleView.format = graphics::PixelFormat::RGBA32Uint;
+    auto particleDataView = graph.CreateBufferView(particleData.Value(), particleView);
+    if (!particleDataView) {
+        return Result<void>::Failure(particleDataView.Error());
+    }
+
+    parameters->sceneResources.particleData.view = particleDataView.Value();
+    if (auto created = CreateParticleMaterialConstants(device, buffers); !created) {
+        return created;
+    }
+
     const Span<const RenderViewResult> views = frameViews;
     Array<ImportedBuffer> imported(*allocator_);
     Array<ImportedTexture> importedTextures(*allocator_);
@@ -6685,9 +7235,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 건너뛰었는가다 (30.3절 RS7b4 — 건너뛰었으면 그 capture를 다시 찍게 렌더러에 되돌린다).
     bool recordingCaptureView = false;
     bool captureDrawsPending = false;
+    // Radia 카드를 기록하는 중인가와 그때 건너뛴 것이 있는가다(37.5g절 RDD45 — 그 카드를 다시
+    // 찍는다).
+    bool recordingRadiaCards = false;
+    bool radiaDrawsPending = false;
     const auto notePending = [&](RenderResourceState state) noexcept {
-        if (recordingCaptureView && state == RenderResourceState::Pending) {
-            captureDrawsPending = true;
+        if (state == RenderResourceState::Pending) {
+            captureDrawsPending = captureDrawsPending || recordingCaptureView;
+            radiaDrawsPending = radiaDrawsPending || recordingRadiaCards;
         }
     };
     // Deferred view에서 GBuffer base pass가 거부하는 머티리얼(형식에 GBuffer pass 없음·타깃별 mask
@@ -6907,6 +7462,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 skinnedDraw.instanceOffset = batch.offset;
                 skinnedDraw.instanceCount = batch.count;
                 skinnedDraw.stencilReference = batch.customStencilValue;
+                skinnedDraw.pixelAnimation = IsPixelAnimationVelocity(batch);
                 skinnedDraw.vertexInputRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
                 skinnedDraw.slotMap = &skinnedShaders.slotMap;
                 skinnedDraw.resourceMap = skinnedShaders.resourceMap.Get();
@@ -6966,6 +7522,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             draw.instanceOffset = batch.offset;
             draw.instanceCount = batch.count;
             draw.stencilReference = batch.customStencilValue;
+            draw.pixelAnimation = IsPixelAnimationVelocity(batch);
         }
 
         return Result<Span<const DrawBatch>>::Success(
@@ -7002,6 +7559,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const RenderMaterial* table = renderer_->Materials().Find(ref);
         return table != nullptr && table->traits.responsiveAntialiasing;
     };
+    const auto hasPixelAnimation = [&](RenderMaterialId ref) noexcept {
+        const RenderMaterial* table = renderer_->Materials().Find(ref);
+        return table != nullptr && table->traits.hasPixelAnimation;
+    };
+    const auto velocityFromDepth = [&](RenderMaterialId ref) noexcept {
+        const RenderMaterial* table = renderer_->Materials().Find(ref);
+        return table != nullptr && table->traits.velocityFromDepth;
+    };
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
             bool gbuffer = false, bool gbufferD = false, bool withoutDepth = false,
@@ -7020,7 +7585,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const RenderMeshTable& meshes = renderer_->Meshes();
         usize drawCount = 0;
         for (const InstanceBatch& batch : batches) {
-            const RenderMesh* mesh = meshes.Find(batch.mesh);
+            // 입자 묶음(53.13절 FU13)이다. sprite·ribbon은 메시가 없다: 정점은 셰이더가 만들고
+            // index 버퍼만 묶는다. mesh 입자는 고른 LOD 메시의 섹션을 그린다(53.13c절 FU13c).
+            const ParticleDraw* const particle =
+                batch.particleDraw == NoParticleDraw
+                    ? nullptr
+                    : &renderer_->Particles().Draws()[batch.particleDraw];
+            const bool meshDraw =
+                particle == nullptr || particle->shape == RenderParticleShape::Mesh;
+            const RenderMeshId meshId = particle == nullptr ? batch.mesh : particle->mesh;
+            const uint32 meshSection = particle == nullptr ? batch.section : particle->meshSection;
+            const RenderMesh* mesh = meshDraw ? meshes.Find(meshId) : nullptr;
+            const bool hasGeometry = !meshDraw || mesh != nullptr;
             MaterialGpu* material = PrepareMaterial(device, batch.material);
             // skinned 그리기(38.5a절 RS12a)는 머티리얼의 SkinnedMesh pass로 그린다. 없으면 엔진
             // 기본 머티리얼(Warning 한 번 — 23.6절 대체와 같은 규칙)이고 그것도 없으면 그리지
@@ -7034,7 +7610,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (batch.skinRow != NoSkinRow) {
-                if (pass == MeshPass::VoxelMaterial) {
+                if (pass == MeshPass::VoxelMaterial || pass == MeshPass::RadiaCardCapture) {
                     continue;
                 }
 
@@ -7073,6 +7649,39 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 passes = inputPasses(material);
             }
 
+            if (particle != nullptr) {
+                const uint32 shape = static_cast<uint32>(particle->shape);
+                if (material != nullptr && material->particles[shape] == nullptr) {
+                    if (!material->particleFallbackReported[shape]) {
+                        material->particleFallbackReported[shape] = true;
+                        const StringView input = ParticleVertexInputOf(particle->shape).name;
+                        Log::Warning(LogRenderer,
+                                     "Render material {Index}:{Generation} has no {Input} "
+                                     "shaders (its usage does not list {Usage}); opaque "
+                                     "particles using it are drawn with the engine default "
+                                     "material and translucent ones are not drawn",
+                                     batch.material.slot.index, batch.material.slot.generation,
+                                     input, input);
+                    }
+
+                    material = PrepareMaterial(device, renderer_->Materials().EngineDefault());
+                }
+
+                passes = material == nullptr ? nullptr : material->particles[shape].Get();
+            }
+
+            // 묶음이 덮어쓴 머티리얼 값이다. 엔진 기본 머티리얼로 바꿔 그리면 쓰지 않는다.
+            const ParticleMaterialOverrides& particleOverrides =
+                renderer_->Particles().MaterialOverrides();
+            const ParticleMaterialSet* const particleSet =
+                particle != nullptr && particle->materialSet != NoParticleMaterialSet &&
+                        material != nullptr && material->id == batch.material
+                    ? &particleOverrides.Sets()[particle->materialSet]
+                    : nullptr;
+            const Span<const RenderMaterialTextureOverride> textureOverrides =
+                particleSet != nullptr ? particleOverrides.Textures(*particleSet)
+                                       : Span<const RenderMaterialTextureOverride>();
+
             // 볼륨 방식 머티리얼의 볼륨 셰이더가 없는 Deferred view 그리기는 뺀다(조용히 Forward
             // 조명으로 대체하지 않는다 — 52.12절 TLV6a).
             const bool translucentVolumeDraw = pass == MeshPass::Translucent &&
@@ -7092,7 +7701,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             translucentVolumeDrawn = translucentVolumeDrawn || translucentVolumeDraw;
-            if (pass == MeshPass::TranslucencyVolumeMark && mesh != nullptr && passes != nullptr &&
+            if (pass == MeshPass::TranslucencyVolumeMark && hasGeometry && passes != nullptr &&
                 passes->hasTranslucent && !passes->hasTranslucencyVolumeMark) {
                 translucencyVolumeMarkIncomplete = true;
                 if (!translucencyVolumeMarkMaterialReported_) {
@@ -7105,7 +7714,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            if (pass == MeshPass::TranslucentShadowDepth && mesh != nullptr && passes != nullptr &&
+            if (pass == MeshPass::TranslucentShadowDepth && hasGeometry && passes != nullptr &&
                 passes->hasTranslucent && !passes->hasTranslucentShadowDepth &&
                 !passes->translucentShadowAsMasked && !translucentShadowDepthMaterialReported_) {
                 translucentShadowDepthMaterialReported_ = true;
@@ -7116,13 +7725,35 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                              batch.material.slot.index, batch.material.slot.generation);
             }
 
-            if (mesh == nullptr || material == nullptr || passes == nullptr ||
+            if (pass == MeshPass::RadiaCardCapture && hasGeometry && passes != nullptr &&
+                !passes->hasRadia && !passes->radiaMissingReported) {
+                passes->radiaMissingReported = true;
+                Log::Warning(LogRenderer,
+                             "Render material {Index}:{Generation} has no Radia card capture "
+                             "shaders (recook it); the Radia scene has no surface where it is used",
+                             batch.material.slot.index, batch.material.slot.generation);
+            }
+
+            if (pass == MeshPass::RadiaFrontLayer && hasGeometry && passes != nullptr &&
+                !passes->hasFrontLayer && !passes->frontLayerMissingReported) {
+                passes->frontLayerMissingReported = true;
+                Log::Warning(LogRenderer,
+                             "Render material {Index}:{Generation} has no Radia front layer "
+                             "shaders (recook it); it reflects only the indirect lighting probes",
+                             batch.material.slot.index, batch.material.slot.generation);
+            }
+
+            if (!hasGeometry || material == nullptr || passes == nullptr ||
                 (pass == MeshPass::TranslucentShadowDepth && !passes->hasTranslucentShadowDepth) ||
                 ((pass == MeshPass::MaterialDepth || pass == MeshPass::CustomDepth) &&
                  !passes->hasDepth) ||
-                (pass == MeshPass::MaterialVelocity && !passes->hasVelocity) ||
+                ((pass == MeshPass::MaterialVelocity || pass == MeshPass::MotionVectorOffset ||
+                  pass == MeshPass::TranslucentVelocity) &&
+                 !passes->hasVelocity) ||
                 (pass == MeshPass::ShadowMaterial && !passes->hasShadow) ||
                 (pass == MeshPass::VoxelMaterial && !passes->hasVoxel) ||
+                (pass == MeshPass::RadiaCardCapture && !passes->hasRadia) ||
+                (pass == MeshPass::RadiaFrontLayer && !passes->hasFrontLayer) ||
                 (pass == MeshPass::Translucent && !passes->hasTranslucent) ||
                 (pass == MeshPass::TranslucencyVolumeMark && !passes->hasTranslucencyVolumeMark) ||
                 (pass == MeshPass::Distortion && !passes->hasDistortion) ||
@@ -7139,7 +7770,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 뺀다.
             bool writesGBufferD = false;
             const bool layered = gbuffer && layeredView;
-            if ((pass == MeshPass::MaterialDepth || pass == MeshPass::MaterialVelocity) &&
+            if ((pass == MeshPass::MaterialDepth || pass == MeshPass::MaterialVelocity ||
+                 pass == MeshPass::MotionVectorOffset) &&
                 gbuffer && !layered &&
                 GBufferDrawFailure(*passes, true, device.Caps().features) != 0) {
                 continue;
@@ -7175,9 +7807,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             const MaterialPassShaders& shaders =
-                pass == MeshPass::ShadowMaterial     ? passes->shadow
-                : pass == MeshPass::MaterialVelocity ? passes->velocity
-                : pass == MeshPass::VoxelMaterial    ? passes->voxel
+                pass == MeshPass::ShadowMaterial        ? passes->shadow
+                : pass == MeshPass::MaterialVelocity    ? passes->velocity
+                : pass == MeshPass::MotionVectorOffset  ? passes->velocity
+                : pass == MeshPass::TranslucentVelocity ? passes->velocity
+                : pass == MeshPass::VoxelMaterial       ? passes->voxel
+                : pass == MeshPass::RadiaCardCapture    ? passes->radia
+                : pass == MeshPass::RadiaFrontLayer     ? passes->frontLayer
                 : pass == MeshPass::SingleLayerWater
                     ? (gbuffer ? passes->waterGBuffer : passes->water)
                 : translucentVolumeDraw                    ? passes->translucentVolume
@@ -7194,15 +7830,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 : gbuffer                                  ? passes->gbuffer
                                                            : passes->base;
             MaterialVertexLayout layout;
-            const MaterialLayoutResult laid = BuildMaterialVertexLayout(
-                *mesh, shaders.attributeMask, layout, batch.lightmapTexCoordPair);
+            const MaterialLayoutResult laid =
+                meshDraw ? BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout,
+                                                     batch.lightmapTexCoordPair)
+                         : MaterialLayoutResult::Ready;
             if (laid != MaterialLayoutResult::Ready) {
-                MeshState* state = MeshStateOf(batch.mesh);
+                MeshState* state = MeshStateOf(meshId);
                 if (state == nullptr || !state->materialLayoutReported) {
                     Log::Warning(LogRenderer,
                                  "Render mesh {Index}:{Generation} is not drawn by material "
                                  "passes: {Reason}",
-                                 batch.mesh.slot.index, batch.mesh.slot.generation,
+                                 meshId.slot.index, meshId.slot.generation,
                                  MaterialLayoutResultName(laid));
                     if (state != nullptr) {
                         state->materialLayoutReported = true;
@@ -7239,7 +7877,27 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            const RenderHandle indexHandle{mesh->indices.buffer.slot};
+            RenderHandle indexHandle;
+            if (!meshDraw) {
+                auto indices = ParticleIndexBuffer(device, handles, particle->shape);
+                if (!indices) {
+                    if (!particleIndicesFailureReported_) {
+                        particleIndicesFailureReported_ = true;
+                        Log::Error(LogRenderer,
+                                   "Renderer particle index buffer could not be created: {Error}; "
+                                   "particles are not drawn",
+                                   ErrorCodeName(indices.Error()));
+                    }
+
+                    continue;
+                }
+
+                particleIndicesFailureReported_ = false;
+                indexHandle = indices.Value();
+            } else {
+                indexHandle = RenderHandle{mesh->indices.buffer.slot};
+            }
+
             RenderResourceState state = RenderResourceState::Ready;
             for (uint32 index = 0; streamsReady && index < layout.streamCount; ++index) {
                 auto streamState = handles.State(streamHandles[index]);
@@ -7254,7 +7912,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 state = !indexState ? RenderResourceState::Failed : indexState.Value();
             }
 
-            ReportMeshState(batch.mesh, state);
+            if (meshDraw) {
+                ReportMeshState(meshId, state);
+            }
+
+            // 덮어쓴 텍스처가 준비될 때까지 그 묶음을 그리지 않는다(머티리얼 자신의 텍스처와 같다).
+            for (const RenderMaterialTextureOverride& entry : textureOverrides) {
+                auto textureState = handles.State(RenderHandle{entry.texture.slot});
+                if (state == RenderResourceState::Ready &&
+                    (!textureState || textureState.Value() != RenderResourceState::Ready)) {
+                    state = !textureState ? RenderResourceState::Failed : textureState.Value();
+                }
+            }
 
             // 라이트맵 atlas도 머티리얼 텍스처와 같다(장면은 준비된 atlas만 쓰므로 보통 Ready다).
             const RenderHandle lightmapHandle =
@@ -7292,7 +7961,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 // Equal(UE MaskedInEarlyPass — 결정 RB3). 끔: 쓰기와 함께 GreaterEqual.
                 graphics::DepthStencilState depth = prepass ? DepthRead() : DepthReadWrite();
                 const RenderMaterial* table = renderer_->Materials().Find(batch.material);
-                if (prepass && material->hasDepth && table != nullptr &&
+                if (prepass && passes->hasDepth && table != nullptr &&
                     table->state.usesOpacityMask) {
                     depth.depthCompare = graphics::CompareFunction::Equal;
                 }
@@ -7385,8 +8054,26 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             } else if (pass == MeshPass::MaterialVelocity) {
                 // 머티리얼 velocity(53.5절 FU5): 위치 전용 velocity와 같은 대상·깊이 읽기다.
                 request.state.colorTargetCount = 1;
-                request.state.colorFormats[0] = RendererSceneVelocityFormat;
+                request.state.colorFormats[0] = sceneVelocityFormat_;
                 request.state.depthStencil = DepthRead();
+            } else if (pass == MeshPass::MotionVectorOffset) {
+                // motion vector offset(54.7절 TS5b): velocity 뒤에 offset 대상이 하나 더 있다.
+                request.state.colorTargetCount = 2;
+                request.state.colorFormats[0] = sceneVelocityFormat_;
+                request.state.colorFormats[1] = MotionVectorOffsetFormat;
+                request.state.depthStencil = DepthRead();
+            } else if (pass == MeshPass::TranslucentVelocity) {
+                // 반투명 velocity(54.6절 TS5a): velocity를 덮어쓰고 깊이도 쓴다(1표본).
+                request.state.colorTargetCount = 1;
+                request.state.colorFormats[0] = sceneVelocityFormat_;
+                request.state.depthStencil = DepthReadWrite();
+            } else if (pass == MeshPass::RadiaFrontLayer) {
+                // Radia 앞층(37.5r절): 법선과 GBuffer B를 쓰고, 불투명한 장면의 깊이에서 시작한
+                // 자기 깊이에 시험하고 쓴다.
+                request.state.colorTargetCount = 2;
+                request.state.colorFormats[0] = RadiaFrontLayerNormalFormat;
+                request.state.colorFormats[1] = RendererGBufferBFormat;
+                request.state.depthStencil = DepthReadWrite();
             } else if (pass == MeshPass::ShadowMaterial) {
                 request.state.colorTargetCount = 0;
                 request.state.depthStencil = ShadowDepthState();
@@ -7406,6 +8093,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 request.state.depthStencil = graphics::DepthStencilState{};
+            } else if (pass == MeshPass::RadiaCardCapture) {
+                // Radia 카드(37.5g절 3.1): 대상 셋에 덮어쓰고, 따로 지운 깊이에 시험하고 쓴다.
+                request.state.colorTargetCount = RadiaCaptureColorCount;
+                for (uint32 target = 0; target < RadiaCaptureColorCount; ++target) {
+                    request.state.colorFormats[target] = RadiaCaptureColorFormats[target];
+                }
+
+                request.state.depthStencil = DepthReadWrite();
             } else if (pass == MeshPass::CustomDepth) {
                 // custom depth(51.9.5절 PP6b): 색 없음, 따로 지운 1표본 깊이·스텐실이다.
                 request.state.colorTargetCount = 0;
@@ -7428,7 +8123,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 pass == MeshPass::ShadowMaterial || pass == MeshPass::VoxelMaterial ||
                         pass == MeshPass::TranslucencyVolumeMark ||
                         pass == MeshPass::TranslucentShadowDepth || IsEditorMeshPass(pass) ||
-                        pass == MeshPass::CustomDepth
+                        pass == MeshPass::CustomDepth || pass == MeshPass::TranslucentVelocity ||
+                        pass == MeshPass::RadiaCardCapture || pass == MeshPass::RadiaFrontLayer
                     ? 1u
                     : viewSamples;
             // 재질 voxel화는 양면이다(slice 안 조각은 어느 쪽 면이든 표면이다).
@@ -7497,12 +8193,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             uint32 textureBindings = 0;
             for (usize slot = 0; recorded && slot < material->textures.Size(); ++slot) {
                 // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
-                if (material->textures[slot].IsNull()) {
+                RenderHandle textureHandle = material->textures[slot];
+                for (const RenderMaterialTextureOverride& entry : textureOverrides) {
+                    if (entry.parameter == material->textureParameters[slot]) {
+                        textureHandle = RenderHandle{entry.texture.slot};
+                    }
+                }
+
+                if (textureHandle.IsNull()) {
                     continue;
                 }
 
-                auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
-                                                 material->textures[slot]);
+                auto texture =
+                    ImportTextureOnce(device, handles, graph, importedTextures, textureHandle);
                 recorded = texture.IsOk();
                 if (!recorded) {
                     failedStep = "texture import";
@@ -7582,7 +8285,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                "(mesh {Mesh}, {Step}: {Error}{Link}; device: {Device}); its draws "
                                "are skipped",
                                batch.material.slot.index, batch.material.slot.generation,
-                               batch.mesh.slot.index, failedStep, ErrorCodeName(failedError),
+                               meshId.slot.index, failedStep, ErrorCodeName(failedError),
                                cache.LastLinkFailure(), deviceReason);
                     material->recordFailureReported = true;
                 }
@@ -7593,7 +8296,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             MaterialDraw& bound = *drawMaterial.Value();
             bound.slotMap = shaders.slotMap;
             bound.resourceMap = shaders.resourceMap.Get();
-            bound.constants = material->constants;
+            bound.constants = particleSet != nullptr
+                                  ? buffers.particleMaterialConstants[particle->materialSet]
+                                  : material->constants;
             for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
                 bound.constantSlots[stage] = shaders.constantSlots[stage];
                 bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
@@ -7606,19 +8311,34 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             bound.sparseVolumeCount = sparseVolumeBindings;
             bound.lightmapSamplerSlot =
                 lightmapDraw ? shaders.lightmapSamplerSlot : NoMaterialBindingSlot;
-            sections.Value()[0] = mesh->sections[batch.section];
+            sections.Value()[0] =
+                meshDraw ? mesh->sections[meshSection] : ParticleSection(*particle);
             accesses.Buffer(indexBuffer.Value(), graphics::ResourceAccess::VertexOrIndex);
             draw.pipeline = pipeline.Value();
             draw.streamCount = layout.streamCount;
             draw.indexBuffer = indexBuffer.Value();
-            draw.indexOffset = mesh->indices.offset;
-            draw.indexFormat = mesh->indices.format;
-            draw.texCoordCount = mesh->texCoordCount;
             draw.sections = sections.Value().Data();
             draw.sectionCount = 1;
             draw.instanceOffset = batch.offset;
             draw.instanceCount = batch.count;
             draw.material = drawMaterial.Value();
+            if (meshDraw) {
+                draw.indexOffset = mesh->indices.offset;
+                draw.indexFormat = mesh->indices.format;
+                draw.texCoordCount = mesh->texCoordCount;
+            } else {
+                draw.indexFormat = graphics::IndexFormat::UInt16;
+                draw.texCoordCount = particle->shape == RenderParticleShape::Ribbon
+                                         ? RibbonTexCoordCount
+                                         : SpriteTexCoordCount;
+            }
+
+            if (particle != nullptr) {
+                draw.direct = true;
+                draw.particleIdentity = batch.offset == ParticleIdentityIndices;
+                draw.instanceOffset = draw.particleIdentity ? 0u : batch.offset;
+            }
+
             draw.stencilReference = pass == MeshPass::BasePass && batch.receivesDecals
                                         ? RendererStencilReceiveDecal
                                     : pass == MeshPass::CustomDepth ? batch.customStencilValue
@@ -7626,12 +8346,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                                     : 0u;
             draw.castContactShadow = pass == MeshPass::BasePass && batch.castContactShadow;
             draw.selfShadowOnly = pass == MeshPass::BasePass && batch.selfShadowOnly;
+            draw.pixelAnimation =
+                (pass == MeshPass::MaterialVelocity || pass == MeshPass::MotionVectorOffset) &&
+                hasPixelAnimation(material->id);
+            draw.velocityFromDepth =
+                pass == MeshPass::TranslucentVelocity && velocityFromDepth(material->id);
             draw.alphaHoldout =
                 (basePass || pass == MeshPass::Translucent || pass == MeshPass::SingleLayerWater) &&
                 batch.alphaHoldout;
             draw.translucentHoldoutPass =
                 pass == MeshPass::Translucent && translucentBlend == TranslucentBlendPass::Holdout;
-            draw.vertexInputRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
+            draw.vertexInputRecord = particle != nullptr
+                                         ? particle->recordElement
+                                         : SkinRecordOf(batch.skinRow, mesh, batch.section);
             ++drawCount;
         }
 
@@ -7769,6 +8496,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
@@ -7862,6 +8590,48 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
+            // Polyte로 그리는 물체다(Docs/Design/Polyte 5.8.2절). 보통 메시를 그린 대상에 잇는다.
+            // 그리지 못하면 이 프레임에는 빠지고 다음 프레임부터 대체 메시로 그린다(PYD24).
+            PolyteShadowPlan polytePlan(*allocator_);
+            if (auto planned = PreparePolyteShadows(
+                    sceneFrame, shadowFrame, groupIndex, cachePlan.modes.View(),
+                    instanceDataView.Value(), polyteSections, polytePlan);
+                !planned) {
+                renderer_->Polyte().MarkUnavailable(ErrorCodeName(planned.Error()));
+            }
+
+            const auto addPolyteShadows = [&](GraphTexture target,
+                                              Span<const PolyteListTile> tiles) noexcept {
+                GraphPassAccesses accesses(graph);
+                declareSystemTextures(accesses);
+                accesses.BufferView(instanceDataView.Value(),
+                                    graphics::ResourceAccess::SrvGraphics);
+                PolyteListPassInputs inputs;
+                inputs.pass = PolyteListPass::Shadow;
+                inputs.plan = &polytePlan.clusters;
+                inputs.tiles = tiles;
+                inputs.depth = target;
+                inputs.parameters = parameters;
+                inputs.sections = polyteSections;
+                if (auto added = AddPolyteListPass(sceneFrame, inputs, accesses, importedTextures);
+                    !added) {
+                    renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
+                }
+            };
+            const auto polyteShadowTile = [&](const ShadowViewBatches& range, uint32 listView,
+                                              const SharedConstantBindings* bindings,
+                                              const graphics::Viewport& viewport,
+                                              const graphics::ScissorRect& scissor) noexcept {
+                PolyteListTile tile;
+                tile.listView = listView;
+                tile.bins = shadowFrame.polyteBins.View().Slice(range.polyteBinOffset,
+                                                                range.polyteBinCount);
+                tile.bindings = bindings;
+                tile.viewport = viewport;
+                tile.scissor = scissor;
+                return tile;
+            };
+            Array<PolyteListTile> polyteTiles(*allocator_);
             Array<ShadowCacheCopyDraw> cacheCopies(*allocator_);
             // 장면 그림자를 render pass 하나로 그린다(UE atlas 렌더 — 한 번 열고 그림자마다
             // viewport만 바꾼다). 그리기마다 타일 viewport·scissor와 그 그림자 view의 상수 묶음을
@@ -7991,6 +8761,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                         .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                         .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                        .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                         .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                         .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                         .BufferView(instanceIndicesView.Value(),
@@ -8015,6 +8786,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         return Result<void>::Failure(added.Error());
                     }
 
+                    const uint32 staticList =
+                        polytePlan.clusters.IsEmpty()
+                            ? NoPolyteListView
+                            : polytePlan.cacheViews[index - group.firstShadow];
+                    if (staticList != NoPolyteListView) {
+                        const PolyteListTile tile =
+                            polyteShadowTile(range, staticList, tileBindings.Value(),
+                                             *cacheViewport.Value(), *cacheScissor.Value());
+                        addPolyteShadows(cachePlan.textures[index],
+                                         Span<const PolyteListTile>(&tile, 1));
+                    }
+
                     if (auto exported =
                             ExportShadowCacheEntry(graph, buffers, shadowFrame, cachePlan, index);
                         !exported) {
@@ -8026,6 +8809,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     if (auto pushed = cacheCopies.TryPushBack(
                             ShadowCacheCopyDraw{setup.atlasX, setup.atlasY, setup.tileResolution,
                                                 cachePlan.textures[index]});
+                        !pushed) {
+                        return pushed;
+                    }
+                }
+
+                const uint32 polyteList = polytePlan.clusters.IsEmpty()
+                                              ? NoPolyteListView
+                                              : polytePlan.atlasViews[index - group.firstShadow];
+                if (polyteList != NoPolyteListView) {
+                    if (auto pushed = polyteTiles.TryPushBack(
+                            polyteShadowTile(range, polyteList, tileBindings.Value(),
+                                             *tileViewport.Value(), *tileScissor.Value()));
                         !pushed) {
                         return pushed;
                     }
@@ -8092,6 +8887,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
@@ -8115,6 +8911,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 !added) {
                 return Result<void>::Failure(added.Error());
             }
+
+            addPolyteShadows(shadowAtlas, polyteTiles.View());
 
             // 물체별 반투명 그림자 깊이(52.12절 TLV6c2 — UE RenderTranslucencyShadowDepths):
             // atlas마다 RGBA16F 두 장을 0으로 지우고 그림자마다 그 인스턴스의 반투명 section을 타일
@@ -8335,6 +9133,290 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return prepared;
     }
 
+    // Radia 카드 캡처(37.5g절 — UE RenderLumenCardCapture 자리): 찍을 페이지마다 카드 카메라로 주인
+    // 인스턴스를 임시 캡처 atlas에 그리고, surface cache atlas로 옮긴다.
+    RadiaScene* const radiaScene = renderer_->Radia().FindScene(scene);
+    RadiaSurfaceBinding radiaSurface;
+    if (radiaScene != nullptr && !radiaScene->SurfaceCache().Captures().IsEmpty() &&
+        radiaSurfaces_.FindBinding(scene, renderer_->FrameNumber(), radiaSurface)) {
+        const Span<const RadiaCapture> radiaCaptures = radiaScene->SurfaceCache().Captures();
+        RadiaCaptureDraws captureDraws(*allocator_);
+        // Polyte를 그리는 화면이 있으면 카드도 Polyte로 찍는다(Docs/Design/Polyte 5.8.4절).
+        const PolyteRowSource polyteRows(*renderScene, *gpuScene, renderer_->Meshes(),
+                                         renderer_->Polyte());
+        if (auto built = BuildRadiaCaptureDraws(*radiaScene, *renderScene, *gpuScene,
+                                                AnyViewDrawsPolyte(views) ? &polyteRows : nullptr,
+                                                *allocator_, captureDraws);
+            !built) {
+            return built;
+        }
+
+        if (captureDraws.skipped != 0 && !radiaBatchLimitReported_) {
+            radiaBatchLimitReported_ = true;
+            Log::Warning(LogRenderer,
+                         "Radia card captures skipped {Count} draws over the instance index limit; "
+                         "those surfaces are missing from the surface cache (reported once)",
+                         captureDraws.skipped);
+        }
+
+        const uint32 captureSize =
+            radiaScene->SurfaceCache().CapturePages() * RadiaPhysicalPageSize;
+        RadiaCaptureTargets captureTargets;
+        GraphPassAccesses captureAccesses(graph);
+        static constexpr const char* CaptureNames[RadiaCaptureColorCount] = {
+            "RadiaCaptureAlbedo", "RadiaCaptureNormal", "RadiaCaptureEmissive"};
+        graphics::TextureDesc captureDesc;
+        captureDesc.width = captureSize;
+        captureDesc.height = captureSize;
+        captureDesc.usage = graphics::TextureUsage::RenderTarget;
+        for (uint32 index = 0; index < RadiaCaptureColorCount; ++index) {
+            captureDesc.format = RadiaCaptureColorFormats[index];
+            auto target = graph.CreateTexture(captureDesc, CaptureNames[index]);
+            if (!target) {
+                return Result<void>::Failure(target.Error());
+            }
+
+            captureTargets.colors[index] = target.Value();
+            captureAccesses.RenderTarget(target.Value(), GraphLoadAction::Clear,
+                                         graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f});
+        }
+
+        captureDesc.format = sceneDepthFormat_;
+        captureDesc.usage = graphics::TextureUsage::DepthStencil;
+        auto captureDepth = graph.CreateTexture(captureDesc, "RadiaCaptureDepth");
+        if (!captureDepth) {
+            return Result<void>::Failure(captureDepth.Error());
+        }
+
+        captureTargets.depth = captureDepth.Value();
+        GraphDepthTarget captureDepthTarget;
+        captureDepthTarget.texture = captureTargets.depth;
+        captureAccesses.DepthTarget(captureDepthTarget);
+
+        MeshPassParameters* captureParameters = parameters;
+        Array<DrawBatch> pageDraws(*allocator_);
+        if (!captureDraws.indices.IsEmpty() && !views.IsEmpty()) {
+            auto captureIndexRead =
+                UploadUintBuffer(graph, captureDraws.indices.View(), "RadiaCaptureInstanceIndices");
+            captureParameters = graph.AllocateParameters<MeshPassParameters>();
+            if (!captureIndexRead || captureParameters == nullptr) {
+                return Result<void>::Failure(!captureIndexRead ? captureIndexRead.Error()
+                                                               : ErrorCode::OutOfMemory);
+            }
+
+            *captureParameters = *parameters;
+            captureParameters->sceneResources.instanceIndices.view = captureIndexRead.Value();
+            captureAccesses
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(captureIndexRead.Value(), graphics::ResourceAccess::SrvGraphics);
+        }
+
+        const float cachedPreExposure = RadiaCachedPreExposureOf(renderer_->Radia().Settings());
+        const uint32 sceneConstantSamples = viewConstantSamples;
+        // 카드 View의 표본 수는 1이다.
+        viewConstantSamples = 1;
+        recordingRadiaCards = true;
+        usize pageBlockIndex = 0;
+        // 페이지 하나의 View 상수를 만들고 그릴 자리를 정한다. views가 비었으면 부르지 않는다.
+        struct CardPageTarget {
+            ViewConstants constants;
+            const SharedConstantBindings* bindings = nullptr;
+            graphics::Viewport viewport;
+            graphics::ScissorRect scissor;
+        };
+        const auto openCardPage = [&](const RadiaCapture& capture,
+                                      CardPageTarget& out) noexcept -> Result<void> {
+            auto pageBlock = RadiaViewConstantBlock(buffers, pageBlockIndex++);
+            auto pageBindings = graph.Arena().TryNew<SharedConstantBindings>(*slots_);
+            if (!pageBlock || !pageBindings) {
+                return Result<void>::Failure(!pageBlock ? pageBlock.Error()
+                                                        : ErrorCode::OutOfMemory);
+            }
+
+            MakeRadiaCardViewConstants(MakeRadiaCardView(radiaScene->Card(capture.card), capture),
+                                       captureSize, cachedPreExposure, views[0].constants,
+                                       out.constants);
+            if (auto set = pageBlock.Value()->SetStruct(out.constants); !set) {
+                return set;
+            }
+
+            if (auto committed = pageBlock.Value()->Commit(device); !committed) {
+                return committed;
+            }
+
+            if (!pageBindings.Value()->Bind("View", pageBlock.Value()) ||
+                !pageBindings.Value()->Bind("Scene", buffers.sceneConstants.Get())) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            out.bindings = pageBindings.Value();
+            out.viewport = graphics::Viewport{static_cast<float>(capture.source.x),
+                                              static_cast<float>(capture.source.y),
+                                              static_cast<float>(capture.source.width),
+                                              static_cast<float>(capture.source.height),
+                                              0.0f,
+                                              1.0f};
+            out.scissor = graphics::ScissorRect{capture.source.x, capture.source.y,
+                                                capture.source.width, capture.source.height};
+            return Result<void>::Success();
+        };
+        Array<PolyteCardPage> polytePages(*allocator_);
+        Array<uint32> polyteCards(*allocator_);
+        for (const RadiaCaptureRow& row : captureDraws.rows) {
+            const Span<const uint32> rowCaptures =
+                captureDraws.captures.View().Slice(row.firstCapture, row.captureCount);
+            if (row.polyte) {
+                for (const uint32 index : rowCaptures) {
+                    const RadiaCapture& capture = radiaCaptures[index];
+                    CardPageTarget target;
+                    if (auto opened = openCardPage(capture, target); !opened) {
+                        return opened;
+                    }
+
+                    PolyteCardPage page;
+                    page.gpuRow = row.gpuRow;
+                    page.view = MakeRadiaCardCullView(radiaScene->Card(capture.card), capture,
+                                                      target.constants);
+                    page.tile.bins = captureDraws.bins.View().Slice(row.firstBin, row.binCount);
+                    page.tile.bindings = target.bindings;
+                    page.tile.viewport = target.viewport;
+                    page.tile.scissor = target.scissor;
+                    if (!polytePages.TryPushBack(page) || !polyteCards.TryPushBack(capture.card)) {
+                        return Result<void>::Failure(ErrorCode::OutOfMemory);
+                    }
+                }
+
+                continue;
+            }
+
+            radiaDrawsPending = row.pending || views.IsEmpty();
+            Span<const DrawBatch> rowDraws;
+            if (row.batchCount != 0 && !views.IsEmpty()) {
+                auto recorded = recordMaterialDraws(
+                    MeshPass::RadiaCardCapture,
+                    captureDraws.batches.View().Slice(row.firstBatch, row.batchCount),
+                    captureAccesses);
+                if (!recorded) {
+                    return Result<void>::Failure(recorded.Error());
+                }
+
+                rowDraws = recorded.Value();
+            }
+
+            for (const uint32 index : rowCaptures) {
+                const RadiaCapture& capture = radiaCaptures[index];
+                if (radiaDrawsPending) {
+                    // 준비되면 그리도록 다음 프레임에 다시 찍는다(RDD45).
+                    radiaScene->SurfaceCache().Invalidate(capture.card);
+                }
+
+                if (rowDraws.IsEmpty()) {
+                    continue;
+                }
+
+                CardPageTarget target;
+                if (auto opened = openCardPage(capture, target); !opened) {
+                    return opened;
+                }
+
+                auto pageViewport = graph.Arena().TryNew<graphics::Viewport>(target.viewport);
+                auto pageScissor = graph.Arena().TryNew<graphics::ScissorRect>(target.scissor);
+                if (!pageViewport || !pageScissor) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                for (DrawBatch draw : rowDraws) {
+                    draw.viewport = pageViewport.Value();
+                    draw.scissor = pageScissor.Value();
+                    draw.bindings = target.bindings;
+                    if (auto pushed = pageDraws.TryPushBack(draw); !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+        }
+
+        recordingRadiaCards = false;
+        radiaDrawsPending = false;
+        viewConstantSamples = sceneConstantSamples;
+        auto allPageDraws = graph.Arena().TryNewArray<DrawBatch>(pageDraws.Size());
+        auto captureFailures = graph.Arena().TryNew<PassFailures>();
+        if (!allPageDraws || !captureFailures) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize index = 0; index < pageDraws.Size(); ++index) {
+            allPageDraws.Value()[index] = pageDraws[index];
+        }
+
+        // 그리기마다 자기 상수를 묶는다.
+        SharedConstantBindings captureBindings(*slots_);
+        const MeshPassRecord captureRecord{
+            Span<const DrawBatch>(allPageDraws.Value().Data(), pageDraws.Size()),
+            captureBindings,
+            shadowShaders_.slotMap,
+            shadowShaders_.resourceMap.Get(),
+            captureParameters,
+            graphics::Viewport{0.0f, 0.0f, static_cast<float>(captureSize),
+                               static_cast<float>(captureSize), 0.0f, 1.0f},
+            graphics::ScissorRect{0, 0, captureSize, captureSize},
+            captureFailures.Value(),
+            "Radia card capture pass"};
+        if (auto added = graph.AddPass(RadiaCardCapturePassName, GraphPassKind::Raster,
+                                       GraphPassFlags::None, captureAccesses,
+                                       [captureRecord](GraphPassContext& pass) noexcept {
+                                           ExecuteMeshPass(pass, captureRecord);
+                                       });
+            !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (!polytePages.IsEmpty()) {
+            GraphPassAccesses polyteAccesses(graph);
+            declareSystemTextures(polyteAccesses);
+            polyteAccesses.BufferView(instanceDataView.Value(),
+                                      graphics::ResourceAccess::SrvGraphics);
+            PolyteListPassInputs polyteTargets;
+            polyteTargets.colors =
+                Span<const GraphTexture>(captureTargets.colors, RadiaCaptureColorCount);
+            polyteTargets.depth = captureTargets.depth;
+            polyteTargets.parameters = parameters;
+            polyteTargets.sections = polyteSections;
+            if (auto added =
+                    AddPolyteCards(sceneFrame, polytePages.View(), polyteTargets,
+                                   instanceDataView.Value(), polyteAccesses, importedTextures);
+                !added) {
+                renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
+                // 다음 프레임에 대체 메시로 다시 찍는다(RDD45).
+                for (const uint32 card : polyteCards) {
+                    radiaScene->SurfaceCache().Invalidate(card);
+                }
+            }
+        }
+
+        // 옛 조명은 페이지를 옮기기 전에 읽고, 새 색으로 다시 합쳐 쓴다(37.5h절 4.1).
+        if (auto moved = radiaLighting_.RecordMove(sceneFrame, radiaScene->SurfaceCache(), scene);
+            !moved) {
+            return moved;
+        }
+
+        if (auto updated = radiaSurfaces_.RecordUpdate(sceneFrame, *radiaScene,
+                                                       renderer_->Radia().Settings().dilation,
+                                                       captureTargets, scene);
+            !updated) {
+            return updated;
+        }
+
+        if (auto placed = radiaLighting_.RecordPlace(sceneFrame, radiaSurface, scene); !placed) {
+            return placed;
+        }
+    }
+
     // VoxelConeTracing 재질 voxel화(36.4b절 VC4a): view마다 이번 프레임 갱신 brick을 세 축 × 16
     // slice로 그리고(view 0 View 블록 — 그림자 pass와 같다, slice마다 VoxelMaterial 블록과 타일
     // viewport) 모으기 CS가 재질 atlas에 쓴다. 재질 atlas가 있으면 그리기가 없어도 모으기는 돈다(새
@@ -8420,6 +9502,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(voxelIndexRead.Value(), graphics::ResourceAccess::SrvGraphics);
@@ -8663,6 +9746,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     GraphTexture aoWhite{};
     // 화면 확산 irradiance 자리의 1×1 검은 텍스처(36.4b절 VC4c — 그래프마다 한 번)다.
     GraphTexture irradianceBlack{};
+    // 간접광 볼륨(37.5p절)이 없는 view의 반투명과 볼륨 안개가 묶는 빈 배치(그래프마다 한 번)다.
+    RadiaTranslucencyBinding radiaTranslucencyEmpty{};
     GraphTexture aoRandom{};
     // DBuffer decal이 없는 Forward+ view의 DBuffer 기본 셋(30.5절 RS7d3 — 처음 쓰는 view가
     // 만든다)이다.
@@ -9108,6 +10193,24 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        // Radia surface cache 직접광(37.5h절 — UE RenderDirectLightingForLumenScene)이다. 비추는
+        // 첫 view에서 한 번만 돈다.
+        if (const Span<const uint32> litViews = renderer_->RadiaLighting().views.View();
+            !litViews.IsEmpty() && litViews[0] == viewIndex) {
+            RadiaLightingInputs radiaInputs;
+            radiaInputs.bindings = &bindings;
+            radiaInputs.lightProfileAtlas = sky.lightProfileAtlas;
+            radiaInputs.rectLightAtlas = rectLightAtlas;
+            radiaInputs.skyCube = sky.cube;
+            if (auto sampled = sampledCloudShadowMaps(radiaInputs.cloudShadowMaps); !sampled) {
+                return sampled;
+            }
+
+            if (auto lit = AddRadiaLighting(sceneFrame, scene, viewIndex, radiaInputs); !lit) {
+                return lit;
+            }
+        }
+
         // 하늘 셰이더(대기 view LUT·하늘 pass)가 묶는 이 view의 sky AO 맵이다(없으면 검정 1×1).
         const auto sampledCloudSkyAoMap = [&](GraphTexture& out) noexcept -> Result<void> {
             out = cloudShadows.skyAo;
@@ -9193,12 +10296,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             msaaDeferredReported_ = true;
         }
 
+        // Radia는 base pass 앞에서 깊이로 확산 간접광을 구하므로 Forward+ view에도 depth prepass가
+        // 있어야 한다(37.5m절 6).
+        const bool radiaView = view.view.indirectLighting.gi == DynamicGiMethod::Radia;
+        const bool radiaForcesPrepass = drawMaterials && !deferred && radiaView;
         prepass = !wireframeView && (desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass ||
-                                     viewSamples > 1 || layeredView);
+                                     radiaForcesPrepass || viewSamples > 1 || layeredView);
 
-        // voxel 확산 GI를 그리는 view는 라이트맵을 끄고 하늘빛을 동적으로 더한다(30.6.5절). 앞에서
-        // 이 view의 상수를 올렸어도 pass는 그래프 실행 때 블록의 지금 값을 묶는다.
-        if (drawMaterials && DrawsVoxelDiffuse(buffers, view, deferred, prepass)) {
+        // Radia나 voxel 확산 GI를 그리는 view는 라이트맵을 끄고 하늘빛을 동적으로 더한다(30.6.5절).
+        // 앞에서 이 view의 상수를 올렸어도 pass는 그래프 실행 때 블록의 지금 값을 묶는다.
+        if (drawMaterials && (DynamicGiReplacesBakedDiffuse(view.view.indirectLighting) ||
+                              DrawsVoxelDiffuse(buffers, view, deferred, prepass))) {
             ViewConstants constants = view.constants;
             constants.msaaSampleCount = viewConstantSamples;
             if (auto changed =
@@ -9263,7 +10371,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             resolve.depthFormat = sceneDepthFormat_;
             resolve.velocitySource = velocitySource;
             resolve.velocityTarget = velocityTarget;
-            resolve.velocityFormat = RendererSceneVelocityFormat;
+            resolve.velocityFormat = sceneVelocityFormat_;
             return AddMsaaResolvePasses(graph, cache, *shaders_, msaaResolve_, resolve);
         };
 
@@ -9374,22 +10482,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         };
 
         // GPU 인스턴스 culling 입력(27.4절 RS4b): view 항목 범위·항목마다 묶음 시작, 판정 후보(GPU
-        // Scene 행 | 늘 보임 — WPO 인스턴스와 GPU 행이 없는 행), 후보 마커.
+        // Scene 행 | 늘 보임 — WPO 인스턴스와 GPU 행이 없는 행), 후보 마커. Polyte로 그리는 행은
+        // 자기 culling이 있다.
+        const Span<const uint32> meshRows = view.MeshRows();
         InstanceCullingInputs culling;
         culling.sceneData = instanceDataView.Value();
         culling.indices = instanceIndicesView.Value();
         culling.entryCandidates = entryCandidates.Value();
         culling.totalIndices = static_cast<uint32>(renderer_->InstanceIndices().Size());
         {
-            const Array<InstanceBatch>* lists[] = {
-                &view.batches,         &view.materialDepthBatches,
-                &view.velocityBatches, &view.materialVelocityBatches,
-                &view.baseBatches,     &view.skyBatches};
+            const Array<InstanceBatch>* lists[] = {&view.batches,
+                                                   &view.materialDepthBatches,
+                                                   &view.velocityBatches,
+                                                   &view.materialVelocityBatches,
+                                                   &view.motionVectorOffsetBatches,
+                                                   &view.baseBatches,
+                                                   &view.skyBatches};
             uint32 begin = culling.totalIndices;
             uint32 end = 0;
             for (const Array<InstanceBatch>* list : lists) {
                 for (const InstanceBatch& batch : *list) {
-                    if (batch.count > 0) {
+                    // 입자 묶음은 InstanceIndices에 항목이 없다(53.13절).
+                    if (batch.count > 0 && batch.particleDraw == NoParticleDraw) {
                         begin = batch.offset < begin ? batch.offset : begin;
                         end = batch.offset + batch.count > end ? batch.offset + batch.count : end;
                     }
@@ -9404,8 +10518,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             culling.entryCount = end - begin;
             auto starts =
                 graph.Arena().TryNewArray<uint32>(culling.entryCount > 0 ? culling.entryCount : 1u);
-            auto rows = graph.Arena().TryNewArray<uint32>(
-                view.visibleRows.Size() > 0 ? view.visibleRows.Size() : 1u);
+            auto rows =
+                graph.Arena().TryNewArray<uint32>(meshRows.Size() > 0 ? meshRows.Size() : 1u);
             if (!starts || !rows) {
                 return Result<void>::Failure(!starts ? starts.Error() : rows.Error());
             }
@@ -9416,7 +10530,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             uint32 covered = 0;
             for (const Array<InstanceBatch>* list : lists) {
                 for (const InstanceBatch& batch : *list) {
-                    covered += batch.count;
+                    covered += batch.particleDraw == NoParticleDraw ? batch.count : 0u;
                 }
             }
 
@@ -9434,14 +10548,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             for (const Array<InstanceBatch>* list : lists) {
                 for (const InstanceBatch& batch : *list) {
-                    for (uint32 index = 0; index < batch.count; ++index) {
+                    const uint32 entries = batch.particleDraw == NoParticleDraw ? batch.count : 0u;
+                    for (uint32 index = 0; index < entries; ++index) {
                         starts.Value()[batch.offset - begin + index] = batch.offset;
                     }
                 }
             }
 
-            for (usize index = 0; index < view.visibleRows.Size(); ++index) {
-                const uint32 row = view.visibleRows[index];
+            for (usize index = 0; index < meshRows.Size(); ++index) {
+                const uint32 row = meshRows[index];
                 const uint32 gpuRow = gpuScene->GpuRowOf(row);
                 const bool always = gpuRow == NoGpuSceneRow || renderScene->OcclusionExempt(row);
                 rows.Value()[index] = (gpuRow == NoGpuSceneRow ? 0u : gpuRow) |
@@ -9451,10 +10566,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             auto startsView = UploadUintBuffer(
                 graph, Span<const uint32>(starts.Value().Data(), culling.entryCount),
                 "InstanceBatchStarts");
-            auto rowsView = UploadUintBuffer(
-                graph, Span<const uint32>(rows.Value().Data(), view.visibleRows.Size()),
-                "InstanceCullCandidates");
-            culling.candidateCount = static_cast<uint32>(view.visibleRows.Size());
+            auto rowsView =
+                UploadUintBuffer(graph, Span<const uint32>(rows.Value().Data(), meshRows.Size()),
+                                 "InstanceCullCandidates");
+            culling.candidateCount = static_cast<uint32>(meshRows.Size());
             auto flags = CreateUintBuffer(graph, culling.candidateCount, "InstanceCullFlags");
             if (!startsView || !rowsView || !flags) {
                 return Result<void>::Failure(!startsView ? startsView.Error()
@@ -9509,6 +10624,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return constants;
         };
 
+        GraphTextureView occlusionPreviousHzb;
         if (occlusion) {
             // 1차(V2): 직전 HZB, 이전 변환·직전 카메라·직전 행렬(jitter 포함 — 27.3절).
             GraphImportOptions importOptions;
@@ -9524,6 +10640,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(!previousView ? previousView.Error() : rows.Error());
             }
 
+            occlusionPreviousHzb = previousView.Value();
             if (auto added = AddInstanceCullPass(
                     graph, instanceCulling_, culling, 1u, rows.Value(), previousView.Value(),
                     cullConstants(view.constants.prevViewToClip, previousHzb.size,
@@ -9551,13 +10668,112 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // Polyte(Docs/Design/Polyte 5.1절)는 보통 메시의 깊이보다 먼저 그린다. 그리지 못하면 이
+        // 프레임에는 빠지고 다음 프레임부터 대체 메시로 그린다(PYD24).
+        PolyteViewInputs polyteInputs;
+        PolyteViewOutput polyteDrawn;
+        PolyteMaterialRasterInputs polyteMaterialRaster;
+        // AddMain과 AddPost가 고정 기능 래스터 뒤에 부른다.
+        auto addPolyteMaterialRaster =
+            [&](const PolyteViewOutput& drawn,
+                const PolyteMaterialClusterOutput& clusters) noexcept -> Result<void> {
+            GraphPassAccesses accesses(graph);
+            declareSystemTextures(accesses);
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+            return AddPolyteMaterialRaster(sceneFrame, polyteMaterialRaster, drawn, clusters,
+                                           accesses, importedTextures);
+        };
+        if (!view.polyte.candidates.IsEmpty()) {
+            const Vec3d forward = ViewForwardOf(view.view);
+            polyteInputs.meshes = polyte_.Binding();
+            polyteInputs.view = &view.constants;
+            polyteInputs.forward =
+                shader::ShaderFloat3{static_cast<float>(forward.x), static_cast<float>(forward.y),
+                                     static_cast<float>(forward.z)};
+            polyteInputs.renderSize = view.view.renderSize;
+            polyteInputs.candidates = view.polyte.candidates.View();
+            polyteInputs.scene = instanceDataView.Value();
+            polyteInputs.sections = polyteSections;
+            polyteInputs.depth =
+                PolyteExportDepth{depthAttachment, sceneDepthFormat_, view.view.viewRectMin};
+            polyteInputs.previousHzb = occlusionPreviousHzb;
+            polyteMaterialRaster.view = &polyteInputs;
+            polyteMaterialRaster.bins = view.polyte.bins.View();
+            polyteMaterialRaster.bindings = &record.bindings;
+            polyteMaterialRaster.parameters = parameters;
+            polyteMaterialRaster.viewport = record.viewport;
+            polyteMaterialRaster.scissor = record.scissor;
+            if (NeedsPolyteMaterialRaster(device, view.polyte.bins.View())) {
+                polyteInputs.materialRaster = PolyteMaterialRasterHook::Of(addPolyteMaterialRaster);
+                polyteInputs.binLimit = PolyteBinLimitOf(view.polyte.bins.View());
+            }
+
+            auto drawn =
+                polyteViews_.AddMain(sceneFrame, renderer_->Polyte().Settings(), polyteInputs);
+            if (drawn) {
+                polyteDrawn = drawn.Value();
+            } else {
+                renderer_->Polyte().MarkUnavailable(ErrorCodeName(drawn.Error()));
+            }
+        }
+
+        // 참이면 깊이에 이미 그린 것이 있어 지우지 않고 잇는다.
+        const bool depthStarted = !polyteDrawn.IsEmpty();
+        // Polyte 셰이딩 타일은 view마다 한 번, 처음 쓰는 pass(prepass가 있으면 velocity, 없으면
+        // base pass) 앞에서 만든다. 그때 장면 깊이는 불투명 메시까지 끝나 있어야 한다. 못 만들면
+        // nullptr이고 다음 프레임부터 대체 메시로 그린다(PYD24).
+        PolyteShadingOutput polyteTiles;
+        bool polyteTilesMade = false;
+        polyte_bins::TilePassInputs polyteTilePass;
+        polyteTilePass.view = &polyteInputs;
+        polyteTilePass.drawn = &polyteDrawn;
+        polyteTilePass.tiles = &polyteTiles;
+        polyteTilePass.bins =
+            depthStarted ? view.polyte.bins.View() : Span<const PolyteShadingBin>();
+        polyteTilePass.bindings = &record.bindings;
+        polyteTilePass.parameters = parameters;
+        polyteTilePass.viewport = record.viewport;
+        polyteTilePass.scissor = record.scissor;
+        const auto preparePolyteTiles = [&]() noexcept -> const polyte_bins::TilePassInputs* {
+            if (!polyteTilesMade) {
+                polyteTilesMade = true;
+                const auto made =
+                    polyteViews_.AddShadingTiles(sceneFrame, polyteInputs, polyteDrawn,
+                                                 polyteTilePass.bins, view.view.bufferSize);
+                if (made) {
+                    polyteTiles = made.Value();
+                } else {
+                    renderer_->Polyte().MarkUnavailable(ErrorCodeName(made.Error()));
+                }
+            }
+
+            return polyteTiles.IsEmpty() ? nullptr : &polyteTilePass;
+        };
+        // 머티리얼이 바꾸는 velocity(Docs/Design/Polyte 6.1.2절)다. 대상은 모두 이어 쓴다.
+        const auto addPolyteMaterialVelocity = [&](Span<const GraphColorTarget> targets,
+                                                   bool motionVectorOffset) noexcept {
+            const polyte_bins::TilePassInputs* const tiles = preparePolyteTiles();
+            if (tiles == nullptr) {
+                return;
+            }
+
+            GraphPassAccesses accesses(graph);
+            declareSystemTextures(accesses);
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+            if (auto added = AddPolyteMaterialVelocity(
+                    sceneFrame, *tiles, targets, motionVectorOffset, accesses, importedTextures);
+                !added) {
+                renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
+            }
+        };
+
         // 그리기마다 간접 인자(27.7절): section마다 template(indexCount, firstIndex, 묶음
         // 시작·수)을 만들고 인자 pass를 더한 뒤 그리기를 간접으로 바꾼다.
         const auto makeIndirect = [&](DrawBatch* draws, usize count,
                                       const InstanceList& list) noexcept -> Result<GraphBuffer> {
             usize sections = 0;
             for (usize index = 0; index < count; ++index) {
-                sections += draws[index].sectionCount;
+                sections += draws[index].direct ? 0u : draws[index].sectionCount;
             }
 
             auto templates = graph.Arena().TryNewArray<uint32>(
@@ -9569,6 +10785,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             usize at = 0;
             for (usize index = 0; index < count; ++index) {
                 const DrawBatch& draw = draws[index];
+                if (draw.direct) {
+                    continue;
+                }
+
                 for (uint32 section = 0; section < draw.sectionCount; ++section) {
                     templates.Value()[at++] = draw.sections[section].indexCount;
                     templates.Value()[at++] = draw.sections[section].firstIndex;
@@ -9596,6 +10816,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             uint32 firstArg = 0;
             for (usize index = 0; index < count; ++index) {
+                if (draws[index].direct) {
+                    continue;
+                }
+
                 draws[index].indirect = true;
                 draws[index].indirectArgs = args.Value();
                 draws[index].firstArg = firstArg;
@@ -9626,9 +10850,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         };
 
         // depth prepass(23.5절): 위치 전용 묶음, 그다음 머티리얼 depth 묶음(마스크·WPO·PDO)이다.
-        // list는 그 단계 간추린 목록이고 load면 앞 단계 깊이에 이어 그린다(27.4절 P2).
+        // list는 그 단계 간추린 목록이고, 2차는 앞 단계 깊이에 이어 그린다(27.4절 P2).
         const auto addDepthPrepass = [&](const InstanceList& list,
-                                         bool load) noexcept -> Result<void> {
+                                         bool secondPhase) noexcept -> Result<void> {
             GraphPassAccesses depthAccesses(graph);
             auto positionDraws =
                 recordDraws(MeshPass::PositionDepth, view.batches.View(), depthAccesses, deferred);
@@ -9648,10 +10872,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 materialDepthDraws = made.Value();
             }
 
-            const usize count = positionDraws.Value().Size() + materialDepthDraws.Size();
+            usize count = positionDraws.Value().Size() + materialDepthDraws.Size();
             auto combined = joinDraws(positionDraws.Value(), materialDepthDraws);
             if (!combined) {
                 return Result<void>::Failure(combined.Error());
+            }
+
+            // 2차는 1차에서 가린 후보만 그린다. 간추리지 않는 그리기는 1차가 모두 그렸다.
+            if (secondPhase) {
+                usize kept = 0;
+                for (usize index = 0; index < count; ++index) {
+                    if (!combined.Value()[index].direct) {
+                        combined.Value()[kept++] = combined.Value()[index];
+                    }
+                }
+
+                count = kept;
             }
 
             auto args = makeIndirect(combined.Value(), count, list);
@@ -9664,7 +10900,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             depthParameters->sceneResources.instanceIndices.view = list.listRead;
             GraphDepthTarget depthTarget;
             depthTarget.texture = depthAttachment;
-            if (load) {
+            if (secondPhase || depthStarted) {
                 depthTarget.depthLoad = GraphLoadAction::Load;
                 depthTarget.stencilLoad = GraphLoadAction::Load;
             } else {
@@ -9675,6 +10911,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(list.listRead, graphics::ResourceAccess::SrvGraphics);
@@ -9698,7 +10935,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         };
 
         if (prepass) {
-            // P1: 1차 보임(occlusion이 없으면 모두)이다. 깊이를 0(reversed-Z 먼 평면)으로 지운다.
+            // P1: 1차 보임(occlusion이 없으면 모두)이다. 깊이를 0(reversed-Z 먼 평면)으로 지운다
+            // (Polyte가 먼저 그렸으면 그 깊이에 잇는다).
             auto p1 = AddInstanceListPasses(graph, instanceCulling_, lightGrid_, culling, 1u,
                                             InstanceCandidateDepthGroup, "InstanceListP1");
             if (!p1) {
@@ -9742,6 +10980,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                   current.Value().mips));
                 !added) {
                 return added;
+            }
+
+            // 실패해도 앞 단계에서 그린 것은 남는다.
+            if (auto added = polyteViews_.AddPost(sceneFrame, polyteInputs, polyteDrawn,
+                                                  currentView.Value());
+                !added) {
+                renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
             }
 
             auto p2 = AddInstanceListPasses(graph, instanceCulling_, lightGrid_, culling, 2u,
@@ -9816,17 +11061,27 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             irradianceBlack = black.Value();
+            auto noVolume = MakeEmptyRadiaTranslucency(graph);
+            if (!noVolume) {
+                return Result<void>::Failure(noVolume.Error());
+            }
+
+            radiaTranslucencyEmpty = noVolume.Value();
         }
 
         // Forward+ base pass가 읽는 화면 AO다(AO가 없으면 흰 1×1 — UE SystemTextures.White).
         GraphTexture forwardIndirectOcclusion = aoWhite;
         // 화면 확산 irradiance(36.4b절 VC4c — VoxelConeTracing 모드 ≥ 1 view만, 아니면 검은 1×1)다.
         GraphTexture viewIrradiance = irradianceBlack;
+        // 추적한 Radia 반사 층(37.5o절)이다. 구하지 않으면 null이다.
+        GraphTexture viewRadiaReflection{};
         // voxel 반사(36.4d절 VC6 — 모드 2 Deferred view만, 아니면 검은(α 0) 1×1)다.
         GraphTexture viewSpecular = irradianceBlack;
         // 반투명 GI 볼륨(36.4e절 VC7a — 모드 ≥ 1·볼륨 켬 view만, 아니면 검은 1×1 — 반투명 pass가
         // indirectIrradiance 칸으로 읽는다)이다.
         GraphTexture viewTranslucencyVolume = irradianceBlack;
+        // Radia view의 간접광 볼륨(37.5p절)이다. 볼륨이 있으면 위의 것 대신 이것을 읽는다.
+        RadiaTranslucencyBinding viewRadiaTranslucency = radiaTranslucencyEmpty;
         // 화면 AO pass 사슬이다(30.4절 RS7c1·RS7c2). 꺼졌거나(capture face view 포함) 그리지 못하면
         // screen을 건드리지 않는다(호출자가 흰 1×1로 둔다). gbufferA는 Deferred만(Forward+는 깊이
         // 재구성 법선)이다.
@@ -9870,7 +11125,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const auto addScreenAo = [&](GraphTexture gbufferA,
                                      GraphTexture& screen) noexcept -> Result<void> {
             AmbientOcclusionPlan aoPlan;
-            if (captureFaceView ||
+            // Radia view에는 화면 AO가 없다(37.5m절 RDD82 — 간접광이 가림을 이미 담는다).
+            if (captureFaceView || radiaView ||
                 !PlanAmbientOcclusion(view.view.post, view.view.bufferSize, view.view.viewRectMin,
                                       view.view.renderSize, view.view.renderPath, aoPlan)) {
                 return Result<void>::Success();
@@ -10025,19 +11281,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         continue;
                     }
 
-                    if (importedTemporalHistory.IsNull()) {
-                        auto history = graph.ImportTexture(entry.handle, "PostTemporalHistory");
-                        if (!history) {
-                            return Result<void>::Failure(history.Error());
-                        }
-
-                        importedTemporalHistory = history.Value();
+                    auto straight =
+                        TraceTemporalHistory(graph, cache, entry, importedTemporalHistory);
+                    if (!straight) {
+                        return Result<void>::Failure(straight.Error());
                     }
 
-                    forwardSsrColor = importedTemporalHistory;
-                    setupInputs.historyExtent = entry.size;
-                    setupInputs.historyRectMin = entry.rectMin;
-                    setupInputs.historyRectSize = entry.rectSize;
+                    if (straight.Value().color.IsNull()) {
+                        continue;
+                    }
+
+                    forwardSsrColor = straight.Value().color;
+                    setupInputs.historyExtent = straight.Value().extent;
+                    setupInputs.historyRectMin = straight.Value().rectMin;
+                    setupInputs.historyRectSize = straight.Value().rectSize;
                     setupInputs.historyPreExposure = entry.preExposure;
                 }
 
@@ -10052,10 +11309,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         return Result<void>::Failure(custom.Error());
                     }
 
-                    forwardSsrColor = custom.Value();
-                    setupInputs.historyExtent = entry.size;
-                    setupInputs.historyRectMin = entry.rectMin;
-                    setupInputs.historyRectSize = entry.rectSize;
+                    auto straight = StraightenHistory(graph, cache, entry, custom.Value());
+                    if (!straight) {
+                        return Result<void>::Failure(straight.Error());
+                    }
+
+                    if (straight.Value().color.IsNull()) {
+                        continue;
+                    }
+
+                    forwardSsrColor = straight.Value().color;
+                    setupInputs.historyExtent = straight.Value().extent;
+                    setupInputs.historyRectMin = straight.Value().rectMin;
+                    setupInputs.historyRectSize = straight.Value().rectSize;
                     setupInputs.historyPreExposure = entry.preExposure;
                 }
 
@@ -10270,15 +11536,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 하늘 메시(53.2절 FU2)는 같은 pass의 마지막 그리기다.
         const auto addBasePass = [&]() noexcept -> Result<void> {
             GraphPassAccesses baseAccesses(graph);
-            // 대상·저장 크기를 정할 때는 하늘 묶음도 base 묶음으로 센다.
-            const usize surfaceBatchCount = view.baseBatches.Size() + view.skyBatches.Size();
+            // 대상·저장 크기를 정할 때는 하늘 묶음과 Polyte의 셰이딩 bin도 base 묶음으로 센다.
+            const usize meshBatchCount = view.baseBatches.Size() + view.skyBatches.Size();
+            const Span<const PolyteShadingBin> polyteBins = polyteTilePass.bins;
+            const usize surfaceBatchCount = meshBatchCount + polyteBins.Size();
             auto surfaceBatchArray = graph.Arena().TryNewArray<InstanceBatch>(
                 surfaceBatchCount > 0 ? surfaceBatchCount : 1u);
             if (!surfaceBatchArray) {
                 return Result<void>::Failure(surfaceBatchArray.Error());
             }
 
-            for (usize index = 0; index < surfaceBatchCount; ++index) {
+            for (usize index = 0; index < polyteBins.Size(); ++index) {
+                surfaceBatchArray.Value()[meshBatchCount + index].material =
+                    polyteBins[index].key.material;
+            }
+
+            for (usize index = 0; index < meshBatchCount; ++index) {
                 surfaceBatchArray.Value()[index] =
                     index < view.baseBatches.Size()
                         ? view.baseBatches[index]
@@ -10361,10 +11634,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(sceneColor.Error());
             }
 
+            // 이어서 그리는 Polyte base pass도 같은 대상을 쓴다.
+            GraphColorTarget baseTargets[graphics::MaxColorTargets];
+            uint32 baseTargetCount = 0;
+            const auto addBaseTarget = [&](const GraphColorTarget& target) noexcept {
+                baseAccesses.ColorTarget(target);
+                baseTargets[baseTargetCount] = target;
+                baseTargets[baseTargetCount].load = GraphLoadAction::Load;
+                ++baseTargetCount;
+            };
+
             GraphColorTarget colorTarget;
             colorTarget.texture = sceneColor.Value();
             colorTarget.clear = RendererSceneColorClear;
-            baseAccesses.ColorTarget(colorTarget);
+            addBaseTarget(colorTarget);
             LayeredSurfaceTargets layeredTargets;
             GraphTexture layeredDepthCopy{};
             if (layeredView) {
@@ -10389,13 +11672,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     target.slice = word;
                     target.load = word == 0 ? GraphLoadAction::Clear : GraphLoadAction::DontCare;
                     target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
-                    baseAccesses.ColorTarget(target);
+                    addBaseTarget(target);
                 }
 
                 GraphColorTarget topTarget;
                 topTarget.texture = layeredTargets.topLayer;
                 topTarget.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
-                baseAccesses.ColorTarget(topTarget);
+                addBaseTarget(topTarget);
                 baseAccesses.TextureView(layeredTargets.storage,
                                          graphics::ResourceAccess::UavGraphics);
                 // PDO 머티리얼은 깊이 시험을 앞당길 수 없어 prepass 깊이 사본과 직접 비교한다.
@@ -10410,7 +11693,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     }
 
                     layeredDepthCopy = copied.Value();
-                    baseAccesses.Texture(layeredDepthCopy, graphics::ResourceAccess::SrvGraphics);
                 }
             }
 
@@ -10438,16 +11720,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     GraphColorTarget target;
                     target.texture = texture.Value();
                     target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
-                    baseAccesses.ColorTarget(target);
+                    addBaseTarget(target);
                 }
             }
 
             GraphDepthTarget depthTarget;
             depthTarget.texture = depthAttachment;
-            if (prepass) {
-                // 깊이는 읽기만 하지만 decal 수신 스텐실을 쓰므로 attachment는 쓰기 가능이다(UE
-                // DepthRead_StencilWrite — 장치에 깊이만 읽기 전용인 attachment가 없다,
-                // 파이프라인이 깊이 쓰기를 끈다, 30.5절 RS7d0).
+            if (prepass || depthStarted) {
+                // prepass가 있으면 깊이는 읽기만 하지만 decal 수신 스텐실을 쓰므로 attachment는
+                // 쓰기 가능이다(UE DepthRead_StencilWrite — 장치에 깊이만 읽기 전용인 attachment가
+                // 없다, 파이프라인이 깊이 쓰기를 끈다, 30.5절 RS7d0).
                 depthTarget.depthLoad = GraphLoadAction::Load;
                 depthTarget.stencilLoad = GraphLoadAction::Load;
             } else {
@@ -10478,33 +11760,56 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 SamplerOverride::Of(SkyLightCubeSampler());
             baseParameters->forwardLight.indirectOcclusion.texture = forwardIndirectOcclusion;
             baseParameters->forwardLight.indirectIrradiance.texture = viewIrradiance;
-            baseAccesses.Texture(viewIrradiance, graphics::ResourceAccess::SrvGraphics);
             baseParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             baseParameters->forwardLight.toonProfileAtlas.texture = toonProfileAtlas;
-            bindSkyValues(*baseParameters, baseAccesses);
             baseParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;
             baseParameters->forwardLight.lightProfileAtlas.sampler =
                 SamplerOverride::Of(LightProfileAtlasSampler());
             baseParameters->forwardLight.rectLightAtlas.texture = rectLightAtlas;
             baseParameters->forwardLight.rectLightAtlas.sampler =
                 SamplerOverride::Of(RectLightAtlasSampler());
-            baseAccesses.Texture(sky.lightProfileAtlas, graphics::ResourceAccess::SrvGraphics)
-                .Texture(rectLightAtlas, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
-                .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
-                .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics)
-                .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics)
-                .Texture(toonProfileAtlas, graphics::ResourceAccess::SrvGraphics);
             if (dbufferView) {
                 // DBuffer(30.5절 RS7d3 — decal에 응답하거나 조회하는 머티리얼만 읽는다)다.
                 baseParameters->dbufferA.texture = dbuffer[0];
                 baseParameters->dbufferB.texture = dbuffer[1];
                 baseParameters->dbufferC.texture = dbuffer[2];
-                for (const GraphTexture& texture : dbuffer) {
-                    baseAccesses.Texture(texture, graphics::ResourceAccess::SrvGraphics);
-                }
             }
+
+            // baseParameters가 가리키는 자원을 읽는다고 선언한다(Polyte base pass도 같은 것을
+            // 읽는다).
+            const auto declareBaseReads = [&](GraphPassAccesses& accesses) noexcept {
+                bindSkyValues(*baseParameters, accesses);
+                accesses.Texture(viewIrradiance, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(sky.lightProfileAtlas, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(rectLightAtlas, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(toonProfileAtlas, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(lightGridOutput.lightDataView,
+                                graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics);
+                if (dbufferView) {
+                    for (const GraphTexture& texture : dbuffer) {
+                        accesses.Texture(texture, graphics::ResourceAccess::SrvGraphics);
+                    }
+                }
+
+                if (!layeredDepthCopy.IsNull()) {
+                    accesses.Texture(layeredDepthCopy, graphics::ResourceAccess::SrvGraphics);
+                }
+            };
+            declareBaseReads(baseAccesses);
 
             if (!deferred) {
                 // 물체별 반투명 그림자 받기(52.12절 TLV6c4 — D3D11·OpenGL ES 형식의 셰이더는
@@ -10529,16 +11834,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            baseAccesses.DepthTarget(depthTarget)
-                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics);
+            baseAccesses.DepthTarget(depthTarget);
             if (!baseArgs.Value().IsNull()) {
                 baseAccesses.Buffer(baseArgs.Value(), graphics::ResourceAccess::IndirectArgs);
             }
@@ -10565,6 +11861,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                            });
                 !added) {
                 return Result<void>::Failure(added.Error());
+            }
+
+            if (const polyte_bins::TilePassInputs* const tiles =
+                    polyteBins.IsEmpty() ? nullptr : preparePolyteTiles()) {
+                polyte_bins::TilePassInputs polyteTile = *tiles;
+                polyteTile.parameters = baseParameters;
+                PolyteBasePassInputs polyteBase;
+                polyteBase.targets = Span<const GraphColorTarget>(baseTargets, baseTargetCount);
+                polyteBase.layeredStorage = layeredTargets.storage;
+                polyteBase.gbufferD = gbufferD;
+                GraphPassAccesses polyteAccesses(graph);
+                declareSystemTextures(polyteAccesses);
+                declareBaseReads(polyteAccesses);
+                // 칠하지 못한 픽셀은 이 프레임에 검고, 다음 프레임부터 대체 메시로 그린다(PYD24).
+                if (auto shaded = AddPolyteBasePass(sceneFrame, polyteTile, polyteBase,
+                                                    polyteAccesses, importedTextures);
+                    !shaded) {
+                    renderer_->Polyte().MarkUnavailable(ErrorCodeName(shaded.Error()));
+                }
             }
 
             if (layeredView) {
@@ -10769,6 +12084,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -10793,11 +12109,47 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Success();
         };
 
+        // custom depth, 집기, 선택을 Polyte로 그리는 물체다(Docs/Design/Polyte 5.8.3절). 목록은
+        // 처음 쓰는 pass가 만들고, 보통 메시의 pass 뒤에 같은 대상에 잇는다. 그리지 못하면 이
+        // 프레임에는 빠지고 다음 프레임부터 대체 메시로 그린다(PYD24).
+        PolyteListPlan polyteViewPlan(*allocator_);
+        bool polyteViewPlanMade = false;
+        const auto addPolyteViewList = [&](PolyteViewListInputs inputs) noexcept {
+            if (!view.polyteLists.Has(inputs.use)) {
+                return;
+            }
+
+            if (!polyteViewPlanMade) {
+                polyteViewPlanMade = true;
+                if (auto planned = PreparePolyteViewLists(
+                        sceneFrame, view, instanceDataView.Value(), polyteSections, polyteViewPlan);
+                    !planned) {
+                    renderer_->Polyte().MarkUnavailable(ErrorCodeName(planned.Error()));
+                }
+            }
+
+            if (polyteViewPlan.IsEmpty()) {
+                return;
+            }
+
+            inputs.parameters = parameters;
+            inputs.sections = polyteSections;
+            GraphPassAccesses accesses(graph);
+            declareSystemTextures(accesses);
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+            if (auto added = AddPolyteViewList(sceneFrame, view.polyteLists, polyteViewPlan, inputs,
+                                               accesses, importedTextures);
+                !added) {
+                renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
+            }
+        };
+
         // custom depth(51.9.5절 PP6b — UE FCustomDepthPassMeshProcessor): 켠 물체를 장면과 따로 된
         // 1표본 깊이·스텐실에 그린다. 장면 깊이와 비교하지 않고 간추리지 않으므로 가려진 물체도
         // 남는다. 켠 물체가 이 view에 없으면 pass가 없다(읽는 쪽은 빈 1×1).
         const auto addCustomDepthPass = [&]() noexcept -> Result<void> {
-            if (view.customDepthBatches.IsEmpty()) {
+            if (view.customDepthBatches.IsEmpty() &&
+                !view.polyteLists.Has(PolyteListUse::CustomDepth)) {
                 return Result<void>::Success();
             }
 
@@ -10885,6 +12237,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -10903,6 +12256,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(added.Error());
             }
 
+            PolyteViewListInputs polyteCustomDepth;
+            polyteCustomDepth.use = PolyteListUse::CustomDepth;
+            polyteCustomDepth.bindings = &customBindings;
+            polyteCustomDepth.viewport = record.viewport;
+            polyteCustomDepth.scissor = record.scissor;
+            polyteCustomDepth.depth = customDepth.Value();
+            polyteCustomDepth.writesStencil =
+                CustomDepthWritesStencil(view.view.customDepthSettings);
+            addPolyteViewList(polyteCustomDepth);
             output.customDepth = customDepth.Value();
             return Result<void>::Success();
         };
@@ -10976,6 +12338,40 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .TextureView(target.sceneCustomStencil.view, graphics::ResourceAccess::SrvGraphics);
             return Result<void>::Success();
         };
+        // scene texture GBuffer A–D·화면 AO(28.7.1절 RS5f2a)를 scene 공급 pass(투명·굴절 누적)에
+        // 묶는다. Deferred view는 그 view의 GBuffer(D가 없으면 1×1 검정)이고 Forward+ view는 1×1
+        // 검정이다 — 셰이더가 늘 해독해 UE SystemTextures.Black 대체 값이 된다. AO는 그 view의 화면
+        // AO(Deferred는 AO decal 뒤 최종 값), 없으면 흰 1×1이다. 모두 정수 Load다. pass의 어떤
+        // 머티리얼도 GBuffer id(AO id)를 읽지 않으면 대체 자원을 묶는다(값은 쓰이지 않는다).
+        const auto bindSceneTextures = [&](MeshPassParameters& target, GraphPassAccesses& accesses,
+                                           bool gbufferReads, bool aoReads,
+                                           uint32 usedSceneTextures) noexcept -> Result<void> {
+            if (auto black = sceneColorCopyBlackOf(); !black) {
+                return black;
+            }
+
+            const bool gbuffer4 = deferred && gbufferReads;
+            const GraphTexture gbuffer[] = {
+                gbuffer4 ? output.gbufferA : sceneColorCopyBlack,
+                gbuffer4 ? output.gbufferB : sceneColorCopyBlack,
+                gbuffer4 ? output.gbufferC : sceneColorCopyBlack,
+                gbuffer4 && !output.gbufferD.IsNull() ? output.gbufferD : sceneColorCopyBlack};
+            target.sceneGBufferA.texture = gbuffer[0];
+            target.sceneGBufferB.texture = gbuffer[1];
+            target.sceneGBufferC.texture = gbuffer[2];
+            target.sceneGBufferD.texture = gbuffer[3];
+            target.sceneAmbientOcclusion.texture =
+                !aoReads || output.screenAmbientOcclusion.IsNull() ? aoWhite
+                                                                   : output.screenAmbientOcclusion;
+            for (const GraphTexture& texture : gbuffer) {
+                accesses.Texture(texture, graphics::ResourceAccess::SrvGraphics);
+            }
+
+            accesses.Texture(target.sceneAmbientOcclusion.texture,
+                             graphics::ResourceAccess::SrvGraphics);
+            return bindCustomDepth(target, accesses, usedSceneTextures);
+        };
+
         // 깊이를 attachment로 묶은 pass가 읽을 장면 깊이다(53.7절 FU7). OpenGL 계열에서 두 텍스처가
         // 같으면 R32Float 사본이다. 스텐실을 쓰느라 쓰기로 묶은 pass(attachedWritable)는 어디서나
         // 사본이다. 깊이를 쓰는 pass 뒤에는 depthReadCopy를 비워 다시 만들게 한다.
@@ -11115,6 +12511,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // velocity: 이전 프레임이 이어지는 view만이다(historyReset이면 pass도 출력도 없다 — 22.9절
         // RA8). 마커로 지우고 움직였거나 켜진 WPO가 있는 인스턴스만 장면 깊이와 같은 표본에 쓴다.
         // 위치 전용 묶음 뒤에 머티리얼 묶음(마스크·WPO·PDO — 53.5절 FU5)을 그린다.
+        GraphTexture motionOffset;
+        GraphTexture motionOffsetMsaa;
+        graphics::TextureDesc mergedVelocityDesc;
         if (!view.historyReset) {
             GraphPassAccesses velocityAccesses(graph);
             auto velocityDraws = recordDraws(MeshPass::Velocity, view.velocityBatches.View(),
@@ -11155,7 +12554,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             graphics::TextureDesc velocityDesc;
             velocityDesc.width = depthDesc.width;
             velocityDesc.height = depthDesc.height;
-            velocityDesc.format = RendererSceneVelocityFormat;
+            velocityDesc.format = sceneVelocityFormat_;
             velocityDesc.usage = graphics::TextureUsage::RenderTarget;
             // 이종 볼륨이 velocity를 쓰는 view(47.5d절 HV5)는 storage로도 만든다.
             if (HeterogeneousVolumeVelocityStorage(device, view)) {
@@ -11195,6 +12594,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics);
@@ -11219,7 +12619,113 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(added.Error());
             }
 
+            const bool polyteVelocity = depthStarted && view.polyte.writesVelocity;
+            if (polyteVelocity) {
+                if (auto added = polyteViews_.AddVelocity(sceneFrame, polyteInputs, polyteDrawn,
+                                                          velocityTarget, sceneVelocityFormat_);
+                    !added) {
+                    renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
+                }
+
+                if (NeedsPolyteMaterialVelocity(device, polyteTilePass.bins, false)) {
+                    GraphColorTarget loaded;
+                    loaded.texture = velocityTarget;
+                    loaded.load = GraphLoadAction::Load;
+                    addPolyteMaterialVelocity(Span<const GraphColorTarget>(&loaded, 1), false);
+                }
+            }
+
             output.velocity = velocity.Value();
+            mergedVelocityDesc = velocityDesc;
+
+            // motion vector offset을 내는 section(54.7절 TS5b)은 velocity에 이어 그리며 offset도
+            // 쓴다. MSAA view는 offset도 MSAA다. 아래(깊이 resolve 뒤)에서 합친다.
+            const bool polyteOffset =
+                polyteVelocity && NeedsPolyteMaterialVelocity(device, polyteTilePass.bins, true);
+            if (materials && (!view.motionVectorOffsetBatches.IsEmpty() || polyteOffset)) {
+                GraphPassAccesses offsetAccesses(graph);
+                auto offsetDraws = recordMaterialDraws(MeshPass::MotionVectorOffset,
+                                                       view.motionVectorOffsetBatches.View(),
+                                                       offsetAccesses, deferred);
+                if (!offsetDraws) {
+                    return Result<void>::Failure(offsetDraws.Error());
+                }
+
+                const usize offsetCount = offsetDraws.Value().Size();
+                auto offsetCopy = joinDraws(offsetDraws.Value(), Span<const DrawBatch>());
+                if (!offsetCopy) {
+                    return Result<void>::Failure(offsetCopy.Error());
+                }
+
+                auto offsetArgs = makeIndirect(offsetCopy.Value(), offsetCount, finalList.Value());
+                if (!offsetArgs) {
+                    return Result<void>::Failure(offsetArgs.Error());
+                }
+
+                graphics::TextureDesc offsetDesc;
+                offsetDesc.width = depthDesc.width;
+                offsetDesc.height = depthDesc.height;
+                offsetDesc.format = MotionVectorOffsetFormat;
+                offsetDesc.usage = graphics::TextureUsage::RenderTarget;
+                auto offset = graph.CreateTexture(offsetDesc, "MotionVectorOffset");
+                if (!offset) {
+                    return Result<void>::Failure(offset.Error());
+                }
+
+                GraphTexture offsetTarget = offset.Value();
+                if (viewSamples > 1) {
+                    offsetDesc.sampleCount = viewSamples;
+                    auto msaaOffset = graph.CreateTexture(offsetDesc, "MotionVectorOffsetMsaa");
+                    if (!msaaOffset) {
+                        return Result<void>::Failure(msaaOffset.Error());
+                    }
+
+                    offsetTarget = msaaOffset.Value();
+                    motionOffsetMsaa = offsetTarget;
+                }
+
+                GraphColorTarget velocityLoad;
+                velocityLoad.texture = velocityTarget;
+                velocityLoad.load = GraphLoadAction::Load;
+                GraphColorTarget offsetClear;
+                offsetClear.texture = offsetTarget;
+                offsetClear.clear =
+                    graphics::ClearColor{RendererVelocityNotWrittenMarker, 0.0f, 0.0f, 0.0f};
+                offsetAccesses.ColorTarget(velocityLoad)
+                    .ColorTarget(offsetClear)
+                    .DepthTarget(readDepth)
+                    .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics);
+                if (!offsetArgs.Value().IsNull()) {
+                    offsetAccesses.Buffer(offsetArgs.Value(),
+                                          graphics::ResourceAccess::IndirectArgs);
+                }
+
+                MeshPassRecord offsetRecord = velocityRecord;
+                offsetRecord.draws = Span<const DrawBatch>(offsetCopy.Value(), offsetCount);
+                offsetRecord.passLabel = "motion vector offset pass";
+                if (auto added = graph.AddPass(MotionVectorOffsetPassName, GraphPassKind::Raster,
+                                               GraphPassFlags::None, offsetAccesses,
+                                               [offsetRecord](GraphPassContext& pass) noexcept {
+                                                   ExecuteMeshPass(pass, offsetRecord);
+                                               });
+                    !added) {
+                    return Result<void>::Failure(added.Error());
+                }
+
+                if (polyteOffset) {
+                    GraphColorTarget loaded[] = {velocityLoad, offsetClear};
+                    loaded[1].load = GraphLoadAction::Load;
+                    addPolyteMaterialVelocity(Span<const GraphColorTarget>(loaded, 2), true);
+                }
+
+                motionOffset = offset.Value();
+            }
         }
 
         // 최종 깊이 HZB(22.9.1절 — 다음 프레임 직전 HZB)다. 불투명 깊이가 끝난 자리에서 만든다:
@@ -11249,6 +12755,54 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 !resolved) {
                 return resolved;
             }
+
+            // offset도 같은 규칙(가장 가까운 표본)으로 resolve한다. 같이 나오는 깊이는 버린다.
+            if (!motionOffset.IsNull()) {
+                graphics::TextureDesc unusedDepthDesc = depthDesc;
+                unusedDepthDesc.sampleCount = 1;
+                auto unusedDepth = graph.CreateTexture(unusedDepthDesc, "MotionVectorOffsetDepth");
+                if (!unusedDepth) {
+                    return Result<void>::Failure(unusedDepth.Error());
+                }
+
+                MsaaResolveInputs resolve;
+                resolve.sampleCount = viewSamples;
+                resolve.viewRectMin = view.view.viewRectMin;
+                resolve.renderSize = view.view.renderSize;
+                resolve.depthSource = depthAttachment;
+                resolve.depthTarget = unusedDepth.Value();
+                resolve.depthFormat = sceneDepthFormat_;
+                resolve.velocitySource = motionOffsetMsaa;
+                resolve.velocityTarget = motionOffset;
+                resolve.velocityFormat = MotionVectorOffsetFormat;
+                if (auto resolved =
+                        AddMsaaResolvePasses(graph, cache, *shaders_, msaaResolve_, resolve);
+                    !resolved) {
+                    return resolved;
+                }
+            }
+        }
+
+        // 뒤 pass는 모두 합친 velocity를 읽는다(54.7절).
+        if (!motionOffset.IsNull()) {
+            MotionVectorOffsetInputs offsetInputs;
+            offsetInputs.depth = depth.Value();
+            offsetInputs.velocity = output.velocity;
+            offsetInputs.offset = motionOffset;
+            offsetInputs.bufferSize = IntVec2(static_cast<int32>(mergedVelocityDesc.width),
+                                              static_cast<int32>(mergedVelocityDesc.height));
+            offsetInputs.viewRectMin = view.view.viewRectMin;
+            offsetInputs.renderSize = view.view.renderSize;
+            offsetInputs.format = mergedVelocityDesc.format;
+            offsetInputs.usage = mergedVelocityDesc.usage;
+            offsetInputs.clipToPrevClip = view.clipToPrevClip;
+            auto merged =
+                AddMotionVectorOffsetPass(graph, cache, motionVectorOffset_, offsetInputs);
+            if (!merged) {
+                return Result<void>::Failure(merged.Error());
+            }
+
+            output.velocity = merged.Value();
         }
 
         if (prepass) {
@@ -11292,6 +12846,43 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.dbufferC = dbuffer[2];
         }
 
+        // Radia 확산 간접광(37.5m절 6 — HZB 뒤, 두 경로 모두 화면 AO의 자리)이다. 광선이 읽는
+        // surface cache 조명은 이 그래프의 첫 Radia view에서 이미 비췄다.
+        const auto addRadiaGather =
+            [&](GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture gbufferD,
+                const RadiaReflectionSurface& frontLayer) noexcept -> Result<void> {
+            if (captureFaceView || !radiaView) {
+                return Result<void>::Success();
+            }
+
+            // 파란 잡음 시스템 텍스처(RenderBase 11.6절)다. 머티리얼 문맥이 있으면 늘 있다.
+            if (systemTextures_.blueNoise.IsNull()) {
+                return Result<void>::Failure(ErrorCode::NotReady);
+            }
+
+            auto blueNoise = ImportTextureOnce(device, handles, graph, importedTextures,
+                                               systemTextures_.blueNoise);
+            if (!blueNoise) {
+                return Result<void>::Failure(blueNoise.Error());
+            }
+
+            RadiaProbeInputs gatherInputs;
+            gatherInputs.bindings = &bindings;
+            gatherInputs.skyCube = sky.cube;
+            gatherInputs.blueNoise = blueNoise.Value();
+            gatherInputs.sceneDepth = depth.Value();
+            gatherInputs.closestHzb = finalHzb.closest;
+            gatherInputs.furthestHzb = finalHzb.furthest;
+            gatherInputs.gbufferA = gbufferA;
+            gatherInputs.gbufferB = gbufferB;
+            gatherInputs.gbufferD = gbufferD;
+            gatherInputs.clearCoatBottomNormal = desc_.clearCoatBottomNormal;
+            gatherInputs.velocity = output.velocity;
+            return AddRadiaGather(sceneFrame, buffers, view, gatherInputs, frontLayer,
+                                  importedTemporalHistory, viewIrradiance, viewRadiaReflection,
+                                  viewRadiaTranslucency);
+        };
+
         // Forward+ 화면 AO(30.4절 RS7c2 — HZB 뒤·base pass 앞, prepass 끔이면 없음)다.
         if (drawMaterials && !deferred) {
             if (auto added = addScreenAo(GraphTexture{}, forwardIndirectOcclusion); !added) {
@@ -11307,6 +12898,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     !added) {
                     return added;
                 }
+            }
+
+            if (auto added = addRadiaGather(GraphTexture{}, GraphTexture{}, GraphTexture{},
+                                            RadiaReflectionSurface{});
+                !added) {
+                return added;
             }
 
             output.screenAmbientOcclusion = forwardIndirectOcclusion;
@@ -11402,6 +12999,114 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // Radia 앞층(37.5r절 — UE RenderLumenFrontLayerTranslucencyGBuffer): 앞층 반사를 켠
+        // 반투명의 맨 앞 표면을 따로 둔 깊이와 법선, GBuffer B에 그린다. 그릴 것이 없으면 layer는
+        // null로 남는다.
+        const auto addRadiaFrontLayer =
+            [&](RadiaReflectionSurface& layer) noexcept -> Result<void> {
+            if (captureFaceView || !radiaView || view.radiaFrontLayerBatches.IsEmpty() ||
+                !radiaReflections_.IsOpen() || msaaResolve_.copyDepthPixel == NoShaderSetEntry) {
+                return Result<void>::Success();
+            }
+
+            GraphPassAccesses accesses(graph);
+            auto drawsOf = recordMaterialDraws(MeshPass::RadiaFrontLayer,
+                                               view.radiaFrontLayerBatches.View(), accesses);
+            MeshPassParameters* passParameters = graph.AllocateParameters<MeshPassParameters>();
+            auto failures = graph.Arena().TryNew<PassFailures>();
+            if (!drawsOf || passParameters == nullptr || !failures) {
+                return Result<void>::Failure(!drawsOf ? drawsOf.Error() : ErrorCode::OutOfMemory);
+            }
+
+            if (drawsOf.Value().IsEmpty()) {
+                return Result<void>::Success();
+            }
+
+            if (auto black = sceneColorCopyBlackOf(); !black) {
+                return black;
+            }
+
+            graphics::TextureDesc layerDesc;
+            layerDesc.width = depthDesc.width;
+            layerDesc.height = depthDesc.height;
+            layerDesc.format = depthDesc.format;
+            layerDesc.usage = graphics::TextureUsage::DepthStencil;
+            auto layerDepth = AddDepthCopyPass(graph, cache, *shaders_, msaaResolve_, depth.Value(),
+                                               layerDesc, "RadiaFrontLayerDeviceDepth");
+            layerDesc.usage = graphics::TextureUsage::RenderTarget;
+            layerDesc.format = RadiaFrontLayerNormalFormat;
+            auto normals = graph.CreateTexture(layerDesc, "RadiaFrontLayerNormal");
+            layerDesc.format = RendererGBufferBFormat;
+            auto surfaces = graph.CreateTexture(layerDesc, "RadiaFrontLayerSurface");
+            if (!layerDepth || !normals || !surfaces) {
+                return Result<void>::Failure(!layerDepth ? layerDepth.Error()
+                                             : !normals  ? normals.Error()
+                                                         : surfaces.Error());
+            }
+
+            uint32 usedSceneTextures = 0;
+            for (const InstanceBatch& batch : view.radiaFrontLayerBatches.View()) {
+                if (const RenderMaterial* table = renderer_->Materials().Find(batch.material)) {
+                    usedSceneTextures |= table->traits.usedSceneTextures;
+                }
+            }
+
+            // 머티리얼이 읽는 장면 깊이는 불투명한 장면의 것이다. SceneColor는 0이다.
+            *passParameters = *parameters;
+            passParameters->sceneDepth.texture = depth.Value();
+            passParameters->sceneColorCopy.texture = sceneColorCopyBlack;
+            passParameters->sceneColorCopy.sampler = SamplerOverride::Of(SceneColorCopySampler());
+            if (auto bound = bindSceneTextures(
+                    *passParameters, accesses, SceneTexturesReadGBuffer(usedSceneTextures),
+                    SceneTexturesReadAmbientOcclusion(usedSceneTextures), usedSceneTextures);
+                !bound) {
+                return bound;
+            }
+
+            GraphColorTarget normalTarget;
+            normalTarget.texture = normals.Value();
+            normalTarget.load = GraphLoadAction::Clear;
+            GraphColorTarget surfaceTarget;
+            surfaceTarget.texture = surfaces.Value();
+            surfaceTarget.load = GraphLoadAction::Clear;
+            GraphDepthTarget depthTarget;
+            depthTarget.texture = layerDepth.Value();
+            depthTarget.depthLoad = GraphLoadAction::Load;
+            depthTarget.stencilLoad = GraphLoadAction::Load;
+            accesses.ColorTarget(normalTarget)
+                .ColorTarget(surfaceTarget)
+                .DepthTarget(depthTarget)
+                .Texture(depth.Value(), graphics::ResourceAccess::SrvGraphics)
+                .Texture(sceneColorCopyBlack, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(parameters->sceneResources.instanceIndices.view,
+                            graphics::ResourceAccess::SrvGraphics);
+
+            MeshPassRecord passRecord = record;
+            passRecord.parameters = passParameters;
+            passRecord.draws = drawsOf.Value();
+            passRecord.failures = failures.Value();
+            passRecord.passLabel = "Radia front layer pass";
+            if (auto added = graph.AddPass(RadiaFrontLayerPassName, GraphPassKind::Raster,
+                                           GraphPassFlags::None, accesses,
+                                           [passRecord](GraphPassContext& pass) noexcept {
+                                               ExecuteMeshPass(pass, passRecord);
+                                           });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            layer.depth = layerDepth.Value();
+            layer.gbufferA = normals.Value();
+            layer.gbufferB = surfaces.Value();
+            return Result<void>::Success();
+        };
+
         // Deferred 화면 AO(30.4절 RS7c1 — UE ProcessAfterBasePass: base pass·HZB 뒤, 조명 앞)다.
         // 꺼졌거나 AO 셰이더가 없으면 1×1 흰 텍스처다(UE GetScreenSpaceAOFallback).
         GraphTexture screenAo{};
@@ -11423,6 +13128,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             output.screenAmbientOcclusion = screenAo;
+            RadiaReflectionSurface frontLayer;
+            if (auto added = addRadiaFrontLayer(frontLayer); !added) {
+                return added;
+            }
+
+            if (auto added =
+                    addRadiaGather(output.gbufferA, output.gbufferB, output.gbufferD, frontLayer);
+                !added) {
+                return added;
+            }
+
             output.screenIndirectIrradiance = viewIrradiance;
             output.screenVoxelSpecular = viewSpecular;
             if (viewTranslucencyVolume != irradianceBlack) {
@@ -11567,6 +13283,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -12067,13 +13784,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // screen-space 반사(34.2절 RS10b — UE RenderScreenSpaceReflections, 조명 뒤·반사 합성
             // 앞): 추적 색은 이전 TAA history(historyReset·없음이면 현재 장면 색 — UE와 같다),
             // HZB는 이번 프레임 furthest다.
-            lighting.screenSpaceReflections = GraphTexture{};
+            // 추적한 Radia 반사가 있으면 그 자리에 넣고 SSR을 그리지 않는다(37.5o절 6.4). 아직
+            // 구하지 못한 프레임은 거친 반사만 쓴다.
+            const bool radiaReflection =
+                view.view.indirectLighting.reflection == ReflectionMethod::Radia;
+            lighting.screenSpaceReflections = viewRadiaReflection;
+            output.radiaReflections = viewRadiaReflection;
             // 시간 AA가 아닌 view는 SSR 시간 필터를 거친다(34.2절 RS10c — 셰이더가 없으면 열 때
             // Error를 남겼고 SSR을 그리지 않는다).
             const bool ssrTemporal = ScreenSpaceReflectionTemporalRequired(
                 view.view.temporalAA, desc_.screenSpaceReflectionTemporal);
             const ScreenSpaceReflectionQuality ssrQuality =
-                screenSpaceReflectionsOpen_ && !finalHzb.furthest.IsNull() &&
+                !radiaReflection && screenSpaceReflectionsOpen_ && !finalHzb.furthest.IsNull() &&
                         (!ssrTemporal || screenSpaceReflectionsTemporalOpen_)
                     ? SelectScreenSpaceReflectionQuality(view.view.post,
                                                          desc_.screenSpaceReflectionQuality)
@@ -12097,11 +13819,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         return Result<void>::Failure(custom.Error());
                     }
 
+                    auto straight = StraightenHistory(graph, cache, entry, custom.Value());
+                    if (!straight) {
+                        return Result<void>::Failure(straight.Error());
+                    }
+
+                    if (straight.Value().color.IsNull()) {
+                        continue;
+                    }
+
                     customInput = true;
-                    traced = custom.Value();
-                    historySize = entry.size;
-                    historyRectMin = entry.rectMin;
-                    historyRectSize = entry.rectSize;
+                    traced = straight.Value().color;
+                    historySize = straight.Value().extent;
+                    historyRectMin = straight.Value().rectMin;
+                    historyRectSize = straight.Value().rectSize;
                     correction =
                         entry.preExposure > 0.0f ? view.view.preExposure / entry.preExposure : 1.0f;
                 }
@@ -12114,16 +13845,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                             continue;
                         }
 
-                        auto history = graph.ImportTexture(entry.handle, "PostTemporalHistory");
-                        if (!history) {
-                            return Result<void>::Failure(history.Error());
+                        auto straight =
+                            TraceTemporalHistory(graph, cache, entry, importedTemporalHistory);
+                        if (!straight) {
+                            return Result<void>::Failure(straight.Error());
                         }
 
-                        importedTemporalHistory = history.Value();
-                        traced = history.Value();
-                        historySize = entry.size;
-                        historyRectMin = IntVec2(0, 0);
-                        historyRectSize = entry.size;
+                        if (straight.Value().color.IsNull()) {
+                            continue;
+                        }
+
+                        traced = straight.Value().color;
+                        historySize = straight.Value().extent;
+                        historyRectMin = straight.Value().rectMin;
+                        historyRectSize = straight.Value().rectSize;
                         correction = entry.preExposure > 0.0f
                                          ? view.view.preExposure / entry.preExposure
                                          : 1.0f;
@@ -12729,7 +14464,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (volumetricFogDrawn) {
             DeferredLightingInputs fogLighting;
             fogLighting.screenAmbientOcclusion = aoWhite;
-            fogLighting.screenIndirectIrradiance = viewTranslucencyVolume;
+            fogLighting.screenIndirectIrradiance = viewRadiaTranslucency.volume.IsNull()
+                                                       ? viewTranslucencyVolume
+                                                       : viewRadiaTranslucency.volume;
+            fogLighting.radiaTranslucency = viewRadiaTranslucency.grid;
+            fogLighting.radiaWorldProbeTable = viewRadiaTranslucency.probeTable;
+            fogLighting.radiaWorldProbeCells = viewRadiaTranslucency.probeCells;
             fogLighting.lightData = lightGridOutput.lightDataView;
             fogLighting.lightGrid = lightGridOutput.gridView;
             fogLighting.shadowAtlas = sampledAtlas;
@@ -12764,8 +14504,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.cloudShadowSampling = fogSampling.Value();
             // 볼륨 머티리얼 voxel화(40.5i절 VF5 — MaterialSetup 앞)다.
             auto voxels = AddVolumetricFogVoxelizePasses(
-                device, handles, graph, cache, importedTextures, parameters, *fogBindings,
-                view.volumetricFogVoxelizeBatches.View(), view.volumetricFog.grid);
+                device, handles, graph, cache, importedTextures, imported, buffers, *renderScene,
+                *gpuScene, parameters, *fogBindings, view);
             if (!voxels) {
                 return Result<void>::Failure(voxels.Error());
             }
@@ -13002,6 +14742,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -13055,7 +14796,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 lighting.gbufferB = output.gbufferB;
                 lighting.gbufferC = output.gbufferC;
                 lighting.screenAmbientOcclusion = screenAo;
-                lighting.screenIndirectIrradiance = viewIrradiance;
+                // Radia의 간접광은 물 밑 표면의 것이라 수면에 쓰지 않는다(37.5m절 6).
+                lighting.screenIndirectIrradiance = radiaView ? irradianceBlack : viewIrradiance;
                 lighting.screenVoxelSpecular = viewSpecular;
                 lighting.lightData = lightGridOutput.lightDataView;
                 lighting.lightGrid = lightGridOutput.gridView;
@@ -13182,6 +14924,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.volumetricFogIntegrated = volumetricFogIntegrated;
             volumeInputs.shadows = heterogeneousVolumeShadows;
             volumeInputs.voxelGrid = &heterogeneousVolumeGrid;
+            volumeInputs.indirectPresent = !viewRadiaTranslucency.volume.IsNull();
+            volumeInputs.indirectVolume = volumeInputs.indirectPresent
+                                              ? viewRadiaTranslucency.volume
+                                              : viewTranslucencyVolume;
+            volumeInputs.indirectGrid = viewRadiaTranslucency.grid;
             if (HeterogeneousVolumeVelocityStorage(device, view)) {
                 volumeInputs.velocity = output.velocity;
             }
@@ -13895,7 +15642,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // 외부 업스케일러가 반투명 앞 장면 색을 읽는가다(50.6절 UP2d — UE FSR plugin PostOpaque
-        // 사본 자리, 반투명을 그리는 view만). scene 공급 복사본과 같은 복사 pass를 함께 쓴다.
+        // 사본 자리, 반투명을 그리는 view만). scene 공급 복사본과 같은 복사 pass를 함께 쓴다. 엔진
+        // super resolution은 깜박임 판정이나 가는 물체 판정을 할 때만 읽는다(54.2절 5항·54.6절).
         bool upscalerPreTranslucency = false;
         if (translucentDraws && view.view.temporalAA) {
             const TemporalUpscalerMethod method =
@@ -13903,7 +15651,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             upscalerPreTranslucency =
                 method != TemporalUpscalerMethod::Builtin &&
                 temporalUpscalerAvailability_.methods[static_cast<uint32>(method)]
-                    .needsPreTranslucencyColor;
+                    .needsPreTranslucencyColor &&
+                (method != TemporalUpscalerMethod::SuperResolution ||
+                 view.view.post.superResolution.flickering ||
+                 view.view.post.superResolution.thinGeometry);
         }
 
         GraphTexture translucentSceneColorCopy{};
@@ -13938,46 +15689,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentSceneColorCopy = sceneColorCopyBlack;
         }
 
-        // scene texture GBuffer A–D·화면 AO(28.7.1절 RS5f2a)를 scene 공급 pass(투명·굴절 누적)에
-        // 묶는다. Deferred view는 그 view의 GBuffer(D가 없으면 1×1 검정)이고 Forward+ view는 1×1
-        // 검정이다 — 셰이더가 늘 해독해 UE SystemTextures.Black 대체 값이 된다. AO는 그 view의 화면
-        // AO(Deferred는 AO decal 뒤 최종 값), 없으면 흰 1×1이다. 모두 정수 Load다. pass의 어떤
-        // 머티리얼도 GBuffer id(AO id)를 읽지 않으면 대체 자원을 묶는다(값은 쓰이지 않는다).
-        const auto bindSceneTextures = [&](MeshPassParameters& target, GraphPassAccesses& accesses,
-                                           bool gbufferReads, bool aoReads,
-                                           uint32 usedSceneTextures) noexcept -> Result<void> {
-            if (auto black = sceneColorCopyBlackOf(); !black) {
-                return black;
-            }
-
-            const bool gbuffer4 = deferred && gbufferReads;
-            const GraphTexture gbuffer[] = {
-                gbuffer4 ? output.gbufferA : sceneColorCopyBlack,
-                gbuffer4 ? output.gbufferB : sceneColorCopyBlack,
-                gbuffer4 ? output.gbufferC : sceneColorCopyBlack,
-                gbuffer4 && !output.gbufferD.IsNull() ? output.gbufferD : sceneColorCopyBlack};
-            target.sceneGBufferA.texture = gbuffer[0];
-            target.sceneGBufferB.texture = gbuffer[1];
-            target.sceneGBufferC.texture = gbuffer[2];
-            target.sceneGBufferD.texture = gbuffer[3];
-            target.sceneAmbientOcclusion.texture =
-                !aoReads || output.screenAmbientOcclusion.IsNull() ? aoWhite
-                                                                   : output.screenAmbientOcclusion;
-            for (const GraphTexture& texture : gbuffer) {
-                accesses.Texture(texture, graphics::ResourceAccess::SrvGraphics);
-            }
-
-            accesses.Texture(target.sceneAmbientOcclusion.texture,
-                             graphics::ResourceAccess::SrvGraphics);
-            return bindCustomDepth(target, accesses, usedSceneTextures);
-        };
-
         // 분리 반투명 묶음(28.4.2절 RS5c3 — UE r.SeparateTranslucency): 허용이면 투명 batch(뒤 →
         // 앞)를 머티리얼 translucencyPass로 순서를 지키며 Standard·AfterDOF·AfterMotionBlur로
         // 나눈다. capture face view는 허용하지 않는다(UE ShowFlags.PostProcessing). 테이블에 없는
         // 머티리얼은 Standard에 둔다(그리기 기록이 건너뛴다).
+        // 엔진 super resolution을 쓰는 view는 설정이 꺼져 있어도 나눈다(54.3절 TS3).
+        const TemporalUpscalerMethod viewUpscaler =
+            view.view.temporalAA ? buffers.temporalUpscalerViews.MethodOf(view.view.id)
+                                 : TemporalUpscalerMethod::Builtin;
         const bool separateAllowed =
-            view.view.translucencySeparate && !view.skyLightCapture && !view.reflectionCapture;
+            AllowsSeparateTranslucency(view.view.translucencySeparate, viewUpscaler,
+                                       view.view.post.superResolution) &&
+            !view.skyLightCapture && !view.reflectionCapture;
         Array<InstanceBatch> standardBatches(*allocator_);
         Array<InstanceBatch> afterDofBatches(*allocator_);
         Array<InstanceBatch> afterDofModulateBatches(*allocator_);
@@ -14121,9 +15844,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 투명은 화면 AO를 곱하지 않는다(30.4절 RS7c2 — 흰 자리).
             translucentParameters->forwardLight.indirectOcclusion.texture = aoWhite;
             // 반투명 GI 볼륨(36.4e절 VC7a — 없으면 검은 1×1)을 irradiance 칸으로 읽는다.
-            translucentParameters->forwardLight.indirectIrradiance.texture = viewTranslucencyVolume;
-            translucentAccesses.Texture(viewTranslucencyVolume,
-                                        graphics::ResourceAccess::SrvGraphics);
+            // Radia의 간접광 볼륨(37.5p절)이 있으면 그것과 그 배치다.
+            const GraphTexture translucentIndirect = viewRadiaTranslucency.lighting.IsNull()
+                                                         ? viewTranslucencyVolume
+                                                         : viewRadiaTranslucency.lighting;
+            translucentParameters->forwardLight.indirectIrradiance.texture = translucentIndirect;
+            translucentParameters->forwardLight.indirectIrradiance.sampler =
+                post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+            translucentParameters->forwardLight.radiaTranslucency.view = viewRadiaTranslucency.grid;
+            translucentParameters->forwardLight.radiaWorldProbeTable.view =
+                viewRadiaTranslucency.probeTable;
+            translucentParameters->forwardLight.radiaWorldProbeCells.view =
+                viewRadiaTranslucency.probeCells;
+            translucentAccesses.Texture(translucentIndirect, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(viewRadiaTranslucency.grid, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(viewRadiaTranslucency.probeTable, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(viewRadiaTranslucency.probeCells,
+                            graphics::ResourceAccess::SrvGraphics);
             translucentParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             translucentParameters->forwardLight.toonProfileAtlas.texture = toonProfileAtlas;
             translucentParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;
@@ -14285,6 +16022,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -14735,6 +16473,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -14795,6 +16534,135 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     graph, cache, output.sceneColor, heterogeneousVolumes, view.view, bindings);
                 !composed) {
                 return composed;
+            }
+        }
+
+        // 반투명 velocity(54.6절 TS5a — UE RenderVelocities(EVelocityPass::Translucent)): 켠
+        // 반투명의 깊이와 velocity를 1표본 장면 깊이·velocity에 쓴다. 뒤 pass(DOF·TAA·motion
+        // blur·후처리 머티리얼)는 반투명 표면의 깊이를 본다.
+        if (drawMaterials && !view.translucentVelocityBatches.IsEmpty()) {
+            // 대상이 1표본이므로 MSAA view는 1표본 View 블록을 따로 묶는다(머티리얼 pass 표본 수
+            // 검사 — 31.10절 RS8c1).
+            SharedConstantBindings velocityBindings = record.bindings;
+            const uint32 sceneConstantSamples = viewConstantSamples;
+            if (sceneConstantSamples != 1) {
+                auto velocityBlock = TranslucentVelocityViewConstantBlock(buffers, viewIndex);
+                if (!velocityBlock) {
+                    return Result<void>::Failure(velocityBlock.Error());
+                }
+
+                ViewConstants velocityView = view.constants;
+                velocityView.msaaSampleCount = 1;
+                if (auto set = velocityBlock.Value()->SetStruct(velocityView); !set) {
+                    return set;
+                }
+
+                if (auto committed = velocityBlock.Value()->Commit(device); !committed) {
+                    return committed;
+                }
+
+                if (!velocityBindings.Bind("View", velocityBlock.Value())) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+            }
+
+            GraphPassAccesses accesses(graph);
+            viewConstantSamples = 1;
+            auto drawsOf = recordMaterialDraws(MeshPass::TranslucentVelocity,
+                                               view.translucentVelocityBatches.View(), accesses);
+            viewConstantSamples = sceneConstantSamples;
+            MeshPassParameters* passParameters = graph.AllocateParameters<MeshPassParameters>();
+            auto failures = graph.Arena().TryNew<PassFailures>();
+            if (!drawsOf || passParameters == nullptr || !failures) {
+                return Result<void>::Failure(!drawsOf ? drawsOf.Error() : ErrorCode::OutOfMemory);
+            }
+
+            if (!drawsOf.Value().IsEmpty()) {
+                // 깊이를 쓰기로 묶으므로 머티리얼은 깊이 사본을 읽는다. SceneColor는 0이다.
+                GraphTexture readDepth{};
+                if (auto readable = readableDepth(depth.Value(), readDepth, true); !readable) {
+                    return readable;
+                }
+
+                if (auto black = sceneColorCopyBlackOf(); !black) {
+                    return black;
+                }
+
+                *passParameters = *parameters;
+                passParameters->sceneDepth.texture = readDepth;
+                passParameters->sceneColorCopy.texture = sceneColorCopyBlack;
+                passParameters->sceneColorCopy.sampler =
+                    SamplerOverride::Of(SceneColorCopySampler());
+                uint32 usedSceneTextures = 0;
+                for (const InstanceBatch& batch : view.translucentVelocityBatches.View()) {
+                    if (const RenderMaterial* table = renderer_->Materials().Find(batch.material)) {
+                        usedSceneTextures |= table->traits.usedSceneTextures;
+                    }
+                }
+
+                if (auto bound = bindSceneTextures(
+                        *passParameters, accesses, SceneTexturesReadGBuffer(usedSceneTextures),
+                        SceneTexturesReadAmbientOcclusion(usedSceneTextures), usedSceneTextures);
+                    !bound) {
+                    return bound;
+                }
+
+                // 이력이 이어지지 않는 view는 velocity 출력이 없다. 깊이만 남기고 버릴 대상을
+                // 만든다.
+                GraphColorTarget velocityTarget;
+                velocityTarget.texture = output.velocity;
+                velocityTarget.load = GraphLoadAction::Load;
+                if (output.velocity.IsNull()) {
+                    graphics::TextureDesc unusedDesc;
+                    unusedDesc.width = depthDesc.width;
+                    unusedDesc.height = depthDesc.height;
+                    unusedDesc.format = sceneVelocityFormat_;
+                    unusedDesc.usage = graphics::TextureUsage::RenderTarget;
+                    auto unused = graph.CreateTexture(unusedDesc, "TranslucentVelocityUnused");
+                    if (!unused) {
+                        return Result<void>::Failure(unused.Error());
+                    }
+
+                    velocityTarget.texture = unused.Value();
+                    velocityTarget.load = GraphLoadAction::Clear;
+                    velocityTarget.clear =
+                        graphics::ClearColor{RendererVelocityNotWrittenMarker, 0.0f, 0.0f, 0.0f};
+                }
+
+                GraphDepthTarget depthTarget;
+                depthTarget.texture = depth.Value();
+                depthTarget.depthLoad = GraphLoadAction::Load;
+                depthTarget.stencilLoad = GraphLoadAction::Load;
+                accesses.ColorTarget(velocityTarget)
+                    .DepthTarget(depthTarget)
+                    .Texture(readDepth, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(sceneColorCopyBlack, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(parameters->sceneResources.instanceIndices.view,
+                                graphics::ResourceAccess::SrvGraphics);
+
+                MeshPassRecord passRecord = record;
+                passRecord.bindings = velocityBindings;
+                passRecord.parameters = passParameters;
+                passRecord.draws = drawsOf.Value();
+                passRecord.failures = failures.Value();
+                passRecord.passLabel = "translucent velocity pass";
+                if (auto added = graph.AddPass(TranslucentVelocityPassName, GraphPassKind::Raster,
+                                               GraphPassFlags::None, accesses,
+                                               [passRecord](GraphPassContext& pass) noexcept {
+                                                   ExecuteMeshPass(pass, passRecord);
+                                               });
+                    !added) {
+                    return Result<void>::Failure(added.Error());
+                }
+
+                // 깊이가 바뀌었으니 뒤에서 읽는 사본은 다시 만든다.
+                depthReadCopy = GraphTexture{};
             }
         }
 
@@ -15030,7 +16898,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.sceneColor = composed.Value();
             return Result<void>::Success();
         };
-        if (!afterDofColor.IsNull() && !output.sceneColor.IsNull()) {
+        // 업스케일러가 합성하는 view(54.3절 TS3)는 Modulate 투과만 곱하고 분리 색을 사슬에 넘긴다.
+        // 반투명 조명 볼륨 가시화는 반투명 위에 그려야 하므로 그때는 여기서 합성한다.
+        const bool defersAfterDof =
+            !afterDofColor.IsNull() && !captureView && !translucencyVolumeSettings.visualize &&
+            DefersSeparateTranslucency(temporalUpscalerAvailability_, viewUpscaler, viewSamples);
+        if (defersAfterDof) {
+            if (!afterDofTransmittance.IsNull() && !output.sceneColor.IsNull()) {
+                if (auto composed = composeSeparated(GraphTexture{}, afterDofTransmittance);
+                    !composed) {
+                    return composed;
+                }
+            }
+        } else if (!afterDofColor.IsNull() && !output.sceneColor.IsNull()) {
             if (auto composed = composeSeparated(afterDofColor, afterDofTransmittance); !composed) {
                 return composed;
             }
@@ -15039,7 +16919,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // AfterMotionBlur는 1표본이고 TAA나 motion blur가 있는 view면 후처리 사슬이 그 뒤에
         // 합성하고, 아니면 여기서 한 번 더 합성한다(둘 다 없으면 UE도 그 사이에 단이 없다 — MSAA
         // view는 UE와 다름).
-        const bool drawsMotionBlur = DrawsMotionBlur(view, output);
+        // super resolution 가시화(54.9절 TS5d)를 하는 view는 흐리지 않는다(UE bVisualizeTSR).
+        const bool visualizesSuperResolution =
+            view.view.temporalAA && !view.skyLightCapture && !view.reflectionCapture &&
+            buffers.temporalUpscalerViews.MethodOf(view.view.id) ==
+                TemporalUpscalerMethod::SuperResolution &&
+            SuperResolutionVisualized(view.view.post.superResolution,
+                                      view.view.visualizeSuperResolution);
+        const bool drawsMotionBlur = !visualizesSuperResolution && DrawsMotionBlur(view, output);
         const bool afterMotionBlurInPost =
             !afterMotionBlurColor.IsNull() &&
             AfterMotionBlurComposedInPost(viewSamples, view.view.post.antiAliasing,
@@ -15060,7 +16947,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // 광선 축 bloom(40.5g절 LS1b — UE RenderLightShaftBloom: 투명 뒤, 후처리 앞)이다. 광원마다
-        // 1표본 장면 색에 더한다. capture view는 그리지 않는다.
+        // 1표본 장면 색에 더한다. 합성을 미룬 반투명이 있으면 그 색에 더한다(장면 색에 더하면
+        // 나중에 투과가 곱해진다). capture view는 그리지 않는다.
         if (drawMaterials && !output.sceneColor.IsNull() && !captureView) {
             for (const LightShaftParameters& bloom : view.lightShaftBlooms) {
                 LightShaftInputs shaft;
@@ -15069,12 +16957,108 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 shaft.firstPassDistance = view.lightShaftFirstPassDistance;
                 shaft.sceneDepth = depth.Value();
                 shaft.sceneColor = output.sceneColor;
+                shaft.bloomTarget = defersAfterDof ? afterDofColor : GraphTexture{};
                 shaft.viewRectMin = view.view.viewRectMin;
                 shaft.renderSize = view.view.renderSize;
                 shaft.bindings = &bindings;
                 if (auto added = addLightShaft(shaft, true); !added) {
                     return Result<void>::Failure(added.Error());
                 }
+            }
+        }
+
+        // 거리장 시각화(37.5d절 RD2c — UE RenderMeshDistanceFieldVisualization: 투명 뒤, 후처리
+        // 앞)다.
+        if (view.view.distanceFieldVisualization != DistanceFieldVisualization::None &&
+            !captureView && !output.sceneColor.IsNull()) {
+            DistanceFieldBinding meshField;
+            GlobalDistanceFieldBinding globalField;
+            const bool drawsGlobal =
+                view.view.distanceFieldVisualization == DistanceFieldVisualization::Global;
+            const bool found =
+                drawsGlobal ? globalDistanceFields_.FindBinding(scene, view.view.id, globalField)
+                            : distanceFields_.FindBinding(scene, meshField);
+            if (!distanceFieldVisualize_.IsOpen() || !found) {
+                if (!distanceFieldVisualizeReported_) {
+                    distanceFieldVisualizeReported_ = true;
+                    Log::Warning(LogRenderer,
+                                 "Renderer cannot draw the distance field visualization: {Reason}; "
+                                 "the scene is drawn as usual (reported once)",
+                                 distanceFieldVisualize_.IsOpen()
+                                     ? "the scene has no distance field (disabled by "
+                                       "render.distance_fields.enabled or not supported)"
+                                     : "the engine shader set has no visualization shaders");
+                }
+            } else {
+                DistanceFieldVisualizeInputs visualize;
+                visualize.mesh = drawsGlobal ? nullptr : &meshField;
+                visualize.global = drawsGlobal ? &globalField : nullptr;
+                visualize.bindings = &bindings;
+                visualize.skyCube = sky.cube;
+                visualize.skyIrradiance = sky.irradiance;
+                visualize.sceneColor = output.sceneColor;
+                visualize.viewRectMin = view.view.viewRectMin;
+                visualize.renderSize = view.view.renderSize;
+                visualize.monochrome = renderer_->DistanceFields().Settings().visualizeMonochrome;
+                if (auto added = AddDistanceFieldVisualizePasses(
+                        graph, cache, *shaders_, distanceFieldVisualize_, visualize);
+                    !added) {
+                    return added;
+                }
+            }
+        }
+
+        // Radia 카드 배치 시각화(37.5f절 4.3 — 같은 자리)다.
+        if (view.view.radiaVisualization == RadiaVisualization::CardPlacement && !captureView &&
+            !output.sceneColor.IsNull()) {
+            RadiaSceneBinding radiaBinding;
+            const RadiaScene* radiaScene = renderer_->Radia().FindScene(scene);
+            const bool found =
+                radiaScene != nullptr &&
+                radiaScenes_.FindBinding(scene, renderer_->FrameNumber(), radiaBinding);
+            if (!radiaCardPlacement_.IsOpen() || !found) {
+                if (!radiaVisualizeReported_) {
+                    radiaVisualizeReported_ = true;
+                    Log::Warning(LogRenderer,
+                                 "Renderer cannot draw the Radia card placement: {Reason}; the "
+                                 "scene is drawn as usual (reported once)",
+                                 radiaCardPlacement_.IsOpen()
+                                     ? "the scene has no Radia scene (not supported by the device)"
+                                     : "the engine shader set has no Radia visualization shaders");
+                }
+            } else {
+                if (auto selected = SelectRadiaPlacementCards(
+                        *radiaScene, renderer_->Radia().Settings().placement,
+                        view.view.cameraLocation, radiaPlacementCards_);
+                    !selected) {
+                    return selected;
+                }
+
+                RadiaCardPlacementInputs visualize;
+                visualize.radiaCards = radiaBinding.cards;
+                visualize.cards = radiaPlacementCards_.View();
+                visualize.translatedWorldToClip = ToShaderMatrix(view.view.translatedWorldToClip);
+                visualize.translatedOrigin = view.view.cameraLocation;
+                visualize.sceneColor = output.sceneColor;
+                visualize.sceneDepth = depth.Value();
+                visualize.depthFormat = sceneDepthFormat_;
+                visualize.viewRectMin = view.view.viewRectMin;
+                visualize.renderSize = view.view.renderSize;
+                if (auto added = AddRadiaCardPlacementPass(graph, cache, *shaders_,
+                                                           radiaCardPlacement_, visualize);
+                    !added) {
+                    return added;
+                }
+            }
+        } else if (view.view.radiaVisualization != RadiaVisualization::None && !captureView &&
+                   !output.sceneColor.IsNull()) {
+            RadiaVisualizeInputs visualize;
+            visualize.bindings = &bindings;
+            visualize.skyCube = sky.cube;
+            visualize.sceneColor = output.sceneColor;
+            if (auto added = AddRadiaVisualization(sceneFrame, scene, view.view, visualize);
+                !added) {
+                return added;
             }
         }
 
@@ -15270,6 +17254,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                     .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                     .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                     .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                     .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                     .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -15295,6 +17280,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return Result<void>::Failure(added.Error());
                 }
 
+                PolyteViewListInputs polyteEditor;
+                polyteEditor.use = pass == MeshPass::EditorSelection
+                                       ? PolyteListUse::EditorSelection
+                                       : PolyteListUse::HitProxy;
+                polyteEditor.bindings = &editorBindings;
+                polyteEditor.viewport = editorRecord.viewport;
+                polyteEditor.scissor = editorRecord.scissor;
+                polyteEditor.color = color.Value();
+                polyteEditor.depth = editorDepth.Value();
+                addPolyteViewList(polyteEditor);
                 colorOut = color.Value();
                 depthOut = editorDepth.Value();
                 return Result<void>::Success();
@@ -15356,6 +17351,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             viewConstantSamples = sceneConstantSamples;
+            output.editorHitProxy = hitProxyIds;
+            output.editorSelection = editorSelectionCode;
 
             // 왜곡한 화면에서 보이는 자리의 물체를 고른다. 픽셀마다의 깊이는 옮긴 자리의 값이다.
             bool picked = false;
@@ -15490,6 +17487,53 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return prepared;
             }
 
+            // Polyte 시각화(Docs/Design/Polyte 6.5절)다. 값은 사슬을 넣는 동안만 읽힌다.
+            PostPolyteVisualizationInputs polyteVisualization;
+            PolyteFallbackRows polyteFallbacks(*allocator_);
+            PolyteStatistics polyteStatistics;
+            if (view.view.polyteVisualization != PolyteVisualization::None &&
+                view.view.postProcessing && !view.skyLightCapture && !view.reflectionCapture) {
+                if (polyteViews_.IsOpen()) {
+                    polyteVisualization.pass = &polyteViews_.Visualizer();
+                    polyteVisualization.frame = &sceneFrame;
+                    PolyteVisualizeInputs& source = polyteVisualization.source;
+                    source.mode = view.view.polyteVisualization;
+                    source.drawn = &polyteDrawn;
+                    source.view = &view.constants;
+                    source.sections = polyteSections;
+                    source.scene = instanceDataView.Value();
+                    if (const PolyteBinding* const binding = polyte_.Binding();
+                        binding != nullptr) {
+                        source.pages = binding->pages;
+                    }
+
+                    polyteStatistics = PolyteStatisticsNow();
+                    source.statistics = &polyteStatistics;
+                    if (source.mode == PolyteVisualization::Fallback) {
+                        const bool drawsPolyte =
+                            view.view.renderPath == RenderPath::Deferred && !view.view.wireframe;
+                        if (auto collected = CollectPolyteFallbacks(
+                                {renderScene, gpuScene, &renderer_->Meshes(), &renderer_->Polyte(),
+                                 view.MeshRows(), drawsPolyte},
+                                polyteFallbacks);
+                            !collected) {
+                            return collected;
+                        }
+
+                        source.fallbacks = &polyteFallbacks;
+                    }
+
+                    source.sceneDepth = output.depth;
+                    source.depthOrigin = view.view.viewRectMin;
+                    source.renderSize = view.view.renderSize;
+                    post.polyteVisualization = &polyteVisualization;
+                } else if (!polyteVisualizeReported_) {
+                    polyteVisualizeReported_ = true;
+                    Log::Warning(LogRenderer, "Polyte cannot be visualized: this device or its "
+                                              "engine shader set has no Polyte shaders");
+                }
+            }
+
             post.deltaTime = view.view.deltaTime;
             post.forceTarget = view.historyReset;
             post.outputRectMin = view.view.outputRectMin;
@@ -15511,9 +17555,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // TAA·motion blur 뒤 AfterMotionBlur 합성(28.4.2절 RS5c3)이다.
             if (afterMotionBlurInPost) {
                 post.afterMotionBlurTranslucency = afterMotionBlurColor;
-                post.passthroughTranslucencyAlpha =
-                    (view.constants.viewFlags & ViewFlagPrimitiveAlphaHoldout) != 0;
             }
+
+            post.passthroughTranslucencyAlpha =
+                (view.constants.viewFlags & ViewFlagPrimitiveAlphaHoldout) != 0;
 
             // 노출 미터링 mask(51.4.2절 PP1b3 — UE AdaptationWeightTexture)다. Ready 2D 텍스처가
             // 아니면 mask 없이(가중 1) 측광하고 그 mask에 Warning을 한 번 남긴다(그 mask가 다시
@@ -15592,6 +17637,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             const TemporalUpscalerMethod temporalMethod =
                 buffers.temporalUpscalerViews.MethodOf(view.view.id);
             post.scene = scene;
+            post.view = view.view.id;
             if (view.view.temporalAA && temporalMethod != TemporalUpscalerMethod::Builtin) {
                 post.temporalAdapter =
                     temporalUpscalers_[static_cast<uint32>(temporalMethod)].Get();
@@ -15604,6 +17650,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 // RCAS 세기와 반투명 앞 장면 색(50.6절 UP2d)이다.
                 post.upscalerSharpness = math::Clamp(view.view.post.upscalerSharpness, 0.0f, 1.0f);
                 post.preTranslucencyColor = output.preTranslucencyColor;
+                post.separateTranslucency = defersAfterDof ? afterDofColor : GraphTexture{};
+                // 왜곡하지 않는 프레임에도 준다(앞 프레임의 이력이 왜곡됐을 수 있다).
+                post.lensDistortionShaders = lensDistortion_.IsOpen() ? &lensDistortion_ : nullptr;
+                post.visualizeSuperResolution = visualizesSuperResolution;
             }
 
             if (view.view.temporalAA) {
@@ -15619,6 +17669,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 post.temporal.clipToPrevClip = view.clipToPrevClip;
+                post.temporal.rotationalClipToPrevClip = view.rotationalClipToPrevClip;
+                post.temporal.viewToClip = view.view.viewToClip;
+                post.temporal.gbufferB = output.gbufferB;
+                post.temporal.cameraLocation = view.view.cameraLocation;
+                post.temporal.translatedWorldToClip = view.view.translatedWorldToClipNoJitter;
+                post.temporal.clipToTranslatedWorld = view.view.clipToTranslatedWorldNoJitter;
                 post.temporal.jitter = view.view.temporalJitter;
                 post.temporal.reset = view.historyReset;
                 // 노출 이력과 같은 항목이면(이어지는 프레임) 이미 import한 텍스처를 쓴다.
@@ -15763,10 +17819,49 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 output.displayColor = displayColor.Value();
             }
 
-            // 렌즈 왜곡(51.7.5절 PP4c)은 후처리 사슬부터 편집·디버그 요소까지를 같은 좌표의 중간
-            // 텍스처에 그리게 하고, 마지막에 그것을 왜곡해 원래 대상에 쓴다.
+            // 선택 외곽선을 그리는가다. 셰이더가 없으면 한 번 알린다.
+            if (!editorSelectionCode.IsNull() && !selectionOutlineOpen_ &&
+                !selectionOutlineMissingReported_) {
+                selectionOutlineMissingReported_ = true;
+                Log::Error(LogRenderer, "The engine shader set has no SelectionOutline shaders (an "
+                                        "old cook); selected objects are not outlined");
+            }
+
+            const bool outline =
+                !editorSelectionCode.IsNull() && selectionOutlineOpen_ && !output.depth.IsNull();
+
+            // 렌즈 왜곡(51.7.5절 PP4c)은 시간 업스케일러가 하거나(54.8절 TS5c), 후처리 사슬부터
+            // 편집·디버그 요소까지를 같은 좌표의 중간 텍스처에 그리게 하고 마지막에 그것을 왜곡해
+            // 원래 대상에 쓴다.
+            LensDistortionUses distortionUses;
+            distortionUses.upscalerDistorts =
+                post.temporalAdapter != nullptr &&
+                temporalUpscalerAvailability_.methods[static_cast<uint32>(temporalMethod)]
+                    .distortsLens;
+            distortionUses.setting = view.view.post.superResolution.lensDistortion;
+            distortionUses.selectionOutline = outline;
+            distortionUses.simpleElements =
+                (view.view.editorView &&
+                 view.simpleElements.HasVertices(RenderSimpleElementCollection::Editor)) ||
+                (ROCKS_DEBUG_DRAWING &&
+                 view.simpleElements.HasVertices(RenderSimpleElementCollection::Debug));
+            distortionUses.sceneVisualization = post.depthOfFieldVisualization != nullptr ||
+                                                post.motionVisualization != nullptr ||
+                                                post.polyteVisualization != nullptr;
+            distortionUses.sceneMaterials =
+                drawsPostMaterials && postMaterials.ReadsSceneAfterUpscale();
+            const bool distortsInUpscaler =
+                !distortion.lut.IsNull() && DistortsLensInUpscaler(distortionUses);
+            const bool distortsLast = !distortion.lut.IsNull() && !distortsInUpscaler;
+            const LensDistortionPlan historyDistortion =
+                distortsInUpscaler ? distortion.plan : LensDistortionPlan{};
+            if (distortsInUpscaler) {
+                post.lensDistortion = distortion.plan;
+                post.lensDistortionLut = distortion.lut;
+            }
+
             LensDistortionInputs distortionInputs;
-            if (!distortion.lut.IsNull()) {
+            if (distortsLast) {
                 auto straight = createDisplayTexture("LensDistortionSceneColor");
                 if (!straight) {
                     return Result<void>::Failure(straight.Error());
@@ -15786,15 +17881,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 선택 외곽선(49.5절 SP-RN2b — UE PostProcessSelectionOutline: tone map 뒤, 편집 요소
             // 합성 앞)은 후처리 사슬 출력을 같은 좌표의 중간 텍스처로 돌리고 그것을 읽어 원래
             // 대상에 쓴다.
-            if (!editorSelectionCode.IsNull() && !selectionOutlineOpen_ &&
-                !selectionOutlineMissingReported_) {
-                selectionOutlineMissingReported_ = true;
-                Log::Error(LogRenderer, "The engine shader set has no SelectionOutline shaders (an "
-                                        "old cook); selected objects are not outlined");
-            }
-
-            const bool outline =
-                !editorSelectionCode.IsNull() && selectionOutlineOpen_ && !output.depth.IsNull();
             SelectionOutlineInputs outlineInputs;
             if (outline) {
                 outlineInputs.swapChain = post.swapChain;
@@ -15918,7 +18004,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            if (!distortion.lut.IsNull()) {
+            if (distortsLast) {
                 distortionInputs.lut = distortion.lut;
                 distortionInputs.lutSize = distortion.plan.lutSize;
                 distortionInputs.outputRectMin = view.view.outputRectMin;
@@ -15969,6 +18055,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 SelectScreenSpaceReflectionQuality(view.view.post,
                                                    desc_.screenSpaceReflectionQuality) !=
                     ScreenSpaceReflectionQuality::Off;
+            // Radia의 화면 추적도 지난 프레임의 장면 색을 읽는다(37.5m절 4).
+            const bool sceneColorHistory =
+                forwardSsrSceneColorHistory ||
+                (radiaView && !view.view.temporalAA && !view.reflectionCapture);
 
             auto exposureHandle = graph.ExportTexture(chain.Value().exposure);
             if (!exposureHandle) {
@@ -16006,21 +18096,21 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (auto pushed = buffers.latestTemporal.TryPushBack(TemporalHistoryEntry{
                         view.view.id, historyHandle.Value(), chain.Value().temporalHistorySize,
                         view.view.preExposure, IntVec2(0, 0), chain.Value().temporalHistorySize,
-                        true, temporalMethod});
+                        true, temporalMethod, historyDistortion});
                     !pushed) {
                     (void)retired.TryPushBack(historyHandle.Value());
                     return pushed;
                 }
-            } else if (forwardSsrSceneColorHistory) {
-                // 시간 AA가 아닌 Forward+ SSR view는 후처리 입력 장면 색(TAA 자리)을 history로
-                // 둔다(34.2절 RS10d3 — UE PostProcessing.cpp:3484–3499 추출). 시험·진단이 같은 장면
-                // 색을 export할 수 있어 복사본을 export한다.
+            } else if (sceneColorHistory) {
+                // 시간 AA가 아닌 Forward+ SSR·Radia view는 후처리 입력 장면 색(TAA 자리)을
+                // history로 둔다(34.2절 RS10d3 — UE PostProcessing.cpp:3484–3499 추출). 시험·진단이
+                // 같은 장면 색을 export할 수 있어 복사본을 export한다.
                 graphics::TextureDesc historyDesc;
                 historyDesc.width = static_cast<uint32>(view.view.bufferSize.x);
                 historyDesc.height = static_cast<uint32>(view.view.bufferSize.y);
                 historyDesc.format = RendererSceneColorFormat;
                 historyDesc.usage = graphics::TextureUsage::RenderTarget;
-                auto history = graph.CreateTexture(historyDesc, "ForwardSsrSceneColorHistory");
+                auto history = graph.CreateTexture(historyDesc, "SceneColorHistory");
                 if (!history) {
                     return Result<void>::Failure(history.Error());
                 }
@@ -16031,7 +18121,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 copyAccesses.Texture(source, graphics::ResourceAccess::CopySource)
                     .Texture(target, graphics::ResourceAccess::CopyDestination);
                 if (auto added = graph.AddPass(
-                        ForwardSsrHistoryCopyPassName, GraphPassKind::Copy, GraphPassFlags::None,
+                        SceneColorHistoryPassName, GraphPassKind::Copy, GraphPassFlags::None,
                         copyAccesses,
                         [source, target](GraphPassContext& pass) noexcept {
                             auto copied = pass.Commands().CopyTexture(pass.Texture(target),
@@ -16039,7 +18129,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                             if (!copied) {
                                 Log::Error(LogRenderer,
                                            "Renderer could not copy the scene color history for "
-                                           "forward screen space reflections: {Error}",
+                                           "screen traces: {Error}",
                                            ErrorCodeName(copied.Error()));
                             }
                         });
@@ -16058,7 +18148,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 if (auto pushed = buffers.latestTemporal.TryPushBack(TemporalHistoryEntry{
                         view.view.id, historyHandle.Value(), view.view.bufferSize,
-                        view.view.preExposure, view.view.viewRectMin, view.view.renderSize, false});
+                        view.view.preExposure, view.view.viewRectMin, view.view.renderSize, false,
+                        TemporalUpscalerMethod::Builtin, LensDistortionPlan{}});
                     !pushed) {
                     (void)retired.TryPushBack(historyHandle.Value());
                     return pushed;
@@ -16075,7 +18166,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 const PostMaterialRect& rect = chain.Value().screenSpaceReflectionInputRect;
                 if (auto pushed = buffers.latestSsrInput.TryPushBack(TemporalHistoryEntry{
                         view.view.id, inputHandle.Value(), rect.extent, view.view.preExposure,
-                        rect.min, rect.size, view.view.temporalAA});
+                        rect.min, rect.size, view.view.temporalAA, temporalMethod,
+                        historyDistortion});
                     !pushed) {
                     (void)retired.TryPushBack(inputHandle.Value());
                     return pushed;

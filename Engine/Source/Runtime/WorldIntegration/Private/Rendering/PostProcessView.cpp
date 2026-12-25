@@ -373,7 +373,42 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
                  post.indirectLightingColor);
     counter.Copy(s.overrideIndirectLightingIntensity, s.indirectLightingIntensity,
                  post.indirectLightingIntensity);
+    counter.Copy(s.overrideRadiaSceneLightingQuality, s.radiaSceneLightingQuality,
+                 post.radia.sceneLightingQuality);
+    counter.Copy(s.overrideRadiaSceneDetail, s.radiaSceneDetail, post.radia.sceneDetail);
+    counter.Copy(s.overrideRadiaSceneViewDistance, s.radiaSceneViewDistance,
+                 post.radia.sceneViewDistance);
+    counter.Copy(s.overrideRadiaSceneLightingUpdateSpeed, s.radiaSceneLightingUpdateSpeed,
+                 post.radia.sceneLightingUpdateSpeed);
+    counter.Copy(s.overrideRadiaFinalGatherQuality, s.radiaFinalGatherQuality,
+                 post.radia.finalGatherQuality);
+    counter.Copy(s.overrideRadiaFinalGatherLightingUpdateSpeed,
+                 s.radiaFinalGatherLightingUpdateSpeed, post.radia.finalGatherLightingUpdateSpeed);
+    counter.Copy(s.overrideRadiaFinalGatherScreenTraces, s.radiaFinalGatherScreenTraces,
+                 post.radia.finalGatherScreenTraces);
+    counter.Copy(s.overrideRadiaMaxTraceDistance, s.radiaMaxTraceDistance,
+                 post.radia.maxTraceDistance);
+    counter.Copy(s.overrideRadiaSurfaceCacheResolution, s.radiaSurfaceCacheResolution,
+                 post.radia.surfaceCacheResolution);
+    counter.Copy(s.overrideRadiaDiffuseColorBoost, s.radiaDiffuseColorBoost,
+                 post.radia.diffuseColorBoost);
+    counter.Copy(s.overrideRadiaSkylightLeaking, s.radiaSkylightLeaking,
+                 post.radia.skylightLeaking);
+    counter.Copy(s.overrideRadiaSkylightLeakingTint, s.radiaSkylightLeakingTint,
+                 post.radia.skylightLeakingTint);
+    counter.Copy(s.overrideRadiaFullSkylightLeakingDistance, s.radiaFullSkylightLeakingDistance,
+                 post.radia.fullSkylightLeakingDistance);
+    counter.Copy(s.overrideRadiaAmbientOcclusionIntensity, s.radiaAmbientOcclusionIntensity,
+                 post.radia.ambientOcclusionIntensity);
     counter.CopyEnum(s.overrideReflectionMethod, s.reflectionMethod, post.reflectionMethod);
+    counter.Copy(s.overrideRadiaReflectionQuality, s.radiaReflectionQuality,
+                 post.radia.reflectionQuality);
+    counter.Copy(s.overrideRadiaReflectionScreenTraces, s.radiaReflectionScreenTraces,
+                 post.radia.reflectionScreenTraces);
+    counter.Copy(s.overrideRadiaReflectionMaxRoughness, s.radiaReflectionMaxRoughness,
+                 post.radia.reflectionMaxRoughness);
+    counter.Copy(s.overrideRadiaReflectionFrontLayer, s.radiaReflectionFrontLayer,
+                 post.radia.reflectionFrontLayer);
     counter.Copy(s.overrideScreenSpaceReflectionIntensity, s.screenSpaceReflectionIntensity,
                  post.screenSpaceReflectionIntensity);
     counter.Copy(s.overrideScreenSpaceReflectionQuality, s.screenSpaceReflectionQuality,

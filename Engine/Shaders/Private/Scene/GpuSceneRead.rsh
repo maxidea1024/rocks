@@ -53,6 +53,12 @@ uint GpuSceneInstanceIndex(uint instanceId) {
     return sceneResources_instanceIndices[MeshDraw.instanceListOffset + instanceId];
 }
 
+// 표시 비트(GpuSceneInstanceFlag…)만 읽는다.
+uint GpuSceneInstanceFlags(uint instanceIndex) {
+    const uint base = instanceIndex * GpuSceneInstanceFloat4Count;
+    return (uint)sceneResources_instanceData[base + GpuSceneCurrentPositionFloat4].w;
+}
+
 GpuSceneInstance LoadGpuSceneInstance(uint instanceIndex) {
     const uint base = instanceIndex * GpuSceneInstanceFloat4Count;
     const float4 current = sceneResources_instanceData[base + GpuSceneCurrentPositionFloat4];
@@ -94,17 +100,28 @@ struct GpuSceneLightmap {
     float4 invUniformPenumbraSize;
 };
 
+// 인스턴스의 라이트맵 행 번호 + 1이다(0이면 라이트맵이 없다).
+uint GpuSceneLightmapRowPlusOne(uint instanceIndex) {
+    return (uint)sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneBoundsExtentFloat4]
+        .w;
+}
+
 // 인스턴스의 메시 라이트맵 UV 채널이다(라이트맵이 없으면 0).
 uint GpuSceneLightmapTexCoordIndex(uint instanceIndex) {
-    return (uint)sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4]
-        .w;
+    const uint rowPlusOne = GpuSceneLightmapRowPlusOne(instanceIndex);
+    uint texCoordIndex = 0u;
+    if (rowPlusOne != 0u) {
+        const uint base = (rowPlusOne - 1u) * GpuSceneInstanceFloat4Count;
+        texCoordIndex = (uint)sceneResources_instanceData[base + GpuSceneLightmapMeshFloat4].x;
+    }
+
+    return texCoordIndex;
 }
 
 // 인스턴스의 라이트맵 자료다. 인스턴스 항목이 라이트맵 행 번호 + 1을 갖는다(UE GetLightmapData).
 GpuSceneLightmap LoadGpuSceneLightmap(uint instanceIndex) {
     GpuSceneLightmap lightmap = (GpuSceneLightmap)0;
-    const uint rowPlusOne =
-        (uint)sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].z;
+    const uint rowPlusOne = GpuSceneLightmapRowPlusOne(instanceIndex);
     if (rowPlusOne != 0u) {
         const uint base = (rowPlusOne - 1u) * GpuSceneInstanceFloat4Count;
         lightmap.present = true;

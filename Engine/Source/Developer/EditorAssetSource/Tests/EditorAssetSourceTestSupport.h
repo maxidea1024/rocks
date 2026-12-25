@@ -33,7 +33,7 @@ inline constexpr ContextId SourceContext{0x534f555243453031ull, 2};
 class SourceLogCapture final : public RuntimeLogSink {
 public:
     static constexpr uint32 MaxRecords = 32;
-    static constexpr usize TextBytes = 320;
+    static constexpr usize TextBytes = 1024;
 
     Result<void> Write(const LogEvent& event) noexcept override {
         if (count < MaxRecords) {

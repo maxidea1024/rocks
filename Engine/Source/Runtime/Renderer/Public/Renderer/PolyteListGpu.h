@@ -1,0 +1,115 @@
+#pragma once
+
+#include <Base/NumericLimits.h>
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderGraph/GraphTypes.h>
+#include <Renderer/PolyteCullGpu.h>
+#include <Renderer/PolyteMaterialClusterGpu.h>
+#include <Renderer/PolyteRasterArgsGpu.h>
+#include <Renderer/PolyteSettings.h>
+
+namespace rocks::render {
+
+// 대상에 바로 그리는 view들의 입력이다. 모두 이 그래프의 것이다.
+struct PolyteListInputs {
+    // null이면 그릴 수 없다(InvalidArgument).
+    const PolyteBinding* meshes = nullptr;
+    // GPU Scene 항목(RGBA32Float)과 섹션 상태 표(R32Uint)다.
+    GraphBufferView scene;
+    GraphBufferView sections;
+    Span<const PolyteCullCandidate> candidates;
+    Span<const PolyteCullView> views;
+    // 셰이딩 bin 번호마다의 칸이다. 없는 번호와 0은 고정 기능 칸으로 간다.
+    Span<const uint32> binColumns;
+    // view 하나의 칸 수다(고정 기능 칸을 넣어 1 이상).
+    uint32 columns = 1;
+    // 색을 쓰는 pass다. 깊이를 정하지 않는 섹션도 자기 bin의 칸에 넣는다(5.8.4절).
+    bool everyBin = false;
+    // 결과를 여러 프레임 쓴다. 넘침을 놓치지 않게 이 호출의 카운터를 읽는다(프레임마다 처음 하나).
+    bool mustCount = false;
+};
+
+// view마다, 칸마다의 cluster 목록이다. 만든 그래프에서만 쓴다.
+struct PolyteListOutput {
+    PolyteCullOutput culled;
+    // 줄 번호는 RowOf다.
+    PolyteMaterialClusterOutput clusters;
+    // 셰이더가 다시 보는 칸 표(R32Uint)다.
+    GraphBufferView binRemap;
+    uint32 columns = 0;
+
+    bool IsEmpty() const noexcept {
+        return clusters.IsEmpty();
+    }
+
+    uint32 RowOf(uint32 view, uint32 column) const noexcept {
+        return view * columns + column;
+    }
+};
+
+// 대상에 바로 그리는 view들(그림자, custom depth, 선택, Radia 카드)의 cluster를 고르고, 간접 그리기
+// 하나가 목록 하나가 되게 나눈다(Docs/Design/Polyte 5.8.1절). 그리는 것은 부르는 쪽이다. 메인
+// view의 용량과 섞이지 않게 쓰는 쪽마다 하나를 갖는다.
+//
+// 사용 예(렌더 lane):
+//   lists.BeginFrame(frame, settings);                 // 그래프 기록 전, 프레임마다
+//   auto made = lists.AddLists(frame, settings, inputs);
+//   ... view와 칸마다 commands.DrawIndirect(arguments, PolyteShadingGpu::ArgumentOffset(row)) ...
+//
+// 스레드: 렌더 lane 전용이다.
+class ROCKS_RENDERER_API PolyteListGpu {
+public:
+    explicit PolyteListGpu(Allocator& allocator) noexcept;
+    PolyteListGpu(const PolyteListGpu&) = delete;
+    PolyteListGpu& operator=(const PolyteListGpu&) = delete;
+
+    // 엔진 셰이더에서 연다. 실패하면 닫힌 상태다. 오류: 집합에 없으면 NotFound, 할당 실패.
+    Result<void> Open(ShaderSet& shaders) noexcept;
+
+    bool IsOpen() const noexcept {
+        return open_;
+    }
+
+    // 다 온 카운터를 읽어 용량을 늘리고 다음 것을 요청한다. 렌더러 프레임의 첫 호출만 일한다.
+    // 그래프를 실행하는 중이 아닐 때, AddLists를 부르지 않는 프레임에도 부른다.
+    void BeginFrame(const SceneGpuFrame& frame, const PolyteSettings& settings) noexcept;
+
+    // culling과 목록 pass들을 넣는다. 한 프레임에 여러 번 부를 수 있다(카운터는 프레임마다 하나씩
+    // 돌아가며 읽는다). 후보가 없으면 빈 결과다. 오류: 셰이더가 없거나 입력이 모자라면
+    // InvalidArgument, 할당·그래프·파이프라인 오류.
+    Result<PolyteListOutput> AddLists(const SceneGpuFrame& frame, const PolyteSettings& settings,
+                                      const PolyteListInputs& inputs) noexcept;
+
+    // 같은 입력의 결과가 달라질 수 있을 때마다 커진다: 목록의 용량이 늘었거나 허용 오차가 바뀌었다.
+    // 결과를 여러 프레임 쓰는 쪽(그림자 캐시)이 저장하고 비교한다.
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
+
+    void Release(graphics::Device& device, Array<RenderHandle>& retired) noexcept;
+
+    const PolyteCullGpu& Culling() const noexcept {
+        return culling_;
+    }
+
+private:
+    PolyteCullGpu culling_;
+    PolyteRasterArgsGpu arguments_;
+    PolyteMaterialClusterGpu clusters_;
+    Allocator* allocator_;
+    uint64 frame_ = NumericLimits<uint64>::Max();
+    uint64 revision_ = 1;
+    float pixelsPerEdge_ = 0.0f;
+    // 이 프레임의 AddLists 수와, 그 가운데 카운터를 읽는 순번이다.
+    uint32 calls_ = 0;
+    uint32 countedCall_ = 0;
+    bool counted_ = false;
+    bool open_ = false;
+};
+
+} // namespace rocks::render

@@ -100,6 +100,7 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc,
     FillFrame(light, desc);
     desc.specularScale = light.SpecularScale();
     desc.diffuseScale = light.DiffuseScale();
+    desc.indirectLightingScale = math::Max(light.IndirectLightingIntensity(), 0.0f);
     desc.lightingChannels = ChannelBits(light.LightingChannels());
     // 그림자(Renderer 26.2·30.6.6절)다. 구운 결과는 장면 서브시스템이 채운다.
     desc.castShadows = light.CastsShadows() && light.CastsDynamicShadows();
