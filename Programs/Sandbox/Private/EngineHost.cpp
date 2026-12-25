@@ -47,6 +47,7 @@
 #include <UiWorld/InputIconSubsystem.h>
 #include <UiWorld/UiAssetBrushes.h>
 #include <UiWorld/PlayerScreenUi.h>
+#include <UiWorld/PlayerTouchControls.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
@@ -530,6 +531,10 @@ public:
         // 한다(Docs/Design/TouchInput.ko.md 3.3절).
         const uint64 dropped = queue_.DroppedCount();
         bool filterLost = false;
+        if (dropped != droppedSeen_) {
+            filter_.NoteEventsLost();
+        }
+
         const Span<const input::InputEvent> gameEvents =
             FilterGameInput(queue_.Events(), filterLost);
         input_.BeginFrame(gameEvents, dropped != droppedSeen_ || filterLost);
@@ -1258,7 +1263,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         AudioEngineSubsystemType(), RenderSceneEngineSubsystemType(),
         MakeSubsystemType<EngineSubsystem, GameViewportUiSubsystem>("GameViewportUi")};
     const LocalPlayerSubsystemType playerSubsystems[] = {
-        MakeSubsystemType<LocalPlayerSubsystem, PlayerScreenUi>("PlayerScreenUi")};
+        MakeSubsystemType<LocalPlayerSubsystem, PlayerScreenUi>("PlayerScreenUi"),
+        MakeSubsystemType<LocalPlayerSubsystem, PlayerTouchControls>("PlayerTouchControls")};
     AudioHostRegistries audioRegistries(modules.Services());
     CookedShaderAttachment cooked(shaders::Host());
     UniquePtr<platform::Window> window;

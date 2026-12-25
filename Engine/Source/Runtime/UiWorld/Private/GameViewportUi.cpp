@@ -4,6 +4,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <UiScreens/ScreenInputRouter.h>
+#include <UiScreens/VirtualJoystickElement.h>
 #include <UiWorld/DebugTextLayer.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 
@@ -25,7 +26,9 @@ constexpr LinearColor GameViewportTextureClear{0.0f, 0.0f, 0.0f, 0.0f};
 constexpr int32 PlayerLayersZOrder = 0;
 // 월드 위젯은 플레이어가 화면에 붙인 위젯보다 아래다(UE LayerZOrder -100).
 constexpr int32 WorldWidgetLayersZOrder = -100;
-// 디버그 글자는 그 아래, 장면 바로 위다(Docs/Design/EngineRuntime 45.3절).
+// 화면 터치 조작은 플레이어가 붙인 위젯(메뉴)보다 아래, 월드 위젯보다 위다.
+constexpr int32 TouchControlsZOrder = -50;
+// 디버그 글자는 월드 위젯 아래, 장면 바로 위다(Docs/Design/EngineRuntime 45.3절).
 constexpr int32 DebugTextLayersZOrder = -200;
 
 // viewport 가운데의 비율이다(포인터 위치를 모를 때의 상대 이동 기준점).
@@ -214,7 +217,7 @@ Result<SharedPtr<ui::AnchorCanvas>> GameViewportUi::AddPlayerLayer(ObjectHandle 
     }
 
     const uint32 user = FreeUser();
-    (void)entries_.TryPushBack(PlayerEntry{player, layer.Value(), {}, {}, user});
+    (void)entries_.TryPushBack(PlayerEntry{player, layer.Value(), {}, {}, {}, user});
     return Result<SharedPtr<ui::AnchorCanvas>>::Success(layer.Value());
 }
 
@@ -249,6 +252,10 @@ Result<void> GameViewportUi::RemovePlayerLayer(ObjectHandle player) noexcept {
 
         if (removed.debugTexts) {
             (void)players_->RemoveChild(*removed.debugTexts);
+        }
+
+        if (removed.touchControls) {
+            (void)players_->RemoveChild(*removed.touchControls);
         }
 
         // 처리기가 같은 번호로 새 플레이어를 더했으면 그 플레이어의 상태를 건드리지 않는다.
@@ -323,6 +330,54 @@ Result<SharedPtr<ui::DebugTextLayer>> GameViewportUi::EnsureDebugTextLayer(uint3
 
 SharedPtr<ui::DebugTextLayer> GameViewportUi::DebugTextLayerAt(uint32 index) const noexcept {
     return index < entries_.Size() ? entries_[index].debugTexts : SharedPtr<ui::DebugTextLayer>{};
+}
+
+Result<SharedPtr<ui::VirtualJoystickElement>>
+GameViewportUi::EnsureTouchControls(ObjectHandle player) noexcept {
+    using Made = Result<SharedPtr<ui::VirtualJoystickElement>>;
+    PlayerEntry* entry = FindPlayerForWrite(player);
+    if (entry == nullptr) {
+        return Made::Failure(ErrorCode::NotFound);
+    }
+
+    if (!entry->touchControls) {
+        auto made = SharedPtr<ui::VirtualJoystickElement>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return made;
+        }
+
+        if (auto added = players_->TryAddSlot(made.Value(), TouchControlsZOrder); !added) {
+            return Made::Failure(added.Error());
+        }
+
+        entry->touchControls = Move(made.Value());
+    }
+
+    return Made::Success(entry->touchControls);
+}
+
+SharedPtr<ui::VirtualJoystickElement>
+GameViewportUi::TouchControls(ObjectHandle player) const noexcept {
+    const PlayerEntry* entry = FindPlayer(player);
+    return entry != nullptr ? entry->touchControls : SharedPtr<ui::VirtualJoystickElement>{};
+}
+
+void GameViewportUi::RemoveTouchControls(ObjectHandle player) noexcept {
+    PlayerEntry* entry = FindPlayerForWrite(player);
+    if (entry == nullptr || !entry->touchControls) {
+        return;
+    }
+
+    // 떼는 동안 목록이 바뀔 수 있으므로 먼저 비운다.
+    const SharedPtr<ui::VirtualJoystickElement> removed = Move(entry->touchControls);
+    entry->touchControls = {};
+    (void)players_->RemoveChild(*removed);
+}
+
+bool GameViewportUi::BlocksGameInput(ObjectHandle player) const noexcept {
+    const PlayerEntry* entry = FindPlayer(player);
+    return state_.ignoreInput ||
+           (entry != nullptr && entry->router != nullptr && entry->router->BlocksGameInput());
 }
 
 float GameViewportUi::Scale() const noexcept {
@@ -536,9 +591,10 @@ Result<InputRoute> GameViewportUi::RoutePointer(ObjectHandle player, const input
 
     TrackButtons(event);
     const uint32 index = PlayerIndex(player);
-    // capture 중 포인터는 UI를 거치지 않는다(UE에서 capture한 viewport가 바로 받는다). 그 단추
-    // 사건도 viewport InputKey로 라우터를 거치므로 Menu·modal이면 게임에 주지 않는다.
-    if (captured_) {
+    // capture 중 마우스는 UI를 거치지 않는다(UE에서 capture한 viewport가 바로 받는다). 그 단추
+    // 사건도 viewport InputKey로 라우터를 거치므로 Menu·modal이면 게임에 주지 않는다. 손가락은 UE
+    // capture가 포인터마다 따로인 것처럼 화면 UI를 먼저 거친다(TouchInput TD29).
+    if (captured_ && !IsTouchEvent(event.type)) {
         if (ReleasesCaptureOn(event)) {
             ReleaseCapture();
         }

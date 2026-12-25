@@ -20,6 +20,7 @@ namespace rocks::ui {
 
 class DebugTextLayer;
 class ScreenInputRouter;
+class VirtualJoystickElement;
 
 } // namespace rocks::ui
 
@@ -120,6 +121,17 @@ public:
     Result<SharedPtr<ui::DebugTextLayer>> EnsureDebugTextLayer(uint32 index) noexcept;
     // 이미 만든 디버그 글자 Element다(없으면 null).
     SharedPtr<ui::DebugTextLayer> DebugTextLayerAt(uint32 index) const noexcept;
+    // 플레이어의 화면 터치 조작 Element다(PlayerTouchControls — Docs/Design/TouchInput.ko.md
+    // 5.3절). 처음 부를 때 만들고, 플레이어가 붙인 위젯보다 아래, 월드 위젯보다 위에 둔다. 플레이어
+    // layer를 지우면 함께 사라진다. 오류: 없는 플레이어 NotFound, 할당 실패.
+    Result<SharedPtr<ui::VirtualJoystickElement>> EnsureTouchControls(ObjectHandle player) noexcept;
+    // 이미 만든 터치 조작 Element다(없으면 null).
+    SharedPtr<ui::VirtualJoystickElement> TouchControls(ObjectHandle player) const noexcept;
+    // 터치 조작 Element를 뗀다(잡고 있던 손가락은 취소된다). 없으면 아무 일도 없다.
+    void RemoveTouchControls(ObjectHandle player) noexcept;
+    // 메뉴가 그 플레이어의 게임 입력을 막는지다: viewport가 입력을 무시하거나, 활성 화면이 Menu
+    // 모드나 modal이다. 터치 조작 값을 게임에 보낼지 정할 때 쓴다(TD30).
+    bool BlocksGameInput(ObjectHandle player) const noexcept;
     // 화면 UI가 받지 않은 입력을 받을 월드 위젯 창구다(53.11.6절 — WorldWidgetSubsystem::
     // AttachViewport가 건다). null은 해제다. 오류: 이미 다른 창구가 있으면 Busy.
     Result<void> SetWorldInput(ViewportWorldInput* input) noexcept;
@@ -253,6 +265,8 @@ private:
         SharedPtr<ui::AnchorCanvas> worldWidgets;
         // 디버그 글자다(쓰기 전 null).
         SharedPtr<ui::DebugTextLayer> debugTexts;
+        // 화면 터치 조작이다(쓰기 전 null).
+        SharedPtr<ui::VirtualJoystickElement> touchControls;
         uint32 user = 0;
         // 그 플레이어의 활성 화면 라우터다(없으면 null — PlayerScreenUi가 건다).
         ui::ScreenInputRouter* router = nullptr;
