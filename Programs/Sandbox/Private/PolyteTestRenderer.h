@@ -116,6 +116,17 @@ public:
 
     bool IsStreaming() const noexcept;
 
+    // 처음 값은 loadAllPages만 참이다.
+    void SetSettings(const rocks::render::PolyteSettings& settings) noexcept {
+        polyte_.SetSettings(settings);
+    }
+
+    // 올릴 수 있는 스트리밍 page 수를 바꾼다. SetSettings가 설정의 값으로 되돌린다.
+    void SetStreamingPages(rocks::uint32 pages) noexcept;
+
+    // words를 요청했다면 필요했을 page 수다(종속 page 포함). 다음 프레임의 요청이 덮어쓴다.
+    rocks::uint32 PagesNeededFor(rocks::Span<const rocks::uint32> words) noexcept;
+
     // 모든 page가 올라올 때까지 빈 프레임을 돌린다.
     bool LoadEveryPage() noexcept;
 

@@ -44,6 +44,11 @@ public:
         return rootPages_;
     }
 
+    // 스트리밍 page가 쓸 수 있는 칸 수다(SetCapacity).
+    uint32 StreamingCapacity() const noexcept {
+        return streamingCapacity_;
+    }
+
     // 스트리밍 page를 더 줄 수 있는 수다(루트 page가 칸을 새로 쓰면 줄어든다).
     uint32 FreeStreamingPages() const noexcept;
 

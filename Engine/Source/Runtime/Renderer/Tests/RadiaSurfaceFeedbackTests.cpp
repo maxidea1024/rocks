@@ -5,6 +5,7 @@
 #include <Renderer/RadiaSettings.h>
 #include <Renderer/RadiaSurfaceCache.h>
 #include <Renderer/RadiaSurfaceFeedback.h>
+#include <Renderer/ReadbackRing.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -177,7 +178,7 @@ TEST(RadiaFeedback_RecoversFromAllocationFailure) {
 }
 
 TEST(RadiaFeedback_ReadbackKeepsTheSizes) {
-    RadiaFeedbackReadback state;
+    SizedReadbackRing state;
     // 고리를 한 바퀴 넘게 돌아도 가장 오래된 판의 크기가 나온다.
     for (usize number = 1; number <= 3 * ReadbackRingSize; ++number) {
         state.Push(graphics::ReadbackHandle{}, number * 8);

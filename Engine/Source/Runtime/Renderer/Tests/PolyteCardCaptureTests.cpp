@@ -42,10 +42,10 @@ struct CardBench {
         return radia.Update(scene.scene, table, input).IsOk();
     }
 
-    bool Build(bool polyte) {
+    bool Build(bool polyte, uint32 maxPolytePages = RadiaMaxPolytePages) {
         const PolyteRowSource source(scene.scene, scene.gpu, scene.meshes, scene.polyte);
         return BuildRadiaCaptureDraws(radia, scene.scene, scene.gpu, polyte ? &source : nullptr,
-                                      scene.allocator, draws)
+                                      scene.allocator, draws, maxPolytePages)
             .IsOk();
     }
 
@@ -97,6 +97,20 @@ TEST(PolyteCardCapture_FollowsTheViews) {
     REQUIRE(bench.Build(false) && bench.draws.rows.Size() == 1);
     CHECK(!bench.draws.rows[0].polyte && bench.draws.rows[0].batchCount == 1);
     CHECK(bench.draws.bins.IsEmpty());
+}
+
+// culling 한 번이 받는 view보다 페이지가 많으면 넘는 물체는 보통 메시로 찍는다.
+TEST(PolyteCardCapture_OverflowUsesTheMeshes) {
+    CardBench bench;
+    REQUIRE(bench.ready && bench.scene.Add(0, DrawMaterialId));
+    REQUIRE(bench.scene.Add(1, DrawMaterialId) && bench.scene.Add(2, DrawMaterialId));
+    REQUIRE(bench.UpdateRadia() && bench.Build(true, 12) && bench.draws.rows.Size() == 3);
+    CHECK(bench.draws.rows[0].polyte && bench.draws.rows[1].polyte);
+    CHECK(!bench.draws.rows[2].polyte && bench.draws.rows[2].batchCount == 1);
+    REQUIRE(bench.Build(true, 11) && bench.draws.rows.Size() == 3);
+    CHECK(bench.draws.rows[0].polyte && !bench.draws.rows[1].polyte);
+    CHECK(!bench.draws.rows[2].polyte);
+    CHECK(RadiaMaxPolytePages == polyte_layout::PolyteMaxCullViews);
 }
 
 // GPU 행이 아직 없는 물체는 Polyte로도 그리지 못한다.

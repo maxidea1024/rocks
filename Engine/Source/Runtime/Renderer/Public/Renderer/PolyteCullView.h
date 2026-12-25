@@ -53,6 +53,8 @@ struct PolyteCullView {
     bool nearClip = true;
     // previous가 이전 프레임의 화면이고 그 HZB가 있다. 카메라가 끊긴 프레임은 거짓이다.
     bool occlusion = false;
+    // 장면을 보는 view다. 그 page 요청은 그림자나 카드의 요청보다 먼저 올린다.
+    bool primary = false;
     PolyteRasterMode raster = PolyteRasterMode::Auto;
 };
 

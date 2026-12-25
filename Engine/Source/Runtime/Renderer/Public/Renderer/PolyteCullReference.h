@@ -64,4 +64,9 @@ struct PolyteCullChoice {
 ROCKS_RENDERER_API Result<void> SelectPolyteClusters(const PolyteCullReferenceInputs& inputs,
                                                      Array<PolyteCullChoice>& out) noexcept;
 
+// 같은 화면이 요청하는 page를 요청 번호마다 answers에 적는다(4.2절). answers는 요청 번호의
+// 수(PolytePageStreaming::RequestCount)만큼이고 No로 채워 준다. 오류: SelectPolyteClusters와 같다.
+ROCKS_RENDERER_API Result<void> SelectPolytePageRequests(const PolyteCullReferenceInputs& inputs,
+                                                         Array<PolyteCullAnswer>& answers) noexcept;
+
 } // namespace rocks::render

@@ -107,6 +107,23 @@ TEST(PolyteListRows_EditorViewsFollowTheOthers) {
     CHECK(!bench.rows.Has(PolyteListUse::HitProxy) && bench.rows.bins.IsEmpty());
 }
 
+// 변위 한도가 없는 WPO는 상자 밖으로 움직이므로 화면 밖을 시험하지 않는다. custom depth만 켠
+// 물체는 시험한다.
+TEST(PolyteListRows_UnboundedOffsetsStayVisible) {
+    ListBench bench;
+    REQUIRE(bench.scene.ready &&
+            bench.AddCustom(0, 1, RenderStencilMask::Default, PolyteSceneBench::WorldOffsetId));
+    REQUIRE(bench.AddCustom(1, 1, RenderStencilMask::Default) && bench.scene.Apply());
+    const uint32 sceneRows[] = {0, 1};
+    REQUIRE(bench.Append(sceneRows, PolyteListUse::CustomDepth));
+    REQUIRE(bench.rows.candidates.Size() == 2);
+    CHECK(bench.Is(0, 0, 0, polyte_layout::PolyteAlwaysVisible) && bench.Is(1, 1, 0));
+    REQUIRE(bench.Append(sceneRows, PolyteListUse::EditorSelection));
+    REQUIRE(bench.rows.candidates.Size() == 4);
+    CHECK(
+        bench.Is(2, 0, 1, polyte_layout::PolyteAlwaysVisible | polyte_layout::PolyteDrawsTwoSided));
+}
+
 // 그릴 Polyte 물체가 없으면 view도 없다.
 TEST(PolyteListRows_OrdinaryMeshesMakeNoView) {
     ListBench bench;

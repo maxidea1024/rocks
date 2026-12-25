@@ -61,6 +61,7 @@ inline constexpr char PolyteVisibleName[] = "polyteVisible";
 inline constexpr char PolytePostInstancesName[] = "polytePostInstances";
 inline constexpr char PolyteArgumentsName[] = "polyteArguments";
 inline constexpr char PolyteCounterTargetName[] = "polyteCounterTarget";
+inline constexpr char PolytePageRequestsName[] = "polytePageRequests";
 inline constexpr char PolyteSectionsName[] = "polyteSections";
 inline constexpr char PolyteStateReadName[] = "polyteStateRead";
 inline constexpr char PolyteVisibleReadName[] = "polyteVisibleRead";

@@ -79,9 +79,11 @@ void EncodePolyteCullView(const PolyteCullView& view, const PolyteSettings& sett
     uint32 flags = ortho ? layout::PolyteViewOrtho : 0u;
     flags |= ortho && !view.nearClip ? layout::PolyteViewNoNearClip : 0u;
     flags |= occlusion ? layout::PolyteViewOcclusion : 0u;
+    flags |= view.primary ? layout::PolyteViewPrimary : 0u;
     // 거리 1 cm에 있는 1 cm의 픽셀 수다(UE FPackedView::UpdateLODScales).
     const float pixels = 0.5f * current.viewToClip[1][1] * static_cast<float>(current.viewSize.y);
-    const float lodScale = pixels / math::Max(settings.maxPixelsPerEdge, PolyteMinPixelLimit);
+    const float lodScale = pixels * settings.streamingQuality /
+                           math::Max(settings.maxPixelsPerEdge, PolyteMinPixelLimit);
     const float hardwareScale = PolyteHardwareScale(view.raster, pixels, settings);
     const auto position = [](const shader::ShaderFloat3& value, float w) noexcept {
         return shader::ShaderFloat4{value.x, value.y, value.z, w};

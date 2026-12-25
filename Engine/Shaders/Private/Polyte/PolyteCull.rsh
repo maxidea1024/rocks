@@ -2,7 +2,8 @@
 // 묶음은 PolyteCullParameters이고 버퍼의 배치는 Shared/PolyteCullLayout.h다.
 //
 // root 상수 PolyteCull: polyteControl = (단계 PolyteCullAll·Main·Post, 인스턴스 후보 수, 만들 인자의 종류, 0이면 첫 구간),
-// polyteCapacity = (노드 목록, cluster 후보 목록, 보이는 cluster 목록의 항목 수, 0)이다.
+// polyteCapacity = (노드 목록, cluster 후보 목록, 보이는 cluster 목록의 항목 수, 적을 수 있는 page 요청 번호의
+// 수)이다.
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"

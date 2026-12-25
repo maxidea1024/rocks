@@ -44,6 +44,8 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteViewFloat4Count = 17u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewOrtho = 1u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewNoNearClip = 2u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewOcclusion = 4u;
+// 장면을 보는 view다(그 page 요청이 먼저다).
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewPrimary = 8u;
 
 // ---- 후보와 목록의 항목 ----
 // 인스턴스 후보와 보류한 인스턴스: GPU Scene 행 | 플래그, view 번호다.

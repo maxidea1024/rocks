@@ -94,7 +94,7 @@ Result<RadiaFeedbackBinding> RendererGpu::RadiaFeedbackFor(const SceneGpuFrame& 
 
 void RendererGpu::CollectRadiaFeedback(graphics::Device& device, SceneBuffers& buffers,
                                        RenderSceneId scene) noexcept {
-    RadiaFeedbackReadback& state = buffers.radiaFeedback;
+    SizedReadbackRing& state = buffers.radiaFeedback;
     RadiaScene* radia = renderer_->Radia().FindScene(scene);
     while (state.ring.pending > 0) {
         const graphics::ReadbackHandle handle = state.ring.Oldest();
@@ -133,7 +133,7 @@ void RendererGpu::RequestRadiaFeedback(graphics::Device& device, RenderHandleTab
         return;
     }
 
-    RadiaFeedbackReadback& state = buffers.radiaFeedback;
+    SizedReadbackRing& state = buffers.radiaFeedback;
     // 고리가 차면 이번 판은 건너뛴다. 다음 판이 거의 같은 페이지를 다시 적는다.
     if (!state.ring.Full()) {
         auto texture = handles.Texture(board);

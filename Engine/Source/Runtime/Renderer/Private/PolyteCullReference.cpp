@@ -117,8 +117,10 @@ Object LoadObject(const shader::ShaderFloat4* entry) noexcept {
 
 class Selector {
 public:
-    Selector(const PolyteCullReferenceInputs& inputs, Array<PolyteCullChoice>& out) noexcept
-        : inputs_(inputs), out_(out), stack_(out.GetAllocator()) {
+    // requests가 있으면 cluster 대신 page 요청을 고른다.
+    Selector(const PolyteCullReferenceInputs& inputs, Array<PolyteCullChoice>& out,
+             Array<PolyteCullAnswer>* requests) noexcept
+        : inputs_(inputs), out_(out), requests_(requests), stack_(out.GetAllocator()) {
     }
 
     Result<void> Run(const PolyteCullCandidate& candidate) noexcept;
@@ -132,12 +134,14 @@ private:
 
     Result<void> VisitSlot(const Visit& visit, uint32 slot) noexcept;
     Result<void> VisitCluster(uint32 place, PolyteCullAnswer answer) noexcept;
+    Result<void> RequestPages(uint32 range, PolyteCullAnswer answer) noexcept;
     Projected ProjectSphere(const Vec3d& center, double radius) const noexcept;
     BoxAnswer TestBox(const Box& box) const noexcept;
     PolyteCullAnswer CoversPixel(const Vec3d& low, const Vec3d& high) const noexcept;
 
     const PolyteCullReferenceInputs& inputs_;
     Array<PolyteCullChoice>& out_;
+    Array<PolyteCullAnswer>* requests_;
     Array<Visit> stack_;
     // 지금 후보의 것이다.
     PolyteCullCandidate candidate_;
@@ -161,7 +165,8 @@ Result<void> Selector::Run(const PolyteCullCandidate& candidate) noexcept {
     always_ = (candidate.row & layout::PolyteAlwaysVisible) != 0;
     ortho_ = view_->current.viewToClip[3][3] >= 1.0f;
     const double pixels = 0.5 * double{view_->current.viewToClip[1][1]} * view_->current.viewSize.y;
-    lodScale_ = pixels / inputs_.settings.maxPixelsPerEdge;
+    lodScale_ =
+        pixels * double{inputs_.settings.streamingQuality} / inputs_.settings.maxPixelsPerEdge;
     hardwareScale_ = pixels / inputs_.settings.minPixelsPerEdgeHardware;
     const shader::ShaderFloat4* row = &inputs_.scene[entry];
     object_ = LoadObject(row);
@@ -206,7 +211,8 @@ Result<void> Selector::VisitSlot(const Visit& visit, uint32 slot) noexcept {
     const uint32* extent = words + layout::PolyteNodeBoxExtent + usize{slot} * 4;
     const uint32 info = words[layout::PolyteNodeChildInfo + slot * 2 + 1];
     const bool interior = (info & layout::PolyteNodeInterior) != 0;
-    if (info == 0 || (!interior && extent[3] == layout::PolyteNodeNotLoaded)) {
+    const bool loaded = interior || extent[3] != layout::PolyteNodeNotLoaded;
+    if (info == 0 || (!loaded && requests_ == nullptr)) {
         return Result<void>::Success();
     }
 
@@ -229,6 +235,10 @@ Result<void> Selector::VisitSlot(const Visit& visit, uint32 slot) noexcept {
         return stack_.TryPushBack(Visit{extent[3], visit.level + 1, answer});
     }
 
+    if (requests_ != nullptr) {
+        return RequestPages(words[layout::PolyteNodeChildInfo + slot * 2], answer);
+    }
+
     const uint32 count = info & layout::PolyteNodeClusterCountMask;
     auto visited = Result<void>::Success();
     for (uint32 index = 0; visited && index < count; ++index) {
@@ -236,6 +246,21 @@ Result<void> Selector::VisitSlot(const Visit& visit, uint32 slot) noexcept {
     }
 
     return visited;
+}
+
+Result<void> Selector::RequestPages(uint32 range, PolyteCullAnswer answer) noexcept {
+    const uint32 first = range & layout::PolyteNodeRequestMask;
+    const uint32 count = range >> layout::PolyteNodeRequestCountShift;
+    if (usize{first} + count > requests_->Size()) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        PolyteCullAnswer& current = (*requests_)[first + index];
+        current = Either(current, answer);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> Selector::VisitCluster(uint32 place, PolyteCullAnswer answer) noexcept {
@@ -405,7 +430,20 @@ BoxAnswer Selector::TestBox(const Box& box) const noexcept {
 
 Result<void> SelectPolyteClusters(const PolyteCullReferenceInputs& inputs,
                                   Array<PolyteCullChoice>& out) noexcept {
-    polyte_reference::Selector selector(inputs, out);
+    polyte_reference::Selector selector(inputs, out, nullptr);
+    for (const PolyteCullCandidate& candidate : inputs.candidates) {
+        if (auto selected = selector.Run(candidate); !selected) {
+            return selected;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SelectPolytePageRequests(const PolyteCullReferenceInputs& inputs,
+                                      Array<PolyteCullAnswer>& answers) noexcept {
+    Array<PolyteCullChoice> unused(answers.GetAllocator());
+    polyte_reference::Selector selector(inputs, unused, &answers);
     for (const PolyteCullCandidate& candidate : inputs.candidates) {
         if (auto selected = selector.Run(candidate); !selected) {
             return selected;

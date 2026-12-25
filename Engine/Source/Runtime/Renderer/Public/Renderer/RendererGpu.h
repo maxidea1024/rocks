@@ -29,6 +29,7 @@
 #include <Renderer/DebugPrintGpu.h>
 #include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
+#include <Renderer/ReadbackRing.h>
 #include <Renderer/ScreenSpaceReflectionsGpu.h>
 #include <Renderer/LightProfileAtlasGpu.h>
 #include <Renderer/RectLightAtlasGpu.h>
@@ -1613,7 +1614,7 @@ private:
         RenderHandle latestLightGridFeedback;
         // surface cache 되먹임(37.5l절)의 readback 상태와, 마지막 AddScenePasses가 export한 판과 그
         // byte 수(다음 AddScenePasses 시작에 요청한다), 이 그래프의 판이다.
-        RadiaFeedbackReadback radiaFeedback;
+        SizedReadbackRing radiaFeedback;
         RenderHandle latestRadiaFeedback;
         usize latestRadiaFeedbackBytes = 0;
         GraphTexture radiaFeedbackBoard;

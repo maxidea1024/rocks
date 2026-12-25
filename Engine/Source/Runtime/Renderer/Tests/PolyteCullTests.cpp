@@ -220,6 +220,43 @@ TEST(PolyteCullReference_CullsTheScreenAndTheOccluder) {
     CHECK(SelectPolyteClusters(scene.Inputs(front), choices).Error() == ErrorCode::CorruptData);
 }
 
+// 화면이 요청한 page만 올려도 모두 올렸을 때와 같은 cluster를 고른다. 멀면 일부만 요청한다.
+TEST(PolyteCullReference_RequestsWhatTheViewNeeds) {
+    SystemAllocator allocator;
+    CullScene all(allocator);
+    all.Finish();
+    AppendCullInstance(all.scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f));
+    uint32 loaded[2] = {};
+    const float distances[] = {2500.0f, 250.0f};
+    for (uint32 index = 0; index < 2; ++index) {
+        CullScene scene(allocator, false);
+        AppendCullInstance(scene.scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f));
+        const PolyteCullView view = MakeCullView(Vec3(-distances[index], 0.0f, 0.0f));
+        for (uint32 step = 0; step < 16; ++step) {
+            Array<PolyteCullAnswer> answers(allocator);
+            REQUIRE(answers.TryResize(scene.streaming.RequestCount()));
+            REQUIRE(SelectPolytePageRequests(scene.Inputs(view), answers));
+            Array<uint32> words(allocator);
+            REQUIRE(words.TryResize(answers.Size()));
+            for (usize request = 0; request < words.Size(); ++request) {
+                CHECK(answers[request] != PolyteCullAnswer::Maybe);
+                words[request] = answers[request] == PolyteCullAnswer::Yes ? 1u : 0u;
+            }
+
+            REQUIRE(scene.streaming.SetRequests(words.View()));
+            scene.Step();
+            scene.source.CompleteAll();
+            scene.Step();
+        }
+
+        loaded[index] = scene.streaming.Stats().streamingPages;
+        CHECK(CheckCullCovers(scene, view) == CheckCullCovers(all, view));
+    }
+
+    CHECK(loaded[0] < loaded[1]);
+    CHECK(loaded[1] <= all.mesh.PageCount() - all.mesh.encoded.rootPageCount);
+}
+
 TEST(PolyteCullReference_ChoosesHardwareForLargeTriangles) {
     SystemAllocator allocator;
     CullScene scene(allocator);

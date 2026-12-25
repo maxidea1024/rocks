@@ -14,6 +14,9 @@
 // Polyte 스트리밍 시험이 쓰는 메시, 소스, GPU 표의 사본이다(Docs/Design/Polyte 7.2절).
 namespace rocks::polyte_streaming_test {
 
+// 시험 메시의 page가 모두 들어가는 자리 수다.
+inline constexpr uint32 PlentyOfSlots = 4096;
+
 // 인코딩한 메시 하나와 그 렌더 기술이다.
 struct StreamedMesh {
     explicit StreamedMesh(Allocator& allocator) noexcept
@@ -114,6 +117,12 @@ struct MirrorCut {
 // 규칙이다.
 void SelectMirrorCut(const GpuMirror& gpu, uint32 row, float allowedError, uint32 sectionCount,
                      MirrorCut& out);
+
+// 이음매 없이 닫힌 구를 만든다.
+void BuildSphere(StreamedMesh& out, uint32 rings, uint32 rootPageCount = 1);
+
+// 어떤 오차로 골라도 닫혀 있는지 보고, 가장 고운 절단면의 삼각형 수를 준다.
+uint32 CheckClosed(const GpuMirror& gpu, uint32 row, const StreamedMesh& mesh);
 
 // 이웃이 없는 모서리 수다. 위치가 bit까지 같아야 같은 점이다.
 uint32 CountOpenEdges(const Array<Vec3>& corners);

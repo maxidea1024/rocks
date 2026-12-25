@@ -149,6 +149,15 @@ ROCKS_POLYTE_CONSTANT PolyteNodeInterior = 1u << 31u;
 ROCKS_POLYTE_CONSTANT PolyteNodeLeaf = 1u << 30u;
 ROCKS_POLYTE_CONSTANT PolyteNodeClusterCountMask = 65535u;
 ROCKS_POLYTE_CONSTANT PolyteNodeNotLoaded = ~0u;
+// GPU 표에서는 잎 칸의 page 범위를 요청 번호의 범위로 바꾼다: 첫 번호(0) | page 수(24). page마다 요청
+// 번호가 하나 있고, 모두 루트 page인 범위(늘 올라와 있다)는 page 수가 0이다.
+ROCKS_POLYTE_CONSTANT PolyteNodeRequestCountShift = 24u;
+ROCKS_POLYTE_CONSTANT PolyteNodeRequestMask = (1u << 24u) - 1u;
+// 요청 판(PolytePageRequests)의 가로 texel 수다. 번호는 가로로 먼저 간다.
+ROCKS_POLYTE_CONSTANT PolyteRequestWidth = 1024u;
+// 요청 값: 0이면 요청이 없다. 아니면 1 + (지금 오차 ÷ 허용 오차의 float bit − 1.0의 bit)이고, 장면을
+// 보는 view의 요청에는 PolyteRequestPrimary를 세운다. 큰 것이 급하다.
+ROCKS_POLYTE_CONSTANT PolyteRequestPrimary = 1u << 30u;
 // ---- GPU 표(4.1절): 렌더러가 page를 올리고 내릴 때 채운다 ----
 // PolytePages의 자리 단위는 루트 page 하나이고 스트리밍 page는 이어진 넷을 쓴다. cluster 자리는
 // 자리 번호 << 12 | page 안 번호다.

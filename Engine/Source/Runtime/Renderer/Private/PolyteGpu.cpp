@@ -51,12 +51,16 @@ PolyteCaps PolyteCapsOf(const graphics::Device& device) noexcept {
     return caps;
 }
 
-PolyteGpu::PolyteGpu(Allocator& allocator) noexcept : allocator_(&allocator) {
+PolyteGpu::PolyteGpu(Allocator& allocator) noexcept : allocator_(&allocator), requests_(allocator) {
+}
+
+void PolyteGpu::CollectRequests(graphics::Device& device, RendererPolyte& polyte) noexcept {
+    requests_.Collect(device, polyte.Streaming());
 }
 
 Result<void> PolyteGpu::Prepare(const SceneGpuFrame& frame, RendererPolyte& polyte) noexcept {
     if (!polyte.IsActive()) {
-        Release(frame.retired);
+        Release(frame.device, frame.retired);
         return Result<void>::Success();
     }
 
@@ -66,6 +70,7 @@ Result<void> PolyteGpu::Prepare(const SceneGpuFrame& frame, RendererPolyte& poly
 
     preparedFrame_ = frame.number;
     binding_ = PolyteBinding{};
+    requests_.RequestReadback(frame);
     auto uploaded = Upload(frame, polyte);
     if (!uploaded) {
         binding_ = PolyteBinding{};
@@ -151,6 +156,13 @@ Result<void> PolyteGpu::Upload(const SceneGpuFrame& frame, RendererPolyte& polyt
 
     const uint32 depth = streaming.MaxHierarchyDepth();
     if (depth != 0) {
+        auto board = requests_.AddBoard(
+            frame, polyte.Settings().loadAllPages ? 0u : streaming.RequestCount());
+        if (!board) {
+            return Result<void>::Failure(board.Error());
+        }
+
+        binding_.requests = board.Value();
         binding_.pages = pageView.Value();
         binding_.hierarchy = views[0];
         binding_.meshes = views[1];
@@ -260,14 +272,12 @@ Result<GraphBuffer> PolyteGpu::UploadPages(const SceneGpuFrame& frame,
 
 void PolyteGpu::ReportSettled(const PolytePageStreaming& streaming) noexcept {
     const PolyteStreamingStats stats = streaming.Stats();
-    const uint32 pages = stats.rootPages + stats.streamingPages;
     if (stats.pendingReads != 0 || stats.readyMeshes != stats.meshes ||
-        (stats.meshes == reportedMeshes_ && pages == reportedPages_)) {
+        stats.meshes == reportedMeshes_) {
         return;
     }
 
     reportedMeshes_ = stats.meshes;
-    reportedPages_ = pages;
     Log::Info(LogRenderer,
               "Polyte: {Meshes} meshes, {Roots} root pages, {Pages} streamed pages, page buffer "
               "{Capacity} MiB",
@@ -275,7 +285,8 @@ void PolyteGpu::ReportSettled(const PolytePageStreaming& streaming) noexcept {
               slotCapacity_ * PolyteGpuSlotBytes / (1024ull * 1024ull));
 }
 
-void PolyteGpu::Release(Array<RenderHandle>& retired) noexcept {
+void PolyteGpu::Release(graphics::Device& device, Array<RenderHandle>& retired) noexcept {
+    requests_.Release(device, retired);
     HandBackResource(pages_, retired, PolytePagesLabel);
     hierarchy_.Release(retired, "PolyteHierarchy");
     meshes_.Release(retired, "PolyteMeshes");
@@ -285,7 +296,6 @@ void PolyteGpu::Release(Array<RenderHandle>& retired) noexcept {
     preparedFrame_ = NumericLimits<uint64>::Max();
     tablesStale_ = true;
     reportedMeshes_ = 0;
-    reportedPages_ = 0;
 }
 
 } // namespace rocks::render

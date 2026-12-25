@@ -1,4 +1,3 @@
-#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <RenderBase/LcgFractionStream.h>
 #include <Renderer/PolytePageAllocator.h>
@@ -13,38 +12,6 @@
 using namespace rocks;
 using namespace rocks::render;
 using namespace rocks::polyte_streaming_test;
-
-namespace polyte_page_streaming_tests_file {
-namespace {
-
-constexpr uint32 PlentyOfSlots = 4096;
-constexpr float Errors[] = {0.0f, 0.02f, 0.2f, 2.0f, 1000.0f};
-
-// 이음매 없이 닫힌 구다.
-void BuildSphere(StreamedMesh& out, uint32 rings, uint32 rootPageCount = 1) {
-    polyte_test::TestMesh sphere(out.tables.GetAllocator());
-    polyte_test::MakeSphere(sphere, rings, rings * 2, 2);
-    out.Build(sphere, 2, rootPageCount);
-}
-
-// 어떤 오차로 골라도 닫혀 있는지 보고, 가장 고운 절단면의 삼각형 수를 준다.
-uint32 CheckClosed(const GpuMirror& gpu, uint32 row, const StreamedMesh& mesh) {
-    uint32 finest = 0;
-    for (const float error : Errors) {
-        MirrorCut cut(gpu.pages.GetAllocator());
-        SelectMirrorCut(gpu, row, error, mesh.sections, cut);
-        CHECK(!cut.corners.IsEmpty());
-        CHECK(CountOpenEdges(cut.corners) == 0);
-        finest = math::Max(finest, static_cast<uint32>(cut.corners.Size() / 3));
-    }
-
-    return finest;
-}
-
-} // namespace
-} // namespace polyte_page_streaming_tests_file
-
-using namespace polyte_page_streaming_tests_file;
 
 TEST(PolytePageAllocator_SharesSlotsBetweenRoots) {
     SystemAllocator allocator;
@@ -134,6 +101,7 @@ TEST(PolyteStreaming_InstallsTheRootPagesTogether) {
     REQUIRE(ValidateRenderMeshPolyte(mesh.Desc(&source), mesh.sections));
 
     PolytePageStreaming streaming(allocator);
+    streaming.SetLoadAll(true);
     REQUIRE(streaming.Track(7, mesh.Desc(&source)));
     CHECK(streaming.Track(7, mesh.Desc(&source)).Error() == ErrorCode::AlreadyExists);
     const uint32 row = streaming.RowOf(7);
@@ -173,6 +141,7 @@ TEST(PolyteStreaming_StaysWatertightWhileLoading) {
     REQUIRE(streamed >= 5);
     PageSource source(allocator, mesh);
     PolytePageStreaming streaming(allocator);
+    streaming.SetLoadAll(true);
     streaming.SetCapacity(PlentyOfSlots, PlentyOfSlots);
     REQUIRE(streaming.Track(0, mesh.Desc(&source)));
     const uint32 row = streaming.RowOf(0);
@@ -212,6 +181,7 @@ TEST(PolyteStreaming_RetriesAndGivesUp) {
     BuildSphere(mesh, 140);
     PageSource source(allocator, mesh);
     PolytePageStreaming streaming(allocator);
+    streaming.SetLoadAll(true);
     streaming.SetCapacity(PlentyOfSlots, PlentyOfSlots);
     REQUIRE(streaming.Track(0, mesh.Desc(&source)));
     GpuMirror gpu(allocator);
@@ -264,6 +234,7 @@ TEST(PolyteStreaming_FailsWhenTheSourceRefuses) {
     PageSource source(allocator, mesh);
     source.failStart = ErrorCode::ShuttingDown;
     PolytePageStreaming streaming(allocator);
+    streaming.SetLoadAll(true);
     streaming.SetCapacity(PlentyOfSlots, PlentyOfSlots);
     REQUIRE(streaming.Track(0, mesh.Desc(&source)));
     GpuMirror gpu(allocator);
@@ -287,6 +258,7 @@ TEST(PolyteStreaming_ReusesTheSpaceOfRemovedMeshes) {
     PageSource sourceC(allocator, first);
 
     PolytePageStreaming streaming(allocator);
+    streaming.SetLoadAll(true);
     streaming.SetCapacity(PlentyOfSlots, PlentyOfSlots);
     REQUIRE(streaming.Track(3, first.Desc(&sourceA)));
     REQUIRE(streaming.Track(4, second.Desc(&sourceB)));
@@ -337,6 +309,7 @@ TEST(PolyteStreaming_LoadsAgainAfterReset) {
     BuildSphere(mesh, 140);
     PageSource source(allocator, mesh);
     PolytePageStreaming streaming(allocator);
+    streaming.SetLoadAll(true);
     streaming.SetCapacity(PlentyOfSlots, PlentyOfSlots);
     REQUIRE(streaming.Track(0, mesh.Desc(&source)));
     const uint32 row = streaming.RowOf(0);
@@ -386,6 +359,7 @@ TEST(PolyteStreaming_StopsAtThePoolSize) {
     BuildSphere(mesh, 140);
     PageSource source(allocator, mesh);
     PolytePageStreaming streaming(allocator);
+    streaming.SetLoadAll(true);
     streaming.SetCapacity(PlentyOfSlots, 3);
     REQUIRE(streaming.Track(0, mesh.Desc(&source)));
     const uint32 row = streaming.RowOf(0);
@@ -415,6 +389,7 @@ TEST(PolyteStreaming_WaitsForTheLastUpload) {
     BuildSphere(mesh, 100);
     PageSource source(allocator, mesh);
     PolytePageStreaming streaming(allocator);
+    streaming.SetLoadAll(true);
     streaming.SetCapacity(PlentyOfSlots, PlentyOfSlots);
     REQUIRE(streaming.Track(0, mesh.Desc(&source)));
     GpuMirror gpu(allocator);
@@ -460,6 +435,7 @@ TEST(PolyteStreaming_RejectsBrokenDescriptions) {
 
     // 표의 내용은 Track이 본다. 거절하면 소스를 받지 않는다.
     PolytePageStreaming streaming(allocator);
+    streaming.SetLoadAll(true);
     mesh.tables[0] += 1;
     CHECK(streaming.Track(0, mesh.Desc(&source)).Error() == ErrorCode::CorruptData);
     mesh.tables[0] -= 1;
@@ -499,6 +475,7 @@ TEST(PolyteStreaming_DestructorWaitsForReads) {
 
     {
         PolytePageStreaming streaming(allocator);
+        streaming.SetLoadAll(true);
         streaming.SetCapacity(PlentyOfSlots, PlentyOfSlots);
         REQUIRE(streaming.Track(0, mesh.Desc(&source)));
         REQUIRE(streaming.Update());
@@ -516,6 +493,9 @@ TEST(RendererPolyte_ActiveOnlyWhileUsable) {
     REQUIRE(mesh.PageCount() > 1);
     PageSource source(allocator, mesh);
     RendererPolyte polyte(allocator);
+    PolyteSettings settings;
+    settings.loadAllPages = true;
+    polyte.SetSettings(settings);
     REQUIRE(polyte.TrackMesh(0, mesh.Desc(&source)));
     const PolytePageStreaming& streaming = polyte.Streaming();
     REQUIRE(polyte.Update(1));
@@ -538,7 +518,6 @@ TEST(RendererPolyte_ActiveOnlyWhileUsable) {
     CHECK(!streaming.Uploads().IsEmpty() && streaming.Stats().streamingPages != 0);
 
     // 끄면 올라온 것을 모두 지우고, 켜면 처음부터 올린다.
-    PolyteSettings settings;
     settings.enabled = false;
     polyte.SetSettings(settings);
     REQUIRE(polyte.Update(4));

@@ -32,7 +32,8 @@ Result<void> ShadowCasterLists::Add(uint32 row, Array<ShadowStaticCaster>& signa
     if (polyte) {
         // 그림자만 양면으로 드리우는 물체는 섹션의 단면을 무시한다(보통 메시의 묶음과 같다).
         const bool twoSided = (scene_->Flags(row) & RenderInstanceCastShadowTwoSided) != 0;
-        value = gpuRow | (twoSided ? polyte_layout::PolyteDrawsTwoSided : 0u);
+        value = gpuRow | (twoSided ? polyte_layout::PolyteDrawsTwoSided : 0u) |
+                (scene_->HasUnboundedWorldOffset(row) ? polyte_layout::PolyteAlwaysVisible : 0u);
         bins_.Add(source_->BinsOf(row));
     }
 

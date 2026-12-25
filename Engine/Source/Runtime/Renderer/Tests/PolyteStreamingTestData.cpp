@@ -244,4 +244,24 @@ uint32 CountOpenEdges(const Array<Vec3>& corners) {
     return open;
 }
 
+void BuildSphere(StreamedMesh& out, uint32 rings, uint32 rootPageCount) {
+    polyte_test::TestMesh sphere(out.tables.GetAllocator());
+    polyte_test::MakeSphere(sphere, rings, rings * 2, 2);
+    out.Build(sphere, 2, rootPageCount);
+}
+
+uint32 CheckClosed(const GpuMirror& gpu, uint32 row, const StreamedMesh& mesh) {
+    constexpr float Errors[] = {0.0f, 0.02f, 0.2f, 2.0f, 1000.0f};
+    uint32 finest = 0;
+    for (const float error : Errors) {
+        MirrorCut cut(gpu.pages.GetAllocator());
+        SelectMirrorCut(gpu, row, error, mesh.sections, cut);
+        CHECK(!cut.corners.IsEmpty());
+        CHECK(CountOpenEdges(cut.corners) == 0);
+        finest = math::Max(finest, static_cast<uint32>(cut.corners.Size() / 3));
+    }
+
+    return finest;
+}
+
 } // namespace rocks::polyte_streaming_test

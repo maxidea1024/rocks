@@ -3,6 +3,7 @@
 #include "StreamReadSignal.h"
 
 #include <Base/Endian.h>
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
@@ -12,7 +13,7 @@
 #include <Renderer/RendererLog.h>
 #include <Shared/PolyteLayout.h>
 
-// Polyte page 스트리밍이다(Docs/Design/Polyte 4.1절과 4.4절).
+// Polyte page 스트리밍이다(Docs/Design/Polyte 4장).
 namespace rocks::render {
 
 namespace {
@@ -22,6 +23,13 @@ constexpr uint32 PolyteLeafWordBits = 32;
 // 노드 번호를 uint4 원소 번호로 셀 수 있는 상한이다.
 constexpr uint32 PolyteMaxSceneNodes =
     NumericLimits<uint32>::Max() / polyte_layout::PolyteNodeUint4Count;
+
+// 요청 번호를 노드에 적을 수 있는 상한이다.
+constexpr uint32 PolyteMaxRequests = polyte_layout::PolyteNodeRequestMask + 1u;
+constexpr uint32 PolyteMaxGroupPages =
+    NumericLimits<uint32>::Max() >> polyte_layout::PolyteNodeRequestCountShift;
+// 화질을 낮춘 채로 이만큼의 요청이 이어지면 한 번 알린다(60 Hz에서 10초).
+constexpr uint32 PolyteReducedReportUpdates = 600;
 
 static_assert(polyte_layout::PolyteNodeWords == PolyteHierarchyNodeWords);
 static_assert(polyte_layout::PolytePlaceUnitShift == PolytePlacePageShift &&
@@ -42,10 +50,20 @@ enum class PolytePageStreaming::PageState : uint8 {
     Failed
 };
 
+struct PolytePageStreaming::Page {
+    uint32 unit = PolyteNoUnit;
+    // 마지막 요청의 급한 정도(0이면 요청이 없었다)와, 이 page를 요청한 마지막 판의 번호다.
+    uint32 priority = 0;
+    uint32 lastRequest = 0;
+    // 이 page에 기대는, 읽고 있거나 올라온 page 수다. 0이어야 내릴 수 있다.
+    uint32 dependents = 0;
+    PageState state = PageState::Absent;
+};
+
 struct PolytePageStreaming::Mesh {
     Mesh(Allocator& allocator, Array<uint32>&& words, const PolyteTablesView& view) noexcept
         : tableWords(Move(words)), tables(view), rootPages(allocator), pageBytes(allocator),
-          pageUnits(allocator), pageStates(allocator), missingParts(allocator) {
+          pages(allocator), missingParts(allocator) {
     }
 
     bool IsRoot(uint32 page) const noexcept {
@@ -58,16 +76,16 @@ struct PolytePageStreaming::Mesh {
     // GPU 자원을 잃었을 때 다시 올린다.
     Array<uint8> rootPages;
     Array<uint32> pageBytes;
-    // page마다의 자리와 상태, 묶음마다의 아직 없는 조각 수다.
-    Array<uint32> pageUnits;
-    Array<PageState> pageStates;
+    Array<Page> pages;
+    // 묶음마다의 아직 없는 조각 수다.
     Array<uint32> missingParts;
     uint32 sectionCount = 0;
     uint32 format = 0;
     uint32 firstNode = 0;
+    // 0번 page의 요청 번호다.
+    uint32 firstRequest = 0;
     uint32 meshIndex = 0;
-    // 다음에 읽을 page와, 진행 중인 읽기 수다.
-    uint32 nextPage = 0;
+    // 진행 중인 읽기 수다.
     uint32 reads = 0;
     uint64 revision = 0;
     RenderStreamSource* source = nullptr;
@@ -95,9 +113,10 @@ struct PolytePageStreaming::Read {
 PolytePageStreaming::PolytePageStreaming(Allocator& allocator) noexcept
     : allocator_(&allocator), pages_(allocator), meshes_(allocator), freeRows_(allocator),
       rowOfMesh_(allocator), reads_(allocator), nodeRanges_(allocator, PolyteMaxSceneNodes),
-      hierarchy_(allocator), leaves_(allocator), meshRows_(allocator), dirtyNodes_(allocator),
-      dirtyLeaves_(allocator), dirtyMeshes_(allocator), uploads_(allocator),
-      uploadData_(allocator) {
+      requestRanges_(allocator, PolyteMaxRequests), hierarchy_(allocator), leaves_(allocator),
+      meshRows_(allocator), dirtyNodes_(allocator), dirtyLeaves_(allocator),
+      dirtyMeshes_(allocator), uploads_(allocator), uploadData_(allocator), wanted_(allocator),
+      victims_(allocator) {
 }
 
 PolytePageStreaming::~PolytePageStreaming() noexcept {
@@ -152,6 +171,19 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
         }
     }
 
+    // 묶음의 page 수가 요청 번호의 범위에 들어야 한다.
+    for (uint32 part = 0; part < desc.counts.parts; ++part) {
+        const uint32 slot = tables.Part(part).hierarchySlot;
+        const usize info =
+            usize{slot / polyte_layout::PolyteNodeChildren} * PolyteHierarchyNodeWords +
+            polyte_layout::PolyteNodeChildInfo +
+            usize{slot % polyte_layout::PolyteNodeChildren} * 2;
+        if (tables.HierarchyWords()[info] >> polyte_layout::PolyteNodePageCountShift >
+            PolyteMaxGroupPages) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+    }
+
     auto made = UniquePtr<Mesh>::TryMake(*allocator_, *allocator_, Move(words), tables);
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -167,11 +199,7 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
         return copied;
     }
 
-    if (auto sized = mesh.pageUnits.TryResize(counts.pages); !sized) {
-        return sized;
-    }
-
-    if (auto sized = mesh.pageStates.TryResize(counts.pages); !sized) {
+    if (auto sized = mesh.pages.TryResize(counts.pages); !sized) {
         return sized;
     }
 
@@ -223,6 +251,12 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
         }
     }
 
+    auto requests = requestRanges_.Allocate(counts.pages);
+    if (!requests) {
+        nodeRanges_.Free(nodes.Value(), counts.nodes);
+        return Result<void>::Failure(requests.Error());
+    }
+
     using namespace polyte_layout;
     mesh.sectionCount = desc.sectionCount;
     mesh.format = (static_cast<uint32>(desc.positionPrecision) + PolytePrecisionBias) |
@@ -231,6 +265,7 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
                   (desc.texCoordChannels << PolyteMeshUvChannelsShift) |
                   ((desc.colors ? 1u : 0u) << PolyteMeshColorsShift);
     mesh.firstNode = nodes.Value();
+    mesh.firstRequest = requests.Value();
     mesh.meshIndex = meshIndex;
     mesh.source = desc.source;
     const Span<const uint32> source = mesh.tables.HierarchyWords();
@@ -243,9 +278,19 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
         uint32* words = target + usize{node} * PolyteHierarchyNodeWords;
         for (uint32 child = 0; child < PolyteNodeChildren; ++child) {
             // 안쪽 칸이 가리키는 번호를 메시 안 번호에서 표 전체의 번호로 바꾼다.
-            if ((words[PolyteNodeChildInfo + child * 2 + 1] & PolyteNodeInterior) != 0) {
+            uint32* info = words + PolyteNodeChildInfo + usize{child} * 2;
+            if ((info[1] & PolyteNodeInterior) != 0) {
                 words[PolyteNodeBoxExtent + child * 4 + 3] += mesh.firstNode;
+                continue;
             }
+
+            // 잎 칸의 page 범위는 요청 번호의 범위로 바꾼다.
+            const uint32 first = info[0] & PolyteNodePageMask;
+            const uint32 count = info[0] >> PolyteNodePageCountShift;
+            const bool streamed = first + count > counts.rootPages;
+            info[0] = streamed
+                          ? (mesh.firstRequest + first) | (count << PolyteNodeRequestCountShift)
+                          : 0u;
         }
 
         (void)dirtyNodes_.Mark(mesh.firstNode + node);
@@ -284,6 +329,7 @@ void PolytePageStreaming::Untrack(uint32 meshIndex) noexcept {
     // 이 행과 계층을 읽는 인스턴스는 남지 않았으므로 GPU의 옛 값은 그대로 둔다.
     ReleasePages(mesh);
     nodeRanges_.Free(mesh.firstNode, mesh.tables.Counts().nodes);
+    requestRanges_.Free(mesh.firstRequest, mesh.tables.Counts().pages);
     mesh.tracked = false;
     ++releasing_;
     if (mesh.reads == 0) {
@@ -317,20 +363,19 @@ uint32 PolytePageStreaming::MaxHierarchyDepth() const noexcept {
 // 자리를 모두 놓고 아무것도 올라오지 않은 상태로 되돌린다.
 void PolytePageStreaming::ReleasePages(Mesh& mesh) noexcept {
     const PolyteTableCounts& counts = mesh.tables.Counts();
-    for (uint32 page = 0; page < counts.pages; ++page) {
-        if (mesh.pageStates[page] == PageState::Resident) {
-            pages_.Free(mesh.pageUnits[page]);
+    for (Page& page : mesh.pages) {
+        // 읽고 있는 page도 자리를 갖는다.
+        if (page.unit != PolyteNoUnit) {
+            pages_.Free(page.unit);
         }
 
-        mesh.pageUnits[page] = PolyteNoUnit;
-        mesh.pageStates[page] = PageState::Absent;
+        page = Page{};
     }
 
     for (uint32 group = 0; group < counts.groups; ++group) {
         mesh.missingParts[group] = mesh.tables.Group(group).partCount;
     }
 
-    mesh.nextPage = counts.rootPages;
     mesh.ready = false;
 }
 
@@ -344,6 +389,7 @@ void PolytePageStreaming::EncodeRow(uint32 row, const Mesh& mesh) noexcept {
 Result<void> PolytePageStreaming::Update() noexcept {
     CollectReleased();
     Result<void> updated = Result<void>::Success();
+    victimsReady_ = false;
     // 직전 page가 아직 올라가지 않았으면 그 자리를 다시 주지 않도록 아무것도 바꾸지 않는다.
     if (uploads_.IsEmpty()) {
         for (uint32 row = 0; updated && row < meshes_.Size(); ++row) {
@@ -356,6 +402,14 @@ Result<void> PolytePageStreaming::Update() noexcept {
 
         if (updated) {
             updated = FinishReads();
+        }
+
+        if (updated) {
+            updated = TrimPool();
+        }
+
+        if (updated && loadAll_) {
+            updated = ApplyRequests(Span<const uint32>(), true);
         }
 
         if (updated) {
@@ -408,8 +462,8 @@ void PolytePageStreaming::PlacePage(Mesh& mesh, uint32 page, uint32 unit,
     upload.firstByte = uploadData_.Size();
     (void)uploads_.TryPushBack(upload);
     (void)uploadData_.TryAppend(bytes);
-    mesh.pageUnits[page] = unit;
-    mesh.pageStates[page] = PageState::Resident;
+    mesh.pages[page].unit = unit;
+    mesh.pages[page].state = PageState::Resident;
 
     // 새 cluster는 모두 "지금은 잎"이다. 자식 묶음을 이을 때 지운다.
     const uint32 firstWord = unit * polyte_layout::PolyteLeafWordsPerUnit;
@@ -444,11 +498,11 @@ void PolytePageStreaming::LinkGroups(Mesh& mesh, uint32 page) noexcept {
         for (uint32 step = 0; step < group.partCount; ++step) {
             const PolytePartRecord part = mesh.tables.Part(group.firstPart + step);
             WriteLeafSlot(mesh, part.hierarchySlot,
-                          PolytePlace(mesh.pageUnits[part.page], part.firstCluster));
+                          PolytePlace(mesh.pages[part.page].unit, part.firstCluster));
         }
 
         for (const uint32 parent : mesh.tables.Parents(group)) {
-            const uint32 unit = mesh.pageUnits[parent >> PolytePlacePageShift];
+            const uint32 unit = mesh.pages[parent >> PolytePlacePageShift].unit;
             const uint32 cluster = parent & PolytePlaceClusterMask;
             const uint32 word =
                 unit * polyte_layout::PolyteLeafWordsPerUnit + cluster / PolyteLeafWordBits;
@@ -482,13 +536,25 @@ Result<void> PolytePageStreaming::InstallRoots(uint32 row, Mesh& mesh) noexcept 
             break;
         }
 
+        // 장치의 상한까지 찼으면 스트리밍 page를 내려서 만든다.
         auto unit = pages_.AllocateRoot();
+        while (!unit && unit.Error() == ErrorCode::CapacityExceeded) {
+            auto evicted = EvictOne();
+            if (!evicted || !evicted.Value()) {
+                unit = Result<uint32>::Failure(evicted ? ErrorCode::CapacityExceeded
+                                                       : evicted.Error());
+                break;
+            }
+
+            unit = pages_.AllocateRoot();
+        }
+
         if (!unit) {
             placed = Result<void>::Failure(unit.Error());
             break;
         }
 
-        mesh.pageUnits[allocated] = unit.Value();
+        mesh.pages[allocated].unit = unit.Value();
     }
 
     if (placed) {
@@ -497,8 +563,8 @@ Result<void> PolytePageStreaming::InstallRoots(uint32 row, Mesh& mesh) noexcept 
 
     if (!placed) {
         for (uint32 page = 0; page < allocated; ++page) {
-            pages_.Free(mesh.pageUnits[page]);
-            mesh.pageUnits[page] = PolyteNoUnit;
+            pages_.Free(mesh.pages[page].unit);
+            mesh.pages[page].unit = PolyteNoUnit;
         }
 
         if (placed.Error() != ErrorCode::CapacityExceeded) {
@@ -520,7 +586,7 @@ Result<void> PolytePageStreaming::InstallRoots(uint32 row, Mesh& mesh) noexcept 
     usize first = 0;
     for (uint32 page = 0; page < count; ++page) {
         const uint32 bytes = mesh.pageBytes[page];
-        PlacePage(mesh, page, mesh.pageUnits[page], mesh.rootPages.View().Slice(first, bytes));
+        PlacePage(mesh, page, mesh.pages[page].unit, mesh.rootPages.View().Slice(first, bytes));
         first += bytes;
         const PolytePageRecord record = mesh.tables.Page(page);
         for (uint32 index = 0; index < record.partCount; ++index) {
@@ -539,7 +605,7 @@ Result<void> PolytePageStreaming::InstallRoots(uint32 row, Mesh& mesh) noexcept 
 
 void PolytePageStreaming::FailPage(Mesh& mesh, uint32 page, ErrorCode error) noexcept {
     // 이 page와 그것에 기대는 page는 다시 읽지 않는다. 그 자리는 거친 단계로 그린다.
-    mesh.pageStates[page] = PageState::Failed;
+    AbandonPage(mesh, page, PageState::Failed);
     // 메시가 곧 없어진다(다리 층이 소스를 먼저 닫았다). 알릴 것이 없다.
     if (mesh.failureReported || error == ErrorCode::None || error == ErrorCode::ShuttingDown ||
         error == ErrorCode::Cancelled) {
@@ -593,12 +659,12 @@ Result<bool> PolytePageStreaming::FinishRead(Read& read, uint32& installed) noex
     }
 
     for (const uint32 other : mesh.tables.Dependencies(record)) {
-        if (mesh.pageStates[other] == PageState::Failed) {
+        if (mesh.pages[other].state == PageState::Failed) {
             FailPage(mesh, read.page, ErrorCode::None);
             return Out::Success(true);
         }
 
-        if (mesh.pageStates[other] != PageState::Resident) {
+        if (mesh.pages[other].state != PageState::Resident) {
             return Out::Success(false);
         }
     }
@@ -620,19 +686,11 @@ Result<bool> PolytePageStreaming::FinishRead(Read& read, uint32& installed) noex
         return Out::Failure(reserved.Error());
     }
 
-    auto unit = pages_.AllocateStreaming();
-    if (!unit) {
-        // 읽는 사이 루트 page가 마지막 칸을 썼다. 자리가 나면 넣는다.
-        return unit.Error() == ErrorCode::CapacityExceeded ? Out::Success(false)
-                                                           : Out::Failure(unit.Error());
-    }
-
     if (auto grown = GrowLeaves(); !grown) {
-        pages_.Free(unit.Value());
         return Out::Failure(grown.Error());
     }
 
-    PlacePage(mesh, read.page, unit.Value(), read.buffer.View());
+    PlacePage(mesh, read.page, mesh.pages[read.page].unit, read.buffer.View());
     for (uint32 index = 0; index < record.partCount; ++index) {
         --mesh.missingParts[mesh.tables.Part(record.firstPart + index).group];
     }
@@ -674,78 +732,336 @@ Result<void> PolytePageStreaming::FinishReads() noexcept {
     return result;
 }
 
-Result<void> PolytePageStreaming::IssueReads() noexcept {
-    for (uint32 row = 0; row < meshes_.Size(); ++row) {
-        Mesh* mesh = meshes_[row].Get();
-        if (mesh == nullptr || !mesh->tracked || !mesh->ready) {
-            continue;
-        }
-
-        for (; mesh->nextPage < mesh->tables.Counts().pages; ++mesh->nextPage) {
-            const uint32 page = mesh->nextPage;
-            bool reachable = true;
-            for (const uint32 other : mesh->tables.Dependencies(mesh->tables.Page(page))) {
-                reachable = reachable && mesh->pageStates[other] != PageState::Failed;
-            }
-
-            if (!reachable) {
-                FailPage(*mesh, page, ErrorCode::None);
-                continue;
-            }
-
-            if (reads_.Size() >= PolyteMaxPendingReads) {
-                return Result<void>::Success();
-            }
-
-            if (reads_.Size() >= pages_.FreeStreamingPages()) {
-                if (!poolFullReported_ && reads_.IsEmpty()) {
-                    poolFullReported_ = true;
-                    Log::Info(LogRenderer,
-                              "The Polyte streaming pool is full ({Pages} pages); the remaining "
-                              "pages are not loaded and the meshes keep the coarser detail "
-                              "(render.polyte.streaming.pool_mb, reported once)",
-                              pages_.StreamingPages());
-                }
-
-                return Result<void>::Success();
-            }
-
-            auto made = UniquePtr<Read>::TryMake(*allocator_, *allocator_);
-            if (!made) {
-                return Result<void>::Failure(made.Error());
-            }
-
-            Read& read = *made.Value();
-            if (auto sized = read.buffer.TryResize(mesh->pageBytes[page]); !sized) {
-                return sized;
-            }
-
-            if (auto reserved = reads_.TryEnsureCapacity(reads_.Size() + 1); !reserved) {
-                return reserved;
-            }
-
-            read.row = row;
-            read.page = page;
-            read.attempts = 1;
-            read.read.part = page;
-            read.read.destination = Span<uint8>(read.buffer.Data(), read.buffer.Size());
-            if (auto started =
-                    StartStreamRead(*mesh->source, read.read, read.signal, false, read.inFlight);
-                !started) {
-                if (started.Error() == ErrorCode::OutOfMemory) {
-                    return started;
-                }
-
-                FailPage(*mesh, page, started.Error());
-                continue;
-            }
-
-            mesh->pageStates[page] = PageState::Reading;
-            ++mesh->reads;
-            (void)reads_.TryPushBack(Move(made.Value()));
+Result<void> PolytePageStreaming::SetRequests(Span<const uint32> words) noexcept {
+    auto applied = ApplyRequests(words, false);
+    if (!loadAll_) {
+        (void)quality_.Update(requestedPages_, pages_.StreamingCapacity());
+        if (quality_.ReducedUpdates() == PolyteReducedReportUpdates) {
+            Log::Info(LogRenderer,
+                      "The Polyte streaming pool ({Pages} pages) is too small for the views, so "
+                      "Polyte meshes are drawn with less detail; raise "
+                      "render.polyte.streaming.pool_mb",
+                      pages_.StreamingCapacity());
         }
     }
 
+    return applied;
+}
+
+bool PolytePageStreaming::IsRequestResident(uint32 request) const noexcept {
+    for (const UniquePtr<Mesh>& mesh : meshes_) {
+        if (mesh != nullptr && mesh->tracked && request >= mesh->firstRequest &&
+            request - mesh->firstRequest < mesh->pages.Size()) {
+            return mesh->pages[request - mesh->firstRequest].state == PageState::Resident;
+        }
+    }
+
+    return false;
+}
+
+Result<void> PolytePageStreaming::ApplyRequests(Span<const uint32> words, bool all) noexcept {
+    ++requestNumber_;
+    requestedPages_ = 0;
+    wanted_.Clear();
+    nextWanted_ = 0;
+    for (uint32 row = 0; row < meshes_.Size(); ++row) {
+        Mesh* mesh = meshes_[row].Get();
+        if (mesh == nullptr || !mesh->tracked) {
+            continue;
+        }
+
+        const uint32 rootPages = mesh->tables.Counts().rootPages;
+        for (uint32 page = rootPages; page < mesh->pages.Size(); ++page) {
+            const usize word = usize{mesh->firstRequest} + page;
+            mesh->pages[page].priority = all ? 1u : word < words.Size() ? words[word] : 0u;
+        }
+
+        // 종속 page는 늘 앞 번호다. 뒤에서부터 넘기면 거기에 기대는 page보다 늦지 않게 된다.
+        for (uint32 page = static_cast<uint32>(mesh->pages.Size()); page > rootPages; --page) {
+            Page& state = mesh->pages[page - 1];
+            if (state.priority == 0) {
+                continue;
+            }
+
+            state.lastRequest = requestNumber_;
+            ++requestedPages_;
+            for (const uint32 other : mesh->tables.Dependencies(mesh->tables.Page(page - 1))) {
+                mesh->pages[other].priority =
+                    math::Max(mesh->pages[other].priority, state.priority);
+            }
+
+            if (state.state == PageState::Absent) {
+                if (auto pushed = wanted_.TryPushBack(Wanted{state.priority, row, page - 1});
+                    !pushed) {
+                    wanted_.Clear();
+                    return pushed;
+                }
+            }
+        }
+    }
+
+    // 급한 정도가 같으면 앞 번호가 먼저다. 그래서 종속 page의 읽기를 늘 먼저 낸다.
+    algo::Sort(wanted_.View(), [](const Wanted& a, const Wanted& b) noexcept {
+        return a.priority != b.priority ? a.priority > b.priority
+               : a.row != b.row         ? a.row < b.row
+                                        : a.page < b.page;
+    });
+    return Result<void>::Success();
+}
+
+void PolytePageStreaming::HoldDependencies(Mesh& mesh, uint32 page, bool hold) noexcept {
+    for (const uint32 other : mesh.tables.Dependencies(mesh.tables.Page(page))) {
+        uint32& dependents = mesh.pages[other].dependents;
+        dependents = hold ? dependents + 1 : dependents - 1;
+    }
+}
+
+void PolytePageStreaming::AbandonPage(Mesh& mesh, uint32 page, PageState state) noexcept {
+    if (mesh.pages[page].state == PageState::Reading) {
+        pages_.Free(mesh.pages[page].unit);
+        mesh.pages[page].unit = PolyteNoUnit;
+        HoldDependencies(mesh, page, false);
+    }
+
+    mesh.pages[page].state = state;
+}
+
+Result<void> PolytePageStreaming::CollectVictims(bool all) noexcept {
+    victims_.Clear();
+    nextVictim_ = 0;
+    for (uint32 row = 0; row < meshes_.Size(); ++row) {
+        const Mesh* mesh = meshes_[row].Get();
+        if (mesh == nullptr || !mesh->tracked) {
+            continue;
+        }
+
+        for (uint32 page = mesh->tables.Counts().rootPages; page < mesh->pages.Size(); ++page) {
+            const Page& state = mesh->pages[page];
+            if (state.state == PageState::Resident &&
+                (all || state.lastRequest != requestNumber_)) {
+                if (auto pushed = victims_.TryPushBack(Victim{state.lastRequest, row, page});
+                    !pushed) {
+                    victims_.Clear();
+                    return pushed;
+                }
+            }
+        }
+    }
+
+    // 종속 page의 요청은 거기에 기대는 page보다 오래되지 않는다. 같으면 뒤 번호부터라, 기대는
+    // page가 늘 먼저 내려간다.
+    algo::Sort(victims_.View(), [](const Victim& a, const Victim& b) noexcept {
+        return a.lastRequest != b.lastRequest ? a.lastRequest < b.lastRequest
+               : a.row != b.row               ? a.row < b.row
+                                              : a.page > b.page;
+    });
+    victimsReady_ = true;
+    return Result<void>::Success();
+}
+
+Result<bool> PolytePageStreaming::EvictOne() noexcept {
+    using Out = Result<bool>;
+    if (!victimsReady_) {
+        if (auto collected = CollectVictims(false); !collected) {
+            return Out::Failure(collected.Error());
+        }
+    }
+
+    while (nextVictim_ < victims_.Size()) {
+        const Victim& victim = victims_[nextVictim_];
+        Mesh& mesh = *meshes_[victim.row];
+        // 읽고 있는 page가 기대면 둔다.
+        if (mesh.pages[victim.page].dependents == 0) {
+            if (auto evicted = EvictPage(mesh, victim.page); !evicted) {
+                return Out::Failure(evicted.Error());
+            }
+
+            ++nextVictim_;
+            return Out::Success(true);
+        }
+
+        ++nextVictim_;
+    }
+
+    return Out::Success(false);
+}
+
+Result<void> PolytePageStreaming::EvictPage(Mesh& mesh, uint32 page) noexcept {
+    if (auto reserved = ReserveInstall(mesh, page); !reserved) {
+        return reserved;
+    }
+
+    // 잇기(LinkGroups)의 반대다. 부모 cluster가 든 page는 이 page가 붙들고 있으므로 올라와 있다.
+    const PolytePageRecord record = mesh.tables.Page(page);
+    for (uint32 index = 0; index < record.partCount; ++index) {
+        const uint32 number = mesh.tables.Part(record.firstPart + index).group;
+        ++mesh.missingParts[number];
+        if (mesh.missingParts[number] != 1) {
+            continue;
+        }
+
+        const PolyteGroupRecord group = mesh.tables.Group(number);
+        for (uint32 step = 0; step < group.partCount; ++step) {
+            WriteLeafSlot(mesh, mesh.tables.Part(group.firstPart + step).hierarchySlot,
+                          polyte_layout::PolyteNodeNotLoaded);
+        }
+
+        for (const uint32 parent : mesh.tables.Parents(group)) {
+            const uint32 unit = mesh.pages[parent >> PolytePlacePageShift].unit;
+            const uint32 cluster = parent & PolytePlaceClusterMask;
+            const uint32 word =
+                unit * polyte_layout::PolyteLeafWordsPerUnit + cluster / PolyteLeafWordBits;
+            leaves_[word] |= 1u << (cluster % PolyteLeafWordBits);
+            (void)dirtyLeaves_.Mark(word);
+        }
+    }
+
+    pages_.Free(mesh.pages[page].unit);
+    mesh.pages[page].unit = PolyteNoUnit;
+    mesh.pages[page].state = PageState::Absent;
+    HoldDependencies(mesh, page, false);
+    mesh.revision = ++revision_;
+    ++evictedPages_;
+    return Result<void>::Success();
+}
+
+// 설정이 자리를 줄였으면 화면이 쓰는 page까지 오래된 차례로 내린다.
+Result<void> PolytePageStreaming::TrimPool() noexcept {
+    if (pages_.StreamingPages() <= pages_.StreamingCapacity()) {
+        return Result<void>::Success();
+    }
+
+    if (auto collected = CollectVictims(true); !collected) {
+        return collected;
+    }
+
+    while (pages_.StreamingPages() > pages_.StreamingCapacity()) {
+        auto evicted = EvictOne();
+        if (!evicted) {
+            return Result<void>::Failure(evicted.Error());
+        }
+
+        if (!evicted.Value()) {
+            break;
+        }
+    }
+
+    // 이 뒤의 읽기가 화면이 쓰는 page를 내리지 않게 후보를 다시 모은다.
+    victimsReady_ = false;
+    return Result<void>::Success();
+}
+
+Result<uint32> PolytePageStreaming::TakeStreamingUnit() noexcept {
+    auto unit = pages_.AllocateStreaming();
+    // 하나를 내리면 반드시 자리가 난다. 줄인 자리보다 많이 쓰고 있을 때만 다시 온다.
+    while (!unit && unit.Error() == ErrorCode::CapacityExceeded) {
+        auto evicted = EvictOne();
+        if (!evicted || !evicted.Value()) {
+            return Result<uint32>::Failure(evicted ? ErrorCode::CapacityExceeded : evicted.Error());
+        }
+
+        unit = pages_.AllocateStreaming();
+    }
+
+    return unit;
+}
+
+Result<void> PolytePageStreaming::IssueReads() noexcept {
+    for (; nextWanted_ < wanted_.Size(); ++nextWanted_) {
+        const Wanted& wanted = wanted_[nextWanted_];
+        // 요청을 받은 뒤 메시가 바뀌었을 수 있다.
+        Mesh* mesh = meshes_[wanted.row].Get();
+        if (mesh == nullptr || !mesh->tracked || !mesh->ready ||
+            wanted.page >= mesh->pages.Size() || wanted.page < mesh->tables.Counts().rootPages ||
+            mesh->pages[wanted.page].state != PageState::Absent) {
+            continue;
+        }
+
+        bool reachable = true;
+        bool failed = false;
+        for (const uint32 other : mesh->tables.Dependencies(mesh->tables.Page(wanted.page))) {
+            failed = failed || mesh->pages[other].state == PageState::Failed;
+            reachable = reachable && mesh->pages[other].state != PageState::Absent;
+        }
+
+        if (failed) {
+            FailPage(*mesh, wanted.page, ErrorCode::None);
+            continue;
+        }
+
+        if (!reachable) {
+            continue;
+        }
+
+        if (reads_.Size() >= PolyteMaxPendingReads) {
+            break;
+        }
+
+        auto started = StartRead(wanted.row, *mesh, wanted.page);
+        if (!started) {
+            return started.Error() == ErrorCode::CapacityExceeded ? Result<void>::Success()
+                                                                  : Move(started);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PolytePageStreaming::StartRead(uint32 row, Mesh& mesh, uint32 page) noexcept {
+    // 다 읽은 뒤에 자리가 없는 일이 없게 먼저 잡는다. 이 page가 기대는 page는 그 전에 붙든다.
+    HoldDependencies(mesh, page, true);
+    auto unit = TakeStreamingUnit();
+    if (!unit) {
+        HoldDependencies(mesh, page, false);
+        if (unit.Error() == ErrorCode::CapacityExceeded && !poolFullReported_) {
+            poolFullReported_ = true;
+            Log::Info(LogRenderer,
+                      "The Polyte streaming pool is full ({Pages} pages, all in use); the "
+                      "remaining pages are not loaded and the meshes keep the coarser detail "
+                      "(render.polyte.streaming.pool_mb, reported once)",
+                      pages_.StreamingPages());
+        }
+
+        return Result<void>::Failure(unit.Error());
+    }
+
+    mesh.pages[page].unit = unit.Value();
+    mesh.pages[page].state = PageState::Reading;
+    const auto abandon = [&](ErrorCode error) noexcept {
+        AbandonPage(mesh, page, PageState::Absent);
+        return Result<void>::Failure(error);
+    };
+    auto made = UniquePtr<Read>::TryMake(*allocator_, *allocator_);
+    if (!made) {
+        return abandon(made.Error());
+    }
+
+    Read& read = *made.Value();
+    if (auto sized = read.buffer.TryResize(mesh.pageBytes[page]); !sized) {
+        return abandon(sized.Error());
+    }
+
+    if (auto reserved = reads_.TryEnsureCapacity(reads_.Size() + 1); !reserved) {
+        return abandon(reserved.Error());
+    }
+
+    read.row = row;
+    read.page = page;
+    read.attempts = 1;
+    read.read.part = page;
+    read.read.destination = Span<uint8>(read.buffer.Data(), read.buffer.Size());
+    if (auto started = StartStreamRead(*mesh.source, read.read, read.signal, false, read.inFlight);
+        !started) {
+        if (started.Error() == ErrorCode::OutOfMemory) {
+            return abandon(started.Error());
+        }
+
+        FailPage(mesh, page, started.Error());
+        return Result<void>::Success();
+    }
+
+    ++mesh.reads;
+    (void)reads_.TryPushBack(Move(made.Value()));
     return Result<void>::Success();
 }
 
@@ -818,6 +1134,10 @@ void PolytePageStreaming::Reset() noexcept {
         meshRows_[row].y = 0;
     }
 
+    wanted_.Clear();
+    nextWanted_ = 0;
+    requestedPages_ = 0;
+    quality_.Reset();
     // GPU 표가 없으므로 바뀐 구간도 없다(새 버퍼는 전체를 올린다).
     uploads_.Clear();
     MarkUploaded();
@@ -838,6 +1158,8 @@ PolyteStreamingStats PolytePageStreaming::Stats() const noexcept {
     stats.meshes = liveMeshes_;
     stats.rootPages = pages_.RootPages();
     stats.streamingPages = pages_.StreamingPages();
+    stats.requestedPages = requestedPages_;
+    stats.evictedPages = evictedPages_;
     for (const UniquePtr<Read>& read : reads_) {
         stats.pendingReads += read->inFlight ? 1u : 0u;
     }
@@ -848,8 +1170,10 @@ PolyteStreamingStats PolytePageStreaming::Stats() const noexcept {
         }
 
         stats.readyMeshes += mesh->ready ? 1u : 0u;
-        for (const PageState state : mesh->pageStates) {
-            stats.failedPages += state == PageState::Failed ? 1u : 0u;
+        for (const Page& page : mesh->pages) {
+            stats.failedPages += page.state == PageState::Failed ? 1u : 0u;
+            // 읽고 있는 page도 자리를 갖는다.
+            stats.streamingPages -= page.state == PageState::Reading ? 1u : 0u;
         }
     }
 

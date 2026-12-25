@@ -12,6 +12,7 @@
 #include <Renderer/DirtyElementList.h>
 #include <Renderer/ElementRangeAllocator.h>
 #include <Renderer/PolytePageAllocator.h>
+#include <Renderer/PolyteStreamingQuality.h>
 #include <Renderer/RenderMeshPolyteData.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
@@ -41,20 +42,23 @@ struct PolyteStreamingStats {
     uint32 rootPages = 0;
     uint32 streamingPages = 0;
     uint32 pendingReads = 0;
+    // 마지막 요청이 가리킨 스트리밍 page 수(종속 page 포함)와, 지금까지 내린 page 수다.
+    uint32 requestedPages = 0;
+    uint64 evictedPages = 0;
     // 세 번 읽지 못해 포기한 page와, 그 page에 기대는 page 수다.
     uint32 failedPages = 0;
 };
 
 // Polyte page의 스트리밍이다(Docs/Design/Polyte 4장 — UE NaniteStreamingManager). 장치 없는 CPU
-// 상태 기계다. 메시마다 행 하나를 두고 루트 page를 함께 올린 뒤 나머지 page를 읽어 올린다. 종속
-// page가 먼저 올라오고, 묶음의 page가 모두 올라온 때에만 그 묶음을 계층에 잇는다. 그래서 언제든
-// 계층에서 고른 cluster들이 메시를 빈틈없이 한 번씩 덮는다.
-//
-// 지금은 모든 page를 읽는다. 셰이더 요청으로 고르고 내리는 것은 4.2–4.3절(PY10)이다.
+// 상태 기계다. 메시마다 행 하나를 두고 루트 page를 함께 올린 뒤, 나머지는 셰이더가 요청한 page를
+// 급한 차례로 읽어 올린다. 종속 page가 먼저 올라오고, 묶음의 page가 모두 올라온 때에만 그 묶음을
+// 계층에 잇는다. 자리가 없으면 가장 오래 요청하지 않은 page를 내린다. 그래서 언제든 계층에서 고른
+// cluster들이 메시를 빈틈없이 한 번씩 덮는다.
 //
 // 사용 예(렌더 lane):
 //   streaming.SetCapacity(slotLimit, streamingLimit);
 //   (void)streaming.Track(meshIndex, desc);       // 메시 추가
+//   (void)streaming.SetRequests(words);           // 다 읽은 요청 판마다
 //   (void)streaming.Update();                     // 프레임마다 GPU 갱신 전 한 번
 //   ... Uploads·Hierarchy·Leaves·MeshRows를 올린다 ...
 //   streaming.MarkUploaded();
@@ -71,6 +75,35 @@ public:
     // PolytePageAllocator::SetCapacity다.
     void SetCapacity(uint32 slots, uint32 streamingSlots) noexcept {
         pages_.SetCapacity(slots, streamingSlots);
+    }
+
+    // 참이면 요청과 상관없이 모든 page를 올린다. 요청 readback이 없는 시험과, 화면의 차이가
+    // 스트리밍 때문인지 보는 진단에 쓴다.
+    void SetLoadAll(bool loadAll) noexcept {
+        if (loadAll && !loadAll_) {
+            quality_.Reset();
+        }
+
+        loadAll_ = loadAll;
+    }
+
+    // 셰이더가 적은 요청 판을 받는다. words의 번호는 요청 번호이고 값은 Shared/PolyteLayout.h
+    // PolyteRequestPrimary의 주석이 정한다. 모자란 끝은 요청이 없는 것이고, 그사이 다른 메시가 받은
+    // 번호는 그 메시의 요청으로 본다(다음 요청이 바로잡는다). 오류: 할당 실패(다음 요청이
+    // 대신한다).
+    Result<void> SetRequests(Span<const uint32> words) noexcept;
+
+    // 요청 번호의 수다(판의 texel 수).
+    uint32 RequestCount() const noexcept {
+        return requestRanges_.Size();
+    }
+
+    // 요청 번호의 page가 올라와 있는가다(시험·진단). 모르는 번호는 거짓이다.
+    bool IsRequestResident(uint32 request) const noexcept;
+
+    // 요청이 자리보다 많을 때 낮추는 화질 배율이다(1.0이 제 화질).
+    float Quality() const noexcept {
+        return quality_.Scale();
     }
 
     // 메시의 Polyte를 받는다(표와 루트 page를 복사하고 source를 넘겨 받는다). desc는
@@ -97,8 +130,9 @@ public:
         return liveMeshes_ != 0;
     }
 
-    // 한 번의 갱신이다: 루트 page를 올리고, 다 읽은 page를 차례로 올리고, 읽기를 낸다. 직전에 올릴
-    // 것이 남아 있으면 올리지 않는다. 오류: 할당 실패(상태는 일관되고 다음 갱신이 이어 간다).
+    // 한 번의 갱신이다: 루트 page를 올리고, 다 읽은 page를 차례로 올리고, 요청한 page의 자리를
+    // 마련해 읽기를 낸다. 직전에 올릴 것이 남아 있으면 올리지 않는다. 오류: 할당 실패(상태는
+    // 일관되고 다음 갱신이 이어 간다).
     Result<void> Update() noexcept;
 
     // 마지막 Reset 뒤에 GPU로 올린 page가 있는가다. page 버퍼를 잃었으면 Reset해야 한다.
@@ -165,9 +199,35 @@ public:
 private:
     struct Mesh;
     struct Read;
+    struct Page;
     enum class PageState : uint8;
 
+    // 읽을 page와 내릴 page의 후보다.
+    struct Wanted {
+        uint32 priority = 0;
+        uint32 row = 0;
+        uint32 page = 0;
+    };
+
+    struct Victim {
+        uint32 lastRequest = 0;
+        uint32 row = 0;
+        uint32 page = 0;
+    };
+
+    Result<void> ApplyRequests(Span<const uint32> words, bool all) noexcept;
     void ReleasePages(Mesh& mesh) noexcept;
+    // page가 기대는 page들이 내려가지 않게 붙들거나 놓는다.
+    void HoldDependencies(Mesh& mesh, uint32 page, bool hold) noexcept;
+    // 자리를 붙들고 읽던 page를 되돌린다.
+    void AbandonPage(Mesh& mesh, uint32 page, PageState state) noexcept;
+    Result<void> CollectVictims(bool all) noexcept;
+    // 후보 가운데 첫 것을 내린다. 내릴 것이 없으면 거짓이다.
+    Result<bool> EvictOne() noexcept;
+    Result<void> EvictPage(Mesh& mesh, uint32 page) noexcept;
+    Result<void> TrimPool() noexcept;
+    // 스트리밍 page의 자리다. 빈 자리가 없으면 내려서 만든다. 오류: CapacityExceeded, 할당 실패.
+    Result<uint32> TakeStreamingUnit() noexcept;
     void EncodeRow(uint32 row, const Mesh& mesh) noexcept;
     // page 하나를 올리는 데 드는 배열 자리를 미리 잡는다. 그 뒤의 올리기는 실패하지 않는다.
     Result<void> ReserveInstall(const Mesh& mesh, uint32 page) noexcept;
@@ -180,6 +240,7 @@ private:
     // 다 읽은 page를 올리거나 버린다. 읽기 칸을 비워도 되면 참이다.
     Result<bool> FinishRead(Read& read, uint32& installed) noexcept;
     Result<void> IssueReads() noexcept;
+    Result<void> StartRead(uint32 row, Mesh& mesh, uint32 page) noexcept;
     void FailPage(Mesh& mesh, uint32 page, ErrorCode error) noexcept;
     void RemoveRow(uint32 row) noexcept;
 
@@ -192,6 +253,7 @@ private:
     // 낸 차례다. 같은 메시에서는 종속 page가 앞에 있다.
     Array<UniquePtr<Read>> reads_;
     ElementRangeAllocator nodeRanges_;
+    ElementRangeAllocator requestRanges_;
     Array<uint32> hierarchy_;
     Array<uint32> leaves_;
     Array<shader::ShaderUint4> meshRows_;
@@ -203,10 +265,23 @@ private:
     uint32 liveMeshes_ = 0;
     // 놓았지만 읽기가 남은 행 수다.
     uint32 releasing_ = 0;
+    // 마지막 요청이 가리킨, 아직 없는 page다(급한 차례). 앞에서부터 읽는다.
+    Array<Wanted> wanted_;
+    usize nextWanted_ = 0;
+    // 이번 갱신에서 내려도 되는 page다(오래된 차례).
+    Array<Victim> victims_;
+    usize nextVictim_ = 0;
+    bool victimsReady_ = false;
+    // 받은 요청 판의 번호다. page의 lastRequest가 이 값이면 화면이 지금 쓴다.
+    uint32 requestNumber_ = 0;
+    uint32 requestedPages_ = 0;
+    uint64 evictedPages_ = 0;
+    PolyteStreamingQuality quality_;
     // 마지막으로 준 RevisionOf의 번호다.
     uint64 revision_ = 0;
     bool noRootSpaceReported_ = false;
     bool poolFullReported_ = false;
+    bool loadAll_ = false;
     bool uploaded_ = false;
 };
 

@@ -87,10 +87,16 @@ public:
     // 읽은 것을 CPU 기준과 견준다. 고른 수를 돌려준다.
     usize Compare(const PolyteCullCase& drawn, const PolyteCullResult& result,
                   float occluder) noexcept;
+    // 두 view가 요청하는 page가 CPU 기준과 같고 모두 올라왔는지 본다. 그 page 수를 돌려준다.
+    uint32 CompareRequests() noexcept;
     void Close() noexcept;
 
     bool IsStreaming() const noexcept {
         return renderer_.IsStreaming();
+    }
+
+    PolyteTestRenderer& Renderer() noexcept {
+        return renderer_;
     }
 
     render::PolyteCullGpu& Culling() noexcept {
@@ -99,6 +105,7 @@ public:
 
 private:
     bool AddInstances() noexcept;
+    render::PolyteCullReferenceInputs ReferenceInputs() const noexcept;
     bool AddPasses(const render::SceneGpuFrame& frame, const PolyteCullCase& drawn,
                    render::RenderHandle& state, render::RenderHandle& visible,
                    render::PolyteCullCapacity& capacity) noexcept;
@@ -257,8 +264,7 @@ bool PolyteCullRun::Step(const PolyteCullCase& drawn, PolyteCullResult& out) noe
     return renderer_.EndFrame() && ok;
 }
 
-usize PolyteCullRun::Compare(const PolyteCullCase& drawn, const PolyteCullResult& result,
-                             float occluder) noexcept {
+render::PolyteCullReferenceInputs PolyteCullRun::ReferenceInputs() const noexcept {
     render::PolyteCullReferenceInputs inputs;
     const render::PolytePageStreaming& streaming = renderer_.Polyte().Streaming();
     inputs.tables.pages = renderer_.Pages();
@@ -269,9 +275,49 @@ usize PolyteCullRun::Compare(const PolyteCullCase& drawn, const PolyteCullResult
     inputs.candidates = candidates_.View();
     inputs.views = views_;
     inputs.settings = renderer_.Polyte().Settings();
-    inputs.occluderDepth = occluder;
     inputs.relativeTolerance = CullRelativeTolerance;
     inputs.pixelTolerance = CullPixelTolerance;
+    return inputs;
+}
+
+uint32 PolyteCullRun::CompareRequests() noexcept {
+    const render::PolytePageStreaming& streaming = renderer_.Polyte().Streaming();
+    Array<PolyteCullAnswer> answers(allocator_);
+    Array<uint32> certain(allocator_);
+    Array<uint32> possible(allocator_);
+    const uint32 count = streaming.RequestCount();
+    if (!test_.Check(answers.TryResize(count) && certain.TryResize(count) &&
+                         possible.TryResize(count) &&
+                         render::SelectPolytePageRequests(ReferenceInputs(), answers),
+                     "the CPU reference selects its pages")) {
+        return 0;
+    }
+
+    uint32 missing = 0;
+    for (uint32 request = 0; request < count; ++request) {
+        certain[request] = answers[request] == PolyteCullAnswer::Yes ? 1u : 0u;
+        possible[request] = answers[request] != PolyteCullAnswer::No ? 1u : 0u;
+        missing += certain[request] != 0 && !streaming.IsRequestResident(request) ? 1u : 0u;
+    }
+
+    const uint32 requested = streaming.Stats().requestedPages;
+    const uint32 least = renderer_.PagesNeededFor(certain.View());
+    const uint32 most = renderer_.PagesNeededFor(possible.View());
+    if (missing != 0 || requested < least || requested > most) {
+        printf("    the shader requested %u pages, the reference %u to %u; %u are missing\n",
+               requested, least, most, missing);
+    }
+
+    (void)test_.Check(missing == 0, "every page the views need is loaded");
+    (void)test_.Check(requested >= least && requested <= most,
+                      "the shader requests the pages of the reference");
+    return requested;
+}
+
+usize PolyteCullRun::Compare(const PolyteCullCase& drawn, const PolyteCullResult& result,
+                             float occluder) noexcept {
+    render::PolyteCullReferenceInputs inputs = ReferenceInputs();
+    inputs.occluderDepth = occluder;
     Array<PolyteCullChoice> expected(allocator_);
     Array<uint64> chosen(allocator_);
     bool ok = render::SelectPolyteClusters(inputs, expected).IsOk();
@@ -415,6 +461,54 @@ void RunPolyteCullCases(PolyteTestLog& test, PolyteCullRun& run, Allocator& allo
     }
 }
 
+// 셰이더가 요청한 page만 올린다. 올라오는 동안에도, 자리가 모자라 내린 뒤에도 기준과 같다.
+void RunPolyteRequestCases(PolyteTestLog& test, PolyteCullRun& run, uint32 meshPages,
+                           Allocator& allocator) noexcept {
+    // 요청은 몇 프레임 뒤에 온다.
+    constexpr uint32 SettleFrames = 24;
+    constexpr uint32 SmallPool = 2;
+    render::PolyteSettings settings;
+    // 구 하나의 page 가운데 절반쯤을 요청하는 자세함이다.
+    settings.maxPixelsPerEdge = 0.08f;
+    run.Renderer().SetSettings(settings);
+    PolyteCullResult result(allocator);
+    PolyteCullCase both;
+    both.viewCount = 2;
+    bool ok = true;
+    for (uint32 frame = 0; ok && frame < SettleFrames; ++frame) {
+        ok = run.Step(both, result);
+        if (ok) {
+            (void)run.Compare(both, result, 0.0f);
+        }
+    }
+
+    if (!ok) {
+        return;
+    }
+
+    const render::PolytePageStreaming& streaming = run.Renderer().Polyte().Streaming();
+    const uint32 needed = run.CompareRequests();
+    if (!test.Check(needed > SmallPool && needed < meshPages,
+                    "the views need a part of the pages")) {
+        printf("    %u of %u pages\n", needed, meshPages);
+        return;
+    }
+
+    (void)test.Check(streaming.Stats().evictedPages == 0, "nothing is evicted while there is room");
+    run.Renderer().SetStreamingPages(SmallPool);
+    for (uint32 frame = 0; ok && frame < SettleFrames; ++frame) {
+        ok = run.Step(both, result);
+        if (ok) {
+            (void)run.Compare(both, result, 0.0f);
+        }
+    }
+
+    const render::PolyteStreamingStats stats = streaming.Stats();
+    (void)test.Check(ok && stats.evictedPages != 0 && stats.streamingPages <= SmallPool,
+                     "a small pool drops pages");
+    (void)test.Check(streaming.Quality() < 1.0f, "a small pool lowers the detail");
+}
+
 } // namespace
 
 uint32 RunPolyteCullChecks(const char* name, graphics::Device& device,
@@ -444,6 +538,15 @@ uint32 RunPolyteCullChecks(const char* name, graphics::Device& device,
         PolyteCullRun run(test, device, allocator, *set);
         if (run.Open(*set, large, small)) {
             RunPolyteCullCases(test, run, allocator);
+        }
+
+        run.Close();
+    }
+
+    {
+        PolyteCullRun run(test, device, allocator, *set);
+        if (run.Open(*set, large, small)) {
+            RunPolyteRequestCases(test, run, large.PageCount() + small.PageCount(), allocator);
         }
 
         run.Close();

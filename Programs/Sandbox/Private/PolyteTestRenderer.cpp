@@ -159,7 +159,18 @@ PolyteTestRenderer::PolyteTestRenderer(PolyteTestLog& log, graphics::Device& dev
       pool_(allocator, device), arena_(allocator), cache_(allocator, device), retired_(allocator),
       polyte_(allocator), gpu_(allocator), pages_(allocator) {
     polyte_.SetCaps(render::PolyteCapsOf(device));
-    polyte_.SetSettings(render::PolyteSettings{});
+    // 시험마다 화면이 달라도 모든 page를 본다. 요청은 page 스트리밍 시험이 따로 켠다.
+    render::PolyteSettings settings;
+    settings.loadAllPages = true;
+    SetSettings(settings);
+}
+
+void PolyteTestRenderer::SetStreamingPages(uint32 pages) noexcept {
+    polyte_.Streaming().SetCapacity(polyte_.PageSlotLimit(), pages);
+}
+
+uint32 PolyteTestRenderer::PagesNeededFor(Span<const uint32> words) noexcept {
+    return polyte_.Streaming().SetRequests(words) ? polyte_.Streaming().Stats().requestedPages : 0;
 }
 
 bool PolyteTestRenderer::Track(uint32 slot, PolyteTestMesh& mesh) noexcept {
@@ -174,6 +185,7 @@ bool PolyteTestRenderer::Track(uint32 slot, PolyteTestMesh& mesh) noexcept {
 
 bool PolyteTestRenderer::BeginFrame() noexcept {
     ++log_.frame;
+    gpu_.CollectRequests(device_, polyte_);
     return log_.Check(polyte_.Update(log_.frame).IsOk() && MirrorPages(),
                       "the page streaming is updated");
 }
@@ -372,7 +384,7 @@ void PolyteTestRenderer::Close() noexcept {
     }
 
     polyte_.Streaming().CollectReleased();
-    gpu_.Release(retired_);
+    gpu_.Release(device_, retired_);
     (void)log_.Check(device_.WaitIdle().IsOk(), "the device finishes the frames");
     RetireAll();
     (void)log_.Check(handles_.Count() == 0, "the handle table is empty at the end");

@@ -217,6 +217,8 @@ culling은 view 여럿을 한 번에 받는다(5.2절). HZB가 없으므로 단�
 
 목록의 끝을 세는 word는 표 뒤에 줄 하나를 더 두고 거기에 둔다. 칸 0도 목록을 갖기 때문이다.
 
+변위 한도가 없는 WPO의 인스턴스는 여기서도 "늘 보임"이다. 그러지 않으면 변위 전의 상자가 그림자 타일이나 화면 밖에 있을 때 안으로 움직인 부분이 빠진다. custom depth를 켰다는 까닭만으로는 세우지 않는다.
+
 ### 5.8.2 그림자(PY9a)
 
 **후보.** `Renderer::BuildShadows`가 그림자 view마다 고른 시전 물체를 둘로 나눈다. Polyte로 그릴 수 있는 행은 GPU Scene 행을 `ShadowFrame::polyteCasters`에 모으고, 나머지는 지금처럼 묶음을 만든다. 정적 몫과 움직임 몫의 차례도 같다. 화면에 보이지 않고 그림자만 드리우는 물체도 Polyte로 그린다.
@@ -275,7 +277,7 @@ Radia는 이번 프레임에 찍을 카드 페이지마다 직교 카메라로 �
 
 **후보.** `BuildRadiaCaptureDraws`가 찍을 행을 모을 때 나눈다. 묶음의 view 가운데 Polyte를 그리는 것이 있고(PYD37과 같은 조건) 그 행을 Polyte로 그릴 수 있으면, 보통 메시의 묶음 대신 GPU Scene 행과 셰이딩 bin 목록을 적는다.
 
-**view.** 페이지 하나가 culling view 하나다. 카메라는 `RadiaCardView`이고 크기는 페이지의 texel 수라서 삼각형의 모서리가 texel 하나쯤 되게 고른다(UE `NaniteLODScaleFactor` 1). 가림은 보지 않는다. 모든 페이지를 culling 한 번, 목록 한 번으로 고른다.
+**view.** 페이지 하나가 culling view 하나다. 카메라는 `RadiaCardView`이고 크기는 페이지의 texel 수라서 삼각형의 모서리가 texel 하나쯤 되게 고른다(UE `NaniteLODScaleFactor` 1). 가림은 보지 않는다. 모든 페이지를 culling 한 번, 목록 한 번으로 고른다. culling 한 번이 받는 view는 4096개이므로, 프레임마다 모두 다시 찍는 설정 등으로 페이지가 그보다 많으면 넘는 물체는 보통 메시로 찍는다.
 
 **칸.** 이 pass는 깊이만이 아니라 색을 쓰므로 고정 기능 칸이 없다. 섹션마다 자기 머티리얼의 칸에 든다: 목록을 만들 때 `PolyteListEveryBin`을 켜면 깊이를 정하지 않는 머티리얼도 `polyteBinRemap`의 칸으로 간다(PYD41). 칸 0에는 base pass에 그리지 않는 섹션만 남고 그리지 않는다.
 

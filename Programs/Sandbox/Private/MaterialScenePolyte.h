@@ -53,6 +53,8 @@ struct PolyteSceneRun {
     bool layered = false;
     bool depthPrepass = true;
     const char* name = "";
+    // 참이면 셰이더가 요청한 page만 올린다. 가려진 뒤쪽은 거친 채로 남는다.
+    bool streamed = false;
 };
 
 inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
@@ -63,7 +65,8 @@ inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
     {PolyteSceneCase::Moving, true, true, "moving, layered storage"},
     {PolyteSceneCase::Shadowed, false, true, "with shadows"},
     {PolyteSceneCase::Editor, false, true, "custom depth, picking and selection"},
-    {PolyteSceneCase::Cards, false, true, "Radia cards"}};
+    {PolyteSceneCase::Cards, false, true, "Radia cards"},
+    {PolyteSceneCase::Still, false, true, "still, pages on request", true}};
 
 constexpr rocks::uint32 PolyteSceneInstanceCount(PolyteSceneCase scene) noexcept {
     return scene == PolyteSceneCase::Shadowed ? PolyteSceneMaxInstances : PolyteSceneObjects;
@@ -81,7 +84,7 @@ rocks::Mat4d PolyteSceneTransform(PolyteSceneCase scene, rocks::uint32 object,
                                   rocks::uint32 phase) noexcept;
 rocks::render::ViewDesc MakePolyteSceneView(PolyteSceneCase scene, rocks::uint32 phase) noexcept;
 // polyte가 거짓이면 보통 메시로 그린다. 참이면 원래 삼각형을 그대로 고른다.
-rocks::render::RendererSystemSettings PolyteSceneSettings(PolyteSceneCase scene,
+rocks::render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
                                                           bool polyte) noexcept;
 // 반지름 100 cm 구의 카드 여섯이다.
 struct PolyteSceneCards : RadiaCardSceneCards {

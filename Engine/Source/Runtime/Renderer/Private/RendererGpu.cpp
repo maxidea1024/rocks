@@ -716,6 +716,8 @@ usize SelectLightGridFeedbackView(Span<const RenderViewResult> views, uint32 tur
 
 void RendererGpu::CollectSceneReadbacks(graphics::Device& device, RenderSceneId scene) noexcept {
     lastFrameExposureReadbacksCollected_ = 0;
+    // 장면과 상관없이 하나다. 뒤 장면의 호출에는 남은 것이 없다.
+    polyte_.CollectRequests(device, renderer_->Polyte());
     SceneBuffers* buffers = FindScene(scene);
     if (buffers == nullptr) {
         return;
@@ -3128,7 +3130,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     editorPickResults_.Clear();
     distanceFields_.Release(retired);
     globalDistanceFields_.Release(retired);
-    polyte_.Release(retired);
+    polyte_.Release(device, retired);
     polyteViews_.Release(device, retired);
     polyteShadowLists_.Release(device, retired);
     polyteViewLists_.Release(device, retired);

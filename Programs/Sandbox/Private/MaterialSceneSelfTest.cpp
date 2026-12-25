@@ -12809,7 +12809,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     renderer.SetDistanceFieldCaps(fieldCaps);
     renderer.SetPolyteCaps(caps);
     const PolyteSceneCards cards;
-    const render::RendererSystemSettings settings = PolyteSceneSettings(run.scene, polyte);
+    const render::RendererSystemSettings settings = PolyteSceneSettings(run, polyte);
     renderer.SetSystemSettings(settings);
     gpu.SetSystemSettings(settings);
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
@@ -12926,9 +12926,12 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                  outputs.Size() == 1;
             Check(ok, "scene PY applies, uploads and adds the scene passes");
             const render::PolyteStreamingStats stats = renderer.Polyte().Streaming().Stats();
-            // 모든 page가 올라온 뒤, 주기의 마지막 프레임에 대조한다.
-            finished = ok && phase == PolyteScenePeriod - 1 &&
-                       (!polyte || stats.rootPages + stats.streamingPages == pageCount);
+            const bool loaded = run.streamed
+                                    ? stats.requestedPages != 0 && stats.pendingReads == 0 &&
+                                          stats.streamingPages >= stats.requestedPages
+                                    : stats.rootPages + stats.streamingPages == pageCount;
+            // 쓸 page가 모두 올라온 뒤, 주기의 마지막 프레임에 대조한다.
+            finished = ok && phase == PolyteScenePeriod - 1 && (!polyte || loaded);
             if (finished) {
                 skipped = layered && outputs[0].layeredSurface.IsNull();
                 const render::RenderViewResult& drawn = renderer.Views()[0];

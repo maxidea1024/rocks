@@ -10,7 +10,6 @@
 #include <GraphicsTypes/PixelFormat.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/RadiaSettings.h>
-#include <Renderer/ReadbackRing.h>
 
 // surface cache 되먹임이다(Docs/Design/Renderer 37.5l절 — UE LumenSurfaceCacheFeedback). 화면의
 // 광선이 읽은 카드의 자리를 타일마다 하나씩 판에 적고, CPU가 몇 프레임 뒤에 읽어 고해상도 페이지를
@@ -94,23 +93,6 @@ struct RadiaFeedbackBinding {
     uint32 tileSize = 0;
     IntVec2 jitter{0, 0};
     uint32 firstRow = 0;
-};
-
-// 장면 하나의 readback 상태다. 판의 크기는 프레임마다 다를 수 있다.
-struct RadiaFeedbackReadback {
-    ReadbackRing ring;
-    usize bytes[ReadbackRingSize] = {};
-    // 읽기나 요청이 실패했다고 알렸는가(한 번)다.
-    bool failureReported = false;
-
-    usize OldestBytes() const noexcept {
-        return bytes[(ring.writeIndex + ReadbackRingSize - ring.pending) % ReadbackRingSize];
-    }
-
-    void Push(graphics::ReadbackHandle handle, usize size) noexcept {
-        bytes[ring.writeIndex] = size;
-        ring.Push(handle);
-    }
 };
 
 } // namespace rocks::render

@@ -81,12 +81,14 @@ inline void AppendCullInstance(Array<shader::ShaderFloat4>& scene, const Vec3& p
 
 // 스트리밍한 구 하나와 그 GPU 사본이다.
 struct CullScene {
-    explicit CullScene(Allocator& allocator)
+    // loadAll이 거짓이면 SetRequests로 요청한 page만 올린다.
+    explicit CullScene(Allocator& allocator, bool loadAll = true)
         : mesh(allocator), source(allocator, mesh), streaming(allocator), gpu(allocator),
           scene(allocator) {
         polyte_test::TestMesh sphere(allocator);
         polyte_test::MakeSphere(sphere, 160, 320, 2);
         mesh.Build(sphere, 2);
+        streaming.SetLoadAll(loadAll);
         streaming.SetCapacity(4096, 4096);
         REQUIRE(streaming.Track(0, mesh.Desc(&source)));
         Step();

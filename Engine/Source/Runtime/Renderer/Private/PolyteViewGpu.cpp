@@ -21,6 +21,7 @@ PolyteCullView CullViewOf(const PolyteViewInputs& inputs) noexcept {
     }
 
     view.occlusion = !inputs.previousHzb.IsNull();
+    view.primary = true;
     return view;
 }
 

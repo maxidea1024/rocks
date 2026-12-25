@@ -22,7 +22,10 @@ RendererPolyte::RendererPolyte(Allocator& allocator) noexcept
 }
 
 void RendererPolyte::SetSettings(const PolyteSettings& settings) noexcept {
+    const float quality = settings_.streamingQuality;
     settings_ = settings;
+    settings_.streamingQuality = quality;
+    streaming_.SetLoadAll(settings.loadAllPages);
     ApplyCapacity();
 }
 
@@ -74,6 +77,7 @@ Result<void> RendererPolyte::Update(uint64 frame) noexcept {
     }
 
     updatedFrame_ = frame;
+    settings_.streamingQuality = streaming_.Quality();
     return streaming_.Update();
 }
 

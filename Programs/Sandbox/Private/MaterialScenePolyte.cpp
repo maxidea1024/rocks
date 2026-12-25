@@ -283,11 +283,13 @@ render::ViewDesc MakePolyteSceneView(PolyteSceneCase scene, uint32 phase) noexce
     return view;
 }
 
-render::RendererSystemSettings PolyteSceneSettings(PolyteSceneCase scene, bool polyte) noexcept {
+render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
+                                                   bool polyte) noexcept {
     render::RendererSystemSettings settings;
     settings.polyte.enabled = polyte;
     settings.polyte.maxPixelsPerEdge = 0.01f;
-    if (scene == PolyteSceneCase::Cards) {
+    settings.polyte.loadAllPages = !run.streamed;
+    if (run.scene == PolyteSceneCase::Cards) {
         settings.radia.keepScene = true;
         settings.radia.atlasSize = 2048;
         // page가 다 올라온 뒤의 카드를 읽는다.

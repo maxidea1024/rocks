@@ -33,6 +33,7 @@ public:
     RendererPolyte(const RendererPolyte&) = delete;
     RendererPolyte& operator=(const RendererPolyte&) = delete;
 
+    // settings의 streamingQuality는 쓰지 않는다(여기서 정한다).
     void SetSettings(const PolyteSettings& settings) noexcept;
     // 프레임마다 불러도 된다. 값이 바뀌었을 때만 page 칸 수를 다시 정한다.
     void SetCaps(const PolyteCaps& caps) noexcept;

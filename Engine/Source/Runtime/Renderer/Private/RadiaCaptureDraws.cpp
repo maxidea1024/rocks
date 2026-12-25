@@ -11,7 +11,8 @@ namespace rocks::render {
 
 Result<void> BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderScene& scene,
                                     const GpuScene& gpuScene, const PolyteRowSource* polyte,
-                                    Allocator& scratch, RadiaCaptureDraws& out) noexcept {
+                                    Allocator& scratch, RadiaCaptureDraws& out,
+                                    uint32 maxPolytePages) noexcept {
     out.captures.Clear();
     out.rows.Clear();
     out.indices.Clear();
@@ -53,9 +54,11 @@ Result<void> BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderSc
     }
 
     PolyteBinSet bins(scratch);
+    uint32 polytePages = 0;
     for (RadiaCaptureRow& row : out.rows) {
         const uint32 polyteRow = polyte != nullptr ? polyte->GpuRowOf(row.sceneRow) : NoGpuSceneRow;
-        if (polyteRow != NoGpuSceneRow) {
+        if (polyteRow != NoGpuSceneRow && row.captureCount <= maxPolytePages - polytePages) {
+            polytePages += row.captureCount;
             row.polyte = true;
             row.gpuRow = polyteRow;
             row.firstBin = static_cast<uint32>(out.bins.Size());

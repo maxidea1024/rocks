@@ -1,7 +1,25 @@
 // Polyte 계층의 한 단계를 내려간다(엔진 셰이더 타입 PolyteNodeCullCompute — Docs/Design/Polyte 5.3–5.4절, UE
 // NaniteHierarchyTraversal.ush NodeCull). 노드의 자식 칸마다 thread 하나다. 부모 오차가 허용 오차보다 크고 상자가 보이면
-// 안쪽 칸은 자식 노드를, 잎 칸은 cluster들을 넣는다. Main에서 가려진 칸은 그 칸만 볼 노드로 보류한다.
+// 안쪽 칸은 자식 노드를, 잎 칸은 cluster들을 넣는다. Main에서 가려진 칸은 그 칸만 볼 노드로 보류한다. 보이는 잎 칸은
+// 묶음이 올라와 있지 않아도 그 page를 요청한다(4.2절, UE NaniteStreaming.ush RequestPageRange).
 #include "/Engine/Private/Polyte/PolyteCull.rsh"
+
+// 판에 적는 요청의 값이다(Shared/PolyteLayout.h). ratio는 지금 그리는 거친 단계의 오차가 허용 오차의 몇 배인가다.
+uint EncodePolytePageRequest(float ratio, bool primary) {
+    // 뿌리의 부모 오차는 무한대다. 값이 PolyteRequestPrimary를 넘지 않게 자른다.
+    const uint urgency = asuint(clamp(ratio, 1.0, 1.0e30)) - asuint(1.0) + 1u;
+    return urgency | (primary ? PolyteRequestPrimary : 0u);
+}
+
+// range는 요청 번호의 범위다. 이미 올라온 page도 적는다: 화면이 쓰는 page는 내리지 않는다.
+void RequestPolytePages(uint range, uint value) {
+    const uint first = range & PolyteNodeRequestMask;
+    const uint last = min(first + (range >> PolyteNodeRequestCountShift), PolyteCull.polyteCapacity.w);
+    [loop]
+    for (uint request = first; request < last; ++request) {
+        InterlockedMax(polytePageRequests[uint2(request % PolyteRequestWidth, request / PolyteRequestWidth)], value);
+    }
+}
 
 [numthreads(64, 1, 1)]
 void PolyteNodeCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
@@ -19,9 +37,8 @@ void PolyteNodeCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Grou
         const uint info = (child & 1u) != 0u ? infos.w : infos.y;
         const uint4 extent = polyteHierarchy[base + PolyteNodeBoxExtent / 4u + child];
         const bool interior = (info & PolyteNodeInterior) != 0u;
-        // 빈 칸이거나, 묶음의 page가 아직 올라오지 않은 잎이다.
-        const bool usable = info != 0u && (interior || extent.w != PolyteNodeNotLoaded);
-        if (usable && ((childBits >> child) & 1u) != 0u) {
+        // 0은 빈 칸이다.
+        if (info != 0u && ((childBits >> child) & 1u) != 0u) {
             const uint row = item.row & PolyteRowMask;
             const PolyteView view = LoadPolyteView(item.view);
             const HzbCamera camera = LoadPolyteCamera(item.view, view.flags, false);
@@ -44,8 +61,14 @@ void PolyteNodeCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Grou
                         item.target = extent.w | (PolyteItemAllChildren << PolyteItemChildShift);
                         PushPolyteNode(item, post);
                     } else {
-                        item.target = extent.w;
-                        PushPolyteClusters(item, info & PolyteNodeClusterCountMask, post);
+                        RequestPolytePages((child & 1u) != 0u ? infos.z : infos.x,
+                                           EncodePolytePageRequest(threshold / max(projected, 1.0e-20),
+                                                                   (view.flags & PolyteViewPrimary) != 0u));
+                        // 묶음의 page가 모두 올라오기 전에는 거친 단계가 그려진다.
+                        if (extent.w != PolyteNodeNotLoaded) {
+                            item.target = extent.w;
+                            PushPolyteClusters(item, info & PolyteNodeClusterCountMask, post);
+                        }
                     }
                 } else if (box.occluded && !post) {
                     item.target = node | (1u << (PolyteItemChildShift + child));

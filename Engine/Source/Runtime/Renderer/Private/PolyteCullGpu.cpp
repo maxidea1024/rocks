@@ -8,6 +8,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/PolyteGpu.h>
+#include <Renderer/RadiaCaptureDraws.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <RendererShaders/PolyteShaderParameters.h>
@@ -21,6 +22,8 @@
 #include "RadiaLightingPasses.h"
 
 namespace rocks::render {
+
+static_assert(RadiaMaxPolytePages == polyte_layout::PolyteMaxCullViews);
 
 namespace {
 
@@ -55,6 +58,7 @@ graphics::PipelineBindingNames PolyteCullNames() noexcept {
     names.writableBuffers[4] = PolytePostInstancesName;
     names.writableBuffers[5] = PolyteArgumentsName;
     names.writableTextures[6] = PolyteCounterTargetName;
+    names.writableTextures[7] = PolytePageRequestsName;
     return names;
 }
 
@@ -305,6 +309,7 @@ Result<void> PolyteCullGpu::AddPhase(const SceneGpuFrame& frame, uint32 phase,
     parameters->polyteMeshes.view = lists_.meshes->meshes;
     parameters->polyteLeaves.view = lists_.meshes->leaves;
     parameters->polyteHzb.view = hzb;
+    parameters->polytePageRequests.view = lists_.meshes->requests.view;
     parameters->polyteState.view = views.Write(lists_.state);
     parameters->polyteNodes.view = views.Write(lists_.nodes);
     parameters->polyteClusters.view = views.Write(lists_.clusters);
@@ -317,8 +322,9 @@ Result<void> PolyteCullGpu::AddPhase(const SceneGpuFrame& frame, uint32 phase,
 
     PolyteCullConstants constants{};
     constants.polyteControl = shader::ShaderUint4{phase, lists_.candidateCount, 0u, 0u};
-    constants.polyteCapacity = shader::ShaderUint4{lists_.capacity.nodes, lists_.capacity.clusters,
-                                                   lists_.capacity.visible, 0u};
+    constants.polyteCapacity =
+        shader::ShaderUint4{lists_.capacity.nodes, lists_.capacity.clusters,
+                            lists_.capacity.visible, lists_.meshes->requests.count};
     PolyteCullRecorder recorder(frame, parameters, constants);
     if (phase == layout::PolyteCullPost) {
         recorder.DispatchCounted(shaders_.arguments, layout::PolyteArgsPostInstances, true,

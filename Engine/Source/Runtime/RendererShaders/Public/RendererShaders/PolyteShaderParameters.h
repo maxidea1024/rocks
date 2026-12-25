@@ -43,6 +43,9 @@ struct alignas(16) PolyteCullParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
         polyteCounterTarget;
+    // 필요한 page를 적는 판이다(4.2절).
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
+        polytePageRequests;
 };
 
 // 그 상수다(32 byte — 뜻은 Polyte/PolyteCull.rsh).

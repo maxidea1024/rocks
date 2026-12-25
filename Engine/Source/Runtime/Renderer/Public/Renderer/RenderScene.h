@@ -341,11 +341,15 @@ public:
         return rows_[row].items.View();
     }
 
-    // HZB occlusion 판정에서 빼는가다(53.5절 — UE CanBeOccluded): 변위 한도가 없는 WPO가 켜져
-    // 있거나(bounds 밖으로 움직일 수 있다) custom depth를 그린다.
+    // 변위 한도가 없는 WPO가 켜져 있는가다. bounds 밖으로 움직일 수 있어 bounds로 버리지 못한다.
+    bool HasUnboundedWorldOffset(uint32 row) const noexcept {
+        return rows_[row].worldOffsetActive && rows_[row].worldOffsetExtent <= 0.0f;
+    }
+
+    // HZB occlusion 판정에서 빼는가다(53.5절 — UE CanBeOccluded): bounds를 믿을 수 없거나 custom
+    // depth를 그린다.
     bool OcclusionExempt(uint32 row) const noexcept {
-        return (rows_[row].worldOffsetActive && rows_[row].worldOffsetExtent <= 0.0f) ||
-               customDepth_[row].enabled;
+        return HasUnboundedWorldOffset(row) || customDepth_[row].enabled;
     }
 
     // section 순 머티리얼과 판정이다.

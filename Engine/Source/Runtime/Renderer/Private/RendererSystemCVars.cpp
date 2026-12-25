@@ -148,6 +148,13 @@ constinit CVar<int32> PolyteStreamingPoolVar =
               "in addition to it (UE r.Nanite.Streaming.StreamingPoolSize).")
         .Range(1, 4095);
 
+constinit CVar<int32> PolyteLoadAllPagesVar =
+    cvar::Var("render.polyte.streaming.load_all_pages", 0)
+        .Help("Load every page of the Polyte meshes instead of only the pages that the views ask "
+              "for, up to the pool size. If this changes the picture, the difference comes from "
+              "streaming.")
+        .Range(0, 1);
+
 constinit CVar<float> PolyteMaxPixelsPerEdgeVar =
     cvar::Var("render.polyte.max_pixels_per_edge", PolyteSettings{}.maxPixelsPerEdge)
         .Help("Triangle edge length in pixels that Polyte aims for. Smaller values keep more "
@@ -645,6 +652,7 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.polyte.enabled = cvars::PolyteEnabledVar.Get() != 0;
     settings.polyte.allowMasked = cvars::PolyteAllowMaskedVar.Get() != 0;
     settings.polyte.streamingPoolMb = static_cast<uint32>(cvars::PolyteStreamingPoolVar.Get());
+    settings.polyte.loadAllPages = cvars::PolyteLoadAllPagesVar.Get() != 0;
     settings.polyte.maxPixelsPerEdge = cvars::PolyteMaxPixelsPerEdgeVar.Get();
     settings.polyte.minPixelsPerEdgeHardware = cvars::PolyteMinPixelsPerEdgeHardwareVar.Get();
     settings.polyte.maxNodes = static_cast<uint32>(cvars::PolyteMaxNodesVar.Get());

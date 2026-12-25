@@ -236,9 +236,23 @@ TEST(ShadowCasterLists_FlagsTwoSidedCasters) {
     CHECK(bench.Caster(1) == (bench.GpuRow(1) | polyte_layout::PolyteDrawsTwoSided));
 }
 
+// 변위 한도가 없는 WPO는 타일 밖의 상자에서 타일 안으로 움직일 수 있어 늘 그린다.
+TEST(ShadowCasterLists_UnboundedOffsetsStayVisible) {
+    CasterBench bench;
+    REQUIRE(bench.scene.ready && bench.scene.Add(0, PolyteSceneBench::WorldOffsetId));
+    REQUIRE(bench.scene.Add(1, DrawMaterialId) && bench.scene.Apply());
+    const uint32 rows[] = {0, 1};
+    REQUIRE(bench.Split(rows, false) && bench.range.polyteCount == 2);
+    CHECK(bench.Caster(0) == (bench.GpuRow(0) | polyte_layout::PolyteAlwaysVisible));
+    CHECK(bench.Caster(1) == bench.GpuRow(1));
+}
+
 // page가 더 올라오면 서명이 달라져 정적 그림자 캐시를 다시 그린다.
 TEST(ShadowCasterLists_SignaturesFollowThePages) {
     CasterBench bench;
+    PolyteSettings settings;
+    settings.loadAllPages = true;
+    bench.scene.polyte.SetSettings(settings);
     REQUIRE(bench.scene.ready && bench.scene.Add(0, DrawMaterialId) && bench.scene.Apply());
     const uint32 rows[] = {0};
     REQUIRE(bench.Split(rows, true) && bench.shadows.staticCasters.Size() == 1);

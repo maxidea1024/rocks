@@ -14,6 +14,11 @@ struct PolyteSettings {
     // 스트리밍 page가 쓰는 GPU 메모리(MiB)다. 루트 page는 여기에 넣지 않는다(UE
     // r.Nanite.Streaming.StreamingPoolSize).
     uint32 streamingPoolMb = 512;
+    // 참이면 화면이 요청하지 않은 page까지 모두 올린다(진단과 시험).
+    bool loadAllPages = false;
+    // 자리가 모자라 낮춘 화질(1.0–0.3)이다. RendererPolyte가 채운다: 아래 maxPixelsPerEdge를 이
+    // 값으로 나눈 것이 실제 한계다(4.5절).
+    float streamingQuality = 1.0f;
     // 모서리 하나가 이만큼의 픽셀이 되는 cluster를 고른다. 작을수록 자세하다(UE
     // r.Nanite.MaxPixelsPerEdge).
     float maxPixelsPerEdge = 1.0f;

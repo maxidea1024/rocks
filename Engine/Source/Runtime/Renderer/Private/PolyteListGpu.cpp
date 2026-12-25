@@ -40,6 +40,8 @@ void PolyteListGpu::BeginFrame(const SceneGpuFrame& frame,
     counted_ = false;
     const PolyteCullCapacity before = culling_.Capacity();
     culling_.Collect(frame.device, settings);
+    // 스트리밍이 낮춘 화질(streamingQuality)은 보지 않는다. 조금씩 자주 바뀌므로 그때마다 캐시를
+    // 모두 버리면 자리가 모자란 장면이 더 느려진다.
     if (!(before == culling_.Capacity()) || pixelsPerEdge_ != settings.maxPixelsPerEdge) {
         ++revision_;
         pixelsPerEdge_ = settings.maxPixelsPerEdge;

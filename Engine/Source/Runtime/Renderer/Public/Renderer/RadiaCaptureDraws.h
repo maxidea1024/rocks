@@ -14,6 +14,10 @@ class PolyteRowSource;
 class RadiaScene;
 class RenderScene;
 
+// Polyte로 찍는 페이지의 상한이다. 페이지 하나가 culling view 하나이고, culling 한 번이 받는 수와
+// 같다.
+inline constexpr uint32 RadiaMaxPolytePages = 4096;
+
 // 한 인스턴스의 카드들을 찍는 그리기 묶음이다.
 struct RadiaCaptureRow {
     uint32 sceneRow = 0;
@@ -57,10 +61,12 @@ struct RadiaCaptureDraws {
     uint32 skipped = 0;
 };
 
-// polyte가 null이면 모두 보통 메시로 그린다. 오류: 할당 실패.
+// polyte가 null이면 모두 보통 메시로 그린다. 페이지가 maxPolytePages를 넘게 되는 물체도 보통
+// 메시로 그린다. 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void>
 BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderScene& scene,
                        const GpuScene& gpuScene, const PolyteRowSource* polyte, Allocator& scratch,
-                       RadiaCaptureDraws& out) noexcept;
+                       RadiaCaptureDraws& out,
+                       uint32 maxPolytePages = RadiaMaxPolytePages) noexcept;
 
 } // namespace rocks::render

@@ -53,6 +53,10 @@ Result<void> AppendPolyteListRows(const PolyteRowSource& source, const RenderSce
         }
 
         entry.sceneRow = row;
+        if (scene.HasUnboundedWorldOffset(row)) {
+            entry.candidate |= polyte_layout::PolyteAlwaysVisible;
+        }
+
         // 보통 메시의 선택 깊이도 컬하지 않는다.
         if (use == PolyteListUse::EditorSelection) {
             entry.candidate |= polyte_layout::PolyteDrawsTwoSided;
