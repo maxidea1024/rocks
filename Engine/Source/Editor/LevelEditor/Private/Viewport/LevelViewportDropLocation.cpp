@@ -25,7 +25,7 @@ Vec3d LevelViewportDropLocation(const EditorViewportCamera& camera, IntVec2 view
         const double length = depth.HasValue()
                                   ? static_cast<double>(depth.Value()) /
                                         Dot(ray.direction, projection.Value().Axes().forward)
-                                  : LevelViewportPlacementDistance;
+                                  : LevelViewportBackgroundDropDistance;
         return ray.origin + ray.direction * length;
     }
 

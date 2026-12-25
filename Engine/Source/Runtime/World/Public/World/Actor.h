@@ -391,6 +391,12 @@ public:
     //   actor.SetTemporarilyHiddenInEditor(true);   // 편집 viewport에서 사라진다
     void SetTemporarilyHiddenInEditor(bool hidden) noexcept;
 
+    // 편집기가 잠시 보이는 Actor인지다(UE bIsEditorPreviewActor — SpawnParams::editorPreview로만
+    // 정한다, Docs/Design/RocksStrata 42.10절 6). 저장과 World::ForEachActor에서 빠진다.
+    bool IsEditorPreview() const noexcept {
+        return editorPreview_;
+    }
+
     // 표시 이름이다(UE ActorLabel — 편집 전용, LevelPackage 6.1절 LP-W2). 정체성이 아니고 유일하지
     // 않아도 된다. 비어 있으면 편집기가 타입 도구 이름을 보인다. 쿠킹 본문·에디터 데이터 없는
     // 빌드에는 없다.
@@ -937,6 +943,9 @@ private:
     // 모든 빌드에 있고 쿠킹 빌드에서는 늘 거짓이다(리플렉션 선언은 조건 블록 안에 둘 수 없다 —
     // RMC2501).
     ROCKS_NATIVE() bool temporarilyHiddenInEditor_ = false;
+    // 편집기가 잠시 보이는 Actor다(42.10절 6 — World가 Spawn 때 정한다). 위와 같은 까닭으로 자리는
+    // 모든 빌드에 있다.
+    ROCKS_NATIVE() bool editorPreview_ = false;
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
     ROCKS_NATIVE() uint8 pendingEditEffects_ = 0;
     ROCKS_NATIVE() bool tickEnabled_ = true;

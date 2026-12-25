@@ -365,12 +365,14 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 (1) World 표시.
 - `SpawnParams::editorPreview`(편집 데이터 빌드만)를 더한다. 편집 World가 아니면 Spawn이 InvalidArgument다. 표시는 Actor가 갖고(`Actor::IsEditorPreview` — UE `bIsEditorPreviewActor`), World는 레코드 사본으로 답한다(`World::IsEditorPreviewActor`). 만든 뒤에는 바꿀 수 없다.
 - 미리보기는 Level의 `SpawnedActors`(Transient)에 든다. 그래서 저장과 Tryout 복제의 Actor 목록에 없다. 같은 목록에는 prefab이 펼친 Actor도 있으므로 목록만으로는 구별하지 않는다. 레벨 본문 저장은 미리보기의 Entity ID를 자기 것으로 세지 않고, 편입한 레벨의 "펼친 Actor가 있으면 참조 행이 있어야 한다"는 검사에서도 뺀다. 끄는 동안 자동 저장이 돌아도 결과가 같다.
-- `World::ForEachActor`는 미리보기를 건너뛴다. Outliner, 모두 고르기, 숨기기, 폴더, label 정하기, Inspector의 객체 후보, 정적 조명, navigation이 모두 이 순회를 쓴다. 모두 넘기는 `ForEachActorWithPreviews`는 렌더 장면이 늦게 연결됐을 때의 다시 훑기만 쓴다.
+- `World::ForEachActor`는 미리보기를 건너뛴다. Outliner, 모두 고르기, 숨기기, 폴더, label 정하기, Inspector의 객체 후보, navigation이 모두 이 순회를 쓴다. `FindActorsWithTag`도 건너뛴다. 모두 넘기는 `ForEachActorWithPreviews`는 렌더 장면이 늦게 연결됐을 때의 다시 훑기만 쓴다. `World::Stats`는 실제 객체 수라 미리보기도 센다.
+- `Level::SpawnedActors`를 직접 읽는 곳은 스스로 거른다. 레벨 본문 저장, 정적 조명 추출(Ignis `ExtractWorld`), 저장하지 않는 네이티브 편집 데이터 경고(`LevelComponentRows`)가 그렇다. navigation 층과 스트리밍 설명은 미리보기가 갖지 않는 자료만 모으므로 거르지 않는다.
 - hot reload가 Actor를 다시 만들면 표시를 잇는다. handle은 바뀌므로 끌기는 Actor를 Entity ID로 기억한다.
 
 (2) 렌더 장면.
-- 인스턴스 flag `RenderInstanceEditorUnpickable = 1u << 15`를 더한다(UE `bSelectable` 거짓). 켜진 행은 hit proxy 묶음(불투명·반투명)에서 빠진다. 장면 깊이와 다른 pass에는 그대로 그린다. picking의 깊이는 hit proxy 깊이라, 이 행 뒤의 물체에 닿는다. 선택 외곽선은 이 flag를 보지 않는다.
+- 인스턴스 flag `RenderInstanceEditorUnpickable = 1u << 15`를 더한다(UE `bSelectable` 거짓). 켜진 행은 hit proxy 묶음(불투명·반투명)에서 빠진다(묶음 만들기의 `hiddenFlags`). 장면 깊이와 다른 pass에는 그대로 그린다. picking의 깊이는 hit proxy 깊이라, 이 행 뒤의 물체에 닿는다. 선택 외곽선은 이 flag를 보지 않는다.
 - `RenderSceneSubsystem`은 주인 Actor가 미리보기면 이 flag를 켠다. 미리보기의 아이콘과 모양 선은 hit proxy 0으로 낸다.
+- 지금 놓을 수 있는 종류는 메시와 소리뿐이라 이 두 길이면 충분하다. ISM, Terrain, Plume처럼 다른 길로 그리는 종류에 `placement`를 등록할 때는 그 길의 hit proxy도 미리보기를 빼야 한다.
 
 (3) 끌기(LevelEditor `LevelViewportDropPreview`).
 - 판정(3)이 Accept면 따라다닌다. 처음 받아들인 자리의 picking을 싣고, 결과가 오면 그 자리에 항목마다 Actor 하나를 만든다. 자리를 알기 전에는 만들지 않는다(원점에서 튀지 않는다). 충돌을 끈 뒤(`SetActorEnableCollision(false)`) 등록을 마치고 루트 필드에 에셋을 쓴다. 기록·선택·label·폴더는 건드리지 않아 문서 개정이 오르지 않는다.
@@ -379,6 +381,7 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 - 요청 번호는 `1ull << 62`부터라 클릭과 놓기의 번호와 겹치지 않는다.
 - 놓으면 미리보기를 그 자리에 세워 두고, 놓기가 끝나는 때(만들었거나 실패했거나 버렸거나) 지운다. 놓은 Actor가 나타나기 전에 비는 프레임이 없다. 놓지 않고 나가거나 취소하거나 판정이 거부로 바뀌면 바로 지운다.
 - 하나라도 만들지 못하면 만든 것을 모두 지우고 Warning 한 줄을 남긴다. 끌기가 viewport를 나갔다 들어올 때까지 다시 만들지 않는다. 놓기는 그대로 된다.
+- 나갔다는 알림 없이 다른 항목의 끌기가 오면 앞의 미리보기를 지우고 새로 시작한다.
 - 레벨이 바뀌면 앞 World가 이미 닫혔으므로 handle만 잊는다. viewport 패널이 닫히면 지운다. 장면을 그리지 않는 viewport에서는 미리보기를 만들지 않는다.
 - 소리는 내지 않는다(편집 World에서는 원래 재생하지 않는다).
 
@@ -387,11 +390,11 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 **8. 시험.**
 - EditorFramework: `placement` 등록 검사(둘 다 빔·하나만 빔)와 파생 타입 조회.
 - LevelEditor: 자리(원근 가운데와 가장자리 픽셀, 직교, 닿은 것 없음), 판정 표(소리·메시·폴더 섞임·배치 없는 종류·레벨 없음·Tryout·viewport 밖), 놓기(결과 도착, 카메라를 움직인 뒤 온 결과, 거부, 잃음, 거부된 프레임 뒤 다시 싣기, 레벨이 바뀐 뒤, 클릭 대기열과 섞인 번호), `PlaceAssetActors`(둘을 놓고 undo 하나, 하나가 실패하면 남는 것 없음, label 겹침, 모두 선택).
-- World: 미리보기 Spawn(편집 World가 아니면 거부), `ForEachActor` 두 가지, `SpawnedActors`에 들어감, 다시 만들기 뒤 표시. LevelAssets: 미리보기가 있을 때와 없을 때의 레벨 본문이 같음.
+- World: 미리보기 Spawn(편집 World가 아니면 거부), `ForEachActor` 두 가지, `SpawnedActors`에 들어감, 다시 만들기 뒤 표시. tag로 찾기에서 빠짐. LevelAssets: 미리보기가 있을 때와 없을 때의 레벨 본문이 같음(편입한 레벨 포함). Ignis: 미리보기 메시는 굽는 장면에 없음.
 - 렌더러: flag 행이 hit proxy 묶음에서 빠지고 base 묶음과 선택 묶음에는 남음. WorldIntegration: 미리보기 메시의 flag와 아이콘의 hit proxy 0.
 - 미리보기: 첫 결과 전에는 Actor 없음, 따라 옮기기, 물음이 하나씩, 답을 기다리는 동안의 마지막 자리, 잃음·거부, 나감·취소·거부로 바뀜·레벨 바뀜, 놓기가 끝날 때까지 남음, 문서 개정·선택·Outliner가 그대로.
 - EditorAudio·EditorMesh: 등록한 종류마다 Actor를 만들고 루트 필드에 에셋을 써 본다.
-- 셸 self-test: 실제 렌더로 Cube 위에 에셋을 놓기 → 결과 도착 → Actor가 Cube 앞면의 그 픽셀에 있음. 놓기 전에 끌고만 있는 동안의 미리보기를 `LevelViewportDropPreview.ppm`으로 남긴다. 되돌리기까지 본다. SoundGraph 편집기의 검사가 만든 소리가 있으면 그것도 놓고, 감쇠 선이 생길 때까지 기다린다.
+- 셸 self-test: 실제 렌더로 Cube 위에 에셋을 놓기 → 결과 도착 → Actor가 Cube 앞면의 그 픽셀에 있음. 미리보기가 보인 뒤 커서를 옮겼다 되돌려 다시 물어도 미리보기가 Cube 앞면의 그 픽셀에 있음(자기에게 걸리지 않음). 놓기 전에 끌고만 있는 동안의 미리보기를 `LevelViewportDropPreview.ppm`으로 남긴다. 되돌리기까지 본다. SoundGraph 편집기의 검사가 만든 소리가 있으면 그것도 놓고, 감쇠 선이 생길 때까지 기다린다.
 - 화면: 놓은 메시(`LevelViewportAssetDrop.ppm`), 놓은 소리의 아이콘과 감쇠 선(`LevelViewportSoundDrop.ppm`)을 캡처로 본다.
 
 | ID | 결정 | 버린 안 | 상태 |

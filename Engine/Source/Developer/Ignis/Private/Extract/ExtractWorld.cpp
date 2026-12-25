@@ -707,6 +707,13 @@ Result<void> CollectActor(ExtractState& state, const LevelScope& scope, ObjectHa
         return Result<void>::Success();
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 끌어 놓기의 미리보기는 레벨의 것이 아니다(RocksStrata 42.10절 6).
+    if (state.world.IsEditorPreviewActor(actor)) {
+        return Result<void>::Success();
+    }
+#endif
+
     components.Clear();
     auto listed = state.world.With<Actor>(
         actor, [&](Actor& value) noexcept { return components.TryAppend(value.Components()); });

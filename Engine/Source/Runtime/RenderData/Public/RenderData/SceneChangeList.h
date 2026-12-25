@@ -85,7 +85,10 @@ enum RenderInstanceFlagBits : uint32 {
     RenderInstanceCastInsetShadow = 1u << 13,
     // 자기 그림자만 드리운다(UE bSelfShadowOnly). 장면 전체 그림자에서 모두 빠지고, 물체별 그림자를
     // 이 인스턴스만 받는다.
-    RenderInstanceSelfShadowOnly = 1u << 14
+    RenderInstanceSelfShadowOnly = 1u << 14,
+    // 편집 picking이 고르지 않는다(UE bSelectable 거짓 — Renderer 49.5절). hit proxy에서만 빠지고
+    // 다른 pass와 선택 외곽선은 그대로다.
+    RenderInstanceEditorUnpickable = 1u << 15
 };
 
 struct RenderInstanceDesc {

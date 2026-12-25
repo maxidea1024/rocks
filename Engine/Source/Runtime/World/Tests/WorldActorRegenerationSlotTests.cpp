@@ -679,6 +679,31 @@ TEST(ActorRegeneration_EditWorldMixedLists) {
     REQUIRE(world.Shutdown());
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// 편집기가 잠시 보이는 Actor는 다시 만들어도 그 표시와 목록을 잇는다(RocksStrata 42.10절 6).
+TEST(ActorRegeneration_EditWorldKeepsEditorPreview) {
+    SlotWorld env(WorldKind::Editor);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    SpawnParams params;
+    params.editorPreview = true;
+    auto shown = world.SpawnActor<Actor>(params);
+    auto placed = world.SpawnActor<Actor>();
+    REQUIRE(shown && placed);
+    const Guid shownId = world.GetEntityId(shown.Value());
+    const ObjectHandle olds[] = {shown.Value(), placed.Value()};
+    const usize order[] = {0, 1};
+    ObjectHandle fresh[2];
+    REQUIRE(RegenerateSlotBatch(env, olds, order, fresh));
+    CHECK(world.IsEditorPreviewActor(fresh[0]) && !world.IsEditorPreviewActor(fresh[1]));
+    CHECK(world.FindActorByEntityId(shownId) == fresh[0]);
+    Guid listed[MaxSlotActors];
+    REQUIRE(env.ListEntities(true, listed) == 1);
+    CHECK(listed[0] == shownId);
+    REQUIRE(world.Shutdown());
+}
+#endif
+
 // 놓지 않은 자리(32.76절 c6a2-D4): Shutdown이 Error 로그 뒤 장부 칸을 한 번 release하고, 그 뒤
 // 놓기는 아무것도 하지 않는다.
 TEST(ActorRegeneration_ShutdownReleasesOpenSlot) {

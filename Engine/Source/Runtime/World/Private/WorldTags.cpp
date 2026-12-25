@@ -117,6 +117,12 @@ Result<void> World::FindActorsWithTag(rocks::Name tag, Array<ObjectHandle>& out)
             continue;
         }
 
+#if ROCKS_WITH_EDITOR_DATA
+        if (record.editorPreview) {
+            continue;
+        }
+#endif
+
         auto borrowed = objects_.Resolve<Actor>(Access(), record.handle);
         if (!borrowed) {
             continue;

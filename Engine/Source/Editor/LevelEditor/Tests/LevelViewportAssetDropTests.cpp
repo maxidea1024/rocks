@@ -1,6 +1,7 @@
 #include "../Private/Outliner/OutlinerActions.h"
 #include "../Private/Viewport/LevelViewportAssetDrop.h"
 #include "../Private/Viewport/LevelViewportDropLocation.h"
+#include "../Private/Viewport/LevelViewportDropPreview.h"
 #include "../Private/Viewport/LevelViewportFocus.h"
 
 #include <Base/Compiler.h>
@@ -34,7 +35,9 @@
 // 레벨 viewport 에셋 끌어 놓기 시험이다(Docs/Design/RocksStrata 42.10절 8): 자리(원근 가운데와
 // 가장자리, 직교, 닿은 것 없음, 투영할 수 없는 view), 판정과 까닭 글, 놓기(결과 도착, 카메라를
 // 움직인 뒤 온 결과, 거부, 한 번 잃음과 두 번 잃음, 받아들여지지 않은 프레임 뒤 다시 싣기, 레벨이
-// 바뀜, 클릭 번호, 여러 에셋, 장면 없음, 기다리는 사이 종류가 빠짐).
+// 바뀜, 클릭 번호, 여러 에셋, 장면 없음, 기다리는 사이 종류가 빠짐). 끄는 동안의 미리보기(따라
+// 옮기기, 물음이 하나씩, 잃음과 거부, 놓기가 끝날 때까지 남음, 만들지 못함, 문서가 그대로임)도
+// 본다.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -52,6 +55,7 @@ using editor::EditorViewportProjection;
 using editor::EditorViewportType;
 using editor::LevelViewportAssetDrop;
 using editor::LevelViewportDropLocation;
+using editor::LevelViewportDropPreview;
 using editor::OutlinerActions;
 using editor::OutlinerEditTarget;
 using editor::WorldCommands;
@@ -95,11 +99,7 @@ struct DropFixture {
     DropFixture() noexcept
         : types(allocator), modules(types, allocator), documents(allocator),
           commands(allocator, documents), structure(allocator, documents),
-          kinds(allocator, nullptr),
-          drop(allocator, {.kinds = &kinds,
-                           .tryout = &tryout,
-                           .target = Delegate<OutlinerEditTarget()>::CreateLambda(
-                               [this]() noexcept { return Target(); })}) {
+          kinds(allocator, nullptr), drop(allocator, DropArgs()), preview(allocator, DropArgs()) {
         registered =
             RegisterWorldTypes(modules).IsOk() && RegisterWorldIntegrationTypes(modules).IsOk();
         WorldDesc desc;
@@ -127,6 +127,13 @@ struct DropFixture {
         document.Reset();
         world.Reset();
         CHECK(modules.Unregister().IsOk());
+    }
+
+    editor::LevelViewportAssetDropArgs DropArgs() noexcept {
+        return {.kinds = &kinds,
+                .tryout = &tryout,
+                .target = Delegate<OutlinerEditTarget()>::CreateLambda(
+                    [this]() noexcept { return Target(); })};
     }
 
     bool Start() noexcept {
@@ -203,6 +210,52 @@ struct DropFixture {
         return drop.ApplyResult(result);
     }
 
+    // 미리보기의 다음 물음을 싣고 받아들인다(물을 것이 없으면 0).
+    uint64 AskPreview(IntVec2 pixel) noexcept {
+        Array<render::EditorPickRequest> out(allocator);
+        CHECK(preview.Collect(camera, DropViewSize, out));
+        CHECK(out.Size() <= 1);
+        if (out.Size() != 1) {
+            return 0;
+        }
+
+        CHECK(out[0].point == pixel);
+        preview.NoteDrawn();
+        return out[0].request;
+    }
+
+    bool AnswerPreview(uint64 request, bool hit = true,
+                       render::EditorPickStatus status = render::EditorPickStatus::Ok) noexcept {
+        render::EditorPickResult result(allocator);
+        result.request = request;
+        result.status = status;
+        result.depthValid = hit;
+        result.sceneDepth = DropDepth;
+        return preview.ApplyResult(result);
+    }
+
+    // index번 미리보기 Actor다(없으면 null).
+    ObjectHandle PreviewActor(usize index = 0) noexcept {
+        return index < preview.Entities().Size()
+                   ? world->FindActorByEntityId(preview.Entities()[index])
+                   : ObjectHandle();
+    }
+
+    Vec3d PreviewLocation(usize index = 0) noexcept {
+        auto root = world->With<Actor>(PreviewActor(index),
+                                       [](Actor& value) noexcept { return value.RootComponent(); });
+        auto at = world->With<SceneComponent>(
+            root ? root.Value() : ObjectHandle(),
+            [](SceneComponent& value) noexcept { return value.WorldLocation(); });
+        return at ? at.Value() : Vec3d(-1.0e9, 0.0, 0.0);
+    }
+
+    usize ListedActors() noexcept {
+        usize count = 0;
+        world->ForEachActor([&count](ObjectHandle) noexcept { ++count; });
+        return count;
+    }
+
     usize Records() const noexcept {
         return document->History().UndoCount();
     }
@@ -253,6 +306,7 @@ struct DropFixture {
     DropTryout tryout;
     EditorViewportCamera camera;
     LevelViewportAssetDrop drop;
+    LevelViewportDropPreview preview;
     bool registered = false;
     bool started = false;
     bool open = false;
@@ -301,7 +355,8 @@ TEST(LevelViewportDropLocation_ProjectsThePixel) {
                 LevelViewportDropLocation(camera, DropViewSize, pixel, Optional<float>());
             const Vec3d away = miss - camera.ViewLocation();
             if (perspective) {
-                CHECK(math::Abs(away.Length() - editor::LevelViewportPlacementDistance) <= 1.0e-6);
+                CHECK(math::Abs(away.Length() - editor::LevelViewportBackgroundDropDistance) <=
+                      1.0e-6);
             } else {
                 CHECK(math::Abs(Dot(away, forward)) <= 1.0e-6);
             }
@@ -502,6 +557,202 @@ TEST(LevelViewportAssetDrop_PlacesManyAtOnce) {
     CHECK(fixture.MeshOf(selected[0]) == CubeAsset);
     CHECK(fixture.MeshOf(selected[1]) == BallAsset);
     CHECK(fixture.Records() == 1);
+}
+
+// 첫 답이 오기 전에는 보이지 않고, 온 뒤에는 커서를 따라 옮긴다. 물음은 하나씩이고 기다리는 동안은
+// 마지막 자리만 기억한다. 문서·선택·Actor 목록은 그대로다.
+TEST(LevelViewportDropPreview_FollowsTheCursor) {
+    constexpr IntVec2 Skipped(100, 50);
+    constexpr IntVec2 Next(200, 300);
+    DropFixture fixture;
+    REQUIRE(fixture.Start());
+    const usize listed = fixture.ListedActors();
+    const uint64 revision = fixture.document->Revision();
+    SharedPtr<AssetDragOperation> drag = fixture.CubeDrag();
+    CHECK(!fixture.preview.HasPending());
+    fixture.preview.Follow(*drag, DropPixel);
+    CHECK(fixture.preview.HasPending());
+    const uint64 first = fixture.AskPreview(DropPixel);
+    REQUIRE(first >= LevelViewportDropPreview::FirstRequest &&
+            first < LevelViewportAssetDrop::FirstRequest);
+    CHECK(fixture.preview.Entities().IsEmpty());
+
+    fixture.preview.Follow(*drag, Skipped);
+    CHECK(fixture.AskPreview(Skipped) == 0);
+    fixture.preview.Follow(*drag, Next);
+    CHECK(fixture.AskPreview(Next) == 0);
+    // 클릭과 놓기의 번호는 이쪽 것이 아니다.
+    CHECK(!fixture.AnswerPreview(1));
+    CHECK(!fixture.AnswerPreview(LevelViewportAssetDrop::FirstRequest));
+
+    CHECK(fixture.AnswerPreview(first));
+    REQUIRE(fixture.preview.Entities().Size() == 1);
+    const ObjectHandle actor = fixture.PreviewActor();
+    CHECK(fixture.world->IsEditorPreviewActor(actor));
+    CHECK(!fixture.world->IsActorCollisionEnabled(actor));
+    CHECK(fixture.MeshOf(actor) == CubeAsset);
+    CHECK(Near(fixture.PreviewLocation(), HitAt(fixture.camera)));
+
+    // 기억한 마지막 자리를 묻는다. 같은 Actor를 옮긴다.
+    CHECK(fixture.preview.HasPending());
+    const uint64 second = fixture.AskPreview(Next);
+    REQUIRE(second != 0 && second != first);
+    CHECK(fixture.AnswerPreview(second, false));
+    CHECK(fixture.PreviewActor() == actor);
+    CHECK(Near(fixture.PreviewLocation(),
+               LevelViewportDropLocation(fixture.camera, DropViewSize, Next, Optional<float>())));
+
+    // 그대로면 더 묻지 않고, 카메라가 움직이면 다시 묻는다.
+    CHECK(!fixture.preview.HasPending());
+    CHECK(fixture.AskPreview(Next) == 0);
+    fixture.camera.perspective.location = Vec3d(9000.0, 0.0, 0.0);
+    CHECK(fixture.AnswerPreview(fixture.AskPreview(Next)));
+    CHECK(Near(
+        fixture.PreviewLocation(),
+        LevelViewportDropLocation(fixture.camera, DropViewSize, Next, Optional<float>(DropDepth))));
+
+    CHECK(fixture.ListedActors() == listed);
+    CHECK(fixture.document->Revision() == revision && fixture.Records() == 0);
+    CHECK(fixture.document->Selection().Count() == 0);
+    fixture.preview.End();
+    CHECK(fixture.preview.Entities().IsEmpty() && !fixture.preview.HasPending());
+    CHECK(!fixture.world->HasActor(actor) || fixture.world->IsPendingDestroy(actor));
+}
+
+TEST(LevelViewportDropPreview_AsksAgainWhenAnswersFail) {
+    DropFixture fixture;
+    REQUIRE(fixture.Start());
+    SharedPtr<AssetDragOperation> drag = fixture.CubeDrag();
+    fixture.preview.Follow(*drag, DropPixel);
+
+    // 받아들여지지 않은 프레임의 물음은 다시 싣는다.
+    Array<render::EditorPickRequest> dropped(fixture.allocator);
+    REQUIRE(fixture.preview.Collect(fixture.camera, DropViewSize, dropped));
+    REQUIRE(dropped.Size() == 1);
+    fixture.preview.ReleaseLoaded();
+    // 아직 보내지 않은 것은 잃은 답의 것이 아니다.
+    fixture.preview.OnResultLost();
+    const uint64 lost = fixture.AskPreview(DropPixel);
+    REQUIRE(lost != 0 && lost != dropped[0].request);
+    fixture.preview.OnResultLost();
+    CHECK(fixture.preview.HasPending());
+    const uint64 again = fixture.AskPreview(DropPixel);
+    REQUIRE(again != 0 && again != lost);
+    // 잃은 줄 알았던 답이 늦게 와도 쓰지 않는다.
+    CHECK(fixture.AnswerPreview(lost));
+    CHECK(fixture.preview.Entities().IsEmpty());
+
+    // 거부는 닿은 것이 없는 자리다.
+    CHECK(fixture.AnswerPreview(again, true, render::EditorPickStatus::Rejected));
+    REQUIRE(fixture.preview.Entities().Size() == 1);
+    CHECK(Near(fixture.PreviewLocation(), MissAt(fixture.camera)));
+    fixture.preview.End();
+}
+
+// 놓으면 세워 두고, 놓기가 끝난 뒤 End로 지운다. 새 끌기는 세워 둔 것을 지우고 시작한다. World가
+// 닫힌 뒤에는 잊기만 한다.
+TEST(LevelViewportDropPreview_StaysUntilTheDropEnds) {
+    constexpr IntVec2 Next(200, 300);
+    DropFixture fixture;
+    REQUIRE(fixture.Start());
+    SharedPtr<AssetDragOperation> drag = fixture.CubeDrag();
+    // 따라가는 것이 없으면 세울 것도 없다.
+    fixture.preview.Hold();
+    CHECK(!fixture.preview.IsHeld());
+
+    fixture.preview.Follow(*drag, DropPixel);
+    REQUIRE(fixture.AnswerPreview(fixture.AskPreview(DropPixel)));
+    const ObjectHandle held = fixture.PreviewActor();
+    fixture.preview.Follow(*drag, Next);
+    const uint64 late = fixture.AskPreview(Next);
+    fixture.preview.Hold();
+    CHECK(fixture.preview.IsHeld() && !fixture.preview.HasPending());
+    CHECK(fixture.AnswerPreview(late));
+    CHECK(fixture.PreviewActor() == held);
+    CHECK(Near(fixture.PreviewLocation(), HitAt(fixture.camera)));
+
+    REQUIRE(fixture.drop.Drop(*drag, DropPixel));
+    CHECK(fixture.Apply(fixture.Send()));
+    CHECK(Near(fixture.SelectedLocation(), HitAt(fixture.camera)));
+    REQUIRE(fixture.document->Selection().Count() == 1);
+    CHECK(!fixture.document->Selection().Contains(held));
+    // 미리보기에는 label이 없고, 놓은 Actor는 번호가 붙지 않은 에셋 이름을 얻는다.
+    const auto labelIs = [&fixture](ObjectHandle actor, StringView wanted) noexcept {
+        auto same = fixture.world->With<Actor>(
+            actor, [wanted](Actor& value) noexcept { return value.Label() == wanted; });
+        return same && same.Value();
+    };
+    CHECK(labelIs(held, ""));
+    CHECK(labelIs(fixture.document->Selection().Elements()[0], "Cube"));
+
+    fixture.preview.Follow(*drag, DropPixel);
+    CHECK(!fixture.preview.IsHeld() && fixture.preview.Entities().IsEmpty());
+    REQUIRE(fixture.AnswerPreview(fixture.AskPreview(DropPixel)));
+    const ObjectHandle fresh = fixture.PreviewActor();
+    CHECK(!fresh.IsNull() && fresh != held);
+    fixture.preview.Forget();
+    CHECK(fixture.preview.Entities().IsEmpty() && !fixture.preview.HasPending());
+    CHECK(fixture.world->HasActor(fresh));
+}
+
+// 나갔다는 알림 없이 다른 것을 끌고 오면 앞의 것을 지우고 새로 만든다.
+TEST(LevelViewportDropPreview_RestartsForOtherAssets) {
+    DropFixture fixture;
+    REQUIRE(fixture.Start());
+    fixture.preview.Follow(*fixture.CubeDrag(), DropPixel);
+    REQUIRE(fixture.AnswerPreview(fixture.AskPreview(DropPixel)));
+    const ObjectHandle cube = fixture.PreviewActor();
+    // 같은 내용의 다른 끌기는 이어 간다.
+    fixture.preview.Follow(*fixture.CubeDrag(), DropPixel);
+    CHECK(fixture.PreviewActor() == cube);
+
+    const AssetDragItem ball[] = {
+        {.path = "/Game/Meshes/Ball", .asset = BallAsset, .type = PlaceableType()}};
+    fixture.preview.Follow(*fixture.Drag(ball), DropPixel);
+    CHECK(fixture.preview.Entities().IsEmpty());
+    CHECK(!fixture.world->HasActor(cube) || fixture.world->IsPendingDestroy(cube));
+    REQUIRE(fixture.AnswerPreview(fixture.AskPreview(DropPixel)));
+    CHECK(fixture.MeshOf(fixture.PreviewActor()) == BallAsset);
+    fixture.preview.End();
+}
+
+// 하나라도 만들지 못하면 아무것도 남기지 않고, 나갔다 들어올 때까지 다시 하지 않는다.
+TEST(LevelViewportDropPreview_KeepsNothingAfterAFailure) {
+    DropFixture fixture;
+    REQUIRE(fixture.Start());
+    const AssetDragItem pair[] = {
+        {.path = "/Game/Meshes/Cube", .asset = CubeAsset, .type = PlaceableType()},
+        {.path = "/Game/Meshes/Ball", .asset = BallAsset, .type = PlaceableType()}};
+    SharedPtr<AssetDragOperation> both = fixture.Drag(pair);
+    fixture.preview.Follow(*both, DropPixel);
+    REQUIRE(fixture.AnswerPreview(fixture.AskPreview(DropPixel)));
+    REQUIRE(fixture.preview.Entities().Size() == 2);
+    CHECK(fixture.MeshOf(fixture.PreviewActor(0)) == CubeAsset);
+    CHECK(fixture.MeshOf(fixture.PreviewActor(1)) == BallAsset);
+    CHECK(Near(fixture.PreviewLocation(0), fixture.PreviewLocation(1)));
+    fixture.preview.End();
+
+    const AssetDragItem mixed[] = {
+        {.path = "/Game/Meshes/Cube", .asset = CubeAsset, .type = PlaceableType()},
+        {.path = "/Game/Materials/Paint", .asset = BallAsset, .type = OtherType()}};
+    SharedPtr<AssetDragOperation> broken = fixture.Drag(mixed);
+    fixture.preview.Follow(*broken, DropPixel);
+    REQUIRE(fixture.AnswerPreview(fixture.AskPreview(DropPixel)));
+    CHECK(fixture.preview.Entities().IsEmpty() && !fixture.preview.HasPending());
+    fixture.preview.Follow(*broken, IntVec2(1, 1));
+    CHECK(fixture.AskPreview(IntVec2(1, 1)) == 0);
+    usize shown = 0;
+    fixture.world->ForEachActorWithPreviews([&](ObjectHandle actor) noexcept {
+        shown +=
+            fixture.world->IsEditorPreviewActor(actor) && !fixture.world->IsPendingDestroy(actor)
+                ? 1
+                : 0;
+    });
+    CHECK(shown == 0);
+
+    fixture.preview.End();
+    fixture.preview.Follow(*fixture.CubeDrag(), DropPixel);
+    CHECK(fixture.AskPreview(DropPixel) != 0);
 }
 
 } // namespace level_viewport_asset_drop_tests_file

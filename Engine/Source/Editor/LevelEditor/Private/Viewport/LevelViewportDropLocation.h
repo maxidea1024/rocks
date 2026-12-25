@@ -11,7 +11,8 @@ namespace rocks::editor {
 // FActorPositioning::TraceWorldForPosition). camera와 viewSize는 depth를 잰 프레임의 것이다.
 //
 // - depth가 있으면 그 픽셀에 그려진 것의 자리다. 앞 방향 거리(EditorPickResult::sceneDepth)다.
-// - depth가 없으면 닿은 것이 없다. 원근은 커서 광선 쪽으로 LevelViewportPlacementDistance, 직교는
+// - depth가 없으면 닿은 것이 없다. 원근은 커서 광선 쪽으로 LevelViewportBackgroundDropDistance,
+// 직교는
 //   카메라 위치를 지나는 view 평면 위다.
 // - viewSize가 비었거나 카메라 값이 유한하지 않으면 투영할 수 없어 화면 가운데
 //   자리(LevelViewportPlacementLocation)다.

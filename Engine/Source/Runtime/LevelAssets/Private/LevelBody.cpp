@@ -99,10 +99,6 @@ Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, Type
 
         const Span<const ObjectHandle> actors = value.Value()->Actors();
         const Span<const ObjectHandle> spawned = value.Value()->SpawnedActors();
-        if (value.Value()->IsAdopted() && !spawned.IsEmpty() && references == nullptr) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
         const Span<const LevelExpandedReference> rows =
             references != nullptr ? references->View() : value.Value()->ExpandedReferences();
         if (auto reserved = own.TryReserve(actors.Size() + spawned.Size() + rows.Size());
@@ -142,6 +138,18 @@ Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, Type
             auto pointer = owner.Value().Get();
             if (!pointer) {
                 return Result<void>::Failure(pointer.Error());
+            }
+
+#if ROCKS_WITH_EDITOR_DATA
+            // 끌어 놓기의 미리보기는 레벨의 것이 아니다(RocksStrata 42.10절 6).
+            if (pointer.Value()->IsEditorPreview()) {
+                continue;
+            }
+#endif
+
+            // 편입한 레벨에 펼친 Actor가 있으면 그것을 가리키는 참조 행이 있어야 한다.
+            if (value.Value()->IsAdopted() && references == nullptr) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
             (void)own.TryPushBack(pointer.Value()->GetEntityGuid());

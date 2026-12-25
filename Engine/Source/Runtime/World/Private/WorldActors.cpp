@@ -57,6 +57,16 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
         return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    if (params.editorPreview && Kind() != WorldKind::Editor) {
+        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool editorPreview = params.editorPreview;
+#else
+    constexpr bool editorPreview = false;
+#endif
+
     for (const ObjectHandle target : {params.owner, params.instigator}) {
         if (target.IsNull()) {
             continue;
@@ -106,10 +116,10 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     // 게임 실행 중 생성은 Runtime 출처이고(선언 subobject는 ClassSubobject 그대로) Level의 실행 중
     // 생성 목록(spawnedActors — Transient, 레벨 저장 밖)에 넣는다(Docs/Design/Prefab 14.4절·D15).
     // 재생성은 옛 Actor의 목록·출처를 잇는다(placement — ScriptRuntime 32장 32.75절 c6a-D1).
-    const bool runtime =
-        placement != nullptr
-            ? placement->spawnedList
-            : CreatesRuntimeObjects() || (params.spawnedDuringPlay && RunsGameplayHooks());
+    const bool runtime = placement != nullptr
+                             ? placement->spawnedList
+                             : editorPreview || CreatesRuntimeObjects() ||
+                                   (params.spawnedDuringPlay && RunsGameplayHooks());
     const ObjectOrigin origin = placement != nullptr ? placement->origin
                                 : runtime            ? ObjectOrigin::Runtime
                                                      : ObjectOrigin::Default;
@@ -183,10 +193,11 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
 
     // 클래스 Tick 기본값(EI3b1d)은 공개 직후, 호출자와 hook 앞에 쓴다 — 지연 Spawn 중 호출자 변경과
     // OnAwake가 이긴다.
-    auto attached = With<Actor>(handle, [this, level, entityGuid, handle](Actor& actor) noexcept {
+    auto attached = With<Actor>(handle, [&](Actor& actor) noexcept {
         actor.world_ = this;
         actor.level_ = level;
         actor.entityGuid_ = entityGuid;
+        actor.editorPreview_ = editorPreview;
         ApplyExternalTickDefaults(actor, handle, actor.tickSettings_);
     });
     if (!attached) {
@@ -256,6 +267,9 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     record.clustered = clustered;
     record.levelPosition = levelPosition;
     record.spawnedList = runtime;
+#if ROCKS_WITH_EDITOR_DATA
+    record.editorPreview = editorPreview;
+#endif
     record.hasSpawnTransform = params.hasTransform;
     record.spawnTransform = params.transform;
     record.spawnReplacesRoot = params.replacesRootTransform;
@@ -1405,6 +1419,11 @@ bool World::IsActorHiddenInGame(ObjectHandle actor) const noexcept {
 bool World::IsActorTemporarilyHiddenInEditor(ObjectHandle actor) const noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     return record != nullptr && record->temporarilyHiddenInEditor;
+}
+
+bool World::IsEditorPreviewActor(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr && record->editorPreview;
 }
 #endif
 

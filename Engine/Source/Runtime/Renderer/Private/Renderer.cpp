@@ -2178,11 +2178,11 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
     }
 
     // 반투명 section은 view가 허용할 때만이다(UE bAllowTranslucentPrimitivesInHitProxy — 49.4절).
-    const auto append = [&](Span<const uint32> rows, MeshPass pass,
-                            Array<InstanceBatch>& out) noexcept -> Result<void> {
-        auto appended = AppendInstanceBatches(scene, gpuScene, rows, pass, maxInstanceIndices_,
-                                              *allocator_, instanceIndices_, out, false,
-                                              &instanceCandidates_, InstanceCandidateUnculledGroup);
+    const auto append = [&](Span<const uint32> rows, MeshPass pass, Array<InstanceBatch>& out,
+                            uint32 hiddenFlags = 0) noexcept -> Result<void> {
+        auto appended = AppendInstanceBatches(
+            scene, gpuScene, rows, pass, maxInstanceIndices_, *allocator_, instanceIndices_, out,
+            false, &instanceCandidates_, InstanceCandidateUnculledGroup, nullptr, hiddenFlags);
         if (!appended) {
             return Result<void>::Failure(appended.Error());
         }
@@ -2191,15 +2191,15 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
         return Result<void>::Success();
     };
     if (result.editorHitProxy) {
-        if (auto opaque =
-                append(result.visibleRows.View(), MeshPass::HitProxy, result.hitProxyBatches);
+        if (auto opaque = append(result.visibleRows.View(), MeshPass::HitProxy,
+                                 result.hitProxyBatches, RenderInstanceEditorUnpickable);
             !opaque) {
             return opaque;
         }
 
         if (result.view.editorAllowSelectTranslucent) {
             if (auto translucent = append(result.visibleRows.View(), MeshPass::HitProxyTranslucent,
-                                          result.hitProxyBatches);
+                                          result.hitProxyBatches, RenderInstanceEditorUnpickable);
                 !translucent) {
                 return translucent;
             }

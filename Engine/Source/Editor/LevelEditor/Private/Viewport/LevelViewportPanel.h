@@ -2,6 +2,7 @@
 
 #include "LevelSelectionOutline.h"
 #include "LevelViewportAssetDrop.h"
+#include "LevelViewportDropPreview.h"
 #include "LevelViewportPicking.h"
 #include "LevelViewportToolbarContext.h"
 
@@ -198,6 +199,11 @@ public:
         return assetDrop_;
     }
 
+    // 끄는 동안의 미리보기다(42.10절 6 — 시험·self-check).
+    LevelViewportDropPreview& DropPreview() noexcept {
+        return dropPreview_;
+    }
+
     // 셸 self-check다(37.12절 10 — 툴바 묶음·명령 실행·안내 글). 실패마다 Error 뒤 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
@@ -247,6 +253,12 @@ private:
     // viewport 클릭·사각형을 picking 대기열에 넣는다(42.9절 2·3 — 실패는 Warning).
     void RequestClickPick(const EditorViewportClick& click) noexcept;
     void RequestMarqueePick(const EditorViewportMarquee& marquee) noexcept;
+    // 끌어 놓기와 미리보기가 쓰는 셸 재료다.
+    LevelViewportAssetDropArgs MakeDropArgs() noexcept;
+    // 미리보기를 지우고, 보이던 것이 있었으면 다시 그린다.
+    void EndDropPreview() noexcept;
+    // 놓기가 끝났으면 세워 둔 미리보기를 지운다(42.10절 6).
+    void SettleDropPreview() noexcept;
     // 장면 프레임이 도는 viewport인지다(거짓이면 picking 결과가 오지 않는다).
     bool DrawsScene() const noexcept;
     // picking·외곽선을 지금 레벨에 건다(레벨이 바뀔 때).
@@ -308,6 +320,7 @@ private:
     LevelSelectionOutline outline_;
     // 에셋 끌어 놓기(42.10절)다.
     LevelViewportAssetDrop assetDrop_;
+    LevelViewportDropPreview dropPreview_;
     SharedPtr<ui::Overlay> toolBarHost_;
     SharedPtr<ui::TextLabel> hint_;
     // 조명 알림 글과 그 바탕 상자다.

@@ -194,7 +194,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
     // 장면 없이 Render 상태를 가졌다(정적 메시·광원·안개·대기 — 모든 Render 상태 컴포넌트) — 다시
     // 만들게 표시한다(다음 PreRender, Render 상태가 없는 컴포넌트는 표시가 무동작이다).
     if (world_ != nullptr) {
-        world_->ForEachActor([this](ObjectHandle actor) noexcept {
+        world_->ForEachActorWithPreviews([this](ObjectHandle actor) noexcept {
             ObjectHandle components[RenderSceneRescanComponents];
             auto count = world_->GetComponents(actor, Span<ObjectHandle>(components));
             const usize visible =
@@ -1188,6 +1188,14 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         if (mark == EditorSelectionMark::Subdued) {
             flags |= render::RenderInstanceEditorSubdued;
         }
+
+#if ROCKS_WITH_EDITOR_DATA
+        // 끌어 놓기의 미리보기는 picking에 걸리지 않는다(RocksStrata 42.10절 6 — 걸리면 자기 위로
+        // 거듭 올라온다).
+        if (world_->IsEditorPreviewActor(world_->GetOwningActor(primitive.component))) {
+            flags |= render::RenderInstanceEditorUnpickable;
+        }
+#endif
 
         primitive.markInFlight = mark;
         if (needsAdd) {

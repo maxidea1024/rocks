@@ -1304,8 +1304,10 @@ TEST(LevelViewportPanel_TakesDroppedAssets) {
          .displayName = Text::FromValue("Mesh"),
          .placement = {.actor = ObjectTypeIdOf<StaticMeshActor>(), .rootField = "staticMesh"}});
     REQUIRE(kind);
+    ViewportPanelTryout tryout;
     const LevelViewportPanelArgs args{.views = &scene.views,
                                       .commands = &scene.commands,
+                                      .tryout = &tryout,
                                       .tracker = &scene.tracker,
                                       .kinds = &kinds};
     auto made = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
@@ -1419,13 +1421,69 @@ TEST(LevelViewportPanel_TakesDroppedAssets) {
     CHECK(panel.Picking().AppliedResults() == applied);
     CHECK(selection.Count() == 1);
 
-    // 레벨이 닫히면 기다리던 놓기도 사라진다.
+    // 끄는 동안의 미리보기: 답이 오면 보이고, 놓으면 놓기가 끝날 때까지 남고, 놓지 않고 나가면
+    // 사라진다.
+    LevelViewportDropPreview& preview = panel.DropPreview();
+    const auto show = [&]() noexcept {
+        const bool asked = panel.OnDragOver(event) == ui::DragOverReply::Accept && draw() &&
+                           requests.Size() == 1 &&
+                           requests[0].request >= LevelViewportDropPreview::FirstRequest &&
+                           requests[0].request < LevelViewportAssetDrop::FirstRequest;
+        if (asked) {
+            deliver(requests[0]);
+        }
+
+        return asked && preview.Entities().Size() == 1;
+    };
+    REQUIRE(show());
+    panel.OnDragLeave(event);
+    CHECK(preview.Entities().IsEmpty());
+    REQUIRE(show());
+    event.pointer.position = bounds.Value().max + Vec2(1.0f, 1.0f);
+    CHECK(panel.OnDragOver(event) == ui::DragOverReply::Unhandled);
+    CHECK(preview.Entities().IsEmpty());
+    event.pointer.position = center;
+    // viewport 안에서 판정이 거부로 바뀌어도 사라진다.
+    REQUIRE(show());
+    tryout.inProgress = true;
+    CHECK(panel.OnDragOver(event) == ui::DragOverReply::Reject);
+    CHECK(preview.Entities().IsEmpty());
+    tryout.inProgress = false;
+    REQUIRE(show());
+    const uint64 finished = panel.AssetDrop().FinishedDrops();
+    REQUIRE(panel.OnDrop(event));
+    panel.OnDragLeave(event);
+    CHECK(preview.IsHeld() && preview.Entities().Size() == 1);
+    REQUIRE(draw());
+    REQUIRE(requests.Size() == 1);
+    CHECK(requests[0].request >= LevelViewportAssetDrop::FirstRequest);
+    deliver(requests[0]);
+    CHECK(panel.AssetDrop().FinishedDrops() == finished + 1);
+    CHECK(!preview.IsHeld() && preview.Entities().IsEmpty());
+    CHECK(selection.Count() == 1);
+
+    // 레벨이 닫히면 기다리던 놓기와 세워 둔 미리보기도 사라진다.
+    REQUIRE(show());
     REQUIRE(panel.OnDrop(event));
     CHECK(panel.AssetDrop().HasPending());
     REQUIRE(scene.levels->Close(true));
     CHECK(!panel.AssetDrop().HasPending());
+    CHECK(!preview.IsHeld() && preview.Entities().IsEmpty());
     CHECK(panel.OnDragOver(event) == ui::DragOverReply::Reject);
     CHECK(!panel.OnDrop(event));
+
+    // 보이는 채로 패널이 사라지면 Actor도 지운다.
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    REQUIRE(show());
+    World& world = *scene.levels->GetWorld();
+    const ObjectHandle left = world.FindActorByEntityId(preview.Entities()[0]);
+    REQUIRE(world.IsEditorPreviewActor(left));
+    app.SetRoot({});
+    host.Value().Reset();
+    made.Value().Reset();
+    CHECK(!world.HasActor(left) || world.IsPendingDestroy(left));
+    otherMade.Value().Reset();
+    REQUIRE(scene.levels->Close(true));
 }
 
 } // namespace level_viewport_panel_tests_file

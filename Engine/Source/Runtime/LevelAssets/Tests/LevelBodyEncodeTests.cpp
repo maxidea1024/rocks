@@ -36,13 +36,15 @@ constexpr Guid OtherLevelEntity{0x0e7e0000aa110000ull, 0x77};
 constexpr AssetId MeshAsset{Guid{0x0a55e7000000aa01ull, 0x1}};
 
 struct EncodeWorld {
-    EncodeWorld() noexcept : types(allocator), modules(types, allocator) {
+    explicit EncodeWorld(WorldKind kind = WorldKind::Game) noexcept
+        : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk() &&
                      generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
         WorldDesc desc;
         desc.name = "LevelBodyEncode";
         desc.context = {0x4c4245ull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.kind = kind;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
             world = Move(created.Value());
@@ -275,6 +277,47 @@ TEST(WorldBody_SoftRewriteTable) {
     CHECK(target.Shutdown(target.OwnerAccess()));
     REQUIRE(world.Shutdown());
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 끌어 놓기의 미리보기 Actor는 본문을 바꾸지 않는다(RocksStrata 42.10절 6). 미리보기를 가리키는
+// SoftEntityId는 이 레벨의 것이 아니다.
+TEST(LevelBody_EncodeIgnoresEditorPreviewActor) {
+    EncodeWorld fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto level = world.CreateLevel("Previewed");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto kept = world.SpawnActorDeferred<SaveActor>(params);
+    REQUIRE(kept);
+    const auto encode = [&](LevelBodyEncodeResult& out) noexcept {
+        return EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
+                               level.Value(), LevelSaveConfig::Editor, out);
+    };
+    LevelBodyEncodeResult before(fixture.allocator);
+    REQUIRE(encode(before));
+
+    params.editorPreview = true;
+    auto shown = world.SpawnActorDeferred<SaveActor>(params);
+    REQUIRE(shown);
+    LevelBodyEncodeResult during(fixture.allocator);
+    REQUIRE(encode(during));
+    CHECK(during.actorCount == 1);
+    CHECK(during.bytes.Size() == before.bytes.Size() &&
+          platform::MemoryEquals(during.bytes.Data(), before.bytes.Data(), before.bytes.Size()));
+
+    const Guid shownId = world.GetEntityId(shown.Value());
+    REQUIRE(world.With<SaveActor>(
+        kept.Value(), [&](SaveActor& actor) noexcept { actor.target.entity = shownId; }));
+    LevelBodyEncodeResult linked(fixture.allocator);
+    REQUIRE(encode(linked));
+    REQUIRE(linked.crossLevelEntities.Size() == 1);
+    CHECK(linked.crossLevelEntities[0] == shownId);
+    REQUIRE(world.Shutdown());
+}
+#endif
 
 // 편입(3.3절 5단계 — AdoptLevelBody): 원본 World에서 인코딩한 본문을 다른 World registry로 해석해
 // 생성 허가 문맥으로 Commit하고 편입한다(Actor 둘). 같은 본문을 인스턴스 Guid 없이 다시 편입하면
