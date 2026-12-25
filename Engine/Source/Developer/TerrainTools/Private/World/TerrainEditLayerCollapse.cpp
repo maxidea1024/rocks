@@ -914,6 +914,19 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
                 stack.terrainGuid, operation, "read the terrain patches", patches.Error()));
         }
 
+        Array<IntVec2> keys(TerrainAllocator());
+        for (usize index = 0; index < componentCount; ++index) {
+            if (auto added = keys.TryPushBack(edit.ComponentKey(index)); !added) {
+                return Result<void>::Failure(TerrainLayerOpsFailed(
+                    stack.terrainGuid, operation, "list its components", added.Error()));
+            }
+        }
+
+        if (auto loaded = edit.LoadPatchImages(layerCount, keys.View()); !loaded) {
+            return Result<void>::Failure(TerrainLayerOpsFailed(
+                stack.terrainGuid, operation, "read the terrain patches", loaded.Error()));
+        }
+
         if (auto listed = ListUnloadedPatchLevels(edit, unloadedLevels); !listed) {
             return Result<void>::Failure(TerrainLayerOpsFailed(
                 stack.terrainGuid, operation, "read the terrain patches", listed.Error()));

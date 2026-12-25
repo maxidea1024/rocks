@@ -22,8 +22,8 @@ namespace rocks {
 inline constexpr uint32 TerrainTextureStripTexels = 1u << 20;
 
 // 텍스처 원본의 mip 0을 몇 줄씩 선형으로 풀어 위에서부터 write(Span<const LinearColor>)에 넘긴다.
-// 큰 텍스처도 메모리를 적게 쓴다. 붓 그림과 spline 변조가 함께 쓴다(Docs/Design/Terrain 8.9.4절,
-// 8.12.3절). bulk는 원본 bulk byte 전체다.
+// 큰 텍스처도 메모리를 적게 쓴다. 붓 그림, spline 변조, 패치 텍스처가 함께 쓴다(Docs/Design/Terrain
+// 8.9.4절, 8.12.3절, 15.5절). bulk는 원본 bulk byte 전체다.
 //
 // 사용 예:
 //   const auto keep = [&](Span<const LinearColor> texels) noexcept { ... };

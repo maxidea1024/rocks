@@ -134,7 +134,13 @@ void TerrainEditorPatchBindings::ReportProblems() noexcept {
                 isKnown || (reported.patch == found.patch && reported.problem == found.problem);
         }
 
-        if (!isKnown) {
+        if (!isKnown && !IsTerrainPatchBindingProblem(found.problem)) {
+            Log::Warning(LogTerrainEditor,
+                         "The terrain patch of actor '{Actor}' is only partly applied: {Reason}. "
+                         "Add the layer to the terrain or change the weight patch",
+                         PatchActorName(world_, found.patch).View(),
+                         TerrainPatchProblemReason(found.problem));
+        } else if (!isKnown) {
             Log::Warning(
                 LogTerrainEditor,
                 "The terrain patch of actor '{Actor}' does nothing: {Reason}. Assign it in "
@@ -163,6 +169,12 @@ Result<TerrainEditorPatchBindings::FixSummary> TerrainEditorPatchBindings::FixAl
     Array<Problem> problems(TerrainAllocator());
     if (auto listed = CollectProblems(problems); !listed) {
         return FixResult::Failure(listed.Error());
+    }
+
+    for (usize index = problems.Size(); index > 0; --index) {
+        if (!IsTerrainPatchBindingProblem(problems[index - 1].problem)) {
+            (void)problems.TryRemoveAt(index - 1, 1);
+        }
     }
 
     FixSummary summary;

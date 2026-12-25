@@ -208,6 +208,28 @@ Result<const TerrainPatchSet*> TerrainWorldEdit::PatchesBelow(usize layerCount) 
     return isNeeded ? CollectPatches() : Result<const TerrainPatchSet*>::Success(nullptr);
 }
 
+Result<void> TerrainWorldEdit::LoadPatchImages(usize layerCount,
+                                               Span<const IntVec2> components) const noexcept {
+    auto patches = PatchesBelow(layerCount);
+    if (!patches || patches.Value() == nullptr) {
+        return patches ? Result<void>::Success() : Result<void>::Failure(patches.Error());
+    }
+
+    Array<Guid> layers(TerrainAllocator());
+    for (usize index = 0; index < layerCount && index < layers_.Size(); ++index) {
+        const TerrainEditLayerState& state = layers_[index].state;
+        if (state.storesData || !state.visible) {
+            continue;
+        }
+
+        if (auto added = layers.TryPushBack(state.layerGuid); !added) {
+            return added;
+        }
+    }
+
+    return patches_->LoadImages(layers.View(), components);
+}
+
 Result<const TerrainPatchSet*> TerrainWorldEdit::AppliedPatches() const noexcept {
     bool isNeeded = false;
     for (const TerrainWorldEditLayer& layer : layers_) {
@@ -255,6 +277,25 @@ Result<TerrainEditAccess> TerrainWorldEdit::ReadCombinedHeights(const Guid& laye
     auto patches = PatchesBelow(layerCount);
     if (!patches) {
         return Result<TerrainEditAccess>::Failure(patches.Error());
+    }
+
+    if (patches.Value() != nullptr) {
+        const IntVec2 first = FirstKey(rect, componentSizeQuads_);
+        const IntVec2 last = LastKey(rect, componentSizeQuads_);
+        Array<IntVec2> touched(TerrainAllocator());
+        for (const IntVec2& key : keys_) {
+            if (key.x < first.x || key.y < first.y || key.x > last.x || key.y > last.y) {
+                continue;
+            }
+
+            if (auto added = touched.TryPushBack(key); !added) {
+                return Result<TerrainEditAccess>::Failure(added.Error());
+            }
+        }
+
+        if (auto loaded = LoadPatchImages(layerCount, touched.View()); !loaded) {
+            return Result<TerrainEditAccess>::Failure(loaded.Error());
+        }
     }
 
     return data_.ReadCombinedHeights(layerGuid, rect, out, patches.Value());

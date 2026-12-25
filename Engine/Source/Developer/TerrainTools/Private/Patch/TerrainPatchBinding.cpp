@@ -7,18 +7,22 @@
 #include "../World/TerrainWorldNames.h"
 #include "TerrainPatchChange.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Move.h>
 #include <Core/Optional.h>
+#include <Core/Text/Name.h>
 #include <Object/NativeClass.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/EditLayers/TerrainPatchLayer.generated.h>
 #include <Terrain/Patches/TerrainPatchComponent.generated.h>
+#include <Terrain/Patches/TerrainTexturePatch.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainSettings.h>
 #include <Terrain/World/TerrainInfo.h>
@@ -43,6 +47,8 @@ StringView TerrainPatchProblemReason(TerrainPatchProblem problem) noexcept {
         return "its terrain does not have its edit layer";
     case TerrainPatchProblem::NotPatchLayer:
         return "its edit layer is not a patch layer";
+    case TerrainPatchProblem::PaintLayerMissing:
+        return "one of its weight patches names a paint layer that its terrain does not have";
     case TerrainPatchProblem::None:
         break;
     }
@@ -67,7 +73,47 @@ struct PatchBindingFacts {
     ObjectHandle terrain{};
     Guid editLayer{};
     Vec3d location{};
+    // 텍스처를 고른 weight 패치의 칠 layer 이름이다. 구멍은 뺀다.
+    Array<Name> paintLayers{TerrainAllocator()};
 };
+
+// 값이 있는 weight 패치의 칠 layer 이름을 모은다.
+Result<void> PatchReadPaintLayers(const TerrainPatchComponent& patch, Array<Name>& out) noexcept {
+    const TerrainTexturePatch* const texture = patch.AsTexture();
+    if (texture == nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (const TerrainWeightPatch& weight : texture->WeightPatches()) {
+        if (weight.editVisibility || weight.source == TerrainPatchSourceKind::None ||
+            weight.texture.asset.IsNull()) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(weight.layerName); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 주인이 owner인 지형에 정의 에셋이 있는 칠 layer가 names 모두에 있는지다.
+bool PatchHasPaintLayers(const TerrainWorldSubsystem& subsystem, ObjectHandle owner,
+                         Span<const Name> names) noexcept {
+    for (usize index = 0; index < subsystem.InfoCount(); ++index) {
+        const TerrainInfo& info = subsystem.InfoAt(index);
+        for (usize name = 0; info.Owner() == owner && name < names.Size(); ++name) {
+            const TerrainInfoLayer* const found =
+                names[name].IsNone() ? nullptr : info.FindLayer(names[name]);
+            if (found == nullptr || found->layerInfo.IsNull()) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
 
 // edit layer가 있는 지형이다.
 struct PatchLayerPlace {
@@ -102,7 +148,7 @@ Result<PatchBindingFacts> PatchReadFacts(World& world, const TerrainWorldSubsyst
             }
 
             terrain = Move(ref.Value());
-            return Result<void>::Success();
+            return PatchReadPaintLayers(component, facts.paintLayers);
         });
     if (!read) {
         return FactsResult::Failure(read.Error());
@@ -118,7 +164,7 @@ Result<PatchBindingFacts> PatchReadFacts(World& world, const TerrainWorldSubsyst
         facts.terrain = PatchIsTerrainOwner(subsystem, resolved) ? resolved : ObjectHandle{};
     }
 
-    return FactsResult::Success(facts);
+    return FactsResult::Success(Move(facts));
 }
 
 // 주인 owner의 edit layer마다 visit(GUID, 패치 layer인지)를 부른다. 참을 돌려주면 멈춘다.
@@ -313,9 +359,14 @@ Result<TerrainPatchProblem> TerrainPatchBinding::Check(World& world, ObjectHandl
         return CheckResult::Success(TerrainPatchProblem::OtherTerrain);
     }
 
-    return CheckResult::Success(place.Value().kind == PatchLayerKind::Patch
-                                    ? TerrainPatchProblem::None
-                                    : TerrainPatchProblem::NotPatchLayer);
+    if (place.Value().kind != PatchLayerKind::Patch) {
+        return CheckResult::Success(TerrainPatchProblem::NotPatchLayer);
+    }
+
+    const bool isPainted = !value.isEnabled ||
+                           PatchHasPaintLayers(*subsystem, value.terrain, value.paintLayers.View());
+    return CheckResult::Success(isPainted ? TerrainPatchProblem::None
+                                          : TerrainPatchProblem::PaintLayerMissing);
 }
 
 Result<void> TerrainPatchBinding::Bind(World& world, ObjectHandle patch,

@@ -44,6 +44,10 @@ public:
         Add(value.low);
     }
 
+    void Add(const ContentHash& value) noexcept {
+        hasher_.Update(Span<const uint8>(value.bytes));
+    }
+
     ContentHash Finish() noexcept {
         return hasher_.Finish();
     }

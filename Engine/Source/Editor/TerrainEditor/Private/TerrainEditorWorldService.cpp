@@ -33,8 +33,9 @@ namespace rocks {
 TerrainEditorWorldService::TerrainEditorWorldService(editor::EditorWorldServices& services) noexcept
     : services_(services), paintLayers_(services), collision_(services), holeMaterials_(services),
       layerColors_(services), layerHardness_(services), brushImages_(services),
-      splineModulation_(services), splineMeshes_(services), holeMasks_(services),
-      grassMaterials_(services), grassTypes_(services), entries_(TerrainAllocator()) {
+      splineModulation_(services), patchImages_(services), splineMeshes_(services),
+      holeMasks_(services), grassMaterials_(services), grassTypes_(services),
+      entries_(TerrainAllocator()) {
 }
 
 TerrainEditorWorldService::~TerrainEditorWorldService() {
@@ -235,6 +236,8 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
     // 대체는 하지 않는다(그 레벨 열기가 실패한다).
     // 빼면서 부서지는 처리기가 스스로 뗀다.
     Entry& added = self.entries_[self.entries_.Size() - 1];
+    // Attach와 아래 검사가 패치를 읽는다.
+    self.UsePatchImages(world, true);
     auto attached = added.merge->Attach();
     if (attached) {
         attached = added.holes->Attach();
@@ -244,6 +247,8 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
         if (auto removed = self.entries_.TryPopBack(); !removed) {
             platform::Fatal("A terrain merge processor entry could not be removed");
         }
+
+        self.UsePatchImages(world, false);
 
         return attached;
     }
@@ -279,6 +284,12 @@ void TerrainEditorWorldService::RequestSplineUpdates(World& world) noexcept {
     }
 }
 
+void TerrainEditorWorldService::UsePatchImages(World& world, bool isUsed) noexcept {
+    if (auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->SetPatchImages(isUsed ? &patchImages_ : nullptr);
+    }
+}
+
 void TerrainEditorWorldService::Ended(void* context, World& world) noexcept {
     auto& self = *static_cast<TerrainEditorWorldService*>(context);
     const usize index = self.IndexOf(world);
@@ -300,6 +311,9 @@ void TerrainEditorWorldService::Ended(void* context, World& world) noexcept {
     if (auto removed = self.entries_.TryRemoveAtSwap(index); !removed) {
         platform::Fatal("A terrain merge processor entry could not be removed");
     }
+
+    self.UsePatchImages(world, false);
+    self.patchImages_.Clear();
 }
 
 void TerrainEditorWorldService::Saving(void* context, World& world, AssetId level,
@@ -347,6 +361,8 @@ void TerrainEditorWorldService::PackagesChanged(void* context, World& world,
         RequestSplineUpdates(world);
     }
 
+    // 다음 Tick이 패치를 다시 견준다.
+    self.patchImages_.PackagesChanged();
     if (TerrainEditorMerge* merge = self.Find(world)) {
         merge->ReservePaintLayersChanged(packages);
         merge->ReservePhysicalMaterialsChanged(packages);

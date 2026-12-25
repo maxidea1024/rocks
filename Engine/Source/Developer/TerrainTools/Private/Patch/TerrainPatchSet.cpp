@@ -6,8 +6,9 @@
 #include "../TerrainToolsLog.h"
 #include "../World/TerrainWorldNames.h"
 #include "TerrainPatchStateKey.h"
+#include "TerrainPatchTextureRead.h"
+#include "TerrainPatchVertexRect.h"
 
-#include <ContentHashing/ContentHasher.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
@@ -22,6 +23,8 @@
 #include <Terrain/EditLayers/TerrainPatchLayer.generated.h>
 #include <Terrain/Patches/TerrainCircleHeightPatch.h>
 #include <Terrain/Patches/TerrainPatchComponent.generated.h>
+#include <Terrain/Patches/TerrainPatchImageSource.h>
+#include <Terrain/Patches/TerrainTexturePatch.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/World/TerrainInfo.h>
@@ -34,8 +37,6 @@ namespace rocks {
 
 namespace {
 
-// 정점 번호로 바꿀 수 있는 범위다(칸 계산이 int32를 넘지 않는다).
-constexpr double PatchVertexLimit = 1073741824.0;
 constexpr uint8 PatchFullWeight = 255;
 constexpr AssetId PatchHoleLayers[] = {EngineTerrainHoleLayerId};
 
@@ -68,18 +69,6 @@ ContentHash PatchCircleState(const TerrainPatch& patch, TerrainMergeKind kind) n
     }
 
     return key.Finish();
-}
-
-int32 PatchVertex(double value) noexcept {
-    return static_cast<int32>(math::Clamp(value, -PatchVertexLimit, PatchVertexLimit));
-}
-
-// 중심에서 reach 안의 정점 모두를 덮는 사각형이다.
-TerrainVertexRect PatchRect(const Vec2d& center, double reach) noexcept {
-    return TerrainVertexRect{IntVec2{PatchVertex(math::Floor(center.x - reach)),
-                                     PatchVertex(math::Floor(center.y - reach))},
-                             IntVec2{PatchVertex(math::Ceil(center.x + reach)),
-                                     PatchVertex(math::Ceil(center.y + reach))}};
 }
 
 // 주인의 패치 layer GUID를 모은다.
@@ -122,12 +111,14 @@ Result<void> PatchReadCircle(const TerrainCircleHeightPatch& circle, const Trans
     out.circle.falloff = falloff;
     out.editVisibility = circle.EditsVisibility();
     out.height = TerrainHeightCodec::FromLocalHeight(static_cast<float>(center.z));
-    out.vertices = PatchRect(out.circle.center, out.editVisibility ? radius : radius + falloff);
+    const double reach = out.editVisibility ? radius : radius + falloff;
+    out.vertices = TerrainPatchVertexRect(out.circle.center - Vec2d(reach, reach),
+                                          out.circle.center + Vec2d(reach, reach));
     return Result<void>::Success();
 }
 
 // 패치 하나를 읽는다. 이 지형에 붙은 유효한 패치가 아니면 거짓이다.
-Result<bool> PatchRead(World& world, const TerrainInfo& info, const Transform& frame,
+Result<bool> PatchRead(World& world, const TerrainPatchTextureContext& context,
                        Span<const Guid> layers, const TerrainPatchComponent& patch,
                        TerrainPatch& out) noexcept {
     using ReadResult = Result<bool>;
@@ -154,7 +145,7 @@ Result<bool> PatchRead(World& world, const TerrainInfo& info, const Transform& f
         return ReadResult::Failure(level.Error());
     }
 
-    if (world.Resolve(terrain.Value(), level.Value()) != info.Owner()) {
+    if (world.Resolve(terrain.Value(), level.Value()) != context.info.Owner()) {
         return ReadResult::Success(false);
     }
 
@@ -164,7 +155,8 @@ Result<bool> PatchRead(World& world, const TerrainInfo& info, const Transform& f
     }
 
     const TerrainCircleHeightPatch* const circle = patch.AsCircle();
-    if (circle == nullptr) {
+    const TerrainTexturePatch* const texture = patch.AsTexture();
+    if (circle == nullptr && texture == nullptr) {
         return ReadResult::Success(false);
     }
 
@@ -185,7 +177,11 @@ Result<bool> PatchRead(World& world, const TerrainInfo& info, const Transform& f
 
     out.level = asset.Value();
     out.levelInstance = instance.Value();
-    if (auto read = PatchReadCircle(*circle, frame, out); !read) {
+    if (texture != nullptr) {
+        return ReadTerrainTexturePatch(context, *texture, out);
+    }
+
+    if (auto read = PatchReadCircle(*circle, context.frame, out); !read) {
         return ReadResult::Failure(read.Error());
     }
 
@@ -197,8 +193,8 @@ Result<bool> PatchRead(World& world, const TerrainInfo& info, const Transform& f
 
 } // namespace
 
-TerrainPatchSet::TerrainPatchSet(int32 componentSizeQuads) noexcept
-    : componentSizeQuads_(componentSizeQuads) {
+TerrainPatchSet::TerrainPatchSet(const TerrainInfo& info) noexcept
+    : terrainGuid_(info.TerrainGuid()), componentSizeQuads_(info.ComponentSizeQuads()) {
 }
 
 Result<TerrainPatchSet> TerrainPatchSet::Collect(World& world, const TerrainInfo& info) noexcept {
@@ -208,7 +204,8 @@ Result<TerrainPatchSet> TerrainPatchSet::Collect(World& world, const TerrainInfo
         return CollectResult::Failure(ErrorCode::NotFound);
     }
 
-    TerrainPatchSet set(info.ComponentSizeQuads());
+    TerrainPatchSet set(info);
+    set.images_ = subsystem->PatchImages();
     if (auto read = set.ReadLevels(world); !read) {
         return CollectResult::Failure(read.Error());
     }
@@ -233,11 +230,12 @@ Result<TerrainPatchSet> TerrainPatchSet::Collect(World& world, const TerrainInfo
         return CollectResult::Failure(ErrorCode::InvalidArgument);
     }
 
+    const TerrainPatchTextureContext context{info, *frame, set.images_};
     for (const ObjectHandle handle : subsystem->Patches()) {
         TerrainPatch patch;
         auto read = world.With<TerrainPatchComponent>(
             handle, [&](TerrainPatchComponent& component) noexcept -> Result<bool> {
-                return PatchRead(world, info, *frame, set.layers_.View(), component, patch);
+                return PatchRead(world, context, set.layers_.View(), component, patch);
             });
         // 유한하지 않은 값이다. 이 패치만 빼고 나머지는 병합한다.
         if (!read && read.Error() == ErrorCode::InvalidArgument) {
@@ -261,7 +259,7 @@ Result<TerrainPatchSet> TerrainPatchSet::Collect(World& world, const TerrainInfo
             continue;
         }
 
-        if (auto added = set.patches_.TryPushBack(patch); !added) {
+        if (auto added = set.patches_.TryPushBack(Move(patch)); !added) {
             return CollectResult::Failure(added.Error());
         }
     }
@@ -287,8 +285,12 @@ Result<void> TerrainPatchSet::Touching(const Guid& layer, IntVec2 component,
 }
 
 Span<const AssetId> TerrainPatchSet::PaintLayers(uint32 patch) const noexcept {
-    return patches_[patch].editVisibility ? Span<const AssetId>(PatchHoleLayers)
-                                          : Span<const AssetId>();
+    const TerrainPatch& value = patches_[patch];
+    if (value.texture) {
+        return value.texture->paintLayers.View();
+    }
+
+    return value.editVisibility ? Span<const AssetId>(PatchHoleLayers) : Span<const AssetId>();
 }
 
 Result<void> TerrainPatchSet::FillHeights(uint32 patch, IntVec2 component, Span<uint16> heights,
@@ -298,17 +300,28 @@ Result<void> TerrainPatchSet::FillHeights(uint32 patch, IntVec2 component, Span<
     }
 
     const TerrainPatch& value = patches_[patch];
-    const int32 side = componentSizeQuads_ + 1;
-    const IntVec2 base{component.x * componentSizeQuads_, component.y * componentSizeQuads_};
-    usize vertex = 0;
-    for (int32 y = 0; y < side; ++y) {
-        for (int32 x = 0; x < side; ++x, ++vertex) {
+    if (!value.texture) {
+        ForEachVertex(component, [&](usize vertex, int32 x, int32 y) noexcept {
             heights[vertex] = value.height;
-            alpha[vertex] = TerrainAlphaCodec::Pack(value.circle.AlphaAt(base.x + x, base.y + y),
+            alpha[vertex] = TerrainAlphaCodec::Pack(value.circle.AlphaAt(x, y),
                                                     TerrainAlphaCodec::FlagAlphaBlend);
-        }
+        });
+        return Result<void>::Success();
     }
 
+    const TerrainPatchHeightTexture& texture = *value.texture->height;
+    if (const ErrorCode failure = texture.layer.Failure(); failure != ErrorCode::None) {
+        return Result<void>::Failure(failure);
+    }
+
+    ForEachVertex(component, [&](usize vertex, int32 x, int32 y) noexcept {
+        const double strength = texture.layer.AlphaAt(x, y);
+        // 바꾸지 않는 정점의 텍스처는 읽지 않는다.
+        heights[vertex] =
+            strength > 0.0 ? texture.HeightAt(x, y) : TerrainHeightCodec::DefaultHeight;
+        alpha[vertex] =
+            TerrainAlphaCodec::Pack(static_cast<float>(strength), texture.layer.blendFlags);
+    });
     return Result<void>::Success();
 }
 
@@ -320,22 +333,47 @@ Result<bool> TerrainPatchSet::FillWeights(uint32 patch, const AssetId& paintLaye
     }
 
     const TerrainPatch& value = patches_[patch];
+    if (value.texture) {
+        const TerrainPatchWeightTexture* const texture = value.texture->FindWeight(paintLayer);
+        if (texture == nullptr) {
+            return Result<bool>::Success(false);
+        }
+
+        if (const ErrorCode failure = texture->layer.Failure(); failure != ErrorCode::None) {
+            return Result<bool>::Failure(failure);
+        }
+
+        ForEachVertex(component, [&](usize vertex, int32 x, int32 y) noexcept {
+            const double strength = texture->layer.AlphaAt(x, y);
+            weights[vertex] = strength > 0.0 ? texture->WeightAt(x, y) : uint8{0};
+            alpha[vertex] = TerrainAlphaCodec::Pack(static_cast<float>(strength * layerAlpha),
+                                                    texture->layer.blendFlags);
+        });
+        return Result<bool>::Success(true);
+    }
+
     if (!value.editVisibility || paintLayer != EngineTerrainHoleLayerId) {
         return Result<bool>::Success(false);
     }
 
+    const uint16 full = TerrainAlphaCodec::Pack(layerAlpha, TerrainAlphaCodec::FlagAdditive);
+    ForEachVertex(component, [&](usize vertex, int32 x, int32 y) noexcept {
+        weights[vertex] = value.circle.Contains(x, y) ? PatchFullWeight : 0;
+        alpha[vertex] = full;
+    });
+    return Result<bool>::Success(true);
+}
+
+template <class Fill>
+void TerrainPatchSet::ForEachVertex(IntVec2 component, Fill&& fill) const noexcept {
     const int32 side = componentSizeQuads_ + 1;
     const IntVec2 base{component.x * componentSizeQuads_, component.y * componentSizeQuads_};
-    const uint16 full = TerrainAlphaCodec::Pack(layerAlpha, TerrainAlphaCodec::FlagAdditive);
     usize vertex = 0;
     for (int32 y = 0; y < side; ++y) {
         for (int32 x = 0; x < side; ++x, ++vertex) {
-            weights[vertex] = value.circle.Contains(base.x + x, base.y + y) ? PatchFullWeight : 0;
-            alpha[vertex] = full;
+            fill(vertex, base.x + x, base.y + y);
         }
     }
-
-    return Result<bool>::Success(true);
 }
 
 bool TerrainPatchSet::Touches(const TerrainPatch& patch, IntVec2 component) const noexcept {

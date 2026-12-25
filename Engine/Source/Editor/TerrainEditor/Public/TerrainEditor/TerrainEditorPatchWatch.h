@@ -17,6 +17,7 @@
 namespace rocks {
 
 class TerrainInfo;
+class TerrainPatchSet;
 class TerrainWorldSubsystem;
 class World;
 
@@ -28,8 +29,9 @@ class World;
 //   if (watch.Check()) { ... }  // 처리 지점마다, 예약이 있는지 보기 전
 //   (void)watch.Check(true);    // 저장 전 — 앞서 실패한 지형도 다시 견준다
 //
-// 패치의 번호(TerrainWorldSubsystem::PatchSerial), 로드된 레벨, 지형의 목록과 위치가 앞의 것과
-// 같으면 바로 돌아온다. edit layer 목록의 변화는 보지 않는다: 그 조작과 undo가 병합을 예약한다.
+// 패치의 번호(TerrainWorldSubsystem::PatchSerial), 텍스처의 번호(TerrainPatchImageSource::Serial),
+// 로드된 레벨, 지형의 목록과 위치가 앞의 것과 같으면 바로 돌아온다. edit layer 목록의 변화는 보지
+// 않는다: 그 조작과 undo가 병합을 예약한다.
 //
 // 수명: world를 빌린다. 게임 스레드 전용이다.
 class ROCKS_TERRAINEDITOR_API TerrainEditorPatchWatch final {
@@ -46,8 +48,8 @@ public:
     // 바뀐 것이 있으면 견주고 예약한다. 하나라도 예약했으면 참이다. 예약한 component의 proxy는
     // 재저장 목록에 넣는다. 주인이 없는 지형은 병합할 수 없어 견주지 않는다.
     //
-    // 패치를 읽지 못하거나 예약이 실패하면 Warning이고, 그 지형은 다음에 무엇이 바뀔 때나
-    // retryFailed로 부를 때 다시 견준다.
+    // 패치나 그 텍스처를 읽지 못하거나 예약이 실패하면 Warning이고, 그 지형은 다음에 무엇이 바뀔
+    // 때나 retryFailed로 부를 때 다시 견준다.
     bool Check(bool retryFailed = false) noexcept;
 
 private:
@@ -77,21 +79,30 @@ private:
 
     static Member ReadMember(TerrainWorldSubsystem& subsystem, const TerrainInfo& info) noexcept;
 
+    static uint64 ImageSerial(const TerrainWorldSubsystem& subsystem) noexcept;
+
     // 마지막 Check 뒤로 바뀐 것이 없는지다.
     bool IsSettled(TerrainWorldSubsystem& subsystem) const noexcept;
 
     // 지금의 상태를 기억한다. 실패는 할당 오류다.
     Result<void> Remember(TerrainWorldSubsystem& subsystem) noexcept;
 
+    // 텍스처를 묻지 못한 패치를 unknown에 더한다. 처음 보는 패치만 알린다. 실패는 할당 오류다.
+    Result<void> ReportUnknown(const Guid& terrainGuid, const TerrainPatchSet& patches,
+                               Array<Guid>& unknown) const noexcept;
+
     // 지형의 component를 모두 견준다. 예약했으면 requested를 참으로 한다(실패해도 앞의 예약은
     // 남는다).
     Result<void> CheckTerrain(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
-                              bool& requested) noexcept;
+                              Array<Guid>& unknown, bool& requested) noexcept;
 
     World& world_;
     Array<Member> members_{TerrainAllocator()};
     Array<Level> levels_{TerrainAllocator()};
+    // 텍스처를 묻지 못했다고 알린 패치의 키다.
+    Array<Guid> unknownPatches_{TerrainAllocator()};
     uint64 patchSerial_ = 0;
+    uint64 imageSerial_ = 0;
     bool hasChecked_ = false;
     // 앞의 견주기에서 실패한 지형이 있다.
     bool hasFailed_ = false;

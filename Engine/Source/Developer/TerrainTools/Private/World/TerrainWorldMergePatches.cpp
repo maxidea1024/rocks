@@ -6,8 +6,10 @@
 #include "../TerrainToolsLog.h"
 #include "TerrainWorldMergeState.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
+#include <Core/Math/IntVector.h>
 #include <Object/AssetId.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <TerrainTools/Patch/TerrainPatchSet.h>
@@ -33,6 +35,27 @@ Result<void> TerrainWorldStorePatchRows(TerrainWorldMergeState& state, usize ind
 }
 
 } // namespace
+
+Result<void> TerrainWorldLoadPatchImages(TerrainWorldMergeState& state) noexcept {
+    if (state.patches == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Array<IntVec2> keys(TerrainAllocator());
+    for (usize index = 0; index < state.entries.Size(); ++index) {
+        const TerrainMergeKind requested = state.entries[index].requested;
+        if (!HasTerrainMergeKind(requested, TerrainMergeKind::Heightmap) &&
+            !HasTerrainMergeKind(requested, TerrainMergeKind::Weightmap)) {
+            continue;
+        }
+
+        if (auto added = keys.TryPushBack(state.edit.ComponentKey(index)); !added) {
+            return added;
+        }
+    }
+
+    return state.edit.LoadPatchImages(state.edit.LayerCount(), keys.View());
+}
 
 void TerrainWorldMergeStorePatches(TerrainWorldMergeState& state) noexcept {
     if (state.appliedPatches == nullptr) {

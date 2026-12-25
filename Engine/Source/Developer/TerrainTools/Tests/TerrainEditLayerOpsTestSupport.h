@@ -423,13 +423,14 @@ inline Result<void> OpsSpawnRegion(World& world, usize layerCount, bool painted,
 struct OpsScene {
     explicit OpsScene(usize layerCount = OpsLayerCount, bool painted = false,
                       bool withRegion = false, bool withNames = true,
-                      rocks::config::ConfigContext* settings = nullptr) noexcept
+                      rocks::config::ConfigContext* settings = nullptr,
+                      Span<const OpsTargetLayer> targets = {}) noexcept
         : fixture(WorldKind::Editor, true, withNames, settings) {
         if (!fixture.Ready()) {
             return;
         }
 
-        ready = Spawn(layerCount, painted).IsOk() &&
+        ready = Spawn(layerCount, painted, targets).IsOk() &&
                 (!withRegion || SpawnRegion(layerCount, painted).IsOk());
     }
 
@@ -437,10 +438,11 @@ struct OpsScene {
         return OpsSpawnRegion(*fixture.world, layerCount, painted, region, regionComponent);
     }
 
-    Result<void> Spawn(usize layerCount, bool painted) noexcept {
+    Result<void> Spawn(usize layerCount, bool painted,
+                       Span<const OpsTargetLayer> targets = {}) noexcept {
         OpsSpawned spawned;
         Result<void> made =
-            OpsSpawnTerrain(*fixture.world, fixture.names, layerCount, painted, {}, spawned);
+            OpsSpawnTerrain(*fixture.world, fixture.names, layerCount, painted, targets, spawned);
         owner = spawned.owner;
         component = spawned.component;
         for (usize index = 0; index < OpsLayerCount; ++index) {

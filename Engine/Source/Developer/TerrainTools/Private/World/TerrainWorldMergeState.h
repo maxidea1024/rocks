@@ -122,6 +122,9 @@ void TerrainWorldMergeAllocations(TerrainWorldMergeState& state,
                                   TerrainPaintLayerSource& paintLayers) noexcept;
 void TerrainWorldMergeCollision(TerrainWorldMergeState& state,
                                 TerrainCollisionSource& collision) noexcept;
+// 예약된 component에 닿는 패치의 텍스처를 푼다(높이와 weight를 병합하기 전에 부른다). 실패는 할당
+// 오류다. 텍스처를 읽지 못한 것은 그 패치를 쓰는 component의 병합이 실패로 알린다.
+Result<void> TerrainWorldLoadPatchImages(TerrainWorldMergeState& state) noexcept;
 // 병합한 component에 적용한 패치를 적는다(모든 단계 뒤에 부른다).
 void TerrainWorldMergeStorePatches(TerrainWorldMergeState& state) noexcept;
 // 새 높이와 다른 줄을 저장한 그룹 이웃의 병합을 예약한다.

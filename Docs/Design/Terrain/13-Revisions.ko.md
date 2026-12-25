@@ -392,3 +392,9 @@
   - 유한하지 않은 패치는 그것만 뺀다. 부모의 scale이 0이어도 처음 붙이기를 마친다.
   - `terrain.forget_missing_patches`가 레벨을 저장할 것으로 표시한다(`MarkModifiedTerrainProxies`). 패치 감시는 레벨 에셋의 id도 본다.
   - 여러 레벨 편집을 들일 때 정할 것을 15.7절에 적었다.
+- 개정 251(2026-12-25): 15.5절, 15.7절, 15.8절, TN15b 구현(미빌드).
+  - `TerrainTexturePatch`와 그 값 타입, `TerrainPatchImageSource`, 에디터의 `TerrainEditorPatchImages`.
+  - `ReadTerrainTexturePatch`가 패치를 정점 공간의 값으로 굳히고, `TerrainPatchSet::LoadImages`가 닿는 패치의 텍스처만 푼다. 병합, 합성 읽기, Collapse All이 `TerrainWorldEdit::LoadPatchImages`로 부른다.
+  - 텍스처의 크기를 묻지 못하면 사각형이 가장 넓은 해상도(2)로 보고 그 자리의 병합을 실패로 둔다.
+  - 텍스처를 묻지 못한 패치는 저장된 행 그대로로 본다. 처음부터 읽지 못한 패치는 행이 없으므로 예약도 없고, 감시의 Warning만 남는다.
+  - 새 문제 `PaintLayerMissing`: 지형에 없는 칠 layer 이름을 알리기만 한다.

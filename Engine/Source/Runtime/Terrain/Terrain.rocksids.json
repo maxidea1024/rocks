@@ -528,6 +528,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainPatchAlphaSettings::channel",
+      "id": "f1095706a9494137b082a7b05488b7cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPatchAlphaSettings::source",
+      "id": "acfce3169bea43f2897841a01520e5d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPatchAlphaSettings::texture",
+      "id": "64955151a9b648538a999539b1a1c410",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPatchAlphaSettings::transform",
+      "id": "c6818c7562a74f728720d70c25dee60b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainPatchComponent::editLayer_",
       "id": "a364cea2e3a4458592c5f73454584c5c",
       "aliases": [],
@@ -535,15 +563,15 @@
     },
     {
       "kind": "field",
-      "name": "rocks::TerrainPatchComponent::patchEnabled_",
-      "id": "ab0bb14292ea450b9400266875e7d0b4",
+      "name": "rocks::TerrainPatchComponent::isPlaced_",
+      "id": "36bdd38ad102425794dcc1ed97753480",
       "aliases": [],
       "retired": false
     },
     {
       "kind": "field",
-      "name": "rocks::TerrainPatchComponent::isPlaced_",
-      "id": "36bdd38ad102425794dcc1ed97753480",
+      "name": "rocks::TerrainPatchComponent::patchEnabled_",
+      "id": "ab0bb14292ea450b9400266875e7d0b4",
       "aliases": [],
       "retired": false
     },
@@ -565,6 +593,41 @@
       "kind": "field",
       "name": "rocks::TerrainPatchComponent::terrain_",
       "id": "7a3cf402fa7d40bf8eb92e8eebfce05d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPatchTextureTransform::offset",
+      "id": "86e9b97a58ea4e14929888a90e0a76d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPatchTextureTransform::rotation",
+      "id": "15ae427585334058824f4b91a0f74c32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPatchTextureTransform::scale",
+      "id": "90c6e79ce1bf442f89f94243ed016fdf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPatchTextureTransform::useWorldPosition",
+      "id": "2ef61ffe1fde4ccfbbd7281a40651828",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPatchTextureTransform::useWorldUnitTiling",
+      "id": "b2c9d6df7ffa4385a7cf59885caf86c1",
       "aliases": [],
       "retired": false
     },
@@ -1501,6 +1564,195 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainTexturePatch::applyComponentZScale_",
+      "id": "bacb2b5c83bd4885a306e2f0eea90f21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::blendMode_",
+      "id": "f8d85c249bc84545a7b1d2a0ed2e08d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::falloffMode_",
+      "id": "a99ce7915e7844bea788c06d3ac6360e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::falloff_",
+      "id": "cb7d3397ab75468e8e7c7e3426cb56d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::heightAlpha_",
+      "id": "7a4efc8050c647c59126258f04f837f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::heightChannel_",
+      "id": "838747eefa3b43fb90da49f992fd753c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::heightEncoding_",
+      "id": "5bba2adb6642438885ad52c293d70e9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::heightSource_",
+      "id": "34168c7a472f4e0a98c411839489b98b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::heightTexture_",
+      "id": "10d0797cf442448288bc012b328ff88b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::heightTransform_",
+      "id": "c100537060eb418ca34f730691a2ec6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::unscaledCoverage_",
+      "id": "211ac64df49c4bde9955117ffa42db91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::weightAlpha_",
+      "id": "15d78d07c4114426b84ba27e8c6eccd9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::weightBlendMode_",
+      "id": "f2459ec3e5e64621ae02b588c1c135fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::weightPatches_",
+      "id": "b9c59c9451c74c8d8d76454ec217fa68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::worldSpaceScale_",
+      "id": "61138b4828864abd945e022188ce34c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::zeroHeightMeaning_",
+      "id": "9f04da31c0c24faab8cdcd91a99da6e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::zeroInEncoding_",
+      "id": "caad2a7c8a2e4a96aa7518319b36da61",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainWeightPatch::alpha",
+      "id": "2c501863667e4169a74bef50a71360fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainWeightPatch::blendMode",
+      "id": "cb5a1210e5784539b8176844ec35e41e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainWeightPatch::channel",
+      "id": "8c78fde0f8354697940f828a648cc284",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainWeightPatch::editVisibility",
+      "id": "6d900f036c7b4aab9e4bedca15953814",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainWeightPatch::layerName",
+      "id": "a257ccbe3f8244f4a3a9f90e6a54813f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainWeightPatch::overrideAlpha",
+      "id": "71f501bef576450cadf6931b76fd4dbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainWeightPatch::overrideBlendMode",
+      "id": "451ec256169c4100af237197eeae6c35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainWeightPatch::source",
+      "id": "b8986223c60a4b0888cdf40748a9f9c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainWeightPatch::texture",
+      "id": "0eda1435c97e4203961d40a12d1bc9ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainWeightPatch::transform",
+      "id": "89900de0808645d1bd3610e17534c458",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainWeightmapAllocation::channel",
       "id": "681e78e378e44316a20447eb8394eb85",
       "aliases": [],
@@ -1648,8 +1900,43 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TerrainPatchAlphaSettings",
+      "id": "edb71a5c6f1c4a169b4d161585f9d94e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPatchAlphaSourceKind",
+      "id": "da7ac871e8cf4d09b1a0d70446dc90cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPatchBlendMode",
+      "id": "5dab664981ae4d15ba9797f6aecd9a70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TerrainPatchComponent",
       "id": "0002a1bc31fd49a8b616d56d7020d20a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPatchFalloffMode",
+      "id": "2724d01850d9477dac32d3b9ac6ca461",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPatchHeightEncoding",
+      "id": "ad9d18662793416eb60f3bf772ce345d",
       "aliases": [],
       "retired": false
     },
@@ -1664,6 +1951,34 @@
       "kind": "type",
       "name": "rocks::TerrainPatchPriorityInitialization",
       "id": "7463d3bc1b6b44e0a1b266d793dfe897",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPatchSourceKind",
+      "id": "253159f2fa4d45bd857684d6f9bc8ddf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPatchTextureChannel",
+      "id": "74f1b8de6445451e95257662a621a278",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPatchTextureTransform",
+      "id": "66842aae72c9413585fb4a4d0ebb09d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPatchZeroHeight",
+      "id": "66a2deab67d8440b9c93e5e2fa5c2b09",
       "aliases": [],
       "retired": false
     },
@@ -1804,6 +2119,20 @@
       "kind": "type",
       "name": "rocks::TerrainTargetLayerSettings",
       "id": "18b85de0611d459a8a1b404ab828e39c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainTexturePatch",
+      "id": "0e22c355649e419cbbdf570523a4745e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainWeightPatch",
+      "id": "d13aefbe5f1148e09b308bc22a6c297c",
       "aliases": [],
       "retired": false
     },

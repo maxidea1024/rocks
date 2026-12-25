@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Core/Error.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Move.h>
 #include <TerrainTools/Patch/TerrainPatchSet.h>
@@ -53,6 +54,19 @@ bool TakePatchStates(TerrainMergeKind merged, const TerrainAppliedPatch& source,
     }
 
     return cleared;
+}
+
+// 텍스처를 묻지 못해 patch의 상태를 모르는 종류는 wanted에 적힌 상태 row를 그대로 둔다. 텍스처가
+// 잠깐 없다고 레벨을 여는 것만으로 다시 병합하지 않는다.
+void KeepUnknownPatchStates(const TerrainPatch& patch, const TerrainAppliedPatch* row,
+                            TerrainAppliedPatch& wanted) noexcept {
+    if (patch.heightFailure != ErrorCode::None) {
+        wanted.heightState = row != nullptr ? row->heightState : ContentHash{};
+    }
+
+    if (patch.weightFailure != ErrorCode::None) {
+        wanted.weightState = row != nullptr ? row->weightState : ContentHash{};
+    }
 }
 
 // 행에 상태가 있는 종류다. 비었으면 높이다: 행을 지우려면 병합이 한 번 돌아야 한다.
@@ -125,8 +139,9 @@ TerrainMergeKind TerrainPatchSet::CompareRows(IntVec2 component, ObjectHandle co
             continue;
         }
 
-        const TerrainAppliedPatch wanted = MakeRow(patch, componentLevel);
+        TerrainAppliedPatch wanted = MakeRow(patch, componentLevel);
         const TerrainAppliedPatch* const row = FindAppliedPatch(rows, wanted);
+        KeepUnknownPatchStates(patch, row, wanted);
         const TerrainMergeKind different =
             DifferentPatchKinds(wanted, row != nullptr ? *row : TerrainAppliedPatch{});
         // 빠졌던 패치가 돌아왔다. 상태가 같아도 병합해야 빠졌다는 마커가 지워진다.
@@ -154,8 +169,9 @@ Result<void> TerrainPatchSet::UpdateRows(IntVec2 component, ObjectHandle compone
             continue;
         }
 
-        const TerrainAppliedPatch wanted = MakeRow(patch, componentLevel);
+        TerrainAppliedPatch wanted = MakeRow(patch, componentLevel);
         const TerrainAppliedPatch* const row = FindAppliedPatch(rows.View(), wanted);
+        KeepUnknownPatchStates(patch, row, wanted);
         TerrainAppliedPatch next = row != nullptr ? *row : TerrainAppliedPatch{};
         next.key = wanted.key;
         next.layer = wanted.layer;

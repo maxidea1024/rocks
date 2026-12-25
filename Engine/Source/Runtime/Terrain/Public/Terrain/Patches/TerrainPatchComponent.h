@@ -13,6 +13,7 @@
 namespace rocks {
 
 class TerrainCircleHeightPatch;
+class TerrainTexturePatch;
 
 // 붙은 Actor의 자리에서 지형을 바꾸는 컴포넌트의 기반이다(Docs/Design/Terrain 15.4절 — UE
 // ULandscapePatchComponent). 지형의 패치 layer(TerrainPatchLayer)에 붙고, 병합할 때 그 layer의 다른
@@ -83,6 +84,11 @@ public:
 
     // 원 패치면 자기 자신이다. 병합이 종류를 가른다.
     virtual const TerrainCircleHeightPatch* AsCircle() const noexcept {
+        return nullptr;
+    }
+
+    // 텍스처 패치면 자기 자신이다.
+    virtual const TerrainTexturePatch* AsTexture() const noexcept {
         return nullptr;
     }
 

@@ -652,6 +652,14 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
         TerrainWorldNotePendingTaken(world, *subsystem, terrainGuid, edit.ComponentAt(index));
     }
 
+    if (auto loaded = TerrainWorldLoadPatchImages(state); !loaded) {
+        // 풀지 못한 텍스처를 쓰는 component만 아래에서 실패하고 예약이 남는다.
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} could not prepare the textures of its patches: {Error}",
+                   terrainGuid, ErrorCodeName(loaded.Error()));
+        state.Fail(loaded.Error());
+    }
+
     TerrainWorldMergeHeights(state);
     TerrainWorldMergeNormals(state);
     TerrainWorldMergeGroupRows(state);

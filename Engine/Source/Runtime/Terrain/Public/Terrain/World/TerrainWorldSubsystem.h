@@ -37,6 +37,7 @@ class TerrainProxy;
 class TerrainRegion;
 #if ROCKS_WITH_EDITOR_DATA
 class TerrainPatchComponent;
+class TerrainPatchImageSource;
 class TerrainSplineMeshesActor;
 #endif
 
@@ -253,6 +254,19 @@ public:
     // 것이 없다.
     uint64 PatchSerial() const noexcept {
         return patchSerial_;
+    }
+
+    // 텍스처 패치에 텍스처의 값을 주는 곳이다(15.5절). null이면 텍스처를 읽는 패치를 병합하지
+    // 못한다. images는 빌리기만 한다: 없애기 전에 null로 바꾼다.
+    //
+    // 사용 예(지형 편집 World 서비스):
+    //   subsystem->SetPatchImages(&patchImages);
+    void SetPatchImages(TerrainPatchImageSource* images) noexcept {
+        patchImages_ = images;
+    }
+
+    TerrainPatchImageSource* PatchImages() const noexcept {
+        return patchImages_;
     }
 
     // 렌더 자료 예약이다(3.10.3절 TN4c — 병합 예약과 따로 둔다). 처리는 TerrainTools
@@ -554,6 +568,7 @@ private:
     Array<ObjectHandle> splineMeshActors_{TerrainAllocator()};
     Array<ObjectHandle> patches_{TerrainAllocator()};
     uint64 patchSerial_ = 0;
+    TerrainPatchImageSource* patchImages_ = nullptr;
     uint64 restoredMergeSerial_ = 0;
     uint64 grassInputSerial_ = 0;
     // 마지막으로 준 병합 번호다(TerrainInfo::MergedRevision).

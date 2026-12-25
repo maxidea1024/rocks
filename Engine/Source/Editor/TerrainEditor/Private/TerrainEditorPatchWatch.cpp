@@ -9,9 +9,11 @@
 #include <Core/Error.h>
 #include <Core/Guid.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Move.h>
 #include <Core/Optional.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
+#include <Terrain/Patches/TerrainPatchImageSource.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
@@ -31,7 +33,9 @@ bool TerrainEditorPatchWatch::Member::operator==(const Member& other) const noex
 void TerrainEditorPatchWatch::Clear() noexcept {
     members_.Clear();
     levels_.Clear();
+    unknownPatches_.Clear();
     patchSerial_ = 0;
+    imageSerial_ = 0;
     hasChecked_ = false;
     hasFailed_ = false;
 }
@@ -71,9 +75,14 @@ TerrainEditorPatchWatch::ReadMember(TerrainWorldSubsystem& subsystem,
     return member;
 }
 
+uint64 TerrainEditorPatchWatch::ImageSerial(const TerrainWorldSubsystem& subsystem) noexcept {
+    const TerrainPatchImageSource* const images = subsystem.PatchImages();
+    return images != nullptr ? images->Serial() : 0;
+}
+
 bool TerrainEditorPatchWatch::IsSettled(TerrainWorldSubsystem& subsystem) const noexcept {
     if (!hasChecked_ || patchSerial_ != subsystem.PatchSerial() ||
-        members_.Size() != subsystem.InfoCount()) {
+        imageSerial_ != ImageSerial(subsystem) || members_.Size() != subsystem.InfoCount()) {
         return false;
     }
 
@@ -109,16 +118,50 @@ Result<void> TerrainEditorPatchWatch::Remember(TerrainWorldSubsystem& subsystem)
         }
     });
     patchSerial_ = subsystem.PatchSerial();
+    imageSerial_ = ImageSerial(subsystem);
     return failure == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(failure);
 }
 
+Result<void> TerrainEditorPatchWatch::ReportUnknown(const Guid& terrainGuid,
+                                                    const TerrainPatchSet& patches,
+                                                    Array<Guid>& unknown) const noexcept {
+    for (usize index = 0; index < patches.PatchCount(); ++index) {
+        const TerrainPatch& patch = patches.PatchAt(index);
+        const ErrorCode failure =
+            patch.heightFailure != ErrorCode::None ? patch.heightFailure : patch.weightFailure;
+        if (failure == ErrorCode::None) {
+            continue;
+        }
+
+        if (auto added = unknown.TryPushBack(patch.key); !added) {
+            return added;
+        }
+
+        // 다른 패치를 끄는 동안 프레임마다 되풀이하지 않는다.
+        if (unknownPatches_.Contains(patch.key)) {
+            continue;
+        }
+
+        Log::Warning(LogTerrainEditor,
+                     "Terrain {Terrain} keeps the last result of terrain patch {Patch}: one of its "
+                     "textures could not be opened: {Error}",
+                     terrainGuid, patch.key, ErrorCodeName(failure));
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> TerrainEditorPatchWatch::CheckTerrain(TerrainWorldSubsystem& subsystem,
-                                                   const Guid& terrainGuid,
+                                                   const Guid& terrainGuid, Array<Guid>& unknown,
                                                    bool& requested) noexcept {
     const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
     auto patches = TerrainPatchSet::Collect(world_, *info);
     if (!patches) {
         return Result<void>::Failure(patches.Error());
+    }
+
+    if (auto reported = ReportUnknown(terrainGuid, patches.Value(), unknown); !reported) {
+        return reported;
     }
 
     Array<ObjectHandle> components(TerrainAllocator());
@@ -181,13 +224,15 @@ bool TerrainEditorPatchWatch::Check(bool retryFailed) noexcept {
     hasFailed_ = false;
     hasChecked_ = Remember(*subsystem).IsOk();
     bool requested = false;
+    Array<Guid> unknown(TerrainAllocator());
     for (usize index = 0; index < subsystem->InfoCount(); ++index) {
         const TerrainInfo& info = subsystem->InfoAt(index);
         if (info.Owner().IsNull()) {
             continue;
         }
 
-        if (auto checked = CheckTerrain(*subsystem, info.TerrainGuid(), requested); !checked) {
+        if (auto checked = CheckTerrain(*subsystem, info.TerrainGuid(), unknown, requested);
+            !checked) {
             hasFailed_ = true;
             Log::Warning(LogTerrainEditor,
                          "Terrain {Terrain} could not be compared with its terrain patches; it "
@@ -197,6 +242,9 @@ bool TerrainEditorPatchWatch::Check(bool retryFailed) noexcept {
         }
     }
 
+    // 다시 읽힌 텍스처가 또 없어지면 다시 알린다.
+    hasFailed_ = hasFailed_ || !unknown.IsEmpty();
+    unknownPatches_ = Move(unknown);
     return requested;
 }
 

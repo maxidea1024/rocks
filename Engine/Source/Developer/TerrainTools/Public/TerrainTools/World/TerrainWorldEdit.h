@@ -130,6 +130,12 @@ public:
     // 포인터는 묶음을 옮기거나 놓을 때까지 유효하다. 실패는 TerrainPatchSet::Collect와 같다.
     Result<const TerrainPatchSet*> PatchesBelow(usize layerCount) const noexcept;
 
+    // 아래에서 layerCount개까지의 layer 가운데 보이는 패치 layer에 붙고 components의 칸에 닿는
+    // 패치의 텍스처를 푼다(TerrainPatchSet::LoadImages). PatchesBelow가 준 값을 읽기 전에 부른다.
+    // 읽지 못한 텍스처는 여기서 실패하지 않는다: 그 패치를 읽을 때 실패한다. 실패는 PatchesBelow의
+    // 오류와 할당 오류다.
+    Result<void> LoadPatchImages(usize layerCount, Span<const IntVec2> components) const noexcept;
+
     // 병합 결과에 적을 패치다(15.7절). 지형에 패치 layer가 있거나(보이지 않아도) 빌린 component에
     // 적힌 패치가 있으면 지형의 패치를, 아니면 null을 준다. 나머지는 PatchesBelow와 같다.
     Result<const TerrainPatchSet*> AppliedPatches() const noexcept;

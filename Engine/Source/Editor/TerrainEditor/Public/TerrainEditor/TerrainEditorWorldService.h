@@ -25,6 +25,7 @@
 #include <TerrainEditor/TerrainEditorLayerColors.h>
 #include <TerrainEditor/TerrainEditorLayerHardness.h>
 #include <TerrainEditor/TerrainEditorPaintLayers.h>
+#include <TerrainEditor/TerrainEditorPatchImages.h>
 #include <TerrainEditor/TerrainEditorSplineMeshes.h>
 #include <TerrainEditor/TerrainEditorSplineModulation.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
@@ -260,6 +261,8 @@ private:
     void ReportMissingPatchLevels(TerrainEditorMerge& merge) noexcept;
     // world의 모든 지형에 spline layer 갱신을 요청한다. 다음 Tick이 처리한다.
     static void RequestSplineUpdates(World& world) noexcept;
+    // world의 텍스처 패치가 이 서비스의 텍스처를 읽게 하거나, 읽지 않게 한다.
+    void UsePatchImages(World& world, bool isUsed) noexcept;
 
     // world 항목의 index다(없으면 Count()).
     usize IndexOf(const World& world) const noexcept;
@@ -272,6 +275,7 @@ private:
     TerrainEditorLayerHardness layerHardness_;
     TerrainEditorBrushImages brushImages_;
     TerrainEditorSplineModulation splineModulation_;
+    TerrainEditorPatchImages patchImages_;
     TerrainEditorSplineMeshes splineMeshes_;
     TerrainEditorHoleMasks holeMasks_;
     TerrainEditorGrassMaterials grassMaterials_;
