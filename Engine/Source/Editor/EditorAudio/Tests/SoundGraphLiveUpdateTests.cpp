@@ -238,7 +238,7 @@ TEST(EditorAudio_SoundGraphLivePinKinds) {
     clip.clipAsset = FixedId(RampId);
     soundgraph::SoundConstantProperties half(sounds.ObjectAllocator());
     half.floatValue = 0.5f;
-    // 직선 표 하나다.
+    // 직선 테이블 하나다.
     REQUIRE(sounds.Make<WaveTableBank>(
         BankPath, BankId, [](ObjectRegistry& objects, ObjectHandle asset, WaveTableBank& bank) {
             return objects.AddElement(objects.OwnerAccess(), asset, bank.entries).IsOk();
@@ -280,6 +280,7 @@ TEST(EditorAudio_SoundGraphLivePinKinds) {
         {PlayerNode, sounds.Intern("Out 0")},
         {Guid{SoundNodeHigh, 7}, sounds.Intern("Out")},
         {Guid{SoundNodeHigh, 8}, sounds.Intern("Value")},
+        {Guid{SoundNodeHigh, 9}, sounds.Intern("Output")},
     };
     player.WatchPins(scene.asset, pins);
     scene.Frames(SettleFrames * 4);
@@ -287,6 +288,8 @@ TEST(EditorAudio_SoundGraphLivePinKinds) {
     CHECK(read(0).hasValue && player.PinAsset(read(0)) == FixedId(RampId));
     CHECK(read(1).number == 0.5 && player.PinAsset(read(1)).IsNull());
     CHECK(read(4).hasValue && player.PinAsset(read(4)) == FixedId(BankId));
+    // 직선이라 넣은 0.5 둘레가 나온다. 테이블을 읽지 못했으면 0이다.
+    CHECK(read(5).number > 0.4 && read(5).number < 0.6);
     const double source = read(2).number;
     CHECK(source > 0.0 && read(3).number == source);
 

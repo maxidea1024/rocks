@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::editor::AudioInspectorUserSettings::hiddenColumns",
+      "id": "2552adf747b04eda955487778c63b881",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::AudioInspectorUserSettings::keepEndedMs",
       "id": "7150bb85d39d451db02923d39c98e190",
       "aliases": [],
@@ -17,8 +24,8 @@
     },
     {
       "kind": "field",
-      "name": "rocks::editor::AudioInspectorUserSettings::toggledColumns",
-      "id": "56b2d03f586541d5858779795ca82106",
+      "name": "rocks::editor::AudioInspectorUserSettings::shownColumns",
+      "id": "72839986f9734d38b460f61055e890ab",
       "aliases": [],
       "retired": false
     },

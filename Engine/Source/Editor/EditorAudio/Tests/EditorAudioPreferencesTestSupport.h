@@ -32,16 +32,23 @@ struct PreferencesConfig {
         : types(allocator), registration(types, allocator), names(allocator),
           objects(allocator, types, {PreferencesRegistryTag, 1}, OptionsOf(names)),
           root(allocator) {
-        config::ConfigContextOptions options;
-        options.mode = config::ConfigMode::Standard;
-        options.projectName = PreferencesProjectName;
         made = root.TryAppendFormat("rocks-editor-audio-preferences-{}",
                                     static_cast<uint64>(platform::CurrentProcessId())) &&
                platform::MakeDirectoryTree(platform::PhysicalFileSystem(), root.View().Data(),
                                            root.View().ByteCount());
-        options.userDataDir = root.View();
         REQUIRE(made && names.Initialize());
         REQUIRE(generated::EditorAudio::RegisterModuleTypes(registration));
+        Reopen();
+    }
+
+    // 문맥을 새로 만들어 저장한 사용자 파일을 다시 읽는다.
+    void Reopen() noexcept {
+        config = nullptr;
+        config::ConfigContextOptions options;
+        options.mode = config::ConfigMode::Standard;
+        options.projectName = PreferencesProjectName;
+        options.userDataDir = root.View();
+        Allocator& allocator = objects.ObjectAllocator();
         auto context =
             UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects, options);
         REQUIRE(context);

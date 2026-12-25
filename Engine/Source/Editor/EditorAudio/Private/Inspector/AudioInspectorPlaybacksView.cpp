@@ -79,6 +79,19 @@ constexpr ColumnLook Columns[] = {{AudioInspectorColumn::Mute, 0.0f},
                                   {AudioInspectorColumn::Component, 1.2f, false}};
 static_assert(sizeof(Columns) / sizeof(Columns[0]) == AudioInspectorColumnCount);
 
+// 헤더의 열 번호가 AudioInspectorColumn 값이다. IsShownAtFirst와 정렬이 기댄다.
+constexpr bool IsInColumnOrder() noexcept {
+    for (usize at = 0; at < AudioInspectorColumnCount; ++at) {
+        if (static_cast<usize>(Columns[at].column) != at) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static_assert(IsInColumnOrder());
+
 constexpr StringView PlaybacksTableName = "Playbacks";
 
 bool IsShownAtFirst(usize column) noexcept {
@@ -316,7 +329,10 @@ Result<void> AudioInspectorPlaybacksView::BuildTable(ui::VerticalStack& stack) n
     list_ = list.Value();
     list_->SetSelectionMode(ui::ListSelectionMode::Multi);
     list_->SetHeaderRow(header_);
-    LinkAudioInspectorColumns(*header_, *list_, store);
+    if (auto linked = LinkAudioInspectorColumns(allocator_, *header_, *list_, store); !linked) {
+        return linked;
+    }
+
     AudioInspectorPlaybacksView* self = this;
     header_->SetOnSort(ui::HeaderRow::SortRequest::CreateLambda(
         [self](usize column, ui::ColumnSortMode mode) noexcept { self->ApplySort(column, mode); }));

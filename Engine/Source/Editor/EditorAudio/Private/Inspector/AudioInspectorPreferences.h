@@ -1,8 +1,10 @@
 #pragma once
 
-#include <Core/Containers/Span.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <EditorAudio/AudioInspectorUserSettings.h>
 #include <EditorAudio/SoundGraphEditorUserSettings.h>
@@ -43,20 +45,24 @@ public:
     // 실패는 로그로 남긴다(값을 받지 못했으면 앞 값 그대로다).
     void SetShowsDecibels(bool shows) noexcept;
 
-    // table의 column이 처음과 다르게 보이거나 숨었는지다.
-    bool IsColumnToggled(StringView table, StringView column) const noexcept;
+    // 사용자가 table의 column을 보이거나 숨겼으면 그 값이다. 바꾼 적이 없으면 비었다.
+    Optional<bool> StoredColumnVisibility(StringView table, StringView column) const noexcept;
 
-    // 처음과 다른 열을 columns로 바꾼다. 다른 테이블의 것은 그대로다. 같으면 저장하지 않으므로 열이
-    // 바뀔 때마다 불러도 된다. 실패는 로그로 남긴다.
+    // 사용자가 column을 보이거나 숨긴 것을 남긴다. 처음(visibleAtFirst)과 같아졌으면 남긴 것을
+    // 지운다. 다른 열과 다른 테이블의 것은 그대로다. 실패는 로그로 남긴다.
     //
     // 사용 예:
-    //   const StringView toggled[] = {"LowPass"};
-    //   preferences.SetToggledColumns("Playbacks", toggled);
-    void SetToggledColumns(StringView table, Span<const StringView> columns) noexcept;
+    //   preferences.SetColumnVisible("Playbacks", "LowPass", true, false);
+    void SetColumnVisible(StringView table, StringView column, bool visible,
+                          bool visibleAtFirst) noexcept;
 
 private:
+    using ColumnList = Array<String> AudioInspectorUserSettings::*;
+
     const AudioInspectorUserSettings* Shared() const noexcept;
-    Result<void> WriteToggledColumns(StringView table, Span<const StringView> columns) noexcept;
+    // list에 entry가 있거나 없게 하고, 바뀌었으면 target에 저장한다.
+    Result<void> KeepColumn(ColumnList list, StringView target, StringView entry,
+                            bool kept) noexcept;
 
     Allocator& allocator_;
     ShellExtensions* extensions_ = nullptr;

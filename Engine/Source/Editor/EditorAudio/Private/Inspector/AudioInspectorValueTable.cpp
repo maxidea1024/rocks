@@ -250,7 +250,10 @@ Result<void> AudioInspectorValueTable::BuildTable() noexcept {
     list_ = list.Value();
     list_->SetSelectionMode(ui::ListSelectionMode::Multi);
     list_->SetHeaderRow(header_);
-    LinkAudioInspectorColumns(*header_, *list_, store);
+    if (auto linked = LinkAudioInspectorColumns(allocator_, *header_, *list_, store); !linked) {
+        return linked;
+    }
+
     AudioInspectorValueTable* self = this;
     header_->SetOnSort(ui::HeaderRow::SortRequest::CreateLambda(
         [self](usize column, ui::ColumnSortMode mode) noexcept { self->SortBy(column, mode); }));

@@ -19,13 +19,17 @@ namespace rocks::editor {
 
 namespace {
 
-// entry("<테이블>.<열>")가 table의 것이면 열 이름이다(아니면 빈 글).
-StringView ColumnOf(StringView entry, StringView table) noexcept {
-    const bool mine = entry.ByteCount() > table.ByteCount() + 1 &&
-                      entry.SliceBytes(0, table.ByteCount()) == table &&
-                      entry.Data()[table.ByteCount()] == '.';
-    return mine ? entry.SliceBytes(table.ByteCount() + 1, entry.ByteCount() - table.ByteCount() - 1)
-                : StringView();
+constexpr StringView HiddenColumnsTarget = "Editor.AudioInspector.hiddenColumns";
+constexpr StringView ShownColumnsTarget = "Editor.AudioInspector.shownColumns";
+
+bool HasColumn(const Array<String>& list, StringView entry) noexcept {
+    for (const String& kept : list) {
+        if (kept.View() == entry) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace
@@ -74,86 +78,88 @@ void AudioInspectorPreferences::SetShowsDecibels(bool shows) noexcept {
                                  shows ? "true" : "false");
 }
 
-bool AudioInspectorPreferences::IsColumnToggled(StringView table,
-                                                StringView column) const noexcept {
-    for (const String& entry : Values().toggledColumns) {
-        if (!column.IsEmpty() && ColumnOf(entry.View(), table) == column) {
-            return true;
-        }
+Optional<bool> AudioInspectorPreferences::StoredColumnVisibility(StringView table,
+                                                                 StringView column) const noexcept {
+    StringBuilder<64> entry(allocator_);
+    if (!entry.TryAppendFormat("{}.{}", table, column)) {
+        return {};
     }
 
-    return false;
+    const AudioInspectorUserSettings& values = Values();
+    if (HasColumn(values.hiddenColumns, entry.View())) {
+        return Optional<bool>(false);
+    }
+
+    return HasColumn(values.shownColumns, entry.View()) ? Optional<bool>(true) : Optional<bool>();
 }
 
-void AudioInspectorPreferences::SetToggledColumns(StringView table,
-                                                  Span<const StringView> columns) noexcept {
-    usize stored = 0;
-    for (const String& entry : Values().toggledColumns) {
-        stored += ColumnOf(entry.View(), table).IsEmpty() ? 0 : 1;
+void AudioInspectorPreferences::SetColumnVisible(StringView table, StringView column, bool visible,
+                                                 bool visibleAtFirst) noexcept {
+    StringBuilder<64> entry(allocator_);
+    Result<void> written = entry.TryAppendFormat("{}.{}", table, column);
+    if (written) {
+        written = KeepColumn(&AudioInspectorUserSettings::hiddenColumns, HiddenColumnsTarget,
+                             entry.View(), !visible && visibleAtFirst);
     }
 
-    bool same = stored == columns.Size();
-    for (const StringView column : columns) {
-        same = same && IsColumnToggled(table, column);
+    if (written) {
+        written = KeepColumn(&AudioInspectorUserSettings::shownColumns, ShownColumnsTarget,
+                             entry.View(), visible && !visibleAtFirst);
     }
 
-    if (same) {
-        return;
-    }
-
-    if (auto written = WriteToggledColumns(table, columns); !written) {
+    if (!written) {
         Log::Error(LogEditorAudio,
-                   "The columns of the Audio Inspector could not be saved ({Error})",
-                   ErrorCodeName(written.Error()));
+                   "Column {Column} of the Audio Inspector table {Table} could not be saved "
+                   "({Error})",
+                   column, table, ErrorCodeName(written.Error()));
     }
 }
 
-Result<void>
-AudioInspectorPreferences::WriteToggledColumns(StringView table,
-                                               Span<const StringView> columns) noexcept {
+Result<void> AudioInspectorPreferences::KeepColumn(ColumnList list, StringView target,
+                                                   StringView entry, bool kept) noexcept {
+    const Array<String>& current = Values().*list;
+    if (HasColumn(current, entry) == kept) {
+        return Result<void>::Success();
+    }
+
     Array<String> next(allocator_);
     const auto add = [&](StringView text) noexcept -> Result<void> {
-        String entry(allocator_);
-        auto assigned = entry.TryAssign(text);
-        return assigned ? next.TryPushBack(Move(entry)) : Move(assigned);
+        String name(allocator_);
+        auto assigned = name.TryAssign(text);
+        return assigned ? next.TryPushBack(Move(name)) : Move(assigned);
     };
-    for (const String& entry : Values().toggledColumns) {
-        if (!ColumnOf(entry.View(), table).IsEmpty()) {
+    for (const String& name : current) {
+        if (name.View() == entry) {
             continue;
         }
 
-        if (auto kept = add(entry.View()); !kept) {
-            return kept;
+        if (auto added = add(name.View()); !added) {
+            return added;
         }
     }
 
-    for (const StringView column : columns) {
-        StringBuilder<64> name(allocator_);
-        auto made = name.TryAppendFormat("{}.{}", table, column);
-        if (made) {
-            made = add(name.View());
-        }
-
-        if (!made) {
-            return made;
+    if (kept) {
+        if (auto added = add(entry); !added) {
+            return added;
         }
     }
 
     if (Shared() == nullptr) {
-        own_.toggledColumns = Move(next);
+        own_.*list = Move(next);
         return Result<void>::Success();
     }
 
     // 목록은 쉼표로 잇는다. 이름에는 쉼표가 없다.
     StringBuilder<> text(allocator_);
-    for (const String& entry : next) {
-        auto joined = text.TryAppendFormat("{}{}", text.IsEmpty() ? "" : ",", entry.View());
+    for (const String& name : next) {
+        auto joined = text.TryAppendFormat("{}{}", text.IsEmpty() ? "" : ",", name.View());
         if (!joined) {
             return joined;
         }
     }
 
-    (void)SaveEditorAudioSetting(*extensions_, "Editor.AudioInspector.toggledColumns", text.View());
+    // 실패는 SaveEditorAudioSetting이 로그로 남긴다.
+    (void)SaveEditorAudioSetting(*extensions_, target, text.View());
     return Result<void>::Success();
 }
 

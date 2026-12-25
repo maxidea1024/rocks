@@ -626,39 +626,44 @@ TEST(EngineAudio_SubtitleKeepsSilentPlayback) {
     REQUIRE(fixture.RunUntilIdle());
 }
 
-// Tryout World도 자막을 보인다. 게임 소리를 꺼도(Editor.Tryout.enableGameSound는 임시 마스터 볼륨을
-// 0으로 한다 — 3.60c.3절) 자막은 제때 뜨고 지며, 세션이 끝나면 다음 세션에 남지 않는다.
-TEST(EngineAudio_SubtitleInTryoutWorld) {
+// 임시 마스터 볼륨이 0이라 아무 소리도 나지 않아도 자막은 제때 뜨고 진다(실제 Tryout 세션은
+// EditorAudio_TryoutSessionShowsSubtitles가 본다). 볼륨을 돌리면 같은 대사가 들린다.
+TEST(EngineAudio_SubtitleWhileMuted) {
     AudioEngine fixture(DeterministicOptions(true));
     REQUIRE(fixture.initialized);
     REQUIRE(fixture.audio->SetTransientMasterVolume(0.0f));
-    {
-        SubtitleWorld scope(fixture, WorldKind::Tryout);
-        REQUIRE(scope.Ready());
-        EventLog log(fixture.allocator);
-        PlayOptions options;
-        options.onEvent = log.Callback(fixture.allocator);
-        REQUIRE(
-            scope.Play(Line(fixture.allocator, {{"Who goes there?"}}, OneSecond / 4), Move(options))
+    SubtitleWorld scope(fixture, WorldKind::Tryout);
+    REQUIRE(scope.Ready());
+    Array<float> chunk(fixture.allocator);
+    REQUIRE(chunk.TryResize(PumpFrames * 2 * StartFrames));
+    const auto peak = [&]() noexcept {
+        fixture.audio->Device()->NullOutput()->CaptureTo(Span<float>(chunk.Data(), chunk.Size()));
+        CHECK(fixture.Frames(StartFrames));
+        return MaxAbs(Span<const float>(chunk.Data(), chunk.Size()));
+    };
+    EventLog log(fixture.allocator);
+    PlayOptions options;
+    options.onEvent = log.Callback(fixture.allocator);
+    REQUIRE(scope.Play(Line(fixture.allocator, {{"Who goes there?"}}, OneSecond / 4), Move(options))
                 .IsValid());
-        REQUIRE(fixture.Frames(StartFrames));
-        CHECK(scope.Shows("Who goes there?"));
-        REQUIRE(fixture.RunUntilIdle());
-        REQUIRE(fixture.Frames(2));
-        CHECK(scope.Shows(nullptr));
-        REQUIRE(!log.events.IsEmpty());
-        CHECK(log.events[log.events.Size() - 1].reason == PlaybackEndReason::NaturalEnd);
+    CHECK(peak() == 0.0f);
+    CHECK(scope.Shows("Who goes there?"));
+    REQUIRE(fixture.RunUntilIdle());
+    REQUIRE(fixture.Frames(2));
+    CHECK(scope.Shows(nullptr));
+    REQUIRE(!log.events.IsEmpty());
+    CHECK(log.events[log.events.Size() - 1].reason == PlaybackEndReason::NaturalEnd);
 
-        REQUIRE(scope.Play(Line(fixture.allocator, {{"Still here"}}, OneSecond, true)).IsValid());
-        REQUIRE(fixture.Frames(StartFrames));
-        CHECK(scope.Shows("Still here"));
-        REQUIRE(fixture.engine.DestroyWorld(scope.world));
-    }
-
-    SubtitleWorld next(fixture, WorldKind::Tryout);
-    REQUIRE(next.Ready());
-    REQUIRE(fixture.Frames(StartFrames));
-    CHECK(next.Shows(nullptr));
+    const PlaybackHandle line =
+        scope.Play(Line(fixture.allocator, {{"Still here"}}, OneSecond, true));
+    REQUIRE(line.IsValid());
+    CHECK(peak() == 0.0f);
+    CHECK(scope.Shows("Still here"));
+    REQUIRE(fixture.audio->SetTransientMasterVolume(1.0f));
+    CHECK(peak() > 0.0f);
+    CHECK(scope.Shows("Still here"));
+    REQUIRE(scope.audio->Stop(line, 0));
+    REQUIRE(fixture.RunUntilIdle());
 }
 
 // voice 상한에 진 대사: 소리는 없어도 자막이 뜨고 제때 끝난다(Started 없이 NaturalEnd). 자막이

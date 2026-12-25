@@ -192,8 +192,11 @@ Result<void> AudioInspectorEventsView::Initialize() noexcept {
 
     header_->SetCanSelectColumns(true);
     list_->SetHeaderRow(header_);
-    LinkAudioInspectorColumns(*header_, *list_, store);
-    built = list_->SetRowHeight(AudioInspectorRowHeight);
+    built = LinkAudioInspectorColumns(allocator_, *header_, *list_, store);
+    if (built) {
+        built = list_->SetRowHeight(AudioInspectorRowHeight);
+    }
+
     if (built) {
         built = stack_->TryAddSlot(header_, {});
     }

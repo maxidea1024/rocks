@@ -35,10 +35,12 @@ struct AudioInspectorColumnStore {
     bool Shows(usize column, StringView id) const noexcept;
 };
 
-// 열이 바뀌면(끌기, 숨기기) 붙은 행이 칸을 다시 놓고, 보일지를 store에 남기게 잇는다. header와
-// list는 같은 화면이 쥐고 preferences는 화면보다 오래 산다.
-void LinkAudioInspectorColumns(ui::HeaderRow& header, ui::ListView& list,
-                               const AudioInspectorColumnStore& store) noexcept;
+// 열이 바뀌면(끌기, 숨기기) 붙은 행이 칸을 다시 놓고, 보이거나 숨긴 열만 store에 남기게 잇는다.
+// 열을 모두 넣은 뒤 부른다. header와 list는 같은 화면이 쥐고 preferences는 화면보다 오래 산다.
+// 오류: 열이 64개를 넘으면 InvalidArgument, 할당 실패 OutOfMemory.
+Result<void> LinkAudioInspectorColumns(Allocator& allocator, ui::HeaderRow& header,
+                                       ui::ListView& list,
+                                       const AudioInspectorColumnStore& store) noexcept;
 
 // 소스의 줄이 바뀐 뒤 보이는 줄을 맞춘다. 스크롤 자리를 그대로 둔다. ListView는 맨 위 항목을 따라
 // 움직이지만, 값으로 정렬한 테이블에서 그러면 화면이 계속 밀린다.

@@ -216,20 +216,22 @@ TEST(EditorAudio_AudioInspectorTables) {
 }
 
 // 헤더에서 바꾼 열은 설정에 남아 다시 연 패널도 그렇게 보인다. 처음대로 되돌리면 남는 것이 없고,
-// 다른 테이블의 것은 그대로다.
+// 모르는 열과 다른 패널이 바꾼 열은 그대로다.
 TEST(EditorAudio_AudioInspectorKeepsColumns) {
     InspectorScene scene("inspector-columns", "inspector-columns-engine");
     REQUIRE(scene.built);
     constexpr auto LowPass = static_cast<usize>(AudioInspectorColumn::LowPass);
     constexpr auto Pitch = static_cast<usize>(AudioInspectorColumn::Pitch);
+    constexpr auto Volume = static_cast<usize>(AudioInspectorColumn::Volume);
     ui::HeaderRow& header = *scene.panel->Playbacks().Header();
     REQUIRE(!header.IsColumnVisible(LowPass) && header.IsColumnVisible(Pitch));
-    const StringView gone[] = {"Gone"};
-    scene.preferences.SetToggledColumns("Buses", gone);
+    const editor::AudioInspectorUserSettings& saved = scene.preferences.Values();
+    scene.preferences.SetColumnVisible("Playbacks", "Gone", false, true);
     REQUIRE(header.SetColumnVisible(LowPass, true) && header.SetColumnVisible(Pitch, false));
-    CHECK(scene.preferences.Values().toggledColumns.Size() == 3);
-    CHECK(scene.preferences.IsColumnToggled("Playbacks", header.ColumnId(LowPass)));
-    CHECK(!scene.preferences.IsColumnToggled("Events", header.ColumnId(LowPass)));
+    CHECK(saved.hiddenColumns.Size() == 2 && saved.shownColumns.Size() == 1);
+    CHECK(scene.preferences.StoredColumnVisibility("Playbacks", header.ColumnId(LowPass)) == true);
+    CHECK(scene.preferences.StoredColumnVisibility("Playbacks", header.ColumnId(Pitch)) == false);
+    CHECK(!scene.preferences.StoredColumnVisibility("Events", header.ColumnId(LowPass)));
 
     auto again = SharedPtr<editor::AudioInspectorPanel>::TryMake(
         scene.allocator, scene.allocator,
@@ -237,16 +239,22 @@ TEST(EditorAudio_AudioInspectorKeepsColumns) {
                                        .preferences = scene.preferences,
                                        .shaper = SharedPtr<ui::TextShaper>(scene.shaper)});
     REQUIRE(again && again.Value()->Initialize());
-    const ui::HeaderRow& reopened = *again.Value()->Playbacks().Header();
+    ui::HeaderRow& reopened = *again.Value()->Playbacks().Header();
     CHECK(reopened.IsColumnVisible(LowPass) && !reopened.IsColumnVisible(Pitch));
-    CHECK(reopened.IsColumnVisible(static_cast<usize>(AudioInspectorColumn::Volume)));
+    CHECK(reopened.IsColumnVisible(Volume));
 
+    // 앞 패널은 뒤 패널이 숨긴 열을 모르지만 되돌리지 않는다. 열이 그대로면 아무것도 쓰지 않는다.
+    REQUIRE(reopened.SetColumnVisible(Volume, false));
+    REQUIRE(header.IsColumnVisible(Volume) && header.SetScrollBarReserve(12.0f));
+    CHECK(saved.hiddenColumns.Size() == 3);
     REQUIRE(header.SetColumnVisible(LowPass, false) && header.SetColumnVisible(Pitch, true));
-    CHECK(scene.preferences.Values().toggledColumns.Size() == 1);
-    CHECK(scene.preferences.IsColumnToggled("Buses", "Gone"));
+    CHECK(saved.shownColumns.IsEmpty() && saved.hiddenColumns.Size() == 2);
+    CHECK(scene.preferences.StoredColumnVisibility("Playbacks", header.ColumnId(Volume)) == false);
+    CHECK(scene.preferences.StoredColumnVisibility("Playbacks", "Gone") == false);
 }
 
-// 설정 문맥이 있으면 바꾼 열을 사용자 파일에 저장한다. 빈 목록도 저장한다.
+// 설정 문맥이 있으면 바꾼 열을 사용자 파일에 저장하고, 새 문맥이 그 파일에서 읽는다. 처음에
+// 보일지가 바뀌어도 사용자가 고른 대로고, 처음과 같아지면 파일에서도 지운다.
 TEST(EditorAudio_AudioInspectorColumnPreferences) {
     SystemAllocator allocator;
     editor_audio_preferences_test::PreferencesConfig fixture(allocator);
@@ -254,17 +262,30 @@ TEST(EditorAudio_AudioInspectorColumnPreferences) {
     extensions.AttachEngineContext({.settings = fixture.config.Get()});
     editor::AudioInspectorPreferences preferences(allocator);
     preferences.Attach(extensions);
-    const StringView playbacks[] = {"LowPass", "Pitch"};
-    const StringView events[] = {"Actor"};
-    preferences.SetToggledColumns("Playbacks", playbacks);
-    preferences.SetToggledColumns("Events", events);
-    CHECK(preferences.Values().toggledColumns.Size() == 3);
+    preferences.SetColumnVisible("Playbacks", "LowPass", true, false);
+    preferences.SetColumnVisible("Playbacks", "Pitch", false, true);
+    preferences.SetColumnVisible("Events", "Actor", false, true);
     CHECK(fixture.IsSaved("\"Playbacks.LowPass\"") && fixture.IsSaved("\"Events.Actor\""));
-    preferences.SetToggledColumns("Playbacks", {});
+
+    extensions.AttachEngineContext({});
+    fixture.Reopen();
+    extensions.AttachEngineContext({.settings = fixture.config.Get()});
+    CHECK(preferences.Values().hiddenColumns.Size() == 2);
+    CHECK(preferences.Values().shownColumns.Size() == 1);
+    CHECK(preferences.StoredColumnVisibility("Playbacks", "LowPass") == true);
+    CHECK(preferences.StoredColumnVisibility("Playbacks", "Pitch") == false);
+
+    // Pitch가 처음에 숨는 열로 바뀐 뒤에 보이게 하면 보임으로 옮겨 적는다.
+    preferences.SetColumnVisible("Playbacks", "Pitch", true, false);
+    CHECK(preferences.StoredColumnVisibility("Playbacks", "Pitch") == true);
+    CHECK(preferences.Values().hiddenColumns.Size() == 1);
+    preferences.SetColumnVisible("Playbacks", "Pitch", false, false);
+    preferences.SetColumnVisible("Playbacks", "LowPass", false, false);
     CHECK(!fixture.IsSaved("\"Playbacks.LowPass\"") && fixture.IsSaved("\"Events.Actor\""));
-    preferences.SetToggledColumns("Events", {});
-    CHECK(preferences.Values().toggledColumns.IsEmpty());
-    CHECK(!fixture.IsSaved("toggledColumns"));
+    preferences.SetColumnVisible("Events", "Actor", true, true);
+    CHECK(preferences.Values().hiddenColumns.IsEmpty());
+    CHECK(preferences.Values().shownColumns.IsEmpty());
+    CHECK(!fixture.IsSaved("hiddenColumns") && !fixture.IsSaved("shownColumns"));
     preferences.Detach();
     extensions.AttachEngineContext({});
 }
