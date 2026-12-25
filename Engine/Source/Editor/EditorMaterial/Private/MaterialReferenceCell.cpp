@@ -22,6 +22,8 @@
 #include <Material/ParameterCollection.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
+#include <Material/ToonProfile.generated.h>
+#include <Material/ToonProfile.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAssetReference.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
@@ -104,6 +106,8 @@ TypeId MaterialReferenceRoleType(MaterialAssetReferenceRole role) noexcept {
         return GeneratedType<SubsurfaceProfile>::Id();
     case MaterialAssetReferenceRole::SparseVolumeTexture:
         return GeneratedType<SparseVolumeTexture>::Id();
+    case MaterialAssetReferenceRole::ToonProfile:
+        return GeneratedType<ToonProfile>::Id();
     }
 
     return TypeId{};
