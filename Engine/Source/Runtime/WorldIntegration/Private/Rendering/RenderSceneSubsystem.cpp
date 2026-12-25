@@ -362,7 +362,7 @@ void RenderSceneSubsystem::RemovePrimitive(RenderPrimitiveId id) noexcept {
         Log::Fatal(LogRenderScene, "A render primitive was removed between BuildFrame and Commit");
     }
 
-    if (primitive->state == PrimitiveState::Live && primitive->addSent) {
+    if (primitive->state == PrimitiveState::Live && primitive->IsDrawn()) {
         primitive->superseded = true;
         HoldInstance(id.slot.index);
         return;
@@ -523,13 +523,13 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
     uint32 predecessor = primitives_[index].predecessor;
     // 아직 보내지 않은 것을 다시 시작하면 옛 인스턴스가 앞 모습이라는 사실은 앞 판정을 따른다.
     const bool lodOnly = reason == RestartReason::LodChanged &&
-                         (primitives_[index].addSent || primitives_[index].canRestorePredecessor);
+                         (primitives_[index].IsDrawn() || primitives_[index].canRestorePredecessor);
     const bool clothReported = primitives_[index].clothInvalidReported;
     const uint32 generation = primitives_[index].generation;
     const ObjectHandle component = primitives_[index].component;
     const RenderMeshKind kind = primitives_[index].kind;
-    if (primitives_[index].addSent) {
-        // 렌더러에 있는 인스턴스를 다른 칸으로 옮긴다(컴포넌트가 쥔 id는 이 칸이다).
+    if (primitives_[index].IsDrawn()) {
+        // 화면에 있는 인스턴스를 다른 칸으로 옮긴다(컴포넌트가 쥔 id는 이 칸이다).
         if (auto moved = AllocatePrimitive(component, kind)) {
             predecessor = moved.Value();
             Primitive& drawn = primitives_[predecessor];
@@ -540,7 +540,7 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
             instancePrimitives_[drawn.instance.slot.index] = predecessor;
         } else {
             // 칸이 없으면 먼저 뺀다(잠깐 비어 보일 뿐이다).
-            if (!removes_.TryPushBack(primitives_[index].instance)) {
+            if (primitives_[index].addSent && !removes_.TryPushBack(primitives_[index].instance)) {
                 // 제거를 잃으면 렌더러에 인스턴스가 남는다 — 계약을 지킬 수 없다.
                 Log::Fatal(LogRenderScene, "Render scene could not queue an instance removal");
             }
@@ -1079,6 +1079,7 @@ void RenderSceneSubsystem::UpdateLighting(uint32 index) noexcept {
 
     (void)freeInstances_.TryPushBack(old.slot.index);
     if (assigned) {
+        primitive.relit = primitive.relit || sent;
         return;
     }
 
@@ -1086,6 +1087,7 @@ void RenderSceneSubsystem::UpdateLighting(uint32 index) noexcept {
     // Prepare가 다시 보내고, 대신할 것을 기다리던 옛것이면 끝낸다.
     primitive.instance = render::RenderInstanceId{};
     primitive.addSent = false;
+    primitive.relit = false;
     if (!primitive.superseded) {
         primitive.state = PrimitiveState::Pending;
         return;
@@ -1534,6 +1536,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
     for (Primitive& primitive : primitives_) {
         if (accepted && primitive.addInFlight) {
             primitive.addSent = true;
+            primitive.relit = false;
             primitive.predecessor = NoPrimitive;
         }
 

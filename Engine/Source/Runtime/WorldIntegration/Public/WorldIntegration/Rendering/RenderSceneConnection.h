@@ -78,8 +78,9 @@ using RenderSceneViewSource = uint32 (*)(void* user, World& world,
 //   MDS-3c)이면 기본 머티리얼의 셰이더 묶음이 렌더 lane 게시에 들어올 때까지도 packet을 만들지
 //   않는다. 공급자가 그 묶음을 Failed·Unknown으로 답하거나 게시 형식 artifact가 없으면 Fatal이다.
 // - 다시 저장한 에셋의 새 판(Docs/Design/RocksStrata 49.4절)은 BuildFrame 시작에서 한꺼번에 바꾼다.
-//   머티리얼은 id를 지키고 materialReplaces로 내용을 바꾸고, SVT는 새 id로 추가한 뒤 옛 id를
-//   지운다. 옛 판의 자원은 그것을 쓰지 않는 packet이 lane에서 끝난 뒤 놓는다.
+//   머티리얼과 라이트맵 atlas는 id를 지키고 materialReplaces·lightmapAtlasReplaces로 내용을 바꾸고,
+//   SVT는 새 id로 추가한 뒤 옛 id를 지운다. 옛 판의 자원은 그것을 쓰지 않는 packet이 lane에서 끝난
+//   뒤 놓는다.
 //
 // 사용 예(호스트 — 게임 lane, 프레임 끝):
 //   connection.Update();                         // 자원 캐시 Update 뒤
@@ -336,7 +337,8 @@ private:
         bool profileFailureReported = false;
         // 머티리얼 SVT 목록 기록 실패를 알렸다(위와 같은 규칙).
         bool sparseVolumeFailureReported = false;
-        // 머티리얼 내용이 바뀌어 렌더러에 다시 보내야 한다(added일 때만 — 받아들여지면 지운다).
+        // 머티리얼이나 라이트맵 atlas의 내용이 바뀌어 렌더러에 다시 보내야 한다(added일 때만 —
+        // 받아들여지면 지운다).
         bool replaceNeeded = false;
         // 이번 BuildFrame에 교체를 실었다.
         bool replaceInFlight = false;
@@ -515,6 +517,8 @@ private:
     void RenewSparseVolumeTextureId(AssetId svt) noexcept;
     // 교체를 기다리는 머티리얼이 있는가다(렌더러가 아직 옛 판을 쓴다).
     bool HasPendingReplaces() const noexcept;
+    // 텍스처가 새 판이 되어 교체를 기다리는 라이트맵 atlas가 있는가다.
+    bool HasPendingAtlasReplaces() const noexcept;
     // 이번 BuildFrame의 추가·교체 마커를 지운다(추가를 실은 월드 packet이 없는 프레임 —
     // Commit(true)가 보내지 않은 추가를 added로 만들지 않게).
     void ClearInFlight() noexcept;

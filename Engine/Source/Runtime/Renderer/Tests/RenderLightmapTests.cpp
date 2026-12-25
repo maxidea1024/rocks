@@ -178,6 +178,31 @@ TEST(RenderLightmapAtlasTable_LifetimeAndUsers) {
     CHECK(atlases.Add(Atlas(2, 4), AtlasDesc()).IsOk());
 }
 
+// 교체는 텍스처만 바꾸고 id·사용자 수·살아 있는 수를 지킨다. 거부하면 행이 그대로다.
+TEST(RenderLightmapAtlasTable_ReplaceKeepsIdAndUsers) {
+    SystemAllocator allocator;
+    render::RenderLightmapAtlasTable atlases(allocator);
+    RenderLightmapAtlasDesc next = AtlasDesc();
+    next.coefficients = render::RenderTextureRef{SlotHandle{7, 2}};
+    next.staticShadow = render::RenderTextureRef{SlotHandle{8, 1}};
+    CHECK(atlases.Replace(Atlas(0), next).Error() == ErrorCode::StaleHandle);
+    REQUIRE(atlases.Add(Atlas(0), AtlasDesc()));
+    atlases.AddUser(Atlas(0));
+    CHECK(atlases.Replace(Atlas(0, 2), next).Error() == ErrorCode::StaleHandle);
+    CHECK(atlases.Replace(Atlas(0), RenderLightmapAtlasDesc{}).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(atlases.Replace(Atlas(0), AtlasDesc(true)).Error() == ErrorCode::InvalidArgument);
+    CHECK(atlases.Find(Atlas(0))->coefficients == AtlasDesc().coefficients);
+
+    REQUIRE(atlases.Replace(Atlas(0), next));
+    CHECK(atlases.Find(Atlas(0))->coefficients == next.coefficients);
+    CHECK(atlases.Find(Atlas(0))->staticShadow == next.staticShadow);
+    CHECK((atlases.UserCount(Atlas(0)) == 1 && atlases.LiveCount() == 1));
+    atlases.RemoveUser(Atlas(0));
+    CHECK(atlases.Remove(Atlas(0)).IsOk());
+    CHECK(atlases.Replace(Atlas(0), next).Error() == ErrorCode::StaleHandle);
+}
+
 // 값이 틀린 추가는 그 추가만 거부하고 atlas 사용자 수를 바꾸지 않는다.
 TEST(RenderScene_LightmapValuesAreChecked) {
     Bench bench;

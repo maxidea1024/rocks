@@ -220,7 +220,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     }
 
     // 23.4절 적용 순서: profile 추가·갱신(32.6.5절) → SVT 추가(48.8절 2) → 머티리얼 추가·교체·갱신
-    // → 라이트맵 atlas·메시 추가 → 장면(인스턴스 제거·추가·변환·플래그·머티리얼 배정) →
+    // → 라이트맵 atlas 추가·교체 → 메시 추가 → 장면(인스턴스 제거·추가·변환·플래그·머티리얼 배정) →
     // 메시·라이트맵 atlas 제거 → 머티리얼 제거
     // → SVT 제거 → profile 제거.
     const uint64 frame = frameNumber;
@@ -263,7 +263,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     // 텍스처 Pending → Ready 등 기다리던 머티리얼을 다시 판정한다(인스턴스 적용 전 — 이번 프레임
     // 항목이 새 판정을 쓴다).
     materials_.RefreshWaiting();
-    if (auto added = AddLightmapAtlases(packet.changes); !added) {
+    if (auto added = AddAndReplaceLightmapAtlases(packet.changes); !added) {
         return added;
     }
 
@@ -598,7 +598,7 @@ void Renderer::RemoveMaterials(const SceneChangeList& changes) noexcept {
     }
 }
 
-Result<void> Renderer::AddLightmapAtlases(const SceneChangeList& changes) noexcept {
+Result<void> Renderer::AddAndReplaceLightmapAtlases(const SceneChangeList& changes) noexcept {
     for (const RenderLightmapAtlasAdd& add : changes.lightmapAtlasAdds) {
         auto added = lightmapAtlases_.Add(add.id, add.desc);
         if (added) {
@@ -612,6 +612,16 @@ Result<void> Renderer::AddLightmapAtlases(const SceneChangeList& changes) noexce
         Log::Error(LogRenderer,
                    "Render lightmap atlas add ignored for atlas {Index}:{Generation}: {Error}",
                    add.id.slot.index, add.id.slot.generation, ErrorCodeName(added.Error()));
+    }
+
+    for (const RenderLightmapAtlasAdd& replace : changes.lightmapAtlasReplaces) {
+        if (auto replaced = lightmapAtlases_.Replace(replace.id, replace.desc); !replaced) {
+            Log::Error(LogRenderer,
+                       "Render lightmap atlas replace ignored for atlas {Index}:{Generation}: "
+                       "{Error}",
+                       replace.id.slot.index, replace.id.slot.generation,
+                       ErrorCodeName(replaced.Error()));
+        }
     }
 
     return Result<void>::Success();

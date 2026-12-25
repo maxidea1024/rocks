@@ -991,7 +991,7 @@ private:
     void RemoveMeshes(const SceneChangeList& changes) noexcept;
     // 라이트맵 atlas 추가(인스턴스 추가 앞)와 제거(인스턴스 제거 뒤)다(30.6.3절). 계약 위반은 그
     // change만 무시한다(Error 로그). 오류: 할당 실패.
-    Result<void> AddLightmapAtlases(const SceneChangeList& changes) noexcept;
+    Result<void> AddAndReplaceLightmapAtlases(const SceneChangeList& changes) noexcept;
     void RemoveLightmapAtlases(const SceneChangeList& changes) noexcept;
     Result<void> AddAndUpdateMaterials(const SceneChangeList& changes) noexcept;
     void RemoveMaterials(const SceneChangeList& changes) noexcept;

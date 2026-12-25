@@ -343,6 +343,9 @@ private:
         RenderSceneInstanceLighting lighting;
         bool addSent = false;
         bool addInFlight = false;
+        // 렌더러에 있던 인스턴스가 구운 조명이 바뀌어 새 id를 받았고 그 추가가 아직 받아들여지지
+        // 않았다(addSent는 거짓). 화면에는 옛 id의 모습이 남아 있다.
+        bool relit = false;
         bool transformDirty = false;
         bool transformInFlight = false;
         // 이전 변환 지우기 요청(ResetSceneVelocity)과 이번 packet에 실은 것이다.
@@ -372,6 +375,11 @@ private:
         EditorSelectionMark markSent = EditorSelectionMark::None;
         EditorSelectionMark markInFlight = EditorSelectionMark::None;
         bool markUpdateInFlight = false;
+
+        // 화면에 보이고 있는가다. 다시 시작하거나 놓을 때 대신할 것이 준비될 때까지 남겨야 한다.
+        bool IsDrawn() const noexcept {
+            return addSent || relit;
+        }
     };
 
     // 광원이 잡는 텍스처 자리다: Primary = 지정 cube(sky·반사 capture — 30.3절 RS7b5a)·rect source

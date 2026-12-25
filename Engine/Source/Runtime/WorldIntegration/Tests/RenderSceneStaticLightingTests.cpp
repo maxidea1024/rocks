@@ -595,12 +595,14 @@ TEST(WorldIntegration_WaitingLodKeepsInstanceLit) {
         LodReadyLater,
         // 라이트맵과 새 LOD가 같은 프레임에 준비된다.
         LodReadyTogether,
+        // 새 LOD를 기다리는 동안 구운 결과가 내려간다.
+        LightingRemoved,
         // 라이트맵을 받은 옛 LOD를 렌더러가 거부한 뒤 그 LOD로 되돌아간다.
         RevertAfterRejection
     };
 
     constexpr Ending Endings[] = {Ending::LodReadyLater, Ending::LodReadyTogether,
-                                  Ending::RevertAfterRejection};
+                                  Ending::LightingRemoved, Ending::RevertAfterRejection};
     for (const Ending ending : Endings) {
         AssetEnv env;
         REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
@@ -664,6 +666,18 @@ TEST(WorldIntegration_WaitingLodKeepsInstanceLit) {
             CHECK(frame.packets[0].changes.removes[0] == lit);
             CHECK(!(frame.packets[0].changes.adds[0].desc.mesh == oldMesh));
             CHECK(!frame.packets[0].changes.adds[0].desc.staticLighting.atlas.IsNull());
+        } else if (ending == Ending::LightingRemoved) {
+            REQUIRE(rig.scene.world->SetLevelLightingData(level, AssetId{}));
+            REQUIRE(rig.Frame(frame));
+            REQUIRE((frame.packets[0].changes.adds.Size() == 1u &&
+                     frame.packets[0].changes.removes.Size() == 1u));
+            CHECK(frame.packets[0].changes.removes[0] == lit);
+            CHECK(frame.packets[0].changes.adds[0].desc.mesh == oldMesh);
+            CHECK(frame.packets[0].changes.adds[0].desc.staticLighting.atlas.IsNull());
+            // 놓인 atlas를 쓰는 인스턴스가 없으므로 다음 packet까지는 지운다.
+            const bool removedNow = frame.packets[0].changes.lightmapAtlasRemoves.Size() == 1u;
+            REQUIRE(rig.Frame(frame));
+            CHECK((removedNow || frame.packets[0].changes.lightmapAtlasRemoves.Size() == 1u));
         } else if (ending == Ending::RevertAfterRejection) {
             REQUIRE(forceLod(0));
             REQUIRE(rig.Frame(frame));
@@ -677,10 +691,124 @@ TEST(WorldIntegration_WaitingLodKeepsInstanceLit) {
         REQUIRE(rig.Frame(frame));
         CHECK((frame.packets[0].changes.adds.IsEmpty() &&
                frame.packets[0].changes.removes.IsEmpty()));
-        CHECK(rig.subsystem->LivePrimitives() == 1u);
-        CHECK(rig.subsystem->PendingPrimitives() == 0u);
+        if (ending != Ending::LightingRemoved) {
+            CHECK(rig.subsystem->LivePrimitives() == 1u);
+            CHECK(rig.subsystem->PendingPrimitives() == 0u);
+        }
+
         REQUIRE(rig.subsystem->AttachConnection(nullptr));
     }
+}
+
+// 라이트맵을 받은 인스턴스의 packet이 거부되고 그사이 LOD가 바뀌어도, 새 LOD가 준비될 때까지 물체가
+// 화면에 남는다.
+TEST(WorldIntegration_RelitInstanceStaysWhileLodLoads) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    LitRenderRig rig(env);
+    REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
+    const AuthoredLevel source = rig.scene.Author(true);
+    const ObjectHandle authored = rig.AuthorStaticMesh(source);
+    REQUIRE(!authored.IsNull());
+    LitSpec spec = SpecOf(LitAId, 1);
+    spec.instanceKey = rig.scene.AuthoredKey(authored);
+    rig.resources.meshDesc.texCoordCount = 1;
+    rig.resources.shareLightmapLods = true;
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    const ObjectHandle level = rig.Play(source, spec, [&](ObjectHandle) noexcept {
+        const ObjectHandle mesh = rig.scene.FindComponent(spec.instanceKey);
+        return SetTestMesh(*rig.scene.world, rig.allocator, mesh, MaterialAsset);
+    });
+    REQUIRE(!level.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+    const render::RenderInstanceId unlit = frame.packets[0].changes.adds[0].id;
+    const render::RenderMeshId oldMesh = frame.packets[0].changes.adds[0].desc.mesh;
+
+    MakeTexturesReady(rig.resources);
+    REQUIRE(rig.Frame(frame, false));
+    REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+    const render::RenderInstanceId lit = frame.packets[0].changes.adds[0].id;
+
+    rig.resources.waitingLod = 1;
+    REQUIRE(IsTrue(rig.scene.world->With<StaticMeshComponent>(
+        rig.scene.FindComponent(spec.instanceKey), [](StaticMeshComponent& component) noexcept {
+            // 1이 LOD 0이다.
+            return component.SetForcedLodModel(2).IsOk();
+        })));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE((frame.packets[0].changes.adds.Size() == 1u &&
+             frame.packets[0].changes.removes.Size() == 1u));
+    CHECK(frame.packets[0].changes.removes[0] == unlit);
+    CHECK(frame.packets[0].changes.adds[0].id == lit);
+    CHECK(frame.packets[0].changes.adds[0].desc.mesh == oldMesh);
+    CHECK(!frame.packets[0].changes.adds[0].desc.staticLighting.atlas.IsNull());
+
+    rig.resources.waitingLod = NumericLimits<uint32>::Max();
+    REQUIRE(rig.Frame(frame));
+    REQUIRE((frame.packets[0].changes.adds.Size() == 1u &&
+             frame.packets[0].changes.removes.Size() == 1u));
+    CHECK(frame.packets[0].changes.removes[0] == lit);
+    CHECK(!(frame.packets[0].changes.adds[0].desc.mesh == oldMesh));
+    CHECK(rig.subsystem->LivePrimitives() == 1u);
+    REQUIRE(rig.subsystem->AttachConnection(nullptr));
+}
+
+// 쓰고 있는 라이트맵 텍스처가 새 판이 되면 atlas는 id를 지키고 텍스처만 바뀐다. 거부되면 다시 싣고,
+// 받아들여지기 전에는 옛 텍스처를 놓지 않는다. 다른 텍스처의 새 판은 atlas를 건드리지 않는다.
+TEST(WorldIntegration_LightmapTextureRefreshReplacesAtlas) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    LitRenderRig rig(env);
+    REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
+    const AuthoredLevel source = rig.scene.Author(true);
+    const ObjectHandle authored = rig.AuthorStaticMesh(source);
+    REQUIRE(!authored.IsNull());
+    LitSpec spec = SpecOf(LitAId, 1);
+    spec.instanceKey = rig.scene.AuthoredKey(authored);
+    rig.resources.meshDesc.texCoordCount = 1;
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    MakeTexturesReady(rig.resources);
+    const ObjectHandle level = rig.Play(source, spec, [&](ObjectHandle) noexcept {
+        const ObjectHandle mesh = rig.scene.FindComponent(spec.instanceKey);
+        return SetTestMesh(*rig.scene.world, rig.allocator, mesh, MaterialAsset);
+    });
+    REQUIRE(!level.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightmapAtlasAdds.Size() == 1u);
+    const render::RenderLightmapAtlasAdd first = frame.packets[0].changes.lightmapAtlasAdds[0];
+
+    rig.resources.listedTextures[0] = MaterialAsset;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightmapAtlasReplaces.IsEmpty());
+    rig.connection->Update();
+    CHECK(rig.resources.released.textures == 1u);
+
+    const AssetId shadow = HighQualityKey().staticShadow;
+    ++rig.resources.Ensure(shadow).textureGeneration;
+    rig.resources.listedTextures[0] = shadow;
+    constexpr bool Accepted[] = {false, true};
+    for (const bool accepted : Accepted) {
+        REQUIRE(rig.Frame(frame, accepted));
+        const render::SceneChangeList& changes = frame.packets[0].changes;
+        REQUIRE(changes.lightmapAtlasReplaces.Size() == 1u);
+        CHECK(render::HasSharedContentChanges(changes));
+        CHECK(changes.lightmapAtlasReplaces[0].id == first.id);
+        const render::RenderLightmapAtlasDesc& desc = changes.lightmapAtlasReplaces[0].desc;
+        CHECK(desc.staticShadow.slot == rig.resources.TextureSlot(shadow));
+        CHECK(!(desc.staticShadow == first.desc.staticShadow));
+        CHECK(desc.coefficients == first.desc.coefficients);
+        CHECK((changes.lightmapAtlasAdds.IsEmpty() && changes.lightmapAtlasRemoves.IsEmpty()));
+        CHECK((changes.adds.IsEmpty() && changes.removes.IsEmpty()));
+        rig.connection->Update();
+        CHECK(rig.resources.released.textures == (accepted ? 2u : 1u));
+    }
+
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightmapAtlasReplaces.IsEmpty());
+    REQUIRE(rig.subsystem->AttachConnection(nullptr));
 }
 
 // 스트리밍 셀의 몫은 그 셀의 인스턴스만 다시 묻게 하고, 들고 날 때 반사 capture를 다시 찍게 하지

@@ -61,6 +61,21 @@ Result<void> RenderLightmapAtlasTable::Add(RenderLightmapAtlasId id,
     return Result<void>::Success();
 }
 
+Result<void> RenderLightmapAtlasTable::Replace(RenderLightmapAtlasId id,
+                                               const RenderLightmapAtlasDesc& desc) noexcept {
+    if (!IsLive(id)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    Row& row = rows_[id.slot.index];
+    if (desc.coefficients.IsNull() || desc.highQuality != row.desc.highQuality) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    row.desc = desc;
+    return Result<void>::Success();
+}
+
 Result<void> RenderLightmapAtlasTable::Remove(RenderLightmapAtlasId id) noexcept {
     if (!IsLive(id)) {
         return Result<void>::Failure(ErrorCode::StaleHandle);

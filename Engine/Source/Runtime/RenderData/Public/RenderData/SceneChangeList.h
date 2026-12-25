@@ -179,8 +179,11 @@ struct SceneChangeList {
     Span<const RenderMaterialAdd> materialReplaces;
     Span<const RenderMaterialUpdate> materialUpdates;
     // 라이트맵 atlas 추가(렌더러 전역 테이블 — Docs/Design/Renderer 30.6.3절)다. 인스턴스 추가
-    // 앞이라 인스턴스가 같은 packet의 새 atlas를 가리킬 수 있다. 값 교체는 없다(제거 + 추가).
+    // 앞이라 인스턴스가 같은 packet의 새 atlas를 가리킬 수 있다.
     Span<const RenderLightmapAtlasAdd> lightmapAtlasAdds;
+    // 살아 있는 atlas의 텍스처를 새 것으로 바꾼다(에디터에서 다시 쿠킹한 텍스처). id와 쓰는
+    // 인스턴스는 그대로고, 품질은 바꿀 수 없다. 추가 다음에 적용한다.
+    Span<const RenderLightmapAtlasAdd> lightmapAtlasReplaces;
     Span<const RenderMeshAdd> meshAdds;
     Span<const RenderInstanceId> removes;
     Span<const RenderInstanceAdd> adds;
@@ -294,18 +297,21 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.heterogeneousVolumeAdds.IsEmpty() ||
         !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
-        !changes.lightmapAtlasAdds.IsEmpty() || !changes.lightmapAtlasRemoves.IsEmpty() ||
-        !changes.sparseVolumeTextureAdds.IsEmpty() || !changes.sparseVolumeTextureRemoves.IsEmpty();
+        !changes.lightmapAtlasAdds.IsEmpty() || !changes.lightmapAtlasReplaces.IsEmpty() ||
+        !changes.lightmapAtlasRemoves.IsEmpty() || !changes.sparseVolumeTextureAdds.IsEmpty() ||
+        !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
            changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull() ||
            changes.releaseEngineDefaultMaterial;
 }
 
-// 이미 있는 전역 값(머티리얼·profile)의 내용을 바꾸는가다. 전역 값은 한 packet에만 실리지만 모든
-// 장면의 그림이 달라질 수 있으므로, 참이면 packet의 장면만이 아니라 모든 장면을 다시 그린다.
+// 이미 있는 전역 값(머티리얼·profile·라이트맵 atlas)의 내용을 바꾸는가다. 전역 값은 한 packet에만
+// 실리지만 모든 장면의 그림이 달라질 수 있으므로, 참이면 packet의 장면만이 아니라 모든 장면을 다시
+// 그린다.
 inline bool HasSharedContentChanges(const SceneChangeList& changes) noexcept {
     return !changes.materialReplaces.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
-           !changes.subsurfaceProfileUpdates.IsEmpty() || !changes.toonProfileUpdates.IsEmpty();
+           !changes.subsurfaceProfileUpdates.IsEmpty() || !changes.toonProfileUpdates.IsEmpty() ||
+           !changes.lightmapAtlasReplaces.IsEmpty();
 }
 
 } // namespace rocks::render
