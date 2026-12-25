@@ -40,11 +40,11 @@
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/Platform.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 
 namespace rocks::ui {
 
 class EditableTextBox;
-class MenuAnchor;
 class MenuBuilder;
 class MenuPanel;
 class TextLabel;
@@ -259,6 +259,24 @@ public:
     bool ContextMenuOpen() const noexcept;
     // 열린 문맥 메뉴 판이다(닫혀 있으면 null — 시험·진단).
     ui::MenuPanel* OpenedContextMenu() const noexcept;
+
+    // 그래프 점 자리에 호스트의 작은 창을 연다(노드를 두 번 누르면 여는 색 선택기 등 — 11.4.7절
+    // GD-V145). 메뉴와 달리 모델이 바뀌어도 닫지 않으므로 열린 채 그래프를 고칠 수 있다. 바깥 누름,
+    // Esc, SetModel, SetGraph, 모델 닫힘과 ClosePopup이 닫는다. 이미 열려 있으면 닫고 연다.
+    // onClosed는 닫힌 뒤 한 번 부른다(캔버스가 부서질 때와 열지 못했을 때는 부르지 않는다). 읽기
+    // 전용 모델에서도 연다. 오류: content 없음 InvalidArgument, 모델·anchor 없음 NotReady, 열기
+    // 오류(Warning 로그).
+    //
+    // 사용 예:
+    //   (void)canvas->OpenPopup(canvas->NodeBounds(node)->max, picker,
+    //                           Delegate<void()>::CreateLambda(
+    //                               [picker]() noexcept { picker->NotifyClosed(); }));
+    Result<void> OpenPopup(Vec2 graphPoint, SharedPtr<ui::Element> content,
+                           Delegate<void()>&& onClosed, uint32 user = 0) noexcept;
+    void ClosePopup() noexcept;
+    bool PopupOpen() const noexcept;
+    // 열린 팝업의 내용이다(닫혀 있으면 null — 시험·진단).
+    ui::Element* OpenedPopup() const noexcept;
 
     // 문맥 메뉴 명령이다(Docs/Design/NodeGraph 11.4.7절 GD-V58·GD-V59 — 메뉴와 호스트·시험이 같이
     // 쓴다). 바뀐 것이 있으면 true(Execute 하나 — undo 하나), 할 것이 없으면 false(로그 없음),
@@ -1286,6 +1304,12 @@ private:
     // 문맥 메뉴를 연다(상태를 두고 anchor를 연다 — 선택 규칙은 부른 쪽).
     Result<void> OpenContextMenuAt(GraphContextMenuKind kind, Guid node, const GraphPinRef& pin,
                                    Vec2 graphPoint, uint32 user) noexcept;
+    // 보이지 않는 메뉴 자리 anchor를 자식으로 만든다(실패는 Error 로그와 null — what은 그 이름).
+    SharedPtr<ui::MenuAnchor> AddMenuAnchor(ui::MenuAnchor::MenuFactory&& factory,
+                                            StringView what) noexcept;
+    // 팝업 anchor factory다(OpenPopup이 둔 내용을 넘긴다).
+    Result<SharedPtr<ui::Element>> TakePopup() noexcept;
+    void OnPopupOpenChanged(bool open) noexcept;
     // 문맥 메뉴 anchor factory다(열 때 모델을 한 번 읽어 항목을 짓는다 — 항목이 없으면 NotFound).
     Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
     Result<void> BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept;
@@ -1788,6 +1812,10 @@ private:
     Array<Text> contextStraightenLabels_;
     // 마지막 메뉴 만들기가 남는 항목 없음으로 끝났는지다(열기의 NotFound 원인 구분).
     bool contextEmpty_ = false;
+    // 호스트 팝업이다: 자리 anchor, 여는 동안만 쥐는 내용, 닫힘 알림.
+    SharedPtr<ui::MenuAnchor> popupAnchor_;
+    SharedPtr<ui::Element> popupContent_;
+    Delegate<void()> popupClosed_;
     Array<Guid> selectionScratch_;
     // 핀 값(NG5e2)이다: 글 칸 clipboard, 읽기 실패를 남긴 핀, 색 bracket을 연 모델(SetModel 뒤에도
     // 그 모델에 닫는다).

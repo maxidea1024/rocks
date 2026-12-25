@@ -396,23 +396,8 @@ bool MaterialNodeActions::CanRun(MaterialNodeAction action) const noexcept {
 
 template <typename Build>
 Result<void> MaterialNodeActions::BuildEdit(Build&& build) const noexcept {
-    const SharedPtr<GraphCanvas> canvas = args_.canvas.Lock();
-    if (!started_ || !canvas || !canvas->Model()) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    nodegraph::GraphIdSource* ids = canvas->Model()->Ids();
-    auto read = canvas->Model()->Read();
-    if (!read || ids == nullptr) {
-        return Result<void>::Failure(!read ? read.Error() : ErrorCode::NotReady);
-    }
-
-    return build(MaterialGraphEditContext{.view = read.Value().View(),
-                                          .layout = read.Value().Layout(),
-                                          .catalog = *args_.catalog,
-                                          .ids = *ids,
-                                          .allocator = allocator_,
-                                          .graph = canvas->Graph()});
+    return started_ ? ReadMaterialGraph(args_.canvas, *args_.catalog, allocator_, build)
+                    : Result<void>::Failure(ErrorCode::NotReady);
 }
 
 template <typename Build>

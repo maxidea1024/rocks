@@ -53,6 +53,7 @@ namespace rocks::editor {
 class EditCommands;
 class EditDocument;
 class EditorAssetSession;
+class EditorNotifications;
 class EditorViewportModuleApi;
 class GraphCanvas;
 class GraphFindResults;
@@ -67,6 +68,7 @@ class MaterialGraphTools;
 class MaterialNodeActions;
 class MaterialNodeAssets;
 class MaterialNodeFavorites;
+class MaterialNodeOpener;
 class MaterialNodePreviewBundles;
 class MaterialNodePreviews;
 class MaterialNodeViewing;
@@ -123,6 +125,8 @@ struct MaterialEditorWindowArgs {
     // 머티리얼 편집기 설정 화면을 여는 함수다(12.5c절 MED58 — 없거나 비면 Settings 항목이 없다).
     // 창보다 오래 산다.
     const MaterialSettingsOpener* openSettings = nullptr;
+    // 노드의 에셋을 열지 못했다는 알림이다(없으면 로그만). 창보다 오래 산다.
+    EditorNotifications* notifications = nullptr;
 };
 
 // 머티리얼 편집기 창 내용이다(Docs/Design/MaterialEditor 5.8절 ME1c1 — UE FMaterialEditor의 탭
@@ -417,6 +421,8 @@ private:
     // 캡처한다. 그래프와 설정은 처음과 같아진다. 읽기 전용이거나 프레임을 그릴 수 없으면 하지
     // 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckGraphTools(const PanelSelfCheckContext& context) noexcept;
+    // 노드 메뉴와 핀 메뉴의 명령, 두 번 눌러 여는 색 선택기다(MaterialEditorWindowNodeActions.cpp).
+    bool SelfCheckNodeActions(const PanelSelfCheckContext& context) noexcept;
     // self-check가 머티리얼의 field를 편집 명령으로 바꾼다(undo 하나). field가 없으면 Failed다.
     CommandResult WriteMaterialField(StringView field, const FieldValue& value) noexcept;
     // 그래프에서 아무것도 없는 자리다(창 좌표, 없으면 빈 Optional).
@@ -466,6 +472,7 @@ private:
     SharedPtr<MaterialGraphTools> tools_;
     // 고른 노드와 핀에 하는 명령이다(nodeAssets_를 쓴다 — tools_와 함께 멈춘다).
     SharedPtr<MaterialNodeActions> actions_;
+    SharedPtr<MaterialNodeOpener> opener_;
     // 노드 제목에 눈 단추를 두었는지다.
     bool offersNodeViewing_ = false;
     // 미리보기가 빌린다(Release가 미리보기를 놓은 뒤 멈춘다).

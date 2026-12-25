@@ -6,6 +6,7 @@
 
 #include "../MaterialNodeAssets.h"
 #include "MaterialNodeDraft.h"
+#include "MaterialNodeValue.h"
 
 #include <Core/Containers/HashMap.h>
 #include <Core/Move.h>
@@ -34,53 +35,24 @@ using material::MaterialNodeDefinition;
 using nodegraph::NodePropertyReader;
 using nodegraph::NodePropertyWriter;
 
-constexpr usize ConversionChannels = 4;
 constexpr StringView ConversionParameterName = "parameterName";
 constexpr StringView ConversionParameterId = "parameterId";
 
-// 노드가 값을 담는 모양이다.
-enum class NodeValueForm : uint8 {
-    // 옮길 값이 없다.
-    None,
-    // float 필드들이다.
-    Floats,
-    // bool 필드들이다.
-    Bools,
-    // LinearColor 필드 하나다.
-    Color,
-    // Vec4d 필드 하나다.
-    Doubles
-};
-
-// 값의 모양과 필드 이름이다. Color와 Doubles는 첫 이름만 쓴다.
-struct NodeValueFields {
-    NodeValueForm form = NodeValueForm::None;
-    StringView fields[ConversionChannels] = {};
-    // 넷째 값이 뜻이 없다(Constant3).
-    bool ignoresAlpha = false;
-};
-
-constexpr NodeValueFields NoValue{};
-constexpr NodeValueFields ConstantValue{NodeValueForm::Floats, {"r"}};
-constexpr NodeValueFields Constant2Value{NodeValueForm::Floats, {"r", "g"}};
-constexpr NodeValueFields Constant3Value{NodeValueForm::Color, {"constant"}, true};
-constexpr NodeValueFields Constant4Value{NodeValueForm::Color, {"constant"}};
-constexpr NodeValueFields MaskValue{NodeValueForm::Bools, {"r", "g", "b", "a"}};
-constexpr NodeValueFields ScalarDefault{NodeValueForm::Floats, {"defaultValue"}};
-constexpr NodeValueFields ColorDefault{NodeValueForm::Color, {"defaultValue"}};
-constexpr NodeValueFields DoubleDefault{NodeValueForm::Doubles, {"defaultValue"}};
-constexpr NodeValueFields MaskDefault{NodeValueForm::Bools,
-                                      {"defaultR", "defaultG", "defaultB", "defaultA"}};
-
-constexpr StringView ColorChannelNames[ConversionChannels] = {"r", "g", "b", "a"};
-constexpr StringView VectorChannelNames[ConversionChannels] = {"x", "y", "z", "w"};
+constexpr MaterialNodeValueFields NoValue{};
+constexpr MaterialNodeValueFields ConstantValue{MaterialNodeValueForm::Floats, {"r"}};
+constexpr MaterialNodeValueFields Constant2Value{MaterialNodeValueForm::Floats, {"r", "g"}};
+constexpr MaterialNodeValueFields MaskValue{MaterialNodeValueForm::Bools, {"r", "g", "b", "a"}};
+constexpr MaterialNodeValueFields ScalarDefault{MaterialNodeValueForm::Floats, {"defaultValue"}};
+constexpr MaterialNodeValueFields DoubleDefault{MaterialNodeValueForm::Doubles, {"defaultValue"}};
+constexpr MaterialNodeValueFields MaskDefault{MaterialNodeValueForm::Bools,
+                                              {"defaultR", "defaultG", "defaultB", "defaultA"}};
 
 struct ConversionRow {
     StringView from;
     MaterialNodeConversion conversion;
     StringView to;
-    NodeValueFields source = NoValue;
-    NodeValueFields target = NoValue;
+    MaterialNodeValueFields source = NoValue;
+    MaterialNodeValueFields target = NoValue;
     // to가 텍스처를 담으면 그 참조 필드다. 샘플러 종류를 다시 정한다.
     StringView texture = {};
 };
@@ -93,11 +65,11 @@ constexpr ConversionRow ConversionRows[] = {
     {"Material.Constant", MaterialNodeConversion::Parameter, "Material.ScalarParameter",
      ConstantValue, ScalarDefault},
     {"Material.Constant2", MaterialNodeConversion::Parameter, "Material.VectorParameter",
-     Constant2Value, ColorDefault},
+     Constant2Value, MaterialVectorParameterColor},
     {"Material.Constant3", MaterialNodeConversion::Parameter, "Material.VectorParameter",
-     Constant3Value, ColorDefault},
+     MaterialConstant3Color, MaterialVectorParameterColor},
     {"Material.Constant4", MaterialNodeConversion::Parameter, "Material.VectorParameter",
-     Constant4Value, ColorDefault},
+     MaterialConstant4Color, MaterialVectorParameterColor},
     {"Material.ComponentMask", MaterialNodeConversion::Parameter,
      "Material.StaticComponentMaskParameter", MaskValue, MaskDefault},
     {"Material.ParticleSubUv", MaterialNodeConversion::Parameter,
@@ -117,7 +89,7 @@ constexpr ConversionRow ConversionRows[] = {
     {"Material.ScalarParameter", MaterialNodeConversion::Constant, "Material.Constant",
      ScalarDefault, ConstantValue},
     {"Material.VectorParameter", MaterialNodeConversion::Constant, "Material.Constant4",
-     ColorDefault, Constant4Value},
+     MaterialVectorParameterColor, MaterialConstant4Color},
     {"Material.TextureObjectParameter", MaterialNodeConversion::Constant, "Material.TextureObject",
      NoValue, NoValue, TextureField},
     {"Material.SparseVolumeTextureObjectParameter", MaterialNodeConversion::Constant,
@@ -133,9 +105,9 @@ constexpr ConversionRow ConversionRows[] = {
      "Material.SparseVolumeTextureSample"},
 
     {"Material.VectorParameter", MaterialNodeConversion::Double, "Material.DoubleVectorParameter",
-     ColorDefault, DoubleDefault},
+     MaterialVectorParameterColor, DoubleDefault},
     {"Material.DoubleVectorParameter", MaterialNodeConversion::Float, "Material.VectorParameter",
-     DoubleDefault, ColorDefault},
+     DoubleDefault, MaterialVectorParameterColor},
 };
 
 // Texture Sample이 되는 파라미터의 종류다. 없는 모양은 표의 종류(2D)다.
@@ -160,92 +132,6 @@ const ConversionRow* FindConversionRow(StringView type,
     }
 
     return nullptr;
-}
-
-struct NodeValue {
-    // 없는 칸의 값이다(UE FLinearColor(R, G, 0) — a는 1).
-    double channels[ConversionChannels] = {0.0, 0.0, 0.0, 1.0};
-};
-
-Result<void> ReadNodeValue(NodePropertyReader& reader, const NodeValueFields& shape,
-                           NodeValue& out) noexcept {
-    const auto store = [&out](usize channel, auto&& read) noexcept {
-        if (!read) {
-            return Result<void>::Failure(read.Error());
-        }
-
-        out.channels[channel] = static_cast<double>(read.Value());
-        return Result<void>::Success();
-    };
-
-    if (shape.form == NodeValueForm::Color || shape.form == NodeValueForm::Doubles) {
-        const bool isColor = shape.form == NodeValueForm::Color;
-        auto nested =
-            reader.OpenStruct(shape.fields[0], isColor ? GeneratedType<LinearColor>::Schema()
-                                                       : GeneratedType<Vec4d>::Schema());
-        if (!nested) {
-            return Result<void>::Failure(nested.Error());
-        }
-
-        const usize count = shape.ignoresAlpha ? ConversionChannels - 1 : ConversionChannels;
-        for (usize index = 0; index < count; ++index) {
-            const Result<void> stored =
-                isColor ? store(index, nested.Value().ReadFloat(ColorChannelNames[index], 0.0f))
-                        : store(index, nested.Value().ReadDouble(VectorChannelNames[index], 0.0));
-            if (!stored) {
-                return Result<void>::Failure(stored.Error());
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    for (usize index = 0; index < ConversionChannels && !shape.fields[index].IsEmpty(); ++index) {
-        const Result<void> stored = shape.form == NodeValueForm::Bools
-                                        ? store(index, reader.ReadBool(shape.fields[index], false))
-                                        : store(index, reader.ReadFloat(shape.fields[index], 0.0f));
-        if (!stored) {
-            return Result<void>::Failure(stored.Error());
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> WriteNodeValue(Allocator& allocator, NodePropertyWriter& writer,
-                            const NodeValueFields& shape, const NodeValue& value) noexcept {
-    if (shape.form == NodeValueForm::Color || shape.form == NodeValueForm::Doubles) {
-        const bool isColor = shape.form == NodeValueForm::Color;
-        const TypeSchema& schema =
-            isColor ? GeneratedType<LinearColor>::Schema() : GeneratedType<Vec4d>::Schema();
-        NodePropertyWriter nested(allocator, schema);
-        for (usize index = 0; index < ConversionChannels; ++index) {
-            const Result<void> written =
-                isColor ? nested.WriteFloat(ColorChannelNames[index],
-                                            static_cast<float>(value.channels[index]))
-                        : nested.WriteDouble(VectorChannelNames[index], value.channels[index]);
-            if (!written) {
-                return Result<void>::Failure(written.Error());
-            }
-        }
-
-        auto record = nested.Finish();
-        return record ? writer.WriteRecord(shape.fields[0], schema, record.Value().View())
-                      : Result<void>::Failure(record.Error());
-    }
-
-    for (usize index = 0; index < ConversionChannels && !shape.fields[index].IsEmpty(); ++index) {
-        const double channel = value.channels[index];
-        const Result<void> written =
-            shape.form == NodeValueForm::Bools
-                ? writer.WriteBool(shape.fields[index], channel != 0.0)
-                : writer.WriteFloat(shape.fields[index], static_cast<float>(channel));
-        if (!written) {
-            return Result<void>::Failure(written.Error());
-        }
-    }
-
-    return Result<void>::Success();
 }
 
 // 함께 만든 파라미터의 이름이다. 겹침은 종류마다 따로 본다.
@@ -420,11 +306,11 @@ private:
         Allocator& allocator = context_.allocator;
         const TypeSchema& schema = draft.definition->propertiesSchema();
         NodePropertyWriter writer(allocator, schema);
-        if (row.target.form != NodeValueForm::None) {
-            NodeValue value;
-            Result<void> moved = ReadNodeValue(source, row.source, value);
+        if (row.target.form != MaterialNodeValueForm::None) {
+            MaterialNodeValue value;
+            Result<void> moved = ReadMaterialNodeValue(source, row.source, value);
             if (moved) {
-                moved = WriteNodeValue(allocator, writer, row.target, value);
+                moved = WriteMaterialNodeValue(allocator, writer, row.target, value);
             }
 
             if (!moved) {

@@ -998,7 +998,8 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         .preferences = &preferences_,
         .favorites = &favorites_,
         .viewports = viewports_,
-        .openSettings = openSettings_};
+        .openSettings = openSettings_,
+        .notifications = notifications_};
     if (auto built = window.Value()->Build(windowArgs); !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }

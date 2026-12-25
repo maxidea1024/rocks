@@ -100,8 +100,9 @@ struct ChosenAssets final : AssetBrowsingProvider {
         return out.TryAppend(chosen);
     }
 
-    Result<void> ShowAssets(Span<const AssetId>) noexcept override {
-        return Result<void>::Failure(ErrorCode::Unsupported);
+    Result<void> ShowAssets(Span<const AssetId> assets) noexcept override {
+        shown = assets[0];
+        return Result<void>::Success();
     }
 
     Result<void> ImportInto(StringView) noexcept override {
@@ -109,6 +110,8 @@ struct ChosenAssets final : AssetBrowsingProvider {
     }
 
     Span<const AssetId> chosen;
+    // 마지막에 보이라고 한 에셋이다.
+    AssetId shown{};
 };
 
 struct NodeAssetsBench {

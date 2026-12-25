@@ -119,7 +119,8 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 - **연결.** 입력은 같은 이름의 핀, 없으면 같은 차례의 핀으로 옮긴다. 출력은 같은 이름, 같은 타입, 첫 핀의 차례로 찾는다. 옮길 핀이 없는 연결은 끊긴다.
 - 고른 노드 가운데 그 명령으로 바꿀 수 있는 것만 바꾼다. 나머지는 그대로다. 끝나면 새 노드만 고른다.
 - 뷰포트로 보던 노드를 바꾸면 새 노드를 이어서 보인다.
-- **MED67 Use Current Texture.** Asset Browser에서 고른 첫 텍스처를, 고른 노드 가운데 그것을 받을 수 있는 노드에 넣고 샘플러 종류를 맞춘다. SVT는 SVT 노드에 넣는다. 고른 텍스처가 없으면 항목이 꺼진다.
+- **MED67 Use Current Texture.** 고른 노드마다, Asset Browser에서 고른 텍스처 가운데 그 노드가 받을 수 있는 첫째를 넣고 샘플러 종류를 맞춘다. SVT는 SVT 노드에 넣는다. 고른 텍스처가 없으면 항목이 꺼진다.
+- undo 이름은 명령 이름과 같다.
 
 #### 이름 있는 재경유
 
@@ -129,18 +130,37 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 - **Select Named Reroute Declaration** — 선언을 고르고 보이게 한다. 다른 그래프에 있으면 그 그래프로 간다.
 - **Select Named Reroute Usages** — Find Results 탭을 열어 사용 노드를 보인다.
 - 셋 다 UE처럼 노드 하나를 골랐을 때만 쓸 수 있다.
+- 새 선언의 이름은 다른 선언과 겹치지 않게 번호를 붙인다.
+
+#### 노드 두 번 누르기
+
+- **MED70 종류마다 할 일을 정한다**(UE `OnNodeDoubleClicked`).
+
+| 노드 | 할 일 |
+|---|---|
+| Constant3, Constant4, Vector Parameter, Function Input(미리보기 값) | 노드 아래에 색 선택기를 연다. Constant3에는 알파가 없다 |
+| 텍스처나 SVT를 담는 노드 | Asset Browser에서 그 텍스처를 보인다 |
+| 함수 호출, 파라미터 컬렉션 노드 | 그 에셋의 편집기를 연다 |
+| Named Reroute Declaration, Usage | Select Named Reroute Usages, Select Named Reroute Declaration과 같다 |
+| 접은 노드 | 그 안의 그래프를 보인다 |
+| 접은 그래프 안의 입력·출력 노드 | 밖의 접은 노드로 돌아간다. 경로 줄(NodeGraph NG7)이 생기기 전에도 나올 길이 있어야 한다 |
+
+- 색은 마우스를 놓을 때와 OK를 누를 때 바뀐다. 한 번이 undo 하나이고 이름은 "Modify Color Picker Value"다. Cancel은 처음 색을 다시 넣는다. 색이 그대로면 편집하지 않는다.
+- 선택기는 그래프가 바뀌어도 열려 있다. 바깥을 누르거나 다른 그래프를 보이면 닫힌다. 그 사이에 노드가 없어지면 정한 색은 버린다.
+- 에셋을 열지 못하면 Error 로그와 알림을 남긴다.
 
 #### 핀 메뉴
 
 - **MED68 Promote to Parameter.** 연결 없는 입력 핀에만 보인다. 핀의 타입으로 종류를 정한다: 폭 1이나 Numeric이면 Scalar Parameter, 폭 2–4면 Vector Parameter, Static Bool이면 Static Bool Parameter, 텍스처면 Texture Object Parameter, Shading Model이면 Shading Model 노드. 그 밖의 타입은 항목이 없다. 결과 노드의 Customized UV 핀에도 없다(UE와 같다).
-  - 새 노드는 핀을 가진 노드의 왼쪽 100에 생겨 그 핀에 이어진다. 이름은 핀 이름이고, 이미 있으면 `_1`을 붙인다.
+  - 새 노드는 핀을 가진 노드의 왼쪽 256에 생겨 그 핀에 이어진다(100이면 두 노드가 겹친다). 이름은 핀 이름이고, 이미 있으면 `_1`을 붙인다.
 - **Connect To {Name}.** 출력 핀 메뉴에 결과 노드의 보이는 입력마다 한 줄이다. 함수에서는 Function Output마다 한 줄이다. 이미 이어진 입력이면 그 연결을 바꾼다. 이을 수 없는 타입이면 그 줄이 꺼진다.
-- **Delete Pin.** Convert 노드의 핀과, 최소 수보다 많은 Operator 노드의 입력 핀에 보인다. 뒤 핀의 연결은 제 핀을 따라간다.
+- **Delete Pin.** Convert 노드의 핀과, 최소 수보다 많은 Operator 노드의 입력 핀에 보인다. 최소 수는 연산이 정한다(1–3). 뒤 핀의 연결은 제 핀을 따라간다.
+- 핀 명령은 핀이 있어야 하므로 명령 셋에 등록하지 않는다.
 - "Reset to Default Value"는 이미 있다. 이름을 UE의 "Reset Pin to Default Value"로 맞춘다.
 
 #### Favorites
 
-- **MED69 즐겨 찾는 노드.** `MaterialEditorSettings.favoriteNodes`에 노드 종류 이름을 담는다. 노드 메뉴와 Palette의 "Favorites" 분류에 원래 분류와 함께 보인다. 없는 종류의 이름은 건너뛰고 설정에는 남긴다(플러그인을 끈 동안 지워지지 않게).
+- **MED69 즐겨 찾는 노드.** 사용자 설정 `MaterialFavoriteSettings.nodes`에 노드 종류 이름을 담는다. 노드 메뉴와 Palette의 "Favorites" 분류에 원래 분류와 함께 보인다. 없는 종류의 이름은 건너뛰고 설정에는 남긴다(플러그인을 끈 동안 지워지지 않게).
 - 열린 창이 모두 바로 바뀐다. 노드 하나를 골랐을 때만 쓸 수 있다. 함수 호출은 UE처럼 노드 종류로 담긴다.
 
 ### 13.5 ME7c Parameters·Overview 탭
@@ -173,6 +193,8 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
   - 변환 표의 줄마다 새 종류·값·연결, 섞인 선택, undo 하나, 파라미터 이름이 겹치지 않음
   - 재경유 왕복(재경유 → 이름 → 재경유의 연결이 처음과 같음), Promote to Parameter의 타입별 종류, Connect To, Delete Pin 뒤의 연결
   - Favorites가 메뉴·Palette·다른 창에 보이고 저장됨
+  - 두 번 누르기: 색 하나가 undo 하나, 바꾸지 않은 취소, 지워진 노드, 텍스처와 함수, 없는 에셋, 재경유, 접은 그래프 드나들기
+  - self-check: 노드 메뉴, 핀 메뉴, 색 선택기 캡처
 - ME7c·ME7d는 세부와 함께 더한다.
 
 ### 13.8 UE와 다른 점
@@ -187,6 +209,14 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 - Volume 텍스처의 Texture Sample은 Volume 파라미터가 된다. UE는 2D 파라미터가 되어 오류가 난다.
 - Convert to Named Reroute가 만든 사용 노드는 겹치지 않게 50씩 벌려 놓는다(UE는 정수 나눗셈이라 짝수 개일 때 위로 치우친다).
 
+- Convert to Constant는 Channel Mask Parameter를 바꾸지 않는다. UE는 Constant4로 바꾸는데, 채널을 고르는 뜻이 사라진다.
+- Convert 노드의 핀을 지우면 뒤 핀의 매핑도 함께 당긴다. UE는 매핑의 번호를 그대로 두어 다른 핀을 가리킨다.
+- 두 번 누르면 Texture Object와 SVT 노드의 텍스처도 Asset Browser에서 보인다. UE는 Texture Sample 계열만이다.
+
+아직 없는 것:
+
+- Operator 노드의 "Add Pin" 단추와, 연산을 바꿀 때 입력 수를 맞추는 일(ME9)
+
 ### 13.9 개정 이력
 
 | 개정 | 날짜 | 내용 |
@@ -194,3 +224,4 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 | 1 | 2026-12-25 | ME7 하위 단계와 ME7a·ME7b 세부(MED59–MED69), ME7c·ME7d의 화면 |
 | 2 | 2026-12-25 | ME7a 구현: Clean Up의 모르는 종류와 접은 노드, 샘플러의 판정과 핀으로 받는 텍스처, 툴바 자리, UE와 다른 점 |
 | 3 | 2026-12-25 | ME7a 리뷰 반영: Clean Up의 결과에 Layer Output과 머티리얼 캐시 출력을 더함, 잠근 채 켤 때의 계산 |
+| 4 | 2026-12-25 | ME7b 구현: 노드 두 번 누르기(MED70), 즐겨 찾는 노드의 설정, 새 노드의 거리, UE와 다른 점 |

@@ -7,6 +7,7 @@
 #include "GraphViewLog.h"
 
 #include <Core/Algorithms.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <GraphView/GraphCanvas.h>
@@ -183,41 +184,38 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
 
     overlayLayer_ = overlay.Value();
     // 노드 생성 메뉴 자리 anchor다(맨 뒤 자식 — 보이지 않고 누름을 받지 않는다, 11.4.7절 GD-V49).
-    auto anchor = ui::MenuAnchor::MakeContextAnchor(allocator);
-    if (!anchor) {
-        Log::Error(LogGraphView, "A graph canvas could not create its node menu anchor ({Error})",
-                   ErrorCodeName(anchor.Error()));
-        return;
-    }
-
-    anchor.Value()->SetMenuFactory(
-        ui::MenuAnchor::MenuFactory::CreateRaw(this, &GraphCanvas::MakeActionMenu));
-    if (auto added = TryAddChild(anchor.Value()); !added) {
-        Log::Error(LogGraphView, "A graph canvas could not attach its node menu anchor ({Error})",
-                   ErrorCodeName(added.Error()));
-        return;
-    }
-
-    actionAnchor_ = anchor.Value();
+    actionAnchor_ = AddMenuAnchor(
+        ui::MenuAnchor::MenuFactory::CreateRaw(this, &GraphCanvas::MakeActionMenu), "node menu");
     // 노드·핀 문맥 메뉴 자리 anchor다(노드 생성 메뉴와 따로 — 11.4.7절 NG5e2b).
-    auto context = ui::MenuAnchor::MakeContextAnchor(allocator);
-    if (!context) {
-        Log::Error(LogGraphView,
-                   "A graph canvas could not create its context menu anchor ({Error})",
-                   ErrorCodeName(context.Error()));
-        return;
+    contextAnchor_ =
+        AddMenuAnchor(ui::MenuAnchor::MenuFactory::CreateRaw(this, &GraphCanvas::MakeContextMenu),
+                      "context menu");
+    // 호스트 팝업 자리 anchor다(OpenPopup — 11.4.7절 GD-V145).
+    popupAnchor_ = AddMenuAnchor(
+        ui::MenuAnchor::MenuFactory::CreateRaw(this, &GraphCanvas::TakePopup), "popup");
+    if (popupAnchor_.Get() != nullptr) {
+        popupAnchor_->SetOnOpenChanged(
+            Delegate<void(bool)>::CreateRaw(this, &GraphCanvas::OnPopupOpenChanged));
+    }
+}
+
+SharedPtr<ui::MenuAnchor> GraphCanvas::AddMenuAnchor(ui::MenuAnchor::MenuFactory&& factory,
+                                                     StringView what) noexcept {
+    auto anchor = ui::MenuAnchor::MakeContextAnchor(allocator_);
+    if (!anchor) {
+        Log::Error(LogGraphView, "A graph canvas could not create its {Menu} anchor ({Error})",
+                   what, ErrorCodeName(anchor.Error()));
+        return {};
     }
 
-    context.Value()->SetMenuFactory(
-        ui::MenuAnchor::MenuFactory::CreateRaw(this, &GraphCanvas::MakeContextMenu));
-    if (auto added = TryAddChild(context.Value()); !added) {
-        Log::Error(LogGraphView,
-                   "A graph canvas could not attach its context menu anchor ({Error})",
-                   ErrorCodeName(added.Error()));
-        return;
+    anchor.Value()->SetMenuFactory(Move(factory));
+    if (auto added = TryAddChild(anchor.Value()); !added) {
+        Log::Error(LogGraphView, "A graph canvas could not attach its {Menu} anchor ({Error})",
+                   what, ErrorCodeName(added.Error()));
+        return {};
     }
 
-    contextAnchor_ = context.Value();
+    return Move(anchor.Value());
 }
 
 GraphCanvas::~GraphCanvas() noexcept {
@@ -245,12 +243,11 @@ GraphCanvas::~GraphCanvas() noexcept {
         model_->RemoveListener(*this);
     }
 
-    if (actionAnchor_.Get() != nullptr) {
-        actionAnchor_->DisconnectMenu();
-    }
-
-    if (contextAnchor_.Get() != nullptr) {
-        contextAnchor_->DisconnectMenu();
+    for (const SharedPtr<ui::MenuAnchor>* anchor :
+         {&actionAnchor_, &contextAnchor_, &popupAnchor_}) {
+        if (anchor->Get() != nullptr) {
+            (*anchor)->DisconnectMenu();
+        }
     }
 }
 
@@ -261,9 +258,10 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     CloseCommentRename(true, CommentRenameFocused());
     ClearSelection();
     SetMarkedPin({});
-    // 메뉴 항목은 옛 문서·등록표를 빌린다.
+    // 메뉴 항목은 옛 문서·등록표를 빌린다. 팝업은 옛 그래프의 것이다.
     CloseActionMenu();
     CloseContextMenu();
+    ClosePopup();
     if (model_.Get() != nullptr) {
         model_->RemoveListener(*this);
     }
@@ -344,6 +342,7 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
     SetMarkedPin({});
     CloseActionMenu();
     CloseContextMenu();
+    ClosePopup();
     jumpPending_.Reset();
     fitSelectionPending_ = false;
     pastePoint_.Reset();
@@ -428,17 +427,14 @@ Vec2 GraphCanvas::ComputeDesiredSize(float) const noexcept {
 Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
     // 메뉴 자리 anchor는 원점에 크기 0이다(지점은 OpenAt이 준다 — UiToolkit 26.9절).
-    if (actionAnchor_.Get() != nullptr) {
-        if (auto placed =
-                actionAnchor_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
-            !placed) {
-            return placed;
+    for (const SharedPtr<ui::MenuAnchor>* anchor :
+         {&actionAnchor_, &contextAnchor_, &popupAnchor_}) {
+        if (anchor->Get() == nullptr) {
+            continue;
         }
-    }
 
-    if (contextAnchor_.Get() != nullptr) {
         if (auto placed =
-                contextAnchor_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
+                (*anchor)->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
             !placed) {
             return placed;
         }
@@ -809,6 +805,7 @@ void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool)
 void GraphCanvas::OnModelClosed() noexcept {
     CloseActionMenu();
     CloseContextMenu();
+    ClosePopup();
     // 연결 drag는 끝낸다(이을 문서가 없다 — capture는 버튼을 뗄 때 놓는다).
     if (leftGesture_ == LeftGesture::Connect) {
         Log::Info(LogGraphView,
@@ -899,6 +896,7 @@ void GraphCanvas::ResolveGraph() noexcept {
     // 메뉴도 닫는다.
     CloseActionMenu();
     CloseContextMenu();
+    ClosePopup();
     states_.Remove(graph_);
     graph_ = Guid{};
     if (next == Guid{}) {

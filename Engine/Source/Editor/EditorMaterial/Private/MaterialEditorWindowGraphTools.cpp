@@ -7,6 +7,7 @@
 #include "EditorMaterialLog.h"
 #include "GraphTools/MaterialGraphTools.h"
 #include "GraphTools/MaterialNodeActions.h"
+#include "GraphTools/MaterialNodeOpener.h"
 #include "MaterialEditorIcons.h"
 #include "MaterialNodeAssets.h"
 #include "MaterialSelfCheckMenus.h"
@@ -14,6 +15,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <GraphView/GraphCanvas.h>
@@ -69,17 +71,40 @@ Result<void> MaterialEditorWindow::BuildGraphTools(const MaterialEditorWindowArg
     }
 
     actions_ = Move(actions.Value());
-    return actions_->Start({.canvas = canvas_,
-                            .docks = docks_,
-                            .find = find_,
-                            .viewing = viewing_,
-                            .pins = pins_,
-                            .assets = nodeAssets_.Get(),
-                            .catalog = args.nodes,
-                            .favorites = args.favorites});
+    if (auto started = actions_->Start({.canvas = canvas_,
+                                        .docks = docks_,
+                                        .find = find_,
+                                        .viewing = viewing_,
+                                        .pins = pins_,
+                                        .assets = nodeAssets_.Get(),
+                                        .catalog = args.nodes,
+                                        .favorites = args.favorites});
+        !started) {
+        return started;
+    }
+
+    auto opener = SharedPtr<MaterialNodeOpener>::TryMake(allocator_, allocator_);
+    if (!opener) {
+        return Result<void>::Failure(opener.Error());
+    }
+
+    opener_ = Move(opener.Value());
+    const AssetDetailsArgs& details = args.editor->details;
+    return opener_->Start({.canvas = canvas_,
+                           .actions = actions_,
+                           .catalog = args.nodes,
+                           .index = &details.assets->Service().Index(),
+                           .browsing = details.browsing,
+                           .kinds = details.kinds,
+                           .notifications = args.notifications,
+                           .shaper = details.shaper});
 }
 
 void MaterialEditorWindow::ReleaseGraphTools() noexcept {
+    if (opener_) {
+        opener_->Stop();
+    }
+
     if (tools_) {
         tools_->Stop();
     }

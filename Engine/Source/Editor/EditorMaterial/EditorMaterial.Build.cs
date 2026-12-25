@@ -16,8 +16,8 @@ public sealed class EditorMaterial : EngineModuleRules
     // registers with the shell extensions and fails without the shell.
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    // ObjectRuntime and MetaSchema: the material editor user settings (their generated Settings reflection).
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "MetaSchema"];
+    // ObjectRuntime and MetaSchema: the material editor user settings (their generated Settings reflection). CoreTypeBindings: their colors.
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "MetaSchema", "CoreTypeBindings"];
 
     // ModuleLoader: the module entry. EditorShellApi: finding the shell. EditorFramework: the shell extensions (asset kind, asset editor,
     // pre-save hook) and the command sets. EditorBackend: graph editing sessions and the pre-save hook arguments. GraphView: the graph
@@ -39,6 +39,6 @@ public sealed class EditorMaterial : EngineModuleRules
         "AssetCooker", "MaterialCook", "MaterialCompiler", "Material", "MaterialSchema", "NodeGraph", "NodeGraphTools", "ToolElements", "UiFramework", "UiCore",
         "Localization", "EditorViewport", "World", "WorldIntegration", "EngineAssets", "AssetRuntime", "Mesh", "RenderData", "Config", "PlatformBase",
         "Inspector", "CurveAssets", "CurveAtlas", "Texture", "PhysicsAssets", "TargetProfiles", "ShaderCore", "PlatformWindow",
-        "ShaderCompiler", "ContentHashing", "RenderBase", "MaterialRuntime", "SettingsEditor", "CoreTypeBindings"
+        "ShaderCompiler", "ContentHashing", "RenderBase", "MaterialRuntime", "SettingsEditor"
     ];
 }
