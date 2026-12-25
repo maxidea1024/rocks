@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 55. 인스턴스 묶음 설계(2026-12-25, 개정 733)
+## 55. 인스턴스 묶음 설계(2026-12-25, 개정 734)
 
 `InstancedStaticMeshComponent`([엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md))를 그린다. 지형 세션이 설계하고 구현한다(렌더 세션 동의). `render-fu13`이 본선에 들어온 뒤에 코드를 고친다. 53장과 54장은 렌더 세션 브랜치가 쓴다. 개정 731은 설계 리뷰를 반영했다: 자리마다의 표시, 그림자 캐시, 음수 scale, chunk 상자, 늘리기 순서, 소비자 테이블. 개정 732는 `RenderData` 형식을 구현한 그대로 적었다(55.2절). 개정 733은 55.2절의 계약 둘을 더했다.
 
@@ -142,8 +142,12 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 | 편집 선택 외곽선, custom depth | 묶음 전체 |
 | VCT 복셀화 | chunk마다 page와 겹치는지 보고 겹친 구간만 넣는다. 다시 그릴 영역도 바뀐 chunk의 상자만 표시한다. 행 단위 상태(`state.rows`)에 chunk를 더한다 |
 | path tracing | 인스턴스마다 TLAS 항목 하나. BLAS는 공유 |
-| 거리장, Radia | 인스턴스마다 물체 하나(UE와 같다). `objectOfRow_`와 `groupOfRow_`의 키를 (행, 자리)로 넓힌다. 수 상한은 그 장치의 기존 규칙이다. `affectDistanceFieldLighting`이 꺼진 묶음(grass 기본)은 넣지 않는다 |
-| Polyte | GPU 행 구간을 받는다(PY9). 정점 셰이더로 버리는 길이 없으므로 인스턴스 cull 셰이더가 `InstanceInDrawDistance`를 부른다 |
+| 거리장(`DistanceFieldScene`), Radia(`RadiaScene`) | 인스턴스마다 물체 하나(UE와 같다). `objectOfRow_`와 `groupOfRow_`의 키를 (행, 자리)로 넓힌다. 수 상한은 그 장치의 기존 규칙이다. `affectDistanceFieldLighting`이 꺼진 묶음(grass 기본)은 넣지 않는다 |
+| Polyte 인스턴스 cull(`PolyteInstanceCull`) | GPU 행 구간을 받는다(PY9). 정점 셰이더로 버리는 길이 없으므로 이 셰이더가 `InstanceInDrawDistance`를 부른다. candidate 행 번호는 24 bit다(16 Mi). 그래서 묶음 전체의 GPU 행도 그 안이어야 한다(`render.gpu_scene.max_instances` 2 Mi라 지금은 남는다) |
+| Polyte 행 나누기(`SplitPolyteRows`, `PolyteViewRows`) | 장면 행마다 GPU 행 하나(`GpuRowOf`)를 넣는 곳이다. 묶음은 보이는 구간의 GPU 행을 모두 넣는다. velocity 표시는 행이 아니라 자리마다다(`IsInstanceMoving`) |
+| Polyte section 테이블(`PolyteSectionTable`) | 장면 행마다 section 구간 하나를 만들고 GPU 행의 `WorldOffset.w`가 가리킨다. 묶음의 모든 자리가 같은 구간을 나눈다. 자리마다 `WorldOffset.w`에 같은 값을 쓰고, 늘린 자리와 다시 준 자리에도 쓴다 |
+| `WorldOffset.x`·`.y`·`.z` | 자리마다 자기 값이다. 묶음 원점 하나를 나누지 않는다 |
+| Polyte shading bin, tile | 영향 없음(visibility buffer 뒤의 화면 단위) |
 | 스킨, 천 | 해당 없음(정적 메시만) |
 
 종류를 직접 비교하는 곳도 함께 고친다: `GpuScene.cpp`, `RenderScene.cpp`의 행 검사, `RendererShadows.cpp`의 `ShadowCasterOftenMoving`(정적 메시가 아니면 모두 움직이는 것으로 본다), `DistanceFieldScene.cpp`, `RadiaScene.cpp`. `MeshPass`의 모든 값이 위 테이블의 한 줄에 드는지를 시험이 본다(새 pass를 더하면 실패한다).

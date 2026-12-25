@@ -24,7 +24,7 @@ UE 근거: `UActorComponent`의 tick·태그·AssetUserData·자동 활성·Edit
 |---|---|---|---|
 | `UStaticMeshComponent` | `StaticMeshComponent` | CR9·CR12·CR13(RS0)·CR14 | CM1a |
 | `UInstancedStaticMeshComponent` | `InstancedStaticMeshComponent`(HISM 흡수, CD2) | CR12(인스턴스 종류)·RN RS4 | CM6 |
-| `USplineMeshComponent` | `SplineMeshComponent` | CM1a + `SplineComponent`(CM5), 정점 변형 셰이더(머티리얼 정점 입력) | CM6 |
+| `USplineMeshComponent` | `SplineMeshComponent`([엔진 런타임 46장](../EngineRuntime/46-SplineMesh.ko.md)) | CM1a, 정점 변형 셰이더(머티리얼 정점 입력) | CM6(CM6b) |
 | `USkinnedMeshComponent` | `SkinnedMeshComponent` | CR19·CR13(RS12) | CM7(ER 38장) |
 | `USkeletalMeshComponent` | `SkeletalMeshComponent` | CR19·CR16(ragdoll·physics asset) | CM7(ER 38장) |
 | `UPoseableMeshComponent` | `PoseableMeshComponent` | CM7 | CM7(ER 38장) |
