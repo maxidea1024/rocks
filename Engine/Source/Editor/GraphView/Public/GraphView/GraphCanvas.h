@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Containers/OrderedSet.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
@@ -58,6 +59,9 @@ struct GraphFragment;
 } // namespace rocks::nodegraph
 
 namespace rocks::editor {
+
+// 관련 없는 노드와 주석의 불투명도다(SetFadedItems — UE SGraphNode 0.5).
+inline constexpr float GraphFadedOpacity = 0.5f;
 
 class GraphActionDragOperation;
 class GraphActionMenu;
@@ -392,6 +396,21 @@ public:
         return previewedNode_;
     }
 
+    // 노드와 주석을 흐리게 그린다(Docs/Design/MaterialEditor 13.3절 MED60 — UE
+    // SetNodeUnrelated). 앞에 흐리던 것은 목록에 없으면 또렷해진다. 한쪽 끝이라도 흐린 노드인
+    // 연결선은 GraphInactiveWireColor다. 고르고 옮기고 잇는 일은 그대로 된다. 지금 그래프에 없는
+    // id여도 되고, 노드를 다시 만들어도 기억한다. 오류: 할당 실패(그림은 그대로다).
+    //
+    // 사용 예:
+    //   (void)canvas->SetFadedItems(unrelated.View(), comments.View());
+    //   (void)canvas->SetFadedItems({}, {});   // 모두 또렷하게
+    Result<void> SetFadedItems(Span<const Guid> nodes, Span<const Guid> comments) noexcept;
+
+    // 노드나 주석이 흐린지다.
+    bool IsFaded(Guid item) const noexcept {
+        return fadedItems_.Contains(item);
+    }
+
     const SharedPtr<GraphNodeBodySource>& NodeBodySource() const noexcept {
         return bodySource_;
     }
@@ -501,6 +520,10 @@ public:
     // 사용 예(붙여넣은 것을 고르기):
     //   canvas->SetSelection(pastedNodes.View(), pastedComments.View());
     void SetSelection(Span<const Guid> nodes, Span<const Guid> comments) noexcept;
+    // 노드 선택만 바꾸고 고른 주석은 둔다. 규칙은 SetSelection과 같다.
+    void SelectNodesKeepingComments(Span<const Guid> nodes) noexcept;
+    // 왼쪽 버튼 몸짓 중이거나 모델의 bracket이 열려 있는지다. 이때는 선택과 문서를 바꾸지 않는다.
+    bool EditBusy() const noexcept;
     // 고른 주석이다(11.4.12절 GD-V89). Selection은 노드만 담는다. 바뀌면 같은 처리기
     // (SetOnSelectionChanged)가 한 번 알린다.
     const OrderedSet<Guid>& SelectedComments() const noexcept {
@@ -1159,8 +1182,6 @@ private:
                              nodegraph::GraphCommandList& list) noexcept;
     // 선택을 바꾸고(같으면 그대로) 노드 선택 그림을 맞추고 알린다.
     void CommitSelection(OrderedSet<Guid>&& next, OrderedSet<Guid>&& nextComments) noexcept;
-    // 노드 선택만 바꾸고 고른 주석은 둔다(상하류 선택 등).
-    void SelectNodesKeepingComments(Span<const Guid> nodes) noexcept;
     // 화면에 없는 노드를 선택에서 뺀다(배치에서).
     void PruneSelection() noexcept;
     // 노드 선택 그림을 선택(marquee 중이면 미리보기)으로 맞춘다.
@@ -1355,8 +1376,6 @@ private:
 
     // 편집 명령(NG5f1)의 도움 함수다(GraphCanvasEdit.cpp).
     //
-    // 캔버스 몸짓 중이거나 모델 bracket(누구의 것이든)이 열려 있는지다.
-    bool EditBusy() const noexcept;
     // 선택 노드 가운데 지울 수 있는 것(등록 종류는 CanDelete, 자리 노드는 지운다)을 그래프 순서로
     // out 끝에 더한다(모델이 있어야 한다). 오류: 모델 읽기·할당 실패.
     Result<void> CollectDeletableSelection(Array<Guid>& out) const noexcept;
@@ -1555,6 +1574,8 @@ private:
     // 화면에 걸친 노드 가운데 아직 정하지 않은 것의 핀 흐림을 정한다(GD-V140).
     void ApplyVisibleConnectDims() noexcept;
     void ClearNodes() noexcept;
+    // 주석 상자에 흐림을 맞춘다(노드는 채울 때 맞춘다).
+    void ApplyCommentFade() noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -1599,6 +1620,8 @@ private:
     SharedPtr<GraphNodeBodySource> bodySource_;
     PreviewNodeHandler onPreviewNode_;
     Guid previewedNode_{};
+    // 흐리게 그리는 노드와 주석이다.
+    HashSet<Guid> fadedItems_;
     nodegraph::GraphNodePrepare prepareNode_{};
     // 다음 배치에서 처리기에 상태를 다시 묻는다.
     bool pinPresentationPending_ = false;

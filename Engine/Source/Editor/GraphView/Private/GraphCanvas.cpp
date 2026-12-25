@@ -112,14 +112,15 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), defaultVisuals_(allocator),
       diagnostics_(allocator), nodes_(allocator), dirtyNodes_(allocator), edgeOps_(allocator),
       loggedPinFailures_(allocator), staleWireNodes_(allocator), staleLookNodes_(allocator),
-      states_(allocator), gridLines_(allocator), selection_(allocator), preview_(allocator),
-      commentSelection_(allocator), commentPreview_(allocator), shownSelection_(allocator),
-      dragNodes_(allocator), dragComments_(allocator), connectPins_(allocator),
-      connectChecks_(allocator), connectMessages_(allocator), connectTexts_(allocator),
-      connectDimmed_(allocator), menuPins_(allocator), menuEntries_(allocator),
-      contextLinks_(allocator), contextLinkNodes_(allocator), contextBreakLabels_(allocator),
-      contextJumpLabels_(allocator), contextStraightenLabels_(allocator),
-      selectionScratch_(allocator), platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
+      fadedItems_(allocator), states_(allocator), gridLines_(allocator), selection_(allocator),
+      preview_(allocator), commentSelection_(allocator), commentPreview_(allocator),
+      shownSelection_(allocator), dragNodes_(allocator), dragComments_(allocator),
+      connectPins_(allocator), connectChecks_(allocator), connectMessages_(allocator),
+      connectTexts_(allocator), connectDimmed_(allocator), menuPins_(allocator),
+      menuEntries_(allocator), contextLinks_(allocator), contextLinkNodes_(allocator),
+      contextBreakLabels_(allocator), contextJumpLabels_(allocator),
+      contextStraightenLabels_(allocator), selectionScratch_(allocator),
+      platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
     SetClipToBounds(true);
     // 주석 층이 맨 아래다(GD-V90 — 격자 위, 연결선 아래).
     auto comments = SharedPtr<GraphCommentLayer>::TryMake(allocator, allocator, shaper_);
@@ -1864,6 +1865,7 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
     entry.element->SetGraphPosition(layout != nullptr ? layout->position : Vec2{});
     entry.element->SetSelected(ShownSelected(node.id));
     entry.element->SetPreviewed(node.id == previewedNode_);
+    (void)entry.element->SetRenderOpacity(IsFaded(node.id) ? GraphFadedOpacity : 1.0f);
     entry.showAdvanced = layout != nullptr && layout->showAdvanced;
     entry.collapsed = layout == nullptr || layout->collapsed;
     entry.bubbleVisible = layout != nullptr && layout->bubbleVisible;

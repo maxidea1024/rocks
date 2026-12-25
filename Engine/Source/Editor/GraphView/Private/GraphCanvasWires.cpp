@@ -107,8 +107,9 @@ void GraphCanvas::UpdateWireLook(const nodegraph::GraphEdge& edge) noexcept {
     // BlueprintConnectionDrawingPolicy).
     const bool disabledEnd =
         (source.disabled && !output.passThrough) || (target.disabled && !input.passThrough);
+    const bool faded = IsFaded(edge.fromNode) || IsFaded(edge.toNode);
     wireLayer_->SetLook(*wire, ComputeWireLook(base, kind, output.orphan || input.orphan,
-                                               disabledEnd, inactive || input.inactive));
+                                               disabledEnd, inactive || input.inactive || faded));
 }
 
 void GraphCanvas::UpdateWireLooks() noexcept {
