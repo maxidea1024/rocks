@@ -24,6 +24,10 @@
       "source": "Max Lod Size Smaller",
       "context": "rocks::TextureLodGroup::maxLodSizeSmaller DisplayName"
     },
+    "1013494b-1e20-9008-d7bf-e326eab7bd9d": {
+      "source": "Layered Bytes Per Pixel",
+      "context": "rocks::ShaderSettings::layeredBytesPerPixel DisplayName"
+    },
     "176193e5-7517-0e49-b75e-ba6c66aa891c": {
       "source": "Max Lod Size",
       "context": "rocks::TextureLodGroup::maxLodSize DisplayName"
@@ -143,6 +147,10 @@
     "8a05136b-e155-4af3-6bdf-7d1135af6c7d": {
       "source": "Min Sample Rate",
       "context": "rocks::AudioCookOverrides::minSampleRate DisplayName"
+    },
+    "8eda4555-355f-b044-094e-5a3289c205f0": {
+      "source": "Layered Closures Per Pixel",
+      "context": "rocks::ShaderSettings::layeredClosuresPerPixel DisplayName"
     },
     "92000963-b328-8a2f-2761-d696338b163d": {
       "source": "Low Sample Rate",
