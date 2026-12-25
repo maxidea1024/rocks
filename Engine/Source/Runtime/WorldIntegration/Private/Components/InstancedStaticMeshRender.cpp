@@ -118,7 +118,22 @@ void InstancedStaticMeshComponent::NoteCustomData(int32 first, int32 count) noex
     }
 }
 
-void InstancedStaticMeshComponent::SyncRenderState() noexcept {
+void InstancedStaticMeshComponent::SyncRenderState(
+    Span<const InstanceIndexUpdate> updates) noexcept {
+    // 옮기기만 한 알림은 수를 바꾸지 않는다. 여기서 거르지 않으면 상태 만들기가 실패한 컴포넌트가
+    // 움직일 때마다 다시 만들려 한다.
+    bool mayChangeCount = false;
+    for (const InstanceIndexUpdate& update : updates) {
+        mayChangeCount = mayChangeCount || update.type == InstanceIndexUpdateType::Added ||
+                         update.type == InstanceIndexUpdateType::Removed ||
+                         update.type == InstanceIndexUpdateType::Cleared ||
+                         update.type == InstanceIndexUpdateType::Reset;
+    }
+
+    if (!mayChangeCount) {
+        return;
+    }
+
     // 인스턴스 수가 0과 아닌 값 사이를 오갈 때만 다르다. 등록 전·해제 뒤에는 무동작이고 실패는
     // RecreateSystemStateNow가 알린다.
     if (HasSystemState(SystemStateKind::Render) != WantsSystemState(SystemStateKind::Render)) {

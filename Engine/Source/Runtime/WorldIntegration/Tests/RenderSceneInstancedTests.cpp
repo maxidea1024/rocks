@@ -319,6 +319,40 @@ TEST(WorldIntegration_RenderSceneInstancedUpdatesWhileWaiting) {
     CHECK(!(rig.instance == first) && rig.Matches());
 }
 
+// 새 머티리얼을 기다리는 동안 비웠다 채우면 앞 인스턴스가 빠지고, 준비된 뒤 지금 인스턴스만
+// 들어간다.
+TEST(WorldIntegration_RenderSceneInstancedRefillsWhileWaiting) {
+    InstancedRig rig;
+    REQUIRE(rig.Show(3));
+    REQUIRE(rig.Reload(ReplacementMaterial));
+    REQUIRE(rig.Step());
+    REQUIRE(rig.Edit([](InstancedStaticMeshComponent& ism) noexcept {
+        return ism.ClearInstances().IsOk() && ism.AddInstance(RenderAt(12.0)).IsOk();
+    }));
+    REQUIRE(rig.Step());
+    CHECK(rig.instance.slot.IsNull() || rig.Matches());
+
+    rig.resources.Ensure(ReplacementMaterial).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Step());
+    CHECK(!rig.instance.slot.IsNull() && rig.Matches());
+}
+
+// 연결을 뗀 동안 바뀐 것은 다시 붙인 뒤의 추가가 모든 자리로 싣는다.
+TEST(WorldIntegration_RenderSceneInstancedLateConnection) {
+    InstancedRig rig;
+    REQUIRE(rig.Show(3));
+    REQUIRE(rig.scene->AttachConnection(nullptr));
+    REQUIRE(rig.Edit([](InstancedStaticMeshComponent& ism) noexcept {
+        return ism.RemoveInstance(0).IsOk() && ism.AddInstance(RenderAt(44.0)).IsOk() &&
+               ism.AddInstance(RenderAt(45.0)).IsOk();
+    }));
+    REQUIRE(rig.Step());
+    REQUIRE(rig.scene->AttachConnection(rig.connection.Get()));
+    REQUIRE(rig.Step());
+    REQUIRE(rig.Changes().adds.Size() == 1 && rig.Changes().instanceGroupUpdates.Size() == 1);
+    CHECK(rig.Changes().instanceGroupUpdates[0].all && rig.Matches());
+}
+
 // 새 LOD를 기다리다 앞 LOD로 되돌아가도 갱신이 끊기거나 빠지지 않는다.
 TEST(WorldIntegration_RenderSceneInstancedLodRevert) {
     InstancedRig rig;

@@ -266,7 +266,8 @@ public:
 
     // 변경 모으기를 시작한다. 첫 Build가 모든 인스턴스를 싣는다.
     void StartRenderChanges() noexcept;
-    // 그만두고 메모리를 놓는다.
+    // 그만두고 모은 변경의 메모리를 놓는다. 아직 보내지 않은 미리 만든 배열(SetInstances)은 다음
+    // Start가 쓰게 남는다.
     void StopRenderChanges() noexcept;
     // 모은 변경을 out에 싣는다(out.id는 부른 쪽이 채운다). 보낼 것이 없으면 거짓이다. 오류: 할당
     // 실패(모은 것은 그대로다).
@@ -398,8 +399,8 @@ private:
                        int32 preparedSeed) noexcept;
     // 번호 알림 묶음을 렌더러에 보낼 변경으로 적는다(내부 virtual hook보다 먼저).
     void SyncRenderChanges(Span<const InstanceIndexUpdate> updates) noexcept;
-    // 인스턴스가 0개가 되었거나 0개에서 늘었으면 렌더 상태를 없애거나 만든다.
-    void SyncRenderState() noexcept;
+    // 이 알림으로 인스턴스가 0개가 되었거나 0개에서 늘었으면 렌더 상태를 없애거나 만든다.
+    void SyncRenderState(Span<const InstanceIndexUpdate> updates) noexcept;
     // 인스턴스를 total개로 늘리기 전에 변경을 적을 자리를 잡는다.
     Result<void> ReserveRenderChanges(usize total) noexcept;
     // [first, first + count)의 custom data가 바뀐 것을 적는다.

@@ -278,7 +278,7 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 
 장면 쪽 설계는 [렌더러 55장](../Renderer/55-InstancedMeshDesign.ko.md)이다. 이 절은 컴포넌트와 `RenderSceneSubsystem`의 몫이다. 렌더러 코드는 `render-fu13`이 본선에 들어온 뒤에 고친다.
 
-**상태.** `WantsSystemState(Render)`는 기반 조건(보이고 메시가 있음)에 "인스턴스가 하나 이상"을 더한다(UE `CreateSceneProxy` — `ISM.cpp:2611–2624`). 0개에서 늘거나 0개로 줄면 렌더 상태를 만들거나 없앤다. 프리미티브는 지금처럼 하나이고, 종류가 `RenderInstanceKind::InstancedStaticMesh`다.
+**상태.** `WantsSystemState(Render)`는 기반 조건에 "인스턴스가 하나 이상"을 더한다(UE `CreateSceneProxy` — `ISM.cpp:2611–2624`). 숨었거나 메시가 없는 컴포넌트도 상태는 있고 프리미티브만 없다(정적 메시와 같다). 0개에서 늘거나 0개로 줄면 렌더 상태를 만들거나 없앤다. 만들기가 실패하면(할당) 다음에 인스턴스 수가 바뀔 때 다시 만든다. 옮기기는 다시 만들지 않는다. 프리미티브는 지금처럼 하나이고, 종류가 `RenderInstanceKind::InstancedStaticMesh`다.
 
 **보내는 값.** 추가와 함께 인스턴스 전체를, 그 뒤에는 바뀐 자리만 보낸다(`RenderInstanceGroupUpdate` — 렌더러 55.2절). 자리 번호는 43.11절 slot이다. 그래서 RemoveAt으로 뒤 인스턴스가 모두 당겨져도 변환은 다시 보내지 않는다. 지운 자리 하나와, 번호를 따라 바뀌는 random만 보낸다.
 
