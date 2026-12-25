@@ -965,6 +965,9 @@
     "MeshEditor.ToolBar.ReimportOptions": {
       "source": "Reimport Options"
     },
+    "MeshEditor.UnstorableName": {
+      "source": "The name is too long or has characters that cannot be saved."
+    },
     "MeshPainter.Commands.Category": {
       "source": "Mesh Painter"
     },
@@ -1003,6 +1006,81 @@
     },
     "MeshPainter.Commands.IncreaseBrushStrengthToolTip": {
       "source": "Press this key to increase brush strength by a fixed increment."
+    },
+    "MorphTargets.Column.Auto": {
+      "source": "Auto"
+    },
+    "MorphTargets.Column.Name": {
+      "source": "Morph Target Name"
+    },
+    "MorphTargets.Column.Vertices": {
+      "source": "Vert Count"
+    },
+    "MorphTargets.Column.Weight": {
+      "source": "Weight"
+    },
+    "MorphTargets.CopyNames": {
+      "source": "Copy Names"
+    },
+    "MorphTargets.CopyNamesToolTip": {
+      "source": "Copy the names of selected morph targets to clipboard"
+    },
+    "MorphTargets.EditFailed": {
+      "source": "The morph targets could not be changed."
+    },
+    "MorphTargets.Menu.Actions": {
+      "source": "Selected Item Actions"
+    },
+    "MorphTargets.Menu.Delete": {
+      "source": "Delete"
+    },
+    "MorphTargets.Menu.DeleteToolTip": {
+      "source": "Deletes the selected morph targets."
+    },
+    "MorphTargets.Menu.Rename": {
+      "source": "Rename"
+    },
+    "MorphTargets.Menu.RenameToolTip": {
+      "source": "Rename the selected morph targets"
+    },
+    "MorphTargets.Rename.Button": {
+      "source": "Rename"
+    },
+    "MorphTargets.Rename.CurrentName": {
+      "source": "Current Name:"
+    },
+    "MorphTargets.Rename.NameInUse": {
+      "source": "Name in use!"
+    },
+    "MorphTargets.Rename.NewName": {
+      "source": "New Name:"
+    },
+    "MorphTargets.Rename.NoName": {
+      "source": "Morph targets must have a name!"
+    },
+    "MorphTargets.Rename.Title": {
+      "source": "Rename Morph target"
+    },
+    "MorphTargets.SearchHint": {
+      "source": "Search..."
+    },
+    "MorphTargets.Suffix.Empty": {
+      "source": "(Empty or invalid Morph Data)"
+    },
+    "MorphTargets.Suffix.Imported": {
+      "source": "(Imported with LOD geometry)"
+    },
+    "MorphTargets.ToolTip.Imported": {
+      "source": "This morph target was imported with the LOD geometry."
+    },
+    "MorphTargets.ToolTip.LodImported": {
+      "source": "LOD {Lod} was imported with the LOD geometry"
+    },
+    "MorphTargets.ToolTip.NextLine": {
+      "source": "{Lines}\n{Line}"
+    },
+    "MorphTargets.ToolTip.NotDrawn": {
+      "source": "Save the mesh to preview this morph target."
     },
     "SkeletalMeshEditor.ClothPaint.Activate": {
       "source": "Activate Cloth Paint"
@@ -1180,6 +1258,9 @@
     },
     "SkeletalMeshEditor.Tab.Details": {
       "source": "Details"
+    },
+    "SkeletalMeshEditor.Tab.MorphTargets": {
+      "source": "Morph Target Previewer"
     },
     "SkeletalMeshEditor.Tab.SkeletonTree": {
       "source": "Skeleton Tree"
