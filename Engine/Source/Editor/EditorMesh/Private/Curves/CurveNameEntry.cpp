@@ -6,6 +6,8 @@
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -17,6 +19,11 @@ namespace curve_name_entry_file {
 namespace {
 
 constexpr float EntryWidth = 180.0f;
+
+void WarnEntry(ErrorCode error) noexcept {
+    Log::Warning(LogEditorMesh, "The box of a new curve name could not take the focus: {Error}",
+                 ErrorCodeName(error));
+}
 
 } // namespace
 
@@ -93,15 +100,46 @@ ui::EditableTextBox* CurveNameEntry::Box() const noexcept {
     return box_.Get();
 }
 
+void CurveNameEntry::RequestFocus() noexcept {
+    ui::Application* const app = ui::Application::Find(*this);
+    if (focusRequested_ || app == nullptr) {
+        return;
+    }
+
+    // 배치하는 동안에는 초점을 옮길 수 없으므로 다음 프레임에 옮긴다.
+    focusRequested_ = true;
+    auto timer = app->StartFrameTimer(
+        box_, Delegate<void(double)>::CreateLambda([this](double) noexcept { FocusBox(); }));
+    if (!timer) {
+        WarnEntry(timer.Error());
+        return;
+    }
+
+    focusTimer_ = Move(timer.Value());
+}
+
+void CurveNameEntry::FocusBox() noexcept {
+    // 한 번만 돈다(Application이 실행 중인 타이머를 쥔다).
+    focusTimer_.Reset();
+    if (ui::Application* const app = ui::Application::Find(*this); app != nullptr) {
+        if (auto focused = app->SetFocus(app->LastInputUser(), *box_); !focused) {
+            WarnEntry(focused.Error());
+        }
+    }
+}
+
 Vec2 CurveNameEntry::ComputeDesiredSize(float) const noexcept {
     return box_ ? Vec2{EntryWidth, box_->GetDesiredSize().y} : Vec2{};
 }
 
 Result<void> CurveNameEntry::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
-    return box_ ? box_->ArrangeIfNeeded(
-                      geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}))
-                : Result<void>::Success();
+    if (!box_) {
+        return Result<void>::Success();
+    }
+
+    RequestFocus();
+    return box_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
 }
 
 } // namespace rocks::editor

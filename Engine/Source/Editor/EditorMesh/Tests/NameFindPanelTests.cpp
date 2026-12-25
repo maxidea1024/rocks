@@ -390,6 +390,7 @@ TEST(NameFindPanel_ReplacesFromButtons) {
 TEST(NameFindPanel_NotifiesFailures) {
     PanelBench bench;
     REQUIRE(bench.ready && bench.Find("smile") && bench.Panel().ReplaceBox()->SetText("Walk"));
+    bench.Frames();
     bench.Click(*bench.Panel().Button({.all = true}));
     CHECK(bench.window.notices == 1 && bench.window.logLink &&
           bench.window.notice.View() == "1 name in 1 asset could not be replaced.");

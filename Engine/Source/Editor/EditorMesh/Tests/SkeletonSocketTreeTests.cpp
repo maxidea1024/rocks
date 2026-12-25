@@ -249,7 +249,8 @@ TEST(SkeletonSocketTree_DragAndDrop) {
 TEST(SkeletonSocketTree_DropExpandsTheBone) {
     SocketTreeBench bench;
     REQUIRE(bench.ready);
-    bench.Click(*bench.Bone("hand")->Expander());
+    bench.Click(*bench.Bone("hand"));
+    bench.Press(input::Key::Left);
     REQUIRE(bench.Socket(OnMesh, "Grip") == nullptr && bench.Socket(OnSkeleton, "Back") != nullptr);
     bench.Drag(*bench.Socket(OnSkeleton, "Back"), *bench.Bone("hand"), input::Key::None,
                []() noexcept {});

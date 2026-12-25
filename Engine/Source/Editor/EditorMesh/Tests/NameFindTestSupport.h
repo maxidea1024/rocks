@@ -66,6 +66,21 @@ struct NameScene {
         return Base().Registry().SetReference(Base().Access(), owner, field, target).IsOk();
     }
 
+    // 메시의 첫 슬롯에 머티리얼을 건다(슬롯이 없으면 하나 더한다). 슬롯은 구조체 배열의 원소라
+    // 원소용 함수로 쓴다.
+    bool LinkFirstSlot(ObjectHandle owner, SkeletalMesh& mesh, ObjectHandle material) noexcept {
+        if (mesh.materialSlots.IsEmpty() &&
+            !Base().Registry().AddElement(Base().Access(), owner, mesh.materialSlots)) {
+            return false;
+        }
+
+        return Base()
+            .Registry()
+            .SetElementReference(Base().Access(), owner, mesh.materialSlots, 0,
+                                 mesh.materialSlots[0].material, material)
+            .IsOk();
+    }
+
     bool AddCurveInfo(Array<SkeletonCurveInfo>& curves, StringView name) noexcept {
         SkeletonCurveInfo curve(curves.GetAllocator());
         curve.name = Base().Intern(name);
@@ -78,7 +93,7 @@ struct NameScene {
             return AddCurveInfo(value.curves, "Smile");
         }) && assets.Change<SkeletalMesh>(Base().body, [this](SkeletalMesh& mesh) noexcept {
             return AddCurveInfo(mesh.curves, "Smile_L") &&
-                   Link(Base().body, mesh.materialSlots[0].material, instance);
+                   LinkFirstSlot(Base().body, mesh, instance);
         });
     }
 
