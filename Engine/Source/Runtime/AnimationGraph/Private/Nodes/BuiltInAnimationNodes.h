@@ -22,6 +22,9 @@ Span<const AnimationNodeType> SelectNodes() noexcept;
 // 본별 섞기다.
 Span<const AnimationNodeType> LayeredNodes() noexcept;
 
+// 컴포지션을 보이는 슬롯이다.
+Span<const AnimationNodeType> SlotNodes() noexcept;
+
 // 가산 더하기와 만들기다.
 Span<const AnimationNodeType> AdditiveNodes() noexcept;
 

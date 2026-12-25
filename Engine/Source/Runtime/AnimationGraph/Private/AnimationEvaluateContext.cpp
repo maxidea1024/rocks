@@ -29,8 +29,12 @@ AnimationPoseSpace AnimationEvaluateContext::InputSpace(uint32 index) const noex
     return instance_.Program().Poses()[InputNode(index)].space;
 }
 
-bool AnimationEvaluateContext::ExtractsRootMotion() const noexcept {
-    return instance_.step_.extractRootMotion;
+bool AnimationEvaluateContext::LocksRoot() const noexcept {
+    return instance_.step_.lockRoot;
+}
+
+bool AnimationEvaluateContext::LocksSlotRoot() const noexcept {
+    return instance_.step_.lockSlotRoot;
 }
 
 bool AnimationEvaluateContext::IsInputEvaluated(uint32 index) const noexcept {
@@ -96,7 +100,7 @@ Result<void> AnimationEvaluateContext::Evaluate(const AnimationClipPlayback& pla
 
     const Span<const SharedAnimationClip> clips = Binding().Data().clips.View();
     EvaluateSharedAnimationClip(Bones(), required_, clips, Binding().Clips(), playback.Clip(),
-                                playback.Seconds(), ExtractsRootMotion(), output.Value()->Local(),
+                                playback.Seconds(), LocksRoot(), output.Value()->Local(),
                                 instance_.component_.View(), instance_.baseLocal_.View());
     return EvaluateSharedAnimationClipCurves(clips, Binding().Clips(), playback.Clip(),
                                              playback.Seconds(), output.Value()->Curves(),
@@ -112,7 +116,7 @@ Result<void> AnimationEvaluateContext::Evaluate(AnimationBlendPlayback& playback
 
     const AnimationBlendData& data = *Binding().Data().blends[playback.Blend()];
     const Span<const ClipBinding> clips = Binding().BlendClips(playback.Blend());
-    EvaluateAnimationBlend(Bones(), required_, data, clips, playback.player_, ExtractsRootMotion(),
+    EvaluateAnimationBlend(Bones(), required_, data, clips, playback.player_, LocksRoot(),
                            output.Value()->Local(), playback.scratch_);
     return EvaluateAnimationBlendCurves(data, clips, playback.player_, output.Value()->Curves(),
                                         playback.scratch_);

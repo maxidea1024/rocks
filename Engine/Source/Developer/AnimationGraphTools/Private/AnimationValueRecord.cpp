@@ -109,11 +109,26 @@ Result<AnimationGraphValue> ReadAnimationGraphValue(AnimationValueType type,
     return Read::Success(value);
 }
 
+namespace {
+
+Result<StringView> ReadNodeText(const nodegraph::GraphNode& node, const AnimationNodeType& type,
+                                StringView field, Allocator& allocator) noexcept {
+    auto reader = OpenAnimationNodeProperties(type, node.properties.bytes.View(), allocator);
+    return reader ? reader.Value().ReadText(field) : Result<StringView>::Failure(reader.Error());
+}
+
+} // namespace
+
 Result<StringView> ReadAnimationNodeName(const nodegraph::GraphNode& node,
                                          const AnimationNodeType& type,
                                          Allocator& allocator) noexcept {
-    auto reader = OpenAnimationNodeProperties(type, node.properties.bytes.View(), allocator);
-    return reader ? reader.Value().ReadText("name") : Result<StringView>::Failure(reader.Error());
+    return ReadNodeText(node, type, "name", allocator);
+}
+
+Result<StringView> ReadAnimationSlotName(const nodegraph::GraphNode& node,
+                                         const AnimationNodeType& type,
+                                         Allocator& allocator) noexcept {
+    return ReadNodeText(node, type, "slot", allocator);
 }
 
 } // namespace rocks

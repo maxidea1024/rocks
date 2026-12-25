@@ -21,8 +21,8 @@ AnimationGraphCompilation::AnimationGraphCompilation(
       names_(input.registry.Names()), flat_(allocator), owners_(allocator), nodes_(allocator),
       byId_(allocator), incoming_(allocator), pins_(allocator), inputs_(allocator),
       rerouteEnds_(allocator), values_(allocator), parameters_(allocator), savedPoses_(allocator),
-      references_(allocator), reached_(allocator), poseOrder_(allocator), stack_(allocator),
-      tables_(allocator), nodeTypes_(allocator), constants_(allocator) {
+      slots_(allocator), references_(allocator), reached_(allocator), poseOrder_(allocator),
+      stack_(allocator), tables_(allocator), nodeTypes_(allocator), constants_(allocator) {
 }
 
 Result<void> AnimationGraphCompilation::Run(Array<uint8>& out) noexcept {

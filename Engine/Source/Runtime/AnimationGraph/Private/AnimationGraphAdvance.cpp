@@ -22,11 +22,6 @@ Result<void> AnimationGraphInstance::Advance() noexcept {
         }
     }
 
-    // 움직이지 않은 재생의 몫은 움직임 없음이다.
-    if (rootMotion_.HasRootMotion()) {
-        rootMotion_.MakeUpToFullWeight();
-    }
-
     return Result<void>::Success();
 }
 

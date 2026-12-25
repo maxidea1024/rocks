@@ -2,6 +2,7 @@
 
 #include <AnimationRuntime/AnimationBoneCurve.h>
 #include <AnimationRuntime/AnimationBoneMask.h>
+#include <AnimationRuntime/Composition/AnimationSlotGroupMember.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/SkeletonBoneTable.h>
 #include <Object/AssetId.h>
@@ -20,6 +21,8 @@ struct AnimationGraphMesh {
     // 본에 연결한 커브와 스켈레톤의 블렌드 마스크다. 연결을 만드는 동안만 읽는다.
     Span<const AnimationBoneCurve> boneCurves;
     Span<const AnimationBoneMask> masks;
+    // 스켈레톤의 슬롯과 그 그룹이다(ReadAnimationSlotGroups). 역시 연결을 만드는 동안만 읽는다.
+    Span<const AnimationSlotGroupMember> slotGroups;
 };
 
 } // namespace rocks

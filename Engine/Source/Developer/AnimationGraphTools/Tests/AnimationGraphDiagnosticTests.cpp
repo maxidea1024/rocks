@@ -505,6 +505,32 @@ TEST(AnimationGraphDiagnostics_SavedPoses) {
     }
 }
 
+TEST(AnimationGraphDiagnostics_Slots) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    {
+        GraphScene scene(env);
+        const Guid slot = scene.Add(AnimationSlotNodeKey, env.SlotName(""));
+        scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", slot, "Source");
+        scene.Connect(slot, "Pose", scene.Add(AnimationOutputNodeKey), "Result");
+        CHECK(scene.FailsOnlyWith(Code::EmptySlotName, slot));
+    }
+
+    for (const StringView name : {StringView("Face"), StringView("body")}) {
+        GraphScene scene(env);
+        const Guid first = scene.Add(AnimationSlotNodeKey, env.SlotName("Body"));
+        const Guid second = scene.Add(AnimationSlotNodeKey, env.SlotName(name));
+        scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", first, "Source");
+        scene.Connect(first, "Pose", second, "Source");
+        scene.Connect(second, "Pose", scene.Add(AnimationOutputNodeKey), "Result");
+        REQUIRE(scene.Compile());
+        CHECK(!scene.program.IsEmpty());
+        CHECK(name == "Face" ? scene.diagnostics.items.IsEmpty()
+                             : scene.HasOnly(Code::DuplicateSlot, second, MainGraphId,
+                                             nodegraph::GraphDiagnosticSeverity::Warning));
+    }
+}
+
 // --- 설정 함수가 로드할 때만 실패하는 노드 ---
 
 int32 SettingsCalls = 0;

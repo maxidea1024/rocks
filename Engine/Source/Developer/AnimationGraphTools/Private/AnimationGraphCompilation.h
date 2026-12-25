@@ -160,6 +160,8 @@ private:
     Result<void> CheckParameter(uint32 index) noexcept;
     Result<void> CheckConstant(uint32 index) noexcept;
     Result<void> CheckReferences(uint32 index, bool& resolved) noexcept;
+    // 이름을 읽을 수 없거나 비었으면 진단하고 named를 거짓으로 한다.
+    Result<void> CheckSlot(uint32 index, bool& named) noexcept;
     Result<void> CheckSettings(uint32 index) noexcept;
     Result<void> CheckPoseUses() noexcept;
     Result<void> CheckPoseSpaces() noexcept;
@@ -247,6 +249,7 @@ private:
     Array<Value> values_;
     HashMap<Name, uint32> parameters_;
     HashMap<Name, uint32> savedPoses_;
+    HashMap<Name, uint32> slots_;
     Array<AnimationReference> references_;
     uint32 output_ = None;
     // 결과가 쓰는 노드다. 닿은 순서다.

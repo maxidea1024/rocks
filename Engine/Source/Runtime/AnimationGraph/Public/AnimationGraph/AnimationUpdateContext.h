@@ -14,6 +14,7 @@ namespace rocks {
 
 class AnimationBlendPlayback;
 class AnimationClipPlayback;
+class AnimationCompositionPlayer;
 class AnimationGraphBinding;
 class AnimationGraphInstance;
 
@@ -43,6 +44,13 @@ public:
     uint32 PoseCount() const noexcept;
 
     const AnimationGraphBinding& Binding() const noexcept;
+
+    // 컴포넌트의 컴포지션이다. 갱신하는 동안만 읽는다. 없으면 nullptr이다.
+    const AnimationCompositionPlayer* Compositions() const noexcept;
+
+    // 이 노드가 slot의 컴포지션을 보인다고 알린다. 그 컴포지션의 root motion을 이 노드의 비율로
+    // 더하게 된다(AnimationGraphInstance::SlotShares). 오류: 할당 실패.
+    Result<void> ShareSlot(Name slot) noexcept;
 
     // pose 입력 index를 갱신하게 한다. weight는 이 노드의 가중 가운데 입력에 줄 비율이다. 부르지
     // 않은 입력은 이번에 갱신되지 않는다. index는 pose 핀만 센 번호다.

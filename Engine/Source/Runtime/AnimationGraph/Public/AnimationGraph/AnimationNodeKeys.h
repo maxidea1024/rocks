@@ -22,6 +22,7 @@ inline constexpr StringView AnimationClipSampleNodeKey = "Animation.ClipSample";
 inline constexpr StringView AnimationBlendSampleNodeKey = "Animation.BlendSample";
 inline constexpr StringView AnimationPoseCurveNodeKey = "Animation.PoseCurve";
 inline constexpr StringView AnimationApplyAdditiveNodeKey = "Animation.ApplyAdditive";
+inline constexpr StringView AnimationSlotNodeKey = "Animation.Slot";
 inline constexpr StringView AnimationSavePoseNodeKey = "Animation.SavePose";
 inline constexpr StringView AnimationUsePoseNodeKey = "Animation.UsePose";
 

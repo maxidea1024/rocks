@@ -46,7 +46,11 @@ enum class AnimationGraphDiagnosticCode : uint32 {
     // 만든 프로그램을 다시 읽지 못했다. 컴파일러의 결함이다.
     InternalError,
     // 클립이나 블렌드의 스켈레톤이 그래프와 다르다.
-    SkeletonMismatch
+    SkeletonMismatch,
+    // 슬롯 노드에 슬롯을 고르지 않았다.
+    EmptySlotName,
+    // 경고: 같은 슬롯을 쓰는 노드가 또 있다.
+    DuplicateSlot
 };
 
 } // namespace rocks

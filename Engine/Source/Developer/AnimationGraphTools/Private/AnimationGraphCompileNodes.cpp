@@ -67,7 +67,13 @@ Result<void> AnimationGraphCompilation::CheckNodes() noexcept {
             }
         }
 
-        // 에셋을 찾지 못했으면 설정을 읽는 함수도 같은 까닭으로 실패한다.
+        if (type.key == AnimationSlotNodeKey) {
+            if (auto checked = CheckSlot(index, resolved); !checked) {
+                return checked;
+            }
+        }
+
+        // 위에서 진단했으면 설정을 읽는 함수도 같은 까닭으로 실패한다.
         if (type.readSettings != nullptr && resolved) {
             if (auto checked = CheckSettings(index); !checked) {
                 return checked;
@@ -319,6 +325,37 @@ Result<void> AnimationGraphCompilation::CheckReferences(uint32 index, bool& reso
     }
 
     return Result<void>::Success();
+}
+
+Result<void> AnimationGraphCompilation::CheckSlot(uint32 index, bool& named) noexcept {
+    named = false;
+    const Node& node = nodes_[index];
+    auto text = ReadAnimationSlotName(*node.graph, *node.type, allocator_);
+    if (!text) {
+        return ReportUnless(text.Error(), Code::InvalidProperties, index, Name(),
+                            "The name of the slot cannot be read");
+    }
+
+    auto name = names_.TryIntern(text.Value());
+    if (!name) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    if (name.Value().IsNone()) {
+        return Report(Code::EmptySlotName, index, Name(), "No slot is selected");
+    }
+
+    named = true;
+    auto added = slots_.FindOrAdd(name.Value(), uint32(index));
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    return *added.Value().value == index
+               ? Result<void>::Success()
+               : Report(Code::DuplicateSlot, index, Name(),
+                        "Another node shows the same slot. Both show the same compositions",
+                        nodegraph::GraphDiagnosticSeverity::Warning);
 }
 
 // 로드할 때와 같은 함수로 설정을 읽어 본다. 여기서 보면 어느 노드인지 알릴 수 있다.

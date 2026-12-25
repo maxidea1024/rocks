@@ -5,12 +5,20 @@
 
 namespace rocks {
 
+class AnimationCompositionPlayer;
+
 // 그래프 갱신 하나의 인자다(AnimationGraphInstance::Update — Docs/Design/AnimationGraph 14.4절).
 struct AnimationGraphStep {
     // 흐른 시간(초)이다. 0 이상이고 유한하다.
     double deltaSeconds = 0.0;
-    // 참이면 root motion을 뽑고, 평가할 때 그 클립의 root를 고정한다.
+    // 슬롯 노드가 읽을 컴포지션이다. 갱신이 끝나면 가리키지 않는다. nullptr이면 도는 재생이 없는
+    // 것으로 본다.
+    const AnimationCompositionPlayer* compositions = nullptr;
+    // 그래프의 재생에서 root motion을 뽑는다. 참이면 lockRoot도 참이어야 한다(ROCKS_ASSERT).
     bool extractRootMotion = false;
+    // 평가할 때 root motion을 켠 클립의 root를 고정한다. lockSlotRoot는 슬롯의 재생에만 쓴다.
+    bool lockRoot = false;
+    bool lockSlotRoot = false;
     // nullptr이면 이벤트를 모으지 않는다.
     const AnimationGraphEventStep* events = nullptr;
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AnimationGraph/AnimationGraphBinding.h>
+#include <AnimationGraph/AnimationGraphSlotShare.h>
 #include <AnimationGraph/AnimationGraphStep.h>
 #include <AnimationGraph/AnimationNodeMemory.h>
 #include <AnimationGraph/AnimationPlaybackRecord.h>
@@ -80,10 +81,18 @@ public:
     }
 
     // 마지막 갱신의 root 이동(component 공간)이다. 움직인 재생이 없거나 갱신이 실패했으면
-    // 비어 있다.
-    Optional<Transform3f> RootMotion() const noexcept {
-        return rootMotion_.HasRootMotion() ? Optional<Transform3f>(rootMotion_.Transform())
-                                           : Optional<Transform3f>();
+    // 비어 있다. 슬롯의 재생은 들어 있지 않다.
+    Optional<Transform3f> RootMotion() const noexcept;
+
+    // 위와 같은 이동의 가중 합이다. 모자란 가중을 채우지 않았으므로 슬롯의 몫을 더할 수 있다.
+    const RootMotionAccumulator& BlendedRootMotion() const noexcept {
+        return rootMotion_;
+    }
+
+    // 마지막으로 성공한 갱신에서 컴포지션을 보인 슬롯이다. 같은 슬롯이 여럿일 수 있고, 그때는
+    // 비율을 더한다. 그래프를 갱신하지 않고 컴포지션만 진행한 프레임에도 쓴다.
+    Span<const AnimationGraphSlotShare> SlotShares() const noexcept {
+        return slotShares_.View();
     }
 
     // 앞의 호출 뒤로 0으로 나누기 같은 잘못된 계산이 있었는지 알리고 표시를 지운다.
@@ -158,6 +167,9 @@ private:
     Array<ClipEventHit> clipHits_;
     Array<AnimationBlendEventHit> blendHits_;
     RootMotionAccumulator rootMotion_;
+    Array<AnimationGraphSlotShare> slotShares_;
+    // 갱신하는 동안 모은다. 성공하면 slotShares_와 바꾼다.
+    Array<AnimationGraphSlotShare> nextSlotShares_;
 
     AnimationPoseBufferPool buffers_;
     // 마지막 평가의 커브다. 값 노드가 다음 갱신에서 읽는다.

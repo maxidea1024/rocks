@@ -1,5 +1,6 @@
 #include <AnimationGraph/AnimationBindContext.h>
 #include <AnimationGraph/AnimationGraphBinding.h>
+#include <AnimationRuntime/Composition/AnimationSlotGroups.h>
 #include <AnimationRuntime/SharedAnimationClipBinding.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
@@ -16,12 +17,30 @@ const AnimationBoneMask* AnimationBindContext::FindMask(Name name) const noexcep
     return nullptr;
 }
 
+const Name* AnimationBindContext::FindSlotGroup(Name slot) const noexcept {
+    return FindAnimationSlotGroupName(mesh_.slotGroups, slot);
+}
+
+Result<void> AnimationBindContext::AddSlot(Name slot) noexcept {
+    for (const Name added : slots_) {
+        if (added == slot) {
+            return Result<void>::Success();
+        }
+    }
+
+    return slots_.TryPushBack(slot);
+}
+
 Result<void> AnimationBindContext::WarnMissingBone(Name name) noexcept {
     return Warn(AnimationGraphWarningKind::MissingBone, name);
 }
 
 Result<void> AnimationBindContext::WarnMissingMask(Name name) noexcept {
     return Warn(AnimationGraphWarningKind::MissingMask, name);
+}
+
+Result<void> AnimationBindContext::WarnMissingSlot(Name name) noexcept {
+    return Warn(AnimationGraphWarningKind::MissingSlot, name);
 }
 
 Result<void> AnimationBindContext::Warn(AnimationGraphWarningKind kind, Name name) noexcept {
@@ -118,7 +137,7 @@ Result<void> AnimationGraphBinding::BindNodes(const AnimationGraphMesh& mesh) no
     for (const AnimationPoseNode& pose : program.Poses()) {
         const AnimationPoseFunctions& functions = program.PoseFunctions(pose);
         if (functions.bind != nullptr) {
-            AnimationBindContext context(mesh, boundNodes_, warnings_);
+            AnimationBindContext context(mesh, boundNodes_, warnings_, slots_);
             if (auto bound = functions.bind(context, pose.settings, warnings_.GetAllocator(),
                                             shared_.At(pose.sharedOffset));
                 !bound) {

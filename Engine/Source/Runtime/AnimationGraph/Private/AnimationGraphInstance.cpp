@@ -10,8 +10,9 @@ namespace rocks {
 AnimationGraphInstance::AnimationGraphInstance(Allocator& allocator) noexcept
     : allocator_(allocator), states_(allocator), values_(allocator), records_(allocator),
       playbacks_(allocator), events_(allocator), clipHits_(allocator), blendHits_(allocator),
-      buffers_(allocator), poseCurves_(allocator), component_(allocator), baseLocal_(allocator),
-      workPose_(allocator), baseCurves_(allocator) {
+      slotShares_(allocator), nextSlotShares_(allocator), buffers_(allocator),
+      poseCurves_(allocator), component_(allocator), baseLocal_(allocator), workPose_(allocator),
+      baseCurves_(allocator) {
 }
 
 AnimationGraphInstance::~AnimationGraphInstance() noexcept {
@@ -73,6 +74,7 @@ void AnimationGraphInstance::Reset() noexcept {
     playbacks_.Clear();
     events_.Clear();
     rootMotion_.Reset();
+    slotShares_.Clear();
     poseCurves_.Clear();
     // 갱신 번호는 이어서 센다. 재생이 적어 둔 번호와 겹치지 않게 하기 위해서다.
     status_ = Status::NeverUpdated;
@@ -81,6 +83,7 @@ void AnimationGraphInstance::Reset() noexcept {
 Result<void> AnimationGraphInstance::Update(const AnimationGraphStep& step) noexcept {
     ROCKS_ASSERT(binding_);
     ROCKS_ASSERT(math::IsFinite(step.deltaSeconds) && step.deltaSeconds >= 0.0);
+    ROCKS_ASSERT(step.lockRoot || !step.extractRootMotion);
     step_ = step;
     ++update_;
     status_ = Status::UpdateFailed;
@@ -91,9 +94,14 @@ Result<void> AnimationGraphInstance::Update(const AnimationGraphStep& step) noex
 
     // 부르는 쪽의 것이라 갱신이 끝나면 가리키지 않는다.
     step_.events = nullptr;
+    step_.compositions = nullptr;
     if (updated) {
         succeeded_ = update_;
         status_ = Status::Ready;
+        // 앞 배열의 메모리를 다음 갱신에서 다시 쓴다.
+        Array<AnimationGraphSlotShare> previous = Move(slotShares_);
+        slotShares_ = Move(nextSlotShares_);
+        nextSlotShares_ = Move(previous);
     } else {
         // 앞 갱신의 것이나 모으다 만 것을 읽지 않게 한다.
         events_.Clear();
@@ -109,8 +117,20 @@ bool AnimationGraphInstance::IsRestarted(uint32 node) const noexcept {
     return updated == 0 || updated < succeeded_;
 }
 
+Optional<Transform3f> AnimationGraphInstance::RootMotion() const noexcept {
+    if (!rootMotion_.HasRootMotion()) {
+        return Optional<Transform3f>();
+    }
+
+    // 움직이지 않은 재생의 몫은 움직임 없음이다.
+    RootMotionAccumulator motion = rootMotion_;
+    motion.MakeUpToFullWeight();
+    return Optional<Transform3f>(motion.Transform());
+}
+
 Result<void> AnimationGraphInstance::UpdateGraph() noexcept {
     playbacks_.Clear();
+    nextSlotShares_.Clear();
     AnimationValueUpdate values;
     values.update = update_;
     values.lastUpdate = succeeded_;

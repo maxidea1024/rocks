@@ -402,6 +402,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationSlotNodeProperties::alwaysUpdateSource",
+      "id": "c31ad4f55d4146c297c8c69efecd46e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationSlotNodeProperties::slot",
+      "id": "74805700ebbd4df6a01b8064e94ea8b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationTwoWayBlendProperties::alwaysUpdate",
       "id": "8d85c52c654a48fe88f2953e76ac1a81",
       "aliases": [],
@@ -719,6 +733,13 @@
       "kind": "type",
       "name": "rocks::AnimationSelectUpdateMode",
       "id": "6aedd11fd2864907ad9edaa0eabdfaab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationSlotNodeProperties",
+      "id": "cd4eaedb238e4a3c9e14833a9a839b56",
       "aliases": [],
       "retired": false
     },

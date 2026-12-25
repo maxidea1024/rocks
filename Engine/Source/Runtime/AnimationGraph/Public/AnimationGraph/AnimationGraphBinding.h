@@ -21,7 +21,8 @@ namespace rocks {
 class ROCKS_ANIMATIONGRAPH_API AnimationGraphBinding {
 public:
     explicit AnimationGraphBinding(Allocator& allocator) noexcept
-        : clips_(allocator), blends_(allocator), warnings_(allocator), shared_(allocator) {
+        : clips_(allocator), blends_(allocator), warnings_(allocator), slots_(allocator),
+          shared_(allocator) {
     }
 
     AnimationGraphBinding(const AnimationGraphBinding&) = delete;
@@ -59,6 +60,12 @@ public:
         return warnings_.View();
     }
 
+    // 컴포지션을 보이는 슬롯이다. 여기에 없는 슬롯의 컴포지션은 자세를 바꾸지 않는다. 같은 이름은
+    // 한 번만 있다.
+    Span<const Name> Slots() const noexcept {
+        return slots_.View();
+    }
+
     // pose 노드 node의 함수에 넘길 자료다.
     AnimationPoseNodeData NodeData(uint32 node) const noexcept;
 
@@ -77,6 +84,7 @@ private:
     Array<ClipBinding> clips_;
     Array<Array<ClipBinding>> blends_;
     Array<AnimationGraphWarning> warnings_;
+    Array<Name> slots_;
     AnimationNodeMemory shared_;
     // 공유 자료를 만든 노드의 수다. 이 앞의 것만 지운다.
     uint32 boundNodes_ = 0;

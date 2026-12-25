@@ -31,8 +31,9 @@ public:
     AnimationPoseSpace Space() const noexcept;
     AnimationPoseSpace InputSpace(uint32 index) const noexcept;
 
-    // 참이면 root motion을 켠 클립의 root를 고정한다.
-    bool ExtractsRootMotion() const noexcept;
+    // 참이면 root motion을 켠 클립의 root를 고정한다. 슬롯의 재생에는 LocksSlotRoot를 쓴다.
+    bool LocksRoot() const noexcept;
+    bool LocksSlotRoot() const noexcept;
 
     // 마지막 갱신에서 pose 입력 index를 평가하기로 했는지다. 거짓이면 읽지 못한다.
     bool IsInputEvaluated(uint32 index) const noexcept;

@@ -65,7 +65,7 @@ struct PlayScene {
     PlayScene() noexcept
         : clips(PlayBoneCount), nodes(clips.allocator), t(clips.allocator), values(clips.allocator),
           curves(clips.allocator), boneCurves(clips.allocator), masks(clips.allocator),
-          pose(clips.allocator), poseCurves(clips.allocator) {
+          slotGroups(clips.allocator), pose(clips.allocator), poseCurves(clips.allocator) {
         ready = clips.ready && RegisterBuiltInAnimationNodes(nodes).IsOk();
     }
 
@@ -214,6 +214,7 @@ struct PlayScene {
         mesh.skeleton = meshSkeleton;
         mesh.boneCurves = boneCurves.View();
         mesh.masks = masks.View();
+        mesh.slotGroups = slotGroups.View();
         return BindAnimationGraph(data, mesh, allocator);
     }
 
@@ -260,6 +261,7 @@ struct PlayScene {
         AnimationGraphStep step;
         step.deltaSeconds = seconds;
         step.extractRootMotion = true;
+        step.lockRoot = true;
         CHECK(Update(step));
         return graph->RootMotion();
     }
@@ -318,6 +320,8 @@ struct PlayScene {
     Array<TangentCurve> curves;
     Array<AnimationBoneCurve> boneCurves;
     Array<AnimationBoneMask> masks;
+    // 스켈레톤의 슬롯이다.
+    Array<AnimationSlotGroupMember> slotGroups;
     // 자료의 스켈레톤과 같아야 한다. 둘 다 비어 있다.
     AssetId meshSkeleton;
     SharedPtr<const SkeletonBoneTable> skeletonBones;

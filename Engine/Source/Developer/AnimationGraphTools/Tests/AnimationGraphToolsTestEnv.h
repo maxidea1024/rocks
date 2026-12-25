@@ -19,6 +19,8 @@
 #include <AnimationGraph/Nodes/AnimationParameterProperties.h>
 #include <AnimationGraph/Nodes/AnimationSavedPoseProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationSavedPoseProperties.h>
+#include <AnimationGraph/Nodes/AnimationSlotNodeProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationSlotNodeProperties.h>
 #include <AnimationGraphTools/AnimationDocumentNodeRegistry.h>
 #include <AnimationGraphTools/AnimationGraphCompiler.h>
 #include <AnimationGraphTools/AnimationGraphDiagnosticCode.h>
@@ -95,6 +97,12 @@ struct ToolsEnv {
     Array<uint8> SavedPoseName(StringView name) noexcept {
         AnimationSavedPoseProperties properties;
         properties.name = N(name);
+        return Save(properties);
+    }
+
+    Array<uint8> SlotName(StringView name) noexcept {
+        AnimationSlotNodeProperties properties;
+        properties.slot = N(name);
         return Save(properties);
     }
 

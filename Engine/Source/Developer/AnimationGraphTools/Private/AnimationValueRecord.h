@@ -41,4 +41,9 @@ Result<StringView> ReadAnimationNodeName(const nodegraph::GraphNode& node,
                                          const AnimationNodeType& type,
                                          Allocator& allocator) noexcept;
 
+// 슬롯 노드의 속성에 있는 슬롯의 이름이다. 위와 같다.
+Result<StringView> ReadAnimationSlotName(const nodegraph::GraphNode& node,
+                                         const AnimationNodeType& type,
+                                         Allocator& allocator) noexcept;
+
 } // namespace rocks

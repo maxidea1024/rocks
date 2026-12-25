@@ -251,12 +251,13 @@ const RegisteredAnimationNode* AnimationNodeRegistry::Find(StringView key) const
 
 Result<void> RegisterBuiltInAnimationNodes(AnimationNodeRegistry& registry) noexcept {
     const Span<const AnimationNodeType> groups[] = {
-        animation_nodes::GraphNodes(),      animation_nodes::PlaybackNodes(),
-        animation_nodes::SampleNodes(),     animation_nodes::MixNodes(),
-        animation_nodes::SelectNodes(),     animation_nodes::LayeredNodes(),
-        animation_nodes::AdditiveNodes(),   animation_nodes::FollowNodes(),
-        animation_nodes::ArithmeticNodes(), animation_nodes::LogicNodes(),
-        animation_nodes::ConversionNodes(), animation_nodes::VectorNodes(),
+        animation_nodes::GraphNodes(),  animation_nodes::PlaybackNodes(),
+        animation_nodes::SampleNodes(), animation_nodes::MixNodes(),
+        animation_nodes::SelectNodes(), animation_nodes::LayeredNodes(),
+        animation_nodes::SlotNodes(),   animation_nodes::AdditiveNodes(),
+        animation_nodes::FollowNodes(), animation_nodes::ArithmeticNodes(),
+        animation_nodes::LogicNodes(),  animation_nodes::ConversionNodes(),
+        animation_nodes::VectorNodes(),
     };
 
     if (registry.Find(groups[0][0].key) != nullptr) {

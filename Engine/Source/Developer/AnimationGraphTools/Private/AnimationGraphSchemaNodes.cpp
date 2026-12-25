@@ -1,5 +1,7 @@
 #include "AnimationValueRecord.h"
 
+#include <Animation/Skeleton.h>
+#include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
 #include <AnimationGraphTools/AnimationGraphSchema.h>
 #include <Core/Containers/Array.h>
@@ -18,6 +20,7 @@ namespace {
 
 constexpr StringView SavedPoseBaseName = "Pose";
 constexpr StringView AnimationNameField = "name";
+constexpr StringView SlotNameField = "slot";
 
 // 문서에 있는 저장한 자세의 이름을 모은다. 읽을 수 없는 노드는 건너뛴다. 컴파일이 진단한다.
 Result<void> CollectSavedPoseNames(const nodegraph::GraphDocument& document,
@@ -111,6 +114,12 @@ Result<void> AnimationGraphSchema::WriteNewNodeProperties(const nodegraph::Graph
         }
     }
 
+    if (created->key == AnimationSlotNodeKey) {
+        if (auto written = writer.WriteText(SlotNameField, DefaultAnimationSlotName); !written) {
+            return written;
+        }
+    }
+
     auto bytes = writer.Finish();
     if (!bytes) {
         return Result<void>::Failure(bytes.Error());
@@ -128,11 +137,13 @@ Result<void> AnimationGraphSchema::DescribeNodeTitle(const nodegraph::GraphNode&
     const bool named = type != nullptr && (type->kind == AnimationNodeKind::Parameter ||
                                            type->kind == AnimationNodeKind::SavePose ||
                                            type->kind == AnimationNodeKind::UsePose);
-    if (!named) {
+    const bool isSlot = type != nullptr && type->key == AnimationSlotNodeKey;
+    if (!named && !isSlot) {
         return Result<void>::Success();
     }
 
-    auto name = ReadAnimationNodeName(node, *type, allocator);
+    auto name = isSlot ? ReadAnimationSlotName(node, *type, allocator)
+                       : ReadAnimationNodeName(node, *type, allocator);
     if (!name) {
         return name.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(name.Error())
                                                       : Result<void>::Success();
@@ -146,7 +157,9 @@ Result<void> AnimationGraphSchema::DescribeNodeTitle(const nodegraph::GraphNode&
         return out.TryAppend(name.Value());
     }
 
-    const StringView verb = type->kind == AnimationNodeKind::SavePose ? "Save Pose" : "Use Pose";
+    const StringView verb = isSlot                                      ? "Slot"
+                            : type->kind == AnimationNodeKind::SavePose ? "Save Pose"
+                                                                        : "Use Pose";
     StringBuilder<> title(allocator);
     if (auto formatted = title.TryAppendFormat("{} '{}'", verb, name.Value()); !formatted) {
         return formatted;

@@ -464,6 +464,16 @@ TEST(AnimationGraphSchema_NewSavedPosesGetTheirOwnName) {
     CHECK(TitleIs(scene, probe, ""));
 }
 
+TEST(AnimationGraphSchema_NewSlotsUseTheDefaultSlot) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    GraphScene scene(env);
+    const Guid slot =
+        scene.Add(AnimationSlotNodeKey, NewProperties(scene, AnimationSlotNodeKey, true));
+    CHECK(TitleIs(scene, slot, "Slot 'DefaultSlot'"));
+    CHECK(TitleIs(scene, scene.Add(AnimationSlotNodeKey, env.SlotName("Face")), "Slot 'Face'"));
+}
+
 TEST(AnimationGraphSchema_Titles) {
     ToolsEnv env;
     REQUIRE(env.ready);
