@@ -112,12 +112,19 @@ void SkeletalMeshOverlay::ShowClothValue(Optional<float> value) noexcept {
                       (!value.HasValue() || value.Value() == clothValue_.Value());
     if (!same) {
         clothValue_ = value;
-        if (auto bound = ui::BindPlainLabel(
-                *clothLabel_, shaper_, ClothValueTextOf(allocator_, value), ui::NormalFontSize);
-            !bound) {
+        auto bound = ui::BindPlainLabel(*clothLabel_, shaper_, ClothValueTextOf(allocator_, value),
+                                        ui::NormalFontSize);
+        clothBound_ = bound.IsOk();
+        if (!clothBound_) {
             Log::Warning(LogEditorMesh, "The cloth value could not be shown ({Error})",
                          ErrorCodeName(bound.Error()));
         }
+    }
+
+    // 글을 바꾸지 못했으면 옛 값을 보이지 않는다. 값이 바뀌면 다시 해 본다.
+    if (!clothBound_) {
+        HideClothValue();
+        return;
     }
 
     if (!showsCloth_) {

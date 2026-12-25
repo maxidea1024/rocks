@@ -81,6 +81,8 @@ private:
     SharedPtr<ui::TextLabel> clothLabel_;
     // clothLabel_이 보이는 값이다.
     Optional<float> clothValue_{};
+    // clothLabel_이 clothValue_의 글이다.
+    bool clothBound_ = true;
     bool showsCloth_ = false;
     SharedPtr<ui::TextLabel> warnings_[SkeletalMeshLayerCount];
     uint32 skipped_ = 0;
