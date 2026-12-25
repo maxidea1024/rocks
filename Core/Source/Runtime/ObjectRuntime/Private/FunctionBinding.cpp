@@ -1,5 +1,6 @@
 #include <Object/FunctionBinding.h>
 
+#include <Base/NumericLimits.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 
@@ -33,7 +34,7 @@ void MixType(uint64& hash, const ValueType& type) noexcept {
 } // namespace
 
 // 런타임 배치의 크기 상한이다(정렬 여유 포함 — 뒤의 ErrorCode 칸과 끝 정렬이 uint32 안에 남게).
-constexpr uint64 MaxFrameLayoutBytes = 0x7FFFFFFFull;
+constexpr uint64 MaxFrameLayoutBytes = NumericLimits<int32>::Max();
 
 uint64 detail::FrameLayoutDigest(const FrameLayout& layout) noexcept {
     uint64 hash = FnvOffset;

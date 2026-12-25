@@ -1,6 +1,7 @@
 #include "../Private/Shell/ShellProjectSwitch.h"
 #include "../Private/Shell/ShellRelaunch.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -69,23 +70,24 @@ TEST(RestartArguments_AddTheAutoLoadedProjectOnly) {
 TEST(ProjectSwitch_MakesAbsoluteDescriptorPaths) {
     SystemAllocator allocator;
     String out(allocator);
-#if ROCKS_PLATFORM_WINDOWS
-    REQUIRE(ShellProjectSwitch::MakeDescriptorPath(allocator, "D:\\Games\\Scene", "Scene", out));
-    CHECK(out.View() == "D:/Games/Scene/Scene.rocksproject");
-#else
-    REQUIRE(ShellProjectSwitch::MakeDescriptorPath(allocator, "/games/Scene", "Scene", out));
-    CHECK(out.View() == "/games/Scene/Scene.rocksproject");
-#endif
+    if constexpr (IsWindows) {
+        REQUIRE(
+            ShellProjectSwitch::MakeDescriptorPath(allocator, "D:\\Games\\Scene", "Scene", out));
+        CHECK(out.View() == "D:/Games/Scene/Scene.rocksproject");
+    } else {
+        REQUIRE(ShellProjectSwitch::MakeDescriptorPath(allocator, "/games/Scene", "Scene", out));
+        CHECK(out.View() == "/games/Scene/Scene.rocksproject");
+    }
 
     // 상대 폴더는 작업 폴더 기준 절대 경로가 된다(구분자 '/').
     REQUIRE(ShellProjectSwitch::MakeDescriptorPath(allocator, "Games/Scene", "Scene", out));
     CHECK(out.View().EndsWith("/Games/Scene/Scene.rocksproject"));
     CHECK(out.View().Find("\\") == StringView::NotFound);
-#if ROCKS_PLATFORM_WINDOWS
-    CHECK(out.View().ByteCount() > 3 && out.View().Data()[1] == ':');
-#else
-    CHECK(out.View().StartsWith("/"));
-#endif
+    if constexpr (IsWindows) {
+        CHECK(out.View().ByteCount() > 3 && out.View().Data()[1] == ':');
+    } else {
+        CHECK(out.View().StartsWith("/"));
+    }
 
     CHECK(ShellProjectSwitch::MakeDescriptorPath(allocator, "", "Scene", out).Error() ==
           ErrorCode::InvalidArgument);

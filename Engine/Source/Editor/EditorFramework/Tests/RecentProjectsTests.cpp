@@ -1,5 +1,6 @@
 #include "../Private/Projects/RecentProjects.h"
 
+#include <Base/Compiler.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Containers/Array.h>
 #include <Core/FileRead.h>
@@ -20,11 +21,7 @@ using namespace rocks::editor;
 namespace {
 
 // 호스트 절대 경로 접두다(저장소는 상대 경로를 받지 않는다).
-#if ROCKS_PLATFORM_WINDOWS
-constexpr StringView AbsoluteRoot = "C:/Games/";
-#else
-constexpr StringView AbsoluteRoot = "/games/";
-#endif
+constexpr StringView AbsoluteRoot = IsWindows ? StringView("C:/Games/") : StringView("/games/");
 
 constexpr StringView FirstTime = "2026-12-11T09:30:00Z";
 constexpr StringView SecondTime = "2026-12-11T10:00:00Z";

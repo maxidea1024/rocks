@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <TestSupport/Test.h>
 
 #include <Platform/RevealInFileManager.h>
@@ -30,11 +31,8 @@ TEST(RevealInFileManager_MissingPath) {
     const platform::FileStatus status =
         platform::RevealInFileManager(RevealMissingPath, sizeof(RevealMissingPath) - 1);
     CHECK(!status);
-#if ROCKS_PLATFORM_WINDOWS
-    CHECK(status.code == platform::FileCode::NotFound);
-#else
-    CHECK(status.code == platform::FileCode::Unsupported);
-#endif
+    CHECK(status.code ==
+          (IsWindows ? platform::FileCode::NotFound : platform::FileCode::Unsupported));
 }
 
 } // namespace reveal_in_file_manager_tests_file

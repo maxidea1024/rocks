@@ -1,5 +1,6 @@
 #include <InputActions/ActionNameDictionaryBuilder.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/FileRead.h>
 #include <Core/Guid.h>
@@ -22,7 +23,7 @@ constexpr StringView ActionEntryCommentKey = "comment";
 constexpr StringView ActionSourceExtension = ".json5";
 
 // 글자 저장소 오프셋·번호가 uint32라서 두는 상한이다.
-constexpr usize MaxActionNameStoreBytes = 0xffffffffu;
+constexpr usize MaxActionNameStoreBytes = NumericLimits<uint32>::Max();
 constexpr usize MaxActionNames = 0xfffffffeu;
 
 // 빌드 중 이름 순으로 늘어놓은 선언이다.
