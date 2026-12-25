@@ -71,6 +71,7 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
     }
 
     ApplyTouched();
+    SwitchInitialOnly();
     if (context.stats != nullptr) {
         context.stats->Set(StatReplSlotsAwaitingReuse, static_cast<double>(awaitingCount_));
         context.stats->Set(StatReplTokens, static_cast<double>(references_->TokenCount()));
@@ -352,6 +353,10 @@ NetFieldMask NetServerReplication::VisibleFields(uint32 number, const Slot& slot
     if (slot.options) {
         for (const ClosedFields& closed : slot.options->closed) {
             fields = closed.object == part.object ? Without(fields, closed.fields) : fields;
+        }
+
+        for (const InitialOnlyFields& entry : slot.options->initialOnly) {
+            fields = !first && entry.object == part.object ? Without(fields, entry.fields) : fields;
         }
     }
 

@@ -255,6 +255,24 @@ public:
     ROCKS_NETREPLICATION_API Result<void> SetFieldReplicated(ObjectHandle object, Guid field,
                                                              bool replicated) noexcept;
 
+    // 이 객체의 fields를 연결마다 처음부터 보내는 레코드에만 싣는다. 만들 때, 그리고 역할이나
+    // 보이는 필드가 바뀌어 전체 상태를 다시 보낼 때다. 앞의 것은 이 목록으로 바뀐다. 비우면 다시
+    // 언제나 보낸다. 복제 필드의 조건을 실행 중에 바꾸는 길이다(NetCondition::InitialOnly는 타입의
+    // 것이다).
+    //
+    // 다음 BeginPass부터다. 켜든 끄든 그 패스에 담은 값이 아는 연결 모두에 한 번 확실히 간다.
+    // 필드의 새 값을 담을 메모리가 없으면 담을 때까지 앞의 목록이 남는다. 그래서 새 값을 쓰기 전에
+    // 부른다. 바꾸면 객체의 다른 필드도 처음부터 다시 가므로 자주 바꾸지 않는다.
+    //
+    // 실패하면 바뀌지 않는다. 바로 앞의 목록으로 되돌리는 것은 실패하지 않는다. 오류: 등록한 객체나
+    // 복제 필드가 아니면 NotFound, OutOfMemory.
+    ROCKS_NETREPLICATION_API Result<void> SetInitialOnlyFields(ObjectHandle object,
+                                                               Span<const Guid> fields) noexcept;
+
+    // child를 받는 연결이 언제나 parent도 받는지다. 지금의 연결이 아니라 필터·소유·그룹 설정으로
+    // 답하므로 연결 수와 무관하다. 어느 한쪽이라도 등록되지 않았으면 거짓이다.
+    ROCKS_NETREPLICATION_API bool IsSeenWith(NetObjectId child, NetObjectId parent) const noexcept;
+
     // 이 연결에 객체의 상태를 처음부터 다시 보낸다(받는 쪽이 checksum 불일치를 알렸을 때). 연결이
     // 객체를 모르면 아무것도 하지 않는다.
     ROCKS_NETREPLICATION_API void Resend(uint32 connection, NetObjectId id) noexcept;
@@ -353,14 +371,22 @@ private:
         NetFieldMask opening{};
     };
 
+    // 처음부터 보내는 레코드에만 싣는 필드다. wanted가 다르면 새 값을 담은 패스에 바뀐다.
+    struct InitialOnlyFields {
+        ObjectHandle object{};
+        NetFieldMask fields{};
+        NetFieldMask wanted{};
+    };
+
     // 드문 설정이라 쓰는 객체만 갖는다.
     struct SlotOptions {
         explicit SlotOptions(Allocator& allocator) noexcept
-            : fieldGroups(allocator), closed(allocator) {
+            : fieldGroups(allocator), closed(allocator), initialOnly(allocator) {
         }
 
         Array<FieldGroup> fieldGroups;
         Array<ClosedFields> closed;
+        Array<InitialOnlyFields> initialOnly;
     };
 
     struct Slot {
@@ -388,7 +414,8 @@ private:
         NetObjectFilter filter = NetObjectFilter::Always;
         bool required = false;
         bool keepWhenOutOfScope = false;
-        bool touched = false; // touched_에 있다
+        bool touched = false;   // touched_에 있다
+        bool switching = false; // switching_에 있다
     };
 
     // 연결 하나의 객체 하나다. 객체가 없어져도 남아 회차를 이어 센다.
@@ -546,6 +573,14 @@ private:
     void DropSubobject(uint32 index, usize number, uint32 revision) noexcept;
     void ApplyTouched() noexcept;
 
+    // SetInitialOnlyFields의 뒷부분이다(NetServerReplicationInitial.cpp).
+
+    // 이 패스가 담은 객체의 목록을 바꾸고 처음부터 다시 보내게 한다.
+    void SwitchInitialOnly() noexcept;
+    // unread는 담지 못한 필드다. 바꿨으면 참이다.
+    static bool TrySwitch(InitialOnlyFields& entry, const NetFieldMask& unread) noexcept;
+    static void DropInitialOnly(Slot& slot, ObjectHandle object) noexcept;
+
     bool UsesGroup(const Slot& slot, NetGroupId group) const noexcept;
     bool HasFieldGroup(const Slot& slot, NetGroupId group) const noexcept;
     bool InScope(const Slot& slot, uint32 connection) const noexcept;
@@ -598,6 +633,8 @@ private:
     Array<Written> written_;
     // 다음 패스에 바뀐 것으로 칠 자리다. slots_만큼 자리를 잡아 둔다.
     Array<uint32> touched_;
+    // InitialOnlyFields::wanted를 기다리는 자리다. slots_만큼 자리를 잡아 둔다.
+    Array<uint32> switching_;
     // 메시지 하나를 만드는 자리다. 처음 쓸 때 잡는다.
     Array<uint8> message_;
     Array<uint8> sumScratch_;

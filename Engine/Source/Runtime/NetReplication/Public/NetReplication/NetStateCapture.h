@@ -68,9 +68,11 @@ public:
 
     // 마지막 값을 담고 등록을 푼다. 상태는 저장소에 남고 부른 쪽이 NetStateStore::Remove로 버린다.
     // 바뀐 필드의 순번은 revision이다(지난 Capture의 순번보다 커야 한다). 이미 파괴 요청된
-    // 객체면 전에 담은 값이 남는다. 없는 객체면 IsValid()가 거짓이다.
+    // 객체면 전에 담은 값이 남는다. 없는 객체면 IsValid()가 거짓이다. unread가 null이 아니면
+    // 바뀌었는데 다 담지 못한 필드를 채운다.
     ROCKS_NETREPLICATION_API NetStateRef Finish(ObjectHandle object, uint32 revision,
-                                                const NetValueContext& context) noexcept;
+                                                const NetValueContext& context,
+                                                NetFieldMask* unread = nullptr) noexcept;
 
     // 없으면 IsValid()가 거짓이다. 핫 리로드로 타입이 바뀐 객체는 자리가 달라진다.
     ROCKS_NETREPLICATION_API NetStateRef Find(ObjectHandle object) const noexcept;

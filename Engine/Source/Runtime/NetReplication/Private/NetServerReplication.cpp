@@ -30,7 +30,8 @@ NetServerReplication::NetServerReplication(ObjectRegistry& registry,
     : registry_(&registry), access_(access), table_(&table),
       capture_(registry, access, schemas, store_), slots_(NetAllocator()), indexOf_(NetAllocator()),
       connections_(NetAllocator()), written_(NetAllocator()), touched_(NetAllocator()),
-      message_(NetAllocator()), sumScratch_(NetAllocator()), traffic_(NetAllocator()) {
+      switching_(NetAllocator()), message_(NetAllocator()), sumScratch_(NetAllocator()),
+      traffic_(NetAllocator()) {
 }
 
 NetServerReplication::~NetServerReplication() {
@@ -168,6 +169,10 @@ Result<uint32> NetServerReplication::TakeSlot() noexcept {
     }
 
     if (auto grown = touched_.TryEnsureCapacity(next + 1); !grown) {
+        return Result<uint32>::Failure(grown.Error());
+    }
+
+    if (auto grown = switching_.TryEnsureCapacity(next + 1); !grown) {
         return Result<uint32>::Failure(grown.Error());
     }
 
@@ -400,6 +405,7 @@ void NetServerReplication::StopReplication(NetObjectId id,
         return;
     }
 
+    bool restarted = false;
     for (NetObjectPart& part : slot->parts) {
         if (part.object.IsNull()) {
             continue;
@@ -407,7 +413,14 @@ void NetServerReplication::StopReplication(NetObjectId id,
 
         // 부분끼리의 참조는 남으므로 모두 담은 뒤에 번호를 거둔다. 앞에서 뺀 부분을 가리키던 필드는
         // 여기서 다시 읽는다.
-        part.last = capture_.Finish(part.object, revision, WithReferences(context));
+        NetFieldMask unread;
+        part.last = capture_.Finish(part.object, revision, WithReferences(context), &unread);
+        if (slot->options) {
+            for (InitialOnlyFields& entry : slot->options->initialOnly) {
+                restarted = (entry.object == part.object && TrySwitch(entry, unread)) || restarted;
+            }
+        }
+
         const uint32 newest = store_.Revision(part.last);
         slot->revision = newest > slot->revision ? newest : slot->revision;
     }
@@ -434,7 +447,7 @@ void NetServerReplication::StopReplication(NetObjectId id,
             continue;
         }
 
-        const Record& record = RecordOf(*connection, index);
+        Record& record = RecordOf(*connection, index);
         if (record.state == NetRecordState::Creating && !record.everSent) {
             SetPending(*connection, index, false);
             Forget(*connection, index);
@@ -442,6 +455,10 @@ void NetServerReplication::StopReplication(NetObjectId id,
             // 범위 밖의 값은 보내지 않는다.
             BeginDestroy(*connection, index, static_cast<uint8>(NetRecordEnd::Detached));
         } else if (record.state != NetRecordState::None) {
+            if (restarted && record.state != NetRecordState::Destroying) {
+                NextEpoch(record);
+            }
+
             Refresh(*connection, index);
         }
     }
@@ -610,6 +627,7 @@ void NetServerReplication::DropSubobject(uint32 index, usize number, uint32 revi
         }
     }
 
+    DropInitialOnly(slot, object);
     DropFieldGroups(index, schema);
     slot.structure = revision;
     Touch(index);
@@ -709,6 +727,25 @@ bool NetServerReplication::InScope(const Slot& slot, uint32 connection) const no
     return slot.state == SlotState::Live &&
            (slot.filter == NetObjectFilter::Always || slot.owner == connection) &&
            (slot.group.IsNull() || groups_.IsMember(slot.group, connection));
+}
+
+bool NetServerReplication::IsSeenWith(NetObjectId child, NetObjectId parent) const noexcept {
+    if (!IsRegistered(child) || !IsRegistered(parent)) {
+        return false;
+    }
+
+    const Slot& inner = slots_[child.Index()];
+    const Slot& outer = slots_[parent.Index()];
+    const bool everyone = outer.filter == NetObjectFilter::Always;
+    if (everyone && outer.group.IsNull()) {
+        return true;
+    }
+
+    const bool byOwner =
+        everyone || (inner.filter == NetObjectFilter::OwnerOnly && inner.owner == outer.owner);
+    const bool byGroup = outer.group.IsNull() || inner.group == outer.group;
+    // 범위에서 나간 자식이 남으면 부모도 남아야 한다.
+    return byOwner && byGroup && (outer.keepWhenOutOfScope || !inner.keepWhenOutOfScope);
 }
 
 void NetServerReplication::Rescope(uint32 connection, uint32 index, bool revealed) noexcept {

@@ -382,7 +382,7 @@ bool NetStateCapture::CaptureNow(ObjectHandle object, uint32 revision,
 }
 
 NetStateRef NetStateCapture::Finish(ObjectHandle object, uint32 revision,
-                                    const NetValueContext& context) noexcept {
+                                    const NetValueContext& context, NetFieldMask* unread) noexcept {
     const NetStateRef ref = Find(object);
     if (!ref.IsValid()) {
         return ref;
@@ -391,6 +391,10 @@ NetStateRef NetStateCapture::Finish(ObjectHandle object, uint32 revision,
     if (!Reread(ref, revision, context)) {
         Log::Error(LogNetRepl, "Some last values of a {Type} could not be read",
                    store_->Type(ref)->Schema().Name());
+    }
+
+    if (unread != nullptr) {
+        *unread = store_->DirtyFields(ref);
     }
 
     if (IsAttached()) {
