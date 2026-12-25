@@ -234,7 +234,7 @@ Result<void> PlayerActionInput::Evaluate(const InputState& state,
         FinishDispatch();
     }
 
-    Result<void> outcome = ApplyPendingChanges(state, context.gamepad);
+    Result<void> outcome = ApplyPendingChanges(state, context.gamepad, context.gestures);
     events_.Clear();
     for (ActionEntry& action : actions_) {
         action.hadEvent = false;

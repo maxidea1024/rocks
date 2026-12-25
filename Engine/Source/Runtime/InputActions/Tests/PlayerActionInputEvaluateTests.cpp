@@ -621,9 +621,9 @@ TEST(PlayerActionEvaluate_GestureNeedsRecognizer) {
     CHECK(player.Is(Walk, Completed));
 }
 
-// TouchInput 5.2절: 진행 중인 제스처에 새 컨텍스트가 붙으면 바로 작동한다. 손가락 키는 뗄 때까지
-// 무시한다(4.2절 6).
-TEST(PlayerActionEvaluate_GestureIsNotIgnoredByNewContext) {
+// TouchInput 5.2절·4.2절 6: 진행 중인 Pinch에 새 Boolean 바인딩이 붙으면 손가락을 뗄 때까지
+// 무시한다(축 바인딩은 바로 작동한다). 즉시 다시 만들기도 같다.
+TEST(PlayerActionEvaluate_NewContextIgnoresHeldGesture) {
     SystemAllocator allocator;
     GesturePlayer gestures(allocator);
     Player& player = gestures.player;
@@ -632,12 +632,89 @@ TEST(PlayerActionEvaluate_GestureIsNotIgnoredByNewContext) {
     Builder builder(allocator, 114);
     builder.Action(Jump);
     builder.Bind(Jump, "Gesture_Pinch");
-    builder.Action(Walk);
-    builder.Bind(Walk, "Touch1");
+    builder.Action(Walk, InputValueType::Axis1D);
+    builder.Bind(Walk, "Gesture_Pinch");
     REQUIRE(builder.ok);
     REQUIRE(player.input.AddContext(rocks::Move(builder.bundle), 0));
     REQUIRE(gestures.Frame());
-    CHECK(player.Is(Jump, StartedTriggered) && player.Is(Walk, None));
+    CHECK(player.Is(Jump, None) && player.Is(Walk, StartedTriggered));
+    Builder second(allocator, 115);
+    second.Action(Fire);
+    second.Bind(Fire, "Gesture_Rotate");
+    REQUIRE(second.ok);
+    ContextOptions now;
+    now.forceImmediately = true;
+    REQUIRE(player.input.AddContext(rocks::Move(second.bundle), 1, now));
+    REQUIRE(gestures.Frame());
+    CHECK(player.Is(Jump, None) && player.Is(Fire, None) && player.Is(Walk, Triggered));
+    REQUIRE(gestures.Frame({InputEvent::TouchEnded(1, 100.0f, 0.0f)}));
+    CHECK(player.Is(Jump, None) && player.Is(Fire, None) && player.Is(Walk, Completed));
+    REQUIRE(gestures.Frame({InputEvent::TouchBegan(1, 100.0f, 0.0f)}));
+    CHECK(player.Is(Jump, StartedTriggered) && player.Is(Fire, StartedTriggered) &&
+          player.Is(Walk, StartedTriggered));
+}
+
+// TouchInput 5.2절: Flick은 눌려 있는 기간이 없어, 다시 만드는 평가에 온 것도 작동한다.
+TEST(PlayerActionEvaluate_NewContextTakesFlick) {
+    SystemAllocator allocator;
+    GesturePlayer gestures(allocator);
+    Player& player = gestures.player;
+    REQUIRE(gestures.Frame({InputEvent::TouchBegan(0, 0.0f, 0.0f)}));
+    REQUIRE(gestures.Frame({InputEvent::TouchMoved(0, 150.0f, 0.0f)}));
+    Builder builder(allocator, 116);
+    builder.Action(Jump);
+    builder.Bind(Jump, "Gesture_Flick");
+    REQUIRE(builder.ok);
+    REQUIRE(player.input.AddContext(rocks::Move(builder.bundle), 0));
+    REQUIRE(gestures.Frame({InputEvent::TouchEnded(0, 150.0f, 0.0f)}));
+    CHECK(player.Is(Jump, StartedTriggered));
+    REQUIRE(gestures.Frame());
+    CHECK(player.Is(Jump, Completed));
+}
+
+// 4.3절 4: 일시정지 중에는 triggerWhenPaused인 제스처 액션만 작동한다.
+TEST(PlayerActionEvaluate_GestureWhilePaused) {
+    SystemAllocator allocator;
+    GesturePlayer gestures(allocator);
+    Player& player = gestures.player;
+    Builder builder(allocator, 117);
+    builder.Action(Jump).settings.triggerWhenPaused = true;
+    builder.Bind(Jump, "Gesture_Pinch");
+    builder.Action(Fire);
+    builder.Bind(Fire, "Gesture_Pinch");
+    REQUIRE(builder.ok);
+    REQUIRE(player.input.AddContext(rocks::Move(builder.bundle), 0));
+    REQUIRE(gestures.Frame());
+    player.context.paused = true;
+    REQUIRE(gestures.Frame(
+        {InputEvent::TouchBegan(0, 0.0f, 0.0f), InputEvent::TouchBegan(1, 100.0f, 0.0f)}));
+    CHECK(player.Is(Jump, StartedTriggered) && player.Is(Fire, None));
+    player.context.paused = false;
+    REQUIRE(gestures.Frame());
+    CHECK(player.Is(Jump, Triggered) && player.Is(Fire, StartedTriggered));
+}
+
+// TouchInput 5.2절: 플레이어마다 인식기가 따로다. 한쪽의 제스처가 다른 쪽 액션을 움직이지 않는다.
+TEST(PlayerActionEvaluate_GesturesArePerPlayer) {
+    SystemAllocator allocator;
+    GesturePlayer players[] = {GesturePlayer(allocator), GesturePlayer(allocator)};
+    for (GesturePlayer& gestures : players) {
+        Builder builder(allocator, 118);
+        builder.Action(Walk, InputValueType::Axis1D);
+        builder.Bind(Walk, "Gesture_Pinch");
+        REQUIRE(builder.ok);
+        REQUIRE(gestures.player.input.AddContext(rocks::Move(builder.bundle), 0));
+        REQUIRE(gestures.Frame());
+    }
+
+    REQUIRE(players[0].Frame(
+        {InputEvent::TouchBegan(0, 0.0f, 0.0f), InputEvent::TouchBegan(1, 100.0f, 0.0f)}));
+    REQUIRE(players[1].Frame());
+    CHECK(players[0].player.Is(Walk, StartedTriggered) && players[1].player.Is(Walk, None));
+    REQUIRE(players[0].Frame({InputEvent::TouchMoved(1, 200.0f, 0.0f)}));
+    REQUIRE(players[1].Frame(
+        {InputEvent::TouchBegan(0, 0.0f, 0.0f), InputEvent::TouchBegan(1, 100.0f, 0.0f)}));
+    CHECK(players[0].Value(Walk) == 4.0 && players[1].Value(Walk) == 1.0);
 }
 
 // 4.3절 1: 예약된 다시 만들기가 실패하면 이전 목록으로 평가하고 OutOfMemory를 돌려준다.

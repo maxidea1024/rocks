@@ -108,9 +108,11 @@ public:
         return bindingRevision_;
     }
 
-    // 예약된 다시 만들기를 한다(4.2절). state·gamepad는 "지금 눌려 있음" 판정에 쓴다. 할당 실패면
-    // OutOfMemory이고 이전 목록과 예약이 남는다.
-    Result<void> ApplyPendingChanges(const InputState& state, uint32 gamepad) noexcept;
+    // 예약된 다시 만들기를 한다(4.2절). state·gamepad·gestures는 "지금 눌려 있음" 판정에 쓴다.
+    // gestures가 null이면 제스처 키는 눌리지 않은 것으로 본다. 할당 실패면 OutOfMemory이고 이전
+    // 목록과 예약이 남는다.
+    Result<void> ApplyPendingChanges(const InputState& state, uint32 gamepad,
+                                     const TouchGestureRecognizer* gestures) noexcept;
 
     // ---- 평가(4.3절) ----
 
@@ -283,9 +285,12 @@ private:
     // 정렬 순 컨텍스트 번호(우선순위 내림차순, 같으면 추가 순)를 order에 쓴다.
     Result<void> SortedContexts(Array<uint32>& order) const noexcept;
     usize FindContext(const Guid& contextId) const noexcept;
-    Result<void> Rebuild(const InputState* state, uint32 gamepad) noexcept;
+    // state가 null이면 마지막 평가의 키 상태로 판정한다(즉시 다시 만들기).
+    Result<void> Rebuild(const InputState* state, uint32 gamepad,
+                         const TouchGestureRecognizer* gestures) noexcept;
     Result<void> RequestRebuild(const ContextOptions& options) noexcept;
-    bool KeyDownForRebuild(const InputState* state, uint32 gamepad, InputKey key) const noexcept;
+    bool KeyDownForRebuild(const InputState* state, uint32 gamepad,
+                           const TouchGestureRecognizer* gestures, InputKey key) const noexcept;
     bool LastDown(InputKey key) const noexcept;
     // ChordAction·ChordBlocker의 대상 색인을 table의 앞쪽 mapped칸에서 푼다(없으면 NoChordAction).
     static void ResolveChords(Span<InputTrigger> triggers, const Array<ActionEntry>& table,

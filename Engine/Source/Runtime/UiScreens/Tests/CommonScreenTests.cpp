@@ -56,7 +56,7 @@ bool CommonScreenBindAction(Allocator& allocator, input::PlayerActionInput& acti
         return false;
     }
 
-    return static_cast<bool>(actions.ApplyPendingChanges(input::InputState{}, 0));
+    return static_cast<bool>(actions.ApplyPendingChanges(input::InputState{}, 0, nullptr));
 }
 
 } // namespace
@@ -417,7 +417,7 @@ TEST(UiScreens_ScreenActionFollowsRebindingAndKeylessActionsMatchNothing) {
     const char* const rebind[] = {"R", "RightMouseButton"};
     REQUIRE(CommonScreenBundle(allocator, confirm, Span<const char* const>(rebind, 2), rebound));
     REQUIRE(actions.UpdateContext(Move(rebound)));
-    REQUIRE(actions.ApplyPendingChanges(input::InputState{}, 0));
+    REQUIRE(actions.ApplyPendingChanges(input::InputState{}, 0, nullptr));
     REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::E)));
     CHECK(confirms == 1);
     REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::R)));
@@ -472,7 +472,7 @@ TEST(UiScreens_ActionKeysInfoReadsDescriptionMetadataAndKeys) {
 
     input::PlayerActionInput actions(allocator);
     REQUIRE(actions.AddContext(Move(bundle), 0));
-    REQUIRE(actions.ApplyPendingChanges(input::InputState{}, 0));
+    REQUIRE(actions.ApplyPendingChanges(input::InputState{}, 0, nullptr));
     PlayerActionInputKeys keys(actions);
 
     ScreenActionInfo info(allocator);
@@ -528,7 +528,7 @@ TEST(UiScreens_ActionInfoDefaultsAndInjectedActions) {
 
     input::PlayerActionInput actions(allocator);
     REQUIRE(actions.AddContext(Move(bundle), 0));
-    REQUIRE(actions.ApplyPendingChanges(input::InputState{}, 0));
+    REQUIRE(actions.ApplyPendingChanges(input::InputState{}, 0, nullptr));
     PlayerActionInputKeys keys(actions);
     ScreenActionInfo info(allocator);
     const Guid defaulted[] = {empty, foreign};
@@ -624,7 +624,7 @@ TEST(UiScreens_NonGenericActionGoesToInputHost) {
     mapping.metadata.Get<ScreenActionMetadata>()->isGenericInputAction = false;
     input::PlayerActionInput actions(allocator);
     REQUIRE(actions.AddContext(Move(bundle), 0));
-    REQUIRE(actions.ApplyPendingChanges(input::InputState{}, 0));
+    REQUIRE(actions.ApplyPendingChanges(input::InputState{}, 0, nullptr));
     PlayerActionInputKeys keys(actions);
     CHECK(!keys.IsGenericAction(leave));
     CHECK(keys.IsGenericAction(Guid{0x55473363, 9}));

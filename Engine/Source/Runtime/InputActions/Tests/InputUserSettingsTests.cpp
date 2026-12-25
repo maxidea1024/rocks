@@ -218,7 +218,7 @@ bool BindingsAre(const PlayerActionInput& input, const Expect (&expected)[Count]
 }
 
 bool Apply(PlayerActionInput& input, const InputState& state) noexcept {
-    return input.ApplyPendingChanges(state, 0).IsOk();
+    return input.ApplyPendingChanges(state, 0, nullptr).IsOk();
 }
 
 // 진단 코드 경고 수를 센다(건너뛰기·칸 넘침).
@@ -1013,6 +1013,28 @@ TEST(InputUserSettings_KeysForBindingSeparatesGestures) {
         REQUIRE(keys.Size() == 1);
         CHECK(keys[0] == key);
     }
+}
+
+// 5.3절: 제스처 키로 바꾼 매핑도 이름으로 저장되고 그대로 돌아온다.
+TEST(InputUserSettings_GestureKeySurvivesSaveLoad) {
+    SystemAllocator allocator;
+    Builder builder(allocator, 77);
+    builder.Mappable(Jump, "Jump");
+    builder.Bind(Jump, "Gesture_Pinch");
+    REQUIRE(builder.ok);
+    InputUserSettings settings(allocator);
+    REQUIRE(settings.RegisterContext(builder.bundle));
+    const InputKey rotate = InputKey::FromGesture(TouchGesture::Rotate);
+    REQUIRE(settings.MapPlayerKey("Jump", 0, rotate));
+    StringBuilder<64> saved(allocator);
+    REQUIRE(settings.Save(saved));
+    InputUserSettings loaded(allocator);
+    REQUIRE(loaded.Load(saved.View(), allocator));
+    REQUIRE(loaded.RegisterContext(builder.bundle));
+    const PlayerKeyMapping* jump = Current(loaded, "Jump", 0);
+    REQUIRE(jump != nullptr);
+    CHECK(jump->currentKey == rotate);
+    CHECK(jump->defaultKey == InputKey::FromGesture(TouchGesture::Pinch));
 }
 
 // 생성자 할당 실패: 프로필이 없고 키 바꾸기는 NotFound다. 첫 등록·프로필 만들기·불러오기가 기본

@@ -2527,7 +2527,7 @@ bool ScreenActionSetContext(ViewportFixture& fixture, ObjectHandle player, Span<
             auto changed = input.HasContext(ScreenActionContextId)
                                ? input.UpdateContext(Move(bundle))
                                : input.AddContext(Move(bundle), 0);
-            applied = changed && input.ApplyPendingChanges(input::InputState{}, 0);
+            applied = changed && input.ApplyPendingChanges(input::InputState{}, 0, nullptr);
         });
     });
     return applied;
@@ -2762,7 +2762,7 @@ bool ScreenInfoSetContext(ViewportFixture& fixture, ObjectHandle player,
         input::PlayerActionInput& input = pc.ActionInput();
         auto changed = input.HasContext(ScreenInfoContextId) ? input.UpdateContext(Move(bundle))
                                                              : input.AddContext(Move(bundle), 0);
-        return changed && input.ApplyPendingChanges(input::InputState{}, 0);
+        return changed && input.ApplyPendingChanges(input::InputState{}, 0, nullptr);
     });
 }
 
@@ -4394,8 +4394,8 @@ bool ScreenMappingRebuild(ViewportFixture& fixture, ObjectHandle player) noexcep
         }
 
         (void)world->With<PlayerController>(controller, [&](PlayerController& pc) noexcept {
-            rebuilt =
-                static_cast<bool>(pc.ActionInput().ApplyPendingChanges(input::InputState{}, 0));
+            rebuilt = static_cast<bool>(
+                pc.ActionInput().ApplyPendingChanges(input::InputState{}, 0, nullptr));
         });
     });
     return rebuilt;
