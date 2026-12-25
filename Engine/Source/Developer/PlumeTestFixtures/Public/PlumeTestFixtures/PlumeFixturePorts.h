@@ -30,16 +30,45 @@ ROCKS_PLUMETESTFIXTURES_API const PlumePortClassDesc& PlumeFixturePortDesc() noe
 // 갱신 함수 없음.
 ROCKS_PLUMETESTFIXTURES_API const PlumePortClassDesc& PlumeFixtureOtherPortDesc() noexcept;
 
-// 이 모듈의 리플렉션 타입(시험 포트 둘)을 등록한다. Plume 타입이 먼저 등록돼 있어야 한다.
+// PlumeFixtureTickPort의 인스턴스 데이터 크기다(9.10.9절 — 정렬 16의 배수가 아닌 크기라 같은
+// 시스템의 두 번째 Tick 근원 offset이 48로 올림되는지 시험한다).
+inline constexpr uint32 PlumeFixtureTickDataSize = 40;
+
+// PlumeFixtureOtherPort 실행 객체의 Value 결과다.
+inline constexpr float PlumeFixtureOtherValue = 7.0f;
+
+// 시험 포트 함수의 판이다(서술과 실행 객체가 같은 값을 쓴다 — 실행 객체는 판이 다르면 결합하지
+// 않는다).
+inline constexpr uint32 PlumeFixtureScaleVersion = 1;
+inline constexpr uint32 PlumeFixtureEchoVersion = 1;
+inline constexpr uint32 PlumeFixtureOtherValueVersion = 1;
+
+// PlumeFixtureTickPort 서술이다: 멤버 핀 "Tick", 대상 CPU, 데이터 PlumeFixtureTickDataSize byte,
+// 실행 bit PreTick·PostTick·TickGroups, 갱신 함수 없음. 함수(판 0):
+// - Scale: value float → result float = value × (초기화 때의 port scale).
+// - InitCount: → result float = 이 데이터의 초기화 번호(실행 객체마다 1부터 — 재초기화하면 는다).
+// - PreTicks: → result float = 이 데이터가 받은 앞 tick 수.
+// PlumeFixturePort 실행 객체(MakeRuntime)가 결합하는 함수:
+// - Scale(value × scale), Echo·CaseEcho(value), SystemOnly·EmitterOnly·EventOnly(scale), Emit(출력
+//   없음).
+// - Tagged: Mode가 Linear면 (scale, 2·scale, 3·scale), 그 밖은 NotFound.
+// - GpuOnly: NotFound.
+// Other 실행 객체는 Value(PlumeFixtureOtherValue)를 결합하고, Clash·Late·Lossy는 모든 함수가
+// NotFound다.
+ROCKS_PLUMETESTFIXTURES_API const PlumePortClassDesc& PlumeFixtureTickPortDesc() noexcept;
+
+// 이 모듈의 리플렉션 타입(시험 포트들)을 등록한다. Plume 타입이 먼저 등록돼 있어야 한다.
 ROCKS_PLUMETESTFIXTURES_API Result<void>
 RegisterPlumeTestFixturesTypes(ModuleRegistration& registration) noexcept;
 
-// 시험 포트 둘을 포트 등록표에 넣고(프로세스에 한 번 — 다시 불러도 같은 타입) 두 타입을 돌려준다.
+// 시험 포트 셋(Fixture·Other·Tick)을 포트 등록표에 넣고(프로세스에 한 번 — 다시 불러도 같은 타입)
+// 세 타입을 돌려준다.
 // 자기 임시 타입 등록표(Plume·이 모듈 타입)로 class를 검사하므로 PlumeSchemaCatalog 등록 전에
 // 부른다(catalog가 등록 때 핀 타입 표를 만든다). 실패하면 platform::Fatal이다.
 struct PlumeFixturePortTypes {
     PlumeTypeId port;
     PlumeTypeId other;
+    PlumeTypeId tick;
 };
 
 ROCKS_PLUMETESTFIXTURES_API PlumeFixturePortTypes PlumeEnsureFixturePorts() noexcept;

@@ -16,6 +16,41 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureTickPort::failInit",
+      "id": "9fa3c4646f6a41e891670b4bd6899d9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureTickPort::reinitEvery",
+      "id": "ff08364a333344d4add3f499f206d426",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureTickPort::scale",
+      "id": "ae6ef5a42030444bab03b4104645eae0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureTickPort::tickFirst",
+      "id": "42f28866f8f74abfa5cfe3c29a540f09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureTickPort::tickLast",
+      "id": "d7bf680bd2744b65a48193686a95e6b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::PlumeFixtureClashPort",
       "id": "4b01311c5d7847f2b1095d8a82f775d9",
@@ -47,6 +82,13 @@
       "kind": "type",
       "name": "rocks::PlumeFixturePort",
       "id": "a3f7b04f39044ced8fe76e3732ab7fb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFixtureTickPort",
+      "id": "cdcfae364eb943c18a553cd0047eb341",
       "aliases": [],
       "retired": false
     }

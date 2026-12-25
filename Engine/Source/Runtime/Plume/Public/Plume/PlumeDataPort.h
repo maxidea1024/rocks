@@ -2,10 +2,13 @@
 
 #include <Base/Compiler.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 #include <Plume/PlumePortCopyTarget.h>
+#include <Plume/PlumePortRuntime.h>
+#include <Plume/PlumePortRuntimeSource.h>
 
 namespace rocks {
 
@@ -15,7 +18,7 @@ namespace rocks {
 // (PlumePortClassDesc — PlumePortRegistry에 등록)이 가진다.
 //
 // 수명: 포트 객체는 늘 다른 객체(그래프 주인·시스템·컴포넌트)의 하위 객체다(혼자 있는 포트 에셋은
-// 없다 — UE EditInlineNew). 실행 가상 함수(인스턴스 데이터·tick·함수 결합)는 PU8d가 더한다.
+// 없다 — UE EditInlineNew). 실행은 객체가 아니라 객체에서 만든 실행 객체(MakeRuntime)가 한다.
 ROCKS_CLASS(Abstract)
 class ROCKS_PLUME_API PlumeDataPort : public Object {
     ROCKS_GENERATED_BODY()
@@ -46,6 +49,22 @@ public:
     // 오류: SetReference 오류, 할당 실패.
     virtual Result<void> CopyToInternal(const PlumePortCopyTarget& target,
                                         PlumeDataPort& destination) const noexcept = 0;
+
+    // 이 객체의 실행 객체를 만든다(Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md
+    // 9.10.2절, PUD267). 설정 칸을 실행 객체에 복사한다(그 뒤 객체가 바뀌어도 실행 객체는
+    // 그대로다). 부르는 쪽이 이 객체를 빌린 채 소유 스레드에서 부른다. 실행 객체는 이 모듈
+    // allocator로 만든다. 사용 예(값 칸 scale 하나인 하위 클래스):
+    //   Result<UniquePtr<PlumePortRuntime>> MakeRuntime(
+    //       const PlumePortRuntimeSource& source) const noexcept override {
+    //       (void)source;
+    //       auto made = UniquePtr<MyRuntime>::TryMake(ModuleAllocator(), scale);
+    //       if (!made) { return Result<UniquePtr<PlumePortRuntime>>::Failure(made.Error()); }
+    //       return Result<UniquePtr<PlumePortRuntime>>::Success(Move(made.Value()));
+    //   }
+    // 오류: 할당 실패, 참조 칸을 읽지 못함(source 문맥 없음 InvalidArgument·Registry 오류).
+    // 수명: 실행 객체는 객체와 무관하게 산다(묶음·인스턴스보다 오래 쥔다).
+    virtual Result<UniquePtr<PlumePortRuntime>>
+    MakeRuntime(const PlumePortRuntimeSource& source) const noexcept = 0;
 };
 
 } // namespace rocks

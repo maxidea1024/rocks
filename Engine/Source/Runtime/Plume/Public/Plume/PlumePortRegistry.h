@@ -27,8 +27,9 @@ class ROCKS_PLUME_API PlumePortRegistry {
 public:
     // 포트 클래스를 등록하고 그 Plume 타입을 돌려준다. types로 desc.objectType의 lease를 얻어
     // 클래스를 검사한다. 타입 이름은 리플렉션 클래스 이름이다(namespace 뺌 — "CurvePort"). 같은
-    // 서술(같은 objectType·functions 주소·크기·멤버 핀·대상·upgrade)을 다시 주면 같은 타입이다.
-    // 오류(Error 로그 한 줄 — 포트·함수·인자 이름): InvalidArgument(9.7.3절 검사),
+    // 서술(같은 objectType·functions 주소·크기·멤버 핀·대상·upgrade·인스턴스 데이터 크기·실행
+    // bit)을 다시 주면 같은 타입이다. 오류(Error 로그 한 줄 — 포트·함수·인자 이름):
+    // InvalidArgument(9.7.3절 검사, 인스턴스 데이터 크기 상한·모르는 실행 bit — 9.10.2절),
     // AlreadyExists(같은 objectType의 다른 서술, 타입 이름이 포트가 아닌 타입),
     // CapacityExceeded(포트 수·사용자 타입 상한), OutOfMemory, types 조회 오류(ShuttingDown 등).
     static Result<PlumeTypeId> Register(TypeRegistry& types,

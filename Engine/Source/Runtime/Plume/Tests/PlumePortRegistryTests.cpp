@@ -7,6 +7,7 @@
 #include <Plume/PlumeDataPort.generated.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeModule.h>
+#include <Plume/PlumePortLimits.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortRoles.h>
 #include <Plume/PlumeScript.generated.h>
@@ -187,6 +188,20 @@ TEST(Plume_PortRegistryRejects) {
         CHECK(Rejected(scene, logs, copy.desc,
                        "Port=PlumeFixturePort;Function=;Argument=;Problem=the port targets are "
                        "empty or unknown;"));
+    }
+
+    // 인스턴스 칸(PU8d1 — 09.10.2절): 상한을 넘는 데이터 크기·모르는 실행 bit.
+    {
+        DescCopy copy;
+        copy.desc.instanceDataSize = PlumePortMaxInstanceDataSize + 1;
+        CHECK(Rejected(scene, logs, copy.desc,
+                       "Port=PlumeFixturePort;Function=;Argument=;Problem=the instance data size "
+                       "is too large;"));
+        copy.desc.instanceDataSize = PlumePortMaxInstanceDataSize;
+        copy.desc.runtime = static_cast<PlumePortRuntimeFlags>(PlumePortKnownRuntimeFlags + 1);
+        CHECK(Rejected(scene, logs, copy.desc,
+                       "Port=PlumeFixturePort;Function=;Argument=;Problem=the runtime flags are "
+                       "unknown;"));
     }
 
     {
@@ -370,13 +385,31 @@ TEST(Plume_PortRegistryRejects) {
               1);
     }
 
+    // 인스턴스 칸만 다른 서술도 다른 서술이다(PU8d1).
+    {
+        constexpr uint32 OtherDataSize = 16;
+        PlumePortClassDesc sized = PlumeFixturePortDesc();
+        sized.instanceDataSize = OtherDataSize;
+        auto registered = PlumePortRegistry::Register(scene.types, sized);
+        CHECK((!registered && registered.Error() == ErrorCode::AlreadyExists));
+        PlumePortClassDesc ticked = PlumeFixturePortDesc();
+        ticked.runtime = PlumePortRuntimeFlags::PreTick;
+        auto tickedRegistered = PlumePortRegistry::Register(scene.types, ticked);
+        CHECK((!tickedRegistered && tickedRegistered.Error() == ErrorCode::AlreadyExists));
+    }
+
     // 타입 이름이 이미 다른 타입: AlreadyExists(포트는 등록되지 않는다).
     {
         const PlumeEnumValue values[] = {{"First", 0}};
         auto clash = PlumeTypeRegistry::RegisterEnum("PlumeFixtureClashPort", values);
         REQUIRE(clash);
-        const PlumePortClassDesc desc{
-            TypeIdOf<PlumeFixtureClashPort>(), "Clash", {}, PlumePortTargets::Cpu, nullptr};
+        const PlumePortClassDesc desc{.objectType = TypeIdOf<PlumeFixtureClashPort>(),
+                                      .memberPinName = "Clash",
+                                      .functions = {},
+                                      .targets = PlumePortTargets::Cpu,
+                                      .upgrade = nullptr,
+                                      .instanceDataSize = 0,
+                                      .runtime = PlumePortRuntimeFlags::None};
         auto registered = PlumePortRegistry::Register(scene.types, desc);
         CHECK((!registered && registered.Error() == ErrorCode::AlreadyExists));
         CHECK(logs.CountWith(LogLevel::Error, NameUsedTemplate, "Port=PlumeFixtureClashPort;") >=
@@ -446,8 +479,13 @@ TEST(Plume_PortRegistryConcurrentFind) {
     REQUIRE(worker.Start(&LateFindWorker, &shared) == platform::ThreadStatus::Success);
     shared.start.Signal();
     (void)shared.firstDone.Wait();
-    static const PlumePortClassDesc desc{TypeIdOf<PlumeFixtureLatePort>(), "Late", LateFunctions,
-                                         PlumePortTargets::Cpu | PlumePortTargets::Gpu, nullptr};
+    static const PlumePortClassDesc desc{.objectType = TypeIdOf<PlumeFixtureLatePort>(),
+                                         .memberPinName = "Late",
+                                         .functions = LateFunctions,
+                                         .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
+                                         .upgrade = nullptr,
+                                         .instanceDataSize = 0,
+                                         .runtime = PlumePortRuntimeFlags::None};
     auto registered = PlumePortRegistry::Register(scene.types, desc);
     shared.registered.Signal();
     CHECK(worker.Join() == platform::ThreadStatus::Success);

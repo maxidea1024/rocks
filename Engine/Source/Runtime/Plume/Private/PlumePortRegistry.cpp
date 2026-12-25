@@ -7,6 +7,7 @@
 #include <Platform/Sync.h>
 #include <Plume/PlumeDataPort.generated.h>
 #include <Plume/PlumeEngineTypes.h>
+#include <Plume/PlumePortLimits.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortRoles.h>
 #include <Plume/PlumeTypeRegistry.h>
@@ -85,7 +86,8 @@ bool SameDesc(const PlumePortClassDesc& left, const PlumePortClassDesc& right) n
     return left.objectType == right.objectType && left.functions.Data() == right.functions.Data() &&
            left.functions.Size() == right.functions.Size() &&
            left.memberPinName == right.memberPinName && left.targets == right.targets &&
-           left.upgrade == right.upgrade;
+           left.upgrade == right.upgrade && left.instanceDataSize == right.instanceDataSize &&
+           left.runtime == right.runtime;
 }
 
 bool KnownTargets(PlumePortTargets targets) noexcept {
@@ -246,6 +248,14 @@ Result<void> CheckDesc(StringView port, const PlumePortClassDesc& desc) noexcept
 
     if (!KnownTargets(desc.targets)) {
         return Reject(port, StringView(), StringView(), "the port targets are empty or unknown");
+    }
+
+    if (desc.instanceDataSize > PlumePortMaxInstanceDataSize) {
+        return Reject(port, StringView(), StringView(), "the instance data size is too large");
+    }
+
+    if ((static_cast<uint8>(desc.runtime) & ~PlumePortKnownRuntimeFlags) != 0) {
+        return Reject(port, StringView(), StringView(), "the runtime flags are unknown");
     }
 
     for (usize index = 0; index < desc.functions.Size(); ++index) {

@@ -10,6 +10,7 @@
 #include <PlumeTestFixtures/PlumeFixtureOtherPort.generated.h>
 #include <PlumeTestFixtures/PlumeFixturePort.generated.h>
 #include <PlumeTestFixtures/PlumeFixturePorts.h>
+#include <PlumeTestFixtures/PlumeFixtureTickPort.generated.h>
 #include <PlumeTestFixtures/PlumeTestFixtures.module.generated.h>
 
 // 시험 포트 서술이다(Docs/Design/Plume/09-DataPorts/09.7-Pu8aPortFoundation.ko.md 9.7.6절).
@@ -64,9 +65,14 @@ constexpr PlumePortArgument CaseEchoOutputs[] = {
     {"value", "float", {"Plume.Fixture.CaseEcho.Out", "Same value"}, {}, {}},
 };
 
-constexpr uint32 ScaleVersion = 1;
-constexpr uint32 EchoVersion = 1;
-constexpr uint32 OtherValueVersion = 1;
+// Tick 포트 함수 입출력이다(9.10.9절 — 인스턴스 데이터 시험).
+constexpr PlumePortArgument TickScaleInputs[] = {
+    {"value", "float", {"Plume.FixtureTick.Scale.Value", "Value to scale"}, {}, {}},
+};
+
+constexpr PlumePortArgument TickResultOutputs[] = {
+    {"result", "float", {"Plume.FixtureTick.Result", "Value"}, {}, {}},
+};
 
 const PlumePortFunction FixtureFunctions[] = {
     {.name = "Scale",
@@ -75,7 +81,7 @@ const PlumePortFunction FixtureFunctions[] = {
      .specifiers = {},
      .description = {"Plume.Fixture.Scale", "Scales the value by the port scale"},
      .experimentalMessage = {},
-     .version = ScaleVersion,
+     .version = PlumeFixtureScaleVersion,
      .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
      .roles = 0,
      .flags = PlumePortFunctionFlags::Member},
@@ -107,7 +113,7 @@ const PlumePortFunction FixtureFunctions[] = {
      .specifiers = {},
      .description = {"Plume.Fixture.Echo", "Returns the input"},
      .experimentalMessage = {},
-     .version = EchoVersion,
+     .version = PlumeFixtureEchoVersion,
      .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
      .roles = 0,
      .flags = PlumePortFunctionFlags::Member},
@@ -175,7 +181,40 @@ const PlumePortFunction OtherFunctions[] = {
      .specifiers = {},
      .description = {"Plume.FixtureOther.Value", "Returns a value"},
      .experimentalMessage = {},
-     .version = OtherValueVersion,
+     .version = PlumeFixtureOtherValueVersion,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member},
+};
+
+const PlumePortFunction TickFunctions[] = {
+    {.name = "Scale",
+     .inputs = TickScaleInputs,
+     .outputs = TickResultOutputs,
+     .specifiers = {},
+     .description = {"Plume.FixtureTick.Scale", "Scales the value by the instance scale"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member},
+    {.name = "InitCount",
+     .inputs = {},
+     .outputs = TickResultOutputs,
+     .specifiers = {},
+     .description = {"Plume.FixtureTick.InitCount", "Returns the initialization number"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member},
+    {.name = "PreTicks",
+     .inputs = {},
+     .outputs = TickResultOutputs,
+     .specifiers = {},
+     .description = {"Plume.FixtureTick.PreTicks", "Returns the pre-simulation tick count"},
+     .experimentalMessage = {},
+     .version = 0,
      .targets = PlumePortTargets::Cpu,
      .roles = 0,
      .flags = PlumePortFunctionFlags::Member},
@@ -256,6 +295,24 @@ bool PlumeFixtureLossyPort::Equals(const PlumeDataPort& other) const noexcept {
     return static_cast<const PlumeFixtureLossyPort&>(other).scale == scale;
 }
 
+bool PlumeFixtureTickPort::Equals(const PlumeDataPort& other) const noexcept {
+    const auto& tick = static_cast<const PlumeFixtureTickPort&>(other);
+    return tick.scale == scale && tick.failInit == failInit && tick.reinitEvery == reinitEvery &&
+           tick.tickFirst == tickFirst && tick.tickLast == tickLast;
+}
+
+Result<void> PlumeFixtureTickPort::CopyToInternal(const PlumePortCopyTarget& target,
+                                                  PlumeDataPort& destination) const noexcept {
+    (void)target;
+    auto& tick = static_cast<PlumeFixtureTickPort&>(destination);
+    tick.scale = scale;
+    tick.failInit = failInit;
+    tick.reinitEvery = reinitEvery;
+    tick.tickFirst = tickFirst;
+    tick.tickLast = tickLast;
+    return Result<void>::Success();
+}
+
 Result<void> PlumeFixtureLossyPort::CopyToInternal(const PlumePortCopyTarget& target,
                                                    PlumeDataPort& destination) const noexcept {
     (void)target;
@@ -264,16 +321,37 @@ Result<void> PlumeFixtureLossyPort::CopyToInternal(const PlumePortCopyTarget& ta
 }
 
 const PlumePortClassDesc& PlumeFixturePortDesc() noexcept {
-    static const PlumePortClassDesc desc{
-        TypeIdOf<PlumeFixturePort>(), "Fixture", plume_fixture_ports::FixtureFunctions,
-        PlumePortTargets::Cpu | PlumePortTargets::Gpu, plume_fixture_ports::FixtureUpgrade};
+    static const PlumePortClassDesc desc{.objectType = TypeIdOf<PlumeFixturePort>(),
+                                         .memberPinName = "Fixture",
+                                         .functions = plume_fixture_ports::FixtureFunctions,
+                                         .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
+                                         .upgrade = plume_fixture_ports::FixtureUpgrade,
+                                         .instanceDataSize = 0,
+                                         .runtime = PlumePortRuntimeFlags::None};
     return desc;
 }
 
 const PlumePortClassDesc& PlumeFixtureOtherPortDesc() noexcept {
-    static const PlumePortClassDesc desc{TypeIdOf<PlumeFixtureOtherPort>(), "Other",
-                                         plume_fixture_ports::OtherFunctions, PlumePortTargets::Cpu,
-                                         nullptr};
+    static const PlumePortClassDesc desc{.objectType = TypeIdOf<PlumeFixtureOtherPort>(),
+                                         .memberPinName = "Other",
+                                         .functions = plume_fixture_ports::OtherFunctions,
+                                         .targets = PlumePortTargets::Cpu,
+                                         .upgrade = nullptr,
+                                         .instanceDataSize = 0,
+                                         .runtime = PlumePortRuntimeFlags::None};
+    return desc;
+}
+
+const PlumePortClassDesc& PlumeFixtureTickPortDesc() noexcept {
+    static const PlumePortClassDesc desc{.objectType = TypeIdOf<PlumeFixtureTickPort>(),
+                                         .memberPinName = "Tick",
+                                         .functions = plume_fixture_ports::TickFunctions,
+                                         .targets = PlumePortTargets::Cpu,
+                                         .upgrade = nullptr,
+                                         .instanceDataSize = PlumeFixtureTickDataSize,
+                                         .runtime = PlumePortRuntimeFlags::PreTick |
+                                                    PlumePortRuntimeFlags::PostTick |
+                                                    PlumePortRuntimeFlags::TickGroups};
     return desc;
 }
 
@@ -295,7 +373,8 @@ PlumeFixturePortTypes RegisterFixturePorts() noexcept {
 
     auto port = PlumePortRegistry::Register(types, PlumeFixturePortDesc());
     auto other = PlumePortRegistry::Register(types, PlumeFixtureOtherPortDesc());
-    if (!port || !other) {
+    auto tick = PlumePortRegistry::Register(types, PlumeFixtureTickPortDesc());
+    if (!port || !other || !tick) {
         platform::Fatal("Plume fixture ports were not registered");
     }
 
@@ -303,7 +382,8 @@ PlumeFixturePortTypes RegisterFixturePorts() noexcept {
         platform::Fatal("Plume fixture port types were not unregistered");
     }
 
-    return PlumeFixturePortTypes{port.Value(), other.Value()};
+    return PlumeFixturePortTypes{
+        .port = port.Value(), .other = other.Value(), .tick = tick.Value()};
 }
 
 } // namespace
