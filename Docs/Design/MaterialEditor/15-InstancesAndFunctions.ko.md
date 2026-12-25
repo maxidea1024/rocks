@@ -100,7 +100,7 @@
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
 | ME9a | 파라미터 목록(15.4절) — 구현 | 함수·레이어·static switch가 있는 머티리얼에서 목록과 보임이 기대와 같다 |
-| ME9b | 인스턴스 창: 파라미터, General, 부모 바꾸기, 거르기, 묶음 메뉴, Save Sibling·Save Child, 미리보기, 새로 만들기, 저장 전 참조 맞춤(15.5절). 넷으로 나눈다: b1 줄과 대리 문서와 쓰기(구현), b2 세부 패널, b3 창과 미리보기와 새로 만들기, b4 끌기의 실시간 반영과 복사·붙여넣기와 거르기 | 값을 덮고 되돌리고 저장한다. 레벨에 바로 보인다 |
+| ME9b | 인스턴스 창: 파라미터, General, 부모 바꾸기, 거르기, 묶음 메뉴, Save Sibling·Save Child, 미리보기, 새로 만들기, 저장 전 참조 맞춤(15.5절). 넷으로 나눈다: b1 줄과 대리 문서와 쓰기(구현), b2 세부 패널(구현), b3 창과 미리보기와 새로 만들기(구현), b4 끌기의 실시간 반영과 복사·붙여넣기와 거르기 | 값을 덮고 되돌리고 저장한다. 레벨에 바로 보인다 |
 | ME9c | Hierarchy 콤보, Platform Stats 탭(인스턴스 자기와 파생 인스턴스의 열), viewport 글(15.5절) | 부모와 자식을 콤보로 연다 |
 | ME9d1 | 함수 창의 바탕: 부르는 쪽의 핀과 참조 표, 타입이 다른 미리보기 사본, 임시 머티리얼의 번역(15.6절) | 텍스처를 더하고 입력을 지운 함수를 적용해도 부르는 머티리얼이 쿠킹된다 |
 | ME9d2 | 함수 창: 진단, 출력 고르기, 물음, 도는 호출, 핀 맞추기, 새로 만들기(15.6절) | 함수를 고치고 Apply하면 부르는 머티리얼이 바뀐다 |
@@ -169,7 +169,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
    - 새 필드가 필요한 것: Refraction Depth Bias(`MaterialTraitOverrides::refractionDepthBias`), Enumeration Objects. 앞의 것은 바탕이 굴절을 쓰는 반투명일 때만 보인다. 셰이더에 상수로 들어가므로 static 변형을 만든다. 뒤의 것은 Rocks의 열거 파라미터가 노드에 열거를 갖고 있어 두지 않는다.
 3. **부모.** Parent 줄은 에셋 칸이다. 자기 자신과 자기를 조상으로 둔 인스턴스를 고르면 거절하고 알린다. 판정은 열린 패키지의 저장하지 않은 부모도 본다. 부모를 바꾸면 목록과 미리보기를 다시 한다. 화면에 보이던 줄의 접힘은 묶음 이름으로 남는다. override는 이름으로 옮긴다(MED119). 갈 곳이 없는 것은 남아 MED107의 줄에 보인다. UE는 커브 atlas가 다른 스칼라의 override를 끄지만, 우리는 이름이 같으면 행 번호를 옮기고 칸이 새 atlas의 커브를 보인다. 끄면 값을 잃고, 그대로 두면 보고 고칠 수 있다.
    - 부모가 비었으면 파라미터가 사라지고, 미리보기는 기본 머티리얼과 "This material instance has no parent."를 보인다.
-   - 부모를 찾지 못하면(지운 에셋) "The parent material is missing."이고 Parent 칸에 없는 에셋으로 보인다. 창이 열린 동안 부모가 지워져도 같다. override는 그대로 둔다.
+   - 부모를 찾지 못하면(지운 에셋) 세부에 "The parent material is missing."을 보이고 Parent 칸에는 없는 에셋으로 보인다. 부모는 있지만 읽지 못했으면 세부의 글이 다르다. 미리보기는 둘을 나누지 않고 "The parent material could not be read. See the Output Log for details."를 보인다. 창이 열린 동안 부모가 지워져도 같다. override는 그대로 둔다.
 4. **바뀜 따라가기.** 부모 사슬, 루트 그래프, 부르는 함수 가운데 하나의 적용된 판(MED118)이 바뀌면 목록을 다시 만든다. `MaterialDependencies`(11장)는 모은 참조와 함수 인스턴스의 바탕만 따른다. 머티리얼 인스턴스의 부모 사슬을 더한다. 값을 끄는 중이면 놓은 뒤에 한다.
 5. **거르기.** 툴바의 Show Inactive와 세부 거르기 메뉴의 Show Only Overridden Parameters다. 뒤의 것은 파라미터뿐 아니라 Light Bake Settings, Material Property Overrides, Post Process Overrides의 줄도 거른다. 둘 다 `MaterialEditorSettings`에 저장한다. 꺼진 파라미터의 줄은 이름이 흐리다. UE는 구분하지 않아서 바꿔도 변화가 없는 까닭을 알 수 없다.
 6. **툴바.** Save, Browse, Show Inactive, Hierarchy, Platform Stats다. 아이콘은 SVG다.
@@ -181,6 +181,13 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 12. **저장 전 참조 맞춤.** 레이어 스택을 덮은 인스턴스는 레이어 함수의 텍스처와 컬렉션을 스스로 갖고 있어야 쿠킹된다. `MaterialInstance`의 저장 전 hook에서 `SyncMaterialInstanceReferences`를 부른다. 저장하지 않은 사본을 넘길 때도 같은 hook이 돈다(5.4절). 텍스처 override는 원래 Hard 참조라 할 일이 없다.
 13. **미리보기에 닿지 못할 때.** 읽기 전용이거나 찾지 못한 참조가 있는 패키지는 저장하지 않은 사본을 넘기지 못한다(`ShellUnsavedEdits::CanCopy`). 창은 띠에 "The preview shows the saved version."과 까닭을 보인다.
 14. **undo의 단위.** 부모 바꾸기, 묶음의 모두 켜기·끄기, 붙여 넣기, 남은 override 지우기, 레이어 스택의 첫 복사와 그것을 부른 편집, 레이어 지우기와 그 레이어의 override 지우기가 저마다 undo 하나다.
+15. **새로 만들기**(ME9b3).
+   - Asset Browser의 Add 메뉴에 Material Instance가 있다. 부모 없는 인스턴스를 만든다. 부모는 창의 Parent 칸에서 고른다.
+   - 머티리얼과 인스턴스의 문맥 메뉴에 Create Material Instance가 있다. 하나를 골랐으면 `ShellAssetBrowsing::BeginCreate`로 임시 항목에서 이름을 짓고 Enter에 만든다(RocksStrata 33.12절 10). 여럿을 골랐으면 묻지 않고 모두 만들어 고른다. UE와 같다.
+   - 처음 이름은 "부모 이름_Inst"다. 차 있으면 뒤에 번호가 붙는다. 자리는 부모의 폴더이고, 부모가 `/Engine`에 있으면 `/Game`이다.
+   - Save Sibling은 이 인스턴스를 저장하지 않은 편집까지 통째로 복사한다. Save Child는 이 인스턴스를 부모로 두고 덮은 파라미터만 옮긴다. 속성 override는 부모에게서 물려받으므로 옮기지 않는다. 둘 다 경로를 묻는다. Sibling의 처음 이름과 폴더는 부모의 것에서, Child의 것은 이 인스턴스의 것에서 만든다. 끝나면 알림에 새 에셋을 Asset Browser에서 보이는 링크가 있다.
+   - 만들기는 되돌리기 기록 하나다.
+16. **창의 자리**(ME9b3). 왼쪽이 Viewport, 오른쪽이 Details다. Preview Scene Settings는 닫혀 있고, 열면 Details와 한 묶음에 든다. Apply는 없다. 부모 머티리얼에 적용하지 않은 편집이 있는 동안은 목록을 다시 만들지 않고 적용이나 되돌리기를 기다린다. 다른 편집기의 상태는 `ShellAppliedEdits::HasUnapplied`로 묻는다.
 
 ### 15.6 ME9d 세부 — 함수 창
 
@@ -289,3 +296,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 2 | 2026-12-26 | 설계 리뷰 반영: UE 사실 정정(함수 인스턴스의 편집, 이름 없는 묶음, 사라지는 override, 레이어 끊기), 부르는 쪽의 핀·참조 표(ME9d1), 적용된 판 읽기(MED118), 없는 부모. ME9a 구현에 맞춰 15.4절 고침 |
 | 3 | 2026-12-26 | ME9a 리뷰 반영: 숨긴 레이어, 끈 호출, 틀린 구성에서 목록이 빠지지 않음, 닿는 노드 우선, `usesPrimitiveData`. 15.5절의 대리 객체를 값의 칸으로 바꿈 |
 | 4 | 2026-12-26 | ME9b1 구현 반영: 문서 하나, 줄로 두는 것과 두지 않는 것, 끌기 Transaction, 부모를 바꿀 때 이름으로 옮김(MED119), 적용된 판 읽기는 ME9d2. 세부 패널의 줄 구성을 UE와 맞춤. Parameter Collection Overrides 분류를 뺌 |
+| 5 | 2026-12-26 | ME9b3 구현 반영: 15.5절 15 새로 만들기, 16 창의 자리. 부모를 읽지 못할 때의 미리보기 글 |

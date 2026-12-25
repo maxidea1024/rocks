@@ -56,11 +56,11 @@ struct MaterialInstanceRowEdit {
 //     Flush를 부른다.
 //   - 쓰지 못한 편집은 Error 로그와 SetOnRejected 통지를 내고 화면을 인스턴스의 값으로 되돌린다.
 //
-// 수명: packages·catalog·documents·commands보다 먼저 부순다. 소유 스레드 전용이다.
+// 수명: packages·catalog·commands와 Start에 준 문서보다 먼저 부순다. 소유 스레드 전용이다.
 //
 // 사용 예(인스턴스 창):
-//   MaterialInstanceEditing editing(allocator, packages, catalog, documents, commands);
-//   if (auto started = editing.Start(document.Id(), instance); !started) { return started; }
+//   MaterialInstanceEditing editing(allocator, packages, catalog, commands);
+//   if (auto started = editing.Start(document, instance); !started) { return started; }
 //   ObjectHandle settings = editing.Settings();
 //   (void)details.SetTargets({.document = &editing.Document(), .commands = &editing.Commands(),
 //                             .objects = {&settings, 1}, .defaults = &editing});
@@ -76,17 +76,16 @@ public:
     using UnappliedCheck = Delegate<bool(AssetId)>;
 
     MaterialInstanceEditing(Allocator& allocator, EditorPackageSet& packages,
-                            const MaterialCookCatalog& catalog, EditDocuments& documents,
-                            EditCommands& commands) noexcept;
+                            const MaterialCookCatalog& catalog, EditCommands& commands) noexcept;
     ~MaterialInstanceEditing() noexcept override;
 
     MaterialInstanceEditing(const MaterialInstanceEditing&) = delete;
     MaterialInstanceEditing& operator=(const MaterialInstanceEditing&) = delete;
 
     // document(에셋 문서)의 instance에 잇고 첫 줄을 만든다. 부모를 읽지 못해도 시작한다(ListError).
-    // 오류: 두 번째 호출 AlreadyExists, 문서가 없음 NotFound, 에셋 Registry에 Name pool이 없음
+    // 오류: 두 번째 호출 AlreadyExists, 에셋 Registry에 Name pool이 없음
     // InvalidArgument, 할당·구독 실패. 실패하면 시작하지 않은 상태다.
-    Result<void> Start(DocumentId document, ObjectHandle instance) noexcept;
+    Result<void> Start(EditDocument& document, ObjectHandle instance) noexcept;
 
     // 대리 객체의 문서와 명령이다(Start 성공 뒤).
     EditDocument& Document() const noexcept {
@@ -237,9 +236,9 @@ private:
     Allocator& allocator_;
     EditorPackageSet& packages_;
     const MaterialCookCatalog& catalog_;
-    EditDocuments& assetDocuments_;
     EditCommands& assetCommands_;
-    DocumentId owner_{};
+    // 에셋 문서다.
+    EditDocument* owner_ = nullptr;
     ObjectHandle instance_{};
     // MaterialInstanceObject::parent의 필드다.
     Guid parentField_{};

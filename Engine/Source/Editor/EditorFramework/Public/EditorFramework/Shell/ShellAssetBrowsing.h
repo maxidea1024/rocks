@@ -1,5 +1,6 @@
 #pragma once
 
+#include <EditorFramework/Shell/AssetInlineCreateArgs.h>
 #include <EditorFramework/Shell/AssetPickerDialogArgs.h>
 #include <EditorFramework/Shell/AssetPickerExtension.h>
 #include <EditorFramework/Shell/ShellPathDialogArgs.h>
@@ -102,6 +103,11 @@ public:
     // 주 브라우저를 보이게 한 뒤 provider의 ImportInto에 넘긴다. 오류: 그래도 걸린 것이 없으면
     // NotReady, provider 오류.
     Result<void> ImportInto(StringView folder) noexcept;
+
+    // 주 브라우저에서 새 에셋의 이름을 짓게 한다(33.12절 10 — 에셋 메뉴 Create Material Instance).
+    // ShowAsset과 같이 브라우저를 보이게 한 뒤 provider의 BeginCreate에 넘긴다. 오류: 그래도 걸린
+    // 것이 없으면 NotReady, provider 오류.
+    Result<void> BeginCreate(AssetInlineCreateArgs&& args) noexcept;
 
     // 에셋 선택기 재료다(Docs/Design/RocksStrata 33.13절 4 — 셸이 시작 때 한 번 준다). extensions는
     // 선택기 공장 등록부, args는 선택기 재료(lease는 비운다 — 등록부가 채운다)다. 둘 다 이 객체보다

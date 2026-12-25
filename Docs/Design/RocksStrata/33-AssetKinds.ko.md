@@ -2,7 +2,7 @@
 
 ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주·열기·만들기를 한 곳에 등록하고(종류 등록부), 그 위에 형식별 문맥 메뉴, 일반 에셋 편집 창, 새 폴더·새 에셋, 재사용 에셋 선택기, 참조 보기를 얹는다. 24장 STD62의 `AssetOpenRegistry`(여는 함수만)와 22장의 AssetBrowser 안 아이콘 표(`AssetTypeIcons`)를 대체한다.
 
-상태: 개정 22(2026-12-25 — 33.15절 5 저장 물음 — 구현). 개정 21(2026-12-23 — 33.13절 10·11 Inspector 에셋 칸 끌어 놓기·struct 에셋 칸, MaterialEditor ME2c — 구현). 개정 19(2026-12-22 — 33.15절 에셋 창 닫기 물음, MeshEditor 요청 MXR13 — 구현). 개정 18(2026-12-17 — STD150·33.10절 4·6 일반 창이 에셋 편집기 host 기본 공장으로, MaterialEditor 5.7절 ME1b2). 개정 17(2026-12-12 — ST8d1–ST8d6 끝, 교차 검증 반영 끝).
+상태: 개정 23(2026-12-26 — 33.12절 10 이름 짓기 시작 — 구현). 개정 22(2026-12-25 — 33.15절 5 저장 물음 — 구현). 개정 21(2026-12-23 — 33.13절 10·11 Inspector 에셋 칸 끌어 놓기·struct 에셋 칸, MaterialEditor ME2c — 구현). 개정 19(2026-12-22 — 33.15절 에셋 창 닫기 물음, MeshEditor 요청 MXR13 — 구현). 개정 18(2026-12-17 — STD150·33.10절 4·6 일반 창이 에셋 편집기 host 기본 공장으로, MaterialEditor 5.7절 ME1b2). 개정 17(2026-12-12 — ST8d1–ST8d6 끝, 교차 검증 반영 끝).
 
 ### 33.1 확인한 사실
 
@@ -123,6 +123,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 7 | 2026-12-12 | ST8d4 세부(33.12절): 색인 폴더(에셋 시스템 7.1절 25 A2j)·`EditorAssetSession::AddFolder`, Add 단추·메뉴 `AssetBrowser.AddNewContextMenu`(UE 묶음 순서), New Folder, `AssetCreator`·새 에셋 임시 항목, New Level을 Add 메뉴로 옮김. 단계 ST8d4a–ST8d4c |
 | 8 | 2026-12-12 | ST8d4b 구현 기록(33.12절 7): 빈 묶음은 `MenuBuilder`가 머리글을 첫 항목까지 미뤄 지운다, `ActionButton` 글자는 Text, New Level은 ST8d4c까지 NewBasicAsset 묶음 |
 | 22 | 2026-12-25 | 33.15절 5(구현): 에셋 창의 Save 전에 내용이 묻는다(`AssetEditorContent::confirmSave` — MaterialEditor 12.4절). 1의 No는 실행 취소로 되살릴 수 있으면 바로 값을 버려도 된다 |
+| 23 | 2026-12-26 | 33.12절 10: 다른 모듈이 시작하는 이름 짓기 `ShellAssetBrowsing::BeginCreate` |
 | 21 | 2026-12-23 | 33.13절 10·11(구현): Inspector의 모든 에셋 칸이 Asset Browser에서 끌어 온 에셋을 받는다. 끌기 연산은 공용 `AssetDragOperation`(22장 개정 32)이다. struct 에셋 칸 `MakeAssetReferenceCell`과 `InspectorStructCellOptions`(MaterialEditor ME2c) |
 | 20 | 2026-12-23 | 33.12절 9: 만들기 메뉴의 범주 안 하위 메뉴 `AssetKindDesc::createMenu`(오디오 모듈레이션 종류) |
 | 19 | 2026-12-22 | 33.15절(구현): 에셋 창을 닫거나 에디터를 끝내기 전에 창 내용이 묻는다(`AssetEditorContent::hasUnapplied`·`confirmClose`), 끝내기 사슬은 에셋 창 → 레벨 → Save Content, 저장만 묻는 `ConfirmSave`를 나눔(MeshEditor 9.7절 요청 MXR13) |
@@ -279,6 +280,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 폴더 카드 메뉴의 New Level, `AssetBrowserActions::CreateLevel`·동작 종류 CreateLevel·실패 문구, 시험 `AssetBrowserActions_CreateLevel`을 지웠다. 대신 `AssetBrowserActions_CreateFolder`(NewFolder·NewFolder1, 되돌리기 기록 없음, `/Engine` 실패)를 더했다.
    - self-test `CheckNewAsset`(앞 `CheckNewLevel` 대체): `/Engine` 꺼짐·`/Game` 켜짐, 임시 항목 고름·이름 편집, Escape면 아무것도 안 생김, Enter면 SelfTestLevel이 생기고 골라짐·되돌리기 하나, undo로 사라짐.
 9. **범주 안 하위 메뉴**(AU10h5b2, AudioSystem 3.60c.4절): 한 범주에 종류가 많으면 `AssetKindDesc::createMenu`로 한 겹 더 묶는다(UE `FAssetCategoryPath`의 하위 범주). 같은 문구(같은 Loc 키)끼리 한 하위 메뉴가 되고 바로 보이는 종류 뒤에 온다. 다른 모듈도 같은 키를 쓰면 함께 모인다. Basic 묶음은 보지 않는다. 시험 `AssetBrowser_CreateMenuGroupsKinds`.
+10. **다른 모듈이 시작하는 이름 짓기**(MaterialEditor 15.5절 15 — UE `IContentBrowserSingleton::CreateNewAsset`): 고른 에셋에서 새 에셋을 만드는 메뉴(Create Material Instance)도 5와 같이 임시 항목에서 이름을 짓는다. `ShellAssetBrowsing::BeginCreate(AssetInlineCreateArgs)`가 주 브라우저를 앞에 내고, 그 폴더로 가서(검색과 형식 필터를 푼다) 받은 이름(차 있으면 뒤에 번호)으로 임시 항목을 넣는다. Enter면 받은 `create`를 부른다. 비었으면 종류의 만드는 함수다. `/Engine`은 InvalidArgument, 이미 이름을 짓는 중이거나 에셋 작업이 도는 중이면 Busy다. 시험은 `ShellAssetBrowsing_*`와 self-test `CheckNewAsset`이다.
 
 ### 33.13 ST8d5 세부(에셋 선택기·Inspector 에셋 칸 메뉴·Open Level, 개정 10)
 

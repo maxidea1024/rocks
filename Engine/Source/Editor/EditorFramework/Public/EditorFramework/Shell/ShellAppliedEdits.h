@@ -34,6 +34,10 @@ public:
     // 못하면 Error 로그를 남기고 성공한다 — 그때 Revert가 실패한다.
     Result<AppliedEditsHold> Hold(AssetId asset, AssetId preview, bool live) noexcept;
 
+    // asset을 붙잡은 편집기에 적용하지 않은 편집이 있는가다(붙잡지 않았으면 거짓). 그 에셋을 읽는
+    // 다른 편집기(머티리얼 인스턴스 창)가 적용할 때까지 기다리는 데 쓴다.
+    bool HasUnapplied(AssetId asset) const noexcept;
+
     // 저장된 에셋의 적용한 상태를 저장한 상태로 옮긴다. 셸이 프레임마다 ShellUnsavedEdits::Tick
     // 앞에서 부른다.
     void Tick() noexcept;

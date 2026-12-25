@@ -80,6 +80,24 @@ TEST(ShellAppliedEdits_SaveCountsAsApply) {
     CHECK(scene.Hero()->level == saved + 1 && !scene.Dirty());
 }
 
+// 다른 편집기는 에셋으로 묻는다. 붙잡지 않은 에셋에는 적용할 편집이 없다.
+TEST(ShellAppliedEdits_AnswersForTheAsset) {
+    AppliedScene scene;
+    REQUIRE(scene.Prepare());
+    const int32 saved = scene.Hero()->level;
+    CHECK(!scene.applied->HasUnapplied(FixedId(HeroEditId)));
+    auto held = scene.applied->Hold(FixedId(HeroEditId), FixedId(PreviewEditId), true);
+    REQUIRE(held);
+    REQUIRE(scene.SetLevel(saved + 1));
+    CHECK(scene.applied->HasUnapplied(FixedId(HeroEditId)));
+    CHECK(!scene.applied->HasUnapplied(FixedId(OtherEditId)));
+    REQUIRE(held.Value().Apply());
+    CHECK(!scene.applied->HasUnapplied(FixedId(HeroEditId)));
+    REQUIRE(scene.SetLevel(saved + 2));
+    held.Value().Reset();
+    CHECK(!scene.applied->HasUnapplied(FixedId(HeroEditId)));
+}
+
 } // namespace shell_applied_edits_tests_file
 
 #endif

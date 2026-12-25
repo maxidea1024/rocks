@@ -137,4 +137,27 @@ inline constexpr StringView MaterialEditorHideUnrelatedMenuName =
     "AssetEditor.MaterialEditor.ToolBar.HideUnrelatedOptions";
 inline constexpr StringView MaterialEditorHideUnrelatedSection = "OptionsSection";
 
+// 머티리얼 인스턴스 창의 이름과 탭과 명령이다(15.5절 — UE FMaterialInstanceEditor). 바꾸지 않는
+// 까닭은 머티리얼 편집기의 이름과 같다.
+//
+// 사용 예(다른 모듈이 인스턴스 창의 툴바에 항목을 더한다):
+//   (void)menus.AddEntry(owner, MaterialInstanceEditorToolBarName,
+//   MaterialInstanceEditorToolsSection,
+//                        {.kind = MenuEntryKind::Command, .name = "Export", .command =
+//                        ExportCommand});
+inline constexpr StringView MaterialInstanceEditorName = "MaterialInstanceEditor";
+inline constexpr StringView MaterialInstanceEditorViewportTab = "MaterialInstanceEditor.Viewport";
+inline constexpr StringView MaterialInstanceEditorDetailsTab = "MaterialInstanceEditor.Details";
+inline constexpr StringView MaterialInstanceEditorPreviewSceneTab =
+    "MaterialInstanceEditor.PreviewScene";
+inline constexpr StringView MaterialInstanceEditorCommandSetName = "Strata.MaterialInstanceEditor";
+// 명령 id 영역이다("STRAMTIN").
+inline constexpr uint64 MaterialInstanceEditorCommandDomain = 0x535452414D54494Eull;
+// 지금 결과에 닿지 않는 파라미터도 보일지다(토글 — UE ShowAllMaterialParameters).
+inline constexpr Guid MaterialInstanceEditorShowInactiveCommand{MaterialInstanceEditorCommandDomain,
+                                                                1};
+inline constexpr StringView MaterialInstanceEditorToolBarName =
+    "AssetEditor.MaterialInstanceEditor.ToolBar";
+inline constexpr StringView MaterialInstanceEditorToolsSection = "MaterialInstanceTools";
+
 } // namespace rocks::editor

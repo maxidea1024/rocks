@@ -149,13 +149,13 @@ struct MaterialInstanceBench {
 
         document = opened.Value();
         auto made = UniquePtr<MaterialInstanceEditing>::TryMake(env.allocator, env.allocator, *set,
-                                                                catalog, documents, commands);
+                                                                catalog, commands);
         if (!made) {
             return false;
         }
 
         instances = Move(made.Value());
-        return instances->Start(document->Id(), RepresentativeOf(*set, instance)).IsOk() &&
+        return instances->Start(*document, RepresentativeOf(*set, instance)).IsOk() &&
                instances->ListError() == ErrorCode::None;
     }
 

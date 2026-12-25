@@ -94,7 +94,6 @@ class MaterialPrimitiveDataTab;
 class MaterialStatsListing;
 struct MaterialApplyErrors;
 struct MaterialDiagnosisChange;
-struct MaterialFlatServices;
 struct MaterialPlatforms;
 class MessageLogListView;
 class PreviewSceneTab;
@@ -392,8 +391,6 @@ private:
     // Update의 진단 부분이다.
     void RefreshDiagnosis() noexcept;
     Result<void> BuildDocks(const MaterialEditorWindowArgs& args) noexcept;
-    // UI 머티리얼의 평면 화면이 쓸 셸 서비스다(없는 것은 비어 있다).
-    Result<MaterialFlatServices> MakeFlatServices(const MaterialEditorWindowArgs& args) noexcept;
     // Preview Scene Settings 탭을 등록한다(MaterialEditorWindowPreviewScene.cpp). 뷰포트 모듈이
     // 없으면 아무것도 하지 않는다.
     Result<void> RegisterPreviewScene(const MaterialEditorWindowArgs& args,

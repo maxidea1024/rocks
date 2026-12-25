@@ -145,25 +145,19 @@ Result<void> CopyRowIdentity(const MaterialInstanceRow& from, MaterialInstanceRo
 
 MaterialInstanceEditing::MaterialInstanceEditing(Allocator& allocator, EditorPackageSet& packages,
                                                  const MaterialCookCatalog& catalog,
-                                                 EditDocuments& documents,
                                                  EditCommands& commands) noexcept
-    : allocator_(allocator), packages_(packages), catalog_(catalog), assetDocuments_(documents),
-      assetCommands_(commands), dependencies_(allocator), memory_(allocator),
-      remembered_(allocator), liveTitle_(allocator) {
+    : allocator_(allocator), packages_(packages), catalog_(catalog), assetCommands_(commands),
+      dependencies_(allocator), memory_(allocator), remembered_(allocator), liveTitle_(allocator) {
 }
 
 MaterialInstanceEditing::~MaterialInstanceEditing() noexcept {
     Stop();
 }
 
-Result<void> MaterialInstanceEditing::Start(DocumentId document, ObjectHandle instance) noexcept {
+Result<void> MaterialInstanceEditing::Start(EditDocument& document,
+                                            ObjectHandle instance) noexcept {
     if (document_ != nullptr) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
-    }
-
-    EditDocument* owner = assetDocuments_.Find(document);
-    if (owner == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     // 대리 값의 Name이 에셋과 같은 pool이어야 그대로 옮긴다.
@@ -183,7 +177,7 @@ Result<void> MaterialInstanceEditing::Start(DocumentId document, ObjectHandle in
 
         objects_ = Move(objects.Value());
         auto made = UniquePtr<MaterialInstanceDocument>::TryMake(allocator_, allocator_, *objects_,
-                                                                 assetDocuments_, document);
+                                                                 document);
         if (!made) {
             return Result<void>::Failure(made.Error());
         }
@@ -221,14 +215,14 @@ Result<void> MaterialInstanceEditing::Start(DocumentId document, ObjectHandle in
             return added;
         }
 
-        return owner->AddListener(*this);
+        return document.AddListener(*this);
     }();
     if (!started) {
         Stop();
         return started;
     }
 
-    owner_ = document;
+    owner_ = &document;
     instance_ = instance;
     rowsPending_ = true;
     Flush();
@@ -241,8 +235,9 @@ void MaterialInstanceEditing::Stop() noexcept {
     onRowsChanged_ = {};
     onRejected_ = {};
     CancelLive();
-    if (EditDocument* owner = assetDocuments_.Find(owner_)) {
-        owner->RemoveListener(*this);
+    if (owner_ != nullptr) {
+        owner_->RemoveListener(*this);
+        owner_ = nullptr;
     }
 
     if (document_ != nullptr) {
@@ -467,7 +462,7 @@ MaterialInstanceEditing::Edit(Span<const StringView> fields, StringView title, u
     }
 
     CommandHeader header;
-    header.document = owner_;
+    header.document = owner_->Id();
     header.transactionId = transaction;
     const CommandResult result = assetCommands_.EditFields(
         header, Span<const ObjectHandle>(&instance_, 1), ids.View(), apply, title);
@@ -603,7 +598,7 @@ Result<void> MaterialInstanceEditing::MoveOverrides(StringView title, uint64 tra
 
 Result<uint64> MaterialInstanceEditing::Begin(StringView title) noexcept {
     CommandHeader header;
-    header.document = owner_;
+    header.document = owner_->Id();
     const CommandResult begun = assetCommands_.BeginTransaction(header, title);
     if (begun.IsSuccess()) {
         return Result<uint64>::Success(begun.transactionId);
@@ -615,7 +610,7 @@ Result<uint64> MaterialInstanceEditing::Begin(StringView title) noexcept {
 
 Result<void> MaterialInstanceEditing::Finish(uint64 transaction, bool isWritten) noexcept {
     CommandHeader header;
-    header.document = owner_;
+    header.document = owner_->Id();
     header.transactionId = transaction;
     if (!isWritten && assetCommands_.CancelTransaction(header).IsSuccess()) {
         return Result<void>::Success();
@@ -715,8 +710,7 @@ void MaterialInstanceEditing::WriteLive() noexcept {
     }
 
     // 다른 쪽이 연 Transaction에 끼지 않는다. 부모는 놓을 때 바꾼다.
-    const EditDocument* owner = assetDocuments_.Find(owner_);
-    const bool canOpen = live_ != 0 || (owner != nullptr && owner->History().CheckIdle().IsOk());
+    const bool canOpen = live_ != 0 || owner_->History().CheckIdle().IsOk();
     if (!canOpen || write.parentChanged || !Prepare(write)) {
         liveBlocked_ = true;
         return;

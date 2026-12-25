@@ -46,6 +46,11 @@ constexpr StringView MaterialPreviewWorldName = "MaterialPreview";
 constexpr TextLiteral MaterialPreviewDomainText =
     Loc("MaterialEditor.Preview.DomainNotSupported",
         "The preview supports Surface and User Interface materials only.");
+constexpr TextLiteral MaterialPreviewNoParentText =
+    Loc("MaterialEditor.Preview.NoParent", "This material instance has no parent.");
+constexpr TextLiteral MaterialPreviewMissingParentText =
+    Loc("MaterialEditor.Preview.MissingParent",
+        "The parent material could not be read. See the Output Log for details.");
 constexpr TextLiteral MaterialPreviewMaterialText =
     Loc("MaterialEditor.Preview.MaterialFailed",
         "The material could not be shown. See the Output Log for details.");
@@ -80,6 +85,10 @@ constexpr Rotator<double> MaterialPreviewPlaneRotation(0.0, 0.0, 90.0);
 
 Text ProblemText(MaterialPreviewProblem problem) noexcept {
     switch (problem) {
+    case MaterialPreviewProblem::NoParent:
+        return Text(MaterialPreviewNoParentText);
+    case MaterialPreviewProblem::MissingParent:
+        return Text(MaterialPreviewMissingParentText);
     case MaterialPreviewProblem::Domain:
         return Text(MaterialPreviewDomainText);
     case MaterialPreviewProblem::Mesh:
@@ -149,8 +158,7 @@ MaterialPreview::~MaterialPreview() noexcept {
 
 Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
                                     MaterialEditorPreferences& preferences,
-                                    MaterialApplyFlow* applying, EditorViewportModuleApi* viewports,
-                                    MaterialFlatServices&& flat) noexcept {
+                                    MaterialPreviewArgs&& args) noexcept {
     const AssetDocument* document =
         editor.details.document != nullptr ? editor.details.document->AsAssetDocument() : nullptr;
     if (document == nullptr) {
@@ -159,8 +167,7 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
 
     document_ = document;
     material_ = editor.details.object;
-    applying_ = applying;
-    shownAsset_ = applying != nullptr ? applying->ShownAsset() : document->GetAssetId();
+    applying_ = args.applying;
     assets_ = editor.details.assets;
     browsing_ = editor.details.browsing;
     scenes_ = editor.preview.scenes;
@@ -169,12 +176,19 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
     shaper_ = editor.details.shaper;
     slots_ = preferences.Values().previewSlots;
     seenRevision_ = document->Revision();
-    auto edited = ReadEdited();
-    if (!edited) {
-        return Result<void>::Failure(edited.Error());
+    hasGivenValues_ = args.values.HasValue();
+    if (hasGivenValues_) {
+        edited_ = *args.values;
+    } else {
+        auto edited = ReadEdited();
+        if (!edited) {
+            return Result<void>::Failure(edited.Error());
+        }
+
+        edited_ = edited.Value();
     }
 
-    edited_ = edited.Value();
+    shownAsset_ = AssetToShow();
     shownDomain_ = edited_.domain;
     choice_ = InitialMaterialPreviewChoice(edited_.mesh, preferences.Values());
     auto viewport = SharedPtr<EditorPreviewViewport>::TryMake(
@@ -184,7 +198,7 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
                                   .menus = editor.preview.menus,
                                   .initialPitch = MaterialPreviewPitch,
                                   .initialYaw = MaterialPreviewYaw,
-                                  .profiles = viewports});
+                                  .profiles = args.viewports});
     if (!viewport) {
         return Result<void>::Failure(viewport.Error());
     }
@@ -215,9 +229,9 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
     }
 
     host_ = editor.preview.worlds;
-    materials_ = flat.materials;
-    if (flat.CanDraw()) {
-        auto made = MaterialFlatPreview::Create(allocator_, shaper_, preferences, Move(flat));
+    materials_ = args.flat.materials;
+    if (args.flat.CanDraw()) {
+        auto made = MaterialFlatPreview::Create(allocator_, shaper_, preferences, Move(args.flat));
         const Result<void> placed =
             made ? viewport_->SetReplacement(made.Value()->View(), made.Value()->ToolBar().Root())
                  : Result<void>::Failure(made.Error());
@@ -295,20 +309,28 @@ void MaterialPreview::Release() noexcept {
     applying_ = nullptr;
 }
 
-Result<MaterialPreview::EditedValues> MaterialPreview::ReadEdited() const noexcept {
+Result<MaterialPreviewValues> MaterialPreview::ReadEdited() const noexcept {
     const TransactionHistory& history = document_->History();
     auto material = history.Registry().Resolve<Material>(history.Access(), material_);
     if (!material) {
-        return Result<EditedValues>::Failure(material.Error());
+        return Result<MaterialPreviewValues>::Failure(material.Error());
     }
 
     auto pointer = material.Value().Get();
     if (!pointer) {
-        return Result<EditedValues>::Failure(pointer.Error());
+        return Result<MaterialPreviewValues>::Failure(pointer.Error());
     }
 
-    return Result<EditedValues>::Success(
+    return Result<MaterialPreviewValues>::Success(
         {.mesh = pointer.Value()->preview.mesh.assetId, .domain = pointer.Value()->traits.domain});
+}
+
+AssetId MaterialPreview::AssetToShow() const noexcept {
+    if (applying_ != nullptr) {
+        return applying_->ShownAsset();
+    }
+
+    return edited_.problem == MaterialPreviewProblem::None ? document_->GetAssetId() : AssetId{};
 }
 
 bool MaterialPreview::IsDomainShown() const noexcept {
@@ -593,9 +615,12 @@ Result<void> MaterialPreview::PlacePrimitiveData() noexcept {
 }
 
 Result<void> MaterialPreview::SetSlots(usize first, usize count) noexcept {
+    // 보일 에셋이 없으면(부모 없는 인스턴스) 모든 슬롯이 빈 참조다.
     SoftObjectRef<MaterialBase> edited(allocator_);
-    if (auto assigned = edited.TryAssign(shownAsset_, {}); !assigned) {
-        return assigned;
+    if (!shownAsset_.IsNull()) {
+        if (auto assigned = edited.TryAssign(shownAsset_, {}); !assigned) {
+            return assigned;
+        }
     }
 
     // 빈 참조면 메시의 원래 머티리얼이 보인다.
@@ -632,7 +657,7 @@ void MaterialPreview::UpdateFrame(double seconds) noexcept {
 }
 
 void MaterialPreview::ReadDocument() noexcept {
-    if (document_->Revision() == seenRevision_) {
+    if (hasGivenValues_ || document_->Revision() == seenRevision_) {
         return;
     }
 
@@ -645,8 +670,19 @@ void MaterialPreview::ReadDocument() noexcept {
         return;
     }
 
-    const bool isMeshChanged = !(edited.Value().mesh == edited_.mesh);
-    edited_ = edited.Value();
+    TakeValues(edited.Value());
+}
+
+void MaterialPreview::SetValues(const MaterialPreviewValues& values) noexcept {
+    // 화면은 다음 UpdateFrame이 맞춘다.
+    if (hasGivenValues_ && document_ != nullptr && !(values == edited_)) {
+        TakeValues(values);
+    }
+}
+
+void MaterialPreview::TakeValues(const MaterialPreviewValues& values) noexcept {
+    const bool isMeshChanged = !(values.mesh == edited_.mesh);
+    edited_ = values;
     if (isMeshChanged) {
         Show(InitialMaterialPreviewChoice(edited_.mesh, preferences_->Values()));
     }
@@ -659,11 +695,12 @@ void MaterialPreview::UpdateKind() noexcept {
 }
 
 void MaterialPreview::UpdateAsset() noexcept {
-    if (applying_ == nullptr || applying_->ShownAsset() == shownAsset_) {
+    const AssetId asset = AssetToShow();
+    if (asset == shownAsset_) {
         return;
     }
 
-    shownAsset_ = applying_->ShownAsset();
+    shownAsset_ = asset;
     unknownFrames_ = 0;
     if (auto set = SetSlots(0, filledSlots_); !set) {
         Log::Error(LogEditorMaterial,
@@ -699,7 +736,9 @@ void MaterialPreview::UpdateProblem() noexcept {
     }
 
     ScreenState screen;
-    if (isFlat_) {
+    if (edited_.problem != MaterialPreviewProblem::None) {
+        screen.problem = edited_.problem;
+    } else if (isFlat_) {
         screen = ReadFlatScreen();
     } else if (IsDomainShown()) {
         screen = ReadMeshScreen();

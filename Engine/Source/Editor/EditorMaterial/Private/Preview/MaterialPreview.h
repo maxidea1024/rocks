@@ -36,6 +36,10 @@ struct PanelSelfCheckContext;
 // 미리보기가 머티리얼을 보일 수 없는 까닭이다(Docs/Design/MaterialEditor 6.2절 MED17).
 enum class MaterialPreviewProblem : uint8 {
     None,
+    // 부모가 없는 머티리얼 인스턴스다. 도형은 기본 머티리얼로 보인다.
+    NoParent,
+    // 인스턴스의 부모를 읽지 못했다. 도형은 기본 머티리얼로 보인다.
+    MissingParent,
     // 보일 방법이 없는 도메인이다(Post Process 등). 도형을 숨긴다(기본 머티리얼을 자기 머티리얼로
     // 오해하지 않게).
     Domain,
@@ -57,6 +61,31 @@ enum class MaterialPreviewNotice : uint8 {
     OldVersion,
     // Live Update가 꺼져 있다(12.4절).
     LiveUpdateOff
+};
+
+// 보일 머티리얼에서 미리보기가 읽는 값이다.
+struct MaterialPreviewValues {
+    // 머티리얼이 정한 메시다. null이면 사용자 설정의 도형이다.
+    AssetId mesh{};
+    MaterialDomain domain = MaterialDomain::Surface;
+    // None이 아니면 에셋 대신 도형의 기본 머티리얼을 보이고 이 까닭을 알린다.
+    MaterialPreviewProblem problem = MaterialPreviewProblem::None;
+
+    friend bool operator==(const MaterialPreviewValues&,
+                           const MaterialPreviewValues&) noexcept = default;
+};
+
+// 미리보기의 재료다. 포인터는 MaterialPreview::Release까지 산다.
+struct MaterialPreviewArgs {
+    // 보일 에셋과 Live Update를 정한다. 없으면 문서의 에셋을 보인다.
+    MaterialApplyFlow* applying = nullptr;
+    // viewport에서 바꾼 조명을 저장할 모듈이다. 없으면 이 창에만 남는다.
+    EditorViewportModuleApi* viewports = nullptr;
+    // UI 머티리얼을 그릴 서비스다. 없으면 UI 머티리얼은 문제 글이다.
+    MaterialFlatServices flat{};
+    // 문서가 Material이 아닐 때(인스턴스) 처음 값이다. 바뀌면 창이 SetValues로 넘긴다. 비면 문서의
+    // Material에서 읽는다.
+    Optional<MaterialPreviewValues> values{};
 };
 
 // 머티리얼 편집기의 미리보기다(Docs/Design/MaterialEditor 6장 — UE
@@ -87,13 +116,12 @@ public:
     // viewport와 장면을 짓고 처음 도형을 놓는다. 장면을 만들 수 없으면(셸 렌더 없음·만들기 실패)
     // viewport만 두고 성공이다 — 까닭은 로그와 안내 글이고 그래프는 그대로 편집한다. 오류: 문서가
     // 에셋 문서가 아님 InvalidArgument, 머티리얼 객체를 읽지 못함, viewport 만들기의 오류.
-    // applying이 보일 에셋과 Live Update를 정한다(Release까지 산다). 없으면 머티리얼 에셋을 보인다.
-    // viewports는 viewport에서 바꾼 조명을 저장할 모듈이다(없으면 이 창에만 남는다). flat은 UI
-    // 머티리얼을 그릴 서비스다(없으면 UI 머티리얼은 문제 글이다).
     Result<void> Build(const AssetEditorArgs& editor, MaterialEditorPreferences& preferences,
-                       MaterialApplyFlow* applying = nullptr,
-                       EditorViewportModuleApi* viewports = nullptr,
-                       MaterialFlatServices&& flat = {}) noexcept;
+                       MaterialPreviewArgs&& args = {}) noexcept;
+
+    // 문서에서 읽지 않는 미리보기의 값을 바꾼다(MaterialPreviewArgs::values를 준 때만 — 아니면
+    // 무동작). 메시가 바뀌면 도형을 다시 놓는다. 같은 값이면 무동작이라 프레임마다 불러도 된다.
+    void SetValues(const MaterialPreviewValues& values) noexcept;
 
     // 장면을 부수고 문서·설정에서 손을 뗀다(여러 번 불러도 된다).
     void Release() noexcept;
@@ -201,13 +229,10 @@ private:
     // --- PreviewWorldFrameClient --- 문서·메시·머티리얼의 바뀜을 본다(6.3절 4).
     void UpdateFrame(double seconds) noexcept override;
 
-    // 편집 중인 머티리얼에서 미리보기가 읽는 값이다.
-    struct EditedValues {
-        AssetId mesh{};
-        MaterialDomain domain = MaterialDomain::Surface;
-    };
-
-    Result<EditedValues> ReadEdited() const noexcept;
+    Result<MaterialPreviewValues> ReadEdited() const noexcept;
+    void TakeValues(const MaterialPreviewValues& values) noexcept;
+    // 지금 슬롯에 넣을 에셋이다.
+    AssetId AssetToShow() const noexcept;
     Result<void> BuildScene(const AssetEditorArgs& editor) noexcept;
     // choice를 장면에 놓는다. 실패는 로그와 Mesh 문제로 남는다.
     void Show(const MaterialPreviewChoice& choice) noexcept;
@@ -283,7 +308,9 @@ private:
     // 메시에 넣은 custom primitive data다.
     float primitiveData_[material::MaxCustomPrimitiveDataFloats] = {};
     usize primitiveDataCount_ = 0;
-    EditedValues edited_{};
+    MaterialPreviewValues edited_{};
+    // 값을 창이 준다(문서에서 읽지 않는다).
+    bool hasGivenValues_ = false;
     // 화면에 있는 머티리얼의 도메인이다. Live Update가 꺼져 있으면 edited_와 다를 수 있다.
     MaterialDomain shownDomain_ = MaterialDomain::Surface;
     // 화면에 온 판의 도메인이 shownDomain_과 다르다.

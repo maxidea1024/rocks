@@ -66,6 +66,11 @@ struct MaterialEditorSettings {
     ROCKS_PROPERTY(UserConfig) bool hideUnrelatedNodes = false;
     // 연결 없는 핀을 숨긴다(13.3절 MED63).
     ROCKS_PROPERTY(UserConfig) bool hideUnconnectedPins = false;
+    // 인스턴스 창이 지금 결과에 닿지 않는 파라미터도 보인다(15.5절 — UE
+    // bShowAllMaterialParameters).
+    ROCKS_PROPERTY(UserConfig) bool showInactiveParameters = false;
+    // 인스턴스 창이 덮은 파라미터만 보인다(15.5절 — UE bShowOnlyOverrides).
+    ROCKS_PROPERTY(UserConfig) bool showOnlyOverriddenParameters = false;
 
     // UI 머티리얼의 평면 미리보기다(12.5c절). 크기, 배경 종류, 경계선은 창을 열 때의 처음 값이고
     // 색과 바둑판은 열린 창이 바로 따라간다.

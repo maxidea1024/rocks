@@ -1,6 +1,7 @@
 #include "AssetBrowserView.h"
 
 #include "../Actions/AssetBrowserActions.h"
+#include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserCreateMenu.h"
@@ -27,6 +28,8 @@ namespace {
 constexpr StringView NewAssetNamePrefix = "New";
 // self-test가 새 레벨에 붙이는 이름이다(이름 편집 확정 검사).
 constexpr StringView SelfTestLevelName = "SelfTestLevel";
+// self-test가 만드는 함수와 함께 준 이름이다.
+constexpr StringView SelfTestInlineName = "SelfTestInline";
 
 } // namespace
 
@@ -40,6 +43,7 @@ bool AssetBrowserView::IsPendingCreate(uint64 key) const noexcept {
 
 void AssetBrowserView::ClearCreate() noexcept {
     createType_ = TypeId{};
+    createWith_.Unbind();
     createKey_ = 0;
     createUser_ = 0;
     createFolderKey_.Clear();
@@ -52,23 +56,52 @@ void AssetBrowserView::BeginCreateAsset(TypeId type, uint32 user) noexcept {
         return;
     }
 
+    const uint32 cell = model_.FindTypeIndex(type);
+    // 기본 이름은 "New" + 도구 이름이다.
+    String base(allocator_);
+    if (cell == AssetBrowserNoType || !base.TryAssign(NewAssetNamePrefix) ||
+        !base.TryAppend(model_.Type(cell).name.View())) {
+        Log::Warning(LogAssetBrowser, "The Asset Browser could not name the new asset");
+        return;
+    }
+
+    // 실패한 까닭은 AddCreateItem이 남긴다.
+    (void)AddCreateItem(type, base.View(), {}, user);
+}
+
+Result<void> AssetBrowserView::BeginCreate(AssetInlineCreateArgs&& args) noexcept {
+    RebuildIfStale();
+    const uint32 folder = model_.FindFolderByPath(args.folder);
+    const AssetBrowserFolder* found = model_.Folder(folder);
+    if (found == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (found->pending || args.name.IsEmpty() || !IsAssetBrowserGamePath(found->path.View())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 이름을 짓는 중이거나 에셋 작업이 도는 중이다.
+    if (createKey_ != 0 || folderCreateKey_ != 0 || !CanImportInto(found->path.View())) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    ShowUnfiltered(folder);
+    return AddCreateItem(args.type, args.name, Move(args.create), menuUser_);
+}
+
+Result<void> AssetBrowserView::AddCreateItem(TypeId type, StringView baseName,
+                                             AssetCreator&& create, uint32 user) noexcept {
     const uint32 folder = CurrentFolder();
     const uint32 cell = model_.FindTypeIndex(type);
     if (cell == AssetBrowserNoType) {
         Log::Warning(LogAssetBrowser,
                      "The Asset Browser has no type cell for the new asset kind; nothing is made");
-        return;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 기본 이름은 "New" + 도구 이름이고, 차 있으면 복제 이름 규칙의 다음 후보다(UE
-    // CreateUniqueAssetName).
-    String base(allocator_);
-    if (!base.TryAssign(NewAssetNamePrefix) || !base.TryAppend(model_.Type(cell).name.View())) {
-        Log::Warning(LogAssetBrowser, "The Asset Browser could not name the new asset");
-        return;
-    }
-
-    DuplicateNameSequence names(base.View());
+    // 차 있으면 복제 이름 규칙의 다음 후보다(UE CreateUniqueAssetName).
+    DuplicateNameSequence names(baseName);
     String name(allocator_);
     Result<uint64> added = Result<uint64>::Failure(ErrorCode::AlreadyExists);
     for (uint32 attempt = 0;
@@ -84,15 +117,17 @@ void AssetBrowserView::BeginCreateAsset(TypeId type, uint32 user) noexcept {
 
     if (!added || !createFolderKey_.TryAssign(model_.Folder(folder)->key.View()) ||
         !createName_.TryAssign(name.View())) {
+        const ErrorCode error = added ? ErrorCode::OutOfMemory : added.Error();
         Log::Warning(LogAssetBrowser,
                      "The Asset Browser could not add the new asset item ({Error})",
-                     ErrorCodeName(added ? ErrorCode::OutOfMemory : added.Error()));
+                     ErrorCodeName(error));
         ClearCreate();
         Rebuild();
-        return;
+        return Result<void>::Failure(error);
     }
 
     createType_ = type;
+    createWith_ = Move(create);
     createKey_ = added.Value();
     createUser_ = user;
     RefreshAssets(true);
@@ -105,10 +140,12 @@ void AssetBrowserView::BeginCreateAsset(TypeId type, uint32 user) noexcept {
 
     UpdateFooter();
     RequestReveal(createKey_, true, user);
+    return Result<void>::Success();
 }
 
 void AssetBrowserView::FinishCreateAsset(StringView name, bool create) noexcept {
     const TypeId type = createType_;
+    const AssetCreator createWith = Move(createWith_);
     const uint32 user = createUser_;
     const uint32 folder = model_.FindFolderByKey(createFolderKey_.View());
     String path(allocator_);
@@ -129,7 +166,8 @@ void AssetBrowserView::FinishCreateAsset(StringView name, bool create) noexcept 
         return;
     }
 
-    auto made = kinds_->Create({.path = path.View(), .type = type});
+    const AssetCreateArgs args{.path = path.View(), .type = type};
+    auto made = createWith.IsBound() ? createWith.Execute(args) : kinds_->Create(args);
     Rebuild();
     if (!made) {
         // 실패 알림은 만드는 쪽이 했다.
@@ -334,6 +372,38 @@ bool AssetBrowserView::CheckNewAsset() noexcept {
     expect(createKey_ == 0 && model_.FindViewKeyByPath(firstPath.View()) == 0 &&
                history.UndoCount() == undoCount,
            "Escape discards the temporary item and makes nothing");
+
+    // 다른 모듈이 준 이름과 만드는 함수다(33.12절 10). 다른 폴더에서 불러도 그 폴더로 간다.
+    Navigate(engine, true);
+    uint32 calls = 0;
+    const auto begin = [this, type, &calls](StringView folder) noexcept {
+        return BeginCreate(
+            {.folder = folder,
+             .name = SelfTestInlineName,
+             .type = type,
+             .create = AssetCreator::CreateLambda([&calls](const AssetCreateArgs& args) noexcept {
+                 calls += args.path.EndsWith(SelfTestInlineName) ? 1u : 0u;
+                 return Result<AssetId>::Failure(ErrorCode::Unsupported);
+             })});
+    };
+    expect(begin(EngineMount).Error() == ErrorCode::InvalidArgument && createKey_ == 0,
+           "a new asset cannot be named in /Engine");
+    if (expect(begin(GameMount).IsOk() && createKey_ != 0 && CurrentFolder() == game,
+               "a requested new asset is named in its folder")) {
+        expect(begin(GameMount).Error() == ErrorCode::Busy, "only one new asset is named at once");
+        ArrangePendingForSelfTest();
+        const uint64 third = createKey_;
+        row = AssetRowFor(third);
+        editor = row ? row->NameEditor() : nullptr;
+        if (expect(editor != nullptr && editor->IsInEditMode(),
+                   "the requested item is in name editing")) {
+            editor->ExitEditingMode();
+            CommitRename(third, SelfTestInlineName, ui::TextCommitReason::Enter);
+        }
+
+        expect(calls == 1 && createKey_ == 0 && history.UndoCount() == undoCount,
+               "Enter calls the given creator once");
+    }
 
     // Enter: 그 이름으로 만들고 고르며, 되돌리기는 지운다.
     String created(allocator_);

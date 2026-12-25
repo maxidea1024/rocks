@@ -9,7 +9,6 @@
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <EditorBackend/Documents/EditDocument.h>
-#include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/RegistryEditing.h>
 #include <EditorMaterial/MaterialInstanceObject.h>
 #include <EditorMaterial/MaterialParameterObject.h>
@@ -23,11 +22,11 @@ namespace rocks::editor {
 // 기록은 되돌리기에 쓰지 않는다(에셋 기록이 되돌린다). 읽기 전용은 owner 문서를 따른다. 소유
 // 스레드 전용이다.
 //
-// 수명: objects·documents보다 먼저 부순다.
+// 수명: objects·owner보다 먼저 부순다.
 class MaterialInstanceDocument final : public EditDocument {
 public:
     MaterialInstanceDocument(Allocator& allocator, ObjectRegistry& objects,
-                             const EditDocuments& documents, DocumentId owner) noexcept;
+                             const EditDocument& owner) noexcept;
     ~MaterialInstanceDocument() override;
 
     // 속성 객체를 만들고 문서를 시작한다.
@@ -100,8 +99,7 @@ private:
 
     Allocator& allocator_;
     ObjectRegistry& objects_;
-    const EditDocuments& documents_;
-    DocumentId owner_;
+    const EditDocument& owner_;
     RegistryEditing editing_;
     RootRef<MaterialInstanceObject> settings_;
     RootRef<MaterialInstanceObject> inherited_;

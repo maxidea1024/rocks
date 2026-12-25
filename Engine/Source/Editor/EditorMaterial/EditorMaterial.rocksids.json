@@ -122,6 +122,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::showInactiveParameters",
+      "id": "55ec67707a104791a7c1f13aba4f5337",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::showOnlyOverriddenParameters",
+      "id": "3bef87ffd6dc42c2aec59d32ebb563d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::MaterialFavoriteSettings::nodes",
       "id": "a5efef13ac03456ea4ca764f7e0decdb",
       "aliases": [],

@@ -15,11 +15,10 @@
 namespace rocks::editor {
 
 MaterialInstanceDocument::MaterialInstanceDocument(Allocator& allocator, ObjectRegistry& objects,
-                                                   const EditDocuments& documents,
-                                                   DocumentId owner) noexcept
-    : EditDocument(allocator, editing_), allocator_(allocator), objects_(objects),
-      documents_(documents), owner_(owner), editing_(allocator, objects, objects.OwnerAccess()),
-      rows_(allocator), objectsOfRows_(allocator) {
+                                                   const EditDocument& owner) noexcept
+    : EditDocument(allocator, editing_), allocator_(allocator), objects_(objects), owner_(owner),
+      editing_(allocator, objects, objects.OwnerAccess()), rows_(allocator),
+      objectsOfRows_(allocator) {
 }
 
 MaterialInstanceDocument::~MaterialInstanceDocument() {
@@ -53,8 +52,7 @@ bool MaterialInstanceDocument::Contains(ObjectHandle object) const noexcept {
 }
 
 bool MaterialInstanceDocument::IsReadOnly() const noexcept {
-    const EditDocument* owner = documents_.Find(owner_);
-    return EditDocument::IsReadOnly() || owner == nullptr || owner->IsReadOnly();
+    return EditDocument::IsReadOnly() || owner_.IsReadOnly();
 }
 
 usize MaterialInstanceDocument::FindRow(ObjectHandle object) const noexcept {

@@ -513,8 +513,8 @@ Result<void> RegisterGraphToolMenus(MenuRegistry& menus, const MenuOwnerToken& t
 } // namespace
 
 MaterialEditorRegistration::MaterialEditorRegistration(Allocator& allocator) noexcept
-    : allocator_(allocator), favorites_(allocator), platformChoice_(allocator),
-      windows_(allocator) {
+    : allocator_(allocator), favorites_(allocator), platformChoice_(allocator), windows_(allocator),
+      instances_(allocator) {
 }
 
 MaterialEditorRegistration::~MaterialEditorRegistration() noexcept {
@@ -625,6 +625,29 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
         return Result<void>::Failure(frame.Error());
     }
 
+    // 인스턴스 창은 이 등록의 설정과 catalog를 쓴다.
+    if (auto instances = instances_.Register(
+            {.extensions = shell.extensions,
+             .kinds = shell.kinds,
+             .commands = shell.commands,
+             .menus = shell.menus,
+             .preferences = preferences_,
+             .catalog = Delegate<Result<const MaterialCookCatalog*>(NamePool*)>::CreateLambda(
+                 [self](NamePool* names) noexcept {
+                     using CatalogResult = Result<const MaterialCookCatalog*>;
+                     const Result<void> ready = self->EnsureCatalog(names);
+                     return ready ? CatalogResult::Success(self->catalog_.Get())
+                                  : CatalogResult::Failure(ready.Error());
+                 }),
+             .notifications = shell.notifications,
+             .viewports = shell.viewports,
+             .openSettings = shell.openSettings},
+            lease);
+        !instances) {
+        unwind();
+        return instances;
+    }
+
     kind_ = Move(kind.Value());
     frame_ = Move(frame.Value());
     thumbnail_ = Move(thumbnail.Value());
@@ -646,6 +669,7 @@ void MaterialEditorRegistration::Tick() noexcept {
         }
     }
 
+    instances_.Tick();
     PublishPreviewBundles();
 }
 
@@ -707,7 +731,7 @@ bool MaterialEditorRegistration::NeedsFrames() const noexcept {
         }
     }
 
-    return previewBundles_ && previewBundles_->CanPublish();
+    return instances_.NeedsFrames() || (previewBundles_ && previewBundles_->CanPublish());
 }
 
 void MaterialEditorRegistration::Release() noexcept {
@@ -715,6 +739,7 @@ void MaterialEditorRegistration::Release() noexcept {
     thumbnail_.Reset();
     // 편집기 등록을 먼저 놓는다(host가 그 창 내용을 놓는다 — 내용은 catalog 등록부를 가리킨다).
     editor_.Reset();
+    instances_.Release();
     preSave_.Reset();
     kind_.Reset();
     menuOwner_.Reset();
@@ -1049,6 +1074,10 @@ MaterialEditorRegistration::FillPreviewToolBar(ui::ToolBarBuilder& bar,
         if (window && window->Preview() && window->Preview()->Viewport().Get() == shown->viewport) {
             return AppendMaterialPreviewToolBar(bar, allocator_, window->Preview());
         }
+    }
+
+    if (const SharedPtr<MaterialPreview> preview = instances_.FindPreview(shown->viewport)) {
+        return AppendMaterialPreviewToolBar(bar, allocator_, preview);
     }
 
     // 다른 편집기의 미리보기다.

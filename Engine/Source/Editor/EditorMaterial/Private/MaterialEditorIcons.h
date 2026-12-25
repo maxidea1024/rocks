@@ -15,5 +15,7 @@ inline constexpr ui::VectorImageKey MaterialEditorPreviewStateIcon =
     ui::VectorImageKey::FromPath("MaterialEditor/PreviewState");
 inline constexpr ui::VectorImageKey MaterialEditorHideUnrelatedIcon =
     ui::VectorImageKey::FromPath("MaterialEditor/HideUnrelated");
+inline constexpr ui::VectorImageKey MaterialEditorShowInactiveIcon =
+    ui::VectorImageKey::FromPath("MaterialEditor/ShowInactive");
 
 } // namespace rocks::editor

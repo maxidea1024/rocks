@@ -74,6 +74,12 @@ TEST(MaterialEditor_RegistersKindEditorAndPreSave) {
     const TypeId instance = ObjectTypeIdOf<MaterialInstance>();
     CHECK(extensions.FindAssetThumbnail(material) != nullptr);
     CHECK(extensions.FindAssetThumbnail(instance) != nullptr);
+    // 인스턴스의 종류와 창과 저장 전 맞춤도 함께 올린다(Docs/Design/MaterialEditor 15.5절).
+    const editor::AssetKindDesc* instanceKind = kinds.FindExact(instance);
+    REQUIRE(instanceKind != nullptr);
+    CHECK(instanceKind->displayName.SourcePattern() == "Material Instance");
+    CHECK(extensions.AssetEditorName(instance) == editor::MaterialInstanceEditorName);
+    CHECK(extensions.AssetPreSave().Find(instance) != nullptr);
     // 편집기 catalog는 첫 창을 열 때 만든다.
     CHECK(registration.Catalog() == nullptr);
 
@@ -98,6 +104,9 @@ TEST(MaterialEditor_RegistersKindEditorAndPreSave) {
     CHECK(extensions.AssetPreSave().Find(material) == nullptr);
     CHECK(extensions.FindAssetThumbnail(material) == nullptr);
     CHECK(extensions.FindAssetThumbnail(instance) == nullptr);
+    CHECK(kinds.FindExact(instance) == nullptr);
+    CHECK(extensions.AssetEditorName(instance).IsEmpty());
+    CHECK(extensions.AssetPreSave().Find(instance) == nullptr);
 
     // 놓은 뒤 다른 등록이 올릴 수 있다(앞 등록이 남기지 않았다).
     REQUIRE(other.Register(

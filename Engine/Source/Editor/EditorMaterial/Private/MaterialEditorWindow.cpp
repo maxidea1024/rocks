@@ -34,6 +34,7 @@
 #include "PlatformStats/MaterialPlatformCode.h"
 #include "PlatformStats/MaterialPlatformStats.h"
 #include "PlatformStats/MaterialPlatformStatsTab.h"
+#include "Preview/MaterialFlatServices.h"
 #include "Preview/MaterialPreview.h"
 #include "PrimitiveData/MaterialPrimitiveDataTab.h"
 #include "Reroutes/MaterialRerouteTab.h"
@@ -68,7 +69,6 @@
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <NodeGraphTools/GraphText.h>
 #include <Object/ObjectRegistry.h>
-#include <PlatformWindow/RemoteSession.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiCore/Styles/FontStyle.h>
@@ -428,48 +428,6 @@ Result<void> MaterialEditorWindow::BuildPalette(const MaterialEditorWindowArgs& 
                                *canvas_, args.editor->details.shaper);
 }
 
-Result<MaterialFlatServices>
-MaterialEditorWindow::MakeFlatServices(const MaterialEditorWindowArgs& args) noexcept {
-    const AssetEditorPreviewArgs& preview = args.editor->preview;
-    MaterialFlatServices services;
-    if (preview.scenes != nullptr) {
-        auto materials = MakeShellMaterialAccess(allocator_, *preview.scenes);
-        if (!materials) {
-            return Result<MaterialFlatServices>::Failure(materials.Error());
-        }
-
-        services.materials = Move(materials.Value());
-    }
-
-    if (preview.textures != nullptr) {
-        auto textures = MakeShellNodeTextureAccess(allocator_, *preview.textures);
-        if (!textures) {
-            return Result<MaterialFlatServices>::Failure(textures.Error());
-        }
-
-        services.textures = Move(textures.Value());
-    }
-
-    services.renderer = preview.renderer;
-    services.isRealtime = !platform::IsRemoteSession();
-    if (args.openSettings != nullptr && args.openSettings->IsBound() &&
-        preview.settings != nullptr) {
-        services.openSettings = Delegate<void()>::CreateLambda(
-            [open = args.openSettings, settings = preview.settings]() noexcept {
-                open->Execute(*settings);
-            });
-    }
-
-    if (!services.CanDraw()) {
-        Log::Info(LogEditorMaterial,
-                  "The material {Asset} has no preview as a User Interface material: this run "
-                  "cannot draw it",
-                  asset_);
-    }
-
-    return Result<MaterialFlatServices>::Success(Move(services));
-}
-
 Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& args) noexcept {
     const SharedPtr<ui::TextShaper>& shaper = args.editor->details.shaper;
     auto docks = SharedPtr<ui::DockManager>::TryMake(allocator_, allocator_);
@@ -478,13 +436,14 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
         return Result<void>::Failure(!docks ? docks.Error() : preview.Error());
     }
 
-    auto flat = MakeFlatServices(args);
+    auto flat = MakeShellFlatServices(allocator_, args.editor->preview, args.openSettings, asset_);
     if (!flat) {
         return Result<void>::Failure(flat.Error());
     }
 
-    if (auto built = preview.Value()->Build(*args.editor, *args.preferences, apply_.Get(),
-                                            args.viewports, Move(flat.Value()));
+    if (auto built = preview.Value()->Build(
+            *args.editor, *args.preferences,
+            {.applying = apply_.Get(), .viewports = args.viewports, .flat = Move(flat.Value())});
         !built) {
         return built;
     }

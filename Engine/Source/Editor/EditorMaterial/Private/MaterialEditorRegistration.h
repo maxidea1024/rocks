@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Instances/MaterialInstanceRegistration.h"
 #include "MaterialNodeFavorites.h"
 #include "PlatformStats/MaterialPlatformChoice.h"
 #include "PlatformStats/MaterialPlatforms.h"
@@ -192,6 +193,8 @@ private:
     SharedPtr<const GraphVisualRegistry> visuals_;
     // 만든 창 내용이다(self-test 검사가 창 내용으로 찾는다 — 놓인 창은 다음 Make가 치운다).
     Array<WeakPtr<MaterialEditorWindow>> windows_;
+    // 인스턴스 창이다. preferences_와 catalog_를 쓴다.
+    MaterialInstanceRegistration instances_;
     AssetKindToken kind_;
     ShellExtensionToken editor_;
     ShellExtensionToken preSave_;

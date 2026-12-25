@@ -18,6 +18,9 @@ constexpr StringView MaterialRealtimeNodesTarget = "Editor.MaterialEditor.realti
 constexpr StringView MaterialAllNodePreviewsTarget = "Editor.MaterialEditor.allNodePreviews";
 constexpr StringView MaterialHideUnrelatedTarget = "Editor.MaterialEditor.hideUnrelatedNodes";
 constexpr StringView MaterialHideUnconnectedTarget = "Editor.MaterialEditor.hideUnconnectedPins";
+constexpr StringView MaterialShowInactiveTarget = "Editor.MaterialEditor.showInactiveParameters";
+constexpr StringView MaterialShowOnlyOverriddenTarget =
+    "Editor.MaterialEditor.showOnlyOverriddenParameters";
 
 constexpr StringView MaterialFlatBackgroundTarget = "Editor.MaterialEditor.flatBackground";
 constexpr StringView MaterialFlatBorderTarget = "Editor.MaterialEditor.flatShowsBorder";
@@ -93,6 +96,16 @@ Result<void> MaterialEditorPreferences::SetHideUnrelatedNodes(bool isHiding) noe
 Result<void> MaterialEditorPreferences::SetHideUnconnectedPins(bool isHiding) noexcept {
     return SetFlag(&MaterialEditorSettings::hideUnconnectedPins, MaterialHideUnconnectedTarget,
                    isHiding);
+}
+
+Result<void> MaterialEditorPreferences::SetShowInactiveParameters(bool isShown) noexcept {
+    return SetFlag(&MaterialEditorSettings::showInactiveParameters, MaterialShowInactiveTarget,
+                   isShown);
+}
+
+Result<void> MaterialEditorPreferences::SetShowOnlyOverriddenParameters(bool isOnly) noexcept {
+    return SetFlag(&MaterialEditorSettings::showOnlyOverriddenParameters,
+                   MaterialShowOnlyOverriddenTarget, isOnly);
 }
 
 Result<void>

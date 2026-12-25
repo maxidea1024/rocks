@@ -1,0 +1,177 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../Preview/MaterialSettingsOpener.h"
+
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks {
+
+class MaterialCookCatalog;
+
+} // namespace rocks
+
+namespace rocks::ui {
+
+class CommandList;
+class CommandSet;
+class DockManager;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class AssetEditorWindow;
+class EditorAssetSession;
+class EditorViewportModuleApi;
+class MaterialEditorPreferences;
+class MaterialInstanceDetails;
+class MaterialInstanceEditing;
+class MaterialPreview;
+class PreviewSceneTab;
+class ShellAssetBrowsing;
+class ShellExtensions;
+struct AssetEditorArgs;
+struct PanelSelfCheckContext;
+
+// 인스턴스 창의 재료다. 포인터는 창의 Release까지 산다.
+struct MaterialInstanceWindowArgs {
+    const AssetEditorArgs* editor = nullptr;
+    // 세부 공장(Inspector)을 준다.
+    ShellExtensions* extensions = nullptr;
+    // 창의 명령 셋(Strata.MaterialInstanceEditor)이다.
+    SharedPtr<ui::CommandSet> commandSet{};
+    const MaterialCookCatalog* catalog = nullptr;
+    MaterialEditorPreferences* preferences = nullptr;
+    // 미리보기 조명을 저장하고 Preview Scene Settings 탭을 만든다. 없으면 그 탭이 없다.
+    EditorViewportModuleApi* viewports = nullptr;
+    // 머티리얼 편집기 설정 화면을 연다. 없으면 미리보기 메뉴의 그 줄이 없다.
+    const MaterialSettingsOpener* openSettings = nullptr;
+};
+
+// 머티리얼 인스턴스 창이다(Docs/Design/MaterialEditor 15.5절 — UE FMaterialInstanceEditor). 왼쪽이
+// 미리보기, 오른쪽이 세부다. 편집은 바로 쿠킹되므로 Apply가 없다. 파라미터의 편집은
+// MaterialInstanceEditing이, 줄은 MaterialInstanceDetails가 한다.
+//
+// 수명: SharedPtr로 만든다(명령과 경로 대화상자가 약하게 잡는다). 탭 내용은 독 영역이 쥐어 이
+// 객체보다 오래 살 수 있다. 문서를 닫기 전에 Release를 부른다. UI 스레드 전용이다.
+//
+// 사용 예(등록의 창 공장):
+//   auto window = SharedPtr<MaterialInstanceWindow>::TryMake(allocator, allocator);
+//   if (window && window.Value()->Build({.editor = &args, .extensions = extensions, ...})) {
+//       /* Docks()를 내용으로 */
+//   }
+class MaterialInstanceWindow final : public EnableSharedFromThis<MaterialInstanceWindow> {
+public:
+    explicit MaterialInstanceWindow(Allocator& allocator) noexcept;
+    ~MaterialInstanceWindow() noexcept;
+
+    MaterialInstanceWindow(const MaterialInstanceWindow&) = delete;
+    MaterialInstanceWindow& operator=(const MaterialInstanceWindow&) = delete;
+
+    // 창을 짓는다. 부모가 없거나 읽지 못해도 짓는다(Parent 칸에서 고친다). 오류: 재료가 모자람
+    // InvalidArgument, 부품 만들기의 오류. 실패하면 Release한 상태다.
+    Result<void> Build(const MaterialInstanceWindowArgs& args) noexcept;
+
+    // 세부와 편집과 미리보기를 놓는다(여러 번 불러도 된다).
+    void Release() noexcept;
+
+    // 밖에서 바뀐 것을 다시 읽고 세부와 미리보기를 맞춘다. 프레임마다 UI를 그리기 전에 부른다.
+    void Update() noexcept;
+    bool NeedsFrames() const noexcept;
+
+    const SharedPtr<ui::DockManager>& Docks() const noexcept {
+        return docks_;
+    }
+
+    const SharedPtr<ui::CommandList>& Commands() const noexcept {
+        return commands_;
+    }
+
+    // 미리보기다(툴바 문맥에서 창을 찾을 때와 시험).
+    const SharedPtr<MaterialPreview>& Preview() const noexcept {
+        return preview_;
+    }
+
+    // 편집과 세부다(Release 뒤에는 null — 시험).
+    MaterialInstanceEditing* Editing() const noexcept {
+        return editing_.Get();
+    }
+
+    MaterialInstanceDetails* Details() const noexcept {
+        return details_.Get();
+    }
+
+    bool IsReleased() const noexcept {
+        return released_;
+    }
+
+    // 지금 결과에 닿지 않는 파라미터도 보이는가다. 바꾸면 다음에 여는 창의 처음 값으로 저장한다.
+    bool ShowsInactive() const noexcept;
+    void SetShowsInactive(bool isShown) noexcept;
+
+    // 경로를 묻고 새 인스턴스를 만든다(UE Save Sibling, Save Child). Sibling은 이 인스턴스를 통째로
+    // 복사한다. Child는 이 인스턴스가 부모이고 덮은 파라미터만 옮긴다. 결과는 알림으로 알린다.
+    void SaveSibling() noexcept;
+    void SaveChild() noexcept;
+    // 물은 다음의 만들기다(시험은 대화상자 없이 부른다). 오류: 창이 닫혔으면 NotReady, 만들기의
+    // 오류.
+    Result<AssetId> SaveSiblingTo(StringView path) noexcept;
+    Result<AssetId> SaveChildTo(StringView path) noexcept;
+
+    // self-test 검사다: 파라미터가 있는 부모를 만들어 이 인스턴스에 두고, 세부와 거르기와 묶음
+    // 메뉴를 캡처한다. 에셋을 만들므로 버려도 되는 프로젝트에서만 한다. 부모는 그대로 둔다.
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
+
+private:
+    enum class SaveKind : uint8 {
+        Sibling,
+        Child,
+    };
+
+    Result<void> BuildPreview(const MaterialInstanceWindowArgs& args) noexcept;
+    Result<void> BuildDetails(const MaterialInstanceWindowArgs& args) noexcept;
+    Result<void> BuildDocks(const MaterialInstanceWindowArgs& args) noexcept;
+    Result<void> RegisterPreviewScene(const MaterialInstanceWindowArgs& args) noexcept;
+    Result<void> BuildCommands(const MaterialInstanceWindowArgs& args) noexcept;
+    // 쓰지 못한 편집을 알린다.
+    void ShowRejected(StringView title, ErrorCode error) noexcept;
+    Result<void> AskPath(SaveKind kind) noexcept;
+    void SaveTo(SaveKind kind, StringView path) noexcept;
+    void NotifySaved(AssetId asset) noexcept;
+    Result<void> ReadPath(AssetId asset, String& out) const noexcept;
+    // self-test 검사의 부분이다. 부모는 스칼라·색(한 묶음)·스위치·꺼진 가지의 텍스처를 가진다.
+    Result<AssetId> MakeCheckParent() noexcept;
+    bool SetCheckParent(AssetId parent) noexcept;
+    bool HasCheckOverrides(bool isOverridden) const noexcept;
+    bool CheckGroupMenu(const PanelSelfCheckContext& context) noexcept;
+
+    Allocator& allocator_;
+    EditorAssetSession* assets_ = nullptr;
+    ShellAssetBrowsing* browsing_ = nullptr;
+    AssetEditorWindow* window_ = nullptr;
+    MaterialEditorPreferences* preferences_ = nullptr;
+    const MaterialCookCatalog* catalog_ = nullptr;
+    AssetId asset_{};
+    ObjectHandle instance_{};
+    SharedPtr<ui::DockManager> docks_;
+    SharedPtr<ui::CommandList> commands_;
+    SharedPtr<MaterialPreview> preview_;
+    SharedPtr<PreviewSceneTab> previewScene_;
+    UniquePtr<MaterialInstanceEditing> editing_;
+    SharedPtr<MaterialInstanceDetails> details_;
+    bool released_ = true;
+};
+
+} // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA

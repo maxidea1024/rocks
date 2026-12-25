@@ -183,6 +183,8 @@ public:
     Result<void> ShowAssets(Span<const AssetId> assets) noexcept override;
     // 폴더로 가서 Import 파일 대화상자를 연다(36장 36.3절 16 — Add 메뉴 Import Content).
     Result<void> ImportInto(StringView folder) noexcept override;
+    // 폴더로 가서 새 에셋의 임시 항목에 이름을 짓게 한다(33.12절 10).
+    Result<void> BeginCreate(AssetInlineCreateArgs&& args) noexcept override;
 
     // 범위 명령 목록이다(없을 수 있다 — self-test·메뉴 단축키 표시).
     const ui::CommandList* Commands() const noexcept {
@@ -477,6 +479,11 @@ private:
     bool IsPendingCreate(uint64 key) const noexcept;
     // 임시 항목을 끝낸다(create면 name으로 만들고, 아니면 버린다 — 어느 쪽이든 모델을 다시 만든다).
     void FinishCreateAsset(StringView name, bool create) noexcept;
+    // 지금 폴더에 name(차 있으면 뒤에 번호)인 임시 항목을 넣고 이름 편집을 연다. 확정하면
+    // create로 만든다(비면 종류의 만드는 함수). 오류: 형식 칸이 없음 InvalidArgument, 모델·할당
+    // 오류.
+    Result<void> AddCreateItem(TypeId type, StringView name, AssetCreator&& create,
+                               uint32 user) noexcept;
     void ClearCreate() noexcept;
     // 모델을 다시 만든 뒤 임시 항목을 다시 넣는다(못 넣으면 Warning 뒤 버린다).
     void RestorePendingCreate() noexcept;
@@ -591,6 +598,8 @@ private:
     // folderPath(논리 경로)로 지금 임포트를 시작할 수 있는지다(`/Game` 아래, 세션 CanImport,
     // 동작·대화상자 쉼).
     bool CanImportInto(StringView folderPath) const noexcept;
+    // 검색과 형식 필터를 비우고 folder로 간다(Show in Folder와 같다).
+    void ShowUnfiltered(uint32 folder) noexcept;
     // OS 파일 끌기를 folder로의 임포트로 판정한다(23.5절 세부 5): 임포트할 수 있고 받을 파일이
     // 있으면(경로를 아직 모르면 파일 수 조건 없이) Accept, 아니면 Reject다. 바닥줄 놓기 문구도
     // 맞춘다.
@@ -724,6 +733,8 @@ private:
     // 이름 짓는 중인 새 에셋이다(키 0이면 없음 — 33.12절 5). 폴더는 비교 키, 이름은 임시 항목의
     // 처음 이름이다(모델을 다시 만들면 다시 넣는다).
     TypeId createType_{};
+    // 비면 종류의 만드는 함수다.
+    AssetCreator createWith_{};
     uint64 createKey_ = 0;
     uint32 createUser_ = 0;
     String createFolderKey_;

@@ -45,6 +45,10 @@ public:
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    Result<void> BeginCreate(editor::AssetInlineCreateArgs&&) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     AssetId selected{};
     AssetId shown{};
 };

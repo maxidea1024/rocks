@@ -110,6 +110,10 @@ struct ChosenAssets final : AssetBrowsingProvider {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    Result<void> BeginCreate(editor::AssetInlineCreateArgs&&) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     Span<const AssetId> chosen;
     // 마지막에 보이라고 한 에셋이다.
     AssetId shown{};
