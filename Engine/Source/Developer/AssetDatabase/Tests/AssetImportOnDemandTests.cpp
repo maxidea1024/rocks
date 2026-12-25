@@ -65,6 +65,64 @@ private:
     usize at_;
 };
 
+constexpr usize LargeSourceBytes = usize{1} << 20;
+
+// LargeSourceBytes 이상인 할당 가운데 살아 있는 수를 센다.
+class LargeBlocks final : public Allocator {
+public:
+    explicit LargeBlocks(Allocator& inner) noexcept : inner_(inner) {
+    }
+
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
+        auto made = inner_.Allocate(bytes, alignment, tag);
+        for (void*& block : blocks_) {
+            if (made && bytes >= LargeSourceBytes && block == nullptr) {
+                block = made.Value();
+                ++live;
+                break;
+            }
+        }
+
+        return made;
+    }
+
+    Result<void> Deallocate(void* address) noexcept override {
+        for (void*& block : blocks_) {
+            if (address != nullptr && block == address) {
+                block = nullptr;
+                --live;
+            }
+        }
+
+        return inner_.Deallocate(address);
+    }
+
+    usize live = 0;
+
+private:
+    static constexpr usize MaxBlocks = 64;
+
+    Allocator& inner_;
+    void* blocks_[MaxBlocks] = {};
+};
+
+// 첫 원본과 둘째 원본을 읽은 직후 살아 있는 큰 할당 수를 적는다.
+class CountLargeBlocks final : public FrameReadHook {
+public:
+    explicit CountLargeBlocks(const LargeBlocks& blocks) noexcept : blocks_(blocks) {
+    }
+
+    void OnRead(AssetImportContext&, usize index) noexcept override {
+        (index == 0 ? atFirst : atSecond) = blocks_.live;
+    }
+
+    usize atFirst = 0;
+    usize atSecond = 0;
+
+private:
+    const LargeBlocks& blocks_;
+};
+
 // 읽을 때마다 작업의 진행 비율을 적는다.
 class RecordFraction final : public FrameReadHook {
 public:
@@ -200,6 +258,35 @@ TEST(AssetImportOnDemand_ReadsAgain) {
     CHECK(scene.Failed(scene.Import(scene.service, "/Game/I", "F_1.tframe"),
                        AssetDiagnosticCode::MissingSource, ErrorCode::NotFound, 1));
     CHECK(Matches(env, scene.base, scene.service.Index()));
+}
+
+// 한꺼번에 읽는 임포터가 미리 보고 하나씩 읽는 임포터에 넘기면, 미리 볼 때 읽은 byte를 임포트 동안
+// 쥐지 않는다.
+TEST(AssetImportOnDemand_HandedOverSourceIsReleased) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    AssetImporterInfo whole = FrameInfo(false);
+    whole.readsSourcesOnDemand = false;
+    SequenceScene scene(env, sources, "demand-hand", whole);
+    String text(env.allocator);
+    REQUIRE(text.TryAssign("value=1\n"));
+    while (text.ByteCount() < LargeSourceBytes) {
+        REQUIRE(text.TryAppend("################################################################"));
+    }
+
+    REQUIRE(scene.ready && scene.base.PutSource("SourceArt/Seq/F_1.tframe", text.View()) &&
+            scene.Put("F_2.tframe", 20));
+    LargeBlocks blocks(env.allocator);
+    AssetService service(blocks, scene.base.layout, scene.base.Config(env));
+    REQUIRE(service.Initialize());
+    CountLargeBlocks hook(blocks);
+    scene.sequence.hook = &hook;
+    REQUIRE(scene.Import(service, "/Game/F", "F_1.tframe"));
+    CHECK(scene.single.lastInspectBytes >= LargeSourceBytes && scene.sequence.lastSources == 2);
+    CHECK(hook.atFirst == 1 && hook.atSecond == 0);
+    CHECK(scene.Value(service) == 21);
 }
 
 // 읽지 않은 원본이 있으면 실패한다(기록에 쓸 해시가 없다). 파일 상한은 임포터의 것이다.

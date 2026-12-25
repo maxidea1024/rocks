@@ -216,7 +216,8 @@ private:
 
 // 만든 출력 하나다.
 struct MadeOutput {
-    explicit MadeOutput(Allocator& allocator) noexcept : key(allocator), path(allocator) {
+    explicit MadeOutput(Allocator& allocator) noexcept
+        : key(allocator), path(allocator), added(allocator) {
     }
 
     MadeOutput(MadeOutput&&) noexcept = default;
@@ -229,6 +230,8 @@ struct MadeOutput {
     ObjectHandle asset{};
     // 이번에 더한 bulk raw의 합이다(패키지 파일 상한 — AddBulk).
     uint64 addedBytes = 0;
+    // 이번에 더한 bulk다(열린 채 재임포트가 실패하면 되돌린다 — DropAddedBulks).
+    Array<BulkDataRef> added;
     // 이번에 만든 패키지인지(거짓이면 재임포트의 기존 출력 — 실패해도 지우지 않는다)와 임포터가
     // 이번에 청했는지다(청하지 않은 기존 출력은 고아 경고).
     bool created = true;
@@ -514,12 +517,32 @@ public:
                 return Result<BulkDataRef>::Failure(ErrorCode::CapacityExceeded);
             }
 
+            if (auto reserved = made.added.TryReserve(made.added.Size() + 1); !reserved) {
+                return Result<BulkDataRef>::Failure(reserved.Error());
+            }
+
             auto added = set_.Find(made.id)->store->AddUnsaved(rocks::Move(raw));
-            made.addedBytes += added ? bytes : 0;
+            if (added) {
+                made.addedBytes += bytes;
+                (void)made.added.TryPushBack(added.Value());
+            }
+
             return added;
         }
 
         return Result<BulkDataRef>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 이번에 더한 bulk를 버린다. 닫지 않는 패키지(열린 채 재임포트)에 읽을 곳 없는 큰 자료가 남지
+    // 않게 한다.
+    void DropAddedBulks() noexcept {
+        for (MadeOutput& made : outputs_) {
+            for (const BulkDataRef& bulk : made.added) {
+                (void)set_.UnstageBulk(made.id, bulk);
+            }
+
+            made.added.Clear();
+        }
     }
 
     Result<Span<const uint8>> ReadSource(usize index) noexcept override {
@@ -1170,6 +1193,12 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
     auto abandon = [&](const Result<void>& failed) noexcept {
         // 열린 채 재임포트는 부르는 쪽이 값을 되돌린 뒤 닫는다(MeshEditor 10.10절 6).
         if (open != nullptr) {
+            for (const UniquePtr<ImportRun>& run : runs) {
+                if (run->context.Get() != nullptr) {
+                    run->context->DropAddedBulks();
+                }
+            }
+
             clearResults();
             return mark(failed.Error());
         }
@@ -2683,6 +2712,11 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
 
     if (auto reserved = run.contextSources.TryReserve(run.ordered.Size()); !reserved) {
         return FailImport<void>(failure, AssetDiagnosticCode::None, reserved.Error());
+    }
+
+    // 미리 본 임포터가 읽은 주 원본은 하나씩 읽는 임포터에 쓰지 않는다(그 상한도 다르다).
+    if (info.readsSourcesOnDemand) {
+        run.inspected.Reset();
     }
 
     uint64 remaining = MaxImportTotalSourceBytes;

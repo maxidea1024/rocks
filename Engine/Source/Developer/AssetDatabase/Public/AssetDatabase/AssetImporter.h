@@ -96,7 +96,7 @@ struct AssetImporterInfo {
     // AssetImportContext::ReadSource로 읽는다. 원본의 합 상한(MaxImportTotalSourceBytes)이 없고,
     // 모든 원본을 한 번은 읽어야 한다. Inspect도 주 원본의 byte를 받지 않는다.
     bool readsSourcesOnDemand = false;
-    // 원본 수 상한이다(1–MaxImportSources).
+    // 원본 수 상한이다(1–MaxImportSources, 고정 역할 수 이상 — 아니면 등록 InvalidArgument).
     usize maxSources = DefaultImporterSources;
     // 원본 하나의 byte 상한이다(1 이상). MaxImportSourceBytes보다 크게(MaxImportOnDemandSourceBytes
     // 까지) 정하려면 readsSourcesOnDemand가 참이어야 한다(아니면 등록 InvalidArgument).
@@ -209,7 +209,8 @@ public:
     }
     // 오래 걸리는 임포터의 진행(total 가운데 done)을 알리고 취소를 확인한다. 지금 스레드에 진행
     // 작업이 바인딩되어 있을 때만 하는 일이 있다(Docs/Design/ProgressReporting — ProgressBinding).
-    // total은 한 임포트 동안 같고 done은 줄지 않으며 total 이하다. 오류: 규칙 위반 InvalidArgument,
+    // total은 한 임포트 동안 같고 done은 줄지 않으며 total 이하다. Import를 부른 스레드에서만
+    // 부른다. 오류: 규칙 위반 InvalidArgument,
     // 사용자가 취소했으면 Cancelled(그대로 돌려주고 끝낸다 — 서비스가 출력을 버린다).
     virtual Result<void> ReportProgress(uint64 done, uint64 total) noexcept {
         return done <= total ? Result<void>::Success()

@@ -127,6 +127,8 @@ public:
     }
 
     bool full = false;
+    // full이어도 이만큼의 쓰기는 성공한다.
+    uint32 writesLeft = 0;
 
 private:
     // 한 번에 파일 하나만 연다(spill은 그렇게 쓴다).
@@ -136,7 +138,8 @@ private:
         }
 
         platform::FileTransfer Write(const void* source, usize bytes) noexcept override {
-            if (!owner->full) {
+            if (!owner->full || owner->writesLeft != 0) {
+                owner->writesLeft -= owner->full ? 1 : 0;
                 return inner->Write(source, bytes);
             }
 
@@ -314,6 +317,9 @@ TEST(FilePackageBulkStore_SpillsOverLimit) {
         auto kept = other.Read(b.Value());
         REQUIRE(kept);
         CHECK(SameBytes(kept.Value(), over.View()));
+        // 저장소에 남는 읽기는 임시 파일에서 메모리로 옮기고, 상한을 넘어도 센다.
+        CHECK(spill.FileCount() == 0 && !folder.HasFile("0/1.bulk") &&
+              spill.ResidentBytes() == 1401);
         auto same = other.ReadTransientBulk(b.Value(), second);
         CHECK(same && same.Value().Data() == kept.Value().Data());
 
@@ -356,7 +362,7 @@ TEST(FilePackageBulkStore_DropSpilled) {
         REQUIRE(span);
         for (uint32 pass = 0; pass < 2; ++pass) {
             store.DropSpilled();
-            CHECK(spill.FileCount() == 0 && spill.ResidentBytes() == 500);
+            CHECK(spill.FileCount() == 0 && spill.ResidentBytes() == 1200);
             CHECK(!folder.HasFile("0/1.bulk") && !folder.HasFile("0/2.bulk"));
             auto first = store.Read(a.Value());
             CHECK(first && SameBytes(first.Value(), held.View()));
@@ -488,13 +494,21 @@ TEST(FilePackageBulkStore_SpillSaveAndRetain) {
         const BulkRetention kept{.newest = 5, .oldest = 5};
         REQUIRE(store.Rebind("Content/Saved.rasset", bulk.fingerprint, bulk.bulkOffset,
                              bulk.entries.View(), written.Value().bulkRemap.View(), &kept));
-        auto undone = store.Read(unused.Value());
-        CHECK(undone && SameBytes(undone.Value(), dropped.View()));
         if (variant == 0) {
             // 저장한 것의 임시 파일만 지워졌다.
             CHECK(spill.FileCount() == 1);
             CHECK(store.UnloadedCount() == 1);
+            Array<uint8> scratch(env.allocator);
+            auto left = store.ReadTransientBulk(unused.Value(), scratch);
+            CHECK(left && left.Value().Data() == scratch.Data() &&
+                  SameBytes(left.Value(), dropped.View()));
         }
+
+        // 한 번은 임시 파일을 둔 채 다음 저장을 맞고, 한 번은 메모리로 옮긴 채 맞는다.
+        const bool readBack = variant != 0;
+        auto undone = readBack ? store.Read(unused.Value())
+                               : Result<Span<const uint8>>::Success(Span<const uint8>());
+        CHECK(undone && (!readBack || SameBytes(undone.Value(), dropped.View())));
 
         auto read = store.Read(pixels.Value());
         CHECK(read && SameBytes(read.Value(), body.View()));
@@ -506,7 +520,7 @@ TEST(FilePackageBulkStore_SpillSaveAndRetain) {
         CHECK(store.Read(unused.Value()).Error() == ErrorCode::NotFound);
         CHECK(spill.FileCount() == 0);
         // 이미 준 span은 남는다.
-        CHECK(SameBytes(undone.Value(), dropped.View()));
+        CHECK(!readBack || SameBytes(undone.Value(), dropped.View()));
     }
 
     CHECK(SameBytes(saved[0].View(), saved[1].View()));
@@ -567,9 +581,42 @@ TEST(FilePackageBulkStore_TransientReadAndDetach) {
     auto afterSource = store.Read(source);
     CHECK(afterPixels && SameBytes(afterPixels.Value(), scene.pixels.View()));
     CHECK(afterSource && SameBytes(afterSource.Value(), scene.data.View()));
-    // 다시 끊어도 바뀌지 않는다.
+    // 읽은 3000 byte만 메모리로 옮겨졌다(source는 처음부터 메모리에 있다). 다시 끊어도 바뀌지
+    // 않는다.
+    CHECK(spill.FileCount() == 1 && spill.ResidentBytes() == 3064);
     REQUIRE(store.Detach());
-    CHECK(spill.FileCount() == 2);
+    CHECK(spill.FileCount() == 1);
+}
+
+// 도중에 임시 파일을 쓰지 못한 Detach는 연결을 두고 실패한다. 이미 옮긴 것은 패키지 파일 없이도
+// 읽히므로 읽지 않은 수에 들지 않고, 디스크가 돌아오면 다시 끊을 수 있다.
+TEST(FilePackageBulkStore_DetachFailure) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SpillFolder folder(env.allocator);
+    REQUIRE(folder.ready);
+    StoreScene scene(env.allocator);
+    REQUIRE(MakeStoreScene(env, scene, 2522));
+    AttachedStore attached(env, scene.zstd.View());
+    REQUIRE(attached.ready);
+    FullDisk disk;
+    UnsavedBulkSpill spill(env.allocator, disk, 0);
+    REQUIRE(spill.SetDirectory(folder.path.View()));
+    FilePackageBulkStore store(env.allocator, attached.cache, &spill);
+    REQUIRE(store.Attach(ScenePath, attached.bulk.fingerprint, attached.bulk.asset,
+                         attached.bulk.bulkOffset, attached.bulk.entries.View()));
+    disk.writesLeft = 1;
+    disk.full = true;
+    AssetDiagnostic failure;
+    CHECK(store.Detach(&failure).Error() == FileErrorCode(FakeFileError));
+    CHECK(failure.error == FileErrorCode(FakeFileError));
+    CHECK(store.IsAttached() && spill.FileCount() == 1 && store.UnloadedCount() == 2);
+    disk.full = false;
+    REQUIRE(store.Detach());
+    CHECK(!store.IsAttached() && spill.FileCount() == 3 && store.UnloadedCount() == 0);
+    REQUIRE(attached.files.Delete(ScenePath.Data(), ScenePath.ByteCount()));
+    auto pixels = store.Read(RefOf(attached.bulk.entries[0]));
+    CHECK(pixels && SameBytes(pixels.Value(), scene.pixels.View()));
 }
 
 } // namespace unsaved_bulk_spill_tests_file

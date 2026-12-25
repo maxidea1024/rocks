@@ -317,6 +317,14 @@ Result<void> FilePackageBulkStore::Load(Slot& slot, AssetDiagnostic* failure) no
         return decoded;
     }
 
+    // 임시 파일에 있던 것을 메모리로 옮긴다: 이제 메모리에 센다(상한을 넘어도 — 부르는 쪽이 저장소
+    // 수명까지 남는 읽기를 골랐다).
+    if (slot.spilled != 0) {
+        spill_->Hold(raw.Size());
+        slot.held = raw.Size();
+        ReleaseSpilled(slot);
+    }
+
     slot.raw = Move(raw);
     slot.loaded = true;
     return Result<void>::Success();
@@ -713,7 +721,8 @@ usize FilePackageBulkStore::UnloadedCount() const noexcept {
 
     usize count = 0;
     for (const UniquePtr<Slot>& slot : slots_) {
-        count += !slot->loaded && slot->fileId != 0 ? 1 : 0;
+        // 임시 파일로 옮긴 것(도중에 실패한 Detach)은 패키지 파일 없이 읽을 수 있다.
+        count += !slot->loaded && slot->spilled == 0 && slot->fileId != 0 ? 1 : 0;
     }
 
     return count;

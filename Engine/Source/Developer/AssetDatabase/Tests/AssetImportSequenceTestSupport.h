@@ -151,7 +151,8 @@ public:
             hook->OnBulkAdded();
         }
 
-        return Result<void>::Success();
+        return failAfterBulk ? Result<void>::Failure(ErrorCode::Cancelled)
+                             : Result<void>::Success();
     }
 
     AssetImporterInfo info_;
@@ -173,6 +174,7 @@ public:
     usize bulkBytes = 0;
     // 마지막 원본의 bulk만 더한다(필드가 가리키지 않는 bulk를 만들지 않는다).
     bool oneBulk = false;
+    bool failAfterBulk = false;
     uint32 bulkSeed = 0;
     FrameReadHook* hook = nullptr;
 };

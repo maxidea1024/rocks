@@ -155,11 +155,20 @@ TEST(AssetImportSpill_OpenReimport) {
     REQUIRE(set.Open(SequenceId));
     REQUIRE(reimport(5));
     CHECK(SpillFiles(scene.base) == 1 && scene.HoldsLastFrame(set, 5));
+    // 복제는 저장하지 않은 bulk를 하나씩 읽고 메모리로 옮기지 않는다.
+    AssetDuplicateResult copy(env.allocator);
+    REQUIRE(service.Duplicate(scene.base.lock, "/Game/F", "/Game/Copy", copy));
+    CHECK(SpillFiles(scene.base) == 1);
     REQUIRE(set.Save(SequenceId, scene.base.lock, {}));
     CHECK(SpillFiles(scene.base) == 0 && scene.HoldsLastFrame(set, 5));
 
     REQUIRE(reimport(9));
     CHECK(SpillFiles(scene.base) == 1 && scene.HoldsLastFrame(set, 9));
+    // 도중에 실패한 재임포트는 이번에 더한 것만 버린다(값은 부르는 쪽이 되돌린다).
+    scene.sequence.failAfterBulk = true;
+    CHECK(!reimport(11));
+    scene.sequence.failAfterBulk = false;
+    CHECK(SpillFiles(scene.base) == 1);
     // 닫으면 저장소가 회수되기 전이라도 파일이 없다.
     REQUIRE(set.Close(SequenceId));
     CHECK(SpillFiles(scene.base) == 0);

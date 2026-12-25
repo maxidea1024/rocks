@@ -282,6 +282,7 @@ Result<int32> InspectImportSource(platform::FileSystem& files, AssetImporter& im
                        "The folder of '{Source}' could not be read to find its numbered files "
                        "({Error})",
                        path, ErrorCodeName(found.Error()));
+            code = found.Error() == ErrorCode::OutOfMemory ? AssetDiagnosticCode::None : code;
             return found;
         }
 
@@ -304,6 +305,7 @@ Result<int32> InspectImportSource(platform::FileSystem& files, AssetImporter& im
     const auto roleAt = [&](usize at) noexcept { return out.sources[at].role.View(); };
     ImportRoleOrder order(out.sources.GetAllocator());
     if (auto built = order.Build(out.sources.Size(), roleAt); !built) {
+        code = AssetDiagnosticCode::None;
         return Out::Failure(built.Error());
     }
 

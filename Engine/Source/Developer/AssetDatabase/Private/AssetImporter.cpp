@@ -188,6 +188,11 @@ Result<void> AssetImporterTable::Validate(const AssetImporterInfo& info, Entry& 
         return invalid();
     }
 
+    // 고정 역할은 임포트마다 모두 있어야 하므로 상한 안이어야 한다.
+    if (info.roles.Size() > info.maxSources) {
+        return invalid();
+    }
+
     // 번호 붙은 파일은 미리 보기에만 준다. 원본 상한은 기록 형식 안이고, 큰 파일은 하나씩 읽는
     // 임포터만 받는다(7.1절 28 A2m).
     const uint64 sourceBytesLimit =
