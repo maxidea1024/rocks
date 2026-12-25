@@ -324,7 +324,7 @@ private:
             return owner.SetRootComponent(component.Value());
         });
         (void)world.With<AudioComponent>(component.Value(), [&](AudioComponent& audio) noexcept {
-            audio.SetSound(sounds_.loop);
+            (void)audio.SetSound(sounds_.loop);
             audio.SetMobility(ComponentMobility::Movable);
             return audio.SetRelativeLocation(location + Vec3d(AudioOrbitRadius, 0.0, 0.0));
         });
