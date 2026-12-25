@@ -335,9 +335,10 @@ TEST(UnrealExchange_PlanMissingDependencies) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// notify 속성이 montage를 Hard로 가리켜도 순서와 누락 판정에 들지 않는다: 클립↔montage와
-// montage끼리의 순환이 모두 Ready고, 없는 montage는 진단이 없다. 없는 CurveFloat는 경고뿐이다.
-TEST(UnrealExchange_PlanMontageReferences) {
+// notify 속성이 AnimMontage를 Hard로 가리켜도 순서와 누락 판정에 들지 않는다: 클립↔AnimMontage와
+// AnimMontage끼리의 순환이 모두 Ready고, 없는 AnimMontage는 진단이 없다. 없는 CurveFloat는
+// 경고뿐이다.
+TEST(UnrealExchange_PlanAnimMontageReferences) {
     SystemAllocator allocator;
     {
         const SyntheticDependency onClip[] = {{"/Game/A/Combo.Combo", "AnimMontage"},

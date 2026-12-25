@@ -162,6 +162,25 @@ void GalleryWidgetHost::Release(ObjectHandle instance) noexcept {
     }
 }
 
+void GalleryWidgetHost::ReleaseElements() noexcept {
+    const auto release = [](Widget& widget) noexcept {
+        widget.ReleaseElements();
+        return Result<void>::Success();
+    };
+    // 뒤에서부터 자리로 돈다: 해체 통지가 화면을 놓으면(Release) 마지막 원소가 빈자리로 온다.
+    for (usize i = instances_.Size(); i > 0; --i) {
+        if (i <= instances_.Size()) {
+            (void)Edit<Widget>(instances_[i - 1].Handle(), release);
+        }
+    }
+
+    for (usize i = widgets_.Size(); i > 0; --i) {
+        if (i <= widgets_.Size()) {
+            (void)Edit<Widget>(widgets_[i - 1].Handle(), release);
+        }
+    }
+}
+
 Result<void> GalleryWidgetHost::ShareShaper(ObjectHandle user) noexcept {
     ObjectHandle tree{};
     auto found = Edit<UserWidget>(user, [&tree](UserWidget& widget) noexcept {

@@ -1,5 +1,6 @@
 #include "WarningCapture.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
@@ -58,6 +59,8 @@ struct SchedulerScene {
     }
 
     ~SchedulerScene() noexcept {
+        // 앱이 살아 있을 때 놓아야 해체 통지가 전달된다.
+        screenElement.Reset();
         app.Shutdown();
     }
 
@@ -430,6 +433,57 @@ TEST(UiWidget_AnimationSchedulerFollowsRootChange) {
     CHECK(AnimationStats(scene.app).frameTimers == 1);
     REQUIRE(scene.Step(SchedulerFrame));
     CHECK(SchedulerNear(playing.Value()->CurrentTime(), 0.375f));
+}
+
+// 재생 위젯이 다른 창의 트리로 옮겨 가면 재생도 그 창의 평가기로 넘어가 그 자리에서 잇는다(1항 —
+// 재생 중인 탭을 떼었을 때). 옛 창이 다음 프레임 전에 닫혀도 끊기지 않는다.
+TEST(UiWidget_AnimationSchedulerFollowsWidgetToAnotherApplication) {
+    SystemAllocator allocator;
+    ManualClock otherClock(50);
+    for (const bool closed : {false, true}) {
+        SchedulerScene scene(allocator, closed ? 1609 : 1608);
+        // 옮겨 온 위젯의 해체 통지를 이 앱이 가지므로 scene의 Registry보다 먼저 사라져야 한다.
+        Application other(allocator);
+        other.SetClock(otherClock.Function());
+        REQUIRE(scene.Build());
+        auto from = SharedPtr<Overlay>::TryMake(allocator, allocator);
+        auto to = SharedPtr<Overlay>::TryMake(allocator, allocator);
+        REQUIRE(from && to);
+        REQUIRE(scene.Wrap(from.Value()));
+        other.SetRoot(to.Value());
+        REQUIRE(scene.Step(0));
+        auto* fade = scene.MakeClip({}, WidgetAnimationChannel::Opacity, 1, 1);
+        auto* screen = scene.Screen();
+        REQUIRE(fade && screen);
+        auto playing = screen->PlayAnimation(scene.objects, *fade, {});
+        REQUIRE(playing);
+        REQUIRE(scene.Step(SchedulerFrame));
+        CHECK(SchedulerNear(playing.Value()->CurrentTime(), 0.125f));
+
+        REQUIRE(from.Value()->RemoveChild(*scene.screenElement));
+        REQUIRE(to.Value()->TryAddChild(scene.screenElement));
+        if (closed) {
+            scene.app.Shutdown();
+        } else {
+            REQUIRE(scene.Step(SchedulerFrame));
+        }
+
+        CHECK(playing.Value()->Status() == WidgetAnimationStatus::Playing);
+        CHECK(AnimationStats(scene.app).frameTimers == 0);
+        CHECK(AnimationStats(other).frameTimers == 1);
+        CHECK(SchedulerNear(playing.Value()->CurrentTime(), 0.125f));
+        const auto step = [&other, &otherClock](double seconds) noexcept {
+            otherClock.Advance(seconds);
+            other.BeginFrame();
+            return other.UpdatePaintCache(Geometry::Root({100, 80}, {}), 1).IsOk();
+        };
+        REQUIRE(step(0));
+        CHECK(SchedulerNear(playing.Value()->CurrentTime(), 0.125f));
+        REQUIRE(step(SchedulerFrame));
+        CHECK(SchedulerNear(playing.Value()->CurrentTime(), 0.25f));
+        other.Shutdown();
+        CHECK(playing.Value()->Status() == WidgetAnimationStatus::Ended);
+    }
 }
 
 // 숨은(Collapsed·Hidden) 조상 아래 재생 위젯도 진행하지 않는다(1항 — UE는 숨은 조상 아래를 tick하지

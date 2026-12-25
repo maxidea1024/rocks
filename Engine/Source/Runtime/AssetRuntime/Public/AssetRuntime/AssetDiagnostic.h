@@ -427,6 +427,10 @@ enum class AssetDiagnosticCode : uint16 {
     // (AnimationCompositionNotPlayable — 경고, detail = 어긴 항목의 번호, 규칙 이름은 로그).
     InvalidAnimationComposition,
     AnimationCompositionNotPlayable,
+    // Plume Mesh LOD 값 쿠킹(Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md 10.17.2절
+    // PU7d1 — 경고, setting = 메시 원소 번호, binding 이름은 로그): 원소의 지금 lodMode가 쓰는 LOD
+    // binding이 시스템이 기록한 static int 변수를 가리키지 않아 binding 기본값을 썼다.
+    PlumeMeshLodBindingUnresolved,
     // 쿠킹 게시(Docs/Design/SparksRelease.ko.md 4.2절 — 오류): PrimaryAsset이나 prefab이 Hard
     // 의존으로 함께 상주시키는 패키지 크기의 합이 프로파일 hardDependencyBudgetKb를 넘었다(asset =
     // 그 에셋, related = 폐포에서 가장 큰 에셋 — 크기와 목록은 로그).

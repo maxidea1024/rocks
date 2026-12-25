@@ -46,8 +46,8 @@ struct MaterialShaderTraits {
     bool usesPreviousWpo = false;
     bool usesPdo = false;
     bool usesOpacityMask = false;
-    // 굴절(distortion pass)을 쓴다(UE IsDistorted — Translucent·Additive·AlphaComposite이고 원본
-    // usesDistortion이며 굴절 방식이 None이 아님, Renderer 28.4절 — 버전 3)다.
+    // 굴절(distortion pass)을 쓴다(UE IsDistorted — Translucent·Additive·AlphaComposite이고
+    // 굴절 방식이 None이 아님, Renderer 28.4절 — 버전 3)다.
     bool usesDistortion = false;
     // 정점·픽셀 문맥이 쓰는 문맥 기능 집합과 최소 기능 등급이다(6.4절 capability, 19.3절).
     MaterialContextFeatureMask vertexFeatures = NoMaterialContextFeatures;

@@ -6,6 +6,12 @@
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <UiWidget/Binding/WidgetEventCatalog.h>
+#include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/AssetManagerWidgetAssetSource.h>
+#include <UiWidget/Core/WidgetTemplateLibrary.h>
+#include <UiWidget/Core/WidgetTemplateLoad.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/InputIconSettings.h>
 #include <UiWorld/WorldWidgetComponent.generated.h>
@@ -41,6 +47,11 @@ Result<void> RegisterWorldWidgetCVars(config::ConfigContext& context) noexcept {
 struct WorldWidgetSubsystem::Entry {
     ObjectHandle component;
     UniquePtr<WorldWidgetPresenter> presenter;
+    // 준비하는 위젯 에셋과 그 준비다(없으면 준비 중이 아니다).
+    AssetId design{};
+    UniquePtr<WidgetTemplateLoad> loading;
+    // 준비를 시작하거나 위젯이 바뀐 횟수다.
+    uint32 changes = 0;
     // 앞 그리기의 시계 값(초)이다(그 시계는 timing).
     double lastDraw = 0.0;
     // 위젯 창에 준 누적 시각이다. 시계를 바꿔도 줄지 않는다.
@@ -56,6 +67,21 @@ struct WorldWidgetSubsystem::Entry {
     bool removed = false;
 };
 
+// World의 위젯 에셋을 읽는 길이다. 컴포넌트들이 template 캐시를 함께 쓴다.
+struct WorldWidgetSubsystem::Designs {
+    Designs(AssetManager& assets, Allocator& allocator, WidgetEventCatalog&& standard,
+            const WidgetEventCatalog* given) noexcept
+        : manager(assets), source(assets), standardEvents(Move(standard)),
+          events(given != nullptr ? *given : standardEvents), library(source, allocator, &events) {
+    }
+
+    AssetManager& manager;
+    AssetManagerWidgetAssetSource source;
+    WidgetEventCatalog standardEvents;
+    const WidgetEventCatalog& events;
+    WidgetTemplateLibrary library;
+};
+
 WorldWidgetSubsystem::WorldWidgetSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator), views_(allocator), pointers_(allocator),
       focuses_(allocator) {
@@ -64,6 +90,7 @@ WorldWidgetSubsystem::WorldWidgetSubsystem(Allocator& allocator) noexcept
 WorldWidgetSubsystem::~WorldWidgetSubsystem() noexcept = default;
 
 WorldSubsystemType WorldWidgetSubsystem::Type() noexcept {
+    static const SubsystemKey after[] = {SubsystemKeyOf<ComponentAssetLoader>()};
     WorldSubsystemType type;
     type.key = SubsystemKeyOf<WorldWidgetSubsystem>();
     type.name = "WorldWidget";
@@ -76,6 +103,7 @@ WorldSubsystemType WorldWidgetSubsystem::Type() noexcept {
         return Result<UniquePtr<WorldSubsystem>>::Success(
             UniquePtr<WorldSubsystem>(Move(created.Value())));
     };
+    type.optionalDependencies = Span<const SubsystemKey>(after, 1);
     return type;
 }
 
@@ -87,6 +115,7 @@ Result<void> WorldWidgetSubsystem::Initialize(World& world) noexcept {
 void WorldWidgetSubsystem::Deinitialize(World&) noexcept {
     DetachViewport();
     entries_.Clear();
+    designs_.Reset();
     views_.Clear();
     renderer_ = nullptr;
     world_ = nullptr;
@@ -196,6 +225,179 @@ usize WorldWidgetSubsystem::ComponentCount() const noexcept {
     }
 
     return count;
+}
+
+Result<void> WorldWidgetSubsystem::SetEventCatalog(const WidgetEventCatalog& catalog) noexcept {
+    if (designs_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    events_ = &catalog;
+    return Result<void>::Success();
+}
+
+Result<WorldWidgetSubsystem::Designs*> WorldWidgetSubsystem::EnsureDesigns() noexcept {
+    if (designs_) {
+        return Result<Designs*>::Success(designs_.Get());
+    }
+
+    // 시험·도구는 World를 만든 뒤 loader에 manager를 묶으므로 쓸 때 찾는다.
+    auto* loader = world_ != nullptr ? world_->GetSubsystem<ComponentAssetLoader>() : nullptr;
+    if (loader == nullptr || loader->Manager() == nullptr) {
+        return Result<Designs*>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto standard = events_ != nullptr
+                        ? Result<WidgetEventCatalog>::Success(WidgetEventCatalog(allocator_))
+                        : WidgetEventCatalog::CreateStandard(allocator_);
+    if (!standard) {
+        return Result<Designs*>::Failure(standard.Error());
+    }
+
+    auto made = UniquePtr<Designs>::TryMake(allocator_, *loader->Manager(), allocator_,
+                                            Move(standard.Value()), events_);
+    if (!made) {
+        return Result<Designs*>::Failure(made.Error());
+    }
+
+    designs_ = Move(made.Value());
+    return Result<Designs*>::Success(designs_.Get());
+}
+
+Result<void> WorldWidgetSubsystem::RequestWidget(ObjectHandle component, AssetId asset) noexcept {
+    Entry* entry = FindEntry(component);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    ++entry->changes;
+    entry->loading.Reset();
+    auto designs = EnsureDesigns();
+    if (!designs) {
+        return Result<void>::Failure(designs.Error());
+    }
+
+    auto made = UniquePtr<WidgetTemplateLoad>::TryMake(allocator_, designs.Value()->library,
+                                                       designs.Value()->manager);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto started = made.Value()->Start(asset); !started) {
+        return started;
+    }
+
+    entry->design = asset;
+    entry->loading = Move(made.Value());
+    return Result<void>::Success();
+}
+
+void WorldWidgetSubsystem::OnWidgetChanged(ObjectHandle component) noexcept {
+    if (Entry* entry = FindEntry(component)) {
+        ++entry->changes;
+        entry->loading.Reset();
+        // 앞 위젯의 그림을 내지 않고, 간격과 화면 밖을 묻지 않고 새 위젯을 그린다.
+        entry->drawn = false;
+        entry->timed = false;
+    }
+}
+
+void WorldWidgetSubsystem::ReleaseElements() noexcept {
+    // 해체 통지가 목록을 바꿀 수 있다. 지워진 컴포넌트는 스스로 놓는다.
+    ObjectAccessScope scope(world_->Access());
+    for (usize index = entries_.Size(); index > 0; --index) {
+        if (index <= entries_.Size()) {
+            (void)world_->With<WorldWidgetComponent>(entries_[index - 1]->component,
+                                                     [](WorldWidgetComponent& widget) noexcept {
+                                                         widget.ReleaseElements();
+                                                         return Result<void>::Success();
+                                                     });
+        }
+    }
+}
+
+bool WorldWidgetSubsystem::IsPreparingWidget(ObjectHandle component) const noexcept {
+    const Entry* entry = FindEntry(component);
+    return entry != nullptr && entry->loading;
+}
+
+bool WorldWidgetSubsystem::IsTickable() const noexcept {
+    return true;
+}
+
+bool WorldWidgetSubsystem::TickWhenPaused() const noexcept {
+    return true;
+}
+
+void WorldWidgetSubsystem::OnTick(World&, const TickContext&) noexcept {
+    // 위젯을 만드는 동안 게임 코드가 목록을 바꿀 수 있다. 뒤에 더해진 항목은 다음 프레임이 본다.
+    for (usize index = entries_.Size(); index > 0; --index) {
+        if (index > entries_.Size()) {
+            continue;
+        }
+
+        Entry& entry = *entries_[index - 1];
+        if (entry.removed || !entry.loading) {
+            continue;
+        }
+
+        // 이 프레임 끝에 지워질 컴포넌트에는 만들지 않는다.
+        if (world_->IsPendingDestroy(entry.component)) {
+            entry.loading.Reset();
+            continue;
+        }
+
+        WidgetCompileDiagnostic why(allocator_);
+        auto done = entry.loading->Poll(&why);
+        if (!done) {
+            continue;
+        }
+
+        const ObjectHandle component = entry.component;
+        const AssetId asset = entry.design;
+        entry.loading.Reset();
+        const auto shown =
+            *done ? InstallWidget(component, *done->Value()) : Result<void>::Failure(done->Error());
+        if (!shown) {
+            Log::Error(LogWorldWidgetSubsystem,
+                       "World widget component #{Slot} could not use the widget asset {Asset}: "
+                       "{Error} ({Code})",
+                       component.slot, asset, ErrorCodeName(shown.Error()),
+                       WidgetCompileDiagnosticName(why.code));
+        }
+    }
+}
+
+Result<void> WorldWidgetSubsystem::InstallWidget(ObjectHandle component,
+                                                 const WidgetTemplate& design) noexcept {
+    auto& objects = world_->Objects();
+    ObjectAccessScope scope(world_->Access());
+    const uint32 changes = FindEntry(component)->changes;
+    auto made = design.Instantiate(objects, {}, {}, design.CompiledEventCatalog());
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    {
+        auto created = objects.ResolveForWrite<UserWidget>(world_->Access(), made.Value().Handle());
+        if (!created) {
+            return Result<void>::Failure(created.Error());
+        }
+
+        if (auto ready = created.Value().Get().Value()->Initialize(objects); !ready) {
+            return ready;
+        }
+    }
+
+    const Entry* entry = FindEntry(component);
+    if (entry == nullptr || entry->changes != changes) {
+        return Result<void>::Success();
+    }
+
+    return world_->With<WorldWidgetComponent>(component,
+                                              [&](WorldWidgetComponent& widget) noexcept {
+                                                  return widget.SetWidget(made.Value().Handle());
+                                              });
 }
 
 void WorldWidgetSubsystem::SweepRemoved() noexcept {
@@ -696,6 +898,7 @@ Result<bool> WorldWidgetSubsystem::DrawEntry(Entry& entry, WorldWidgetComponent&
                                                                     : clock.UnscaledTimeSeconds();
     const double delta = entry.timed && now > entry.lastDraw ? now - entry.lastDraw : 0.0;
     const usize before = buffer.PendingPassCount();
+    const uint32 changes = entry.changes;
     // 그리는 동안 다시 부탁하면 다음 프레임에 그린다.
     component.TakeRedrawRequest();
     auto prepared =
@@ -707,6 +910,11 @@ Result<bool> WorldWidgetSubsystem::DrawEntry(Entry& entry, WorldWidgetComponent&
     }
 
     entry.windowTime += delta;
+    // 그리는 동안 위젯이 바뀌었으면 새 위젯은 아직 그리지 않은 것이다.
+    if (entry.changes != changes) {
+        return prepared;
+    }
+
     entry.lastDraw = now;
     entry.timed = true;
     const Vec2 size = component.CurrentDrawSize();
@@ -773,13 +981,14 @@ Result<uint32> WorldWidgetSubsystem::Draw(uint64 frame, UiDrawBuffer& buffer) no
 
 UiTextureId WorldWidgetSubsystem::Resource(ObjectHandle component) const noexcept {
     const Entry* entry = FindEntry(component);
-    return entry != nullptr && entry->presenter ? entry->presenter->Resource() : UiTextureId{};
+    return entry != nullptr && entry->presenter && entry->drawn ? entry->presenter->Resource()
+                                                                : UiTextureId{};
 }
 
 Result<WorldWidgetClipPlane>
 WorldWidgetSubsystem::Project(ObjectHandle component, const Mat4d& viewProjection) const noexcept {
     const Entry* entry = FindEntry(component);
-    if (entry == nullptr || !entry->presenter) {
+    if (entry == nullptr || !entry->presenter || !entry->drawn) {
         return Result<WorldWidgetClipPlane>::Failure(ErrorCode::NotReady);
     }
 
