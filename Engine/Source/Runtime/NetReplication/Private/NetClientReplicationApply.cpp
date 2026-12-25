@@ -142,6 +142,7 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
     if (!spawned) {
         Log::Error(LogNetRepl, "Could not create object {Index} of {Type}: {Error}", index,
                    type.Schema().Name(), ErrorCodeName(spawned.Error()));
+        typeMismatch_ = typeMismatch_ || spawned.Error() == ErrorCode::TypeMismatch;
         slot.discarded = true;
         return;
     }
@@ -839,6 +840,7 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     readRevision_ = 0;
     lastServerTick_ = 0;
     failure_ = ErrorCode::None;
+    typeMismatch_ = false;
     if (context.stats != nullptr) {
         context.stats->Set(StatReplUnresolvedRefs, 0.0);
     }

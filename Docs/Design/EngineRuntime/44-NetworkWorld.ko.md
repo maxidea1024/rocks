@@ -311,7 +311,7 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | `World::IsActorReceived(actor)` | 서버에서 복제로 받았다. 서버가 놓은 뒤에도 참이다 |
 | `World::ReleaseReceivedActor(actor)` | 서버가 복제를 끝내고 이쪽에 남겼다. 수명을 지금부터 센다. 메모리가 없으면 `OutOfMemory`이고 다시 부르면 된다 |
 | `World::DidComponentFail(component)` | 등록, `OnAwake`, Tick 설정, 외부 통로의 시작에 실패해 정리를 기다린다. 정리가 끝나면 거짓이다 |
-| `World::HoldReceivedObject`·`DropReceivedObject`·`HoldsReceivedObject` | Component가 아닌 부분을 Actor가 없어지거나 서버가 놓을 때까지 살려 둔다. World를 닫는 데 방해가 되지 않게 Actor 레코드가 갖는다 |
+| `World::NewReceivedObject`·`DropReceivedObject`·`HoldsReceivedObject` | Component가 아닌 부분을 Actor 아래에 만들고(이름은 component처럼 자동으로 붙인다) Actor가 없어지거나 서버가 놓을 때까지 살려 둔다. World를 닫는 데 방해가 되지 않게 Actor 레코드가 갖는다 |
 
 - 재생성은 받은 표시와 놓은 표시를 함께 옮긴다. 잡아 둔 객체는 옮기지 않는다(NW15).
 - hook 안에서 게임이 component를 먼저 없앤 뒤 그 hook이 실패를 돌려주면 게임이 없앤 것으로 친다.

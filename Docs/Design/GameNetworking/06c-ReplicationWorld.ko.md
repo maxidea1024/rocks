@@ -287,7 +287,7 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 - **Level.** NW6d에서 만든 Actor는 서버의 어느 Level에 있었든 persistent Level에 넣는다. 셀의 Level에 넣으면 이쪽 셀이 내려갈 때 서버가 살려 둔 객체가 없어진다. 수명은 서버가 정한다. 서버에서 셀이 내려가 없어지면 파괴 레코드가 온다. 서버의 Level을 함께 보내 이쪽 Level을 고르는 것은 `LevelBlock`이 번호를 주는 NW6e에서 정한다. Owner와 Instigator는 6.22절의 복제 필드다.
 - 받은 Actor는 World가 시작하기 전에 만들어도 게임 중에 만든 것으로 친다(`SpawnParams::spawnedDuringPlay`). 레벨의 것이 아니다.
 - 만든 Actor의 기본 부분은 서버와 같은 함수(`NetReplicatedTypes::ReadBaseParts` — 클래스의 subobject 표)로 찾는다. 수나 타입이 다르면 `TypeMismatch`다. 콘텐츠가 다르다는 뜻이므로 타입 이름을 남기고 연결을 `ContentMismatch`로 닫는다(`NetClientReplication::HasTypeMismatch`). 게임이 생성자에서 비운 자리처럼 이쪽에만 객체가 없으면 그 Actor만 만들지 못한 것으로 한다.
-- `SpawnSubobject`는 `AddComponentDeferred`, `FinishSubobject`는 그 끝내기다. 그 전에 Actor의 `FinishSpawning`이 함께 끝냈거나 다른 hook이 끝냈으면 성공으로 친다. component가 아닌 타입이면 Actor를 Outer로 객체를 만들고 World의 Actor 레코드가 잡아 둔다(`World::HoldReceivedObject` — 6.23절). 받는 쪽이 잡으면 World를 직접 파괴하는 길에서 놓을 때가 없어 World가 닫히지 않는다.
+- `SpawnSubobject`는 `AddComponentDeferred`, `FinishSubobject`는 그 끝내기다. 그 전에 Actor의 `FinishSpawning`이 함께 끝냈거나 다른 hook이 끝냈으면 성공으로 친다. component가 아닌 타입이면 `World::NewReceivedObject`가 Actor를 Outer로 만들고 World의 Actor 레코드가 잡아 둔다(6.23절). 이름은 이쪽에서 새로 붙인다. 서버의 이름과 다를 수 있으므로 게임은 이름으로 찾지 않는다. 받는 쪽이 잡으면 World를 직접 파괴하는 길에서 놓을 때가 없어 World가 닫히지 않는다.
 - **끝내기의 실패와 게임이 없앤 것을 가른다.** `FinishSpawning`이 `Destroyed`로 끝나면 hook이 스스로 없앤 것이므로 실패가 아니다. 기본 component가 시작에 실패했는지는 `World::DidComponentFail`로 안다(엔진 런타임 44.14절). 없어졌다는 것만 보면 게임이 일부러 없앤 것까지 오류로 남는다.
 - **수명.** 받은 Actor의 `LifeSpan`은 이쪽에서 세지 않는다. 언리얼의 `SetLifeSpan`도 권한 쪽에서만 센다. 세면 서버보다 먼저 없어진다. 서버가 놓으면(`Detach`) `World::ReleaseReceivedActor`가 그때부터 센다. 이제 없애 줄 쪽이 없다. 권한은 놓은 뒤에도 생기지 않는다.
 - **알림.** 모든 빌드가 타입마다 한 번 경고한다. 서버는 그대로이고 이쪽만 달라지는 일이라 증상만으로는 찾기 어렵다.

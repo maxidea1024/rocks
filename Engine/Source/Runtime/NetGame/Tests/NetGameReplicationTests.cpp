@@ -3,7 +3,6 @@
 #include <Core/Containers/Array.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetServerReplication.h>
-#include <NetReplication/NetReplicationMessages.h>
 #include <Object/ObjectRefs.h>
 #include <Object/PropertyPath.h>
 #include <World/ActorReplication.generated.h>
@@ -352,30 +351,6 @@ TEST(NetGame_WorldsThatCannotReplicateDoNotOpen) {
     PeerClient& peer = table.Join(0);
     REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
     REQUIRE(RunUntilSettled(table, LinkAt(table, 0)));
-}
-
-// 상태를 읽을 줄 모르는 동안에도 서버가 보낸 상태 때문에 끊기지 않는다. 모르는 것은 위반이다.
-TEST(NetGame_ClientKeepsTheSessionWhenStateArrives) {
-    Table table(NetMode::Standalone);
-    table.Serve("Arena");
-    REQUIRE(table.Start());
-    REQUIRE(table.Host().TryConnect(table.connect));
-    REQUIRE(table.RunUntilState(NetHostState::Playing));
-    NetSessionPlayer* player = nullptr;
-    for (uint32 id = 0; id < 64 && player == nullptr; ++id) {
-        player = table.server.session.FindPlayer(id);
-    }
-
-    REQUIRE(player != nullptr);
-    table.server.stateFrames = 200;
-    const uint8 large[] = {NetLargeRecordMessageKind, 1, 2, 3};
-    REQUIRE(player->Connection().TrySendMessage(large));
-    REQUIRE(table.RunUntil([&]() noexcept { return table.server.stateFrames == 0; }, 10 * Second));
-    table.Run(Second);
-    CHECK(table.Host().State() == NetHostState::Playing);
-    const uint8 unknown[] = {200, 1};
-    REQUIRE(player->Connection().TrySendMessage(unknown));
-    CHECK(table.RunUntil([&]() noexcept { return table.Host().State() != NetHostState::Playing; }));
 }
 
 } // namespace rocks::net::test::net_game_replication_tests_file

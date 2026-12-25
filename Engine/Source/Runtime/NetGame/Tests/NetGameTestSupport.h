@@ -238,24 +238,45 @@ struct PeerServer final : public NetSessionServerHandler {
 
     void OnPlayerReady(NetSessionPlayer& player) noexcept override {
         ++ready;
+        if (state != nullptr) {
+            state->OnPlayerReady(player);
+        }
+
         if (startPlayers) {
             CHECK(session.TryStartPlayer(player));
         }
     }
 
-    // 내용 없는 State frame이다.
-    bool WriteFrames(NetSessionPlayer&, NetPacketWriter& packet) noexcept override {
+    bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept override {
         if (stateFrames > 0) {
+            // 머리도 다 들지 않은 State frame이다.
             --stateFrames;
             packet.BeginFrame(NetFrameKind::State).WriteBits(1, 8);
             CHECK(packet.EndFrame());
+            return false;
         }
 
-        return false;
+        return state != nullptr && state->WriteFrames(player, packet);
+    }
+
+    void OnMessageDelivered(NetSessionPlayer& player, uint32 sequence) noexcept override {
+        if (state != nullptr) {
+            state->OnMessageDelivered(player, sequence);
+        }
+    }
+
+    void OnPacketFate(NetSessionPlayer& player, const NetPacketFate& fate) noexcept override {
+        if (state != nullptr) {
+            state->OnPacketFate(player, fate);
+        }
     }
 
     void OnPlayerLeft(NetSessionPlayer& player) noexcept override {
         ++left;
+        if (state != nullptr) {
+            state->OnPlayerLeft(player);
+        }
+
         leftReason = player.Connection().CloseReason();
     }
 
@@ -269,6 +290,8 @@ struct PeerServer final : public NetSessionServerHandler {
     bool startPlayers = true;
     bool running = false;
     NetAuthNone openAuth;
+    // 있으면 접속자의 상태를 이것이 보낸다. 세션보다 오래 산다.
+    NetSessionServerHandler* state = nullptr;
     NetSessionServer session;
 };
 

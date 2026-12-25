@@ -793,6 +793,26 @@ public:
     // handle이면 StaleHandle.
     Result<void> MarkActorReceived(ObjectHandle actor) noexcept;
 
+    // actor를 서버에서 복제로 받았는지다. 서버가 놓은 뒤에도 참이다. 이 World에 없는 handle이면
+    // 거짓이다.
+    bool IsActorReceived(ObjectHandle actor) const noexcept;
+
+    // 서버가 받은 Actor의 복제를 끝내고 이쪽에 남겼다고 적는다. 이제 이쪽이 없앨 수 있으므로
+    // 수명(Actor::SetLifeSpan)을 지금부터 센다. 받은 Actor의 수명은 그 전에는 세지 않는다. 권한은
+    // 생기지 않는다. NewReceivedObject로 만든 객체를 놓는다. 이제 Actor의 강한 참조가 살려 둔다.
+    // 오류: 이 World에 없는 handle이면 StaleHandle, 수명을 걸 메모리가 없으면 OutOfMemory(적은 것은
+    // 남는다. 다시 부르면 된다).
+    Result<void> ReleaseReceivedActor(ObjectHandle actor) noexcept;
+
+    // actor와 함께 복제되는, Component가 아닌 객체를 actor 아래에 만들고 actor가 없어질 때까지
+    // 살려 둔다. 이름은 AddComponent처럼 자동으로 붙인다. World가 쥐므로 World를 닫는 데 방해가
+    // 되지 않는다. 오류: 이 World에 없는 actor면 StaleHandle, 객체 생성의 오류, OutOfMemory.
+    // 실패하면 아무것도 남지 않는다.
+    Result<ObjectHandle> NewReceivedObject(ObjectHandle actor, TypeId type) noexcept;
+    // 그렇게 잡은 객체를 놓는다. 잡지 않은 객체면 거짓이다.
+    bool DropReceivedObject(ObjectHandle actor, ObjectHandle object) noexcept;
+    bool HoldsReceivedObject(ObjectHandle actor, ObjectHandle object) const noexcept;
+
     // --- Actor의 복제(Docs/Design/GameNetworking 6.23절) ---
 
     // actor를 클라이언트에 만들어야 하는지다: 복제가 켜져 있고(ActorReplication::enabled), 게임이
@@ -2786,6 +2806,10 @@ public:
 
     Result<ComponentState> GetComponentState(ObjectHandle component) noexcept;
 
+    // 등록이나 OnAwake에 실패해 정리를 기다리는 Component인지다. 게임이 없앤 것은 거짓이다. 정리가
+    // 끝났거나 이 World에 없는 handle도 거짓이다.
+    bool DidComponentFail(ObjectHandle component) const noexcept;
+
     // actor가 가진 Component 중 T(또는 파생)인 첫 번째다. 없으면 null handle이다. null 원소는
     // 건너뛴다.
     template <class T>
@@ -3099,6 +3123,10 @@ private:
         bool netBundle = false;
         // 서버에서 복제로 받았다(MarkActorReceived).
         bool netReceived = false;
+        // 받은 뒤 서버가 놓았다(ReleaseReceivedActor).
+        bool netReleased = false;
+        // 부분인 동안 살려 두는 객체다(NewReceivedObject). 처음 쓸 때 만든다.
+        UniquePtr<Array<RootRef<Object>>> netHeld;
         // 외부 장부 칸이다(BindActorLedger — 0이면 없음).
         uint32 ledgerEntry = 0;
         // 외부 장부 둘째 칸이다(ActorAdoptGroup::ledgerInstance — 0이면 없음).
@@ -3159,6 +3187,8 @@ private:
         // 자기 파괴 요청이 적용됐다(MarkComponentDestroy — IsPendingDestroy가 객체를 빌리지 않고
         // 본다. 소유 Actor의 파괴는 Actor 레코드로 본다).
         bool pendingDestroy = false;
+        // 등록이나 OnAwake에 실패했다(FailComponent).
+        bool failed = false;
     };
 
     // Level 루트다. World가 보유하는 유일한 객체 루트다.
@@ -3479,6 +3509,8 @@ private:
     Result<void> ApplyComponentEnabled(ObjectHandle component) noexcept;
     // Component를 지금 파괴 대기로 바꾼다(지연 없는 DestroyComponent — 생성 실패 경로·적용 루프).
     Result<void> MarkComponentDestroy(ObjectHandle component) noexcept;
+    // 시작시키지 못한 Component를 없앤다(DidComponentFail이 참이 된다). 이미 파괴 대기면 그대로다.
+    void FailComponent(ObjectHandle component) noexcept;
     // DestroyComponent의 검사다: 큐에 넣을 대상이면 참, 이미 파괴 대기면 거짓, 아니면 그 오류.
     Result<bool> CheckComponentDestroy(ObjectHandle component) noexcept;
 
@@ -3975,6 +4007,7 @@ private:
         bool spawnedList = false;
         bool fromLevel = false;
         bool netReceived = false;
+        bool netReleased = false;
         bool netStopped = false;
         bool netRefused = false;
 #if ROCKS_WITH_EDITOR_DATA

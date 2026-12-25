@@ -1,6 +1,10 @@
+#include <Object/ConstructionContext.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/World.h>
+
+#include <Core/Move.h>
+#include <Core/Text/NameComponent.h>
 
 namespace rocks {
 
@@ -32,6 +36,105 @@ Result<void> World::MarkActorReceived(ObjectHandle actor) noexcept {
 
     record->netReceived = true;
     return Result<void>::Success();
+}
+
+bool World::IsActorReceived(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr && record->netReceived;
+}
+
+Result<void> World::ReleaseReceivedActor(ObjectHandle actor) noexcept {
+    ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    record->netReleased = true;
+    record->netHeld.Reset();
+    return ArmActorLifeSpan(actor, record->initialLifeSpan);
+}
+
+Result<ObjectHandle> World::NewReceivedObject(ObjectHandle actor, TypeId type) noexcept {
+    using Made = Result<ObjectHandle>;
+    ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return Made::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 만든 뒤에는 실패하지 않게 자리부터 잡는다.
+    if (!record->netHeld) {
+        auto list = UniquePtr<Array<RootRef<Object>>>::TryMake(allocator_, allocator_);
+        if (!list) {
+            return Made::Failure(list.Error());
+        }
+
+        record->netHeld = Move(list.Value());
+    }
+
+    if (auto reserved = record->netHeld->TryReserve(record->netHeld->Size() + 1); !reserved) {
+        return Made::Failure(reserved.Error());
+    }
+
+    char name[MaxNameComponentBytes];
+    auto named = ComposeComponentName(actor, type, Span<char>(name, MaxNameComponentBytes));
+    if (!named) {
+        return Made::Failure(named.Error());
+    }
+
+    ConstructionContext transaction(objects_, Access(), CreationKey());
+    if (CreatesRuntimeObjects()) {
+        if (auto set = transaction.SetCreationOrigin(ObjectOrigin::Runtime); !set) {
+            return Made::Failure(set.Error());
+        }
+    }
+
+    auto pending = transaction.Create<Object>(type, actor, StringView(name, named.Value()));
+    if (!pending) {
+        return Made::Failure(pending.Error());
+    }
+
+    auto created = transaction.Commit();
+    if (!created) {
+        return Made::Failure(created.Error());
+    }
+
+    const ObjectHandle object = created.Value().Handle();
+    // 생성자가 World를 바꿨을 수 있으므로 다시 찾는다.
+    record = FindActorRecord(actor);
+    if (record == nullptr || !record->netHeld) {
+        return Made::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (auto held = record->netHeld->TryPushBack(Move(created.Value())); !held) {
+        return Made::Failure(held.Error());
+    }
+
+    return Made::Success(object);
+}
+
+bool World::DropReceivedObject(ObjectHandle actor, ObjectHandle object) noexcept {
+    ActorRecord* record = FindActorRecord(actor);
+    const usize count = record != nullptr && record->netHeld ? record->netHeld->Size() : 0;
+    for (usize index = 0; index < count; ++index) {
+        if ((*record->netHeld)[index].Handle() == object) {
+            (void)record->netHeld->TryRemoveAtSwap(index);
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool World::HoldsReceivedObject(ObjectHandle actor, ObjectHandle object) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    const usize count = record != nullptr && record->netHeld ? record->netHeld->Size() : 0;
+    for (usize index = 0; index < count; ++index) {
+        if ((*record->netHeld)[index].Handle() == object) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool World::HasOwnNetFields(ObjectHandle object, bool actor) noexcept {

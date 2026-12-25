@@ -148,6 +148,12 @@ public:
         return lastServerTick_;
     }
 
+    // 만들려던 객체의 타입이나 기본 subobject가 권한 쪽과 달랐는지다. 두 쪽의 콘텐츠가 다르다는
+    // 뜻이므로 연결을 닫아야 한다. Clear로 푼다.
+    bool HasTypeMismatch() const noexcept {
+        return typeMismatch_;
+    }
+
     const NetStateStore& Store() const noexcept {
         return store_;
     }
@@ -438,6 +444,7 @@ private:
     bool working_ = false;
     // None이 아니면 실패 상태다.
     ErrorCode failure_ = ErrorCode::None;
+    bool typeMismatch_ = false;
 };
 
 } // namespace rocks::net

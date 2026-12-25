@@ -5,6 +5,7 @@
 #include "NetGameLog.h"
 #include "NetHostShared.h"
 #include "NetServerHost.h"
+#include "NetWorldReceiver.h"
 
 #include <Core/Move.h>
 #include <Engine/Engine.h>
@@ -347,6 +348,10 @@ NetServerReplication* NetHost::ServerReplication() noexcept {
     return replication != nullptr ? &replication->Replication() : nullptr;
 }
 
+const NetClientReplication* NetHost::ClientReplication() const noexcept {
+    return receiver_ ? &receiver_->Replication() : nullptr;
+}
+
 uint32 NetHost::ReplicationLinkOf(uint32 connectionId) const noexcept {
     return server_ ? server_->ReplicationLinkOf(connectionId) : 0;
 }
@@ -373,7 +378,15 @@ Result<void> NetHost::OpenWorld(GameInstance& game, World& world, const MapDesc&
         server_ = Move(server.Value());
     }
 
-    auto attached = serves ? server_->TryOpenWorld(world, map) : client_->AttachWorld(world);
+    auto attached = Opened::Success();
+    if (serves) {
+        attached = server_->TryOpenWorld(world, map);
+    } else if (auto receiver = client_->AttachWorld(world); receiver) {
+        receiver_ = Move(receiver.Value());
+    } else {
+        attached = Opened::Failure(receiver.Error());
+    }
+
     if (!attached) {
         if (serves && !server_->IsListening()) {
             server_.Reset();
@@ -397,9 +410,24 @@ Result<void> NetHost::OpenWorld(GameInstance& game, World& world, const MapDesc&
 }
 
 void NetHost::EndWorld(World& world) noexcept {
-    if (world_ == &world && server_) {
+    if (world_ != &world) {
+        return;
+    }
+
+    if (server_) {
         server_->EndWorld();
     }
+
+    EndReceiver();
+}
+
+void NetHost::EndReceiver() noexcept {
+    // 받은 객체는 World가 없앤다.
+    if (client_) {
+        client_->ReleaseReceiver();
+    }
+
+    receiver_.Reset();
 }
 
 void NetHost::CloseWorld(GameInstance& game, World& world) noexcept {
@@ -408,6 +436,7 @@ void NetHost::CloseWorld(GameInstance& game, World& world) noexcept {
     }
 
     world_ = nullptr;
+    EndReceiver();
     if (world.State() != WorldState::Destroyed) {
         world.ClearEngineStage(EngineStage::NetReceive);
         world.ClearEngineStage(EngineStage::NetSend);
@@ -514,6 +543,10 @@ Result<void> NetHost::RunReceive(World&, const TickContext&, void* user) noexcep
     NetHost& host = *static_cast<NetHost*>(user);
     if (host.client_) {
         host.client_->Receive();
+        host.client_->SettleReceiver();
+    } else if (host.receiver_) {
+        // 접속은 끝났고 World는 남았다. 받아 둔 것은 마저 옮긴다.
+        host.receiver_->Settle(nullptr);
     }
 
     if (host.server_) {

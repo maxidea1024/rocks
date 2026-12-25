@@ -1,0 +1,362 @@
+#include "NetWorldReceiver.h"
+
+#include "NetGameLog.h"
+#include "NetTold.h"
+
+#include <Core/Move.h>
+#include <NetBase/NetMemory.h>
+#include <Object/ObjectRegistry.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/World.h>
+
+namespace rocks::net {
+namespace {
+
+NetValueContext ContextOf(NetStatBlock* stats) noexcept {
+    NetValueContext context;
+    context.stats = stats;
+    return context;
+}
+
+} // namespace
+
+NetWorldReceiver::NetWorldReceiver(World& world) noexcept
+    : world_(world), received_(NetAllocator()), baseParts_(NetAllocator()),
+      components_(NetAllocator()), toldLocal_(NetAllocator()), toldDestroyed_(NetAllocator()) {
+}
+
+NetWorldReceiver::~NetWorldReceiver() noexcept {
+    if (observing_) {
+        (void)world_.RemoveActorObserver(&OnActor, this);
+    }
+}
+
+Result<void> NetWorldReceiver::TryOpen(const NetClientReplicationDesc& desc) noexcept {
+    ObjectRegistry& objects = world_.Objects();
+    if (auto built = types_.TryBuild(objects.Types()); !built) {
+        return built;
+    }
+
+    NetObjectHost& host = *this;
+    auto made = UniquePtr<NetClientReplication>::TryMake(NetAllocator(), objects, world_.Access(),
+                                                         host, types_.Table(), desc);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto added = world_.AddActorObserver(&OnActor, this); !added) {
+        return added;
+    }
+
+    observing_ = true;
+    replication_ = Move(made.Value());
+    return Result<void>::Success();
+}
+
+Result<void> NetWorldReceiver::ReadState(NetBitReader& reader, NetStatBlock* stats) noexcept {
+    return replication_->ReadState(reader, ContextOf(stats));
+}
+
+Result<void> NetWorldReceiver::ReadMessage(Span<const uint8> message,
+                                           NetStatBlock* stats) noexcept {
+    return replication_->ReadMessage(message, ContextOf(stats));
+}
+
+void NetWorldReceiver::Settle(NetStatBlock* stats) noexcept {
+    (void)replication_->ApplyPending(ContextOf(stats));
+    if (releasing_) {
+        releasing_ = false;
+        // 놓은 것은 표에서 빠지므로 하나씩 다시 찾는다.
+        Array<ObjectHandle>& waiting = components_;
+        waiting.Clear();
+        received_.ForEach([&](const ObjectHandle& actor, const Received& entry) noexcept {
+            if (entry.releasing && !waiting.TryPushBack(actor)) {
+                releasing_ = true;
+            }
+        });
+        for (const ObjectHandle actor : waiting) {
+            Release(actor);
+        }
+    }
+
+    // 같은 frame의 ScriptInput부터 켜짐과 숨김이 맞아야 한다(6.22절).
+    world_.FlushDeferredEditEffects();
+}
+
+NetObjectId NetWorldReceiver::Find(ObjectHandle actor) const noexcept {
+    const Received* entry = received_.Find(actor);
+    return entry != nullptr && !entry->releasing ? entry->id : NetObjectId{};
+}
+
+Result<void> NetWorldReceiver::Spawn(const NetSpawnRequest& request,
+                                     Span<ObjectHandle> parts) noexcept {
+    SpawnParams params;
+    // 시작 전에 받아도 레벨의 것이 아니다.
+    params.spawnedDuringPlay = true;
+    auto actor = world_.SpawnActorDeferred(request.type, params);
+    if (!actor) {
+        return Result<void>::Failure(actor.Error());
+    }
+
+    auto adopted = Adopt(request, actor.Value(), parts);
+    if (!adopted) {
+        Discard(actor.Value());
+    }
+
+    return adopted;
+}
+
+Result<void> NetWorldReceiver::Adopt(const NetSpawnRequest& request, ObjectHandle actor,
+                                     Span<ObjectHandle> parts) noexcept {
+    // 이어지는 모든 hook이 맞는 HasAuthority를 본다.
+    if (auto marked = world_.MarkActorReceived(actor); !marked) {
+        return marked;
+    }
+
+    if (auto added = received_.InsertOrAssign(actor, Received{.id = request.id}); !added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    if (auto read = types_.ReadBaseParts(world_, actor, baseParts_); !read) {
+        return read;
+    }
+
+    if (baseParts_.Size() + 1 != parts.Size()) {
+        Log::Error(LogNetGame,
+                   "{Type} has {Local} replicated components here and {Remote} on the server",
+                   types_.Table().At(types_.Table().Find(request.type))->Type().Name(),
+                   baseParts_.Size(), parts.Size() - 1);
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    parts[0] = actor;
+    for (usize index = 0; index < baseParts_.Size(); ++index) {
+        parts[index + 1] = baseParts_[index].object;
+    }
+
+    return Result<void>::Success();
+}
+
+void NetWorldReceiver::Discard(ObjectHandle actor) noexcept {
+    (void)received_.Erase(actor);
+    // 이미 없으면 할 일이 없다.
+    (void)world_.DestroyActor(actor);
+}
+
+Result<NetFinishResult> NetWorldReceiver::FinishSpawn(NetObjectId id, ObjectHandle root) noexcept {
+    using Finished = Result<NetFinishResult>;
+    // 다른 객체의 hook이 먼저 끝냈거나 없앴을 수 있다.
+    auto state = world_.GetActorState(root);
+    if (!state || state.Value() != ActorState::Constructed) {
+        return Finished::Success({});
+    }
+
+    auto finished = world_.FinishSpawning(root);
+    // Destroyed는 hook이 일부러 없앤 것이다.
+    if (!finished && finished.Error() != ErrorCode::Destroyed) {
+        Discard(root);
+        return Finished::Failure(finished.Error());
+    }
+
+    if (PhaseOf(root, root) == NetObjectPhase::Ending) {
+        // 시작하지 않은 Actor라 Ending 알림이 오지 않는다.
+        WarnDestroyed(root);
+        return Finished::Success({});
+    }
+
+    NetFinishResult result;
+    const usize count = replication_->PartCount(id);
+    for (usize part = 1; part < count; ++part) {
+        const NetStateRef ref = replication_->StateOf(id, part);
+        if (ref.IsValid() && world_.DidComponentFail(replication_->Store().Object(ref))) {
+            result.lost.Set(part);
+        }
+    }
+
+    return Finished::Success(result);
+}
+
+void NetWorldReceiver::Destroy(NetObjectId, ObjectHandle root, NetDestroyReason) noexcept {
+    Discard(root);
+}
+
+Result<ObjectHandle> NetWorldReceiver::SpawnSubobject(NetObjectId, ObjectHandle root,
+                                                      TypeId type) noexcept {
+    const NetSchemaTable& table = types_.Table();
+    if (table.At(table.Find(type))->Type().IsA(ObjectTypeIdOf<Component>())) {
+        return world_.AddComponentDeferred(root, type);
+    }
+
+    // 부분인 동안 World가 살려 둔다. 가리키는 필드가 늦게 올 수 있다.
+    return world_.NewReceivedObject(root, type);
+}
+
+Result<void> NetWorldReceiver::FinishSubobject(NetObjectId, ObjectHandle,
+                                               ObjectHandle object) noexcept {
+    // Component가 아니면 끝낼 것이 없다. Actor를 끝낼 때 함께 끝난 것도 그렇다.
+    auto state = world_.GetComponentState(object);
+    if (!state || state.Value() != ComponentState::Constructed) {
+        return world_.DidComponentFail(object) ? Result<void>::Failure(ErrorCode::DependencyFailed)
+                                               : Result<void>::Success();
+    }
+
+    auto finished = world_.FinishAddingComponent(object);
+    if (finished || finished.Error() == ErrorCode::Destroyed) {
+        return Result<void>::Success();
+    }
+
+    (void)world_.DestroyComponent(object);
+    return finished;
+}
+
+void NetWorldReceiver::DestroySubobject(NetObjectId, ObjectHandle root,
+                                        ObjectHandle object) noexcept {
+    if (!world_.DropReceivedObject(root, object)) {
+        // 이미 없으면 할 일이 없다.
+        (void)world_.DestroyComponent(object);
+    }
+}
+
+void NetWorldReceiver::Detach(NetObjectId, ObjectHandle root) noexcept {
+    Release(root);
+}
+
+void NetWorldReceiver::Release(ObjectHandle actor) noexcept {
+    auto released = world_.ReleaseReceivedActor(actor);
+    if (released || released.Error() != ErrorCode::OutOfMemory) {
+        (void)received_.Erase(actor);
+        return;
+    }
+
+    if (Received* entry = received_.Find(actor); entry != nullptr) {
+        entry->releasing = true;
+        releasing_ = true;
+    }
+}
+
+void NetWorldReceiver::SetRole(NetObjectId, ObjectHandle, NetRole, bool) noexcept {
+    // 값은 NetClientReplication이 갖는다(RoleOf, IsOwned).
+}
+
+void NetWorldReceiver::OnRoleChanged(NetObjectId, ObjectHandle, NetRole, bool) noexcept {
+    // 조종이 바뀐 것을 Pawn에 알리는 일은 NW6f다.
+}
+
+NetObjectPhase NetWorldReceiver::PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept {
+    auto actor = world_.GetActorState(root);
+    if (!actor || actor.Value() == ActorState::PendingDestroy) {
+        return NetObjectPhase::Ending;
+    }
+
+    if (part == root || world_.HoldsReceivedObject(root, part)) {
+        return actor.Value() == ActorState::Playing ? NetObjectPhase::Playing
+                                                    : NetObjectPhase::BeforePlay;
+    }
+
+    auto component = world_.GetComponentState(part);
+    if (!component || component.Value() == ComponentState::PendingDestroy) {
+        return NetObjectPhase::Ending;
+    }
+
+    return component.Value() == ComponentState::Playing ? NetObjectPhase::Playing
+                                                        : NetObjectPhase::BeforePlay;
+}
+
+bool NetWorldReceiver::IsReceivedPart(ObjectHandle actor, ObjectHandle object) const noexcept {
+    const NetObjectId id = Find(actor);
+    const usize count = replication_->PartCount(id);
+    for (usize part = 1; part < count; ++part) {
+        const NetStateRef ref = replication_->StateOf(id, part);
+        if (ref.IsValid() && replication_->Store().Object(ref) == object) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void NetWorldReceiver::OnActor(void* context, World& world, const ActorNotice& notice) noexcept {
+    auto& self = *static_cast<NetWorldReceiver*>(context);
+    // World가 끝나며 없애는 것은 알릴 일이 아니다.
+    const bool playing = world.State() == WorldState::Playing;
+    switch (notice.kind) {
+    case ActorNoticeKind::Starting:
+        self.CheckLocal(notice.actor);
+        break;
+    case ActorNoticeKind::ComponentAdded:
+        if (world.IsReplicatedClass(notice.object) && !self.IsReleased(notice.actor) &&
+            !self.IsReceivedPart(notice.actor, notice.object)) {
+            self.WarnLocal(notice.object);
+        }
+
+        break;
+    case ActorNoticeKind::Ending:
+        if (playing && !self.Find(notice.actor).IsNull()) {
+            self.WarnDestroyed(notice.actor);
+        }
+
+        break;
+    case ActorNoticeKind::ComponentRemoving:
+        // 서버가 뺀 부분은 이미 표에 없다.
+        if (playing && self.IsReceivedPart(notice.actor, notice.object)) {
+            self.WarnDestroyed(notice.object);
+        }
+
+        break;
+    default:
+        break;
+    }
+}
+
+bool NetWorldReceiver::IsReleased(ObjectHandle actor) const noexcept {
+    return world_.IsActorReceived(actor) && Find(actor).IsNull();
+}
+
+void NetWorldReceiver::CheckLocal(ObjectHandle actor) noexcept {
+    // 배치된 Actor는 서버에도 있다(NW6e).
+    if (world_.HasActorAuthority(actor) || world_.IsActorFromLevel(actor) || IsReleased(actor)) {
+        return;
+    }
+
+    if (!world_.IsActorReceived(actor) && world_.IsReplicatedClass(actor)) {
+        WarnLocal(actor);
+        return;
+    }
+
+    components_.Clear();
+    auto copied = world_.With<Actor>(
+        actor, [this](Actor& value) noexcept { return components_.TryAppend(value.Components()); });
+    if (!copied) {
+        return; // 알림을 하나 놓칠 뿐이다
+    }
+
+    for (const ObjectHandle component : components_) {
+        if (world_.IsReplicatedClass(component) && !IsReceivedPart(actor, component)) {
+            WarnLocal(component);
+        }
+    }
+}
+
+void NetWorldReceiver::WarnLocal(ObjectHandle object) noexcept {
+    auto type = world_.Objects().AcquireType(world_.Access(), object);
+    if (type && RememberFirst(toldLocal_, type.Value().Id())) {
+        Log::Warning(LogNetGame,
+                     "{Type} was created on this client but only the server replicates it; check "
+                     "HasAuthority before creating it",
+                     type.Value().Name());
+    }
+}
+
+void NetWorldReceiver::WarnDestroyed(ObjectHandle object) noexcept {
+    auto type = world_.Objects().AcquireType(world_.Access(), object);
+    const TypeId id = type ? type.Value().Id() : TypeId{};
+    if (RememberFirst(toldDestroyed_, id)) {
+        Log::Warning(LogNetGame,
+                     "This client destroyed {Type}, which the server still replicates; only the "
+                     "server should destroy it",
+                     type ? type.Value().Name() : StringView("an object"));
+    }
+}
+
+} // namespace rocks::net

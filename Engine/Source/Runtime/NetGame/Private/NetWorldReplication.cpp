@@ -1,6 +1,7 @@
 #include "NetWorldReplication.h"
 
 #include "NetGameLog.h"
+#include "NetTold.h"
 
 #include <Core/Assert.h>
 #include <NetBase/NetMemory.h>
@@ -15,17 +16,6 @@ namespace {
 // 이미 없어졌거나 없어지는 객체다. 실패가 아니다.
 bool IsGoneError(ErrorCode error) noexcept {
     return error == ErrorCode::StaleHandle || error == ErrorCode::Destroyed;
-}
-
-// 처음 보는 값이면 적고 참이다. 적을 메모리가 없으면 다음에도 참이다.
-template <class T>
-bool RememberFirst(Array<T>& told, const T& value) noexcept {
-    if (told.Contains(value)) {
-        return false;
-    }
-
-    (void)told.TryPushBack(value);
-    return true;
 }
 
 } // namespace

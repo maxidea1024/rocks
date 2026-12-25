@@ -801,6 +801,7 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
 #if ROCKS_WITH_EDITOR_DATA
         slot.editorPreview = entry->editorPreview;
 #endif
+        slot.netReleased = entry->netReleased;
         slot.origin = origin.Value();
         slot.ledgerEntry = entry->ledgerEntry;
         slot.ledgerInstance = entry->ledgerInstance;
@@ -1184,6 +1185,7 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     fresh->ledgerInstance = filled.ledgerInstance;
     fresh->fromLevel = filled.fromLevel;
     fresh->netReceived = filled.netReceived;
+    fresh->netReleased = filled.netReleased;
     fresh->netStopped = filled.netStopped;
     fresh->netRefused = filled.netRefused;
     fresh->netSubobjects = Move(filled.netSubobjects);

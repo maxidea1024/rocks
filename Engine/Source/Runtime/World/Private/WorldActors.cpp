@@ -557,8 +557,10 @@ Result<void> World::ArmActorLifeSpan(ObjectHandle actor, double seconds) noexcep
     }
 
     // 0 이하는 해제이고, 시작 전이면 시작이 initialLifeSpan으로 건다(힙의 옛 항목은 번호가 달라
-    // 무시된다).
-    if (seconds <= 0.0 || record->state != ActorState::Playing) {
+    // 무시된다). 서버가 정하는 Actor의 수명은 이쪽에서 세지 않는다(UE SetLifeSpan의 권한 검사).
+    // 서버가 놓을 때 건다(ReleaseReceivedActor).
+    const bool foreign = record->netReceived && !record->netReleased;
+    if (seconds <= 0.0 || foreign || record->state != ActorState::Playing) {
         record->lifeSpanSequence = 0;
         return Result<void>::Success();
     }
@@ -761,8 +763,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         }
 
         if (!RegisterComponentNow(component)) {
-            auto destroyed = MarkComponentDestroy(component);
-            (void)destroyed;
+            FailComponent(component);
         }
     }
 

@@ -1079,6 +1079,35 @@ TEST(NetReplication_ObjectsThatCannotBeMadeAreReadAndDropped) {
     CHECK(client.replication.ObjectCount() == 0 && client.host.destroyed == 1);
 }
 
+// 두 쪽의 콘텐츠가 달라 만들지 못한 것은 비울 때까지 남는다. 다른 까닭은 그렇지 않다.
+TEST(NetReplication_TypeMismatchesAreRemembered) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    auto missing = server.Make<ReplicatedWriter>();
+    auto different = server.Make<ReplicatedWriter>();
+    auto fine = server.Make<ReplicatedWriter>();
+    (void)Register(server, {.root = missing.Handle()});
+    server.Pass();
+    client.host.spawnError = ErrorCode::NotFound;
+    CHECK(Deliver(server, client, connection) == 1);
+    CHECK(!client.replication.HasTypeMismatch());
+    const NetObjectId id = Register(server, {.root = different.Handle()});
+    server.Pass();
+    client.host.spawnError = ErrorCode::TypeMismatch;
+    CHECK(Deliver(server, client, connection) == 1);
+    CHECK((client.replication.HasTypeMismatch() && client.replication.Find(id).IsNull()));
+
+    client.host.spawnError = ErrorCode::None;
+    const NetObjectId last = Register(server, {.root = fine.Handle()});
+    server.Pass();
+    CHECK(Deliver(server, client, connection) == 1);
+    CHECK((client.replication.HasTypeMismatch() && !client.replication.Find(last).IsNull()));
+    client.replication.Clear(client.context);
+    CHECK(!client.replication.HasTypeMismatch());
+}
+
 TEST(NetReplication_ReclaimedObjectsAreDropped) {
     ReplicationTypes types;
     ServerSide server(types);

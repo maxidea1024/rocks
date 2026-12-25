@@ -1,0 +1,169 @@
+#include "NetWorldReceiverTestSupport.h"
+
+#include <Core/Move.h>
+#include <NetReplication/NetReplicationStats.h>
+#include <NetTransport/NetFrameReader.h>
+#include <Object/ObjectRegistry.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+
+namespace rocks::net::test {
+
+namespace {
+
+constexpr double ReceiverStep = 1.0 / 60.0;
+
+// 큰 레코드를 바로 읽힌다.
+class DirectMessages final : public NetMessageSender {
+public:
+    DirectMessages(ClientWorld& client, Allocator& allocator) noexcept
+        : client_(client), delivered(allocator) {
+    }
+
+    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
+        const auto read = client_.receiver->ReadMessage(message, nullptr);
+        if (!read) {
+            error = read.Error();
+            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        CHECK(delivered.TryPushBack(++next_));
+        return Result<uint32>::Success(next_);
+    }
+
+    NetMessageRoom MessageRoom() const noexcept override {
+        return NetMessageRoom{.now = NetMaxReliableMessageBytes,
+                              .largest = NetMaxReliableMessageBytes};
+    }
+
+private:
+    ClientWorld& client_;
+    uint32 next_ = 0;
+
+public:
+    Array<uint32> delivered;
+    ErrorCode error = ErrorCode::None;
+};
+
+} // namespace
+
+void SetScore(World& world, ObjectHandle actor, int32 score) noexcept {
+    auto borrow = world.Objects().Resolve<world_fixture::ReplicatedActor>(world.Access(), actor);
+    REQUIRE(borrow);
+    auto value = borrow.Value().Get();
+    REQUIRE(value);
+    value.Value()->score = score;
+    auto type = world.Objects().AcquireType(world.Access(), actor);
+    REQUIRE(type);
+    for (const FieldSchema& field : type.Value().Schema().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == StringView("score")) {
+            CHECK(world.Objects().MarkNetDirty(world.Access(), actor, field.id));
+        }
+    }
+}
+
+int32 ScoreOf(World& world, ObjectHandle actor) noexcept {
+    auto borrow = world.Objects().Resolve<world_fixture::ReplicatedActor>(world.Access(), actor);
+    CHECK(borrow);
+    return borrow ? borrow.Value().Get().Value()->score : -1;
+}
+
+ClientWorld::ClientWorld(bool playing) noexcept : types(allocator), modules(types, allocator) {
+    REQUIRE(RegisterWorldTypes(modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(modules));
+    WorldDesc desc;
+    desc.name = "Client";
+    desc.context = {0x4e57523200000000ull, 1};
+    desc.timeStep = {ReceiverStep, 0.25, 8};
+    auto made = UniquePtr<World>::TryMake(allocator, objects, types, desc);
+    REQUIRE(made);
+    world = Move(made.Value());
+    world->SetHasAuthority(false);
+    REQUIRE(world->Initialize());
+    if (playing) {
+        REQUIRE(world->BeginPlay());
+    }
+
+    auto receives = UniquePtr<NetWorldReceiver>::TryMake(NetAllocator(), *world);
+    REQUIRE(receives);
+    REQUIRE(receives.Value()->TryOpen({}));
+    receiver = Move(receives.Value());
+}
+
+ClientWorld::~ClientWorld() {
+    objects.DisableFailure();
+    receiver.Reset();
+    if (world) {
+        CHECK(world->Shutdown());
+    }
+
+    world.Reset();
+    CHECK(modules.Unregister());
+}
+
+void ClientWorld::Frame() noexcept {
+    CHECK(world->Tick(ReceiverStep));
+}
+
+bool ClientWorld::HasAuthority(ObjectHandle actor) noexcept {
+    auto authority =
+        world->With<Actor>(actor, [](Actor& value) noexcept { return value.HasAuthority(); });
+    CHECK(authority);
+    return authority && authority.Value();
+}
+
+WorldLink::WorldLink(bool playing) noexcept : client(playing) {
+    connection = server.Connect();
+}
+
+bool WorldLink::Exchange() noexcept {
+    server.Send();
+    bool complete = true;
+    for (uint32 round = 0; round < 1'000; ++round) {
+        uint8 body[NetMaxBodyBytes]{};
+        NetPacketWriter packet(Span<uint8>(body), 64);
+        const bool more = server.replication->WriteState(connection, packet);
+        bool accepted = true;
+        NetFrameReader frames(packet.Body());
+        NetFrameView frame;
+        while (frames.Next(frame)) {
+            NetBitReader reader(frame.content);
+            if (auto read = client.receiver->ReadState(reader, nullptr); !read) {
+                accepted = false;
+                error = read.Error() != ErrorCode::OutOfMemory ? read.Error() : error;
+            }
+        }
+
+        CHECK(!frames.HasFailed());
+        NetPacketFate fate;
+        fate.number = ++packet_;
+        fate.delivered = accepted;
+        fate.eliciting = true;
+        fate.items = packet.Items();
+        server.Server().OnPacketFate(connection, fate);
+
+        DirectMessages messages(client, server.allocator);
+        server.replication->SendLargeRecords(connection, messages);
+        for (const uint32 sequence : messages.delivered) {
+            server.Server().OnMessageDelivered(connection, sequence);
+        }
+
+        complete = complete && accepted && messages.error == ErrorCode::None;
+        if (!complete || (!more && messages.delivered.IsEmpty())) {
+            break;
+        }
+    }
+
+    client.receiver->Settle(nullptr);
+    return complete;
+}
+
+bool WorldLink::Step() noexcept {
+    server.Frame();
+    client.Frame();
+    return Exchange();
+}
+
+} // namespace rocks::net::test

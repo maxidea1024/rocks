@@ -18,10 +18,12 @@ namespace rocks::net {
 
 class NetClientHost;
 class NetClientJob;
+class NetClientReplication;
 class NetServerHost;
 class NetServerReplication;
 class NetSessionClient;
 class NetSessionServer;
+class NetWorldReceiver;
 struct NetHostShared;
 
 // 게임 하나의 네트워크다(Docs/Design/GameNetworking 5.11절). GameInstance마다 하나이고 World를 넘어
@@ -106,6 +108,9 @@ public:
     // 접속자(NetPlayer::ConnectionId)의 NetServerReplication 연결 번호다. 없으면 0이다.
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
 
+    // 서버에서 받은 World의 복제다. 접속이 끝나도 그 World가 끝날 때까지 있다. 없으면 null이다.
+    const NetClientReplication* ClientReplication() const noexcept;
+
 private:
     friend class NetInstanceSubsystem;
 
@@ -120,6 +125,7 @@ private:
     static Result<void> RunSend(World& world, const TickContext& context, void* user) noexcept;
 
     void FinishClient(GameInstance& game) noexcept;
+    void EndReceiver() noexcept;
     // net.connect가 있으면 접속한다. 기본 맵을 연 뒤 한 번이다.
     void ConnectAtStart() noexcept;
     void UnbindCommands() noexcept;
@@ -128,6 +134,8 @@ private:
     UniquePtr<NetHostShared> shared_;
     UniquePtr<NetServerHost> server_;
     UniquePtr<NetClientHost> client_;
+    // 서버의 World가 있는 동안이다. 접속보다 오래 산다.
+    UniquePtr<NetWorldReceiver> receiver_;
     // 취소했지만 아직 이름 서버를 기다리는 일이다.
     Array<UniquePtr<NetClientJob>> abandoned_{NetAllocator()};
     // 엔진 단계를 등록한 World다.

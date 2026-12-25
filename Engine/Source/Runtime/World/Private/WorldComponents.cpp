@@ -364,8 +364,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
 
     if (needsRegister.Value()) {
         if (auto registered = RegisterComponentNow(component); !registered) {
-            auto destroyed = MarkComponentDestroy(component);
-            (void)destroyed;
+            FailComponent(component);
             return registered;
         }
     }
@@ -383,8 +382,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
         }
 
         if (!valid.Value()) {
-            auto destroyed = MarkComponentDestroy(component);
-            (void)destroyed;
+            FailComponent(component);
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -415,8 +413,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
         return value.OnAwake();
     });
     if (!awoke) {
-        auto destroyed = MarkComponentDestroy(component);
-        (void)destroyed;
+        FailComponent(component);
         return awoke;
     }
 
@@ -434,8 +431,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
         return Result<bool>::Success(value.enabled_);
     });
     if (!initialized) {
-        auto destroyed = MarkComponentDestroy(component);
-        (void)destroyed;
+        FailComponent(component);
         return Result<void>::Failure(initialized.Error());
     }
 
@@ -459,8 +455,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
         }
 
         if (outcome == ExternalLifecycleOutcome::Faulted) {
-            auto destroyed = MarkComponentDestroy(component);
-            (void)destroyed;
+            FailComponent(component);
             if (externalFault != nullptr) {
                 *externalFault = true;
             }
@@ -584,6 +579,26 @@ Result<bool> World::CheckComponentDestroy(ObjectHandle component) noexcept {
 
     // 소유 Actor의 파괴로 이미 대기 중이면 Actor 정리에서 함께 처리한다.
     return Result<bool>::Success(state.Value() != ComponentState::PendingDestroy);
+}
+
+void World::FailComponent(ObjectHandle component) noexcept {
+    // hook 안에서 게임이 먼저 없앴으면 실패로 치지 않는다.
+    auto live = CheckComponentDestroy(component);
+    if (!live || !live.Value()) {
+        return;
+    }
+
+    if (ComponentRecord* entry = componentRecords_.Find(component.slot);
+        entry != nullptr && entry->component == component) {
+        entry->failed = true;
+    }
+
+    (void)MarkComponentDestroy(component);
+}
+
+bool World::DidComponentFail(ObjectHandle component) const noexcept {
+    const ComponentRecord* entry = componentRecords_.Find(component.slot);
+    return entry != nullptr && entry->component == component && entry->failed;
 }
 
 Result<void> World::MarkComponentDestroy(ObjectHandle component) noexcept {

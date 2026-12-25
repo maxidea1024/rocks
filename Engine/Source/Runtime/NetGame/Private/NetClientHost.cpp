@@ -3,6 +3,7 @@
 #include "NetGameLog.h"
 #include "NetHostShared.h"
 #include "NetJoinOptions.h"
+#include "NetWorldReceiver.h"
 
 #include <Core/Move.h>
 #include <Gameplay/GameInstance.h>
@@ -360,26 +361,63 @@ void NetClientHost::OnPlayerStart() noexcept {
     }
 }
 
-NetFrameOutcome NetClientHost::OnFrame(NetConnection&, NetFrameKind kind, NetBitReader&) noexcept {
-    return SkipState(kind == NetFrameKind::State);
-}
-
-NetFrameOutcome NetClientHost::OnMessage(NetConnection&, Span<const uint8> message) noexcept {
-    return SkipState(!message.IsEmpty() && message[0] == NetLargeRecordMessageKind);
-}
-
-NetFrameOutcome NetClientHost::SkipState(bool isState) noexcept {
-    if (!isState) {
+NetFrameOutcome NetClientHost::OnFrame(NetConnection&, NetFrameKind kind,
+                                       NetBitReader& reader) noexcept {
+    if (kind != NetFrameKind::State) {
         return NetFrameOutcome::Rejected;
     }
 
-    if (!toldState_) {
-        toldState_ = true;
-        Log::Warning(LogNetGame,
-                     "The server sends replicated actors, which this client does not show yet");
+    // World가 없으면 앞 World의 것이다. 새 World의 것은 WorldReady를 보낸 뒤에 온다.
+    return receiver_ != nullptr ? Judge(receiver_->ReadState(reader, Stats()))
+                                : NetFrameOutcome::Accepted;
+}
+
+NetFrameOutcome NetClientHost::OnMessage(NetConnection&, Span<const uint8> message) noexcept {
+    if (message.IsEmpty() || message[0] != NetLargeRecordMessageKind) {
+        return NetFrameOutcome::Rejected;
     }
 
-    return NetFrameOutcome::Accepted;
+    return receiver_ != nullptr ? Judge(receiver_->ReadMessage(message, Stats()))
+                                : NetFrameOutcome::Accepted;
+}
+
+NetFrameOutcome NetClientHost::Judge(const Result<void>& read) noexcept {
+    if (read) {
+        return NetFrameOutcome::Accepted;
+    }
+
+    if (read.Error() == ErrorCode::OutOfMemory) {
+        return NetFrameOutcome::Retry;
+    }
+
+    stateError_ = read.Error();
+    return NetFrameOutcome::Rejected;
+}
+
+NetStatBlock* NetClientHost::Stats() noexcept {
+    return session_ ? &session_->Endpoint().Stats().Host() : nullptr;
+}
+
+void NetClientHost::SettleReceiver() noexcept {
+    if (receiver_ == nullptr) {
+        return;
+    }
+
+    receiver_->Settle(Stats());
+    if (closing_ || sessionClosed_) {
+        return;
+    }
+
+    // 서버의 상태를 다시 맞출 길이 없으므로 위반 한도를 기다리지 않는다.
+    if (stateError_ != ErrorCode::None) {
+        Log::Error(LogNetGame, "The replicated state of the server cannot be read: {Error}",
+                   ErrorCodeName(stateError_));
+        CloseSession(NetCloseReason::ProtocolViolation,
+                     "The replicated state of the server cannot be read");
+    } else if (receiver_->Replication().HasTypeMismatch()) {
+        CloseSession(NetCloseReason::ContentMismatch,
+                     "The content of this game differs from the server");
+    }
 }
 
 void NetClientHost::OnSessionClosed(const NetSessionEnd& end) noexcept {
@@ -460,16 +498,31 @@ void NetClientHost::ReturnToStandalone(GameInstance& game) noexcept {
     shared_.SetRole(config::NetworkRole::Standalone);
 }
 
-Result<void> NetClientHost::AttachWorld(World& world) noexcept {
+Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noexcept {
+    using Attached = Result<UniquePtr<NetWorldReceiver>>;
+    const NetJoinAccepted& accepted = *session_->Accepted();
     TimeStepPolicy policy = world.Clock().Policy();
-    policy.fixedStepSeconds = 1.0 / session_->Accepted()->tickRate;
-    auto set = world.Clock().SetPolicy(policy);
-    if (set) {
-        shared_.diagnostics.SetTickRate(session_->Accepted()->tickRate);
-        world_ = &world;
+    policy.fixedStepSeconds = 1.0 / accepted.tickRate;
+    if (auto set = world.Clock().SetPolicy(policy); !set) {
+        return Attached::Failure(set.Error());
     }
 
-    return set;
+    auto receiver = UniquePtr<NetWorldReceiver>::TryMake(NetAllocator(), world);
+    if (!receiver) {
+        return receiver;
+    }
+
+    NetClientReplicationDesc desc;
+    // 하위 4 bit만 온다.
+    desc.worldEpoch = static_cast<uint8>(accepted.worldNumber);
+    if (auto opened = receiver.Value()->TryOpen(desc); !opened) {
+        return Attached::Failure(opened.Error());
+    }
+
+    shared_.diagnostics.SetTickRate(accepted.tickRate);
+    world_ = &world;
+    receiver_ = receiver.Value().Get();
+    return receiver;
 }
 
 void NetClientHost::DetachWorld(GameInstance& game, World& world) noexcept {
@@ -478,6 +531,7 @@ void NetClientHost::DetachWorld(GameInstance& game, World& world) noexcept {
     }
 
     world_ = nullptr;
+    receiver_ = nullptr;
     if (openingWorld_ || leftByGame_) {
         return;
     }

@@ -247,7 +247,9 @@ public:
     // LateUpdate 시작 엔진 단계 Timers에서 판정한다(pause 중에는 게임 시계가 멈춰 흐르지 않는다).
     // 편집 World에서 부르면 영속 필드가 transaction 없이 바뀐다(실행 중 API 공통). 비유한 값은
     // InvalidArgument(아무것도 바꾸지 않음)다. World에 들기 전(생성자 — 클래스 기본값)에는
-    // initialLifeSpan만 쓴다. setter 통지가 실패해도(Busy) 값이 쓰였으면 타이머를 맞춘다.
+    // initialLifeSpan만 쓴다. setter 통지가 실패해도(Busy) 값이 쓰였으면 타이머를 맞춘다. 서버에서
+    // 받은 Actor는 서버가 없애므로 값만 쓰고, 서버가 복제를 끝내고 남기면(StopReplication) 그때부터
+    // 센다.
     //
     // 사용 예:
     //   MyProjectile() noexcept { (void)SetLifeSpan(3.0); }   // 시작하고 3초 뒤 파괴
