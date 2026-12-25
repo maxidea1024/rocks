@@ -7,6 +7,10 @@
 //   VERTEX_INPUT_MATERIAL_PASS  1이면 머티리얼 문맥 채우기와 정점 → 픽셀 출력을 더한다. 이때
 //                               MaterialCommon.rsh(생성 머티리얼 원문 포함)와 MaterialPassSupply.rsh 뒤에
 //                               include해야 한다.
+//   VERTEX_INPUT_LIGHTMAP_TEXEL  1이면 라이트맵 UV를 texel 좌표로 준다(밀도 보기 — Ignis 14.19.3절). 정의하지
+//                               않으면 0이다. 주는 정점 입력(정적 메시)은 VERTEX_INPUT_HAS_LIGHTMAP_TEXEL을 1로
+//                               정의한다: 위치 전용은 GetVertexInputLightmapTexel, 머티리얼 pass는
+//                               VertexInputGetLightmapUv가 texel 좌표다. 나머지는 pass가 "받지 않음"으로 그린다.
 //   VERTEX_INPUT_PREVIOUS_POSITION  1이면 이전 프레임 위치(이전 WPO 포함)를 픽셀로 보낸다(머티리얼
 //                               velocity — Renderer 53.5절 FU5). 정의하지 않으면 0이다.
 //
@@ -48,6 +52,17 @@
 #if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
 #define STATIC_MESH_LIGHTMAP_TEXCOORD 1
 #endif
+#endif
+
+#ifndef VERTEX_INPUT_LIGHTMAP_TEXEL
+#define VERTEX_INPUT_LIGHTMAP_TEXEL 0
+#endif
+#if VERTEX_INPUT_LIGHTMAP_TEXEL && defined(STATIC_LIGHTING_POLICY)
+#error "VERTEX_INPUT_LIGHTMAP_TEXEL cannot be combined with a static lighting policy"
+#endif
+#if VERTEX_INPUT_LIGHTMAP_TEXEL && !STATIC_MESH_SKINNED
+#define STATIC_MESH_LIGHTMAP_TEXCOORD 1
+#define VERTEX_INPUT_HAS_LIGHTMAP_TEXEL 1
 #endif
 
 #include "/Engine/Private/VertexInput/StaticMeshVertexFetch.rsh"
@@ -298,7 +313,11 @@ VertexInputVaryings VertexInputGetVaryings(VertexInputAttributes input, VertexIn
     varyings.interpolant5 = result.interpolants[5];
 #endif
 #if STATIC_MESH_LIGHTMAP_TEXCOORD
+#if VERTEX_INPUT_LIGHTMAP_TEXEL
+    const float2 lightmapUv = GetVertexInputLightmapTexel(input, intermediates.instanceIndex);
+#else
     const float2 lightmapUv = GetVertexInputLightmapUv(input, intermediates.instanceIndex);
+#endif
 #if STATIC_MESH_LIGHTMAP_IN_TRANSLUCENCY
     varyings.translucencyVolumeAmbient.w = lightmapUv.x;
     varyings.translucencyVolumeDirectional.w = lightmapUv.y;
@@ -310,7 +329,7 @@ VertexInputVaryings VertexInputGetVaryings(VertexInputAttributes input, VertexIn
 }
 
 #if STATIC_MESH_LIGHTMAP_TEXCOORD
-// atlas 좌표로 바꾼 라이트맵 UV다.
+// atlas 좌표로 바꾼 라이트맵 UV다. VERTEX_INPUT_LIGHTMAP_TEXEL이면 texel 좌표다.
 float2 VertexInputGetLightmapUv(VertexInputVaryings varyings) {
 #if STATIC_MESH_LIGHTMAP_IN_TRANSLUCENCY
     return float2(varyings.translucencyVolumeAmbient.w, varyings.translucencyVolumeDirectional.w);

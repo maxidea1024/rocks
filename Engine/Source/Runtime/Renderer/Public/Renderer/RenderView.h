@@ -154,6 +154,15 @@ struct RenderView {
     // 렌더러가 Lit으로 바꿔 만들므로 거짓이다).
     bool wireframe = false;
     LinearColor wireframeBackground{0.0f, 0.0f, 0.0f, 1.0f};
+    // Lightmap Density 보기 모드로 그리는가다(Ignis 14.19.3절 — 셰이더가 없으면 렌더러가 Lit으로
+    // 바꿔 만들므로 거짓이다).
+    bool lightmapDensity = false;
+
+    // 장면을 보기 모드 pass 하나로 그리는가다(렌더 경로·prepass·decal·조명이 없다).
+    bool IsViewModePass() const noexcept {
+        return wireframe || lightmapDensity;
+    }
+
     // 지형 강제 LOD다(ViewDesc::forcedLod 그대로 — 45.2.9절 TNR1b3, −1 = 없음).
     int32 forcedLod = -1;
     // Subsurface 투과 기준 거리(m — ViewDesc 값을 [0.05, 1]로 자른 것, 32.3절 RS9a1)다.

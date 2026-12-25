@@ -7,6 +7,7 @@
 #include <Core/Move.h>
 #include <Core/ScopeExit.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 #include <RenderBase/RenderLane.h>
 #include <Renderer/AtmosphereTransmittance.h>
 #include <Renderer/AlphaHoldout.h>
@@ -129,6 +130,19 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     lightAtlases_ = settings.lightAtlases;
     lightDistance_ = settings.lightDistance;
     viewDistanceScale_ = settings.viewDistanceScale;
+    lightmapDensity_ = settings.lightmapDensity;
+    // 범위 안의 두 CVar도 서로 뒤바뀔 수 있다.
+    if (!IsValidLightmapDensitySettings(lightmapDensity_)) {
+        lightmapDensity_ = LightmapDensitySettings{};
+        if (!lightmapDensityReported_) {
+            lightmapDensityReported_ = true;
+            Log::Warning(LogRenderer,
+                         "render.lightmap_density.ideal must be greater than 0 and less than "
+                         "render.lightmap_density.max; the default values are used");
+        }
+    } else {
+        lightmapDensityReported_ = false;
+    }
 
     // CVar에서 온 값은 이미 범위 안이다. 코드가 만든 값만 여기서 잘린다.
     const bool printClamped = ClampDebugPrintSettings(debugPrint_);
@@ -326,6 +340,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     }
 
     sceneConstants_ = ComputeSceneConstants(scene.Lights(), gpuScene.InstanceCount());
+    sceneConstants_.lightmapDensityIdealSquaredBits =
+        platform::BitCast<uint32>(lightmapDensity_.ideal * lightmapDensity_.ideal);
+    sceneConstants_.lightmapDensityMaxSquaredBits =
+        platform::BitCast<uint32>(lightmapDensity_.max * lightmapDensity_.max);
     // sky light 프레임 값과 장면 capture sky 계획(30.3절 RS7b5c2 — sky face view가 BuildViews에서
     // 반사 capture view 앞에 덧붙는다)이다.
     BuildSkyLightFrame(scene);
@@ -1284,6 +1302,21 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             }
         }
 
+        // Lightmap Density는 개발 전용 셰이더로 그린다(Ignis 14.19.3절 — Shipping 라이브러리에는
+        // 없다).
+        if (desc.viewMode == RenderViewMode::LightmapDensity && !lightmapDensityShaders_) {
+            lowered = desc;
+            lowered.viewMode = RenderViewMode::Lit;
+            effective = &lowered;
+            if (!lightmapDensityUnsupportedReported_) {
+                lightmapDensityUnsupportedReported_ = true;
+                Log::Error(LogRenderer,
+                           "Lightmap Density view mode needs the development shaders of the engine "
+                           "shader library; the view {Index}:{Generation} is drawn as Lit",
+                           desc.id.slot.index, desc.id.slot.generation);
+            }
+        }
+
         auto made = MakeRenderView(*effective);
         if (made) {
             captureSubsurfaceTransmittanceDistance_ = made.Value().subsurfaceTransmittanceDistance;
@@ -1991,6 +2024,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.distortionBatches.Clear();
     result.waterBatches.Clear();
     result.wireframeBatches.Clear();
+    result.lightmapDensityBatches.Clear();
     result.customDepthBatches.Clear();
     result.volumetricFogVoxelizeBatches.Clear();
     // 편집 hit proxy·선택 묶음(49.4·49.5절 SP-RN2 — 간추리지 않는다, Wireframe view에도 있다)이다.
@@ -2011,6 +2045,21 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
 
         skipped += wire.Value();
+        return Result<void>::Success();
+    }
+
+    // Lightmap Density view(Ignis 14.19.3절)도 묶음 하나만 만든다. 대상은 base pass 항목과 같다.
+    if (result.view.lightmapDensity) {
+        auto density = AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(),
+                                             MeshPass::BasePass, maxInstanceIndices_, *allocator_,
+                                             instanceIndices_, result.lightmapDensityBatches, false,
+                                             &instanceCandidates_, InstanceCandidateUnculledGroup,
+                                             nullptr, RenderInstanceNoMainPass);
+        if (!density) {
+            return Result<void>::Failure(density.Error());
+        }
+
+        skipped += density.Value();
         return Result<void>::Success();
     }
 

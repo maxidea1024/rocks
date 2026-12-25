@@ -34,6 +34,8 @@ constexpr render::RenderSceneId Scene{9, 1, 0};
 constexpr uint32 FrameSlots = 2;
 constexpr uint32 MeshTexCoordCount = 2;
 constexpr uint32 LightmapTexCoord = 1;
+constexpr uint32 AtlasWidth = 512;
+constexpr uint32 AtlasHeight = 256;
 
 RenderLightmapAtlasId Atlas(uint32 index, uint32 generation = 1) noexcept {
     return RenderLightmapAtlasId{SlotHandle{index, generation}};
@@ -47,6 +49,8 @@ RenderLightmapAtlasDesc AtlasDesc(bool highQuality = false) noexcept {
     RenderLightmapAtlasDesc desc;
     desc.highQuality = highQuality;
     desc.coefficients = render::RenderTextureRef{SlotHandle{7, 1}};
+    desc.width = AtlasWidth;
+    desc.height = AtlasHeight;
     return desc;
 }
 
@@ -158,6 +162,9 @@ TEST(RenderLightmapAtlasTable_LifetimeAndUsers) {
     render::RenderLightmapAtlasTable atlases(allocator);
     CHECK(atlases.Add({}, AtlasDesc()).Error() == ErrorCode::InvalidArgument);
     CHECK(atlases.Add(Atlas(0), RenderLightmapAtlasDesc{}).Error() == ErrorCode::InvalidArgument);
+    RenderLightmapAtlasDesc noSize = AtlasDesc();
+    noSize.height = 0;
+    CHECK(atlases.Add(Atlas(0), noSize).Error() == ErrorCode::InvalidArgument);
     CHECK(atlases.Add(Atlas(render::RenderIdIndexLimit), AtlasDesc()).Error() ==
           ErrorCode::InvalidArgument);
     REQUIRE(atlases.Add(Atlas(2, 3), AtlasDesc()));
@@ -199,6 +206,16 @@ TEST(RenderScene_LightmapValuesAreChecked) {
     CHECK(bench.atlases.UserCount(Atlas(0)) == 1);
     CHECK(bench.scene.HasLightmap(4) && !bench.scene.HasLightmap(5));
     CHECK(bench.scene.HasLightmapInstances());
+
+    // 굽지 않은 라이트맵의 채널과 상한도 본다.
+    render::RenderInstanceDesc unbuiltChannel = bench.Desc();
+    unbuiltChannel.unbuiltLightmap = {64, MeshTexCoordCount};
+    render::RenderInstanceDesc unbuiltSize = bench.Desc();
+    unbuiltSize.unbuiltLightmap = {render::RenderUnbuiltLightmapMaxResolution + 1,
+                                   LightmapTexCoord};
+    const RenderInstanceAdd unbuilt[] = {{Instance(7), unbuiltChannel}, {Instance(8), unbuiltSize}};
+    REQUIRE(bench.Add(unbuilt));
+    CHECK(bench.scene.LiveCount() == 2);
 
     // 라이트맵이 없으면 나머지 값은 읽지 않는다.
     render::RenderInstanceDesc unread = bench.Desc();
@@ -252,6 +269,8 @@ TEST(GpuScene_LightmapRowHoldsTheInstanceValues) {
 
     const RenderStaticLightingDesc expected = Lighting(Atlas(0));
     CHECK(row[render::GpuSceneLightmapHeaderFloat4].x == 5.0f);
+    CHECK(row[render::GpuSceneLightmapHeaderFloat4].y == static_cast<float>(AtlasWidth));
+    CHECK(row[render::GpuSceneLightmapHeaderFloat4].z == static_cast<float>(AtlasHeight));
     CHECK(row[render::GpuSceneLightmapHeaderFloat4].w ==
           static_cast<float>(render::GpuSceneInstanceFlagFree));
     CHECK(SameFloat4(row[render::GpuSceneLightmapCoordinateFloat4], expected.coordinateScaleBias));
@@ -268,6 +287,57 @@ TEST(GpuScene_LightmapRowHoldsTheInstanceValues) {
 // 변환만 바뀌면 인스턴스 행만 다시 올리고, 라이트맵 행 번호는 그대로 남는다.
 // 행 머리 x는 그림자 채널 mask에 atlas 품질 bit를 더한 값이다. 셰이더가 복원 식을 이 bit로 고른다.
 // 하늘 가림 텍스처가 있으면 그 bit도 더한다.
+// 라이트맵이 없는 인스턴스는 같은 성분에 채널과 굽지 않은 해상도를 함께 싣는다(Ignis 14.19.3절).
+// 그런 인스턴스의 base pass 항목도 그 채널의 UV 쌍을 갖고, 셰이더 갈래는 바꾸지 않는다.
+TEST(GpuScene_UnbuiltLightmapSharesTheChannelValue) {
+    constexpr uint32 Resolution = 62;
+    constexpr uint32 SecondPairChannel = 2;
+    Bench bench;
+    render::RenderMeshDesc wide = bench.mesh;
+    wide.texCoordCount = SecondPairChannel + 1;
+    const RenderMeshId wideMesh{SlotHandle{1, 1}};
+    REQUIRE(bench.meshes.Add(wideMesh, wide));
+    render::RenderInstanceDesc unbuilt = bench.Desc();
+    unbuilt.unbuiltLightmap = {Resolution, LightmapTexCoord};
+    render::RenderInstanceDesc largest = bench.Desc();
+    largest.mesh = wideMesh;
+    largest.unbuiltLightmap = {render::RenderUnbuiltLightmapMaxResolution, SecondPairChannel};
+    // 라이트맵이 있으면 굽지 않은 값은 쓰지 않는다.
+    render::RenderInstanceDesc lit = bench.Desc(Atlas(0));
+    lit.unbuiltLightmap = {Resolution, 0};
+    const RenderInstanceAdd adds[] = {
+        {Instance(0), unbuilt}, {Instance(1), largest}, {Instance(2), lit}};
+    REQUIRE(bench.Add(adds));
+    REQUIRE(bench.scene.LiveCount() == 3);
+    const auto channelValue = [&bench](uint32 row) noexcept {
+        const shader::ShaderFloat4* uploaded = bench.Uploaded(bench.gpu.GpuRowOf(row));
+        CHECK(uploaded != nullptr);
+        return uploaded != nullptr ? uploaded[render::GpuSceneWorldOffsetFloat4].w : -1.0f;
+    };
+    CHECK(channelValue(0) ==
+          static_cast<float>(LightmapTexCoord + Resolution * render::GpuSceneUnbuiltLightmapScale));
+    CHECK(channelValue(1) ==
+          static_cast<float>(SecondPairChannel + render::RenderUnbuiltLightmapMaxResolution *
+                                                     render::GpuSceneUnbuiltLightmapScale));
+    CHECK(channelValue(2) == static_cast<float>(LightmapTexCoord));
+
+    uint32 basePassItems = 0;
+    for (uint32 row = 0; row < 3; ++row) {
+        for (const render::DrawItemKey& item : bench.scene.DrawItems(row)) {
+            if (item.pass != render::MeshPass::BasePass) {
+                CHECK(item.lightmapTexCoordPair == 0);
+                continue;
+            }
+
+            ++basePassItems;
+            CHECK(item.lightmapTexCoordPair == (row == 1 ? 1u : 0u));
+            CHECK(item.lightmapAtlas.IsNull());
+        }
+    }
+
+    CHECK(basePassItems == 3);
+}
+
 TEST(GpuScene_LightmapRowTellsTheAtlasQuality) {
     Bench bench;
     REQUIRE(bench.atlases.Add(Atlas(1), AtlasDesc(true)));

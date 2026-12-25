@@ -473,6 +473,81 @@ TEST(WorldIntegration_LightmappedInstanceIsReplaced) {
     }
 }
 
+// 편집기가 준 질의의 답은 라이트맵이 없는 정적 메시의 인스턴스에만 실린다(Ignis 14.19.3절). 답이
+// 바뀌고 다시 물으라고 해야 인스턴스를 다시 만든다. 라이트맵 UV가 없는 메시는 묻지 않는다.
+TEST(WorldIntegration_UnbuiltLightmapFollowsTheQuery) {
+    struct Answers {
+        uint32 resolution = 62;
+        uint32 asked = 0;
+    };
+    constexpr uint32 LightmapChannel = 1;
+    for (const uint32 texCoordCount : {LightmapChannel + 1, LightmapChannel}) {
+        const bool hasChannel = texCoordCount > LightmapChannel;
+        AssetEnv env;
+        REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+        LitRenderRig rig(env);
+        REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
+        const AuthoredLevel source = rig.scene.Author(true);
+        const ObjectHandle authored = rig.AuthorStaticMesh(source);
+        REQUIRE(!authored.IsNull());
+        LitSpec spec = SpecOf(LitAId, 1);
+        spec.instanceKey = rig.scene.AuthoredKey(authored);
+        rig.resources.meshDesc.texCoordCount = texCoordCount;
+        rig.resources.lightmapTexCoordIndex = LightmapChannel;
+        rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+        const ObjectHandle level = rig.Play(source, spec, [&](ObjectHandle) noexcept {
+            const ObjectHandle mesh = rig.scene.FindComponent(spec.instanceKey);
+            return SetTestMesh(*rig.scene.world, rig.allocator, mesh, MaterialAsset);
+        });
+        REQUIRE(!level.IsNull());
+        Answers answers;
+        RenderUnbuiltLightmapQuery query;
+        query.context = &answers;
+        query.find = [](void* context, World&, ObjectHandle) noexcept -> uint32 {
+            auto* const values = static_cast<Answers*>(context);
+            ++values->asked;
+            return values->resolution;
+        };
+        RenderSceneFrame frame;
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+        CHECK(frame.packets[0].changes.adds[0].desc.unbuiltLightmap ==
+              render::RenderUnbuiltLightmapDesc{});
+
+        rig.subsystem->SetUnbuiltLightmapQuery(query);
+        REQUIRE(rig.Frame(frame));
+        CHECK((answers.asked != 0u) == hasChannel);
+        REQUIRE(frame.packets[0].changes.adds.Size() == (hasChannel ? 1u : 0u));
+        if (hasChannel) {
+            CHECK(frame.packets[0].changes.removes.Size() == 1u);
+            CHECK((frame.packets[0].changes.adds[0].desc.unbuiltLightmap ==
+                   render::RenderUnbuiltLightmapDesc{62, LightmapChannel}));
+
+            // 다시 묻지 않으면 새 답을 모르고, 같은 답이면 다시 만들지 않는다.
+            answers.resolution = 126;
+            const uint32 asked = answers.asked;
+            REQUIRE(rig.Frame(frame));
+            CHECK((answers.asked == asked && frame.packets[0].changes.adds.IsEmpty()));
+            rig.subsystem->InvalidateUnbuiltLightmaps();
+            REQUIRE(rig.Frame(frame));
+            REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+            CHECK(frame.packets[0].changes.adds[0].desc.unbuiltLightmap.innerResolution == 126u);
+            rig.subsystem->InvalidateUnbuiltLightmaps();
+            REQUIRE(rig.Frame(frame));
+            CHECK(frame.packets[0].changes.adds.IsEmpty());
+
+            // 라이트맵을 쓰게 되면 비운다.
+            MakeTexturesReady(rig.resources);
+            REQUIRE(rig.Frame(frame));
+            REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+            CHECK(!frame.packets[0].changes.adds[0].desc.staticLighting.atlas.IsNull());
+            CHECK(frame.packets[0].changes.adds[0].desc.unbuiltLightmap.innerResolution == 0u);
+        }
+
+        REQUIRE(rig.subsystem->AttachConnection(nullptr));
+    }
+}
+
 // 그리는 LOD의 라이트맵을 읽는다. 그 LOD를 굽지 않았으면 굽지 않은 것으로 그리고, LOD들이 정적
 // 조명을 나눠 쓰는 메시는 LOD 0의 것을 읽는다.
 TEST(WorldIntegration_LightmapFollowsRenderLod) {

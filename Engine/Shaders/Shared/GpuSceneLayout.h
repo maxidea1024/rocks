@@ -26,10 +26,14 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneBoundsExtentFloat4 = 9;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneActorFloat4 = 10;
 // WPO 한도(Renderer 53.5절 FU5)다: x = 최대 변위(cm, 0이면 제한 없음), y = 끄기 거리의 제곱(cm²,
 // 0이면 없음). 채우지 않은 행(지형)은 0이라 늘 평가하고 자르지 않는다. z = 라이트맵 행 번호 + 1
-// (0이면 라이트맵 없음), w = 메시 라이트맵 UV 채널이다(30.6.3절 RS7e1, 정수값 float).
+// (0이면 라이트맵 없음), w = 메시 라이트맵 UV 채널이다(30.6.3절 RS7e1, 정수값 float). 라이트맵이 없는
+// 물체의 w는 채널 + GpuSceneUnbuiltLightmapScale × 굽기 전 해상도다(Ignis 14.19.3절 — 밀도 보기만
+// 읽는다, 해상도 0이면 라이트맵을 받지 않는다).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneWorldOffsetFloat4 = 11;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneUnbuiltLightmapScale = 8;
 // 라이트맵 행의 배치다(30.6.3절 RS7e1). 인스턴스 행과 같은 배열의 행 하나를 쓰고, float4 0의 w에
 // GpuSceneInstanceFlagFree를 두어 인스턴스가 아님을 알린다. 0 = x 그림자 채널 bit 0–3과 GpuSceneLightmapHighQualityBit(정수값 float),
+// y·z atlas의 논리 texel 크기,
 // 1 = atlas 좌표 배율·시작, 2·3 = 양자화 배율, 4·5 = 양자화 더하기, 6 = 채널마다 1 ÷ 반그림자 폭,
 // 나머지는 0이다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapHeaderFloat4 = 0;

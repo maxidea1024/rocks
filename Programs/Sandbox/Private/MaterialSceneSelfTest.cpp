@@ -11391,6 +11391,8 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         Check(complete, "scene LS creates its lightmap atlas");
         atlas.id = render::RenderLightmapAtlasId{SlotHandle{0, 1}};
         atlas.desc.coefficients = render::RenderTextureRef{textures[0].slot};
+        atlas.desc.width = LightmapSceneAtlasSize;
+        atlas.desc.height = LightmapSceneAtlasSize / 2;
         atlas.desc.staticShadow = render::RenderTextureRef{textures[1].slot};
         atlas.desc.skyOcclusion = render::RenderTextureRef{textures[2].slot};
         atlas.desc.highQuality = true;
@@ -13198,6 +13200,8 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
         atlases[side].id = render::RenderLightmapAtlasId{SlotHandle{side, 1}};
         atlases[side].desc.coefficients = render::RenderTextureRef{textures[side * 2].slot};
+        atlases[side].desc.width = LightmapSceneAtlasSize;
+        atlases[side].desc.height = LightmapSceneAtlasSize / 2;
         atlases[side].desc.staticShadow = render::RenderTextureRef{textures[side * 2 + 1].slot};
         atlases[side].desc.highQuality = side == 0;
         if (side == 0) {
@@ -13228,6 +13232,15 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         uvWalls[side].desc.sectionMaterials = Span<const render::RenderMaterialId>(&uvMaterial, 1);
     }
 
+    // Lightmap Density 프레임의 물체다: 벽 둘과 선반. 둘째 벌은 WPO 머티리얼이고 선반을 고른다.
+    constexpr uint32 DensityInstanceCount = LightmapSceneSideCount + 1;
+    const render::RenderMaterialId wpoMaterial = MaterialIdOf(TestMaterial::Wpo);
+    render::RenderInstanceAdd densityWalls[DensityInstanceCount] = {baked[0], unbaked[1]};
+    render::RenderInstanceAdd densityMaterialWalls[DensityInstanceCount];
+    render::RenderInstanceId uvIds[LightmapSceneSideCount] = {uvWalls[0].id, uvWalls[1].id};
+    render::RenderInstanceId densityIds[DensityInstanceCount];
+    densityWalls[1].desc.unbuiltLightmap = LightmapSceneUnbuiltLightmap();
+
     // 벽마다 반사 capture 하나와 그 원본 cube다(30.6.8절 RS7e3).
     render::RenderHandle cubes[LightmapSceneSideCount];
     render::RenderReflectionCaptureId captureIds[LightmapSceneSideCount];
@@ -13249,6 +13262,23 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     shelf.desc.localToWorld = LightmapSceneShelf();
     shelf.desc.actorWorldPosition = shelf.desc.localToWorld.GetTranslation();
     shelf.desc.sectionMaterials = Span<const render::RenderMaterialId>(&shelfMaterial, 1);
+    densityWalls[LightmapSceneSideCount] = shelf;
+    for (uint32 index = 0; index < DensityInstanceCount; ++index) {
+        constexpr uint32 DensityGeneration = 4;
+        densityIds[index] = render::RenderInstanceId{SlotHandle{index, DensityGeneration}};
+        densityWalls[index].id = densityIds[index];
+        densityMaterialWalls[index] = densityWalls[index];
+        densityMaterialWalls[index].id =
+            render::RenderInstanceId{SlotHandle{index, DensityGeneration + 1}};
+        if (index < LightmapSceneSideCount) {
+            densityMaterialWalls[index].desc.sectionMaterials =
+                Span<const render::RenderMaterialId>(&wpoMaterial, 1);
+        } else {
+            densityMaterialWalls[index].desc.flags =
+                densityMaterialWalls[index].desc.flags | render::RenderInstanceEditorSelected;
+        }
+    }
+
     const render::RenderInstanceId finalRemoves[] = {bakedIds[0], bakedIds[1], shelf.id};
     static_assert(LightmapSceneSideCount == 2, "finalRemoves lists every baked wall");
     Array<Array<uint8>> images(allocator);
@@ -13260,6 +13290,17 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         const render::RenderLightUpdate sunUpdate{sunId, LightmapSceneSun(sceneFrame)};
         const render::ViewDesc view = MakeLightmapSceneView(path, sceneFrame);
         const uint64 frame = FirstFrame + 1 + step;
+        if (sceneFrame == LightmapSceneFrame::LightmapDensity) {
+            // 뒤에는 Lightmap Density 프레임만 있어 나머지 설정은 기본값이어도 된다.
+            render::RendererSystemSettings settings;
+            settings.lightmapDensity = LightmapSceneDensitySettings();
+            renderer.SetSystemSettings(settings);
+            gpu.SetSystemSettings(settings);
+            renderer.SetLightmapDensityShaders(gpu.HasLightmapDensityShaders());
+            Check(gpu.HasLightmapDensityShaders(),
+                  "the engine library has the Lightmap Density development shaders");
+        }
+
         render::RenderReflectionCaptureAdd captureAdds[LightmapSceneSideCount];
         render::RenderReflectionCaptureUpdate captureUpdates[LightmapSceneSideCount];
         for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
@@ -13311,6 +13352,14 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
             packet.changes.removes = unbakedIds;
             packet.changes.adds = uvWalls;
             break;
+        case LightmapSceneFrame::LightmapDensity:
+            packet.changes.removes = uvIds;
+            packet.changes.adds = densityWalls;
+            break;
+        case LightmapSceneFrame::LightmapDensityMaterial:
+            packet.changes.removes = densityIds;
+            packet.changes.adds = densityMaterialWalls;
+            break;
         default:
             break;
         }
@@ -13337,7 +13386,10 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
             Check(!ok || !layeredStorage ||
                       outputs[0].deferredStorage == render::DeferredStorage::LayeredSurface,
                   "scene LM draws with the requested surface storage");
-            readsMasks = ok && renderer.Views()[0].readsStaticShadows;
+            if (!IsLightmapDensityFrame(sceneFrame)) {
+                readsMasks = ok && renderer.Views()[0].readsStaticShadows;
+            }
+
             if (ok) {
                 const uint32 flags = renderer.Views()[0].constants.viewFlags;
                 Check(((flags & render::ViewFlagBakedLighting) != 0) ==
@@ -13461,6 +13513,8 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
     render::RenderLightmapAtlasAdd atlas;
     atlas.id = render::RenderLightmapAtlasId{SlotHandle{0, 1}};
     atlas.desc.coefficients = render::RenderTextureRef{textures[0].slot};
+    atlas.desc.width = LightmapSceneAtlasSize;
+    atlas.desc.height = LightmapSceneAtlasSize / 2;
     atlas.desc.staticShadow = render::RenderTextureRef{textures[1].slot};
 
     // 판 셋과 화면 밖의 막는 상자다.
@@ -13749,6 +13803,8 @@ void RunBakedTranslucencyScene(graphics::Device& device, Allocator& allocator,
     render::RenderLightmapAtlasAdd atlas;
     atlas.id = render::RenderLightmapAtlasId{SlotHandle{0, 1}};
     atlas.desc.coefficients = render::RenderTextureRef{textures[0].slot};
+    atlas.desc.width = LightmapSceneAtlasSize;
+    atlas.desc.height = LightmapSceneAtlasSize / 2;
     atlas.desc.staticShadow = render::RenderTextureRef{textures[1].slot};
     const Vec3d origin(0.0, 0.0, 0.0);
     VolumeLightmapSceneVolume volume(allocator);

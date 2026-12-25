@@ -217,6 +217,9 @@ constexpr char PositionOnlyDepthSource[] = "/Engine/Private/BasePass/PositionOnl
 constexpr char VelocityMaterialSource[] = "/Engine/Private/BasePass/VelocityMaterialPass.rsf";
 constexpr char WireframeSource[] = "/Engine/Private/BasePass/WireframePass.rsf";
 constexpr char WireframeMaterialSource[] = "/Engine/Private/BasePass/WireframeMaterialPass.rsf";
+constexpr char LightmapDensitySource[] = "/Engine/Private/BasePass/LightmapDensityPass.rsf";
+constexpr char LightmapDensityMaterialSource[] =
+    "/Engine/Private/BasePass/LightmapDensityMaterialPass.rsf";
 constexpr char HitProxySource[] = "/Engine/Private/Editor/HitProxyPass.rsf";
 constexpr char HitProxyMaterialSource[] = "/Engine/Private/Editor/HitProxyMaterialPass.rsf";
 constexpr char EditorPickSource[] = "/Engine/Private/Editor/EditorPick.rsf";
@@ -518,6 +521,26 @@ constexpr shader::ShaderTypeDesc WireframeMaterialVertexDesc = MakeMaterialPass(
 constexpr shader::ShaderTypeDesc WireframeMaterialPixelDesc = MakeMaterialPass(
     WireframeMaterialPixelType, WireframeMaterialSource, "WireframeMaterialPixel",
     shader::ShaderStagePixel, &MaterialPassShouldCompile<&WireframeMaterialNeeded>, 0);
+// 편집 Lightmap Density(Ignis 14.19.3절)다: 엔진 타입 둘과 마스크·WPO 머티리얼 타입 둘이다. 모두
+// 개발 전용이고 진단 버퍼를 쓰지 않는다.
+constexpr shader::ShaderTypeDesc AsViewModePass(shader::ShaderTypeDesc desc) noexcept {
+    desc.flags |= shader::ShaderTypeDevelopmentOnly | shader::ShaderTypeWithoutDebugBuffer;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LightmapDensityVertexDesc =
+    AsViewModePass(MakeEngineMeshPass(LightmapDensityVertexType, LightmapDensitySource,
+                                      "LightmapDensityVertex", shader::ShaderStageVertex));
+constexpr shader::ShaderTypeDesc LightmapDensityPixelDesc =
+    AsViewModePass(MakeEngineMeshPass(LightmapDensityPixelType, LightmapDensitySource,
+                                      "LightmapDensityPixel", shader::ShaderStagePixel));
+constexpr shader::ShaderTypeDesc LightmapDensityMaterialVertexDesc = AsViewModePass(
+    MakeMaterialPass(LightmapDensityMaterialVertexType, LightmapDensityMaterialSource,
+                     "LightmapDensityMaterialVertex", shader::ShaderStageVertex,
+                     &MaterialPassShouldCompile<&LightmapDensityMaterialNeeded>, 0));
+constexpr shader::ShaderTypeDesc LightmapDensityMaterialPixelDesc = AsViewModePass(MakeMaterialPass(
+    LightmapDensityMaterialPixelType, LightmapDensityMaterialSource, "LightmapDensityMaterialPixel",
+    shader::ShaderStagePixel, &MaterialPassShouldCompile<&LightmapDensityMaterialNeeded>, 0));
 // 편집 hit proxy·선택 깊이(49.4·49.5절 SP-RN2)다: 엔진 타입 셋(정점 입력 축)과 머티리얼 타입
 // 셋이다.
 constexpr shader::ShaderTypeDesc HitProxyVertexDesc = MakeEngineMeshPass(
@@ -3021,6 +3044,10 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &WireframePixelDesc,
     &WireframeMaterialVertexDesc,
     &WireframeMaterialPixelDesc,
+    &LightmapDensityVertexDesc,
+    &LightmapDensityPixelDesc,
+    &LightmapDensityMaterialVertexDesc,
+    &LightmapDensityMaterialPixelDesc,
     &HitProxyVertexDesc,
     &HitProxyPixelDesc,
     &EditorSelectionPixelDesc,
@@ -3540,6 +3567,12 @@ bool DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) no
 
 bool WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::Surface && traits.usesWpo;
+}
+
+bool LightmapDensityMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface && !TranslucentPassNeeded(traits) &&
+           !SingleLayerWaterPassNeeded(traits) && !SkyPassNeeded(traits) &&
+           (traits.usesOpacityMask || traits.usesWpo);
 }
 
 bool HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {

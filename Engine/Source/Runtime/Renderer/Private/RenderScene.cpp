@@ -131,15 +131,15 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
     : allocator_(&allocator), id_(id), generation_(allocator), alive_(allocator), mesh_(allocator),
       localToWorld_(allocator), previousLocalToWorld_(allocator), actorWorldPosition_(allocator),
       flags_(allocator), wireframeColor_(allocator), customDepth_(allocator),
-      staticLighting_(allocator), drawDistance_(allocator), evaluateWorldOffset_(allocator),
-      worldOffsetWritesVelocity_(allocator), worldOffsetDisableDistance_(allocator),
-      meshBounds_(allocator), worldBounds_(allocator), dirtyPending_(allocator),
-      negativeDeterminant_(allocator), dirtyFrame_(allocator), shapeFrame_(allocator),
-      transformFrame_(allocator), teleportFrame_(allocator), rows_(allocator), kind_(allocator),
-      skins_(allocator), cloths_(allocator), clothScratchEntries_(allocator),
-      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
-      movedThisFrame_(allocator), movedLastFrame_(allocator), lights_(allocator),
-      captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
+      staticLighting_(allocator), unbuiltLightmap_(allocator), drawDistance_(allocator),
+      evaluateWorldOffset_(allocator), worldOffsetWritesVelocity_(allocator),
+      worldOffsetDisableDistance_(allocator), meshBounds_(allocator), worldBounds_(allocator),
+      dirtyPending_(allocator), negativeDeterminant_(allocator), dirtyFrame_(allocator),
+      shapeFrame_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
+      rows_(allocator), kind_(allocator), skins_(allocator), cloths_(allocator),
+      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
+      removedRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
+      lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
       heterogeneousVolumes_(allocator), terrains_(allocator), volumeLightmaps_(allocator) {
 }
 
@@ -198,6 +198,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(wireframeColor_, rows);
     ensure(customDepth_, rows);
     ensure(staticLighting_, rows);
+    ensure(unbuiltLightmap_, rows);
     ensure(drawDistance_, rows);
     ensure(evaluateWorldOffset_, rows);
     ensure(worldOffsetWritesVelocity_, rows);
@@ -232,6 +233,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(wireframeColor_, rows);
     ResizeReserved(customDepth_, rows);
     ResizeReserved(staticLighting_, rows);
+    ResizeReserved(unbuiltLightmap_, rows);
     ResizeReserved(drawDistance_, rows);
     ResizeReserved(evaluateWorldOffset_, rows);
     ResizeReserved(worldOffsetWritesVelocity_, rows);
@@ -447,6 +449,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         wireframeColor_[row] = desc.wireframeColor;
         customDepth_[row] = desc.customDepth;
         staticLighting_[row] = desc.staticLighting;
+        unbuiltLightmap_[row] = desc.unbuiltLightmap;
         drawDistance_[row] = DrawDistanceRange{desc.minDrawDistance, desc.maxDrawDistance};
         evaluateWorldOffset_[row] = desc.evaluateWorldPositionOffset;
         worldOffsetWritesVelocity_[row] = desc.worldPositionOffsetWritesVelocity;
@@ -1075,6 +1078,15 @@ const RenderLightmapAtlasDesc& RenderScene::LightmapAtlasOf(uint32 row) const no
 
 const char* RenderScene::AddStaticLightingViolation(const RenderInstanceDesc& desc,
                                                     const RenderMeshTable& meshes) const noexcept {
+    const RenderUnbuiltLightmapDesc& unbuilt = desc.unbuiltLightmap;
+    if (unbuilt.innerResolution != 0 &&
+        (desc.kind != RenderInstanceKind::StaticMesh ||
+         unbuilt.innerResolution > RenderUnbuiltLightmapMaxResolution ||
+         unbuilt.texCoordIndex >= meshes.Find(desc.mesh)->texCoordCount)) {
+        return "the unbuilt lightmap needs a static mesh with the lightmap texture coordinate "
+               "channel and a supported resolution";
+    }
+
     const RenderStaticLightingDesc& lighting = desc.staticLighting;
     if (lighting.atlas.IsNull()) {
         return nullptr;
@@ -1281,8 +1293,11 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         (void)sections.items.TryPushBack(
             materialDepth ? DrawItemKey{MeshPass::MaterialVelocity, mesh, cull, id, section}
                           : DrawItemKey{MeshPass::Velocity, mesh, cull, {}, section});
-        (void)sections.items.TryPushBack(
-            withLightmap(DrawItemKey{MeshPass::BasePass, mesh, cull, id, section}));
+        DrawItemKey base = withLightmap(DrawItemKey{MeshPass::BasePass, mesh, cull, id, section});
+        // 밀도 보기의 정점 배치도 이 항목을 쓴다(Ignis 14.19.3절). 라이트맵으로 그리지 않는 항목은
+        // atlas가 null이라 base pass가 이 쌍을 읽지 않는다.
+        base.lightmapTexCoordPair = LightmapTexCoordIndex(row) / TexCoordsPerVertexStream;
+        (void)sections.items.TryPushBack(base);
         // 그림자 depth(26.5절): 키는 늘 만들고 caster 판정이 그림자 플래그로 거른다.
         (void)sections.items.TryPushBack(
             ShadowDepthMaterialNeeded(material->traits)

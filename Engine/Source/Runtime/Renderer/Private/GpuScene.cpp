@@ -38,6 +38,16 @@ shader::ShaderFloat4 ToShaderFloat4(const Vec4& value) noexcept {
     return {value.x, value.y, value.z, value.w};
 }
 
+// 라이트맵이 없는 물체의 float4 11 w다(GpuSceneLayout.h — 채널과 굽기 전 해상도).
+float PackUnbuiltLightmap(const RenderUnbuiltLightmapDesc& lightmap) noexcept {
+    static_assert(RenderUnbuiltLightmapMaxResolution * GpuSceneUnbuiltLightmapScale < (1u << 24),
+                  "the packed value must be exact in a float");
+    return lightmap.innerResolution == 0
+               ? 0.0f
+               : static_cast<float>(lightmap.texCoordIndex +
+                                    lightmap.innerResolution * GpuSceneUnbuiltLightmapScale);
+}
+
 // 상위 기준 상대 local → world 행렬의 열 셋이다(dot(float4(p, 1), 열 j) = world j − 상위 j).
 void MatrixColumns(const Mat4d& localToWorld, const Vec3d& high,
                    shader::ShaderFloat4* out) noexcept {
@@ -131,7 +141,8 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
                                 static_cast<float>(actor.z), static_cast<float>(packedWire)};
     out[GpuSceneWorldOffsetFloat4] = {
         scene.WorldOffsetExtent(sceneRow),
-        static_cast<float>(scene.WorldOffsetDisableDistanceSquared(sceneRow)), 0.0f, 0.0f};
+        static_cast<float>(scene.WorldOffsetDisableDistanceSquared(sceneRow)), 0.0f,
+        PackUnbuiltLightmap(scene.UnbuiltLightmap(sceneRow))};
 }
 
 void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting,
@@ -144,8 +155,9 @@ void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting,
     const uint32 header = lighting.shadowChannelMask |
                           (atlas.highQuality ? GpuSceneLightmapHighQualityBit : 0u) |
                           (atlas.skyOcclusion.IsNull() ? 0u : GpuSceneLightmapSkyOcclusionBit);
-    out[GpuSceneLightmapHeaderFloat4] = {static_cast<float>(header), 0.0f, 0.0f,
-                                         static_cast<float>(GpuSceneInstanceFlagFree)};
+    out[GpuSceneLightmapHeaderFloat4] = {
+        static_cast<float>(header), static_cast<float>(atlas.width),
+        static_cast<float>(atlas.height), static_cast<float>(GpuSceneInstanceFlagFree)};
     out[GpuSceneLightmapCoordinateFloat4] = ToShaderFloat4(lighting.coordinateScaleBias);
     for (uint32 index = 0; index < RenderLightmapCoefficientCount; ++index) {
         out[GpuSceneLightmapScaleFloat4 + index] = ToShaderFloat4(lighting.scaleVectors[index]);

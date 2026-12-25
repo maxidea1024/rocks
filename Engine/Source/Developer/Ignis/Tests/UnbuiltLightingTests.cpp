@@ -6,6 +6,7 @@
 #include <Ignis/IgnisValidityProvider.h>
 #include <Ignis/UnbuiltLighting.h>
 #include <Ignis/UnbuiltLightingCounter.h>
+#include <Ignis/UnbuiltLightmapResolution.h>
 #include <StaticLightingWorld/LightingValidityProvider.h>
 
 using namespace rocks;
@@ -160,6 +161,52 @@ TEST(UnbuiltLighting_CountsNeverBakedLevel) {
     CHECK(scene.HasCount(0, 0) && counter.IsCounting());
     scene.Frame();
     CHECK(scene.HasCount(PartCount, 1));
+}
+
+// 밀도 보기의 해상도다(14.19.3절): 여백을 뺀 값이고, 굽지 않는 물체와 설정은 0이다. 메시를 읽기
+// 전에는 0으로 답하고 읽을 일로 적는다.
+TEST(UnbuiltLighting_FindsTheLightmapResolution) {
+    UnbuiltScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle floor = scene.lit.FindComponent(scene.floorKey);
+    const auto resolution = [&]() noexcept {
+        return FindUnbuiltLightmapResolution(scene.GetWorld(), scene.provider, floor);
+    };
+    const auto overrideWith = [&](int32 value) noexcept {
+        bool changed = false;
+        CHECK(scene.EditPart(CornellPart::Floor, [&](StaticMeshComponent& component) noexcept {
+            component.SetOverrideLightMapRes(true);
+            changed = component.SetOverriddenLightMapRes(value).IsOk();
+        }));
+        return changed;
+    };
+    CHECK(resolution() == 0u);
+    CHECK(scene.provider.PendingCount() > 0u);
+    REQUIRE(scene.Count());
+    CHECK(resolution() > 0u);
+    REQUIRE(overrideWith(64));
+    CHECK(resolution() == 62u);
+    REQUIRE(overrideWith(4));
+    CHECK(resolution() == 2u);
+
+    // 구운 결과가 있어도 같은 답이다(누가 묻는지는 런타임이 가린다).
+    REQUIRE(scene.LoadLighting(LitAId));
+    CHECK(resolution() == 2u);
+
+    REQUIRE(scene.EditSettings(
+        [](WorldSettings& settings) noexcept { settings.forceVolumeLightmapsOnly = true; }));
+    CHECK(resolution() == 0u);
+    REQUIRE(scene.EditSettings([](WorldSettings& settings) noexcept {
+        settings.forceVolumeLightmapsOnly = false;
+        settings.forceNoPrecomputedLighting = true;
+    }));
+    CHECK(resolution() == 0u);
+    REQUIRE(scene.EditSettings(
+        [](WorldSettings& settings) noexcept { settings.forceNoPrecomputedLighting = false; }));
+    CHECK(resolution() == 2u);
+
+    // 광원과 없는 컴포넌트는 받지 않는다.
+    CHECK(FindUnbuiltLightmapResolution(scene.GetWorld(), scene.provider, ObjectHandle{}) == 0u);
 }
 
 // 올린 자료에 있는 바닥과 광원은 빠진다. 자료를 기다리는 동안에는 앞선 수가 그대로다. 자료를

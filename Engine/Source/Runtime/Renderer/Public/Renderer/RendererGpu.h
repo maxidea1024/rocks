@@ -1114,6 +1114,11 @@ public:
     // Renderer::SetStaticShadowCaps로 넣는다.
     StaticShadowCaps StaticShadowCapsFor(const graphics::Device& device) const noexcept;
 
+    // 엔진 셰이더 집합에 편집 보기 모드 Lightmap Density의 셰이더(정점 입력 넷)가 다 있는가다(Ignis
+    // 14.19.3절 — 개발 전용이라 Shipping 라이브러리에는 없다). 호스트가
+    // Renderer::SetLightmapDensityShaders로 넣는다.
+    bool HasLightmapDensityShaders() const noexcept;
+
     // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절
     // RS10b)와 그 크기·preExposure다. TAA가 없던 view는 handle이 null이다. 시험·진단
     // readback용이다.
@@ -2065,17 +2070,17 @@ private:
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), baseBaked(allocator), gbufferBaked(allocator),
               layeredGBuffer(allocator), layeredGBufferBaked(allocator), depth(allocator),
-              velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
-              editorSelection(allocator), voxel(allocator), translucent(allocator),
-              translucentBaked(allocator), translucentVolume(allocator),
-              translucentVolumeBaked(allocator), translucencyVolumeMark(allocator),
-              translucentShadowDepth(allocator), distortion(allocator), water(allocator),
-              waterGBuffer(allocator), waterBaked(allocator), waterGBufferBaked(allocator),
-              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
-              decalAmbientOcclusion(allocator), lightFunction(allocator), postMaterial(allocator),
-              volumetricFogVoxelize(allocator), volumetricCloud(allocator),
-              volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
-              volumetricCloudComputeLocalLights(allocator),
+              velocity(allocator), shadow(allocator), wireframe(allocator),
+              lightmapDensity(allocator), hitProxy(allocator), editorSelection(allocator),
+              voxel(allocator), translucent(allocator), translucentBaked(allocator),
+              translucentVolume(allocator), translucentVolumeBaked(allocator),
+              translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
+              distortion(allocator), water(allocator), waterGBuffer(allocator),
+              waterBaked(allocator), waterGBufferBaked(allocator), decalGBuffer(allocator),
+              decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
+              lightFunction(allocator), postMaterial(allocator), volumetricFogVoxelize(allocator),
+              volumetricCloud(allocator), volumetricCloudCompute(allocator),
+              volumetricCloudMinMaxCompute(allocator), volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
               heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
@@ -2123,6 +2128,12 @@ private:
         // WPO 머티리얼의 편집 Wireframe(42.5c절 RN6c)이다.
         MaterialPassShaders wireframe;
         bool hasWireframe = false;
+        // 마스크나 WPO 머티리얼의 Lightmap Density(Ignis 14.19.3절)다. 개발 전용이라 묶음 필수
+        // pass가 아니다.
+        MaterialPassShaders lightmapDensity;
+        bool hasLightmapDensity = false;
+        // 그 셰이더가 없다고 알렸는가(revision마다 한 번)다.
+        bool lightmapDensityMissingReported = false;
         // 편집 hit proxy·선택 깊이(49.4·49.5절 SP-RN2 — 마스크·양면·WPO·PDO 머티리얼, 묶음 필수
         // pass, 둘은 같이 있다)다.
         MaterialPassShaders hitProxy;
@@ -2676,6 +2687,16 @@ private:
                                                  : hitProxyShaders_[input];
     }
 
+    // skinned 묶음이 쓰는 머티리얼 셰이더 묶음(천·morph·skinned)이다. 그 입력으로 쿠킹하지 않았으면
+    // null이다.
+    static MaterialGpu* SkinnedPassesOf(MaterialGpu* owner, bool clothSection,
+                                        bool morphMesh) noexcept {
+        return owner == nullptr ? nullptr
+               : clothSection   ? owner->cloth.Get()
+               : morphMesh      ? owner->morph.Get()
+                                : owner->skinned.Get();
+    }
+
     bool EditorPassOpen(MeshPass pass, uint32 input) const noexcept {
         return pass == MeshPass::EditorSelection ? editorSelectionOpen_[input]
                                                  : hitProxyOpen_[input];
@@ -2801,6 +2822,9 @@ private:
     bool hitProxyOpen_[EditorMeshInputCount] = {};
     bool editorSelectionOpen_[EditorMeshInputCount] = {};
     bool hitProxyMissingReported_ = false;
+    // 편집 보기 모드 Lightmap Density(Ignis 14.19.3절)의 정점 입력마다 엔진 셰이더와 열렸는가다.
+    PassShaders lightmapDensityShaders_[EditorMeshInputCount];
+    bool lightmapDensityOpen_[EditorMeshInputCount] = {};
     // morph gather를 못 했다고 알렸는가(파이프라인 없음·자료 상한 — 한 번)다.
     bool morphGatherFailureReported_ = false;
     // 천 변형을 못 했다고 알렸는가(파이프라인 없음 — 한 번)와 천 자료가 장치 상한을 넘었다고

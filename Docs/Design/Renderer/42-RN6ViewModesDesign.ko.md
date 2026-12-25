@@ -37,6 +37,7 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
 | `DetailLighting` | VMI_Lit_DetailLighting |
 | `LightingOnly` | VMI_LightingOnly |
 | `Reflections` | VMI_ReflectionOverride |
+| `LightmapDensity`(개정 747) | VMI_LightmapDensity |
 
 - **VM1 ViewDesc.** `ViewDesc::viewMode`(기본 `Lit`)를 둔다. 렌더러가 view마다 파생값을 정한다: 조명 켬, 그림자·광원 함수·안개·대기 켬, 후처리 켬(아니면 gamma만), 재정의 넷(D·S·N·R), unlit 표지, 직접광 건너뜀, wireframe.
 - **VM2 재정의 상수.** View 상수에 `diffuseOverride`·`specularOverride`·`normalOverride`(float4)·`roughnessOverride`(float2)·`unlitViewModeMask`를 더한다. 머티리얼 셰이더(base pass·GBuffer 인코딩·Forward)와 Deferred 해독이 UE 식대로 쓴다. 기본값은 항등이라 Lit 결과는 지금과 byte가 같다. Shipping도 같은 셰이더다(UE는 dev 셰이더만 — Rocks는 permutation을 늘리지 않으려고 늘 둔다 — 상수 넷 읽기).
@@ -150,7 +151,7 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
 - **셰이더.**
   - 엔진 셰이더 `BasePass/WireframePass.rsf`: `WireframeVertex`는 위치 전용 depth와 같은 위치 식에 인스턴스 색을 nointerpolation으로 낸다. `WireframePixel`은 그 색을 쓴다. 정점 입력 종류는 `DepthPositionOnlyVertex`와 같다.
   - 머티리얼 셰이더 `BasePass/WireframeMaterialPass.rsf`: `WireframeMaterialVertex`·`WireframeMaterialPixel`은 WPO 머티리얼만 컴파일한다. VS는 머티리얼 정점(WPO)이고, PS는 마스크를 버린 뒤 인스턴스 색을 쓴다.
-  - 색 = 선형(wireframeColor) × 0.5^2.2이다. 선택·hover 세기(1.0·0.65^2.2)는 렌더러에 선택 상태가 생기는 단계로 미룬다(주의).
+  - 색 = 선형(wireframeColor) × 0.5^2.2이다. 선택·hover 세기(1.0·0.65^2.2)는 아직 넣지 않았다(개정 747 정정 — 선택 상태는 이제 인스턴스 플래그 `EditorSelectionMark`로 있고, `LightmapDensity` 보기는 그것을 쓴다).
 - **pass(Wireframe view).** 장치에 `wireframeFill`이 있으면 `RenderView::wireframe`이 참이다.
   - 이 view는 depth prepass·velocity·base pass·decal·투명·굴절·물·하늘 pass와 occlusion cull을 하지 않는다. 조명·후처리는 RN6a대로 꺼져 있다.
   - Wireframe pass가 장면 색을 `ViewDesc::wireframeBackground`(선형 `LinearColor`, 기본 검정 — UE `C_WireBackground`)로, 장면 깊이를 먼 값으로 지운다. 그다음 보이는 행의 Wireframe 항목을 Wireframe pipeline·깊이 시험·깊이 쓰기·블렌드 없음으로 그린다.
@@ -189,3 +190,13 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
     - 상자 1은 341 픽셀 (127, 0, 127)이고 경계 (138, 92)–(194, 143)이 WPO 위치와 같다(이동 10 픽셀).
     - 다른 색 픽셀은 0이고, Forward+와 Deferred가 byte 같다.
   - 형식 넷 PASS다. D3D11·GLES(데스크톱 context — glPolygonMode)는 D3D12와 같은 수다. Vulkan(lavapipe)은 상자 0이 649 픽셀이고 나머지는 같다.
+
+#### 42.5d Lightmap Density(개정 747 — Ignis IG7g1)
+
+라이트맵 texel 밀도를 색으로 보는 보기 모드다. 색, 물체의 갈래, 굽지 않은 물체의 해상도 규칙은 [Ignis 14.19.3절](../Ignis/14-Stages/14.19-IG7gVisualization.ko.md)이 정한다. 여기에는 렌더러가 지키는 것만 적는다.
+
+- **pass.** 렌더 경로와 상관없이 pass 하나가 장면 색(검정)과 깊이를 지우고 그린다. 조명과 후처리는 꺼진다. `RenderView::IsViewModePass()`가 Wireframe과 함께 이 길을 가른다.
+- **그리기 항목.** 새 항목을 만들지 않고 base pass의 항목(하늘과 물 제외)을 그대로 쓴다. cull은 원래 머티리얼의 것이다. `MeshPass::LightmapDensity`(20)는 파이프라인과 로그가 가르는 값이다.
+- **셰이더.** 마스크나 WPO가 있는 머티리얼은 `LightmapDensityMaterialPass.rsf`, 나머지는 엔진 셰이더 `LightmapDensityPass.rsf`로 그린다. 넷 모두 개발 전용이고 진단 버퍼를 쓰지 않는다(ShaderSystem 12.2.1절 `WithoutDebugBuffer`). 묶음 완결 검사는 요구하지 않는다.
+- **없을 때.** 엔진 셰이더가 없으면 Error를 한 번 내고 Lit으로 그린다. 머티리얼 하나의 셰이더만 없으면 Error를 한 번 내고 그 물체를 엔진 셰이더로 그린다.
+- **지형.** 아직 그리지 않는다. 지형 그리기(TNR1b3b2)가 들어온 뒤 받지 않는 물체로 넣는다.

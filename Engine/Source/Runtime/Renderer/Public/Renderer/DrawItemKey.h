@@ -70,10 +70,15 @@ enum class MeshPass : uint8 {
     Sky = 18,
     // 머티리얼 velocity(53.5절 FU5 — 마스크·WPO·PDO section, VelocityMaterialVertex·
     // VelocityMaterialPixel)다. 움직인 행과 켜진 WPO가 있는 행만 그린다.
-    MaterialVelocity = 19
+    MaterialVelocity = 19,
+    // 편집 보기 모드 Lightmap Density(Ignis 14.19.3절 — 항목이 없는 그리기 전용 pass: view의
+    // BasePass 항목을 그린다)다. 마스크나 WPO section은 section
+    // 머티리얼(LightmapDensityMaterialVertex· LightmapDensityMaterialPixel), 나머지는 엔진
+    // 셰이더(LightmapDensityVertex·LightmapDensityPixel)로 그린다.
+    LightmapDensity = 20
 };
 
-inline constexpr uint32 MeshPassCount = 20;
+inline constexpr uint32 MeshPassCount = 21;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;
@@ -89,7 +94,8 @@ struct DrawItemKey {
     // 라이트맵으로 그리는 BasePass·Translucent·SingleLayerWater 항목의 atlas(30.6.3절 — 없으면
     // null)다. 텍스처 묶음이 atlas마다 다르다.
     RenderLightmapAtlasId lightmapAtlas = {};
-    // 메시 라이트맵 UV 채널이 든 UV 쌍 번호(채널 ÷ 2, 라이트맵이 없으면 0)다. 정점 배치가 읽는다.
+    // 메시 라이트맵 UV 채널이 든 UV 쌍 번호(채널 ÷ 2, 라이트맵을 받지 않으면 0)다. 정점 배치가
+    // 읽는다. 굽지 않은 물체의 BasePass 항목도 갖는다(밀도 보기 — Ignis 14.19.3절).
     uint32 lightmapTexCoordPair = 0;
 
     bool operator==(const DrawItemKey&) const noexcept = default;

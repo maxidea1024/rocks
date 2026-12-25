@@ -1,5 +1,6 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Math/MathUtility.h>
@@ -475,12 +476,14 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     }
 
     skyDirty_ = skyDirty_ || lighting.usedLevels || lighting.sky;
+    const bool asksEveryPrimitive = lighting.answers || unbuiltLightmapsDirty_;
+    unbuiltLightmapsDirty_ = false;
 
     for (Primitive& primitive : primitives_) {
         // 답이 달라졌거나 컴포넌트가 움직였으면(에디터에서 옮긴 물체는 라이트맵을 잃는다) 다시
         // 묻는다.
         if (primitive.state == PrimitiveState::Live &&
-            (lighting.answers || primitive.transformDirty ||
+            (asksEveryPrimitive || primitive.transformDirty ||
              (lighting.cells && IsInReadyCell(primitive)))) {
             UpdateLighting(primitive);
         }
@@ -738,19 +741,40 @@ RenderSceneSubsystem::FindLighting(const Primitive& primitive) const noexcept {
             movable = component.Mobility() == ComponentMobility::Movable;
         });
     MeshRenderInfo info;
-    if (movable || !connection_->FindMesh(primitive.mesh, info) || info.desc == nullptr) {
+    if (!connection_->FindMesh(primitive.mesh, info) || info.desc == nullptr) {
         return RenderSceneInstanceLighting{};
     }
 
-    RenderSceneInstanceLighting lighting = staticLighting_.FindInstance(
-        *world_, primitive.component, info.lightmapLod, info.lightmapTexCoordIndex);
+    RenderSceneInstanceLighting lighting;
+    if (!movable) {
+        lighting = staticLighting_.FindInstance(*world_, primitive.component, info.lightmapLod,
+                                                info.lightmapTexCoordIndex);
+    }
+
     // 라이트맵 UV 채널이 없는 메시는 렌더러가 라이트맵을 가진 인스턴스를 거부한다. 굽기에서 빛을
     // 가린 것은 그대로 남는다.
     if (info.lightmapTexCoordIndex >= info.desc->texCoordCount) {
         lighting.desc = render::RenderStaticLightingDesc{};
+        return lighting;
+    }
+
+    if (lighting.desc.atlas.IsNull() && unbuiltLightmapQuery_.find != nullptr) {
+        const uint32 resolution =
+            unbuiltLightmapQuery_.find(unbuiltLightmapQuery_.context, *world_, primitive.component);
+        ROCKS_ASSERT(resolution <= render::RenderUnbuiltLightmapMaxResolution);
+        if (resolution != 0) {
+            lighting.unbuilt.innerResolution = resolution;
+            lighting.unbuilt.texCoordIndex = info.lightmapTexCoordIndex;
+        }
     }
 
     return lighting;
+}
+
+void RenderSceneSubsystem::SetUnbuiltLightmapQuery(
+    const RenderUnbuiltLightmapQuery& query) noexcept {
+    unbuiltLightmapQuery_ = query;
+    InvalidateUnbuiltLightmaps();
 }
 
 void RenderSceneSubsystem::UpdateLighting(Primitive& primitive) noexcept {
@@ -1032,6 +1056,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 distances.worldPositionOffsetWritesVelocity;
             entry.desc.sectionMaterials = materials.Value();
             entry.desc.staticLighting = primitive.lighting.desc;
+            entry.desc.unbuiltLightmap = primitive.lighting.unbuilt;
             primitive.addInFlight = true;
         } else {
             if (needsMove) {

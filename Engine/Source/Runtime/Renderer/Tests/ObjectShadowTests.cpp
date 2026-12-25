@@ -134,6 +134,8 @@ struct ShadowBench {
         render::RenderLightmapAtlasAdd atlas;
         atlas.id = Atlas;
         atlas.desc.coefficients = render::RenderTextureRef{SlotHandle{7, 1}};
+        atlas.desc.width = 64;
+        atlas.desc.height = 64;
         if (isLightmapped) {
             changes.lightmapAtlasAdds = Span<const render::RenderLightmapAtlasAdd>(&atlas, 1);
         }

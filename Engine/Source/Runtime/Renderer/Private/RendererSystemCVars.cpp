@@ -52,6 +52,18 @@ constinit CVar<int32> VolumeLightmapMaxUploadVar =
               "the scene once all of its bricks are uploaded.")
         .Range(64, 262144);
 
+constinit CVar<float> LightmapDensityIdealVar =
+    cvar::Var("render.lightmap_density.ideal", LightmapDensitySettings{}.ideal)
+        .Help("Lightmap texels per centimeter shown green in the Lightmap Density view mode (UE "
+              "IdealLightMapDensity). Must be less than render.lightmap_density.max.")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<float> LightmapDensityMaxVar =
+    cvar::Var("render.lightmap_density.max", LightmapDensitySettings{}.max)
+        .Help("Lightmap texels per centimeter shown red in the Lightmap Density view mode (UE "
+              "MaxLightMapDensity).")
+        .Range(0.0f, 1000.0f);
+
 constinit CVar<int32> ShadowQualityVar =
     cvar::Var("render.shadow.quality", 5)
         .Help("Shadow filter quality: 0 no dynamic shadows, 1 nearest texel, 2 bilinear, 3 3x3 "
@@ -448,26 +460,29 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::OcclusionVar, cvars::ShadowQualityVar, cvars::PerObjectVar,
         cvars::ObjectDepthBiasVar, cvars::ObjectSlopeScaleDepthBiasVar,
         cvars::ObjectTransitionScaleVar, cvars::ObjectCastDistanceScaleVar,
-        cvars::ObjectCastDistanceMinVar, cvars::ObjectMaxCountVar, cvars::CsmMaxCascadesVar,
-        cvars::CsmMaxResolutionVar, cvars::MaxResolutionVar, cvars::MinResolutionVar,
-        cvars::FadeResolutionVar, cvars::FadeExponentVar, cvars::DistanceScaleVar,
-        cvars::CsmTransitionScaleVar, cvars::TexelsPerPixelVar, cvars::TexelsPerPixelPointVar,
-        cvars::TexelsPerPixelSpotVar, cvars::CsmDepthBiasVar, cvars::CsmSlopeScaleDepthBiasVar,
-        cvars::CsmReceiverBiasVar, cvars::SpotDepthBiasVar, cvars::SpotSlopeScaleDepthBiasVar,
-        cvars::SpotReceiverBiasVar, cvars::SpotTransitionScaleVar, cvars::PointDepthBiasVar,
-        cvars::PointSlopeScaleDepthBiasVar, cvars::MaxSlopeScaleDepthBiasVar,
-        cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar, cvars::ReflectionCaptureMaxCountVar,
-        cvars::ReflectionCaptureResolutionVar, cvars::ReflectionCapturesPerFrameVar,
-        cvars::ReflectionCaptureRuntimeModeVar, cvars::ReflectionCaptureFadeInTimeVar,
-        cvars::ReflectionCaptureSmoothBlendTimeVar, cvars::RefractionBlurVar,
-        cvars::RefractionBlurMaxScreenPercentVar, cvars::RefractionBlurTemporalVar,
-        cvars::RefractionBlurMaxLuminanceVar, cvars::RefractionBlurDitheringVar,
-        cvars::SsrQualityVar, cvars::SsrTemporalVar, cvars::SsrForwardIntensityVar,
-        cvars::RectLightAtlasMaxResolutionVar, cvars::IesAtlasResolutionVar,
-        cvars::IesAtlasMaxProfileCountVar, cvars::LightFunctionAtlasVar,
-        cvars::LightFunctionMaxLightCountVar, cvars::LightMinScreenRadiusVar,
-        cvars::LightMaxDrawDistanceScaleVar, cvars::ViewDistanceScaleVar,
-        cvars::TransientAliasingVar, cvars::VolumeLightmapMaxUploadVar);
+        cvars::ObjectCastDistanceMinVar, cvars::ObjectMaxCountVar,
+        cvars::ObjectMaxStationaryDistanceVar, cvars::ObjectPreshadowResolutionFactorVar,
+        cvars::UnbuiltDistanceVar, cvars::UnbuiltCascadesVar, cvars::UnbuiltPreviewInGameVar,
+        cvars::CsmMaxCascadesVar, cvars::CsmMaxResolutionVar, cvars::MaxResolutionVar,
+        cvars::MinResolutionVar, cvars::FadeResolutionVar, cvars::FadeExponentVar,
+        cvars::DistanceScaleVar, cvars::CsmTransitionScaleVar, cvars::TexelsPerPixelVar,
+        cvars::TexelsPerPixelPointVar, cvars::TexelsPerPixelSpotVar, cvars::CsmDepthBiasVar,
+        cvars::CsmSlopeScaleDepthBiasVar, cvars::CsmReceiverBiasVar, cvars::SpotDepthBiasVar,
+        cvars::SpotSlopeScaleDepthBiasVar, cvars::SpotReceiverBiasVar,
+        cvars::SpotTransitionScaleVar, cvars::PointDepthBiasVar, cvars::PointSlopeScaleDepthBiasVar,
+        cvars::MaxSlopeScaleDepthBiasVar, cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar,
+        cvars::ReflectionCaptureMaxCountVar, cvars::ReflectionCaptureResolutionVar,
+        cvars::ReflectionCapturesPerFrameVar, cvars::ReflectionCaptureRuntimeModeVar,
+        cvars::ReflectionCaptureFadeInTimeVar, cvars::ReflectionCaptureSmoothBlendTimeVar,
+        cvars::RefractionBlurVar, cvars::RefractionBlurMaxScreenPercentVar,
+        cvars::RefractionBlurTemporalVar, cvars::RefractionBlurMaxLuminanceVar,
+        cvars::RefractionBlurDitheringVar, cvars::SsrQualityVar, cvars::SsrTemporalVar,
+        cvars::SsrForwardIntensityVar, cvars::RectLightAtlasMaxResolutionVar,
+        cvars::IesAtlasResolutionVar, cvars::IesAtlasMaxProfileCountVar,
+        cvars::LightFunctionAtlasVar, cvars::LightFunctionMaxLightCountVar,
+        cvars::LightMinScreenRadiusVar, cvars::LightMaxDrawDistanceScaleVar,
+        cvars::ViewDistanceScaleVar, cvars::TransientAliasingVar, cvars::VolumeLightmapMaxUploadVar,
+        cvars::LightmapDensityIdealVar, cvars::LightmapDensityMaxVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -503,6 +518,8 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.lightDistance.maxDrawDistanceScale = cvars::LightMaxDrawDistanceScaleVar.Get();
     settings.viewDistanceScale = cvars::ViewDistanceScaleVar.Get();
     settings.transientAliasing = cvars::TransientAliasingVar.Get() != 0;
+    settings.lightmapDensity.ideal = cvars::LightmapDensityIdealVar.Get();
+    settings.lightmapDensity.max = cvars::LightmapDensityMaxVar.Get();
     settings.volumeLightmapMaxUploadKib =
         static_cast<uint32>(cvars::VolumeLightmapMaxUploadVar.Get());
     return settings;

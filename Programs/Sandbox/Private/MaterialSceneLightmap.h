@@ -7,6 +7,7 @@
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/RenderStaticLightingDesc.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/LightmapDensitySettings.h>
 
 #include "MaterialSceneDecals.h"
 
@@ -16,7 +17,8 @@
 // 디코딩(StaticLighting/Lightmap/LightmapDecode.h)과 대조한다. 둘째 프레임은 태양이 그림자 채널을
 // 받은 Stationary 광원이라 라이트맵에 태양 × 구운 mask가 더해진다(30.6.7절 RS7e2b). 오른쪽 벽은 그
 // 채널이 없어 완전히 가려진 것으로 본다. Unbaked 프레임은 라이트맵 없이 다시 놓아 태양이 벽을
-// 비춘다(둘째 프레임의 기준이기도 하다). 마지막 프레임은 머티리얼이 읽는 라이트맵 UV를 본다.
+// 비춘다(둘째 프레임의 기준이기도 하다). 그 뒤 한 프레임은 머티리얼이
+// 읽는 라이트맵 UV를, 끝의 두 프레임은 편집 보기 모드 Lightmap Density(Ignis 14.19.3절)를 본다.
 //
 // 그 사이의 네 프레임은 아래 반구만 빛나는 sky light를 더한다(30.6.9절 RS7e2d). SkyBaked는 확산이
 // 라이트맵에 구워진 상태라 나머지 셋의 기준이다. SkyDynamic은 지금까지의 길로, SkyUnoccluded와
@@ -55,6 +57,11 @@ enum class LightmapSceneFrame : rocks::uint8 {
     Unbaked,
     // 벽의 머티리얼이 라이트맵 UV를 발광으로 낸다. 왼쪽 벽만 라이트맵이 있다.
     LightmapUvs,
+    // 편집 보기 모드 Lightmap Density다. 왼쪽 벽은 atlas, 오른쪽 벽은 굽지 않은 해상도로 밀도를
+    // 재고, 선반은 라이트맵을 받지 않는다.
+    LightmapDensity,
+    // 같은 벽을 WPO 머티리얼로 그리고 선반을 고른다.
+    LightmapDensityMaterial,
     Count
 };
 
@@ -87,6 +94,13 @@ rocks::Vec3 LightmapSceneCaptureColor(rocks::uint32 side) noexcept;
 rocks::Mat4d LightmapSceneShelf() noexcept;
 // 하늘 프레임이 아니면 sky light가 없다.
 rocks::render::RenderSkyLightDesc LightmapSceneSky(LightmapSceneFrame frame) noexcept;
+
+// Lightmap Density 프레임인가다.
+bool IsLightmapDensityFrame(LightmapSceneFrame frame) noexcept;
+// 두 벽의 밀도가 이상값의 양쪽에 놓이는 기준값이다.
+rocks::render::LightmapDensitySettings LightmapSceneDensitySettings() noexcept;
+// 라이트맵이 없는 오른쪽 벽의 해상도다.
+rocks::render::RenderUnbuiltLightmapDesc LightmapSceneUnbuiltLightmap() noexcept;
 
 // frames는 프레임마다의 장면 색(RGBA16F, SpecifiedCaptureSceneSize)이다. readsMasks는 그 view가
 // 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows). 읽지 못하는 형식에서는 태양이 동적

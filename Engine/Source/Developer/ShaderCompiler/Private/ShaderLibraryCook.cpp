@@ -798,7 +798,7 @@ Result<void> RunLibraries(const ShaderLibraryCookDesc& desc, ShaderLibraryCookRe
 
             job.parameterLayouts = plan.type->parameterLayouts;
             job.requiredFeatures = ShaderLibraryCombinationFeatures(plan);
-            job.developmentOnly = plan.developmentOnly;
+            job.developmentOnly = ShaderUsesDebugBuffer(*plan.type, plan.developmentOnly);
             if (plan.vertexInputType != NoVertexInputType) {
                 const ShaderVertexInputType* input =
                     desc.registry->FindVertexInputType(plan.vertexInputType);

@@ -22,6 +22,7 @@
 #include <WorldIntegration/Rendering/PostProcessAssetCache.h>
 #include <WorldIntegration/Rendering/RenderSceneInstanceLighting.h>
 #include <WorldIntegration/Rendering/RenderSceneStaticLighting.h>
+#include <WorldIntegration/Rendering/RenderUnbuiltLightmapQuery.h>
 #include <WorldIntegration/Rendering/SparseVolumeStreamingMip.h>
 #include <WorldIntegration/Textures/SparseVolumeTextureRenderInfo.h>
 
@@ -223,6 +224,16 @@ public:
     uint32 LiveTerrainComponents() const noexcept;
     uint32 LiveTerrainTextures() const noexcept {
         return static_cast<uint32>(terrainTextures_.Count());
+    }
+
+    // 라이트맵이 없는 정적 메시가 구우면 받을 라이트맵의 크기를 답하는 함수를
+    // 건다(Docs/Design/Ignis 14.19.3절 — 편집 보기 모드 Lightmap Density가 보인다). 기본값이면 묻지
+    // 않고 모두 0이다(게임). 다음 Prepare가 모든 정적 메시를 다시 묻는다.
+    void SetUnbuiltLightmapQuery(const RenderUnbuiltLightmapQuery& query) noexcept;
+    // 다음 Prepare가 그 크기를 다시 묻게 한다. 답이 달라진 인스턴스만 다시 만든다. 메시 에셋이나
+    // WorldSettings처럼 컴포넌트를 다시 만들지 않고 답이 바뀌는 것이 있으면 부른다.
+    void InvalidateUnbuiltLightmaps() noexcept {
+        unbuiltLightmapsDirty_ = true;
     }
 
     // --- 연결(RenderSceneConnection이 부른다) ---
@@ -602,6 +613,9 @@ private:
     render::RenderSceneId scene_{};
     PostProcessAssetCache postProcessAssets_;
     RenderSceneStaticLighting staticLighting_;
+    // 굽지 않은 정적 메시의 라이트맵 크기 질의와 다음 Prepare가 다시 물을 것인가다.
+    RenderUnbuiltLightmapQuery unbuiltLightmapQuery_;
+    bool unbuiltLightmapsDirty_ = false;
     Array<Primitive> primitives_;
     // 천 렌더 갱신을 만들 때 컴포넌트 천 값을 받는 자리다(천 14.3절 — 결과 배열 재사용).
     ClothSimulationUpdate clothScratch_;

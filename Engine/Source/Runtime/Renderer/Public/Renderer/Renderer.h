@@ -365,11 +365,12 @@ struct RenderViewResult {
           materialVelocityBatches(allocator), materialDepthBatches(allocator),
           baseBatches(allocator), skyBatches(allocator), translucentBatches(allocator),
           distortionBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
-          customDepthBatches(allocator), volumetricFogVoxelizeBatches(allocator),
-          hitProxyBatches(allocator), selectionBatches(allocator), lights(allocator),
-          lightGrid(allocator), translucencyLights(allocator), simpleElements(allocator),
-          hitProxyElements(allocator), visibleTerrain(allocator), terrainLods(allocator),
-          terrainDraws(allocator), postMaterials(allocator), postMaterialConstants(allocator) {
+          lightmapDensityBatches(allocator), customDepthBatches(allocator),
+          volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
+          selectionBatches(allocator), lights(allocator), lightGrid(allocator),
+          translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
+          visibleTerrain(allocator), terrainLods(allocator), terrainDraws(allocator),
+          postMaterials(allocator), postMaterialConstants(allocator) {
     }
 
     RenderView view;
@@ -483,6 +484,9 @@ struct RenderViewResult {
     // 편집 Wireframe 묶음(42.5c절 RN6c — Wireframe view만, 간추리기 없음)이다. Wireframe view는
     // 다른 pass 묶음을 만들지 않는다.
     Array<InstanceBatch> wireframeBatches;
+    // Lightmap Density view의 묶음(Ignis 14.19.3절 — base pass 항목, 간추리기 없음)이다. 그 view는
+    // 다른 pass 묶음을 만들지 않는다.
+    Array<InstanceBatch> lightmapDensityBatches;
     // custom depth 묶음(51.9.5절 PP6b — 켠 행만, 간추리기 없음)이다. mode 0과 Wireframe view는
     // 비었다.
     Array<InstanceBatch> customDepthBatches;
@@ -721,6 +725,14 @@ public:
 
     bool GetWireframeFill() const noexcept {
         return wireframeFill_;
+    }
+
+    // 엔진 셰이더 집합에 Lightmap Density 셰이더(개발 전용 — Ignis 14.19.3절)가 있는가다. 렌더
+    // lane은 적용 전에 매 프레임 RendererGpu::HasLightmapDensityShaders를 넣고, lane 없는
+    // 도구·시험은 Open 뒤에 넣는다. 거짓이면 그 view를 Lit으로 그리고 Error를 한 번 낸다(기본
+    // 거짓).
+    void SetLightmapDensityShaders(bool available) noexcept {
+        lightmapDensityShaders_ = available;
     }
 
     // Automatic 노출 전 배율 view의 직전 노출 값을 주는 쪽이다(51.4.1절 PP1a — RendererGpu가 만들
@@ -1212,6 +1224,12 @@ private:
     // 번 — 42.5c절 RN6c)다.
     bool wireframeFill_ = false;
     bool wireframeUnsupportedReported_ = false;
+    // Lightmap Density 셰이더가 있는가, 없어 Lit으로 그린 것을 알렸는가(Error 한 번), 기준값과
+    // 그것이 틀렸다고 알렸는가(Warning 한 번)다(Ignis 14.19.3절).
+    bool lightmapDensityShaders_ = false;
+    bool lightmapDensityUnsupportedReported_ = false;
+    bool lightmapDensityReported_ = false;
+    LightmapDensitySettings lightmapDensity_;
     // 직전 노출 값을 주는 쪽이다(51.4.1절 PP1a).
     const ExposureFeedbackSource* exposureFeedback_ = nullptr;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).

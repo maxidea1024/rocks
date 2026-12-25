@@ -57,5 +57,7 @@ inline constexpr Guid EditorViewportParentSpaceCommand{EditorViewportCommandDoma
 // ToggleEnvironment). 미리보기 viewport만 동작을 넣는다.
 inline constexpr Guid EditorViewportToggleFloorCommand{EditorViewportCommandDomain, 27};
 inline constexpr Guid EditorViewportToggleEnvironmentCommand{EditorViewportCommandDomain, 28};
+// 라이트맵 밀도 보기 모드다(Docs/Design/Ignis 14.19.7절 — UE LightmapDensityMode).
+inline constexpr Guid EditorViewportLightmapDensityModeCommand{EditorViewportCommandDomain, 29};
 
 } // namespace rocks::editor

@@ -34,8 +34,8 @@
 #define STATIC_MESH_LIGHTMAP_TEXCOORD 0
 #endif
 
-#if STATIC_MESH_LIGHTMAP_TEXCOORD && (STATIC_MESH_POSITION_ONLY || STATIC_MESH_SKINNED)
-#error "STATIC_MESH_LIGHTMAP_TEXCOORD needs the full StaticMesh vertex input"
+#if STATIC_MESH_LIGHTMAP_TEXCOORD && STATIC_MESH_SKINNED
+#error "STATIC_MESH_LIGHTMAP_TEXCOORD needs the StaticMesh vertex input"
 #endif
 
 #if STATIC_MESH_MORPH && !STATIC_MESH_SKINNED
@@ -141,6 +141,19 @@ float3 GetVertexInputPreviousLocalPosition(VertexInputAttributes input) {
 #endif
 }
 
+#if STATIC_MESH_LIGHTMAP_TEXCOORD
+// 메시의 라이트맵 UV다. 쌍 안의 채널은 채널 번호의 홀짝으로 고른다.
+float2 GetVertexInputLightmapMeshUv(VertexInputAttributes input, uint texCoordIndex) {
+    return (texCoordIndex & 1u) != 0u ? input.lightmapTexCoordPair.zw : input.lightmapTexCoordPair.xy;
+}
+
+// 라이트맵의 texel 좌표다(Ignis 14.19.3절). 라이트맵을 받지 않는 물체는 (0, 0)이다.
+float2 GetVertexInputLightmapTexel(VertexInputAttributes input, uint instanceIndex) {
+    const GpuSceneLightmapTexels texels = LoadGpuSceneLightmapTexels(instanceIndex);
+    return GetVertexInputLightmapMeshUv(input, texels.texCoordIndex) * texels.scaleBias.xy + texels.scaleBias.zw;
+}
+#endif
+
 #if !STATIC_MESH_POSITION_ONLY
 // UV 채널 channel이다. 메시 UV 수(MeshDraw.texCoordCount)로 clamp해 메시보다 많은 채널을 읽으면
 // 마지막 채널을 준다(UE LocalVertexFactory.ush:731–758). UV가 없으면 공용 기본 stream(0)이다.
@@ -164,10 +177,9 @@ float2 GetVertexInputTexCoord(VertexInputAttributes input, uint channel) {
 }
 
 #if STATIC_MESH_LIGHTMAP_TEXCOORD
-// 인스턴스의 atlas 좌표로 바꾼 라이트맵 UV다. 쌍 안의 채널은 인스턴스 자료의 채널 번호 홀짝으로 고른다.
+// 인스턴스의 atlas 좌표로 바꾼 라이트맵 UV다.
 float2 GetVertexInputLightmapUv(VertexInputAttributes input, uint instanceIndex) {
-    const bool second = (GpuSceneLightmapTexCoordIndex(instanceIndex) & 1u) != 0u;
-    const float2 uv = second ? input.lightmapTexCoordPair.zw : input.lightmapTexCoordPair.xy;
+    const float2 uv = GetVertexInputLightmapMeshUv(input, GpuSceneLightmapTexCoordIndex(instanceIndex));
     const float4 scaleBias = LoadGpuSceneLightmap(instanceIndex).coordinateScaleBias;
     return uv * scaleBias.xy + scaleBias.zw;
 }

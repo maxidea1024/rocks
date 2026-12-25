@@ -88,6 +88,17 @@ constexpr double LightmapUvTolerance = 0.006;
 // 벽 안에서 UV가 이만큼은 변해야 한다(메시 UV 단위).
 constexpr double MinimumUvRange = 0.3;
 
+// Lightmap Density다. 왼쪽 벽은 atlas에서 4×4 texel, 오른쪽 벽은 한 변 12 texel을 쓴다.
+constexpr uint32 UnbuiltInnerResolution = 12;
+constexpr float DensityIdeal = 0.02f;
+constexpr float DensityMax = 0.04f;
+// 화면 미분으로 잰 넓이의 오차가 색에 남기는 한도다.
+constexpr double DensityTolerance = 0.02;
+constexpr double DensityGridDark = 0.7;
+// 선반 가운데의 화소다(선반은 왼쪽 벽 앞에 있다).
+constexpr int32 ShelfColumn = 18;
+constexpr int32 ShelfRow = 32;
+
 constexpr int32 FirstColumn = 9;
 constexpr int32 LastColumn = 24;
 constexpr int32 FirstRow = 12;
@@ -229,6 +240,10 @@ render::ViewDesc MakeLightmapSceneView(render::RenderPath path, LightmapSceneFra
             frame == Frame::OcclusionApplied || frame == Frame::SunOcclusionApplied;
         desc.post.ambientOcclusionIntensity = OcclusionIntensity;
         desc.post.ambientOcclusionStaticFraction = applied ? 1.0f : 0.0f;
+    }
+
+    if (IsLightmapDensityFrame(frame)) {
+        desc.viewMode = render::RenderViewMode::LightmapDensity;
     }
 
     return desc;
@@ -550,7 +565,106 @@ void CheckLightmapSceneUvs(const Array<Array<uint8>>& frames, DecalCheck check) 
           "scene LM material reads zero lightmap UVs without a lightmap");
 }
 
+// 화소 ÷ 기대 색이 격자 밝기 하나로 맞는지 본다. 격자는 화소 안에서 평균되므로 0.7과 1 사이다.
+struct DensityMeasure {
+    double error = 0.0;
+    double gridLow = 1.0e9;
+    double gridHigh = 0.0;
+
+    void Add(const Vec3d& pixel, const Vec3& expected) noexcept {
+        const Vec3d color(static_cast<double>(expected.x), static_cast<double>(expected.y),
+                          static_cast<double>(expected.z));
+        const double grid = Dot(pixel, color) / Dot(color, color);
+        const Vec3d rest = pixel - color * grid;
+        error = math::Max(
+            error, math::Max(math::Abs(rest.x), math::Max(math::Abs(rest.y), math::Abs(rest.z))));
+        gridLow = math::Min(gridLow, grid);
+        gridHigh = math::Max(gridHigh, grid);
+    }
+};
+
+// 편집 보기 모드 Lightmap Density를 CPU 참조 색과 대조한다(Ignis 14.19.3절).
+void CheckLightmapSceneDensity(const Array<Array<uint8>>& frames, DecalCheck check) noexcept {
+    constexpr double GridSlack = 0.01;
+    const render::LightmapDensitySettings settings = LightmapSceneDensitySettings();
+    const Vec2d texels[LightmapSceneSideCount] = {
+        Vec2d(static_cast<double>(CoordinateScaleBias.x) * LightmapSceneAtlasSize,
+              static_cast<double>(CoordinateScaleBias.y) * (LightmapSceneAtlasSize / 2)),
+        Vec2d(UnbuiltInnerResolution, UnbuiltInnerResolution)};
+    for (uint32 step = 0; step < 2; ++step) {
+        const bool material = step == 1;
+        const Array<uint8>& image =
+            frames[static_cast<usize>(material ? LightmapSceneFrame::LightmapDensityMaterial
+                                               : LightmapSceneFrame::LightmapDensity)];
+        const char* name = material ? "material" : "engine";
+        for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
+            const Mat4d wall = SpecifiedCaptureWall(side);
+            const double area = wall.m[5] * wall.m[10] * MeshSide * MeshSide;
+            const double density = math::Sqrt(texels[side].x * texels[side].y / area);
+            const Vec3 expected =
+                render::ReferenceLightmapDensityColor(static_cast<float>(density), settings);
+            DensityMeasure measure;
+            for (int32 y = FirstRow; y < LastRow; ++y) {
+                // 왼쪽 벽 앞의 선반과 그 이웃 줄은 뺀다(미분이 다른 물체에 걸친다).
+                if (side == 0 && y >= ShelfFirstRow - 2 && y <= ShelfLastRow + 2) {
+                    continue;
+                }
+
+                for (int32 x = FirstColumn; x < LastColumn; ++x) {
+                    measure.Add(PixelAt(image, ScenePixel(side, x, y)), expected);
+                }
+            }
+
+            printf("    scene LM density, %s shader, %s wall: %.5f texel/cm, color (%.4f, %.4f, "
+                   "%.4f), error %.5f, grid %.4f to %.4f\n",
+                   name, side == 0 ? "atlas" : "unbuilt", density, static_cast<double>(expected.x),
+                   static_cast<double>(expected.y), static_cast<double>(expected.z), measure.error,
+                   measure.gridLow, measure.gridHigh);
+            check(measure.error <= DensityTolerance,
+                  "scene LM density view shows the CPU reference color");
+            check(measure.gridLow >= DensityGridDark - GridSlack &&
+                      measure.gridHigh <= 1.0 + GridSlack,
+                  "scene LM density view keeps the texel grid between its two shades");
+            if (side == 0) {
+                // texel 하나가 화소 여러 개라 두 밝기가 그대로 나온다.
+                check(measure.gridLow <= DensityGridDark + GridSlack &&
+                          measure.gridHigh >= 1.0 - GridSlack,
+                      "scene LM density view shows both shades of the texel grid");
+            }
+        }
+
+        const Vec3 shelf =
+            material ? render::LightmapDensitySelectedColor : render::LightmapDensityUnmappedColor;
+        const Vec3d pixel = PixelAt(image, ScenePixel(0, ShelfColumn, ShelfRow));
+        printf("    scene LM density, %s shader, shelf: (%.4f, %.4f, %.4f)\n", name, pixel.x,
+               pixel.y, pixel.z);
+        check(math::Abs(pixel.x - static_cast<double>(shelf.x)) <= DensityTolerance &&
+                  math::Abs(pixel.y - static_cast<double>(shelf.y)) <= DensityTolerance &&
+                  math::Abs(pixel.z - static_cast<double>(shelf.z)) <= DensityTolerance,
+              material ? "scene LM density view marks the selected instance"
+                       : "scene LM density view shows an instance without a lightmap");
+    }
+}
+
 } // namespace
+
+bool IsLightmapDensityFrame(LightmapSceneFrame frame) noexcept {
+    return frame == LightmapSceneFrame::LightmapDensity ||
+           frame == LightmapSceneFrame::LightmapDensityMaterial;
+}
+
+render::LightmapDensitySettings LightmapSceneDensitySettings() noexcept {
+    render::LightmapDensitySettings settings;
+    settings.ideal = DensityIdeal;
+    settings.max = DensityMax;
+    return settings;
+}
+
+render::RenderUnbuiltLightmapDesc LightmapSceneUnbuiltLightmap() noexcept {
+    render::RenderUnbuiltLightmapDesc desc;
+    desc.innerResolution = UnbuiltInnerResolution;
+    return desc;
+}
 
 void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool layered,
                         bool readsMasks, bool readsSkyOcclusion, DecalCheck check) noexcept {
@@ -620,6 +734,7 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool l
     CheckLightmapSceneMixing(frames, deferred, readsSkyOcclusion, check);
     CheckLightmapSceneOcclusion(frames, deferred, check);
     CheckLightmapSceneUvs(frames, check);
+    CheckLightmapSceneDensity(frames, check);
 }
 
 } // namespace sandbox

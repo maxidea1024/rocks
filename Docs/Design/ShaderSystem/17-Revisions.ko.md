@@ -152,3 +152,4 @@
 - 개정 91(2026-12-23): 12절 — 다층 표면 LS2c1: 형식 기능 `adaptiveSurface`와 렌더 경로 `DeferredLayered`. 기능 정의가 하나 늘어 셰이더 너겟 키가 모두 바뀐다.
 - 개정 92(2026-12-24): 16.2절 SSD50 — 생성 padding 이름을 `rocksPadding<n>`에서 `rocksPadding<n>_<구조체>`로 바꿈. cbuffer 멤버는 셰이더 전역 이름이라, `SceneConstants`에 첫 padding이 생기자 `ViewConstants`와 함께 포함하는 셰이더에서 같은 이름이 두 번 선언되었다.
 - 개정 93(2026-12-25): 7.2절 4항·12.1절 — `D3D11_SM5`의 `sampledTextures`를 16에서 128로 올렸다(사용자 결정, Renderer 결정 RN13 개정 746). D3D11은 텍스처와 구조화·raw 버퍼가 t register 128개를 함께 쓰므로 register 끝 검사를 두 상한의 합 대신 128로 본다. 장치는 단계마다 묶은 SRV slot의 끝을 기억해 그만큼만 푼다. 형식 정의가 바뀌어 D3D11 셰이더를 모두 다시 쿠킹한다.
+- 개정 94(2026-12-25): 12.2.1절·7.2절 12항·16.1절 SSD34 — 셰이더 타입 표지 `WithoutDebugBuffer`(`ShaderTypeWithoutDebugBuffer`). 개발 전용이지만 진단 버퍼를 쓰지 않는 보기 pass(라이트맵 밀도, Ignis IG7g1)를 PS UAV가 없는 형식에서도 컴파일한다.

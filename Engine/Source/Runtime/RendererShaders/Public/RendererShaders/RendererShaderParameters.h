@@ -167,6 +167,10 @@ struct alignas(16) SceneConstants {
     uint32 instanceCount = 0;
     // 볼륨 라이트맵 행의 번호 + 1이다(30.6.10절 RS7e4 — 0이면 켜진 볼륨이 없다).
     uint32 volumeLightmapRow = 0;
+    // 보기 모드 Lightmap Density의 기준 둘(한 변 밀도 texel ÷ cm의 제곱)의 float
+    // bit다(Ignis 14.19.3절 — 상수 칸 하나에 형을 섞지 못한다, 셰이더는 asfloat).
+    uint32 lightmapDensityIdealSquaredBits = 0;
+    uint32 lightmapDensityMaxSquaredBits = 0;
     // 대기 광원 0·1이다(53.6절 — 머티리얼의 대기 광원 노드, UE View.AtmosphereLight*). 방향은 광원
     // 쪽 단위 벡터(없으면 (0, 0, 1), 0번은 대표 directional), 지면 조도는 색 × 지면 투과율(대기가
     // 없으면 색), 우주 조도는 색이다. w는 0이다.

@@ -21,6 +21,9 @@ namespace {
 
 inline constexpr LogCategory LogRenderSceneConnection{"WorldIntegration.RenderScene"};
 
+// 계수 텍스처의 세로에는 색과 방향이 반씩 있다(X × 2Y).
+constexpr uint32 LightmapCoefficientHalves = 2;
+
 // view의 후처리 머티리얼 목록과 값을 arena에 복사하고 그쪽을 가리키게 한다(Docs/Design/Renderer
 // 51.9.7절 — view를 채운 쪽의 저장소는 packet보다 먼저 사라질 수 있다). 오류: arena 할당 실패.
 Result<void> CopyPostMaterials(FrameArena& arena, render::ViewDesc& view) noexcept {
@@ -722,6 +725,13 @@ RenderSceneConnection::MakeLightmapAtlasDesc(const RenderLightmapAtlasKey& atlas
                    : render::RenderTextureRef{};
     };
     render::RenderLightmapAtlasDesc desc;
+    TextureRenderInfo coefficients;
+    if (resources_.FindTexture(atlas.coefficients, coefficients)) {
+        // 계수 텍스처는 X × 2Y다. 크기는 쿠킹한 mip 0의 것이라 스트리밍과 무관하다.
+        desc.width = coefficients.width;
+        desc.height = coefficients.height / LightmapCoefficientHalves;
+    }
+
     desc.coefficients = reference(atlas.coefficients);
     desc.skyOcclusion = reference(atlas.skyOcclusion);
     desc.staticShadow = reference(atlas.staticShadow);

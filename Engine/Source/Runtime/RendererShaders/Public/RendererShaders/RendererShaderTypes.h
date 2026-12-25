@@ -960,6 +960,16 @@ ROCKS_SHADER_TYPE_NAME(WireframePixelType, "WireframePixel");
 // 타입, WireframeMaterialNeeded일 때만)이다.
 ROCKS_SHADER_TYPE_NAME(WireframeMaterialVertexType, "WireframeMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(WireframeMaterialPixelType, "WireframeMaterialPixel");
+// 편집 보기 모드 Lightmap Density(Ignis 14.19.3절, 원문
+// /Engine/Private/BasePass/LightmapDensityPass.rsf — 엔진 타입, 정점 입력 축, 개발 전용)다.
+// 마스크도 WPO도 없는 section을 머티리얼 없이 그린다.
+ROCKS_SHADER_TYPE_NAME(LightmapDensityVertexType, "LightmapDensityVertex");
+ROCKS_SHADER_TYPE_NAME(LightmapDensityPixelType, "LightmapDensityPixel");
+// 마스크나 WPO 머티리얼의 Lightmap Density(원문
+// /Engine/Private/BasePass/LightmapDensityMaterialPass.rsf — 머티리얼 타입, 개발 전용,
+// LightmapDensityMaterialNeeded일 때만)다. 묶음 완결 검사는 요구하지 않는다.
+ROCKS_SHADER_TYPE_NAME(LightmapDensityMaterialVertexType, "LightmapDensityMaterialVertex");
+ROCKS_SHADER_TYPE_NAME(LightmapDensityMaterialPixelType, "LightmapDensityMaterialPixel");
 // 편집 hit proxy·선택 깊이(Renderer 49.4·49.5절 SP-RN2, 원문
 // /Engine/Private/Editor/HitProxyPass.rsf — 엔진 타입, 정점 입력 축)다. 위치만 그린다:
 // HitProxyPixel은 GPU Scene 행 + 1을 RGBA8 byte로, EditorSelectionPixel은 선택 코드를 R8로
@@ -1300,6 +1310,10 @@ SkyPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 블렌드와 무관하다(투명·물 section도 Wireframe 항목을 갖는다).
 ROCKS_RENDERERSHADERS_API bool
 WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// LightmapDensityMaterialVertex·LightmapDensityMaterialPixel: base pass가 그리는 Surface
+// 머티리얼이고 마스크나 WPO를 쓴다(Ignis 14.19.3절 — UE LightMapDensityRendering.cpp:266–290).
+ROCKS_RENDERERSHADERS_API bool
+LightmapDensityMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // HitProxyMaterial*·EditorSelectionMaterialPixel: Surface 영역이고 마스크·양면·WPO·PDO 가운데
 // 하나다(Renderer 49.4절 SP-RN2a — UE TryAddMeshBatch: 모든 픽셀을 쓰고 양면이 아니고 위치를 바꾸지
 // 않는 머티리얼은 기본 머티리얼로 그린다, SceneHitProxyRendering.cpp:840–884). 블렌드와 무관하다.

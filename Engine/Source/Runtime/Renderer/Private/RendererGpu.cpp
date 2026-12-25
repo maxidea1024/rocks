@@ -89,6 +89,8 @@ const char* PositionPassLabel(MeshPass pass) noexcept {
         return "shadow depth pass";
     case MeshPass::Wireframe:
         return "wireframe pass";
+    case MeshPass::LightmapDensity:
+        return "lightmap density pass";
     case MeshPass::HitProxy:
     case MeshPass::HitProxyTranslucent:
         return "hit proxy pass";
@@ -110,6 +112,7 @@ TraceScopeName ClothDeformPassName("Renderer.ClothDeform");
 TraceScopeName BasePassName("Renderer.BasePass");
 TraceScopeName IlluminanceMeterStampPassName("Renderer.IlluminanceMeterStamp");
 TraceScopeName WireframePassName("Renderer.Wireframe");
+TraceScopeName LightmapDensityPassName("Renderer.LightmapDensity");
 TraceScopeName HitProxyPassName("Renderer.HitProxy");
 TraceScopeName EditorSelectionPassName("Renderer.EditorSelectionDepth");
 TraceScopeName CustomDepthPassName("Renderer.CustomDepth");
@@ -1857,6 +1860,11 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         editorSelectionOpen_[input] =
             OpenPass(shaders, slots, HitProxyVertexType, EditorSelectionPixelType,
                      editorInputs[input], editorSelectionShaders_[input], editorInputs[input])
+                .IsOk();
+        // Lightmap Density(Ignis 14.19.3절)는 개발 전용이라 Shipping 집합에는 없다.
+        lightmapDensityOpen_[input] =
+            OpenPass(shaders, slots, LightmapDensityVertexType, LightmapDensityPixelType,
+                     editorInputs[input], lightmapDensityShaders_[input], editorInputs[input])
                 .IsOk();
     }
 
@@ -4026,6 +4034,15 @@ RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode
     return pipeline;
 }
 
+bool RendererGpu::HasLightmapDensityShaders() const noexcept {
+    bool open = true;
+    for (const bool input : lightmapDensityOpen_) {
+        open = open && input;
+    }
+
+    return open;
+}
+
 Result<graphics::PipelineHandle> RendererGpu::SkinnedPositionPipelineFor(
     PipelineCache& cache, MeshPass pass, graphics::CullMode cull,
     const MaterialVertexLayout& layout, uint32 sampleCount, const PassShaders& shaders,
@@ -4048,9 +4065,9 @@ Result<graphics::PipelineHandle> RendererGpu::SkinnedPositionPipelineFor(
     } else if (shadowDepth) {
         request.state.colorTargetCount = 0;
         request.state.depthStencil = ShadowDepthState();
-    } else if (pass == MeshPass::Wireframe) {
-        // 편집 Wireframe(42.5c절 RN6c): 장면 색 하나, 깊이 시험·쓰기다(UE Wireframe base pass —
-        // 따로 지운 깊이에 쓴다).
+    } else if (pass == MeshPass::Wireframe || pass == MeshPass::LightmapDensity) {
+        // 보기 모드 pass(42.5c절 RN6c, Ignis 14.19.3절): 장면 색 하나, 깊이 시험·쓰기다(UE
+        // Wireframe base pass — 따로 지운 깊이에 쓴다).
         request.state.colorTargetCount = 1;
         request.state.colorFormats[0] = RendererSceneColorFormat;
         request.state.depthStencil = DepthReadWrite();
@@ -5086,6 +5103,24 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             }
 
             target->hasWireframe = true;
+        }
+
+        // 마스크나 WPO 머티리얼의 Lightmap Density(Ignis 14.19.3절)다. 개발 전용 셰이더라 없어도
+        // 묶음은 완전하다(그 view가 Error 한 번과 함께 엔진 셰이더로 그린다).
+        if (!meshless && LightmapDensityMaterialNeeded(found->traits)) {
+            auto densityVertex = project_->FindMaterialEntry(
+                found->bundleId, LightmapDensityMaterialVertexType.hash, meshInput);
+            auto densityPixel = project_->FindMaterialEntry(
+                found->bundleId, LightmapDensityMaterialPixelType.hash, meshInput);
+            if (densityVertex && densityPixel) {
+                if (!OpenMaterialPass(*project_, densityVertex.Value(), *project_,
+                                      densityPixel.Value(), textureCount,
+                                      target->lightmapDensity)) {
+                    return "material lightmap density binding maps could not be built";
+                }
+
+                target->hasLightmapDensity = true;
+            }
         }
 
         // 편집 hit proxy·선택 깊이(49.4·49.5절 SP-RN2 — 마스크·양면·WPO·PDO 머티리얼, VS·PS 모두
@@ -6899,25 +6934,31 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 continue;
             }
 
-            if (batch.skinRow != NoSkinRow) {
+            // Lightmap Density는 정적 메시도 라이트맵 UV를 읽으므로 이 갈래의 정점 배치를
+            // 쓴다(Ignis 14.19.3절).
+            const bool skinned = batch.skinRow != NoSkinRow;
+            const bool densityPass = pass == MeshPass::LightmapDensity;
+            if (skinned || densityPass) {
                 // 천 섹션은 SkinnedMeshCloth(38.5e절 RS12e — morph 없음), morph 메시는
                 // SkinnedMeshMorph 위치 전용 셰이더다(38.5c절 RS12c).
                 const bool clothSection =
-                    mesh != nullptr && IsRenderClothSection(*mesh, batch.section);
+                    skinned && mesh != nullptr && IsRenderClothSection(*mesh, batch.section);
                 const bool morphMesh =
-                    !clothSection && mesh != nullptr && mesh->morphTargetCount != 0;
+                    skinned && !clothSection && mesh != nullptr && mesh->morphTargetCount != 0;
                 // Wireframe(42.5c절 RN6c)는 자기 엔진 셰이더가 열렸는가다.
-                // 편집 pass(49.4·49.5절 SP-RN2)의 정점 입력 순번이다(Skinned 1, Morph 2, Cloth 3).
-                const uint32 editorInput = clothSection ? 3u : morphMesh ? 2u : 1u;
+                // 편집 pass(49.4·49.5절 SP-RN2)의 정점 입력 순번이다(Static 0, Skinned 1, Morph 2,
+                // Cloth 3).
+                const uint32 editorInput = clothSection ? 3u : morphMesh ? 2u : skinned ? 1u : 0u;
                 const bool editorPass = IsEditorMeshPass(pass);
                 const bool positionOpen = pass == MeshPass::Wireframe
                                               ? (clothSection ? wireframeClothOpen_
                                                  : morphMesh  ? wireframeMorphOpen_
                                                               : wireframeSkinnedOpen_)
-                                          : editorPass ? EditorPassOpen(pass, editorInput)
-                                                       : (clothSection ? clothPositionOpen_
-                                                          : morphMesh  ? morphPositionOpen_
-                                                                       : skinnedPositionOpen_);
+                                          : editorPass  ? EditorPassOpen(pass, editorInput)
+                                          : densityPass ? lightmapDensityOpen_[editorInput]
+                                                        : (clothSection ? clothPositionOpen_
+                                                           : morphMesh  ? morphPositionOpen_
+                                                                        : skinnedPositionOpen_);
                 if (!positionOpen && editorPass) {
                     if (!hitProxyMissingReported_) {
                         hitProxyMissingReported_ = true;
@@ -6962,20 +7003,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                        : morphMesh  ? wireframeMorphShaders_
                                                                     : wireframeSkinnedShaders_)
                     : editorPass                    ? EditorPassShaders(pass, editorInput)
+                    : densityPass                   ? lightmapDensityShaders_[editorInput]
                                                     : (clothSection ? depthClothShaders_
                                                        : morphMesh  ? depthMorphShaders_
                                                                     : depthSkinnedShaders_);
+                const char* const inputLabel = skinned ? "skinned" : "static";
                 MaterialVertexLayout layout;
-                const MaterialLayoutResult laid =
-                    BuildMaterialVertexLayout(*mesh, skinnedShaders.attributeMask, layout);
+                const MaterialLayoutResult laid = BuildMaterialVertexLayout(
+                    *mesh, skinnedShaders.attributeMask, layout, batch.lightmapTexCoordPair);
                 if (laid != MaterialLayoutResult::Ready) {
                     MeshState* meshState = MeshStateOf(batch.mesh);
                     if (meshState == nullptr || !meshState->materialLayoutReported) {
                         Log::Warning(LogRenderer,
-                                     "Render mesh {Index}:{Generation} is not drawn by skinned "
-                                     "position passes: {Reason}",
-                                     batch.mesh.slot.index, batch.mesh.slot.generation,
-                                     MaterialLayoutResultName(laid));
+                                     "Render mesh {Index}:{Generation} is not drawn by the "
+                                     "{Input} {Pass}: {Reason}",
+                                     batch.mesh.slot.index, batch.mesh.slot.generation, inputLabel,
+                                     PositionPassLabel(pass), MaterialLayoutResultName(laid));
                         if (meshState != nullptr) {
                             meshState->materialLayoutReported = true;
                         }
@@ -7024,14 +7067,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 auto skinnedIndices =
                     ImportBufferOnce(graph, imported, skinnedIndexHandle, "MeshIndices");
                 auto skinnedPipeline = SkinnedPositionPipelineFor(
-                    cache, pass, batch.cull, layout, passSamples, skinnedShaders, "skinned",
+                    cache, pass, batch.cull, layout, passSamples, skinnedShaders, inputLabel,
                     CustomDepthStencil{customDepthWritesStencil, batch.customStencilMask});
                 auto skinnedSections = graph.Arena().TryNewArray<RenderMeshSection>(1);
                 if (!skinnedIndices || !skinnedPipeline || !skinnedSections) {
                     Log::Error(LogRenderer,
-                               "Render mesh {Index}:{Generation} skinned draw could not be "
+                               "Render mesh {Index}:{Generation} {Input} draw could not be "
                                "recorded; skipped",
-                               batch.mesh.slot.index, batch.mesh.slot.generation);
+                               batch.mesh.slot.index, batch.mesh.slot.generation, inputLabel);
                     continue;
                 }
 
@@ -7053,9 +7096,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 if (!imports) {
                     Log::Error(LogRenderer,
-                               "Render mesh {Index}:{Generation} skinned vertex streams could not "
+                               "Render mesh {Index}:{Generation} {Input} vertex streams could not "
                                "be imported; skipped",
-                               batch.mesh.slot.index, batch.mesh.slot.generation);
+                               batch.mesh.slot.index, batch.mesh.slot.generation, inputLabel);
                     continue;
                 }
 
@@ -7212,10 +7255,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     !clothSection && mesh != nullptr && mesh->morphTargetCount != 0;
                 const auto inputPasses = [clothSection,
                                           morphMesh](MaterialGpu* owner) noexcept -> MaterialGpu* {
-                    return owner == nullptr ? nullptr
-                           : clothSection   ? owner->cloth.Get()
-                           : morphMesh      ? owner->morph.Get()
-                                            : owner->skinned.Get();
+                    return SkinnedPassesOf(owner, clothSection, morphMesh);
                 };
                 if (material != nullptr && inputPasses(material) == nullptr) {
                     bool& reported = clothSection ? material->clothFallbackReported
@@ -7293,6 +7333,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 (pass == MeshPass::TranslucencyVolumeMark && !passes->hasTranslucencyVolumeMark) ||
                 (pass == MeshPass::Distortion && !passes->hasDistortion) ||
                 (pass == MeshPass::Wireframe && !passes->hasWireframe) ||
+                (pass == MeshPass::LightmapDensity && !passes->hasLightmapDensity) ||
                 (IsEditorMeshPass(pass) && !passes->hasHitProxy) ||
                 (pass == MeshPass::SingleLayerWater &&
                  (!passes->hasWater ||
@@ -7398,6 +7439,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 : pass == MeshPass::TranslucentShadowDepth ? passes->translucentShadowDepth
                 : pass == MeshPass::Distortion             ? passes->distortion
                 : pass == MeshPass::Wireframe              ? passes->wireframe
+                : pass == MeshPass::LightmapDensity        ? passes->lightmapDensity
                 : pass == MeshPass::EditorSelection        ? passes->editorSelection
                 : IsEditorMeshPass(pass)                   ? passes->hitProxy
                 : !basePass                                ? passes->depth
@@ -7599,8 +7641,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 request.state.depthStencil = graphics::DepthStencilState{};
-            } else if (pass == MeshPass::Wireframe) {
-                // 편집 Wireframe(42.5c절 RN6c — WPO 머티리얼): 장면 색 하나, 깊이 시험·쓰기다.
+            } else if (pass == MeshPass::Wireframe || pass == MeshPass::LightmapDensity) {
+                // 보기 모드 pass(42.5c절 RN6c, Ignis 14.19.3절): 장면 색 하나, 깊이 시험·쓰기다.
                 request.state.colorTargetCount = 1;
                 request.state.colorFormats[0] = RendererSceneColorFormat;
                 request.state.depthStencil = DepthReadWrite();
@@ -8442,7 +8484,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     const auto cloudMapsDrawn = [&](const RenderViewResult& view) noexcept {
         const ViewMaterialSupport support = viewMaterialSupport(view);
         return materials && support.pathCooked && support.deferredSupported &&
-               !view.view.wireframe && (view.volumetricCloudShadow || view.volumetricCloudSkyAo) &&
+               !view.view.IsViewModePass() &&
+               (view.volumetricCloudShadow || view.volumetricCloudSkyAo) &&
                volumetricCloud_.IsOpen();
     };
     const auto cloudShadowMapsDrawn = [&](const RenderViewResult& view) noexcept {
@@ -8452,8 +8495,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return cloudMapsDrawn(view) && view.reflectionCapture;
     };
     // 맵 공간 주인 view 번호다(그림자 맵이나 sky AO 맵을 그리는 첫 view — 없으면 views.Size()).
-    // 그리지 못하는 view(wireframe·경로 미쿠킹)는 주인이 되지 않는다: 주인이면 sky light capture와
-    // 다른 view가 맵 없이(1×1 검정) 진행되기 때문이다.
+    // 그리지 못하는 view(보기 모드 pass·경로 미쿠킹)는 주인이 되지 않는다: 주인이면 sky light
+    // capture와 다른 view가 맵 없이(1×1 검정) 진행되기 때문이다.
     usize cloudShadowOwner = views.Size();
     for (usize candidateIndex = 0; candidateIndex < views.Size(); ++candidateIndex) {
         const RenderViewResult& candidate = views[candidateIndex];
@@ -9170,11 +9213,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 집합의 조명 pass도) 있어야 머티리얼 pass를 그린다. 아니면 그 view는 머티리얼 pass
         // 없이(sceneColor 없음) 렌더러마다 경로별 Error 한 번이다(조용히 다른 경로로 바꾸지
         // 않는다).
-        // Wireframe view(42.5c절 RN6c)는 렌더 경로와 무관하게 Wireframe pass 하나로 장면 색을
-        // 만든다(GBuffer·조명·prepass·decal 없음 — UE도 따로 지운 대상에 Wireframe base pass를
-        // 그린다).
-        const bool wireframeView = view.view.wireframe;
-        const bool deferred = !wireframeView && view.view.renderPath == RenderPath::Deferred;
+        // 보기 모드 view(Wireframe — 42.5c절 RN6c, Lightmap Density — Ignis 14.19.3절)는 렌더
+        // 경로와 무관하게 pass 하나로 장면 색을 만든다(GBuffer·조명·prepass·decal 없음 — UE도 따로
+        // 지운 대상에 그 pass만 그린다).
+        const bool viewModePassView = view.view.IsViewModePass();
+        const bool deferred = !viewModePassView && view.view.renderPath == RenderPath::Deferred;
         const ViewMaterialSupport support = viewMaterialSupport(view);
         const bool pathCooked = support.pathCooked;
         if (deferred && materials && !layeredGBufferResolve_.IsOpen() &&
@@ -9441,7 +9484,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 로그)이다. capture face view(반사·sky)도 그린다(RS7d5 — UE CaptureSceneToScratchCubemap은
         // decal을 끄지 않는다). 감김 반전은 UE bReverseCulling 식이다(cube face는 반전 아님).
         Array<ViewDecal> viewDecals(*allocator_);
-        const bool decalView = drawMaterials && !wireframeView;
+        const bool decalView = drawMaterials && !viewModePassView;
         if (decalView) {
             Array<DecalSkip> skipped(*allocator_);
             if (auto built =
@@ -9483,8 +9526,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             msaaDeferredReported_ = true;
         }
 
-        prepass = !wireframeView && (desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass ||
-                                     viewSamples > 1 || layeredView);
+        prepass = !viewModePassView && (desc_.depthPrepass || !drawMaterials ||
+                                        dbufferForcesPrepass || viewSamples > 1 || layeredView);
 
         // view 사각형만 그린다(텍스처는 bufferSize, 투영은 renderSize — 22.4절).
         MeshPassRecord record{{},
@@ -10997,32 +11040,81 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return stamped ? Result<void>::Success() : Result<void>::Failure(stamped.Error());
         };
 
-        // 편집 Wireframe pass(42.5c절 RN6c — UE Wireframe base pass): 장면 색을 배경색으로, 깊이를
-        // 먼 값으로 지우고 Wireframe 묶음을 fill mode Wireframe으로 깊이 시험·쓰기와 함께 그린다.
-        // WPO section은 머티리얼 셰이더, 나머지는 엔진 셰이더다(간추리지 않은 인스턴스 목록 —
-        // 투명과 같다).
-        const auto addWireframePass = [&]() noexcept -> Result<void> {
-            if (!wireframeOpen_ && !wireframeMissingReported_) {
+        // 마스크나 WPO 머티리얼의 셰이더로 그릴 Lightmap Density 묶음인가다(Ignis 14.19.3절). 그런
+        // 머티리얼에 셰이더가 없으면(개발 전용 셰이더 없이 쿠킹) Error 한 번과 함께 엔진 셰이더로
+        // 그린다(색은 맞고 구멍과 정점 이동이 빠진다). 준비하지 못한 머티리얼은 다른 pass처럼
+        // 그리지 않는다(원인은 PrepareMaterial이 알린다).
+        const auto drawsDensityWithMaterial = [&](const InstanceBatch& batch) noexcept {
+            const RenderMaterial* table = renderer_->Materials().Find(batch.material);
+            if (!materials || table == nullptr || !LightmapDensityMaterialNeeded(table->traits)) {
+                return false;
+            }
+
+            MaterialGpu* const material = PrepareMaterial(device, batch.material);
+            if (material == nullptr) {
+                return true;
+            }
+
+            const MaterialGpu* passes = material;
+            if (batch.skinRow != NoSkinRow) {
+                const RenderMesh* mesh = renderer_->Meshes().Find(batch.mesh);
+                const bool clothSection =
+                    mesh != nullptr && IsRenderClothSection(*mesh, batch.section);
+                const bool morphMesh =
+                    !clothSection && mesh != nullptr && mesh->morphTargetCount != 0;
+                passes = SkinnedPassesOf(material, clothSection, morphMesh);
+            }
+
+            if (passes != nullptr && passes->hasLightmapDensity) {
+                return true;
+            }
+
+            if (!material->lightmapDensityMissingReported) {
+                material->lightmapDensityMissingReported = true;
+                Log::Error(LogRenderer,
+                           "Render material {Index}:{Generation} has no Lightmap Density shaders "
+                           "(recook it with development shaders); Lightmap Density views draw it "
+                           "without its opacity mask and world position offset",
+                           batch.material.slot.index, batch.material.slot.generation);
+            }
+
+            return false;
+        };
+
+        // 보기 모드 pass(42.5c절 RN6c — UE Wireframe base pass, Ignis 14.19.3절 — UE Lightmap
+        // Density): 장면 색과 깊이를 지우고 그 모드의 묶음을 깊이 시험·쓰기와 함께 그린다.
+        // Wireframe은 WPO section, Lightmap Density는 마스크나 WPO section이 머티리얼 셰이더이고
+        // 나머지는 엔진 셰이더다(간추리지 않은 인스턴스 목록 — 투명과 같다).
+        const auto addViewModePass = [&]() noexcept -> Result<void> {
+            const bool densityView = view.view.lightmapDensity;
+            const MeshPass modePass = densityView ? MeshPass::LightmapDensity : MeshPass::Wireframe;
+            // Lightmap Density 셰이더가 없는 집합이면 렌더러가 view를 Lit으로 바꿨다.
+            const bool engineOpen = densityView ? HasLightmapDensityShaders() : wireframeOpen_;
+            const PassShaders& engineShaders =
+                densityView ? lightmapDensityShaders_[0] : wireframeShaders_;
+            if (!densityView && !wireframeOpen_ && !wireframeMissingReported_) {
                 wireframeMissingReported_ = true;
                 Log::Error(LogRenderer, "The engine shader set has no Wireframe shaders (an old "
                                         "cook); Wireframe views are drawn without meshes");
             }
 
-            GraphPassAccesses wireAccesses(graph);
+            GraphPassAccesses modeAccesses(graph);
             Array<InstanceBatch> engineBatches(*allocator_);
             Array<InstanceBatch> materialBatches(*allocator_);
-            for (const InstanceBatch& batch : view.wireframeBatches.View()) {
-                Array<InstanceBatch>& target =
-                    batch.material.IsNull() ? engineBatches : materialBatches;
+            const Span<const InstanceBatch> modeBatches =
+                densityView ? view.lightmapDensityBatches.View() : view.wireframeBatches.View();
+            for (const InstanceBatch& batch : modeBatches) {
+                const bool withMaterial =
+                    densityView ? drawsDensityWithMaterial(batch) : !batch.material.IsNull();
+                Array<InstanceBatch>& target = withMaterial ? materialBatches : engineBatches;
                 if (auto pushed = target.TryPushBack(batch); !pushed) {
                     return Result<void>::Failure(pushed.Error());
                 }
             }
 
             Span<const DrawBatch> engineDraws;
-            if (wireframeOpen_) {
-                auto recorded =
-                    recordDraws(MeshPass::Wireframe, engineBatches.View(), wireAccesses);
+            if (engineOpen) {
+                auto recorded = recordDraws(modePass, engineBatches.View(), modeAccesses);
                 if (!recorded) {
                     return Result<void>::Failure(recorded.Error());
                 }
@@ -11032,8 +11124,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             Span<const DrawBatch> materialDraws;
             if (materials && !materialBatches.IsEmpty()) {
-                auto recorded =
-                    recordMaterialDraws(MeshPass::Wireframe, materialBatches.View(), wireAccesses);
+                auto recorded = recordMaterialDraws(modePass, materialBatches.View(), modeAccesses);
                 if (!recorded) {
                     return Result<void>::Failure(recorded.Error());
                 }
@@ -11043,9 +11134,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             const usize drawCount = engineDraws.Size() + materialDraws.Size();
             auto draws = graph.Arena().TryNewArray<DrawBatch>(drawCount + 1);
-            MeshPassParameters* wireParameters = graph.AllocateParameters<MeshPassParameters>();
-            auto wireFailures = graph.Arena().TryNew<PassFailures>();
-            if (!draws || wireParameters == nullptr || !wireFailures) {
+            MeshPassParameters* modeParameters = graph.AllocateParameters<MeshPassParameters>();
+            auto modeFailures = graph.Arena().TryNew<PassFailures>();
+            if (!draws || modeParameters == nullptr || !modeFailures) {
                 return Result<void>::Failure(!draws ? draws.Error() : ErrorCode::OutOfMemory);
             }
 
@@ -11069,7 +11160,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(sceneColor.Error());
             }
 
-            const LinearColor& background = view.view.wireframeBackground;
+            // Lightmap Density의 빈 배경은 검정이다(UE).
+            const LinearColor background =
+                densityView ? LinearColor{0.0f, 0.0f, 0.0f, 1.0f} : view.view.wireframeBackground;
             GraphColorTarget colorTarget;
             colorTarget.texture = sceneColor.Value();
             colorTarget.clear = graphics::ClearColor{background.r, background.g, background.b,
@@ -11077,8 +11170,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             GraphDepthTarget depthTarget;
             depthTarget.texture = depthAttachment;
             depthTarget.clearDepth = 0.0f;
-            *wireParameters = *parameters;
-            wireAccesses.ColorTarget(colorTarget)
+            *modeParameters = *parameters;
+            modeAccesses.ColorTarget(colorTarget)
                 .DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
@@ -11087,18 +11180,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
                             graphics::ResourceAccess::SrvGraphics);
-            MeshPassRecord wireRecord = record;
-            wireRecord.slotMap = wireframeShaders_.slotMap;
-            wireRecord.resourceMap = wireframeShaders_.resourceMap.Get();
-            wireRecord.parameters = wireParameters;
-            wireRecord.draws = Span<const DrawBatch>(draws.Value().Data(), drawCount);
-            wireRecord.failures = wireFailures.Value();
-            wireRecord.passLabel = "wireframe pass";
-            if (auto added = graph.AddPass(WireframePassName, GraphPassKind::Raster,
-                                           GraphPassFlags::None, wireAccesses,
-                                           [wireRecord](GraphPassContext& pass) noexcept {
-                                               ExecuteMeshPass(pass, wireRecord);
-                                           });
+            MeshPassRecord modeRecord = record;
+            modeRecord.slotMap = engineShaders.slotMap;
+            modeRecord.resourceMap = engineShaders.resourceMap.Get();
+            modeRecord.parameters = modeParameters;
+            modeRecord.draws = Span<const DrawBatch>(draws.Value().Data(), drawCount);
+            modeRecord.failures = modeFailures.Value();
+            modeRecord.passLabel = PositionPassLabel(modePass);
+            if (auto added =
+                    graph.AddPass(densityView ? LightmapDensityPassName : WireframePassName,
+                                  GraphPassKind::Raster, GraphPassFlags::None, modeAccesses,
+                                  [modeRecord](GraphPassContext& pass) noexcept {
+                                      ExecuteMeshPass(pass, modeRecord);
+                                  });
                 !added) {
                 return Result<void>::Failure(added.Error());
             }
@@ -11414,10 +11508,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // prepass 끔: base pass가 깊이를 만든다(velocity·HZB가 그 깊이를 읽는다). Wireframe view는
-        // base pass 대신 Wireframe pass다(42.5c절 RN6c).
-        if (wireframeView) {
-            if (auto added = addWireframePass(); !added) {
+        // prepass 끔: base pass가 깊이를 만든다(velocity·HZB가 그 깊이를 읽는다). 보기 모드
+        // view는 base pass 대신 그 pass다(42.5c절 RN6c, Ignis 14.19.3절).
+        if (viewModePassView) {
+            if (auto added = addViewModePass(); !added) {
                 return added;
             }
         } else if (drawMaterials && !prepass) {
@@ -11653,10 +11747,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         // illuminance 노출(51.4.6절 PP1f4 — UE r.AutoExposure.IgnoreMaterials)이다. 텍스처를 미리
         // 만들지 않거나 만들 셰이더가 없는 view는 histogram이 전체 해상도 장면 색을 센다(UE
-        // UsePrecalculated 0). 머티리얼 pass가 없는 view(Wireframe 포함)도 그렇다.
+        // UsePrecalculated 0). 머티리얼 pass가 없는 view(보기 모드 pass 포함)도 그렇다.
         const ExposureIlluminanceOptions& illuminanceOptions = view.view.eyeAdaptation.illuminance;
         const bool illuminanceRequested =
-            drawMaterials && !wireframeView && illuminanceOptions.usePrecalculatedIlluminance &&
+            drawMaterials && !viewModePassView && illuminanceOptions.usePrecalculatedIlluminance &&
             UsesExposureIlluminance(
                 illuminanceOptions,
                 ResolveAutoExposureMethod(view.view.post.exposureMethod, view.view.eyeAdaptation));

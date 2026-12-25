@@ -156,8 +156,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 일곱(51.7절 PP4), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), custom stencil 복사 PS(51.9.5절
     // PP6b)와 후처리 머티리얼 PS·입력 복사 PS(51.9.6절 PP6c)가 더해졌다.
     // 거친 굴절 타입 다섯(53.10절 FU10)이 더해졌다. 볼륨 라이트맵 올리기·옮기기·색인 CS(30.6.10절
-    // RS7e4)가 더해졌다. 정적 AO PS와 reflection capture 밝기 CS(30.6.8절 RS7e3)가 더해졌다.
-    REQUIRE(types.Size() == 314);
+    // RS7e4)가 더해졌다. 정적 AO PS와 reflection capture 밝기 CS(30.6.8절 RS7e3)가 더해졌다. 편집
+    // Lightmap Density 엔진 VS·PS와 머티리얼 VS·PS(Ignis 14.19.3절)가 더해졌다.
+    REQUIRE(types.Size() == 318);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -995,6 +996,81 @@ TEST(RendererShaders_TranslucentAndWaterReadCloudShadowSampling) {
         REQUIRE(type->parameterLayouts.Size() == 8);
         CHECK(type->parameterLayouts[7].name == StringView("CloudShadowSampling"));
     }
+}
+
+// 편집 Lightmap Density 타입(Ignis 14.19.3절)은 개발용 목록에만 들고, 진단 버퍼가 없는 형식에서도
+// 컴파일한다. 머티리얼 타입은 불투명 갈래의 마스크나 WPO 머티리얼만이다.
+TEST(RendererShaders_LightmapDensityTypes) {
+    constexpr uint64 Bundle = 7;
+    constexpr usize StageCount = 2;
+    const usize inputCount = render::RendererVertexInputTypes().Size();
+    const auto isDensity = [](const shader::ShaderTypeDesc& type) noexcept {
+        return type.name.StartsWith("LightmapDensity");
+    };
+    MaterialShaderTraits plain(manager_test::TestAllocator());
+    plain.shadingModels = Bit(ShadingModel::DefaultLit);
+    MaterialShaderTraits masked(manager_test::TestAllocator());
+    masked.shadingModels = Bit(ShadingModel::DefaultLit);
+    masked.blendMode = BlendMode::Masked;
+    masked.usesOpacityMask = true;
+    MaterialShaderTraits moved(manager_test::TestAllocator());
+    moved.shadingModels = Bit(ShadingModel::DefaultLit);
+    moved.usesWpo = true;
+    MaterialShaderTraits translucent(manager_test::TestAllocator());
+    translucent.shadingModels = Bit(ShadingModel::DefaultLit);
+    translucent.blendMode = BlendMode::Translucent;
+    translucent.usesWpo = true;
+    const struct {
+        const MaterialShaderTraits* traits;
+        usize count;
+    } materials[] = {{&plain, 0},
+                     {&masked, StageCount * inputCount},
+                     {&moved, StageCount * inputCount},
+                     {&translucent, 0}};
+    for (const bool hasDebugBuffer : {true, false}) {
+        shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+        if (!hasDebugBuffer) {
+            facts.features &= ~static_cast<uint32>(shader::ShaderFeatureDebugPixelUav);
+        }
+
+        for (const bool development : {true, false}) {
+            const auto count = [&](const Array<shader::ShaderLibraryCombination>& plans) noexcept {
+                usize found = 0;
+                for (const shader::ShaderLibraryCombination& plan : plans) {
+                    if (isDensity(*plan.type)) {
+                        ++found;
+                        CHECK(plan.developmentOnly);
+                        CHECK(shader::ShaderLibraryCombinationFeatures(plan) == 0u);
+                    }
+                }
+
+                return found;
+            };
+            Array<shader::ShaderLibraryCombination> engine(manager_test::TestAllocator());
+            REQUIRE(shader::EnumerateShaderLibraryCombinations(
+                render::RendererShaderTypes(), render::RendererVertexInputTypes(), facts,
+                shader::ShaderLibraryKind::Engine, development, engine));
+            CHECK(count(engine) == (development ? StageCount * inputCount : 0u));
+            for (const auto& material : materials) {
+                const Array<uint8> bytes = TraitsBytes(*material.traits);
+                Array<shader::ShaderLibraryCombination> plans(manager_test::TestAllocator());
+                REQUIRE(shader::EnumerateMaterialShaderCombinations(
+                    render::RendererShaderTypes(), render::RendererVertexInputTypes(), facts,
+                    bytes.View(), Bundle, development, plans));
+                CHECK(count(plans) == (development ? material.count : 0u));
+            }
+        }
+    }
+
+    // 진단 버퍼를 쓰는 개발용 타입은 PS만 그 기능을 요구한다.
+    const shader::ShaderTypeDesc* const wireframe = FindType("WireframePixel");
+    const shader::ShaderTypeDesc* const density = FindType("LightmapDensityPixel");
+    const shader::ShaderTypeDesc* const vertex = FindType("WireframeVertex");
+    REQUIRE((wireframe != nullptr && density != nullptr && vertex != nullptr));
+    CHECK(shader::ShaderUsesDebugBuffer(*wireframe, true));
+    CHECK(!shader::ShaderUsesDebugBuffer(*wireframe, false));
+    CHECK(!shader::ShaderUsesDebugBuffer(*vertex, true));
+    CHECK(!shader::ShaderUsesDebugBuffer(*density, true));
 }
 
 // 엔진 기본 머티리얼은 머티리얼 pass마다, 그 타입을 거르지 않는 정점 입력마다 셰이더를 갖는다

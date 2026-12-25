@@ -130,6 +130,9 @@ struct RenderInstanceDesc {
     // 구운 정적 조명(Renderer 30.6.3절 RS7e1)이다. StaticMesh만 가질 수 있다. 바꾸려면 인스턴스를
     // 다시 추가한다.
     RenderStaticLightingDesc staticLighting;
+    // 굽지 않은 물체의 라이트맵 해상도(Ignis 14.19.3절 — 밀도 보기)다. staticLighting에 atlas가
+    // 있으면 읽지 않는다. 바꾸려면 인스턴스를 다시 추가한다.
+    RenderUnbuiltLightmapDesc unbuiltLightmap;
     // section 순 머티리얼이다(UE GetMaterial(sectionIndex) — 메시 section은 slot 번호를 갖지
     // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
     // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명).

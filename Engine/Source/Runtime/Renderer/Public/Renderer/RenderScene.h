@@ -235,6 +235,18 @@ public:
         return staticLighting_[row];
     }
 
+    // 굽기 전 라이트맵 해상도다(Ignis 14.19.3절). 라이트맵을 가진 행에서는 쓰지 않는다.
+    const RenderUnbuiltLightmapDesc& UnbuiltLightmap(uint32 row) const noexcept {
+        return unbuiltLightmap_[row];
+    }
+
+    // 메시의 라이트맵 UV 채널이다(라이트맵을 받지 않으면 0).
+    uint32 LightmapTexCoordIndex(uint32 row) const noexcept {
+        return HasLightmap(row)                             ? staticLighting_[row].texCoordIndex
+               : unbuiltLightmap_[row].innerResolution != 0 ? unbuiltLightmap_[row].texCoordIndex
+                                                            : 0u;
+    }
+
     // 라이트맵을 가진 행인가다.
     bool HasLightmap(uint32 row) const noexcept {
         return !staticLighting_[row].atlas.IsNull();
@@ -558,6 +570,7 @@ private:
     Array<Color> wireframeColor_;
     Array<RenderCustomDepthDesc> customDepth_;
     Array<RenderStaticLightingDesc> staticLighting_;
+    Array<RenderUnbuiltLightmapDesc> unbuiltLightmap_;
     Array<DrawDistanceRange> drawDistance_;
     Array<bool> evaluateWorldOffset_;
     Array<bool> worldOffsetWritesVelocity_;

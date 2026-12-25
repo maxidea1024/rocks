@@ -8,6 +8,7 @@
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightProfileAtlas.h>
 #include <Renderer/LightShaft.h>
+#include <Renderer/LightmapDensitySettings.h>
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/ReflectionCapture.h>
@@ -85,6 +86,8 @@ struct RendererSystemSettings {
     LightDistanceSettings lightDistance;
     // render.view_distance_scale이다(53.5절 — 메시 그리기 거리와 WPO 끄기 거리의 배율).
     double viewDistanceScale = 1.0;
+    // render.lightmap_density.*다(보기 모드 Lightmap Density — Ignis 14.19.3절).
+    LightmapDensitySettings lightmapDensity;
     // render.volume_lightmap.max_upload_kib_per_frame이다(30.6.10절 RS7e4).
     uint32 volumeLightmapMaxUploadKib = DefaultVolumeLightmapMaxUploadKib;
     // render.graph.transient_aliasing(UE r.RDG.TransientAllocator)이다. 그래프를 만드는 쪽이

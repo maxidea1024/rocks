@@ -96,7 +96,7 @@ struct GpuSceneLightmap {
     float4 invUniformPenumbraSize;
 };
 
-// 인스턴스의 메시 라이트맵 UV 채널이다(라이트맵이 없으면 0).
+// 인스턴스의 메시 라이트맵 UV 채널이다. 라이트맵이 있는 인스턴스에만 부른다(없으면 굽기 전 해상도가 섞인 값이다).
 uint GpuSceneLightmapTexCoordIndex(uint instanceIndex) {
     return (uint)sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4]
         .w;
@@ -123,6 +123,36 @@ GpuSceneLightmap LoadGpuSceneLightmap(uint instanceIndex) {
     }
 
     return lightmap;
+}
+
+// 밀도 보기가 읽는 라이트맵 자리다(Ignis 14.19.3절). 쓰는 atlas가 없으면 굽기 전 해상도로 정한다.
+struct GpuSceneLightmapTexels {
+    // 라이트맵을 받는 물체인가다(거짓이면 나머지는 0이다).
+    bool present;
+    // 메시의 라이트맵 UV 채널이다.
+    uint texCoordIndex;
+    // 메시 UV → texel의 배율(xy)과 시작(zw)이다.
+    float4 scaleBias;
+};
+
+GpuSceneLightmapTexels LoadGpuSceneLightmapTexels(uint instanceIndex) {
+    GpuSceneLightmapTexels texels = (GpuSceneLightmapTexels)0;
+    const uint2 packed =
+        (uint2)sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].zw;
+    if (packed.x != 0u) {
+        const uint base = (packed.x - 1u) * GpuSceneInstanceFloat4Count;
+        const float2 atlasSize = sceneResources_instanceData[base + GpuSceneLightmapHeaderFloat4].yz;
+        texels.present = true;
+        texels.texCoordIndex = packed.y;
+        texels.scaleBias = sceneResources_instanceData[base + GpuSceneLightmapCoordinateFloat4] * atlasSize.xyxy;
+    } else if (packed.y != 0u) {
+        const float resolution = (float)(packed.y / GpuSceneUnbuiltLightmapScale);
+        texels.present = true;
+        texels.texCoordIndex = packed.y % GpuSceneUnbuiltLightmapScale;
+        texels.scaleBias = float4(resolution, resolution, 0.0, 0.0);
+    }
+
+    return texels;
 }
 
 // 편집 Wireframe 색(sRGB 0–1 — Renderer 42.5c절 RN6c)이다. actor float4 w의 정수값 float
