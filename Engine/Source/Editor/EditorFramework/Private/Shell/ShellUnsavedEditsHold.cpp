@@ -95,28 +95,39 @@ void ShellUnsavedEdits::SetLive(AssetId asset, bool live) noexcept {
     }
 }
 
-void ShellUnsavedEdits::SetShownOn(AssetId asset, AssetId shownOn) noexcept {
+void ShellUnsavedEdits::SetUse(AssetId asset, const AssetCopyUse& use) noexcept {
     const usize at = FindHeld(asset);
-    if (at == held_.Size() || held_[at].shownOn == shownOn) {
+    if (at == held_.Size() || held_[at].use == use) {
         return;
     }
 
-    held_[at].shownOn = shownOn;
-    const Edit& preview = held_[at].preview;
+    Held& held = held_[at];
+    const bool viewsNode =
+        !(use.previewNode == Guid{}) && !(use.previewNode == held.use.previewNode);
+    held.use = use;
+    const Edit& preview = held.preview;
     if (preview.path.View().IsEmpty()) {
+        return;
+    }
+
+    const EditorPackageInfo* package = packages_.Find(asset);
+    if (viewsNode && package != nullptr && CanCopy(*package) && !IsCurrent(held, *package)) {
+        // 새 사본이 use도 넘긴다.
+        held.needsCopy = true;
         return;
     }
 
     // 원천이 옮긴 뒤에는 실패하지 않게 자리를 먼저 잡는다.
     Result<void> used = refresh_.TryEnsureCapacity(refresh_.Size() + 1);
     if (used) {
-        used = host_.UsePreviewCopy(preview.asset, asset, preview.path.View(), shownOn);
+        used = host_.UsePreviewCopy(preview.asset, asset, preview.path.View(), use);
     }
 
     if (!used) {
         Log::Error(LogEditorFramework,
-                   "The preview of {Asset} could not be prepared for the mesh {Mesh} ({Error})",
-                   asset, shownOn, ErrorCodeName(used.Error()));
+                   "The preview of {Asset} could not be prepared for the mesh {Mesh} and the node "
+                   "{Node} ({Error})",
+                   asset, use.shownOn, use.previewNode, ErrorCodeName(used.Error()));
         return;
     }
 
@@ -207,10 +218,9 @@ void ShellUnsavedEdits::AcceptCurrent(AssetId asset, bool isShown) noexcept {
 
 bool ShellUnsavedEdits::NeedsPreview(const Held& held) const noexcept {
     // 꺼 둔 채로 열어도 처음 모습은 쓴다(끌기 도중에 열었으면 끌기가 끝난 뒤다).
-    const bool isWanted = held.live || held.preview.package.IsNull();
+    const bool isWanted = held.live || held.needsCopy || held.preview.package.IsNull();
     const EditorPackageInfo* package = isWanted ? packages_.Find(held.asset) : nullptr;
-    if (package == nullptr || (held.preview.package == package->package &&
-                               held.preview.generation == package->generation)) {
+    if (package == nullptr || IsCurrent(held, *package)) {
         return false;
     }
 
@@ -226,7 +236,12 @@ void ShellUnsavedEdits::WritePreviews() noexcept {
     }
 }
 
+bool ShellUnsavedEdits::IsCurrent(const Held& held, const EditorPackageInfo& package) noexcept {
+    return held.preview.package == package.package && held.preview.generation == package.generation;
+}
+
 void ShellUnsavedEdits::WritePreview(Held& held) noexcept {
+    held.needsCopy = false;
     if (auto written = WriteCopyOf(held.asset, held.preview); !written) {
         Log::Warning(LogEditorFramework,
                      "The preview of {Asset} could not be updated ({Error}); the next change tries "

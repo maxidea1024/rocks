@@ -103,7 +103,7 @@ public:
         if (context.entry != nullptr && !context.entry->copyOf.IsNull()) {
             lastCopy_ = context.entry->id;
             lastCopyOf_ = context.entry->copyOf;
-            lastShownOn_ = context.entry->shownOn;
+            lastUse_ = context.entry->copyUse;
         }
 
         return CookProcessor::Cook(context);
@@ -118,8 +118,8 @@ public:
         return lastCopyOf_;
     }
 
-    AssetId LastShownOn() const noexcept {
-        return lastShownOn_;
+    AssetCopyUse LastUse() const noexcept {
+        return lastUse_;
     }
 
     // 다음 쿠킹의 멈출 호출을 정한다(일이 없을 때 부른다 — 호출 수를 0으로 되돌린다).
@@ -137,7 +137,7 @@ private:
     mutable platform::Atomic<uint32> calls_{0};
     mutable AssetId lastCopy_{};
     mutable AssetId lastCopyOf_{};
-    mutable AssetId lastShownOn_{};
+    mutable AssetCopyUse lastUse_{};
     uint32 stopAt_ = 0;
     PrepareGate* gate_ = nullptr;
 };

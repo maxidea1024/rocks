@@ -47,9 +47,9 @@ void AppliedEditsHold::SetLive(bool live) noexcept {
     }
 }
 
-void AppliedEditsHold::SetShownOn(AssetId shownOn) noexcept {
+void AppliedEditsHold::SetUse(const AssetCopyUse& use) noexcept {
     if (owner_ != nullptr) {
-        owner_->edits_.SetShownOn(asset_, shownOn);
+        owner_->edits_.SetUse(asset_, use);
     }
 }
 

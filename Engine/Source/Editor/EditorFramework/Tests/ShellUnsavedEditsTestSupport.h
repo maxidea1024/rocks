@@ -37,7 +37,7 @@ public:
         // 미리보기 에셋이면 원래 에셋이다(아니면 null).
         AssetId original{};
         // 미리보기 에셋을 보이는 에셋이다(없으면 null).
-        AssetId shownOn{};
+        AssetCopyUse use{};
     };
 
     explicit FakeEditsHost(Allocator& allocator) noexcept
@@ -71,9 +71,9 @@ public:
     }
 
     Result<void> UsePreviewCopy(AssetId preview, AssetId original, StringView path,
-                                AssetId shownOn) noexcept override {
+                                const AssetCopyUse& use) noexcept override {
         ++previewCalls;
-        return previewError == ErrorCode::None ? Keep(preview, original, path, shownOn)
+        return previewError == ErrorCode::None ? Keep(preview, original, path, use)
                                                : Result<void>::Failure(previewError);
     }
 
@@ -113,9 +113,9 @@ public:
     }
 
     Result<void> Keep(AssetId asset, AssetId original, StringView path,
-                      AssetId shownOn = {}) noexcept {
+                      const AssetCopyUse& use = {}) noexcept {
         (void)UseSaved(asset);
-        Copy copy{asset, String(allocator), original, shownOn};
+        Copy copy{asset, String(allocator), original, use};
         if (auto kept = copy.path.TryAssign(path); !kept) {
             return kept;
         }
@@ -136,9 +136,14 @@ public:
 
     // 미리보기 에셋 id를 보이는 에셋이다(사본이 없으면 null).
     AssetId ShownOn(uint64 id) const noexcept {
+        return UseOf(id).shownOn;
+    }
+
+    // 미리보기 에셋 id를 보이는 방식이다(사본이 없으면 기본값).
+    AssetCopyUse UseOf(uint64 id) const noexcept {
         for (const Copy& copy : copies) {
             if (copy.asset == FixedId(id)) {
-                return copy.shownOn;
+                return copy.use;
             }
         }
 

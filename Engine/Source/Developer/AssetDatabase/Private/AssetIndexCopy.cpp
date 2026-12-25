@@ -25,7 +25,7 @@ Result<void> CopySnapshotEntry(Allocator& allocator, const AssetIndexEntry& from
     to.duplicateId = from.duplicateId;
     to.duplicatePath = from.duplicatePath;
     to.copyOf = from.copyOf;
-    to.shownOn = from.shownOn;
+    to.copyUse = from.copyUse;
     to.importRecord.present = from.importRecord.present;
     to.importRecord.owner = from.importRecord.owner;
     to.importRecord.importerId = from.importRecord.importerId;
@@ -206,7 +206,8 @@ void AssetIndex::AdoptContentHashes(const AssetIndex& from, Span<const AssetId> 
     }
 }
 
-Result<void> AssetIndex::MarkCopy(AssetId copy, AssetId original, AssetId shownOn) noexcept {
+Result<void> AssetIndex::MarkCopy(AssetId copy, AssetId original,
+                                  const AssetCopyUse& use) noexcept {
     if (original.IsNull() || original == copy) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -218,7 +219,7 @@ Result<void> AssetIndex::MarkCopy(AssetId copy, AssetId original, AssetId shownO
 
     AssetIndexEntry& entry = entries_[static_cast<usize>(found.Value() - entries_.Data())];
     entry.copyOf = original;
-    entry.shownOn = shownOn;
+    entry.copyUse = use;
     return Result<void>::Success();
 }
 

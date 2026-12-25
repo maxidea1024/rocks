@@ -22,7 +22,7 @@ TEST(ShellAppliedEdits_RevertsUnappliedChanges) {
     REQUIRE(held);
     AppliedEditsHold hold = Move(held.Value());
     CHECK(hold.IsActive() && hold.HasPreview() && !hold.HasUnapplied());
-    hold.SetShownOn(FixedId(OtherEditId));
+    hold.SetUse({.shownOn = FixedId(OtherEditId)});
     CHECK(scene.rig.host.ShownOn(PreviewEditId) == FixedId(OtherEditId));
     REQUIRE(hold.Revert(DiscardTitle));
     CHECK(scene.editing->History().UndoCount() == 0);

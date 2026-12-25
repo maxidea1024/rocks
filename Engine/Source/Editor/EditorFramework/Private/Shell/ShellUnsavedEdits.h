@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetDatabase/AssetCopyUse.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -73,10 +74,11 @@ public:
     void Release(AssetId asset) noexcept;
     // 미리보기 에셋을 변경마다 다시 쓸지 정한다. 켜면 다음 Tick이 지금 상태로 맞춘다.
     void SetLive(AssetId asset, bool live) noexcept;
-    // 미리보기 에셋을 보이는 에셋을 정한다(머티리얼 창의 스킨 메시 — 없으면 null). 그 에셋이 쓰는
-    // 셰이더도 쿠킹한다. 바뀌면 같은 사본을 다시 읽히므로 SetLive(false)여도 모습은 그대로다.
-    // 사본이 아직 없으면 쓸 때 넘긴다. 실패는 Error 로그이고 다음에 사본을 쓸 때 다시 넘긴다.
-    void SetShownOn(AssetId asset, AssetId shownOn) noexcept;
+    // 미리보기 에셋을 어떻게 보이는지 정한다(머티리얼 창의 스킨 메시와 보는 노드). 바뀌면 같은
+    // 사본을 다시 읽히므로 SetLive(false)여도 편집은 보이지 않는다. 다만 새로 볼 노드는 낡은 사본에
+    // 없을 수 있어, 그때는 SetLive(false)여도 다음 Tick이 사본을 한 번 새로 쓴다. 사본이 아직
+    // 없으면 쓸 때 넘긴다. 실패는 Error 로그이고 다음에 사본을 쓸 때 다시 넘긴다.
+    void SetUse(AssetId asset, const AssetCopyUse& use) noexcept;
     // 적용한 뒤 바뀌었는가다(붙잡지 않았으면 거짓).
     bool HasUnapplied(AssetId asset) const noexcept;
     // 미리보기 에셋을 읽을 수 있는가다.
@@ -135,9 +137,11 @@ private:
         uint64 generation = 0;
         // 미리보기 에셋의 사본이다(asset이 미리보기 에셋 id다).
         Edit preview;
-        // 미리보기 에셋을 보이는 에셋이다(없으면 null).
-        AssetId shownOn{};
+        // 미리보기 에셋을 어떻게 보이는가다.
+        AssetCopyUse use{};
         bool live = true;
+        // live가 아니어도 사본을 한 번 새로 쓴다(새로 볼 노드가 낡은 사본에 없을 수 있다).
+        bool needsCopy = false;
     };
 
     usize FindEdit(AssetId asset) const noexcept;
@@ -148,6 +152,8 @@ private:
     bool CanCopy(const EditorPackageInfo& package) const noexcept;
     // 붙잡은 에셋의 미리보기 사본을 지금 다시 써야 하는가다.
     bool NeedsPreview(const Held& held) const noexcept;
+    // held의 미리보기 사본을 package의 지금 상태로 쓰려고 했는가다(실패도 센다).
+    static bool IsCurrent(const Held& held, const EditorPackageInfo& package) noexcept;
     void WritePreviews() noexcept;
     // held의 미리보기 사본을 쓴다. 실패는 Warning으로 남긴다.
     void WritePreview(Held& held) noexcept;

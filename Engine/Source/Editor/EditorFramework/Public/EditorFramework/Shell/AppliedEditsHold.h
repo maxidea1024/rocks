@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetDatabase/AssetCopyUse.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
@@ -39,10 +40,11 @@ public:
     bool HasUnapplied() const noexcept;
     // 미리보기 에셋이 변경을 따라가는지 정한다. 켜면 바로 지금 상태로 맞춘다.
     void SetLive(bool live) noexcept;
-    // 미리보기 에셋을 보이는 에셋을 정한다(없으면 null). 색인에 없는 미리보기 에셋은 아무도 쓰지
-    // 않으므로, 그 에셋이 쓰는 셰이더(스킨 메시의 정점 입력)를 여기서 알린다. 원래 에셋의 값은
-    // 바뀌지 않는다.
-    void SetShownOn(AssetId shownOn) noexcept;
+    // 미리보기 에셋을 어떻게 보이는지 정한다. 색인에 없는 미리보기 에셋은 아무도 쓰지 않으므로,
+    // 보이는 에셋이 쓰는 셰이더(스킨 메시의 정점 입력)를 use.shownOn으로 알린다. use.previewNode가
+    // 있으면 에셋 전체 대신 그 그래프 노드의 결과를 보인다. 새로 볼 노드를 정하면
+    // SetLive(false)여도 미리보기를 지금 상태로 한 번 맞춘다. 원래 에셋의 값은 바뀌지 않는다.
+    void SetUse(const AssetCopyUse& use) noexcept;
     // 바뀐 미리보기가 아직 화면에 가지 않았는가다(사본 쓰기, 쿠킹, 로드 — 다른 에셋을 새로 읽는
     // 동안에도 참일 수 있다). 붙잡지 않았으면 거짓이다.
     bool IsUpdating() const noexcept;
