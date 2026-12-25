@@ -466,9 +466,10 @@ TEST(EqsPawn_RerunsASavedQuery) {
 
 // 편집기 도구처럼 RunQuery로 시작한 질의도 편집 프레임에 끝난다.
 TEST(EqsPawn_QueuedQueriesFinishInTheEditor) {
+    // World의 기록이 질의를 쥐므로 World보다 오래 산다.
+    EqsScene scene;
     PawnScene s;
     REQUIRE(s.ready && s.Spawn());
-    EqsScene scene;
     const ObjectHandle query = scene.Query(570, "Queued");
     REQUIRE(!scene.AddOption(query, scene.Points(query, Span<const Vec3d>(Offsets))).IsNull());
     const auto built = scene.BuildQuery(query);
@@ -510,6 +511,7 @@ TEST(EqsPawn_StopsWithThePawn) {
     REQUIRE(s.ready && s.Spawn());
     s.world.Frame();
     REQUIRE(s.world.world->DestroyActor(s.pawn));
+    REQUIRE(s.world.world->Settle());
     s.world.Frame();
     REQUIRE(s.query.cooked.Settle());
     s.world.Frame();
@@ -519,6 +521,7 @@ TEST(EqsPawn_StopsWithThePawn) {
     s.Load();
     s.world.Select(s.root, true);
     REQUIRE(s.world.world->DestroyActor(s.pawn));
+    REQUIRE(s.world.world->Settle());
     s.world.Frame();
     CHECK(s.world.SphereCount() == 0);
 

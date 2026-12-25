@@ -89,8 +89,7 @@ struct ScriptRefreshScene : AbilityScripts, GrantPreloadScene {
         cooked.refreshable = true;
         Publish();
         component = world.MakeWith<TestVitalsSet>();
-        ObjectRegistry& registry = cooked.manager->Registry();
-        ready = Bind(assetSession, registry, registry.OwnerAccess()) && world.Frame();
+        ready = world.Frame();
     }
 
     ~ScriptRefreshScene() {
@@ -98,10 +97,7 @@ struct ScriptRefreshScene : AbilityScripts, GrantPreloadScene {
         EndWorld();
         // 에셋이 모두 사라져야 스크립트 클래스를 등록에서 뺄 수 있다.
         if (cooked.manager) {
-            ObjectRegistry& registry = cooked.manager->Registry();
             CHECK(cooked.manager->Shutdown());
-            CHECK(assetSession.BoundRegistry() == nullptr ||
-                  assetSession.ReleaseRegistry(registry));
         }
 
         Release(sourceSession, assets, cooked);
@@ -142,16 +138,12 @@ struct ScriptRefreshScene : AbilityScripts, GrantPreloadScene {
     ObjectHandle component;
 
 private:
-    bool Bind(ScriptSession& target, ObjectRegistry& registry,
-              const ObjectAccessContext& access) noexcept {
+    // 클래스는 타입 Registry에 등록되므로 같은 환경의 AssetManager도 찾는다.
+    bool BindTo(ScriptSession& target, EffectScene& source) noexcept {
         StringBuilder<ReasonBytes> reason(allocator);
         return target.AddModule(*loaded, reason) &&
-               target.BindRegistry(registry, access,
+               target.BindRegistry(source.assets, source.access,
                                    ScriptRegistryContext{nullptr, &world.dictionary}, reason);
-    }
-
-    bool BindTo(ScriptSession& target, EffectScene& source) noexcept {
-        return Bind(target, source.assets, source.access);
     }
 
     // source를 끝내고 스크립트 클래스를 뺀다.

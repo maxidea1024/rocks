@@ -339,6 +339,12 @@ TEST(AbilityRefresh_AllocationFailureKeepsTheOldVersion) {
             REQUIRE(scene.world.Frame());
             scene.Settle();
             CHECK(lease.Templates() != old);
+        } else if (hasFailed) {
+            // 도는 능력에 주는 일이 실패했으면 다음 프레임에 다시 한다.
+            (void)logs.logs.Pump();
+            const uint32 told = logs.sink.errors;
+            CHECK(told == 0 || logs.Took(1, 0, "could not be given to the running abilities"));
+            REQUIRE(scene.world.Frame());
         }
 
         CHECK(logs.Took(0));
