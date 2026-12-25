@@ -39,6 +39,6 @@ public sealed class EditorMaterial : EngineModuleRules
         "AssetCooker", "MaterialCook", "MaterialCompiler", "Material", "MaterialSchema", "NodeGraph", "NodeGraphTools", "ToolElements", "UiFramework", "UiCore",
         "Localization", "EditorViewport", "World", "WorldIntegration", "EngineAssets", "AssetRuntime", "Mesh", "RenderData", "Config", "PlatformBase",
         "Inspector", "CurveAssets", "CurveAtlas", "Texture", "PhysicsAssets", "TargetProfiles", "ShaderCore", "PlatformWindow",
-        "ShaderCompiler", "ContentHashing", "RenderBase", "MaterialRuntime", "SettingsEditor"
+        "ShaderCompiler", "ContentHashing", "RenderBase", "MaterialRuntime", "SettingsEditor", "CoreTypeBindings"
     ];
 }

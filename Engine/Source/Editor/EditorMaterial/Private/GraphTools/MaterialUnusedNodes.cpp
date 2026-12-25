@@ -20,9 +20,6 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr StringView RerouteUsageTypeName = "Material.NamedRerouteUsage";
-constexpr StringView RerouteDeclarationField = "declaration";
-
 enum class NodeUse : uint8 {
     Unused,
     // 안의 노드가 쓰여서 남기는 접은 노드다. 제 입출력은 쓰이지 않을 수 있다.
@@ -80,7 +77,7 @@ public:
                  Allocator& allocator) noexcept
         : view_(view), graphs_(view.Document().graphs.View()), catalog_(catalog),
           allocator_(allocator), starts_(allocator), uses_(allocator), pending_(allocator),
-          usage_(FindTypeName(view.Registry().Names(), RerouteUsageTypeName)),
+          usage_(FindTypeName(view.Registry().Names(), material::MaterialRerouteUsageNodeTypeName)),
           results_(view.Registry().Names()) {
     }
 
@@ -248,8 +245,9 @@ private:
         auto reader = nodegraph::NodePropertyReader::Open(
             allocator_, usage.properties.bytes.View(),
             GeneratedType<material::NamedRerouteUsageProperties>::Schema());
-        auto declaration = reader ? reader.Value().ReadGuid(RerouteDeclarationField, Guid{})
-                                  : Result<Guid>::Failure(reader.Error());
+        auto declaration =
+            reader ? reader.Value().ReadGuid(material::MaterialRerouteDeclarationField, Guid{})
+                   : Result<Guid>::Failure(reader.Error());
         if (!declaration) {
             return Result<void>::Failure(declaration.Error());
         }

@@ -161,36 +161,46 @@ MaterialNodeAssets::FilledReference(const MaterialNodeDefinition* definition) no
     return nullptr;
 }
 
-Result<bool> MaterialNodeAssets::Fits(const MaterialNodeDefinition& definition,
-                                      const MaterialAssetReferenceField& reference, AssetId asset,
-                                      StringView& typeName) noexcept {
-    // 고른 뒤 사라졌거나 id가 겹친 에셋은 넣지 않는다.
+Result<Optional<TypeLease>> MaterialNodeAssets::AcquireAssetType(AssetId asset) noexcept {
+    using Out = Result<Optional<TypeLease>>;
     auto entry = sources_.index.FindById(asset);
     if (!entry || entry.Value()->duplicateId) {
-        return !entry && entry.Error() == ErrorCode::OutOfMemory
-                   ? Result<bool>::Failure(entry.Error())
-                   : Result<bool>::Success(false);
+        return !entry && entry.Error() == ErrorCode::OutOfMemory ? Out::Failure(entry.Error())
+                                                                 : Out::Success({});
     }
 
     auto type = sources_.packages.Registry().Types().Acquire(entry.Value()->type);
     if (!type) {
-        return type.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(type.Error())
-                                                      : Result<bool>::Success(false);
+        return type.Error() == ErrorCode::OutOfMemory ? Out::Failure(type.Error())
+                                                      : Out::Success({});
     }
 
-    if (!type.Value().IsA(MaterialReferenceRoleType(reference.role))) {
+    return Out::Success(Optional<TypeLease>(Move(type.Value())));
+}
+
+Result<bool> MaterialNodeAssets::Fits(const MaterialNodeDefinition& definition,
+                                      const MaterialAssetReferenceField& reference, AssetId asset,
+                                      StringView& typeName) noexcept {
+    // 고른 뒤 사라졌거나 id가 겹친 에셋은 넣지 않는다.
+    auto acquired = AcquireAssetType(asset);
+    if (!acquired) {
+        return Result<bool>::Failure(acquired.Error());
+    }
+
+    if (!acquired.Value() || !acquired.Value()->IsA(MaterialReferenceRoleType(reference.role))) {
         return Result<bool>::Success(false);
     }
 
+    const TypeLease& type = *acquired.Value();
+
     if (reference.role == MaterialAssetReferenceRole::Texture) {
         IrTextureKind kind = IrTextureKind::Texture2D;
-        if (!MaterialTextureKindOf(type.Value(), kind) ||
-            !NodeTakesTexture(definition.type, kind)) {
+        if (!MaterialTextureKindOf(type, kind) || !NodeTakesTexture(definition.type, kind)) {
             return Result<bool>::Success(false);
         }
     }
 
-    const TypeSchema& schema = type.Value().Schema();
+    const TypeSchema& schema = type.Schema();
     const Span<const char> name = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
     typeName = StringView(name.Data(), name.Size());
     return Result<bool>::Success(true);
@@ -568,6 +578,107 @@ Result<void> MaterialNodeAssets::AdjustTexture(const MaterialNodeDefinition& def
     }
 
     return FinishProperties(writer, properties);
+}
+
+const MaterialAssetReferenceField*
+MaterialNodeAssets::TextureReference(const MaterialNodeDefinition* definition) noexcept {
+    if (definition == nullptr || definition->propertiesSchema == nullptr) {
+        return nullptr;
+    }
+
+    for (const MaterialAssetReferenceField& reference : definition->assetReferences) {
+        if (reference.role == MaterialAssetReferenceRole::Texture ||
+            reference.role == MaterialAssetReferenceRole::SparseVolumeTexture) {
+            return &reference;
+        }
+    }
+
+    return nullptr;
+}
+
+Result<Optional<IrTextureKind>> MaterialNodeAssets::TextureKind(AssetId texture) noexcept {
+    using Out = Result<Optional<IrTextureKind>>;
+    if (texture.IsNull()) {
+        return Out::Success({});
+    }
+
+    auto type = AcquireAssetType(texture);
+    if (!type) {
+        return Out::Failure(type.Error());
+    }
+
+    IrTextureKind kind = IrTextureKind::Texture2D;
+    return type.Value() && MaterialTextureKindOf(*type.Value(), kind)
+               ? Out::Success(Optional<IrTextureKind>(kind))
+               : Out::Success({});
+}
+
+Result<void> MaterialNodeAssets::MatchSampler(const MaterialNodeDefinition& definition,
+                                              Array<uint8>& properties) noexcept {
+    const MaterialAssetReferenceField* reference = FilledReference(&definition);
+    if (reference == nullptr || reference->role != MaterialAssetReferenceRole::Texture) {
+        return Result<void>::Success();
+    }
+
+    const auto texture = ReadNodeReference(definition, reference->field, properties.View());
+    if (!texture) {
+        return Result<void>::Failure(texture.Error());
+    }
+
+    return texture.Value().IsNull() ? Result<void>::Success()
+                                    : AdjustTexture(definition, texture.Value(), properties);
+}
+
+bool MaterialNodeAssets::HasSelectedTexture() noexcept {
+    Array<AssetId> selected(allocator_);
+    if (sources_.browsing == nullptr || !sources_.browsing->SelectedAssets(selected)) {
+        return false;
+    }
+
+    for (const AssetId asset : selected) {
+        const auto type = AcquireAssetType(asset);
+        if (type && type.Value() &&
+            (type.Value()->IsA(MaterialReferenceRoleType(MaterialAssetReferenceRole::Texture)) ||
+             type.Value()->IsA(
+                 MaterialReferenceRoleType(MaterialAssetReferenceRole::SparseVolumeTexture)))) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool MaterialNodeAssets::TakesTexture(Name type) const noexcept {
+    return TextureReference(sources_.catalog.Find(type)) != nullptr;
+}
+
+Result<bool> MaterialNodeAssets::UseSelectedTexture(Name type, Array<uint8>& properties) noexcept {
+    const MaterialNodeDefinition* definition = sources_.catalog.Find(type);
+    const MaterialAssetReferenceField* reference = TextureReference(definition);
+    if (reference == nullptr || sources_.browsing == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    Array<AssetId> selected(allocator_);
+    if (auto read = sources_.browsing->SelectedAssets(selected); !read) {
+        return Result<bool>::Failure(read.Error());
+    }
+
+    for (const AssetId asset : selected) {
+        StringView typeName;
+        const auto fits = Fits(*definition, *reference, asset, typeName);
+        if (!fits) {
+            return Result<bool>::Failure(fits.Error());
+        }
+
+        if (fits.Value()) {
+            const Result<void> filled =
+                FillAsset(*definition, *reference, asset, typeName, properties);
+            return filled ? Result<bool>::Success(true) : Result<bool>::Failure(filled.Error());
+        }
+    }
+
+    return Result<bool>::Success(false);
 }
 
 Result<void> MaterialNodeAssets::AdjustFunction(const MaterialNodeDefinition& definition,

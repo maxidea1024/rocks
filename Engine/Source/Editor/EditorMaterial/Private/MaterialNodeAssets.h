@@ -17,6 +17,12 @@
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 #include <Object/AssetId.h>
 
+namespace rocks::material {
+
+enum class IrTextureKind : uint8;
+
+} // namespace rocks::material
+
 namespace rocks::nodegraph {
 
 class GraphReadView;
@@ -97,6 +103,27 @@ public:
     Result<void> CollectSamplerFixes(const nodegraph::GraphReadView& view,
                                      Array<SamplerFix>& out) noexcept;
 
+    // 색인이 아는 texture의 모양이다. 비었거나 색인에 없거나 텍스처가 아니면 비어 있다. 오류: 할당
+    // 실패.
+    Result<Optional<material::IrTextureKind>> TextureKind(AssetId texture) noexcept;
+
+    // properties에 담긴 텍스처에 맞춰 samplerType을 바꾼다(노드 종류를 바꾼 뒤 — UE
+    // AutoSetSampleType). 텍스처가 없거나 읽지 못하면 그대로다(읽지 못한 까닭은 Warning). 오류:
+    // 속성 Record 오류, 할당 실패.
+    Result<void> MatchSampler(const material::MaterialNodeDefinition& definition,
+                              Array<uint8>& properties) noexcept;
+
+    // Asset Browser에서 고른 것 가운데 텍스처나 Sparse Volume Texture가 있는지다.
+    bool HasSelectedTexture() noexcept;
+
+    // 종류가 type인 노드가 텍스처나 Sparse Volume Texture를 담는지다.
+    bool TakesTexture(Name type) const noexcept;
+
+    // 고른 에셋 가운데 type 노드가 받는 첫 텍스처를 properties에 넣고 샘플러 종류를 맞춘다(UE
+    // OnUseCurrentTexture). 받는 것이 없으면 거짓이고 그대로다. 오류: 고른 에셋이나 텍스처를 읽지
+    // 못함, 할당 실패.
+    Result<bool> UseSelectedTexture(Name type, Array<uint8>& properties) noexcept;
+
     // properties의 에셋 참조 field가 가리키는 에셋이다(없으면 빈 id). 오류: 필드가 없거나 참조가
     // 아님, Record 오류.
     static Result<AssetId> ReadReference(nodegraph::NodePropertyReader& properties,
@@ -111,6 +138,11 @@ private:
     // null).
     static const material::MaterialAssetReferenceField*
     FilledReference(const material::MaterialNodeDefinition* definition) noexcept;
+    // definition이 선언한 첫 텍스처나 Sparse Volume Texture 참조다(없으면 null).
+    static const material::MaterialAssetReferenceField*
+    TextureReference(const material::MaterialNodeDefinition* definition) noexcept;
+    // 색인이 아는 asset의 타입이다. 없거나 id가 겹치거나 모르는 타입이면 비어 있다.
+    Result<Optional<TypeLease>> AcquireAssetType(AssetId asset) noexcept;
     // asset이 definition의 reference에 맞는지다. 맞으면 typeName이 에셋 타입의 도구 이름이다(형식
     // 등록이 사는 동안).
     Result<bool> Fits(const material::MaterialNodeDefinition& definition,
