@@ -684,7 +684,7 @@ int Run(launch::ApplicationContext& context) noexcept {
             return fieldChecked;
         }
 
-        const int checked = VerifyWidgetSurfaces(allocator, renderer, lane);
+        const int checked = VerifyWidgetSurfaces(allocator, renderer);
         if (checked != 0 || surfaceTest) {
             return checked;
         }

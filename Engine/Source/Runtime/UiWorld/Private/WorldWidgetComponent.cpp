@@ -536,16 +536,6 @@ void WorldWidgetComponent::OnDestroy(EndPlayReason reason) noexcept {
     MeshComponent::OnDestroy(reason);
 }
 
-void WorldWidgetComponent::PlaneCorners(Vec3d& topLeft, Vec3d& topRight,
-                                        Vec3d& bottomLeft) const noexcept {
-    const Mat4d transform = WorldMatrix();
-    const Vec2 size = currentDrawSize_;
-    const double y = double(pivot_.x) * size.x, z = double(pivot_.y) * size.y;
-    topLeft = transform.TransformPoint({0, y, z});
-    topRight = transform.TransformPoint({0, y - size.x, z});
-    bottomLeft = transform.TransformPoint({0, y, z - size.y});
-}
-
 Result<Vec2> WorldWidgetComponent::RayToLocal(Vec3d origin, Vec3d direction,
                                               double* distance) const noexcept {
     if (!origin.IsFinite() || !direction.IsFinite()) {

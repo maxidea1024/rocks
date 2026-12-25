@@ -1046,23 +1046,6 @@ UiTextureId WorldWidgetSubsystem::Resource(ObjectHandle component) const noexcep
                                                                 : UiTextureId{};
 }
 
-Result<WorldWidgetClipPlane>
-WorldWidgetSubsystem::Project(ObjectHandle component, const Mat4d& viewProjection) const noexcept {
-    const Entry* entry = FindEntry(component);
-    if (entry == nullptr || !entry->presenter || !entry->drawn) {
-        return Result<WorldWidgetClipPlane>::Failure(ErrorCode::NotReady);
-    }
-
-    const auto access = world_->Access();
-    ObjectAccessScope scope(access);
-    auto borrowed = world_->Objects().Resolve<WorldWidgetComponent>(access, component);
-    if (!borrowed) {
-        return Result<WorldWidgetClipPlane>::Failure(borrowed.Error());
-    }
-
-    return entry->presenter->Project(*borrowed.Value().Get().Value(), viewProjection);
-}
-
 const UiFrameStatistics* WorldWidgetSubsystem::Statistics(ObjectHandle component) const noexcept {
     const Entry* entry = FindEntry(component);
     return entry != nullptr && entry->presenter ? &entry->presenter->Statistics() : nullptr;

@@ -101,11 +101,9 @@ public:
     // 이 World를 더 그리지 않는다.
     void ReleaseElements() noexcept;
 
-    // component의 보관 타깃과 그 평면의 clip 좌표다(장면 pass가 합성한다). 아직 그리지 않았거나
-    // 위젯이 바뀐 뒤 다시 그리지 않았거나 화면 공간이면 빈 id·NotReady다.
+    // component의 보관 타깃이다. 아직 그리지 않았거나 위젯이 바뀐 뒤 다시 그리지 않았거나 화면
+    // 공간이면 빈 id다.
     UiTextureId Resource(ObjectHandle component) const noexcept;
-    Result<WorldWidgetClipPlane> Project(ObjectHandle component,
-                                         const Mat4d& viewProjection) const noexcept;
     // component의 마지막 프레임 통계다. 그린 적이 없으면 null이다.
     const UiFrameStatistics* Statistics(ObjectHandle component) const noexcept;
 

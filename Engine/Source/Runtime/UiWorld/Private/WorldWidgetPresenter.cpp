@@ -118,18 +118,4 @@ void WorldWidgetPresenter::SkipFrame() noexcept {
     statistics_.PublishIdle();
 }
 
-Result<WorldWidgetClipPlane>
-WorldWidgetPresenter::Project(const WorldWidgetComponent& component,
-                              const Mat4d& viewProjection) const noexcept {
-    const auto root = component.WindowRoot();
-    if (!component.IsWidgetActive() || component.IsScreenSpace() || !root || surface_.IsNull() ||
-        root_.Lock().Get() != root.Get() || size_ != component.CurrentDrawSize()) {
-        return Result<WorldWidgetClipPlane>::Failure(ErrorCode::NotReady);
-    }
-
-    Vec3d tl, tr, bl;
-    component.PlaneCorners(tl, tr, bl);
-    return WorldWidgetClipPlane::Project(tl, tr, bl, viewProjection);
-}
-
 } // namespace rocks::ui
