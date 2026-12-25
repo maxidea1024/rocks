@@ -1,6 +1,7 @@
 #include "CookedAudioSceneTestSupport.h"
 
 #include <Audio/Decibels.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <AudioAssets/BusDynamicsPreset.generated.h>
 #include <AudioAssets/BusDynamicsPreset.h>
