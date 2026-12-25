@@ -22,14 +22,14 @@ out.AddRunAt(312.0f, "0.82", Color::Yellow());   // 표의 다음 칸
 - `AddRunAt(x, …)`은 줄의 왼쪽에서 x 픽셀에 놓는다. 앞 조각이 이미 그 자리를 넘었으면 앞 조각 뒤에 붙는다. 글이 겹치지 않는다.
 - `BeginLine` 없이 부른 `AddRun`은 새 줄을 시작한다.
 - 조각의 글에 줄바꿈이 있으면 줄을 나눈다. 나뉜 줄은 왼쪽 끝에서 시작하고 색을 잇는다.
-- 상한 4,096은 월드 글자와 줄, 조각을 합친 수다. 넘친 조각은 빠지고 `IsIncomplete()`가 참이다.
+- 상한 4,096은 월드 글자와 줄, 조각, 막대를 합친 수다. 줄과 그 첫 조각은 하나로 센다. 그래서 `AddLine`만 쓰는 쪽의 상한은 그대로다. 넘친 조각은 빠지고 `IsIncomplete()`가 참이다.
 
 ## 2.2 단
 
-`BeginColumn(x)`부터의 줄은 화면 왼쪽에서 x 픽셀인 단에 쌓인다. 첫 줄의 높이는 `BeginColumns()`를 부른 자리다. `EndColumns()`는 가장 긴 단의 아래로 돌아간다.
+`BeginColumn(x)`부터의 줄은 단 밖의 줄보다 x 픽셀 오른쪽에 쌓인다. 첫 줄의 높이는 첫 단을 시작하는 `BeginColumns(x)`를 부른 자리다. `EndColumns()`는 가장 긴 단의 아래로 돌아간다.
 
 ```cpp
-out.BeginColumns();
+out.BeginColumns(0.0f);
 …behavior tree 줄…
 out.BeginColumn(600.0f);
 …blackboard 줄…
@@ -42,20 +42,20 @@ out.EndColumns();
 
 ## 2.3 바탕
 
-- `SetLineBackground(color)`는 지금 줄의 바탕을 단의 폭만큼 칠한다. 표의 홀짝 줄과 고른 줄에 쓴다.
+- `SetLineBackground(color)`는 지금 줄의 바탕을 단의 폭만큼 칠한다. 단의 폭은 오른쪽 단까지이고, 없으면 화면 끝까지다. 표의 홀짝 줄과 고른 줄에 쓴다.
 - `AddLineBar(x, width, fraction, color)`는 지금 줄 아래에 2픽셀 막대를 그린다. 점수에 쓴다. 채우지 못한 몫은 어두운 회색이다.
 
 바탕은 글보다 먼저 그린다.
 
 ## 2.4 가운데 맞춘 월드 글자
 
-`AddLabelAbove(location, text, color)`는 투영한 자리의 바로 위에 글자를 가운데 맞춰 놓는다. 머리 위 이름에 쓴다. 폭은 셰이핑한 뒤에 안다. 그래서 화면 왼쪽으로 벗어났는지는 폭의 상한으로 거르고, 자리는 셰이핑한 뒤에 정한다.
+`AddLabel`의 마지막 인자 `DebugTextAnchor::BottomCenter`는 투영한 자리의 바로 위에 글자를 가운데 맞춰 놓는다. 머리 위 이름에 쓴다. 폭은 셰이핑한 뒤에 안다. 그래서 화면 왼쪽으로 벗어났는지는 폭의 상한으로 거르고, 자리는 셰이핑한 뒤에 정한다.
 
 여러 색의 월드 글자는 없다. 조각을 가진 것은 줄뿐이다.
 
 ## 2.5 플레이어
 
-`DebugDrawView`에 `player`(로컬 플레이어 번호)를 더한다. `ui::ShowDebugTexts`가 화면마다 채운다. 선을 싣는 쪽은 화면을 모르므로 `NoPlayer`다. 분할 화면에서 디버거는 자기를 켠 플레이어의 화면에만 글을 낸다. 선은 모든 화면에 보인다(UE와 같다).
+`DebugDrawView`에 `player`(로컬 플레이어 번호)를 더한다. `ui::ShowDebugTexts`가 화면마다 채운다. 선을 싣는 쪽은 화면을 모르므로 `DebugViewNoPlayer`다. 분할 화면에서 디버거는 자기를 켠 플레이어의 화면에만 글을 낸다. 선은 모든 화면에 보인다(UE와 같다).
 
 ## 2.6 다시 그리기
 

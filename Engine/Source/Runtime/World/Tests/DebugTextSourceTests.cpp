@@ -27,6 +27,17 @@ constexpr usize MaxCalls = 8;
 constexpr double FrameSeconds = 1.0 / 60.0;
 const Vec3d Somewhere(10.0, 20.0, 30.0);
 
+// line번째 줄의 run번째 조각이 그 글과 색이다.
+bool IsRun(const DebugTextBatch& batch, usize line, usize run, StringView text,
+           Color color) noexcept {
+    if (line >= batch.Lines().Size() || run >= batch.RunsOf(batch.Lines()[line]).Size()) {
+        return false;
+    }
+
+    const DebugTextRun& found = batch.RunsOf(batch.Lines()[line])[run];
+    return batch.TextOf(found) == text && found.color == color;
+}
+
 class SourceWarningCount final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
@@ -236,9 +247,8 @@ TEST(DebugTextBatch_KeepsTextsAndColors) {
     CHECK(batch.Labels()[0].location == Somewhere && batch.Labels()[0].color == Color::White());
     CHECK(batch.TextOf(batch.Labels()[1]) == "green\ntwo lines");
     CHECK(batch.Labels()[1].color == Color::Green());
-    CHECK(batch.TextOf(batch.Lines()[0]) == "title" && batch.Lines()[0].color == Color::Red());
-    CHECK(batch.TextOf(batch.Lines()[1]).IsEmpty());
-    CHECK(batch.TextOf(batch.Lines()[2]) == "last" && batch.Lines()[2].color == Color::White());
+    CHECK(IsRun(batch, 0, 0, "title", Color::Red()) && IsRun(batch, 2, 0, "last", Color::White()));
+    CHECK(batch.Lines()[0].runCount == 1 && batch.Lines()[1].runCount == 0);
 
     // 빈 글자와 유한하지 않은 자리는 넣지 않는다. 빠뜨린 것으로 세지도 않는다.
     batch.AddLabel(Somewhere, "");
@@ -254,6 +264,115 @@ TEST(DebugTextBatch_KeepsTextsAndColors) {
     batch.AddLabel(Somewhere, "again");
     REQUIRE(batch.Labels().Size() == 1);
     CHECK(batch.TextOf(batch.Labels()[0]) == "again");
+}
+
+// 한 줄에 색이 다른 조각을 잇고, 줄바꿈에서 줄을 나눈다.
+TEST(DebugTextBatch_KeepsRunsOfALine) {
+    SystemAllocator allocator;
+    DebugTextBatch batch(allocator);
+    batch.BeginLine();
+    batch.AddRun("State: ");
+    batch.AddRun("Running", Color::Yellow());
+    batch.AddRunAt(300.0f, "0.82", Color::Green());
+    // 빈 글, 잘못된 UTF-8, 쓸 수 없는 자리는 넣지 않는다.
+    batch.AddRun("");
+    batch.AddRun("bad \xFF");
+    batch.AddRunAt(-1.0f, "left");
+    batch.AddRunAt(platform::PlatformMath::QuietNaN<float>(), "nan");
+    REQUIRE(batch.Lines().Size() == 1 && batch.Lines()[0].runCount == 3);
+    CHECK(IsRun(batch, 0, 0, "State: ", Color::White()));
+    CHECK(IsRun(batch, 0, 1, "Running", Color::Yellow()));
+    CHECK(IsRun(batch, 0, 2, "0.82", Color::Green()));
+    const Span<const DebugTextRun> runs = batch.RunsOf(batch.Lines()[0]);
+    CHECK(runs[0].x == DebugTextRunFollows && runs[1].x == DebugTextRunFollows);
+    CHECK(runs[2].x == 300.0f);
+
+    // 줄을 시작하지 않은 조각과 AddLine 뒤의 조각은 새 줄이다.
+    batch.AddLine("whole");
+    batch.AddRun("one\n\ntwo", Color::Red());
+    batch.AddRun(" tail");
+    REQUIRE(batch.Lines().Size() == 5);
+    CHECK(IsRun(batch, 1, 0, "whole", Color::White()) && batch.Lines()[1].runCount == 1);
+    CHECK(IsRun(batch, 2, 0, "one", Color::Red()) && batch.Lines()[3].runCount == 0);
+    CHECK(IsRun(batch, 4, 0, "two", Color::Red()) && IsRun(batch, 4, 1, " tail", Color::White()));
+
+    // AddLine도 줄을 나눈다.
+    batch.Clear();
+    batch.AddLine("a\nb");
+    REQUIRE(batch.Lines().Size() == 2);
+    CHECK(IsRun(batch, 0, 0, "a", Color::White()) && IsRun(batch, 1, 0, "b", Color::White()));
+    CHECK(!batch.IsIncomplete());
+}
+
+// 바탕은 줄바꿈으로 나뉜 줄이 이어받고 다음 줄은 이어받지 않는다. 막대의 몫은 자른다.
+TEST(DebugTextBatch_KeepsBackgroundsAndBars) {
+    constexpr Color Shade(0, 0, 0, 100);
+    SystemAllocator allocator;
+    DebugTextBatch batch(allocator);
+    batch.BeginLine();
+    batch.SetLineBackground(Shade);
+    batch.AddRun("a\nb");
+    batch.AddLineBar(10.0f, 50.0f, 2.0f, Color::Yellow());
+    batch.AddLineBar(0.0f, 0.0f, 0.5f, Color::Yellow());
+    batch.AddLineBar(0.0f, 5.0f, platform::PlatformMath::QuietNaN<float>(), Color::Yellow());
+    batch.BeginLine();
+    batch.AddLineBar(0.0f, 5.0f, -1.0f, Color::Red());
+    REQUIRE(batch.Lines().Size() == 3);
+    CHECK(batch.Lines()[0].background == Shade && batch.Lines()[1].background == Shade);
+    CHECK(batch.Lines()[2].background.a == 0);
+    CHECK(batch.Lines()[0].barCount == 0);
+    REQUIRE(batch.BarsOf(batch.Lines()[1]).Size() == 1);
+    REQUIRE(batch.BarsOf(batch.Lines()[2]).Size() == 1);
+    const DebugTextBar& full = batch.BarsOf(batch.Lines()[1])[0];
+    CHECK(full.x == 10.0f && full.width == 50.0f && full.fraction == 1.0f);
+    CHECK(batch.BarsOf(batch.Lines()[2])[0].fraction == 0.0f);
+}
+
+// 줄은 지금 단에 든다. 다시 시작한 단은 다른 묶음이다.
+TEST(DebugTextBatch_KeepsColumns) {
+    SystemAllocator allocator;
+    DebugTextBatch batch(allocator);
+    batch.AddLine("before");
+    batch.BeginColumns(0.0f);
+    batch.AddLine("left");
+    batch.BeginLine();
+    batch.BeginColumn(600.0f);
+    // 단을 옮기면 앞줄에 이어지지 않는다.
+    batch.AddRun("right");
+    batch.EndColumns();
+    batch.AddRun("after");
+    batch.BeginColumn(-5.0f);
+    batch.AddLine("again");
+    batch.BeginColumns(20.0f);
+    batch.AddLine("other");
+    REQUIRE(batch.Lines().Size() == 7 && batch.Columns().Size() == 4);
+    const Span<const DebugTextLine> lines = batch.Lines();
+    CHECK(lines[0].column == DebugTextNoColumn && lines[4].column == DebugTextNoColumn);
+    CHECK(lines[1].column == 0 && lines[2].column == 0 && lines[3].column == 1);
+    CHECK(lines[5].column == 2 && lines[6].column == 3);
+    const Span<const DebugTextColumn> columns = batch.Columns();
+    CHECK(columns[0].x == 0.0f && columns[1].x == 600.0f && columns[2].x == 0.0f);
+    CHECK(columns[0].group == columns[1].group && columns[1].group != columns[2].group);
+    CHECK(columns[2].group != columns[3].group);
+}
+
+// 줄 중간에서 상한을 넘으면 뒤의 조각이 빠지고, 버린 줄의 조각이 앞줄에 붙지 않는다.
+TEST(DebugTextBatch_LimitCountsRuns) {
+    SystemAllocator allocator;
+    DebugTextBatch batch(allocator);
+    batch.BeginLine();
+    for (usize index = 0; index < DebugTextBatchMaxItems; ++index) {
+        batch.AddRun("r");
+    }
+
+    CHECK(batch.IsFull() && !batch.IsIncomplete());
+    batch.AddRun("dropped");
+    CHECK(batch.IsIncomplete() && batch.Lines()[0].runCount == DebugTextBatchMaxItems);
+    batch.BeginLine();
+    batch.AddRun("dropped");
+    batch.SetLineBackground(Color::Red());
+    CHECK(batch.Lines().Size() == 1 && batch.Lines()[0].background.a == 0);
+    CHECK(batch.Lines()[0].runCount == DebugTextBatchMaxItems);
 }
 
 // 글자와 줄을 합친 상한이다.
@@ -286,12 +405,14 @@ TEST(DebugTextBatch_AllocationFailureKeepsEarlierItems) {
         batch.AddLabel(Somewhere, "label");
         batch.AddLine("line");
         failing.DisableFailure();
-        const usize kept = batch.Labels().Size() + batch.Lines().Size();
+        // 조각을 넣지 못한 줄은 빈 줄로 남는다.
+        const bool hasRun = !batch.Lines().IsEmpty() && batch.Lines()[0].runCount == 1;
+        const usize kept = batch.Labels().Size() + (hasRun ? 1 : 0);
         CHECK(batch.IsIncomplete() == (kept < 2));
         failures += batch.IsIncomplete() ? 1u : 0u;
         batch.AddLine("after");
         REQUIRE(!batch.Lines().IsEmpty());
-        CHECK(batch.TextOf(batch.Lines()[batch.Lines().Size() - 1]) == "after");
+        CHECK(IsRun(batch, batch.Lines().Size() - 1, 0, "after", Color::White()));
         if (!batch.Labels().IsEmpty()) {
             CHECK(batch.TextOf(batch.Labels()[0]) == "label");
         }

@@ -362,6 +362,138 @@ TEST(DebugTextLayer_OverflowingLinesSettle) {
     CHECK(shown > 0 && calls == shown + 1);
 }
 
+// 조각은 앞 조각 뒤에 붙는다. 정한 자리를 앞 조각이 넘었으면 그 뒤로 밀린다.
+TEST(DebugTextLayer_PlacesRunsInALine) {
+    LayerBench bench;
+    bench.batch.AddRun("ab");
+    bench.batch.AddRun("cd", Color::Yellow());
+    bench.batch.AddRunAt(60.0f, "e");
+    bench.batch.AddRunAt(5.0f, "f");
+    REQUIRE(bench.Show());
+    REQUIRE(bench.Shows({"ab", "cd", "e", "f"}));
+    constexpr float Advance = NormalFontSize * 0.5f;
+    CHECK(bench.PositionOf(0) == Vec2(10.0f, 70.0f));
+    CHECK(bench.PositionOf(1) == Vec2(10.0f + Advance * 2.0f, 70.0f));
+    CHECK(bench.PositionOf(2) == Vec2(70.0f, 70.0f));
+    CHECK(bench.PositionOf(3) == Vec2(70.0f + Advance, 70.0f));
+    CHECK(bench.layer.Items()[1].color == LinearColor::FromSRGB(Color::Yellow()));
+
+    // 값만 바뀌면 그 조각만 다시 셰이핑한다.
+    const uint32 calls = bench.shaper->calls;
+    bench.batch.Clear();
+    bench.batch.AddRun("ab");
+    bench.batch.AddRun("xy", Color::Yellow());
+    REQUIRE(bench.Show());
+    CHECK(bench.Shows({"ab", "xy"}) && bench.shaper->calls == calls + 1);
+
+    // 셰이핑하지 못한 조각은 폭이 없다.
+    bench.batch.Clear();
+    bench.batch.AddRun("refused");
+    bench.batch.AddRun("ab");
+    CHECK(bench.Show().Error() == ErrorCode::Unsupported);
+    REQUIRE(bench.Shows({"ab"}));
+    CHECK(bench.PositionOf(0) == Vec2(10.0f, 70.0f));
+}
+
+// 단은 같은 높이에서 시작하고, 끝낸 뒤의 줄은 가장 긴 단의 아래다.
+TEST(DebugTextLayer_StacksColumns) {
+    LayerBench bench;
+    bench.view.rectSize.y = 400.0f;
+    bench.batch.AddLine("top");
+    bench.batch.BeginColumns(0.0f);
+    bench.batch.AddLine("a");
+    bench.batch.AddLine("b");
+    bench.batch.AddLine("c");
+    bench.batch.BeginColumn(100.0f);
+    bench.batch.AddLine("d");
+    bench.batch.EndColumns();
+    bench.batch.AddLine("end");
+    REQUIRE(bench.Show());
+    REQUIRE(bench.Shows({"top", "a", "b", "c", "d", "end"}));
+    CHECK(bench.PositionOf(1) == Vec2(10.0f, 70.0f + NormalLineHeight));
+    CHECK(bench.PositionOf(3) == Vec2(10.0f, 70.0f + NormalLineHeight * 3.0f));
+    CHECK(bench.PositionOf(4) == Vec2(110.0f, 70.0f + NormalLineHeight));
+    CHECK(bench.PositionOf(5) == Vec2(10.0f, 70.0f + NormalLineHeight * 4.0f));
+}
+
+// 단에서 화면 아래로 넘친 줄은 화면 절반만큼 오른쪽으로 이어지고, 오른쪽 끝을 넘으면 빠진다.
+TEST(DebugTextLayer_ContinuesTallColumnsOnTheRight) {
+    LayerBench bench;
+    // 70에서 시작하는 줄 둘이 들어간다.
+    bench.view.rectSize.y = 70.0f + NormalLineHeight * 2.0f;
+    bench.batch.BeginColumns(0.0f);
+    for (const char* text : {"a", "b", "c", "d", "e", "f"}) {
+        bench.batch.AddLine(text);
+    }
+
+    bench.batch.EndColumns();
+    bench.batch.AddLine("below");
+    REQUIRE(bench.Show());
+    REQUIRE(bench.Shows({"a", "b", "c", "d"}));
+    CHECK(bench.PositionOf(2) == Vec2(10.0f + ViewWidth * 0.5f, 70.0f));
+    CHECK(bench.PositionOf(3) == Vec2(10.0f + ViewWidth * 0.5f, 70.0f + NormalLineHeight));
+}
+
+// 바탕은 단의 폭만큼, 막대는 줄 아래에 글자보다 먼저 칠한다.
+TEST(DebugTextLayer_PaintsBackgroundsAndBars) {
+    constexpr Color Shade(0, 0, 0, 100);
+    LayerBench bench;
+    bench.batch.BeginColumns(0.0f);
+    bench.batch.BeginLine();
+    bench.batch.SetLineBackground(Shade);
+    bench.batch.AddRun("a");
+    bench.batch.BeginColumn(100.0f);
+    bench.batch.BeginLine();
+    bench.batch.SetLineBackground(Shade);
+    bench.batch.AddLineBar(20.0f, 40.0f, 0.25f, Color::Yellow());
+    REQUIRE(bench.Show());
+    const Span<const DebugTextLayer::Fill> fills = bench.layer.Fills();
+    REQUIRE(fills.Size() == 4);
+    CHECK(fills[0].position == Vec2(10.0f, 70.0f) && fills[0].size == Vec2(100.0f, 14.0f));
+    CHECK(fills[1].position == Vec2(110.0f, 70.0f) && fills[1].size == Vec2(90.0f, 14.0f));
+    CHECK(fills[2].position == Vec2(130.0f, 82.0f) && fills[2].size == Vec2(10.0f, 2.0f));
+    CHECK(fills[3].position == Vec2(140.0f, 82.0f) && fills[3].size == Vec2(30.0f, 2.0f));
+    CHECK(fills[0].color == LinearColor::FromSRGB(Shade));
+    CHECK(fills[2].color == LinearColor::FromSRGB(Color::Yellow()));
+
+    REQUIRE(bench.layer.Arrange(Geometry::Root(Vec2(ViewWidth, ViewHeight), {})));
+    PaintList list(bench.system);
+    REQUIRE(bench.layer.OnPaint(list, 0));
+    REQUIRE(list.Boxes().Size() == 5);
+    CHECK(list.Boxes()[0].geometry.size == Vec2(100.0f, 14.0f));
+    CHECK(list.Boxes()[4].geometry.size == Vec2(NormalFontSize * 0.5f, NormalFontSize));
+
+    // 색만 바뀌어도 다시 그린다. 그대로면 그리지 않는다.
+    const uint64 painted = bench.layer.SubtreePaintRevision();
+    REQUIRE(bench.Show());
+    CHECK(bench.layer.SubtreePaintRevision() == painted);
+    bench.batch.SetLineBackground(Color::Red());
+    REQUIRE(bench.Show());
+    CHECK(bench.layer.SubtreePaintRevision() != painted);
+
+    // 글자 없는 바탕도 그리고, 비우면 사라진다.
+    bench.batch.Clear();
+    bench.batch.SetLineBackground(Shade);
+    REQUIRE(bench.Show());
+    CHECK(bench.layer.Items().IsEmpty() && bench.layer.Fills().Size() == 1);
+    bench.layer.Clear();
+    CHECK(bench.layer.Fills().IsEmpty());
+}
+
+// 자리 바로 위에 가운데 맞춘다. 가운데가 화면 밖이어도 글자가 걸칠 수 있으면 남는다.
+TEST(DebugTextLayer_CentersLabelsAbove) {
+    constexpr DebugTextAnchor Above = DebugTextAnchor::BottomCenter;
+    LayerBench bench;
+    bench.batch.AddLabel(At(0.0, 0.0), "abcd", Color::White(), Above);
+    bench.batch.AddLabel(At(101.0, 0.0), "right", Color::White(), Above);
+    bench.batch.AddLabel(At(0.0, 50.0), "top edge", Color::White(), Above);
+    bench.batch.AddLabel(At(0.0, 100000.0), "far up", Color::White(), Above);
+    REQUIRE(bench.Show());
+    REQUIRE(bench.Shows({"abcd", "right"}));
+    CHECK(bench.PositionOf(0) ==
+          Vec2(100.0f - NormalFontSize * 0.5f * 2.0f, 50.0f - NormalLineHeight));
+}
+
 // 월드 글자는 목록, 공급자 순이고 줄이 맨 뒤다. 공급자 목록을 비워도 이미 옮긴 글은 남는다.
 TEST(DebugTextLayer_CopiesTheBatch) {
     LayerBench bench;
@@ -458,6 +590,7 @@ TEST(DebugTextLayer_RecoversFromAllocationFailure) {
         bench.Add(At(1.0, 0.0), "b").drawShadow = true;
         bench.batch.AddLine("");
         bench.batch.AddLine("line");
+        bench.batch.SetLineBackground(Color::Red());
         failing.FailOnAttempt(attempt);
         const auto shown = bench.Show();
         failing.DisableFailure();
@@ -468,7 +601,7 @@ TEST(DebugTextLayer_RecoversFromAllocationFailure) {
             REQUIRE(bench.Show());
         }
 
-        CHECK(bench.Shows({"a", "b", "line"}));
+        CHECK(bench.Shows({"a", "b", "line"}) && bench.layer.Fills().Size() == 1);
     }
 
     CHECK(failures > 0 && finished);
