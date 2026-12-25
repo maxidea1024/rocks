@@ -1239,8 +1239,11 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
         // 그 Transaction의 주인 값이 되돌아가 region에 쓸 것이 없다.
         propagation_.ClearTransaction(event.id);
         sockets_.ClearTransaction(event.id);
-        patchBindings_.ForgetWaiting();
     }
+
+    // 붙일 패치는 닫히기 직전(OnTransactionClosing)에만 붙인다. 그 뒤에 남은 것은 뒤이은
+    // Transaction의 것이 아니다.
+    patchBindings_.ForgetWaiting();
 
     if (!event.revived.IsEmpty()) {
         ReserveRevived(event.revived);

@@ -109,6 +109,8 @@ Text TerrainAutoFillPartialText() noexcept;
 
 // count개의 패치가 edit layer에 붙지 않았다(15.11절).
 Text TerrainUnassignedPatchesText(usize count) noexcept;
+// 붙이려고 했지만 count개가 붙지 않았다.
+Text TerrainUnfixedPatchesText(usize count) noexcept;
 // 붙지 않은 패치를 붙이는 단추의 글과 툴팁이다.
 Text TerrainFixPatchesText() noexcept;
 Text TerrainFixPatchesToolTip() noexcept;

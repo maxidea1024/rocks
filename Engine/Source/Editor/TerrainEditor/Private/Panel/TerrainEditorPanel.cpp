@@ -537,7 +537,7 @@ Result<void> TerrainEditorPanel::RefreshNotice() noexcept {
         return notice_->SetMessage(TerrainEditBlockText(block));
     }
 
-    return unassigned != 0 ? patchNotice_->SetMessage(TerrainUnassignedPatchesText(unassigned))
+    return unassigned != 0 ? patchNotice_->SetMessage(mode_->UnassignedPatchesText())
                            : Result<void>::Success();
 }
 

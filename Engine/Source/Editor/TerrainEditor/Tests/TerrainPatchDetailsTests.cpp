@@ -460,18 +460,31 @@ TEST(TerrainPatchDetails_Buttons) {
     CHECK(scene.Level().UndoCount() == undo + 1);
     CHECK(!TerrainPatchActionMessage(TerrainPatchAction::SnapToTerrain, {.applied = 1}).IsValid());
 
+    // 이 지형에는 칠 layer가 없어 담을 weight도 없다.
+    outcome = RunTerrainPatchAction(world, scene.Level(), paint,
+                                    TerrainPatchAction::ReinitializeWeights, {patches, 1});
+    CHECK(outcome.applied == 0 && outcome.refused == 1);
+    CHECK(outcome.firstRefusal == TerrainTexturePatchRefusal::NothingToStore);
+    CHECK(PanelShowsAs(TerrainPatchActionMessage(TerrainPatchAction::ReinitializeWeights, outcome),
+                       "Reinitialize Weights did not change the patch. The terrain has no paint "
+                       "layer whose weight patch uses internal data."));
+    CHECK(scene.Level().UndoCount() == undo + 1);
+
     // 없는 패치는 실패다. 앞에 한 것도 되돌린다.
-    const usize before = scene.Level().UndoCount();
+    REQUIRE(scene.Level().Undo() && scene.Settle());
+    REQUIRE(sourceOf(patches[0]) == TerrainPatchSourceKind::None);
     const ObjectHandle broken[] = {patches[0], ObjectHandle{}};
     outcome = RunTerrainPatchAction(world, scene.Level(), paint,
-                                    TerrainPatchAction::ReinitializeWeights, broken);
-    CHECK(outcome.failure != ErrorCode::None && outcome.applied == 0);
-    CHECK(PanelShowsAs(TerrainPatchActionMessage(TerrainPatchAction::ReinitializeWeights, outcome),
-                       "Reinitialize Weights failed. The patches were not changed."));
-    CHECK(scene.Level().UndoCount() == before);
-    CHECK(world.With<TerrainTexturePatch>(patches[0], [](TerrainTexturePatch& value) noexcept {
-        CHECK(value.WeightPatches().IsEmpty());
-    }));
+                                    TerrainPatchAction::ReinitializeHeight, broken);
+    CHECK(outcome.failure != ErrorCode::None && outcome.applied == 0 && !outcome.isPartlyChanged);
+    CHECK(PanelShowsAs(TerrainPatchActionMessage(TerrainPatchAction::ReinitializeHeight, outcome),
+                       "Reinitialize Height failed. The patches were not changed."));
+    CHECK(scene.Level().UndoCount() == undo);
+    CHECK(sourceOf(patches[0]) == TerrainPatchSourceKind::None);
+    outcome.isPartlyChanged = true;
+    CHECK(PanelShowsAs(TerrainPatchActionMessage(TerrainPatchAction::ReinitializeHeight, outcome),
+                       "Reinitialize Height failed and could not be undone. Some patches may have "
+                       "changed."));
 }
 
 // 붙지 않은 패치가 있으면 모드의 패널이 수와 단추를 보인다. 단추는 undo 하나로 모두 붙인다.
@@ -494,8 +507,25 @@ TEST(TerrainPatchDetails_PanelNotice) {
     scene.modes.RequestUpdate();
     isShown();
     CHECK(scene.Bindings().UnassignedCount() == 2);
+    CHECK(scene.panel->PatchNotice()->Message() ==
+          StringView("2 terrain patches are not assigned to an edit layer. They do not change the "
+                     "terrain."));
 
+    // 다른 Transaction이 열린 동안에는 붙이지 못한다. 알림이 그것을 말한다.
     const usize undo = scene.Level().UndoCount();
+    {
+        TransactionScope scope(scene.Level(), "Other");
+        REQUIRE(scope.IsOpen());
+        PressElement(*scene.panel->FixPatchesButton());
+        REQUIRE(scope.Cancel());
+    }
+
+    isShown();
+    CHECK(scene.Bindings().UnassignedCount() == 2 && scene.Level().UndoCount() == undo);
+    CHECK(scene.panel->PatchNotice()->Message() ==
+          StringView("2 terrain patches could not be assigned to an edit layer. The Output Log has "
+                     "the details."));
+
     PressElement(*scene.panel->FixPatchesButton());
     isShown();
     CHECK(scene.Bindings().UnassignedCount() == 0);

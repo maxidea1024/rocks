@@ -1,3 +1,4 @@
+#include "../Private/Editors/ReferenceValueEditor.h"
 #include "InspectorTestFixture.h"
 
 #include <Base/Compiler.h>
@@ -62,6 +63,33 @@ constexpr Guid LostId{0x0123456789abcdefull, 0xfedcba9876543210ull};
 constexpr usize ComboChild = 0;
 constexpr usize UseChild = 1;
 constexpr usize BrowseChild = 2;
+
+// 후보를 늘 읽지 못하는 참조 칸이다. 읽은 횟수를 센다.
+struct BrokenReferenceTraits {
+    using Choice = InspectorObjectChoice;
+    using Key = ObjectHandle;
+    static constexpr StringView ListVerb = "list the choices of";
+
+    static Result<void> List(const editor::FieldHandle&, Array<Choice>&) noexcept {
+        ++lists;
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    static StringView NameOf(const Choice&) noexcept {
+        return {};
+    }
+
+    static Key KeyOf(const Choice&) noexcept {
+        return {};
+    }
+
+    static editor::ReferenceCurrent<Key> Read(const editor::FieldHandle&) noexcept {
+        return current;
+    }
+
+    static inline usize lists = 0;
+    static inline editor::ReferenceCurrent<Key> current;
+};
 
 // Actor 셋에 probe 하나씩이다: "Door"와 "Plain"은 엔티티 참조 probe, "Other"는 다른 Component.
 struct EntityRefScene {
@@ -401,6 +429,24 @@ TEST(InspectorEntityRef_GuidOptions) {
     box = combo();
     REQUIRE(box != nullptr && box->Combo() != nullptr && box->OptionCount() == 4u);
     CHECK(box->OptionAt(1) == StringView("Lost") && box->Combo()->SelectedIndex() == 1);
+}
+
+// 후보를 읽지 못하면 값이 바뀔 때까지 다시 읽지 않는다. 행은 갱신마다 값을 맞추므로 같은 경고가
+// 되풀이되면 안 된다.
+TEST(InspectorEntityRef_FailedListIsNotRepeated) {
+    using Traits = BrokenReferenceTraits;
+    SystemAllocator allocator;
+    editor::ReferenceEdit<Traits> edit(allocator);
+    Traits::lists = 0;
+    Traits::current = {.same = true, .pickable = true, .isMissing = true};
+    bool relisted = false;
+    CHECK(edit.CurrentIndex(relisted) == -1 && relisted);
+    CHECK(edit.CurrentIndex(relisted) == -1 && !relisted);
+    CHECK(Traits::lists == 1);
+    Traits::current = {.same = true, .pickable = true, .key = ObjectHandle{1, 3, 1}};
+    CHECK(edit.CurrentIndex(relisted) == -1 && relisted);
+    CHECK(edit.CurrentIndex(relisted) == -1 && !relisted);
+    CHECK(Traits::lists == 2);
 }
 
 } // namespace inspector_entity_ref_tests_file

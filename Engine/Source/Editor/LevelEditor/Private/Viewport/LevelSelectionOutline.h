@@ -79,7 +79,7 @@ private:
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
 
     void Mark(ObjectHandle component, EditorSelectionMark mark) noexcept;
-    // 선택된 actor의 primitive 컴포넌트를 out에 모은다(실패는 Warning 뒤 거짓).
+    // 선택된 actor에서 표시를 받을 컴포넌트를 out에 모은다(실패는 Warning 뒤 거짓).
     bool CollectDesired(Array<LevelSelectionMark>& out) noexcept;
 
     World* world_ = nullptr;

@@ -18,6 +18,8 @@ struct TerrainPatchActionOutcome {
     TerrainTexturePatchRefusal firstRefusal = TerrainTexturePatchRefusal::None;
     // None이 아니면 실패해 모두 되돌렸다. 까닭은 로그에 있다.
     ErrorCode failure = ErrorCode::None;
+    // 실패했는데 되돌리지도 못했다. 일부 패치가 바뀐 채일 수 있다.
+    bool isPartlyChanged = false;
 };
 
 } // namespace rocks

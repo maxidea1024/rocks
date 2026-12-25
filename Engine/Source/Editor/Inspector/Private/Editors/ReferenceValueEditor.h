@@ -2,6 +2,7 @@
 
 #include "ValueEditorSupport.h"
 
+#include <Core/Optional.h>
 #include <Meta/EditorMetadata.h>
 #include <ToolElements/Controls/SearchableComboBox.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
@@ -74,6 +75,9 @@ struct ReferenceEdit {
     // "Not Loaded" 항목이 있는지다(맨 뒤 — 지금 값이 풀리지 않을 때만).
     bool showsMissing = false;
     WeakPtr<ui::SearchableComboBox> combo;
+    // 후보를 읽지 못한 값이다. 값이 바뀌거나 메뉴를 펼칠 때까지 다시 읽지 않는다(행은 갱신마다 값을
+    // 맞추므로 같은 경고가 되풀이된다).
+    Optional<Current> failed;
 
     // 후보를 다시 읽어 선택지를 짓는다(실패하면 빈 후보 — 오류). isMissing이면 "Not Loaded" 항목을
     // 더한다.
@@ -142,17 +146,21 @@ struct ReferenceEdit {
         int32 index = IndexOf(value);
         const bool isUnlisted =
             index < 0 && value.same && value.pickable && (!value.key.IsNull() || value.isMissing);
-        if (isUnlisted || showsMissing != value.isMissing) {
+        const bool hasFailed =
+            failed && failed->isMissing == value.isMissing && failed->key == value.key;
+        if (!hasFailed && (isUnlisted || showsMissing != value.isMissing)) {
             relisted = true;
-            WarnList(value.isMissing);
+            WarnList(value);
             index = IndexOf(value);
         }
 
         return index;
     }
 
-    void WarnList(bool isMissing) noexcept {
-        if (auto listed = List(isMissing); !listed) {
+    void WarnList(const Current& value) noexcept {
+        failed = {};
+        if (auto listed = List(value.isMissing); !listed) {
+            failed = value;
             WarnHandleError(handle, Traits::ListVerb, listed.Error());
         }
     }
@@ -165,7 +173,7 @@ struct ReferenceEdit {
         }
 
         const Current value = Read();
-        WarnList(value.isMissing);
+        WarnList(value);
         if (auto set = shown->SetOptions(views.View(), IndexOf(value)); !set) {
             WarnHandleError(handle, Traits::ShowVerb, set.Error());
         }

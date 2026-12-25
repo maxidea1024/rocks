@@ -117,7 +117,18 @@ void TerrainEditorPatchBindings::BindWaiting() noexcept {
             patch, [&isWaiting](TerrainPatchComponent& component) noexcept {
                 isWaiting = !component.TerrainRef().IsNull() && component.EditLayer() == Guid{};
             });
-        if (!isWaiting) {
+        // 지형이 풀리지 않으면(로드되지 않은 레벨) 다른 지형에 붙이지 않는다.
+        auto terrain = isWaiting ? TerrainPatchBinding::FindTerrain(world_, patch)
+                                 : Result<ObjectHandle>::Success(ObjectHandle{});
+        if (!terrain) {
+            Log::Warning(LogTerrainEditor,
+                         "The terrain of the terrain patch of actor '{Actor}' could not be read: "
+                         "{Error}",
+                         PatchActorName(world_, patch).View(), ErrorCodeName(terrain.Error()));
+            continue;
+        }
+
+        if (terrain.Value().IsNull()) {
             continue;
         }
 

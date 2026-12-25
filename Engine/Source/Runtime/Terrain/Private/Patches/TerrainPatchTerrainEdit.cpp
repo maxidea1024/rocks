@@ -93,13 +93,18 @@ Result<void> TerrainPatchComponent::CollectEditCompanions(EditCompanions& out) c
 
 void TerrainPatchComponent::AfterEdit(const EditChange& change) noexcept {
     if (change.origin != EditOrigin::User || !change.changed || change.cancelled ||
-        change.memberField != PatchBindingFields().terrain || !HasWorld()) {
+        change.memberField != PatchBindingFields().terrain) {
         return;
     }
 
     if (terrain_.IsNull()) {
         editLayer_ = Guid{};
         OnPatchValueAssigned();
+        return;
+    }
+
+    // World 밖의 객체(클래스 기본값)는 지형을 찾을 수 없다.
+    if (!HasWorld()) {
         return;
     }
 

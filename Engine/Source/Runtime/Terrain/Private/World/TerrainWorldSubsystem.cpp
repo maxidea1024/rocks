@@ -141,6 +141,7 @@ void TerrainWorldSubsystem::Deinitialize(World& world) noexcept {
 #if ROCKS_WITH_EDITOR_DATA
     splineMeshActors_.Clear();
     patches_.Clear();
+    patchesWantingLayer_.Clear();
 #endif
     world_ = nullptr;
 }

@@ -2,12 +2,14 @@
 
 #include "../LevelEditorLog.h"
 
+#include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 namespace rocks::editor {
@@ -17,6 +19,24 @@ namespace {
 bool LevelSelectionMarkLess(const LevelSelectionMark& left,
                             const LevelSelectionMark& right) noexcept {
     return ObjectHandleLess(left.component, right.component);
+}
+
+// 표시를 받을 컴포넌트인지다: 외곽선을 그리는 프리미티브와 고른 동안 선을 더 그릴 수 있는 것이다.
+// 나머지(빈 SceneComponent 등)는 그릴 것이 없다.
+bool LevelSelectionShows(World& world, ObjectHandle component) noexcept {
+    if (world.With<PrimitiveComponent>(component, [](PrimitiveComponent&) noexcept {})) {
+        return true;
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    bool showsLines = false;
+    (void)world.With<SceneComponent>(component, [&showsLines](SceneComponent& value) noexcept {
+        showsLines = value.ShowsEditorSelectionLines();
+    });
+    return showsLines;
+#else
+    return false;
+#endif
 }
 
 } // namespace
@@ -205,10 +225,7 @@ bool LevelSelectionOutline::CollectDesired(Array<LevelSelectionMark>& out) noexc
                 continue;
             }
 
-            // 프리미티브가 아니면(SceneComponent·광원 등) 그릴 외곽선이 없다.
-            auto primitive = world_->With<PrimitiveComponent>(
-                component, [](PrimitiveComponent&) noexcept { return true; });
-            if (!primitive) {
+            if (!LevelSelectionShows(*world_, component)) {
                 continue;
             }
 

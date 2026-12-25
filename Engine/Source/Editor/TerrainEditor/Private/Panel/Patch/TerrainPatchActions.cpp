@@ -50,7 +50,11 @@ constexpr TextLiteral PatchRefusalTexts[] = {
     Loc("TerrainEditor.PatchDetails.RefusedTextureAsset",
         "The heights come from a texture asset. Change the source mode first."),
     Loc("TerrainEditor.PatchDetails.RefusedZeroSize",
-        "The size or scale of the patch or its terrain is zero.")};
+        "The size or scale of the patch or its terrain is zero."),
+    Loc("TerrainEditor.PatchDetails.RefusedNothingToStore",
+        "The terrain has no paint layer whose weight patch uses internal data.")};
+static_assert(sizeof(PatchRefusalTexts) / sizeof(PatchRefusalTexts[0]) ==
+              static_cast<usize>(TerrainTexturePatchRefusal::NothingToStore) + 1);
 
 constexpr TextLiteral PatchRefusedOneText =
     Loc("TerrainEditor.PatchDetails.RefusedOne", "{Action} did not change the patch. {Reason}");
@@ -59,6 +63,9 @@ constexpr TextLiteral PatchRefusedManyText =
         "{Action} did not change {Refused} of {Total} patches. {Reason}");
 constexpr TextLiteral PatchFailedText =
     Loc("TerrainEditor.PatchDetails.Failed", "{Action} failed. The patches were not changed.");
+constexpr TextLiteral PatchPartlyChangedText =
+    Loc("TerrainEditor.PatchDetails.PartlyChanged",
+        "{Action} failed and could not be undone. Some patches may have changed.");
 
 const PatchActionRow& PatchRowOf(TerrainPatchAction action) noexcept {
     return PatchActionRows[static_cast<usize>(action)];
@@ -100,6 +107,7 @@ TerrainPatchActionOutcome RunTerrainPatchAction(World& world, editor::Transactio
             // 조작이 까닭을 남겼다. 일부만 바뀌었을 수 있다.
             outcome = {.failure = done.Error()};
             if (auto cancelled = scope.Cancel(); !cancelled) {
+                outcome.isPartlyChanged = true;
                 Log::Error(LogTerrainEditor,
                            "The failed change of the terrain patches could not be taken back: "
                            "{Error}",
@@ -132,7 +140,9 @@ Text TerrainPatchActionToolTip(TerrainPatchAction action) noexcept {
 Text TerrainPatchActionMessage(TerrainPatchAction action,
                                const TerrainPatchActionOutcome& outcome) noexcept {
     if (outcome.failure != ErrorCode::None) {
-        return PatchFailedText.Format({{"Action", TerrainPatchActionName(action)}});
+        const TextLiteral& failed =
+            outcome.isPartlyChanged ? PatchPartlyChangedText : PatchFailedText;
+        return failed.Format({{"Action", TerrainPatchActionName(action)}});
     }
 
     if (outcome.refused == 0) {

@@ -476,6 +476,10 @@ public:
     virtual bool HasEditorSelectionLines() const noexcept {
         return false;
     }
+
+    // 고른 동안 AppendEditorSelectionLines가 불리는 컴포넌트인지다: 아이콘이 있거나
+    // HasEditorSelectionLines가 참이다.
+    bool ShowsEditorSelectionLines() const noexcept;
 #endif
 
 private:

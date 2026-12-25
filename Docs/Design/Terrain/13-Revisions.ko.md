@@ -419,3 +419,8 @@
   - 지형을 고르는 행과 edit layer 목록은 Inspector의 공용 기능을 넓혀 만든다(RocksStrata 29장 ST6d13, 18.6절 `SetEntityReference`, EditorMetadata 2.6절).
   - 지형을 바꾸면 같은 편집에서 layer가 따라간다. 패치 layer가 없는 지형이면 Transaction이 닫힐 때 만든다.
   - 단추 셋, 선택 사각형, 붙지 않은 패치의 알림.
+- 개정 256(2026-12-25): 15.9·15.11절 TN15d 구현과 리뷰 반영.
+  - 선택 표시는 프리미티브가 아니어도 선을 그릴 수 있는 컴포넌트에 한다. 앞에는 레벨 뷰포트에서 패치의 사각형과 오디오의 감쇠 모양이 보이지 않았다.
+  - Reinitialize Weights가 담을 것이 없으면 거절한다(`NothingToStore`).
+  - "Fix Patch Bindings"가 붙이지 못한 패치가 남으면 알림의 글이 바뀐다.
+  - 붙일 패치의 기록은 그 Transaction이 끝나면 버리고, 지형이 풀리지 않는 패치는 다른 지형에 붙이지 않는다.

@@ -267,8 +267,10 @@ public:
     // layer. 없으면 비어 있다.
     Optional<TerrainEditNotice> SplineNotice() const noexcept;
 
-    // 열린 레벨에서 지형의 패치 layer에 붙지 않은 패치의 수다(15.11절).
+    // 열린 레벨에서 지형의 패치 layer에 붙지 않은 패치의 수다(15.11절). 붙일 지형이 없으면 0이다.
     usize UnassignedPatchCount() const noexcept;
+    // 그 패치들을 알리는 글이다. 마지막 FixPatchBindings가 다 붙이지 못했으면 그것도 알린다.
+    Text UnassignedPatchesText() const noexcept;
     // 그 패치들을 모두 붙인다(undo 하나). 편집할 수 없는 때면 아무 일도 없다.
     void FixPatchBindings() noexcept;
 
@@ -1214,6 +1216,8 @@ private:
     // 마지막으로 새 지형을 만들지 못한 까닭이다.
     Optional<TerrainEditNotice> newNotice_;
     bool resizeFailed_ = false;
+    // 마지막 FixPatchBindings 뒤에도 붙지 않은 패치의 수다.
+    usize unfixedPatches_ = 0;
     TerrainViewMemory view_;
     // 지형마다 고른 edit layer다. 모드가 꺼진 동안만 든다(켜진 동안은 target_이 갖는다).
     TerrainEditLayerChoices keptEditLayers_;

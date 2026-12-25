@@ -53,7 +53,7 @@ public:
     // 기본값이며 AlphaBlend로 섞는다. 패치 전체의 weight alpha 소스는 None이 된다. 소스가 텍스처
     // 에셋인 것은 Warning을 남기고 그대로 둔다. 해상도와 알림은 ReinitializeHeight와 같다.
     //
-    // 거절: Disabled, NotBound, ZeroSize.
+    // 거절: Disabled, NotBound, ZeroSize, NothingToStore.
     static Result<TerrainTexturePatchRefusal>
     ReinitializeWeights(World& world, ObjectHandle patch,
                         TerrainPaintLayerSource& paintLayers) noexcept;

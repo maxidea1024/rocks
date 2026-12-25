@@ -605,18 +605,8 @@ TerrainTexturePatchOps::ReinitializeWeights(World& world, ObjectHandle patch,
     TerrainPatchEditItems items;
     const bool hasPatches = items.Add<TerrainTexturePatch>("weightPatches");
     const bool isKnown = items.Add<TerrainTexturePatch>("weightAlpha") && hasPatches;
+    bool isAnyTaken = false;
     auto write = [&](TerrainTexturePatch& value) noexcept -> Result<void> {
-        for (const PatchOpsPaintLayer& layer : layers.Value()) {
-            if (!layer.data) {
-                continue;
-            }
-
-            if (auto id = value.AddData(layer.data); !id) {
-                return Result<void>::Failure(id.Error());
-            }
-        }
-
-        bool isAnyTaken = false;
         auto list = PatchOpsMakeWeightPatches(world, value, layers.Value().View(), isAnyTaken);
         if (!list) {
             return Result<void>::Failure(list.Error());
@@ -627,6 +617,16 @@ TerrainTexturePatchOps::ReinitializeWeights(World& world, ObjectHandle patch,
             return Result<void>::Success();
         }
 
+        for (const PatchOpsPaintLayer& layer : layers.Value()) {
+            if (!layer.data) {
+                continue;
+            }
+
+            if (auto id = value.AddData(layer.data); !id) {
+                return Result<void>::Failure(id.Error());
+            }
+        }
+
         TerrainPatchAlphaSettings alpha(TerrainAllocator());
         alpha.channel = value.WeightAlpha().channel;
         return PatchOpsFirst(value.SetWeightPatches(list.Value()), value.SetWeightAlpha(alpha));
@@ -635,6 +635,10 @@ TerrainTexturePatchOps::ReinitializeWeights(World& world, ObjectHandle patch,
                               : Result<void>::Failure(ErrorCode::InvalidArgument);
         !edited) {
         return PatchOpsFail(world, patch, Operation, edited.Error());
+    }
+
+    if (!isAnyTaken) {
+        return PatchOpsRefuse(TerrainTexturePatchRefusal::NothingToStore);
     }
 
     PatchOpsReportTaken(world, patch, target, base.Value().outsideCount);

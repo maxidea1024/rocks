@@ -383,7 +383,7 @@ TEST(TerrainTools_TexturePatchKeepsTheSharedAlpha) {
         alpha.source = TerrainPatchAlphaSourceKind::SourceTextureChannel;
         CHECK(patch.SetWeightPatches(list) && patch.SetWeightAlpha(alpha));
     });
-    CHECK(PatchOpsIs(scene.TakeWeights(placed), TerrainTexturePatchRefusal::None));
+    CHECK(PatchOpsIs(scene.TakeWeights(placed), TerrainTexturePatchRefusal::NothingToStore));
     CHECK(scene.ops.logs.ToolWarnings() == 2);
     scene.Change(placed, [](TerrainTexturePatch& patch) noexcept {
         CHECK(patch.WeightPatches().Size() == 2);

@@ -99,6 +99,13 @@ constexpr TextLiteral UnassignedPatchesText =
     Loc("TerrainEditor.Patches.UnassignedMany",
         "{Count} terrain patches are not assigned to an edit layer. They do not change the "
         "terrain.");
+constexpr TextLiteral UnfixedPatchText =
+    Loc("TerrainEditor.Patches.UnfixedOne",
+        "1 terrain patch could not be assigned to an edit layer. The Output Log has the details.");
+constexpr TextLiteral UnfixedPatchesText =
+    Loc("TerrainEditor.Patches.UnfixedMany",
+        "{Count} terrain patches could not be assigned to an edit layer. The Output Log has the "
+        "details.");
 constexpr TextLiteral FixPatchesText = Loc("TerrainEditor.Patches.Fix", "Fix Patch Bindings");
 constexpr TextLiteral FixPatchesTip =
     Loc("TerrainEditor.Patches.FixTip",
@@ -476,6 +483,11 @@ Text TerrainResizeRefusalText(TerrainResizeRefusal refusal) noexcept {
 Text TerrainUnassignedPatchesText(usize count) noexcept {
     return count == 1 ? Text(UnassignedPatchText)
                       : UnassignedPatchesText.Format({{"Count", static_cast<uint64>(count)}});
+}
+
+Text TerrainUnfixedPatchesText(usize count) noexcept {
+    return count == 1 ? Text(UnfixedPatchText)
+                      : UnfixedPatchesText.Format({{"Count", static_cast<uint64>(count)}});
 }
 
 Text TerrainFixPatchesText() noexcept {

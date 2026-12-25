@@ -20,6 +20,9 @@ enum class TerrainTexturePatchRefusal : uint8 {
     TextureAsset,
     // 지형이나 패치의 scale 또는 패치의 크기가 0이다.
     ZeroSize,
+    // 담을 weight가 없다. 지형에 정의 에셋이 있는 칠 layer가 없거나, 그 layer들의 weight 패치가
+    // 모두 텍스처 에셋을 쓴다.
+    NothingToStore,
 };
 
 } // namespace rocks

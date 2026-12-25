@@ -280,10 +280,11 @@ Inspector와 선택 표시는 엔진의 공용 기능을 넓혀 쓰고, 지형�
   | Weight Patches | Reinitialize Weights | 지금 땅의 weight를 패치에 담는다 |
   | Initialization | Snap To Terrain | 자리와 크기를 지형의 정점에 맞춘다 |
 
-  읽기 전용 레벨과 prefab 에셋에서는 꺼진다. 거절하면 까닭을 에디터 알림으로 보인다. 여럿 가운데 일부만 거절하면 나머지는 적용하고 거절한 수와 첫 까닭을 알린다.
+  읽기 전용 레벨과 prefab 에셋에서는 꺼진다. 거절하면 까닭을 에디터 알림으로 보인다. 여럿 가운데 일부만 거절하면 나머지는 적용하고 거절한 수와 첫 까닭을 알린다. 담을 weight가 없는 Reinitialize Weights(칠 layer가 없거나 모두 텍스처 에셋을 쓴다)도 거절이다. 실패하면 모두 되돌리고, 되돌리지도 못했으면 일부가 바뀌었을 수 있다고 알린다.
 - **선택 표시.** 고른 텍스처 패치가 켜져 있으면 사각형을 빨간 선으로 그린다(두께 3, 지형에 가리지 않는다). 가운데는 패치의 자리, 크기는 덮는 크기에 배율을 곱한 값이다. 원 패치는 UE에 표시가 없다.
   - 컴포넌트의 선택 선(`AppendEditorSelectionLines`)은 지금까지 아이콘이 있는 컴포넌트에만 불렸다. `HasEditorSelectionLines()`를 참으로 재정의하면 아이콘이 없어도 불린다. 선마다 앞에 그릴지를 정한다(`ShapeLine::isForeground`). 둘 다 다른 컴포넌트도 쓴다.
-- **알림.** 붙지 않은 패치가 있으면 지형 모드의 알림 자리에 "N terrain patches are not assigned to an edit layer."와 "Fix Patch Bindings" 단추를 둔다. 수는 패치나 지형이 바뀐 뒤에만 다시 센다. 다른 알림이 있으면 그것이 먼저다.
+  - 레벨 뷰포트의 `LevelSelectionOutline`은 프리미티브에만 선택 표시를 했다. 선을 그릴 수 있는 컴포넌트(`ShowsEditorSelectionLines()`: 아이콘이 있거나 `HasEditorSelectionLines()`가 참)에도 한다. 오디오의 감쇠 모양(AudioSystem 3.63.13절)도 이것으로 보인다.
+- **알림.** 붙지 않은 패치가 있으면 지형 모드의 알림 자리에 "N terrain patches are not assigned to an edit layer."와 "Fix Patch Bindings" 단추를 둔다. 수는 패치나 지형이 바뀐 뒤에만 다시 센다. 다른 알림이 있으면 그것이 먼저다. 붙일 지형이 없으면 보이지 않는다. 단추를 눌러도 붙지 않은 패치가 남으면 글이 "could not be assigned"로 바뀌고 Output Log를 가리킨다.
 - **edit layer 목록.** 패치 layer의 줄은 그 종류의 아이콘과 도움말을 보이고, 고르면 도구로 고칠 수 없는 layer의 까닭이 목록 아래에 나온다(`TerrainEditBlock::LayerUnsupported`, 8.11.3절).
 
 ### 15.12 단계
