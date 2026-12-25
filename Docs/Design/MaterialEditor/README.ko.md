@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-26, 개정 73. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-26, 개정 74. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -25,7 +25,7 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [11-Stats](11-Stats.ko.md) | ME5: 편집 중 번역, Stats 탭, 진단과 노드 표지, 통계 줄, 셰이더 컴파일 오류(MES1–MES17) |
 | [12-ApplyAndLiveUpdate](12-ApplyAndLiveUpdate.ko.md) | ME6: Apply·Live Update·닫기 물음, 미리보기 에셋, Preview Scene Settings 탭, 노드 미리보기(MED27–MED52) |
 | [13-GraphToolsAndTabs](13-GraphToolsAndTabs.ko.md) | ME7: Hide Unrelated·Clean Graph, 노드 변환과 메뉴 명령, Parameters·Overview·Custom Primitive Data·Named Reroutes 탭(MED59–MED86) |
-| [14-PlatformStats](14-PlatformStats.ko.md) | ME8: Preview State, HLSL Code 탭, 셰이더 통계와 Platform Stats 탭(MED87–MED94) |
+| [14-PlatformStats](14-PlatformStats.ko.md) | ME8: Preview State, HLSL Code 탭, 셰이더 통계와 Platform Stats 탭(MED87–MED96) |
 
 ## 요약
 
@@ -123,3 +123,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 71 | 2026-12-26 | ME7d3a 리뷰 반영(13장 개정 13) |
 | 72 | 2026-12-26 | 14장 추가: ME8을 넷으로 나눔(ME8a Preview State, ME8b HLSL Code 탭, ME8c 셰이더 통계, ME8d Platform Stats 탭), MED87–MED93 |
 | 73 | 2026-12-26 | 14.4절 세부: HLSL Code 탭(MED90)과 셰이더 오류의 줄(MED94), 14.3절 접은 노드의 핀과 연결선 색 |
+| 74 | 2026-12-26 | 14.5절 세부: 셰이더 통계의 요청과 결과(MED91·MED92·MED95), ME8b 리뷰, ME8c 하위 단계, ME8e(형식마다의 코드) 추가 |

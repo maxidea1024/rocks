@@ -155,16 +155,20 @@ struct DiagnosisBench {
         });
     }
 
+    // HLSL이 code인 Custom 노드의 속성이다.
+    Array<uint8> CustomRecord(StringView code) noexcept {
+        const material::MaterialNodeDefinition* definition =
+            nodes.catalog.Catalog().Find(nodes.Intern("Material.CustomHlsl"));
+        NodePropertyWriter writer(nodes.env.allocator, definition->propertiesSchema());
+        CHECK(writer.WriteText("code", code));
+        auto bytes = writer.Finish();
+        CHECK(bytes);
+        return bytes ? Move(bytes.Value()) : Array<uint8>(nodes.env.allocator);
+    }
+
     // HLSL이 code인 Custom 노드를 Emissive에 잇는다.
     bool AddCustom(StringView code) noexcept {
-        constexpr StringView Type = "Material.CustomHlsl";
-        const material::MaterialNodeDefinition* definition =
-            nodes.catalog.Catalog().Find(nodes.Intern(Type));
-        NodePropertyWriter writer(nodes.env.allocator, definition->propertiesSchema());
-        auto bytes = writer.WriteText("code", code)
-                         ? writer.Finish()
-                         : Result<Array<uint8>>::Failure(ErrorCode::InvalidArgument);
-        return bytes && Add(DiagnosedCustom, Type, bytes.Value()) &&
+        return Add(DiagnosedCustom, "Material.CustomHlsl", CustomRecord(code)) &&
                Wire(DiagnosedCustom, nodes.Intern("Result"), DiagnosedOutput,
                     nodes.Intern(EmissivePin));
     }

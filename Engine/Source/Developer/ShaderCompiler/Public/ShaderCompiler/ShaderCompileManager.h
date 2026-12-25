@@ -193,6 +193,9 @@ struct ShaderCompileJob {
     // 잇는다(include 폐포에 들어가 키가 머티리얼마다 다르다). 비면 잇지 않는다(머티리얼 없는
     // 셰이더가 그 경로를 include하면 전처리 오류다). 컴파일이 끝날 때까지 살아 있어야 한다.
     StringView materialSource{};
+    // 결과에 명령 수(ShaderNuggetValue::Statistics)를 더한다(16.3절 SSD103). 끈 job의 키와 결과는
+    // 이 값이 없던 때와 같다.
+    bool statistics = false;
     // 시험 hook(config.testHooks일 때만 — Compile 밖 값이면 그 job은 hook으로 워커에 간다).
     ShaderWorkerJobKind testHook = ShaderWorkerJobKind::Compile;
 };

@@ -71,18 +71,29 @@ usize MaterialStatsListing::Count() const noexcept {
 
 MessageLogMessageView MaterialStatsListing::At(usize index) const noexcept {
     const nodegraph::GraphDiagnostic& diagnostic = diagnosis_->Diagnostics().items[index];
-    const uint32 line = HasNode(index) ? 0 : diagnosis_->SourceLine(index);
+    const Span<const MaterialCodeMark> marks =
+        HasNode(index) ? Span<const MaterialCodeMark>() : diagnosis_->CodeMarks(index);
+    const uint32 line = marks.IsEmpty() ? 0 : marks[0].line;
     return {.severity = index < diagnosis_->ErrorCount() ? MessageLogSeverity::Error
                                                          : MessageLogSeverity::Warning,
             .text = diagnostic.message.View(),
             .location = {.path = line != 0 ? shader::MaterialGeneratedIncludePath : StringView(),
                          .name = diagnosis_->NodeTitle(index),
-                         .line = line}};
+                         .line = line,
+                         .column = marks.IsEmpty() ? 0 : marks[0].column}};
 }
 
 Result<void> MaterialStatsListing::AppendCopyText(usize index,
                                                   StringBuilderBase& out) const noexcept {
-    return out.TryAppendFormat("{}: {}", index < diagnosis_->ErrorCount() ? "Error" : "Warning",
+    const StringView severity = index < diagnosis_->ErrorCount() ? "Error" : "Warning";
+    if (!HasNode(index) && !diagnosis_->CodeMarks(index).IsEmpty()) {
+        // 목록의 글에는 줄이 없다(MES16). 복사한 글은 위치 칸이 보이는 줄까지 쓴다.
+        const MaterialCodeMark& mark = diagnosis_->CodeMarks(index)[0];
+        return out.TryAppendFormat("{}: {}({}): {}", severity, shader::MaterialGeneratedIncludePath,
+                                   mark.line, mark.message.View());
+    }
+
+    return out.TryAppendFormat("{}: {}", severity,
                                diagnosis_->Diagnostics().items[index].message.View());
 }
 
@@ -132,7 +143,7 @@ bool MaterialStatsListing::CanOpen(usize index) const noexcept {
 void MaterialStatsListing::Open(usize index) noexcept {
     if (!HasNode(index)) {
         if (const SharedPtr<MaterialCodeTab> code = code_.Lock()) {
-            code->ShowLine(diagnosis_->SourceLine(index));
+            code->ShowLine(diagnosis_->SourceLine(index), diagnosis_->CodeRevision());
         }
 
         return;
@@ -147,24 +158,34 @@ void MaterialStatsListing::Open(usize index) noexcept {
 }
 
 Text MaterialStatsListing::OpenLabel(usize index) const noexcept {
-    return Text(HasNode(index) ? MaterialGoToNodeText : MaterialShowInCodeText);
+    return Text(!HasNode(index) && diagnosis_->SourceLine(index) != 0 ? MaterialShowInCodeText
+                                                                      : MaterialGoToNodeText);
 }
 
 void MaterialStatsListing::AddRowMenuEntries(ui::MenuBuilder& menu,
                                              Span<const usize> selected) noexcept {
-    // 노드가 없는 오류는 여는 항목이 이미 코드로 간다.
-    const usize index = selected[0];
-    const uint32 line = diagnosis_ != nullptr ? diagnosis_->SourceLine(index) : 0;
-    if (line == 0 || !HasNode(index) || !code_.Lock()) {
+    if (diagnosis_ == nullptr || !code_.Lock()) {
         return;
     }
 
-    menu.AddEntry(Text(MaterialShowInCodeText),
-                  {.execute = Delegate<void()>::CreateLambda([code = code_, line]() noexcept {
-                       if (const SharedPtr<MaterialCodeTab> tab = code.Lock()) {
-                           tab->ShowLine(line);
-                       }
-                   })});
+    for (const usize index : selected) {
+        // 노드가 없는 오류는 여는 항목이 이미 코드로 간다.
+        const uint32 line = diagnosis_->SourceLine(index);
+        if (line == 0 || !HasNode(index)) {
+            continue;
+        }
+
+        // 메뉴를 펼친 사이 코드가 바뀌면 줄이 맞지 않는다.
+        const uint64 revision = diagnosis_->CodeRevision();
+        menu.AddEntry(
+            Text(MaterialShowInCodeText),
+            {.execute = Delegate<void()>::CreateLambda([code = code_, line, revision]() noexcept {
+                 if (const SharedPtr<MaterialCodeTab> tab = code.Lock()) {
+                     tab->ShowLine(line, revision);
+                 }
+             })});
+        return;
+    }
 }
 
 } // namespace rocks::editor

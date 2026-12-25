@@ -26,6 +26,8 @@
 //    ShaderFeatureBits, 16.1절 SSD35).
 // 5. WriteDigest(전처리 결과 SHA-256).
 // 6. WriteReflected(ShaderCompileOptions), 레이아웃 서명 WriteDigest 또는 WriteNone.
+// 통계를 켠 job(ShaderCompileJob::statistics — 16.3절 SSD103)만 끝에 WriteString("Statistics")와
+// WriteU32(ShaderStatisticsVersion)를 더한다. 끈 job의 키는 그대로다.
 // (7행 — 프로필 id·byte SHA는 개정 32에서 지웠다: 형식 정의 SHA가 3행에 있고 프로필의 형식
 // 목록·순서는 출력 byte에 영향이 없다, 12.3.1절 SSD24.)
 //
@@ -101,6 +103,8 @@ struct ShaderJobKeyInput {
     ShaderKeyReflection reflection{};
     // 파라미터 레이아웃 서명(정규 인코딩 byte SHA-256)이다. 레이아웃이 없는 job은 null(WriteNone).
     const ContentHash* layoutSignature = nullptr;
+    // 결과에 명령 수를 더하는 job인가다.
+    bool statistics = false;
 };
 
 // 키 2–7행을 writer에 쓴다(공통 머리 뒤). 시험이 공통 머리를 고정값으로 쓰는 기록 경로에도 쓴다.

@@ -4,6 +4,7 @@
 
 #include "../../GraphView/Tests/GraphViewTestShaper.h"
 #include "../Private/Code/MaterialCodeTab.h"
+#include "../Private/MaterialSelfCheckMenus.h"
 #include "../Private/MaterialStatsListing.h"
 #include "MaterialDiagnosisTestBench.h"
 
@@ -15,7 +16,13 @@
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiCore/Accessibility/AccessibleArgument.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Menus/MenuPanel.h>
+#include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 // HLSL Code 탭의 시험이다(Docs/Design/MaterialEditor 14.4절 MED90·MED94): 보일 때만 번역한 코드를
 // 채우고, 보던 자리를 지키고, 번역 오류면 안내를 보이고, 셰이더 오류의 줄에 표시하고, Stats의
@@ -31,6 +38,9 @@ constexpr StringView FirstCode = "return 0.25;";
 constexpr StringView SecondCode = "return 0.75;";
 // 노드의 코드가 아닌 줄이다.
 constexpr StringView NodelessLine = "#pragma once";
+constexpr StringView ShowInCodeRow = "Show in HLSL Code";
+// 코드의 일부만 보이는 크기다.
+constexpr Vec2 CodeTabViewport{400, 200};
 
 // 복사한 글이다.
 String* codeTabClipboard = nullptr;
@@ -97,6 +107,31 @@ struct CodeTabBench {
         return tab->Editor()->View();
     }
 
+    // 내용을 화면에 놓는다.
+    bool Paint() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(ui::Geometry::Root(CodeTabViewport, {}), 1));
+    }
+
+    // listing이 selected 행에 더하는 메뉴다.
+    SharedPtr<ui::MenuPanel> RowMenu(MaterialStatsListing& listing,
+                                     Span<const usize> selected) noexcept {
+        Allocator* labels = &diagnosed.nodes.env.allocator;
+        auto context = SharedPtr<ui::MenuContext>::TryMake(
+            *labels, *labels, app,
+            ui::MenuLabelFactory::CreateLambda(
+                [labels, text = shaper](const Text& label, const ui::FontStyle& style) noexcept {
+                    return ui::MakeStyledLabel(*labels, text, label, style);
+                }));
+        if (!context) {
+            return {};
+        }
+
+        ui::MenuBuilder menu(context.Value(), nullptr);
+        listing.AddRowMenuEntries(menu, selected);
+        auto panel = menu.MakePanel();
+        return panel ? panel.Value() : SharedPtr<ui::MenuPanel>{};
+    }
+
     // 편집기에 든 글이다.
     String Shown() noexcept {
         String text(diagnosed.nodes.env.allocator);
@@ -109,6 +144,7 @@ struct CodeTabBench {
     }
 
     DiagnosisBench diagnosed;
+    ui::Application app{diagnosed.nodes.env.allocator};
     String clipboard;
     SharedPtr<ui::TextShaper> shaper;
     SharedPtr<ui::DockManager> docks;
@@ -156,7 +192,7 @@ TEST(MaterialCodeTab_CopiesAllCode) {
     CHECK(!copy.IsEnabled());
     CHECK(!bench.tab->NeedsFrames(true));
     bench.tab->Update(true);
-    bench.tab->ShowLine(1);
+    bench.tab->ShowLine(1, bench.diagnosed.diagnosis->CodeRevision());
     CHECK(bench.clipboard.IsEmpty());
     CHECK(!bench.docks->IsOpen(editor::MaterialEditorHlslCodeTab));
 }
@@ -200,6 +236,7 @@ TEST(MaterialCodeTab_MarksShaderErrors) {
     REQUIRE(bench.Refresh());
     REQUIRE(bench.View().Diagnostics().Size() == 1);
     CHECK(bench.View().Diagnostics()[0].range.begin.line + 1 == line);
+    CHECK(bench.View().Diagnostics()[0].message.SourcePattern() == "broken");
     CHECK(bench.View().Selection().caret.line == selected.caret.line);
 
     REQUIRE(bench.diagnosed.shaders.Compile(bench.diagnosed.diagnosis->ShaderSource(), {}));
@@ -215,7 +252,8 @@ TEST(MaterialCodeTab_ShowsALine) {
     const uint32 line =
         material_shader_result_test::LineOf(bench.diagnosed.diagnosis->ShaderSource(), FirstCode);
     REQUIRE(line != 0);
-    bench.tab->ShowLine(line);
+    const uint64 revision = bench.diagnosed.diagnosis->CodeRevision();
+    bench.tab->ShowLine(line, revision);
     CHECK(bench.docks->IsActive(editor::MaterialEditorHlslCodeTab));
     REQUIRE(bench.IsShowingSource());
     CHECK(bench.View().Selection().anchor.line + 1 == line);
@@ -225,8 +263,42 @@ TEST(MaterialCodeTab_ShowsALine) {
           bench.View().Document().Line(line - 1).ByteCount());
 
     const usize count = bench.View().Document().LineCount();
-    bench.tab->ShowLine(static_cast<uint32>(count) + 10);
+    bench.tab->ShowLine(static_cast<uint32>(count) + 10, revision);
     CHECK(bench.View().Selection().caret.line + 1 == count);
+
+    // 줄을 읽은 뒤 바뀐 코드에서는 고르지 않는다.
+    REQUIRE(bench.diagnosed.Remove(DiagnosedCustom) && bench.diagnosed.AddCustom(SecondCode));
+    REQUIRE(bench.Refresh());
+    bench.View().Select({});
+    bench.tab->ShowLine(line, revision);
+    CHECK(bench.View().Selection().IsEmpty());
+}
+
+// 코드를 보는 동안 다시 번역해도 보던 자리다. 편집기에 초점이 있어도 같다.
+TEST(MaterialCodeTab_KeepsTheView) {
+    for (const bool isFocused : {false, true}) {
+        CodeTabBench bench;
+        REQUIRE(bench.ok);
+        REQUIRE(bench.diagnosed.AddCustom(FirstCode) && bench.Refresh());
+        bench.app.SetRoot(bench.tab->Content());
+        REQUIRE(bench.Paint());
+        if (isFocused) {
+            // 글 위를 누르면 초점이 간다.
+            const Vec2 at{CodeTabViewport.x / 2, CodeTabViewport.y / 2};
+            REQUIRE(bench.app.RoutePointer({ui::PointerEventType::Down, at}) &&
+                    bench.app.RoutePointer({ui::PointerEventType::Up, at}));
+        }
+
+        REQUIRE(bench.Paint() && bench.View().IsFocused() == isFocused);
+        const double top = bench.View().LineHeight() * 3.0;
+        bench.View().SetScrollTop(top);
+        REQUIRE(bench.Paint() && bench.View().ScrollTop() == top);
+
+        REQUIRE(bench.diagnosed.Remove(DiagnosedCustom) && bench.diagnosed.AddCustom(SecondCode));
+        REQUIRE(bench.Refresh() && bench.Paint() && bench.IsShowingSource());
+        CHECK(bench.View().ScrollTop() == top);
+        bench.app.SetRoot({});
+    }
 }
 
 // Stats의 셰이더 오류는 노드가 있으면 노드로, 없으면 코드의 그 줄로 간다.
@@ -246,8 +318,19 @@ TEST(MaterialStatsListing_OpensTheCode) {
     CHECK(!listing.At(0).location.path.IsEmpty());
     // 코드 탭이 없으면 갈 곳이 없다.
     CHECK(!listing.CanOpen(0));
+    CHECK(listing.OpenLabel(0).SourcePattern() == ShowInCodeRow);
     listing.SetCodeTab(bench.tab);
     REQUIRE(listing.CanOpen(0));
+    StringBuilder<> copied(bench.diagnosed.nodes.env.allocator);
+    StringBuilder<> expected(bench.diagnosed.nodes.env.allocator);
+    REQUIRE(listing.AppendCopyText(0, copied) &&
+            expected.TryAppendFormat("Error: /Engine/Generated/Material.rsh({}): broken", line));
+    CHECK(copied.View() == expected.View());
+    // 여는 항목이 코드로 가므로 따로 더하지 않는다.
+    const usize rows[] = {0};
+    SharedPtr<ui::MenuPanel> menu = bench.RowMenu(listing, rows);
+    REQUIRE(menu);
+    CHECK(editor::FindMenuRow(menu.Get(), ShowInCodeRow) == nullptr);
     listing.Open(0);
     CHECK(bench.docks->IsActive(editor::MaterialEditorHlslCodeTab));
     CHECK(bench.View().Selection().caret.line + 1 == line);
@@ -260,6 +343,17 @@ TEST(MaterialStatsListing_OpensTheCode) {
     REQUIRE(listing.Count() == 1);
     CHECK(listing.At(0).location.line == 0);
     CHECK(!listing.CanOpen(0));
+    CHECK(listing.OpenLabel(0).SourcePattern() == "Go to Node");
+    // 그 오류도 메뉴로 코드의 줄에 간다.
+    bench.View().Select({});
+    menu = bench.RowMenu(listing, rows);
+    REQUIRE(menu);
+    ui::MenuRow* row = editor::FindMenuRow(menu.Get(), ShowInCodeRow);
+    REQUIRE(row != nullptr);
+    row->Invoke();
+    CHECK(
+        bench.View().Selection().caret.line + 1 ==
+        material_shader_result_test::LineOf(bench.diagnosed.diagnosis->ShaderSource(), BrokenCode));
 }
 
 } // namespace material_code_tab_tests_file

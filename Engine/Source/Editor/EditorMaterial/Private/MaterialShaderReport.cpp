@@ -32,11 +32,19 @@ FindSourceLocation(Span<const material::MaterialSourceLocation> locations, uint3
 // 진단 하나의 노드와 글을 정한다(MES15·MES16).
 Result<void> DescribeShaderError(const shader::ShaderDiagnostic& diagnostic,
                                  Span<const material::MaterialSourceLocation> locations,
-                                 StringBuilderBase& text, Guid& node, uint32& sourceLine) noexcept {
+                                 StringBuilderBase& text, Guid& node,
+                                 MaterialCodeMark& mark) noexcept {
     const StringView path = diagnostic.virtualPath.View();
     const StringView message = diagnostic.message.View();
     const bool isGenerated = path == shader::MaterialGeneratedIncludePath;
-    sourceLine = isGenerated ? diagnostic.line : 0;
+    if (isGenerated && diagnostic.line != 0) {
+        mark.line = diagnostic.line;
+        mark.column = diagnostic.column;
+        if (auto copied = mark.message.TryAssign(message); !copied) {
+            return copied;
+        }
+    }
+
     const material::MaterialSourceLocation* place =
         isGenerated ? FindSourceLocation(locations, diagnostic.line) : nullptr;
     if (place != nullptr) {
@@ -55,18 +63,36 @@ Result<void> DescribeShaderError(const shader::ShaderDiagnostic& diagnostic,
                : text.TryAppendFormat("{}: {}", path, message);
 }
 
-// 정점 입력과 순열마다 되풀이되는 같은 오류는 하나만 남긴다.
-Result<void> AddShaderError(StringView text, Guid node, uint32 sourceLine,
-                            MaterialShaderReport& out) noexcept {
-    for (const MaterialErrorLine& seen : out.errors) {
-        if (seen.node == node && seen.message.View() == text) {
+// 같은 줄이 없으면 더한다(줄 0은 원문의 줄이 아니다).
+Result<void> AddCodeMark(MaterialCodeMark&& mark, Array<MaterialCodeMark>& out) noexcept {
+    if (mark.line == 0) {
+        return Result<void>::Success();
+    }
+
+    for (const MaterialCodeMark& seen : out) {
+        if (seen.line == mark.line) {
             return Result<void>::Success();
+        }
+    }
+
+    return out.TryPushBack(Move(mark));
+}
+
+// 정점 입력과 순열마다 되풀이되는 같은 오류는 하나만 남긴다. 원문의 줄이 다르면 줄만 더한다.
+Result<void> AddShaderError(StringView text, Guid node, MaterialCodeMark&& mark,
+                            MaterialShaderReport& out) noexcept {
+    for (MaterialErrorLine& seen : out.errors) {
+        if (seen.node == node && seen.message.View() == text) {
+            return AddCodeMark(Move(mark), seen.marks);
         }
     }
 
     MaterialErrorLine error(out.errors.GetAllocator());
     error.node = node;
-    error.sourceLine = sourceLine;
+    if (auto marked = AddCodeMark(Move(mark), error.marks); !marked) {
+        return marked;
+    }
+
     if (auto copied = error.message.TryAssign(text); !copied) {
         return copied;
     }
@@ -86,13 +112,13 @@ Result<void> AddFailure(const shader::DevelopmentMaterialFailure& failure,
 
         text.Clear();
         Guid node{};
-        uint32 sourceLine = 0;
-        if (auto described = DescribeShaderError(diagnostic, locations, text, node, sourceLine);
+        MaterialCodeMark mark(out.errors.GetAllocator());
+        if (auto described = DescribeShaderError(diagnostic, locations, text, node, mark);
             !described) {
             return described;
         }
 
-        if (auto added = AddShaderError(text.View(), node, sourceLine, out); !added) {
+        if (auto added = AddShaderError(text.View(), node, Move(mark), out); !added) {
             return added;
         }
 
@@ -111,7 +137,7 @@ Result<void> AddFailure(const shader::DevelopmentMaterialFailure& failure,
         return written;
     }
 
-    return AddShaderError(text.View(), Guid{}, 0, out);
+    return AddShaderError(text.View(), Guid{}, MaterialCodeMark(out.errors.GetAllocator()), out);
 }
 
 } // namespace
@@ -174,6 +200,40 @@ bool SameMaterialErrorLines(Span<const MaterialErrorLine> left,
 
     for (usize index = 0; index < left.Size(); ++index) {
         if (!(left[index].node == right[index].node) ||
+            !(left[index].message.View() == right[index].message.View())) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+Result<void> CopyMaterialCodeMarks(Span<const MaterialCodeMark> marks,
+                                   Array<MaterialCodeMark>& out) noexcept {
+    for (const MaterialCodeMark& mark : marks) {
+        MaterialCodeMark copy(out.GetAllocator());
+        copy.line = mark.line;
+        copy.column = mark.column;
+        if (auto copied = copy.message.TryAssign(mark.message.View()); !copied) {
+            return copied;
+        }
+
+        if (auto added = out.TryPushBack(Move(copy)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool SameMaterialCodeMarks(Span<const MaterialCodeMark> left,
+                           Span<const MaterialCodeMark> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index].line != right[index].line || left[index].column != right[index].column ||
             !(left[index].message.View() == right[index].message.View())) {
             return false;
         }

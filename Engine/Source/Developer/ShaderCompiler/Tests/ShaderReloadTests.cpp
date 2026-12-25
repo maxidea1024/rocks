@@ -9,6 +9,7 @@
 #include <ShaderCompiler/ShaderLibraryReloader.h>
 #include <ShaderCompiler/ShaderWatchSettle.h>
 #include <ShaderCompilerCommon/ShaderDebugSymbols.h>
+#include <ShaderCompilerCommon/ShaderStatistics.h>
 #include <ShaderCore/ShaderLibrary.h>
 #include <ShaderCore/ShaderTypeRegistry.h>
 #include <TestSupport/Test.h>
@@ -100,6 +101,23 @@ constexpr char SymbolSource[] = "float4 PSMain(float4 position : SV_Position) : 
                                 "    return float4(position.x * 0.5, 0.25, 0.75, 1.0);\n"
                                 "}\n";
 constexpr char SymbolEntry[] = "/Project/Symbol.rsf";
+// 통계 시험 원문이다. Heavy는 텍스처를 되풀이해 읽는 분기가 있다.
+constexpr char StatisticsSource[] =
+    "Texture2D Albedo;\n"
+    "SamplerState AlbedoSampler;\n"
+    "float4 LightPS(float4 position : SV_Position) : SV_Target {\n"
+    "    return float4(position.x * 0.5, 0.25, 0.75, 1.0);\n"
+    "}\n"
+    "float4 HeavyPS(float4 position : SV_Position) : SV_Target {\n"
+    "    float4 sum = float4(0.0, 0.0, 0.0, 0.0);\n"
+    "    const uint count = uint(position.z * 8.0);\n"
+    "    [loop] for (uint index = 0u; index < count; ++index) {\n"
+    "        const float2 uv = position.xy * 0.01 + float(index) * 0.125;\n"
+    "        sum += Albedo.SampleLevel(AlbedoSampler, uv, 0.0);\n"
+    "    }\n"
+    "    return sum;\n"
+    "}\n";
+constexpr char StatisticsEntry[] = "/Project/Statistics.rsf";
 
 ROCKS_SHADER_TYPE_NAME(ReloadPixelName, "ReloadPixel");
 ROCKS_SHADER_TYPE_NAME(OtherPixelName, "OtherPixel");
@@ -217,6 +235,81 @@ TEST(ShaderDebugSymbols_EachFormatEmitsItsSymbols) {
 
     // GLES31_PC.
     CHECK(!results[FormatCount + 3].values.Has(ShaderNuggetValue::DebugSymbols));
+    manager.Shutdown();
+}
+
+// 형식마다 값 4(SSD103): 모든 형식이 센 코드의 종류와 수를 주고, 일이 많은 셰이더의 수가 크다. 끈
+// job에는 값이 없고, 켜도 코드는 같으며 키가 다르다.
+TEST(ShaderStatistics_EachFormatCountsInstructions) {
+    ManagerCase test;
+    const char* skip = nullptr;
+    if (!test.Make("statistics", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderStatistics_EachFormatCountsInstructions: %s\n", skip);
+        }
+
+        return;
+    }
+
+    REQUIRE(test.fixture.Write("Project/Shaders/Statistics.rsf", StatisticsSource));
+    constexpr usize FormatCount = sizeof(ShaderFormatIds) / sizeof(ShaderFormatIds[0]);
+    Array<ShaderFormatSnapshot> formats(TestAllocator());
+    for (const StringView id : ShaderFormatIds) {
+        auto format = formats.TryEmplaceBack(TestAllocator());
+        REQUIRE(format);
+        REQUIRE(LoadShaderFormatSnapshot(ShaderFormatDirectory, id, *format.Value()));
+    }
+
+    // 형식마다 셋이다: 가벼운 셰이더, 무거운 셰이더, 통계를 끈 무거운 셰이더.
+    constexpr usize JobsPerFormat = 3;
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    for (const ShaderFormatSnapshot& format : formats) {
+        for (usize variant = 0; variant < JobsPerFormat; ++variant) {
+            ShaderCompileJob job;
+            job.format = &format;
+            job.entryPath = StatisticsEntry;
+            job.entryPoint = variant == 0 ? "LightPS" : "HeavyPS";
+            job.stage = ShaderStagePixel;
+            job.options = DefaultShaderCompileOptions(format.definition);
+            job.statistics = variant < 2;
+            REQUIRE(jobs.TryPushBack(job));
+        }
+    }
+
+    ShaderCompileManager manager(test.Config("StatisticsWork"));
+    REQUIRE(manager.Start());
+    Array<ShaderCompileJobResult> results(TestAllocator());
+    REQUIRE(manager.Compile(jobs.View(), results));
+    PrintFailures(results, results.Size());
+    REQUIRE(results.Size() == FormatCount * JobsPerFormat);
+    for (usize index = 0; index < FormatCount; ++index) {
+        const ShaderCompileJobResult& light = results[index * JobsPerFormat];
+        const ShaderCompileJobResult& heavy = results[index * JobsPerFormat + 1];
+        const ShaderCompileJobResult& plain = results[index * JobsPerFormat + 2];
+        REQUIRE(light.status == ShaderCompileStatus::Success &&
+                heavy.status == ShaderCompileStatus::Success &&
+                plain.status == ShaderCompileStatus::Success);
+        const auto lightCount =
+            DecodeShaderStatistics(light.values.Part(ShaderNuggetValue::Statistics).View());
+        const auto heavyCount =
+            DecodeShaderStatistics(heavy.values.Part(ShaderNuggetValue::Statistics).View());
+        REQUIRE(lightCount && heavyCount);
+        const StringView id = ShaderFormatIds[index];
+        const ShaderStatisticsSource source = id == "D3D12_SM6"   ? ShaderStatisticsSource::Dxil
+                                              : id == "D3D11_SM5" ? ShaderStatisticsSource::Dxbc
+                                                                  : ShaderStatisticsSource::SpirV;
+        CHECK(lightCount.Value().source == source && heavyCount.Value().source == source);
+        CHECK(lightCount.Value().instructions > 0 && lightCount.Value().textureInstructions == 0 &&
+              lightCount.Value().flowControlInstructions == 0);
+        CHECK(heavyCount.Value().instructions > lightCount.Value().instructions);
+        CHECK(heavyCount.Value().textureInstructions == 1);
+        CHECK(heavyCount.Value().flowControlInstructions >= 1);
+        CHECK(!plain.values.Has(ShaderNuggetValue::Statistics));
+        CHECK(!(plain.key == heavy.key));
+        CHECK(SameBytes(plain.values.Part(ShaderNuggetValue::Code),
+                        heavy.values.Part(ShaderNuggetValue::Code)));
+    }
+
     manager.Shutdown();
 }
 

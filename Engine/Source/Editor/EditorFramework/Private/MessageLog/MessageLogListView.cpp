@@ -491,7 +491,8 @@ Result<SharedPtr<ui::Element>> MessageLogListView::MakeRowMenu() noexcept {
     MessageLogListing* listing = Listing();
     Array<usize> selected(allocator_);
     const bool hasSelected = SelectedMessages(selected) && !selected.IsEmpty();
-    Text openLabel;
+    // 열 수 있는 것이 없으면 꺼진 항목이 첫 메시지의 이름을 쓴다.
+    Text openLabel = listing != nullptr && hasSelected ? listing->OpenLabel(selected[0]) : Text();
     for (usize at = 0; listing != nullptr && hasSelected && at < selected.Size(); ++at) {
         // OpenSelected가 여는 메시지다.
         if (CanOpenMessage(*listing, selected[at])) {

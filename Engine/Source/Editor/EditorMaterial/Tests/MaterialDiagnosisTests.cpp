@@ -383,6 +383,37 @@ TEST(MaterialDiagnosis_ShaderErrorsMarkTheNode) {
     CHECK(changed.Value().shaderCount && bench.diagnosis->ShaderCount() == 0);
 }
 
+// 다른 노드를 더해 줄만 밀린 같은 오류는 새 오류가 아니다. 줄은 새 자리다.
+TEST(MaterialDiagnosis_MovedShaderErrorsAreNotNew) {
+    DiagnosisBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(bench.AddCustom(BrokenCode) && bench.diagnosis->Update());
+    REQUIRE(bench.shaders.Compile(bench.diagnosis->ShaderSource(), BrokenCode));
+    auto changed = bench.diagnosis->UpdateShaderErrors();
+    REQUIRE(changed && changed.Value().newErrors);
+    const uint32 before = bench.diagnosis->SourceLine(0);
+
+    // 먼저 계산하는 Custom 노드의 함수가 앞에 놓인다.
+    const Name result = bench.nodes.Intern("Result");
+    REQUIRE(bench.Add(DiagnosedLoose, "Material.CustomHlsl", bench.CustomRecord("return 0.5;")) &&
+            bench.Add(DiagnosedSum, "Material.Add") &&
+            bench.Change([](nodegraph::Graph& graph) noexcept {
+                graph.edges.Clear();
+                return true;
+            }) &&
+            bench.Wire(DiagnosedLoose, result, DiagnosedSum, bench.nodes.Intern("A")) &&
+            bench.Wire(DiagnosedCustom, result, DiagnosedSum, bench.nodes.Intern("B")) &&
+            bench.Wire(DiagnosedSum, result, DiagnosedOutput, bench.nodes.Intern(EmissivePin)));
+    REQUIRE(bench.diagnosis->Update());
+    REQUIRE(bench.shaders.Compile(bench.diagnosis->ShaderSource(), BrokenCode));
+    changed = bench.diagnosis->UpdateShaderErrors();
+    REQUIRE(changed && bench.diagnosis->ErrorCount() == 1);
+    CHECK(changed.Value().diagnostics && !changed.Value().newErrors);
+    CHECK(bench.diagnosis->SourceLine(0) != before);
+    CHECK(bench.diagnosis->SourceLine(0) ==
+          material_shader_result_test::LineOf(bench.diagnosis->ShaderSource(), BrokenCode));
+}
+
 } // namespace material_diagnosis_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

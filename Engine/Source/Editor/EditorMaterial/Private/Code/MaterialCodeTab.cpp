@@ -186,42 +186,43 @@ Result<void> MaterialCodeTab::ShowSource(StringView source) noexcept {
         return Result<void>::Success();
     }
 
-    ui::CodeView& view = editor_->View();
-    const double top = view.ScrollTop();
-    const float left = view.ScrollLeft();
     if (auto kept = shown_.TryAssign(source); !kept) {
         shown_.Clear();
         return kept;
     }
 
-    if (auto set = view.SetText(source); !set) {
+    auto set = editor_->View().SetTextInPlace(source);
+    if (!set) {
         shown_.Clear();
-        return set;
     }
 
-    view.SetScrollTop(top);
-    view.SetScrollLeft(left);
-    return Result<void>::Success();
+    return set;
 }
 
 Result<void> MaterialCodeTab::ShowErrors() noexcept {
+    ui::CodeView& view = editor_->View();
     Array<ui::CodeDiagnostic> found(allocator_);
     for (usize index = 0; index < diagnosis_->ErrorCount(); ++index) {
-        const uint32 line = diagnosis_->SourceLine(index);
-        if (line == 0) {
-            continue;
-        }
+        for (const MaterialCodeMark& mark : diagnosis_->CodeMarks(index)) {
+            const ui::CodePosition start{.line = mark.line - 1u};
+            ui::CodeDiagnostic error{.range = {start, start},
+                                     .message = Text::FromValue(mark.message.View())};
+            if (mark.column != 0) {
+                // 칸을 알면 그 단어에만 긋는다. 단어가 아니면 줄 전체다.
+                const Optional<ui::CodeRange> word =
+                    view.WordAt({.line = start.line, .column = mark.column - 1u});
+                if (word) {
+                    error.range = *word;
+                }
+            }
 
-        const ui::CodePosition place{.line = line - 1u};
-        ui::CodeDiagnostic error{
-            .range = {place, place},
-            .message = Text::FromValue(diagnosis_->Diagnostics().items[index].message.View())};
-        if (auto added = found.TryPushBack(Move(error)); !added) {
-            return added;
+            if (auto added = found.TryPushBack(Move(error)); !added) {
+                return added;
+            }
         }
     }
 
-    return editor_->View().SetDiagnostics(found.View());
+    return view.SetDiagnostics(found.View());
 }
 
 void MaterialCodeTab::SetNotice(bool isNotice) noexcept {
@@ -241,7 +242,7 @@ void MaterialCodeTab::CopyCode() noexcept {
     }
 }
 
-void MaterialCodeTab::ShowLine(uint32 line) noexcept {
+void MaterialCodeTab::ShowLine(uint32 line, uint64 revision) noexcept {
     const SharedPtr<ui::DockManager> docks = docks_.Lock();
     if (diagnosis_ == nullptr || !docks) {
         return;
@@ -254,7 +255,7 @@ void MaterialCodeTab::ShowLine(uint32 line) noexcept {
     }
 
     Update(true);
-    if (IsShowingNotice() || line == 0) {
+    if (IsShowingNotice() || line == 0 || revision != diagnosis_->CodeRevision()) {
         return;
     }
 

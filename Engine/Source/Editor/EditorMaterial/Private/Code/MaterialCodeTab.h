@@ -80,9 +80,10 @@ public:
     void Update(bool isShown) noexcept;
     bool NeedsFrames(bool isShown) const noexcept;
 
-    // 탭을 앞에 열고 원문의 line(1부터)을 골라 보인다. 코드가 없으면 탭만 연다. 멈춘 뒤에는 아무
-    // 일도 하지 않는다.
-    void ShowLine(uint32 line) noexcept;
+    // 탭을 앞에 열고 원문의 line(1부터)을 골라 보인다. revision은 그 줄을 읽은 때의
+    // MaterialDiagnosis::CodeRevision이다. 그 뒤 코드가 바뀌었거나 코드가 없으면 탭만 연다. 멈춘
+    // 뒤에는 아무 일도 하지 않는다.
+    void ShowLine(uint32 line, uint64 revision) noexcept;
 
 private:
     void Refresh() noexcept;

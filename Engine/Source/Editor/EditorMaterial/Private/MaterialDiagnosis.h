@@ -158,9 +158,15 @@ public:
         return found_.titles[index].View();
     }
 
-    // 진단 index가 가리키는 ShaderSource의 줄(1부터)이다(없으면 0 — 14.4절 MED94).
+    // 진단 index가 난 ShaderSource의 줄들이다(없으면 비었다 — 14.4절 MED94).
+    Span<const MaterialCodeMark> CodeMarks(usize index) const noexcept {
+        return found_.marks[index].View();
+    }
+
+    // CodeMarks의 첫 줄(1부터)이다(없으면 0).
     uint32 SourceLine(usize index) const noexcept {
-        return found_.sourceLines[index];
+        const Span<const MaterialCodeMark> marks = CodeMarks(index);
+        return marks.IsEmpty() ? 0 : marks[0].line;
     }
 
     usize ErrorCount() const noexcept {
@@ -205,14 +211,14 @@ private:
     // 한 번 진단한 결과다.
     struct Findings {
         explicit Findings(Allocator& allocator) noexcept
-            : diagnostics(allocator), titles(allocator), sourceLines(allocator), source(allocator),
+            : diagnostics(allocator), titles(allocator), marks(allocator), source(allocator),
               locations(allocator), expandedSites(allocator) {
         }
 
         nodegraph::GraphDiagnosticList diagnostics;
         Array<String> titles;
-        // 진단마다 셰이더 원문의 줄이다(없으면 0).
-        Array<uint32> sourceLines;
+        // 진단마다 셰이더 원문의 줄들이다.
+        Array<Array<MaterialCodeMark>> marks;
         usize errors = 0;
         Optional<MaterialStatistics> statistics;
         uint32 shaderCount = 0;
@@ -254,7 +260,7 @@ private:
     Result<void> ReadTitle(const nodegraph::GraphReadView& view, const nodegraph::GraphNode& node,
                            nodegraph::GraphNodeTitle& out) const noexcept;
     static Result<void> AddFinding(const nodegraph::GraphDiagnostic& diagnostic, String&& title,
-                                   uint32 sourceLine, Findings& out) noexcept;
+                                   Span<const MaterialCodeMark> marks, Findings& out) noexcept;
     MaterialDiagnosisChange Compare(const Findings& next) const noexcept;
 
     Allocator& allocator_;

@@ -131,6 +131,7 @@ TEST(MaterialShaderReport_LinesBecomeNodes) {
                                   "/Engine/Generated/Material.rsh:3:1: warning: slow\n"
                                   "/Engine/Generated/Material.rsh:2:1: error: unknown value\n"
                                   "/Engine/Generated/Material.rsh:1:1: error: unknown value\n"
+                                  "/Engine/Generated/Material.rsh:4:6: error: unknown value\n"
                                   "/Engine/Lighting.rsh:7:2: error: bad call\n",
                                   true) &&
             bench.Read());
@@ -143,9 +144,16 @@ TEST(MaterialShaderReport_LinesBecomeNodes) {
           errors[2].message.View() == "/Engine/Generated/Material.rsh: unknown value");
     CHECK(errors[3].node == Guid{} &&
           errors[3].message.View() == "/Engine/Lighting.rsh(7): bad call");
-    // 생성 원문의 줄이다. 엔진 셰이더의 줄은 글에만 있다.
-    CHECK(errors[0].sourceLine == 3 && errors[1].sourceLine == 2 && errors[2].sourceLine == 1 &&
-          errors[3].sourceLine == 0);
+    // 생성 원문의 줄이다. 되풀이한 줄은 하나이고, 같은 오류의 다른 줄은 모두 남는다. 엔진 셰이더의
+    // 줄은 글에만 있다.
+    REQUIRE(errors[0].marks.Size() == 1 && errors[1].marks.Size() == 1 &&
+            errors[2].marks.Size() == 2);
+    CHECK(errors[0].marks[0].line == 3 && errors[0].marks[0].column == 1);
+    CHECK(errors[0].marks[0].message.View() == "unknown value");
+    CHECK(errors[1].marks[0].line == 2);
+    CHECK(errors[2].marks[0].line == 1 && errors[2].marks[1].line == 4 &&
+          errors[2].marks[1].column == 6);
+    CHECK(errors[3].marks.IsEmpty());
 }
 
 TEST(MaterialShaderReport_FailuresWithoutText) {
