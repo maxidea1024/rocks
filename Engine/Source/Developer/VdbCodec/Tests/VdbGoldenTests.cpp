@@ -1,6 +1,7 @@
 #include "VdbTestFiles.h"
 
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -124,7 +125,7 @@ bool SameValues(const Array<ActiveValue>& left, const Array<ActiveValue>& right)
 
 // 파일의 grid를 golden과 대조한다. readable보다 뒤의 grid는 읽을 수 없어야 한다(스트림 파일).
 void CompareWithGolden(StringView fileName, StringView goldenName,
-                       usize readable = VdbLeafVoxels) noexcept {
+                       usize readable = NumericLimits<usize>::Max()) noexcept {
     SystemAllocator allocator;
     {
         Array<uint8> bytes(allocator);
@@ -239,6 +240,18 @@ TEST(Vdb_SavedAsHalf) {
 TEST(Vdb_InactiveValueStorage) {
     CompareWithGolden("Inactive.vdb", "Inactive.golden");
     CompareWithGolden("InactiveRaw.vdb", "Inactive.golden");
+}
+
+// 저장 폭이 다른 grid(double·벡터, 각각 그대로와 half로 저장)의 비활성 값과 tile이다. 비활성
+// 값·배경값·root tile은 half로 저장해도 전체 폭이고, mask 압축이 없으면 tile 값은 자리마다 있다.
+// 스트림은 앞 grid를 모두 훑어야 뒤 grid의 위치를 안다.
+TEST(Vdb_StorageWidths) {
+    for (const StringView name :
+         {StringView("WidthsNone.vdb"), StringView("WidthsZip.vdb"),
+          StringView("WidthsNoneMask.vdb"), StringView("WidthsBloscMask.vdb"),
+          StringView("WidthsStream.vdb")}) {
+        CompareWithGolden(name, "Widths.golden");
+    }
 }
 
 // 변 8·128·4096의 active tile과 active가 아닌 tile이다.

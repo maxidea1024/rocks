@@ -30,6 +30,14 @@ inline bool LoadFixture(StringView name, Array<uint8>& file) noexcept {
 struct SmallFile {
     uint32 version = 225;
     uint32 gridCount = 1;
+    // 실제로 쓰는 grid 수다(gridCount는 파일에 적는 수). 둘째부터는 규칙을 어기지 않은 grid다.
+    uint32 writtenGrids = 1;
+    // 참이면 스트림 파일처럼 grid 위치를 적지 않는다.
+    bool stream = false;
+    // 비지 않으면 이 고유 이름의 grid를 부모로 가진 인스턴스라고 적는다.
+    StringView parentName;
+    // 변환 종류의 이름이다.
+    StringView mapName = "UniformScaleMap";
     uint32 bufferCount = 1;
     uint32 compression = 0;
     int64 endOffsetDelta = 0;
@@ -40,6 +48,9 @@ struct SmallFile {
     // root tile이다.
     uint32 tileCount = 0;
     IntVec3 tileOrigins[2];
+    // root에 적는 tile·child 개수에 더한다(없는 것을 있다고 적는다).
+    uint32 extraTiles = 0;
+    uint32 extraChildren = 0;
     // 32³ 노드의 첫 자리(child가 있는 자리)를 active로도 적는다.
     bool activeUnderChild = false;
     uint8 nodeMetadata = 6;
@@ -98,44 +109,33 @@ inline void WriteLeafMask(ByteWriter& writer, uint64 first) noexcept {
     }
 }
 
-inline Result<void> MakeSmallFile(const SmallFile& file, Array<uint8>& bytes) noexcept {
-    constexpr uint64 Magic = 0x56444220u;
-    constexpr usize UuidBytes = 36;
+// grid 하나의 서술과 트리다.
+inline void WriteGrid(ByteWriter& writer, const SmallFile& file) noexcept {
     constexpr usize ScaleVectors = 5;
 
-    bytes.Clear();
-    ByteWriter writer(bytes);
-    writer.WriteU64LE(Magic);
-    writer.WriteU32LE(file.version);
-    writer.WriteU32LE(13);
-    writer.WriteU32LE(0);
-    writer.WriteU8(1);
-    for (usize index = 0; index < UuidBytes; ++index) {
-        writer.WriteU8('0');
-    }
-
-    writer.WriteU32LE(0); // 파일 메타데이터
-    writer.WriteU32LE(file.gridCount);
     WriteText(writer, "smoke");
     WriteText(writer, "Tree_float_5_4_3");
-    WriteText(writer, "");
+    WriteText(writer, file.parentName);
     const usize offsets = writer.Size();
     for (uint32 index = 0; index < 3; ++index) {
         writer.WriteU64LE(0);
     }
 
-    writer.PatchLittleEndian<uint64>(offsets, writer.Size());
+    if (!file.stream) {
+        writer.PatchLittleEndian<uint64>(offsets, writer.Size());
+    }
+
     writer.WriteU32LE(file.compression);
     writer.WriteU32LE(0); // grid 메타데이터
-    WriteText(writer, "UniformScaleMap");
+    WriteText(writer, file.mapName);
     for (usize index = 0; index < 3 * ScaleVectors; ++index) {
         writer.WriteF64LE(1.0);
     }
 
     writer.WriteU32LE(file.bufferCount);
     writer.WriteF32LE(0.5f);
-    writer.WriteU32LE(file.tileCount);
-    writer.WriteU32LE(file.secondChild ? 2 : 1);
+    writer.WriteU32LE(file.tileCount + file.extraTiles);
+    writer.WriteU32LE((file.secondChild ? 2 : 1) + file.extraChildren);
     for (uint32 index = 0; index < file.tileCount; ++index) {
         WriteOrigin(writer, file.tileOrigins[index]);
         writer.WriteF32LE(2.0f);
@@ -155,9 +155,36 @@ inline Result<void> MakeSmallFile(const SmallFile& file, Array<uint8>& bytes) no
         WriteValues(writer, file, VdbLeafVoxels, true);
     }
 
-    writer.PatchLittleEndian<uint64>(
-        offsets + 2 * sizeof(uint64),
-        static_cast<uint64>(static_cast<int64>(writer.Size()) + file.endOffsetDelta));
+    if (!file.stream) {
+        writer.PatchLittleEndian<uint64>(
+            offsets + 2 * sizeof(uint64),
+            static_cast<uint64>(static_cast<int64>(writer.Size()) + file.endOffsetDelta));
+    }
+}
+
+inline Result<void> MakeSmallFile(const SmallFile& file, Array<uint8>& bytes) noexcept {
+    constexpr uint64 Magic = 0x56444220u;
+    constexpr usize UuidBytes = 36;
+
+    bytes.Clear();
+    ByteWriter writer(bytes);
+    writer.WriteU64LE(Magic);
+    writer.WriteU32LE(file.version);
+    writer.WriteU32LE(13);
+    writer.WriteU32LE(0);
+    writer.WriteU8(file.stream ? 0 : 1);
+    for (usize index = 0; index < UuidBytes; ++index) {
+        writer.WriteU8('0');
+    }
+
+    writer.WriteU32LE(0); // 파일 메타데이터
+    writer.WriteU32LE(file.gridCount);
+    SmallFile plain;
+    plain.stream = file.stream;
+    for (uint32 index = 0; index < file.writtenGrids; ++index) {
+        WriteGrid(writer, index == 0 ? file : plain);
+    }
+
     return writer.Status();
 }
 

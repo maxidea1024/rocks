@@ -5,8 +5,10 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -154,6 +156,11 @@ bool Dump(std::ofstream& out, const GridBase& base) {
     return true;
 }
 
+std::string ReadBack(const std::string& name) {
+    std::ifstream in(gOut + "/" + name, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
 // 라이브러리가 읽은 값을 적는다: 지원하는 grid마다 (파일 순서로).
 void WriteGolden(const std::string& vdb, const std::string& golden) {
     std::ifstream in(gOut + "/" + vdb, std::ios::binary);
@@ -174,6 +181,22 @@ void WriteGolden(const std::string& vdb, const std::string& golden) {
     std::printf("%-26s grids %zu\n", vdb.c_str(), grids->size());
 }
 
+// 파일마다 라이브러리로 읽어 값이 모두 같은지 확인하고 하나만 남긴다. 다르면 자료를 만들지 않고
+// 끝낸다.
+void WriteSharedGolden(const std::vector<std::string>& files, const std::string& golden) {
+    WriteGolden(files.front(), golden);
+    const std::string expected = ReadBack(golden);
+    for (const std::string& file : files) {
+        const std::string scratch = golden + ".check";
+        WriteGolden(file, scratch);
+        if (ReadBack(scratch) != expected) {
+            std::fprintf(stderr, "%s does not read back like %s\n", file.c_str(),
+                         files.front().c_str());
+            std::exit(1);
+        }
+    }
+}
+
 void WriteFile(const std::string& name, const GridPtrVec& grids, uint32_t compression) {
     io::File file(gOut + "/" + name);
     file.setCompression(compression);
@@ -192,16 +215,53 @@ void WriteStream(const std::string& name, const GridPtrVec& grids, uint32_t comp
 }
 
 // leaf 하나의 비활성 값으로 압축 메타데이터를 고른다.
-void FillLeaf(FloatGrid& grid, int x, const std::vector<float>& inactive) {
+template <typename GridT>
+void FillLeaf(GridT& grid, int x, const std::vector<float>& inactive) {
+    using T = typename GridT::ValueType;
     auto access = grid.getAccessor();
     for (int i = 0; i < 512; ++i) {
         const Coord c(x + i / 64, (i / 8) % 8, i % 8);
         if (i % 3 == 0) {
-            access.setValueOn(c, Value(i + x));
+            access.setValueOn(c, Make<T>::Of(i + x));
         } else {
-            access.setValueOff(c, inactive[size_t(i) % inactive.size()]);
+            access.setValueOff(c, T(inactive[size_t(i) % inactive.size()]));
         }
     }
+}
+
+// 압축 메타데이터 일곱이 leaf마다 하나씩 나오는 grid다.
+template <typename GridT>
+typename GridT::Ptr InactiveKinds(const char* name) {
+    const float bg = 2.0f;
+    auto grid = GridT::create(typename GridT::ValueType(bg));
+    grid->setName(name);
+    FillLeaf(*grid, 0, {bg});
+    FillLeaf(*grid, 8, {-bg});
+    FillLeaf(*grid, 16, {5.0f});
+    FillLeaf(*grid, 24, {bg, -bg});
+    FillLeaf(*grid, 32, {bg, 6.0f});
+    FillLeaf(*grid, 40, {7.0f, 8.0f});
+    FillLeaf(*grid, 48, {9.0f, 10.0f, 11.0f, 12.0f});
+    return grid;
+}
+
+// 노드마다 active tile이 여럿이고(자리가 이어지지 않는다) active가 아닌 tile도 있는 grid다.
+// root에도 tile이 있다.
+template <typename GridT>
+typename GridT::Ptr TileKinds(const char* name) {
+    using T = typename GridT::ValueType;
+    auto grid = GridT::create(Make<T>::Of(12));
+    grid->setName(name);
+    for (int i = 0; i < 9; ++i) {
+        grid->tree().addTile(1, Coord(8 * (i * 5 % 16), 8 * (i * 3 % 16), 8 * i), Make<T>::Of(i),
+                             i % 4 != 3);
+        grid->tree().addTile(2, Coord(128 * (i + 4), 128 * (i * 7 % 32), 128 * (i * 3 % 32)),
+                             Make<T>::Of(i + 100), i % 4 != 3);
+    }
+    grid->tree().addTile(3, Coord(-4096, 0, 4096), Make<T>::Of(300), true);
+    grid->tree().addTile(3, Coord(4096, 4096, 0), Make<T>::Of(301), false);
+    grid->tree().addTile(3, Coord(8192, 0, -4096), Make<T>::Of(302), true);
+    return grid;
 }
 
 template <typename GridT>
@@ -244,10 +304,11 @@ int main(int argc, char** argv) {
             {"NoneMask", io::COMPRESS_ACTIVE_MASK},
             {"ZipMask", io::COMPRESS_ZIP | io::COMPRESS_ACTIVE_MASK},
             {"BloscMask", io::COMPRESS_BLOSC | io::COMPRESS_ACTIVE_MASK}};
+        std::vector<std::string> files;
         for (const auto& [suffix, flags] : kinds) {
-            WriteFile(std::string("Types") + suffix + ".vdb", grids, flags);
+            files.push_back(std::string("Types") + suffix + ".vdb");
+            WriteFile(files.back(), grids, flags);
         }
-        WriteGolden("TypesBloscMask.vdb", "Types.golden");
 
         GridPtrVec halves;
         for (const auto& grid : grids) {
@@ -258,23 +319,41 @@ int main(int argc, char** argv) {
         WriteFile("HalfSavedZipMask.vdb", halves, io::COMPRESS_ZIP | io::COMPRESS_ACTIVE_MASK);
         WriteFile("HalfSavedBloscMask.vdb", halves, io::COMPRESS_BLOSC | io::COMPRESS_ACTIVE_MASK);
         WriteFile("HalfSavedNone.vdb", halves, io::COMPRESS_NONE);
+        // 값이 half로 정확히 담기므로 half로 저장한 파일도 같은 값이다.
+        files.insert(files.end(),
+                     {"HalfSavedZipMask.vdb", "HalfSavedBloscMask.vdb", "HalfSavedNone.vdb"});
+        WriteSharedGolden(files, "Types.golden");
     }
 
     // mask 압축 메타데이터 일곱(leaf마다 하나).
     {
-        const float bg = 2.0f;
-        auto grid = FloatGrid::create(bg);
-        grid->setName("inactive");
-        FillLeaf(*grid, 0, {bg});
-        FillLeaf(*grid, 8, {-bg});
-        FillLeaf(*grid, 16, {5.0f});
-        FillLeaf(*grid, 24, {bg, -bg});
-        FillLeaf(*grid, 32, {bg, 6.0f});
-        FillLeaf(*grid, 40, {7.0f, 8.0f});
-        FillLeaf(*grid, 48, {9.0f, 10.0f, 11.0f, 12.0f});
+        auto grid = InactiveKinds<FloatGrid>("inactive");
         WriteFile("Inactive.vdb", {grid}, io::COMPRESS_BLOSC | io::COMPRESS_ACTIVE_MASK);
         WriteFile("InactiveRaw.vdb", {grid}, io::COMPRESS_ACTIVE_MASK);
-        WriteGolden("Inactive.vdb", "Inactive.golden");
+        WriteSharedGolden({"Inactive.vdb", "InactiveRaw.vdb"}, "Inactive.golden");
+    }
+
+    // 저장 폭이 다른 grid의 비활성 값과 tile이다: 비활성 값·배경값·root tile은 half로 저장해도 전체
+    // 폭이고, voxel과 안쪽 노드 tile만 half다. mask 압축이 없으면 tile 값은 자리마다 있다.
+    {
+        GridPtrVec grids = {
+            InactiveKinds<DoubleGrid>("inactive_double"), InactiveKinds<Vec3SGrid>("inactive_vec3"),
+            TileKinds<FloatGrid>("tiles_float"), TileKinds<Vec3DGrid>("tiles_vec3")};
+        const GridPtrVec whole = grids;
+        for (const auto& grid : whole) {
+            GridBase::Ptr copy = grid->deepCopyGrid();
+            copy->setName(grid->getName() + "_half");
+            copy->setSaveFloatAsHalf(true);
+            grids.push_back(copy);
+        }
+        WriteFile("WidthsNone.vdb", grids, io::COMPRESS_NONE);
+        WriteFile("WidthsZip.vdb", grids, io::COMPRESS_ZIP);
+        WriteFile("WidthsNoneMask.vdb", grids, io::COMPRESS_ACTIVE_MASK);
+        WriteFile("WidthsBloscMask.vdb", grids, io::COMPRESS_BLOSC | io::COMPRESS_ACTIVE_MASK);
+        WriteStream("WidthsStream.vdb", grids, io::COMPRESS_ZIP | io::COMPRESS_ACTIVE_MASK);
+        WriteSharedGolden({"WidthsNone.vdb", "WidthsZip.vdb", "WidthsNoneMask.vdb",
+                           "WidthsBloscMask.vdb", "WidthsStream.vdb"},
+                          "Widths.golden");
     }
 
     // active tile: 8³(16³ 노드 안), 128³(32³ 노드 안), 4096³(root).
@@ -305,7 +384,7 @@ int main(int argc, char** argv) {
         const GridPtrVec grids = {parent, instance, third, unnamed};
         WriteFile("Instances.vdb", grids, io::COMPRESS_BLOSC | io::COMPRESS_ACTIVE_MASK);
         WriteStream("InstancesStream.vdb", grids, io::COMPRESS_ZIP | io::COMPRESS_ACTIVE_MASK);
-        WriteGolden("Instances.vdb", "Instances.golden");
+        WriteSharedGolden({"Instances.vdb", "InstancesStream.vdb"}, "Instances.golden");
     }
 
     // 변환 종류마다.
@@ -345,7 +424,7 @@ int main(int argc, char** argv) {
         const GridPtrVec grids = {first, flags, ids, last, empty};
         WriteFile("Mixed.vdb", grids, io::COMPRESS_BLOSC | io::COMPRESS_ACTIVE_MASK);
         WriteStream("MixedStream.vdb", grids, io::COMPRESS_BLOSC | io::COMPRESS_ACTIVE_MASK);
-        WriteGolden("Mixed.vdb", "Mixed.golden");
+        WriteSharedGolden({"Mixed.vdb", "MixedStream.vdb"}, "Mixed.golden");
         WriteFile("NoGrids.vdb", {}, io::COMPRESS_BLOSC | io::COMPRESS_ACTIVE_MASK);
     }
 

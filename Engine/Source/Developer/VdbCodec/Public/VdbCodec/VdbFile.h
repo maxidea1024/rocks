@@ -131,8 +131,10 @@ public:
     // grid가 4096개를 넘음(CapacityExceeded), 할당 실패.
     static Result<VdbFile> Open(Allocator& allocator, Span<const uint8> bytes) noexcept;
 
-    // 파일에 적힌 순서의 grid다. 스트림으로 쓴 파일(grid 위치가 없는 것)에서 읽지 못하는 grid를
-    // 만나면 그 뒤는 찾을 수 없어, 이름과 타입이 빈 항목(supported = false)으로 남는다.
+    // 파일에 적힌 순서의 grid다. 스트림으로 쓴 파일(grid 위치가 없는 것)에서 트리의 끝을 알 수 없는
+    // grid(모르는 값 타입·변환·압축 bit, 버퍼가 하나가 아닌 트리)를 만나면 그 뒤는 찾을 수 없어,
+    // 이름과 타입이 빈 항목(supported = false)으로 남는다. 절두체 변환의 grid는 읽지 않을 뿐 끝은
+    // 알 수 있어 뒤를 막지 않는다.
     Span<const VdbGridInfo> Grids() const noexcept {
         return infos_.View();
     }
@@ -151,8 +153,9 @@ public:
     // 있다.
     Result<void> ReadGrid(usize index, VdbGrid& out) const noexcept;
 
-    // 값을 풀지 않고 active 범위만 구한다(오류는 ReadGrid와 같다). 시퀀스의 전체 크기를 먼저 정할
-    // 때 쓴다.
+    // 값을 풀지 않고 active 범위만 구한다. 시퀀스의 전체 크기를 먼저 정할 때 쓴다. 오류는
+    // ReadGrid와 같지만 leaf의 값 부분은 보지 않는다: 그 부분만 손상됐거나 지원하지 않는 Blosc
+    // codec이면 여기서는 성공하고 ReadGrid가 실패한다.
     Result<VdbBounds> ReadBounds(usize index) const noexcept;
 
 private:

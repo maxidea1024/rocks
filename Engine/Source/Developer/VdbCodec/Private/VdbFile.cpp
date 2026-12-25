@@ -262,11 +262,13 @@ Result<void> VdbFile::ReadGridAt(usize index, bool hasOffsets, usize& position,
         return Corrupt();
     }
 
-    if (map == MapKind::Unknown || (tree.compression & ~uint32{CompressKnown}) != 0) {
+    // 인스턴스는 부모의 트리를 부모의 압축으로 읽으므로 자기 압축 bit는 보지 않는다.
+    const bool instance = !tree.parentName.IsEmpty();
+    const bool knownCompression = (tree.compression & ~uint32{CompressKnown}) == 0;
+    if (map == MapKind::Unknown || (!instance && !knownCompression)) {
         return Result<void>::Success();
     }
 
-    const bool instance = !tree.parentName.IsEmpty();
     if (!instance) {
         // 버퍼가 여럿인 트리는 지금 라이브러리도 만들지 않는다.
         const uint32 bufferCount = reader.ReadU32LE();

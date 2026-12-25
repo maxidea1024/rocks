@@ -157,6 +157,20 @@ TEST(VdbBlosc_RefusedFrames) {
     }
 
     frame[FlagsOffset] = flags;
+    // 다른 판의 frame과, 남은 byte로 담을 수 없는 블록 수다.
+    constexpr usize BlockSizeOffset = 8;
+    const uint8 version = frame[0];
+    frame[0] = 3;
+    CHECK(decode(frame.View()) == ErrorCode::Unsupported);
+    frame[0] = version;
+    const uint8 blockSizeHigh = frame[BlockSizeOffset + 1];
+    REQUIRE(frame[BlockSizeOffset] == 0 && blockSizeHigh != 0);
+    frame[BlockSizeOffset] = 1;
+    frame[BlockSizeOffset + 1] = 0;
+    CHECK(decode(frame.View()) == ErrorCode::CorruptData);
+    frame[BlockSizeOffset] = 0;
+    CHECK(decode(frame.View()) == ErrorCode::CorruptData);
+    frame[BlockSizeOffset + 1] = blockSizeHigh;
     for (usize size = 0; size < frame.Size(); size += 7) {
         CHECK(decode(frame.View().Slice(0, size)) == ErrorCode::CorruptData);
     }

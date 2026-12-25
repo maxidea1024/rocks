@@ -267,8 +267,8 @@ private:
             }
         }
 
-        // 라이브러리는 topology는 파일 순서로, 값은 원점 순서로 읽는다. 순서가 다르면 값이 엇갈린
-        // 파일이다.
+        // 라이브러리는 언제나 원점 순서로 쓰고, topology는 파일 순서로, 값은 원점 순서로 읽는다.
+        // 다른 순서의 파일은 값이 어느 순서인지 알 수 없어 받지 않는다.
         for (usize index = 0; index < childCount; ++index) {
             IntVec3 origin;
             if (auto read = ReadRootOrigin(origin); !read) {

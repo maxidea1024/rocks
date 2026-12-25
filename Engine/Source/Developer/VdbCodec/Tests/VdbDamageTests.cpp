@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -156,6 +157,11 @@ TEST(VdbDamage_BrokenRules) {
     check(corrupt, [](SmallFile& file) { file.activeUnderChild = true; });
     check(corrupt, [](SmallFile& file) { file.nodeMetadata = 7; });
     check(corrupt, [](SmallFile& file) { file.repeatedLeafMask ^= 4; });
+    // 남은 byte로 담을 수 없는 개수와 부모 없는 인스턴스다.
+    const uint32 most = NumericLimits<uint32>::Max();
+    check(corrupt, [=](SmallFile& file) { file.extraTiles = most; });
+    check(corrupt, [=](SmallFile& file) { file.extraChildren = most - 1; });
+    check(corrupt, [](SmallFile& file) { file.parentName = "missing"; });
     for (const uint32 compression : {1u, 4u}) {
         for (const int64 delta : {int64{4}, int64{-4}}) {
             check(corrupt, [=](SmallFile& file) {
@@ -164,31 +170,85 @@ TEST(VdbDamage_BrokenRules) {
             });
         }
     }
+}
 
-    // 읽지 않는 구성은 목록에 남고 supported가 거짓이다.
-    for (const bool buffers : {true, false}) {
-        SystemAllocator allocator;
-        Array<uint8> bytes(allocator);
-        SmallFile file;
-        file.bufferCount = buffers ? 2 : 1;
-        file.compression = buffers ? 0 : 8;
-        REQUIRE(MakeSmallFile(file, bytes));
-        auto opened = VdbFile::Open(allocator, bytes.View());
-        REQUIRE(opened);
-        CHECK(opened.Value().Grids().Size() == 1 && !opened.Value().Grids()[0].supported);
+// 읽지 않는 구성(버퍼 여럿, 모르는 압축 bit, 모르는 변환)은 목록에 남고 supported가 거짓이다.
+// 위치가 적힌 파일은 뒤 grid를 읽을 수 있고, 스트림은 트리의 끝을 몰라 뒤 grid가 빈 항목으로
+// 남는다.
+TEST(VdbDamage_UnreadableSetups) {
+    SystemAllocator allocator;
+    for (uint32 kind = 0; kind < 3; ++kind) {
+        SmallFile odd;
+        odd.gridCount = 2;
+        odd.writtenGrids = 2;
+        odd.bufferCount = kind == 0 ? 2 : 1;
+        odd.compression = kind == 1 ? 8 : 0;
+        odd.mapName = kind == 2 ? StringView("SpiralMap") : odd.mapName;
+        for (const bool stream : {false, true}) {
+            odd.stream = stream;
+            Array<uint8> bytes(allocator);
+            REQUIRE(MakeSmallFile(odd, bytes));
+            auto opened = VdbFile::Open(allocator, bytes.View());
+            REQUIRE(opened);
+            const Span<const VdbGridInfo> grids = opened.Value().Grids();
+            REQUIRE(grids.Size() == 2);
+            CHECK(grids[0].name == "smoke" && !grids[0].supported);
+            CHECK(grids[1].supported == !stream && grids[1].name.IsEmpty() == stream);
+            VdbGrid grid(allocator);
+            CHECK(opened.Value().ReadGrid(0, grid).Error() == ErrorCode::Unsupported);
+            CHECK(static_cast<bool>(opened.Value().ReadGrid(1, grid)) == !stream);
+        }
     }
+}
+
+// 부모와 값 타입이 다른 인스턴스는 손상이다. 자기 압축 bit는 쓰이지 않으므로 몰라도 읽는다.
+TEST(VdbDamage_Instances) {
+    constexpr StringView FloatTree = "Tree_float_5_4_3";
+    constexpr StringView VectorTree = "Tree_vec3s_5_4_3";
+    static_assert(FloatTree.ByteCount() == VectorTree.ByteCount());
+    SystemAllocator allocator;
+    Array<uint8> bytes(allocator);
+    REQUIRE(vdb_test::LoadFixture("Instances.vdb", bytes));
+    usize found[4] = {};
+    usize count = 0;
+    for (usize at = 0; at + FloatTree.ByteCount() <= bytes.Size() && count < 4; ++at) {
+        if (platform::MemoryCompare(bytes.Data() + at, FloatTree.Data(), FloatTree.ByteCount()) ==
+            0) {
+            found[count++] = at;
+        }
+    }
+
+    REQUIRE(count == 4);
+    // 타입 뒤에 부모 이름, 위치 셋이 있고 첫 위치가 압축 bit를 가리킨다.
+    usize at = found[1] + FloatTree.ByteCount();
+    at += sizeof(uint32) + bytes[at];
+    uint64 offset = 0;
+    platform::MemoryCopy(&offset, bytes.Data() + at, sizeof(offset));
+    REQUIRE(offset < bytes.Size());
+    bytes[static_cast<usize>(offset)] ^= 0x40;
+    CHECK(ReadEverything(allocator, bytes.View()) == ErrorCode::None);
+    auto opened = VdbFile::Open(allocator, bytes.View());
+    REQUIRE(opened);
+    CHECK(opened.Value().Grids()[1].supported);
+
+    platform::MemoryCopy(bytes.Data() + found[1], VectorTree.Data(), VectorTree.ByteCount());
+    CHECK(VdbFile::Open(allocator, bytes.View()).Error() == ErrorCode::CorruptData);
 }
 
 // 자른 파일은 모두 오류다(마지막 grid의 끝 위치가 파일 끝이다). 스트림도 끝까지 훑으므로 같다.
 TEST(VdbDamage_Truncation) {
     constexpr usize Step = 211;
+    constexpr usize LargeFileSamples = 150;
     SystemAllocator allocator;
-    for (const StringView name : {StringView("Inactive.vdb"), StringView("Instances.vdb"),
-                                  StringView("InstancesStream.vdb"), StringView("Tiles.vdb")}) {
+    for (const StringView name :
+         {StringView("Inactive.vdb"), StringView("Instances.vdb"),
+          StringView("InstancesStream.vdb"), StringView("Tiles.vdb"),
+          StringView("HalfSavedZipMask.vdb"), StringView("WidthsStream.vdb")}) {
         Array<uint8> bytes(allocator);
         REQUIRE(vdb_test::LoadFixture(name, bytes));
         CHECK(ReadEverything(allocator, bytes.View()) == ErrorCode::None);
-        for (usize size = 0; size < bytes.Size(); size += Step) {
+        const usize step = math::Max(Step, bytes.Size() / LargeFileSamples);
+        for (usize size = 0; size < bytes.Size(); size += step) {
             CHECK(ReadEverything(allocator, bytes.View().Slice(0, size)) == ErrorCode::CorruptData);
         }
 
@@ -215,6 +275,27 @@ TEST(VdbDamage_ChangedBytes) {
                     CHECK(IsReadError(ReadEverything(allocator, bytes.View())));
                     bytes[offset] ^= change;
                 }
+            }
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 여러 타입·저장 폭·읽지 못하는 grid가 섞인 큰 파일은 고르게 뽑은 자리만 바꾼다.
+TEST(VdbDamage_ChangedBytesInLargeFiles) {
+    constexpr usize Samples = 300;
+    SystemAllocator allocator;
+    {
+        for (const StringView name :
+             {StringView("HalfSavedBloscMask.vdb"), StringView("TypesZip.vdb"),
+              StringView("MixedStream.vdb"), StringView("WidthsStream.vdb")}) {
+            Array<uint8> bytes(allocator);
+            REQUIRE(vdb_test::LoadFixture(name, bytes));
+            for (usize offset = 0; offset < bytes.Size(); offset += bytes.Size() / Samples + 1) {
+                bytes[offset] ^= 0xFF;
+                CHECK(IsReadError(ReadEverything(allocator, bytes.View())));
+                bytes[offset] ^= 0xFF;
             }
         }
     }
