@@ -116,7 +116,7 @@ rocks::Vec3d ReflectedRadiance(const RadiaSurfaceHit& hit, const rocks::Vec3d& t
                                const RadiaSceneLight& light) noexcept;
 
 // 화면 probe의 거친 반사가 내는 값이다(37.5o절 4.2). 표본 네 개를 밝기로 눌러 섞은 뒤 되돌리므로,
-// 밝고 어두운 곳이 함께 보이는 lobe는 ReflectedRadiance보다 어둡다.
+// 밝고 어두운 곳이 함께 보이는 lobe는 ReflectedRadiance보다 어둡다. 방향은 probe의 칸만큼 퍼진다.
 rocks::Vec3d CompressedReflectedRadiance(const RadiaSurfaceHit& hit, const rocks::Vec3d& toCamera,
                                          double roughness, rocks::uint32 seed,
                                          const RadiaSceneLight& light) noexcept;

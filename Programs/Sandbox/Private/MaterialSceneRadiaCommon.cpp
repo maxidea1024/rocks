@@ -13,7 +13,7 @@ namespace {
 // 물체마다의 가운데와 반 크기(cm)다: 바닥(윗면 z = 0), 벽(+Y 면이 장면을 본다), 상자, 반투명 상자.
 constexpr uint32 ObjectCount = RadiaSceneObjects + 1;
 const Vec3d ObjectCenters[ObjectCount] = {Vec3d(0.0, 0.0, -20.0), Vec3d(0.0, -420.0, 130.0),
-                                          Vec3d(110.0, -60.0, 120.0), Vec3d(-110.0, 130.0, 220.0)};
+                                          Vec3d(110.0, -60.0, 120.0), Vec3d(0.0, 190.0, 200.0)};
 const Vec3d ObjectHalves[ObjectCount] = {Vec3d(400.0, 400.0, 20.0), Vec3d(400.0, 20.0, 150.0),
                                          Vec3d(70.0, 70.0, 120.0), Vec3d(60.0, 60.0, 60.0)};
 constexpr double CubeHalf = 50.0;
@@ -41,6 +41,8 @@ constexpr uint32 PathBounces = 4;
 constexpr uint32 CompressedGroups = 24;
 constexpr uint32 CompressedDirections = 4;
 constexpr uint32 CompressedPaths = 8;
+// probe가 구를 나눈 칸의 수(8 × 8)다. 칸 사이를 bilinear로 읽으므로 방향이 칸의 너비만큼 퍼진다.
+constexpr double ProbeDirections = 64.0;
 // 보이는 GGX 분포에서 남기는 비율이다(셰이더 RadiaRoughSampleRange와 같다).
 constexpr double VisibleNormalRange = 0.9;
 
@@ -120,6 +122,17 @@ Vec3d VisibleMicroNormal(const Vec3d& normal, const Vec3d& toCamera, double alph
     return (tangent * (bulge.x * alpha) + bitangent * (bulge.y * alpha) +
             normal * math::Max(bulge.z, 0.0))
         .NormalizedOr(normal);
+}
+
+// probe의 칸을 bilinear로 읽는 만큼 방향을 흩는다. 칸은 같은 입체각의 정사각형으로 본다.
+Vec3d ProbeDirection(const Vec3d& direction, uint32& state) noexcept {
+    const double side = math::Sqrt(4.0 * math::Pi<double> / ProbeDirections);
+    const Vec3d up = math::Abs(direction.z) < 0.9 ? Vec3d(0.0, 0.0, 1.0) : Vec3d(1.0, 0.0, 0.0);
+    const Vec3d tangent = Cross(up, direction).NormalizedOr(Vec3d(0.0, 1.0, 0.0));
+    const double across = PathNumber(state) + PathNumber(state) - 1.0;
+    const double along = PathNumber(state) + PathNumber(state) - 1.0;
+    return (direction + tangent * (across * side) + Cross(direction, tangent) * (along * side))
+        .NormalizedOr(direction);
 }
 
 // start에서 direction 쪽으로 이어지는 경로 하나가 가져오는 빛 × π다.
@@ -438,7 +451,10 @@ Vec3d CompressedReflectedRadiance(const RadiaSurfaceHit& surface, const Vec3d& t
 
             Vec3d radiance = Vec3d::Zero();
             for (uint32 path = 0; path < CompressedPaths; ++path) {
-                radiance = radiance + PathLight(start, direction, state, light);
+                const Vec3d ray = ProbeDirection(direction, state);
+                if (Dot(ray, surface.normal) > 0.0) {
+                    radiance = radiance + PathLight(start, ray, state, light);
+                }
             }
 
             radiance = radiance * (1.0 / (CompressedPaths * math::Pi<double>));
