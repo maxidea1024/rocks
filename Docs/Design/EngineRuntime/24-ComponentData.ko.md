@@ -345,6 +345,10 @@ UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUni
   - Rocks는 비유한·음수를 거부한다. 음수 크기는 상자 `(-E, E)`가 뒤집힌다.
   - `SetCapsuleSize(radius, halfHeight)`는 UE처럼 반 높이를 반지름 이상으로 올린다(`max(halfHeight, radius)` — `CapsuleComponent.cpp:171`). 음수·비유한은 거부한다.
   - `SetCapsuleRadius`·`SetCapsuleHalfHeight`는 `SetCapsuleSize`로 간다(UE와 같다).
+- 크기 변경의 효과(`EditEffect::Geometry`, [WorldEditing](../WorldEditing.ko.md) 3.1절 3항): bounds를 버리고, Render 상태와 body 형상을 고친 뒤, 직계 자식의 `SceneComponent::OnParentShapeChanged()`를 한 번 부른다. 실행 중 API는 바로 하고, 편집과 실행 취소는 미뤘다가 한 번에 한다.
+  - 크기 필드 넷은 생성 setter를 갖는다. Inspector, 경로 쓰기, prefab override가 이 길로 쓴다. 음수는 필드의 `Min = 0`이 편집 경로에서 막는다.
+  - 캡슐 편집은 고친 필드만 자른다(UE `UCapsuleComponent::PostEditChangeProperty`): 반지름은 반 높이 이하로, 반 높이는 반지름 이상으로 둔다. `SetCapsuleSize`는 그대로 반 높이를 올린다.
+  - `OnParentShapeChanged`는 부모의 모양을 복사해 두는 컴포넌트가 재정의한다(`ReverbZoneComponent`). `PostProcessComponent`처럼 쓸 때마다 부모 모양을 읽는 컴포넌트는 재정의하지 않는다. 옮김과 scale은 `OnTransformUpdated`가 알린다.
 - scale 적용 값(UE inline):
   - `ScaledBoxExtent()` = extent × 월드 scale(성분별).
   - `ScaledSphereRadius()` = 반지름 × 최소 축 scale(절댓값 — UE `GetMinimumAxisScale`).

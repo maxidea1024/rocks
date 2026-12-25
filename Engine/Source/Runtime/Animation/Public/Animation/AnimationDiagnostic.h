@@ -33,8 +33,12 @@ enum class SkeletonIssue : uint8 {
     NonFiniteSocket,       // 소켓 상대 변환 성분이 비유한
     InvalidCurve,          // 커브 이름이 None이거나 앞 커브와 같음
     CurveBone,             // 커브 linkedBones의 이름이 본에 없음
-    InvalidSlotGroup,      // 슬롯 묶음 이름이 None이거나 앞 묶음과 같음
-    InvalidSlot,           // 슬롯 이름이 None이거나 어느 묶음의 앞 슬롯과 같음
+    InvalidSlotGroup,      // 슬롯 그룹 이름이 None이거나 앞 그룹과 같음
+    InvalidSlot,           // 슬롯 이름이 None이거나 어느 그룹의 앞 슬롯과 같음
+    InvalidBlendProfile,   // 본별 블렌드 프로필 이름이 None이거나 앞 프로필과 같음
+    BlendProfileMode,      // BoneBlendProfileMode 값이 열거 밖
+    BlendProfileBone,      // 프로필의 본 이름이 None이거나 그 프로필의 앞 본과 같음
+    BlendProfileScale,     // 프로필의 scale이 비유한이거나 음수
     InvalidRetargetSource, // 리타깃 원본 이름이 None이거나 앞 원본과 같음
     NonFiniteRetargetPose, // 리타깃 원본 pose 성분이 비유한
     // 병합(MergeBoneHierarchy — SkeletonMismatch).
@@ -63,11 +67,11 @@ struct SkeletonDiagnostic {
     ErrorCode error = ErrorCode::None;
     SkeletonIssue issue = SkeletonIssue::None;
     BoneHierarchyRole role = BoneHierarchyRole::Skeleton;
-    // 처음 걸린 항목 번호(본·가상 본·소켓·커브·슬롯 묶음·리타깃 원본 번호)다. 없으면
-    // SkeletonNoIndex다.
-    uint32 index = SkeletonNoIndex;
-    // 관련 항목 번호다(같은 이름의 앞 항목, 병합에서 대조한 스켈레톤 본, 슬롯 묶음 안 슬롯 번호).
+    // 처음 걸린 항목 번호(본·가상 본·소켓·커브·슬롯 그룹·블렌드 프로필·리타깃 원본 번호)다.
     // 없으면 SkeletonNoIndex다.
+    uint32 index = SkeletonNoIndex;
+    // 관련 항목 번호다(같은 이름의 앞 항목, 병합에서 대조한 스켈레톤 본, 슬롯 그룹 안 슬롯 번호,
+    // 블렌드 프로필 안 본 번호). 없으면 SkeletonNoIndex다.
     uint32 related = SkeletonNoIndex;
 };
 
@@ -105,6 +109,7 @@ enum class ClipIssue : uint8 {
     EventFilter,            // triggerWeightThreshold가 비유한이거나 filterLod가 음수
     EventTrack,             // track이 음수이거나 eventTracks 범위 밖
     EventOrder,             // 이벤트가 (시간, track) 순이 아님
+    ImmediateEvent,         // 클립에 즉시 이벤트가 있음(컴포지션에서만 쓴다)
     InvalidSyncMarker,      // 동기 마커 이름이 None
     SyncMarkerTime,         // 동기 마커 시간이 비유한이거나 [0, 길이] 밖
     SyncMarkerTrack,        // 동기 마커 track이 음수이거나 eventTracks 범위 밖

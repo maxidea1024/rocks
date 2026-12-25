@@ -1,8 +1,9 @@
 #include <UnrealExchange/ExchangeAnimSequenceSettings.h>
 #include <UnrealExchange/ExchangeAnimationClip.h>
-#include <Core/Diagnostics/Log.h>
 #include <string.h>
 
+#include "ExchangeAnimationData.h"
+#include "ExchangeCurve.h"
 #include "ExchangeMeshCommon.h"
 
 // 교환 애니메이션 클립 → 클립 임포트 명세 변환이다(Docs/Design/UnrealExchange 7.2절).
@@ -11,23 +12,9 @@ namespace rocks {
 
 namespace exchange_animation_clip {
 
-inline constexpr LogCategory LogUnrealExchangeClip{"UnrealExchangeClip"};
-
 using namespace exchange_detail;
 using SettingRow = ExchangeAnimSequenceSettingRow;
 
-// UE FRichCurve 열거 값 이름(Rocks 열거 순서)이다. RCTM_SmartAuto는 Auto로 본다(7.1절 2번).
-constexpr StringView InterpNames[] = {"RCIM_Linear", "RCIM_Constant", "RCIM_Cubic"};
-constexpr StringView TangentNames[] = {"RCTM_Auto", "RCTM_User", "RCTM_Break"};
-constexpr StringView SmartAutoTangent = "RCTM_SmartAuto";
-constexpr StringView WeightNames[] = {"RCTWM_WeightedNone", "RCTWM_WeightedArrive",
-                                      "RCTWM_WeightedLeave", "RCTWM_WeightedBoth"};
-constexpr StringView ExtrapolationNames[] = {"RCCE_Cycle", "RCCE_CycleWithOffset", "RCCE_Oscillate",
-                                             "RCCE_Linear", "RCCE_Constant"};
-// UE EAnimAssetCurveFlags 비트(AnimCurveTypes.h)다.
-constexpr int64 CurveEditableFlag = 0x04;
-constexpr int64 CurveMetadataFlag = 0x10;
-constexpr int64 CurveDisabledFlag = 0x40;
 // 변환 커브의 채널 수(이동·회전·크기 x·y·z)다.
 constexpr usize TransformChannels = 9;
 // 성분 blob의 components다(이동·크기 셋, 회전 넷 — 7.1절 1번).
@@ -43,11 +30,6 @@ constexpr StringView InterpolationNames[] = {"Linear", "Step"};
 static_assert(sizeof(Vec3) == VectorComponents * sizeof(float) &&
                   sizeof(Quat) == RotationComponents * sizeof(float),
               "Vec3 and Quat must be packed float components to copy f32 blob bytes");
-
-// 커브 키의 숫자 칸이다.
-constexpr StringView KeyNumberFields[] = {
-    "time", "value", "arriveTangent", "arriveTangentWeight", "leaveTangent", "leaveTangentWeight"};
-constexpr usize KeyNumberCount = sizeof(KeyNumberFields) / sizeof(KeyNumberFields[0]);
 
 } // namespace exchange_animation_clip
 
@@ -146,139 +128,41 @@ struct ExchangeAnimationClipBuilder : exchange_detail::ExchangeMeshContext {
 
     // 교환 FRichCurve 객체(7.1절 2번)를 out에 옮긴다.
     Result<void> ReadTangentCurve(JsonValue object, TangentCurve& out, uint64 detail) noexcept {
-        using namespace exchange_animation_clip;
-        const JsonValue keys = Member(object, "keys");
-        if (!keys.IsArray()) {
+        auto read = exchange_detail::ReadExchangeCurve(object, allocator, out);
+        if (!read && read.Error() == ErrorCode::CorruptData) {
             return Corrupt(detail);
         }
 
-        Array<TangentCurveKey> converted(allocator);
-        for (usize index = 0; index < keys.Size(); ++index) {
-            const JsonValue item = keys.At(index);
-            double numbers[KeyNumberCount] = {};
-            for (usize at = 0; at < KeyNumberCount; ++at) {
-                if (!Number(Member(item, KeyNumberFields[at]), numbers[at])) {
-                    return Corrupt(detail);
-                }
-            }
-
-            StringView interp;
-            StringView tangent;
-            StringView weight;
-            if (!ReadString(Member(item, "interpMode"), interp) ||
-                !ReadString(Member(item, "tangentMode"), tangent) ||
-                !ReadString(Member(item, "tangentWeightMode"), weight)) {
-                return Corrupt(detail);
-            }
-
-            const usize interpIndex = FindName(InterpNames, interp);
-            const usize tangentIndex =
-                tangent == SmartAutoTangent ? 0 : FindName(TangentNames, tangent);
-            const usize weightIndex = FindName(WeightNames, weight);
-            if (interpIndex == sizeof(InterpNames) / sizeof(InterpNames[0]) ||
-                tangentIndex == sizeof(TangentNames) / sizeof(TangentNames[0]) ||
-                weightIndex == sizeof(WeightNames) / sizeof(WeightNames[0])) {
-                return Corrupt(detail);
-            }
-
-            TangentCurveKey key;
-            key.time = static_cast<float>(numbers[0]);
-            key.value = static_cast<float>(numbers[1]);
-            key.arriveTangent = static_cast<float>(numbers[2]);
-            key.arriveTangentWeight = static_cast<float>(numbers[3]);
-            key.leaveTangent = static_cast<float>(numbers[4]);
-            key.leaveTangentWeight = static_cast<float>(numbers[5]);
-            key.interp = static_cast<CurveInterp>(interpIndex);
-            key.tangentMode = static_cast<CurveTangentMode>(tangentIndex);
-            key.tangentWeight = static_cast<CurveTangentWeight>(weightIndex);
-            if (auto pushed = converted.TryPushBack(key); !pushed) {
-                return pushed;
-            }
-        }
-
-        StringView pre;
-        StringView post;
-        double fallback = 0.0;
-        if (!ReadString(Member(object, "preInfinityExtrap"), pre) ||
-            !ReadString(Member(object, "postInfinityExtrap"), post) ||
-            !Number(Member(object, "defaultValue"), fallback)) {
-            return Corrupt(detail);
-        }
-
-        const usize preIndex = FindName(ExtrapolationNames, pre);
-        const usize postIndex = FindName(ExtrapolationNames, post);
-        constexpr usize Extrapolations = sizeof(ExtrapolationNames) / sizeof(ExtrapolationNames[0]);
-        if (preIndex == Extrapolations || postIndex == Extrapolations) {
-            return Corrupt(detail);
-        }
-
-        if (auto set = out.TrySetKeys(converted.View()); !set) {
-            return set.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(set.Error())
-                                                         : Corrupt(detail);
-        }
-
-        out.preExtrapolation = static_cast<CurveExtrapolation>(preIndex);
-        out.postExtrapolation = static_cast<CurveExtrapolation>(postIndex);
-        // UE "기본값 없음"은 float 최대값이다(비움).
-        if (static_cast<float>(fallback) != NumericLimits<float>::Max()) {
-            out.defaultValue = static_cast<float>(fallback);
-        }
-
-        return Result<void>::Success();
-    }
-
-    // UE EAnimAssetCurveFlags를 편집·메타데이터·끔으로 옮긴다.
-    template <class Curve>
-    bool ReadFlags(JsonValue item, Curve& out) noexcept {
-        using namespace exchange_animation_clip;
-        int32 flags = 0;
-        if (!ReadInt32(Member(item, "flags"), flags)) {
-            return false;
-        }
-
-        out.editable = (flags & CurveEditableFlag) != 0;
-        out.metadata = (flags & CurveMetadataFlag) != 0;
-        out.disabled = (flags & CurveDisabledFlag) != 0;
-        return true;
+        return read;
     }
 
     Result<void> ReadCurves() noexcept {
         using namespace exchange_animation_clip;
-        const JsonValue curves = Member(input.asset->data, "curves");
-        const JsonValue transforms = Member(input.asset->data, "transformCurves");
-        if (!OptArray(curves) || !OptArray(transforms)) {
-            return Corrupt(0);
+        if (auto read =
+                ReadExchangeFloatCurves(*this, input.asset->data, clip.curveValues_, clip.curves_);
+            !read) {
+            return read;
         }
 
-        for (usize index = 0; index < curves.Size(); ++index) {
-            const JsonValue item = curves.At(index);
-            ClipImportCurve curve;
-            if (!ReadString(Member(item, "name"), curve.name) || !ReadFlags(item, curve)) {
-                return Corrupt(index);
-            }
-
-            auto made = clip.curveValues_.TryEmplaceBack(allocator);
-            if (!made) {
-                return Result<void>::Failure(made.Error());
-            }
-
-            if (auto read = ReadTangentCurve(Member(item, "curve"), *made.Value(), index); !read) {
-                return read;
-            }
-
-            if (auto pushed = clip.curves_.TryPushBack(curve); !pushed) {
-                return pushed;
-            }
+        const JsonValue transforms = Member(input.asset->data, "transformCurves");
+        if (!OptArray(transforms)) {
+            return Corrupt(0);
         }
 
         for (usize index = 0; index < transforms.Size(); ++index) {
             const JsonValue item = transforms.At(index);
             const JsonValue channels = Member(item, "channels");
             ClipImportTransformCurve curve;
-            if (!ReadString(Member(item, "name"), curve.name) || !ReadFlags(item, curve) ||
-                !channels.IsArray() || channels.Size() != TransformChannels) {
+            ExchangeCurveFlags flags;
+            if (!ReadString(Member(item, "name"), curve.name) ||
+                !ReadExchangeCurveFlags(item, flags) || !channels.IsArray() ||
+                channels.Size() != TransformChannels) {
                 return Corrupt(index);
             }
+
+            curve.editable = flags.editable;
+            curve.metadata = flags.metadata;
+            curve.disabled = flags.disabled;
 
             for (usize channel = 0; channel < TransformChannels; ++channel) {
                 auto made = clip.transformChannels_.TryEmplaceBack(allocator);
@@ -300,90 +184,17 @@ struct ExchangeAnimationClipBuilder : exchange_detail::ExchangeMeshContext {
         return Result<void>::Success();
     }
 
-    // UE ENotifyFilterType 이름 → ClipEventFilterType이다(없으면 기본값, 모르는 이름이면 false).
-    static bool ReadEventFilterType(JsonValue value, ClipEventFilterType& out) noexcept {
-        if (!value.IsValid()) {
-            return true;
-        }
-
-        StringView name;
-        if (!exchange_animation_clip::ReadString(value, name)) {
-            return false;
-        }
-
-        if (name == "NoFiltering") {
-            out = ClipEventFilterType::NoFiltering;
-        } else if (name == "LOD") {
-            out = ClipEventFilterType::Lod;
-        } else {
-            return false;
-        }
-
-        return true;
-    }
-
     Result<void> ReadEvents() noexcept {
         using namespace exchange_animation_clip;
-        const JsonValue data = input.asset->data;
-        const JsonValue events = Member(data, "events");
-        const JsonValue tracks = Member(data, "eventTracks");
-        const JsonValue markers = Member(data, "syncMarkers");
-        if (!OptArray(events) || !OptArray(tracks) || !OptArray(markers)) {
+        if (auto read = ReadExchangeEvents(*this, input.asset->data, input.asset->objectPath,
+                                           clip.events_, clip.eventTracks_);
+            !read) {
+            return read;
+        }
+
+        const JsonValue markers = Member(input.asset->data, "syncMarkers");
+        if (!OptArray(markers)) {
             return Corrupt(0);
-        }
-
-        usize missingEventFilters = 0;
-        for (usize index = 0; index < events.Size(); ++index) {
-            const JsonValue item = events.At(index);
-            const JsonValue type = Member(item, "type");
-            const JsonValue properties = Member(item, "properties");
-            ClipImportEvent event;
-            if (!OptFloat(Member(item, "time"), event.time) ||
-                !OptFloat(Member(item, "duration"), event.duration) ||
-                !ReadInt32(Member(item, "track"), event.track) ||
-                !ReadString(Member(item, "name"), event.name) ||
-                (!type.IsNull() && !ReadString(type, event.type)) ||
-                !OptFloat(Member(item, "triggerChance"), event.triggerChance) ||
-                !ReadBool(Member(item, "triggerOnDedicatedServer"),
-                          event.triggerOnDedicatedServer) ||
-                !ReadBool(Member(item, "triggerOnFollower"), event.triggerOnFollower) ||
-                !OptFloat(Member(item, "triggerWeightThreshold"), event.triggerWeightThreshold) ||
-                !ReadEventFilterType(Member(item, "filterType"), event.filterType) ||
-                !OptInt32(Member(item, "filterLod"), event.filterLod) ||
-                (properties.IsValid() && !properties.IsNull() && !properties.IsObject())) {
-                return Corrupt(index);
-            }
-
-            event.name = WithoutNone(event.name);
-            // 이 세 필드 이전 RocksExport 묶음이면 기본값을 쓰고 원인을 남긴다(UnrealExchange 7.2절
-            // 3).
-            if (!Member(item, "triggerWeightThreshold").IsValid()) {
-                missingEventFilters += 1;
-            }
-            event.droppedProperties =
-                static_cast<uint32>(properties.IsObject() ? properties.Size() : 0);
-            if (auto pushed = clip.events_.TryPushBack(event); !pushed) {
-                return pushed;
-            }
-        }
-
-        if (missingEventFilters != 0) {
-            Log::Warning(
-                LogUnrealExchangeClip,
-                "Unreal clip {Path} has {Count} notify events without filter fields "
-                "(older RocksExport bundle); default thresholds and no LOD filtering are used",
-                input.asset->objectPath, missingEventFilters);
-        }
-
-        for (usize index = 0; index < tracks.Size(); ++index) {
-            StringView name;
-            if (!ReadString(tracks.At(index), name)) {
-                return Corrupt(index);
-            }
-
-            if (auto pushed = clip.eventTracks_.TryPushBack(name); !pushed) {
-                return pushed;
-            }
         }
 
         for (usize index = 0; index < markers.Size(); ++index) {

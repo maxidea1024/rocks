@@ -2346,6 +2346,54 @@ TEST(MeshShare_LoaderSharedValueRules) {
     CHECK(loader.Stats().sharedValues == 0 && loader.Stats().held == 0);
 }
 
+// EngineRuntime 33.3절 7: 상주한 에셋은 기다리지 않고 얻는다. 통지 함수를 부르지 않고, 상주하지
+// 않았으면 항목을 만들지 않는다.
+TEST(MeshShare_AcquireResident) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld());
+    shareLog = ShareLog{};
+    ObjectHandle actor;
+    ObjectHandle probe;
+    REQUIRE(rig.Spawn<SlotProbe>(0, actor, probe));
+    ComponentAssetLoader& loader = *rig.Loader();
+    ComponentAssetReady ready;
+    auto missing = loader.AcquireResident(probe, 0, FixedId(MeshA), &OnShareReady, ready);
+    REQUIRE(missing);
+    CHECK(!missing.Value() && loader.Stats().held == 0 && loader.Stats().pending == 0);
+
+    REQUIRE(loader.Request(probe, 0, FixedId(MeshA), TypeId{}, &OnShareReady));
+    REQUIRE(rig.Settle());
+    REQUIRE(shareLog.notices == 1 && shareLog.added == 1);
+    auto resident = loader.AcquireResident(probe, 1, FixedId(MeshA), &OnShareReady, ready);
+    REQUIRE(resident);
+    REQUIRE(resident.Value());
+    CHECK(shareLog.notices == 1 && loader.Stats().held == 2);
+    CHECK(ready.component == probe && ready.slot == 1 && ready.asset == FixedId(MeshA));
+    CHECK(ready.error == ErrorCode::None && ready.loader == &loader && ready.allocator != nullptr);
+    CHECK(ready.lease != nullptr && ready.lease == loader.FindLease(probe, 1));
+    CHECK(ready.lease->IsValid() && ready.object == ready.lease->Object());
+
+    // 앞 항목을 놓아도 이 항목이 공유 값을 붙잡는다.
+    loader.Release(probe, 0);
+    CHECK(loader.Stats().sharedValues == 1);
+
+    // 같은 slot에 다시 얻으면 옛 항목을 놓는다. 그 항목이 마지막이었어도 상주는 다음 Pump까지
+    // 남으므로 바로 다시 얻는다.
+    auto again = loader.AcquireResident(probe, 1, FixedId(MeshA), &OnShareReady, ready);
+    REQUIRE(again);
+    CHECK(again.Value() && loader.Stats().held == 1);
+
+    CHECK(loader.AcquireResident(probe, 1, AssetId{}, &OnShareReady, ready).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(loader.AcquireResident(probe, 1, FixedId(MeshA), nullptr, ready).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(loader.Stats().held == 1);
+    loader.ReleaseAll(probe);
+    CHECK(loader.Stats().held == 0 && loader.Stats().sharedValues == 0);
+    REQUIRE(rig.Settle());
+    CHECK(shareLog.notices == 1);
+}
+
 // 컴포넌트가 쥔 원천이다(convex 점 — 첫 convex 원소, 삼각형).
 struct MeshSources {
     const void* convex = nullptr;

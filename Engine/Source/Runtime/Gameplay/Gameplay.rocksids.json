@@ -430,6 +430,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CharacterMovementSettings::allowPhysicsRotationDuringRootMotion",
+      "id": "1fab927d9fd848969e5b6d270ba44b04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CharacterMovementSettings::alwaysCheckFloor",
       "id": "610f9739ba8a474ea2aecbf01968abe3",
       "aliases": [],

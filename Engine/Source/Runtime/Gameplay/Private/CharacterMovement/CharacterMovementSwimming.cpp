@@ -89,7 +89,7 @@ void CharacterMovementComponent::HandleSwimmingWallHit(const HitResult&, double)
 }
 
 void CharacterMovementComponent::PhysSwimming(double deltaSeconds, int32 iterations) noexcept {
-    // UE PhysSwimming(CMC:4605 — root motion 제외).
+    // UE PhysSwimming(CMC:4605).
     if (deltaSeconds < MinTickTime) {
         return;
     }
@@ -99,7 +99,7 @@ void CharacterMovementComponent::PhysSwimming(double deltaSeconds, int32 iterati
     const double originalAccelZ = GravitySpaceZ(acceleration_);
     bool limitedUpAccel = false;
     const double upLimit = SwimUpVelocityFraction * settings_.maxSwimSpeed;
-    if (GravitySpaceZ(velocity_) > upLimit && netBuoyancy != 0.0) {
+    if (!hasRootMotion_ && GravitySpaceZ(velocity_) > upLimit && netBuoyancy != 0.0) {
         // 물 밖으로 향하는 위 속도를 줄인다.
         SetGravitySpaceZ(velocity_, math::Max(upLimit, GravitySpaceZ(velocity_) * depth * depth));
     } else if (depth < SwimLimitedUpAccelDepth) {
@@ -110,10 +110,14 @@ void CharacterMovementComponent::PhysSwimming(double deltaSeconds, int32 iterati
     ++iterations;
     Vec3d oldLocation = UpdatedLocation();
     justTeleported_ = false;
-    const double friction = FluidFrictionScale * PhysicsVolumeValues().fluidFriction * depth;
-    CalcVelocity(deltaSeconds, friction, true, MaxBrakingDeceleration());
-    velocity_ = velocity_ - gravityDirection_ * (GravityZ() * deltaSeconds * (1.0 - netBuoyancy));
+    if (!hasRootMotion_) {
+        const double friction = FluidFrictionScale * PhysicsVolumeValues().fluidFriction * depth;
+        CalcVelocity(deltaSeconds, friction, true, MaxBrakingDeceleration());
+        velocity_ =
+            velocity_ - gravityDirection_ * (GravityZ() * deltaSeconds * (1.0 - netBuoyancy));
+    }
 
+    ApplyRootMotionToVelocity();
     Vec3d adjusted = velocity_ * deltaSeconds;
     HitResult hit;
     const double remainingTime = deltaSeconds * Swim(adjusted, hit);
@@ -167,7 +171,8 @@ void CharacterMovementComponent::PhysSwimming(double deltaSeconds, int32 iterati
     }
 
     const double movedTime = deltaSeconds - remainingTime;
-    if (!justTeleported_ && movedTime > KindaSmallNumber && !CharacterOwner().IsNull()) {
+    if (!hasRootMotion_ && !justTeleported_ && movedTime > KindaSmallNumber &&
+        !CharacterOwner().IsNull()) {
         // 물 밖으로 뛰는 중이면 위 속도는 그대로 둔다.
         const bool waterJump = !PhysicsVolumeValues().waterVolume;
         const double velocityZ = GravitySpaceZ(velocity_);
@@ -195,7 +200,7 @@ void CharacterMovementComponent::StartSwimming(const Vec3d& oldLocation, const V
         return;
     }
 
-    if (!justTeleported_) {
+    if (!hasRootMotion_ && !justTeleported_) {
         // 평균 속도의 두 배 − 옛 속도가 끝 속도다(등가속).
         velocity_ = (UpdatedLocation() - oldLocation) * (1.0 / timeTick);
         velocity_ = velocity_ * 2.0 - oldVelocity;
@@ -215,7 +220,7 @@ void CharacterMovementComponent::StartSwimming(const Vec3d& oldLocation, const V
     }
 
     const double velocityZ = GravitySpaceZ(velocity_);
-    if (velocityZ > 2.0 * SwimBobSpeed && velocityZ < 0.0) {
+    if (!hasRootMotion_ && velocityZ > 2.0 * SwimBobSpeed && velocityZ < 0.0) {
         // 물에 떨어진 직후 출렁임을 부드럽게 한다.
         SetGravitySpaceZ(velocity_, SwimBobSpeed - ProjectToGravityFloor(velocity_).Length() *
                                                        SwimBobHorizontalFactor);

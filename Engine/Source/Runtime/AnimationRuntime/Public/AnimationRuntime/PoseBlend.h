@@ -20,6 +20,16 @@ ROCKS_ANIMATIONRUNTIME_API void BlendPoses(Span<const Span<const Transform3f>> p
                                            Span<const float> weights, Span<const uint16> bones,
                                            Span<Transform3f> out) noexcept;
 
+// BlendPoses와 같지만 가중이 본마다 다르다: 본마다 out = Σ poses[i][bone] · weights[i][bone]이다(UE
+// SlotEvaluatePoseWithBlendProfiles). pose가 하나여도 끝에 회전을 정규화한다(UE와 같다).
+//
+// 계약: poses는 비어 있지 않고 weights와 길이가 같다. weights[i]의 길이는 본 수다(ROCKS_ASSERT).
+// out은 poses[0]과만 같은 버퍼여도 된다.
+ROCKS_ANIMATIONRUNTIME_API void BlendPosesByBone(Span<const Span<const Transform3f>> poses,
+                                                 Span<const Span<const float>> weights,
+                                                 Span<const uint16> bones,
+                                                 Span<Transform3f> out) noexcept;
+
 // out = first · weightOfFirst + second · (1 − weightOfFirst), 회전 정규화다. out은 first와 같은
 // 버퍼여도 된다.
 //

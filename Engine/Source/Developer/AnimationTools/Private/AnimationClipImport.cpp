@@ -8,23 +8,18 @@
 #include <Core/Text/NamePool.h>
 #include <Object/ObjectRegistry.h>
 
+#include "AnimationImportCommon.h"
+
 // 애니메이션 클립 임포트 서비스다(Docs/Design/MeshAnimationAssets 7.6.2절 — MA6b2).
 namespace rocks {
 // 유니티 빌드에서 다른 임포트 서비스의 같은 이름 도우미와 겹치지 않게 파일 전용 namespace에 둔다.
 namespace animation_clip_import {
 
+using namespace animation_import;
+
 // 참조의 TypeMismatch detail이다(스켈레톤 0, 기준 클립 1).
 constexpr uint64 SkeletonPosition = 0;
 constexpr uint64 BasePoseClipPosition = 1;
-
-Result<void> Invalid(AssetImportContext& context, uint64 detail,
-                     ErrorCode error = ErrorCode::InvalidArgument) noexcept {
-    return context.Fail(AssetDiagnosticCode::InvalidSetting, error, detail);
-}
-
-Result<void> OutOfMemory(AssetImportContext& context) noexcept {
-    return context.Fail(AssetDiagnosticCode::None, ErrorCode::OutOfMemory, 0);
-}
 
 // 클립 진단을 문맥 실패로 옮긴다(할당 실패는 진단 코드 없이 — detail = index, 없으면 0).
 Result<void> ClipFail(AssetImportContext& context, const ClipDiagnostic& diagnostic,
@@ -37,43 +32,6 @@ Result<void> ClipFail(AssetImportContext& context, const ClipDiagnostic& diagnos
     return context.Fail(error == ErrorCode::OutOfMemory ? AssetDiagnosticCode::None
                                                         : diagnostic.code,
                         error, detail);
-}
-
-// text를 intern한다(실패는 InvalidSetting과 원래 오류).
-Result<Name> InternChecked(AssetImportContext& context, NamePool& names, StringView text,
-                           uint64 detail) noexcept {
-    auto name = names.TryIntern(text);
-    if (!name) {
-        (void)Invalid(context, detail, name.Error());
-    }
-
-    return name;
-}
-
-// id의 대표 객체를 열고 그 타입이 expected 파생인지 본다(null id는 비움).
-Result<ObjectHandle> OpenTyped(AssetImportContext& context, AssetId id, TypeId expected,
-                               uint64 position, ObjectHandle output = {}) noexcept {
-    if (id.IsNull() && output.IsNull()) {
-        return Result<ObjectHandle>::Success(ObjectHandle{});
-    }
-
-    auto opened = output.IsNull() ? context.OpenAsset(id) : Result<ObjectHandle>::Success(output);
-    if (!opened) {
-        return opened;
-    }
-
-    auto type = context.Registry().AcquireType(context.Access(), opened.Value());
-    if (!type) {
-        (void)context.Fail(AssetDiagnosticCode::None, type.Error(), position);
-        return Result<ObjectHandle>::Failure(type.Error());
-    }
-
-    if (!type.Value().IsA(expected)) {
-        (void)context.Fail(AssetDiagnosticCode::TypeMismatch, ErrorCode::TypeMismatch, position);
-        return Result<ObjectHandle>::Failure(ErrorCode::TypeMismatch);
-    }
-
-    return opened;
 }
 
 template <class T>
@@ -111,35 +69,12 @@ Result<void> BuildSource(AssetImportContext& context, NamePool& names,
     return Result<void>::Success();
 }
 
-// 커브 표시를 복사한다.
-template <class Target, class Source>
-void CopyFlags(const Source& source, Target& out) noexcept {
-    out.editable = source.editable;
-    out.metadata = source.metadata;
-    out.disabled = source.disabled;
-}
-
 // 명세의 커브·변환 커브를 만든다(이름 intern·curve null — InvalidSetting, detail = 위치).
 Result<void> BuildCurves(AssetImportContext& context, NamePool& names, Allocator& allocator,
                          const AnimationClipImportSpec& spec, Array<ClipCurve>& curves,
                          Array<ClipTransformCurve>& transformCurves) noexcept {
-    for (usize index = 0; index < spec.curves.Size(); ++index) {
-        const ClipImportCurve& source = spec.curves[index];
-        if (source.curve == nullptr) {
-            return Invalid(context, index);
-        }
-
-        auto name = InternChecked(context, names, source.name, index);
-        if (!name) {
-            return Result<void>::Failure(name.Error());
-        }
-
-        ClipCurve curve(allocator);
-        curve.name = name.Value();
-        CopyFlags(source, curve);
-        if (!curve.curve.TryCopyFrom(*source.curve) || !curves.TryPushBack(Move(curve))) {
-            return OutOfMemory(context);
-        }
+    if (auto built = AppendCurves(context, names, spec.curves, curves); !built) {
+        return built;
     }
 
     for (usize index = 0; index < spec.transformCurves.Size(); ++index) {
@@ -151,7 +86,7 @@ Result<void> BuildCurves(AssetImportContext& context, NamePool& names, Allocator
 
         ClipTransformCurve curve(allocator);
         curve.name = name.Value();
-        CopyFlags(source, curve);
+        CopyCurveFlags(source, curve);
         if (!curve.channels.TryReserve(source.channels.Size())) {
             return OutOfMemory(context);
         }
@@ -191,34 +126,9 @@ struct ClipSettings {
 // 플랫폼 키는 None으로 접히는 문자열(빈 문자열·"None")도 거부 — Resolve가 None을 보지 않는다).
 Result<void> BuildSettings(AssetImportContext& context, NamePool& names,
                            const AnimationClipImportSpec& spec, ClipSettings& out) noexcept {
-    for (usize index = 0; index < spec.events.Size(); ++index) {
-        const ClipImportEvent& source = spec.events[index];
-        auto name = InternChecked(context, names, source.name, index);
-        if (!name) {
-            return Result<void>::Failure(name.Error());
-        }
-
-        auto type = InternChecked(context, names, source.type, index);
-        if (!type) {
-            return Result<void>::Failure(type.Error());
-        }
-
-        ClipEvent event;
-        event.time = source.time;
-        event.duration = source.duration;
-        event.track = source.track;
-        event.name = name.Value();
-        event.type = type.Value();
-        event.triggerChance = source.triggerChance;
-        event.triggerOnDedicatedServer = source.triggerOnDedicatedServer;
-        event.triggerOnFollower = source.triggerOnFollower;
-        event.triggerWeightThreshold = source.triggerWeightThreshold;
-        event.filterType = source.filterType;
-        event.filterLod = source.filterLod;
-        out.droppedProperties += source.droppedProperties;
-        if (!out.events.TryPushBack(event)) {
-            return OutOfMemory(context);
-        }
+    if (auto built = AppendEvents(context, names, spec.events, out.events, out.droppedProperties);
+        !built) {
+        return built;
     }
 
     for (usize index = 0; index < spec.syncMarkers.Size(); ++index) {
@@ -238,15 +148,8 @@ Result<void> BuildSettings(AssetImportContext& context, NamePool& names,
         }
     }
 
-    for (usize index = 0; index < spec.eventTracks.Size(); ++index) {
-        auto name = InternChecked(context, names, spec.eventTracks[index], index);
-        if (!name) {
-            return Result<void>::Failure(name.Error());
-        }
-
-        if (!out.eventTracks.TryPushBack(name.Value())) {
-            return OutOfMemory(context);
-        }
+    if (auto built = AppendNames(context, names, spec.eventTracks, out.eventTracks); !built) {
+        return built;
     }
 
     auto retarget = InternChecked(context, names, spec.retargetSource, 0);

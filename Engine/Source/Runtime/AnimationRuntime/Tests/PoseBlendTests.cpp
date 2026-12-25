@@ -387,5 +387,85 @@ TEST(PoseAdditive_MeshSpacePartialWeight) {
     CHECK(NearVector(pose[1].scale, Vec3(2.0f, 1.0f, 1.0f)));
 }
 
+// 본마다 가중이 다른 블렌드다. 모든 본의 가중이 같으면 보통의 블렌드와 같고, pose가 하나여도 회전을
+// 정규화한다.
+TEST(PoseBlend_ByBone) {
+    const Transform3f first[] = {Make(Quat::Identity(), Vec3(8.0f, 0.0f, 0.0f), Vec3::One()),
+                                 Make(Yaw(90.0f), Vec3(8.0f, 0.0f, 0.0f), Vec3::One()),
+                                 Make(Quat::Identity(), Vec3(8.0f, 0.0f, 0.0f), Vec3::One())};
+    const Transform3f second[] = {Make(Quat::Identity(), Vec3::Zero(), Vec3(3.0f, 3.0f, 3.0f)),
+                                  Make(Negated(Quat::Identity()), Vec3::Zero(), Vec3::One()),
+                                  Make(Quat::Identity(), Vec3::Zero(), Vec3::One())};
+    const Span<const Transform3f> poses[] = {Span<const Transform3f>(first),
+                                             Span<const Transform3f>(second)};
+    const float firstWeights[] = {0.25f, 0.5f, 1.0f};
+    const float secondWeights[] = {0.75f, 0.5f, 0.0f};
+    const Span<const float> weights[] = {Span<const float>(firstWeights),
+                                         Span<const float>(secondWeights)};
+    const uint16 listed[] = {0, 1};
+    Transform3f out[] = {second[0], second[1], second[2]};
+    BlendPosesByBone(poses, weights, listed, out);
+    CHECK(NearVector(out[0].translation, Vec3(2.0f, 0.0f, 0.0f)) &&
+          NearVector(out[0].scale, Vec3(2.5f, 2.5f, 2.5f)));
+    CHECK(NearVector(out[1].translation, Vec3(4.0f, 0.0f, 0.0f)) &&
+          SameRotation(out[1].rotation, Yaw(45.0f)));
+    CHECK(NearVector(out[2].translation, Vec3::Zero()));
+
+    const float same[] = {0.5f, 0.5f, 0.5f};
+    const Span<const float> even[] = {Span<const float>(same), Span<const float>(same)};
+    const float pair[] = {0.5f, 0.5f};
+    Transform3f uniform[] = {second[0], second[1], second[2]};
+    BlendPosesByBone(poses, even, AllThree, out);
+    BlendPoses(poses, pair, AllThree, uniform);
+    for (const uint16 bone : AllThree) {
+        CHECK(NearQuat(out[bone].rotation, uniform[bone].rotation) &&
+              NearVector(out[bone].translation, uniform[bone].translation) &&
+              NearVector(out[bone].scale, uniform[bone].scale));
+    }
+
+    BlendPosesByBone(Span<const Span<const Transform3f>>(poses, 1),
+                     Span<const Span<const float>>(even, 1), AllThree, out);
+    CHECK(NearQuat(out[1].rotation, Yaw(90.0f)));
+}
+
+// 본마다 가중이 다른 가산이다. 가중이 모두 같으면 AccumulateAdditive와 같고, 0인 본은 그대로다.
+TEST(PoseAdditive_ByBone) {
+    ChainSkeleton chain;
+    REQUIRE(chain.ready);
+    const Transform3f additive[] = {
+        Make(Yaw(90.0f), Vec3(10.0f, 0.0f, 0.0f), Vec3::Zero()),
+        Make(Yaw(90.0f), Vec3(10.0f, 0.0f, 0.0f), Vec3(2.0f, 0.0f, 0.0f)),
+        Make(Yaw(90.0f), Vec3(10.0f, 0.0f, 0.0f), Vec3::Zero())};
+    const Transform3f base[] = {Make(Yaw(30.0f), Vec3(1.0f, 0.0f, 0.0f), Vec3::One()),
+                                Make(Quat::Identity(), Vec3(1.0f, 0.0f, 0.0f), Vec3::One()),
+                                Make(Quat::Identity(), Vec3(1.0f, 0.0f, 0.0f), Vec3::One())};
+    const float weights[] = {0.0f, 0.5f, 1.0f};
+    Transform3f pose[] = {base[0], base[1], base[2]};
+    AccumulateAdditiveByBone(chain.bones, pose, additive, weights, AdditiveType::LocalSpace,
+                             AllThree);
+    CHECK(SameRotation(pose[0].rotation, Yaw(30.0f)) &&
+          NearVector(pose[0].translation, Vec3(1.0f, 0.0f, 0.0f)));
+    CHECK(SameRotation(pose[1].rotation, Yaw(45.0f)) &&
+          NearVector(pose[1].translation, Vec3(6.0f, 0.0f, 0.0f)) &&
+          NearVector(pose[1].scale, Vec3(2.0f, 1.0f, 1.0f)));
+    CHECK(SameRotation(pose[2].rotation, Yaw(90.0f)) &&
+          NearVector(pose[2].translation, Vec3(11.0f, 0.0f, 0.0f)));
+
+    for (const AdditiveType type : {AdditiveType::LocalSpace, AdditiveType::MeshSpaceRotation}) {
+        for (const float weight : {0.25f, 1.0f}) {
+            const float even[] = {weight, weight, weight};
+            Transform3f byBone[] = {base[0], base[1], base[2]};
+            Transform3f uniform[] = {base[0], base[1], base[2]};
+            AccumulateAdditiveByBone(chain.bones, byBone, additive, even, type, AllThree);
+            AccumulateAdditive(chain.bones, uniform, additive, weight, type, AllThree);
+            for (const uint16 bone : AllThree) {
+                CHECK(SameRotation(byBone[bone].rotation, uniform[bone].rotation) &&
+                      NearVector(byBone[bone].translation, uniform[bone].translation) &&
+                      NearVector(byBone[bone].scale, uniform[bone].scale));
+            }
+        }
+    }
+}
+
 } // namespace pose_blend_tests_file
 } // namespace rocks::test

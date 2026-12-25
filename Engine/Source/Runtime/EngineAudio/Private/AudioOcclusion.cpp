@@ -26,7 +26,7 @@ void AudioDeviceContext::UpdateOcclusion(ControlBatch& batch, uint64 now) noexce
             continue;
         }
 
-        const SoundAttenuation& attenuation = record.sound.Get()->attenuation.Value();
+        const SoundAttenuation& attenuation = *AttenuationOf(record);
         if (!attenuation.enableOcclusion) {
             continue;
         }
@@ -102,7 +102,7 @@ void AudioDeviceContext::ApplySetOcclusion(const ControlCommand& command, uint64
 
 void AudioDeviceContext::ApplyOcclusionResult(Record& record, bool occluded, uint64 now,
                                               bool immediate) noexcept {
-    const SoundAttenuation& attenuation = record.sound.Get()->attenuation.Value();
+    const SoundAttenuation& attenuation = *AttenuationOf(record);
     // 첫 결과는 바로, 그 뒤는 occlusionInterpolationSeconds 동안 선형이다(UE AS 1644–1650).
     const uint32 frames =
         immediate

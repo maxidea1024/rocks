@@ -56,6 +56,25 @@ void BlendPoses(Span<const Span<const Transform3f>> poses, Span<const float> wei
     }
 }
 
+void BlendPosesByBone(Span<const Span<const Transform3f>> poses,
+                      Span<const Span<const float>> weights, Span<const uint16> bones,
+                      Span<Transform3f> out) noexcept {
+    ROCKS_ASSERT(!poses.IsEmpty() && poses.Size() == weights.Size());
+    for (usize index = 0; index < poses.Size(); ++index) {
+        ROCKS_ASSERT(poses[index].Size() == out.Size() && weights[index].Size() == out.Size());
+    }
+
+    for (const uint16 bone : bones) {
+        Transform3f value = OverwriteWeighted(poses[0][bone], weights[0][bone]);
+        for (usize index = 1; index < poses.Size(); ++index) {
+            AccumulateShortestRotation(value, poses[index][bone], weights[index][bone]);
+        }
+
+        value.rotation = animation_runtime_detail::NormalizeOrIdentity(value.rotation);
+        out[bone] = value;
+    }
+}
+
 void BlendTwoPoses(Span<const Transform3f> first, Span<const Transform3f> second,
                    float weightOfFirst, Span<const uint16> bones, Span<Transform3f> out) noexcept {
     ROCKS_ASSERT(first.Size() == out.Size() && second.Size() == out.Size());

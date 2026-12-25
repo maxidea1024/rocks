@@ -6,7 +6,9 @@
 #include <ReflectionText/TextValue.h>
 #include <UnrealExchange/ExchangeServiceKind.h>
 #include <UnrealExchange/UnrealExchangeFormat.h>
+#include <UnrealExchange/UnrealAnimMontageImporter.h>
 #include <UnrealExchange/UnrealAnimSequenceImporter.h>
+#include <UnrealExchange/UnrealCurveFloatImporter.h>
 #include <UnrealExchange/UnrealSkeletalMeshImporter.h>
 #include <UnrealExchange/UnrealSkeletonImporter.h>
 #include <UnrealExchange/UnrealMaterialFunctionImporter.h>
@@ -125,6 +127,12 @@ Result<void> BuildOptions(const ExchangeKindRequest& request, const ExchangeAsse
     first = true;
     for (usize index = 0; index < asset.dependencies.Size(); ++index) {
         const ExchangeDependency& dependency = asset.dependencies[index];
+        // 순서를 정하지 않는 대상은 아직 임포트하지 않았을 수 있다. 넣으면 저장한 기록이 순서에
+        // 따라 달라진다.
+        if (!IsExchangeReferenceTarget(dependency.targetClass)) {
+            continue;
+        }
+
         const AssetId id =
             dependency.target != ExchangeNoIndex
                 ? request.resolved[dependency.target]
@@ -193,6 +201,10 @@ StringView ExchangeServiceImporterName(ExchangeClass type) noexcept {
         return UnrealMaterialFunctionInstanceImporterName;
     case ExchangeClass::MaterialInstanceConstant:
         return UnrealMaterialInstanceImporterName;
+    case ExchangeClass::CurveFloat:
+        return UnrealCurveFloatImporterName;
+    case ExchangeClass::AnimMontage:
+        return UnrealAnimMontageImporterName;
     default:
         break;
     }

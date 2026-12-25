@@ -471,4 +471,62 @@ inline bool Watch(World& world, ObjectHandle character, ModeRecord* record) noex
         .IsOk();
 }
 
+// 시험 볼륨 값이다(기본은 UE 기본 볼륨 값, 물 아님, 모든 채널 겹침).
+struct VolumeDesc {
+    Vec3d center;
+    Vec3d halfExtent =
+        Vec3d(PhysicsVolume::DefaultVolumeHalfExtent, PhysicsVolume::DefaultVolumeHalfExtent,
+              PhysicsVolume::DefaultVolumeHalfExtent);
+    bool water = false;
+    int32 priority = 0;
+    double terminalVelocity = DefaultPhysicsVolumeTerminalVelocity;
+    double fluidFriction = DefaultPhysicsVolumeFluidFriction;
+    bool physicsOnContact = false;
+    VolumeHookRecord* record = nullptr;
+    CollisionResponse worldDynamicResponse = CollisionResponse::Overlap;
+    CollisionResponse pawnResponse = CollisionResponse::Overlap;
+};
+
+template <class VolumeType = PhysicsVolume>
+ObjectHandle SpawnVolume(World& world, const VolumeDesc& desc) noexcept {
+    auto spawned = world.SpawnActorDeferred<VolumeType>(
+        SpawnParams::At(Transform(Quatd::Identity(), desc.center, Vec3d::One())));
+    if (!spawned) {
+        return {};
+    }
+
+    auto shape = world.With<VolumeType>(spawned.Value(), [&desc](VolumeType& volume) noexcept {
+        volume.SetWaterVolume(desc.water);
+        volume.SetPriority(desc.priority);
+        CHECK(volume.SetTerminalVelocity(desc.terminalVelocity));
+        CHECK(volume.SetFluidFriction(desc.fluidFriction));
+        volume.SetPhysicsOnContact(desc.physicsOnContact);
+        if constexpr (IsSameV<VolumeType, CountingVolume>) {
+            volume.record = desc.record;
+        }
+
+        return volume.CollisionComponentHandle();
+    });
+    if (!shape || shape.Value().IsNull()) {
+        return {};
+    }
+
+    // 시험 World에는 collision profile 표가 없어 OverlapAllDynamic 값을 직접 준다(질의만,
+    // WorldDynamic, 모든 채널 겹침).
+    CHECK(world.With<BoxComponent>(shape.Value(), [&desc](BoxComponent& box) noexcept {
+        CHECK(box.SetCollisionEnabled(CollisionEnabled::QueryOnly));
+        CHECK(box.SetCollisionObjectType(CollisionChannel::WorldDynamic));
+        CHECK(box.SetCollisionResponseToAllChannels(CollisionResponse::Overlap));
+        CHECK(box.SetCollisionResponseToChannel(CollisionChannel::WorldDynamic,
+                                                desc.worldDynamicResponse));
+        CHECK(box.SetCollisionResponseToChannel(CollisionChannel::Pawn, desc.pawnResponse));
+        CHECK(box.SetBoxExtent(desc.halfExtent));
+    }));
+    if (!world.FinishSpawning(spawned.Value())) {
+        return {};
+    }
+
+    return spawned.Value();
+}
+
 } // namespace character_movement_test_support

@@ -100,7 +100,7 @@
 | pause 중 UI 소리의 재생 시간 | 게임이 멈추면 UI 소리의 `PlaybackTime`도 멈춤(`AudioDevice.cpp:4311–4329`), fader 동결은 컴포넌트 `bIsUISound`만 봄 | 실효 UI 값(옵션 OR 분류) 하나로 voice·시계를 함께 판정, UI는 모두 흐름(3.44.2절) | 한 판정이 두 갈래로 갈리지 않게 |
 | pause 중 정지·steal fade | steal fader·FadeOut은 멈춤(delta 0), Stop은 pause를 풀고 512 frame 꼬리(`AudioMixerSource.cpp:1182–1189`) | fade는 mix 시계로 진행해 무음으로 끝남, 꼬리 없음(3.44.3·3.44.5절) | pause 중 소리가 새지 않고 자원이 제때 풀린다 |
 | pause·해제 | fade 없이 source를 건너뜀(`AudioMixerSourceManager.cpp:2059–2071`) | `PauseFadeFrames` 64 frame fade(3.44.5절) | 클릭 방지 |
-| 컴포넌트 재생 상태·알림 | `GetPlayState`가 `Paused`를 돌려주고 `SetPaused`·Play·Stop이 `OnAudioPlayStateChanged`를 알림(`AudioComponent.cpp:417–428·1184·1254–1265`) | 상태 값·알림 없이 `IsPlaying`·`IsPaused` 조회(3.58.1절) | 조회로 같은 정보를 얻는다. 알림은 컴포넌트 이벤트를 들일 때 함께 정한다 |
+| 재생이 끝난 알림과 `autoDestroy` | 컴포넌트를 파괴한 뒤 `OnAudioPlayStateChanged`를 알림(`AudioComponent.cpp:1203–1242`) | 알린 뒤 파괴. 알림 안에서 다시 `Play`하면 파괴하지 않음(3.63.7절) | 파괴한 객체는 알림을 내지 못함 |
 | 재생별 pause 중 시계 | `ActiveSound::bIsPaused`여도 `PlaybackTime`은 device delta, fader는 game delta로 진행(`AudioDevice.cpp:4227–4231·4311–4329`), Stop은 pause를 풀고 512 frame 꼬리 | scene pause와 같이 record 시계 동결, Stop은 꼬리 없음(3.58.2절) | 풀린 뒤 fade·ramp가 멈춘 곳에서 이어지고, pause 중 소리가 새지 않는다 |
 | 엔진이 두는 submix | Main·BaseDefault·Reverb·EQ 필수 submix 에셋(`ERequiredSubmixes`) | Master 하나(AU7h부터 `ReverbReturn`), Master 값·BaseDefault는 `SetMasterBus`·`SetBaseDefaultBus`(3.45.2절) | EQ는 레거시, 나머지는 같은 역할 |
 | source당 send 수 | 제한 없음(`TArray`) | `MaxVoiceSends` 8(기본 send 포함), 넘으면 뒤쪽을 버리고 Warning·계수(3.45.7절) | AudioRT 고정 테이블 |
@@ -261,7 +261,8 @@
 | Spectrogram의 색과 방향 | 메뉴로 고름 | 밝기 하나, 가로가 시간(3.60c.6절) | 고를 것 없이 읽힘 |
 | 재생을 들여다보는 길 | trace를 거침(Audio Insights). 저장한 기록도 봄 | 도는 엔진의 스냅숏을 바로 읽음(3.61.3절) | 켤 것이 없고 한 프레임 만에 보임. 기록은 Trace 도구가 맡음 |
 | 재생 테이블의 줄 | SoundCue의 wave마다 자식 줄 | 재생 하나가 한 줄(3.61.5절) | SoundGraph는 재생 하나가 소리 하나 |
-| 월드 표시의 값 | 흰 구와 색 글자 | 구의 색(3.61.4절). 글자는 `DrawDebugString` 뒤 | 월드 글자 기반이 아직 없음 |
+| 월드 표시의 값 | 흰 구와 색 글자 | 구와 글자가 같은 색(3.61.4·3.61.8절) | 멀어서 글자를 읽기 어려워도 상태가 보임 |
+| 월드 표시의 글 | 재생 시간 둘(가상까지, 가상 빼고). 거리는 늘 Max를 적음 | 재생 시간 하나. 감쇠가 없으면 Max를 뺌(3.61.8절) | 가상인 시간은 가상 재생의 글에 따로 있음. 감쇠가 없으면 Max의 뜻이 없음 |
 | 월드 표시의 크기 색 | 두 방식 모두 dB | 1은 선형, 2는 dB(3.61.4절) | 이름대로 다르게 보임 |
 | 월드 표시의 대상 | 공간화하는 소리만. 감쇠 모양은 듣는 자리에서 1 m보다 멀 때만 | 자리가 있는 소리 모두. 감쇠 모양은 거리와 무관(3.61.4절) | 패닝만 끈 소리도 감쇠함. 가까이 가도 모양이 사라지지 않음 |
 | 앱 수명 알림의 스레드 | OS 콜백 스레드나 이벤트 스레드에서 delegate를 바로 부름 | 큐에 넣고 게임 스레드가 꺼냄(3.62.4절) | 콜백 안에서 게임 상태를 만지지 않음 |
@@ -272,3 +273,12 @@
 | 감쇠 모양을 보일 소리 | 에셋의 debug 표시 | `AudioInspector`에서 고른 재생, 없으면 모두(3.61.4절) | 에셋을 고치지 않음 |
 | 엔진 단위 임시 주 볼륨의 범위 | 막지 않음 | 0에서 1까지만 받음(3.60c.3절) | 증폭은 주 볼륨 CVar의 일임 |
 | 대사 자막 우선순위 | 줄에 필드가 없고 10000(`DEFAULT_SUBTITLE_PRIORITY`), 그 밖의 자막은 1 | `DialogueLine::subtitlePriority`, 기본은 모두 1(3.59.2절) | 척도 하나 |
+| 레벨에 놓은 소리의 에셋 참조 | 하드 참조. 레벨과 함께 로드됨 | soft 참조. 로드가 끝날 때까지 게임 시작과 `Play`가 기다림(3.63.3절) | World 객체는 에셋을 하드로 가리키지 않음 |
+| 컴포넌트의 감쇠 값 | `bOverrideAttenuation`이면 컴포넌트 안에 값을 직접 적음 | 감쇠 에셋으로만 정함(3.63.5절) | 사운드와 같은 길 하나. 값을 여러 곳에 흩지 않음 |
+| 리버브 영역의 버스 send | 리스너 상태마다 send 목록. 곡선을 안에 적을 수 있음 | 항목마다 `listenerInside`. 곡선은 에셋만(3.63.9절) | 재생 값과 같은 모양. World 컴포넌트에서 고칠 수 있는 곡선은 에셋뿐 |
+| 리버브 영역의 값을 고침 | 나고 있는 소리는 움직일 때까지 옛 안팎 설정과 send를 씀(`ActiveSound.cpp:1136`) | 바로 새 값을 씀(3.48.5절) | 에디터에서 고친 값이 그 자리에서 들림 |
+| 기본 믹스가 없는 레벨로 넘어감 | 엔진 기본 믹스도 없으면 앞 레벨의 base 믹스가 남음(`SetBaseSoundMix(null)`이 아무 일도 하지 않음) | 앞 레벨이 건 base를 풂(3.43.5절) | 앞에 연 레벨에 따라 소리가 달라지지 않음 |
+| 컴포넌트 하나의 겹친 재생 | `bCanPlayMultipleInstances`면 여러 재생을 가짐 | 재생 하나. 겹치는 소리는 `PlayAttached` 등으로 냄(3.63.15절) | `Stop`, `PlayState`, 페이드, 알림의 뜻이 하나로 남음 |
+| 컴포넌트에 저장된 모듈레이션 | 하드 참조. 레벨과 함께 로드됨 | 모듈레이터를 soft 참조로 둠. 로드가 끝나야 재생을 시작함(3.63.15절) | World 객체는 에셋을 하드로 가리키지 않음 |
+| 컴포넌트의 소스 효과 사슬 | `SourceEffectChain` | 없음. 버스 효과와 SoundGraph로 함(3.63.15절) | 소리마다의 효과 경로를 하나로 둠 |
+| 스크립트에서 SoundGraph의 배열과 에셋 파라미터를 정함 | `SetWaveParameter` 등 | 저장된 `parameters`로만 정함(3.63.15절). 숫자, 문자열, 트리거는 스크립트에서도 정함 | 에셋을 로드하고 놓는 길이 컴포넌트 하나에 남음 |
