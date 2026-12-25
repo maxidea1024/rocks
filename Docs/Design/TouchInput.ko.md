@@ -1,6 +1,6 @@
 # 터치 입력 — 멀티터치·제스처·터치 조작·모바일 backend
 
-개정 8 (2026-12-25, 5.3절 TI6c 기본 에셋 세부, TD31. TI6b 리뷰 반영 — 터치를 받는 플레이어만 띄움(TD32), 유실 뒤 누름의 주인, 에셋 고르기). 이전: 개정 7(2026-12-25, 5.3절 TI6b 구현 세부 — 그리기와 손가락 받기, 플레이어 연결, 게임으로 보내기, TD28–TD30), 개정 6(2026-12-25, 5.3절 TI6a 구현 세부 — 코드가 보는 값과 UE와 다른 점 목록, TD26·TD27), 개정 5(2026-12-25, TI4 구현 리뷰 반영 — 5.1절 손가락 고르기·Rotate 누적·Flick 조건, 5.2절 눌려 있던 키 무시와 UE와 다른 점, TD22–TD25). 이전: 개정 4(2026-12-25, 5.3절 가상 조이스틱 세부와 TI6 단계 나누기, TD20·TD21), 개정 3(2026-12-25, 5.2절 제스처 키 세부, 5.4절 구현 상태와 fallback 정리, TD17–TD19), 개정 2(2026-11-24, 개정 1에 UE 5.8 교차 검증 반영). 구현은 아래 6절 순서를 따른다.
+개정 9 (2026-12-25, 5.5절 Actor·Component 포인터 이벤트 세부 — 화면 시점, 화면에서 World 찾기, 마우스와 터치를 한 이벤트로, TD33–TD37). 이전: 개정 8(2026-12-25, 5.3절 TI6c 기본 에셋 세부, TD31. TI6b 리뷰 반영 — 터치를 받는 플레이어만 띄움(TD32), 유실 뒤 누름의 주인, 에셋 고르기). 이전: 개정 7(2026-12-25, 5.3절 TI6b 구현 세부 — 그리기와 손가락 받기, 플레이어 연결, 게임으로 보내기, TD28–TD30), 개정 6(2026-12-25, 5.3절 TI6a 구현 세부 — 코드가 보는 값과 UE와 다른 점 목록, TD26·TD27), 개정 5(2026-12-25, TI4 구현 리뷰 반영 — 5.1절 손가락 고르기·Rotate 누적·Flick 조건, 5.2절 눌려 있던 키 무시와 UE와 다른 점, TD22–TD25). 이전: 개정 4(2026-12-25, 5.3절 가상 조이스틱 세부와 TI6 단계 나누기, TD20·TD21), 개정 3(2026-12-25, 5.2절 제스처 키 세부, 5.4절 구현 상태와 fallback 정리, TD17–TD19), 개정 2(2026-11-24, 개정 1에 UE 5.8 교차 검증 반영). 구현은 아래 6절 순서를 따른다.
 
 ## 1. 목적과 범위
 
@@ -279,9 +279,58 @@ UE와 다르게 하는 점:
 
 ### 5.5 Actor·Component 터치 이벤트
 
-- `PlayerController`의 `enableTouchEvents`(UE `bEnableTouchEvents`, 기본 true)·`enableTouchOverEvents`(기본 false)가 켜져 있으면 손가락 위치로 화면 → 월드 판정을 한다.
-- 맞은 Actor·Component에 `OnTouchBegin`·`OnTouchEnd`·`OnTouchEnter`·`OnTouchLeave`를 보낸다.
-- 판정은 마우스 클릭 이벤트와 같은 경로(view 역투영 + 물리 trace)다. 그래서 카메라 view(RS0 ViewDesc)와 물리 trace가 선행이다.
+손가락이나 마우스가 화면에서 가리키는 World의 Actor와 컴포넌트에 누름·놓음·들어옴·나감을 알린다. UE의 터치 이벤트(`OnInputTouchBegin` 등)와 마우스 이벤트(`OnClicked`·`OnBeginCursorOver` 등)는 판정이 같다. Rocks에는 마우스 쪽도 아직 없으므로 함께 만든다.
+
+**화면 시점 `PlayerSceneView`**(Gameplay). 한 플레이어의 화면에 마지막으로 그린 장면의 시점이다: `viewProjection`, `origin`, `rectMin`·`rectSize`(게임 viewport 지역 픽셀), `cursorOverWorld`(마우스 커서가 보이고 화면 UI가 가리지 않음, 기본 거짓).
+
+- `RayThrough(pixel, start, direction)`(UE `DeprojectScreenToWorld`), `Project(world, pixel)`(UE `ProjectWorldToScreen` — 원근 시점의 카메라 뒤면 거짓), `MightSee(bounds)`, `IsValid()`를 가진다. 지금 UiWorld의 `WorldWidgetPlayerView`에 있는 계산을 여기로 옮기고, 그 타입은 이것을 상속해 마우스 자리만 더한다(계산이 두 벌이 되지 않게).
+- 호스트가 장면을 그릴 때마다 `GameInstance::SetLocalPlayerView(player, view)`로 넣고, 그리지 않는 프레임에는 `ClearLocalPlayerView`로 비운다. 분할 화면이나 화면비 고정으로 자리가 줄어든 결과도 이 값에 든다. 입력은 플레이어가 보고 있는 앞 프레임의 시점으로 판정한다(UE도 마지막 카메라 값을 쓴다). World를 바꾸면 엔진이 시점을 비운다. 떠난 World의 카메라로 새 World를 맞히지 않기 위해서다.
+- `GameInstanceClient`가 엔진 프레임마다 각 `PlayerController`에 넘긴다(제스처 설정과 같은 자리).
+
+**화면에서 World 찾기**(`PlayerController`, UE 같은 이름의 함수들).
+
+- `DeprojectScreenPosition(pixel, start, direction)`, `ProjectWorldLocation(world, pixel)`.
+- `HitResultAtScreenPosition(pixel, filter, complex, hit)`: 광선을 `hitResultTraceDistance`(UE 100000 cm)까지 쏘아 처음 막는 것을 준다. `HitResultUnderCursor`·`HitResultUnderFinger(finger, …)`는 그 자리로 부른다.
+- 시점이 없거나 자리 밖이면 거짓이다. 자리 밖 판정은 UE에 없다. 분할 화면에서 남의 화면을 눌러 내 World를 맞히는 일을 막는다.
+- 파괴를 요청한 컴포넌트와 Actor는 지나치고 그 뒤의 것을 준다. Rocks의 물리 body는 프레임 끝에 없어지지만, UE는 파괴하는 순간 등록을 풀기 때문이다.
+
+**설정**(`PlayerController` 속성).
+
+| 필드 | UE | 기본 |
+|---|---|---|
+| `enableTouchEvents` | `bEnableTouchEvents` | true |
+| `enableTouchOverEvents` | `bEnableTouchOverEvents` | false |
+| `enableClickEvents` | `bEnableClickEvents` | false |
+| `enableMouseOverEvents` | `bEnableMouseOverEvents` | false |
+| `clickKeys` | `ClickEventKeys` | 저장 이름 문자열 목록. 비면 왼쪽 마우스 단추 |
+| `clickTraceChannel` | `DefaultClickTraceChannel` | `Visibility` |
+| `hitResultTraceDistance` | `HitResultTraceDistance` | 100000 cm |
+
+**이벤트.** 마우스와 손가락이 같은 이벤트로 온다(TD33 — UI의 `ui::PointerEvent`와 같은 방식).
+
+- Actor: 가상 hook `OnPointerPressed`·`OnPointerReleased`·`OnPointerEntered`·`OnPointerLeft(const PointerHit&)`와 같은 자리의 이벤트 `actorPointerPressed`·`actorPointerReleased`·`actorPointerEntered`·`actorPointerLeft`. hook을 먼저 부른다.
+- `PrimitiveComponent`: 이벤트 `componentPointerPressed`·`componentPointerReleased`·`componentPointerEntered`·`componentPointerLeft`.
+- 인자 `PointerHit`(World): `source`(`Mouse`·`Touch`), `finger`(터치), `key`(마우스에서 누른 단추의 저장 이름, `Name`), `cancelled`(OS가 끊은 터치·마우스 capture 상실·포커스 상실의 놓음), `controller`(PlayerController), `hit`(`HitResult`). World는 Input을 모르므로 키는 이름으로 준다.
+
+**순서와 규칙**(UE `ProcessTouchHitResult`·`DispatchTouchHitResult`·`DispatchTouchOverEvents`·`TickPlayerInput`).
+
+1. 자리는 `PlayerController::OnTick`에서 입력 스냅숏 바로 뒤, 제스처와 액션 앞이다. pause 중에도 한다. 원격 플레이어와 입력 원천이 없는 플레이어는 하지 않는다.
+2. 누름과 놓음은 그 프레임에 바뀐 손가락·단추만 판정한다. 맞은 것이 없으면 보내지 않는다. 놓음은 누른 대상이 아니라 놓은 자리의 대상에 간다(UE).
+3. 누름·놓음은 Actor hook → Actor 이벤트 → 컴포넌트 이벤트 순이다. 들어옴은 Actor → 컴포넌트, 나감은 컴포넌트 → Actor 순이다. 같은 Actor의 다른 컴포넌트로 옮기면 Actor에는 보내지 않는다.
+4. over가 켜져 있으면 닿은 손가락(과 마우스)마다 프레임에 한 번 판정한다. 누름은 누름 → 들어옴 순이다. 마우스도 단추를 먼저 보내고 들어옴·나감을 보낸다. 놓음은 놓은 자리로 옮김(앞 대상의 나감과 새 대상의 들어옴 — 다른 대상에서 놓았을 때) → 놓음 → 놓은 대상의 나감 순이다. 손가락은 떼면 늘 나감으로 끝난다. 가리키는 대상은 컴포넌트와 그 Actor를 함께 기억하므로, 컴포넌트가 먼저 파괴돼도 Actor는 나감을 받는다.
+5. 처리기가 Actor나 컴포넌트를 지울 수 있으므로 부를 때마다 handle을 다시 푼다. 파괴 대기 중인 것에는 보내지 않는다.
+6. 한 프레임 안에 닿았다 뗀 손가락은 누름과 놓음을 차례로 보낸다. `InputState`는 단추마다 프레임의 눌림과 놓임 여부만 알므로 순서는 지금 상태로 정한다. 눌려 있지 않으면 누름 → 놓음, 눌려 있으면 놓음 → 누름이다. 누름은 손가락이 닿은 자리의 대상에 가고, 들어옴과 놓음은 프레임 끝 자리의 대상에 간다.
+7. over를 끄거나, 시점이 없어지거나, 입력 원천이 끊기거나 바뀌어 손가락이 사라지거나, 커서가 창을 나가거나, `showCursor`가 꺼져 커서가 보이지 않으면 지금 대상에 나감을 보내고 비운다(TD36). 눌러 끄느라 커서를 잠시 숨긴 동안은 숨기기 직전 자리로 계속 판정한다(UE와 같다 — 누를 때마다 나감과 들어옴이 생기지 않는다). World가 이어지는데 PlayerController만 파괴될 때도 같다.
+8. UI가 처리한 터치와 마우스 누름은 게임에 오지 않으므로(5.4절) 여기에도 오지 않는다. UE의 HUD hit box 자리는 두지 않는다. 대신 마우스 over는 UI 위에서도 판정될 수 있으므로, 호스트가 커서가 World 위에 있는지를 시점과 함께 넣는다(`cursorOverWorld` — 게임 viewport는 `GameViewportUi::IsCursorOverWorld`). 손가락 자리는 이 값에 영향을 주지 않는다. 마우스 누름과 놓음은 이 값을 보지 않는다. UI가 처리하지 않은 것만 게임에 오기 때문이다.
+9. trace는 complex 형상이다(UE `bTraceComplex = true`).
+
+**입력 쪽에 더하는 것.** `InputState`는 `MouseLeave`에서 커서 자리를 잊는다(`HasMousePosition`이 거짓, UE `CachedCursorPos = (-1, -1)`). 놓임이 끊긴 것인지는 `InputState::WasCancelled(키·마우스 단추)`와 `KeySample::cancelled`로 안다.
+
+**UE와 다른 점**(TD33–TD37 밖).
+
+- 다른 대상 위에서 손가락을 떼면 UE 5.8 코드는 놓음을 먼저 보내고 옮김을 알린다. Rocks는 옮김을 먼저 보낸다. 놓음을 받는 것은 늘 들어옴을 먼저 받는다(UE 코드의 주석이 적은 순서와 같다).
+- UE는 `bEnableMouseOverEvents`가 켜져 있으면 앞 Tick에 가리킨 컴포넌트를 누른다. Rocks는 이번 프레임 자리로 다시 판정한다.
+- UE `ClickEventKeys`는 `AnyKey`를 받는다. Rocks 키 이름에는 없으므로 쓸 키를 모두 적는다.
 
 ## 6. 작업 순서
 
@@ -296,7 +345,8 @@ UE와 다르게 하는 점:
 | TI6b | `VirtualJoystickElement`, `PlayerTouchControls`, 설정 둘, `GameInputFilter` 연결 | TI6a | UI CPU 시험(그린 상자, 터치만 받음, 아래로 지나감), 터치 → 액션 끝에서 끝, 에셋 교체·숨김·플레이어 제거 때 놓음, 메뉴가 위 |
 | TI6c | 엔진 기본 에셋 `/Engine/Input/DefaultTouchControls`(스틱 둘)와 그림, Strata에서 만들기, Sandbox 화면 확인 | TI6b | 저장소 패키지 셋 읽기(값·키·그림·진단 없음)와 `EngineContent.json5`·설정 기본값 대조, 쿠킹 결과에 셋이 듦, 별도 데스크톱 캡처, 기기 사람 확인 |
 | TI7 | UI 터치 라우팅과 게임 원천에서 빼기(5.4절) | TI1, UiToolkit PW5·3.8절 | UiFramework·UiWorld 시험의 터치 열 |
-| TI8 | Actor·Component 터치 이벤트 | TI1, RS0 ViewDesc, 물리 trace | World 시험(판정은 가짜 trace 주입) |
+| TI8a | `PlayerSceneView`(UiWorld 계산 옮기기), LocalPlayer의 시점, `PlayerController`의 화면 ↔ World 함수 | TI1, 물리 trace | 투영·역투영 왕복(원근·직교·잘린 자리), 카메라 뒤, 자리 밖, 시점 없음, 실제 물리 장면의 trace, 기존 WorldWidget 시험 그대로 |
+| TI8b | `PointerHit`, Actor·Component 이벤트와 hook, `PlayerController` 설정과 보내기, Sandbox에서 클릭 확인 | TI8a | 순서표 전부(누름·놓음·들어옴·나감, 컴포넌트 이동, 한 프레임 탭, 취소, 처리기의 파괴, pause, 설정 켬·끔), 실제 물리 장면에서 합성 터치·마우스 끝에서 끝 |
 | — | I08 replay schema에 터치 열 | TI1, I08 | IT21에 터치 열 |
 
 진행(2026-11-24): TI1을 구현했다. `InputEventType::TouchBegan`·`TouchMoved`·`TouchEnded`(`touchIndex`·`force`·`hasForce`·`cancelled`), `MaxTouches`·`MousePointerIndex`, `Key::Back`, `input::TouchIndexAllocator`(끝난 번호는 `EndFrame`까지 잡아 둠), `InputState` 터치 질의·FocusLost 취소·`BeginFrame(events, eventsLost)` 손실 복구·require-release, `InputState::SetMouseTouchEmulation`(설정 `input.use_mouse_for_touch`는 호스트가 프레임마다 넣는다 — 아래 설정 연결)이다. 시험은 `Input_Touch*`·`Input_MouseTouchEmulation`·`Input_TouchIndexAllocator`, Android 에뮬레이터에서 탭·스와이프·Back을 확인했다(AndroidPlatform 9절). Android 압력 지원 판정은 후속이다(그 문서 5절).
@@ -323,7 +373,10 @@ TI7(2026-12-25 확인): 라우팅과 소비는 UiToolkit UW·UG2 단계에서 �
 | `ActivateTouchInterface`·`SetVirtualJoystickVisibility` | `PlayerTouchControls::Activate`·`SetVisible` |
 | `bUseMouseForTouch`·`bTouchFallbackToMouse` | `input.use_mouse_for_touch`·대응 없음(TD19) |
 | `DefaultTouchInterface`·`bAlwaysShowTouchInterface` | `input.default_touch_controls`·`input.always_show_touch_controls` |
-| `bEnableTouchEvents`·`bEnableTouchOverEvents` | `enableTouchEvents`·`enableTouchOverEvents` |
+| `bEnableTouchEvents`·`bEnableTouchOverEvents`·`bEnableClickEvents`·`bEnableMouseOverEvents` | `enableTouchEvents`·`enableTouchOverEvents`·`enableClickEvents`·`enableMouseOverEvents` |
+| `OnInputTouchBegin`·`OnClicked`, `OnInputTouchEnd`·`OnReleased` | `actorPointerPressed`·`componentPointerPressed`, `actorPointerReleased`·`componentPointerReleased` |
+| `OnInputTouchEnter`·`OnBeginCursorOver`, `OnInputTouchLeave`·`OnEndCursorOver` | `actorPointerEntered`·`componentPointerEntered`, `actorPointerLeft`·`componentPointerLeft` |
+| `ULocalPlayer::GetProjectionData`·`DeprojectScreenToWorld`·`GetHitResultAtScreenPosition` | `PlayerSceneView`·`DeprojectScreenPosition`·`HitResultAtScreenPosition` |
 
 ## 8. 결정
 
@@ -361,9 +414,15 @@ TI7(2026-12-25 확인): 라우팅과 소비는 UiToolkit UW·UG2 단계에서 �
 | TD30 | 가상 패드 값은 화면 동작(뒤로·확인)을 일으키지 않고, 메뉴가 막는 동안 게임에도 가지 않는다 | 메뉴 차단은 UE와 같다. UE에서는 가상 버튼이 화면 동작도 일으키지만, 메뉴에는 손가락으로 누르는 단추가 있고 가상 값과 실제 패드의 폴링이 섞이면 새 누름 판정이 흔들린다 |
 | TD31 | 기본 터치 조작 에셋은 플랫폼을 가리지 않고 늘 쿠킹한다 | UE 쿠커도 `DefaultTouchInterface`를 어느 플랫폼에서나 넣는다(`CookOnTheFlyServer.cpp` `CollectFilesToCook`). PC에서도 `input.always_show_touch_controls`와 마우스 흉내로 띄울 수 있다. 크기는 그림 둘뿐이다 |
 | TD32 | 터치 조작은 손가락 사건을 받는 첫 LocalPlayer에게만 띄운다 | UE는 플레이어마다 위젯을 만들지만 보내는 값은 늘 첫 플레이어(`SlateAppPrimaryPlatformUser`)의 것이다. 플레이어 영역이 모두 창 전체라, 그대로 두면 둘째 플레이어의 조이스틱이 위에 겹쳐 손가락을 가로챈다 |
+| TD33 | 마우스와 터치를 한 이벤트로 보낸다 | UE는 같은 일을 이벤트 열여섯 개로 나누어, 두 입력을 다 받으려면 처리기를 두 벌 쓴다. Rocks UI는 이미 포인터 하나로 다룬다(TD19). 이벤트 필드 수가 반이 되어 Actor와 컴포넌트의 크기도 덜 는다. 가려야 하면 `source`를 본다 |
+| TD34 | 누름과 놓음을 `Clicked`라고 부르지 않는다 | UE `OnClicked`는 누르는 순간에 오므로 UI의 클릭(누르고 놓음)과 뜻이 다르다 |
+| TD35 | 시점은 호스트가 그린 값을 받는다. Gameplay가 카메라에서 다시 계산하지 않는다 | 화면비 고정·분할 화면·에디터 Tryout viewport가 자리를 바꾼다. 따로 계산하면 보이는 것과 다른 곳을 맞힌다 |
+| TD36 | 판정을 할 수 없게 되면 나감을 보낸다 | UE는 설정을 끄면 들어옴만 받은 대상이 그대로 남는다. 짝이 맞지 않으면 게임이 강조 표시를 끄지 못한다 |
+| TD37 | 취소된 터치도 놓음을 보내고 `cancelled`로 알린다 | UE는 구별하지 않는다. 누름과 놓음의 짝은 지키고, 게임이 취소를 무시할 수 있게 한다(TD4와 같다) |
 
 ## 9. 남는 한계
 
+- 한 프레임에 단추나 흉내 낸 손가락을 떼고 다시 눌렀다 또 떼면 누름과 놓음이 한 번씩만 간다. 뗐다 다시 누른 경우의 놓음은 다시 누른 자리로 판정한다(`InputState`는 손가락마다 프레임의 마지막 자리만 안다). 실제 손가락은 번호를 한 프레임에 다시 쓰지 않으므로 해당하지 않는다(3.2절).
 - 펜 기울기·지우개·hover, iOS, 접근성 터치 탐색은 다루지 않는다.
 - Android 패키징과 그래픽 backend가 없어 TI5는 그 둘이 생길 때까지 시작할 수 없다.
 - 다중 창 터치 대상은 PW1·PW5가 정해질 때 확정한다. 그 전에는 창 하나다.
