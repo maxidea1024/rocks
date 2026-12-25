@@ -160,11 +160,16 @@ constexpr uint32 CustomData0Models =
 constexpr uint32 CustomData1Models =
     ModelBit(ShadingModelPreset::ClearCoat) | ModelBit(ShadingModelPreset::Eye);
 
+// UE bUsesDistortion이다. 저장한 값이 아니라 굴절 방식에서 정한다(Material.cpp:5392).
+bool HasRefractionMethod(const MaterialTraitsDesc& traits) noexcept {
+    return traits.refractionMethod != RefractionMethod::None;
+}
+
 // 굴절 핀 활성 조건이다(UE Material.cpp:7979·8016 — 두 갈래가 같다).
 bool RefractionActive(const MaterialTraitsDesc& traits, MaterialShadingModelSet models) noexcept {
     const BlendMode blend = traits.blendMode;
     return (IsTranslucentBlend(blend) && blend != BlendMode::AlphaHoldout &&
-            blend != BlendMode::Modulate && traits.usesDistortion &&
+            blend != BlendMode::Modulate && HasRefractionMethod(traits) &&
             traits.refractionMethod != RefractionMethod::IndexOfRefractionFromF0) ||
            models.Has(ShadingModelPreset::SingleLayerWater);
 }
@@ -263,7 +268,7 @@ bool SurfaceClassicActive(Pin pin, const MaterialOutputPinState& state) noexcept
     case Pin::Tangent:
         return HasAnyModel(models, DefaultLitOrClearCoat) && (!translucent || !volumetric);
     case Pin::Normal:
-        return (models.IsLit() && (!translucent || !nonDirectional)) || traits.usesDistortion;
+        return (models.IsLit() && (!translucent || !nonDirectional)) || HasRefractionMethod(traits);
     case Pin::SubsurfaceColor:
         return HasAnyModel(models, SubsurfaceColorModels);
     case Pin::CustomData0:
