@@ -1,3 +1,4 @@
+#include "AbilityCommands.h"
 #include "AbilityList.h"
 #include "AbilityListScopes.h"
 #include "AbilityPrice.h"
@@ -145,8 +146,12 @@ Result<bool> AbilityList::CanPayExtra(AbilityInstance& instance) noexcept {
 
 Result<AbilityFailure> AbilityList::CheckPrices(const AbilityGrant& grant, bool report) noexcept {
     using Checked = Result<AbilityFailure>;
-    if (IsCoolingDown(grant)) {
+    if (!IgnoresAbilityCooldown() && IsCoolingDown(grant)) {
         return Checked::Success(AbilityFailure::Cooldown);
+    }
+
+    if (IgnoresAbilityCost()) {
+        return Checked::Success(AbilityFailure::None);
     }
 
     // 묻는 동안 미룬 알림이 능력을 뺄 수 있다.
@@ -220,16 +225,18 @@ Result<AbilityFailure> AbilityList::Pay(const AbilityGrant& grant, AbilityInstan
     using Paid = Result<AbilityFailure>;
     // 먼저 모두 묻는다. 그래야 하나만 내는 일이 없다.
     const AbilityDefinitionTemplate& data = grant.Definition();
+    const bool paysCooldown = payment != Payment::Cost && !IgnoresAbilityCooldown();
+    const bool paysCost = payment != Payment::Cooldown && !IgnoresAbilityCost();
     Optional<AbilityEffectSpec> cooldown;
     Optional<AbilityEffectSpec> cost;
-    if (payment != Payment::Cost && data.cooldown.HasValue()) {
+    if (paysCooldown && data.cooldown.HasValue()) {
         const auto asked = AskCooldown(grant, instance, cooldown);
         if (!asked || !asked.Value()) {
             return asked ? Paid::Success(AbilityFailure::Cooldown) : Paid::Failure(asked.Error());
         }
     }
 
-    if (payment != Payment::Cooldown) {
+    if (paysCost) {
         const auto asked = AskCost(grant, instance, cost);
         if (!asked || !asked.Value()) {
             return asked ? Paid::Success(AbilityFailure::Cost) : Paid::Failure(asked.Error());
@@ -257,7 +264,7 @@ Result<AbilityFailure> AbilityList::Pay(const AbilityGrant& grant, AbilityInstan
         added = applied.Value().addedStacks;
     }
 
-    if (payment == Payment::Cooldown) {
+    if (!paysCost) {
         return Paid::Success(AbilityFailure::None);
     }
 

@@ -90,13 +90,13 @@ Fireball (ability 3) can't start: Cooldown
 | `game.abilities.set_attribute <attribute> <value> [actor]` | 바탕값을 바꾼다 |
 | CVar `game.abilities.ignore_cost`·`ignore_cooldown` | 비용이나 대기를 보지도 내지도 않는다 |
 
-- `actor`는 `list`가 적은 이름이다. `Hero#12`, `#12`, 클래스 이름 `Hero` 가운데 하나를 쓴다. 클래스 이름이 여럿에 맞으면 목록을 적고 아무 일도 하지 않는다.
-- `ability`와 `effect`는 `dump`가 적은 번호이거나 이름이다. 대소문자를 가리지 않고, 이름의 일부여도 하나에만 맞으면 된다. 같은 이름이 여럿이면 번호로 고르라고 알린다.
-- `asset`은 에셋 경로다. 예: `game.abilities.give /Game/Abilities/Dash`. 효과는 읽은 뒤에 걸므로 결과는 로그(`LogAbilities`)로도 남긴다. 읽는 가운데 맵이 바뀌거나 Actor가 사라지면 걸지 않고 알린다.
-- `attribute`는 `HealthSet.health`처럼 묶음과 필드의 이름이다. 필드 이름만 써도 하나에만 맞으면 된다.
+- `actor`는 `list`가 적은 이름이다. `Hero#12`, `#12`, 클래스 이름 `Hero` 가운데 하나를 쓴다. 대소문자는 가리지 않고 네임스페이스는 빼도 된다. 능력 체계가 있는 Actor 여럿에 맞으면 그 목록을 적고 아무 일도 하지 않는다.
+- `ability`와 `effect`는 `dump`가 적은 번호이거나 이름이다. 대소문자를 가리지 않고, 이름의 일부여도 하나에만 맞으면 된다. 여럿에 맞으면 번호와 함께 목록을 적는다. 수만 쓰면 번호나 온 이름으로만 찾는다. 이미 사라진 번호를 쓴 명령이 이름에 그 수가 든 다른 것을 고르면 안 된다.
+- `asset`은 에셋 경로나 에셋 id다. 예: `game.abilities.give /Game/Abilities/Dash`. `level`은 없으면 1이다. 효과는 읽은 뒤에 걸므로 결과는 로그(`LogAbilities`)로도 남긴다. 읽는 가운데 맵이 바뀌거나 Actor가 사라지면 걸지 않고 알린다.
+- `attribute`는 `HealthSet.health`처럼 묶음과 필드의 이름이다. 필드 이름만 써도 된다. 이름의 일부만 같은 것은 필드 이름이 같은 것이 없을 때만 본다. 값을 바꾼 뒤에는 묶음이 자른 결과를 적는다.
 - 치트는 출시 빌드에 등록되지 않는다. 게임 규칙을 정하는 쪽이 아니면 서버에서 하라고 알린다. UE처럼 서버로 보내는 것은 AB9에서 본다.
-- 두 CVar를 켜면 비용(대기)의 검사와 지불을 모두 건너뛴다. UE는 따로 부르는 `CommitAbilityCost`에서는 내지 않고 함께 부르는 `CommitAbility`에서는 낸다. Rocks는 언제나 내지 않는다(ABD18).
-- 명령의 대상은 GameInstance Subsystem 하나(`AbilityConsole`)다. 한 프로세스에 게임이 둘이면 나중에 시작한 게임이 받는다. `game.dumpextensions`와 같다.
+- 두 CVar를 켜면 비용(대기)의 검사와 지불을 모두 건너뛴다. 비용에는 `CanPayExtraCost`와 `PayExtraCost`도 든다. `why`는 무시한다고 적는다. UE는 따로 부르는 `CommitAbilityCost`에서는 내지 않고 함께 부르는 `CommitAbility`에서는 낸다. Rocks는 언제나 내지 않는다(ABD18).
+- 명령이 하는 일은 `AbilityConsole`에 있고, GameInstance Subsystem `AbilityConsoleSubsystem`이 그것을 지금의 World에 잇는다. 한 프로세스에 게임이 둘이면 나중에 시작한 게임이 받는다. `game.dumpextensions`와 같다.
 
 ### 11.1.3 추적(AB10c)
 
@@ -134,5 +134,6 @@ Game Feature 모듈이 `Abilities`를 알 필요가 없게 `Abilities` 쪽에 �
 - **연출(AB6)**: 신호 넷의 순서, 두 효과가 같은 신호, 조상 태그, 늦게 읽힌 에셋, Actor 다시 쓰기, 받는 곳이 없는 전용 서버.
 - **스크립트(AB7)**: 기다리다 취소, 끝낸 뒤 또 기다린 조각이 다음 시작을 건드리지 않음, 오류 난 능력, 다시 읽기, 재정의하지 않은 hook을 부르지 않음.
 - **저장(AB8)**: 저장하고 복구한 뒤 다시 저장한 것이 같음, 버프로 늘어난 최대 체력 위의 체력, 코드가 건 태그에 기대는 효과, 서로의 태그에 기대는 효과, 남은 기간과 주기, 굳힌 수치, 원본이 있을 때와 없을 때, 다른 Actor에 복구, 사라진 에셋과 수치와 태그, 줄인 한도와 상한, 읽지 않은 에셋이나 도는 능력 안이면 그대로, 알림의 종류와 횟수, 연출 신호는 `Active`만, 할당 실패마다 멈추지 않고 남은 상태가 어긋나지 않음.
+- **콘솔(AB10b)**: 이름을 읽는 방법마다와 여럿에 맞을 때, 능력이 없는 Actor, 없는 에셋과 다른 타입, 읽은 다음에 거는 효과, 읽는 동안 떠난 Actor와 World, 시작하지 못한 까닭, 자른 수치, 명령마다 인자가 닿음, 다른 콘솔이 묶인 명령, 비용과 대기를 따로 무시함, 엔진의 게임에서 첫 로컬 플레이어, 클라이언트는 보기만 함.
 - **진단(AB10a)**: `ExplainActivation`의 답이 `CanActivate`와 늘 같음, 여러 까닭이 함께 나옴, 수치의 변경과 그것을 준 효과의 번호, 억제된 효과, 읽는 중인 능력, 태그의 준 쪽, 비었을 때, 떠난 컴포넌트, 계산 안, 할당 실패.
 - 보기 게임: 1장의 화염구를 에셋과 Sparks로 만들어 처음부터 끝까지 돌린다.

@@ -1,3 +1,4 @@
+#include "AbilityCommands.h"
 #include "AbilityList.h"
 #include "AbilityListScopes.h"
 #include "AbilityPrice.h"
@@ -160,6 +161,11 @@ private:
     }
 
     void ExplainCooldown() noexcept {
+        if (IgnoresAbilityCooldown()) {
+            Passed().Append("cooldown: ignored by game.abilities.ignore_cooldown\n");
+            return;
+        }
+
         const Optional<AbilityCooldownTime> time = list_.CooldownRemaining(grant_);
         if (!time.HasValue()) {
             Passed().Append("cooldown\n");
@@ -180,6 +186,11 @@ private:
     }
 
     Result<void> ExplainCosts() noexcept {
+        if (IgnoresAbilityCost()) {
+            Passed().Append("cost: ignored by game.abilities.ignore_cost\n");
+            return Result<void>::Success();
+        }
+
         if (auto explained = ExplainCostEffect(); !explained) {
             return explained;
         }

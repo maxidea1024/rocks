@@ -50,6 +50,11 @@ public:
     // 에셋을 읽어 올 곳을 정한다. 오류: 이미 다른 것이면 AlreadyExists.
     Result<void> BindManager(AssetManager& manager) noexcept;
 
+    // 에셋을 읽어 오는 곳이다. 정하지 않았으면 null이다.
+    AssetManager* Manager() const noexcept {
+        return manager_;
+    }
+
     // type의 에셋 asset을 읽기 시작한다. type은 AbilityEffect, TagEffectTable,
     // AbilityDefinition, AbilityInputMap 가운데 하나다. 이미 읽는 중이거나 사본이 살아 있으면
     // 그것을 함께 쓴다. 오류: null이면 InvalidArgument, Open 전이거나 닫혔으면 ShuttingDown, 읽어

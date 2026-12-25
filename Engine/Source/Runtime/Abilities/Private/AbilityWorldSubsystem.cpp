@@ -152,6 +152,10 @@ Result<void> AbilityWorldSubsystem::BindManager(AssetManager& manager) noexcept 
     return templates_->BindManager(manager);
 }
 
+AssetManager* AbilityWorldSubsystem::Manager() const noexcept {
+    return templates_->Manager();
+}
+
 Result<void> AbilityWorldSubsystem::SetCueSink(IAbilityCueSink& sink) noexcept {
     if (state_->cueSink == &sink) {
         return Result<void>::Success();

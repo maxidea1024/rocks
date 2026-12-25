@@ -95,6 +95,9 @@ public:
     // manager는 World보다 오래 살아야 한다. 오류: 이미 다른 것이면 AlreadyExists.
     Result<void> BindManager(AssetManager& manager) noexcept;
 
+    // 에셋을 읽는 곳이다. 없으면 null이다. 그런 World에서는 Preload가 Unsupported다.
+    AssetManager* Manager() const noexcept;
+
     // --- 연출 신호 ---
 
     // 연출 신호를 받을 곳을 정한다(Docs/Design/Abilities 8.3절). 이미 켜진 신호는 다시 보내지
