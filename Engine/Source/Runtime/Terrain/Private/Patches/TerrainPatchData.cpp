@@ -4,46 +4,25 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainPatchTexelSample.h"
+
 #include <ContentHashing/ContentHasher.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <Core/Text/StringView.h>
 #include <Terrain/Patches/TerrainPatchData.h>
-#include <Terrain/Patches/TerrainPatchImage.h>
 
 namespace rocks {
 
 namespace {
 
 constexpr StringView PatchDataDomain = "rocks.terrain.patch-data";
-constexpr float PatchDataFullWeight = 255.0f;
+constexpr double PatchDataFullWeight = 255.0;
 
 template <typename T>
 Span<const uint8> PatchDataBytes(const T* values, usize count) noexcept {
     return Span<const uint8>(reinterpret_cast<const uint8*>(values), count * sizeof(T));
-}
-
-template <typename T>
-Result<SharedPtr<const TerrainPatchImage>> PatchDataImage(IntVec2 size, Span<const T> values,
-                                                          float scale) noexcept {
-    using ImageResult = Result<SharedPtr<const TerrainPatchImage>>;
-    auto made = SharedPtr<TerrainPatchImage>::TryMake(TerrainAllocator());
-    if (!made) {
-        return ImageResult::Failure(made.Error());
-    }
-
-    TerrainPatchImage& image = *made.Value();
-    image.size = size;
-    if (auto resized = image.values.TryResize(values.Size()); !resized) {
-        return ImageResult::Failure(resized.Error());
-    }
-
-    for (usize index = 0; index < values.Size(); ++index) {
-        image.values[index] = static_cast<float>(values[index]) / scale;
-    }
-
-    return ImageResult::Success(SharedPtr<const TerrainPatchImage>(Move(made.Value())));
 }
 
 } // namespace
@@ -93,14 +72,26 @@ Result<SharedPtr<const TerrainPatchData>> TerrainPatchData::Make(IntVec2 size,
                 : DataResult::Failure(made.Error());
 }
 
-Result<SharedPtr<const TerrainPatchImage>> TerrainPatchData::MakeImage() const noexcept {
-    return HoldsHeights() ? PatchDataImage(size_, heights_.View(), 1.0f)
-                          : PatchDataImage(size_, weights_.View(), PatchDataFullWeight);
+double TerrainPatchData::Sample(const Vec2d& uv) const noexcept {
+    if (HoldsHeights()) {
+        return SampleTerrainPatchTexels(size_, uv, [this](usize texel) noexcept {
+            return static_cast<double>(heights_[texel]);
+        });
+    }
+
+    return SampleTerrainPatchTexels(size_, uv, [this](usize texel) noexcept {
+        return static_cast<double>(weights_[texel]) / PatchDataFullWeight;
+    });
 }
 
-Result<SharedPtr<const TerrainPatchImage>> TerrainPatchData::MakeAlphaImage() const noexcept {
-    return HoldsAlpha() ? PatchDataImage(size_, alpha_.View(), PatchDataFullWeight)
-                        : Result<SharedPtr<const TerrainPatchImage>>::Failure(ErrorCode::NotFound);
+double TerrainPatchData::SampleAlpha(const Vec2d& uv) const noexcept {
+    if (!HoldsAlpha()) {
+        return 1.0;
+    }
+
+    return SampleTerrainPatchTexels(size_, uv, [this](usize texel) noexcept {
+        return static_cast<double>(alpha_[texel]) / PatchDataFullWeight;
+    });
 }
 
 } // namespace rocks

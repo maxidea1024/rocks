@@ -12,7 +12,6 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <Object/AssetId.h>
-#include <Terrain/Patches/TerrainPatchData.h>
 #include <Terrain/Patches/TerrainPatchImage.h>
 #include <Terrain/Patches/TerrainPatchImageChannel.h>
 #include <Terrain/Patches/TerrainPatchImageSource.h>
@@ -21,17 +20,6 @@
 #include <TerrainTools/Patch/TerrainTexturePatchValue.h>
 
 namespace rocks {
-
-namespace {
-
-// 크기를 아는 내부 데이터의 값이나 alpha를 푼다.
-Result<SharedPtr<const TerrainPatchImage>>
-InternalImage(const TerrainPatchTexture& texture) noexcept {
-    return texture.channel == TerrainPatchImageChannel::Alpha ? texture.data->MakeAlphaImage()
-                                                              : texture.data->MakeImage();
-}
-
-} // namespace
 
 Result<void> TerrainPatchSet::MergedLayers(TerrainMergeKind kind, Array<Guid>& out) const noexcept {
     out.Clear();
@@ -116,13 +104,21 @@ Result<void> TerrainPatchSet::LoadLayer(const TerrainPatch& patch, TerrainPatchT
 
 void TerrainPatchSet::LoadTexture(TerrainPatchTexture& texture) noexcept {
     // 크기를 모르면 자리도 정하지 못했으므로 다시 읽지 않는다.
-    if (texture.failure == ErrorCode::None || !texture.IsDescribed() ||
-        (!texture.isInternal && images_ == nullptr)) {
+    if (texture.failure == ErrorCode::None || !texture.IsDescribed()) {
         return;
     }
 
-    auto found = texture.isInternal ? InternalImage(texture)
-                                    : images_->Find(AssetId{texture.id}, texture.channel);
+    // 내부 데이터는 풀지 않고 그대로 읽는다.
+    if (texture.isInternal) {
+        texture.failure = ErrorCode::None;
+        return;
+    }
+
+    if (images_ == nullptr) {
+        return;
+    }
+
+    auto found = images_->Find(AssetId{texture.id}, texture.channel);
     if (!found) {
         texture.failure = found.Error();
         return;

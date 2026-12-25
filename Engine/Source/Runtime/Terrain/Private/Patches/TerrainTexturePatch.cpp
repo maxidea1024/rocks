@@ -19,6 +19,27 @@ bool IsUsableWeightPatch(const TerrainWeightPatch& patch) noexcept {
            IsUsablePatchAlpha(patch.alpha);
 }
 
+// 데이터를 잃은 원소(프리팹)는 그대로 두고 다른 원소를 고치거나 지울 수 있다: 이미 가리키던
+// 데이터는 없어도 받는다. 값과 alpha를 따로 본다.
+bool KeepsWeightData(const Array<TerrainWeightPatch>& old, const Guid& data) noexcept {
+    bool keeps = false;
+    for (const TerrainWeightPatch& patch : old) {
+        keeps = keeps || (patch.source == TerrainPatchSourceKind::Internal && patch.data == data);
+    }
+
+    return keeps && data != Guid{};
+}
+
+bool KeepsAlphaData(const Array<TerrainWeightPatch>& old, const Guid& data) noexcept {
+    bool keeps = false;
+    for (const TerrainWeightPatch& patch : old) {
+        keeps = keeps || (patch.alpha.source == TerrainPatchAlphaSourceKind::Internal &&
+                          patch.alpha.data == data);
+    }
+
+    return keeps && data != Guid{};
+}
+
 } // namespace
 
 TerrainTexturePatch::TerrainTexturePatch(Allocator& allocator) noexcept
@@ -121,13 +142,11 @@ Result<void> TerrainTexturePatch::SetAppliesComponentZScale(bool applies) noexce
 
 Result<void>
 TerrainTexturePatch::SetWeightPatches(const Array<TerrainWeightPatch>& patches) noexcept {
-    for (usize index = 0; index < patches.Size(); ++index) {
-        const TerrainWeightPatch& patch = patches[index];
-        // 데이터를 잃은 원소(프리팹)는 그대로 두고 다른 원소를 고칠 수 있다.
-        const bool isKept = index < weightPatches_.Size() &&
-                            weightPatches_[index].data == patch.data &&
-                            weightPatches_[index].alpha.data == patch.alpha.data;
-        if (!IsUsableWeightPatch(patch) || (!isKept && !IsUsableData(patch))) {
+    for (const TerrainWeightPatch& patch : patches) {
+        const bool isUsable =
+            (IsUsableData(patch) || KeepsWeightData(weightPatches_, patch.data)) &&
+            (IsUsableData(patch.alpha) || KeepsAlphaData(weightPatches_, patch.alpha.data));
+        if (!IsUsableWeightPatch(patch) || !isUsable) {
             return component_checks::Invalid();
         }
     }

@@ -4,7 +4,9 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/EditObjects.h>
 #include <Object/NativeEditData.h>
@@ -15,6 +17,7 @@
 #include <Terrain/Patches/TerrainPatchImageSource.h>
 #include <Terrain/Patches/TerrainTexturePatch.generated.h>
 #include <Terrain/Patches/TerrainTexturePatch.h>
+#include <Terrain/Patches/TerrainWeightPatch.generated.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TestSupport/Test.h>
@@ -30,6 +33,10 @@ namespace {
 using DataRef = SharedPtr<const TerrainPatchData>;
 
 constexpr AssetId DataTexture = AssetId{Guid{0x7061746368646174ull, 1}};
+constexpr AssetId DataWide = AssetId{Guid{0x7061746368646174ull, 2}};
+constexpr AssetId DataMissing = AssetId{Guid{0x7061746368646174ull, 9}};
+// DataWide의 폭이다.
+constexpr int32 DataWideSize = 5000;
 constexpr IntVec2 DataSize{2, 3};
 constexpr uint16 DataHeights[] = {0, 32768, 65535, 1, 2, 3};
 constexpr uint8 DataWeights[] = {0, 51, 255, 1, 2, 3};
@@ -55,25 +62,37 @@ DataRef DataOfWeights() noexcept {
     return made ? made.Value() : DataRef();
 }
 
-// 텍스처 하나를 준다: 2 × 1이고 Red는 1과 3, Alpha는 0과 1이다.
+// 텍스처 둘을 준다: DataTexture는 2 × 1이고 Red는 1과 3, Alpha는 0과 1이다. DataWide는
+// DataWideSize × 1이고 값은 열 번호다.
 class DataImages final : public TerrainPatchImageSource {
 public:
     Result<Description> Describe(const AssetId& texture) noexcept override {
-        if (texture != DataTexture) {
+        if (texture != DataTexture && texture != DataWide) {
             return Result<Description>::Failure(ErrorCode::NotFound);
         }
 
         Description described;
-        described.state.bytes[0] = 1;
-        described.size = IntVec2(2, 1);
+        described.state.bytes[0] = texture == DataWide ? 2 : 1;
+        described.size = IntVec2(texture == DataWide ? DataWideSize : 2, 1);
         return Result<Description>::Success(described);
     }
 
     Result<SharedPtr<const TerrainPatchImage>>
     Find(const AssetId& texture, TerrainPatchImageChannel channel) noexcept override {
         using Found = Result<SharedPtr<const TerrainPatchImage>>;
-        if (texture != DataTexture) {
+        if (texture != DataTexture && texture != DataWide) {
             return Found::Failure(ErrorCode::NotFound);
+        }
+
+        if (texture == DataWide) {
+            TerrainPatchImage wide;
+            wide.size = IntVec2(DataWideSize, 1);
+            CHECK(wide.values.TryResize(static_cast<usize>(DataWideSize)));
+            for (int32 column = 0; column < DataWideSize; ++column) {
+                wide.values[static_cast<usize>(column)] = static_cast<float>(column);
+            }
+
+            return Share(Move(wide));
         }
 
         const bool isAlpha = channel == TerrainPatchImageChannel::Alpha;
@@ -81,13 +100,19 @@ public:
         TerrainPatchImage image;
         image.size = IntVec2(2, 1);
         CHECK(image.values.TryAppend(Span<const float>(values)));
-        auto made = SharedPtr<TerrainPatchImage>::TryMake(TerrainAllocator(), Move(image));
-        CHECK(made);
-        return made ? Found::Success(made.Value()) : Found::Failure(made.Error());
+        return Share(Move(image));
     }
 
     uint64 Serial() const noexcept override {
         return 1;
+    }
+
+private:
+    static Result<SharedPtr<const TerrainPatchImage>> Share(TerrainPatchImage&& image) noexcept {
+        using Found = Result<SharedPtr<const TerrainPatchImage>>;
+        auto made = SharedPtr<TerrainPatchImage>::TryMake(TerrainAllocator(), Move(image));
+        CHECK(made);
+        return made ? Found::Success(made.Value()) : Found::Failure(made.Error());
     }
 };
 
@@ -150,7 +175,16 @@ struct DataScene {
 
 } // namespace
 
-// id는 내용에서 나온다. 크기와 개수가 맞지 않으면 만들지 않는다. 풀면 병합이 읽는 값이다.
+// texel (x, y)의 가운데다.
+constexpr Vec2d DataTexel(int32 x, int32 y) noexcept {
+    return Vec2d((x + 0.5) / DataSize.x, (y + 0.5) / DataSize.y);
+}
+
+bool DataNear(double left, double right) noexcept {
+    return math::Abs(left - right) <= 1.0e-6;
+}
+
+// id는 내용에서 나온다. 크기와 개수가 맞지 않으면 만들지 않는다. 병합은 풀지 않고 바로 읽는다.
 TEST(Terrain_PatchDataContents) {
     const DataRef heights = DataOfHeights();
     const DataRef same = DataOfHeights();
@@ -162,17 +196,15 @@ TEST(Terrain_PatchDataContents) {
     CHECK(heights->HoldsHeights() && !heights->HoldsAlpha() && !weights->HoldsHeights());
     CHECK(withAlpha->HoldsAlpha() && heights->Id() != Guid{});
 
-    const auto image = heights->MakeImage();
-    REQUIRE(image && image.Value()->values.Size() == 6);
-    CHECK(image.Value()->size == DataSize);
-    CHECK(image.Value()->values[1] == 32768.0f && image.Value()->values[2] == 65535.0f);
-    const auto weightImage = weights->MakeImage();
-    REQUIRE(weightImage && weightImage.Value()->values.Size() == 6);
-    CHECK(weightImage.Value()->values[1] == 0.2f && weightImage.Value()->values[2] == 1.0f);
-    const auto alphaImage = withAlpha->MakeAlphaImage();
-    REQUIRE(alphaImage && alphaImage.Value()->values.Size() == 6);
-    CHECK(alphaImage.Value()->values[2] == 1.0f);
-    CHECK(heights->MakeAlphaImage().Error() == ErrorCode::NotFound);
+    CHECK(DataNear(heights->Sample(DataTexel(1, 0)), 32768.0));
+    CHECK(DataNear(heights->Sample(DataTexel(0, 1)), 65535.0));
+    // 이웃 넷의 가운데와, 0–1 밖에서 되풀이한 자리다.
+    CHECK(DataNear(heights->Sample(Vec2d(0.5, 1.0 / 3.0)), (0.0 + 32768.0 + 65535.0 + 1.0) / 4.0));
+    CHECK(DataNear(heights->Sample(DataTexel(1, 0) + Vec2d(-3.0, 2.0)), 32768.0));
+    CHECK(DataNear(weights->Sample(DataTexel(1, 0)), 0.2));
+    CHECK(DataNear(weights->Sample(DataTexel(0, 1)), 1.0));
+    CHECK(DataNear(withAlpha->SampleAlpha(DataTexel(1, 0)), 0.2));
+    CHECK(heights->SampleAlpha(DataTexel(1, 0)) == 1.0);
 
     CHECK(!TerrainPatchData::MakeHeights(IntVec2(2, 2), DataCopy(Span<const uint16>(DataHeights))));
     CHECK(!TerrainPatchData::MakeHeights(IntVec2(0, 3), Array<uint16>(TerrainAllocator())));
@@ -327,13 +359,120 @@ TEST(Terrain_PatchDataSourceChoice) {
     });
 }
 
+// weight 패치의 소스도 원소의 필드를 편집하면 맞춰진다. 원소를 복제하고 지워도 데이터가 맞다.
+TEST(Terrain_PatchDataWeightElements) {
+    DataScene scene;
+    REQUIRE(scene.ready);
+    scene.With([&](TerrainTexturePatch& patch) noexcept {
+        Array<TerrainWeightPatch> list(TerrainAllocator());
+        TerrainWeightPatch asset(TerrainAllocator());
+        asset.texture = scene.Texture(DataTexture);
+        asset.source = TerrainPatchSourceKind::TextureAsset;
+        TerrainWeightPatch broken(TerrainAllocator());
+        broken.texture = scene.Texture(DataMissing);
+        broken.source = TerrainPatchSourceKind::TextureAsset;
+        REQUIRE(list.TryPushBack(Move(asset)) && list.TryPushBack(Move(broken)));
+        CHECK(patch.SetWeightPatches(list));
+    });
+    scene.Choose("weightPatches[0].source", TerrainPatchSourceKind::Internal);
+    scene.Choose("weightPatches[1].source", TerrainPatchSourceKind::Internal);
+    scene.Choose("weightPatches[1].alpha.source", TerrainPatchAlphaSourceKind::Internal);
+    Guid weight;
+    scene.With([&](TerrainTexturePatch& patch) noexcept {
+        const Span<const TerrainWeightPatch> list = patch.WeightPatches();
+        REQUIRE(list.Size() == 2);
+        weight = list[0].data;
+        const DataRef data = patch.FindData(weight);
+        REQUIRE(data && !data->HoldsHeights() && data->Weights().Size() == 2);
+        // Red 1과 3은 1로 자른다.
+        CHECK(data->Weights()[0] == 255 && data->Weights()[1] == 255);
+        CHECK(list[0].texture.asset.IsNull());
+        CHECK(list[1].source == TerrainPatchSourceKind::TextureAsset && list[1].data == Guid{});
+        CHECK(list[1].texture.asset == DataMissing);
+        CHECK(list[1].alpha.source == TerrainPatchAlphaSourceKind::Internal);
+        CHECK(patch.FindData(list[1].alpha.data));
+    });
+
+    World& world = *scene.fixture.world;
+    auto type = world.Objects().Types().Acquire(ObjectTypeIdOf<TerrainTexturePatch>());
+    PropertyPathBuffer first;
+    REQUIRE(type && ParsePropertyPath(type.Value(), "weightPatches[0]", first));
+    CHECK(PathDuplicateElement(world.Objects(), world.Access(), scene.patch, first.View()));
+    scene.With([&](TerrainTexturePatch& patch) noexcept {
+        REQUIRE(patch.WeightPatches().Size() == 3);
+        CHECK(patch.WeightPatches()[1].data == weight);
+    });
+    CHECK(PathRemoveElement(world.Objects(), world.Access(), scene.patch, first.View()));
+    CHECK(PathRemoveElement(world.Objects(), world.Access(), scene.patch, first.View()));
+    scene.With([&](TerrainTexturePatch& patch) noexcept {
+        REQUIRE(patch.WeightPatches().Size() == 1);
+        CHECK(patch.WeightPatches()[0].texture.asset == DataMissing);
+        CHECK(patch.FindData(patch.WeightPatches()[0].alpha.data));
+        // undo가 되돌릴 수 있게 남는다.
+        CHECK(patch.FindData(weight));
+    });
+}
+
+// 데이터 없는 Internal은 받지 않는다. 이미 가리키던 것은 데이터를 잃었어도 둔다.
+TEST(Terrain_PatchDataWeightsNeedData) {
+    DataScene scene;
+    REQUIRE(scene.ready);
+    scene.With([&](TerrainTexturePatch& patch) noexcept {
+        const auto weights = patch.AddData(DataOfWeights());
+        const auto heights = patch.AddData(DataOfHeights());
+        REQUIRE(weights && heights);
+        const auto set = [&](const Guid& data, const Guid& alpha, usize count) noexcept {
+            Array<TerrainWeightPatch> list(TerrainAllocator());
+            for (usize index = 0; index < count; ++index) {
+                TerrainWeightPatch made(TerrainAllocator());
+                made.source = TerrainPatchSourceKind::Internal;
+                made.data = data;
+                made.alpha.source = TerrainPatchAlphaSourceKind::Internal;
+                made.alpha.data = alpha;
+                CHECK(list.TryPushBack(Move(made)));
+            }
+
+            return patch.SetWeightPatches(list).IsOk();
+        };
+        Array<TerrainWeightPatch> plain(TerrainAllocator());
+        REQUIRE(plain.TryPushBack(TerrainWeightPatch(TerrainAllocator())));
+        CHECK(patch.SetWeightPatches(plain));
+        // 앞의 원소도 id가 비었지만 Internal이 아니었다.
+        CHECK(!set(Guid{}, weights.Value(), 1) && !set(weights.Value(), Guid{}, 1));
+        CHECK(!set(Guid{1, 2}, weights.Value(), 1) && !set(heights.Value(), weights.Value(), 1));
+        CHECK(set(weights.Value(), weights.Value(), 2));
+
+        NativeEditDataReader nothing{Span<const uint8>()};
+        CHECK(patch.ReadNativeEditData(nothing));
+        CHECK(set(weights.Value(), weights.Value(), 1));
+        CHECK(!set(weights.Value(), Guid{1, 2}, 1));
+    });
+}
+
+// 담을 수 있는 크기보다 큰 에셋은 줄여 담는다.
+TEST(Terrain_PatchDataFitsLargeAssets) {
+    DataScene scene;
+    REQUIRE(scene.ready);
+    scene.With([&](TerrainTexturePatch& patch) noexcept {
+        CHECK(patch.SetHeightTexture(scene.Texture(DataWide)));
+        CHECK(patch.SetHeightEncoding(TerrainPatchHeightEncoding::NativePackedHeight));
+        CHECK(patch.SetHeightSource(TerrainPatchSourceKind::Internal));
+        const DataRef data = patch.FindData(patch.HeightData());
+        REQUIRE(data);
+        CHECK(data->Size() == IntVec2(TerrainPatchData::MaxSize, 1));
+        const Span<const uint16> heights = data->Heights();
+        CHECK(heights[0] <= 1 && heights[TerrainPatchData::MaxSize - 1] >= DataWideSize - 2);
+        CHECK(math::Abs(static_cast<int32>(heights[TerrainPatchData::MaxSize / 2]) -
+                        DataWideSize / 2) <= 1);
+    });
+}
+
 // 에셋을 읽지 못하면 소스는 TextureAsset으로 남고 에셋 참조도 그대로다.
 TEST(Terrain_PatchDataSourceKeepsUnreadable) {
     DataScene scene;
     REQUIRE(scene.ready);
-    constexpr AssetId Missing = AssetId{Guid{0x7061746368646174ull, 9}};
     scene.With([&](TerrainTexturePatch& patch) noexcept {
-        CHECK(patch.SetHeightTexture(scene.Texture(Missing)));
+        CHECK(patch.SetHeightTexture(scene.Texture(DataMissing)));
         CHECK(patch.SetHeightSource(TerrainPatchSourceKind::TextureAsset));
         CHECK(patch.SetHeightSource(TerrainPatchSourceKind::Internal).Error() ==
               ErrorCode::NotFound);
@@ -341,7 +480,7 @@ TEST(Terrain_PatchDataSourceKeepsUnreadable) {
     scene.Choose("heightSource", TerrainPatchSourceKind::Internal);
     scene.With([&](TerrainTexturePatch& patch) noexcept {
         CHECK(patch.HeightSource() == TerrainPatchSourceKind::TextureAsset);
-        CHECK(patch.HeightTexture().asset == Missing && patch.HeightData() == Guid{});
+        CHECK(patch.HeightTexture().asset == DataMissing && patch.HeightData() == Guid{});
     });
 }
 

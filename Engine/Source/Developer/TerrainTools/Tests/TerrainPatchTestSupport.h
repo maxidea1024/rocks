@@ -116,8 +116,14 @@ struct PatchPlacer {
 
     // 지형 전체를 kinds만 병합한다.
     void Process(TerrainMergeKind kinds, const TerrainWorldMergeOptions& options = {}) noexcept {
-        World& world = GetWorld();
         OpsPaintTable paintLayers;
+        ProcessWith(kinds, paintLayers, options);
+    }
+
+    // 칠 layer의 섞기 값을 paintLayers에서 얻어 병합한다.
+    void ProcessWith(TerrainMergeKind kinds, TerrainPaintLayerSource& paintLayers,
+                     const TerrainWorldMergeOptions& options = {}) noexcept {
+        World& world = GetWorld();
         REQUIRE(scene.Subsystem().RequestFullMerge(OpsTerrainGuid(), kinds));
         REQUIRE(TerrainWorldMerge::Process(world, OpsTerrainGuid(), paintLayers,
                                            TerrainTestCollision(), world.Access(), options));

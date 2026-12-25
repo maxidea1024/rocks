@@ -10,13 +10,12 @@
 #include <Core/Containers/Span.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Terrain/TerrainAllocator.h>
 
 namespace rocks {
-
-struct TerrainPatchImage;
 
 // 텍스처 패치가 에셋 없이 스스로 갖는 높이나 weight다(Docs/Design/Terrain 15.9절 — UE
 // ULandscapeTextureBackedRenderTargetBase의 내부 텍스처). 만든 뒤에는 바뀌지 않으므로 어느
@@ -87,11 +86,12 @@ public:
         return alpha_.View();
     }
 
-    // 병합이 읽는 값으로 푼다: 높이는 0–65535, weight는 0–1이다. 오류: 할당 실패.
-    Result<SharedPtr<const TerrainPatchImage>> MakeImage() const noexcept;
+    // uv 자리의 값이다: 높이는 0–65535, weight는 0–1이다. 샘플링은 TerrainPatchImage::Sample과
+    // 같다. 풀어 두는 사본을 만들지 않는다.
+    double Sample(const Vec2d& uv) const noexcept;
 
-    // alpha를 0–1로 푼다. 오류: alpha가 없으면 NotFound, 할당 실패.
-    Result<SharedPtr<const TerrainPatchImage>> MakeAlphaImage() const noexcept;
+    // uv 자리의 alpha(0–1)다. alpha를 담지 않았으면 1이다.
+    double SampleAlpha(const Vec2d& uv) const noexcept;
 
 private:
     static Result<SharedPtr<const TerrainPatchData>> Make(IntVec2 size, Array<uint16>&& heights,

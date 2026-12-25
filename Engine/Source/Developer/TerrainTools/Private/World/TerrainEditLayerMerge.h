@@ -26,8 +26,10 @@ struct TerrainEditLayerData;
 
 // 병합 weight를 쓰는 방식이다.
 enum class TerrainEditLayerMergeOutput : uint8 {
-    // MergeWeights다(병합 처리와 같은 8 bit).
+    // MergeWeights다(Collapse All — 병합 처리와 같은 8 bit).
     Final,
+    // MergeUnfinishedWeights다(패치에 담을 땅 — 위에 더 섞일 값).
+    Unfinished,
     // MergeIntermediateWeights다(Collapse — UE 선택 렌더 읽기의 내림 8 bit).
     Intermediate,
 };

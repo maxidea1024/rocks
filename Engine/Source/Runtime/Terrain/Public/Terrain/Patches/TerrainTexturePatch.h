@@ -242,6 +242,7 @@ private:
 #endif
 
     // Internal인 소스의 데이터가 여기에 있고 종류가 맞는지다. Internal이 아니면 참이다.
+    // weight 패치의 alpha는 보지 않는다.
     bool IsUsableData(const TerrainPatchAlphaSettings& alpha) const noexcept;
     bool IsUsableData(const TerrainWeightPatch& patch) const noexcept;
 

@@ -7,6 +7,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
+#include <Terrain/Layers/TerrainPaintLayerBlend.h>
 #include <Terrain/Patches/TerrainPatchData.h>
 #include <TerrainTools/Patch/TerrainTexturePatchOps.h>
 #include <TestSupport/Test.h>
@@ -28,6 +29,23 @@ bool PatchOpsIs(const Result<TerrainTexturePatchRefusal>& result,
                 TerrainTexturePatchRefusal wanted) noexcept {
     return result && result.Value() == wanted;
 }
+
+// Grass와 Rock을 method로 섞는 칠 layer 값이다.
+class PatchOpsBlends final : public TerrainPaintLayerSource {
+public:
+    explicit PatchOpsBlends(TerrainLayerBlendMethod method) noexcept : method_(method) {
+    }
+
+    Result<void> Find(const AssetId& layerInfo, TerrainPaintLayerBlend& out) noexcept override {
+        OpsPaintTable plain;
+        auto found = plain.Find(layerInfo, out);
+        out.blendMethod = out.hole ? out.blendMethod : method_;
+        return found;
+    }
+
+private:
+    TerrainLayerBlendMethod method_;
+};
 
 // 땅의 높이를 정점마다 다르게 만든 장면이다. 두 칸에 걸친 경사와 언덕이다.
 struct GroundScene : TextureScene {
@@ -56,6 +74,15 @@ struct GroundScene : TextureScene {
         patches.Merge(base, holes);
     }
 
+    usize HoleCount() const noexcept {
+        usize count = 0;
+        for (const uint8 weight : holes) {
+            count += weight != 0 ? 1 : 0;
+        }
+
+        return count;
+    }
+
     // center에 폭 20칸인 텍스처 패치를 놓는다.
     ObjectHandle Add(const Vec2d& center) noexcept {
         return AddTexturePatch(patches, center, PatchHigh, [](TerrainTexturePatch&) noexcept {});
@@ -69,6 +96,24 @@ struct GroundScene : TextureScene {
     Result<TerrainTexturePatchRefusal> TakeHeight(ObjectHandle patch) noexcept {
         OpsPaintTable paintLayers;
         return TerrainTexturePatchOps::ReinitializeHeight(GetWorld(), patch, paintLayers);
+    }
+
+    // 정점마다 다른 weight를 표준 layer에 칠한다. first는 (0, 0)의 값이다.
+    void PaintGround(const Guid& layer, const AssetId& paintLayer, int32 first, int32 alongX,
+                     int32 alongY) noexcept {
+        Array<uint8> values(TerrainAllocator());
+        REQUIRE(values.TryResize(PatchBothCount));
+        for (int32 y = 0; y < OpsSide; ++y) {
+            for (int32 x = 0; x < PatchWidth; ++x) {
+                values[static_cast<usize>(y) * PatchWidth + static_cast<usize>(x)] =
+                    static_cast<uint8>(first + (x * alongX + y * alongY) % 40);
+            }
+        }
+
+        TerrainDiscardChangeSink sink;
+        auto edit = TerrainWorldEdit::Open(GetWorld(), OpsTerrainGuid(), sink);
+        REQUIRE(edit);
+        REQUIRE(edit.Value().Data().WriteWeights(layer, paintLayer, PatchBoth, values.View()));
     }
 
     Result<TerrainTexturePatchRefusal> TakeWeights(ObjectHandle patch) noexcept {
@@ -235,6 +280,167 @@ TEST(TerrainTools_TexturePatchTakesTheWeights) {
     }
 
     CHECK(isSame);
+}
+
+// 칠한 땅에 weight를 담아도 땅이 그대로다. 위에 edit layer가 더 섞이고, 섞는 방식이 정규화하거나
+// 묶음을 나눠도 그렇다: 담는 값은 마지막 정규화 앞의 것이다.
+TEST(TerrainTools_TexturePatchKeepsThePaintedGround) {
+    for (const TerrainLayerBlendMethod method :
+         {TerrainLayerBlendMethod::None, TerrainLayerBlendMethod::FinalWeightBlending,
+          TerrainLayerBlendMethod::PremultipliedAlphaBlending}) {
+        for (const bool hasAbove : {false, true}) {
+            GroundScene scene;
+            REQUIRE(scene.ready);
+            PatchOpsBlends blends(method);
+            scene.PaintGround(OpsLayerGuid(OpsBase), OpsGrass, 90, 3, 1);
+            scene.PaintGround(OpsLayerGuid(OpsBase), OpsRock, 10, 1, 2);
+            scene.PaintGround(OpsLayerGuid(OpsUpper), OpsRock, 20, 2, 3);
+            if (hasAbove) {
+                TerrainDiscardChangeSink sink;
+                TerrainSettings settings(TerrainAllocator());
+                const auto above = CreateTerrainEditLayer(scene.GetWorld(), scene.ops.owner,
+                                                          ObjectTypeIdOf<TerrainStandardLayer>(),
+                                                          Name{}, settings, sink);
+                REQUIRE(above);
+                scene.PaintGround(above.Value(), OpsRock, 60, 1, 1);
+            }
+
+            const auto merge = [&](Array<uint8>& grass, Array<uint8>& rock) noexcept {
+                scene.patches.ProcessWith(TerrainMergeKind::Weightmap, blends);
+                scene.ReadWeights(OpsGrass, grass);
+                scene.ReadWeights(OpsRock, rock);
+            };
+            Array<uint8> grassBefore(TerrainAllocator());
+            Array<uint8> rockBefore(TerrainAllocator());
+            merge(grassBefore, rockBefore);
+            const ObjectHandle placed = scene.Add(Vec2d(OpsQuads, 20.0));
+            REQUIRE(!placed.IsNull());
+            CHECK(PatchOpsIs(
+                TerrainTexturePatchOps::ReinitializeWeights(scene.GetWorld(), placed, blends),
+                TerrainTexturePatchRefusal::None));
+            Array<uint8> grass(TerrainAllocator());
+            Array<uint8> rock(TerrainAllocator());
+            merge(grass, rock);
+            usize wrong = 0;
+            usize painted = 0;
+            for (usize index = 0; index < PatchBothCount; ++index) {
+                painted += grassBefore[index] != 0 && rockBefore[index] != 0 ? 1 : 0;
+                wrong += TextureNearStep(grass[index], grassBefore[index]) &&
+                                 TextureNearStep(rock[index], rockBefore[index])
+                             ? 0
+                             : 1;
+            }
+
+            CHECK(wrong == 0 && painted == PatchBothCount);
+            CHECK(scene.ops.logs.ToolErrors() == 0 && scene.ops.logs.ToolWarnings() == 0);
+        }
+    }
+}
+
+// 담았던 구멍은 땅에서 사라진 뒤에 다시 담으면 없어진다.
+TEST(TerrainTools_TexturePatchForgetsTheOldHole) {
+    GroundScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle placed = scene.Add(TextureCenter);
+    PatchPlan hole;
+    hole.radius = 3.0;
+    hole.visibility = true;
+    hole.priority = 1.0;
+    const ObjectHandle below = scene.patches.Add(hole);
+    REQUIRE(!placed.IsNull() && !below.IsNull());
+    CHECK(PatchOpsIs(scene.TakeWeights(placed), TerrainTexturePatchRefusal::None));
+    CHECK(scene.GetWorld().With<TerrainCircleHeightPatch>(
+        below,
+        [](TerrainCircleHeightPatch& patch) noexcept { CHECK(patch.SetPatchEnabled(false)); }));
+    scene.Merge();
+    CHECK(scene.HoleCount() > 0);
+    CHECK(PatchOpsIs(scene.TakeWeights(placed), TerrainTexturePatchRefusal::None));
+    scene.Merge();
+    CHECK(scene.HoleCount() == 0);
+    scene.Change(placed, [](TerrainTexturePatch& patch) noexcept {
+        CHECK(patch.WeightPatches().Size() == 3);
+    });
+    CHECK(scene.ops.logs.ToolErrors() == 0 && scene.ops.logs.ToolWarnings() == 0);
+}
+
+// 모든 weight 패치가 텍스처 에셋을 쓰면 아무것도 바꾸지 않는다: 패치 전체의 alpha도 그것들이
+// 읽는다.
+TEST(TerrainTools_TexturePatchKeepsTheSharedAlpha) {
+    GroundScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle placed = scene.Add(TextureCenter);
+    REQUIRE(!placed.IsNull());
+    scene.Change(placed, [&](TerrainTexturePatch& patch) noexcept {
+        Array<TerrainWeightPatch> list(TerrainAllocator());
+        for (const char* const name : {"Grass", "Rock"}) {
+            TerrainWeightPatch asset(TerrainAllocator());
+            asset.layerName = scene.Paint(name);
+            asset.source = TerrainPatchSourceKind::TextureAsset;
+            REQUIRE(list.TryPushBack(Move(asset)));
+        }
+
+        TerrainPatchAlphaSettings alpha(TerrainAllocator());
+        alpha.source = TerrainPatchAlphaSourceKind::SourceTextureChannel;
+        CHECK(patch.SetWeightPatches(list) && patch.SetWeightAlpha(alpha));
+    });
+    CHECK(PatchOpsIs(scene.TakeWeights(placed), TerrainTexturePatchRefusal::None));
+    CHECK(scene.ops.logs.ToolWarnings() == 2);
+    scene.Change(placed, [](TerrainTexturePatch& patch) noexcept {
+        CHECK(patch.WeightPatches().Size() == 2);
+        CHECK(patch.WeightAlpha().source == TerrainPatchAlphaSourceKind::SourceTextureChannel);
+    });
+}
+
+// 패치 높이가 heightmap 한 칸의 정수가 아니어도 땅이 그대로다. 소수부가 0.5거나 그 바로 옆이거나
+// scale이 음수여도 같다.
+TEST(TerrainTools_TexturePatchTakesHeightsBetweenSteps) {
+    GroundScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle placed = scene.Add(TextureCenter);
+    REQUIRE(!placed.IsNull());
+    const double step = scene.patches.frame.scale.z / TerrainHeightCodec::InverseHeightScale;
+    for (const double steps : {10.25, 10.5, 10.4999999999, 3232.499, -0.5}) {
+        for (const double scale : {1.0, 0.5, -1.0}) {
+            scene.Change(placed, [&](TerrainTexturePatch& patch) noexcept {
+                Transform place = patch.RelativeTransform();
+                place.translation.z = steps * step;
+                place.scale.z = scale;
+                CHECK(patch.SetRelativeTransform(place));
+            });
+            CHECK(PatchOpsIs(scene.TakeHeight(placed), TerrainTexturePatchRefusal::None));
+            scene.Merge();
+            CHECK(OpsSameHeights(scene.base, scene.merged));
+        }
+    }
+
+    CHECK(scene.ops.logs.ToolErrors() == 0 && scene.ops.logs.ToolWarnings() == 0);
+}
+
+// 담을 수 있는 크기보다 많은 texel이 필요하면 줄이고 알린다. 거절한 것은 알리지 않는다.
+TEST(TerrainTools_TexturePatchLimitsTheResolution) {
+    GroundScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle placed = scene.Add(TextureCenter);
+    REQUIRE(!placed.IsNull());
+    const double quad = scene.patches.frame.scale.x;
+    scene.Change(placed, [&](TerrainTexturePatch& patch) noexcept {
+        CHECK(patch.SetUnscaledCoverage(Vec2d(20.0 * quad, 0.01 * quad)));
+        CHECK(patch.SetResolutionMultiplier(250.0f));
+        CHECK(patch.SetHeightSource(TerrainPatchSourceKind::TextureAsset));
+    });
+    CHECK(PatchOpsIs(scene.TakeHeight(placed), TerrainTexturePatchRefusal::TextureAsset));
+    CHECK(scene.ops.logs.ToolWarnings() == 0);
+    scene.Change(placed, [](TerrainTexturePatch& patch) noexcept {
+        CHECK(patch.SetHeightSource(TerrainPatchSourceKind::None));
+    });
+    CHECK(PatchOpsIs(scene.TakeHeight(placed), TerrainTexturePatchRefusal::None));
+    CHECK(scene.ops.logs.ToolWarnings() == 1);
+    scene.Change(placed, [](TerrainTexturePatch& patch) noexcept {
+        const auto data = patch.FindData(patch.HeightData());
+        REQUIRE(data);
+        // 0.01칸은 2.5칸으로 나뉘어 올림한 3에 1을 더한다.
+        CHECK(data->Size() == IntVec2(TerrainPatchData::MaxSize, 4));
+    });
 }
 
 // 지형 밖에 놓인 자리는 가장 가까운 변의 높이를 담고 알린다. 지형의 변에 딱 맞으면 알리지 않는다.

@@ -211,7 +211,7 @@ Result<TerrainPatchBase> ReadTerrainPatchBase(World& world, const Guid& terrainG
         }
 
         if (const ErrorCode merged =
-                merge.MergeWeights(TerrainEditLayerMergeOutput::Final, paintLayers);
+                merge.MergeWeights(TerrainEditLayerMergeOutput::Unfinished, paintLayers);
             merged != ErrorCode::None) {
             return BaseResult::Failure(merged);
         }

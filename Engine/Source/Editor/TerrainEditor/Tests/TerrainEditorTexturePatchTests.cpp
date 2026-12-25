@@ -6,8 +6,10 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
+#include <Terrain/Patches/TerrainPatchData.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorPatchImages.h>
+#include <TerrainTools/Patch/TerrainTexturePatchOps.h>
 #include <TerrainTools/World/TerrainTargetLayerOps.h>
 #include <TestSupport/Test.h>
 
@@ -503,6 +505,154 @@ TEST(TerrainEditor_TexturePatchEncodingUndo) {
         REQUIRE(history.Redo());
         CHECK(isAfter());
     }
+}
+
+// 사람이 소스를 Internal로 고르거나 땅을 담거나 칸에 맞춘 것은 undo 한 번으로 돌아가고 redo가 다시
+// 한다. 데이터는 필드를 따라온다.
+TEST(TerrainEditor_TexturePatchDataUndo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    TexturePatchLevel scene(env);
+    REQUIRE(scene.Start(env, 204));
+    World& world = scene.setup.GetWorld();
+    editor::TransactionHistory& history = scene.setup.History();
+    OpsPaintTable paintLayers;
+
+    struct State {
+        bool operator==(const State&) const noexcept = default;
+
+        TerrainPatchSourceKind source = TerrainPatchSourceKind::None;
+        AssetId texture;
+        Guid data;
+        bool hasData = false;
+        usize weightCount = 0;
+        Vec2d coverage;
+        Vec3d location;
+        int32 height = 0;
+    };
+
+    const auto read = [&]() noexcept {
+        scene.setup.services.Tick();
+        CHECK(!scene.setup.HasMerge());
+        State state;
+        state.height = scene.Height();
+        CHECK(
+            world.With<TerrainTexturePatch>(scene.patch, [&](TerrainTexturePatch& patch) noexcept {
+                state.source = patch.HeightSource();
+                state.texture = patch.HeightTexture().asset;
+                state.data = patch.HeightData();
+                state.hasData = static_cast<bool>(patch.FindData(patch.HeightData()));
+                state.weightCount = patch.WeightPatches().Size();
+                state.coverage = patch.UnscaledCoverage();
+                state.location = patch.WorldLocation();
+                for (const TerrainWeightPatch& weight : patch.WeightPatches()) {
+                    CHECK(patch.FindData(weight.data));
+                }
+            }));
+        return state;
+    };
+    // edit을 Transaction 하나로 하고 뒤의 상태를 last에 둔다.
+    State last;
+    const auto change = [&](auto&& edit) noexcept {
+        const State before = read();
+        {
+            editor::TransactionScope scope(history, "Edit Patch Data");
+            edit();
+        }
+
+        last = read();
+        CHECK(!(before == last));
+        for (uint32 round = 0; round < 2; ++round) {
+            REQUIRE(history.Undo());
+            CHECK(read() == before);
+            REQUIRE(history.Redo());
+            CHECK(read() == last);
+        }
+    };
+    const auto choose = [&](TerrainPatchSourceKind source) noexcept {
+        SystemAllocator allocator;
+        FieldValue value(allocator);
+        value.kind = ValueKind::Enum;
+        value.type = GeneratedType<TerrainPatchSourceKind>::Id();
+        value.signedInteger = static_cast<int64>(source);
+        CHECK(terrain_group::GroupEditField(world, ObjectTypeIdOf<TerrainTexturePatch>(),
+                                            scene.patch, "heightSource", value));
+    };
+    change([&]() noexcept { choose(TerrainPatchSourceKind::Internal); });
+    CHECK(last.hasData && last.texture.IsNull() && scene.HasHeight(204));
+    change([&]() noexcept { choose(TerrainPatchSourceKind::None); });
+    CHECK(last.data == Guid{} && !scene.HasHeight(204));
+    const int32 groundHeight = last.height;
+
+    change([&]() noexcept {
+        CHECK(world.With<TerrainTexturePatch>(scene.patch, [](TerrainTexturePatch& patch) noexcept {
+            Transform place = patch.RelativeTransform();
+            place.translation.x += 30.0;
+            CHECK(patch.SetRelativeTransform(place));
+            CHECK(patch.SetUnscaledCoverage(patch.UnscaledCoverage() + Vec2d(20.0, 20.0)));
+        }));
+        const auto done = TerrainTexturePatchOps::SnapToTerrain(world, scene.patch);
+        CHECK(done && done.Value() == TerrainTexturePatchRefusal::None);
+    });
+    change([&]() noexcept {
+        const auto done =
+            TerrainTexturePatchOps::ReinitializeHeight(world, scene.patch, paintLayers);
+        CHECK(done && done.Value() == TerrainTexturePatchRefusal::None);
+    });
+    CHECK(last.hasData && last.height == groundHeight);
+    change([&]() noexcept {
+        const auto done =
+            TerrainTexturePatchOps::ReinitializeWeights(world, scene.patch, paintLayers);
+        CHECK(done && done.Value() == TerrainTexturePatchRefusal::None);
+    });
+    CHECK(last.weightCount == 2);
+}
+
+// 저장한 레벨을 다시 열면 내부 데이터가 그대로고 다시 병합할 것이 없다.
+TEST(TerrainEditor_TexturePatchDataReopen) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    TexturePatchLevel scene(env);
+    REQUIRE(scene.Start(env, 204));
+    Guid data;
+    {
+        auto unrecorded = scene.setup.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        CHECK(scene.setup.GetWorld().With<TerrainTexturePatch>(
+            scene.patch, [&](TerrainTexturePatch& patch) noexcept {
+                CHECK(patch.SetHeightSource(TerrainPatchSourceKind::Internal));
+                data = patch.HeightData();
+            }));
+    }
+
+    scene.setup.services.Tick();
+    CHECK(data != Guid{} && scene.HasHeight(204));
+    REQUIRE(scene.setup.level.SaveSettled());
+    REQUIRE(scene.setup.level.levels->Close() && scene.setup.OpenLevel());
+    scene.setup.services.Tick();
+    CHECK(!scene.setup.HasMerge() && !scene.setup.LevelDirty());
+
+    World& world = scene.setup.GetWorld();
+    usize found = 0;
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        Array<ObjectHandle> components(TerrainAllocator());
+        CHECK(world.With<Actor>(actor, [&](Actor& value) noexcept {
+            CHECK(components.TryAppend(value.Components()));
+        }));
+        for (const ObjectHandle component : components) {
+            (void)world.With<TerrainTexturePatch>(
+                component, [&](TerrainTexturePatch& patch) noexcept {
+                    ++found;
+                    CHECK(patch.HeightSource() == TerrainPatchSourceKind::Internal);
+                    CHECK(patch.HeightData() == data);
+                    const auto held = patch.FindData(data);
+                    REQUIRE(held);
+                    CHECK(held->Size() == PatchLevelSize && held->Heights().Size() == 4);
+                });
+        }
+    });
+    CHECK(found == 1);
+    CHECK(scene.setup.EditorErrors() == 0);
 }
 
 } // namespace rocks::test::terrain_editor::texture_patch_tests_file

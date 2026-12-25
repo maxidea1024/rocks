@@ -137,11 +137,14 @@ ErrorCode TerrainEditLayerMerge::MergeWeights(TerrainEditLayerMergeOutput output
         }
     }
 
-    auto merged = output == TerrainEditLayerMergeOutput::Final
-                      ? TerrainMerge::MergeWeights(blends_.View(), weightLayers_.View(),
-                                                   vertexCount_, weights_.View())
-                      : TerrainMerge::MergeIntermediateWeights(blends_.View(), weightLayers_.View(),
-                                                               vertexCount_, weights_.View());
+    auto* merge = &TerrainMerge::MergeWeights;
+    if (output == TerrainEditLayerMergeOutput::Intermediate) {
+        merge = &TerrainMerge::MergeIntermediateWeights;
+    } else if (output == TerrainEditLayerMergeOutput::Unfinished) {
+        merge = &TerrainMerge::MergeUnfinishedWeights;
+    }
+
+    auto merged = merge(blends_.View(), weightLayers_.View(), vertexCount_, weights_.View());
     return merged ? ErrorCode::None : merged.Error();
 }
 

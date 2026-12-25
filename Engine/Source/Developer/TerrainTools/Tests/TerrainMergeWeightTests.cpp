@@ -819,6 +819,13 @@ TEST(TerrainTools_IntermediateWeightsMatchReference) {
     CHECK(out[0] == 204);
     CHECK(out[1] == 51);
     CHECK(out[2] == 32);
+    // 정규화하지 않은 값도 반올림이다(5.3절, 15.9절).
+    REQUIRE(TerrainMerge::MergeUnfinishedWeights(Span<const TerrainPaintLayerBlend>(blends),
+                                                 Span<const TerrainWeightMergeLayer>(layers), 1,
+                                                 Span<uint8>(out)));
+    CHECK(out[0] == 63);
+    CHECK(out[1] == 16);
+    CHECK(out[2] == 32);
 }
 
 TEST(TerrainTools_WeightsRejectInvalidArguments) {

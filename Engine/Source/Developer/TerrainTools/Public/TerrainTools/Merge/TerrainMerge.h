@@ -85,6 +85,18 @@ struct ROCKS_TERRAINTOOLS_API TerrainMerge {
                                                  Span<const TerrainWeightMergeLayer> editLayers,
                                                  usize vertexCount, Span<uint8> output) noexcept;
 
+    // MergeWeights에서 마지막 단계인 FinalWeightBlending 정규화만 뺀 값이다(15.9절): editLayers
+    // 뒤에 edit layer가 더 섞일 때 그것들이 받는 앞 값이다. 이 값을 AlphaBlend, alpha 1로 넣은 edit
+    // layer는 editLayers를 대신한다(8 bit 반올림만큼 다르다). 정규화한 값을 넣으면 위에서 더 섞은
+    // 뒤의 비가 달라진다. 입력·출력 배치·검사·오류·작업 공간은 MergeWeights와 같다.
+    //
+    // 사용 예(패치에 땅을 담기):
+    //   auto merged = TerrainMerge::MergeUnfinishedWeights(blends.View(), below.View(),
+    //                                                      vertexCount, output.View());
+    static Result<void> MergeUnfinishedWeights(Span<const TerrainPaintLayerBlend> paintLayers,
+                                               Span<const TerrainWeightMergeLayer> editLayers,
+                                               usize vertexCount, Span<uint8> output) noexcept;
+
     // 정점 하나의 법선을 구한다(UE GenerateNormalsPS — LandscapeEditLayersHeightmaps.usf:165–238):
     // 둘레 여섯 삼각형(N0–N5) 가운데 세 표본이 모두 있는 것의 단위 법선을 N0부터 더해 정규화한다.
     // 위치는 지형 전체 정점 좌표의 texel 중심 X·Y((originX + x + 0.5) · scaleX, …)와

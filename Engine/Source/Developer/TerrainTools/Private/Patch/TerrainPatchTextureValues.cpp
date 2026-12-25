@@ -3,6 +3,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainPatchHeightRounding.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <TerrainTools/Patch/TerrainPatchHeightTexture.h>
@@ -17,9 +19,8 @@ constexpr double PatchTextureFullWeight = 255.0;
 } // namespace
 
 uint16 TerrainPatchHeightTexture::HeightAt(int32 x, int32 y) const noexcept {
-    const double height = scale * (layer.value.At(x, y) - zero) + offset;
-    return TerrainHeightCodec::FromLocalHeight(
-        static_cast<float>(height * TerrainHeightCodec::HeightScale));
+    return TerrainPatchHeightRounding::Merged(TerrainHeightCodec::MidValue +
+                                              scale * (layer.value.At(x, y) - zero) + offset);
 }
 
 uint8 TerrainPatchWeightTexture::WeightAt(int32 x, int32 y) const noexcept {

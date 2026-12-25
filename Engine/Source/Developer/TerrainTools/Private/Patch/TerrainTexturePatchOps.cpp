@@ -10,6 +10,7 @@
 #include "../World/TerrainWorldNames.h"
 #include "TerrainPatchBase.h"
 #include "TerrainPatchEditItems.h"
+#include "TerrainPatchHeightRounding.h"
 #include "TerrainTexturePatchPlacement.h"
 
 #include <Base/Guid.h>
@@ -63,8 +64,9 @@ struct PatchOpsTerrain {
 struct PatchOpsTarget {
     TerrainPatch place;
     TerrainPatchUvMapping uv;
-    // 담을 해상도다. 자르기 전이다.
+    // 담을 해상도와 자르기 전의 해상도다.
     IntVec2 size;
+    IntVec2 wantedSize;
     // heightmap 값 = 32768 + scale · (저장 값 − 32768) + offset.
     double scale = 1.0;
     double offset = 0.0;
@@ -77,7 +79,7 @@ struct PatchOpsTarget {
 struct PatchOpsPaintLayer {
     Name name;
     AssetId layerInfo;
-    // 지형의 목록에 없는 구멍이다. 구멍이 있을 때만 담는다.
+    // 지형의 목록에도 패치에도 없는 구멍이다. 구멍이 있을 때만 담는다.
     bool isOptional = false;
     // 담은 값이다. 담지 않으면 null이다.
     SharedPtr<const TerrainPatchData> data;
@@ -182,17 +184,9 @@ Result<void> PatchOpsReadTarget(World& world, ObjectHandle patch, const PatchOps
                 return Result<void>::Failure(!placed ? placed.Error() : offset.Error());
             }
 
-            const IntVec2 wanted = value.InitialResolution(&terrain.frame);
-            out.size = IntVec2(math::Clamp(wanted.x, 1, TerrainPatchData::MaxSize),
-                               math::Clamp(wanted.y, 1, TerrainPatchData::MaxSize));
-            if (out.size != wanted) {
-                Log::Warning(
-                    LogTerrainTools,
-                    "Terrain patch data is limited to {Width} x {Height} texels: {WantedX} "
-                    "x {WantedY} were wanted",
-                    out.size.x, out.size.y, wanted.x, wanted.y);
-            }
-
+            out.wantedSize = value.InitialResolution(&terrain.frame);
+            out.size = IntVec2(math::Clamp(out.wantedSize.x, 1, TerrainPatchData::MaxSize),
+                               math::Clamp(out.wantedSize.y, 1, TerrainPatchData::MaxSize));
             out.hasSize = placed.Value().IsUsable();
             out.uv = placed.Value().Shape(out.size).uv;
             out.offset = offset.Value();
@@ -241,7 +235,17 @@ Result<TerrainTexturePatchRefusal> PatchOpsPrepare(World& world, ObjectHandle pa
                                       : TerrainTexturePatchRefusal::ZeroSize);
 }
 
-void PatchOpsReportOutside(World& world, ObjectHandle patch, usize count) noexcept {
+// 담은 뒤에 줄인 해상도와 지형 밖의 texel 수를 알린다.
+void PatchOpsReportTaken(World& world, ObjectHandle patch, const PatchOpsTarget& target,
+                         usize count) noexcept {
+    if (target.size != target.wantedSize) {
+        Log::Warning(LogTerrainTools,
+                     "The data of terrain patch '{Patch}' is limited to {Width} x {Height} texels: "
+                     "{WantedX} x {WantedY} were wanted",
+                     TerrainWorldObjectName(world, patch).View(), target.size.x, target.size.y,
+                     target.wantedSize.x, target.wantedSize.y);
+    }
+
     if (count > 0) {
         Log::Warning(LogTerrainTools,
                      "{Count} texels of terrain patch '{Patch}' lie outside the terrain and take "
@@ -298,26 +302,37 @@ Result<SharedPtr<const TerrainPatchData>> PatchOpsStoreHeights(const PatchOpsTar
     }
 
     clippedCount = 0;
-    constexpr double Largest = TerrainHeightCodec::MaxValue;
     for (usize texel = 0; texel < heights.Size(); ++texel) {
         const double value =
             TerrainHeightCodec::MidValue +
             (static_cast<double>(heights[texel]) - TerrainHeightCodec::MidValue - target.offset) /
                 target.scale;
-        // 섞을 때 0.5를 올리므로 여기서는 내린다. 그래야 정수 높이가 그대로 돌아온다.
-        const double rounded = math::Ceil(value - 0.5);
-        const double kept = math::Clamp(rounded, 0.0, Largest);
-        clippedCount += rounded == kept ? 0 : 1;
-        stored[texel] = static_cast<uint16>(kept);
+        const double rounded = TerrainPatchHeightRounding::Stored(value, target.scale);
+        stored[texel] = TerrainPatchHeightRounding::Clip(rounded);
+        clippedCount += rounded == static_cast<double>(stored[texel]) ? 0 : 1;
     }
 
     return TerrainPatchData::MakeHeights(target.size, Move(stored));
 }
 
 // 지형의 칠 layer 가운데 정의 에셋이 있는 것과 구멍이다.
-Result<Array<PatchOpsPaintLayer>> PatchOpsListLayers(World& world,
+Result<Array<PatchOpsPaintLayer>> PatchOpsListLayers(World& world, ObjectHandle patch,
                                                      const Guid& terrainGuid) noexcept {
     using ListResult = Result<Array<PatchOpsPaintLayer>>;
+    // 이미 구멍을 뚫는 패치면 구멍이 없는 것도 담아야 옛 구멍이 남지 않는다.
+    auto editsHole =
+        world.With<TerrainTexturePatch>(patch, [](TerrainTexturePatch& value) noexcept {
+            bool edits = false;
+            for (const TerrainWeightPatch& weight : value.WeightPatches()) {
+                edits = edits || weight.editVisibility;
+            }
+
+            return edits;
+        });
+    if (!editsHole) {
+        return ListResult::Failure(editsHole.Error());
+    }
+
     auto* const subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
     const TerrainInfo* const info =
         subsystem != nullptr ? subsystem->FindInfo(terrainGuid) : nullptr;
@@ -345,7 +360,7 @@ Result<Array<PatchOpsPaintLayer>> PatchOpsListLayers(World& world,
     if (!hasHole) {
         PatchOpsPaintLayer hole;
         hole.layerInfo = EngineTerrainHoleLayerId;
-        hole.isOptional = true;
+        hole.isOptional = !editsHole.Value();
         if (auto added = layers.TryPushBack(Move(hole)); !added) {
             return ListResult::Failure(added.Error());
         }
@@ -401,10 +416,13 @@ void PatchOpsRewrite(const Guid& data, TerrainPatchBlendMode shared,
 }
 
 // layers의 데이터를 넣은 weight 패치 목록을 만든다. 텍스처 에셋을 쓰는 것은 두고 알린다.
-Result<Array<TerrainWeightPatch>>
-PatchOpsMakeWeightPatches(World& world, const TerrainTexturePatch& patch,
-                          Span<const PatchOpsPaintLayer> layers) noexcept {
+// isAnyTaken은 하나라도 데이터를 넣었는지다.
+Result<Array<TerrainWeightPatch>> PatchOpsMakeWeightPatches(World& world,
+                                                            const TerrainTexturePatch& patch,
+                                                            Span<const PatchOpsPaintLayer> layers,
+                                                            bool& isAnyTaken) noexcept {
     using ListResult = Result<Array<TerrainWeightPatch>>;
+    isAnyTaken = false;
     Array<TerrainWeightPatch> list(TerrainAllocator());
     for (const TerrainWeightPatch& weight : patch.WeightPatches()) {
         TerrainWeightPatch copy(TerrainAllocator());
@@ -430,6 +448,7 @@ PatchOpsMakeWeightPatches(World& world, const TerrainTexturePatch& patch,
 
             isListed = true;
             if (weight.source != TerrainPatchSourceKind::TextureAsset) {
+                isAnyTaken = true;
                 PatchOpsRewrite(layer.data->Id(), patch.WeightBlendMode(), weight);
                 continue;
             }
@@ -445,6 +464,7 @@ PatchOpsMakeWeightPatches(World& world, const TerrainTexturePatch& patch,
             continue;
         }
 
+        isAnyTaken = true;
         TerrainWeightPatch made(TerrainAllocator());
         made.layerName = layer.name;
         made.editVisibility = layer.layerInfo == EngineTerrainHoleLayerId;
@@ -534,7 +554,7 @@ TerrainTexturePatchOps::ReinitializeHeight(World& world, ObjectHandle patch,
         return PatchOpsFail(world, patch, Operation, edited.Error());
     }
 
-    PatchOpsReportOutside(world, patch, base.Value().outsideCount);
+    PatchOpsReportTaken(world, patch, target, base.Value().outsideCount);
     if (clippedCount > 0) {
         Log::Warning(LogTerrainTools,
                      "{Count} heights of terrain patch '{Patch}' do not fit the height range "
@@ -560,7 +580,7 @@ TerrainTexturePatchOps::ReinitializeWeights(World& world, ObjectHandle patch,
         return refusal;
     }
 
-    auto layers = PatchOpsListLayers(world, terrain.terrainGuid);
+    auto layers = PatchOpsListLayers(world, patch, terrain.terrainGuid);
     if (!layers) {
         return PatchOpsFail(world, patch, Operation, layers.Error());
     }
@@ -596,9 +616,15 @@ TerrainTexturePatchOps::ReinitializeWeights(World& world, ObjectHandle patch,
             }
         }
 
-        auto list = PatchOpsMakeWeightPatches(world, value, layers.Value().View());
+        bool isAnyTaken = false;
+        auto list = PatchOpsMakeWeightPatches(world, value, layers.Value().View(), isAnyTaken);
         if (!list) {
             return Result<void>::Failure(list.Error());
+        }
+
+        // 모두 텍스처 에셋을 쓰면 그것들이 읽는 패치 전체의 alpha도 그대로 둔다.
+        if (!isAnyTaken) {
+            return Result<void>::Success();
         }
 
         TerrainPatchAlphaSettings alpha(TerrainAllocator());
@@ -611,7 +637,7 @@ TerrainTexturePatchOps::ReinitializeWeights(World& world, ObjectHandle patch,
         return PatchOpsFail(world, patch, Operation, edited.Error());
     }
 
-    PatchOpsReportOutside(world, patch, base.Value().outsideCount);
+    PatchOpsReportTaken(world, patch, target, base.Value().outsideCount);
     return PatchOpsRefuse(TerrainTexturePatchRefusal::None);
 }
 

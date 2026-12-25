@@ -280,14 +280,12 @@ bool TerrainTexturePatch::IsUsableData(const TerrainPatchAlphaSettings& alpha) c
 }
 
 bool TerrainTexturePatch::IsUsableData(const TerrainWeightPatch& patch) const noexcept {
-    if (patch.source == TerrainPatchSourceKind::Internal) {
-        const auto data = data_.Find(patch.data);
-        if (!data || data->HoldsHeights()) {
-            return false;
-        }
+    if (patch.source != TerrainPatchSourceKind::Internal) {
+        return true;
     }
 
-    return IsUsableData(patch.alpha);
+    const auto data = data_.Find(patch.data);
+    return data && !data->HoldsHeights();
 }
 
 Result<void> TerrainTexturePatch::CollectEditCompanions(EditCompanions& out) const noexcept {
@@ -388,7 +386,7 @@ bool TerrainTexturePatch::IsUsableData(const TerrainPatchAlphaSettings& alpha) c
 }
 
 bool TerrainTexturePatch::IsUsableData(const TerrainWeightPatch& patch) const noexcept {
-    return patch.source != TerrainPatchSourceKind::Internal && IsUsableData(patch.alpha);
+    return patch.source != TerrainPatchSourceKind::Internal;
 }
 
 Result<void> TerrainTexturePatch::SetHeightSource(TerrainPatchSourceKind source) noexcept {
