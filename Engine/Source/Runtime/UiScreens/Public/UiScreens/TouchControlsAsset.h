@@ -29,9 +29,9 @@ public:
     explicit TouchControlsAsset(Allocator& allocator) noexcept : controls(allocator) {
     }
 
-    // 컨트롤을 동작에 넣을 값으로 바꾼다(원소 순서 그대로). out은 새 내용으로 바뀐다. 빈 키는 기본
-    // 스틱으로 채우고, 읽지 못하거나 보낼 수 없는 키는 None이다(Diagnose가 알린다). 오류: 할당
-    // 실패면 OutOfMemory이고 out은 그대로다.
+    // 컨트롤을 동작에 넣을 값으로 바꾼다(원소 순서 그대로). out은 새 내용으로 바뀐다. 스틱의 빈
+    // 키는 기본 스틱으로 채우고, 버튼의 빈 키와 읽지 못하거나 보낼 수 없는 키는 None이다(Diagnose가
+    // 알린다). 0인 inputScale은 1이다. 오류: 할당 실패면 OutOfMemory이고 out은 그대로다.
     Result<void> BuildControls(Array<VirtualJoystickControl>& out) const noexcept;
 
     VirtualJoystickSettings JoystickSettings() const noexcept;
@@ -39,7 +39,9 @@ public:
     // 에셋의 문제를 out 끝에 더한다. 오류: 할당 실패(그때까지 더한 것은 남는다).
     Result<void> Diagnose(Array<TouchControlsDiagnostic>& out) const noexcept;
 
-    ROCKS_PROPERTY(Edit, Category = "Touch Controls")
+    ROCKS_PROPERTY(Edit, Category = "Touch Controls",
+                   Help = "Sticks and buttons in drawing order. Earlier controls take a touch "
+                          "first.")
     StructRefArray<TouchControl> controls;
     ROCKS_PROPERTY(Edit, Category = "Touch Controls", Min = 0, Max = 1,
                    Help = "Opacity of all controls while any control is in use.")

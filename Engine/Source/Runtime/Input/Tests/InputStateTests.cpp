@@ -190,7 +190,6 @@ TEST(Input_RepeatDownForReleasedKeyCountsAsPress) {
     CHECK(state.WasReleased(Key::W));
 }
 
-// 원시 축은 dead zone 전 값이다. 비유한 값은 0, 연결 해제·범위 밖 패드·축은 0이다.
 // 화면 터치 조작의 패드 값(TouchInput 5.3절 TD20)은 실제 패드 상태에 겹친다: 버튼은 합집합이고
 // 고른 축만 대신한다. 어느 쪽이 먼저 놓아도 다른 쪽이 누르는 동안은 눌림이 이어진다.
 TEST(Input_VirtualGamepadOverlaysDevice) {
@@ -271,11 +270,22 @@ TEST(Input_VirtualGamepadWithoutDevice) {
     state.BeginFrame(Span<const InputEvent>(), true);
     CHECK(state.WasReleased(Alone, GamepadButton::South));
 
+    // 같은 묶음에서 포커스를 잃은 뒤에 온 화면 조작은 새 누름이다.
+    Frame(state, {InputEvent::VirtualGamepad(Alone, overlay, 0)});
+    Frame(state, {InputEvent::FocusLost(), InputEvent::VirtualGamepad(Alone, overlay, 0)});
+    CHECK(state.IsDown(Alone, GamepadButton::South) &&
+          state.WasReleased(Alone, GamepadButton::South));
+    // 사건을 잃은 묶음은 남은 사건을 먼저 넣고 마지막에 모두 놓는다.
+    const InputEvent late[] = {InputEvent::VirtualGamepad(Alone, overlay, 0)};
+    state.BeginFrame(Span<const InputEvent>(late, 1), true);
+    CHECK(!state.IsDown(Alone, GamepadButton::South) && !state.IsGamepadConnected(Alone));
+
     // 범위 밖 번호는 무시한다.
     Frame(state, {InputEvent::VirtualGamepad(MaxGamepads, overlay, 0)});
     CHECK(!state.IsGamepadConnected(MaxGamepads));
 }
 
+// 원시 축은 dead zone 전 값이다. 비유한 값은 0, 연결 해제·범위 밖 패드·축은 0이다.
 TEST(Input_GamepadRawAxesBeforeDeadZone) {
     InputState state;
     const float zero = 0.0f;

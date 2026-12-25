@@ -49,8 +49,9 @@ struct TouchControl {
     Vec2 interactionSize;
     ROCKS_PROPERTY(Edit, Category = "Control", Help = "Scale of the value sent by the control.")
     Vec2 inputScale{1.0f, 1.0f};
-    // 키는 InputActions 바인딩처럼 저장 이름이다(input::InputKeyName — "Gamepad_LeftX"). 비었으면
-    // 첫 컨트롤은 왼쪽 스틱, 나머지는 오른쪽 스틱이다.
+    // 키는 InputActions 바인딩처럼 저장 이름이다(input::InputKeyName — "Gamepad_LeftX"). 스틱이
+    // 비었으면 첫 컨트롤은 왼쪽 스틱, 나머지는 오른쪽 스틱이다. 버튼은 비우면 아무것도 보내지
+    // 않는다.
     ROCKS_PROPERTY(Edit, Category = "Control",
                    Help = "Key sent by the control. For sticks, this is the horizontal axis.")
     String mainKey;

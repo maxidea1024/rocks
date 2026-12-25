@@ -514,7 +514,7 @@ void InputState::ReleaseAll() noexcept {
         }
     }
 
-    // 실제 패드는 폴링이 다시 알리지만, 화면 조작은 손가락이 취소됐으므로 여기서 놓는다.
+    // 실제 패드는 상태가 바뀌면 폴링이 알린다. 화면 조작은 손가락이 취소됐으므로 여기서 놓는다.
     for (Gamepad& gamepad : gamepads_) {
         if (gamepad.overlay.connected) {
             gamepad.overlay = GamepadSnapshot{};

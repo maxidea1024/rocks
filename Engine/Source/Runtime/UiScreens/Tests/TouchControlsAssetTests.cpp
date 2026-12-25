@@ -137,6 +137,14 @@ TEST(UiScreens_TouchControlsBuildControls) {
     CHECK(built[4].mainKey == InputKey{});
     CHECK(built[4].altKey == InputKey::FromGamepadAxis(GamepadAxisKey::RightTrigger));
 
+    // 0인 배율은 1이다. 한 축만 0이면 그대로다. 키 없는 버튼은 아무것도 보내지 않는다.
+    scene.Asset().controls[0].inputScale = Vec2{};
+    scene.Asset().controls[1].inputScale = Vec2{0.0f, 2.0f};
+    REQUIRE(scene.Asset().controls[2].mainKey.TryAssign(""));
+    REQUIRE(scene.Asset().BuildControls(built));
+    CHECK(built[0].inputScale == Vec2(1.0f, 1.0f) && built[1].inputScale == Vec2(0.0f, 2.0f));
+    CHECK(built[2].treatAsButton && built[2].mainKey == InputKey{});
+
     // 할당 실패면 out이 그대로다.
     test::NFailAllocator failing(scene.allocator);
     Array<VirtualJoystickControl> kept(failing);
@@ -148,7 +156,7 @@ TEST(UiScreens_TouchControlsBuildControls) {
 }
 
 // 진단: 모르는 이름, 보낼 수 없는 종류(마우스·터치·제스처·2D 스틱), 버튼의 altKey, 닿을 수 없는
-// 컨트롤, 값이 늘 0인 스틱. 올바른 컨트롤은 진단이 없다.
+// 컨트롤, 값이 늘 0인 스틱, 키 없는 버튼. 올바른 컨트롤은 진단이 없다.
 TEST(UiScreens_TouchControlsDiagnose) {
     TouchControlsScene scene;
     ObjectAccessScope scope(scene.access);
@@ -171,6 +179,9 @@ TEST(UiScreens_TouchControlsDiagnose) {
     REQUIRE(empty != nullptr);
     empty->visualSize = Vec2{100.0f, 0.0f};
     empty->interactionSize = Vec2{0.0f, 100.0f};
+    TouchControl* unnamed = scene.Add("", "");
+    REQUIRE(unnamed != nullptr);
+    unnamed->treatAsButton = true;
     REQUIRE(scene.Asset().Diagnose(found));
     using Kind = TouchControlsDiagnosticKind;
     CHECK(TouchControlsHas(found, Kind::UnknownKey, 2, false));
@@ -182,7 +193,8 @@ TEST(UiScreens_TouchControlsDiagnose) {
     CHECK(TouchControlsHas(found, Kind::UnusedAltKey, 5, true));
     CHECK(TouchControlsHas(found, Kind::NoInteractionArea, 6, false));
     CHECK(TouchControlsHas(found, Kind::NoStickRange, 6, false));
-    CHECK(found.Size() == 9);
+    CHECK(TouchControlsHas(found, Kind::ButtonWithoutKey, 7, false));
+    CHECK(found.Size() == 10);
 }
 
 } // namespace rocks::ui

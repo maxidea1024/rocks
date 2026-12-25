@@ -383,9 +383,10 @@ public:
             if (pad.generation != seenGenerations[slot]) {
                 seenGenerations[slot] = pad.generation;
                 changed |= 1u << slot;
-                if (last[slot].connected && pad.state.connected) {
-                    (void)queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(slot),
-                                                                input::GamepadSnapshot{}));
+                // 큐가 가득 차 넣지 못한 변화는 기억하지 않는다. 다음 Poll이 다시 알린다.
+                if (last[slot].connected && pad.state.connected &&
+                    queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(slot),
+                                                          input::GamepadSnapshot{}))) {
                     last[slot] = input::GamepadSnapshot{};
                 }
             }
@@ -395,12 +396,15 @@ public:
             if (missed != 0) {
                 input::GamepadSnapshot pressed = pad.state;
                 pressed.buttons |= missed;
-                (void)queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(slot), pressed));
-                last[slot] = pressed;
+                if (queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(slot), pressed))) {
+                    last[slot] = pressed;
+                } else {
+                    pad.latched = missed;
+                }
             }
 
-            if (!Same(pad.state, last[slot])) {
-                (void)queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(slot), pad.state));
+            if (!Same(pad.state, last[slot]) &&
+                queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(slot), pad.state))) {
                 last[slot] = pad.state;
             }
         }

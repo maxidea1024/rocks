@@ -12,6 +12,8 @@ enum class TouchControlsDiagnosticKind : uint8 {
     UnsupportedKey,
     // 버튼에 쓴 altKey(쓰이지 않는다).
     UnusedAltKey,
+    // mainKey가 빈 버튼(아무것도 보내지 않는다).
+    ButtonWithoutKey,
     // 상호작용 크기가 0이라 닿을 수 없는 컨트롤.
     NoInteractionArea,
     // 배경 크기가 0이라 값이 늘 0인 스틱.

@@ -16,11 +16,24 @@ struct VirtualJoystickOutput {
     uint32 virtualAxes = 0;
     // 누르고 있는 키보드 키의 비트 집합이다(input::Key 순서).
     uint64 keys[KeyWords] = {};
+    // 지난 TakeOutput 뒤에 놓였다가 다시 눌린 패드 버튼과 키다(지금 눌림에도 들어 있다). 받는 쪽이
+    // 놓음을 먼저 보내야 두 번째 누름이 사라지지 않는다.
+    uint32 repressedButtons = 0;
+    uint64 repressedKeys[KeyWords] = {};
 
     bool IsKeyDown(input::Key key) const noexcept {
+        return HasKey(keys, key);
+    }
+
+    bool IsKeyRepressed(input::Key key) const noexcept {
+        return HasKey(repressedKeys, key);
+    }
+
+    // key가 비트 집합에 있는지다. 범위 밖 키는 거짓이다.
+    static bool HasKey(const uint64 (&words)[KeyWords], input::Key key) noexcept {
         const uint32 code = static_cast<uint32>(key);
         return code < input::KeyCount &&
-               (keys[code / KeyWordBits] & (uint64{1} << (code % KeyWordBits))) != 0;
+               (words[code / KeyWordBits] & (uint64{1} << (code % KeyWordBits))) != 0;
     }
 };
 

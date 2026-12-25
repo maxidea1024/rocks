@@ -45,6 +45,12 @@ TouchControlKeyState TouchControlKey(const String& name, input::GamepadAxisKey f
     return TouchControlKeyState::Valid;
 }
 
+// 입력 배율이다. 0에 가까우면 안 정한 것으로 보고 1을 쓴다(UE UTouchInterface::Activate).
+Vec2 TouchControlScale(Vec2 scale) noexcept {
+    constexpr float MinScaleSquared = 1.0e-10f;
+    return scale.x * scale.x + scale.y * scale.y > MinScaleSquared ? scale : Vec2{1.0f, 1.0f};
+}
+
 // 빈 키의 기본값이다: 첫 컨트롤은 왼쪽 스틱, 나머지는 오른쪽 스틱(UE SVirtualJoystick::Tick).
 input::GamepadAxisKey TouchControlDefaultKey(usize control, bool vertical) noexcept {
     if (control == 0) {
@@ -97,9 +103,13 @@ Result<void> TouchControlsAsset::BuildControls(Array<VirtualJoystickControl>& ou
         control.visualSize = source.visualSize;
         control.thumbSize = source.thumbSize;
         control.interactionSize = source.interactionSize;
-        control.inputScale = source.inputScale;
-        (void)TouchControlKey(source.mainKey, TouchControlDefaultKey(index, false),
-                              control.mainKey);
+        control.inputScale = TouchControlScale(source.inputScale);
+        // 기본 키는 스틱의 것이다. 키 없는 버튼은 아무것도 보내지 않는다(Diagnose가 알린다).
+        if (!source.treatAsButton || !source.mainKey.IsEmpty()) {
+            (void)TouchControlKey(source.mainKey, TouchControlDefaultKey(index, false),
+                                  control.mainKey);
+        }
+
         if (!source.treatAsButton) {
             (void)TouchControlKey(source.altKey, TouchControlDefaultKey(index, true),
                                   control.altKey);
@@ -143,6 +153,14 @@ Result<void> TouchControlsAsset::Diagnose(Array<TouchControlsDiagnostic>& out) c
         } else if (!control.altKey.IsEmpty()) {
             if (auto reported =
                     TouchControlReport(out, TouchControlsDiagnosticKind::UnusedAltKey, index, true);
+                !reported) {
+                return reported;
+            }
+        }
+
+        if (control.treatAsButton && control.mainKey.IsEmpty()) {
+            if (auto reported = TouchControlReport(
+                    out, TouchControlsDiagnosticKind::ButtonWithoutKey, index, false);
                 !reported) {
                 return reported;
             }

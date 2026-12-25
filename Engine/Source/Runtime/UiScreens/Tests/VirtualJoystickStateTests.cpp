@@ -277,7 +277,7 @@ TEST(UiScreens_JoystickManyFingers) {
     CHECK(JoystickNear(JoystickAxis(joystick.TakeOutput(), input::GamepadAxis::LeftX), -0.5f));
     REQUIRE(joystick.TouchEnded(5));
     CHECK(JoystickNear(JoystickAxis(joystick.TakeOutput(), input::GamepadAxis::LeftX), 0.5f));
-    CHECK(!joystick.TouchBegan(input::MaxTouches, both));
+    CHECK(!joystick.TouchBegan(VirtualJoystickState::MouseFinger + 1, both));
 }
 
 // 시작 지연: 지연 동안 사건을 갖지 않고 아무것도 보내지 않는다. 지나면 처음 누른 자리에서 시작한다.
@@ -387,13 +387,220 @@ TEST(UiScreens_JoystickResizeKeepsTheValue) {
     REQUIRE(rig.joystick.TouchBegan(0, Vec2{200.0f, 300.0f}));
     REQUIRE(rig.joystick.TouchMoved(0, Vec2{225.0f, 300.0f}));
     rig.joystick.SetSize(JoystickScreen * 2.0f);
-    CHECK(JoystickNear(rig.joystick.Shape(0).thumbCenter, Vec2{450.0f, 600.0f}));
+    CHECK(JoystickNear(rig.joystick.Shape(0).thumbCenter, Vec2{225.0f, 300.0f}));
     CHECK(JoystickNear(JoystickAxis(rig.joystick.TakeOutput(), input::GamepadAxis::LeftX), 0.5f));
     rig.joystick.ReleaseAll();
     rig.joystick.SetSize(Vec2{-1.0f, 100.0f});
     CHECK(!rig.joystick.TouchBegan(0, Vec2{0.0f, 0.0f}));
     rig.joystick.SetSize(JoystickScreen);
     CHECK(rig.joystick.TouchBegan(0, Vec2{200.0f, 300.0f}));
+}
+
+// 눌러서 옮긴 중심은 크기가 바뀌어도 손가락에 맞는다. 다음 이동에 값이 튀지 않는다.
+TEST(UiScreens_JoystickResizeKeepsTheFinger) {
+    JoystickRig rig({LeftStick()}, VirtualJoystickSettings{});
+    REQUIRE(rig.ok);
+    VirtualJoystickState& joystick = rig.joystick;
+    REQUIRE(joystick.TouchBegan(0, Vec2{250.0f, 320.0f}));
+    REQUIRE(joystick.TouchMoved(0, Vec2{275.0f, 320.0f}));
+    joystick.SetSize(JoystickScreen * 2.0f);
+    CHECK(JoystickNear(joystick.Shape(0).backgroundCenter, Vec2{225.0f, 320.0f}));
+    CHECK(JoystickNear(joystick.Shape(0).touchCenter, Vec2{400.0f, 600.0f}));
+    CHECK(JoystickNear(JoystickAxis(joystick.TakeOutput(), input::GamepadAxis::LeftX), 0.5f));
+    REQUIRE(joystick.TouchMoved(0, Vec2{275.0f, 320.0f}));
+    CHECK(JoystickNear(JoystickAxis(joystick.TakeOutput(), input::GamepadAxis::LeftX), 0.5f));
+
+    // preventRecenter는 늘 제자리 중심이다.
+    VirtualJoystickSettings settings;
+    settings.preventRecenter = true;
+    JoystickRig still({LeftStick()}, settings);
+    REQUIRE(still.ok && still.joystick.TouchBegan(0, Vec2{225.0f, 300.0f}));
+    still.joystick.SetSize(JoystickScreen * 2.0f);
+    CHECK(JoystickNear(still.joystick.Shape(0).backgroundCenter, Vec2{400.0f, 600.0f}));
+
+    // 시작 지연 중에 바뀌면 새 크기에서 누른 자리로 시작한다.
+    settings.preventRecenter = false;
+    settings.activationDelayMs = 50.0f;
+    JoystickRig waiting({LeftStick()}, settings);
+    REQUIRE(waiting.ok);
+    CHECK(!waiting.joystick.TouchBegan(0, Vec2{250.0f, 300.0f}));
+    waiting.joystick.SetSize(JoystickScreen * 2.0f);
+    waiting.joystick.Advance(JoystickFrame);
+    CHECK(waiting.joystick.Shape(0).held);
+    CHECK(JoystickNear(waiting.joystick.Shape(0).backgroundCenter, Vec2{250.0f, 300.0f}));
+    CHECK(JoystickNear(waiting.joystick.Shape(0).backgroundSize, Vec2{200.0f, 200.0f}));
+}
+
+// 한 프레임 안에 놓았다가 다시 누르면 눌림과 함께 다시 눌림이 나간다. 그냥 누름·뗌에는 없다.
+TEST(UiScreens_JoystickRepressInOneFrame) {
+    using input::GamepadButton;
+    using input::InputKey;
+    using input::Key;
+    constexpr uint32 South = uint32{1} << static_cast<uint32>(GamepadButton::South);
+    const VirtualJoystickControl south =
+        JoystickButton(InputKey::FromGamepadButton(GamepadButton::South));
+    VirtualJoystickControl space = JoystickButton(InputKey::FromKey(Key::Space));
+    space.center = Vec2{500.0f, 300.0f};
+    JoystickRig rig({south, space}, VirtualJoystickSettings{});
+    REQUIRE(rig.ok);
+    VirtualJoystickState& joystick = rig.joystick;
+    REQUIRE(joystick.TouchBegan(0, south.center));
+    REQUIRE(joystick.TouchBegan(1, space.center));
+    VirtualJoystickOutput output = joystick.TakeOutput();
+    CHECK(output.repressedButtons == 0 && !output.IsKeyRepressed(Key::Space));
+
+    REQUIRE(joystick.TouchEnded(0) && joystick.TouchBegan(0, south.center));
+    REQUIRE(joystick.TouchEnded(1) && joystick.TouchBegan(1, space.center));
+    output = joystick.TakeOutput();
+    CHECK(JoystickPressed(output, GamepadButton::South) && output.repressedButtons == South);
+    CHECK(output.IsKeyDown(Key::Space) && output.IsKeyRepressed(Key::Space));
+    output = joystick.TakeOutput();
+    CHECK(JoystickPressed(output, GamepadButton::South) && output.repressedButtons == 0);
+    CHECK(output.IsKeyDown(Key::Space) && !output.IsKeyRepressed(Key::Space));
+
+    // 놓기만 하면 다시 눌림이 아니고, 다음 프레임의 누름은 보통 누름이다.
+    REQUIRE(joystick.TouchEnded(0));
+    output = joystick.TakeOutput();
+    CHECK(!output.gamepad.connected && output.repressedButtons == 0);
+    REQUIRE(joystick.TouchBegan(0, south.center));
+    CHECK(joystick.TakeOutput().repressedButtons == 0);
+
+    // 한 프레임 탭 바로 다음 프레임의 탭도 따로 센다.
+    REQUIRE(joystick.TouchEnded(0));
+    (void)joystick.TakeOutput();
+    REQUIRE(joystick.TouchBegan(0, south.center) && joystick.TouchEnded(0));
+    CHECK(joystick.TakeOutput().repressedButtons == 0);
+    REQUIRE(joystick.TouchBegan(0, south.center) && joystick.TouchEnded(0));
+    CHECK(joystick.TakeOutput().repressedButtons == South);
+    CHECK(!joystick.TakeOutput().gamepad.connected);
+
+    // 모두 놓은 뒤 같은 프레임에 다시 눌러도 같다.
+    REQUIRE(joystick.TouchBegan(0, south.center));
+    (void)joystick.TakeOutput();
+    joystick.ReleaseAll();
+    REQUIRE(joystick.TouchBegan(0, south.center));
+    CHECK(joystick.TakeOutput().repressedButtons == South);
+}
+
+// 같은 키를 가진 두 버튼: 하나를 떼도 다른 하나가 누르고 있으면 눌림이 이어지고 놓음이 없다.
+TEST(UiScreens_JoystickTwoButtonsOneKey) {
+    using input::GamepadButton;
+    const VirtualJoystickControl first =
+        JoystickButton(input::InputKey::FromGamepadButton(GamepadButton::South));
+    VirtualJoystickControl second = first;
+    second.center = Vec2{500.0f, 300.0f};
+    JoystickRig rig({first, second}, VirtualJoystickSettings{});
+    REQUIRE(rig.ok);
+    VirtualJoystickState& joystick = rig.joystick;
+    REQUIRE(joystick.TouchBegan(0, first.center));
+    (void)joystick.TakeOutput();
+    REQUIRE(joystick.TouchBegan(1, second.center) && joystick.TouchEnded(0));
+    VirtualJoystickOutput output = joystick.TakeOutput();
+    CHECK(JoystickPressed(output, GamepadButton::South) && output.repressedButtons == 0);
+    // 마지막 버튼까지 뗀 뒤 다른 버튼을 누르면 놓음이 있다.
+    REQUIRE(joystick.TouchEnded(1) && joystick.TouchBegan(0, first.center));
+    output = joystick.TakeOutput();
+    CHECK(JoystickPressed(output, GamepadButton::South) && output.repressedButtons != 0);
+    // 그 프레임에 처음 누른 버튼이 마지막으로 놓여도, 보낸 것은 키이므로 놓음이 있다.
+    REQUIRE(joystick.TouchBegan(1, second.center) && joystick.TouchEnded(0));
+    REQUIRE(joystick.TouchEnded(1) && joystick.TouchBegan(0, first.center));
+    CHECK(joystick.TakeOutput().repressedButtons != 0);
+}
+
+// 한 프레임 탭은 축과 키보드 키를 가진 버튼도 한 번 나간다.
+TEST(UiScreens_JoystickTapKeyKinds) {
+    using input::GamepadAxis;
+    using input::InputKey;
+    const VirtualJoystickControl trigger =
+        JoystickButton(InputKey::FromGamepadAxis(input::GamepadAxisKey::RightTrigger));
+    VirtualJoystickControl space = JoystickButton(InputKey::FromKey(input::Key::Space));
+    space.center = Vec2{500.0f, 300.0f};
+    JoystickRig rig({trigger, space}, VirtualJoystickSettings{});
+    REQUIRE(rig.ok);
+    REQUIRE(rig.joystick.TouchBegan(0, trigger.center) && rig.joystick.TouchEnded(0));
+    REQUIRE(rig.joystick.TouchBegan(0, space.center) && rig.joystick.TouchEnded(0));
+    VirtualJoystickOutput output = rig.joystick.TakeOutput();
+    CHECK(JoystickAxis(output, GamepadAxis::RightTrigger) == 1.0f);
+    CHECK(output.IsKeyDown(input::Key::Space));
+    output = rig.joystick.TakeOutput();
+    CHECK(!output.gamepad.connected && output.virtualAxes == 0);
+    CHECK(!output.IsKeyDown(input::Key::Space));
+}
+
+// 지연 중에 취소하거나 모두 놓으면 지연이 지나도 시작하지 않는다. 고정 중심과 지연을 함께 쓰면 처음
+// 누른 자리가 값이 된다.
+TEST(UiScreens_JoystickDelayCancelled) {
+    VirtualJoystickSettings settings;
+    settings.activationDelayMs = 150.0f;
+    settings.preventRecenter = true;
+    JoystickRig rig({LeftStick()}, settings);
+    REQUIRE(rig.ok);
+    VirtualJoystickState& joystick = rig.joystick;
+    const Vec2 position{225.0f, 300.0f};
+    CHECK(!joystick.TouchBegan(0, position) && joystick.IsHolding(0));
+    CHECK(!joystick.TouchCancelled(0) && !joystick.IsHolding(0));
+    joystick.Advance(1.0f);
+    CHECK(!joystick.Shape(0).held);
+    CHECK(!joystick.TouchBegan(0, position));
+    joystick.ReleaseAll();
+    CHECK(!joystick.IsHolding(0));
+    joystick.Advance(1.0f);
+    CHECK(!joystick.Shape(0).held && !joystick.TakeOutput().gamepad.connected);
+    CHECK(!joystick.TouchBegan(0, position));
+    joystick.Advance(1.0f);
+    CHECK(JoystickNear(JoystickAxis(joystick.TakeOutput(), input::GamepadAxis::LeftX), 0.5f));
+}
+
+// 비유한 자리와 뒤로 가는 시간은 상태를 바꾸지 않는다.
+TEST(UiScreens_JoystickBadNumbers) {
+    const float nan = platform::PlatformMath::QuietNaN<float>();
+    VirtualJoystickSettings settings;
+    settings.activationDelayMs = 150.0f;
+    JoystickRig rig({LeftStick()}, settings);
+    REQUIRE(rig.ok);
+    VirtualJoystickState& joystick = rig.joystick;
+    CHECK(!joystick.TouchBegan(0, Vec2{nan, 300.0f}) && !joystick.IsHolding(0));
+    CHECK(!joystick.TouchBegan(0, Vec2{200.0f, 300.0f}) && joystick.IsHolding(0));
+    joystick.Advance(nan);
+    joystick.Advance(-1.0f);
+    CHECK(!joystick.Shape(0).held && JoystickNear(joystick.Opacity(), 0.1f));
+    joystick.Advance(1.0f);
+    REQUIRE(joystick.TouchMoved(0, Vec2{225.0f, 300.0f}));
+    CHECK(joystick.TouchMoved(0, Vec2{nan, nan}));
+    CHECK(JoystickNear(joystick.Shape(0).thumbCenter, Vec2{225.0f, 300.0f}));
+}
+
+// 마우스 손가락은 터치와 겹치지 않는 번호다. 누를 수 있는 상자는 옮긴 중심이 아니라 제자리다.
+TEST(UiScreens_JoystickMouseFingerAndTouchBox) {
+    constexpr uint32 Mouse = VirtualJoystickState::MouseFinger;
+    CHECK(Mouse >= input::MaxTouches);
+    JoystickRig rig({LeftStick()}, VirtualJoystickSettings{});
+    REQUIRE(rig.ok);
+    VirtualJoystickState& joystick = rig.joystick;
+    REQUIRE(joystick.TouchBegan(Mouse, Vec2{250.0f, 300.0f}));
+    CHECK(joystick.IsHolding(Mouse) && !joystick.IsHolding(0));
+    CHECK(!joystick.TouchEnded(0) && joystick.Shape(0).held);
+    CHECK(JoystickNear(joystick.Shape(0).touchCenter, Vec2{200.0f, 300.0f}));
+    CHECK(JoystickNear(joystick.Shape(0).touchSize, Vec2{200.0f, 200.0f}));
+    CHECK(joystick.TouchEnded(Mouse) && !joystick.IsHolding(Mouse));
+    CHECK(!joystick.IsHolding(VirtualJoystickState::MouseFinger + 1));
+}
+
+// 쓰던 컨트롤을 바꿔도 불투명도는 이어진다. 시작 지연이 있으면 처음부터 다시 나타난다.
+TEST(UiScreens_JoystickSwapKeepsOpacity) {
+    JoystickRig rig({LeftStick()}, VirtualJoystickSettings{});
+    REQUIRE(rig.ok);
+    VirtualJoystickState& joystick = rig.joystick;
+    REQUIRE(joystick.TouchBegan(0, Vec2{200.0f, 300.0f}));
+    joystick.Advance(JoystickFrame);
+    const VirtualJoystickControl controls[] = {LeftStick()};
+    const Span<const VirtualJoystickControl> next(controls, 1);
+    REQUIRE(joystick.SetControls(next, VirtualJoystickSettings{}));
+    CHECK(joystick.Opacity() == 1.0f && !joystick.Shape(0).held);
+    VirtualJoystickSettings delayed;
+    delayed.startupDelayMs = 100.0f;
+    REQUIRE(joystick.SetControls(next, delayed));
+    CHECK(joystick.Opacity() == 0.0f);
 }
 
 // 컨트롤 교체는 잡은 것을 놓는다. 할당 실패면 이전 컨트롤과 잡은 상태가 그대로다.
