@@ -1,0 +1,189 @@
+# 머티리얼 에디터(MaterialEditor) 설계
+
+## 13. 그래프 도구와 왼쪽·오른쪽 탭 (ME7)
+
+그래프를 정리하고 노드를 바꾸는 명령과, 아직 없는 UE 탭 넷(Parameters·Overview·Custom Primitive Data·Named Reroutes)을 정한다.
+
+### 13.1 하위 단계
+
+| 단계 | 내용 | 완료 기준 |
+|---|---|---|
+| ME7a | Hide Unrelated 토글과 옵션, Clean Graph 콤보(Clean Up·Hide Unconnected Pins·Fixup mismatched samplers) | 13.7절 ME7a 시험, 캡처 |
+| ME7b | 노드 메뉴 명령(변환·Use Current Texture·이름 있는 재경유·Favorites), 핀 메뉴 명령(Promote to Parameter·Connect To·Delete Pin), Create ComponentMask Node | 13.7절 ME7b 시험, 캡처 |
+| ME7c | Parameters·Overview 탭, 파라미터 묶음 이름 후보, 같은 이름의 파라미터 노드 색 | 13.7절 ME7c 시험, 캡처 |
+| ME7d | Custom Primitive Data·Named Reroutes 탭, 재경유 노드의 색 | 13.7절 ME7d 시험, 캡처 |
+
+ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 지금은 화면과 동작만 정한다.
+
+모든 편집은 그래프 명령 하나로 실행한다. 그래서 undo도 하나다. 읽기 전용 문서에서는 편집 명령이 꺼진다.
+
+### 13.2 UE 근거
+
+- 툴바와 명령: `MaterialEditor.cpp` 2063–2120행(Clean Graph·Hide Unrelated 콤보), 이름과 툴팁은 `MaterialEditorActions.cpp` 46–89행
+- Hide Unrelated: `MaterialEditor.cpp` 3687–3940행, 6926·8488행, 8048행(`GetSelectionRelatedNodes`), `GraphEditor.cpp` 187행(`FocusCommentNodes`)
+- 흐린 노드의 그림: `SGraphNode.cpp` 638–680행, `SGraphPin.cpp` 1197·1269행, `MaterialGraphConnectionDrawingPolicy.cpp` 159–192행
+- Clean Up: `MaterialEditor.cpp` 8140행, `MaterialGraph.cpp` 665–806행
+- 샘플러 고치기: `MaterialEditor.cpp` 8187행, `MaterialExpressionUtils` `VerifySamplerType`
+- 변환: `MaterialEditor.cpp` 3936–4433행, 연결 옮기기는 `MaterialGraphNode_Base.cpp` 119행(`ReplaceNode`)
+- 이름 있는 재경유: `MaterialEditor.cpp` 4464–4740행
+- 핀 메뉴: `MaterialEditor.cpp` 2360–2420·4967–5080행, `MaterialGraphSchema.cpp` 447–512행
+- 노드 메뉴의 차례: `MaterialGraphNode.cpp` 371–575행
+- 탭: `SMaterialParametersOverviewWidget.cpp`, `SMaterialExpressionsOverviewWidget.cpp`, `SMaterialEditorCustomPrimitiveDataWidget.cpp`, `SMaterialNamedReroutesPanel.cpp`
+
+### 13.3 ME7a 그래프 정리
+
+#### Hide Unrelated
+
+- **MED59 관련 있는 노드.** 고른 노드와, 거기서 출력 쪽으로 끝까지 간 노드와, 입력 쪽으로 끝까지 간 노드다. Focus Whole Chain을 켜면 출력 쪽으로 간 노드마다 그 입력 쪽 끝까지도 넣는다.
+  - 결과 노드는 늘 또렷하고 순회가 지나가지 않는다. 지나가면 Focus Whole Chain이 언제나 그래프 전체가 된다.
+  - 순회는 NodeGraph `CollectConnectedNodes`를 쓴다.
+  - 고른 노드가 없으면(빈 선택, 주석만, 결과 노드만) 아무것도 흐리게 하지 않는다.
+  - 주석 상자는 관련 있는 노드의 왼쪽 위 점이 하나라도 안에 있으면 또렷하고, 없으면 흐리다.
+- **MED60 흐린 그림은 캔버스가 그린다.** `GraphCanvas::SetFadedItems(nodes, comments)`가 노드와 주석을 불투명도 `GraphFadedOpacity`(0.5)로 그린다. 한쪽 끝이라도 흐린 노드인 연결선은 쓰이지 않는 핀의 선과 같은 색(`GraphInactiveWireColor` — UE `InactivePinColor`)이다. 흐린 노드도 고르고 옮기고 이을 수 있다.
+- **MED61 규칙은 GraphView의 `GraphHideUnrelated`가 맡는다.** UE는 Blueprint와 머티리얼 편집기에 같은 코드가 따로 있다. Rocks는 SoundGraph도 쓸 수 있게 하나로 둔다.
+  - 만들 때 늘 또렷한 노드 종류를 받는다(머티리얼은 결과 노드).
+  - 창이 `Update()`를 프레임마다 부른다. 선택, 문서 revision, 보이는 그래프, 옵션이 그대로면 아무 일도 하지 않는다.
+- **옵션 콤보**(툴바에서 Hide Unrelated 바로 옆 화살표, 머리글 "Hide Unrelated Options"). 셋 다 누르면 메뉴가 열린 채 바뀐다.
+  - **Lock Node State** — 켜 둔 동안 선택이나 그래프가 바뀌어도 흐린 노드가 그대로다. 끄면 바로 다시 계산한다.
+  - **Focus Whole Chain** — MED59의 범위를 넓힌다.
+  - **Select Focused Nodes** — 관련 있는 노드를 모두 고른다. Focus Whole Chain이 켜져 있을 때만 쓸 수 있다. Lock Node State와 함께 켜면 흐린 노드는 그대로고 선택만 넓어진다.
+  - Hide Unrelated를 끄면 셋 다 꺼진다.
+- **설정.** `MaterialEditorSettings.hideUnrelatedNodes`(처음 거짓)에 저장해 다음에 여는 창의 처음 값으로 쓴다. 옵션 셋은 저장하지 않는다(UE와 같다).
+
+#### Clean Graph 콤보
+
+툴바에서 Live Update 다음 묶음의 첫 항목이다. 이름 "Clean Graph", 툴팁 "Tools to help clean up graph nodes and connections".
+
+- **MED62 Clean Up.** 결과에 쓰이지 않는 노드를 모두 지운다.
+  - 쓰이는 노드는 결과 노드와 custom 출력 노드에서 입력 쪽으로 닿는 노드다. 함수 그래프에서는 Function Output 노드에서도 시작한다. 이름 있는 재경유의 사용 노드에 닿으면 그 선언에도 닿은 것으로 본다. 접은 노드(하위 그래프)는 안팎을 이어서 본다.
+  - 결과 노드의 숨은 핀에 이은 연결도 쓰이는 것이다(UE도 모든 입력에서 시작한다).
+  - 비활성 노드를 지나는 연결도 쓰이는 것이다.
+  - 지운 뒤 선택을 비운다. 주석은 지우지 않는다. 지울 것이 없으면 아무 일도 하지 않는다.
+  - 결과 노드가 없는 머티리얼에서는 명령이 꺼진다. 시작점이 없어 그래프 전체가 지워지기 때문이다.
+  - 함수의 입력·출력 노드를 지울 때의 물음은 함수 편집(ME9)에서 더한다.
+- **MED63 Hide Unconnected Pins.** 토글이고 캔버스 `SetPinVisibility(HideNoConnection)`이다. `MaterialEditorSettings.hideUnconnectedPins`(처음 거짓)에 저장한다.
+- **MED64 Fixup mismatched samplers.** `samplerType`이 텍스처와 맞지 않는 노드를 모두 고친다.
+  - 맞는지는 번역의 V10과 같은 함수로 본다. `LowerTextures.cpp`의 판정을 `MaterialTextureSamplerType.h`의 `CheckMaterialSamplerType`으로 옮겨 둘이 같이 쓴다.
+  - 고칠 것이 있으면 먼저 묻는다: "There are {Count} texture samplers with the wrong sampler type for their texture. Fix them now?" (Yes·No). 없으면 아무 일도 하지 않는다.
+  - 텍스처를 읽지 못한 노드는 건너뛰고 Warning을 남긴다.
+
+툴바의 차례는 UE와 같다: Clean Graph → (Preview State — ME8) → Hide Unrelated → 옵션 화살표.
+
+### 13.4 ME7b 노드 명령
+
+#### 놓이는 자리
+
+- **MED65 명령 셋에 등록한다.** 아래 명령은 모두 `Strata.MaterialEditor` 셋에 있다. 그래서 사용자가 단축키를 정할 수 있다. 처음 단축키는 Create ComponentMask Node(Shift+C)에만 있다.
+- 노드 메뉴의 "Node Actions" 묶음 맨 앞에 UE와 같은 차례로 선다. 누른 노드의 종류에 맞는 항목만 보인다.
+
+| 항목 | 보이는 노드 |
+|---|---|
+| Use Current Texture | 텍스처나 SVT를 참조하는 노드 |
+| Convert to Texture Object | Texture Sample, Sparse Volume Texture Sample(파라미터 아님) |
+| Convert to Texture Sample | Texture Object, Sparse Volume Texture Object(파라미터 아님) |
+| Convert to Named Reroute | 재경유 |
+| Select Named Reroute Usages, Create Reroute Usage | Named Reroute Declaration |
+| Select Named Reroute Declaration | Named Reroute Usage |
+| Convert to Reroute | 이름 있는 재경유 둘 다 |
+| Convert to Parameter | 13.4절 변환 표 |
+| Convert to Constant | 13.4절 변환 표 |
+| Promote to Double | Vector Parameter |
+| Promote to Float | Double Vector Parameter |
+
+- 그다음은 ME6의 노드 보기·실시간 항목이다. 메뉴 맨 아래 이름 없는 묶음에 Add To Favorites나 Remove From Favorites가 선다.
+
+#### 노드 변환
+
+- **MED66 표 하나로 바꾼다.** 변환은 (원래 종류, 조건) → (새 종류, 옮길 값)의 표다. 종류마다 코드를 두지 않는다.
+
+| 원래 노드 | 명령 | 새 노드 |
+|---|---|---|
+| Constant | Parameter | Scalar Parameter |
+| Constant2·3·4 | Parameter | Vector Parameter(빈 칸은 b = 0, a = 1) |
+| Particle SubUV | Parameter | Texture Sample Parameter SubUV |
+| Texture Sample | Parameter | 텍스처 종류의 Texture Sample Parameter(2D·Cube·2D Array·Cube Array·Volume, 텍스처가 없으면 2D) |
+| Texture Object | Parameter | Texture Object Parameter |
+| Runtime Virtual Texture Sample | Parameter | Runtime Virtual Texture Sample Parameter |
+| Sparse Volume Texture Sample·Object | Parameter | 그 종류의 파라미터 |
+| Component Mask | Parameter | Static Component Mask Parameter |
+| Scalar Parameter | Constant | Constant |
+| Vector Parameter | Constant | Constant4 |
+| Texture Object Parameter, Sparse Volume Texture Object Parameter | Constant | Texture Object, Sparse Volume Texture Object |
+| Texture Sample ↔ Texture Object, Sparse Volume Texture Sample ↔ Object | Texture Object·Sample | 반대 종류 |
+| Vector Parameter ↔ Double Vector Parameter | Double·Float | 반대 종류 |
+
+- 새 노드는 원래 자리에 생기고, 새 노드의 기본값(파라미터 이름·id 포함)에서 시작해 표의 값을 옮긴다. 두 종류에 이름과 형이 같은 필드가 있으면 그것도 옮긴다. 노드 설명(`Desc`)도 옮긴다. Double과 Float 사이에서는 파라미터 이름이 그대로다.
+- **연결.** 입력은 같은 이름의 핀, 없으면 같은 차례의 핀으로 옮긴다. 출력은 같은 이름, 같은 타입, 첫 핀의 차례로 찾는다. 옮길 핀이 없는 연결은 끊긴다.
+- 고른 노드 가운데 그 명령으로 바꿀 수 있는 것만 바꾼다. 나머지는 그대로다. 끝나면 새 노드만 고른다.
+- 뷰포트로 보던 노드를 바꾸면 새 노드를 이어서 보인다.
+- **MED67 Use Current Texture.** Asset Browser에서 고른 첫 텍스처를, 고른 노드 가운데 그것을 받을 수 있는 노드에 넣고 샘플러 종류를 맞춘다. SVT는 SVT 노드에 넣는다. 고른 텍스처가 없으면 항목이 꺼진다.
+
+#### 이름 있는 재경유
+
+- **Convert to Named Reroute** — 재경유 자리의 왼쪽 50에 선언 하나, 오른쪽 50에 나가던 연결마다 사용 하나를 만든다. 사용 노드는 받는 노드의 세로 차례로 50씩 벌려 놓는다. 선언을 고른다.
+- **Convert to Reroute** — 선언과 그 사용 노드를 모두 지우고 선언의 오른쪽 50에 재경유 하나를 만들어 모든 연결을 잇는다. 사용 노드에서 불러도 같다. 재경유를 고른다. 선언과 사용이 다른 하위 그래프에 있으면 한 재경유로 이을 수 없으므로 항목이 꺼진다.
+- **Create Reroute Usage** — 선언의 오른쪽 150에 사용 하나를 만들고 고른다.
+- **Select Named Reroute Declaration** — 선언을 고르고 보이게 한다. 다른 그래프에 있으면 그 그래프로 간다.
+- **Select Named Reroute Usages** — Find Results 탭을 열어 사용 노드를 보인다.
+- 셋 다 UE처럼 노드 하나를 골랐을 때만 쓸 수 있다.
+
+#### 핀 메뉴
+
+- **MED68 Promote to Parameter.** 연결 없는 입력 핀에만 보인다. 핀의 타입으로 종류를 정한다: 폭 1이나 Numeric이면 Scalar Parameter, 폭 2–4면 Vector Parameter, Static Bool이면 Static Bool Parameter, 텍스처면 Texture Object Parameter, Shading Model이면 Shading Model 노드. 그 밖의 타입은 항목이 없다. 결과 노드의 Customized UV 핀에도 없다(UE와 같다).
+  - 새 노드는 핀을 가진 노드의 왼쪽 100에 생겨 그 핀에 이어진다. 이름은 핀 이름이고, 이미 있으면 `_1`을 붙인다.
+- **Connect To {Name}.** 출력 핀 메뉴에 결과 노드의 보이는 입력마다 한 줄이다. 함수에서는 Function Output마다 한 줄이다. 이미 이어진 입력이면 그 연결을 바꾼다. 이을 수 없는 타입이면 그 줄이 꺼진다.
+- **Delete Pin.** Convert 노드의 핀과, 최소 수보다 많은 Operator 노드의 입력 핀에 보인다. 뒤 핀의 연결은 제 핀을 따라간다.
+- "Reset to Default Value"는 이미 있다. 이름을 UE의 "Reset Pin to Default Value"로 맞춘다.
+
+#### Favorites
+
+- **MED69 즐겨 찾는 노드.** `MaterialEditorSettings.favoriteNodes`에 노드 종류 이름을 담는다. 노드 메뉴와 Palette의 "Favorites" 분류에 원래 분류와 함께 보인다. 없는 종류의 이름은 건너뛰고 설정에는 남긴다(플러그인을 끈 동안 지워지지 않게).
+- 열린 창이 모두 바로 바뀐다. 노드 하나를 골랐을 때만 쓸 수 있다. 함수 호출은 UE처럼 노드 종류로 담긴다.
+
+### 13.5 ME7c Parameters·Overview 탭
+
+화면과 동작만 정한다. 세부는 착수할 때 더한다.
+
+- **Parameters.** 왼쪽 아래에서 Details 옆에 열린 채 시작한다.
+  - 묶음(굵은 머리글) 아래 파라미터 줄이고, 줄에서 기본값을 고친다. 고치면 그 노드의 속성이 바뀐다(undo 하나).
+  - 이름 위에 머물면 노드 설명이 보인다. 두 번 누르면 그 노드로 간다.
+  - 파라미터가 없으면 "Connect a parameter to see it here."를 보인다.
+  - 접은 묶음은 그 머티리얼에 기억한다.
+  - Save Child 단추는 머티리얼 인스턴스 편집(ME9)과 함께 만든다.
+- **Overview**(탭 이름 "Nodes Overview"). 그래프와 부르는 함수가 쓰는 텍스처마다 이름과 쓰는 노드 수를 적은 표다. 적은 순서로 서고, 누르면 그 노드를 Details에 보인다.
+- 파라미터 노드의 묶음(`group`) 칸에 이미 있는 묶음 이름을 후보로 보인다.
+- 이름과 종류가 같은 파라미터 노드가 둘 이상이면 제목 색을 UE처럼 (0, 255, 255)로 바꾼다.
+
+### 13.6 ME7d Custom Primitive Data·Named Reroutes 탭
+
+- **Custom Primitive Data.** 왼쪽 아래, 닫힌 채 시작한다. 번호·이름·미리보기 값의 표와 "Use Preview Values" 체크다. 겹친 번호는 붉게 보인다. 오른쪽 클릭 메뉴는 Clear Values와 Copy Defaults to Values다. 켜면 미리보기 메시의 custom primitive data로 넣는다.
+- **Named Reroutes.** 오른쪽 옆줄에서 Palette 아래, 접힌 채 시작한다. 선언마다 색 견본과 이름이다. 두 번 누르면 선언으로 가고, 끌어 놓으면 사용 노드가 생긴다.
+- 선언과 사용 노드의 제목 색은 선언의 `nodeColor`다. 선언을 잃은 사용 노드는 검정이다. 새 선언의 색은 id에서 정한다.
+
+### 13.7 시험
+
+- **ME7a**
+  - NodeGraph·GraphView: 관련 노드 집합(사슬·갈래·Focus Whole Chain·결과 노드에서 멈춤·주석 안팎), 잠금, 옵션 끄기, 그래프가 바뀌면 다시 계산, 흐린 노드의 불투명도와 연결선 색, 모델을 바꾸면 비움
+  - EditorMaterial: Clean Up이 남기는 노드(custom 출력, 재경유 선언, 숨은 핀에 이은 노드, 하위 그래프), undo 하나, 결과 노드가 없으면 꺼짐, 샘플러 고치기의 대상과 물음, 설정 저장
+  - self-check: 노드를 골라 Hide Unrelated를 켠 캡처, Hide Unconnected Pins 캡처
+- **ME7b**
+  - 변환 표의 줄마다 새 종류·값·연결, 섞인 선택, undo 하나, 파라미터 이름이 겹치지 않음
+  - 재경유 왕복(재경유 → 이름 → 재경유의 연결이 처음과 같음), Promote to Parameter의 타입별 종류, Connect To, Delete Pin 뒤의 연결
+  - Favorites가 메뉴·Palette·다른 창에 보이고 저장됨
+- ME7c·ME7d는 세부와 함께 더한다.
+
+### 13.8 UE와 다른 점
+
+- 관련 노드의 순회는 노드마다 끝까지 간다. UE는 여러 노드를 골랐을 때 먼저 모은 노드에서 멈춰, 고른 차례에 따라 빠지는 노드가 생긴다.
+- Select Focused Nodes를 끌 때 선택이 바뀌지 않는다. UE는 끌 때도 다시 고른다.
+- 흐린 노드는 전체를 같은 불투명도로 그린다. UE는 제목·본문·핀마다 비율이 다르고 제목 글자는 그대로다. 재경유에 닿은 선도 흐려진다(UE는 재경유 쪽 끝을 보지 않는다).
+- Clean Up은 함수 그래프에서도 custom 출력 노드를 남긴다. UE는 지운다.
+- Convert to Parameter와 Convert to Constant는 제 방향의 노드만 바꾼다. UE는 두 명령이 같은 함수라, 섞어 고르면 반대로도 바뀐다.
+- Volume 텍스처의 Texture Sample은 Volume 파라미터가 된다. UE는 2D 파라미터가 되어 오류가 난다.
+- Convert to Named Reroute가 만든 사용 노드는 겹치지 않게 50씩 벌려 놓는다(UE는 정수 나눗셈이라 짝수 개일 때 위로 치우친다).
+
+### 13.9 개정 이력
+
+| 개정 | 날짜 | 내용 |
+|---|---|---|
+| 1 | 2026-12-25 | ME7 하위 단계와 ME7a·ME7b 세부(MED59–MED69), ME7c·ME7d의 화면 |
