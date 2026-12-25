@@ -1,5 +1,8 @@
+#include "../Private/AiVariables.h"
 #include "AiDebuggerTestSupport.h"
 
+#include <Ai/BehaviorTree/Tasks/BtTaskWait.generated.h>
+#include <Ai/BehaviorTree/Tasks/BtTaskWait.h>
 #include <Config/Tests/ConfigTestSupport.h>
 
 #include <Config/ConfigContext.h>
@@ -31,14 +34,17 @@ const Vec3d MoveEnd(300.0, MoveLineY, 0.0);
 
 // 항목의 CVar를 콘솔로 바꾸는 설정이다.
 struct DebuggerVariables {
-    DebuggerVariables() noexcept {
-        if (!fixture.Context().Sync() || !fixture.Context().CompleteStartup()) {
+    DebuggerVariables() noexcept : fixture(rocks::test::config::DevelopmentRules()) {
+        if (!ai_variables::Register(fixture.Context()) || !fixture.Context().Sync() ||
+            !fixture.Context().CompleteStartup()) {
             platform::Fatal("Test settings could not be made");
         }
     }
 
     bool Run(StringView line) noexcept {
-        return fixture.Context().ExecuteConsoleLine(line, nullptr) && fixture.Context().Sync();
+        const auto queued = fixture.Context().ExecuteConsoleLine(line, nullptr);
+        return queued && queued.Value() == config::ConsoleLineResult::Queued &&
+               fixture.Context().Sync();
     }
 
     rocks::test::config::ConfigFixture fixture;
@@ -215,6 +221,40 @@ TEST(AiDebugger_DescribesAMovingAi) {
     CHECK(panel.HasLabel(world, agent.pawn, overhead.View(), Color::White()));
     // 경로는 켤 때만 그린다.
     CHECK(panel.report.Shapes().IsEmpty());
+}
+
+// 긴 이름의 task도 끝까지 보인다.
+TEST(AiDebugger_ShowsALongTaskName) {
+    // 줄이 값 하나를 바꾸는 자리(256바이트)보다 길다.
+    constexpr usize NameBytes = 300;
+    char longName[NameBytes];
+    for (char& character : longName) {
+        character = 'w';
+    }
+
+    const StringView name(longName, NameBytes);
+    ai_bt_test::TreeEnv scene;
+    const ObjectHandle tree = scene.Tree(1);
+    const ObjectHandle root = scene.Node<BtSequence>(tree, "Root");
+    const ObjectHandle wait = scene.Node<BtTaskWait>(tree, name);
+    auto* const data = scene.Get<BtTaskWait>(wait);
+    REQUIRE(scene.registered && data != nullptr);
+    data->waitTime.defaultValue = 1000.0f;
+    const ObjectHandle board = scene.Board(1);
+    REQUIRE(scene.AddKey(board, "Key", BlackboardKeyKind::Int) && scene.SetBoard(tree, board));
+    REQUIRE(scene.SetRoot(tree, root) && scene.AddChild(root, wait));
+    const auto built = scene.Build(tree);
+    MoveFixture fixture;
+    REQUIRE(built && fixture.Start());
+    World& world = fixture.Current();
+    const MoveAgent agent = SpawnMoveAgent(world, Vec3d());
+    REQUIRE(!RunMoveTree(world, agent, built.Value(), [](BlackboardComponent&) noexcept {
+                 return Result<void>::Success();
+             }).IsNull());
+    fixture.Frames(1);
+    DebuggerPanel panel("AI");
+    panel.Collect(world, agent.pawn);
+    CHECK(panel.Says(panel.FindLine("Active task: "), "Active task: {}", name));
 }
 
 // 멈춘 AI는 Paused이고, 멈춘 이동에는 도착 판정의 값이 없다.
@@ -401,10 +441,10 @@ TEST(AiDebugger_ShowsTheBehaviorTree) {
     CHECK(panel.FindLine("  1. Work [TestTask]") == 3);
     CHECK(panel.Says(4, "[Shift+PageUp] and [Shift+PageDown] scroll the blackboard"));
     CHECK(panel.FindLine("Blackboard (asset: ") == 5);
-    CHECK(panel.Says(6, "Key00: 0"));
-    CHECK(panel.Says(7, "Key01: 10"));
+    CHECK(panel.Says(6, "  Key00: 0"));
+    CHECK(panel.Says(7, "  Key01: 10"));
     CHECK(panel.LineCount() == 8);
-    CHECK(panel.RunColor(7, "Key01") == Color::White());
+    CHECK(panel.RunColor(7, "  Key01") == Color::White());
     CHECK(panel.RunColor(7, " 10") == Color::Yellow());
     const DebugTextBatch& texts = panel.report.Texts();
     REQUIRE(texts.Columns().Size() == 2);
@@ -425,22 +465,22 @@ TEST(AiDebugger_ScrollsTheBlackboard) {
     const auto shows = [&](StringView firstKey, usize keys) noexcept {
         panel.Collect(world, ai.agent.pawn);
         return panel.FindLine("Blackboard (asset: ") == FirstKeyLine - 1 &&
-               panel.FindLine("Key") == FirstKeyLine && panel.FindLine(firstKey) == FirstKeyLine &&
-               panel.LineCount() == FirstKeyLine + keys;
+               panel.FindLine("  Key") == FirstKeyLine &&
+               panel.FindLine(firstKey) == FirstKeyLine && panel.LineCount() == FirstKeyLine + keys;
     };
-    CHECK(shows("Key00", 12));
+    CHECK(shows("  Key00", 12));
     panel.Press(world, ai.agent.pawn, Up);
-    CHECK(shows("Key00", 12));
+    CHECK(shows("  Key00", 12));
     panel.Press(world, ai.agent.pawn, Down);
-    CHECK(shows("Key05", 7));
+    CHECK(shows("  Key05", 7));
     panel.Press(world, ai.agent.pawn, Down);
-    CHECK(shows("Key10", 2));
+    CHECK(shows("  Key10", 2));
     panel.Press(world, ai.agent.pawn, Down);
-    CHECK(shows("Key11", 1));
+    CHECK(shows("  Key11", 1));
     panel.Press(world, ai.agent.pawn, Up);
-    CHECK(shows("Key06", 6));
+    CHECK(shows("  Key06", 6));
     panel.category->OnTargetChanged();
-    CHECK(shows("Key00", 12));
+    CHECK(shows("  Key00", 12));
 }
 
 // brain이 없는 대상이다. blackboard가 없으면 오른쪽 단도 없다.

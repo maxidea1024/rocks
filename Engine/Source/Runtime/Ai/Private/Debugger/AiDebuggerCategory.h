@@ -24,6 +24,7 @@ public:
                  GameplayDebuggerReport& out) noexcept override;
 
 private:
+    void AddPawn(World& world, ObjectHandle pawn, GameplayDebuggerReport& out) noexcept;
     void AddBrain(World& world, ObjectHandle brain, GameplayDebuggerReport& out) noexcept;
     void AddTasks(World& world, ObjectHandle tasks, GameplayDebuggerReport& out) noexcept;
     void DrawPath(World& world, const PathFollowingComponent& following,

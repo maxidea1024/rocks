@@ -17,17 +17,19 @@ namespace rocks::detail {
 
 namespace {
 
-constexpr usize LabelBytes = 256;
+constexpr usize StimulusTextBytes = 256;
 constexpr float StimulusRadius = 30.0f;
 constexpr Vec3d StimulusOffset(0.0, 0.0, 30.0);
 
-// 대상의 perception component를 UE와 같은 차례로 찾는다.
+// 대상의 perception component다. AiController에 걸린 것, 대상의 것, Controller의 것 차례로 찾는다.
 ObjectHandle FindPerception(World& world, ObjectHandle target) noexcept {
     const auto own =
         world.With<AiController>(AiControllerOf(world, target), [](AiController& value) noexcept {
             return value.PerceptionComponent();
         });
-    if (own && !own.Value().IsNull()) {
+    // component만 파괴되면 AiController에는 옛 handle이 남는다.
+    if (own &&
+        world.With<AiPerceptionComponent>(own.Value(), [](AiPerceptionComponent&) noexcept {})) {
         return own.Value();
     }
 
@@ -83,7 +85,7 @@ void PerceptionDebuggerCategory::DrawStimuli(World& world, const AiPerceptionSys
                 continue;
             }
 
-            char buffer[LabelBytes];
+            char buffer[StimulusTextBytes];
             FixedStringBuilder text(buffer);
             text.AppendFormat("{}: {:.2f} age: {:.2f}", system.SenseText(stimulus.type),
                               stimulus.strength, stimulus.Age());

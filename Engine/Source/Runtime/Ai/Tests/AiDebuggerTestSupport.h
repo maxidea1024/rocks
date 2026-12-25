@@ -11,7 +11,7 @@
 
 #include <cstdio>
 
-// 게임플레이 디버거 AI 항목의 시험 공용 도우미다(Docs/Design/AiRuntime 15.9절).
+// 게임플레이 디버거 AI 항목의 시험 공용 도우미다(Docs/Design/AiRuntime 15.10절).
 namespace rocks::test::ai_debugger_test {
 
 // 줄의 글을 이어 out에 담는다.

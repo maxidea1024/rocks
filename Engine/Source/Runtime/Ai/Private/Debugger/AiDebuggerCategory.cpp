@@ -1,10 +1,10 @@
 #include "AiDebuggerCategory.h"
 
+#include "../AiVariables.h"
 #include "DebuggerObjects.h"
 
 #include <Ai/BehaviorTree/BehaviorTreeComponent.generated.h>
 #include <Ai/BehaviorTree/BehaviorTreeComponent.h>
-#include <Config/CVar.h>
 #include <Core/Text/StringBuilder.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
@@ -37,15 +37,7 @@ namespace rocks::detail {
 
 namespace {
 
-constinit CVar<bool> DrawMarksVar =
-    cvar::Var("ai.debugger.draw_marks", true)
-        .Help("Marks every pawn above its head while the AI debugger category is on.");
-
-constinit CVar<bool> DrawPathsVar =
-    cvar::Var("ai.debugger.draw_paths", false)
-        .Help("Draws the path of the debugged pawn while the AI debugger category is on.");
-
-constexpr usize LabelBytes = 512;
+constexpr usize OverheadNameBytes = 512;
 constexpr Color FailedColor(255, 165, 0);
 constexpr Color PassedPathColor(100, 100, 100);
 constexpr Color PathColor(192, 192, 192);
@@ -100,7 +92,7 @@ Vec3d HeadLocation(const Actor& actor) noexcept {
 
 void AddOverheadName(World& world, ObjectHandle pawn, ObjectHandle controller,
                      GameplayDebuggerReport& out) noexcept {
-    char buffer[LabelBytes];
+    char buffer[OverheadNameBytes];
     FixedStringBuilder text(buffer);
     if (!controller.IsNull()) {
         AppendObjectName(world, controller, text);
@@ -219,7 +211,7 @@ void AddPathFollowing(World& world, const PathFollowingComponent& following,
 
     const Optional<PathFollowingReachTest> test = following.ReachTest();
     if (test.HasValue()) {
-        AddReachValue(", dot: ", test.Value().dot, !test.Value().hasPassed, line);
+        AddReachValue(", dot: ", test.Value().dot, test.Value().hasPassed, line);
         AddReachValue(", distance: ", test.Value().distance, test.Value().isTooFar, line);
         AddReachValue(", height: ", test.Value().height, test.Value().isHeightTooFar, line);
     }
@@ -243,7 +235,7 @@ void AddTask(World& world, const GameplayTask& task, String& text,
     text.Clear();
     // 글이 모자라면 자원의 번호 일부만 빠진다.
     (void)task.RequiredResources().DescribeTo(text);
-    line.Text(" resources: ").Value(text);
+    line.Text(" resources: ").Value(text.View());
 }
 
 void AddAnimation(World& world, ObjectHandle pawn, GameplayDebuggerReport& out) noexcept {
@@ -280,16 +272,18 @@ AiDebuggerCategory::AiDebuggerCategory(Allocator& allocator) noexcept
 
 void AiDebuggerCategory::Collect(const GameplayDebuggerContext& context,
                                  GameplayDebuggerReport& out) noexcept {
-    World& world = context.world;
-    if (DrawMarksVar.GetOrDefault()) {
+    if (context.world.With<Pawn>(context.target, [](Pawn&) noexcept {})) {
+        AddPawn(context.world, context.target, out);
+    }
+
+    // 글자의 수에 상한이 있다. Pawn이 많아도 대상의 글이 남도록 표시를 마지막에 넣는다.
+    if (ai_variables::DrawMarksVar.GetOrDefault()) {
         AddMarks(context, out);
     }
+}
 
-    const ObjectHandle pawn = context.target;
-    if (!world.With<Pawn>(pawn, [](Pawn&) noexcept {})) {
-        return;
-    }
-
+void AiDebuggerCategory::AddPawn(World& world, ObjectHandle pawn,
+                                 GameplayDebuggerReport& out) noexcept {
     const ObjectHandle controller = AiControllerOf(world, pawn);
     AddOverheadName(world, pawn, controller, out);
     GameplayDebuggerLine controllerLine = out.Line();
@@ -311,7 +305,7 @@ void AiDebuggerCategory::Collect(const GameplayDebuggerContext& context,
     (void)world.With<PathFollowingComponent>(following,
                                              [&](PathFollowingComponent& value) noexcept {
                                                  AddPathFollowing(world, value, out);
-                                                 if (DrawPathsVar.GetOrDefault()) {
+                                                 if (ai_variables::DrawPathsVar.GetOrDefault()) {
                                                      DrawPath(world, value, out);
                                                  }
                                              });
@@ -338,10 +332,10 @@ void AiDebuggerCategory::AddBrain(World& world, ObjectHandle brain,
         // 메모리가 모자라면 글의 뒤만 빠진다.
         text_.Clear();
         (void)tree.DescribeActiveTrees(text_);
-        line.Text(", tree: ").Value(text_);
+        line.Text(", tree: ").Value(text_.View());
         text_.Clear();
         (void)tree.DescribeActiveTasks(text_);
-        out.Line().Text("Active task: ").Value(text_);
+        out.Line().Text("Active task: ").Value(text_.View());
     });
 }
 

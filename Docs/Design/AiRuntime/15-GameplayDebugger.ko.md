@@ -33,7 +33,7 @@
 
 - 이름을 글로 바꿀 때는 `World/ObjectName.h`의 `AppendNameText`를 쓴다.
 - 슬롯 그룹을 모를 때는 `SkeletalMeshComponent::ActiveAnimationComposition(Name())`으로 찾는다. None이면 모든 그룹에서 가장 나중에 시작한 재생이다(UE `GetCurrentActiveMontage`).
-- `ReachTest`는 실제 판정과 같은 목표와 반경을 쓴다. 마지막 구간이면 `HasReachedDestination`, 아니면 `HasReachedCurrentTarget`의 값이다. UE는 진단용으로 따로 계산해서 도착 표지(`reachTestIncludes…`)를 무시한다. smart link가 스스로 도착을 판정하는 구간에서는 그 판정을 부르지 않고 거리만 보인다.
+- `ReachTest`는 실제 판정과 같은 목표와 반경을 쓴다. 마지막 구간이면 `HasReachedDestination`, 아니면 `HasReachedCurrentTarget`의 값이다. UE는 진단용으로 따로 계산해서 도착 표지(`reachTestIncludes…`)를 무시한다. smart link가 스스로 도착을 판정하는 구간에서는 그 판정을 부르지 않고 거리만 보인다. 가운데 구간에서도 목적지의 허용 반경 안에 들어오면 이동이 끝나는데, 그 판정의 값은 따로 보이지 않는다. 마지막 구간에서는 `dot`이 판정에 들지 않는다.
 - `World` 모듈의 두 함수는 순수 가상이 아니다. 내비게이션을 흉내 내는 시험용 구현을 고치지 않아도 된다.
 - 설정은 가상 함수가 없는 struct다. 그래서 `AiSenseTypeInfo::Of<Sense, Config>`가 `Config`의 `DescribeTo`를 부르는 함수를 만들어 둔다. 프로젝트의 감각도 자기 설정 struct에 `DescribeTo`를 두면 항목에 나온다.
 
@@ -54,7 +54,8 @@
 | `Gameplay tasks: 수`와 task마다 한 줄 | `GameplayTasksComponent`가 있을 때 |
 | `Animation composition: 에셋, section: 이름, at: 초` | 메시가 컴포지션을 재생할 때 |
 
-- 이동 상태는 `Moving (1..2/5)`처럼 지금 구간과 점의 수를 붙인다. 통로 없는 경로는 `(direct)`, 쓸 수 없는 경로는 `(invalid path)`다. smart link를 타는 중이면 뒤에 `(custom link)`를 붙인다. 이동 중이면 `dot`, `distance`, `height`가 뒤에 오고, 닿지 못한 값은 주황색이다.
+- 표시보다 글을 먼저 넣는다. 글자의 수에는 상한(4096)이 있어서, Pawn이 아주 많으면 표시의 뒤가 빠진다.
+- 이동 상태는 `Moving (1..2/5)`처럼 지금 구간과 점의 수를 붙인다. 통로 없는 경로는 `(direct)`, 쓸 수 없는 경로는 `(invalid path)`다. smart link를 타는 중이면 뒤에 `(custom link)`를 붙인다. 이동 중이면 `dot`, `distance`, `height`가 뒤에 온다. 거리와 높이가 도착으로 볼 만큼 가깝지 않으면 주황색이다. `dot`은 음수일 때(구간의 끝을 지나쳤을 때) 주황색이다.
 - brain의 상태는 `Running`, `Paused`, `Inactive`다.
 - 컴포지션을 아직 읽는 중이면 에셋 뒤에 `(loading)`만 쓴다. 멈춘 재생은 끝에 `(paused)`를 붙인다.
 - gameplay task의 줄은 이름, `[instance]`, `상태:우선순위`, 주인, 필요한 자원이다. 상태는 활성이면 초록, 아니면 주황이다.
@@ -78,7 +79,7 @@ brain이 없으면 `Brain: none` 한 줄이다. 있으면 왼쪽 단의 첫 줄�
 
 ## 15.5 Perception 항목
 
-perception component는 대상이 Pawn이면 `AiController`에 걸린 것, Pawn의 것, Controller의 것 순서로 찾는다. 대상이 Pawn이 아니면 그 Actor의 것이다(UE와 같다). 없으면 `Perception component: none` 한 줄이다.
+perception component는 대상이 Pawn이면 `AiController`에 걸린 것, Pawn의 것, Controller의 것 순서로 찾는다. 대상이 Pawn이 아니면 그 Actor의 것이다. UE는 AIController가 있는데 거기에 걸린 것이 없으면 Controller에 붙은 component를 찾지 않는다. 여기는 찾는다. 없으면 `Perception component: none` 한 줄이다.
 
 - 아는 대상마다 만료되지 않은 자극을 그린다. 자극의 자리(30cm 위)에 반지름 30cm의 점을 두고 `감각: 세기 age: 초`를 붙인다. 받은 자리에서 자극까지 감각의 색으로, 아는 Actor에서 자극까지 검은색으로 선을 긋는다.
 - 그 뒤 감각 설정마다 `DescribeTo`를 부른다. 기본은 `이름: color`이고 `color`가 감각의 색이다.
@@ -182,7 +183,10 @@ perception component는 대상이 Pawn이면 `AiController`에 걸린 것, Pawn�
 7. 재생 중인 컴포지션은 에셋의 id로 나온다. 쿠킹한 에셋에는 이름이 없다.
 8. EQS 항목은 2초마다가 아니라 매 프레임 새 기록을 본다. UE의 간격은 서버에서 보내는 비용 때문이다.
 9. EQS 질의의 목록은 시각이 아니라 이름 차례다. 질의 둘이 번갈아 끝나면 줄이 계속 뒤바뀐다.
-10. 걸러진 item의 값이 −1이 아니라 시험이 낸 값이다(15.7.1절).
+10. AI 항목의 줄은 해당하는 것이 있을 때만 나온다. navmesh와 경로의 줄은 Character가 아닌 Pawn에도 나온다. UE는 Character에만 쓰고, Character면 재생 중인 것이 없어도 montage의 줄을 쓴다.
+11. 대상의 머리 위에는 이름만 뜬다. UE는 더 큰 아이콘도 그린다. 이름은 한 가지 색이다.
+12. blackboard는 brain이 아니라 `AiController`에서 얻는다.
+13. 걸러진 item의 값이 −1이 아니라 시험이 낸 값이다(15.7.1절).
 
 ## 15.10 시험
 

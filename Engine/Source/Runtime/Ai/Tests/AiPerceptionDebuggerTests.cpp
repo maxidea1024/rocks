@@ -218,9 +218,16 @@ TEST(AiPerceptionDebugger_FindsTheComponent) {
     panel.Collect(world, agent.pawn);
     CHECK(panel.LineCount() == 1 && panel.FindLine("Hearing: ") == 0);
 
-    REQUIRE(!AddPerception(world, agent.ai, Sight()).IsNull());
+    const ObjectHandle own = AddPerception(world, agent.ai, Sight());
+    REQUIRE(!own.IsNull());
     panel.Collect(world, agent.pawn);
     CHECK(panel.LineCount() == 1 && panel.FindLine("Sight: ") == 0);
+
+    // component가 파괴되면 다음 차례의 것이다.
+    REQUIRE(world.DestroyComponent(own));
+    fixture.Frames(1);
+    panel.Collect(world, agent.pawn);
+    CHECK(panel.LineCount() == 1 && panel.FindLine("Hearing: ") == 0);
 
     // Pawn이 아닌 대상은 그 Actor의 것이다.
     const ObjectHandle tower = SpawnMarker(world, Noise);

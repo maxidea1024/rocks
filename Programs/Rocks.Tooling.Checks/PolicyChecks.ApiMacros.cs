@@ -71,8 +71,10 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
         // 시험이 콘솔 영역과 CVar를 직접 등록한다(StateTree SR6a — EngineModular 링크).
         "Engine/Source/Runtime/GameplayStateTree/Private/GameplayStateTreeSettings.h",
-        // 시험이 게임플레이 디버거의 AI 항목을 모듈 로드 없이 만든다(AiRuntime 15.9절).
+        // 시험이 게임플레이 디버거의 AI 항목을 모듈 로드 없이 만든다(AiRuntime 15.10절).
         "Engine/Source/Runtime/Ai/Private/Debugger/AiDebuggerCategories.h",
+        // 시험이 AI 모듈의 콘솔 영역과 CVar를 직접 등록한다(AiRuntime 15.10절).
+        "Engine/Source/Runtime/Ai/Private/AiVariables.h",
         // 시험이 접근성 발행의 차이와 글 단위 계산을 OS 없이 직접 부른다(UiToolkit 53.14.5·53.14.6절).
         "Engine/Source/Runtime/PlatformWindow/Private/Common/AccessibilityChanges.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/AccessibilityTextView.h",
