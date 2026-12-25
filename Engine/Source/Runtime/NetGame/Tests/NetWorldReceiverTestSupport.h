@@ -15,7 +15,9 @@ int32 ScoreOf(World& world, ObjectHandle actor) noexcept;
 
 // 권한이 없는 World 하나와 그 받는 쪽이다. 복제가 쓰는 메모리는 ServerWorld와 함께 실패한다.
 struct ClientWorld {
-    explicit ClientWorld(bool playing = true) noexcept;
+    // subsystems는 World가 끝날 때까지 있어야 한다.
+    explicit ClientWorld(bool playing = true,
+                         Span<const WorldSubsystemType> subsystems = {}) noexcept;
     ~ClientWorld();
 
     void Frame() noexcept;
@@ -49,6 +51,22 @@ struct ClientWorld {
     uint64 nowNs = 0;
 };
 
+// 같은 서버에 붙은 또 하나의 클라이언트다. 잃지 않고, 큰 메시지는 받지 않는다.
+struct OtherClient {
+    explicit OtherClient(ServerWorld& server,
+                         Span<const WorldSubsystemType> subsystems = {}) noexcept;
+
+    // 서버가 마지막으로 담은 상태를 옮기고 수신 단계를 돈다.
+    void Receive() noexcept;
+
+    ServerWorld& server;
+    ClientWorld client;
+    uint32 connection = 0;
+
+private:
+    uint64 packet_ = 0;
+};
+
 // 도착할지 아직 모르는 패킷 하나다.
 struct HeldPacket {
     uint8 body[NetMaxBodyBytes]{};
@@ -57,7 +75,9 @@ struct HeldPacket {
 
 // 서버와 클라이언트 World, 그 사이의 연결 하나다.
 struct WorldLink {
-    explicit WorldLink(bool playing = true) noexcept;
+    // subsystems는 두 World가 모두 쓴다.
+    explicit WorldLink(bool playing = true,
+                       Span<const WorldSubsystemType> subsystems = {}) noexcept;
 
     // 서버의 지금 상태를 모두 옮기고 클라이언트의 수신 단계를 돈다. 메모리가 없어 읽지 못한 패킷은
     // 잃은 것으로 하고 거짓이다.
@@ -66,10 +86,14 @@ struct WorldLink {
     // 서버와 클라이언트가 frame 하나씩 돌고 옮긴다.
     bool Step() noexcept;
 
-    // 서버의 지금 상태를 패킷 하나에 담아 둔다. 서버는 간 것으로 안다.
+    // 서버의 지금 상태를 패킷 하나에 담아 둔다. 서버는 간 것으로 안다. 들지 못한 것이 있으면
+    // 참이다.
+    bool HoldSome(HeldPacket& packet) noexcept;
+    // HoldSome과 같고 모두 들어야 한다.
     void Hold(HeldPacket& packet) noexcept;
     // 담아 둔 패킷이 도착하거나 사라진다. 메모리가 없어 읽지 못했으면 사라진 것으로 하고
-    // 거짓이다. 클라이언트의 수신 단계는 돌지 않는다.
+    // 거짓이다. 클라이언트의 수신 단계는 돌지 않는다. 뒤에 담은 것이나 큰 메시지가 이미
+    // 도착했으면 사라져야 한다. 늦은 패킷은 전송 계층이 버린다.
     bool Resolve(HeldPacket& packet, bool arrives) noexcept;
 
     ObjectHandle Remote(ObjectHandle actor) noexcept {

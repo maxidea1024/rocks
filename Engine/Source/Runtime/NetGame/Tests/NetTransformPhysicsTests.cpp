@@ -1,0 +1,362 @@
+#include "NetPlacementTestSupport.h"
+
+#include <Base/InitializerList.h>
+#include <Physics/PhysicsWorldSubsystem.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Physics/PhysicsScene.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <WorldTestFixtures/PlacementFixture.generated.h>
+
+// 물리로 움직이는 Actor를 서버에서 클라이언트까지 보내는 시험이다(Docs/Design/GameNetworking
+// 6.33·6.36절). body의 규칙 하나하나는 Physics의 PhysicsServerMovedTests가 본다.
+namespace rocks::net::test::net_transform_physics_tests_file {
+
+using world_fixture::PlacedCrate;
+
+namespace {
+
+constexpr double Height = 500.0;
+constexpr double Apart = 100.0;
+
+Span<const WorldSubsystemType> PhysicsTypes() noexcept {
+    static const WorldSubsystemType types[] = {PhysicsWorldSubsystem::Type()};
+    return Span<const WorldSubsystemType>(types);
+}
+
+struct Crate {
+    bool simulates = false;
+    // 게임이 켜 둔 설정값이다.
+    bool wants = false;
+    ObjectHandle weldRoot{};
+    PhysicsBodyHandle body{};
+};
+
+Crate Read(World& world, ObjectHandle actor) noexcept {
+    auto crate =
+        world.With<PrimitiveComponent>(RootOf(world, actor), [](PrimitiveComponent& box) noexcept {
+            return Crate{.simulates = box.IsSimulatingPhysics(),
+                         .wants = box.GetBodySettings().simulatePhysics,
+                         .weldRoot = box.WeldRoot(),
+                         .body = box.PhysicsBody()};
+        });
+    CHECK(crate);
+    return crate ? crate.Value() : Crate{};
+}
+
+Vec3d BodyVelocity(World& world, ObjectHandle actor) noexcept {
+    auto read = world.GetPhysicsScene()->ReadKinematics(Read(world, actor).body);
+    CHECK(read);
+    return read ? read.Value().linearVelocity : Vec3d();
+}
+
+Vec3d ActorVelocity(World& world, ObjectHandle actor) noexcept {
+    auto velocity =
+        world.With<Actor>(actor, [](Actor& value) noexcept { return value.Velocity(); });
+    CHECK(velocity);
+    return velocity ? velocity.Value() : Vec3d();
+}
+
+template <class Change>
+void ChangeBox(World& world, ObjectHandle actor, Change&& change) noexcept {
+    CHECK(world.With<BoxComponent>(RootOf(world, actor), [&](BoxComponent& box) noexcept {
+        change(box);
+        return Result<void>::Success();
+    }));
+}
+
+// place에 두고 끝낸다. 끝내기 전에 change를 부른다.
+template <class Change>
+void Finish(World& world, ObjectHandle actor, const Vec3d& place, Change&& change) noexcept {
+    ChangeBox(world, actor, change);
+    CHECK(world.SetSpawnTransform(actor, Transform(Quatd::Identity(), place, Vec3d::One())));
+    CHECK(world.FinishSpawning(actor));
+}
+
+struct PhysicsLink : PlacementLink {
+    PhysicsLink() noexcept : PlacementLink(true, PhysicsTypes()) {
+    }
+
+    // 서버의 상자다. 클라이언트는 언제나 시뮬레이션을 켠 채 만든다.
+    ObjectHandle AddCrate(const Vec3d& place, bool simulates = true) noexcept {
+        const ObjectHandle crate = server.SpawnDeferred(ObjectTypeIdOf<PlacedCrate>(), true);
+        Finish(Server(), crate, place,
+               [simulates](BoxComponent& box) noexcept { box.SetSimulatePhysics(simulates); });
+        return crate;
+    }
+};
+
+// 두 상자를 place에서 붙인다. rider의 상대 자리는 (Apart, 0, 0)이다.
+void Attach(World& world, ObjectHandle rider, ObjectHandle carrier, bool weld) noexcept {
+    MoveActor(world, rider, Vec3d(Apart, 0.0, 0.0));
+    const ObjectHandle parent = RootOf(world, carrier);
+    AttachmentRules rules = AttachmentRules::KeepRelativeTransform();
+    rules.weldSimulatedBodies = weld;
+    CHECK(world.With<SceneComponent>(RootOf(world, rider), [&](SceneComponent& root) noexcept {
+        return root.AttachTo(parent, rules);
+    }));
+}
+
+// 이쪽만의 겹침 상자를 놓고, 거기에 들어온 것을 센다. 동시에 하나만 있어야 한다.
+class OverlapWatch {
+public:
+    static constexpr uint32 MaxTriggers = 4;
+
+    explicit OverlapWatch(World& world) noexcept : world_(world) {
+        PlacedCrate::SetOverlapHook(&OverlapWatch::Note, this);
+    }
+
+    ~OverlapWatch() {
+        PlacedCrate::SetOverlapHook(nullptr, nullptr);
+    }
+
+    OverlapWatch(const OverlapWatch&) = delete;
+    OverlapWatch& operator=(const OverlapWatch&) = delete;
+
+    void Add(const Vec3d& place) noexcept {
+        auto trigger = world_.SpawnActorDeferred<PlacedCrate>();
+        REQUIRE((trigger && triggerCount_ < MaxTriggers));
+        triggers_[triggerCount_++] = trigger.Value();
+        Finish(world_, trigger.Value(), place, [](BoxComponent& box) noexcept {
+            box.SetSimulatePhysics(false);
+            CHECK(box.SetCollisionResponseToAllChannels(CollisionResponse::Overlap));
+        });
+    }
+
+    // Add한 차례의 상자에 들어온 횟수다.
+    uint32 Count(uint32 trigger) const noexcept {
+        return counts_[trigger];
+    }
+
+private:
+    static void Note(PlacedCrate& crate, ObjectHandle, void* user) noexcept {
+        OverlapWatch& self = *static_cast<OverlapWatch*>(user);
+        if (&crate.GetWorld() != &self.world_) {
+            return;
+        }
+
+        for (uint32 index = 0; index < self.triggerCount_; ++index) {
+            self.counts_[index] += self.triggers_[index] == crate.Handle() ? 1 : 0;
+        }
+    }
+
+    World& world_;
+    ObjectHandle triggers_[MaxTriggers]{};
+    uint32 counts_[MaxTriggers]{};
+    uint32 triggerCount_ = 0;
+};
+
+} // namespace
+
+// 떨어지는 상자는 서버를 그대로 따라온다. 갱신이 없으면 이쪽에서 더 떨어지지 않는다.
+TEST(NetTransform_FallingCratesFollowTheServer) {
+    PhysicsLink link;
+    World& client = link.Client();
+    const ObjectHandle crate = link.AddCrate(Vec3d(0.0, 0.0, Height));
+    for (uint32 step = 0; step < 30; ++step) {
+        REQUIRE(link.Step());
+        CHECK(link.Matches(crate));
+    }
+
+    const ObjectHandle mine = link.Remote(crate);
+    CHECK((Read(link.Server(), crate).simulates && LocationOf(client, mine).z < Height - 50.0));
+    const Crate state = Read(client, mine);
+    CHECK((!state.simulates && state.wants));
+    CHECK(ActorVelocity(client, mine).z < -200.0);
+    const Vec3d before = LocationOf(client, mine);
+    for (uint32 frame = 0; frame < 30; ++frame) {
+        link.client.Frame();
+    }
+
+    CHECK(IsNear(LocationOf(client, mine), before, 0.01));
+    REQUIRE(link.Step());
+    CHECK(link.Matches(crate));
+}
+
+// 바닥에 멈춘 상자는 속도 0까지 보내고 더 보내지 않는다. 다시 밀면 다시 따라온다.
+TEST(NetTransform_RestingCratesGoQuiet) {
+    PhysicsLink link;
+    World& server = link.Server();
+    const ObjectHandle floor = link.server.SpawnDeferred(ObjectTypeIdOf<PlacedCrate>(), false);
+    Finish(server, floor, Vec3d(0.0, 0.0, -20.0), [](BoxComponent& box) noexcept {
+        CHECK(box.SetBoxExtent(Vec3d(2'000.0, 2'000.0, 20.0)));
+        box.SetSimulatePhysics(false);
+    });
+    const ObjectHandle crate = link.AddCrate(Vec3d(0.0, 0.0, 60.0));
+    const auto rest = [&]() noexcept {
+        for (uint32 step = 0; step < 300; ++step) {
+            REQUIRE(link.Step());
+        }
+
+        CHECK((link.Matches(crate) && ActorVelocity(server, crate) == Vec3d()));
+        CHECK(ActorVelocity(link.Client(), link.Remote(crate)) == Vec3d());
+        HeldPacket quiet;
+        link.Hold(quiet);
+        CHECK(quiet.writer.Items().IsEmpty());
+        (void)link.Resolve(quiet, true);
+    };
+    rest();
+    const double before = LocationOf(server, crate).x;
+    ChangeBox(server, crate, [](BoxComponent& box) noexcept {
+        box.SetPhysicsLinearVelocity(Vec3d(300.0, 0.0, 0.0));
+    });
+    REQUIRE((link.Step() && link.Step()));
+    CHECK((link.Matches(crate) && ActorVelocity(link.Client(), link.Remote(crate)).x > 50.0));
+    rest();
+    CHECK(LocationOf(server, crate).x > before + 5.0);
+}
+
+// 늦게 들어온 연결의 상자는 처음부터 받은 자리에 있다. 원점의 것과 겹치지 않고, 떨어지지 않는다.
+TEST(NetTransform_LateCratesStartInPlace) {
+    PhysicsLink link;
+    World& server = link.Server();
+    const ObjectHandle crate = link.AddCrate(Vec3d(0.0, 0.0, Height));
+    link.Settle(10);
+    OtherClient late(link.server, PhysicsTypes());
+    World& client = *late.client.world;
+    REQUIRE(link.Step());
+    const Vec3d place = LocationOf(server, crate);
+    OverlapWatch watch(client);
+    watch.Add(Vec3d());
+    watch.Add(place);
+    late.client.Frame();
+    late.Receive();
+    const ObjectHandle mine = late.client.Find(link.server.Find(crate));
+    REQUIRE(late.client.IsLive(mine));
+    for (uint32 frame = 0; frame < 20; ++frame) {
+        late.client.Frame();
+    }
+
+    CHECK((watch.Count(0) == 0 && watch.Count(1) == 1));
+    CHECK((client.IsActorMovedByServer(mine) && !Read(client, mine).simulates));
+    CHECK(IsNear(LocationOf(client, mine), place, LocalTolerance));
+}
+
+// 새 부모 밑으로 갈 때 옛 값과 새 값을 섞은 자리를 지나지 않는다.
+TEST(NetTransform_AttachingSkipsMixedPlaces) {
+    PhysicsLink link;
+    World& client = link.Client();
+    const Vec3d far(0.0, 600.0, 900.0);
+    const Vec3d start(300.0, 0.0, 900.0);
+    const ObjectHandle carrier = link.AddCrate(far, false);
+    const ObjectHandle rider = link.AddCrate(start, false);
+    link.Settle();
+    OverlapWatch watch(client);
+    watch.Add(Vec3d(Apart, 0.0, 0.0)); // 새 상대 값을 월드 값으로 읽은 자리
+    watch.Add(far + start);            // 옛 월드 값을 상대 값으로 읽은 자리
+    watch.Add(far + Vec3d(Apart, 0.0, 0.0));
+    link.client.Frame();
+    Attach(link.Server(), rider, carrier, false);
+    link.Settle();
+    CHECK(link.Matches(rider));
+    CHECK((watch.Count(0) == 0 && watch.Count(1) == 0 && watch.Count(2) == 1));
+    // 이쪽 설정으로는 시뮬레이션하지만 붙은 채다.
+    CHECK(Read(client, link.Remote(rider)).wants);
+}
+
+// 다른 Actor에 용접한 것은 이쪽에서도 합쳐져 함께 움직인다. 늦게 들어온 연결도 같고, 풀면 갈라진다.
+TEST(NetTransform_WeldedCratesStayWelded) {
+    PhysicsLink link;
+    World& server = link.Server();
+    World& client = link.Client();
+    const ObjectHandle carrier = link.AddCrate(Vec3d(0.0, 0.0, Height));
+    const ObjectHandle rider = link.AddCrate(Vec3d(0.0, Apart, Height));
+    for (const ObjectHandle crate : {carrier, rider}) {
+        ChangeBox(server, crate, [](BoxComponent& box) noexcept { box.SetEnableGravity(false); });
+    }
+
+    Attach(server, rider, carrier, true);
+    REQUIRE(Read(server, rider).weldRoot == RootOf(server, carrier));
+    link.Settle();
+    const ObjectHandle mine = link.Remote(rider);
+    const ObjectHandle remoteCarrier = link.Remote(carrier);
+    CHECK(Read(client, mine).weldRoot == RootOf(client, remoteCarrier));
+    CHECK((link.Matches(carrier) && link.Matches(rider)));
+
+    // 멈춰 있다 움직이기 시작하면 rider의 값은 바뀌지 않는다. 속도는 부모의 것으로 안다.
+    ChangeBox(server, carrier, [](BoxComponent& box) noexcept {
+        box.SetPhysicsLinearVelocity(Vec3d(240.0, 0.0, 0.0));
+    });
+    for (uint32 step = 0; step < 10; ++step) {
+        REQUIRE(link.Step());
+        CHECK((link.Matches(carrier) && link.Matches(rider)));
+    }
+
+    CHECK(ActorVelocity(server, rider).x > 200.0);
+    CHECK(IsNear(ActorVelocity(client, mine), ActorVelocity(server, rider), 0.6));
+
+    OtherClient late(link.server, PhysicsTypes());
+    REQUIRE(link.Step());
+    late.Receive();
+    World& second = *late.client.world;
+    const ObjectHandle other = late.client.Find(link.server.Find(rider));
+    const ObjectHandle otherCarrier = late.client.Find(link.server.Find(carrier));
+    REQUIRE((late.client.IsLive(other) && late.client.IsLive(otherCarrier)));
+    late.client.Frame();
+    CHECK(Read(second, other).weldRoot == RootOf(second, otherCarrier));
+
+    DetachActor(server, rider);
+    REQUIRE(Read(server, rider).weldRoot.IsNull());
+    link.Settle();
+    CHECK(Read(client, mine).weldRoot.IsNull());
+    CHECK((link.Matches(carrier) && link.Matches(rider)));
+    late.Receive();
+    CHECK(Read(second, other).weldRoot.IsNull());
+}
+
+// 놓은 상자는 받은 속도로 이쪽에서 이어 떨어진다. 용접된 것은 합쳐진 채로 함께 떨어진다.
+TEST(NetTransform_ReleasedCratesKeepFalling) {
+    for (const bool stops : {false, true}) {
+        for (const bool welded : {false, true}) {
+            PhysicsLink link;
+            World& server = link.Server();
+            World& client = link.Client();
+            const ObjectHandle carrier = link.AddCrate(Vec3d(0.0, 0.0, Height));
+            ObjectHandle rider;
+            if (welded) {
+                rider = link.AddCrate(Vec3d(0.0, Apart, Height));
+                Attach(server, rider, carrier, true);
+            }
+
+            ChangeBox(server, carrier, [](BoxComponent& box) noexcept {
+                box.SetPhysicsLinearVelocity(Vec3d(180.0, 0.0, 0.0));
+            });
+            for (uint32 step = 0; step < 10; ++step) {
+                REQUIRE(link.Step());
+            }
+
+            const ObjectHandle mine = link.Remote(carrier);
+            const ObjectHandle remoteRider = welded ? link.Remote(rider) : ObjectHandle{};
+            const Vec3d place = LocationOf(server, carrier);
+            const Vec3d velocity = ActorVelocity(server, carrier);
+            const auto release = [&](ObjectHandle actor) noexcept {
+                CHECK((stops ? link.server.Stop(actor, true) : link.SetFollows(actor, false)));
+            };
+            // 부모를 먼저 끝내면 rider는 월드 자리로 나가 풀린다.
+            if (welded && stops) {
+                release(rider);
+            }
+
+            release(carrier);
+
+            REQUIRE((link.Exchange() && link.Exchange()));
+            CHECK((!client.IsActorMovedByServer(mine) && Read(client, mine).simulates));
+            CHECK(IsNear(LocationOf(client, mine), place, LocalTolerance));
+            CHECK(IsNear(BodyVelocity(client, mine), velocity, 1.0));
+            CHECK((!welded || Read(client, remoteRider).weldRoot == RootOf(client, mine)));
+            for (uint32 frame = 0; frame < 20; ++frame) {
+                link.client.Frame();
+            }
+
+            const Vec3d fallen = LocationOf(client, mine);
+            CHECK((fallen.x > place.x + 30.0 && fallen.z < place.z - 30.0));
+            CHECK((!welded || IsNear(LocationOf(client, remoteRider) - fallen,
+                                     LocationOf(server, rider) - LocationOf(server, carrier),
+                                     WorldTolerance)));
+        }
+    }
+}
+
+} // namespace rocks::net::test::net_transform_physics_tests_file

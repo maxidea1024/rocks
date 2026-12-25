@@ -69,6 +69,12 @@ void DetachActor(World& world, ObjectHandle actor) noexcept {
     }));
 }
 
+ObjectHandle BaseOf(World& world, ObjectHandle actor) noexcept {
+    auto base = world.With<PlacedActor>(
+        actor, [](PlacedActor& value) noexcept { return value.base.Handle(); });
+    return base ? base.Value() : ObjectHandle{};
+}
+
 ObjectHandle ArmOf(World& world, ObjectHandle actor) noexcept {
     auto arm = world.With<PlacedActor>(
         actor, [](PlacedActor& value) noexcept { return value.arm.Handle(); });
@@ -110,10 +116,6 @@ ObjectHandle PlacementLink::RemoteOf(ObjectHandle component) noexcept {
         return {};
     }
 
-    if (component == RootOf(Server(), owner)) {
-        return RootOf(Client(), remote);
-    }
-
     const NetObjectId id = server.Find(owner);
     const Span<const NetObjectPart> parts = server.Server().Parts(id);
     for (usize part = 1; part < parts.Size(); ++part) {
@@ -122,7 +124,17 @@ ObjectHandle PlacementLink::RemoteOf(ObjectHandle component) noexcept {
         }
     }
 
-    return component == ArmOf(Server(), owner) ? ArmOf(Client(), remote) : ObjectHandle{};
+    if (component == ArmOf(Server(), owner)) {
+        return ArmOf(Client(), remote);
+    }
+
+    // 선언된 루트는 이쪽이 루트를 바꿨어도 그 component다.
+    const ObjectHandle base = BaseOf(Server(), owner);
+    if (component == base) {
+        return BaseOf(Client(), remote);
+    }
+
+    return component == RootOf(Server(), owner) ? RootOf(Client(), remote) : ObjectHandle{};
 }
 
 bool PlacementLink::Matches(ObjectHandle actor) noexcept {
@@ -160,6 +172,21 @@ bool PlacementLink::Matches(ObjectHandle actor) noexcept {
                AngularDistance(expected.rotation, found.rotation) < 0.01;
     }
 
+    struct Pose {
+        Transform world;
+        uint32 absolute = 0;
+    };
+    const auto read = [](SceneComponent& scene) noexcept {
+        return Pose{.world = scene.WorldTransformOrComponents(),
+                    .absolute = (scene.IsAbsoluteLocation() ? 1u : 0u) |
+                                (scene.IsAbsoluteRotation() ? 2u : 0u) |
+                                (scene.IsAbsoluteScale() ? 4u : 0u)};
+    };
+    auto pose = Server().With<SceneComponent>(root, read);
+    auto remotePose = Client().With<SceneComponent>(remoteRoot, read);
+    same = same && pose && remotePose && pose.Value().absolute == remotePose.Value().absolute &&
+           AngularDistance(pose.Value().world.rotation, remotePose.Value().world.rotation) < 0.02 &&
+           IsNear(pose.Value().world.scale, remotePose.Value().world.scale, 1.0e-3);
     const Vec3d expected = LocationOf(Server(), actor);
     const Vec3d found = LocationOf(Client(), mine);
     auto velocity =

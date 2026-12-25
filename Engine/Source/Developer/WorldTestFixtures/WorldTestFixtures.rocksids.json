@@ -1480,6 +1480,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PlacedCrate::box",
+      "id": "1349e7b3da844b28bbece22daf96e59f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PlacedMount::charge",
       "id": "de4998c00dc548558e25882c6e5de2be",
       "aliases": [],
@@ -2679,6 +2686,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::world_fixture::PlacedCrate::box",
+      "id": "7e77a0aea6dc49f3b491130b5065b4e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::world_fixture::ReplicatedPairActor::first",
       "id": "84a1c458f7bb4620b76535d6df462d46",
       "aliases": [],
@@ -3367,6 +3381,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::PlacedArm",
       "id": "c2a87e16a0d04bbeac4005fe6ddbbcd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacedCrate",
+      "id": "56b32317382146178f5155a8b858ec40",
       "aliases": [],
       "retired": false
     },

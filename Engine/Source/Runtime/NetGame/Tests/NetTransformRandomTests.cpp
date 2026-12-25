@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <NetGame/NetTransform.generated.h>
@@ -24,9 +25,20 @@ constexpr usize MaxActors = 7;
 struct Shape {
     NetPlacementMode mode = NetPlacementMode::None;
     NetObjectId parent;
+    // 서버에서 붙은 component다.
+    ObjectHandle component;
+    bool grips = false;
     Vec3d location;
+    Quatd rotation = Quatd::Identity();
     double scale = 1.0;
 };
+
+bool SocketIsGrip(World& world, ObjectHandle component) noexcept {
+    auto grips = world.With<SceneComponent>(component, [](SceneComponent& scene) noexcept {
+        return scene.AttachSocketName() == StringView("Grip");
+    });
+    return grips && grips.Value();
+}
 
 struct Model {
     ObjectHandle actor;
@@ -114,10 +126,13 @@ void RandomScene::Change() noexcept {
     } else if (kind < 13) {
         DetachActor(world, actor);
     } else if (kind == 13) {
-        const double scale = 1.0 + Pick(2);
-        REQUIRE(world.With<SceneComponent>(
-            RootOf(world, actor), [scale](SceneComponent& root) noexcept {
-                return root.SetRelativeScale(Vec3d(scale, scale, scale));
+        // 키우면 조상마다 정밀도의 오차가 곱해진다.
+        const double scale = Pick(2) == 0 ? 1.0 : 0.5;
+        const double yaw = 90.0 * Pick(4);
+        REQUIRE(
+            world.With<SceneComponent>(RootOf(world, actor), [&](SceneComponent& root) noexcept {
+                return root.SetRelativeScale(Vec3d(scale, scale, scale)) &&
+                       root.SetRelativeRotation(Rotator<double>(0.0, yaw, 0.0).ToQuaternion());
             }));
     } else if (kind == 14) {
         world.MarkActorMoved(actor, true);
@@ -151,7 +166,14 @@ void RandomScene::Note() noexcept {
         Shape shape;
         shape.mode = placement.mode;
         shape.parent = link.server.Find(placement.parent.Handle());
+        if (shape.mode == NetPlacementMode::Attached) {
+            const ObjectHandle root = RootOf(link.Server(), model.actor);
+            shape.component = ParentOf(link.Server(), root);
+            shape.grips = SocketIsGrip(link.Server(), root);
+        }
+
         shape.location = placement.location;
+        shape.rotation = placement.rotation;
         shape.scale = placement.scale.x;
         REQUIRE(model.shapes.TryPushBack(shape));
     }
@@ -211,10 +233,17 @@ bool RandomScene::IsConsistent(const Model& model) noexcept {
         }
     }
 
+    const bool grips = SocketIsGrip(world, root);
     const NetPlacementMode mode =
         parent.IsNull() ? NetPlacementMode::World : NetPlacementMode::Attached;
     for (const Shape& shape : model.shapes) {
-        if (shape.mode == mode && (parent.IsNull() || shape.parent == parentId) &&
+        // 서버에서 이미 없어진 component는 짝을 찾을 수 없다.
+        const ObjectHandle expected =
+            parent.IsNull() ? ObjectHandle{} : link.RemoteOf(shape.component);
+        const bool linked = parent.IsNull() || (shape.parent == parentId && shape.grips == grips &&
+                                                (expected.IsNull() || expected == parent));
+        if (shape.mode == mode && linked &&
+            AngularDistance(shape.rotation, found.rotation) < 0.01 &&
             IsNear(shape.location, found.translation, LocalTolerance) &&
             IsNear(Vec3d(shape.scale, 0.0, 0.0), Vec3d(found.scale.x, 0.0, 0.0), 0.01)) {
             return true;

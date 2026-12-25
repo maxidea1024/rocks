@@ -15,6 +15,8 @@ struct PlacementHooks {
     void* mountUser = nullptr;
     PlacedActor::Hook actor = nullptr;
     void* actorUser = nullptr;
+    PlacedCrate::OverlapHook overlap = nullptr;
+    void* overlapUser = nullptr;
     bool rootAtRegister = false;
 };
 
@@ -127,6 +129,29 @@ void LateRootActor::OnFrameworkComponentsRegistered() noexcept {
 
 Result<void> LateRootActor::OnAwake() noexcept {
     return placementHooks.rootAtRegister ? Result<void>::Success() : MakeRoot(*this);
+}
+
+void PlacedCrate::SetOverlapHook(OverlapHook hook, void* user) noexcept {
+    placementHooks.overlap = hook;
+    placementHooks.overlapUser = user;
+}
+
+void PlacedCrate::OnBeginOverlap(ObjectHandle other) noexcept {
+    if (placementHooks.overlap != nullptr) {
+        placementHooks.overlap(*this, other, placementHooks.overlapUser);
+    }
+}
+
+Result<void> PlacedCrate::InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept {
+    return context.With(&PlacedCrate::box, [](BoxComponent& value) noexcept {
+        if (auto sized = value.SetBoxExtent(Vec3d(20.0, 20.0, 20.0)); !sized) {
+            return sized;
+        }
+
+        value.SetSimulatePhysics(true);
+        value.SetLinearDamping(0.0f);
+        return value.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics);
+    });
 }
 
 } // namespace rocks::world_fixture

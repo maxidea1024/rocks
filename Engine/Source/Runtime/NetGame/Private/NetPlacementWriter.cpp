@@ -234,7 +234,8 @@ Result<void> NetPlacementWriter::Write(ObjectHandle actor, NetObjectId object,
     next.location = place.translation;
     next.rotation = place.rotation;
     next.scale = place.scale;
-    Vec3d velocity = state.Value().velocity;
+    // 용접된 동안의 속도는 부모의 것이라 받는 쪽도 부모에서 읽는다. 끝낼 때는 부모가 없을 수 있다.
+    Vec3d velocity = next.welded && !last ? Vec3d() : state.Value().velocity;
     if (!velocity.IsFinite()) {
         velocity = Vec3d();
         repaired = true;

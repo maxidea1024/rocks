@@ -71,7 +71,8 @@ int32 ScoreOf(World& world, ObjectHandle actor) noexcept {
     return borrow ? borrow.Value().Get().Value()->score : -1;
 }
 
-ClientWorld::ClientWorld(bool playing) noexcept : types(allocator), modules(types, allocator) {
+ClientWorld::ClientWorld(bool playing, Span<const WorldSubsystemType> subsystems) noexcept
+    : types(allocator), modules(types, allocator) {
     REQUIRE(RegisterWorldTypes(modules));
     REQUIRE(generated::NetGame::RegisterModuleTypes(modules));
     REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(modules));
@@ -81,6 +82,7 @@ ClientWorld::ClientWorld(bool playing) noexcept : types(allocator), modules(type
     desc.context = {0x4e57523200000000ull, 1};
     desc.timeStep = {ReceiverStep, 0.25, 8};
     desc.objects.names = &names;
+    desc.subsystems = subsystems;
     auto made = UniquePtr<World>::TryMake(allocator, objects, types, desc);
     REQUIRE(made);
     world = Move(made.Value());
@@ -120,7 +122,34 @@ bool ClientWorld::HasAuthority(ObjectHandle actor) noexcept {
     return authority && authority.Value();
 }
 
-WorldLink::WorldLink(bool playing) noexcept : client(playing) {
+OtherClient::OtherClient(ServerWorld& server, Span<const WorldSubsystemType> subsystems) noexcept
+    : server(server), client(true, subsystems), connection(server.Connect()) {
+}
+
+void OtherClient::Receive() noexcept {
+    for (bool more = true; more;) {
+        HeldPacket packet;
+        more = server.replication->WriteState(connection, packet.writer);
+        NetFrameReader frames(packet.writer.Body());
+        NetFrameView frame;
+        while (frames.Next(frame)) {
+            NetBitReader reader(frame.content);
+            CHECK(client.receiver->ReadState(reader, nullptr));
+        }
+
+        NetPacketFate fate;
+        fate.number = ++packet_;
+        fate.delivered = true;
+        fate.eliciting = true;
+        fate.items = packet.writer.Items();
+        server.Server().OnPacketFate(connection, fate);
+    }
+
+    client.receiver->Settle(nullptr, client.nowNs);
+}
+
+WorldLink::WorldLink(bool playing, Span<const WorldSubsystemType> subsystems) noexcept
+    : server({}, true, subsystems), client(playing, subsystems) {
     connection = server.Connect();
 }
 
@@ -149,9 +178,13 @@ bool WorldLink::Exchange() noexcept {
     return complete;
 }
 
-void WorldLink::Hold(HeldPacket& packet) noexcept {
+bool WorldLink::HoldSome(HeldPacket& packet) noexcept {
     server.Send();
-    CHECK(!server.replication->WriteState(connection, packet.writer));
+    return server.replication->WriteState(connection, packet.writer);
+}
+
+void WorldLink::Hold(HeldPacket& packet) noexcept {
+    CHECK(!HoldSome(packet));
 }
 
 bool WorldLink::Resolve(HeldPacket& packet, bool arrives) noexcept {

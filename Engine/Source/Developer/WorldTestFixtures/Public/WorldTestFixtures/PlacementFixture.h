@@ -6,6 +6,7 @@
 #include <Object/ObjectRefs.h>
 #include <Object/SubobjectDefaultsContext.h>
 #include <World/Actor.h>
+#include <World/Primitives/BoxComponent.h>
 #include <World/SceneComponent.h>
 
 // 위치와 붙이기의 복제를 시험하는 Actor다(Docs/Design/GameNetworking 6d장).
@@ -109,6 +110,26 @@ public:
 
 protected:
     ROCKS_WORLDTESTFIXTURES_API void OnFrameworkComponentsRegistered() noexcept override;
+};
+
+// 한 변이 40 cm인, 물리로 움직이는 상자다. 물리가 없는 World에서는 서 있다.
+ROCKS_CLASS()
+class PlacedCrate final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit PlacedCrate(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+
+    // 다른 Actor와 겹치기 시작하면 부른다. 끝나면 null로 돌려놓는다.
+    using OverlapHook = void (*)(PlacedCrate& crate, ObjectHandle other, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API static void SetOverlapHook(OverlapHook hook, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API void OnBeginOverlap(ObjectHandle other) noexcept override;
+
+    ROCKS_WORLDTESTFIXTURES_API static Result<void>
+    InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
+
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<BoxComponent> box;
 };
 
 } // namespace rocks::world_fixture

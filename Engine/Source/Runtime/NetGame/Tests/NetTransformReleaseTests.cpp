@@ -67,6 +67,12 @@ TEST(NetTransform_LocalActorsStartInPlace) {
     MoveActor(server, actor, Vec3d(55.0, 0.0, 0.0));
     link.Settle();
     CHECK(LocationOf(client, mine) == Vec3d(7.0, 0.0, 0.0));
+    // 보내지도 않는다.
+    MoveActor(server, actor, Vec3d(56.0, 0.0, 0.0));
+    HeldPacket packet;
+    link.Hold(packet);
+    CHECK(packet.writer.Items().IsEmpty());
+    (void)link.Resolve(packet, true);
     REQUIRE(link.server.Configure(actor, NetFilterKind::OwnerOnly, true));
     link.Settle();
     REQUIRE(link.server.Configure(actor, NetFilterKind::Always, true));
@@ -132,7 +138,8 @@ TEST(NetTransform_ReleasedActorsKeepMoving) {
         // 놓는 tick에 옮긴 자리도 간다.
         MoveActor(server, actor, Vec3d(20.0, 0.0, 0.0));
         REQUIRE((stops ? link.server.Stop(actor, true) : link.SetFollows(actor, false)));
-        REQUIRE(link.Exchange());
+        // 끝낸 것은 마지막 값이 확인된 다음에 놓인다.
+        REQUIRE((link.Exchange() && link.Exchange()));
         CHECK(!client.IsActorMovedByServer(mine));
         CHECK(IsNear(LocationOf(client, mine), Vec3d(20.0, 0.0, 0.0), LocalTolerance));
         CHECK(VelocityOf(client, mine) == Vec3d(600.0, 0.0, 0.0));
@@ -225,6 +232,72 @@ TEST(NetTransform_LostParentsLeaveTheFinalPlace) {
     }
 }
 
+// 끝내는 tick의 순간이동과 끄기도 마지막 값에 담긴다.
+TEST(NetTransform_LastTickIsSent) {
+    for (const bool turnsOff : {false, true}) {
+        PlacementLink link;
+        World& server = link.Server();
+        const ObjectHandle actor = link.Add();
+        link.Settle();
+        const ObjectHandle mine = link.Remote(actor);
+        REQUIRE(link.Client().TrackActorTransform(mine, ActorTransformTracking::Own));
+        MoveActor(server, actor, Vec3d(30.0, 0.0, 0.0));
+        server.MarkActorMoved(actor, true);
+        if (turnsOff) {
+            REQUIRE(link.SetFollows(actor, false));
+        }
+
+        REQUIRE(link.server.Stop(actor, true));
+        REQUIRE((link.Exchange() && link.Exchange()));
+        Array<MovedActor> moved(link.client.allocator);
+        REQUIRE(link.Client().TakeMovedActors(moved));
+        CHECK((moved.Size() == 1 && moved[0].actor == mine && moved[0].teleported));
+        CHECK((link.client.IsLive(mine) && link.client.receiver->Find(mine).IsNull()));
+        CHECK(!link.Client().IsActorMovedByServer(mine));
+        CHECK(IsNear(LocationOf(link.Client(), mine), Vec3d(30.0, 0.0, 0.0), LocalTolerance));
+    }
+}
+
+// 꺼진 발사체에 늦게 들어온 연결도 받은 속도로 이어서 날린다. 범위 밖에서 끈 것은 돌아올 때 끈
+// 자리에 놓인다.
+TEST(NetTransform_ReleasedWhileAway) {
+    PlacementLink link;
+    World& server = link.Server();
+    const ObjectHandle actor = link.Add();
+    link.Settle();
+    const ObjectHandle mine = link.Remote(actor);
+    REQUIRE(link.server.Configure(actor, NetFilterKind::OwnerOnly, true));
+    link.Settle();
+    MoveActor(server, actor, Vec3d(400.0, 0.0, 0.0));
+    SetSpeed(server, actor, Vec3d(600.0, 0.0, 0.0));
+    REQUIRE(link.SetFollows(actor, false));
+    link.Settle();
+    CHECK((link.client.IsLive(mine) && LocationOf(link.Client(), mine) == Vec3d()));
+
+    OtherClient late(link.server);
+    REQUIRE(link.server.Configure(actor, NetFilterKind::Always, true));
+    REQUIRE(link.Step());
+    CHECK((link.Remote(actor) == mine && !link.Client().IsActorMovedByServer(mine)));
+    CHECK(IsNear(LocationOf(link.Client(), mine), Vec3d(400.0, 0.0, 0.0), LocalTolerance));
+
+    late.Receive();
+    const ObjectHandle other = late.client.Find(link.server.Find(actor));
+    REQUIRE(late.client.IsLive(other));
+    auto movement = late.client.world->AddComponent<ProjectileMovementComponent>(other);
+    REQUIRE(movement);
+    CHECK(VelocityOf(*late.client.world, other) == Vec3d(600.0, 0.0, 0.0));
+    REQUIRE(late.client.world->With<ProjectileMovementComponent>(
+        movement.Value(), [](ProjectileMovementComponent& value) noexcept {
+            return value.SetVelocity(Vec3d(600.0, 0.0, 0.0));
+        }));
+    for (uint32 step = 0; step < 6; ++step) {
+        late.client.Frame();
+    }
+
+    const Vec3d reached = LocationOf(*late.client.world, other);
+    CHECK((reached.x > 440.0 && reached.x < 470.0));
+}
+
 // 이어진 이동은 쓸고 가고, 이어지지 않은 이동은 순간이동이다.
 TEST(NetTransform_JumpsAreTeleports) {
     PlacementLink link;
@@ -245,9 +318,11 @@ TEST(NetTransform_JumpsAreTeleports) {
     seen = step(5'000.0);
     CHECK((seen.moved && seen.teleported));
 
-    // 속도를 보내며 빠르게 난다. 200 m/s다.
+    // 속도를 보내며 빠르게 난다. 200 m/s다. 받은 자리로 어림한 속도가 느려도 받은 속도로 안다.
+    (void)step(1.0);
     SetSpeed(server, actor, Vec3d(20'000.0, 0.0, 0.0));
-    CHECK(step(333.0).moved);
+    seen = step(3'000.0);
+    CHECK((seen.moved && !seen.teleported));
     for (uint32 move = 0; move < 5; ++move) {
         seen = step(333.0);
         CHECK((seen.moved && !seen.teleported));
@@ -255,7 +330,7 @@ TEST(NetTransform_JumpsAreTeleports) {
 
     // 속도 0으로 빠르게 옮겨진다. 처음 한 번만 순간이동이다.
     SetSpeed(server, actor, Vec3d());
-    (void)step(0.0);
+    (void)step(1.0);
     for (uint32 frame = 0; frame < 30; ++frame) {
         (void)link.Step();
     }
@@ -273,8 +348,11 @@ TEST(NetTransform_JumpsAreTeleports) {
         (void)link.Step();
     }
 
-    seen = step(250.0);
-    CHECK((seen.moved && !seen.teleported));
+    // 쉰 시간으로 나누면 느린 이동이 되어 두 번째부터 순간이동으로 보인다.
+    for (uint32 move = 0; move < 3; ++move) {
+        seen = step(250.0);
+        CHECK((seen.moved && !seen.teleported));
+    }
 
     // 서버가 순간이동이라 한 것은 가까워도 순간이동이다.
     server.MarkActorMoved(actor, true);
@@ -292,6 +370,20 @@ TEST(NetTransform_JumpsAreTeleports) {
     REQUIRE(link.Step());
     seen = TakeMove(link, actor);
     CHECK((seen.moved && !seen.teleported));
+
+    // 순간이동을 담은 레코드를 잃으면 다음에 닿은 이동이 순간이동이다.
+    DetachActor(server, actor);
+    link.Settle();
+    (void)TakeMove(link, actor);
+    server.MarkActorMoved(actor, true);
+    HeldPacket lost;
+    link.Hold(lost);
+    CHECK(!lost.writer.Items().IsEmpty());
+    seen = step(1.0);
+    CHECK((seen.moved && seen.teleported));
+    (void)link.Resolve(lost, false);
+    link.Settle();
+    CHECK(link.Matches(actor));
 }
 
 // 붙이기와 옮기기의 어느 할당이 실패해도 다음 단계에 맞는다.

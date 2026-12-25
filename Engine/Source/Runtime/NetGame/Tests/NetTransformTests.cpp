@@ -57,6 +57,8 @@ Result<void> NotePlace(PlacedActor& actor, PlacedActor::Moment moment,
                        ClientHooks& hooks) noexcept {
     ++hooks.calls;
     hooks.places[static_cast<usize>(moment)] = actor.ActorLocation();
+    // 시작하는 코드부터 서버가 옮기는 것으로 안다.
+    CHECK(actor.GetWorld().IsActorMovedByServer(actor.Handle()));
     return Result<void>::Success();
 }
 
@@ -322,8 +324,8 @@ TEST(NetTransform_ChildrenStandStillUntilTheNewParentArrives) {
     link.Settle();
     CHECK((link.Matches(old) && link.Remote(next).IsNull()));
     CHECK(LocationOf(link.Client(), link.Remote(child)) == before);
-    (void)link.Resolve(lost, true);
-    link.client.receiver->Settle(nullptr, link.client.nowNs);
+    (void)link.Resolve(lost, false);
+    link.Settle();
     CHECK((link.Matches(next) && link.Matches(child)));
 }
 
@@ -353,6 +355,11 @@ TEST(NetTransform_SwappedParentsSettle) {
         REQUIRE(link.Step());
         if (lostFirst != 0) {
             (void)link.Resolve(held, false);
+        }
+
+        if (lostFirst == 1) {
+            // 위의 것이 아래로 가라는 값만 왔다. 이쪽에서는 아직 고리라 서서 기다린다.
+            CHECK(ParentOf(link.Client(), RootOf(link.Client(), link.Remote(upper))).IsNull());
         }
 
         link.Settle();
@@ -391,6 +398,85 @@ TEST(NetTransform_LocalAttachmentsYield) {
         CHECK((kind == 2 || link.Matches(child)));
         // 떼인 것은 그 자리에 남는다.
         CHECK(ParentOf(client, RootOf(client, between)).IsNull());
+    }
+}
+
+// 이쪽 게임 코드가 서버의 부모에서 떼어 온 component나, 서버에서 루트가 없는 Actor의 루트가 고리를
+// 만들어도 그것을 뗀다. 서버가 그 배치를 다시 보내지 않으므로 기다리면 풀리지 않는다.
+TEST(NetTransform_LocalPartsYield) {
+    for (const bool rootless : {false, true}) {
+        PlacementLink link;
+        World& server = link.Server();
+        World& client = link.Client();
+        const ObjectHandle parent = link.Add();
+        const ObjectHandle child = link.Add();
+        MoveActor(server, parent, Vec3d(100.0, 0.0, 0.0));
+        if (rootless) {
+            link.Settle();
+            REQUIRE(server.With<Actor>(
+                parent, [](Actor& value) noexcept { return value.SetRootComponent({}); }));
+        }
+
+        link.Settle();
+        const ObjectHandle mine = link.Remote(child);
+        const ObjectHandle arm = ArmOf(client, link.Remote(parent));
+        const ObjectHandle taken = rootless ? BaseOf(client, link.Remote(parent)) : arm;
+        const ObjectHandle root = RootOf(client, mine);
+        REQUIRE(client.With<SceneComponent>(taken, [root](SceneComponent& scene) noexcept {
+            return scene.AttachTo(root, AttachmentRules::KeepRelativeTransform());
+        }));
+        AttachActor(server, child, ArmOf(server, parent));
+        link.Settle();
+        CHECK((ParentOf(client, root) == arm && ParentOf(client, taken).IsNull()));
+        CHECK((!rootless || link.Matches(child)));
+    }
+}
+
+// 이쪽 게임이 부모를 계층의 한도까지 깊이 붙여 두면 자식을 붙일 수 없다. 붙었을 자리에 두고 한 번
+// 알린다.
+TEST(NetTransform_TooDeepParentsLeaveTheChildInPlace) {
+    PlacementLink link;
+    World& server = link.Server();
+    World& client = link.Client();
+    const ObjectHandle parent = link.Add();
+    const ObjectHandle child = link.Add();
+    MoveActor(server, parent, Vec3d(100.0, 0.0, 0.0));
+    MoveActor(server, child, Vec3d(10.0, 0.0, 0.0));
+    link.Settle();
+    auto local = client.SpawnActor<PlacedActor>();
+    REQUIRE(local);
+    // 아래로 이어 붙인다. 위에 끼우면 붙일 때마다 모두가 움직인다.
+    Array<ObjectHandle> chain(link.client.allocator);
+    REQUIRE(chain.TryPushBack(RootOf(client, local.Value())));
+    while (chain.Size() < SceneComponent::MaxHierarchyDepth) {
+        auto next = client.AddComponent<SceneComponent>(local.Value());
+        REQUIRE(next);
+        const ObjectHandle above = chain[chain.Size() - 1];
+        REQUIRE(client.With<SceneComponent>(next.Value(), [above](SceneComponent& scene) noexcept {
+            return scene.AttachTo(above, AttachmentRules::KeepRelativeTransform());
+        }));
+        REQUIRE(chain.TryPushBack(next.Value()));
+    }
+
+    const ObjectHandle remoteParent = link.Remote(parent);
+    AttachActor(client, remoteParent, chain[chain.Size() - 1]);
+    REQUIRE(!ParentOf(client, RootOf(client, remoteParent)).IsNull());
+    GameLogCounter logs(link.client.allocator);
+    AttachActor(server, child, RootOf(server, parent));
+    link.Settle();
+    const ObjectHandle mine = link.Remote(child);
+    CHECK((logs.errors == 1 && ParentOf(client, RootOf(client, mine)).IsNull()));
+    CHECK(IsNear(LocationOf(client, mine), Vec3d(110.0, 0.0, 0.0), LocalTolerance));
+    // 부모가 돌아온 뒤 다시 받으면 붙는다.
+    MoveActor(server, parent, Vec3d(200.0, 0.0, 0.0));
+    link.Settle();
+    MoveActor(server, child, Vec3d(20.0, 0.0, 0.0));
+    link.Settle();
+    CHECK((link.Matches(parent) && link.Matches(child) && logs.errors == 1));
+    // 아래부터 없앤다. 위부터 없애면 남은 것이 모두 움직인다.
+    while (chain.Size() > 1) {
+        CHECK(client.DestroyComponent(chain[chain.Size() - 1]));
+        REQUIRE(chain.TryRemoveAt(chain.Size() - 1));
     }
 }
 
@@ -452,6 +538,33 @@ TEST(NetTransform_LostTargetsFallBackToTheRoot) {
         CHECK(
             IsNear(LocationOf(client, link.Remote(child)), Vec3d(300.0, 0.0, 0.0), WorldTolerance));
     }
+}
+
+// 부모에 루트도 없으면 지금 자리에 붙지 않은 채 있다. 끝없이 기다리지 않는다.
+TEST(NetTransform_LostTargetsWithoutARootStayInPlace) {
+    GameLogCounter logs(NetAllocator());
+    PlacementLink link;
+    World& server = link.Server();
+    World& client = link.Client();
+    const ObjectHandle parent = link.Add(ObjectTypeIdOf<Actor>());
+    auto mount = server.AddComponent<PlacedMount>(parent);
+    REQUIRE(mount);
+    const ObjectHandle child = link.Add();
+    MoveActor(server, child, Vec3d(30.0, 0.0, 0.0));
+    link.Settle();
+    const ObjectHandle mine = link.Remote(child);
+    const ObjectHandle part = link.RemoteOf(mount.Value());
+    REQUIRE(!part.IsNull());
+    REQUIRE(client.DestroyComponent(part));
+    link.client.Frame();
+    AttachActor(server, child, mount.Value());
+    link.Settle();
+    CHECK(ParentOf(client, RootOf(client, mine)).IsNull());
+    CHECK((IsNear(LocationOf(client, mine), Vec3d(30.0, 0.0, 0.0), LocalTolerance) &&
+           logs.errors == 1));
+    DetachActor(server, child);
+    link.Settle();
+    CHECK(link.Matches(child));
 }
 
 // 시작하지 못한 부분에 붙은 자식도 나타난다. 실행 중에 더한 부분도 같다.
@@ -592,7 +705,11 @@ TEST(NetTransform_MoveNoticesMayChangeAnything) {
         CHECK((done == Deed::DestroyParent || link.Matches(parent)));
         CHECK((done == Deed::DestroySelf || done == Deed::DestroyParent || link.Matches(self)));
         CHECK((done == Deed::DestroyChild || done == Deed::DestroySelf ||
-               done == Deed::DestroyParent || link.Matches(child)));
+               done == Deed::DestroyParent || done == Deed::ChangeRoot || link.Matches(child)));
+        // 이쪽만 루트를 바꾸면 거기 붙어 있던 것은 가리킨 component에 남는다.
+        CHECK((done != Deed::ChangeRoot ||
+               ParentOf(link.Client(), RootOf(link.Client(), link.Remote(child))) ==
+                   BaseOf(link.Client(), link.Remote(self))));
         CHECK(link.client.IsLive(link.Remote(self)) == (done != Deed::DestroySelf));
     }
 }

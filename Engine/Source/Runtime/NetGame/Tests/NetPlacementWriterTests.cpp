@@ -240,6 +240,9 @@ TEST(NetPlacementWriter_PartsMayComeAndGo) {
     server.Frame();
     auto added = world.AddComponentDeferred<PlacedMount>(parent);
     REQUIRE(added);
+    REQUIRE(world.With<SceneComponent>(added.Value(), [&](SceneComponent& scene) noexcept {
+        return scene.AttachTo(RootOf(world, parent), AttachmentRules::KeepRelativeTransform());
+    }));
     AttachActor(world, child, added.Value());
     server.Send();
     CHECK(Is(server, child, NetPlacementMode::World));
@@ -251,7 +254,8 @@ TEST(NetPlacementWriter_PartsMayComeAndGo) {
     server.Frame();
     server.Frame();
     server.Send();
-    CHECK(!Is(server, child, NetPlacementMode::Attached, parent, NetPlacementTarget::Part));
+    CHECK(Is(server, child, NetPlacementMode::Attached, parent));
+    CHECK(PlacementOf(server, child).declared == 0);
 }
 
 // 자식을 받는 연결이 모두 부모도 받을 때만 붙은 채로 보낸다.
@@ -372,6 +376,32 @@ TEST(NetPlacementWriter_InvalidPlacesKeepTheLastOne) {
     AttachActor(world, actor, RootOf(world, parent));
     server.Send();
     CHECK((Is(server, actor, NetPlacementMode::Attached, parent) && logs.errors == 1));
+
+    // 상대 값은 유한해도 곱하면 넘친다. 자리만 앞의 것이고 모드는 새것이다.
+    const ObjectHandle hidden = SpawnPlaced(server, false);
+    MoveActor(world, actor, Vec3d(1.0e200, 0.0, 0.0));
+    AttachActor(world, actor, RootOf(world, hidden));
+    server.Send();
+    CHECK((Is(server, actor, NetPlacementMode::World) &&
+           PlacementOf(server, actor).location == Vec3d(1.0e200, 0.0, 0.0)));
+    REQUIRE(world.With<SceneComponent>(RootOf(world, hidden), [](SceneComponent& scene) noexcept {
+        return scene.SetRelativeScale(Vec3d(1.0e200, 1.0, 1.0));
+    }));
+    server.Send();
+    CHECK((Is(server, actor, NetPlacementMode::World) &&
+           PlacementOf(server, actor).location == Vec3d(1.0e200, 0.0, 0.0)));
+}
+
+// 등록하는 자리에서 이미 지금 자리를 안다. 다음 Update가 실패해도 원점이 나가지 않는다.
+TEST(NetPlacementWriter_RegisteredActorsKnowTheirPlace) {
+    ServerWorld server;
+    World& world = *server.world;
+    const ObjectHandle actor = SpawnPlaced(server, false);
+    MoveActor(world, actor, Vec3d(10.0, 20.0, 30.0));
+    server.Frame();
+    REQUIRE(server.SetReplicated(actor, true));
+    CHECK((Is(server, actor, NetPlacementMode::World) && PlacementOf(server, actor).Follows()));
+    CHECK(PlacementOf(server, actor).location == Vec3d(10.0, 20.0, 30.0));
 }
 
 // 배치를 쓰다 어느 할당이 실패해도 다음 송신에 맞는다.

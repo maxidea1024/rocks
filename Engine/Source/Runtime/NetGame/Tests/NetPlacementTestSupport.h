@@ -28,7 +28,8 @@ void AttachActor(World& world, ObjectHandle actor, ObjectHandle component,
 // 루트를 월드 자리를 지키며 뗀다.
 void DetachActor(World& world, ObjectHandle actor) noexcept;
 
-// PlacedActor의 선언 subobject다.
+// PlacedActor의 선언 subobject다. 다른 Actor면 null이다.
+ObjectHandle BaseOf(World& world, ObjectHandle actor) noexcept;
 ObjectHandle ArmOf(World& world, ObjectHandle actor) noexcept;
 ObjectHandle MountOf(World& world, ObjectHandle actor) noexcept;
 
