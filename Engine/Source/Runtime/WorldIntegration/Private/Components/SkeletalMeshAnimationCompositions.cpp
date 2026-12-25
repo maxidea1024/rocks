@@ -555,7 +555,7 @@ SkeletalMeshAnimationCompositions::EnsureBinding(SkeletalMeshComponent& owner, E
         return Result<void>::Failure(made.Error());
     }
 
-    Array<AnimationCompositionBindingWarning> warnings(allocator_);
+    Array<SharedAnimationClipWarning> warnings(allocator_);
     if (auto built = BuildAnimationCompositionBinding(mesh->bones, data, *made.Value(), warnings);
         !built) {
         // 본 수가 다르면 스켈레톤이 다른 것이다.
@@ -563,7 +563,7 @@ SkeletalMeshAnimationCompositions::EnsureBinding(SkeletalMeshComponent& owner, E
             built.Error() == ErrorCode::InvalidArgument ? ErrorCode::TypeMismatch : built.Error());
     }
 
-    for (const AnimationCompositionBindingWarning& warning : warnings) {
+    for (const SharedAnimationClipWarning& warning : warnings) {
         Log::Warning(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
                      "{Kind} {Asset} clip {Clip} binding: {Warning} (bone {Bone})",
                      KindName(entry.kind), entry.asset, warning.clip,

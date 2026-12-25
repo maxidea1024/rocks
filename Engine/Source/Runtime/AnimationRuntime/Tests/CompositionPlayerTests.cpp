@@ -617,7 +617,7 @@ struct MovingFixture : PlayerFixture {
         AnimationCompositionTrack track(allocator);
         track.length = segment.length;
         moving->hasRootMotion = true;
-        Array<AnimationCompositionBindingWarning> warnings(allocator);
+        Array<SharedAnimationClipWarning> warnings(allocator);
         return track.segments.TryPushBack(segment) && moving->tracks.TryPushBack(Move(track)) &&
                BuildAnimationCompositionBinding(bones, *moving, *binding, warnings).IsOk();
     }

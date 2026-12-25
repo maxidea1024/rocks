@@ -1,3 +1,5 @@
+#include "ClipEventRange.h"
+
 #include <Animation/AnimationClip.h>
 #include <AnimationRuntime/ClipEventExtraction.h>
 #include <Platform/PlatformMath.h>
@@ -6,75 +8,9 @@ namespace rocks {
 
 namespace {
 
-// 시간 0·끝에 놓인 이벤트를 안쪽으로 옮기는 양이다(UE NOTIFY_TRIGGER_OFFSET =
-// UE_KINDA_SMALL_NUMBER).
-constexpr float ClipEventTriggerOffset = 1.0e-4f;
 // 한 번에 도는 구간 수의 기본값·상한이다(UE GetAnimNotifies MaxLoopCount).
 constexpr uint32 ClipEventMinimumLoopCount = 2;
 constexpr uint32 ClipEventMaximumLoopCount = 1000;
-
-// UE CalculateOffsetForNotify + GetTriggerTimeOffsetForType(정확 비교).
-float ClipEventOffset(float time, float playLength) noexcept {
-    if (time == 0.0f) {
-        return ClipEventTriggerOffset;
-    }
-
-    if (time == playLength) {
-        return -ClipEventTriggerOffset;
-    }
-
-    return 0.0f;
-}
-
-bool IsClipEventState(const ClipEvent& event) noexcept {
-    return event.duration > 0.0f;
-}
-
-// UE GetTriggerTime.
-float ClipEventStartTime(const ClipEvent& event, float playLength) noexcept {
-    return event.time + ClipEventOffset(event.time, playLength);
-}
-
-// UE GetEndTriggerTime.
-float ClipEventEndTime(const ClipEvent& event, float playLength) noexcept {
-    const float start = ClipEventStartTime(event, playLength);
-    if (!IsClipEventState(event)) {
-        return start;
-    }
-
-    return start + event.duration + ClipEventOffset(event.time + event.duration, playLength);
-}
-
-// UE GetAnimNotifiesFromDeltaPositions.
-Result<void> ExtractClipEventRange(Span<const ClipEvent> events, float playLength, float previous,
-                                   float current, Array<ClipEventHit>& out) noexcept {
-    const bool backwards = current < previous;
-    for (usize index = 0; index < events.Size(); ++index) {
-        const float start = ClipEventStartTime(events[index], playLength);
-        const float end = ClipEventEndTime(events[index], playLength);
-        ClipEventHit hit;
-        hit.eventIndex = static_cast<uint32>(index);
-        if (backwards) {
-            if (!(start < previous && end >= current)) {
-                continue;
-            }
-
-            hit.reachedEnd = current <= math::Max(start, 0.0f);
-        } else {
-            if (!(start <= current && end > previous)) {
-                continue;
-            }
-
-            hit.reachedEnd = current >= end;
-        }
-
-        if (auto pushed = out.TryPushBack(hit); !pushed) {
-            return pushed;
-        }
-    }
-
-    return Result<void>::Success();
-}
 
 } // namespace
 
@@ -85,6 +21,7 @@ Result<void> ExtractClipEvents(Span<const ClipEvent> events, float playLength, f
         return Result<void>::Success();
     }
 
+    const auto add = [&out](const ClipEventHit& hit) noexcept { return out.TryPushBack(hit); };
     const bool backwards = deltaTime < 0.0f;
     float previous = startTime;
     float current = startTime;
@@ -109,7 +46,8 @@ Result<void> ExtractClipEvents(Span<const ClipEvent> events, float playLength, f
         const float next = current + remaining;
         const bool finished = next < 0.0f || next > playLength;
         current = finished ? math::Clamp(next, 0.0f, playLength) : next;
-        if (auto extracted = ExtractClipEventRange(events, playLength, previous, current, out);
+        if (auto extracted = animation_runtime_detail::VisitClipEventRange(events, playLength,
+                                                                           previous, current, add);
             !extracted) {
             return extracted;
         }
@@ -124,6 +62,13 @@ Result<void> ExtractClipEvents(Span<const ClipEvent> events, float playLength, f
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ExtractClipEvents(Span<const ClipEvent> events, float playLength,
+                               const ClipTravel& travel, Array<ClipEventHit>& out) noexcept {
+    return animation_runtime_detail::VisitClipTravelEvents(
+        events, playLength, travel,
+        [&out](const ClipEventHit& hit) noexcept { return out.TryPushBack(hit); });
 }
 
 } // namespace rocks

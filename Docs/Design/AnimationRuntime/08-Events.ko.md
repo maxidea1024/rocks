@@ -24,6 +24,11 @@ UE `UAnimSequenceBase::GetAnimNotifies`(`E/Private/Animation/AnimSequenceBase.cp
 - 역재생 최대 반복: UE는 `uint32(DesiredDeltaMove / PlayLength)`(음수 → 부호 없는 정수 — C++로는 정의되지 않은 동작)로 구한다. 실제 동작은 x64(MSVC·clang — 64bit 변환 뒤 하위 32bit라 큰 값 → clamp 1000, 남은 이동을 다 돈다)와 ARM64(`fcvtzu`가 0으로 포화 → clamp 2)가 다르다. Rocks는 주 플랫폼 x64 결과(1000)를 모든 플랫폼에서 쓴다(결정 — 남은 이동의 이벤트를 빠뜨리지 않는다).
 - 할당 실패면 그 오류이고 out 내용은 정하지 않는다(덧붙이던 중일 수 있다).
 
+**지나간 구간을 받는 형태.** 이동량 대신 `ClipTravel{startSeconds, endSeconds, loops}`를 받는 `ExtractClipEvents`가 있다(Rocks 추가 — [AnimationBlend 6.1절](../AnimationBlend/06-Playback.ko.md)). 구간 뽑기는 위와 같고, 구간을 나누는 방법만 다르다. `loops`가 0이면 [시작, 끝] 하나다. 양수면 [시작, playLength], [0, playLength]를 `loops` − 1번, [0, 끝]이고, 음수면 방향이 반대다.
+
+- 이동량을 받는 형태는 `시작 + 이동량`으로 끝을 구한다. 부르는 쪽이 따로 구한 다음 시작과 반올림만큼 다를 수 있어서, 바퀴를 넘은 프레임의 끝에 딱 놓인 이벤트를 잃거나 두 번 낸다. 끝 시간을 그대로 받으면 두 구간의 경계가 같은 값이다.
+- 이동량을 받는 형태는 앞으로 두 바퀴 이상 돌면 최대 반복 때문에 마지막 조각을 뽑지 않는다(UE와 같다). 이 형태는 `loops`를 모두 센다. 상한은 부르는 쪽이 둔다.
+
 ## 8.2 AR5b — 인스턴스 거르기
 
 ### 8.2.1 클립 이벤트 필드 셋(MA 7.3절 개정)

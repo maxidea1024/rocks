@@ -257,7 +257,7 @@ struct SlotFixture {
     }
 
     bool Bind(SlotComposition& composition) noexcept {
-        Array<AnimationCompositionBindingWarning> warnings(allocator);
+        Array<SharedAnimationClipWarning> warnings(allocator);
         return BuildAnimationCompositionBinding(bones, composition.data, composition.binding,
                                                 warnings)
             .IsOk();

@@ -4,35 +4,8 @@
 
 namespace rocks {
 
-namespace {
-
-// UE BlendTransform<Overwrite>(Source * w): 성분마다 w를 곱한다(회전은 정규화하지 않는다).
-Transform3f OverwriteWeighted(const Transform3f& source, float weight) noexcept {
-    return Transform3f(Quat(source.rotation.x * weight, source.rotation.y * weight,
-                            source.rotation.z * weight, source.rotation.w * weight),
-                       source.translation * weight, source.scale * weight);
-}
-
-// UE AccumulateWithShortestRotation: 회전은 같은 반구로 맞춰 더한다.
-void AccumulateShortestRotation(Transform3f& destination, const Transform3f& source,
-                                float weight) noexcept {
-    const Quat& rotation = source.rotation;
-    Quat blended(rotation.x * weight, rotation.y * weight, rotation.z * weight,
-                 rotation.w * weight);
-    const Quat& current = destination.rotation;
-    const float dot = current.x * blended.x + current.y * blended.y + current.z * blended.z +
-                      current.w * blended.w;
-    if (!(dot >= 0.0f)) {
-        blended = Quat(-blended.x, -blended.y, -blended.z, -blended.w);
-    }
-
-    destination.rotation = Quat(current.x + blended.x, current.y + blended.y, current.z + blended.z,
-                                current.w + blended.w);
-    destination.translation = destination.translation + source.translation * weight;
-    destination.scale = destination.scale + source.scale * weight;
-}
-
-} // namespace
+using animation_runtime_detail::AccumulateShortestRotation;
+using animation_runtime_detail::OverwriteWeighted;
 
 void BlendPoses(Span<const Span<const Transform3f>> poses, Span<const float> weights,
                 Span<const uint16> bones, Span<Transform3f> out) noexcept {

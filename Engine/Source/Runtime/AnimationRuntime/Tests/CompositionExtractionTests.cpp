@@ -692,7 +692,7 @@ struct MotionFixture : ExtractionFixture {
     Skeleton skeleton;
     PoseSkeleton bones;
     AnimationCompositionBinding binding;
-    Array<AnimationCompositionBindingWarning> warnings;
+    Array<SharedAnimationClipWarning> warnings;
 };
 
 // 세그먼트와 반복을 차례로 이어 붙인다. Recover는 거꾸로 두 번이라 (0, −8, 0)이고, Swing 뒤의 yaw

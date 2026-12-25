@@ -180,7 +180,7 @@ TEST(CompositionData_AdditiveBaseClips) {
 
     PoseSkeleton bones(fixture.env.allocator);
     AnimationCompositionBinding binding(fixture.env.allocator);
-    Array<AnimationCompositionBindingWarning> warnings(fixture.env.allocator);
+    Array<SharedAnimationClipWarning> warnings(fixture.env.allocator);
     REQUIRE(BuildBones(fixture, bones));
     REQUIRE(BuildAnimationCompositionBinding(bones, data, binding, warnings));
     REQUIRE(binding.clips.Size() == 3);
@@ -257,7 +257,7 @@ TEST(CompositionData_BindingWarningsAndFailure) {
     REQUIRE(fixture.Read(data));
     PoseSkeleton bones(fixture.env.allocator);
     AnimationCompositionBinding binding(fixture.env.allocator);
-    Array<AnimationCompositionBindingWarning> warnings(fixture.env.allocator);
+    Array<SharedAnimationClipWarning> warnings(fixture.env.allocator);
     REQUIRE(BuildBones(fixture, bones) &&
             BuildAnimationCompositionBinding(bones, data, binding, warnings));
     REQUIRE(warnings.Size() == 1);
@@ -333,7 +333,7 @@ TEST(CompositionData_AllocationFailures) {
     failures = 0;
     for (uint32 attempt = 1; attempt <= MaxAttempts; ++attempt) {
         AnimationCompositionBinding binding(failing);
-        Array<AnimationCompositionBindingWarning> warnings(fixture.env.allocator);
+        Array<SharedAnimationClipWarning> warnings(fixture.env.allocator);
         failing.FailOnAttempt(attempt);
         const auto built = BuildAnimationCompositionBinding(bones, data, binding, warnings);
         failing.DisableFailure();
