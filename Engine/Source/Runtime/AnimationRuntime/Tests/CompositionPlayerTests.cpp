@@ -592,7 +592,7 @@ struct MovingFixture : PlayerFixture {
             return false;
         }
 
-        AnimationCompositionClip clip = NewCompositionClip(allocator);
+        SharedAnimationClip clip = NewCompositionClip(allocator);
         ClipPlaybackTrack keys(allocator);
         AnimationClipData& value = EditClip(clip);
         value.playLength = ClipLength;

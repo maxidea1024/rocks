@@ -37,7 +37,7 @@ TEST(CompositionData_Read) {
           data.clips[Recover].data->playLength == 0.5f);
     CHECK(data.clips[Recover].data->rateScale == 2.0f);
     CHECK(data.clips[Swing].data->skeleton == data.skeleton);
-    CHECK(data.clips[Swing].baseClip == AnimationCompositionNoClip);
+    CHECK(data.clips[Swing].baseClip == NoSharedAnimationClip);
 
     REQUIRE(data.tracks.Size() == 2);
     const AnimationCompositionTrack& first = data.tracks[0];
@@ -173,7 +173,7 @@ TEST(CompositionData_AdditiveBaseClips) {
     REQUIRE(data.clips.Size() == 3);
     CHECK(data.clips[Swing].baseClip == Base && HasMarker(data.clips[Base], 3.0f));
     CHECK(data.clips[Recover].baseClip == Swing);
-    CHECK(data.clips[Base].baseClip == AnimationCompositionNoClip);
+    CHECK(data.clips[Base].baseClip == NoSharedAnimationClip);
     CHECK(data.clips[Swing].data->additiveType == AdditiveType::LocalSpace &&
           data.clips[Swing].data->additiveBasePose == AdditiveBasePose::Frame);
     CHECK(data.tracks[0].additiveType == AdditiveType::LocalSpace);
@@ -201,7 +201,7 @@ TEST(CompositionData_AdditiveBaseClips) {
     AnimationCompositionBinding missingBinding(empty.env.allocator);
     PoseSkeleton missingBones(empty.env.allocator);
     REQUIRE(empty.Read(missing) && missing.clips.Size() == 2);
-    CHECK(missing.clips[Swing].baseClip == AnimationCompositionNoClip);
+    CHECK(missing.clips[Swing].baseClip == NoSharedAnimationClip);
     REQUIRE(BuildBones(empty, missingBones) &&
             BuildAnimationCompositionBinding(missingBones, missing, missingBinding, warnings));
     CHECK(!IsValidAdditive(AnimationCompositionAdditiveInput(missing, missingBinding, Swing)));
@@ -231,7 +231,7 @@ TEST(CompositionData_SharedAndBrokenBaseClips) {
     AnimationCompositionData listed(later.env.allocator);
     REQUIRE(later.Read(listed) && listed.clips.Size() == 2);
     CHECK(listed.clips[Swing].baseClip == Recover &&
-          listed.clips[Recover].baseClip == AnimationCompositionNoClip);
+          listed.clips[Recover].baseClip == NoSharedAnimationClip);
 
     DataFixture broken;
     REQUIRE(broken.ready);

@@ -215,7 +215,7 @@ struct SlotFixture {
     // 1초마다 키가 하나인 이동 트랙을 가진 1초 클립과, 그것을 한 번 놓은 트랙을 만든다.
     bool AddClip(SlotComposition& composition, uint16 bone,
                  std::initializer_list<Vec3> translations) noexcept {
-        AnimationCompositionClip clip = NewCompositionClip(allocator);
+        SharedAnimationClip clip = NewCompositionClip(allocator);
         AnimationClipData& value = EditClip(clip);
         value.playLength = 1.0f;
         value.playback.sampleRate = FrameRate::TryCreate(1, 1).Value();

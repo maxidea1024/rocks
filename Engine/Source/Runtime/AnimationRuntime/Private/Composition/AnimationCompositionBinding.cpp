@@ -48,13 +48,13 @@ AdditiveClipInput AnimationCompositionAdditiveInput(const AnimationCompositionDa
                                                     uint32 clip) noexcept {
     ROCKS_ASSERT(clip < composition.clips.Size());
     ROCKS_ASSERT(binding.clips.Size() == composition.clips.Size());
-    const AnimationCompositionClip& value = composition.clips[clip];
+    const SharedAnimationClip& value = composition.clips[clip];
     ROCKS_ASSERT(value.data->additiveType != AdditiveType::None);
     AdditiveClipInput input;
     input.type = value.data->additiveType;
     input.basePose = value.data->additiveBasePose;
     input.basePoseFrame = value.data->additiveBasePoseFrame;
-    if (value.baseClip != AnimationCompositionNoClip) {
+    if (value.baseClip != NoSharedAnimationClip) {
         const AnimationClipData& base = *composition.clips[value.baseClip].data;
         input.baseBinding = &binding.clips[value.baseClip];
         input.basePlayback = &base.playback;

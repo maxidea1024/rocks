@@ -49,7 +49,7 @@ AnimationCompositionInstance::AnimationCompositionInstance(
       ranges_(allocator), found_(allocator), hits_(allocator), queue_(allocator),
       tracker_(allocator), dispatch_(allocator), endDispatch_(allocator) {
     hasImmediateEvents_ = HasImmediateEvent(Data().events);
-    for (const AnimationCompositionClip& clip : Data().clips) {
+    for (const SharedAnimationClip& clip : Data().clips) {
         hasImmediateEvents_ = hasImmediateEvents_ || HasImmediateEvent(clip.data->events);
     }
 }

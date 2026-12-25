@@ -42,7 +42,7 @@ struct SlotRig : Rig {
     MutableComposition Pose(StringView group, StringView slot, float rootX, float armX,
                             float morph = -1.0f) noexcept {
         MutableComposition made = Make(group);
-        AnimationCompositionClip clip = NewCompositionClip(fixture.allocator);
+        SharedAnimationClip clip = NewCompositionClip(fixture.allocator);
         AnimationClipData& data = EditClip(clip);
         data.skeleton = SkeletonAsset;
         data.playLength = CompositionLength;

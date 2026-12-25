@@ -3,7 +3,7 @@
 #include <Animation/Composition/AnimationCompositionSection.h>
 #include <Animation/Composition/AnimationCompositionValidation.h>
 #include <AnimationRuntime/Composition/AnimationCompositionBlendData.h>
-#include <AnimationRuntime/Composition/AnimationCompositionClip.h>
+#include <AnimationRuntime/SharedAnimationClip.h>
 #include <AnimationRuntime/Composition/AnimationCompositionStretchMarker.h>
 #include <AnimationRuntime/Composition/AnimationCompositionTrack.h>
 
@@ -28,7 +28,7 @@ struct AnimationCompositionData {
     // 모든 트랙의 슬롯이 속한 슬롯 그룹이다.
     Name slotGroup;
     // 에셋의 clips가 같은 순서로 있고, 거기에 없는 가산 기준 클립이 뒤에 붙는다.
-    Array<AnimationCompositionClip> clips;
+    Array<SharedAnimationClip> clips;
     // 첫 트랙이 root motion을 낸다.
     Array<AnimationCompositionTrack> tracks;
     Array<AnimationCompositionSection> sections;

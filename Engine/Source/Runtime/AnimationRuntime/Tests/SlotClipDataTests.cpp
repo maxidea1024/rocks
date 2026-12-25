@@ -26,7 +26,7 @@ constexpr float ClipLength = 2.0f;
 struct BuildFixture {
     BuildFixture() noexcept : names(allocator), clip(allocator), out(allocator) {
         ready = names.Initialize(NamePoolConfig{}).IsOk();
-        AnimationCompositionClip played = NewCompositionClip(allocator);
+        SharedAnimationClip played = NewCompositionClip(allocator);
         ready = ready && played.data;
         if (!ready) {
             return;
@@ -99,7 +99,7 @@ TEST(SlotClipData_Read) {
     CHECK(data.section == fixture.scene.N("Default"));
     REQUIRE(data.clips.Size() == 2);
     CHECK(HasMarker(data.clips[0], 1.0f) && data.clips[0].baseClip == 1);
-    CHECK(HasMarker(data.clips[1], 3.0f) && data.clips[1].baseClip == AnimationCompositionNoClip);
+    CHECK(HasMarker(data.clips[1], 3.0f) && data.clips[1].baseClip == NoSharedAnimationClip);
 
     CHECK(data.slots.Size() == 3);
     AnimationSlotClipSettings settings;

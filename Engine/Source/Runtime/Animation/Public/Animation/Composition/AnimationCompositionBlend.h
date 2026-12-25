@@ -1,7 +1,7 @@
 #pragma once
 
-#include <Animation/Composition/CompositionBlendMode.h>
 #include <Animation/Composition/BlendEasing.h>
+#include <Animation/Composition/CompositionBlendMode.h>
 #include <Core/Text/Name.h>
 #include <CurveAssets/FloatCurveAsset.h>
 #include <Meta/Annotations.h>

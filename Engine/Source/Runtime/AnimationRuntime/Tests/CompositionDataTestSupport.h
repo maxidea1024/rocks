@@ -106,7 +106,7 @@ struct DataFixture {
 };
 
 // 트랙이 하나인 클립이 marker로 만든 것인지다.
-inline bool HasMarker(const AnimationCompositionClip& clip, float marker) noexcept {
+inline bool HasMarker(const SharedAnimationClip& clip, float marker) noexcept {
     return clip.data->playback.tracks.Size() == 1 &&
            clip.data->playback.tracks[0].translation[0].x == marker;
 }
