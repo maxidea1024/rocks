@@ -51,8 +51,15 @@ Result<void> ReadStatisticsResult(const ShaderCompileJobResult& compiled, uint64
         return Result<void>::Success();
     case ShaderCompileStatus::Cancelled:
         return Result<void>::Failure(ErrorCode::Cancelled);
-    default:
+    case ShaderCompileStatus::PreprocessError:
+    case ShaderCompileStatus::CompileError:
         out.status = MaterialShaderSlotStatus::Failed;
+        return Result<void>::Success();
+    case ShaderCompileStatus::InvalidJob:
+    case ShaderCompileStatus::ToolError:
+    case ShaderCompileStatus::WorkerFailed:
+    case ShaderCompileStatus::CacheFailed:
+        out.status = MaterialShaderSlotStatus::NotCompiled;
         return Result<void>::Success();
     }
 
@@ -64,6 +71,22 @@ Result<void> ReadStatisticsResult(const ShaderCompileJobResult& compiled, uint64
 
     out.status = MaterialShaderSlotStatus::Counted;
     out.statistics = statistics.Value();
+    return Result<void>::Success();
+}
+
+// 컴파일할 수 없는 형식의 답이다.
+Result<void> ReportUnsupportedSlots(Allocator& allocator, usize count,
+                                    MaterialShaderStatisticsReport& out) noexcept {
+    for (usize index = 0; index < count; ++index) {
+        auto slot = out.slots.TryEmplaceBack(allocator);
+        if (!slot) {
+            out.slots.Clear();
+            return Result<void>::Failure(slot.Error());
+        }
+
+        slot.Value()->status = MaterialShaderSlotStatus::Unsupported;
+    }
+
     return Result<void>::Success();
 }
 
@@ -90,8 +113,9 @@ usize FindMaterialShaderSlot(Span<const ShaderLibraryCombination> plans,
 }
 
 Result<void> CompileMaterialShaderStatistics(const MaterialShaderStatisticsDesc& desc,
-                                             Array<MaterialShaderSlotResult>& out) noexcept {
-    out.Clear();
+                                             MaterialShaderStatisticsReport& out) noexcept {
+    out.shaderCount = 0;
+    out.slots.Clear();
     if (desc.allocator == nullptr || desc.registry == nullptr || desc.manager == nullptr ||
         desc.format == nullptr || desc.bundle.materialSource.IsEmpty() ||
         !(desc.bundle.formatId == desc.format->definition.Id())) {
@@ -103,6 +127,10 @@ Result<void> CompileMaterialShaderStatistics(const MaterialShaderStatisticsDesc&
     }
 
     Allocator& allocator = *desc.allocator;
+    if (desc.format->definition.state != ShaderFormatState::Supported) {
+        return ReportUnsupportedSlots(allocator, desc.slots.Size(), out);
+    }
+
     Array<ShaderVertexInputType> inputs(allocator);
     if (auto collected =
             CollectStatisticsInputs(*desc.registry, desc.bundle.vertexInputTypes, inputs);
@@ -126,7 +154,7 @@ Result<void> CompileMaterialShaderStatistics(const MaterialShaderStatisticsDesc&
     const usize slotCount = desc.slots.Size();
     if (!slotJobs.TryReserve(slotCount) || !jobPlans.TryReserve(slotCount) ||
         !storage.TryReserve(slotCount) || !jobs.TryReserve(slotCount) ||
-        !out.TryReserve(slotCount)) {
+        !out.slots.TryReserve(slotCount)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -168,13 +196,15 @@ Result<void> CompileMaterialShaderStatistics(const MaterialShaderStatisticsDesc&
         if (job != IndexNone) {
             const uint64 type = plans[jobPlans[job]].type->nameHash;
             if (auto read = ReadStatisticsResult(compiled[job], type, result); !read) {
-                out.Clear();
+                out.slots.Clear();
                 return read;
             }
         }
 
-        (void)out.TryPushBack(Move(result));
+        (void)out.slots.TryPushBack(Move(result));
     }
+
+    out.shaderCount = static_cast<uint32>(plans.Size());
 
     return Result<void>::Success();
 }

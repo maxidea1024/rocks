@@ -48,19 +48,27 @@ struct ShaderStatisticsRequest {
 
     // null이 아니다.
     SharedPtr<const DevelopmentMaterialBundle> bundle;
+    // 셀 렌더 경로(ShaderRenderPath 비트)다. 프로젝트가 쿠킹하는 경로이고 0이 아니다. 형식에 없는
+    // 경로는 답하는 쪽이 맞춘다(ShaderRenderPathsForFormat).
+    uint32 renderPaths = 0;
     Array<MaterialShaderSlot> slots;
 
-    // 같은 답을 받는 물음인가다(형식, 셰이더 집합, 칸 목록).
+    // 같은 답을 받는 물음인가다(형식, 셰이더 집합, 정점 입력, 렌더 경로, 칸 목록). 정점 입력은
+    // 셰이더 집합에 들지 않으므로 따로 본다. 차례와 겹침은 보지 않는다.
     ROCKS_SHADERCOMPILER_API bool IsSame(const ShaderStatisticsRequest& other) const noexcept;
 };
 
 struct ShaderStatisticsAnswer {
-    explicit ShaderStatisticsAnswer(Allocator& allocator) noexcept : slots(allocator) {
+    explicit ShaderStatisticsAnswer(Allocator& allocator) noexcept : report(allocator) {
     }
 
-    // 컴파일을 시작하지 못한 까닭이다. None이면 slots가 요청의 칸과 같은 차례다.
+    // 셰이더나 형식의 판정인가다. 아니면(컴파일을 시작하지 못했거나 도구가 실패했다) 다시 물을 때
+    // 다시 컴파일한다.
+    ROCKS_SHADERCOMPILER_API bool IsFinal() const noexcept;
+
+    // 컴파일을 시작하지 못한 까닭이다. None이면 report.slots가 요청의 칸과 같은 차례다.
     ErrorCode error = ErrorCode::None;
-    Array<MaterialShaderSlotResult> slots;
+    MaterialShaderStatisticsReport report;
 };
 
 // 답할 요청 하나다.
@@ -81,9 +89,9 @@ public:
     // 그 쪽의 요청을 거둔다.
     void RemoveClient(uint64 client) noexcept;
 
-    // client의 요청 목록을 requests로 바꾼다. 어느 쪽이든 이미 답을 받은 같은 요청은 그 답을 쓴다.
-    // 앞 요청부터 컴파일한다. 오류(표는 그대로다): 번호 0, null 요청이나 묶음 InvalidArgument, 할당
-    // 실패 OutOfMemory.
+    // client의 요청 목록을 requests로 바꾼다. 어느 쪽이든 이미 판정(IsFinal)을 받은 같은 요청은 그
+    // 답을 쓴다. 앞 요청부터 컴파일한다. 오류(표는 그대로다): 번호 0, null 요청이나 묶음, 렌더
+    // 경로가 없는 요청 InvalidArgument, 할당 실패 OutOfMemory.
     Result<void> Submit(uint64 client,
                         Span<const SharedPtr<const ShaderStatisticsRequest>> requests) noexcept;
 

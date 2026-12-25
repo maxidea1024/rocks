@@ -797,6 +797,21 @@ struct DevelopmentShaderProvider::State {
         statisticsTable->SetServed(true);
     }
 
+    // 컴파일 차례 하나다. 잠금(platform::Mutex)은 공평하지 않아, 물음에 잇달아 답하는 스레드가
+    // reloadGate를 놓자마자 다시 잡으면 원문을 다시 읽는 스레드가 계속 밀린다. 그래서 reloadGate를
+    // 기다리는 쪽이 reloadQueue를 쥐고 있어, 다음 차례는 먼저 기다린 쪽이다.
+    class ReloadTurn final {
+    public:
+        explicit ReloadTurn(State& state) noexcept
+            : gate_(state.reloadGate, platform::LockStart::Deferred) {
+            platform::LockGuard queue(state.reloadQueue);
+            gate_.Lock();
+        }
+
+    private:
+        platform::LockOwner<platform::Mutex> gate_;
+    };
+
     static void MaterialRebuildEntry(void* context) noexcept {
         static_cast<State*>(context)->MaterialRebuildLoop();
     }
@@ -828,7 +843,7 @@ struct DevelopmentShaderProvider::State {
 
     // 답이 없는 첫 물음의 셰이더를 컴파일해 답한다. 답을 두지 못했으면 거짓이다(취소, 할당 실패).
     bool AnswerStatistics() noexcept {
-        platform::LockGuard lock(reloadGate);
+        ReloadTurn turn(*this);
         // 원문을 다시 읽는 일과 겹치지 않게 잠근 뒤 꺼낸다.
         const Optional<ShaderStatisticsTicket> ticket = statisticsTable->Next();
         if (!ticket) {
@@ -851,6 +866,9 @@ struct DevelopmentShaderProvider::State {
         ShaderFormatSnapshot format(allocator);
         Result<void> counted = Result<void>::Failure(ErrorCode::NotFound);
         if (LoadShaderFormatSnapshot(formats, formatId, format)) {
+            // 렌더 경로는 형식 파일에 없다. 물은 쪽이 쿠킹하는 경로를 쓴다.
+            format.definition.renderPaths =
+                ShaderRenderPathsForFormat(request.renderPaths, format.definition.features);
             counted = CompileMaterialShaderStatistics({.allocator = &answers,
                                                        .registry = &host.Registry(),
                                                        .manager = manager,
@@ -858,7 +876,7 @@ struct DevelopmentShaderProvider::State {
                                                        .bundle = request.bundle->View(),
                                                        .slots = request.slots.View(),
                                                        .control = progress.Control()},
-                                                      answer.Value()->slots);
+                                                      answer.Value()->report);
         }
 
         if (!counted && counted.Error() == ErrorCode::Cancelled) {
@@ -882,7 +900,7 @@ struct DevelopmentShaderProvider::State {
 
     // snapshot으로 만든 Project 형식을 모두 다시 만들고 로그·통지를 낸다(MDS5).
     void RebuildMaterials(const DevelopmentMaterialBundleCurrent& current) noexcept {
-        platform::LockGuard lock(reloadGate);
+        ReloadTurn turn(*this);
         ShaderLibraryReloader* project = Published(ShaderLibraryKind::Project);
         Array<String> formatIds(allocator);
         {
@@ -1101,7 +1119,7 @@ struct DevelopmentShaderProvider::State {
 
     // 바뀐 원문으로 만든 라이브러리를 다시 만들고 로그·통지를 낸다(SSD70·SSD71).
     Result<void> Reload(Span<const StringView> changed, bool everything) noexcept {
-        platform::LockGuard lock(reloadGate);
+        ReloadTurn turn(*this);
         // 재컴파일은 대기 작업의 일 구간이고 사용자 취소 가능한 진행 작업이다(PG5).
         CountedPendingWork::WorkScope work = pendingWork.BeginWork();
         CompileProgress progress(pendingWork, host, recompilingTitle,
@@ -1196,8 +1214,9 @@ struct DevelopmentShaderProvider::State {
     DevelopmentShaderProviderOptions options;
     // 준비와 첫 만들기를 차례로 돌린다(이미 만든 형식의 요청은 잡지 않는다).
     platform::Mutex gate;
-    // 재컴파일(감시 스레드·NotifySourcesChanged)을 차례로 돌린다.
+    // 재컴파일(감시 스레드·NotifySourcesChanged)을 차례로 돌린다. ReloadTurn으로만 잡는다.
     platform::Mutex reloadGate;
+    platform::Mutex reloadQueue;
     ShaderSourceTree tree;
     Reflection reflection;
     NuggetSystemClock clock;

@@ -39,8 +39,11 @@ enum class MaterialShaderSlotStatus : uint8 {
     Counted,
     // 셰이더에 오류가 있다(diagnostics).
     Failed,
-    // 이 컴퓨터에서 그 형식을 컴파일할 수 없다.
-    Unsupported
+    // 이 컴퓨터에서 그 형식을 컴파일할 수 없다(자리만 둔 형식도 그렇다).
+    Unsupported,
+    // 워커, 도구, 캐시나 작업의 문제로 컴파일하지 못했다(diagnostics). 셰이더의 잘못이 아니므로
+    // 다시 물으면 될 수 있다.
+    NotCompiled
 };
 
 struct MaterialShaderSlotResult {
@@ -56,6 +59,18 @@ struct MaterialShaderSlotResult {
     String diagnostics;
 };
 
+// 머티리얼 하나의 답이다.
+struct MaterialShaderStatisticsReport {
+    explicit MaterialShaderStatisticsReport(Allocator& allocator) noexcept : slots(allocator) {
+    }
+
+    // 이 머티리얼이 형식의 라이브러리에 넣는 셰이더 수다(타입 × 정점 입력 × 퍼뮤테이션 — UE Shader
+    // Count).
+    uint32 shaderCount = 0;
+    // 물은 칸과 같은 차례다.
+    Array<MaterialShaderSlotResult> slots;
+};
+
 // plans에서 slot이 가리키는 조합의 번호다. 앞 후보가 먼저이고, 한 타입에서는 첫 조합(가장 작은
 // 퍼뮤테이션)이다. 없으면 IndexNone이다.
 ROCKS_SHADERCOMPILER_API usize FindMaterialShaderSlot(Span<const ShaderLibraryCombination> plans,
@@ -68,31 +83,32 @@ struct MaterialShaderStatisticsDesc {
     const ShaderTypeRegistry* registry = nullptr;
     // Start된 관리자다.
     ShaderCompileManager* manager = nullptr;
-    // bundle의 형식이다.
+    // bundle의 형식이다. definition.renderPaths가 셀 렌더 경로다(형식 파일에는 없는 값이라 부르는
+    // 쪽이 정한다 — ShaderRenderPathsForFormat).
     const ShaderFormatSnapshot* format = nullptr;
     MaterialShaderBundle bundle{};
     Span<const MaterialShaderSlot> slots;
     ShaderCompileControl control{};
 };
 
-// slots마다 셰이더 하나를 컴파일해 out에 같은 차례로 담는다(out은 먼저 비운다). 여러 칸이 같은
-// 셰이더를 고르면 한 번만 컴파일한다. 셰이더의 오류는 Result 실패가 아니라 칸의 상태다.
+// slots마다 셰이더 하나를 컴파일해 out.slots에 같은 차례로 담는다(out은 먼저 비운다). 여러 칸이
+// 같은 셰이더를 고르면 한 번만 컴파일한다. 셰이더의 오류는 Result 실패가 아니라 칸의 상태다.
 //
 // 사용 예:
 //   const MaterialShaderSlot slots[] = {{.types = {ForwardOpaquePixelType.hash},
 //                                        .vertexInputType = StaticMeshVertexInputName.hash}};
-//   Array<MaterialShaderSlotResult> results(allocator);
+//   MaterialShaderStatisticsReport report(allocator);
 //   auto counted = CompileMaterialShaderStatistics({.allocator = &allocator, .registry = &registry,
 //                                                   .manager = &manager, .format = &format,
-//                                                   .bundle = bundle, .slots = slots}, results);
-//   if (counted && results[0].status == MaterialShaderSlotStatus::Counted) {
-//       Show(results[0].statistics.instructions);
+//                                                   .bundle = bundle, .slots = slots}, report);
+//   if (counted && report.slots[0].status == MaterialShaderSlotStatus::Counted) {
+//       Show(report.slots[0].statistics.instructions);
 //   }
 //
 // 오류: 빈 인자나 모르는 정점 입력, 형식이 다른 묶음 InvalidArgument, Freeze 전 등록부 NotReady,
 // 취소 Cancelled, 할당과 관리자의 오류.
 ROCKS_SHADERCOMPILER_API Result<void>
 CompileMaterialShaderStatistics(const MaterialShaderStatisticsDesc& desc,
-                                Array<MaterialShaderSlotResult>& out) noexcept;
+                                MaterialShaderStatisticsReport& out) noexcept;
 
 } // namespace rocks::shader

@@ -79,7 +79,7 @@ TEST(MaterialShaderStatistics_SlotsPickTheFirstCandidate) {
 }
 
 // 칸마다 고른 셰이더의 명령 수를 받고, 같은 셰이더는 한 번만 컴파일하며, 셰이더의 오류는 그 칸의
-// 상태다. 모르는 정점 입력과 형식이 다른 묶음은 실패다.
+// 상태다. 모르는 정점 입력과 형식이 다른 묶음은 실패다. 자리만 둔 형식은 컴파일하지 않는다.
 TEST(MaterialShaderStatistics_CountsTheChosenShaders) {
     ManagerCase test;
     const char* skip = nullptr;
@@ -108,12 +108,14 @@ TEST(MaterialShaderStatistics_CountsTheChosenShaders) {
     desc.format = &test.d3d12;
     desc.bundle = MakeCountedBundle(CountedShort, 1);
     desc.slots = slots;
-    Array<MaterialShaderSlotResult> results(TestAllocator());
-    CHECK(CompileMaterialShaderStatistics(desc, results).Error() == ErrorCode::NotReady);
+    MaterialShaderStatisticsReport report(TestAllocator());
+    const Array<MaterialShaderSlotResult>& results = report.slots;
+    CHECK(CompileMaterialShaderStatistics(desc, report).Error() == ErrorCode::NotReady);
     REQUIRE(registry.Freeze());
 
-    REQUIRE(CompileMaterialShaderStatistics(desc, results));
+    REQUIRE(CompileMaterialShaderStatistics(desc, report));
     REQUIRE(results.Size() == 3);
+    CHECK(report.shaderCount == 2);
     CHECK(results[0].status == MaterialShaderSlotStatus::Counted);
     CHECK(results[0].type == CountedFirstName.hash);
     CHECK(results[0].statistics.source == ShaderStatisticsSource::Dxil);
@@ -124,12 +126,12 @@ TEST(MaterialShaderStatistics_CountsTheChosenShaders) {
     const uint32 shortCount = results[0].statistics.instructions;
 
     desc.bundle = MakeCountedBundle(CountedLong, 2);
-    REQUIRE(CompileMaterialShaderStatistics(desc, results));
+    REQUIRE(CompileMaterialShaderStatistics(desc, report));
     REQUIRE(results.Size() == 3);
     CHECK(results[0].statistics.instructions > shortCount);
 
     desc.bundle = MakeCountedBundle(CountedBroken, 3);
-    REQUIRE(CompileMaterialShaderStatistics(desc, results));
+    REQUIRE(CompileMaterialShaderStatistics(desc, report));
     REQUIRE(results.Size() == 3);
     CHECK(results[0].status == MaterialShaderSlotStatus::Failed);
     CHECK(results[0].type == CountedFirstName.hash);
@@ -139,11 +141,23 @@ TEST(MaterialShaderStatistics_CountsTheChosenShaders) {
     const VertexInputTypeId unknown[] = {CountedAbsentName.hash};
     desc.bundle = MakeCountedBundle(CountedShort, 1);
     desc.bundle.vertexInputTypes = unknown;
-    CHECK(CompileMaterialShaderStatistics(desc, results).Error() == ErrorCode::InvalidArgument);
+    CHECK(CompileMaterialShaderStatistics(desc, report).Error() == ErrorCode::InvalidArgument);
     CHECK(results.IsEmpty());
     desc.bundle = MakeCountedBundle(CountedShort, 1);
     desc.bundle.formatId = "VULKAN_SM5";
-    CHECK(CompileMaterialShaderStatistics(desc, results).Error() == ErrorCode::InvalidArgument);
+    CHECK(CompileMaterialShaderStatistics(desc, report).Error() == ErrorCode::InvalidArgument);
+
+    // 자리만 둔 형식은 칸 모두가 Unsupported다.
+    ShaderFormatSnapshot placeholder(TestAllocator());
+    REQUIRE(LoadShaderFormatSnapshot(ShaderFormatDirectory, "VULKAN_ANDROID", placeholder));
+    REQUIRE(placeholder.definition.state == ShaderFormatState::Placeholder);
+    desc.format = &placeholder;
+    desc.bundle.formatId = "VULKAN_ANDROID";
+    REQUIRE(CompileMaterialShaderStatistics(desc, report));
+    REQUIRE(results.Size() == 3);
+    CHECK(report.shaderCount == 0);
+    CHECK(results[0].status == MaterialShaderSlotStatus::Unsupported &&
+          results[2].status == MaterialShaderSlotStatus::Unsupported);
     manager.Shutdown();
 }
 

@@ -95,6 +95,7 @@ MakeStatisticsRequest(Allocator& allocator,
     }
 
     request.Value()->bundle = bundle;
+    request.Value()->renderPaths = shader::AllShaderRenderPaths;
     const shader::MaterialShaderSlot opaque{
         .types = {render::GBufferPixelType.hash, render::ForwardOpaquePixelType.hash},
         .vertexInputType = render::StaticMeshVertexInputName.hash};
@@ -498,21 +499,25 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
     REQUIRE(statistics.Submit(client, requests));
     REQUIRE(WaitForAnswers(statistics, requests));
     const auto goodAnswer = statistics.Find(*goodRequest);
-    REQUIRE(goodAnswer->error == ErrorCode::None && goodAnswer->slots.Size() == 2);
-    CHECK(goodAnswer->slots[0].status == shader::MaterialShaderSlotStatus::Counted);
-    CHECK(goodAnswer->slots[0].statistics.instructions > 0);
-    CHECK(goodAnswer->slots[1].status == shader::MaterialShaderSlotStatus::Unused);
+    REQUIRE(goodAnswer->error == ErrorCode::None && goodAnswer->report.slots.Size() == 2);
+    CHECK(goodAnswer->report.slots[0].status == shader::MaterialShaderSlotStatus::Counted);
+    // 형식 파일에 없는 렌더 경로도 물은 대로 세므로 앞 후보인 GBuffer 셰이더다.
+    CHECK(goodAnswer->report.slots[0].type == render::GBufferPixelType.hash);
+    CHECK(goodAnswer->report.slots[0].statistics.instructions > 0);
+    CHECK(goodAnswer->report.shaderCount > 0);
+    CHECK(goodAnswer->report.slots[1].status == shader::MaterialShaderSlotStatus::Unused);
     const auto brokenAnswer = statistics.Find(*brokenRequest);
-    REQUIRE(brokenAnswer->error == ErrorCode::None && brokenAnswer->slots.Size() == 2);
-    CHECK(brokenAnswer->slots[0].status == shader::MaterialShaderSlotStatus::Failed);
-    CHECK(!brokenAnswer->slots[0].diagnostics.IsEmpty());
+    REQUIRE(brokenAnswer->error == ErrorCode::None && brokenAnswer->report.slots.Size() == 2);
+    CHECK(brokenAnswer->report.slots[0].status == shader::MaterialShaderSlotStatus::Failed);
+    CHECK(!brokenAnswer->report.slots[0].diagnostics.IsEmpty());
 
     // 원문을 다시 읽으면 답을 버리고 다시 만든다.
     const uint64 answered = statistics.Revision();
     REQUIRE(provider.NotifySourcesChanged(Span<const StringView>(&changedPath, 1), false));
     REQUIRE(statistics.WaitForChange(answered, MaterialRebuildWaitLimitMilliseconds));
     REQUIRE(WaitForAnswers(statistics, requests));
-    CHECK(statistics.Find(*goodRequest)->slots[0].statistics == goodAnswer->slots[0].statistics);
+    CHECK(statistics.Find(*goodRequest)->report.slots[0].statistics ==
+          goodAnswer->report.slots[0].statistics);
     statistics.RemoveClient(client);
     provider.Shutdown();
     CHECK(!statistics.IsServed());

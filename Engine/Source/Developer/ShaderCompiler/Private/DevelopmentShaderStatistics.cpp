@@ -12,17 +12,52 @@ namespace {
 
 constexpr uint64 StatisticsNanosecondsPerMillisecond = 1'000'000;
 
+// left의 정점 입력이 모두 right에 있는가다.
+bool HoldsVertexInputs(Span<const VertexInputTypeId> left,
+                       Span<const VertexInputTypeId> right) noexcept {
+    for (const VertexInputTypeId input : left) {
+        bool isFound = false;
+        for (const VertexInputTypeId other : right) {
+            isFound = isFound || input == other;
+        }
+
+        if (!isFound) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 bool ShaderStatisticsRequest::IsSame(const ShaderStatisticsRequest& other) const noexcept {
     if (!(bundle->shaderSetId == other.bundle->shaderSetId) ||
         !(bundle->formatId.View() == other.bundle->formatId.View()) ||
-        slots.Size() != other.slots.Size()) {
+        renderPaths != other.renderPaths || slots.Size() != other.slots.Size() ||
+        !HoldsVertexInputs(bundle->vertexInputTypes.View(),
+                           other.bundle->vertexInputTypes.View()) ||
+        !HoldsVertexInputs(other.bundle->vertexInputTypes.View(),
+                           bundle->vertexInputTypes.View())) {
         return false;
     }
 
     for (usize index = 0; index < slots.Size(); ++index) {
         if (!(slots[index] == other.slots[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool ShaderStatisticsAnswer::IsFinal() const noexcept {
+    if (error != ErrorCode::None) {
+        return false;
+    }
+
+    for (const MaterialShaderSlotResult& slot : report.slots) {
+        if (slot.status == MaterialShaderSlotStatus::NotCompiled) {
             return false;
         }
     }
@@ -43,6 +78,7 @@ void DevelopmentShaderStatisticsTable::RemoveClient(uint64 client) noexcept {
     // 요청과 답은 잠금 밖에서 놓는다.
     Array<Entry> released(allocator_);
     platform::LockGuard lock(gate_);
+    NoteChanged();
     Array<Entry> kept(allocator_);
     if (!kept.TryReserve(entries_.Size())) {
         // 옮길 자리가 없으면 제자리에서 지운다.
@@ -72,7 +108,7 @@ Result<void> DevelopmentShaderStatisticsTable::Submit(
     }
 
     for (const SharedPtr<const ShaderStatisticsRequest>& request : requests) {
-        if (!request || !request->bundle) {
+        if (!request || !request->bundle || request->renderPaths == 0) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
@@ -92,7 +128,7 @@ Result<void> DevelopmentShaderStatisticsTable::Submit(
     for (const SharedPtr<const ShaderStatisticsRequest>& request : requests) {
         Entry entry{.client = client, .request = request, .answer = nullptr};
         for (const Entry& known : entries_) {
-            if (known.answer && known.request->IsSame(*request)) {
+            if (known.answer && known.answer->IsFinal() && known.request->IsSame(*request)) {
                 entry.answer = known.answer;
                 break;
             }
@@ -184,7 +220,8 @@ Result<void> DevelopmentShaderStatisticsTable::Complete(
 
     bool isAsked = false;
     for (Entry& entry : entries_) {
-        if (!entry.answer && entry.request->IsSame(*ticket.request)) {
+        const bool isOpen = !entry.answer || !entry.answer->IsFinal();
+        if (isOpen && entry.request->IsSame(*ticket.request)) {
             entry.answer = answer;
             isAsked = true;
         }
