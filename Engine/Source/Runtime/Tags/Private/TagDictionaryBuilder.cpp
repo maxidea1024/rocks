@@ -2,6 +2,7 @@
 
 #include "TagNameRules.h"
 
+#include <Base/Compiler.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Algorithms.h>
 #include <Core/Guid.h>

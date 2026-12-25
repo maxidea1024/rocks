@@ -1,3 +1,4 @@
+#include <Platform/PlatformMath.h>
 #include <Core/Math/MathUtility.h>
 #include <PolyteData/PolyteVertexCodec.h>
 #include <TestSupport/Test.h>
@@ -45,8 +46,8 @@ TEST(PolyteVertexCodec_UvKeepsOrderAndPrecision) {
     const float largest = DecodePolyteUv(EncodePolyteUv(1.0e20f));
     CHECK(largest > 2.0e9f && largest < 2147483648.0f);
     CHECK(DecodePolyteUv(EncodePolyteUv(-1.0e20f)) == -largest);
-    CHECK(DecodePolyteUv(EncodePolyteUv(__builtin_huge_valf())) == 0.0f);
-    CHECK(DecodePolyteUv(EncodePolyteUv(__builtin_nanf(""))) == 0.0f);
+    CHECK(DecodePolyteUv(EncodePolyteUv(platform::PlatformMath::Infinity<float>())) == 0.0f);
+    CHECK(DecodePolyteUv(EncodePolyteUv(platform::PlatformMath::QuietNaN<float>())) == 0.0f);
 }
 
 TEST(PolyteVertexCodec_NormalErrorFollowsTheBits) {

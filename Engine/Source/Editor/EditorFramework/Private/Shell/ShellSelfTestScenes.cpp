@@ -357,7 +357,9 @@ bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, Pa
     // 레벨을 닫으면 편집 World가 연결에서 빠지고 view가 없다. 창에는 닫은 레벨의 그림이 남지
     // 않는다(37.13절 4 STD299).
     expect(levels.Close(true).IsOk() && windows.Step().IsOk(), "the self-test level closes");
-    expect(connection->WorldCount() == 0 && scenes.Views().Size() == 0,
+    // 썸네일 무대가 떠 있으면 그 World 하나와 view 하나는 남는다.
+    const usize stages = thumbnails != nullptr && thumbnails->HasStage() ? 1 : 0;
+    expect(connection->WorldCount() == stages && scenes.Views().Size() <= stages,
            "closing the level detaches its World and views");
     ShellImage closedImage(allocator);
     const bool closedCaptured =

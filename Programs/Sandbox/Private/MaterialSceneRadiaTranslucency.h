@@ -60,11 +60,18 @@ struct RadiaTranslucencyImages {
     const rocks::Array<rocks::uint8>& color;
     // 바로 앞 경우의 장면 색이다. 상자의 반사는 둘 다 BoxOn, 이종 볼륨은 SmokeOff의 장면 색이다.
     const rocks::Array<rocks::uint8>& previous;
-    // BoxReflection의 장면 색이다. BoxFrontLayer만 읽는다.
-    const rocks::Array<rocks::uint8>& probes;
+    // BoxOn, BoxReflection, BoxFrontLayer의 장면 색을 프레임 사이로 평균한 것이다. BoxFrontLayer만
+    // 읽는다.
+    const rocks::Array<rocks::Vec3d>& boxAverage;
+    const rocks::Array<rocks::Vec3d>& probeAverage;
+    const rocks::Array<rocks::Vec3d>& frontLayerAverage;
     const rocks::Array<rocks::uint8>& volume;
     rocks::render::RadiaTranslucencyLayout layout;
 };
+
+// 여러 프레임의 평균을 견주는 경우다. 앞층 반사는 두 그림의 차이인데, 상자 뒤에 비치는 간접광이
+// 프레임마다 흔들린다.
+bool RadiaTranslucencyAverages(RadiaTranslucencyCase kind) noexcept;
 
 // Off가 아닌 경우를 견준다.
 void CheckRadiaTranslucency(RadiaTranslucencyCase kind, const rocks::render::ViewDesc& view,

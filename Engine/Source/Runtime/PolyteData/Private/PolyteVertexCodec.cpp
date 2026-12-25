@@ -1,5 +1,6 @@
 #include <PolyteData/PolyteVertexCodec.h>
 
+#include <Platform/Memory.h>
 #include <Core/Math/MathUtility.h>
 #include <Shared/PolyteLayout.h>
 
@@ -28,7 +29,7 @@ float SignOf(float value) noexcept {
 uint32 EncodePolyteUv(float value) noexcept {
     using namespace polyte_vertex_codec;
 
-    const uint32 bits = __builtin_bit_cast(uint32, value);
+    const uint32 bits = platform::BitCast<uint32>(value);
     const uint32 magnitudeBits = bits & 0x7fffffffu;
     if (magnitudeBits >= FloatInfinity) {
         return 1u << PolyteUvSignShift;
@@ -36,7 +37,7 @@ uint32 EncodePolyteUv(float value) noexcept {
 
     uint32 magnitude = 0;
     if (magnitudeBits < FloatOne) {
-        const float scaled = __builtin_bit_cast(float, magnitudeBits) *
+        const float scaled = platform::BitCast<float>(magnitudeBits) *
                              static_cast<float>(1u << PolyteUvMantissaBits);
         // double이라 0.5를 더해도 bit를 잃지 않는다. 올라가면 1.0의 부호가 되고 그것이 맞다.
         magnitude = static_cast<uint32>(static_cast<double>(scaled) + 0.5);
@@ -58,8 +59,8 @@ float DecodePolyteUv(uint32 code) noexcept {
     const float value =
         magnitude < (1u << PolyteUvMantissaBits)
             ? static_cast<float>(magnitude) / static_cast<float>(1u << PolyteUvMantissaBits)
-            : __builtin_bit_cast(float, (magnitude << (FloatMantissaBits - PolyteUvMantissaBits)) +
-                                            FloatHalf);
+            : platform::BitCast<float>((magnitude << (FloatMantissaBits - PolyteUvMantissaBits)) +
+                                       FloatHalf);
     return negative ? -value : value;
 }
 

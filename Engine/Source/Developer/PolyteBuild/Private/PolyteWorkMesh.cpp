@@ -1,5 +1,6 @@
 #include "PolyteWorkMesh.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <MeshReduction/MeshSimplify.h>
 #include <MeshReduction/MeshVertexOrder.h>
@@ -11,7 +12,7 @@ namespace {
 
 namespace polyte_work_mesh {
 
-constexpr uint32 NoVertex = ~0u;
+constexpr uint32 NoVertex = NumericLimits<uint32>::Max();
 
 // 삼각형의 UV 채널마다의 거울 표시다(UE — 넓이의 부호).
 uint32 MirrorBits(const WorkSource& source, const uint32* corners) noexcept {

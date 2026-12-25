@@ -2277,7 +2277,9 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
     input.settingsEnabled = values.enabled;
     input.desktop = platform::QueryDesktopSessionState();
     const splash::SplashSkipReason reason = splash::DecideSplashVisibility(input);
-    if (reason != splash::SplashSkipReason::None) {
+    // 숨긴 창(--hidden-window — 자체 검사의 자식)은 시작 화면을 띄우지 않지만 시작 진행은 잰다.
+    const bool progressOnly = options.hiddenWindow && options.window;
+    if (reason != splash::SplashSkipReason::None && !progressOnly) {
         Log::Debug(LogSandboxHost, "The splash screen is not shown ({Reason})",
                    splash::SplashSkipReasonName(reason));
         return result;
@@ -2332,6 +2334,14 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
             Log::Debug(LogSandboxHost, "Startup progress is not reported: {Error}",
                        ErrorCodeName(begun.Error()));
         }
+    }
+
+    if (progressOnly) {
+        if (result.startup) {
+            result.startup.Value().Enter(splash::StartupStep::HostServices);
+        }
+
+        return result;
     }
 
     auto shown = splash::SplashScreen::Show(allocator, desc);

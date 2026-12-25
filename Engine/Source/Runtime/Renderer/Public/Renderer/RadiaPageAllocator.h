@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
@@ -56,7 +57,7 @@ public:
     void Free(const RadiaAtlasRect& rect) noexcept;
 
 private:
-    static constexpr uint32 NoPage = ~0u;
+    static constexpr uint32 NoPage = NumericLimits<uint32>::Max();
     // 한 변의 크기 종류(8, 16, 32, 64, 128)다.
     static constexpr uint32 SizeCount = 5;
     static constexpr uint32 CellWords = 4;

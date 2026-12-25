@@ -1,5 +1,6 @@
 #include "RenderSceneTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/FrameArena.h>
 #include <Material/EngineMaterialIds.h>
@@ -21,6 +22,8 @@ using namespace rocks::test::render_scene_test_support;
 constexpr const char* ReadinessFormat = "D3D12_SM6";
 constexpr const char* OtherFormat = "VULKAN_SPIRV";
 constexpr uint8 DefaultShaderSetByte = 0x5A;
+constexpr uint8 ReplacementShaderSetByte = 0x6B;
+constexpr AssetId ReplacementMaterial{Guid{0x5253534800000000ull, 1}};
 
 // 묶음마다 정한 상태를 돌려주는 가짜 공급자다(묶음을 열지 않는다).
 class ReadinessProvider final : public render::ShaderProvider {
@@ -250,6 +253,79 @@ TEST(WorldIntegration_RenderSceneConnectionWaitingForMaterialShaders) {
     CHECK(rig.connection->IsWaitingForMaterialShaders());
     rig.connection->UnuseMaterial(MaterialAsset);
     rig.connection->AttachShaderHost(nullptr);
+}
+
+// 메시의 머티리얼이 다른 것으로 바뀌면 새 머티리얼의 셰이더가 올 때까지 옛 인스턴스를 그린다.
+// 만들지 못한 셰이더는 기다리지 않는다(렌더러가 기본 머티리얼로 그린다).
+TEST(WorldIntegration_RenderSceneReplaceWaitsForMaterialShaders) {
+    for (const bool fails : {false, true}) {
+        SceneRig rig;
+        REQUIRE(rig.Begin());
+        ReadinessRig shaders;
+        REQUIRE(shaders.ok);
+        rig.resources.materialDesc.artifacts = shaders.desc.artifacts;
+        rig.resources.materialDesc.formatArtifacts = shaders.desc.formatArtifacts;
+        REQUIRE(shaders.host.AttachProvider(shaders.provider));
+        REQUIRE(shaders.Publish(render::ProjectBundleSource::Provider, true));
+        rig.connection->AttachShaderHost(&shaders.host);
+        rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+        ObjectHandle actor;
+        const ObjectHandle component = rig.AddMesh(actor);
+        REQUIRE(!component.IsNull());
+        RenderSceneFrame frame;
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(frame.packets.Size() == 1 && frame.packets[0].changes.adds.Size() == 1);
+        const render::RenderInstanceId shown = frame.packets[0].changes.adds[0].id;
+        rig.connection->Commit(true);
+
+        // 셰이더 묶음이 다른 머티리얼로 바꾼다. 자원은 준비됐고 묶음만 없다.
+        material::MaterialArtifact artifact(rig.allocator);
+        for (uint8& value : artifact.shaderSetId.bytes) {
+            value = ReplacementShaderSetByte;
+        }
+
+        render::RenderMaterialDesc desc = rig.resources.materialDesc;
+        desc.artifacts = Span<const material::MaterialArtifact>(&artifact, 1);
+        rig.resources.Ensure(ReplacementMaterial).state = MaterialRenderState::Ready;
+        rig.resources.Ensure(ReplacementMaterial).desc = &desc;
+        REQUIRE(IsTrue(rig.world->With<StaticMeshComponent>(
+            component, [&rig](StaticMeshComponent& mesh) noexcept {
+                StaticMeshLoadInfo info(rig.allocator);
+                info.materialSlotCount = 1;
+                info.renderLodCount = MeshLodCount;
+                return info.renderSlotMaterials.TryPushBack(ReplacementMaterial).IsOk() &&
+                       mesh.ApplyLoadedMeshInfo(MeshAsset, info).IsOk();
+            })));
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(frame.packets.Size() == 1);
+        CHECK(frame.packets[0].changes.adds.IsEmpty() &&
+              frame.packets[0].changes.removes.IsEmpty());
+        CHECK(rig.scene->PendingPrimitives() == 1);
+        CHECK(rig.connection->IsWaitingForMaterialShaders());
+        rig.connection->Commit(true);
+
+        if (fails) {
+            shaders.provider.provision = render::MaterialBundleProvision::Failed;
+        } else {
+            const uint64 ids[] = {shaders.bundle,
+                                  shader::MaterialShaderBundleId(artifact.shaderSetId)};
+            REQUIRE(shaders.host.ProjectBundles().Publish(render::ProjectBundleSource::Provider,
+                                                          StringView(ReadinessFormat),
+                                                          Span<const uint64>(ids)));
+        }
+
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(frame.packets.Size() == 1);
+        REQUIRE(frame.packets[0].changes.removes.Size() == 1 &&
+                frame.packets[0].changes.adds.Size() == 1);
+        CHECK(frame.packets[0].changes.removes[0] == shown);
+        rig.connection->Commit(true);
+        CHECK(rig.scene->PendingPrimitives() == 0);
+        // 시험의 desc가 사라지기 전에 월드와 연결을 놓는다.
+        rig.world.Reset();
+        rig.connection->AttachShaderHost(nullptr);
+        rig.connection.Reset();
+    }
 }
 
 } // namespace rocks::test

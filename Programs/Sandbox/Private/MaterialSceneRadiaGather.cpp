@@ -35,6 +35,8 @@ constexpr uint32 GatherWarmupFrames = 40;
 constexpr uint32 GatherSettleFrames = 24;
 // 빛이 바뀐 뒤 radiosity가 새 빛에 닿고 world probe를 모두 다시 추적하는 데 걸리는 수보다 넉넉하다.
 constexpr uint32 GatherRelightFrames = 130;
+// 장면 색을 평균하는 경우에 더하는 프레임 수다. 이력이 여러 번 바뀔 만큼이다.
+constexpr uint32 GatherAveragedFrames = 48;
 
 // 견줄 프레임과, 그 앞에 같은 설정으로 기다리는 수다.
 struct GatherPhase {
@@ -54,13 +56,13 @@ constexpr GatherPhase GatherPhases[] = {
     {GatherSettleFrames,
      {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
       RadiaTranslucencyCase::BoxOff}},
-    {GatherWarmupFrames,
+    {GatherWarmupFrames + GatherAveragedFrames,
      {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
       RadiaTranslucencyCase::BoxOn}},
-    {GatherSettleFrames,
+    {GatherSettleFrames + GatherAveragedFrames,
      {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
       RadiaTranslucencyCase::BoxReflection}},
-    {GatherSettleFrames,
+    {GatherSettleFrames + GatherAveragedFrames,
      {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
       RadiaTranslucencyCase::BoxFrontLayer}},
     {GatherSettleFrames,
@@ -375,6 +377,11 @@ RadiaGatherSceneStep RadiaGatherSceneStepOf(uint32 frame) noexcept {
         if (frame <= phase.wait) {
             RadiaGatherSceneStep step = phase.step;
             step.check = frame == phase.wait ? step.check : RadiaGatherCheck::None;
+            if (RadiaTranslucencyAverages(step.translucency) &&
+                frame + GatherAveragedFrames > phase.wait) {
+                step.averaged = frame + GatherAveragedFrames - phase.wait;
+            }
+
             return step;
         }
 
@@ -448,6 +455,24 @@ bool RadiaGatherSceneReflects(const RadiaGatherSceneStep& step, render::RenderPa
     return layered && path == render::RenderPath::Deferred;
 }
 
+bool AddRadiaGatherSceneAverage(const RadiaGatherSceneStep& step, const Array<uint8>& color,
+                                RadiaGatherSceneState& state) noexcept {
+    Array<Vec3d>& average = step.translucency == RadiaTranslucencyCase::BoxOn ? state.boxAverage
+                            : step.translucency == RadiaTranslucencyCase::BoxReflection
+                                ? state.probeAverage
+                                : state.frontLayerAverage;
+    if (color.Size() != PixelCount() * 8 || !average.TryResize(PixelCount())) {
+        return false;
+    }
+
+    for (usize index = 0; index < PixelCount(); ++index) {
+        const Vec3d share = PixelColor(color, index) * (1.0 / GatherAveragedFrames);
+        average[index] = step.averaged == 1 ? share : average[index] + share;
+    }
+
+    return true;
+}
+
 void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath path,
                            const RadiaGatherSceneImages& images, RadiaGatherSceneState& state,
                            RadiaGatherSceneCheckFn check) noexcept {
@@ -484,14 +509,14 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
     if (step.check == RadiaGatherCheck::Translucency) {
         CheckRadiaTranslucency(step.translucency, view,
                                RadiaTranslucencyImages{images.color, state.translucent,
-                                                       state.probeReflection, images.volume,
+                                                       state.boxAverage, state.probeAverage,
+                                                       state.frontLayerAverage, images.volume,
                                                        images.volumeLayout},
                                LightOf(step), check);
         // 이종 볼륨의 세 경우는 모두 SmokeOff와, 상자의 두 반사는 모두 BoxOn과 견준다.
-        const bool probes = step.translucency == RadiaTranslucencyCase::BoxReflection;
-        if (!RadiaTranslucencyLightsSmoke(step.translucency)) {
-            check(CopyImage(images.color, probes ? state.probeReflection : state.translucent),
-                  "scene RG keeps the image before");
+        if (!RadiaTranslucencyLightsSmoke(step.translucency) &&
+            step.translucency != RadiaTranslucencyCase::BoxReflection) {
+            check(CopyImage(images.color, state.translucent), "scene RG keeps the image before");
         }
 
         return;

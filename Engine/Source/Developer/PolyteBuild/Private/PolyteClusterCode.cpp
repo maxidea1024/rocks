@@ -1,5 +1,6 @@
 #include "PolyteClusterCode.h"
 
+#include <Platform/Memory.h>
 #include <Core/Math/MathUtility.h>
 #include <DeterministicMath/DeterministicMath.h>
 #include <PolyteData/PolyteVertexCodec.h>
@@ -42,7 +43,7 @@ uint32 TangentAngle(const Vec3& tangent, const Vec3& normal, uint32 bits) noexce
 }
 
 uint32 HeaderBits(float value) noexcept {
-    return __builtin_bit_cast(uint32, value);
+    return platform::BitCast<uint32>(value);
 }
 
 // 섹션이 같은 구간마다 body(구간 번호, 섹션, 첫 삼각형, 삼각형 수)를 부르고 구간 수를 돌려준다.
@@ -67,7 +68,7 @@ uint32 ForSectionRanges(Span<const uint16> sections, const ClusterPiece& piece,
 float ExtentTo(double distance) noexcept {
     float extent = static_cast<float>(distance);
     if (static_cast<double>(extent) < distance) {
-        extent = __builtin_bit_cast(float, __builtin_bit_cast(uint32, extent) + 1u);
+        extent = platform::BitCast<float>(platform::BitCast<uint32>(extent) + 1u);
     }
 
     return extent;

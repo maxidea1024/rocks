@@ -248,8 +248,8 @@ void CheckFrontLayer(const render::ViewDesc& view, const RadiaTranslucencyImages
             const Vec3d expected =
                 radia_test::ReflectedRadiance(hit, toCamera, BoxRoughness, index + 1, light) *
                 (BoxOpacity * BoxReflectance(Dot(hit.normal, toCamera)));
-            const Vec3d before = PixelColor(images.previous, index);
-            const Vec3d value = PixelColor(images.color, index) - before;
+            const Vec3d before = images.boxAverage[index];
+            const Vec3d value = images.frontLayerAverage[index] - before;
             const double error = LargestRelativeError(value, expected, 0.004);
             sum.Add(value, expected);
             wrong += LargestRelativeError(value, expected, FrontLayerPixelFloor) >
@@ -258,7 +258,7 @@ void CheckFrontLayer(const render::ViewDesc& view, const RadiaTranslucencyImages
                          : 0u;
             tracedError += error;
             probeError +=
-                LargestRelativeError(PixelColor(images.probes, index) - before, expected, 0.004);
+                LargestRelativeError(images.probeAverage[index] - before, expected, 0.004);
         }
     }
 
@@ -351,6 +351,11 @@ bool RadiaTranslucencyLightsSmoke(RadiaTranslucencyCase kind) noexcept {
            kind == RadiaTranslucencyCase::SmokeOccluded;
 }
 
+bool RadiaTranslucencyAverages(RadiaTranslucencyCase kind) noexcept {
+    return kind == RadiaTranslucencyCase::BoxOn || kind == RadiaTranslucencyCase::BoxReflection ||
+           kind == RadiaTranslucencyCase::BoxFrontLayer;
+}
+
 bool RadiaTranslucencyHasVolume(RadiaTranslucencyCase kind) noexcept {
     return (RadiaTranslucencyHasBox(kind) && kind != RadiaTranslucencyCase::BoxOff) ||
            kind == RadiaTranslucencyCase::FogOn || RadiaTranslucencyLightsSmoke(kind);
@@ -415,8 +420,11 @@ void CheckRadiaTranslucency(RadiaTranslucencyCase kind, const render::ViewDesc& 
 
     if (kind == RadiaTranslucencyCase::BoxFrontLayer) {
         // 앞층은 Deferred view만 추적한다(RDD154).
-        const bool before = images.probes.Size() == images.color.Size();
-        check(before, "scene RG the image with the world probes is there");
+        const usize pixels = images.color.Size() / 8;
+        const bool before = images.boxAverage.Size() == pixels &&
+                            images.probeAverage.Size() == pixels &&
+                            images.frontLayerAverage.Size() == pixels;
+        check(before, "scene RG the averages of the translucent box are there");
         if (before && view.renderPath == render::RenderPath::Deferred) {
             CheckFrontLayer(view, images, light, check);
         }

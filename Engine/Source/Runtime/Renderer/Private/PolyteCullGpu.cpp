@@ -1,5 +1,6 @@
 #include <Renderer/PolyteCullGpu.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -212,7 +213,8 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
     RenderGraph& graph = frame.graph;
     // 장치가 셰이더 버퍼 하나로 묶을 수 있는 크기를 넘지 않는다.
     const uint64 deviceItems =
-        math::Min(frame.device.Caps().limits.storageBufferBytes / PolyteItemBytes, uint64{~0u});
+        math::Min(frame.device.Caps().limits.storageBufferBytes / PolyteItemBytes,
+                  uint64{NumericLimits<uint32>::Max()});
     const uint32 deviceLimit = static_cast<uint32>(deviceItems);
     lists_.capacity.nodes = math::Clamp(capacity_.nodes, 1u, deviceLimit);
     lists_.capacity.clusters = math::Clamp(capacity_.clusters, 1u, deviceLimit);

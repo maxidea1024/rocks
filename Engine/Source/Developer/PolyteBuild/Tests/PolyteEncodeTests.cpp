@@ -33,7 +33,7 @@ uint64 Mix(uint64 hash, uint64 value) noexcept {
 
 uint64 MixFloat(uint64 hash, float value) noexcept {
     // +0과 −0은 같은 값이다.
-    return Mix(hash, __builtin_bit_cast(uint32, value == 0.0f ? 0.0f : value));
+    return Mix(hash, platform::BitCast<uint32>(value == 0.0f ? 0.0f : value));
 }
 
 uint64 MixVector(uint64 hash, const Vec3& value) noexcept {
@@ -171,12 +171,12 @@ void CheckRoundTrip(const PolyteDag& dag, const PolyteEncodedMesh& mesh, Allocat
 }
 
 float WordFloat(uint32 word) noexcept {
-    return __builtin_bit_cast(float, word);
+    return platform::BitCast<float>(word);
 }
 
 float HalfFloat(uint32 half) noexcept {
     return half == layout::PolyteInfiniteError
-               ? __builtin_huge_valf()
+               ? platform::PlatformMath::Infinity<float>()
                : platform::PlatformMath::HalfToFloat(static_cast<uint16>(half));
 }
 
@@ -226,7 +226,7 @@ void CheckTables(const PolyteDag& dag, const PolyteEncodedMesh& mesh, Allocator&
                 ++next;
                 const uint32* child =
                     mesh.hierarchyWords.Data() + reach[3] * layout::PolyteNodeWords;
-                float lowest = __builtin_huge_valf();
+                float lowest = platform::PlatformMath::Infinity<float>();
                 float highest = 0.0f;
                 for (uint32 inner = 0; inner < layout::PolyteNodeChildren; ++inner) {
                     if (child[layout::PolyteNodeChildInfo + inner * 2 + 1] == 0) {
@@ -274,7 +274,8 @@ void CheckTables(const PolyteDag& dag, const PolyteEncodedMesh& mesh, Allocator&
                 CHECK(info[0] >> layout::PolyteNodePageCountShift == group.partCount);
                 const PolyteClusterGroup& source = dag.groups[part.group];
                 CHECK(HalfFloat(box[3] >> 16) >= source.parentLodError || !source.root);
-                CHECK((HalfFloat(box[3] >> 16) == __builtin_huge_valf()) == source.root);
+                CHECK((HalfFloat(box[3] >> 16) == platform::PlatformMath::Infinity<float>()) ==
+                      source.root);
                 // 대신 그릴 부모가 없는 묶음은 늘 올라와 있다.
                 CHECK(!source.root || part.page < mesh.rootPageCount);
                 bool finest = false;
@@ -306,8 +307,8 @@ struct Walk {
 
 double PixelError(const Vec3d& eye, double pixelsPerUnit, const uint32* sphere,
                   float error) noexcept {
-    if (error == __builtin_huge_valf()) {
-        return __builtin_huge_val();
+    if (error == platform::PlatformMath::Infinity<float>()) {
+        return platform::PlatformMath::Infinity<double>();
     }
 
     const Vec3d center(WordFloat(sphere[0]), WordFloat(sphere[1]), WordFloat(sphere[2]));

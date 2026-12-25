@@ -2804,7 +2804,7 @@ private:
         RadiaCard
     };
     static constexpr usize PolyteListPassCount = 5;
-    static constexpr uint32 NoPolyteListView = ~0u;
+    static constexpr uint32 NoPolyteListView = NumericLimits<uint32>::Max();
 
     // culling 한 번으로 고른 view들의 목록과, 셰이딩 bin의 칸이다.
     struct PolyteListPlan {

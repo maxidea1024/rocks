@@ -14355,6 +14355,7 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
         const uint64 frame = FirstFrame + 1 + index;
         const RadiaGatherSceneStep step = RadiaGatherSceneStepOf(index);
         const bool compares = step.check != RadiaGatherCheck::None;
+        const bool reads = compares || step.averaged > 0;
         const render::ViewDesc view = MakeRadiaGatherSceneView(step, path);
         const render::RendererSystemSettings settings = RadiaGatherSceneSettings(step);
         renderer.SetSystemSettings(settings);
@@ -14436,7 +14437,7 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
                                     frameRetired)
                      .IsOk();
             Check(ok, "scene RG applies, uploads and adds the scene passes");
-            if (ok && compares) {
+            if (ok && reads) {
                 auto handle = outputs.IsEmpty()
                                   ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
                                   : graph.ExportTexture(outputs[0].sceneColor);
@@ -14502,6 +14503,17 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
                                   images.volume);
                 Check(ok, "scene RG the translucency volume reads back");
             }
+        } else if (ok && reads) {
+            ok = ReadExported(device, handles, exported,
+                              static_cast<usize>(RadiaGatherSceneSize.x) *
+                                  static_cast<usize>(RadiaGatherSceneSize.y) * 8,
+                              images.color);
+            Check(ok, "scene RG the scene color to average reads back");
+        }
+
+        if (ok && step.averaged > 0) {
+            ok = AddRadiaGatherSceneAverage(step, images.color, state);
+            Check(ok, "scene RG the scene color adds to its average");
         }
 
         if (ok && compares && step.worldProbes) {
