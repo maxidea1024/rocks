@@ -1256,6 +1256,14 @@ TEST(UiWindowHost_HeldFramesDrawAndRunOnlyActions) {
         CHECK(at.primaryContent.clicks == 0 && at.primaryContent.keys->keys == 0);
         CHECK(at.primaryContent.button->IsHovered() && !at.primaryContent.button->IsPressed());
 
+        // 멈춘 프레임을 캡처해도 바깥 Step은 이어진다(셸 self-test의 정지 화면).
+        Array<uint8> rgba(at.allocator);
+        uint32 width = 0;
+        uint32 height = 0;
+        CHECK(at.windows.CaptureWindow(*at.primary, rgba, width, height));
+        CHECK(width == window.width && height == window.height);
+        CHECK(rgba.Size() == static_cast<usize>(width) * height * 4);
+
         // 동작 밖에서 떼거나, 다른 버튼이거나, 누르지 않고 떼면 부르지 않는다.
         const float outside = static_cast<float>(window.width) * 2;
         CHECK(window.Add(input::InputEvent::MouseDown(input::MouseButton::Left, 10, 10)));

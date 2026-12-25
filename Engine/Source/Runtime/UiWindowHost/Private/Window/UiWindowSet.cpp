@@ -1558,16 +1558,16 @@ Result<void> UiWindowSet::CaptureWindow(UiWindow& window, Array<uint8>& rgba, ui
     ROCKS_ON_SCOPE_EXIT {
         renderer_.ReleaseTexture(target.Value());
     };
-    frame_.Clear();
+    // 멈춘 프레임에서도 부르므로 Step의 공용 버퍼를 쓰지 않는다.
+    UiDrawBuffer buffer(allocator_);
     const LinearColor background = window.app_.Theme().Get(ThemeSlot::Background);
     auto added =
-        frame_.AddOffscreen(target.Value(), targetWidth, targetHeight, background, window.batch_);
+        buffer.AddOffscreen(target.Value(), targetWidth, targetHeight, background, window.batch_);
     if (!added) {
-        frame_.Clear();
         return added;
     }
 
-    if (auto drawn = DrawFrame(frame_); !drawn) {
+    if (auto drawn = DrawFrame(buffer); !drawn) {
         return drawn;
     }
 

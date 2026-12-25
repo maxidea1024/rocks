@@ -102,6 +102,10 @@ public:
         return notice_;
     }
 
+    // 멈춘 창을 한 번 그린다. 기다리는 동안 되풀이하는 일이다(self-test는 정지를 흉내 낸 자리에서
+    // 직접 부른다). 그릴 수 없는 자리에서 멈췄으면 할 일이 없다.
+    void DrawStopped() noexcept;
+
 private:
     class WindowPump final : public ScriptDebugWindowPump {
     public:
@@ -121,8 +125,6 @@ private:
 
     void OnStopped(const ScriptDebugStop& stop) noexcept;
     void OnResumed() noexcept;
-    // 멈춘 창을 한 번 그린다.
-    void DrawStopped() noexcept;
     // 멈춘 동안 이 요소를 누르면 할 일이다.
     StoppedControl ControlAt(const ui::Element& element) const noexcept;
     void Run(StoppedControl control) noexcept;
