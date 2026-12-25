@@ -68,6 +68,11 @@ public:
         return isHovered_;
     }
 
+    // 마우스가 들어온 횟수다. 나갔다가 바로 들어와도 새로 들어온 것을 안다.
+    uint32 HoverCount() const noexcept {
+        return hoverCount_;
+    }
+
     // 읽은 값을 준다: MaterialNodeValueSide 정사각형이고 위에서 아래 순서다. 앞의 components개
     // 채널을 보이며, 넷이면 셋만 보인다(그림에는 알파가 없다). 마우스가 나가면 버린다. 오류: 칸
     // 수가 다르면 InvalidArgument.
@@ -122,6 +127,7 @@ private:
     // 열려 있는 값 툴팁이다.
     WeakPtr<ui::ToolTip> valueTip_;
     WeakPtr<ui::TextLabel> valueLabel_;
+    uint32 hoverCount_ = 0;
     bool isHovered_ = false;
     bool offersValue_ = false;
     bool hasProblem_ = false;

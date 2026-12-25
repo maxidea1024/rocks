@@ -39,9 +39,11 @@ public:
     using Bundle = SharedPtr<const shader::DevelopmentMaterialBundle>;
     // 렌더러가 그 묶음 id의 셰이더로 바꾸었는지 답한다(render::ProjectBundlePublication::Contains).
     using IsAdopted = Delegate<bool(uint64)>;
+    // 렌더러가 셰이더를 바꿀 때마다 달라지는 번호다(render::ProjectBundlePublication::Generation).
+    using Adoptions = Delegate<uint64()>;
 
     MaterialNodePreviewBundles(Allocator& allocator, shader::DevelopmentMaterialBundleTable& table,
-                               IsAdopted&& isAdopted) noexcept;
+                               IsAdopted&& isAdopted, Adoptions&& adoptions = {}) noexcept;
     ~MaterialNodePreviewBundles() noexcept;
 
     MaterialNodePreviewBundles(const MaterialNodePreviewBundles&) = delete;
@@ -57,6 +59,12 @@ public:
     void Remove(const shader::DevelopmentMaterialBundle& bundle) noexcept;
 
     MaterialNodeShaderState StateOf(const shader::DevelopmentMaterialBundle& bundle) const noexcept;
+
+    // 렌더러가 셰이더를 바꾼 번호다. 달라졌으면 같은 묶음도 다른 색을 낼 수 있다(셰이더 파일을
+    // 고쳤을 때). adoptions를 주지 않았으면 0이다.
+    uint64 AdoptionNumber() const noexcept {
+        return adoptions_.IsBound() ? adoptions_.Execute() : 0;
+    }
 
     // 올릴 새 묶음이 있고, 앞에 올린 것(머티리얼 포함)의 컴파일이 모두 끝났는가다.
     bool CanPublish() const noexcept;
@@ -84,6 +92,7 @@ private:
 
     shader::DevelopmentMaterialBundleTable& table_;
     IsAdopted isAdopted_;
+    Adoptions adoptions_;
     Array<Entry> entries_;
     // 마지막으로 올린 뒤 새로 컴파일할 묶음이 생겼다.
     bool changed_ = false;

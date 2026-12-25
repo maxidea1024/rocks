@@ -19,9 +19,9 @@ bool IsSameNodeShader(const shader::DevelopmentMaterialBundle& left,
 } // namespace
 
 MaterialNodePreviewBundles::MaterialNodePreviewBundles(
-    Allocator& allocator, shader::DevelopmentMaterialBundleTable& table,
-    IsAdopted&& isAdopted) noexcept
-    : table_(table), isAdopted_(Move(isAdopted)), entries_(allocator) {
+    Allocator& allocator, shader::DevelopmentMaterialBundleTable& table, IsAdopted&& isAdopted,
+    Adoptions&& adoptions) noexcept
+    : table_(table), isAdopted_(Move(isAdopted)), adoptions_(Move(adoptions)), entries_(allocator) {
 }
 
 MaterialNodePreviewBundles::~MaterialNodePreviewBundles() noexcept {

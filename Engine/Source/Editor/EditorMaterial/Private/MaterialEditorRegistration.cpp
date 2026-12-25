@@ -387,9 +387,10 @@ MaterialNodePreviewBundles* MaterialEditorRegistration::EnsurePreviewBundles() n
         const render::EngineShaderHost* host = shaders_;
         auto made = UniquePtr<MaterialNodePreviewBundles>::TryMake(
             allocator_, allocator_, shader::DevelopmentMaterialBundles(),
-            MaterialNodePreviewBundles::IsAdopted::CreateLambda([host](uint64 bundle) noexcept {
-                return host->ProjectBundles().Contains(bundle);
-            }));
+            MaterialNodePreviewBundles::IsAdopted::CreateLambda(
+                [host](uint64 bundle) noexcept { return host->ProjectBundles().Contains(bundle); }),
+            MaterialNodePreviewBundles::Adoptions::CreateLambda(
+                [host]() noexcept { return host->ProjectBundles().Generation(); }));
         if (!made) {
             Log::Error(LogEditorMaterial, "The material node previews could not start ({Error})",
                        ErrorCodeName(made.Error()));

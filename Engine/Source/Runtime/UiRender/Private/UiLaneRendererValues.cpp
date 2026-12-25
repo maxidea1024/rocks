@@ -1,4 +1,3 @@
-#include <Core/Diagnostics/Log.h>
 #include <Core/Memory/FrameArena.h>
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
@@ -13,8 +12,6 @@ namespace rocks::ui {
 
 namespace {
 
-constexpr LogCategory LogUiMaterialValues{"UiRender"};
-
 TraceScopeName UiMaterialValuesPassName("UiMaterialValues");
 
 constexpr graphics::PixelFormat MaterialValueFormat = graphics::PixelFormat::RGBA16Float;
@@ -28,7 +25,7 @@ constexpr usize ValueQuadIndexCount = 6;
 Result<render::GraphTexture>
 UiLaneRenderer::AddMaterialValuesPass(render::RenderGraph& graph, graphics::Device& device,
                                       UiMaterialId material, uint32 width, uint32 height,
-                                      const UiMaterialTime& time) noexcept {
+                                      const UiMaterialTime& time, bool& drawn) noexcept {
     using TextureResult = Result<render::GraphTexture>;
     DrawCommand command;
     command.indexCount = ValueQuadIndexCount;
@@ -103,7 +100,7 @@ UiLaneRenderer::AddMaterialValuesPass(render::RenderGraph& graph, graphics::Devi
         UiMaterialValuesPassName, render::GraphPassKind::Raster, render::GraphPassFlags::None,
         accesses,
         [binding, constants, size, width, height, vertexBuffer = vertices.Value(),
-         indexBuffer = indices.Value()](render::GraphPassContext& pass) noexcept {
+         indexBuffer = indices.Value(), drawn = &drawn](render::GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
             commands.SetViewport({0, 0, size.x, size.y, 0, 1});
             commands.SetScissor({0, 0, width, height});
@@ -111,12 +108,8 @@ UiLaneRenderer::AddMaterialValuesPass(render::RenderGraph& graph, graphics::Devi
             const graphics::VertexBufferBinding stream[] = {{pass.Buffer(vertexBuffer), 0}};
             commands.SetVertexBuffers(0, stream);
             commands.SetIndexBuffer(pass.Buffer(indexBuffer), graphics::IndexFormat::UInt32);
-            if (!detail::RecordUiMaterialDraw(commands, *binding, constants, ValueQuadIndexCount,
-                                              0)) {
-                Log::Error(LogUiMaterialValues,
-                           "A UI material could not bind its shared samplers; the values read from "
-                           "it are black");
-            }
+            *drawn =
+                detail::RecordUiMaterialDraw(commands, *binding, constants, ValueQuadIndexCount, 0);
         });
     return added ? TextureResult::Success(target.Value()) : TextureResult::Failure(added.Error());
 }
@@ -134,6 +127,8 @@ Result<uint64> UiLaneRenderer::ReadMaterialValues(render::RenderLaneContext& con
         return ReadResult::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 앞 프레임 뒤에 온 셰이더로 읽는다.
+    FollowProjectShaders(context.Device());
     PrepareMaterialFrame(context);
     if (materials_.Find(material) == nullptr) {
         return ReadResult::Failure(ErrorCode::NotFound);
@@ -147,10 +142,14 @@ Result<uint64> UiLaneRenderer::ReadMaterialValues(render::RenderLaneContext& con
     desc.pool = pool_.Get();
     desc.arena = &arena;
     desc.transientAliasing = pool_->Config().transientAliasing;
+    desc.frame = lastFrame_;
     render::RenderHandle result;
+    // 실행하는 동안 pass가 적는다.
+    bool drawn = false;
     {
         render::RenderGraph graph(desc);
-        auto target = AddMaterialValuesPass(graph, context.Device(), material, width, height, time);
+        auto target =
+            AddMaterialValuesPass(graph, context.Device(), material, width, height, time, drawn);
         if (!target) {
             return ReadResult::Failure(target.Error());
         }
@@ -167,6 +166,12 @@ Result<uint64> UiLaneRenderer::ReadMaterialValues(render::RenderLaneContext& con
             (void)context.Lane().Retire(result);
             return ReadResult::Failure(executed.Error());
         }
+    }
+
+    if (!drawn) {
+        // 공유 샘플러를 걸지 못했다. 지운 색을 값으로 내주지 않는다.
+        (void)context.Lane().Retire(result);
+        return ReadResult::Failure(ErrorCode::DependencyFailed);
     }
 
     ++stats_.materialReads;

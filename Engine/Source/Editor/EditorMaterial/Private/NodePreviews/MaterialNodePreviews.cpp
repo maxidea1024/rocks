@@ -338,7 +338,14 @@ const MaterialNodePreviews::NodeState* MaterialNodePreviews::FindHovered() const
 }
 
 bool MaterialNodePreviews::IsReading(const NodeState& state) const noexcept {
-    return reading_.node == state.node && reading_.material == state.shown->brush->Id();
+    const SharedPtr<MaterialNodePicture> picture = state.picture.Lock();
+    return picture && reading_.node == state.node &&
+           reading_.material == state.shown->brush->Id() && reading_.hover == picture->HoverCount();
+}
+
+bool MaterialNodePreviews::HasReadValues(const MaterialNodePicture& picture) const noexcept {
+    return reading_.hasRead && !isRealtime_ && picture.HasValues() &&
+           reading_.shaders == args_.bundles.AdoptionNumber();
 }
 
 bool MaterialNodePreviews::NeedsValues() const noexcept {
@@ -349,8 +356,7 @@ bool MaterialNodePreviews::NeedsValues() const noexcept {
     }
 
     return !IsReading(*hovered) || reading_.request != 0 ||
-           (!reading_.hasFailed &&
-            (isRealtime_ || !reading_.hasRead || !hovered->picture.Lock()->HasValues()));
+           (!reading_.hasFailed && !HasReadValues(*hovered->picture.Lock()));
 }
 
 void MaterialNodePreviews::UpdateValues() noexcept {
@@ -360,13 +366,14 @@ void MaterialNodePreviews::UpdateValues() noexcept {
         return;
     }
 
+    const SharedPtr<MaterialNodePicture> picture = hovered->picture.Lock();
     if (!IsReading(*hovered)) {
         StopReading();
         reading_.node = hovered->node;
         reading_.material = hovered->shown->brush->Id();
+        reading_.hover = picture->HoverCount();
     }
 
-    const SharedPtr<MaterialNodePicture> picture = hovered->picture.Lock();
     if (reading_.request != 0) {
         Array<LinearColor> values(allocator_);
         auto taken = args_.renderer.TakeMaterialValues(reading_.request, values);
@@ -387,11 +394,11 @@ void MaterialNodePreviews::UpdateValues() noexcept {
         reading_.hasRead = true;
     }
 
-    // 시간이 멈춰 있으면 같은 그림의 값은 달라지지 않는다.
-    if (reading_.hasFailed || (reading_.hasRead && !isRealtime_ && picture->HasValues())) {
+    if (reading_.hasFailed || HasReadValues(*picture)) {
         return;
     }
 
+    reading_.shaders = args_.bundles.AdoptionNumber();
     auto request = args_.renderer.RequestMaterialValues(reading_.material, MaterialNodeValueSide,
                                                         MaterialNodeValueSide);
     if (!request) {

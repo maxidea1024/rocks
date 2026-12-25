@@ -200,6 +200,7 @@ Result<void> MaterialNodePicture::ShowValueText(ui::ToolTip& tip,
 
 void MaterialNodePicture::OnMouseEnter(uint32) noexcept {
     isHovered_ = true;
+    ++hoverCount_;
 }
 
 void MaterialNodePicture::OnMouseLeave(uint32) noexcept {

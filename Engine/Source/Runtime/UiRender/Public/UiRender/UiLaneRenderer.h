@@ -498,13 +498,16 @@ private:
                                                         graphics::PixelFormat format, bool noEncode,
                                                         const UiPipelineStencil& stencil) noexcept;
     graphics::TextureHandle MaterialWhiteTexture(graphics::Device& device) noexcept;
+    // resources가 쥔 Project 집합이 바뀌었으면 따라간다. 실패하면 앞 집합을 계속 쓰고 Error를
+    // 집합마다 한 번 남긴다.
+    void FollowProjectShaders(graphics::Device& device) noexcept;
     // material 하나를 새 RGBA16F 텍스처에 그리는 pass를 넣는다(ReadMaterialValues). 돌려준
-    // 텍스처는 그래프 소유다.
+    // 텍스처는 그래프 소유다. pass가 실행되면 그렸는지를 drawn에 적는다(그래프보다 오래 산다).
     Result<render::GraphTexture> AddMaterialValuesPass(render::RenderGraph& graph,
                                                        graphics::Device& device,
                                                        UiMaterialId material, uint32 width,
-                                                       uint32 height,
-                                                       const UiMaterialTime& time) noexcept;
+                                                       uint32 height, const UiMaterialTime& time,
+                                                       bool& drawn) noexcept;
     // 모르는 id·tint 로그를 id마다 한 번 남긴다.
     void ReportMaterial(UiMaterialId id, const UiMaterialRow* own,
                         UiMaterialChoice choice) noexcept;
@@ -531,6 +534,8 @@ private:
     uint64 failedProjectEpoch_ = 0;
     // Open(resources)로 열었으면 프레임마다 셰이더 교체를 받는 원천이다.
     render::EngineRenderResources* resources_ = nullptr;
+    // 마지막 프레임 번호다. 프레임 밖에서 그리는 값 읽기가 텍스처 풀에 준다.
+    uint64 lastFrame_ = 0;
     // UI 머티리얼 묶음의 Project 셰이더 집합이다(lease를 잡고 있다 — 없으면 null).
     render::ShaderSet* project_ = nullptr;
     // noise 시스템 텍스처를 꺼내는 내장 자원 팩이다(41.17절 — 없으면 null).

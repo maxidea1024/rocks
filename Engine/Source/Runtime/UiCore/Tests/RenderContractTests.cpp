@@ -732,7 +732,9 @@ TEST(UiCore_SurfaceRecorderBuildsBlurredMaskSurfaces) {
     CHECK(mask->managed == buffer.Passes()[0].target);
     CHECK(recorder.RenderTargetCount() == 2);
     CHECK(renderer.LiveTextures() == 2);
-} // 머티리얼 값 읽기의 계약이다(Docs/Design/UiToolkit 41.11절 12항).
+}
+
+// 머티리얼 값 읽기의 계약이다(Docs/Design/UiToolkit 41.11절 12항).
 TEST(UiCore_MaterialValueRequests) {
     SystemAllocator allocator;
     NullUiRenderer renderer(allocator);

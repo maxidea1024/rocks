@@ -155,7 +155,9 @@ struct PictureBench {
         auto hub = UniquePtr<MaterialNodePreviewBundles>::TryMake(
             allocator, allocator, table,
             MaterialNodePreviewBundles::IsAdopted::CreateLambda(
-                [this](uint64) noexcept { return adopted; }));
+                [this](uint64) noexcept { return adopted; }),
+            MaterialNodePreviewBundles::Adoptions::CreateLambda(
+                [this]() noexcept { return adoptions; }));
         auto access = SharedPtr<FakeNodeTextures>::TryMake(allocator, renderer);
         if (!filled || !shaper || !hub || !access) {
             return false;
@@ -321,6 +323,7 @@ struct PictureBench {
     Guid outside{};
     // 렌더러가 새 셰이더로 바꾸었는가다.
     bool adopted = false;
+    uint64 adoptions = 1;
     bool ok = false;
 };
 
@@ -962,6 +965,43 @@ TEST(MaterialNodePreviews_ValueFailsOnce) {
     previews.Update(true);
     previews.Update(true);
     CHECK(requests() == 2 && picture->ValueText() == "1");
+
+    // Update 사이에 나갔다가 들어와도 다시 읽는다.
+    bench.renderer.SetMaterialValue({}, ErrorCode::DependencyFailed);
+    picture->OnMouseLeave(0);
+    REQUIRE(bench.Hover(*picture, 3, 3));
+    previews.Update(true);
+    previews.Update(true);
+    CHECK(requests() == 3 && picture->ValueText().IsEmpty());
+    bench.renderer.SetMaterialValue({1.0f, 1.0f, 1.0f, 1.0f});
+    picture->OnMouseLeave(0);
+    REQUIRE(bench.Hover(*picture, 3, 3));
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    previews.Update(true);
+    CHECK(requests() == 4 && picture->ValueText() == "1");
+}
+
+// 셰이더 파일을 고치면 같은 그림의 값도 다시 읽는다. 새 값이 올 때까지 앞 값을 보인다.
+TEST(MaterialNodePreviews_ValueFollowsShaders) {
+    PictureBench bench;
+    REQUIRE(bench.ok && bench.Add(PictureConstant, "Material.Constant"));
+    MaterialNodePreviews& previews = *bench.previews;
+    const SharedPtr<MaterialNodePicture> picture = bench.Show(PictureConstant);
+    REQUIRE(picture && bench.Finish());
+    bench.renderer.SetMaterialValue({1.0f, 1.0f, 1.0f, 1.0f});
+    REQUIRE(bench.Hover(*picture, 3, 3));
+    previews.Update(true);
+    previews.Update(true);
+    CHECK(picture->ValueText() == "1" && !previews.NeedsFrames(true));
+    bench.renderer.SetMaterialValue({0.5f, 0.5f, 0.5f, 1.0f});
+    ++bench.adoptions;
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(picture->ValueText() == "1");
+    previews.Update(true);
+    CHECK(picture->ValueText() == "0.5" && !previews.NeedsFrames(true));
+    CHECK(bench.renderer.Statistics().materialValueRequests == 2);
 }
 
 // 결과 노드처럼 출력이 없는 노드와 모르는 종류에는 그림이 없다.

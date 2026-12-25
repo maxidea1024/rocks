@@ -127,6 +127,19 @@ struct ProjectShaders {
     bool ready = false;
 };
 
+// 32x16 대상에 material을 쓰는 상자 하나를 그린다.
+bool DrawMaterialBox(testing::LaneBench& bench, LaneUiRenderer& renderer, UiTextureId target,
+                     UiMaterialId material) noexcept {
+    PaintList list(bench.allocator);
+    PaintBox box{Geometry::Root({16, 8}, {}), {1, 1, 1, 1}, 0};
+    box.material = material;
+    DrawBatch batch(bench.allocator);
+    UiDrawBuffer buffer(bench.allocator);
+    return list.TryAddBox(box).IsOk() && batch.Build(list).IsOk() &&
+           buffer.AddOffscreen(target, 32, 16, {0, 0, 0, 1}, batch).IsOk() &&
+           renderer.DrawWindows(buffer).IsOk() && bench.Settle();
+}
+
 } // namespace
 
 TEST(UiRender_LaneRendererFollowsProjectShaders) {
@@ -154,14 +167,7 @@ TEST(UiRender_LaneRendererFollowsProjectShaders) {
         auto material = renderer.CreateMaterial(source.Desc());
         REQUIRE(target && material);
         const auto draw = [&]() noexcept {
-            PaintList list(bench.allocator);
-            PaintBox box{Geometry::Root({16, 8}, {}), {1, 1, 1, 1}, 0};
-            box.material = material.Value();
-            DrawBatch batch(bench.allocator);
-            UiDrawBuffer buffer(bench.allocator);
-            return list.TryAddBox(box).IsOk() && batch.Build(list).IsOk() &&
-                   buffer.AddOffscreen(target.Value(), 32, 16, {0, 0, 0, 1}, batch).IsOk() &&
-                   renderer.DrawWindows(buffer).IsOk() && bench.Settle();
+            return DrawMaterialBox(bench, renderer, target.Value(), material.Value());
         };
         const auto verdict = [&]() noexcept {
             const UiMaterialRow* row = bench.laneRenderer.Materials().Find(material.Value());
@@ -271,6 +277,7 @@ TEST(UiRender_LaneRendererReadsMaterialValues) {
         auto request = renderer.RequestMaterialValues(material.Value(), 2, 1);
         REQUIRE(request);
         REQUIRE(bench.Settle());
+        CHECK(bench.laneRenderer.MaterialDiagnostics().pipelines == 1);
         CHECK(renderer.TakeMaterialValues(request.Value(), values).Error() == ErrorCode::NotReady);
         bench.device.CompleteAll();
         bench.device.HoldCompletions(false);
@@ -280,8 +287,18 @@ TEST(UiRender_LaneRendererReadsMaterialValues) {
         CHECK((values[1] == LinearColor{HalfValue, HalfValue, HalfValue, HalfValue}));
         CHECK(renderer.TakeMaterialValues(request.Value(), values).Error() == ErrorCode::NotFound);
         CHECK(bench.laneRenderer.Statistics().materialReads == 1);
-        // 읽기용 파이프라인은 형식이 달라 따로 하나다.
-        CHECK(bench.laneRenderer.MaterialDiagnostics().pipelines == 1);
+
+        // 창에 그리는 파이프라인은 대상 형식이 달라 따로 하나다. 다시 읽을 때는 앞의 것을 쓴다.
+        auto target = renderer.CreateRenderTarget(32, 16, UiTextureSampling::Image);
+        REQUIRE(target);
+        REQUIRE(DrawMaterialBox(bench, renderer, target.Value(), material.Value()));
+        CHECK(bench.laneRenderer.MaterialDiagnostics().pipelines == 2);
+        auto repeated = renderer.RequestMaterialValues(material.Value(), 2, 1);
+        REQUIRE(repeated);
+        REQUIRE(bench.Settle());
+        CHECK(renderer.TakeMaterialValues(repeated.Value(), values));
+        CHECK(bench.laneRenderer.MaterialDiagnostics().pipelines == 2);
+        renderer.ReleaseTexture(target.Value());
 
         // 크기가 다른 결과는 값으로 읽지 않는다.
         auto larger = renderer.RequestMaterialValues(material.Value(), 4, 4);

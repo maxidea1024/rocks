@@ -154,7 +154,8 @@ bool MaterialEditorWindow::SelfCheckNodeValue(const PanelSelfCheckContext& conte
                                               Guid node) noexcept {
     const SharedPtr<MaterialNodePicture> picture = nodePreviews_->FindPicture(node);
     ui::Application* const app = ui::Application::Find(*canvas_);
-    if (!picture || app == nullptr) {
+    // 앞 검사가 보기를 옮겼어도 노드가 화면에 있게 한다.
+    if (!picture || app == nullptr || !canvas_->JumpToNode(node) || !context.drawFrames.Execute()) {
         return false;
     }
 

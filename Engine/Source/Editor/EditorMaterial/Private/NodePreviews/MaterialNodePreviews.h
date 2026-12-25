@@ -170,6 +170,10 @@ private:
         Guid node{};
         // 읽는 머티리얼이다. 그림이 바뀌면 새로 시작한다.
         ui::UiMaterialId material = ui::NoUiMaterial;
+        // 몇 번째로 들어온 마우스인가다(MaterialNodePicture::HoverCount).
+        uint32 hover = 0;
+        // 요청할 때의 셰이더 번호다. 셰이더 파일을 고치면 같은 그림의 값도 달라진다.
+        uint64 shaders = 0;
         // 렌더러에 보낸 요청이다(0이면 없다).
         uint64 request = 0;
         // 이 머티리얼의 값을 한 번 받았다.
@@ -181,6 +185,8 @@ private:
     // 마우스가 있고 값을 읽을 수 있는 그림의 노드다.
     const NodeState* FindHovered() const noexcept;
     bool IsReading(const NodeState& state) const noexcept;
+    // 지금 그림의 값을 이미 읽었는가다. 움직이는 그림은 늘 다시 읽는다.
+    bool HasReadValues(const MaterialNodePicture& picture) const noexcept;
     // 마우스가 있는 그림의 값을 읽는다(12.5b절 ME6d4 세부).
     void UpdateValues() noexcept;
     bool NeedsValues() const noexcept;
