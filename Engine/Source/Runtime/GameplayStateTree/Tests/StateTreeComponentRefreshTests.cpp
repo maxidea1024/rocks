@@ -100,11 +100,13 @@ TEST(StateTreeRefresh_BrokenLinkReplacesABrokenLink) {
 TEST(StateTreeRefresh_FinishesAPostponedStopFirst) {
     for (const bool listenerStarts : {false, true}) {
         // 엔진이 끝날 때도 알림이 오므로 scene보다 오래 산다.
-        bool listening = true;
-        uint32 starts = 0;
-        uint32 stops = 0;
-        // 시작마다 seed가 다르다.
-        RandomStreamState started;
+        struct {
+            bool listening = true;
+            uint32 starts = 0;
+            uint32 stops = 0;
+            // 시작마다 seed가 다르다.
+            RandomStreamState started;
+        } heard;
         AssetBrainScene scene(Refreshable);
         REQUIRE(scene.Open());
         CookedTrees next(scene.tags, LowBar);
@@ -127,29 +129,29 @@ TEST(StateTreeRefresh_FinishesAPostponedStopFirst) {
                 StateTreeExecutionContext(data, &scene.tags.dictionary).MakeWeakExecutionContext();
             return component.runStatusChanged
                 .TryAddLambda([&](StateTreeRunStatus status) noexcept {
-                    if (!listening) {
+                    if (!heard.listening) {
                         return;
                     }
 
                     if (status == StateTreeRunStatus::Running) {
-                        ++starts;
+                        ++heard.starts;
                     } else if (status == StateTreeRunStatus::Stopped) {
-                        ++stops;
+                        ++heard.stops;
                         if (listenerStarts) {
                             scene.Start();
-                            started = random();
+                            heard.started = random();
                         }
                     }
                 })
                 .IsOk();
         }));
         REQUIRE(weak.Run([&](StateTreeExecutionContext&) noexcept { scene.Stop(); }));
-        CHECK(stops == 0);
+        CHECK(heard.stops == 0);
         scene.Start();
         CHECK(scene.Running() && scene.PathIs("Bow.High"));
-        CHECK(stops == 1 && starts == 1);
-        CHECK(!listenerStarts || random() == started);
-        listening = false;
+        CHECK(heard.stops == 1 && heard.starts == 1);
+        CHECK(!listenerStarts || random() == heard.started);
+        heard.listening = false;
     }
 }
 
