@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
@@ -54,7 +55,7 @@ struct TerrainWeightPatch {
     TerrainPatchTextureTransform transform;
 
     ROCKS_PROPERTY(Edit, Category = "Weight Patch", DisplayName = "Texture Channel",
-                   ShowIf = "source != TerrainPatchSourceKind::None",
+                   ShowIf = "source == TerrainPatchSourceKind::TextureAsset",
                    Help = "Channel of the texture used as weight.")
     TerrainPatchTextureChannel channel = TerrainPatchTextureChannel::Red;
 
@@ -75,6 +76,10 @@ struct TerrainWeightPatch {
     ROCKS_PROPERTY(Edit, Category = "Weight Patch", DisplayName = "Override Blend Mode",
                    EnableIf = "overrideBlendMode", Help = "Blend mode of this weight patch.")
     TerrainPatchBlendMode blendMode = TerrainPatchBlendMode::AlphaBlend;
+
+    // source가 Internal일 때 쓰는 데이터의 id다(TerrainTexturePatch::FindData).
+    ROCKS_PROPERTY()
+    Guid data;
 };
 
 } // namespace rocks

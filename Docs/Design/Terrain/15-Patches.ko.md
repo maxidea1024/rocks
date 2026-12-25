@@ -123,7 +123,7 @@ Result<bool> FillWeights(uint32 patch, const AssetId& paintLayer, float layerAlp
 - `heightEncoding`을 사람이 Inspector에서 바꾸거나 `SetHeightEncoding`으로 바꾸면 `zeroInEncoding`과 `worldSpaceScale`도 그 부호화의 기본값이 된다: ZeroToOne은 0.5와 400, WorldUnits는 0과 1, NativePackedHeight는 그대로다(UE `ResetHeightEncodingMode`). 동반 필드로 알려 undo 한 번이 셋을 되돌린다.
 - alpha = 감쇠 · alpha 소스의 값. 마커는 섞기 방식이다.
 - weight 하나(`TerrainWeightPatch`): 칠 layer 이름, 구멍 여부, 소스와 channel, 텍스처 변환, 선택으로 자기 alpha와 섞기 방식. 같은 칠 layer가 둘이면 앞의 것을 쓴다(앞의 것이 영향 없는 소스여도 뒤의 것은 쓰지 않는다).
-- 소스 종류는 None, Internal(15.9절), TextureAsset이다. TextureAsset인데 에셋을 고르지 않았으면 높이와 weight는 영향이 없고, alpha 소스면 1이다(UE와 같다). 고른 에셋을 읽지 못하면 오류다. Internal은 TN15c가 더한다.
+- 소스 종류는 None, Internal(15.9절), TextureAsset이다. TextureAsset인데 에셋을 고르지 않았으면 높이와 weight는 영향이 없고, alpha 소스면 1이다(UE와 같다). 고른 에셋을 읽지 못하면 오류다.
 - alpha 소스는 None(1), Internal, TextureAsset, SourceTextureChannel(값 텍스처의 channel)이다. channel은 Red, Green, Blue, Alpha, Luminance다.
 - 필드와 기본값:
 
@@ -219,18 +219,29 @@ static Result<void> Rebind(World& world, ObjectHandle oldTerrain, Span<const Gui
 - **빠진 패치 잊기.** 콘솔 명령 `terrain.forget_missing_patches`가 열린 레벨의 모든 지형에서 `missing` 행을 지운다(`ForgetMissingTerrainPatches`). 패치가 든 레벨을 지웠으면 다시 로드할 수 없어, 이 명령이 없으면 그 지형을 쿠킹할 길이 없다. 땅은 그대로고 undo가 없다. 그 자리에서 패키지를 저장할 것으로 표시한다(표시하지 않으면 지운 것이 저장되지 않는다). 그 레벨을 다시 로드하면 패치가 다시 적용된다.
 - 편집 World마다 `TerrainEditorPatchBindings`가 이 일을 하고 `TerrainEditorMerge`가 쥔다. 콘솔 명령은 횟수만 올리고 편집 World 서비스가 다음 프레임에 한다.
 
-### 15.9 텍스처 패치의 내부 데이터(TN15c)
+### 15.9 텍스처 패치의 내부 데이터(TN15c, TND38)
 
-소스가 Internal이면 값을 컴포넌트가 갖는다. 레벨 패키지의 부가 데이터로 저장한다(`WriteNativeEditData`, 2.3절과 같은 길): 높이 `uint16`, 선택 alpha `uint8`, weight 패치마다 `uint8`과 선택 alpha.
+소스가 Internal이면 값을 컴포넌트가 갖는다.
 
-- **소스 바꾸기.** TextureAsset에서 Internal로 바꾸면 에셋의 내용을 내부 데이터로 옮기고, None으로 바꾸면 내부 데이터를 지운다(UE와 같다). 에셋을 읽지 못하면 바꾸지 않는다.
-- **담을 값 읽기.** `TerrainPatchBaseReader`가 그 패치 바로 앞까지 섞은 높이와 weight를 준다: 아래의 edit layer 전부와, 같은 layer에서 키 순서로 앞선 패치다. 저장된 병합 결과에는 자기와 뒤의 것이 들어 있어 쓰지 않는다. 자기 layer보다 위의 edit layer도 빼므로, 담은 값 위에 그것들이 다시 얹힌다.
-- **Reinitialize Height**: 사각형의 앞 높이를 내부 데이터에 담는다. 켜져 있지 않거나 지형이나 layer에 붙지 않았거나 소스가 TextureAsset이면 까닭을 알리고 거절한다. 소스가 None이면 Internal로 바꾼다. 먼저 해상도를 정하고(내부 데이터가 있는 weight 패치도 함께 다시 샘플링한다), alpha 소스는 None, 섞기는 AlphaBlend가 된다. `zeroHeightMeaning`의 b를 빼고 `applyComponentZScale`이면 scale.Z로 나눠 담는다. UE는 나누지 않아 scale.Z가 1이 아니면 땅이 달라진다. scale.Z가 0이면 거절한다. 감쇠가 0이고 texel이 정점에 맞으면(Snap To Terrain과 배율 1) 땅이 그대로다. 나머지는 bilinear 오차만큼 다르다.
-- **Reinitialize Weights**: 지형의 칠 layer와 구멍마다 weight 패치를 내부 데이터로 만든다. 이미 있는 것은 다시 쓰고 alpha와 섞기를 비운다. 소스가 TextureAsset인 것은 알리고 건너뛴다. 패치 전체의 alpha 소스는 None, 섞기는 AlphaBlend가 된다.
-- 사각형이 지형 밖으로 나갔으면 가장 가까운 정점의 값을 담고 알린다.
-- **해상도**: `baseResolutionOffTerrain`이 참이면 ceil(coverage · scale / 지형 칸 크기 · `resolutionMultiplier`) + 1, 아니면 `initSizeX`, `initSizeY`다. 상한은 한 변 4096이고 넘으면 자르고 알린다.
-- **Snap To Terrain**: yaw를 지형의 가장 가까운 90°로, 크기를 칸 수의 정수로(홀수 번 돌면 X와 Y를 바꿔), 가운데를 정점이나 칸 가운데로 맞춘다. 칸 수는 적어도 1이고, scale이 0인 축이 있으면 거절한다.
-- 해상도를 바꾸면 bilinear로 다시 샘플링한다. 내용을 바꾸는 조작은 `StructuralStep` 하나로 기록한다(앞뒤 값을 맞바꾼다).
+- **데이터 묶음.** `TerrainPatchData`는 크기, 값(높이 `uint16` 또는 weight `uint8`), 선택 alpha(`uint8`)를 든 바뀌지 않는 값이다. id는 내용의 해시에서 만든 GUID라서 같은 내용은 같은 id다. 내용을 바꾸는 조작은 새 묶음을 만든다.
+- **자리.** 묶음은 컴포넌트의 `TerrainPatchDataSet`이 쥐고, 필드에는 id만 둔다: `heightData`, `TerrainWeightPatch`의 `data`, `TerrainPatchAlphaSettings`의 `data`(모두 화면에 나오지 않는 필드). 그래서 배열 원소를 지우거나 옮기거나 복제해도, undo가 필드를 되돌려도 데이터가 맞다. 따로 기록하는 단계가 없다.
+- **쓰지 않게 된 묶음**은 undo가 되돌릴 수 있으므로 레벨을 닫을 때까지 컴포넌트가 쥔다.
+- **저장.** `WriteNativeEditData`가 싣는다(2.3절과 같은 길, 마커 "TNPD"와 버전 1). 레벨 저장과 복제는 필드가 가리키는 묶음만, 지운 컴포넌트의 undo 스냅샷은 모두 싣는다. 묶음은 id 순서이고 읽을 때 id를 다시 계산해 맞춘다. 손상은 `CorruptData`, 새 버전은 `Unsupported`이고 컴포넌트는 묶음이 없는 상태다.
+- 필드가 가리키는 묶음이 없으면 읽지 못한 텍스처와 같다(`NotFound`, 15.7절). 저장된 지형은 그대로다.
+- **병합.** 상태는 id다. 높이는 z₀ = 32768, k = 1로 읽고(NativePackedHeight와 같다) 부호화 필드와 channel은 쓰지 않는다. alpha 소스가 SourceTextureChannel이면 묶음의 alpha이고 없으면 1이다. 텍스처 변환은 그대로 쓴다.
+- **소스 바꾸기.** 사람이나 도구가 편집하면 컴포넌트의 `AfterEdit`가 하고, 코드는 `SetHeightSource`가 한다. 함께 바뀌는 필드는 동반 필드로 알려 undo 한 번이 되돌린다.
+  - TextureAsset → Internal: 에셋의 해상도 그대로 묶음을 만들고 에셋 참조를 비운다. 높이는 지금의 부호화로 푼 heightmap 값이다: 32768 + 128 · `worldSpaceScale` / 지형 scale.Z · (v − `zeroInEncoding`)(UE `GetHeightConvertToNativeParams`). `worldSpaceScale`이 0이면 1로, 붙은 지형이 없으면 지형 scale.Z를 1로 본다(UE와 같다). alpha 소스가 SourceTextureChannel이면 그 channel을 묶음의 alpha로 담는다. UE는 에셋을 패치 해상도(기본 32)로 줄여 담는다. Rocks는 줄이지 않으므로 지형이 그대로다.
+  - None → Internal: 빈 묶음이다. 높이는 32768, weight와 alpha는 255다(UE와 같다). 크기는 아래 해상도 규칙이다.
+  - TextureAsset이나 None으로: `data`를 비운다. None이면 에셋 참조도 비운다. alpha 소스의 SourceTextureChannel도 None처럼 비운다.
+  - 에셋을 읽지 못하면 Warning을 남기고 소스를 TextureAsset으로 둔다.
+- **해상도**: `baseResolutionOffTerrain`이 참이고 붙은 지형이 있으면 max(1, ceil(|coverage · scale / (q / `resolutionMultiplier`)|) + 1)이다. q는 지형 칸의 긴 변이고, 배율이 0 이하이면 1이다. 아니면 `initSizeX`, `initSizeY`다. 상한은 한 변 4096이고 넘으면 자르고 알린다. 4096보다 큰 에셋을 담을 때도 bilinear로 줄이고 알린다. 묶음마다 크기가 따로 있으므로, 하나를 새로 담을 때 다른 묶음을 다시 샘플링하지 않는다(UE는 모두 같은 해상도로 바꾼다).
+- **담을 값 읽기.** `TerrainPatchBaseReader`가 그 패치 바로 앞까지 섞은 높이와 weight를 준다: 아래의 edit layer 전부와, 같은 layer에서 (우선순위, 키) 순서로 앞선 패치다. 저장된 병합 결과에는 자기와 뒤의 것이 들어 있어 쓰지 않는다. 자기 layer보다 위의 edit layer도 빼므로, 담은 값 위에 그것들이 다시 얹힌다. 병합은 Collapse All과 같은 함수를 쓴다. 아래의 패치가 텍스처를 읽지 못하면 조작이 그 오류로 실패한다.
+- texel (i, j)의 자리는 텍스처의 끝 texel 가운데를 coverage의 변에 놓는 규칙(15.5절)의 정점 공간 자리이고, 그 자리의 네 정점을 bilinear로 읽는다. 자리가 빈 칸이면 가장 가까운 component의 가장 가까운 정점을 읽고 한 번 알린다.
+- **Reinitialize Height**: 앞 높이를 새 묶음에 담는다. 켜져 있지 않거나, 지형이나 layer에 붙지 않았거나, 소스가 TextureAsset이면 까닭을 알리고 거절한다. 소스가 None이면 Internal로 바꾼다. alpha 소스는 None, 섞기는 AlphaBlend, 텍스처 변환은 기본값이 된다(UE는 변환을 그대로 두어 기본값이 아니면 땅이 어긋난다). `zeroHeightMeaning`의 b를 빼고 `applyComponentZScale`이면 scale.Z로 나눠 담는다. UE는 나누지 않아 scale.Z가 1이 아니면 땅이 달라진다. scale.Z가 0이면 거절한다. 감쇠가 0이고 texel이 정점에 맞으면(Snap To Terrain과 배율 1) 땅이 그대로다. 나머지는 bilinear 오차만큼 다르다. `uint16`을 넘는 값은 자르고 알린다.
+- **Reinitialize Weights**: 지형의 칠 layer마다 weight 패치를 내부 데이터로 만든다(정의 에셋이 없는 이름은 뺀다). 구멍은 지형의 목록에 있거나 사각형 안에 구멍이 있을 때다. 이미 있는 것은 다시 쓰고(같은 layer가 여럿이면 모두) 자기 alpha와 섞기를 끄고 변환을 기본값으로 둔다. 소스가 TextureAsset인 것은 알리고 건너뛴다. 패치 전체의 alpha 소스는 None이 된다. 패치 전체의 섞기가 AlphaBlend가 아니면 다시 쓴 것만 자기 섞기를 AlphaBlend로 켠다(UE와 같다).
+- **Snap To Terrain**: yaw를 지형의 가장 가까운 90°로, 기울기를 지형의 것으로, 크기를 칸 수의 정수로(홀수 번 돌면 X와 Y를 바꿔), 가운데를 정점이나 칸 가운데로 맞춘다. 칸 수는 적어도 1이고, 지형이나 패치의 scale X나 Y가 0이면 거절한다(UE는 돌리기만 하고 끝낸다).
+- 세 조작은 편집 한 번(출처 Tool)이라 undo 한 번이 되돌린다.
+- **한계.** 프리팹은 native 편집 데이터를 싣지 않는다. 프리팹에 넣은 패치는 소스를 TextureAsset으로 쓴다. Internal이면 `NotFound`로 알린다.
 
 ### 15.10 들이지 않는 것
 
@@ -256,7 +267,7 @@ static Result<void> Rebind(World& world, ObjectHandle oldTerrain, Span<const Gui
 | TN15a2 | 기반 컴포넌트, 원 패치, 등록과 키, `TerrainPatchSet`, 병합과 합성 읽기 | 원의 식(UE 셰이더의 값), 이웃 component의 경계가 같음, 순서, 음수와 0.5 alpha |
 | TN15a3 | 적용한 패치 행(편집 소스 형식 5), 판정, 처음 붙이기, 검사와 고치기 | 옮기기, undo, 다시 열기에 병합 없음, 지형 옮기기, 내려간 레벨(같은 레벨을 둘 놓고 하나만 내리기 포함)과 쿠킹 거절, 칠 layer 정보 바꾸기, 높이만 병합한 뒤의 weight, 여럿 복사, 크기 바꾸기, layer 만들기가 든 undo 한 번 |
 | TN15b | 텍스처 패치(에셋 소스), weight 패치, 텍스처 값 소스 | 감쇠와 부호화의 식, 에셋 다시 가져오기, 읽지 못한 텍스처 |
-| TN15c | 내부 데이터, Reinitialize, 해상도, Snap | 담은 뒤 지형이 그대로, 저장과 다시 열기, undo |
+| TN15c | 내부 데이터(15.9절): c1 데이터 묶음과 소스 바꾸기, c2 병합, c3 Reinitialize와 Snap | 담은 뒤 지형이 그대로, 저장과 다시 열기, undo, weight 패치 배열의 지우기와 복제, 읽지 못한 에셋 |
 | TN15d | Inspector, 메뉴, 선택 표시, 알림과 단추 | 실제 UI 경로, 화면 직접 확인 |
 
 TN15의 나머지(Polyte 지형, RVT, 스크립트 brush, 물리 머티리얼 출력, 위치 오프셋 충돌, render target)는 10장의 행 그대로이고 선행을 기다린다.

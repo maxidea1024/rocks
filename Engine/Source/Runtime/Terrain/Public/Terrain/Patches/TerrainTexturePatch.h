@@ -1,16 +1,22 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Base/Guid.h>
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Transform.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <Terrain/Patches/TerrainPatchAlphaSettings.h>
 #include <Terrain/Patches/TerrainPatchBlendMode.h>
 #include <Terrain/Patches/TerrainPatchComponent.h>
+#include <Terrain/Patches/TerrainPatchDataSet.h>
 #include <Terrain/Patches/TerrainPatchFalloffMode.h>
 #include <Terrain/Patches/TerrainPatchHeightEncoding.h>
 #include <Terrain/Patches/TerrainPatchSourceKind.h>
@@ -23,6 +29,8 @@
 namespace rocks {
 
 class EditCompanions;
+class NativeEditDataReader;
+class NativeEditDataWriter;
 struct EditChange;
 
 // 사각형 안의 땅에 높이 텍스처와 칠 layer weight 텍스처를 붙이는 패치다(Docs/Design/Terrain 15.5절
@@ -49,6 +57,8 @@ public:
     // ZeroToOne을 고르면 놓이는 높이 0의 값과 범위(cm)다(UE ResetHeightEncodingMode).
     static constexpr double DefaultZeroToOneZero = 0.5;
     static constexpr double DefaultZeroToOneScale = 400.0;
+    // baseResolutionOffTerrain을 끄면 쓰는 해상도의 기본값이다.
+    static constexpr int32 DefaultInitSize = 33;
 
     explicit TerrainTexturePatch(Allocator& allocator) noexcept;
 
@@ -80,7 +90,12 @@ public:
         return heightTexture_;
     }
 
-    // heightEncoding이 NativePackedHeight면 쓰지 않는다.
+    // heightSource가 Internal일 때 쓰는 데이터의 id다. 0이면 없다.
+    const Guid& HeightData() const noexcept {
+        return heightData_;
+    }
+
+    // heightEncoding이 NativePackedHeight거나 heightSource가 Internal이면 쓰지 않는다.
     TerrainPatchTextureChannel HeightChannel() const noexcept {
         return heightChannel_;
     }
@@ -128,15 +143,41 @@ public:
         return weightBlendMode_;
     }
 
+    // 내부 데이터를 새로 만들 때의 해상도를 지형의 칸 크기에서 정하는지와, 그 배율이다.
+    bool BasesResolutionOffTerrain() const noexcept {
+        return baseResolutionOffTerrain_;
+    }
+
+    float ResolutionMultiplier() const noexcept {
+        return resolutionMultiplier_;
+    }
+
+    // BasesResolutionOffTerrain이 거짓이면 쓰는 해상도다.
+    IntVec2 InitSize() const noexcept {
+        return IntVec2(initSizeX_, initSizeY_);
+    }
+
     // 값 바꾸기다. 같은 값이면 아무 일도 하지 않는다. 오류: 유한하지 않은 수, 음수인 크기나
     // falloff, 맞지 않는 참조는 InvalidArgument, 복사하지 못하면 할당 오류, 필드 통지의 오류.
     // 실패하면 그대로다.
+    //
+    // SetHeightSource는 Internal로 바꾸면 텍스처 에셋의 내용을 내부 데이터로 옮기고(에셋이
+    // 없었으면 평평한 데이터를 만든다) 에셋 참조를 비운다. Internal에서 다른 것으로 바꾸면 내부
+    // 데이터를 놓는다. 에셋을 읽지 못하면 그 오류다. alpha나 weight 패치가 Internal이면 그 data가
+    // FindData로 찾아져야 한다(아니면 InvalidArgument): 먼저 AddData로 넣는다.
     Result<void> SetUnscaledCoverage(const Vec2d& coverage) noexcept;
     Result<void> SetBlendMode(TerrainPatchBlendMode mode) noexcept;
     Result<void> SetFalloffMode(TerrainPatchFalloffMode mode) noexcept;
     Result<void> SetFalloff(float falloff) noexcept;
     Result<void> SetHeightSource(TerrainPatchSourceKind source) noexcept;
     Result<void> SetHeightTexture(const SoftObjectRef<Texture2D>& texture) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 높이를 내부 데이터 id로 하고 소스를 Internal로 바꾼다. id는 AddData가 준 높이 데이터여야
+    // 한다(아니면 InvalidArgument).
+    Result<void> SetHeightData(const Guid& id) noexcept;
+#endif
+
     Result<void> SetHeightChannel(TerrainPatchTextureChannel channel) noexcept;
     Result<void> SetHeightTransform(const TerrainPatchTextureTransform& transform) noexcept;
     Result<void> SetHeightAlpha(const TerrainPatchAlphaSettings& alpha) noexcept;
@@ -151,17 +192,57 @@ public:
     Result<void> SetWeightAlpha(const TerrainPatchAlphaSettings& alpha) noexcept;
     Result<void> SetWeightBlendMode(TerrainPatchBlendMode mode) noexcept;
 
+    Result<void> SetBasesResolutionOffTerrain(bool bases) noexcept;
+    Result<void> SetResolutionMultiplier(float multiplier) noexcept;
+    // 두 값 모두 1 이상이어야 한다.
+    Result<void> SetInitSize(IntVec2 size) noexcept;
+
     const TerrainTexturePatch* AsTexture() const noexcept override {
         return this;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 이 패치가 쥔 내부 데이터다(15.9절). 없으면 null이다.
+    SharedPtr<const TerrainPatchData> FindData(const Guid& id) const noexcept {
+        return data_.Find(id);
+    }
+
+    // 내부 데이터를 더하고 그 id를 준다. 필드가 id를 가리키지 않으면 레벨에 저장되지 않는다.
+    // 오류: null이면 InvalidArgument, 할당 실패.
+    //
+    // 사용 예:
+    //   auto id = patch.AddData(data);
+    //   if (id) { (void)patch.SetHeightData(id.Value()); }
+    Result<Guid> AddData(const SharedPtr<const TerrainPatchData>& data) noexcept;
+
+    // 내부 데이터를 새로 만들 때의 해상도다(UE GetInitResolutionFromLandscape). frame은 지형 정점
+    // 공간 → world이고 null이면 붙은 지형이 없는 것이다. TerrainPatchData::MaxSize보다 클 수
+    // 있다(부르는 쪽이 자르고 알린다).
+    IntVec2 InitialResolution(const Transform* frame) const noexcept;
+
+    // 내부 데이터를 레벨 저장, 복제, 삭제 undo에 싣는 hook 짝이다(<Object/NativeEditData.h>). 직접
+    // 부르지 않는다. 읽기 오류(데이터가 없는 상태가 된다)는 TerrainPatchDataSet::Read와 같다.
+    Result<void> WriteNativeEditData(NativeEditDataWriter& out) const noexcept;
+    Result<void> ReadNativeEditData(NativeEditDataReader& in) noexcept;
+#endif
+
 private:
 #if ROCKS_WITH_EDITOR_DATA
     // heightEncoding을 사람이 바꾸면 함께 바뀌는 두 값을 알리고(undo가 같이 되돌린다)
-    // 기본값으로 쓴다.
+    // 기본값으로 쓴다. 소스를 바꾸면 내부 데이터와 에셋 참조를 그 소스에 맞춘다(15.9절).
     Result<void> CollectEditCompanions(EditCompanions& out) const noexcept;
     void AfterEdit(const EditChange& change) noexcept;
+
+    // 필드가 가리키는 내부 데이터의 id다(겹칠 수 있다).
+    Result<void> CollectUsedData(Array<Guid>& out) const noexcept;
+
+    // 쥔 내부 데이터다. 쓰지 않게 된 것도 undo를 위해 남긴다.
+    TerrainPatchDataSet data_;
 #endif
+
+    // Internal인 소스의 데이터가 여기에 있고 종류가 맞는지다. Internal이 아니면 참이다.
+    bool IsUsableData(const TerrainPatchAlphaSettings& alpha) const noexcept;
+    bool IsUsableData(const TerrainWeightPatch& patch) const noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPatchValueAssigned", Name = "unscaledCoverage",
                    Edit, Category = "Settings", DisplayName = "Unscaled Patch Coverage",
@@ -202,10 +283,14 @@ private:
     SoftObjectRef<Texture2D> heightTexture_;
     ROCKS_SETTER(AssignHeightTexture, heightTexture_)
 
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPatchValueAssigned", Name = "heightData")
+    Guid heightData_;
+    ROCKS_SETTER(AssignHeightData, heightData_)
+
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPatchValueAssigned", Name = "heightChannel", Edit,
                    Category = "Height Patch", DisplayName = "Texture Channel",
-                   ShowIf = "heightSource != TerrainPatchSourceKind::None",
-                   EnableIf = "heightEncoding != TerrainPatchHeightEncoding::NativePackedHeight",
+                   ShowIf = "heightSource == TerrainPatchSourceKind::TextureAsset && "
+                            "heightEncoding != TerrainPatchHeightEncoding::NativePackedHeight",
                    Help = "Channel of the texture used as height.")
     TerrainPatchTextureChannel heightChannel_ = TerrainPatchTextureChannel::Red;
     ROCKS_SETTER(AssignHeightChannel, heightChannel_)
@@ -226,20 +311,23 @@ private:
 
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPatchValueAssigned", Name = "heightEncoding", Edit,
                    Category = "Height Patch", DisplayName = "Height Encoding",
+                   EnableIf = "heightSource != TerrainPatchSourceKind::Internal",
                    Help = "How the values of the texture represent the height.")
     TerrainPatchHeightEncoding heightEncoding_ = TerrainPatchHeightEncoding::WorldUnits;
     ROCKS_SETTER(AssignHeightEncoding, heightEncoding_)
 
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPatchValueAssigned", Name = "zeroInEncoding", Edit,
                    Category = "Height Patch", DisplayName = "Zero in Encoding",
-                   EnableIf = "heightEncoding != TerrainPatchHeightEncoding::NativePackedHeight",
+                   EnableIf = "heightSource != TerrainPatchSourceKind::Internal && "
+                              "heightEncoding != TerrainPatchHeightEncoding::NativePackedHeight",
                    Help = "Value of the texture that means height zero.")
     double zeroInEncoding_ = 0.0;
     ROCKS_SETTER(AssignZeroInEncoding, zeroInEncoding_)
 
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPatchValueAssigned", Name = "worldSpaceScale", Edit,
                    Category = "Height Patch", DisplayName = "World Space Encoding Scale",
-                   EnableIf = "heightEncoding != TerrainPatchHeightEncoding::NativePackedHeight",
+                   EnableIf = "heightSource != TerrainPatchSourceKind::Internal && "
+                              "heightEncoding != TerrainPatchHeightEncoding::NativePackedHeight",
                    Help = "Height in world units of a texture value of one.")
     double worldSpaceScale_ = 1.0;
     ROCKS_SETTER(AssignWorldSpaceScale, worldSpaceScale_)
@@ -275,6 +363,34 @@ private:
                    Help = "How the weights are combined with the terrain below the patch.")
     TerrainPatchBlendMode weightBlendMode_ = TerrainPatchBlendMode::AlphaBlend;
     ROCKS_SETTER(AssignWeightBlendMode, weightBlendMode_)
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "baseResolutionOffTerrain", Edit,
+                   Category = "Initialization", DisplayName = "Base Resolution off Terrain",
+                   Help = "If true, the resolution of reinitialized data follows the quad size of "
+                          "the terrain.")
+    bool baseResolutionOffTerrain_ = true;
+    ROCKS_SETTER(AssignBasesResolutionOffTerrain, baseResolutionOffTerrain_)
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "resolutionMultiplier", Edit,
+                   Category = "Initialization", EnableIf = "baseResolutionOffTerrain",
+                   Help = "Number of texels per terrain quad when the resolution is based off the "
+                          "terrain.")
+    float resolutionMultiplier_ = 1.0f;
+    ROCKS_SETTER(AssignResolutionMultiplier, resolutionMultiplier_)
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "initSizeX", Edit, Category = "Initialization", Min = 1,
+                   EnableIf = "!baseResolutionOffTerrain",
+                   Help = "Width of reinitialized data when the resolution is not based off the "
+                          "terrain.")
+    int32 initSizeX_ = DefaultInitSize;
+    ROCKS_SETTER(AssignInitSizeX, initSizeX_)
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "initSizeY", Edit, Category = "Initialization", Min = 1,
+                   EnableIf = "!baseResolutionOffTerrain",
+                   Help = "Height of reinitialized data when the resolution is not based off the "
+                          "terrain.")
+    int32 initSizeY_ = DefaultInitSize;
+    ROCKS_SETTER(AssignInitSizeY, initSizeY_)
 };
 
 } // namespace rocks

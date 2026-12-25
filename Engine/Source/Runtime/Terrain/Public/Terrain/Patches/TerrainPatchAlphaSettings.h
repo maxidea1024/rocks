@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Memory/Allocator.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
@@ -33,15 +34,21 @@ struct TerrainPatchAlphaSettings {
     SoftObjectRef<Texture2D> texture;
 
     ROCKS_PROPERTY(Edit, Category = "Texture Alpha Settings", DisplayName = "Alpha Channel",
-                   ShowIf = "source != TerrainPatchAlphaSourceKind::None",
+                   ShowIf = "source == TerrainPatchAlphaSourceKind::TextureAsset || "
+                            "source == TerrainPatchAlphaSourceKind::SourceTextureChannel",
                    Help = "Channel of the texture used as alpha.")
     TerrainPatchTextureChannel channel = TerrainPatchTextureChannel::Alpha;
 
     ROCKS_PROPERTY(Edit, Category = "Texture Alpha Settings",
                    DisplayName = "Alpha Texture Transform",
-                   ShowIf = "source == TerrainPatchAlphaSourceKind::TextureAsset",
+                   ShowIf = "source == TerrainPatchAlphaSourceKind::TextureAsset || "
+                            "source == TerrainPatchAlphaSourceKind::Internal",
                    Help = "How the alpha texture is placed on the patch.")
     TerrainPatchTextureTransform transform;
+
+    // source가 Internal일 때 쓰는 데이터의 id다(TerrainTexturePatch::FindData).
+    ROCKS_PROPERTY()
+    Guid data;
 };
 
 } // namespace rocks

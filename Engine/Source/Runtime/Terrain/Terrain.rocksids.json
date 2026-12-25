@@ -535,6 +535,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainPatchAlphaSettings::data",
+      "id": "3506861f25c1421a8086b5a4e48d53bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainPatchAlphaSettings::source",
       "id": "acfce3169bea43f2897841a01520e5d4",
       "aliases": [],
@@ -1571,6 +1578,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainTexturePatch::baseResolutionOffTerrain_",
+      "id": "dc9919ef73ae4bdea7d4c96ece58595a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainTexturePatch::blendMode_",
       "id": "f8d85c249bc84545a7b1d2a0ed2e08d9",
       "aliases": [],
@@ -1606,6 +1620,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainTexturePatch::heightData_",
+      "id": "66f17b63fd3e4caa96d5f4adf8999240",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainTexturePatch::heightEncoding_",
       "id": "5bba2adb6642438885ad52c293d70e9f",
       "aliases": [],
@@ -1629,6 +1650,27 @@
       "kind": "field",
       "name": "rocks::TerrainTexturePatch::heightTransform_",
       "id": "c100537060eb418ca34f730691a2ec6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::initSizeX_",
+      "id": "86ed6f09fe5a47a885154297e217edc6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::initSizeY_",
+      "id": "8ed2b73ce8b14860bc8cfd2e6c783567",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainTexturePatch::resolutionMultiplier_",
+      "id": "715e9181ec644b8f805f27cfe2ec269c",
       "aliases": [],
       "retired": false
     },
@@ -1699,6 +1741,13 @@
       "kind": "field",
       "name": "rocks::TerrainWeightPatch::channel",
       "id": "8c78fde0f8354697940f828a648cc284",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainWeightPatch::data",
+      "id": "44ce09844589495ebbfd560fbd7fb41b",
       "aliases": [],
       "retired": false
     },
