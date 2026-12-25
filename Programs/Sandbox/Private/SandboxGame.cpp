@@ -24,6 +24,7 @@
 #include <Gameplay/PlayerController.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
+#include <World/Debug/DebugDraw.h>
 #include <World/Debug/DebugText.h>
 #include <World/Actor.generated.h>
 #include <World/Lights/DirectionalLight.generated.h>
@@ -317,7 +318,10 @@ private:
             return owner.SetRootComponent(component.Value());
         });
         (void)world.With<AudioComponent>(component.Value(), [&](AudioComponent& audio) noexcept {
-            audio.SetSound(sounds_.loop);
+            if (auto set = audio.SetSound(sounds_.loop); !set) {
+                return set;
+            }
+
             audio.SetMobility(ComponentMobility::Movable);
             return audio.SetRelativeLocation(location + Vec3d(AudioOrbitRadius, 0.0, 0.0));
         });
