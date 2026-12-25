@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
 
@@ -65,5 +66,9 @@ ROCKS_MATERIALSCHEMA_API int32 CompareParameterKeyParts(const ParameterKey& key,
                                                         Guid parameterId, ParameterScopeKind kind,
                                                         Guid layer,
                                                         Span<const Guid> callPath) noexcept;
+
+// from을 to에 복사한다(to는 자기 allocator를 쓴다). 오류: 할당 실패(to는 일부만 바뀐 상태다).
+ROCKS_MATERIALSCHEMA_API Result<void> CopyParameterKey(const ParameterKey& from,
+                                                       ParameterKey& to) noexcept;
 
 } // namespace rocks::material

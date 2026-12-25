@@ -13,16 +13,6 @@ namespace rocks {
 
 namespace {
 
-Result<void> CopyParameterKey(const material::ParameterKey& from,
-                              material::ParameterKey& to) noexcept {
-    to.ownerAssetId = from.ownerAssetId;
-    to.parameterId = from.parameterId;
-    to.scope.kind = from.scope.kind;
-    to.scope.layer = from.scope.layer;
-    to.scope.callPath.Clear();
-    return to.scope.callPath.TryAppend(from.scope.callPath.View());
-}
-
 // parameter의 키가 설 자리다(키 순서).
 template <typename List>
 usize OverrideInsertPosition(const List& overrides,
@@ -34,6 +24,20 @@ usize OverrideInsertPosition(const List& overrides,
     }
 
     return index;
+}
+
+// index의 override를 지운다.
+template <typename T>
+Result<void> RemoveOverrideAt(ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
+                              Array<T>& overrides, usize index) noexcept {
+    return overrides.TryRemoveAt(index);
+}
+
+template <typename T>
+Result<void> RemoveOverrideAt(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ObjectHandle owner, StructRefArray<T>& overrides,
+                              usize index) noexcept {
+    return registry.RemoveElementAt(access, owner, overrides, index);
 }
 
 // override 배열 하나를 고친다. 값 배열(Array)과 참조를 담은 배열(StructRefArray)은 원소를 넣고
@@ -56,7 +60,8 @@ public:
                 continue;
             }
 
-            if (auto removed = RemoveAt(overrides, index); !removed) {
+            if (auto removed = RemoveOverrideAt(registry_, access_, owner_, overrides, index);
+                !removed) {
                 return Result<bool>::Failure(removed.Error());
             }
 
@@ -88,7 +93,8 @@ public:
                 return Result<bool>::Failure(inserted.Error());
             }
 
-            if (auto copied = CopyParameterKey(parameter_.key, overrides[index].key); !copied) {
+            if (auto copied = material::CopyParameterKey(parameter_.key, overrides[index].key);
+                !copied) {
                 return Result<bool>::Failure(copied.Error());
             }
         }
@@ -123,16 +129,6 @@ private:
         return registry_.InsertElementAt(access_, owner_, overrides, index);
     }
 
-    template <typename T>
-    static Result<void> RemoveAt(Array<T>& overrides, usize index) noexcept {
-        return overrides.TryRemoveAt(index);
-    }
-
-    template <typename T>
-    Result<void> RemoveAt(StructRefArray<T>& overrides, usize index) const noexcept {
-        return registry_.RemoveElementAt(access_, owner_, overrides, index);
-    }
-
     ObjectRegistry& registry_;
     const ObjectAccessContext& access_;
     ObjectHandle owner_;
@@ -150,9 +146,25 @@ bool AssignIfDifferent(T& field, T value) noexcept {
     return true;
 }
 
-// type의 배열에 visit을 부른다.
-template <typename Visit>
-Result<bool> VisitOverrides(MaterialInstance& instance, material::MaterialParameterType type,
+constexpr material::MaterialParameterType OverrideTypes[] = {
+    material::MaterialParameterType::Scalar,
+    material::MaterialParameterType::Vector,
+    material::MaterialParameterType::DoubleVector,
+    material::MaterialParameterType::Texture,
+    material::MaterialParameterType::TextureCollection,
+    material::MaterialParameterType::Font,
+    material::MaterialParameterType::RuntimeVirtualTexture,
+    material::MaterialParameterType::SparseVolumeTexture,
+    material::MaterialParameterType::StaticSwitch,
+    material::MaterialParameterType::ParameterCollection,
+    material::MaterialParameterType::StaticComponentMask,
+    material::MaterialParameterType::StaticEnum,
+    material::MaterialParameterType::DynamicBool,
+};
+
+// type의 배열에 visit을 부른다. Instance는 MaterialInstance나 const MaterialInstance다.
+template <typename Instance, typename Visit>
+Result<bool> VisitOverrides(Instance& instance, material::MaterialParameterType type,
                             Visit&& visit) noexcept {
     switch (type) {
     case material::MaterialParameterType::Scalar:
@@ -184,6 +196,18 @@ Result<bool> VisitOverrides(MaterialInstance& instance, material::MaterialParame
     }
 
     return Result<bool>::Failure(ErrorCode::InvalidArgument);
+}
+
+// key가 known의 type 파라미터 하나를 가리키는가다.
+bool IsKnownOverride(const material::ParameterKey& key, material::MaterialParameterType type,
+                     Span<const MaterialInstanceParameter> known) noexcept {
+    for (const MaterialInstanceParameter& parameter : known) {
+        if (parameter.type == type && detail::IsOverrideOf(key, parameter)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 원소의 값을 종류마다 쓴다.
@@ -348,6 +372,79 @@ Result<bool> ClearMaterialParameterOverride(ObjectRegistry& registry,
     const ParameterOverrideWriter writer(registry, access, instance, parameter);
     return VisitOverrides(*target.Value(), parameter.type,
                           [&](auto& overrides) noexcept { return writer.Erase(overrides, 0); });
+}
+
+Span<const material::MaterialParameterType> MaterialParameterOverrideTypes() noexcept {
+    return OverrideTypes;
+}
+
+Result<usize> CountUnknownParameterOverrides(ObjectRegistry& registry,
+                                             const ObjectAccessContext& access,
+                                             ObjectHandle instance,
+                                             Span<const MaterialInstanceParameter> known) noexcept {
+    auto lease = registry.Resolve<MaterialInstance>(access, instance);
+    if (!lease) {
+        return Result<usize>::Failure(lease.Error());
+    }
+
+    auto source = lease.Value().Get();
+    if (!source) {
+        return Result<usize>::Failure(source.Error());
+    }
+
+    usize count = 0;
+    for (const material::MaterialParameterType type : OverrideTypes) {
+        (void)VisitOverrides(*source.Value(), type, [&](const auto& overrides) noexcept {
+            for (usize index = 0; index < overrides.Size(); ++index) {
+                count += IsKnownOverride(overrides[index].key, type, known) ? 0 : 1;
+            }
+
+            return Result<bool>::Success(false);
+        });
+    }
+
+    return Result<usize>::Success(count);
+}
+
+Result<bool> RemoveUnknownParameterOverrides(ObjectRegistry& registry,
+                                             const ObjectAccessContext& access,
+                                             ObjectHandle instance,
+                                             Span<const MaterialInstanceParameter> known) noexcept {
+    auto lease = registry.ResolveForWrite<MaterialInstance>(access, instance);
+    if (!lease) {
+        return Result<bool>::Failure(lease.Error());
+    }
+
+    auto target = lease.Value().Get();
+    if (!target) {
+        return Result<bool>::Failure(target.Error());
+    }
+
+    bool changed = false;
+    for (const material::MaterialParameterType type : OverrideTypes) {
+        auto removed =
+            VisitOverrides(*target.Value(), type, [&](auto& overrides) noexcept -> Result<bool> {
+                for (usize index = overrides.Size(); index-- > 0;) {
+                    if (IsKnownOverride(overrides[index].key, type, known)) {
+                        continue;
+                    }
+
+                    if (auto done = RemoveOverrideAt(registry, access, instance, overrides, index);
+                        !done) {
+                        return Result<bool>::Failure(done.Error());
+                    }
+
+                    changed = true;
+                }
+
+                return Result<bool>::Success(changed);
+            });
+        if (!removed) {
+            return removed;
+        }
+    }
+
+    return Result<bool>::Success(changed);
 }
 
 } // namespace rocks

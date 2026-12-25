@@ -7,7 +7,10 @@
 #include <AssetDatabase/EditorPackageStamp.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
 #include <Core/Result.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -33,9 +36,15 @@ public:
     // prepared가 읽은 에셋의 지금 상태를 기억한다. 오류: 할당 실패.
     Result<void> Track(const EditorPackageSet& packages,
                        const MaterialTranslationPrepared& prepared) noexcept;
+    // 목록의 에셋을 기억한다. 같은 에셋이 되풀이되어도 된다. 오류: 할당 실패.
+    Result<void> Track(const EditorPackageSet& packages, Span<const AssetId> assets) noexcept;
     // 기억한 에셋의 지금 상태를 본 것으로 한다.
     void Refresh(const EditorPackageSet& packages) noexcept;
     bool HasChanges(const EditorPackageSet& packages) const noexcept;
+    // 바뀐 것이 있고, 바뀐 것 가운데 isHeld가 참인 에셋이 없는가다(적용하지 않은 편집이 있는 동안
+    // 기다리는 쪽이 쓴다). 묶이지 않은 isHeld는 늘 거짓으로 본다.
+    bool HasChanges(const EditorPackageSet& packages,
+                    const Delegate<bool(AssetId)>& isHeld) const noexcept;
 
 private:
     Array<EditorPackageStamp> seen_;

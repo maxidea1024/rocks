@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <MaterialCook/MaterialInstanceParameter.h>
@@ -43,5 +44,24 @@ ROCKS_MATERIALCOOK_API Result<bool>
 ClearMaterialParameterOverride(ObjectRegistry& registry, const ObjectAccessContext& access,
                                ObjectHandle instance,
                                const MaterialInstanceParameter& parameter) noexcept;
+
+// override를 담는 종류다(MaterialParameterOverrideField의 필드 모두를 돌 때 쓴다).
+ROCKS_MATERIALCOOK_API Span<const material::MaterialParameterType>
+MaterialParameterOverrideTypes() noexcept;
+
+// instance의 override 가운데 known의 어느 파라미터도 가리키지 않는 것의 수다. 부모를 바꾸거나
+// 부모에서 파라미터를 지우면 생긴다. 그런 override는 결과에 닿지 않는다. 스레드와 오류는
+// ClearMaterialParameterOverride와 같다.
+ROCKS_MATERIALCOOK_API Result<usize>
+CountUnknownParameterOverrides(ObjectRegistry& registry, const ObjectAccessContext& access,
+                               ObjectHandle instance,
+                               Span<const MaterialInstanceParameter> known) noexcept;
+
+// CountUnknownParameterOverrides가 세는 override를 지운다. 지운 것이 있으면 참이다. 기록·통지는
+// 하지 않는다. 스레드와 오류는 ClearMaterialParameterOverride와 같다.
+ROCKS_MATERIALCOOK_API Result<bool>
+RemoveUnknownParameterOverrides(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                ObjectHandle instance,
+                                Span<const MaterialInstanceParameter> known) noexcept;
 
 } // namespace rocks

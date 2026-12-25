@@ -32,6 +32,27 @@ Result<void> MaterialDependencies::Track(const EditorPackageSet& packages,
     return Result<void>::Success();
 }
 
+Result<void> MaterialDependencies::Track(const EditorPackageSet& packages,
+                                         Span<const AssetId> assets) noexcept {
+    seen_.Clear();
+    for (const AssetId& asset : assets) {
+        bool isKnown = false;
+        for (const EditorPackageStamp& seen : seen_) {
+            isKnown = isKnown || seen.id == asset;
+        }
+
+        if (isKnown) {
+            continue;
+        }
+
+        if (auto stamped = seen_.TryPushBack(StampEditorPackage(packages, asset)); !stamped) {
+            return stamped;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 void MaterialDependencies::Refresh(const EditorPackageSet& packages) noexcept {
     for (EditorPackageStamp& seen : seen_) {
         seen = StampEditorPackage(packages, seen.id);
@@ -46,6 +67,24 @@ bool MaterialDependencies::HasChanges(const EditorPackageSet& packages) const no
     }
 
     return false;
+}
+
+bool MaterialDependencies::HasChanges(const EditorPackageSet& packages,
+                                      const Delegate<bool(AssetId)>& isHeld) const noexcept {
+    bool changed = false;
+    for (const EditorPackageStamp& seen : seen_) {
+        if (SameEditorPackageContent(seen, StampEditorPackage(packages, seen.id))) {
+            continue;
+        }
+
+        if (isHeld.IsBound() && isHeld.Execute(seen.id)) {
+            return false;
+        }
+
+        changed = true;
+    }
+
+    return changed;
 }
 
 } // namespace rocks::editor

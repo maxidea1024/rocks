@@ -38,6 +38,23 @@ Result<void> AppendUserSceneTextureOverrides(const Array<UserSceneTextureOverrid
     return Result<void>::Success();
 }
 
+// 쓰는 이름의 override(key None)를 traits로 옮기고 out에서 뺀다. ReplacingTonemapper는 사용자 scene
+// texture에 쓰지 못한다(UE UMaterialInterface::GetUserSceneTextureOutput).
+void TakeUserSceneTextureOutput(material::MaterialPostProcessTraits& traits,
+                                Array<UserSceneTextureOverride>& out) noexcept {
+    for (usize index = 0; index < out.Size(); ++index) {
+        if (out[index].key.IsNone()) {
+            traits.userSceneTexture = out[index].value;
+            (void)out.TryRemoveAt(index);
+            break;
+        }
+    }
+
+    if (traits.location == material::BlendableLocation::ReplacingTonemapper) {
+        traits.userSceneTexture = Name{};
+    }
+}
+
 } // namespace
 
 Result<bool> ResolveMaterialPostProcess(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -80,6 +97,7 @@ Result<bool> ResolveMaterialPostProcess(ObjectRegistry& registry, const ObjectAc
                 traits.priority = priority.Value();
             }
 
+            TakeUserSceneTextureOutput(traits, overrides);
             return BoolResult::Success(true);
         } else if (root.Error() != ErrorCode::TypeMismatch) {
             return BoolResult::Failure(root.Error());

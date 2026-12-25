@@ -18,9 +18,10 @@ class ObjectRegistry;
 //
 // - traits: 루트 traits.postProcess에 자리와 priority override를 적용한 값이다. 잎에 가장 가까운
 //   override를 쓴다. ReplacingTonemapper는 override로 벗어나거나 들어갈 수 없다(그런 override는
-//   건너뛴다).
+//   건너뛴다). userSceneTexture는 바꾼 이름이고, ReplacingTonemapper면 늘 None이다.
 // - overrides: 사용자 장면 텍스처 이름 바꾸기다. key마다 잎에 가장 가까운, value가 None이 아닌
-//   항목 하나다. 바꾼 이름을 다시 바꾸지 않는다.
+//   항목 하나다. 바꾼 이름을 다시 바꾸지 않는다. 읽는 이름만 있다(쓰는 이름의 override는 key가
+//   None이고 traits에 적용한다).
 //
 // 에셋 Registry 접근 범위 안에서 부른다(부모는 hard 참조라 함께 상주한다).
 //

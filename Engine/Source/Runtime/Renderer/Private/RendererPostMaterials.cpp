@@ -271,9 +271,8 @@ Result<RendererGpu::PostMaterialPasses::Target> RendererGpu::PostMaterialPasses:
     const Span<const RenderUserSceneTextureOverride> overrides =
         material.userSceneTextureOverrides.View();
     const material::MaterialPostProcessTraits& traits = material.postProcess;
-    const Name written = traits.userSceneTexture.IsNone()
-                             ? traits.userSceneTexture
-                             : ResolveUserSceneTextureName(traits.userSceneTexture, overrides);
+    // 쓰는 이름의 바꾸기는 호스트가 이미 적용했다(ResolveMaterialPostProcess).
+    const Name written = traits.userSceneTexture;
     if (!written.IsNone() && !(written == material.sceneColorTextureName)) {
         const IntVec2* relative = nullptr;
         if (!traits.resolutionRelativeToInput.IsNone()) {

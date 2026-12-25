@@ -1,0 +1,274 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../MaterialDependencies.h"
+#include "MaterialInstanceDocument.h"
+#include "MaterialInstanceRow.h"
+#include "MaterialInstanceSettings.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
+#include <EditorBackend/Commands/CommandTypes.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Documents/DocumentListener.h>
+#include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorBackend/InspectorDefaultsProvider.h>
+#include <EditorBackend/Transactions/TransactionListener.h>
+#include <Object/ObjectRegistry.h>
+
+namespace rocks {
+
+class EditorPackageSet;
+class MaterialCookCatalog;
+
+} // namespace rocks
+
+namespace rocks::editor {
+
+struct MaterialInstanceRows;
+
+// 줄 하나에 쓸 값이다.
+struct MaterialInstanceRowEdit {
+    // MaterialInstanceEditing::Rows의 번호다.
+    usize row = 0;
+    MaterialInstanceRowValue value;
+};
+
+// 머티리얼 인스턴스를 속성처럼 고치게 한다(Docs/Design/MaterialEditor 15.5절). 인스턴스는 덮은
+// 값만 배열로 가지므로 Inspector가 바로 보일 수 없다. 이 클래스는 부모의 파라미터마다 줄을 만들고,
+// 줄과 속성의 대리 객체를 자기 문서에 두고, 고친 값을 인스턴스에 쓴다.
+//
+// 흐름:
+//   - 대리 편집이 확정될 때마다 바뀐 줄과 속성을 에셋 편집 하나로 쓴다. 되돌리기는 에셋 기록이
+//     한다.
+//   - 값을 끄는 동안에는 Flush가 지금 값을 열린 Transaction에 쓴다. 놓으면 undo 하나가 남고
+//     취소하면 끌기 전 값이다. 끄는 동안 에셋의 다른 명령은 그 Transaction에 막힌다.
+//   - 끈 줄은 부모의 값을 보인다. 창이 열려 있는 동안 앞 값을 기억해 다시 켜면 돌려준다.
+//   - 부모를 바꾸면 이름과 종류와 호출이 같은 새 파라미터로 override를 옮긴다(같은 undo). 옮길 곳이
+//     없는 override는 남고 UnknownOverrideCount가 센다.
+//   - 에셋이 다른 길로 바뀌거나(undo·redo) 부모·함수가 바뀌면 줄을 다시 만든다. 부른 쪽이
+//   프레임마다
+//     Flush를 부른다.
+//   - 쓰지 못한 편집은 Error 로그와 SetOnRejected 통지를 내고 화면을 인스턴스의 값으로 되돌린다.
+//
+// 수명: packages·catalog·documents·commands보다 먼저 부순다. 소유 스레드 전용이다.
+//
+// 사용 예(인스턴스 창):
+//   MaterialInstanceEditing editing(allocator, packages, catalog, documents, commands);
+//   if (auto started = editing.Start(document.Id(), instance); !started) { return started; }
+//   ObjectHandle settings = editing.Settings();
+//   (void)details.SetTargets({.document = &editing.Document(), .commands = &editing.Commands(),
+//                             .objects = {&settings, 1}, .defaults = &editing});
+//   ... 프레임마다 editing.Flush();
+class MaterialInstanceEditing final : public InspectorDefaultsProvider,
+                                      private TransactionListener,
+                                      private DocumentListener {
+public:
+    using ChangeHandler = Delegate<void()>;
+    // 쓰지 못한 편집의 이름과 원인이다. 부모가 자기 자신이나 자기 자식이면 CycleDetected다.
+    using RejectedHandler = Delegate<void(StringView title, ErrorCode error)>;
+    // 에셋에 적용하지 않은 편집이 있는가다.
+    using UnappliedCheck = Delegate<bool(AssetId)>;
+
+    MaterialInstanceEditing(Allocator& allocator, EditorPackageSet& packages,
+                            const MaterialCookCatalog& catalog, EditDocuments& documents,
+                            EditCommands& commands) noexcept;
+    ~MaterialInstanceEditing() noexcept override;
+
+    MaterialInstanceEditing(const MaterialInstanceEditing&) = delete;
+    MaterialInstanceEditing& operator=(const MaterialInstanceEditing&) = delete;
+
+    // document(에셋 문서)의 instance에 잇고 첫 줄을 만든다. 부모를 읽지 못해도 시작한다(ListError).
+    // 오류: 두 번째 호출 AlreadyExists, 문서가 없음 NotFound, 에셋 Registry에 Name pool이 없음
+    // InvalidArgument, 할당·구독 실패. 실패하면 시작하지 않은 상태다.
+    Result<void> Start(DocumentId document, ObjectHandle instance) noexcept;
+
+    // 대리 객체의 문서와 명령이다(Start 성공 뒤).
+    EditDocument& Document() const noexcept {
+        return *document_;
+    }
+
+    EditCommands& Commands() const noexcept {
+        return *proxyCommands_;
+    }
+
+    // 속성 객체(MaterialInstanceObject)다. 문서가 있는 동안 같다.
+    ObjectHandle Settings() const noexcept {
+        return document_->Settings();
+    }
+
+    // 지금 줄이다. 값 칸이 없는 줄도 있다. 줄이 바뀌면(SetOnRowsChanged) 다시 읽는다.
+    Span<const MaterialInstanceRow> Rows() const noexcept;
+    // row의 값 객체(MaterialParameterObject)다. 칸이 없으면 null이다.
+    ObjectHandle RowObject(usize row) const noexcept {
+        return document_->RowObject(row);
+    }
+
+    // 어느 파라미터도 가리키지 않는 override의 수다.
+    usize UnknownOverrideCount() const noexcept {
+        return unknownOverrides_;
+    }
+
+    // 줄을 만들지 못한 원인이다. 만들었으면 None이다.
+    ErrorCode ListError() const noexcept {
+        return listError_;
+    }
+
+    // 덮지 않은 속성도 보이는가다(MaterialInstanceObject::showInherited).
+    void SetShowInherited(bool showInherited) noexcept;
+
+    // 미룬 일을 한다. 끄는 중이면 지금 값을 쓰고, 아니면 밖에서 바뀐 것을 다시 읽는다.
+    void Flush() noexcept;
+    bool HasPending() const noexcept;
+
+    // 미룬 일이 생길 때마다 부른다. 그 안에서 Flush를 부르지 않는다.
+    void SetOnPending(ChangeHandler&& handler) noexcept {
+        onPending_ = Move(handler);
+    }
+
+    // 줄이나 줄의 모습이 바뀌어 값 객체를 새로 만들었을 때 부른다. 앞의 RowObject는 사라졌다.
+    void SetOnRowsChanged(ChangeHandler&& handler) noexcept {
+        onRowsChanged_ = Move(handler);
+    }
+
+    void SetOnRejected(RejectedHandler&& handler) noexcept {
+        onRejected_ = Move(handler);
+    }
+
+    // 부모나 함수에 적용하지 않은 편집이 있는 동안에는 그 변경으로 줄을 다시 만들지 않는다.
+    // 적용한 뒤 한 번 만든다.
+    void SetUnappliedCheck(UnappliedCheck&& check) noexcept {
+        isUnapplied_ = Move(check);
+    }
+
+    // target의 값이 부모의 값과 다른지다. 덮지 않은 값과 부모 참조는 거짓이다.
+    bool Differs(ObjectHandle target, const PropertyPath& path) noexcept override;
+
+    // targets의 값을 부모의 값으로 바꾼다. 덮은 상태는 그대로다(UE와 같다). undo 하나다. 오류:
+    // 읽기 전용 PermissionDenied, 끌기·통지 중 Busy, 모르는 객체 NotFound, 쓰기 거절.
+    Result<void> Reset(Span<const ObjectHandle> targets,
+                       const PropertyPath& path) noexcept override;
+
+    // rows를 모두 덮거나 덮지 않게 한다(undo 하나). 오류는 WriteRows와 같다.
+    Result<void> SetOverridden(Span<const usize> rows, bool isOverridden,
+                               StringView title) noexcept;
+
+    // 여러 줄의 값을 쓴다(undo 하나). 오류: 읽기 전용 PermissionDenied, 끌기·통지 중 Busy, 없는
+    // 번호 InvalidArgument, 에셋을 열지 못함, 쓰기 거절(통지도 한다).
+    Result<void> WriteRows(Span<const MaterialInstanceRowEdit> edits, StringView title) noexcept;
+
+    // 어느 파라미터도 가리키지 않는 override를 지운다. 오류는 WriteRows와 같다.
+    Result<void> RemoveUnknownOverrides() noexcept;
+
+private:
+    // 끈 줄의 앞 값이다.
+    struct RememberedValue {
+        explicit RememberedValue(Allocator& allocator) noexcept : row(allocator) {
+        }
+
+        // 어느 줄인지 가리는 것만 쓴다(kind·key·parameter의 종류와 키).
+        MaterialInstanceRow row;
+        MaterialInstanceRowValue value;
+    };
+
+    // 에셋을 먼저 연 쓰기 하나다.
+    struct PreparedWrite;
+
+    void OnTransactionEvent(const TransactionEvent& event) noexcept override;
+    void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
+
+    // 바뀐 대리 값을 write에 모은다. 다시 켠 줄에 기억한 값을 준다.
+    Result<void> CollectChanges(PreparedWrite& write) noexcept;
+    // 바뀐 대리 값을 에셋에 쓴다. 열린 끌기가 있으면 거기에 쓰고 닫는다. 실패하면 알리고 화면을
+    // 인스턴스의 값으로 되돌린다.
+    Result<void> WriteChanged(StringView title) noexcept;
+    // 끄는 중인 값을 열린 Transaction에 쓴다(첫 변경 때 연다).
+    void WriteLive() noexcept;
+    void CancelLive() noexcept;
+    // 쓰기 전에 실패할 수 있는 것을 한다: 에셋을 열고 새 부모를 본다.
+    Result<void> Prepare(PreparedWrite& write) noexcept;
+    // write를 transaction 안에서 쓴다. 0이면 새로 연다. 끝나면 닫거나, 실패하면 취소한다.
+    Result<void> Write(PreparedWrite& write, StringView title, uint64 transaction) noexcept;
+    Result<void> WriteInside(const PreparedWrite& write, StringView title,
+                             uint64 transaction) noexcept;
+    // 쓴 값을 맞춘 값으로 두고, 다시 읽을 것을 정한다.
+    void Accept(const PreparedWrite& write) noexcept;
+    Result<uint64> Begin(StringView title) noexcept;
+    Result<void> Finish(uint64 transaction, bool isWritten) noexcept;
+    // 부모를 바꾼 뒤 이름이 같은 새 파라미터로 override를 옮긴다.
+    Result<void> MoveOverrides(StringView title, uint64 transaction) noexcept;
+    // parent를 부모로 두면 사슬이 돌거나 너무 길어지는지 본다.
+    Result<void> CheckParent(ObjectHandle parent) const noexcept;
+    // instance의 fields를 apply로 고친다.
+    Result<void> Edit(Span<const StringView> fields, StringView title, uint64 transaction,
+                      const Delegate<Result<bool>(ObjectHandle, uint32)>& apply) noexcept;
+    // 밖에서 부른 편집을 지금 할 수 있는지 본다(읽기 전용·끌기·통지).
+    Result<void> BeginEdit() noexcept;
+    Result<void> Apply(PreparedWrite& write, StringView title) noexcept;
+    // 물려받은 속성의 path 값을 보이는 속성에 쓴다.
+    Result<void> CopyInherited(const PropertyPath& path) noexcept;
+
+    // 줄을 다시 만들고 값을 읽는다. 다른 쪽이 에셋을 잡고 있으면 거짓이다(다음에 다시 한다).
+    bool ReadRows() noexcept;
+    // listed의 줄로 바꾼다. 화면이 달라져야 하면 참이다. 오류: MaterialInstanceDocument::Replace.
+    Result<bool> TakeRows(MaterialInstanceRows& listed) noexcept;
+    // 줄은 그대로 두고 값만 다시 읽는다.
+    bool ReadValues() noexcept;
+    Result<void> ReadSettings() noexcept;
+    // 맞춘 속성만 인스턴스에서 다시 읽는다.
+    Result<void> ReadStoredSettings() noexcept;
+    // 줄의 값을 값 객체에 보인다.
+    void ShowRows() noexcept;
+    // 대리 값이 바뀌었음을 화면에 알린다.
+    void NoteShown() noexcept;
+
+    void Remember(const MaterialInstanceRow& row) noexcept;
+    // row의 기억한 값을 꺼낸다(기억에서 지운다). 없으면 거짓이다.
+    bool Recall(const MaterialInstanceRow& row, MaterialInstanceRowValue& out) noexcept;
+    void Reject(StringView title, ErrorCode error) noexcept;
+    void MarkPending(bool rows) noexcept;
+    void Stop() noexcept;
+
+    Allocator& allocator_;
+    EditorPackageSet& packages_;
+    const MaterialCookCatalog& catalog_;
+    EditDocuments& assetDocuments_;
+    EditCommands& assetCommands_;
+    DocumentId owner_{};
+    ObjectHandle instance_{};
+    // MaterialInstanceObject::parent의 필드다.
+    Guid parentField_{};
+    UniquePtr<ObjectRegistry> objects_;
+    UniquePtr<MaterialInstanceDocument> document_;
+    UniquePtr<EditDocuments> proxyDocuments_;
+    UniquePtr<EditCommands> proxyCommands_;
+    MaterialDependencies dependencies_;
+    MaterialSettingMemory memory_;
+    Array<RememberedValue> remembered_;
+    usize unknownOverrides_ = 0;
+    ErrorCode listError_ = ErrorCode::None;
+    // 자기 편집을 쓰는 중이다(그 통지는 다시 만들 까닭이 아니다).
+    bool writing_ = false;
+    // 줄을 다시 만들어야 한다. 값만 다시 읽을 때는 valuesPending_이다.
+    bool rowsPending_ = false;
+    bool valuesPending_ = false;
+    // 끌기 중에 연 에셋 Transaction이다(없으면 0).
+    uint64 live_ = 0;
+    // 이 끌기는 놓을 때 한 번에 쓴다(Transaction을 열지 못했거나 값이 거절됐다).
+    bool liveBlocked_ = false;
+    // 열린 대리 편집의 이름이다.
+    String liveTitle_;
+    ChangeHandler onPending_{};
+    ChangeHandler onRowsChanged_{};
+    RejectedHandler onRejected_{};
+    UnappliedCheck isUnapplied_{};
+};
+
+} // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA

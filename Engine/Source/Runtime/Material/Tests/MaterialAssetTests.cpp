@@ -1648,6 +1648,7 @@ TEST(Material_PostProcessChain) {
     const Name cold = name("Cold");
     const Name warm = name("Warm");
     const Name mask = name("Mask");
+    const Name bloom = name("Bloom");
     RootRef<Package> packages[6];
     ObjectHandle materials[6];
     for (usize index = 0; index < 6; ++index) {
@@ -1669,6 +1670,7 @@ TEST(Material_PostProcessChain) {
             value.traits.postProcess.location = location;
             value.traits.postProcess.priority = 4;
             value.traits.postProcess.outputAlpha = true;
+            value.traits.postProcess.userSceneTexture = heat;
             value.traits.maxWorldPositionOffset = 60.0f;
             return true;
         });
@@ -1682,6 +1684,7 @@ TEST(Material_PostProcessChain) {
             value.traitOverrides.maxWorldPositionOffset = 25.0f;
             return value.userSceneTextureOverrides.TryPushBack({heat, cold}).IsOk() &&
                    value.userSceneTextureOverrides.TryPushBack({mask, heat}).IsOk() &&
+                   value.userSceneTextureOverrides.TryPushBack({Name{}, bloom}).IsOk() &&
                    source.SetReference(access, parent, value.parent, root).IsOk();
         }));
     // 잎의 자리는 들어갈 수 없는 자리라 부모 값이 남고, None 이름은 건너뛴다.
@@ -1707,18 +1710,20 @@ TEST(Material_PostProcessChain) {
     };
     CHECK(resolve(root));
     CHECK(traits.location == BlendableLocation::SceneColorBeforeBloom && traits.priority == 4 &&
-          traits.outputAlpha && overrides.IsEmpty());
+          traits.outputAlpha && overrides.IsEmpty() && traits.userSceneTexture == heat);
+    // 쓰는 이름은 key가 None인 override만 바꾼다(heat를 읽는 이름의 override는 무관하다).
     CHECK(resolve(parent));
     CHECK(traits.location == BlendableLocation::SceneColorAfterDepthOfField &&
-          traits.priority == -3 && overrides.Size() == 2);
+          traits.priority == -3 && overrides.Size() == 2 && traits.userSceneTexture == bloom);
     CHECK(resolve(leaf));
     CHECK(traits.location == BlendableLocation::SceneColorAfterDepthOfField &&
-          traits.priority == -3 && traits.outputAlpha);
+          traits.priority == -3 && traits.outputAlpha && traits.userSceneTexture == bloom);
     REQUIRE(overrides.Size() == 2);
     CHECK(overrides[0].key == heat && overrides[0].value == warm);
     CHECK(overrides[1].key == mask && overrides[1].value == heat);
     CHECK(resolve(locked));
-    CHECK(traits.location == BlendableLocation::ReplacingTonemapper && traits.priority == 4);
+    CHECK(traits.location == BlendableLocation::ReplacingTonemapper && traits.priority == 4 &&
+          traits.userSceneTexture.IsNone());
     auto other = ResolveMaterialPostProcess(source, access, surface, traits, overrides);
     CHECK(other && !other.Value());
     CHECK(ResolveMaterialPostProcess(source, access, ObjectHandle{}, traits, overrides).Error() ==
