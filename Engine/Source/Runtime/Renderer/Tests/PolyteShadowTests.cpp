@@ -140,10 +140,6 @@ struct CasterBench {
     Array<uint32> meshes[2] = {Array<uint32>(scene.allocator), Array<uint32>(scene.allocator)};
 };
 
-} // namespace polyte_shadow_tests_file
-
-using namespace polyte_shadow_tests_file;
-
 TEST(PolyteShadowView_LocalLightsKeepTheNearPlane) {
     const ShadowSettings settings;
     const ShadowViewSetup spot =
@@ -266,3 +262,4 @@ TEST(ShadowCasterLists_SignaturesFollowThePages) {
     REQUIRE(bench.scene.Apply() && bench.Split(rows, true));
     CHECK(!(bench.shadows.staticCasters[0] == before));
 }
+} // namespace polyte_shadow_tests_file

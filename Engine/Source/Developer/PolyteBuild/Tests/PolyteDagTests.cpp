@@ -185,9 +185,6 @@ void ForViews(const PolyteDag& dag, Allocator& allocator, Visit&& visit) {
 }
 
 } // namespace
-} // namespace polyte_dag_tests_file
-
-using namespace polyte_dag_tests_file;
 
 TEST(PolyteDag_SphereHierarchyIsWatertight) {
     SystemAllocator allocator;
@@ -568,3 +565,4 @@ TEST(PolyteCut_RelativeErrorUnitFollowsTheSmallerArea) {
     dag.surfaceArea = 5000.0;
     CHECK(math::Abs(PolyteRelativeErrorUnit(dag) - 1.0f) < 1.0e-6f);
 }
+} // namespace polyte_dag_tests_file

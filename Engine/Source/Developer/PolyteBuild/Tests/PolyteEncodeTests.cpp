@@ -461,9 +461,6 @@ bool SameMesh(const PolyteEncodedMesh& a, const PolyteEncodedMesh& b) noexcept {
 }
 
 } // namespace
-} // namespace polyte_encode_tests_file
-
-using namespace polyte_encode_tests_file;
 
 TEST(PolyteEncode_RestoresEveryTriangle) {
     SystemAllocator allocator;
@@ -844,3 +841,4 @@ TEST(PolyteWindowOrder_RepeatsVerticesOutsideTheWindow) {
         }
     }
 }
+} // namespace polyte_encode_tests_file

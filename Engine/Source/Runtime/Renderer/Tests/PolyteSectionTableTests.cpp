@@ -46,10 +46,6 @@ bool Split(PolyteSceneBench& bench, Span<const uint32> rows, PolyteViewRows& out
     return SplitPolyteRows(inputs, out).IsOk();
 }
 
-} // namespace polyte_section_table_tests_file
-
-using namespace polyte_section_table_tests_file;
-
 // 머티리얼마다 줄의 값과, 고정 기능으로 그릴 수 있는가가 정해진다.
 TEST(PolyteSectionTable_StatesFollowTheMaterials) {
     struct Case {
@@ -342,3 +338,4 @@ TEST(PolyteViewRows_FlagsVelocityWriters) {
     REQUIRE(Split(bench, rows, out, true, &limit));
     CHECK(!writes(1) && !writes(2) && !out.writesVelocity);
 }
+} // namespace polyte_section_table_tests_file

@@ -88,9 +88,6 @@ double Area(const PolyteFallbackMesh& mesh) noexcept {
 }
 
 } // namespace
-} // namespace polyte_fallback_tests_file
-
-using namespace polyte_fallback_tests_file;
 
 TEST(PolyteFallback_ReachesTheTriangleTarget) {
     SystemAllocator allocator;
@@ -250,3 +247,4 @@ TEST(PolyteFallback_SameInputGivesTheSameBytes) {
         CHECK(found);
     }
 }
+} // namespace polyte_fallback_tests_file

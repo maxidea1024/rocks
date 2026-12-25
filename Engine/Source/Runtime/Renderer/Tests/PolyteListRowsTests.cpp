@@ -50,10 +50,6 @@ struct ListBench {
     PolyteListRows rows;
 };
 
-} // namespace polyte_list_rows_tests_file
-
-using namespace polyte_list_rows_tests_file;
-
 // 켠 물체만, 스텐실의 값과 mask마다 view 하나로 모은다. 주 pass에서 숨긴 물체도 그린다.
 TEST(PolyteListRows_CustomDepthGroupsByTheStencil) {
     ListBench bench;
@@ -134,3 +130,4 @@ TEST(PolyteListRows_OrdinaryMeshesMakeNoView) {
     CHECK(bench.meshRows.Size() == 2);
     CHECK(bench.rows.views.IsEmpty() && bench.rows.candidates.IsEmpty());
 }
+} // namespace polyte_list_rows_tests_file

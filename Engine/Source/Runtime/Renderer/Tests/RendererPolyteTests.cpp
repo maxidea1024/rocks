@@ -35,10 +35,6 @@ using renderer_test::TranslationOf;
 constexpr RenderSceneId Scene{12, 1, 0};
 constexpr uint32 FrameSlots = 2;
 
-} // namespace renderer_polyte_tests_file
-
-using namespace renderer_polyte_tests_file;
-
 // 메시, 머티리얼, 플래그가 항목의 메시 행과 Masked 비트를 정한다(1.3절 1·3·5).
 TEST(GpuScene_PolyteEntryFollowsTheConditions) {
     struct Case {
@@ -231,3 +227,4 @@ TEST(Renderer_RejectedPolyteMeshesReleaseTheSource) {
     CHECK(broken.releases == 1 && polyte.RowOf(4) == NoPolyteMesh);
     CHECK(bench.renderer.Meshes().Find(BoxMeshId(4)) == nullptr);
 }
+} // namespace renderer_polyte_tests_file

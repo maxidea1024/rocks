@@ -59,10 +59,6 @@ struct CardBench {
     bool ready = false;
 };
 
-} // namespace polyte_card_capture_tests_file
-
-using namespace polyte_card_capture_tests_file;
-
 // Polyte로 그릴 수 있는 행은 묶음 대신 GPU Scene 행과 자기 bin을 갖고, 나머지는 그대로다.
 TEST(PolyteCardCapture_SplitsTheRows) {
     CardBench bench;
@@ -155,3 +151,4 @@ TEST(PolyteCardCapture_CullViewMatchesTheTexels) {
     const uint32 flags = static_cast<uint32>(rows[polyte_layout::PolyteViewForward].w);
     CHECK((flags & polyte_layout::PolyteViewOrtho) != 0);
 }
+} // namespace polyte_card_capture_tests_file

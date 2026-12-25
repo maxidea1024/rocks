@@ -165,10 +165,6 @@ float WordAsFloat(uint32 word) noexcept {
     return platform::BitCast<float>(word);
 }
 
-} // namespace particle_draw_table_tests_file
-
-using namespace particle_draw_table_tests_file;
-
 // 입자 물체는 메시가 없는 장면 행이다: 메시나 section이 있거나 bounds가 유한하지 않으면 거부하고,
 // bounds 갱신은 Particles 행만 받는다. 지우면 행이 비고 같은 번호를 다시 쓸 수 있다.
 TEST(ParticleDrawTable_ObjectsAreSceneRows) {
@@ -784,3 +780,4 @@ TEST(ParticleSort_KeysAndRadixMatch) {
 
     CHECK(same && ordered);
 }
+} // namespace particle_draw_table_tests_file

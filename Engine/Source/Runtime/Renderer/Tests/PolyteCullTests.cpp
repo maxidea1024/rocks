@@ -43,9 +43,6 @@ usize CheckCullCovers(const CullScene& scene, const PolyteCullView& view) {
 }
 
 } // namespace
-} // namespace polyte_cull_tests_file
-
-using namespace polyte_cull_tests_file;
 
 TEST(PolyteCullView_EncodesTheRows) {
     PolyteCullView view = MakeCullView(Vec3(1.0f, 2.0f, 3.0f));
@@ -281,3 +278,4 @@ TEST(PolyteCullReference_ChoosesHardwareForLargeTriangles) {
     CHECK(hardware(103.0f, total) > 0 && total > 0);
     CHECK(hardware(2000.0f, total) == 0 && total > 0);
 }
+} // namespace polyte_cull_tests_file

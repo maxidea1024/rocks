@@ -249,10 +249,6 @@ ParticleSortView ViewAt(double distance) noexcept {
     return view;
 }
 
-} // namespace particle_mesh_draw_tests_file
-
-using namespace particle_mesh_draw_tests_file;
-
 TEST(ParticleMeshDraw_RecordLayout) {
     Bench bench;
     REQUIRE(bench.ready);
@@ -542,3 +538,4 @@ TEST(ParticleMeshDraw_MeshIndexAndDistance) {
     const uint32 nearest[] = {0};
     CHECK(bench.HasOrder(0, nearest));
 }
+} // namespace particle_mesh_draw_tests_file

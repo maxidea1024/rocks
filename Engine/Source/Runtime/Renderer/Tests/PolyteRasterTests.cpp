@@ -136,9 +136,6 @@ uint32 CountRasterHoles(const RasterScene& scene, float distance, float radius) 
 }
 
 } // namespace
-} // namespace polyte_raster_tests_file
-
-using namespace polyte_raster_tests_file;
 
 TEST(PolyteRasterReference_DrawsTheFrontOfTheSphere) {
     SystemAllocator allocator;
@@ -259,3 +256,4 @@ TEST(PolyteCullView_RasterModeSetsTheHardwareScale) {
     CHECK(scale(PolyteRasterMode::Auto) > 0.0f);
     CHECK(scale(PolyteRasterMode::Hardware) > scale(PolyteRasterMode::Auto) * 1.0e6f);
 }
+} // namespace polyte_raster_tests_file

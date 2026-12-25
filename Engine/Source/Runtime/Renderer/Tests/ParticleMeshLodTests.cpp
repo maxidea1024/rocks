@@ -41,10 +41,6 @@ Quat QuarterTurn() noexcept {
     return Quat::FromUnitAxisAngle(Vec3(0.0f, 0.0f, 1.0f), math::Pi<float> * 0.5f);
 }
 
-} // namespace particle_mesh_lod_tests_file
-
-using namespace particle_mesh_lod_tests_file;
-
 // UE ComputeStaticMeshLOD와 같다: 뒤 LOD부터 보고, 경계의 값은 앞 LOD다.
 TEST(ParticleMeshLod_SelectsFromTheBack) {
     RenderMeshParticleLod lods[3];
@@ -143,3 +139,4 @@ TEST(ParticleMeshLod_WorldOffset) {
         CHECK(Near(ParticleMeshWorldOffset(settings, object), entry.expected));
     }
 }
+} // namespace particle_mesh_lod_tests_file

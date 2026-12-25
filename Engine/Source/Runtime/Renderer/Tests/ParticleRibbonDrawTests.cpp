@@ -194,10 +194,6 @@ RenderRibbonTessellation Curved() noexcept {
     return result;
 }
 
-} // namespace particle_ribbon_draw_tests_file
-
-using namespace particle_ribbon_draw_tests_file;
-
 // 레코드와 표는 셰이더 배치 그대로다.
 TEST(ParticleRibbonDraw_RecordLayout) {
     Bench bench;
@@ -490,3 +486,4 @@ TEST(ParticleRibbonTessellation_DistanceToBounds) {
     CHECK(render::DistanceToBounds(center, extent, Vec3d(0.0, 0.0, 0.0)) == 5.0);
     CHECK(render::DistanceToBounds(center, extent, Vec3d(18.0, 9.0, 0.0)) == 5.0);
 }
+} // namespace particle_ribbon_draw_tests_file

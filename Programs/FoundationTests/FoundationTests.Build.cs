@@ -732,9 +732,10 @@ public abstract class TestsModule : ModuleRules
             UnityExclude = UnityStandaloneSources.Select(context.PathInRoot).ToArray(),
             // Core/Source/Runtime (and Engine/Source/Runtime and Engine/Source/Developer for the engine layer): tests include module Private
             // headers with the <Module/Private/...> spelling. The repository root is not included (so headers of gitignored outputs, user directories and
-            // nested working copies do not enter the include inventory).
+            // nested working copies do not enter the include inventory). Engine/Shaders: the renderer tests read the C++ and HLSL shared layout headers
+            // (<Shared/...>, Docs/Design/EngineShaders section 3.3), like the Renderer module itself.
             PrivateIncludeDirectories = [context.PathInRoot("Core/Source/Runtime"), context.PathInRoot($"{support}/Public"),
-                .. (Layer == TestLayer.Engine ? [context.PathInRoot("Engine/Source/Runtime"), context.PathInRoot("Engine/Source/Developer")]
+                .. (Layer == TestLayer.Engine ? [context.PathInRoot("Engine/Source/Runtime"), context.PathInRoot("Engine/Source/Developer"), context.PathInRoot("Engine/Shaders")]
                     : Array.Empty<string>()),
                 .. (editor ? [context.PathInRoot("Engine/Source/Editor")] : Array.Empty<string>()),
                 .. (PluginTests ? PluginTestModules.Select(module => context.PathInRoot(PluginSourceDirectory(module))).ToArray() : Array.Empty<string>())],

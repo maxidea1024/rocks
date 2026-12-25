@@ -17,9 +17,6 @@ Vec3 Direction(uint32 index, uint32 count) noexcept {
 }
 
 } // namespace
-} // namespace polyte_vertex_codec_tests_file
-
-using namespace polyte_vertex_codec_tests_file;
 
 TEST(PolyteVertexCodec_UvKeepsOrderAndPrecision) {
     CHECK(DecodePolyteUv(EncodePolyteUv(0.0f)) == 0.0f);
@@ -103,3 +100,4 @@ TEST(PolyteVertexCodec_TangentStaysPerpendicular) {
         CHECK(math::Abs(Dot(frame.x, axis)) < 1.0e-5f);
     }
 }
+} // namespace polyte_vertex_codec_tests_file

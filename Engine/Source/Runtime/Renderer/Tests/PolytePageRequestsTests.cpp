@@ -142,10 +142,6 @@ uint32 CountMarks(const Array<uint8>& marks) noexcept {
     return count;
 }
 
-} // namespace polyte_page_requests_tests_file
-
-using namespace polyte_page_requests_tests_file;
-
 // 요청한 page와 그것이 기대는 page만, 기대는 것부터 읽는다.
 TEST(PolyteRequests_LoadsOnlyWhatIsAsked) {
     RequestBench bench(200, PlentyOfSlots);
@@ -514,3 +510,4 @@ TEST(PolyteRequests_LowersTheQualityWhenThePoolIsSmall) {
     REQUIRE(bench.Send() && bench.Send() && bench.Send());
     CHECK(bench.streaming.Quality() == 1.0f);
 }
+} // namespace polyte_page_requests_tests_file
