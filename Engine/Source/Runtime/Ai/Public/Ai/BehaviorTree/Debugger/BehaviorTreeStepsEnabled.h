@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Base/Compiler.h>
+
 namespace rocks {
 
 // behavior tree의 단계를 모으는 구성인지다(UE USE_BEHAVIORTREE_DEBUGGER — Docs/Design/AiRuntime
