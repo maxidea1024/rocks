@@ -137,14 +137,14 @@ struct PlatformStatsBench {
         table.SetServed(true);
         auto made = UniquePtr<MaterialPlatformStats>::TryMake(
             allocator, allocator,
-            MaterialPlatformStats::Sources{.packages = *diagnosed.nodes.set,
-                                           .index = diagnosed.nodes.project.index,
-                                           .catalog = diagnosed.nodes.catalog,
-                                           .material = diagnosed.material,
-                                           .platforms = platforms,
+            MaterialPlatformStats::Sources{.translation = {.packages = *diagnosed.nodes.set,
+                                                           .index = diagnosed.nodes.project.index,
+                                                           .catalog = diagnosed.nodes.catalog,
+                                                           .material = diagnosed.material,
+                                                           .platforms = platforms,
+                                                           .titles = diagnosed.titles.Get()},
                                            .choice = choice,
                                            .table = table,
-                                           .titles = diagnosed.titles.Get(),
                                            .readName = Delegate<Result<void>(String&)>::CreateLambda(
                                                [](String& out) noexcept {
                                                    return out.TryAssign("M_Diagnosed");
@@ -175,6 +175,10 @@ struct PlatformStatsBench {
         }
 
         return false;
+    }
+
+    bool IsWorking() const noexcept {
+        return stats->IsWorking(revision);
     }
 
     // 고친 그래프를 다시 읽게 한다.

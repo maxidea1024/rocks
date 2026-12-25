@@ -47,6 +47,9 @@ struct MaterialPlatformStatisticsInputs {
     material::MaterialTranslationTarget target{};
     // 셰이더를 만들 정점 입력이다(CollectMaterialVertexInputs).
     Span<const shader::VertexInputTypeId> vertexInputTypes;
+    // bundle을 잡는다. 표에 올릴 묶음이면 프로세스가 끝날 때까지 사는 것을 준다
+    // (DevelopmentShaderStatistics.h). null이면 결과와 같은 allocator다.
+    Allocator* bundleAllocator = nullptr;
 };
 
 struct MaterialPlatformStatistics {

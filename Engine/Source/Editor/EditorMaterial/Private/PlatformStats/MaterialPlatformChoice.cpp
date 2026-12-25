@@ -88,11 +88,11 @@ Result<void> MaterialPlatformChoice::Show(const MaterialPlatform& platform, bool
     }
 
     Result<void> written = Result<void>::Success();
-    if (writer_.IsAttached()) {
+    if (IsSaved()) {
         written = writer_.Write(isHiddenList ? HiddenFormatsTarget : ShownFormatsTarget,
                                 text.View());
     } else {
-        (isHiddenList ? own_.hiddenFormats : own_.shownFormats) = Move(next);
+        (isHiddenList ? Unsaved().hiddenFormats : Unsaved().shownFormats) = Move(next);
     }
 
     // 파일에 쓰지 못해도 이번 실행의 값은 바뀌었을 수 있다. 그러면 열린 화면도 따라간다.
@@ -120,10 +120,10 @@ Result<void> MaterialPlatformChoice::Show(material::MaterialQualityLevel quality
     }
 
     Result<void> written = Result<void>::Success();
-    if (writer_.IsAttached()) {
+    if (IsSaved()) {
         written = writer_.Write(field->target, isShown ? "true" : "false");
     } else {
-        own_.*(field->value) = isShown;
+        Unsaved().*(field->value) = isShown;
     }
 
     if (IsShown(quality) == isShown) {
@@ -146,6 +146,25 @@ Result<void> MaterialPlatformChoice::Attach(config::ConfigContext& config,
     }
 
     return Result<void>::Success();
+}
+
+void MaterialPlatformChoice::BeginTrial() noexcept {
+    const MaterialPlatformStatsSettings initial(allocator_);
+    trial_.shownFormats.Clear();
+    trial_.hiddenFormats.Clear();
+    for (const PlatformQualityField& field : PlatformQualityFields) {
+        trial_.*(field.value) = initial.*(field.value);
+    }
+
+    isTrial_ = true;
+    ++revision_;
+}
+
+void MaterialPlatformChoice::EndTrial() noexcept {
+    if (isTrial_) {
+        isTrial_ = false;
+        ++revision_;
+    }
 }
 
 void MaterialPlatformChoice::Detach() noexcept {

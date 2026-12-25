@@ -56,14 +56,14 @@ MaterialEditorWindow::BuildPlatformStats(const MaterialEditorWindowArgs& args) n
         auto stats = UniquePtr<MaterialPlatformStats>::TryMake(
             allocator_, allocator_,
             MaterialPlatformStats::Sources{
-                .packages = assets.Packages(),
-                .index = assets.Service().Index(),
-                .catalog = *args.catalog,
-                .material = material_,
-                .platforms = args.platforms,
+                .translation = {.packages = assets.Packages(),
+                                .index = assets.Service().Index(),
+                                .catalog = *args.catalog,
+                                .material = material_,
+                                .platforms = args.platforms,
+                                .titles = titles_.Get()},
                 .choice = *args.platformChoice,
                 .table = shader::DevelopmentShaderStatistics(),
-                .titles = titles_.Get(),
                 .readName = Delegate<Result<void>(String&)>::CreateLambda(
                     [this](String& out) noexcept { return ReadAssetName(out); })});
         if (!stats) {
@@ -156,12 +156,16 @@ usize MaterialEditorWindow::ChosenPlatformColumns() const noexcept {
 }
 
 bool MaterialEditorWindow::WaitForPlatformStats(const PanelSelfCheckContext& context) noexcept {
-    const usize columns = ChosenPlatformColumns();
     const double frequency = static_cast<double>(platform::MonotonicTickFrequency());
     const uint64 start = platform::MonotonicTicks();
     // self-test의 프레임은 확장의 갱신을 부르지 않을 수 있다.
-    for (Update(); platformStats_->IsWorking() || platformStats_->View().columns.Size() != columns;
-         Update()) {
+    for (Update(); platformStats_->IsWorking(diagnosisCount_); Update()) {
+        if (!platformStats_->View().isServed) {
+            Log::Error(LogEditorMaterial,
+                       "The shaders of the Platform Stats tab cannot be compiled in this shell");
+            return false;
+        }
+
         const double elapsed = static_cast<double>(platform::MonotonicTicks() - start) / frequency;
         if (elapsed > PlatformCheckSeconds || !context.drawFrames.Execute()) {
             return false;
@@ -185,12 +189,14 @@ bool MaterialEditorWindow::SelfCheckPlatformStats(const PanelSelfCheckContext& c
         return report("the Platform Stats command opens the tab");
     }
 
-    // 사용자 설정에 저장되는 값이다. 끝에서 되돌린다.
-    const bool wasShown = platformChoice_->IsShown(PlatformCheckQuality);
+    // 사용자가 고른 것을 읽지도 바꾸지도 않는다.
+    platformChoice_->BeginTrial();
     const bool isAdded = platformChoice_->Show(PlatformCheckQuality, true).IsOk();
-    bool isShown =
-        isAdded && ChosenPlatformColumns() != 0 && WaitForPlatformStats(context) &&
-        platformTab_->Grid().Rows() != 0 && platformTab_->CopyButton()->IsEnabled();
+    const usize columns = ChosenPlatformColumns();
+    bool isShown = isAdded && columns != 0 && WaitForPlatformStats(context) &&
+                   platformStats_->View().columns.Size() == columns &&
+                   !platformTab_->Grid().ColumnWidths().IsEmpty() &&
+                   platformTab_->CopyButton()->IsEnabled();
     for (const MaterialPlatformColumn& column : platformStats_->View().columns) {
         isShown = isShown && !column.HasErrors();
     }
@@ -208,8 +214,8 @@ bool MaterialEditorWindow::SelfCheckPlatformStats(const PanelSelfCheckContext& c
         FindMenuRow(category->MenuContent(), PlatformCheckFormatRow) != nullptr &&
         (!context.capture.IsBound() || context.capture.Execute(PlatformCheckMenuCapture));
     settings.Close();
-    const bool isRestored = platformChoice_->Show(PlatformCheckQuality, wasShown).IsOk() &&
-                            commands_->Execute(MaterialEditorPlatformStatsCommand) &&
+    platformChoice_->EndTrial();
+    const bool isRestored = commands_->Execute(MaterialEditorPlatformStatsCommand) &&
                             !docks_->IsOpen(MaterialEditorPlatformStatsTab) &&
                             docks_->ActivateTab(MaterialEditorStatsTab).IsOk() &&
                             context.drawFrames.Execute();
@@ -225,12 +231,24 @@ bool MaterialEditorWindow::SelfCheckPlatformStats(const PanelSelfCheckContext& c
 }
 
 bool MaterialEditorWindow::SelfCheckPlatformErrors(const PanelSelfCheckContext& context) noexcept {
-    const bool isOpened =
-        platformStats_ && docks_->OpenTab(MaterialEditorPlatformStatsTab).IsOk() &&
-        WaitForPlatformStats(context);
+    if (!platformStats_) {
+        Log::Error(LogEditorMaterial,
+                   "Material platform stats self check failed: the tab has no stats");
+        return false;
+    }
+
+    platformChoice_->BeginTrial();
+    const bool isOpened = docks_->OpenTab(MaterialEditorPlatformStatsTab).IsOk() &&
+                          WaitForPlatformStats(context);
+    bool hasErrors = false;
+    for (const MaterialPlatformColumn& column : platformStats_->View().columns) {
+        hasErrors = hasErrors || column.HasErrors();
+    }
+
     const bool isShown =
-        isOpened && platformTab_->NoticeCount() != 0 &&
+        isOpened && hasErrors && platformTab_->NoticeCount() != 0 &&
         (!context.capture.IsBound() || context.capture.Execute(PlatformCheckErrorCapture));
+    platformChoice_->EndTrial();
     const bool isRestored = docks_->CloseTab(MaterialEditorPlatformStatsTab).IsOk() &&
                             docks_->ActivateTab(MaterialEditorStatsTab).IsOk() &&
                             context.drawFrames.Execute();

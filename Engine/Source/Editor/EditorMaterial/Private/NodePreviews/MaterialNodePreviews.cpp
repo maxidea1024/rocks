@@ -5,10 +5,10 @@
 #include "MaterialNodePreviews.h"
 
 #include "../EditorMaterialLog.h"
+#include "../MaterialShaderAllocator.h"
 #include "../MaterialShaderReport.h"
 #include "../Preview/MaterialEditorPreferences.h"
 #include "MaterialNodePicture.h"
-#include "MaterialNodePreviewAllocator.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -628,7 +628,7 @@ Result<void> MaterialNodePreviews::TranslateNode(const MaterialTranslationPrepar
     const bool retriesShaders = state.retriesShaders;
     state.retriesShaders = false;
     // 셰이더 묶음은 다른 스레드가 이 창보다 오래 쥘 수 있다.
-    Allocator& lasting = MaterialNodePreviewAllocator();
+    Allocator& lasting = MaterialShaderAllocator();
     MaterialNodePreview preview(lasting);
     if (auto built = BuildMaterialNodePreview(lasting,
                                               {.names = *args_.packages.Registry().Names(),

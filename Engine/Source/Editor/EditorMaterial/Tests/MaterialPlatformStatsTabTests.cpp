@@ -4,6 +4,7 @@
 
 #include "../../GraphView/Tests/GraphViewTestShaper.h"
 #include "../Private/MaterialSelfCheckMenus.h"
+#include "../Private/PlatformStats/MaterialPlatformScrollArea.h"
 #include "../Private/PlatformStats/MaterialPlatformStatsTab.h"
 #include "../Private/PlatformStats/MaterialPlatformTable.h"
 #include "MaterialPlatformTestBench.h"
@@ -14,6 +15,7 @@
 #include <UiCore/Accessibility/AccessibleArgument.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Scrolling/ScrollBar.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -153,6 +155,22 @@ TEST(MaterialPlatformGrid_FitsTheColumns) {
     REQUIRE(grid.Rows()->SetScrollOffset(40) && frame());
     REQUIRE(grid.Show(table) && frame());
     CHECK(grid.Rows()->GetScrollOffset() == 40);
+
+    // 표가 탭보다 넓어도 세로 막대는 오른쪽 끝에 보이고, 끌면 행이 넘어간다.
+    ui::ScrollBar& bar = *grid.Area().Bar();
+    CHECK(bar.GetVisibility() == ui::Visibility::Visible);
+    const Vec2 at = bar.GetGeometry().layout.Apply({0, 0});
+    CHECK(at.x + bar.GetGeometry().size.x == PlatformTabViewport.x && at.y > 0);
+    CHECK(bar.Offset() == grid.Rows()->GetViewOffsetFraction() && bar.Offset() > 0);
+    REQUIRE(bar.PerformAccessibleAction(ui::AccessibleAction::SetNumber, {.number = 0}));
+    CHECK(grid.Rows()->GetScrollOffset() == 0);
+    REQUIRE(frame());
+    CHECK(bar.Offset() == 0);
+
+    // 다 보이면 막대가 없다.
+    REQUIRE(table.rows.TryRemoveAt(1, table.rows.Size() - 1));
+    REQUIRE(grid.Show(table) && frame() && frame());
+    CHECK(bar.GetVisibility() == ui::Visibility::Collapsed);
     app.SetRoot({});
 }
 

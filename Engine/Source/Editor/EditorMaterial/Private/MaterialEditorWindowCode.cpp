@@ -9,9 +9,11 @@
 #include "MaterialDiagnosis.h"
 #include "MaterialSelfCheckMenus.h"
 #include "MaterialStatsListing.h"
+#include "PlatformStats/MaterialPlatformCode.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/MessageLog/MessageLogListView.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
@@ -19,6 +21,7 @@
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Code/CodeEditor.h>
+#include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiFramework/Menus/MenuRow.h>
@@ -34,6 +37,9 @@ constexpr TextLiteral MaterialEditorHlslCodeText = Loc("MaterialEditor.Tab.HlslC
 constexpr StringView CodeCheckCapture = "MaterialHlslCode.ppm";
 constexpr StringView CodeCheckMenuCapture = "MaterialStatsRowMenu.ppm";
 constexpr StringView CodeCheckErrorCapture = "MaterialHlslCodeError.ppm";
+constexpr StringView CodeCheckPlatformCapture = "MaterialHlslCodePlatform.ppm";
+constexpr StringView CodeCheckPlatformRow = "Vulkan SM5";
+constexpr StringView CodeCheckQualityRow = "Low Quality";
 constexpr StringView CodeCheckMenuRow = "Show in HLSL Code";
 
 } // namespace
@@ -44,8 +50,27 @@ Result<void> MaterialEditorWindow::BuildCode(const MaterialEditorWindowArgs& arg
         return Result<void>::Failure(tab.Error());
     }
 
+    // 진단이 없으면 그래프를 언제 읽을지도 알 수 없어 콤보를 두지 않는다.
+    if (diagnosis_ && args.platforms) {
+        EditorAssetSession& assets = *args.editor->details.assets;
+        auto code = UniquePtr<MaterialPlatformCode>::TryMake(
+            allocator_, allocator_,
+            MaterialPlatformSources{.packages = assets.Packages(),
+                                    .index = assets.Service().Index(),
+                                    .catalog = *args.catalog,
+                                    .material = material_,
+                                    .platforms = args.platforms,
+                                    .titles = titles_.Get()});
+        if (!code) {
+            return Result<void>::Failure(code.Error());
+        }
+
+        platformCode_ = Move(code.Value());
+    }
+
     if (auto started =
             tab.Value()->Start({.diagnosis = diagnosis_.Get(),
+                                .platformCode = platformCode_.Get(),
                                 .shaper = args.editor->details.shaper,
                                 .platform = {.readClipboardText = &platform::ReadClipboardText,
                                              .writeClipboardText = &platform::WriteClipboardText}});
@@ -77,10 +102,30 @@ void MaterialEditorWindow::ReleaseCode() noexcept {
     if (code_) {
         code_->Stop();
     }
+
+    platformCode_.Reset();
 }
 
 bool MaterialEditorWindow::IsShowingCode() const noexcept {
     return code_ && docks_ && docks_->IsActive(MaterialEditorHlslCodeTab);
+}
+
+void MaterialEditorWindow::UpdateCode() noexcept {
+    const bool isShown = IsShowingCode();
+    if (platformCode_) {
+        platformCode_->Update(diagnosisCount_, CanReadGraph(), isShown);
+    }
+
+    if (code_) {
+        code_->Update(isShown);
+    }
+}
+
+bool MaterialEditorWindow::CodeNeedsFrames() const noexcept {
+    const bool isShown = IsShowingCode();
+    return (platformCode_ &&
+            platformCode_->NeedsFrames(diagnosisCount_, CanReadGraph(), isShown)) ||
+           (code_ && code_->NeedsFrames(isShown));
 }
 
 bool MaterialEditorWindow::SelfCheckCode(const PanelSelfCheckContext& context) noexcept {
@@ -92,6 +137,7 @@ bool MaterialEditorWindow::SelfCheckCode(const PanelSelfCheckContext& context) n
                          code_->Editor()->View().Document().LineCount() > 1 &&
                          context.drawFrames.Execute() &&
                          (!context.capture.IsBound() || context.capture.Execute(CodeCheckCapture));
+    const bool isPlatformShown = isShown && SelfCheckPlatformCode(context);
     const bool isRestored = docks_->CloseTab(MaterialEditorHlslCodeTab).IsOk() &&
                             docks_->ActivateTab(MaterialEditorStatsTab).IsOk() &&
                             context.drawFrames.Execute();
@@ -99,6 +145,40 @@ bool MaterialEditorWindow::SelfCheckCode(const PanelSelfCheckContext& context) n
         Log::Error(LogEditorMaterial,
                    "Material code self check failed: the HLSL Code tab starts closed and shows the "
                    "shader code");
+        return false;
+    }
+
+    return isPlatformShown;
+}
+
+bool MaterialEditorWindow::SelfCheckPlatformCode(const PanelSelfCheckContext& context) noexcept {
+    ui::ActionButton* combo = code_->PlatformButton();
+    ui::MenuRow* platform = combo != nullptr && combo->Open() && context.drawFrames.Execute()
+                                ? FindMenuRow(combo->MenuContent(), CodeCheckPlatformRow)
+                                : nullptr;
+    ui::MenuRow* quality =
+        platform != nullptr && platform->Open() && context.drawFrames.Execute()
+            ? FindMenuRow(platform->MenuContent(), CodeCheckQualityRow)
+            : nullptr;
+    const bool isCaptured = quality != nullptr && (!context.capture.IsBound() ||
+                                                   context.capture.Execute(CodeCheckPlatformCapture));
+    if (quality != nullptr) {
+        quality->Invoke();
+    }
+
+    if (combo != nullptr) {
+        combo->Close();
+    }
+
+    Update();
+    const bool isShown = isCaptured && platformCode_->Platform() != nullptr &&
+                         !platformCode_->IsPending() && !code_->IsShowingNotice() &&
+                         context.drawFrames.Execute();
+    code_->Choose(nullptr, material::MaterialQualityLevel::High);
+    Update();
+    if (!isShown || code_->IsShowingNotice() || !context.drawFrames.Execute()) {
+        Log::Error(LogEditorMaterial, "Material code self check failed: a chosen platform and "
+                                      "quality shows its shader code");
         return false;
     }
 

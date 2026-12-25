@@ -22,11 +22,12 @@ class VerticalStack;
 
 namespace rocks::editor {
 
+class MaterialPlatformScrollArea;
 struct MaterialPlatformCell;
 struct MaterialPlatformTable;
 
 // Platform Stats의 표를 보인다(Docs/Design/MaterialEditor 14.6절 MED93). 머리는 세로로 넘겨도
-// 남는다. 긴 글은 열의 폭에서 줄을 바꾼다.
+// 남고 세로 막대는 표를 가로로 넘겨도 오른쪽에 보인다. 긴 글은 열의 폭에서 줄을 바꾼다.
 //
 // 사용 예:
 //   (void)grid.Initialize(shaper);
@@ -62,6 +63,10 @@ public:
         return rowScroll_.Get();
     }
 
+    const MaterialPlatformScrollArea& Area() const noexcept {
+        return *area_;
+    }
+
 private:
     using Labels = Array<SharedPtr<ui::TextLabel>>;
 
@@ -77,11 +82,13 @@ private:
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
-    SharedPtr<ui::ScrollView> scroll_;
-    SharedPtr<ui::VerticalStack> body_;
-    SharedPtr<ui::Element> header_;
+    // 표의 틀이다. 다시 채울 때는 header_와 rows_만 바꾸어, 넘긴 자리와 끄는 중인 막대가 남는다.
+    SharedPtr<MaterialPlatformScrollArea> area_;
+    SharedPtr<ui::VerticalStack> headerPlace_;
     SharedPtr<ui::ScrollView> rowScroll_;
-    SharedPtr<ui::VerticalStack> rows_;
+    SharedPtr<ui::VerticalStack> rowPlace_;
+    SharedPtr<ui::Element> header_;
+    SharedPtr<ui::Element> rows_;
     Array<float> widths_;
     // 열의 수만큼 머리가 먼저이고 그 뒤에 행이 이어진다.
     Labels labels_;

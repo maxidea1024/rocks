@@ -70,7 +70,8 @@ Result<void> MakePlatformBundle(Allocator& allocator,
     bundle.traits = traits.View();
     bundle.vertexInputTypes = inputs.vertexInputTypes;
     bundle.asset = inputs.prepared.RootId();
-    auto shared = shader::MakeDevelopmentMaterialBundle(allocator, bundle);
+    Allocator& lasting = inputs.bundleAllocator != nullptr ? *inputs.bundleAllocator : allocator;
+    auto shared = shader::MakeDevelopmentMaterialBundle(lasting, bundle);
     if (!shared) {
         return Result<void>::Failure(shared.Error());
     }

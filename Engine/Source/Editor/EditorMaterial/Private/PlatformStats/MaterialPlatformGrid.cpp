@@ -4,6 +4,7 @@
 
 #include "MaterialPlatformGrid.h"
 
+#include "MaterialPlatformScrollArea.h"
 #include "MaterialPlatformTable.h"
 
 #include <Core/Math/MathUtility.h>
@@ -51,31 +52,50 @@ MaterialPlatformGrid::MaterialPlatformGrid(Allocator& allocator) noexcept
 MaterialPlatformGrid::~MaterialPlatformGrid() noexcept = default;
 
 Result<void> MaterialPlatformGrid::Initialize(const SharedPtr<ui::TextShaper>& shaper) noexcept {
-    if (scroll_ || !shaper) {
+    if (area_ || !shaper) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto scroll = SharedPtr<ui::ScrollView>::TryMake(allocator_, allocator_,
-                                                     ui::StackDirection::Horizontal);
+    auto area = SharedPtr<MaterialPlatformScrollArea>::TryMake(allocator_, allocator_);
     auto body = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
-    if (!scroll || !body) {
-        return Result<void>::Failure(!scroll ? scroll.Error() : body.Error());
+    auto header = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
+    auto scroll = SharedPtr<ui::ScrollView>::TryMake(allocator_, allocator_);
+    auto rows = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
+    if (!area || !body || !header || !scroll || !rows) {
+        return Result<void>::Failure(!area     ? area.Error()
+                                     : !body   ? body.Error()
+                                     : !header ? header.Error()
+                                     : !scroll ? scroll.Error()
+                                               : rows.Error());
     }
 
-    if (auto added = scroll.Value()->TryAddChild(body.Value()); !added) {
-        return added;
+    Result<void> built = scroll.Value()->TryAddChild(rows.Value());
+    if (built) {
+        built = body.Value()->TryAddSlot(header.Value(), {});
     }
 
-    // 세로 휠은 안쪽의 행 목록이 받는다.
-    scroll.Value()->SetWheelPolicy(ui::ConsumeMouseWheel::Never);
+    if (built) {
+        built = body.Value()->TryAddSlot(scroll.Value(), ui::Fill(1));
+    }
+
+    if (built) {
+        built = area.Value()->Initialize(body.Value(), scroll.Value());
+    }
+
+    if (!built) {
+        return built;
+    }
+
     shaper_ = shaper;
-    scroll_ = Move(scroll.Value());
-    body_ = Move(body.Value());
+    area_ = Move(area.Value());
+    headerPlace_ = Move(header.Value());
+    rowScroll_ = Move(scroll.Value());
+    rowPlace_ = Move(rows.Value());
     return Result<void>::Success();
 }
 
 SharedPtr<ui::Element> MaterialPlatformGrid::Content() const noexcept {
-    return scroll_;
+    return area_;
 }
 
 ui::TextLabel* MaterialPlatformGrid::HeaderLabel(usize column) const noexcept {
@@ -216,7 +236,7 @@ MaterialPlatformGrid::MakeRow(Span<const MaterialPlatformCell> cells,
 }
 
 Result<void> MaterialPlatformGrid::Show(const MaterialPlatformTable& table) noexcept {
-    if (!scroll_) {
+    if (!area_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -244,14 +264,12 @@ Result<void> MaterialPlatformGrid::Show(const MaterialPlatformTable& table) noex
     }
 
     auto header = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-    auto scroll = SharedPtr<ui::ScrollView>::TryMake(allocator_, allocator_);
     auto rows = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     auto names = MakeRow(table.header.View(), labels.View().Left(columns), widths.View(), true);
-    if (!header || !scroll || !rows || !names) {
-        return Result<void>::Failure(!header   ? header.Error()
-                                     : !scroll ? scroll.Error()
-                                     : !rows   ? rows.Error()
-                                               : names.Error());
+    if (!header || !rows || !names) {
+        return Result<void>::Failure(!header ? header.Error()
+                                     : !rows ? rows.Error()
+                                             : names.Error());
     }
 
     made = header.Value()->SetStyleBrush(ui::DefaultHeaderRowStyle().background);
@@ -285,39 +303,26 @@ Result<void> MaterialPlatformGrid::Show(const MaterialPlatformTable& table) noex
     }
 
     if (made) {
-        made = scroll.Value()->TryAddChild(rows.Value());
-    }
-
-    if (!made) {
-        return made;
-    }
-
-    // 다시 채워도 보던 자리에 머문다. 줄어든 내용은 배치할 때 맞춘다.
-    const float offset = rowScroll_ ? rowScroll_->GetScrollOffset() : 0.0f;
-    made = scroll.Value()->SetScrollOffset(offset);
-    const SharedPtr<ui::Element> before[] = {header_, rowScroll_};
-    if (made) {
-        made = body_->TryAddSlot(header.Value(), {});
+        made = headerPlace_->TryAddSlot(header.Value(), {});
     }
 
     if (made) {
-        made = body_->TryAddSlot(scroll.Value(), ui::Fill(1));
+        made = rowPlace_->TryAddSlot(rows.Value(), {});
     }
 
     if (!made) {
-        (void)body_->RemoveChild(*header.Value());
-        (void)body_->RemoveChild(*scroll.Value());
+        (void)headerPlace_->RemoveChild(*header.Value());
+        (void)rowPlace_->RemoveChild(*rows.Value());
         return made;
     }
 
-    for (const SharedPtr<ui::Element>& old : before) {
-        if (old) {
-            (void)body_->RemoveChild(*old);
-        }
+    // 배치하기 전에 앞의 것을 빼므로 보던 자리가 흔들리지 않는다.
+    if (header_) {
+        (void)headerPlace_->RemoveChild(*header_);
+        (void)rowPlace_->RemoveChild(*rows_);
     }
 
-    header_ = header.Value();
-    rowScroll_ = Move(scroll.Value());
+    header_ = Move(header.Value());
     rows_ = Move(rows.Value());
     widths_ = Move(widths);
     labels_ = Move(labels);

@@ -10,6 +10,7 @@
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
 #include <EditorMaterial/MaterialEditorSettings.generated.h>
 #include <EditorMaterial/MaterialFavoriteSettings.generated.h>
 #include <EditorMaterial/MaterialPlatformStatsSettings.generated.h>

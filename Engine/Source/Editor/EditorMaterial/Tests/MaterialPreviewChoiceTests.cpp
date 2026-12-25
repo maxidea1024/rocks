@@ -1,3 +1,5 @@
+#include <Base/Compiler.h>
+
 #include "../../../../../Core/Source/Runtime/Config/Tests/ConfigTestSupport.h"
 #include "../Private/MaterialNodeFavorites.h"
 #include "../Private/PlatformStats/MaterialPlatformChoice.h"
@@ -259,6 +261,7 @@ TEST(MaterialNodeFavorites_Save) {
     CHECK(favorites.Types().IsEmpty());
 }
 
+#if ROCKS_WITH_EDITOR_DATA
 // Platform Stats에서 고른 형식은 처음 값과 다른 것만 남고, 품질은 값마다 남는다. 떼면 마지막 값이다.
 TEST(MaterialPlatformChoice_Save) {
     SystemAllocator allocator;
@@ -304,6 +307,13 @@ TEST(MaterialPlatformChoice_Save) {
         REQUIRE(next.Attach(fixture.Context(), platform::PhysicalFileSystem()));
         CHECK(!next.IsShown(drawn) && next.IsShown(other));
         next.Detach();
+
+        // 시험 삼아 고르는 동안은 파일에 쓰지 않는다.
+        choice.BeginTrial();
+        REQUIRE(choice.Show(material::MaterialQualityLevel::Low, true));
+        CHECK(tree.Read(allocator, ChoiceUserFile, &exists).View() == saved.View());
+        choice.EndTrial();
+        CHECK(!choice.IsShown(material::MaterialQualityLevel::Low) && !choice.IsShown(drawn));
         choice.Detach();
     }
 
@@ -311,5 +321,6 @@ TEST(MaterialPlatformChoice_Save) {
     CHECK(choice.IsShown(material::MaterialQualityLevel::Epic) &&
           choice.IsShown(material::MaterialQualityLevel::High));
 }
+#endif // ROCKS_WITH_EDITOR_DATA
 
 } // namespace material_preview_choice_tests_file

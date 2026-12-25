@@ -31,6 +31,7 @@
 #include "Overview/MaterialOverviewTab.h"
 #include "Parameters/MaterialParameterGroups.h"
 #include "Parameters/MaterialParametersTab.h"
+#include "PlatformStats/MaterialPlatformCode.h"
 #include "PlatformStats/MaterialPlatformStats.h"
 #include "PlatformStats/MaterialPlatformStatsTab.h"
 #include "Preview/MaterialPreview.h"

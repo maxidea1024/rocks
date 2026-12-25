@@ -86,6 +86,7 @@ class MaterialParameterGroups;
 class MaterialParametersTab;
 class MaterialPinPresenter;
 class MaterialPlatformChoice;
+class MaterialPlatformCode;
 class MaterialPlatformStats;
 class MaterialPlatformStatsTab;
 class MaterialPreview;
@@ -437,6 +438,8 @@ private:
                               ui::DockManager& area) noexcept;
     void ReleaseCode() noexcept;
     bool IsShowingCode() const noexcept;
+    void UpdateCode() noexcept;
+    bool CodeNeedsFrames() const noexcept;
     // Platform Stats 탭과 그 결과를 짓는다(MaterialEditorWindowPlatformStats.cpp). 진단 뒤에
     // 짓는다.
     Result<void> BuildPlatformStats(const MaterialEditorWindowArgs& args) noexcept;
@@ -506,6 +509,9 @@ private:
                                const GraphPinRef& input) noexcept;
     // HLSL Code self-check다(MaterialEditor 14.4절): 탭을 열면 번역한 코드가 보인다. 끝나면 닫는다.
     bool SelfCheckCode(const PanelSelfCheckContext& context) noexcept;
+    // 열린 HLSL Code 탭의 콤보로 다른 형식과 품질을 고르면 그 코드가 보이는지 본다. 끝나면
+    // 되돌린다(MaterialEditor 14.6a절).
+    bool SelfCheckPlatformCode(const PanelSelfCheckContext& context) noexcept;
     // 셰이더 오류가 있을 때 Stats 행의 메뉴가 코드의 그 줄로 가는지 본다. 끝나면 닫는다.
     bool SelfCheckCodeError(const PanelSelfCheckContext& context) noexcept;
     // Platform Stats self-check다(MaterialEditor 14.6절): 명령으로 열면 고른 열이 모두 채워지고,
@@ -617,6 +623,8 @@ private:
     SharedPtr<MessageLogListView> statsView_;
     // HLSL Code 탭이다(diagnosis_를 빌린다 — Release가 진단을 놓기 전에 멈춘다).
     SharedPtr<MaterialCodeTab> code_;
+    // 탭에서 고른 형식의 코드다(code_가 빌린다 — ReleaseCode가 탭을 먼저 멈춘다).
+    UniquePtr<MaterialPlatformCode> platformCode_;
     // Platform Stats의 결과와 탭이다. 탭이 결과를 빌린다(ReleasePlatformStats가 먼저 멈춘다).
     UniquePtr<MaterialPlatformStats> platformStats_;
     SharedPtr<MaterialPlatformStatsTab> platformTab_;

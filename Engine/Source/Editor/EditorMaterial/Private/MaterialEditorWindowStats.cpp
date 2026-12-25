@@ -167,10 +167,7 @@ void MaterialEditorWindow::Update() noexcept {
 
     DropMissingDetailsNode();
     UpdateDiagnosis();
-    if (code_) {
-        code_->Update(IsShowingCode());
-    }
-
+    UpdateCode();
     UpdatePlatformStats();
 }
 
@@ -187,10 +184,12 @@ void MaterialEditorWindow::UpdateDiagnosis() noexcept {
 }
 
 void MaterialEditorWindow::RefreshDiagnosis() noexcept {
-    if (IsDiagnosisStale() || diagnosis_->HasViewChange()) {
+    const bool isStale = IsDiagnosisStale();
+    if (isStale || diagnosis_->HasViewChange()) {
         // 실패해도 같은 문서를 프레임마다 다시 하지 않는다.
         diagnosedRevision_ = document_->Revision();
-        ++diagnosisCount_;
+        // 볼 노드만 바뀌면 형식마다의 번역은 그대로다.
+        diagnosisCount_ += isStale || diagnosisCount_ == 0 ? 1 : 0;
         ShowDiagnosis(diagnosis_->Update());
     } else if (HasNewDiagnosisText()) {
         ShowDiagnosis(diagnosis_->UpdateShaderErrors());
@@ -234,8 +233,7 @@ bool MaterialEditorWindow::NeedsFrames() const noexcept {
             overview_->NeedsFrames(CanReadGraph(), IsShowingOverview())) ||
            (reroutes_ && !released_ &&
             reroutes_->NeedsFrames(CanReadGraph(), IsShowingReroutes())) ||
-           (code_ && !released_ && code_->NeedsFrames(IsShowingCode())) ||
-           (!released_ && PlatformStatsNeedFrames());
+           (!released_ && (CodeNeedsFrames() || PlatformStatsNeedFrames()));
 }
 
 void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& changed) noexcept {

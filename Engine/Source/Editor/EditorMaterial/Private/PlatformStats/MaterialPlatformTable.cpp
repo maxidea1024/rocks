@@ -90,8 +90,8 @@ constexpr TextLiteral PlatformInterpolatorsToolTip =
         "Values the vertex shader sends to the pixel shader");
 constexpr TextLiteral PlatformInterpolatorsDetail =
     Loc("MaterialEditor.PlatformStats.InterpolatorsDetail",
-        "User interpolators: {Used, number}/{Limit, number} scalars ({Vectors, number} "
-        "vectors)\nTexture coordinates: {Coordinates, number}\nCustom: {Custom, number}");
+        "User interpolators: {Used, number}/{Limit, number} scalars ({Vectors, plural, "
+        "one {# vector} other {# vectors}})\nTexture coordinates: {Coordinates, number}\nCustom: {Custom, number}");
 constexpr TextLiteral PlatformRatioText = Loc("MaterialEditor.PlatformStats.UsedOfLimit",
                                               "{Used, number}/{Limit, number}");
 constexpr TextLiteral PlatformShaderCountText =

@@ -41,7 +41,7 @@ struct MaterialPlatform;
 class MaterialPlatformChoice final {
 public:
     explicit MaterialPlatformChoice(Allocator& allocator) noexcept
-        : allocator_(allocator), own_(allocator) {
+        : allocator_(allocator), own_(allocator), trial_(allocator) {
     }
 
     MaterialPlatformChoice(const MaterialPlatformChoice&) = delete;
@@ -68,9 +68,27 @@ public:
     // 문맥을 뗀다. 마지막 값은 자기 값으로 남는다(할당에 실패하면 처음 값이고 Warning이다).
     void Detach() noexcept;
 
+    // 처음 값으로 바꾸고, EndTrial까지 고른 것을 저장하지 않는다(self-test). EndTrial은 앞의 값으로
+    // 돌아간다.
+    void BeginTrial() noexcept;
+    void EndTrial() noexcept;
+
 private:
     const MaterialPlatformStatsSettings& Values() const noexcept {
+        if (isTrial_) {
+            return trial_;
+        }
+
         return attached_ != nullptr ? *attached_ : own_;
+    }
+
+    // 저장하지 않는 동안 바꿀 값이다.
+    MaterialPlatformStatsSettings& Unsaved() noexcept {
+        return isTrial_ ? trial_ : own_;
+    }
+
+    bool IsSaved() const noexcept {
+        return writer_.IsAttached() && !isTrial_;
     }
 
     Allocator& allocator_;
@@ -78,6 +96,8 @@ private:
     MaterialPlatformStatsSettings own_;
     UserSettingsWriter writer_{LogEditorMaterial, "material platform stats"};
     const MaterialPlatformStatsSettings* attached_ = nullptr;
+    MaterialPlatformStatsSettings trial_;
+    bool isTrial_ = false;
     uint64 revision_ = 1;
 };
 

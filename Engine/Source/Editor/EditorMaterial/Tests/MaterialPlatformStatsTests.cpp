@@ -90,6 +90,30 @@ TEST(MaterialPlatformChoice_TogglesFormatsAndQualities) {
     CHECK(choice.Show(MaterialQualityLevel::None, true).Error() == ErrorCode::InvalidArgument);
 }
 
+// 시험 삼아 고른 것은 처음 값에서 시작하고, 끝나면 앞의 값으로 돌아간다.
+TEST(MaterialPlatformChoice_TrialKeepsTheChoice) {
+    SystemAllocator allocator;
+    const SharedPtr<const MaterialPlatforms> platforms = MakeTestPlatforms(allocator);
+    REQUIRE(platforms);
+    MaterialPlatformChoice choice(allocator);
+    const MaterialPlatform& drawn = *FindTestPlatform(*platforms, PlatformD3D12);
+    REQUIRE(choice.Show(drawn, false) && choice.Show(MaterialQualityLevel::High, false));
+    const uint64 before = choice.Revision();
+    choice.BeginTrial();
+    CHECK(choice.Revision() > before);
+    CHECK(choice.IsShown(drawn) && choice.IsShown(MaterialQualityLevel::High));
+    REQUIRE(choice.Show(MaterialQualityLevel::Low, true) &&
+            choice.Show(*FindTestPlatform(*platforms, PlatformVulkan), true));
+    CHECK(choice.IsShown(MaterialQualityLevel::Low));
+    choice.EndTrial();
+    CHECK(!choice.IsShown(drawn) && !choice.IsShown(MaterialQualityLevel::High));
+    CHECK(!choice.IsShown(MaterialQualityLevel::Low) &&
+          !choice.IsShown(*FindTestPlatform(*platforms, PlatformVulkan)));
+    const uint64 ended = choice.Revision();
+    choice.EndTrial();
+    CHECK(choice.Revision() == ended);
+}
+
 // 영역마다의 행이고, 정점 입력은 쓰는 것만 더한다. 행의 모든 타입은 등록부에 있다.
 TEST(MaterialPlatformShaders_FollowTheDomain) {
     SystemAllocator allocator;
@@ -184,7 +208,7 @@ TEST(MaterialPlatformStats_TranslatesAColumnEachFrame) {
     }
 
     REQUIRE(bench.Settle());
-    CHECK(bench.stats->TranslationCount() == 2 && bench.stats->IsWorking());
+    CHECK(bench.stats->TranslationCount() == 2 && bench.IsWorking());
 }
 
 // 답이 오면 열에 붙는다. 가려지면 요청을 거두고 다시 보이면 올린다.
@@ -194,7 +218,7 @@ TEST(MaterialPlatformStats_ReadsTheAnswers) {
     const uint64 waiting = bench.stats->Revision();
     REQUIRE(bench.AnswerAll(70) == 2);
     REQUIRE(bench.Settle());
-    CHECK(bench.stats->Revision() > waiting && !bench.stats->IsWorking());
+    CHECK(bench.stats->Revision() > waiting && !bench.IsWorking());
     for (const MaterialPlatformColumn& column : bench.Columns()) {
         REQUIRE(column.answer);
         CHECK(column.answer->report.slots[0].statistics.instructions == 70);
@@ -225,7 +249,7 @@ TEST(MaterialPlatformStats_RestartsAtIntervals) {
     ++bench.now;
     REQUIRE(bench.Settle());
     CHECK(bench.stats->TranslationCount() == 4);
-    CHECK(!bench.table.Next() && !bench.stats->IsWorking());
+    CHECK(!bench.table.Next() && !bench.IsWorking());
 
     REQUIRE(bench.choice.Show(bench.Platform(PlatformGles), false));
     REQUIRE(bench.choice.Show(MaterialQualityLevel::Low, true));
@@ -243,6 +267,32 @@ TEST(MaterialPlatformStats_RestartsAtIntervals) {
     CHECK(!bench.stats->View().hasPlatform && bench.stats->View().hasQuality);
 }
 
+// 번역하는 중에 그래프가 바뀌면 처음부터 다시 한다. 편집이 끊이지 않아도 한도 뒤에는 끝나고, 남은
+// 변경은 다음 간격에 읽는다.
+TEST(MaterialPlatformStats_RestartsWhenTheGraphChanges) {
+    PlatformStatsBench bench;
+    REQUIRE(bench.ok);
+    bench.Update();
+    CHECK(bench.stats->TranslationCount() == 1);
+    for (uint32 restart = 0; restart < MaterialPlatformStats::MaximumRestarts; ++restart) {
+        ++bench.revision;
+        bench.Update();
+        CHECK(bench.Columns().IsEmpty());
+    }
+
+    CHECK(bench.stats->TranslationCount() == 1 + MaterialPlatformStats::MaximumRestarts);
+    ++bench.revision;
+    bench.Update();
+    CHECK(bench.stats->TranslationCount() == 2 + MaterialPlatformStats::MaximumRestarts);
+    REQUIRE(bench.Columns().Size() == 2);
+    REQUIRE(bench.AnswerAll(70) == 2 && bench.Settle());
+    CHECK(bench.IsWorking());
+
+    bench.now += MaterialPlatformStats::RestartIntervalNanoseconds;
+    REQUIRE(bench.Settle());
+    CHECK(!bench.IsWorking());
+}
+
 // 번역 오류는 노드 이름과 함께 열에 남고 셰이더를 묻지 않는다. 셰이더 오류는 답에서 읽는다.
 TEST(MaterialPlatformStats_KeepsTheErrors) {
     PlatformStatsBench bench;
@@ -253,7 +303,7 @@ TEST(MaterialPlatformStats_KeepsTheErrors) {
                            diagnosed.nodes.Intern(EmissivePin)));
     REQUIRE(bench.Settle());
     REQUIRE(bench.Columns().Size() == 2);
-    CHECK(!bench.table.Next() && !bench.stats->IsWorking());
+    CHECK(!bench.table.Next() && !bench.IsWorking());
     for (const MaterialPlatformColumn& column : bench.Columns()) {
         CHECK(column.IsBroken() && !column.request);
         REQUIRE(!column.errors.IsEmpty());

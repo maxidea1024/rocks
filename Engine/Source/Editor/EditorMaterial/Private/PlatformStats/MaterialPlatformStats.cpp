@@ -5,27 +5,17 @@
 #include "MaterialPlatformStats.h"
 
 #include "../EditorMaterialLog.h"
-#include "../MaterialDiagnosticPlace.h"
+#include "../MaterialShaderAllocator.h"
 #include "../MaterialShaderReport.h"
 #include "MaterialPlatformChoice.h"
 
-#include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
-#include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
-#include <MaterialCook/MaterialCookCatalog.h>
-#include <MaterialCook/MaterialCookGatherContext.h>
-#include <MaterialCook/MaterialOutputNode.h>
-#include <MaterialCook/MaterialTranslationPrepared.h>
-#include <MaterialCook/MaterialUsageDerivation.h>
-#include <NodeGraph/GraphNodeTitle.h>
-#include <NodeGraph/GraphReadView.h>
 #include <Object/ObjectRegistry.h>
-#include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCompiler/DevelopmentShaderStatistics.h>
 #include <ShaderCompiler/ShaderDiagnostics.h>
 
@@ -40,20 +30,6 @@ Result<void> PushPlatformError(StringView text, Array<String>& out) noexcept {
     }
 
     return out.TryPushBack(Move(copy));
-}
-
-// 셰이더를 만들 정점 입력이다. StaticMesh는 늘 있다(미리보기와 레벨의 기본 메시).
-Result<void> CollectPlatformVertexInputs(NamePool& names, const AssetIndex& index,
-                                         const MaterialTranslationPrepared& prepared,
-                                         Array<shader::VertexInputTypeId>& out) noexcept {
-    Result<void> collected =
-        CollectMaterialVertexInputs(names, *prepared.Root(), &index, prepared.RootId(), out);
-    if (collected) {
-        collected = AddImpliedVertexInputs(out);
-    }
-
-    return collected ? AddVertexInputOnce(out, render::StaticMeshVertexInputName.hash)
-                     : Move(collected);
 }
 
 } // namespace
@@ -89,8 +65,9 @@ MaterialPlatformStatsView MaterialPlatformStats::View() const noexcept {
             .isServed = isServed_};
 }
 
-bool MaterialPlatformStats::IsWorking() const noexcept {
-    if (next_ || startedMaterial_ == 0) {
+bool MaterialPlatformStats::IsWorking(uint64 materialRevision) const noexcept {
+    if (next_ || startedMaterial_ == 0 || startedMaterial_ != materialRevision ||
+        startedChoice_ != sources_.choice.Revision()) {
         return true;
     }
 
@@ -113,9 +90,11 @@ bool MaterialPlatformStats::WantsBatch(uint64 materialRevision, uint64 now) cons
         return true;
     }
 
-    // 하던 것은 끝낸다. 편집마다 버리면 열이 많을 때 끝나지 않는다.
-    return !next_ && materialRevision != startedMaterial_ &&
-           now - startedAt_ >= RestartIntervalNanoseconds;
+    if (materialRevision == startedMaterial_) {
+        return false;
+    }
+
+    return next_ ? restarts_ < MaximumRestarts : now - startedAt_ >= RestartIntervalNanoseconds;
 }
 
 bool MaterialPlatformStats::NeedsFrames(uint64 materialRevision, bool canRead, bool isShown,
@@ -145,6 +124,7 @@ void MaterialPlatformStats::Update(uint64 materialRevision, bool canRead, bool i
     }
 
     if (canRead && WantsBatch(materialRevision, now)) {
+        restarts_ = next_ ? restarts_ + 1 : 0;
         // 실패해도 다음 변경까지 되풀이하지 않는다.
         startedMaterial_ = materialRevision;
         startedChoice_ = sources_.choice.Revision();
@@ -189,7 +169,7 @@ Result<void> MaterialPlatformStats::BeginBatch() noexcept {
         batch.hasQuality = batch.hasQuality || sources_.choice.IsShown(quality);
     }
 
-    for (const MaterialPlatform& platform : sources_.platforms->items) {
+    for (const MaterialPlatform& platform : sources_.translation.platforms->items) {
         if (!sources_.choice.IsShown(platform)) {
             continue;
         }
@@ -214,83 +194,27 @@ Result<void> MaterialPlatformStats::BeginBatch() noexcept {
 
 Result<void> MaterialPlatformStats::TranslateColumn(MaterialPlatformColumn& column) noexcept {
     ++translations_;
-    const auto fail = [&column](ErrorCode error) noexcept {
-        Log::Warning(LogEditorMaterial,
-                     "The material could not be translated for its platform stats ({Error})",
-                     ErrorCodeName(error));
-        StringBuilder<> text(column.errors.GetAllocator());
-        Result<void> written =
-            text.TryAppendFormat("The material could not be translated ({})", ErrorCodeName(error));
-        return written ? PushPlatformError(text.View(), column.errors) : Move(written);
-    };
-    ObjectRegistry& registry = sources_.packages.Registry();
-    NamePool* names = registry.Names();
-    if (names == nullptr) {
-        return fail(ErrorCode::NotReady);
-    }
-
-    // 연 의존 패키지는 열어 둔다(MaterialDiagnosis와 같다).
-    uint64 opens = 0;
-    EditorDependencyOpener opener(sources_.packages, opens);
-    const MaterialCookGatherContext gather{
-        .registry = &registry, .access = sources_.packages.Access(), .opener = &opener};
-    MaterialTranslationPrepared prepared(allocator_);
-    if (auto ready = prepared.Prepare(gather, sources_.catalog, sources_.material); !ready) {
-        return fail(ready.Error());
-    }
-
-    const nodegraph::GraphDocument& document = prepared.Root()->graph;
-    if (!HasMaterialOutput(document, *names)) {
-        return PushPlatformError(MissingMaterialOutputMessage, column.errors);
-    }
-
-    Array<shader::VertexInputTypeId> inputs(allocator_);
-    if (auto collected = CollectPlatformVertexInputs(*names, sources_.index, prepared, inputs);
-        !collected) {
-        return fail(collected.Error());
-    }
-
-    if (next_->shaders.IsEmpty()) {
-        if (auto listed =
-                CollectMaterialPlatformShaders(prepared.Traits(), inputs.View(), next_->shaders);
-            !listed) {
-            return listed;
-        }
-    }
-
-    const MaterialPlatform& platform = *column.platform;
-    if (auto built = BuildMaterialPlatformStatistics(
-            allocator_,
-            {.names = *names,
-             .catalog = sources_.catalog,
-             .prepared = prepared,
-             .formatId = platform.facts.FormatId(),
-             .target = sources_.platforms->TargetOf(platform, column.quality),
-             .vertexInputTypes = inputs.View()},
-            column.statistics);
-        !built) {
-        return fail(built.Error());
-    }
-
-    for (const nodegraph::GraphDiagnostic& error : column.statistics.errors.items) {
-        if (auto added =
-                AddError(document, column, error.node, error.message.View(), column.errors);
-            !added) {
-            return added;
-        }
+    if (auto translated = TranslateMaterialPlatform(allocator_, sources_.translation,
+                                                    *column.platform, column.quality,
+                                                    column.statistics, column.errors,
+                                                    &next_->shaders);
+        !translated) {
+        return translated;
     }
 
     return column.IsBroken() ? Result<void>::Success() : MakeRequest(column);
 }
 
 Result<void> MaterialPlatformStats::MakeRequest(MaterialPlatformColumn& column) const noexcept {
-    auto request = SharedPtr<shader::ShaderStatisticsRequest>::TryMake(allocator_, allocator_);
+    // 답도 이 allocator로 만든다. 공급자의 스레드가 창과 모듈보다 오래 쥘 수 있다.
+    Allocator& lasting = MaterialShaderAllocator();
+    auto request = SharedPtr<shader::ShaderStatisticsRequest>::TryMake(lasting, lasting);
     if (!request) {
         return Result<void>::Failure(request.Error());
     }
 
     request.Value()->bundle = column.statistics.bundle;
-    request.Value()->renderPaths = sources_.platforms->renderPaths;
+    request.Value()->renderPaths = sources_.translation.platforms->renderPaths;
     for (const MaterialPlatformShader& item : next_->shaders) {
         if (auto added = request.Value()->slots.TryPushBack(item.slot); !added) {
             return added;
@@ -299,33 +223,6 @@ Result<void> MaterialPlatformStats::MakeRequest(MaterialPlatformColumn& column) 
 
     column.request = SharedPtr<const shader::ShaderStatisticsRequest>(Move(request.Value()));
     return Result<void>::Success();
-}
-
-Result<void> MaterialPlatformStats::AddError(const nodegraph::GraphDocument& document,
-                                             const MaterialPlatformColumn& column, Guid node,
-                                             StringView message,
-                                             Array<String>& out) const noexcept {
-    const MaterialDiagnosticSite site =
-        FindMaterialSite(column.statistics.expandedSites.View(), node);
-    StringBuilder<> text(allocator_);
-    if (const nodegraph::GraphNode* found = FindMaterialNode(document, site.node).node) {
-        const nodegraph::GraphReadView view(document, sources_.catalog.Registry());
-        nodegraph::GraphNodeTitle title(allocator_);
-        if (auto read = ReadMaterialNodeTitle(allocator_, sources_.titles, view, *found, title);
-            !read) {
-            return read;
-        }
-
-        if (auto written = text.TryAppendFormat("{}: ", title.name.View()); !written) {
-            return written;
-        }
-    }
-
-    if (auto written = text.TryAppendFormat("{}{}", site.path, message); !written) {
-        return written;
-    }
-
-    return PushPlatformError(text.View(), out);
 }
 
 void MaterialPlatformStats::FinishBatch() noexcept {
@@ -467,16 +364,19 @@ MaterialPlatformStats::ReadShaderErrors(MaterialPlatformColumn& column) const no
         return Result<void>::Success();
     }
 
-    ObjectRegistry& registry = sources_.packages.Registry();
-    auto borrow = registry.Resolve<Material>(sources_.packages.Access(), sources_.material);
+    const MaterialPlatformSources& translation = sources_.translation;
+    ObjectRegistry& registry = translation.packages.Registry();
+    auto borrow = registry.Resolve<Material>(translation.packages.Access(), translation.material);
     auto root = borrow ? borrow.Value().Get() : Result<Material*>::Failure(borrow.Error());
     if (!root) {
         return Result<void>::Failure(root.Error());
     }
 
     for (const MaterialErrorLine& error : errors) {
-        if (auto added = AddError(root.Value()->graph, column, error.node, error.message.View(),
-                                  column.shaderErrors);
+        if (auto added = AddMaterialPlatformError(
+                allocator_, translation, root.Value()->graph,
+                column.statistics.expandedSites.View(), error.node, error.message.View(),
+                column.shaderErrors);
             !added) {
             return added;
         }
