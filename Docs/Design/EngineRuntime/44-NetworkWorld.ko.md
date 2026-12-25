@@ -318,11 +318,11 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | `World::ReleaseReceivedActor(actor)` | 서버가 복제를 끝내고 이쪽에 남겼다. 수명을 지금부터 센다. 메모리가 없으면 `OutOfMemory`이고 다시 부르면 된다 |
 | `World::DidActorFail(actor)` | `FinishSpawning`이 실패해 World가 없애는 중이다. 정리가 끝나면 거짓이다 |
 | `World::DidComponentFail(component)` | 등록, `OnAwake`, Tick 설정, 외부 통로의 시작에 실패해 정리를 기다린다. 정리가 끝나면 거짓이다 |
-| `World::NewReceivedObject`·`DropReceivedObject`·`HoldsReceivedObject` | Component가 아닌 부분을 Actor 아래에 만들고(이름은 component처럼 자동으로 붙인다) Actor가 없어지거나 서버가 놓을 때까지 살려 둔다. World를 닫는 데 방해가 되지 않게 Actor 레코드가 갖는다 |
+| `World::NewNetObject`·`DropNetObject`·`HoldsNetObject` | Component가 아닌 부분을 Actor 아래에 만들고(이름은 component처럼 자동으로 붙인다) Actor가 없어지거나 서버가 놓을 때까지 살려 둔다. World를 닫는 데 방해가 되지 않게 Actor 레코드가 갖는다 |
 
 - 재생성은 받은 표시와 놓은 표시를 함께 옮긴다. 잡아 둔 객체는 옮기지 않는다(NW15).
 - hook 안에서 게임이 Actor나 component를 먼저 없앤 뒤 그 hook이 실패를 돌려주면 게임이 없앤 것으로 친다.
-- `NewReceivedObject`가 만든 객체는 World가 시작하기 전이어도 Runtime 출처다. 놓으면 다음 증분 GC가 회수한다.
+- `NewNetObject`가 만든 객체는 World가 시작하기 전이어도 Runtime 출처다. 놓으면 다음 증분 GC가 회수한다.
 
 ### 44.15 위치의 복제(NW6d5 — 게임 네트워킹 6d장)
 
@@ -334,9 +334,13 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | `SceneComponent::WorldTransformOrComponents()` | 월드 transform이다. 행렬을 나눌 수 없으면 성분별 근사다. 실패하지 않는다 |
 | `World::SetActorMovedByServer(actor, bool)`·`IsActorMovedByServer(actor)` | 위치를 서버에서 받는다. 바꾸면 body의 운동 종류를 다시 정한다. 끄면 용접되지 않은 채 붙어 있던 시뮬레이션 루트를 뗀다 |
 | `World::TakeRerootedActors(out)` | 지난번 뒤로 루트가 바뀐 받은 Actor를 꺼내고 비운다. 목록에 넣지 못한 것은 레코드의 bit를 훑어 꺼낸다 |
-| `SceneComponent::ApplyReceivedPlacement(const ReceivedPlacement&)` | `{parent, socket, transform, absolute 셋, welded, velocity, teleport}`를 한 번에 쓴다. 부모가 null이면 월드 값이다. Mobility를 검사하지 않고 통지와 겹침 갱신은 한 번이다. 새 부모가 자기 아래에 있으면 `InvalidArgument`다(고리를 푸는 것은 부르는 쪽이다). 실패하면 배치는 바뀌지 않는다 |
-| `World::NewNetObject`·`DropNetObject`·`HoldsNetObject` | 44.14절의 `NewReceivedObject` 등을 고친 이름. 서버도 `NetTransform`에 쓴다 |
+| `SceneComponent::ApplyReceivedPlacement(const ReceivedPlacement&)` | `{parent, socket, transform, absolute 셋, welded, teleport}`를 한 번에 쓴다. 부모가 null이면 월드 값이다. Mobility를 검사하지 않고 통지와 겹침 갱신은 한 번이다. 새 부모가 자기 아래에 있으면 `InvalidArgument`다(고리를 푸는 것은 부르는 쪽이다). 실패하면 배치는 바뀌지 않는다 |
+| `World::SetReceivedVelocity(actor, velocity)` | 받은 속도를 루트와 그 루트를 옮기는 이동 component에 준다. 서버가 옮기지 않는 동안이면 시뮬레이션하는 body에도 준다 |
+| `World::MarkActorMoved(actor, teleported)` | 추적하는 Actor를 움직인 것으로 적는다. 꺼냈지만 다루지 못한 것과 다음에도 봐야 할 것(멈추는 순간의 속도)에 쓴다. 메모리가 없어도 잃지 않는다 |
+| `SceneComponent::DetachInPlace()` | 월드 자리를 지키며 뗀다. Mobility를 검사하지 않고 실패하지 않는다. ERD210과 같은 길이다 |
+| `World::NewNetObject`·`DropNetObject`·`HoldsNetObject` | 44.14절의 것이다. 서버도 `NetTransform`에 쓴다 |
 
 - 추적 표시와 목록은 복제를 켠 World에서만 쓴다. 단독 실행에서는 이동마다 bool 하나를 읽는 비용이다.
 - ERD210은 네트워크와 무관하게 모든 World에 적용된다. Level을 내릴 때도 다른 Level에 남는 자식에 적용한다. `EndPlay`가 Actor를 없애는 동안에도 적용한다. World의 메모리를 걷는 정리(`TearingDown`)에만 적용하지 않는다.
+- `PrimitiveComponent`는 받은 용접 여부를 기억한다. 자기나 조상의 body가 늦게 생기거나 다시 만들어져도 서버와 같게 합친다(게임 네트워킹 6.33절). 떼면 잊고, 놓은 뒤에는 이쪽 설정이 정한다.
 - `Actor::Velocity()`는 루트가 시뮬레이션하면 body의 선속도다(언리얼 `GetVelocity`와 같다).
