@@ -38,8 +38,9 @@ namespace {
 constexpr double PatchTextureMinScale = 1.0e-8;
 // 크기를 모르는 텍스처는 사각형이 가장 넓어지는 해상도로 본다(coverage의 두 배).
 constexpr IntVec2 PatchTextureUnknownSize{2, 2};
-// 정점 이만큼보다 작은 자리의 차이는 같은 상태다.
-constexpr double PatchTextureStateStep = 1.0e-4;
+// 정점과 텍스처 uv가 이만큼보다 작게 다르면 같은 상태다.
+constexpr double PatchTextureVertexStep = 1.0e-4;
+constexpr double PatchTextureUvStep = 1.0e-6;
 
 uint8 PatchTextureBlendFlags(TerrainPatchBlendMode mode) noexcept {
     switch (mode) {
@@ -110,40 +111,38 @@ private:
     bool hasAny_ = false;
 };
 
-void PatchTextureAddMapping(TerrainPatchStateKey& key, const TerrainPatchUvMapping& uv) noexcept {
-    // uv의 세 모서리가 놓인 정점이다. 되돌릴 수 없으면 모든 정점의 uv가 한 줄에 있다.
-    if (!uv.IsInvertible()) {
-        for (const Vec2d* value : {&uv.origin, &uv.stepX, &uv.stepY}) {
-            key.Add(static_cast<float>(value->x));
-            key.Add(static_cast<float>(value->y));
-        }
-
-        return;
-    }
-
-    for (const Vec2d& corner : {Vec2d(0.0, 0.0), Vec2d(1.0, 0.0), Vec2d(0.0, 1.0)}) {
-        const Vec2d vertex = uv.VertexAt(corner);
-        key.Add(math::Floor(vertex.x / PatchTextureStateStep + 0.5));
-        key.Add(math::Floor(vertex.y / PatchTextureStateStep + 0.5));
-    }
+void PatchTextureAddPoint(TerrainPatchStateKey& key, const Vec2d& point, double step) noexcept {
+    key.Add(math::Floor(point.x / step + 0.5));
+    key.Add(math::Floor(point.y / step + 0.5));
 }
 
-void PatchTextureAddTexture(TerrainPatchStateKey& key,
-                            const TerrainPatchTexture& texture) noexcept {
+// 텍스처의 자리는 패치가 덮는 정점 vertices의 세 모서리가 읽는 uv다: 거기서 uv가 같으면 읽는 값이
+// 모두 같다. 텍스처 하나가 아주 작거나 멀리 놓여도 덮은 자리의 어긋남을 놓치지 않는다.
+void PatchTextureAddTexture(TerrainPatchStateKey& key, const TerrainPatchTexture& texture,
+                            const TerrainVertexRect& vertices) noexcept {
     key.Add(texture.state);
     key.Add(static_cast<uint8>(texture.channel));
-    PatchTextureAddMapping(key, texture.uv);
+    PatchTextureAddPoint(key, texture.uv.At(vertices.min.x, vertices.min.y), PatchTextureUvStep);
+    PatchTextureAddPoint(key, texture.uv.At(vertices.max.x, vertices.min.y), PatchTextureUvStep);
+    PatchTextureAddPoint(key, texture.uv.At(vertices.min.x, vertices.max.y), PatchTextureUvStep);
 }
 
 void PatchTextureAddLayer(TerrainPatchStateKey& key,
                           const TerrainPatchTextureLayer& layer) noexcept {
-    PatchTextureAddTexture(key, layer.value);
+    PatchTextureBounds bounds;
+    bounds.Add(layer.shape.uv);
+    const TerrainVertexRect vertices = bounds.Rect();
+    PatchTextureAddTexture(key, layer.value, vertices);
     key.Add(static_cast<uint8>(layer.alpha.HasValue() ? 1 : 0));
     if (layer.alpha) {
-        PatchTextureAddTexture(key, *layer.alpha);
+        PatchTextureAddTexture(key, *layer.alpha, vertices);
     }
 
-    PatchTextureAddMapping(key, layer.shape.uv);
+    // 사각형의 세 모서리가 놓인 정점이다. 되돌릴 수 없는 사각형은 읽을 때 거절했다.
+    for (const Vec2d& corner : {Vec2d(0.0, 0.0), Vec2d(1.0, 0.0), Vec2d(0.0, 1.0)}) {
+        PatchTextureAddPoint(key, layer.shape.uv.VertexAt(corner), PatchTextureVertexStep);
+    }
+
     key.Add(static_cast<float>(layer.shape.size.x));
     key.Add(static_cast<float>(layer.shape.size.y));
     key.Add(static_cast<float>(layer.shape.border.x));

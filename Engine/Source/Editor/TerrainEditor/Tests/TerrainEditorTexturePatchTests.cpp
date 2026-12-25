@@ -6,7 +6,9 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
+#include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorPatchImages.h>
+#include <TerrainTools/World/TerrainTargetLayerOps.h>
 #include <TestSupport/Test.h>
 
 #include "../../../Developer/TerrainTools/Tests/TerrainGroupTestSupport.h"
@@ -23,6 +25,8 @@ namespace {
 constexpr StringView PatchTexturePath = "/Game/Terrain/PatchHeight";
 constexpr AssetId PatchTextureId{Guid{0x7061746368746578ull, 1}};
 constexpr IntVec2 PatchTextureSize{2, 1};
+// 레벨의 패치가 쓰는 텍스처다. 한 줄짜리는 테두리를 빼면 남는 자리가 없다.
+constexpr IntVec2 PatchLevelSize{2, 2};
 constexpr int32 PatchCenter = 20;
 
 bool PatchValueNear(float left, float right) noexcept {
@@ -35,11 +39,11 @@ struct TexturePatchLevel {
     }
 
     bool Start(AssetEnv& env, uint8 value) noexcept {
-        const uint8 values[] = {value, value};
+        const uint8 values[] = {value, value, value, value};
         if (!setup.Start(env, false) ||
             !setup.MakeLayerInfo(ServiceGrassPath, OpsGrass, TerrainLayerBlendMethod::None) ||
             !setup.MakeLayerInfo(ServiceRockPath, OpsRock, TerrainLayerBlendMethod::None) ||
-            !setup.MakeTexture(PatchTexturePath, PatchTextureId, PatchTextureSize, values,
+            !setup.MakeTexture(PatchTexturePath, PatchTextureId, PatchLevelSize, values,
                                TextureSourceFormat::G8) ||
             !setup.Register() || !setup.OpenLevel()) {
             return false;
@@ -224,6 +228,55 @@ TEST(TerrainEditor_PatchImagesReadAssets) {
     CHECK(setup.EditorErrors() == 0);
 }
 
+// 한도를 넘으면 오래 쓰지 않은 것부터 놓고, 넘겨준 값은 그대로 산다. 풀지 못한 것은 에셋이 바뀔
+// 때까지 기억하고 한 번만 알린다.
+TEST(TerrainEditor_PatchImagesForgetTheOldest) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, false));
+    const uint8 texels[] = {51, 102, 153, 204, 255, 0, 128, 64};
+    REQUIRE(setup.MakeTexture(PatchTexturePath, PatchTextureId, PatchTextureSize, texels,
+                              TextureSourceFormat::RGBA8));
+    REQUIRE(setup.OpenLevel());
+    constexpr usize ImageBytes = 2 * sizeof(float);
+    TerrainEditorPatchImages images(setup.services, ImageBytes * 2);
+    const auto find = [&](TerrainPatchImageChannel channel) noexcept {
+        auto image = images.Find(PatchTextureId, channel);
+        CHECK(image);
+        return image ? image.Value() : SharedPtr<const TerrainPatchImage>{};
+    };
+    const SharedPtr<const TerrainPatchImage> red = find(TerrainPatchImageChannel::Red);
+    const SharedPtr<const TerrainPatchImage> green = find(TerrainPatchImageChannel::Green);
+    CHECK(find(TerrainPatchImageChannel::Red).Get() == red.Get());
+    // 초록이 가장 오래되었다.
+    CHECK(find(TerrainPatchImageChannel::Blue));
+    CHECK(images.CachedCount() == 2);
+    CHECK(find(TerrainPatchImageChannel::Red).Get() == red.Get());
+    CHECK(find(TerrainPatchImageChannel::Green).Get() != green.Get());
+    CHECK(green && PatchValueNear(green->values[0], 102.0f / 255.0f));
+    // 하나가 한도보다 커도 방금 쓴 것은 남는다.
+    TerrainEditorPatchImages small(setup.services, 1);
+    CHECK(small.Find(PatchTextureId, TerrainPatchImageChannel::Red));
+    CHECK(small.CachedCount() == 1);
+
+    const uint8 grays[] = {51, 102};
+    REQUIRE(setup.WriteTexture(PatchTextureId, PatchTextureSize, grays, TextureSourceFormat::G8));
+    images.PackagesChanged();
+    const auto packed = [&]() noexcept {
+        return images.Find(PatchTextureId, TerrainPatchImageChannel::PackedHeight);
+    };
+    CHECK(packed().Error() == ErrorCode::Unsupported);
+    CHECK(images.ShouldReport(PatchTextureId) && !images.ShouldReport(PatchTextureId));
+    CHECK(images.ShouldReport(OpsRock));
+    REQUIRE(
+        setup.WriteTexture(PatchTextureId, PatchTextureSize, texels, TextureSourceFormat::RGBA8));
+    CHECK(packed().Error() == ErrorCode::Unsupported);
+    images.PackagesChanged();
+    CHECK(packed());
+    CHECK(images.ShouldReport(PatchTextureId));
+}
+
 // 서비스가 패치의 텍스처를 읽어 병합하고, 텍스처를 다시 가져오면 다음 Tick에 다시 병합한다. 저장할
 // 레벨로도 표시한다. 다른 에셋의 바뀜은 아무것도 하지 않는다.
 TEST(TerrainEditor_TexturePatchFollowsReimport) {
@@ -241,9 +294,9 @@ TEST(TerrainEditor_TexturePatchFollowsReimport) {
     notify(OpsSand);
     CHECK(scene.HasHeight(204) && !scene.setup.LevelDirty());
 
-    const uint8 values[] = {51, 51};
-    REQUIRE(scene.setup.WriteTexture(PatchTextureId, PatchTextureSize, values,
-                                     TextureSourceFormat::G8));
+    const uint8 values[] = {51, 51, 51, 51};
+    REQUIRE(
+        scene.setup.WriteTexture(PatchTextureId, PatchLevelSize, values, TextureSourceFormat::G8));
     notify(PatchTextureId);
     CHECK(!scene.setup.HasMerge());
     CHECK(scene.HasHeight(51));
@@ -286,6 +339,117 @@ TEST(TerrainEditor_TexturePatchKeepsUnreadable) {
     CHECK(scene.HasHeight(204) && !scene.setup.HasMerge());
 }
 
+// 물을 수 있지만 풀지 못하는 텍스처(G8을 NativePackedHeight로 읽음)의 패치는 앞의 모양을 두고 한 번
+// 알린다. 레벨을 더럽히지도, 병합을 예약하지도 않는다. 다른 까닭으로 병합하면 예약만 남고 실패가
+// 아니며, 읽을 수 있게 하면 마저 병합한다.
+TEST(TerrainEditor_TexturePatchKeepsUndecodable) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    TexturePatchLevel scene(env);
+    REQUIRE(scene.Start(env, 204));
+    REQUIRE(scene.setup.level.SaveSettled());
+    const auto write = [&](auto&& change) noexcept {
+        auto unrecorded = scene.setup.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        CHECK(scene.setup.GetWorld().With<TerrainTexturePatch>(scene.patch, change));
+    };
+    const auto countWarnings = [&]() noexcept {
+        return usize{scene.setup.EditorWarnings()} + scene.setup.logs.ToolWarnings();
+    };
+    const usize warnings = countWarnings();
+    write([](TerrainTexturePatch& value) noexcept {
+        CHECK(value.SetHeightEncoding(TerrainPatchHeightEncoding::NativePackedHeight));
+    });
+    scene.setup.services.Tick();
+    CHECK(scene.HasHeight(204) && !scene.setup.HasMerge() && !scene.setup.LevelDirty());
+    CHECK(countWarnings() == warnings + 1);
+    for (const float falloff : {1.0f, 2.0f}) {
+        write([&](TerrainTexturePatch& value) noexcept { CHECK(value.SetFalloff(falloff)); });
+        scene.setup.services.Tick();
+    }
+
+    CHECK(!scene.setup.HasMerge() && !scene.setup.LevelDirty());
+    CHECK(countWarnings() == warnings + 1);
+
+    TerrainEditorMerge* const merge = scene.setup.service.Find(scene.setup.GetWorld());
+    REQUIRE(merge != nullptr);
+    for (int32 round = 0; round < 2; ++round) {
+        auto unrecorded = scene.setup.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        REQUIRE(scene.setup.Subsystem().RequestFullMerge(OpsTerrainGuid(),
+                                                         TerrainMergeKind::Heightmap));
+        CHECK(merge->ProcessPending());
+        CHECK(scene.setup.HasMerge());
+    }
+
+    CHECK(scene.HasHeight(204));
+    CHECK(countWarnings() == warnings + 1);
+    CHECK(scene.setup.EditorErrors() == 0);
+    write([](TerrainTexturePatch& value) noexcept {
+        CHECK(value.SetHeightEncoding(TerrainPatchHeightEncoding::ZeroToOne));
+        CHECK(value.SetFalloff(0.0f));
+    });
+    scene.setup.services.Tick();
+    CHECK(scene.HasHeight(204) && !scene.setup.HasMerge());
+}
+
+// weight 패치가 쓰는 칠 layer를 지형에 더하면 곧바로 칠해지고, 빼면 없어진다.
+TEST(TerrainEditor_TexturePatchFollowsPaintLayers) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    TexturePatchLevel scene(env);
+    REQUIRE(scene.Start(env, 255));
+    REQUIRE(
+        scene.setup.MakeLayerInfo("/Game/Terrain/LI_Snow", OpsSand, TerrainLayerBlendMethod::None));
+    auto snow = scene.setup.names.TryIntern("Snow");
+    REQUIRE(snow);
+    World& world = scene.setup.GetWorld();
+    {
+        auto unrecorded = scene.setup.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        CHECK(world.With<TerrainTexturePatch>(scene.patch, [&](TerrainTexturePatch& value) {
+            TerrainWeightPatch made(TerrainAllocator());
+            made.layerName = snow.Value();
+            made.source = TerrainPatchSourceKind::TextureAsset;
+            made.texture = PatchTextureRef(PatchTextureId);
+            Array<TerrainWeightPatch> list(TerrainAllocator());
+            REQUIRE(list.TryPushBack(Move(made)));
+            CHECK(value.SetWeightPatches(list));
+        }));
+    }
+
+    const auto hasSnow = [&]() noexcept {
+        scene.setup.services.Tick();
+        bool found = false;
+        CHECK(world.With<TerrainComponent>(
+            scene.setup.spawned.component, [&](TerrainComponent& value) noexcept {
+                REQUIRE(value.EditData() != nullptr);
+                for (const TerrainMergedWeights& weights : value.EditData()->merged.weights) {
+                    found = found || weights.layerInfo == OpsSand;
+                }
+            }));
+        return found;
+    };
+    CHECK(!hasSnow());
+    {
+        auto unrecorded = scene.setup.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        const TerrainCreateTargetLayer added[] = {{snow.Value(), OpsSand}};
+        REQUIRE(AddTerrainTargetLayers(world, scene.setup.spawned.owner, added));
+    }
+
+    CHECK(hasSnow());
+    CHECK(!scene.setup.HasMerge());
+    {
+        auto unrecorded = scene.setup.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        TerrainDiscardChangeSink sink;
+        REQUIRE(RemoveTerrainTargetLayer(world, scene.setup.spawned.owner, snow.Value(), sink));
+    }
+
+    CHECK(!hasSnow());
+}
+
 // 부호화를 고르면 두 값이 함께 바뀌고 undo와 redo가 셋을 같이 되돌린다. 땅도 따라간다.
 TEST(TerrainEditor_TexturePatchEncodingUndo) {
     AssetEnv env;
@@ -308,10 +472,15 @@ TEST(TerrainEditor_TexturePatchEncodingUndo) {
                has(TerrainPatchHeightEncoding::ZeroToOne, TerrainTexturePatch::DefaultZeroToOneZero,
                    TerrainTexturePatch::DefaultZeroToOneScale);
     };
-    // 값 0.8이 0.8 cm이므로 한 칸 남짓이다.
+    // 값 0.8이 0.8 cm다.
+    const auto frame = scene.setup.Subsystem().TerrainToWorld(OpsTerrainGuid());
+    REQUIRE(frame);
+    const int32 centimeters = math::RoundToInt32(
+        TerrainHeightCodec::DefaultHeight +
+        0.8 / frame->scale.z * static_cast<double>(TerrainHeightCodec::InverseHeightScale));
     const auto isAfter = [&]() noexcept {
         scene.setup.services.Tick();
-        return math::Abs(scene.Height() - TerrainHeightCodec::DefaultHeight) <= 2 &&
+        return math::Abs(scene.Height() - centimeters) <= 1 &&
                has(TerrainPatchHeightEncoding::WorldUnits, 0.0, 1.0);
     };
     CHECK(isBefore());

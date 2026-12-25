@@ -11,6 +11,7 @@
 #include "TerrainWorldMergeInputs.h"
 
 #include <Base/Guid.h>
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -922,9 +923,12 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
             }
         }
 
-        if (auto loaded = edit.LoadPatchImages(layerCount, keys.View()); !loaded) {
-            return Result<void>::Failure(TerrainLayerOpsFailed(
-                stack.terrainGuid, operation, "read the terrain patches", loaded.Error()));
+        for (const TerrainMergeKind kind :
+             {TerrainMergeKind::Heightmap, TerrainMergeKind::Weightmap}) {
+            if (auto loaded = edit.LoadPatchImages(layerCount, keys.View(), kind); !loaded) {
+                return Result<void>::Failure(TerrainLayerOpsFailed(
+                    stack.terrainGuid, operation, "read the terrain patches", loaded.Error()));
+            }
         }
 
         if (auto listed = ListUnloadedPatchLevels(edit, unloadedLevels); !listed) {

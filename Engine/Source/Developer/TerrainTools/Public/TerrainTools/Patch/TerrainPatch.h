@@ -40,7 +40,7 @@ struct TerrainPatch {
     // 병합에 넣는 값의 해시다(15.7절). 0이면 그 종류를 바꾸지 않는다.
     ContentHash heightState;
     ContentHash weightState;
-    // 텍스처의 크기와 해시를 묻지 못해 상태를 모르는 까닭이다. None이면 안다.
+    // 텍스처를 묻거나 풀지 못해(TerrainPatchSet::LoadImages) 상태를 모르는 까닭이다. None이면 안다.
     ErrorCode heightFailure = ErrorCode::None;
     ErrorCode weightFailure = ErrorCode::None;
 };

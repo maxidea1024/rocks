@@ -1244,19 +1244,29 @@ void TerrainWorldSubsystem::UnregisterPatch(const TerrainPatchComponent& patch) 
 }
 
 void TerrainWorldSubsystem::RebuildLayers(TerrainInfo& info, const TerrainProxy* owner) noexcept {
-    info.layers_.Clear();
-    if (owner == nullptr) {
-        return;
+    const Array<TerrainInfoLayer> previous = Move(info.layers_);
+    info.layers_ = Array<TerrainInfoLayer>(TerrainAllocator());
+    if (owner != nullptr) {
+        FillLayers(info, *owner);
     }
 
+    bool isSame = previous.Size() == info.layers_.Size();
+    for (usize index = 0; isSame && index < previous.Size(); ++index) {
+        isSame = previous[index] == info.layers_[index];
+    }
+
+    info.layersRevision_ += isSame ? 0 : 1;
+}
+
+void TerrainWorldSubsystem::FillLayers(TerrainInfo& info, const TerrainProxy& owner) noexcept {
     // 구멍 layer 이름이 pool에 없으면 그 이름의 칠 layer도 없다(NotFound만 — 다른 실패는 Error).
     Name holeName{};
     const NamePool* pool = world_->Objects().Names();
-    if (pool == nullptr && !owner->targetLayers.IsEmpty()) {
+    if (pool == nullptr && !owner.targetLayers.IsEmpty()) {
         Log::Error(terrain::LogTerrain,
                    "The terrain hole layer slot of terrain '{Terrain}' (slot {Slot}) was not "
                    "filled: the world has no name pool",
-                   TerrainWorldObjectName(*world_, owner->Handle()).View(), owner->Handle().slot);
+                   TerrainWorldObjectName(*world_, owner.Handle()).View(), owner.Handle().slot);
     }
 
     if (pool != nullptr) {
@@ -1267,13 +1277,13 @@ void TerrainWorldSubsystem::RebuildLayers(TerrainInfo& info, const TerrainProxy*
             Log::Error(terrain::LogTerrain,
                        "The terrain hole layer name could not be looked up while listing the "
                        "paint layers of terrain '{Terrain}' (slot {Slot}): {Error}",
-                       TerrainWorldObjectName(*world_, owner->Handle()).View(),
-                       owner->Handle().slot, ErrorCodeName(found.Error()));
+                       TerrainWorldObjectName(*world_, owner.Handle()).View(), owner.Handle().slot,
+                       ErrorCodeName(found.Error()));
         }
     }
 
     Result<void> listed = Result<void>::Success();
-    owner->targetLayers.ForEach(
+    owner.targetLayers.ForEach(
         [&](const Name& name, const TerrainTargetLayerSettings& settings) noexcept {
             if (!listed) {
                 return;
@@ -1291,7 +1301,7 @@ void TerrainWorldSubsystem::RebuildLayers(TerrainInfo& info, const TerrainProxy*
         Log::Error(terrain::LogTerrain,
                    "The paint layer list of terrain '{Terrain}' (slot {Slot}) could not be built "
                    "and is empty: {Error}",
-                   TerrainWorldObjectName(*world_, owner->Handle()).View(), owner->Handle().slot,
+                   TerrainWorldObjectName(*world_, owner.Handle()).View(), owner.Handle().slot,
                    ErrorCodeName(listed.Error()));
     }
 }

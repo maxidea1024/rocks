@@ -8,6 +8,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Move.h>
 #include <Terrain/Patches/TerrainPatchImageSource.h>
 #include <TerrainTools/Patch/TerrainPatchSet.h>
@@ -15,8 +16,26 @@
 
 namespace rocks {
 
-Result<void> TerrainPatchSet::LoadImages(Span<const Guid> layers,
-                                         Span<const IntVec2> components) noexcept {
+Result<void> TerrainPatchSet::MergedLayers(TerrainMergeKind kind, Array<Guid>& out) const noexcept {
+    out.Clear();
+    for (const PatchLayer& layer : layers_) {
+        const float alpha =
+            kind == TerrainMergeKind::Heightmap ? layer.heightAlpha : layer.weightAlpha;
+        if (!layer.visible || alpha == 0.0f) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(layer.guid); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainPatchSet::LoadImages(Span<const Guid> layers, Span<const IntVec2> components,
+                                         TerrainMergeKind kind) noexcept {
+    const ContentHash none;
     for (TerrainPatch& patch : patches_) {
         if (!patch.texture) {
             continue;
@@ -36,35 +55,46 @@ Result<void> TerrainPatchSet::LoadImages(Span<const Guid> layers,
             continue;
         }
 
-        if (patch.texture->height) {
-            if (auto loaded = LoadLayer(patch, patch.texture->height->layer); !loaded) {
+        // 풀지 못한 패치의 상태는 병합에 넣을 수 없으므로 모르는 것이다.
+        if (kind == TerrainMergeKind::Heightmap && patch.texture->height) {
+            if (auto loaded = LoadLayer(patch, patch.texture->height->layer, patch.heightFailure);
+                !loaded) {
                 return loaded;
             }
+
+            patch.heightState = patch.heightFailure == ErrorCode::None ? patch.heightState : none;
         }
 
-        for (TerrainPatchWeightTexture& weight : patch.texture->weights) {
-            if (auto loaded = LoadLayer(patch, weight.layer); !loaded) {
-                return loaded;
+        if (kind == TerrainMergeKind::Weightmap) {
+            for (TerrainPatchWeightTexture& weight : patch.texture->weights) {
+                if (auto loaded = LoadLayer(patch, weight.layer, patch.weightFailure); !loaded) {
+                    return loaded;
+                }
             }
+
+            patch.weightState = patch.weightFailure == ErrorCode::None ? patch.weightState : none;
         }
     }
 
     return Result<void>::Success();
 }
 
-Result<void> TerrainPatchSet::LoadLayer(const TerrainPatch& patch,
-                                        TerrainPatchTextureLayer& layer) noexcept {
+Result<void> TerrainPatchSet::LoadLayer(const TerrainPatch& patch, TerrainPatchTextureLayer& layer,
+                                        ErrorCode& failure) noexcept {
     LoadTexture(layer.value);
     if (auto reported = ReportTexture(patch, layer.value); !reported) {
         return reported;
     }
 
-    if (!layer.alpha) {
-        return Result<void>::Success();
+    if (layer.alpha) {
+        LoadTexture(*layer.alpha);
+        if (auto reported = ReportTexture(patch, *layer.alpha); !reported) {
+            return reported;
+        }
     }
 
-    LoadTexture(*layer.alpha);
-    return ReportTexture(patch, *layer.alpha);
+    failure = failure == ErrorCode::None ? layer.Failure() : failure;
+    return Result<void>::Success();
 }
 
 void TerrainPatchSet::LoadTexture(TerrainPatchTexture& texture) noexcept {
@@ -95,10 +125,13 @@ Result<void> TerrainPatchSet::ReportTexture(const TerrainPatch& patch,
         return Result<void>::Success();
     }
 
-    Log::Warning(LogTerrainTools,
-                 "Terrain {Terrain} is not updated where patch {Patch} touches it: texture "
-                 "{Texture} could not be read: {Error}",
-                 terrainGuid_, patch.key, texture.asset, ErrorCodeName(texture.failure));
+    if (images_ == nullptr || images_->ShouldReport(texture.asset)) {
+        Log::Warning(LogTerrainTools,
+                     "Terrain {Terrain} is not updated where patch {Patch} touches it: texture "
+                     "{Texture} could not be read: {Error}",
+                     terrainGuid_, patch.key, texture.asset, ErrorCodeName(texture.failure));
+    }
+
     return reportedTextures_.TryPushBack(texture.asset);
 }
 

@@ -57,6 +57,9 @@ struct ROCKS_TERRAINTOOLS_API TerrainWorldMerge {
     //   component는 merged weight를 그대로 두고 Weightmap 예약을 되돌린다(Error 없음 —
     //   outcome.deferredComponents). 높이·법선·집합이 같은 weight는 넣고 알린다.
     //
+    // - 읽지 못한 텍스처(15.7절): 텍스처를 읽지 못한 패치에 닿는 component는 병합하지 않고 예약을
+    //   되돌린다(Error 없음 — outcome.blockedComponents).
+    //
     // 실패: 지형 색인이 없거나 지형이 없으면 NotFound, 묶음 열기(TerrainWorldEdit::Open)의
     // 오류는 그대로다. component마다 독립이라 한 component의 실패(섞기 값 없음·병합 입력 오류·
     // 필드 쓰기 실패·충돌 만들기 실패·배치에 있는 칠 layer의 merged 평면 없음 InvalidArgument·

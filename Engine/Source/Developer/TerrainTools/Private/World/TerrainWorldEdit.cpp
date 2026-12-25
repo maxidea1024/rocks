@@ -208,8 +208,8 @@ Result<const TerrainPatchSet*> TerrainWorldEdit::PatchesBelow(usize layerCount) 
     return isNeeded ? CollectPatches() : Result<const TerrainPatchSet*>::Success(nullptr);
 }
 
-Result<void> TerrainWorldEdit::LoadPatchImages(usize layerCount,
-                                               Span<const IntVec2> components) const noexcept {
+Result<void> TerrainWorldEdit::LoadPatchImages(usize layerCount, Span<const IntVec2> components,
+                                               TerrainMergeKind kind) const noexcept {
     auto patches = PatchesBelow(layerCount);
     if (!patches || patches.Value() == nullptr) {
         return patches ? Result<void>::Success() : Result<void>::Failure(patches.Error());
@@ -218,7 +218,9 @@ Result<void> TerrainWorldEdit::LoadPatchImages(usize layerCount,
     Array<Guid> layers(TerrainAllocator());
     for (usize index = 0; index < layerCount && index < layers_.Size(); ++index) {
         const TerrainEditLayerState& state = layers_[index].state;
-        if (state.storesData || !state.visible) {
+        const float alpha =
+            kind == TerrainMergeKind::Heightmap ? state.heightAlpha : layers_[index].weightAlpha;
+        if (state.storesData || !state.visible || alpha == 0.0f) {
             continue;
         }
 
@@ -227,7 +229,7 @@ Result<void> TerrainWorldEdit::LoadPatchImages(usize layerCount,
         }
     }
 
-    return patches_->LoadImages(layers.View(), components);
+    return patches_->LoadImages(layers.View(), components, kind);
 }
 
 Result<const TerrainPatchSet*> TerrainWorldEdit::AppliedPatches() const noexcept {
@@ -293,7 +295,8 @@ Result<TerrainEditAccess> TerrainWorldEdit::ReadCombinedHeights(const Guid& laye
             }
         }
 
-        if (auto loaded = LoadPatchImages(layerCount, touched.View()); !loaded) {
+        if (auto loaded = LoadPatchImages(layerCount, touched.View(), TerrainMergeKind::Heightmap);
+            !loaded) {
             return Result<TerrainEditAccess>::Failure(loaded.Error());
         }
     }

@@ -158,6 +158,29 @@ struct PatchPlacer {
     Transform frame;
 };
 
+// component에 적힌 패치 행의 사본이다.
+inline Array<TerrainAppliedPatch> PatchRowsOf(PatchPlacer& patches,
+                                              ObjectHandle component) noexcept {
+    Array<TerrainAppliedPatch> rows(TerrainAllocator());
+    CHECK(
+        patches.GetWorld().With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
+            REQUIRE(value.EditData() != nullptr);
+            CHECK(value.EditData()->Validate());
+            REQUIRE(rows.TryAppend(value.EditData()->merged.patches.View()));
+        }));
+    return rows;
+}
+
+inline void SetPatchRows(PatchPlacer& patches, ObjectHandle component,
+                         Span<const TerrainAppliedPatch> rows) noexcept {
+    CHECK(
+        patches.GetWorld().With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
+            REQUIRE(value.EditData() != nullptr);
+            value.EditData()->merged.patches.Clear();
+            REQUIRE(value.EditData()->merged.patches.TryAppend(rows));
+        }));
+}
+
 struct PatchSceneStorage {
     explicit PatchSceneStorage(bool painted) noexcept : owned(OpsLayerCount, painted, true) {
     }

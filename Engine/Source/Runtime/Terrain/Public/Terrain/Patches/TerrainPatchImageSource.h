@@ -42,6 +42,13 @@ public:
     virtual Result<SharedPtr<const TerrainPatchImage>>
     Find(const AssetId& texture, TerrainPatchImageChannel channel) noexcept = 0;
 
+    // texture를 읽지 못했다고 알릴지다. 같은 실패를 이미 알렸으면 거짓이다. 병합마다 패치를 다시
+    // 모으므로 여기서 기억한다. 기억하지 않는 소스는 늘 참이다.
+    virtual bool ShouldReport(const AssetId& texture) noexcept {
+        (void)texture;
+        return true;
+    }
+
     // 에셋이 바뀌었을 수 있을 때마다 오르는 번호다. 같으면 Describe를 다시 물을 필요가 없다.
     virtual uint64 Serial() const noexcept = 0;
 };

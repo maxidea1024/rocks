@@ -51,6 +51,8 @@ struct TerrainWorldMergeEntry {
     bool heightsDeferred = false;
     // 미룸 처리에서 칠 layer 집합이 배치와 달라 weight를 넣지 않았다(Weightmap 예약을 되돌린다).
     bool weightsDeferred = false;
+    // 패치의 텍스처를 읽지 못해 병합하지 않았다(그 종류의 예약을 되돌린다 — 오류가 아니다, 15.7절).
+    bool isBlocked = false;
     // 충돌을 다시 만들어야 하는데 만들지 못했다(실패·미룸 — Collision 예약을 되돌린다).
     bool collisionAgain = false;
 };
@@ -123,7 +125,7 @@ void TerrainWorldMergeAllocations(TerrainWorldMergeState& state,
 void TerrainWorldMergeCollision(TerrainWorldMergeState& state,
                                 TerrainCollisionSource& collision) noexcept;
 // 예약된 component에 닿는 패치의 텍스처를 푼다(높이와 weight를 병합하기 전에 부른다). 실패는 할당
-// 오류다. 텍스처를 읽지 못한 것은 그 패치를 쓰는 component의 병합이 실패로 알린다.
+// 오류다. 텍스처를 읽지 못한 패치에 닿는 component는 병합하지 않는다(isBlocked).
 Result<void> TerrainWorldLoadPatchImages(TerrainWorldMergeState& state) noexcept;
 // 병합한 component에 적용한 패치를 적는다(모든 단계 뒤에 부른다).
 void TerrainWorldMergeStorePatches(TerrainWorldMergeState& state) noexcept;

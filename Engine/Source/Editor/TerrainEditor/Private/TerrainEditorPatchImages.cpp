@@ -113,12 +113,38 @@ TerrainEditorPatchImages::Describe(const AssetId& texture) noexcept {
         });
 }
 
+void TerrainEditorPatchImages::ForgetOldFailures() noexcept {
+    if (failureSerial_ != serial_) {
+        failures_.Clear();
+        reported_.Clear();
+        failureSerial_ = serial_;
+    }
+}
+
+bool TerrainEditorPatchImages::ShouldReport(const AssetId& texture) noexcept {
+    ForgetOldFailures();
+    if (reported_.Contains(texture)) {
+        return false;
+    }
+
+    // 기억하지 못하면 다음에 한 번 더 알린다.
+    (void)reported_.TryPushBack(texture);
+    return true;
+}
+
 Result<SharedPtr<const TerrainPatchImage>>
 TerrainEditorPatchImages::Find(const AssetId& texture, TerrainPatchImageChannel channel) noexcept {
     using Found = Result<SharedPtr<const TerrainPatchImage>>;
     auto described = Describe(texture);
     if (!described) {
         return Found::Failure(described.Error());
+    }
+
+    ForgetOldFailures();
+    for (const Failure& failure : failures_) {
+        if (failure.texture == texture && failure.channel == channel) {
+            return Found::Failure(failure.error);
+        }
     }
 
     ++uses_;
@@ -133,6 +159,36 @@ TerrainEditorPatchImages::Find(const AssetId& texture, TerrainPatchImageChannel 
         return Found::Success(entries_[index].image);
     }
 
+    auto image = Decode(texture, channel);
+    if (!image) {
+        // 메모리가 모자란 것은 텍스처의 탓이 아니므로 다음에 다시 푼다.
+        if (image.Error() != ErrorCode::OutOfMemory) {
+            (void)failures_.TryPushBack(Failure{texture, channel, image.Error()});
+        }
+
+        return image;
+    }
+
+    Entry entry;
+    entry.texture = texture;
+    entry.channel = channel;
+    entry.state = described.Value().state;
+    entry.image = image.Value();
+    entry.lastUse = uses_;
+    if (index < entries_.Size()) {
+        entries_[index] = Move(entry);
+    } else if (auto added = entries_.TryPushBack(Move(entry)); !added) {
+        return Found::Failure(added.Error());
+    }
+
+    Trim();
+    return image;
+}
+
+Result<SharedPtr<const TerrainPatchImage>>
+TerrainEditorPatchImages::Decode(const AssetId& texture,
+                                 TerrainPatchImageChannel channel) noexcept {
+    using Found = Result<SharedPtr<const TerrainPatchImage>>;
     const auto decode =
         [channel](const Texture2D& value,
                   Span<const uint8> bulk) noexcept -> Result<SharedPtr<const TerrainPatchImage>> {
@@ -162,25 +218,7 @@ TerrainEditorPatchImages::Find(const AssetId& texture, TerrainPatchImageChannel 
         return made ? Found::Success(SharedPtr<const TerrainPatchImage>(Move(made.Value())))
                     : Found::Failure(made.Error());
     };
-    auto image = ReadTerrainEditorTexture<Found>(services_, texture, decode);
-    if (!image) {
-        return image;
-    }
-
-    Entry entry;
-    entry.texture = texture;
-    entry.channel = channel;
-    entry.state = described.Value().state;
-    entry.image = image.Value();
-    entry.lastUse = uses_;
-    if (index < entries_.Size()) {
-        entries_[index] = Move(entry);
-    } else if (auto added = entries_.TryPushBack(Move(entry)); !added) {
-        return Found::Failure(added.Error());
-    }
-
-    Trim();
-    return image;
+    return ReadTerrainEditorTexture<Found>(services_, texture, decode);
 }
 
 void TerrainEditorPatchImages::Trim() noexcept {
@@ -189,7 +227,7 @@ void TerrainEditorPatchImages::Trim() noexcept {
         bytes += entry.image->values.Size() * sizeof(float);
     }
 
-    while (bytes > CacheBytes && entries_.Size() > 1) {
+    while (bytes > cacheBytes_ && entries_.Size() > 1) {
         usize oldest = 0;
         for (usize index = 1; index < entries_.Size(); ++index) {
             oldest = entries_[index].lastUse < entries_[oldest].lastUse ? index : oldest;

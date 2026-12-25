@@ -6,6 +6,7 @@
 #include "../TerrainToolsLog.h"
 #include "TerrainWorldMergeState.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
@@ -42,19 +43,25 @@ Result<void> TerrainWorldLoadPatchImages(TerrainWorldMergeState& state) noexcept
     }
 
     Array<IntVec2> keys(TerrainAllocator());
-    for (usize index = 0; index < state.entries.Size(); ++index) {
-        const TerrainMergeKind requested = state.entries[index].requested;
-        if (!HasTerrainMergeKind(requested, TerrainMergeKind::Heightmap) &&
-            !HasTerrainMergeKind(requested, TerrainMergeKind::Weightmap)) {
-            continue;
+    for (const TerrainMergeKind kind : {TerrainMergeKind::Heightmap, TerrainMergeKind::Weightmap}) {
+        keys.Clear();
+        for (usize index = 0; index < state.entries.Size(); ++index) {
+            if (!HasTerrainMergeKind(state.entries[index].requested, kind)) {
+                continue;
+            }
+
+            if (auto added = keys.TryPushBack(state.edit.ComponentKey(index)); !added) {
+                return added;
+            }
         }
 
-        if (auto added = keys.TryPushBack(state.edit.ComponentKey(index)); !added) {
-            return added;
+        if (auto loaded = state.edit.LoadPatchImages(state.edit.LayerCount(), keys.View(), kind);
+            !loaded) {
+            return loaded;
         }
     }
 
-    return state.edit.LoadPatchImages(state.edit.LayerCount(), keys.View());
+    return Result<void>::Success();
 }
 
 void TerrainWorldMergeStorePatches(TerrainWorldMergeState& state) noexcept {

@@ -56,7 +56,12 @@ bool TakePatchStates(TerrainMergeKind merged, const TerrainAppliedPatch& source,
     return cleared;
 }
 
-// 텍스처를 묻지 못해 patch의 상태를 모르는 종류는 wanted에 적힌 상태 row를 그대로 둔다. 텍스처가
+// 텍스처를 읽지 못해 상태를 모르는 종류가 있는지다.
+bool HasUnknownPatchState(const TerrainPatch& patch) noexcept {
+    return patch.heightFailure != ErrorCode::None || patch.weightFailure != ErrorCode::None;
+}
+
+// 텍스처를 읽지 못해 patch의 상태를 모르는 종류는 wanted에 적힌 상태 row를 그대로 둔다. 텍스처가
 // 잠깐 없다고 레벨을 여는 것만으로 다시 병합하지 않는다.
 void KeepUnknownPatchStates(const TerrainPatch& patch, const TerrainAppliedPatch* row,
                             TerrainAppliedPatch& wanted) noexcept {
@@ -113,8 +118,8 @@ bool TerrainPatchSet::IsRemoved(const TerrainAppliedPatch& row) const noexcept {
     }
 
     bool hasLayer = false;
-    for (const Guid& layer : layers_) {
-        hasLayer = hasLayer || layer == row.layer;
+    for (const PatchLayer& layer : layers_) {
+        hasLayer = hasLayer || layer.guid == row.layer;
     }
 
     // 붙은 layer를 지웠으면 레벨을 다시 로드해도 이 지형을 바꾸지 않는다.
@@ -145,7 +150,8 @@ TerrainMergeKind TerrainPatchSet::CompareRows(IntVec2 component, ObjectHandle co
         const TerrainMergeKind different =
             DifferentPatchKinds(wanted, row != nullptr ? *row : TerrainAppliedPatch{});
         // 빠졌던 패치가 돌아왔다. 상태가 같아도 병합해야 빠졌다는 마커가 지워진다.
-        const bool isBack = row != nullptr && row->missing && different == TerrainMergeKind::None;
+        const bool isBack = row != nullptr && row->missing && !HasUnknownPatchState(patch) &&
+                            different == TerrainMergeKind::None;
         kinds = kinds | (isBack ? PatchRowKinds(wanted) : different);
     }
 
@@ -178,7 +184,9 @@ Result<void> TerrainPatchSet::UpdateRows(IntVec2 component, ObjectHandle compone
         next.level = wanted.level;
         next.levelInstance = wanted.levelInstance;
         (void)TakePatchStates(merged, wanted, next);
-        next.missing = next.missing && DifferentPatchKinds(next, wanted) != TerrainMergeKind::None;
+        next.missing =
+            next.missing && (HasUnknownPatchState(patch) ||
+                             DifferentPatchKinds(next, wanted) != TerrainMergeKind::None);
         if (next.IsEmpty()) {
             continue;
         }

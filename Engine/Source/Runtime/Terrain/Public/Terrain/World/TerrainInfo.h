@@ -183,6 +183,11 @@ public:
         return componentsRevision_;
     }
 
+    // 칠 layer 사용 테이블의 내용이 바뀔 때마다 오르는 번호다.
+    uint64 LayersRevision() const noexcept {
+        return layersRevision_;
+    }
+
     // component의 편집 소스(edit layer 값)가 마지막으로 바뀐 번호다. TerrainWorldSubsystem의
     // RequestMerge와 RequestFullMerge가 올린다(편집 소스를 바꾼 쪽은 늘 병합을 예약한다). 병합이
     // 끝났는지와는 관계없다. 바뀐 적이 없으면 0이다. edit layer 값을 그대로 보이는 표시가 다시
@@ -255,6 +260,7 @@ private:
     TerrainSelection selection_{TerrainAllocator()};
     uint64 serial_ = 0;
     uint64 componentsRevision_ = 0;
+    uint64 layersRevision_ = 0;
     // 편집 번호다: 마지막 번호, 지형 전체에 적용되는 번호, component마다의 번호(7.8.4절).
     uint64 editRevision_ = 0;
     uint64 fullEditRevision_ = 0;

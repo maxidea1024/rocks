@@ -7,6 +7,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Error.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -25,7 +26,8 @@ class EditorWorldServices;
 } // namespace editor
 
 // 텍스처 패치가 읽는 텍스처를 에셋에서 푼다(Docs/Design/Terrain 15.5절). 푼 값은 CacheBytes까지
-// 쥐고, 넘으면 오래 쓰지 않은 것부터 놓는다. 텍스처의 내용이 바뀌면 다시 푼다.
+// 쥐고, 넘으면 오래 쓰지 않은 것부터 놓는다. 텍스처의 내용이 바뀌면 다시 푼다. 풀지 못한 것도
+// 기억해, 에셋이 바뀔 때까지 다시 풀지도 다시 알리지도 않는다.
 //
 // 사용 예(지형 편집 World 서비스):
 //   TerrainEditorPatchImages images(services);
@@ -44,14 +46,18 @@ public:
     // 푼 값을 쥐는 한도다(4096 × 4096 channel 넷).
     static constexpr usize CacheBytes = usize{256} << 20;
 
-    explicit TerrainEditorPatchImages(editor::EditorWorldServices& services) noexcept
-        : services_(services) {
+    explicit TerrainEditorPatchImages(editor::EditorWorldServices& services,
+                                      usize cacheBytes = CacheBytes) noexcept
+        : services_(services), cacheBytes_(cacheBytes) {
     }
 
     Result<Description> Describe(const AssetId& texture) noexcept override;
 
     Result<SharedPtr<const TerrainPatchImage>>
     Find(const AssetId& texture, TerrainPatchImageChannel channel) noexcept override;
+
+    // 에셋이 바뀐 뒤로 texture의 실패를 처음 물을 때만 참이다.
+    bool ShouldReport(const AssetId& texture) noexcept override;
 
     uint64 Serial() const noexcept override {
         return serial_;
@@ -62,9 +68,11 @@ public:
         ++serial_;
     }
 
-    // 쥔 값을 모두 놓는다. 넘겨준 값은 받은 쪽이 놓을 때까지 산다.
+    // 쥔 값과 기억한 실패를 모두 놓는다. 넘겨준 값은 받은 쪽이 놓을 때까지 산다.
     void Clear() noexcept {
         entries_.Clear();
+        failures_.Clear();
+        reported_.Clear();
     }
 
     // 쥐고 있는 값의 수다.
@@ -82,11 +90,30 @@ private:
         uint64 lastUse = 0;
     };
 
+    // 풀지 못한 channel이다.
+    struct Failure {
+        AssetId texture;
+        TerrainPatchImageChannel channel = TerrainPatchImageChannel::Red;
+        ErrorCode error = ErrorCode::None;
+    };
+
+    // 텍스처를 풀어 돌려준다. 쥐지는 않는다.
+    Result<SharedPtr<const TerrainPatchImage>> Decode(const AssetId& texture,
+                                                      TerrainPatchImageChannel channel) noexcept;
+
+    // 에셋이 바뀌었으면 기억한 실패를 버린다.
+    void ForgetOldFailures() noexcept;
+
     // 넘친 만큼 오래 쓰지 않은 것부터 놓는다. 방금 쓴 것은 남긴다.
     void Trim() noexcept;
 
     editor::EditorWorldServices& services_;
+    usize cacheBytes_ = CacheBytes;
     Array<Entry> entries_{TerrainAllocator()};
+    // failureSerial_일 때 풀지 못한 것과 알린 것이다.
+    Array<Failure> failures_{TerrainAllocator()};
+    Array<AssetId> reported_{TerrainAllocator()};
+    uint64 failureSerial_ = 0;
     uint64 uses_ = 0;
     uint64 serial_ = 1;
 };

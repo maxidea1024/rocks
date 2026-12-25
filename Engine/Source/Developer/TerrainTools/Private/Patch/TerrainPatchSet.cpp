@@ -21,6 +21,7 @@
 #include <Core/Optional.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/EditLayers/TerrainPatchLayer.generated.h>
+#include <Terrain/EditLayers/TerrainToolTargetType.h>
 #include <Terrain/Patches/TerrainCircleHeightPatch.h>
 #include <Terrain/Patches/TerrainPatchComponent.generated.h>
 #include <Terrain/Patches/TerrainPatchImageSource.h>
@@ -71,22 +72,6 @@ ContentHash PatchCircleState(const TerrainPatch& patch, TerrainMergeKind kind) n
     return key.Finish();
 }
 
-// 주인의 패치 layer GUID를 모은다.
-Result<void> PatchReadLayers(World& world, ObjectHandle owner, Array<Guid>& out) noexcept {
-    return world.With<Terrain>(owner, [&](Terrain& terrain) noexcept -> Result<void> {
-        for (usize index = 0; index < terrain.editLayers.Size(); ++index) {
-            auto added = world.With<TerrainPatchLayer>(
-                terrain.editLayers[index],
-                [&](TerrainPatchLayer& layer) noexcept { return out.TryPushBack(layer.guid); });
-            if (!added && added.Error() != ErrorCode::TypeMismatch) {
-                return added;
-            }
-        }
-
-        return Result<void>::Success();
-    });
-}
-
 // 원 패치를 지형 정점 공간으로 옮긴다(UE CircleHeightPatchPS의 입력).
 Result<void> PatchReadCircle(const TerrainCircleHeightPatch& circle, const Transform& frame,
                              TerrainPatch& out) noexcept {
@@ -119,19 +104,9 @@ Result<void> PatchReadCircle(const TerrainCircleHeightPatch& circle, const Trans
 
 // 패치 하나를 읽는다. 이 지형에 붙은 유효한 패치가 아니면 거짓이다.
 Result<bool> PatchRead(World& world, const TerrainPatchTextureContext& context,
-                       Span<const Guid> layers, const TerrainPatchComponent& patch,
-                       TerrainPatch& out) noexcept {
+                       const TerrainPatchComponent& patch, TerrainPatch& out) noexcept {
     using ReadResult = Result<bool>;
     if (!patch.IsPatchEnabled() || patch.TerrainRef().IsNull()) {
-        return ReadResult::Success(false);
-    }
-
-    bool isBound = false;
-    for (const Guid& layer : layers) {
-        isBound = isBound || layer == patch.EditLayer();
-    }
-
-    if (!isBound) {
         return ReadResult::Success(false);
     }
 
@@ -210,7 +185,7 @@ Result<TerrainPatchSet> TerrainPatchSet::Collect(World& world, const TerrainInfo
         return CollectResult::Failure(read.Error());
     }
 
-    if (auto read = PatchReadLayers(world, info.Owner(), set.layers_); !read) {
+    if (auto read = set.ReadLayers(world, info.Owner()); !read) {
         return CollectResult::Failure(read.Error());
     }
 
@@ -235,7 +210,13 @@ Result<TerrainPatchSet> TerrainPatchSet::Collect(World& world, const TerrainInfo
         TerrainPatch patch;
         auto read = world.With<TerrainPatchComponent>(
             handle, [&](TerrainPatchComponent& component) noexcept -> Result<bool> {
-                return PatchRead(world, context, set.layers_.View(), component, patch);
+                bool isBound = false;
+                for (const PatchLayer& layer : set.layers_) {
+                    isBound = isBound || layer.guid == component.EditLayer();
+                }
+
+                return isBound ? PatchRead(world, context, component, patch)
+                               : Result<bool>::Success(false);
             });
         // 유한하지 않은 값이다. 이 패치만 빼고 나머지는 병합한다.
         if (!read && read.Error() == ErrorCode::InvalidArgument) {
@@ -293,6 +274,20 @@ Span<const AssetId> TerrainPatchSet::PaintLayers(uint32 patch) const noexcept {
     return value.editVisibility ? Span<const AssetId>(PatchHoleLayers) : Span<const AssetId>();
 }
 
+ErrorCode TerrainPatchSet::HeightTextureFailure(uint32 patch) const noexcept {
+    const TerrainPatch& value = patches_[patch];
+    return value.texture && value.texture->height ? value.texture->height->layer.Failure()
+                                                  : ErrorCode::None;
+}
+
+ErrorCode TerrainPatchSet::WeightTextureFailure(uint32 patch,
+                                                const AssetId& paintLayer) const noexcept {
+    const TerrainPatch& value = patches_[patch];
+    const TerrainPatchWeightTexture* const texture =
+        value.texture ? value.texture->FindWeight(paintLayer) : nullptr;
+    return texture != nullptr ? texture->layer.Failure() : ErrorCode::None;
+}
+
 Result<void> TerrainPatchSet::FillHeights(uint32 patch, IntVec2 component, Span<uint16> heights,
                                           Span<uint16> alpha) const noexcept {
     if (!AffectsHeights(patch) || !IsVertexCount(heights.Size()) || !IsVertexCount(alpha.Size())) {
@@ -309,11 +304,11 @@ Result<void> TerrainPatchSet::FillHeights(uint32 patch, IntVec2 component, Span<
         return Result<void>::Success();
     }
 
-    const TerrainPatchHeightTexture& texture = *value.texture->height;
-    if (const ErrorCode failure = texture.layer.Failure(); failure != ErrorCode::None) {
+    if (const ErrorCode failure = HeightTextureFailure(patch); failure != ErrorCode::None) {
         return Result<void>::Failure(failure);
     }
 
+    const TerrainPatchHeightTexture& texture = *value.texture->height;
     ForEachVertex(component, [&](usize vertex, int32 x, int32 y) noexcept {
         const double strength = texture.layer.AlphaAt(x, y);
         // 바꾸지 않는 정점의 텍스처는 읽지 않는다.
@@ -382,6 +377,27 @@ bool TerrainPatchSet::Touches(const TerrainPatch& patch, IntVec2 component) cons
     const int64 minY = component.y * quads;
     return patch.vertices.max.x >= minX && patch.vertices.min.x <= minX + quads &&
            patch.vertices.max.y >= minY && patch.vertices.min.y <= minY + quads;
+}
+
+Result<void> TerrainPatchSet::ReadLayers(World& world, ObjectHandle owner) noexcept {
+    return world.With<Terrain>(owner, [&](Terrain& terrain) noexcept -> Result<void> {
+        for (usize index = 0; index < terrain.editLayers.Size(); ++index) {
+            auto added = world.With<TerrainPatchLayer>(
+                terrain.editLayers[index], [&](TerrainPatchLayer& layer) noexcept {
+                    PatchLayer read;
+                    read.guid = layer.guid;
+                    read.visible = layer.visible;
+                    read.heightAlpha = layer.AlphaForTargetType(TerrainToolTargetType::Heightmap);
+                    read.weightAlpha = layer.AlphaForTargetType(TerrainToolTargetType::Weightmap);
+                    return layers_.TryPushBack(read);
+                });
+            if (!added && added.Error() != ErrorCode::TypeMismatch) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    });
 }
 
 Result<void> TerrainPatchSet::ReadLevels(World& world) noexcept {

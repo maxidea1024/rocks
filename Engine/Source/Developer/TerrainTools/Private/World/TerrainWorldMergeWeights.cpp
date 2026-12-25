@@ -72,9 +72,11 @@ Result<bool> TerrainWorldSameLayerSet(World& world, ObjectHandle component,
     });
 }
 
-// component 하나의 weight를 병합한다(실패는 그 오류 — merged.weights는 그대로).
+// component 하나의 weight를 병합한다(실패는 그 오류 — merged.weights는 그대로). 패치의 텍스처를
+// 읽지 못해 넣지 않았으면 entry의 isBlocked, 미뤘으면 weightsDeferred다. 둘 다 실패가 아니다.
 ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize index,
-                                            TerrainPaintLayerSource& paintLayers) noexcept {
+                                            TerrainPaintLayerSource& paintLayers,
+                                            bool& isMerged) noexcept {
     TerrainWorldEdit& edit = state.edit;
     TerrainComponentEditData& data = edit.EditData(index);
     const usize vertexCount = data.VertexCount();
@@ -131,7 +133,14 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
     for (usize layerIndex = 0; layerIndex < layerCount; ++layerIndex) {
         const TerrainWorldEditLayer& layer = edit.LayerAt(layerIndex);
         if (entries[layerIndex] == nullptr) {
-            if (auto added = patches.AddWeights(layer, ids.View(), layers); !added) {
+            auto added = patches.AddWeights(layer, ids.View(), layers);
+            if (patches.IsTextureMissing()) {
+                isMerged = false;
+                state.entries[index].isBlocked = true;
+                return ErrorCode::None;
+            }
+
+            if (!added) {
                 return added.Error();
             }
 
@@ -183,6 +192,7 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
 
     if (state.deferFieldWrites && !same.Value()) {
         // 배치가 바뀌는 weight는 놓을 때 배치와 함께 넣는다(평면이 배치와 어긋나지 않게).
+        isMerged = false;
         state.entries[index].weightsDeferred = true;
         return ErrorCode::None;
     }
@@ -629,14 +639,16 @@ void TerrainWorldMergeWeights(TerrainWorldMergeState& state,
             continue;
         }
 
-        const ErrorCode failure = TerrainWorldMergeComponentWeights(state, index, paintLayers);
+        bool isMerged = true;
+        const ErrorCode failure =
+            TerrainWorldMergeComponentWeights(state, index, paintLayers, isMerged);
         if (failure != ErrorCode::None) {
             TerrainWorldMergeLogFailure(state, index, "weights", failure);
             state.Fail(failure);
             continue;
         }
 
-        if (entry.weightsDeferred) {
+        if (!isMerged) {
             continue;
         }
 

@@ -37,6 +37,11 @@ public:
     explicit TerrainPatchInputs(const TerrainPatchSet* patches) noexcept : patches_(patches) {
     }
 
+    // 앞의 실패가 패치의 텍스처를 읽지 못해서인지다. Begin이 지운다.
+    bool IsTextureMissing() const noexcept {
+        return isTextureMissing_;
+    }
+
     // component 하나를 시작한다. 앞에서 더한 입력은 더 쓰면 안 된다.
     void Begin(IntVec2 component, usize vertexCount) noexcept;
 
@@ -71,6 +76,7 @@ private:
     usize wordPlaneCount_ = 0;
     usize bytePlaneCount_ = 0;
     usize rowCount_ = 0;
+    bool isTextureMissing_ = false;
 };
 
 } // namespace rocks

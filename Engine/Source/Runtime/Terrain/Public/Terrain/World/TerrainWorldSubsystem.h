@@ -530,6 +530,8 @@ private:
     void FinishRenderReserve(const TerrainInfo& info, const Result<void>& added) noexcept;
     // 칠 layer 사용 테이블을 주인 targetLayers로 다시 만든다(owner가 null이면 비운다).
     void RebuildLayers(TerrainInfo& info, const TerrainProxy* owner) noexcept;
+    // 비운 테이블을 owner의 targetLayers로 채운다.
+    void FillLayers(TerrainInfo& info, const TerrainProxy& owner) noexcept;
 
     // component에 남은 병합 예약이다(지형 전체 예약을 합친다). 색인에 없으면 None이다. 저장
     // hook이 byte에 적는다(5.4절 "남은 병합의 저장").

@@ -51,6 +51,7 @@ void TerrainPatchInputs::Begin(IntVec2 component, usize vertexCount) noexcept {
     wordPlaneCount_ = 0;
     bytePlaneCount_ = 0;
     rowCount_ = 0;
+    isTextureMissing_ = false;
 }
 
 Result<void> TerrainPatchInputs::AddHeights(const TerrainEditLayerState& layer,
@@ -66,6 +67,12 @@ Result<void> TerrainPatchInputs::AddHeights(const TerrainEditLayerState& layer,
     for (const uint32 patch : touching_) {
         if (!patches_->AffectsHeights(patch)) {
             continue;
+        }
+
+        if (const ErrorCode failure = patches_->HeightTextureFailure(patch);
+            failure != ErrorCode::None) {
+            isTextureMissing_ = true;
+            return Result<void>::Failure(failure);
         }
 
         auto heights = PatchTakeArray(wordPlanes_, wordPlaneCount_, vertexCount_);
@@ -182,6 +189,12 @@ TerrainPatchInputs::MakeRow(uint32 patch, float layerAlpha, Span<const AssetId> 
         plane.blendMode = TerrainWeightBlendMode::Excluded;
         if (!PatchPaints(patches_->PaintLayers(patch), ids[paint])) {
             continue;
+        }
+
+        if (const ErrorCode failure = patches_->WeightTextureFailure(patch, ids[paint]);
+            failure != ErrorCode::None) {
+            isTextureMissing_ = true;
+            return RowResult::Failure(failure);
         }
 
         auto weights = PatchTakeArray(bytePlanes_, bytePlaneCount_, vertexCount_);

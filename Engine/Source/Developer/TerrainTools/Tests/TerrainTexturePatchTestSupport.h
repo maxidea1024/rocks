@@ -16,7 +16,6 @@ namespace rocks::test::terrain_edit_layer_ops {
 
 inline constexpr AssetId PatchHeightMap = AssetId{Guid{0x7061746368696d67ull, 1}};
 inline constexpr AssetId PatchAlphaMap = AssetId{Guid{0x7061746368696d67ull, 2}};
-inline constexpr AssetId PatchLostMap = AssetId{Guid{0x7061746368696d67ull, 3}};
 // 시험 패치의 폭이다(정점).
 inline constexpr double PatchImageSpan = 20.0;
 

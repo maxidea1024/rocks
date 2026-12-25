@@ -306,6 +306,11 @@ void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
             }
         }
 
+        if (patches.IsTextureMissing()) {
+            entry.isBlocked = true;
+            continue;
+        }
+
         if (failure != ErrorCode::None) {
             TerrainWorldMergeLogFailure(state, index, "heights", failure);
             state.Fail(failure);
@@ -653,7 +658,6 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
     }
 
     if (auto loaded = TerrainWorldLoadPatchImages(state); !loaded) {
-        // 풀지 못한 텍스처를 쓰는 component만 아래에서 실패하고 예약이 남는다.
         Log::Error(LogTerrainTools,
                    "Terrain {Terrain} could not prepare the textures of its patches: {Error}",
                    terrainGuid, ErrorCodeName(loaded.Error()));
@@ -702,6 +706,8 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
         if (entry.heightsDeferred || entry.weightsDeferred) {
             ++state.outcome.deferredComponents;
         }
+
+        state.outcome.blockedComponents += entry.isBlocked ? 1 : 0;
 
         TerrainMergeKind remaining = TerrainMergeKind::None;
         if (HasTerrainMergeKind(entry.requested, TerrainMergeKind::Heightmap) &&

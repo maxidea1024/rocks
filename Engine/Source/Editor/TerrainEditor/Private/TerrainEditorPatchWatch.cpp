@@ -5,6 +5,7 @@
 
 #include "TerrainEditorLog.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
@@ -25,7 +26,8 @@ namespace rocks {
 
 bool TerrainEditorPatchWatch::Member::operator==(const Member& other) const noexcept {
     return terrainGuid == other.terrainGuid && serial == other.serial &&
-           revision == other.revision && owner == other.owner && hasFrame == other.hasFrame &&
+           revision == other.revision && layersRevision == other.layersRevision &&
+           owner == other.owner && hasFrame == other.hasFrame &&
            frame.translation == other.frame.translation && frame.rotation == other.frame.rotation &&
            frame.scale == other.frame.scale;
 }
@@ -65,6 +67,7 @@ TerrainEditorPatchWatch::ReadMember(TerrainWorldSubsystem& subsystem,
     member.terrainGuid = info.TerrainGuid();
     member.serial = info.Serial();
     member.revision = info.ComponentsRevision();
+    member.layersRevision = info.LayersRevision();
     member.owner = info.Owner();
     if (const Optional<Transform> frame = subsystem.TerrainToWorld(info.TerrainGuid());
         frame.HasValue()) {
@@ -122,23 +125,23 @@ Result<void> TerrainEditorPatchWatch::Remember(TerrainWorldSubsystem& subsystem)
     return failure == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(failure);
 }
 
-Result<void> TerrainEditorPatchWatch::ReportUnknown(const Guid& terrainGuid,
-                                                    const TerrainPatchSet& patches,
-                                                    Array<Guid>& unknown) const noexcept {
+Result<void> TerrainEditorPatchWatch::NoteUnknown(const Guid& terrainGuid,
+                                                  const TerrainPatchSet& patches, bool reports,
+                                                  Array<ObjectHandle>& unknown) const noexcept {
     for (usize index = 0; index < patches.PatchCount(); ++index) {
         const TerrainPatch& patch = patches.PatchAt(index);
         const ErrorCode failure =
             patch.heightFailure != ErrorCode::None ? patch.heightFailure : patch.weightFailure;
-        if (failure == ErrorCode::None) {
+        if (failure == ErrorCode::None || unknown.Contains(patch.component)) {
             continue;
         }
 
-        if (auto added = unknown.TryPushBack(patch.key); !added) {
+        if (auto added = unknown.TryPushBack(patch.component); !added) {
             return added;
         }
 
         // 다른 패치를 끄는 동안 프레임마다 되풀이하지 않는다.
-        if (unknownPatches_.Contains(patch.key)) {
+        if (!reports || unknownPatches_.Contains(patch.component)) {
             continue;
         }
 
@@ -151,58 +154,129 @@ Result<void> TerrainEditorPatchWatch::ReportUnknown(const Guid& terrainGuid,
     return Result<void>::Success();
 }
 
-Result<void> TerrainEditorPatchWatch::CheckTerrain(TerrainWorldSubsystem& subsystem,
-                                                   const Guid& terrainGuid, Array<Guid>& unknown,
-                                                   bool& requested) noexcept {
-    const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
-    auto patches = TerrainPatchSet::Collect(world_, *info);
-    if (!patches) {
-        return Result<void>::Failure(patches.Error());
-    }
-
-    if (auto reported = ReportUnknown(terrainGuid, patches.Value(), unknown); !reported) {
-        return reported;
-    }
-
+Result<void> TerrainEditorPatchWatch::CollectChanged(const TerrainInfo& info,
+                                                     const TerrainPatchSet& patches,
+                                                     Array<Changed>& out) const noexcept {
+    out.Clear();
     Array<ObjectHandle> components(TerrainAllocator());
-    if (auto listed = info->ComponentsInRowMajorOrder(components); !listed) {
+    if (auto listed = info.ComponentsInRowMajorOrder(components); !listed) {
         return listed;
     }
 
     for (const ObjectHandle component : components) {
-        const Optional<IntVec2> key = info->ComponentKey(component);
+        const Optional<IntVec2> key = info.ComponentKey(component);
         if (!key.HasValue()) {
             continue;
         }
 
-        const ObjectHandle proxy = info->ComponentProxy(*key);
-        auto level = world_.GetActorLevel(proxy);
+        Changed changed;
+        changed.component = component;
+        changed.key = *key;
+        changed.proxy = info.ComponentProxy(*key);
+        auto level = world_.GetActorLevel(changed.proxy);
         if (!level) {
             return Result<void>::Failure(level.Error());
         }
 
-        TerrainMergeKind kinds = TerrainMergeKind::None;
         auto compared =
             world_.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
                 if (const TerrainComponentEditData* const data = value.EditData()) {
-                    kinds = patches.Value().CompareRows(*key, level.Value(),
-                                                        data->merged.patches.View());
+                    changed.kinds =
+                        patches.CompareRows(*key, level.Value(), data->merged.patches.View());
                 }
             });
         if (!compared) {
             return Result<void>::Failure(compared.Error());
         }
 
-        if (kinds == TerrainMergeKind::None) {
+        if (changed.kinds == TerrainMergeKind::None) {
             continue;
         }
 
-        if (auto asked = subsystem.RequestMerge(terrainGuid, component, kinds); !asked) {
+        if (auto added = out.TryPushBack(changed); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainEditorPatchWatch::LoadChanged(TerrainPatchSet& patches,
+                                                  Span<const Changed> changed) noexcept {
+    Array<Guid> layers(TerrainAllocator());
+    Array<IntVec2> keys(TerrainAllocator());
+    for (const TerrainMergeKind kind : {TerrainMergeKind::Heightmap, TerrainMergeKind::Weightmap}) {
+        if (auto listed = patches.MergedLayers(kind, layers); !listed) {
+            return listed;
+        }
+
+        keys.Clear();
+        for (const Changed& entry : changed) {
+            if (!HasTerrainMergeKind(entry.kinds, kind)) {
+                continue;
+            }
+
+            if (auto added = keys.TryPushBack(entry.key); !added) {
+                return added;
+            }
+        }
+
+        if (auto loaded = patches.LoadImages(layers.View(), keys.View(), kind); !loaded) {
+            return loaded;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainEditorPatchWatch::CheckTerrain(TerrainWorldSubsystem& subsystem,
+                                                   const Guid& terrainGuid,
+                                                   Array<ObjectHandle>& unknown,
+                                                   bool& requested) noexcept {
+    const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
+    auto collected = TerrainPatchSet::Collect(world_, *info);
+    if (!collected) {
+        return Result<void>::Failure(collected.Error());
+    }
+
+    TerrainPatchSet& patches = collected.Value();
+    if (auto noted = NoteUnknown(terrainGuid, patches, true, unknown); !noted) {
+        return noted;
+    }
+
+    Array<Changed> changed(TerrainAllocator());
+    if (auto compared = CollectChanged(*info, patches, changed); !compared) {
+        return compared;
+    }
+
+    if (changed.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (auto loaded = LoadChanged(patches, changed.View()); !loaded) {
+        return loaded;
+    }
+
+    // 풀지 못한 패치가 나오면 그 상태를 모르므로 다시 견준다. 까닭은 푸는 쪽이 알렸다.
+    const usize known = unknown.Size();
+    if (auto noted = NoteUnknown(terrainGuid, patches, false, unknown); !noted) {
+        return noted;
+    }
+
+    if (unknown.Size() != known) {
+        if (auto compared = CollectChanged(*info, patches, changed); !compared) {
+            return compared;
+        }
+    }
+
+    for (const Changed& entry : changed) {
+        if (auto asked = subsystem.RequestMerge(terrainGuid, entry.component, entry.kinds);
+            !asked) {
             return asked;
         }
 
         requested = true;
-        if (auto noted = subsystem.NoteProxyModified(terrainGuid, proxy); !noted) {
+        if (auto noted = subsystem.NoteProxyModified(terrainGuid, entry.proxy); !noted) {
             return noted;
         }
     }
@@ -224,7 +298,7 @@ bool TerrainEditorPatchWatch::Check(bool retryFailed) noexcept {
     hasFailed_ = false;
     hasChecked_ = Remember(*subsystem).IsOk();
     bool requested = false;
-    Array<Guid> unknown(TerrainAllocator());
+    Array<ObjectHandle> unknown(TerrainAllocator());
     for (usize index = 0; index < subsystem->InfoCount(); ++index) {
         const TerrainInfo& info = subsystem->InfoAt(index);
         if (info.Owner().IsNull()) {

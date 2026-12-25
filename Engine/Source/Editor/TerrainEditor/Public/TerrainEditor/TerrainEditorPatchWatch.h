@@ -8,11 +8,13 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Math/Transform.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/TerrainAllocator.h>
+#include <Terrain/World/TerrainMergeKind.h>
 
 namespace rocks {
 
@@ -30,8 +32,8 @@ class World;
 //   (void)watch.Check(true);    // 저장 전 — 앞서 실패한 지형도 다시 견준다
 //
 // 패치의 번호(TerrainWorldSubsystem::PatchSerial), 텍스처의 번호(TerrainPatchImageSource::Serial),
-// 로드된 레벨, 지형의 목록과 위치가 앞의 것과 같으면 바로 돌아온다. edit layer 목록의 변화는 보지
-// 않는다: 그 조작과 undo가 병합을 예약한다.
+// 로드된 레벨, 지형의 목록과 위치와 칠 layer가 앞의 것과 같으면 바로 돌아온다. edit layer 목록의
+// 변화는 보지 않는다: 그 조작과 undo가 병합을 예약한다.
 //
 // 수명: world를 빌린다. 게임 스레드 전용이다.
 class ROCKS_TERRAINEDITOR_API TerrainEditorPatchWatch final {
@@ -48,6 +50,9 @@ public:
     // 바뀐 것이 있으면 견주고 예약한다. 하나라도 예약했으면 참이다. 예약한 component의 proxy는
     // 재저장 목록에 넣는다. 주인이 없는 지형은 병합할 수 없어 견주지 않는다.
     //
+    // 달라진 component에 닿는 패치의 텍스처는 여기서 먼저 푼다. 풀지 못하면 그 패치는 앞의 결과를
+    // 그대로 두고 예약하지 않는다: 병합하지 못할 예약으로 레벨을 더럽히지 않는다.
+    //
     // 패치나 그 텍스처를 읽지 못하거나 예약이 실패하면 Warning이고, 그 지형은 다음에 무엇이 바뀔
     // 때나 retryFailed로 부를 때 다시 견준다.
     bool Check(bool retryFailed = false) noexcept;
@@ -60,6 +65,7 @@ private:
         Guid terrainGuid;
         uint64 serial = 0;
         uint64 revision = 0;
+        uint64 layersRevision = 0;
         ObjectHandle owner{};
         bool hasFrame = false;
         Transform frame;
@@ -71,6 +77,14 @@ private:
 
         ObjectHandle object{};
         AssetId asset;
+    };
+
+    // 패치 행이 지금의 패치와 다른 component 하나다.
+    struct Changed {
+        ObjectHandle component{};
+        ObjectHandle proxy{};
+        IntVec2 key;
+        TerrainMergeKind kinds = TerrainMergeKind::None;
     };
 
     // 로드된 레벨을 차례로 준다. 없애는 중인 레벨은 뺀다.
@@ -87,20 +101,28 @@ private:
     // 지금의 상태를 기억한다. 실패는 할당 오류다.
     Result<void> Remember(TerrainWorldSubsystem& subsystem) noexcept;
 
-    // 텍스처를 묻지 못한 패치를 unknown에 더한다. 처음 보는 패치만 알린다. 실패는 할당 오류다.
-    Result<void> ReportUnknown(const Guid& terrainGuid, const TerrainPatchSet& patches,
-                               Array<Guid>& unknown) const noexcept;
+    // 텍스처를 읽지 못한 패치의 컴포넌트를 unknown에 더한다. reports면 처음 보는 패치를 알린다.
+    // 실패는 할당 오류다.
+    Result<void> NoteUnknown(const Guid& terrainGuid, const TerrainPatchSet& patches, bool reports,
+                             Array<ObjectHandle>& unknown) const noexcept;
+
+    // 행이 patches와 다른 component를 out에 모은다(먼저 비운다).
+    Result<void> CollectChanged(const TerrainInfo& info, const TerrainPatchSet& patches,
+                                Array<Changed>& out) const noexcept;
+
+    // changed에 닿는 패치의 텍스처를 푼다. 풀지 못한 것은 patches가 알린다. 실패는 할당 오류다.
+    static Result<void> LoadChanged(TerrainPatchSet& patches, Span<const Changed> changed) noexcept;
 
     // 지형의 component를 모두 견준다. 예약했으면 requested를 참으로 한다(실패해도 앞의 예약은
     // 남는다).
     Result<void> CheckTerrain(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
-                              Array<Guid>& unknown, bool& requested) noexcept;
+                              Array<ObjectHandle>& unknown, bool& requested) noexcept;
 
     World& world_;
     Array<Member> members_{TerrainAllocator()};
     Array<Level> levels_{TerrainAllocator()};
-    // 텍스처를 묻지 못했다고 알린 패치의 키다.
-    Array<Guid> unknownPatches_{TerrainAllocator()};
+    // 텍스처를 읽지 못한 패치의 컴포넌트다.
+    Array<ObjectHandle> unknownPatches_{TerrainAllocator()};
     uint64 patchSerial_ = 0;
     uint64 imageSerial_ = 0;
     bool hasChecked_ = false;

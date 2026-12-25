@@ -35,9 +35,10 @@ bool TextureNearStep(int32 left, int32 right) noexcept {
 
 // 텍스처를 쓰는 장면이다. 칠 layer 이름 Grass와 Rock이 있다.
 struct TextureScene {
-    explicit TextureScene(bool painted = false) noexcept
-        : ops(OpsLayerCount, painted, true, true, nullptr, Targets), patches(ops),
-          ready(patches.Prepare()) {
+    // ground가 있으면 지형을 그 자리와 크기로 놓는다.
+    explicit TextureScene(const Transform* ground = nullptr) noexcept
+        : ops(OpsLayerCount, false, true, true, nullptr, Targets), patches(ops),
+          ready(Place(ground) && patches.Prepare()) {
         if (ready) {
             ops.Subsystem().SetPatchImages(&images);
             patches.Merge(base, holes);
@@ -48,6 +49,21 @@ struct TextureScene {
         if (ready) {
             ops.Subsystem().SetPatchImages(nullptr);
         }
+    }
+
+    bool Place(const Transform* ground) noexcept {
+        if (!ops.ready || ground == nullptr) {
+            return ops.ready;
+        }
+
+        auto root = ops.GetWorld().With<Actor>(
+            ops.owner, [](Actor& actor) noexcept { return actor.RootComponent(); });
+        return root && ops.GetWorld()
+                           .With<SceneComponent>(root.Value(),
+                                                 [&](SceneComponent& scene) noexcept {
+                                                     return scene.SetRelativeTransform(*ground);
+                                                 })
+                           .IsOk();
     }
 
     World& GetWorld() noexcept {
@@ -143,7 +159,7 @@ TEST(TerrainTools_TexturePatchShape) {
 // 끝 texel의 가운데가 사각형의 변에 놓이고 그 사이는 고르게 섞인다. 섞기 방식마다 아래 높이와
 // 합친다.
 TEST(TerrainTools_TexturePatchHeights) {
-    const float values[] = {0.0f, 100.0f, 200.0f, 300.0f, 400.0f, 500.0f, 600.0f, 700.0f, 800.0f};
+    const float values[] = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
     const TerrainPatchBlendMode modes[] = {TerrainPatchBlendMode::AlphaBlend,
                                            TerrainPatchBlendMode::Additive,
                                            TerrainPatchBlendMode::Min, TerrainPatchBlendMode::Max};
@@ -166,8 +182,8 @@ TEST(TerrainTools_TexturePatchHeights) {
         for (int32 y = 0; y < OpsSide; ++y) {
             for (int32 x = 0; x < PatchWidth; ++x) {
                 const bool isInside = x >= 10 && x <= 30 && y >= 10 && y <= 30;
-                // 값이 x마다 10, y마다 30씩 고르게 는다.
-                const double value = (x - 10) * 10.0 + (y - 10) * 30.0;
+                // 값이 x마다 0.1, y마다 0.3씩 고르게 는다.
+                const double value = (x - 10) * 0.1 + (y - 10) * 0.3;
                 const int32 height = math::RoundToInt32(PatchLow + value * step);
                 const uint16 before = static_cast<uint16>(scene.BaseAt(x, y));
                 const int32 wanted =
@@ -184,9 +200,57 @@ TEST(TerrainTools_TexturePatchHeights) {
     }
 }
 
+// 지형의 크기가 축마다 다르거나, 옮기고 돌리고 기울였거나, 패치의 scale이 음수여도 지형의 정점에서
+// 본 모양이 같다. 음수 scale은 그림을 뒤집는다.
+TEST(TerrainTools_TexturePatchFollowsTheGround) {
+    const Quatd turned = Rotator<double>(10.0, 30.0, 5.0).ToQuaternion();
+    const Transform grounds[] = {
+        Transform(Quatd::Identity(), Vec3d::Zero(), Vec3d(100.0, 50.0, 200.0)),
+        Transform(turned, Vec3d(12000.0, -3400.0, 560.0), Vec3d(100.0, 100.0, 100.0)),
+    };
+    const float values[] = {0.0f, 100.0f, 200.0f, 300.0f, 400.0f, 500.0f, 600.0f, 700.0f, 800.0f};
+    for (const Transform& ground : grounds) {
+        for (const double mirror : {1.0, -1.0}) {
+            TextureScene scene(&ground);
+            REQUIRE(scene.ready);
+            CHECK(scene.patches.frame.scale.x == ground.scale.x);
+            scene.images.Set(PatchHeightMap, TerrainPatchImageChannel::Red, TextureThree, values);
+            REQUIRE(!AddTexturePatch(scene.patches, TextureCenter, PatchLow,
+                                     [&](TerrainTexturePatch& patch) noexcept {
+                                         Transform relative = patch.RelativeTransform();
+                                         relative.rotation = scene.patches.frame.rotation;
+                                         relative.scale.x = mirror;
+                                         CHECK(patch.SetRelativeTransform(relative));
+                                         UsePatchHeights(patch);
+                                     })
+                         .IsNull());
+            scene.Merge();
+            const double step = static_cast<double>(TerrainHeightCodec::InverseHeightScale) /
+                                scene.patches.frame.scale.z;
+            usize wrong = 0;
+            // 변에 놓인 정점은 반올림에 따라 갈리므로 안쪽과 바깥쪽만 본다.
+            for (int32 y = 0; y < OpsSide; ++y) {
+                for (int32 x = 0; x < PatchWidth; ++x) {
+                    const bool isInside = x > 10 && x < 30 && y > 10 && y < 30;
+                    const bool isOutside = x < 10 || x > 30 || y < 10 || y > 30;
+                    const double column = mirror > 0.0 ? x - 10 : 30 - x;
+                    const int32 wanted =
+                        math::RoundToInt32(PatchLow + (column * 10.0 + (y - 10) * 30.0) * step);
+                    wrong += isInside && !TextureNearStep(scene.HeightAt(x, y), wanted) ? 1 : 0;
+                    wrong += isOutside && scene.HeightAt(x, y) != scene.BaseAt(x, y) ? 1 : 0;
+                }
+            }
+
+            CHECK(wrong == 0);
+        }
+    }
+}
+
 // 부호화와 0의 뜻, 컴포넌트의 scale Z대로 텍스처 값이 높이가 된다.
 TEST(TerrainTools_TexturePatchEncodings) {
-    TextureScene scene;
+    // world의 0과 지형의 0이 다르다.
+    const Transform ground(Quatd::Identity(), Vec3d(0.0, 0.0, 5000.0), Vec3d(100.0, 100.0, 100.0));
+    TextureScene scene(&ground);
     REQUIRE(scene.ready);
     const double step =
         static_cast<double>(TerrainHeightCodec::InverseHeightScale) / scene.patches.frame.scale.z;
@@ -328,6 +392,38 @@ TEST(TerrainTools_TexturePatchTextureTransform) {
                Vec2d((world.y - texture / 2.0) / texture, -(world.x - texture / 2.0) / texture)));
     // 0인 scale은 아주 작은 값으로 보고, 유한하지 않으면 받지 않는다.
     CHECK(uvAt({.scale = Vec2d(0.0, 1.0), .offset = {}}).IsFinite());
+}
+
+// 텍스처 하나가 아주 작게 되풀이되어도 덮은 자리의 어긋남은 다른 상태다.
+TEST(TerrainTools_TexturePatchStateOfTinyTiles) {
+    TextureScene scene;
+    REQUIRE(scene.ready);
+    const float values[] = {0.0f, 1.0f, 2.0f, 3.0f};
+    scene.images.Set(PatchHeightMap, TerrainPatchImageChannel::Red, TextureTwo, values);
+    const ObjectHandle placed =
+        AddTexturePatch(scene.patches, TextureCenter, PatchLow,
+                        [](TerrainTexturePatch& patch) noexcept { UsePatchHeights(patch); });
+    REQUIRE(!placed.IsNull());
+    const auto stateOf = [&](float rotation) noexcept {
+        CHECK(scene.GetWorld().With<TerrainTexturePatch>(
+            placed, [&](TerrainTexturePatch& patch) noexcept {
+                TerrainPatchTextureTransform transform;
+                transform.useWorldUnitTiling = true;
+                transform.useWorldPosition = true;
+                transform.scale = Vec2d(0.01, 0.01);
+                transform.rotation = rotation;
+                CHECK(patch.SetHeightTransform(transform));
+            }));
+        ContentHash state;
+        scene.Collect([&](TerrainPatchSet& set) noexcept {
+            REQUIRE(set.PatchCount() == 1);
+            state = set.PatchAt(0).heightState;
+        });
+        return state;
+    };
+    const ContentHash straight = stateOf(0.0f);
+    CHECK(straight != ContentHash{} && stateOf(0.0f) == straight);
+    CHECK(stateOf(0.01f) != straight);
 }
 
 // weight 패치는 이름의 칠 layer와 구멍을 칠한다. 같은 layer의 뒤엣것, 소스가 없는 것, 지형에
@@ -556,8 +652,8 @@ TEST(TerrainTools_TexturePatchFollowsTexture) {
     CHECK(scene.HeightAt(20, 20) > PatchLow + 1);
 }
 
-// 텍스처를 읽지 못하면 닿는 component만 실패하고 예약과 앞의 결과가 남는다. 다른 component는
-// 병합된다. 알림은 텍스처마다 한 번이다. 다시 읽히면 이어서 병합한다.
+// 텍스처를 읽지 못하면 닿는 component만 병합하지 않고 예약과 앞의 결과가 남는다. 다른 component는
+// 병합되고, 처리는 실패가 아니다. 알림은 텍스처마다 한 번이다. 다시 읽히면 이어서 병합한다.
 TEST(TerrainTools_TexturePatchUnreadable) {
     TextureScene scene;
     REQUIRE(scene.ready);
@@ -579,21 +675,27 @@ TEST(TerrainTools_TexturePatchUnreadable) {
             ErrorCode::CorruptData;
         const usize warnings = scene.ops.logs.ToolWarnings();
         auto merged = process();
-        CHECK(!merged && merged.Error() == ErrorCode::CorruptData);
+        REQUIRE(merged);
+        CHECK(merged.Value().blockedComponents == 1);
+        CHECK(merged.Value().heightComponents == 1);
         CHECK(scene.ops.logs.ToolWarnings() == warnings + 1);
+        CHECK(scene.ops.logs.ToolErrors() == 0);
         TerrainMergeBatch batch;
         REQUIRE(scene.ops.Subsystem().TakeMergeRequests(OpsTerrainGuid(), batch));
         CHECK(batch.full == TerrainMergeKind::None);
         REQUIRE(batch.components.Size() == 1);
         CHECK(batch.components[0].component == scene.ops.component);
-        CHECK(batch.components[0].kind == TerrainMergeKind::Heightmap);
+        // 높이가 옛것이라 충돌도 다시 만들지 않았다.
+        CHECK(batch.components[0].kind ==
+              (TerrainMergeKind::Heightmap | TerrainMergeKind::Collision));
         scene.patches.Read(scene.merged, scene.holes);
         CHECK(OpsSameHeights(scene.base, scene.merged));
         scene.images.findError = ErrorCode::None;
         scene.images.describeError = ErrorCode::None;
     }
 
-    REQUIRE(process());
+    auto again = process();
+    REQUIRE(again && again.Value().blockedComponents == 0);
     scene.patches.Read(scene.merged, scene.holes);
     CHECK(!OpsSameHeights(scene.base, scene.merged));
 
@@ -623,7 +725,56 @@ TEST(TerrainTools_TexturePatchUnreadable) {
     // 소스가 없는 World에서도 조용히 빠지지 않는다.
     scene.ops.Subsystem().SetPatchImages(nullptr);
     auto merged = process();
-    CHECK(!merged && merged.Error() == ErrorCode::NotReady);
+    REQUIRE(merged);
+    CHECK(merged.Value().blockedComponents == 1);
+    CHECK(scene.ops.Subsystem().HasMergeRequests(OpsTerrainGuid()));
+}
+
+// 레벨을 내려 빠졌던 패치가 돌아왔는데 텍스처를 읽지 못하면 빠졌다는 마커가 남는다: 다른 종류를
+// 병합해도, 다시 견주어도 그대로다. 텍스처가 읽히면 병합하고 지운다.
+TEST(TerrainTools_TexturePatchBackWithoutTexture) {
+    TextureScene scene;
+    REQUIRE(scene.ready);
+    const float values[] = {300.0f, 300.0f, 300.0f, 300.0f};
+    scene.images.Set(PatchHeightMap, TerrainPatchImageChannel::Red, TextureTwo, values);
+    REQUIRE(!AddTexturePatch(scene.patches, TextureCenter, PatchLow,
+                             [](TerrainTexturePatch& patch) noexcept { UsePatchHeights(patch); })
+                 .IsNull());
+    scene.Merge();
+    const auto rowsOf = [&]() noexcept { return PatchRowsOf(scene.patches, scene.ops.component); };
+    const auto compare = [&]() noexcept {
+        TerrainMergeKind kinds = TerrainMergeKind::None;
+        const Array<TerrainAppliedPatch> rows = rowsOf();
+        scene.Collect([&](TerrainPatchSet& set) noexcept {
+            auto level = scene.GetWorld().GetActorLevel(scene.ops.owner);
+            REQUIRE(level);
+            kinds = set.CompareRows(IntVec2(0, 0), level.Value(), rows.View());
+        });
+        return kinds;
+    };
+    Array<TerrainAppliedPatch> rows = rowsOf();
+    REQUIRE(rows.Size() == 1 && !rows[0].missing);
+    const ContentHash state = rows[0].heightState;
+    // 상태를 지우지 않은 행과 지운 행이다.
+    for (const bool isCleared : {false, true}) {
+        rows[0].missing = true;
+        rows[0].heightState = isCleared ? ContentHash{} : state;
+        SetPatchRows(scene.patches, scene.ops.component, rows.View());
+        scene.images.describeError = ErrorCode::NotFound;
+        CHECK(compare() == TerrainMergeKind::None);
+        scene.patches.Process(TerrainMergeKind::Weightmap);
+        rows = rowsOf();
+        REQUIRE(rows.Size() == 1);
+        CHECK(rows[0].missing);
+
+        scene.images.describeError = ErrorCode::None;
+        CHECK(compare() == TerrainMergeKind::Heightmap);
+        scene.patches.Process(TerrainMergeKind::Heightmap);
+        rows = rowsOf();
+        REQUIRE(rows.Size() == 1);
+        CHECK(!rows[0].missing && rows[0].heightState == state);
+        CHECK(compare() == TerrainMergeKind::None);
+    }
 }
 
 // 숨긴 layer의 패치가 쓰는 텍스처와 닿지 않는 패치의 텍스처는 풀지 않는다.
@@ -642,7 +793,17 @@ TEST(TerrainTools_TexturePatchLoadsWhatItUses) {
     scene.Merge();
     CHECK(scene.images.findCount == 0);
     CHECK(OpsSameHeights(scene.base, scene.merged));
-    scene.patches.ChangePatchLayer([](TerrainEditLayer& layer) noexcept { layer.visible = true; });
+    // 보여도 높이 alpha가 0이면 쓰지 않고, 높이만 바꾸는 패치는 weight를 병합할 때 풀지 않는다.
+    scene.patches.ChangePatchLayer([](TerrainEditLayer& layer) noexcept {
+        layer.visible = true;
+        layer.heightAlpha = 0.0f;
+    });
+    scene.Merge();
+    CHECK(scene.images.findCount == 0);
+    scene.patches.ChangePatchLayer(
+        [](TerrainEditLayer& layer) noexcept { layer.heightAlpha = 1.0f; });
+    scene.patches.Process(TerrainMergeKind::Weightmap);
+    CHECK(scene.images.findCount == 0);
     scene.Merge();
     CHECK(scene.images.findCount == 1);
 }
@@ -658,10 +819,11 @@ TEST(TerrainTools_TexturePatchCombinedAndCollapsed) {
     REQUIRE(!AddTexturePatch(scene.patches, Vec2d(OpsQuads, 20.0), PatchLow,
                              [](TerrainTexturePatch& patch) noexcept {
                                  UsePatchHeights(patch);
-                                 CHECK(patch.SetFalloff(300.0f));
+                                 CHECK(patch.SetFalloff(5.0f));
                              })
                  .IsNull());
     scene.Merge();
+    CHECK(!OpsSameHeights(scene.base, scene.merged));
     {
         TerrainDiscardChangeSink sink;
         auto edit = TerrainWorldEdit::Open(world, OpsTerrainGuid(), sink);

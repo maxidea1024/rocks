@@ -8,6 +8,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Error.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
@@ -33,7 +34,7 @@ class World;
 //   if (!patches) { return patches.Error(); }
 //   const Guid layers[] = {patchLayerGuid};
 //   const IntVec2 components[] = {IntVec2(1, 0)};
-//   (void)patches.Value().LoadImages(layers, components);
+//   (void)patches.Value().LoadImages(layers, components, TerrainMergeKind::Heightmap);
 //   Array<uint32> touching(TerrainAllocator());
 //   (void)patches.Value().Touching(patchLayerGuid, IntVec2(1, 0), touching);
 //   for (const uint32 patch : touching) {
@@ -75,11 +76,23 @@ public:
     // 할당 오류다.
     Result<void> Touching(const Guid& layer, IntVec2 component, Array<uint32>& out) const noexcept;
 
-    // layers에 붙고 components의 칸에 닿는 텍스처 패치의 텍스처를 푼다. 이미 푼 것은 그대로 둔다.
-    // 읽지 못한 텍스처는 하나에 한 번 Warning을 남기고, 그 텍스처를 쓰는 FillHeights와
-    // FillWeights가 그 오류로 실패한다. Collect할 때의 텍스처 값 소스가 살아 있어야 한다. 게임
-    // 스레드에서 부른다. 실패는 할당 오류다.
-    Result<void> LoadImages(Span<const Guid> layers, Span<const IntVec2> components) noexcept;
+    // kind(Heightmap이나 Weightmap 하나)를 병합할 때 패치가 값을 넣는 패치 layer를 out에
+    // 담는다(먼저 비운다): 보이고 그 종류의 alpha가 0이 아닌 것이다. 실패는 할당 오류다.
+    Result<void> MergedLayers(TerrainMergeKind kind, Array<Guid>& out) const noexcept;
+
+    // layers에 붙고 components의 칸에 닿는 텍스처 패치가 kind(Heightmap이나 Weightmap 하나)에 쓰는
+    // 텍스처를 푼다. 이미 푼 것은 그대로 둔다. 풀지 못한 텍스처는 하나에 한 번 Warning을 남긴다
+    // (TerrainPatchImageSource::ShouldReport). 그 패치는 상태를 모르는 것이 되고(TerrainPatch의
+    // heightFailure, weightFailure), 그 텍스처를 쓰는 FillHeights와 FillWeights가 실패한다.
+    // Collect할 때의 텍스처 값 소스가 살아 있어야 한다. 게임 스레드에서 부른다. 실패는 할당 오류다.
+    Result<void> LoadImages(Span<const Guid> layers, Span<const IntVec2> components,
+                            TerrainMergeKind kind) noexcept;
+
+    // 패치가 높이에 쓰는 텍스처를 읽지 못하는 까닭이다. 읽을 수 있거나 쓰지 않으면 None이다.
+    ErrorCode HeightTextureFailure(uint32 patch) const noexcept;
+
+    // 패치가 칠 layer paintLayer에 쓰는 텍스처의 것이다.
+    ErrorCode WeightTextureFailure(uint32 patch, const AssetId& paintLayer) const noexcept;
 
     bool AffectsHeights(uint32 patch) const noexcept {
         const TerrainPatch& value = patches_[patch];
@@ -129,14 +142,26 @@ private:
         Guid instance;
     };
 
+    // 지형의 패치 layer 하나다.
+    struct PatchLayer {
+        Guid guid;
+        bool visible = true;
+        float heightAlpha = 1.0f;
+        float weightAlpha = 1.0f;
+    };
+
     explicit TerrainPatchSet(const TerrainInfo& info) noexcept;
+
+    // owner의 패치 layer를 layers_에 모은다.
+    Result<void> ReadLayers(World& world, ObjectHandle owner) noexcept;
 
     bool IsVertexCount(usize count) const noexcept;
     bool Touches(const TerrainPatch& patch, IntVec2 component) const noexcept;
     Result<void> ReadLevels(World& world) noexcept;
 
-    // layer가 읽는 텍스처를 풀고, 풀지 못했으면 알린다.
-    Result<void> LoadLayer(const TerrainPatch& patch, TerrainPatchTextureLayer& layer) noexcept;
+    // layer가 읽는 텍스처를 풀고, 풀지 못했으면 알리고 failure에 처음 오류를 둔다.
+    Result<void> LoadLayer(const TerrainPatch& patch, TerrainPatchTextureLayer& layer,
+                           ErrorCode& failure) noexcept;
     void LoadTexture(TerrainPatchTexture& texture) noexcept;
     Result<void> ReportTexture(const TerrainPatch& patch,
                                const TerrainPatchTexture& texture) noexcept;
@@ -154,7 +179,7 @@ private:
     bool IsRemoved(const TerrainAppliedPatch& row) const noexcept;
 
     Array<TerrainPatch> patches_{TerrainAllocator()};
-    Array<Guid> layers_{TerrainAllocator()};
+    Array<PatchLayer> layers_{TerrainAllocator()};
     Array<LoadedLevel> levels_{TerrainAllocator()};
     // 읽지 못했다고 알린 텍스처다.
     Array<AssetId> reportedTextures_{TerrainAllocator()};
