@@ -81,8 +81,12 @@ struct TitleBench {
     // write가 적은 속성의 type 노드다. 적지 않은 필드는 기록에 없다(노드가 기본값을 읽는다).
     bool Add(Guid id, StringView type, WriteFunction write) noexcept {
         const MaterialNodeDefinition* definition = catalog.Find(Intern(type));
-        if (definition == nullptr || definition->propertiesSchema == nullptr) {
+        if (definition == nullptr) {
             return false;
+        }
+
+        if (definition->propertiesSchema == nullptr) {
+            return write == nullptr && AddRaw(id, type, {});
         }
 
         NodePropertyWriter writer(allocator, definition->propertiesSchema());

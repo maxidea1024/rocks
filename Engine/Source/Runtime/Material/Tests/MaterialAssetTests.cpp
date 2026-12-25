@@ -889,7 +889,12 @@ TEST(Material_FunctionLibraryTags) {
             CHECK(value.description.TryAppend(Letter));
         }
     }));
-    collect([](Span<const PackageTag> tags) noexcept { CHECK(tags.IsEmpty()); });
+    // 드러내지 않은 함수도 노출 이름은 남긴다(호출 노드의 제목).
+    const auto onlyCaption = [&](Span<const PackageTag> tags) noexcept {
+        CHECK(tags.Size() == 1);
+        CHECK(count(tags, MaterialFunctionCaptionTagKey, "Soft Blend") == 1);
+    };
+    collect(onlyCaption);
 
     REQUIRE(edit([](MaterialFunction& value) noexcept { value.exposeToLibrary = true; }));
     collect([&](Span<const PackageTag> tags) noexcept {
@@ -912,7 +917,7 @@ TEST(Material_FunctionLibraryTags) {
     REQUIRE(edit([](MaterialFunction& value) noexcept {
         value.usage = material::MaterialFunctionUsage::Layer;
     }));
-    collect([](Span<const PackageTag> tags) noexcept { CHECK(tags.IsEmpty()); });
+    collect(onlyCaption);
     registrations.Clear();
 }
 

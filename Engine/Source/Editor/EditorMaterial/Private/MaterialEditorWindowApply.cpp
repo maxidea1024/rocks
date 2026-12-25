@@ -7,12 +7,12 @@
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
 #include "MaterialDiagnosis.h"
+#include "NodeTitles/MaterialAssetTitles.h"
 #include "Preview/MaterialPreview.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
-#include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
@@ -70,13 +70,13 @@ Result<void> MaterialEditorWindow::ReadAssetPath(String& out) const noexcept {
 }
 
 Result<void> MaterialEditorWindow::ReadAssetName(String& out) const noexcept {
-    String text(allocator_);
-    if (auto read = ReadAssetPath(text); !read) {
-        return read;
+    const auto named = ReadMaterialAssetName(allocator_, assets_->Service().Index(),
+                                             assets_->Packages(), asset_, out);
+    if (!named) {
+        return Result<void>::Failure(named.Error());
     }
 
-    const auto path = ParseLogicalPath(allocator_, text.View());
-    return path ? out.TryAssign(path.Value().Name()) : Result<void>::Failure(path.Error());
+    return named.Value() ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotFound);
 }
 
 Result<void> MaterialEditorWindow::ReadApplyErrors(MaterialApplyErrors& out) noexcept {

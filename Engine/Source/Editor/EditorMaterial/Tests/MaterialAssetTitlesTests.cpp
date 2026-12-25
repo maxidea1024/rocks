@@ -2,8 +2,12 @@
 #include "MaterialNodeAssetsTestBench.h"
 
 #include <Base/Compiler.h>
+#include <Material/MaterialAggregate.generated.h>
+#include <Material/MaterialAggregate.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/AggregateProperties.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/AggregateProperties.h>
 #include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphReadView.h>
 #include <TestSupport/Test.h>
@@ -22,6 +26,7 @@ namespace {
 
 constexpr uint64 CollectionId = 4320;
 constexpr uint64 UnsavedFunctionId = 4321;
+constexpr uint64 AggregateId = 4322;
 constexpr StringView Collection = "Material.ParameterCollectionValue";
 
 struct TitlesBench : NodeAssetsBench {
@@ -55,17 +60,6 @@ struct TitlesBench : NodeAssetsBench {
         return title.name.View() == name && title.details.View() == details;
     }
 
-    // 함수의 노출 이름을 바꾸고 저장한다.
-    bool Expose(uint64 function, StringView caption) noexcept {
-        return WithBorrow<MaterialFunction>(
-                   set->Registry(), RepresentativeOf(*set, function),
-                   [&](MaterialFunction& value) noexcept {
-                       return value.userExposedCaption.TryAssign(caption).IsOk();
-                   }) &&
-               set->MarkDirty(FixedId(function)) &&
-               set->Save(FixedId(function), lock, EditorSaveOptions{});
-    }
-
     MaterialAssetTitles titles;
     GraphNodeTitle title;
 };
@@ -88,10 +82,54 @@ TEST(MaterialAssetTitles_Functions) {
 
     // 저장하면 색인이 바뀌어 번호가 달라진다.
     const uint64 before = bench.titles.Revision();
-    REQUIRE(bench.Expose(FirstFunctionId, "Blend Layers"));
+    REQUIRE(bench.ExposeFunction(FirstFunctionId, "Blend Layers"));
     CHECK(bench.titles.Revision() != before);
     REQUIRE(bench.ReadChosen(Call, "materialFunction", FirstFunctionId));
     CHECK(bench.Is("Blend Layers", {}));
+    // 여러 줄이면 첫 줄만 이름이다.
+    REQUIRE(bench.ExposeFunction(FirstFunctionId, "Blend\nTwo layers"));
+    REQUIRE(bench.ReadChosen(Call, "materialFunction", FirstFunctionId));
+    CHECK(bench.Is("Blend", "Two layers"));
+}
+
+// 보이는 에셋은 하나씩이고, 노출 이름을 바꾸면 그 이름만 달라진다.
+TEST(MaterialAssetTitles_CollectsNames) {
+    TitlesBench bench;
+    REQUIRE(bench.ok);
+    Array<MaterialAssetTitles::ShownName> names(bench.env.allocator);
+    // 시험 문서의 호출 노드 둘은 모두 MF_First를 부른다.
+    REQUIRE(bench.titles.CollectNames(bench.mutator->View(), names));
+    REQUIRE(names.Size() == 1);
+    CHECK(names[0].asset == FixedId(FirstFunctionId));
+    CHECK(names[0].name.View() == "MF_First");
+    REQUIRE(bench.ExposeFunction(FirstFunctionId, "Blend"));
+    REQUIRE(bench.titles.CollectNames(bench.mutator->View(), names));
+    REQUIRE(names.Size() == 1);
+    CHECK(names[0].name.View() == "Blend");
+}
+
+// 사용자 aggregate는 그 에셋의 이름이다. 엔진 aggregate면 고른 에셋을 쓰지 않는다.
+TEST(MaterialAssetTitles_Aggregates) {
+    TitlesBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(bench.MakeAsset<MaterialAggregate>("MA_Coat", AggregateId));
+    constexpr StringView Aggregate = "Material.Aggregate";
+    REQUIRE(bench.ReadChosen(Aggregate, "userAggregate", AggregateId));
+    CHECK(bench.Is("Aggregate", {}));
+
+    const TypeSchema& schema =
+        bench.catalog.Catalog().Find(bench.Intern(Aggregate))->propertiesSchema();
+    NodePropertyWriter writer(bench.env.allocator, schema);
+    REQUIRE(writer.WriteEnum("kind", material::AggregateKind::UserDefined));
+    auto user = writer.Finish();
+    REQUIRE(user);
+    REQUIRE(bench.Read(Aggregate, user.Value()));
+    CHECK(bench.Is("Aggregate", {}));
+    Array<uint8> chosen(bench.env.allocator);
+    REQUIRE(bench.WithReference(bench.Intern(Aggregate), user.Value().View(), "userAggregate",
+                                FixedId(AggregateId), chosen));
+    REQUIRE(bench.Read(Aggregate, chosen));
+    CHECK(bench.Is("MA_Coat", {}));
 }
 
 // 컬렉션의 이름은 설명의 첫 줄이고 종류의 이름이 그 아래다.

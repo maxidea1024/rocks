@@ -173,6 +173,7 @@ void MaterialNodeViewing::Toggle(Guid node) noexcept {
 
     const Guid target = found.Value().HasValue() ? *found.Value() : Guid{};
     seenRevision_ = args_.readRevision.Execute();
+    seenNames_ = NamesRevision();
     if (target == viewed_) {
         Show({}, String(allocator_));
         return;
@@ -191,6 +192,10 @@ bool MaterialNodeViewing::IsViewing(Guid node) const noexcept {
     return found && found.Value().HasValue() && *found.Value() == viewed_;
 }
 
+uint64 MaterialNodeViewing::NamesRevision() const noexcept {
+    return args_.titles ? args_.titles->Revision() : 0;
+}
+
 void MaterialNodeViewing::Update() noexcept {
     if (viewed_ == Guid{}) {
         return;
@@ -202,7 +207,8 @@ void MaterialNodeViewing::Update() noexcept {
     }
 
     const uint64 revision = args_.readRevision.Execute();
-    if (revision == seenRevision_) {
+    const uint64 names = NamesRevision();
+    if (revision == seenRevision_ && names == seenNames_) {
         return;
     }
 
@@ -220,6 +226,7 @@ void MaterialNodeViewing::Update() noexcept {
     }
 
     seenRevision_ = revision;
+    seenNames_ = names;
     if (found.Value().HasValue()) {
         Show(viewed_, Move(title));
     } else {

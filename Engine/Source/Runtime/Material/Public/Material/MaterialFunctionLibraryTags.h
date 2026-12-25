@@ -2,9 +2,10 @@
 
 #include <Core/Text/StringView.h>
 
-// 라이브러리에 드러낸 머티리얼 함수의 색인 태그다(Docs/Design/MaterialEditor 9.2절 MEN2b). 저장할
-// 때 MaterialFunction 태그 hook이 남기고, 편집기가 함수를 열지 않고 Palette와 노드 메뉴를 채울 때
-// 읽는다. exposeToLibrary가 켜지고 usage가 General인 함수에만 있다.
+// 머티리얼 함수의 색인 태그다(Docs/Design/MaterialEditor 9.2절 MEN2b). 저장할 때 MaterialFunction
+// 태그 hook이 남기고, 편집기가 함수를 열지 않고 Palette와 노드 메뉴, 호출 노드의 제목을 채울 때
+// 읽는다. 노출 이름(Caption)은 모든 함수에 있고, 나머지는 라이브러리에 드러낸 함수
+// (exposeToLibrary가 켜지고 usage가 General)에만 있다.
 //
 // 사용 예(색인에서 드러낸 함수 찾기):
 //   for (const PackageTag& tag : entry.tags) {

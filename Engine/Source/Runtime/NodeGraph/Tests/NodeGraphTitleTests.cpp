@@ -48,6 +48,13 @@ TEST(NodeGraph_ReadNodeTitle) {
     CHECK(title.name.View() == "Named by the domain");
     CHECK(title.details.IsEmpty());
 
+    // 종류의 이름은 도메인이 정한 제목과 상관없다.
+    String type(env.allocator);
+    REQUIRE(ReadGraphNodeTypeName(view, add, type));
+    CHECK(type.View() == "Add");
+    REQUIRE(ReadGraphNodeTypeName(view, unknown, type));
+    CHECK(type.View() == "Test.Unregistered");
+
     env.schema.titleError = ErrorCode::OutOfMemory;
     CHECK(ReadGraphNodeTitle(view, add, env.allocator, title).Error() == ErrorCode::OutOfMemory);
 }

@@ -134,8 +134,12 @@ public:
     // 마지막으로 본 뒤 셰이더 컴파일이 또 끝났는지다. 마지막 Update가 실패했으면 거짓이다.
     bool HasShaderChanges() const noexcept;
 
-    // 셰이더 오류만 다시 고른다. 번역하지 않는다(MES17). 오류: 할당 실패, 머티리얼을 읽지 못함(앞
-    // 결과는 비운다).
+    // 마지막으로 본 뒤 노드 제목에 보이는 에셋 이름이 바뀌었을 수 있는지다. 마지막 Update가
+    // 실패했으면 거짓이다.
+    bool HasNameChanges() const noexcept;
+
+    // 셰이더 오류를 다시 고르고 노드 제목을 다시 읽는다. 번역하지 않는다(MES17). 오류: 할당 실패,
+    // 머티리얼을 읽지 못함(앞 결과는 비운다).
     Result<MaterialDiagnosisChange> UpdateShaderErrors() noexcept;
 
     // 오류가 먼저, 경고가 나중이다. 그 안에서는 번역기가 낸 순서다. Info는 없다.
@@ -220,6 +224,8 @@ private:
                          const nodegraph::GraphDiagnosticList& from,
                          Span<const material::MaterialExpandedSite> sites,
                          nodegraph::GraphDiagnosticSeverity severity, Findings& out) const noexcept;
+    // findings의 노드 제목을 다시 읽는다.
+    Result<void> RefreshTitles(Findings& findings) const noexcept;
     // 셰이더 오류와 번역 결과를 합쳐 found_를 바꾼다.
     Result<MaterialDiagnosisChange> Present() noexcept;
     // translated에 그 원문의 셰이더 결과를 더해 out에 담는다. verdict는 셰이더 결과다.
@@ -255,6 +261,8 @@ private:
     bool examined_ = false;
     // 마지막으로 본 셰이더 실패 목록의 순번이다.
     uint64 shaderRevision_ = 0;
+    // 마지막으로 제목을 읽은 에셋 이름의 번호다.
+    uint64 namesRevision_ = 0;
     // 지난번 번역 입력의 키와 노드 속성의 해시다(결과 노드가 없었거나 실패했으면 비었다). 키는
     // 파라미터 기본값처럼 셰이더에 들지 않는 값을 빼지만 진단은 그 값도 본다.
     Optional<ContentHash> key_;

@@ -1,4 +1,5 @@
 #include "../Private/MaterialDiagnosis.h"
+#include "../Private/NodeTitles/MaterialAssetTitles.h"
 #include "MaterialNodeAssetsTestBench.h"
 #include "MaterialShaderResultTestBench.h"
 
@@ -16,6 +17,7 @@
 namespace material_diagnosis_tests_file {
 
 using namespace material_node_assets_test;
+using editor::MaterialAssetTitles;
 using editor::MaterialDiagnosis;
 using editor::MaterialDiagnosisChange;
 using rocks::material_shader_result_test::ShaderResultBench;
@@ -62,12 +64,23 @@ struct DiagnosisBench {
                 main.id = NodeAssetsGraph;
                 return value.graph.graphs.TryPushBack(Move(main)).IsOk();
             });
+        auto named = UniquePtr<MaterialAssetTitles>::TryMake(
+            nodes.env.allocator, nodes.env.allocator,
+            MaterialAssetTitles::Sources{.index = nodes.project.index,
+                                         .packages = *nodes.set,
+                                         .catalog = nodes.catalog.Catalog()});
+        if (!named) {
+            return false;
+        }
+
+        titles = Move(named.Value());
         auto made = UniquePtr<MaterialDiagnosis>::TryMake(
             nodes.env.allocator, nodes.env.allocator,
             MaterialDiagnosis::Sources{.packages = *nodes.set,
                                        .catalog = nodes.catalog,
                                        .material = material,
-                                       .shaders = &shaders.table});
+                                       .shaders = &shaders.table,
+                                       .titles = titles.Get()});
         if (!filled || !made) {
             return false;
         }
@@ -209,6 +222,7 @@ struct DiagnosisBench {
     NodeAssetsBench nodes;
     ShaderResultBench shaders;
     ObjectHandle material;
+    UniquePtr<MaterialAssetTitles> titles;
     UniquePtr<MaterialDiagnosis> diagnosis;
     bool ok = false;
 };
@@ -403,6 +417,26 @@ TEST(MaterialDiagnosis_FunctionErrorsFollowTheFunction) {
     // 쓰지 않는 함수의 변경은 보지 않는다.
     REQUIRE(bench.WireFunction(SecondFunctionId, SecondA, SecondExtra));
     CHECK(!bench.diagnosis->HasDependencyChanges());
+}
+
+// 함수의 이름이 바뀌면 번역하지 않고 제목만 다시 읽는다.
+TEST(MaterialDiagnosis_FollowsAssetNames) {
+    DiagnosisBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(bench.AddCall(FirstFunctionId, {{FirstA, "A"}, {FirstB, "B"}}, FirstResult));
+    REQUIRE(bench.diagnosis->Update());
+    REQUIRE(bench.diagnosis->ErrorCount() != 0);
+    CHECK(bench.diagnosis->NodeTitle(0) == "MF_First");
+    CHECK(!bench.diagnosis->HasNameChanges());
+
+    REQUIRE(bench.nodes.ExposeFunction(FirstFunctionId, "Blend Layers"));
+    CHECK(bench.diagnosis->HasNameChanges());
+    auto changed = bench.diagnosis->UpdateShaderErrors();
+    REQUIRE(changed);
+    CHECK(changed.Value().diagnostics);
+    CHECK(bench.diagnosis->NodeTitle(0) == "Blend Layers");
+    CHECK(!bench.diagnosis->HasNameChanges());
+    CHECK(bench.diagnosis->TranslationCount() == 1);
 }
 
 // 함수 안 Custom 노드의 셰이더 오류는 함수를 부른 노드에 호출 경로와 함께 나온다.

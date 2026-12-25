@@ -79,10 +79,8 @@ private:
         uint64 question = 0;
     };
 
-    Result<void> DescribeProperties(const nodegraph::GraphReadView& view,
-                                    const nodegraph::Graph& graph, const nodegraph::GraphNode& node,
-                                    GraphFindWords& out) noexcept;
-    // 노드가 가리키는 에셋의 이름을 더한다. 함수면 노드의 이름이 된다.
+    Result<void> DescribeProperties(const nodegraph::GraphNode& node, GraphFindWords& out) noexcept;
+    // 노드가 가리키는 에셋의 이름을 더한다.
     Result<void> DescribeAssets(const material::MaterialNodeDefinition& definition,
                                 nodegraph::NodePropertyReader& reader,
                                 GraphFindWords& out) noexcept;

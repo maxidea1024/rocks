@@ -129,3 +129,4 @@
 - 개정 67(2026-12-25): 캔버스가 여는 호스트 팝업(11.4.7절 GD-V145).
 - 개정 68(2026-12-25): 핀 모양 처리기의 노드 제목색 `TitleColor`(11.4.2절). MaterialEditor MED74에서 나옴.
 - 개정 69(2026-12-25): 노드 제목의 설명 줄(11.4.2절 GD-V146). `DescribeNodeTitle`과 `ReadGraphNodeTitle`이 문서 view를 받고 `GraphNodeTitle`에 쓴다(07장). 핀 모양 처리기의 `AdjustTitle`. MaterialEditor MED76–MED78에서 나옴.
+- 개정 70(2026-12-25): 찾기의 줄을 "제목 - 종류의 이름"으로 바꾸고 종류의 이름도 찾음(11.4.14절 GD-V114·GD-V115). 호스트는 찾는 글만 준다.

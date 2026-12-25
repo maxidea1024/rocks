@@ -5,7 +5,6 @@
 #include "MaterialPinPresenter.h"
 
 #include "EditorMaterialLog.h"
-#include "NodeTitles/MaterialAssetTitles.h"
 
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Diagnostics/Log.h>
@@ -149,7 +148,7 @@ StringView MaterialAttributePinKey(MaterialOutputPin pin, bool isBreak) noexcept
 }
 
 MaterialPinPresenter::MaterialPinPresenter(Allocator& allocator) noexcept
-    : allocator_(allocator), titleColors_(allocator) {
+    : allocator_(allocator), titleColors_(allocator), assetNames_(allocator) {
 }
 
 MaterialPinPresenter::~MaterialPinPresenter() noexcept {
@@ -219,10 +218,16 @@ void MaterialPinPresenter::SetAssetTitles(const SharedPtr<MaterialAssetTitles>& 
 }
 
 void MaterialPinPresenter::FollowAssetNames() noexcept {
-    if (!titles_ || titles_->Revision() == titlesRevision_) {
+    if (!titles_) {
         return;
     }
 
+    const uint64 revision = titles_->Revision();
+    if (revision == titlesRevision_ || revision == requestedTitles_) {
+        return;
+    }
+
+    requestedTitles_ = revision;
     if (const SharedPtr<GraphCanvas> canvas = canvas_.Lock()) {
         canvas->RefreshPinPresentation();
     }
@@ -360,14 +365,37 @@ bool MaterialPinPresenter::UpdateTitleNames(const nodegraph::GraphReadView& view
     }
 
     const ContentHash reroutes = hasher.Finish();
-    const uint64 revision = titles_ ? titles_->Revision() : titlesRevision_;
-    if (reroutes == rerouteNames_ && revision == titlesRevision_) {
+    const bool isRenamed = !(reroutes == rerouteNames_);
+    rerouteNames_ = reroutes;
+    return UpdateAssetNames(view) || isRenamed;
+}
+
+bool MaterialPinPresenter::UpdateAssetNames(const nodegraph::GraphReadView& view) noexcept {
+    if (!titles_) {
         return false;
     }
 
-    rerouteNames_ = reroutes;
-    titlesRevision_ = revision;
-    return true;
+    titlesRevision_ = titles_->Revision();
+    Array<MaterialAssetTitles::ShownName> next(allocator_);
+    if (auto collected = titles_->CollectNames(view, next); !collected) {
+        Log::Warning(LogEditorMaterial,
+                     "The asset names of the material nodes could not be read ({Error})",
+                     ErrorCodeName(collected.Error()));
+        return false;
+    }
+
+    // 새로 가리킨 에셋의 노드는 방금 바뀌어 이미 다시 채워진다. 색인만 바뀐 것(상관없는 에셋의
+    // 저장)으로 모든 노드를 다시 채우지 않는다.
+    bool changed = false;
+    for (const MaterialAssetTitles::ShownName& shown : next) {
+        for (usize index = 0; !changed && index < assetNames_.Size(); ++index) {
+            changed = assetNames_[index].asset == shown.asset &&
+                      !(assetNames_[index].name.View() == shown.name.View());
+        }
+    }
+
+    assetNames_ = Move(next);
+    return changed;
 }
 
 Result<void> MaterialPinPresenter::AdjustTitle(const nodegraph::GraphReadView& view,

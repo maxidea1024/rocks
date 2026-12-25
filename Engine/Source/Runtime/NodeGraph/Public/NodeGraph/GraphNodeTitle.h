@@ -42,4 +42,14 @@ ROCKS_NODEGRAPH_API Result<void> ReadGraphNodeTitle(const GraphReadView& view,
                                                     const GraphNode& node, Allocator& allocator,
                                                     GraphNodeTitle& out) noexcept;
 
+// 이름 줄이 여러 줄이면 둘째 줄부터 설명 줄 앞으로 옮긴다. 제목을 고친 쪽이 끝에 부른다
+// (ReadGraphNodeTitle은 이미 했다). 오류: 할당 실패.
+ROCKS_NODEGRAPH_API Result<void> KeepFirstGraphTitleLine(Allocator& allocator,
+                                                         GraphNodeTitle& title) noexcept;
+
+// node의 종류 이름을 out에 쓴다: 메뉴 이름, 없거나 등록하지 않은 종류면 저장 이름이다(UE
+// ENodeTitleType::ListView). 오류: 할당 실패, pool에 없는 종류 이름.
+ROCKS_NODEGRAPH_API Result<void> ReadGraphNodeTypeName(const GraphReadView& view,
+                                                       const GraphNode& node, String& out) noexcept;
+
 } // namespace rocks::nodegraph

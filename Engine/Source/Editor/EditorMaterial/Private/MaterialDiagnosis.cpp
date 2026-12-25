@@ -138,6 +138,10 @@ bool MaterialDiagnosis::HasShaderChanges() const noexcept {
            sources_.shaders->ResultsRevision() != shaderRevision_;
 }
 
+bool MaterialDiagnosis::HasNameChanges() const noexcept {
+    return examined_ && sources_.titles != nullptr && sources_.titles->Revision() != namesRevision_;
+}
+
 Result<MaterialDiagnosisChange> MaterialDiagnosis::UpdateShaderErrors() noexcept {
     return Present();
 }
@@ -154,7 +158,19 @@ Result<MaterialDiagnosisChange> MaterialDiagnosis::Present() noexcept {
     nodegraph::GraphDiagnosticList marks(allocator_);
     MaterialShaderVerdict verdict = MaterialShaderVerdict::Pending;
     MaterialShaderVerdict viewVerdict = MaterialShaderVerdict::Pending;
-    Result<void> made = Combine(translated_, next, verdict);
+    Result<void> made = Result<void>::Success();
+    if (HasNameChanges()) {
+        namesRevision_ = sources_.titles->Revision();
+        made = RefreshTitles(translated_);
+        if (made) {
+            made = RefreshTitles(view_);
+        }
+    }
+
+    if (made) {
+        made = Combine(translated_, next, verdict);
+    }
+
     if (made) {
         made = Combine(view_, view, viewVerdict);
     }
@@ -180,6 +196,39 @@ Result<MaterialDiagnosisChange> MaterialDiagnosis::Present() noexcept {
 
     change.newErrors = noted.Value();
     return ChangeResult::Success(change);
+}
+
+Result<void> MaterialDiagnosis::RefreshTitles(Findings& findings) const noexcept {
+    if (findings.titles.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    ObjectRegistry& registry = sources_.packages.Registry();
+    auto borrow = registry.Resolve<Material>(sources_.packages.Access(), sources_.material);
+    auto material = borrow ? borrow.Value().Get() : Result<Material*>::Failure(borrow.Error());
+    if (!material) {
+        return Result<void>::Failure(material.Error());
+    }
+
+    const nodegraph::GraphDocument& document = material.Value()->graph;
+    const nodegraph::GraphReadView view(document, sources_.catalog.Registry());
+    for (usize index = 0; index < findings.titles.Size(); ++index) {
+        // 그 사이 지운 노드의 제목은 다음 번역까지 그대로다.
+        const nodegraph::GraphNode* node =
+            FindGraphNode(document, findings.diagnostics.items[index].node).node;
+        if (node == nullptr) {
+            continue;
+        }
+
+        nodegraph::GraphNodeTitle title(allocator_);
+        if (auto read = ReadTitle(view, *node, title); !read) {
+            return read;
+        }
+
+        findings.titles[index] = Move(title.name);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> MaterialDiagnosis::Combine(const Findings& translated, Findings& out,

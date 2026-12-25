@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "NodeTitles/MaterialAssetTitles.h"
 #include "Parameters/MaterialNodeTitleColors.h"
 
 #include <EditorBackend/Documents/DocumentListener.h>
@@ -11,6 +12,7 @@
 #include <MaterialSchema/MaterialOutputPins.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
 
+#include <Core/Containers/Array.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -30,7 +32,6 @@ namespace rocks::editor {
 
 class EditDocument;
 class GraphCanvas;
-class MaterialAssetTitles;
 
 // 결과 노드 핀 하나의 지금 모양이다.
 struct MaterialPinLook {
@@ -112,8 +113,10 @@ private:
                          MaterialPinLook (&looks)[material::MaterialOutputPinCount]) const noexcept;
     // 제목색을 다시 정하고 앞과 다르면 참이다.
     bool UpdateTitleColors(const nodegraph::GraphReadView& view) noexcept;
-    // 다른 노드나 에셋의 이름을 보이는 제목이 바뀌었을 수 있으면 참이다(재경유 선언, 에셋 색인).
+    // 다른 노드나 에셋의 이름을 보이는 제목이 바뀌었으면 참이다(재경유 선언, 에셋 이름).
     bool UpdateTitleNames(const nodegraph::GraphReadView& view) noexcept;
+    // 보이는 에셋의 이름을 다시 읽고, 앞에도 보이던 에셋의 이름이 달라졌으면 참이다.
+    bool UpdateAssetNames(const nodegraph::GraphReadView& view) noexcept;
     // 읽지 못했다: 모든 핀이 보통 모양이다(문서마다 Warning 한 번).
     void ShowAll(MaterialPinLook (&looks)[material::MaterialOutputPinCount],
                  ErrorCode error) noexcept;
@@ -142,8 +145,11 @@ private:
     const material::MaterialNodeCatalog* catalog_ = nullptr;
     MaterialNodeTitleColors titleColors_;
     SharedPtr<MaterialAssetTitles> titles_;
-    // 마지막 Update가 본 에셋 색인과 재경유 선언이다.
+    // 마지막 Update가 본 에셋 색인·이름과 재경유 선언이다.
     uint64 titlesRevision_ = 0;
+    Array<MaterialAssetTitles::ShownName> assetNames_;
+    // 캔버스에 마지막으로 알린 색인이다(배치하지 않는 동안 프레임마다 알리지 않는다).
+    uint64 requestedTitles_ = 0;
     ContentHash rerouteNames_{};
 };
 

@@ -229,7 +229,7 @@ ME7d3의 런타임 기반(13.6절)은 착수할 때 세부를 더한다.
 #### ME7d1 노드 제목
 
 - **MED76 제목은 이름 한 줄과 설명 줄이다**(UE `GetCaption`, `UMaterialGraphNode::GetNodeTitle`).
-  - 이름 줄은 제목 글자 그대로다. 설명 줄은 그 아래에 작고 흐리게 보인다. 찾기 결과, 진단, 연결선 툴팁에는 이름 줄만 쓴다.
+  - 이름 줄은 제목 글자 그대로다. 설명 줄은 그 아래에 작고 흐리게 보인다. 찾기 결과, 진단, 연결선 툴팁에는 이름 줄만 쓴다(찾기는 설명 줄로도 찾는다).
   - 파라미터 노드는 이름 줄이 작은따옴표로 싼 파라미터 이름이고, 설명 줄이 종류와 기본값이다. 이름이 비면 종류가 이름 줄이다.
   - 상수, 마스크, 좌표처럼 값이 뜻인 노드는 값이 이름 줄이다. 아래 표와 같다. 표에 없는 노드는 메뉴 이름 그대로다.
 
@@ -256,13 +256,14 @@ ME7d3의 런타임 기반(13.6절)은 착수할 때 세부를 더한다.
 | Function Input·Function Output·Layer Output | `Input UVs (Vector2)`, `Output Result` | |
 | Function Call | 함수의 노출 이름, 없으면 에셋 이름 | 함수가 없으면 이름 줄이 `Unspecified Function` |
 | Parameter Collection Value·Transform | `'Wetness'` | 컬렉션 이름, 메뉴 이름. 컬렉션을 고르지 않았으면 이름 줄이 메뉴 이름이고 설명 줄은 없다 |
+| Aggregate | 사용자 aggregate의 에셋 이름. 엔진 것이면 메뉴 이름 | |
 | Named Reroute 선언·사용 | 선언의 이름. 선언을 잃은 사용은 `Invalid named reroute` | |
 | Material Output | 머티리얼 에셋의 이름 | |
 
 접은 그래프의 제목은 그 그래프의 이름이어야 한다. 이름은 배치(`GraphLayout`)에 있고 접은 그래프를 만드는 화면이 아직 없어, NodeGraph NG7에서 함께 한다.
 
 - **MED77 제목은 노드 정의가 갖는다.** `MaterialNodeDefinition`의 `title`이 속성에서 이름 줄과 설명 줄을 쓴다(`parameterValue`와 같은 모양의 함수다). 새 노드는 정의 한 곳에 더한다. 속성을 읽지 못하는 노드는 메뉴 이름이다.
-- **MED78 에셋 이름은 편집기가 더한다.** 함수, 컬렉션, 머티리얼의 이름은 에셋 색인에서 읽는다. 저장하지 않은 새 에셋은 연 패키지의 경로에서 읽는다. 색인이 바뀌면 노드를 다시 채운다. 노출 이름은 저장한 값이다. 진단 목록과 노드 보기 문구도 같은 이름을 쓴다.
+- **MED78 에셋 이름은 편집기가 더한다.** 함수, 컬렉션, 사용자 aggregate, 머티리얼의 이름은 에셋 색인에서 읽는다. 저장하지 않은 새 에셋은 연 패키지의 경로에서 읽는다. 노출 이름은 함수를 저장할 때 남긴 색인 태그이고, 라이브러리에 드러내지 않은 함수에도 있다. 색인이 바뀌면 이름을 다시 견주고, 보이는 이름이 정말 바뀌었을 때만 노드를 다시 채운다. 진단 목록과 노드 보기 문구도 같은 이름을 쓰고 함께 바뀐다.
 
 #### ME7d2 Named Reroutes
 
@@ -334,6 +335,7 @@ ME7d3의 런타임 기반(13.6절)은 착수할 때 세부를 더한다.
 - Static Component Mask Parameter와 Texture Sample Parameter SubUV, Texture Collection Parameter의 제목에도 파라미터 이름이 있다. UE에는 없다.
 - Object Position의 제목은 라이트 함수에서도 "Object"다. UE는 "Light"로 바꾼다.
 - 컬렉션을 고르지 않은 Parameter Collection 노드의 제목은 종류 이름이다. UE는 "Unspecified"다. 고른 컬렉션의 값 종류(`(float4)`)는 제목에 적지 않는다.
+- 엔진 aggregate(Material Attributes)를 쓰는 Aggregate 노드의 제목은 "Aggregate"다. UE는 엔진 안의 객체 이름을 보인다.
 - 노드 메뉴와 Palette, 새 노드의 기본 이름은 그대로 종류 이름이다(UE와 같다).
 
 아직 없는 것:

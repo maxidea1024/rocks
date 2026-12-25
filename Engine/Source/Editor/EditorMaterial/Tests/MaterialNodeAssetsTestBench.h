@@ -14,6 +14,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
+#include <Material/MaterialAssetHooks.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
 #include <Material/MaterialFunctionBase.generated.h>
@@ -117,8 +118,9 @@ struct ChosenAssets final : AssetBrowsingProvider {
 struct NodeAssetsBench {
     NodeAssetsBench() noexcept
         : root("material-node-assets"), project(env.allocator, root.Root()),
-          hooks(env.allocator, env.types), catalog(env.allocator, env.names),
-          browsing(env.allocator), document(env.allocator), layout(env.allocator) {
+          hooks(env.allocator, env.types), registrations(env.allocator),
+          catalog(env.allocator, env.names), browsing(env.allocator), document(env.allocator),
+          layout(env.allocator) {
         ok = Make();
     }
 
@@ -131,7 +133,8 @@ struct NodeAssetsBench {
     bool Make() noexcept {
         Allocator& allocator = env.allocator;
         if (!env.Ready() || !project.ready || !project.files.Ready() || !project.Rebuild() ||
-            !root.made || !RegisterMaterialTypes(env.modules) || !catalog.Initialize()) {
+            !root.made || !RegisterMaterialTypes(env.modules) || !catalog.Initialize() ||
+            !RegisterMaterialAssetHooks(hooks, registrations)) {
             return false;
         }
 
@@ -222,6 +225,17 @@ struct NodeAssetsBench {
         PinSpec first;
         PinSpec second;
     };
+
+    // 함수의 노출 이름을 바꾸고 저장한다(색인에 태그가 남는다).
+    bool ExposeFunction(uint64 function, StringView caption) noexcept {
+        return WithBorrow<MaterialFunction>(
+                   set->Registry(), RepresentativeOf(*set, function),
+                   [&](MaterialFunction& value) noexcept {
+                       return value.userExposedCaption.TryAssign(caption).IsOk();
+                   }) &&
+               set->MarkDirty(FixedId(function)) &&
+               set->Save(FixedId(function), lock, EditorSaveOptions{});
+    }
 
     // 입력 둘과 출력(id가 0이면 뺀다)을 가진 함수 그래프를 넣는다.
     bool FillFunction(uint64 asset, const PinPair& inputs, const PinPair& outputs) noexcept {
@@ -523,6 +537,7 @@ struct NodeAssetsBench {
     TempProject root;
     Project project;
     AssetTypeHookTable hooks;
+    Array<AssetTypeHookRegistration> registrations;
     AssetDatabaseLock lock;
     UniquePtr<EditorPackageSet> set;
     MaterialCookCatalog catalog;

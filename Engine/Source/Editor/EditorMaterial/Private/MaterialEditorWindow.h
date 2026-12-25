@@ -341,6 +341,8 @@ private:
     bool WantsDiagnosis() const noexcept;
     // 마지막 진단 뒤 문서나 의존 에셋이 바뀌었는지다.
     bool IsDiagnosisStale() const noexcept;
+    // 번역하지 않고 셰이더 오류나 노드 제목만 다시 읽을 것이 있는지다.
+    bool HasNewDiagnosisText() const noexcept;
     // 진단 결과로 목록과 노드 표지를 바꾼다. 새 오류가 있으면 Stats 탭을 앞에 세운다.
     void ShowDiagnosis(const Result<MaterialDiagnosisChange>& changed) noexcept;
     void RevealStats() noexcept;

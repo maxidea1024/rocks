@@ -332,7 +332,8 @@ Result<void> AddFunctionPinTags(const AssetTypeHookContext& context,
     return Result<void>::Success();
 }
 
-// 라이브러리에 드러낸 함수의 색인 태그다(Docs/Design/MaterialEditor 9.2절 MEN2b).
+// 함수의 색인 태그다(Docs/Design/MaterialEditor 9.2절 MEN2b). 노출 이름은 호출 노드의 제목이므로
+// 라이브러리에 드러내지 않은 함수에도 있다(13.6절 MED76).
 Result<void> FunctionTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
     if (auto base = context.CallBaseTags(sink); !base) {
         return base;
@@ -349,6 +350,12 @@ Result<void> FunctionTags(const AssetTypeHookContext& context, AssetTagSink& sin
     }
 
     const MaterialFunction& function = *pointer.Value();
+    if (auto added =
+            AddFunctionTag(sink, MaterialFunctionCaptionTagKey, function.userExposedCaption.View());
+        !added) {
+        return added;
+    }
+
     if (!function.exposeToLibrary || function.usage != material::MaterialFunctionUsage::General) {
         return Result<void>::Success();
     }
@@ -363,12 +370,6 @@ Result<void> FunctionTags(const AssetTypeHookContext& context, AssetTagSink& sin
             !added) {
             return added;
         }
-    }
-
-    if (auto added =
-            AddFunctionTag(sink, MaterialFunctionCaptionTagKey, function.userExposedCaption.View());
-        !added) {
-        return added;
     }
 
     if (auto added =

@@ -9,12 +9,15 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <Core/Move.h>
 #include <Material/MaterialFunctionLibraryTags.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/AggregateProperties.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphNodeTitle.h>
+#include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/NodePropertyReader.h>
 
 namespace rocks::editor {
@@ -25,6 +28,9 @@ constexpr StringView TitleFunctionField = "materialFunction";
 constexpr StringView TitleCollectionField = "collection";
 constexpr StringView TitleCollectionTypes[] = {"Material.ParameterCollectionValue",
                                                "Material.ParameterCollectionTransform"};
+constexpr StringView TitleAggregateType = "Material.Aggregate";
+constexpr StringView TitleAggregateField = "userAggregate";
+constexpr StringView TitleAggregateKindField = "kind";
 
 bool IsCollectionType(StringView type) noexcept {
     for (const StringView collection : TitleCollectionTypes) {
@@ -75,46 +81,15 @@ Result<void> MaterialAssetTitles::Adjust(const nodegraph::GraphNode& node,
         return Result<void>::Success();
     }
 
-    String name(allocator_);
-    if (definition->type == material::MaterialOutputNodeTypeName) {
-        auto named = ReadMaterialAssetName(allocator_, sources_.index, sources_.packages,
-                                           sources_.material, name);
-        if (!named) {
-            return Result<void>::Failure(named.Error());
-        }
-
-        return named.Value() ? title.name.TryAssign(name.View()) : Result<void>::Success();
-    }
-
-    const bool isCall = definition->type == material::MaterialFunctionCallNodeTypeName;
-    if (!isCall && !IsCollectionType(definition->type)) {
-        return Result<void>::Success();
-    }
-
-    // 속성을 읽지 못하면 문서에서 읽은 제목(메뉴 이름)이 남는다. 까닭은 번역이 진단한다.
-    const auto keepTitle = [](ErrorCode error) noexcept {
-        return error == ErrorCode::OutOfMemory ? Result<void>::Failure(error)
-                                               : Result<void>::Success();
-    };
-    auto properties = nodegraph::NodePropertyReader::Open(allocator_, node.properties.bytes.View(),
-                                                          definition->propertiesSchema());
-    if (!properties) {
-        return keepTitle(properties.Error());
-    }
-
-    auto asset = MaterialNodeAssets::ReadReference(
-        properties.Value(), isCall ? TitleFunctionField : TitleCollectionField);
+    const Result<AssetId> asset = ShownAsset(*definition, node);
     if (!asset) {
-        return keepTitle(asset.Error());
+        return Result<void>::Failure(asset.Error());
     }
 
-    if (asset.Value().IsNull()) {
-        return Result<void>::Success();
-    }
-
-    auto named = isCall ? ReadFunctionName(asset.Value(), name)
-                        : ReadMaterialAssetName(allocator_, sources_.index, sources_.packages,
-                                                asset.Value(), name);
+    String name(allocator_);
+    const Result<bool> named = asset.Value().IsNull()
+                                   ? Result<bool>::Success(false)
+                                   : ReadShownName(*definition, asset.Value(), name);
     if (!named) {
         return Result<void>::Failure(named.Error());
     }
@@ -123,8 +98,10 @@ Result<void> MaterialAssetTitles::Adjust(const nodegraph::GraphNode& node,
         return Result<void>::Success();
     }
 
-    if (isCall) {
-        return title.name.TryAssign(name.View());
+    if (!IsCollectionType(definition->type)) {
+        const Result<void> written = title.name.TryAssign(name.View());
+        return written ? nodegraph::KeepFirstGraphTitleLine(allocator_, title)
+                       : Result<void>::Failure(written.Error());
     }
 
     // 컬렉션 이름이 설명의 첫 줄이다.
@@ -139,6 +116,97 @@ Result<void> MaterialAssetTitles::Adjust(const nodegraph::GraphNode& node,
     }
 
     return title.details.TryAssign(name.View());
+}
+
+Result<void> MaterialAssetTitles::CollectNames(const nodegraph::GraphReadView& view,
+                                               Array<ShownName>& out) const noexcept {
+    out.Clear();
+    for (const nodegraph::Graph& graph : view.Document().graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            const material::MaterialNodeDefinition* definition = sources_.catalog.Find(node.type);
+            if (definition == nullptr) {
+                continue;
+            }
+
+            const Result<AssetId> asset = ShownAsset(*definition, node);
+            if (!asset) {
+                return Result<void>::Failure(asset.Error());
+            }
+
+            bool known = asset.Value().IsNull();
+            for (usize index = 0; !known && index < out.Size(); ++index) {
+                known = out[index].asset == asset.Value();
+            }
+
+            if (known) {
+                continue;
+            }
+
+            ShownName shown(allocator_);
+            shown.asset = asset.Value();
+            if (auto named = ReadShownName(*definition, shown.asset, shown.name); !named) {
+                return Result<void>::Failure(named.Error());
+            }
+
+            if (auto added = out.TryPushBack(Move(shown)); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<AssetId> MaterialAssetTitles::ShownAsset(const material::MaterialNodeDefinition& definition,
+                                                const nodegraph::GraphNode& node) const noexcept {
+    using Out = Result<AssetId>;
+    if (definition.type == material::MaterialOutputNodeTypeName) {
+        return Out::Success(AssetId(sources_.material));
+    }
+
+    const bool isAggregate = definition.type == TitleAggregateType;
+    const StringView field = definition.type == material::MaterialFunctionCallNodeTypeName
+                                 ? TitleFunctionField
+                             : isAggregate                       ? TitleAggregateField
+                             : IsCollectionType(definition.type) ? TitleCollectionField
+                                                                 : StringView();
+    if (field.IsEmpty()) {
+        return Out::Success({});
+    }
+
+    // 속성을 읽지 못하면 문서에서 읽은 제목(메뉴 이름)이 남는다. 까닭은 번역이 진단한다.
+    const auto skip = [](ErrorCode error) noexcept {
+        return error == ErrorCode::OutOfMemory ? Out::Failure(error) : Out::Success({});
+    };
+    auto properties = nodegraph::NodePropertyReader::Open(allocator_, node.properties.bytes.View(),
+                                                          definition.propertiesSchema());
+    if (!properties) {
+        return skip(properties.Error());
+    }
+
+    if (isAggregate) {
+        // 에셋은 사용자 aggregate일 때만 쓰인다.
+        const auto kind = properties.Value().ReadInteger(
+            TitleAggregateKindField,
+            static_cast<int64>(material::AggregateKind::MaterialAttributes));
+        if (!kind) {
+            return skip(kind.Error());
+        }
+
+        if (kind.Value() != static_cast<int64>(material::AggregateKind::UserDefined)) {
+            return Out::Success({});
+        }
+    }
+
+    auto asset = MaterialNodeAssets::ReadReference(properties.Value(), field);
+    return asset ? Out::Success(AssetId(asset.Value())) : skip(asset.Error());
+}
+
+Result<bool> MaterialAssetTitles::ReadShownName(const material::MaterialNodeDefinition& definition,
+                                                AssetId asset, String& out) const noexcept {
+    return definition.type == material::MaterialFunctionCallNodeTypeName
+               ? ReadFunctionName(asset, out)
+               : ReadMaterialAssetName(allocator_, sources_.index, sources_.packages, asset, out);
 }
 
 Result<bool> MaterialAssetTitles::ReadFunctionName(AssetId function, String& out) const noexcept {

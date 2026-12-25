@@ -14,6 +14,7 @@
 #include <Material/MaterialFunction.h>
 #include <MaterialSchema/MaterialAssetReferenceField.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
+#include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodeTypeRegistry.h>
@@ -27,17 +28,11 @@ using material::MaterialAssetReferenceRole;
 using material::MaterialNodeDefinition;
 using nodegraph::NodePropertyReader;
 
-// 노드마다 다른 이름을 담는 필드다(파라미터, 이름 붙은 재경유, 함수 입력·출력, 사용자 장면
-// 텍스처). 한 노드에 둘이 있지 않다.
-constexpr StringView FindNameFields[] = {"parameterName", "name", "inputName", "outputName",
-                                         "userSceneTexture"};
-// 찾기만 하는 글이다.
-constexpr StringView FindTextFields[] = {"description"};
+// 찾는 글을 담는 필드다. 앞의 것은 노드마다 다른 이름이다(파라미터, 이름 붙은 재경유, 함수
+// 입력·출력, 사용자 장면 텍스처). 이름은 제목에도 있지만 제목은 따옴표나 종류를 덧붙인다.
+constexpr StringView FindTextFields[] = {
+    "parameterName", "name", "inputName", "outputName", "userSceneTexture", "description"};
 constexpr StringView FindTextArrayFields[] = {"paramNames"};
-// 이름 붙은 재경유를 쓰는 노드는 선언 노드의 이름으로 찾는다.
-constexpr StringView FindRerouteUsageType = "Material.NamedRerouteUsage";
-constexpr StringView FindRerouteDeclarationField = "declaration";
-constexpr StringView FindRerouteNameField = "name";
 constexpr StringView FindPathSeparator = "/";
 
 // 이 종류에 없는 필드는 빈 글이다.
@@ -79,11 +74,10 @@ StringView FindNodeBubble(const nodegraph::GraphDocumentLayout& layout, Guid gra
 
 } // namespace
 
-Result<void> MaterialFindWords::Describe(const nodegraph::GraphReadView& view,
-                                         const nodegraph::Graph& graph,
+Result<void> MaterialFindWords::Describe(const nodegraph::GraphReadView&, const nodegraph::Graph&,
                                          const nodegraph::GraphNode& node,
                                          GraphFindWords& out) noexcept {
-    auto described = DescribeProperties(view, graph, node, out);
+    auto described = DescribeProperties(node, out);
     if (described || described.Error() == ErrorCode::OutOfMemory) {
         return described;
     }
@@ -96,9 +90,7 @@ Result<void> MaterialFindWords::Describe(const nodegraph::GraphReadView& view,
     return Result<void>::Success();
 }
 
-Result<void> MaterialFindWords::DescribeProperties(const nodegraph::GraphReadView& view,
-                                                   const nodegraph::Graph& graph,
-                                                   const nodegraph::GraphNode& node,
+Result<void> MaterialFindWords::DescribeProperties(const nodegraph::GraphNode& node,
                                                    GraphFindWords& out) noexcept {
     const MaterialNodeDefinition* definition = sources_.catalog.Find(node.type);
     if (definition == nullptr || definition->propertiesSchema == nullptr) {
@@ -109,44 +101,6 @@ Result<void> MaterialFindWords::DescribeProperties(const nodegraph::GraphReadVie
                                            definition->propertiesSchema());
     if (!reader) {
         return Result<void>::Failure(reader.Error());
-    }
-
-    if (definition->type == FindRerouteUsageType) {
-        auto declaration = reader.Value().ReadGuid(FindRerouteDeclarationField, Guid{});
-        if (!declaration) {
-            return Result<void>::Failure(declaration.Error());
-        }
-
-        const nodegraph::GraphNode* source = view.FindNode(graph, declaration.Value());
-        const MaterialNodeDefinition* sourceDefinition =
-            source != nullptr ? sources_.catalog.Find(source->type) : nullptr;
-        if (sourceDefinition == nullptr || sourceDefinition->propertiesSchema == nullptr) {
-            return Result<void>::Success();
-        }
-
-        auto declared = NodePropertyReader::Open(allocator_, source->properties.bytes.View(),
-                                                 sourceDefinition->propertiesSchema());
-        if (!declared) {
-            return Result<void>::Failure(declared.Error());
-        }
-
-        auto name = ReadFindText(declared.Value(), FindRerouteNameField);
-        return name ? out.name.TryAssign(name.Value()) : Result<void>::Failure(name.Error());
-    }
-
-    for (const StringView field : FindNameFields) {
-        auto name = ReadFindText(reader.Value(), field);
-        if (!name) {
-            return Result<void>::Failure(name.Error());
-        }
-
-        if (!name.Value().IsEmpty()) {
-            if (auto named = out.name.TryAssign(name.Value()); !named) {
-                return named;
-            }
-
-            break;
-        }
     }
 
     for (const StringView field : FindTextFields) {
@@ -197,14 +151,6 @@ Result<void> MaterialFindWords::DescribeAssets(const MaterialNodeDefinition& def
         }
 
         const StringView name = FindAssetName(entry.Value()->path.View());
-        if (reference.role == MaterialAssetReferenceRole::Function && out.name.IsEmpty()) {
-            if (auto named = out.name.TryAssign(name); !named) {
-                return named;
-            }
-
-            continue;
-        }
-
         if (auto added = out.text.Add(name); !added) {
             return added;
         }
@@ -341,14 +287,26 @@ Result<void> MaterialFindWords::ReadFunctionGraphs(FunctionWords& out,
         for (const nodegraph::GraphNode& node : graph.nodes) {
             GraphFindWords words(allocator_);
             auto written = Describe(view, graph, node, words);
+            nodegraph::GraphNodeTitle title(allocator_);
             if (written) {
-                written = words.text.Add(words.name.View());
+                written = nodegraph::ReadGraphNodeTitle(view, node, allocator_, title);
             }
 
-            const nodegraph::RegisteredNodeType* type =
-                sources_.registry.FindNodeType(view.Document().domain, node.type);
-            if (written && type != nullptr) {
-                written = words.text.Add(type->descriptor.menu.displayName);
+            if (written) {
+                written = words.text.Add(title.name.View());
+            }
+
+            if (written) {
+                written = words.text.Add(title.details.View());
+            }
+
+            String typeName(allocator_);
+            if (written) {
+                written = nodegraph::ReadGraphNodeTypeName(view, node, typeName);
+            }
+
+            if (written) {
+                written = words.text.Add(typeName.View());
             }
 
             if (written) {

@@ -160,7 +160,7 @@ void MaterialEditorWindow::Update() noexcept {
 
     if (WantsDiagnosis()) {
         RefreshDiagnosis();
-    } else if (diagnosis_->HasShaderChanges()) {
+    } else if (HasNewDiagnosisText()) {
         ShowDiagnosis(diagnosis_->UpdateShaderErrors());
     }
 }
@@ -170,9 +170,13 @@ void MaterialEditorWindow::RefreshDiagnosis() noexcept {
         // 실패해도 같은 문서를 프레임마다 다시 하지 않는다.
         diagnosedRevision_ = document_->Revision();
         ShowDiagnosis(diagnosis_->Update());
-    } else if (diagnosis_->HasShaderChanges()) {
+    } else if (HasNewDiagnosisText()) {
         ShowDiagnosis(diagnosis_->UpdateShaderErrors());
     }
+}
+
+bool MaterialEditorWindow::HasNewDiagnosisText() const noexcept {
+    return diagnosis_->HasShaderChanges() || diagnosis_->HasNameChanges();
 }
 
 bool MaterialEditorWindow::CanReadGraph() const noexcept {
@@ -194,7 +198,7 @@ bool MaterialEditorWindow::IsDiagnosisStale() const noexcept {
 }
 
 bool MaterialEditorWindow::NeedsDiagnosis() const noexcept {
-    return CanDiagnose() && (WantsDiagnosis() || diagnosis_->HasShaderChanges());
+    return CanDiagnose() && (WantsDiagnosis() || HasNewDiagnosisText());
 }
 
 bool MaterialEditorWindow::NeedsFrames() const noexcept {

@@ -89,13 +89,15 @@ public:
         return viewed_;
     }
 
-    // 보이는 노드가 사라졌거나 볼 수 없는 창이 되었으면 멈추고, 제목이 바뀌었으면 띠를 고친다.
-    // 그래프를 읽어도 되는 프레임에 부른다.
+    // 보이는 노드가 사라졌거나 볼 수 없는 창이 되었으면 멈추고, 제목이 바뀌었으면 띠를 고친다
+    // (에셋의 이름만 바뀐 때도). 그래프를 읽어도 되는 프레임에 부른다.
     void Update() noexcept;
     // 멈추고 모델을 놓는다(여러 번 불러도 된다). show를 부르지 않는다.
     void Release() noexcept;
 
 private:
+    // 띠의 이름이 바뀌었을 수 있으면 달라지는 번호다.
+    uint64 NamesRevision() const noexcept;
     bool IsViewable(const NamePool& names, const nodegraph::GraphNode& node) const noexcept;
     // node가 있는 그래프다(없으면 null).
     static const nodegraph::Graph* GraphOf(const nodegraph::GraphReadView& view,
@@ -110,6 +112,8 @@ private:
     Guid viewed_{};
     String title_;
     uint64 seenRevision_ = 0;
+    // 띠를 만들 때 본 에셋 이름의 번호다.
+    uint64 seenNames_ = 0;
     // 읽지 못한 revision이다(같은 까닭을 프레임마다 남기지 않는다).
     uint64 failedRevision_ = 0;
 };
