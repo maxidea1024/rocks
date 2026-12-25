@@ -61,20 +61,27 @@ bool IsVoxelizedRow(const RenderScene& scene, uint32 row) noexcept {
     return false;
 }
 
-// 행의 voxel화 section 번호 해시(FNV-1a — 재질 변경으로 depth 항목이 바뀌면 달라진다)다.
-uint64 VoxelSectionKey(const RenderScene& scene, uint32 row) noexcept {
+// 행이 voxel에 남기는 것의 해시(FNV-1a)를 pose에 적는다(36.7.3절). sectionKey는 voxel화 section
+// 번호이고, 재질을 voxel화하면(materials가 있으면) 그리는 머티리얼 배정을 더한다. materialKey는 그
+// 머티리얼들의 revision이다.
+void FillVoxelRowKeys(const RenderScene& scene, uint32 row, const RenderMaterialTable* materials,
+                      VoxelRowPose& pose) noexcept {
     constexpr uint64 FnvOffset = 0xCBF2'9CE4'8422'2325ull;
     constexpr uint64 FnvPrime = 0x0000'0100'0000'01B3ull;
-    uint64 key = FnvOffset;
+    pose.sectionKey = FnvOffset;
+    pose.materialKey = FnvOffset;
+    const auto add = [](uint64& key, uint64 value) noexcept { key = (key ^ value) * FnvPrime; };
     for (const DrawItemKey& item : scene.DrawItems(row)) {
         if (IsVoxelizedItem(item)) {
-            key =
-                (key ^ (static_cast<uint64>(item.section) * 2u + static_cast<uint64>(item.pass))) *
-                FnvPrime;
+            add(pose.sectionKey,
+                static_cast<uint64>(item.section) * 2u + static_cast<uint64>(item.pass));
+        } else if (materials != nullptr && item.pass == MeshPass::BasePass) {
+            add(pose.sectionKey, (static_cast<uint64>(item.material.slot.generation) << 32) |
+                                     item.material.slot.index);
+            const RenderMaterial* material = materials->Find(item.material);
+            add(pose.materialKey, material != nullptr ? material->revision : 0u);
         }
     }
-
-    return key;
 }
 
 VoxelBounds VoxelRowBounds(const RenderScene& scene, uint32 row) noexcept {
@@ -115,9 +122,23 @@ uint64 MeasureVoxelPage(void* user, const VoxelPageUpdate& page) noexcept {
 
             lastSection = item.section;
             const uint64 triangles = mesh->sections[item.section].indexCount / 3;
-            // 위치를 바꾸는 행은 묶음 상자가 맞지 않는다. 목록을 할당하지 못하면 전체로 본다.
-            if (mesh->clusters.IsEmpty() || context.scene.WorldOffsetActive(row) ||
+            // 묶음이 없거나 목록을 할당하지 못하면 전체로 본다.
+            if (mesh->clusters.IsEmpty() ||
                 !FindVoxelClusters(*mesh, item.section, localToVoxel, context.hits)) {
+                cost += triangles * VoxelWholeMeshSlices;
+                continue;
+            }
+
+            // opacity는 옮기기 전 위치로 만들므로, 그 위치가 겹치지 않으면 재질도 쓸 곳이 없다.
+            if (context.hits.IsEmpty()) {
+                continue;
+            }
+
+            const double padding = VoxelClusterPadding(
+                context.scene, row, VoxelSizeOfLevel(context.settings, page.level));
+            if (padding < 0.0 ||
+                (padding > 0.0 &&
+                 !FindVoxelClusters(*mesh, item.section, localToVoxel, context.hits, padding))) {
                 cost += triangles * VoxelWholeMeshSlices;
                 continue;
             }
@@ -191,6 +212,14 @@ void RetireVoxelHandle(RenderHandle& handle, Array<RenderHandle>& retired) noexc
     handle = RenderHandle{};
 }
 
+void RetireVoxelRadiance(VoxelConeTracingViewState& state, Array<RenderHandle>& retired) noexcept {
+    for (RenderHandle& radiance : state.radianceAtlases) {
+        RetireVoxelHandle(radiance, retired);
+    }
+
+    state.radianceStages = 0;
+}
+
 } // namespace
 
 void RendererGpu::ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept {
@@ -201,8 +230,7 @@ void RendererGpu::ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& 
             RetireVoxelHandle(material, retired);
         }
 
-        RetireVoxelHandle(state->radianceAtlas, retired);
-        RetireVoxelHandle(state->directRadianceAtlas, retired);
+        RetireVoxelRadiance(*state, retired);
         RetireVoxelHandle(state->directionalOdd, retired);
         RetireVoxelHandle(state->directionalEven, retired);
         RetireVoxelHandle(state->historyLighting, retired);
@@ -252,8 +280,7 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
             RetireVoxelHandle(material, retired);
         }
 
-        RetireVoxelHandle(state.radianceAtlas, retired);
-        RetireVoxelHandle(state.directRadianceAtlas, retired);
+        RetireVoxelRadiance(state, retired);
         RetireVoxelHandle(state.directionalOdd, retired);
         RetireVoxelHandle(state.directionalEven, retired);
         RetireVoxelHandle(state.historyLighting, retired);
@@ -357,54 +384,67 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
     const VoxelConeTracingSettings& settings = desc_.voxelConeTracing;
     const bool materialVoxels = materialUpdateLimit > 0;
     state.camera = camera;
-    // atlas가 없거나(처음·장치 자원이 끊김) 배치가 바뀌면 새로 만들고 clipmap을 다시 설정한다(점유
-    // 페이지가 모두 dirty가 된다 — 새 atlas 내용은 voxel화 전에 읽히지 않는다).
-    // 재질 atlas가 있는가가 지금 재질 voxel화와 다르면(머티리얼 집합이 붙거나 떨어짐) 다시 만든다.
-    bool rebuild = state.atlas.IsNull() || !SameVoxelClipmapLayout(state.settings, settings) ||
-                   state.materialAtlases[0].IsNull() == materialVoxels;
-    if (!rebuild) {
+    // 처음이거나 배치가 바뀌거나 장치 자원이 끊기면 clipmap을 다시 설정한다(점유 페이지가 모두
+    // dirty가 된다). 재질 atlas가 있는가가 지금 재질 voxel화와 다르면(머티리얼 집합이 붙거나
+    // 떨어짐) 다시 설정한다. brick이 하나도 없어 atlas를 아직 만들지 않은 것은 다시 설정할 까닭이
+    // 아니다 (비었다고 확인한 페이지를 잊으면 프레임마다 같은 페이지만 잰다).
+    bool reset = !SameVoxelClipmapLayout(state.settings, settings) ||
+                 state.clipmap.PageTableTexelCount() == 0;
+    if (state.atlas.IsNull()) {
+        reset = reset || state.clipmap.FreeBrickCount() != VoxelBrickCapacity(settings);
+    } else {
+        reset = reset || state.materialAtlases[0].IsNull() == materialVoxels;
         auto atlasState = handles.State(state.atlas);
-        rebuild = !atlasState || atlasState.Value() != RenderResourceState::Ready;
+        reset = reset || !atlasState || atlasState.Value() != RenderResourceState::Ready;
         for (const RenderHandle material : state.materialAtlases) {
-            if (!rebuild && !material.IsNull()) {
+            if (!reset && !material.IsNull()) {
                 auto materialState = handles.State(material);
-                rebuild = !materialState || materialState.Value() != RenderResourceState::Ready;
+                reset = !materialState || materialState.Value() != RenderResourceState::Ready;
             }
         }
     }
 
+    // 새 atlas를 만들 차례인가다. 새 atlas 내용은 voxel화 전에 읽히지 않는다.
+    const bool rebuild = reset || state.atlas.IsNull();
+
     // 옛 handle(atlas·페이지 표·재질 셋)을 넘길 자리를 그래프에 무엇을 더하기 전에 잡는다.
-    if (auto reserved = retired.TryEnsureCapacity(retired.Size() + 2 + VoxelMaterialAtlasCount);
+    if (auto reserved = retired.TryEnsureCapacity(retired.Size() + 2 + VoxelMaterialAtlasCount +
+                                                  VoxelMaxBounces);
         !reserved) {
         return reserved;
     }
 
-    if (rebuild) {
+    if (reset) {
         if (auto configured = state.clipmap.Configure(settings); !configured) {
             return configured;
         }
+
+        state.rows.Reset();
     }
 
-    // 주입 결과를 이어 쓸 수 있는가(43.5a절 BW1 — 반사 1회 이하, 주입 셰이더가 읽는 설정이 같을
-    // 때)다.
-    if (rebuild || settings.bounces > 1 || state.settings.bounces > 1 ||
-        platform::AtomicLoad(&voxelInjectBindFailures_) != 0 ||
+    // 주입 결과를 이어 쓸 수 있는가(43.5a절 BW1 — 주입 셰이더가 읽는 설정이 같을 때)다. 전파 수가
+    // 바뀐 것은 AddVoxelInjection이 atlas 수로 가린다.
+    if (rebuild || platform::AtomicLoad(&voxelInjectBindFailures_) != 0 ||
         settings.injectionMultiplier != state.settings.injectionMultiplier ||
         settings.emissiveMultiplier != state.settings.emissiveMultiplier ||
         settings.coneMaxLength != state.settings.coneMaxLength ||
         settings.relightBudget != state.settings.relightBudget) {
         state.validRadianceLevels = 0;
     } else if (state.validRadianceLevels != 0) {
-        const auto status = handles.State(state.radianceAtlas);
-        if (!status || status.Value() != RenderResourceState::Ready) {
-            state.validRadianceLevels = 0;
+        for (uint32 stage = 0; stage < state.radianceStages; ++stage) {
+            const auto status = handles.State(state.radianceAtlases[stage]);
+            if (!status || status.Value() != RenderResourceState::Ready) {
+                state.validRadianceLevels = 0;
+            }
         }
     }
 
-    state.settings = settings;
-    if (rebuild) {
-        state.rows.Reset();
+    // 주입하지 않는 모드(0)이거나 새로 만들면 옛 radiance를 놓는다.
+    if (rebuild || !materialVoxels) {
+        RetireVoxelRadiance(state, retired);
     }
+
+    state.settings = settings;
 
     // 행 경계를 모아 점유와 페이지마다의 행 목록을 정한다.
     const uint32 rowCount = scene.RowCount();
@@ -423,8 +463,13 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         return updated;
     }
 
-    // 바뀐 행(추가·이동·삭제·재질로 voxel화 section이 바뀜)의 옛·새 상자를 dirty로 둔다. 움직임은
-    // 단계마다 문턱을 넘을 때만이다(36.7.3절 VC8c).
+    // 바뀐 행(추가·이동·삭제·머티리얼)의 옛·새 상자를 dirty로 둔다. 움직임은 단계마다 문턱을 넘을
+    // 때만이다(36.7.3절 VC8c).
+    state.rows.BeginFrame();
+    const RenderMaterialTable* materialTable = materialVoxels ? &renderer_->Materials() : nullptr;
+    const bool materialsChanged =
+        materialTable != nullptr && materialTable->Revision() != state.seenMaterialRevision;
+    state.seenMaterialRevision = renderer_->Materials().Revision();
     const uint32 trackedCount = math::Max(rowCount, state.rows.RowCount());
     usize occupant = 0;
     const RenderMeshTable& meshes = renderer_->Meshes();
@@ -439,7 +484,9 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         }
 
         const VoxelOccupant& entry = state.occupants[occupant++];
-        if (state.rows.IsTracked(row) && scene.DirtyFrame(row) <= state.seenSceneFrame) {
+        if (state.rows.IsTracked(row) && !state.rows.MaterialPending(row) && !materialsChanged &&
+            scene.DirtyFrame(row) <= state.seenSceneFrame &&
+            scene.ShapeFrame(row) <= state.seenSceneFrame) {
             continue;
         }
 
@@ -447,7 +494,7 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         pose.localToWorld = scene.LocalToWorld(row);
         pose.bounds = entry.bounds;
         pose.mesh = scene.Mesh(row);
-        pose.sectionKey = VoxelSectionKey(scene, row);
+        FillVoxelRowKeys(scene, row, materialTable, pose);
         pose.layer = entry.layer;
         if (const RenderMesh* mesh = meshes.Find(pose.mesh); mesh != nullptr) {
             pose.local = mesh->bounds;
@@ -886,6 +933,19 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
                                             Array<RenderHandle>& retired) noexcept {
     const VoxelConeTracingSettings& settings = state.settings;
     state.injectedLevels = 0;
+    // radiance atlas 수다(직접광 하나 + 전파 bounces − 1번 — 36.4c절 VC5).
+    const bool propagate = settings.bounces >= 2 && voxelInject_.bounceEntry != NoShaderSetEntry;
+    if (settings.bounces >= 2 && !propagate && !voxelBounceMissingReported_) {
+        voxelBounceMissingReported_ = true;
+        Log::Error(LogRenderer, "Voxel cone tracing bounces need the voxel bounce shader (an old "
+                                "cook); voxel radiance is drawn without bounces");
+    }
+
+    const uint32 stages = propagate ? settings.bounces : 1u;
+    if (stages != state.radianceStages) {
+        state.validRadianceLevels = 0;
+    }
+
     // voxel 전용 태양 그림자(36.6e절 BW5e): 이 view의 VoxelSun view(단계마다 — CPU 그림자 frame이
     // 만들고 배치했다)다. 주입 자료는 camera 기준, 바뀐 단계 판정은 world 자료로 한다.
     VoxelSunLevel sunLevels[VoxelMaxLevels] = {};
@@ -943,13 +1003,18 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
             !collected) {
             return collected;
         }
+    }
 
-        if (lightChanges.Everywhere()) {
+    const uint32 allLevels = (1u << settings.levels) - 1u;
+    if (lightChanges.Everywhere()) {
+        // 예산이 있으면 옛 빛을 두고 나눠 다시 주입한다.
+        if (settings.relightBudget != 0) {
+            state.relightLevels |= state.validRadianceLevels;
+        } else {
             state.validRadianceLevels = 0;
         }
     }
 
-    const uint32 allLevels = (1u << settings.levels) - 1u;
     // 태양 맵이 바뀐 단계와 그보다 세밀한 단계를 바뀐 단계로 둔다(36.6e절 BW5e — 켬·끔이 바뀌거나
     // 장면이 바뀌면 전 단계, 아니면 단계별 투영·해상도). 시간 분할 재조명이면 대기 표로 간다.
     const bool sunActive = sunViews && sunFound;
@@ -978,14 +1043,37 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
         state.validRadianceLevels &= ~sunChanged;
     }
 
+    // 전파는 이웃 brick의 앞 단계 값을 읽으므로 무엇이든 바뀌면 모든 brick에 미친다. 예산이 있으면
+    // 모두 대기 표에 넣고, 표가 빌 때마다 남은 전파 수만큼 되풀이해 같은 결과로 모인다.
+    if (stages > 1 && state.validRadianceLevels != 0) {
+        const bool changed = state.validRadianceLevels != allLevels || state.relightLevels != 0 ||
+                             !lightChanges.IsEmpty() || !state.updates.IsEmpty();
+        if (settings.relightBudget == 0) {
+            state.validRadianceLevels = changed ? 0u : state.validRadianceLevels;
+        } else if (changed) {
+            state.relightLevels = allLevels;
+            state.relightRounds = stages - 1;
+        } else if (state.relight.Pending() == 0 && state.relightRounds != 0) {
+            state.relightLevels = allLevels;
+            --state.relightRounds;
+        }
+    }
+
     state.injectedBricks = 0;
+    GraphTexture radiance[VoxelMaxBounces] = {};
     if (state.validRadianceLevels != 0) {
-        auto previous = graph.ImportTexture(state.radianceAtlas, "VoxelRadianceAtlas");
-        if (!previous) {
-            return Result<void>::Failure(previous.Error());
+        for (uint32 stage = 0; stage < stages; ++stage) {
+            auto previous =
+                graph.ImportTexture(state.radianceAtlases[stage],
+                                    stage == 0 ? "VoxelRadianceAtlas" : "VoxelBounceRadiance");
+            if (!previous) {
+                return Result<void>::Failure(previous.Error());
+            }
+
+            radiance[stage] = previous.Value();
         }
 
-        state.frameRadiance = previous.Value();
+        state.frameRadiance = radiance[stages - 1];
         if (state.validRadianceLevels == allLevels && state.relightLevels == 0 &&
             state.relight.Pending() == 0 && lightChanges.IsEmpty()) {
             state.injectedLights = Move(lights);
@@ -1000,6 +1088,7 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     if (!incremental) {
         state.relight.Clear();
         state.relightLevels = 0;
+        state.relightRounds = 0;
     } else if (state.relight.Capacity() != VoxelBrickCapacity(settings)) {
         if (auto reset = state.relight.Reset(VoxelBrickCapacity(settings)); !reset) {
             return reset;
@@ -1025,8 +1114,9 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
             for (int32 y = 0; y < pages; ++y) {
                 for (int32 x = 0; x < pages; ++x) {
                     const IntVec3 page(origin.x + x, origin.y + y, origin.z + z);
-                    const bool now = !valid || lightChanged(level, page);
-                    if (!now && !relight) {
+                    // 바뀐 광원이 닿는 brick은 예산이 있으면 대기 표로, 없으면 바로 주입한다.
+                    const bool now = !valid || (!incremental && lightChanged(level, page));
+                    if (!now && !relight && !lightChanged(level, page)) {
                         continue;
                     }
 
@@ -1059,9 +1149,8 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
         // 이번 프레임에 voxel화한 brick은 옛 빛을 읽지 않게 그 프레임에 주입한다.
         for (const VoxelPageUpdate& update : state.updates) {
             state.relight.Remove(update.brick);
-            // 단계 전체를 주입하거나 바뀐 광원이 닿는 페이지는 위에서 이미 넣었다.
-            if ((state.validRadianceLevels & (1u << update.level)) == 0 ||
-                lightChanged(update.level, update.page)) {
+            // 단계 전체를 주입하면 위에서 이미 넣었다.
+            if ((state.validRadianceLevels & (1u << update.level)) == 0) {
                 continue;
             }
 
@@ -1105,13 +1194,12 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
         return Result<void>::Success();
     }
 
-    if (auto reserved = retired.TryEnsureCapacity(retired.Size() + 2); !reserved) {
+    if (auto reserved = retired.TryEnsureCapacity(retired.Size() + VoxelMaxBounces); !reserved) {
         return reserved;
     }
 
     state.injectedLevels = allLevels & ~state.validRadianceLevels;
     VoxelInjectInputs inputs;
-    inputs.destination = state.frameRadiance;
     inputs.opacity = state.frameAtlas;
     for (uint32 index = 0; index < VoxelMaterialAtlasCount; ++index) {
         inputs.materials[index] = state.frameMaterial[index];
@@ -1130,63 +1218,39 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
         inputs.sunLightIndex = sunLightIndex;
     }
 
-    auto radiance = AddVoxelInjectLightPass(graph, cache, *shaders_, voxelInject_, inputs);
-    if (!radiance) {
-        return Result<void>::Failure(radiance.Error());
-    }
-
-    if (!inputs.destination.IsNull()) {
-        state.validRadianceLevels = allLevels;
-        state.injectedLights = Move(lights);
-        state.injectedLightRows = Move(lightRows);
-        return Result<void>::Success();
-    }
-
-    // bounce 전파(36.4c절 VC5 — bounces − 1번, ping-pong)다.
-    GraphTexture latest = radiance.Value();
-    const bool propagate = settings.bounces >= 2 && voxelInject_.bounceEntry != NoShaderSetEntry;
-    if (settings.bounces >= 2 && !propagate && !voxelBounceMissingReported_) {
-        voxelBounceMissingReported_ = true;
-        Log::Error(LogRenderer, "Voxel cone tracing bounces need the voxel bounce shader (an old "
-                                "cook); voxel radiance is drawn without bounces");
-    }
-
-    for (uint32 bounce = 1; propagate && bounce < settings.bounces; ++bounce) {
-        inputs.directRadiance = radiance.Value();
-        inputs.previousRadiance = latest;
-        auto next = AddVoxelInjectLightPass(graph, cache, *shaders_, voxelInject_, inputs);
-        if (!next) {
-            return Result<void>::Failure(next.Error());
+    // 단계 0은 직접광 주입, 그 뒤는 전파다(36.4c절 VC5). atlas가 있으면 넘긴 brick만 다시 쓴다.
+    const bool fresh = state.validRadianceLevels == 0;
+    for (uint32 stage = 0; stage < stages; ++stage) {
+        inputs.destination = radiance[stage];
+        inputs.directRadiance = stage == 0 ? GraphTexture{} : radiance[0];
+        inputs.previousRadiance = stage == 0 ? GraphTexture{} : radiance[stage - 1];
+        auto written = AddVoxelInjectLightPass(graph, cache, *shaders_, voxelInject_, inputs);
+        if (!written) {
+            return Result<void>::Failure(written.Error());
         }
 
-        latest = next.Value();
+        radiance[stage] = written.Value();
     }
 
-    auto exported = graph.ExportTexture(latest);
-    if (!exported) {
-        return Result<void>::Failure(exported.Error());
-    }
+    if (fresh) {
+        // 위에서 자리를 잡았다.
+        RetireVoxelRadiance(state, retired);
+        for (uint32 stage = 0; stage < stages; ++stage) {
+            auto exported = graph.ExportTexture(radiance[stage]);
+            if (!exported) {
+                return Result<void>::Failure(exported.Error());
+            }
 
-    // 위에서 자리를 잡았다.
-    RetireVoxelHandle(state.radianceAtlas, retired);
-    RetireVoxelHandle(state.directRadianceAtlas, retired);
-    state.radianceAtlas = exported.Value();
-    if (propagate) {
-        auto exportedDirect = graph.ExportTexture(radiance.Value());
-        if (!exportedDirect) {
-            return Result<void>::Failure(exportedDirect.Error());
+            state.radianceAtlases[stage] = exported.Value();
         }
 
-        state.directRadianceAtlas = exportedDirect.Value();
+        state.radianceStages = stages;
     }
 
-    state.frameRadiance = latest;
-    if (settings.bounces <= 1) {
-        state.injectedLights = Move(lights);
-        state.injectedLightRows = Move(lightRows);
-        state.validRadianceLevels = allLevels;
-    }
-
+    state.frameRadiance = radiance[stages - 1];
+    state.injectedLights = Move(lights);
+    state.injectedLightRows = Move(lightRows);
+    state.validRadianceLevels = allLevels;
     return Result<void>::Success();
 }
 
@@ -1337,8 +1401,14 @@ RendererGpu::VoxelConeTracingInfo RendererGpu::LatestVoxelConeTracing(RenderScen
                     info.materialAtlases[index] = state->materialAtlases[index];
                 }
 
-                info.radianceAtlas = state->radianceAtlas;
-                info.directRadianceAtlas = state->directRadianceAtlas;
+                if (state->radianceStages != 0) {
+                    info.radianceAtlas = state->radianceAtlases[state->radianceStages - 1];
+                }
+
+                if (state->radianceStages > 1) {
+                    info.directRadianceAtlas = state->radianceAtlases[0];
+                }
+
                 info.historyLighting = state->historyLighting;
                 info.historySpecular = state->historySpecular;
                 info.historyDepth = state->historyDepth;
@@ -1347,6 +1417,7 @@ RendererGpu::VoxelConeTracingInfo RendererGpu::LatestVoxelConeTracing(RenderScen
                 info.temporalFrame = state->temporalFrame;
                 info.injectedLevels = state->injectedLevels;
                 info.relightPending = state->relight.Pending();
+                info.relightRounds = state->relightRounds;
                 info.injectedBricks = state->injectedBricks;
 
                 info.clipmap = &state->clipmap;

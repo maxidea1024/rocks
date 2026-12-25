@@ -28,6 +28,8 @@ namespace rocks::render {
 inline constexpr uint32 VoxelBrickSize = 16;
 // clipmap 단계 수 상한(ValidateVoxelConeTracingSettings)이다.
 inline constexpr uint32 VoxelMaxLevels = 8;
+// 빛이 튀는 횟수 상한이다(직접광 주입이 첫 번째다).
+inline constexpr uint32 VoxelMaxBounces = 3;
 
 // 설정이다(CVar render.voxel_gi.* — 단위 cm, 기본은 CE 기본을 Rocks 단위로 옮긴 값, 36.2절).
 struct VoxelConeTracingSettings {
@@ -212,6 +214,9 @@ inline constexpr double VoxelConeHalfAngleTan = 0.57735026918962576;
 inline constexpr double VoxelConeDistanceFalloff = 1.0 / 200.0;
 inline constexpr double VoxelConeOpaqueAlpha = 0.99;
 inline constexpr uint32 VoxelConeMaxSteps = 64;
+// cone은 coneMaxLength보다 짧아도 시작 voxel의 이만큼 배까지는 걷는다(36.7.4절 — 먼 표면의 voxel이
+// coneMaxLength보다 클 수 있다).
+inline constexpr double VoxelConeMinReachVoxels = 4.0;
 
 // cone 방향과 가중치다(중심 = 법선, 가중치 cos(기울기) — 중심 1, 고리 0.5). 접선 기저는 Duff 2017
 // branchless ONB다. normal은 단위 벡터다.
@@ -397,13 +402,19 @@ struct VoxelInjectLight {
 ROCKS_RENDERER_API VoxelInjectLight VoxelInjectLightFrom(const RenderLightDesc& desc,
                                                          const Vec3d& lightingColor) noexcept;
 
+// 광원이 world 상자 [min, max] 안을 비출 수 있는가다. directional과 반경 없는 광원은 늘 참이고, 그
+// 밖은 반경이 상자에 닿을 때다(반경 밖 감쇠는 0이다).
+ROCKS_RENDERER_API bool VoxelLightReaches(const VoxelInjectLight& light, const Vec3d& min,
+                                          const Vec3d& max) noexcept;
+
 // voxel 광선 가시성이다(셰이더 VoxelLightVisibility와 같은 규칙 — 1 voxel부터 voxel 하나씩 opacity
 // 누적, 그 단계 창을 벗어나면 더 넓은 단계에서 같은 점부터 그 단계 voxel 크기로 이어 걷는다(36.6a절
 // BW5a), distance·가장 넓은 단계의 창 밖·0.99·64 걸음에서 끝). coarsen이면
 // VoxelVisibilityCoarsenSteps 걸음마다 한 단계 넓혀 걷는다(directional — 36.7.5절). 1 − 누적 α다.
 inline constexpr uint32 VoxelVisibilityCoarsenSteps = 16;
-// coarsen 광선의 걸음 상한이다. 가장 넓은 단계 창(페이지 8이면 128 voxel)을 끝까지 지난다.
-inline constexpr uint32 VoxelDirectionalMaxSteps = 192;
+// coarsen 광선의 걸음 상한이다. 가장 넓은 단계까지 넓힌 뒤 그 단계 창을 끝까지 지나는 수다.
+ROCKS_RENDERER_API uint32
+VoxelDirectionalMaxSteps(const VoxelConeTracingSettings& settings) noexcept;
 ROCKS_RENDERER_API double VoxelLightVisibility(const VoxelOpacitySource& source, uint32 level,
                                                const Vec3d& position, const Vec3d& direction,
                                                double distance, bool coarsen = false) noexcept;

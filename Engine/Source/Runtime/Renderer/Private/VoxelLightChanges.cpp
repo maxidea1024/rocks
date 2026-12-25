@@ -1,17 +1,15 @@
 #include <Renderer/VoxelLightChanges.h>
 
-#include <Core/Math/MathUtility.h>
-
 namespace rocks::render {
 
-VoxelLightChanges::VoxelLightChanges(Allocator& allocator) noexcept : spheres_(allocator) {
+VoxelLightChanges::VoxelLightChanges(Allocator& allocator) noexcept : lights_(allocator) {
 }
 
 Result<void> VoxelLightChanges::Collect(Span<const VoxelInjectLight> before,
                                         Span<const uint32> beforeRows,
                                         Span<const VoxelInjectLight> now,
                                         Span<const uint32> nowRows) noexcept {
-    spheres_.Clear();
+    lights_.Clear();
     everywhere_ = false;
     if (before.Size() != beforeRows.Size() || now.Size() != nowRows.Size()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -49,11 +47,8 @@ bool VoxelLightChanges::Touches(const Vec3d& min, const Vec3d& max) const noexce
         return true;
     }
 
-    for (const Sphere& sphere : spheres_) {
-        const Vec3d nearest(math::Min(math::Max(sphere.center.x, min.x), max.x),
-                            math::Min(math::Max(sphere.center.y, min.y), max.y),
-                            math::Min(math::Max(sphere.center.z, min.z), max.z));
-        if ((nearest - sphere.center).LengthSquared() <= sphere.radius * sphere.radius) {
+    for (const VoxelInjectLight& light : lights_) {
+        if (VoxelLightReaches(light, min, max)) {
             return true;
         }
     }
@@ -72,7 +67,7 @@ Result<void> VoxelLightChanges::Add(const VoxelInjectLight& light) noexcept {
         return Result<void>::Success();
     }
 
-    return spheres_.TryPushBack(Sphere{light.position, 1.0 / light.invRadius});
+    return lights_.TryPushBack(light);
 }
 
 } // namespace rocks::render

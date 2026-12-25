@@ -101,10 +101,10 @@ struct VoxelConeTracingViewState {
     RenderHandle pageTable;
     // 재질 atlas 셋(36.4b절 VC4a — 머티리얼 집합과 모으기 셰이더가 있을 때만, 아니면 null)이다.
     RenderHandle materialAtlases[VoxelMaterialAtlasCount];
-    // 단일 반사에서는 변경된 단계만 다시 쓰는 방사휘도 atlas다.
-    RenderHandle radianceAtlas;
-    // 전파가 있으면 그 프레임 직접 주입 radiance R₀(36.4c절 VC5 — 시험 readback)다.
-    RenderHandle directRadianceAtlas;
+    // radiance atlas다. [0]은 직접광 주입 R₀, [k]는 전파 k번 뒤의 Rₖ다(36.4c절 VC5). 모두 바뀐
+    // brick만 다시 써서 이어 쓴다(36.7.7절). 추적은 마지막 것(radianceStages − 1)을 읽는다.
+    RenderHandle radianceAtlases[VoxelMaxBounces];
+    uint32 radianceStages = 0;
     // 이번 프레임 clipmap 갱신에 쓴 카메라 위치(translated world 원점 — 주입·추적이 같이 쓴다)다.
     Vec3d camera;
     // 시간 필터 history(36.4e절 VC7b — 직전 프레임 irradiance(rgb, a = V)·반사·device Z export
@@ -127,6 +127,8 @@ struct VoxelConeTracingViewState {
     VoxelRowTracker rows;
     // 마지막으로 본 장면 적용 프레임(RenderScene::LastFrame)이다.
     uint64 seenSceneFrame = 0;
+    // 마지막으로 본 머티리얼 표 revision(RenderMaterialTable::Revision)이다.
+    uint64 seenMaterialRevision = 0;
     // 이번 프레임에 voxel화한 페이지와 opacity voxel화 구간 수(페이지마다 겹친 삼각형 묶음 구간 —
     // 36.7.2절 VC8b)다.
     Array<VoxelPageUpdate> updates;
@@ -143,7 +145,7 @@ struct VoxelConeTracingViewState {
     Array<VoxelClusterHit> clusterHits;
     Array<VoxelizeSection> sections;
     Array<IntVec3> origins;
-    // 직접 주입을 이어 쓰는 상태다(43.5a절 BW1 — 반사 1회): 마지막 주입의 광원 목록, radiance
+    // 직접 주입을 이어 쓰는 상태다(43.5a절 BW1): 마지막 주입의 광원 목록, radiance
     // atlas가 맞는 단계 비트, 마지막 프레임에 다시 주입한 단계 비트(시험·진단)다.
     Array<VoxelInjectLight> injectedLights;
     // injectedLights의 광원 표 행 번호다(바뀐 광원만 다시 주입하려고 짝짓는다 — 36.7.7절).
@@ -154,6 +156,9 @@ struct VoxelConeTracingViewState {
     // 프레임에 주입한 brick 수(진단)다.
     VoxelRelightQueue relight;
     uint32 relightLevels = 0;
+    // 전파가 있을 때 대기 표가 빈 뒤 모든 brick을 다시 주입할 횟수다(이웃의 앞 단계 값이 늦게 바뀐
+    // 몫을 따라잡는다 — 36.7.7절).
+    uint32 relightRounds = 0;
     uint32 injectedBricks = 0;
     // 6방향 radiance·opacity(36.6d절 BW5d — 단계 홀짝 텍스처 export handle, 이번 그래프 값, 마지막
     // 축소의 창 원점)다.
@@ -212,7 +217,7 @@ struct VoxelInjectBrick {
 
 // 주입 pass 입력이다(그래프 자원 — 같은 그래프의 것).
 struct VoxelInjectInputs {
-    // 단일 반사의 부분 갱신 대상이다. null이면 새 atlas를 만든다.
+    // 부분 갱신 대상이다. null이면 새 atlas를 만든다.
     GraphTexture destination;
     GraphTexture opacity;
     GraphTexture materials[VoxelMaterialAtlasCount];

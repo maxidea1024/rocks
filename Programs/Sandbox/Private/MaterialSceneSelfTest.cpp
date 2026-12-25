@@ -18122,13 +18122,18 @@ const Vec3d VoxelRelightSceneBoxB(300.0, 80.0, -50.0);
 const Vec3d VoxelRelightSceneBoxBMoved(300.0, 140.0, -50.0);
 const Vec3d VoxelRelightSceneSunToward(-0.4, 0.3, 1.0);
 constexpr double VoxelRelightSceneSunLevel = 3.0;
+// 상자와 함께 옮기는 붉은 point 광원이다(cm, 반경이 바닥 일부에만 닿는다).
+const Vec3d VoxelRelightSceneLamp(300.0, -150.0, 20.0);
+const Vec3d VoxelRelightSceneLampMoved(300.0, 150.0, 40.0);
+constexpr double VoxelRelightSceneLampRadius = 180.0;
+constexpr double VoxelRelightSceneLampLevel = 40000.0;
 
 void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                           render::ShaderSet& projectShaders,
                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
                           const MaterialMesh& cube, const MaterialMesh& plane, bool movableBox,
-                          Array<render::RenderHandle>& removals,
+                          uint32 bounces, Array<render::RenderHandle>& removals,
                           VoxelRelightSceneReadback& out) noexcept {
     out.movable = movableBox;
     render::VoxelConeTracingSettings& settings = out.settings;
@@ -18138,11 +18143,11 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
     settings.brickPoolResolution = 128;
     settings.brickUpdatesPerFrame = 512;
     settings.integrationMode = 1;
-    settings.bounces = 1;
+    settings.bounces = bounces;
     settings.temporalFilter = false;
     settings.halfResolution = false;
     settings.translucencyVolume = false;
-    settings.relightBudget = VoxelRelightSceneBudget;
+    settings.relightBudget = bounces > 1 ? VoxelRelightSceneBounceBudget : VoxelRelightSceneBudget;
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -18215,7 +18220,17 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
                       .Value();
     sun.color =
         Vec3d(VoxelRelightSceneSunLevel, VoxelRelightSceneSunLevel, VoxelRelightSceneSunLevel);
-    const render::RenderLightAdd lights[] = {{render::RenderLightId{SlotHandle{0, 1}}, sun}};
+    render::RenderLightDesc lamp;
+    lamp.position = VoxelRelightSceneLamp;
+    lamp.attenuationRadius = VoxelRelightSceneLampRadius;
+    lamp.color = Vec3d(VoxelRelightSceneLampLevel, 0.0, 0.0);
+    const render::RenderLightAdd lights[] = {{render::RenderLightId{SlotHandle{0, 1}}, sun},
+                                             {render::RenderLightId{SlotHandle{1, 1}}, lamp}};
+    render::RenderLightTransform movedLamp;
+    movedLamp.id = lights[1].id;
+    movedLamp.position = VoxelRelightSceneLampMoved;
+    movedLamp.direction = lamp.direction;
+    movedLamp.tangent = lamp.tangent;
     render::RenderInstanceTransform moved;
     moved.id = instances[2].id;
     moved.localToWorld = Mat4d::Translation(VoxelRelightSceneBoxBMoved);
@@ -18240,9 +18255,11 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, 3);
-            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, 1);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, 2);
         } else if (step == VoxelRelightSceneMoveFrame) {
             packet.changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
+            packet.changes.lightTransforms =
+                Span<const render::RenderLightTransform>(&movedLamp, 1);
         }
 
         render::RenderGraphDesc graphDesc;
@@ -18289,7 +18306,8 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
             }
         }
 
-        const bool drained = ok && step > VoxelRelightSceneMoveFrame && info.relightPending == 0;
+        const bool drained = ok && step > VoxelRelightSceneMoveFrame && info.relightPending == 0 &&
+                             info.relightRounds == 0;
         if (drained) {
             // 대기가 비었다: 이 프레임의 voxel 자원을 읽는다(장면 V와 같은 readback).
             VoxelSceneViewReadback& voxel = out.voxel;
@@ -18319,6 +18337,12 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
                                                 voxel.pageTable.Size() * sizeof(uint32)))
                        .IsOk() &&
                    device.ReadTexture(radiance.Value(), 0, 0, voxel.radiance.View()).IsOk();
+            if (read && !info.directRadianceAtlas.IsNull()) {
+                auto direct = handles.Texture(info.directRadianceAtlas);
+                read = direct && voxel.directRadiance.TryResize(texels * 8) &&
+                       device.ReadTexture(direct.Value(), 0, 0, voxel.directRadiance.View()).IsOk();
+            }
+
             for (uint32 level = 0; read && level < settings.levels; ++level) {
                 voxel.origins[level] = info.clipmap->WindowOrigin(level);
             }
@@ -27347,13 +27371,18 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             // 빈 프레임의 radiance가 CPU 주입 참조와 맞는다.
             if (meshes && testContent) {
                 // 정적 run과 동적 run(옮기는 상자가 Movable — 36.6c절 BW5c)이다.
-                const bool movableRuns[] = {false, true};
-                for (const bool movableBox : movableRuns) {
+                // 셋째는 전파 run(bounce 2 — 36.7.7절)이다.
+                struct RelightRun {
+                    bool movable;
+                    uint32 bounces;
+                };
+                const RelightRun relightRuns[] = {{false, 1}, {true, 1}, {false, 2}};
+                for (const RelightRun& relight : relightRuns) {
                     VoxelRelightSceneReadback relightRun(allocator);
                     RunVoxelRelightScene(device, allocator, handles, *resources.Shaders(),
                                          *resources.ProjectShaders(),
                                          cooked.Host().SharedConstantSlots(), content, cube, plane,
-                                         movableBox, removals, relightRun);
+                                         relight.movable, relight.bounces, removals, relightRun);
                     CheckVoxelRelightScene(name, relightRun, &Check);
                 }
             }

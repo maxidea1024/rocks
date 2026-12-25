@@ -674,8 +674,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 광원 profile atlas와 toon profile atlas의 채우기 PS 하나씩이다.
         constexpr usize ProfileAtlasTypeCount = 2;
         // VoxelConeTracing voxel화 CS 둘(36.5절 VC2b)과 voxel AO CS(36.4a절 VC3b — 모든 경로)다.
-        // 6방향 축소 CS(36.6d절 BW5d)를 더한다.
-        constexpr usize VoxelizeTypeCount = 7;
+        // 6방향 축소 CS(36.6d절 BW5d)와 voxel AO 키우기 CS(36.7.6절 VC8d)를 더한다.
+        constexpr usize VoxelizeTypeCount = 8;
         // 위치 전용 depth 하나 + 그림자 엔진 메시 타입 둘 + Wireframe 엔진 타입 둘(42.5c절 RN6c) ×
         // 그리는 정점 입력 다섯(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절
         // RS12c, SkinnedMeshCloth — 38.5e절 RS12e, Terrain — 45.2.8절 TNR1b2)과 velocity 엔진 타입
@@ -694,8 +694,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize SimpleElementTypeCount = 9;
         // 그림자 캐시 복사 PS 하나(43.5c절 BW3a — 모든 경로)다.
         constexpr usize ShadowCacheCopyTypeCount = 1;
-        // 광선 축 PS 다섯(40.5g절 LS1b — 모든 경로)이다.
-        constexpr usize LightShaftTypeCount = 5;
+        // 광선 축 PS 다섯(40.5g절 LS1b — 모든 경로)과 미리 흐림 PS 하나다.
+        constexpr usize LightShaftTypeCount = 6;
         // 볼륨 머티리얼 voxel화 엔진 VS 하나(40.5i절 VF5 — PS는 머티리얼 타입이라 엔진 열거에
         // 없다)다.
         constexpr usize VolumetricFogVoxelizeTypeCount = 1;

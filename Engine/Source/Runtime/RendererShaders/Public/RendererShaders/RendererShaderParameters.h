@@ -2666,7 +2666,8 @@ struct alignas(16) VoxelInjectConstants {
     shader::ShaderFloat4 trace;
     // atlas 안 brick 원점 texel(xyz)과 단계(w)다.
     shader::ShaderUint4 brick;
-    // 페이지 최소 모서리(translated world xyz)다.
+    // 페이지 최소 모서리(translated world xyz)와 닿는 광원 목록의 광원 테이블 안 자리(float4
+    // 번호)다.
     shader::ShaderFloat4 pageMin;
 };
 

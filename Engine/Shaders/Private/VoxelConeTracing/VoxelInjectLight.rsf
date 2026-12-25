@@ -102,7 +102,11 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
     const uint sunIndex = uint(sunHeader.x);
     const bool sunLevel = ((uint(sunHeader.y) >> level) & 1u) != 0u;
     float3 irradiance = float3(0.0, 0.0, 0.0);
-    [loop] for (uint index = 0u; index < VoxelInjectPass.grid.w; ++index) {
+    // 이 brick에 닿는 광원만 본다(36.7.7절 — 목록은 수, 번호… 순의 float다).
+    const uint listStart = uint(VoxelInjectPass.pageMin.w);
+    const uint listCount = uint(voxelLights.Load(int(listStart)).x);
+    [loop] for (uint entry = 1u; entry <= listCount; ++entry) {
+        const uint index = uint(voxelLights.Load(int(listStart + (entry >> 2)))[entry & 3u]);
         const float4 placement = voxelLights.Load(int(index * VoxelInjectLightFloat4s));
         const float4 axis = voxelLights.Load(int(index * VoxelInjectLightFloat4s + 1u));
         const float4 color = voxelLights.Load(int(index * VoxelInjectLightFloat4s + 2u));

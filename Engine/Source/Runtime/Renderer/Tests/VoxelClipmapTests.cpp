@@ -153,7 +153,8 @@ TEST(VoxelClipmap_Scrolls) {
     const render::VoxelOccupant wider[] = {
         Occupant(0, Vec3d(-310.0, 10.0, 10.0), Vec3d(400.0, 20.0, 20.0))};
     REQUIRE(clipmap.Update(Vec3d(160.0, 0.0, 0.0), wider));
-    CHECK(clipmap.ChangedLevels() == 1u);
+    // 단계 0은 창이 움직였고 단계 1은 빈 페이지 1이 점유돼 "아직 만들지 않음"이 됐다.
+    CHECK(clipmap.ChangedLevels() == 3u);
     CHECK(clipmap.WindowOrigin(0) == IntVec3(-1, -2, -2));
     CHECK(clipmap.BrickOf(Static, 0, IntVec3(-2, 0, 0)) == render::VoxelNoBrick);
     CHECK(clipmap.BrickOf(Static, 0, IntVec3(0, 0, 0)) == kept &&
@@ -238,6 +239,11 @@ TEST(VoxelClipmap_EmptyPagesCostNoBudget) {
     CHECK(clipmap.IsBuilt(Static, 1, empty) && !clipmap.IsDirty(Static, 1, empty) &&
           clipmap.BrickOf(Static, 1, empty) == render::VoxelNoBrick);
     CHECK(clipmap.BrickOverflow() == 0 && clipmap.FreeBrickCount() == 511);
+
+    // brick이 없던 페이지도 "아직 만들지 않음"에서 "비어 있음"이 되면 광선이 읽는 값이 바뀐다.
+    CHECK((clipmap.ChangedLevels() & 2u) != 0);
+    REQUIRE(clipmap.Update(camera, occupants));
+    CHECK(clipmap.ChangedLevels() == 0);
 
     costs.costs[1] = 1;
     REQUIRE(clipmap.Update(camera, occupants));
@@ -336,7 +342,8 @@ TEST(VoxelClipmap_CoarsePagesStealFineBricks) {
     const render::VoxelOccupant occupants[] = {
         plate, Occupant(1, Vec3d(2000.0, 10.0, 10.0), Vec3d(2010.0, 20.0, 20.0))};
     REQUIRE(clipmap.Update(camera, occupants));
-    CHECK(clipmap.ChangedLevels() == 0u);
+    // 단계 1의 빈 페이지가 "아직 만들지 않음"이 됐다.
+    CHECK(clipmap.ChangedLevels() == 2u);
     const auto countBuilt = [&](uint32 level) noexcept {
         uint32 built = 0;
         for (int32 z = -8; z < 8; ++z) {
@@ -356,7 +363,7 @@ TEST(VoxelClipmap_CoarsePagesStealFineBricks) {
     REQUIRE(Take(clipmap, 8, updates));
     REQUIRE(updates.Size() == 1);
     CHECK(Is(updates[0], 1, IntVec3(6, 0, 0)));
-    CHECK(countBuilt(0) == fine - 1 && clipmap.ChangedLevels() == 1u);
+    CHECK(countBuilt(0) == fine - 1 && clipmap.ChangedLevels() == 3u);
     // 다음 프레임에 되빼앗지 않는다.
     REQUIRE(clipmap.Update(camera, occupants));
     REQUIRE(Take(clipmap, 8, updates));

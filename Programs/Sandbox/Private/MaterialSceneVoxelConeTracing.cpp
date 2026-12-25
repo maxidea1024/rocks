@@ -555,11 +555,13 @@ void CheckVoxelIrradiance(const char* label, const ShadingModelSceneReadback& ru
     check(visible >= VoxelSceneMinIrradiancePixels, "scene V irradiance reaches enough pixels");
 }
 
+} // namespace
+
 // bounce 전파(36.4c절 VC5)를 대조한다: 마지막 radiance R₁이 CPU 참조(BounceVoxelRadianceReference —
 // readback R₀·재질)와 허용 안이고, R₀보다 작지 않으며 더해진 voxel이 충분하다.
-void CheckVoxelBounce(const char* label, const ShadingModelSceneReadback& run,
-                      const VoxelSceneViewReadback& voxel, ShadingModelSceneCheck check) noexcept {
-    const rocks::render::VoxelConeTracingSettings& settings = run.voxelSettings;
+void CheckVoxelBounce(const char* label, const rocks::render::VoxelConeTracingSettings& settings,
+                      const VoxelSceneViewReadback& voxel, rocks::uint32 minAdded,
+                      ShadingModelSceneCheck check) noexcept {
     const rocks::usize resolution = settings.brickPoolResolution;
     const rocks::usize texels = resolution * resolution * resolution;
     const bool ready =
@@ -668,11 +670,8 @@ void CheckVoxelBounce(const char* label, const ShadingModelSceneReadback& run,
     check(compared > 0 && mismatches <= static_cast<rocks::uint32>(
                                             compared * VoxelSceneRadianceMismatchFraction),
           "scene V voxel bounce matches the CPU propagation reference");
-    check(dimmer == 0 && added >= VoxelSceneMinLitVoxels,
-          "scene V voxel bounce only adds indirect radiance");
+    check(dimmer == 0 && added >= minAdded, "scene V voxel bounce only adds indirect radiance");
 }
-
-} // namespace
 
 void CheckVoxelSpecularScene(const char* label, const ShadingModelSceneReadback& reflections,
                              const ShadingModelSceneReadback* diffuseOnly,
@@ -1538,7 +1537,8 @@ void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadba
     CheckVoxelMaterialAtlases(label, run, run.voxel[VoxelSceneDeferredPath], check);
     CheckVoxelRadiance(label, run, run.voxel[VoxelSceneDeferredPath], check);
     if (run.voxelSettings.bounces >= 2) {
-        CheckVoxelBounce(label, run, run.voxel[VoxelSceneDeferredPath], check);
+        CheckVoxelBounce(label, run.voxelSettings, run.voxel[VoxelSceneDeferredPath],
+                         VoxelSceneMinLitVoxels, check);
     }
     CheckVoxelIrradiance(label, run, VoxelSceneForwardPath, check);
     CheckVoxelIrradiance(label, run, VoxelSceneDeferredPath, check);

@@ -12,9 +12,11 @@
 // voxel화하는 행의 움직임을 보고 다시 만들 페이지를 dirty로 둔다(Docs/Design/Renderer 36.7.3절
 // VC8c). 움직임은 단계마다 마지막으로 dirty로 둔 자세에서 잰다: local 상자의 어느 점도 그 단계
 // voxel의 1/4 넘게 옮겨지지 않았으면 그 단계는 그대로 둔다(조금씩 흔들리는 물체가 모든 페이지를
-// 프레임마다 다시 만들지 않는다). 메시·section·층이 바뀌거나 행이 생기고 사라지면 바로 dirty다.
+// 프레임마다 다시 만들지 않는다). 메시·section·머티리얼 배정·층이 바뀌거나 행이 생기고 사라지면
+// 바로 dirty다. 머티리얼의 값(색·텍스처)만 바뀌면 VoxelRowMaterialInterval 프레임에 한 번까지다.
 //
 // 사용 예(프레임마다, VoxelClipmap::Update 뒤):
+//   tracker.BeginFrame();
 //   for (행 row : 마지막 프레임까지 본 모든 행) {
 //       tracker.Track(row, 지금 voxel화하면 &pose, 아니면 nullptr, clipmap);
 //   }
@@ -22,6 +24,8 @@ namespace rocks::render {
 
 // 이만큼(그 단계 voxel에 대한 비) 넘게 움직이면 다시 만든다.
 inline constexpr double VoxelRowMoveThreshold = 0.25;
+// 머티리얼 값이 프레임마다 바뀌는 행을 다시 만드는 간격(프레임)이다.
+inline constexpr uint32 VoxelRowMaterialInterval = 16;
 
 // voxel화하는 행 하나의 지금 상태다.
 struct VoxelRowPose {
@@ -30,8 +34,10 @@ struct VoxelRowPose {
     VoxelBounds bounds;
     RenderLocalBounds local;
     RenderMeshId mesh;
-    // voxel화 section 번호의 해시다.
+    // voxel화 section 번호와 머티리얼 배정의 해시다.
     uint64 sectionKey = 0;
+    // 그 머티리얼들의 내용 revision 해시다.
+    uint64 materialKey = 0;
     VoxelLayer layer = VoxelLayer::Static;
 };
 
@@ -42,6 +48,11 @@ public:
     // 본 행을 모두 잊는다(clipmap을 다시 설정했을 때 — 그 뒤 페이지는 모두 새로 만든다).
     void Reset() noexcept;
 
+    // 프레임을 하나 넘긴다(머티리얼 간격을 잰다).
+    void BeginFrame() noexcept {
+        ++frame_;
+    }
+
     // 본 행 수(가장 큰 행 번호 + 1)다.
     uint32 RowCount() const noexcept {
         return static_cast<uint32>(rows_.Size());
@@ -50,6 +61,11 @@ public:
     // row를 지난번에 보았는가다(voxel화하던 행).
     bool IsTracked(uint32 row) const noexcept {
         return row < rows_.Size() && rows_[row].tracked;
+    }
+
+    // 머티리얼 값이 바뀌었지만 간격이 차지 않아 미룬 행인가다(다시 Track해야 한다).
+    bool MaterialPending(uint32 row) const noexcept {
+        return row < rows_.Size() && rows_[row].materialPending;
     }
 
     // 행의 지금 상태를 지난 상태와 비교해 바뀐 만큼 clipmap 페이지를 dirty로 둔다. pose가 null이면
@@ -73,6 +89,9 @@ private:
     struct Row {
         VoxelRowPose pose;
         bool tracked = false;
+        bool materialPending = false;
+        // 머티리얼 값 때문에 마지막으로 dirty로 둔 프레임이다.
+        uint64 materialFrame = 0;
         // anchors_ 안 번호다. 없으면 모든 단계가 pose를 반영했다.
         uint32 anchors = NoAnchors;
     };
@@ -84,6 +103,8 @@ private:
     Array<Row> rows_;
     Array<Anchors> anchors_;
     Array<uint32> freeAnchors_;
+    // 첫 변경은 기다리지 않게 간격만큼 앞에서 시작한다.
+    uint64 frame_ = VoxelRowMaterialInterval;
 };
 
 } // namespace rocks::render

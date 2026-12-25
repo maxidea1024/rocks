@@ -232,6 +232,26 @@ TEST(VoxelClusters_SlicePlanDrawsOverlappingRanges) {
     CHECK(bench.plan.draws.IsEmpty());
 }
 
+// padding(WPO 최대 변위)은 묶음 상자를 그만큼 넓혀 옆 묶음까지 고른다. 위치를 바꾸지 않는 행은
+// 0이다.
+TEST(VoxelClusters_PaddingWidensTheChoice) {
+    Bench bench;
+    REQUIRE(bench.ready && bench.Add(0, 0, Vec3d(1.0, 1.0, 1.0)));
+    CHECK(render::VoxelClusterPadding(bench.scene, 0, 10.0) == 0.0);
+    // 페이지 1은 160 cm부터다: 묶음 16–31이고, 두 voxel(20 cm)을 넓히면 양쪽으로 둘씩 더 든다.
+    const render::VoxelLocalToVoxel localToVoxel = render::ComputeVoxelLocalToVoxel(
+        Settings(), 0, IntVec3(1, 0, 0), bench.scene.LocalToWorld(0));
+    const render::RenderMesh* mesh = bench.meshes.Find(MeshId(0));
+    REQUIRE(mesh != nullptr);
+    Array<render::VoxelClusterHit> hits(bench.allocator);
+    REQUIRE(render::FindVoxelClusters(*mesh, 0, localToVoxel, hits));
+    REQUIRE(hits.Size() == 16);
+    CHECK(hits[0].cluster == 16 && hits[15].cluster == 31);
+    REQUIRE(render::FindVoxelClusters(*mesh, 0, localToVoxel, hits, 2.0));
+    REQUIRE(hits.Size() == 20);
+    CHECK(hits[0].cluster == 14 && hits[19].cluster == 33);
+}
+
 // 묶음이 없는 메시와 묶음 하나인 section은 인스턴스를 묶어 section 전체를 그린다. 겹치는 첫
 // 인스턴스부터 마지막 인스턴스까지다. 묶음이 여럿이면 인스턴스마다 나눈다. rows가 짧으면 거부한다.
 TEST(VoxelClusters_SlicePlanKeepsInstancing) {

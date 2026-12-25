@@ -135,6 +135,10 @@ int32 VoxelClipmap::DistanceOf(usize index) const noexcept {
     return VoxelChebyshev(pages_[index].page, VoxelPageOf(settings_, LevelOf(index), camera_));
 }
 
+uint32 VoxelClipmap::TableValue(const Page& page) noexcept {
+    return page.occupied && !page.built ? VoxelUnbuiltBrick : page.brick;
+}
+
 void VoxelClipmap::MarkPage(Page& page) noexcept {
     if (page.live && page.occupied && !page.dirty) {
         page.dirty = true;
@@ -213,6 +217,8 @@ Result<void> VoxelClipmap::Update(const Vec3d& camera,
                     }
 
                     // 창을 떠났거나 점유가 바뀐 칸이다. 새 페이지는 아직 만들지 않았다.
+                    const bool stays = page.live && page.page == world;
+                    const uint32 before = TableValue(page);
                     ReleaseBrick(page, level);
                     const uint32 firstRow = page.firstRow;
                     page = Page{};
@@ -221,6 +227,10 @@ Result<void> VoxelClipmap::Update(const Vec3d& camera,
                     page.live = true;
                     page.occupied = occupied;
                     MarkPage(page);
+                    // 창이 움직여 바뀐 칸은 위에서 단계를 적었다.
+                    if (stays && TableValue(page) != before) {
+                        changedLevels_ |= 1u << level;
+                    }
                 });
         }
     }
@@ -359,6 +369,7 @@ bool VoxelClipmap::TakePage(const Candidate& candidate, TakeState& state) noexce
     ++state.probes;
     const uint64 cost = state.measure != nullptr ? state.measure(state.user, update) : 1u;
     if (cost == 0) {
+        const uint32 before = TableValue(page);
         if (hadBrick) {
             ReleaseBrick(page, candidate.level);
         } else {
@@ -368,6 +379,11 @@ bool VoxelClipmap::TakePage(const Candidate& candidate, TakeState& state) noexce
         page.built = true;
         page.dirty = false;
         page.hasSurface = false;
+        // "아직 만들지 않음"에서 "비어 있음"이 돼도 광선이 읽는 값이 바뀐다(36.7.3절).
+        if (!hadBrick && TableValue(page) != before) {
+            changedLevels_ |= 1u << candidate.level;
+        }
+
         return false;
     }
 
@@ -474,11 +490,8 @@ bool VoxelClipmap::FillPageTable(Span<uint32> out) const noexcept {
         return false;
     }
 
-    const auto value = [](const Page& page) noexcept {
-        return page.occupied && !page.built ? VoxelUnbuiltBrick : page.brick;
-    };
     for (usize slot = 0; slot < total; ++slot) {
-        out[slot] = VoxelPageTableEntry(value(pages_[slot]), value(pages_[total + slot]));
+        out[slot] = VoxelPageTableEntry(TableValue(pages_[slot]), TableValue(pages_[total + slot]));
     }
 
     return true;

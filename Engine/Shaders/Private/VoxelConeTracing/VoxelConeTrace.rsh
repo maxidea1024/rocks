@@ -42,6 +42,8 @@ static const float VoxelTraceRingCos = 0.5;
 static const float VoxelTraceRingSin = 0.86602540378443865;
 static const float VoxelTraceOpaqueAlpha = 0.99;
 static const uint VoxelTraceMaxSteps = 64u;
+// cone이 적어도 걷는 거리(시작 voxel의 배수 — CPU VoxelConeMinReachVoxels)다.
+static const float VoxelTraceMinReachVoxels = 4.0;
 // 고리 다섯의 방위 cos·sin(2πk/5)이다.
 static const float VoxelTraceRingAzimuthCos[5] = {1.0, 0.30901699437494742, -0.80901699437494742,
                                                   -0.80901699437494742, 0.30901699437494742};
@@ -234,7 +236,8 @@ float VoxelTraceConeApertureLight(float3 origin, float3 direction, float halfAng
     coneAlpha = 0.0;
     const uint levels = VOXEL_TRACE_LEVELS;
     const float v0 = VOXEL_TRACE_MIN_VOXEL;
-    const float coneMaxLength = VOXEL_TRACE_CONE_MAX;
+    // 표면 voxel이 커도 몇 걸음은 걷는다(36.7.4절).
+    const float coneMaxLength = max(VOXEL_TRACE_CONE_MAX, startVoxel * VoxelTraceMinReachVoxels);
     const float falloff = VOXEL_TRACE_FALLOFF;
     float t = startVoxel;
     float alpha = 0.0;
@@ -353,17 +356,18 @@ float3 VoxelTraceTranslucencyIrradiance(float3 position) {
 // voxel 광선 가시성이다(36.4b절 VC4b — CPU VoxelLightVisibility와 같은 규칙): position(voxel 중심)에서 방향 direction(광원
 // 쪽 단위 벡터)으로 1 voxel부터(축 방향은 voxel 중심을 표본 — 한 겹 가림도 막힌다) voxel 하나씩 opacity를 누적한다. 그 단계 창을
 // 벗어나면 더 넓은 단계에서 같은 점부터 그 단계 voxel 크기로 이어 걷는다(36.6a절 BW5a). distance를 넘거나 가장 넓은 단계의 창
-// 밖이거나 불투명(0.99)이면 끝난다(64 걸음 상한). coarsen이면 16 걸음마다 한 단계 넓혀 창 끝까지 걷는다(directional — 36.7.5절, 192 걸음 상한).
+// 밖이거나 불투명(0.99)이면 끝난다(64 걸음 상한). coarsen이면 16 걸음마다 한 단계 넓혀 창 끝까지 걷는다(directional — 36.7.5절, 걸음 상한은 창 끝에 닿는 수다).
 // 1 − 누적 α다.
 static const float VoxelVisibilityStartVoxels = 1.0;
 static const uint VoxelVisibilityCoarsenSteps = 16u;
-static const uint VoxelDirectionalMaxSteps = 192u;
 
 float VoxelLightVisibility(uint level, float3 position, float3 direction, float distance, bool coarsen) {
     float voxel = VoxelTraceLoadLevel(level).voxelSize;
     float t = VoxelVisibilityStartVoxels * voxel;
     float alpha = 0.0;
-    const uint maxSteps = coarsen ? VoxelDirectionalMaxSteps : VoxelTraceMaxSteps;
+    const uint maxSteps = coarsen ? VoxelVisibilityCoarsenSteps * (VOXEL_TRACE_LEVELS - 1u) +
+                                        VOXEL_TRACE_PAGES * VoxelTraceBrickSize
+                                  : VoxelTraceMaxSteps;
     [loop] for (uint step = 0u; step < maxSteps; ++step) {
         if (t > distance) {
             break;

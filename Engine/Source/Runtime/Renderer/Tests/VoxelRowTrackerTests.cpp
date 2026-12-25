@@ -55,9 +55,13 @@ struct Scene {
         render::VoxelUpdateBudget budget;
         budget.pages = 1u << 20;
         budget.probes = 1u << 20;
-        return clipmap.Update(Vec3d(0.0, 0.0, 0.0), occupants).IsOk() &&
-               tracker.Track(TestRow, pose, clipmap).IsOk() &&
+        return clipmap.Update(Vec3d(0.0, 0.0, 0.0), occupants).IsOk() && Track(pose) &&
                clipmap.TakeUpdates(budget, nullptr, nullptr, updates).IsOk();
+    }
+
+    bool Track(const render::VoxelRowPose* pose) noexcept {
+        tracker.BeginFrame();
+        return tracker.Track(TestRow, pose, clipmap).IsOk();
     }
 
     // 층·단계의 갱신 페이지 수다.
@@ -161,6 +165,39 @@ TEST(VoxelRowTracker_RemovalAndReplacement) {
     CHECK(scene.updates.IsEmpty());
     scene.tracker.Reset();
     CHECK(scene.tracker.RowCount() == 0);
+}
+
+// 머티리얼 값이 바뀌면 다시 만들되, 프레임마다 바뀌면 VoxelRowMaterialInterval 프레임에 한 번이다.
+// 미룬 변경은 잊지 않는다.
+TEST(VoxelRowTracker_MaterialChangesAreRateLimited) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.clipmap.Configure(SmallSettings()));
+    const Vec3d extent(10.0, 10.0, 10.0);
+    render::VoxelRowPose pose = Pose(Vec3d(50.0, 50.0, 50.0), extent);
+    REQUIRE(scene.Step(&pose));
+
+    // 첫 변경은 바로다.
+    pose.materialKey = 1;
+    REQUIRE(scene.Step(&pose));
+    CHECK(scene.Count(Static, 0) == 1 && scene.Count(Static, 1) == 1);
+    CHECK(!scene.tracker.MaterialPending(TestRow));
+
+    uint32 rebuilt = 0;
+    for (uint32 frame = 1; frame < render::VoxelRowMaterialInterval; ++frame) {
+        pose.materialKey = 1 + frame;
+        // 문턱 아래로 움직여도 미룬 변경을 잊지 않는다.
+        pose.localToWorld = MakeTranslation(Vec3d(50.0 + 0.01 * frame, 50.0, 50.0));
+        REQUIRE(scene.Step(&pose));
+        rebuilt += scene.updates.IsEmpty() ? 0u : 1u;
+        CHECK(scene.tracker.MaterialPending(TestRow));
+    }
+
+    CHECK(rebuilt == 0);
+    REQUIRE(scene.Step(&pose));
+    CHECK(scene.Count(Static, 0) == 1 && !scene.tracker.MaterialPending(TestRow));
+    REQUIRE(scene.Step(&pose));
+    CHECK(scene.updates.IsEmpty());
 }
 
 } // namespace voxel_row_tracker_tests_file

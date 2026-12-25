@@ -425,16 +425,42 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
         return Result<GraphTexture>::Failure(pipeline.Error());
     }
 
-    // 단계 표·광원 표(RGBA32Float typed — 광원이 없으면 0 한 줄)다. 광원 표 뒤에 태양 그림자
-    // 머리(태양 광원 번호, 단계 마스크, 0, 0)와 단계마다 float4 넷(안쪽 clip x·y·z 식, 타일
-    // — 36.6e절 BW5e)을 붙인다.
+    // 단계 표·광원 표(RGBA32Float typed)다. 광원 표 뒤에 태양 그림자 머리(태양 광원 번호, 단계
+    // 마스크, 0, 0)와 단계마다 float4 넷(안쪽 clip x·y·z 식, 타일 — 36.6e절 BW5e)을 붙이고, 그 뒤에
+    // brick마다 닿는 광원 목록(float 단위로 수, 번호…)을 float4 경계에 맞춰 붙인다(36.7.7절).
+    // 전파는 광원을 읽지 않는다.
     const VoxelConeTracingSettings& settings = inputs.settings;
     const usize levelFloats = static_cast<usize>(settings.levels) * VoxelLevelFloats;
     const usize sunFloat4s = 1 + static_cast<usize>(settings.levels) * VoxelInjectSunLevelFloat4s;
-    const usize lightFloats =
-        math::Max<usize>(inputs.lights.Size() * VoxelInjectLightFloat4s + sunFloat4s,
-                         VoxelInjectLightFloat4s) *
-        4;
+    const usize listStart = inputs.lights.Size() * VoxelInjectLightFloat4s + sunFloat4s;
+    const auto eachLight = [&](const VoxelInjectBrick& brick, auto&& visit) noexcept {
+        const double pageSize = VoxelPageSizeOfLevel(settings, brick.level);
+        const Vec3d min(brick.page.x * pageSize, brick.page.y * pageSize, brick.page.z * pageSize);
+        const Vec3d max = min + Vec3d(pageSize, pageSize, pageSize);
+        for (usize light = 0; light < inputs.lights.Size(); ++light) {
+            if (VoxelLightReaches(inputs.lights[light], min, max)) {
+                visit(light);
+            }
+        }
+    };
+    auto listOffsets = graph.Arena().TryNewArray<usize>(inputs.bricks.Size());
+    if (!listOffsets) {
+        return Result<GraphTexture>::Failure(listOffsets.Error());
+    }
+
+    usize lightFloat4s = listStart;
+    for (usize index = 0; index < inputs.bricks.Size(); ++index) {
+        listOffsets.Value()[index] = lightFloat4s;
+        if (bounce) {
+            continue;
+        }
+
+        usize count = 0;
+        eachLight(inputs.bricks[index], [&count](usize) noexcept { ++count; });
+        lightFloat4s += (1 + count + 3) / 4;
+    }
+
+    const usize lightFloats = lightFloat4s * 4;
     auto levelValues = graph.Arena().TryNewArray<float>(levelFloats);
     auto lightValues = graph.Arena().TryNewArray<float>(lightFloats);
     if (!levelValues || !lightValues ||
@@ -496,6 +522,13 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
 
     sun[0] = static_cast<float>(inputs.sunLightIndex);
     sun[1] = static_cast<float>(sunMask);
+    for (usize index = 0; !bounce && index < inputs.bricks.Size(); ++index) {
+        float* list = lightValues.Value().Data() + listOffsets.Value()[index] * 4;
+        usize count = 0;
+        eachLight(inputs.bricks[index],
+                  [&](usize light) noexcept { list[++count] = static_cast<float>(light); });
+        list[0] = static_cast<float>(count);
+    }
 
     const auto uploadTable = [&](Span<float> values,
                                  const char* name) noexcept -> Result<GraphBufferView> {
@@ -566,7 +599,8 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
                            static_cast<uint32>(origin.z), brick.level};
         constants.pageMin = {static_cast<float>(brick.page.x * pageSize - inputs.camera.x),
                              static_cast<float>(brick.page.y * pageSize - inputs.camera.y),
-                             static_cast<float>(brick.page.z * pageSize - inputs.camera.z), 0.0f};
+                             static_cast<float>(brick.page.z * pageSize - inputs.camera.z),
+                             static_cast<float>(listOffsets.Value()[index])};
     }
 
     GraphPassAccesses accesses(graph);

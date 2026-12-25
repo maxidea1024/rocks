@@ -896,6 +896,12 @@ void CheckVoxelRelightRadiance(const char* label,
                                const VoxelSceneViewReadback& voxel, rocks::uint32 minLit,
                                ShadingModelSceneCheck check) noexcept;
 
+// 전파 radiance를 CPU 전파 참조와 대조한다(voxel.directRadiance가 R₀, voxel.radiance가 R₁ —
+// 36.4c절 VC5). minAdded는 전파로 밝아져야 하는 voxel 하한이다.
+void CheckVoxelBounce(const char* label, const rocks::render::VoxelConeTracingSettings& settings,
+                      const VoxelSceneViewReadback& voxel, rocks::uint32 minAdded,
+                      ShadingModelSceneCheck check) noexcept;
+
 // 장면 V 반사 1회 run(43.5a절 BW1)을 본다: 첫 프레임과 광원·장면이 같은 직접광 프레임은 직접광을
 // 다시 주입하지 않고(단계 비트 0) 이어 쓴 radiance가 CPU 주입 참조와 허용 안이다.
 void CheckVoxelInjectionReuse(const char* label, const ShadingModelSceneReadback& run,

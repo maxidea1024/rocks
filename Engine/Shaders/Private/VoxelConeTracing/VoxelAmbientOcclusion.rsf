@@ -94,6 +94,12 @@ void VoxelTranslucencyVolumeCell(uint2 id, uint gridX) {
     voxelIrradianceTarget[int2(id)] = float4(VoxelTraceTranslucencyIrradiance(position), 0.0);
 }
 
+// history texel의 device Z가 재투영한 값과 다른 비율이다(하늘이면 1).
+float VoxelTemporalDepthError(int2 texel, float deviceZ) {
+    const float stored = voxelHistoryDepth.Load(int3(texel, 0));
+    return stored > 0.0 ? abs(stored - deviceZ) / max(stored, deviceZ) : 1.0;
+}
+
 // 시간 필터 history 픽셀이다(36.4e절 VC7b): 픽셀 중심 (ndc, device Z)를 clipToPrevClip으로 옮겨 history 사각형(단계 표
 // 다섯째 행 — 최소 x·y, 크기 x·y — 반 해상도면 0과 크기의 반)의 픽셀을 floor로 잡는다. 사각형 밖, w ≤ 0, 저장 device Z ≤ 0, device Z 차가 5% 밖이면
 // 거짓이다.
@@ -118,8 +124,24 @@ bool VoxelTemporalHistoryTexel(int2 pixel, float deviceZ, out int2 texel) {
     }
 
     texel = int2(texelFloor);
-    const float stored = voxelHistoryDepth.Load(int3(texel, 0));
-    return stored > 0.0 && abs(stored - prev.z) <= VoxelTemporalDepthTolerance * max(stored, prev.z);
+    float best = VoxelTemporalDepthError(texel, prev.z);
+    if (best > VoxelTemporalDepthTolerance && VoxelHalfTrace()) {
+        // 반 해상도는 프레임마다 다른 픽셀을 추적하므로, 물체 가장자리의 같은 texel이 앞뒤 표면을 오간다.
+        // 옆 texel 가운데 같은 표면의 것을 쓴다(36.7.6절).
+        const int2 center = texel;
+        [unroll] for (int offset = 0; offset < 9; ++offset) {
+            const int2 other = center + int2(offset % 3 - 1, offset / 3 - 1);
+            if (all(other >= int2(rect.xy)) && all(other < int2(rect.xy + rect.zw))) {
+                const float error = VoxelTemporalDepthError(other, prev.z);
+                if (error < best) {
+                    best = error;
+                    texel = other;
+                }
+            }
+        }
+    }
+
+    return best <= VoxelTemporalDepthTolerance;
 }
 
 // 픽셀의 법선이다(GBuffer A 또는 깊이 재구성 — 정규화 안 함, 0일 수 있다).

@@ -9,6 +9,8 @@ namespace {
 
 // 대조할 빛 받은 voxel 하한이다(바닥·상자 둘 — 장면 V보다 작다).
 constexpr rocks::uint32 VoxelRelightSceneMinLitVoxels = 200;
+// 전파로 밝아져야 하는 voxel 하한이다.
+constexpr rocks::uint32 VoxelRelightSceneMinBounceVoxels = 100;
 
 } // namespace
 
@@ -31,12 +33,13 @@ void CheckVoxelRelightScene(const char* label, const VoxelRelightSceneReadback& 
         shrinking = shrinking && run.pending[frame] < run.pending[frame - 1];
     }
 
+    const bool bounces = run.settings.bounces > 1;
     printf("    %s scene VR: pending after the move %u (budget %u), drained at frame %u, "
            "injected per frame within budget %s, pending shrinks %s\n",
            label, moved, budget, run.drainedFrame, withinBudget ? "yes" : "NO",
            shrinking ? "yes" : "NO");
-    check(moved > budget, "scene VR move queues more bricks than the relight budget");
-    check(withinBudget && shrinking,
+    check(bounces || moved > budget, "scene VR move queues more bricks than the relight budget");
+    check(withinBudget && (bounces || shrinking),
           "scene VR relights at most the budget per frame and the queue shrinks");
     check(run.drainedFrame < VoxelRelightSceneMaxFrames, "scene VR relight queue drains");
     // 층(36.6c절 BW5c): 옮긴 상자의 층만 다시 voxel화한다. 동적 run은 정적 brick byte가 그대로다.
@@ -82,6 +85,10 @@ void CheckVoxelRelightScene(const char* label, const VoxelRelightSceneReadback& 
     if (run.drainedFrame < VoxelRelightSceneMaxFrames) {
         CheckVoxelRelightRadiance(label, run.settings, run.voxel, VoxelRelightSceneMinLitVoxels,
                                   check);
+        if (bounces) {
+            CheckVoxelBounce(label, run.settings, run.voxel, VoxelRelightSceneMinBounceVoxels,
+                             check);
+        }
     }
 }
 

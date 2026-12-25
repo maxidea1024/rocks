@@ -34,21 +34,17 @@ public:
 
     // 바뀐 광원이 하나도 없는가다.
     bool IsEmpty() const noexcept {
-        return !everywhere_ && spheres_.IsEmpty();
+        return !everywhere_ && lights_.IsEmpty();
     }
 
     // world 상자 [min, max]가 바뀐 광원의 반경에 닿는가다. Everywhere면 늘 참이다.
     bool Touches(const Vec3d& min, const Vec3d& max) const noexcept;
 
 private:
-    struct Sphere {
-        Vec3d center;
-        double radius = 0.0;
-    };
-
     Result<void> Add(const VoxelInjectLight& light) noexcept;
 
-    Array<Sphere> spheres_;
+    // 바뀐 광원의 옛 값과 새 값이다(반경이 있는 것만).
+    Array<VoxelInjectLight> lights_;
     bool everywhere_ = false;
 };
 

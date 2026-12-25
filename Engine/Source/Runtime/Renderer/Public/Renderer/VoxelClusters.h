@@ -37,15 +37,23 @@ struct VoxelClusterHit {
 };
 
 // local 상자를 페이지 brick voxel 공간으로 옮겨 brick([0, 16]³)과 겹치면 걸치는 slice를 준다.
-// 셰이더의 float 오차를 덮도록 상자를 voxel 1/20만큼 넓혀 본다. 겹치지 않으면 false다.
+// 셰이더의 float 오차를 덮도록 상자를 voxel 1/20과 padding(voxel)만큼 넓혀 본다. 겹치지 않으면
+// false다.
 ROCKS_RENDERER_API bool FindVoxelSlices(const VoxelLocalToVoxel& localToVoxel, const Vec3d& min,
-                                        const Vec3d& max, VoxelSliceRange& out) noexcept;
+                                        const Vec3d& max, VoxelSliceRange& out,
+                                        double padding = 0.0) noexcept;
 
 // section에서 페이지와 겹치는 묶음을 번호 순으로 out에 채운다(out을 먼저 비운다). mesh에 묶음이
-// 있어야 한다. 오류: 할당 실패.
+// 있어야 한다. padding은 정점이 옮겨질 수 있는 거리(voxel — WPO)다. 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void> FindVoxelClusters(const RenderMesh& mesh, uint32 section,
                                                   const VoxelLocalToVoxel& localToVoxel,
-                                                  Array<VoxelClusterHit>& out) noexcept;
+                                                  Array<VoxelClusterHit>& out,
+                                                  double padding = 0.0) noexcept;
+
+// 재질 slice에서 행의 묶음 상자를 넓힐 거리(voxel)다. 위치를 바꾸지 않는 행은 0이고, 위치를
+// 바꾸는데 최대 변위를 정하지 않은 머티리얼이 있으면 음수다(묶음을 고를 수 없다 — 전체를 그린다).
+ROCKS_RENDERER_API double VoxelClusterPadding(const RenderScene& scene, uint32 row,
+                                              double voxelSize) noexcept;
 
 // slice 타일 하나의 그리기 하나다. 묶음 batch(BuildVoxelSlicePlan이 받은 목록 안 번호)의 인스턴스
 // [instance, instance + instanceCount)를 plan.ranges의 [firstRange, 다음 rangeCount개) index

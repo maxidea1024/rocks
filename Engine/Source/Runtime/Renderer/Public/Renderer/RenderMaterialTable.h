@@ -300,6 +300,12 @@ public:
         return shadowDepthChanged_ || contextChanged_;
     }
 
+    // 머티리얼 하나의 revision이 오르거나 엔진 기본 머티리얼·문맥이 바뀔 때마다 오른다(값이 같으면
+    // 어떤 머티리얼도 바뀌지 않았다 — 머티리얼 내용을 따라가는 쪽이 행을 다시 볼지 가린다).
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
+
     void ClearChanged() noexcept {
         changed_.Clear();
         contextChanged_ = false;
@@ -352,6 +358,7 @@ private:
     RenderMaterialId engineDefault_;
     bool contextChanged_ = false;
     bool shadowDepthChanged_ = false;
+    uint64 revision_ = 0;
 };
 
 } // namespace rocks::render

@@ -103,7 +103,14 @@ Result<void> VoxelRowTracker::Track(uint32 row, const VoxelRowPose* pose,
     const bool replaced = pose == nullptr || !entry.tracked || !(entry.pose.mesh == pose->mesh) ||
                           entry.pose.sectionKey != pose->sectionKey ||
                           entry.pose.layer != pose->layer;
-    if (replaced) {
+    const bool recolored = !replaced && entry.pose.materialKey != pose->materialKey;
+    const bool due = recolored && frame_ - entry.materialFrame >= VoxelRowMaterialInterval;
+    entry.materialPending = recolored && !due;
+    if (due) {
+        entry.materialFrame = frame_;
+    }
+
+    if (replaced || due) {
         // 옛 상자는 옛 층에서, 새 상자는 새 층에서 다시 만든다.
         if (entry.tracked) {
             MarkAll(entry, clipmap);
@@ -127,7 +134,10 @@ Result<void> VoxelRowTracker::Track(uint32 row, const VoxelRowPose* pose,
         return anchored;
     }
 
+    // 미룬 머티리얼 변경은 다음에 다시 비교한다.
+    const uint64 materialKey = entry.pose.materialKey;
     entry.pose = *pose;
+    entry.pose.materialKey = materialKey;
     Anchors& anchors = anchors_[entry.anchors];
     for (uint32 level = 0; level < clipmap.Settings().levels; ++level) {
         Anchor& anchor = anchors.levels[level];

@@ -23,11 +23,12 @@ struct SliceEntry {
 };
 
 // brick voxel 공간의 상자가 걸치는 slice다.
-bool SlicesOf(const double (&min)[3], const double (&max)[3], VoxelSliceRange& out) noexcept {
+bool SlicesOf(const double (&min)[3], const double (&max)[3], double margin,
+              VoxelSliceRange& out) noexcept {
     constexpr double size = static_cast<double>(VoxelBrickSize);
     for (uint32 axis = 0; axis < 3; ++axis) {
-        const double low = min[axis] - SliceMargin;
-        const double high = max[axis] + SliceMargin;
+        const double low = min[axis] - margin;
+        const double high = max[axis] + margin;
         // NaN도 겹치지 않음으로 본다.
         if (!(low <= size && high >= 0.0)) {
             return false;
@@ -48,13 +49,14 @@ Vec3d ToDouble(const Vec3& value) noexcept {
 }
 
 bool SectionWithoutChoice(const RenderScene& scene, const RenderMesh& mesh,
-                          const InstanceBatch& batch, Span<const uint32> rows) noexcept {
+                          const InstanceBatch& batch, Span<const uint32> rows,
+                          double voxelSize) noexcept {
     if (mesh.clusters.IsEmpty() || mesh.sections[batch.section].indexCount <= ClusterIndexCount) {
         return true;
     }
 
     for (const uint32 row : rows) {
-        if (scene.WorldOffsetActive(row)) {
+        if (VoxelClusterPadding(scene, row, voxelSize) < 0.0) {
             return true;
         }
     }
@@ -70,6 +72,7 @@ Result<void> CollectEntries(const RenderScene& scene, const RenderMeshTable& mes
     // world → brick voxel이다(section 전체의 상자는 world 상자다).
     const VoxelLocalToVoxel worldToVoxel =
         ComputeVoxelLocalToVoxel(settings, update.level, update.page, Mat4d::Identity());
+    const double voxelSize = VoxelSizeOfLevel(settings, update.level);
     Array<VoxelClusterHit> hits(entries.GetAllocator());
     for (usize index = 0; index < batches.Size(); ++index) {
         const InstanceBatch& batch = batches[index];
@@ -83,7 +86,7 @@ Result<void> CollectEntries(const RenderScene& scene, const RenderMeshTable& mes
         }
 
         const Span<const uint32> own = rows.Slice(batch.offset, batch.count);
-        const bool whole = SectionWithoutChoice(scene, *mesh, batch, own);
+        const bool whole = SectionWithoutChoice(scene, *mesh, batch, own, voxelSize);
         for (uint32 instance = 0; instance < batch.count; ++instance) {
             SliceEntry entry;
             entry.batch = static_cast<uint32>(index);
@@ -103,7 +106,10 @@ Result<void> CollectEntries(const RenderScene& scene, const RenderMeshTable& mes
 
             const VoxelLocalToVoxel localToVoxel = ComputeVoxelLocalToVoxel(
                 settings, update.level, update.page, scene.LocalToWorld(own[instance]));
-            if (auto found = FindVoxelClusters(*mesh, batch.section, localToVoxel, hits); !found) {
+            if (auto found =
+                    FindVoxelClusters(*mesh, batch.section, localToVoxel, hits,
+                                      VoxelClusterPadding(scene, own[instance], voxelSize));
+                !found) {
                 return found;
             }
 
@@ -183,7 +189,7 @@ Result<void> AppendTileDraws(const RenderMeshTable& meshes, Span<const InstanceB
 } // namespace
 
 bool FindVoxelSlices(const VoxelLocalToVoxel& localToVoxel, const Vec3d& min, const Vec3d& max,
-                     VoxelSliceRange& out) noexcept {
+                     VoxelSliceRange& out, double padding) noexcept {
     const Vec3d center = (min + max) * 0.5;
     const Vec3d extent = (max - min) * 0.5;
     double low[3];
@@ -197,12 +203,21 @@ bool FindVoxelSlices(const VoxelLocalToVoxel& localToVoxel, const Vec3d& min, co
         high[axis] = middle + half;
     }
 
-    return SlicesOf(low, high, out);
+    return SlicesOf(low, high, SliceMargin + padding, out);
+}
+
+double VoxelClusterPadding(const RenderScene& scene, uint32 row, double voxelSize) noexcept {
+    if (!scene.WorldOffsetActive(row)) {
+        return 0.0;
+    }
+
+    const double extent = static_cast<double>(scene.WorldOffsetExtent(row));
+    return extent > 0.0 ? extent / voxelSize : -1.0;
 }
 
 Result<void> FindVoxelClusters(const RenderMesh& mesh, uint32 section,
-                               const VoxelLocalToVoxel& localToVoxel,
-                               Array<VoxelClusterHit>& out) noexcept {
+                               const VoxelLocalToVoxel& localToVoxel, Array<VoxelClusterHit>& out,
+                               double padding) noexcept {
     out.Clear();
     const uint32 count = RenderMeshClusterCount(mesh.sections[section].indexCount / 3);
     const uint32 first = mesh.firstClusters[section];
@@ -211,14 +226,16 @@ Result<void> FindVoxelClusters(const RenderMesh& mesh, uint32 section,
         VoxelClusterHit hit;
         const RenderMeshCluster& group =
             mesh.clusterGroups[firstGroup + begin / RenderMeshClustersPerGroup];
-        if (!FindVoxelSlices(localToVoxel, ToDouble(group.min), ToDouble(group.max), hit.slices)) {
+        if (!FindVoxelSlices(localToVoxel, ToDouble(group.min), ToDouble(group.max), hit.slices,
+                             padding)) {
             continue;
         }
 
         const uint32 end = math::Min(begin + RenderMeshClustersPerGroup, count);
         for (uint32 cluster = begin; cluster < end; ++cluster) {
             const RenderMeshCluster& box = mesh.clusters[first + cluster];
-            if (!FindVoxelSlices(localToVoxel, ToDouble(box.min), ToDouble(box.max), hit.slices)) {
+            if (!FindVoxelSlices(localToVoxel, ToDouble(box.min), ToDouble(box.max), hit.slices,
+                                 padding)) {
                 continue;
             }
 

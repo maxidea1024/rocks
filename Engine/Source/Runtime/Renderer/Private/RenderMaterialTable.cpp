@@ -216,6 +216,7 @@ void RenderMaterialTable::SetContext(const RendererMaterialContext* context) noe
     // 문맥 유무는 머티리얼 없는 section의 판정(Wait·MissingDefault)도 바꾼다 — 장면이 모든 행을
     // 다시 만든다(23.6절).
     contextChanged_ = true;
+    ++revision_;
     for (uint32 row = 0; row < alive_.Size(); ++row) {
         if (alive_[row]) {
             Evaluate(row);
@@ -522,6 +523,7 @@ Result<void> RenderMaterialTable::SetEngineDefault(RenderMaterialId id) noexcept
     }
 
     engineDefault_ = id;
+    ++revision_;
     shadowDepthChanged_ = true;
     bool listed = false;
     for (const RenderMaterialId changed : changed_) {
@@ -542,6 +544,7 @@ void RenderMaterialTable::ReleaseEngineDefault() noexcept {
 
     RemoveUser(engineDefault_);
     engineDefault_ = RenderMaterialId{};
+    ++revision_;
 }
 
 void RenderMaterialTable::AddUser(RenderMaterialId id) noexcept {
@@ -754,6 +757,7 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
             shadowDepthChanged_ || redrawn || ShadowDepthReadsMaterial(material.state);
 
         ++material.revision;
+        ++revision_;
         bool listed = false;
         for (const RenderMaterialId entry : changed_) {
             listed = listed || entry == id;

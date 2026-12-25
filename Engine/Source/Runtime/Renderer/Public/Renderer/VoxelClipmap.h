@@ -157,6 +157,8 @@ private:
     const Page* Find(VoxelLayer layer, uint32 level, const IntVec3& page) const noexcept;
     uint32 LevelOf(usize index) const noexcept;
     int32 DistanceOf(usize index) const noexcept;
+    // 페이지 표에 적는 값(brick, 비어 있음, 아직 만들지 않음)이다.
+    static uint32 TableValue(const Page& page) noexcept;
     void MarkPage(Page& page) noexcept;
     void ReleaseBrick(Page& page, uint32 level) noexcept;
     // 이번에 얻었지만 아무 내용도 넣지 않은 brick을 돌려준다(단계가 바뀐 것으로 보지 않는다).

@@ -541,6 +541,66 @@ TEST(VoxelConeTracing_DirectionalVisibilityReachesFarOccluders) {
                                        distance, true) == 1.0);
 }
 
+// directional 광선의 걸음 상한은 단계와 페이지가 많아도 가장 넓은 창을 끝까지 지난다(36.7.5절).
+TEST(VoxelConeTracing_DirectionalStepsCrossTheWidestWindow) {
+    render::VoxelConeTracingSettings settings;
+    for (const uint32 levels : {1u, 4u, render::VoxelMaxLevels}) {
+        for (const uint32 pages : {2u, 8u, 32u}) {
+            settings.levels = levels;
+            settings.pagesPerAxis = pages;
+            const uint32 widest = pages * render::VoxelBrickSize;
+            const uint32 coarsening = render::VoxelVisibilityCoarsenSteps * (levels - 1);
+            CHECK(render::VoxelDirectionalMaxSteps(settings) >= coarsening + widest);
+        }
+    }
+}
+
+// 표면 voxel이 coneMaxLength보다 커도 cone이 가까운 가림을 본다(36.7.4절).
+TEST(VoxelConeTracing_ConeReachGrowsWithTheSurfaceVoxel) {
+    render::VoxelConeTracingSettings settings;
+    settings.levels = 1;
+    settings.pagesPerAxis = 2;
+    settings.minVoxelSize = 100.0f;
+    settings.coneMaxLength = 50.0f;
+    SystemAllocator allocator;
+    Array<uint8> atlas(allocator);
+    REQUIRE(atlas.TryResize(128u * 128u * 128u * 4u));
+    for (usize index = 0; index < atlas.Size(); ++index) {
+        atlas[index] = 255;
+    }
+
+    const uint32 table[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+    const IntVec3 origins[1] = {IntVec3(0, 0, 0)};
+    const render::VoxelOpacitySource source{settings, Span<const uint32>(table, 8), atlas.View(),
+                                            Span<const IntVec3>(origins, 1)};
+    Vec3d light;
+    double alpha = 0.0;
+    // 가림 값에는 거리 감쇠가 곱해지므로 cone이 막혔는지는 alpha로 본다.
+    const double occlusion = render::TraceVoxelConeApertureLight(
+        source, Span<const uint8>(), Vec3d(1600.0, 1600.0, 1600.0), Vec3d(0.0, 0.0, 1.0),
+        render::VoxelConeHalfAngleTan, light, alpha, 100.0);
+    CHECK(alpha > 0.9 && occlusion > 0.0);
+}
+
+// 광원이 닿는 상자다: 반경이 닿는 상자만이고 directional과 반경 없는 광원은 늘 닿는다.
+TEST(VoxelConeTracing_LightReachesBoxes) {
+    render::VoxelInjectLight light;
+    light.kind = render::VoxelInjectKindPoint;
+    light.position = Vec3d(0.0, 0.0, 0.0);
+    light.invRadius = 1.0 / 100.0;
+    const Vec3d size(50.0, 50.0, 50.0);
+    const auto reaches = [&](const Vec3d& min) noexcept {
+        return render::VoxelLightReaches(light, min, min + size);
+    };
+    CHECK(reaches(Vec3d(-25.0, -25.0, -25.0)) && reaches(Vec3d(99.0, 0.0, 0.0)));
+    CHECK(!reaches(Vec3d(101.0, 0.0, 0.0)) && !reaches(Vec3d(70.0, 80.0, 0.0)));
+    light.invRadius = 0.0;
+    CHECK(reaches(Vec3d(1.0e6, 0.0, 0.0)));
+    light.invRadius = 1.0 / 100.0;
+    light.kind = render::VoxelInjectKindDirectional;
+    CHECK(reaches(Vec3d(1.0e6, 0.0, 0.0)));
+}
+
 // 반 해상도 추적 격자(36.7.6절 VC8d): 올림한 반 크기, 네 프레임이 2×2 자리를 한 번씩 고른다.
 TEST(VoxelConeTracing_HalfTraceGrid) {
     CHECK(render::VoxelHalfTraceSize(IntVec2(1280, 721)) == IntVec2(640, 361));

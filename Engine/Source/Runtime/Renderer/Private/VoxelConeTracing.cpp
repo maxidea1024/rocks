@@ -14,7 +14,6 @@ namespace {
 constexpr uint32 VoxelMinPagesPerAxis = 2;
 constexpr uint32 VoxelMaxPagesPerAxis = 32;
 constexpr uint32 VoxelMaxIntegrationMode = 2;
-constexpr uint32 VoxelMaxBounces = 3;
 constexpr uint32 VoxelSmallBrickPool = 128;
 constexpr uint32 VoxelLargeBrickPool = 256;
 
@@ -715,11 +714,14 @@ double TraceVoxelConeApertureLight(const VoxelOpacitySource& source, Span<const 
     const VoxelConeTracingSettings& settings = source.settings;
     const double v0 = settings.minVoxelSize;
     const double start = math::Max(v0, startVoxel);
+    // 표면 voxel이 커도 몇 걸음은 걷는다(36.7.4절).
+    const double maxLength =
+        math::Max<double>(settings.coneMaxLength, start * VoxelConeMinReachVoxels);
     double t = start;
     double alpha = 0.0;
     double occlusion = 0.0;
     for (uint32 step = 0; step < VoxelConeMaxSteps; ++step) {
-        if (t > settings.coneMaxLength) {
+        if (t > maxLength) {
             break;
         }
 
@@ -871,13 +873,30 @@ double VoxelDirectionalVisibilityDistance(const VoxelConeTracingSettings& settin
     return VoxelPageSizeOfLevel(settings, settings.levels - 1) * settings.pagesPerAxis;
 }
 
+uint32 VoxelDirectionalMaxSteps(const VoxelConeTracingSettings& settings) noexcept {
+    return VoxelVisibilityCoarsenSteps * (settings.levels - 1) +
+           settings.pagesPerAxis * VoxelBrickSize;
+}
+
+bool VoxelLightReaches(const VoxelInjectLight& light, const Vec3d& min, const Vec3d& max) noexcept {
+    if (light.kind == VoxelInjectKindDirectional || !(light.invRadius > 0.0)) {
+        return true;
+    }
+
+    const Vec3d nearest(math::Min(math::Max(light.position.x, min.x), max.x),
+                        math::Min(math::Max(light.position.y, min.y), max.y),
+                        math::Min(math::Max(light.position.z, min.z), max.z));
+    const double radius = 1.0 / light.invRadius;
+    return (nearest - light.position).LengthSquared() <= radius * radius;
+}
+
 double VoxelLightVisibility(const VoxelOpacitySource& source, uint32 level, const Vec3d& position,
                             const Vec3d& direction, double distance, bool coarsen) noexcept {
     constexpr double StartVoxels = 1.0;
     double voxel = VoxelSizeOfLevel(source.settings, level);
     double t = StartVoxels * voxel;
     double alpha = 0.0;
-    const uint32 maxSteps = coarsen ? VoxelDirectionalMaxSteps : VoxelConeMaxSteps;
+    const uint32 maxSteps = coarsen ? VoxelDirectionalMaxSteps(source.settings) : VoxelConeMaxSteps;
     for (uint32 step = 0; step < maxSteps; ++step) {
         if (t > distance) {
             break;

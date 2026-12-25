@@ -1054,6 +1054,8 @@ public:
         uint32 injectedLevels = 0;
         // 시간 분할 재조명(36.6b절 BW5b)의 대기 brick 수와 마지막 프레임에 주입한 brick 수다.
         uint32 relightPending = 0;
+        // 대기 표가 빈 뒤 모든 brick을 다시 주입할 횟수다(전파가 있을 때 — 36.7.7절).
+        uint32 relightRounds = 0;
         uint32 injectedBricks = 0;
         // 6방향 텍스처(36.6d절 BW5d — 홀수·짝수 단계, 끄면 null)다.
         RenderHandle directionalOdd;
