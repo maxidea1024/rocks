@@ -20,7 +20,7 @@
 | `LightBakeImportanceVolume` | 있으면 | 볼륨 라이트맵 범위, 장면 경계 | UE `ALightmassImportanceVolume`(brush volume). 형상은 ComponentCatalog CD1의 `VolumeShape`(상자·구·캡슐·볼록체)로, PostProcess 볼륨과 같은 구조(형상 컴포넌트 + 역할 컴포넌트)다 |
 | `VolumeLightmapDensityVolume` | 있으면 | 그 안의 볼륨 라이트맵 세분 단계 상한·하한 | UE `AVolumetricLightmapDensityVolume`. 형상은 위와 같다 |
 | `LightBakePortal` | 있으면 | 하늘 표본(7.4.2절) | |
-| Terrain·인스턴스 메시·Polyte 메시 | IG10 전까지는 가림·반사만(Polyte는 대체 메시), Info. Terrain은 조합 머티리얼 instance가 생기기 전(IG3e2 전)에는 가림에도 없고 Info만(14.8.4절) | | 1.3절 |
+| Terrain·인스턴스 메시 | IG10 전까지는 가림·반사만, Info. Terrain은 조합 머티리얼 instance가 생기기 전(IG3e2 전)에는 가림에도 없고 Info만(14.8.4절) | | 1.3절 |
 
 **LOD**는 UE와 같다(결정 IGD22).
 
@@ -119,7 +119,7 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN007` Stationary 채널 넘침 | Warning | 9.3절 |
 | `IGN008` | — | 쓰지 않는다(개정 81에서 없앰). 번호는 비워 둔다 |
 | `IGN009` LOD 사이 라이트맵 UV 불일치 | Warning | LOD가 라이트맵을 공유하는데(4.1절) UV가 맞지 않음 |
-| `IGN010` 아직 굽지 않는 대상 | Info | Terrain·인스턴스 메시·Polyte(IG10 전) |
+| `IGN010` 아직 굽지 않는 대상 | Info | Terrain·인스턴스 메시(IG10 전) |
 | `IGN011` 광원 함수 무시 | Warning | 7.4.1절 |
 | `IGN012` 장면이 GPU 예산 초과 | Info(`Auto`)·Error(`Gpu`) | 8.4절 |
 | `IGN013` 무효 texel 많음 | Warning | 덮인 texel의 3/4 넘게 벽 안(10.1절) |
