@@ -276,31 +276,37 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 - 창은 오른쪽에 붙은 유리판 하나다. 바뀐 화면을 보며 고르도록 화면 가운데를 가리지 않는다. 위에 탭, 가운데에 옵션 줄, 아래에 설명 한 줄과 Reset·Apply·Cancel 단추가 있다. 창 위쪽에는 지금 프레임률, 프레임 시간(ms), 렌더 해상도와 출력 해상도를 늘 보여 준다.
 - 옵션 한 줄은 이름과 `‹ 값 ›` 고르기다. 줄을 누르면 다음 값이고, 끝에서는 처음으로 돈다. 고른 값은 하늘색으로 기다리다가 Apply를 누를 때 한꺼번에 적용한다. 여러 줄을 바꾸는 동안 화면을 거듭 다시 만들지 않는다. 바꿀 것이 있으면 Apply 단추가 파랗게 켜진다. Reset도 시작할 때의 값을 골라 둘 뿐이고 Apply가 적용한다. 이 장치에서 쓸 수 없는 값은 고를 수 있되 금색으로 보이고, 설명 줄이 이유를 알린다(예: "Not supported on this graphics card"). 쓸 수 없는 값을 조용히 다른 값으로 바꾸지 않는다.
 - Apply를 눌러도 창은 열려 있다. Cancel, Esc, F10, 톱니 단추로 닫고, 적용하지 않은 값은 버린다. 창이 열린 동안 키보드와 마우스는 창이 받고, 게임에는 가지 않는다.
-- 다른 값에 딸린 줄은 그 값을 고른 동안만 보인다(고르기만 하고 적용하지 않은 때도). FSR 선명도는 FSR일 때, 품질 모드는 외부 업스케일러일 때, SVOTI 세부는 SVOTI일 때다.
+- 다른 값에 딸린 줄은 그 값을 고른 동안만 보인다(고르기만 하고 적용하지 않은 때도). FSR 선명도는 FSR일 때, 품질 모드는 외부 업스케일러일 때, TSR 품질은 엔진의 TSR이 돌 때, SVOTI와 Radia의 세부는 그 간접광일 때다.
 - 글자와 그림은 T_CourseHud 조각이다(Release에 글꼴 에셋이 없다). 톱니와 화살표는 `Engine/Content/Ui/Icons/Common`의 SVG를 `make_hud_letters.py`가 그 그림에 그려 넣는다.
 
-옵션은 `SkyCarrierGraphicsOptions.cpp`의 표 하나로 정한다. 줄마다 탭, 이름, 설명, 값의 목록이 있고, 값은 바꿀 설정의 이름과 값의 묶음이다. 다른 줄의 값을 함께 골라야 뜻이 있는 값도 있다: 업스케일러를 고르면 품질 모드는 Quality, 안티에일리어싱은 Temporal이 된다. 업스케일러가 Off면 렌더 배율은 100 %다. 저장한 파일이나 시작 인자가 배율만 고르면 내장 업스케일러를 켜고, 업스케일러와 다른 안티에일리어싱을 함께 고르면 Temporal로 맞춘다. 보이지 않는 줄의 값이 몰래 적용되지 않는다. 품질 묶음은 표의 맨 앞이라 따로 고른 줄이 묶음을 이긴다. 묶음을 다시 고르면 겹치는 줄은 묶음의 값으로 돌아간다. 엔진 설정이 늘면 표에 줄을 더한다.
+옵션은 `SkyCarrierGraphicsOptions.cpp`의 표 하나로 정한다. 줄마다 탭, 이름, 설명, 값의 목록이 있고, 값은 바꿀 설정의 이름과 값의 묶음이다. 다른 줄의 값을 함께 골라야 뜻이 있는 값도 있다: 외부 업스케일러를 고르면 품질 모드는 Quality가 되고, Radia 반사를 고르면 간접광도 Radia가 된다. 업스케일러가 Off면 렌더 배율은 100 %다. 저장한 파일이나 시작 인자가 배율만 고르면 TSR 업스케일을 켜고, 업스케일러와 안티에일리어싱을 함께 고르면 안티에일리어싱을 버린다(업스케일러가 맡는다). 보이지 않는 줄의 값이 몰래 적용되지 않는다. 품질 묶음은 표의 맨 앞이라 따로 고른 줄이 묶음을 이긴다. 묶음을 다시 고르면 겹치는 줄은 묶음의 값으로 돌아간다. 엔진 설정이 늘면 표에 줄을 더한다.
 
 | 탭 | 옵션 |
 | --- | --- |
 | Display | 품질 묶음(Low–Ultra), 창 모드(Fullscreen, Borderless, Windowed), 모니터(둘 이상 연결된 때만 보인다), 해상도, HDR 출력, 밝기 |
 | FPS | 수직 동기화, 프레임 상한. 화질이 아니므로 품질 묶음에 들지 않고, 바꿔도 묶음이 Custom이 되지 않는다 |
-| Scaling | 업스케일러(Off, Built-in, FSR, DLSS, XeSS), 품질 모드, 렌더 배율, FSR 선명도, 안티에일리어싱(Off, FXAA, SMAA, DLAA, FSR Native, XeSS Native, Temporal), SMAA 품질 |
-| Lighting | 간접광(Off, SVOTI 세 방식), SVOTI의 voxel 크기·도달 거리·반사 횟수, 화면 공간 반사, AO 세기, 그림자 필터, 그림자 해상도, cascade 수, 그림자 거리, 접촉 그림자 |
+| Scaling | 업스케일러(Off, Rocks TSR, Rocks TAA, FSR, DLSS, XeSS), 품질 모드, 렌더 배율, FSR 선명도, 안티에일리어싱(Off, FXAA, SMAA, TAA, TSR, DLAA, FSR Native, XeSS Native), SMAA 품질, TSR 품질 |
+| Lighting | 간접광(Off, SVOTI 세 방식, Radia), SVOTI의 voxel 크기·도달 거리·반사 횟수, Radia 품질, 반사(Off, 화면 공간 네 단계, Radia 세 단계), AO 세기, 그림자 필터, 그림자 해상도, cascade 수, 그림자 거리, 접촉 그림자 |
 | Sky | 구름 켬·끔, 구름 표본 수, 구름 해상도, 구름 그림자, 볼륨 안개, 광선 축, 반투명 조명 볼륨 |
 | Effects | bloom, 렌즈 플레어, 모션 블러, 피사계 심도, 필름 그레인, 색수차, 비네트, 자동 노출 |
-| Detail | 비등방 필터, 그리기 거리, 가림 제거, 표면 아래 산란, 거친 굴절 |
+| Detail | 비등방 필터, 그리기 거리, Polyte 켬·끔, Polyte의 삼각형 크기, 가림 제거, 표면 아래 산란, 거친 굴절 |
 | OSD | 화면에 늘 띄울 것: 프레임률, 프레임 시간(ms), 렌더·출력 해상도, 놓을 구석(시작은 왼쪽 위). 모두 끈 채 시작하고 품질 묶음과 상관없다. 오른쪽 구석의 표시는 옵션창이 열린 동안 숨는다 |
 
 값을 적용하는 길은 셋이다.
 
-- 설정 이름(`render.*`): 콘솔 층에 태그 `graphics-options`로 쓴다. 다음 프레임부터 적용된다.
-- 후처리 값(간접광 방식, AO, bloom 등): 옵션 전용 `PostProcessComponent`(범위 없음, 우선순위 100)에 고른 값만 덮어쓴다. 데모의 후처리와 터널의 노출 조정은 건드리지 않는다.
+- 설정 이름(`render.*`, 품질 묶음 `quality.*`): 콘솔 층에 태그 `graphics-options`로 쓴다. 다음 프레임부터 적용된다.
+- 후처리 값(간접광 방식, 반사 방식, AO, bloom 등): 옵션 전용 `PostProcessComponent`(범위 없음, 우선순위 100)에 고른 값만 덮어쓴다. 데모의 후처리와 터널의 노출 조정은 건드리지 않는다.
 - 창 값: 창 모드와 크기는 `platform::Window`가 함께 바꾼다. Fullscreen은 모니터의 해상도를 고른 크기로 바꾸고, Borderless는 늘 모니터의 지금 해상도다. 그래서 Borderless에서 해상도를 고르면 Fullscreen이 되고, Borderless를 고르면 해상도 선택이 지워진다. 모니터에 없는 해상도는 Windowed에서만 쓸 수 있다. 모니터를 바꾸면 창 모드를 지킨 채 옮기고, 해상도는 새 모니터의 것으로 판단한다. 번호는 OS가 붙인 장치 번호의 순서다. 끌어서 옮긴 창은 모니터 줄을 바꿀 때만 다시 옮긴다. 수직 동기화는 창 표면을 다시 만들어 바꾼다. 프레임 상한은 호스트 루프가 지킨다(기본 60). 데모 프로세스는 DPI를 스스로 다룬다고 알린다(`EnableHighDpiAwareness`). 알리지 않으면 배율이 100 %보다 큰 화면에서 OS가 작게 그린 창을 늘려 흐려진다.
 
 안티에일리어싱의 DLAA, FSR Native, XeSS Native는 외부 업스케일러를 화면 해상도 그대로 돌리는 방식이다(`render.temporal_upscaler`와 `render.upscaler_quality=1`). 업스케일러를 고르면 그 업스케일러가 안티에일리어싱을 맡으므로 이 값들은 업스케일러가 Off일 때 쓴다. 구름 해상도에는 16프레임에 걸쳐 나눠 그리는 방식(`render.volumetric_render_target.mode=2`)을 넣지 않는다. 가까운 구름을 뚫고 나는 장면에서 구름이 길게 끌린다.
 
-업스케일러를 쓸 수 있는지는 렌더러가 등록하며 정한 `TemporalUpscalerAvailability`를 게임 lane이 받아 판단한다. DLSS는 `render.dlss.project_id`가 있어야 켜진다. NVIDIA가 준 id가 없는 프로젝트는 GUID를 쓰므로 데모가 자기 GUID를 넣는다(Main.cpp `SkyCarrierSettings`). 배포 묶음에는 `nvngx_dlss.dll`과 `libxess.dll`이 실행 파일 옆에 있어야 한다.
+TSR(`render.anti_aliasing.method=4`)은 엔진의 기본 안티에일리어싱이고, 렌더 배율이 100 %보다 작으면 업스케일도 한다. 외부 업스케일러와 DLAA도 이 방식 위에서 돌린다: 외부 방식을 쓸 수 없으면 렌더러가 TAA보다 TSR을 먼저 쓴다. TSR 품질은 `quality.anti_aliasing` 묶음이다. Ultra부터 이력을 출력의 두 배 해상도로 쌓는다.
+
+Radia는 메시 거리장을 쿠킹한 프로젝트에서만 돈다. 그래서 데모의 `TargetProfiles/Windows.json5`가 `meshDistanceFields.generate`를 켠다. 품질은 `quality.global_illumination`(1–4)과 `quality.reflections`(2–4) 묶음이다. Radia 반사는 간접광이 Radia일 때만 쓸 수 있으므로, 간접광을 다른 방식으로 바꾸면 반사도 화면 공간으로 돌린다. AO 세기는 Radia일 때 Radia의 AO에 적용한다(100 %와 140 %가 같다. Radia의 상한이 1이다).
+
+Polyte는 재질이 모두 불투명한 메시에만 켠다: 선체, 포탑, 터널. 반투명 유리가 있는 기체는 인스턴스 전체가 보통 메시로 그려지므로 켜지 않는다. 대체 메시를 줄이지 않고 원본 그대로 둔다(`fallbackPercentTriangles=1`). 그래서 Polyte를 꺼도 그림이 같고, 두 길의 속도를 바로 비교할 수 있다.
+
+업스케일러를 쓸 수 있는지는 렌더러가 등록하며 정한 `TemporalUpscalerAvailability`를 게임 lane이 받아 판단한다. DLSS는 `render.dlss.project_id`가 있어야 켜진다. NVIDIA가 준 id가 없는 프로젝트는 GUID를 쓰므로 데모가 자기 GUID를 넣는다(Main.cpp `SkyCarrierSettings`). Radia와 Polyte도 같은 때에 장치 능력을 옮겨 둔다. 배포 묶음에는 `nvngx_dlss.dll`과 `libxess.dll`이 실행 파일 옆에 있어야 한다.
 
 시작할 때 값을 읽어 표에서 맞는 칸을 고른다. 맞는 칸이 없으면 "Custom"이고, 아직 아무것도 고르지 않았으면 "Default"다. Reset은 이 창이 쓴 값을 모두 지워 시작할 때의 값으로 돌린다. 고른 값은 사용자 폴더의 `SkyCarrierGraphics.json`에 저장해 다음 실행에 되살린다. 저장은 실행이 정상으로 끝날 때만 한다: 실행을 멈추게 한 값은 되살아나지 않는다. `--showcase-tour-start`처럼 시험 인자를 준 실행과 capture는 읽지도 쓰지도 않는다.
 

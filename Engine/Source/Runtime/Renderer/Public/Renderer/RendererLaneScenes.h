@@ -165,6 +165,15 @@ public:
         return gpu_.TemporalUpscalerAvailabilityInfo();
     }
 
+    // device에서 쓸 수 있는 간접광 방식이다(Open 뒤, 렌더 lane 전용).
+    //
+    // 사용 예:
+    //   const IndirectLightingCaps caps = scenes.IndirectLightingSupport(device);
+    //   const bool radia = caps.radiaDevice && caps.meshDistanceFields;
+    IndirectLightingCaps IndirectLightingSupport(const graphics::Device& device) const noexcept {
+        return gpu_.IndirectLightingCapsFor(device);
+    }
+
 private:
     // 플러그인 업스케일러 공장을 칸마다 불러 등록한다(Open — 실패는 로그만).
     void RegisterPluginUpscalers(graphics::Device& device) noexcept;

@@ -7,6 +7,7 @@
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/DisplayOutput.h>
+#include <Renderer/PolyteGpu.h>
 
 namespace sandbox::screen {
 
@@ -307,6 +308,14 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
         }
 
         upscalerSupport_.Store<platform::MemoryOrder::Release>(support);
+        const render::IndirectLightingCaps lighting = scenes_.IndirectLightingSupport(device);
+        const auto bit = [](ScreenFeature feature, bool on) noexcept {
+            return (on ? 1u : 0u) << static_cast<uint32>(feature);
+        };
+        features_.Store<platform::MemoryOrder::Release>(
+            bit(ScreenFeature::Radia, lighting.radiaDevice) |
+            bit(ScreenFeature::MeshDistanceFields, lighting.meshDistanceFields) |
+            bit(ScreenFeature::Polyte, render::PolyteCapsOf(device).supported));
     }
 
     // 자기 그래프에 UI pass를 더하므로 집합 판으로 열고 교체는 프레임 처음에 스스로
@@ -332,6 +341,11 @@ ScreenUpscalerSupport ScreenRenderer::UpscalerSupport(uint32 method) const noexc
     }
 
     return (bits & 2u) != 0 ? ScreenUpscalerSupport::Supported : ScreenUpscalerSupport::Unsupported;
+}
+
+bool ScreenRenderer::Supports(ScreenFeature feature) const noexcept {
+    const uint32 bits = features_.Load<platform::MemoryOrder::Acquire>();
+    return ((bits >> static_cast<uint32>(feature)) & 1u) != 0;
 }
 
 void ScreenRenderer::OnLaneStop(render::RenderLaneContext& context) noexcept {

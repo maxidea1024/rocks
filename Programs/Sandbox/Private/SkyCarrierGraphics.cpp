@@ -36,6 +36,7 @@ inline constexpr LogCategory LogSkyCarrierGraphics{"Sandbox.SkyCarrierGraphics"}
 // 이 옵션이 쓴 설정을 한꺼번에 지울 때 쓰는 이름이다.
 constexpr StringView SettingsTag = "graphics-options";
 constexpr StringView RenderPrefix = "render.";
+constexpr StringView QualityPrefix = "quality.";
 constexpr StringView PostPrefix = "post.";
 constexpr StringView UpscalerName = "render.temporal_upscaler";
 constexpr StringView WindowModeName = "window.mode";
@@ -45,6 +46,9 @@ constexpr StringView MonitorCountName = "window.monitors";
 constexpr StringView UpscalingName = "window.upscaling";
 constexpr StringView ScaleName = "render.screen_percentage";
 constexpr StringView AntiAliasingName = "render.anti_aliasing.method";
+constexpr StringView GiName = "post.gi";
+constexpr StringView ReflectionsName = "post.reflections";
+constexpr StringView PolyteName = "render.polyte.enabled";
 constexpr StringView SaveFolder = "RocksSandbox";
 constexpr StringView SaveFile = "SkyCarrierGraphics.json";
 constexpr uint64 MaxSaveBytes = 64 * 1024;
@@ -53,6 +57,7 @@ constexpr uint64 MaxSaveBytes = 64 * 1024;
 // 후처리 — SkyCarrierShowcase.cpp).
 enum PostValue : uint8 {
     PostGi,
+    PostReflections,
     PostAo,
     PostBloom,
     PostGrain,
@@ -60,16 +65,25 @@ enum PostValue : uint8 {
     PostVignette,
     PostCount
 };
-constexpr StringView PostNames[] = {"post.gi",    "post.ao",     "post.bloom",
-                                    "post.grain", "post.fringe", "post.vignette"};
+constexpr StringView PostNames[] = {GiName,       ReflectionsName, "post.ao",      "post.bloom",
+                                    "post.grain", "post.fringe",   "post.vignette"};
 constexpr StringView OsdNames[] = {"osd.frame_rate", "osd.frame_time", "osd.resolution",
                                    "osd.corner"};
 static_assert(sizeof(OsdNames) / sizeof(OsdNames[0]) == SkyCarrierOsd::ItemCount);
-constexpr float PostStart[] = {0.0f, 0.7f, 0.675f, 0.0f, 0.0f, 0.4f};
+constexpr float PostStart[] = {0.0f, 1.0f, 0.7f, 0.675f, 0.0f, 0.0f, 0.4f};
 static_assert(sizeof(PostNames) / sizeof(PostNames[0]) == PostCount &&
               sizeof(PostStart) / sizeof(PostStart[0]) == PostCount);
 // 데모와 터널의 후처리(0)보다 위다.
 constexpr float PostPriority = 100.0f;
+
+// post.gi와 post.reflections의 값이다.
+constexpr DynamicGlobalIlluminationMethod GiMethods[] = {
+    DynamicGlobalIlluminationMethod::None, DynamicGlobalIlluminationMethod::VoxelConeTracing,
+    DynamicGlobalIlluminationMethod::Radia};
+constexpr ReflectionMethod ReflectionMethods[] = {
+    ReflectionMethod::None, ReflectionMethod::ScreenSpace, ReflectionMethod::Radia};
+// Radia를 고른 값이다(두 표의 자리).
+constexpr StringView RadiaValue = "2";
 
 constexpr uint32 StartFrameLimit = 60;
 constexpr double ValueTolerance = 1.0e-4;
@@ -92,6 +106,12 @@ bool SameValue(StringView left, StringView right) noexcept {
     const auto first = TryParseDouble(left);
     const auto second = TryParseDouble(right);
     return first && second && math::Abs(first.Value() - second.Value()) <= ValueTolerance;
+}
+
+// 엔진 설정의 이름인가다.
+bool IsEngineSetting(StringView name) noexcept {
+    return name.StartsWith(RenderPrefix, StringComparison::CaseSensitive) ||
+           name.StartsWith(QualityPrefix, StringComparison::CaseSensitive);
 }
 
 uint32 CountOf(StringView text) noexcept {
@@ -178,6 +198,7 @@ void SkyCarrierGraphics::Stage(usize option, usize choice) noexcept {
     }
 
     LinkScaling();
+    LinkLighting();
 }
 
 void SkyCarrierGraphics::DraftSingle(StringView name, StringView value) noexcept {
@@ -197,39 +218,65 @@ void SkyCarrierGraphics::DraftSingle(StringView name, StringView value) noexcept
 }
 
 // 창에서는 업스케일을 켜야 배율이, 꺼야 안티에일리어싱이 보인다. 저장한 파일과 시작 인자는 보이지
-// 않는 줄도 고를 수 있으므로 여기서 맞춘다: 배율만 고르면 내장 업스케일러를 켜고, 업스케일러를
-// 고르면 안티에일리어싱은 Temporal이다(다른 방식이면 렌더러가 업스케일러를 건너뛴다).
+// 않는 줄도 고를 수 있으므로 여기서 맞춘다: 배율만 고르면 TSR 업스케일을 켜고, 업스케일러를 고르면
+// 안티에일리어싱 줄은 버린다(업스케일러가 정한다).
 void SkyCarrierGraphics::LinkScaling() noexcept {
+    const auto options = SkyCarrierGraphicsOptions();
     StringView scale;
     if (WillMatch(UpscalingName, "0")) {
         if (!FindValue(draft_, ScaleName, scale) || SameValue(scale, "100")) {
             return;
         }
 
-        const auto options = SkyCarrierGraphicsOptions();
-        for (usize option = 0; option < options.Size(); ++option) {
-            const auto choices = options[option].choices;
-            for (usize index = 0; index < choices.Size(); ++index) {
-                StringView rest(choices[index].assignments);
-                StringView name;
-                StringView value;
-                bool builtIn = false;
-                bool upscales = false;
-                while (NextSkyCarrierAssignment(rest, name, value)) {
-                    builtIn |= Same(name, UpscalerName) && Same(value, "0");
-                    upscales |= Same(name, UpscalingName) && Same(value, "1");
-                }
-
-                if (builtIn && upscales) {
-                    draft_[option] = static_cast<int32>(index);
-                }
+        const int32 upscaler = OptionOf(UpscalingName);
+        for (usize index = 0; index < options[static_cast<usize>(upscaler)].choices.Size();
+             ++index) {
+            StringView value;
+            if (FindAssignment(options[static_cast<usize>(upscaler)].choices[index],
+                               AntiAliasingName, value)) {
+                draft_[upscaler] = static_cast<int32>(index);
+                break;
             }
         }
     }
 
-    if (!WillMatch(AntiAliasingName, "2")) {
-        DraftSingle(AntiAliasingName, "2");
+    draft_[OptionOf(AntiAliasingName)] = Custom;
+}
+
+// Radia 반사는 간접광이 Radia일 때만 돈다. 간접광을 바꾸면 반사도 화면 공간으로 돌린다.
+void SkyCarrierGraphics::LinkLighting() noexcept {
+    if (WillMatch(ReflectionsName, RadiaValue) && !WillMatch(GiName, RadiaValue)) {
+        draft_[OptionOf(ReflectionsName)] = Custom;
     }
+}
+
+int32 SkyCarrierGraphics::OptionOf(StringView name) noexcept {
+    const auto options = SkyCarrierGraphicsOptions();
+    for (usize option = 0; option < options.Size(); ++option) {
+        StringView rest(options[option].choices[0].assignments);
+        StringView first;
+        StringView value;
+        if (NextSkyCarrierAssignment(rest, first, value) && Same(first, name)) {
+            return static_cast<int32>(option);
+        }
+    }
+
+    Log::Fatal(LogSkyCarrierGraphics, "No graphics option sets {Name}", name);
+}
+
+bool SkyCarrierGraphics::FindAssignment(const SkyCarrierGraphicsChoice& choice, StringView name,
+                                        StringView& value) noexcept {
+    StringView rest(choice.assignments);
+    StringView other;
+    StringView assigned;
+    while (NextSkyCarrierAssignment(rest, other, assigned)) {
+        if (Same(other, name)) {
+            value = assigned;
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void SkyCarrierGraphics::StageReset() noexcept {
@@ -429,7 +476,7 @@ void SkyCarrierGraphics::Apply() noexcept {
         StringView name;
         StringView value;
         while (NextSkyCarrierAssignment(rest, name, value)) {
-            if (name.StartsWith(RenderPrefix, StringComparison::CaseSensitive)) {
+            if (IsEngineSetting(name)) {
                 if (auto added = settings->AddAssignment(config::ConfigLayer::Console, SettingsTag,
                                                          name, value);
                     !added) {
@@ -496,11 +543,14 @@ Result<void> SkyCarrierGraphics::ApplyPost() noexcept {
 
     PostProcessSettings settings;
     settings.overrideDynamicGlobalIlluminationMethod = postChosen_[PostGi];
-    settings.dynamicGlobalIlluminationMethod =
-        post_[PostGi] > 0.0f ? DynamicGlobalIlluminationMethod::VoxelConeTracing
-                             : DynamicGlobalIlluminationMethod::None;
+    settings.dynamicGlobalIlluminationMethod = GiMethods[static_cast<usize>(post_[PostGi])];
+    settings.overrideReflectionMethod = postChosen_[PostReflections];
+    settings.reflectionMethod = ReflectionMethods[static_cast<usize>(post_[PostReflections])];
     settings.overrideAmbientOcclusionIntensity = postChosen_[PostAo];
     settings.ambientOcclusionIntensity = post_[PostAo];
+    // Radia는 화면 AO 대신 자기 AO를 쓴다. 시작할 때의 세기가 그 기본값(1, 상한)이다.
+    settings.overrideRadiaAmbientOcclusionIntensity = postChosen_[PostAo];
+    settings.radiaAmbientOcclusionIntensity = math::Min(post_[PostAo] / PostStart[PostAo], 1.0f);
     settings.overrideBloomIntensity = postChosen_[PostBloom];
     settings.bloomIntensity = post_[PostBloom];
     settings.overrideFilmGrainIntensity = postChosen_[PostGrain];
@@ -812,7 +862,7 @@ bool SkyCarrierGraphics::Matches(const SkyCarrierGraphicsChoice& choice) const n
 }
 
 bool SkyCarrierGraphics::Matches(StringView name, StringView value) const noexcept {
-    if (name.StartsWith(RenderPrefix, StringComparison::CaseSensitive)) {
+    if (IsEngineSetting(name)) {
         const config::ConfigContext* const settings = engine_.Settings();
         if (settings == nullptr) {
             return false;
@@ -887,41 +937,57 @@ bool SkyCarrierGraphics::IsOffered(usize option, usize choice) const noexcept {
 }
 
 const char* SkyCarrierGraphics::Blocked(usize option, usize choice) const noexcept {
-    StringView rest(SkyCarrierGraphicsOptions()[option].choices[choice].assignments);
-    StringView name;
+    const SkyCarrierGraphicsChoice& picked = SkyCarrierGraphicsOptions()[option].choices[choice];
     StringView value;
-    while (NextSkyCarrierAssignment(rest, name, value)) {
-        if (Same(name, WindowSizeName) && DraftMode() != platform::WindowMode::Windowed) {
-            uint32 width = 0;
-            uint32 height = 0;
-            SizeOf(value, width, height);
-            // 모니터도 함께 바꾸려는 중이면 새 모니터의 해상도다.
-            StringView monitor;
-            const uint32 target = FindValue(draft_, MonitorName, monitor)
-                                      ? CountOf(monitor)
-                                      : platform::Window::CurrentMonitor;
-            if (!window_.SupportsFullscreenSize(
-                    IntVec2(static_cast<int32>(width), static_cast<int32>(height)), target)) {
-                return "Not a resolution of this monitor.";
-            }
+    if (FindAssignment(picked, WindowSizeName, value) &&
+        DraftMode() != platform::WindowMode::Windowed) {
+        uint32 width = 0;
+        uint32 height = 0;
+        SizeOf(value, width, height);
+        // 모니터도 함께 바꾸려는 중이면 새 모니터의 해상도다.
+        StringView monitor;
+        const uint32 target = FindValue(draft_, MonitorName, monitor)
+                                  ? CountOf(monitor)
+                                  : platform::Window::CurrentMonitor;
+        if (!window_.SupportsFullscreenSize(
+                IntVec2(static_cast<int32>(width), static_cast<int32>(height)), target)) {
+            return "Not a resolution of this monitor.";
         }
+    }
 
-        const uint32 method = CountOf(value);
-        if (!Same(name, UpscalerName) || method == 0) {
-            continue;
-        }
+    const screen::ScreenRenderer& renderer = screen_.Renderer();
+    const char* const Unsupported = "Not supported on this graphics card.";
+    uint32 upscaler = FindAssignment(picked, UpscalerName, value) ? CountOf(value) : 0;
+    if (upscaler == 0 && FindAssignment(picked, AntiAliasingName, value) &&
+        CountOf(value) ==
+            static_cast<uint32>(render::AntiAliasingMethod::TemporalSuperResolution)) {
+        upscaler = static_cast<uint32>(render::TemporalUpscalerMethod::SuperResolution);
+    }
 
-        switch (screen_.Renderer().UpscalerSupport(method)) {
+    if (upscaler != 0) {
+        switch (renderer.UpscalerSupport(upscaler)) {
         case screen::ScreenUpscalerSupport::Missing:
             return "Not included in this build.";
         case screen::ScreenUpscalerSupport::Unsupported:
-            return "Not supported on this graphics card.";
+            return Unsupported;
         case screen::ScreenUpscalerSupport::Supported:
             break;
         }
     }
 
-    return nullptr;
+    const bool radia =
+        (FindAssignment(picked, GiName, value) || FindAssignment(picked, ReflectionsName, value)) &&
+        Same(value, RadiaValue);
+    if (radia && !renderer.Supports(screen::ScreenFeature::Radia)) {
+        return Unsupported;
+    }
+
+    if (radia && !renderer.Supports(screen::ScreenFeature::MeshDistanceFields)) {
+        return "The content was cooked without mesh distance fields.";
+    }
+
+    const bool polyte = FindAssignment(picked, PolyteName, value) && CountOf(value) != 0;
+    return polyte && !renderer.Supports(screen::ScreenFeature::Polyte) ? Unsupported : nullptr;
 }
 
 void SkyCarrierGraphics::Load() noexcept {
@@ -984,6 +1050,7 @@ void SkyCarrierGraphics::Load() noexcept {
     }
 
     LinkScaling();
+    LinkLighting();
     Commit();
     uint32 count = 0;
     for (const int32 choice : chosen_) {

@@ -112,7 +112,7 @@ public:
     }
 
 private:
-    static constexpr rocks::usize PostValueCount = 6;
+    static constexpr rocks::usize PostValueCount = 7;
 
     // name을 정하는 마지막 줄의 값이다. chosen에 그런 줄이 없으면 거짓이다.
     static bool FindValue(const rocks::int32 (&chosen)[SkyCarrierGraphicsOptionCount],
@@ -142,6 +142,13 @@ private:
     void LinkDisplay(rocks::usize option) noexcept;
     // 업스케일과 맞지 않는 배율과 안티에일리어싱을 맞춘다.
     void LinkScaling() noexcept;
+    // 간접광과 맞지 않는 반사를 맞춘다.
+    void LinkLighting() noexcept;
+    // 첫 대입이 name인 줄이다. 표에 늘 있는 이름만 묻는다(없으면 Fatal).
+    static rocks::int32 OptionOf(rocks::StringView name) noexcept;
+    // choice가 name에 넣는 값이다. 넣지 않으면 거짓이다.
+    static bool FindAssignment(const SkyCarrierGraphicsChoice& choice, rocks::StringView name,
+                               rocks::StringView& value) noexcept;
     // 이 값 하나만 정하는 줄을 찾아 고른다.
     void DraftSingle(rocks::StringView name, rocks::StringView value) noexcept;
     // 고른 해상도를 초안에서 지운다.

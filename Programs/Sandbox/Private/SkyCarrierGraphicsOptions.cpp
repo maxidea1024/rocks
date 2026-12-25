@@ -11,7 +11,9 @@ using Tab = SkyCarrierGraphicsTab;
 // 여러 옵션을 한 번에 정하는 품질 묶음이다. High는 데모가 시작할 때의 값이다. 묶음을 고른 뒤 바꾼
 // 줄은 묶음보다 우선한다.
 constexpr Choice Presets[] = {
-    {"Low", "render.ssr.quality=1 render.shadow.quality=2 render.shadow.csm.max_resolution=1024 "
+    {"Low", "quality.anti_aliasing=0 quality.global_illumination=1 "
+            "render.polyte.max_pixels_per_edge=4 render.ssr.quality=1 render.shadow.quality=2 "
+            "render.shadow.csm.max_resolution=1024 "
             "render.shadow.max_resolution=1024 render.shadow.csm.max_cascades=2 "
             "render.shadow.distance_scale=0.75 "
             "render.volumetric_cloud.view_ray_sample_max_count=192 "
@@ -21,7 +23,9 @@ constexpr Choice Presets[] = {
             "render.motion_blur.quality=1 render.motion_blur.separable=0 "
             "render.depth_of_field.quality=1 render.max_anisotropy=2 "
             "render.contact_shadows=0"},
-    {"Medium", "render.ssr.quality=2 render.shadow.quality=3 render.shadow.csm.max_resolution=1024 "
+    {"Medium", "quality.anti_aliasing=1 quality.global_illumination=2 "
+               "render.polyte.max_pixels_per_edge=2 render.ssr.quality=2 render.shadow.quality=3 "
+               "render.shadow.csm.max_resolution=1024 "
                "render.shadow.max_resolution=1024 render.shadow.csm.max_cascades=3 "
                "render.shadow.distance_scale=1 "
                "render.volumetric_cloud.view_ray_sample_max_count=384 "
@@ -31,7 +35,9 @@ constexpr Choice Presets[] = {
                "render.motion_blur.quality=3 render.motion_blur.separable=0 "
                "render.depth_of_field.quality=2 "
                "render.max_anisotropy=4 render.contact_shadows=1"},
-    {"High", "render.ssr.quality=3 render.shadow.quality=5 render.shadow.csm.max_resolution=2048 "
+    {"High", "quality.anti_aliasing=2 quality.global_illumination=3 "
+             "render.polyte.max_pixels_per_edge=1 render.ssr.quality=3 render.shadow.quality=5 "
+             "render.shadow.csm.max_resolution=2048 "
              "render.shadow.max_resolution=2048 render.shadow.csm.max_cascades=4 "
              "render.shadow.distance_scale=1 "
              "render.volumetric_cloud.view_ray_sample_max_count=768 "
@@ -41,7 +47,9 @@ constexpr Choice Presets[] = {
              "render.motion_blur.quality=4 render.motion_blur.separable=1 "
              "render.depth_of_field.quality=2 render.max_anisotropy=8 "
              "render.contact_shadows=1"},
-    {"Ultra", "render.ssr.quality=4 render.shadow.quality=5 render.shadow.csm.max_resolution=4096 "
+    {"Ultra", "quality.anti_aliasing=3 quality.global_illumination=4 "
+              "render.polyte.max_pixels_per_edge=1 render.ssr.quality=4 render.shadow.quality=5 "
+              "render.shadow.csm.max_resolution=4096 "
               "render.shadow.max_resolution=4096 render.shadow.csm.max_cascades=4 "
               "render.shadow.distance_scale=1.5 "
               "render.volumetric_cloud.view_ray_sample_max_count=1536 "
@@ -81,15 +89,24 @@ constexpr Choice Brightness[] = {
     {"+3", "render.display.gamma=2.5"}};
 
 // 배율과 안티에일리어싱이다. window.upscaling은 업스케일을 고른 상태다: 끄면 출력 해상도로 그린다.
-constexpr const char* UpscalerCompanions =
-    "render.upscaler_quality=2 render.anti_aliasing.method=2";
+// 안티에일리어싱도 업스케일러의 몫이라 함께 정한다. 외부 업스케일러는 TSR(4) 위에서 돌린다: 쓸 수
+// 없으면 렌더러가 TSR로 그린다.
+constexpr const char* UpscalerCompanions = "render.upscaler_quality=2";
+constexpr const char* EngineCompanions = "render.upscaler_quality=0 render.screen_percentage=67";
 constexpr Choice Upscalers[] = {
     {"Off", "window.upscaling=0 render.screen_percentage=100", "render.upscaler_quality=0"},
-    {"Built-in", "render.temporal_upscaler=0 render.temporal_aa.upsampling=1 window.upscaling=1",
-     "render.upscaler_quality=0 render.screen_percentage=67 render.anti_aliasing.method=2"},
-    {"AMD FSR", "render.temporal_upscaler=1 window.upscaling=1", UpscalerCompanions},
-    {"NVIDIA DLSS", "render.temporal_upscaler=2 window.upscaling=1", UpscalerCompanions},
-    {"Intel XeSS", "render.temporal_upscaler=3 window.upscaling=1", UpscalerCompanions}};
+    {"Rocks TSR", "window.upscaling=1 render.temporal_upscaler=0 render.anti_aliasing.method=4",
+     EngineCompanions},
+    {"Rocks TAA",
+     "window.upscaling=1 render.temporal_upscaler=0 render.anti_aliasing.method=2 "
+     "render.temporal_aa.upsampling=1",
+     EngineCompanions},
+    {"AMD FSR", "window.upscaling=1 render.temporal_upscaler=1 render.anti_aliasing.method=4",
+     UpscalerCompanions},
+    {"NVIDIA DLSS", "window.upscaling=1 render.temporal_upscaler=2 render.anti_aliasing.method=4",
+     UpscalerCompanions},
+    {"Intel XeSS", "window.upscaling=1 render.temporal_upscaler=3 render.anti_aliasing.method=4",
+     UpscalerCompanions}};
 constexpr Choice UpscalerQualities[] = {{"Render Scale", "render.upscaler_quality=0"},
                                         {"Native AA", "render.upscaler_quality=1"},
                                         {"Quality", "render.upscaler_quality=2"},
@@ -107,25 +124,30 @@ constexpr Choice FsrSharpness[] = {{"Off", "render.fsr.sharpness=0"},
                                    {"50 %", "render.fsr.sharpness=0.5"},
                                    {"75 %", "render.fsr.sharpness=0.75"},
                                    {"100 %", "render.fsr.sharpness=1.0"}};
-// 업스케일러를 출력 해상도 그대로 쓰면 안티에일리어싱이다(DLAA). Temporal의 값을 포함하므로 앞에
-// 둔다.
-constexpr Choice AntiAliasing[] = {{"Off", "render.anti_aliasing.method=0"},
-                                   {"FXAA", "render.anti_aliasing.method=1"},
-                                   {"SMAA", "render.anti_aliasing.method=5"},
-                                   {"NVIDIA DLAA", "render.anti_aliasing.method=2 "
-                                                   "render.temporal_upscaler=2 "
-                                                   "render.upscaler_quality=1"},
-                                   {"AMD FSR Native", "render.anti_aliasing.method=2 "
-                                                      "render.temporal_upscaler=1 "
-                                                      "render.upscaler_quality=1"},
-                                   {"Intel XeSS Native", "render.anti_aliasing.method=2 "
-                                                         "render.temporal_upscaler=3 "
-                                                         "render.upscaler_quality=1"},
-                                   {"Temporal", "render.anti_aliasing.method=2"}};
+// 업스케일러를 출력 해상도 그대로 쓰면 안티에일리어싱이다(DLAA).
+constexpr Choice AntiAliasing[] = {
+    {"Off", "render.anti_aliasing.method=0"},
+    {"FXAA", "render.anti_aliasing.method=1"},
+    {"SMAA", "render.anti_aliasing.method=5"},
+    {"TAA", "render.anti_aliasing.method=2 render.temporal_upscaler=0"},
+    {"TSR", "render.anti_aliasing.method=4 render.temporal_upscaler=0"},
+    {"NVIDIA DLAA",
+     "render.anti_aliasing.method=4 render.temporal_upscaler=2 render.upscaler_quality=1"},
+    {"AMD FSR Native",
+     "render.anti_aliasing.method=4 render.temporal_upscaler=1 render.upscaler_quality=1"},
+    {"Intel XeSS Native",
+     "render.anti_aliasing.method=4 render.temporal_upscaler=3 render.upscaler_quality=1"}};
 constexpr Choice SmaaQualities[] = {{"Low", "render.smaa.quality=0"},
                                     {"Medium", "render.smaa.quality=1"},
                                     {"High", "render.smaa.quality=2"},
                                     {"Ultra", "render.smaa.quality=3"}};
+
+// Ultra부터 이력을 출력의 두 배 해상도로 쌓는다.
+constexpr Choice TsrQualities[] = {{"Low", "quality.anti_aliasing=0"},
+                                   {"Medium", "quality.anti_aliasing=1"},
+                                   {"High", "quality.anti_aliasing=2"},
+                                   {"Ultra", "quality.anti_aliasing=3"},
+                                   {"Cinematic", "quality.anti_aliasing=4"}};
 
 // 빛이다. SVOTI의 integration mode는 1이 확산, 2가 확산과 반사다(0은 가려짐만 그린다). 이 장면의
 // 조명판은 광원을 따로 두었으므로 발광은 1배로 넣는다. 터널은 지름이 12 m보다 커서 확산 빛도 50
@@ -141,7 +163,12 @@ constexpr Choice GlobalIllumination[] = {
     {"SVOTI Diffuse + Specular",
      "post.gi=1 render.voxel_gi.integration_mode=2 render.voxel_gi.relight_budget=64 "
      "render.voxel_gi.emissive_multiplier=1",
-     DiffuseCompanions}};
+     DiffuseCompanions},
+    {"Radia", "post.gi=2"}};
+constexpr Choice RadiaQualities[] = {{"Low", "quality.global_illumination=1"},
+                                     {"Medium", "quality.global_illumination=2"},
+                                     {"High", "quality.global_illumination=3"},
+                                     {"Cinematic", "quality.global_illumination=4"}};
 // 가장 촘촘한 voxel은 단계를 하나 더해 같은 거리를 덮는다.
 constexpr Choice VoxelSizes[] = {
     {"Low (100 cm)", "render.voxel_gi.min_voxel_size=100 render.voxel_gi.levels=4"},
@@ -155,11 +182,16 @@ constexpr Choice VoxelBounces[] = {{"0", "render.voxel_gi.bounces=0"},
                                    {"1", "render.voxel_gi.bounces=1"},
                                    {"2", "render.voxel_gi.bounces=2"},
                                    {"3", "render.voxel_gi.bounces=3"}};
-constexpr Choice Reflections[] = {{"Off", "render.ssr.quality=0"},
-                                  {"Low", "render.ssr.quality=1"},
-                                  {"Medium", "render.ssr.quality=2"},
-                                  {"High", "render.ssr.quality=3"},
-                                  {"Ultra", "render.ssr.quality=4"}};
+// Radia 반사는 간접광도 Radia여야 한다. quality.reflections 2부터 Radia 반사가 켜진다.
+constexpr Choice Reflections[] = {
+    {"Off", "post.reflections=0"},
+    {"Screen Low", "post.reflections=1 render.ssr.quality=1"},
+    {"Screen Medium", "post.reflections=1 render.ssr.quality=2"},
+    {"Screen High", "post.reflections=1 render.ssr.quality=3"},
+    {"Screen Ultra", "post.reflections=1 render.ssr.quality=4"},
+    {"Radia Medium", "post.reflections=2 quality.reflections=2", "post.gi=2"},
+    {"Radia High", "post.reflections=2 quality.reflections=3", "post.gi=2"},
+    {"Radia Cinematic", "post.reflections=2 quality.reflections=4", "post.gi=2"}};
 constexpr Choice AmbientOcclusion[] = {{"Off", "post.ao=0"},
                                        {"50 %", "post.ao=0.35"},
                                        {"100 %", "post.ao=0.7"},
@@ -260,6 +292,12 @@ constexpr Choice ViewDistances[] = {{"50 %", "render.view_distance_scale=0.5"},
                                     {"100 %", "render.view_distance_scale=1"},
                                     {"150 %", "render.view_distance_scale=1.5"},
                                     {"200 %", "render.view_distance_scale=2"}};
+// Polyte를 끄면 원본 메시를 보통 길로 그린다.
+constexpr Choice Polyte[] = {{"Off", "render.polyte.enabled=0"}, {"On", "render.polyte.enabled=1"}};
+constexpr Choice PolyteDetails[] = {{"Low (4 px)", "render.polyte.max_pixels_per_edge=4"},
+                                    {"Medium (2 px)", "render.polyte.max_pixels_per_edge=2"},
+                                    {"High (1 px)", "render.polyte.max_pixels_per_edge=1"},
+                                    {"Ultra (0.5 px)", "render.polyte.max_pixels_per_edge=0.5"}};
 constexpr Choice Occlusion[] = {{"Off", "render.occlusion=0"}, {"On", "render.occlusion=1"}};
 constexpr Choice Subsurface[] = {
     {"Off", "render.subsurface.enable=0"},
@@ -304,6 +342,8 @@ constexpr Option Options[] = {
      AntiAliasing, "window.upscaling=0"},
     {Tab::Scaling, "SMAA Quality", "Smoothness of SMAA.", SmaaQualities,
      "window.upscaling=0 render.anti_aliasing.method=5"},
+    {Tab::Scaling, "TSR Quality", "Ultra and above keep the history at twice the resolution.",
+     TsrQualities, "render.anti_aliasing.method=4 render.temporal_upscaler=0"},
 
     {Tab::Lighting, "Global Illumination",
      "Light that bounces between surfaces. Clearest inside the tunnel.", GlobalIllumination},
@@ -313,7 +353,10 @@ constexpr Option Options[] = {
      "post.gi=1"},
     {Tab::Lighting, "SVOTI Bounces", "Number of times light bounces.", VoxelBounces,
      "post.gi=1 render.voxel_gi.integration_mode!=0"},
-    {Tab::Lighting, "Reflections", "Screen space reflections.", Reflections},
+    {Tab::Lighting, "Radia Quality", "Detail and update speed of Radia global illumination.",
+     RadiaQualities, "post.gi=2"},
+    {Tab::Lighting, "Reflections",
+     "Radia also reflects what is off the screen. It turns on Radia light.", Reflections},
     {Tab::Lighting, "Ambient Occlusion", "Darkens corners and gaps.", AmbientOcclusion},
     {Tab::Lighting, "Shadow Filter", "Softness of shadow edges.", ShadowFilters},
     {Tab::Lighting, "Shadow Resolution", "Detail of shadows.", ShadowResolutions},
@@ -343,6 +386,10 @@ constexpr Option Options[] = {
 
     {Tab::Detail, "Anisotropic Filter", "Sharper textures at a slant.", Anisotropy},
     {Tab::Detail, "View Distance", "How far small things are drawn.", ViewDistances},
+    {Tab::Detail, "Polyte", "Draws the carrier and the tunnel as fine clusters of triangles.",
+     Polyte},
+    {Tab::Detail, "Polyte Detail", "Size of the triangles that Polyte aims for.", PolyteDetails,
+     "render.polyte.enabled=1"},
     {Tab::Detail, "Occlusion Culling", "Skips things that are hidden.", Occlusion},
     {Tab::Detail, "Subsurface Scattering", "Light inside skin and wax.", Subsurface},
     {Tab::Detail, "Rough Refraction", "Blurs what is seen through rough glass.", RoughRefraction},

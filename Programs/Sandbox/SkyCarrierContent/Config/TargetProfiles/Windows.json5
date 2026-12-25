@@ -3,5 +3,7 @@
   "graphicsBackends": ["D3D12"],
   "shaderFormats": {
     "D3D12": {"formats": ["D3D12_SM6"]}
-  }
+  },
+  // Radia traces the distance fields of the meshes.
+  "meshDistanceFields": {"generate": true}
 }
