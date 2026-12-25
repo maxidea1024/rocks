@@ -148,7 +148,7 @@ visibility buffer는 view의 렌더 크기이고 원점은 view 사각형의 왼
 
 보이는 cluster 번호는 목록의 자리(0부터 용량 − 1까지)다. 양 끝에서 쓰는 목록이라 소프트웨어와 하드웨어가 겹치지 않는다. 그래서 `render.polyte.max_visible_clusters`의 상한은 2^25 − 1이다.
 
-배치와 부호화는 `Shared/PolyteVisibilityLayout.h`와 `Polyte/PolyteVisibility.rsh`가 정한다. 읽는 pass는 `Texture2D<uint64_t>`로 읽는다. 픽셀에서 표면을 되찾는 순서는 cluster 번호 → 목록 항목(GPU Scene 행, cluster 자리, view) → page의 삼각형 → 정점 셋이다.
+배치와 부호화는 `Shared/PolyteVisibilityLayout.h`와 `Polyte/PolyteVisibility.rsh`가 정한다. 읽는 pass는 `Texture2D<uint2>`(아래 word, 위 word)로 읽는다. 64비트 형식을 샘플할 수 없는 Vulkan 장치가 있기 때문이다([PixelFormat](../PixelFormat/README.ko.md) 8.5절). 픽셀에서 표면을 되찾는 순서는 cluster 번호 → 목록 항목(GPU Scene 행, cluster 자리, view) → page의 삼각형 → 정점 셋이다.
 
 깊이만 필요한 view는 visibility buffer를 쓰지 않는다(5.8절).
 

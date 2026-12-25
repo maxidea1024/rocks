@@ -107,9 +107,10 @@ uint ParticleSubImageFrame(float4 subImageSize, float subImage) {
     return uint(max(subImage, 0.0)) % frameCount;
 }
 
-// cutout 정점 번호다. 한 방향만 뒤집히면 감긴 방향을 되돌린다. flip은 축마다 ±1이다.
+// cutout 정점 번호다. 한 방향만 뒤집히면 감긴 방향을 되돌린다. flip은 축마다 ±1이다. 정점 수가 2의 거듭제곱이어도
+// 나머지로 쓴다: vertexId & (정점 수 - 1)은 정점 수를 4와 8에서 고른 자리에서 FXC가 마스크를 3으로 잘못 줄인다.
 uint ParticleCutoutVertex(uint vertexId, uint cutoutVertices, float2 flip) {
-    const uint cutoutVertex = vertexId & (cutoutVertices - 1u);
+    const uint cutoutVertex = vertexId % cutoutVertices;
     return flip.x * flip.y < 0.0 ? cutoutVertices - 1u - cutoutVertex : cutoutVertex;
 }
 

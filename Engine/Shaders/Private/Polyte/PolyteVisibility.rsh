@@ -26,11 +26,12 @@ uint64_t EncodePolyteSurface(float depth, uint surfaceCode) {
     return ((uint64_t)asuint(max(depth, 0.0)) << 32) | (uint64_t)surfaceCode;
 }
 
-PolyteSurface DecodePolyteSurface(uint64_t value) {
-    const uint surfaceCode = (uint)(value & 0xFFFFFFFFu);
+// 읽기 텍스처는 값을 (아래 word, 위 word)로 준다.
+PolyteSurface DecodePolyteSurface(uint2 words) {
+    const uint surfaceCode = words.x;
     PolyteSurface surface;
     surface.covered = surfaceCode != 0u;
-    surface.depth = asfloat((uint)(value >> 32));
+    surface.depth = asfloat(words.y);
     surface.visible = (surfaceCode >> PolyteVisibilityTriangleBits) - 1u;
     surface.triangleIndex = surfaceCode & PolyteVisibilityTriangleMask;
     return surface;

@@ -643,16 +643,12 @@ constexpr shader::ShaderTypeDesc VelocityPositionOnlyVertexDesc = MakeVelocityPa
 constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc = MakeVelocityPass(
     VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel", shader::ShaderStagePixel);
 
-// Polyte는 Deferred view에서만 그린다. 기본 머티리얼은 다른 pass처럼 늘 컴파일하고(쿠킹의 완결
-// 검사), 나머지는 velocity를 바꿀 때만이다(Docs/Design/Polyte 6.1.2절·6.2.5절).
-bool PolyteVelocityShouldCompile(Span<const uint8> traitsBytes,
-                                 const shader::ShaderFormatFacts& format) noexcept {
-    constexpr uint32 Paths =
-        shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered;
+// 기본 머티리얼은 다른 pass처럼 늘 컴파일하고(쿠킹의 완결 검사), 나머지는 velocity를 바꿀
+// 때만이다(Docs/Design/Polyte 6.1.2절·6.2.5절).
+bool PolyteVelocityShouldCompile(Span<const uint8> traitsBytes) noexcept {
     material::MaterialShaderTraitsFixed traits;
     return ReadTraits(traitsBytes, traits) &&
-           (traits.engineDefaultMaterial ||
-            ((format.renderPaths & Paths) != 0 && PolyteMaterialVelocityNeeded(traits)));
+           (traits.engineDefaultMaterial || PolyteMaterialVelocityNeeded(traits));
 }
 
 // 머티리얼 velocity의 거르기다(53.5절 FU5·54.6절 TS5a): 메시와 입자 정점 입력만이다(지형은
@@ -661,7 +657,7 @@ bool VelocityMaterialShouldCompile(Span<const uint8> traitsBytes,
                                    shader::VertexInputTypeId vertexInputType, uint32 permutationId,
                                    const shader::ShaderFormatFacts& format) noexcept {
     if (vertexInputType == PolyteVertexInputName.hash &&
-        !PolyteVelocityShouldCompile(traitsBytes, format)) {
+        !PolyteVelocityShouldCompile(traitsBytes)) {
         return false;
     }
 
@@ -3887,7 +3883,7 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
 }
 
 // Polyte는 visibility buffer를 GBuffer로 옮기는 base pass(Docs/Design/Polyte 6.2.3절), 머티리얼
-// velocity(6.1.2절)와 Polyte 전용 pass만 있다.
+// velocity(6.1.2절)와 Polyte 전용 pass만 있다. Polyte는 Deferred view에서만 그린다.
 bool PolyteVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
                                     const shader::ShaderFormatFacts& format) noexcept {
     const bool pass =
@@ -3896,7 +3892,8 @@ bool PolyteVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
         type.nameHash == LayeredGBufferPixelType.hash ||
         type.nameHash == VelocityMaterialVertexType.hash ||
         type.nameHash == VelocityMaterialPixelType.hash || IsPolyteOnlyMaterialType(type);
-    return pass && polyte::FormatHasPolyte(format);
+    return pass && (format.renderPaths & shader::DeferredShaderRenderPaths) != 0 &&
+           polyte::FormatHasPolyte(format);
 }
 
 constexpr shader::ShaderVertexInputType VertexInputs[] = {

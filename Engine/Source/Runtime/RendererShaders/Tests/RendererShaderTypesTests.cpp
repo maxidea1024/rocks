@@ -1034,7 +1034,9 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
     for (const StringView format :
          {StringView("D3D12_SM6"), StringView("D3D11_SM5"), StringView("VULKAN_SM5"),
           StringView("METAL_SM5"), StringView("GLES31_PC")}) {
-        const shader::ShaderFormatFacts facts = FormatFacts(format);
+        shader::ShaderFormatFacts facts = FormatFacts(format);
+        facts.renderPaths = shader::ShaderRenderPathsForFormat(
+            shader::ShaderRenderPathForwardPlus | shader::ShaderRenderPathDeferred, facts.features);
         for (const shader::ShaderTypeDesc* type : render::RendererShaderTypes()) {
             constexpr uint32 Skipped =
                 shader::ShaderTypeDevelopmentOnly | shader::ShaderTypeDomainSpecific;
@@ -1065,22 +1067,24 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
 
     const shader::ShaderTypeDesc* velocity = FindType("VelocityMaterialVertex");
     REQUIRE(velocity != nullptr);
+    shader::ShaderFormatFacts deferred = FormatFacts("D3D12_SM6");
+    deferred.renderPaths = shader::ShaderRenderPathDeferred;
     for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
-        CHECK((input.shouldCompile != nullptr &&
-               !input.shouldCompile(*velocity, 0, FormatFacts("D3D12_SM6"))) ==
+        CHECK((input.shouldCompile != nullptr && !input.shouldCompile(*velocity, 0, deferred)) ==
               (input.name == StringView("Terrain")));
     }
 }
 
 // Polyte 정점 입력은 base pass 넷, 머티리얼 래스터 둘, 머티리얼 velocity 둘, 머티리얼 그림자 둘,
-// custom depth·집기·선택 넷, Radia 카드 둘만, 64 bit 이미지가 있는 형식에서만
+// custom depth·집기·선택 넷, Radia 카드 둘만, 64 bit 이미지가 있는 형식의 Deferred 경로에서만
 // 컴파일한다(Polyte 6.2.3절).
 TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
     const shader::ShaderVertexInputType& polyte = render::RendererVertexInputTypes()[8];
     REQUIRE(polyte.id == render::PolyteVertexInputName.hash && polyte.shouldCompile != nullptr);
     for (const StringView format : {StringView("D3D12_SM6"), StringView("VULKAN_SM5"),
                                     StringView("D3D11_SM5"), StringView("METAL_SM5")}) {
-        const shader::ShaderFormatFacts facts = FormatFacts(format);
+        shader::ShaderFormatFacts facts = FormatFacts(format);
+        facts.renderPaths = shader::ShaderRenderPathDeferred;
         const bool supported =
             format == StringView("D3D12_SM6") || format == StringView("VULKAN_SM5");
         usize compiled = 0;
@@ -1110,6 +1114,8 @@ TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
         }
 
         CHECK(compiled == (supported ? 16u : 0u));
+        facts.renderPaths = shader::ShaderRenderPathForwardPlus;
+        CHECK(!polyte.shouldCompile(*FindType("GBufferPixel"), 0, facts));
     }
 }
 
@@ -2011,7 +2017,9 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
     Array<UniquePtr<Array<shader::ShaderDefine>>> defineLists(allocator);
     for (const UniquePtr<shader::ShaderFormatSnapshot>& snapshot : snapshots) {
         REQUIRE(formatBegins.TryPushBack(jobs.Size()));
-        const shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot->definition);
+        shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot->definition);
+        facts.renderPaths =
+            shader::ShaderRenderPathsForFormat(shader::AllShaderRenderPaths, facts.features);
         for (const shader::ShaderTypeDesc* type : render::RendererShaderTypes()) {
             // 쿠킹과 같이 형식에 없는 기능을 요구하는 타입은 job을 만들지 않는다(typed UAV load —
             // 구름 추적·이종 볼륨 CS는 D3D12만).

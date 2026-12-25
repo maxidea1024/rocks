@@ -69,7 +69,7 @@ Result<GraphTextureView> MakePolyteNoHzb(RenderGraph& graph) noexcept {
     desc.width = 1;
     desc.height = 1;
     desc.format = graphics::PixelFormat::R32Float;
-    desc.usage = graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Sampled;
+    desc.usage = graphics::TextureUsage::RenderTarget;
     auto texture = graph.CreateTexture(desc, "PolyteNoHzb");
     if (!texture) {
         return Out::Failure(texture.Error());

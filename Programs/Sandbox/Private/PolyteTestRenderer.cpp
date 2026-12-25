@@ -127,7 +127,7 @@ Result<render::GraphTextureView> MakePolyteTestHzb(render::RenderGraph& graph,
     desc.height = static_cast<uint32>(camera.hzbSize.y);
     desc.mipLevels = camera.hzbMips;
     desc.format = graphics::PixelFormat::R32Float;
-    desc.usage = graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Sampled;
+    desc.usage = graphics::TextureUsage::RenderTarget;
     auto texture = graph.CreateTexture(desc, "PolyteTestHzb");
     if (!texture) {
         return Out::Failure(texture.Error());

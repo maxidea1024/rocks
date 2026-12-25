@@ -1,5 +1,6 @@
 #include "GlobalDistanceFieldSelfTest.h"
 
+#include "CookedBenchShaders.h"
 #include "DistanceFieldTestMesh.h"
 #include "DistanceFieldTraceProbe.h"
 #include "GlobalDistanceFieldComparer.h"
@@ -60,7 +61,7 @@ double GlobalFieldRandomSigned(uint32& state) noexcept {
 //
 // 사용 예:
 //   GlobalFieldBench bench(device, allocator, set, meshes, "D3D12");
-//   if (bench.Open()) {
+//   if (bench.Open(shaders::Host())) {
 //       bench.changes.adds = adds;
 //       bench.Step("adds", 1);       // 한 프레임을 그리고 견준다
 //   }
@@ -85,11 +86,12 @@ public:
         view.outputSize = view.renderSize;
     }
 
-    bool Open() noexcept {
+    // project가 없으면 base pass가 돌지 않아 장면 색이 없다.
+    bool Open(const render::EngineShaderHost& host, render::ShaderSet* project = nullptr) noexcept {
         Check(material_.ready, "the self-test material is built");
         renderer_.SetMaterialContext(&material_.context);
-        Check(gpu_.Open(set_, nullptr, shaders::Host().SharedConstantSlots()).IsOk(),
-              "the renderer opens with the engine shader set");
+        Check(gpu_.Open(set_, project, host.SharedConstantSlots()).IsOk(),
+              "the renderer opens with its shader sets");
         renderer_.SetDistanceFieldCaps(gpu_.DistanceFieldCapsFor(device_));
         return ok_;
     }
@@ -477,6 +479,13 @@ render::RenderInstanceTransform MoveInstance(uint32 index, const Mat4d& localToW
     return transform;
 }
 
+void SetFieldLayout(render::GlobalDistanceFieldSettings& global) noexcept {
+    global.resolution = 84;
+    global.clipmapExtent = 300.0f;
+    global.clipmaps = 3;
+    global.staggeredUpdates = false;
+}
+
 // 시각화한 구의 윤곽을 해석한 원과 견준다. 경계의 둘레는 넓힌 표면과 확대 필터가 번지므로 세지
 // 않는다.
 void CheckVisualizedSphere(GlobalFieldBench& bench, Span<const uint8> image, int32 side,
@@ -515,8 +524,9 @@ void CheckVisualizedSphere(GlobalFieldBench& bench, Span<const uint8> image, int
                 "the visualization draws the outline of the sphere");
 }
 
-// 구 하나를 두 시각화로 그린다. 다른 객체는 어느 clipmap에도 없다.
-void RunVisualization(GlobalFieldBench& bench, Allocator& allocator) noexcept {
+// 구 하나만 있는 장면을 두 시각화로 그린다.
+void RunVisualization(GlobalFieldBench& bench, Span<const UniquePtr<FieldMesh>> meshes,
+                      Allocator& allocator) noexcept {
     constexpr int32 Side = 256;
     constexpr double CameraDistance = 200.0;
     constexpr uint32 Visualized = 9;
@@ -524,8 +534,15 @@ void RunVisualization(GlobalFieldBench& bench, Allocator& allocator) noexcept {
     // 메시에는 정점 버퍼가 없으므로 그리지 않는 거리에 둔다. 거리장은 그리는 거리와 상관없다.
     render::RenderInstanceAdd add = FieldInstance(Visualized, 0, Mat4d::Translation(center));
     add.desc.minDrawDistance = 100000.0;
+    render::RenderMeshAdd meshAdd;
+    meshAdd.id = FieldMeshId(0);
+    meshAdd.desc = meshes[0]->desc;
+    const render::RenderMaterialAdd materialAdd = bench.MaterialAdd();
+    bench.changes.materialAdds = Span<const render::RenderMaterialAdd>(&materialAdd, 1);
+    bench.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
     bench.changes.adds = Span<const render::RenderInstanceAdd>(&add, 1);
-    bench.settings.distanceFields.global.keep = false;
+    SetFieldLayout(bench.settings.distanceFields.global);
+    bench.settings.distanceFields.keepScene = true;
     bench.settings.distanceFields.visualizeMonochrome = true;
     bench.SetViewSize(Side);
     // 광원이 없는 장면의 조명 방향에서 구를 본다.
@@ -535,7 +552,9 @@ void RunVisualization(GlobalFieldBench& bench, Allocator& allocator) noexcept {
 
     Array<uint8> plain(allocator);
     Array<uint8> image(allocator);
-    if (!bench.DrawImage("no visualization", plain)) {
+    // mip이 모두 올라올 때까지 그린다.
+    if (!bench.Render(render::RenderMeshDistanceFieldMips + 1) ||
+        !bench.DrawImage("no visualization", plain)) {
         return;
     }
 
@@ -559,15 +578,10 @@ void RunVisualization(GlobalFieldBench& bench, Allocator& allocator) noexcept {
                         platform::MemoryEquals(image.Data(), plain.Data(), plain.Size()),
                     "the scene color is untouched without the visualization");
     }
-
-    const render::RenderInstanceId removed = FieldInstanceId(Visualized);
-    bench.changes.removes = Span<const render::RenderInstanceId>(&removed, 1);
-    (void)bench.Render(1);
 }
 
 // 카메라는 +X를 보고 객체는 모두 그 뒤에 있다(그리지 않는 메시다).
-void RunSteps(GlobalFieldBench& bench, Span<const UniquePtr<FieldMesh>> meshes,
-              Allocator& allocator) noexcept {
+void RunSteps(GlobalFieldBench& bench, Span<const UniquePtr<FieldMesh>> meshes) noexcept {
     constexpr uint32 MovingSphere = 3;
     constexpr uint32 MovingTwoSided = 7;
     const Quatd turn = Quatd::FromUnitAxisAngle(Vec3d(0.6, 0.0, 0.8), 0.7);
@@ -594,10 +608,7 @@ void RunSteps(GlobalFieldBench& bench, Span<const UniquePtr<FieldMesh>> meshes,
     // mip이 모두 올라올 때까지 전역 거리장 없이 그린다.
     render::GlobalDistanceFieldSettings& global = bench.settings.distanceFields.global;
     bench.settings.distanceFields.keepScene = true;
-    global.resolution = 84;
-    global.clipmapExtent = 300.0f;
-    global.clipmaps = 3;
-    global.staggeredUpdates = false;
+    SetFieldLayout(global);
     const render::RenderMaterialAdd materialAdd = bench.MaterialAdd();
     bench.changes.materialAdds = Span<const render::RenderMaterialAdd>(&materialAdd, 1);
     bench.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, GlobalFieldFirstMeshes);
@@ -685,7 +696,6 @@ void RunSteps(GlobalFieldBench& bench, Span<const UniquePtr<FieldMesh>> meshes,
     bench.Step("no object grid", 1);
     bench.Check(bench.Handles().pageObjects.IsNull(), "the object grid is released");
 
-    RunVisualization(bench, allocator);
     bench.settings.distanceFields.enabled = false;
     if (bench.Render(1)) {
         const render::GlobalDistanceFieldHandles handles = bench.Handles();
@@ -693,6 +703,30 @@ void RunSteps(GlobalFieldBench& bench, Span<const UniquePtr<FieldMesh>> meshes,
                         handles.pageTable.IsNull(),
                     "disabled distance fields keep no global distance field");
     }
+}
+
+uint32 RunVisualizationChecks(const char* name, graphics::Device& device, Allocator& allocator,
+                              Span<const UniquePtr<FieldMesh>> meshes) noexcept {
+    CookedBenchShaders cooked(allocator, device);
+    char label[64];
+    snprintf(label, sizeof(label), "%s global distance field", name);
+    const CookedBenchShaders::State state = cooked.Open(label);
+    if (state != CookedBenchShaders::State::Ready) {
+        return state == CookedBenchShaders::State::Failed ? 1u : 0u;
+    }
+
+    auto bench = UniquePtr<GlobalFieldBench>::TryMake(allocator, device, allocator, cooked.Engine(),
+                                                      meshes, name);
+    if (!bench) {
+        printf("  [FAIL] %s: out of memory\n", label);
+        return 1;
+    }
+
+    if (bench.Value()->Open(cooked.Host(), cooked.Project())) {
+        RunVisualization(*bench.Value(), meshes, allocator);
+    }
+
+    return bench.Value()->Close();
 }
 
 } // namespace
@@ -742,12 +776,13 @@ uint32 RunGlobalDistanceFieldChecks(const char* name, graphics::Device& device,
         return 1;
     }
 
-    if (bench.Value()->Open()) {
-        RunSteps(*bench.Value(), meshSpan, allocator);
+    if (bench.Value()->Open(shaders::Host())) {
+        RunSteps(*bench.Value(), meshSpan);
     }
 
     uint32 failures = bench.Value()->Close();
     bench.Value().Reset();
+    failures += RunVisualizationChecks(name, device, allocator, meshSpan);
     if (device.ValidationErrorCount() != validationBefore) {
         ++failures;
         printf("  [FAIL] %s global distance field: validation errors were reported\n", name);

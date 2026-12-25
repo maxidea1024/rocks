@@ -154,7 +154,7 @@ struct alignas(16) PolyteExportParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
     // 현재와 이전의 카메라다(PolyteExportCameraFloat4Count행).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteExportCamera;
-    GraphTextureSrvParameter<shader::ShaderTexture2D<uint64>> polyteVisibilityRead;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint2>> polyteVisibilityRead;
 };
 
 // 그 상수다(16 byte — 뜻은 Polyte/PolyteExport.rsf).
@@ -172,7 +172,7 @@ struct alignas(16) PolyteShadingParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
     // bin마다의 플래그다(PolyteBinReceivesDecals).
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinFlags;
-    GraphTextureSrvParameter<shader::ShaderTexture2D<uint64>> polyteVisibilityRead;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint2>> polyteVisibilityRead;
     GraphTextureParameter<shader::ShaderTexture2D<float>> polyteSceneDepth;
     // 픽셀의 bin을 담은 깊이다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> polyteMaterialDepth;
@@ -190,7 +190,7 @@ struct alignas(16) PolyteShadingConstants {
 };
 
 // 머티리얼 셰이더가 표면을 되찾아 셰이딩하는 자원이다(정점 입력 Polyte — 6.2.3절). 메시 pass의
-// 파라미터와 따로 묶는다. 64 bit 텍스처를 선언할 수 없는 형식의 메시 pass에 끼지 않게 한다.
+// 파라미터와 따로 묶는다. visibility buffer가 없는 형식의 메시 pass에 끼지 않게 한다.
 ROCKS_SHADER_PARAMETERS(Name = "PolyteSurfaceResources")
 struct alignas(16) PolyteSurfaceParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
@@ -198,7 +198,7 @@ struct alignas(16) PolyteSurfaceParameters {
     // bin마다의 상태와 타일 목록이다(VS가 읽는다).
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteTileListRead;
-    GraphTextureSrvParameter<shader::ShaderTexture2D<uint64>> polyteVisibilityRead;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint2>> polyteVisibilityRead;
 };
 
 // visibility buffer를 색으로 보이는 PS의 자원이다(6.5절).
@@ -208,7 +208,7 @@ struct alignas(16) PolyteVisualizeParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
-    GraphTextureSrvParameter<shader::ShaderTexture2D<uint64>> polyteVisibilityRead;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint2>> polyteVisibilityRead;
     // 칠하기 전의 화면과 장면 깊이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> polyteSceneColor;
     GraphTextureParameter<shader::ShaderTexture2D<float>> polyteSceneDepth;
@@ -223,7 +223,7 @@ struct alignas(16) PolyteFallbackParameters {
     // 상자의 행과 색, 카메라의 행이다(Shared/PolyteVisibilityLayout.h PolyteFallback…).
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteFallbackBoxes;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteFallbackCamera;
-    GraphTextureSrvParameter<shader::ShaderTexture2D<uint64>> polyteVisibilityRead;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint2>> polyteVisibilityRead;
     GraphTextureParameter<shader::ShaderTexture2D<>> polyteSceneColor;
     GraphTextureParameter<shader::ShaderTexture2D<float>> polyteSceneDepth;
 };

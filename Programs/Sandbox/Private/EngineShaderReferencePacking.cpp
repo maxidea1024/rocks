@@ -777,10 +777,11 @@ void RunEncodingProbes(ProbeContext& context) noexcept {
                     result = n;
                 } else if (selector == 6) {
                     result = n;
-                    // 극 근처에서는 1 − |z|의 반올림이 √로 커진다.
+                    // 극 근처에서는 1 − |z|의 반올림이 √로 커진다. 방위각은 atan2를 지나므로 그
+                    // 근사(FXC와 WARP는 1e-5 라디안까지)도 더한다.
                     const double radius = sqrt(fmax(1.0 - fabs(n.z), 0.0));
                     e.absolute[0] = e.absolute[1] =
-                        fmin(sqrt(8.0 * FloatUlp), 8.0 * FloatUlp / fmax(radius, 1.0e-12) + 4.0e-6);
+                        fmin(sqrt(8.0 * FloatUlp), 8.0 * FloatUlp / fmax(radius, 1.0e-12) + 1.2e-5);
                 } else if (selector == 5) {
                     // 넓이를 지키는 사상의 반지름은 극 근처에서도 매끄럽다.
                     result = DecodeEqualAreaReference(ProbeUnit(c, 4, seed), ProbeUnit(c, 5, seed));

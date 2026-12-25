@@ -57,10 +57,11 @@ uint3 UnpackGlobalFieldCoord(uint packed) {
     return uint3(packed & 0xFFu, (packed >> 8u) & 0xFFu, (packed >> 16u) & 0xFFu);
 }
 
-// 두 float로 나눈 world 위치의 상대 위치다.
+// 두 float로 나눈 world 위치의 상대 위치다. 상위끼리 먼저 빼는 순서를 precise로 지킨다.
 float3 GlobalFieldRelativePosition(float3 worldHigh, float3 worldLow) {
-    return (worldHigh - GlobalDistanceFieldUpdateRoot.clipmapCenterHigh.xyz) +
-           (worldLow - GlobalDistanceFieldUpdateRoot.clipmapCenterLow.xyz);
+    precise const float3 relative = (worldHigh - GlobalDistanceFieldUpdateRoot.clipmapCenterHigh.xyz) +
+                                    (worldLow - GlobalDistanceFieldUpdateRoot.clipmapCenterLow.xyz);
+    return relative;
 }
 
 // 두 상자 사이 거리의 제곱이다(겹치면 0).

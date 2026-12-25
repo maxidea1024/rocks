@@ -165,8 +165,9 @@ ParticleRibbonFrame LoadPreviousParticleRibbonFrame(ParticleRibbonRecord record,
         ParticleRibbonCenterOf(record, ribbonPoint, ParticleRibbonAttributePreviousPosition);
     ParticleRibbonFrame frame;
     frame.translatedPosition = ParticlePreviousTranslatedWorldPosition(record.space, instance, center.position);
-    const float3 fromCurrentCamera = (prevCameraPositionHigh - cameraPositionHigh) +
-                                     ((prevCameraPositionLow - cameraPositionLow) + frame.translatedPosition);
+    precise const float3 fromCurrentCamera =
+        (prevCameraPositionHigh - cameraPositionHigh) +
+        ((prevCameraPositionLow - cameraPositionLow) + frame.translatedPosition);
     frame.toCamera = ParticleSafeNormalizeOr(-fromCurrentCamera, float3(0.0, 0.0, 0.0));
     frame.basis = ParticleRibbonBasisOf(
         record, GpuScenePreviousLocalToWorldLinear(instance), frame.toCamera, center.tangent,
