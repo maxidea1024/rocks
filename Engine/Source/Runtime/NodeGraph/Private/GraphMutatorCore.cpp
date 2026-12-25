@@ -187,8 +187,8 @@ GraphMutatorCore::GraphMutatorCore(GraphDocument& document, GraphDocumentLayout&
                                    const NodeTypeRegistry& registry, GraphIdSource& ids,
                                    Allocator& allocator) noexcept
     : document_(document), layout_(layout), registry_(registry), ids_(ids), allocator_(allocator),
-      pendingRefresh_(allocator), idIndex_(allocator), outgoing_(allocator), listeners_(allocator),
-      pending_(allocator), work_(allocator), interactionPatch_(allocator),
+      placed_(allocator), pendingRefresh_(allocator), idIndex_(allocator), outgoing_(allocator),
+      listeners_(allocator), pending_(allocator), work_(allocator), interactionPatch_(allocator),
       interactionKeys_(allocator), pinsA_(allocator), pinsB_(allocator), edgesA_(allocator),
       edgesB_(allocator) {
 }
@@ -1134,6 +1134,7 @@ Result<GraphPatch> GraphMutatorCore::Execute(uint64 source, uint64 expectedRevis
     pending_.changes.Clear();
     pending_.semanticTouched = false;
     boundaryTouched_ = false;
+    placed_.Clear();
     const Span<const GraphCommand> list = commands.View();
     for (usize index = 0; index < list.Size(); ++index) {
         commandIndex_ = static_cast<uint32>(index);
@@ -1162,6 +1163,13 @@ Result<GraphPatch> GraphMutatorCore::Execute(uint64 source, uint64 expectedRevis
         work_.Clear();
         pending_.changes.Clear();
         return Result<GraphPatch>::Failure(subgraphs.Error());
+    }
+
+    if (auto placed = CheckPlacedNodes(); !placed) {
+        Revert(work_, work_.Size());
+        work_.Clear();
+        pending_.changes.Clear();
+        return Result<GraphPatch>::Failure(placed.Error());
     }
 
     if (auto checked = CheckFullValidation(); !checked) {

@@ -1,5 +1,6 @@
 #include "SoundGraphMemberTestScene.h"
 
+#include <Base/InitializerList.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraphTools/GraphText.h>
 #include <SoundGraphTools/SoundGraphMemberEdits.h>
@@ -599,6 +600,89 @@ TEST(SoundGraphMembers_PastedSettersStayUnique) {
     REQUIRE(scene.Prepare(Span<const nodegraph::GraphNode>(setter, 1), only));
     CHECK(scene.removedSetters == 1);
     CHECK(only.nodes.IsEmpty() && only.externalEdges.IsEmpty());
+}
+
+// 접힌 노드를 복제하면 그 그래프 안의 멤버도 같은 규칙을 따른다(NodeGraph 10.2절): 고른 노드와 안쪽
+// 노드가 한 이름 공간이고, 남는 Set은 안쪽 간선과 함께 빠진다.
+TEST(SoundGraphMembers_PastedSubgraphMembers) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundDocument document(env);
+    (void)document.AddInput("Sound.Input.Float", "Level", MemberLevel);
+    (void)document.Add("Sound.ValueOutput.Float", NamedOutput(env, "Result"));
+    (void)document.Add("Sound.VariableSet.Float", NamedVariable(env, "Speed", 1.0f));
+    MemberScene scene(document);
+    REQUIRE(scene.ready);
+
+    SoundDocument source(env);
+    const Guid outerInput = source.AddInput("Sound.Input.Float", "Level", MemberLevel + 1.0f);
+    const Guid outerOutput = source.Add("Sound.ValueOutput.Float", NamedOutput(env, "Result"));
+    const Guid innerInput = source.AddInput("Sound.Input.Float", "Level", MemberLevel + 1.0f);
+    const Guid innerOutput = source.Add("Sound.ValueOutput.Float", NamedOutput(env, "Result"));
+    const Guid innerGet = source.Add("Sound.VariableGet.Float", NamedVariable(env, "Speed", 1.0f));
+    const Guid innerSet = source.Add("Sound.VariableSet.Float", NamedVariable(env, "Speed", 1.0f));
+    // 처음 값이 달라 새 이름을 받는 변수다. 그 Set은 남는다.
+    const Guid otherGet = source.Add("Sound.VariableGet.Float", NamedVariable(env, "Speed", 2.0f));
+    const Guid otherSet = source.Add("Sound.VariableSet.Float", NamedVariable(env, "Speed", 2.0f));
+    source.Connect(innerGet, "Value", innerSet, "Value");
+    REQUIRE(source.ready);
+
+    nodegraph::GraphFragment fragment(env.allocator);
+    auto graph = fragment.graphs.TryEmplaceBack(env.allocator);
+    REQUIRE(graph);
+    REQUIRE(graph.Value()->edges.TryAppend(source.Graph(SoundMainGraphId).edges.View()));
+    const auto copy = [&](Guid id, Array<nodegraph::GraphFragmentNode>& out) noexcept {
+        const nodegraph::GraphNode* node = source.Find(id);
+        auto added = out.TryEmplaceBack(env.allocator);
+        if (node == nullptr || !added) {
+            return false;
+        }
+
+        nodegraph::GraphNode& to = added.Value()->node;
+        to.id = node->id;
+        to.type = node->type;
+        to.typeSchemaVersion = node->typeSchemaVersion;
+        return to.properties.bytes.TryAppend(node->properties.bytes.View()).IsOk();
+    };
+
+    for (const Guid id : {outerInput, outerOutput}) {
+        REQUIRE(copy(id, fragment.nodes));
+    }
+
+    for (const Guid id : {innerInput, innerOutput, innerGet, innerSet, otherGet, otherSet}) {
+        REQUIRE(copy(id, graph.Value()->nodes));
+    }
+
+    REQUIRE(scene.Prepare(Span<const nodegraph::GraphNode>(), fragment));
+    CHECK(scene.removedSetters == 1);
+    const nodegraph::GraphFragmentGraph& inner = fragment.graphs[0];
+    REQUIRE(fragment.nodes.Size() == 2 && inner.nodes.Size() == 5);
+    CHECK(inner.nodes[2].node.id == innerGet);
+    CHECK(inner.edges.IsEmpty());
+    const auto nameOf = [&](const nodegraph::GraphFragmentNode& entry,
+                            const TypeSchema& schema) noexcept {
+        String name(env.allocator);
+        auto reader = nodegraph::NodePropertyReader::Open(
+            env.allocator, entry.node.properties.bytes.View(), schema);
+        if (reader) {
+            auto text = reader.Value().ReadText("name");
+            CHECK(text && name.TryAssign(text.Value()));
+        }
+
+        return name;
+    };
+
+    // 바깥과 안쪽의 같은 입력은 한 멤버로 남고, 값 출력은 서로도 겹치지 않는다.
+    const TypeSchema& input = GeneratedType<SoundGraphInputProperties>::Schema();
+    const TypeSchema& output = GeneratedType<SoundGraphOutputProperties>::Schema();
+    CHECK(nameOf(fragment.nodes[0], input).View() == StringView("Level_1"));
+    CHECK(nameOf(inner.nodes[0], input).View() == StringView("Level_1"));
+    CHECK(nameOf(fragment.nodes[1], output).View() == StringView("Result_1"));
+    CHECK(nameOf(inner.nodes[1], output).View() == StringView("Result_2"));
+    const TypeSchema& variable = GeneratedType<SoundVariableProperties>::Schema();
+    CHECK(nameOf(inner.nodes[2], variable).View() == StringView("Speed"));
+    CHECK(nameOf(inner.nodes[3], variable).View() == StringView("Speed_1"));
+    CHECK(nameOf(inner.nodes[4], variable).View() == StringView("Speed_1"));
 }
 
 } // namespace sound_graph_member_tests_file

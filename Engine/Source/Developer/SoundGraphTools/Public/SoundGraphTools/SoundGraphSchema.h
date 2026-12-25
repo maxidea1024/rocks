@@ -34,7 +34,7 @@ public:
     nodegraph::ConnectVerdict
     CanConnect(const nodegraph::GraphReadView& view,
                const nodegraph::ConnectQuery& query) const noexcept override;
-    Result<void> CreateDefaultNodes(nodegraph::GraphRole role, Guid graph,
+    Result<void> CreateDefaultNodes(nodegraph::GraphRole role, uint32 domainRole, Guid graph,
                                     nodegraph::GraphIdSource& ids,
                                     nodegraph::GraphCommandList& out) const noexcept override;
     Result<void> WriteNewNodeProperties(const nodegraph::GraphReadView& view,

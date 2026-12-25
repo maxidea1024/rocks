@@ -104,11 +104,14 @@ enum class NodeCapabilities : uint32 {
     // 문서에 하나만 둘 수 있다(예: 머티리얼 출력 노드).
     SinglePerDocument = 1u << 2,
     // NodeEnableState::Disabled를 쓸 수 있다(GI13).
-    AllowDisable = 1u << 3
+    AllowDisable = 1u << 3,
+    // 입력과 출력에 간선이 하나씩은 있어야 한다(예: 상태 기계의 전이 — 10.2절). 이어진 노드를 지워
+    // 한쪽 간선이 모두 없어지면 이 노드도 함께 지운다.
+    RequiresBothEnds = 1u << 4
 };
 
 // 정의된 capability 비트 전체다(등록 검사가 그 밖의 비트를 거부한다).
-inline constexpr uint32 NodeCapabilityMask = (1u << 4) - 1;
+inline constexpr uint32 NodeCapabilityMask = (1u << 5) - 1;
 
 constexpr NodeCapabilities operator|(NodeCapabilities left, NodeCapabilities right) noexcept {
     return static_cast<NodeCapabilities>(static_cast<uint32>(left) | static_cast<uint32>(right));
@@ -121,6 +124,18 @@ constexpr bool HasCapability(NodeCapabilities set, NodeCapabilities flag) noexce
 // 노드 종류의 기본 capability다.
 inline constexpr NodeCapabilities DefaultNodeCapabilities =
     NodeCapabilities::CanDuplicate | NodeCapabilities::CanDelete;
+
+// 노드 종류가 가질 수 있는 하위 그래프의 역할 하나다(10.2절). 그래프의 Graph::ownerNode가 그 노드를
+// 가리킨다. 한 노드가 같은 역할의 그래프를 둘 가질 수 없다.
+struct OwnedGraphRole {
+    // 도메인이 정한 역할 번호다(Graph::domainRole).
+    uint32 domainRole = 0;
+    // 새 그래프의 제목이다(영어, 서술 모듈 data).
+    StringView title;
+    // 노드를 새로 만들 때 그래프도 함께 만든다(AppendOwnedGraphs). 거짓이면 도메인 명령이 필요할 때
+    // 만든다.
+    bool createWithNode = true;
+};
 
 // 메뉴·palette 정보다(영어). 검사 한도는 화면 단계(NG5)에서 UiToolkit UD14·UD16 상수로 정한다.
 struct NodeMenuInfo {
@@ -244,6 +259,8 @@ struct NodeTypeDescriptor {
     Span<const PassThroughPair> passThrough;
     NodeMenuInfo menu;
     NodeCapabilities capabilities = DefaultNodeCapabilities;
+    // 이 종류의 노드가 가질 수 있는 하위 그래프다(10.2절). 역할이 겹치지 않는다.
+    Span<const OwnedGraphRole> ownedGraphs;
     // 옛 버전 노드를 옮기는 함수다(GD13). schemaVersion이 1이면 선택이다.
     MigrateFn migrate = nullptr;
 };

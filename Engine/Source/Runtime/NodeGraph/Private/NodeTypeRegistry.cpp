@@ -47,9 +47,11 @@ ConnectVerdict GraphSchema::CanConnect(const GraphReadView& view,
     return detail::DefaultConnectVerdict(query);
 }
 
-Result<void> GraphSchema::CreateDefaultNodes(GraphRole role, Guid graph, GraphIdSource& ids,
+Result<void> GraphSchema::CreateDefaultNodes(GraphRole role, uint32 domainRole, Guid graph,
+                                             GraphIdSource& ids,
                                              GraphCommandList& out) const noexcept {
     static_cast<void>(role);
+    static_cast<void>(domainRole);
     static_cast<void>(graph);
     static_cast<void>(ids);
     static_cast<void>(out);
@@ -68,6 +70,23 @@ PasteDecision GraphSchema::CanPasteNode(const GraphReadView& view,
     static_cast<void>(view);
     static_cast<void>(node);
     return PasteDecision::Allow;
+}
+
+bool GraphSchema::CanPlaceNode(const Graph& context,
+                               const NodeTypeDescriptor& type) const noexcept {
+    static_cast<void>(context);
+    static_cast<void>(type);
+    return true;
+}
+
+Result<void> GraphSchema::RemapNodeReferences(const GraphReadView& view, const GraphNode& node,
+                                              Span<const GraphIdMapping> ids,
+                                              PropertyRecord& properties) const noexcept {
+    static_cast<void>(view);
+    static_cast<void>(node);
+    static_cast<void>(ids);
+    static_cast<void>(properties);
+    return Result<void>::Success();
 }
 
 bool GraphSchema::AllowExternalEdgeReconnect() const noexcept {
@@ -259,9 +278,9 @@ Result<void> NodeTypeRegistry::RegisterBoundaryTypes() noexcept {
         NodeTypeDescriptor descriptor;
         descriptor.type = name.Value();
         descriptor.schemaVersion = BoundarySchemaVersion;
-        // 경계 노드는 지우기·복제·비활성이 안 되고, Collapsed는 지울 수만 있다(10.1절).
-        descriptor.capabilities = targets[index] == &collapsedType_ ? NodeCapabilities::CanDelete
-                                                                    : NodeCapabilities::None;
+        // 경계 노드는 지우기·복제·비활성이 안 되고, Collapsed는 비활성만 안 된다(10.1·10.2절).
+        descriptor.capabilities =
+            targets[index] == &collapsedType_ ? DefaultNodeCapabilities : NodeCapabilities::None;
         descriptor.menu.displayName = names[index];
         descriptor.menu.category = "Organization";
         if (auto added = AddNodeType(Name(), descriptor, ModuleLease()); !added) {
@@ -456,6 +475,15 @@ NodeTypeRegistry::ValidateDescriptor(const GraphSchema* schema,
         }
     }
 
+    for (usize index = 0; index < descriptor.ownedGraphs.Size(); ++index) {
+        for (usize other = 0; other < index; ++other) {
+            if (descriptor.ownedGraphs[other].domainRole ==
+                descriptor.ownedGraphs[index].domainRole) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -471,6 +499,10 @@ Result<NodeTypeRegistrationId> NodeTypeRegistry::AddNodeType(Name domain,
         return Result<NodeTypeRegistrationId>::Failure(copied.Error());
     }
 
+    if (auto copied = entry.ownedGraphs.TryAppend(descriptor.ownedGraphs); !copied) {
+        return Result<NodeTypeRegistrationId>::Failure(copied.Error());
+    }
+
     if (auto reserved = nodeTypes_.TryEnsureCapacity(nodeTypes_.Size() + 1); !reserved) {
         return Result<NodeTypeRegistrationId>::Failure(reserved.Error());
     }
@@ -480,6 +512,7 @@ Result<NodeTypeRegistrationId> NodeTypeRegistry::AddNodeType(Name domain,
     entry.registered.descriptor = descriptor;
     entry.registered.descriptor.staticPins = entry.pins.View();
     entry.registered.descriptor.passThrough = entry.passThrough.View();
+    entry.registered.descriptor.ownedGraphs = entry.ownedGraphs.View();
     entry.lease = Move(lease);
     if (auto pushed = nodeTypes_.TryPushBack(Move(entry)); !pushed) {
         return Result<NodeTypeRegistrationId>::Failure(pushed.Error());

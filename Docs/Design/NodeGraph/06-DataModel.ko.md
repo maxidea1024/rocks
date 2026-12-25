@@ -27,7 +27,7 @@ struct Graph {
     GraphId id;
     GraphRole role;                     // Main, Collapsed, DomainDefined
     uint32 domainRole;                  // DomainDefined일 때 도메인 정의 역할 번호, 그 밖에는 0
-    Guid ownerNode;                     // Collapsed: 이 그래프를 가리키는 부모의 Graph.Collapsed 노드(10.1절), 그 밖 0
+    Guid ownerNode;                     // 이 그래프를 가진 노드. Collapsed는 부모의 Graph.Collapsed(10.1절), DomainDefined는 도메인 노드나 0(10.2절), Main은 0
     Array<GraphBoundaryPin> inputs;     // Collapsed: 경계 입력, 그 밖 빈 목록
     Array<GraphBoundaryPin> outputs;    // Collapsed: 경계 출력, 그 밖 빈 목록
     Array<GraphNode> nodes;             // NodeId 순 정렬

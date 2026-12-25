@@ -1060,6 +1060,12 @@ private:
                                      Array<GraphPinRef>& out) noexcept;
     // 지금 그래프에서 pin에 닿은 간선을 out에 모은다(그래프 간선 순서).
     Result<void> CollectPinEdges(const GraphPinRef& pin, Array<nodegraph::GraphEdge>& out) noexcept;
+    // edges를 끊고 그래서 한쪽 끝을 잃는 노드를 지우는 명령을 list에 더한다(NodeGraph 10.2절).
+    // 실패하면 Warning을 남기고 거짓이다.
+    bool BuildLinkBreaks(Span<const nodegraph::GraphEdge> edges,
+                         nodegraph::GraphCommandList& list) noexcept;
+    // 옮기기가 끊은 nodes가 다시 양 끝의 간선을 가졌는지다.
+    bool MoveKeepsLinkEnds(const SharedPtr<GraphViewModel>& model, Span<const Guid> nodes) noexcept;
     // edges를 Execute 하나로 끊는다(실패는 Warning).
     void BreakEdges(Span<const nodegraph::GraphEdge> edges, const Text& title) noexcept;
     // bracket을 열어 edges를 끊고 pins에서 연결 drag를 시작한다(실패면 bracket을 되돌린다).
@@ -1658,6 +1664,8 @@ private:
     // 핀 흐림 판정의 번호와 흐림을 정한 노드다(11.4.16절 GD-V140 — 화면에 들어온 노드만 정한다).
     uint32 connectDimEpoch_ = 0;
     Array<Guid> connectDimmed_;
+    // 옮기기가 끊어 한쪽 끝을 잃은 노드다. 놓을 때 끝이 채워지지 않으면 되돌린다(NodeGraph 10.2절).
+    Array<Guid> connectMoveNodes_;
     // 이 drag에서 판정·모델 읽기 실패 Warning을 이미 남겼다.
     bool connectCheckWarned_ = false;
     // 이 drag에서 피드백 상자 만들기 실패 Warning을 이미 남겼다.
