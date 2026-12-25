@@ -4,8 +4,10 @@
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Inspector/FieldHandle.h>
+#include <ToolElements/PropertyGrid/PropertyGridValueWidth.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Platform.h>
 
@@ -66,6 +68,16 @@ struct InspectorValueCell {
 using InspectorValueFactory =
     Result<InspectorValueCell> (*)(const InspectorValueArgs& args) noexcept;
 
+// struct 공장으로 만든 값 칸의 행 모양이다(InspectorValueEditors::RegisterStruct).
+struct InspectorStructCellOptions {
+    // 거짓이면 멤버 행을 보이지 않는다. 값 칸 하나가 struct 전체를 대신할 때 쓴다(UE
+    // CustomizeChildren을 비워 두는 것). 멤버 행은 그대로 있어서 FieldHandle::Child·SetMembers는
+    // 된다.
+    bool showMembers = true;
+    // 값 칸의 폭이다(비면 struct 행의 기본 폭).
+    Optional<ui::PropertyGridValueWidth> valueWidth{};
+};
+
 // 플랫폼 이름 목록 함수다(29장 ST6d8 — 플랫폼별 값의 더하기 메뉴). out(빈 배열로 온다)에
 // TargetProfile id를 둔다 — 순서는 상관없다(메뉴가 이름 순서로 놓는다). 메뉴를 펼칠 때마다, 그리고
 // 행을 다시 지을 때마다 편집기 스레드에서 불린다. 실패는 그 오류다.
@@ -98,10 +110,14 @@ public:
     Result<void> RegisterKind(ValueKind kind, StringView owner,
                               InspectorValueFactory factory) noexcept;
 
-    // struct 사용자 정의 공장을 등록한다. 오류: type이 0이거나 owner가 비었거나 factory가 null
-    // InvalidArgument, 나머지는 RegisterKind와 같다.
-    Result<void> RegisterStruct(TypeId type, StringView owner,
-                                InspectorValueFactory factory) noexcept;
+    // struct 사용자 정의 공장을 등록한다. options는 그 행의 모양이다. 오류: type이 0이거나 owner가
+    // 비었거나 factory가 null InvalidArgument, 나머지는 RegisterKind와 같다.
+    //
+    // 사용 예(값 칸 하나가 struct를 대신함):
+    //   (void)editors.RegisterStruct(TypeIdOf<MaterialAssetReference>(), "EditorMaterial",
+    //                                &MakeReferenceCell, {.showMembers = false});
+    Result<void> RegisterStruct(TypeId type, StringView owner, InspectorValueFactory factory,
+                                const InspectorStructCellOptions& options = {}) noexcept;
 
     // 필드 공장을 등록한다. field는 필드의 안정 ID(FieldSchema::id — 상속 필드도 같은 ID라 파생
     // 타입의 행에도 쓴다)다. 공장은 그 필드 자신의 행(값·struct·Optional의 안쪽 칸)을 만들고 후보
@@ -133,6 +149,9 @@ public:
     // 없으면 null). 필드 공장은 돌려주지 않는다(FindField).
     InspectorValueFactory Find(ValueType type) const noexcept;
 
+    // struct type의 공장과 함께 등록한 행 모양이다(등록이 없으면 기본 모양).
+    InspectorStructCellOptions StructOptions(TypeId type) const noexcept;
+
     // 필드 field의 필드 공장이다(없거나 빈 ID면 null).
     InspectorValueFactory FindField(const Guid& field) const noexcept;
 
@@ -148,10 +167,13 @@ private:
         Guid field{};
         String owner;
         InspectorValueFactory factory = nullptr;
+        // struct 공장의 행 모양이다.
+        InspectorStructCellOptions structOptions{};
     };
 
     Result<void> Add(ValueKind kind, TypeId type, const Guid& field, StringView owner,
-                     InspectorValueFactory factory) noexcept;
+                     InspectorValueFactory factory,
+                     const InspectorStructCellOptions& structOptions = {}) noexcept;
 
     Allocator& allocator_;
     Array<Entry> entries_;
@@ -172,7 +194,8 @@ using InspectorOptionLabeler = Delegate<Result<void>(StringView value, String& o
 // 글자 붙은 후보 콤보에 빈 값 항목을 둘지다(Docs/Design/Localization 8.4절 "LZ5e5c 구현 규칙" —
 // UE SCulturePicker CanSelectNone).
 enum class InspectorEmptyOption : uint8 {
-    // 빈 값 항목이 없다. 지금 값이 비면 고름 없음이다.
+    // 빈 값 항목이 없다. 지금 값이 비면 고름 없음이고 콤보 머리에는 labeler가 빈 값("")에 준
+    // 글자를 보인다(빈 값이 실제로 뜻하는 것 — 빈 글자를 주면 빈칸).
     Hidden,
     // 맨 앞에 빈 값 항목(글자 "None" — Inspector.Combo.None을 지금 UI 언어로 푼 것)을 둔다.
     // 지금 값이 비면 그 항목을 고르고, 그 항목을 고르면 빈 값(String 행은 빈 문자열, Name 행은

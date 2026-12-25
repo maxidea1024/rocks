@@ -48,6 +48,12 @@ bool LoweringIsFinite(double value) noexcept {
     return value == value && value - value == 0.0;
 }
 
+// 잇지 않은 필수 입력의 글이다. 이름 없는 핀이면 이름을 뺀다.
+Result<void> WriteMissingInput(StringView displayName, StringBuilderBase& out) noexcept {
+    return displayName.IsEmpty() ? out.TryAppend("Missing input")
+                                 : out.TryAppendFormat("Missing input {}", displayName);
+}
+
 } // namespace
 
 bool LoweringPinIrType(MaterialPinType pin, IrType& out) noexcept {
@@ -777,6 +783,18 @@ Result<void> LoweringContext::Info(MaterialDiagnosticCode code, StringView pin,
     return Diagnose(nodegraph::GraphDiagnosticSeverity::Info, code, pin, message);
 }
 
+Result<void> LoweringContext::MissingInput(StringView pin) noexcept {
+    const MaterialPinDefinition* definition = FindPin(pin);
+    StringBuilder<> message(scratch_);
+    if (auto written = WriteMissingInput(
+            definition != nullptr ? definition->displayName : StringView(), message);
+        !written) {
+        return written;
+    }
+
+    return Error(MaterialDiagnosticCode::MissingInput, pin, message.View());
+}
+
 Result<void> LoweringContext::TypeError(StringView message, IrType left, IrType right) noexcept {
     // 문구: "<message> (<left>, <right>)" — UE "Arithmetic between types … are undefined"와 같은
     // 뜻.
@@ -1252,8 +1270,7 @@ Result<IrValueId> LoweringContext::PinValue(const MaterialPinDefinition& pin, Na
     }
 
     if (HasPinFlag(pin.flags, MaterialPinFlags::Required)) {
-        if (auto reported = Error(MaterialDiagnosticCode::MissingInput, pin.key, "Missing input");
-            !reported) {
+        if (auto reported = MissingInput(pin.key); !reported) {
             return Result<IrValueId>::Failure(reported.Error());
         }
     }
@@ -1311,9 +1328,26 @@ Result<IrValueId> LoweringContext::DynamicInput(Name key, Optional<float> fallba
     }
 
     if (required) {
+        auto pins = DynamicPins();
+        if (!pins) {
+            return Result<IrValueId>::Failure(pins.Error());
+        }
+
+        StringView displayName;
+        for (const nodegraph::PinDescriptor& pin : pins.Value()) {
+            if (pin.key == key && pin.direction == nodegraph::PinDirection::Input) {
+                displayName = pin.displayName;
+            }
+        }
+
+        StringBuilder<> message(scratch_);
+        if (auto written = WriteMissingInput(displayName, message); !written) {
+            return Result<IrValueId>::Failure(written.Error());
+        }
+
         if (auto reported = translator_.Report(nodegraph::GraphDiagnosticSeverity::Error,
                                                MaterialDiagnosticCode::MissingInput, node_.id, key,
-                                               "Missing input");
+                                               message.View());
             !reported) {
             return Result<IrValueId>::Failure(reported.Error());
         }

@@ -265,7 +265,8 @@ Result<InspectorValueCell> MakeReferenceValue(const InspectorValueArgs& args,
              [shared](int32 index, ui::SelectionCause cause) noexcept {
                  shared->Selected(index, cause);
              }),
-         .onOpening = Delegate<void()>::CreateLambda([shared]() noexcept { shared->Opening(); })});
+         .onOpening = Delegate<void()>::CreateLambda([shared]() noexcept { shared->Opening(); }),
+         .emptyText = InspectorEmptyComboText(args)});
     if (!made) {
         return Result<InspectorValueCell>::Failure(made.Error());
     }
@@ -305,7 +306,7 @@ Result<InspectorValueCell> MakeReferenceValue(const InspectorValueArgs& args,
         return Result<InspectorValueCell>::Failure(built.Error());
     }
 
-    const auto sync = [shared](ui::Element& element, const InspectorValueArgs&) noexcept {
+    const auto sync = [shared](ui::Element& element, const InspectorValueArgs& next) noexcept {
         auto* shown = ui::ElementCast<ui::HorizontalStack>(&element);
         if (shown == nullptr || shown->ChildCount() <= ReferenceBrowseChild) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
@@ -317,6 +318,10 @@ Result<InspectorValueCell> MakeReferenceValue(const InspectorValueArgs& args,
         }
 
         shown->ChildAt(ReferenceBrowseChild)->SetEnabled(shared->CanBrowse());
+        if (auto emptied = picker->SetEmptyText(InspectorEmptyComboText(next)); !emptied) {
+            return emptied;
+        }
+
         bool relisted = false;
         const int32 index = shared->CurrentIndex(relisted);
         if (relisted) {

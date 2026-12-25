@@ -6,7 +6,7 @@
 #include <Inspector/FieldHandle.h>
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorClassLayout.h>
-#include <Inspector/InspectorDefaultsProvider.h>
+#include <EditorBackend/InspectorDefaultsProvider.h>
 #include <Inspector/InspectorEditGate.h>
 #include <Inspector/InspectorTargets.h>
 #include <Inspector/InspectorPreferences.h>

@@ -228,3 +228,43 @@ TEST(WorldIntegration_RenderSceneRuntimeMaterialMarkerRetry) {
     rig.connection->Commit(true);
     REQUIRE(store.Release(made.Value()));
 }
+
+// 부모를 고쳐 저장하면 런타임 머티리얼도 같은 id로 통째 교체된다. 거부되면 다시 싣고, 받아들여질
+// 때까지 옛 판을 놓지 않는다. 그동안 바뀐 값은 교체가 싣는다.
+TEST(WorldIntegration_RenderSceneRuntimeMaterialParentRefreshed) {
+    SceneRig rig;
+    ParentMaterial parent(rig.allocator);
+    REQUIRE(parent.ready);
+    parent.Install(rig.resources);
+    rig.resources.Ensure(ParentAsset).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Begin());
+    RuntimeMaterialStore& store = rig.scene->RuntimeMaterials();
+    auto made = store.Create(ParentAsset);
+    REQUIRE(made);
+    auto used = rig.connection->UseMaterial(made.Value());
+    REQUIRE(used);
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+
+    rig.resources.listedMaterials[0] = ParentAsset;
+    REQUIRE(store.SetScalar(made.Value(), parent.Named("Wetness"), 0.75f));
+    for (const bool accepted : {false, true}) {
+        REQUIRE(rig.Frame(frame));
+        const auto& changes = frame.packets[0].changes;
+        REQUIRE(changes.materialReplaces.Size() == 1);
+        CHECK(changes.materialReplaces[0].id == used.Value());
+        CHECK(changes.materialReplaces[0].desc.parameters[WetnessParameter].defaults[0] == 0.75);
+        CHECK(changes.materialUpdates.IsEmpty() && changes.materialAdds.IsEmpty());
+        CHECK(rig.resources.released.materials == 0);
+        rig.connection->Commit(accepted);
+        REQUIRE(rig.Settle());
+        rig.connection->Update();
+        CHECK(rig.resources.released.materials == (accepted ? 1u : 0u));
+    }
+
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.materialReplaces.IsEmpty() &&
+          frame.packets[0].changes.materialUpdates.IsEmpty());
+    rig.connection->Commit(true);
+}

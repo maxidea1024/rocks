@@ -102,4 +102,23 @@
 - 개정 40(2026-12-20): 새 노드 속성 hook(7장, 11.4.7절 GD-V45a·GD-V48). MaterialEditor ME1e(개정 23)에서 나옴 — 사용자 지적: 머티리얼 에디터에서 Constant를 메뉴로 만들면 아무 일도 없었다(GD-V48이 빈 속성으로 `AddNode`를 만들어 속성 struct가 있는 종류는 mutator가 `PropertiesSchema`로 거부). `GraphSchema::WriteNewNodeProperties(view, type, ids, allocator, out)`, 기본은 속성 없음 → 빈 바이트·있음 → Unsupported. 메뉴 실행과 끈 핀 거르기 시험 노드가 함께 쓴다. 캔버스 실패 Warning에 mutator 사유 이름을 더한다(이번 원인을 로그로 알 수 없었다).
 - 개정 41(2026-12-23): 노드 두 번 누르기 처리기 `GraphCanvas::SetOnNodeDoubleClicked`(11.4.3절). AudioSystem AU10h3c에서 나옴 — Patch 노드를 두 번 누르면 그 Patch의 편집기를 연다. AU10h3d에서 노드 제목 hook `DescribeNodeTitle`, 공용 `MakeUniqueNodeName`·`BuildPlaceNodeCommands`(7장)와 캔버스 API `SetDropHandler`·`ShowNodes`·`SetMenuTypeFilter`·`CopyNode`·`SetOnPreparePaste`(11.4.3절)를 더했다. AU10h3e2에서 에셋 핀 값 `GraphPinValueKind::Asset`과 호스트 칸 공장 `SetAssetFieldFactory`(11.4.7절 GD-V54)를, AU10h3e3에서 호스트 노드 메뉴 `OpenNodeTypeMenu`(11.4.3절)와 `FindNodeLayout`(7장)을 더했다. 읽기 전용이 통지 없이 바뀌면 핀 값 칸을 다시 만드는 `GraphCanvas::SyncReadOnly`(11.4.7절)도 더했다.
 - 개정 42(2026-12-23): 핀 툴팁 글과 연결선 세기를 편집기가 주는 길(11.4.7절). AudioSystem AU10h4d에서 나옴 — 재생 중인 SoundGraph의 값을 핀과 연결선에서 본다.
-- 개정 43(2026-12-23): 핀 목록이 갖는 표시 이름과 struct 배열 쓰기(6.2절, 11.4.7절). 지형 TN5c1(Terrain 14.6.3절)에서 나옴. `PinList::AddWithName(pin, nameParts)`는 이어 붙인 글자를 목록이 갖는다: 지형 layer 핀 이름 "Layer <이름>"은 속성 바이트에도 모듈 data에도 없는 글자다. `NodePropertyWriter::WriteStructArray(field, element, elements)`는 원소 Record byte를 받아 배열 필드를 쓴다: 새 노드가 배열 원소 하나로 시작하는 종류에 쓴다.
+- 개정 43(2026-12-23): 노드마다 따로 정하는 필드 `NodeIdentityFields`(7장). MaterialEditor ME2c(개정 31)에서 나옴: 새 파라미터 노드의 이름·id는 노드마다 달라, 되돌리기 화살표가 늘 보였고 누르면 이름이 지워졌다. 기본은 빈 목록이라 다른 도메인은 그대로다.
+- 개정 44(2026-12-24): 핀 모양 처리기 `GraphPinPresenter`(11.4.2절). MaterialEditor 8장에서 나옴 — 사용자 지적: 머티리얼 결과 노드가 핀 30개를 늘 모두 보였다. UE처럼 설정에 따라 핀을 숨기고 흐리게 하고 이름과 툴팁을 바꾼다.
+- 개정 45(2026-12-24): NG6b 주석 상자 설계(11.4.12절 — NG6b1–NG6b3). 결정 GD-V88–GD-V101.
+- 개정 46(2026-12-24): NG6b1 구현 — 주석 상자 보이기·만들기(C)·끌기·선택(11.4.12절). `CommentBox`에 `moveContents`·`showBubble`·`colorBubble`을 더했다. 리뷰 반영: 모델을 읽지 못하면 쌓인 변경을 남겨 다음 때 다시 맞추고, 바깥으로 맞추는 격자 규칙과 제목 띠 글자색을 본문에 적었다. 크기·이름 바꾸기·말풍선은 NG6b2, 정렬·Details는 NG6b3이다.
+- 개정 47(2026-12-24): NG6b2 구현 — 주석 상자 크기 조절·이름 고치기·말풍선·주석 메뉴·커서(11.4.12절). 이름 칸의 최소 글자 크기와 도중에 끊길 때의 규칙을 본문에 적었다. 만들기가 이름 칸을 연다. 공개 API `CreateCommentAt`·`RenameComment`·`RenameSelectedComment`·`OpenCommentContextMenu`, 메뉴 문맥 `GraphContextMenuKind::Comment`.
+- 개정 48(2026-12-24): NG6b3 구현 — 정리 명령이 주석을 안의 것과 함께 다루고 자동 배치가 상자를 다시 맞춤(GD-V99), 머티리얼 Details의 주석 속성(GD-V100 — `GraphNodeEditing::ShowComments`). 고른 것이 모두 한 주석 안일 때와 주석만 골랐을 때의 규칙을 본문에 적었다. 새 주석의 글과 색(`NewCommentText`·`NewCommentColor`)은 NodeGraph로 옮겼다. NG6b가 끝났다.
+- 개정 49(2026-12-24): NG6b3 리뷰 반영(GD-V99·GD-V100)과 핀 모양 둘. 핀 모양 처리기에 `unnamed`를 더했고(11.4.2절), 머티리얼의 색 핀은 값 상자가 색 칸이다(GD-V57). MaterialEditor 개정 36에서 나옴 — 사용자 지적: 세부를 UE와 대조해 맞춘다.
+- 개정 50(2026-12-24): NG6e 팔레트와 키로 만들기 설계(11.4.13절). 결정 GD-V102–GD-V109.
+- 개정 51(2026-12-24): 사실 정정(11.4.7절). 색 칸이 되는 것은 UE의 RGBA 하위 범주 핀뿐이고, `NodePropertyWriter`는 enum과 배열 필드도 받는다(MaterialEditor ME3a1).
+- 개정 52(2026-12-24): 새 노드의 속성을 넣기 전에 고치는 호스트 처리기와 Details 편집 처리기(11.4.13절 GD-V109·GD-V110), `NodePropertyWriter`의 struct 필드와 나머지 필드 옮기기. MaterialEditor ME3a2가 쓴다.
+- 개정 53(2026-12-24): `GraphPalette`와 노드 메뉴가 함께 쓰는 분류 나무, 팔레트에서 끌어 놓기, 호스트가 더하는 메뉴 항목(11.4.13절 GD-V102–GD-V105·GD-V109a). MaterialEditor ME3b가 쓴다.
+- 개정 54(2026-12-25): 키를 누른 채 클릭하기와 선을 끌다가 노드 만들기, 팔레트의 키 글자, 여기에 붙이기(11.4.13절 GD-V106·GD-V111). MaterialEditor ME3c가 쓴다.
+- 개정 55(2026-12-25): NG6d 찾기와 보기 북마크 설계(11.4.14절). 결정 GD-V112–GD-V120.
+- 개정 56(2026-12-25): 찾기의 세부를 구현에 맞춤(11.4.14절 GD-V114·GD-V115·GD-V117·GD-V118·GD-V120 — 호스트가 주는 이름과 글, 줄에 보이는 글, 초점, 배율 맞추기).
+- 개정 57(2026-12-25): NG6c 재경유 모양과 연결선 편집 설계(11.4.15절). 결정 GD-V121–GD-V132.
+- 개정 58(2026-12-25): NG6c 구현과 리뷰 반영(11.4.15절 GD-V127·GD-V130·GD-V131, 11.4.4절 GD-V25 — 찬 입력 핀의 판정을 남김, 변환이 필요한 출력은 끼우지 않음, 다른 연결은 남김, 확대로 넘어간 뒤 버튼을 떼는 순서).
+- 개정 59(2026-12-25): NG6f 큰 그래프의 화면 비용 설계(11.4.16절). 결정 GD-V133–GD-V140.
+- 개정 60(2026-12-25): 노드 하나의 진단이 여럿이면 표지 tooltip에 모두 적음(GD-V19), `ReadGraphNodeTitle`과 `SameGraphDiagnostics`를 공용으로 둠.
+- 개정 61(2026-12-25): 진단 목록을 바꿀 때 표지가 달라지는 노드만 다시 만들고 실패하면 앞 표지를 둠(GD-V19).
+- 개정 62(2026-12-25): 핀 목록이 갖는 표시 이름과 struct 배열 쓰기(6.2절, 11.4.7절). 지형 TN5c1(Terrain 14.6.3절)에서 나옴. `PinList::AddWithName(pin, nameParts)`는 이어 붙인 글자를 목록이 갖는다: 지형 layer 핀 이름 "Layer <이름>"은 속성 바이트에도 모듈 data에도 없는 글자다. 새 노드가 배열 원소 하나로 시작하는 종류는 `NodePropertyWriter::WriteRecordArray`로 그 원소를 쓴다.

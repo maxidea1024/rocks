@@ -109,7 +109,7 @@ Result<void> CollectEditorCookRoots(EditorAssetSource::Impl& impl, uint32 record
             continue;
         }
 
-        auto found = config.index->FindById(slot.asset);
+        auto found = detail::FindEditorSourceEntry(impl, slot.asset);
         if (!found) {
             if (found.Error() == ErrorCode::NotFound) {
                 FailEditorCookHandle(slot, ErrorCode::NotFound, AssetDiagnosticCode::MissingFile);
@@ -125,7 +125,7 @@ Result<void> CollectEditorCookRoots(EditorAssetSource::Impl& impl, uint32 record
             return Result<void>::Failure(found.Error());
         }
 
-        auto editorOnly = IsCookEditorOnlyType(*config.types, found.Value()->type);
+        auto editorOnly = IsCookEditorOnlyType(*config.types, found.Value().entry->type);
         if (!editorOnly) {
             return Result<void>::Failure(editorOnly.Error());
         }
@@ -463,29 +463,17 @@ bool PrepareEditorJob(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcep
     }
 
     job.typeTable = typeTable.Value();
-    // 스냅숏(Thread): 셸 색인이 바뀌었으면 넘기기 전에 복사한다. 준비 스레드가 쉬고 소스 집합은
-    // CloseOpened 뒤라 스냅숏 항목을 쥐지 않는다(22.4.2 4). 실패하면 옛 스냅숏으로 쿠킹하지 않고
-    // 그 기록이 실패다(스냅숏은 옛 판 그대로). 같은 layout이라 복사 실패는 할당 실패뿐이다.
-    // 파생 에셋의 가상 항목만 바뀌었으면 그 부분만 복사한다(24.7절).
-    const AssetIndex& index = *impl.config.index;
-    const bool entriesChanged =
-        detail::EditorPrepareThreaded(impl) && impl.snapshot->Revision() != index.Revision();
-    const bool derivedChanged = detail::EditorPrepareThreaded(impl) &&
-                                impl.snapshot->DerivedRevision() != index.DerivedRevision();
-    if (entriesChanged || derivedChanged) {
-        const uint64 copying = detail::EditorSourceNow(impl);
-        auto copied =
-            entriesChanged ? index.CopyTo(*impl.snapshot) : index.CopyDerivedTo(*impl.snapshot);
-        if (!copied) {
+    // 스냅숏(Thread): 셸 색인이나 파생 항목, 편집본이 바뀌었으면 넘기기 전에 다시 만든다. 준비
+    // 스레드가 쉬고 소스 집합은 CloseOpened 뒤라 스냅숏 항목을 쥐지 않는다(22.4.2 4, 22.10절).
+    // 실패하면 옛 스냅숏으로 쿠킹하지 않고 그 기록이 실패다.
+    if (detail::EditorPrepareThreaded(impl)) {
+        if (auto refreshed = detail::RefreshEditorSnapshot(impl); !refreshed) {
             Log::Error(detail::LogEditorAssetSource,
                        "Editor source preparation of {Root} failed: {Error}", job.root,
-                       ErrorCodeName(copied.Error()));
-            FailEditorJob(job, copied.Error(), AssetDiagnosticCode::None, job.root, {});
+                       ErrorCodeName(refreshed.Error()));
+            FailEditorJob(job, refreshed.Error(), AssetDiagnosticCode::None, job.root, {});
             return false;
         }
-
-        ++impl.totals.snapshotCopies;
-        impl.totals.lastSnapshotNanoseconds = detail::EditorSourceNow(impl) - copying;
     }
 
     // 용량은 AddListener가 잡았다(listener는 첫 client 전에만 더해진다).
@@ -537,6 +525,18 @@ void PerformEditorJob(EditorAssetSource::Impl& impl) noexcept {
     job.finished = detail::EditorSourceNow(impl);
 }
 
+// 편집본으로 쿠킹한 id를 ids에서 뺀다(줄이기라 할당하지 않는다).
+void RemoveEditedTargets(const EditedCopyFileSystem& files, Array<AssetId>& ids) noexcept {
+    for (const EditedCopyFileSystem::Row& row : files.Rows()) {
+        for (usize at = 0; at < ids.Size(); ++at) {
+            if (ids[at] == row.asset) {
+                (void)ids.TryRemoveAt(at);
+                break;
+            }
+        }
+    }
+}
+
 // 거두기 본문이다(Game): 결과를 기록에 옮기고(놓인 기록이면 버리고 칸을 놓는다) 누계·로그를 한다.
 // 오류는 닫기 오류뿐이다(소스 고장 상태).
 Result<void> ApplyEditorJob(EditorAssetSource::Impl& impl) noexcept {
@@ -547,7 +547,10 @@ Result<void> ApplyEditorJob(EditorAssetSource::Impl& impl) noexcept {
     record.cooking = false;
     // 해시 돌려주기(Thread — 22.4.2 4·9): 준비 스레드가 스냅숏에 계산한 해시를 셸 색인에 옮긴다.
     // 해시는 크기·수정 시각과 함께 가므로 버린 일·Failed 일도 맞다. 준비 스레드는 쉬고 있다.
+    // 편집본의 해시는 셸 색인(저장된 파일)의 것이 아니므로 뺀다(22.10절).
     if (detail::EditorPrepareThreaded(impl)) {
+        RemoveEditedTargets(*impl.editedFiles, job.targetIds);
+
         impl.config.index->AdoptContentHashes(*impl.snapshot, job.targetIds.View());
     }
 

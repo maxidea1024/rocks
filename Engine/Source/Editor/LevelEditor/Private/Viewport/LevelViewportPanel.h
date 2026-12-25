@@ -34,6 +34,7 @@ namespace rocks::ui {
 
 class Application;
 class CommandList;
+class Frame;
 class Overlay;
 class TextLabel;
 class TextShaper;
@@ -142,6 +143,11 @@ public:
         return *viewport_;
     }
 
+    // 이 패널이 보이는 레벨 세션이다.
+    EditorLevelSession& Session() const noexcept {
+        return session_;
+    }
+
     // 패널 명령 목록이다(셋 "EditorViewport" — 없으면 null).
     const ui::CommandList* Commands() const noexcept {
         return commands_.Get();
@@ -229,6 +235,10 @@ private:
     // 편집 모드의 단축키와 Modes 패널을 본다(51.9절 — CheckPicking과 같은 조건, Selection으로
     // 되돌린다).
     bool CheckModes(const PanelSelfCheckContext& context) noexcept;
+    // pixel을 거듭 눌러 wanted 하나만 골라질 때까지 셸 프레임을 돌린다(메시가 올라와 그려진 뒤에야
+    // 골라진다). 상한 시간 안에 안 되거나 셸이 그리지 못하면 false다. self-check에서만 쓴다.
+    bool ClickUntilPicked(const PanelSelfCheckContext& context, IntVec2 pixel,
+                          ObjectHandle wanted) noexcept;
 
     void OnLevelChanged(EditorLevelSession& session) noexcept override;
     void OnFrameRequested(EditorLevelSession& session,
@@ -261,10 +271,14 @@ private:
     void ConnectSelection() noexcept;
 
     Result<void> BuildCommands() noexcept;
-    // 셸 Generic 편집 명령의 목록을 만든다(47.6.1절 9). 셋이 없으면 Warning 뒤 목록이 없다.
+    // 셸 Generic 편집 명령과 Select All의 목록을 만든다(47.6.1절 9). 셋이 없으면 Warning 뒤 목록이
+    // 없다.
     Result<void> BuildGenericCommands() noexcept;
     // 모드를 켜는 단축키다(받았으면 참).
     bool ProcessModeKey(const ui::KeyChord& chord, bool repeat) const noexcept;
+    // LevelEditor 셋의 선택·보이기 명령 목록을 만든다(44.4.2절 5 — Escape·Ctrl+D 계열·H 계열,
+    // Outliner와 같은 매핑). 셋이 없으면 Warning 뒤 목록이 없다.
+    Result<void> BuildLevelCommands() noexcept;
     // 툴바를 짓는다(창에 붙은 뒤 Arrange가 한 번 부른다 — Application이 있어야 한다).
     void BuildToolBar() noexcept;
     // 열린 World에 view를 다시 건다(앞 토큰을 놓는다).
@@ -298,8 +312,10 @@ private:
     SharedPtr<ui::CommandList> forwardedCommands_;
     // Generic 편집 명령을 모드에 먼저 묻는다(목록이 가리킨다).
     LevelEditCommands edits_;
-    // 셸 Generic 셋을 매핑한 목록이다.
+    // 셸 Generic 셋을 매핑한 목록이다(편집 명령·Select All).
     SharedPtr<ui::CommandList> genericCommands_;
+    // LevelEditor 셋을 매핑한 목록이다(선택·보이기).
+    SharedPtr<ui::CommandList> levelCommands_;
     SharedPtr<EditorViewportView> viewport_;
     // gizmo 끌기 가이드 덧층이다(42.8절 8 — viewport와 같은 자리, gizmo가 쓴다).
     SharedPtr<EditorViewportGizmoGuideView> guide_;
@@ -312,7 +328,9 @@ private:
     LevelSelectionOutline outline_;
     SharedPtr<ui::Overlay> toolBarHost_;
     SharedPtr<ui::TextLabel> hint_;
+    // 조명 알림 글과 그 바탕 상자다.
     SharedPtr<ui::TextLabel> lightingNotice_;
+    SharedPtr<ui::Frame> lightingNoticeBox_;
     UniquePtr<ShellMenuToolBar> toolBar_;
     SceneViewRegistration registration_;
     // 설정 Sync 알림 구독이다(args_.settings가 있을 때).

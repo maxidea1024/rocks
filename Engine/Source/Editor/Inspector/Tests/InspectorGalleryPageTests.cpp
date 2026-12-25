@@ -1,6 +1,7 @@
 #include "../Private/InspectorGalleryPage.h"
 #include "InspectorTestFixture.h"
 
+#include <Base/Compiler.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorSinglePropertyView.h>

@@ -221,6 +221,7 @@ Result<uint32> AssetManager::Impl::StartTicket(const AssetRequest& request,
     ticket.deferredHold = deferredHold;
     ticket.priority = request.priority;
     ticket.cancel = request.cancel;
+    ticket.serial = ++ticketSerial;
     if (!NeedsPrepare(asset)) {
         if (auto requested = RequestFromLoader(index, failure); !requested) {
             FreeTicket(index);

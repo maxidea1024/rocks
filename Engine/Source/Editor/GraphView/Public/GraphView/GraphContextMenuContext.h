@@ -20,7 +20,9 @@ enum class GraphContextMenuKind : uint8 {
     // 노드다(node, 편집기 상자 포함).
     Node,
     // 핀이다(node·pin).
-    Pin
+    Pin,
+    // 주석 상자의 제목이나 가장자리다(comment).
+    Comment
 };
 
 // 기본 묶음 이름이다(확장이 문맥 section으로 받아 어느 묶음 끝인지 고른다 — 안정 이름, 표시 문구
@@ -51,14 +53,17 @@ struct GraphContextMenuContext {
     GraphContextMenuKind kind = GraphContextMenuKind::Empty;
     // 캔버스가 보이는 그래프다.
     Guid graph;
-    // Node·Pin이면 그 노드다(Pin이면 pin.node와 같다). Wire·Empty면 0이다.
+    // Node·Pin이면 그 노드다(Pin이면 pin.node와 같다). 그 밖에는 0이다.
     Guid node;
     // Pin이면 누른 핀이다(그 밖에는 node만 채우거나 빈 값).
     GraphPinRef pin;
     // Wire면 누른 연결선의 간선이다(그 밖에는 빈 값).
     nodegraph::GraphEdge wire;
+    // Comment면 누른 주석이다(그 밖에는 0).
+    Guid comment;
     // 오른쪽 버튼을 누른 그래프 점이다.
     Vec2 graphPoint{};
+    // 고른 노드다. 고른 주석은 GraphCanvas::SelectedComments로 본다.
     Span<const Guid> selection;
     StringView section;
     // 메뉴를 연 사용자다(UiFramework 사용자 번호 — 초점·팝업 대상).

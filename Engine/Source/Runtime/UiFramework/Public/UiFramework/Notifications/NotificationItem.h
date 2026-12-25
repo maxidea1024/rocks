@@ -21,9 +21,8 @@ class TextShaper;
 class UiTimer;
 
 // 알림 시간 값이다(UE SNotificationItemImpl::Fadein·SetCompletionState — 41.2절).
-inline constexpr float NotificationIntroScaleYEnd = 0.2f;
-inline constexpr float NotificationIntroScaleXStart = 0.2f;
-inline constexpr float NotificationIntroScaleXDuration = 0.3f;
+// 나타날 때 자리를 여는 시간이다(UE 세로 배율 곡선 0.2초). 그 뒤에 알림이 보이기 시작한다.
+inline constexpr float NotificationIntroOpenDuration = 0.2f;
 inline constexpr float NotificationIntroGlowStart = 0.5f;
 inline constexpr float NotificationIntroGlowDuration = 0.55f;
 inline constexpr float NotificationGlowDuration = 0.75f;
@@ -32,8 +31,9 @@ inline constexpr float NotificationThrobberPeriod = 1.0f;
 // 알림 상자 하나다(Docs/Design/UiToolkit 41.2절 — UE SNotificationItem·SNotificationItemImpl).
 // NotificationList::AddNotification이 만든다. 바탕(둥근 Notifications 상자·로고 워터마크) 안에
 // 아이콘 칸(throbber 고리·상태 아이콘)과 글자 열(글자·복사·보조 글자·하이퍼링크·체크 상자·단추
-// 줄)을 둔다. 나타나는 동안 원하는 크기가 배율로 줄고 내용은 잘려 드러난다(UE DesiredSizeScale·
-// ClipToBounds).
+// 줄)을 둔다. 나타날 때는 투명한 채로 자리(세로)를 먼저 열고, 다 열리면 온전한 크기로 서서히
+// 보인다. 그래서 잘린 글자가 보이는 때가 없다(UE는 가로로 펼치며 내용을 잘라 드러낸다 — 41.6절
+// 5번).
 //
 // 시간: 움직일 것(나타남·지속·사라짐·throbber·glow)이 있는 동안만 Application 프레임 타이머를
 // 쥔다. 사라짐이 끝나면 목록에서 빠지고 onFadedOut을 알린다.
@@ -82,22 +82,22 @@ public:
     void RefreshButtons() noexcept;
     // 나타난 뒤 fadeIn + expire가 지나면 사라진다(UE ExpireAndFadeout — 부른 때부터 센다).
     void ExpireAndFadeout() noexcept;
-    // 나타남(크기 0.5초·불투명도 fadeIn·glow)을 바로 끝낸다 — 그만큼 시간이 지난 것과 같다(자동
+    // 나타남(자리 열기·불투명도 fadeIn·glow)을 바로 끝낸다 — 그만큼 시간이 지난 것과 같다(자동
     // 사라짐 시간도 함께 센다). 시간을 기다리지 않는 self-test·시험이 링크·단추를 제자리에서 누를
     // 때 쓴다(셸 서랍 FinishAnimations와 같은 결정적 gate). 나타나기 전·끝난 알림은 아무것도 하지
     // 않는다.
     void FinishIntro() noexcept;
-    // 사라짐을 처음부터 시작한다(UE Fadeout — 불투명도 1에서). fadeOut이 0이면 이 호출 안에서
-    // 목록에서 빠진다(onFadedOut).
+    // 사라짐을 처음부터 시작한다(UE Fadeout). 다 나타난 알림은 불투명도 1에서, 나타나는 중이면 그때
+    // 보이던 만큼에서 시작한다. fadeOut이 0이면 이 호출 안에서 목록에서 빠진다(onFadedOut).
     void Fadeout() noexcept;
     // color로 0.75초 glow다(UE Pulse).
     void Pulse(LinearColor color) noexcept;
     void SetOnFadedOut(Delegate<void()>&& callback) noexcept;
 
-    // 시험·진단: 지금 불투명도, 크기 배율, glow 알파와 색(바탕 외곽선 = 색 × 알파), 사라지는 중,
-    // 타이머를 쥐었는지, throbber 각도.
+    // 시험·진단: 지금 불투명도, 연 자리의 비율(0–1), glow 알파와 색(바탕 외곽선 = 색 × 알파),
+    // 사라지는 중, 타이머를 쥐었는지, throbber 각도.
     float Opacity() const noexcept;
-    Vec2 Scale() const noexcept;
+    float OpenRatio() const noexcept;
     float GlowAlpha() const noexcept;
     LinearColor GlowColor() const noexcept;
     bool IsFadingOut() const noexcept;
@@ -159,6 +159,8 @@ private:
     void ApplyState() noexcept;
     void Step(double delta) noexcept;
     bool NeedsTicking() const noexcept;
+    // 자리를 여는 시간이다(fadeIn이 더 짧으면 fadeIn).
+    double OpenDuration() const noexcept;
     void UpdateTicking() noexcept;
     void FinishFadeOut() noexcept;
     SharedPtr<Element> Self() const noexcept;

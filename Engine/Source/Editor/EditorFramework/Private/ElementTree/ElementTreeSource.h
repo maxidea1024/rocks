@@ -2,6 +2,7 @@
 
 #include "ElementTreeEntry.h"
 
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <UiFramework/Lists/TableRowSource.h>
 
@@ -12,7 +13,7 @@ class ElementTreeView;
 // 한 번에 뜨는 행 수의 상한이다(28.5절 7 — 무한 트리 방지, 넘으면 자르고 Warning).
 inline constexpr uint32 ElementTreeMaxRows = 100000;
 // 키가 가리키는 행이 없다는 표지다.
-inline constexpr usize ElementTreeNoEntry = static_cast<usize>(-1);
+inline constexpr usize ElementTreeNoEntry = IndexNone;
 
 // Element Tree의 행 공급이다(28.5절 7). Capture가 루트부터 깊이 우선 전위로 소유 자식 전부(UE
 // AllChildren)를 평평한 행으로 뜬다 — 재귀 없이 명시 stack이다. 키는 행 번호 + 1이고, 트리 자식은

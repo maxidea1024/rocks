@@ -150,6 +150,29 @@ TEST(Config_ConsoleInputGrammar) {
     REQUIRE(names.Size() == 3);
     CHECK(names[0] == "render.graph.debug_draw" && names[1] == "render.graph.immediate" &&
           names[2] == "render.graph.quality");
+
+    // 찾기는 이름 가운데 글자도 대소문자 없이 찾고, 그 글자로 시작하는 이름이 먼저다.
+    REQUIRE(context.FindConsoleNames("GRAPH", names));
+    REQUIRE(names.Size() == 3);
+    CHECK(names[0] == "render.graph.debug_draw" && names[2] == "render.graph.quality");
+    REQUIRE(context.FindConsoleNames("e", names));
+    usize middle = 0;
+    while (middle < names.Size() &&
+           names[middle].StartsWith("e", StringComparison::IgnoreAsciiCase)) {
+        ++middle;
+    }
+
+    for (usize index = middle; index < names.Size(); ++index) {
+        CHECK(!names[index].StartsWith("e", StringComparison::IgnoreAsciiCase) &&
+              names[index].Contains("e", StringComparison::IgnoreAsciiCase));
+    }
+
+    REQUIRE(context.FindConsoleNames("no.such.name", names));
+    CHECK(names.IsEmpty());
+    Array<StringView> every(fixture.system);
+    REQUIRE(context.CompleteConsoleName("", every));
+    REQUIRE(context.FindConsoleNames("", names));
+    CHECK(names.Size() == every.Size());
 }
 
 // 명령은 공백으로 나눈 인자를 매개변수 타입으로 읽어(마지막 StringView는 나머지) 큐에 넣고 다음

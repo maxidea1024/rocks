@@ -21,6 +21,8 @@
 
 ### 11.2 컴파일 흐름(에디터)
 
+**개정(2026-12-25):** 아래의 `CompileCoordinator`는 만들지 않는다. 편집 중 그래프는 사본 에셋으로 쿠킹하고(AssetSystem 22.10절), 셰이더는 개발 셰이더 공급자가 컴파일한다. 언제 다시 쿠킹할지는 [MaterialEditor 12장](../MaterialEditor/12-ApplyAndLiveUpdate.ko.md), 결과가 올 때까지 옛 모습을 두는 규칙은 [Strata 49장](../RocksStrata/49-AssetRefresh.ko.md)이다. 아래 순서는 처음 설계의 기록이다.
+
 `CompileCoordinator`(EditorMaterial)가 맡는다. 계획 14.8절의 규칙(transaction revision·debounce·결과 수용 조건·취소 수명)을 구현하는 순서는 다음과 같다.
 1. 편집 transaction이 끝나면 semantic hash를 다시 계산한다. 같으면(화면 편집만) 아무것도 하지 않는다.
 2. debounce 뒤 번역 요청을 만든다. 입력은 그래프·Build 의존의 immutable snapshot과 미리보기 프로필이다.
@@ -126,15 +128,16 @@
   - `DevelopmentMaterialBundle`: 묶음 하나의 소유 사본이다(형식 id·셰이더 집합 id·생성 원문·traits byte·정점 입력 id·asset). `View()`가 `MaterialShaderBundle`(빌린 값)을 만든다.
   - `DevelopmentMaterialBundleSnapshot`: 묶음 배열이다. 올린 뒤에는 바꾸지 않는다(`SharedPtr<const …>` — 공급자가 컴파일하는 동안 산다).
   - `DevelopmentMaterialBundleTable`: `Publish(snapshot)`이 세대를 1 올리고 기다리는 쪽을 깨운다(null snapshot은 InvalidArgument). `Current()`는 (snapshot, 세대)다(처음은 null·0). `WaitForChange(afterGeneration, timeoutMilliseconds)`는 세대가 afterGeneration보다 커지면 true다(시간 초과는 상한일 뿐 — 판정에 쓰지 않는다). 스레드: 모두 어느 스레드에서나, 짧은 잠금이다.
+  - `PublishFailures(failures, generation)`·`Failures()`: 마지막으로 끝낸 다시 만들기에서 빠진 묶음(까닭과 그 묶음의 진단)과 그 묶음 세대다. 머티리얼 에디터가 셰이더 오류를 보인다([MaterialEditor 11.6절](../MaterialEditor/11-Stats.ko.md)).
   - `DevelopmentMaterialBundles()`: 프로세스 표 하나다(ShaderCompiler 모듈 소유 — 머티리얼 쪽이 올리고 공급자가 읽는다).
 - **`ShaderLibraryReloader::Rebuild(formatId, bundles, report, control)`.**
   - `Project` reloader이고 이미 만든 형식만 받는다(아니면 InvalidArgument·NotFound). bundles 가운데 그 형식 id의 것만 쓴다.
   - 컴파일이 job 실패(DependencyFailed)이고 실패 job이 모두 머티리얼 job(묶음 id가 엔진 묶음 id가 아님)이면, 또는 묶음 정규화 문제(BundleFailed)면, 그 묶음 id를 빼고 다시 묶는다. 머티리얼 실패가 없어질 때까지 되풀이한다(빠진 묶음 수만큼이 상한 — 너겟 적중이라 컴파일은 처음 한 번뿐이다). 엔진 job 실패는 형식 전체 실패다(이전 라이브러리 유지).
   - 받아들인 묶음(빠진 것 제외)을 형식에 저장한다. 원문 변경 `Reload`는 저장한 묶음으로 다시 만든다(같은 빼기 규칙).
-  - 결과 `ShaderBundleRebuildReport`: outcome(Unchanged·Rebuilt·Failed — Failed는 엔진 job 실패뿐이다), 빠진 묶음(묶음 id·asset·이유 — job 실패·Collision·Inconsistent·UnknownVertexInput), 실패 진단(SSD72 꼴). 받아들인 묶음 id 목록은 `ReadyBundles(formatId, out)`로 읽는다.
+  - 결과 `ShaderBundleRebuildReport`: outcome(Unchanged·Rebuilt·Failed — Failed는 엔진 job 실패뿐이다), 빠진 묶음(묶음 id·asset·이유 — job 실패·Collision·Inconsistent·UnknownVertexInput·NoShaders — NoShaders는 컴파일은 됐지만 그 묶음의 항목이 하나도 없는 것이다. 정점 입력을 하나도 켜지 않은 머티리얼이 그렇고, 받아들이면 렌더러가 오지 않을 항목을 끝없이 기다린다), 실패 진단(SSD72 꼴). 받아들인 묶음 id 목록은 `ReadyBundles(formatId, out)`로 읽는다.
 - **공급자.**
   - 첫 `Project` 요청은 지금처럼 묶음 없이 `Build`한다. 성공하면 다시 만들기 스레드("MaterialShaderRebuild")를 띄운다(한 번).
-  - 다시 만들기 스레드: 표 세대가 마지막으로 처리한 세대보다 크면, 만든 `Project` 형식마다 그 snapshot으로 `Rebuild`한다. 대기 작업 "Shaders" 일 구간과 진행 "Compiling material shaders"(사용자 취소 가능 — 취소면 이전 라이브러리, Info)로 센다. 빠진 묶음은 asset마다 Error 한 줄과 진단(SSD72)을 남긴다. 끝나면 통지(`ShaderReloadNotice`)를 낸다. 정지 event와 표 기다림을 번갈아 본다(`WatchIdleMilliseconds`).
+  - 다시 만들기 스레드: 표 세대가 마지막으로 처리한 세대보다 크면, 만든 `Project` 형식마다 그 snapshot으로 `Rebuild`한다. 대기 작업 "Shaders" 일 구간과 진행 "Compiling material shaders"(사용자 취소 가능 — 취소면 이전 라이브러리, Info)로 센다. 빠진 묶음은 asset마다 Error 한 줄과 진단(SSD72)을 남긴다(NoShaders는 실패가 아니라 Warning 한 줄이고 통지도 실패가 아니다 — 상태는 똑같이 Failed라 기본 머티리얼로 그린다). 끝나면 통지(`ShaderReloadNotice`)를 낸다. 정지 event와 표 기다림을 번갈아 본다(`WatchIdleMilliseconds`).
   - `MaterialBundleState(formatId, bundleId)` → `DevelopmentMaterialBundleState`(Unknown·Pending·Ready·Failed): 그 형식의 받아들인 묶음에 있으면 Ready, 마지막 다시 만들기에서 빠졌으면(같은 세대) Failed, 표의 지금 snapshot에 있으면 Pending, 아니면 Unknown. 짧은 잠금이다. 렌더가 `ShaderProvider` 가상 함수로 올릴 때(MRB10) 이 함수와 enum을 그 계약으로 옮긴다.
   - Shutdown: 대기 작업 → 다시 만들기 스레드 → 감시 → 관리자 순.
 - **MaterialCook.** `MaterialShaderBundleBinding`(표·rebuilder·형식 사실·job 수 배열 포인터·다시 만든 수 출력)과 `CollectMaterialShaderBundles`. `MaterialShaderBundles`는 Bind로 binding 하나를 들고 Collect가 그것으로 부른다.
@@ -236,7 +239,7 @@
   - `RendererLaneScenes`·`SceneLaneRenderer`:
     - `Open`이 `EngineRenderResources*`를 받는 판을 더한다(집합 둘·공급자를 거기서 읽는다).
     - `Record`·`Render` 첫머리에 `ProjectShaders()` epoch를 보고 바뀌었으면 `ReplaceProjectShaders`를 부른다.
-    - 교체 적용(`ApplyShaderUpdates`)은 지금처럼 자원 주인이 프레임 맨 앞에서 한 번 한다.
+    - 교체 적용(`ApplyShaderUpdates`)은 그 자원으로 연 lane 렌더러(UI·장면)가 자기 프레임 맨 앞에서 한다. 먼저 온 프레임이 받고, 나머지는 할 일이 없다(2026-12-24 — 전에는 UI 프레임만 했다).
     - 주의: 엔진 집합 교체는 이 단계에서 장면 렌더러가 따르지 않는다(SH4 감시 교체 뒤 장면 pass는 lease로 붙잡은 옛 엔진 집합으로 그린다 — 후속).
 - **묶음 상태 규칙(MRD19 2, MDS7 — Renderer).**
   - `RendererMaterialContext::bundleProvision(user, bundleId)`를 둔다(null이면 Unknown). RendererGpu는 다음처럼 답한다.
@@ -268,7 +271,7 @@
 **MDS-3 구현 기록(개정 135).** MDS-3a fb8472a6e, MDS-3b b7bec52c7, MDS-3c 32329fa2b.
 - MDS-3a: `ProjectBundlePublication`(RenderBase — 출처 None·Cooked·Provider, 형식 id, 오름차순 묶음 목록, 세대, 자기 잠금)을 `EngineShaderHost::ProjectBundles`로 둔다. 공급자 경로 `Open`이 `Project` 집합도 공급자로 열고(실패는 Error·집합 없음), `ApplyShaderUpdates`가 Project revision을 엔진 집합과 같은 Propose·ApplyPending으로 바꾼 뒤 게시한다. `DevelopmentShaderProvider`는 `BundleProvision` override와 다시 만들기마다 오르는 `provisionGeneration` 세대를 준다(매터리얼 세션 요청 — `ProcessedMaterialGeneration`과 따로).
 - MDS-3b: `RendererGpu::Open`은 엔진·Project 집합 lease를 끝에서 잡고 `Close`·`ReplaceProjectShaders`가 놓는다. 교체는 옛 집합 pipeline을 `RetireSet`, MaterialGpu를 모두 놓을 목록으로 옮기고 판정 문맥을 다시 건다(null이면 뗀다). `RendererLaneScenes::SetProjectShaders`는 문맥이 없으면 다시 설치하고, `Record` 첫머리 `RefreshBundleProvision`이 공급 세대 변화로 다시 판정한다. `RendererGpuMaterialHooks::provider`는 끝 멤버다(기존 집합 초기화 유지).
-- MDS-3c: 판정은 `JudgeRenderSceneShaderReadiness`(WorldIntegration — NotSource·Waiting·Ready·ProviderFailed·ProviderUnknown·NoArtifact) 함수로 나눴다. 형식·목록을 따로 읽으므로 앞뒤 게시 세대가 다르면 Waiting이다. 공급자가 떨어진 Provider 게시는 Unknown과 같은 무게다. 연결은 `AttachShaderHost`로 호스트를 받고(Sandbox는 서비스 `EngineShaderHost`), WorldIntegration은 artifact 고르기 때문에 MaterialRuntime을 비공개 의존으로 둔다.
+- MDS-3c: 판정은 `JudgeMaterialShaderReadiness`(WorldIntegration — NotSource·Waiting·Ready·ProviderFailed·ProviderUnknown·NoArtifact) 함수로 나눴다. 형식·목록을 따로 읽으므로 앞뒤 게시 세대가 다르면 Waiting이다. 공급자가 떨어진 Provider 게시는 Unknown과 같은 무게다. 연결은 `AttachShaderHost`로 호스트를 받고(Sandbox는 서비스 `EngineShaderHost`), WorldIntegration은 artifact 고르기 때문에 MaterialRuntime을 비공개 의존으로 둔다.
 - 장면 PR 정정: null 교체 프레임은 화면 비교 대신 view 출력 하나·장면 색 없음·표시 색 없음을 본다(위 시험 항목).
 - 시험: `RenderBase_EngineRenderResourcesProvideProjectShaders`(빈 Project → revision → 교체·게시, 공급 실패 → Error·집합 없음, Retire → None), `RenderMaterial_BundleProvisionRules`, `WorldIntegration_RenderSceneShaderReadiness*` 셋·`WorldIntegration_RenderSceneConnectionWaitsForDefaultBundle`. Sandbox 장면 PR 형식 넷 PASS(교체 뒤 차이 0, D3D12·D3D11·GLES 첫 프레임 non-zero 79972 byte, Vulkan 78869), 렌더러 self-test 형식 넷 PASS.
 
@@ -276,7 +279,7 @@
 - **왜 판정이 필요한가.** 원천 모드에서는 쇼케이스 머티리얼의 셰이더가 언제 채택될지 정해져 있지 않다(원천 쿠킹 → 구독자 올리기 → 공급자 다시 만들기 스레드 → 렌더 lane 채택). 지금 `--capture`는 `--frames` 끝 프레임을 찍으므로, 프레임 수로 맞추면 시간 운에 기댄다(금지). 그래서 공급이 가라앉은 사건을 판정하고 그 뒤 정한 프레임 수에서 찍는다.
 - **공급 판정 `MaterialShowcaseSupply`(Sandbox `MaterialShowcaseSupply.h/.cpp`).**
   - 입력: 쇼케이스가 실제로 스폰한 머티리얼 에셋 id 목록(null 아닌 것, 중복 없음 — 전시물·바닥·이름표·터널·레일), 장면 연결(`RenderSceneConnection`), 엔진 셰이더 호스트(`ProjectBundles`·공급자), 원천 호스트(`HasPendingWork`). 목록은 `PopulateMaterialShowcase`의 출력 인자로 받는다(개정 138 — 지금은 `Result<void>`만 돌려준다). 찾지 못한 에셋은 쇼케이스가 이미 Error로 남기고 null로 두므로 판정에 넣지 않는다.
-  - 머티리얼마다의 판정은 장면 연결·렌더러와 같은 규칙이다(MDS-3 묶음 상태 규칙). 연결 `FindMaterial`이 거짓이면(아직 쓰이지 않음) Loading이다. 상태가 Ready가 아니면 Loading이고 Failed면 Failed다. Ready면 desc의 artifact를 게시 형식·품질 None으로 고른다(`SelectMaterialArtifact`). 판정은 게시 세대를 앞뒤로 읽어 다르면 그 프레임은 판정하지 않는다(`JudgeRenderSceneShaderReadiness`와 같다). artifact가 없으면 Failed, 묶음 id가 게시(`ProjectBundles().Contains`)에 있으면 Supplied다. 게시에 없으면 공급자 `BundleProvision`으로 나눈다. Pending·Ready는 Compiling이고, Failed·Unknown은 Failed다. Unknown이 Failed인 까닭: 구독자는 항목을 넘겨받는 즉시 snapshot을 올리고(MDS-2), 머티리얼 Ready는 넘겨받은 뒤다. 그러니 Ready인데 snapshot에 없으면 공급이 빠진 것이다(구독자가 이미 Error를 남겼다). 전제: 구독자 `output`(null이면 프로세스 표 `DevelopmentMaterialBundles()`)과 공급자가 읽는 표가 같다 — Sandbox 원천 모드는 둘 다 프로세스 표다.
+  - 머티리얼마다의 판정은 장면 연결·렌더러와 같은 규칙이다(MDS-3 묶음 상태 규칙). 연결 `FindMaterial`이 거짓이면(아직 쓰이지 않음) Loading이다. 상태가 Ready가 아니면 Loading이고 Failed면 Failed다. Ready면 desc의 artifact를 게시 형식·품질 None으로 고른다(`SelectMaterialArtifact`). 판정은 게시 세대를 앞뒤로 읽어 다르면 그 프레임은 판정하지 않는다(`JudgeMaterialShaderReadiness`와 같다). artifact가 없으면 Failed, 묶음 id가 게시(`ProjectBundles().Contains`)에 있으면 Supplied다. 게시에 없으면 공급자 `BundleProvision`으로 나눈다. Pending·Ready는 Compiling이고, Failed·Unknown은 Failed다. Unknown이 Failed인 까닭: 구독자는 항목을 넘겨받는 즉시 snapshot을 올리고(MDS-2), 머티리얼 Ready는 넘겨받은 뒤다. 그러니 Ready인데 snapshot에 없으면 공급이 빠진 것이다(구독자가 이미 Error를 남겼다). 전제: 구독자 `output`(null이면 프로세스 표 `DevelopmentMaterialBundles()`)과 공급자가 읽는 표가 같다 — Sandbox 원천 모드는 둘 다 프로세스 표다.
   - 판정은 게시 출처가 Provider일 때만 한다(쿠킹 실행은 지금 그대로다). Game 스레드에서 Engine 프레임 끝(host bridge `EndFrame`, 화면 `SubmitFrame` 앞)에 프레임마다 한다.
   - 가라앉음: Loading·Compiling이 0이고 원천 `HasPendingWork`가 거짓이다. 처음 가라앉은 프레임에 Info "Material showcase supply settled at frame {Frame}: {Supplied} supplied, {Failed} failed"를 남긴다. 수(Supplied·Compiling·Loading·Failed)가 바뀐 프레임에만 Info "Material showcase supply at frame {Frame}: {Supplied}/{Total} supplied, {Compiling} compiling, {Loading} loading, {Failed} failed"를 남긴다(로그 넘침 방지 — 처음 기본 머티리얼로 그린 근거다). Failed는 머티리얼마다 Error 한 번이다("Material {Asset} has no supplied shaders ({Reason})").
   - 한계: 가라앉음은 묶음 공급(렌더 lane이 채택해 게시함)만 보장한다. 렌더러는 그 밖에 pass 갖춤(`Incomplete`)·텍스처 대기(`PendingTexture`)도 보고, 게시는 UI lane `ApplyShaderUpdates`가 하며 scene lane은 다음 Render에서 따라간다. 자기 셰이더로 그렸는지는 K 프레임 뒤 캡처로 확인한다. 렌더 lane이 교체를 계속 거부하면 Compiling에 머물러 상한 Error로 끝난다(무한 대기 없음).

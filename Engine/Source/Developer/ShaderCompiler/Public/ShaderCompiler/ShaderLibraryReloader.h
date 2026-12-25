@@ -10,6 +10,7 @@
 #include <Core/Text/StringView.h>
 #include <Platform/File.h>
 #include <Platform/Sync.h>
+#include <ShaderCompiler/ShaderBundleDropReason.h>
 #include <ShaderCompiler/ShaderDiagnostics.h>
 #include <ShaderCompiler/ShaderLibraryCook.h>
 
@@ -96,23 +97,16 @@ enum class ShaderReloadOutcome : uint8 {
 
 ROCKS_SHADERCOMPILER_API const char* ShaderReloadOutcomeName(ShaderReloadOutcome outcome) noexcept;
 
-// 라이브러리에서 뺀 머티리얼 묶음의 이유다.
-enum class ShaderBundleDropReason : uint8 {
-    // 그 묶음의 job이 실패했다.
-    JobFailed,
-    // 묶음 정규화 문제다(ShaderLibraryBundleProblemKind와 같은 뜻).
-    Collision,
-    Inconsistent,
-    UnknownVertexInput
-};
-
-ROCKS_SHADERCOMPILER_API const char* ShaderBundleDropReasonName(ShaderBundleDropReason reason) noexcept;
-
 // 뺀 머티리얼 묶음 하나다(묶음 id마다 한 번 — asset은 그 묶음의 첫 머티리얼).
 struct ShaderDroppedBundle {
+    explicit ShaderDroppedBundle(Allocator& allocator) noexcept : diagnostics(allocator) {
+    }
+
     uint64 bundleId = EngineShaderBundleId;
     AssetId asset{};
     ShaderBundleDropReason reason = ShaderBundleDropReason::JobFailed;
+    // 그 묶음 job들의 진단을 합친 것이다(JobFailed만).
+    Array<ShaderDiagnostic> diagnostics;
 };
 
 // 다시 만들기 한 번의 결과다.
@@ -196,8 +190,9 @@ public:
                          ShaderBundleRebuildReport& report,
                          const ShaderCompileControl& control = {}) noexcept;
 
-    // formatId 라이브러리에 든 머티리얼 묶음 id(받아들인 것 — 정렬 없음, 중복 없음)를 out에 둔다(out은
-    // 먼저 비운다). 만들지 않은 형식이면 빈 목록이다. 짧은 잠금만 잡는다. 할당 실패만 OutOfMemory다.
+    // formatId 라이브러리에 든 머티리얼 묶음 id(받아들인 것 — 정렬 없음, 중복 없음)를 out에
+    // 둔다(out은 먼저 비운다). 만들지 않은 형식이면 빈 목록이다. 짧은 잠금만 잡는다. 할당 실패만
+    // OutOfMemory다.
     Result<void> ReadyBundles(StringView formatId, Array<uint64>& out) const noexcept;
 
     // bundleId가 formatId 라이브러리에 든 머티리얼 묶음인가(할당 없음, 짧은 잠금).

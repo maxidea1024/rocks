@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
+#include "../Private/Selection/LevelEditorCommands.h"
 #include "../Private/Viewport/LevelViewportTracker.h"
 
 #include <Base/Compiler.h>
@@ -20,6 +21,7 @@
 #include <EditorViewport/EditorViewportProjection.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <LevelEditor/LevelEditorIds.h>
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Commands.h>
@@ -71,10 +73,11 @@ struct ViewportPanelScene {
     explicit ViewportPanelScene(AssetEnv& env) noexcept
         : allocator(env.allocator), base(env, "viewport-panel-project", "viewport-panel-engine"),
           commands(env.allocator), set(env.allocator), play(env.allocator), generic(env.allocator),
-          views(env.allocator), tracker(env.allocator) {
+          level(env.allocator), views(env.allocator), tracker(env.allocator) {
     }
 
     ~ViewportPanelScene() {
+        levelToken.Reset();
         genericToken.Reset();
         playToken.Reset();
         token.Reset();
@@ -117,10 +120,20 @@ struct ViewportPanelScene {
         playToken = Move(playRegistered.Value());
         if (!generic.Add(GenericDeleteCommand, Invariant("Delete"), Invariant("Deletes"),
                          {.primary = {.key = input::Key::Delete}, .secondary = {}},
-                         Invariant("Test"))) {
+                         Invariant("Test")) ||
+            !generic.Add(GenericSelectAllCommand, Invariant("Select All"), Invariant("Selects"),
+                         {.primary = {.key = input::Key::A, .control = true}, .secondary = {}},
+                         Invariant("Test")) ||
+            !DefineLevelEditorCommands(level)) {
             return false;
         }
 
+        auto levelRegistered = commands.RegisterSet(LevelEditorCommandSetName, level);
+        if (!levelRegistered) {
+            return false;
+        }
+
+        levelToken = Move(levelRegistered.Value());
         auto genericRegistered = commands.RegisterSet(GenericCommandSetName, generic);
         if (!genericRegistered) {
             return false;
@@ -147,9 +160,11 @@ struct ViewportPanelScene {
     ui::CommandSet set;
     ui::CommandSet play;
     ui::CommandSet generic;
+    ui::CommandSet level;
     CommandSetToken token;
     CommandSetToken playToken;
     CommandSetToken genericToken;
+    CommandSetToken levelToken;
     SceneViewRegistry views;
     LevelViewportTracker tracker;
     UniquePtr<EditorLevelSession> levels;

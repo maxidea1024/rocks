@@ -37,6 +37,9 @@ struct DrawerDesc {
     Optional<VectorImageKey> icon{};
     DrawerContentFactory makeContent{};
     DrawerFocusTarget focus{};
+    // 단추 바로 뒤에 둘 곁 요소를 만드는 함수다(없어도 된다 — UE FWidgetDrawerConfig::CustomWidget,
+    // Output Log의 콘솔 입력). Register가 한 번 부르고 오류는 Register의 오류가 된다.
+    DrawerContentFactory makeBarContent{};
     // 열기 애니메이션을 시작한 뒤·닫기를 시작한 뒤 부른다(UE OnDrawerOpened·OnDrawerDismissed).
     Delegate<void()> onOpened{};
     Delegate<void()> onDismissed{};

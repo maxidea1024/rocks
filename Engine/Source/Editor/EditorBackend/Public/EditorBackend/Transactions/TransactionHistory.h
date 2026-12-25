@@ -6,6 +6,7 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Documents/PackageDirtyTracker.h>
+#include <EditorBackend/Transactions/ObjectCapture.h>
 #include <EditorBackend/Transactions/ObjectRemap.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <EditorBackend/Transactions/Transaction.h>
@@ -474,6 +475,25 @@ public:
     //   }
     //   ... 임포터가 output의 필드를 바로 고친다 ...
     Result<void> RecordObject(ObjectHandle object) noexcept;
+
+    // object의 저장되는 최상위 필드의 지금 내용과 패키지 저장 상태를 capture에 뜬다(Docs/Design/
+    // RocksStrata/15-Transactions.ko.md 15.14절). 기록부와 객체는 바꾸지 않는다. 하위 객체는
+    // 따라가지 않는다. capture에 있던 것은 성공했을 때만 바뀐다.
+    //
+    // 오류: 적용 중·열린 편집 Busy(반쯤 쓴 값을 뜨지 않게), 죽은 객체 StaleHandle, 기록할 수 없는
+    // 필드의 오류(필드 이름을 Error 로그에 남긴다), 할당 실패.
+    Result<void> CaptureObject(ObjectHandle object, ObjectCapture& capture) noexcept;
+
+    // capture를 뜬 객체를 그 내용으로 되쓴다. title의 실행 취소 단계 하나가 되고(undo하면 되쓰기
+    // 전으로 돌아간다), 다른 Transaction은 그대로다. 관찰자는 다시 하기처럼 OnUndoApplied(origin
+    // Undo)로 받고, 통지는 보통 Transaction처럼 Started·Finalized·HistoryChanged다. 패키지는 뜬 때
+    // 깨끗했고 그 뒤 저장하지 않았으면 깨끗해지고, 아니면 dirty다. 성공하면 capture는 빈다.
+    //
+    // 오류: 빈 capture InvalidArgument, 쉬고 있지 않으면(열린 Transaction·적용·통지 중) Busy,
+    // 되쓰지 못하면(객체가 죽음·hook이 거부) 그 오류다. 실패하면 객체·기록부·capture는 그대로다.
+    //
+    // 사용 예: ObjectCapture 참고.
+    Result<TransactionOutcome> RestoreObject(ObjectCapture& capture, StringView title) noexcept;
 
     // receipt의 끊기를 되돌린다: 끊기 전 기록으로 되쓰고(ApplyUndo — 관찰자는 origin Undo로 받는다)
     // 그 끊기가 새로 넣은 기록을 Transaction에서 뺀다. 되돌리지 못한 owner는 Error 로그와 함께

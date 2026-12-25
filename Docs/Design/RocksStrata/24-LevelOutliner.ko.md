@@ -110,6 +110,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
    - 쓰는 곳: 모델의 계층, 자식 고르기(Select 메뉴와 Outliner 메뉴 — UE도 트리의 자식을 고른다).
    - 끌기: 그 부모에 놓으면 이미 붙어 있는 것처럼 거절한다(`AlreadyAttached`). 빈 자리에 놓으면 부착이 없으므로 거절하고 까닭은 "{Name} always stays under {Parent}"다. UE는 둘 다 받고 아무 일도 하지 않는다. 다른 Actor에 붙이는 것은 보통 규칙이고, 붙여도 Outliner의 자리는 그대로다(UE).
    - 두 Actor가 서로를 부모로 두면(지형을 자기 region에 부착) 트리에 뿌리가 없어진다. 그때는 `OutlinerParent`를 준 쪽이 부착 부모로 돌아간다. UE에는 이 처리가 없다. 고리는 모델만 푼다. 자식 고르기와 놓기의 판정은 이 드문 경우에 `OutlinerParent`를 그대로 따른다.
+   - Actor 폴더(46.5절)와 함께: Actor가 정한 부모도 부착 부모처럼 폴더보다 먼저다. 그런 Actor를 폴더나 맨 위로 옮겨도 보이는 자리가 그대로이므로, 붙어 있지 않으면 놓기를 거절하고 "always stays under"로 알린다. UE는 받고 폴더 값만 바꾼다.
    - 시험: 부모가 트리에 보임, null이면 부착 부모, 부모가 다른 레벨이거나 지워졌으면 뿌리, 고리, 자식 고르기, 놓기의 거절.
 14. **보이지 않는 Actor(개정 12 — UE `AActor::IsListedInSceneOutliner`).** 사용자가 놓지 않은 Actor는 Outliner에 나오지 않고 어떤 길로도 선택되지 않는다. 앞에서는 WorldSettings 형만 검사했다.
    - World: `virtual bool Actor::IsListedInOutliner() const noexcept`(에디터 데이터 빌드, 기본 참). `WorldSettings`와 지형의 grass Actor([Terrain 6.8.4절](../Terrain/06-Grass.ko.md))가 거짓이다.
@@ -169,3 +170,4 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | 11 | 2026-12-25 | 세부 13: `Actor::OutlinerParent`로 부착이 아닌 부모를 보임(Terrain TN12b3의 region) |
 | 12 | 2026-12-25 | 세부 14: `Actor::IsListedInOutliner`와 공용 판정 `IsListedInEditor`(Terrain TN11c의 grass Actor) |
 | 13 | 2026-12-25 | 세부 15: 편집 World의 작업 스레드(Terrain TN11c 리뷰) |
+| 14 | 2026-12-25 | 세부 13: Actor가 정한 부모와 Actor 폴더의 순서, 놓기의 거절(지형 세션, 46장 병합) |

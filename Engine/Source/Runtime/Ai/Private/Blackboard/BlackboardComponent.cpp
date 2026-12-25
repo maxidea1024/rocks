@@ -504,6 +504,19 @@ void BlackboardComponent::ReleaseDefaultBlackboard() noexcept {
 }
 
 void BlackboardComponent::OnDefaultBlackboardReady(const ComponentAssetReady& ready) noexcept {
+    // 이미 값을 담은 blackboard의 key 배치는 바꾸지 않는다(UE와 같다 — 다음 초기화가 새 판을 쓴다).
+    // 앞의 통지가 실패였으면 아래에서 처음처럼 넣는다.
+    if (ready.refreshed) {
+        bool initialized = false;
+        (void)ready.world->With<BlackboardComponent>(
+            ready.component, [&initialized](const BlackboardComponent& component) noexcept {
+                initialized = static_cast<bool>(component.layout_);
+            });
+        if (initialized) {
+            return;
+        }
+    }
+
     // 1) 에셋 범위에서 공유 사본을 찾거나 만든다(33.4·33.5절).
     ErrorCode error = ready.error;
     SharedPtr<const BlackboardLayout> layout;

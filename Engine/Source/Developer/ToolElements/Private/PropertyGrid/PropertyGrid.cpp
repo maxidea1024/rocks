@@ -167,7 +167,7 @@ Result<void> PropertyGrid::Initialize(Args&& args) noexcept {
     rowMenu_->SetMenuFactory(MenuAnchor::MenuFactory::CreateRaw(this, &PropertyGrid::MakeRowMenu));
     auto tree = SharedPtr<TreeView>::TryMake(allocator_, allocator_, *rows_);
     auto empty = MakeGridLabel(allocator_, shaper_, PropertyGridNoResults, Typeface::Regular,
-                               ColorRef::FromTheme(ThemeSlot::White25));
+                               ColorRef{ColorSource::SubduedForeground});
     if (!tree || !empty) {
         return Result<void>::Failure(!tree ? tree.Error() : empty.Error());
     }

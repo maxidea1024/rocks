@@ -40,6 +40,8 @@ namespace {
 constexpr StringView SelfTestLevelPath = "/Game/Maps/SelfTestLevel";
 // 바꿀 이름이다.
 constexpr StringView SelfTestRenamedLabel = "SelfTestParent";
+// 저장·다시 열기에 쓰는 폴더의 이름이다(ActorFolders::DefaultName에 번호).
+constexpr StringView SelfTestFolderLabel = "NewFolder1";
 // 배치 메뉴 길이다(36장 36.4절 — PA3b): Outliner 문맥 메뉴 Place Actor → Lights → Point Light.
 constexpr StringView SelfTestPlaceSubMenu = "Place Actor";
 constexpr StringView SelfTestPlaceCategory = "Lights";
@@ -234,6 +236,12 @@ bool OutlinerView::CheckLevelFlow(const PanelSelfCheckContext& context) noexcept
     expect(CheckAssetOptions(child, context),
            "the Asset Options section browses to and edits the referenced assets");
     FlushRebuild();
+    expect(CheckVisibility(parent, child, context),
+           "the Outliner eyes hide and show actors in the editor");
+    FlushRebuild();
+    expect(CheckFolders(parent, child, context),
+           "the Outliner folders hold, move and release actors");
+    FlushRebuild();
 
     // 하나 고름 → Rename 켜짐(재지정 가능한 바인딩 — 26장 STD88).
     expect(commands_ && commands_->IsEnabled(GenericRenameCommand),
@@ -298,7 +306,15 @@ bool OutlinerView::CheckLevelFlow(const PanelSelfCheckContext& context) noexcept
                (placed.IsNull() || model_.FindByActor(placed) == OutlinerNoItem),
            "undo removes the placed actor");
 
-    // 저장 → 깨끗, 닫고 다시 열기 → 같은 label·부착.
+    // 부모를 폴더에 넣어 둔다(저장·다시 열기 뒤에도 있어야 한다 — 46.7절).
+    const ObjectHandle foldered[] = {parent};
+    Guid savedFolder;
+    WarnOutlinerCommand(
+        OutlinerFolderActions::Create(Target(), document->Revision(), foldered, {}, savedFolder),
+        "put the self-test parent in a folder");
+    FlushRebuild();
+
+    // 저장 → 깨끗, 닫고 다시 열기 → 같은 label·부착·폴더.
     expect(session_.Save(&failure).IsOk() && !session_.IsDirty(), "the self-test level saves");
     expect(session_.Close().IsOk() && session_.Open(level, &failure).IsOk(),
            "the self-test level reopens");
@@ -316,8 +332,12 @@ bool OutlinerView::CheckLevelFlow(const PanelSelfCheckContext& context) noexcept
                      (reopenedParent != OutlinerNoItem && model_.Item(i).parent == reopenedParent);
     }
 
-    expect(model_.ItemCount() == 2 && reopenedParent != OutlinerNoItem && reattached,
-           "the reopened level keeps the label and the attachment");
+    const uint32 reopenedFolder = model_.FindByFolder(savedFolder);
+    expect(model_.ItemCount() == 3 && reopenedParent != OutlinerNoItem && reattached &&
+               reopenedFolder != OutlinerNoItem &&
+               model_.Item(reopenedParent).parent == reopenedFolder &&
+               model_.Item(reopenedFolder).label.View() == SelfTestFolderLabel,
+           "the reopened level keeps the label, the attachment and the folder");
 
     // 레벨을 닫는다(셸 self-test가 레벨 없는 상태를 본다).
     expect(session_.Close().IsOk(), "the self-test level closes");

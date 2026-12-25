@@ -15,6 +15,7 @@
 #include <MaterialSchema/Nodes/Functions/FunctionCallInput.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallOutput.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputPinType.h>
 #include <MaterialSchema/Nodes/Functions/FunctionInputProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionInputProperties.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AggregateProperties.generated.h>
@@ -260,44 +261,9 @@ Result<nodegraph::NodePropertyReader> Open(Allocator& scratch, const DynamicPins
     return nodegraph::NodePropertyReader::Open(scratch, input.node.properties.bytes.View(), schema);
 }
 
-// 함수 입력 값 종류의 핀 타입이다(UE
-// UMaterialExpressionFunctionInput::GetMaterialTypeFromInputType).
-MaterialPinType FunctionInputPinType(int64 value) noexcept {
-    switch (static_cast<FunctionInputType>(value)) {
-    case FunctionInputType::Scalar:
-        return MaterialPinType::Float1;
-    case FunctionInputType::Vector2:
-        return MaterialPinType::Float2;
-    case FunctionInputType::Vector3:
-        return MaterialPinType::Float3;
-    case FunctionInputType::Vector4:
-        return MaterialPinType::Float4;
-    case FunctionInputType::Texture2D:
-        return MaterialPinType::Texture2D;
-    case FunctionInputType::TextureCube:
-        return MaterialPinType::TextureCube;
-    case FunctionInputType::Texture2DArray:
-        return MaterialPinType::Texture2DArray;
-    case FunctionInputType::Texture3D:
-        return MaterialPinType::Texture3D;
-    case FunctionInputType::StaticBool:
-        return MaterialPinType::StaticBool;
-    case FunctionInputType::MaterialAttributes:
-        return MaterialPinType::MaterialAttributes;
-    case FunctionInputType::TextureExternal:
-        return MaterialPinType::TextureExternal;
-    case FunctionInputType::Bool:
-        return MaterialPinType::Bool;
-    case FunctionInputType::Surface:
-        return MaterialPinType::Surface;
-    }
-
-    return MaterialPinType::Any;
-}
-
-bool IsKnownFunctionInputType(int64 value) noexcept {
-    return value >= static_cast<int64>(FunctionInputType::Scalar) &&
-           value <= static_cast<int64>(FunctionInputType::Surface);
+// 저장된 입력 종류의 핀 타입이다(아는 종류인지는 먼저 본다).
+MaterialPinType StoredInputPinType(int64 value) noexcept {
+    return FunctionInputPinType(static_cast<FunctionInputType>(value));
 }
 
 // Custom 출력 종류의 핀 타입이다(UE ECustomMaterialOutputType).
@@ -1013,13 +979,12 @@ Result<void> FunctionCallDynamicPins(const DynamicPinsInput& input, PinList& out
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        auto key = GuidKey(input.names, "P_", id.Value());
+        auto key = GuidKey(input.names, MaterialFunctionCallPinPrefix, id.Value());
         if (!key) {
             return Result<void>::Failure(key.Error());
         }
 
-        if (auto added =
-                AddInput(out, key.Value(), FunctionInputPinType(kind.Value()), text.Value());
+        if (auto added = AddInput(out, key.Value(), StoredInputPinType(kind.Value()), text.Value());
             !added) {
             return added;
         }
@@ -1043,7 +1008,7 @@ Result<void> FunctionCallDynamicPins(const DynamicPinsInput& input, PinList& out
             return Result<void>::Failure(!id ? id.Error() : text.Error());
         }
 
-        auto key = GuidKey(input.names, "P_", id.Value());
+        auto key = GuidKey(input.names, MaterialFunctionCallPinPrefix, id.Value());
         if (!key) {
             return Result<void>::Failure(key.Error());
         }
@@ -1075,7 +1040,7 @@ Result<void> FunctionInputDynamicPins(const DynamicPinsInput& input, PinList& ou
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const MaterialPinType type = FunctionInputPinType(kind.Value());
+    const MaterialPinType type = StoredInputPinType(kind.Value());
     if (auto added = AddNamedInput(input, out, "Preview", type, "Preview"); !added) {
         return added;
     }
@@ -1185,8 +1150,7 @@ Result<void> LayerStackDynamicPins(const DynamicPinsInput& input, PinList& out) 
             return Result<void>::Failure(key.Error());
         }
 
-        if (auto added =
-                AddInput(out, key.Value(), FunctionInputPinType(kind.Value()), text.Value());
+        if (auto added = AddInput(out, key.Value(), StoredInputPinType(kind.Value()), text.Value());
             !added) {
             return added;
         }

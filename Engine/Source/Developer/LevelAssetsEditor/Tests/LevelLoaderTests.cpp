@@ -222,6 +222,8 @@ struct CookSetup {
     // 참이면 편집 World 설정 클래스가 EditorNoteWorldSettings이고 Level의 것에 editorNote =
     // EditorNoteValue·gameValue = GameNoteValue를 둔다(쿠킹이 EditorOnly 필드를 빼는지 — WT2).
     bool editorNoteSettings = false;
+    // 레벨에 Actor 폴더 하나를 두고 첫 SaveActor를 넣는다(Docs/Design/RocksStrata 46.3절).
+    bool withFolder = false;
     // 비지 않으면 LevelAsset.lightingData 대상이다(Docs/Design/Ignis 14.6.7절).
     AssetId lightingData{};
     // 참이면 스트리밍 레벨이다(맵 설정·LevelAsset::streaming·Actor마다 늘 읽는 기술자 행 — 셀이
@@ -233,6 +235,9 @@ struct CookSetup {
 
 constexpr int32 EditorNoteValue = 7;
 constexpr int32 GameNoteValue = 9;
+// 편집 레벨의 Actor 폴더다(쿠킹이 뺀다).
+constexpr Guid FolderGuid{0x0f01de0000000001ull, 0x11};
+constexpr StringView FolderName = "Lights";
 
 // 편집 World의 node(CookedPayloadComponent 계열)에 payload를 두고 그 행(키·형·native 편집 byte)을
 // rows·bytes 끝에 둔다. refs가 있으면 키를 더한다.
@@ -390,6 +395,24 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
                 return false;
             }
         }
+
+#if ROCKS_WITH_EDITOR_DATA
+        if (setup.withFolder) {
+            auto added = world.With<Level>(level.Value(), [](Level& value) noexcept {
+                return value.AddFolder(FolderGuid, FolderName, Guid{});
+            });
+            if (!added) {
+                return false;
+            }
+
+            world.ForEachActor([&](ObjectHandle actor) noexcept {
+                if (!isSettings(actor)) {
+                    (void)world.With<Actor>(
+                        actor, [](Actor& value) noexcept { value.SetFolderId(FolderGuid); });
+                }
+            });
+        }
+#endif
 
         if (setup.withEditorOnly) {
             auto marker = world.SpawnActorDeferred<world_fixture::EditorMarkerActor>(params);
@@ -2257,6 +2280,36 @@ TEST(LevelPackage_WorldSettingsCookDropsEditorOnlyFields) {
     CHECK(values && values.Value());
     CHECK(scene.loader->UnloadLevel(Move(record.level)));
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// Actor 폴더(Docs/Design/RocksStrata 46.3절)는 편집기 정리용이라 쿠킹 본문에 없다: 폴더가 있는
+// 레벨을 쿠킹해 읽으면 Level의 목록이 비고 Actor의 폴더 id도 영이다.
+TEST(LevelLoader_CookDropsActorFolders) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    CookSetup setup{CookBulkCodec::Zstd, true};
+    setup.withFolder = true;
+    REQUIRE(scene.Start(setup));
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    REQUIRE(record.calls == 1 && record.error == ErrorCode::None);
+    CHECK(record.level.Actors() == LoadedActors);
+    auto folders = scene.world->With<Level>(
+        record.level.Level(), [](Level& value) noexcept { return value.Folders().Size(); });
+    CHECK(folders && folders.Value() == 0u);
+    usize foldered = 0;
+    scene.world->ForEachActor([&](ObjectHandle actor) noexcept {
+        auto folder =
+            scene.world->With<Actor>(actor, [](Actor& value) noexcept { return value.FolderId(); });
+        foldered += folder && folder.Value() == Guid{} ? 0u : 1u;
+    });
+    CHECK(foldered == 0u);
+    CHECK(scene.loader->UnloadLevel(Move(record.level)));
+}
+#endif
 
 // 스트리밍 레벨(Docs/Design/WorldStreaming 2.1절 규칙 1): 쿠킹 LevelAsset은 표시만 남고 기술자가
 // 없다. 주 Level이 아닌 요청은 두 길 모두 Unsupported이고 아무것도 편입하지 않으며, 주 Level이면

@@ -17,6 +17,7 @@
 namespace rocks::ui {
 
 class CommandList;
+class Frame;
 class Overlay;
 class TextLabel;
 class TextShaper;
@@ -72,6 +73,10 @@ struct EditorPreviewViewportArgs {
     EditorCommands* commands = nullptr;
     // 선택 — 셸 메뉴 등록부다. 없으면 툴바가 없다.
     MenuRegistry* menus = nullptr;
+    // 처음 카메라 방향(도)이다. 기본값은 UE USceneThumbnailInfo의 궤도 −11.25·−157.5다(48.4절 4).
+    // 궤도 yaw는 물체를 돌리는 각이라 카메라 yaw는 90 − 궤도 yaw다.
+    double initialPitch = -11.25;
+    double initialYaw = -112.5;
 };
 
 // 에셋 편집기의 미리보기 viewport다(Docs/Design/RocksStrata 48.4절 4 — UE SEditorViewport +
@@ -100,9 +105,6 @@ class ROCKS_EDITORVIEWPORT_API EditorPreviewViewport final : public ui::Element,
 public:
     // 대상의 World 경계다. 아직 모르면 빈 값이다.
     using TargetBounds = Delegate<Optional<Box<double>>()>;
-    // 처음 카메라 방향(도)이다(UE USceneThumbnailInfo 기본 — 48.4절 4).
-    static constexpr double InitialPitch = -11.25;
-    static constexpr double InitialYaw = -157.5;
     // K·L 끌기의 회전 속도(도/물리 픽셀)다(UE ViewportSkyRotationInteraction 0.22).
     static constexpr double RigDegreesPerPixel = 0.22;
 
@@ -133,9 +135,29 @@ public:
     // 장면을 보일 수 없는 까닭을 보인다(예: 대상 로드 실패). 빈 글이면 지운다.
     void SetProblem(Text&& problem) noexcept;
 
+    // 장면은 보이지만 알릴 것이 있을 때 왼쪽 아래에 보이는 글이다(예: 마지막 변경을 보이지 못해
+    // 앞의 모습이다). 빈 글이면 지운다. 가운데 안내 글이 있는 동안은 숨는다.
+    void SetNotice(Text&& notice) noexcept;
+    // 장면은 그려지지만 보여 줄 것(머티리얼 셰이더 등)이 아직 준비 중인가다. 참이면 앞 그림이
+    // 있어도 "Preparing preview..."를 보인다. 기본은 거짓이다.
+    void SetPreparing(bool preparing) noexcept;
+
+    // 알림 글이 지금 보이는가다(시험·진단).
+    bool IsNoticeShown() const noexcept;
+
+    // 다음 프레임에 툴바를 다시 짓는다(에셋 편집기가 더한 묶음의 글·아이콘·켜짐이 바뀐 뒤 —
+    // 머티리얼 미리보기의 도형 아이콘, 메시 미리보기의 LOD). 아직 툴바가 없으면 무동작이다(지을 때
+    // 지금 값을 읽는다).
+    void RefreshToolBar() noexcept;
+
     // 가운데 보이는 안내 글의 종류다(시험·진단).
     EditorPreviewHint Hint() const noexcept {
         return hintShown_;
+    }
+
+    // 마지막 장면 프레임에 이 화면이 실은 격자 선 수다(시험·진단 — 다른 장면의 선은 세지 않는다).
+    uint64 LastGridLines() const noexcept {
+        return lastGridLines_;
     }
 
     EditorViewportView& View() const noexcept {
@@ -149,9 +171,6 @@ public:
     const EditorViewportToolbarTarget& ToolbarTarget() const noexcept {
         return toolbarTarget_;
     }
-
-    // 툴바를 다시 짓는다. 에셋 편집기가 더한 묶음의 글이나 켜짐이 바뀌었을 때 부른다.
-    void RefreshToolBar() noexcept;
 
     // --- ui::Element ---
     Vec2 ComputeDesiredSize(float layoutScale) const noexcept override;
@@ -188,6 +207,7 @@ private:
     // 지금 상태의 안내 글 종류다.
     EditorPreviewHint CurrentHint() const noexcept;
     void UpdateHint() noexcept;
+    void UpdateNoticeVisibility() noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -196,9 +216,12 @@ private:
     EditorPreviewScene* scene_ = nullptr;
     TargetBounds targetBounds_{};
     Text problem_{};
+    bool isPreparing_ = false;
     SharedPtr<EditorViewportView> view_{};
     SharedPtr<ui::Overlay> toolBarHost_{};
     SharedPtr<ui::TextLabel> hint_{};
+    SharedPtr<ui::Frame> noticeBox_{};
+    SharedPtr<ui::TextLabel> noticeLabel_{};
     SharedPtr<ui::CommandList> commands_{};
     EditorViewportToolbarTarget toolbarTarget_{};
     EditorPreviewViewportContext toolbarContext_{};
@@ -206,6 +229,8 @@ private:
     UniquePtr<ShellMenuToolBar> toolBar_;
     SceneViewRegistration registration_{};
     EditorPreviewHint hintShown_ = EditorPreviewHint::None;
+    uint64 lastGridLines_ = 0;
+    bool hasNotice_ = false;
     bool toolBarTried_ = false;
     bool initialized_ = false;
     bool framePending_ = false;

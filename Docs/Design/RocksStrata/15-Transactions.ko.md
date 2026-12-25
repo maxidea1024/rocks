@@ -146,6 +146,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 | 10 | RM1b 리뷰 반영(15.13절): 없음 쪽 항목의 owner가 pairs면 Destroyed(새 Outer 아래로는 같은 handle로 되살릴 수 없다), `StructuralStep::RemapObjects`가 `Result<bool>`(바꿨는지), 바뀐 것이 있을 때만 닫을 때 `HistoryChanged`, `InspectLifecycle`의 StaleHandle 밖 오류는 실패(비움), to가 ended에도 있음 InvalidArgument, 비우기가 이미 예약됐으면 바로 reset, 대상이 다 빠진 값 단계는 남김(적용이 건너뛴다), outcome 수 정의 |
 | 9 | RM1a 리뷰 반영(15.13절): 열린 편집이 있으면 구간 열기 Busy, 지금 없는(hold) 대상은 다시 묶지 않음 |
 | 8 | RM1 설계 교차검증 반영(15.13절): 다시 묶기는 값 형 레코드가 같을 때만(배치가 바뀐 값은 버림 — 변환은 RM2), 값 상자 안 weak 교체, ended는 값 대상 빼기·참조 null·루트만 비우기, 있음 고정 놓고 다시 잡기, `StructuralStep::RemapObjects` 순수 가상, 셸 순서에 `NotifyFrameEnd`, 입력 검사(to 중복·to가 from에), `HoldBusy` 뺌(모달 프레임은 셸 일을 돌리지 않음), Prune 미루기 대신 문서 Bump 미루기, handle 자리 목록 |
+| 11 | 객체를 떠 두고 되쓰기 `CaptureObject`·`RestoreObject`(15.14절 — 머티리얼 편집기 ME6a) |
 
 ### 15.11 UE와 다른 점(요약)
 
@@ -220,3 +221,14 @@ UE 근거: `UTransBuffer::OnObjectsReinstanced`(`Editor/UnrealEd/Private/EditorT
    - 실제 Sparks R2·R3 왕복은 Sparks EI6f3c(셸 끝까지 시험)가 본다.
 9. **한계와 후속.** 배치가 바뀐 값(같은 TypeId의 새 revision struct·enum 필드, 형이 바뀐 필드)은 버린다. UE처럼 FieldId 태그로 옛 값을 새 배치로 옮기는 변환은 후속 RM2다(코어 값 상자 태그 직렬화가 필요하다).
 10. **나눔.** RM1a: 코어 CN-D32(다시 묶기·상자 handle 교체), 형식·교체 구간·문서 Bump 미루기. RM1b: `RemapObjects`·구조 단계 Remap·`SelectionSet::Remap`·시험. 끝나면 Sparks에 알린다(EI6f3b가 쓴다).
+
+### 15.14 객체를 떠 두고 되쓰기(개정 11 — 머티리얼 편집기의 Apply)
+
+에셋 편집기가 "적용하지 않은 변경 버리기"를 한다([MaterialEditor 12장](../MaterialEditor/12-ApplyAndLiveUpdate.ko.md) 12.4절). UE는 편집용 사본 객체를 고치고 버리면 되지만, 우리는 문서 객체를 바로 고치므로 그 객체를 떠 둔 내용으로 되쓴다. 기록부는 모든 에셋이 함께 쓰므로 그 지점까지 undo하는 방법은 쓰지 않는다(다른 창의 편집까지 되돌린다).
+
+1. **`CaptureObject(object, ObjectCapture&)`.** `RecordObject`와 같은 필드(저장되는 최상위 필드)를 같은 상자로 뜨고, 패키지의 dirty와 저장 수를 함께 적는다. 참조하던 객체는 모두 고정한다. 기록부의 단계가 덮는 객체도 고정한다(사본이 그 단계보다 오래 살 수 있다). 기록부는 바꾸지 않는다. 열린 Transaction 안에서도 뜰 수 있고, 적용 중이거나 열린 편집이 있으면 Busy다.
+2. **`RestoreObject(ObjectCapture&, title)`.** 뜬 내용을 "다시 할 쪽"으로 담은 값 단계 하나를 새 Transaction에 넣고 다시 하기 방향으로 적용한 뒤 닫는다. 적용이 상자와 패키지 기록을 되쓰기 전 상태로 맞바꾸므로, 닫힌 것은 보통의 실행 취소 단계다. 그 앞의 단계도 이어서 undo할 수 있다.
+3. **dirty는 19.3절 fence 그대로다.** 뜬 때 깨끗했고 그 뒤 저장하지 않았으면 깨끗해진다. 아니면 dirty다. undo하면 되쓰기 전의 dirty로 돌아온다.
+4. **실패.** 되쓰지 못하면 객체·기록부(redo 목록 포함)·dirty·사본이 모두 그대로다. 사본은 성공했을 때만 빈다.
+5. **reload.** 사본은 `RemapObjects`의 대상이 아니다. 뜬 객체가 바뀌었으면 되쓰기가 오류로 끝난다. 지금 쓰는 쪽(머티리얼·머티리얼 함수)은 Sparks 형이 아니라 바뀌지 않는다.
+6. **시험(EditorTests `ObjectCapture_`).** 여러 번 고친 뒤 되쓰기와 undo·redo 왕복, 뜬 때의 dirty와 그 뒤 저장, 거부(빈 사본·열린 Transaction·기록할 수 없는 필드·끝난 객체 — redo 목록이 남음), 할당 실패마다 그대로인지.

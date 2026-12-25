@@ -177,12 +177,12 @@ void InspectorSource::ReadDefaults() noexcept {
     }
 
     // hook이 있으면 기준은 hook이 정한다(31장 STD132 — 설정 화면은 아래 설정 층 값).
-    if (defaults_ != nullptr) {
+    if (InspectorDefaultsProvider* defaults = Defaults(); defaults != nullptr) {
         for (uint32 group = 0; group <= groups_.Size(); ++group) {
             for (const ObjectHandle target : TargetsOf(group)) {
                 for (InspectorNode& node : table_.nodes) {
                     if (node.group == group && node.resettable && !node.differs) {
-                        node.differs = defaults_->Differs(target, table_.FieldPathOf(node));
+                        node.differs = defaults->Differs(target, table_.FieldPathOf(node));
                     }
                 }
             }
@@ -254,18 +254,24 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
         return;
     }
 
-    if (defaults_ != nullptr && !RefusesWrite(*node) && !node->unreadable && dragKey_ == 0) {
+    if (InspectorDefaultsProvider* defaults = Defaults();
+        defaults != nullptr && !RefusesWrite(*node) && !node->unreadable && dragKey_ == 0) {
         if (!node->differs) {
             return;
         }
 
-        // hook이 값을 되돌리고(편집 기록 밖일 수 있다) 원본은 값을 다시 읽는다.
-        if (auto reset = defaults_->Reset(TargetsOf(*node), table_.FieldPathOf(*node)); !reset) {
+        // hook이 값을 되돌리고(편집 기록 밖일 수 있다) 원본은 값을 다시 읽는다. 문서 통지가 도는
+        // 동안 보기가 표를 다시 지으면 이 행이 사라지므로 끝날 때까지 막는다(IsResetting).
+        resetting_ = true;
+        const auto reset = defaults->Reset(TargetsOf(*node), table_.FieldPathOf(*node));
+        resetting_ = false;
+        if (!reset) {
             Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
                          node->persistId.View(), ErrorCodeName(reset.Error()));
         }
 
         ReadValues();
+        RebuildIfChanged();
         return;
     }
 
@@ -294,6 +300,17 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
     // 다시 읽기는 표를 다시 짓지 않는다. 원소 수·모양이 바뀌었으면 보기가 다음 다시 읽기에서 표와
     // 격자를 함께 짓는다(StructureChanged — 격자는 되돌리기 뒤 스스로 Refresh하지 않는다).
     AfterCommand(*node, result, "reset");
+}
+
+void InspectorSource::RebuildIfChanged() noexcept {
+    if (!structureChanged_) {
+        return;
+    }
+
+    if (auto rebuilt = Rebuild(); !rebuilt) {
+        Log::Warning(LogInspector, "The Inspector could not rebuild its rows ({Error})",
+                     ErrorCodeName(rebuilt.Error()));
+    }
 }
 
 const InspectorNode* InspectorSource::CopyNode(uint64 key) const noexcept {

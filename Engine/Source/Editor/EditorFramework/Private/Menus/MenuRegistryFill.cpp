@@ -283,6 +283,7 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
                 builder.SetNextBlockStyle(entry->styleName.View());
                 builder.SetNextBlockOverlay(entry->action.overlayIcon, entry->action.overlayColor);
                 builder.SetNextBlockLabelVisibility(entry->showLabel);
+                builder.SetNextBlockDownArrow(entry->downArrow);
             };
 
             if (entry->kind == MenuEntryKind::Command) {

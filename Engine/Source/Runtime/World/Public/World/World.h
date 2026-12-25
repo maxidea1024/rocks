@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/TypeTraits.h>
 #include <Collision/CollisionProfileTable.h>
 #include <Config/CVarDefinition.h>
@@ -1399,6 +1400,12 @@ public:
     // 저장하지 않는 Actor(SpawnParams::transient)인지다. 레코드가 없으면 거짓이다. 저장할 결과를
     // World에서 만드는 도구(조명 굽기)는 이런 Actor를 건너뛴다: 카메라가 온 길에 따라 있고 없다.
     bool IsTransientActor(ObjectHandle actor) const noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // Actor의 편집기 임시 숨김 사본이다(Actor::IsTemporarilyHiddenInEditor). 레코드가 없으면
+    // 거짓이다.
+    bool IsActorTemporarilyHiddenInEditor(ObjectHandle actor) const noexcept;
+#endif
     bool IsActorCollisionEnabled(ObjectHandle actor) const noexcept;
 
     // object가 이 World의 파괴 대기 Actor·Component인지다(스크립트 host의 PendingDestroy 조회 —
@@ -2940,6 +2947,9 @@ private:
         double initialLifeSpan = 0.0;
         bool hidden = false;
         bool collisionEnabled = true;
+#if ROCKS_WITH_EDITOR_DATA
+        bool temporarilyHiddenInEditor = false;
+#endif
         // Level 클러스터의 소속이다(Component도 같은 클러스터에 넣는다).
         bool clustered = false;
         bool awake = false;

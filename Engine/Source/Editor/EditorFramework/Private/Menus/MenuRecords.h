@@ -57,6 +57,7 @@ struct MenuEntryRecord {
     String styleName;
     // 툴바에서 이 칸만의 글자 보이기다(MenuEntryDesc::showLabel).
     Optional<bool> showLabel{};
+    bool downArrow = true;
     // 툴바에서 앞 단추의 선택지 콤보다(MenuEntryDesc::settingsCombo).
     bool settingsCombo = false;
     StoredInsert insert;

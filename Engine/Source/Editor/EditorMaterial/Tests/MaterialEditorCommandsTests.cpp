@@ -10,8 +10,12 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
+#include <GraphView/GraphFindResults.h>
 #include <TestSupport/Test.h>
+#include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Overlay.h>
 
 // 머티리얼 편집기 창 명령 목록 시험이다(Docs/Design/MaterialEditor 5.8절 ME1c2 세부 3·5, 5.10절
 // ME1c2a): 모델이 있으면 Home이 결과 노드 하나를 골라 가운데에 두고(배율 그대로) Line·Curve가
@@ -22,6 +26,7 @@ namespace material_editor_commands_tests_file {
 
 using namespace rocks;
 using editor::GraphCanvas;
+using editor::GraphFindResults;
 using editor::GraphWireShape;
 using editor::MakeMaterialEditorCommandList;
 using editor::test::CanvasBench;
@@ -37,7 +42,11 @@ bool DefineMaterialTestCommands(ui::CommandSet& set) noexcept {
         }
     }
 
-    return true;
+    return set.Add(editor::MaterialEditorSearchCommand, Text(Invariant("Search")), {}) &&
+           set.Add(editor::MaterialEditorStatsCommand, Text(Invariant("Stats")), {}) &&
+           set.Add(editor::MaterialEditorApplyCommand, Text(Invariant("Apply")), {}) &&
+           set.Add(editor::MaterialEditorLivePreviewCommand, Text(Invariant("Preview Material")),
+                   {});
 }
 
 TEST(MaterialEditor_WindowCommandsOutliveTheWindow) {
@@ -48,9 +57,9 @@ TEST(MaterialEditor_WindowCommandsOutliveTheWindow) {
     REQUIRE(set);
     REQUIRE(DefineMaterialTestCommands(*set.Value()));
     // 결과 노드 종류 대신 표본에 하나뿐인 Toggle 종류를 준다.
-    auto made =
-        MakeMaterialEditorCommandList(allocator, set.Value(), bench.commands.bindings,
-                                      WeakPtr<GraphCanvas>(bench.canvas), bench.env.typeToggle);
+    auto made = MakeMaterialEditorCommandList(allocator, set.Value(), bench.commands.bindings,
+                                              {.canvas = WeakPtr<GraphCanvas>(bench.canvas)},
+                                              bench.env.typeToggle);
     REQUIRE(made);
     SharedPtr<ui::CommandList> list = made.Value();
     // 셋 주인이 놓아도 목록이 셋을 쥔다.
@@ -60,16 +69,24 @@ TEST(MaterialEditor_WindowCommandsOutliveTheWindow) {
     CHECK(&list->Definitions() == weakSet.Lock().Get());
     // 빈 결과 노드 이름이나 셋이 없으면 만들지 않는다.
     CHECK(MakeMaterialEditorCommandList(allocator, weakSet.Lock(), bench.commands.bindings,
-                                        WeakPtr<GraphCanvas>(bench.canvas), Name{})
+                                        {.canvas = WeakPtr<GraphCanvas>(bench.canvas)}, Name{})
               .Error() == ErrorCode::InvalidArgument);
     CHECK(MakeMaterialEditorCommandList(allocator, {}, bench.commands.bindings,
-                                        WeakPtr<GraphCanvas>(bench.canvas), bench.env.typeToggle)
+                                        {.canvas = WeakPtr<GraphCanvas>(bench.canvas)},
+                                        bench.env.typeToggle)
               .Error() == ErrorCode::InvalidArgument);
 
     // 모델이 있으면 켜진다: Home이 그 노드 하나를 고르고 가운데에 둔다(배율 그대로).
     for (const Guid id : MaterialCommandIds) {
         CHECK(list->IsEnabled(id));
     }
+
+    // 찾기 화면이 없으면 Search는 꺼져 있다.
+    CHECK(!list->IsEnabled(editor::MaterialEditorSearchCommand));
+    // 적용한 상태가 없으면 Apply와 Preview Material도 꺼져 있다.
+    CHECK(!list->IsEnabled(editor::MaterialEditorApplyCommand));
+    CHECK(!list->IsEnabled(editor::MaterialEditorLivePreviewCommand) &&
+          !list->IsChecked(editor::MaterialEditorLivePreviewCommand));
 
     const int32 zoom = bench.canvas->View().zoomLevel;
     REQUIRE(list->Execute(editor::MaterialEditorHomeCommand));
@@ -127,6 +144,104 @@ TEST(MaterialEditor_WindowCommandsOutliveTheWindow) {
     list.Reset();
     made.Value().Reset();
     CHECK(!weakSet.Lock());
+}
+
+// Search(10.2절 MEF2): 닫힌 Find Results 탭을 열고, 다른 탭 뒤에 있으면 앞으로 가져온다. 캔버스
+// 모델을 떼거나 화면이 부서지면 꺼진다.
+TEST(MaterialEditor_SearchOpensFindResults) {
+    constexpr StringView OtherTab = "Test.Other";
+    CanvasBench bench;
+    REQUIRE(bench.Make());
+    Allocator& allocator = bench.env.allocator;
+    auto set = SharedPtr<ui::CommandSet>::TryMake(allocator, allocator);
+    REQUIRE(set);
+    REQUIRE(DefineMaterialTestCommands(*set.Value()));
+    auto find = SharedPtr<GraphFindResults>::TryMake(allocator, allocator, bench.shaper);
+    auto docks = SharedPtr<ui::DockManager>::TryMake(allocator, allocator);
+    auto other = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    REQUIRE(find && docks && other);
+    REQUIRE(find.Value()->Initialize());
+    ui::DockManager& area = *docks.Value();
+    area.SetTextShaper(bench.shaper);
+    constexpr TextLiteral FindTitle = Invariant("Find");
+    constexpr TextLiteral OtherTitle = Invariant("Other");
+    auto findSpawner = ui::MakeDockTabSpawner(allocator, bench.shaper, FindTitle,
+                                              SharedPtr<ui::Element>(find.Value()));
+    auto otherSpawner = ui::MakeDockTabSpawner(allocator, bench.shaper, OtherTitle,
+                                               SharedPtr<ui::Element>(other.Value()));
+    REQUIRE(findSpawner && otherSpawner);
+    REQUIRE(area.RegisterSpawner(editor::MaterialEditorFindResultsTab, Text(FindTitle), {},
+                                 ui::DockRole::Panel, true, true, Move(findSpawner.Value())));
+    REQUIRE(area.RegisterSpawner(OtherTab, Text(OtherTitle), {}, ui::DockRole::Panel, true, true,
+                                 Move(otherSpawner.Value())));
+    REQUIRE(area.OpenTab(OtherTab));
+    auto made = MakeMaterialEditorCommandList(allocator, set.Value(), bench.commands.bindings,
+                                              {.canvas = WeakPtr<GraphCanvas>(bench.canvas),
+                                               .docks = WeakPtr<ui::DockManager>(docks.Value()),
+                                               .find = WeakPtr<GraphFindResults>(find.Value())},
+                                              bench.env.typeToggle);
+    REQUIRE(made);
+    const ui::CommandList& list = *made.Value();
+    REQUIRE(list.IsEnabled(editor::MaterialEditorSearchCommand));
+    CHECK(!area.IsOpen(editor::MaterialEditorFindResultsTab));
+    REQUIRE(list.Execute(editor::MaterialEditorSearchCommand));
+    CHECK(area.IsActive(editor::MaterialEditorFindResultsTab));
+
+    REQUIRE(area.ActivateTab(OtherTab));
+    CHECK(!area.IsActive(editor::MaterialEditorFindResultsTab));
+    REQUIRE(list.Execute(editor::MaterialEditorSearchCommand));
+    CHECK(area.IsActive(editor::MaterialEditorFindResultsTab));
+
+    REQUIRE(bench.canvas->SetModel({}));
+    CHECK(!list.IsEnabled(editor::MaterialEditorSearchCommand));
+}
+
+// Stats(11.2절 MES9): 열려 있으면 다른 탭 뒤에 있어도 닫고, 닫혀 있으면 연다. 체크는 열림이다.
+// 독 영역이 없으면 꺼진다.
+TEST(MaterialEditor_StatsTogglesTheTab) {
+    constexpr StringView OtherTab = "Test.Other";
+    CanvasBench bench;
+    REQUIRE(bench.Make());
+    Allocator& allocator = bench.env.allocator;
+    auto set = SharedPtr<ui::CommandSet>::TryMake(allocator, allocator);
+    REQUIRE(set && DefineMaterialTestCommands(*set.Value()));
+    auto docks = SharedPtr<ui::DockManager>::TryMake(allocator, allocator);
+    auto stats = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    auto other = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    REQUIRE(docks && stats && other);
+    ui::DockManager& area = *docks.Value();
+    area.SetTextShaper(bench.shaper);
+    constexpr TextLiteral StatsTitle = Invariant("Stats");
+    constexpr TextLiteral OtherTitle = Invariant("Other");
+    auto statsSpawner = ui::MakeDockTabSpawner(allocator, bench.shaper, StatsTitle,
+                                               SharedPtr<ui::Element>(stats.Value()));
+    auto otherSpawner = ui::MakeDockTabSpawner(allocator, bench.shaper, OtherTitle,
+                                               SharedPtr<ui::Element>(other.Value()));
+    REQUIRE(statsSpawner && otherSpawner);
+    REQUIRE(area.RegisterSpawner(editor::MaterialEditorStatsTab, Text(StatsTitle), {},
+                                 ui::DockRole::Panel, true, true, Move(statsSpawner.Value())));
+    REQUIRE(area.RegisterSpawner(OtherTab, Text(OtherTitle), {}, ui::DockRole::Panel, true, true,
+                                 Move(otherSpawner.Value())));
+    REQUIRE(area.OpenTab(OtherTab));
+    auto made = MakeMaterialEditorCommandList(allocator, set.Value(), bench.commands.bindings,
+                                              {.canvas = WeakPtr<GraphCanvas>(bench.canvas),
+                                               .docks = WeakPtr<ui::DockManager>(docks.Value())},
+                                              bench.env.typeToggle);
+    REQUIRE(made);
+    const ui::CommandList& list = *made.Value();
+    constexpr Guid Toggle = editor::MaterialEditorStatsCommand;
+    REQUIRE(list.IsEnabled(Toggle));
+    CHECK(!list.IsChecked(Toggle));
+    REQUIRE(list.Execute(Toggle));
+    CHECK(area.IsActive(editor::MaterialEditorStatsTab) && list.IsChecked(Toggle));
+
+    REQUIRE(area.ActivateTab(OtherTab));
+    CHECK(list.IsChecked(Toggle));
+    REQUIRE(list.Execute(Toggle));
+    CHECK(!area.IsOpen(editor::MaterialEditorStatsTab) && !list.IsChecked(Toggle));
+
+    docks.Value().Reset();
+    CHECK(!list.IsEnabled(Toggle) && !list.IsChecked(Toggle));
 }
 
 } // namespace material_editor_commands_tests_file

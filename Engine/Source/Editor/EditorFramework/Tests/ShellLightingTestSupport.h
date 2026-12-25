@@ -13,6 +13,7 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/ShellHostProfile.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
@@ -256,8 +257,14 @@ struct LightingScene {
 
         results = Move(madeResults.Value());
         ShellLightBakeDesc desc;
-        desc.modules = &test::ProcessModules();
-        desc.types = &env.types;
+        auto madeProfile = UniquePtr<ShellHostProfile>::TryMake(
+            env.allocator, env.allocator, test::ProcessModules(), env.types, base.session);
+        if (!madeProfile) {
+            return false;
+        }
+
+        hostProfile = Move(madeProfile.Value());
+        desc.hostProfile = hostProfile.Get();
         desc.assets = &base.session;
         desc.levels = levels.Get();
         desc.tryout = &tryout;
@@ -325,6 +332,7 @@ struct LightingScene {
     ShellLightingPreferences preferences;
     UniquePtr<EditorLevelSession> levels;
     UniquePtr<ShellLightingResults> results;
+    UniquePtr<ShellHostProfile> hostProfile;
     UniquePtr<ShellLightBake> bake;
     bool ready = false;
 };

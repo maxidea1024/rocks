@@ -1,3 +1,4 @@
+#include "Editors/InspectorAssetLine.h"
 #include "InspectorEntryAssetValue.h"
 
 #include <Inspector/InspectorAssetEntryBox.h>
@@ -88,7 +89,7 @@ InspectorAssetEntryBox::Make(Allocator& allocator, const InspectorRowUi& ui,
 }
 
 Result<void> InspectorAssetEntryBox::Refresh() noexcept {
-    return RefreshInspectorEntryLine(line_);
+    return line_ ? line_->Refresh() : Result<void>::Failure(ErrorCode::NotReady);
 }
 
 } // namespace rocks::editor

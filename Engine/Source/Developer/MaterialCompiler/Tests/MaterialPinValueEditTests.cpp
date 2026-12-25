@@ -1,5 +1,6 @@
 #include "MaterialGraphFixture.h"
 
+#include <Base/InitializerList.h>
 #include <MaterialSchema/MaterialPinType.h>
 #include <MaterialSchema/MaterialPinValueReject.h>
 #include <NodeGraph/GraphCommand.h>
@@ -107,7 +108,21 @@ TEST(MaterialPinValue_DescribeStaticPins) {
     CHECK(info.defaultValue.components[1] == 0.0);
 
     PinValueProbe wide(env, fixture, custom3, "DefaultValue", MaterialPinType::Numeric);
-    CHECK(wide.Describe().kind == GraphPinValueKind::Vector3);
+    info = wide.Describe();
+    CHECK(info.kind == GraphPinValueKind::Color && !info.useAlpha);
+
+    // UE가 색 견본으로 보이는 결과 노드 핀이다. 알파는 없고 불투명하다. Normal은 숫자 칸이다.
+    for (const StringView key :
+         {StringView("BaseColor"), StringView("EmissiveColor"), StringView("SubsurfaceColor")}) {
+        PinValueProbe color(env, fixture, OutputNodeId, key, MaterialPinType::Float3);
+        info = color.Describe();
+        CHECK(info.kind == GraphPinValueKind::Color && !info.useAlpha);
+        CHECK(info.defaultValue.kind == GraphPinValueKind::Color);
+        CHECK(info.defaultValue.components[3] == 1.0);
+    }
+
+    PinValueProbe normal(env, fixture, OutputNodeId, "Normal", MaterialPinType::Float3);
+    CHECK(normal.Describe().kind == GraphPinValueKind::Vector3);
 
     PinValueProbe uv(env, fixture, OutputNodeId, "CustomizedUv0", MaterialPinType::Float2);
     CHECK(uv.Describe().kind == GraphPinValueKind::None);
@@ -173,7 +188,7 @@ TEST(MaterialPinValue_EncodeMatchesReflection) {
     REQUIRE(fixture.ready);
     PinValueProbe offset(env, fixture, OutputNodeId, "EmissiveColor", MaterialPinType::Float3);
     Array<uint8> bytes(env.allocator);
-    REQUIRE(offset.Encode(PinValueOf(GraphPinValueKind::Vector3, 0.25, -1.0, 2.0), bytes));
+    REQUIRE(offset.Encode(PinValueOf(GraphPinValueKind::Color, 0.25, -1.0, 2.0, 1.0), bytes));
     const Array<uint8> saved = env.Save(StoredValue(0.25f, -1.0f, 2.0f, 0.0f, 3));
     REQUIRE(!saved.IsEmpty());
     REQUIRE(bytes.Size() == saved.Size());
@@ -185,7 +200,7 @@ TEST(MaterialPinValue_EncodeMatchesReflection) {
     CHECK(same);
     GraphPinValue decoded;
     REQUIRE(offset.Decode(bytes, decoded));
-    CHECK(decoded.kind == GraphPinValueKind::Vector3);
+    CHECK(decoded.kind == GraphPinValueKind::Color && decoded.components[3] == 1.0);
     CHECK(decoded.components[0] == 0.25);
     CHECK(decoded.components[1] == -1.0);
     CHECK(decoded.components[2] == 2.0);
@@ -238,6 +253,7 @@ TEST(MaterialPinValue_DecodeMismatch) {
     CHECK(value.components[0] == 2.0);
     CHECK(value.components[1] == 2.0);
     CHECK(value.components[2] == 2.0);
+    CHECK(value.components[3] == 1.0);
     CHECK(offset.Decode(env.Save(StoredValue(1.0f, 1.0f, 0.0f, 0.0f, 2)), value).Error() ==
           ErrorCode::CorruptData);
 

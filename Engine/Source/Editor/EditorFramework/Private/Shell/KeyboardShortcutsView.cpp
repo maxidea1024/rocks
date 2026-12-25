@@ -5,10 +5,18 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
 #include <UiCore/Styles/CoreStyles.h>
 
 namespace rocks::editor {
+
+namespace {
+
+// 표 둘레 여백이다(위·왼쪽·오른쪽).
+constexpr float KeyboardShortcutsMargin = 4.0f;
+
+} // namespace
 
 KeyboardShortcutsView::KeyboardShortcutsView(Allocator& allocator, EditorCommands& commands,
                                              SharedPtr<ui::TextShaper> shaper,
@@ -49,7 +57,9 @@ Result<void> KeyboardShortcutsView::Initialize() noexcept {
 }
 
 Vec2 KeyboardShortcutsView::ComputeDesiredSize(float) const noexcept {
-    return table_ ? table_->GetDesiredSize() : Vec2{};
+    return table_ ? table_->GetDesiredSize() +
+                        Vec2{KeyboardShortcutsMargin * 2, KeyboardShortcutsMargin}
+                  : Vec2{};
 }
 
 Result<void> KeyboardShortcutsView::Arrange(const ui::Geometry& geometry) noexcept {
@@ -58,7 +68,11 @@ Result<void> KeyboardShortcutsView::Arrange(const ui::Geometry& geometry) noexce
         return Result<void>::Success();
     }
 
-    return table_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
+    // 검색 상자가 탭 가장자리에 붙지 않게 위·양옆을 띄운다(목록은 바닥까지 간다).
+    const Vec2 size{math::Max(geometry.size.x - KeyboardShortcutsMargin * 2, 0.0f),
+                    math::Max(geometry.size.y - KeyboardShortcutsMargin, 0.0f)};
+    return table_->ArrangeIfNeeded(geometry.MakeChild(
+        size, {1, 0, 0, 1, KeyboardShortcutsMargin, KeyboardShortcutsMargin}, {}, {}));
 }
 
 void KeyboardShortcutsView::OnCommandSetsChanged(EditorCommands&) noexcept {

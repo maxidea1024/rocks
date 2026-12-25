@@ -159,6 +159,55 @@ Result<void> PlaceColumn(const GraphNodeStyle& style, Span<const GraphPinRowInpu
     return Result<void>::Success();
 }
 
+// 재경유 점의 핀 줄을 가운데에 모은다(GD-V121).
+Result<void> PlaceReroutePins(const GraphNodeStyle& style, Span<const GraphPinRowInput> rows,
+                              Array<GraphPinRowLayout>& out) noexcept {
+    if (auto reserved = out.TryReserve(rows.Size()); !reserved) {
+        return reserved;
+    }
+
+    const Vec2 center = style.rerouteSize * 0.5f;
+    for (const GraphPinRowInput& row : rows) {
+        const Vec2 icon = IconSize(style, row.kind);
+        const Vec2 widget{icon.x + style.pinWidgetInset * 2.0f,
+                          icon.y + style.pinWidgetInset * 2.0f};
+        GraphPinRowLayout placed;
+        placed.widget = BoxAt(center - widget * 0.5f, widget);
+        placed.slot = placed.widget;
+        placed.icon = BoxAt(center - icon * 0.5f, icon);
+        placed.label = BoxAt(center, {});
+        placed.editor = BoxAt(center, {});
+        placed.endpoint = center;
+        (void)out.TryPushBack(placed);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ComputeRerouteLayout(const GraphNodeStyle& style, const GraphNodeLayoutInput& input,
+                                  GraphNodeLayout& out) noexcept {
+    if (auto placed = PlaceReroutePins(style, input.inputs, out.inputs); !placed) {
+        return placed;
+    }
+
+    if (auto placed = PlaceReroutePins(style, input.outputs, out.outputs); !placed) {
+        return placed;
+    }
+
+    const Vec2 size = style.rerouteSize;
+    out.size = size;
+    out.title = BoxAt({}, {});
+    out.titleText = BoxAt({}, {});
+    out.pinArea = BoxAt({}, size);
+    out.columnSplit = size.x;
+    if (HasSize(input.errorSize)) {
+        out.hasError = true;
+        out.error = BoxAt({(size.x - input.errorSize.x) * 0.5f, size.y}, input.errorSize);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNodeLayoutInput& input,
@@ -176,6 +225,10 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     if (input.inputs.Size() > nodegraph::MaxPinsPerNode ||
         input.outputs.Size() > nodegraph::MaxPinsPerNode) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    if (input.reroute) {
+        return ComputeRerouteLayout(style, input, out);
     }
 
     const GraphMargin& title = style.titlePadding;

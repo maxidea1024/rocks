@@ -124,23 +124,31 @@ bool AssetOptionsSelfTestHasHeading(Span<const AssetOptionsSelfTestItem> items) 
     return false;
 }
 
-// 첫 보이는 항목이 "Asset Options" 머리이고 그 뒤가 rows 차례 행, 그 뒤가 구분선(다음 묶음)인지다.
+// 폴더 묶음(Hierarchy) 바로 뒤가 "Asset Options" 머리이고 그 뒤가 rows 차례 행, 그 뒤가 구분선(다음
+// 묶음)인지다.
 bool AssetOptionsSelfTestSectionIs(Span<const AssetOptionsSelfTestItem> items,
                                    Span<const StringView> rows) noexcept {
-    if (items.Size() < rows.Size() + 2 || items[0].heading == nullptr ||
-        !EqualsIgnoringAsciiCase(AssetOptionsSelfTestFirstText(items[0].heading),
+    // 둘째 묶음이라 첫 구분선 다음이 머리다.
+    usize at = 0;
+    while (at < items.Size() && !items[at].separator) {
+        ++at;
+    }
+
+    ++at;
+    if (items.Size() < at + rows.Size() + 2 || items[at].heading == nullptr ||
+        !EqualsIgnoringAsciiCase(AssetOptionsSelfTestFirstText(items[at].heading),
                                  AssetOptionsSelfTestHeading)) {
         return false;
     }
 
     for (usize i = 0; i < rows.Size(); ++i) {
-        const AssetOptionsSelfTestItem& item = items[1 + i];
+        const AssetOptionsSelfTestItem& item = items[at + 1 + i];
         if (item.row == nullptr || item.row->LabelText() != rows[i]) {
             return false;
         }
     }
 
-    return items[1 + rows.Size()].separator;
+    return items[at + 1 + rows.Size()].separator;
 }
 
 ui::MenuRow* FindAssetOptionsSelfTestRow(Span<const AssetOptionsSelfTestItem> items,
@@ -285,9 +293,9 @@ bool OutlinerView::CheckAssetOptions(ObjectHandle child,
     // 첫 묶음 "Asset Options": Browse to Asset(s)·Edit M_DefaultSurface(색인에 없는 참조는 세지
     // 않는다), 단축키 칸은 지금 바인딩이다.
     const StringView oneRows[] = {AssetOptionsSelfTestBrowse, AssetOptionsSelfTestEditOne};
-    if (!expect(
-            openMenu() && AssetOptionsSelfTestSectionIs(items.View(), oneRows),
-            "the menu starts with Asset Options, Browse to Asset(s) and Edit M_DefaultSurface")) {
+    if (!expect(openMenu() && AssetOptionsSelfTestSectionIs(items.View(), oneRows),
+                "Asset Options follows the folder section with Browse to Asset(s) and Edit "
+                "M_DefaultSurface")) {
         LogAssetOptionsSelfTestItems(items.View());
     }
 

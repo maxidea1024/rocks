@@ -25,6 +25,7 @@
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <Material/MaterialReferenceTables.h>
 #include <MaterialCook/MaterialArtifactBuild.h>
+#include <MaterialCook/MaterialCookFormats.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookProcessor.h>
 #include <MaterialCook/MaterialUsageDerivation.h>
@@ -67,17 +68,6 @@ struct MaterialCookTargetSlot {
     // values 번호다.
     usize value = 0;
 };
-
-const shader::ShaderFormatFacts* FindFacts(Span<const shader::ShaderFormatFacts> formats,
-                                           StringView id) noexcept {
-    for (const shader::ShaderFormatFacts& facts : formats) {
-        if (facts.FormatId() == id) {
-            return &facts;
-        }
-    }
-
-    return nullptr;
-}
 
 // 두 값 part가 byte로 같은가(verify 대조).
 bool SameParts(Span<const NuggetValue> left, Span<const NuggetValue> right) noexcept {
@@ -1222,7 +1212,7 @@ Result<void> AddProfileTargets(CookContext& context, Span<const shader::ShaderFo
         }
 
         for (const String& format : list->formats) {
-            const shader::ShaderFormatFacts* facts = FindFacts(formats, format.View());
+            const shader::ShaderFormatFacts* facts = FindMaterialCookFormat(formats, format.View());
             if (facts == nullptr) {
                 Log::Error(LogMaterialCook, "Shader format {Format} has no format definition facts",
                            format.View());

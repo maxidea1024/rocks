@@ -1,3 +1,5 @@
+#include <Base/Compiler.h>
+
 #include "SubtreeRecord.h"
 
 #include <EditorBackend/EditorBackendLog.h>
@@ -337,6 +339,7 @@ void SubtreeRecord::DropSnapshot(SubtreeEntry& entry) noexcept {
     entry.pins.Empty();
     entry.orders.Empty();
     entry.orderedChildren.Empty();
+    entry.hiddenInEditor = false;
 }
 
 Result<void> SubtreeRecord::CaptureOrders(SubtreeEntry& entry) noexcept {
@@ -431,6 +434,11 @@ Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
         !appended) {
         return appended;
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    entry.hiddenInEditor =
+        roots_ == Roots::Actor && world_.IsActorTemporarilyHiddenInEditor(entry.root);
+#endif
 
     PinImports(entry, saved.Value().Externals());
     entry.snapshot = saved.Value().TakeBytes();
@@ -727,6 +735,19 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
                 lastNative_.error = native.error;
             }
         }
+
+#if ROCKS_WITH_EDITOR_DATA
+        if (entry->hiddenInEditor) {
+            auto hidden = world_.With<Actor>(entry->root, [](Actor& actor) noexcept {
+                actor.SetTemporarilyHiddenInEditor(true);
+            });
+            if (!hidden) {
+                Log::Warning(LogEditorBackend,
+                             "{Kind} #{Slot} is restored but could not be hidden again ({Error})",
+                             RootNoun(), entry->root.slot, ErrorCodeName(hidden.Error()));
+            }
+        }
+#endif
 
         // 되살린 뒤 남은 등록은 같은 객체의 다음 삭제를 막는다 — 곧바로 놓는다(17.8절).
         DropSnapshot(*entry);

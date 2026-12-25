@@ -13,16 +13,11 @@ GraphPinPress PinPressFor(const GraphPointerModifiers& modifiers, bool linked,
         return linked ? GraphPinPress::BreakLinks : GraphPinPress::Ignore;
     }
 
-    if ((modifiers.control || modifiers.shift) && linked) {
-        return modifiers.control ? GraphPinPress::MoveLinks : GraphPinPress::CopyLinks;
+    if (modifiers.control && linked) {
+        return GraphPinPress::MoveLinks;
     }
 
-    // 간선 없는 Shift는 핀 표시(UE MarkedPin — NG6)라 drag하지 않는다(UE 119행).
-    if (modifiers.shift) {
-        return GraphPinPress::Ignore;
-    }
-
-    return GraphPinPress::Connect;
+    return modifiers.shift ? GraphPinPress::Mark : GraphPinPress::Connect;
 }
 
 GraphWirePress WirePressFor(const GraphPointerModifiers& modifiers, bool readOnly) noexcept {
@@ -31,7 +26,7 @@ GraphWirePress WirePressFor(const GraphPointerModifiers& modifiers, bool readOnl
     }
 
     if (modifiers.alt) {
-        return GraphWirePress::BreakLink;
+        return GraphWirePress::Slice;
     }
 
     return modifiers.control ? GraphWirePress::MoveLink : GraphWirePress::Marquee;

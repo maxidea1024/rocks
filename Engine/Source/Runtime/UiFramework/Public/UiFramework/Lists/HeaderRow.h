@@ -132,6 +132,8 @@ private:
     ColumnContentWidthQuery contentWidth_;
     Delegate<void()> columnsChanged_;
     float scrollBarReserve_ = 0;
+    // 마지막 보이는 열의 오른쪽 끝이다(로컬 — 그 오른쪽 빈 자리를 열 바탕으로 칠한다).
+    float columnsEnd_ = 0;
 };
 
 } // namespace rocks::ui

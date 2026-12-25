@@ -54,4 +54,18 @@ Result<SharedPtr<TextLabel>> MakeEllipsisMarker(Allocator& allocator,
     return marker;
 }
 
+Result<void> EnableEllipsis(TextLabel& label, Allocator& allocator,
+                            const SharedPtr<TextShaper>& shaper, float fontSize,
+                            TextOverflow overflow) noexcept {
+    auto marker = MakeEllipsisMarker(allocator, shaper, fontSize);
+    if (!marker) {
+        return Result<void>::Failure(marker.Error());
+    }
+
+    label.SetEllipsisMarker(marker.Value());
+    label.SetOverflow(overflow);
+    label.SetClipToBounds(true);
+    return label.SetFullTextToolTip(true);
+}
+
 } // namespace rocks::ui

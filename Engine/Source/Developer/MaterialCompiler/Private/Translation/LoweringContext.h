@@ -325,6 +325,10 @@ public:
     Result<void> ReportAt(nodegraph::GraphDiagnosticSeverity severity, MaterialDiagnosticCode code,
                           Name pin, StringView message) noexcept;
 
+    // 잇지 않은 필수 입력의 오류다. 글에 핀의 표시 이름을 적는다("Missing input Alpha" — 이름이
+    // 없는 핀은 "Missing input").
+    Result<void> MissingInput(StringView pin) noexcept;
+
     // 이 노드가 펼친 FunctionInput 사본이면 그 호출 노드 입력(call, pin)이다(6.12절 MS2e2).
     bool FunctionInputBinding(Guid& call, Name& pin) const noexcept;
     // 호출 노드 call의 입력 pin 값이다(FunctionInput 사본 — 연결된 입력이 값 없이 오면 이 노드도

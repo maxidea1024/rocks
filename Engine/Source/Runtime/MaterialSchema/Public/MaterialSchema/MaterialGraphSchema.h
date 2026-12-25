@@ -75,6 +75,11 @@ public:
                                         nodegraph::GraphIdSource* ids, Allocator& allocator,
                                         Array<uint8>& out) const noexcept override;
 
+    // 파라미터 노드는 parameterName·parameterId, 함수 입출력 노드는 id다(WriteNewNodeProperties가
+    // ids로 정하는 필드).
+    Span<const StringView>
+    NodeIdentityFields(const nodegraph::NodeTypeDescriptor& type) const noexcept override;
+
     // 입력 핀 값 편집기 서술이다(NodeGraph 11.4.7절 GD-V57): Numeric·Float1·Double1 → Float,
     // Float2–4·Double2–4 → Vector2–4, Int1·UInt1 → Integer(범위 ±MaterialPinIntegerLimit), Bool →
     // Bool, 그 밖 None. 정의의 정적 핀이면 기본값은 정의의 MaterialPinDefault이고(Numeric 핀은 그

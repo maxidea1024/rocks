@@ -161,6 +161,10 @@ public:
     // 종류나 고아 핀이면 edge.order를 그대로 둔다(순번 규칙이 없다 — 6.3절).
     Result<void> InsertEdge(Guid graph, const GraphEdge& edge) noexcept;
 
+    // other의 명령을 순서 그대로 끝에 옮긴다(other는 빈다). 오류: other가
+    // 자신이면 InvalidArgument, 할당 실패. 실패하면 두 목록은 그대로다.
+    Result<void> Append(GraphCommandList& other) noexcept;
+
     Span<const GraphCommand> View() const noexcept {
         return commands_.View();
     }

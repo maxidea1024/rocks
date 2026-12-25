@@ -121,6 +121,10 @@ struct RuntimeMaterialRenderCache::Entry {
     bool dirty = true;
     // 읽는 중인 칸이 있다.
     bool waiting = false;
+    // 지금 사본이 옛 판을 빌린다(새 판으로 다시 만들어야 한다).
+    bool rebuildPending = false;
+    // 렌더러가 옛 판을 빌린 사본을 쓸 수 있다(새 사본을 받을 때까지).
+    bool refreshPending = false;
     bool failureReported = false;
     // 지금 사본, 렌더러가 받아들인 앞 사본(current를 아직 받지 않았을 때만), 놓을 사본들이다.
     UniquePtr<Snapshot> current;
@@ -237,7 +241,12 @@ void RuntimeMaterialRenderCache::ReleaseEntry(Entry& entry) noexcept {
         entry.retired = Move(next);
     }
 
-    for (Cell& cell : entry.cells) {
+    DropCells(entry.cells);
+    resources_.ReleaseMaterial(entry.parent);
+}
+
+void RuntimeMaterialRenderCache::DropCells(Array<Cell>& cells) noexcept {
+    for (Cell& cell : cells) {
         if (cell.wantedHeld) {
             Drop(cell.wanted);
         }
@@ -247,8 +256,7 @@ void RuntimeMaterialRenderCache::ReleaseEntry(Entry& entry) noexcept {
         }
     }
 
-    entry.cells.Clear();
-    resources_.ReleaseMaterial(entry.parent);
+    cells.Clear();
 }
 
 Result<void> RuntimeMaterialRenderCache::Hold(const RuntimeMaterialTexture& texture) noexcept {
@@ -326,6 +334,92 @@ void RuntimeMaterialRenderCache::ApplyLaneContentChanges() noexcept {
     });
     laneUsers_.ForEach(
         [](const SlotHandle&, LaneTexture& lane) noexcept { lane.contentChanged = false; });
+}
+
+void RuntimeMaterialRenderCache::NoteRefreshed(const RenderResourceSwap& swap) noexcept {
+    const auto listed = [](const Array<AssetId>& assets, AssetId asset) noexcept {
+        for (const AssetId changed : assets) {
+            if (changed == asset) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    entries_.ForEach([&](const RuntimeMaterialId&, UniquePtr<Entry>& held) noexcept {
+        Entry& entry = *held;
+        const bool parentChanged =
+            listed(swap.materials, entry.parent) || listed(swap.refilledMaterials, entry.parent);
+        bool changed = parentChanged;
+        for (Cell& cell : entry.cells) {
+            if (cell.rejected && listed(swap.textures, cell.wanted.asset)) {
+                // 쓸 수 없던 텍스처를 고쳤을 수 있다.
+                cell.rejected = false;
+                entry.waiting = true;
+            }
+
+            if (cell.hasShown && listed(swap.textures, cell.shown.asset)) {
+                RefreshShown(entry, cell);
+                changed = true;
+            }
+        }
+
+        if (!changed) {
+            return;
+        }
+
+        entry.dirty = true;
+        if (entry.current) {
+            entry.rebuildPending = true;
+            entry.refreshPending = true;
+        }
+
+        if (!parentChanged) {
+            return;
+        }
+
+        // 부모 테이블을 다시 연다. 옛 판은 사본이 있을 때만 남아 있으므로, 없으면 칸도 버린다.
+        entry.opened = false;
+        entry.seen = false;
+        if (!entry.current) {
+            DropCells(entry.cells);
+            entry.info = MaterialRenderInfo{};
+        } else if (entry.info.state == MaterialRenderState::Failed) {
+            entry.info = MaterialRenderInfo{};
+        }
+    });
+}
+
+void RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, Cell& cell) noexcept {
+    TextureRenderInfo info;
+    if (resources_.FindTexture(cell.shown.asset, info) && !info.handle.IsNull() &&
+        info.state != TextureRenderState::Failed && RuntimeTextureFits(cell.kind, info.dimension)) {
+        cell.shownRef = render::RenderTextureRef{info.handle.slot};
+        cell.shownExtent = MaterialTextureExtentOf(info);
+        return;
+    }
+
+    Log::Warning(LogRuntimeMaterial,
+                 "Runtime material of {Asset} cannot use the new version of texture {Texture} "
+                 "({State}, dimension {Dimension}); the texture of the parent is drawn instead",
+                 entry.parent, cell.shown.asset, TextureRenderStateName(info.state),
+                 static_cast<uint32>(info.dimension));
+    cell.rejected = cell.rejected || (cell.hasWanted && cell.wanted == cell.shown);
+    Drop(cell.shown);
+    cell.hasShown = false;
+}
+
+bool RuntimeMaterialRenderCache::IsRebuildPending(RuntimeMaterialId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr && entry->rebuildPending;
+}
+
+bool RuntimeMaterialRenderCache::HasPendingRefresh() const noexcept {
+    bool pending = false;
+    entries_.ForEach([&pending](const RuntimeMaterialId&, const UniquePtr<Entry>& entry) noexcept {
+        pending = pending || entry->refreshPending;
+    });
+    return pending;
 }
 
 void RuntimeMaterialRenderCache::Update() noexcept {
@@ -428,6 +522,7 @@ void RuntimeMaterialRenderCache::ReportRetry(Entry& entry, ErrorCode error) noex
 Result<void> RuntimeMaterialRenderCache::Open(Entry& entry,
                                               const MaterialRenderInfo& parent) noexcept {
     const render::RenderMaterialDesc& desc = *parent.desc;
+    Array<Cell> cells(allocator_);
     for (usize index = 0; index < desc.parameters.Size(); ++index) {
         if (desc.parameters[index].type != material::MaterialParameterType::Texture) {
             continue;
@@ -444,15 +539,54 @@ Result<void> RuntimeMaterialRenderCache::Open(Entry& entry,
             }
         }
 
-        if (auto pushed = entry.cells.TryPushBack(cell); !pushed) {
-            entry.cells.Clear();
+        if (auto pushed = cells.TryPushBack(cell); !pushed) {
             return Result<void>::Failure(pushed.Error());
         }
     }
 
+    CarryCells(entry, parent, cells);
+    entry.cells = Move(cells);
     entry.parentInfo = parent;
     entry.opened = true;
     return Result<void>::Success();
+}
+
+void RuntimeMaterialRenderCache::CarryCells(Entry& entry, const MaterialRenderInfo& parent,
+                                            Array<Cell>& cells) noexcept {
+    if (entry.cells.IsEmpty()) {
+        return;
+    }
+
+    // 칸이 남아 있으면 앞 부모 판(parentInfo)도 살아 있다(NoteRefreshed).
+    for (Cell& cell : cells) {
+        const RuntimeMaterialParameter parameter(parent.desc->parameters[cell.parameter].key);
+        auto before = FindRuntimeParameter(entry.parentInfo, parameter);
+        if (!before) {
+            continue;
+        }
+
+        for (Cell& old : entry.cells) {
+            if (old.parameter != before.Value()) {
+                continue;
+            }
+
+            const uint32 index = cell.parameter;
+            const material::MaterialTextureKind kind = cell.kind;
+            cell = old;
+            cell.parameter = index;
+            cell.kind = kind;
+            cell.rejected = false;
+            old.wantedHeld = false;
+            old.hasShown = false;
+            if (cell.hasShown && kind != old.kind) {
+                // 새 셰이더는 다른 종류의 텍스처를 읽는다. SyncCells 뒤 다시 정한다.
+                Drop(cell.shown);
+                cell.hasShown = false;
+            }
+        }
+    }
+
+    DropCells(entry.cells);
 }
 
 void RuntimeMaterialRenderCache::Fail(Entry& entry, ErrorCode error) noexcept {
@@ -823,6 +957,9 @@ RuntimeMaterialRenderCache::BuildSnapshot(Entry& entry,
 
     entry.current = Move(made.Value());
     entry.currentSent = false;
+    entry.rebuildPending = false;
+    // 렌더러가 받은 앞 사본이 없으면 옛 판을 빌린 것도 없다.
+    entry.refreshPending = entry.refreshPending && entry.accepted;
     entry.info = entry.parentInfo;
     entry.info.state = MaterialRenderState::Ready;
     entry.info.desc = &entry.current->desc;
@@ -849,7 +986,7 @@ AssetId RuntimeMaterialRenderCache::ParentOf(RuntimeMaterialId id) const noexcep
 
 bool RuntimeMaterialRenderCache::HasUnsentValues(RuntimeMaterialId id) const noexcept {
     const Entry* entry = FindEntry(id);
-    return entry != nullptr && entry->current && !entry->currentSent;
+    return entry != nullptr && entry->current && !entry->currentSent && !entry->rebuildPending;
 }
 
 void RuntimeMaterialRenderCache::MarkSent(RuntimeMaterialId id) noexcept {
@@ -859,6 +996,7 @@ void RuntimeMaterialRenderCache::MarkSent(RuntimeMaterialId id) noexcept {
     }
 
     entry->currentSent = true;
+    entry->refreshPending = entry->rebuildPending;
     if (entry->accepted) {
         entry->accepted->next = Move(entry->retired);
         entry->retired = Move(entry->accepted);

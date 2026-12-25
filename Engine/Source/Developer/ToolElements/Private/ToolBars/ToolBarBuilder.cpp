@@ -14,8 +14,8 @@ ToolBarBuilder::ToolBarBuilder(Allocator& allocator, SharedPtr<TextShaper> shape
                                SharedPtr<const CommandList> commands, ToolBarKind kind,
                                Optional<ToolBarStyle> style) noexcept
     : allocator_(allocator), shaper_(Move(shaper)), commands_(Move(commands)), kind_(kind),
-      style_(Move(style)), blocks_(allocator), noIndent_(allocator), styleNames_(allocator),
-      nextStyle_(allocator) {
+      style_(Move(style)), styleName_(allocator), blocks_(allocator), noIndent_(allocator),
+      styleNames_(allocator), nextStyle_(allocator) {
     if (!shaper_) {
         status_ = Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -82,10 +82,12 @@ void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept
             block->overlayColor = nextOverlayColor_;
         }
 
+        block->downArrow = nextDownArrow_;
         nextOverlay_ = VectorImageKey{};
         nextOverlayColor_ = ColorRef{ColorSource::Foreground};
         block->labelVisibility = nextLabelVisibility_;
         nextLabelVisibility_ = {};
+        nextDownArrow_ = true;
     }
 
     status_ = blocks_.TryPushBack(Move(block));
@@ -306,6 +308,14 @@ void ToolBarBuilder::SetLabelVisibility(Optional<bool> visible) noexcept {
     labelVisibility_ = visible;
 }
 
+void ToolBarBuilder::SetStyleName(StringView name) noexcept {
+    if (!status_) {
+        return;
+    }
+
+    status_ = styleName_.TryAssign(name);
+}
+
 void ToolBarBuilder::SetNextBlockStyle(StringView name) noexcept {
     if (!status_) {
         return;
@@ -323,11 +333,16 @@ void ToolBarBuilder::SetNextBlockLabelVisibility(Optional<bool> visible) noexcep
     nextLabelVisibility_ = visible;
 }
 
+void ToolBarBuilder::SetNextBlockDownArrow(bool shown) noexcept {
+    nextDownArrow_ = shown;
+}
+
 void ToolBarBuilder::DropNextBlockLook() noexcept {
     nextStyle_ = String(allocator_);
     nextOverlay_ = VectorImageKey{};
     nextOverlayColor_ = ColorRef{ColorSource::Foreground};
     nextLabelVisibility_ = {};
+    nextDownArrow_ = true;
 }
 
 Result<SharedPtr<ToolBar>> ToolBarBuilder::MakeToolBar() noexcept {
@@ -346,7 +361,8 @@ Result<SharedPtr<ToolBar>> ToolBarBuilder::MakeToolBar() noexcept {
                                              .commands = commands_,
                                              .blocks = &blocks_,
                                              .noIndent = &noIndent_,
-                                             .styleNames = &styleNames_});
+                                             .styleNames = &styleNames_,
+                                             .styleName = styleName_.View()});
     if (!made) {
         return Result<SharedPtr<ToolBar>>::Failure(made.Error());
     }

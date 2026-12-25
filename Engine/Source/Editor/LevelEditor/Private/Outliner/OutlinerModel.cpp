@@ -18,28 +18,31 @@ StringView OutlinerSchemaText(Span<const char> text) noexcept {
     return StringView(text.Data(), text.Size());
 }
 
+uint64 GuidKeySeed(const Guid& guid) noexcept {
+    return HashCombine(MixHash(guid.high), MixHash(guid.low));
+}
+
 // Actor 항목 키의 씨앗이다(entityGuid 두 칸을 섞는다 — guid가 비면 handle 해시).
 uint64 KeySeed(const Actor& actor, ObjectHandle handle) noexcept {
     const Guid guid = actor.GetEntityGuid();
-    if (guid == Guid{}) {
-        return Hash<ObjectHandle>{}(handle);
-    }
-
-    return HashCombine(MixHash(guid.high), MixHash(guid.low));
+    return guid == Guid{} ? Hash<ObjectHandle>{}(handle) : GuidKeySeed(guid);
 }
 
 } // namespace
 
 OutlinerModel::OutlinerModel(Allocator& allocator) noexcept
-    : allocator_(allocator), items_(allocator), roots_(allocator), keyIndex_(allocator),
-      actorIndex_(allocator), query_(allocator), worldLabel_(allocator) {
+    : allocator_(allocator), folders_(allocator), items_(allocator), roots_(allocator),
+      keyIndex_(allocator), actorIndex_(allocator), folderIndex_(allocator), query_(allocator),
+      worldLabel_(allocator) {
 }
 
 void OutlinerModel::Clear() noexcept {
+    folders_.Clear();
     items_.Clear();
     roots_.Clear();
     keyIndex_.Clear();
     actorIndex_.Clear();
+    folderIndex_.Clear();
     worldLabel_.Clear();
     hasWorld_ = false;
 }
@@ -59,6 +62,29 @@ uint64 OutlinerModel::UniqueKey(uint64 seed) const noexcept {
     }
 
     return key;
+}
+
+Result<void> OutlinerModel::AddFolder(const LevelFolder& folder) noexcept {
+    OutlinerItem item(allocator_);
+    item.kind = OutlinerItemKind::Folder;
+    item.key = UniqueKey(GuidKeySeed(folder.id));
+    item.folder = folder.id;
+    item.empty = true;
+    item.order = items_.Size();
+    if (auto named = item.label.TryAssign(folder.label.View()); !named) {
+        return named;
+    }
+
+    const auto index = static_cast<uint32>(items_.Size());
+    if (auto indexed = keyIndex_.Insert(item.key, index); !indexed) {
+        return Result<void>::Failure(indexed.Error());
+    }
+
+    if (auto indexed = folderIndex_.Insert(folder.id, index); !indexed) {
+        return Result<void>::Failure(indexed.Error());
+    }
+
+    return items_.TryPushBack(Move(item));
 }
 
 Result<void> OutlinerModel::AddActor(World& world, ObjectHandle actor) noexcept {
@@ -96,6 +122,8 @@ Result<void> OutlinerModel::AddActor(World& world, ObjectHandle actor) noexcept 
     }
 
     const StringView label = object.Label();
+    item.hidden = object.IsTemporarilyHiddenInEditor();
+    item.folder = object.FolderId();
     item.labelEmpty = label.IsEmpty();
     if (auto named = item.label.TryAssign(item.labelEmpty ? item.type.View() : label); !named) {
         return named;
@@ -116,7 +144,14 @@ Result<void> OutlinerModel::AddActor(World& world, ObjectHandle actor) noexcept 
 Result<void> OutlinerModel::Rebuild(World& world, ObjectHandle level,
                                     StringView levelName) noexcept {
     Clear();
-    Result<void> failure = Result<void>::Success();
+    // 레벨이 없으면 폴더도 없다. 폴더가 먼저라 Actor 키가 폴더 키를 비킨다.
+    Result<void> failure = level.IsNull() ? Result<void>::Success() : folders_.Read(world, level);
+    for (const LevelFolder& folder : folders_.Folders()) {
+        if (failure) {
+            failure = AddFolder(folder);
+        }
+    }
+
     world.ForEachActor([&](ObjectHandle actor) noexcept {
         if (!failure || world.IsPendingDestroy(actor)) {
             return;
@@ -140,20 +175,7 @@ Result<void> OutlinerModel::Rebuild(World& world, ObjectHandle level,
         return failure;
     }
 
-    // 부모는 같은 레벨 항목일 때만 잇는다(다른 레벨 부모면 뿌리 — 24.5절 세부 1).
-    for (OutlinerItem& item : items_) {
-        item.parent = FindByActor(OutlinerActions::ParentActor(world, item.actor));
-    }
-
-    // Actor가 정한 부모가 다시 그 Actor에 붙어 있으면 부착 부모로 돌아간다(24.5절 세부 13).
-    // 부착만으로는 고리가 생기지 않는다.
-    for (uint32 index = 0; index < items_.Size(); ++index) {
-        const uint32 attached = FindByActor(AttachParentActor(world, items_[index].actor));
-        if (items_[index].parent != attached && IsInCycle(index)) {
-            items_[index].parent = attached;
-        }
-    }
-
+    LinkParents(world);
     if (auto applied = ApplyView(); !applied) {
         Clear();
         return applied;
@@ -186,6 +208,49 @@ bool OutlinerModel::IsInCycle(uint32 item) const noexcept {
     return false;
 }
 
+void OutlinerModel::LinkParents(World& world) noexcept {
+    for (OutlinerItem& item : items_) {
+        if (item.kind == OutlinerItemKind::Folder) {
+            item.parent = FindByFolder(folders_.Find(item.folder)->parent);
+            continue;
+        }
+
+        // 부모는 같은 레벨 항목일 때만 잇는다(다른 레벨 부모면 뿌리 — 24.5절 세부 1).
+        item.parent = FindByActor(OutlinerActions::ParentActor(world, item.actor));
+    }
+
+    // Actor가 정한 부모가 다시 그 Actor에 붙어 있으면 부착 부모로 돌아간다(24.5절 세부 13).
+    // 부착만으로는 고리가 생기지 않는다.
+    for (uint32 index = 0; index < items_.Size(); ++index) {
+        if (items_[index].kind == OutlinerItemKind::Folder) {
+            continue;
+        }
+
+        const uint32 attached = FindByActor(AttachParentActor(world, items_[index].actor));
+        if (items_[index].parent != attached && IsInCycle(index)) {
+            items_[index].parent = attached;
+        }
+    }
+
+    // 부모 Actor가 없으면 자기 폴더다(부모가 먼저 — STD291, 없는 폴더면 뿌리).
+    for (OutlinerItem& item : items_) {
+        if (item.kind == OutlinerItemKind::Actor && item.parent == OutlinerNoItem) {
+            item.parent = FindByFolder(item.folder);
+        }
+    }
+
+    // Actor가 든 폴더의 조상은 비지 않았다. 이미 그렇게 본 폴더면 그 위도 그렇다.
+    for (const OutlinerItem& item : items_) {
+        if (item.kind != OutlinerItemKind::Actor) {
+            continue;
+        }
+
+        for (uint32 at = item.parent; IsFolder(at) && items_[at].empty; at = items_[at].parent) {
+            items_[at].empty = false;
+        }
+    }
+}
+
 uint32 OutlinerModel::ItemCount() const noexcept {
     return static_cast<uint32>(items_.Size());
 }
@@ -202,6 +267,19 @@ uint32 OutlinerModel::FindByKey(uint64 key) const noexcept {
 uint32 OutlinerModel::FindByActor(ObjectHandle actor) const noexcept {
     const uint32* found = actorIndex_.Find(actor);
     return found ? *found : OutlinerNoItem;
+}
+
+uint32 OutlinerModel::FindByFolder(const Guid& folder) const noexcept {
+    const uint32* found = folderIndex_.Find(folder);
+    return found ? *found : OutlinerNoItem;
+}
+
+bool OutlinerModel::IsActor(uint32 index) const noexcept {
+    return index < items_.Size() && items_[index].kind == OutlinerItemKind::Actor;
+}
+
+bool OutlinerModel::IsFolder(uint32 index) const noexcept {
+    return index < items_.Size() && items_[index].kind == OutlinerItemKind::Folder;
 }
 
 uint32 OutlinerModel::RootCount() const noexcept {
@@ -227,6 +305,16 @@ uint32 OutlinerModel::ChildAt(uint32 parent, uint32 index) const noexcept {
 bool OutlinerModel::Precedes(uint32 a, uint32 b) const noexcept {
     const OutlinerItem& left = items_[a];
     const OutlinerItem& right = items_[b];
+    // 폴더는 방향과 무관하게 먼저다(UE FFolderTreeItem 정렬 우선순위).
+    if (left.kind != right.kind) {
+        return left.kind == OutlinerItemKind::Folder;
+    }
+
+    // 보임이 다르면 방향이 정하고, 같으면 방향과 무관하게 이름 오름이다.
+    if (sortColumn_ == OutlinerSortColumn::Visibility && left.hidden != right.hidden) {
+        return ascending_ ? left.hidden : !left.hidden;
+    }
+
     int compared = 0;
     if (sortColumn_ == OutlinerSortColumn::Type) {
         compared = CompareIgnoringAsciiCase(left.type.View(), right.type.View());
@@ -237,7 +325,8 @@ bool OutlinerModel::Precedes(uint32 a, uint32 b) const noexcept {
     }
 
     if (compared != 0) {
-        return ascending_ ? compared < 0 : compared > 0;
+        const bool ascending = ascending_ || sortColumn_ == OutlinerSortColumn::Visibility;
+        return ascending ? compared < 0 : compared > 0;
     }
 
     // 같은 값은 Spawn 순번 오름이다(방향과 무관 — 다시 만들어도 순서가 흔들리지 않는다).
@@ -247,13 +336,16 @@ bool OutlinerModel::Precedes(uint32 a, uint32 b) const noexcept {
 Result<void> OutlinerModel::ApplyView() noexcept {
     const StringView query = query_.View();
     for (OutlinerItem& item : items_) {
+        const bool hiddenEmpty = hideEmptyFolders_ && item.empty && item.folder != keptFolder_;
         item.included =
-            query.IsEmpty() || item.label.View().Contains(query, StringComparison::IgnoreAsciiCase);
+            !hiddenEmpty && (query.IsEmpty() ||
+                             item.label.View().Contains(query, StringComparison::IgnoreAsciiCase));
         item.children.Clear();
     }
 
-    if (!query.IsEmpty()) {
-        // 맞는 항목의 조상도 든다(부착 규칙이 고리를 막지만 깊이는 항목 수로 묶는다).
+    if (!query.IsEmpty() || hideEmptyFolders_) {
+        // 맞는 항목과 남긴 빈 폴더의 조상도 든다(부착 규칙이 고리를 막지만 깊이는 항목 수로
+        // 묶는다).
         for (usize i = 0; i < items_.Size(); ++i) {
             if (!items_[i].included) {
                 continue;
@@ -281,6 +373,8 @@ Result<void> OutlinerModel::ApplyView() noexcept {
         }
     }
 
+    // 보임 정렬이 폴더의 값을 쓰므로 정렬보다 먼저다.
+    UpdateFolderVisibility();
     const auto precedes = [this](uint32 a, uint32 b) noexcept { return Precedes(a, b); };
     roots_.Sort(precedes);
     for (OutlinerItem& item : items_) {
@@ -296,6 +390,16 @@ Result<void> OutlinerModel::SetFilter(StringView query) noexcept {
     }
 
     return ApplyView();
+}
+
+Result<void> OutlinerModel::SetHideEmptyFolders(bool hide) noexcept {
+    hideEmptyFolders_ = hide;
+    keptFolder_ = Guid{};
+    return ApplyView();
+}
+
+void OutlinerModel::KeepFolder(const Guid& folder) noexcept {
+    keptFolder_ = folder;
 }
 
 bool OutlinerModel::IsFiltering() const noexcept {
@@ -323,11 +427,133 @@ bool OutlinerModel::IsAscending() const noexcept {
 OutlinerActorCounts OutlinerModel::CountActors() const noexcept {
     OutlinerActorCounts counts;
     for (const OutlinerItem& item : items_) {
+        if (item.kind != OutlinerItemKind::Actor) {
+            continue;
+        }
+
         ++counts.total;
         counts.shown += item.included ? 1u : 0u;
     }
 
     return counts;
+}
+
+bool OutlinerModel::RefreshVisibility(const World& world) noexcept {
+    bool changed = false;
+    for (OutlinerItem& item : items_) {
+        if (item.kind != OutlinerItemKind::Actor) {
+            continue;
+        }
+
+        const bool hidden = world.IsActorTemporarilyHiddenInEditor(item.actor);
+        changed = changed || hidden != item.hidden;
+        item.hidden = hidden;
+    }
+
+    if (changed) {
+        UpdateFolderVisibility();
+    }
+
+    return changed;
+}
+
+void OutlinerModel::UpdateFolderVisibility() noexcept {
+    for (OutlinerItem& item : items_) {
+        if (item.kind == OutlinerItemKind::Folder) {
+            item.hidden = false;
+            item.containsActors = false;
+        }
+    }
+
+    // 폴더에 바로 든 Actor마다 조상 폴더를 채운다. 이미 같은 결론이면 멈춘다(조상도 그렇다).
+    for (const OutlinerItem& item : items_) {
+        if (item.kind != OutlinerItemKind::Actor || !item.included) {
+            continue;
+        }
+
+        for (uint32 at = item.parent; IsFolder(at); at = items_[at].parent) {
+            OutlinerItem& folder = items_[at];
+            if (folder.containsActors && (item.hidden || !folder.hidden)) {
+                break;
+            }
+
+            folder.hidden = item.hidden;
+            folder.containsActors = true;
+        }
+    }
+}
+
+bool OutlinerModel::IsWorldVisible() const noexcept {
+    bool counted = false;
+    for (const uint32 root : roots_) {
+        const OutlinerItem& item = items_[root];
+        if (item.kind == OutlinerItemKind::Folder && !item.containsActors) {
+            continue;
+        }
+
+        if (!item.hidden) {
+            return true;
+        }
+
+        counted = true;
+    }
+
+    return !counted;
+}
+
+Result<void> OutlinerModel::AppendSubtree(uint32 item, Array<ObjectHandle>& out) const noexcept {
+    if (item >= items_.Size()) {
+        return Result<void>::Success();
+    }
+
+    // 깊은 부착에도 호출 깊이가 늘지 않게 번호 목록으로 넓이 우선으로 훑는다.
+    Array<uint32> pending(allocator_);
+    if (auto pushed = pending.TryPushBack(item); !pushed) {
+        return pushed;
+    }
+
+    for (usize i = 0; i < pending.Size(); ++i) {
+        const OutlinerItem& current = items_[pending[i]];
+        if (current.kind == OutlinerItemKind::Actor) {
+            if (auto pushed = out.TryPushBack(current.actor); !pushed) {
+                return pushed;
+            }
+        }
+
+        if (auto appended = pending.TryAppend(current.children.View()); !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> OutlinerModel::AppendFolderActors(uint32 folder, bool descendants,
+                                               Array<ObjectHandle>& out) const noexcept {
+    if (!IsFolder(folder)) {
+        return Result<void>::Success();
+    }
+
+    for (const OutlinerItem& item : items_) {
+        if (item.kind != OutlinerItemKind::Actor) {
+            continue;
+        }
+
+        uint32 at = item.parent;
+        while (descendants && at != OutlinerNoItem && at != folder) {
+            at = items_[at].parent;
+        }
+
+        if (at != folder) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(item.actor); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::editor
