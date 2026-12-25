@@ -1,7 +1,6 @@
 #include "PlumeLog.h"
 #include "PlumeRendererLayoutBuilder.h"
 
-#include <Core/Move.h>
 #include <Plume/PlumeBindingNames.h>
 #include <Plume/PlumeDataSetLayout.h>
 #include <Plume/PlumeMeshLayout.h>
@@ -51,7 +50,8 @@ static_assert(sizeof(MeshLayoutPreviousSlots) / sizeof(MeshLayoutPreviousSlots[0
 
 } // namespace
 
-PlumeMeshLayout::PlumeMeshLayout(Allocator& allocator) noexcept : parameterBindings_(allocator) {
+PlumeMeshLayout::PlumeMeshLayout(Allocator& allocator) noexcept
+    : parameterBindings_(allocator), enabledBinding_(allocator) {
 }
 
 const PlumeRendererColumn& PlumeMeshLayout::Column(PlumeMeshLayoutSlot slot) const noexcept {
@@ -68,6 +68,7 @@ void PlumeMeshLayout::Reset() noexcept {
     materialParamValidMask_ = 0;
     preciseMotionVectors_ = false;
     parameterBindings_.Clear();
+    PlumeLayoutClearParameter(enabledBinding_);
 }
 
 Result<void> PlumeMeshLayout::Build(const PlumeMeshRendererProperties& mesh,
@@ -94,12 +95,15 @@ Result<void> PlumeMeshLayout::BuildColumns(const PlumeMeshRendererProperties& me
     const StringView emitter = context.sourceEmitterName;
     PlumeLayoutPlacement placement(allocator);
 
+    if (auto placed = PlumeLayoutPlaceEnabled(mesh.enabledBinding, mode, emitter, particles,
+                                              placement, enabledBinding_);
+        !placed) {
+        return placed;
+    }
+
     // 입자가 아닌 binding을 매개변수 목록에 둔다.
     auto addParameter = [&](uint32 slot) noexcept -> Result<void> {
-        PlumeRendererParameterBinding parameter(allocator);
-        parameter.slot = slot;
-        parameter.name = Move(placement.name);
-        return parameterBindings_.TryPushBack(Move(parameter));
+        return PlumeLayoutPushParameter(placement, slot, parameterBindings_);
     };
 
     auto place = [&](const PlumeAttributeBinding& binding,

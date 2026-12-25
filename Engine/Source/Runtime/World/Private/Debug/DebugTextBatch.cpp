@@ -12,7 +12,7 @@ void DebugTextBatch::AddLabel(const Vec3d& location, StringView text) noexcept {
 }
 
 void DebugTextBatch::AddLabel(const Vec3d& location, StringView text, Color color) noexcept {
-    if (text.IsEmpty() || !location.IsFinite()) {
+    if (text.IsEmpty() || !text.IsValidUtf8() || !location.IsFinite()) {
         return;
     }
 
@@ -31,6 +31,10 @@ void DebugTextBatch::AddLine(StringView text) noexcept {
 }
 
 void DebugTextBatch::AddLine(StringView text, Color color) noexcept {
+    if (!text.IsValidUtf8()) {
+        return;
+    }
+
     usize begin = 0;
     if (!Store(text, begin)) {
         return;
