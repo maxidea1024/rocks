@@ -30,6 +30,7 @@ namespace rocks::editor {
 class AssetBrowserModel;
 struct AssetOperationRecord;
 class EditorAssetSession;
+class ImportProgress;
 
 // 삭제 확인 대화상자가 보이는 참조자 경로 수 상한이다(넘으면 "외 N개" — 22.5절 ST8a5b 4).
 inline constexpr usize AssetBrowserReferencerListLimit = 20;
@@ -268,9 +269,12 @@ private:
     void RunImports() noexcept;
     // step대로 다음 파일로 가거나(Advance) 남은 파일을 모두 건너뛴다(Cancel — Info).
     void AdvanceImports(ImportStep step) noexcept;
-    ImportStep StartImport() noexcept;
+    // progress는 지금 바퀴의 진행 창이다(원본을 읽는 동안 누른 Cancel을 본다).
+    ImportStep StartImport(const ImportProgress& progress) noexcept;
+    // from부터 따로 가져올 파일 수다(앞 항목의 시퀀스에 든 파일은 뺀다).
+    usize ImportsFrom(usize from) const noexcept;
     // 임포트 창을 묻는다(물었으면 Wait, 원본을 읽지 못하면 실패 줄과 Advance).
-    ImportStep AskImportOptions() noexcept;
+    ImportStep AskImportOptions(const ImportProgress& progress) noexcept;
     void AnswerImportOptions(AssetBrowserImportOptionsAnswer answer) noexcept;
     // 지금 항목의 물음에 답했다. choice가 있으면 충돌 답이다. 바퀴를 다시 돌아 진행 창 안에서
     // 가져온다(23.9절 1).

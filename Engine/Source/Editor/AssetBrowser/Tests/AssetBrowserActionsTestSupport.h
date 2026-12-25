@@ -132,6 +132,8 @@ public:
     void ChooseImportOptions(const AssetBrowserImportOptionsQuestion& question,
                              ImportOptionsCallback&& onAnswer) noexcept override {
         ++optionsAsked;
+        Delegate<void()> opening = Move(onOptions);
+        (void)opening.ExecuteIfBound();
         lastOptions = question.options;
         lastFileCount = question.fileCount;
         lastCanSequence = question.canSequence;
@@ -260,6 +262,8 @@ public:
     Array<AssetBrowserImportFailureReason> importReasons;
     Array<String> importSources;
     Array<AssetDiagnosticCode> importDiagnostics;
+    // 임포트 창을 묻자마자 부른다(물음이 열리는 바퀴 안 — 한 번 쓰고 지운다).
+    Delegate<void()> onOptions;
     // 임포트 창 물음이다.
     usize optionsAsked = 0;
     AssetImportOptionPreview* lastOptions = nullptr;

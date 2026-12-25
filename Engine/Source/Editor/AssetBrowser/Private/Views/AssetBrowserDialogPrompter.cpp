@@ -302,6 +302,11 @@ void AssetBrowserDialogPrompter::CloseOpen() noexcept {
         Log::Warning(LogAssetBrowser, "The Asset Browser dialog could not be closed ({Error})",
                      ErrorCodeName(closed.Error()));
         open_.Reset();
+        // 닫히지 않은 창이 다음 물음의 options를 만지지 않게 한다.
+        if (importOptions_) {
+            importOptions_->Detach();
+            importOptions_.Reset();
+        }
     }
 }
 
@@ -750,6 +755,11 @@ void AssetBrowserDialogPrompter::HandleImportOptionsClosed(int32 result) noexcep
     open_.Reset();
     ImportOptionsCallback answer = Move(pendingImportOptions_);
     const SharedPtr<AssetImportOptionsView> view = Move(importOptions_);
+    if (!view) {
+        (void)answer.ExecuteIfBound(AssetBrowserImportOptionsAnswer{});
+        return;
+    }
+
     // 답한 뒤 동작이 options를 놓는다. 닫은 창은 다음 프레임에 빠지므로 내용이 먼저 놓는다.
     view->Detach();
     (void)answer.ExecuteIfBound(AssetBrowserImportOptionsAnswer{

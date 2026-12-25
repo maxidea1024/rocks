@@ -251,9 +251,19 @@ Result<void> AssetBrowserActions::NameImport(const AssetBrowserImportItem& item,
         return Result<void>::Failure(clean.Error());
     }
 
+    StringView tidy = cleaned.View();
+    if (sequence) {
+        // 정리가 끝의 구두점을 '_'로 바꾼다(ASCII가 아닌 구두점 — 앞에서 떼지 않은 것).
+        usize bytes = tidy.ByteCount();
+        while (bytes != 0 && tidy.Data()[bytes - 1] == '_') {
+            --bytes;
+        }
+
+        tidy = bytes != 0 ? tidy.SliceBytes(0, bytes) : tidy;
+    }
+
     // 64 byte를 넘으면 code point 경계에서 자른다(23장 STD52 — 해시 접미는 교환 경로만).
-    const StringView name =
-        cleaned.View().SliceBytes(0, CodePointPrefix(cleaned.View(), MaxNameComponentBytes));
+    const StringView name = tidy.SliceBytes(0, CodePointPrefix(tidy, MaxNameComponentBytes));
     DuplicateNameSequence names(name);
     String candidate(allocator_);
     String text(allocator_);
@@ -359,7 +369,7 @@ void AssetBrowserActions::RunImports() noexcept {
                 progress.EnterItem(StemOf(FileNameOf(imports_[next_].source.View())));
             }
 
-            const ImportStep step = StartImport();
+            const ImportStep step = StartImport(progress);
             if (step == ImportStep::Wait) {
                 // 콜백이 그 자리에서 답했다.
                 if (importResumePending_) {
@@ -399,8 +409,17 @@ void AssetBrowserActions::AdvanceImports(ImportStep step) noexcept {
 
     // 지금 파일과 그 뒤를 건너뛴다(이미 한 것은 남는다 — 23장 STD53).
     Log::Info(LogAssetBrowser, "The import was canceled; {Count} remaining file(s) were skipped",
-              imports_.Size() - next_);
+              ImportsFrom(next_));
     next_ = imports_.Size();
+}
+
+usize AssetBrowserActions::ImportsFrom(usize from) const noexcept {
+    usize count = 0;
+    for (usize at = from; at < imports_.Size(); ++at) {
+        count += imports_[at].covered ? 0 : 1;
+    }
+
+    return count;
 }
 
 void AssetBrowserActions::ContinueImport(Optional<AssetBrowserImportChoice> choice) noexcept {
@@ -409,7 +428,8 @@ void AssetBrowserActions::ContinueImport(Optional<AssetBrowserImportChoice> choi
     RunImports();
 }
 
-AssetBrowserActions::ImportStep AssetBrowserActions::StartImport() noexcept {
+AssetBrowserActions::ImportStep
+AssetBrowserActions::StartImport(const ImportProgress& progress) noexcept {
     importAnswered_ = false;
     const Optional<AssetBrowserImportChoice> answered = importChoice_;
     importChoice_.Reset();
@@ -447,7 +467,7 @@ AssetBrowserActions::ImportStep AssetBrowserActions::StartImport() noexcept {
 
     // 창이 이름을 바꿀 수 있으므로 충돌보다 먼저 묻는다(23.10절 3).
     if (item.importer->Info().previewsOptions && !item.optionsChosen) {
-        return AskImportOptions();
+        return AskImportOptions(progress);
     }
 
     auto target = ParseLogicalPath(allocator_, item.target.View());
@@ -487,7 +507,7 @@ AssetBrowserActions::ImportStep AssetBrowserActions::StartImport() noexcept {
         {.path = item.target.View(),
          .source = item.source.View(),
          .overwrite = overwrite,
-         .more = next_ + 1 < imports_.Size()},
+         .more = ImportsFrom(next_ + 1) != 0},
         AssetBrowserPrompter::ImportConflictCallback::CreateWeakLambda(
             token_, [this, overwrite](AssetBrowserImportAnswer answer) noexcept {
                 // 첫 단추는 갈래가 정한다(Overwrite·Replace를 바꿔 답해도 보인 단추대로).
@@ -509,7 +529,8 @@ AssetBrowserActions::ImportStep AssetBrowserActions::StartImport() noexcept {
     return ImportStep::Wait;
 }
 
-AssetBrowserActions::ImportStep AssetBrowserActions::AskImportOptions() noexcept {
+AssetBrowserActions::ImportStep
+AssetBrowserActions::AskImportOptions(const ImportProgress& progress) noexcept {
     const AssetBrowserImportItem& item = imports_[next_];
     const StringView source = item.source.View();
     importOptions_.Emplace(allocator_);
@@ -520,6 +541,11 @@ AssetBrowserActions::ImportStep AssetBrowserActions::AskImportOptions() noexcept
         !previewed) {
         AddImportFailure(source, previewed.Error());
         return ImportStep::Advance;
+    }
+
+    // 원본을 읽는 동안 취소했으면 묻지 않는다.
+    if (progress.IsCancellationRequested()) {
+        return ImportStep::Cancel;
     }
 
     // 확인란을 바꾸면 이름이 바뀐다. 두 이름을 모두 보인다.
@@ -742,9 +768,10 @@ AssetBrowserActions::ApplyImport(AssetBrowserImportChoice choice) noexcept {
         return next;
     }
 
-    Log::Info(LogAssetBrowser,
-              "The import of '{Source}' failed; the replaced asset '{Path}' was restored", source,
-              item.target.View());
+    Log::Info(
+        LogAssetBrowser,
+        "The import of '{Source}' ended with {Error}; the replaced asset '{Path}' was restored",
+        source, ErrorCodeName(imported.Error()), item.target.View());
     if (!cancelled) {
         AddImportFailure(source, reason, imported.Error(), diagnostic);
     }

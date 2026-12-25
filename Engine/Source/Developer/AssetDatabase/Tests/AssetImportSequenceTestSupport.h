@@ -39,6 +39,9 @@ inline AssetImporterInfo FrameInfo(bool sequence) noexcept {
 class FrameReadHook {
 public:
     virtual void OnRead(AssetImportContext& context, usize index) noexcept = 0;
+    // 임포트 창의 내용을 만드는 동안이다.
+    virtual void OnPreview() noexcept {
+    }
     // 임포터가 bulk를 모두 더한 뒤다.
     virtual void OnBulkAdded() noexcept {
     }
@@ -168,6 +171,10 @@ public:
         ++previews;
         lastPreviewNumber = source.number;
         CHECK(!source.bytes.IsEmpty());
+        if (hook != nullptr) {
+            hook->OnPreview();
+        }
+
         StringView text;
         if (FindLine(source.bytes, "error", text)) {
             return Result<void>::Failure(text == "unsupported" ? ErrorCode::Unsupported

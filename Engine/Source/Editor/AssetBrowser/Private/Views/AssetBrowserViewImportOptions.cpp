@@ -148,6 +148,15 @@ bool AssetBrowserView::CheckImportOptions(const PanelSelfCheckContext& context) 
         return prompter_->OpenImportOptions();
     };
 
+    // 검사가 실패해 창이 남아도 지역 값을 쥔 채 두지 않는다.
+    struct CloseGuard {
+        AssetBrowserDialogPrompter& prompter;
+        ~CloseGuard() noexcept {
+            if (ui::CustomDialog* dialog = prompter.OpenDialog()) {
+                (void)dialog->Close();
+            }
+        }
+    } guard{*prompter_};
     AssetImportOptionsView* view = open();
     if (!expect(view != nullptr && answers == 0, "the import options window opens")) {
         return false;

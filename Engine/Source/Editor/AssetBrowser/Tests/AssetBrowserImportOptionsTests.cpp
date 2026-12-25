@@ -74,10 +74,34 @@ public:
     }
 
     void OnRead(AssetImportContext&, usize) noexcept override {
-        cancelled += hub_.CancelBlocking();
+        cancelled += onPreview ? 0 : hub_.CancelBlocking();
+    }
+
+    void OnPreview() noexcept override {
+        cancelled += onPreview ? hub_.CancelBlocking() : 0;
     }
 
     usize cancelled = 0;
+    // 참이면 가져올 때가 아니라 창의 내용을 만들 때 누른다.
+    bool onPreview = false;
+
+private:
+    ImportProgressHub& hub_;
+};
+
+// 임포터가 원본을 읽을 때마다 진행 창의 비율을 적는다.
+class FractionOnRead final : public FrameReadHook {
+public:
+    FractionOnRead(Allocator& allocator, ImportProgressHub& hub) noexcept
+        : fractions(allocator), hub_(hub) {
+    }
+
+    void OnRead(AssetImportContext&, usize) noexcept override {
+        const ProgressTaskView* live = hub_.Pull() ? hub_.LiveBlocking() : nullptr;
+        CHECK(fractions.TryPushBack(live != nullptr ? live->fraction : -1.0));
+    }
+
+    Array<double> fractions;
 
 private:
     ImportProgressHub& hub_;
@@ -152,7 +176,9 @@ TEST(AssetBrowserImportOptions_SequenceNames) {
     } cases[] = {{"Cloud_. 01.tframe", "/Game/Cloud"},
                  {"0001.tframe", "/Game/0001"},
                  {"Ember-7.tframe", "/Game/Ember-"},
-                 {"Plain.tframe", "/Game/Plain"}};
+                 {"Plain.tframe", "/Game/Plain"},
+                 // 이름에 쓸 수 없는 ASCII 아닌 구두점(U+30FB)도 '_'로 남지 않는다.
+                 {"Haze\u30FB3.tframe", "/Game/Haze"}};
     for (const auto& item : cases) {
         String path(env.allocator);
         REQUIRE(scene.base.Put(item.file, FrameOne, path));
@@ -164,7 +190,7 @@ TEST(AssetBrowserImportOptions_SequenceNames) {
         CHECK(prompter.lastSequencePath.View() == item.path && scene.Has(item.path));
     }
 
-    CHECK(scene.sequence.calls == 4 && scene.single.calls == 0 && prompter.importShown == 0);
+    CHECK(scene.sequence.calls == 5 && scene.single.calls == 0 && prompter.importShown == 0);
 }
 
 // 창의 Cancel은 남은 파일도 그만두고 실패가 아니다. 읽지 못한 파일은 창 없이 실패 줄이고 다음
@@ -242,6 +268,136 @@ TEST(AssetBrowserImportOptions_ConflictsUseChosenImporter) {
           !(scene.base.IdAt("/Game/Rock") == rockId));
 }
 
+// 다른 폴더의 같은 시퀀스와, 확장자만 다른 파일은 따로 가져오고 이름이 겹치지 않는다. 시퀀스에 든
+// 파일은 남은 파일로 세지 않는다.
+TEST(AssetBrowserImportOptions_SameNamesInOneDrop) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    OptionsScene scene(env, "options-same", "options-same-engine");
+    REQUIRE(scene.ready);
+    FakePrompter& prompter = scene.base.prompter;
+    String near[2] = {String(env.allocator), String(env.allocator)};
+    String far[2] = {String(env.allocator), String(env.allocator)};
+    String rock(env.allocator);
+    REQUIRE(scene.base.fixture.scene.MakeDirectory(scene.base.fixture.scene.project.Root(),
+                                                   "/SourceArt/Far"));
+    REQUIRE(scene.base.Put("Smoke_1.tframe", FrameOne, near[0]) &&
+            scene.base.Put("Smoke_2.tframe", FrameTwo, near[1]) &&
+            scene.base.Put("Far/Smoke_1.tframe", FrameThree, far[0]) &&
+            scene.base.Put("Far/Smoke_2.tframe", FrameThree, far[1]) &&
+            scene.base.Put("Smoke.trock", "value=9\n", rock));
+    const StringView files[] = {near[0].View(), far[0].View(), near[1].View(), rock.View(),
+                                far[1].View()};
+    REQUIRE(scene.Import(files));
+    CHECK(prompter.optionsAsked == 2 && prompter.conflictAsked == 0 && prompter.importShown == 0);
+    CHECK(scene.ValueOf("/Game/Smoke") == 3 && scene.ValueOf("/Game/Smoke1") == 8 &&
+          scene.ValueOf("/Game/Smoke2") == 9);
+
+    const StringView again[] = {near[0].View(), near[1].View()};
+    prompter.Answer({{AssetBrowserImportChoice::Skip, false}});
+    REQUIRE(scene.Import(again));
+    CHECK(prompter.conflictAsked == 1 && !prompter.lastMore);
+}
+
+// 고른 옵션은 충돌과 편집 버리기를 차례로 물은 뒤에도 그대로 쓰인다(답이 모두 나중에 온다).
+TEST(AssetBrowserImportOptions_KeepsChoicesThroughQuestions) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    OptionsScene scene(env, "options-discard", "options-discard-engine");
+    REQUIRE(scene.ready);
+    FakePrompter& prompter = scene.base.prompter;
+    String frame(env.allocator);
+    REQUIRE(scene.base.Put("Frame.tframe", FrameOne, frame));
+    const StringView files[] = {frame.View()};
+    REQUIRE(scene.Import(files));
+    const AssetId id = scene.base.IdAt("/Game/Frame");
+    EditorPackageSet& set = scene.base.fixture.scene.session.Packages();
+    REQUIRE(!id.IsNull() && set.Open(id) && set.MarkDirty(id));
+
+    prompter.defer = true;
+    prompter.AnswerOptions({{.choice = SecondScaleChoice}});
+    prompter.Answer({{AssetBrowserImportChoice::Overwrite, false}});
+    REQUIRE(scene.Import(files));
+    REQUIRE(prompter.ReleaseOptions());
+    CHECK(prompter.conflictAsked == 1 && prompter.discardAsked == 0 && scene.base.actions.IsBusy());
+    REQUIRE(prompter.ReleaseConflict());
+    CHECK(prompter.discardAsked == 1 && scene.base.actions.IsBusy());
+    REQUIRE(prompter.ReleaseDiscard());
+    CHECK(!scene.base.actions.IsBusy() && scene.single.lastScale == SecondScale &&
+          scene.single.calls == 2 && scene.base.IdAt("/Game/Frame") == id);
+}
+
+// 진행 비율은 따로 가져올 파일 수로 나눈다: 시퀀스에 든 파일은 세지 않고, 나중에 온 답이 시퀀스를
+// 풀면 그 파일들도 센다.
+TEST(AssetBrowserImportOptions_ProgressCountsImports) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportProgressHub hub(env.allocator);
+    REQUIRE(hub.ready);
+    OptionsScene scene(env, "options-fraction", "options-fraction-engine");
+    REQUIRE(scene.ready);
+    FakePrompter& prompter = scene.base.prompter;
+    String smoke[3] = {String(env.allocator), String(env.allocator), String(env.allocator)};
+    String last(env.allocator);
+    REQUIRE(scene.base.Put("Smoke_1.tframe", FrameOne, smoke[0]) &&
+            scene.base.Put("Smoke_2.tframe", FrameTwo, smoke[1]) &&
+            scene.base.Put("Smoke_3.tframe", FrameThree, smoke[2]) &&
+            scene.base.Put("Last.tframe", FrameOne, last));
+    FractionOnRead hook(env.allocator, hub);
+    scene.single.hook = &hook;
+    const StringView files[] = {smoke[0].View(), smoke[1].View(), smoke[2].View(), last.View()};
+    REQUIRE(scene.Import(files));
+    REQUIRE(hook.fractions.Size() == 1);
+    CHECK(hook.fractions[0] >= 0.5 && hook.fractions[0] < 1.0);
+
+    hook.fractions.Clear();
+    prompter.defer = true;
+    prompter.AnswerOptions({{.flip = true}});
+    const StringView split[] = {smoke[0].View(), smoke[1].View()};
+    REQUIRE(scene.Import(split));
+    REQUIRE(prompter.ReleaseOptions());
+    CHECK(scene.base.actions.IsBusy() && prompter.optionsAsked == 4);
+    REQUIRE(prompter.ReleaseOptions());
+    CHECK(!scene.base.actions.IsBusy());
+    REQUIRE(hook.fractions.Size() == 2);
+    CHECK(hook.fractions[0] >= 0.0 && hook.fractions[0] < 0.5);
+    CHECK(hook.fractions[1] >= 0.5 && hook.fractions[1] < 1.0);
+    CHECK(scene.Has("/Game/Smoke_1") && scene.Has("/Game/Smoke_2"));
+}
+
+// 창의 내용을 만드는 동안 취소하면 창을 띄우지 않고 남은 파일도 그만둔다. 창이 열리기 직전의
+// Cancel은 답한 파일을 가져온 뒤 남은 파일을 건너뛴다.
+TEST(AssetBrowserImportOptions_CancelsAroundTheWindow) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportProgressHub hub(env.allocator);
+    REQUIRE(hub.ready);
+    OptionsScene scene(env, "options-around", "options-around-engine");
+    REQUIRE(scene.ready);
+    FakePrompter& prompter = scene.base.prompter;
+    String frame(env.allocator);
+    String rock(env.allocator);
+    REQUIRE(scene.base.Put("Frame.tframe", FrameOne, frame) &&
+            scene.base.Put("Rock.trock", "value=3\n", rock));
+    const StringView files[] = {frame.View(), rock.View()};
+    CancelOnRead hook(hub);
+    hook.onPreview = true;
+    scene.single.hook = &hook;
+    REQUIRE(scene.Import(files));
+    CHECK(hook.cancelled == 1 && prompter.optionsAsked == 0 && !scene.base.actions.IsBusy());
+    CHECK(prompter.importShown == 0 && !scene.Has("/Game/Frame") && !scene.Has("/Game/Rock"));
+
+    scene.single.hook = nullptr;
+    usize cancelled = 0;
+    prompter.defer = true;
+    prompter.onOptions = Delegate<void()>::CreateLambda(
+        [&hub, &cancelled]() noexcept { cancelled = hub.CancelBlocking(); });
+    REQUIRE(scene.Import(files));
+    REQUIRE(prompter.ReleaseOptions());
+    CHECK(cancelled == 1 && !scene.base.actions.IsBusy());
+    CHECK(scene.Has("/Game/Frame") && !scene.Has("/Game/Rock"));
+}
+
 // 파일이 하나여도 진행을 알리는 임포터면 취소할 수 있다. 임포터가 취소로 끝나면 실패 줄이 없고,
 // Replace는 옛 에셋을 되살리며, 재임포트는 옛 내용이 남는다.
 TEST(AssetBrowserImportOptions_CancelsOneFile) {
@@ -290,6 +446,12 @@ TEST(AssetBrowserImportOptions_CancelsOneFile) {
     const StringView reimport[] = {"/Game/Rock_1"};
     REQUIRE(scene.base.actions.Reimport(reimport, scene.base.done.Callback()));
     CHECK(hook.cancelled == 3 && prompter.importShown == 0 && scene.ValueOf("/Game/Rock_1") == 1);
+
+    // 충돌에 Overwrite로 답한 임포트의 취소도 같다.
+    prompter.Answer({{AssetBrowserImportChoice::Overwrite, false}});
+    REQUIRE(scene.Import(frameOnly));
+    CHECK(hook.cancelled == 4 && prompter.lastOverwrite && prompter.importShown == 0 &&
+          !scene.base.actions.IsBusy() && scene.ValueOf("/Game/Rock_1") == 1);
 }
 
 #endif
