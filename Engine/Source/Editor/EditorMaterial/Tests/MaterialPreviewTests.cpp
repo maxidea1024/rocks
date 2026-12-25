@@ -68,6 +68,7 @@ using editor::EditorPreviewHint;
 using editor::MaterialApplyFlow;
 using editor::MaterialEditorPreferences;
 using editor::MaterialPreview;
+using editor::MaterialPreviewNotice;
 using editor::MaterialPreviewProblem;
 using editor::MaterialPreviewShape;
 
