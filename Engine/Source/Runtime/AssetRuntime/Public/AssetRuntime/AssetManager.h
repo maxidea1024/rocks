@@ -685,6 +685,15 @@ public:
     // 아무것도 적지 않는다.
     Result<void> RefreshAssets(Span<const AssetId> assets) noexcept;
 
+    // 에셋이 새 판으로 바뀔 수 있는지다(준비자가 있는 AssetManager — 에디터). 거짓이면 내용이
+    // 끝까지 그대로라, 사본을 만든 쪽이 에셋을 바로 놓아도 된다. 참이면 AssetRevision이 상주한
+    // 에셋만 세므로 바뀐 것을 알려면 사본과 함께 lease를 쥔다. 시작 전에는 거짓이다. 어느
+    // 스레드에서든 읽는다.
+    //
+    // 사용 예(에셋에서 사본을 만든 뒤):
+    //   if (manager.CanRefreshAssets()) { entry.lease = Move(lease); }
+    bool CanRefreshAssets() const noexcept;
+
     // asset의 상주 패키지가 지난 판이 된 횟수다(0에서 시작한다 — 모르는 id·시작 전·다른 스레드는
     // 0). 쓰는 쪽이 자기 사본을 만들 때의 값과 비교한다.
     uint32 AssetRevision(AssetId asset) const noexcept;

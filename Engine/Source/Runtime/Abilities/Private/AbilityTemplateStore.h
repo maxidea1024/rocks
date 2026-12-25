@@ -4,6 +4,10 @@
 
 #include <Abilities/AbilityTemplateLease.h>
 #include <Abilities/AbilityTemplateSet.h>
+#include <AssetRuntime/AssetManager.h>
+#include <AssetRuntime/AssetVersionWatch.h>
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Error.h>
 #include <Core/Memory/Allocator.h>
@@ -14,8 +18,6 @@
 
 namespace rocks {
 
-class AssetLease;
-class AssetManager;
 class IAbilityCueSink;
 
 namespace tags {
@@ -27,7 +29,8 @@ namespace detail {
 struct AbilityWorldState;
 
 // World 하나가 읽은 에셋의 실행 사본 목록이다(Docs/Design/Abilities 3.4절). 약하게만 갖는다. 사본은
-// lease, 적용 값, 붙은 효과가 쥔다. 사본을 만들면 에셋은 놓는다.
+// lease, 적용 값, 붙은 효과가 쥔다. 사본을 만들면 에셋은 놓는다. 에셋이 새 판으로 바뀔 수 있는 곳
+// (에디터)에서는 사본이 사는 동안 에셋을 쥐고, 다시 저장하면 새 사본을 만든다(3.7절).
 //
 // 사용 예:
 //   auto lease = store.Load(burn, TypeIdOf<AbilityEffect>());
@@ -68,6 +71,10 @@ public:
     // 살아 있는 사본이 보낼 연출 신호를 sink에 알린다.
     void PreloadCues(IAbilityCueSink& sink) const noexcept;
 
+    // 다시 저장한 에셋의 새 판을 읽기 시작한다(3.7절). 프레임마다 부른다. 새 사본은 다 읽은 뒤에
+    // lease와 Find가 준다. 게임에서는 할 일이 없다.
+    void Update() noexcept;
+
     // World가 끝난다. 읽던 것은 ShuttingDown으로 끝난다. 건 함수는 부르지 않고 놓는다.
     void Close() noexcept;
 
@@ -78,16 +85,52 @@ private:
     };
 
     struct Entry {
+        explicit Entry(Allocator& allocator) noexcept : older(allocator) {
+        }
+
+        // 바꾸기 앞의 사본을 쥔 것이 있는지다.
+        bool HasOlder() const noexcept {
+            for (const WeakPtr<const AbilityTemplateSet>& set : older) {
+                if (!set.IsExpired()) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         bool IsLive() const noexcept {
             return !load.IsExpired() || !templates.IsExpired();
         }
 
         TypeId type{};
         WeakPtr<AbilityTemplateLoad> load{};
+        // 가장 새 사본이다.
         WeakPtr<const AbilityTemplateSet> templates{};
+
+        // --- 새 판으로 바뀔 수 있는 AssetManager에서만 쓴다 ---
+
+        // templates를 만든 에셋이다. 쥐어야 다시 저장한 것을 안다.
+        AssetLease lease;
+        AssetVersionWatch watch{};
+        // 기다리는 새 판의 순번이다. 0이면 없다.
+        uint64 nextSerial = 0;
+        LoadTicket nextTicket;
+        bool nextFailed = false;
+        // 바꾸기 앞의 사본들이다. 하나라도 남은 동안 새 사본을 쥔다. 옛 사본만 붙은 효과로 남아도
+        // 에셋으로 적용할 수 있어야 한다.
+        Array<WeakPtr<const AbilityTemplateSet>> older;
+        SharedPtr<const AbilityTemplateSet> kept{};
     };
 
     Result<void> Request(const SharedPtr<AbilityTemplateLoad>& load) noexcept;
+    // 새 판을 요청한다. 기다리던 것이 있으면 버린다.
+    void RequestNext(AssetId asset, Entry& entry) noexcept;
+    Result<LoadTicket> RequestNextTicket(AssetId asset, const Entry& entry) noexcept;
+    void OnNextLoaded(AssetId asset, uint64 serial, Result<AssetLease> lease) noexcept;
+    // entry의 사본을 lease로 만든 새것으로 바꾼다. 오류면 entry는 그대로다.
+    Result<void> Replace(Entry& entry, AssetLease&& lease) noexcept;
+    void FailNext(AssetId asset, Entry& entry, ErrorCode error) noexcept;
     void OnLoaded(AbilityTemplateLoad& load, Result<AssetLease> lease) noexcept;
     Result<SharedPtr<const AbilityTemplateSet>> Build(TypeId type,
                                                       const AssetLease& lease) noexcept;
@@ -100,6 +143,11 @@ private:
     const tags::TagDictionary* dictionary_ = nullptr;
     AssetManager* manager_ = nullptr;
     SharedPtr<Inbox> inbox_;
+    uint64 lastSerial_ = 0;
+    // 마지막으로 항목을 훑은 때의 AssetManager::CompletedRefreshes다.
+    uint64 seenRefreshes_ = 0;
+    // 읽는 동안 또 저장했을 수 있어 다음 Update가 훑는다.
+    bool recheck_ = false;
     HashMap<AssetId, Entry, SeededHash<AssetId>> entries_;
 };
 

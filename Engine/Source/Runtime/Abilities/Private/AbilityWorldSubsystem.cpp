@@ -237,6 +237,7 @@ void AbilityWorldSubsystem::ClearCueSink(const IAbilityCueSink& sink) noexcept {
 void AbilityWorldSubsystem::OnTick(World& world, const TickContext& context) noexcept {
     ++state_->frame;
     state_->wasPaused = context.paused;
+    templates_->Update();
     if (state_->console != nullptr) {
         state_->console->Update();
     }

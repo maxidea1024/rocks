@@ -165,21 +165,26 @@ Result<AbilityTemplateLease> AbilityTemplateStore::Load(AssetId asset, TypeId ty
     // 아무도 쥐지 않은 줄을 치운다. 목록은 쓰이는 에셋의 수만큼만 남는다.
     (void)entries_.EraseIf(
         [](const AssetId&, const Entry& entry) noexcept { return !entry.IsLive(); });
-    auto entry = entries_.FindOrAdd(asset);
-    if (!entry) {
-        return Loaded::Failure(entry.Error());
+    auto added = entries_.FindOrAdd(asset, Entry(*allocator_));
+    if (!added) {
+        return Loaded::Failure(added.Error());
     }
 
+    Entry& entry = *added.Value().value;
     SharedPtr<AbilityTemplateLoad> load = Move(made.Value());
-    if (SharedPtr<const AbilityTemplateSet> live = entry.Value().value->templates.Lock()) {
+    if (SharedPtr<const AbilityTemplateSet> live = entry.templates.Lock()) {
         load->templates = Move(live);
         load->finished = true;
-    } else if (auto requested = Request(load); !requested) {
-        return Loaded::Failure(requested.Error());
+    } else {
+        // 읽는 동안 다시 저장하면 다 읽은 뒤에 알아챈다.
+        entry.watch.Note(*manager_, asset);
+        if (auto requested = Request(load); !requested) {
+            return Loaded::Failure(requested.Error());
+        }
     }
 
-    entry.Value().value->type = type;
-    entry.Value().value->load = WeakPtr<AbilityTemplateLoad>(load);
+    entry.type = type;
+    entry.load = WeakPtr<AbilityTemplateLoad>(load);
     return Loaded::Success(AbilityTemplateLease(Move(load), *allocator_));
 }
 
@@ -245,6 +250,10 @@ void AbilityTemplateStore::OnLoaded(AbilityTemplateLoad& load, Result<AssetLease
         load.templates = Move(built.Value());
         if (Entry* const entry = entries_.Find(load.asset)) {
             entry->templates = WeakPtr<const AbilityTemplateSet>(load.templates);
+            if (manager_->CanRefreshAssets()) {
+                entry->lease = Move(lease.Value());
+                recheck_ = true;
+            }
         }
 
         // 기다리던 함수가 바로 신호를 보낼 수 있으므로 먼저 알린다.
@@ -275,6 +284,136 @@ void AbilityTemplateStore::Finish(AbilityTemplateLoad& load,
             }
         }
     }
+}
+
+// --- 다시 저장한 에셋(3.7절) ---
+
+void AbilityTemplateStore::Update() noexcept {
+    if (!inbox_ || manager_ == nullptr || !manager_->CanRefreshAssets()) {
+        return;
+    }
+
+    // 쥔 에셋도 함께 놓는다.
+    (void)entries_.EraseIf(
+        [](const AssetId&, const Entry& entry) noexcept { return !entry.IsLive(); });
+    entries_.ForEach([](const AssetId&, Entry& entry) noexcept {
+        if (entry.kept && !entry.HasOlder()) {
+            entry.older.Clear();
+            entry.kept.Reset();
+        }
+    });
+
+    const uint64 completed = manager_->CompletedRefreshes();
+    if (completed == seenRefreshes_ && !recheck_) {
+        return;
+    }
+
+    seenRefreshes_ = completed;
+    recheck_ = false;
+    entries_.ForEach([this](const AssetId& asset, Entry& entry) noexcept {
+        // 처음 읽는 중이거나 처음부터 읽지 못한 것은 바꿀 사본이 없다.
+        const bool failed = entry.nextSerial == 0 && entry.nextFailed;
+        if (!entry.templates.IsExpired() && entry.watch.NeedsRequest(*manager_, asset, failed)) {
+            RequestNext(asset, entry);
+        }
+    });
+}
+
+void AbilityTemplateStore::RequestNext(AssetId asset, Entry& entry) noexcept {
+    entry.watch.Note(*manager_, asset);
+    entry.nextFailed = false;
+    entry.nextSerial = ++lastSerial_;
+    auto ticket = RequestNextTicket(asset, entry);
+    if (!ticket) {
+        FailNext(asset, entry, ticket.Error());
+        return;
+    }
+
+    entry.nextTicket = Move(ticket.Value());
+}
+
+Result<LoadTicket> AbilityTemplateStore::RequestNextTicket(AssetId asset,
+                                                           const Entry& entry) noexcept {
+    AssetRequest request;
+    request.id = asset;
+    request.expectedType = entry.type;
+    auto ticket = manager_->RequestAsset(request);
+    if (!ticket) {
+        return ticket;
+    }
+
+    auto callback = AssetReadyCallback::TryCreate(
+        *allocator_, [inbox = inbox_, asset, serial = entry.nextSerial](
+                         Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
+            if (inbox->store != nullptr) {
+                inbox->store->OnNextLoaded(asset, serial, Move(lease));
+            }
+        });
+    if (!callback) {
+        return Result<LoadTicket>::Failure(callback.Error());
+    }
+
+    auto waiting = manager_->OnReady(ticket.Value(), TaskLane::Game, Move(callback.Value()));
+    return waiting ? Move(ticket) : Result<LoadTicket>::Failure(waiting.Error());
+}
+
+void AbilityTemplateStore::OnNextLoaded(AssetId asset, uint64 serial,
+                                        Result<AssetLease> lease) noexcept {
+    Entry* const entry = entries_.Find(asset);
+    // 뒤에 또 저장했거나, 그사이 사본을 쥔 것이 모두 사라졌다.
+    if (entry == nullptr || entry->nextSerial != serial) {
+        return;
+    }
+
+    recheck_ = true;
+    const Result<void> replaced =
+        lease ? Replace(*entry, Move(lease.Value())) : Result<void>::Failure(lease.Error());
+    if (!replaced) {
+        FailNext(asset, *entry, replaced.Error());
+        return;
+    }
+
+    entry->nextSerial = 0;
+    entry->nextTicket = LoadTicket{};
+}
+
+Result<void> AbilityTemplateStore::Replace(Entry& entry, AssetLease&& lease) noexcept {
+    const SharedPtr<const AbilityTemplateSet> previous = entry.templates.Lock();
+    if (!previous) {
+        return Result<void>::Success();
+    }
+
+    auto built = Build(entry.type, lease);
+    if (!built) {
+        return Result<void>::Failure(built.Error());
+    }
+
+    if (auto noted = entry.older.TryPushBack(WeakPtr<const AbilityTemplateSet>(previous)); !noted) {
+        return noted;
+    }
+
+    entry.templates = WeakPtr<const AbilityTemplateSet>(built.Value());
+    entry.lease = Move(lease);
+    if (const SharedPtr<AbilityTemplateLoad> load = entry.load.Lock(); load && load->IsReady()) {
+        load->templates = built.Value();
+    }
+
+    entry.kept = Move(built.Value());
+    if (world_->cueSink != nullptr) {
+        PreloadCuesOf(*entry.kept, *world_->cueSink);
+    }
+
+    return Result<void>::Success();
+}
+
+void AbilityTemplateStore::FailNext(AssetId asset, Entry& entry, ErrorCode error) noexcept {
+    entry.nextSerial = 0;
+    entry.nextTicket = LoadTicket{};
+    entry.nextFailed = true;
+    Log::Error(LogAbilities,
+               "The new version of {Type} {Asset} could not be loaded: {Error}. The previous "
+               "version stays in use",
+               TemplateAssetKindOf(entry.type).name, asset, ErrorCodeName(error));
 }
 
 } // namespace rocks::detail
