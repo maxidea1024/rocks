@@ -20,6 +20,7 @@
 #include <Plume/PlumeLightGather.h>
 #include <Plume/PlumeLightRendererProperties.h>
 #include <Plume/PlumeMeshRendererProperties.h>
+#include <Plume/PlumeMeshRendererSetup.h>
 #include <Plume/PlumeParameterArchive.h>
 #include <Plume/PlumeParameterStore.h>
 #include <Plume/PlumeRendererBindingContext.h>
@@ -333,6 +334,72 @@ Result<void> RuntimeLight(const PlumeLightRendererProperties& light, usize slot,
     return list.TryPushBack(Move(runtime));
 }
 
+// Mesh 렌더러 하나를 푼다(10.17.5절): layout 다음 설정 복사다. mesh나 meshUser가 있는 원소가 없으면
+// Warning 뒤 목록에 넣지 않는다(UE CreateEmitterRenderer — PUD236, 렌더러 번호는 그대로). 리더는
+// User 목록이 선 뒤 RuntimeMeshReaders가 만든다.
+// 오류: layout 오류(RuntimeLayout과 같음), 설정 복사 오류(PlumeMakeMeshRendererSettings),
+// OutOfMemory(목록).
+Result<void> RuntimeMesh(const PlumeMeshRendererProperties& mesh, usize slot, usize index,
+                         const PlumeCompiledEmitterData& compiled,
+                         const PlumeRendererBindingContext& context, StringView label,
+                         NamePool& names, Array<PlumeRuntimeMeshRenderer>& list) noexcept {
+    PlumeRuntimeMeshRenderer runtime(list.GetAllocator());
+    runtime.emitter = static_cast<uint32>(slot);
+    runtime.renderer = static_cast<uint32>(index);
+    runtime.sortOrderHint = mesh.sortOrderHint;
+    if (auto built = runtime.layout.Build(mesh, compiled.particleLayout, context, label); !built) {
+        return built;
+    }
+
+    if (auto made = PlumeMakeMeshRendererSettings(mesh, runtime.renderer, context.sourceEmitterName,
+                                                  label, names, runtime.settings);
+        !made) {
+        return made;
+    }
+
+    if (!PlumeMeshRendererHasMesh(runtime.settings)) {
+        Log::Warning(LogEnginePlume,
+                     "Plume mesh renderer {Index} of {Label} has no mesh; it is not created", index,
+                     label);
+        return Result<void>::Success();
+    }
+
+    return list.TryPushBack(Move(runtime));
+}
+
+// Mesh 렌더러마다 매개변수 리더(속성 정책)와 User 객체 리더를 만든다(10.17.5절 — 인스턴스 layout과
+// 노출 User 선언으로 근원을 정한다). 리더 경고 이름은 "시스템.이미터"다. 오류: OutOfMemory.
+Result<void> RuntimeMeshReaders(const PlumeCompiledSystemData& compiled, StringView systemName,
+                                Span<const PlumeSimUserParameter> users,
+                                Array<PlumeRuntimeMeshRenderer>& meshes) noexcept {
+    Allocator& allocator = meshes.GetAllocator();
+    for (PlumeRuntimeMeshRenderer& mesh : meshes) {
+        if (auto built = mesh.parameters.Build(mesh.layout.ParameterBindings(),
+                                               PlumeRendererParameterPolicy::Attribute,
+                                               compiled.instanceLayout, users);
+            !built) {
+            return built;
+        }
+
+        StringBuilder<> label(allocator);
+        if (!label.TryAppend(systemName) || !label.TryAppend(RuntimeLabelSeparator) ||
+            !label.TryAppend(compiled.emitters[mesh.emitter].name.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        Array<PlumeUserObjectBinding> bindings(allocator);
+        if (auto listed = PlumeMeshUserObjectBindings(mesh.settings, bindings); !listed) {
+            return listed;
+        }
+
+        if (auto built = mesh.userObjects.Build(bindings.View(), users, label.View()); !built) {
+            return built;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // Light 렌더러마다 매개변수·enabled binding 리더를 만든다(10.16.5절 — 인스턴스 layout과 노출 User
 // 선언으로 근원을 정한다). 오류: OutOfMemory.
 Result<void> RuntimeLightReaders(const PlumeDataSetLayout& instanceLayout,
@@ -429,8 +496,8 @@ RuntimeRenderers(const PlumeSystemRuntimeInput& input, usize slot,
             built = RuntimeRibbon(*ribbon, slot, index, compiled, context, label.View(),
                                   data.ribbonRenderers);
         } else if (const PlumeMeshRendererProperties* mesh = renderer.AsMesh()) {
-            built = RuntimeLayout(*mesh, slot, index, compiled, context, label.View(),
-                                  data.meshRenderers);
+            built = RuntimeMesh(*mesh, slot, index, compiled, context, label.View(), *input.names,
+                                data.meshRenderers);
         } else if (const PlumeLightRendererProperties* light = renderer.AsLight()) {
             built = RuntimeLight(*light, slot, index, compiled, context, label.View(),
                                  data.lightRenderers);
@@ -555,6 +622,12 @@ MakeResult MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled,
 
     if (auto readers = RuntimeLightReaders(consumed.instanceLayout, data.userParameters.View(),
                                            data.lightRenderers);
+        !readers) {
+        return MakeResult::Failure(readers.Error());
+    }
+
+    if (auto readers = RuntimeMeshReaders(consumed, input.name, data.userParameters.View(),
+                                          data.meshRenderers);
         !readers) {
         return MakeResult::Failure(readers.Error());
     }
