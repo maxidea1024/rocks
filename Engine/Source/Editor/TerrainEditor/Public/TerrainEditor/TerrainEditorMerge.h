@@ -18,6 +18,7 @@
 #include <Terrain/World/TerrainMergeKind.h>
 #include <TerrainEditor/TerrainEditorComponentWatch.h>
 #include <TerrainEditor/TerrainEditorGroupWatch.h>
+#include <TerrainEditor/TerrainEditorPatchBindings.h>
 #include <TerrainEditor/TerrainEditorPatchWatch.h>
 #include <TerrainEditor/TerrainEditorPropagation.h>
 #include <TerrainEditor/TerrainEditorSplineSockets.h>
@@ -291,6 +292,11 @@ public:
         return missingPatchLevels_.View();
     }
 
+    // 지형 패치를 붙이고 검사하는 곳이다(15.8절).
+    TerrainEditorPatchBindings& PatchBindings() noexcept {
+        return patchBindings_;
+    }
+
     void ClearMissingPatchLevels() noexcept {
         missingPatchLevels_.Clear();
     }
@@ -457,6 +463,7 @@ private:
     TerrainEditorPatchWatch patchWatch_;
     // 병합에서 패치가 빠진 레벨이다(MissingPatchLevels).
     Array<AssetId> missingPatchLevels_{TerrainAllocator()};
+    TerrainEditorPatchBindings patchBindings_;
     // 메시가 바뀐 spline 점의 연결이다. splines_보다 먼저 맞춘다.
     TerrainEditorSplineSockets sockets_;
     TerrainEditorSplineUpdate splines_;

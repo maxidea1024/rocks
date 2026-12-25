@@ -165,6 +165,8 @@ public:
     Result<bool> RemapObjects(const ObjectRemapTable& table) noexcept override;
     usize BoxCount() const noexcept override;
     Span<const ObjectHandle> Objects() const noexcept override;
+    // Spawn 기록이면 Objects(), 삭제 기록이면 비었다.
+    Span<const ObjectHandle> CreatedObjects() const noexcept override;
     usize SnapshotBytes() const noexcept override;
     StructuralNativeData LastNativeData() const noexcept override;
     // 항목마다 owner(Actor 루트는 Level, Component 루트는 소유 Actor — 지운 뒤에도 산다)와 안의

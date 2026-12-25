@@ -67,6 +67,11 @@ ROCKS_TERRAIN_API int32 ConsoleGrassMapMaxRendering() noexcept;
 // 콘솔 명령 terrain.grass.map.rebuild를 부른 횟수다. 마지막으로 본 값과 다르면 모든 grass map을
 // 다시 만든다. 게임 스레드에서 읽는다.
 ROCKS_TERRAIN_API uint32 ConsoleGrassMapRebuildSerial() noexcept;
+
+// 콘솔 명령 terrain.fix_patch_bindings와 terrain.forget_missing_patches를 부른 횟수다(15.7절,
+// 15.8절). 쓰는 법은 위와 같다.
+ROCKS_TERRAIN_API uint32 ConsoleFixPatchBindingsSerial() noexcept;
+ROCKS_TERRAIN_API uint32 ConsoleForgetMissingPatchesSerial() noexcept;
 #endif
 
 } // namespace rocks::terrain

@@ -915,8 +915,14 @@ TEST(ComponentPrepare_RegistersAfterPrepareAndRoundTrips) {
             history, world, fixture.other, ComponentPrepare{&PrepareScene, &state});
         REQUIRE(added);
         component = added.Value();
+        Array<ObjectHandle> created(fixture.allocator);
+        REQUIRE(history.AppendCreated(created));
+        CHECK(created.Contains(component) && !created.Contains(fixture.other));
     }
 
+    Array<ObjectHandle> none(fixture.allocator);
+    REQUIRE(history.AppendCreated(none));
+    CHECK(none.IsEmpty());
     REQUIRE(history.UndoCount() == 1);
     CHECK(!history.IsPreparingSpawn());
     CHECK(component == state.component);
@@ -1068,6 +1074,14 @@ TEST(SpawnPrepare_ManyActorsRecordOneStep) {
     {
         TransactionScope scope(history, "New Regions");
         REQUIRE(SpawnActorsRecorded(history, world, spawns.View(), spawned));
+        // 이 Transaction이 만든 것은 Actor와 그 아래 객체까지 물을 수 있다.
+        Array<ObjectHandle> created(fixture.allocator);
+        REQUIRE(history.AppendCreated(created));
+        for (usize index = 0; index < 3; ++index) {
+            CHECK(created.Contains(spawned[index]));
+            CHECK(created.Contains(states[index].component));
+        }
+
         REQUIRE(history.LastOpenStep() != nullptr);
         CHECK(history.LastOpenStep()->Objects().Size() >= 3);
     }

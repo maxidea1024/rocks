@@ -8,9 +8,12 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
 #include <Terrain/EditLayers/TerrainPatchLayer.generated.h>
+#include <Terrain/Patches/TerrainCircleHeightPatch.generated.h>
+#include <TerrainTools/Patch/TerrainPatchBinding.h>
 #include <TerrainTools/World/TerrainResize.h>
 #include <TerrainTools/World/TerrainResizeOps.h>
 #include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
 
 #include "TerrainSculptWorldTestSupport.h"
 
@@ -174,6 +177,38 @@ TEST(Terrain_ResizeKeepsPatchLayers) {
     }
 
     CHECK(PartsMerge(scene.GetWorld(), scene.guid));
+}
+
+// 옛 지형의 패치는 새 지형의 같은 layer에 붙는다. 자리와 값은 그대로다.
+TEST(Terrain_ResizeMovesPatches) {
+    ResizeScene scene(2, 3, true);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    TerrainSettings settings(TerrainAllocator());
+    TerrainDiscardChangeSink discard;
+    REQUIRE(CreateTerrainEditLayer(world, scene.owner, ObjectTypeIdOf<TerrainPatchLayer>(), Name{},
+                                   settings, discard));
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto patch = world.AddComponent<TerrainCircleHeightPatch>(actor.Value());
+    REQUIRE(patch);
+    const Vec3d location(150.0, 250.0, 40.0);
+    CHECK(world.With<TerrainCircleHeightPatch>(patch.Value(),
+                                               [&](TerrainCircleHeightPatch& value) noexcept {
+                                                   CHECK(value.SetRelativeLocation(location));
+                                                   CHECK(value.SetPriority(1234.0));
+                                               }));
+    REQUIRE(TerrainPatchBinding::Bind(world, patch.Value(), settings, discard));
+    REQUIRE(scene.Resize(ResizeTo(15, 1, TerrainResizeMode::Expand)));
+    REQUIRE(scene.layers.Size() == 2);
+    auto problem = TerrainPatchBinding::Check(world, patch.Value());
+    CHECK(problem && problem.Value() == TerrainPatchProblem::None);
+    CHECK(world.With<TerrainCircleHeightPatch>(
+        patch.Value(), [&](TerrainCircleHeightPatch& value) noexcept {
+            CHECK(value.EditLayer() == scene.layers[1]);
+            CHECK(value.Priority() == 1234.0);
+            CHECK(ResizeNear(value.WorldLocation(), location));
+        }));
 }
 
 // 줄이면 가운데가 남는다. 새 component 하나보다 작은 쪽은 넓어진다.

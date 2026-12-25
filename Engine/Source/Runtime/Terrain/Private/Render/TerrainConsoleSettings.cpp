@@ -117,6 +117,31 @@ constinit cvar::ConsoleCommand GrassMapRebuildCommand =
     cvar::Command<&RebuildGrassMaps>("terrain.grass.map.rebuild")
         .Help("Builds the grass map of every terrain component of the open level again, also those "
               "that are up to date. Use it after changing a texture that a terrain material reads");
+
+// 패치 명령을 부른 횟수다. 규칙은 GrassMapRebuildSerial과 같다.
+constinit uint32 FixPatchBindingsSerial = 0;
+constinit uint32 ForgetMissingPatchesSerial = 0;
+
+Result<void> FixPatchBindings(cvar::CommandContext&) noexcept {
+    ++FixPatchBindingsSerial;
+    return Result<void>::Success();
+}
+
+Result<void> ForgetMissingPatches(cvar::CommandContext&) noexcept {
+    ++ForgetMissingPatchesSerial;
+    return Result<void>::Success();
+}
+
+constinit cvar::ConsoleCommand FixPatchBindingsCommand =
+    cvar::Command<&FixPatchBindings>("terrain.fix_patch_bindings")
+        .Help("Assigns every terrain patch of the open level that is not assigned correctly to a "
+              "terrain and a patch edit layer. Can be undone");
+
+constinit cvar::ConsoleCommand ForgetMissingPatchesCommand =
+    cvar::Command<&ForgetMissingPatches>("terrain.forget_missing_patches")
+        .Help("Forgets the terrain patches of levels that are not loaded, so that the terrain can "
+              "be cooked without them. Use it when such a level was deleted. The patches are "
+              "applied again if the level is loaded later. Cannot be undone");
 #endif
 
 constinit cvar::CVar<bool> GrassEnableVar =
@@ -213,7 +238,8 @@ Result<void> RegisterTerrainConsoleSettings(config::ConfigContext& context) noex
 
 #if ROCKS_WITH_EDITOR_DATA
     if (auto registered = context.Register(DebugViewModeVar, SplineFalloffModulationVar,
-                                           GrassMapMaxRenderingVar, GrassMapRebuildCommand);
+                                           GrassMapMaxRenderingVar, GrassMapRebuildCommand,
+                                           FixPatchBindingsCommand, ForgetMissingPatchesCommand);
         !registered) {
         return registered;
     }
@@ -258,6 +284,14 @@ int32 ConsoleGrassMapMaxRendering() noexcept {
 
 uint32 ConsoleGrassMapRebuildSerial() noexcept {
     return terrain_console_detail::GrassMapRebuildSerial;
+}
+
+uint32 ConsoleFixPatchBindingsSerial() noexcept {
+    return terrain_console_detail::FixPatchBindingsSerial;
+}
+
+uint32 ConsoleForgetMissingPatchesSerial() noexcept {
+    return terrain_console_detail::ForgetMissingPatchesSerial;
 }
 #endif
 

@@ -35,6 +35,7 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/Edit/TerrainSpawnPrepare.h>
+#include <TerrainTools/Patch/TerrainPatchBinding.h>
 #include <TerrainTools/World/TerrainRegionGrid.h>
 #include <TerrainTools/World/TerrainResize.h>
 #include <TerrainTools/World/TerrainResizeOps.h>
@@ -460,6 +461,13 @@ Result<ObjectHandle> ResizeTerrain(World& world, const Guid& terrainGuid,
     // 옛 spline은 옛 지형이 있는 동안에만 읽을 수 있다.
     if (auto copied = CopyTerrainSplines(world, oldOwner, spawned.Value(), sink); !copied) {
         return undo("copy its splines", copied.Error());
+    }
+
+    // 패치의 지형 참조도 옛 지형이 있는 동안에만 풀린다.
+    if (auto rebound = TerrainPatchBinding::Rebind(world, oldOwner, stack.guids.View(),
+                                                   spawned.Value(), resized.layerGuids.View());
+        !rebound) {
+        return undo("move its patches", rebound.Error());
     }
 
     if (auto destroyed = TerrainDestroyActors(world, info, sink); !destroyed) {

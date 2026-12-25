@@ -378,3 +378,9 @@
   - `TerrainPatchSet`과 `TerrainCirclePatchShape`. World 병합, Collapse All, 합성 읽기가 `TerrainPatchInputs` 하나로 패치를 병합 입력으로 편다.
   - `enabled`는 기반 `Component`의 필드 이름과 겹쳐 `patchEnabled`로 바꿨다. 화면 이름은 "Enabled"다.
   - 시험: `TerrainPatchMergeTests.cpp`(식, 두 칸의 경계, 순서, layer alpha, 무시하는 패치, 구멍, 합성 읽기, Collapse All, 큰 반지름, 키), `TerrainPatchComponentTests.cpp`(등록과 번호).
+- 개정 249(2026-12-25): TN15a3을 구현했다(15.3절, 15.7절, 15.8절, 미빌드). 편집 소스 형식은 5다.
+  - TN15a3a: component마다 적용한 패치 행 `TerrainAppliedPatch`(`TerrainMergedData::patches`), `TerrainPatchSet::CompareRows`와 `UpdateRows`, 로드되지 않은 레벨의 `missing` 행과 쿠킹 거절. 같은 레벨의 패치는 레벨 칸을 비운다: 저장과 다른 이름 저장, 레벨 인스턴스에서 id가 바뀌어도 다시 병합하지 않는다.
+  - TN15a3b: `TerrainEditorPatchWatch`가 달라진 component만 예약한다. 패치 layer 지우기도 그 layer의 행이 있는 component만 예약한다.
+  - TN15a3c: `TerrainPatchBinding`(`Check`, `Bind`, `Rebind`), `TerrainPatchPlacement`, `TerrainEditorPatchBindings`, 콘솔 명령 `terrain.fix_patch_bindings`. 새로 만든 객체는 새 API `TransactionHistory::AppendCreated`로 안다(RocksStrata 17.6절). 크기 바꾸기가 패치를 새 지형으로 옮긴다.
+  - 설계에 더한 것: 콘솔 명령 `terrain.forget_missing_patches`(패치가 든 레벨을 지우면 쿠킹할 길이 없었다), 가리키는 지형이 없는 문제 `TerrainMissing`, 여러 복사본의 우선순위가 같을 때 만든 차례.
+  - 시험: `TerrainPatchRowTests.cpp`, `TerrainEditorPatchWatchTests.cpp`, `TerrainPatchBindingTests.cpp`, `TerrainEditorPatchBindingTests.cpp`, `Terrain_ResizeMovesPatches`, `SpawnPrepare`와 `ComponentPrepare`의 새 객체 목록.

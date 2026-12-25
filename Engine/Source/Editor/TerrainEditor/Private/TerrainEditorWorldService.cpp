@@ -262,6 +262,7 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
     }
 
     merge.MarkModifiedProxies();
+    merge.PatchBindings().ReportProblems();
     if (auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>()) {
         subsystem->Grass().SetTypeSource(&self.grassTypes_);
     }
@@ -386,6 +387,7 @@ void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
     }
 
     Entry& entry = self.entries_[index];
+    entry.merge->PatchBindings().RunCommands();
     entry.merge->Tick();
     self.ReportMissingPatchLevels(*entry.merge);
     entry.splineMeshes->Tick();

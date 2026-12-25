@@ -513,6 +513,18 @@ public:
         return depth_ > 0 ? openId_ : 0;
     }
 
+    // 열린 Transaction의 구조 단계들이 새로 만든 객체를 만든 순서로 out 끝에 더한다
+    // (StructuralStep::CreatedObjects). 열린 Transaction이 없으면 아무것도 더하지 않는다. 같은
+    // Transaction에서 만든 뒤 지운 객체도 들어 있으므로 쓰는 쪽이 살아 있는지 본다. undo와 redo로
+    // 되살린 객체와 로드한 객체는 들지 않는다. 실패는 할당 오류이고 out은 일부만 찼을 수 있다.
+    //
+    // 사용 예(닫기 직전에 새 component를 마저 설정한다):
+    //   void OnTransactionClosing(TransactionHistory& history, uint64) noexcept override {
+    //       Array<ObjectHandle> created(allocator);
+    //       if (auto listed = history.AppendCreated(created); listed) { ... }
+    //   }
+    Result<void> AppendCreated(Array<ObjectHandle>& out) const noexcept;
+
     // 편집이 쓰기 전의 값을 기록하지 못한 수(필드마다 하나, 줄지 않는다)와 마지막 까닭이다. 쓰는
     // 함수가 편집 앞뒤의 수를 견줘, undo로 돌릴 수 없는 쓰기를 그만둔다(18.6절 EditFields).
     uint64 RecordFailures() const noexcept {

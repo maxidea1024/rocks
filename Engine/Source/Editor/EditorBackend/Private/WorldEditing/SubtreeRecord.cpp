@@ -831,6 +831,10 @@ Span<const ObjectHandle> SubtreeRecord::Objects() const noexcept {
     return objects_.View();
 }
 
+Span<const ObjectHandle> SubtreeRecord::CreatedObjects() const noexcept {
+    return kind_ == Kind::Spawn ? objects_.View() : Span<const ObjectHandle>();
+}
+
 void SubtreeRecord::ReleaseCoveredPins(const StructuralStep& covering) noexcept {
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
         for (usize index = entry->pins.Size(); index > 0; --index) {

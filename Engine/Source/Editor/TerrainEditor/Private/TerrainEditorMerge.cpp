@@ -430,7 +430,8 @@ TerrainEditorMerge::TerrainEditorMerge(World& world, editor::TransactionHistory&
                                        TerrainSplineMeshSource& splineMeshes) noexcept
     : world_(world), history_(history), paintLayers_(paintLayers), collision_(collision),
       propagation_(world), componentWatch_(world), groupWatch_(world), patchWatch_(world),
-      sockets_(world, splineMeshes), splines_(world, splineModulation) {
+      patchBindings_(world, history), sockets_(world, splineMeshes),
+      splines_(world, splineModulation) {
 }
 
 TerrainEditorMerge::~TerrainEditorMerge() {
@@ -1287,6 +1288,9 @@ void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& histor
         return;
     }
 
+    // 병합할 수 없는 때(끄는 중)에도 한다. 나중에 다시 할 자리가 없다(15.7절).
+    patchBindings_.PlaceCreated();
+
     // 전파가 만든 예약을 아래 병합이 함께 처리한다. Transaction 밖 편집의 표시는 Tick이 쓴다(여기서
     // 쓰면 이 Transaction의 undo가 region만 되돌린다).
     if (propagation_.AnyOf(id) && CanProcessNow(where)) {
@@ -1451,6 +1455,7 @@ void TerrainEditorMerge::ProcessBeforeSave() noexcept {
     propagation_.FlushAll();
     sockets_.FlushAll();
     splines_.Retry();
+    patchBindings_.ReportProblems();
     (void)CheckGroups(true);
     (void)CheckPatches(true);
     if (auto merged = ProcessPending(); !merged) {

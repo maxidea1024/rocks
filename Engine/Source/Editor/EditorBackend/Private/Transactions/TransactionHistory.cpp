@@ -418,6 +418,25 @@ void TransactionHistory::TrackerSetDirty(AssetId package, bool dirty) noexcept {
     --trackerCalls_;
 }
 
+Result<void> TransactionHistory::AppendCreated(Array<ObjectHandle>& out) const noexcept {
+    if (depth_ == 0) {
+        return Result<void>::Success();
+    }
+
+    const Transaction& open = *transactions_[transactions_.Size() - 1];
+    for (const UniquePtr<TransactionStep>& step : open.steps_) {
+        if (!step->IsStructural()) {
+            continue;
+        }
+
+        if (auto added = out.TryAppend(step->structural->CreatedObjects()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 bool TransactionHistory::FindPackageState(ObjectHandle object, PackageDirtyState& state) noexcept {
     AssetId package;
     return tracker_ != nullptr && TrackerPackageOf(object, package) && TrackerState(package, state);

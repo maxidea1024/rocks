@@ -172,7 +172,10 @@ component마다 **적용한 패치 행**을 저장한다(`TerrainMergedData::pat
 - "Patches" layer를 만들면 같은 Transaction에 기록된다. undo 한 번이 패치, 붙이기, layer를 모두 되돌린다. 늘 맨 위에 만들고 자리를 묻지 않는다. UE는 창으로 묻지만 닫는 중에는 창을 열 수 없다. layer 수가 상한이면 붙이지 않고 까닭을 알린다.
 - 지형이 둘 이상이면 패치 원점이 놓인 지형을 먼저 고르고, 없으면 색인 순서의 첫 지형이다. UE는 순서가 정해지지 않은 첫 지형이다.
 - 붙일 지형이 없어도 `isPlaced`는 참이 된다. 나중에 지형을 만들었을 때 저절로 붙지 않는다(UE와 같다). 15.8절의 고치기가 붙인다.
-- 복사와 붙여넣기는 `isPlaced`가 참인 채로 온다. 새로 생긴 것 가운데 참인 패치는 우선순위만 `priorityInitialization`대로 정한다. 여럿이면 원래의 (`priority`, 키) 차례로 준다.
+- 복사와 붙여넣기는 `isPlaced`가 참인 채로 온다. 새로 생긴 것 가운데 참인 패치는 우선순위만 `priorityInitialization`대로 정한다. 여럿이면 원래 `priority`가 낮은 것부터, 같으면 만든 차례로 준다(복사본의 키는 새 값이라 원본의 차례를 나타내지 않는다).
+- AcquireHighest는 같은 layer의 다른 패치 가운데 가장 높은 값과 1000 중 큰 쪽에 1을 더한다. 지형에 붙지 못했으면 값을 그대로 둔다. SmallIncrement는 늘 0.01을 더한다.
+- 원 패치의 처음 크기: 소유 Actor의 등록된 primitive component의 경계를 모두 합친 상자에서, 자리는 바닥 가운데, `radius`는 √(ex² + ey²), `falloff`는 그 절반이다. 상자가 없거나 넓이가 0이면 자리와 기본값을 그대로 둔다(UE는 이때 월드 원점으로 옮긴다).
+- 새로 생긴 객체는 `TransactionHistory::AppendCreated`가 준다. 저장하지 않는 Actor의 패치는 등록되지 않아 대상이 아니다. 실패한 패치는 `isPlaced`가 거짓으로 남고 Error를 남긴다.
 - Transaction 밖에서 만든 패치(명령줄, 스크립트)는 저절로 붙지 않는다. `TerrainPatchBinding::Bind`를 부른다.
 
 ### 15.8 검사와 고치기
@@ -180,27 +183,34 @@ component마다 **적용한 패치 행**을 저장한다(`TerrainMergedData::pat
 `TerrainPatchBinding`(`TerrainTools`)이 붙이기와 검사를 한다. 명령줄도 쓴다.
 
 ```cpp
-// 문제를 하나 고르거나 None을 준다. World를 바꾸지 않는다.
-static TerrainPatchProblem Check(World& world, ObjectHandle patch) noexcept;
+// 문제를 하나 고르거나 None을 준다. World를 바꾸지 않는다. 패치가 아니면 읽기 오류다.
+static Result<TerrainPatchProblem> Check(World& world, ObjectHandle patch) noexcept;
 
 // 아래 테이블의 차례로 붙인다. layer를 만들면 settings의 상한을 따르고 sink에 기록한다. 붙일 지형이
 // 없으면 NotFound, 상한이면 CapacityExceeded이고 아무것도 바꾸지 않는다.
 static Result<void> Bind(World& world, ObjectHandle patch, const TerrainSettings& settings,
                          TerrainChangeSink& sink) noexcept;
+
+// 크기 바꾸기가 쓴다. 옛 지형에 붙은 패치를 새 지형의 같은 자리 layer에 붙인다(15.3절).
+static Result<void> Rebind(World& world, ObjectHandle oldTerrain, Span<const Guid> oldLayers,
+                           ObjectHandle newTerrain, Span<const Guid> newLayers) noexcept;
 ```
 
-명령줄은 `TerrainDiscardChangeSink`를 넘긴다. 지형이나 패치의 레벨을 고칠 수 없으면(읽기 전용 패키지) `PermissionDenied`다.
+명령줄은 `TerrainDiscardChangeSink`를 넘긴다. 읽기 전용 레벨은 부르는 쪽이 막는다: 에디터는 읽기 전용 세션에서 편집을 열지 않고, 명령줄은 저장할 수 있는 레벨만 연다. 처음 붙이기는 `TerrainPatchPlacement::PlaceCreated`가 한다.
 
 | 문제 | 고치기 |
 | --- | --- |
-| 켜져 있는데 지형이나 edit layer가 없다 | 처음 붙이기와 같은 차례로 붙인다 |
-| GUID의 layer가 다른 지형에 있다 | 그 지형으로 바꾼다 |
-| GUID의 layer가 패치 layer가 아니거나 없다 | 지형의 첫 패치 layer. 없으면 만든다 |
+| 켜져 있는데 지형이나 edit layer가 비었다(`Unbound`) | 처음 붙이기와 같은 차례로 붙인다 |
+| 가리키는 지형이 World에 없고 그 layer도 없다(`TerrainMissing`) | 패치 원점의 지형, 없으면 첫 지형 |
+| GUID의 layer가 다른 지형에 있다(`OtherTerrain`) | 그 지형으로 바꾼다 |
+| GUID의 layer가 없거나(`LayerMissing`) 패치 layer가 아니다(`NotPatchLayer`) | 지형의 첫 패치 layer. 없으면 만든다 |
 | 지형에 없는 칠 layer 이름 | 고치지 않는다. 알리기만 한다 |
 
 - 패치 layer를 지워도 패치의 `editLayer`는 그대로 둔다. UE는 비운다. 그대로 두면 지우기의 undo가 패치를 다시 붙이고, 그동안은 위 검사가 알린다.
 - 콘솔 명령 `terrain.fix_patch_bindings`가 World의 모든 패치를 Transaction 하나로 고치고 고친 수를 로그에 남긴다. 지형 모드의 알림 자리에 문제 수와 "Fix Patch Bindings" 단추를 둔다.
-- 레벨을 열 때와 저장할 때 문제가 있으면 Warning을 패치마다 한 번 남긴다.
+- 레벨을 열 때와 저장할 때 문제가 있으면 Warning을 패치마다 한 번 남긴다. 고쳤다가 다시 생긴 문제는 다시 알린다.
+- **빠진 패치 잊기.** 콘솔 명령 `terrain.forget_missing_patches`가 열린 레벨의 모든 지형에서 `missing` 행을 지운다(`ForgetMissingTerrainPatches`). 패치가 든 레벨을 지웠으면 다시 로드할 수 없어, 이 명령이 없으면 그 지형을 쿠킹할 길이 없다. 땅은 그대로고 undo가 없다. 패키지는 저장할 것으로 표시된다. 그 레벨을 다시 로드하면 패치가 다시 적용된다.
+- 편집 World마다 `TerrainEditorPatchBindings`가 이 일을 하고 `TerrainEditorMerge`가 쥔다. 콘솔 명령은 횟수만 올리고 편집 World 서비스가 다음 프레임에 한다.
 
 ### 15.9 텍스처 패치의 내부 데이터(TN15c)
 
