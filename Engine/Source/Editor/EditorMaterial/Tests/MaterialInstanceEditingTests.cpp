@@ -509,7 +509,9 @@ TEST(MaterialInstanceEditing_HoldsUnappliedParents) {
     const usize gloss = bench.RowOf("Gloss");
     bench.instances->Flush();
     CHECK(bench.Shows(gloss, false, ParentGloss));
+    CHECK(bench.instances->HasUnappliedSource());
     isUnapplied = false;
+    CHECK(!bench.instances->HasUnappliedSource());
     bench.instances->Flush();
     CHECK(bench.Shows(bench.RowOf("Gloss"), false, EditedGloss));
 }

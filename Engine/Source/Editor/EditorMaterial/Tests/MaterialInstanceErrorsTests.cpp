@@ -109,8 +109,11 @@ TEST(MaterialInstanceErrors_InheritedShader) {
 
     // 같은 결과에는 바뀐 것이 없다.
     CHECK(errors.HasWork(2) && !errors.Update(2));
+    CHECK(errors.IsOwnerKnown() && errors.ShaderCount() == 0);
     REQUIRE(rig.Compile({}));
     CHECK(errors.Update(2));
+    // 물려받은 셰이더는 세지 않는다.
+    CHECK(errors.ShaderCount() == 0);
     CHECK(errors.Count() == 0 && errors.Owner().IsNull() && errors.First().IsEmpty());
 }
 
@@ -128,6 +131,11 @@ TEST(MaterialInstanceErrors_NearestStaticOwner) {
     REQUIRE(rig.MakeStatic(ChildInstanceId) && rig.Compile(BrokenCode));
     CHECK(errors.Update(2));
     CHECK(errors.Count() == 1 && errors.Owner().IsNull());
+
+    // 자기 셰이더는 센다.
+    REQUIRE(rig.Compile({}));
+    CHECK(errors.Update(2));
+    CHECK(errors.Count() == 0 && errors.ShaderCount() != 0);
 }
 
 // 부모의 그래프가 잘못되면 컴파일하지 않아도 오류다. 부모가 없으면 오류로 보지 않는다.

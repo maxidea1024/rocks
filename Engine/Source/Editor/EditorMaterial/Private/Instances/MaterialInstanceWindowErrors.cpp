@@ -32,6 +32,8 @@ constexpr TextLiteral InstanceErrorsText =
     Loc("MaterialEditor.Instance.HasErrors", "This material instance has errors.");
 constexpr TextLiteral InstanceParentErrorsText =
     Loc("MaterialEditor.Instance.ParentHasErrors", "The parent material has errors.");
+constexpr TextLiteral InstanceSharedErrorsText =
+    Loc("MaterialEditor.Instance.ShadersHaveErrors", "The shaders of this material have errors.");
 constexpr TextLiteral InstanceMoreErrorsText =
     Loc("MaterialEditor.Instance.MoreErrors", "{First} (and {Count} more)",
         {.note = "First is the first shader error. Count is the number of the other errors."});
@@ -65,12 +67,22 @@ Result<void> MaterialInstanceWindow::BuildErrors(const MaterialInstanceWindowArg
 }
 
 bool MaterialInstanceWindow::WantsErrors() const noexcept {
-    // 끄는 중의 값은 놓은 뒤에 본다.
-    return errors_ && !editing_->IsDragging() && errors_->HasWork(editing_->Revision());
+    // 끄는 중의 값은 놓은 뒤에 보고, 적용하지 않은 부모의 편집은 적용한 뒤에 본다. 미리보기도
+    // 그때 바뀐다.
+    return errors_ && !editing_->IsDragging() && errors_->HasWork(editing_->Revision()) &&
+           !editing_->HasUnappliedSource();
 }
 
 void MaterialInstanceWindow::UpdateErrors() noexcept {
-    if (WantsErrors() && errors_->Update(editing_->Revision())) {
+    if (!errors_) {
+        return;
+    }
+
+    // 링크에 보이는 이름은 색인이 바뀌면 다를 수 있다.
+    const uint64 index = assets_->Service().Index().Revision();
+    const bool isNameStale = !errors_->Owner().IsNull() && index != shownErrorsIndex_;
+    if ((WantsErrors() && errors_->Update(editing_->Revision())) || isNameStale) {
+        shownErrorsIndex_ = index;
         ShowErrors();
     }
 }
@@ -84,7 +96,9 @@ void MaterialInstanceWindow::ShowErrors() noexcept {
                                    : Text::Format(Text(InstanceMoreErrorsText),
                                                   {{"First", first.Clone()}, {"Count", others}});
         const AssetId owner = errors_->Owner();
-        alert.message = Text(owner.IsNull() ? InstanceErrorsText : InstanceParentErrorsText);
+        alert.message = Text(!errors_->IsOwnerKnown() ? InstanceSharedErrorsText
+                             : owner.IsNull()         ? InstanceErrorsText
+                                                      : InstanceParentErrorsText);
         if (!owner.IsNull() && openAsset_.IsBound()) {
             String name(allocator_);
             const auto named = ReadMaterialAssetName(allocator_, assets_->Service().Index(),
@@ -102,6 +116,7 @@ void MaterialInstanceWindow::ShowErrors() noexcept {
         }
     }
 
+    preview_->SetShaderCount(errors_->ShaderCount());
     preview_->Viewport()->SetAlert(Move(alert));
 }
 

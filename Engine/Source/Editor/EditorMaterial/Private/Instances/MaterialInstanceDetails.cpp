@@ -395,7 +395,9 @@ void MaterialInstanceDetails::Update() noexcept {
     }
 
     const uint64 revision = args_.editing->Document().Revision();
-    if (revision == seenRevision_ && !textures_.HasChanges(*args_.packages)) {
+    const bool checksTextures = ChecksMaterialInstanceTextures();
+    if (revision == seenRevision_ && checksTextures == checkedTextures_ &&
+        !textures_.HasChanges(*args_.packages)) {
         return;
     }
 
@@ -406,6 +408,7 @@ void MaterialInstanceDetails::Update() noexcept {
     }
 
     seenRevision_ = revision;
+    checkedTextures_ = checksTextures;
     bool isSame = now.rows.Size() == shown_.rows.Size() &&
                   now.unknownOverrides == shown_.unknownOverrides && now.error == shown_.error &&
                   now.hasParent == shown_.hasParent;

@@ -87,6 +87,20 @@ bool MaterialDependencies::HasChanges(const EditorPackageSet& packages,
     return changed;
 }
 
+bool MaterialDependencies::HasHeld(const Delegate<bool(AssetId)>& isHeld) const noexcept {
+    if (!isHeld.IsBound()) {
+        return false;
+    }
+
+    for (const EditorPackageStamp& seen : seen_) {
+        if (isHeld.Execute(seen.id)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace rocks::editor
 
 #endif // ROCKS_WITH_EDITOR_DATA

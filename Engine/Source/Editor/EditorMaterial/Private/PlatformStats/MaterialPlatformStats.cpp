@@ -34,25 +34,44 @@ Result<void> PushPlatformError(StringView text, Array<String>& out) noexcept {
     return out.TryPushBack(Move(copy));
 }
 
-// 아직 없는 셰이더만 더한다. 인스턴스가 셰이딩 모델을 덮으면 머티리얼과 행이 다르다.
+// found마다 행의 번호를 rows에 더한다. 없는 행은 out에 만든다. 인스턴스가 셰이딩 모델을 덮으면
+// 머티리얼과 행이 다르다. 물을 칸은 대상마다 다를 수 있어 이름으로 견준다.
 Result<void> MergePlatformShaders(Span<const MaterialPlatformShader> found,
-                                  Array<MaterialPlatformShader>& out) noexcept {
+                                  Array<MaterialPlatformShader>& out, Array<usize>& rows) noexcept {
     for (const MaterialPlatformShader& item : found) {
-        bool isKnown = false;
-        for (const MaterialPlatformShader& known : out) {
-            isKnown = isKnown || known.slot == item.slot;
+        usize row = 0;
+        while (row < out.Size() &&
+               !(out[row].stage == item.stage && out[row].name.Source() == item.name.Source())) {
+            ++row;
         }
 
-        if (isKnown) {
-            continue;
+        Result<void> added = row == out.Size() ? out.TryPushBack(item) : Result<void>::Success();
+        if (added) {
+            added = rows.TryPushBack(row);
         }
 
-        if (auto added = out.TryPushBack(item); !added) {
+        if (!added) {
             return added;
         }
     }
 
     return Result<void>::Success();
+}
+
+bool SameSubjects(Span<const MaterialPlatformSubject> left,
+                  Span<const MaterialPlatformSubject> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index].asset != right[index].asset ||
+            !(left[index].name.View() == right[index].name.View())) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace
@@ -96,12 +115,21 @@ bool MaterialPlatformStats::FollowsDerived() const noexcept {
 }
 
 bool MaterialPlatformStats::HasDerivedChanges() const noexcept {
-    return FollowsDerived() && (sources_.translation.index.Revision() != derivedIndex_ ||
-                                derived_.HasChanges(sources_.translation.packages));
+    return FollowsDerived() &&
+           (isListChanged_ || derived_.HasChanges(sources_.translation.packages));
+}
+
+bool MaterialPlatformStats::HasIndexChanges() const noexcept {
+    return FollowsDerived() && startedMaterial_ != 0 &&
+           sources_.translation.index.Revision() != derivedIndex_;
+}
+
+bool MaterialPlatformStats::WantsList(uint64 now) const noexcept {
+    return HasIndexChanges() && !isListChanged_ && now - listedAt_ >= RestartIntervalNanoseconds;
 }
 
 bool MaterialPlatformStats::IsWorking(uint64 materialRevision) const noexcept {
-    if (next_ || isMixed_ || HasDerivedChanges() || startedMaterial_ == 0 ||
+    if (next_ || isMixed_ || HasDerivedChanges() || HasIndexChanges() || startedMaterial_ == 0 ||
         startedMaterial_ != materialRevision || startedChoice_ != sources_.choice.Revision()) {
         return true;
     }
@@ -145,7 +173,8 @@ bool MaterialPlatformStats::NeedsFrames(uint64 materialRevision, uint64 document
         return isSubmitted_;
     }
 
-    return (canRead && (next_ || WantsBatch(materialRevision, documentRevision, now))) ||
+    return (canRead &&
+            (next_ || WantsList(now) || WantsBatch(materialRevision, documentRevision, now))) ||
            (!next_ && startedMaterial_ != 0 && !isSubmitted_) ||
            sources_.table.Revision() != seenAnswers_;
 }
@@ -161,6 +190,10 @@ void MaterialPlatformStats::Update(uint64 materialRevision, uint64 documentRevis
         return;
     }
 
+    if (canRead && WantsList(now)) {
+        CheckList(now);
+    }
+
     if (canRead && WantsBatch(materialRevision, documentRevision, now)) {
         // 고른 것을 바꾼 것은 횟수에 들지 않는다.
         restarts_ = next_ && startedChoice_ == sources_.choice.Revision() ? restarts_ + 1 : 0;
@@ -170,6 +203,8 @@ void MaterialPlatformStats::Update(uint64 materialRevision, uint64 documentRevis
         isMixed_ = false;
         startedChoice_ = sources_.choice.Revision();
         startedAt_ = now;
+        listedAt_ = now;
+        isListChanged_ = false;
         if (auto begun = BeginBatch(); !begun) {
             next_.Reset();
             Log::Error(LogEditorMaterial, "The material platform stats could not be made ({Error})",
@@ -227,25 +262,42 @@ Result<void> MaterialPlatformStats::BeginBatch() noexcept {
     return AddColumns(batch, batch.listedSubjects, batch.subjects.Size());
 }
 
-Result<void> MaterialPlatformStats::CollectSubjects(Batch& batch) noexcept {
+Result<void> MaterialPlatformStats::ListSubjects(Array<MaterialPlatformSubject>& out) noexcept {
     MaterialPlatformSubject root(allocator_);
     if (sources_.readName.IsBound() && !sources_.readName.Execute(root.name)) {
         root.name.Clear();
     }
 
-    if (auto added = batch.subjects.TryPushBack(Move(root)); !added) {
+    if (auto added = out.TryPushBack(Move(root)); !added) {
         return added;
     }
 
-    batch.listedSubjects = 1;
     if (!FollowsDerived()) {
         return Result<void>::Success();
     }
 
     // 읽기 전의 색인을 적는다. 읽는 사이 바뀌면 다시 한다.
     derivedIndex_ = sources_.translation.index.Revision();
-    if (auto listed = sources_.listDerived.Execute(batch.subjects); !listed) {
+    return sources_.listDerived.Execute(out);
+}
+
+void MaterialPlatformStats::CheckList(uint64 now) noexcept {
+    listedAt_ = now;
+    Array<MaterialPlatformSubject> found(allocator_);
+    const Result<void> listed = ListSubjects(found);
+    // 읽지 못한 까닭은 다시 시작할 때 알린다.
+    isListChanged_ = !listed || !SameSubjects(found.View(), next_ ? next_->subjects.View()
+                                                                  : shown_.subjects.View());
+}
+
+Result<void> MaterialPlatformStats::CollectSubjects(Batch& batch) noexcept {
+    if (auto listed = ListSubjects(batch.subjects); !listed) {
         return listed;
+    }
+
+    batch.listedSubjects = 1;
+    if (!FollowsDerived()) {
+        return Result<void>::Success();
     }
 
     if (sources_.choice.DerivedInstances() == MaterialDerivedInstanceStats::Show) {
@@ -321,10 +373,19 @@ Result<void> MaterialPlatformStats::TranslateColumn(MaterialPlatformColumn& colu
         return translated;
     }
 
-    return MergePlatformShaders(shaders.View(), next_->shaders);
+    if (column.IsBroken()) {
+        return Result<void>::Success();
+    }
+
+    if (auto merged = MergePlatformShaders(shaders.View(), next_->shaders, column.rows); !merged) {
+        return merged;
+    }
+
+    return MakeRequest(shaders.View(), column);
 }
 
-Result<void> MaterialPlatformStats::MakeRequest(MaterialPlatformColumn& column) const noexcept {
+Result<void> MaterialPlatformStats::MakeRequest(Span<const MaterialPlatformShader> shaders,
+                                                MaterialPlatformColumn& column) const noexcept {
     // 답도 이 allocator로 만든다. 공급자의 스레드가 창과 모듈보다 오래 쥘 수 있다.
     Allocator& lasting = MaterialShaderAllocator();
     auto request = SharedPtr<shader::ShaderStatisticsRequest>::TryMake(lasting, lasting);
@@ -334,7 +395,7 @@ Result<void> MaterialPlatformStats::MakeRequest(MaterialPlatformColumn& column) 
 
     request.Value()->bundle = column.statistics.bundle;
     request.Value()->renderPaths = sources_.translation.platforms->renderPaths;
-    for (const MaterialPlatformShader& item : next_->shaders) {
+    for (const MaterialPlatformShader& item : shaders) {
         if (auto added = request.Value()->slots.TryPushBack(item.slot); !added) {
             return added;
         }
@@ -391,17 +452,6 @@ Result<void> MaterialPlatformStats::DropSameInstances(Batch& batch) const noexce
 
 Result<void> MaterialPlatformStats::FinishBatch() noexcept {
     Batch& batch = *next_;
-    // 칸은 모든 대상의 셰이더를 모은 뒤에 정해진다.
-    for (MaterialPlatformColumn& column : batch.columns) {
-        if (column.IsBroken()) {
-            continue;
-        }
-
-        if (auto made = MakeRequest(column); !made) {
-            return made;
-        }
-    }
-
     if (auto dropped = DropSameInstances(batch); !dropped) {
         return dropped;
     }

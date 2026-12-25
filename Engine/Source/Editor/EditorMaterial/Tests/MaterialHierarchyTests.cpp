@@ -141,6 +141,17 @@ TEST(MaterialHierarchy_FollowsUnsavedParents) {
     CHECK(HierarchyRig::Holds(rig.found.instances, {rig.inner}));
 }
 
+// 고리를 이룬 사슬은 이미 지나온 에셋에서 멈춘다. 연 에셋이 고리 밖에 있어도 같다.
+TEST(MaterialHierarchy_StopsAtACycle) {
+    HierarchyRig rig;
+    REQUIRE(rig.ok);
+    REQUIRE(rig.Reparent(rig.first, rig.second) && rig.Reparent(rig.second, rig.first));
+    REQUIRE(rig.Read(rig.inner));
+    CHECK(HierarchyRig::Holds(rig.found.parents, {rig.second, rig.first}));
+    REQUIRE(rig.Read(rig.first));
+    CHECK(HierarchyRig::Holds(rig.found.parents, {rig.second}));
+}
+
 // 닫힌 인스턴스는 태그로 읽는다. 목록을 읽어도 패키지를 열지 않는다.
 TEST(MaterialHierarchy_ReadsClosedInstancesFromTheIndex) {
     HierarchyRig rig;

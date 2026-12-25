@@ -6,6 +6,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Private/Instances/MaterialInstanceEditing.h"
+#include "../Private/Instances/MaterialInstanceErrors.h"
 #include "../Private/Instances/MaterialInstanceWindow.h"
 #include "../Private/MaterialEditorCreate.h"
 #include "../Private/Preview/MaterialEditorPreferences.h"
@@ -21,12 +22,15 @@
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorMaterial/MaterialInstanceObject.generated.h>
+#include <EditorMaterial/MaterialInstanceObject.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <Object/NativeClass.h>
+#include <Object/PropertyPath.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Controls/Hyperlink.h>
@@ -307,6 +311,56 @@ TEST(MaterialInstanceWindow_ShowsParentErrors) {
     CHECK(bench.opened == bench.assets.rock && bench.openedType == ObjectTypeIdOf<Material>());
 
     REQUIRE(bench.FillRock(false));
+    bench.window->Update();
+    CHECK(!viewport.IsAlertShown());
+}
+
+// 부모에 적용하지 않은 편집이 있거나 값을 끄는 동안에는 앞의 오류를 그대로 보인다.
+TEST(MaterialInstanceWindow_KeepsTheErrorsWhileTheSourceIsAhead) {
+    WindowBench bench;
+    REQUIRE(bench.ok && bench.FillRock(true) && bench.Open(bench.instance));
+    editor::EditorPreviewViewport& viewport = *bench.window->Preview()->Viewport();
+    editor::MaterialInstanceEditing& editing = *bench.window->Editing();
+    bench.window->Update();
+    REQUIRE(viewport.IsAlertShown());
+
+    ObjectRegistry& objects = editing.Document().History().Registry();
+    const ObjectHandle settings = editing.Settings();
+    PropertyPathBuffer path;
+    REQUIRE(
+        ParsePropertyPath(objects, objects.OwnerAccess(), settings, "refractionDepthBias", path));
+    editor::CommandHeader header;
+    header.document = editing.Document().Id();
+    header.expectedRevision = editor::AnyRevision;
+    header.requestId = 1;
+    bool isUnapplied = true;
+    editing.SetUnappliedCheck(editor::MaterialInstanceEditing::UnappliedCheck::CreateLambda(
+        [&](AssetId asset) noexcept { return isUnapplied && asset == bench.assets.rock; }));
+    const editor::CommandResult begun = editing.Commands().BeginInteractive(
+        header, Span<const ObjectHandle>(&settings, 1), path.View(), "Change Bias");
+    REQUIRE(begun.IsSuccess());
+    header.transactionId = begun.transactionId;
+    header.requestId = 2;
+    FieldValue bias(bench.assets.env.allocator);
+    bias.kind = ValueKind::Float32;
+    bias.float32 = 2.0f;
+    REQUIRE(editing.Commands().UpdateInteractive(header, bias).IsSuccess());
+    REQUIRE(bench.FillRock(false));
+    // 끄는 동안이고 부모도 앞서 있다.
+    bench.window->Update();
+    CHECK(editing.IsDragging() && viewport.IsAlertShown());
+    // 부모는 적용했고 아직 끄는 중이다.
+    isUnapplied = false;
+    bench.window->Update();
+    CHECK(viewport.IsAlertShown());
+    CHECK(bench.window->Errors()->HasWork(editing.Revision()));
+    // 놓았지만 부모가 다시 앞서 있다.
+    isUnapplied = true;
+    header.requestId = 3;
+    REQUIRE(editing.Commands().CancelInteractive(header).IsSuccess());
+    bench.window->Update();
+    CHECK(!editing.IsDragging() && viewport.IsAlertShown());
+    isUnapplied = false;
     bench.window->Update();
     CHECK(!viewport.IsAlertShown());
 }

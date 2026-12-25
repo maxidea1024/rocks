@@ -29,6 +29,8 @@ struct MaterialInstanceRow;
 
 enum class MaterialTextureProblem : uint8 {
     None,
+    // 에셋이 없거나, 열지 못하거나, 머티리얼이 읽을 수 있는 텍스처가 아니다.
+    Unusable,
     // 텍스처의 종류(2D, 큐브 등)가 노드의 것과 다르다.
     WrongKind,
     // 가상 텍스처를 읽는 노드에 보통 텍스처를 주었거나 그 반대다.
@@ -52,7 +54,8 @@ struct MaterialTextureFinding {
 
     // 텍스처를 쓸 수 없는가다. 나머지는 색이 틀릴 수 있다는 경고다(UE와 같다).
     bool IsError() const noexcept {
-        return problem == MaterialTextureProblem::WrongKind ||
+        return problem == MaterialTextureProblem::Unusable ||
+               problem == MaterialTextureProblem::WrongKind ||
                problem == MaterialTextureProblem::NeedsVirtual ||
                problem == MaterialTextureProblem::NeedsNonVirtual;
     }
@@ -62,8 +65,8 @@ struct MaterialTextureFinding {
 };
 
 // row의 지금 텍스처를 파라미터 노드가 읽을 수 있는지 본다(Docs/Design/MaterialEditor 15.5c절 — UE
-// FMaterialInstanceEditor::RefreshOnScreenTextureWarnings). 텍스처 칸이 아니거나, 비었거나, 노드나
-// 텍스처를 읽지 못하면 None이다. 닫힌 텍스처는 연다. 읽은 에셋은 used 뒤에 더한다(바뀌면 다시
+// FMaterialInstanceEditor::RefreshOnScreenTextureWarnings). 텍스처 칸이 아니거나, 비었거나, 노드를
+// 읽지 못하면 None이다. 닫힌 텍스처는 연다. 읽은 에셋은 used 뒤에 더한다(바뀌면 다시
 // 본다). 오류: 할당 실패.
 //
 // 사용 예:

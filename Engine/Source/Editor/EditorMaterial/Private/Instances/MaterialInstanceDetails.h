@@ -200,6 +200,8 @@ private:
     MaterialDependencies textures_;
     // 마지막으로 살핀 대리 문서의 revision이다.
     uint64 seenRevision_ = 0;
+    // 그때 텍스처를 검사했는가다(material_editor.check_instance_textures).
+    bool checkedTextures_ = false;
 };
 
 } // namespace rocks::editor

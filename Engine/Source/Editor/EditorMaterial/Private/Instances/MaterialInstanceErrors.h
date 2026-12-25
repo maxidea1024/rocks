@@ -38,7 +38,7 @@ public:
     bool HasWork(uint64 revision) const noexcept;
 
     // 다시 본다. 보일 것이 바뀌었으면 참이다. 부모를 읽지 못하면 오류가 없는 것으로 본다(미리보기가
-    // 따로 알린다).
+    // 따로 알린다). 객체가 잠겨 지금 읽을 수 없으면 앞의 것을 두고, HasWork는 계속 참이다.
     bool Update(uint64 revision) noexcept;
 
     usize Count() const noexcept {
@@ -48,6 +48,16 @@ public:
     // 첫 오류의 "노드: 글"이다(없으면 비었다).
     StringView First() const noexcept {
         return first_.View();
+    }
+
+    // 이 인스턴스가 따로 갖는 셰이더 가운데 컴파일해 둔 수다. 물려받은 셰이더는 세지 않는다(UE).
+    uint32 ShaderCount() const noexcept {
+        return shaderCount_;
+    }
+
+    // Owner를 읽었는가다. 거짓이면 누구의 셰이더인지 모른다.
+    bool IsOwnerKnown() const noexcept {
+        return isOwnerKnown_;
     }
 
     // 오류가 난 셰이더를 가진 조상이다. 이 인스턴스의 셰이더면 null이다.
@@ -70,6 +80,8 @@ private:
     // 마지막으로 본 값이다(0이면 아직이다).
     uint64 seenRevision_ = 0;
     usize count_ = 0;
+    uint32 shaderCount_ = 0;
+    bool isOwnerKnown_ = false;
     String first_;
     AssetId owner_{};
     TypeId ownerType_{};

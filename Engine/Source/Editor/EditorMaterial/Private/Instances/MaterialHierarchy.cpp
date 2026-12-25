@@ -72,6 +72,16 @@ Result<AssetId> CurrentParentOf(EditorPackageSet& packages, const AssetIndexEntr
                   : Result<AssetId>::Failure(object.Error());
 }
 
+// 이미 지나온 에셋인가다(고리를 이룬 사슬).
+bool IsInChain(AssetId start, AssetId asset, const Array<MaterialHierarchyItem>& parents) noexcept {
+    bool isFound = asset == start;
+    for (const MaterialHierarchyItem& item : parents) {
+        isFound = isFound || item.asset == asset;
+    }
+
+    return isFound;
+}
+
 Result<void> AddParents(EditorPackageSet& packages, const AssetIndex& index, AssetId asset,
                         Array<MaterialHierarchyItem>& out) noexcept {
     const TypeId instanceType = ObjectTypeIdOf<MaterialInstance>();
@@ -92,8 +102,7 @@ Result<void> AddParents(EditorPackageSet& packages, const AssetIndex& index, Ass
                          at, ErrorCodeName(parent.Error()));
         }
 
-        // 자기를 조상으로 둔 사슬이다.
-        if (!parent || parent.Value().IsNull() || parent.Value() == asset) {
+        if (!parent || parent.Value().IsNull() || IsInChain(asset, parent.Value(), out)) {
             break;
         }
 

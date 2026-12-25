@@ -184,10 +184,24 @@ StringView FirstPlatformLine(StringView text) noexcept {
 
 const shader::MaterialShaderSlotResult* FindPlatformSlot(const MaterialPlatformColumn& column,
                                                          usize shader) noexcept {
-    return column.answer && column.answer->error == ErrorCode::None &&
-                   shader < column.answer->report.slots.Size()
-               ? &column.answer->report.slots[shader]
-               : nullptr;
+    if (!column.answer || column.answer->error != ErrorCode::None) {
+        return nullptr;
+    }
+
+    const Span<const shader::MaterialShaderSlotResult> slots = column.answer->report.slots.View();
+    for (usize slot = 0; slot < column.rows.Size() && slot < slots.Size(); ++slot) {
+        if (column.rows[slot] == shader) {
+            return &slots[slot];
+        }
+    }
+
+    return nullptr;
+}
+
+MaterialPlatformCell MakeUnusedCell() noexcept {
+    return {.text = Text(PlatformUnusedText),
+            .toolTip = Text(PlatformUnusedToolTip),
+            .color = ui::ColorRef{ui::ColorSource::SubduedForeground}};
 }
 
 uint64 PlatformInstructions(const shader::ShaderStatistics& statistics) noexcept {
@@ -211,6 +225,11 @@ Text SlotReason(const shader::MaterialShaderSlotResult& slot) noexcept {
 MaterialPlatformCell MakeInstructionCell(const MaterialPlatformColumn& column,
                                          const MaterialPlatformShader& item,
                                          usize shader) noexcept {
+    // 다른 대상만 쓰는 행이다. 물을 것이 없으므로 답을 기다리지 않는다.
+    if (!column.rows.Contains(shader)) {
+        return MakeUnusedCell();
+    }
+
     MaterialPlatformCell cell;
     if (column.answer && column.answer->error != ErrorCode::None) {
         cell.text = Text(PlatformUnavailableText);
@@ -225,10 +244,7 @@ MaterialPlatformCell MakeInstructionCell(const MaterialPlatformColumn& column,
 
     switch (slot->status) {
     case shader::MaterialShaderSlotStatus::Unused:
-        cell.text = Text(PlatformUnusedText);
-        cell.toolTip = Text(PlatformUnusedToolTip);
-        cell.color = ui::ColorRef{ui::ColorSource::SubduedForeground};
-        return cell;
+        return MakeUnusedCell();
     case shader::MaterialShaderSlotStatus::Failed:
         cell.text = Text(PlatformUnavailableText);
         cell.toolTip = Text(PlatformFailedToolTip);
@@ -396,11 +412,16 @@ Result<void> AddPlatformRow(const MaterialPlatformStatsView& view,
     return out.rows.TryPushBack(Move(row));
 }
 
-// 물은 열이 모두 그 셰이더를 쓰지 않는다고 답했는가다.
+// 보이는 열이 모두 그 셰이더를 쓰지 않는가다. 물은 열은 답을 보고 안다.
 bool IsUnusedShader(const MaterialPlatformStatsView& view, usize shader) noexcept {
-    bool isAsked = false;
+    bool isKnown = false;
     for (const MaterialPlatformColumn& column : view.columns) {
         if (column.IsBroken()) {
+            continue;
+        }
+
+        isKnown = true;
+        if (!column.rows.Contains(shader)) {
             continue;
         }
 
@@ -408,11 +429,9 @@ bool IsUnusedShader(const MaterialPlatformStatsView& view, usize shader) noexcep
         if (slot == nullptr || slot->status != shader::MaterialShaderSlotStatus::Unused) {
             return false;
         }
-
-        isAsked = true;
     }
 
-    return isAsked;
+    return isKnown;
 }
 
 Result<void> AddShaderRows(const MaterialPlatformStatsView& view,

@@ -6,6 +6,7 @@
 
 #include "../EditorMaterialLog.h"
 #include "MaterialInstanceAssets.h"
+#include "MaterialInstancePreview.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -45,11 +46,20 @@ bool MaterialInstanceErrors::Update(uint64 revision) noexcept {
     seenRevision_ = revision;
     const Result<MaterialDiagnosisChange> diagnosed =
         isStale ? diagnosis_.Update() : diagnosis_.UpdateShaderErrors();
+    if (diagnosed.Error() == ErrorCode::Busy) {
+        seenRevision_ = 0;
+        return false;
+    }
+
     const usize oldCount = count_;
+    const uint32 oldShaders = shaderCount_;
+    const bool wasOwnerKnown = isOwnerKnown_;
     const AssetId oldOwner = owner_;
     String oldFirst = Move(first_);
     first_ = String(allocator_);
     count_ = 0;
+    shaderCount_ = 0;
+    isOwnerKnown_ = false;
     owner_ = {};
     ownerType_ = {};
     if (diagnosed) {
@@ -58,14 +68,32 @@ bool MaterialInstanceErrors::Update(uint64 revision) noexcept {
                          "The shader errors of the material instance could not be read ({Error})",
                          ErrorCodeName(read.Error()));
         }
+    } else if (ReadMaterialInstancePreview(sources_.packages, sources_.material).problem ==
+               MaterialPreviewProblem::None) {
+        Log::Warning(LogEditorMaterial,
+                     "The material instance could not be checked for shader errors ({Error})",
+                     ErrorCodeName(diagnosed.Error()));
     }
 
-    return count_ != oldCount || !(owner_ == oldOwner) || !(first_.View() == oldFirst.View());
+    return count_ != oldCount || shaderCount_ != oldShaders || isOwnerKnown_ != wasOwnerKnown ||
+           !(owner_ == oldOwner) || !(first_.View() == oldFirst.View());
 }
 
 Result<void> MaterialInstanceErrors::Read() noexcept {
-    const usize count = diagnosis_.ErrorCount();
-    if (count == 0) {
+    count_ = diagnosis_.ErrorCount();
+    if (count_ == 0 && diagnosis_.ShaderCount() == 0) {
+        return Result<void>::Success();
+    }
+
+    if (auto found = FindOwner(); !found) {
+        return found;
+    }
+
+    isOwnerKnown_ = true;
+    shaderCount_ = owner_.IsNull() ? diagnosis_.ShaderCount() : 0;
+    if (count_ == 0) {
+        owner_ = {};
+        ownerType_ = {};
         return Result<void>::Success();
     }
 
@@ -80,12 +108,7 @@ Result<void> MaterialInstanceErrors::Read() noexcept {
         return written;
     }
 
-    if (auto kept = first_.TryAssign(text.View()); !kept) {
-        return kept;
-    }
-
-    count_ = count;
-    return FindOwner();
+    return first_.TryAssign(text.View());
 }
 
 Result<void> MaterialInstanceErrors::FindOwner() noexcept {

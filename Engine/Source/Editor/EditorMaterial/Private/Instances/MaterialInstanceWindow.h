@@ -222,6 +222,8 @@ private:
     // editing_의 revision을 따른다. editing_보다 먼저 놓는다.
     UniquePtr<MaterialPlatformStatsPanel> platformStats_;
     UniquePtr<MaterialInstanceErrors> errors_;
+    // 띠의 이름을 읽은 때의 색인이다.
+    uint64 shownErrorsIndex_ = 0;
     Delegate<void(TypeId, AssetId)> openAsset_{};
     bool released_ = true;
 };

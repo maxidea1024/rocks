@@ -319,6 +319,10 @@ void MaterialInstanceEditing::MarkPending(bool rows) noexcept {
     (void)onPending_.ExecuteIfBound();
 }
 
+bool MaterialInstanceEditing::HasUnappliedSource() const noexcept {
+    return dependencies_.HasHeld(isUnapplied_);
+}
+
 bool MaterialInstanceEditing::IsDragging() const noexcept {
     return document_ != nullptr && document_->OpenDrags() != 0;
 }

@@ -45,6 +45,8 @@ public:
     // 기다리는 쪽이 쓴다). 묶이지 않은 isHeld는 늘 거짓으로 본다.
     bool HasChanges(const EditorPackageSet& packages,
                     const Delegate<bool(AssetId)>& isHeld) const noexcept;
+    // 기억한 에셋 가운데 isHeld가 참인 것이 있는가다. 묶이지 않은 isHeld는 늘 거짓으로 본다.
+    bool HasHeld(const Delegate<bool(AssetId)>& isHeld) const noexcept;
 
 private:
     Array<EditorPackageStamp> seen_;

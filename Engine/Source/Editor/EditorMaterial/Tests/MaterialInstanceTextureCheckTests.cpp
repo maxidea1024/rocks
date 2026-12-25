@@ -7,7 +7,7 @@
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 
 // 인스턴스의 텍스처 검사 시험이다(Docs/Design/MaterialEditor 15.5c절): 종류, 가상 텍스처, 샘플러
-// 종류, sRGB의 네 까닭과 그 차례, 볼 것이 없는 줄, 따라갈 에셋.
+// 종류, sRGB, 쓸 수 없는 에셋의 까닭과 그 차례, 볼 것이 없는 줄, 따라갈 에셋.
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace material_instance_test {
@@ -23,8 +23,9 @@ constexpr uint64 CubeTextureId = 4710;
 constexpr Guid BumpParameter{0x4d49, 20};
 constexpr Guid StreamedParameter{0x4d49, 21};
 constexpr Guid BareParameter{0x4d49, 22};
+constexpr Guid HeightParameter{0x4d49, 23};
 
-// Bump는 Normal로, Streamed는 가상 텍스처로 읽고 Bare는 처음 텍스처가 없다.
+// Bump는 Normal로, Streamed는 가상 텍스처로, Height는 Data로 읽고 Bare는 처음 텍스처가 없다.
 struct TextureCheckBench : MaterialInstanceBench {
     TextureCheckBench() noexcept {
         ok = ok && MakeAsset<TextureCube>("T_Cube", CubeTextureId) &&
@@ -34,6 +35,7 @@ struct TextureCheckBench : MaterialInstanceBench {
                      return AddTexture(material, "Bump", BumpParameter, SamplerType::Normal) &&
                             AddTexture(material, "Streamed", StreamedParameter,
                                        SamplerType::VirtualColor) &&
+                            AddTexture(material, "Height", HeightParameter, SamplerType::Data) &&
                             AddParameter(material, "Material.TextureSampleParameter2D", "Bare",
                                          BareParameter,
                                          [](NodePropertyWriter&) noexcept { return true; });
@@ -60,15 +62,22 @@ struct TextureCheckBench : MaterialInstanceBench {
     }
 
     // T_New의 설정을 바꾼다.
-    bool Configure(TextureCompressionSettings compression, bool srgb,
-                   bool virtualTexture = false) noexcept {
+    template <typename Change>
+    bool WithNewTexture(Change&& change) noexcept {
         return WithBorrow<Texture2D>(set->Registry(), RepresentativeOf(*set, NewTextureId),
                                      [&](Texture2D& texture) noexcept {
-                                         texture.compressionSettings = compression;
-                                         texture.srgb = srgb ? 1 : 0;
-                                         texture.virtualTextureStreaming = virtualTexture ? 1 : 0;
+                                         change(texture);
                                          return true;
                                      });
+    }
+
+    bool Configure(TextureCompressionSettings compression, bool srgb,
+                   bool virtualTexture = false) noexcept {
+        return WithNewTexture([&](Texture2D& texture) noexcept {
+            texture.compressionSettings = compression;
+            texture.srgb = srgb ? 1 : 0;
+            texture.virtualTextureStreaming = virtualTexture ? 1 : 0;
+        });
     }
 
     MaterialTextureFinding Check(StringView name) noexcept {
@@ -146,6 +155,45 @@ TEST(MaterialInstanceTextureCheck_VirtualTextures) {
     CHECK(streamed.problem == MaterialTextureProblem::NeedsNonVirtual && streamed.IsError());
     CHECK(
         Describes(streamed, "This parameter needs a texture with Virtual Texture Streaming off."));
+}
+
+// Data는 가상 텍스처와 보통 텍스처를 가리지 않는다. 가상 텍스처를 읽는 노드에 Data 텍스처를 주면
+// 가상 텍스처가 아니라 종류가 틀린 것이다.
+TEST(MaterialInstanceTextureCheck_VirtualDataTextures) {
+    TextureCheckBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(bench.WithNewTexture([](Texture2D& texture) noexcept {
+        texture.lodGroup = TextureGroup::EightBitData;
+        texture.srgb = 0;
+        texture.virtualTextureStreaming = 1;
+    }));
+    REQUIRE(bench.Give("Height", NewTextureId) && bench.Give("Streamed", NewTextureId));
+    CHECK(bench.Check("Height") == MaterialTextureFinding{});
+    const MaterialTextureFinding found = bench.Check("Streamed");
+    CHECK(found.problem == MaterialTextureProblem::SamplerType);
+    CHECK(found.textureSampler == SamplerType::Data);
+}
+
+// 머티리얼이 읽을 수 없는 에셋이나 없는 에셋이면 오류다.
+TEST(MaterialInstanceTextureCheck_Unusable) {
+    TextureCheckBench bench;
+    REQUIRE(bench.ok);
+    const usize row = bench.RowOf("Albedo");
+    REQUIRE(row != IndexNone);
+    const editor::MaterialInstanceRow& albedo = bench.instances->Rows()[row];
+    editor::MaterialInstanceRow broken(bench.env.allocator);
+    broken.cell = albedo.cell;
+    broken.parameter.nodeType = albedo.parameter.nodeType;
+    REQUIRE(broken.parameter.properties.TryAppend(albedo.parameter.properties.View()));
+    broken.own.value.asset = AssetId{Guid{0x4d49, 99}}.value;
+    bench.used.Clear();
+    const auto found = editor::CheckMaterialInstanceTexture(*bench.set, bench.catalog.Catalog(),
+                                                            broken, bench.used);
+    REQUIRE(found);
+    CHECK(found.Value().problem == MaterialTextureProblem::Unusable && found.Value().IsError());
+    // 나중에 생기면 다시 본다.
+    CHECK(bench.used.Contains(AssetId{broken.own.value.asset}));
+    CHECK(Describes(found.Value(), "This texture is missing or cannot be used in a material."));
 }
 
 // 텍스처의 압축과 sRGB가 정한 종류가 노드의 것과 다르면 경고다.

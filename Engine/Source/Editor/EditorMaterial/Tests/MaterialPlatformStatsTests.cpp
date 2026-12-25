@@ -455,7 +455,10 @@ TEST(MaterialPlatformStats_ShowsDerivedInstances) {
         CHECK(column.materialName.View() == Names[index % 3]);
         CHECK(column.platform->facts.FormatId() == (index < 3 ? PlatformD3D12 : PlatformGles));
         REQUIRE(column.request && !column.HasErrors());
-        CHECK(column.request->slots.Size() == bench.stats->View().shaders.Size());
+        // 저마다 자기 셰이더만 묻는다. 빛을 받지 않는 인스턴스의 픽셀 셰이더는 다른 행이다.
+        CHECK(column.request->slots.Size() == 2);
+        REQUIRE(column.rows.Size() == 2);
+        CHECK(column.rows[0] == (index % 3 == 2 ? 2 : 0) && column.rows[1] == 1);
     }
 
     REQUIRE(bench.stats->View().shaders.Size() == 3);
@@ -485,6 +488,29 @@ TEST(MaterialPlatformStats_ChecksDerivedInstances) {
     for (const MaterialPlatformColumn& column : bench.stats->View().checked) {
         CHECK(!column.shaderErrors.IsEmpty());
     }
+}
+
+// 색인이 바뀌면 목록만 다시 읽는다. 목록이 같으면 번역하지 않는다.
+TEST(MaterialPlatformStats_RelistsWhenTheIndexChanges) {
+    PlatformStatsBench bench;
+    REQUIRE(bench.ok && AddDerived(bench));
+    REQUIRE(bench.choice.SetDerivedInstances(MaterialDerivedInstanceStats::Show));
+    REQUIRE(bench.Settle() && bench.AnswerAll(70) != 0 && bench.Settle());
+    REQUIRE(!bench.IsWorking());
+    const uint32 before = bench.stats->TranslationCount();
+    REQUIRE(bench.diagnosed.nodes.MakeAsset<MaterialInstance>("MI_Other", FirstDerivedId + 10));
+    CHECK(bench.IsWorking());
+    bench.now += MaterialPlatformStats::RestartIntervalNanoseconds;
+    CHECK(bench.stats->NeedsFrames(bench.revision, bench.document, true, true, bench.now));
+    bench.Update();
+    CHECK(!bench.IsWorking() && bench.stats->TranslationCount() == before);
+
+    REQUIRE(bench.derived.TryRemoveAt(2));
+    REQUIRE(bench.diagnosed.nodes.MakeAsset<MaterialInstance>("MI_Another", FirstDerivedId + 11));
+    bench.now += MaterialPlatformStats::RestartIntervalNanoseconds;
+    REQUIRE(bench.Settle());
+    CHECK(bench.stats->TranslationCount() > before);
+    CHECK(bench.Columns().Size() == 4 && bench.stats->View().shaders.Size() == 2);
 }
 
 // 파생 인스턴스를 고치면 간격 뒤에 다시 한다. 열지 못한 인스턴스는 자기 열의 오류다.

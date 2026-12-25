@@ -33,7 +33,7 @@ struct MaterialPlatformSubject {
 // 표의 열 하나다: 대상 하나를 셰이더 형식 하나와 품질 하나로 번역한 결과와 셰이더의 답이다.
 struct MaterialPlatformColumn {
     explicit MaterialPlatformColumn(Allocator& allocator) noexcept
-        : materialName(allocator), statistics(allocator), errors(allocator),
+        : materialName(allocator), statistics(allocator), rows(allocator), errors(allocator),
           shaderErrors(allocator) {
     }
 
@@ -58,6 +58,9 @@ struct MaterialPlatformColumn {
     const MaterialPlatform* platform = nullptr;
     material::MaterialQualityLevel quality = material::MaterialQualityLevel::High;
     rocks::MaterialPlatformStatistics statistics;
+    // 물은 칸마다 MaterialPlatformStatsView::shaders의 번호다. 셰이딩 모델이 다른 대상은 같은
+    // 셰이더를 다른 이름의 행에 보인다.
+    Array<usize> rows;
     // 번역의 오류와, 셰이더를 맡기지 못한 까닭이다. "노드: 글"이다.
     Array<String> errors;
     // 답에 든 셰이더의 오류다. 모양은 같다.
@@ -69,7 +72,7 @@ struct MaterialPlatformColumn {
 
 // 표를 만들 재료다. 가리키는 것은 부르는 동안만 산다.
 struct MaterialPlatformStatsView {
-    // 행이 될 셰이더다. 답의 칸과 같은 차례다.
+    // 행이 될 셰이더다. 모든 열의 것을 합쳤다.
     Span<const MaterialPlatformShader> shaders;
     Span<const MaterialPlatformColumn> columns;
     // 표에는 없고 오류만 알리는 열이다(MaterialDerivedInstanceStats::Compile의 파생 인스턴스).

@@ -120,6 +120,10 @@ public:
     // 값을 끄는 중인가다.
     bool IsDragging() const noexcept;
 
+    // 부모 사슬, 루트, 부르는 함수 가운데 적용하지 않은 편집이 있는 것이 있는가다
+    // (SetUnappliedCheck). 그동안 그 그래프는 화면의 것보다 앞선다.
+    bool HasUnappliedSource() const noexcept;
+
     // 덮지 않은 속성도 보이는가다(MaterialInstanceObject::showInherited).
     void SetShowInherited(bool showInherited) noexcept;
 

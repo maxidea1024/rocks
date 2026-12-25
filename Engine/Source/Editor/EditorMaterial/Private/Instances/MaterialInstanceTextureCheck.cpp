@@ -33,6 +33,9 @@ constexpr StringView TextureField = "texture";
 constexpr StringView TextureIdField = "assetId";
 constexpr StringView SamplerTypeField = "samplerType";
 
+constexpr TextLiteral UnusableText =
+    Loc("MaterialEditor.Instance.Texture.Unusable",
+        "This texture is missing or cannot be used in a material.");
 constexpr TextLiteral WrongKindText =
     Loc("MaterialEditor.Instance.Texture.WrongKind",
         "This parameter needs a {Needed}, but the texture is a {Found}.");
@@ -141,9 +144,11 @@ MaterialTextureFinding Compare(const TextureNeeds& needs, const MaterialTextureF
     if (original && original->kind != facts.kind) {
         found.problem = MaterialTextureProblem::WrongKind;
         found.neededKind = original->kind;
-    } else if (IsVirtualSampler(needs.sampler) != facts.virtualTexture) {
-        found.problem = facts.virtualTexture ? MaterialTextureProblem::NeedsNonVirtual
-                                             : MaterialTextureProblem::NeedsVirtual;
+    } else if (IsVirtualSampler(needs.sampler) && !facts.virtualTexture) {
+        found.problem = MaterialTextureProblem::NeedsVirtual;
+    } else if (!IsVirtualSampler(needs.sampler) && IsVirtualSampler(found.textureSampler)) {
+        // Data처럼 가상 텍스처인지를 가리지 않는 종류도 있어 종류로 견준다.
+        found.problem = MaterialTextureProblem::NeedsNonVirtual;
     } else if (found.textureSampler != needs.sampler) {
         found.problem = MaterialTextureProblem::SamplerType;
     } else if (facts.srgb &&
@@ -184,7 +189,7 @@ CheckMaterialInstanceTexture(EditorPackageSet& packages,
 
     const Optional<MaterialTextureFacts> facts = ReadFacts(packages, texture);
     if (!facts) {
-        return FindingResult::Success({});
+        return FindingResult::Success({.problem = MaterialTextureProblem::Unusable});
     }
 
     const Optional<MaterialTextureFacts> original =
@@ -196,6 +201,8 @@ CheckMaterialInstanceTexture(EditorPackageSet& packages,
 
 Text DescribeMaterialTextureFinding(const MaterialTextureFinding& finding) noexcept {
     switch (finding.problem) {
+    case MaterialTextureProblem::Unusable:
+        return Text(UnusableText);
     case MaterialTextureProblem::WrongKind:
         return Text::Format(Text(WrongKindText),
                             {{"Needed", Text::FromValue(KindName(finding.neededKind))},

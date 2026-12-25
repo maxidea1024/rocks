@@ -134,6 +134,13 @@ private:
     bool FollowsDerived() const noexcept;
     // 보는 파생 인스턴스나 그 목록이 바뀌었는가다.
     bool HasDerivedChanges() const noexcept;
+    // 목록을 읽은 뒤에 색인이 바뀌었는가다. 목록까지 바뀌었는지는 CheckList가 안다.
+    bool HasIndexChanges() const noexcept;
+    bool WantsList(uint64 now) const noexcept;
+    // 목록을 다시 읽어 견준다. 다른 에셋을 저장할 때마다 모두 다시 번역하지 않기 위해서다.
+    void CheckList(uint64 now) noexcept;
+    // 창의 에셋과, 보는 중이면 파생 인스턴스를 더한다.
+    Result<void> ListSubjects(Array<MaterialPlatformSubject>& out) noexcept;
     bool WantsBatch(uint64 materialRevision, uint64 documentRevision, uint64 now) const noexcept;
     // 고른 열을 비운 채로 만든다.
     Result<void> BeginBatch() noexcept;
@@ -142,7 +149,8 @@ private:
     Result<void> AddColumns(Batch& batch, usize first, usize end) const noexcept;
     // next_의 열 하나를 번역한다. 못 한 까닭은 그 열의 errors에 남긴다. 오류: 할당 실패.
     Result<void> TranslateColumn(MaterialPlatformColumn& column) noexcept;
-    Result<void> MakeRequest(MaterialPlatformColumn& column) const noexcept;
+    Result<void> MakeRequest(Span<const MaterialPlatformShader> shaders,
+                             MaterialPlatformColumn& column) const noexcept;
     // 앞의 파생 인스턴스와 셰이더가 모두 같은 파생 인스턴스를 뺀다.
     Result<void> DropSameInstances(Batch& batch) const noexcept;
     Result<void> FinishBatch() noexcept;
@@ -158,6 +166,9 @@ private:
     // 번역에 쓴 파생 인스턴스와 그때의 색인이다.
     MaterialDependencies derived_;
     uint64 derivedIndex_ = 0;
+    // 목록을 마지막으로 읽은 때와, 그 목록이 번역한 것과 다른가다.
+    uint64 listedAt_ = 0;
+    bool isListChanged_ = false;
     // 0은 표에 등록하지 않았거나 멈췄다.
     uint64 client_ = 0;
     Batch shown_;

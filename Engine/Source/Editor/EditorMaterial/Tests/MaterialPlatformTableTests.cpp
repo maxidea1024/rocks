@@ -50,6 +50,12 @@ struct TableBench {
             }
 
             column.statistics.bundle = Move(copied.Value());
+            for (usize row = 0; row < shaders.Size(); ++row) {
+                if (!column.rows.TryPushBack(row)) {
+                    return false;
+                }
+            }
+
             column.request =
                 SharedPtr<const shader::ShaderStatisticsRequest>(Move(request.Value()));
         }
