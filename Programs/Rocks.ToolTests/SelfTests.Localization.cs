@@ -301,11 +301,15 @@ internal static partial class SelfTests
                 "struct Outer::Inner {",
                 "    void InQualified(StringView f);",
                 "};",
+                "class __declspec(uuid(\"6f0a3a52-5b0e-4c1e-9d0b-6a7d1c4a9e35\")) ComRange final : public IRange {",
+                "public:",
+                "    void InDeclspec(StringView g);",
+                "};",
                 ""));
             var failures = PolicyChecks.LocalizationPolicy(temporary.Root).Failures;
             string actual = string.Join(", ", failures.Select(failure => $"{failure.Line}:{failure.Message.Split("; ")[2].Split(" is ")[0]}"));
             const string expected = "7:AfterRequires 'a', 14:Probe::AfterNoexcept 'b', 20:Probe::AfterArrays 'c', 24:Old::InOld 'd', " +
-                                    "28:Keys::InSpecialization 'e', 31:Outer::Inner::InQualified 'f'";
+                                    "28:Keys::InSpecialization 'e', 31:Outer::Inner::InQualified 'f', 35:ComRange::InDeclspec 'g'";
             Verify.That(actual == expected, $"LP1 edge cases differ\nexpected: {expected}\nactual: {actual}");
 
             // 해석하지 못한 머리는 뒤 선언을 조용히 빼지 않고 실패로 보고한다.

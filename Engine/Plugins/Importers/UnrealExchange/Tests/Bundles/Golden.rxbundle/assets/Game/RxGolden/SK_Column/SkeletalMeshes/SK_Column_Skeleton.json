@@ -30,8 +30,59 @@
     "CompatibleSkeletons": [],
     "bUseRetargetModesFromCompatibleSkeleton": false,
     "Sockets": [],
-    "BlendProfiles": [],
-    "SlotGroups": [],
+    "BlendProfiles": [
+      {
+        "subobject": "RxFast",
+        "class": "/Script/Engine.BlendProfile",
+        "properties": {
+          "OwningSkeleton": {
+            "objectPath": "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton"
+          },
+          "ProfileEntries": [
+            {
+              "BoneReference": {
+                "BoneName": "Tip"
+              },
+              "BlendScale": 0.5
+            },
+            {
+              "BoneReference": {
+                "BoneName": "Root"
+              },
+              "BlendScale": 0
+            }
+          ],
+          "Mode": "TimeFactor"
+        }
+      },
+      {
+        "subobject": "RxSoft",
+        "class": "/Script/Engine.BlendProfile",
+        "properties": {
+          "OwningSkeleton": {
+            "objectPath": "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton"
+          },
+          "ProfileEntries": [
+            {
+              "BoneReference": {
+                "BoneName": "Tip"
+              },
+              "BlendScale": 0.25
+            }
+          ],
+          "Mode": "WeightFactor"
+        }
+      }
+    ],
+    "SlotGroups": [
+      {
+        "GroupName": "DefaultGroup",
+        "SlotNames": [
+          "DefaultSlot",
+          "RxUpperBody"
+        ]
+      }
+    ],
     "PreviewSkeletalMesh": {
       "objectPath": "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column.SK_Column"
     },
