@@ -126,6 +126,10 @@ public:
     // 뒤에 올 수 있을 때 쓴다. 오류: 할당 실패. 그때 out은 비어 있다.
     Result<void> SnapshotSlot(Name slot, AnimationSlotSnapshot& out) const noexcept;
 
+    // 끝나지 않은 재생의 자료를 시작한 순서로 out에 담는다. out은 시작할 때 비운다. 오류: 할당
+    // 실패.
+    Result<void> CollectSources(Array<AnimationCompositionPlaySource>& out) const noexcept;
+
     // 관성 블렌드로 동작을 바꾼 그룹마다의 요청이다(7.4절). pose를 평가한 뒤 PoseInertializer에
     // 넘기고 ClearInertialRequests로 비운다. 비우지 않으면 쌓이며, 그룹마다 마지막 요청만 남는다.
     // 가리키는 자료는 다음 조작이나 BeginFrame까지 유효하다.

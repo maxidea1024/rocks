@@ -253,6 +253,14 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
         }
     }
 
+    // 기본 그룹의 이름을 pool에 넣어야 한다.
+    if (registry != nullptr && registry->Names() != nullptr) {
+        if (auto read = ReadAnimationSlotGroups(skeleton, *registry->Names(), out.slotGroups);
+            !read) {
+            return read;
+        }
+    }
+
     for (const PoseSkeletonWarning& warning : report.warnings) {
         Log::Warning(LogSkinnedMeshLoad,
                      "Skinned mesh {Mesh} skeleton binding: {Kind} ({Index}, {Related})", mesh.Id(),

@@ -2,7 +2,7 @@
 
 ## 9.1 재생 방식
 
-`AnimationMode::AnimationBlueprint`를 `AnimationGraph`로 바꾼다. 값은 0 그대로다. 저장하는 것은 정수라 옛 이름을 읽는 길은 두지 않는다. 옛 이름을 쓰는 `Ai` 모듈의 재생 task도 함께 고친다. 구현 방법은 [15장](15-ComponentDetail.ko.md)이다.
+`AnimationMode::AnimationGraph`(값 0)일 때 그래프를 재생한다. UE의 `AnimationBlueprint` 방식이다. 구현 방법은 [15장](15-ComponentDetail.ko.md)이다.
 
 `SkeletalMeshComponent`에 더하는 것:
 

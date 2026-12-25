@@ -15,7 +15,7 @@ TEST(SkeletalMesh_DefaultsAndSetters) {
     REQUIRE(!mesh.IsNull());
     rocks::Allocator& allocator = fixture.allocator;
     CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
-        CHECK(c.AnimationMode() == rocks::AnimationMode::AnimationBlueprint &&
+        CHECK(c.AnimationMode() == rocks::AnimationMode::AnimationGraph &&
               c.AnimationToPlay().IsNull() && c.InitialLooping() && c.InitialPlaying());
         CHECK(c.InitialPosition() == 0.0f && c.InitialPlayRate() == 1.0f &&
               c.GlobalAnimRateScale() == 1.0f);

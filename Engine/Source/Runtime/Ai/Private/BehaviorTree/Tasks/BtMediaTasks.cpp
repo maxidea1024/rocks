@@ -94,7 +94,7 @@ BtNodeResult BtRuntimePlayAnimation::ExecuteTask(BehaviorTreeComponent& owner,
     }
 
     const bool looping = looping_.GetValue(owner);
-    rocks::AnimationMode previous = rocks::AnimationMode::AnimationBlueprint;
+    rocks::AnimationMode previous = rocks::AnimationMode::AnimationGraph;
     auto played =
         world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& component) noexcept {
             previous = component.AnimationMode();
@@ -183,14 +183,14 @@ BtNodeResult BtRuntimePlayAnimation::AbortTask(BehaviorTreeComponent& owner,
 
 void BtRuntimePlayAnimation::CleanUp(BehaviorTreeComponent& owner,
                                      const Memory& state) const noexcept {
-    if (state.previousMode != rocks::AnimationMode::AnimationBlueprint || state.mesh.IsNull() ||
+    if (state.previousMode != rocks::AnimationMode::AnimationGraph || state.mesh.IsNull() ||
         !owner.HasWorld()) {
         return;
     }
 
     (void)owner.GetWorld().With<SkeletalMeshComponent>(
         state.mesh, [](SkeletalMeshComponent& component) noexcept {
-            component.SetAnimationMode(rocks::AnimationMode::AnimationBlueprint);
+            component.SetAnimationMode(rocks::AnimationMode::AnimationGraph);
         });
 }
 

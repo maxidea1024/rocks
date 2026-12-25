@@ -17,6 +17,7 @@
 
 #include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshAnimationSource.h"
+#include "SkeletalMeshGraphPlayback.h"
 
 namespace rocks {
 
@@ -39,7 +40,7 @@ void SkeletalMeshComponent::SetAnimationMode(rocks::AnimationMode mode) noexcept
     }
 
     Change(animationMode_, mode);
-    RefreshSingleNode();
+    RefreshMainPlayback();
 }
 
 void SkeletalMeshComponent::SetEnableAnimation(bool value) noexcept {
@@ -48,7 +49,23 @@ void SkeletalMeshComponent::SetEnableAnimation(bool value) noexcept {
     }
 
     Change(enableAnimation_, value);
+    RefreshMainPlayback();
+}
+
+void SkeletalMeshComponent::RefreshMainPlayback() noexcept {
+    // 구간 이벤트의 추적기를 두 방식이 함께 쓰므로 앞의 것을 끝낸 뒤 새것을 시작한다.
+    const auto playsGraph = [&]() noexcept {
+        return IsRegistered() && animationMode_ == rocks::AnimationMode::AnimationGraph;
+    };
+    if (holdsGraph_ && !playsGraph()) {
+        CloseAnimationGraph(true);
+        ShowRemainingPose();
+    }
+
     RefreshSingleNode();
+    if (playsGraph()) {
+        OpenAnimationGraph();
+    }
 }
 
 Result<void> SkeletalMeshComponent::OnRegister() noexcept {
@@ -58,6 +75,10 @@ Result<void> SkeletalMeshComponent::OnRegister() noexcept {
 
     if (WantsSingleNode() && !singleNodeActive_) {
         StartSingleNode();
+    }
+
+    if (animationMode_ == rocks::AnimationMode::AnimationGraph) {
+        OpenAnimationGraph();
     }
 
     // physics asset body override를 요청한다(9.9.12절 PH9e13b — 물리 상태 만들기 전).
@@ -78,6 +99,12 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
     if (singleNodeActive_) {
         // 곧 메시까지 놓으므로 컴포지션을 다시 평가하지 않는다.
         StopSingleNode(!tearingDown, false);
+    }
+
+    if (holdsGraph_) {
+        CloseAnimationGraph(!tearingDown);
+        clipCurves_.Clear();
+        RestoreReferencePose();
     }
 
     ForgetInertialPose();
@@ -101,6 +128,11 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
     // 옛 메시에 연결된 재생을 먼저 끝낸다. 아래의 pose 평가가 새 메시로 돈다.
     if (animationCompositions_) {
         animationCompositions_->OnMeshChanged();
+    }
+
+    // 자료는 쥐고 있다가 OnSkinnedMeshSettled가 구간 이벤트의 끝을 낸다.
+    if (graphPlayback_) {
+        graphPlayback_->Stop();
     }
 
     // 앞 메시의 pose와 커브는 새 메시에 맞지 않는다.
@@ -156,9 +188,13 @@ void SkeletalMeshComponent::OnSkinnedAssetReferenceChanged() noexcept {
     ClearMorphTargets();
     if (singleNodeActive_ && enableAnimation_) {
         StopSingleNode(true);
-        StartSingleNode();
+        // Ended 처리기가 모드를 바꿨거나 등록을 해제했을 수 있다.
+        if (IsRegistered() && WantsSingleNode()) {
+            StartSingleNode();
+        }
     }
 
+    EndStoppedGraphEvents();
     ForgetInertialPose();
     // UE는 메시를 바꾸면 애니메이션 인스턴스를 새로 만들며 AnimMontage를 끝낸다.
     if (animationCompositions_) {
@@ -207,15 +243,24 @@ void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded, bool keepsCompos
     blendInput_ = Vec2();
     // 빈 경로라 할당하지 않아 실패하지 않는다.
     (void)currentClip_.TryAssign(AssetId{}, StringView{});
-    // 그래프 모드(뒤 단계)는 참조 pose다(38.10절). 진행 중인 컴포지션과 관성 블렌드는 참조 pose
-    // 위에 이어진다.
-    if (keepsCompositions && NeedsPoseEvaluation() && enableAnimation_ && !noSkeletonUpdate_ &&
+    if (keepsCompositions) {
+        ShowRemainingPose();
+        return;
+    }
+
+    clipCurves_.Clear();
+    RestoreReferencePose();
+}
+
+void SkeletalMeshComponent::ShowRemainingPose() noexcept {
+    if (NeedsPoseEvaluation() && enableAnimation_ && !noSkeletonUpdate_ &&
         LeaderPoseComponent().IsNull()) {
         EvaluateAnimationPose();
-    } else {
-        clipCurves_.Clear();
-        RestoreReferencePose();
+        return;
     }
+
+    clipCurves_.Clear();
+    RestoreReferencePose();
 }
 
 void SkeletalMeshComponent::RebuildClipBinding() noexcept {

@@ -101,6 +101,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationGraphParameterValue::name",
+      "id": "911e1936d3d94bd386ad8be83282ae82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationGraphParameterValue::type",
+      "id": "ee650905205b43b7ab7e15843d59f153",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationGraphParameterValue::value",
+      "id": "c520bd8201f34bf695879ee6b2b699a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationSlotLayer::branches",
       "id": "3c0483d17aaf44e0813487fc61e6f2d3",
       "aliases": [],
@@ -535,6 +556,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::animationGraph_",
+      "id": "6dd8491fb94d4ecfa93ca0387ed7dc6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshComponent::animationMode_",
       "id": "b134d7f8d9bb45bc94e40e64f7c60763",
       "aliases": [],
@@ -670,6 +698,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshComponent::initialLooping_",
       "id": "43db74509bd34b348f88491a3dfef957",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::initialParameters_",
+      "id": "fc66d4b7418140f8b832e7522adfeb1b",
       "aliases": [],
       "retired": false
     },
@@ -1629,6 +1664,13 @@
       "kind": "type",
       "name": "rocks::AnimationCompositionScriptStatus",
       "id": "df790c1739b843dabe94ea5714b2ceb7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationGraphParameterValue",
+      "id": "a8248954f00b4c4ab57707755489b1b9",
       "aliases": [],
       "retired": false
     },

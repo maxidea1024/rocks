@@ -1,6 +1,7 @@
 #include "SkeletalMeshInertialPose.h"
 
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshGraphPlayback.h"
 
 #include <AnimationRuntime/Composition/AnimationCompositionInertialRequest.h>
 #include <AnimationRuntime/CurveSet.h>
@@ -211,11 +212,13 @@ void SkeletalMeshComponent::ForgetInertialPoseHistory() noexcept {
 
 bool SkeletalMeshComponent::HasCompositionInertia() const noexcept {
     return (inertialPose_ && inertialPose_->IsActiveForComposition()) ||
+           (IsAnimationGraphPlaying() && graphPlayback_->Instance().HasCompositionInertia()) ||
            (animationCompositions_ && !animationCompositions_->InertialRequests().IsEmpty());
 }
 
 bool SkeletalMeshComponent::NeedsPoseEvaluation() const noexcept {
-    return hasClipBinding_ || (animationCompositions_ && !animationCompositions_->IsIdle()) ||
+    return hasClipBinding_ || IsAnimationGraphPlaying() ||
+           (animationCompositions_ && !animationCompositions_->IsIdle()) ||
            (inertialPose_ && inertialPose_->IsActive()) || HasCompositionInertia();
 }
 

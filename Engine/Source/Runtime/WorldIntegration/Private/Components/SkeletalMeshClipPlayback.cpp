@@ -216,7 +216,7 @@ Result<void> SkeletalMeshComponent::OverrideAnimationData(const SoftObjectRef<An
 }
 
 void SkeletalMeshComponent::RefreshBoneTransforms() noexcept {
-    if (singleNodeActive_ && LeaderPoseComponent().IsNull()) {
+    if ((singleNodeActive_ || IsAnimationGraphPlaying()) && LeaderPoseComponent().IsNull()) {
         EvaluateAnimationPose();
         RefreshMorphTargets();
     }
@@ -335,8 +335,8 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
     // 빠진 뼈에 남겨 다음 섞기의 입력이 되지 않게 — PhysicsModule 9.5절 PH9d2).
     RestoreAnimationPose();
 
-    // 단일 클립의 binding이 없고(클립 로드 전·스켈레톤 불일치·가산) 컴포지션도 관성 블렌드도
-    // 없거나, forceRefPose면 참조 pose다.
+    // 단일 클립의 binding이 없고(클립 로드 전·스켈레톤 불일치·가산) 그래프도 컴포지션도 관성
+    // 블렌드도 없거나, forceRefPose면 참조 pose다.
     if (forceRefPose_ || !NeedsPoseEvaluation()) {
         clipCurves_.Clear();
         RestoreReferencePose();
@@ -344,8 +344,12 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
     }
 
     // 관성 블렌드를 시작하면 지금 보이는 pose에서 잇는다. 필요 본이 바뀌면 clipLocal_이 기준 pose로
-    // 바뀌므로 그 전에 넣는다.
-    TakeCompositionInertialRequests();
+    // 바뀌므로 그 전에 넣는다. 그래프를 재생하면 컴포지션의 요청은 갱신할 때 Slot 노드가 읽는다.
+    const bool playsGraph = IsAnimationGraphPlaying();
+    if (!playsGraph) {
+        TakeCompositionInertialRequests();
+    }
+
     const bool hasLocalPose = clipLocalShown_;
     if (hasLocalPose) {
         SeedInertialPose(*mesh, clipLocal_.View());
@@ -365,9 +369,21 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
     }
 
     constexpr bool UsesBaseCurves = true;
-    if (auto evaluated = EvaluateLocalPose(*mesh, clipRequired_, clipLocal_.View(), component,
-                                           clipCurves_, UsesBaseCurves);
-        !evaluated) {
+    if (playsGraph) {
+        constexpr bool IsQuery = false;
+        if (auto evaluated = EvaluateAnimationGraph(*mesh, clipRequired_, IsQuery,
+                                                    clipLocal_.View(), clipCurves_);
+            !evaluated) {
+            // 화면에는 앞 pose가 남는다. clipLocal_은 필요 본이 바뀌면서 기준 pose가 됐을 수 있다.
+            clipLocalShown_ = false;
+            Log::Warning(LogSkeletalMeshClipPlayback,
+                         "Animation graph {Asset} could not be evaluated: {Error}",
+                         animationGraph_.asset, ErrorCodeName(evaluated.Error()));
+            return;
+        }
+    } else if (auto evaluated = EvaluateLocalPose(*mesh, clipRequired_, clipLocal_.View(),
+                                                  component, clipCurves_, UsesBaseCurves);
+               !evaluated) {
         Log::Warning(LogSkeletalMeshClipPlayback,
                      "Animation compositions on skinned mesh {Mesh} could not be applied to the "
                      "pose: {Error}",

@@ -253,11 +253,29 @@ Result<void> SkeletalMeshSlotLayers::Evaluate(const SkinnedMeshShared& mesh,
     return Result<void>::Success();
 }
 
+float BlendSlotRootMotion(const AnimationCompositionPlayer& player,
+                          Span<const AnimationSlotPlayback> playbacks, float share,
+                          RootMotionAccumulator& motion) noexcept {
+    // 컴포지션의 움직임은 첫 트랙이 낸다.
+    constexpr uint32 MotionTrack = 0;
+    const AnimationSlotWeights weights = ComputeAnimationSlotWeights(playbacks);
+    for (const AnimationSlotPlayback& playback : playbacks) {
+        const float weight = share * weights.Of(playback);
+        if (playback.track != MotionTrack || weight <= 0.0f) {
+            continue;
+        }
+
+        if (const Optional<Transform3f> moved = player.RootMotion(playback.handle); moved) {
+            motion.AccumulateWithBlend(*moved, weight);
+        }
+    }
+
+    return weights.source;
+}
+
 Result<float> SkeletalMeshSlotLayers::BlendRootMotion(const AnimationCompositionPlayer& player,
                                                       RootMotionAccumulator& motion) noexcept {
     ROCKS_ASSERT(meshGeneration_ != 0);
-    // 컴포지션의 움직임은 첫 트랙이 낸다.
-    constexpr uint32 MotionTrack = 0;
     // 스켈레톤의 root 본은 메시의 첫 본이다.
     constexpr usize RootBone = 0;
     // 뒤의 레이어를 지나 결과에 남는 비율이다. 마지막 레이어부터 거슬러 간다.
@@ -278,19 +296,9 @@ Result<float> SkeletalMeshSlotLayers::BlendRootMotion(const AnimationComposition
 
         const float rootWeight =
             layer.isWholeBody ? 1.0f : masks_[layer.firstMask + RootBone].weight;
-        const AnimationSlotWeights weights = ComputeAnimationSlotWeights(playbacks_.View());
-        for (const AnimationSlotPlayback& playback : playbacks_) {
-            const float share = remaining * rootWeight * weights.Of(playback);
-            if (playback.track != MotionTrack || share <= 0.0f) {
-                continue;
-            }
-
-            if (const Optional<Transform3f> moved = player.RootMotion(playback.handle); moved) {
-                motion.AccumulateWithBlend(*moved, share);
-            }
-        }
-
-        remaining *= (1.0f - rootWeight) + rootWeight * weights.source;
+        const float source =
+            BlendSlotRootMotion(player, playbacks_.View(), remaining * rootWeight, motion);
+        remaining *= (1.0f - rootWeight) + rootWeight * source;
     }
 
     return Result<float>::Success(remaining);

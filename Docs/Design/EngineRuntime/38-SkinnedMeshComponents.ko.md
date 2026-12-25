@@ -188,7 +188,9 @@ UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`Leade
 
 | 필드 | 타입 | 기본 | 뜻·범위 |
 |---|---|---|---|
-| `animationMode` | `AnimationMode` | `AnimationBlueprint` | UE `EAnimationMode` 세 값 그대로(`AnimationBlueprint` 0·`AnimationSingleNode` 1·`AnimationCustomMode` 2). 애니메이션 그래프(`AnimationBlueprint`)는 뒤 단계라 그때까지 pose를 평가하지 않는다. 표시 이름은 Rocks식 "Animation Graph"다(UE 이름 Animation Blueprint를 Inspector에 보이지 않게 — 2026-12-19 Strata 요청). 열거자·직렬화 이름 `AnimationBlueprint`는 애니메이션 그래프 단계에서 바꾼다(Polyte 필드와 같은 방식) |
+| `animationMode` | `AnimationMode` | `AnimationGraph` | UE `EAnimationMode`의 세 값(`AnimationGraph` 0 — UE `AnimationBlueprint`, `AnimationSingleNode` 1, `AnimationCustomMode` 2) |
+| `animationGraph` | `SoftObjectRef<AnimationGraph>` | null | `AnimationGraph` 방식이 재생하는 그래프([AnimationGraph 15장](../AnimationGraph/15-ComponentDetail.ko.md)) |
+| `initialParameters` | `Array<AnimationGraphParameterValue>` | 빈 배열 | 그래프를 시작할 때 쓰는 파라미터 값 |
 | `animationToPlay` | `SoftObjectRef<AnimationAsset>` | null | UE `AnimationData.AnimToPlay`(`FSingleAnimationPlayData` — 편집기는 `ShowOnlyInnerProperties`로 펼쳐 보인다. Rocks는 구조체 없이 펼친 필드로 둔다) |
 | `initialLooping`·`initialPlaying` | bool | 참 | UE `bSavedLooping`·`bSavedPlaying`(시작 값 — 지금 상태가 아니다. 지금 상태는 38.10절 실행 API) |
 | `initialPosition` | float | 0 | UE `SavedPosition`. 클립이면 초, 애니메이션 블렌드면 0에서 1이다. 비유한 거부(길이로 자르기는 재생 시작 — UE `ValidatePosition`) |
@@ -237,7 +239,7 @@ UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`Leade
 
 ### 38.10 단일 클립 재생(CM7e)
 
-UE `AnimationSingleNode` 모드(`UAnimSingleNodeInstance` — `E/Private/Animation/AnimSingleNodeInstance.cpp`, proxy `AnimSingleNodeInstanceProxy.cpp`, 시작 값 `FSingleAnimationPlayData::Initialize` — `E/Private/SingleAnimationPlayData.cpp`, 컴포넌트 API `SkeletalMeshComponent.cpp:4246–4440`). 애니메이션 그래프(`AnimationBlueprint`) 모드는 뒤 단계라 그 모드에서는 pose를 평가하지 않는다(참조 pose). 이 절의 재생은 `SkeletalMeshComponent`의 것이다.
+UE `AnimationSingleNode` 모드(`UAnimSingleNodeInstance` — `E/Private/Animation/AnimSingleNodeInstance.cpp`, proxy `AnimSingleNodeInstanceProxy.cpp`, 시작 값 `FSingleAnimationPlayData::Initialize` — `E/Private/SingleAnimationPlayData.cpp`, 컴포넌트 API `SkeletalMeshComponent.cpp:4246–4440`). 애니메이션 그래프(`AnimationGraph`) 모드는 [AnimationGraph 9장](../AnimationGraph/09-Component.ko.md)에 있다. 이 절의 재생은 `SkeletalMeshComponent`의 것이다.
 
 **CM7e1 — 클립 로드·binding**
 

@@ -465,6 +465,22 @@ Result<void> AnimationCompositionPlayer::ShareSources(AnimationSlotSnapshot& out
     return Result<void>::Success();
 }
 
+Result<void> AnimationCompositionPlayer::CollectSources(
+    Array<AnimationCompositionPlaySource>& out) const noexcept {
+    out.Clear();
+    for (const UniquePtr<Instance>& instance : instances_) {
+        if (instance->IsEnded()) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(instance->Source()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Optional<Transform3f>
 AnimationCompositionPlayer::RootMotion(AnimationCompositionHandle handle) const noexcept {
     for (const UniquePtr<Instance>& instance : instances_) {

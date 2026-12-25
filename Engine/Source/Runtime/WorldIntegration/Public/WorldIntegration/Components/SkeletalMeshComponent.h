@@ -3,6 +3,7 @@
 #include <Animation/AnimationClip.h>
 #include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Animation/RootMotionMode.h>
+#include <AnimationGraph/AnimationGraph.h>
 #include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
@@ -37,6 +38,8 @@
 #include <WorldIntegration/Components/AnimationCompositionScriptStatus.h>
 #include <WorldIntegration/Components/AnimationCompositionShared.h>
 #include <WorldIntegration/Components/AnimationCompositionStatus.h>
+#include <WorldIntegration/Components/AnimationGraphParameterValue.h>
+#include <WorldIntegration/Components/AnimationGraphShared.h>
 #include <WorldIntegration/Components/AnimationSlotClipShared.h>
 #include <WorldIntegration/Components/AnimationMode.h>
 #include <WorldIntegration/Components/AnimationSlotLayer.h>
@@ -61,6 +64,7 @@ class ClothSimulationInteractor;
 class SkeletalMeshAnimationCompositions;
 class SkeletalMeshBlendPlayback;
 class SkeletalMeshClothInstance;
+class SkeletalMeshGraphPlayback;
 class SkeletalMeshInertialPose;
 struct AnimationBlendSamplePlayback;
 struct AnimationBlendShared;
@@ -119,7 +123,7 @@ public:
     }
 
     // 모드를 바꾼다(UE SetAnimationMode). enableAnimation 거짓이면 Warning 뒤 무동작이다. 같은
-    // 모드면 무동작이고, 등록된 동안 단일 노드 조건이 바뀌면 시작·끝낸다(38.10절).
+    // 모드면 무동작이고, 등록된 동안이면 앞 모드의 재생을 끝내고 새 모드의 것을 시작한다.
     void SetAnimationMode(rocks::AnimationMode mode) noexcept;
 
     // 단일 클립 모드가 재생할 애니메이션이다(UE AnimationData.AnimToPlay).
@@ -188,7 +192,7 @@ public:
         return enableAnimation_;
     }
 
-    // 켜면 등록된 단일 노드 모드에서 단일 노드를 시작한다(이미 있으면 그대로). 꺼도 단일 노드
+    // 켜면 모드에 맞는 단일 노드나 애니메이션 그래프를 시작한다(이미 있으면 그대로). 꺼도 재생
     // 상태는 남고 Tick이 pose를 진행하지 않는다(UE SetEnableAnimation — 38.10절).
     void SetEnableAnimation(bool value) noexcept;
 
@@ -737,8 +741,8 @@ public:
     bool IsClipLoadPending() const noexcept;
 
     bool IsReadyToStart() const noexcept override {
-        return !IsClipLoadPending() && !IsBodyOverrideLoadPending() &&
-               SkinnedMeshComponent::IsReadyToStart();
+        return !IsClipLoadPending() && !IsAnimationGraphLoadPending() &&
+               !IsBodyOverrideLoadPending() && SkinnedMeshComponent::IsReadyToStart();
     }
 
     // --- physics asset body override 물리 재질(PhysicsModule 9.9.12절 PH9e13b) ---
@@ -784,7 +788,8 @@ public:
 
     // 지금 재생 위치의 pose와 morph 가중치를 바로 평가한다(UE RefreshBoneTransforms). Tick하지 않는
     // World(에셋 썸네일)가 SetPosition 뒤에 부른다. 이어서 RefreshSkinning을 불러야 화면에 나온다.
-    // 단일 노드가 아니거나 follower면 무동작이다.
+    // 애니메이션 그래프면 마지막 갱신의 자세다. 단일 노드도 그래프도 재생하지 않거나 follower면
+    // 무동작이다.
     //
     // 사용 예:
     //   (void)mesh.SetPosition(clip->playLength * 0.5f, false);
@@ -837,6 +842,84 @@ public:
     // 자료 없음).
     Result<void> ApplyLoadedAnimationBlend(AssetId requested,
                                            SharedPtr<const AnimationBlendShared> shared) noexcept;
+
+    // --- 애니메이션 그래프(Docs/Design/AnimationGraph 9·15장 — UE Animation Blueprint) ---
+    // animationMode가 AnimationGraph인 동안 animationGraph를 재생한다. 그래프는 게임이 준
+    // 파라미터로 자세를 만들고, 컴포지션은 그래프의 Slot 노드에 보인다. 그래프를 로드하는 동안이나
+    // 재생하지 못할 때는 참조 pose이고 컴포지션은 slotLayers로 덮는다.
+
+    // 재생할 그래프다. 로드하지 않았을 수 있다.
+    const SoftObjectRef<AnimationGraph>& GetAnimationGraph() const noexcept {
+        return animationGraph_;
+    }
+
+    // 그래프를 넣고 animationMode를 AnimationGraph로 바꾼다(UE SetAnimInstanceClass).
+    // enableAnimation이 꺼져 있어도 바꾼다. 둘 다 이미 같으면 무동작이다. 다른 그래프를 넣으면
+    // SetAnimationParameter로 준 값을 버린다. 도는 컴포지션은 이어진다. 빈 참조면 그래프를 멈추고
+    // 참조 pose를 보인다.
+    //
+    // 사용 예:
+    //   (void)mesh.SetAnimationGraph(heroGraph);               // 한 번
+    //   (void)mesh.SetAnimationParameter(speedName, speed);    // 프레임마다
+    //
+    // 오류: 잘못된 soft 참조 InvalidArgument, 할당 실패. 실패하면 그대로다.
+    Result<void> SetAnimationGraph(const SoftObjectRef<AnimationGraph>& graph) noexcept;
+
+    // 그래프를 재생하고 있는지다. 로드를 기다리거나 재생하지 못했으면 거짓이다.
+    bool IsAnimationGraphPlaying() const noexcept;
+
+    // 그래프 요청이 통지를 기다리는지다(IsReadyToStart가 본다).
+    bool IsAnimationGraphLoadPending() const noexcept;
+
+    // 로드된 그래프 사본이다. 로드 전이거나 다른 모드면 nullptr이다.
+    const AnimationGraphShared* LoadedAnimationGraph() const noexcept;
+
+    // 그래프를 시작할 때 쓸 파라미터 값이다. 레벨에 저장한다.
+    Span<const AnimationGraphParameterValue> InitialAnimationParameters() const noexcept {
+        return initialParameters_.View();
+    }
+
+    // 다음에 그래프를 시작할 때부터 쓴다. 그래프의 선언과 이름이나 타입이 다른 값은 그때 Warning을
+    // 내고 쓰지 않는다. 오류: 빈 이름, 유한하지 않은 수, 같은 이름 둘은 InvalidArgument, 할당 실패.
+    // 실패하면 그대로다.
+    Result<void>
+    SetInitialAnimationParameters(Span<const AnimationGraphParameterValue> values) noexcept;
+
+    // 그래프의 파라미터 값을 준다. 다음 갱신부터 쓴다. 값의 타입은 그래프의 선언과 같아야 한다.
+    // 정수를 Float 파라미터에 주면 저절로 바꾸지 않고 TypeMismatch다.
+    //
+    // 그래프를 로드하기 전에도 줄 수 있다. 그때는 적어 두었다가 로드한 뒤 확인하고, 맞지 않으면
+    // Warning을 내고 버린다. 준 값은 메시나 모드를 바꾸거나 등록을 해제해도 남고, 다른 그래프를
+    // 넣으면 사라진다.
+    //
+    // 오류: 빈 이름과 유한하지 않은 수 InvalidArgument, 그래프를 넣지 않았음 NotReady, 로드한
+    // 그래프에 없는 이름 NotFound, 다른 타입 TypeMismatch, 할당 실패. 실패하면 앞의 값이 그대로다.
+    Result<void> SetAnimationParameter(Name name, bool value) noexcept;
+    Result<void> SetAnimationParameter(Name name, int32 value) noexcept;
+    Result<void> SetAnimationParameter(Name name, float value) noexcept;
+    Result<void> SetAnimationParameter(Name name, Vec2 value) noexcept;
+    Result<void> SetAnimationParameter(Name name, Vec3 value) noexcept;
+    Result<void> SetAnimationParameter(Name name, Name value) noexcept;
+    // 문자열 상수가 bool로 바뀌어 참이 되는 것을 막는다. 이름은 Name으로 준다.
+    template <class T>
+    Result<void> SetAnimationParameter(Name name, const T* value) noexcept = delete;
+
+    // 다음 갱신에 쓸 파라미터 값이다. SetAnimationParameter로 준 값, 저장된 시작 값, 그래프가
+    // 선언한 기본값 가운데 앞의 것이다. 로드하기 전에는 기본값을 모르므로 앞의 둘만 본다. 그런
+    // 이름이 없거나 타입이 다르면 비어 있다.
+    Optional<bool> AnimationParameterBool(Name name) const noexcept;
+    Optional<int32> AnimationParameterInt(Name name) const noexcept;
+    Optional<float> AnimationParameterFloat(Name name) const noexcept;
+    Optional<Vec2> AnimationParameterVec2(Name name) const noexcept;
+    Optional<Vec3> AnimationParameterVec3(Name name) const noexcept;
+    Optional<Name> AnimationParameterName(Name name) const noexcept;
+
+    // 그래프 로드 통지가 사본을 넣는다(시험과 AssetManager 없는 호스트도 부른다). 앞 사본의 구간
+    // 이벤트를 끝내고, 메시가 있으면 바로 시작한다. 재생하지 못하면 Error 로그를 내고 참조 pose로
+    // 둔다. 오류: 등록되지 않았거나, 모드가 AnimationGraph가 아니거나, requested가 지금 그래프
+    // 참조와 다르거나, shared가 null이면 InvalidArgument, 할당 실패. 그때는 그대로다.
+    Result<void> ApplyLoadedAnimationGraph(AssetId requested,
+                                           SharedPtr<const AnimationGraphShared> shared) noexcept;
 
     // --- 애니메이션 컴포지션(Docs/Design/AnimationComposition 6.1·6.9절 — UE Montage_*) ---
     // 단일 클립과 상관없이 재생한다. 시간은 단일 클립과 같은 조건에서 흐른다(pauseAnims·
@@ -941,7 +1024,8 @@ public:
     AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const noexcept;
 
     // 컴포지션의 슬롯을 pose에 덮는 순서와 본이다(Docs/Design/AnimationComposition 7.2절). 비어
-    // 있으면 온몸을 덮는 DefaultSlot 하나로 본다.
+    // 있으면 온몸을 덮는 DefaultSlot 하나로 본다. 애니메이션 그래프를 재생하는 동안에는 그래프의
+    // Slot 노드가 대신한다.
     Span<const AnimationSlotLayer> SlotLayers() const noexcept {
         return slotLayers_.View();
     }
@@ -1830,6 +1914,44 @@ private:
 
     // 클립 로드 통지 함수다(33.4절 — 에셋 범위에서 공유 사본, World 범위에서 넣기).
     static void OnClipReady(const ComponentAssetReady& ready) noexcept;
+    // 등록된 동안 모드에 맞는 재생만 있게 한다. 앞 모드의 것을 먼저 끝낸다. 상태를 바꾼 뒤 부르면
+    // 되고, 이벤트 처리기가 그 사이 또 바꿨으면 마지막 상태에 맞춘다.
+    void RefreshMainPlayback() noexcept;
+    // 단일 재생과 그래프가 모두 없는 pose를 보인다. 남은 컴포지션과 관성 블렌드는 참조 pose 위에
+    // 이어진다.
+    void ShowRemainingPose() noexcept;
+
+    // --- 애니메이션 그래프(SkeletalMeshAnimationGraph.cpp) ---
+    Result<void> EnsureGraphPlayback() noexcept;
+    Result<void> SetParameterValue(const AnimationGraphParameterValue& value) noexcept;
+    Optional<AnimationGraphValue> FindParameterValue(Name name,
+                                                     AnimationValueType type) const noexcept;
+    // 로드 자리를 쥐고, 조건이 맞으면 시작한다. 이미 쥐었으면 시작만 본다.
+    void OpenAnimationGraph() noexcept;
+    // 재생을 멈추고 자료와 로드 자리를 놓는다. pose는 그대로 둔다. broadcastEnded면 진행 중인 구간
+    // 이벤트의 끝을 낸다.
+    void CloseAnimationGraph(bool broadcastEnded) noexcept;
+    // 로드 자리를 쥐었고 enableAnimation이 켜져 있고 자료와 메시가 있으면 인스턴스를 만들어 시간
+    // 0으로 갱신한다. 이미 재생 중이거나 이 메시와 자료로 실패한 적이 있으면 무동작이다.
+    void StartAnimationGraph() noexcept;
+    // 메시가 바뀌어 인스턴스를 지운 그래프의 구간 이벤트를 끝낸다.
+    void EndStoppedGraphEvents() noexcept;
+    // seconds(globalAnimRateScale을 곱한 값)만큼 갱신한다. isStarting이면 관성 요청을 읽지 않고
+    // root motion을 뽑지 않는다. 오류: 할당 실패.
+    Result<void> UpdateAnimationGraph(double seconds, bool isStarting) noexcept;
+    // 마지막 갱신의 이벤트를 낸다.
+    void SendAnimationGraphEvents() noexcept;
+    // 그래프의 pose를 local의 required 평가 목록 칸에 쓴다. isQuery면 관성을 뺀 자세이고 다음
+    // 평가를 바꾸지 않는다. 오류: AnimationGraphInstance::Evaluate와 같다.
+    Result<void> EvaluateAnimationGraph(const SkinnedMeshShared& mesh,
+                                        const RequiredBones& required, bool isQuery,
+                                        Span<Transform3f> local, CurveSet& curves) noexcept;
+    // Everything일 때 그래프와 그 슬롯에 보이는 컴포지션의 움직임을 합친 것이다.
+    Optional<Transform3f> CollectGraphRootMotion(bool compositionsAdvanced) noexcept;
+    static void OnGraphReady(const ComponentAssetReady& ready) noexcept;
+    void RequestGraphLoad() noexcept;
+    void ReleaseGraphLoad() noexcept;
+
     // 시작 조건(enableAnimation·AnimationSingleNode)이다.
     bool WantsSingleNode() const noexcept;
     // 등록된 동안 조건에 맞게 단일 노드를 시작·끝낸다(enableAnimation 끄기는 끝내지 않는다).
@@ -1847,7 +1969,7 @@ private:
     Result<bool> BeginLoadedAnimation(AssetId requested, const void* data) noexcept;
     // 클립과 블렌드의 사본, binding을 놓는다.
     void ReleaseLoadedAnimation() noexcept;
-    // 지금 재생 자료다. 로드 전이면 비어 있다.
+    // 지금 재생 자료다. 그래프의 자료를 쥐고 있으면 그것이다. 로드 전이면 비어 있다.
     SkeletalMeshAnimationSource AnimationSource() const noexcept;
     // 메시·애니메이션 사본으로 binding을 다시 만든다(실패는 Warning 뒤 binding 없음).
     void RebuildClipBinding() noexcept;
@@ -1875,15 +1997,21 @@ private:
     void ClearClipEventHits() noexcept;
     // 모은 구간으로 발행 차례를 돌고, 처리기가 요청한 끝(EndClipEvents)을 맨 뒤에 낸다.
     void RunClipEventRounds(const SkeletalMeshAnimationSource& source) noexcept;
+    // clipEventQueue_로 활성 구간을 고치고 이번 프레임의 목록을 낸다(발행 중 표지 안에서). 할당에
+    // 실패하면 Warning을 내고 거짓이다.
+    bool BroadcastQueuedEvents(const SkeletalMeshAnimationSource& source) noexcept;
     // 활성 구간을 EndAll로 끝내고 Ended를 낸다(발행 중 표지 안에서).
     void EndActiveClipEvents(const SkeletalMeshAnimationSource& source) noexcept;
     // 활성 구간 이벤트를 끝낸다(broadcast면 Ended를 낸다, 아니면 비우기만). 발행 중이면 바깥
     // 발행이 끝난 뒤로 미룬다(UE는 처리기 안 클립 교체를 다음 TriggerAnimNotifies에서 끝낸다).
     void EndClipEvents(bool broadcast) noexcept;
+    // 위와 같다. source는 활성 구간을 낸 재생 자료다. 이미 놓은 자료의 끝을 낼 때 쓴다.
+    void EndClipEvents(const SkeletalMeshAnimationSource& source, bool broadcast) noexcept;
     // events를 phase로 clipEvent에 낸다(파괴 대기면 Ended만 낸다 — 정리 기회).
     void BroadcastClipEvents(ClipEventPhase phase, Span<const DispatchedClipEvent> events,
                              const SkeletalMeshAnimationSource& source) noexcept;
-    // 지금 시간의 pose와 커브를 평가한다. 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮는다.
+    // 지금 시간의 pose와 커브를 평가한다. 애니메이션 그래프를 재생하면 그 결과이고, 아니면 단일
+    // 클립(없으면 참조 pose) 위에 컴포지션을 덮는다.
     void EvaluateAnimationPose() noexcept;
     // 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮은 local pose를 required의 평가 목록 칸에 쓴다.
     // component는 작업 버퍼로 쓴다. curves에는 컴포지션까지 합친 커브를 쓴다. usesBaseCurves가
@@ -1902,7 +2030,8 @@ private:
     Result<void> EnsureClipRequiredBones() noexcept;
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
     void RestoreReferencePose() noexcept;
-    // 참조 pose가 아닌 pose를 계산할 까닭이 있는지다: 단일 클립, 컴포지션, 남은 관성 블렌드.
+    // 참조 pose가 아닌 pose를 계산할 까닭이 있는지다: 단일 클립, 그래프, 컴포지션, 남은 관성
+    // 블렌드.
     bool NeedsPoseEvaluation() const noexcept;
 
     // 컴포넌트의 관성 블렌드다(SkeletalMeshInertialPose.cpp — AnimationGraph 15.8절). 처음 쓸 때
@@ -1920,7 +2049,7 @@ private:
     void ForgetInertialPose() noexcept;
     // 기억한 pose와 진행 중인 것만 버린다(leader pose). 기다리던 요청은 다음 평가에서 시작한다.
     void ForgetInertialPoseHistory() noexcept;
-    // 컴포지션이 부탁한 관성 블렌드가 남아 있는지다.
+    // 컴포지션이 부탁한 관성 블렌드가 컴포넌트나 그래프의 노드에 남아 있는지다.
     bool HasCompositionInertia() const noexcept;
 
     // names·values override를 weights(targets 순)에 쓴다. maxWeight는 처음 쓸 때 읽는다.
@@ -1929,7 +2058,14 @@ private:
                                     float& maxWeight, bool& hasMaxWeight) noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Name = "animationMode", Edit, Category = "Animation")
-    rocks::AnimationMode animationMode_ = rocks::AnimationMode::AnimationBlueprint;
+    rocks::AnimationMode animationMode_ = rocks::AnimationMode::AnimationGraph;
+    ROCKS_PROPERTY(ReadOnly, Name = "animationGraph", Edit, Category = "Animation",
+                   Help = "Animation graph played when the animation mode is Animation Graph.")
+    SoftObjectRef<AnimationGraph> animationGraph_;
+    ROCKS_PROPERTY(ReadOnly, Name = "initialParameters", Edit, Category = "Animation",
+                   Help = "Parameter values the animation graph starts with. Parameters that are "
+                          "not listed start with the default declared by the graph.")
+    Array<AnimationGraphParameterValue> initialParameters_;
     ROCKS_PROPERTY(ReadOnly, Name = "animationToPlay", Edit, Category = "Animation")
     SoftObjectRef<AnimationAsset> animationToPlay_;
     ROCKS_PROPERTY(ReadOnly, Name = "initialLooping", Edit, Category = "Animation")
@@ -2106,6 +2242,11 @@ private:
     // component 공간의 pose가 clipLocal_과 clipRequired_로 만든 것인지다. 거짓이면 참조 pose에서
     // 관성 블렌드를 시작한다(Docs/Design/AnimationComposition 7.4절).
     ROCKS_NATIVE() bool clipLocalShown_ = false;
+
+    // 애니메이션 그래프 재생 상태다(처음 쓸 때 만든다 — Docs/Design/AnimationGraph 15.5절).
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshGraphPlayback> graphPlayback_;
+    // 그래프의 로드 자리를 쥐고 있는지다: 등록되어 있고 모드가 AnimationGraph인 동안.
+    ROCKS_NATIVE() bool holdsGraph_ = false;
 
     // 컴포지션 재생 상태다(처음 재생할 때 만든다 — Docs/Design/AnimationComposition 6.9절).
     ROCKS_NATIVE() UniquePtr<SkeletalMeshAnimationCompositions> animationCompositions_;

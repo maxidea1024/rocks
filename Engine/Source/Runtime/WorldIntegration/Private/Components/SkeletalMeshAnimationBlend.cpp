@@ -17,6 +17,7 @@
 
 #include "SkeletalMeshAnimationSource.h"
 #include "SkeletalMeshBlendPlayback.h"
+#include "SkeletalMeshGraphPlayback.h"
 
 // 단일 재생에서 애니메이션 블렌드만의 부분이다(Docs/Design/AnimationBlend 6.6절).
 namespace rocks {
@@ -80,6 +81,13 @@ Optional<float> SkeletalMeshComponent::AnimationLength() const noexcept {
 
 SkeletalMeshAnimationSource SkeletalMeshComponent::AnimationSource() const noexcept {
     SkeletalMeshAnimationSource source;
+    if (graphPlayback_ && graphPlayback_->Data()) {
+        source.asset = graphPlayback_->Asset();
+        source.graph = graphPlayback_->Data();
+        return source;
+    }
+
+    source.asset = currentClip_.asset;
     source.clip = loadedClip_;
     if (blendPlayback_) {
         source.blend = blendPlayback_->Data();

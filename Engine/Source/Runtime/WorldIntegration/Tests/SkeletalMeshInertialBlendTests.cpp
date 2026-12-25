@@ -178,7 +178,7 @@ TEST(SkeletalMeshInertialBlend_EvaluatesOutsideTick) {
     CHECK(rig.IsPlayedFromReference(HalfBlend));
     // 단일 클립 모드를 끝내면 바로 다시 평가한다.
     REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept {
-        c.SetAnimationMode(AnimationMode::AnimationBlueprint);
+        c.SetAnimationMode(AnimationMode::AnimationGraph);
         return true;
     }));
     CHECK(rig.IsPlayedFromReference(HalfBlend));

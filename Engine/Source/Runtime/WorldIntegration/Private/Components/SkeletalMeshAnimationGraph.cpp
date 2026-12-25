@@ -1,0 +1,449 @@
+#include <Animation/AnimationClip.generated.h>
+#include <Animation/RootMotionMode.h>
+#include <AnimationGraph/AnimationGraph.generated.h>
+#include <AnimationGraph/AnimationGraphEvaluation.h>
+#include <AnimationGraph/AnimationGraphEventStep.h>
+#include <AnimationGraph/AnimationGraphProgram.h>
+#include <AnimationGraph/AnimationGraphStep.h>
+#include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/PoseInertializerFrame.h>
+#include <AnimationRuntime/RootMotionAccumulator.h>
+#include <Core/Assert.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <World/Component.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+#include <WorldIntegration/Components/AnimationMode.generated.h>
+#include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.generated.h>
+#include <WorldIntegration/Components/MeshComponent.generated.h>
+#include <WorldIntegration/Components/PhysicsTransformUpdateMode.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Components/SkinCacheUsage.generated.h>
+#include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
+#include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
+
+#include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshAnimationSource.h"
+#include "SkeletalMeshGraphPlayback.h"
+#include "SkeletalMeshInertialPose.h"
+
+// SkeletalMeshComponent의 애니메이션 그래프다(Docs/Design/AnimationGraph 9·15장). 로드는
+// SkeletalMeshAnimationGraphLoad.cpp에, 이벤트를 내는 것은 SkeletalMeshClipEvents.cpp에 있다.
+//
+// 구간 이벤트의 끝을 받은 처리기가 그래프, 모드, 메시를 또 바꿀 수 있다. 그래서 바꾸는 함수는
+// 상태를 먼저 다 바꾸고 처리기를 부르며, 돌아온 뒤에는 그때의 상태를 다시 보고 이어 간다.
+namespace rocks {
+
+namespace skeletal_mesh_animation_graph {
+
+constexpr LogCategory LogSkeletalMeshAnimationGraph{"WorldIntegration.SkeletalMeshAnimationGraph"};
+
+// 이름이 있고 수가 모두 유한한지다.
+bool IsValid(const AnimationGraphParameterValue& value) noexcept {
+    return !value.name.IsNone() && math::IsFinite(value.value.x) && math::IsFinite(value.value.y) &&
+           math::IsFinite(value.value.z);
+}
+
+AnimationGraphParameterValue MakeValue(Name name, AnimationValueType type) noexcept {
+    AnimationGraphParameterValue value;
+    value.name = name;
+    value.type = type;
+    return value;
+}
+
+} // namespace skeletal_mesh_animation_graph
+
+// --- 그래프 ---
+
+Result<void>
+SkeletalMeshComponent::SetAnimationGraph(const SoftObjectRef<AnimationGraph>& graph) noexcept {
+    if (auto valid = graph.Validate(); !valid) {
+        return valid;
+    }
+
+    const bool changesGraph = !(animationGraph_ == graph);
+    if (!changesGraph && animationMode_ == rocks::AnimationMode::AnimationGraph) {
+        return Result<void>::Success();
+    }
+
+    if (changesGraph) {
+        if (auto assigned = animationGraph_.TryAssign(graph); !assigned) {
+            return assigned;
+        }
+    }
+
+    Change(animationMode_, rocks::AnimationMode::AnimationGraph);
+    if (changesGraph) {
+        if (graphPlayback_) {
+            graphPlayback_->ForgetParameters();
+        }
+
+        // 지금 보이는 pose와 관성은 그대로 둔다. 새 그래프의 첫 pose가 이어받는다.
+        if (holdsGraph_) {
+            CloseAnimationGraph(true);
+        }
+    }
+
+    RefreshMainPlayback();
+    // 처리기가 또 바꿨을 수 있으므로 지금 상태를 본다.
+    if (IsRegistered() && animationMode_ == rocks::AnimationMode::AnimationGraph &&
+        animationGraph_.IsNull()) {
+        ShowRemainingPose();
+    }
+
+    return Result<void>::Success();
+}
+
+bool SkeletalMeshComponent::IsAnimationGraphPlaying() const noexcept {
+    return graphPlayback_ && graphPlayback_->IsPlaying();
+}
+
+const AnimationGraphShared* SkeletalMeshComponent::LoadedAnimationGraph() const noexcept {
+    return graphPlayback_ ? graphPlayback_->Data().Get() : nullptr;
+}
+
+Result<void> SkeletalMeshComponent::EnsureGraphPlayback() noexcept {
+    if (graphPlayback_) {
+        return Result<void>::Success();
+    }
+
+    Allocator& allocator = clipLocal_.GetAllocator();
+    auto made = UniquePtr<SkeletalMeshGraphPlayback>::TryMake(allocator, allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    graphPlayback_ = Move(made.Value());
+    return Result<void>::Success();
+}
+
+// --- 파라미터 ---
+
+Result<void> SkeletalMeshComponent::SetInitialAnimationParameters(
+    Span<const AnimationGraphParameterValue> values) noexcept {
+    for (usize index = 0; index < values.Size(); ++index) {
+        if (!skeletal_mesh_animation_graph::IsValid(values[index])) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (usize other = 0; other < index; ++other) {
+            if (values[other].name == values[index].name) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
+    Array<AnimationGraphParameterValue> copy(initialParameters_.GetAllocator());
+    if (auto copied = copy.TryAppend(values); !copied) {
+        return copied;
+    }
+
+    initialParameters_ = Move(copy);
+    if (graphPlayback_) {
+        graphPlayback_->OnInitialParametersChanged();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+SkeletalMeshComponent::SetParameterValue(const AnimationGraphParameterValue& value) noexcept {
+    if (!skeletal_mesh_animation_graph::IsValid(value)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (animationGraph_.IsNull()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto ensured = EnsureGraphPlayback(); !ensured) {
+        return ensured;
+    }
+
+    return graphPlayback_->SetParameter(value);
+}
+
+Result<void> SkeletalMeshComponent::SetAnimationParameter(Name name, bool value) noexcept {
+    auto parameter = skeletal_mesh_animation_graph::MakeValue(name, AnimationValueType::Bool);
+    parameter.value.boolValue = value;
+    return SetParameterValue(parameter);
+}
+
+Result<void> SkeletalMeshComponent::SetAnimationParameter(Name name, int32 value) noexcept {
+    auto parameter = skeletal_mesh_animation_graph::MakeValue(name, AnimationValueType::Int);
+    parameter.value.intValue = value;
+    return SetParameterValue(parameter);
+}
+
+Result<void> SkeletalMeshComponent::SetAnimationParameter(Name name, float value) noexcept {
+    auto parameter = skeletal_mesh_animation_graph::MakeValue(name, AnimationValueType::Float);
+    parameter.value.x = value;
+    return SetParameterValue(parameter);
+}
+
+Result<void> SkeletalMeshComponent::SetAnimationParameter(Name name, Vec2 value) noexcept {
+    auto parameter = skeletal_mesh_animation_graph::MakeValue(name, AnimationValueType::Vec2);
+    parameter.value.x = value.x;
+    parameter.value.y = value.y;
+    return SetParameterValue(parameter);
+}
+
+Result<void> SkeletalMeshComponent::SetAnimationParameter(Name name, Vec3 value) noexcept {
+    auto parameter = skeletal_mesh_animation_graph::MakeValue(name, AnimationValueType::Vec3);
+    parameter.value.x = value.x;
+    parameter.value.y = value.y;
+    parameter.value.z = value.z;
+    return SetParameterValue(parameter);
+}
+
+Result<void> SkeletalMeshComponent::SetAnimationParameter(Name name, Name value) noexcept {
+    auto parameter = skeletal_mesh_animation_graph::MakeValue(name, AnimationValueType::Name);
+    parameter.value.name = value;
+    return SetParameterValue(parameter);
+}
+
+Optional<AnimationGraphValue>
+SkeletalMeshComponent::FindParameterValue(Name name, AnimationValueType type) const noexcept {
+    if (animationGraph_.IsNull()) {
+        return {};
+    }
+
+    if (graphPlayback_) {
+        return graphPlayback_->FindParameter(name, type, initialParameters_.View());
+    }
+
+    for (const AnimationGraphParameterValue& initial : initialParameters_) {
+        if (initial.name == name && initial.type == type) {
+            return Optional<AnimationGraphValue>(initial.value);
+        }
+    }
+
+    return {};
+}
+
+Optional<bool> SkeletalMeshComponent::AnimationParameterBool(Name name) const noexcept {
+    const auto found = FindParameterValue(name, AnimationValueType::Bool);
+    return found ? Optional<bool>(found->boolValue) : Optional<bool>();
+}
+
+Optional<int32> SkeletalMeshComponent::AnimationParameterInt(Name name) const noexcept {
+    const auto found = FindParameterValue(name, AnimationValueType::Int);
+    return found ? Optional<int32>(found->intValue) : Optional<int32>();
+}
+
+Optional<float> SkeletalMeshComponent::AnimationParameterFloat(Name name) const noexcept {
+    const auto found = FindParameterValue(name, AnimationValueType::Float);
+    return found ? Optional<float>(found->x) : Optional<float>();
+}
+
+Optional<Vec2> SkeletalMeshComponent::AnimationParameterVec2(Name name) const noexcept {
+    const auto found = FindParameterValue(name, AnimationValueType::Vec2);
+    return found ? Optional<Vec2>(Vec2(found->x, found->y)) : Optional<Vec2>();
+}
+
+Optional<Vec3> SkeletalMeshComponent::AnimationParameterVec3(Name name) const noexcept {
+    const auto found = FindParameterValue(name, AnimationValueType::Vec3);
+    return found ? Optional<Vec3>(Vec3(found->x, found->y, found->z)) : Optional<Vec3>();
+}
+
+Optional<Name> SkeletalMeshComponent::AnimationParameterName(Name name) const noexcept {
+    const auto found = FindParameterValue(name, AnimationValueType::Name);
+    return found ? Optional<Name>(found->name) : Optional<Name>();
+}
+
+// --- 수명(15.5절) ---
+
+void SkeletalMeshComponent::OpenAnimationGraph() noexcept {
+    if (!holdsGraph_) {
+        holdsGraph_ = true;
+        RequestGraphLoad();
+    }
+
+    StartAnimationGraph();
+}
+
+void SkeletalMeshComponent::CloseAnimationGraph(bool broadcastEnded) noexcept {
+    holdsGraph_ = false;
+    ReleaseGraphLoad();
+    if (!graphPlayback_ || !graphPlayback_->Data()) {
+        return;
+    }
+
+    // 자료를 놓은 뒤에 끝을 낸다. 처리기가 새 그래프를 시작해도 그것을 지우지 않는다.
+    const SkeletalMeshAnimationSource source = AnimationSource();
+    graphPlayback_->Release();
+    if (animationCompositions_) {
+        animationCompositions_->OnAnimationGraphChanged(*this);
+    }
+
+    EndClipEvents(source, broadcastEnded);
+}
+
+Result<void> SkeletalMeshComponent::ApplyLoadedAnimationGraph(
+    AssetId requested, SharedPtr<const AnimationGraphShared> shared) noexcept {
+    // 늦게 끝난 옛 요청이 새 그래프에 옛 자료를 붙이지 않게 지금 참조와 대조한다.
+    if (!holdsGraph_ || !shared || requested.IsNull() || animationGraph_.asset != requested ||
+        animationGraph_.objectPath.ByteCount() != 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto ensured = EnsureGraphPlayback(); !ensured) {
+        return ensured;
+    }
+
+    if (!(graphPlayback_->Data() == shared)) {
+        const SkeletalMeshAnimationSource previous = AnimationSource();
+        graphPlayback_->Stop();
+        graphPlayback_->SetData(requested, Move(shared));
+        if (previous.graph) {
+            EndClipEvents(previous, true);
+        }
+    }
+
+    StartAnimationGraph();
+    return Result<void>::Success();
+}
+
+void SkeletalMeshComponent::StartAnimationGraph() noexcept {
+    const SharedPtr<const SkinnedMeshShared>& mesh = LoadedSkinnedMeshShared();
+    if (!holdsGraph_ || !enableAnimation_ || !mesh || !graphPlayback_ ||
+        !graphPlayback_->CanStart(*mesh)) {
+        return;
+    }
+
+    auto started = graphPlayback_->Start(mesh, initialParameters_.View());
+    if (started) {
+        constexpr double StartSeconds = 0.0;
+        constexpr bool IsStarting = true;
+        started = UpdateAnimationGraph(StartSeconds, IsStarting);
+    }
+
+    if (!started) {
+        graphPlayback_->Fail(*mesh);
+        Log::Error(skeletal_mesh_animation_graph::LogSkeletalMeshAnimationGraph,
+                   "Animation graph {Asset} could not be played on skinned mesh {Mesh}: {Error}",
+                   animationGraph_.asset, GetSkinnedAsset().asset, ErrorCodeName(started.Error()));
+        ShowRemainingPose();
+        return;
+    }
+
+    // 요청이 온 프레임부터 섞을 수 있게 그 전부터 pose를 기억한다.
+    if (graphPlayback_->Data()->program->UsesComponentInertia()) {
+        if (auto ensured = EnsureInertialPose(); !ensured) {
+            Log::Warning(skeletal_mesh_animation_graph::LogSkeletalMeshAnimationGraph,
+                         "Animation graph {Asset} may switch its pose without an inertial blend: "
+                         "{Error}",
+                         animationGraph_.asset, ErrorCodeName(ensured.Error()));
+        }
+    }
+
+    if (animationCompositions_) {
+        animationCompositions_->OnAnimationGraphChanged(*this);
+    }
+
+    // UE InitAnim: 바로 진행 0으로 평가한다. useRefPoseOnInitAnim이면 다음 Tick부터 평가한다.
+    if (!useRefPoseOnInitAnim_ && !noSkeletonUpdate_ && LeaderPoseComponent().IsNull()) {
+        EvaluateAnimationPose();
+    }
+}
+
+void SkeletalMeshComponent::EndStoppedGraphEvents() noexcept {
+    if (graphPlayback_ && graphPlayback_->Data() && !graphPlayback_->IsPlaying()) {
+        EndClipEvents(true);
+    }
+}
+
+// --- 갱신(15.6절) ---
+
+Result<void> SkeletalMeshComponent::UpdateAnimationGraph(double seconds, bool isStarting) noexcept {
+    const AnimationGraphEventStep events{clipEventRandom_, IsOnDedicatedServer(), PredictedLod()};
+    const bool isEverything = rootMotionMode_ == rocks::RootMotionMode::Everything;
+    AnimationGraphStep step;
+    step.deltaSeconds = seconds;
+    step.compositions = animationCompositions_ ? &animationCompositions_->Player() : nullptr;
+    // 시작할 때 읽은 요청을 바로 이어지는 갱신이 한 번 더 읽지 않게 한다.
+    step.readsInertialRequests = !isStarting;
+    step.extractRootMotion = isEverything && !isStarting;
+    step.lockRoot = isEverything || rootMotionMode_ == rocks::RootMotionMode::Discard;
+    step.lockSlotRoot = rootMotionMode_ != rocks::RootMotionMode::None;
+    step.events = &events;
+    if (auto updated = graphPlayback_->Update(step); !updated) {
+        return updated;
+    }
+
+    // Slot 노드가 읽었거나, 그래프에 보이지 않아 섞을 것이 없는 요청이다.
+    if (!isStarting && animationCompositions_) {
+        animationCompositions_->ClearInertialRequests();
+    }
+
+    AnimationGraphInstance& instance = graphPlayback_->Instance();
+    for (const AnimationInertialRequest& request : instance.InertialRequests()) {
+        RequestInertialBlend(request);
+    }
+
+    instance.ClearInertialRequests();
+    auto kept = isStarting ? graphPlayback_->KeepStartEvents() : graphPlayback_->KeepEvents();
+    if (!kept) {
+        // 시간은 이미 흘렀으므로 갱신은 성공이다.
+        Log::Warning(skeletal_mesh_animation_graph::LogSkeletalMeshAnimationGraph,
+                     "Animation graph {Asset} events of this frame were dropped: {Error}",
+                     animationGraph_.asset, ErrorCodeName(kept.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SkeletalMeshComponent::EvaluateAnimationGraph(const SkinnedMeshShared& mesh,
+                                                           const RequiredBones& required,
+                                                           bool isQuery, Span<Transform3f> local,
+                                                           CurveSet& curves) noexcept {
+    AnimationGraphEvaluation options;
+    options.isQuery = isQuery;
+    options.evaluatesCurves = allowAnimCurveEvaluation_ && !isQuery;
+    // 물어보기만 하면 관성 노드가 위치를 보지 않는다.
+    if (!isQuery) {
+        const PoseInertializerFrame frame =
+            SkeletalMeshInertialPose::MakeFrame(*this, mesh, required);
+        options.componentToWorld = frame.componentToWorld;
+        options.attachParent = frame.attachParent;
+        options.teleportDistance = frame.teleportDistance;
+    }
+
+    return graphPlayback_->Evaluate(required, options, local, curves);
+}
+
+// --- root motion(15.9절) ---
+
+Optional<Transform3f>
+SkeletalMeshComponent::CollectGraphRootMotion(bool compositionsAdvanced) noexcept {
+    const AnimationGraphInstance& instance = graphPlayback_->Instance();
+    RootMotionAccumulator motion;
+    if (animationAdvance_.movesGraph) {
+        motion = instance.BlendedRootMotion();
+    }
+
+    // 컴포지션의 시간이 흐르지 않았으면 재생의 움직임은 앞 진행의 것이다. 그래프를 갱신하지 않은
+    // 프레임에는 마지막으로 성공한 갱신의 비율을 쓴다.
+    if (compositionsAdvanced) {
+        if (auto added = animationCompositions_->AddGraphRootMotion(instance.SlotShares(), motion);
+            !added) {
+            Log::Warning(skeletal_mesh_animation_graph::LogSkeletalMeshAnimationGraph,
+                         "Root motion on skinned mesh {Mesh} was dropped this frame: {Error}",
+                         GetSkinnedAsset().asset, ErrorCodeName(added.Error()));
+            return {};
+        }
+    }
+
+    if (!motion.HasRootMotion()) {
+        return {};
+    }
+
+    motion.MakeUpToFullWeight();
+    return motion.Transform();
+}
+
+} // namespace rocks

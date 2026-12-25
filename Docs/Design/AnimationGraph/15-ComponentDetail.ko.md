@@ -36,6 +36,8 @@
 
 **언제 로드하나.** 등록되어 있고 방식이 `AnimationGraph`인 동안 자리를 쥔다. `enableAnimation`은 보지 않으므로 다시 켜면 바로 이어진다. 방식을 단일 재생으로 바꾸거나 등록을 해제하면 놓는다.
 
+**시작을 기다리기.** 요청이 통지를 기다리는 동안 `IsAnimationGraphLoadPending()`이 참이고, 그동안 `IsReadyToStart()`는 거짓이다. 단일 재생의 클립과 같다. 레벨을 시작할 때 캐릭터가 참조 pose로 보이지 않게 한다. 로드에 실패해도 기다림은 끝난다.
+
 메시의 본 표 둘은 메시 사본을 함께 쥐는 `SharedPtr`로 넘긴다. 메시 사본이 바뀐 뒤에도 옛 연결이 안전하다.
 
 ## 15.3 재생 방식과 필드
@@ -46,20 +48,24 @@
 // 재생할 그래프다. 바꾸는 함수는 아래의 SetAnimationGraph다.
 SoftObjectRef<AnimationGraph> animationGraph;
 // 레벨에 저장하는 시작 값이다. 이름과 타입이 그래프의 선언과 같아야 한다.
-Array<AnimationGraphInitialValue> initialParameters;   // {name, type, value}
+Array<AnimationGraphParameterValue> initialParameters;   // {name, type, value}
 ```
 
-`AnimationGraphInitialValue`를 따로 두는 까닭은 `AnimationGraphParameter`가 도움말까지 갖는 선언이기 때문이다. 타입을 함께 적어야 그래프를 로드하지 않고도 값을 읽을 수 있고, 선언의 타입이 나중에 바뀐 것을 알 수 있다.
+`AnimationGraphParameterValue`를 따로 두는 까닭은 `AnimationGraphParameter`가 도움말까지 갖는 선언이기 때문이다. 게임이 준 값도 이 타입으로 갖는다. 타입을 함께 적어야 그래프를 로드하지 않고도 값을 읽을 수 있고, 선언의 타입이 나중에 바뀐 것을 알 수 있다.
 
 | 함수 | 하는 일 |
 |---|---|
 | `SetAnimationGraph(graph)` | 그래프를 넣고 방식을 `AnimationGraph`로 바꾼다. 둘 다 이미 같으면 아무 일도 하지 않는다. 빈 참조면 그래프를 멈추고 참조 pose를 보인다. 잘못된 참조 `InvalidArgument`, 할당 실패 |
 | `SetInitialAnimationParameters(values)` | 저장하는 시작 값을 바꾼다. 다음에 그래프를 시작할 때 쓴다. 빈 이름이나 유한하지 않은 수, 같은 이름이 둘이면 `InvalidArgument` |
+| `GetAnimationGraph()` | 넣은 그래프의 참조 |
+| `ApplyLoadedAnimationGraph(asset, shared)` | 로드 통지가 자료를 넣는다. `LoadedAnimationGraph()`가 넣은 자료를 준다. 로더 없는 시험도 쓴다. 자리를 쥐고 있지 않거나, 지금 참조의 자료가 아니거나, 자료가 null이면 `InvalidArgument` |
 | `IsAnimationGraphPlaying()` | 그래프의 인스턴스가 있는지. 로드를 기다리거나 실패했으면 거짓 |
 
 `SetAnimationGraph`는 `enableAnimation`이 꺼져 있어도 참조와 방식을 함께 바꾼다(UE `SetAnimInstanceClass`와 같다). 참조만 바꾸면 다시 켰을 때 그래프가 재생되지 않는다.
 
-**바꾸는 도중에 다시 바꿀 때.** 옛 구간 이벤트의 끝을 받은 처리기가 그래프, 방식, 메시를 또 바꿀 수 있다. 나중 요청이 이긴다. 바깥 호출은 처리기를 부른 뒤 변경 번호를 다시 보고, 달라졌으면 그대로 돌아온다. `SetAnimation`과 같다.
+**바꾸는 도중에 다시 바꿀 때.** 옛 구간 이벤트의 끝을 받은 처리기가 그래프, 방식, 메시를 또 바꿀 수 있다. 나중 요청이 이긴다. 바꾸는 함수는 참조, 방식, 자료를 먼저 다 바꾸고 처리기를 부른다. 돌아온 뒤에는 요청한 값이 아니라 그때의 방식과 참조에 재생을 맞춘다. 처리기가 또 바꿨으면 이미 맞아 있으므로 할 일이 없다.
+
+옛 자료를 놓기 전에 쥐어 두고, 놓은 뒤에 그것으로 끝을 낸다. 처리기가 새 그래프를 시작해도 바깥 호출이 지우지 않는다. 다른 그래프로 바꾸는 동안에는 pose를 참조 pose로 되돌리지 않는다. 같은 호출에서 새 그래프가 시작하면 지금 pose에서 이어진다.
 
 ## 15.4 파라미터
 
@@ -295,11 +301,11 @@ struct AnimationGraphEvaluation {
 | `AnimationGraph` | `Slot`, `Inertialize` 노드와 속성, 고르기의 `transition`, `AnimationGraphEvaluation`, 요청의 길, `UsesComponentInertia`, 슬롯의 비율, `AnimationGraphStep`과 `AnimationGraphMesh`의 새 칸(`slotGroups`) |
 | `AnimationGraphTools` | 빈 슬롯 이름의 오류, 같은 슬롯이 둘일 때의 경고 |
 | `EngineAssets` | `ComponentAnimationGraphAssetSlot` |
-| `WorldIntegration` | `AnimationGraphShared`, 연결의 표, `AnimationGraphInitialValue`, `SkeletalMeshGraphPlayback`, `SkeletalMeshInertialPose`, `SkinnedMeshShared::slotGroups`, 컴포넌트의 필드와 함수, 방식의 이름 |
+| `WorldIntegration` | `AnimationGraphShared`, 연결의 표, `AnimationGraphParameterValue`, `SkeletalMeshGraphPlayback`, `SkeletalMeshInertialPose`, `SkinnedMeshShared::slotGroups`, 컴포넌트의 필드와 함수, 방식의 이름 |
 | `Ai` | 방식의 이름(`BtMediaTasks`, `BtRuntimePlayAnimation`, 시험) |
 | 문서 | AiRuntime 8장, EngineRuntime 38장의 방식 이름 |
 
-`WorldIntegration`은 `AnimationGraph` 모듈에 공개로 의존한다. 반대쪽 의존은 없다. 컴포넌트의 새 함수는 `SkeletalMeshAnimationGraph.cpp`에 둔다.
+`WorldIntegration`은 `AnimationGraph` 모듈에 공개로 의존한다. 반대쪽 의존은 없다. 컴포넌트의 새 함수는 `SkeletalMeshAnimationGraph.cpp`에, 로드는 `SkeletalMeshAnimationGraphLoad.cpp`에 둔다.
 
 단일 재생만 보고 있어 함께 고칠 조건은 `singleNodeActive_`(`SkeletalMeshClipPlayback.cpp`, `SkeletalMeshRootMotion.cpp`), `hasClipBinding_`(`SkeletalMeshClipPlayback.cpp`, `SkeletalMeshBoneQuery.cpp`), 컴포지션의 `AffectsPose()`(`SkeletalMeshClipPlayback.cpp`, `SkeletalMeshSingleNode.cpp`, `SkeletalMeshRootMotion.cpp`)다.
 

@@ -26,6 +26,8 @@ inline constexpr uint32 ComponentSoundAssetSlot = 7;
 // 감쇠 설정과 사운드 분류 에셋 slot이다(AudioComponent — AudioSystem 3.63.5절 AU11b).
 inline constexpr uint32 ComponentSoundAttenuationAssetSlot = 8;
 inline constexpr uint32 ComponentSoundCategoryAssetSlot = 9;
+// 애니메이션 그래프 slot이다(SkeletalMeshComponent — AnimationGraph 15.2절).
+inline constexpr uint32 ComponentAnimationGraphAssetSlot = 10;
 
 // MeshComponent override 머티리얼 slot 범위다(override 슬롯 i → 시작 + i). 준비 통지 하나에
 // 시스템별 몫이 붙는다(물리 PH7b1b, 렌더 RS0b3). override 수가 크기를 넘으면 등록을 거부한다.
@@ -80,7 +82,7 @@ inline constexpr uint32 ComponentPlumeUserObjectSlotFirst =
     ComponentSoundModulatorAssetSlotFirst + ComponentSoundModulatorAssetSlotCount;
 inline constexpr uint32 ComponentPlumeUserObjectSlotCount = 32;
 
-static_assert(ComponentMaterialSlotFirst > ComponentSoundCategoryAssetSlot,
+static_assert(ComponentMaterialSlotFirst > ComponentAnimationGraphAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 
 } // namespace rocks

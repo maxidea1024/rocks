@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Animation/Composition/AnimationCompositionHandle.h>
+#include <AnimationGraph/AnimationGraphSlotShare.h>
 #include <AnimationRuntime/Composition/AnimationCompositionBinding.h>
 #include <AnimationRuntime/Composition/AnimationCompositionInertialRequest.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLink.h>
@@ -9,6 +10,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionScope.h>
 #include <AnimationRuntime/Composition/AnimationSlotClipSettings.h>
+#include <AnimationRuntime/Composition/AnimationSlotPlayback.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/RandomStream.h>
@@ -169,6 +171,17 @@ public:
                                 const RequiredBones& required, Span<Transform3f> local,
                                 CurveSet& curves) noexcept;
 
+    // 그래프의 슬롯에 보이는 재생의 마지막 Advance 움직임을 motion에 섞는다. shares는 그래프의
+    // 슬롯이 결과에서 차지하는 비율이다(AnimationGraph 15.9절). 오류: 할당 실패. 그때 motion은
+    // 정하지 않는다.
+    Result<void> AddGraphRootMotion(Span<const AnimationGraphSlotShare> shares,
+                                    RootMotionAccumulator& motion) noexcept;
+
+    // 그래프의 Slot 노드가 읽을 재생기다.
+    const AnimationCompositionPlayer& Player() const noexcept {
+        return player_;
+    }
+
     // 관성 블렌드로 동작을 바꾼 그룹마다의 요청이다(7.4절). 컴포넌트나 그래프가 가져간 뒤 비운다.
     Span<const AnimationCompositionInertialRequest> InertialRequests() const noexcept {
         return player_.InertialRequests();
@@ -180,6 +193,9 @@ public:
 
     // 컴포넌트의 slotLayers가 바뀌었다.
     void OnSlotLayersChanged() noexcept;
+    // 그래프가 재생을 시작했다. 진행 중인 재생의 슬롯이 그 그래프에 있는지 본다. 멈췄을 때도
+    // 부른다. 그때는 다음 재생이 slotLayers를 본다.
+    void OnAnimationGraphChanged(SkeletalMeshComponent& owner) noexcept;
 
 private:
     // 항목이 가리키는 에셋의 종류다.
@@ -211,7 +227,7 @@ private:
         SharedPtr<const AnimationCompositionBinding> binding;
     };
 
-    // 레이어가 없다고 이미 알린 에셋과 슬롯이다.
+    // 레이어나 그래프의 노드가 없다고 이미 알린 에셋과 슬롯이다.
     struct MissingLayer {
         AssetId asset;
         Name slot;
@@ -287,8 +303,9 @@ private:
     // TypeMismatch다.
     Result<void> EnsureBinding(SkeletalMeshComponent& owner, Entry& entry,
                                const AnimationCompositionData& data) noexcept;
-    // data가 레이어 없는 슬롯을 쓰면 Warning을 낸다. 메시가 있을 때 부른다.
-    void CheckSlots(SkeletalMeshComponent& owner, const Entry& entry,
+    // data가 화면에 보일 곳이 없는 슬롯을 쓰면 Warning을 낸다. 그래프를 재생하면 그래프의 Slot
+    // 노드를, 아니면 slotLayers를 본다. 메시가 있을 때 부른다.
+    void CheckSlots(SkeletalMeshComponent& owner, AssetId asset,
                     const AnimationCompositionData& data) noexcept;
     bool HasReportedMissingLayer(AssetId asset, Name slot) const noexcept;
     // asset을 놓거나 다시 읽었다. 다음 재생이 다시 알린다.
@@ -362,6 +379,8 @@ private:
     Array<MissingLayer> missingLayers_;
     AnimationCompositionPlayer player_;
     SkeletalMeshSlotLayers slotLayers_;
+    // AddGraphRootMotion의 작업 버퍼다.
+    Array<AnimationSlotPlayback> slotPlaybacks_;
     RandomStream random_;
     uint64 useCounter_ = 0;
     bool eventsHeld_ = false;

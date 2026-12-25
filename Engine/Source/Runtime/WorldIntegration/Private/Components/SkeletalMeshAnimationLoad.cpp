@@ -28,6 +28,7 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
+#include "ComponentAssetRead.h"
 #include "SkeletalMeshAnimationSource.h"
 #include "SkeletalMeshBlendPlayback.h"
 
@@ -38,58 +39,50 @@ namespace skeletal_mesh_animation_load {
 
 constexpr LogCategory LogSkeletalMeshAnimationLoad{"WorldIntegration.SkeletalMeshAnimationLoad"};
 
-// object를 T로 빌려 fn(값)을 부른다. 오류: T가 아니면 TypeMismatch, 빌리기 오류, fn의 오류.
-template <class T, class Fn>
-Result<void> ReadObject(ObjectRegistry& registry, ObjectHandle object, Fn&& fn) noexcept {
-    auto borrowed = registry.Resolve<T>(registry.OwnerAccess(), object);
-    if (!borrowed) {
-        return Result<void>::Failure(borrowed.Error());
-    }
-
-    auto value = borrowed.Value().Get();
-    return value ? fn(static_cast<const T&>(*value.Value())) : Result<void>::Failure(value.Error());
-}
-
 Result<void> ReadClip(ObjectRegistry& registry, ObjectHandle object,
                       AnimationClipShared& out) noexcept {
-    return ReadObject<AnimationClip>(registry, object, [&](const AnimationClip& clip) noexcept {
-        return ReadObject<Skeleton>(
-            registry, clip.skeleton.Handle(),
-            [&](const Skeleton& skeleton) noexcept -> Result<void> {
-                // 재생 bulk를 읽을 outermost Package다(33.5절 — 이미 상주).
-                auto outermost = registry.GetOutermost(registry.OwnerAccess(), object);
-                if (!outermost) {
-                    return Result<void>::Failure(outermost.Error());
-                }
+    return ReadComponentAsset<AnimationClip>(
+        registry, object, [&](const AnimationClip& clip) noexcept {
+            return ReadComponentAsset<Skeleton>(
+                registry, clip.skeleton.Handle(),
+                [&](const Skeleton& skeleton) noexcept -> Result<void> {
+                    // 재생 bulk를 읽을 outermost Package다(33.5절 — 이미 상주).
+                    auto outermost = registry.GetOutermost(registry.OwnerAccess(), object);
+                    if (!outermost) {
+                        return Result<void>::Failure(outermost.Error());
+                    }
 
-                return ReadObject<Package>(
-                    registry, outermost.Value(), [&](const Package& package) noexcept {
-                        return ReadAnimationClipData(clip, skeleton, package, out);
-                    });
-            });
-    });
+                    return ReadComponentAsset<Package>(
+                        registry, outermost.Value(), [&](const Package& package) noexcept {
+                            return ReadAnimationClipData(clip, skeleton, package, out);
+                        });
+                });
+        });
 }
 
 Result<void> ReadBlend(ObjectRegistry& registry, ObjectHandle object, AssetId asset,
                        AnimationBlendShared& out) noexcept {
-    return ReadObject<AnimationBlend>(registry, object, [&](const AnimationBlend& blend) noexcept {
-        AnimationBlendDiagnostic failure;
-        auto read = ReadAnimationBlendData(registry, registry.OwnerAccess(), blend, out, &failure);
-        if (!read) {
-            Log::Error(LogSkeletalMeshAnimationLoad,
-                       "Animation blend {Asset} could not be read: {Error} ({Issue}, index "
-                       "{Index})",
-                       asset, ErrorCodeName(read.Error()), AnimationBlendIssueName(failure.issue),
-                       failure.index);
-        } else if (out.markers.mismatchedSample != NoAnimationBlendSample) {
-            Log::Warning(LogSkeletalMeshAnimationLoad,
-                         "Animation blend {Asset} sample {Sample} has sync markers in a different "
-                         "order from the other samples; it follows the playback position instead",
-                         asset, out.markers.mismatchedSample);
-        }
+    return ReadComponentAsset<AnimationBlend>(
+        registry, object, [&](const AnimationBlend& blend) noexcept {
+            AnimationBlendDiagnostic failure;
+            auto read =
+                ReadAnimationBlendData(registry, registry.OwnerAccess(), blend, out, &failure);
+            if (!read) {
+                Log::Error(LogSkeletalMeshAnimationLoad,
+                           "Animation blend {Asset} could not be read: {Error} ({Issue}, index "
+                           "{Index})",
+                           asset, ErrorCodeName(read.Error()),
+                           AnimationBlendIssueName(failure.issue), failure.index);
+            } else if (out.markers.mismatchedSample != NoAnimationBlendSample) {
+                Log::Warning(
+                    LogSkeletalMeshAnimationLoad,
+                    "Animation blend {Asset} sample {Sample} has sync markers in a different "
+                    "order from the other samples; it follows the playback position instead",
+                    asset, out.markers.mismatchedSample);
+            }
 
-        return read;
-    });
+            return read;
+        });
 }
 
 // 만든 사본을 같은 에셋 객체를 읽는 컴포넌트들이 나눠 쓰게 넣는다. 실패하면 Warning을 내고 이

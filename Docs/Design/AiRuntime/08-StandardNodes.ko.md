@@ -361,7 +361,7 @@ UE `AActor::MakeNoise`는 정적 delegate(`MakeNoiseDelegate`)를 부르고, AI 
 - **mesh**: controller Pawn의 첫 `SkeletalMeshComponent`(UE는 Character면 `GetMesh()`, 아니면 `FindComponentByClass` — Rocks `Character`에는 mesh 칸이 없어 뒤 갈래 하나다).
 - **실행**: 클립·controller·Pawn·mesh가 없으면 Failed. 이전 모드(`AnimationMode()`)를 두고 `PlayAnimation(clip, looping)`(실패는 Warning 뒤 Failed). nonBlocking이면 Succeeded. 아니면 InProgress이고 Tick한다.
 - **길이**(AID48): UE는 시작 때 에셋 `GetPlayLength`로 timer를 건다. Rocks 클립은 비동기로 로드되므로 Tick이 시작부터 지난 시간을 세고, `IsClipLoadPending()`이 끝나면 `AnimationLength()`를 읽는다. 클립이면 길이(초)이고, 애니메이션 블렌드면 재생 위치의 범위인 1이다. 그래서 반복하지 않는 블렌드의 태스크는 1초 뒤에 끝난다(UE도 `GetPlayLength`가 1이라 같다). 로드가 실패해 사본이 없거나 mesh가 사라졌으면 Warning 뒤 Failed. 길이가 0 이하면 Info `{Node}> Instant success due to having a valid AnimationToPlay and Character with SkelMesh, but 0-length animation` 뒤 Succeeded(UE). looping이면 길이를 안 뒤에도 끝나지 않는다(UE — timer 없음, 중단까지). 아니면 지난 시간 ≥ 길이일 때 정리 뒤 Succeeded(UE timer 완료).
-- **정리**(UE `CleanUp`): mesh가 살아 있고 이전 모드가 `AnimationBlueprint`면 그 모드로 되돌린다. 길이 끝·중단에서 한다(nonBlocking·0 길이는 하지 않는다 — UE). 중단은 Aborted.
+- **정리**(UE `CleanUp`): mesh가 살아 있고 이전 모드가 `AnimationGraph`면 그 모드로 되돌린다. 길이 끝·중단에서 한다(nonBlocking·0 길이는 하지 않는다 — UE). 중단은 Aborted.
 - memory `{ObjectHandle mesh, double elapsed, float playLength(NaN = 아직 모름), AnimationMode previousMode, bool looping}`.
 - 설명 `{기반}: Anim:'{에셋 경로}' Looping:{값 또는 key} NonBlocking:{값 또는 key}`.
 

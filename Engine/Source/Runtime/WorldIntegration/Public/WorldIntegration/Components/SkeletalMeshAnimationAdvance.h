@@ -23,8 +23,10 @@ struct SkeletalMeshAnimationAdvance {
     ClipTravel clipTravel;
     // 진행할 때의 클립 번호다. 그 뒤에 클립이 바뀌었으면 구간의 이벤트를 내지 않는다.
     uint32 clipSerial = 0;
-    // 단일 클립을 멈추면서 진행 중인 구간 이벤트를 끝낸다.
-    bool endsClipEvents = false;
+    // 애니메이션 그래프를 갱신했다. 이벤트는 SkeletalMeshGraphPlayback이 갖는다.
+    bool movesGraph = false;
+    // 단일 재생이나 그래프를 멈추면서 진행 중인 구간 이벤트를 끝낸다.
+    bool endsMainEvents = false;
 
     // 그동안의 움직임(component 공간)이다. 위치가 움직인 재생이 없으면 비어 있다.
     Optional<Transform3f> motion;

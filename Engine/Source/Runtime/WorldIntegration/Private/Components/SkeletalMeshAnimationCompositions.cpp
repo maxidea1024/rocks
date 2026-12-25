@@ -1,5 +1,6 @@
 #include "SkeletalMeshAnimationCompositions.h"
 
+#include "SkeletalMeshGraphPlayback.h"
 #include "SkinnedMeshNameText.h"
 
 #include <Animation/AnimationClip.generated.h>
@@ -206,7 +207,7 @@ bool HasBoneProfiles(const SkinnedMeshShared& mesh, const AnimationCompositionDa
 
 SkeletalMeshAnimationCompositions::SkeletalMeshAnimationCompositions(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator), waiting_(allocator), missingLayers_(allocator),
-      player_(allocator), slotLayers_(allocator),
+      player_(allocator), slotLayers_(allocator), slotPlaybacks_(allocator),
       random_(SkeletalMeshComponent::ClipEventRandomSeed) {
 }
 
@@ -601,28 +602,69 @@ SkeletalMeshAnimationCompositions::EnsureBinding(SkeletalMeshComponent& owner, E
     return Result<void>::Success();
 }
 
-void SkeletalMeshAnimationCompositions::CheckSlots(SkeletalMeshComponent& owner, const Entry& entry,
+void SkeletalMeshAnimationCompositions::CheckSlots(SkeletalMeshComponent& owner, AssetId asset,
                                                    const AnimationCompositionData& data) noexcept {
     const SkinnedMeshShared* mesh = owner.LoadedSkinnedMesh();
     ROCKS_ASSERT(mesh != nullptr);
+    const bool playsGraph = owner.IsAnimationGraphPlaying();
     // 할당에 실패하면 다음 재생이 다시 본다.
-    if (!slotLayers_.Prepare(*mesh, owner.SlotLayers())) {
+    if (!playsGraph && !slotLayers_.Prepare(*mesh, owner.SlotLayers())) {
         return;
     }
 
+    const auto isShown = [&](Name slot) noexcept {
+        if (!playsGraph) {
+            return slotLayers_.Covers(slot);
+        }
+
+        for (const Name shown : owner.graphPlayback_->Binding().Slots()) {
+            if (shown == slot) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    const Entry* entry = FindEntry(asset);
+    const char* kind = KindName(entry != nullptr ? entry->kind : AssetKind::Composition);
     for (const AnimationCompositionTrack& track : data.tracks) {
-        if (track.segments.IsEmpty() || slotLayers_.Covers(track.slot) ||
-            HasReportedMissingLayer(entry.asset, track.slot)) {
+        if (track.segments.IsEmpty() || isShown(track.slot) ||
+            HasReportedMissingLayer(asset, track.slot)) {
             continue;
         }
 
         // 적지 못하면 다음 재생이 한 번 더 알린다.
-        (void)missingLayers_.TryPushBack({entry.asset, track.slot});
-        Log::Warning(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
-                     "{Kind} {Asset} uses slot {Slot}, but skinned mesh {Mesh} has no slot "
-                     "layer for it; the pose does not change",
-                     KindName(entry.kind), entry.asset, MeshNameText(*mesh, track.slot).View(),
-                     owner.GetSkinnedAsset().asset);
+        (void)missingLayers_.TryPushBack({asset, track.slot});
+        const NameLease slot = MeshNameText(*mesh, track.slot);
+        if (playsGraph) {
+            Log::Warning(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
+                         "{Kind} {Asset} uses slot {Slot}, but animation graph {Graph} has no slot "
+                         "node for it; the pose does not change",
+                         kind, asset, slot.View(), owner.GetAnimationGraph().asset);
+        } else {
+            Log::Warning(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
+                         "{Kind} {Asset} uses slot {Slot}, but skinned mesh {Mesh} has no slot "
+                         "layer for it; the pose does not change",
+                         kind, asset, slot.View(), owner.GetSkinnedAsset().asset);
+        }
+    }
+}
+
+void SkeletalMeshAnimationCompositions::OnAnimationGraphChanged(
+    SkeletalMeshComponent& owner) noexcept {
+    missingLayers_.Clear();
+    if (!owner.IsAnimationGraphPlaying() || player_.IsIdle()) {
+        return;
+    }
+
+    // 할당에 실패하면 다음 재생이 알린다.
+    Array<AnimationCompositionPlaySource> playing(allocator_);
+    if (!player_.CollectSources(playing)) {
+        return;
+    }
+
+    for (const AnimationCompositionPlaySource& source : playing) {
+        CheckSlots(owner, source.asset, *source.data);
     }
 }
 
@@ -679,6 +721,20 @@ SkeletalMeshAnimationCompositions::BlendRootMotion(const SkeletalMeshComponent& 
     }
 
     return slotLayers_.BlendRootMotion(player_, motion);
+}
+
+Result<void>
+SkeletalMeshAnimationCompositions::AddGraphRootMotion(Span<const AnimationGraphSlotShare> shares,
+                                                      RootMotionAccumulator& motion) noexcept {
+    for (const AnimationGraphSlotShare& share : shares) {
+        if (auto collected = player_.CollectSlot(share.slot, slotPlaybacks_); !collected) {
+            return collected;
+        }
+
+        (void)BlendSlotRootMotion(player_, slotPlaybacks_.View(), share.rootMotion, motion);
+    }
+
+    return Result<void>::Success();
 }
 
 // --- 설정 ---
@@ -956,7 +1012,7 @@ Result<void> SkeletalMeshAnimationCompositions::Start(
         ROCKS_ASSERT(held.IsOk());
     }
 
-    CheckSlots(owner, entry, *source.data);
+    CheckSlots(owner, entry.asset, *source.data);
     AnimationCompositionChange change;
     change.kind = AnimationCompositionChangeKind::Started;
     change.handle = handle;

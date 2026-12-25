@@ -371,7 +371,7 @@ TEST(SkeletalMeshSlotLayer_SingleNodeStops) {
     REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(HalfBlend));
     CHECK(rig.IsPose(1.0f, 30.0f));
     REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept {
-        c.SetAnimationMode(AnimationMode::AnimationBlueprint);
+        c.SetAnimationMode(AnimationMode::AnimationGraph);
         return !c.IsSingleNodeActive();
     }));
     CHECK(rig.IsPose(1.0f, 22.5f));

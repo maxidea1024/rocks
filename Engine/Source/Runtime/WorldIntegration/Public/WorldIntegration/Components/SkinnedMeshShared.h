@@ -2,6 +2,7 @@
 
 #include <AnimationRuntime/AnimationBoneCurve.h>
 #include <AnimationRuntime/AnimationBoneMask.h>
+#include <AnimationRuntime/Composition/AnimationSlotGroups.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/SkeletonBoneTable.h>
 #include <Collision/BodyMaterial.h>
@@ -58,8 +59,9 @@ struct SkinnedMeshLodInfo {
 struct SkinnedMeshShared final : ComponentAssetShared {
     explicit SkinnedMeshShared(Allocator& allocator) noexcept
         : bones(allocator), skeletonBones(allocator), linkedCurves(allocator), boneMasks(allocator),
-          renderSlotMaterials(allocator), morphCurves(allocator), lods(allocator),
-          inverseBindMatrices(allocator), slotBodyMaterials(allocator), cloth(allocator) {
+          slotGroups(allocator), renderSlotMaterials(allocator), morphCurves(allocator),
+          lods(allocator), inverseBindMatrices(allocator), slotBodyMaterials(allocator),
+          cloth(allocator) {
     }
 
     // 렌더 몫이 있는지다(LOD가 하나 이상).
@@ -75,6 +77,8 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     Array<AnimationBoneCurve> linkedCurves;
     // 메시 스켈레톤의 블렌드 마스크다(BlendMask 방식의 프로필). 다른 방식은 bones에 있다.
     Array<AnimationBoneMask> boneMasks;
+    // 메시 스켈레톤의 애니메이션 슬롯과 그 그룹이다. names가 없으면 비어 있다.
+    Array<AnimationSlotGroupMember> slotGroups;
     // 메시 지역 공간의 확장 bounds다(UE USkinnedAsset::GetBounds, cm).
     ComponentBounds bounds;
     // 메시 최소 LOD(플랫폼 기본값 — UE GetMinLodIdx)다.
