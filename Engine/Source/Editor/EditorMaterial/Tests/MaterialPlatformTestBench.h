@@ -147,7 +147,10 @@ struct PlatformStatsBench {
                 .choice = choice,
                 .table = table,
                 .readName = Delegate<Result<void>(String&)>::CreateLambda(
-                    [](String& out) noexcept { return out.TryAssign("M_Diagnosed"); })});
+                    [](String& out) noexcept { return out.TryAssign("M_Diagnosed"); }),
+                .listDerived =
+                    Delegate<Result<void>(Array<editor::MaterialPlatformSubject>&)>::CreateRaw(
+                        this, &PlatformStatsBench::ListDerived)});
         if (made) {
             stats = Move(made.Value());
             ok = true;
@@ -156,6 +159,21 @@ struct PlatformStatsBench {
 
     ~PlatformStatsBench() {
         stats.Reset();
+    }
+
+    // derived를 "MI_0"부터 이름 붙여 준다.
+    Result<void> ListDerived(Array<editor::MaterialPlatformSubject>& out) noexcept {
+        for (usize index = 0; index < derived.Size(); ++index) {
+            editor::MaterialPlatformSubject subject(out.GetAllocator());
+            subject.asset = derived[index];
+            StringBuilder<> name(out.GetAllocator());
+            if (!name.TryAppendFormat("MI_{}", index) || !subject.name.TryAssign(name.View()) ||
+                !out.TryPushBack(Move(subject))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     void Update(bool isShown = true, bool canRead = true) noexcept {
@@ -221,6 +239,7 @@ struct PlatformStatsBench {
     DiagnosisBench diagnosed;
     SharedPtr<const MaterialPlatforms> platforms;
     MaterialPlatformChoice choice;
+    Array<AssetId> derived{diagnosed.nodes.env.allocator};
     shader::DevelopmentShaderStatisticsTable table;
     UniquePtr<MaterialPlatformStats> stats;
     uint64 revision = 1;

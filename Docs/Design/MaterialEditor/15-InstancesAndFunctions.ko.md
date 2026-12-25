@@ -101,7 +101,7 @@
 |---|---|---|
 | ME9a | 파라미터 목록(15.4절) — 구현 | 함수·레이어·static switch가 있는 머티리얼에서 목록과 보임이 기대와 같다 |
 | ME9b | 인스턴스 창: 파라미터, General, 부모 바꾸기, 거르기, 묶음 메뉴, Save Sibling·Save Child, 미리보기, 새로 만들기, 저장 전 참조 맞춤(15.5절). 넷으로 나눈다: b1 줄과 대리 문서와 쓰기(구현), b2 세부 패널(구현), b3 창과 미리보기와 새로 만들기(구현), b4 끌기의 실시간 반영과 복사·붙여넣기와 거르기(구현) | 값을 덮고 되돌리고 저장한다. 레벨에 바로 보인다 |
-| ME9c | 셋으로 나눈다: c1 Hierarchy 콤보(구현 — 15.5a절), c2 Platform Stats 탭(인스턴스 자기와 파생 인스턴스의 열), c3 viewport 글과 저장한 판을 보이는 띠(15.5절 9·13) | 부모와 자식을 콤보로 연다 |
+| ME9c | 셋으로 나눈다: c1 Hierarchy 콤보(구현 — 15.5a절), c2 Platform Stats 탭(인스턴스 자기와 파생 인스턴스의 열)(구현 — 15.5b절), c3 viewport 글과 저장한 판을 보이는 띠(15.5절 9·13) | 부모와 자식을 콤보로 연다 |
 | ME9d1 | 함수 창의 바탕: 부르는 쪽의 핀과 참조 표, 타입이 다른 미리보기 사본, 임시 머티리얼의 번역(15.6절) | 텍스처를 더하고 입력을 지운 함수를 적용해도 부르는 머티리얼이 쿠킹된다 |
 | ME9d2 | 함수 창: 진단, 출력 고르기, 물음, 도는 호출, 핀 맞추기, 새로 만들기(15.6절) | 함수를 고치고 Apply하면 부르는 머티리얼이 바뀐다 |
 | ME9e | 함수 인스턴스 창(15.7절) | 값을 덮고 Apply하면 부르는 머티리얼이 바뀐다 |
@@ -180,7 +180,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
    - 묶음 메뉴에는 Enable All Parameters·Disable All Parameters도 있다. 끈 줄의 값은 창이 열린 동안 기억한다(MED106).
 8. **미리보기.** `MaterialPreview`에 인스턴스를 보인다. 인스턴스는 편집이 바로 쿠킹되므로 따로 미리보기 에셋을 두지 않는다. 처음 메시는 인스턴스의 것, 부모 사슬의 것, 저장한 도형 순이다. `MaterialInstance::preview`(EditorOnly, 메시 하나)를 더한다.
 9. **viewport 글.** 이 인스턴스의 셰이더에 오류가 있으면 띠에 보인다. static 변형이면 "This material instance has errors."와 첫 오류이고, 아니면 "The parent material has errors."와 부모를 여는 링크다. 덮은 텍스처의 샘플러 종류나 sRGB가 맞지 않거나 텍스처를 쓸 수 없으면 그 줄에 경고 표지와 까닭을 보인다. UE는 viewport에만 쓴다. 줄에서 보이면 고칠 것을 바로 찾는다.
-10. **Platform Stats.** 14장의 표를 인스턴스로 만든다. 번역 입력은 `MaterialTranslationPrepared`가 인스턴스를 받으므로 그대로다. 머티리얼 창의 표에는 Settings 메뉴에 "Material Instances" 하위 메뉴를 더해 파생 인스턴스를 켠다. UE의 "Derived Instances"다. 켠 인스턴스마다 열이 하나 는다. 켜지 않은 것이 기본이다. 인스턴스가 많으면 표가 커지기 때문이다.
+10. **Platform Stats.** 14장의 표를 인스턴스로 만든다. 머티리얼 창의 표에는 파생 인스턴스를 더할 수 있다. 자세한 것은 15.5b절이다.
 11. **여러 인스턴스.** 같은 에셋은 창 하나다. 여러 에셋을 한 창에서 함께 고치는 것은 UE에도 없다(Bulk Edit는 Asset Browser의 일이다).
 12. **저장 전 참조 맞춤.** 레이어 스택을 덮은 인스턴스는 레이어 함수의 텍스처와 컬렉션을 스스로 갖고 있어야 쿠킹된다. `MaterialInstance`의 저장 전 hook에서 `SyncMaterialInstanceReferences`를 부른다. 저장하지 않은 사본을 넘길 때도 같은 hook이 돈다(5.4절). 텍스처 override는 원래 Hard 참조라 할 일이 없다.
 13. **미리보기에 닿지 못할 때**(ME9c)**.** 읽기 전용이거나 찾지 못한 참조가 있는 패키지는 저장하지 않은 사본을 넘기지 못한다(`ShellUnsavedEdits::CanCopy`). 창은 띠에 "The preview shows the saved version."과 까닭을 보인다.
@@ -200,6 +200,24 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 - **부모 찾기.** 강한 참조에는 부모가 아닌 것도 있다(덮은 Polyte 머티리얼). `MaterialInstance`의 태그 hook이 부모의 id를 `Material.Parent` 태그로 남긴다(`Material/MaterialInstanceTags.h`). 닫힌 인스턴스는 이 태그로 판정하므로 열지 않는다. 열린 인스턴스는 저장하지 않은 부모를 본다. 태그가 생기기 전에 저장한 파일은 열어서 읽는다.
 - **끝나는 자리.** 색인에 없는 부모나 자기를 조상으로 둔 사슬에서는 거기서 멈춘다. 읽지 못한 인스턴스는 로그를 남기고 목록에서 뺀다.
 - 시험은 `MaterialHierarchyTests`(부모 사슬과 순서, 저장하지 않은 부모, 닫힌 인스턴스를 열지 않음, 모르는 에셋), 태그는 `MaterialCookProcessorTests`, 툴바의 자리는 `MaterialEditorRegistrationTests`가 본다.
+
+### 15.5b ME9c2 세부 — Platform Stats
+
+- **인스턴스 창.** 툴바의 Stats 묶음에 Platform Stats 토글이 있다. 탭은 닫혀 있고, 열면 viewport 아래다. 표와 단추는 머티리얼 창과 같고(14.6절) 고른 형식과 품질도 같이 쓴다. 두 창은 `MaterialPlatformStatsPanel` 하나로 결과와 탭을 잇는다. 인스턴스의 값이나 부모 사슬이 바뀌면(`MaterialInstanceEditing::Revision`) 14.6절의 간격으로 다시 번역한다. 값을 끄는 동안에는 번역하지 않는다. 셰이더 오류의 노드 이름은 사슬 끝의 머티리얼에서 읽는다.
+- **파생 인스턴스를 다루는 방법.** 머티리얼 창의 Settings 메뉴에서 셋 중 하나를 고른다(UE `EMaterialStatsDerivedMIOption`). 사용자 설정 `MaterialPlatformStatsSettings::derivedInstances`에 저장한다. 인스턴스 창의 메뉴에는 없다(UE와 같다).
+
+| 고른 것 | 하는 일 |
+|---|---|
+| Ignore derived material instances (기본) | 머티리얼만 본다 |
+| Compile derived material instances | 셰이더를 컴파일하고 오류만 표 위에 알린다. 열은 없다 |
+| Show stats for derived material instances | 형식과 품질마다 머티리얼 뒤에 인스턴스의 열을 더한다 |
+
+- **UE와 다른 기본값.** UE의 기본은 Compile이지만 메모리에 있는 인스턴스만 본다. 그래서 같은 머티리얼이라도 무엇을 열어 두었는지에 따라 결과가 다르다. 우리는 프로젝트의 모든 인스턴스를 보므로 인스턴스가 많으면 처음 한 번이 오래 걸린다. 그래서 켰을 때만 한다. CVar `material_editor.max_derived_instances`로 수를 제한할 수 있다(-1은 한도 없음 — UE `r.MaterialEditor.MaxDerivedMaterialInstances`).
+- **보는 인스턴스.** 셰이더를 따로 갖는 인스턴스다(`HasMaterialStaticVariantOverrides`). 그런 인스턴스의 아래는 보지 않는다. 갖지 않은 인스턴스의 아래는 본다. 닫힌 인스턴스는 색인의 `Material.StaticVariant` 태그로 가리고, 번역할 때 처음 연다. 열린 인스턴스는 저장하지 않은 값을 본다(`ListMaterialDerivedInstances`).
+- **같은 셰이더.** 모든 열의 셰이더 물음이 앞의 파생 인스턴스와 같으면 뺀다. UE는 정적 값이 같은 것을 뺀다. 우리는 번역한 결과를 견주므로 값이 달라도 셰이더가 같으면 하나다.
+- **행.** 인스턴스가 셰이딩 모델을 덮으면 머티리얼에 없는 셰이더를 쓴다. 행은 모든 대상의 셰이더를 합친 것이다. 쓰지 않는 칸은 "Not used"다.
+- **다시 하는 때.** 파생 인스턴스를 고치거나 색인이 바뀌면(새 인스턴스, 저장) 14.6절의 간격 뒤에 다시 한다.
+- **글.** Name 행과 오류의 이름은 열마다 그 에셋의 이름이다. 파생 인스턴스의 열이 있으면 복사한 글도 열 앞에 이름을 적는다. 컴파일을 기다리는 수에는 표에 없는 열도 들어서 "Compiling shaders: N left"로 적는다.
 
 ### 15.6 ME9d 세부 — 함수 창
 
@@ -312,3 +330,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 6 | 2026-12-26 | ME9b4 구현 반영: 끄는 동안의 사본, 묶음의 복사와 붙여 넣기, 거르기 메뉴의 자리. 저장한 판을 보이는 띠는 ME9c로 옮김 |
 | 7 | 2026-12-26 | ME9b 리뷰 반영: 한글이 든 값의 복사, 이름이 같은 override 옮기기와 그 한계, 없는 에셋의 복사, 끈 값은 다시 켠 뒤에도 기억 |
 | 8 | 2026-12-26 | ME9c1 구현 반영: 15.5a절 Hierarchy 콤보와 부모 태그. ME9c를 셋으로 나눔 |
+| 9 | 2026-12-26 | ME9c2 구현 반영: 15.5b절 인스턴스 창의 Platform Stats, 파생 인스턴스를 다루는 세 방법 |

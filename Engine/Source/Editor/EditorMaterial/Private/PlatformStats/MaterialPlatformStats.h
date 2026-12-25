@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../MaterialDependencies.h"
 #include "MaterialPlatformColumn.h"
 #include "MaterialPlatformShaders.h"
 #include "MaterialPlatformTranslation.h"
@@ -27,9 +28,10 @@ namespace rocks::editor {
 
 class MaterialPlatformChoice;
 
-// 머티리얼 하나를 고른 형식과 품질마다 번역하고 대표 셰이더의 명령 수를 모은다
-// (Docs/Design/MaterialEditor 14.6절 MED93·MED100 — UE FMaterialStats). 화면을 모른다. 보이는
-// 동안만 일하고, 프레임마다 열 하나를 번역한다. 새 결과는 모든 열을 번역한 뒤 한꺼번에 바뀐다.
+// 머티리얼이나 인스턴스 하나를 고른 형식과 품질마다 번역하고 대표 셰이더의 명령 수를 모은다.
+// listDerived가 있으면 고른 대로 파생 인스턴스도 같이 한다(Docs/Design/MaterialEditor 14.6절
+// MED93·MED100, 15.5b절 — UE FMaterialStats). 화면을 모른다. 보이는 동안만 일하고, 프레임마다 열
+// 하나를 번역한다. 새 결과는 모든 열을 번역한 뒤 한꺼번에 바뀐다.
 //
 // 사용 예(프레임마다):
 //   stats.Update(diagnosedCount, document.Revision(), canReadGraph, isTabShown,
@@ -49,8 +51,11 @@ public:
         MaterialPlatformSources translation;
         const MaterialPlatformChoice& choice;
         shader::DevelopmentShaderStatisticsTable& table;
-        // 머티리얼의 이름을 읽는다. 실패하면 이름이 비었다.
+        // 에셋의 이름을 읽는다. 실패하면 이름이 비었다.
         Delegate<Result<void>(String&)> readName{};
+        // 파생 인스턴스를 뒤에 더한다(ListMaterialDerivedInstances). 없으면 고른 것과 상관없이
+        // 파생 인스턴스를 보지 않는다.
+        Delegate<Result<void>(Array<MaterialPlatformSubject>&)> listDerived{};
     };
 
     // 편집이 이어질 때 다시 시작하는 가장 짧은 간격이다(UE와 같다).
@@ -102,23 +107,45 @@ private:
     // 한 번 모은 결과다.
     struct Batch {
         explicit Batch(Allocator& allocator) noexcept
-            : columns(allocator), shaders(allocator), materialName(allocator) {
+            : subjects(allocator), columns(allocator), shaders(allocator) {
         }
 
+        // subject의 cell번째(형식과 품질의 차례) 열의 번호다. 중복을 빼기 전에만 맞다.
+        usize ColumnOf(usize cell, usize subject) const noexcept {
+            const usize checked = subjects.Size() - listedSubjects;
+            return subject < listedSubjects
+                       ? cell * listedSubjects + subject
+                       : listedColumns + cell * checked + subject - listedSubjects;
+        }
+
+        // 첫째는 창의 에셋이고 나머지는 파생 인스턴스다.
+        Array<MaterialPlatformSubject> subjects;
+        // 표에 보일 대상의 수다. 나머지는 오류만 알린다.
+        usize listedSubjects = 0;
+        // 표에 보일 열이 먼저다.
         Array<MaterialPlatformColumn> columns;
+        usize listedColumns = 0;
         Array<MaterialPlatformShader> shaders;
-        String materialName;
         bool hasPlatform = false;
         bool hasQuality = false;
     };
 
+    // 파생 인스턴스를 보는 중인가다.
+    bool FollowsDerived() const noexcept;
+    // 보는 파생 인스턴스나 그 목록이 바뀌었는가다.
+    bool HasDerivedChanges() const noexcept;
     bool WantsBatch(uint64 materialRevision, uint64 documentRevision, uint64 now) const noexcept;
     // 고른 열을 비운 채로 만든다.
     Result<void> BeginBatch() noexcept;
+    Result<void> CollectSubjects(Batch& batch) noexcept;
+    // [first, end)의 대상마다 고른 형식과 품질의 열을 더한다.
+    Result<void> AddColumns(Batch& batch, usize first, usize end) const noexcept;
     // next_의 열 하나를 번역한다. 못 한 까닭은 그 열의 errors에 남긴다. 오류: 할당 실패.
     Result<void> TranslateColumn(MaterialPlatformColumn& column) noexcept;
     Result<void> MakeRequest(MaterialPlatformColumn& column) const noexcept;
-    void FinishBatch() noexcept;
+    // 앞의 파생 인스턴스와 셰이더가 모두 같은 파생 인스턴스를 뺀다.
+    Result<void> DropSameInstances(Batch& batch) const noexcept;
+    Result<void> FinishBatch() noexcept;
     // 보이는 열의 요청을 모두 올린다.
     void Submit() noexcept;
     void Withdraw() noexcept;
@@ -128,6 +155,9 @@ private:
 
     Allocator& allocator_;
     Sources sources_;
+    // 번역에 쓴 파생 인스턴스와 그때의 색인이다.
+    MaterialDependencies derived_;
+    uint64 derivedIndex_ = 0;
     // 0은 표에 등록하지 않았거나 멈췄다.
     uint64 client_ = 0;
     Batch shown_;

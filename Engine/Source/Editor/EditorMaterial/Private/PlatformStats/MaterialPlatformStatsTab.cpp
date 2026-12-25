@@ -41,6 +41,30 @@ constexpr TextLiteral PlatformSettingsToolTip =
     Loc("MaterialEditor.PlatformStats.SettingsToolTip",
         "Choose the platforms and the material qualities to analyze");
 constexpr TextLiteral PlatformsHeading = Loc("MaterialEditor.PlatformStats.Platforms", "Platforms");
+constexpr TextLiteral PlatformDerivedHeading =
+    Loc("MaterialEditor.PlatformStats.DerivedInstances", "Derived Material Instances");
+
+// 파생 인스턴스를 다루는 방법 하나다.
+struct PlatformDerivedChoice {
+    MaterialDerivedInstanceStats value;
+    TextLiteral name;
+    TextLiteral toolTip;
+};
+
+constexpr PlatformDerivedChoice PlatformDerivedChoices[] = {
+    {MaterialDerivedInstanceStats::Ignore,
+     Loc("MaterialEditor.PlatformStats.IgnoreDerived", "Ignore derived material instances"),
+     Loc("MaterialEditor.PlatformStats.IgnoreDerivedToolTip", "Analyze only the material")},
+    {MaterialDerivedInstanceStats::Compile,
+     Loc("MaterialEditor.PlatformStats.CompileDerived", "Compile derived material instances"),
+     Loc("MaterialEditor.PlatformStats.CompileDerivedToolTip",
+         "Compile the material instances that have their own shaders and show their errors")},
+    {MaterialDerivedInstanceStats::Show,
+     Loc("MaterialEditor.PlatformStats.ShowDerived", "Show stats for derived material instances"),
+     Loc("MaterialEditor.PlatformStats.ShowDerivedToolTip",
+         "Add a column for each material instance that has its own shaders")},
+};
+
 constexpr TextLiteral PlatformQualitiesHeading =
     Loc("MaterialEditor.PlatformStats.GlobalQuality", "Global Quality Settings");
 constexpr TextLiteral PlatformUncompilableToolTip =
@@ -148,6 +172,7 @@ Result<void> MaterialPlatformStatsTab::Start(Args&& args) noexcept {
     stats_ = isReady ? args.stats : nullptr;
     choice_ = isReady ? args.choice : nullptr;
     platform_ = args.platform;
+    hasDerivedInstances_ = args.hasDerivedInstances;
     noticeScroll_ = Move(noticeScroll.Value());
     content_ = Move(content.Value());
     copy_->SetEnabled(false);
@@ -361,11 +386,35 @@ Result<SharedPtr<ui::Element>> MaterialPlatformStatsTab::MakeSettingsMenu() noex
         }
     }
 
+    if (hasDerivedInstances_) {
+        AddDerivedChoices(menu);
+    }
+
     menu.AddSeparator();
     menu.AddSubMenu(Text(PlatformQualitiesHeading),
                     ui::MenuFill::CreateRaw(this, &MaterialPlatformStatsTab::FillQualities));
     auto panel = menu.MakePanel();
     return panel ? Made::Success(panel.Value()) : Made::Failure(panel.Error());
+}
+
+void MaterialPlatformStatsTab::AddDerivedChoices(ui::MenuBuilder& menu) noexcept {
+    menu.BeginSection(Text(PlatformDerivedHeading));
+    for (const PlatformDerivedChoice& item : PlatformDerivedChoices) {
+        const MaterialDerivedInstanceStats value = item.value;
+        menu.AddEntry(Text(item.name),
+                      {.execute = Delegate<void()>::CreateLambda([this, value]() noexcept {
+                           if (choice_ != nullptr) {
+                               // 실패는 고르는 쪽이 로그에 남긴다.
+                               (void)choice_->SetDerivedInstances(value);
+                           }
+                       }),
+                       .isChecked = Delegate<bool()>::CreateLambda([this, value]() noexcept {
+                           return choice_ != nullptr && choice_->DerivedInstances() == value;
+                       }),
+                       .check = ui::MenuCheckKind::Radio,
+                       .toolTip = Text(item.toolTip),
+                       .keepsMenuOpen = true});
+    }
 }
 
 Result<void> MaterialPlatformStatsTab::FillPlatforms(ui::MenuBuilder& menu,

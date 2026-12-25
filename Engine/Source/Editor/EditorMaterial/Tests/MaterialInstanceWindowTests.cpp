@@ -73,7 +73,10 @@ struct WindowBench {
             {.make = editor::AssetDetailsFactory::CreateRaw(this, &WindowBench::MakeDetails)});
         if (!catalog.Initialize() || !edits || !edits.Value()->Start() || !text || !set || !token ||
             !set.Value()->Add(editor::MaterialInstanceEditorShowInactiveCommand,
-                              Text::FromValue("Show Inactive"), Text::FromValue("Show Inactive"))) {
+                              Text::FromValue("Show Inactive"), Text::FromValue("Show Inactive")) ||
+            !set.Value()->Add(editor::MaterialInstanceEditorPlatformStatsCommand,
+                              Text::FromValue("Platform Stats"),
+                              Text::FromValue("Platform Stats"))) {
             return false;
         }
 
@@ -213,6 +216,33 @@ TEST(MaterialInstanceWindow_ShowInactiveIsKept) {
     CHECK(!kept->IsEnabled(command) && !kept->IsChecked(command));
     REQUIRE(bench.Open(bench.instance));
     CHECK(bench.window->ShowsInactive());
+}
+
+// Platform Stats는 닫혀 있고 명령으로 열고 닫는다. 형식을 읽지 못한 창에는 안내만 있다. 바뀐
+// 것이 없으면 표를 다시 하지 않는다.
+TEST(MaterialInstanceWindow_TogglesPlatformStats) {
+    WindowBench bench;
+    REQUIRE(bench.ok && bench.Open(bench.instance));
+    const Guid command = editor::MaterialInstanceEditorPlatformStatsCommand;
+    const ui::CommandList& commands = *bench.window->Commands();
+    const ui::DockManager& docks = *bench.window->Docks();
+    const editor::MaterialPlatformStatsPanel* panel = bench.window->PlatformStats();
+    REQUIRE(panel != nullptr && panel->Tab() != nullptr);
+    CHECK(panel->Stats() == nullptr && panel->Tab()->NoticeCount() == 1);
+    CHECK(!docks.IsOpen(editor::MaterialInstanceEditorPlatformStatsTab));
+    CHECK(commands.IsEnabled(command) && !commands.IsChecked(command));
+    REQUIRE(commands.Execute(command));
+    CHECK(docks.IsOpen(editor::MaterialInstanceEditorPlatformStatsTab));
+    CHECK(commands.IsChecked(command) && panel->IsShown());
+    REQUIRE(commands.Execute(command));
+    CHECK(!docks.IsOpen(editor::MaterialInstanceEditorPlatformStatsTab) && !panel->IsShown());
+
+    bench.window->Update();
+    const uint64 revision = bench.window->Editing()->Revision();
+    bench.window->Update();
+    CHECK(bench.window->Editing()->Revision() == revision);
+    bench.window->Release();
+    CHECK(!panel->IsShown() && panel->Stats() == nullptr);
 }
 
 // Save Sibling은 같은 부모의 통째 복사, Save Child는 이 인스턴스가 부모이고 덮은 파라미터만 가진

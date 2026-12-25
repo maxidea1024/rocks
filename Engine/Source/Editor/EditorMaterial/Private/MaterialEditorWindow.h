@@ -87,7 +87,7 @@ class MaterialParametersTab;
 class MaterialPinPresenter;
 class MaterialPlatformChoice;
 class MaterialPlatformCode;
-class MaterialPlatformStats;
+class MaterialPlatformStatsPanel;
 class MaterialPlatformStatsTab;
 class MaterialPreview;
 class MaterialPrimitiveDataTab;
@@ -274,9 +274,7 @@ public:
     }
 
     // Platform Stats 탭이다(시험·self-test).
-    MaterialPlatformStatsTab* PlatformStats() const noexcept {
-        return platformTab_.Get();
-    }
+    MaterialPlatformStatsTab* PlatformStats() const noexcept;
 
     // Named Reroutes 탭이다(시험·self-test).
     MaterialRerouteTab* Reroutes() const noexcept {
@@ -437,23 +435,14 @@ private:
     bool IsShowingCode() const noexcept;
     void UpdateCode() noexcept;
     bool CodeNeedsFrames() const noexcept;
-    // Platform Stats 탭과 그 결과를 짓는다(MaterialEditorWindowPlatformStats.cpp). 진단 뒤에
+    // Platform Stats를 짓는다(MaterialEditorWindowPlatformStats.cpp). 진단 뒤에
     // 짓는다.
     Result<void> BuildPlatformStats(const MaterialEditorWindowArgs& args) noexcept;
-    Result<void> RegisterPlatformStats(const SharedPtr<ui::TextShaper>& shaper,
-                                       ui::DockManager& area) noexcept;
-    void ReleasePlatformStats() noexcept;
-    bool IsShowingPlatformStats() const noexcept;
     // 형식마다의 번역을 다시 할 때가 될 때마다 달라지는 수다. 다시 진단했거나 오류에 쓰는 에셋의
     // 이름이 바뀐 때다. 0은 아직 진단하지 않았다.
     uint64 TranslationRevision() const noexcept;
     void UpdatePlatformStats() noexcept;
     bool PlatformStatsNeedFrames() const noexcept;
-    // 고른 형식과 품질이 만드는 열의 수다.
-    usize ChosenPlatformColumns() const noexcept;
-    // 보이는 Platform Stats가 고른 열의 결과를 다 모을 때까지 프레임을 돌린다. 한도를 넘으면
-    // 거짓이다(self-test).
-    bool WaitForPlatformStats(const PanelSelfCheckContext& context) noexcept;
     // 필요하면 그래프를 진단하거나 셰이더 오류를 다시 고른다.
     void UpdateDiagnosis() noexcept;
     // Details가 보이던 노드(detailsNode_)가 사라졌으면 선택으로 돌아간다.
@@ -625,11 +614,8 @@ private:
     SharedPtr<MaterialCodeTab> code_;
     // 탭에서 고른 형식의 코드다(code_가 빌린다 — ReleaseCode가 탭을 먼저 멈춘다).
     UniquePtr<MaterialPlatformCode> platformCode_;
-    // Platform Stats의 결과와 탭이다. 탭이 결과를 빌린다(ReleasePlatformStats가 먼저 멈춘다).
-    UniquePtr<MaterialPlatformStats> platformStats_;
-    SharedPtr<MaterialPlatformStatsTab> platformTab_;
-    // 부르는 쪽의 것이다(Release까지).
-    MaterialPlatformChoice* platformChoice_ = nullptr;
+    // Platform Stats다. diagnosis_가 놓이기 전에 멈춘다.
+    UniquePtr<MaterialPlatformStatsPanel> platformStats_;
     // 마지막으로 진단한 문서 revision이다(0은 아직 하지 않았다).
     uint64 diagnosedRevision_ = 0;
     // 그래프를 다시 진단한 횟수다. Platform Stats가 따라간다.

@@ -68,8 +68,9 @@ struct MaterialPlatformTable {
 Result<void> BuildMaterialPlatformTable(const MaterialPlatformStatsView& view,
                                         MaterialPlatformTable& out) noexcept;
 
-// 클립보드에 넣을 글이다: 열마다 형식과 품질, 그 셰이더마다 이름과 설명과 명령 수. out은 비어
-// 있어야 한다. 셀 셰이더가 없으면 빈 채로 둔다. 오류: 할당 실패, 글을 풀지 못함.
+// 클립보드에 넣을 글이다: 열마다 형식과 품질(파생 인스턴스의 열이 있으면 앞에 에셋 이름), 그
+// 셰이더마다 이름과 설명과 명령 수. out은 비어 있어야 한다. 셀 셰이더가 없으면 빈 채로 둔다. 오류:
+// 할당 실패, 글을 풀지 못함.
 Result<void> WriteMaterialPlatformStatsText(const MaterialPlatformStatsView& view,
                                             String& out) noexcept;
 

@@ -56,6 +56,7 @@ struct PlatformTabBench {
         tab = Move(made.Value());
         ok = tab->Start({.stats = stats.stats.Get(),
                          .choice = &stats.choice,
+                         .hasDerivedInstances = true,
                          .shaper = shaper,
                          .platform = {.writeClipboardText = &PlatformTabClipboardWrite}})
                  .IsOk();
@@ -246,6 +247,38 @@ TEST(MaterialPlatformStatsTab_ChoosesPlatforms) {
 
     REQUIRE(bench.Refresh());
     CHECK(bench.tab->Grid().ColumnWidths().Size() == editor::MaterialPlatformNameColumns + 6);
+}
+
+// 파생 인스턴스를 다루는 방법은 하나만 고른다. 인스턴스 창의 메뉴에는 없다.
+TEST(MaterialPlatformStatsTab_ChoosesDerivedInstances) {
+    using editor::MaterialDerivedInstanceStats;
+    PlatformTabBench bench;
+    REQUIRE(bench.ok && bench.Refresh() && bench.tab->SettingsButton()->Open());
+    ui::Element* root = bench.tab->SettingsButton()->MenuContent();
+    ui::MenuRow* ignore = FindMenuRow(root, "Ignore derived material instances");
+    ui::MenuRow* compile = FindMenuRow(root, "Compile derived material instances");
+    ui::MenuRow* show = FindMenuRow(root, "Show stats for derived material instances");
+    REQUIRE(ignore != nullptr && compile != nullptr && show != nullptr);
+    CHECK(ignore->IsChecked() && !compile->IsChecked() && !show->IsChecked());
+    show->Invoke();
+    CHECK(bench.stats.choice.DerivedInstances() == MaterialDerivedInstanceStats::Show);
+    CHECK(!ignore->IsChecked() && show->IsChecked());
+    compile->Invoke();
+    CHECK(bench.stats.choice.DerivedInstances() == MaterialDerivedInstanceStats::Compile);
+    CHECK(compile->IsChecked() && !show->IsChecked());
+    bench.tab->SettingsButton()->Close();
+
+    MaterialPlatformStatsTab other(bench.stats.diagnosed.nodes.env.allocator);
+    REQUIRE(other.Start(
+        {.stats = bench.stats.stats.Get(), .choice = &bench.stats.choice, .shaper = bench.shaper}));
+    bench.app.SetRoot(other.Content());
+    REQUIRE(bench.Frame() && other.SettingsButton()->Open());
+    root = other.SettingsButton()->MenuContent();
+    CHECK(FindMenuRow(root, "Global Quality Settings") != nullptr);
+    CHECK(FindMenuRow(root, "Ignore derived material instances") == nullptr);
+    other.SettingsButton()->Close();
+    bench.app.SetRoot(bench.tab->Content());
+    other.Stop();
 }
 
 // 형식을 읽지 못했으면 안내만 보이고 단추가 꺼진다.

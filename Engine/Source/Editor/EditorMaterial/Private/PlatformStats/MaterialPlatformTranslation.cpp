@@ -17,14 +17,18 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <Material/Material.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialOutputNode.h>
 #include <MaterialCook/MaterialPlatformStatistics.h>
+#include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
 #include <MaterialCook/MaterialUsageDerivation.h>
 #include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphReadView.h>
+#include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
@@ -56,6 +60,25 @@ Result<void> CollectPlatformVertexInputs(NamePool& names, const AssetIndex& inde
 }
 
 } // namespace
+
+Result<ObjectHandle> FindMaterialPlatformRoot(Allocator& allocator,
+                                              const MaterialPlatformSources& sources) noexcept {
+    using RootResult = Result<ObjectHandle>;
+    ObjectRegistry& registry = sources.packages.Registry();
+    const auto type = registry.AcquireType(sources.packages.Access(), sources.material);
+    if (!type) {
+        return RootResult::Failure(type.Error());
+    }
+
+    if (!type.Value().IsA(ObjectTypeIdOf<MaterialInstance>())) {
+        return RootResult::Success(sources.material);
+    }
+
+    MaterialStaticVariantInputs inputs(allocator);
+    const Result<void> resolved = ResolveMaterialStaticVariantInputs(
+        registry, sources.packages.Access(), sources.material, inputs);
+    return resolved ? RootResult::Success(inputs.root) : RootResult::Failure(resolved.Error());
+}
 
 Result<void> AddMaterialPlatformError(Allocator& allocator, const MaterialPlatformSources& sources,
                                       const nodegraph::GraphDocument& document,

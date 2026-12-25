@@ -248,8 +248,10 @@ TEST(MaterialInstanceEditing_DragWritesLive) {
             return next;
         };
         for (const float step : steps) {
+            const uint64 revision = bench.instances->Revision();
             REQUIRE(proxy.UpdateInteractive(header(), bench.Float(step)).IsSuccess());
             bench.instances->Flush();
+            CHECK(bench.instances->IsDragging() && bench.instances->Revision() > revision);
             CHECK(bench.Stored(GlossParameter) == Optional<float>(step));
         }
 
@@ -260,7 +262,7 @@ TEST(MaterialInstanceEditing_DragWritesLive) {
         }
 
         bench.instances->Flush();
-        CHECK(!bench.instances->HasPending());
+        CHECK(!bench.instances->HasPending() && !bench.instances->IsDragging());
         CHECK(bench.UndoCount() == before + 1);
         CHECK(bench.Stored(GlossParameter) == (commit ? Optional<float>(EditedGloss) : start));
         CHECK(bench.Shows(gloss, true, EditedGloss));

@@ -171,8 +171,7 @@ constexpr TextLiteral PlatformErrorText =
 constexpr TextLiteral PlatformUncountedText =
     Loc("MaterialEditor.PlatformStats.Uncounted", "{Platform}: {Reason}");
 constexpr TextLiteral PlatformWaitingText =
-    Loc("MaterialEditor.PlatformStats.Compiling",
-        "Compiling shaders: {Count, plural, one {# column} other {# columns}} left");
+    Loc("MaterialEditor.PlatformStats.Compiling", "Compiling shaders: {Count, number} left");
 
 // 복사한 글의 구분선이다(UE와 같다).
 constexpr StringView PlatformCopyColumnLine = "=============================================\n";
@@ -465,8 +464,7 @@ Result<void> AddNotice(MaterialPlatformNoticeKind kind, Text&& text,
     return out.notices.TryPushBack({.kind = kind, .text = Move(text)});
 }
 
-Result<void> AddColumnErrors(const MaterialPlatformStatsView& view,
-                             const MaterialPlatformColumn& column,
+Result<void> AddColumnErrors(const MaterialPlatformColumn& column,
                              MaterialPlatformTable& out) noexcept {
     const Array<String>* const lists[] = {&column.errors, &column.shaderErrors};
     for (const Array<String>* list : lists) {
@@ -474,7 +472,7 @@ Result<void> AddColumnErrors(const MaterialPlatformStatsView& view,
             auto added =
                 AddNotice(MaterialPlatformNoticeKind::Error,
                           Text::Format(Text(PlatformErrorText),
-                                       {{"Material", Text::FromValue(view.materialName)},
+                                       {{"Material", Text::FromValue(column.materialName.View())},
                                         {"Platform", MaterialPlatformLabel(*column.platform)},
                                         {"Quality", MaterialPlatformQualityLabel(column.quality)},
                                         {"Message", Text::FromValue(error.View())}}),
@@ -547,12 +545,19 @@ Result<void> AddNotices(const MaterialPlatformStatsView& view,
     uint64 waiting = 0;
     for (usize index = 0; index < view.columns.Size(); ++index) {
         waiting += view.columns[index].IsWaiting() ? 1 : 0;
-        Result<void> added = AddColumnErrors(view, view.columns[index], out);
+        Result<void> added = AddColumnErrors(view.columns[index], out);
         if (added) {
             added = AddUncountedNotice(view, index, out);
         }
 
         if (!added) {
+            return added;
+        }
+    }
+
+    for (const MaterialPlatformColumn& column : view.checked) {
+        waiting += column.IsWaiting() ? 1 : 0;
+        if (auto added = AddColumnErrors(column, out); !added) {
             return added;
         }
     }
@@ -589,10 +594,9 @@ Result<void> AddHeader(const MaterialPlatformStatsView& view, MaterialPlatformTa
     return Result<void>::Success();
 }
 
-MaterialPlatformCell MakeMaterialNameCell(const MaterialPlatformStatsView& view,
-                                          const MaterialPlatformColumn& column) noexcept {
-    MaterialPlatformCell cell{.text = Text::FromValue(view.materialName),
-                              .toolTip = Text::FromValue(view.materialName),
+MaterialPlatformCell MakeMaterialNameCell(const MaterialPlatformColumn& column) noexcept {
+    MaterialPlatformCell cell{.text = Text::FromValue(column.materialName.View()),
+                              .toolTip = Text::FromValue(column.materialName.View()),
                               .hasError = column.HasErrors()};
     const Array<String>* const lists[] = {&column.errors, &column.shaderErrors};
     for (const Array<String>* list : lists) {
@@ -655,11 +659,7 @@ Result<void> BuildMaterialPlatformTable(const MaterialPlatformStatsView& view,
         added = AddPlatformRow(
             view,
             MakePlatformRow(allocator, MakeNameCell(PlatformNameRowText, PlatformNameRowToolTip)),
-            true,
-            [&view](const MaterialPlatformColumn& column) noexcept {
-                return MakeMaterialNameCell(view, column);
-            },
-            out);
+            true, &MakeMaterialNameCell, out);
     }
 
     if (added) {
@@ -706,6 +706,12 @@ Result<void> BuildMaterialPlatformTable(const MaterialPlatformStatsView& view,
 Result<void> WriteMaterialPlatformStatsText(const MaterialPlatformStatsView& view,
                                             String& out) noexcept {
     StringBuilder<> text(out.GetAllocator());
+    // 대상이 하나면 이름을 적지 않는다(UE와 같다).
+    bool hasInstances = false;
+    for (const MaterialPlatformColumn& column : view.columns) {
+        hasInstances = hasInstances || column.subject != 0;
+    }
+
     for (const MaterialPlatformColumn& column : view.columns) {
         bool isNamed = false;
         for (usize shader = 0; shader < view.shaders.Size(); ++shader) {
@@ -719,6 +725,10 @@ Result<void> WriteMaterialPlatformStatsText(const MaterialPlatformStatsView& vie
                 written = text.TryAppend(text.View().IsEmpty() ? "" : "\n\n");
                 if (written) {
                     written = text.TryAppend(PlatformCopyColumnLine);
+                }
+
+                if (written && hasInstances) {
+                    written = text.TryAppendFormat("{}: ", column.materialName.View());
                 }
 
                 if (written) {

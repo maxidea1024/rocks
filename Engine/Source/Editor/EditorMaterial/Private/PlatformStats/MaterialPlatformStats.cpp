@@ -6,9 +6,11 @@
 
 #include "../EditorMaterialLog.h"
 #include "../MaterialShaderAllocator.h"
+#include "../Instances/MaterialInstanceAssets.h"
 #include "../MaterialShaderReport.h"
 #include "MaterialPlatformChoice.h"
 
+#include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -32,11 +34,32 @@ Result<void> PushPlatformError(StringView text, Array<String>& out) noexcept {
     return out.TryPushBack(Move(copy));
 }
 
+// 아직 없는 셰이더만 더한다. 인스턴스가 셰이딩 모델을 덮으면 머티리얼과 행이 다르다.
+Result<void> MergePlatformShaders(Span<const MaterialPlatformShader> found,
+                                  Array<MaterialPlatformShader>& out) noexcept {
+    for (const MaterialPlatformShader& item : found) {
+        bool isKnown = false;
+        for (const MaterialPlatformShader& known : out) {
+            isKnown = isKnown || known.slot == item.slot;
+        }
+
+        if (isKnown) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(item); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 MaterialPlatformStats::MaterialPlatformStats(Allocator& allocator, Sources&& sources) noexcept
-    : allocator_(allocator), sources_(Move(sources)), client_(sources_.table.AddClient()),
-      shown_(allocator) {
+    : allocator_(allocator), sources_(Move(sources)), derived_(allocator),
+      client_(sources_.table.AddClient()), shown_(allocator) {
     // 첫 결과가 나오기 전에 고른 것이 없다고 알리지 않는다.
     shown_.hasPlatform = true;
     shown_.hasQuality = true;
@@ -57,17 +80,29 @@ void MaterialPlatformStats::Stop() noexcept {
 }
 
 MaterialPlatformStatsView MaterialPlatformStats::View() const noexcept {
-    return {.materialName = shown_.materialName.View(),
-            .shaders = shown_.shaders.View(),
-            .columns = shown_.columns.View(),
+    const Span<const MaterialPlatformColumn> columns = shown_.columns.View();
+    const usize listed = shown_.listedColumns;
+    return {.shaders = shown_.shaders.View(),
+            .columns = columns.Slice(0, listed),
+            .checked = columns.Slice(listed, columns.Size() - listed),
             .hasPlatform = shown_.hasPlatform,
             .hasQuality = shown_.hasQuality,
             .isServed = isServed_};
 }
 
+bool MaterialPlatformStats::FollowsDerived() const noexcept {
+    return sources_.listDerived.IsBound() &&
+           sources_.choice.DerivedInstances() != MaterialDerivedInstanceStats::Ignore;
+}
+
+bool MaterialPlatformStats::HasDerivedChanges() const noexcept {
+    return FollowsDerived() && (sources_.translation.index.Revision() != derivedIndex_ ||
+                                derived_.HasChanges(sources_.translation.packages));
+}
+
 bool MaterialPlatformStats::IsWorking(uint64 materialRevision) const noexcept {
-    if (next_ || isMixed_ || startedMaterial_ == 0 || startedMaterial_ != materialRevision ||
-        startedChoice_ != sources_.choice.Revision()) {
+    if (next_ || isMixed_ || HasDerivedChanges() || startedMaterial_ == 0 ||
+        startedMaterial_ != materialRevision || startedChoice_ != sources_.choice.Revision()) {
         return true;
     }
 
@@ -91,7 +126,8 @@ bool MaterialPlatformStats::WantsBatch(uint64 materialRevision, uint64 documentR
         return true;
     }
 
-    const bool isStale = next_ ? documentRevision != startedDocument_ : isMixed_;
+    const bool isStale =
+        (next_ ? documentRevision != startedDocument_ : isMixed_) || HasDerivedChanges();
     if (materialRevision == startedMaterial_ && !isStale) {
         return false;
     }
@@ -153,7 +189,11 @@ void MaterialPlatformStats::Update(uint64 materialRevision, uint64 documentRevis
 
     if (next_ && nextColumn_ >= next_->columns.Size()) {
         isMixed_ = documentRevision != startedDocument_ && !next_->columns.IsEmpty();
-        FinishBatch();
+        if (auto finished = FinishBatch(); !finished) {
+            next_.Reset();
+            Log::Error(LogEditorMaterial, "The material platform stats could not be made ({Error})",
+                       ErrorCodeName(finished.Error()));
+        }
     }
 
     if (!next_ && startedMaterial_ != 0 && !isSubmitted_) {
@@ -167,8 +207,8 @@ Result<void> MaterialPlatformStats::BeginBatch() noexcept {
     next_.Emplace(allocator_);
     nextColumn_ = 0;
     Batch& batch = *next_;
-    if (sources_.readName.IsBound() && !sources_.readName.Execute(batch.materialName)) {
-        batch.materialName.Clear();
+    if (auto collected = CollectSubjects(batch); !collected) {
+        return collected;
     }
 
     for (const material::MaterialQualityLevel quality : MaterialPlatformQualities) {
@@ -176,21 +216,78 @@ Result<void> MaterialPlatformStats::BeginBatch() noexcept {
     }
 
     for (const MaterialPlatform& platform : sources_.translation.platforms->items) {
+        batch.hasPlatform = batch.hasPlatform || sources_.choice.IsShown(platform);
+    }
+
+    if (auto added = AddColumns(batch, 0, batch.listedSubjects); !added) {
+        return added;
+    }
+
+    batch.listedColumns = batch.columns.Size();
+    return AddColumns(batch, batch.listedSubjects, batch.subjects.Size());
+}
+
+Result<void> MaterialPlatformStats::CollectSubjects(Batch& batch) noexcept {
+    MaterialPlatformSubject root(allocator_);
+    if (sources_.readName.IsBound() && !sources_.readName.Execute(root.name)) {
+        root.name.Clear();
+    }
+
+    if (auto added = batch.subjects.TryPushBack(Move(root)); !added) {
+        return added;
+    }
+
+    batch.listedSubjects = 1;
+    if (!FollowsDerived()) {
+        return Result<void>::Success();
+    }
+
+    // 읽기 전의 색인을 적는다. 읽는 사이 바뀌면 다시 한다.
+    derivedIndex_ = sources_.translation.index.Revision();
+    if (auto listed = sources_.listDerived.Execute(batch.subjects); !listed) {
+        return listed;
+    }
+
+    if (sources_.choice.DerivedInstances() == MaterialDerivedInstanceStats::Show) {
+        batch.listedSubjects = batch.subjects.Size();
+    }
+
+    Array<AssetId> watched(allocator_);
+    for (usize subject = 1; subject < batch.subjects.Size(); ++subject) {
+        if (auto added = watched.TryPushBack(batch.subjects[subject].asset); !added) {
+            return added;
+        }
+    }
+
+    return derived_.Track(sources_.translation.packages, watched.View());
+}
+
+Result<void> MaterialPlatformStats::AddColumns(Batch& batch, usize first,
+                                               usize end) const noexcept {
+    for (const MaterialPlatform& platform : sources_.translation.platforms->items) {
         if (!sources_.choice.IsShown(platform)) {
             continue;
         }
 
-        batch.hasPlatform = true;
         for (const material::MaterialQualityLevel quality : MaterialPlatformQualities) {
             if (!sources_.choice.IsShown(quality)) {
                 continue;
             }
 
-            MaterialPlatformColumn column(allocator_);
-            column.platform = &platform;
-            column.quality = quality;
-            if (auto added = batch.columns.TryPushBack(Move(column)); !added) {
-                return added;
+            for (usize subject = first; subject < end; ++subject) {
+                MaterialPlatformColumn column(allocator_);
+                column.subject = subject;
+                column.platform = &platform;
+                column.quality = quality;
+                Result<void> added =
+                    column.materialName.TryAssign(batch.subjects[subject].name.View());
+                if (added) {
+                    added = batch.columns.TryPushBack(Move(column));
+                }
+
+                if (!added) {
+                    return added;
+                }
             }
         }
     }
@@ -200,14 +297,31 @@ Result<void> MaterialPlatformStats::BeginBatch() noexcept {
 
 Result<void> MaterialPlatformStats::TranslateColumn(MaterialPlatformColumn& column) noexcept {
     ++translations_;
-    if (auto translated = TranslateMaterialPlatform(
-            allocator_, sources_.translation, *column.platform, column.quality, column.statistics,
-            column.errors, &next_->shaders);
+    MaterialPlatformSources translation = sources_.translation;
+    if (column.subject != 0) {
+        // 열 사이에 닫혔을 수 있어 번역할 때마다 연다.
+        const Result<ObjectHandle> object =
+            OpenMaterialAsset(translation.packages, next_->subjects[column.subject].asset);
+        if (!object) {
+            Log::Warning(LogEditorMaterial,
+                         "The material instance {Asset} could not be opened ({Error})",
+                         next_->subjects[column.subject].asset, ErrorCodeName(object.Error()));
+            return PushPlatformError(
+                "The material instance could not be opened. See the Output Log", column.errors);
+        }
+
+        translation.material = object.Value();
+    }
+
+    Array<MaterialPlatformShader> shaders(allocator_);
+    if (auto translated =
+            TranslateMaterialPlatform(allocator_, translation, *column.platform, column.quality,
+                                      column.statistics, column.errors, &shaders);
         !translated) {
         return translated;
     }
 
-    return column.IsBroken() ? Result<void>::Success() : MakeRequest(column);
+    return MergePlatformShaders(shaders.View(), next_->shaders);
 }
 
 Result<void> MaterialPlatformStats::MakeRequest(MaterialPlatformColumn& column) const noexcept {
@@ -230,12 +344,74 @@ Result<void> MaterialPlatformStats::MakeRequest(MaterialPlatformColumn& column) 
     return Result<void>::Success();
 }
 
-void MaterialPlatformStats::FinishBatch() noexcept {
-    shown_ = Move(*next_);
+Result<void> MaterialPlatformStats::DropSameInstances(Batch& batch) const noexcept {
+    const usize subjects = batch.subjects.Size();
+    const usize cells = batch.columns.Size() / subjects;
+    if (cells == 0) {
+        return Result<void>::Success();
+    }
+
+    const auto isSame = [&](usize left, usize right) noexcept {
+        for (usize cell = 0; cell < cells; ++cell) {
+            const auto& a = batch.columns[batch.ColumnOf(cell, left)].request;
+            const auto& b = batch.columns[batch.ColumnOf(cell, right)].request;
+            if (!a || !b || !a->IsSame(*b)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    Array<bool> isDropped(allocator_);
+    for (usize subject = 0; subject < subjects; ++subject) {
+        bool isKnown = false;
+        for (usize other = 1; !isKnown && other < subject; ++other) {
+            isKnown = !isDropped[other] && isSame(other, subject);
+        }
+
+        if (auto added = isDropped.TryPushBack(isKnown); !added) {
+            return added;
+        }
+    }
+
+    for (usize index = batch.columns.Size(); index > 0; --index) {
+        if (!isDropped[batch.columns[index - 1].subject]) {
+            continue;
+        }
+
+        if (auto removed = batch.columns.TryRemoveAt(index - 1); !removed) {
+            return removed;
+        }
+
+        batch.listedColumns -= index - 1 < batch.listedColumns ? 1 : 0;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> MaterialPlatformStats::FinishBatch() noexcept {
+    Batch& batch = *next_;
+    // 칸은 모든 대상의 셰이더를 모은 뒤에 정해진다.
+    for (MaterialPlatformColumn& column : batch.columns) {
+        if (column.IsBroken()) {
+            continue;
+        }
+
+        if (auto made = MakeRequest(column); !made) {
+            return made;
+        }
+    }
+
+    if (auto dropped = DropSameInstances(batch); !dropped) {
+        return dropped;
+    }
+
+    shown_ = Move(batch);
     next_.Reset();
     // 앞 결과의 요청을 새것으로 바꾼다. 같은 셰이더의 답은 표에 남아 있다.
     isSubmitted_ = false;
     ++revision_;
+    return Result<void>::Success();
 }
 
 void MaterialPlatformStats::Submit() noexcept {
@@ -370,7 +546,13 @@ MaterialPlatformStats::ReadShaderErrors(MaterialPlatformColumn& column) const no
 
     const MaterialPlatformSources& translation = sources_.translation;
     ObjectRegistry& registry = translation.packages.Registry();
-    auto borrow = registry.Resolve<Material>(translation.packages.Access(), translation.material);
+    // 파생 인스턴스의 그래프도 창의 에셋과 같은 머티리얼의 것이다.
+    const Result<ObjectHandle> material = FindMaterialPlatformRoot(allocator_, translation);
+    if (!material) {
+        return Result<void>::Failure(material.Error());
+    }
+
+    auto borrow = registry.Resolve<Material>(translation.packages.Access(), material.Value());
     auto root = borrow ? borrow.Value().Get() : Result<Material*>::Failure(borrow.Error());
     if (!root) {
         return Result<void>::Failure(root.Error());

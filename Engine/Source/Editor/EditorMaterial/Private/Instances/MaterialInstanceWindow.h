@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../PlatformStats/MaterialPlatformStatsPanel.h"
 #include "../Preview/MaterialSettingsOpener.h"
 
 #include <Core/Memory/SharedPtr.h>
@@ -37,12 +38,14 @@ class EditorViewportModuleApi;
 class MaterialEditorPreferences;
 class MaterialInstanceDetails;
 class MaterialInstanceEditing;
+class MaterialPlatformChoice;
 class MaterialPreview;
 class PreviewSceneTab;
 class ShellAppliedEdits;
 class ShellAssetBrowsing;
 class ShellExtensions;
 struct AssetEditorArgs;
+struct MaterialPlatforms;
 struct PanelSelfCheckContext;
 
 // 인스턴스 창의 재료다. 포인터는 창의 Release까지 산다.
@@ -54,6 +57,9 @@ struct MaterialInstanceWindowArgs {
     SharedPtr<ui::CommandSet> commandSet{};
     const MaterialCookCatalog* catalog = nullptr;
     MaterialEditorPreferences* preferences = nullptr;
+    // Platform Stats가 견주는 형식과 고른 것이다. 하나라도 없으면 그 탭이 안내만 보인다.
+    SharedPtr<const MaterialPlatforms> platforms{};
+    MaterialPlatformChoice* platformChoice = nullptr;
     // 미리보기 조명을 저장하고 Preview Scene Settings 탭을 만든다. 없으면 그 탭이 없다.
     EditorViewportModuleApi* viewports = nullptr;
     // 머티리얼 편집기 설정 화면을 연다. 없으면 미리보기 메뉴의 그 줄이 없다.
@@ -117,6 +123,11 @@ public:
         return released_;
     }
 
+    // Platform Stats다(시험).
+    const MaterialPlatformStatsPanel* PlatformStats() const noexcept {
+        return platformStats_.Get();
+    }
+
     // 지금 결과에 닿지 않는 파라미터도 보이는가다. 바꾸면 다음에 여는 창의 처음 값으로 저장한다.
     bool ShowsInactive() const noexcept;
     void SetShowsInactive(bool isShown) noexcept;
@@ -142,6 +153,11 @@ private:
 
     Result<void> BuildPreview(const MaterialInstanceWindowArgs& args) noexcept;
     Result<void> BuildDetails(const MaterialInstanceWindowArgs& args) noexcept;
+    // Platform Stats를 짓고 따라가게 한다(MaterialInstanceWindowStats.cpp).
+    Result<void> BuildPlatformStats(const MaterialInstanceWindowArgs& args) noexcept;
+    MaterialPlatformStatsPanel::Input PlatformStatsInput() const noexcept;
+    void UpdatePlatformStats() noexcept;
+    bool PlatformStatsNeedFrames() const noexcept;
     Result<void> BuildDocks(const MaterialInstanceWindowArgs& args) noexcept;
     Result<void> RegisterPreviewScene(const MaterialInstanceWindowArgs& args) noexcept;
     Result<void> BuildCommands(const MaterialInstanceWindowArgs& args) noexcept;
@@ -157,6 +173,7 @@ private:
     bool SetCheckParent(AssetId parent) noexcept;
     bool HasCheckOverrides(bool isOverridden) const noexcept;
     bool CheckGroupMenu(const PanelSelfCheckContext& context) noexcept;
+    bool CheckPlatformStats(const PanelSelfCheckContext& context) noexcept;
 
     Allocator& allocator_;
     EditorAssetSession* assets_ = nullptr;
@@ -174,6 +191,8 @@ private:
     SharedPtr<PreviewSceneTab> previewScene_;
     UniquePtr<MaterialInstanceEditing> editing_;
     SharedPtr<MaterialInstanceDetails> details_;
+    // editing_의 revision을 따른다. editing_보다 먼저 놓는다.
+    UniquePtr<MaterialPlatformStatsPanel> platformStats_;
     bool released_ = true;
 };
 

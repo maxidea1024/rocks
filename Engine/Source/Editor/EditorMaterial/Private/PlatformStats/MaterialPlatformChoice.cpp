@@ -20,6 +20,21 @@ namespace {
 
 constexpr StringView ShownFormatsTarget = "Editor.MaterialPlatformStats.shownFormats";
 constexpr StringView HiddenFormatsTarget = "Editor.MaterialPlatformStats.hiddenFormats";
+constexpr StringView DerivedInstancesTarget = "Editor.MaterialPlatformStats.derivedInstances";
+
+// 설정 파일에 적는 이름이다(없는 값이면 비었다).
+StringView NameOf(MaterialDerivedInstanceStats value) noexcept {
+    switch (value) {
+    case MaterialDerivedInstanceStats::Ignore:
+        return "Ignore";
+    case MaterialDerivedInstanceStats::Compile:
+        return "Compile";
+    case MaterialDerivedInstanceStats::Show:
+        return "Show";
+    }
+
+    return {};
+}
 
 // 품질마다의 설정 필드다.
 struct PlatformQualityField {
@@ -133,6 +148,31 @@ Result<void> MaterialPlatformChoice::Show(material::MaterialQualityLevel quality
     return written;
 }
 
+Result<void>
+MaterialPlatformChoice::SetDerivedInstances(MaterialDerivedInstanceStats value) noexcept {
+    const StringView name = NameOf(value);
+    if (name.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (DerivedInstances() == value) {
+        return Result<void>::Success();
+    }
+
+    Result<void> written = Result<void>::Success();
+    if (IsSaved()) {
+        written = writer_.Write(DerivedInstancesTarget, name);
+    } else {
+        Unsaved().derivedInstances = value;
+    }
+
+    if (DerivedInstances() == value) {
+        ++revision_;
+    }
+
+    return written;
+}
+
 Result<void> MaterialPlatformChoice::Attach(config::ConfigContext& config,
                                             platform::FileSystem& files) noexcept {
     auto value = writer_.Attach(config, files, GeneratedType<MaterialPlatformStatsSettings>::Id());
@@ -156,6 +196,8 @@ void MaterialPlatformChoice::BeginTrial() noexcept {
         trial_.*(field.value) = initial.*(field.value);
     }
 
+    trial_.derivedInstances = initial.derivedInstances;
+
     isTrial_ = true;
     ++revision_;
 }
@@ -172,6 +214,8 @@ void MaterialPlatformChoice::Detach() noexcept {
         for (const PlatformQualityField& field : PlatformQualityFields) {
             own_.*(field.value) = attached_->*(field.value);
         }
+
+        own_.derivedInstances = attached_->derivedInstances;
 
         Result<void> kept = CopyMaterialNames(attached_->shownFormats.View(), own_.shownFormats);
         if (kept) {

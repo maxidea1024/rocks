@@ -12,6 +12,7 @@
 #include <Core/Text/StringView.h>
 #include <MaterialCook/MaterialPlatformStatistics.h>
 #include <MaterialSchema/MaterialQualityLevel.h>
+#include <Object/AssetId.h>
 #include <ShaderCompiler/DevelopmentShaderStatistics.h>
 
 namespace rocks::editor {
@@ -19,10 +20,21 @@ namespace rocks::editor {
 struct MaterialPlatform;
 struct MaterialPlatformShader;
 
-// 표의 열 하나다: 셰이더 형식 하나와 품질 하나의 번역 결과와 셰이더의 답이다.
+// 견줄 머티리얼이나 인스턴스다.
+struct MaterialPlatformSubject {
+    explicit MaterialPlatformSubject(Allocator& allocator) noexcept : name(allocator) {
+    }
+
+    AssetId asset{};
+    // 화면에 보일 에셋 이름이다.
+    String name;
+};
+
+// 표의 열 하나다: 대상 하나를 셰이더 형식 하나와 품질 하나로 번역한 결과와 셰이더의 답이다.
 struct MaterialPlatformColumn {
     explicit MaterialPlatformColumn(Allocator& allocator) noexcept
-        : statistics(allocator), errors(allocator), shaderErrors(allocator) {
+        : materialName(allocator), statistics(allocator), errors(allocator),
+          shaderErrors(allocator) {
     }
 
     // 번역하지 못했는가다. 그러면 errors가 까닭이다.
@@ -39,6 +51,9 @@ struct MaterialPlatformColumn {
         return request.Get() != nullptr && answer.Get() == nullptr;
     }
 
+    // 대상의 번호와 이름이다. 0은 창의 에셋이다.
+    usize subject = 0;
+    String materialName;
     // MaterialPlatforms의 것이다.
     const MaterialPlatform* platform = nullptr;
     material::MaterialQualityLevel quality = material::MaterialQualityLevel::High;
@@ -54,10 +69,11 @@ struct MaterialPlatformColumn {
 
 // 표를 만들 재료다. 가리키는 것은 부르는 동안만 산다.
 struct MaterialPlatformStatsView {
-    StringView materialName;
     // 행이 될 셰이더다. 답의 칸과 같은 차례다.
     Span<const MaterialPlatformShader> shaders;
     Span<const MaterialPlatformColumn> columns;
+    // 표에는 없고 오류만 알리는 열이다(MaterialDerivedInstanceStats::Compile의 파생 인스턴스).
+    Span<const MaterialPlatformColumn> checked;
     // 고른 형식과 품질이 하나라도 있는가다.
     bool hasPlatform = true;
     bool hasQuality = true;

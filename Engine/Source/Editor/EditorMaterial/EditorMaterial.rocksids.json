@@ -696,6 +696,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::MaterialPlatformStatsSettings::derivedInstances",
+      "id": "a84b6823529c467dba251fd5af827fdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::MaterialPlatformStatsSettings::epicQuality",
       "id": "e7406785b2f84080a208b858ea4a9ee8",
       "aliases": [],
@@ -733,6 +740,13 @@
       "kind": "field",
       "name": "rocks::editor::MaterialPlatformStatsSettings::shownFormats",
       "id": "19a152a6017746f4a673360a633cc6d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialDerivedInstanceStats",
+      "id": "29aee156aebc4014b92bf09455def54e",
       "aliases": [],
       "retired": false
     },

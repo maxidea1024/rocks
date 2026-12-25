@@ -319,6 +319,10 @@ void MaterialInstanceEditing::MarkPending(bool rows) noexcept {
     (void)onPending_.ExecuteIfBound();
 }
 
+bool MaterialInstanceEditing::IsDragging() const noexcept {
+    return document_ != nullptr && document_->OpenDrags() != 0;
+}
+
 bool MaterialInstanceEditing::HasPending() const noexcept {
     return document_ != nullptr && (rowsPending_ || valuesPending_ || document_->OpenDrags() != 0);
 }
@@ -663,6 +667,7 @@ Result<void> MaterialInstanceEditing::Write(PreparedWrite& write, StringView tit
 }
 
 void MaterialInstanceEditing::Accept(const PreparedWrite& write) noexcept {
+    ++revision_;
     const Span<MaterialInstanceRow> rows = document_->Rows();
     bool changesRows = write.settings || liveChangesRows_;
     liveChangesRows_ = false;
@@ -744,6 +749,7 @@ void MaterialInstanceEditing::WriteLive() noexcept {
         return;
     }
 
+    ++revision_;
     const Span<MaterialInstanceRow> rows = document_->Rows();
     liveChangesRows_ = liveChangesRows_ || write.settings;
     for (const MaterialInstanceRowEdit& edit : write.edits) {
@@ -960,6 +966,7 @@ void MaterialInstanceEditing::ShowRows() noexcept {
 }
 
 void MaterialInstanceEditing::NoteShown() noexcept {
+    ++revision_;
     // 대리 기록은 바꾸기 전 값을 담고 있다.
     if (auto reset = document_->History().Reset(); !reset) {
         Log::Error(LogEditorMaterial,

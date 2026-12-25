@@ -49,7 +49,7 @@ struct MaterialPlatformSources {
     EditorPackageSet& packages;
     const AssetIndex& index;
     const MaterialCookCatalog& catalog;
-    // Material 객체다.
+    // Material이나 MaterialInstance 객체다.
     ObjectHandle material{};
     // null이 아니다.
     SharedPtr<const MaterialPlatforms> platforms;
@@ -71,6 +71,11 @@ Result<void> TranslateMaterialPlatform(Allocator& allocator, const MaterialPlatf
                                        material::MaterialQualityLevel quality,
                                        MaterialPlatformStatistics& out, Array<String>& errors,
                                        Array<MaterialPlatformShader>* shaders = nullptr) noexcept;
+
+// sources.material이 인스턴스면 부모 사슬 끝의 머티리얼이고, 머티리얼이면 자신이다. 오류: 객체를
+// 읽지 못함, 부모 없음 NotFound.
+Result<ObjectHandle> FindMaterialPlatformRoot(Allocator& allocator,
+                                              const MaterialPlatformSources& sources) noexcept;
 
 // document의 node(함수 안이면 sites로 찾은 부르는 노드)의 이름을 붙인 "노드: 경로와 글"을 out에
 // 더한다. 오류: 할당 실패.

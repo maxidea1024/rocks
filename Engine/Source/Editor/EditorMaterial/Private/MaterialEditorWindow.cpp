@@ -32,8 +32,7 @@
 #include "Parameters/MaterialParameterGroups.h"
 #include "Parameters/MaterialParametersTab.h"
 #include "PlatformStats/MaterialPlatformCode.h"
-#include "PlatformStats/MaterialPlatformStats.h"
-#include "PlatformStats/MaterialPlatformStatsTab.h"
+#include "PlatformStats/MaterialPlatformStatsPanel.h"
 #include "Preview/MaterialFlatServices.h"
 #include "Preview/MaterialPreview.h"
 #include "PrimitiveData/MaterialPrimitiveDataTab.h"
@@ -531,7 +530,7 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     }
 
     if (ready) {
-        ready = RegisterPlatformStats(shaper, area);
+        ready = platformStats_->Register(docks_, MaterialEditorPlatformStatsTab);
     }
 
     if (ready) {
@@ -1240,7 +1239,10 @@ void MaterialEditorWindow::Release() noexcept {
     ReleaseNodePreviews();
     ReleaseFind();
     ReleaseCode();
-    ReleasePlatformStats();
+    if (platformStats_) {
+        platformStats_->Release();
+    }
+
     ReleaseStats();
     // 캔버스가 클립보드 문맥과 세션 모델에서 손을 뗀 뒤 문맥·모델을 놓는다(캔버스는 탭 생성기가
     // 쥐어 더 오래 살 수 있다 — 갤러리 쪽과 같은 순서).

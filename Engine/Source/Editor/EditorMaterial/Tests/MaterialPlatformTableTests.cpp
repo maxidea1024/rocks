@@ -34,6 +34,10 @@ struct TableBench {
         MaterialPlatformColumn column(allocator);
         column.platform = FindTestPlatform(*platforms, format);
         column.quality = quality;
+        if (!column.materialName.TryAssign("M_Rock")) {
+            return false;
+        }
+
         if (isTranslated) {
             shader::MaterialShaderBundle bundle;
             bundle.formatId = format;
@@ -62,7 +66,10 @@ struct TableBench {
     }
 
     MaterialPlatformStatsView View() const noexcept {
-        return {.materialName = "M_Rock", .shaders = shaders.View(), .columns = columns.View()};
+        const usize listed = columns.Size() - checked;
+        return {.shaders = shaders.View(),
+                .columns = columns.View().Slice(0, listed),
+                .checked = columns.View().Slice(listed, checked)};
     }
 
     bool Build() noexcept {
@@ -99,6 +106,8 @@ struct TableBench {
     SystemAllocator allocator;
     SharedPtr<const MaterialPlatforms> platforms;
     Array<MaterialPlatformColumn> columns;
+    // 뒤에서 이만큼은 표에 없는 열이다.
+    usize checked = 0;
     Array<MaterialPlatformShader> shaders;
     MaterialPlatformTable table;
     MaterialPlatformCell blank;
@@ -229,7 +238,7 @@ TEST(MaterialPlatformTable_TellsWhatIsMissing) {
     CHECK(!bench.Value("Samplers").text.IsEmpty());
     REQUIRE(bench.table.notices.Size() == 1);
     CHECK(bench.table.notices[0].kind == MaterialPlatformNoticeKind::Info);
-    CHECK(bench.Shown(bench.table.notices[0].text).View() == "Compiling shaders: 2 columns left");
+    CHECK(bench.Shown(bench.table.notices[0].text).View() == "Compiling shaders: 2 left");
 
     MaterialPlatformStatsView view = bench.View();
     view.isServed = false;
@@ -271,6 +280,37 @@ TEST(MaterialPlatformTable_TellsWhyThereIsNoCount) {
     REQUIRE(bench.Answer(1, {}, MaterialShaderSlotStatus::Unused) && bench.Build());
     CHECK(bench.Row("Pixel Shader") == nullptr && bench.Row("Vertex Shader") == nullptr);
     CHECK(bench.Row("Samplers") != nullptr);
+}
+
+// 표에 없는 열은 오류와 남은 수로만 보인다. 열마다 자기 이름을 쓴다.
+TEST(MaterialPlatformTable_TellsTheErrorsOfCheckedColumns) {
+    TableBench bench;
+    REQUIRE(bench.ok && bench.Add(PlatformVulkan) && bench.Add(PlatformVulkan) &&
+            bench.Add(PlatformVulkan));
+    bench.checked = 1;
+    bench.columns[1].subject = 1;
+    bench.columns[2].subject = 2;
+    String error(bench.allocator);
+    REQUIRE(bench.columns[1].materialName.TryAssign("MI_Shown") &&
+            bench.columns[2].materialName.TryAssign("MI_Checked") && error.TryAssign("broken") &&
+            bench.columns[2].errors.TryPushBack(Move(error)));
+    REQUIRE(bench.Build());
+    CHECK(bench.table.header.Size() == NameColumns + 2);
+    CHECK(bench.Shown(bench.Value("Name", 0).text).View() == "M_Rock");
+    CHECK(bench.Shown(bench.Value("Name", 1).text).View() == "MI_Shown");
+    REQUIRE(bench.table.notices.Size() == 2);
+    CHECK(bench.Shown(bench.table.notices[0].text).View() ==
+          "[MI_Checked/Vulkan SM5: High Quality] broken");
+    CHECK(bench.Shown(bench.table.notices[1].text).View() == "Compiling shaders: 3 left");
+
+    // 인스턴스의 열이 있으면 복사한 글도 이름을 적는다.
+    const shader::ShaderStatistics counted{.source = ShaderStatisticsSource::SpirV,
+                                           .instructions = 12};
+    REQUIRE(bench.Answer(1, counted) && bench.Answer(2, counted));
+    String text(bench.allocator);
+    REQUIRE(editor::WriteMaterialPlatformStatsText(bench.View(), text));
+    CHECK(text.View().Contains("\nMI_Shown: Vulkan SM5, High Quality\n"));
+    CHECK(!text.View().Contains("MI_Checked"));
 }
 
 // 복사한 글은 형식마다 이름과 셰이더의 명령 수다. 센 셰이더가 없으면 비었다.

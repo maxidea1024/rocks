@@ -2,8 +2,12 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/PlatformStats/MaterialPlatformTranslation.h"
 #include "MaterialPlatformTestBench.h"
 
+#include <Material/MaterialBase.generated.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
 #include <MaterialSchema/MaterialTraitEnums.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -16,6 +20,53 @@
 namespace material_platform_stats_tests_file {
 
 using namespace material_platform_test;
+using editor::MaterialDerivedInstanceStats;
+
+constexpr uint64 FirstDerivedId = 4330;
+
+// bench의 머티리얼에서 파생한 인스턴스를 만들어 configure(MaterialInstance&)로 고친다. 부모가 없는
+// 것도 만든다.
+template <typename Configure>
+ObjectHandle MakeDerived(DiagnosisBench& bench, StringView name, uint64 id, bool hasParent,
+                         Configure&& configure) noexcept {
+    if (!bench.nodes.MakeAsset<MaterialInstance>(name, id)) {
+        return {};
+    }
+
+    ObjectRegistry& objects = bench.nodes.set->Registry();
+    const ObjectHandle instance = RepresentativeOf(*bench.nodes.set, id);
+    const bool isMade =
+        WithBorrow<MaterialInstance>(objects, instance, [&](MaterialInstance& value) noexcept {
+            configure(value);
+            return !hasParent || objects
+                                     .SetReference(bench.nodes.set->Access(), instance,
+                                                   value.parent, bench.material)
+                                     .IsOk();
+        });
+    return isMade && bench.nodes.set->MarkDirty(FixedId(id)) ? instance : ObjectHandle{};
+}
+
+// 가려 그리는 인스턴스 둘(셰이더가 같다)과 빛을 받지 않는 인스턴스 하나다.
+bool AddDerived(PlatformStatsBench& bench) noexcept {
+    for (uint64 index = 0; index < 3; ++index) {
+        constexpr StringView Names[] = {"MI_First", "MI_Same", "MI_Unlit"};
+        const ObjectHandle made = MakeDerived(bench.diagnosed, Names[index], FirstDerivedId + index,
+                                              true, [index](MaterialInstance& value) noexcept {
+                                                  if (index == 2) {
+                                                      value.traitOverrides.shadingModel =
+                                                          material::ShadingModelPreset::Unlit;
+                                                  } else {
+                                                      value.traitOverrides.blendMode =
+                                                          BlendMode::Masked;
+                                                  }
+                                              });
+        if (made.IsNull() || !bench.derived.TryPushBack(FixedId(FirstDerivedId + index))) {
+            return false;
+        }
+    }
+
+    return true;
+}
 
 // 갈래의 차례이고 갈래 안은 이름 표의 차례다. 모르는 형식은 id가 이름이고 갈래는 사실에서 정한다.
 TEST(MaterialPlatforms_ListsTheFormats) {
@@ -88,6 +139,18 @@ TEST(MaterialPlatformChoice_TogglesFormatsAndQualities) {
     }
 
     CHECK(choice.Show(MaterialQualityLevel::None, true).Error() == ErrorCode::InvalidArgument);
+
+    CHECK(choice.DerivedInstances() == MaterialDerivedInstanceStats::Ignore);
+    const uint64 revision = choice.Revision();
+    REQUIRE(choice.SetDerivedInstances(MaterialDerivedInstanceStats::Show));
+    CHECK(choice.DerivedInstances() == MaterialDerivedInstanceStats::Show);
+    CHECK(choice.Revision() > revision);
+    CHECK(choice.SetDerivedInstances(static_cast<MaterialDerivedInstanceStats>(3)).Error() ==
+          ErrorCode::InvalidArgument);
+    choice.BeginTrial();
+    CHECK(choice.DerivedInstances() == MaterialDerivedInstanceStats::Ignore);
+    choice.EndTrial();
+    CHECK(choice.DerivedInstances() == MaterialDerivedInstanceStats::Show);
 }
 
 // 시험 삼아 고른 것은 처음 값에서 시작하고, 끝나면 앞의 값으로 돌아간다.
@@ -195,7 +258,8 @@ TEST(MaterialPlatformStats_TranslatesAColumnEachFrame) {
     CHECK(bench.stats->TranslationCount() == 2);
     REQUIRE(bench.Columns().Size() == 2);
     CHECK(bench.stats->Revision() > before);
-    CHECK(bench.stats->View().materialName == "M_Diagnosed");
+    CHECK(bench.Columns()[0].materialName.View() == "M_Diagnosed");
+    CHECK(bench.stats->View().checked.IsEmpty());
     CHECK(bench.stats->View().hasPlatform && bench.stats->View().hasQuality);
     CHECK(bench.stats->View().shaders.Size() == 2);
     CHECK(bench.Columns()[0].platform->facts.FormatId() == PlatformD3D12);
@@ -372,6 +436,126 @@ TEST(MaterialPlatformStats_KeepsTheErrors) {
     REQUIRE(bench.Columns()[0].shaderErrors.Size() == 1);
     CHECK(bench.Columns()[0].errors.IsEmpty() && bench.Columns()[0].HasErrors());
     CHECK(bench.Columns()[0].shaderErrors[0].View().EndsWith(": broken"));
+}
+
+// 고르면 파생 인스턴스마다 열이 생긴다. 셰이더가 앞의 인스턴스와 같으면 뺀다. 인스턴스만 쓰는
+// 셰이더도 행이 된다.
+TEST(MaterialPlatformStats_ShowsDerivedInstances) {
+    PlatformStatsBench bench;
+    REQUIRE(bench.ok && AddDerived(bench) && bench.Settle());
+    CHECK(bench.Columns().Size() == 2 && bench.stats->TranslationCount() == 2);
+
+    REQUIRE(bench.choice.SetDerivedInstances(MaterialDerivedInstanceStats::Show));
+    REQUIRE(bench.Settle());
+    CHECK(bench.stats->TranslationCount() == 2 + 8);
+    REQUIRE(bench.Columns().Size() == 6 && bench.stats->View().checked.IsEmpty());
+    constexpr StringView Names[] = {"M_Diagnosed", "MI_0", "MI_2"};
+    for (usize index = 0; index < bench.Columns().Size(); ++index) {
+        const MaterialPlatformColumn& column = bench.Columns()[index];
+        CHECK(column.materialName.View() == Names[index % 3]);
+        CHECK(column.platform->facts.FormatId() == (index < 3 ? PlatformD3D12 : PlatformGles));
+        REQUIRE(column.request && !column.HasErrors());
+        CHECK(column.request->slots.Size() == bench.stats->View().shaders.Size());
+    }
+
+    REQUIRE(bench.stats->View().shaders.Size() == 3);
+    CHECK(bench.stats->View().shaders[2].name.Source() == "Stationary surface");
+    REQUIRE(bench.AnswerAll(70) != 0 && bench.Settle());
+    CHECK(!bench.IsWorking());
+
+    // 끄면 머티리얼만 남는다.
+    REQUIRE(bench.choice.SetDerivedInstances(MaterialDerivedInstanceStats::Ignore));
+    REQUIRE(bench.Settle());
+    CHECK(bench.Columns().Size() == 2);
+}
+
+// 오류만 알리는 방법이면 파생 인스턴스의 열은 표에 없고 셰이더는 묻는다.
+TEST(MaterialPlatformStats_ChecksDerivedInstances) {
+    PlatformStatsBench bench;
+    REQUIRE(bench.ok && AddDerived(bench));
+    REQUIRE(bench.choice.SetDerivedInstances(MaterialDerivedInstanceStats::Compile));
+    REQUIRE(bench.Settle());
+    REQUIRE(bench.Columns().Size() == 2 && bench.stats->View().checked.Size() == 4);
+    CHECK(bench.Columns()[0].subject == 0 && bench.Columns()[1].subject == 0);
+    for (const MaterialPlatformColumn& column : bench.stats->View().checked) {
+        CHECK(column.subject != 0 && column.IsWaiting());
+    }
+
+    REQUIRE(bench.AnswerAll(0, shader::MaterialShaderSlotStatus::Failed) != 0 && bench.Settle());
+    for (const MaterialPlatformColumn& column : bench.stats->View().checked) {
+        CHECK(!column.shaderErrors.IsEmpty());
+    }
+}
+
+// 파생 인스턴스를 고치면 간격 뒤에 다시 한다. 열지 못한 인스턴스는 자기 열의 오류다.
+TEST(MaterialPlatformStats_FollowsDerivedInstances) {
+    PlatformStatsBench bench;
+    REQUIRE(bench.ok && AddDerived(bench));
+    REQUIRE(bench.choice.SetDerivedInstances(MaterialDerivedInstanceStats::Show));
+    REQUIRE(bench.Settle() && bench.AnswerAll(70) != 0 && bench.Settle());
+    REQUIRE(!bench.IsWorking());
+    const uint32 before = bench.stats->TranslationCount();
+    EditorPackageSet& packages = *bench.diagnosed.nodes.set;
+    REQUIRE(WithBorrow<MaterialInstance>(packages.Registry(),
+                                         RepresentativeOf(packages, FirstDerivedId + 1),
+                                         [](MaterialInstance& value) noexcept {
+                                             value.traitOverrides.twoSided = true;
+                                             return true;
+                                         }));
+    REQUIRE(packages.MarkDirty(FixedId(FirstDerivedId + 1)));
+    CHECK(bench.IsWorking());
+    bench.Update();
+    CHECK(bench.stats->TranslationCount() == before);
+    bench.now += MaterialPlatformStats::RestartIntervalNanoseconds;
+    REQUIRE(bench.Settle());
+    // 이제 셰이더가 달라 셋이 모두 보인다.
+    CHECK(bench.Columns().Size() == 8);
+
+    REQUIRE(bench.derived.TryPushBack(FixedId(AbsentAssetId)));
+    bench.NoteEdit();
+    REQUIRE(bench.Settle());
+    REQUIRE(bench.Columns().Size() == 10);
+    CHECK(bench.Columns()[4].IsBroken() && bench.Columns()[4].HasErrors());
+    CHECK(!bench.Columns()[0].HasErrors() && !bench.Columns()[5].HasErrors());
+}
+
+// 인스턴스는 부모의 그래프를 자기 속성으로 번역한다. 부모가 없으면 까닭이 오류로 남는다.
+TEST(MaterialPlatformTranslation_ReadsInstances) {
+    PlatformStatsBench bench;
+    REQUIRE(bench.ok);
+    DiagnosisBench& diagnosed = bench.diagnosed;
+    Allocator& allocator = diagnosed.nodes.env.allocator;
+    const ObjectHandle unlit = MakeDerived(
+        diagnosed, "MI_Unlit", FirstDerivedId, true, [](MaterialInstance& value) noexcept {
+            value.traitOverrides.shadingModel = material::ShadingModelPreset::Unlit;
+        });
+    const ObjectHandle orphan = MakeDerived(diagnosed, "MI_Orphan", FirstDerivedId + 1, false,
+                                            [](MaterialInstance&) noexcept {});
+    REQUIRE(!unlit.IsNull() && !orphan.IsNull());
+    editor::MaterialPlatformSources sources{.packages = *diagnosed.nodes.set,
+                                            .index = diagnosed.nodes.project.index,
+                                            .catalog = diagnosed.nodes.catalog,
+                                            .material = unlit,
+                                            .platforms = bench.platforms};
+    const Result<ObjectHandle> root = editor::FindMaterialPlatformRoot(allocator, sources);
+    REQUIRE(root);
+    CHECK(root.Value() == diagnosed.material);
+    rocks::MaterialPlatformStatistics statistics(allocator);
+    Array<String> errors(allocator);
+    Array<MaterialPlatformShader> shaders(allocator);
+    REQUIRE(editor::TranslateMaterialPlatform(allocator, sources, bench.Platform(PlatformD3D12),
+                                              MaterialQualityLevel::High, statistics, errors,
+                                              &shaders));
+    CHECK(statistics.IsReady() && errors.IsEmpty());
+    REQUIRE(!shaders.IsEmpty());
+    CHECK(shaders[0].name.Source() == "Stationary surface");
+
+    sources.material = orphan;
+    CHECK(!editor::FindMaterialPlatformRoot(allocator, sources));
+    rocks::MaterialPlatformStatistics none(allocator);
+    REQUIRE(editor::TranslateMaterialPlatform(allocator, sources, bench.Platform(PlatformD3D12),
+                                              MaterialQualityLevel::High, none, errors));
+    CHECK(!none.IsReady() && errors.Size() == 1);
 }
 
 // 까닭을 적지 않은 실패도 알린다. 멈춘 뒤에는 요청도 일도 없고 결과는 남는다.

@@ -292,7 +292,8 @@ TEST(MaterialPlatformChoice_Save) {
         REQUIRE(choice.Attach(fixture.Context(), platform::PhysicalFileSystem()));
         const uint64 revision = choice.Revision();
         REQUIRE(choice.Show(drawn, false) && choice.Show(other, true) &&
-                choice.Show(material::MaterialQualityLevel::Epic, true));
+                choice.Show(material::MaterialQualityLevel::Epic, true) &&
+                choice.SetDerivedInstances(editor::MaterialDerivedInstanceStats::Compile));
         CHECK(!choice.IsShown(drawn) && choice.IsShown(other));
         CHECK(choice.IsShown(material::MaterialQualityLevel::Epic));
         CHECK(choice.Revision() > revision);
@@ -307,6 +308,7 @@ TEST(MaterialPlatformChoice_Save) {
         editor::MaterialPlatformChoice next(allocator);
         REQUIRE(next.Attach(fixture.Context(), platform::PhysicalFileSystem()));
         CHECK(!next.IsShown(drawn) && next.IsShown(other));
+        CHECK(next.DerivedInstances() == editor::MaterialDerivedInstanceStats::Compile);
         next.Detach();
 
         // 시험 삼아 고르는 동안은 파일에 쓰지 않는다.

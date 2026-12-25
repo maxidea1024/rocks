@@ -643,7 +643,15 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
                  }),
              .notifications = shell.notifications,
              .viewports = shell.viewports,
-             .openSettings = shell.openSettings},
+             .openSettings = shell.openSettings,
+             .platforms =
+                 Delegate<SharedPtr<const MaterialPlatforms>(ShellHostProfile*)>::CreateLambda(
+                     [self](ShellHostProfile* host) noexcept {
+                         Targets targets{.nodeFormatId = String(self->allocator_)};
+                         self->ReadTargets(host, targets);
+                         return targets.platforms;
+                     }),
+             .platformChoice = &platformChoice_},
             lease);
         !instances) {
         unwind();

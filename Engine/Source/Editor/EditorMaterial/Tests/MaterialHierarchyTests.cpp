@@ -1,4 +1,6 @@
+#include "../Private/Instances/MaterialDerivedInstances.h"
 #include "../Private/Instances/MaterialHierarchy.h"
+#include "../Private/PlatformStats/MaterialPlatformColumn.h"
 #include "MaterialInstanceAssetBench.h"
 
 #include <Base/Compiler.h>
@@ -6,6 +8,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Text/String.h>
 
 // 머티리얼의 부모 사슬과 인스턴스를 읽는 시험이다(Docs/Design/MaterialEditor 15.5a절).
@@ -15,6 +18,7 @@ using namespace rocks;
 using namespace material_instance_asset_test;
 using editor::MaterialHierarchy;
 using editor::MaterialHierarchyItem;
+using editor::MaterialPlatformSubject;
 
 namespace {
 
@@ -52,6 +56,28 @@ struct HierarchyRig {
         }
 
         return index == items.Size();
+    }
+
+    // 머티리얼 아래에서 셰이더를 따로 갖는 인스턴스가 차례대로 wanted인가다.
+    bool Derives(std::initializer_list<AssetId> wanted,
+                 usize limit = NumericLimits<usize>::Max()) noexcept {
+        Array<MaterialPlatformSubject> derived(bench.env.allocator);
+        if (!editor::ListMaterialDerivedInstances(
+                bench.Packages(), bench.Session().Service().Index(), bench.rock, limit, derived)) {
+            return false;
+        }
+
+        usize index = 0;
+        for (const AssetId asset : wanted) {
+            if (index >= derived.Size() || derived[index].asset != asset ||
+                derived[index].name.IsEmpty()) {
+                return false;
+            }
+
+            ++index;
+        }
+
+        return index == derived.Size();
     }
 
     // instance의 부모를 저장하지 않고 바꾼다.
@@ -128,6 +154,42 @@ TEST(MaterialHierarchy_ReadsClosedInstancesFromTheIndex) {
     CHECK(HierarchyRig::Holds(rig.found.parents, {rig.bench.rock, rig.first}));
     CHECK(rig.bench.Packages().Find(rig.first) == nullptr);
     CHECK(rig.bench.Packages().Find(rig.second) == nullptr);
+    CHECK(rig.bench.Packages().Find(rig.inner) == nullptr);
+}
+
+// 셰이더를 따로 갖는 인스턴스만 찾는다. 갖지 않은 인스턴스의 아래는 보고, 가진 인스턴스의 아래는
+// 보지 않는다.
+TEST(MaterialHierarchy_ListsInstancesWithTheirOwnShaders) {
+    HierarchyRig rig;
+    REQUIRE(rig.ok);
+    CHECK(rig.Derives({}));
+    REQUIRE(rig.bench.Override(rig.inner));
+    CHECK(rig.Derives({rig.inner}));
+    REQUIRE(rig.bench.Override(rig.second));
+    // 가까운 것이 먼저다.
+    CHECK(rig.Derives({rig.second, rig.inner}));
+    CHECK(rig.Derives({rig.second}, 1));
+    CHECK(rig.Derives({}, 0));
+    REQUIRE(rig.bench.Override(rig.first));
+    CHECK(rig.Derives({rig.first, rig.second}));
+}
+
+// 닫힌 인스턴스는 색인의 태그로 가린다. 열지 않는다.
+TEST(MaterialHierarchy_FindsClosedInstancesWithTheirOwnShaders) {
+    HierarchyRig rig;
+    REQUIRE(rig.ok && rig.bench.Override(rig.second));
+    const Result<AssetId> copy = editor::CopyMaterialInstance(
+        rig.bench.Session(), rig.second, "/Game/Rocks/MI_Copy", rig.bench.report);
+    REQUIRE(copy);
+    if (rig.bench.Packages().Find(copy.Value()) != nullptr) {
+        REQUIRE(rig.bench.Packages().Close(copy.Value()));
+    }
+
+    REQUIRE(rig.bench.Packages().Close(rig.inner));
+    REQUIRE(rig.bench.Packages().Close(rig.first));
+    CHECK(rig.Derives({rig.second, copy.Value()}));
+    CHECK(rig.bench.Packages().Find(copy.Value()) == nullptr);
+    CHECK(rig.bench.Packages().Find(rig.first) == nullptr);
     CHECK(rig.bench.Packages().Find(rig.inner) == nullptr);
 }
 

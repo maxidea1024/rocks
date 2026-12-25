@@ -6,6 +6,8 @@
 
 #include "../EditorMaterialLog.h"
 #include "../MaterialEditorIcons.h"
+#include "../PlatformStats/MaterialPlatformChoice.h"
+#include "../PlatformStats/MaterialPlatforms.h"
 #include "../Preview/MaterialEditorPreferences.h"
 #include "../Preview/MaterialPreview.h"
 #include "MaterialHierarchyMenu.h"
@@ -24,6 +26,7 @@
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuSectionDesc.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetContextMenuContext.h>
 #include <EditorFramework/Shell/AssetInlineCreateArgs.h>
@@ -62,6 +65,11 @@ constexpr TextLiteral InstanceShowInactiveText =
 constexpr TextLiteral InstanceShowInactiveToolTip =
     Loc("MaterialEditor.Instance.ShowInactiveToolTip",
         "Show the material instance parameters currently hidden behind static switches.");
+constexpr TextLiteral InstancePlatformStatsText =
+    Loc("MaterialEditor.Commands.PlatformStats", "Platform Stats");
+constexpr TextLiteral InstancePlatformStatsToolTip =
+    Loc("MaterialEditor.Instance.PlatformStatsToolTip",
+        "Show or hide the stats of the material instance on each platform");
 constexpr TextLiteral InstanceCreateFailedText =
     Loc("MaterialEditor.CreateFailed", "Failed to create asset");
 constexpr TextLiteral InstanceCreateMenuText =
@@ -190,6 +198,13 @@ Result<void> MaterialInstanceRegistration::RegisterCommands(const ModuleLease& l
             return added;
         }
 
+        if (auto added = made.Value()->Add(MaterialInstanceEditorPlatformStatsCommand,
+                                           InstancePlatformStatsText, InstancePlatformStatsToolTip,
+                                           ui::CommandChords{}, InstanceEditorText);
+            !added) {
+            return added;
+        }
+
         commandSet_ = Move(made.Value());
     }
 
@@ -238,6 +253,20 @@ Result<void> MaterialInstanceRegistration::RegisterMenus(const ModuleLease& leas
         } else {
             added = Result<void>::Failure(hierarchy.Error());
         }
+    }
+
+    if (added) {
+        added = menus.AddSection(owner.Value(), MaterialInstanceEditorToolBarName,
+                                 {.name = MaterialInstanceEditorStatsSection});
+    }
+
+    if (added) {
+        added = menus.AddEntry(
+            owner.Value(), MaterialInstanceEditorToolBarName, MaterialInstanceEditorStatsSection,
+            {.kind = MenuEntryKind::Command,
+             .name = "PlatformStats",
+             .action = {.check = ui::MenuCheckKind::Check, .icon = panel_icons::PlatformStats},
+             .command = MaterialInstanceEditorPlatformStatsCommand});
     }
 
     MaterialInstanceRegistration* self = this;
@@ -334,6 +363,10 @@ MaterialInstanceRegistration::Make(const AssetEditorArgs& args) noexcept {
     // 붙이지 못한 까닭은 preferences가 남긴다. 값은 이 실행 동안만 남는다.
     if (args.preview.settings != nullptr) {
         (void)shell_->preferences.Attach(*args.preview.settings, platform::PhysicalFileSystem());
+        if (shell_->platformChoice != nullptr) {
+            (void)shell_->platformChoice->Attach(*args.preview.settings,
+                                                 platform::PhysicalFileSystem());
+        }
     }
 
     for (usize index = windows_.Size(); index > 0; --index) {
@@ -353,6 +386,10 @@ MaterialInstanceRegistration::Make(const AssetEditorArgs& args) noexcept {
                                     .commandSet = commandSet_,
                                     .catalog = catalog.Value(),
                                     .preferences = &shell_->preferences,
+                                    .platforms = shell_->platforms.IsBound()
+                                                     ? shell_->platforms.Execute(args.hostProfile)
+                                                     : nullptr,
+                                    .platformChoice = shell_->platformChoice,
                                     .viewports = shell_->viewports,
                                     .openSettings = shell_->openSettings});
         !built) {

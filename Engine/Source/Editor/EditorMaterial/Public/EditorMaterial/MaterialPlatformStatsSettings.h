@@ -6,6 +6,16 @@
 
 namespace rocks::editor {
 
+// Platform Stats가 머티리얼의 파생 인스턴스를 다루는 방법이다(UE EMaterialStatsDerivedMIOption).
+ROCKS_ENUM()
+enum class MaterialDerivedInstanceStats : uint8 {
+    Ignore = 0,
+    // 번역하고 셰이더를 컴파일해 오류만 알린다.
+    Compile = 1,
+    // 인스턴스마다 열을 더한다.
+    Show = 2
+};
+
 // Platform Stats 탭에서 고른 셰이더 형식과 품질이다(Docs/Design/MaterialEditor 14.6절 MED99 — UE
 // UMaterialStatsOptions). 사용자 층에 저장하고 설정 화면에는 나오지 않는다(Edit 아님). 탭의
 // Settings 메뉴에서 바꾸고 MaterialPlatformChoice가 읽고 쓴다. EditorMaterial 모듈이 등록한다.
@@ -28,6 +38,8 @@ struct MaterialPlatformStatsSettings {
     ROCKS_PROPERTY(UserConfig) bool mediumQuality = false;
     ROCKS_PROPERTY(UserConfig) bool highQuality = true;
     ROCKS_PROPERTY(UserConfig) bool epicQuality = false;
+    ROCKS_PROPERTY(UserConfig)
+    MaterialDerivedInstanceStats derivedInstances = MaterialDerivedInstanceStats::Ignore;
 };
 
 } // namespace rocks::editor

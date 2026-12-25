@@ -112,6 +112,14 @@ public:
         return listError_;
     }
 
+    // 인스턴스의 값이나 줄이 바뀔 때마다 커진다(처음 1). 끄는 중의 값과 다른 창의 편집도 든다.
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
+
+    // 값을 끄는 중인가다.
+    bool IsDragging() const noexcept;
+
     // 덮지 않은 속성도 보이는가다(MaterialInstanceObject::showInherited).
     void SetShowInherited(bool showInherited) noexcept;
 
@@ -246,6 +254,7 @@ private:
     Array<RememberedValue> remembered_;
     usize unknownOverrides_ = 0;
     ErrorCode listError_ = ErrorCode::None;
+    uint64 revision_ = 1;
     // 자기 편집을 쓰는 중이다(그 통지는 다시 만들 까닭이 아니다).
     bool writing_ = false;
     // 줄을 다시 만들어야 한다. 값만 다시 읽을 때는 valuesPending_이다.

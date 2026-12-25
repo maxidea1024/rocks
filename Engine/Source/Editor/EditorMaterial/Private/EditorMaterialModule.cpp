@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "EditorMaterialLog.h"
+#include "MaterialEditorCVars.h"
 #include "MaterialEditorRegistration.h"
 #include "MaterialMaskCell.h"
 #include "MaterialReferenceCell.h"
@@ -32,10 +33,14 @@ namespace {
 // 세션도 닫는다). 셸 뒤에 싣는 에디터 기능 모듈이다(Inspector·GraphView 뒤 — StrataFeatureModules).
 class EditorMaterialModule final : public ModuleImplementation {
 public:
-    // 머티리얼 편집기 사용자 설정(Editor branch MaterialEditor·MaterialFavorites·
+    // 머티리얼 편집기 CVar와 사용자 설정(Editor branch MaterialEditor·MaterialFavorites·
     // MaterialPlatformStats 절)을 등록한다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
-        Result<void> registered = context.RegisterSettings<MaterialEditorSettings>();
+        Result<void> registered = RegisterMaterialEditorCVars(context);
+        if (registered) {
+            registered = context.RegisterSettings<MaterialEditorSettings>();
+        }
+
         if (registered) {
             registered = context.RegisterSettings<MaterialFavoriteSettings>();
         }

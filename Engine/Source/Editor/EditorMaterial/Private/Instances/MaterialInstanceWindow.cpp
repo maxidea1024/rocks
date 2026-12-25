@@ -5,6 +5,7 @@
 #include "MaterialInstanceWindow.h"
 
 #include "../EditorMaterialLog.h"
+#include "../MaterialEditorCommands.h"
 #include "../Preview/MaterialEditorPreferences.h"
 #include "../Preview/MaterialFlatServices.h"
 #include "../Preview/MaterialPreview.h"
@@ -43,6 +44,8 @@ namespace {
 
 // 기본 배치의 세부 몫이다(UE Standalone_MaterialInstanceEditor_Layout — viewport 0.7, 세부 0.3).
 constexpr float InstanceDetailsShare = 0.3f;
+// Platform Stats는 닫혀 있고, 열면 viewport 아래다.
+constexpr float InstanceStatsShare = 0.3f;
 
 constexpr TextLiteral InstanceViewportText =
     Loc("MaterialEditor.Instance.Tab.Viewport", "Viewport");
@@ -100,6 +103,10 @@ Result<void> MaterialInstanceWindow::Build(const MaterialInstanceWindowArgs& arg
     Result<void> built = BuildDetails(args);
     if (built) {
         built = BuildPreview(args);
+    }
+
+    if (built) {
+        built = BuildPlatformStats(args);
     }
 
     if (built) {
@@ -229,6 +236,10 @@ Result<void> MaterialInstanceWindow::BuildDocks(const MaterialInstanceWindowArgs
         ready = area.SetTabIcon(MaterialInstanceEditorDetailsTab, panel_icons::Details);
     }
 
+    if (ready) {
+        ready = platformStats_->Register(docks_, MaterialInstanceEditorPlatformStatsTab);
+    }
+
     if (ready && args.viewports != nullptr) {
         ready = RegisterPreviewScene(args);
     }
@@ -244,6 +255,12 @@ Result<void> MaterialInstanceWindow::BuildDocks(const MaterialInstanceWindowArgs
 
     if (ready) {
         ready = area.SetHideTabWell(MaterialInstanceEditorViewportTab, true);
+    }
+
+    if (ready) {
+        ready = area.SetClosedPlace(MaterialInstanceEditorPlatformStatsTab,
+                                    MaterialInstanceEditorViewportTab, ui::DockSide::Bottom,
+                                    InstanceStatsShare);
     }
 
     // 미리보기 설정은 닫혀 있고, 열면 세부와 한 묶음이다(UE).
@@ -297,6 +314,13 @@ MaterialInstanceWindow::BuildCommands(const MaterialInstanceWindowArgs& args) no
     // 참조로 쥐기 때문이다.
     const WeakPtr<MaterialInstanceWindow> weak = WeakFromThis();
     commands_ = Move(made.Value());
+    if (auto mapped = commands_->Map(MaterialInstanceEditorPlatformStatsCommand,
+                                     MaterialTabToggle(WeakPtr<ui::DockManager>(docks_),
+                                                       MaterialInstanceEditorPlatformStatsTab));
+        !mapped) {
+        return mapped;
+    }
+
     return commands_->Map(
         MaterialInstanceEditorShowInactiveCommand,
         {.execute = Delegate<void()>::CreateLambda([weak]() noexcept {
@@ -326,6 +350,10 @@ void MaterialInstanceWindow::Release() noexcept {
 
     if (preview_) {
         preview_->Release();
+    }
+
+    if (platformStats_) {
+        platformStats_->Release();
     }
 
     // 적던 값을 놓으며 쓸 수 있어 편집보다 세부를 먼저 놓는다.
@@ -363,10 +391,12 @@ void MaterialInstanceWindow::Update() noexcept {
 
     preview_->SetValues(values);
     preview_->Update();
+    UpdatePlatformStats();
 }
 
 bool MaterialInstanceWindow::NeedsFrames() const noexcept {
-    return !released_ && (editing_->HasPending() || preview_->NeedsFrames());
+    return !released_ &&
+           (editing_->HasPending() || preview_->NeedsFrames() || PlatformStatsNeedFrames());
 }
 
 bool MaterialInstanceWindow::ShowsInactive() const noexcept {

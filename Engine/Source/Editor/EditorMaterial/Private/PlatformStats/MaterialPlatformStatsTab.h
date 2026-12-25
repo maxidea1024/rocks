@@ -46,6 +46,8 @@ public:
         // 둘 중 하나라도 없으면(형식을 읽지 못함) 안내만 보인다. Stop까지 산다.
         const MaterialPlatformStats* stats = nullptr;
         MaterialPlatformChoice* choice = nullptr;
+        // Settings 메뉴에서 파생 인스턴스를 다루는 방법을 고를 수 있는가다(머티리얼 창).
+        bool hasDerivedInstances = false;
         SharedPtr<ui::TextShaper> shaper;
         ui::Platform platform{};
     };
@@ -93,6 +95,7 @@ private:
     // 갈래의 형식을 체크 항목으로 더한다.
     Result<void> FillPlatforms(ui::MenuBuilder& menu, MaterialPlatformCategory category) noexcept;
     Result<void> FillQualities(ui::MenuBuilder& menu) noexcept;
+    void AddDerivedChoices(ui::MenuBuilder& menu) noexcept;
     void TogglePlatform(const MaterialPlatform& platform) noexcept;
     void ToggleQuality(material::MaterialQualityLevel quality) noexcept;
     void CopyStats() noexcept;
@@ -102,6 +105,7 @@ private:
     MaterialPlatformChoice* choice_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     ui::Platform platform_{};
+    bool hasDerivedInstances_ = false;
     SharedPtr<ui::VerticalStack> content_;
     SharedPtr<ui::ActionButton> copy_;
     SharedPtr<ui::ActionButton> settings_;

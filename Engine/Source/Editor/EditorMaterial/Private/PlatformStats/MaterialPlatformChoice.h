@@ -58,6 +58,12 @@ public:
     // 오류: 다른 품질 InvalidArgument, 나머지는 위와 같다.
     Result<void> Show(material::MaterialQualityLevel quality, bool isShown) noexcept;
 
+    MaterialDerivedInstanceStats DerivedInstances() const noexcept {
+        return Values().derivedInstances;
+    }
+    // 오류: 없는 값 InvalidArgument, 나머지는 위와 같다.
+    Result<void> SetDerivedInstances(MaterialDerivedInstanceStats value) noexcept;
+
     // 고른 것이 바뀔 때마다 커진다(처음 1).
     uint64 Revision() const noexcept {
         return revision_;

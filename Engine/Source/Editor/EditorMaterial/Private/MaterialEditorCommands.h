@@ -3,11 +3,10 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/StringView.h>
+#include <UiFramework/Application/Commands.h>
 
 namespace rocks::ui {
-class BindingManager;
-class CommandList;
-class CommandSet;
 class DockManager;
 } // namespace rocks::ui
 
@@ -42,6 +41,13 @@ struct MaterialEditorCommandTargets {
 // Find Results 탭을 앞에 열고 그 화면을 준다. 없거나 열지 못하면 null이다(까닭은 Error 로그).
 SharedPtr<GraphFindResults> OpenMaterialFindResults(const WeakPtr<ui::DockManager>& docks,
                                                     const WeakPtr<GraphFindResults>& find) noexcept;
+
+// 탭을 열고 닫는 명령의 동작이다. 다른 탭 뒤에 있어도 열린 탭이므로 닫는다(UE). 열려 있으면
+// 체크다. tab은 상수 id다. 독 영역이 사라지면 꺼진다.
+//
+// 사용 예:
+//   (void)list.Map(StatsCommand, MaterialTabToggle(docks, StatsTab));
+ui::CommandAction MaterialTabToggle(const WeakPtr<ui::DockManager>& docks, StringView tab) noexcept;
 
 // 머티리얼 편집기 창 명령 목록을 만든다(Docs/Design/MaterialEditor 5.8절 ME1c2 세부 3): Home·연결선
 // Curve·Line은 캔버스에, Search, Stats, Platform Stats는 자기 탭에 잇는다(10.2절 MEF2, 11.2절

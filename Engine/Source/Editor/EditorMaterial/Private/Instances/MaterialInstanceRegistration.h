@@ -46,10 +46,13 @@ class EditorViewportModuleApi;
 class MaterialEditorPreferences;
 class MaterialHierarchyMenu;
 class MaterialInstanceWindow;
+class MaterialPlatformChoice;
 class MaterialPreview;
 class MenuFillContext;
 class ShellAssetBrowsing;
 class ShellExtensions;
+class ShellHostProfile;
+struct MaterialPlatforms;
 struct PanelSelfCheckContext;
 
 // MaterialInstance의 셸 등록이다(Docs/Design/MaterialEditor 15.5절): 에셋 종류(부모 없는 새
@@ -76,6 +79,9 @@ public:
         // 미리보기 조명을 저장할 모듈이다(없으면 그 창에만 남는다).
         EditorViewportModuleApi* viewports = nullptr;
         const MaterialSettingsOpener* openSettings = nullptr;
+        // Platform Stats의 형식을 창마다 읽는다(읽지 못하면 null)과 고른 것이다.
+        Delegate<SharedPtr<const MaterialPlatforms>(ShellHostProfile*)> platforms{};
+        MaterialPlatformChoice* platformChoice = nullptr;
     };
 
     explicit MaterialInstanceRegistration(Allocator& allocator) noexcept;

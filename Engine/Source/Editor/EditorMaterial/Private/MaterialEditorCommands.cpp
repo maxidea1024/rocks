@@ -40,7 +40,8 @@ ui::CommandAction MaterialSearchAction(const MaterialEditorCommandTargets& targe
                 })};
 }
 
-// 탭 토글이다. 다른 탭 뒤에 있어도 열린 탭이므로 닫는다(UE). tab은 상수 id다.
+} // namespace
+
 ui::CommandAction MaterialTabToggle(const WeakPtr<ui::DockManager>& docks,
                                     StringView tab) noexcept {
     return {.execute = Delegate<void()>::CreateLambda([docks, tab]() noexcept {
@@ -63,6 +64,8 @@ ui::CommandAction MaterialTabToggle(const WeakPtr<ui::DockManager>& docks,
                 return area && area->IsOpen(tab);
             })};
 }
+
+namespace {
 
 ui::CommandAction MaterialApplyAction(const WeakPtr<MaterialApplyFlow>& weak) noexcept {
     return {.execute = Delegate<void()>::CreateLambda([weak]() noexcept {

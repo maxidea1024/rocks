@@ -118,8 +118,11 @@ Result<void> AddParents(EditorPackageSet& packages, const AssetIndex& index, Ass
     return Result<void>::Success();
 }
 
-Result<void> AddInstances(EditorPackageSet& packages, const AssetIndex& index, AssetId asset,
-                          Array<MaterialHierarchyItem>& out) noexcept {
+} // namespace
+
+Result<void> ReadMaterialInstancesOf(EditorPackageSet& packages, const AssetIndex& index,
+                                     AssetId asset, Array<MaterialHierarchyItem>& out) noexcept {
+    out.Clear();
     const TypeId instanceType = ObjectTypeIdOf<MaterialInstance>();
     // 여는 동안 색인이 바뀔 수 있어 id로 옮겨 적는다.
     Array<AssetId> candidates(out.GetAllocator());
@@ -185,17 +188,14 @@ Result<void> AddInstances(EditorPackageSet& packages, const AssetIndex& index, A
     return Result<void>::Success();
 }
 
-} // namespace
-
 Result<void> ReadMaterialHierarchy(EditorPackageSet& packages, const AssetIndex& index,
                                    AssetId asset, MaterialHierarchy& out) noexcept {
     out.parents.Clear();
-    out.instances.Clear();
     if (auto added = AddParents(packages, index, asset, out.parents); !added) {
         return added;
     }
 
-    return AddInstances(packages, index, asset, out.instances);
+    return ReadMaterialInstancesOf(packages, index, asset, out.instances);
 }
 
 } // namespace rocks::editor

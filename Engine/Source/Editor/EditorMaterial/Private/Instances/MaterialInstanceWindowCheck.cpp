@@ -463,7 +463,8 @@ bool MaterialInstanceWindow::SelfCheck(const PanelSelfCheckContext& context) noe
                CaptureComboMenu(FindIconCombo(FindWindowRoot(*docks_), MaterialEditorHierarchyIcon),
                                 InstanceCheckHierarchyCaptureName, context),
                "the hierarchy menu shows the parent") &&
-           expect(CheckGroupMenu(context), "a group turns its parameters on and off"));
+           expect(CheckGroupMenu(context), "a group turns its parameters on and off") &&
+           expect(CheckPlatformStats(context), "the Platform Stats tab counts the shaders"));
     SetShowsInactive(showedInactive);
     Update();
     return passed;

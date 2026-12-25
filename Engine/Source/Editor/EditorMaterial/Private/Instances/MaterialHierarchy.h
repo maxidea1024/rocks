@@ -53,6 +53,10 @@ struct MaterialHierarchy {
 Result<void> ReadMaterialHierarchy(EditorPackageSet& packages, const AssetIndex& index,
                                    AssetId asset, MaterialHierarchy& out) noexcept;
 
+// asset의 바로 아래 인스턴스만 out에 담는다(먼저 비운다). 나머지는 위와 같다.
+Result<void> ReadMaterialInstancesOf(EditorPackageSet& packages, const AssetIndex& index,
+                                     AssetId asset, Array<MaterialHierarchyItem>& out) noexcept;
+
 } // namespace rocks::editor
 
 #endif // ROCKS_WITH_EDITOR_DATA

@@ -152,15 +152,21 @@ inline constexpr StringView MaterialInstanceEditorViewportTab = "MaterialInstanc
 inline constexpr StringView MaterialInstanceEditorDetailsTab = "MaterialInstanceEditor.Details";
 inline constexpr StringView MaterialInstanceEditorPreviewSceneTab =
     "MaterialInstanceEditor.PreviewScene";
+inline constexpr StringView MaterialInstanceEditorPlatformStatsTab =
+    "MaterialInstanceEditor.PlatformStats";
 inline constexpr StringView MaterialInstanceEditorCommandSetName = "Strata.MaterialInstanceEditor";
 // 명령 id 영역이다("STRAMTIN").
 inline constexpr uint64 MaterialInstanceEditorCommandDomain = 0x535452414D54494Eull;
 // 지금 결과에 닿지 않는 파라미터도 보일지다(토글 — UE ShowAllMaterialParameters).
 inline constexpr Guid MaterialInstanceEditorShowInactiveCommand{MaterialInstanceEditorCommandDomain,
                                                                 1};
+// Platform Stats 탭을 열고 닫는다(UE TogglePlatformStats). 탭이 열려 있으면 체크다.
+inline constexpr Guid MaterialInstanceEditorPlatformStatsCommand{
+    MaterialInstanceEditorCommandDomain, 2};
 inline constexpr StringView MaterialInstanceEditorToolBarName =
     "AssetEditor.MaterialInstanceEditor.ToolBar";
 inline constexpr StringView MaterialInstanceEditorToolsSection = "MaterialInstanceTools";
+inline constexpr StringView MaterialInstanceEditorStatsSection = "Stats";
 inline constexpr StringView MaterialInstanceEditorHierarchyMenuName =
     "AssetEditor.MaterialInstanceEditor.ToolBar.Hierarchy";
 
