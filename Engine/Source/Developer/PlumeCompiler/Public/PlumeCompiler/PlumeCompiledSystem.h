@@ -5,6 +5,7 @@
 #include <PlumeCompiler/PlumeCompileMessage.h>
 #include <PlumeCompiler/PlumeCompiledEmitter.h>
 #include <PlumeCompiler/PlumeCompiledScript.h>
+#include <Plume/PlumeCompiledStaticVariable.h>
 #include <Plume/PlumeLiveConstant.h>
 
 // 시스템 합성 결과다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2
@@ -22,6 +23,10 @@
 // - emitters: 요청 slot 순서다(비활성 이미터는 스크립트 없이 자리만).
 // - emitterOrder: 활성 이미터 slot의 실행 차례다(08.21.3절 — 의존 우선순위 오름차순, 같으면 slot
 //   차례). 순환은 뒤 간선 하나만 무시한다(EmitterOrderCycle Warning).
+// - staticVariables: 시스템 생성·갱신 스크립트의 static 변수 기록을 합친 것이다(System.·풀린 이미터
+//   이름 — ASCII 대소문자 무시 순, 두 스크립트 값이 다르면 갱신 값과 StaticVariableScriptsDiffer
+//   Warning — Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md 10.17.2절). 형식 구역
+//   StaticVariables가 담는다.
 //
 // 사용 예:
 //   auto compiled = CompilePlumeSystem(request);
@@ -48,6 +53,7 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledSystem {
     Array<PlumeCompiledEmitter> emitters;
     Array<PlumeLiveConstant> liveConstants;
     Array<int32> emitterOrder;
+    Array<PlumeCompiledStaticVariable> staticVariables;
 };
 
 } // namespace rocks

@@ -1076,7 +1076,8 @@ uint32 PlumeScriptTranslator::AttributeDefault(StringView text, PlumeTypeId type
 }
 
 uint32 PlumeScriptTranslator::WriteParameter(uint32 at, uint32 head, Name name, Name original,
-                                             uint32 value, Guid node, Name pin) noexcept {
+                                             uint32 value, Guid node, Name pin,
+                                             bool staticWrite) noexcept {
     NameLease lease;
     const StringView text = NameText(name, lease);
     // 입자 단계의 별칭 전 System.·Emitter.는 외부 상수다(UE IsExternalConstantNamespace — 이름공간
@@ -1118,10 +1119,12 @@ uint32 PlumeScriptTranslator::WriteParameter(uint32 at, uint32 head, Name name, 
     }
 
     if (!written.IsError()) {
+        // static 여부도 타입이다(UE static int와 int는 다른 타입 — 10.17.2절).
         for (uint32 entry = head; entry != FrontNone; entry = entries_[entry].parent) {
-            const FrontValue& earlier = values_[entries_[entry].value];
-            if (entries_[entry].name == name && !earlier.IsError() &&
-                earlier.type != written.type) {
+            const FrontMapEntry& earlierEntry = entries_[entry];
+            const FrontValue& earlier = values_[earlierEntry.value];
+            if (earlierEntry.name == name && !earlier.IsError() &&
+                (earlier.type != written.type || earlierEntry.staticWrite != staticWrite)) {
                 Report(PlumeCompileMessageCode::TypeMismatch, node, pin, text);
                 return head;
             }
@@ -1138,6 +1141,7 @@ uint32 PlumeScriptTranslator::WriteParameter(uint32 at, uint32 head, Name name, 
     entry.parent = head;
     entry.name = name;
     entry.value = value;
+    entry.staticWrite = staticWrite;
     if (!entries_.TryPushBack(entry)) {
         outOfMemory_ = true;
         return head;
@@ -1157,7 +1161,41 @@ bool PlumeScriptTranslator::LatestWrite(uint32 head, Name name, uint32& value) c
     return false;
 }
 
+bool PlumeScriptTranslator::CommitStatics(uint32 head, Guid node) noexcept {
+    // 사슬의 같은 이름 쓰기를 모두 본다(가장 늦은 쓰기만이 아니다 — UE는 쓰기마다 비교, NHT:6409).
+    for (uint32 entry = head; entry != FrontNone; entry = entries_[entry].parent) {
+        const FrontMapEntry& write = entries_[entry];
+        const FrontValue& value = values_[write.value];
+        NameLease lease;
+        const StringView text = NameText(write.name, lease);
+        if (!write.staticWrite || value.IsError() || !value.isStatic || !IsDataSetName(text)) {
+            continue;
+        }
+
+        PlumeStaticVariableWrite* recorded = nullptr;
+        for (PlumeStaticVariableWrite& earlier : staticWritten_) {
+            recorded = earlier.name == write.name ? &earlier : recorded;
+        }
+
+        if (recorded == nullptr) {
+            if (!staticWritten_.TryPushBack(
+                    PlumeStaticVariableWrite{write.name, value.type, value.staticValue})) {
+                return false;
+            }
+        } else if (recorded->value != value.staticValue) {
+            Report(PlumeCompileMessageCode::StaticVariableInconsistent, node, Name(), text);
+        }
+    }
+
+    return true;
+}
+
 bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
+    if (!CommitStatics(head, node)) {
+        outOfMemory_ = true;
+        return true;
+    }
+
     // 쓴 데이터셋 속성(가장 늦은 쓰기만 — 시스템·이미터 단계는 인스턴스 이름).
     for (uint32 entry = head; entry != FrontNone; entry = entries_[entry].parent) {
         NameLease lease;

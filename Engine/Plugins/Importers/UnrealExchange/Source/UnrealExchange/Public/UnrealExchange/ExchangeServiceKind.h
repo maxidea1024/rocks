@@ -16,7 +16,7 @@ namespace rocks {
 
 // 서비스 임포트로 들이는 교환 클래스 수와 순서다(텍스처 다섯 + 정적 메시 + 스켈레톤 + 스킨 메시 +
 // 애니메이션 클립 + 머티리얼 + 물리 재질 + 머티리얼 함수 + 파라미터 컬렉션 + 함수 인스턴스 +
-// 머티리얼 인스턴스 + 물리 에셋 + 스칼라 커브 + montage).
+// 머티리얼 인스턴스 + 물리 에셋 + 스칼라 커브 + AnimMontage).
 inline constexpr usize ExchangeServiceClassCount = 18;
 inline constexpr ExchangeClass ExchangeServiceClasses[ExchangeServiceClassCount] = {
     ExchangeClass::Texture2D,

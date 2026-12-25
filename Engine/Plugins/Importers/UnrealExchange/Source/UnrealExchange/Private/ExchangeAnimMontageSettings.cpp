@@ -59,7 +59,7 @@ constexpr ExchangeSettingRow AnimMontageRows[] = {
     // 9–10: 코드가 덤프 원문의 경로에서 프로필 이름을 읽는다(21.8절).
     Row("BlendProfileIn", Kind::Ignore),
     Row("BlendProfileOut", Kind::Ignore),
-    // 11–25: 설정이 아님(data가 정본·파생·편집기·montage가 쓰지 않는 값).
+    // 11–25: 설정이 아님(data가 정본·파생·편집기·AnimMontage가 쓰지 않는 값).
     Row("CompositeSections", Kind::Ignore),
     // 구운 표식이다. 함께 든 굽기 설정은 코드가 덤프 원문에서 보고 경고만 낸다.
     Row("TimeStretchCurve", Kind::Ignore),
@@ -87,7 +87,7 @@ constexpr ExchangeSettingRow AnimMontageRows[] = {
 
 static_assert(sizeof(AnimMontageRows) / sizeof(AnimMontageRows[0]) ==
                   ExchangeAnimMontageSettingRowCount,
-              "anim montage setting rows must match ExchangeAnimMontageSettingRowCount");
+              "AnimMontage setting rows must match ExchangeAnimMontageSettingRowCount");
 
 } // namespace exchange_anim_montage_settings
 

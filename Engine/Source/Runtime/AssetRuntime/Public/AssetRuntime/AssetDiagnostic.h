@@ -426,7 +426,11 @@ enum class AssetDiagnosticCode : uint16 {
     // (InvalidAnimationComposition — 오류), 규칙을 어긴 컴포지션을 임포트함
     // (AnimationCompositionNotPlayable — 경고, detail = 어긴 항목의 번호, 규칙 이름은 로그).
     InvalidAnimationComposition,
-    AnimationCompositionNotPlayable
+    AnimationCompositionNotPlayable,
+    // Plume Mesh LOD 값 쿠킹(Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md 10.17.2절
+    // PU7d1 — 경고, setting = 메시 원소 번호, binding 이름은 로그): 원소의 지금 lodMode가 쓰는 LOD
+    // binding이 시스템이 기록한 static int 변수를 가리키지 않아 binding 기본값을 썼다.
+    PlumeMeshLodBindingUnresolved
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

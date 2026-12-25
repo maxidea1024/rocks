@@ -219,3 +219,4 @@
 | PUD238 | Emitter 메시 번호는 원소 번호(`sourceIndex`)와 비교 | 차이(UE 결함) | 10.17.6절 | UE 풀린 목록 번호 |
 | PUD239 | 시스템 생성·갱신의 static 값이 다르면 갱신 값과 Warning `StaticVariableScriptsDiffer`, `Particles.` 기록은 시스템 구역에 합치지 않음 | 차이 | 10.17.2절 | 스크립트 사이 Error |
 | PUD240 | 길이 0인 Mesh 고정 축은 `(0, 0, 1)`과 Warning 한 번 | 차이 | 10.17.5절 | 조용히 / 그리지 않음 |
+| PUD241 | 컴포넌트 객체 User override는 `SoftObjectRef`와 `ComponentAssetLoader` slot 범위로 연다(저장소엔 준비 통지 뒤 에셋 Registry handle) | 차이(Registry 구조) | 10.17.4절 | `ObjectHandle` 인자·`ObjectRefArray`(Registry 경계를 넘는 하드 참조라 불가) |
