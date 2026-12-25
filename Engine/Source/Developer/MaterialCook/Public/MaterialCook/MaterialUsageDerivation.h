@@ -18,6 +18,8 @@
 // 스레드: 색인 소유 스레드 전용이다.
 namespace rocks {
 
+// material 항목이 미리보기 사본이면(AssetIndexEntry::copyOf) 원본의 용도를 유도한다.
+//
 // out을 비우고 유도한 정점 입력 타입 이름을 byte 순·중복 없이 담는다(out의 allocator). 오류: 할당
 // 실패, AssetId로 읽지 못하거나 null인 `TerrainMaterial` 태그 값 InvalidArgument(영어 Log Error —
 // 참조자 id·값, out은 빈 목록).

@@ -6,20 +6,22 @@
 #include <MeshSource/MeshSource.h>
 #include <PhysicsAssets/SimpleCollision.h>
 
-// 기본 도형 기하다(Docs/Design/RocksStrata 36.3절 24 STD228 — UE `/Engine/BasicShapes` 다섯 도형의
+// 기본 도형 기하다(Docs/Design/RocksStrata 36.3절 24 STD228 — UE `/Engine/BasicShapes` 도형의
 // 크기·축 관례, 기하는 Rocks가 짓는다). 도형 원본 임포터(BasicShapeImporter)와 시험이 쓴다.
 namespace rocks {
 
-// 기본 도형 다섯이다(UE Shapes 분류 순서).
+// 기본 도형이다. 앞의 다섯은 UE Shapes 분류 순서이고, ShaderBall은 머티리얼 미리보기의 셰이더
+// 볼이다(Docs/Design/MaterialEditor 12.5절 MED36 — 배치 목록에는 없다).
 enum class BasicShape : uint8 {
     Cube,
     Sphere,
     Cylinder,
     Cone,
-    Plane
+    Plane,
+    ShaderBall
 };
 
-inline constexpr uint32 BasicShapeCount = 5;
+inline constexpr uint32 BasicShapeCount = 6;
 
 // 도형 크기(cm — 한 변·지름·높이)와 반 크기다(원점이 중심).
 inline constexpr float BasicShapeSize = 100.0f;
@@ -50,8 +52,8 @@ ROCKS_MESHTOOLS_API bool FindBasicShape(StringView name, BasicShape& out) noexce
 ROCKS_MESHTOOLS_API Result<void> BuildBasicShapeMesh(BasicShape shape, MeshSource& mesh) noexcept;
 
 // shape의 단순 충돌을 빈 collision·convexes에 쓴다(STD228): Cube 상자(크기 100), Sphere 구(반지름
-// 50), Plane 두께 0 상자(100 × 100 × 0), Cylinder·Cone 볼록 하나(둘레 점과 그 hull 삼각형 — 바깥
-// 감김, convexes[0]이 collision.convexes[0]의 점·index다).
+// 50), Plane 두께 0 상자(100 × 100 × 0), Cylinder·Cone·ShaderBall 볼록 하나(둘레 점과 그 hull
+// 삼각형 — 바깥 감김, convexes[0]이 collision.convexes[0]의 점·index다).
 //
 // 오류: collision·convexes가 비어 있지 않으면 InvalidArgument, 할당 실패.
 ROCKS_MESHTOOLS_API Result<void> BuildBasicShapeCollision(BasicShape shape,

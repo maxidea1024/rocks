@@ -429,6 +429,17 @@ TEST(EditorPreviewViewport_ShowsNoticeOverScene) {
     CHECK(viewport.Hint() == EditorPreviewHint::None && viewport.IsNoticeShown());
     viewport.SetNotice(Text());
     CHECK(!viewport.IsNoticeShown());
+
+    // 오른쪽 아래 글도 규칙이 같고 알림 글과 따로다.
+    CHECK(!viewport.IsCornerTextShown());
+    viewport.SetCornerText(Invariant("Shaders: 12"));
+    CHECK(viewport.IsCornerTextShown() && !viewport.IsNoticeShown());
+    viewport.SetPreparing(true);
+    CHECK(!viewport.IsCornerTextShown());
+    viewport.SetPreparing(false);
+    CHECK(viewport.IsCornerTextShown());
+    viewport.SetCornerText(Text());
+    CHECK(!viewport.IsCornerTextShown());
 }
 
 TEST(EditorPreviewViewport_HiddenTabSkipsFrames) {

@@ -298,6 +298,9 @@ TEST(EditorAssetSource_PreviewCopyIsSeparateAsset) {
     entry = CookEdited(scene, sink);
     REQUIRE(entry != nullptr);
     CHECK(!EntryReferences(*entry, FixedId(FirstDependencyId)));
+    // 사본의 항목만 원본을 가리킨다(EPS20).
+    CHECK(scene.thread.processor.LastCopy() == FixedId(PreviewId));
+    CHECK(scene.thread.processor.LastCopyOf() == FixedId(EditedId));
 
     // 원본의 편집본과 함께: 앞의 사본에는 없는 의존이 원본에만 있다.
     REQUIRE(LinkHard(scene.thread.scene, scene.edited, scene.second));

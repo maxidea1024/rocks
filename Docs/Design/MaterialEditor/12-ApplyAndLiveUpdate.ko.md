@@ -6,7 +6,7 @@
 
 그래프를 고치면 이 창의 미리보기에만 보이고, Apply나 Save를 해야 레벨에 보이게 한다. 이어서 viewport의 남은 부분과 노드 미리보기를 더한다. 미리보기 장면의 바탕은 [6장](06-Preview.ko.md), 편집본을 쿠킹하는 길은 [Strata 50장](../RocksStrata/50-UnsavedEdits.ko.md)과 [AssetSystem 22.10절](../AssetSystem/22-EditorPackageSource/22.10-EditedCopies.ko.md)이다.
 
-상태: 개정 3(2026-12-25 — ME6a 구현과 리뷰 반영, 빌드 전).
+상태: 개정 4(2026-12-25 — ME6b 세부 설계).
 
 ### 12.1 확인한 UE 5.8 사실
 
@@ -45,12 +45,13 @@
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
 | ME6a | 미리보기 에셋, Apply, 닫기 물음, Live Update 콤보의 Preview Material(12.4절) | 노드를 고치면 창의 구만 바뀌고 레벨은 그대로다. Apply하면 레벨도 바뀐다. No로 닫으면 저장하지 않은 변경이 사라지고 적용한 것은 남는다 |
-| ME6b | "Shaders: N"(이 머티리얼의 셰이더 총수 — 1.6절)과 viewport 툴바의 빠진 묶음 | 수가 쿠킹 결과와 같다. 함수를 열면 보이지 않는다 |
+| ME6b1 | "Shaders: N"(1.6절), 슬롯 고르기, ShaderBall, 미리보기 에셋의 용도(12.5절) | 수가 컴파일한 셰이더 수와 같다. 함수를 열면 보이지 않는다. 고른 슬롯만 편집 중인 머티리얼로 보인다 |
+| ME6b2 | 스킨 메시 미리보기(12.5절) | 스킨 메시를 고르면 그 메시에 머티리얼이 보인다 |
 | ME6c | Preview Scene Settings 탭(왼쪽 아래 — 4.1a절) | 프로필·조명·환경을 바꾸면 미리보기가 바뀐다. 탭을 Window 메뉴로 여닫는다 |
 | ME6d | 노드 미리보기, 콤보의 나머지 둘, 노드 메뉴의 Start·Stop Previewing Node(Shift+Space)·Enable·Disable Realtime Preview·Force Refresh Previews(Space) | 노드를 펼치면 결과 그림이 보인다. 상류 값을 고치면 그 노드의 그림이 바뀐다 |
 | ME6e | UI 도메인의 2D 미리보기 | UI 머티리얼이 평면 그림으로 보인다 |
 
-ME6b–ME6e는 착수할 때 이 장에 절을 더해 세부를 먼저 쓴다.
+ME6c–ME6e는 착수할 때 이 장에 절을 더해 세부를 먼저 쓴다.
 
 ### 12.4 ME6a 세부
 
@@ -110,16 +111,58 @@ EditorFramework에 둔다. 편집기는 `AssetEditorArgs::appliedEdits`로 받�
 
 P는 사본을 쓰고 쿠킹한 다음에 보인다. 그때까지는 지금의 준비 표시가 보인다. 사본을 쓸 수 없으면 저장된 M을 보인다. 더 새 형식은 고칠 수도 없으므로 모습이 다르지 않다. 끊긴 import가 있는 머티리얼은 고칠 수 있으므로, 고친 뒤에는 "The latest changes could not be shown."을 보인다.
 
-### 12.5 시험
+### 12.5 ME6b 세부
+
+UE 5.8의 viewport 툴바 오른쪽은 Camera, View Modes, Performance and Scalability, Preview Scene이다. Preview Scene 메뉴의 "Preview Mesh Options"에 도형 다섯, "Static Mesh in Content Browser", 슬롯 고르기가 있다. Rocks에 없는 것은 넷이다: 셰이더 수, ShaderBall, 스킨 메시, 슬롯 고르기.
+
+| UE 사실 | 근거 |
+|---|---|
+| 도형 순서는 Sphere, Cylinder, Plane, Cube, ShaderBall이다 | `MaterialEditorViewportToolbarMenuContext`·`SMaterialEditor3DPreviewViewport` |
+| 메시 고르기는 StaticMesh와 SkeletalMesh를 받는다 | `SetPreviewAsset` |
+| 슬롯 메뉴의 이름은 "Mesh material slots to use when previewing material"이고, 메시에 슬롯이 있을 때만 켜진다 | 슬롯 하위 메뉴 |
+| 슬롯 메뉴는 고른 뒤에도 열려 있다. "All Slots", "None", 구분선, 슬롯마다 40×40 그림과 "{번호}: {슬롯 이름}" 체크다. 그림은 그 슬롯의 원래 머티리얼이다 | 같은 메뉴 |
+| 처음 값은 0번 슬롯 하나다. 메시마다 따로 두지 않고 번호로 기억한다. 끈 슬롯은 메시의 원래 머티리얼로 보인다 | `UMaterialEditorOptions::PreviewMeshMaterialSlots` 기본 `{0}` |
+| "Shaders: {0}"은 셰이더 맵이 없으면 비어 있다. 컴파일하는 동안도 비어 있다. 함수 편집기에서는 숨는다 | `SMaterialEditor3DPreviewViewport` 5622–5636행 |
+
+#### 결정
+
+- **MED33 셰이더 수는 공급자가 센다.** 개발 셰이더 공급자가 실패를 올리는 표(11.6절 MES13)에 묶음마다 컴파일한 셰이더 수도 올린다. 라이브러리에서 그 묶음의 항목을 센 값이다. 쿠킹 목록이 아니라 실제로 만든 것을 세므로 "컴파일되지 않았는데 수가 보이는" 일이 없다.
+  - 표의 이름을 `DevelopmentMaterialFailures`에서 `DevelopmentMaterialResults`로 바꾼다. 실패만 담지 않기 때문이다.
+  - 편집기는 셰이더 오류처럼 생성 원문으로 묶음을 찾는다(MES14). 같은 원문의 묶음이 여럿이면 가장 큰 수다. 용도가 더 넓은 쪽이다.
+  - 수를 모르면(컴파일 중, 실패, 번역 오류) 글을 비운다.
+- **MED34 자리.** viewport 오른쪽 아래 상자다. 모양은 왼쪽 아래 안내 상자와 같다. 가운데 안내 글이 보이는 동안은 숨긴다. `EditorPreviewViewport::SetCornerText`로 넣는다. Live Update를 끄면 진단이 멈춰 있으므로 보이는 판의 수가 남는다.
+- **MED35 슬롯 고르기.** 설정 `MaterialEditorSettings::previewSlots`는 슬롯 번호의 비트 묶음이다(64칸 — `ComponentMaterialSlotCount`). 처음 값은 UE처럼 0번 하나다.
+  - 켠 슬롯에만 P를 넣고 끈 슬롯의 override는 비운다.
+  - 메뉴는 메시 콤보 아래의 하위 메뉴 "Material Slots"다. 글은 짧게 하고 UE의 긴 이름은 툴팁에 둔다. 줄의 구성과 순서는 UE와 같다. 메시에 슬롯이 하나도 없으면(로드 전 포함) 꺼진다.
+  - "All Slots"와 "None"은 이 메시의 슬롯만 켜고 끈다. 다른 번호의 기억은 그대로다(UE와 같다).
+  - 고른 뒤에도 메뉴가 열려 있다. `MenuAction`에 `keepsMenuOpen`을 더한다. 체크 줄도 같은 길이다.
+  - 슬롯 이름과 원래 머티리얼은 미리보기 월드가 로드한 메시에서 읽는다. 패키지를 따로 열지 않는다.
+- **MED36 ShaderBall은 직접 만든다.** 엔진 셰이더볼은 UE의 에셋이라 쓰지 않는다. `BasicShape::ShaderBall`을 더한다. 회전체 하나로, 넓은 받침과 가는 목, 둘레에 홈이 있는 공이다. 평평한 면, 큰 곡면, 좁은 홈이 한 번에 보인다. 크기는 다른 도형과 같은 100 cm다. 에셋은 `/Engine/Editor/Preview/ShaderBall`이다. 게임 콘텐츠가 고를 도형이 아니므로 `/Engine/BasicShapes`에 두지 않는다.
+- **MED37 스킨 메시(ME6b2).** 선택기가 StaticMesh와 SkeletalMesh를 보인다. 스킨 메시를 고르면 미리보기의 액터가 `SkeletalMeshActor`다. 애니메이션은 없고 기준 자세다(UE와 같다).
+- **MED38 미리보기 에셋의 용도.** 쿠커는 머티리얼을 쓰는 에셋을 거꾸로 훑어 버텍스 입력 종류를 정한다(MaterialSystem 12.8절). P는 아무도 가리키지 않으므로 그대로는 M보다 좁다. 이 경우 M만 입자에 쓰이면 P와 M의 셰이더가 달라져, Apply할 때 다시 컴파일한다.
+  - P의 색인 항목이 M을 가리킨다(`AssetIndexEntry::copyOf`). 쿠커는 `copyOf`가 있으면 M의 용도로 정한다.
+  - ME6b2는 `shownOn`(미리보기가 보이는 메시)도 더한다. 그 메시의 버텍스 입력 종류를 용도에 더한다. 그래서 `Used with Skeletal Mesh` 없이도 미리보기가 그려진다.
+
+#### 구현
+
+1. **표.** `ShaderCompiler`의 `DevelopmentMaterialResults`: `AddFailure`, `AddCompiled(formatId, bundleId, count)`, `FindFailure`, `ShaderCount(formatId, bundleId)`(없으면 0). 공개·비우기 규칙은 실패와 같다(빠짐없이 끝낸 다시 만들기만 공개).
+2. **세기.** `ShaderLibraryReloader`가 빈 묶음을 버릴 때 라이브러리 항목을 이미 훑는다. 그 자리에서 남긴 묶음마다 수를 세어 보고에 넣는다.
+3. **편집기.** `ReadMaterialShaderReport`가 결과와 함께 수를 돌려준다. `MaterialDiagnosis::ShaderCount()`는 없으면 빈 값이다. 창이 바뀐 때만 viewport에 넣는다.
+4. **메시의 슬롯.** `ComponentAssetLoader`가 든 메시의 `materialSlots`에서 슬롯 이름과 기본 머티리얼을 읽는다.
+5. **ShaderBall.** `BasicShapeMesh`가 옆 선을 돌려 만든다. 꼭짓점 법선은 옆 선의 접선에서 구하고 받침 모서리는 나눈다. UV는 둘레와 옆 선 길이다. 라이트맵 UV와 충돌(볼록 껍질)은 다른 도형과 같은 길이다. 임포터 `.rshape`의 이름은 `ShaderBall`이다.
+6. **색인.** 원천이 스냅숏에 사본을 다시 읽은 뒤 `AssetIndex::MarkCopy`로 `copyOf`를 적는다. 스냅숏 복사는 그 값을 옮긴다(AssetSystem 22.10절 EPS20).
+
+### 12.6 시험
 
 - **AssetDatabase**: 다른 id로 쓴 사본을 그 id로 읽음, 원본 정보·파일·dirty가 그대로임, 잘못된 id.
 - **EditorAssetSource**: 22.10절의 미리보기 사본 시험.
 - **EditorBackend**: `CaptureObject`·`RestoreObject`로 값과 참조가 돌아옴, undo·redo, 저장된 상태에서 뜬 것은 dirty가 지워짐, 뜬 뒤 저장했으면 dirty로 남음, 다른 패키지의 기록은 그대로임, 할당 실패.
 - **EditorFramework** `ShellAppliedEdits_*`: 잡은 뒤의 편집은 P만 씀, Apply가 M을 씀, 저장이 적용으로 셈, 저장된 상태로 undo한 뒤의 Apply, Live Update 끄고 켜기, hook이 올린 세대, 토큰 놓기, 잡지 않은 에셋은 50장 그대로.
 - **EditorMaterial**: Apply 단추가 켜지고 꺼지는 때, 오류 물음과 Cancel, 닫기 물음의 세 답과 끝내기 취소 뒤의 편집, 설정 저장.
+- **ME6b**: 표의 수와 공개·비우기, 묶음 셋 가운데 하나가 실패한 다시 만들기의 수, 같은 원문의 두 묶음, 수를 모르는 네 경우. 슬롯 비트와 설정 왕복, 끈 슬롯의 원래 머티리얼, 슬롯이 늘어난 새 판, 메뉴가 열린 채인지. ShaderBall의 크기·닫힌 면·법선·UV 범위·충돌. `copyOf`가 있는 항목의 용도가 M과 같음. self-test는 `MaterialShaderBall.ppm`·`MaterialSlots.ppm`을 남긴다.
 - **self-test**: 머티리얼을 쓰는 메시 창을 레벨 대신 연다(둘 다 적용한 머티리얼을 본다). 구는 바뀌고 큐브는 그대로인지, Apply 뒤 큐브가 바뀌는지, undo 뒤에도 적용한 모습이 남는지를 픽셀 수로 본다(Strata 50.6절). 창 검사는 Apply와 Live Update가 켜지고 꺼지는 때를 본다. `MaterialApply*.ppm`을 남기고 눈으로 본다.
 
-### 12.6 알려진 차이
+### 12.7 알려진 차이
 
 - UE는 숫자 파라미터의 기본값을 바꾸면 Apply 전에도 그 머티리얼을 쓰는 인스턴스에 보인다(`NumericParameterDefaultChanged`). 창을 닫으면 되돌린다. 인스턴스 편집기(ME9)가 올 때 넣는다.
 - UE는 Apply 때 파생 인스턴스의 오류와 다른 플랫폼·품질의 오류도 묻는다. Rocks는 편집하는 머티리얼을 이 장치의 타깃으로만 본다. 플랫폼은 Platform Stats(ME8), 인스턴스는 ME9가 정한다.
@@ -127,10 +170,11 @@ P는 사본을 쓰고 쿠킹한 다음에 보인다. 그때까지는 지금의 �
 - 저장 전 hook이 값을 맞춘 뒤 파일 쓰기가 실패하면, 고친 것이 없어도 Apply가 켜질 수 있다. 누르면 같은 모습을 다시 적용할 뿐이다. 취소한 끌기도 같다.
 - UE는 Apply 때 셰이더 파일을 디스크에서 다시 읽는다. Rocks는 셰이더 파일이 바뀌면 바로 다시 읽으므로 할 일이 없다.
 
-### 12.7 개정 이력
+### 12.8 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-25 | 설계: UE 사실, MED27–MED32, 단계 ME6a–ME6e, ME6a 세부 |
 | 2 | 2026-12-25 | ME6a 구현. No의 되돌리기는 답한 자리에서 함(MED30), Save의 물음은 셸 연결점 `confirmSave`, Save All은 묻지 않음(MED29), 오류 물음의 글과 진단하지 못한 때 |
 | 3 | 2026-12-25 | ME6a 리뷰 반영: undo로 저장된 상태에 돌아온 미리보기도 hook을 거침, 끊긴 import의 Apply는 실패, 되돌리기 실패의 안내, 끌기 도중에 연 창의 처음 모습 |
+| 4 | 2026-12-25 | ME6b 세부(12.5절): UE 사실, MED33–MED38, ME6b1·ME6b2로 나눔 |

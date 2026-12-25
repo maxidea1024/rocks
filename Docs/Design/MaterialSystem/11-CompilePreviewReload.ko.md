@@ -128,7 +128,7 @@
   - `DevelopmentMaterialBundle`: 묶음 하나의 소유 사본이다(형식 id·셰이더 집합 id·생성 원문·traits byte·정점 입력 id·asset). `View()`가 `MaterialShaderBundle`(빌린 값)을 만든다.
   - `DevelopmentMaterialBundleSnapshot`: 묶음 배열이다. 올린 뒤에는 바꾸지 않는다(`SharedPtr<const …>` — 공급자가 컴파일하는 동안 산다).
   - `DevelopmentMaterialBundleTable`: `Publish(snapshot)`이 세대를 1 올리고 기다리는 쪽을 깨운다(null snapshot은 InvalidArgument). `Current()`는 (snapshot, 세대)다(처음은 null·0). `WaitForChange(afterGeneration, timeoutMilliseconds)`는 세대가 afterGeneration보다 커지면 true다(시간 초과는 상한일 뿐 — 판정에 쓰지 않는다). 스레드: 모두 어느 스레드에서나, 짧은 잠금이다.
-  - `PublishFailures(failures, generation)`·`Failures()`: 마지막으로 끝낸 다시 만들기에서 빠진 묶음(까닭과 그 묶음의 진단)과 그 묶음 세대다. 머티리얼 에디터가 셰이더 오류를 보인다([MaterialEditor 11.6절](../MaterialEditor/11-Stats.ko.md)).
+  - `PublishResults(results, generation)`·`Results()`: 마지막으로 끝낸 다시 만들기의 묶음별 결과와 그 묶음 세대다. 빠진 묶음은 까닭과 진단, 컴파일한 묶음은 셰이더 수를 담는다. 머티리얼 에디터가 셰이더 오류와 수를 보인다([MaterialEditor 11.6절](../MaterialEditor/11-Stats.ko.md)·[12.5절](../MaterialEditor/12-ApplyAndLiveUpdate.ko.md)).
   - `DevelopmentMaterialBundles()`: 프로세스 표 하나다(ShaderCompiler 모듈 소유 — 머티리얼 쪽이 올리고 공급자가 읽는다).
 - **`ShaderLibraryReloader::Rebuild(formatId, bundles, report, control)`.**
   - `Project` reloader이고 이미 만든 형식만 받는다(아니면 InvalidArgument·NotFound). bundles 가운데 그 형식 id의 것만 쓴다.

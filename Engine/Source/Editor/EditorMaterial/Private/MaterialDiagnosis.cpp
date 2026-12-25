@@ -121,7 +121,7 @@ Result<MaterialDiagnosisChange> MaterialDiagnosis::Update() noexcept {
 
 bool MaterialDiagnosis::HasShaderChanges() const noexcept {
     return examined_ && sources_.shaders != nullptr &&
-           sources_.shaders->FailuresRevision() != shaderRevision_;
+           sources_.shaders->ResultsRevision() != shaderRevision_;
 }
 
 Result<MaterialDiagnosisChange> MaterialDiagnosis::UpdateShaderErrors() noexcept {
@@ -137,7 +137,7 @@ Result<MaterialDiagnosisChange> MaterialDiagnosis::Present() noexcept {
     Result<void> made = Result<void>::Success();
     if (sources_.shaders != nullptr) {
         // 읽는 사이 또 끝나면 다음에 다시 본다.
-        shaderRevision_ = sources_.shaders->FailuresRevision();
+        shaderRevision_ = sources_.shaders->ResultsRevision();
         if (!translated_.source.IsEmpty()) {
             made = ReadMaterialShaderReport(*sources_.shaders, translated_.source.View(),
                                             translated_.locations.View(), shaders);
@@ -173,6 +173,7 @@ Result<void> MaterialDiagnosis::Combine(const MaterialShaderReport& shaders,
         }
     } else {
         out.statistics = translated_.statistics;
+        out.shaderCount = shaders.shaderCount;
     }
 
     // 원문이 있으면 번역에는 경고만 있으므로 오류가 여전히 앞이다.
@@ -499,6 +500,7 @@ MaterialDiagnosis::StampDependencies(const MaterialTranslationPrepared& prepared
 MaterialDiagnosisChange MaterialDiagnosis::Compare(const Findings& next) const noexcept {
     MaterialDiagnosisChange change;
     change.statistics = !(found_.statistics == next.statistics);
+    change.shaderCount = found_.shaderCount != next.shaderCount;
     change.diagnostics = !nodegraph::SameGraphDiagnostics(found_.diagnostics, next.diagnostics);
     for (usize index = 0; !change.diagnostics && index < next.titles.Size(); ++index) {
         change.diagnostics = !(found_.titles[index].View() == next.titles[index].View());

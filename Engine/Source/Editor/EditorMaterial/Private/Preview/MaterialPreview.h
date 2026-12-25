@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MaterialPreviewChoice.h"
+#include "MaterialPreviewSlots.h"
 
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/Allocator.h>
@@ -11,10 +12,12 @@
 #include <EditorFramework/Rendering/PreviewWorldHost.h>
 #include <Object/AssetId.h>
 #include <Object/Object.h>
+#include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::editor {
 
 class AssetDocument;
+class AssetThumbnailService;
 class EditorAssetSession;
 class EditorPreviewScene;
 class EditorPreviewViewport;
@@ -46,9 +49,10 @@ enum class MaterialPreviewNotice : uint8 {
 };
 
 // 머티리얼 편집기의 미리보기다(Docs/Design/MaterialEditor 6장 — UE
-// SMaterialEditor3DPreviewViewport). 미리보기 장면에 도형 하나를 놓고 편집 중인 머티리얼을 모든
-// 슬롯에 넣는다. 머티리얼은 적용하지 않은 변경까지 든 미리보기 에셋이다(12.2절 MED28). 도형은
-// 머티리얼의 preview.mesh, 없으면 사용자 설정으로 정하고, 툴바(MaterialPreviewToolBar)에서 바꾼다.
+// SMaterialEditor3DPreviewViewport). 미리보기 장면에 도형 하나를 놓고 편집 중인 머티리얼을 고른
+// 슬롯에 넣는다(처음은 0번 — 12.5절 MED35). 머티리얼은 적용하지 않은 변경까지 든 미리보기
+// 에셋이다(12.2절 MED28). 도형은 머티리얼의 preview.mesh, 없으면 사용자 설정으로 정하고,
+// 툴바(MaterialPreviewToolBar)에서 바꾼다.
 //
 // 사용 예(창 내용 짓기):
 //   auto preview = SharedPtr<MaterialPreview>::TryMake(allocator, allocator);
@@ -103,9 +107,32 @@ public:
     // 고치지 않는다(MED15). Release 뒤에는 무동작이다.
     void Choose(const MaterialPreviewChoice& choice) noexcept;
 
+    // 슬롯 slot이 편집 중인 머티리얼로 보이는가다. 끈 슬롯은 메시의 원래 머티리얼이다.
+    bool IsSlotShown(usize slot) const noexcept;
+    // 슬롯 하나, 또는 지금 메시의 모든 슬롯을 켜고 끈다. 이 창에 보이고 다음에 여는 창의 처음
+    // 값으로 저장한다. 메시에 없는 번호의 값은 그대로다. Release 뒤에는 무동작이다.
+    void ShowSlot(usize slot, bool isShown) noexcept;
+    void ShowAllSlots(bool isShown) noexcept;
+    // 지금 메시의 슬롯 수다(로드 전이면 0).
+    usize SlotCount() const noexcept;
+    // 지금 메시의 슬롯이다(ReadMaterialPreviewSlots).
+    Result<void> ReadSlots(Array<MaterialPreviewSlot>& out) const noexcept;
+
+    // 오른쪽 아래에 셰이더 수를 보인다("Shaders: N" — 12.5절 MED34). 0이면 지운다.
+    void SetShaderCount(uint32 count) noexcept;
+
     // 정적 메시 선택기에 쓰는 셸 서비스다(셸 밖이면 null).
     ShellAssetBrowsing* Browsing() const noexcept {
         return browsing_;
+    }
+
+    // 슬롯 메뉴의 그림과 글에 쓰는 셸 서비스다(썸네일은 셸 밖이면 null).
+    AssetThumbnailService* Thumbnails() const noexcept {
+        return thumbnails_;
+    }
+
+    const SharedPtr<ui::TextShaper>& Shaper() const noexcept {
+        return shaper_;
     }
 
     // self-test 검사다: 머티리얼이 보일 때까지 프레임을 돌리고 처음 도형(MaterialPreview.ppm)과
@@ -129,6 +156,10 @@ private:
     void Show(const MaterialPreviewChoice& choice) noexcept;
     AssetId MeshOf(const MaterialPreviewChoice& choice) const noexcept;
     Result<void> SetSlots(usize first, usize count) noexcept;
+    // 고른 슬롯을 바꿔 저장하고 메시에 넣는다.
+    void ChangeSlots(uint64 slots) noexcept;
+    // 메시에 편집 중인 머티리얼로 보이는 슬롯이 있는가다.
+    bool ShowsMaterial(usize slots) const noexcept;
     void ReadDocument() noexcept;
     // 보일 에셋이 바뀌었으면 슬롯을 바꾼다.
     void UpdateAsset() noexcept;
@@ -143,7 +174,9 @@ private:
     ShellSceneRendering* scenes_ = nullptr;
     PreviewWorldHost* host_ = nullptr;
     ShellAssetBrowsing* browsing_ = nullptr;
+    AssetThumbnailService* thumbnails_ = nullptr;
     EditorAssetSession* assets_ = nullptr;
+    SharedPtr<ui::TextShaper> shaper_{};
     const AssetDocument* document_ = nullptr;
     MaterialEditorPreferences* preferences_ = nullptr;
     const MaterialApplyFlow* applying_ = nullptr;
@@ -155,7 +188,9 @@ private:
     EditedValues edited_{};
     // ReadDocument가 본 문서 revision이다.
     uint64 seenRevision_ = 0;
-    // 머티리얼을 넣은 슬롯 수다.
+    // 고른 슬롯의 비트 묶음이다(MaterialEditorSettings::previewSlots).
+    uint64 slots_ = 1;
+    // 값을 정한 슬롯 수다.
     usize filledSlots_ = 0;
     bool meshMissing_ = false;
     // 메시가 보이고 로드가 끝났는데 머티리얼이 렌더 캐시에 없는 프레임 수다.

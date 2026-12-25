@@ -49,6 +49,10 @@ public:
     // SetPreview와 같다.
     Result<void> SetLivePreview(bool isLive) noexcept;
 
+    // 다음에 여는 창이 편집 중인 머티리얼로 보일 메시 슬롯을 바꾸고 저장한다(같으면 무동작). 오류는
+    // SetPreview와 같다.
+    Result<void> SetPreviewSlots(uint64 slots) noexcept;
+
     // 오류가 있는 채 적용할 때 다시 묻지 않는다. 이번 실행 동안만 기억한다(12.4절).
     bool SkipsErrorQuestion() const noexcept {
         return skipsErrorQuestion_;

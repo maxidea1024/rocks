@@ -116,15 +116,16 @@ Result<void> ReadMaterialShaderReport(const shader::DevelopmentMaterialBundleTab
                                       StringView source,
                                       Span<const material::MaterialSourceLocation> locations,
                                       MaterialShaderReport& out) noexcept {
-    // 실패를 먼저 읽는다. 그 사이 새 snapshot이 올라오면 세대가 모자라 Pending으로 남는다.
-    const shader::DevelopmentMaterialFailuresCurrent judged = table.Failures();
+    // 결과를 먼저 읽는다. 그 사이 새 snapshot이 올라오면 세대가 모자라 Pending으로 남는다.
+    const shader::DevelopmentMaterialResultsCurrent judged = table.Results();
     const shader::DevelopmentMaterialBundleCurrent current = table.Current();
-    if (!judged.failures || !current.snapshot) {
+    if (!judged.results || !current.snapshot) {
         return Result<void>::Success();
     }
 
     bool known = false;
     bool failed = false;
+    uint32 shaderCount = 0;
     for (const SharedPtr<const shader::DevelopmentMaterialBundle>& bundle :
          current.snapshot->Bundles()) {
         if (!(bundle->source.View() == source)) {
@@ -132,8 +133,11 @@ Result<void> ReadMaterialShaderReport(const shader::DevelopmentMaterialBundleTab
         }
 
         known = true;
-        const shader::DevelopmentMaterialFailure* failure = judged.failures->Find(
-            bundle->formatId.View(), shader::MaterialShaderBundleId(bundle->shaderSetId));
+        const StringView format = bundle->formatId.View();
+        const uint64 id = shader::MaterialShaderBundleId(bundle->shaderSetId);
+        const uint32 shaders = judged.results->ShaderCount(format, id);
+        shaderCount = shaders > shaderCount ? shaders : shaderCount;
+        const shader::DevelopmentMaterialFailure* failure = judged.results->FindFailure(format, id);
         // 켠 정점 입력이 없어 셰이더가 없는 것은 오류가 아니다.
         if (failure == nullptr || failure->reason == shader::ShaderBundleDropReason::NoShaders) {
             continue;
@@ -150,6 +154,9 @@ Result<void> ReadMaterialShaderReport(const shader::DevelopmentMaterialBundleTab
     } else if (known && judged.generation >= current.generation) {
         out.verdict = MaterialShaderVerdict::Compiled;
     }
+
+    // 다른 머티리얼의 새 묶음이 컴파일되는 동안에도 이 원문의 셰이더는 그대로다.
+    out.shaderCount = failed ? 0 : shaderCount;
 
     return Result<void>::Success();
 }

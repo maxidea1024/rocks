@@ -55,6 +55,8 @@ struct MaterialDiagnosisChange {
     bool statistics = false;
     // 진단이나 그 노드 이름이다.
     bool diagnostics = false;
+    // 셰이더 수다(ShaderCount).
+    bool shaderCount = false;
     // 마지막에 알린 것과 다른 오류가 있다. 고친 뒤 다시 낸 같은 오류는 새 오류지만, 편집하는 동안
     // 다시 컴파일해 돌아온 같은 셰이더 오류는 아니다.
     bool newErrors = false;
@@ -134,6 +136,11 @@ public:
         return found_.statistics;
     }
 
+    // 지금 그래프로 컴파일해 둔 셰이더 수다. 오류가 있거나 아직 컴파일하지 않았으면 0이다.
+    uint32 ShaderCount() const noexcept {
+        return found_.shaderCount;
+    }
+
     // 셰이더로 컴파일하는 원문이다(번역 오류가 있으면 비었다).
     StringView ShaderSource() const noexcept {
         return translated_.source.View();
@@ -156,6 +163,7 @@ private:
         Array<String> titles;
         usize errors = 0;
         Optional<MaterialStatistics> statistics;
+        uint32 shaderCount = 0;
         // 번역 결과만 쓴다: 셰이더 원문과 그 줄의 노드다.
         String source;
         Array<material::MaterialSourceLocation> locations;

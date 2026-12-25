@@ -90,13 +90,14 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
         return Result<void>::Failure(hint.Error());
     }
 
-    auto notice = MakeViewportTextBox(allocator_, shaper_, PreviewNoticeMinimum);
-    if (!notice) {
-        return Result<void>::Failure(notice.Error());
+    if (auto made = BuildCornerBox(notice_); !made) {
+        return made;
     }
 
-    noticeBox_ = Move(notice.Value().box);
-    noticeLabel_ = Move(notice.Value().label);
+    if (auto made = BuildCornerBox(cornerText_); !made) {
+        return made;
+    }
+
     view_ = Move(view.Value());
     toolBarHost_ = Move(host.Value());
     hint_ = Move(hint.Value());
@@ -132,7 +133,11 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
     }
 
     if (built) {
-        built = TryAddChild(noticeBox_);
+        built = TryAddChild(notice_.box);
+    }
+
+    if (built) {
+        built = TryAddChild(cornerText_.box);
     }
 
     if (built) {
@@ -208,32 +213,84 @@ void EditorPreviewViewport::SetPreparing(bool preparing) noexcept {
 }
 
 void EditorPreviewViewport::SetNotice(Text&& notice) noexcept {
-    hasNotice_ = !notice.IsEmpty();
-    if (!noticeLabel_) {
+    SetCorner(notice_, Move(notice));
+}
+
+void EditorPreviewViewport::SetCornerText(Text&& text) noexcept {
+    SetCorner(cornerText_, Move(text));
+}
+
+Result<void> EditorPreviewViewport::BuildCornerBox(CornerBox& corner) noexcept {
+    auto made = MakeViewportTextBox(allocator_, shaper_, PreviewNoticeMinimum);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    corner.box = Move(made.Value().box);
+    corner.label = Move(made.Value().label);
+    return Result<void>::Success();
+}
+
+void EditorPreviewViewport::SetCorner(CornerBox& corner, Text&& text) noexcept {
+    corner.hasText = !text.IsEmpty();
+    if (!corner.label) {
         return;
     }
 
-    if (hasNotice_) {
-        if (auto bound =
-                ui::BindPlainLabel(*noticeLabel_, shaper_, Move(notice), ui::NormalFontSize);
+    if (corner.hasText) {
+        if (auto bound = ui::BindPlainLabel(*corner.label, shaper_, Move(text), ui::NormalFontSize);
             !bound) {
-            hasNotice_ = false;
-            Log::Warning(LogEditorViewport, "The preview notice could not be shown ({Error})",
+            corner.hasText = false;
+            Log::Warning(LogEditorViewport, "The preview text could not be shown ({Error})",
                          ErrorCodeName(bound.Error()));
         }
     }
 
-    UpdateNoticeVisibility();
+    UpdateCornerVisibility(corner);
 }
 
 bool EditorPreviewViewport::IsNoticeShown() const noexcept {
-    return noticeBox_ && noticeBox_->GetVisibility() != ui::Visibility::Collapsed;
+    return notice_.box && notice_.box->GetVisibility() != ui::Visibility::Collapsed;
 }
 
-void EditorPreviewViewport::UpdateNoticeVisibility() noexcept {
-    noticeBox_->SetVisibility(hasNotice_ && hintShown_ == EditorPreviewHint::None
+bool EditorPreviewViewport::IsCornerTextShown() const noexcept {
+    return cornerText_.box && cornerText_.box->GetVisibility() != ui::Visibility::Collapsed;
+}
+
+void EditorPreviewViewport::UpdateCornerVisibility(CornerBox& corner) noexcept {
+    corner.box->SetVisibility(corner.hasText && hintShown_ == EditorPreviewHint::None
                                   ? ui::Visibility::HitTestInvisible
                                   : ui::Visibility::Collapsed);
+}
+
+Result<void> EditorPreviewViewport::ArrangeCorners(const ui::Geometry& geometry,
+                                                   float bar) noexcept {
+    const float available = math::Max(geometry.size.x - PreviewNoticeMargin * 2.0f, 0.0f);
+    const auto place = [&](const CornerBox& corner, bool atRight, float bottom) noexcept {
+        const Vec2 desired = corner.box->GetDesiredSize();
+        const Vec2 size{math::Min(desired.x, available), desired.y};
+        const float left =
+            atRight ? geometry.size.x - PreviewNoticeMargin - size.x : PreviewNoticeMargin;
+        return corner.box->ArrangeIfNeeded(
+            geometry.MakeChild(size, PreviewOffset(left, math::Max(bottom - size.y, bar)), {}, {}));
+    };
+
+    float noticeBottom = geometry.size.y - PreviewNoticeMargin;
+    Result<void> arranged = Result<void>::Success();
+    if (IsCornerTextShown()) {
+        arranged = place(cornerText_, true, noticeBottom);
+        const Vec2 corner = cornerText_.box->GetDesiredSize();
+        if (IsNoticeShown() &&
+            notice_.box->GetDesiredSize().x + PreviewNoticeMargin + corner.x > available) {
+            noticeBottom -= corner.y + PreviewNoticeMargin;
+        }
+    }
+
+    if (arranged && IsNoticeShown()) {
+        arranged = place(notice_, false, noticeBottom);
+    }
+
+    return arranged;
 }
 
 const ui::CommandList* EditorPreviewViewport::Commands() const noexcept {
@@ -391,18 +448,7 @@ Result<void> EditorPreviewViewport::Arrange(const ui::Geometry& geometry) noexce
             size, PreviewOffset((width - size.x) * 0.5f, bar + (below - size.y) * 0.5f), {}, {}));
     }
 
-    if (arranged && IsNoticeShown()) {
-        const Vec2 desiredNotice = noticeBox_->GetDesiredSize();
-        const float available = math::Max(width - PreviewNoticeMargin * 2.0f, 0.0f);
-        const Vec2 size{math::Min(desiredNotice.x, available), desiredNotice.y};
-        arranged = noticeBox_->ArrangeIfNeeded(geometry.MakeChild(
-            size,
-            PreviewOffset(PreviewNoticeMargin,
-                          math::Max(geometry.size.y - PreviewNoticeMargin - size.y, bar)),
-            {}, {}));
-    }
-
-    return arranged;
+    return arranged ? ArrangeCorners(geometry, bar) : Move(arranged);
 }
 
 EditorPreviewHint EditorPreviewViewport::CurrentHint() const noexcept {
@@ -446,7 +492,8 @@ void EditorPreviewViewport::UpdateHint() noexcept {
     // 안내 글은 맞음 대상이 아니다(누름은 viewport가 받는다).
     hint_->SetVisibility(shown != EditorPreviewHint::None ? ui::Visibility::HitTestInvisible
                                                           : ui::Visibility::Collapsed);
-    UpdateNoticeVisibility();
+    UpdateCornerVisibility(notice_);
+    UpdateCornerVisibility(cornerText_);
 }
 
 bool EditorPreviewViewport::TryFrame() noexcept {

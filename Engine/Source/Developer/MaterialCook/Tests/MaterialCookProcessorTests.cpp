@@ -3183,6 +3183,17 @@ TEST(MaterialCook_UsageDerivation) {
     REQUIRE(DeriveMaterialVertexInputs(project.index, materialId, derived));
     REQUIRE(derived.Size() == 1);
     CHECK(derived[0].View() == TestVertexInputName);
+
+    // 미리보기 사본은 원본의 용도를 얻는다. 표시가 없으면 아무도 쓰지 않는 에셋이다.
+    AssetIndex snapshot(allocator, project.index.Layout());
+    REQUIRE(project.index.CopyTo(snapshot));
+    const AssetId preview = asset_test::FixedId(UsageUntaggedIdValue);
+    REQUIRE(DeriveMaterialVertexInputs(snapshot, preview, derived));
+    CHECK(derived.IsEmpty());
+    REQUIRE(snapshot.MarkCopy(preview, materialId));
+    REQUIRE(DeriveMaterialVertexInputs(snapshot, preview, derived));
+    REQUIRE(derived.Size() == 1);
+    CHECK(derived[0].View() == TestVertexInputName);
     const ContentHash after = derivedKey();
     CHECK(!(after == ContentHash{}));
     CHECK(!(before == after));

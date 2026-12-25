@@ -5,6 +5,7 @@
 #include "MaterialPreviewToolBar.h"
 
 #include "MaterialPreview.h"
+#include "MaterialPreviewSlots.h"
 
 #include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
@@ -35,6 +36,11 @@ constexpr TextLiteral MaterialPreviewStaticMeshLabel =
     Loc("MaterialEditor.Preview.ChooseStaticMesh", "Static Mesh...");
 constexpr TextLiteral MaterialPreviewStaticMeshToolTip =
     Loc("MaterialEditor.Preview.ChooseStaticMeshToolTip", "Show the material on a static mesh");
+constexpr TextLiteral MaterialPreviewSlotsLabel =
+    Loc("MaterialEditor.Preview.Slots", "Material Slots");
+constexpr TextLiteral MaterialPreviewSlotsToolTip =
+    Loc("MaterialEditor.Preview.SlotsToolTip",
+        "Choose the material slots of the mesh that show this material");
 // 메뉴 안 에셋 선택기의 크기다(Inspector 에셋 칸의 선택기와 같다).
 constexpr Vec2 MaterialPreviewPickerSize{300.0f, 300.0f};
 
@@ -141,6 +147,20 @@ Result<void> FillMaterialPreviewMenu(ui::MenuBuilder& menu, Allocator& allocator
                         Move(action));
     }
 
+    ui::MenuAction slots;
+    slots.toolTip = Text(MaterialPreviewSlotsToolTip);
+    slots.canExecute = Delegate<bool()>::CreateLambda([weak]() noexcept {
+        const SharedPtr<MaterialPreview> shown = weak.Lock();
+        return shown && shown->SlotCount() != 0;
+    });
+    Allocator* memory = &allocator;
+    menu.AddSubMenu(Text(MaterialPreviewSlotsLabel),
+                    ui::MenuFill::CreateLambda([memory, weak](ui::MenuBuilder& sub) noexcept {
+                        const SharedPtr<MaterialPreview> shown = weak.Lock();
+                        return shown ? FillMaterialPreviewSlotMenu(sub, *memory, shown)
+                                     : Result<void>::Failure(ErrorCode::NotReady);
+                    }),
+                    Move(slots));
     return Result<void>::Success();
 }
 

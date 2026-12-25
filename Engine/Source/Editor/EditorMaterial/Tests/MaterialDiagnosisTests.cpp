@@ -466,10 +466,13 @@ TEST(MaterialDiagnosis_ShaderErrorsMarkTheNode) {
     changed = bench.diagnosis->UpdateShaderErrors();
     REQUIRE(changed);
     CHECK(bench.diagnosis->ErrorCount() == 0 && bench.diagnosis->Statistics());
+    CHECK(changed.Value().shaderCount &&
+          bench.diagnosis->ShaderCount() == material_shader_result_test::ResultShaders);
     REQUIRE(bench.shaders.Compile(bench.diagnosis->ShaderSource(), BrokenCode));
     changed = bench.diagnosis->UpdateShaderErrors();
     REQUIRE(changed);
     CHECK(changed.Value().newErrors && bench.diagnosis->ErrorCount() == 1);
+    CHECK(changed.Value().shaderCount && bench.diagnosis->ShaderCount() == 0);
 }
 
 } // namespace material_diagnosis_tests_file

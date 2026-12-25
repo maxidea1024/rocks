@@ -429,21 +429,24 @@ TEST(MaterialPreview_TellsLiveUpdateIsOff) {
     flow.Value()->Stop();
 }
 
-// 메뉴는 도형 넷(라디오)과 Static Mesh 하위 메뉴다. 고르면 체크가 옮겨 가고, 에셋 선택기를 만들 셸
-// 서비스가 없으면 하위 메뉴가 꺼진다. 미리보기를 놓은 뒤에는 아무 일도 없다.
+// 메뉴는 도형 넷(라디오)과 Static Mesh, Material Slots 하위 메뉴다. 고르면 체크가 옮겨 가고, 에셋
+// 선택기를 만들 셸 서비스가 없으면 하위 메뉴가 꺼진다. 미리보기를 놓은 뒤에는 아무 일도 없다.
 TEST(MaterialPreview_Menu) {
     MaterialBench bench;
     REQUIRE(bench.ok && bench.preview->Build(bench.Args(false), bench.preferences));
     const SharedPtr<ui::MenuPanel> panel = bench.MakeMenu();
     REQUIRE(panel);
     ui::MenuRow* rows[8] = {};
-    REQUIRE(CollectRows(*panel, rows) == 5);
+    REQUIRE(CollectRows(*panel, rows) == 7);
     CHECK(rows[0]->IsChecked() && !rows[3]->IsChecked());
-    for (usize index = 0; index < 5; ++index) {
+    for (usize index = 0; index < 6; ++index) {
         CHECK(rows[index]->CheckKind() == ui::MenuCheckKind::Radio);
-        CHECK(rows[index]->HasSubMenu() == (index == 4));
-        CHECK(rows[index]->IsEnabled() == (index != 4));
+        CHECK(rows[index]->HasSubMenu() == (index == 5));
+        CHECK(rows[index]->IsEnabled() == (index != 5));
     }
+
+    // 메시를 로드하기 전에는 슬롯이 없다.
+    CHECK(rows[6]->HasSubMenu() && !rows[6]->IsEnabled());
 
     rows[3]->Invoke();
     CHECK(bench.preview->Choice().shape == MaterialPreviewShape::Cube);
@@ -453,6 +456,38 @@ TEST(MaterialPreview_Menu) {
     rows[1]->Invoke();
     CHECK(bench.preview->Choice().shape == MaterialPreviewShape::Cube);
     CHECK(bench.preferences.Values().previewShape == MaterialPreviewShape::Cube);
+}
+
+// 처음에는 0번 슬롯만 편집 중인 머티리얼이다. 끄면 메시의 원래 머티리얼로 돌아가고, 고른 슬롯은
+// 설정에 남아 다음 창이 쓴다. 모두 켜고 끄기는 지금 메시에 있는 슬롯만 바꾼다.
+TEST(MaterialPreview_ChosenSlots) {
+    MaterialBench bench;
+    REQUIRE(bench.ok && bench.WriteMesh(PreviewMeshA));
+    REQUIRE(bench.preferences.SetPreviewSlots(0b101));
+    REQUIRE(bench.preview->Build(bench.Args(), bench.preferences));
+    CHECK(bench.preview->IsSlotShown(0) && !bench.preview->IsSlotShown(1) &&
+          bench.preview->IsSlotShown(2));
+    CHECK(!bench.preview->IsSlotShown(64));
+    CHECK(bench.SlotMaterial() == FixedId(PreviewMaterialId));
+
+    bench.preview->ShowSlot(0, false);
+    CHECK(bench.SlotMaterial().IsNull());
+    CHECK(bench.preferences.Values().previewSlots == 0b100);
+    bench.preview->ShowSlot(1, true);
+    CHECK(bench.preferences.Values().previewSlots == 0b110);
+    // 도형을 바꿔도 고른 번호는 그대로다.
+    bench.preview->Choose({.shape = MaterialPreviewShape::Mesh, .mesh = PreviewMeshB});
+    CHECK(bench.SlotMaterial().IsNull());
+    bench.preview->ShowSlot(0, true);
+    CHECK(bench.SlotMaterial() == FixedId(PreviewMaterialId));
+
+    // 로드하지 않은 메시는 슬롯이 없어 바뀔 것도 없다.
+    CHECK(bench.preview->SlotCount() == 0);
+    bench.preview->ShowAllSlots(false);
+    CHECK(bench.preferences.Values().previewSlots == 0b111);
+    bench.preview->Release();
+    bench.preview->ShowSlot(0, false);
+    CHECK(bench.preferences.Values().previewSlots == 0b111);
 }
 
 // 놓으면 장면과 프레임 갱신이 사라지고 두 번 불러도 된다. viewport 요소는 남는다.

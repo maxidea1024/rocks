@@ -13,7 +13,8 @@ enum class MaterialPreviewShape : uint8 {
     Cylinder = 1,
     Plane = 2,
     Cube = 3,
-    Mesh = 4
+    ShaderBall = 4,
+    Mesh = 5
 };
 
 // 머티리얼 편집기 사용자 설정이다(Docs/Design/MaterialEditor 6.3절 7 — UE UMaterialEditorOptions).
@@ -35,6 +36,9 @@ struct MaterialEditorSettings {
     // 그래프를 고치는 대로 미리보기와 진단을 갱신한다(12.4절 — UE bLivePreviewUpdate). 툴바의 Live
     // Update에서 바꾸고 다음에 여는 창의 처음 값이 된다.
     ROCKS_PROPERTY(UserConfig) bool livePreview = true;
+    // 편집 중인 머티리얼로 보일 메시 슬롯이다(12.5절 MED35 — UE PreviewMeshMaterialSlots). 비트 n이
+    // 슬롯 n이고 처음에는 0번 슬롯 하나다.
+    ROCKS_PROPERTY(UserConfig) uint64 previewSlots = 1;
 };
 
 } // namespace rocks::editor

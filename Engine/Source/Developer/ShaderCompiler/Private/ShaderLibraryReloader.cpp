@@ -1,5 +1,6 @@
 #include <ShaderCompiler/ShaderLibraryReloader.h>
 
+#include <Core/Containers/HashMap.h>
 #include <Core/Move.h>
 #include <ShaderCompiler/DevelopmentMaterialBundles.h>
 #include <Platform/Memory.h>
@@ -154,14 +155,16 @@ Result<void> DecideDrops(const Result<void>& compiled, const ShaderLibraryCookRe
 // 한 묶음 컴파일의 결과다(뺀 묶음과 실패 진단을 모은다).
 struct BundleCompile {
     explicit BundleCompile(Allocator& allocator) noexcept
-        : bytes(allocator), accepted(allocator), dropped(allocator), diagnostics(allocator),
-          failedType(allocator) {
+        : bytes(allocator), accepted(allocator), dropped(allocator), compiled(allocator),
+          diagnostics(allocator), failedType(allocator) {
     }
 
     Array<uint8> bytes;
     // 받아들인 묶음(빌린 값 — 입력이 사는 동안)이다.
     Array<MaterialShaderBundle> accepted;
     Array<ShaderDroppedBundle> dropped;
+    // 받아들인 묶음의 셰이더 수다.
+    Array<ShaderBundleShaderCount> compiled;
     Array<ShaderDiagnostic> diagnostics;
     String failedType;
     uint32 failedJobs = 0;
@@ -239,7 +242,7 @@ struct ShaderLibraryReloader::State {
             }
 
             if (compiled) {
-                return DropEmptyBundles(out);
+                return CountBundleShaders(out);
             }
 
             for (const ShaderLibraryCookFormat& line : cooked.formats) {
@@ -281,9 +284,9 @@ struct ShaderLibraryReloader::State {
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
-    // 만든 라이브러리에 항목이 하나도 없는 묶음을 받아들인 목록에서 뺀다(NoShaders). 라이브러리
-    // byte는 그대로다. 오류: 라이브러리를 열지 못함 CorruptData, 할당 실패.
-    Result<void> DropEmptyBundles(BundleCompile& out) noexcept {
+    // 받아들인 묶음마다 만든 셰이더를 세고, 하나도 없는 묶음은 뺀다(NoShaders). 라이브러리 byte는
+    // 그대로다. 오류: 라이브러리를 열지 못함 CorruptData, 할당 실패.
+    Result<void> CountBundleShaders(BundleCompile& out) noexcept {
         using namespace library_reloader_detail;
         if (out.accepted.IsEmpty()) {
             return Result<void>::Success();
@@ -294,16 +297,22 @@ struct ShaderLibraryReloader::State {
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
+        HashMap<uint64, uint32> counts(allocator);
+        for (uint32 index = 0; index < view.EntryCount(); ++index) {
+            auto count = counts.FindOrAdd(view.Entry(index).key.bundleId, uint32{0});
+            if (!count) {
+                return Result<void>::Failure(count.Error());
+            }
+
+            ++*count.Value().value;
+        }
+
         Array<MaterialShaderBundle> kept(allocator);
         for (const MaterialShaderBundle& bundle : out.accepted) {
             const uint64 id = MaterialShaderBundleId(bundle.shaderSetId);
-            bool found = false;
-            for (uint32 index = 0; !found && index < view.EntryCount(); ++index) {
-                found = view.Entry(index).key.bundleId == id;
-            }
-
-            if (found) {
-                if (!kept.TryPushBack(bundle)) {
+            if (const uint32* count = counts.Find(id)) {
+                if (!kept.TryPushBack(bundle) ||
+                    !out.compiled.TryPushBack({.bundleId = id, .shaders = *count})) {
                     return Result<void>::Failure(ErrorCode::OutOfMemory);
                 }
 
@@ -728,6 +737,7 @@ Result<void> ShaderLibraryReloader::Rebuild(StringView formatId,
     report.outcome = ShaderReloadOutcome::Unchanged;
     report.failedJobs = 0;
     report.dropped.Clear();
+    report.compiled.Clear();
     report.diagnostics.Clear();
     report.failedType.Clear();
     if (!state_) {
@@ -779,6 +789,7 @@ Result<void> ShaderLibraryReloader::Rebuild(StringView formatId,
         return copied;
     }
 
+    report.compiled = Move(compiled.compiled);
     platform::LockGuard library(state.libraryGate);
     format->bundles = Move(kept);
     format->ready = Move(ready);

@@ -26,7 +26,7 @@ public sealed class EditorMaterial : EngineModuleRules
     // pins of a function call. Material, MaterialSchema, NodeGraph: the material type and its graph.
     // NodeGraphTools: the fragment JSON context of the canvas clipboard.
     // ToolElements, UiFramework, UiCore: the dock area and the tab labels. Localization: the tab and kind names.
-    // EditorViewport, World, WorldIntegration, EngineAssets and Mesh: the material preview (section 6). RenderData: the material domain.
+    // EditorViewport, World, WorldIntegration, EngineAssets, AssetRuntime and Mesh: the material preview (sections 6 and 12.5). RenderData: the material domain.
     // Inspector, CurveAssets, CurveAtlas, Texture, PhysicsAssets: the asset cell of material asset references and the classes it accepts.
     // TargetProfiles, ShaderCore: the shader format the diagnosis translates for (section 11). PlatformWindow: copying diagnostics.
     // ShaderCompiler: the compile failures of material shaders (section 11.6). ContentHashing: telling edits the translation key leaves out.
@@ -35,7 +35,7 @@ public sealed class EditorMaterial : EngineModuleRules
     [
         "ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "GraphView", "AssetDatabase",
         "AssetCooker", "MaterialCook", "MaterialCompiler", "Material", "MaterialSchema", "NodeGraph", "NodeGraphTools", "ToolElements", "UiFramework", "UiCore",
-        "Localization", "EditorViewport", "World", "WorldIntegration", "EngineAssets", "Mesh", "RenderData", "Config", "PlatformBase",
+        "Localization", "EditorViewport", "World", "WorldIntegration", "EngineAssets", "AssetRuntime", "Mesh", "RenderData", "Config", "PlatformBase",
         "Inspector", "CurveAssets", "CurveAtlas", "Texture", "PhysicsAssets", "TargetProfiles", "ShaderCore", "PlatformWindow",
         "ShaderCompiler", "ContentHashing"
     ];

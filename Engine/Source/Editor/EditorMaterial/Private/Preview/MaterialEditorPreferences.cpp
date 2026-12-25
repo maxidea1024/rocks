@@ -10,6 +10,9 @@ namespace {
 
 constexpr StringView MaterialPreviewShapeTarget = "Editor.MaterialEditor.previewShape";
 constexpr StringView MaterialPreviewMeshTarget = "Editor.MaterialEditor.previewMesh";
+constexpr StringView MaterialPreviewSlotsTarget = "Editor.MaterialEditor.previewSlots";
+// uint64의 십진 글자 수와 끝 문자다.
+constexpr usize PreviewSlotsTextBytes = 21;
 constexpr StringView MaterialLivePreviewTarget = "Editor.MaterialEditor.livePreview";
 
 StringView NameOf(MaterialPreviewShape shape) noexcept {
@@ -20,6 +23,8 @@ StringView NameOf(MaterialPreviewShape shape) noexcept {
         return "Plane";
     case MaterialPreviewShape::Cube:
         return "Cube";
+    case MaterialPreviewShape::ShaderBall:
+        return "ShaderBall";
     case MaterialPreviewShape::Mesh:
         return "Mesh";
     case MaterialPreviewShape::Sphere:
@@ -70,6 +75,25 @@ Result<void> MaterialEditorPreferences::SetLivePreview(bool isLive) noexcept {
                ? Result<void>::Success()
                : writer_.Write(MaterialLivePreviewTarget,
                                isLive ? StringView("true") : StringView("false"));
+}
+
+Result<void> MaterialEditorPreferences::SetPreviewSlots(uint64 slots) noexcept {
+    if (!writer_.IsAttached()) {
+        own_.previewSlots = slots;
+        return Result<void>::Success();
+    }
+
+    if (Values().previewSlots == slots) {
+        return Result<void>::Success();
+    }
+
+    char storage[PreviewSlotsTextBytes];
+    FixedStringBuilder text{Span<char>(storage)};
+    if (auto formatted = text.TryAppendFormat("{}", slots); !formatted) {
+        return formatted;
+    }
+
+    return writer_.Write(MaterialPreviewSlotsTarget, text.View());
 }
 
 Result<void> MaterialEditorPreferences::Attach(config::ConfigContext& config,

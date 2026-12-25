@@ -100,7 +100,21 @@ public:
             (void)gate_->release.Wait();
         }
 
+        if (context.entry != nullptr && !context.entry->copyOf.IsNull()) {
+            lastCopy_ = context.entry->id;
+            lastCopyOf_ = context.entry->copyOf;
+        }
+
         return CookProcessor::Cook(context);
+    }
+
+    // 마지막에 쿠킹한 미리보기 사본과, 그 스냅숏 항목이 가리키는 원본이다(완료 뒤 읽는다).
+    AssetId LastCopy() const noexcept {
+        return lastCopy_;
+    }
+
+    AssetId LastCopyOf() const noexcept {
+        return lastCopyOf_;
     }
 
     // 다음 쿠킹의 멈출 호출을 정한다(일이 없을 때 부른다 — 호출 수를 0으로 되돌린다).
@@ -116,6 +130,8 @@ public:
 
 private:
     mutable platform::Atomic<uint32> calls_{0};
+    mutable AssetId lastCopy_{};
+    mutable AssetId lastCopyOf_{};
     uint32 stopAt_ = 0;
     PrepareGate* gate_ = nullptr;
 };

@@ -10,6 +10,7 @@
 #include "MaterialEditorCommands.h"
 #include "MaterialPinPresenter.h"
 #include "MaterialStatsListing.h"
+#include "Preview/MaterialPreview.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -171,10 +172,15 @@ void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& 
             MaterialStatsFailedText, {{"Error", Text::FromValue(ErrorCodeName(changed.Error()))}}));
         (void)canvas_->SetDiagnostics({});
         statsView_->Refresh();
+        preview_->SetShaderCount(0);
         return;
     }
 
     const MaterialDiagnosisChange change = changed.Value();
+    if (change.shaderCount) {
+        preview_->SetShaderCount(diagnosis_->ShaderCount());
+    }
+
     // 앞서 실패했으면 같은 결과라도 다시 보인다.
     const bool restored = !stats_->IsShowing();
     if (!change.IsAny() && !restored) {

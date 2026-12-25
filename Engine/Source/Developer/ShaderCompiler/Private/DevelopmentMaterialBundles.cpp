@@ -147,39 +147,39 @@ bool DevelopmentMaterialBundleTable::WaitForChange(uint64 afterGeneration,
     return true;
 }
 
-Result<uint64> DevelopmentMaterialBundleTable::PublishFailures(
-    SharedPtr<const DevelopmentMaterialFailures> failures, uint64 generation) noexcept {
-    if (!failures) {
+Result<uint64>
+DevelopmentMaterialBundleTable::PublishResults(SharedPtr<const DevelopmentMaterialResults> results,
+                                               uint64 generation) noexcept {
+    if (!results) {
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 앞 목록은 잠금 밖에서 놓는다.
-    SharedPtr<const DevelopmentMaterialFailures> released;
+    // 앞 결과는 잠금 밖에서 놓는다.
+    SharedPtr<const DevelopmentMaterialResults> released;
     platform::LockGuard lock(gate_);
-    released = Move(failures_);
-    failures_ = Move(failures);
-    failuresGeneration_ = generation;
-    return Result<uint64>::Success(++failuresRevision_);
+    released = Move(results_);
+    results_ = Move(results);
+    resultsGeneration_ = generation;
+    return Result<uint64>::Success(++resultsRevision_);
 }
 
-DevelopmentMaterialFailuresCurrent DevelopmentMaterialBundleTable::Failures() const noexcept {
+DevelopmentMaterialResultsCurrent DevelopmentMaterialBundleTable::Results() const noexcept {
     platform::LockGuard lock(gate_);
-    return {
-        .failures = failures_, .revision = failuresRevision_, .generation = failuresGeneration_};
+    return {.results = results_, .revision = resultsRevision_, .generation = resultsGeneration_};
 }
 
-uint64 DevelopmentMaterialBundleTable::FailuresRevision() const noexcept {
+uint64 DevelopmentMaterialBundleTable::ResultsRevision() const noexcept {
     platform::LockGuard lock(gate_);
-    return failuresRevision_;
+    return resultsRevision_;
 }
 
-void DevelopmentMaterialBundleTable::ResetFailures() noexcept {
-    SharedPtr<const DevelopmentMaterialFailures> released;
+void DevelopmentMaterialBundleTable::ResetResults() noexcept {
+    SharedPtr<const DevelopmentMaterialResults> released;
     platform::LockGuard lock(gate_);
-    released = Move(failures_);
-    failures_ = nullptr;
-    failuresGeneration_ = 0;
-    ++failuresRevision_;
+    released = Move(results_);
+    results_ = nullptr;
+    resultsGeneration_ = 0;
+    ++resultsRevision_;
 }
 
 void DevelopmentMaterialBundleTable::Reset() noexcept {

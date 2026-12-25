@@ -287,8 +287,8 @@ public:
     // 셸 색인에 없는 에셋 preview를 original의 사본으로 쿠킹하게 한다(22.10절 EPS19 — 편집기가 자기
     // 창에만 보일 모습). absolutePath는 EditorPackageSet::WriteAliasCopy(original, preview, ...)가
     // 쓴 파일이다. 타입과 Primary 판정은 original의 것이고, 의존은 사본의 것까지 함께 쿠킹한다.
-    // 이미 있으면 바꾸고, 파일 규칙은 SetEditedCopy와 같다. ClearEditedCopy(preview)로 거두면 그
-    // 뒤 preview의 준비는 NotFound다.
+    // 머티리얼의 용도(누가 쓰는가)는 original의 것이다(EPS20). 이미 있으면 바꾸고, 파일 규칙은
+    // SetEditedCopy와 같다. ClearEditedCopy(preview)로 거두면 그 뒤 preview의 준비는 NotFound다.
     //
     // 사용 예:
     //   (void)packages.WriteAliasCopy(material, preview, path);

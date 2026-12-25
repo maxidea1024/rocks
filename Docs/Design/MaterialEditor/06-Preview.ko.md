@@ -63,11 +63,11 @@
 
 | 항목 | 까닭 |
 |---|---|
-| ShaderBall | 직접 만든 메시가 있어야 한다 |
-| 스킨 메시 | 스킨 메시 미리보기(MeshEditor MX5)와 `SkeletalMesh` 용도 검사가 먼저다. 선택기는 Static Mesh만 보인다 |
-| 슬롯 고르기 | 모든 슬롯에 넣는다. 여러 슬롯 메시로 볼 일이 생기면 더한다 |
+| ShaderBall | 직접 만든 메시가 있어야 한다. ME6b1이 더한다(12.5절 MED36) |
+| 스킨 메시 | `SkeletalMesh` 용도 검사가 먼저다. 선택기는 Static Mesh만 보인다. ME6b2가 더한다(12.5절 MED37) |
+| 슬롯 고르기 | 고른 슬롯에만 넣는다. 처음은 0번이다(12.5절 MED35) |
 | UI·PostProcess·Decal·Light Function·Volume | 메시로 그리는 길이 렌더러에 없거나 2D 그림이 따로 있어야 한다. 도메인마다 단계를 정해 더한다(4장 ME6) |
-| "Shaders: N"·노드 미리보기 | 4장 ME5·ME6 |
+| "Shaders: N"·노드 미리보기 | ME6b1(12.5절 MED33)·ME6d |
 
 ### 6.5 시험
 

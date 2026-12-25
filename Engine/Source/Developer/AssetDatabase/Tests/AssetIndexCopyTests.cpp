@@ -327,6 +327,34 @@ TEST(AssetIndexCopy_AllocationFailures) {
     CheckSameQueries(env, source, out);
 }
 
+// 사본 표시: 스냅숏 복사가 옮기고, 그 항목을 다시 읽으면 지워진다. 원본 색인은 그대로다.
+TEST(AssetIndexCopy_MarkCopy) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CopyScene copyScene(env, "index-copy-mark");
+    REQUIRE(copyScene.ready);
+    AssetIndex snapshot(env.allocator, copyScene.scene.layout);
+    REQUIRE(copyScene.index.CopyTo(snapshot));
+    const uint64 revision = snapshot.Revision();
+    REQUIRE(snapshot.MarkCopy(FixedId(VillainId), FixedId(HeroId)));
+    CHECK(snapshot.Revision() == revision);
+    CHECK(EntryOf(snapshot, VillainId)->copyOf == FixedId(HeroId));
+    CHECK(EntryOf(copyScene.index, VillainId)->copyOf.IsNull());
+
+    AssetIndex second(env.allocator, copyScene.scene.layout);
+    REQUIRE(snapshot.CopyTo(second));
+    CHECK(EntryOf(second, VillainId)->copyOf == FixedId(HeroId));
+    REQUIRE(snapshot.Refresh(copyScene.scene.files, AssetMount::Game, "Villain.rasset",
+                             CacheSceneReadOptions()));
+    CHECK(EntryOf(snapshot, VillainId)->copyOf.IsNull());
+
+    CHECK(snapshot.MarkCopy(FixedId(VillainId), AssetId{}).Error() == ErrorCode::InvalidArgument);
+    CHECK(snapshot.MarkCopy(FixedId(VillainId), FixedId(VillainId)).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(snapshot.MarkCopy(FixedId(NowhereId), FixedId(HeroId)).Error() == ErrorCode::NotFound);
+    CHECK(snapshot.MarkCopy(FixedId(LeafId), FixedId(HeroId)).Error() == ErrorCode::AlreadyExists);
+}
+
 // 내용 해시 옮기기: 스냅숏이 계산한 해시(크기·시각 포함)가 같은 마운트·이름·크기·시각의 항목에
 // 옮겨지고 Revision은 그대로다. 해시가 없는 from 항목, 없는 id, 같은 id가 둘인 항목(Leaf·Derived),
 // 같은 id로 다시 써 크기가 다른 항목, 시각만 다른 항목, 이름·마운트가 다른 항목은 그대로이고,

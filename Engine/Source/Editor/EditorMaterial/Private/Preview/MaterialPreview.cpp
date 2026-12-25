@@ -16,7 +16,6 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
-#include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorViewport/AssetPreviewSettings.h>
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
@@ -27,7 +26,6 @@
 #include <Material/Material.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/SoftObjectRef.h>
-#include <Platform/Clock.h>
 #include <World/World.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
@@ -55,19 +53,15 @@ constexpr TextLiteral MaterialPreviewOldText =
         "The latest changes could not be shown. See the Output Log for details.");
 constexpr TextLiteral MaterialPreviewLiveOffText =
     Loc("MaterialEditor.Preview.LiveUpdateOff", "Live Update is off.");
+constexpr TextLiteral MaterialPreviewShadersText =
+    Loc("MaterialEditor.Preview.Shaders", "Shaders: {Count}",
+        {.note = "The number of compiled shaders of the material, shown over the preview."});
 // 메시가 보인 뒤 렌더 캐시가 머티리얼을 받을 때까지 두는 프레임 수다(장면 연결은 다음 프레임에
 // 요청한다). 그래도 없으면 요청이 실패한 것이다.
 constexpr uint32 MaterialRequestFrames = 3;
-constexpr StringView MaterialPreviewCaptureName = "MaterialPreview.ppm";
-constexpr StringView MaterialPreviewCubeCaptureName = "MaterialPreviewCube.ppm";
-// self-test가 메시·머티리얼 준비를 기다리는 상한(초)이다(실패 판정만 — 준비 신호로 끝난다).
-constexpr double MaterialPreviewReadySeconds = 300.0;
 // 처음 카메라 방향(도)이다(UE SMaterialEditorViewport.cpp MakeEditorViewportClient).
 constexpr double MaterialPreviewPitch = -15.0;
 constexpr double MaterialPreviewYaw = -90.0;
-// 구를 큐브로 바꿨을 때 바뀌어야 하는 창 그림의 몫이다(창의 5분의 1인 미리보기에서 두 도형의
-// 윤곽·명암이 다른 넓이보다 작고 툴바 아이콘보다 크다).
-constexpr float MaterialPreviewMinimumChange = 0.003f;
 // Plane은 바닥에 누운 메시다. 앞면이 처음 카메라 쪽(+Y)을 보고 텍스처 위가 화면 위로 가게
 // 세운다.
 constexpr Rotator<double> MaterialPreviewPlaneRotation(0.0, 0.0, 90.0);
@@ -107,6 +101,10 @@ struct PreviewMeshState {
     usize slots = 0;
 };
 
+uint64 SlotBit(usize slot) noexcept {
+    return slot < ComponentMaterialSlotCount ? uint64{1} << slot : 0;
+}
+
 PreviewMeshState ReadMeshState(World& world, ObjectHandle component) noexcept {
     auto read = world.With<StaticMeshComponent>(component, [](StaticMeshComponent& value) noexcept {
         return PreviewMeshState{.isPending = value.IsMeshLoadPending(),
@@ -142,6 +140,9 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
     browsing_ = editor.details.browsing;
     scenes_ = editor.preview.scenes;
     preferences_ = &preferences;
+    thumbnails_ = editor.details.thumbnails;
+    shaper_ = editor.details.shaper;
+    slots_ = preferences.Values().previewSlots;
     seenRevision_ = document->Revision();
     auto edited = ReadEdited();
     if (!edited) {
@@ -241,6 +242,7 @@ void MaterialPreview::Release() noexcept {
     document_ = nullptr;
     assets_ = nullptr;
     browsing_ = nullptr;
+    thumbnails_ = nullptr;
     scenes_ = nullptr;
     preferences_ = nullptr;
     applying_ = nullptr;
@@ -271,6 +273,71 @@ void MaterialPreview::Choose(const MaterialPreviewChoice& choice) noexcept {
     // 저장하지 못한 까닭은 preferences가 남긴다 — 이 창의 도형은 바꾼다.
     (void)preferences_->SetPreview(choice);
     Show(choice);
+}
+
+bool MaterialPreview::IsSlotShown(usize slot) const noexcept {
+    return (slots_ & SlotBit(slot)) != 0;
+}
+
+void MaterialPreview::ShowSlot(usize slot, bool isShown) noexcept {
+    ChangeSlots(isShown ? slots_ | SlotBit(slot) : slots_ & ~SlotBit(slot));
+}
+
+void MaterialPreview::ShowAllSlots(bool isShown) noexcept {
+    uint64 slots = slots_;
+    for (usize slot = 0; slot < SlotCount(); ++slot) {
+        slots = isShown ? slots | SlotBit(slot) : slots & ~SlotBit(slot);
+    }
+
+    ChangeSlots(slots);
+}
+
+usize MaterialPreview::SlotCount() const noexcept {
+    return scene_ ? ReadMeshState(scene_->GetWorld(), component_).slots : 0;
+}
+
+Result<void> MaterialPreview::ReadSlots(Array<MaterialPreviewSlot>& out) const noexcept {
+    return scene_ ? ReadMaterialPreviewSlots(scene_->GetWorld(), component_, out)
+                  : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+void MaterialPreview::ChangeSlots(uint64 slots) noexcept {
+    if (preferences_ == nullptr || slots == slots_) {
+        return;
+    }
+
+    slots_ = slots;
+    // 저장하지 못한 까닭은 preferences가 남긴다.
+    (void)preferences_->SetPreviewSlots(slots);
+    if (!scene_) {
+        return;
+    }
+
+    unknownFrames_ = 0;
+    if (auto set = SetSlots(0, filledSlots_); !set) {
+        Log::Error(LogEditorMaterial, "The preview mesh slots could not be changed ({Error})",
+                   ErrorCodeName(set.Error()));
+    }
+
+    UpdateProblem();
+}
+
+bool MaterialPreview::ShowsMaterial(usize slots) const noexcept {
+    for (usize slot = 0; slot < slots; ++slot) {
+        if (IsSlotShown(slot)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void MaterialPreview::SetShaderCount(uint32 count) noexcept {
+    if (viewport_) {
+        viewport_->SetCornerText(count != 0 ? Text::Format(Text(MaterialPreviewShadersText),
+                                                           {{"Count", static_cast<uint64>(count)}})
+                                            : Text());
+    }
 }
 
 AssetId MaterialPreview::MeshOf(const MaterialPreviewChoice& choice) const noexcept {
@@ -334,15 +401,19 @@ void MaterialPreview::Show(const MaterialPreviewChoice& choice) noexcept {
 }
 
 Result<void> MaterialPreview::SetSlots(usize first, usize count) noexcept {
-    SoftObjectRef<MaterialBase> reference(allocator_);
-    if (auto assigned = reference.TryAssign(shownAsset_, {}); !assigned) {
+    SoftObjectRef<MaterialBase> edited(allocator_);
+    if (auto assigned = edited.TryAssign(shownAsset_, {}); !assigned) {
         return assigned;
     }
 
+    // 빈 참조면 메시의 원래 머티리얼이 보인다.
+    const SoftObjectRef<MaterialBase> original(allocator_);
     return scene_->GetWorld().With<StaticMeshComponent>(
-        component_, [&reference, first, count](StaticMeshComponent& value) noexcept {
+        component_, [&](StaticMeshComponent& value) noexcept {
             for (usize slot = first; slot < count; ++slot) {
-                if (auto set = value.SetMaterial(static_cast<int32>(slot), reference); !set) {
+                if (auto set = value.SetMaterial(static_cast<int32>(slot),
+                                                 IsSlotShown(slot) ? edited : original);
+                    !set) {
                     return set;
                 }
             }
@@ -423,7 +494,9 @@ void MaterialPreview::UpdateProblem() noexcept {
         MaterialRenderInfo info;
         const MaterialRenderCache* materials = scenes_ != nullptr ? scenes_->Materials() : nullptr;
         const bool isKnown = materials != nullptr && materials->Find(shownAsset_, info);
-        const bool isMissing = materials != nullptr && !isKnown && mesh.isLoaded &&
+        // 모든 슬롯을 껐으면 편집 중인 머티리얼을 기다리지 않는다.
+        const bool isWanted = !mesh.isLoaded || ShowsMaterial(mesh.slots);
+        const bool isMissing = isWanted && materials != nullptr && !isKnown && mesh.isLoaded &&
                                !mesh.isPending && !scenes_->IsContentLoading();
         if (!isMissing) {
             unknownFrames_ = 0;
@@ -433,14 +506,14 @@ void MaterialPreview::UpdateProblem() noexcept {
 
         if (meshMissing_ || (!mesh.isPending && !mesh.isLoaded)) {
             problem = MaterialPreviewProblem::Mesh;
-        } else if ((isKnown && info.state == MaterialRenderState::Failed) ||
-                   unknownFrames_ == MaterialRequestFrames) {
+        } else if (isWanted && ((isKnown && info.state == MaterialRenderState::Failed) ||
+                                unknownFrames_ == MaterialRequestFrames)) {
             problem = MaterialPreviewProblem::Material;
         } else {
-            isOld = isKnown && info.refreshFailed;
+            isOld = isWanted && isKnown && info.refreshFailed;
             // 셰이더가 서기 전에는 장면이 검거나 비어 보인다 — 준비 중임을 알린다.
-            isPreparing =
-                materials != nullptr && (!isKnown || info.state != MaterialRenderState::Ready);
+            isPreparing = isWanted && materials != nullptr &&
+                          (!isKnown || info.state != MaterialRenderState::Ready);
         }
     }
 
@@ -494,55 +567,6 @@ Optional<Box<double>> MaterialPreview::TargetBounds() const noexcept {
                 Box<double>{bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent});
         });
     return read ? read.Value() : Optional<Box<double>>();
-}
-
-bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexcept {
-    const double frequency = static_cast<double>(platform::MonotonicTickFrequency());
-    const uint64 start = platform::MonotonicTicks();
-    const auto isShown = [this]() noexcept {
-        MaterialRenderInfo info;
-        const MaterialRenderCache* materials = scenes_->Materials();
-        return !viewport_->IsFramePending() && viewport_->Hint() == EditorPreviewHint::None &&
-               viewport_->View().HasSceneImage() && !scenes_->IsContentLoading() &&
-               materials != nullptr && materials->Find(shownAsset_, info) &&
-               info.state == MaterialRenderState::Ready;
-    };
-    while (!isShown()) {
-        const double elapsed = static_cast<double>(platform::MonotonicTicks() - start) / frequency;
-        if (problem_ != MaterialPreviewProblem::None || elapsed > MaterialPreviewReadySeconds ||
-            !context.drawFrames.Execute()) {
-            return false;
-        }
-    }
-
-    // 마지막으로 올라온 자원까지 그린 다음 프레임을 찍는다.
-    return context.drawFrames.Execute();
-}
-
-bool MaterialPreview::SelfCheck(const PanelSelfCheckContext& context) noexcept {
-    if (!context.drawFrames.IsBound() || !context.capture.IsBound() || !scene_ ||
-        scenes_ == nullptr) {
-        return true;
-    }
-
-    // 사용자 설정은 건드리지 않는다(Choose가 아니라 Show).
-    const MaterialPreviewChoice before = choice_;
-    const bool canCompare = context.imageChange.IsBound();
-    bool passed = WaitUntilShown(context) && context.capture.Execute(MaterialPreviewCaptureName) &&
-                  (!canCompare || context.imageChange.Execute() >= 0.0f);
-    if (passed) {
-        Show({.shape = MaterialPreviewShape::Cube});
-        passed = WaitUntilShown(context) &&
-                 context.capture.Execute(MaterialPreviewCubeCaptureName) &&
-                 (!canCompare || context.imageChange.Execute() >= MaterialPreviewMinimumChange);
-        Show(before);
-    }
-
-    if (!passed) {
-        Log::Error(LogEditorMaterial, "The material preview did not show its material");
-    }
-
-    return passed;
 }
 
 } // namespace rocks::editor

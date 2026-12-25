@@ -47,6 +47,9 @@ struct MaterialShaderReport {
     MaterialShaderVerdict verdict = MaterialShaderVerdict::Pending;
     // Failed면 하나 이상이다. 같은 노드의 같은 글은 하나다.
     Array<MaterialErrorLine> errors;
+    // 이 원문으로 컴파일해 둔 셰이더 수다(모르면 0). 원문이 같은 묶음이 여럿이면 가장 큰
+    // 수다(12.5절 MED33).
+    uint32 shaderCount = 0;
 };
 
 // source로 만든 셰이더의 컴파일 결과를 table에서 읽는다(Docs/Design/MaterialEditor 11.6절
