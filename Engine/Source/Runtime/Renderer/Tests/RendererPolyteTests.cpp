@@ -121,8 +121,6 @@ TEST(RenderMeshTable_PolyteAndEmptySections) {
     CHECK(ValidateRenderMeshDesc(mesh).Error() == ErrorCode::InvalidArgument);
 }
 
-namespace renderer_polyte_tests_file {
-
 struct RendererBench {
     RendererBench() noexcept
         : scheduler(allocator), polyte(allocator), source(allocator, polyte), mesh(50.0),
@@ -161,8 +159,6 @@ struct RendererBench {
     Renderer renderer;
     bool ready = false;
 };
-
-} // namespace renderer_polyte_tests_file
 
 // 메시를 더하면 스트리밍이 받고, 지우면 소스를 놓는다.
 TEST(Renderer_PolyteMeshLifetime) {
