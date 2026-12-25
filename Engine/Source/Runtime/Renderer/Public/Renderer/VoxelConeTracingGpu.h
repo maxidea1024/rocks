@@ -22,7 +22,9 @@
 #include <Renderer/TerrainVoxelDraw.h>
 #include <Renderer/TerrainVoxelPatch.h>
 #include <Renderer/TerrainVoxelTracker.h>
+#include <Renderer/VisibleInstances.h>
 #include <Renderer/VoxelConeTracing.h>
+#include <Renderer/VoxelMeshTracker.h>
 #include <Renderer/VoxelRelightQueue.h>
 
 namespace rocks::graphics {
@@ -84,26 +86,12 @@ struct VoxelizeSection {
     IntVec3 brickOrigin;
 };
 
-// 장면 행 하나를 마지막으로 voxel화 대상에 넣은 값이다(36.5절 VC2b — 이동·삭제·재질 변경 때 옛
-// 상자를 dirty로 둔다). 행의 DirtyFrame이 올라도 이 값이 같으면(직전 이동의 이전 변환 맞춤 등) 다시
-// 만들지 않는다.
-struct VoxelRowState {
-    VoxelBounds bounds;
-    Mat4d localToWorld;
-    RenderMeshId mesh;
-    // voxel화 section 번호의 해시(FNV-1a)다.
-    uint64 sectionKey = 0;
-    bool tracked = false;
-    // 동적 층 행인가(RenderInstanceMovable — 36.6c절 BW5c)다.
-    bool movable = false;
-};
-
 // VoxelConeTracing을 요청한 view 하나의 렌더러 상태다(36.5절 VC2b — RendererGpu가 장면마다 둔다).
 // atlas·페이지 표는 export handle이다(다음 프레임에 import해 이어 쓴다).
 struct VoxelConeTracingViewState {
     explicit VoxelConeTracingViewState(Allocator& allocator) noexcept
-        : clipmap(allocator), moving(allocator), rows(allocator), updates(allocator),
-          movingUpdates(allocator), occupied(allocator), movingOccupied(allocator),
+        : clipmap(allocator), moving(allocator), meshes(allocator), updates(allocator),
+          movingUpdates(allocator), pageRows(allocator), pageInstances(allocator),
           sections(allocator), origins(allocator), injectedLights(allocator), relight(allocator),
           terrain(allocator), terrainReady(allocator), terrainPatches(allocator),
           terrainDraws(allocator) {
@@ -138,7 +126,8 @@ struct VoxelConeTracingViewState {
     // history를 쓴 장면 적용 프레임(seenSceneFrame — 바로 다음 프레임만 이어 쓴다, 그 사이 voxel
     // AO를 건너뛴 프레임이 있으면 끊는다)이다.
     uint64 historyFrame = 0;
-    Array<VoxelRowState> rows;
+    // 메시의 점유·바뀜이다(55.5절 RSI3a).
+    VoxelMeshTracker meshes;
     // 마지막으로 본 장면 적용 프레임(RenderScene::LastFrame)이다.
     uint64 seenSceneFrame = 0;
     // 이번 프레임에 voxel화한 페이지와 voxel화 section 수(페이지 × section)다.
@@ -153,8 +142,8 @@ struct VoxelConeTracingViewState {
     GraphTexture frameMaterial[VoxelMaterialAtlasCount];
     GraphTexture frameRadiance;
     // 프레임마다 다시 쓰는 작업 목록이다.
-    Array<VoxelBounds> occupied;
-    Array<VoxelBounds> movingOccupied;
+    Array<uint32> pageRows;
+    VisibleInstances pageInstances;
     Array<VoxelizeSection> sections;
     Array<IntVec3> origins;
     // 직접 주입을 이어 쓰는 상태다(43.5a절 BW1 — 반사 1회): 마지막 주입의 광원 목록, radiance

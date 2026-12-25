@@ -94,6 +94,12 @@ struct VoxelBounds {
     Vec3d max;
 };
 
+// 경계를 포함한 상자 겹침이다(닿은 삼각형도 그 페이지의 경계 voxel에 든다).
+constexpr bool OverlapsVoxelBounds(const VoxelBounds& a, const VoxelBounds& b) noexcept {
+    return a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y &&
+           a.min.z <= b.max.z && b.min.z <= a.max.z;
+}
+
 // 이번 프레임에 voxel화할 페이지다(단계, world 페이지 좌표, atlas brick 번호).
 struct VoxelPageUpdate {
     uint32 level = 0;
@@ -500,6 +506,9 @@ public:
     // 창 안 점유 페이지 하나를 dirty로 둔다(그 프레임에 메시가 준비되지 않아 다시 만들 페이지 —
     // 창 밖·비점유면 아무것도 하지 않는다).
     void MarkPageDirty(uint32 level, const IntVec3& page) noexcept;
+    // 위와 같되 다시 만들 때가 된 페이지로 둔다(MarkStale과 같은 순서로 고른다 — opacity는 맞고
+    // 재질 voxel만 다시 만들어야 할 때). dirty 페이지는 그대로다.
+    void MarkPageStale(uint32 level, const IntVec3& page) noexcept;
     // 페이지 표 칸 수(단계 × P³)다.
     usize PageTableTexelCount() const noexcept;
     // 페이지 표를 채운다(36.5절 VC2b — 칸 = 단계 × P³ + (z × P + y) × P + x, x·y·z는 toroidal

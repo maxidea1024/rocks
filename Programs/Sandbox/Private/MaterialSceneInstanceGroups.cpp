@@ -116,6 +116,17 @@ constexpr uint32 AtlasTolerance = 2;
 constexpr double AtlasCopyTolerance = 1.0;
 constexpr double EdgeFraction = 0.004;
 
+// voxel run이다. 페이지 한 변은 640 cm와 1280 cm다. 2D 텍스처 한도가 4096인 장치도 모든 페이지를 한
+// 프레임에 만든다.
+constexpr float VoxelRunVoxelSize = 40.0f;
+constexpr uint32 VoxelRunLevels = 2;
+constexpr uint32 VoxelsPerBrick =
+    render::VoxelBrickSize * render::VoxelBrickSize * render::VoxelBrickSize;
+constexpr uint32 AlbedoBytes = 4;
+constexpr uint32 AlbedoTolerance = 3;
+// 벽과 cube가 채우는 voxel의 하한이다.
+constexpr usize MinimumSetVoxels = 1000;
+
 Vec3d CameraAt(uint32 step) noexcept {
     return step >= AddBackStepIndex ? CameraMoved : CameraLocation;
 }
@@ -209,6 +220,18 @@ render::RenderInstanceDesc DescOf(render::RenderInstanceKind kind, render::Rende
     return desc;
 }
 
+bool IsLimitedMode(InstanceGroupSceneMode mode) noexcept {
+    return mode == InstanceGroupSceneMode::LimitedMeshes ||
+           mode == InstanceGroupSceneMode::LimitedGroups;
+}
+
+// 컴포넌트가 움직이는 묶음은 voxel run에서 동적 층에 든다.
+uint32 LayerFlagOf(InstanceGroupSceneMode mode, uint32 group) noexcept {
+    return IsInstanceGroupSceneVoxelMode(mode) && group == MovingGroup
+               ? static_cast<uint32>(render::RenderInstanceMovable)
+               : 0u;
+}
+
 Vec3d ValuePosition(uint32 order) noexcept {
     const double column = order % 3;
     const double row = order / 3;
@@ -235,6 +258,27 @@ InstanceGroupSceneLimits InstanceGroupSceneLimitsOf(InstanceGroupSceneMode mode)
 
 uint32 InstanceGroupSceneFramesOf(InstanceGroupSceneMode mode) noexcept {
     return mode == InstanceGroupSceneMode::Values ? 1 : InstanceGroupSceneFrames;
+}
+
+bool IsInstanceGroupSceneVoxelMode(InstanceGroupSceneMode mode) noexcept {
+    return mode == InstanceGroupSceneMode::VoxelMeshes ||
+           mode == InstanceGroupSceneMode::VoxelGroups;
+}
+
+render::VoxelConeTracingSettings InstanceGroupSceneVoxelSettings() noexcept {
+    render::VoxelConeTracingSettings settings;
+    settings.levels = VoxelRunLevels;
+    settings.pagesPerAxis = 8;
+    settings.minVoxelSize = VoxelRunVoxelSize;
+    settings.brickPoolResolution = 128;
+    settings.brickUpdatesPerFrame = 512;
+    settings.integrationMode = 1;
+    settings.bounces = 1;
+    settings.temporalFilter = false;
+    settings.translucencyVolume = false;
+    settings.relightBudget = 0;
+    settings.sunShadowMap = true;
+    return settings;
 }
 
 void MakeInstanceGroupSceneViews(render::RenderPath path, uint32 step,
@@ -346,18 +390,17 @@ bool InstanceGroupSceneChanges::Build(InstanceGroupSceneMode mode, uint32 step,
         }
     }
 
-    const bool isLimited = mode == InstanceGroupSceneMode::LimitedMeshes ||
-                           mode == InstanceGroupSceneMode::LimitedGroups;
-    if (mode == InstanceGroupSceneMode::Meshes || mode == InstanceGroupSceneMode::LimitedMeshes) {
-        return BuildMeshes(isLimited, step, materials, cube);
+    if (mode == InstanceGroupSceneMode::Meshes || mode == InstanceGroupSceneMode::LimitedMeshes ||
+        mode == InstanceGroupSceneMode::VoxelMeshes) {
+        return BuildMeshes(mode, step, materials, cube);
     }
 
-    return BuildGroups(isLimited, step, materials, cube) &&
+    return BuildGroups(mode, step, materials, cube) &&
            (mode != InstanceGroupSceneMode::GrowingGroups || step != GrowStepIndex ||
             BuildFiller(cube));
 }
 
-bool InstanceGroupSceneChanges::BuildMeshes(bool limited, uint32 step,
+bool InstanceGroupSceneChanges::BuildMeshes(InstanceGroupSceneMode mode, uint32 step,
                                             const InstanceGroupSceneMaterials& materials,
                                             render::RenderMeshId cube) noexcept {
     for (uint32 index = 0; index < InstanceCount; ++index) {
@@ -372,7 +415,8 @@ bool InstanceGroupSceneChanges::BuildMeshes(bool limited, uint32 step,
                 DescOf(render::RenderInstanceKind::StaticMesh, cube, WorldAt(index, step),
                        ComponentAt(group, step).GetTranslation(),
                        Span<const render::RenderMaterialId>(&materials.groups[group], 1));
-            if (limited) {
+            desc.flags |= LayerFlagOf(mode, group);
+            if (IsLimitedMode(mode)) {
                 desc.minDrawDistance = static_cast<double>(LimitMinimum);
                 desc.maxDrawDistance = static_cast<double>(LimitEnd);
             }
@@ -397,12 +441,12 @@ bool InstanceGroupSceneChanges::BuildMeshes(bool limited, uint32 step,
     return true;
 }
 
-bool InstanceGroupSceneChanges::BuildGroups(bool limited, uint32 step,
+bool InstanceGroupSceneChanges::BuildGroups(InstanceGroupSceneMode mode, uint32 step,
                                             const InstanceGroupSceneMaterials& materials,
                                             render::RenderMeshId cube) noexcept {
     render::RenderInstanceGroupValues values;
     values.slotCount = GroupSlots;
-    if (limited) {
+    if (IsLimitedMode(mode)) {
         values.minDrawDistance = LimitMinimum;
         values.fadeStartDistance = LimitFadeStart;
         values.fadeEndDistance = LimitEnd;
@@ -410,12 +454,15 @@ bool InstanceGroupSceneChanges::BuildGroups(bool limited, uint32 step,
 
     for (uint32 group = 0; group < InstanceGroupSceneGroups; ++group) {
         const Mat4d component = ComponentAt(group, step);
-        if (step == 0 && !adds_.TryPushBack(render::RenderInstanceAdd{
-                             GroupId(group), DescOf(render::RenderInstanceKind::InstancedStaticMesh,
-                                                    cube, component, component.GetTranslation(),
-                                                    Span<const render::RenderMaterialId>(
-                                                        &materials.groups[group], 1))})) {
-            return false;
+        if (step == 0) {
+            render::RenderInstanceDesc desc =
+                DescOf(render::RenderInstanceKind::InstancedStaticMesh, cube, component,
+                       component.GetTranslation(),
+                       Span<const render::RenderMaterialId>(&materials.groups[group], 1));
+            desc.flags |= LayerFlagOf(mode, group);
+            if (!adds_.TryPushBack(render::RenderInstanceAdd{GroupId(group), desc})) {
+                return false;
+            }
         }
 
         if (step == RemoveStepIndex && group == MovingGroup &&
@@ -767,6 +814,142 @@ void CheckInstanceGroupSceneRuns(Span<const InstanceGroupSceneReadback> runs,
               growing.frames[InstanceGroupSceneFrames - 1].capacity > SmallGrowthRows &&
               growing.frames[InstanceGroupSceneFrames - 1].waiting == 0,
           "scene IG GPU Scene buffer grows and every group gets its rows");
+}
+
+bool CollectInstanceGroupSceneVoxels(const render::VoxelConeTracingSettings& settings,
+                                     Span<const uint32> pageTable, Span<const uint8> opacityAtlas,
+                                     Span<const uint8> albedoAtlas,
+                                     InstanceGroupSceneVoxels& out) noexcept {
+    const usize side = settings.brickPoolResolution;
+    const usize bytes = side * side * side * AlbedoBytes;
+    if (pageTable.IsEmpty() || opacityAtlas.Size() != bytes || albedoAtlas.Size() != bytes) {
+        return false;
+    }
+
+    for (usize entry = 0; entry < pageTable.Size(); ++entry) {
+        const uint32 bricks[2] = {render::VoxelStaticBrickOf(pageTable[entry]),
+                                  render::VoxelDynamicBrickOf(pageTable[entry])};
+        for (uint32 layer = 0; layer < 2; ++layer) {
+            if (bricks[layer] == render::VoxelNoBrick) {
+                continue;
+            }
+
+            const usize opacityBase = out.opacity.Size();
+            const usize albedoBase = out.albedo.Size();
+            if (!out.pages.TryPushBack(static_cast<uint32>(entry * 2 + layer)) ||
+                !out.opacity.TryResize(opacityBase + VoxelsPerBrick) ||
+                !out.albedo.TryResize(albedoBase + VoxelsPerBrick * AlbedoBytes)) {
+                return false;
+            }
+
+            const IntVec3 origin = render::VoxelBrickOrigin(settings, bricks[layer]);
+            for (uint32 index = 0; index < VoxelsPerBrick; ++index) {
+                constexpr uint32 Size = render::VoxelBrickSize;
+                const usize texel =
+                    ((origin.z + index / (Size * Size)) * side + origin.y + index / Size % Size) *
+                        side +
+                    origin.x + index % Size;
+                out.opacity[opacityBase + index] = opacityAtlas[texel * AlbedoBytes];
+                for (uint32 channel = 0; channel < AlbedoBytes; ++channel) {
+                    out.albedo[albedoBase + index * AlbedoBytes + channel] =
+                        albedoAtlas[texel * AlbedoBytes + channel];
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+namespace {
+
+// 두 run의 voxel 차이다.
+struct VoxelDifference {
+    // 어느 한 run에서 채워진 voxel과, 한 run에서만 채워진 voxel이다.
+    usize set = 0;
+    usize opacity = 0;
+    // 허용보다 다른 albedo 성분이다.
+    usize albedo = 0;
+};
+
+// left의 brick l과 right의 brick r을 더한다. 없는 쪽은 brick 수를 넘은 번호다.
+void AddBrickDifference(const InstanceGroupSceneVoxels& left, usize l,
+                        const InstanceGroupSceneVoxels& right, usize r,
+                        VoxelDifference& out) noexcept {
+    const bool hasLeft = l < left.pages.Size();
+    const bool hasRight = r < right.pages.Size();
+    for (uint32 index = 0; index < VoxelsPerBrick; ++index) {
+        const uint8 a = hasLeft ? left.opacity[l * VoxelsPerBrick + index] : uint8{0};
+        const uint8 b = hasRight ? right.opacity[r * VoxelsPerBrick + index] : uint8{0};
+        out.set += a != 0 || b != 0 ? 1u : 0u;
+        out.opacity += a != b ? 1u : 0u;
+        for (uint32 channel = 0; hasLeft && hasRight && channel < AlbedoBytes; ++channel) {
+            const usize at = index * AlbedoBytes + channel;
+            const int32 difference =
+                static_cast<int32>(left.albedo[l * VoxelsPerBrick * AlbedoBytes + at]) -
+                static_cast<int32>(right.albedo[r * VoxelsPerBrick * AlbedoBytes + at]);
+            out.albedo += math::Abs(difference) > static_cast<int32>(AlbedoTolerance) ? 1u : 0u;
+        }
+    }
+}
+
+// 페이지 번호가 같은 brick끼리 대조한다. 한 run에만 있는 brick은 비어 있어야 한다(묶음은 chunk
+// 상자로 점유해 빈 페이지가 더 있을 수 있다).
+VoxelDifference CompareVoxels(const InstanceGroupSceneVoxels& left,
+                              const InstanceGroupSceneVoxels& right) noexcept {
+    VoxelDifference result;
+    usize l = 0;
+    usize r = 0;
+    while (l < left.pages.Size() || r < right.pages.Size()) {
+        const bool takesLeft =
+            l < left.pages.Size() && (r >= right.pages.Size() || left.pages[l] <= right.pages[r]);
+        const bool takesRight =
+            r < right.pages.Size() && (l >= left.pages.Size() || right.pages[r] <= left.pages[l]);
+        AddBrickDifference(left, takesLeft ? l : left.pages.Size(), right,
+                           takesRight ? r : right.pages.Size(), result);
+        l += takesLeft ? 1u : 0u;
+        r += takesRight ? 1u : 0u;
+    }
+
+    return result;
+}
+
+} // namespace
+
+void CheckInstanceGroupSceneVoxels(const InstanceGroupSceneReadback& meshes,
+                                   const InstanceGroupSceneReadback& groups,
+                                   InstanceGroupSceneCheck check) noexcept {
+    if (!meshes.present || !groups.present) {
+        return;
+    }
+
+    for (uint32 step = 0; step < InstanceGroupSceneFrames; ++step) {
+        const InstanceGroupSceneVoxels& left = meshes.frames[step].voxels;
+        const InstanceGroupSceneVoxels& right = groups.frames[step].voxels;
+        const VoxelDifference difference = CompareVoxels(left, right);
+        printf(
+            "    scene IG voxels frame %u: %llu set, %llu opacity and %llu albedo values differ, "
+            "pages rebuilt %u (meshes), %u (groups)\n",
+            step + 1, static_cast<unsigned long long>(difference.set),
+            static_cast<unsigned long long>(difference.opacity),
+            static_cast<unsigned long long>(difference.albedo), left.updates, right.updates);
+        const double allowed = static_cast<double>(difference.set) * EdgeFraction;
+        check(difference.set >= MinimumSetVoxels &&
+                  static_cast<double>(difference.opacity) <= allowed &&
+                  static_cast<double>(difference.albedo) <= allowed * AlbedoBytes,
+              "scene IG instance groups fill the same voxels as single meshes");
+    }
+
+    // 둘째 프레임에는 바뀐 것이 없다. 셋째 프레임은 몇 개가 움직인다.
+    const uint32 still = groups.frames[1].voxels.updates;
+    const uint32 moved = groups.frames[MoveStepIndex].voxels.updates;
+    check(groups.frames[0].voxels.updates > 0 && still == 0 && moved > 0,
+          "scene IG instance groups rebuild voxel pages only when they change");
+
+    // 컴포넌트가 움직인 프레임의 voxel은 그 전 프레임과 다르다.
+    const VoxelDifference motion =
+        CompareVoxels(groups.frames[MoveStepIndex].voxels, groups.frames[AddBackStepIndex].voxels);
+    check(motion.opacity > 0, "scene IG moved instances change the voxels");
 }
 
 void CheckInstanceGroupSceneValues(const InstanceGroupSceneReadback& read,

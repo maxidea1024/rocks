@@ -7226,7 +7226,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     parameters->sceneResources.clothVertices.view = clothVerticesView;
     // VoxelConeTracing voxel화(36.5절 VC2b — 화면 pass와 독립, 메시 버퍼 import를 같이 쓴다)다.
     if (auto added = AddVoxelConeTracingPasses(device, handles, graph, cache, buffers, *renderScene,
-                                               imported, importedTextures, retired);
+                                               *gpuScene, imported, importedTextures, retired);
         !added) {
         return added;
     }

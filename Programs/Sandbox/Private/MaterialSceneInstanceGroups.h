@@ -7,6 +7,7 @@
 #include <RenderData/RenderInstanceGroupUpdate.h>
 #include <RenderData/SceneChangeList.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/VoxelConeTracing.h>
 
 // 장면 IG(인스턴스 묶음 — Docs/Design/Renderer 55.8절 RSI2c)다. 같은 cube 216개를 낱개 메시로 그린
 // 그림과 묶음 셋으로 그린 그림을 프레임마다 대조한다: 화면, 깊이, velocity, 그림자 atlas. 묶음마다
@@ -15,6 +16,9 @@
 //
 // 프레임: (1) 추가, (2) 변경 없음, (3) 몇 개 이동, (4) 몇 개 지우고 묶음 하나의 컴포넌트를 이동,
 // (5) 지운 것을 다시 추가하고 카메라 이동.
+//
+// voxel run 둘은 원근 view에 VoxelConeTracing을 켜고 같은 장면을 그린다. 화면과 함께 페이지마다의
+// voxel(불투명도, albedo)을 대조한다. 가운데 묶음은 동적 층에 든다.
 //
 // 값 run은 머티리얼이 읽는 인스턴스 값(custom data, random, fade)을 화소에서 읽어 CPU 식과
 // 대조한다.
@@ -41,6 +45,10 @@ enum class InstanceGroupSceneMode : rocks::uint8 {
     LimitedMeshes,
     // 같은 거리가 있는 묶음 셋이다. 인스턴스마다 자른다.
     LimitedGroups,
+    // VoxelConeTracing을 켠 낱개 메시다(기준 그림).
+    VoxelMeshes,
+    // VoxelConeTracing을 켠 묶음 셋이다.
+    VoxelGroups,
     // 인스턴스 값을 색으로 내는 묶음 하나와 낱개 메시 하나다. 프레임 하나만 그린다.
     Values,
     Count
@@ -66,6 +74,12 @@ struct InstanceGroupSceneLimits {
 InstanceGroupSceneLimits InstanceGroupSceneLimitsOf(InstanceGroupSceneMode mode) noexcept;
 
 rocks::uint32 InstanceGroupSceneFramesOf(InstanceGroupSceneMode mode) noexcept;
+
+// VoxelConeTracing을 켜는 run인가다. 장치가 받지 못하면 건너뛴다.
+bool IsInstanceGroupSceneVoxelMode(InstanceGroupSceneMode mode) noexcept;
+
+// voxel run의 설정이다. 모든 페이지를 한 프레임에 만들고 태양은 voxel 전용 그림자 맵을 쓴다.
+rocks::render::VoxelConeTracingSettings InstanceGroupSceneVoxelSettings() noexcept;
 
 // 앞에서 보는 원근 view(step 4에서 움직인다)와 옆에서 보는 직교 view다. 직교 view는 거리로 자르지
 // 않는다.
@@ -113,9 +127,11 @@ private:
         rocks::Array<rocks::uint32> emptied;
     };
 
-    bool BuildMeshes(bool limited, rocks::uint32 step, const InstanceGroupSceneMaterials& materials,
+    bool BuildMeshes(InstanceGroupSceneMode mode, rocks::uint32 step,
+                     const InstanceGroupSceneMaterials& materials,
                      rocks::render::RenderMeshId cube) noexcept;
-    bool BuildGroups(bool limited, rocks::uint32 step, const InstanceGroupSceneMaterials& materials,
+    bool BuildGroups(InstanceGroupSceneMode mode, rocks::uint32 step,
+                     const InstanceGroupSceneMaterials& materials,
                      rocks::render::RenderMeshId cube) noexcept;
     bool BuildFiller(rocks::render::RenderMeshId cube) noexcept;
     bool BuildValues(const InstanceGroupSceneMaterials& materials,
@@ -132,12 +148,35 @@ private:
     rocks::Array<rocks::render::RenderInstanceGroupUpdate> updates_;
 };
 
+// voxel run의 한 프레임이 만든 brick이다. brick 번호는 run마다 다를 수 있어 페이지 순서로 모은다.
+struct InstanceGroupSceneVoxels {
+    explicit InstanceGroupSceneVoxels(rocks::Allocator& allocator) noexcept
+        : pages(allocator), opacity(allocator), albedo(allocator) {
+    }
+
+    // brick이 있는 페이지 × 층의 번호(페이지 테이블 칸 × 2 + 동적 층인가)다. 오름차순이다.
+    rocks::Array<rocks::uint32> pages;
+    // 위 항목마다 brick의 voxel 4096개다: 불투명도 한 byte와 albedo RGBA8이다.
+    rocks::Array<rocks::uint8> opacity;
+    rocks::Array<rocks::uint8> albedo;
+    // 이 프레임에 다시 만든 페이지 수다.
+    rocks::uint32 updates = 0;
+};
+
+// 읽은 페이지 테이블과 atlas(RGBA8 — 불투명도는 r)에서 brick을 모은다. 실패: 크기가 설정과 다르거나
+// 할당하지 못함.
+bool CollectInstanceGroupSceneVoxels(const rocks::render::VoxelConeTracingSettings& settings,
+                                     rocks::Span<const rocks::uint32> pageTable,
+                                     rocks::Span<const rocks::uint8> opacityAtlas,
+                                     rocks::Span<const rocks::uint8> albedoAtlas,
+                                     InstanceGroupSceneVoxels& out) noexcept;
+
 // 한 run에서 읽은 값이다.
 struct InstanceGroupSceneReadback {
     struct Frame {
         explicit Frame(rocks::Allocator& allocator) noexcept
             : display(allocator), side(allocator), depth(allocator), velocity(allocator),
-              atlas(allocator), sceneColor(allocator) {
+              atlas(allocator), sceneColor(allocator), voxels(allocator) {
         }
 
         // RGBA8 sRGB다.
@@ -151,6 +190,8 @@ struct InstanceGroupSceneReadback {
         rocks::Array<rocks::uint8> atlas;
         // RGBA16Float다. 값 run만 읽는다.
         rocks::Array<rocks::uint8> sceneColor;
+        // voxel run만 채운다.
+        InstanceGroupSceneVoxels voxels;
         // 이 프레임을 그린 뒤 GPU Scene 버퍼의 행 수와, 자리를 기다리는 물체 수다.
         rocks::uint32 capacity = 0;
         rocks::uint32 waiting = 0;
@@ -189,6 +230,11 @@ void CheckInstanceGroupScenePair(const char* name, const InstanceGroupSceneReadb
 // 담았는지 본다. runs는 mode 순서다.
 void CheckInstanceGroupSceneRuns(rocks::Span<const InstanceGroupSceneReadback> runs,
                                  InstanceGroupSceneCheck check) noexcept;
+
+// 묶음의 voxel이 낱개 메시의 voxel과 같은지, 바뀌지 않은 프레임에 다시 만든 페이지가 없는지 본다.
+void CheckInstanceGroupSceneVoxels(const InstanceGroupSceneReadback& meshes,
+                                   const InstanceGroupSceneReadback& groups,
+                                   InstanceGroupSceneCheck check) noexcept;
 
 // 값 run을 CPU 식과 대조한다.
 void CheckInstanceGroupSceneValues(const InstanceGroupSceneReadback& read,

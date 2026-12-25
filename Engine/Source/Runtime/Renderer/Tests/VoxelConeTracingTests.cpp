@@ -345,6 +345,34 @@ TEST(VoxelConeTracing_StalePagesTakeTurns) {
 
 // 분리축 판정: 상자를 지나는 삼각형은 겹치고, 평면이 상자 밖이거나 모서리 축으로 떨어진 삼각형은
 // 겹치지 않으며, 면에 닿는 삼각형은 겹침이지만 경계 표지가 선다.
+// 페이지 하나만 다시 만들 때가 된 것으로 둔다: 점유 페이지만, dirty는 그대로다.
+TEST(VoxelConeTracing_MarksOnePageStale) {
+    SystemAllocator allocator;
+    render::VoxelConeTracingSettings settings;
+    settings.levels = 1;
+    render::VoxelClipmap clipmap(allocator);
+    REQUIRE(clipmap.Configure(settings));
+    // 페이지 한 변은 800 cm다. 상자는 페이지 (0, 0, 0)과 (1, 0, 0)에 든다.
+    const render::VoxelBounds occupied{Vec3d(100.0, 100.0, 100.0), Vec3d(900.0, 200.0, 200.0)};
+    clipmap.Update(Vec3d(), Span<const render::VoxelBounds>(&occupied, 1));
+    const IntVec3 first(0, 0, 0);
+    const IntVec3 second(1, 0, 0);
+    Array<render::VoxelPageUpdate> updates(allocator);
+    clipmap.TakeUpdates(1, updates);
+    REQUIRE(updates.Size() == 1 && updates[0].page == first);
+    clipmap.MarkPageStale(0, first);
+    clipmap.MarkPageStale(0, second);
+    clipmap.MarkPageStale(0, IntVec3(0, 1, 0));
+    CHECK(clipmap.IsStale(0, first) && !clipmap.IsDirty(0, first));
+    CHECK(clipmap.IsDirty(0, second) && !clipmap.IsStale(0, second));
+    CHECK(!clipmap.IsStale(0, IntVec3(0, 1, 0)));
+    // dirty 페이지가 먼저다.
+    clipmap.TakeUpdates(1, updates);
+    CHECK(updates.Size() == 1 && updates[0].page == second);
+    clipmap.TakeUpdates(1, updates);
+    CHECK(updates.Size() == 1 && updates[0].page == first && !clipmap.IsStale(0, first));
+}
+
 TEST(VoxelConeTracing_TriangleBoxOverlap) {
     const Vec3d center(0.5, 0.5, 0.5);
     render::VoxelOverlap overlap = render::VoxelTriangleOverlapsBox(

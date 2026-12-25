@@ -1452,6 +1452,17 @@ void VoxelClipmap::MarkPageDirty(uint32 level, const IntVec3& page) noexcept {
     }
 }
 
+void VoxelClipmap::MarkPageStale(uint32 level, const IntVec3& page) noexcept {
+    if (!configured_ || level >= settings_.levels || !InWindow(level, page)) {
+        return;
+    }
+
+    Page& entry = pages_[SlotOf(level, page)];
+    if (entry.live && entry.page == page && entry.occupied) {
+        entry.stale = !entry.dirty;
+    }
+}
+
 usize VoxelClipmap::PageTableTexelCount() const noexcept {
     return configured_ ? pages_.Size() : 0;
 }

@@ -1,5 +1,6 @@
 #include "InstanceGroupBench.h"
 
+#include <Base/InitializerList.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/InstanceCullLists.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -237,6 +238,142 @@ TEST(InstanceGroupBatch_TranslucentGroupSortsAsOne) {
     CHECK(bench.indices[0] == bench.SlotGpuRow(0) && bench.indices[3] == bench.SlotGpuRow(2));
     REQUIRE(build(Vec3d(4000.0, 0.0, 0.0)) && bench.batches.Size() == 3);
     CHECK(bench.indices[0] == bench.gpu.GpuRowOf(1) && bench.batches[1].count == 3);
+}
+
+namespace {
+
+// pass가 묶음을 그리는 길이다(55.5절 테이블).
+enum class GroupPassPath : uint8 {
+    // 자기 항목을 보이는 chunk 목록으로 묶는다(AppendInstanceBatches).
+    Chunks,
+    // 자기 항목을 거리로 정렬한다. 묶음 하나가 정렬 단위다(AppendTranslucentBatches).
+    Sorted,
+    // 항목이 없다. 다른 pass의 항목이나 묶음을 다시 그린다.
+    Borrowed
+};
+
+// 새 MeshPass를 더하면 여기서 컴파일되지 않는다. 묶음을 어떻게 그릴지 정하고 적는다.
+GroupPassPath PathOf(MeshPass pass) noexcept {
+    switch (pass) {
+    case MeshPass::PositionDepth:
+    case MeshPass::MaterialDepth:
+    case MeshPass::Velocity:
+    case MeshPass::BasePass:
+    case MeshPass::ShadowDepth:
+    case MeshPass::ShadowMaterial:
+    case MeshPass::Wireframe:
+    case MeshPass::VolumetricFogVoxelize:
+    case MeshPass::HitProxy:
+    case MeshPass::HitProxyTranslucent:
+    case MeshPass::CustomDepth:
+    case MeshPass::Sky:
+    case MeshPass::MaterialVelocity:
+    case MeshPass::MotionVectorOffset:
+        return GroupPassPath::Chunks;
+    case MeshPass::Translucent:
+    case MeshPass::Distortion:
+    case MeshPass::SingleLayerWater:
+    case MeshPass::TranslucentVelocity:
+    case MeshPass::RadiaFrontLayer:
+        return GroupPassPath::Sorted;
+    // BasePass의 항목이다.
+    case MeshPass::VoxelMaterial:
+    case MeshPass::RadiaCardCapture:
+    // HitProxy의 항목이다.
+    case MeshPass::EditorSelection:
+    // Translucent의 묶음이다.
+    case MeshPass::TranslucencyVolumeMark:
+    case MeshPass::TranslucentShadowDepth:
+        return GroupPassPath::Borrowed;
+    }
+
+    return GroupPassPath::Borrowed;
+}
+
+} // namespace
+
+// 모든 mesh pass가 묶음의 살아 있는 인스턴스를 빠짐없이 그린다.
+TEST(InstanceGroupBatch_EveryPassDrawsEveryInstance) {
+    constexpr uint32 LiveSlots = 4;
+    renderer_test::TestMaterialOptions options[7];
+    // 0은 보통 불투명이고, 나머지는 자기 pass를 갖는 머티리얼이다.
+    options[1].blendMode = BlendMode::Masked;
+    options[1].usesOpacityMask = true;
+    options[2].usesMotionVectorOffset = true;
+    options[3].blendMode = BlendMode::Translucent;
+    options[3].usesDistortion = true;
+    options[3].writesVelocity = true;
+    options[3].frontLayerTranslucency = true;
+    options[4].shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    options[5].isSky = true;
+    options[6].domain = MaterialDomain::Volume;
+    options[6].blendMode = BlendMode::Additive;
+
+    bool drawn[render::MeshPassCount] = {};
+    for (const renderer_test::TestMaterialOptions& option : options) {
+        SystemAllocator allocator;
+        const renderer_test::TestMaterial material(allocator, option);
+        BatchScene bench;
+        REQUIRE(bench.ready && material.ready);
+        const render::RenderMaterialId id{SlotHandle{1, 1}};
+        REQUIRE(bench.materials.table.Add(id, material.Desc()));
+
+        GroupUpdate update(bench.allocator, GroupId(0), GroupValues(70));
+        update.Spawn(0, GroupLocalAt(0.0, 0.0, 0.0));
+        update.Spawn(2, GroupLocal(Mat4d::Scale(Vec3d(-1.0, 1.0, 1.0))));
+        update.Spawn(3, GroupLocalAt(300.0, 0.0, 0.0));
+        update.Spawn(69, GroupLocalAt(6900.0, 0.0, 0.0));
+        RenderInstanceAdd add{GroupId(0), bench.Desc(Mat4d::Identity())};
+        add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&id, 1);
+        add.desc.customDepth.enabled = true;
+        SceneChangeList changes;
+        changes.adds = Span<const RenderInstanceAdd>(&add, 1);
+        changes.instanceGroupUpdates =
+            Span<const render::RenderInstanceGroupUpdate>(&update.View(), 1);
+        REQUIRE(bench.Apply(changes));
+
+        bool hasItems[render::MeshPassCount] = {};
+        for (const render::DrawItemKey& item : bench.scene.DrawItems(0)) {
+            hasItems[static_cast<usize>(item.pass)] = true;
+        }
+
+        const uint32 rows[] = {0};
+        for (usize index = 0; index < render::MeshPassCount; ++index) {
+            const MeshPass pass = static_cast<MeshPass>(index);
+            const GroupPassPath path = PathOf(pass);
+            if (!hasItems[index]) {
+                continue;
+            }
+
+            CHECK(path != GroupPassPath::Borrowed);
+            drawn[index] = true;
+            bench.indices.Clear();
+            bench.candidates.Clear();
+            bench.batches.Clear();
+            auto undrawn =
+                path == GroupPassPath::Sorted
+                    ? render::AppendTranslucentBatches(bench.scene, bench.gpu, rows, pass, Vec3d(),
+                                                       1024, bench.allocator, bench.indices,
+                                                       bench.batches, &bench.candidates)
+                    : bench.Build(rows, pass);
+            REQUIRE(undrawn && undrawn.Value() == 0);
+            // 뒤집힌 자리도 센다. 같은 자리가 두 번 나오지 않는다.
+            CHECK(bench.indices.Size() == LiveSlots);
+            for (const uint32 slot : {0u, 2u, 3u, 69u}) {
+                uint32 found = 0;
+                for (const uint32 gpuRow : bench.indices) {
+                    found += gpuRow == bench.SlotGpuRow(slot) ? 1u : 0u;
+                }
+
+                CHECK(found == 1);
+            }
+        }
+    }
+
+    // 위 머티리얼들이 항목을 갖는 모든 pass를 지났다.
+    for (usize index = 0; index < render::MeshPassCount; ++index) {
+        CHECK(drawn[index] == (PathOf(static_cast<MeshPass>(index)) != GroupPassPath::Borrowed));
+    }
 }
 
 } // namespace instance_group_batch_tests_file

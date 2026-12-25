@@ -1862,14 +1862,15 @@ private:
     Result<void> AddVoxelConeTracingPasses(graphics::Device& device,
                                            const RenderHandleTable& handles, RenderGraph& graph,
                                            PipelineCache& cache, SceneBuffers& buffers,
-                                           const RenderScene& scene,
+                                           const RenderScene& scene, const GpuScene& gpuScene,
                                            Array<ImportedBuffer>& imported,
                                            Array<ImportedTexture>& importedTextures,
                                            Array<RenderHandle>& retired) noexcept;
     Result<void> AddVoxelViewPasses(graphics::Device& device, const RenderHandleTable& handles,
                                     RenderGraph& graph, PipelineCache& cache,
-                                    const RenderScene& scene, const Vec3d& camera,
-                                    uint32 materialUpdateLimit, VoxelConeTracingViewState& state,
+                                    const RenderScene& scene, const GpuScene& gpuScene,
+                                    const Vec3d& camera, uint32 materialUpdateLimit,
+                                    VoxelConeTracingViewState& state,
                                     Array<ImportedBuffer>& imported,
                                     Array<ImportedTexture>& importedTextures,
                                     Array<RenderHandle>& retired) noexcept;

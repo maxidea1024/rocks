@@ -13657,6 +13657,11 @@ void RunParticleScene(const ParticleSceneCase& scene, graphics::Device& device,
     }
 }
 
+bool ReadVoxelSceneResources(graphics::Device& device, render::RenderHandleTable& handles,
+                             const render::RendererGpu::VoxelConeTracingInfo& info,
+                             const render::VoxelConeTracingSettings& settings,
+                             VoxelSceneViewReadback& voxel) noexcept;
+
 // 장면 IG(인스턴스 묶음 — 55.8절 RSI2c, MaterialSceneInstanceGroups.h)를 mode의 방법으로 그리고
 // 프레임마다 읽는다.
 void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
@@ -13672,6 +13677,8 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
     render::PipelineCache cache(allocator, device);
     WorkerScheduler scheduler(allocator);
     const InstanceGroupSceneLimits limits = InstanceGroupSceneLimitsOf(mode);
+    const bool isVoxel = IsInstanceGroupSceneVoxelMode(mode);
+    const render::VoxelConeTracingSettings voxelSettings = InstanceGroupSceneVoxelSettings();
     render::RendererDesc desc;
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
@@ -13690,6 +13697,10 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
+    if (isVoxel) {
+        gpuDesc.voxelConeTracing = voxelSettings;
+    }
+
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
@@ -13709,7 +13720,9 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
     render::RendererSystemSettings settings;
     settings.shadows = desc.shadows;
     settings.shadows.csmMaxCascades = 1;
+    settings.voxelConeTracing = gpuDesc.voxelConeTracing;
     renderer.SetSystemSettings(settings);
+    renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshId cubeMesh{SlotHandle{0, 1}};
@@ -13737,6 +13750,11 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
 
         render::ViewDesc views[InstanceGroupSceneViewCount];
         MakeInstanceGroupSceneViews(path, step, views);
+        if (isVoxel) {
+            views[0].post.dynamicGlobalIlluminationMethod =
+                render::DynamicGiMethod::VoxelConeTracing;
+        }
+
         render::RendererFramePacket packet;
         packet.scene = InstanceGroupSceneId;
         packet.views = Span<const render::ViewDesc>(views, isValues ? 1 : 2);
@@ -13834,6 +13852,19 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
                 }
             }
 
+            if (ok && isVoxel) {
+                // 렌더러가 갖는 자원이다(retire하지 않는다).
+                VoxelSceneViewReadback voxel(allocator);
+                const render::RendererGpu::VoxelConeTracingInfo info =
+                    gpu.LatestVoxelConeTracing(InstanceGroupSceneId, views[0].id);
+                ok = ReadVoxelSceneResources(device, handles, info, voxelSettings, voxel) &&
+                     CollectInstanceGroupSceneVoxels(voxelSettings, voxel.pageTable.View(),
+                                                     voxel.atlas.View(), voxel.albedo.View(),
+                                                     record.voxels);
+                record.voxels.updates = static_cast<uint32>(info.updates.Size());
+                Check(ok, "scene IG voxel resources read back");
+            }
+
             Check(ok, "scene IG images read back");
         }
 
@@ -13871,11 +13902,21 @@ void RunInstanceGroupScenes(render::RenderPath path, graphics::Device& device, A
 
     printf("  instance group scene IG, %s\n",
            path == render::RenderPath::Deferred ? "deferred" : "forward");
+    const bool isVoxelSupported = render::VoxelConeTracingDeviceSupported(device);
+    if (!isVoxelSupported) {
+        printf("    scene IG voxel runs skipped: the device cannot run voxel cone tracing\n");
+    }
+
     Array<InstanceGroupSceneReadback> runs(allocator);
     for (uint32 mode = 0; mode < InstanceGroupSceneModeCount; ++mode) {
         if (!runs.TryPushBack(InstanceGroupSceneReadback(allocator))) {
             Check(false, "scene IG reserves its readbacks");
             return;
+        }
+
+        if (!isVoxelSupported &&
+            IsInstanceGroupSceneVoxelMode(static_cast<InstanceGroupSceneMode>(mode))) {
+            continue;
         }
 
         RunInstanceGroupScene(static_cast<InstanceGroupSceneMode>(mode), path, device, allocator,
@@ -13899,6 +13940,14 @@ void RunInstanceGroupScenes(render::RenderPath path, graphics::Device& device, A
     CheckInstanceGroupScenePair("distance limits", run(InstanceGroupSceneMode::LimitedMeshes),
                                 run(InstanceGroupSceneMode::LimitedGroups),
                                 InstanceGroupSceneMatch::Edges, &Check);
+    if (isVoxelSupported) {
+        CheckInstanceGroupScenePair("voxel cone tracing", run(InstanceGroupSceneMode::VoxelMeshes),
+                                    run(InstanceGroupSceneMode::VoxelGroups),
+                                    InstanceGroupSceneMatch::Edges, &Check);
+        CheckInstanceGroupSceneVoxels(run(InstanceGroupSceneMode::VoxelMeshes),
+                                      run(InstanceGroupSceneMode::VoxelGroups), &Check);
+    }
+
     CheckInstanceGroupSceneRuns(runs.View(), &Check);
     CheckInstanceGroupSceneValues(run(InstanceGroupSceneMode::Values), &Check);
 }
