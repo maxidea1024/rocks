@@ -1,0 +1,172 @@
+#pragma once
+
+#include "AnimationGraphToolsTestEnv.h"
+
+#include <AnimationGraph/AnimationGraphRole.h>
+#include <AnimationGraph/Nodes/AnimationStateAliasProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationStateAliasProperties.h>
+#include <AnimationGraph/Nodes/AnimationStateJunctionProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationStateJunctionProperties.h>
+#include <AnimationGraph/Nodes/AnimationStateMachineProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationStateMachineProperties.h>
+#include <AnimationGraph/Nodes/AnimationStateProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationStateProperties.h>
+#include <AnimationGraph/Nodes/AnimationStateTransitionProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationStateTransitionProperties.h>
+
+// 상태 기계가 있는 문서를 만드는 시험 도우미다(Docs/Design/AnimationGraph 16.3절).
+namespace animation_graph_tools_test {
+
+// 하위 그래프 id의 상위 값이다. 하위는 1부터 차례다.
+inline constexpr uint64 OwnedGraphIdHigh = 0x414e494d4f574e31ull;
+
+// 조건의 결과에 잇는 것이다.
+enum class TestCondition : uint8 {
+    None,
+    AlwaysTrue,
+    AlwaysFalse
+};
+
+struct MachineDocument : GraphScene {
+    // 하위 그래프를 가진 노드다. result는 그 그래프와 함께 생기는 노드(입구, Output, 조건
+    // 결과)다.
+    struct Owner {
+        Guid node;
+        Guid graph;
+        Guid result;
+    };
+
+    explicit MachineDocument(ToolsEnv& environment) noexcept : GraphScene(environment) {
+    }
+
+    static constexpr StringView ResultKeyOf(AnimationGraphRole role) noexcept {
+        switch (role) {
+        case AnimationGraphRole::StateMachine:
+            return AnimationStateEntryNodeKey;
+        case AnimationGraphRole::Condition:
+            return AnimationConditionOutputNodeKey;
+        case AnimationGraphRole::Main:
+        case AnimationGraphRole::State:
+            break;
+        }
+
+        return AnimationOutputNodeKey;
+    }
+
+    Array<uint8> NoProperties() noexcept {
+        return Array<uint8>(env.Memory());
+    }
+
+    Guid AddOwnedGraph(Guid owner, AnimationGraphRole role) noexcept {
+        nodegraph::Graph graph(env.Memory());
+        graph.id = Guid{OwnedGraphIdHigh, nextOwnedGraph++};
+        graph.role = nodegraph::GraphRole::DomainDefined;
+        graph.domainRole = static_cast<uint32>(role);
+        graph.ownerNode = owner;
+        const Guid id = graph.id;
+        CHECK(document.graphs.TryPushBack(Move(graph)));
+        return id;
+    }
+
+    // 노드와 그 하위 그래프, 함께 생기는 노드를 더한다.
+    Owner AddOwner(Guid graph, StringView type, const Array<uint8>& properties,
+                   AnimationGraphRole role) noexcept {
+        Owner owner;
+        owner.node = AddTo(graph, type, properties);
+        owner.graph = AddOwnedGraph(owner.node, role);
+        owner.result = AddTo(owner.graph, ResultKeyOf(role), NoProperties());
+        return owner;
+    }
+
+    Owner AddMachine(StringView name, Guid graph = MainGraphId) noexcept {
+        AnimationStateMachineProperties properties;
+        properties.name = env.N(name);
+        return AddOwner(graph, AnimationStateMachineNodeKey, env.Save(properties),
+                        AnimationGraphRole::StateMachine);
+    }
+
+    // 결과에 아무것도 잇지 않은 상태다.
+    Owner AddEmptyState(Guid machine, StringView name) noexcept {
+        AnimationStateProperties properties;
+        properties.name = env.N(name);
+        return AddOwner(machine, AnimationStateNodeKey, env.Save(properties),
+                        AnimationGraphRole::State);
+    }
+
+    // 기준 자세를 내는 상태다.
+    Owner AddState(Guid machine, StringView name) noexcept {
+        const Owner state = AddEmptyState(machine, name);
+        ConnectIn(state.graph, AddTo(state.graph, AnimationReferencePoseNodeKey, NoProperties()),
+                  "Pose", state.result, "Result");
+        return state;
+    }
+
+    void SetCondition(const Owner& owner, TestCondition condition) noexcept {
+        if (condition == TestCondition::None) {
+            return;
+        }
+
+        AnimationGraphValue value;
+        value.boolValue = condition == TestCondition::AlwaysTrue;
+        ConnectIn(owner.graph, AddTo(owner.graph, "Animation.Constant.Bool", env.Save(value)),
+                  "Value", owner.result, "Result");
+    }
+
+    Owner AddJunction(Guid machine, StringView name,
+                      TestCondition condition = TestCondition::AlwaysTrue) noexcept {
+        AnimationStateJunctionProperties properties;
+        properties.name = env.N(name);
+        const Owner junction = AddOwner(machine, AnimationStateJunctionNodeKey,
+                                        env.Save(properties), AnimationGraphRole::Condition);
+        SetCondition(junction, condition);
+        return junction;
+    }
+
+    Array<uint8> AliasOf(Span<const Guid> states, bool allStates = false) noexcept {
+        nodegraph::NodePropertyWriter writer(
+            env.Memory(), GeneratedType<AnimationStateAliasProperties>::Schema());
+        CHECK(writer.WriteBool("allStates", allStates));
+        CHECK(writer.WriteGuidArray("states", states));
+        auto properties = writer.Finish();
+        if (!properties) {
+            platform::Fatal("Animation graph test alias was not written");
+        }
+
+        return Move(properties.Value());
+    }
+
+    Guid AddAlias(Guid machine, Span<const Guid> states, bool allStates = false) noexcept {
+        return AddTo(machine, AnimationStateAliasNodeKey, AliasOf(states, allStates));
+    }
+
+    // 이어지지 않은 전이다.
+    Owner AddTransition(Guid machine, const AnimationStateTransitionProperties& properties,
+                        TestCondition condition) noexcept {
+        const Owner transition = AddOwner(machine, AnimationStateTransitionNodeKey,
+                                          env.Save(properties), AnimationGraphRole::Condition);
+        SetCondition(transition, condition);
+        return transition;
+    }
+
+    Owner Go(Guid machine, Guid from, Guid to,
+             const AnimationStateTransitionProperties& properties = {},
+             TestCondition condition = TestCondition::AlwaysFalse) noexcept {
+        const Owner transition = AddTransition(machine, properties, condition);
+        ConnectIn(machine, from, "Out", transition.node, "From");
+        ConnectIn(machine, transition.node, "To", to, "In");
+        return transition;
+    }
+
+    void Enter(const Owner& machine, Guid state) noexcept {
+        ConnectIn(machine.graph, machine.result, "Out", state, "In");
+    }
+
+    // 주 그래프의 결과에 pose를 잇는다.
+    void Show(Guid pose) noexcept {
+        Connect(pose, "Pose", Add(AnimationOutputNodeKey), "Result");
+    }
+
+    uint64 nextOwnedGraph = 1;
+};
+
+} // namespace animation_graph_tools_test

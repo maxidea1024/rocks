@@ -50,7 +50,11 @@ enum class AnimationGraphDiagnosticCode : uint32 {
     // 슬롯 노드에 슬롯을 고르지 않았다.
     EmptySlotName,
     // 경고: 같은 슬롯을 쓰는 노드가 또 있다.
-    DuplicateSlot
+    DuplicateSlot,
+    // 핀을 이을 때만 쓴다: 상태를 자기 자신에게 이었다.
+    StateToItself,
+    // 핀을 이을 때만 쓴다: 전이나 입구를 다른 전이에 이었다.
+    TransitionToTransition
 };
 
 } // namespace rocks

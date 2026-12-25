@@ -1,3 +1,5 @@
+#include "AnimationGraphPlacement.h"
+
 #include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraph/AnimationPinType.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
@@ -16,7 +18,7 @@ namespace {
 
 // 번호는 AnimationPinType의 값이다.
 constexpr nodegraph::PinTypeInfo AnimationPinTypeInfos[] = {
-    {"Bool"}, {"Int"}, {"Float"}, {"Vec2"}, {"Vec3"}, {"Name"}, {"Pose"},
+    {"Bool"}, {"Int"}, {"Float"}, {"Vec2"}, {"Vec3"}, {"Name"}, {"Pose"}, {"State"}, {"Transition"},
 };
 static_assert(sizeof(AnimationPinTypeInfos) / sizeof(AnimationPinTypeInfos[0]) ==
                   AnimationPinTypeCount,
@@ -150,6 +152,49 @@ nodegraph::ConnectVerdict DenyConnect(AnimationGraphDiagnosticCode reason) noexc
     return verdict;
 }
 
+bool IsStructuralPin(const nodegraph::PinDescriptor& pin) noexcept {
+    return pin.kind == nodegraph::PinKind::Structural;
+}
+
+// 상태 기계의 구조 핀을 잇는 판정이다(16.3절). 순환을 허용한다. transitionType은 전이 노드의
+// 종류다.
+nodegraph::ConnectVerdict ConnectStructure(const nodegraph::ConnectQuery& query,
+                                           Name transitionType) noexcept {
+    using Code = AnimationGraphDiagnosticCode;
+    if (!IsStructuralPin(*query.fromPin) || !IsStructuralPin(*query.toPin)) {
+        return DenyConnect(Code::TypeMismatch);
+    }
+
+    const bool fromState =
+        query.fromPin->type == static_cast<nodegraph::PinTypeId>(AnimationPinType::State);
+    // 전이의 출발은 하나만 받고, 상태에는 여럿이 들어온다.
+    const bool intoTransition = query.toPin->maxEdges != nodegraph::UnlimitedEdges;
+    nodegraph::ConnectVerdict verdict;
+    if (fromState && intoTransition) {
+        verdict.action = query.toEdgeCount > 0 ? nodegraph::ConnectAction::MakeReplacingInput
+                                               : nodegraph::ConnectAction::Make;
+        return verdict;
+    }
+
+    if (intoTransition) {
+        return DenyConnect(Code::TransitionToTransition);
+    }
+
+    if (!fromState) {
+        verdict.action = query.fromEdgeCount > 0 ? nodegraph::ConnectAction::MakeReplacingOutput
+                                                 : nodegraph::ConnectAction::Make;
+        return verdict;
+    }
+
+    if (query.from.node == query.to.node) {
+        return DenyConnect(Code::StateToItself);
+    }
+
+    verdict.action = nodegraph::ConnectAction::MakeWithConversion;
+    verdict.conversionNodeType = transitionType;
+    return verdict;
+}
+
 } // namespace
 
 Name AnimationGraphSchema::Domain() const noexcept {
@@ -166,6 +211,10 @@ AnimationGraphSchema::CanConnect(const nodegraph::GraphReadView& view,
     using Code = AnimationGraphDiagnosticCode;
     if (query.graph == nullptr || query.fromPin == nullptr || query.toPin == nullptr) {
         return DenyConnect(Code::None);
+    }
+
+    if (IsStructuralPin(*query.fromPin) || IsStructuralPin(*query.toPin)) {
+        return ConnectStructure(query, catalog_.FindName(AnimationStateTransitionNodeKey));
     }
 
     auto cycle = nodegraph::WouldCreateCycle(*query.graph, query.from, query.to, scratch_);
@@ -249,22 +298,42 @@ StringView AnimationGraphSchema::ConnectReasonMessage(uint32 reasonCode) const n
         return "The pin types do not match";
     case AnimationGraphDiagnosticCode::PoseOutputShared:
         return "A pose can only go to one place. Save the pose to use it more than once";
+    case AnimationGraphDiagnosticCode::StateToItself:
+        return "A state cannot connect to itself. Use a state alias to draw this transition";
+    case AnimationGraphDiagnosticCode::TransitionToTransition:
+        return "A transition can only lead to a state";
     default:
         return StringView();
     }
 }
 
 Result<void>
-AnimationGraphSchema::CreateDefaultNodes(nodegraph::GraphRole role, uint32, Guid graph,
+AnimationGraphSchema::CreateDefaultNodes(nodegraph::GraphRole role, uint32 domainRole, Guid graph,
                                          nodegraph::GraphIdSource& ids,
                                          nodegraph::GraphCommandList& out) const noexcept {
-    if (role != nodegraph::GraphRole::Main) {
+    if (role == nodegraph::GraphRole::Collapsed) {
         return Result<void>::Success();
     }
 
-    const Name type = catalog_.FindName(AnimationOutputNodeKey);
-    const AnimationNodeType* output = catalog_.Find(type);
-    if (output == nullptr) {
+    StringView key;
+    switch (role == nodegraph::GraphRole::Main ? AnimationGraphRole::Main
+                                               : static_cast<AnimationGraphRole>(domainRole)) {
+    case AnimationGraphRole::Main:
+    case AnimationGraphRole::State:
+        key = AnimationOutputNodeKey;
+        break;
+    case AnimationGraphRole::StateMachine:
+        key = AnimationStateEntryNodeKey;
+        break;
+    case AnimationGraphRole::Condition:
+        key = AnimationConditionOutputNodeKey;
+        break;
+    }
+
+    // 모르는 역할이면 key가 비어 있어 찾지 못한다.
+    const Name type = catalog_.FindName(key);
+    const AnimationNodeType* created = catalog_.Find(type);
+    if (created == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
@@ -276,10 +345,22 @@ AnimationGraphSchema::CreateDefaultNodes(nodegraph::GraphRole role, uint32, Guid
     nodegraph::GraphNode node(scratch_);
     node.id = id.Value();
     node.type = type;
-    node.typeSchemaVersion = output->version;
+    node.typeSchemaVersion = created->version;
     nodegraph::NodeLayout layout(scratch_);
     layout.node = node.id;
     return out.AddNode(graph, node, layout);
+}
+
+bool AnimationGraphSchema::CanPlaceNode(const nodegraph::Graph& context,
+                                        const nodegraph::NodeTypeDescriptor& type) const noexcept {
+    const auto role = AnimationRoleOf(context);
+    if (!role.HasValue()) {
+        return false;
+    }
+
+    const AnimationNodeType* placed = catalog_.Find(type.type);
+    return placed != nullptr ? CanPlaceAnimationNode(role.Value(), *placed)
+                             : CanPlaceCommonNodes(role.Value());
 }
 
 } // namespace rocks

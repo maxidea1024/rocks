@@ -19,7 +19,15 @@ TEST(AnimationGraphCatalog_RegistersEveryNode) {
         const nodegraph::RegisteredNodeType* registered = FindType(env, node.type.key);
         REQUIRE(registered != nullptr);
         CHECK(registered->descriptor.schemaVersion == node.type.version);
-        CHECK(registered->descriptor.menu.displayName == node.type.displayName);
+        // 그래프와 함께 생기는 노드는 메뉴에 나오지 않고, 지우거나 복사할 수 없다.
+        const bool builtWithGraph = node.type.kind == AnimationNodeKind::Output ||
+                                    node.type.kind == AnimationNodeKind::StateEntry ||
+                                    node.type.kind == AnimationNodeKind::ConditionOutput;
+        CHECK(registered->descriptor.menu.displayName ==
+              (builtWithGraph ? StringView() : node.type.displayName));
+        CHECK((registered->descriptor.capabilities == nodegraph::NodeCapabilities::None) ==
+              builtWithGraph);
+        CHECK(registered->descriptor.ownedGraphs.Size() == node.type.ownedGraphs.Size());
         CHECK(registered->descriptor.staticPins.Size() == node.type.pins.Size());
         const AnimationNodeType* found = catalog.Find(env.N(node.type.key));
         CHECK(found != nullptr && found->key == node.type.key);
@@ -31,6 +39,48 @@ TEST(AnimationGraphCatalog_RegistersEveryNode) {
     CHECK(catalog.ConversionType(AnimationPinType::Bool, AnimationPinType::Int) ==
           env.N("Animation.Convert.BoolToInt"));
     CHECK(catalog.ConversionType(AnimationPinType::Float, AnimationPinType::Int).IsNone());
+}
+
+// 상태에는 전이가 여럿 들어오고, 전이의 출발은 하나다.
+TEST(AnimationGraphCatalog_StructuralPins) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    struct Case {
+        StringView key;
+        StringView pin;
+        uint16 maxEdges;
+    };
+
+    const Case cases[] = {
+        {AnimationStateNodeKey, "In", nodegraph::UnlimitedEdges},
+        {AnimationStateNodeKey, "Out", nodegraph::UnlimitedEdges},
+        {AnimationStateJunctionNodeKey, "In", nodegraph::UnlimitedEdges},
+        {AnimationStateAliasNodeKey, "In", nodegraph::UnlimitedEdges},
+        {AnimationStateTransitionNodeKey, "From", 1},
+        {AnimationStateTransitionNodeKey, "To", nodegraph::UnlimitedEdges},
+        {AnimationStateEntryNodeKey, "Out", nodegraph::UnlimitedEdges},
+    };
+    for (const Case& each : cases) {
+        const nodegraph::RegisteredNodeType* type = FindType(env, each.key);
+        REQUIRE(type != nullptr);
+        bool found = false;
+        for (const nodegraph::PinDescriptor& pin : type->descriptor.staticPins) {
+            if (pin.key != env.N(each.pin)) {
+                continue;
+            }
+
+            found = true;
+            CHECK(pin.kind == nodegraph::PinKind::Structural && pin.maxEdges == each.maxEdges);
+            CHECK(pin.valuePolicy == nodegraph::PinValuePolicy::Hidden);
+        }
+
+        CHECK(found);
+    }
+
+    const nodegraph::RegisteredNodeType* transition =
+        FindType(env, AnimationStateTransitionNodeKey);
+    CHECK(nodegraph::HasCapability(transition->descriptor.capabilities,
+                                   nodegraph::NodeCapabilities::RequiresBothEnds));
 }
 
 TEST(AnimationGraphCatalog_LifeCycle) {

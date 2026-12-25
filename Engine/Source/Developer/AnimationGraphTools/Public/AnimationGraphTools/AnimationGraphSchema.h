@@ -15,6 +15,7 @@ class AnimationGraphCatalog;
 // - Bool과 Int는 변환 노드를 넣어 Int와 Float에 잇는다. 다른 타입은 거부한다(TypeMismatch).
 // - 재경유 노드는 위와 아래로 따라가 나르는 타입을 구한다.
 // - 순환이 되는 연결은 거부한다(Cycle).
+// - 상태 기계의 구조 핀은 순환을 허용한다. 상태를 상태에 이으면 전이 노드를 사이에 넣는다(16.3절).
 //
 // AnimationGraphCatalog가 만들고 등록한다.
 //
@@ -34,6 +35,14 @@ public:
     Result<void> CreateDefaultNodes(nodegraph::GraphRole role, uint32 domainRole, Guid graph,
                                     nodegraph::GraphIdSource& ids,
                                     nodegraph::GraphCommandList& out) const noexcept override;
+    bool CanPlaceNode(const nodegraph::Graph& context,
+                      const nodegraph::NodeTypeDescriptor& type) const noexcept override;
+    // 별칭이 가리키는 상태를 바꾼다. 함께 붙인 상태는 새 id로, view에 있는 상태는 그대로 두고
+    // 나머지는 뺀다.
+    Result<void> RemapNodeReferences(const nodegraph::GraphReadView& view,
+                                     const nodegraph::GraphNode& node,
+                                     Span<const nodegraph::GraphIdMapping> ids,
+                                     nodegraph::PropertyRecord& properties) const noexcept override;
     Result<void> WriteNewNodeProperties(const nodegraph::GraphReadView& view,
                                         const nodegraph::NodeTypeDescriptor& type,
                                         nodegraph::GraphIdSource* ids, Allocator& allocator,

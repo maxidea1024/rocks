@@ -1,11 +1,6 @@
-#include "AnimationGraphToolsTestEnv.h"
+#include "AnimationGraphEditTestScene.h"
 
-#include <NodeGraph/GraphCommand.h>
-#include <NodeGraph/GraphConnectCheck.h>
-#include <NodeGraph/GraphIdSource.h>
-#include <NodeGraph/GraphMutator.h>
 #include <NodeGraph/GraphPinValue.h>
-#include <NodeGraph/GraphReadView.h>
 #include <Platform/PlatformMath.h>
 
 // 화면에서 핀을 잇고 노드를 만들고 핀 값을 고치는 규칙의
@@ -13,8 +8,6 @@
 namespace animation_graph_schema_tests {
 
 using namespace animation_graph_tools_test;
-using nodegraph::ConnectAction;
-using nodegraph::ConnectBlock;
 using nodegraph::GraphPinValue;
 using nodegraph::GraphPinValueInfo;
 using nodegraph::GraphPinValueKind;
@@ -22,31 +15,6 @@ using nodegraph::GraphPinValueReject;
 using nodegraph::RerouteNodeTypeName;
 using nodegraph::ReroutePinIn;
 using nodegraph::ReroutePinOut;
-
-constexpr uint64 TestIdSeed = 0x414e494d53434831ull;
-constexpr uint64 TestSource = 1;
-
-nodegraph::ConnectCheck Check(GraphScene& scene, Guid from, StringView fromPin, Guid to,
-                              StringView toPin) noexcept {
-    ToolsEnv& env = scene.env;
-    CHECK(nodegraph::CanonicalizeGraphDocument(scene.document, nullptr, env.assets.names,
-                                               env.Memory()));
-    const nodegraph::GraphReadView view(scene.document, env.documentNodes.Registry());
-    auto checked = nodegraph::CheckConnection(
-        view, MainGraphId, {{from, env.N(fromPin)}, nodegraph::PinDirection::Output},
-        {{to, env.N(toPin)}, nodegraph::PinDirection::Input}, env.Memory());
-    CHECK(checked);
-    return checked ? checked.Value() : nodegraph::ConnectCheck{};
-}
-
-bool Allows(const nodegraph::ConnectCheck& check, ConnectAction action) noexcept {
-    return check.Allowed() && check.verdict.action == action;
-}
-
-bool Denies(const nodegraph::ConnectCheck& check, Code reason) noexcept {
-    return check.block == ConnectBlock::None && check.verdict.action == ConnectAction::Deny &&
-           check.verdict.reasonCode == static_cast<uint32>(reason);
-}
 
 TEST(AnimationGraphSchema_ValuesConnectAndReplaceTheInput) {
     ToolsEnv env;
@@ -186,7 +154,8 @@ TEST(AnimationGraphSchema_ReasonMessages) {
     ToolsEnv env;
     REQUIRE(env.ready);
     const AnimationGraphSchema& schema = env.documentNodes.Catalog().Schema();
-    for (const Code code : {Code::Cycle, Code::TypeMismatch, Code::PoseOutputShared}) {
+    for (const Code code : {Code::Cycle, Code::TypeMismatch, Code::PoseOutputShared,
+                            Code::StateToItself, Code::TransitionToTransition}) {
         CHECK(!schema.ConnectReasonMessage(static_cast<uint32>(code)).IsEmpty());
     }
 
@@ -195,41 +164,6 @@ TEST(AnimationGraphSchema_ReasonMessages) {
 }
 
 // --- 화면의 편집 ---
-
-// 문서를 고치는 편집기다. 배치는 모두 원점이다.
-struct EditScene {
-    explicit EditScene(GraphScene& source) noexcept
-        : scene(source), layout(source.env.Memory()), ids(TestIdSeed, GraphAssetId),
-          mutator(source.document, layout, source.env.documentNodes.Registry(), ids) {
-        ToolsEnv& env = source.env;
-        ready = nodegraph::CanonicalizeGraphDocument(source.document, nullptr, env.assets.names,
-                                                     env.Memory())
-                    .IsOk();
-        for (const nodegraph::Graph& graph : source.document.graphs) {
-            nodegraph::GraphLayout placed(env.Memory());
-            placed.graph = graph.id;
-            for (const nodegraph::GraphNode& node : graph.nodes) {
-                nodegraph::NodeLayout at(env.Memory());
-                at.node = node.id;
-                ready = ready && placed.nodes.TryPushBack(Move(at)).IsOk();
-            }
-
-            ready = ready && layout.graphs.TryPushBack(Move(placed)).IsOk();
-        }
-
-        ready = ready && mutator.Initialize().IsOk();
-    }
-
-    bool Execute(const nodegraph::GraphCommandList& list) noexcept {
-        return mutator.Execute(TestSource, mutator.Revision(), list).IsOk();
-    }
-
-    GraphScene& scene;
-    nodegraph::GraphDocumentLayout layout;
-    nodegraph::SeededGraphIdSource ids;
-    nodegraph::GraphMutator mutator;
-    bool ready = false;
-};
 
 TEST(AnimationGraphSchema_NewGraphHasAnOutput) {
     ToolsEnv env;
@@ -413,32 +347,6 @@ TEST(AnimationGraphSchema_PinValues) {
 }
 
 // --- 새 노드와 제목 ---
-
-Array<uint8> NewProperties(GraphScene& scene, StringView type, bool placed) noexcept {
-    ToolsEnv& env = scene.env;
-    Array<uint8> bytes(env.Memory());
-    const nodegraph::RegisteredNodeType* registered =
-        env.documentNodes.Registry().FindNodeType(env.N(AnimationGraphDomainName), env.N(type));
-    if (registered == nullptr) {
-        platform::Fatal("Animation graph test node type is not registered");
-    }
-
-    nodegraph::SeededGraphIdSource ids(TestIdSeed, GraphAssetId);
-    const nodegraph::GraphReadView view(scene.document, env.documentNodes.Registry());
-    CHECK(env.documentNodes.Catalog().Schema().WriteNewNodeProperties(
-        view, registered->descriptor, placed ? &ids : nullptr, env.Memory(), bytes));
-    return bytes;
-}
-
-bool TitleIs(GraphScene& scene, Guid node, StringView expected) noexcept {
-    ToolsEnv& env = scene.env;
-    String title(env.Memory());
-    return env.documentNodes.Catalog()
-               .Schema()
-               .DescribeNodeTitle(scene.Node(node), env.Memory(), title)
-               .IsOk() &&
-           title.View() == expected;
-}
 
 TEST(AnimationGraphSchema_NewSavedPosesGetTheirOwnName) {
     ToolsEnv env;

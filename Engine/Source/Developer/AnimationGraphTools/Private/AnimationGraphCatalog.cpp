@@ -22,7 +22,23 @@ constexpr AnimationConversion AnimationConversions[] = {
     {AnimationPinType::Int, AnimationPinType::Float, "Animation.Convert.IntToFloat"},
 };
 
-Result<nodegraph::PinDescriptor> ToDocumentPin(const AnimationNodePin& pin,
+// 그래프와 함께 생기고 그래프마다 하나인 노드다. 지우거나 복사할 수 없고 메뉴에 나오지 않는다.
+constexpr bool IsBuiltWithGraph(AnimationNodeKind kind) noexcept {
+    return kind == AnimationNodeKind::Output || kind == AnimationNodeKind::StateEntry ||
+           kind == AnimationNodeKind::ConditionOutput;
+}
+
+nodegraph::NodeCapabilities CapabilitiesOf(AnimationNodeKind kind) noexcept {
+    if (IsBuiltWithGraph(kind)) {
+        return nodegraph::NodeCapabilities::None;
+    }
+
+    return kind == AnimationNodeKind::StateTransition
+               ? nodegraph::DefaultNodeCapabilities | nodegraph::NodeCapabilities::RequiresBothEnds
+               : nodegraph::DefaultNodeCapabilities;
+}
+
+Result<nodegraph::PinDescriptor> ToDocumentPin(const AnimationNodePin& pin, AnimationNodeKind kind,
                                                NamePool& names) noexcept {
     using Converted = Result<nodegraph::PinDescriptor>;
     auto key = names.TryIntern(pin.key);
@@ -35,7 +51,16 @@ Result<nodegraph::PinDescriptor> ToDocumentPin(const AnimationNodePin& pin,
     nodegraph::PinDescriptor out = pin.input ? nodegraph::InputPin(key.Value(), type, displayName)
                                              : nodegraph::OutputPin(key.Value(), type, displayName);
     out.advanced = pin.advanced;
-    if (pin.type == AnimationPinType::Pose) {
+    const bool structural = IsAnimationStructuralPin(pin.type);
+    if (structural) {
+        out.kind = nodegraph::PinKind::Structural;
+        // 전이의 출발은 하나이고, 상태에는 전이가 여럿 들어온다.
+        if (pin.input && kind != AnimationNodeKind::StateTransition) {
+            out.maxEdges = nodegraph::UnlimitedEdges;
+        }
+    }
+
+    if (structural || pin.type == AnimationPinType::Pose) {
         out.valuePolicy = nodegraph::PinValuePolicy::Hidden;
     }
 
@@ -58,7 +83,7 @@ Result<void> CollectDynamicPins(const nodegraph::DynamicPinsInput& input,
 
     // 앞의 고정 핀은 서술의 staticPins에 이미 있다.
     for (usize index = type.pins.Size(); index < pins.View().Size(); ++index) {
-        auto pin = ToDocumentPin(pins.View()[index], input.names);
+        auto pin = ToDocumentPin(pins.View()[index], type.kind, input.names);
         if (!pin) {
             return Result<void>::Failure(pin.Error());
         }
@@ -186,7 +211,7 @@ Result<void> AnimationGraphCatalog::Add(nodegraph::NodeTypeRegistry& registry,
     const AnimationNodeType& type = entry.Value()->node.type;
     Array<nodegraph::PinDescriptor> pins(allocator_);
     for (const AnimationNodePin& pin : type.pins) {
-        auto converted = ToDocumentPin(pin, names);
+        auto converted = ToDocumentPin(pin, type.kind, names);
         if (!converted) {
             return Result<void>::Failure(converted.Error());
         }
@@ -206,14 +231,15 @@ Result<void> AnimationGraphCatalog::Add(nodegraph::NodeTypeRegistry& registry,
         descriptor.dynamicPinsContext = &type;
     }
 
-    descriptor.menu.displayName = type.displayName;
-    descriptor.menu.category = type.category;
-    descriptor.menu.tooltip = type.tooltip;
-    if (type.kind == AnimationNodeKind::Output) {
-        descriptor.capabilities =
-            nodegraph::NodeCapabilities::CanDelete | nodegraph::NodeCapabilities::SinglePerDocument;
+    // 메뉴 이름이 비어 있으면 메뉴에 나오지 않는다. 제목은 schema의 DescribeNodeTitle이 준다.
+    if (!IsBuiltWithGraph(type.kind)) {
+        descriptor.menu.displayName = type.displayName;
     }
 
+    descriptor.menu.category = type.category;
+    descriptor.menu.tooltip = type.tooltip;
+    descriptor.capabilities = CapabilitiesOf(type.kind);
+    descriptor.ownedGraphs = type.ownedGraphs;
     descriptor.migrate = type.migrate;
     auto registered = registry.RegisterNodeType(domain_, descriptor, node.lease);
     if (!registered) {
