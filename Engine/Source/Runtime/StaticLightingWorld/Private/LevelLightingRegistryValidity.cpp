@@ -107,9 +107,15 @@ bool LevelLightingRegistry::UpdateOutdated(LightingValidityProvider* provider) n
         const LightingValidityTable* table =
             provider != nullptr ? provider->FindTable(data.asset) : nullptr;
         bool isOutdated = data.isOutdated && provider != nullptr;
-        // 테이블을 다시 읽는 동안은 앞의 답을 둔다. 지문 정의 버전이 달라도 견준다.
+        // 테이블이 없으면(다시 읽는 중이거나 파일을 읽지 못한다) 앞의 답을 둔다. 지문 정의 버전이
+        // 달라도 견준다.
         if (table != nullptr) {
             isOutdated = !(table->PublishId() == data.tables.publishId);
+            // 기다리는 동안 또 구웠으면 처음부터 센다.
+            if (isOutdated && !(table->PublishId() == data.awaitedPublishId)) {
+                data.awaitedPublishId = table->PublishId();
+                data.outdatedUpdates = 0;
+            }
         }
 
         if (isOutdated != data.isOutdated) {
@@ -118,7 +124,9 @@ bool LevelLightingRegistry::UpdateOutdated(LightingValidityProvider* provider) n
             changed = true;
         }
 
-        if (!isOutdated || data.outdatedUpdates > MaxOutdatedUpdates) {
+        // 새 판을 읽는 중이면 세지 않는다. 큰 atlas의 쿠킹은 이 수보다 오래 걸릴 수 있고, 요청은
+        // 반드시 끝난다.
+        if (!isOutdated || data.nextSerial != 0 || data.outdatedUpdates > MaxOutdatedUpdates) {
             continue;
         }
 

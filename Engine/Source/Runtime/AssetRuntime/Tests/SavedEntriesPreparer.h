@@ -42,6 +42,11 @@ public:
         return saved_.TryPushBack(Move(copy)).IsOk();
     }
 
+    // asset의 준비를 끝내지 않고 둔다(오래 걸리는 쿠킹). 빈 id면 다음 Pump에서 끝낸다.
+    void Hold(AssetId asset) noexcept {
+        held_ = asset;
+    }
+
     Result<AssetPrepareHandle> Begin(AssetId asset, LoadPriority) noexcept override {
         if (Find(asset) == nullptr) {
             return Result<AssetPrepareHandle>::Failure(ErrorCode::NotFound);
@@ -75,7 +80,8 @@ public:
 
     Result<void> Pump(AssetEntrySink& sink, AssetPrepareWork) noexcept override {
         for (Handle& handle : handles_) {
-            if (handle.used && handle.status.state == AssetPrepareState::Pending) {
+            if (handle.used && handle.status.state == AssetPrepareState::Pending &&
+                (held_.IsNull() || !(handle.asset == held_))) {
                 Deliver(handle, sink);
             }
         }
@@ -193,6 +199,7 @@ private:
     Allocator& allocator_;
     Array<CookedManifestEntry> saved_;
     Array<Handle> handles_;
+    AssetId held_;
 };
 
 } // namespace rocks::asset_test

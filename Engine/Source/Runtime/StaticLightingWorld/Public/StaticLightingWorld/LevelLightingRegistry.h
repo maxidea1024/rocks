@@ -183,7 +183,8 @@ public:
     // 번호면 거짓이다.
     bool IsOutdated(uint64 serial) const noexcept;
 
-    // 지난 자료를 기다리는 최대 UpdateValidity 수다(60 Hz에서 10초). 넘으면 Warning을 한 번 내고
+    // 지난 자료를 기다리는 최대 UpdateValidity 수다(60 Hz에서 10초). 새 판을 읽는 동안은 세지 않고,
+    // 그사이 또 구우면 처음부터 센다. 넘으면 Warning을 한 번 내고
     // LevelLightingRegistryStats::outdated에서 뺀다.
     static constexpr uint32 MaxOutdatedUpdates = 600;
 
@@ -339,8 +340,11 @@ private:
         bool validityChanged = false;
         // 판정 테이블이 다른 게시의 것이다(지난 자료 — 14.16.3절). UpdateValidity만 바꾼다.
         bool isOutdated = false;
-        // 지난 자료로 본 이어진 UpdateValidity 수다(MaxOutdatedUpdates를 하나 넘으면 멈춘다).
+        // 지난 자료로 본 이어진 UpdateValidity 수다(MaxOutdatedUpdates를 하나 넘으면 멈춘다). 새
+        // 판을 읽는 동안은 오르지 않고, 기다리는 게시가 바뀌면 처음부터 센다.
         uint32 outdatedUpdates = 0;
+        // 기다리는 새 판의 LevelLightingData::publishId다.
+        Guid awaitedPublishId;
 #endif
     };
 

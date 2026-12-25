@@ -24,6 +24,12 @@ AssetId LevelLightingTextureId(ObjectRegistry& registry, const ObjectAccessConte
     return id ? id.Value() : AssetId{};
 }
 
+// AcquireResidentLease의 오류가 "요청하면 읽을 수도 있다"인지다. 에디터의 로더는 아직 아무도
+// 요청하지 않은 에셋을 모른다(NotFound). 정말 없는 에셋이면 요청이 NotFound로 끝난다.
+bool IsLevelLightingRequestable(ErrorCode error) noexcept {
+    return error == ErrorCode::NotReady || error == ErrorCode::NotFound;
+}
+
 } // namespace
 
 void LevelLightingRegistry::Start(LevelData& data) noexcept {
@@ -40,7 +46,7 @@ void LevelLightingRegistry::Start(LevelData& data) noexcept {
         return;
     }
 
-    if (resident.Error() != ErrorCode::NotReady) {
+    if (!IsLevelLightingRequestable(resident.Error())) {
         Drop(data, resident.Error());
         return;
     }
@@ -92,7 +98,7 @@ Result<void> LevelLightingRegistry::Request(const LevelData& data, LoadTicket& t
 }
 
 void LevelLightingRegistry::RequestChangedData() noexcept {
-    if (closed_ || notifying_ || manager_ == nullptr || manager_->CompletedRefreshes() == 0) {
+    if (closed_ || notifying_ || manager_ == nullptr) {
         return;
     }
 
@@ -142,7 +148,7 @@ void LevelLightingRegistry::RequestNext(LevelData& data) noexcept {
         return;
     }
 
-    if (resident.Error() != ErrorCode::NotReady) {
+    if (!IsLevelLightingRequestable(resident.Error())) {
         FailNext(data, resident.Error());
         return;
     }
@@ -299,6 +305,7 @@ void LevelLightingRegistry::Publish(LevelData& data, LightingTables tables,
 #if ROCKS_WITH_EDITOR_DATA
     // 지난 자료 표지는 다음 UpdateValidity가 정한다.
     data.outdatedUpdates = 0;
+    data.awaitedPublishId = Guid{};
 #endif
     MarkRegistered(data);
     // 올린 순서로 찾도록 배열 끝으로 옮긴다(뒤 자료를 한 칸씩 당겨 할당이 없다 — 주소는

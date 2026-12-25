@@ -359,6 +359,90 @@ TEST(StaticLightingWorld_RegistryRecoversMissingData) {
     }
 }
 
+// 로더가 아직 모르는 자료(에디터에서 아무도 요청하지 않은 에셋)도 읽는다. 처음 구운 Level과 이미
+// 구운 Level을 여는 것이 이 경우다. 정말 없는 자료는 요청이 실패한다.
+TEST(StaticLightingWorld_RegistryRequestsUnknownData) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryLogs logs;
+    REQUIRE(logs.started);
+    RegistryScene scene(env);
+    scene.isRefreshable = true;
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel opened = scene.Author(false);
+    const AuthoredLevel baked = scene.Author(false);
+    const AuthoredLevel missing = scene.Author(false);
+    const LitSpec spec = SpecOf(LitAId, 1);
+    REQUIRE((scene.Cook(Span<const LitSpec>(&spec, 1)) && scene.MakeWorld(true)));
+    LevelLightingRegistry& registry = *scene.registry;
+    LitVersion added;
+    const LitSpec specs[] = {SpecOf(LitBId, 2), SpecOf(LitCId, 3)};
+    REQUIRE((added.Write(Span<const LitSpec>(specs)) && scene.SaveFiles(added.scene)));
+    auto unknown = scene.rig.manager->AcquireResidentLease(FixedId(LitBId));
+    REQUIRE((!unknown && unknown.Error() == ErrorCode::NotFound));
+
+    const ObjectHandle openedLevel = scene.Adopt(opened, LitBId);
+    const ObjectHandle bakedLevel = scene.Adopt(baked, 0);
+    REQUIRE((!openedLevel.IsNull() && !bakedLevel.IsNull()));
+    CHECK(registry.IsPending(openedLevel));
+    REQUIRE(scene.world->SetLevelLightingData(bakedLevel, FixedId(LitCId)));
+    CHECK((registry.IsPending(bakedLevel) && registry.Stats().pending == 2u));
+    REQUIRE(scene.rig.Settle());
+    CHECK((registry.IsRegistered(openedLevel) && registry.IsRegistered(bakedLevel)));
+    CHECK((registry.FindInstance(LitKey(2), 0).IsFound() &&
+           registry.FindInstance(LitKey(3), 0).IsFound()));
+    CHECK((registry.Stats().failed == 0u && registry.Stats().pending == 0u));
+    CHECK(logs.Unloadable() == 0u);
+
+    const ObjectHandle missingLevel = scene.Adopt(missing, LitMissingId);
+    REQUIRE((!missingLevel.IsNull() && scene.rig.Settle()));
+    CHECK((!registry.IsRegistered(missingLevel) && !registry.IsPending(missingLevel)));
+    CHECK((registry.Stats().failed == 1u && registry.Stats().pending == 0u));
+    CHECK(logs.Unloadable() == 1u);
+}
+
+// 관계없는 에셋의 쿠킹이 오래 걸려 바꾸기가 하나도 끝나지 않아도 새 판을 바로 읽는다. 그 쿠킹이
+// 끝나 같은 새 판으로 한 번 더 바뀌어도 알리지 않는다.
+TEST(StaticLightingWorld_RegistryReloadsWhileOthersPrepare) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    scene.isRefreshable = true;
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel source = scene.Author(false);
+    const LitSpec spec = SpecOf(LitAId, 1);
+    REQUIRE((scene.Cook(Span<const LitSpec>(&spec, 1)) && scene.MakeWorld(true)));
+    LevelLightingRegistry& registry = *scene.registry;
+    const ObjectHandle level = scene.Adopt(source, LitAId);
+    REQUIRE((scene.rig.Settle() && registry.IsRegistered(level)));
+    LitVersion unrelated;
+    REQUIRE((unrelated.Write(SpecOf(LitCId, 9)) && scene.SaveFiles(unrelated.scene)));
+    scene.preparer.Hold(FixedId(LitCId));
+    AssetRequest request;
+    request.id = FixedId(LitCId);
+    auto cooking = scene.rig.manager->RequestAsset(request);
+    REQUIRE(static_cast<bool>(cooking));
+    ChangeRecord changes;
+    REQUIRE(registry.AddChangeListener(&ChangeRecord::Record, &changes));
+
+    // 앞 판의 텍스처를 두고 자료만 다시 굽는다(unrelated가 새 텍스처 id를 썼다).
+    LitVersion next;
+    REQUIRE((next.Write(RebakedSpec(LitAId, 2, 1), true) && scene.Save(next.scene, {LitAId})));
+    REQUIRE(scene.rig.manager->CompletedRefreshes() == 0u);
+    registry.RequestChangedData();
+    REQUIRE(scene.rig.Settle());
+    CHECK((registry.FindInstance(LitKey(2), 0).IsFound() &&
+           !registry.FindInstance(LitKey(1), 0).IsFound()));
+    CHECK((changes.count == 2u && scene.rig.manager->PendingRefreshes() == 1u));
+
+    scene.preparer.Hold(AssetId{});
+    REQUIRE(scene.SettleChanges());
+    CHECK((registry.IsRegistered(level) && registry.FindInstance(LitKey(2), 0).IsFound()));
+    CHECK((changes.count == 2u && registry.Stats().failed == 0u));
+    CHECK(scene.rig.manager->CompletedRefreshes() == 1u);
+    REQUIRE(registry.RemoveChangeListener(&ChangeRecord::Record, &changes));
+}
+
 // 바뀐 자료를 새로 쓰는 Level은 다른 곳이 옛 판을 쥐고 있어도 새 판을 읽는다.
 TEST(StaticLightingWorld_RegistryStartsFromNewVersion) {
     AssetEnv env;

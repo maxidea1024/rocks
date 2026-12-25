@@ -85,6 +85,17 @@ public:
         ++revision;
     }
 
+    // lighting 자료의 표를 없앤다(파일을 읽지 못한다).
+    void Remove(uint64 lighting) noexcept {
+        for (Slot& slot : slots) {
+            if (slot.asset == FixedId(lighting)) {
+                slot = Slot{};
+            }
+        }
+
+        ++revision;
+    }
+
     struct Slot {
         AssetId asset{};
         const LightingValidityTable* table = nullptr;
@@ -953,6 +964,68 @@ TEST(StaticLightingWorld_ValidityOfUndeliveredData) {
     validity.Use(LitAId, rebaked);
     REQUIRE(registry.UpdateValidity());
     CHECK((registry.Stats().outdated == 1u && logs.Undelivered() == 1u));
+
+    // 기다리기를 그만둔 뒤 또 구워도 처음부터 센다.
+    for (uint32 update = 0; update < LevelLightingRegistry::MaxOutdatedUpdates; ++update) {
+        REQUIRE(registry.UpdateValidity());
+    }
+
+    REQUIRE((registry.Stats().outdated == 0u && logs.Undelivered() == 2u));
+    spec.publishId = LitPublishId(LitAId, 2);
+    LightingValidityTable again(env.allocator);
+    REQUIRE(FillTable(env, TablePackageId + 2, spec, again));
+    validity.Use(LitAId, again);
+    REQUIRE(registry.UpdateValidity());
+    CHECK((registry.Stats().outdated == 1u && logs.Undelivered() == 2u));
+    CHECK(!registry.FindValidInstance(component, 0).IsFound());
+}
+
+// 새 판을 쿠킹하고 읽는 동안은 아무리 걸려도 기다리기를 그만두지 않는다. 표가 사라져도 지난
+// 자료라는 답은 새 판이 오를 때까지 그대로다.
+TEST(StaticLightingWorld_ValidityWaitsForSlowData) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryLogs logs;
+    REQUIRE(logs.started);
+    RegistryScene scene(env);
+    scene.isRefreshable = true;
+    REQUIRE(scene.MakeAuthor());
+    LitLevel main;
+    REQUIRE(AuthorLit(scene, true, main));
+    LitSpec cooked = SpecFor(LitAId, main);
+    REQUIRE((scene.Cook(Span<const LitSpec>(&cooked, 1)) && scene.MakeWorld(true)));
+    LevelLightingRegistry& registry = *scene.registry;
+    REQUIRE(!scene.Adopt(main.level, LitAId, {}, true, FixedId(MainLevelId)).IsNull());
+    REQUIRE(scene.rig.Settle());
+    const ObjectHandle component = scene.FindComponent(main.instanceKey);
+    TableSpec spec;
+    spec.instance = main.instanceKey;
+    spec.light = main.lightKey;
+    spec.publishId = LitPublishId(LitAId, 1);
+    LightingValidityTable rebaked(env.allocator);
+    REQUIRE(FillTable(env, TablePackageId, spec, rebaked));
+    cooked.round = 1;
+    LitVersion next;
+    REQUIRE((next.Write(cooked) && scene.Save(next.scene, {LitAId})));
+    scene.preparer.Hold(FixedId(LitAId));
+    registry.RequestChangedData();
+    FakeValidity validity;
+    HookScope installed(&validity);
+    validity.Use(LitAId, rebaked);
+    for (uint32 update = 0; update < LevelLightingRegistry::MaxOutdatedUpdates * 2; ++update) {
+        REQUIRE(registry.UpdateValidity());
+    }
+
+    CHECK((registry.Stats().outdated == 1u && logs.Undelivered() == 0u));
+    validity.Remove(LitAId);
+    REQUIRE(registry.UpdateValidity());
+    CHECK((!registry.FindValidInstance(component, 0).IsFound() && registry.Stats().outdated == 1u));
+    validity.Use(LitAId, rebaked);
+    scene.preparer.Hold(AssetId{});
+    REQUIRE(scene.SettleChanges());
+    REQUIRE(registry.UpdateValidity());
+    CHECK((registry.FindValidInstance(component, 0).IsFound() && registry.Stats().outdated == 0u &&
+           logs.Undelivered() == 0u));
 }
 
 // publishId가 없는 자료끼리는 견주지 못하므로 지난 자료가 아니다. 한쪽만 있으면 지난 자료다. 표가

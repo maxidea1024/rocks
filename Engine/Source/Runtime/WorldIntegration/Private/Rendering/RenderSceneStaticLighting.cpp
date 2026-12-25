@@ -138,7 +138,9 @@ bool RenderSceneStaticLighting::Synchronize(const World& world,
     usize kept = 0;
     for (usize index = 0; index < data_.Size(); ++index) {
         if (!data_[index].isSeen) {
-            changed = changed || (data_[index].state == DataState::Ready && !data_[index].isCell);
+            // 지난 자료는 이미 쓰지 않았다.
+            changed = changed || (data_[index].state == DataState::Ready && !data_[index].isCell &&
+                                  !data_[index].isOutdated);
             Release(data_[index], connection);
             continue;
         }
