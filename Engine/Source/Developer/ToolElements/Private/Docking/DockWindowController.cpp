@@ -274,6 +274,12 @@ Result<void> DockWindowController::Entry::InvokeTab(StringView id) noexcept {
     return owner.OpenTabInNewWindow(*window, id, FallbackTabWindowSize);
 }
 
+Result<bool> DockWindowController::Entry::ShowTab(StringView id) noexcept {
+    const Entry* const found = owner.FindTab(this, id, false);
+    return found != nullptr ? found->area->ShowInPlace(id)
+                            : Result<bool>::Failure(ErrorCode::NotFound);
+}
+
 bool DockWindowController::Entry::IsTabOpen(StringView id) const noexcept {
     return owner.FindTab(this, id, true) != nullptr;
 }
@@ -724,11 +730,25 @@ Result<void> DockWindowController::ReturnTabs(Entry& entry) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> DockWindowController::OnWindowClosing(UiWindow& window, bool) noexcept {
+Result<void> DockWindowController::OnWindowClosing(UiWindow& window, bool closeRequested) noexcept {
     // 집 창은 아직 닫기를 거절할 수 있다(다른 listener의 물음). 떠난 창은 집 창이 실제로 빠질 때나
     // 집 창의 주인이 CloseFloatingWindows를 부를 때 닫는다.
     Entry* entry = Find(window);
     if (entry == nullptr || entry->IsHome()) {
+        return Result<void>::Success();
+    }
+
+    // 끝내기는 모든 창에 닫기를 요청한다. 주 창의 물음이 끝내기를 거둘 수 있으므로 떠난 창은 남겨
+    // 두고, 정말 끝나면 Run이 다시 묻는다.
+    const UiWindow* const primary = windows_.Primary();
+    if (closeRequested && primary != nullptr && primary->NativeWindow().IsCloseRequested()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // 치던 값을 확정한다(닫기 단추와 Alt+F4는 초점을 옮기지 않는다). 확정이 창을 바꿨을 수 있다.
+    (void)window.App().SetFocus(0, {});
+    entry = Find(window);
+    if (entry == nullptr) {
         return Result<void>::Success();
     }
 

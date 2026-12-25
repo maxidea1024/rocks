@@ -219,6 +219,13 @@ public:
     // 탭을 보인다(열린 탭은 앞으로). 순서는 DockTabGroup::InvokeTab이고, 묶음이 없으면 OpenTab과
     // 같다. 오류: 모르는 id NotFound, 그 밖은 탭 열기·창 만들기의 오류다.
     Result<void> InvokeTab(StringView id) noexcept;
+    // 사용자가 다른 일을 하는 동안 코드가 탭을 보인다(새 오류의 통계 탭, 고른 노드의 세부 탭). 탭이
+    // 있는 창 안에서만 앞으로 내거나 닫힌 자리에 연다. 창 순서와 창 초점을 바꾸지 않고, 새 창을
+    // 만들지 않고, 사이드바의 서랍을 열지 않는다. 그래서 보이지 못하면 거짓이다. 사용자가 시킨
+    // 일에는 InvokeTab을 쓴다. 오류: 모르는 id NotFound, 탭 열기의 오류.
+    Result<bool> ShowInGroup(StringView id) noexcept;
+    // ShowInGroup을 이 영역에서만 한다.
+    Result<bool> ShowInPlace(StringView id) noexcept;
     bool IsOpenInGroup(StringView id) const noexcept;
     bool IsActiveInGroup(StringView id) const noexcept;
     // 열린 탭을 닫는다. 오류: 열린 곳이 없으면 NotFound, 그 밖은 CloseTab의 오류다.
@@ -424,6 +431,9 @@ private:
         // 등록한 탭만 든다.
         Array<SavedSidebarTab> sidebar;
         Array<RestoredClosedTab> closed;
+        // 열렸거나 접힌 탭 가운데 되살린 것과, 등록되지 않아 뺀 것이 있는가다.
+        bool hasShown = false;
+        bool lostShown = false;
     };
 
     // 문서의 탭 ID를 묶음 handle의 탭으로 정하고 탭 위치를 돌려준다. 모르는 ID는 state.unknown에
@@ -438,6 +448,8 @@ private:
     // 두 자식으로 분할을 만든다. 한쪽이 null이면 다른 쪽을, 둘 다 null이면 null을 돌려준다.
     Result<SlotHandle> RestoreSplit(RestoreState& state, Kind kind, float fraction,
                                     SlotHandle first, SlotHandle second) noexcept;
+    // 보이는 탭이 모두 등록되지 않은 것이라 빈 창이 될 배치인가다(6.2절).
+    static bool WouldBeEmpty(const RestoreState& state, SlotHandle root) noexcept;
     Result<void> ApplyLayout(RestoreState&& state, SlotHandle root) noexcept;
     // 복원한 묶음의 접은 탭을 사이드바에 되살린다. 되살릴 수 없는 탭은 묶음에 두고 알린다.
     void RestoreSidebar(Span<const SavedSidebarTab> saved) noexcept;

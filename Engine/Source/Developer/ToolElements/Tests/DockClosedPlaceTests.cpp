@@ -246,6 +246,47 @@ TEST(ToolElements_DockClosedPlaceIsSaved) {
     restoresTheOpenLayout(restored);
 }
 
+// 등록하지 않은 탭을 뺀 배치다: 닫힌 탭과 접은 탭의 순번은 뺀 탭만큼 당겨지고, 보이던 탭이 하나도
+// 남지 않으면 닫힌 자리만 남은 빈 창으로 만들지 않는다.
+TEST(ToolElements_DockClosedPlaceSkipsUnknownTabs) {
+    SystemAllocator allocator;
+    constexpr StringView ids[] = {"Plugin", "Log", "Assets", "World"};
+    constexpr StringView known[] = {"Log", "Assets", "World"};
+    DockManager area(allocator);
+    RegisterClosedPlaceTabs(allocator, area, ids);
+    REQUIRE(area.OpenTab("Plugin"));
+    for (StringView id : known) {
+        REQUIRE(area.Dock(id, "Plugin", DockSide::Center));
+    }
+
+    REQUIRE(area.CloseTab("Log"));
+    Array<uint8> saved(allocator);
+    REQUIRE(area.SaveLayout(1, saved));
+    {
+        DockManager restored(allocator);
+        RegisterClosedPlaceTabs(allocator, restored, known);
+        REQUIRE(restored.RestoreLayout(1, saved.View()));
+        REQUIRE(restored.OpenTab("Log"));
+        JsonDocument document(allocator);
+        Array<uint8> again(allocator);
+        ReadClosedPlaceLayout(restored, document, again);
+        const auto tabs = document.Root().Find("root").Find("tabs");
+        REQUIRE(tabs.Size() == 3);
+        for (usize at = 0; at < tabs.Size(); ++at) {
+            CHECK(tabs.At(at).GetString() == known[at]);
+        }
+    }
+
+    REQUIRE(area.CloseTab("Assets"));
+    REQUIRE(area.CloseTab("World"));
+    REQUIRE(area.SaveLayout(1, saved));
+    DockManager restored(allocator);
+    RegisterClosedPlaceTabs(allocator, restored, known);
+    REQUIRE(restored.OpenTab("World"));
+    CHECK(restored.RestoreLayout(1, saved.View()).Error() == ErrorCode::NotFound);
+    CHECK(restored.IsOpen("World"));
+}
+
 // 문서에 없는 탭은 닫히고 자리를 잊는다. 손상된 닫힌 칸은 거부하고 배치를 그대로 둔다.
 TEST(ToolElements_DockClosedPlaceLayoutValidatesBeforeReplacing) {
     SystemAllocator allocator;

@@ -155,6 +155,24 @@ struct DockHome {
     SharedPtr<DockManager> area;
 };
 
+// 초점을 받고, 잃은 수를 세는 탭 내용이다(치던 칸 자리).
+class FocusField final : public Frame {
+public:
+    explicit FocusField(Allocator& allocator) noexcept : Frame(allocator) {
+    }
+
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+
+    void OnFocusLost(uint32 user) noexcept override {
+        Frame::OnFocusLost(user);
+        ++lost;
+    }
+
+    int lost = 0;
+};
+
 struct WindowBench {
     WindowBench() noexcept : desktop(allocator) {
         REQUIRE(RegisterEngineUiImages(icons));
@@ -463,6 +481,61 @@ TEST(ToolElements_DockWindowInvokeTabOrder) {
 
     REQUIRE(floating->InvokeTab("Details"));
     CHECK(floating->IsActiveInGroup("Details") && home.IsActive("Details"));
+}
+
+// 코드가 탭을 보이는 길은 창을 앞으로 내거나 만들지 않고 서랍도 열지 않는다.
+TEST(ToolElements_DockWindowShowInGroupKeepsWindows) {
+    WindowBench bench;
+    DockManager& home = *bench.first.area;
+    CHECK(home.ShowInGroup("Missing").Error() == ErrorCode::NotFound);
+    const auto shows = [&home](StringView id) noexcept {
+        const Result<bool> shown = home.ShowInGroup(id);
+        return shown && shown.Value();
+    };
+    // 자리가 없는 닫힌 탭은 새 창이 있어야 하므로 열지 않는다. 닫은 자리가 있으면 거기에 연다.
+    CHECK(!shows("Clothing") && !home.IsOpenInGroup("Clothing") && bench.desktop.made == 0);
+    REQUIRE(home.CloseTab("Outliner"));
+    CHECK(shows("Outliner") && home.IsActive("Outliner"));
+
+    // 떠 있는 창의 뒤 탭은 그 창 안에서만 앞으로 온다.
+    REQUIRE(home.InvokeTab("Clothing"));
+    DockManager* const floating = bench.docks->FindTabArea(*bench.first.window, "Clothing");
+    REQUIRE(floating != nullptr);
+    REQUIRE(home.TransferTabTo("Outliner", *floating, "Clothing", DockSide::Center));
+    REQUIRE(floating->ActivateTab("Outliner"));
+    const int raised = bench.desktop.last->raised;
+    CHECK(shows("Clothing") && floating->IsActive("Clothing"));
+    CHECK(bench.desktop.last->raised == raised && bench.desktop.made == 1);
+}
+
+// 떠 있는 창을 닫으면 치던 칸이 초점을 잃어 확정된다. 끝내기 요청에는 닫지 않는다: 주 창의 물음이
+// 끝내기를 거둘 수 있다.
+TEST(ToolElements_DockWindowClosingCommitsAndWaitsForQuit) {
+    WindowBench bench;
+    DockManager& home = *bench.second.area;
+    auto title = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    auto field = SharedPtr<FocusField>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(title && field);
+    REQUIRE(home.RegisterTab({"Field", title.Value(), field.Value()}));
+    REQUIRE(home.InvokeTab("Field"));
+    REQUIRE(bench.windows.Step());
+    UiWindow* const window = bench.docks->FloatingWindow(*bench.second.window, 0);
+    REQUIRE(window != nullptr && window->App().SetFocus(0, field.Value()));
+    REQUIRE(field.Value()->lost == 0);
+
+    FakeDockWindow& native = *bench.desktop.last;
+    bench.first.native->closeRequested = true;
+    native.closeRequested = true;
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.Floating(bench.second) == 1 && home.IsOpenInGroup("Field"));
+    CHECK(!native.closeRequested && field.Value()->lost == 0);
+
+    // 끝내기를 거둔 뒤에는 다시 닫힌다.
+    bench.first.native->closeRequested = false;
+    native.closeRequested = true;
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.Floating(bench.second) == 0 && !home.IsOpenInGroup("Field"));
+    CHECK(field.Value()->lost == 1);
 }
 
 } // namespace dock_window_controller_tests_file

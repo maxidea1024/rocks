@@ -290,6 +290,47 @@ Result<SlotHandle> DockManager::RestoreStack(RestoreState& state, Span<const Str
         return Result<SlotHandle>::Failure(reserved.Error());
     }
 
+    // 저장된 자리는 묶음의 탭 모두를 센 순번이다. 뺀 탭이 그 앞에 있었으면 그만큼 당긴다.
+    const auto isHiddenAt = [&](usize place) noexcept {
+        bool hidden = false;
+        for (const SavedSidebarTab& saved : sidebar) {
+            hidden = hidden || saved.place == place;
+        }
+
+        for (const SavedClosedTab& saved : closed) {
+            hidden = hidden || saved.place == place;
+        }
+
+        return hidden;
+    };
+    const auto knownPlace = [&](usize place) noexcept {
+        usize skipped = 0;
+        for (const SavedSidebarTab& saved : sidebar) {
+            skipped += saved.place < place && FindTab(saved.id) == MaxSize ? 1u : 0u;
+        }
+
+        for (const SavedClosedTab& saved : closed) {
+            skipped += saved.place < place && FindTab(saved.id) == MaxSize ? 1u : 0u;
+        }
+
+        // 열린 탭은 접거나 닫힌 탭이 비운 순번을 차례로 쓴다.
+        usize at = 0;
+        for (const StringView id : ids) {
+            while (isHiddenAt(at)) {
+                ++at;
+            }
+
+            if (at >= place) {
+                break;
+            }
+
+            skipped += FindTab(id) == MaxSize ? 1u : 0u;
+            ++at;
+        }
+
+        return place - math::Min(skipped, place);
+    };
+
     stack.selected = MaxSize;
     for (usize i = 0; i < ids.Size(); ++i) {
         const auto tab = ClaimTab(state, ids[i], handle);
@@ -298,9 +339,11 @@ Result<SlotHandle> DockManager::RestoreStack(RestoreState& state, Span<const Str
         }
 
         if (tab.Value() == MaxSize) {
+            state.lostShown = true;
             continue;
         }
 
+        state.hasShown = true;
         // 위에서 ids 수만큼 확보했으므로 실패하지 않는다.
         (void)stack.tabs.TryPushBack(tab.Value());
         if (i == selected) {
@@ -316,11 +359,14 @@ Result<SlotHandle> DockManager::RestoreStack(RestoreState& state, Span<const Str
         }
 
         if (tab.Value() == MaxSize) {
+            state.lostShown = true;
             continue;
         }
 
+        state.hasShown = true;
         SavedSidebarTab known = saved;
         known.tab = tab.Value();
+        known.place = knownPlace(saved.place);
         if (auto added = state.sidebar.TryPushBack(known); !added) {
             return Result<SlotHandle>::Failure(added.Error());
         }
@@ -340,7 +386,7 @@ Result<SlotHandle> DockManager::RestoreStack(RestoreState& state, Span<const Str
         }
 
         if (auto added = state.closed.TryPushBack(
-                {.tab = tab.Value(), .stack = handle, .place = saved.place});
+                {.tab = tab.Value(), .stack = handle, .place = knownPlace(saved.place)});
             !added) {
             return Result<SlotHandle>::Failure(added.Error());
         }
@@ -605,9 +651,9 @@ Result<void> DockManager::RestoreLayout(uint32 version, Span<const uint8> bytes)
         root = loaded.Value();
     }
 
-    // 문서에 탭이 있었는데 하나도 남지 않으면 빈 창으로 굳히지 않고 기존 배치를 둔다(6.2절 — UE도
-    // 주 영역을 비우지 않는다). 호출자는 저장 배치를 거부한 것처럼 다룬다.
-    if (root.IsNull() && !state.unknown.IsEmpty()) {
+    // 보이던 탭이 하나도 남지 않으면 빈 창으로 굳히지 않고 기존 배치를 둔다(6.2절 — UE도 주 영역을
+    // 비우지 않는다). 닫힌 탭의 자리만 남아도 같다. 호출자는 저장 배치를 거부한 것처럼 다룬다.
+    if (WouldBeEmpty(state, root)) {
         ReportUnknownTabs(allocator_, state.unknown.View(), false);
         return Result<void>::Failure(ErrorCode::NotFound);
     }
@@ -718,14 +764,18 @@ Result<void> DockManager::RestoreLegacyLayout(uint32 version, Span<const uint8> 
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    // 문서에 탭이 있었는데 하나도 남지 않으면 빈 창으로 굳히지 않고 기존 배치를 둔다(6.2절 — UE도
-    // 주 영역을 비우지 않는다). 호출자는 저장 배치를 거부한 것처럼 다룬다.
-    if (root.IsNull() && !state.unknown.IsEmpty()) {
+    // 보이던 탭이 하나도 남지 않으면 빈 창으로 굳히지 않고 기존 배치를 둔다(6.2절 — UE도 주 영역을
+    // 비우지 않는다). 닫힌 탭의 자리만 남아도 같다. 호출자는 저장 배치를 거부한 것처럼 다룬다.
+    if (WouldBeEmpty(state, root)) {
         ReportUnknownTabs(allocator_, state.unknown.View(), false);
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     return ApplyLayout(Move(state), root);
+}
+
+bool DockManager::WouldBeEmpty(const RestoreState& state, SlotHandle root) noexcept {
+    return (root.IsNull() && !state.unknown.IsEmpty()) || (state.lostShown && !state.hasShown);
 }
 
 Result<void> DockManager::ApplyLayout(RestoreState&& state, SlotHandle root) noexcept {

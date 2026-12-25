@@ -1993,7 +1993,7 @@ TEST(AssetEditorHost_FloatingTabCommands) {
     REQUIRE(commands);
     CHECK(floating->App().AddWindowCommands(commands).Error() == ErrorCode::AlreadyExists);
 
-    // A를 띄운다. 등록이 새 창으로 옮겨 가도 메뉴에서는 처음 순서다.
+    // 메뉴를 처음 채우기 전에 A를 띄운다. 등록이 새 창으로 옮겨 가도 메뉴에서는 처음 순서다.
     ui::UiWindow* window = host.FindWindow(graph);
     auto docks = bench.editorLog.docks.Lock();
     editor::ShellMenuBar* bar = host.FindMenuBar(graph);
@@ -2003,13 +2003,11 @@ TEST(AssetEditorHost_FloatingTabCommands) {
             bench.FillMenu(*window, "AssetEditor.GraphProbe.MainMenu.Window", bar->FillContext());
         return panel && HostLabelTexts(*panel.Value(), bench.env.allocator, texts);
     };
-    Array<String> before(bench.env.allocator);
-    REQUIRE(menuTexts(before) && before.Size() >= 3);
     ui::DockManager* area = bench.docks.FindTabArea(*window, HostTabHidden);
     REQUIRE(area != nullptr);
     REQUIRE(docks->TransferTabTo(HostTabA, *area, HostTabHidden, ui::DockSide::Center));
     Array<String> after(bench.env.allocator);
-    REQUIRE(menuTexts(after) && after.Size() == before.Size());
+    REQUIRE(menuTexts(after) && after.Size() >= 3);
     CHECK(after[1].View() == "Probe A" && after[2].View() == "Probe B");
     const int raised = native.raised;
     REQUIRE(docks->InvokeTab(HostTabA));

@@ -83,6 +83,24 @@ Result<void> DockManager::InvokeTab(StringView id) noexcept {
     return group_ != nullptr ? group_->InvokeTab(id) : OpenTab(id);
 }
 
+Result<bool> DockManager::ShowInGroup(StringView id) noexcept {
+    return group_ != nullptr ? group_->ShowTab(id) : ShowInPlace(id);
+}
+
+Result<bool> DockManager::ShowInPlace(StringView id) noexcept {
+    if (FindTab(id) == MaxSize) {
+        return Result<bool>::Failure(ErrorCode::NotFound);
+    }
+
+    const bool open = IsOpen(id);
+    if (SidebarSide(id) != DockSidebarSide::None || (!open && !CanRestoreTab(id))) {
+        return Result<bool>::Success(false);
+    }
+
+    const Result<void> shown = open ? ActivateTab(id) : OpenTab(id);
+    return shown ? Result<bool>::Success(true) : Result<bool>::Failure(shown.Error());
+}
+
 bool DockManager::IsOpenInGroup(StringView id) const noexcept {
     return group_ != nullptr ? group_->IsTabOpen(id) : IsOpen(id);
 }

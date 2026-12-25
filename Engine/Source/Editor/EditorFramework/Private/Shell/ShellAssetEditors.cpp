@@ -1235,6 +1235,11 @@ Result<void> ShellAssetEditors::AttachDocks(Entry& entry) noexcept {
         return Result<void>::Success();
     }
 
+    // 띄우면 등록이 그 창으로 옮겨 가므로 Window 메뉴의 순서를 먼저 적는다(12.3절 4).
+    if (auto remembered = RememberTabs(entry); !remembered) {
+        return remembered;
+    }
+
     // 띄운 창에서도 실행 취소·저장과 편집기 단축키가 이 에셋에 듣는다(MeshEditor 12.3절 3).
     ShellAssetEditors* self = this;
     const AssetId id = entry.id;

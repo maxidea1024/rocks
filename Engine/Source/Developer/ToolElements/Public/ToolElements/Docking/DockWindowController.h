@@ -113,6 +113,7 @@ private:
         }
 
         Result<void> InvokeTab(StringView id) noexcept override;
+        Result<bool> ShowTab(StringView id) noexcept override;
         bool IsTabOpen(StringView id) const noexcept override;
         bool IsTabActive(StringView id) const noexcept override;
         Result<bool> CloseTab(StringView id) noexcept override;
