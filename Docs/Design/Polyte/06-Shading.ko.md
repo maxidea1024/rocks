@@ -193,7 +193,7 @@ UE는 래스터할 때 원자 연산으로 세므로 모든 래스터 셰이더�
 
 ### 6.5.3 통계
 
-`RendererGpu::PolyteStatisticsNow()`가 마지막으로 읽은 값을 준다. 시각화가 글자로 쓰고, 에디터(PY10c)가 같은 값을 쓴다.
+`RendererGpu::PolyteStatisticsNow()`가 마지막으로 읽은 값을 준다. 시각화가 글자로 쓰므로 에디터에서도 같은 값이 보인다.
 
 | 묶음 | 값 |
 |---|---|
@@ -202,4 +202,17 @@ UE는 래스터할 때 원자 연산으로 세므로 모든 래스터 셰이더�
 
 삼각형 수는 보이는 목록에 넣을 때 cluster의 삼각형 수를 더한 카운터 둘이다. 화면이 여럿이면 카운터는 프레임마다 하나씩 돌아가며 읽으므로(5.5.4절) 마지막에 읽은 화면의 값이다. 몇 프레임 늦다.
 
-뷰포트의 보기 메뉴에는 렌더러의 시각화가 아직 하나도 없다. 거리장, Radia, Polyte를 한 번에 PY10c에서 넣는다.
+### 6.5.4 에디터의 보기 메뉴
+
+편집 viewport의 View Modes 메뉴(RocksStrata 37.12절 6)에서 보기 모드 여섯 아래에 Visualization 묶음을 둔다. 하위 메뉴 셋이 **Polyte Visualization**, **Radia Visualization**, **Distance Field Visualization**이고, 렌더러의 종류를 모두 라디오 항목으로 보인다(UE의 Nanite Visualization·Lumen 하위 메뉴). UE는 거리장 둘을 Show > Visualize의 show flag로 둔다. 셋 모두 화면을 덮는 그림이라 한 번에 하나만 뜻이 있으므로 여기 모은다.
+
+1. 시각화는 보기 모드 하나처럼 고른다(`EditorViewportView::SetVisualization`). 고르면 보기 모드는 Lit이 되고, 보기 모드를 고르면 시각화가 꺼진다. 원근과 직교가 따로 기억하고 저장하지 않는다.
+2. 콤보 글은 시각화의 이름이다(UE `GetViewModesSubmenuLabel`).
+3. 렌더러에 종류를 더하면 `EditorViewportVisualization.cpp`에도 항목을 더한다. 시험 `EditorViewport_VisualizationMenusListEveryMode`가 빠진 종류를 잡는다.
+4. 명령이 아니라 메뉴 항목이므로 단축키가 없다. UE의 명령에도 기본 단축키가 없다.
+5. 레벨 viewport와 에셋 미리보기가 같은 메뉴를 쓴다.
+
+### 6.5.5 품질 묶음과 메시 편집기
+
+- 품질 묶음은 두지 않는다(PYD48). 기기에 맞추려면 플랫폼이나 프로젝트의 설정이 `render.polyte.*`를 직접 정한다.
+- 메시 편집기의 "Polyte Settings" 칸은 이미 값을 쓰고, 저장하면 쿠킹이 새 설정으로 다시 짓는다. UE처럼 모았다가 한 번에 적용하는 것과 삼각형·정점 수 표시는 MeshEditor 9장의 축소 묶음(MX2c4)과 같은 틀이므로 그 단계가 함께 한다.

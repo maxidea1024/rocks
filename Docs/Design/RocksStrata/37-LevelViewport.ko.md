@@ -338,7 +338,7 @@ UE 5.8 확인 위치(경로 약어 UE/ — 37.1절): `UE/Editor/UnrealEd/Private
    - 항목은 동적 묶음으로 채운다. 채우기 문맥 객체 `LevelViewportToolbarContext{panel}`(UE `UUnrealEdViewportToolbarContext`)에서 패널을 찾는다.
    - 아래 네 메뉴의 항목은 `EditorViewport`의 `AppendEditorViewportToolbar`가 짓고, 명령은 `MapEditorViewportViewCommands`가 묶는다(개정 26). 에셋 미리보기 viewport가 같은 것을 쓴다([48장](48-AssetPreview.ko.md) 48.4절 4). 패널은 `EditorViewportToolbarTarget`으로 자기 view를 알린다. 표시 글의 Loc 키는 `EditorViewport.Toolbar.*`다.
      - Camera: 콤보 글은 지금 보기 종류 이름(UE `GetCameraSubmenuLabelFromViewportType`). 메뉴 묶음: Perspective(Perspective), Orthographic(Top·Bottom·Left·Right·Front·Back), Movement(Camera Speed 숫자 칸 — 값 범위 [0.00001, 10000], 끌기 범위 [0.33, 32], 지수 3 — UE `CreateCameraSpeedMenu`·`MinUISpeed`·`MaxUISpeed`. Frame Selected), View(Field of View 숫자 칸 — [5, 170]°), Exposure(Game Settings 체크·EV100 숫자 칸 — 렌더러 51.4.6절 PP1f5, 확정하면 `SetOnExposureCommitted`로 레벨 viewport가 저장한다).
-     - View Modes: 콤보 글은 지금 모드 이름(Lit·Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections). 메뉴 묶음 View Mode에 여섯 명령(라디오).
+     - View Modes: 콤보 글은 지금 모드 이름(Lit·Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections). 메뉴 묶음 View Mode에 여섯 명령(라디오). 그 아래 Visualization 묶음의 하위 메뉴 셋이 렌더러의 시각화를 고른다([Polyte 6.5.4절](../Polyte/06-Shading.ko.md)).
      - Performance and Scalability: Realtime 명령(체크).
      - Settings: Mouse Scroll Camera Speed 숫자 칸(정수 1–8).
    - 숫자 칸은 `SpinBox`다(값이 바뀔 때마다 조작에 넣는다 — 화각은 `SetCamera`가 아닌 화각만 바꾸는 길이라 `cut`이 없다).

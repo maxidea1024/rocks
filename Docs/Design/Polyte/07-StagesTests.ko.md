@@ -25,10 +25,10 @@
 | PY9b | custom depth, 선택과 집기 | PY9a |
 | PY9c | Radia 카드 캡처 | PY9a |
 | PY9d | Windows 프로필 켜기, 인스턴스 메시의 자리 정하기(PYD42) | PY9a–c |
-| PY10 | page 스트리밍, 나머지 시각화와 통계, 품질 묶음, 에디터 | PY9 |
+| PY10 | page 스트리밍, 나머지 시각화와 통계, 에디터 보기 메뉴 | PY9 |
 | PY10a | page 스트리밍(4.2–4.5절): 요청 판, 내리기, 화질 배율 | PY9 |
 | PY10b | 나머지 시각화(6.5절)와 통계 | PY10a |
-| PY10c | 품질 묶음, 에디터(메시 편집기의 Polyte 설정 적용과 통계, 거리장·Radia·Polyte의 view 메뉴) | PY10b |
+| PY10c | 에디터 보기 메뉴의 시각화: 거리장, Radia, Polyte(6.5.4절). 품질 묶음은 두지 않는다(PYD48) | PY10b |
 | PY11+ | 스킨, tessellation, voxel, assembly, 반투명 | 따로 설계 |
 
 PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 화면을 검증할 수 있다. PY10a부터는 화면이 요청한 page만 올리고, 앞 단계의 화면 시험은 `load_all_pages`로 돈다. 빌드와 화면 시험은 PY1–PY3, PY4–PY7, PY8–PY10 세 묶음으로 한다.
@@ -59,6 +59,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 - Sandbox `RunPolyteExportChecks`(PY6b): 렌더러가 쓰는 `PolyteViewGpu`를 장면 깊이보다 작은 view 사각형에 돌린다. 내보낸 깊이가 visibility buffer와 픽셀마다 bit까지 같고 사각형 밖은 비어 있다. velocity는 깊이에서 되살린 자리를 이전 변환과 이전 카메라로 옮긴 CPU 값과 맞고, 쓰지 않는 인스턴스에는 표지가 남는다. Main과 Post 사이에 더 가까운 깊이가 들어오면 그 뒤의 픽셀은 깊이도 velocity도 바꾸지 않는다.
 - 같은 시험의 시각화(PY6c): 그린 화면에 세 종류를 칠한다. 같은 cluster나 삼각형의 픽셀은 색상이 같고 이웃한 것끼리는 대부분 다르다. Raster Mode는 목록의 하드웨어 bit와 맞고, 음영은 구의 법선과 평균 0.05 안에서 맞는다. 가려진 픽셀과 빈 픽셀은 원래 색의 1/4이다.
 - 시각화의 나머지와 통계(PY10b): 같은 시험이 종류마다 칠한다. cluster 하나는 늘 한 색이고, Mask와 Raster Bins는 정해진 색이다. Overview의 칸은 그 종류의 그림을 줄인 것과 픽셀마다 같다. Overdraw는 덮인 픽셀에 모두 값이 있다. Fallback은 벽 깊이에 놓은 상자의 픽셀이 CPU로 구한 자리와 맞는다. `PolyteFallback_*`는 1.3절의 조건을 하나씩 깨며 이유를 보고, 이유가 없을 때만 Polyte로 그리는지 본다. `PolyteCullCounters_*`와 `RunPolyteCullChecks`는 삼각형 카운터가 보이는 목록의 합과 같은지 본다.
+- 보기 메뉴(CPU, PY10c): `EditorViewport_Visualization*`은 렌더러의 종류가 메뉴에 한 번씩 있는지, `ViewDesc`의 한 칸만 차는지 본다. `EditorViewport_ViewVisualization`은 보기 모드와 서로 끄는 규칙과 원근·직교가 따로 기억하는 것을 본다. 메뉴의 모양은 묶음 끝에 Strata 화면으로 본다.
 - 생성 원문의 기울기(PY7a): 텍스처 좌표의 식마다 golden 원문과, 같은 머티리얼을 두 방식으로 컴파일해 본다. GPU probe는 큰 삼각형 하나에서 하드웨어 미분과 생성한 기울기가 같은지 본다.
 - 머티리얼 래스터(PY8a): Sandbox `RunPolyteMaterialClusterChecks`는 섹션이 둘인 구에서 bin마다 목록에 든 cluster의 집합이 CPU로 센 것과 같은지 본다. 두 섹션이 bin 하나를 쓰는 cluster는 한 번만 들고, Main과 Post가 나눠 고른 프레임은 단계마다 자기 것만 든다. 목록이 짧으면 들어간 만큼만 그리고 필요한 수가 카운터에 남는다. 용량이 그 수로 자라는 것은 단위 시험 `PolyteCullCounters_*`가 본다. `RunPolyteRasterChecks`에는 고정 래스터가 건너뛰는 머티리얼 래스터 섹션이 들어 있다. 픽셀의 그림은 PY8b의 장면 PY가 본다.
 - 머티리얼 velocity(PY8b): 장면 PY의 움직이는 판이 velocity(이동, 깊이 비, 화소 표시)를 보통 메시와 픽셀마다 견준다. 왼쪽 구는 변환이 움직이고 위 반구는 Masked, 아래 반구는 motion vector offset과 temporal 반응성이다. 오른쪽 구는 서 있고 위 반구만 WPO(시간)와 pixel depth offset으로 움직이며 아래 반구는 `M_PolyteAttributes`다. GBuffer 저장은 prepass가 있을 때와 없을 때를 모두 봐서 타일을 만드는 두 자리를 지난다. 움직임은 8프레임마다 되풀이해 page가 다 올라오는 프레임이 달라도 같은 자리를 견준다. 멈춘 판에서는 velocity 전체에 표지가 남는다. 첫 프레임은 이전 프레임이 없는 view라 velocity pass 없이 지난다.
@@ -124,6 +125,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 | PYD45 | 화질 배율이 바뀌어도 그림자 캐시는 다시 그리지 않는다 | 배율은 판마다 조금씩 움직인다. 그때마다 모든 정적 그림자를 다시 그리면 자리가 모자란 장면이 더 느려진다. page가 내려가면 서명(PYD38)이 바뀌어 다시 그린다 |
 | PYD46 | Overdraw는 그 종류를 볼 때만 고른 cluster를 더하기 blend로 다시 그린다 | 6.5.1절. UE처럼 래스터 셰이더가 세면 소프트웨어, 하드웨어, 머티리얼마다 판이 하나씩 더 쿠킹된다. Masked가 버린 픽셀까지 세는 차이는 받아들인다 |
 | PYD47 | Fallback은 경계 상자와 장면 깊이로 픽셀의 주인을 정한다 | 6.5.2절. 정확하게 하려면 보통 메시를 번호로 다시 그려야 하고, 그 셰이더(집기)는 에디터 빌드에만 쿠킹된다. 물체끼리 상자가 깊이 겹친 자리만 틀린다 |
+| PYD48 | Polyte의 품질 묶음(`cvar::Group`)을 만들지 않는다 | UE 5.8의 `BaseScalability.ini`에는 Nanite 값이 하나도 없다. 오차를 단계로 바꾸면 화질 설정을 낮춘 기기에서 모양이 튀는 것이 먼저 보이고, 비용은 거의 픽셀 수를 따라간다. 스트리밍 자리는 이미 화질 배율(4.5절)이 스스로 맞춘다 |
 
 ## 7.4 선행 요구
 
