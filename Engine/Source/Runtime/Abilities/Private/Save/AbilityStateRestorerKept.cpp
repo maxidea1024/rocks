@@ -1,6 +1,7 @@
 #include "../ActiveEffectList.h"
 #include "AbilityStateRestorer.h"
 
+#include <Abilities/EffectLinkTemplate.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -50,13 +51,7 @@ void AbilityStateRestorer::MarkKeptEffects() noexcept {
 }
 
 void AbilityStateRestorer::MarkKeptLinks(ActiveEffect& owner) noexcept {
-    // 저장한 효과를 받아들일 것이면 함께 떨어질 효과도 저장한 것에서 돌아온다.
-    for (const Item& item : items_) {
-        if (item.prepared && ActiveEffectList::StacksOn(item.prepared->Spec(), owner)) {
-            return;
-        }
-    }
-
+    LeaveOutSavedLinks(owner);
     for (const ActiveEffect::LinkedEffect& linked : owner.linked) {
         if (ActiveEffect* const child = list_.FindMutable(linked.serial)) {
             KeepStacks(*child, linked.stacksToRemove);
@@ -64,12 +59,79 @@ void AbilityStateRestorer::MarkKeptLinks(ActiveEffect& owner) noexcept {
     }
 }
 
-void AbilityStateRestorer::MergeKeptEffects() noexcept {
-    // 다른 효과를 떼는 동안 부른 게임 코드가 쌓인 수를 줄였을 수 있다.
-    for (const UniquePtr<ActiveEffect>& effect : list_.effects_) {
-        effect->keptStacks = math::Min(effect->keptStacks, effect->Spec().stackCount);
+void AbilityStateRestorer::LeaveOutSavedLinks(ActiveEffect& owner) noexcept {
+    if (owner.linksChosen) {
+        return;
     }
 
+    owner.linksChosen = true;
+    const ActiveEffect* saved = nullptr;
+    for (const Item& item : items_) {
+        if (saved == nullptr && item.prepared &&
+            ActiveEffectList::StacksOn(item.prepared->Spec(), owner)) {
+            saved = item.prepared.Get();
+        }
+    }
+
+    if (saved == nullptr) {
+        return;
+    }
+
+    // 먼저 떨어진 것을 잊는다.
+    const auto forgetGone = [&]() noexcept {
+        usize left = 0;
+        for (usize index = 0; index < owner.linked.Size(); ++index) {
+            const ActiveEffect::LinkedEffect entry = owner.linked[index];
+            if (list_.Find(entry.serial) != nullptr) {
+                owner.linked[left] = entry;
+                ++left;
+            }
+        }
+
+        while (owner.linked.Size() > left) {
+            (void)owner.linked.TryPopBack();
+        }
+    };
+    forgetGone();
+    for (usize index = 0; index < owner.linked.Size(); ++index) {
+        ActiveEffect::LinkedEffect& entry = owner.linked[index];
+        uint32 earlier = 0;
+        for (usize before = 0; before < index; ++before) {
+            earlier += owner.linked[before].link == entry.link ? 1u : 0u;
+        }
+
+        if (IsLinkSaved(*saved, entry, earlier)) {
+            entry.serial = 0;
+        }
+    }
+
+    forgetGone();
+}
+
+bool AbilityStateRestorer::IsLinkSaved(const ActiveEffect& saved,
+                                       const ActiveEffect::LinkedEffect& link,
+                                       uint32 earlier) const noexcept {
+    const ActiveEffect& child = *list_.Find(link.serial);
+    uint32 same = 0;
+    for (const ActiveEffect::LinkedEffect& other : saved.linked) {
+        if (other.link != link.link) {
+            continue;
+        }
+
+        ++same;
+        for (const Item& item : items_) {
+            if (item.prepared && item.prepared->serial == other.serial &&
+                ActiveEffectList::StacksOn(item.prepared->Spec(), child)) {
+                return true;
+            }
+        }
+    }
+
+    // 쌓이는 효과는 쌓일 자리로 가린다. 쌓지 않는 효과는 저마다 따로라 수로 가린다.
+    return child.Spec().Effect().stacking == EffectStacking::None && earlier < same;
+}
+
+void AbilityStateRestorer::MergeKeptEffects() noexcept {
     for (Item& item : items_) {
         if (!item.prepared) {
             continue;
@@ -100,6 +162,12 @@ void AbilityStateRestorer::Absorb(ActiveEffect& kept, Item& item) noexcept {
     const uint32 added = saved.Spec().stackCount;
     const uint32 taken = math::Min(added, most - math::Min(most, kept.keptStacks));
     kept.absorbed = true;
+    CutShares(saved.serial, taken, added - taken);
+    // 저장한 것에 없는 짝은 남은 효과의 것이 이어진다. 자리는 PrepareLinks가 잡았다.
+    for (const ActiveEffect::LinkedEffect& linked : kept.linked) {
+        (void)saved.linked.TryPushBack(linked);
+    }
+
     kept.linked = Move(saved.linked);
     Retarget(saved.serial, kept.serial);
     list_.ReleaseSlots(saved);

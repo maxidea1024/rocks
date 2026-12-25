@@ -192,6 +192,11 @@ void ActorKitGiver::Give(ObjectHandle actor, bool isReady) noexcept {
 
     const uint64 serial = lastSerial_;
     TakeOver(actor, *grants_.Find(actor));
+    TakeFromOthers(actor, serial);
+    if (!IsOpen()) {
+        return;
+    }
+
     GiveKits(actor, serial);
 }
 
@@ -201,17 +206,39 @@ bool ActorKitGiver::HasLeft(ObjectHandle actor, ObjectHandle component) const no
 }
 
 void ActorKitGiver::TakeOver(ObjectHandle actor, ActorKitGrant& record) noexcept {
-    for (auto [other, grant] : grants_) {
-        if (other == actor || grant.isLost || !(grant.component == record.component) ||
-            !HasLeft(other, grant.component)) {
-            continue;
-        }
-
-        record.kits = Move(grant.kits);
-        record.nextKit = grant.nextKit;
-        (void)grants_.Erase(other);
+    const ObjectHandle other = FindLeft(actor, record.component);
+    if (other.IsNull()) {
         return;
     }
+
+    ActorKitGrant& grant = *grants_.Find(other);
+    record.kits = Move(grant.kits);
+    record.nextKit = grant.nextKit;
+    (void)grants_.Erase(other);
+}
+
+void ActorKitGiver::TakeFromOthers(ObjectHandle actor, uint64 serial) noexcept {
+    while (IsOpen()) {
+        const ActorKitGrant* const record = FindGrant(actor, serial);
+        const ObjectHandle other =
+            record != nullptr ? FindLeft(actor, record->component) : ObjectHandle{};
+        if (other.IsNull()) {
+            return;
+        }
+
+        Take(other);
+    }
+}
+
+ObjectHandle ActorKitGiver::FindLeft(ObjectHandle actor, ObjectHandle component) noexcept {
+    for (auto [other, grant] : grants_) {
+        if (!(other == actor) && !grant.isLost && grant.component == component &&
+            HasLeft(other, component)) {
+            return other;
+        }
+    }
+
+    return {};
 }
 
 void ActorKitGiver::GiveKits(ObjectHandle actor, uint64 serial) noexcept {

@@ -434,6 +434,7 @@ void AbilityStateRestorer::LimitStacks() noexcept {
         const AbilityEffectTemplate& data = spec.Effect();
         if (data.stacking != EffectStacking::None && data.stackLimit != 0 &&
             spec.stackCount > data.stackLimit) {
+            item.overLimit = spec.stackCount - data.stackLimit;
             spec.stackCount = data.stackLimit;
             item.prepared->reportedStacks = spec.stackCount;
             item.reduced = true;
@@ -460,6 +461,20 @@ Result<void> AbilityStateRestorer::PrepareLinks() noexcept {
                 return added;
             }
         }
+
+        // 남은 효과가 이것을 받아들이면 그 효과의 짝도 더 적는다. 그때는 할당하지 않는다.
+        for (const UniquePtr<ActiveEffect>& effect : list_.effects_) {
+            ActiveEffect& prepared = *items_[index].prepared;
+            if (!ActiveEffectList::StacksOn(prepared.Spec(), *effect)) {
+                continue;
+            }
+
+            if (auto reserved =
+                    prepared.linked.TryReserve(prepared.linked.Size() + effect->linked.Size());
+                !reserved) {
+                return reserved;
+            }
+        }
     }
 
     return Result<void>::Success();
@@ -474,17 +489,27 @@ void AbilityStateRestorer::RemoveCurrent() noexcept {
         return;
     }
 
-    MarkKeptEffects();
-    // 여기서 부르는 게임 코드는 효과를 더 붙이지 못한다. 컴포넌트가 떠나면 떠나는 쪽이 모두 지운다.
-    for (usize index = 0; index < list_.effects_.Size(); ++index) {
-        ActiveEffect& effect = *list_.effects_[index];
-        if (effect.removed || effect.keptStacks != 0) {
-            continue;
-        }
+    for (const UniquePtr<ActiveEffect>& effect : list_.effects_) {
+        effect->linksChosen = false;
+    }
 
-        list_.Detach(effect, AbilityEffectRemoval::Restored);
-        list_.TellRemoval(effect);
-        state_.ReleaseEffectWatches(effect.serial);
+    // 여기서 부르는 게임 코드는 효과를 더 붙이지 못하지만 뗄 수는 있다. 남길 효과를 떼면 함께
+    // 떨어질 효과의 몫도 없어지므로, 뗄 것이 없을 때까지 다시 센다. 컴포넌트가 떠나면 떠나는 쪽이
+    // 모두 지운다.
+    for (bool removed = true; removed && !state_.IsClosed();) {
+        removed = false;
+        MarkKeptEffects();
+        for (usize index = 0; index < list_.effects_.Size(); ++index) {
+            ActiveEffect& effect = *list_.effects_[index];
+            if (effect.removed || effect.keptStacks != 0) {
+                continue;
+            }
+
+            removed = true;
+            list_.Detach(effect, AbilityEffectRemoval::Restored);
+            list_.TellRemoval(effect);
+            state_.ReleaseEffectWatches(effect.serial);
+        }
     }
 
     if (state_.IsClosed()) {

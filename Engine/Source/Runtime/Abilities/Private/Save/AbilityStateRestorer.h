@@ -52,6 +52,8 @@ private:
         bool calculated = false;
         // 쌓인 수를 저장한 것보다 줄였다.
         bool reduced = false;
+        // 한도 때문에 줄인 수다.
+        uint32 overLimit = 0;
     };
 
     // --- 준비. 실패하면 바꾼 것이 없다 ---
@@ -104,6 +106,11 @@ private:
     void LeaveOutKits(Array<usize>& leaving) noexcept;
     // 준비한 효과의 번호를 AbilityKit에 적는다.
     void PrepareKitEffects() noexcept;
+    // 저장한 효과 serial의 쌓인 수가 한도 때문에 lost만큼 줄어 left가 되었다. 그것을 나누어 가진
+    // 쪽의 몫도 줄인다. 그러지 않으면 하나가 떠나며 남의 몫까지 뗀다.
+    void CutShares(uint64 serial, uint32 left, uint32 lost) noexcept;
+    // serial을 가진 몫의 합이다. 나중에 받은 AbilityKit부터 most까지 줄인다.
+    uint64 TakeShares(uint64 serial, uint64 most) noexcept;
 
     // --- 바꾸기. 되돌리지 않는다 ---
 
@@ -113,6 +120,12 @@ private:
     void MarkKeptEffects() noexcept;
     // owner가 남으므로 함께 떨어질 효과에도 owner의 몫을 남긴다.
     void MarkKeptLinks(ActiveEffect& owner) noexcept;
+    // owner가 받아들일 저장한 효과에도 있는 짝을 owner에서 뺀다. 그 짝은 저장한 것이 돌아온다.
+    void LeaveOutSavedLinks(ActiveEffect& owner) noexcept;
+    // 저장한 효과 saved의 짝이 owner의 짝 link를 대신하는지다. earlier는 owner의 앞에 있는 같은
+    // 항목의 짝의 수다.
+    bool IsLinkSaved(const ActiveEffect& saved, const ActiveEffect::LinkedEffect& link,
+                     uint32 earlier) const noexcept;
     // 남은 효과가, 같은 자리에 쌓이는 저장한 효과를 받아들인다. 나머지는 남길 만큼만 남긴다.
     void MergeKeptEffects() noexcept;
     void Absorb(ActiveEffect& kept, Item& item) noexcept;

@@ -293,6 +293,70 @@ void AbilityStateRestorer::PrepareKitEffects() noexcept {
                  .stacks = math::Min(share.stacks, effect.Spec().stackCount)});
         }
     }
+
+    for (const Item& item : items_) {
+        if (item.prepared) {
+            CutShares(item.prepared->serial, item.prepared->Spec().stackCount, item.overLimit);
+        }
+    }
+}
+
+void AbilityStateRestorer::CutShares(uint64 serial, uint32 left, uint32 lost) noexcept {
+    if (lost == 0) {
+        return;
+    }
+
+    const uint64 shares = TakeShares(serial, 0);
+    if (shares > left) {
+        (void)TakeShares(serial, math::Min<uint64>(shares - left, lost));
+    }
+}
+
+uint64 AbilityStateRestorer::TakeShares(uint64 serial, uint64 most) noexcept {
+    uint64 shares = 0;
+    const auto take = [&](uint32& stacks) noexcept {
+        shares += stacks;
+        const uint32 cut = static_cast<uint32>(math::Min<uint64>(stacks, most));
+        stacks -= cut;
+        most -= cut;
+    };
+    for (usize left = kits_.Size(); left != 0; --left) {
+        if (!kits_[left - 1]) {
+            continue;
+        }
+
+        for (GivenKit::Effect& share : kits_[left - 1]->effects) {
+            if (share.serial == serial) {
+                take(share.stacks);
+            }
+        }
+    }
+
+    // 모두 떼는 짝은 나누어 가진 것이 아니다.
+    const auto takeLinks = [&](Array<ActiveEffect::LinkedEffect>& linked) noexcept {
+        for (usize left = linked.Size(); left != 0; --left) {
+            ActiveEffect::LinkedEffect& entry = linked[left - 1];
+            if (entry.serial != serial || entry.stacksToRemove == EffectLinkTemplate::AllStacks) {
+                continue;
+            }
+
+            take(entry.stacksToRemove);
+            if (entry.stacksToRemove == 0) {
+                (void)linked.TryRemoveAt(left - 1, 1);
+            }
+        }
+    };
+    for (const Item& item : items_) {
+        if (item.prepared) {
+            takeLinks(item.prepared->linked);
+        }
+    }
+
+    for (const UniquePtr<ActiveEffect>& effect : list_.effects_) {
+        takeLinks(effect->linked);
+    }
+
+    return shares;
 }
 
 // --- 바꾸기 ---

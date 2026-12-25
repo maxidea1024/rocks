@@ -248,6 +248,30 @@ TEST(AbilityFeature_NextActorTakesOver) {
     CHECK(logs.IsQuiet());
 }
 
+// 떠난 Actor가 둘이면 하나는 이어 갖고 나머지는 거둔다.
+TEST(AbilityFeature_NextActorLeavesOneOfMany) {
+    GameFeatureLogs logs("AbilityFeatures");
+    Game game("abilitymany");
+    REQUIRE(game.AddAbilityFeature("Fish", Game::For<TestAbilityOwnerActor>(Game::Power)));
+    REQUIRE(game.Start({.play = true}) && game.Activate("Fish"));
+    World& world = game.Current();
+    RemoteOwner first(game);
+    const ObjectHandle body = first.bodies[0];
+    first.Use(0);
+    const ObjectHandle second = game.Spawn<TestAbilityOwnerActor>();
+    RemoteOwner::Link(game, second, first.systems[0]);
+    REQUIRE(game.Extensions().AddReceiver(world, first.actor));
+    REQUIRE(game.Extensions().AddReceiver(world, second) && game.Settle());
+    REQUIRE(game.KitCount(body) == 2);
+    REQUIRE(world.DestroyActor(first.actor) && world.DestroyActor(second));
+    const ObjectHandle third = game.Spawn<TestAbilityOwnerActor>();
+    RemoteOwner::Link(game, third, first.systems[0]);
+    REQUIRE(game.Extensions().AddReceiver(world, third) && game.Settle());
+    CHECK(game.KitCount(body) == 1 && game.HasKit(body, Game::Power));
+    REQUIRE(game.Extensions().RemoveReceiver(world, third));
+    CHECK(game.KitCount(body) == 0 && logs.IsQuiet());
+}
+
 // 두 Actor가 한 능력 컴포넌트를 함께 쓰는 동안에는 저마다 받는다.
 TEST(AbilityFeature_SharedSystemsReceiveTwice) {
     Game game("abilityboth");

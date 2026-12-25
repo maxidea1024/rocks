@@ -136,6 +136,8 @@ struct ActiveEffect {
     uint32 keptStacks = 0;
     // 함께 떨어질 효과에 남길 몫을 옮겼다.
     bool keptLinked = false;
+    // 저장한 것에서 돌아올 짝을 linked에서 뺐다.
+    bool linksChosen = false;
     // 저장한 효과를 받아들였다.
     bool absorbed = false;
 };

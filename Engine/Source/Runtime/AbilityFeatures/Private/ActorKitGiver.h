@@ -72,6 +72,10 @@ private:
     // 사라졌거나 능력 컴포넌트를 놓은 Actor가 component로 받아 둔 것을 actor가 이어 갖는다. 예:
     // PlayerState의 능력을 쓰던 Pawn이 죽고 새 Pawn이 왔다. record는 actor의 비어 있는 기록이다.
     void TakeOver(ObjectHandle actor, ActorKitGrant& record) noexcept;
+    // 그런 Actor가 더 있으면 나머지가 받아 둔 것은 거둔다. 게임 코드를 부른다.
+    void TakeFromOthers(ObjectHandle actor, uint64 serial) noexcept;
+    // actor 말고, 떠난 Actor가 component로 받아 둔 기록 하나의 주인이다. 없으면 빈 handle이다.
+    ObjectHandle FindLeft(ObjectHandle actor, ObjectHandle component) noexcept;
     // component가 받은 것이 actor의 것이 아니게 되었는지다.
     bool HasLeft(ObjectHandle actor, ObjectHandle component) const noexcept;
     // serial의 기록에 적으며, 아직 주지 않은 것을 준다. 지금 받을 수 없는 컴포넌트면 Continue가
