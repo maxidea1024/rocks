@@ -22,8 +22,24 @@ Result<void> ShapeComponent::SetLineThickness(float thickness) noexcept {
 
 void ShapeComponent::OnShapeSizeAssigned() noexcept {
     InvalidateBounds();
+    DeferEditEffect(EditEffect::Geometry);
+}
+
+void ShapeComponent::RefreshShape() noexcept {
+    InvalidateBounds();
     MarkRenderStateDirtyIfPresent();
-    OnPhysicsFieldAssigned();
+}
+
+void ShapeComponent::OnGeometryEdited() noexcept {
+    RefreshShape();
+    RebuildEditedBody();
+    NotifyChildrenShapeChanged();
+}
+
+void ShapeComponent::ApplyShapeSize() noexcept {
+    RefreshShape();
+    UpdateBodyGeometry();
+    NotifyChildrenShapeChanged();
 }
 
 #if ROCKS_WITH_EDITOR_DATA

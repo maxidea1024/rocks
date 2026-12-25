@@ -117,6 +117,35 @@ public:
     Result<double> TryDistanceToShape(const Vec3d& point) const noexcept;
 
 protected:
+    // 크기 필드 setter의 Apply다. bounds는 바로 버린다. 나머지 효과는 편집이면 미루고(World::
+    // FlushDeferredEditEffects가 OnGeometryEdited를 부른다), 실행 중 API면 ChangeShapeSize가 바로
+    // 한다(Docs/Design/WorldEditing.ko.md 3.1절 3항).
+    void OnShapeSizeAssigned() noexcept;
+
+    // 실행 중 API가 크기를 바꾸고 효과를 바로 한다. assign은 생성 setter를 부르고 그 결과를
+    // 돌려준다. written은 새 값이 필드에 들어갔는지다: setter는 대입한 뒤 통지에서 실패할 수
+    // 있으므로(Busy) 그때도 효과를 하고 그 오류를 돌려준다. 값을 검사하고 같은 값을 거르는 일은
+    // 부르는 쪽이 한다.
+    template <class Assign, class Written>
+    Result<void> ChangeShapeSize(Assign&& assign, Written&& written) noexcept {
+        const bool held = HoldEditEffect(EditEffect::Geometry);
+        Result<void> assigned = assign();
+        if (!assigned && !written()) {
+            if (!held) {
+                ReleaseEditEffect(EditEffect::Geometry);
+            }
+
+            return assigned;
+        }
+
+        ReleaseEditEffect(EditEffect::Geometry);
+        ApplyShapeSize();
+        return assigned;
+    }
+
+    // 편집한 크기를 적용한다: Render 상태를 고치고, body를 새로 만들고(24.3.10절), 자식에게 알린다.
+    void OnGeometryEdited() noexcept final;
+
     // 지역 bounds다(파생이 채운다 — Shape는 boundsScale을 곱하지 않는다, UE와 같다).
     bool TryLocalBounds(ComponentBounds& local) const noexcept override = 0;
 
@@ -126,9 +155,10 @@ protected:
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
 
-    // 크기 필드의 Apply다(bounds·Render를 표시하고 body 다시 만들기를 미룬다). 실행 중 API는 물리
-    // 효과를 쥐고 쓴 뒤 UpdateBodyGeometry로 형상만 바꾼다.
-    void OnShapeSizeAssigned() noexcept;
+    void RefreshShape() noexcept;
+    // 실행 중에 바꾼 크기를 적용한다. body는 다시 만들지 않고 형상만 바꾼다(UE SetBoxExtent 등의
+    // UpdateBounds·UpdateBodySetup·MarkRenderStateDirty). 자식에게 알린다.
+    void ApplyShapeSize() noexcept;
 #if ROCKS_WITH_EDITOR_DATA
     Result<void> SettleEditedField(Guid field) noexcept override;
 #endif

@@ -407,7 +407,7 @@ struct WorldStats {
 // Apply가 객체(Actor·Component)마다 비트를 켜고 World 대기열에 넣으면
 // World::FlushDeferredEditEffects가 통지 묶음 밖에서 한다. 실행 중 API는 setter 전에 비트를 켜 두고
 // setter 뒤 바로 한다.
-enum class EditEffect : uint8 {
+enum class EditEffect : uint16 {
     // 변환 전파(dirty 표시·자손 전파·Render 상태·OnTransformUpdated·overlap)다.
     Transform = 1u << 0,
     // 절대 플래그 변경이다(깨끗한 표시를 지우고 변환 전파 — 자손까지 다시 dirty).
@@ -426,11 +426,14 @@ enum class EditEffect : uint8 {
     // (Docs/Design/EngineRuntime 24.3.10절), 스프링 암은 팔 끝(27.9절), 물리 구속은 묶기(26.9절).
     Rebuild = 1u << 6,
     // Primitive의 내비게이션 값 변경이다(내비게이션 통지).
-    Navigation = 1u << 7
+    Navigation = 1u << 7,
+    // 컴포넌트 모양 크기 변경이다(SceneComponent::OnGeometryEdited — bounds·Render 상태·body를
+    // 고치고 부착된 자식에게 알린다).
+    Geometry = 1u << 8
 };
 
-constexpr uint8 EditEffectBit(EditEffect effect) noexcept {
-    return static_cast<uint8>(effect);
+constexpr uint16 EditEffectBit(EditEffect effect) noexcept {
+    return static_cast<uint16>(effect);
 }
 
 namespace detail {

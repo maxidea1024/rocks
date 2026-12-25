@@ -1258,8 +1258,9 @@ protected:
     // 물리·내비게이션 필드의 Apply다(효과를 미룬다 — Docs/Design/EngineRuntime 24.3.10절).
     void OnPhysicsFieldAssigned() noexcept;
     void OnNavigationFieldAssigned() noexcept;
-    // 편집된 물리 값으로 body를 다시 만들고 겹침과 내비게이션을 맞춘다.
-    void ApplyEditEffects(uint8 effects) noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
+    // 편집된 물리 값으로 body를 다시 만들고 겹침과 내비게이션을 맞춘다. 등록 전이면 하지 않는다.
+    void RebuildEditedBody() noexcept;
 
     // 실효 충돌 값이 body 자기 값인지다(profile이 Custom이거나 표에 없다). 거짓이면 채널과 응답을
     // 편집할 수 없다.
@@ -1859,7 +1860,6 @@ private:
     void OnBoundsScaleAssigned() noexcept;
     // 직접 바꾼 충돌 필드 둘을 통지한다(실행 중 API — 값은 이미 썼다).
     Result<void> NotifyCollisionFields() noexcept;
-    void RebuildEditedBody() noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPhysicsFieldAssigned",
                    Name = "collisionProfileName", Edit, Category = "Collision",

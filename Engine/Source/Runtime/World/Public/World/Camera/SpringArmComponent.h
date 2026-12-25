@@ -217,7 +217,7 @@ protected:
 #endif
 
     // 편집된 팔 값으로 팔 끝을 다시 계산한다(UE는 편집 뒤 다시 등록한다).
-    void ApplyEditEffects(uint8 effects) noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
 
 private:
     // 팔 필드의 Apply다. 팔 끝 계산은 자식을 부르므로 미룬다.

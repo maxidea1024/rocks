@@ -21,10 +21,15 @@ inline constexpr uint32 ComponentBlackboardAssetSlot = 4;
 inline constexpr uint32 ComponentBehaviorTreeAssetSlot = 5;
 // 효과 시스템 에셋 slot이다(EffectComponent — Plume 8.22.12절 PU5h3a).
 inline constexpr uint32 ComponentPlumeSystemAssetSlot = 6;
+// 사운드 에셋 slot이다(AudioComponent — AudioSystem 3.63.3절 AU11a).
+inline constexpr uint32 ComponentSoundAssetSlot = 7;
+// 감쇠 설정과 사운드 분류 에셋 slot이다(AudioComponent — AudioSystem 3.63.5절 AU11b).
+inline constexpr uint32 ComponentSoundAttenuationAssetSlot = 8;
+inline constexpr uint32 ComponentSoundCategoryAssetSlot = 9;
 // StateTree 에셋 slot이다(StateTreeComponent — StateTree 12.7절 SR6c).
-inline constexpr uint32 ComponentStateTreeAssetSlot = 7;
+inline constexpr uint32 ComponentStateTreeAssetSlot = 10;
 // Smart Object 정의 에셋 slot이다(SmartObjectComponent — SmartObject 4.9절 SMO3).
-inline constexpr uint32 ComponentSmartObjectAssetSlot = 8;
+inline constexpr uint32 ComponentSmartObjectAssetSlot = 11;
 
 // MeshComponent override 머티리얼 slot 범위다(override 슬롯 i → 시작 + i). 준비 통지 하나에
 // 시스템별 몫이 붙는다(물리 PH7b1b, 렌더 RS0b3). override 수가 크기를 넘으면 등록을 거부한다.
@@ -45,10 +50,38 @@ inline constexpr uint32 ComponentAnimationCompositionSlotFirst =
     ComponentBodyOverrideSlotFirst + ComponentBodyOverrideSlotCount;
 inline constexpr uint32 ComponentAnimationCompositionSlotCount = 33;
 
+// 동시 발음 그룹 에셋 slot 범위다(AudioComponent — 목록 i → 시작 + i, AudioSystem 3.63.5절 AU11b).
+inline constexpr uint32 ComponentSoundConcurrencyAssetSlotFirst =
+    ComponentAnimationCompositionSlotFirst + ComponentAnimationCompositionSlotCount;
+inline constexpr uint32 ComponentSoundConcurrencyAssetSlotCount = 8;
+
+// 리버브 존 에셋 slot 범위다(ReverbZoneComponent — AudioSystem 3.63.9절 AU11d): 프리셋 하나, 효과
+// 교체의 버스 8과 효과 8 × 8, 버스 send의 버스 8과 곡선 8. 안의 자리는 컴포넌트가 정한다.
+inline constexpr uint32 ComponentReverbZoneAssetSlotFirst =
+    ComponentSoundConcurrencyAssetSlotFirst + ComponentSoundConcurrencyAssetSlotCount;
+inline constexpr uint32 ComponentReverbZoneAssetSlotCount = 89;
+
+// World 오디오 설정의 에셋 slot이다(AudioWorldSubsystem — AudioSystem 3.63.11절 AU11e). 키의 객체가
+// 컴포넌트가 아니라 유효 WorldSettings Actor다: 기본 리버브 프리셋과 기본 base 믹스.
+inline constexpr uint32 WorldDefaultReverbAssetSlot =
+    ComponentReverbZoneAssetSlotFirst + ComponentReverbZoneAssetSlotCount;
+inline constexpr uint32 WorldDefaultMixAssetSlot = WorldDefaultReverbAssetSlot + 1;
+
+// SoundGraph 파라미터의 에셋 slot 범위다(AudioComponent — 저장된 파라미터가 쓰는 clip과 bank의
+// 차례, AudioSystem 3.63.15절 AU11g2).
+inline constexpr uint32 ComponentSoundParameterAssetSlotFirst = WorldDefaultMixAssetSlot + 1;
+inline constexpr uint32 ComponentSoundParameterAssetSlotCount = 32;
+
+// 모듈레이터 에셋 slot 범위다(AudioComponent — 대상 i의 목록 j → 시작 + i × 8 + j, AudioSystem
+// 3.63.15절 AU11g3).
+inline constexpr uint32 ComponentSoundModulatorAssetSlotFirst =
+    ComponentSoundParameterAssetSlotFirst + ComponentSoundParameterAssetSlotCount;
+inline constexpr uint32 ComponentSoundModulatorAssetSlotCount = 32;
+
 // StateTreeComponent가 연결 상태의 에셋을 바꾸는 항목의 slot 범위다(항목 i → 시작 + i — StateTree
 // 12.7절). 항목 수가 크기를 넘으면 바꾸기를 거부한다.
 inline constexpr uint32 ComponentStateTreeOverrideSlotFirst =
-    ComponentAnimationCompositionSlotFirst + ComponentAnimationCompositionSlotCount;
+    ComponentSoundModulatorAssetSlotFirst + ComponentSoundModulatorAssetSlotCount;
 inline constexpr uint32 ComponentStateTreeOverrideSlotCount = 64;
 
 static_assert(ComponentMaterialSlotFirst > ComponentSmartObjectAssetSlot,

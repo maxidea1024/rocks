@@ -311,7 +311,7 @@ protected:
     Result<void> OnAwake() noexcept override;
     void OnUnregister() noexcept override;
 
-    void ApplyEditEffects(uint8 effects) noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
 
 #if ROCKS_WITH_EDITOR_DATA
     Result<void> SettleEditedField(Guid field) noexcept override;

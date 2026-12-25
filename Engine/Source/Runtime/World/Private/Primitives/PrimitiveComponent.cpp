@@ -108,7 +108,7 @@ void PrimitiveComponent::OnNavigationFieldAssigned() noexcept {
     DeferEditEffect(EditEffect::Navigation);
 }
 
-void PrimitiveComponent::ApplyEditEffects(uint8 effects) noexcept {
+void PrimitiveComponent::ApplyEditEffects(uint16 effects) noexcept {
     SceneComponent::ApplyEditEffects(effects);
     if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0) {
         // 내비게이션 통지까지 한다.

@@ -759,7 +759,7 @@ private:
     }
 
     void ReleaseEditEffect(EditEffect effect) noexcept {
-        pendingEditEffects_ &= static_cast<uint8>(~EditEffectBit(effect));
+        pendingEditEffects_ &= static_cast<uint16>(~EditEffectBit(effect));
     }
 
     // enabled·tickSettings setter의 Apply다(활성 전환·Tick 다시 등록을 미룬다).
@@ -863,7 +863,7 @@ private:
     Array<SoftObjectRef<Object>> worldLayers_;
 #endif
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
-    ROCKS_NATIVE() uint8 pendingEditEffects_ = 0;
+    ROCKS_NATIVE() uint16 pendingEditEffects_ = 0;
     ROCKS_NATIVE() bool tickEnabled_ = true;
     // 게임 논리 참조다(17.3절). 실행 중 값이라 저장하지 않는다. 언리얼의 Owner·Instigator처럼
     // 복제한다. 실행 중 API는 SetOwner·SetInstigator다.

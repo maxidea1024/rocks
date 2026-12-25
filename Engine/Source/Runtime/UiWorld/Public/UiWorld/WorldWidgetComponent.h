@@ -135,7 +135,7 @@ protected:
     void OnUnregister() noexcept override;
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
     // 편집한 크기·모양·공간·플레이어를 그림, 충돌과 화면 층에 맞춘다.
-    void ApplyEditEffects(uint8 effects) noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
 
 #if ROCKS_WITH_EDITOR_DATA
     Result<void> SettleEditedField(Guid field) noexcept override;

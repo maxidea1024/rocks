@@ -208,7 +208,7 @@ protected:
 
     // 물리 효과에 앞서 편집된 override 머티리얼을 다시
     // 요청한다(Docs/Design/EngineRuntime 24.3.10절).
-    void ApplyEditEffects(uint8 effects) noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
 #if ROCKS_WITH_EDITOR_DATA
     Result<void> SettleEditedField(Guid field) noexcept override;
 #endif

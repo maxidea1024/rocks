@@ -889,7 +889,7 @@ void PhysicalAnimationComponent::OnStrengthAssigned() noexcept {
     DeferEditEffect(EditEffect::Rebuild);
 }
 
-void PhysicalAnimationComponent::ApplyEditEffects(uint8 effects) noexcept {
+void PhysicalAnimationComponent::ApplyEditEffects(uint16 effects) noexcept {
     Component::ApplyEditEffects(effects);
     if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0) {
         RefreshConstraintDrives();

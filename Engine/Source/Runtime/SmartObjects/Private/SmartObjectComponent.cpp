@@ -153,7 +153,7 @@ void SmartObjectComponent::ReloadDefinition() noexcept {
     }
 }
 
-void SmartObjectComponent::ApplyEditEffects(uint8 effects) noexcept {
+void SmartObjectComponent::ApplyEditEffects(uint16 effects) noexcept {
     SceneComponent::ApplyEditEffects(effects);
     // 등록한 동안 undo로 바뀐 값은 다음 등록부터 쓴다.
     if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0 && definitionEdited_ &&

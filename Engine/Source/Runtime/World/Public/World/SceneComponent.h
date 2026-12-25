@@ -24,6 +24,7 @@ struct LevelStripAccess;
 } // namespace detail
 
 class ScopedMovementUpdate;
+class ShapeLineList;
 
 // 부착할 때 Transform 성분 하나를 다루는 규칙이다(UE EAttachmentRule — Docs/Design/EngineRuntime
 // 23.3절).
@@ -457,6 +458,17 @@ public:
     // 에디터 뷰포트에 그릴 화살표 색이다. EditorArrowColor가 먼저고, 없으면 이 컴포넌트가 루트일 때
     // 소유 Actor의 RootEditorArrowColor다.
     Optional<Color> DisplayedEditorArrowColor() const noexcept;
+
+    // 에디터에서 이 컴포넌트나 소유 Actor를 골랐을 때 더 그릴 선을 넣는다(UE
+    // FComponentVisualizer::DrawVisualization). 기본은 아무것도 넣지 않는다. 범위가 눈에 보이지
+    // 않는 컴포넌트가 재정의한다. 아이콘이 있는 컴포넌트에만, 고른 동안 프레임마다 불린다. 선은
+    // world 공간이고, 눌러서 고를 수 없다.
+    //
+    // 사용 예:
+    //   void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override {
+    //       lines.AddSphere(WorldLocation(), ShapeAxes{}, radius, Color::Yellow());
+    //   }
+    virtual void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept;
 #endif
 
 private:
@@ -507,6 +519,25 @@ protected:
     virtual void OnAttachedToParent(const AttachmentRules&) noexcept {
     }
 
+    // 붙은 부모의 모양 크기(상자 반 크기, 구와 캡슐의 반지름과 높이)가 바뀌었다. 부모의 변경이
+    // 끝난 뒤 직계 자식에만 한 번 불린다. 부모의 모양을 복사해 두는 컴포넌트가 재정의한다. 옮기거나
+    // scale이 바뀐 것은 OnTransformUpdated가 알린다. 부모 모양을 쓸 때마다 읽는 컴포넌트는
+    // 재정의하지 않아도 된다.
+    //
+    // 사용 예:
+    //   void OnParentShapeChanged() noexcept override {
+    //       ResendZoneShape();
+    //   }
+    virtual void OnParentShapeChanged() noexcept {
+    }
+
+    // 직계 자식에게 OnParentShapeChanged를 부른다(ShapeComponent가 크기를 바꾼 뒤 부른다).
+    void NotifyChildrenShapeChanged() noexcept;
+
+    // 미룬 모양 크기 효과(EditEffect::Geometry)를 지금 한다. ShapeComponent가 재정의한다.
+    virtual void OnGeometryEdited() noexcept {
+    }
+
     // 지금 OnTransformUpdated가 부모의 변경에서 전해진 것인지다(UE EUpdateTransformFlags::
     // PropagateFromParent — 7.1.23절). OnTransformUpdated 안에서만 의미가 있다.
     bool IsTransformUpdateFromParent() const noexcept {
@@ -550,10 +581,10 @@ protected:
         boundsDirty_ = true;
     }
 
-    // 미룬 편집 효과 중 이 클래스 몫(EditEffect Transform·AbsoluteFlags·Visibility 비트)을 지금
-    // 한다. 실행 중 API는 setter 직후, 편집·undo는 World::FlushDeferredEditEffects가 부른다. 파생은
-    // 자기 비트를 더하고 기반을 부른다.
-    void ApplyEditEffects(uint8 effects) noexcept override;
+    // 미룬 편집 효과 중 이 클래스 몫(EditEffect Transform·AbsoluteFlags·Visibility·Geometry
+    // 비트)을 지금 한다. 실행 중 API는 setter 직후, 편집·undo는 World::FlushDeferredEditEffects가
+    // 부른다. 파생은 자기 비트를 더하고 기반을 부른다.
+    void ApplyEditEffects(uint16 effects) noexcept override;
 
     // 게임 World에서 초기화가 끝났는지다: 등록되어 있고 World가 Game·Tryout이며 소유 Actor가
     // Initialized 이후다(23.3절 이동 검사와 같은 조건 — Spawn·OnAwake 안에서는 거짓).

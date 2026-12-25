@@ -27,12 +27,12 @@ Result<void> SphereComponent::SetSphereRadius(float radius) noexcept {
         return component_checks::Invalid();
     }
 
-    if (sphereRadius_ != radius) {
-        ChangeFieldNow(EditEffect::Rebuild, &SphereComponent::AssignSphereRadius, radius);
-        UpdateBodyGeometry();
+    if (sphereRadius_ == radius) {
+        return Result<void>::Success();
     }
 
-    return Result<void>::Success();
+    return ChangeShapeSize([&]() noexcept { return AssignSphereRadius(radius); },
+                           [&]() noexcept { return sphereRadius_ == radius; });
 }
 
 #if ROCKS_WITH_EDITOR_DATA

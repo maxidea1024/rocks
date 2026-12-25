@@ -3,8 +3,10 @@
 #include "AudioChunkCache.h"
 #include "AudioDeviceContext.h"
 #include "AudioEngineSettingsInternal.h"
+#include "GraphParameterValues.h"
 #include "AudioTrace.h"
 #include "ControlBatch.h"
+#include "PlaybackStart.h"
 #include "StreamedBulkPayload.h"
 #include "ValueRange.h"
 
@@ -43,12 +45,13 @@ static_assert(ReturnQueueCapacity > ControlBatchCount);
 // 밖에는 묶음마다 마스터 gain 하나뿐이다. Deferred는 방어 경로다(3.35.6절).
 static_assert(MaxActiveVoicesSetting < audio::AudioRtCommandCapacity);
 
-// 묶음 하나에 올 수 있는 결과 수의 상한이다(재생 하나는 결과 두 개 이하).
-constexpr usize EventsPerBatch = 2 * MaxPlaybacks;
+// 묶음 하나에 올 수 있는 결과 수의 상한이다. 재생 하나는 셋 이하다(Started, FadedIn과, Ended나
+// 가상 전환 하나).
+constexpr usize EventsPerBatch = 3 * MaxPlaybacks;
 // 묶음마다 미리 잡는 차폐 요청 칸이다(넘치면 제어 쪽이 다음 묶음에 다시 낸다).
 constexpr usize OcclusionRequestsPerBatch = 256;
-// 전달 목록 상한이다: 묶음 결과 전체(슬롯마다 둘 이하) + Ignored 끝.
-constexpr usize DeliveringCapacity = 3 * MaxPlaybacks;
+// 전달 목록 상한이다: 한 프레임에 돌아올 수 있는 묶음의 결과 전체 + Ignored 끝.
+constexpr usize DeliveringCapacity = (ControlBatchCount - 1) * EventsPerBatch + MaxPlaybacks;
 
 // 종료 꼬리 대기의 상한(ms)과 확인 간격(ms)이다(3.35.9절 — 꼬리 click 방지일 뿐 수명 장벽이
 // 아니다).
@@ -569,7 +572,10 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
             }
 
             for (const PlaybackEvent& event : batch->events) {
-                (void)delivering_.TryPushBack(event);
+                // 자리는 묶음의 알림 상한으로 잡아 두었다. 모자라면 끝 알림을 잃는다.
+                const bool queued = delivering_.TryPushBack(event).IsOk();
+                ROCKS_ASSERT(queued);
+                (void)queued;
             }
 
             for (const OcclusionRequest& request : batch->occlusionRequests) {
@@ -608,7 +614,9 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
         event.handle = ignored_[index];
         event.kind = PlaybackEventKind::Ended;
         event.reason = PlaybackEndReason::Ignored;
-        (void)delivering_.TryPushBack(event);
+        const bool queued = delivering_.TryPushBack(event).IsOk();
+        ROCKS_ASSERT(queued);
+        (void)queued;
     }
 
     if (ignoredCount != 0) {
@@ -862,6 +870,9 @@ void AudioEngineSubsystem::UnregisterScene(AudioSceneId scene) noexcept {
     ReleaseReadyTickets(&scene);
     // 그 scene의 박자 시계를 지운다(콜백은 이 자리에서 끊는다 — 3.52.3절).
     RemoveBeatClocksOf(scene);
+    // 제어 쪽이 가진 기본값도 놓게 한다.
+    reverbDirty_ =
+        reverbDirty_ || scenes_[scene.index].defaultReverb || scenes_[scene.index].defaultInterior;
     scenes_[scene.index] = GameScene{};
     // 콜백을 이 자리에서 끊는다. 슬롯은 제어 쪽 Ended(또는 Ignored 끝)가 온 뒤 놓는다.
     for (GamePlayback& playback : playbacks_) {
@@ -1002,10 +1013,9 @@ void AudioEngineSubsystem::FlushDeferredOcclusionAnswers() noexcept {
 void AudioEngineSubsystem::FirstOcclusionCheck(const SoundSourceRef& sound, AudioSceneId scene,
                                                const Placement& placement, uint64 owner,
                                                ControlCommand& command) const noexcept {
-    const SoundPlayable& playable = *sound.Get();
-    if (placement.kind == PlayPlacement::NonSpatial || !playable.attenuation.HasValue() ||
-        !playable.attenuation.Value().enableOcclusion || !IsLiveScene(scene) ||
-        !occlusionEnabled_) {
+    const SoundAttenuation* attenuation = EffectiveAttenuation(command.attenuation, *sound.Get());
+    if (placement.kind == PlayPlacement::NonSpatial || attenuation == nullptr ||
+        !attenuation->enableOcclusion || !IsLiveScene(scene) || !occlusionEnabled_) {
         return;
     }
 
@@ -1315,208 +1325,66 @@ Result<void> AudioEngineSubsystem::SendGraphHolder(
     return SendGraphParameter(handle, name, value.type, value, Move(made.Value()));
 }
 
-Result<soundgraph::SoundGraphClip>
-AudioEngineSubsystem::GraphClipOf(const SoundClip* clip) noexcept {
-    using Made = Result<soundgraph::SoundGraphClip>;
-    if (clip == nullptr) {
-        return Made::Success(soundgraph::SoundGraphClip{});
-    }
-
-    if (!clip->Pcm() && !clip->Stream()) {
-        return Made::Failure(ErrorCode::NotReady);
-    }
-
-    auto info = soundgraph::MakeSoundGraphClipInfo(allocator_,
-                                                   Span<const SoundCuePoint>(clip->cues.View()));
-    if (!info) {
-        return Made::Failure(info.Error());
-    }
-
-    soundgraph::SoundGraphClip graphClip;
-    graphClip.pcm = clip->Pcm();
-    graphClip.info = Move(info.Value());
-    graphClip.stream = clip->Pcm() ? SharedPtr<const SoundStreamData>() : clip->Stream();
-    return Made::Success(Move(graphClip));
+Result<void> AudioEngineSubsystem::SetParameterValue(PlaybackHandle handle, StringView name,
+                                                     const SoundGraphArgument& argument) noexcept {
+    return SendGraphParameter(handle, name, argument.value.type, argument.value, argument.owner);
 }
 
 Result<void> AudioEngineSubsystem::SetClipParameter(PlaybackHandle handle, StringView name,
                                                     const SoundClip* clip) noexcept {
-    auto graphClip = GraphClipOf(clip);
-    if (!graphClip) {
-        return Result<void>::Failure(graphClip.Error());
-    }
-
-    return SendGraphHolder(
-        handle, name,
-        soundgraph::SoundGraphParameterValue::MakeClip(allocator_, Move(graphClip.Value())));
+    return SendGraphHolder(handle, name, engine_audio_detail::MakeGraphClip(allocator_, clip));
 }
 
 Result<void> AudioEngineSubsystem::SetStringParameter(PlaybackHandle handle, StringView name,
                                                       StringView text) noexcept {
-    return SendGraphHolder(handle, name,
-                           soundgraph::SoundGraphParameterValue::MakeString(allocator_, text));
+    return SendGraphHolder(handle, name, engine_audio_detail::MakeGraphString(allocator_, text));
 }
-
-namespace {
-
-// 수 배열 파라미터 소유자를 만든다(toValue가 원소를 검사·변환한다).
-template <class T, class ToValue>
-Result<SharedPtr<const soundgraph::SoundGraphParameterValue>>
-MakeScalarArrayParameter(Allocator& allocator, soundgraph::SoundPinType arrayType,
-                         Span<const T> values, ToValue&& toValue) noexcept {
-    using Made = Result<SharedPtr<const soundgraph::SoundGraphParameterValue>>;
-    if (values.Size() > soundgraph::MaxSoundGraphArray) {
-        return Made::Failure(ErrorCode::InvalidArgument);
-    }
-
-    soundgraph::SoundValue elements[soundgraph::MaxSoundGraphArray];
-    for (usize index = 0; index < values.Size(); ++index) {
-        auto converted = toValue(values[index]);
-        if (!converted) {
-            return Made::Failure(converted.Error());
-        }
-
-        elements[index] = converted.Value();
-    }
-
-    return soundgraph::SoundGraphParameterValue::MakeScalarArray(
-        allocator, arrayType, Span<const soundgraph::SoundValue>(elements, values.Size()));
-}
-
-} // namespace
 
 Result<void> AudioEngineSubsystem::SetFloatArrayParameter(PlaybackHandle handle, StringView name,
                                                           Span<const float> values) noexcept {
-    return SendGraphHolder(
-        handle, name,
-        MakeScalarArrayParameter(
-            allocator_, soundgraph::SoundPinType::FloatArray, values, [](float value) noexcept {
-                using Converted = Result<soundgraph::SoundValue>;
-                return engine_audio_detail::IsFiniteInRange(value, -NumericLimits<float>::Max(),
-                                                            NumericLimits<float>::Max())
-                           ? Converted::Success(soundgraph::SoundValue::Float(value))
-                           : Converted::Failure(ErrorCode::InvalidArgument);
-            }));
+    return SendGraphHolder(handle, name, engine_audio_detail::MakeGraphFloats(allocator_, values));
 }
 
 Result<void> AudioEngineSubsystem::SetIntArrayParameter(PlaybackHandle handle, StringView name,
                                                         Span<const int32> values) noexcept {
-    return SendGraphHolder(
-        handle, name,
-        MakeScalarArrayParameter(
-            allocator_, soundgraph::SoundPinType::IntArray, values, [](int32 value) noexcept {
-                return Result<soundgraph::SoundValue>::Success(soundgraph::SoundValue::Int(value));
-            }));
+    return SendGraphHolder(handle, name, engine_audio_detail::MakeGraphInts(allocator_, values));
 }
 
 Result<void> AudioEngineSubsystem::SetBoolArrayParameter(PlaybackHandle handle, StringView name,
                                                          Span<const bool> values) noexcept {
-    return SendGraphHolder(
-        handle, name,
-        MakeScalarArrayParameter(
-            allocator_, soundgraph::SoundPinType::BoolArray, values, [](bool value) noexcept {
-                return Result<soundgraph::SoundValue>::Success(soundgraph::SoundValue::Bool(value));
-            }));
+    return SendGraphHolder(handle, name, engine_audio_detail::MakeGraphBools(allocator_, values));
 }
 
 Result<void> AudioEngineSubsystem::SetTimeArrayParameter(PlaybackHandle handle, StringView name,
                                                          Span<const double> seconds) noexcept {
-    return SendGraphHolder(
-        handle, name,
-        MakeScalarArrayParameter(
-            allocator_, soundgraph::SoundPinType::TimeArray, seconds, [](double value) noexcept {
-                using Converted = Result<soundgraph::SoundValue>;
-                return value == value && value <= NumericLimits<double>::Max() &&
-                               value >= -NumericLimits<double>::Max()
-                           ? Converted::Success(soundgraph::SoundValue::Time(value))
-                           : Converted::Failure(ErrorCode::InvalidArgument);
-            }));
+    return SendGraphHolder(handle, name, engine_audio_detail::MakeGraphTimes(allocator_, seconds));
 }
 
 Result<void> AudioEngineSubsystem::SetStringArrayParameter(PlaybackHandle handle, StringView name,
                                                            Span<const StringView> texts) noexcept {
-    return SendGraphHolder(
-        handle, name, soundgraph::SoundGraphParameterValue::MakeStringArray(allocator_, texts));
+    return SendGraphHolder(handle, name, engine_audio_detail::MakeGraphStrings(allocator_, texts));
 }
 
 Result<void>
 AudioEngineSubsystem::SetClipArrayParameter(PlaybackHandle handle, StringView name,
                                             Span<const SoundClip* const> clips) noexcept {
-    if (clips.Size() > soundgraph::MaxSoundGraphArray) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    Array<soundgraph::SoundGraphClip> graphClips(allocator_);
-    if (!graphClips.TryReserve(clips.Size())) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    for (const SoundClip* clip : clips) {
-        auto graphClip = GraphClipOf(clip);
-        if (!graphClip) {
-            return Result<void>::Failure(graphClip.Error());
-        }
-
-        (void)graphClips.TryPushBack(Move(graphClip.Value()));
-    }
-
-    return SendGraphHolder(
-        handle, name,
-        soundgraph::SoundGraphParameterValue::MakeClipArray(
-            allocator_, Span<const soundgraph::SoundGraphClip>(graphClips.View())));
+    return SendGraphHolder(handle, name, engine_audio_detail::MakeGraphClips(allocator_, clips));
 }
 
 Result<void> AudioEngineSubsystem::SetWaveTableParameter(PlaybackHandle handle, StringView name,
                                                          Span<const float> samples) noexcept {
-    return SendGraphHolder(
-        handle, name, soundgraph::SoundGraphParameterValue::MakeWaveTable(allocator_, samples));
+    return SendGraphHolder(handle, name,
+                           engine_audio_detail::MakeGraphWaveTable(allocator_, samples));
 }
-
-namespace {
-
-// bank의 그래프 참조다(null은 bank 없음, 테이블이 없으면 NotReady).
-Result<WaveTableBankRef> GraphBankOf(const WaveTableBank* bank) noexcept {
-    return bank != nullptr ? bank->MakeRef()
-                           : Result<WaveTableBankRef>::Success(WaveTableBankRef());
-}
-
-} // namespace
 
 Result<void> AudioEngineSubsystem::SetWaveTableBankParameter(PlaybackHandle handle, StringView name,
                                                              const WaveTableBank* bank) noexcept {
-    auto ref = GraphBankOf(bank);
-    if (!ref) {
-        return Result<void>::Failure(ref.Error());
-    }
-
-    return SendGraphHolder(
-        handle, name,
-        soundgraph::SoundGraphParameterValue::MakeWaveTableBank(allocator_, ref.Value()));
+    return SendGraphHolder(handle, name, engine_audio_detail::MakeGraphBank(allocator_, bank));
 }
 
 Result<void> AudioEngineSubsystem::SetWaveTableBankArrayParameter(
     PlaybackHandle handle, StringView name, Span<const WaveTableBank* const> banks) noexcept {
-    if (banks.Size() > soundgraph::MaxSoundGraphArray) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    Array<WaveTableBankRef> refs(allocator_);
-    if (!refs.TryReserve(banks.Size())) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    for (const WaveTableBank* bank : banks) {
-        auto ref = GraphBankOf(bank);
-        if (!ref) {
-            return Result<void>::Failure(ref.Error());
-        }
-
-        (void)refs.TryPushBack(Move(ref.Value()));
-    }
-
-    return SendGraphHolder(handle, name,
-                           soundgraph::SoundGraphParameterValue::MakeWaveTableBankArray(
-                               allocator_, Span<const WaveTableBankRef>(refs.View())));
+    return SendGraphHolder(handle, name, engine_audio_detail::MakeGraphBanks(allocator_, banks));
 }
 
 Result<void> AudioEngineSubsystem::ReplaceGraph(PlaybackHandle handle, const SoundSourceRef& sound,
@@ -1933,7 +1801,11 @@ Result<void> AudioEngineSubsystem::SetDefaultBaseMix(const MixSnapshotRef& mix) 
 }
 
 void AudioEngineSubsystem::RestoreDefaultBaseMix() noexcept {
-    (void)SetBaseMix(defaultBaseMix_);
+    // 기본이 없으면 빈 명령이 World가 건 base를 풀기만 한다(3.43.5절).
+    ControlCommand command;
+    command.type = ControlCommandType::SetBaseMix;
+    command.mix = defaultBaseMix_;
+    (void)PushMixCommand(command);
 }
 
 Result<void> AudioEngineSubsystem::SetMixCategoryOverride(const MixSnapshotRef& mix,
@@ -2228,6 +2100,70 @@ Result<void> AudioEngineSubsystem::SetPlaybackPaused(PlaybackHandle handle, bool
     return Result<void>::Success();
 }
 
+Result<void>
+AudioEngineSubsystem::SetPlaybackAttenuation(PlaybackHandle handle,
+                                             SoundAttenuationRef attenuation) noexcept {
+    if (!handle.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (attenuation) {
+        if (auto valid = ValidateSoundAttenuation(*attenuation.Get()); !valid) {
+            return valid;
+        }
+    }
+
+    const GamePlayback* playback = FindLive(handle);
+    if (playback == nullptr || playback->status == PlaybackStatus::Ignored ||
+        playback->status == PlaybackStatus::Finished || drained_) {
+        return Result<void>::Success();
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::SetPlaybackAttenuation;
+    command.handle = handle;
+    command.attenuation = Move(attenuation);
+    if (!current_->commands.TryPushBack(Move(command))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AudioEngineSubsystem::AdjustPlaybackVolume(PlaybackHandle handle,
+                                                        const PlayFade& fade) noexcept {
+    return SendFade(handle, fade, false);
+}
+
+Result<void> AudioEngineSubsystem::FadeOutPlayback(PlaybackHandle handle,
+                                                   const PlayFade& fade) noexcept {
+    return SendFade(handle, fade, true);
+}
+
+Result<void> AudioEngineSubsystem::SendFade(PlaybackHandle handle, const PlayFade& fade,
+                                            bool fadeOut) noexcept {
+    if (!handle.IsValid() || !engine_audio_detail::IsValidFade(fade)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const GamePlayback* playback = FindLive(handle);
+    if (playback == nullptr || playback->status == PlaybackStatus::Ignored ||
+        playback->status == PlaybackStatus::Finished || drained_) {
+        return Result<void>::Success();
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::FadePlayback;
+    command.handle = handle;
+    command.fade = fade;
+    command.fadeOut = fadeOut;
+    if (!current_->commands.TryPushBack(Move(command))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
 bool AudioEngineSubsystem::IsPlaybackPaused(PlaybackHandle handle) const noexcept {
     const GamePlayback* playback = FindLive(handle);
     return playback != nullptr && playback->status != PlaybackStatus::Finished && playback->paused;
@@ -2275,7 +2211,8 @@ Result<void> AudioEngineSubsystem::ValidateOptions(const SoundSourceRef& sound,
     if (playable == nullptr ||
         !engine_audio_detail::IsFiniteInRange(options.volume, 0.0f, audio::MaxVoiceGain) ||
         !engine_audio_detail::IsFiniteInRange(options.pitch, audio::MinPitch, audio::MaxPitch) ||
-        options.startFrame >= playable->FrameCount()) {
+        playable->FrameCount() == 0 ||
+        !engine_audio_detail::AcceptsStartFrame(*playable, options.startFrame)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -2289,6 +2226,16 @@ Result<void> AudioEngineSubsystem::ValidateOptions(const SoundSourceRef& sound,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (options.fadeIn && !engine_audio_detail::IsValidFade(options.fadeIn.Value())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (options.attenuation) {
+        if (auto valid = ValidateSoundAttenuation(*options.attenuation.Get()); !valid) {
+            return valid;
+        }
+    }
+
     if (options.overrideConcurrency) {
         if (auto valid =
                 ValidateSoundConcurrencyEntries(options.concurrency, options.concurrencyCount);
@@ -2297,16 +2244,7 @@ Result<void> AudioEngineSubsystem::ValidateOptions(const SoundSourceRef& sound,
         }
     }
 
-    // 신호 버스 원본(SignalBusSound — 3.54.4절)은 처음부터만 재생한다(박자 재생도 같다 — 시작
-    // 위치가 없는 실시간 신호다).
-    if (playable->signalSource && (options.startFrame != 0 || playable->signalSampleRate == 0)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    // 생성기 원본(3.57.11절)은 처음부터만 재생한다(시작 위치가 없는 절차 원본이다).
-    // SoundGraph는 시작 위치를 그래프 입력 StartTime으로 넘긴다(3.57.8절).
-    if (playable->generator && options.startFrame != 0 &&
-        playable->generator.Get()->AsSoundGraph() == nullptr) {
+    if (playable->signalSource && playable->signalSampleRate == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -2367,10 +2305,6 @@ Result<void> AudioEngineSubsystem::ValidateOptions(const SoundSourceRef& sound,
         if (auto valid = ValidateMixBusChain(*send.bus.Get()); !valid) {
             return valid;
         }
-    }
-
-    if (playable->looping && playable->loopEnd != 0 && options.startFrame >= playable->loopEnd) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     return Result<void>::Success();
@@ -2477,6 +2411,10 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
         command.category = options.category        ? options.category
                            : sound.Get()->category ? sound.Get()->category
                                                    : defaultCategory_;
+        if (placement.kind != PlayPlacement::NonSpatial) {
+            command.attenuation = Move(options.attenuation);
+        }
+
         command.alwaysPlay = options.alwaysPlay;
         command.isUiSound = options.isUiSound;
         command.paused = options.startPaused;
@@ -2500,6 +2438,11 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
         command.pitch = options.pitch;
         command.startFrame = options.startFrame;
         command.fadeInFrames = options.fadeInFrames;
+        command.hasFade = options.fadeIn.HasValue();
+        if (command.hasFade) {
+            command.fade = options.fadeIn.Value();
+        }
+
         command.hasGraphSeed = options.graphSeed.HasValue();
         command.graphSeed = command.hasGraphSeed ? options.graphSeed.Value() : 0;
         command.priority =
@@ -2625,6 +2568,16 @@ void AudioEngineSubsystem::Deliver(const PlaybackEvent& event) noexcept {
         return;
     }
 
+    // 진단(3.49절): trace다.
+    TraceAudioPlaybackEvent(event);
+    const bool started = event.kind == PlaybackEventKind::Started;
+    const bool ended = event.kind == PlaybackEventKind::Ended;
+    // 페이드·가상 알림은 재생 상태를 바꾸지 않는다(시작 전에도 온다 — 3.63.7절).
+    if (!started && !ended) {
+        CallPlaybackCallback(event);
+        return;
+    }
+
     // 박자 재생의 내부 준비 티켓은 시작·끝에 놓는다(3.52.4절).
     if (playback->beatTicket.IsValid()) {
         ReleaseReadyTicket(playback->beatTicket);
@@ -2632,32 +2585,18 @@ void AudioEngineSubsystem::Deliver(const PlaybackEvent& event) noexcept {
         --beatTickets_;
     }
 
-    // 진단(3.49절): trace와 마지막 결과다.
-    TraceAudioPlaybackEvent(event);
+    // 진단(3.49절): 마지막 결과다.
     playback->hasEvent = true;
     playback->lastKind = event.kind;
     playback->lastReason = event.reason;
     playback->lastMixFrame = event.mixFrame;
-    if (event.kind == PlaybackEventKind::Started) {
+    if (started) {
         if (playback->status == PlaybackStatus::Pending) {
             playback->status = PlaybackStatus::Playing;
         }
 
         NotifySubtitlesStarted(event.handle);
-        // 콜백을 꺼내서 부른다. 콜백이 World를 즉시 파괴하면(Tick 밖 DestroyWorld) scene 해제가 이
-        // 슬롯의 onEvent를 비우므로, 제자리에서 부르면 실행 중인 콜백 객체가 파괴된다.
-        PlaybackEventCallback callback = Move(playback->onEvent);
-        if (!callback) {
-            return;
-        }
-
-        callback(event);
-        // 그 사이 scene 해제·종료로 끊겼으면 되돌리지 않는다(Ended를 위해 다시 둔다).
-        GamePlayback* again = FindLive(event.handle);
-        if (again != nullptr && again->status != PlaybackStatus::Finished && !again->onEvent) {
-            again->onEvent = Move(callback);
-        }
-
+        CallPlaybackCallback(event);
         return;
     }
 
@@ -2671,6 +2610,27 @@ void AudioEngineSubsystem::Deliver(const PlaybackEvent& event) noexcept {
     }
 
     FreeSlot(event.handle.slot);
+}
+
+void AudioEngineSubsystem::CallPlaybackCallback(const PlaybackEvent& event) noexcept {
+    GamePlayback* playback = FindLive(event.handle);
+    if (playback == nullptr) {
+        return;
+    }
+
+    // 콜백을 꺼내서 부른다. 콜백이 World를 즉시 파괴하면(Tick 밖 DestroyWorld) scene 해제가 이
+    // 슬롯의 onEvent를 비우므로, 제자리에서 부르면 실행 중인 콜백 객체가 파괴된다.
+    PlaybackEventCallback callback = Move(playback->onEvent);
+    if (!callback) {
+        return;
+    }
+
+    callback(event);
+    // 그 사이 scene 해제·종료로 끊겼으면 되돌리지 않는다(Ended를 위해 다시 둔다).
+    GamePlayback* again = FindLive(event.handle);
+    if (again != nullptr && again->status != PlaybackStatus::Finished && !again->onEvent) {
+        again->onEvent = Move(callback);
+    }
 }
 
 void AudioEngineSubsystem::FreeSlot(uint32 slot) noexcept {

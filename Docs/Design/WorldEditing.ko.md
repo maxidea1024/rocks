@@ -1,6 +1,6 @@
 # World 편집 기반 — 객체 영속 ID와 필드 편집 경로
 
-기준일: 2026-12-11 · 개정 9 · 상태: **구현 중**(결정 WE-D1–WE-D19 권장안, 교차 검증 1회·에셋 세션 리뷰 1회 반영 — 8장). WE1a·WE2·WE3a·WE3b 구현.
+기준일: 2026-12-24 · 개정 10 · 상태: **구현 중**(결정 WE-D1–WE-D19 권장안, 교차 검증 1회·에셋 세션 리뷰 1회 반영 — 8장). WE1a·WE2·WE3a·WE3b 구현.
 
 에디터(Rocks Strata)가 World를 편집하려면 세 가지가 먼저 있어야 한다. 편집 명령·Transaction·저장이 객체를 가리킬 **영속 ID**(Strata 선행 SP-WD1), Inspector·undo가 World 필드를 쓸 **편집 경로**(SP-WD2), World를 에디터 패키지로 저장하고 다시 여는 **레벨 패키지**(SP-AS2)다. 이 문서는 앞의 둘을 정하고, 레벨 패키지의 World 쪽 몫은 요구와 순서만 적는다(패키지 형식은 [에셋 시스템](AssetSystem/README.ko.md) 쪽과 함께 따로 쓴다). 담당: 에디터 세션(2026-12-02 사용자 결정 — 맡을 세션이 없던 항목).
 
@@ -108,8 +108,8 @@
 1. **ReadOnly는 그대로, setter를 더한다**(CN-D14). 편집할 World 필드마다 `ROCKS_SETTER`를 선언한다. 리플렉션·경로 쓰기·`EditField`가 setter를 지난다(setter가 있으면 ReadOnly를 무시하고 setter로 보낸다 — `RuntimeTypeOps.cpp:196-199`). undo는 setter를 지나지 않고 상자를 되쓴 뒤 `Apply`만 부른다(CN-D19, `PropertyPathRunner.cpp:750-753`) — 그래서 부수 효과는 `Apply`에 둔다.
 2. **통지 지점 하나**(WE-D7·WE-D16): setter를 단 World 필드는 통지 필드(`Notify`)다. 실행 중 API(`SetRelativeTransform` 등)는 자기 검사(비유한 값·Mobility) 뒤 **생성 setter를 부른다** — 실행 중 이동도 같은 통지·`Apply`를 지나고, 부수 효과 코드가 둘로 갈리지 않는다(CN-D10의 통지 지점 하나).
 3. **`Apply`의 부수 효과 — 미룬 편집 효과**(WE3a·WE3b 구현): `Apply`는 쓰기 Borrow와 통지 묶음 안에서 돈다(`PropertyPathRunner.cpp:1358-1366`). 그래서 다른 객체·사용자 콜백(자손 전파, Render 상태 dirty, `OnTransformUpdated`·`OnVisibilityChanged`, `OnEnable`·`OnDisable`, Tick 다시 등록)을 바로 부르지 않고 **미룬 편집 효과**로 둔다.
-   - 객체마다 대기 비트(`EditEffect` — `Transform`·`AbsoluteFlags`·`Visibility`·`Enabled`·`Ticks`·`ActorCollision`, 컴포넌트가 스스로 다시 만드는 일의 `Rebuild`(EngineRuntime 24.3.10·27.9절), `Navigation`, Actor·Component의 `ROCKS_NATIVE` 필드)를 둔다. `Apply`는 그 비트가 꺼져 있을 때만 켜고 World 대기열(`World::QueueEditEffect`)에 handle을 넣는다. 같은 객체를 여러 번 바꿔도 한 번만 들어간다.
-   - `World::FlushDeferredEditEffects`가 대기열을 앞에서부터 돌며 객체의 비트를 꺼내 지우고 효과를 한다: 변환 전파(`AbsoluteFlags`면 깨끗한 표시를 먼저 지워 자손까지 다시 dirty), 가시성(Render 상태 dirty·`OnVisibilityChanged`), 활성(`World::SetActorEnabled`·`SetComponentEnabled` — 지금 필드 값으로), Tick 설정(남은 등록은 phase·priority·interval을 제자리에서 고치고 — 순번·의존을 지킨다, 실행 중 API `SetTickPhase` 등과 같은 결과 — 꺼진 hook은 풀고 켜진 hook은 등록, 제자리 setter가 없는 `tickWhenPaused`가 바뀐 hook만 다시 등록). 활성은 적용 직전 필드 값을 읽는다(앞 효과의 사용자 콜백이 바꿨을 수 있다). Tick하지 않는 편집 World는 호스트가 장면을 그리기 직전 프레임마다 `World::UpdateEditorFrame`으로 부르고(Rocks Strata 37.14절 4b STD232 — 명령마다 부르지 않는다), Tick 시작에서도 돈다. 처리 중 다시 쌓인 항목도 같은 호출에서 돈다. 대기열에 넣지 못하면(할당 실패) Warning을 남기고 비트를 그대로 둔다. 다음 flush가 World의 Actor와 Component를 모두 훑어 비트가 켜진 것을 처리한다(엔진 런타임 44.13절). 효과를 버리면 값과 상태가 갈라진다.
+   - 객체마다 대기 비트(`EditEffect` — `Transform`·`AbsoluteFlags`·`Visibility`·`Enabled`·`Ticks`·`ActorCollision`, 컴포넌트가 스스로 다시 만드는 일의 `Rebuild`(EngineRuntime 24.3.10·27.9절), `Navigation`, 모양 크기의 `Geometry`, Actor·Component의 `ROCKS_NATIVE` 필드)를 둔다. `Apply`는 그 비트가 꺼져 있을 때만 켜고 World 대기열(`World::QueueEditEffect`)에 handle을 넣는다. 같은 객체를 여러 번 바꿔도 한 번만 들어간다.
+   - `World::FlushDeferredEditEffects`가 대기열을 앞에서부터 돌며 객체의 비트를 꺼내 지우고 효과를 한다: 변환 전파(`AbsoluteFlags`면 깨끗한 표시를 먼저 지워 자손까지 다시 dirty), 가시성(Render 상태 dirty·`OnVisibilityChanged`), 모양 크기(`SceneComponent::OnGeometryEdited` — [엔진 런타임](EngineRuntime/24-ComponentData/24.3-Primitives.ko.md) 24.3.6절), 활성(`World::SetActorEnabled`·`SetComponentEnabled` — 지금 필드 값으로), Tick 설정(남은 등록은 phase·priority·interval을 제자리에서 고치고 — 순번·의존을 지킨다, 실행 중 API `SetTickPhase` 등과 같은 결과 — 꺼진 hook은 풀고 켜진 hook은 등록, 제자리 setter가 없는 `tickWhenPaused`가 바뀐 hook만 다시 등록). 활성은 적용 직전 필드 값을 읽는다(앞 효과의 사용자 콜백이 바꿨을 수 있다). Tick하지 않는 편집 World는 호스트가 장면을 그리기 직전 프레임마다 `World::UpdateEditorFrame`으로 부르고(Rocks Strata 37.14절 4b STD232 — 명령마다 부르지 않는다), Tick 시작에서도 돈다. 처리 중 다시 쌓인 항목도 같은 호출에서 돈다. 대기열에 넣지 못하면(할당 실패) Warning을 남기고 비트를 그대로 둔다. 다음 flush가 World의 Actor와 Component를 모두 훑어 비트가 켜진 것을 처리한다(엔진 런타임 44.13절). 효과를 버리면 값과 상태가 갈라진다.
    - **실행 중 API**는 setter를 부르기 **전에** 비트를 켜 둔다 — `Apply`가 대기열에 넣지 않고, setter 뒤 그 객체의 효과를 바로 한다(실행 중 이동마다 대기열이 자라지 않는다). 지금 동작(같은 값이어도 전파 — `SetRelativeTransform`·`SetAbsolute`)은 그대로다. 값이 쓰였으면(setter가 대입 뒤 통지에서 실패해도 — 통지 게시 구간의 Busy) 효과를 하고 비트를 끈 뒤 그 오류를 돌려준다. 쓰이지 않았으면 편집이 미뤄 둔 비트를 끄지 않는다(가시성은 값이 그대로여도 미뤄 둔 효과가 있으면 지금 한다).
    - 비트를 쓰지 않는 필드(`tags`·`componentTags`·Level `name`)는 `Apply`가 없다. 태그 실행 중 API(`AddTag`·`RemoveTag`·`SetTags`)는 제자리에서 바꾼 뒤 `NotifyChanged`로 같은 통지를 낸다(사본을 만들지 않는다 — CN-D9 코드 통지). Tick 설정 실행 중 API(`SetTickPhase`·`SetTickPriority`·`SetTickInterval`)는 등록을 직접 고친 뒤 setter로 필드를 쓰고 `Ticks` 비트를 켜지 않는다(편집이 미뤄 둔 비트는 그대로 둔다).
    - **한계**: 편집 경로의 태그 쓰기(`AssignTags`)는 실행 중 API의 토큰 검사(None·중복·다른 pool)를 지나지 않는다(리플렉션 Name 값은 같은 Registry pool에서 온다). 필드 단위 검사 hook(4항)이 생기면 그것으로 막는다.
@@ -133,6 +133,7 @@
 | Actor | `components`·`rootComponent` | 구조 명령 | Registry 참조 |
 | Actor | `entityGuid` | 없음 | 2.1절 |
 | Component | `enabled`·`componentTags` | setter | `enabled`는 Actor와 같다 |
+| `BoxComponent`, `SphereComponent`, `CapsuleComponent` | `boxExtent`, `sphereRadius`, `capsuleRadius`, `capsuleHalfHeight` | setter | `Apply` = 모양 크기 효과(`Geometry`). 캡슐은 고친 필드만 자른다(24.3.6절) |
 | Level | `name` | setter | 표시용 |
 | Level | `actors` | 구조 명령 | Registry 참조 |
 | 파생 컴포넌트(광원·메시·물리 등) | 각자의 편집 필드 | setter | WE3 뒤 컴포넌트 카탈로그 순서대로. 이 표의 공통 필드가 먼저다 |
@@ -200,6 +201,7 @@ WE1a가 먼저다(레벨 패키지와 Strata 구조 명령이 기다린다). WE1
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-02 | 첫 초안. 조사 둘(Rocks World 식별·저장·필드 편집 현황, UE 5.8 액터 식별·레벨 저장·변환 편집) 바탕 |
+| 10 | 2026-12-24 | 모양 크기 필드의 setter와 미룬 효과 `Geometry`(3.1절 3항, 3.2절). 그전에는 setter 없는 ReadOnly라 Inspector에서 상자, 구, 캡슐의 크기를 바꿀 수 없었다 |
 | 9 | 2026-12-11 | WE-D8 경고 시점: `relativeTransform` 무효 값 경고를 대입(`OnRelativeTransformAssigned`)이 아니라 미룬 Transform 효과 적용(`ApplyEditEffects`)에서 한 번 낸다 — 멤버 경로를 잇달아 쓰는 편집(Strata 29장 ST6d2b quaternion 네 멤버)의 중간 값이 경고되지 않게, 전파는 이미 그 시점이다 |
 | 8 | 2026-12-07 | 1장 Component 이름 번호를 Actor·타입별 다음 번호로 맞춤(Prefab 10.7절 개정 7 — 가장 작은 빈 번호 찾기가 Actor당 O(n²)이었다) |
 | 7 | 2026-12-07 | Strata 17장(ST4c2)에 맞춤: `RestoreComponent` 서명을 스냅샷·hold·위치로, 이름 놓기는 hold 오버로드 파괴의 정리 끝(2.4절·WE1b) |

@@ -1377,7 +1377,7 @@ void World::FlushAllEditEffects() noexcept {
 }
 
 void World::FlushEditEffects(ObjectHandle object) noexcept {
-    uint8 bits = 0;
+    uint16 bits = 0;
     const bool actor = FindActorRecord(object) != nullptr;
     auto take = [&](auto& value) noexcept {
         bits = value.pendingEditEffects_;
@@ -1389,10 +1389,10 @@ void World::FlushEditEffects(ObjectHandle object) noexcept {
         return;
     }
 
-    constexpr uint8 ComponentEffects =
+    constexpr uint16 ComponentEffects =
         EditEffectBit(EditEffect::Transform) | EditEffectBit(EditEffect::AbsoluteFlags) |
         EditEffectBit(EditEffect::Visibility) | EditEffectBit(EditEffect::Rebuild) |
-        EditEffectBit(EditEffect::Navigation);
+        EditEffectBit(EditEffect::Navigation) | EditEffectBit(EditEffect::Geometry);
     if (!actor && (bits & ComponentEffects) != 0) {
         (void)With<Component>(object,
                               [bits](Component& value) noexcept { value.ApplyEditEffects(bits); });

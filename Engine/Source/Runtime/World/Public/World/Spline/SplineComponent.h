@@ -305,7 +305,7 @@ protected:
     void OnTransformUpdated() noexcept override;
 
     // 출처와 관계없이 점 수가 어긋난 편집을 맞춘다(전파는 곡선 하나만 쓸 수 있다).
-    void ApplyEditEffects(uint8 effects) noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
 
 #if ROCKS_WITH_EDITOR_DATA
     Result<void> AddLinkedFields(Guid field, EditCompanions& out) const noexcept override;

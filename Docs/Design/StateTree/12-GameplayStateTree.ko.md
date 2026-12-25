@@ -161,7 +161,7 @@ component.AddLinkedStateTreeOverride(combatTag, archer);
 
 **로드**
 
-- 등록할 때 에셋을 요청한다([EngineRuntime](../EngineRuntime/README.ko.md) 33.4절). slot은 돌릴 에셋이 7, 표의 항목 i가 177 + i(i < 64)다. 등록된 뒤에 바꾸면 그때 요청한다.
+- 등록할 때 에셋을 요청한다([EngineRuntime](../EngineRuntime/README.ko.md) 33.4절). slot은 돌릴 에셋이 10, 표의 항목 i가 340 + i(i < 64)다. 등록된 뒤에 바꾸면 그때 요청한다.
 - 요청이 끝날 때까지 `IsReadyToStart()`가 거짓이라 주인 Actor가 시작하지 않는다. 그동안 직접 부른 `StartLogic`은 Info `State Tree start of actor {Owner} waits for its assets` 뒤 로드가 끝나면 시작한다. 등록하기 전에 불러도 같다. 노드 콜백 안에서 부른 것은 로드 중이어도 거부한다(12.6절). `StopLogic`은 기다리던 시작도 그만둔다. 도는 중에 다시 시작하는 것은 기다리지 않고 지금 가진 것으로 한다.
 - 통지가 오면 그 에셋의 template과, `LinkedAssets()`를 따라 닿는 모든 에셋의 template을 만든다. 연결 에셋은 hard 참조라 이미 로드되어 있다. 연결 에셋 하나를 만들지 못하면 Warning을 남기고, 그 에셋을 부르는 상태만 선택되지 않는다(10.10절).
 - template은 에셋마다 하나다. 두 tree가 같은 에셋을 불러도 같은 것을 쓴다.

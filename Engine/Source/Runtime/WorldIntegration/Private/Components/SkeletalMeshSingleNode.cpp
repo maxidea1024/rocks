@@ -356,7 +356,7 @@ void SkeletalMeshComponent::OnClothFieldAssigned() noexcept {
     DeferEditEffect(EditEffect::Rebuild);
 }
 
-void SkeletalMeshComponent::ApplyEditEffects(uint8 effects) noexcept {
+void SkeletalMeshComponent::ApplyEditEffects(uint16 effects) noexcept {
     if ((effects & EditEffectBit(EditEffect::Rebuild)) == 0) {
         SkinnedMeshComponent::ApplyEditEffects(effects);
         return;

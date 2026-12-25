@@ -350,7 +350,7 @@ void WorldWidgetComponent::OnLayoutFieldAssigned() noexcept {
     DeferEditEffect(EditEffect::Rebuild);
 }
 
-void WorldWidgetComponent::ApplyEditEffects(uint8 effects) noexcept {
+void WorldWidgetComponent::ApplyEditEffects(uint16 effects) noexcept {
     if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0) {
         // 원하는 크기를 쓰면 다음 배치가 크기를 정한다. 충돌은 기반이 새 크기로 다시 만든다.
         if (!drawAtDesiredSize_) {

@@ -118,7 +118,7 @@ protected:
     void OnTick(const TickContext& context) noexcept override;
 
     // 편집한 값으로 대상을 다시 찾는다.
-    void ApplyEditEffects(uint8 effects) noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
 
 #if ROCKS_WITH_EDITOR_DATA
     Result<void> SettleEditedField(Guid field) noexcept override;

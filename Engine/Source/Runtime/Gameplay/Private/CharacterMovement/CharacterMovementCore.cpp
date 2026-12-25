@@ -1407,7 +1407,7 @@ void CharacterMovementComponent::OnSettingsAssigned() noexcept {
     DeferEditEffect(EditEffect::Rebuild);
 }
 
-void CharacterMovementComponent::ApplyEditEffects(uint8 effects) noexcept {
+void CharacterMovementComponent::ApplyEditEffects(uint16 effects) noexcept {
     PawnMovementComponent::ApplyEditEffects(effects);
     if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0 &&
         settings_.useRvoAvoidance != avoidanceRegistered_) {

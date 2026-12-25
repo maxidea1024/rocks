@@ -176,7 +176,7 @@ void SplineComponent::OnSplineFieldAssigned() noexcept {
     DeferEditEffect(EditEffect::Navigation);
 }
 
-void SplineComponent::ApplyEditEffects(uint8 effects) noexcept {
+void SplineComponent::ApplyEditEffects(uint16 effects) noexcept {
     if ((effects & EditEffectBit(EditEffect::Navigation)) != 0) {
         if (auto matched = MatchCurvePoints(); !matched) {
             Log::Warning(LogWorld,

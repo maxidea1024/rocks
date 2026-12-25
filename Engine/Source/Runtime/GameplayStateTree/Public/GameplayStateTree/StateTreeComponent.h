@@ -197,7 +197,7 @@ protected:
     void OnDestroy(EndPlayReason reason) noexcept override;
     void OnUnregister() noexcept override;
     // 편집하거나 undo한 에셋과 표를 다시 로드한다.
-    void ApplyEditEffects(uint8 effects) noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 도는 동안에는 stateTree를 바꿀 수 없다(SetStateTreeReference와 같다).

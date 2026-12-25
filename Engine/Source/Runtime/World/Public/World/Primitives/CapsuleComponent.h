@@ -90,8 +90,11 @@ private:
     Result<void> SettleEditedField(Guid field) noexcept override;
 #endif
 
+    // 편집·경로 쓰기는 setter를 지나 효과를 미룬다. 편집은 고친 쪽만 맞춘다.
+    // 실행 중 API는 SetCapsuleSize다.
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnShapeSizeAssigned", Name = "capsuleRadius", Edit,
-                   Category = "Shape", Min = 0, Units = "Centimeters")
+                   Category = "Shape", Min = 0, Units = "Centimeters",
+                   Help = "Radius of the capsule. Never more than the half height.")
     float capsuleRadius_ = DefaultCapsuleRadius;
     ROCKS_SETTER(AssignCapsuleRadius, capsuleRadius_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnShapeSizeAssigned", Name = "capsuleHalfHeight",

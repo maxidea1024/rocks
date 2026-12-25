@@ -556,7 +556,7 @@ void StateTreeComponent::ReloadEditedOverrides() noexcept {
     }
 }
 
-void StateTreeComponent::ApplyEditEffects(uint8 effects) noexcept {
+void StateTreeComponent::ApplyEditEffects(uint16 effects) noexcept {
     BrainComponent::ApplyEditEffects(effects);
     if ((effects & EditEffectBit(EditEffect::Rebuild)) == 0) {
         return;

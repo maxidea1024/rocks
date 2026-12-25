@@ -222,7 +222,7 @@ void CrowdFollowingComponent::RefreshCrowdRegistration() noexcept {
     }
 }
 
-void CrowdFollowingComponent::ApplyEditEffects(uint8 effects) noexcept {
+void CrowdFollowingComponent::ApplyEditEffects(uint16 effects) noexcept {
     PathFollowingComponent::ApplyEditEffects(effects);
     if ((effects & EditEffectBit(EditEffect::Rebuild)) == 0) {
         return;

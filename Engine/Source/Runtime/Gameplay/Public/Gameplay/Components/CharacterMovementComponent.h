@@ -947,7 +947,7 @@ protected:
     void RefreshGravityTransforms() noexcept;
 
     // 편집한 회피 켬을 등록에 옮긴다.
-    void ApplyEditEffects(uint8 effects) noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
 
 #if ROCKS_WITH_EDITOR_DATA
     Result<void> SettleEditedField(Guid field) noexcept override;

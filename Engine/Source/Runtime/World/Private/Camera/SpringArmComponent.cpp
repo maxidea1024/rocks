@@ -285,7 +285,7 @@ void SpringArmComponent::OnArmFieldAssigned() noexcept {
     DeferEditEffect(EditEffect::Rebuild);
 }
 
-void SpringArmComponent::ApplyEditEffects(uint8 effects) noexcept {
+void SpringArmComponent::ApplyEditEffects(uint16 effects) noexcept {
     SceneComponent::ApplyEditEffects(effects);
     if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0 && IsRegistered()) {
         UpdateDesiredArmLocation(false, false, false, 0.0);

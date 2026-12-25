@@ -1438,7 +1438,7 @@ protected:
     // physics asset이 바뀌면 body override 요청을 맞춘다(9.9.12절 PH9e13b).
     void OnPhysicsAssetChanged() noexcept override;
     // 편집과 undo 뒤 단일 노드·천을 지금 값으로 맞춘다(38.15절).
-    void ApplyEditEffects(uint8 effects) noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
 
 #if ROCKS_WITH_EDITOR_DATA
     Result<void> SettleEditedField(Guid field) noexcept override;

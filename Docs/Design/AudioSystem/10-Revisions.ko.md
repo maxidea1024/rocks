@@ -1,6 +1,15 @@
 ## 10. 개정 이력
 
-- 개정 213(2026-12-25): 3.35.8절 — `SpawnSoundAttached`에 소켓, 월드 자리, 음량, 음높이(`SoundAttachOptions`)를 더한다. 초를 mix frame으로 바꾸는 `AudioEngineSubsystem::MixFramesOf`를 더한다. 능력 연출(Abilities 8.4절)이 쓴다.
+- 개정 222(2026-12-25): 3.35.8절 — `SpawnSoundAttached`에 소켓, 월드 자리, 음량, 음높이(`SoundAttachOptions`)를 더한다. 초를 mix frame으로 바꾸는 `AudioEngineSubsystem::MixFramesOf`를 더한다. 능력 연출(Abilities 8.4절)이 쓴다.
+- 개정 221(2026-12-25): 3.61.8절 AU8b5 설계 — 월드 표시의 글자. 디버그 글자의 공급자(엔진 런타임 45.4절)로 소리 이름과 값을 띄운다. `AssetManager::PathOf` 추가. 7장의 월드 표시 차이 정정.
+- 개정 220(2026-12-24): AU11a–e 묶음 시험에서 나온 것을 고친다. 3.43.5절 — 엔진 기본 믹스가 없으면 World가 끝날 때 World가 건 base 믹스를 푼다. 3.48.5절 — 리버브 영역의 값을 고치면 나고 있는 소리도 새 안팎 설정과 send를 바로 받는다. 7장에 그 차이 둘과 AU11g의 차이 넷. AU11f 리뷰 반영 — 3.63.13절 `AmbientSound`는 동시 발음에 밀려도 활성으로 남고(`remainActiveIfDropped`), `AudioVolume`의 형상 크기를 고치면 영역이 따라 바뀐다(WorldEditing 개정 10).
+- 개정 219(2026-12-24): 3.63.15–3.63.16절 AU11g 설계 — 무작위 음량과 피치 범위, 저장되는 SoundGraph 파라미터와 설정 함수, 모듈레이션 대상의 소프트 참조, Sparks 함수. AU11g1–g4로 나눔. 3.63.13절의 아이콘과 감쇠 선 규칙 정정.
+- 개정 218(2026-12-24): 3.63.13–3.63.14절 AU11f 설계 — 배치용 Actor `AmbientSound`와 `AudioVolume`, 아이콘, 고른 컴포넌트의 감쇠 모양 선(`SceneComponent::AppendEditorSelectionLines`), 사운드 끌어 놓기. AU11f1–f3으로 나눔.
+- 개정 217(2026-12-24): 3.63.11–3.63.12절 AU11e 설계 — `WorldSettings`의 `defaultReverb`, `defaultAmbientZone`, `defaultBaseSoundMix`, 새 모듈 `WorldAudioTypes`, 기본 리버브와 영역 밖 설정을 scene마다 둠. AU11d·e 리뷰 반영 — 3.63.9절 다시 로드하는 동안의 재등록, 같은 목록, 같은 버스의 교체 둘, 3.63.11절 범위 밖 값과 게임 World 둘의 믹스.
+- 개정 216(2026-12-24): 3.63.9–3.63.10절 AU11d — `ReverbZoneComponent`의 `preset`, `busOverrides`, `busSends` 에셋 참조와 로드, 값 필드의 setter와 `Apply`, 버스 send의 값을 `MixBusSendSettings`로 뽑음, `SameReverbZoneValue`가 놓치던 필드. AU11a·b 리뷰 반영 — 3.63.5절 동시 발음 목록의 상한 규칙. AU11c 리뷰 반영 — 3.63.7절 알림 안에서 상태를 바꾸거나 파괴할 때, 멈춘 뒤 다시 재생할 때의 규칙.
+- 개정 215(2026-12-24): 3.63.7절 AU11c 설계 — 재생 페이더(`PlayOptions::fadeIn`, `AdjustPlaybackVolume`, `FadeOutPlayback`), 알림 `FadedIn`·`Virtualized`·`Realized`, 컴포넌트의 페이드, `PlayState`, 이벤트 셋. 7장의 컴포넌트 재생 상태 차이를 지움.
+- 개정 214(2026-12-24): 3.63.3절 AU11a 구현 — 컴포넌트의 사운드 에셋 참조. 3.63.5절 AU11b 설계 — 재생 단위 감쇠(`PlayOptions::attenuation`, `SetPlaybackAttenuation`), 컴포넌트의 감쇠, 동시 발음 그룹, 분류 에셋 참조와 `allowSpatialization`. 나머지 저장 값은 AU11g로 나눔. 7장 차이 둘.
+- 개정 213(2026-12-24): 3.63절 AU11 설계 — 레벨에 놓는 소리. 3.35.8절이 AU6에서 더한다고 하고 구현하지 않은 컴포넌트의 사운드 에셋 참조를 비롯해, 감쇠, 동시 발음 그룹, 분류, 리버브 영역, 레벨 오디오 설정을 저장되는 에셋 참조로 만들고 에디터에서 소리를 놓는다. AU11a–f로 나눔. `SetSound`는 재생 중이면 새 소리로 다시 재생한다(UE와 같게).
 - 개정 212(2026-12-24): 묶음 시험과 화면 확인에서 나온 것을 고친다. 3.60c.5절 — 생성기 곡선은 점을 화소로 반올림하지 않고, 시간 눈금은 좋은 수에 둔다. 3.61.5절 — AudioInspector 테이블의 좁은 칸은 값 끝을 "…"로 줄이고, 보이는 열의 기본 폭을 고르게 나눈다. 3.60b.3절 — 재생 중이 아닐 때의 편집은 반영을 기다리게 하지 않는다.
 - 개정 211(2026-12-24): 3.35.9절 종료 — 장치를 닫아도 믹서는 장치 객체가 사라질 때까지 산다. 버스 send가 있는 재생이 남은 채 종료하면 이미 사라진 믹서에서 버스를 놓으려다 멈추던 것을 고친다. `IsReplacingGraph`는 끝난 재생에 거짓이다(3.60b.3절).
 - 개정 210(2026-12-23): 3.62.7절 AU9e3 구현 — iOS 오디오 세션(범주, 인터럽션, 미디어 서버 재시작)과 iOS 마이크. 교체 사유 `SessionChanged`와 `Interrupted`는 두지 않고 있는 길(`Rerouted`, `DeviceLost`, `Retry`)을 쓴다. `AudioFocusGained`가 장치 재시도를 앞당긴다. OS 알림은 Rocks만 듣고 miniaudio의 iOS 알림 처리는 패치로 끈다(닫는 장치와의 경쟁).

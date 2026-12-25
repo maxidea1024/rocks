@@ -731,7 +731,7 @@ protected:
     SharedPtr<const PhysicsAssetShared> PhysicsAssetSource() const noexcept;
 
     // 편집과 undo가 바꾼 메시·physics asset을 다시 요청하고 LOD를 다시 고른다(38.15절).
-    void ApplyEditEffects(uint8 effects) noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
 
 #if ROCKS_WITH_EDITOR_DATA
     Result<void> SettleEditedField(Guid field) noexcept override;

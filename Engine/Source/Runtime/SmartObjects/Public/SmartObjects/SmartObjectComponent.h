@@ -122,7 +122,7 @@ protected:
     void OnDestroy(EndPlayReason reason) noexcept override;
     void OnTransformUpdated() noexcept override;
     // 편집하거나 undo한 정의를 다시 로드한다.
-    void ApplyEditEffects(uint8 effects) noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 등록한 동안에는 정의와 모음에 드는지를 바꿀 수 없다.

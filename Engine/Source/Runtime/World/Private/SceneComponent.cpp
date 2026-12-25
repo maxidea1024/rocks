@@ -92,9 +92,9 @@ void SceneComponent::OnVisibilityAssigned() noexcept {
     DeferEditEffect(EditEffect::Visibility);
 }
 
-void SceneComponent::ApplyEditEffects(uint8 effects) noexcept {
+void SceneComponent::ApplyEditEffects(uint16 effects) noexcept {
     Component::ApplyEditEffects(effects);
-    constexpr uint8 TransformEffects =
+    constexpr uint16 TransformEffects =
         EditEffectBit(EditEffect::Transform) | EditEffectBit(EditEffect::AbsoluteFlags);
     if ((effects & TransformEffects) != 0) {
         // 편집 경로가 받은 무효 값을 알린다(WE-D8 — 적용 때 값 하나로 한 번).
@@ -117,6 +117,10 @@ void SceneComponent::ApplyEditEffects(uint8 effects) noexcept {
 
     if ((effects & EditEffectBit(EditEffect::Visibility)) != 0) {
         NotifyVisibilityChanged();
+    }
+
+    if ((effects & EditEffectBit(EditEffect::Geometry)) != 0) {
+        OnGeometryEdited();
     }
 }
 
@@ -581,6 +585,19 @@ SceneComponent::TryRelativeTransformForWorld(const Vec3d& location,
     return Result<Transform>::Success(relative);
 }
 
+void SceneComponent::NotifyChildrenShapeChanged() noexcept {
+    if (children_.Size() == 0 || !HasWorld()) {
+        return;
+    }
+
+    World& world = GetWorld();
+    for (usize index = 0; index < children_.Size(); ++index) {
+        (void)world.With<SceneComponent>(children_[index], [](SceneComponent& component) noexcept {
+            component.OnParentShapeChanged();
+        });
+    }
+}
+
 void SceneComponent::NotifyChildSocketsChanged() noexcept {
     // UE UpdateChildTransforms: 자식의 월드 행렬을 무효로 하고 Transform 통지를 보낸다.
     if (children_.Size() == 0 || !HasWorld()) {
@@ -680,8 +697,8 @@ Result<void> SceneComponent::SetAbsolute(bool location, bool rotation, bool scal
     ReleaseEditEffect(EditEffect::Transform);
     // 일부만 바뀌었거나 통지에서 실패했어도 지금 값으로 전파한다(같은 값이어도 전파 — 지금 동작).
     ApplyEditEffects(
-        static_cast<uint8>(EditEffectBit(EditEffect::AbsoluteFlags) |
-                           (transformHeld ? EditEffectBit(EditEffect::Transform) : 0u)));
+        static_cast<uint16>(EditEffectBit(EditEffect::AbsoluteFlags) |
+                            (transformHeld ? EditEffectBit(EditEffect::Transform) : 0u)));
     return assigned;
 }
 
@@ -722,6 +739,9 @@ Optional<Color> SceneComponent::DisplayedEditorArrowColor() const noexcept {
         return actor.RootComponent() == self ? actor.RootEditorArrowColor() : Optional<Color>{};
     });
     return fromActor ? fromActor.Value() : Optional<Color>{};
+}
+
+void SceneComponent::AppendEditorSelectionLines(ShapeLineList&) const noexcept {
 }
 
 bool SceneComponent::WantsSystemState(SystemStateKind kind) const noexcept {

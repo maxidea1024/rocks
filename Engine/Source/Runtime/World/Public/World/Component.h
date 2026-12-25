@@ -363,7 +363,7 @@ protected:
 
     // 미룬 편집 효과 중 이 클래스 몫을 지금 한다. 편집과 undo 뒤 World::FlushDeferredEditEffects가
     // 부른다. 파생은 자기 비트를 더하고 기반을 부른다.
-    virtual void ApplyEditEffects(uint8 effects) noexcept {
+    virtual void ApplyEditEffects(uint16 effects) noexcept {
         static_cast<void>(effects);
     }
 
@@ -379,7 +379,7 @@ protected:
     }
 
     void ReleaseEditEffect(EditEffect effect) noexcept {
-        pendingEditEffects_ &= static_cast<uint8>(~EditEffectBit(effect));
+        pendingEditEffects_ &= static_cast<uint16>(~EditEffectBit(effect));
     }
 
     // 필드의 생성 setter(ROCKS_SETTER)를 부른다. 바뀌었으면 필드의 Apply와 통지가 따른다. 값을 쓴
@@ -507,7 +507,7 @@ private:
     String label_;
 #endif
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
-    ROCKS_NATIVE() uint8 pendingEditEffects_ = 0;
+    ROCKS_NATIVE() uint16 pendingEditEffects_ = 0;
     ROCKS_NATIVE() bool tickEnabled_ = true;
     // World가 관리하는 수명 기록이다.
     ROCKS_NATIVE() ComponentState state_ = ComponentState::Constructed;

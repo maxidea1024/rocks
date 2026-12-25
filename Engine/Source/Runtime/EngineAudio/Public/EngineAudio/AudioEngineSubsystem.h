@@ -35,6 +35,7 @@
 #include <EngineAudio/AudioRunTraits.h>
 #include <EngineAudio/AudioVisualization.h>
 #include <EngineAudio/SignalBusListener.h>
+#include <EngineAudio/SoundGraphArgument.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <SoundGraph/SoundGraphParameterValue.h>
 #include <SoundGraph/SoundGraphProbes.h>
@@ -170,6 +171,25 @@ public:
     // — UE bIsPaused). 낡은 handle·끝난 재생은 거짓이다.
     bool IsPlaybackPaused(PlaybackHandle handle) const noexcept;
 
+    // 재생 중인 소리의 감쇠를 바꾼다(UE UAudioComponent::AdjustAttenuation — 3.63.5절). 빈 참조면
+    // 사운드의 감쇠로 돌아간다. 2D 재생과 감쇠 없이 시작한 재생은 바꾸지 않고, 돌아갈 감쇠가
+    // 사운드에 없으면 지금 값을 그대로 쓴다. 공간화 방법(Panning·Plugin)은 다음에 voice를 얻을 때
+    // 바뀐다. 낡은 handle은 아무 일도 하지 않는다. 오류: 무효 handle·범위 밖 값은 InvalidArgument,
+    // 할당 실패.
+    Result<void> SetPlaybackAttenuation(PlaybackHandle handle,
+                                        SoundAttenuationRef attenuation) noexcept;
+
+    // 재생의 크기를 fade.seconds 동안 지금 값에서 fade.level로 바꾼다(UE
+    // UAudioComponent::AdjustVolume — 3.63.7절). volume 배수와 따로 곱한다. level이 0이면 다 내린
+    // 뒤 Ended(Stopped)로 끝난다. 이미 끝내기로 한 재생은 크기를 올려도 정해진 시각에 끝난다. 낡은
+    // handle·정지 중인 재생은 아무 일도 하지 않는다. 오류: 무효 handle·범위 밖 값은
+    // InvalidArgument, 할당 실패.
+    Result<void> AdjustPlaybackVolume(PlaybackHandle handle, const PlayFade& fade) noexcept;
+    // fade.level까지 내린 뒤 Ended(Stopped)로 끝낸다(UE FadeOut). level이 지금 목표보다 작지 않으면
+    // 아무 일도 하지 않는다. 앞선 페이드가 더 일찍 끝내기로 했으면 그 시각에 끝난다. 나머지는
+    // AdjustPlaybackVolume과 같다. 예: FadeOutPlayback(music, PlayFade{1.5f, 0.0f}).
+    Result<void> FadeOutPlayback(PlaybackHandle handle, const PlayFade& fade) noexcept;
+
     // handle이 지금 그 scene 소유의 살아 있는 재생인지다(World 쪽 Stop·SetParameter·Status가 다른
     // World·엔진 소유 재생을 건드리지 않게 확인한다).
     bool IsPlaybackInScene(PlaybackHandle handle, AudioSceneId scene) const noexcept;
@@ -283,6 +303,11 @@ public:
                                            const WaveTableBank* bank) noexcept;
     Result<void> SetWaveTableBankArrayParameter(PlaybackHandle handle, StringView name,
                                                 Span<const WaveTableBank* const> banks) noexcept;
+
+    // 만들어 둔 값을 보낸다(3.63.15절 — AudioComponent가 남겨 둔 파라미터). 이름·타입 규칙은 값
+    // 파라미터와 같다. 오류: 잘못된 handle은 InvalidArgument, 할당 실패.
+    Result<void> SetParameterValue(PlaybackHandle handle, StringView name,
+                                   const SoundGraphArgument& argument) noexcept;
 
     // SoundGraph 재생 교체다(3.57.10절). 도는 재생의 그래프를 sound의 그래프로 바꾸고 fadeSeconds
     // 동안 옛·새 인스턴스를 교차 페이드한다(같은 voice — 옛 꼬리가 끊기지 않는다, 0이면 바로). 값
@@ -420,9 +445,17 @@ public:
     void UpdateReverbZoneShape(uint64 zone, const VolumeShape& shape) noexcept;
     Result<void> UpdateReverbZone(uint64 zone, const ReverbZoneValue& value) noexcept;
     void UnregisterReverbZone(uint64 zone) noexcept;
-    // 영역 밖의 안팎 설정이다(UE World DefaultAmbientZoneSettings — 장치 하나, 3.48.5절 AU7h2b).
-    // 오류: 범위 밖 InvalidArgument.
+    // 영역 밖의 안팎 설정이다(3.48.5절 AU7h2b). 자기 값을 받지 않은 scene이 쓴다. 오류: 범위 밖
+    // InvalidArgument.
     Result<void> SetDefaultInteriorSettings(const ZoneInteriorSettings& settings) noexcept;
+    // 이 scene의 기본 리버브와 영역 밖 안팎 설정이다(UE World DefaultReverbSettings·
+    // DefaultAmbientZoneSettings — 3.63.11절 AU11e). 이 scene의 리스너가 영역 밖에 있을 때
+    // SetDefaultReverb·SetDefaultInteriorSettings의 값 대신 쓰이고, scene이 끝나면 사라진다.
+    // AudioWorldSubsystem이 World 설정으로 부른다. 오류: 죽은 scene·범위 밖 InvalidArgument.
+    Result<void> SetSceneDefaultReverb(AudioSceneId scene,
+                                       const ReverbSettingsValue& settings) noexcept;
+    Result<void> SetSceneDefaultInterior(AudioSceneId scene,
+                                         const ZoneInteriorSettings& settings) noexcept;
 
     // 진단(3.49절 AU8a — 콘솔 명령 audio.stats·playbacks·playback·buses·capture도 이것을 쓴다).
     // 게임 스레드 전용이고 값은 마지막으로 돌아온 묶음 기준이다(한 프레임 늦다).
@@ -611,7 +644,7 @@ public:
     void ClearAllMixes() noexcept;
     Result<void> SetBaseMix(const MixSnapshotRef& mix) noexcept;
     // 엔진 기본 base 믹스다(UE DefaultBaseSoundMix — 3.43.5절): 지금 base로 걸고, World가 base를
-    // 바꿨다 끝나면(RestoreDefaultBaseMix) 이것으로 돌아간다.
+    // 바꿨다 끝나면(RestoreDefaultBaseMix) 이것으로 돌아간다. 기본이 없으면 base를 풀기만 한다.
     Result<void> SetDefaultBaseMix(const MixSnapshotRef& mix) noexcept;
     void RestoreDefaultBaseMix() noexcept;
 
@@ -904,6 +937,46 @@ public:
     // 오류: SoundSource가 아닌 에셋 TypeMismatch, PrepareAudioData·MakePlayable의 오류.
     Result<SoundSourceRef> MakeLoadedPlayable(AssetManager& assets, const AssetLease& lease,
                                               Allocator& allocator) noexcept;
+    // 엔진 오디오의 allocator에 만든다(제어 쪽이 마지막 참조를 놓아도 안전하다).
+    Result<SoundSourceRef> MakeLoadedPlayable(AssetManager& assets,
+                                              const AssetLease& lease) noexcept;
+    // 로드한 감쇠 설정·사운드 분류·동시 발음 그룹 에셋의 재생 값이다(3.63.5절). 닿는 버스 효과의
+    // 임펄스 응답도 준비한다. 오류: 다른 형식의 에셋 TypeMismatch, PrepareAudioData와 스냅숏의
+    // 오류.
+    Result<SoundAttenuationRef> MakeLoadedAttenuation(AssetManager& assets,
+                                                      const AssetLease& lease) noexcept;
+    Result<SoundCategoryChainRef> MakeLoadedCategory(AssetManager& assets,
+                                                     const AssetLease& lease) noexcept;
+    Result<SoundConcurrencyEntry> MakeLoadedConcurrency(AssetManager& assets,
+                                                        const AssetLease& lease) noexcept;
+    // 로드한 리버브 프리셋·믹서 버스·버스 효과 프리셋·커브 에셋의 값이다(3.63.9절 — 리버브 존이
+    // 쓴다). 오류는 위와 같다.
+    Result<ReverbPresetValue> MakeLoadedReverbPreset(AssetManager& assets,
+                                                     const AssetLease& lease) noexcept;
+    Result<MixBusRef> MakeLoadedBus(AssetManager& assets, const AssetLease& lease) noexcept;
+    Result<MixSnapshotRef> MakeLoadedMix(AssetManager& assets, const AssetLease& lease) noexcept;
+    Result<SharedPtr<const BusEffectValue>> MakeLoadedBusEffect(AssetManager& assets,
+                                                                const AssetLease& lease) noexcept;
+    // MakeLoadedBusEffect 값들을 차례로 이은 체인이다(빈 칸은 건너뛴다). 오류: 효과가
+    // audio::MaxBusEffects보다 많음 CapacityExceeded, 할당 실패.
+    Result<BusEffectChainRef>
+    MakeBusEffectChain(Span<const SharedPtr<const BusEffectValue>> effects) noexcept;
+    Result<SharedPtr<const TangentCurve>> MakeLoadedCurve(AssetManager& assets,
+                                                          const AssetLease& lease) noexcept;
+    // 로드한 clip·WaveTableBank 에셋의 SoundGraph 값이다(3.63.15절). 오류는 위와 같다.
+    Result<soundgraph::SoundGraphClip> MakeLoadedGraphClip(AssetManager& assets,
+                                                           const AssetLease& lease) noexcept;
+    Result<WaveTableBankRef> MakeLoadedWaveTableBank(AssetManager& assets,
+                                                     const AssetLease& lease) noexcept;
+
+    // 로드한 모듈레이터 에셋의 스냅숏이다(3.63.15절). 오류는 위와 같다.
+    Result<ControlModulatorRef> MakeLoadedModulator(AssetManager& assets,
+                                                    const AssetLease& lease) noexcept;
+
+    // 재생에 넘기는 공유 값의 allocator다. 제어 쪽이 마지막 참조를 놓아도 안전하다.
+    Allocator& SharedValueAllocator() noexcept {
+        return allocator_;
+    }
 
     // 초를 지금 믹서의 frame 수로 바꾼다(3.35.8절). Stop의 fade처럼 mix frame을 받는 인자에 쓴다.
     // 장치가 없으면 기본 rate로 센다. 0보다 크지 않으면(NaN 포함) 0이고, uint32를 넘으면 그
@@ -1026,6 +1099,9 @@ private:
         bool listenerSet = false;
         AudioOcclusionQuery* occlusionQuery = nullptr;
         SubtitleObserver* subtitleObserver = nullptr;
+        // 이 scene의 기본 리버브와 영역 밖 설정이다(3.63.11절 — 없으면 엔진 기본값).
+        Optional<ReverbSettingsValue> defaultReverb;
+        Optional<ZoneInteriorSettings> defaultInterior;
         // 일시정지(3.44.1절): World 값·코드 값과 제어 쪽에 보낸 실효값이다.
         bool worldPaused = false;
         bool codePaused = false;
@@ -1069,6 +1145,11 @@ private:
                                 const AssetLease& lease) noexcept;
     // 에셋 하나의 오디오 데이터를 올린다(PrepareAudioData — 형식이 다르면 할 일 없음).
     Result<void> PrepareLoadedAsset(AssetManager& assets, const AssetLease& lease) noexcept;
+    // lease의 대표 에셋이 Asset이면 준비한 뒤 make(asset, registry, access)의 값을 준다
+    // (AudioDataPreparation.cpp 안에서만 쓴다).
+    template <class Asset, class Value, class Make>
+    Result<Value> MakeLoadedValue(AssetManager& assets, const AssetLease& lease,
+                                  Make make) noexcept;
     Result<void> StartControl() noexcept;
     Result<PlaybackHandle> Accept(const SoundSourceRef& sound, PlayOptions& options,
                                   AudioSceneId scene, const Placement& placement) noexcept;
@@ -1112,14 +1193,15 @@ private:
     SendGraphParameter(PlaybackHandle handle, StringView name, soundgraph::SoundPinType type,
                        const soundgraph::SoundValue& value,
                        SharedPtr<const soundgraph::SoundGraphParameterValue> holder = {}) noexcept;
-    // clip 에셋의 그래프 clip 값(PCM·cue 정보 — null은 clip 없음)이다. PCM이 없으면 NotReady.
-    Result<soundgraph::SoundGraphClip> GraphClipOf(const SoundClip* clip) noexcept;
     // 소유자 값 파라미터다(만들기 실패는 그 오류).
     Result<void>
     SendGraphHolder(PlaybackHandle handle, StringView name,
                     Result<SharedPtr<const soundgraph::SoundGraphParameterValue>> made) noexcept;
     const GamePlayback* FindLive(PlaybackHandle handle) const noexcept;
     void Deliver(const PlaybackEvent& event) noexcept;
+    // 끝이 아닌 결과를 콜백에 전하고 콜백을 다시 둔다.
+    void CallPlaybackCallback(const PlaybackEvent& event) noexcept;
+    Result<void> SendFade(PlaybackHandle handle, const PlayFade& fade, bool fadeOut) noexcept;
     // 자막(3.59.3절 — AudioSubtitles.cpp): CVar 읽기, 이 재생의 자막을 보일 곳이 있는지, 관찰자
     // 알림이다.
     void RefreshSubtitlesEnabled() noexcept;

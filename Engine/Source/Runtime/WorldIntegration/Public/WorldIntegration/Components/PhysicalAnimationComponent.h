@@ -164,7 +164,7 @@ protected:
     void OnTick(const TickContext& context) noexcept override;
 
     // 편집한 배율을 있는 constraint에 다시 넣는다.
-    void ApplyEditEffects(uint8 effects) noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
 
 #if ROCKS_WITH_EDITOR_DATA
     Result<void> SettleEditedField(Guid field) noexcept override;

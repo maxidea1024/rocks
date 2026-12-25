@@ -501,7 +501,7 @@ void PhysicsConstraintComponent::OnConstraintFieldAssigned() noexcept {
     DeferEditEffect(EditEffect::Rebuild);
 }
 
-void PhysicsConstraintComponent::ApplyEditEffects(uint8 effects) noexcept {
+void PhysicsConstraintComponent::ApplyEditEffects(uint16 effects) noexcept {
     SceneComponent::ApplyEditEffects(effects);
     // 편집한 값으로 다시 묶고 frame도 지금 자세로 다시 잰다(UE PostEditChangeProperty →
     // UpdateConstraintFrames). 만든 적 없거나 끊긴 constraint는 되살리지 않는다.

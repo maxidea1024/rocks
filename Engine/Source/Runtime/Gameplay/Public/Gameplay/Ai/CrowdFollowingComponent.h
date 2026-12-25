@@ -304,7 +304,7 @@ protected:
     void OnUnregister() noexcept override;
 
     // 편집한 상태와 설정을 crowd에 넣는다.
-    void ApplyEditEffects(uint8 effects) noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 움직이는 동안에는 crowd 상태를 바꿀 수 없다(실행 중 API와 같다).

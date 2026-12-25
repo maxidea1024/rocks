@@ -557,7 +557,7 @@ void LodSyncComponent::OnSyncFieldAssigned() noexcept {
     DeferEditEffect(EditEffect::Rebuild);
 }
 
-void LodSyncComponent::ApplyEditEffects(uint8 effects) noexcept {
+void LodSyncComponent::ApplyEditEffects(uint16 effects) noexcept {
     Component::ApplyEditEffects(effects);
     if ((effects & EditEffectBit(EditEffect::Rebuild)) == 0) {
         return;

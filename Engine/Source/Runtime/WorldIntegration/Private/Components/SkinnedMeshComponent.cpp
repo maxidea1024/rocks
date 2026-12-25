@@ -501,7 +501,7 @@ void SkinnedMeshComponent::OnRenderStaticAssigned() noexcept {
     MarkRenderStateDirtyIfPresent();
 }
 
-void SkinnedMeshComponent::ApplyEditEffects(uint8 effects) noexcept {
+void SkinnedMeshComponent::ApplyEditEffects(uint16 effects) noexcept {
     if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0) {
         // 물리 상태는 기반이 다시 만든다. 그 전에 새 메시와 physics asset을 요청한다.
         if (meshReloadWaits_) {
