@@ -302,7 +302,7 @@ UE 대응: S/SparseVolumeTexture/SparseVolumeTextureCommon.ush 전체, HLSLMater
      - 참조 볼륨은 시험이 직접 만든다. 쿠킹 빌더(`TextureTools`)는 editor data가 필요해 Game 타깃 Sandbox에 링크되지 않는다. 빌더와 CPU `Load`가 같은지는 TextureTools 단위 시험이 본다. mip마다 무늬가 달라 mip을 잘못 고른 표본도 드러난다.
      - 장치가 tile 형식을 쓰지 못하면(GLES 3.1의 RGB10A2) 그 볼륨만 NOT RUN이다.
 
-### 48.11 SVT5 세부(개정 764)
+### 48.11 SVT5 세부(개정 765)
 
 UE 대응: `Ed/`(SparseVolumeTextureFactory.cpp, SparseVolumeTextureOpenVDBUtility.cpp, OpenVDBGridAdapter.h), SparseVolumeTexture.cpp:1278–1465(프레임 더하기), SparseVolumeTextureData.cpp(원본 데이터).
 
@@ -362,7 +362,13 @@ UE 대응: `Ed/`(SparseVolumeTextureFactory.cpp, SparseVolumeTextureOpenVDBUtili
    - streamable bulk는 sidecar 배치다(스트리밍 읽기 — 48.9절 IO). 0 byte면 ref를 비운다. sidecar 출력이 없는 쿠킹이면 텍스처처럼 패키지 안으로 들어가는데, 런타임 스트리밍은 패키지 안 bulk를 열지 못한다(`OpenStreamedBulk` Unsupported). 렌더링하는 제품은 모두 sidecar를 내므로 그런 쿠킹은 도구·시험뿐이다. 렌더링하지 않는 전용 서버 프로필(`graphicsBackends`가 빈 프로필 — 정적 메시 쿠킹과 같은 판정)은 두 bulk를 모두 비우고 header·변환만 쓴다. 원본도 읽지 않는다.
    - **메모리**: 원본 bulk는 메모리에 남기지 않는 읽기(`ReadTransientBulk` — A2m 5절)로 프레임마다 읽는다. 시퀀스의 streamable 합이 클 수 있으므로 프레임을 만든 뒤 byte를 모두 쥐지 않는다. 상주 데이터와 streamable의 합이 `SparseVolumeCookResidentBytes`(512 MiB)를 넘으면 넘은 bulk는 hash·크기만 남기고(상주 bulk를 먼저 쥔다 — 모자라면 뒤 프레임의 streamable부터 놓는다. writer가 상주 bulk를 모두 쓴 뒤 streamable을 쓰므로 둘 다 놓은 프레임은 너겟이 없을 때 두 번 다시 만든다 — 개정 765), writer가 그 bulk를 읽을 때 너겟에서 다시 읽거나 다시 만든다(writer는 bulk를 하나씩 읽는다). 너겟에서 읽은 byte의 hash가 다르면 다시 만들고, 다시 만든 byte의 hash도 다르면 쓰기가 CorruptPackage로 실패한다. 프레임은 차례로 만든다(한 번에 원본 하나·빌더 작업 메모리 하나).
    - 에디터 객체의 `frames`·데이터 칸은 쓰기 동안만 바꾸고 성공·실패 모두 되돌린다(텍스처 처리기와 같다).
-8. **가져오기 창**(SVT5e). UE 창(`SOpenVDBImportWindow`)은 파일 이름, grid 목록, 속성마다 형식과 성분 네 칸의 소스 고르기, 시퀀스 확인란이다. Rocks에는 아직 임포트 옵션 창이 없다(Rocks Strata 23.7절). 옵션 struct를 Inspector로 고치는 공용 창을 만들고, 고를 값은 `Inspect`가 준다(`AssetImportInspection`에 옵션 칸별 후보·기본값을 더한다). 공용 창은 Strata와 몫을 정한 뒤 세부를 덧붙인다. 그전에는 자동 배정으로 가져오고, 명령 도구(`asset-import --attributesA.x=…`)가 옵션을 받는다.
+8. **가져오기 창**(SVT5e, 개정 765). 창은 임포터 공용이고(Rocks Strata 23.10절) VDB 임포터는 내용을 답한다(AssetSystem 7.1절 29). 배치와 문구는 UE 창(`SOpenVDBImportWindow`)과 같다.
+   - `sparse_volume`은 짝 `sparse_volume_sequence`를 적는다. 둘 다 `previewsOptions`·`reportsProgress`가 참이다.
+   - 묶음은 Attributes A·B이고, 묶음마다 형식 칸 하나(32bit float·16bit float·8bit unorm)와 R·G·B·A 칸 넷(`attributesA.x`–`w`)이다. 성분 칸의 후보는 `<None>`과 소스 이름들이고 `<파일 안 grid 번호>. <이름>`으로 보인다.
+   - 처음 값은 자동 배정의 결과다(5항). 자동 배정은 채운 칸이 없는 속성의 형식을 정하지 않으므로 그 칸은 Float16으로 보인다(UE 기본값). 여덟을 넘는 소스는 후보에는 있다.
+   - 표(Source File Grid Info)는 파일의 모든 grid다: Index, Name, Type, Dimensions. 읽을 수 없는 grid도 보이고 형식 칸은 파일의 트리 타입 이름이다(왜 후보에 없는지 안다). 크기는 `ReadBounds`가 준 active 범위의 세 변이고, 읽지 못하면 `-`다.
+   - 열지 못한 파일은 창 없이 임포트 실패로 알린다(까닭은 로그 — 임포트와 같은 문구).
+   - 창에서 고른 값은 여덟 이름과 두 형식을 모두 옵션으로 적는다. 자동으로 고른 것과 같은 값이라도 적으므로, 원본에 grid가 늘어도 재임포트가 같은 데이터를 고른다. 명령 도구는 지금처럼 `--attributesA.x=…`이거나 자동이다.
    - 시퀀스 에셋의 이름은 파일 이름에서 끝 번호와 그 앞의 `_`·쓸 수 없는 글자를 뺀 것이다(UE `GetVDBSequenceBaseFileName`). Asset Browser가 이름을 정하는 자리(23.4절 2)에 더한다.
    - 한 시퀀스의 파일 여럿을 끌어 놓으면 파일마다 같은 시퀀스 에셋이 생긴다. 끌어 놓은 묶음에서 이미 다른 파일의 시퀀스에 프레임으로 들어간 파일은 따로 가져오지 않는다.
 9. **시험.**
@@ -370,4 +376,4 @@ UE 대응: `Ed/`(SparseVolumeTextureFactory.cpp, SparseVolumeTextureOpenVDBUtili
    - SVT5b: AssetSystem 7.1절 28.
    - SVT5c: 자동 배정(density 있음·없음, 다른 성분 0·3·4·5·9개), 소스 이름 규칙, 형식 표, 원본 부호화 왕복·손상, 정적·시퀀스 임포트 값이 VDB 값과 같음(형식 양자화 뒤), 볼륨 범위·프레임 AABB·변환(회전 포함), 빈 프레임·grid 없는 프레임·모두 빈 시퀀스, 볼륨 크기 상한·좌표 넘침, 이름 겹침, 취소, `--importer=sparse_volume_sequence`와 파일 하나, 열린 채 재임포트, 재임포트가 설정을 남기고 프레임을 늘리고 줄임, 옵션 오류, 같은 입력 두 번이면 패키지 byte가 같음, 할당 실패마다 기존 에셋 보존.
    - SVT5d: 쿠킹 결과가 빌더 직접 호출과 같음, 너겟 적중·거부·검증, 주소 모드가 키를 바꿈, 상주 상한을 넘는 시퀀스가 넘지 않는 쿠킹과 같은 byte, 원본 읽기가 메모리를 쌓지 않음, 상주 데이터 합이 64 MiB를 넘는 시퀀스의 쿠킹과 로드, 상주 bulk의 왕복·손상, 전용 서버 프로필, 열린 채 재임포트 뒤 쿠킹, 쿠킹 뒤 에디터 객체 그대로, 런타임 로드 → `SparseVolumeTextureRenderCache`가 Ready이고 프레임 데이터가 같음. 제품 임포터·처리기 묶음에 등록됨.
-   - SVT5e: 번호를 뺀 이름 규칙(끝 번호·`_`·쓸 수 없는 글자, 숫자뿐인 이름), 묶음 끌어 놓기의 중복 제거, 옵션 창의 후보·기본값과 고른 값이 임포트에 들어감.
+   - SVT5e: VDB 임포터 둘의 미리 보기(후보 이름·처음 값이 자동 배정과 같음, density 있음·없음, 겹친 이름, 읽을 수 없는 grid가 표에 있음, 빈 파일은 다음 파일로), 고른 값이 임포트와 기록에 들어감. 이름 규칙·묶음 끌어 놓기·창은 Rocks Strata 23.10절.

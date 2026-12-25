@@ -1,6 +1,6 @@
 ## 23. 임포트·재임포트(ST8c 상세 설계)
 
-ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝트 콘텐츠로 임포트하고, 임포트한 에셋을 원본에서 다시 임포트한다. 진입점은 셋이다: 도구 막대 Import 단추(OS 파일 열기 대화상자), 탐색기에서 끌어 놓기, 문맥 메뉴(Import·Reimport·Reimport with New File). 진행 창·취소는 ST8c5(23.9절 — 셸 진행 표시 ST5f가 SP-AP3을 채웠다). 상태: 개정 11(2026-12-12 — ST8c5 리뷰 반영: 시스템 모달 이어짐 then, 동기 답 재진입 막기, 재임포트 취소 고침). 개정 10(ST8c5 진행 창·취소 세부). 개정 9(2026-12-09 — ST8c4d self-test 세부: 셸 self-test 프로젝트, PanelSelfCheckContext, 임포트 검사 순서). 개정 8(ST8c4c OS 끌어 놓기 세부: Win64 Enter 경로, 자산 판 놓을 곳, 바닥줄 힌트). 개정 7(ST8c4 화면 세부: 시스템 모달 서비스 STD59, 단추·메뉴·필터·끌어 놓기, 단계 ST8c4a–d). 개정 6(ST8c3 흐름 세부, ST8c2 리뷰 반영: 시스템 모달 범위). 개정 5(ST8c1 리뷰 반영: 닫기 전 사전 검사). 개정 4(DesktopDialogs API 세부). 개정 3(임포트 undo 전 닫기). 개정 2(교차검증 반영). 개정 1(설계).
+ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝트 콘텐츠로 임포트하고, 임포트한 에셋을 원본에서 다시 임포트한다. 진입점은 셋이다: 도구 막대 Import 단추(OS 파일 열기 대화상자), 탐색기에서 끌어 놓기, 문맥 메뉴(Import·Reimport·Reimport with New File). 진행 창·취소는 ST8c5(23.9절 — 셸 진행 표시 ST5f가 SP-AP3을 채웠다). 상태: 개정 12(2026-12-25 — 임포트 옵션 창·시퀀스 묶기·파일 하나의 취소, 23.10절). 개정 11(2026-12-12 — ST8c5 리뷰 반영: 시스템 모달 이어짐 then, 동기 답 재진입 막기, 재임포트 취소 고침). 개정 10(ST8c5 진행 창·취소 세부). 개정 9(2026-12-09 — ST8c4d self-test 세부: 셸 self-test 프로젝트, PanelSelfCheckContext, 임포트 검사 순서). 개정 8(ST8c4c OS 끌어 놓기 세부: Win64 Enter 경로, 자산 판 놓을 곳, 바닥줄 힌트). 개정 7(ST8c4 화면 세부: 시스템 모달 서비스 STD59, 단추·메뉴·필터·끌어 놓기, 단계 ST8c4a–d). 개정 6(ST8c3 흐름 세부, ST8c2 리뷰 반영: 시스템 모달 범위). 개정 5(ST8c1 리뷰 반영: 닫기 전 사전 검사). 개정 4(DesktopDialogs API 세부). 개정 3(임포트 undo 전 닫기). 개정 2(교차검증 반영). 개정 1(설계).
 
 ### 23.1 확인한 사실
 
@@ -113,8 +113,8 @@ ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝�
 
 ### 23.7 한계와 후속
 
-- 임포트 옵션 창이 없다 — 기본 옵션으로 임포트한다(옵션 편집은 Inspector ST6 뒤, UE 임포트 옵션 대화상자).
-- 취소는 파일 사이에서만 본다(파일 하나의 임포트 도중에는 멈추지 않는다 — UE `UFactory::CanImportBeCanceled` 기본 거짓과 같다). 파일 하나짜리 임포트는 취소가 없다. 임포터 안 진행(구간)은 보고하지 않는다(진행 작업에 바인딩하지 않는다 — 임포터 구간 보고는 후속).
+- 임포트 옵션 창은 후보 목록만 고친다(23.10절). 답하지 않는 임포터(텍스처 등)는 기본 옵션으로 임포트한다. 아무 옵션 struct나 고치는 창(UE 임포트 옵션 대화상자)은 후속이다.
+- 진행을 알리지 않는 임포터(`reportsProgress` 거짓)의 취소는 파일 사이에서만 본다(UE `UFactory::CanImportBeCanceled` 기본 거짓과 같다).
 - Keep Both 이름은 정리 이름 뒤에 숫자를 붙이므로, 64 byte로 자른 이름이 충돌하면 후보가 경로 규칙을 넘어 `InvalidPath` 실패 줄이 된다(복제와 같은 동작 — UE는 줄기를 잘라 맞춘다, 후속).
 - 원본 여럿을 받는 임포터(Cube 6면·배열·Volume)는 화면에서 고를 수 없다 — 명령 도구(`asset-import --cube=` 등)로 한다.
 - Unreal 교환 임포터는 에디터에서 부를 수 없다(플러그인 — 교환 명령으로). 교환 화면은 교환 설계의 몫이다. 그런 임포터(재임포트가 새 추가 출력을 만든다)가 화면에 붙으면: 새 출력의 ImportOwner 참조가 옛 Import 기록의 peers 밖이라 그 undo·owner 삭제의 redo가 ReferencedBy로 실패하고, 추가 출력을 가진 owner의 Replace는 자기 출력 참조 때문에 Normal 삭제가 실패한다 — 그때 기록·삭제 규칙을 넓힌다.
@@ -132,6 +132,7 @@ ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝�
 | ST8c4c | OS 끌어 놓기(셸 끌기 켜기, 빈 자리·폴더 카드·트리 폴더 행) | EditorTests |
 | ST8c4d | self-test 프로젝트(STD58 — 22.4절 8 고침), self-test 임포트 확인 | self-test |
 | ST8c5 | 임포트·재임포트 진행 창·취소(23.9절) | EditorTests, self-test |
+| ST8c6 | 임포트 옵션 창·시퀀스 묶기·파일 하나의 취소(23.10절 — Renderer 48.11절 SVT5e, 머티리얼 세션 몫) | EditorTests, self-test |
 
 ### 23.9 진행 창·취소(ST8c5, 개정 10)
 
@@ -144,10 +145,32 @@ UE는 `UAssetToolsImpl::ImportAssetsInternal`이 `FScopedSlowTask(파일 수, "I
 5. **부품.** EditorFramework `Import/ImportProgress.h/.cpp`(클래스 하나 — 작업 handle·계수 소유, `EnterItem(name)`·`FinishItem()`·`IsCancellationRequested()`·`MarkCancelled()`, 소멸이 Finish). 흐름은 바퀴의 스택에 둔다.
 6. **시험.** EditorTests(hub를 켜고 끔): 셋 임포트 → Begin 하나(제목 "Importing", Blocking, UserCancellable)·End 하나(Succeeded), 하나 임포트 → NotCancellable. 충돌 물음을 미루는 동안 그 바퀴 작업을 취소 → 답한 파일은 임포트되고 남은 파일은 건너뜀·End Cancelled·다음 바퀴 작업 없음. 재임포트 둘 → "Reimporting..." 작업. 편집 버리기 물음을 미루는 동안 취소 → 예로 답한 에셋은 재임포트되고 남은 에셋은 건너뜀. 충돌 물음이 그 자리에서 답하면 → 최상위 Blocking Begin 하나·End 하나이고 End가 결과 대화상자보다 앞(개정 11). 세는 Begin은 최상위 Blocking만이다(임포터의 하위 작업과 섞이지 않게). hub가 꺼져 있으면 진행 없이 임포트한다(기존 시험 그대로). self-test는 셸 hub가 켜진 채 기존 임포트 확인이 그대로 지나간다(진행 창은 지연 1초 전에 끝나 열리지 않는다 — 열림·Cancel은 ST5f3·ST5f4 셸 검사가 본다).
 
-### 23.10 개정 이력
+### 23.10 임포트 옵션 창(개정 12)
+
+임포터가 고를 것을 답하면(`previewsOptions` — AssetSystem 7.1절 29) 가져오기 전에 창을 띄운다. 지금은 OpenVDB 임포터 둘이다. 나머지 임포터는 지금처럼 기본 옵션으로 바로 가져온다. 기준은 UE `SOpenVDBImportWindow`와 `USparseVolumeTextureFactory`, `UAssetToolsImpl::ImportAssetsInternal`이다. Strata와 나눈 몫: 이 절 전부를 머티리얼 세션이 만든다(2026-12-25 Strata 동의).
+
+1. **시퀀스를 하나로.** 계획(23.4절 2)은 파일마다 세션 `PreviewImport`로 임포터와 이어지는 파일들을 안다. 앞 항목의 시퀀스에 든 파일은 그 항목에 속한 것으로 표시한다. 항목을 시작할 때 속한 항목이 시퀀스로 가져가기로 정해졌으면 Info만 남기고 건너뛴다(실패도 충돌도 아니다). 그 항목이 파일 하나로 가져가기로 바뀌었으면 속한 파일도 저마다 가져온다. UE는 끌어 놓은 파일마다 같은 시퀀스 에셋을 하나씩 만든다.
+2. **이름.** 시퀀스로 가져오면 번호를 뗀 줄기에서 끝의 `_`와 이름에 쓸 수 없는 글자를 더 떼고(UE `GetVDBSequenceBaseFileName` — `-`는 남는다) 이름 규칙(23.4절 2)을 거친다. 남는 것이 없으면(`0001.vdb`) 번호를 둔 줄기를 쓴다. 이 이름의 에셋이 이미 있으면 충돌 물음(23.4절 3)이다. UE는 이미 있으면 번호 붙은 이름을 그대로 쓴다.
+3. **차례.** 파일마다 옵션 창 → 충돌 물음 → 가져오기다. 옵션 창이 이름을 바꾸므로(시퀀스 확인란) 충돌보다 앞이다. 창은 원본을 읽어 내용을 만든 뒤 연다. 읽지 못하면 창 없이 그 파일은 실패 줄이다. Cancel은 남은 파일도 그만둔다(UE `bImportWasCancelled`, 23.4절 4의 Cancel과 같은 갈래). 이미 가져온 것은 남는다.
+4. **창.** CustomDialog, 제목은 임포터가 준다("OpenVDB Import Options"). 위부터:
+   - 머리 줄: 임포터가 준 한 줄("Import static OpenVDB"·"Import OpenVDB animation")과 오른쪽 [Reset to Default](모든 칸과 시퀀스 확인란을 처음 값으로).
+   - "Current Asset: {Path}" — 만들 에셋의 경로다. 시퀀스 확인란을 바꾸면 이름이 바뀐다.
+   - 짝 임포터가 있으면 확인란 "Import Sequence"와 "Found {Count} File(s)". 처음 값은 파일이 둘 이상이면 켬이다. 파일이 하나여도 켤 수 있다(프레임 하나짜리 시퀀스).
+   - 묶음마다 제목과 칸들이다. 첫 칸이 이름 없는 칸이면 제목 줄 오른쪽에 둔다(형식 콤보). 나머지는 "이름 | 콤보" 줄이다.
+   - 정보 표: 제목과 열 머리, 행 목록(고르지 않는다).
+   - 단추 [Import](primary, 처음 초점)·[Cancel]. `AssetImportOptionPreview::CanImport`가 거짓이면 Import를 끈다. UE 창과 같이 Import All은 두지 않는다. 창 닫기는 Cancel이다.
+   - 크기는 내용에 맞추고, 내용이 `ImportOptionsMaxHeight`보다 길면 세로로 스크롤한다. 여백은 테마 값, 긴 이름은 말줄임표와 툴팁이다.
+5. **고른 값.** 창은 `AssetImportOptionPreview`의 고른 후보를 바꾸고, 답은 `{import, sequence}`다. 흐름이 `Assignments`로 옵션 대입을 만들어 세션에 임포터 이름과 함께 넘긴다: 세션 `Import(source, target, choice, report)`, 충돌 답이 Overwrite면 `Reimport(path, source, choice, discard, report)`. `EditorImportChoice{importer(이름 — 비면 지금처럼 고른다), options}`가 있으면 번역기를 부르지 않는다. 확인란을 바꾸면 임포터가 바뀌므로 충돌의 Overwrite·Replace 갈래도 답한 임포터로 다시 판정한다.
+6. **재임포트**는 창을 띄우지 않는다(AssetSystem 7.1절 29 2항 — 기록한 옵션).
+7. **진행과 취소**(23.9절 고침). `ImportProgress`는 작업을 이 스레드에 바인딩하고(`ProgressBinding` Primary) 계수 대신 구간(`ProgressScope` — 항목마다 한 구간)으로 진행을 보인다. 그래서 임포터가 알리는 진행이 그 항목의 몫을 채우고, 임포터가 진행 창의 Cancel을 본다. 항목이 하나여도 임포터가 `reportsProgress`면 취소할 수 있다. 임포터가 취소를 보고 Cancelled로 끝내면 실패 줄이 아니라 Cancel 갈래다. Replace의 새 임포트가 취소되면 옛 에셋을 되살린다. 재임포트도 같다. 진행 창은 "n / 총" 대신 비율로 보인다(UE `FScopedSlowTask`와 같다).
+8. **부품.** AssetDatabase 미리 보기(7.1절 29), EditorBackend 세션 `PreviewImport`·`PreviewImportOptions`·`EditorImportChoice`, EditorFramework `ImportProgress`, AssetBrowser `Actions/AssetBrowserImportOptions`(물음과 답)·prompter `ChooseImportOptions`·`Views/AssetImportOptionsView`(창 내용). Inspector는 쓰지 않는다: 고를 것이 모두 후보 목록이라 임포터가 준 칸이면 된다. 아무 옵션 struct나 고치는 창이 필요한 임포터가 생기면 그때 Inspector 진입점을 Strata와 정한다.
+9. **시험**(EditorTests). 이름 규칙(번호·`_`·쓸 수 없는 글자·`-`·숫자뿐인 이름·확장자만 다른 것), 시퀀스 파일을 모두 놓으면 에셋 하나, 확인란을 끄면 파일마다 하나, 다른 시퀀스 둘을 섞어 놓기, 번호가 겹치는 다른 폴더, 창 Cancel이 남은 파일을 그만둠, 읽지 못한 파일, 고른 옵션이 기록에 들어감, Overwrite가 새 옵션을 씀, 확인란으로 임포터가 바뀌면 Replace 갈래, 옵션 없는 임포터는 묻지 않음, 진행 비율·파일 하나의 취소·취소된 Replace의 되살리기. 창: 처음 값, 고르기, Reset to Default, 확인란의 경로·머리 줄 바뀜, 모두 `<None>`이면 Import 꺼짐, 긴 이름. self-test가 창을 찍어 확인한다.
+
+### 23.11 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 12 | 2026-12-25 | 임포트 옵션 창(23.10절): 임포터가 고를 것을 답하고 창 하나를 같이 쓴다(처음은 OpenVDB), 시퀀스 이름과 끌어 놓은 시퀀스 파일 묶기, 진행 작업 바인딩과 파일 하나의 취소 |
 | 11 | 2026-12-12 | ST8c5 리뷰 반영: STD59 이어짐 then(파일 대화상자 결과는 범위 밖에서 처리 — 진행 창·Cancel이 범위 안에서 막힘), 23.9절 1 시스템 모달 밖 시작·동기 답 재진입 막기, 3 재임포트 버리기 예 뒤 취소·총량 주의, 4 Warning 동작마다 한 번·계수 실패면 작업 끝냄, 6 시험 |
 | 10 | 2026-12-12 | ST8c5 진행 창·취소 세부(23.9절): 동기 구간마다 Blocking 진행 작업, 파일 수 계수·파일마다 문구, 여러 파일이면 취소 가능, 취소는 파일 사이·대화상자 앞 요청 기억, hub 꺼짐, 시험. STD57·23.7절 고침 |
 | 9 | 2026-12-09 | ST8c4d self-test 세부(23.5절 세부 6): `ShellSelfTestProject`(지우고 다시 만듦, 실패는 종료), 스냅샷은 엔진 전용 유지, 셸 에셋 검사 고침, `PanelSelfCheckContext{scratchProject}`, Asset Browser 임포트 검사 순서(켜짐·원본·끌기 판정·놓기·undo·redo·reimport) |
