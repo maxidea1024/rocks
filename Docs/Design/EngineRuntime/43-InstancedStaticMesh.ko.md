@@ -289,7 +289,8 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 - 연결이 packet을 받아들일 때까지 목록을 지우지 않는다(다른 값과 같은 InFlight 규칙). 받아들이기 전에 더 바뀌면 다음 packet이 합쳐 보낸다.
 - 다시 만들 때 목록 용량을 잡지 못했으면 다음 변경에서 모두 새 자리로 보낸다. 보낼 때마다 용량을 다시 잡아 보므로 메모리가 돌아오면 바뀐 자리만 보내는 길로 돌아온다.
 - setter를 거치지 않고 인스턴스 수가 바뀐 것을 알게 되면(`MatchedIds`) id와 함께 렌더 변경도 다시 만든 것으로 적는다.
-- 늘리는 API는 목록 용량도 데이터를 바꾸기 전에 확보한다. 렌더 상태가 없는 컴포넌트는 아무것도 모으지 않는다.
+- 늘리는 API는 목록 용량도 데이터를 바꾸기 전에 확보한다. 장면 프리미티브가 없는 컴포넌트(숨음, 렌더 장면이 없는 World)는 아무것도 모으지 않는다. `SetInstances`가 받은 미리 만든 배열은 프리미티브를 다시 만들어도 남고, 보냈거나 인스턴스가 바뀌면 놓는다.
+- `RenderSceneSubsystem`이 프리미티브마다 갱신을 싣는다. 추가를 싣는 packet에는 모든 자리를 함께 싣고, 거부되면 다음 추가와 함께 다시 싣는다. 메시나 머티리얼을 다시 읽어 새 인스턴스가 준비되기를 기다리는 동안에는, 아직 그려지는 앞 인스턴스에 변경을 보낸다(이동·선택과 같은 규칙 — ERD243). 그래서 기다리는 동안 지운 인스턴스가 화면에 남지 않는다.
 - 컴포넌트가 움직이면 프리미티브 변환만 보낸다. 인스턴스 월드 행렬은 렌더 lane이 다시 계산한다.
 
 **값.**
@@ -315,9 +316,10 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 | ERD232 | 이전 변환 | 렌더 장면이 자동으로 남긴다. 쓰는 쪽이 주는 API는 두지 않는다 | UE는 주지 않으면 속도 0. 렌더 장면의 기존 규칙을 인스턴스로 넓히면 빠뜨릴 일이 없다 |
 | ERD233 | 렌더 자리 | 번호가 아니라 slot | 지우기 하나가 뒤 인스턴스 전부의 다시 올리기로 번지지 않고, 이전 변환이 인스턴스를 따라간다 |
 | ERD234 | seed 0 | 읽을 때 Actor GUID와 컴포넌트 이름에서 계산하고 필드는 그대로 둔다 | UE는 저장할 때 난수를 써 넣는다. 저장 값이 편집 없이 바뀌면 diff와 재쿠킹이 생긴다 |
+| ERD243 | 다시 만드는 동안의 변경 | 새 인스턴스를 보낼 때까지 앞 장면 인스턴스에 보내고, 새 추가에는 모든 자리를 다시 싣는다 | UE는 프록시를 바로 갈아 끼워 이 구간이 없다. Rocks는 옛 그림을 남기므로(RocksStrata 49.5절) 그 그림도 지금 값이어야 한다 |
 | ERD235 | view 위치 | `World::ViewLocations()` — 마지막으로 그린 프레임의 view 위치를 `RenderSceneConnection::BuildFrame`이 채운다(2026-12-25 구현, 지형 6.8.4절). view가 없는 프레임은 마지막 값을 남긴다. 썸네일과 반사 capture는 이 길을 지나지 않는다 | UE `ViewLocationsRenderedLastFrame`. 거리로 만들고 버리는 시스템이 게임과 에디터에서 같은 값을 쓴다 |
 
-**단계.** CM6a2(43.11절)는 렌더러와 무관해 먼저 한다(2026-12-25 구현 — `InstanceIdTable`, `InstancedStaticMeshIds.cpp`. 시험은 다음 묶음 빌드에서 돈다). CM6a4a는 `RenderData` 형식, 변경 모으기, `SetInstances`, random이다(2026-12-25 구현 — 장치 없이 시험, 다음 묶음 빌드에서 돈다). 이 단계까지 `WantsSystemState(Render)`는 거짓이다. CM6a4b는 렌더러 55장 RSI1–RSI3과 함께 화면에 나온다.
+**단계.** CM6a2(43.11절)는 렌더러와 무관해 먼저 한다(2026-12-25 구현 — `InstanceIdTable`, `InstancedStaticMeshIds.cpp`. 시험은 다음 묶음 빌드에서 돈다). CM6a4a는 `RenderData` 형식, 변경 모으기, `SetInstances`, random이다(2026-12-25 구현 — 장치 없이 시험, 다음 묶음 빌드에서 돈다). CM6a4b는 `WantsSystemState(Render)`와 `RenderSceneSubsystem` 연결이고, 렌더러 55장 RSI1–RSI3과 함께 화면에 나온다(2026-12-26 구현 — `RenderSceneInstancedTests.cpp`, 다음 묶음 빌드에서 돈다).
 
 **시험.**
 1. id: 더한 뒤 지우기 전 테이블 없음, RemoveAt·RemoveAtSwap 뒤 남은 id 모두 같은 변환을 가리킴, 지운 id `StaleHandle`, 다시 준 slot의 옛 id가 무효, 비우기·재구성 뒤 모두 무효, 무작위 더하기·지우기 1만 번을 단순 참조 모형과 대조, 겹친 id 지우기 거부, 할당 실패 때 무변경.
@@ -325,3 +327,4 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 3. 변경 모으기: 가운데 하나 지우기가 비움 하나와 뒤 random, 같은 자리 두 번 바꾸기가 한 번, 1024개 이상에서 변환의 절반을 넘으면 모든 자리(표시는 그대로), 받아들여지지 않은 packet 뒤 합쳐 다시 보냄, 컴포넌트 이동은 인스턴스 0개. 같은 프레임의 지우기 → 더하기는 `Reset` 변환 하나(비움 없음), 받아들여지지 않은 `Teleport` 뒤의 보통 이동에도 표시가 남음, 한 packet의 teleport와 보통 이동.
 4. random: UE `FRandomStream` 값 대조(seed 1·42·−7의 앞 16개), 건너뛰기와 차례 계산이 같음, seed 0이 다시 열어도 같음, 가운데를 지우고 저장해 다시 연 값이 지운 직후와 같음.
 5. `SetInstances`: 워커에서 만든 65536개, 어긋난 길이·비유한 거부와 무변경, `Reset` 한 번.
+6. 장면 연결: 추가와 같은 packet에 모든 자리, 그 뒤에는 바뀐 자리만, 거부된 추가·갱신을 다시 실음, 마지막 인스턴스를 지우면 제거, 다시 더하면 추가, 숨김과 다시 보임, 머티리얼을 기다리는 동안 앞 인스턴스에 갱신, LOD를 되돌려도 갱신이 이어짐, 컴포넌트 이동은 변환만.

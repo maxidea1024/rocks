@@ -54,7 +54,6 @@ void InstancedRenderChanges::Stop() noexcept {
     tracking_ = false;
     marks_ = Array<uint8>(marks_.GetAllocator());
     touched_ = Array<uint32>(touched_.GetAllocator());
-    prepared_ = SharedPtr<const render::RenderInstancePayload>();
 }
 
 Result<void> InstancedRenderChanges::TryReserve(uint32 slotCount) noexcept {

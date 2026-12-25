@@ -288,13 +288,7 @@ Result<RenderPrimitiveId> RenderSceneSubsystem::AddPrimitive(ObjectHandle compon
         return Result<RenderPrimitiveId>::Success(RenderPrimitiveId{});
     }
 
-    // skinned 컴포넌트면 skinned 프리미티브다(38.5d절 RS12d2 — 인스턴스 SkinnedMesh).
-    const RenderMeshKind kind =
-        world_ != nullptr &&
-                world_->With<SkinnedMeshComponent>(component, [](SkinnedMeshComponent&) noexcept {})
-            ? RenderMeshKind::Skinned
-            : RenderMeshKind::Static;
-    auto allocated = AllocatePrimitive(component, kind);
+    auto allocated = AllocatePrimitive(component, InstanceKindOf(component));
     if (!allocated) {
         return Result<RenderPrimitiveId>::Failure(allocated.Error());
     }
@@ -312,8 +306,26 @@ Result<RenderPrimitiveId> RenderSceneSubsystem::AddPrimitive(ObjectHandle compon
         RenderPrimitiveId{SlotHandle{index, primitives_[index].generation}});
 }
 
+render::RenderInstanceKind
+RenderSceneSubsystem::InstanceKindOf(ObjectHandle component) const noexcept {
+    if (world_ == nullptr) {
+        return render::RenderInstanceKind::StaticMesh;
+    }
+
+    if (world_->With<SkinnedMeshComponent>(component, [](SkinnedMeshComponent&) noexcept {})) {
+        return render::RenderInstanceKind::SkinnedMesh;
+    }
+
+    if (world_->With<InstancedStaticMeshComponent>(component,
+                                                   [](InstancedStaticMeshComponent&) noexcept {})) {
+        return render::RenderInstanceKind::InstancedStaticMesh;
+    }
+
+    return render::RenderInstanceKind::StaticMesh;
+}
+
 Result<uint32> RenderSceneSubsystem::AllocatePrimitive(ObjectHandle component,
-                                                       RenderMeshKind kind) noexcept {
+                                                       render::RenderInstanceKind kind) noexcept {
     uint32 index = 0;
     if (!freePrimitives_.IsEmpty()) {
         index = freePrimitives_[freePrimitives_.Size() - 1];
@@ -641,7 +653,7 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
     const bool clothReported = primitives_[index].clothInvalidReported;
     const uint32 generation = primitives_[index].generation;
     const ObjectHandle component = primitives_[index].component;
-    const RenderMeshKind kind = primitives_[index].kind;
+    const render::RenderInstanceKind kind = primitives_[index].kind;
     if (primitives_[index].addSent) {
         // 렌더러에 있는 인스턴스를 다른 칸으로 옮긴다(컴포넌트가 쥔 id는 이 칸이다).
         if (auto moved = AllocatePrimitive(component, kind)) {
@@ -681,13 +693,14 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
 void RenderSceneSubsystem::RestartIfLodChanged(uint32 index) noexcept {
     Primitive& live = primitives_[index];
     // 정적 메시는 많고 LOD가 드물게 바뀌므로 알린 것만 본다. skinned는 Tick이 LOD를 고른다.
-    if (live.kind == RenderMeshKind::Static && !live.lodDirty) {
+    const bool isSkinned = live.kind == render::RenderInstanceKind::SkinnedMesh;
+    if (!isSkinned && !live.lodDirty) {
         return;
     }
 
     int32 lod = 0;
     const auto readLod = [&lod](const auto& component) noexcept { lod = component.RenderLod(); };
-    const Result<void> read = live.kind == RenderMeshKind::Skinned
+    const Result<void> read = isSkinned
                                   ? world_->With<SkinnedMeshComponent>(live.component, readLod)
                                   : world_->With<StaticMeshComponent>(live.component, readLod);
     if (!read) {
@@ -1057,7 +1070,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
 
         ready = true;
     };
-    if (primitive.kind == RenderMeshKind::Skinned) {
+    if (primitive.kind == render::RenderInstanceKind::SkinnedMesh) {
         (void)world_->With<SkinnedMeshComponent>(
             primitive.component, [&](SkinnedMeshComponent& component) noexcept {
                 prepare(component,
@@ -1171,10 +1184,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     usize move = 0;
     usize skinnedCount = 0;
     for (const Primitive& primitive : primitives_) {
-        skinnedCount +=
-            primitive.state == PrimitiveState::Live && primitive.kind == RenderMeshKind::Skinned
-                ? 1u
-                : 0u;
+        skinnedCount += primitive.state == PrimitiveState::Live &&
+                                primitive.kind == render::RenderInstanceKind::SkinnedMesh
+                            ? 1u
+                            : 0u;
     }
 
     auto poses = arena.TryNewArray<render::RenderSkinPose>(skinnedCount);
@@ -1199,7 +1212,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         const bool needsFlags = primitive.addSent && selection != primitive.selectionSent;
         // skinned pose(38.5d절 RS12d2): 추가가 갔거나 이번에 실리는 인스턴스에 새 skinning frame만
         // 싣는다(pose 목록은 PathTracing 누적을 지운다 — 38.5b절).
-        if (primitive.kind == RenderMeshKind::Skinned && (primitive.addSent || needsAdd)) {
+        if (primitive.kind == render::RenderInstanceKind::SkinnedMesh &&
+            (primitive.addSent || needsAdd)) {
             if (auto built = BuildSkinPose(arena, primitive, poses.Value()[pose]); !built) {
                 return Result<void>::Failure(built.Error());
             } else if (built.Value()) {
@@ -1355,9 +1369,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
             render::RenderInstanceAdd& entry = adds.Value()[add++];
             entry.id = primitive.instance;
-            entry.desc.kind = primitive.kind == RenderMeshKind::Skinned
-                                  ? render::RenderInstanceKind::SkinnedMesh
-                                  : render::RenderInstanceKind::StaticMesh;
+            entry.desc.kind = primitive.kind;
             entry.desc.mesh = primitive.meshId;
             entry.desc.localToWorld = matrix;
             entry.desc.actorWorldPosition = location;
@@ -1423,6 +1435,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.removes = Span<const render::RenderInstanceId>(removes.Value().Data(), remove);
     out.skinPoses = Span<const render::RenderSkinPose>(poses.Value().Data(), pose);
     out.clothUpdates = Span<const render::RenderClothUpdate>(cloths.Value().Data(), cloth);
+    if (auto built = BuildGroupUpdates(arena, out); !built) {
+        return built;
+    }
+
     // SVT 요청(48.9절 2)은 추가가 렌더러에 갔거나 이번 packet에 실린 것만 싣는다.
     auto requests = arena.TryNewArray<render::RenderSparseVolumeTextureRequest>(
         sparseVolumeTextureRequests_.Size());
@@ -1452,6 +1468,80 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     }
 
     return BuildLightChanges(arena, out);
+}
+
+render::RenderInstanceId
+RenderSceneSubsystem::GroupTarget(const Primitive& primitive) const noexcept {
+    const bool owned = primitive.state == PrimitiveState::Pending ||
+                       (primitive.state == PrimitiveState::Live && !primitive.superseded);
+    if (!owned || primitive.kind != render::RenderInstanceKind::InstancedStaticMesh) {
+        return render::RenderInstanceId{};
+    }
+
+    if (primitive.addSent || primitive.addInFlight) {
+        return primitive.instance;
+    }
+
+    // 새 인스턴스를 기다린다. 앞 인스턴스가 아직 그려지고 있으면 그것이 지금 값을 받는다(ERD243).
+    if (primitive.predecessor == NoPrimitive) {
+        return render::RenderInstanceId{};
+    }
+
+    const Primitive& drawn = primitives_[primitive.predecessor];
+    return drawn.kind == primitive.kind && drawn.addSent && !drawn.removeInFlight
+               ? drawn.instance
+               : render::RenderInstanceId{};
+}
+
+Result<void> RenderSceneSubsystem::BuildGroupUpdates(FrameArena& arena,
+                                                     render::SceneChangeList& out) noexcept {
+    usize capacity = 0;
+    for (const Primitive& primitive : primitives_) {
+        capacity += GroupTarget(primitive).slot.IsNull() ? 0u : 1u;
+    }
+
+    if (capacity == 0) {
+        return Result<void>::Success();
+    }
+
+    auto updates = arena.TryNewArray<render::RenderInstanceGroupUpdate>(capacity);
+    if (!updates) {
+        return Result<void>::Failure(updates.Error());
+    }
+
+    usize count = 0;
+    for (Primitive& primitive : primitives_) {
+        const render::RenderInstanceId target = GroupTarget(primitive);
+        if (target.slot.IsNull()) {
+            continue;
+        }
+
+        render::RenderInstanceGroupUpdate& update = updates.Value()[count];
+        Result<bool> built = Result<bool>::Success(false);
+        (void)world_->With<InstancedStaticMeshComponent>(
+            primitive.component, [&](InstancedStaticMeshComponent& component) noexcept {
+                // 새 장면 인스턴스는 자리를 하나도 모른다. 앞 인스턴스에 보낸 것이 있거나 거부된
+                // 추가를 다시 실을 때도 모든 자리다.
+                if (primitive.addInFlight) {
+                    component.StartRenderChanges();
+                }
+
+                built = component.BuildRenderChanges(arena, update);
+            });
+        if (!built) {
+            return Result<void>::Failure(built.Error());
+        }
+
+        if (built.Value()) {
+            update.id = target;
+            primitive.groupInFlight = true;
+            ++count;
+        }
+    }
+
+    out.instanceGroupUpdates =
+        Span<const render::RenderInstanceGroupUpdate>(updates.Value().Data(), count);
+    return Result<void>::Success();
 }
 
 bool RenderSceneSubsystem::DrawsComponentMesh(const Primitive& primitive) const noexcept {
@@ -1597,6 +1687,14 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
             primitive.selectionSent = primitive.selectionInFlight;
         }
 
+        if (primitive.groupInFlight) {
+            (void)world_->With<InstancedStaticMeshComponent>(
+                primitive.component, [accepted](InstancedStaticMeshComponent& component) noexcept {
+                    component.CommitRenderChanges(accepted);
+                });
+        }
+
+        primitive.groupInFlight = false;
         primitive.selectionUpdateInFlight = false;
         primitive.addInFlight = false;
         primitive.transformInFlight = false;

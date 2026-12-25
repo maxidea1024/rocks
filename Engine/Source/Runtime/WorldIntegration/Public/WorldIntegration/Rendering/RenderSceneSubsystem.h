@@ -369,8 +369,8 @@ private:
         bool lodDirty = false;
         // 이번 packet에 제거를 실었다(대신할 인스턴스의 추가와 함께).
         bool removeInFlight = false;
-        // 정적·skinned 컴포넌트다(38.5d절 RS12d2 — AddPrimitive가 정한다).
-        RenderMeshKind kind = RenderMeshKind::Static;
+        // 장면 인스턴스의 종류다(AddPrimitive가 컴포넌트 형으로 정한다).
+        render::RenderInstanceKind kind = render::RenderInstanceKind::StaticMesh;
         RenderMeshKey mesh{};
         bool meshUsed = false;
         render::RenderMeshId meshId;
@@ -411,6 +411,8 @@ private:
         uint32 selectionSent = 0;
         uint32 selectionInFlight = 0;
         bool selectionUpdateInFlight = false;
+        // 이번 packet에 인스턴스 묶음의 갱신을 실었다(컴포넌트에 결과를 알린다).
+        bool groupInFlight = false;
     };
 
     // 편집 선택 표시 하나다. group은 외곽선 묶음(소유 Actor나 컴포넌트)이다. 번호는
@@ -569,7 +571,16 @@ private:
     // 컴포넌트가 메시 사본을 아직 받을 수 있는가다(로더가 없으면 도구가 직접 넣는다 — 참).
     bool AwaitsMeshLoad(ObjectHandle component) const noexcept;
     // 빈 프리미티브 칸을 잡는다(generation을 올린 Pending). primitives_가 옮겨질 수 있다.
-    Result<uint32> AllocatePrimitive(ObjectHandle component, RenderMeshKind kind) noexcept;
+    Result<uint32> AllocatePrimitive(ObjectHandle component,
+                                     render::RenderInstanceKind kind) noexcept;
+    // 컴포넌트의 형에 맞는 장면 인스턴스 종류다.
+    render::RenderInstanceKind InstanceKindOf(ObjectHandle component) const noexcept;
+    // 인스턴스 묶음마다 바뀐 자리를 out에 싣는다(EngineRuntime 43.12절). 추가를 실은 프리미티브는
+    // 모든 자리를, 새 인스턴스를 기다리는 것은 아직 그려지는 앞 인스턴스에 보낸다. 오류: 할당
+    // 실패.
+    Result<void> BuildGroupUpdates(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    // 이번 packet에서 primitive의 묶음 갱신을 받을 장면 인스턴스다. 없으면 null이다.
+    render::RenderInstanceId GroupTarget(const Primitive& primitive) const noexcept;
     void FreePrimitive(uint32 index) noexcept;
     void FreeInstance(Primitive& primitive) noexcept;
     // 렌더러에 있는 인스턴스의 제거를 쌓고 칸을 비운다.

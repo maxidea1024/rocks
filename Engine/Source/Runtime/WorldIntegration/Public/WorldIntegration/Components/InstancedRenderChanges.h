@@ -42,7 +42,8 @@ public:
     // 추적을 시작하고 모든 자리를 새 자리로 보낼 것으로 적는다. SetPrepared가 둔 배열은 남는다.
     void Start(uint32 slotCount) noexcept;
 
-    // 추적을 그만두고 배열을 놓는다.
+    // 추적을 그만두고 적을 배열을 놓는다. SetPrepared가 둔, 아직 보내지 않은 배열은 남는다(메시를
+    // 다시 읽어 렌더 상태를 다시 만들어도 워커가 만든 것을 쓴다).
     void Stop() noexcept;
 
     // 자리 slotCount개를 적을 배열을 잡는다. 추적하지 않으면 무동작이다. 오류: 할당 실패(바뀌지

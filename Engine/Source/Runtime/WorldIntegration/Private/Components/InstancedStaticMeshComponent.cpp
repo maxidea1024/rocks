@@ -918,6 +918,7 @@ void InstancedStaticMeshComponent::Deliver(Span<const InstanceIndexUpdate> updat
     // delegate — 43.5절).
     SyncInstanceBodies(updates);
     SyncRenderChanges(updates);
+    SyncRenderState();
     OnInstancesChanged(updates);
     // 알림 중 추가된 구독자는 다음 알림부터다(지금 수까지만 부른다). 목록이 바뀌어도 번호로 다시
     // 읽는다(추가가 저장소를 옮길 수 있다).

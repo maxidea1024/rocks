@@ -249,6 +249,11 @@ protected:
     // 바뀌면 Render 상태를 다시 만든다). 오류: 장면 할당 실패.
     Result<void> CreateRenderPrimitive(bool hasMesh) noexcept;
     void DestroyRenderPrimitive() noexcept;
+    // 장면에 프리미티브로 들어가 있는가다(숨었거나 렌더 장면이 없으면 Render 상태가 있어도 거짓).
+    bool HasRenderPrimitive() const noexcept {
+        return renderPrimitiveGeneration_ != 0;
+    }
+
     // 프리미티브가 있으면 변환 마커를 세운다.
     void MarkRenderPrimitiveTransformDirty() noexcept;
     // 프리미티브가 있으면 그릴 LOD를 다시 보게 한다(RenderSceneSubsystem::MarkLodDirty).

@@ -118,6 +118,14 @@ void InstancedStaticMeshComponent::NoteCustomData(int32 first, int32 count) noex
     }
 }
 
+void InstancedStaticMeshComponent::SyncRenderState() noexcept {
+    // 인스턴스 수가 0과 아닌 값 사이를 오갈 때만 다르다. 등록 전·해제 뒤에는 무동작이고 실패는
+    // RecreateSystemStateNow가 알린다.
+    if (HasSystemState(SystemStateKind::Render) != WantsSystemState(SystemStateKind::Render)) {
+        (void)RecreateSystemStateNow(SystemStateKind::Render);
+    }
+}
+
 void InstancedStaticMeshComponent::SyncRenderChanges(
     Span<const InstanceIndexUpdate> updates) noexcept {
     for (const InstanceIndexUpdate& update : updates) {

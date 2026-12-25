@@ -32,8 +32,8 @@ class InstancedStaticMeshInstances;
 // 인스턴스마다 custom float을 numCustomDataFloats개 둔다.
 //
 // 범위: 데이터·API·bounds·알림·인스턴스 겹침 질의(CM6a1), 안정 id(CM6a2), 인스턴스마다
-// body(CM6a3 — 43.10절, PhysicsModule 13.3절), 렌더러에 보낼 변경 모으기(CM6a4a)다. 렌더 상태는
-// 아직 만들지 않는다(ERD155 — 보이지 않는다. 렌더러 55장이 받으면 CM6a4b가 켠다).
+// body(CM6a3 — 43.10절, PhysicsModule 13.3절), 그리기(CM6a4 — 43.12절, 렌더러 55장)다. 인스턴스가
+// 0개면 장면에 넣지 않는다.
 // 컴포넌트 자기 body는 없다: 컴포넌트 단위 body 값 setter는 값만 담고(다음에 만드는 인스턴스
 // body가 쓴다), 힘·속도 같은 물리 동작은 무동작이다(UE 값 틀 BodyInstance와 같다).
 //
@@ -310,8 +310,8 @@ protected:
         return false;
     }
 
-    // 렌더 상태는 만들지 않는다(ERD155). 물리 상태는 PhysicsModule 13.3절 1 조건이다(형상이 비어도,
-    // 인스턴스가 0개여도 만든다).
+    // 렌더 상태는 인스턴스가 있을 때만 만든다(43.12절). 물리 상태는 PhysicsModule 13.3절 1
+    // 조건이다(형상이 비어도, 인스턴스가 0개여도 만든다).
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     // 물리 상태는 인스턴스 body들이다(기반 자기 body·자동 weld 없음 — 13.3절 2).
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
@@ -398,6 +398,8 @@ private:
                        int32 preparedSeed) noexcept;
     // 번호 알림 묶음을 렌더러에 보낼 변경으로 적는다(내부 virtual hook보다 먼저).
     void SyncRenderChanges(Span<const InstanceIndexUpdate> updates) noexcept;
+    // 인스턴스가 0개가 되었거나 0개에서 늘었으면 렌더 상태를 없애거나 만든다.
+    void SyncRenderState() noexcept;
     // 인스턴스를 total개로 늘리기 전에 변경을 적을 자리를 잡는다.
     Result<void> ReserveRenderChanges(usize total) noexcept;
     // [first, first + count)의 custom data가 바뀐 것을 적는다.
