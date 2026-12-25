@@ -13,6 +13,7 @@
 #include <EditorViewport/EditorPreviewMesh.h>
 #include <Object/AssetId.h>
 #include <Object/Object.h>
+#include <RenderData/MaterialEnums.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::editor {
@@ -127,6 +128,11 @@ public:
     // 오른쪽 아래에 셰이더 수를 보인다("Shaders: N" — 12.5절 MED34). 0이면 지운다.
     void SetShaderCount(uint32 count) noexcept;
 
+    // 머티리얼 전체 대신 노드 node를 보인다고 알린다(12.5b절 MED52). 보일 내용은 applying의 사본이
+    // 정하므로 MaterialApplyFlow::SetViewedNode를 먼저 부른다. banner는 뷰포트 위쪽의 띠에 쓸
+    // 글이다. 0과 빈 글이면 머티리얼로 돌아간다. 새 모습이 올 때까지 준비 중이라고 알린다.
+    void SetViewedNode(Guid node, const Text& banner) noexcept;
+
     // 메시 선택기에 쓰는 셸 서비스다(셸 밖이면 null).
     ShellAssetBrowsing* Browsing() const noexcept {
         return browsing_;
@@ -148,6 +154,12 @@ public:
     // (MaterialSkeletalMesh.ppm — 프로젝트에 하나라도 있을 때)를 캡처한 뒤 처음으로 되돌린다.
     // context에 프레임·캡처 함수가 없으면 아무것도 보지 않고 참이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
+    // 프레임을 그리고 캡처하며 미리보기를 볼 수 있는 실행인가다.
+    bool CanSelfCheck(const PanelSelfCheckContext& context) const noexcept;
+    // self-test 검사다: 지금 모습이 보일 때까지 기다린다. capture가 있으면 캡처한다.
+    // expectsChange면 앞의 검사 뒤로 그림이 바뀌었어야 한다.
+    bool SelfCheckPicture(const PanelSelfCheckContext& context, StringView capture,
+                          bool expectsChange) noexcept;
 
 private:
     // --- PreviewWorldFrameClient --- 문서·메시·머티리얼의 바뀜을 본다(6.3절 4).
@@ -156,7 +168,7 @@ private:
     // 편집 중인 머티리얼에서 미리보기가 읽는 값이다.
     struct EditedValues {
         AssetId mesh{};
-        bool isSurface = true;
+        MaterialDomain domain = MaterialDomain::Surface;
     };
 
     Result<EditedValues> ReadEdited() const noexcept;
@@ -179,6 +191,9 @@ private:
     void UpdateAsset() noexcept;
     void UpdateSlots() noexcept;
     void UpdateProblem() noexcept;
+    // 편집 중인 머티리얼을 메시에 보일 수 있는 도메인인가다. 노드 하나는 UI와 Post Process만 빼고
+    // Surface로 보인다(12.5b절 MED49).
+    bool IsDomainShown() const noexcept;
     Optional<Box<double>> TargetBounds() const noexcept;
     // --- self-test --- (사용자 설정은 건드리지 않는다)
     bool WaitUntilShown(const PanelSelfCheckContext& context) noexcept;
@@ -223,6 +238,10 @@ private:
     AssetId shownOn_{};
     // 그 메시의 셰이더를 더한 미리보기 에셋이 아직 화면에 오지 않았다.
     bool isAdapting_ = false;
+    // 머티리얼 대신 보이는 노드다(없으면 0).
+    Guid viewedNode_{};
+    // 바뀐 노드의 모습이 아직 화면에 오지 않았다.
+    bool isSwitchingNode_ = false;
     // 메시가 보이고 로드가 끝났는데 머티리얼이 렌더 캐시에 없는 프레임 수다.
     uint32 unknownFrames_ = 0;
     MaterialPreviewProblem problem_ = MaterialPreviewProblem::None;

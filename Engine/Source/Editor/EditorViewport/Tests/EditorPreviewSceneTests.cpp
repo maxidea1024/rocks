@@ -69,6 +69,8 @@ constexpr TypeId PreviewOtherType{0x5044, 2};
 // 아래 글 상자의 자식 자리다(그림, 안내 글 다음).
 constexpr usize PreviewNoticeChild = 2;
 constexpr usize PreviewCornerChild = 3;
+constexpr usize PreviewToolBarChild = 4;
+constexpr usize PreviewBannerChild = 5;
 
 bool Near(double a, double b) noexcept {
     return math::Abs(a - b) <= PreviewTolerance;
@@ -880,6 +882,43 @@ TEST(EditorPreviewViewport_CornerTextsDoNotOverlap) {
     viewport.SetCornerText(Text());
     REQUIRE(bench.Frame());
     CHECK(boxOf(PreviewNoticeChild).max.y == corner.max.y);
+}
+
+// 띠는 툴바 바로 아래에 가로로 꽉 차고 글은 그 안에 있다. 안내 글이 있어도 남고, 빈 글이면
+// 사라진다.
+TEST(EditorPreviewViewport_Banner) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    const auto boxOf = [&viewport](usize child) noexcept {
+        auto bounds = viewport.ChildAt(child)->GetGeometry().WindowBounds();
+        CHECK(bounds);
+        return bounds ? bounds.Value() : Box2<float>{};
+    };
+    CHECK(!viewport.IsBannerShown());
+    viewport.SetProblem(Invariant("Problem"));
+    viewport.SetBanner(Invariant("Previewing: Add"));
+    REQUIRE(bench.Frame());
+    REQUIRE(viewport.IsBannerShown());
+    const Box2<float> toolBar = boxOf(PreviewToolBarChild);
+    Box2<float> banner = boxOf(PreviewBannerChild);
+    CHECK(banner.min.x == 0.0f && banner.max.x == PreviewViewSize.x);
+    CHECK(banner.min.y == toolBar.max.y && banner.max.y > banner.min.y);
+
+    // 넘치는 글은 줄이고 띠의 높이는 그대로다.
+    const float height = banner.max.y - banner.min.y;
+    viewport.SetBanner(Invariant("Previewing: a node with a title that is much longer than the "
+                                 "whole width of this small preview viewport"));
+    REQUIRE(bench.Frame());
+    banner = boxOf(PreviewBannerChild);
+    CHECK(banner.max.x == PreviewViewSize.x && banner.max.y - banner.min.y == height);
+    auto label = viewport.ChildAt(PreviewBannerChild)->ChildAt(0)->GetGeometry().WindowBounds();
+    REQUIRE(label);
+    CHECK(label.Value().min.x > 0.0f && label.Value().max.x < PreviewViewSize.x);
+
+    viewport.SetBanner(Text());
+    REQUIRE(bench.Frame());
+    CHECK(!viewport.IsBannerShown());
 }
 
 // K를 누른 채 초점이 떠나면 뗌이 오지 않는다. 돌아온 뒤의 왼쪽 끌기는 카메라 조작이다.

@@ -252,8 +252,33 @@ Result<MaterialPreview::EditedValues> MaterialPreview::ReadEdited() const noexce
     }
 
     return Result<EditedValues>::Success(
-        {.mesh = pointer.Value()->preview.mesh.assetId,
-         .isSurface = pointer.Value()->traits.domain == MaterialDomain::Surface});
+        {.mesh = pointer.Value()->preview.mesh.assetId, .domain = pointer.Value()->traits.domain});
+}
+
+bool MaterialPreview::IsDomainShown() const noexcept {
+    if (viewedNode_ == Guid{}) {
+        return edited_.domain == MaterialDomain::Surface;
+    }
+
+    return edited_.domain != MaterialDomain::UserInterface &&
+           edited_.domain != MaterialDomain::PostProcess;
+}
+
+void MaterialPreview::SetViewedNode(Guid node, const Text& banner) noexcept {
+    if (document_ == nullptr) {
+        return;
+    }
+
+    viewport_->SetBanner(banner.Clone());
+    if (node == viewedNode_) {
+        return;
+    }
+
+    viewedNode_ = node;
+    isSwitchingNode_ = applying_ != nullptr;
+    if (scene_) {
+        UpdateProblem();
+    }
 }
 
 void MaterialPreview::Choose(const MaterialPreviewChoice& choice) noexcept {
@@ -521,15 +546,16 @@ void MaterialPreview::UpdateSlots() noexcept {
 }
 
 void MaterialPreview::UpdateProblem() noexcept {
-    if (isAdapting_ && !applying_->IsUpdating() &&
+    if ((isAdapting_ || isSwitchingNode_) && !applying_->IsUpdating() &&
         (scenes_ == nullptr || !scenes_->IsContentLoading())) {
         isAdapting_ = false;
+        isSwitchingNode_ = false;
     }
 
     MaterialPreviewProblem problem = MaterialPreviewProblem::None;
     bool isOld = false;
     bool isPreparing = false;
-    if (!edited_.isSurface) {
+    if (!IsDomainShown()) {
         problem = MaterialPreviewProblem::Domain;
     } else {
         const EditorPreviewMeshState mesh = mesh_.Read();
@@ -556,7 +582,8 @@ void MaterialPreview::UpdateProblem() noexcept {
             // 셰이더가 서기 전에는 장면이 검거나 비어 보이고, 스킨 메시의 셰이더가 서기 전에는 기본
             // 머티리얼이 보인다 — 준비 중임을 알린다.
             isPreparing = isWanted && materials != nullptr &&
-                          (!isKnown || info.state != MaterialRenderState::Ready || isAdapting_);
+                          (!isKnown || info.state != MaterialRenderState::Ready || isAdapting_ ||
+                           isSwitchingNode_);
         }
     }
 

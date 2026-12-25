@@ -41,6 +41,7 @@ class CommandList;
 class CommandSet;
 class DockManager;
 class Element;
+class MenuBuilder;
 class UiTimer;
 } // namespace rocks::ui
 
@@ -62,6 +63,7 @@ class MaterialFindWords;
 class MaterialNodeAssets;
 class MaterialNodePreviewBundles;
 class MaterialNodePreviews;
+class MaterialNodeViewing;
 class MaterialPalette;
 class MaterialPaletteFeed;
 class MaterialPinPresenter;
@@ -72,6 +74,7 @@ struct MaterialDiagnosisChange;
 class MessageLogListView;
 class PreviewSceneTab;
 class ShellExtensions;
+struct GraphContextMenuContext;
 struct PanelSelfCheckContext;
 
 // 머티리얼 편집기 창 하나를 지을 재료다. editor는 host의 공장 인자, commandSet은 편집기 명령 셋
@@ -191,6 +194,11 @@ public:
         return nodePreviews_;
     }
 
+    // 뷰포트로 보는 노드를 고르는 부품이다(시험·self-test).
+    const SharedPtr<MaterialNodeViewing>& NodeViewing() const noexcept {
+        return viewing_;
+    }
+
     // Viewport 탭의 미리보기다(툴바 묶음·시험).
     const SharedPtr<MaterialPreview>& Preview() const noexcept {
         return preview_;
@@ -255,11 +263,27 @@ private:
     Result<void> BuildStats(const MaterialEditorWindowArgs& args) noexcept;
     // Stats 목록에서 진단을 뗀다.
     void ReleaseStats() noexcept;
-    // 노드 그림을 만들고 노드 메뉴에 실시간 항목을 잇는다(MaterialEditorWindowNodePreviews.cpp). 이
-    // 실행이 그릴 수 없으면 Info 로그를 남기고 그림 없이 연다.
+    // 노드 그림을 만든다(MaterialEditorWindowNodePreviews.cpp). 이 실행이 그릴 수 없으면 Info
+    // 로그를 남기고 그림 없이 연다.
     Result<void> BuildNodePreviews(const MaterialEditorWindowArgs& args) noexcept;
-    // 캔버스에서 그림과 메뉴 항목을 떼고 셰이더와 텍스처를 놓는다.
+    // 캔버스에서 그림을 떼고 셰이더와 텍스처를 놓는다.
     void ReleaseNodePreviews() noexcept;
+    // 노드 메뉴에 Enable·Disable Realtime Preview를 더한다. 그림이 없는 노드에는 더하지 않는다.
+    static void AddRealtimePreviewEntry(const WeakPtr<GraphCanvas>& weak,
+                                        const GraphContextMenuContext& context,
+                                        ui::MenuBuilder& menu) noexcept;
+    // 뷰포트로 보는 노드와 노드 메뉴의 항목을 잇는다(MaterialEditorWindowNodeViewing.cpp).
+    Result<void> BuildNodeViewing(const MaterialEditorWindowArgs& args) noexcept;
+    void ReleaseNodeViewing() noexcept;
+    // 노드 메뉴에 머티리얼 편집기의 항목을 더한다.
+    static void ExtendNodeMenu(const WeakPtr<GraphCanvas>& canvas,
+                               const WeakPtr<MaterialNodeViewing>& weak,
+                               const GraphContextMenuContext& context,
+                               ui::MenuBuilder& menu) noexcept;
+    // node를 뷰포트와 그래프에 보인다(0이면 머티리얼로 돌아간다).
+    void ShowNode(Guid node, const Text& banner) noexcept;
+    // Update의 노드 보기 부분이다. 볼 수 있는 창일 때만 제목에 눈 단추를 둔다.
+    void UpdateNodeViewing() noexcept;
     // 끄거나 상자를 치는 중이 아니라 그래프를 읽어도 되는지다.
     bool CanReadGraph() const noexcept;
     // 지금 진단해도 되는지다(끄는 중이거나 놓은 창이면 거짓).
@@ -354,6 +378,10 @@ private:
     // 경고이며, 실시간과 모두 다시 만들기 명령이 그림을 다시 만든다. 그래프는 처음과 같아진다. 노드
     // 그림이 없거나 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckNodePreviews(const PanelSelfCheckContext& context) noexcept;
+    // 노드 보기 self-check다(MaterialEditor 12.5b절 ME6d3): 더한 노드를 보이면 미리보기 그림이
+    // 바뀌고 멈추면 돌아온다. 보는 노드를 지우면 멈춘다. 그래프는 처음과 같아진다. 읽기 전용이거나
+    // 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckNodeViewing(const PanelSelfCheckContext& context) noexcept;
     // 그래프에서 아무것도 없는 자리다(창 좌표, 없으면 빈 Optional).
     Optional<Vec2> EmptyGraphPoint() const noexcept;
     // 결과 노드에 있는 핀이 규칙이 보이라고 한 핀과 같은지다.
@@ -395,6 +423,10 @@ private:
     bool diagnosed_ = false;
     // 노드 그림이다(Release가 캔버스에서 뗀 뒤 멈춘다).
     SharedPtr<MaterialNodePreviews> nodePreviews_;
+    // 뷰포트로 보는 노드다(Release가 모델을 놓기 전에 멈춘다).
+    SharedPtr<MaterialNodeViewing> viewing_;
+    // 노드 제목에 눈 단추를 두었는지다.
+    bool offersNodeViewing_ = false;
     // 미리보기가 빌린다(Release가 미리보기를 놓은 뒤 멈춘다).
     SharedPtr<MaterialApplyFlow> apply_;
     SharedPtr<MaterialPreview> preview_;

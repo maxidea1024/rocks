@@ -45,7 +45,7 @@ namespace {
 // 키로 만드는 노드의 수다(9.2절 MEN4의 표).
 constexpr usize RegisteredNodeKeyCount = 21;
 // 편집기 창 명령의 수다(Home·Curve·Line·Search·Stats·Apply·Preview Material).
-constexpr usize MaterialEditorCommandCount = 10;
+constexpr usize MaterialEditorCommandCount = 11;
 
 } // namespace
 
@@ -163,6 +163,9 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
     REQUIRE(refresh != nullptr);
     CHECK(refresh->label.SourcePattern() == "Force Refresh Previews");
     CHECK((refresh->defaults.primary == ui::KeyChord{.key = input::Key::Space}));
+    const ui::CommandInfo* hovered = set->Find(editor::MaterialEditorPreviewHoveredNodeCommand);
+    REQUIRE(hovered != nullptr);
+    CHECK((hovered->defaults.primary == ui::KeyChord{.key = input::Key::Space, .shift = true}));
     CHECK(set->Commands().Size() == MaterialEditorCommandCount);
 
     Array<MenuOutlineItem> outline(allocator);

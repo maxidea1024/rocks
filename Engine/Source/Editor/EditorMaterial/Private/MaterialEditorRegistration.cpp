@@ -140,6 +140,10 @@ constexpr TextLiteral MaterialEditorRefreshPreviewsText =
     Loc("MaterialEditor.Commands.RefreshPreviews", "Force Refresh Previews");
 constexpr TextLiteral MaterialEditorRefreshPreviewsToolTip =
     Loc("MaterialEditor.Commands.RefreshPreviewsToolTip", "Forces a refresh of all previews");
+constexpr TextLiteral MaterialEditorPreviewHoveredNodeText =
+    Loc("MaterialEditor.Commands.PreviewHoveredNode", "Preview Hovered Node");
+constexpr TextLiteral MaterialEditorPreviewHoveredNodeToolTip =
+    Loc("MaterialEditor.Commands.PreviewHoveredNodeToolTip", "Previews the currently-hovered node");
 
 // 명령 정의 한 줄이다(단축키는 UE와 같다).
 struct MaterialEditorCommandRow {
@@ -170,6 +174,10 @@ constexpr MaterialEditorCommandRow MaterialEditorCommandRows[] = {
      MaterialEditorRefreshPreviewsText,
      MaterialEditorRefreshPreviewsToolTip,
      {.primary = {.key = input::Key::Space}, .secondary = {}}},
+    {MaterialEditorPreviewHoveredNodeCommand,
+     MaterialEditorPreviewHoveredNodeText,
+     MaterialEditorPreviewHoveredNodeToolTip,
+     {.primary = {.key = input::Key::Space, .shift = true}, .secondary = {}}},
 };
 
 // 메뉴 소유자 이름은 모듈 이름이다(다른 편집기 모듈과 같은 관례 — AssetBrowser·Inspector).

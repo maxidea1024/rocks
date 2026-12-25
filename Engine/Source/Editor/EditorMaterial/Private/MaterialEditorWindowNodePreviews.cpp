@@ -52,16 +52,13 @@ constexpr StringView NodePreviewCapture = "MaterialNodePreviews.ppm";
 // 셰이더 컴파일을 기다리는 한도다(초). 캐시가 빈 첫 실행은 오래 걸린다.
 constexpr double NodePreviewCheckSeconds = 300.0;
 
-void AddRealtimePreviewEntry(const WeakPtr<GraphCanvas>& weak,
-                             const GraphContextMenuContext& context,
-                             ui::MenuBuilder& menu) noexcept {
-    const SharedPtr<GraphCanvas> canvas = weak.Lock();
-    if (!canvas || context.kind != GraphContextMenuKind::Node ||
-        !(context.section == GraphContextMenuSections::NodeActionsStart)) {
-        return;
-    }
+} // namespace
 
-    const GraphNodeElement* element = canvas->FindNodeElement(context.node);
+void MaterialEditorWindow::AddRealtimePreviewEntry(const WeakPtr<GraphCanvas>& weak,
+                                                   const GraphContextMenuContext& context,
+                                                   ui::MenuBuilder& menu) noexcept {
+    const SharedPtr<GraphCanvas> canvas = weak.Lock();
+    const GraphNodeElement* element = canvas ? canvas->FindNodeElement(context.node) : nullptr;
     if (element == nullptr || !element->Content().bodyArrow) {
         return;
     }
@@ -83,8 +80,6 @@ void AddRealtimePreviewEntry(const WeakPtr<GraphCanvas>& weak,
         .toolTip = Text(isLive ? NodePreviewDisableToolTip : NodePreviewEnableToolTip)};
     menu.AddEntry(Text(isLive ? NodePreviewDisableText : NodePreviewEnableText), Move(action));
 }
-
-} // namespace
 
 Result<void>
 MaterialEditorWindow::BuildNodePreviews(const MaterialEditorWindowArgs& args) noexcept {
@@ -133,11 +128,6 @@ MaterialEditorWindow::BuildNodePreviews(const MaterialEditorWindowArgs& args) no
 
     nodePreviews_ = Move(made.Value());
     canvas_->SetNodeBodySource(SharedPtr<GraphNodeBodySource>(nodePreviews_));
-    canvas_->SetOnExtendContextMenu(GraphCanvas::ExtendContextMenuHandler::CreateLambda(
-        [weak = WeakPtr<GraphCanvas>(canvas_)](const GraphContextMenuContext& context,
-                                               ui::MenuBuilder& menu) noexcept {
-            AddRealtimePreviewEntry(weak, context, menu);
-        }));
     return Result<void>::Success();
 }
 
@@ -146,7 +136,6 @@ void MaterialEditorWindow::ReleaseNodePreviews() noexcept {
         return;
     }
 
-    canvas_->SetOnExtendContextMenu({});
     canvas_->SetNodeBodySource({});
     // 명령이 약하게 잡으므로 객체는 남긴다.
     nodePreviews_->Stop();

@@ -7,6 +7,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector4.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
@@ -22,7 +23,10 @@
 #include <EditorViewport/EditorViewportViewCommands.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/RemoteSession.h>
+#include <UiCore/ColorRef.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/StyleBrush.h>
+#include <UiCore/ThemeColors.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -45,6 +49,9 @@ constexpr TextLiteral PreviewPreparingHint =
 // 알림 글 상자의 가장 작은 높이와 viewport 가장자리까지의 여백이다.
 constexpr Vec2 PreviewNoticeMinimum{0.0f, 24.0f};
 constexpr float PreviewNoticeMargin = 8.0f;
+// 위쪽 띠다(UE FMaterialEditor::DrawMessages의 높이).
+constexpr float PreviewBannerHeight = 25.0f;
+constexpr Vec4 PreviewBannerPadding{8.0f, 0.0f, 8.0f, 0.0f};
 
 // 프로필을 넘길 수 있는 가장 작은 프로필 수다.
 constexpr usize MinimumProfilesToStep = 2;
@@ -105,6 +112,10 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
         return made;
     }
 
+    if (auto made = BuildBanner(); !made) {
+        return made;
+    }
+
     view_ = Move(view.Value());
     toolBarHost_ = Move(host.Value());
     hint_ = Move(hint.Value());
@@ -146,6 +157,10 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
 
     if (built) {
         built = TryAddChild(toolBarHost_);
+    }
+
+    if (built) {
+        built = TryAddChild(banner_);
     }
 
     if (!built) {
@@ -230,6 +245,68 @@ void EditorPreviewViewport::SetCornerText(Text&& text) noexcept {
     SetCorner(cornerText_, Move(text));
 }
 
+Result<void> EditorPreviewViewport::BuildBanner() noexcept {
+    auto label =
+        ui::MakePlainLabel(allocator_, shaper_, Text::FromValue(StringView()), ui::NormalFontSize);
+    if (!label) {
+        return Result<void>::Failure(label.Error());
+    }
+
+    label.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White));
+    if (auto shortened =
+            ui::EnableEllipsis(*label.Value(), allocator_, shaper_, ui::NormalFontSize);
+        !shortened) {
+        return shortened;
+    }
+
+    auto banner = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    if (!banner) {
+        return Result<void>::Failure(banner.Error());
+    }
+
+    Result<void> built =
+        banner.Value()->Construct({.content = label.Value(),
+                                   .padding = PreviewBannerPadding,
+                                   .desiredSize = Vec2{0.0f, PreviewBannerHeight},
+                                   .horizontalAlignment = ui::StackAlignment::Center,
+                                   .verticalAlignment = ui::StackAlignment::Center});
+    if (built) {
+        built = banner.Value()->SetStyleBrush(ui::StyleBrush::Color(ui::ThemeSlot::Primary));
+    }
+
+    if (!built) {
+        return built;
+    }
+
+    banner_ = Move(banner.Value());
+    bannerLabel_ = Move(label.Value());
+    banner_->SetVisibility(ui::Visibility::Collapsed);
+    return Result<void>::Success();
+}
+
+void EditorPreviewViewport::SetBanner(Text&& text) noexcept {
+    if (!banner_) {
+        return;
+    }
+
+    bool isShown = !text.IsEmpty();
+    if (isShown) {
+        if (auto bound = ui::BindPlainLabel(*bannerLabel_, shaper_, Move(text), ui::NormalFontSize);
+            !bound) {
+            isShown = false;
+            Log::Warning(LogEditorViewport, "The preview banner could not be shown ({Error})",
+                         ErrorCodeName(bound.Error()));
+        }
+    }
+
+    // 띠를 눌러도 viewport가 받는다.
+    banner_->SetVisibility(isShown ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
+}
+
+bool EditorPreviewViewport::IsBannerShown() const noexcept {
+    return banner_ && banner_->GetVisibility() != ui::Visibility::Collapsed;
+}
+
 Result<void> EditorPreviewViewport::BuildCornerBox(CornerBox& corner) noexcept {
     auto made = MakeViewportTextBox(allocator_, shaper_, PreviewNoticeMinimum);
     if (!made) {
@@ -274,7 +351,7 @@ void EditorPreviewViewport::UpdateCornerVisibility(CornerBox& corner) noexcept {
 }
 
 Result<void> EditorPreviewViewport::ArrangeCorners(const ui::Geometry& geometry,
-                                                   float bar) noexcept {
+                                                   float top) noexcept {
     const float available = math::Max(geometry.size.x - PreviewNoticeMargin * 2.0f, 0.0f);
     const auto place = [&](const CornerBox& corner, bool atRight, float bottom) noexcept {
         const Vec2 desired = corner.box->GetDesiredSize();
@@ -282,7 +359,7 @@ Result<void> EditorPreviewViewport::ArrangeCorners(const ui::Geometry& geometry,
         const float left =
             atRight ? geometry.size.x - PreviewNoticeMargin - size.x : PreviewNoticeMargin;
         return corner.box->ArrangeIfNeeded(
-            geometry.MakeChild(size, PreviewOffset(left, math::Max(bottom - size.y, bar)), {}, {}));
+            geometry.MakeChild(size, PreviewOffset(left, math::Max(bottom - size.y, top)), {}, {}));
     };
 
     float noticeBottom = geometry.size.y - PreviewNoticeMargin;
@@ -543,7 +620,15 @@ Result<void> EditorPreviewViewport::Arrange(const ui::Geometry& geometry) noexce
             size, PreviewOffset((width - size.x) * 0.5f, bar + (below - size.y) * 0.5f), {}, {}));
     }
 
-    return arranged ? ArrangeCorners(geometry, bar) : Move(arranged);
+    float top = bar;
+    if (arranged && IsBannerShown()) {
+        const float height = math::Min(banner_->GetDesiredSize().y, below);
+        arranged = banner_->ArrangeIfNeeded(
+            geometry.MakeChild({width, height}, PreviewOffset(0, bar), {}, {}));
+        top += height;
+    }
+
+    return arranged ? ArrangeCorners(geometry, top) : Move(arranged);
 }
 
 EditorPreviewHint EditorPreviewViewport::CurrentHint() const noexcept {

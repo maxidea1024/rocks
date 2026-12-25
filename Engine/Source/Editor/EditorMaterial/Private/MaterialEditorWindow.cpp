@@ -21,6 +21,7 @@
 #include "MaterialPinPresenter.h"
 #include "MaterialStatsListing.h"
 #include "NodePreviews/MaterialNodePreviews.h"
+#include "NodePreviews/MaterialNodeViewing.h"
 #include "Preview/MaterialPreview.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -198,6 +199,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
 
     if (built) {
         built = BuildDocks(args);
+    }
+
+    if (built) {
+        built = BuildNodeViewing(args);
     }
 
     if (built) {
@@ -535,7 +540,8 @@ Result<void> MaterialEditorWindow::BuildCommands(const MaterialEditorWindowArgs&
                                        .docks = WeakPtr<ui::DockManager>(docks_),
                                        .find = WeakPtr<GraphFindResults>(find_),
                                        .apply = WeakPtr<MaterialApplyFlow>(apply_),
-                                       .previews = WeakPtr<MaterialNodePreviews>(nodePreviews_)},
+                                       .previews = WeakPtr<MaterialNodePreviews>(nodePreviews_),
+                                       .viewing = WeakPtr<MaterialNodeViewing>(viewing_)},
                                       output.Value());
     if (!commands) {
         return Result<void>::Failure(commands.Error());
@@ -1002,6 +1008,11 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // 노드 보기(12.5b절): 고른 노드가 뷰포트의 메시에 보이고 멈추면 돌아온다.
+    if (!SelfCheckNodeViewing(context)) {
+        passed = false;
+    }
+
     // 적용(12.4절): 바꾼 뒤에만 Apply가 켜지고, Live Update를 끄면 미리보기가 멈춘다.
     if (!SelfCheckApply(context)) {
         passed = false;
@@ -1021,6 +1032,7 @@ void MaterialEditorWindow::Release() noexcept {
         paletteFeed_->Stop();
     }
 
+    ReleaseNodeViewing();
     if (previewScene_) {
         previewScene_->Release();
     }

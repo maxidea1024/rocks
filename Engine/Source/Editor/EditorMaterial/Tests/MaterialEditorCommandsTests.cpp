@@ -52,7 +52,9 @@ bool DefineMaterialTestCommands(ui::CommandSet& set) noexcept {
            set.Add(editor::MaterialEditorAllNodePreviewsCommand,
                    Text(Invariant("All Node Previews")), {}) &&
            set.Add(editor::MaterialEditorRefreshPreviewsCommand,
-                   Text(Invariant("Force Refresh Previews")), {});
+                   Text(Invariant("Force Refresh Previews")), {}) &&
+           set.Add(editor::MaterialEditorPreviewHoveredNodeCommand,
+                   Text(Invariant("Preview Hovered Node")), {});
 }
 
 TEST(MaterialEditor_WindowCommandsOutliveTheWindow) {
@@ -97,6 +99,7 @@ TEST(MaterialEditor_WindowCommandsOutliveTheWindow) {
     CHECK(!list->IsEnabled(editor::MaterialEditorRealtimeNodesCommand) &&
           !list->IsEnabled(editor::MaterialEditorAllNodePreviewsCommand) &&
           !list->IsEnabled(editor::MaterialEditorRefreshPreviewsCommand));
+    CHECK(!list->IsEnabled(editor::MaterialEditorPreviewHoveredNodeCommand));
 
     const int32 zoom = bench.canvas->View().zoomLevel;
     REQUIRE(list->Execute(editor::MaterialEditorHomeCommand));

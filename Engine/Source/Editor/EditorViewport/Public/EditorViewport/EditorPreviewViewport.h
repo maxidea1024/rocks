@@ -186,6 +186,9 @@ public:
     // 오른쪽 아래에 보이는 글이다(예: 머티리얼의 셰이더 수). 규칙은 SetNotice와 같다. 두 글이 한
     // 줄에 들어가지 않으면 알림 글이 한 줄 위로 간다.
     void SetCornerText(Text&& text) noexcept;
+    // 툴바 아래에 가로로 긴 띠를 두고 글을 가운데에 쓴다(예: 머티리얼 대신 보이는 노드의 이름). 이
+    // 화면이 무엇을 보이는지 알리는 글이라 안내 글이 있어도 남는다. 빈 글이면 지운다.
+    void SetBanner(Text&& text) noexcept;
     // 장면은 그려지지만 보여 줄 것(머티리얼 셰이더 등)이 아직 준비 중인가다. 참이면 앞 그림이
     // 있어도 "Preparing preview..."를 보인다. 기본은 거짓이다.
     void SetPreparing(bool preparing) noexcept;
@@ -193,6 +196,7 @@ public:
     // 알림 글이 지금 보이는가다(시험·진단).
     bool IsNoticeShown() const noexcept;
     bool IsCornerTextShown() const noexcept;
+    bool IsBannerShown() const noexcept;
 
     // 다음 프레임에 툴바를 다시 짓는다(에셋 편집기가 더한 묶음의 글·아이콘·켜짐이 바뀐 뒤 —
     // 머티리얼 미리보기의 도형 아이콘, 메시 미리보기의 LOD). 아직 툴바가 없으면 무동작이다(지을 때
@@ -288,8 +292,9 @@ private:
     Result<void> BuildCornerBox(CornerBox& corner) noexcept;
     void SetCorner(CornerBox& corner, Text&& text) noexcept;
     void UpdateCornerVisibility(CornerBox& corner) noexcept;
-    // 보이는 두 상자를 bar 아래에 놓는다.
-    Result<void> ArrangeCorners(const ui::Geometry& geometry, float bar) noexcept;
+    Result<void> BuildBanner() noexcept;
+    // 보이는 두 상자를 top 아래에 놓는다.
+    Result<void> ArrangeCorners(const ui::Geometry& geometry, float top) noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -304,6 +309,8 @@ private:
     SharedPtr<ui::TextLabel> hint_{};
     CornerBox notice_{};
     CornerBox cornerText_{};
+    SharedPtr<ui::Frame> banner_{};
+    SharedPtr<ui::TextLabel> bannerLabel_{};
     SharedPtr<ui::CommandList> commands_{};
     EditorViewportToolbarTarget toolbarTarget_{};
     EditorPreviewViewportContext toolbarContext_{};

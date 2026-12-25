@@ -7,6 +7,7 @@
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
 #include "NodePreviews/MaterialNodePreviews.h"
+#include "NodePreviews/MaterialNodeViewing.h"
 
 #include <EditorMaterial/MaterialEditorIds.h>
 
@@ -147,6 +148,24 @@ MaterialRefreshPreviewsAction(const WeakPtr<MaterialNodePreviews>& weak) noexcep
             .canExecute = HasNodePreviews(weak)};
 }
 
+ui::CommandAction
+MaterialPreviewHoveredNodeAction(const MaterialEditorCommandTargets& targets) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda(
+                [canvas = targets.canvas, viewing = targets.viewing]() noexcept {
+                    const SharedPtr<GraphCanvas> shown = LockOpenGraphCanvas(canvas);
+                    const SharedPtr<MaterialNodeViewing> target = viewing.Lock();
+                    if (shown && target) {
+                        const Optional<Guid>& hovered = shown->HoveredNode();
+                        target->Toggle(hovered ? *hovered : Guid{});
+                    }
+                }),
+            .canExecute = Delegate<bool()>::CreateLambda(
+                [canvas = targets.canvas, viewing = targets.viewing]() noexcept {
+                    const SharedPtr<MaterialNodeViewing> target = viewing.Lock();
+                    return LockOpenGraphCanvas(canvas) && target && target->IsAvailable();
+                })};
+}
+
 } // namespace
 
 Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
@@ -215,6 +234,11 @@ Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
     if (mapped) {
         mapped = list.Map(MaterialEditorRefreshPreviewsCommand,
                           MaterialRefreshPreviewsAction(targets.previews));
+    }
+
+    if (mapped) {
+        mapped = list.Map(MaterialEditorPreviewHoveredNodeCommand,
+                          MaterialPreviewHoveredNodeAction(targets));
     }
 
     if (!mapped) {

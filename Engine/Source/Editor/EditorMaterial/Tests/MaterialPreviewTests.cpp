@@ -139,6 +139,40 @@ TEST(MaterialPreview_TellsLiveUpdateIsOff) {
     flow.Value()->Stop();
 }
 
+// 노드 하나를 보는 동안에는 메시에 쓸 수 없는 도메인도 보인다. UI와 Post Process는 노드도 그
+// 도메인이라 그대로 보이지 않는다(12.5b절 MED49). 띠는 멈추면 사라진다.
+TEST(MaterialPreview_ViewedNodeDomain) {
+    MaterialBench bench;
+    REQUIRE(bench.ok && bench.WriteMesh(PreviewMeshA));
+    REQUIRE(bench.preview->Build(bench.Args(), bench.preferences));
+    REQUIRE(bench.WriteDomain(MaterialDomain::LightFunction));
+    bench.SceneFrame();
+    CHECK(bench.preview->Problem() == MaterialPreviewProblem::Domain);
+    const Guid node{0x4d53, 1};
+    bench.preview->SetViewedNode(node, Invariant("Previewing: Add"));
+    CHECK(bench.preview->Problem() != MaterialPreviewProblem::Domain);
+    CHECK(bench.IsMeshVisible() && bench.preview->Viewport()->IsBannerShown());
+
+    REQUIRE(bench.WriteDomain(MaterialDomain::UserInterface));
+    bench.SceneFrame();
+    CHECK(bench.preview->Problem() == MaterialPreviewProblem::Domain);
+    REQUIRE(bench.WriteDomain(MaterialDomain::PostProcess));
+    bench.SceneFrame();
+    CHECK(bench.preview->Problem() == MaterialPreviewProblem::Domain);
+    REQUIRE(bench.WriteDomain(MaterialDomain::LightFunction));
+    bench.SceneFrame();
+    CHECK(bench.IsMeshVisible());
+
+    bench.preview->SetViewedNode({}, Text());
+    CHECK(bench.preview->Problem() == MaterialPreviewProblem::Domain);
+    CHECK(!bench.IsMeshVisible() && !bench.preview->Viewport()->IsBannerShown());
+
+    // 놓은 뒤에는 아무 일도 없다.
+    bench.preview->Release();
+    bench.preview->SetViewedNode(node, Invariant("Previewing: Add"));
+    CHECK(!bench.preview->Viewport()->IsBannerShown());
+}
+
 // 메뉴는 도형 다섯(라디오)과 "Mesh...", Material Slots 하위 메뉴다. 고르면 체크가 옮겨 가고, 에셋
 // 선택기를 만들 셸 서비스가 없으면 하위 메뉴가 꺼진다. 미리보기를 놓은 뒤에는 아무 일도 없다.
 TEST(MaterialPreview_Menu) {

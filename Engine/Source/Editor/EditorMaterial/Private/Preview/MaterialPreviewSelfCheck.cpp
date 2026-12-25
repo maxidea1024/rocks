@@ -208,9 +208,19 @@ bool MaterialPreview::CaptureSkeletalMesh(const PanelSelfCheckContext& context) 
     return !isFound;
 }
 
+bool MaterialPreview::CanSelfCheck(const PanelSelfCheckContext& context) const noexcept {
+    return context.drawFrames.IsBound() && context.capture.IsBound() && scene_ &&
+           scenes_ != nullptr;
+}
+
+bool MaterialPreview::SelfCheckPicture(const PanelSelfCheckContext& context, StringView capture,
+                                       bool expectsChange) noexcept {
+    return WaitUntilShown(context) && (capture.IsEmpty() || context.capture.Execute(capture)) &&
+           HasChanged(context, expectsChange ? MaterialPreviewMinimumChange : 0.0f);
+}
+
 bool MaterialPreview::SelfCheck(const PanelSelfCheckContext& context) noexcept {
-    if (!context.drawFrames.IsBound() || !context.capture.IsBound() || !scene_ ||
-        scenes_ == nullptr) {
+    if (!CanSelfCheck(context)) {
         return true;
     }
 
