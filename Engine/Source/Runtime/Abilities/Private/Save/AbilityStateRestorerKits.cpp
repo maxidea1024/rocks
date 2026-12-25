@@ -76,6 +76,36 @@ void AbilityStateRestorer::KeepUnsavable() noexcept {
     }
 }
 
+Result<void> AbilityStateRestorer::OrderKits() noexcept {
+    Array<SharedPtr<GivenKit>> ordered(*allocator_);
+    if (auto reserved = ordered.TryReserve(nextKits_.Size()); !reserved) {
+        return reserved;
+    }
+
+    usize next = 0;
+    const auto takeKept = [&]() noexcept {
+        (void)ordered.TryPushBack(keptKits_[next]);
+        ++next;
+    };
+    for (const SharedPtr<GivenKit>& kit : kits_) {
+        // 저장한 것이 이어 쓴 번호가 앞의 목록에서 받은 순서를 말한다.
+        while (kit && next < keptKits_.Size() && keptKits_[next]->serial < kit->serial) {
+            takeKept();
+        }
+
+        if (kit) {
+            (void)ordered.TryPushBack(kit);
+        }
+    }
+
+    while (next < keptKits_.Size()) {
+        takeKept();
+    }
+
+    nextKits_ = Move(ordered);
+    return Result<void>::Success();
+}
+
 bool AbilityStateRestorer::LosesItems(usize index) const noexcept {
     return !kits_[index] || !saved_.kits[index].given;
 }
@@ -294,13 +324,16 @@ void AbilityStateRestorer::FinishKits() noexcept {
         }
     }
 
-    // 저장한 것이 아니므로 세지 않는다. 주지 못한 까닭은 로그에 있다.
+    // 저장한 것이 아니므로 세지 않는다. 주지 못한 까닭은 로그에 있다. 그사이 게임이 뺐으면 그때 다
+    // 거두었다.
     for (const SharedPtr<GivenKit>& kit : keptKits_) {
         if (state_.IsClosed()) {
             return;
         }
 
-        (void)state_.Kits().FinishRestored(kit);
+        if (kit->state == GivenKit::State::Reading) {
+            (void)state_.Kits().FinishRestored(kit);
+        }
     }
 }
 

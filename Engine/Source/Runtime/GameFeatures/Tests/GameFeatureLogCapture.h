@@ -88,6 +88,12 @@ struct GameFeatureLogs {
         (void)system.Pump();
     }
 
+    // 지금까지 Warning과 Error가 없는지다. 상태가 바뀔 때마다 남는 Info는 보지 않는다.
+    bool IsQuiet() noexcept {
+        Pump();
+        return text.Count("Warning: ") == 0 && text.Count("Error: ") == 0;
+    }
+
     SystemAllocator allocator;
     GameFeatureLogText text;
     LogSystem system;

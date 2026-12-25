@@ -1,8 +1,6 @@
 #include "../Private/Script/AbilityStateText.h"
-#include "AbilitySaveTestSupport.h"
+#include "AbilityKitSaveTestSupport.h"
 
-#include <Abilities/AbilityKit.generated.h>
-#include <Abilities/AbilityKit.h>
 #include <Abilities/AbilityKitHandle.h>
 #include <Abilities/AbilityKitOptions.h>
 #include <Abilities/AbilityKitTemplate.h>
@@ -29,6 +27,13 @@ using abilities_fixture::TestGuardVitalsSet;
 using abilities_fixture::TestPowerSet;
 using abilities_fixture::TestVitalsSet;
 using ability_test::AbilityLogs;
+using ability_test::AxeStrength;
+using ability_test::BoostHealth;
+using ability_test::ChargeHealth;
+using ability_test::ChargeLimit;
+using ability_test::KitSaveScene;
+using ability_test::OwnMaxHealth;
+using ability_test::RaisedStrength;
 using ability_test::Same;
 using ability_test::SaveScene;
 using ability_test::TestAbility;
@@ -37,119 +42,6 @@ using Kind = AbilityEffectEventKind;
 
 // 매니페스트에 없는 에셋이다.
 constexpr uint64 MissingPackage = 0x3f;
-constexpr float OwnMaxHealth = 100.0f;
-constexpr float BoostHealth = 50.0f;
-constexpr float ChargeHealth = 10.0f;
-constexpr uint32 ChargeLimit = 3;
-constexpr float AxeStrength = 25.0f;
-constexpr float RaisedStrength = 40.0f;
-
-// 도끼는 힘 25인 TestPowerSet, 최대 체력 +50, 쌓이는 최대 체력 +10, 능력 하나를 준다. 반지는
-// TestPowerSet과 쌓이는 최대 체력 +10을 준다.
-struct KitSaveScene : SaveScene {
-    KitSaveScene() noexcept
-        : boost(Buff("maxHealth", BoostHealth)), charge(Buff("maxHealth", ChargeHealth)),
-          dash(assets.Definition()), axe(assets.Kit()), ring(assets.Kit()) {
-        assets.Edit(charge).stacking = EffectStacking::ByTarget;
-        assets.Edit(charge).stackLimit = ChargeLimit;
-        assets.AddInitial(assets.AddKitSet(axe, TypeIdOf<TestPowerSet>()), "strength", AxeStrength);
-        assets.AddKitEffect(axe, boost);
-        assets.AddKitEffect(axe, charge);
-        assets.AddKitAbility(axe, dash);
-        (void)assets.AddKitSet(ring, TypeIdOf<TestPowerSet>());
-        assets.AddKitEffect(ring, charge);
-    }
-
-    AbilitySystemComponent& Abilities() noexcept {
-        return world.Abilities(owner);
-    }
-
-    SoftObjectRef<AbilityKit> KitRef(ObjectHandle kit) noexcept {
-        SoftObjectRef<AbilityKit> ref(world.system);
-        if (!ref.TryAssign(assets.Get<AbilityKit>(kit).Id(), {})) {
-            platform::Fatal("Test asset reference could not be made");
-        }
-
-        return ref;
-    }
-
-    // owner가 받는다. 읽지는 않는다. 주지 못하면 Fatal이다.
-    AbilityKitHandle Request(ObjectHandle kit, const AbilityKitOptions& options = {}) noexcept {
-        const auto given = Abilities().GiveKit(KitRef(kit), options);
-        if (!given) {
-            platform::Fatal("Test ability kit could not be given");
-        }
-
-        return given.Value();
-    }
-
-    AbilityKitHandle GiveKit(ObjectHandle kit, const AbilityKitOptions& options = {}) noexcept {
-        const AbilityKitHandle given = Request(kit, options);
-        Settle();
-        return given;
-    }
-
-    AbilityKitHandle Find(ObjectHandle component, ObjectHandle kit) noexcept {
-        return world.Abilities(component).FindKit(KitRef(kit));
-    }
-
-    bool HasPower(ObjectHandle component) noexcept {
-        return !world.Abilities(component).FindAttributeSet(TypeIdOf<TestPowerSet>()).IsNull();
-    }
-
-    float Strength(ObjectHandle component) noexcept {
-        return world.Current(component, strength);
-    }
-
-    // component가 도끼 하나가 준 것을 모두 가졌는지다. 힘은 power다.
-    bool HasAxe(ObjectHandle component, float power) noexcept {
-        return HasPower(component) && Strength(component) == power &&
-               Effects(component).Size() == 2 && Given(component).Size() == 1 &&
-               MaxHealth(component) == OwnMaxHealth + BoostHealth + ChargeHealth;
-    }
-
-    // AbilityKit이 준 것이 아무것도 남지 않았는지다.
-    bool IsBare(ObjectHandle component) noexcept {
-        Array<AbilityKitHandle> kits(world.system);
-        return world.Abilities(component).GivenKits(kits) && kits.IsEmpty() &&
-               !HasPower(component) && Effects(component).IsEmpty() && Given(component).IsEmpty() &&
-               MaxHealth(component) == OwnMaxHealth;
-    }
-
-    template <class Function>
-    void OnCall(Function function) noexcept {
-        auto made = decltype(probe.hook)::TryCreate(world.system, Move(function));
-        if (!made) {
-            platform::Fatal("Test function could not be made");
-        }
-
-        probe.hook = Move(made.Value());
-    }
-
-    // set만 주는 AbilityKit이다. Start 전에 만든다.
-    ObjectHandle KitWith(TypeId set) noexcept {
-        const ObjectHandle kit = assets.Kit();
-        (void)assets.AddKitSet(kit, set);
-        return kit;
-    }
-
-    // component의 체력 묶음이 바로 Set인지다.
-    template <class Set>
-    bool HasExactly(ObjectHandle component) noexcept {
-        const ObjectHandle set =
-            world.Abilities(component).FindAttributeSet(TypeIdOf<TestVitalsSet>());
-        const ObjectAccessScope scope(world.world->Access());
-        const auto type = world.world->Objects().AcquireType(world.world->Access(), set);
-        return type && type.Value().Id() == TypeIdOf<Set>();
-    }
-
-    ObjectHandle boost;
-    ObjectHandle charge;
-    ObjectHandle dash;
-    ObjectHandle axe;
-    ObjectHandle ring;
-    AttributeKey strength = AttributeKey::Of<TestPowerSet>("strength");
-};
 
 } // namespace
 
@@ -676,197 +568,7 @@ TEST(AbilityKitSave_ComponentMayLeave) {
     CHECK(Same(saved, scene.Save(scene.owner)) && logs.Took(0));
 }
 
-// --- 저장하지 않는 것 ---
-
-// savable을 끈 것은 저장에 없고, 복구해도 그대로 남는다.
-TEST(AbilityKitSave_KeepsWhatIsNotSaved) {
-    KitSaveScene scene;
-    AbilityLogs logs;
-    scene.Start();
-    AbilitySystemComponent& abilities = scene.Abilities();
-    const ObjectHandle weapon = scene.world.Spawn();
-    const AbilityKitHandle axe =
-        scene.GiveKit(scene.axe, {.sourceObject = weapon, .savable = false});
-    const AbilityKitHandle ring = scene.GiveKit(scene.ring);
-    REQUIRE(scene.MaxHealth(scene.owner) == 170.0f);
-    REQUIRE(abilities.SetAttributeBase(scene.strength, RaisedStrength));
-    // 반지의 몫만 저장한다. 알릴 일도 아니다. 함께 가진 묶음의 값은 반지 때문에 저장한다.
-    const AbilitySaveState saved = scene.Save(scene.owner);
-    CHECK(logs.Took(0));
-    REQUIRE(saved.kits.Size() == 1 && saved.effects.Size() == 1);
-    CHECK(saved.kits[0].kit.asset == scene.assets.Get<AbilityKit>(scene.ring).Id());
-    CHECK(saved.effects[0].stacks == 1 && saved.abilities.IsEmpty());
-
-    REQUIRE(abilities.SetAttributeBase(scene.strength, 1.0f));
-    CHECK(scene.Restore(scene.owner, saved).IsClean());
-    CHECK(abilities.IsKitReady(axe) && abilities.KitSourceObject(axe) == weapon);
-    CHECK(abilities.IsKitReady(ring) && scene.Strength(scene.owner) == RaisedStrength);
-    CHECK(scene.MaxHealth(scene.owner) == 170.0f && scene.Given(scene.owner).Size() == 1);
-    CHECK(Same(saved, scene.Save(scene.owner)));
-
-    // 새 컴포넌트에는 저장한 것만 돌아온다.
-    const ObjectHandle second = scene.Fresh();
-    CHECK(scene.Restore(second, saved).IsClean() && scene.MaxHealth(second) == 110.0f);
-    CHECK(scene.Find(second, scene.axe).IsNull() && scene.Given(second).IsEmpty());
-
-    // 돌아온 뒤에도 준 만큼만 거둔다.
-    CHECK(abilities.RemoveKit(axe) && scene.MaxHealth(scene.owner) == 110.0f);
-    CHECK(scene.HasPower(scene.owner) && scene.Given(scene.owner).IsEmpty());
-    CHECK(abilities.RemoveKit(ring) && scene.IsBare(scene.owner) && logs.Took(0));
-}
-
-// 저장하지 않는 것만 가진 묶음은 저장에도 없다. 복구해도 떨어지지 않고 지금 값이 남는다.
-TEST(AbilityKitSave_KeepsASetOfItsOwn) {
-    KitSaveScene scene;
-    AbilityLogs logs;
-    scene.Start();
-    AbilitySystemComponent& abilities = scene.Abilities();
-    const AbilityKitHandle axe = scene.GiveKit(scene.axe, {.savable = false});
-    const ObjectHandle set = abilities.FindAttributeSet(TypeIdOf<TestPowerSet>());
-    const AbilitySaveState saved = scene.Save(scene.owner);
-    CHECK(saved.kits.IsEmpty() && saved.effects.IsEmpty() && saved.abilities.IsEmpty());
-    REQUIRE(abilities.SetAttributeBase(scene.strength, RaisedStrength));
-    CHECK(scene.Restore(scene.owner, saved).IsClean());
-    CHECK(abilities.FindAttributeSet(TypeIdOf<TestPowerSet>()) == set);
-    CHECK(scene.HasAxe(scene.owner, RaisedStrength));
-    // 묶음이 없는 컴포넌트에도 빠진 수치 없이 돌아온다.
-    const ObjectHandle second = scene.Fresh();
-    CHECK(scene.Restore(second, saved).IsClean() && scene.IsBare(second));
-    CHECK(abilities.RemoveKit(axe) && scene.IsBare(scene.owner) && logs.Took(0));
-}
-
-// 같은 에셋을 저장하는 것과 저장하지 않는 것으로 받아도 handle이 섞이지 않는다.
-TEST(AbilityKitSave_KeepsHandlesOfTheSameAsset) {
-    KitSaveScene scene;
-    AbilityLogs logs;
-    scene.Start();
-    AbilitySystemComponent& abilities = scene.Abilities();
-    const AbilityKitHandle first = scene.GiveKit(scene.axe);
-    const AbilityKitHandle kept = scene.GiveKit(scene.axe, {.savable = false});
-    REQUIRE(scene.MaxHealth(scene.owner) == 220.0f);
-    const AbilitySaveState saved = scene.Save(scene.owner);
-    REQUIRE(saved.kits.Size() == 1);
-    CHECK(scene.Restore(scene.owner, saved).IsClean());
-    CHECK(abilities.IsKitReady(first) && abilities.IsKitReady(kept));
-    CHECK(scene.MaxHealth(scene.owner) == 220.0f && scene.Given(scene.owner).Size() == 2);
-    CHECK(abilities.RemoveKit(kept) && scene.HasAxe(scene.owner, AxeStrength));
-    // 저장에 없으면 저장하는 것만 사라진다.
-    const AbilityKitHandle again = scene.GiveKit(scene.axe, {.savable = false});
-    AbilitySaveState empty = scene.Save(scene.Fresh());
-    CHECK(scene.Restore(scene.owner, empty).IsClean());
-    CHECK(!abilities.HasKit(first) && abilities.IsKitReady(again));
-    CHECK(scene.HasAxe(scene.owner, AxeStrength) && logs.Took(0));
-}
-
-// 즉시 효과가 바꾼 값은 저장한 수치에 이미 들었다. 다시 걸지 않는다.
-TEST(AbilityKitSave_DoesNotRepeatInstantEffects) {
-    KitSaveScene scene;
-    AbilityLogs logs;
-    const ObjectHandle wound = scene.assets.Effect();
-    (void)scene.assets.Modifier(wound, "health", AttributeOp::Add,
-                                scene.assets.Leveled(wound, -10.0f));
-    const ObjectHandle curse = scene.assets.Kit();
-    scene.assets.AddKitEffect(curse, wound);
-    scene.assets.AddKitEffect(curse, scene.boost);
-    scene.Start();
-    const AbilityKitHandle given = scene.GiveKit(curse, {.savable = false});
-    REQUIRE(scene.Health(scene.owner) == 90.0f && scene.MaxHealth(scene.owner) == 150.0f);
-    const AbilitySaveState saved = scene.Save(scene.owner);
-    for (uint32 round = 0; round < 2; ++round) {
-        CHECK(scene.Restore(scene.owner, saved).IsClean());
-        CHECK(scene.Health(scene.owner) == 90.0f && scene.MaxHealth(scene.owner) == 150.0f);
-    }
-
-    CHECK(scene.Abilities().RemoveKit(given) && scene.Health(scene.owner) == 90.0f);
-    CHECK(scene.MaxHealth(scene.owner) == OwnMaxHealth && logs.Took(0));
-}
-
-// 아직 읽는 중이던 것도 남아서, 다 읽으면 받는다.
-TEST(AbilityKitSave_KeepsWhatIsStillLoading) {
-    KitSaveScene scene;
-    AbilityLogs logs;
-    scene.Start();
-    const AbilitySaveState saved = scene.Save(scene.owner);
-    const AbilityStateLease lease = scene.Load(saved);
-    const AbilityKitHandle axe = scene.Request(scene.axe, {.savable = false});
-    REQUIRE(!scene.Abilities().IsKitReady(axe));
-    CHECK(scene.Save(scene.owner).kits.IsEmpty());
-    CHECK(scene.Abilities().RestoreState(saved, lease));
-    CHECK(scene.Abilities().HasKit(axe) && !scene.HasPower(scene.owner));
-    scene.Settle();
-    CHECK(scene.Abilities().IsKitReady(axe) && scene.HasAxe(scene.owner, AxeStrength));
-    CHECK(scene.Abilities().RemoveKit(axe) && scene.IsBare(scene.owner) && logs.Took(0));
-}
-
-// 복구가 다시 주는 가운데 빼면 모두 거둔다.
-TEST(AbilityKitSave_KeptKitMayBeRemovedDuringTheRestore) {
-    KitSaveScene scene;
-    AbilityLogs logs;
-    scene.Start();
-    AbilitySystemComponent& abilities = scene.Abilities();
-    const AbilityKitHandle axe = scene.GiveKit(scene.axe, {.savable = false});
-    const AbilitySaveState saved = scene.Save(scene.owner);
-    for (const TestAbilityCall moment : {TestAbilityCall::Removed, TestAbilityCall::Granted}) {
-        const AbilityKitHandle target =
-            abilities.HasKit(axe) ? axe : scene.GiveKit(scene.axe, {.savable = false});
-        uint32 calls = 0;
-        scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
-            if (call == moment && calls == 0) {
-                ++calls;
-                const auto removed = abilities.RemoveKit(target);
-                // 지우는 동안에는 바꿀 수 없다.
-                CHECK(moment == TestAbilityCall::Granted
-                          ? removed.IsOk()
-                          : !removed && removed.Error() == ErrorCode::Busy);
-            }
-        });
-        CHECK(scene.Restore(scene.owner, saved).IsClean() && calls == 1);
-        scene.probe.hook.Reset();
-        if (moment == TestAbilityCall::Granted) {
-            CHECK(!abilities.HasKit(target) && scene.IsBare(scene.owner));
-        } else {
-            CHECK(abilities.IsKitReady(target) && scene.HasAxe(scene.owner, AxeStrength));
-        }
-    }
-
-    CHECK(logs.Took(0));
-}
-
 // --- 할당 실패 ---
-
-// 남는 AbilityKit은 어느 할당이 실패해도 목록을 떠나지 않는다. 덜 받았으면 다시 복구할 때 받는다.
-TEST(AbilityKitSave_KeptKitSurvivesAllocationFailure) {
-    KitSaveScene scene;
-    AbilityLogs logs;
-    scene.Start();
-    AbilitySystemComponent& abilities = scene.Abilities();
-    const AbilityKitHandle axe = scene.GiveKit(scene.axe, {.savable = false});
-    (void)scene.GiveKit(scene.ring);
-    const AbilitySaveState saved = scene.Save(scene.owner);
-    const AbilityStateLease lease = scene.Load(saved);
-    uint32 refused = 0;
-    bool finished = false;
-    for (usize attempt = 1; !finished; ++attempt) {
-        scene.world.memory.FailOnAttempt(attempt);
-        const auto restored = abilities.RestoreState(saved, lease);
-        finished = scene.world.memory.Attempts() < attempt;
-        scene.world.memory.DisableFailure();
-        (void)logs.Took(0);
-        CHECK(abilities.HasKit(axe));
-        if (!restored) {
-            ++refused;
-            CHECK(restored.Error() == ErrorCode::OutOfMemory);
-            CHECK(Same(saved, scene.Save(scene.owner)) && abilities.IsKitReady(axe));
-            CHECK(scene.MaxHealth(scene.owner) == 170.0f);
-        }
-
-        CHECK(abilities.RestoreState(saved, lease) && abilities.IsKitReady(axe));
-        CHECK(Same(saved, scene.Save(scene.owner)) && scene.MaxHealth(scene.owner) == 170.0f);
-        CHECK(scene.Given(scene.owner).Size() == 1 && logs.Took(0));
-    }
-
-    CHECK(refused > 10);
-}
 
 // 준비하다 실패하면 붙였던 수치 묶음까지 되돌린다. 그 뒤에 실패해도 다시 복구할 수 있다.
 TEST(AbilityKitSave_SurvivesAllocationFailure) {

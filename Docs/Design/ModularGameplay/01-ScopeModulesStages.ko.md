@@ -89,6 +89,7 @@ MG5를 앞에 두는 까닭은 기능의 데이터 에셋과 콘텐츠가 플러
 
 ### 1.7 개정 이력
 
+- 개정 21(2026-12-25): `OnActorsRegenerated`를 프레임마다 오는 `OnWorldFrame`으로 바꿨다(7.2절). 능력을 주는 action은 다시 읽은 뒤뿐 아니라 받는 컴포넌트가 바쁠 때도 다음 프레임에 이어서 할 일이 있다.
 - 개정 20(2026-12-25): 능력을 주는 action(모듈 `AbilityFeatures`)에 필요한 것을 더했다. 7.2절 — Actor가 새 객체가 된 뒤의 `OnActorsRegenerated`. 6.2절 — `Validate`가 Registry를 받는다.
 - 개정 19(2026-12-25): `GameFrameworkComponent`의 `HasAuthority`를 없앴다. 네트워킹이 `Component::HasAuthority`를 객체 단위로 더했고(엔진 런타임 44.9절), UE의 것도 소유 Actor의 권한이다.
 - 개정 18(2026-12-24): 에셋 타입 모듈 목록에 빠져 있던 `GameFeatures`를 더했다(6.3절).

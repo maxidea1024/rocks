@@ -57,8 +57,7 @@ void GameFeatureActionRun::OnPlayerJoined(GameFeatureInstance& instance, World& 
     (void)playerController;
 }
 
-void GameFeatureActionRun::OnActorsRegenerated(GameFeatureInstance& instance,
-                                               World& world) noexcept {
+void GameFeatureActionRun::OnWorldFrame(GameFeatureInstance& instance, World& world) noexcept {
     (void)instance;
     (void)world;
 }

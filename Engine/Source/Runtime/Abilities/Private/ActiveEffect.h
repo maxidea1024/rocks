@@ -129,6 +129,15 @@ struct ActiveEffect {
     bool awaitsCues = false;
     // 지웠음을 알렸다. 지우는 가운데 컴포넌트가 떠나면 떠나는 쪽이 먼저 알린다.
     bool removalTold = false;
+
+    // --- 복구하는 동안만 쓴다(AbilityStateRestorer) ---
+
+    // 저장하지 않는 AbilityKit의 몫이라 남길 쌓인 수다. 0이면 뗀다.
+    uint32 keptStacks = 0;
+    // 함께 떨어질 효과에 남길 몫을 옮겼다.
+    bool keptLinked = false;
+    // 저장한 효과를 받아들였다.
+    bool absorbed = false;
 };
 
 } // namespace rocks::detail

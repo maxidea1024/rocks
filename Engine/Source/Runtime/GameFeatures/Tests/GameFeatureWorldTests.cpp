@@ -178,46 +178,45 @@ TEST(GameFeatureWorld_RemotePlayersJoin) {
                         "Fish=Active"));
 }
 
-// World의 객체가 새것이 되면 다음 프레임에 한 번 알린다. 끈 기능과 닫은 World에는 오지 않는다.
-TEST(GameFeatureWorld_TellsOfRegeneratedActors) {
-    FeatureGame game("worldregen");
+// 켜진 기능에는 World가 열려 있는 동안 프레임마다 온다. 끈 기능에는 오지 않는다.
+TEST(GameFeatureWorld_TellsEveryFrame) {
+    FeatureGame game("worldframe");
     game.log.worlds = true;
     REQUIRE(game.Add("Fish", "", "ab", "Active") != nullptr);
     REQUIRE(game.Add("Boat", "", "a") != nullptr);
     REQUIRE(game.Start({.play = true}));
     REQUIRE(game.Frame(2));
     game.log.Clear();
-    const auto regenerate = [&game]() noexcept {
-        return game.Current().RemapRegeneratedHandles(
-            [](void*, ObjectHandle old) noexcept { return old; }, nullptr);
-    };
-    // 한 프레임에 여러 번이어도 한 번이다. 게임 코드를 부르지 않게 그 자리에서는 알리지 않는다.
-    REQUIRE(regenerate());
-    REQUIRE(regenerate());
-    CHECK(game.log.Took(""));
-    REQUIRE(game.Frame(1));
-    CHECK(game.log.Took("Fish.a~actors Fish.b~actors"));
+    game.log.frames = true;
     REQUIRE(game.Frame(2));
-    CHECK(game.log.Took(""));
-
-    // 아직 알리지 않은 것은 맵과 함께 사라진다.
-    REQUIRE(regenerate());
-    REQUIRE(game.OpenNext() && game.Frame(2));
-    CHECK(!game.log.Text().Contains("~actors"));
-    game.log.Clear();
-    REQUIRE(regenerate());
+    CHECK(game.log.Took("Fish.a~frame Fish.b~frame Fish.a~frame Fish.b~frame"));
+    // 멈춘 World에도 온다.
+    game.Current().SetPaused(true);
     REQUIRE(game.Frame(1));
-    CHECK(game.log.Took("Fish.a~actors Fish.b~actors"));
+    CHECK(game.log.Took("Fish.a~frame Fish.b~frame"));
+    game.Current().SetPaused(false);
 
-    // hook에서 World를 없애면 뒤의 action에는 오지 않는다.
+    // hook에서 World를 없애면 뒤의 action에는 오지 않는다. World가 없는 동안에도 오지 않는다.
     game.log.Watch([&game](FeatureLog::Hook hook, StringView) noexcept {
-        if (hook == FeatureLog::Hook::ActorsRegenerated) {
+        if (hook == FeatureLog::Hook::WorldFrame) {
             CHECK(game.engine->DestroyWorld(game.log.lastWorld));
         }
     });
-    REQUIRE(regenerate());
+    REQUIRE(game.Frame(2));
+    CHECK(game.log.Took("Fish.a~frame Fish.b-world:Harbor Fish.a-world:Harbor"));
+    game.log.onHook.Reset();
+
+    // 새 맵에서 이어진다.
+    game.log.frames = false;
+    REQUIRE(game.OpenNext() && game.Frame(2));
+    game.log.Clear();
+    game.log.frames = true;
     REQUIRE(game.Frame(1));
-    CHECK(game.log.Took("Fish.a~actors Fish.b-world:Island Fish.a-world:Island"));
+    CHECK(game.log.Took("Fish.a~frame Fish.b~frame"));
+    REQUIRE(game.Reach("Fish", State::Loaded));
+    game.log.Clear();
+    REQUIRE(game.Frame(2));
+    CHECK(game.log.Took(""));
 }
 
 // hook 안에서 World를 없애도 된다. 이미 받은 action은 그 World가 끝나는 것을 한 번씩 보고, 받지

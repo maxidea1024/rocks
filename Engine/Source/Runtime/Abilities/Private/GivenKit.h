@@ -65,8 +65,8 @@ struct GivenKit {
         return false;
     }
 
-    // 상태를 복구하며 효과와 능력을 모두 지웠다. 준 것이면 다시 줄 때까지 기다린다. 수치 묶음은
-    // 남는다. 할당하지 않는다.
+    // 상태를 복구하며 능력을 모두 지웠다. 준 것이면 다시 줄 때까지 기다린다. 수치 묶음과 효과는
+    // 남아 있다. 할당하지 않는다.
     void WaitAgain() noexcept {
         if (state != State::Given) {
             return;
@@ -74,10 +74,6 @@ struct GivenKit {
 
         state = State::Reading;
         isAgain = true;
-        for (Effect& effect : effects) {
-            effect = {};
-        }
-
         for (uint64& ability : abilities) {
             ability = 0;
         }
@@ -104,7 +100,7 @@ struct GivenKit {
     State state = State::Reading;
     // AbilityKitOptions::savable이다. 거짓이면 상태를 복구해도 목록에 남는다.
     bool savable = true;
-    // 복구가 효과와 능력을 지워 다시 준다. 즉시 효과가 바꾼 값은 저장한 수치에 이미 들었다.
+    // 복구가 지운 능력만 다시 준다.
     bool isAgain = false;
     // 뺄 때 능력을 거두는 법이다.
     AbilityRemoval removal = AbilityRemoval::Cancel;

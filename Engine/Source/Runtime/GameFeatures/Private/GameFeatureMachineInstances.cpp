@@ -123,7 +123,7 @@ void GameFeatureMachine::JoinPlayer(GameFeatureInstance& instance,
     }
 }
 
-void GameFeatureMachine::RegenerateActors(GameFeatureInstance& instance) noexcept {
+void GameFeatureMachine::TickWorld(GameFeatureInstance& instance) noexcept {
     World* const world = instance.CurrentWorld();
     for (const UniquePtr<GameFeatureRecord>& record : records_) {
         for (const UniquePtr<GameFeatureActionRun>& run : record->runs) {
@@ -133,7 +133,7 @@ void GameFeatureMachine::RegenerateActors(GameFeatureInstance& instance) noexcep
             }
 
             if (record->instances.Contains(&instance)) {
-                run->OnActorsRegenerated(instance, *world);
+                run->OnWorldFrame(instance, *world);
             }
         }
     }

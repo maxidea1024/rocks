@@ -66,8 +66,8 @@ StringView HookWord(FeatureLog::Hook hook) noexcept {
         return "-world:";
     case FeatureLog::Hook::PlayerJoined:
         return "+player";
-    case FeatureLog::Hook::ActorsRegenerated:
-        return "~actors";
+    case FeatureLog::Hook::WorldFrame:
+        return "~frame";
     default:
         return "-make";
     }
@@ -94,7 +94,7 @@ Result<void> FeatureLog::OnFeatureHook(Hook hook, StringView feature, StringView
                                        const Context& context) noexcept {
     if (context.world != nullptr) {
         CHECK(context.instance->CurrentWorld() == context.world);
-        if (!worlds) {
+        if (hook == Hook::WorldFrame ? !frames : !worlds) {
             return Result<void>::Success();
         }
 

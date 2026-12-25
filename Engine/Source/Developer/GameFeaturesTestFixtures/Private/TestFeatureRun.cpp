@@ -86,8 +86,8 @@ void TestFeatureRun::OnPlayerJoined(GameFeatureInstance& instance, World& world,
         {.instance = &instance, .world = &world, .playerController = playerController});
 }
 
-void TestFeatureRun::OnActorsRegenerated(GameFeatureInstance& instance, World& world) noexcept {
-    (void)NotifyTestFeatureProbe(TestFeatureHook::ActorsRegenerated, feature_.View(), label_.View(),
+void TestFeatureRun::OnWorldFrame(GameFeatureInstance& instance, World& world) noexcept {
+    (void)NotifyTestFeatureProbe(TestFeatureHook::WorldFrame, feature_.View(), label_.View(),
                                  {.instance = &instance, .world = &world});
 }
 

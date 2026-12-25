@@ -67,8 +67,6 @@ public:
 
 private:
     void* FindSubsystem(SubsystemKey key) const noexcept;
-    // World가 객체를 새것으로 바꾸는 가운데 부른다. 게임 코드를 부를 수 없어 표시만 남긴다.
-    static uint32 MarkRegenerated(void* owner, ActorRegenerationRemap remap, void* user) noexcept;
 
     GameFeatureSubsystem* features_ = nullptr;
     // GameInstance를 빌리지 않고 그 Subsystem을 읽는 창이다.
@@ -77,8 +75,6 @@ private:
     NetMode netMode_ = NetMode::Standalone;
     // 게임 World를 열어 기능에 들어갔다.
     bool joined_ = false;
-    // 이 World의 객체가 새것이 되었다. 다음 OnInstanceTick이 기능에 알린다.
-    bool regenerated_ = false;
 };
 
 } // namespace rocks

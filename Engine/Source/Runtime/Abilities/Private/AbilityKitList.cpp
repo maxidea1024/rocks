@@ -191,7 +191,10 @@ bool AbilityKitList::IsStopped(const GivenKit& kit) const noexcept {
 }
 
 bool AbilityKitList::GiveItems(const SharedPtr<GivenKit>& kit) noexcept {
-    if (auto reserved = kit->Reserve(); !reserved) {
+    const bool abilitiesOnly = kit->isAgain;
+    kit->isAgain = false;
+    // 능력만 다시 주면 자리는 처음 줄 때 잡았다.
+    if (auto reserved = abilitiesOnly ? Result<void>::Success() : kit->Reserve(); !reserved) {
         Report(*kit, reserved.Error());
         Drop(*kit);
         return false;
@@ -200,8 +203,11 @@ bool AbilityKitList::GiveItems(const SharedPtr<GivenKit>& kit) noexcept {
     const SharedPtr<AbilitySystemState> hold = owner_.SharedFromThis();
     const Changing changing(*this);
     kit->state = GivenKit::State::Giving;
-    GiveSets(*kit);
-    GiveEffects(*kit);
+    if (!abilitiesOnly) {
+        GiveSets(*kit);
+        GiveEffects(*kit);
+    }
+
     if (!IsStopped(*kit)) {
         owner_.Abilities().GiveKit(kit->templates, kit->sourceObject, kit->abilities);
     }
@@ -232,25 +238,12 @@ void AbilityKitList::GiveSets(GivenKit& kit) noexcept {
 void AbilityKitList::GiveSet(GivenKit& kit, const AbilityKitTemplate::Set& set) noexcept {
     // 자리는 Reserve가 잡았다.
     if (const ObjectHandle present = owner_.Attributes().FindSet(set.type); !present.IsNull()) {
-        // 상태를 복구하는 동안 남은 묶음이다.
-        if (kit.Holds(present)) {
-            return;
-        }
-
         // 컴포넌트가 스스로 가진 묶음이면 그대로 쓰고, 뺄 때도 건드리지 않는다.
         if (IsFromKit(present)) {
             (void)kit.sets.TryPushBack({.type = set.type, .object = present});
         }
 
         return;
-    }
-
-    // 복구하는 동안 남았던 것을 게임이 뗐으면 그 기록이 있다.
-    for (usize index = 0; index < kit.sets.Size(); ++index) {
-        if (kit.sets[index].type == set.type) {
-            (void)kit.sets.TryRemoveAt(index);
-            break;
-        }
     }
 
     kit.adding = set.type;
@@ -274,10 +267,6 @@ void AbilityKitList::GiveEffects(GivenKit& kit) noexcept {
     for (usize index = 0; index < effects.Size(); ++index) {
         if (IsStopped(kit)) {
             return;
-        }
-
-        if (kit.isAgain && kit.templates->Effect(effects[index].effect).IsInstant()) {
-            continue;
         }
 
         AbilitySystemComponent& component = owner_.Component();

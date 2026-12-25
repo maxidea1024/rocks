@@ -4,6 +4,7 @@
 #include <Abilities/AbilityEffectEvent.h>
 #include <Abilities/AbilitySystemComponent.generated.h>
 #include <Abilities/AbilityWatchHandle.h>
+#include <Abilities/FindAbilitySystem.h>
 #include <Abilities/Save/AbilityRestoreReport.h>
 #include <Abilities/Save/AbilitySaveState.h>
 #include <Abilities/Save/AbilityStateLease.h>
@@ -45,8 +46,13 @@ struct RemoteOwner {
     }
 
     void Set(ObjectHandle system) noexcept {
+        Link(game, actor, system);
+    }
+
+    // owner가 다른 Actor의 능력 컴포넌트 system을 쓴다.
+    static void Link(Game& game, ObjectHandle owner, ObjectHandle system) noexcept {
         REQUIRE(game.Current().With<TestAbilityOwnerActor>(
-            actor, [system](TestAbilityOwnerActor& owner) noexcept { owner.abilities = system; }));
+            owner, [system](TestAbilityOwnerActor& actor) noexcept { actor.abilities = system; }));
     }
 
     Game& game;
@@ -90,8 +96,7 @@ TEST(AbilityFeature_FollowsTheFeature) {
         CHECK(game.KitCount(late) == 0);
     }
 
-    logs.Pump();
-    CHECK(logs.text.Text().IsEmpty());
+    CHECK(logs.IsQuiet());
 }
 
 // 항목마다 클래스를 따로 고른다. 파생 클래스는 기반 클래스의 것도 받는다.
@@ -146,8 +151,7 @@ TEST(AbilityFeature_WaitsForActorReady) {
         CHECK(game.HasKit(cart, Game::Power));
     }
 
-    logs.Pump();
-    CHECK(logs.text.Text().IsEmpty());
+    CHECK(logs.IsQuiet());
 
     // 준비되었는데 없으면 알린다. 그 뒤에 생겨도 다시 알리면 받는다.
     const ObjectHandle empty = game.Spawn<CartActor>();
@@ -161,8 +165,7 @@ TEST(AbilityFeature_WaitsForActorReady) {
     CHECK(game.HasKit(empty, Game::Power));
     REQUIRE(game.Reach("Fish", State::Loaded));
     CHECK(game.KitCount(cart) == 0 && game.KitCount(empty) == 0);
-    logs.Pump();
-    CHECK(logs.text.Text().IsEmpty());
+    CHECK(logs.IsQuiet());
 }
 
 // 능력 컴포넌트가 바뀌면 옛것에서 거두고 새것에 준다.
@@ -188,8 +191,80 @@ TEST(AbilityFeature_FollowsTheAbilitySystem) {
     CHECK(game.HasKit(owner.bodies[1], Game::Power));
     REQUIRE(game.Extensions().RemoveReceiver(world, owner.actor));
     CHECK(game.KitCount(owner.bodies[1]) == 0);
-    logs.Pump();
-    CHECK(logs.text.Text().IsEmpty());
+    CHECK(logs.IsQuiet());
+}
+
+// Pawn이 PlayerState와 늦게 이어지는 것과 같다. 이어진 뒤에 알리면 받는다.
+TEST(AbilityFeature_WaitsForTheLink) {
+    GameFeatureLogs logs("AbilityFeatures");
+    Game game("abilitylink");
+    REQUIRE(game.AddAbilityFeature("Fish", Game::For<TestAbilityOwnerActor>(Game::Power)));
+    REQUIRE(game.Start({.play = true}) && game.Activate("Fish"));
+    RemoteOwner owner(game);
+    REQUIRE(game.Extensions().AddReceiver(game.Current(), owner.actor) && game.Settle());
+    CHECK(game.KitCount(owner.bodies[0]) == 0);
+    owner.Use(0);
+    REQUIRE(game.SendReady(owner.actor) && game.Settle());
+    CHECK(game.HasKit(owner.bodies[0], Game::Power) && logs.IsQuiet());
+}
+
+// 능력을 쓰던 Actor가 바뀌어도 한 벌이다. 뺐다가 다시 주지 않고 새 Actor가 이어 갖는다.
+TEST(AbilityFeature_NextActorTakesOver) {
+    GameFeatureLogs logs("AbilityFeatures");
+    for (const bool isDestroyed : {true, false}) {
+        Game game("abilitynext");
+        REQUIRE(game.AddAbilityFeature("Fish", Game::For<TestAbilityOwnerActor>(Game::Power)));
+        REQUIRE(game.Start({.play = true}) && game.Activate("Fish"));
+        World& world = game.Current();
+        RemoteOwner first(game);
+        const ObjectHandle body = first.bodies[0];
+        first.Use(0);
+        REQUIRE(game.Extensions().AddReceiver(world, first.actor) && game.Settle());
+        REQUIRE(game.HasKit(body, Game::Power));
+        Array<AbilityKitHandle> before(game.disk.env.allocator);
+        REQUIRE(game.FindAbilities(body)->GivenKits(before));
+
+        // 수신을 그만두는 것을 잊었다.
+        if (isDestroyed) {
+            REQUIRE(world.DestroyActor(first.actor));
+        } else {
+            first.Set({});
+        }
+
+        const ObjectHandle second = game.Spawn<TestAbilityOwnerActor>();
+        RemoteOwner::Link(game, second, first.systems[0]);
+        REQUIRE(game.Extensions().AddReceiver(world, second) && game.Settle());
+        CHECK(game.HasKit(body, Game::Power) && game.FindAbilities(body)->HasKit(before[0]));
+        // 넘겨준 쪽이 떠나도 그대로다.
+        if (!isDestroyed) {
+            REQUIRE(game.Extensions().RemoveReceiver(world, first.actor));
+            CHECK(game.HasKit(body, Game::Power));
+        }
+
+        REQUIRE(game.Extensions().RemoveReceiver(world, second));
+        CHECK(game.KitCount(body) == 0);
+    }
+
+    CHECK(logs.IsQuiet());
+}
+
+// 두 Actor가 한 능력 컴포넌트를 함께 쓰는 동안에는 저마다 받는다.
+TEST(AbilityFeature_SharedSystemsReceiveTwice) {
+    Game game("abilityboth");
+    REQUIRE(game.AddAbilityFeature("Fish", Game::For<TestAbilityOwnerActor>(Game::Power)));
+    REQUIRE(game.Start({.play = true}) && game.Activate("Fish"));
+    World& world = game.Current();
+    RemoteOwner first(game);
+    first.Use(0);
+    const ObjectHandle second = game.Spawn<TestAbilityOwnerActor>();
+    RemoteOwner::Link(game, second, first.systems[0]);
+    REQUIRE(game.Extensions().AddReceiver(world, first.actor));
+    REQUIRE(game.Extensions().AddReceiver(world, second) && game.Settle());
+    CHECK(game.KitCount(first.bodies[0]) == 2);
+    REQUIRE(game.Extensions().RemoveReceiver(world, first.actor));
+    CHECK(game.HasKit(first.bodies[0], Game::Power));
+    REQUIRE(game.Reach("Fish", State::Loaded));
+    CHECK(game.KitCount(first.bodies[0]) == 0);
 }
 
 // 받은 Actor가 사라져도 다른 Actor의 컴포넌트에 준 것은 기능을 끌 때 거둔다.
@@ -206,6 +281,39 @@ TEST(AbilityFeature_TakesFromAComponentThatStays) {
     REQUIRE(world.DestroyActor(owner.actor) && game.Settle() && !world.HasActor(owner.actor));
     REQUIRE(game.Reach("Fish", State::Loaded));
     CHECK(game.KitCount(owner.bodies[0]) == 0);
+}
+
+// 그런 기록이 쌓이면 기능을 끄기 전에도 거둔다.
+TEST(AbilityFeature_ForgetsManyActorsThatAreGone) {
+    constexpr usize GoneActors = 15;
+    Game game("abilityprune");
+    REQUIRE(game.AddAbilityFeature("Fish", Game::For<TestAbilityOwnerActor>(Game::Power)));
+    REQUIRE(game.Start({.play = true}) && game.Activate("Fish"));
+    World& world = game.Current();
+    ObjectHandle bodies[GoneActors + 1];
+    ObjectHandle owners[GoneActors + 1];
+    for (usize index = 0; index <= GoneActors; ++index) {
+        bodies[index] = game.Spawn<RockActor>();
+        owners[index] = game.Spawn<TestAbilityOwnerActor>();
+        RemoteOwner::Link(game, owners[index], game.GiveAbilitySystem(bodies[index]));
+    }
+
+    for (usize index = 0; index < GoneActors; ++index) {
+        REQUIRE(game.Extensions().AddReceiver(world, owners[index]));
+    }
+
+    REQUIRE(game.Settle());
+    for (usize index = 0; index < GoneActors; ++index) {
+        REQUIRE(game.HasKit(bodies[index], Game::Power) && world.DestroyActor(owners[index]));
+    }
+
+    REQUIRE(game.Settle() && game.HasKit(bodies[0], Game::Power));
+    REQUIRE(game.Extensions().AddReceiver(world, owners[GoneActors]) && game.Settle());
+    for (usize index = 0; index < GoneActors; ++index) {
+        CHECK(game.KitCount(bodies[index]) == 0);
+    }
+
+    CHECK(game.HasKit(bodies[GoneActors], Game::Power));
 }
 
 // --- 맵과 모드 ---
@@ -248,8 +356,7 @@ TEST(AbilityFeature_OnlyWithAuthority) {
         REQUIRE(game.FindAbilities(hero) != nullptr);
         CHECK(game.KitCount(hero) == (isServer ? 1u : 0u));
         CHECK(game.Reach("Fish", State::Loaded) && game.KitCount(hero) == 0);
-        logs.Pump();
-        CHECK(logs.text.Text().IsEmpty());
+        CHECK(logs.IsQuiet());
     }
 }
 
@@ -275,8 +382,28 @@ TEST(AbilityFeature_GivesAgainAfterRegeneration) {
     CHECK(game.HasKit(cart, Game::Power));
     REQUIRE(game.Reach("Fish", State::Loaded));
     CHECK(game.KitCount(cart) == 0);
-    logs.Pump();
-    CHECK(logs.text.Text().IsEmpty());
+    CHECK(logs.IsQuiet());
+}
+
+// 다른 Actor의 능력 컴포넌트가 새 객체가 되어도 다시 준다.
+TEST(AbilityFeature_GivesAgainToARemoteSystem) {
+    GameFeatureLogs logs("AbilityFeatures");
+    Game game("abilityregenremote");
+    REQUIRE(game.AddAbilityFeature("Fish", Game::For<TestAbilityOwnerActor>(Game::Power)));
+    REQUIRE(game.Start({.play = true}) && game.Activate("Fish"));
+    World& world = game.Current();
+    RemoteOwner owner(game);
+    owner.Use(0);
+    REQUIRE(game.Extensions().AddReceiver(world, owner.actor) && game.Settle());
+    REQUIRE(game.HasKit(owner.bodies[0], Game::Power));
+    const auto fresh = Regenerate(world, game.disk.env.allocator, owner.bodies[0], owner.systems[0],
+                                  []() noexcept {});
+    REQUIRE(fresh);
+    owner.Set(FindAbilitySystem(world, fresh.Value()));
+    REQUIRE(game.Settle());
+    CHECK(game.HasKit(fresh.Value(), Game::Power));
+    REQUIRE(game.Extensions().RemoveReceiver(world, owner.actor));
+    CHECK(game.KitCount(fresh.Value()) == 0 && logs.IsQuiet());
 }
 
 // 기능이 준 것은 저장하지 않는다. 불러와도 한 벌이고, 끄면 거둔다.
@@ -334,8 +461,75 @@ TEST(AbilityFeature_ActorMayLeaveWhileReceiving) {
     REQUIRE(game.Extensions().AddReceiver(world, owner.actor) && game.Settle());
     const uint64 both[] = {Game::Blessing, Game::Power};
     CHECK(game.HasKits(owner.bodies[0], both));
-    logs.Pump();
-    CHECK(logs.text.Text().IsEmpty());
+    CHECK(logs.IsQuiet());
+}
+
+// 능력 컴포넌트가 상태를 바꾸는 가운데 오간 Actor는 다음 프레임에 이어서 한다.
+TEST(AbilityFeature_WaitsWhileTheSystemIsBusy) {
+    GameFeatureLogs logs("AbilityFeatures");
+    Game game("abilitybusy");
+    REQUIRE(
+        game.AddAbilityFeature("Fish", Game::For<TestAbilityOwnerActor>(Game::Power, Game::Guard)));
+    REQUIRE(game.Start({.play = true}) && game.Activate("Fish"));
+    World& world = game.Current();
+    RemoteOwner owner(game);
+    owner.Use(0);
+    const ObjectHandle body = owner.bodies[0];
+    SoftObjectRef<AbilityKit> blessing(game.disk.env.allocator);
+    REQUIRE(blessing.TryAssign(asset_test::FixedId(Game::Blessing), ""));
+    REQUIRE(game.Settle());
+    AbilitySystemComponent& system = *game.FindAbilities(body);
+    REQUIRE(system.GiveKit(blessing) && game.Settle());
+    REQUIRE(game.Extensions().AddReceiver(world, owner.actor) && game.Settle());
+    const uint64 all[] = {Game::Blessing, Game::Power, Game::Guard};
+    REQUIRE(game.HasKits(body, all));
+    const auto saved = system.SaveState();
+    REQUIRE(saved);
+    const auto lease = system.PreloadState(saved.Value());
+    REQUIRE(lease && game.Settle());
+
+    struct Step {
+        bool leaves = false;
+        bool comes = false;
+        // 복구가 끝난 때와 그 뒤에 받아 둔 것의 수다.
+        usize atOnce = 0;
+        usize later = 0;
+    };
+
+    const Step steps[] = {{.leaves = true, .atOnce = 3, .later = 1},
+                          {.comes = true, .atOnce = 1, .later = 3},
+                          {.leaves = true, .comes = true, .atOnce = 3, .later = 3}};
+    for (const Step& step : steps) {
+        uint32 removed = 0;
+        auto watcher = AbilitySystemComponent::EffectWatcher::TryCreate(
+            game.disk.env.allocator, [&](const AbilityEffectEvent& event) noexcept {
+                // 복구하며 축복의 효과를 떼는 때다.
+                if (event.kind != AbilityEffectEventKind::Removed) {
+                    return;
+                }
+
+                ++removed;
+                if (step.leaves) {
+                    CHECK(game.Extensions().RemoveReceiver(world, owner.actor));
+                }
+
+                if (step.comes) {
+                    CHECK(game.Extensions().AddReceiver(world, owner.actor));
+                }
+            });
+        REQUIRE(watcher);
+        auto watch = system.WatchEffects(Move(watcher.Value()));
+        REQUIRE(watch);
+        CHECK(system.RestoreState(saved.Value(), lease.Value()) && removed == 1);
+        CHECK(game.KitCount(body) == step.atOnce);
+        watch.Value().Reset();
+        REQUIRE(game.Settle());
+        CHECK(game.KitCount(body) == step.later);
+    }
+
+    CHECK(game.HasKits(body, all) && logs.IsQuiet());
+    REQUIRE(game.Reach("Fish", State::Loaded));
+    CHECK(game.HasKit(body, Game::Blessing) && game.Strength(body) == 0.0f);
 }
 
 // 없는 AbilityKit은 알리고 나머지는 준다.
@@ -355,8 +549,7 @@ TEST(AbilityFeature_ReportsAMissingKit) {
     CHECK(logs.text.Count("(NotFound)") == 2);
     logs.text.Clear();
     REQUIRE(game.Reach("Fish", State::Loaded));
-    logs.Pump();
-    CHECK(game.KitCount(hero) == 0 && logs.text.Text().IsEmpty());
+    CHECK(game.KitCount(hero) == 0 && logs.IsQuiet());
 }
 
 // 켜는 길의 할당을 하나씩 실패시킨다. 덜 줄 수는 있어도 끄면 아무것도 남지 않는다.

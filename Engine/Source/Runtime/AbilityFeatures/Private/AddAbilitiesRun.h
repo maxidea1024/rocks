@@ -22,7 +22,7 @@ public:
 
     Result<void> OnWorldAdded(GameFeatureInstance& instance, World& world) noexcept override;
     void OnWorldRemoved(GameFeatureInstance& instance, World& world) noexcept override;
-    void OnActorsRegenerated(GameFeatureInstance& instance, World& world) noexcept override;
+    void OnWorldFrame(GameFeatureInstance& instance, World& world) noexcept override;
 
 private:
     // world에서 준 것을 항목의 역순으로 거둔다.

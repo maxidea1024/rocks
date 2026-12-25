@@ -289,6 +289,8 @@ private:
     // 않았으면 비었다.
     AbilityEffectHandle ApplyLinked(const EffectSpecState& spec, uint32 index,
                                     EffectSpecState::LinkedData data) noexcept;
+    // spec이 effect에 쌓이는 것인지다.
+    static bool StacksOn(const EffectSpecState& spec, const ActiveEffect& effect) noexcept;
     // 같은 효과가 붙어 있어 쌓을 자리다. 없으면 null이다.
     ActiveEffect* FindStack(const EffectSpecState& spec) noexcept;
     // 기간과 주기를 셈한다. 오류: InvalidArgument(까닭은 로그에 있다).

@@ -46,6 +46,8 @@ private:
         UniquePtr<ActiveEffect> prepared;
         // 목록에 넣은 것이다. 뺀 효과면 null이다. 목록의 Lock이 있어 지워도 자리는 남는다.
         ActiveEffect* effect = nullptr;
+        // 이것을 받아들인 남은 효과다. 그러면 위의 둘은 null이다.
+        const ActiveEffect* kept = nullptr;
         // 크기를 셈했다.
         bool calculated = false;
         // 쌓인 수를 저장한 것보다 줄였다.
@@ -78,6 +80,8 @@ private:
     // savable을 끄고 받은 것은 그대로 남는다. 저장한 것이 그 번호를 쓰지 않고 그 수치 묶음을 함께
     // 갖게 먼저 넣는다. 자리는 부르는 쪽이 잡았다.
     void KeepUnsavable() noexcept;
+    // 남는 것과 저장한 것을 받은 순서로 섞는다. 오류: 할당 실패.
+    Result<void> OrderKits() noexcept;
     // AbilityKit을 만들고 그 수치 묶음을 붙인다. 효과는 붙은 수치만 잡으므로 효과보다 먼저다.
     // 실패하면 부르는 쪽이 UndoKitSets로 되돌린다. 오류: 할당 실패, 그 사이 컴포넌트가 떠났으면
     // NotReady.
@@ -103,11 +107,26 @@ private:
 
     // --- 바꾸기. 되돌리지 않는다 ---
 
-    // 앞의 것을 모두 버린다. 게임 코드를 부른다.
+    // 앞의 것을 버린다. 남는 AbilityKit이 건 효과는 붙은 채로 둔다. 게임 코드를 부른다.
     void RemoveCurrent() noexcept;
+    // 붙은 효과마다 남길 쌓인 수를 적는다. 게임 코드를 부르지 않고 할당하지 않는다.
+    void MarkKeptEffects() noexcept;
+    // owner가 남으므로 함께 떨어질 효과에도 owner의 몫을 남긴다.
+    void MarkKeptLinks(ActiveEffect& owner) noexcept;
+    // 남은 효과가, 같은 자리에 쌓이는 저장한 효과를 받아들인다. 나머지는 남길 만큼만 남긴다.
+    void MergeKeptEffects() noexcept;
+    void Absorb(ActiveEffect& kept, Item& item) noexcept;
+    // 함께 떨어질 효과였던 것을 남은 효과 serial이 받아들였으면 그 몫을 뺀다.
+    void LoseAbsorbed(uint64 serial, uint32 stacks) noexcept;
+    // 저장한 효과를 가리키던 번호를 남은 효과의 것으로 바꾼다.
+    void Retarget(uint64 from, uint64 to) noexcept;
+    // 남은 효과의 쌓인 수를 바꾸고 크기를 다시 셈한다. 알리지 않는다.
+    void SetKeptStacks(ActiveEffect& effect, uint32 stacks) noexcept;
     void RestoreTags() noexcept;
     void RestoreAttributes() noexcept;
     void AttachEffects() noexcept;
+    // 붙은 효과를 목록의 끝으로 옮긴다. 저장한 순서를 지킨다.
+    void MoveToEnd(const ActiveEffect& effect) noexcept;
     // 크기를 셈했고 억제되지 않은 효과가 가진 것을 준다.
     void Give(Item& item) noexcept;
     // 앞에서 셈하지 못한 효과를 다시 셈해 준다. 끝까지 셈하지 못하면 뺀다.
