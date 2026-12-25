@@ -16,6 +16,8 @@
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/UiLaneRenderer.h>
 #include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/Layout/SizeBoxWidget.generated.h>
 #include <UiWorld/WorldWidgetComponent.generated.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
 
@@ -68,7 +70,7 @@ struct MeshReader {
         return out;
     }
 
-    // 모든 삼각형의 앞면이 법선 쪽인지다(엔진 규칙 — 화면에서 시계 방향).
+    // 모든 삼각형의 앞면이 법선 쪽인지다(엔진 규칙 — 앞에서 보면 반시계 방향).
     bool FacesNormals() const noexcept {
         for (uint32 at = 0; at < desc.sections[0].indexCount; at += 3) {
             const uint32 a = Index(at), b = Index(at + 1), c = Index(at + 2);
@@ -280,6 +282,9 @@ struct SurfaceBench {
 
         world.Reset();
         connection.Reset();
+        if (laneStarted) {
+            CHECK(lane.Shutdown());
+        }
     }
 
     // 이 머티리얼을 Ready로 내놓는다.
@@ -294,13 +299,8 @@ struct SurfaceBench {
         return world->With<WorldWidgetComponent>(component, change).IsOk();
     }
 
-    // Tick → 위젯 그리기 → 장면 packet을 받아들인다. 앞 프레임의 변경은 사라진다.
+    // Tick → 위젯 그리기 → 장면 packet을 받아들인다. 돌려준 변경은 다음 Frame까지 유효하다.
     const render::SceneChangeList* Frame() noexcept {
-        if (open) {
-            connection->Commit(true);
-            open = false;
-        }
-
         (void)arena.Reset();
         buffer.Clear();
         if (!world->Tick(1.0 / 60.0) || !widgets->Draw(++frame, buffer)) {
@@ -308,8 +308,13 @@ struct SurfaceBench {
         }
 
         connection->Update();
-        open = connection->BuildFrame(arena, nullptr, nullptr, packets).IsOk();
-        return open && packets.packets.Size() == 1 ? &packets.packets[0].changes : nullptr;
+        if (!connection->BuildFrame(arena, nullptr, nullptr, packets)) {
+            return nullptr;
+        }
+
+        // 받아들이지 않은 packet이 열려 있는 동안에는 장면을 바꿀 수 없다.
+        connection->Commit(true);
+        return packets.packets.Size() == 1 ? &packets.packets[0].changes : nullptr;
     }
 
     // UI 렌더러가 지금 그리는 타깃이다.
@@ -317,10 +322,11 @@ struct SurfaceBench {
         return render::RenderTextureRef{renderer.HandleOf(widgets->Resource(component)).slot};
     }
 
+    // 장면에 있는 면의 타깃이다(없으면 null).
     render::RenderTextureRef Shown() noexcept {
         render::RenderTextureRef shown;
         (void)Edit([&](WorldWidgetComponent& widget) noexcept {
-            shown = widget.SurfaceTexture();
+            shown = widget.IsSurfaceShown() ? widget.SurfaceTexture() : render::RenderTextureRef{};
             return Result<void>::Success();
         });
         return shown;
@@ -345,7 +351,6 @@ struct SurfaceBench {
     RenderSceneFrame packets;
     uint64 frame = 0;
     bool laneStarted = false;
-    bool open = false;
     bool ready = false;
 };
 
@@ -468,6 +473,217 @@ TEST(UiWorld_WidgetSurfaceLeavesWithItsComponent) {
           bench.connection->LiveMaterialInstances() == 0);
 }
 
+// 다시 그리기를 부탁하지 않는 위젯도 숨었다가 돌아오면 다음 프레임에 장면에 있다. 한 프레임 안에서
+// 껐다 켜도 같다.
+TEST(UiWorld_WidgetSurfaceReturnsWithoutARequest) {
+    SurfaceBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Edit([](WorldWidgetComponent& widget) noexcept {
+        widget.SetManualRedraw(true);
+        return Result<void>::Success();
+    }));
+    REQUIRE(bench.Frame() != nullptr);
+    REQUIRE(bench.Frame() != nullptr);
+    const auto shows = [&]() noexcept {
+        return bench.Frame() != nullptr && !bench.Shown().IsNull() &&
+               bench.Shown() == bench.Target();
+    };
+    REQUIRE(shows());
+
+    const auto enable = [&](bool enabled) noexcept {
+        return bench.Edit([enabled](WorldWidgetComponent& widget) noexcept {
+            return widget.SetEnabled(enabled);
+        });
+    };
+    const auto screen = [&](bool enabled) noexcept {
+        return bench.Edit([enabled](WorldWidgetComponent& widget) noexcept {
+            widget.SetScreenSpace(enabled);
+            return Result<void>::Success();
+        });
+    };
+    const auto visible = [&](bool shown) noexcept {
+        return bench.Edit([shown](WorldWidgetComponent& widget) noexcept {
+            widget.SetVisibility(shown);
+            return Result<void>::Success();
+        });
+    };
+    for (const bool frameBetween : {false, true}) {
+        const auto pass = [&]() noexcept { return !frameBetween || bench.Frame() != nullptr; };
+        REQUIRE(enable(false) && pass() && enable(true));
+        CHECK(shows());
+        REQUIRE(screen(true) && pass() && screen(false));
+        CHECK(shows());
+        REQUIRE(visible(false) && pass() && visible(true));
+        CHECK(shows());
+        bench.widgets->DetachRenderer();
+        REQUIRE(pass() && bench.widgets->AttachRenderer(bench.renderer));
+        CHECK(shows());
+    }
+
+    // 보이는 동안에는 부탁 없이 다시 그리지 않는다.
+    REQUIRE(bench.Frame() != nullptr);
+    CHECK(bench.buffer.PendingPassCount() == 0);
+}
+
+// 다시 그리기 전에 크기를 바꾸면 앞 그림이 제 크기로 남고, 그린 뒤에 면이 커진다.
+TEST(UiWorld_WidgetSurfaceKeepsItsSizeUntilRedrawn) {
+    SurfaceBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Edit([](WorldWidgetComponent& widget) noexcept {
+        widget.SetManualRedraw(true);
+        return Result<void>::Success();
+    }));
+    REQUIRE(bench.Frame() != nullptr);
+    REQUIRE(bench.Frame() != nullptr);
+    REQUIRE(bench.Edit(
+        [](WorldWidgetComponent& widget) noexcept { return widget.SetDrawSize({60, 20}); }));
+    const render::SceneChangeList* changes = bench.Frame();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->adds.IsEmpty() && changes->meshAdds.IsEmpty() && changes->removes.IsEmpty());
+    // 모양을 바꾸면 면을 다시 만들지만, 크기는 그린 그림의 것이다.
+    REQUIRE(bench.Edit(
+        [](WorldWidgetComponent& widget) noexcept { return widget.SetPivot({0.0f, 0.0f}); }));
+    changes = bench.Frame();
+    REQUIRE(changes != nullptr && changes->meshAdds.Size() == 1);
+    CHECK(changes->meshAdds[0].desc.bounds.extent == Vec3d(0.0, 20.0, 10.0));
+    REQUIRE(bench.Edit([](WorldWidgetComponent& widget) noexcept {
+        widget.RequestRedraw();
+        return Result<void>::Success();
+    }));
+    changes = bench.Frame();
+    REQUIRE(changes != nullptr && changes->meshAdds.Size() == 1);
+    CHECK(changes->meshAdds[0].desc.bounds.extent == Vec3d(0.0, 30.0, 10.0));
+}
+
+// 원하는 크기가 0이 되면 면이 장면에서 빠지고, 크기가 돌아오면 다시 보인다.
+TEST(UiWorld_WidgetSurfaceFollowsTheDesiredSize) {
+    SurfaceBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Frame() != nullptr);
+    ObjectHandle user;
+    REQUIRE(bench.Edit([&](WorldWidgetComponent& widget) noexcept {
+        widget.SetDrawAtDesiredSize(true);
+        widget.SetManualRedraw(true);
+        user = widget.GetWidget();
+        return Result<void>::Success();
+    }));
+    auto& objects = bench.world->Objects();
+    const auto access = bench.world->Access();
+    ObjectHandle box;
+    {
+        ObjectAccessScope scope(access);
+        auto owner = objects.ResolveForWrite<UserWidget>(access, user);
+        REQUIRE(owner);
+        auto tree =
+            objects.ResolveForWrite<WidgetTree>(access, owner.Value().Get().Value()->Tree());
+        REQUIRE(tree);
+        auto made = tree.Value().Get().Value()->ConstructWidget(
+            objects, GeneratedType<SizeBoxWidget>::Id(), "Box");
+        REQUIRE(made);
+        box = made.Value().Handle();
+        REQUIRE(tree.Value().Get().Value()->SetRoot(objects, box));
+    }
+
+    // 이미 만든 요소를 놓아 새 트리로 다시 만들게 한다.
+    bench.widgets->ReleaseElements();
+    const auto resize = [&](float width) noexcept {
+        ObjectAccessScope scope(access);
+        auto size = objects.ResolveForWrite<SizeBoxWidget>(access, box);
+        return size && size.Value().Get().Value()->SetHeightOverride(30.0f) &&
+               size.Value().Get().Value()->SetWidthOverride(width);
+    };
+    // 포인터와 키 처리도 그리기 밖에서 배치를 다시 한다.
+    const auto layout = [&]() noexcept {
+        return bench.Edit(
+            [](WorldWidgetComponent& widget) noexcept { return widget.PrepareWindow(); });
+    };
+    REQUIRE(resize(50.0f));
+    REQUIRE(bench.Frame() != nullptr);
+    CHECK(!bench.Shown().IsNull() && bench.Shown() == bench.Target());
+
+    REQUIRE(resize(0.0f) && layout());
+    CHECK(bench.Shown().IsNull());
+    const render::SceneChangeList* changes = bench.Frame();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->removes.Size() == 1 && changes->adds.IsEmpty() && bench.Shown().IsNull());
+    REQUIRE(bench.Frame() != nullptr);
+    CHECK(bench.Shown().IsNull());
+
+    REQUIRE(resize(70.0f));
+    changes = bench.Frame();
+    REQUIRE(changes != nullptr && changes->meshAdds.Size() == 1);
+    CHECK(changes->meshAdds[0].desc.bounds.extent == Vec3d(0.0, 35.0, 15.0));
+    CHECK(!bench.Shown().IsNull() && bench.Shown() == bench.Target());
+}
+
+// 크기를 바꾼 컴포넌트를 지운 뒤 World가 진행하기 전에 그려도, 놓인 타깃이 머티리얼에 남지 않는다.
+TEST(UiWorld_WidgetSurfaceIsNotDrawnWhileDestroyed) {
+    SurfaceBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Frame() != nullptr);
+    SharedPtr<SceneMaterialInstance> instance;
+    REQUIRE(bench.Edit([&](WorldWidgetComponent& widget) noexcept {
+        instance = widget.MaterialInstance(0);
+        return widget.SetDrawSize({60, 20});
+    }));
+    REQUIRE(instance && instance->Parameters().Size() == 1);
+    CHECK(instance->Parameters()[0].usesRenderTexture);
+    REQUIRE(bench.world->DestroyComponent(bench.component));
+    bench.buffer.Clear();
+    auto drawn = bench.widgets->Draw(++bench.frame, bench.buffer);
+    REQUIRE(drawn);
+    CHECK(drawn.Value() == 0 && bench.buffer.PendingPassCount() == 0);
+    CHECK(!instance->Parameters()[0].usesRenderTexture);
+    const render::SceneChangeList* changes = bench.Frame();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->removes.Size() == 1);
+}
+
+// 두 위젯이 같은 인스턴스를 쓰면 마지막에 그린 것이 모두에 보인다. 다른 위젯을 숨겨도 그 그림을
+// 지우지 않는다.
+TEST(UiWorld_WidgetSurfacesShareAnInstance) {
+    SurfaceBench bench;
+    REQUIRE(bench.ready);
+    auto second = bench.world->SpawnActor<Actor>();
+    REQUIRE(second);
+    auto added = bench.world->AddComponent<WorldWidgetComponent>(second.Value());
+    REQUIRE(added);
+    auto made = SceneMaterialInstance::TryCreate(MaterialAsset);
+    REQUIRE(made);
+    const SharedPtr<SceneMaterialInstance> shared = made.Value();
+    const auto give = [&](WorldWidgetComponent& widget) noexcept {
+        widget.SetManualRedraw(true);
+        return widget.SetMaterialInstance(0, shared);
+    };
+    REQUIRE(bench.Edit(give));
+    REQUIRE(bench.world->With<WorldWidgetComponent>(
+        added.Value(), [&](WorldWidgetComponent& widget) noexcept {
+            auto sized = widget.SetDrawSize({30, 30});
+            auto shape =
+                sized ? widget.SetWidgetClass(ClassRef<UserWidget>::Of<UserWidget>()) : Move(sized);
+            return shape ? give(widget) : Move(shape);
+        }));
+    REQUIRE(bench.Frame() != nullptr);
+    const auto target = [&](ObjectHandle component) noexcept {
+        return render::RenderTextureRef{
+            bench.renderer.HandleOf(bench.widgets->Resource(component)).slot};
+    };
+    const render::RenderTextureRef last = target(added.Value());
+    REQUIRE(shared->Parameters().Size() == 1 && !last.IsNull());
+    CHECK(shared->Parameters()[0].renderTexture == last);
+
+    REQUIRE(
+        bench.Edit([](WorldWidgetComponent& widget) noexcept { return widget.SetEnabled(false); }));
+    REQUIRE(bench.Frame() != nullptr);
+    CHECK(shared->Parameters()[0].usesRenderTexture &&
+          shared->Parameters()[0].renderTexture == last);
+    REQUIRE(bench.world->With<WorldWidgetComponent>(
+        added.Value(),
+        [](WorldWidgetComponent& widget) noexcept { return widget.SetEnabled(false); }));
+    REQUIRE(bench.Frame() != nullptr);
+    CHECK(!shared->Parameters()[0].usesRenderTexture);
+}
+
 // 섞는 방법과 양면이 엔진 머티리얼을 고르고, 슬롯 0에 건 머티리얼이 그것을 이긴다. 저장되는
 // override 값은 바뀌지 않는다.
 TEST(UiWorld_WidgetSurfaceChoosesItsMaterial) {
@@ -496,6 +712,17 @@ TEST(UiWorld_WidgetSurfaceChoosesItsMaterial) {
             CHECK(shown() == WidgetSurfaceMaterialId(mode, twoSided));
         }
     }
+
+    // 불투명 머티리얼에는 불투명도 파라미터가 없어 넣지 않는다.
+    REQUIRE(bench.Edit([](WorldWidgetComponent& widget) noexcept {
+        widget.SetBlendMode(WidgetBlendMode::Opaque);
+        return widget.SetOpacityFromTexture(0.5f);
+    }));
+    CHECK(shown() == WidgetSurfaceMaterialId(WidgetBlendMode::Opaque, true));
+    REQUIRE(bench.Edit([](WorldWidgetComponent& widget) noexcept {
+        CHECK(widget.MaterialInstance(0)->Parameters().Size() == 1);
+        return widget.SetOpacityFromTexture(1.0f);
+    }));
 
     REQUIRE(bench.Edit([](WorldWidgetComponent& widget) noexcept {
         CHECK(widget.NumOverrideMaterials() == 0);

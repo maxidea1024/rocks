@@ -15,15 +15,22 @@ constexpr LogCategory LogWidgetSurface{"UiWorld.WorldWidget"};
 constexpr LinearColor DefaultTint(1.0f, 1.0f, 1.0f, 1.0f);
 constexpr float DefaultOpacityFromTexture = 1.0f;
 
-// 이 이름의 값을 넣은 적이 있는지다.
-bool HasValue(const SceneMaterialInstance& instance, StringView name) noexcept {
+// 이 이름으로 넣은 값이다(없으면 null).
+const SceneMaterialInstance::Parameter* FindValue(const SceneMaterialInstance& instance,
+                                                  StringView name) noexcept {
     for (const SceneMaterialInstance::Parameter& parameter : instance.Parameters()) {
         if (parameter.name.View() == name) {
-            return true;
+            return &parameter;
         }
     }
 
-    return false;
+    return nullptr;
+}
+
+// 엔진의 불투명 위젯 머티리얼인지다. 불투명도 파라미터가 없다.
+bool IsOpaqueWidgetMaterial(AssetId parent) noexcept {
+    return parent == WidgetSurfaceMaterialId(WidgetBlendMode::Opaque, false) ||
+           parent == WidgetSurfaceMaterialId(WidgetBlendMode::Opaque, true);
 }
 
 } // namespace
@@ -166,14 +173,16 @@ Result<void> WorldWidgetComponent::ApplySurfaceMaterial() noexcept {
     }
 
     // 앞 머티리얼은 다른 곳이 계속 쥘 수 있으므로 타깃을 놓게 한다.
-    if (shownMaterial_ && shownMaterial_ != material.Value()) {
-        (void)shownMaterial_->SetTexture(WidgetTextureParameter, AssetId{});
+    if (shownMaterial_ != material.Value()) {
+        ReleaseShownTexture();
     }
 
     shownMaterial_ = Move(material.Value());
+    shownTexture_ = surfaceTexture_;
     // 기본값은 머티리얼에 맡긴다. 그 파라미터가 없는 머티리얼(불투명 머티리얼, 사용자가 건 것)에
     // 없는 값을 넣어 Warning을 남기지 않는다.
-    if (tintColorAndOpacity_ != DefaultTint || HasValue(instance, WidgetTintParameter)) {
+    if (tintColorAndOpacity_ != DefaultTint ||
+        FindValue(instance, WidgetTintParameter) != nullptr) {
         if (auto set = instance.SetVector(WidgetTintParameter, tintColorAndOpacity_); !set) {
             return set;
         }
@@ -181,11 +190,27 @@ Result<void> WorldWidgetComponent::ApplySurfaceMaterial() noexcept {
 
     // 저장된 값은 setter를 거치지 않는다.
     const float opacity = math::Clamp(opacityFromTexture_, 0.0f, 1.0f);
-    if (opacity != DefaultOpacityFromTexture || HasValue(instance, WidgetOpacityParameter)) {
+    if (!IsOpaqueWidgetMaterial(instance.Parent()) &&
+        (opacity != DefaultOpacityFromTexture ||
+         FindValue(instance, WidgetOpacityParameter) != nullptr)) {
         return instance.SetScalar(WidgetOpacityParameter, opacity);
     }
 
     return Result<void>::Success();
+}
+
+void WorldWidgetComponent::ReleaseShownTexture() noexcept {
+    if (shownMaterial_) {
+        const auto* held = FindValue(*shownMaterial_, WidgetTextureParameter);
+        if (held != nullptr && held->usesRenderTexture && held->renderTexture == shownTexture_) {
+            // 이미 있는 값을 바꾸는 것이라 할당하지 않는다.
+            (void)shownMaterial_->SetTexture(WidgetTextureParameter, AssetId{});
+        }
+
+        shownMaterial_.Reset();
+    }
+
+    shownTexture_ = {};
 }
 
 void WorldWidgetComponent::ApplySurfaceColors() noexcept {
@@ -217,7 +242,8 @@ Result<void> WorldWidgetComponent::CreateSystemState(SystemStateKind kind) noexc
 
     if (!surfaceMesh_ || surfaceMeshStale_) {
         WidgetSurfaceShape shape;
-        shape.size = currentDrawSize_;
+        shape.size = {static_cast<float>(surfaceExtent_.x),
+                      static_cast<float>(surfaceExtent_.y)};
         shape.pivot = pivot_;
         shape.mode = geometryMode_;
         shape.arcDegrees = cylinderArcAngle_;
@@ -252,6 +278,10 @@ Result<void> WorldWidgetComponent::ShowSurface(render::RenderTextureRef texture,
     }
 
     surfaceTexture_ = texture;
+    if (surfaceExtent_.x != extent.x || surfaceExtent_.y != extent.y) {
+        surfaceMeshStale_ = true;
+    }
+
     surfaceExtent_ = extent;
     if (!WantsSystemState(SystemStateKind::Render)) {
         HideSurface();
@@ -260,7 +290,9 @@ Result<void> WorldWidgetComponent::ShowSurface(render::RenderTextureRef texture,
 
     auto shown = IsSurfaceCurrent() ? ApplySurfaceMaterial()
                                     : RecreateSystemStateNow(SystemStateKind::Render);
-    if (!shown) {
+    // 파괴를 기다리는 컴포넌트는 장면 상태를 바꾸지 못한다. 앞 타깃은 이미 놓였을 수 있으므로
+    // 머티리얼에서 뺀다.
+    if (!shown || !IsSurfaceCurrent()) {
         HideSurface();
     }
 
@@ -274,10 +306,7 @@ void WorldWidgetComponent::HideSurface() noexcept {
 
     surfaceTexture_ = {};
     surfaceExtent_ = {};
-    if (shownMaterial_) {
-        (void)shownMaterial_->SetTexture(WidgetTextureParameter, AssetId{});
-        shownMaterial_.Reset();
-    }
+    ReleaseShownTexture();
 
     // WantsSystemState가 거짓이 됐으므로 지우기만 한다.
     if (HasSystemState(SystemStateKind::Render)) {
@@ -287,6 +316,10 @@ void WorldWidgetComponent::HideSurface() noexcept {
 
 render::RenderTextureRef WorldWidgetComponent::SurfaceTexture() const noexcept {
     return surfaceTexture_;
+}
+
+bool WorldWidgetComponent::IsSurfaceShown() const noexcept {
+    return !surfaceTexture_.IsNull() && HasSystemState(SystemStateKind::Render);
 }
 
 } // namespace rocks::ui

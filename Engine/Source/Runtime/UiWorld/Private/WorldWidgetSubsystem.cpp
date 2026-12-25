@@ -899,13 +899,16 @@ bool WorldWidgetSubsystem::ShouldDraw(Entry& entry,
 
     const bool recent = entry.seen && real - entry.lastSeen <= WorldWidgetOffscreenSeconds;
     const double interval = component.RedrawInterval() / WorldWidgetMillisecondsPerSecond;
+    // 처음 그리거나 숨었던 면을 다시 보이는 것이면 간격·수동·화면 밖을 묻지 않는다(다시 부탁하기를
+    // 기다리면 그동안 장면에 없다).
+    const bool fresh = !entry.drawn || (laneRenderer_ != nullptr && !component.IsSurfaceShown());
     // 배경색은 타깃을 지우는 색이라 다시 그려야 보인다.
     const bool recolored = entry.drawn && entry.presenter &&
                            !(entry.presenter->ClearColor() == component.SurfaceClearColor());
     return component.IsWidgetActive() && component.IsVisible() && !component.GetWidget().IsNull() &&
-           (recolored || ((!entry.drawn || recent || component.TicksWhenOffscreen()) &&
-                          (!entry.drawn || now - entry.lastDraw >= interval) &&
-                          (!component.IsManualRedraw() || component.IsRedrawRequested())));
+           (fresh || recolored ||
+            ((recent || component.TicksWhenOffscreen()) && now - entry.lastDraw >= interval &&
+             (!component.IsManualRedraw() || component.IsRedrawRequested())));
 }
 
 Result<bool> WorldWidgetSubsystem::DrawEntry(Entry& entry, WorldWidgetComponent& component,
@@ -1013,8 +1016,10 @@ Result<uint32> WorldWidgetSubsystem::Draw(uint64 frame, UiDrawBuffer& buffer) no
         }
 
         auto& component = *borrowed.Value().Get().Value();
-        // 다시 월드 공간이 되거나 켜지면 바로 그려 장면에 보인다.
-        if (component.IsScreenSpace() || !component.IsWidgetActive()) {
+        // 다시 월드 공간이 되거나 켜지면 바로 그려 장면에 보인다. 파괴를 기다리는 것은 곧
+        // 사라지므로 그리지 않는다.
+        if (component.IsScreenSpace() || !component.IsWidgetActive() ||
+            world_->IsPendingDestroy(handle)) {
             component.HideSurface();
             entry->drawn = false;
             if (entry->presenter) {

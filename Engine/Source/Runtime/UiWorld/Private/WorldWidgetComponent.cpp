@@ -131,7 +131,7 @@ bool WorldWidgetComponent::DrawsAtDesiredSize() const noexcept {
 void WorldWidgetComponent::SetGeometryMode(WidgetGeometryMode mode) noexcept {
     if (geometryMode_ != mode) {
         geometryMode_ = mode;
-        RefreshShape();
+        RefreshShape(true);
     }
 }
 
@@ -147,7 +147,7 @@ Result<void> WorldWidgetComponent::SetCylinderArcAngle(float degrees) noexcept {
     if (cylinderArcAngle_ != degrees) {
         cylinderArcAngle_ = degrees;
         if (geometryMode_ == WidgetGeometryMode::Cylinder) {
-            RefreshShape();
+            RefreshShape(true);
         }
     }
 
@@ -161,18 +161,24 @@ float WorldWidgetComponent::CylinderArcAngle() const noexcept {
 void WorldWidgetComponent::ApplyDrawSize(Vec2 size) noexcept {
     if (currentDrawSize_ != size) {
         currentDrawSize_ = size;
-        RefreshShape();
+        RefreshShape(false);
     }
 }
 
-void WorldWidgetComponent::RefreshShape() noexcept {
+void WorldWidgetComponent::RefreshShape(bool reshaped) noexcept {
     InvalidateBounds();
-    surfaceMeshStale_ = true;
+    surfaceMeshStale_ = surfaceMeshStale_ || reshaped;
     if (!IsRegistered()) {
         return;
     }
 
-    MarkRenderStateDirtyIfPresent();
+    // 크기가 0이 되거나 생기면 면을 바로 지우거나 만든다. 만들지 못하면 다음 그리기가 다시 한다.
+    if (WantsSystemState(SystemStateKind::Render) != HasSystemState(SystemStateKind::Render)) {
+        (void)RecreateSystemStateNow(SystemStateKind::Render);
+    } else if (reshaped) {
+        MarkRenderStateDirtyIfPresent();
+    }
+
     // 상자가 생기거나 없어지면 물리 상태를 만들거나 지운다(실패는 그 함수가 Warning으로 남긴다).
     if (WantsSystemState(SystemStateKind::Physics) != HasSystemState(SystemStateKind::Physics)) {
         (void)RecreateSystemStateNow(SystemStateKind::Physics);
@@ -401,7 +407,7 @@ Result<void> WorldWidgetComponent::SetPivot(Vec2 pivot) noexcept {
 
     if (pivot_ != pivot) {
         pivot_ = pivot;
-        RefreshShape();
+        RefreshShape(true);
     }
 
     return Result<void>::Success();
@@ -426,7 +432,7 @@ void WorldWidgetComponent::SetScreenSpace(bool enabled, uint32 playerId) noexcep
             window_.SetRoot(root_);
         }
 
-        RefreshShape();
+        RefreshShape(true);
     }
 }
 

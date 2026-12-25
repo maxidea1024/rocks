@@ -166,7 +166,9 @@ public:
     // 보관 타깃을 지울 색이다(알파를 미리 곱한 값 — 섞는 방법과 배경색이 정한다).
     LinearColor SurfaceClearColor() const noexcept;
     // 그린 보관 타깃을 면에 입혀 장면에 보인다. 이미 보이면 텍스처와 색만 바꾼다. 화면 공간이거나
-    // 크기가 0이면 장면에 넣지 않는다. 타깃은 HideSurface나 다음 ShowSurface까지 살아 있어야 한다.
+    // 크기가 0이면 장면에 넣지 않는다. 면의 크기는 extent다(다시 그리기 전에 그리기 크기를 바꿔도
+    // 앞 그림이 늘어나지 않는다 — UE와 같다). 타깃은 HideSurface나 다음 ShowSurface까지 살아 있어야
+    // 한다.
     // 오류: null 텍스처(InvalidArgument), 할당 실패(면은 장면에서 빠진다).
     Result<void> ShowSurface(render::RenderTextureRef texture,
                              const render::RenderTextureExtent& extent) noexcept;
@@ -174,6 +176,8 @@ public:
     void HideSurface() noexcept;
     // 지금 보이는 타깃이다(없으면 null).
     render::RenderTextureRef SurfaceTexture() const noexcept;
+    // 면이 장면에 있는지다. 숨겼거나 장면 상태를 만들지 못했으면 거짓이다.
+    bool IsSurfaceShown() const noexcept;
 
     AssetId RenderMaterialAsset(uint32 slot) const noexcept override;
     // 슬롯 0에 건 것이 없으면 이 컴포넌트가 만든 것이다. 섞는 방법·양면·슬롯의 머티리얼을 바꾸면
@@ -226,7 +230,11 @@ private:
     Result<void> ProvideTextShaper(ObjectRegistry& objects, UserWidget& widget) noexcept;
     // 지금 크기를 바꾸고, 바뀌었으면 충돌과 bounds를 맞춘다.
     void ApplyDrawSize(Vec2 size) noexcept;
-    void RefreshShape() noexcept;
+    // 크기나 모양이 바뀌었다: bounds와 충돌 상자, 면을 맞춘다. 면은 보이는 타깃의 크기를 따르므로
+    // 그리기 크기만 바뀌었으면(reshaped가 거짓) 다시 그릴 때까지 그대로다.
+    void RefreshShape(bool reshaped) noexcept;
+    // shownMaterial_에 넣어 둔 타깃을 뺀다. 같은 인스턴스를 쓰는 다른 위젯이 넣은 것은 두고 간다.
+    void ReleaseShownTexture() noexcept;
     // 면의 로컬 y 너비다(원통이면 현의 길이 — UE ComputeComponentWidth).
     double PlaneWidth() const noexcept;
     Result<Vec2> CylinderRayToLocal(const Vec3d& at, const Vec3d& ray,
@@ -321,11 +329,12 @@ private:
     ROCKS_NATIVE() render::RenderTextureRef surfaceTexture_ {};
     ROCKS_NATIVE() render::RenderTextureExtent surfaceExtent_ {};
     ROCKS_NATIVE() SharedPtr<SceneMesh> surfaceMesh_;
-    // 크기·pivot·모양이 surfaceMesh_를 만든 뒤 바뀌었다.
+    // 타깃 크기·pivot·모양이 surfaceMesh_를 만든 뒤 바뀌었다.
     ROCKS_NATIVE() bool surfaceMeshStale_ = false;
-    // 슬롯 0에 건 것이 없을 때 쓰는 머티리얼과, 지금 그림을 넣어 둔 머티리얼이다.
+    // 슬롯 0에 건 것이 없을 때 쓰는 머티리얼과, 지금 그림을 넣어 둔 머티리얼과 그 그림이다.
     ROCKS_NATIVE() SharedPtr<SceneMaterialInstance> surfaceMaterial_;
     ROCKS_NATIVE() SharedPtr<SceneMaterialInstance> shownMaterial_;
+    ROCKS_NATIVE() render::RenderTextureRef shownTexture_ {};
 };
 
 ROCKS_UIWORLD_API Result<void> RegisterUiWorldTypes(ModuleRegistration& registration) noexcept;
