@@ -191,6 +191,11 @@ public:
     //   (void)store.RemoveUnsaved(staged.Value());
     Result<void> RemoveUnsaved(const BulkDataRef& ref) noexcept;
 
+    // 저장하지 않은 bulk의 임시 파일을 지운다(패키지를 닫을 때 — 저장소는 패키지 객체가 회수될
+    // 때까지 살아 있을 수 있는데, 버린 큰 자료가 그때까지 디스크에 남지 않게 한다). 그 뒤 그 bulk
+    // 읽기는 NotFound다. 메모리의 raw와 파일에 이은 bulk는 그대로다.
+    void DropSpilled() noexcept;
+
     // 다른 패키지 저장소의 bulk를 이 저장소의 저장하지 않은 bulk로 복사한다(패키지 사이 bulk 이동의
     // 유일한 길 — 7.1절 15 (b)). 오류: source.Read의 오류, AddUnsaved의 오류.
     Result<BulkDataRef> CopyFrom(PackageBulkStore& source, const BulkDataRef& ref,

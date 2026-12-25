@@ -57,6 +57,9 @@ struct AssetServiceConfig {
     // 임포터 표다(7.1절 18 A2f — null이면 임포트는 UnsupportedSourceFormat / Unsupported). 표는
     // 서비스보다 오래 살아야 한다.
     AssetImporterTable* importers = nullptr;
+    // 임포트가 출력 하나에 더할 수 있는 bulk raw의 합이다(패키지 파일 상한 — 넘으면 AddBulk가
+    // CapacityExceeded다, 7.1절 28 A2m 5항). 시험만 줄인다.
+    uint64 importBulkBytes = PackageMaxFileBytes;
 };
 
 // 임포트 원본 입력이다: 역할(원본 하나면 DefaultImportSourceRole)과 절대 OS 경로.
@@ -925,6 +928,7 @@ private:
     uint32 aliasDays_;
     AssetAliasSearchLimits aliasSearch_;
     AssetImporterTable* importers_;
+    uint64 importBulkBytes_;
     bool initialized_ = false;
 };
 

@@ -154,6 +154,8 @@ struct FilePackageBulkStore::Slot {
     // raw가 있는 임시 파일의 번호(0 = 없음)와, UnsavedBulkSpill에 센 메모리 byte 수다(7.1절 28).
     uint64 spilled = 0;
     uint64 held = 0;
+    // 임시 파일을 지워 읽을 수 없는지다(DropSpilled).
+    bool dropped = false;
 };
 
 FilePackageBulkStore::FilePackageBulkStore(Allocator& allocator, PackageFileCache& cache,
@@ -267,6 +269,11 @@ Result<void> FilePackageBulkStore::ReadStored(const Slot& slot, Array<uint8>& ou
 
 Result<void> FilePackageBulkStore::Decode(const Slot& slot, Array<uint8>& out,
                                           AssetDiagnostic* failure) const noexcept {
+    if (slot.dropped) {
+        return Fail(failure, AssetDiagnosticCode::None, ErrorCode::NotFound, asset_, BulkSection,
+                    slot.fileId);
+    }
+
     if (slot.spilled != 0) {
         auto read = spill_->Read(slot.spilled, slot.rawBytes, out);
         if (read && !(ContentHasher::Hash(out.View()) == slot.hash)) {
@@ -349,6 +356,13 @@ void FilePackageBulkStore::ReleaseSpilled(Slot& slot) noexcept {
     if (slot.spilled != 0) {
         spill_->Remove(slot.spilled);
         slot.spilled = 0;
+    }
+}
+
+void FilePackageBulkStore::DropSpilled() noexcept {
+    for (UniquePtr<Slot>& slot : slots_) {
+        slot->dropped = slot->dropped || (slot->spilled != 0 && !slot->loaded);
+        ReleaseSpilled(*slot);
     }
 }
 

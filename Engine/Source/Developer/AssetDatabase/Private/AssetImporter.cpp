@@ -1,3 +1,5 @@
+#include "AssetImportRoles.h"
+
 #include <AssetDatabase/AssetImporter.h>
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetRuntime/Package.generated.h>
@@ -9,6 +11,8 @@
 namespace rocks {
 
 namespace {
+
+constexpr uint32 ImportRoleNumberBase = 10;
 
 bool IsWordChar(char c, bool upper, bool dot) noexcept {
     return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (upper && c >= 'A' && c <= 'Z') ||
@@ -100,12 +104,6 @@ void AssetImporterRegistration::Release() noexcept {
 
 Result<void> AssetImportInspection::AddSource(StringView role, StringView path,
                                               bool required) noexcept {
-    for (const AssetImportFoundSource& source : sources) {
-        if (source.role.View() == role) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-    }
-
     AssetImportFoundSource made(sources.GetAllocator());
     if (auto assigned = made.role.TryAssign(role); !assigned) {
         return assigned;
@@ -117,6 +115,32 @@ Result<void> AssetImportInspection::AddSource(StringView role, StringView path,
 
     made.required = required;
     return sources.TryPushBack(rocks::Move(made));
+}
+
+Result<void> AssetImportInspection::AddNumberedFile(StringView rolePrefix,
+                                                    const AssetImportNumberedFile& file) noexcept {
+    char digits[ImportNumberDigits];
+    uint32 rest = static_cast<uint32>(file.number);
+    for (usize at = ImportNumberDigits; at != 0; --at) {
+        digits[at - 1] = static_cast<char>('0' + rest % ImportRoleNumberBase);
+        rest /= ImportRoleNumberBase;
+    }
+
+    String role(sources.GetAllocator());
+    Result<void> step = role.TryAssign(rolePrefix);
+    if (step) {
+        step = role.TryAppend(StringView(digits, ImportNumberDigits));
+    }
+
+    if (step) {
+        step = AddSource(role.View(), file.path.View(), true);
+    }
+
+    if (step) {
+        sources[sources.Size() - 1].number = file.number;
+    }
+
+    return step;
 }
 
 AssetImporterTable::AssetImporterTable(Allocator& allocator, TypeRegistry& types) noexcept
@@ -131,7 +155,7 @@ Result<void> AssetImporterTable::Validate(const AssetImporterInfo& info, Entry& 
                                      !IsReservedImporterName(info.tagPrefix));
     if (info.id == Guid{} || !IsToken(info.name, MaxImporterNameBytes, true, false) ||
         IsReservedImporterName(info.name) || !tagPrefixValid ||
-        info.extensions.Size() > MaxImporterExtensions || info.roles.Size() > MaxImportSources ||
+        info.extensions.Size() > MaxImporterExtensions || info.roles.Size() > MaxImporterRoles ||
         HasDuplicate(info.extensions) || HasDuplicate(info.roles)) {
         return invalid();
     }
@@ -150,7 +174,7 @@ Result<void> AssetImporterTable::Validate(const AssetImporterInfo& info, Entry& 
 
     // 가변 원본 접두(A2f3b): 역할 문자, 고정 역할이 접두로 시작하지 않고, 접두끼리 앞부분이 아니다
     // (어느 역할이 어느 규칙에 드는지 모호함이 없게).
-    if (info.rolePrefixes.Size() > MaxImportSources || HasDuplicate(info.rolePrefixes)) {
+    if (info.rolePrefixes.Size() > MaxImporterRoles || HasDuplicate(info.rolePrefixes)) {
         return invalid();
     }
 
@@ -164,11 +188,19 @@ Result<void> AssetImporterTable::Validate(const AssetImporterInfo& info, Entry& 
         return invalid();
     }
 
-    const StringView defaultRole = DefaultImportSourceRole;
-    const Span<const StringView> fixedRoles = info.variableSourcesOnly ? Span<const StringView>()
-                                              : info.roles.IsEmpty()
-                                                  ? Span<const StringView>(&defaultRole, 1)
-                                                  : info.roles;
+    // 번호 붙은 파일은 미리 보기에만 준다. 원본 상한은 기록 형식 안이고, 큰 파일은 하나씩 읽는
+    // 임포터만 받는다(7.1절 28 A2m).
+    const uint64 sourceBytesLimit =
+        info.readsSourcesOnDemand ? MaxImportOnDemandSourceBytes : MaxImportSourceBytes;
+    if ((info.findsNumberedFiles && !info.inspectsSource) || info.maxSources == 0 ||
+        info.maxSources > MaxImportSources || info.maxSourceBytes == 0 ||
+        info.maxSourceBytes > sourceBytesLimit) {
+        return invalid();
+    }
+
+    StringView defaultRole;
+    const Span<const StringView> fixedRoles =
+        asset_database_detail::FixedImportRoles(info, defaultRole);
     for (usize index = 0; index < info.rolePrefixes.Size(); ++index) {
         const StringView prefix = info.rolePrefixes[index];
         if (!IsRole(prefix)) {

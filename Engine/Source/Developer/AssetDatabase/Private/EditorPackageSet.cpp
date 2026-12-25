@@ -489,6 +489,11 @@ Result<void> EditorPackageSet::DiscardOpen(usize at, StringView cachePath) noexc
         return discarded;
     }
 
+    // 버린 큰 bulk가 객체 회수까지 디스크에 남지 않게 한다(7.1절 28).
+    if (open_[at].store != nullptr) {
+        open_[at].store->DropSpilled();
+    }
+
     if (!cachePath.IsEmpty()) {
         cache_->Close(cachePath);
     }

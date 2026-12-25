@@ -214,7 +214,7 @@ AssetService::AssetService(Allocator& allocator, const ProjectLayout& layout,
       useCache_(config.useCache), aliases_(allocator, layout),
       engineAliases_(allocator, layout, MaxAssetAliases, AssetMount::Engine), aliasLookup_(*this),
       clock_(config.clock), aliasDays_(config.aliasDays), aliasSearch_(config.aliasSearch),
-      importers_(config.importers) {
+      importers_(config.importers), importBulkBytes_(config.importBulkBytes) {
     read_.expectedKind = PackageKind::Editor;
 }
 

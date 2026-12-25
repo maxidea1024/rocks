@@ -331,6 +331,49 @@ TEST(FilePackageBulkStore_SpillsOverLimit) {
     CHECK(!folder.HasFile("0/2.bulk"));
 }
 
+// DropSpilled: 임시 파일이 모두 사라지고 메모리에 없던 bulk는 NotFound(패키지 파일로 넘어가지
+// 않는다), 메모리에 있던 것과 읽어 둔 것은 그대로 읽히며 이미 준 span도 유효하다. 두 번 불러도
+// 같고 센 메모리 합은 저장소가 사라질 때 준다.
+TEST(FilePackageBulkStore_DropSpilled) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SpillFolder folder(env.allocator);
+    REQUIRE(folder.ready);
+    MemoryPackageFiles files(env.allocator);
+    PackageFileCache cache(env.allocator, files);
+    UnsavedBulkSpill spill(env.allocator, platform::PhysicalFileSystem(), 500);
+    REQUIRE(spill.SetDirectory(folder.path.View()));
+    const Array<uint8> held = SpillBytes(env.allocator, 500, 21);
+    const Array<uint8> readBefore = SpillBytes(env.allocator, 700, 22);
+    const Array<uint8> unread = SpillBytes(env.allocator, 800, 23);
+    {
+        FilePackageBulkStore store(env.allocator, cache, &spill);
+        auto a = store.AddUnsaved(Copy(env.allocator, held.View()));
+        auto b = store.AddUnsaved(Copy(env.allocator, readBefore.View()));
+        auto c = store.AddUnsaved(Copy(env.allocator, unread.View()));
+        REQUIRE(a && b && c);
+        auto span = store.Read(b.Value());
+        REQUIRE(span);
+        for (uint32 pass = 0; pass < 2; ++pass) {
+            store.DropSpilled();
+            CHECK(spill.FileCount() == 0 && spill.ResidentBytes() == 500);
+            CHECK(!folder.HasFile("0/1.bulk") && !folder.HasFile("0/2.bulk"));
+            auto first = store.Read(a.Value());
+            CHECK(first && SameBytes(first.Value(), held.View()));
+            auto second = store.Read(b.Value());
+            CHECK(second && second.Value().Data() == span.Value().Data() &&
+                  SameBytes(second.Value(), readBefore.View()));
+            AssetDiagnostic failure;
+            CHECK(store.Read(c.Value(), &failure).Error() == ErrorCode::NotFound);
+            CHECK(failure.error == ErrorCode::NotFound);
+            Array<uint8> scratch(env.allocator);
+            CHECK(store.ReadTransientBulk(c.Value(), scratch).Error() == ErrorCode::NotFound);
+        }
+    }
+
+    CHECK(spill.ResidentBytes() == 0);
+}
+
 // 임시 파일 실패: 쓰다 실패하면 그 IO 오류로 더하기가 실패하고 표·합·파일이 그대로다(메모리에 두지
 // 않는다). 내용이 바뀐 파일은 CorruptData, 크기가 바뀐 파일도 CorruptData, 사라진 파일은
 // NotFound다. 더하기의 모든 할당 실패는 파일도 센 합도 남기지 않는다.

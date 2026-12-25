@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetDatabase/AssetSourceRoots.h>
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <AssetRuntime/BulkData.h>
@@ -27,6 +28,16 @@ inline constexpr StringView DefaultImportSourceRole = "source";
 // 기본 확장자 하나의 byte 상한과 임포터 하나의 확장자 수 상한이다.
 inline constexpr usize MaxImporterExtensionBytes = 16;
 inline constexpr usize MaxImporterExtensions = 32;
+// 임포터 하나의 고정 역할·접두 역할 개수 상한이다.
+inline constexpr usize MaxImporterRoles = 256;
+// 임포터가 따로 정하지 않은 원본 수 상한이다(AssetImporterInfo::maxSources).
+inline constexpr usize DefaultImporterSources = 256;
+// 하나씩 읽는 임포터(readsSourcesOnDemand)가 정할 수 있는 파일 하나의 byte 상한이다.
+inline constexpr uint64 MaxImportOnDemandSourceBytes = uint64{16} << 30;
+// 번호를 찾지 않는 임포터의 원본 번호(AssetImportSource::number)다.
+inline constexpr int32 NoImportSourceNumber = -1;
+// 파일 이름 끝 번호의 자릿수 상한(앞의 0 제외)이고, 번호로 만든 역할의 자릿수다.
+inline constexpr usize ImportNumberDigits = 9;
 // 임포트 실행 하나(구성원 하나, 그리고 묶음 전체의 서로 다른 대상 합)가 EditAsset으로 고칠 수
 // 있는 다른 에셋 수 상한이다(7.1절 20 A2f4).
 inline constexpr usize MaxImportEditedAssets = 64;
@@ -77,13 +88,43 @@ struct AssetImporterInfo {
     // 서비스가 임포트를 판정할 때 Inspect를 부르는지다(Docs/Design/MeshEditor 10.12절 3). 고정
     // 역할이 정확히 하나여야 한다(아니면 등록 InvalidArgument).
     bool inspectsSource = false;
+    // 주 원본과 이름이 같고 끝 번호만 다른 파일을 서비스가 찾아 Inspect에 주는지다
+    // (AssetImportInspection::numberedFiles — Docs/Design/AssetSystem 7.1절 28 A2m 1항).
+    // inspectsSource가 참이어야 한다(아니면 등록 InvalidArgument).
+    bool findsNumberedFiles = false;
+    // 원본을 하나씩 읽는지다(7.1절 28 A2m 3항). 참이면 AssetImportSource::bytes가 비고 임포터가
+    // AssetImportContext::ReadSource로 읽는다. 원본의 합 상한(MaxImportTotalSourceBytes)이 없고,
+    // 모든 원본을 한 번은 읽어야 한다. Inspect도 주 원본의 byte를 받지 않는다.
+    bool readsSourcesOnDemand = false;
+    // 원본 수 상한이다(1–MaxImportSources).
+    usize maxSources = DefaultImporterSources;
+    // 원본 하나의 byte 상한이다(1 이상). MaxImportSourceBytes보다 크게(MaxImportOnDemandSourceBytes
+    // 까지) 정하려면 readsSourcesOnDemand가 참이어야 한다(아니면 등록 InvalidArgument).
+    uint64 maxSourceBytes = MaxImportSourceBytes;
 };
 
 // 임포트 원본 하나다(문맥이 준다 — 수명은 Import 호출 동안). path는 표시용 OS 경로다.
 struct AssetImportSource {
     StringView role{};
     StringView path{};
+    // 원본의 byte다. 하나씩 읽는 임포터(readsSourcesOnDemand)에는 비어 있다.
     Span<const uint8> bytes{};
+    // 번호를 찾는 임포터(findsNumberedFiles)의 주 원본과 AddNumberedFile로 더한 원본의 파일 번호다.
+    // 그 밖은 NoImportSourceNumber다. 임포터는 파일 이름을 다시 해석하지 않는다.
+    int32 number = NoImportSourceNumber;
+};
+
+// 주 원본과 이름이 같고 끝 번호만 다른 파일 하나다(주 원본도 하나다).
+struct AssetImportNumberedFile {
+    explicit AssetImportNumberedFile(Allocator& allocator) noexcept : path(allocator) {
+    }
+
+    AssetImportNumberedFile(AssetImportNumberedFile&&) noexcept = default;
+    AssetImportNumberedFile& operator=(AssetImportNumberedFile&&) noexcept = default;
+
+    int32 number = 0;
+    // 주 원본은 받은 경로 그대로, 그 밖은 주 원본 폴더 아래의 경로다.
+    String path;
 };
 
 // 주 원본이 가리키는 다른 원본 하나다(AssetImportInspection::AddSource).
@@ -101,16 +142,39 @@ struct AssetImportFoundSource {
     String path;
     // 거짓이면 파일이 없어도 그 역할 없이 임포트한다(MissingSourceIgnored 경고).
     bool required = true;
+    // AddNumberedFile로 더한 원본의 파일 번호다(그 밖은 NoImportSourceNumber).
+    int32 number = NoImportSourceNumber;
 };
 
-// 원본 미리 보기의 답이다(AssetImporter::Inspect — Docs/Design/MeshEditor 10.12절 3). 서비스가 비운
-// 채로 준다.
+// 원본 미리 보기의 답이다(AssetImporter::Inspect — Docs/Design/MeshEditor 10.12절 3). 서비스가
+// numberedFiles·canChooseImporter를 채우고 나머지는 비운 채로 준다.
 struct ROCKS_ASSETDATABASE_API AssetImportInspection {
-    explicit AssetImportInspection(Allocator& allocator) noexcept : sources(allocator) {
+    explicit AssetImportInspection(Allocator& allocator) noexcept
+        : numberedFiles(allocator), sources(allocator) {
     }
 
-    // 함께 읽을 원본 하나를 더한다. 같은 역할을 두 번 더하면 InvalidArgument다. 오류: 할당 실패.
+    // 함께 읽을 원본 하나를 더한다. 같은 역할을 두 번 더하면 Inspect가 끝난 뒤 서비스가
+    // InvalidSource / InvalidArgument로 실패한다. 오류: 할당 실패.
     Result<void> AddSource(StringView role, StringView path, bool required) noexcept;
+
+    // numberedFiles의 파일 하나를 꼭 있어야 하는 원본으로 더한다. 역할은 rolePrefix 뒤에 번호를
+    // 0으로 채운 아홉 자리로 적는다(`frame:000000012`) — 접두 역할은 byte 순이므로 임포터가 받는
+    // 순서가 번호 순이고, 파일 이름의 자릿수가 바뀌어도 재임포트가 같은 역할로 맞춘다. 오류: 할당
+    // 실패.
+    //
+    // 사용 예(주 원본 말고 모두):
+    //   for (const AssetImportNumberedFile& file : out.numberedFiles) {
+    //       if (file.number != source.number) { out.AddNumberedFile("frame:", file); }
+    //   }
+    Result<void> AddNumberedFile(StringView rolePrefix,
+                                 const AssetImportNumberedFile& file) noexcept;
+
+    // 주 원본의 번호를 품는 빈틈없는 구간의 파일들이다(번호 순, 주 원본 포함). findsNumberedFiles인
+    // 임포터에만 채운다. 이름에 번호가 없으면 주 원본 하나(번호 0)다.
+    Array<AssetImportNumberedFile> numberedFiles;
+    // importer로 다른 임포터를 고를 수 있는지다(확장자로 고른 새 임포트만). 거짓이면 다른 임포터
+    // 몫의 원본을 더하지 않는다.
+    bool canChooseImporter = false;
 
     // 확장자로 고른 임포터 대신 이 원본을 맡을 임포터 이름이다(비면 그대로). 등록 동안 바뀌지 않는
     // 문자열이어야 한다. 이름으로 고른 임포터와 재임포트는 이 값을 쓰지 않는다.
@@ -125,6 +189,32 @@ public:
     // 원본들이다(고정 역할 roles 순 → 접두 역할 byte 순 — 원본 하나면 역할
     // DefaultImportSourceRole).
     virtual Span<const AssetImportSource> Sources() const noexcept = 0;
+    // Sources()[index]의 byte다. 하나씩 읽는 임포터(Info().readsSourcesOnDemand)는 이것으로만
+    // 읽는다: 부를 때마다 파일을 읽고 다음 ReadSource나 Import 끝까지 하나만 쥔다. 그 밖의
+    // 임포터에는 Sources()[index].bytes를 준다. 오류(진단은 서비스가 실패에 쓴다): 범위 밖
+    // InvalidArgument, 파일 없음 NotFound(MissingSource), 상한 초과 CapacityExceeded, 읽기
+    // 오류(InvalidSource), 앞서 읽은 것과 내용이 다름 Busy(InvalidSource), 할당 실패.
+    //
+    // 사용 예:
+    //   for (usize index = 0; index < context.Sources().Size(); ++index) {
+    //       auto bytes = context.ReadSource(index);
+    //       if (!bytes) { return Result<void>::Failure(bytes.Error()); }
+    //       ...
+    //   }
+    virtual Result<Span<const uint8>> ReadSource(usize index) noexcept {
+        const Span<const AssetImportSource> sources = Sources();
+        return index < sources.Size()
+                   ? Result<Span<const uint8>>::Success(sources[index].bytes)
+                   : Result<Span<const uint8>>::Failure(ErrorCode::InvalidArgument);
+    }
+    // 오래 걸리는 임포터의 진행(total 가운데 done)을 알리고 취소를 확인한다. 지금 스레드에 진행
+    // 작업이 바인딩되어 있을 때만 하는 일이 있다(Docs/Design/ProgressReporting — ProgressBinding).
+    // total은 한 임포트 동안 같고 done은 줄지 않으며 total 이하다. 오류: 규칙 위반 InvalidArgument,
+    // 사용자가 취소했으면 Cancelled(그대로 돌려주고 끝낸다 — 서비스가 출력을 버린다).
+    virtual Result<void> ReportProgress(uint64 done, uint64 total) noexcept {
+        return done <= total ? Result<void>::Success()
+                             : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
     // 옵션 struct 값(optionsType의 C++ 값 — 읽기 전용)이다. 옵션이 없으면 null.
     virtual const void* Options() const noexcept = 0;
     // 재임포트인지다(출력이 기존 에셋 — 제자리 갱신).
@@ -142,7 +232,9 @@ public:
     // 패키지·별칭) DuplicatePath / AlreadyExists, 패키지 만들기·열기의 오류, 할당 실패.
     virtual Result<ObjectHandle> Output(StringView key, TypeId type) noexcept = 0;
     // output(Output이 준 대표 에셋)의 패키지에 저장하지 않은 bulk를 더한다(BulkDataRef 필드에
-    // 넣는다). 오류: Output이 주지 않은 객체 InvalidArgument, 할당 실패.
+    // 넣는다). 오류: Output이 주지 않은 객체 InvalidArgument, 그 출력에 더한 합이 패키지 파일 상한
+    // (AssetServiceConfig::importBulkBytes)을 넘음 CapacityExceeded, 저장하지 않은 bulk의 임시 파일
+    // 쓰기 오류, 할당 실패.
     virtual Result<BulkDataRef> AddBulk(ObjectHandle output, Array<uint8>&& raw) noexcept = 0;
     // output이 이번 임포트 전부터 있던 에셋인지다(보존 규칙의 기준 — Docs/Design/MeshEditor 10장
     // MXD19). 재임포트에서도 이번에 처음 생긴 출력은 거짓이라 새 임포트 기본값을 받는다. 기본
@@ -236,7 +328,8 @@ public:
     virtual Result<void> Import(AssetImportContext& context) noexcept = 0;
     // 임포트 전에 주 원본(고정 역할)을 보고 맡을 임포터와 함께 읽을 원본을 답한다(Info()의
     // inspectsSource가 참일 때만 불린다). 기본 구현은 아무것도 답하지 않는다. 지원하지 않는 형식은
-    // Unsupported, 읽지 못하는 원본은 CorruptData다.
+    // Unsupported, 읽지 못하는 원본은 CorruptData다. source.bytes는 하나씩 읽는 임포터에는 비어
+    // 있다(파일 이름과 numberedFiles로 답한다).
     //
     // 사용 예(메시 파일이 텍스처를 가리킨다):
     //   Result<void> Inspect(const AssetImportSource& source,
