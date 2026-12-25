@@ -45,17 +45,43 @@ bool IsSameType(Name type, Name known) noexcept {
     return !known.IsNone() && type == known;
 }
 
+// 머티리얼과 함수의 결과 노드 종류다.
+constexpr StringView GraphResultTypeNames[] = {material::MaterialOutputNodeTypeName,
+                                               material::MaterialFunctionOutputNodeTypeName,
+                                               material::MaterialLayerOutputNodeTypeName};
+constexpr usize GraphResultTypeCount = sizeof(GraphResultTypeNames) / sizeof(StringView);
+
+class GraphResultTypes final {
+public:
+    explicit GraphResultTypes(const NamePool& names) noexcept {
+        for (usize index = 0; index < GraphResultTypeCount; ++index) {
+            types_[index] = FindTypeName(names, GraphResultTypeNames[index]);
+        }
+    }
+
+    bool Contains(Name type) const noexcept {
+        for (const Name& known : types_) {
+            if (IsSameType(type, known)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+private:
+    Name types_[GraphResultTypeCount];
+};
+
 // 결과에서 입력 쪽으로 걸으며 쓰이는 노드를 표시한다.
 class UsedNodeWalk final {
 public:
     UsedNodeWalk(const nodegraph::GraphReadView& view, const material::MaterialNodeCatalog& catalog,
                  Allocator& allocator) noexcept
         : view_(view), graphs_(view.Document().graphs.View()), catalog_(catalog),
-          allocator_(allocator), starts_(allocator), uses_(allocator), pending_(allocator) {
-        const NamePool& names = view.Registry().Names();
-        usage_ = FindTypeName(names, RerouteUsageTypeName);
-        result_ = FindTypeName(names, material::MaterialOutputNodeTypeName);
-        functionResult_ = FindTypeName(names, material::MaterialFunctionOutputNodeTypeName);
+          allocator_(allocator), starts_(allocator), uses_(allocator), pending_(allocator),
+          usage_(FindTypeName(view.Registry().Names(), RerouteUsageTypeName)),
+          results_(view.Registry().Names()) {
     }
 
     Result<void> Run() noexcept {
@@ -138,7 +164,7 @@ public:
 
 private:
     bool IsRoot(Name type) const noexcept {
-        if (IsSameType(type, result_) || IsSameType(type, functionResult_)) {
+        if (results_.Contains(type)) {
             return true;
         }
 
@@ -290,19 +316,16 @@ private:
     Array<NodeUse> uses_;
     Array<NodePlace> pending_;
     Name usage_;
-    Name result_;
-    Name functionResult_;
+    GraphResultTypes results_;
 };
 
 } // namespace
 
 bool HasMaterialGraphResult(const nodegraph::GraphReadView& view) noexcept {
-    const NamePool& names = view.Registry().Names();
-    const Name result = FindTypeName(names, material::MaterialOutputNodeTypeName);
-    const Name functionResult = FindTypeName(names, material::MaterialFunctionOutputNodeTypeName);
+    const GraphResultTypes results(view.Registry().Names());
     for (const nodegraph::Graph& graph : view.Document().graphs) {
         for (const nodegraph::GraphNode& node : graph.nodes) {
-            if (IsSameType(node.type, result) || IsSameType(node.type, functionResult)) {
+            if (results.Contains(node.type)) {
                 return true;
             }
         }

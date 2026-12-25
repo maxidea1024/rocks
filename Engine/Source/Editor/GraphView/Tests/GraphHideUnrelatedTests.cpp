@@ -237,6 +237,34 @@ TEST(GraphView_HideUnrelatedLocks) {
     CHECK(test.ShowsOnly({SampleSequence, SampleStepA, SampleStepB, SampleToggle}));
 }
 
+// 잠근 채 켜면 그때 고른 노드로 한 번 계산하고 멈춘다.
+TEST(GraphView_HideUnrelatedLockedFirst) {
+    HideBench test;
+    REQUIRE(test.ok);
+    test.Select({SampleParamB});
+    test.hide.SetLocked(true);
+    test.hide.SetHiding(true);
+    test.hide.Update();
+    CHECK(test.hide.IsLocked());
+    CHECK(test.ShowsOnly({SampleParamB, SampleReroute, SampleAdd, SampleToggle}));
+
+    test.Select({SampleSequence});
+    test.hide.Update();
+    CHECK(test.ShowsOnly({SampleParamB, SampleReroute, SampleAdd, SampleToggle}));
+}
+
+// 캔버스의 모델을 바꾸면 옛 모델의 흐린 노드를 잊는다.
+TEST(GraphView_HideUnrelatedForgetsTheOldModel) {
+    HideBench test;
+    REQUIRE(test.ok);
+    test.Select({SampleParamB});
+    test.hide.SetHiding(true);
+    test.hide.Update();
+    CHECK(!test.ShowsAll());
+    REQUIRE(test.bench.canvas->SetModel({}));
+    CHECK(test.ShowsAll());
+}
+
 TEST(GraphView_HideUnrelatedSelectsRelated) {
     HideBench test;
     REQUIRE(test.ok);

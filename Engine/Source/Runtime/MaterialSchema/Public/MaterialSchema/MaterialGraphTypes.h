@@ -17,6 +17,8 @@ inline constexpr StringView MaterialOutputNodeTypeName = "Material.Output";
 inline constexpr StringView MaterialFunctionCallNodeTypeName = "Material.FunctionCall";
 inline constexpr StringView MaterialFunctionInputNodeTypeName = "Material.FunctionInput";
 inline constexpr StringView MaterialFunctionOutputNodeTypeName = "Material.FunctionOutput";
+// 머티리얼 레이어와 혼합 함수의 출력이다(UE UMaterialExpressionMaterialLayerOutput).
+inline constexpr StringView MaterialLayerOutputNodeTypeName = "Material.LayerOutput";
 
 // 연결 거부 사유 코드다(ConnectVerdict::reasonCode).
 enum class MaterialConnectReason : uint32 {

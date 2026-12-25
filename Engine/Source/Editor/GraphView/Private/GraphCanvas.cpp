@@ -270,6 +270,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
 
     model_ = SharedPtr<GraphViewModel>();
     states_.Clear();
+    fadedItems_.Clear();
     graph_ = Guid{};
     view_ = GraphViewTransform{};
     fitPending_ = false;

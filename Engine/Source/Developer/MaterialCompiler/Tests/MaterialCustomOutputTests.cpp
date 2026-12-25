@@ -90,6 +90,8 @@ bool CustomGenerate(GraphFixture& fixture, const MaterialTraitsDesc& traits,
 TEST(MaterialCustomOutput_KnowsItsNodes) {
     CHECK(IsMaterialCustomOutputNode("Material.TangentOutput"));
     CHECK(IsMaterialCustomOutputNode("Material.NeuralNetworkInput"));
+    // 아직 번역하지 않는 출력도 뿌리 노드다.
+    CHECK(IsMaterialCustomOutputNode("Material.MaterialCacheOutput"));
     CHECK(!IsMaterialCustomOutputNode("Material.Constant"));
     CHECK(!IsMaterialCustomOutputNode(MaterialOutputNodeTypeName));
     CHECK(!IsMaterialCustomOutputNode(""));

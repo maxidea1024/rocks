@@ -5,7 +5,7 @@
 namespace rocks::material {
 
 bool IsMaterialCustomOutputNode(StringView type) noexcept {
-    return detail::FindCustomOutputKind(type) != nullptr;
+    return type == detail::CustomOutputCacheType || detail::FindCustomOutputKind(type) != nullptr;
 }
 
 } // namespace rocks::material

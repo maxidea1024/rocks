@@ -355,8 +355,8 @@ TEST(MaterialUnusedNodes_WalksThroughCollapsedNodes) {
     }
 }
 
-// 결과 노드가 없으면 무엇이 쓰이는지 알 수 없으므로 지우지 않는다. 함수에서는 Function Output이
-// 결과다.
+// 결과 노드가 없으면 무엇이 쓰이는지 알 수 없으므로 지우지 않는다. 함수에서는 Function Output,
+// 레이어 함수에서는 Layer Output이 결과다.
 TEST(MaterialUnusedNodes_NeedsAResult) {
     GraphToolsBench bench;
     REQUIRE(bench.ok);
@@ -365,14 +365,18 @@ TEST(MaterialUnusedNodes_NeedsAResult) {
     CHECK(!HasMaterialGraphResult(bench.model->Read().Value().View()));
     CHECK(bench.CleanUp() == 0 && bench.Count() == 2);
 
-    GraphToolsBench function;
-    REQUIRE(function.ok);
-    REQUIRE(function.Add(0, ToolNode(1), rocks::material::MaterialFunctionOutputNodeTypeName) &&
-            function.Add(0, ToolNode(2), ColorType) && function.Add(0, ToolNode(3), ColorType) &&
-            function.Wire(0, ToolNode(2), "Result", ToolNode(1), "A"));
-    REQUIRE(function.Open());
-    CHECK(HasMaterialGraphResult(function.model->Read().Value().View()));
-    CHECK(function.CleanUp() == 1 && !function.Has(ToolNode(3)));
+    const StringView results[] = {rocks::material::MaterialFunctionOutputNodeTypeName,
+                                  rocks::material::MaterialLayerOutputNodeTypeName};
+    for (const StringView result : results) {
+        GraphToolsBench function;
+        REQUIRE(function.ok);
+        REQUIRE(function.Add(0, ToolNode(1), result) && function.Add(0, ToolNode(2), ColorType) &&
+                function.Add(0, ToolNode(3), ColorType) &&
+                function.Wire(0, ToolNode(2), "Result", ToolNode(1), "A"));
+        REQUIRE(function.Open());
+        CHECK(HasMaterialGraphResult(function.model->Read().Value().View()));
+        CHECK(function.CleanUp() == 1 && !function.Has(ToolNode(3)));
+    }
 }
 
 // 텍스처와 샘플러 종류가 다른 노드만 고친다. 텍스처를 핀으로 받는 노드, 텍스처가 없는 노드, 읽을 수

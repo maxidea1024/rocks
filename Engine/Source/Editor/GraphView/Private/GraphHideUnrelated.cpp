@@ -95,6 +95,7 @@ void GraphHideUnrelated::SetHiding(bool isHiding) noexcept {
 
     isHiding_ = isHiding;
     isStale_ = true;
+    isFirst_ = isHiding;
     if (!isHiding) {
         isLocked_ = false;
         focusesChain_ = false;
@@ -310,7 +311,8 @@ Result<void> GraphHideUnrelated::Refresh(GraphCanvas& canvas) noexcept {
         }
     }
 
-    if (isLocked_ && !widens) {
+    const bool holds = HoldsFaded();
+    if (holds && !widens) {
         return Result<void>::Success();
     }
 
@@ -322,10 +324,12 @@ Result<void> GraphHideUnrelated::Refresh(GraphCanvas& canvas) noexcept {
         return computed;
     }
 
-    if (!isLocked_) {
+    if (!holds) {
         if (auto faded = canvas.SetFadedItems(fadedNodes.View(), fadedComments.View()); !faded) {
             return faded;
         }
+
+        isFirst_ = false;
     }
 
     if (widens && !related.IsEmpty()) {
@@ -363,12 +367,12 @@ void GraphHideUnrelated::Update() noexcept {
 
     // 잠근 동안에는 선택을 넓히는 일만 한다.
     const bool selectionChanged = SelectionChanged(*canvas);
-    const bool recomputes = (isStale_ && !isLocked_) || selectionChanged || wantsSelection_;
+    const bool recomputes = (isStale_ && !HoldsFaded()) || selectionChanged || wantsSelection_;
     if (!recomputes) {
         return;
     }
 
-    isStale_ = isStale_ && isLocked_;
+    isStale_ = isStale_ && HoldsFaded();
     wantsSelection_ = false;
     if (auto refreshed = Refresh(*canvas); !refreshed) {
         Log::Warning(LogGraphView, "The unrelated graph nodes could not be faded ({Error})",

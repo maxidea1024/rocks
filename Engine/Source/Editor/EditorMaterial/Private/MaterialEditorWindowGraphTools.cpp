@@ -101,16 +101,23 @@ bool MaterialEditorWindow::SelfCheckGraphTools(const PanelSelfCheckContext& cont
     const usize before = countNodes();
     Guid added[GraphToolsCheckCount]{};
     usize edits = 0;
+    usize selected = 0;
     for (const Vec2 place : GraphToolsCheckPlaces) {
-        if (!AddNodeFromMenu({}, GraphToolsCheckNode, place) || canvas_->Selection().Count() != 1) {
+        if (!AddNodeFromMenu({}, GraphToolsCheckNode, place)) {
             break;
         }
 
-        added[edits] = *canvas_->Selection().begin();
+        // 더한 노드는 선택을 확인하지 못해도 끝에서 되돌린다.
         ++edits;
+        if (canvas_->Selection().Count() != 1) {
+            break;
+        }
+
+        added[selected] = *canvas_->Selection().begin();
+        ++selected;
     }
 
-    if (expect(edits == GraphToolsCheckCount, "two unconnected nodes can be added")) {
+    if (expect(selected == GraphToolsCheckCount, "two unconnected nodes can be added")) {
         // 마지막에 더한 노드가 골라져 있다.
         expect(draw() && !canvas_->IsFaded(added[0]), "every node is clear at first");
         expect(commands_->Execute(MaterialEditorHideUnrelatedCommand) &&
@@ -138,10 +145,15 @@ bool MaterialEditorWindow::SelfCheckGraphTools(const PanelSelfCheckContext& cont
                    !tools_->HidesUnconnectedPins(),
                "the unconnected pins come back");
 
-        expect(commands_->Execute(MaterialEditorCleanUpCommand) && countNodes() <= before,
-               "Clean Up removes the unused nodes");
-        expect(canvas_->UndoEdit() && countNodes() == before + GraphToolsCheckCount,
-               "one undo restores the removed nodes");
+        // 지운 것이 없으면 되돌릴 편집도 없다(더한 노드를 되돌리지 않게 한다).
+        const usize full = countNodes();
+        const bool ran = commands_->Execute(MaterialEditorCleanUpCommand);
+        const usize left = countNodes();
+        expect(ran && left <= before, "Clean Up removes the unused nodes");
+        if (left < full) {
+            expect(canvas_->UndoEdit() && countNodes() == full,
+                   "one undo restores the removed nodes");
+        }
     }
 
     bool undone = true;

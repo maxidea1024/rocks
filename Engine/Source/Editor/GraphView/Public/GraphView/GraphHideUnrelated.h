@@ -54,7 +54,8 @@ public:
         return isHiding_;
     }
 
-    // 켜 둔 동안 선택이나 그래프가 바뀌어도 흐린 노드가 그대로다. 끄면 다시 계산한다.
+    // 켜 둔 동안 선택이나 그래프가 바뀌어도 흐린 노드가 그대로다. 끄면 다시 계산한다. 먼저 켜 두면
+    // 흐리게 하기를 켤 때 한 번 계산한 것이 그대로다.
     void SetLocked(bool isLocked) noexcept;
 
     bool IsLocked() const noexcept {
@@ -68,7 +69,8 @@ public:
         return focusesChain_;
     }
 
-    // 관련 있는 노드를 모두 고른다. FocusesChain일 때만 일한다.
+    // 관련 있는 노드를 모두 고른다. FocusesChain일 때만 일한다. 껐다 켜면 그때 고른 노드에서 다시
+    // 센다.
     void SetSelectsRelated(bool selectsRelated) noexcept;
 
     bool SelectsRelated() const noexcept {
@@ -92,6 +94,11 @@ private:
     Result<void> Refresh(GraphCanvas& canvas) noexcept;
     bool IsAlwaysClear(Name type) const noexcept;
 
+    // 흐린 노드를 그대로 두는지다. 켠 뒤 처음에는 잠가도 한 번 계산한다.
+    bool HoldsFaded() const noexcept {
+        return isLocked_ && !isFirst_;
+    }
+
     Allocator& allocator_;
     WeakPtr<GraphCanvas> canvas_;
     SharedPtr<GraphViewModel> model_;
@@ -99,11 +106,14 @@ private:
     // 마지막으로 본 선택과 그래프다.
     Array<Guid> seen_;
     Guid seenGraph_{};
-    // 관련 있는 노드를 고르기 전에 사용자가 고른 것이다. 넓힌 선택에서 다시 넓히지 않는다.
+    // 관련 있는 노드를 고르기 전에 사용자가 고른 것이다. 넓힌 선택이 그대로인 동안에는 여기서 다시
+    // 센다.
     Array<Guid> chosen_;
     bool isWidened_ = false;
     bool isHiding_ = false;
     bool isLocked_ = false;
+    // 켠 뒤 아직 한 번도 흐리게 하지 않았다.
+    bool isFirst_ = false;
     bool focusesChain_ = false;
     bool selectsRelated_ = false;
     // 다음 Update가 다시 계산한다.
