@@ -186,6 +186,7 @@ Result<PlumeResolvedScript> PlumeCookScriptResolver::ResolveScript(AssetId scrip
     }
 
     const Guid wanted = version == Guid{} ? value.Value()->exposedVersion : version;
+    ObjectHandle pickedHandle;
     for (usize index = 0; index < value.Value()->versions.Size(); ++index) {
         auto candidate =
             registry_->Resolve<PlumeScriptVersion>(access_, value.Value()->versions[index]);
@@ -196,6 +197,7 @@ Result<PlumeResolvedScript> PlumeCookScriptResolver::ResolveScript(AssetId scrip
         auto candidateValue = candidate.Value().Get();
         if (candidateValue && candidateValue.Value()->version.id == wanted) {
             entry.borrow = Move(candidate.Value());
+            pickedHandle = value.Value()->versions[index];
             break;
         }
     }
@@ -227,8 +229,8 @@ Result<PlumeResolvedScript> PlumeCookScriptResolver::ResolveScript(AssetId scrip
         recorded = recorded || (earlier.script == script && earlier.version == pickedVersion);
     }
 
-    if (!recorded && !versions_.TryPushBack(
-                         PlumeCookResolvedVersion{script, pickedVersion, entry.borrow.Handle()})) {
+    if (!recorded &&
+        !versions_.TryPushBack(PlumeCookResolvedVersion{script, pickedVersion, pickedHandle})) {
         (void)resolved_.TryPopBack();
         return Result<PlumeResolvedScript>::Failure(ErrorCode::OutOfMemory);
     }

@@ -8,9 +8,12 @@
 #include <Core/Math/RandomStream.h>
 #include <EnginePlume/PlumeSystemRuntimeData.h>
 #include <EnginePlume/PlumeSystemRuntimeInput.h>
+#include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeCompiledPortData.h>
 #include <Plume/PlumeCompiledScriptData.h>
 #include <Plume/PlumeCompiledSystemData.h>
+#include <Plume/PlumeDataPort.generated.h>
+#include <Plume/PlumeGraphPortDefault.generated.h>
 #include <Plume/PlumeGraphPortDefault.h>
 #include <Plume/PlumeInstanceSimSettings.h>
 #include <Plume/PlumePortDefaultObjects.h>

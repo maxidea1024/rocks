@@ -50,7 +50,9 @@ Result<ObjectHandle> DefaultPort(ObjectRegistry& registry, const ObjectAccessCon
         return HandleFail(value.Error(), "a graph owner could not be read");
     }
 
-    for (const PlumeGraphPortDefault& entry : value.Value()->portDefaults) {
+    const auto& defaults = value.Value()->portDefaults;
+    for (usize index = 0; index < defaults.Size(); ++index) {
+        const PlumeGraphPortDefault& entry = defaults[index];
         if (entry.node == node) {
             return Result<ObjectHandle>::Success(entry.port.Handle());
         }
@@ -330,11 +332,11 @@ Result<void> PlumeCollectPortEmitterDependencies(ObjectRegistry& registry,
         }
 
         if (auto marked = MarkSources(emitter.particleSpawn, used); !marked) {
-            return fail(marked);
+            return fail(Move(marked));
         }
 
         if (auto marked = MarkSources(emitter.particleUpdate, used); !marked) {
-            return fail(marked);
+            return fail(Move(marked));
         }
 
         for (usize source = 0; source < sourceCount; ++source) {
@@ -345,14 +347,14 @@ Result<void> PlumeCollectPortEmitterDependencies(ObjectRegistry& registry,
             if (auto listed =
                     SourceNames(registry, access, compiled, owners, source, names, queried);
                 !listed) {
-                return fail(listed);
+                return fail(Move(listed));
             }
 
             for (const String& name : names[source]) {
                 if (auto dependency = AddDependency(compiled, static_cast<int32>(slot), name.View(),
                                                     out.emitters[slot], out.missing);
                     !dependency) {
-                    return fail(dependency);
+                    return fail(Move(dependency));
                 }
             }
         }

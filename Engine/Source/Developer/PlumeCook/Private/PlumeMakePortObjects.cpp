@@ -1,6 +1,7 @@
 #include <Base/Compiler.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 #include <Object/ObjectRegistry.h>
 #include <Plume/PlumeCompiledPortData.h>
 #include <Plume/PlumeDataPort.generated.h>
@@ -397,7 +398,7 @@ Result<void> PlumeMakePortObjects(ObjectRegistry& registry, const ObjectAccessCo
 
     if (auto collected = CollectOwners(registry, access, compiled, owners, listed, out.issues);
         !collected) {
-        return fail(collected);
+        return fail(Move(collected));
     }
 
     MarkUsed(compiled, listed, out.issues);

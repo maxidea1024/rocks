@@ -21,7 +21,7 @@ class ROCKS_PLUME_API PlumePortDefaultObjects final : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit PlumePortDefaultObjects(Allocator& allocator) noexcept : Object(allocator) {
+    explicit PlumePortDefaultObjects(Allocator&) noexcept {
     }
 };
 

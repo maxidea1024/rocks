@@ -115,8 +115,8 @@ struct LinkRow {
 struct LinkState {
     explicit LinkState(Allocator& allocator) noexcept
         : uniforms(allocator), sources(allocator), slotTypes(allocator), previous(allocator),
-          spawnReads(allocator), externals(allocator), scopes(allocator), outputs(allocator),
-          ports(allocator), compiledExternals(allocator) {
+          spawnReads(allocator), externals(allocator), scopes(allocator), ports(allocator),
+          compiledExternals(allocator), outputs(allocator) {
     }
 
     PlumeIrBuilder builder;

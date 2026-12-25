@@ -6,6 +6,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <Plume/ParticleBuffer.h>
+#include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEmitterInstance.h>
 #include <Plume/PlumeEmitterSimSettings.h>

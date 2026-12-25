@@ -66,7 +66,7 @@ struct CopyScene {
 
     asset_test::AssetEnv env;
     ObjectHandle package;
-    RootRef<Object> packageRoot;
+    RootRef<Package> packageRoot;
     bool ready = false;
 };
 
