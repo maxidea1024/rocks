@@ -28,14 +28,17 @@ struct Seen {
     uint32 stuck = 0;
     uint32 gone = 0;
     uint32 ridden = 0; // 객체가 조각에 붙었다
+    uint32 early = 0;  // 자리를 모르는 채 먼저 시작했다
 };
 
 class Simulation {
 public:
-    // withPieces면 실행 중에 더한 component도 붙이고 옮기고 뺀다.
-    Simulation(ReplicationTypes& types, uint64 seed, Seen& seen, bool withPieces = false) noexcept
+    // withPieces면 실행 중에 더한 component도 붙이고 옮기고 뺀다. interferes가 아니면 이쪽 게임이
+    // 개입하지 않고, 멈춘 뒤 값을 다시 보내지 않아도 모두 제자리여야 한다.
+    Simulation(ReplicationTypes& types, uint64 seed, Seen& seen, bool withPieces,
+               bool interferes) noexcept
         : random_(seed), seen_(seen), rig_(types, nullptr, {.maxObjects = MaxSlots}),
-          withPieces_(withPieces) {
+          withPieces_(withPieces), interferes_(interferes) {
         rig_.onEvent = PlaceRig::Hook::CreateLambda(
             [this](const PlaceEvent& event) noexcept { OnEvent(event); });
     }
@@ -61,8 +64,11 @@ public:
                 Expect(rig_.Read(packet) == ErrorCode::None, "A good frame was rejected");
             }
 
-            Interfere();
-            if (withPieces_) {
+            if (interferes_) {
+                Interfere();
+            }
+
+            if (interferes_ && withPieces_) {
                 InterfereWithPieces();
             }
 
@@ -77,13 +83,13 @@ public:
         rig_.client.host.spawnError = ErrorCode::None;
         rig_.placeFails = false;
         // 이쪽 게임이 옮긴 것은 다음에 받을 때 맞춰진다.
-        for (usize index = 0; index < liveCount_; ++index) {
+        for (usize index = 0; interferes_ && index < liveCount_; ++index) {
             PlaceSpot spot = rig_.Server(live_[index]);
             ++spot.value;
             rig_.MoveTo(live_[index], spot);
         }
 
-        for (usize index = 0; index < pieceCount_; ++index) {
+        for (usize index = 0; interferes_ && index < pieceCount_; ++index) {
             PlaceSpot spot = rig_.ServerPiece(pieces_[index]);
             ++spot.value;
             rig_.MovePiece(pieces_[index], spot);
@@ -343,6 +349,7 @@ private:
         seen_.dropped += event.name == "drop" ? 1 : 0;
         seen_.stuck += event.name == "stuck" ? 1 : 0;
         seen_.gone += event.name == "gone" ? 1 : 0;
+        seen_.early += event.name == "finish" && !rig_.CanPlace(event.label) ? 1 : 0;
         if (event.name == "start" || event.name == "move") {
             // 조각은 받은 자리에서 시작한다. 서버의 값은 0이 아니다.
             const PlaceSpot spot = rig_.LocalPiece(event.label);
@@ -375,6 +382,7 @@ private:
     usize liveCount_ = 0;
     int32 lastValue_ = 0;
     bool withPieces_ = false;
+    bool interferes_ = false;
     uint32 pieces_[MaxLivePieces]{};
     usize pieceCount_ = 0;
     bool healthy_ = true;
@@ -384,7 +392,7 @@ TEST(NetPlace_RandomTreesSettleLikeTheServer) {
     ReplicationTypes types;
     Seen seen;
     for (uint64 seed = 1; seed <= 150; ++seed) {
-        Simulation simulation(types, seed, seen);
+        Simulation simulation(types, seed, seen, false, true);
         simulation.Run(40);
         const bool settled = simulation.Settle();
         simulation.Run(10);
@@ -405,7 +413,7 @@ TEST(NetPartPlace_RandomPiecesSettleLikeTheServer) {
     ReplicationTypes types;
     Seen seen;
     for (uint64 seed = 1; seed <= 200; ++seed) {
-        Simulation simulation(types, seed, seen, true);
+        Simulation simulation(types, seed, seen, true, true);
         simulation.Run(40);
         const bool settled = simulation.Settle();
         simulation.Run(10);
@@ -419,6 +427,26 @@ TEST(NetPartPlace_RandomPiecesSettleLikeTheServer) {
 
     CHECK((seen.started > 100 && seen.dropped > 20 && seen.stuck > 50 && seen.gone > 50));
     CHECK((seen.ridden > 100 && seen.final > 10 && seen.killed > 20));
+}
+
+// 받은 값만으로 제자리에 간다. 값을 다시 보내 맞추면 잘못 놓인 것이 가려진다.
+TEST(NetPartPlace_RandomPiecesSettleWithoutNewValues) {
+    ReplicationTypes types;
+    Seen seen;
+    for (const bool withPieces : {false, true}) {
+        for (uint64 seed = 1; seed <= 200; ++seed) {
+            Simulation simulation(types, seed, seen, withPieces, false);
+            simulation.Run(40);
+            const bool settled = simulation.Settle();
+            if (!settled) {
+                Log::Error(LogCategory{"NetTest"}, "Seed {Seed} failed", seed);
+            }
+
+            REQUIRE(settled);
+        }
+    }
+
+    CHECK((seen.started > 100 && seen.ridden > 100 && seen.held > 20 && seen.early > 0));
 }
 
 } // namespace net_place_random_tests_file

@@ -811,8 +811,12 @@ Result<void> NetClientReplication::ReadSums(NetBitReader& reader, uint32 index, 
         slot.completeEpoch = epoch;
     }
 
-    // 전체 상태를 받았다. 이제 다시 견준다.
-    slot.mismatched = slot.mismatched && from != 0;
+    if (from == 0) {
+        // 전체 상태를 받았다. 이제 다시 견준다.
+        slot.resynced = slot.resynced || slot.mismatched;
+        slot.mismatched = false;
+    }
+
     if (!reader.ReadBool()) {
         return reader.HasFailed() ? Corrupt(reader) : Result<void>::Success();
     }
@@ -820,6 +824,7 @@ Result<void> NetClientReplication::ReadSums(NetBitReader& reader, uint32 index, 
     const NetAudience audience = slot.controlling ? NetAudience::Controller : NetAudience::Observer;
     const NetValueContext sums{.references = sumReferences_.Get()};
     bool same = true;
+    bool compared = true;
     for (const Part& part : slot.parts) {
         if (!part.ref.IsValid()) {
             continue;
@@ -841,15 +846,40 @@ Result<void> NetClientReplication::ReadSums(NetBitReader& reader, uint32 index, 
         const auto sum =
             SumFields(schema, store_.State(part.ref), fields, audience, sums, sumScratch_);
         same = same && (!sum || sum.Value() == expected);
+        compared = compared && static_cast<bool>(sum);
     }
 
-    if (same || !complete || slot.mismatched) {
+    if (!complete || slot.mismatched) {
+        return Result<void>::Success();
+    }
+
+    if (same) {
+        slot.resynced = slot.resynced && !compared;
+        slot.beyondRepair = slot.beyondRepair && !compared;
+        return Result<void>::Success();
+    }
+
+    if (slot.beyondRepair) {
         return Result<void>::Success();
     }
 
     Count(context, StatReplChecksumMismatch);
-    NoteMismatch(index, slot);
+    if (from == 0 || slot.resynced) {
+        NoteBeyondRepair(index, slot);
+    } else {
+        NoteMismatch(index, slot);
+    }
+
     return Result<void>::Success();
+}
+
+// 읽고 쓰는 방식이 두 쪽에서 다르다는 뜻이다. 전체를 다시 받아 고칠 수 있는 것이 아니다.
+void NetClientReplication::NoteBeyondRepair(uint32 index, Slot& slot) noexcept {
+    slot.beyondRepair = true;
+    Log::Error(LogNetRepl,
+               "The state of object {Index} of {Type} is not the same as on the server even after "
+               "the whole state arrived. It is not requested again until it matches",
+               index, store_.Type(slot.parts[0].ref)->Schema().Name());
 }
 
 void NetClientReplication::NoteMismatch(uint32 index, Slot& slot) noexcept {

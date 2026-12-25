@@ -21,7 +21,8 @@ NetPlacementAnswer NetClientReplication::AskPart(uint32 index, const Slot& slot,
     NetPlacementAnswer answer = host_->PartPlacementOf(NetObjectId(index, slot.generation),
                                                        store_.Object(slot.parts[0].ref),
                                                        store_.Object(slot.parts[number].ref));
-    if (answer.state == NetPlacementState::Ready && answer.part == 0 && LacksPartPlace(slot)) {
+    if (answer.state == NetPlacementState::Ready && answer.part == 0 &&
+        slot.parts[number].hasPlace && LacksPartPlace(slot)) {
         // 자리를 담은 것이 끝내 오지 않는다. 클래스의 기본 자리에 보이지 않는다.
         answer.state = NetPlacementState::Missing;
     }
@@ -32,8 +33,16 @@ NetPlacementAnswer NetClientReplication::AskPart(uint32 index, const Slot& slot,
 
 // 새 객체 Y의 새 부분 q에 붙으려면 Y의 루트가 자리를 잡아 Y가 끝나야 하고, q도 자리를 잡아야 한다.
 // 그래서 기다리는 것이 둘일 수 있다. self는 끝난 것으로 치고 모두 풀리는지 본다.
+//
+// 풀리지 않는 것에 닿았으면 거기까지 지나온 것도 모두 풀리지 않는다. 어느 객체에서 시작해도
+// 같으므로 적어 두고 다시 걷지 않는다(stuckAt). 그러지 않으면 오지 않는 부모 아래의 긴 사슬에서
+// 수의 제곱만큼 묻는다.
 NetClientReplication::StartHelp NetClientReplication::StartUnblocks(uint32 index) noexcept {
     const NetObjectId self(index, FindSlot(index)->generation);
+    if (FindSlot(index)->parts[0].stuckAt == progress_) {
+        return StartHelp::None;
+    }
+
     waitSerial_ += 2;
     const uint64 open = waitSerial_;
     const uint64 closed = waitSerial_ + 1;
@@ -56,7 +65,8 @@ NetClientReplication::StartHelp NetClientReplication::StartUnblocks(uint32 index
         const bool isSelf = answer.blocker == self;
         meetsSelf = meetsSelf || isSelf;
         if (!isSelf && !slot->finished &&
-            (!WantsStart(*slot) || !waitStack_.TryPushBack(WaitNode{.object = answer.blocker}))) {
+            (!WantsStart(*slot) || slot->parts[0].stuckAt == progress_ ||
+             !waitStack_.TryPushBack(WaitNode{.object = answer.blocker}))) {
             return false;
         }
 
@@ -70,14 +80,26 @@ NetClientReplication::StartHelp NetClientReplication::StartUnblocks(uint32 index
         const bool written =
             IsPartPlace(*slot, part) ? !store_.IsDirty(waited.ref) : ArePartPlacesWritten(*slot);
         const bool stuck = slot->finished && slot->partsFailed && HasPendingParts(*slot);
-        return waited.made && !waited.finished && !stuck &&
+        return waited.made && !waited.finished && !stuck && waited.stuckAt != progress_ &&
                (part < slot->baseParts || (waited.starting && written)) &&
                static_cast<bool>(
                    waitStack_.TryPushBack(WaitNode{.object = answer.blocker, .part = part}));
     };
 
-    if (!addWaits(AskNode(self, 0))) {
+    const auto giveUp = [&]() noexcept {
+        // 표시한 것이 지금 보는 것까지의 길이다.
+        for (const WaitNode& node : waitStack_) {
+            if (node.flag) {
+                FindSlot(node.object)->parts[node.part].stuckAt = progress_;
+            }
+        }
+
+        FindSlot(self)->parts[0].stuckAt = progress_;
         return StartHelp::None;
+    };
+
+    if (!addWaits(AskNode(self, 0))) {
+        return giveUp();
     }
 
     while (!waitStack_.IsEmpty()) {
@@ -98,11 +120,14 @@ NetClientReplication::StartHelp NetClientReplication::StartUnblocks(uint32 index
 
         mark = open;
         node.flag = true;
-        if (!waitVisited_.TryPushBack(node) || !addWaits(AskNode(node.object, node.part))) {
-            return StartHelp::None;
+        const WaitNode visited = node; // 더하면 자리가 옮겨진다
+        if (!waitVisited_.TryPushBack(visited) ||
+            !addWaits(AskNode(visited.object, visited.part))) {
+            return giveUp();
         }
     }
 
+    waitSerial_ = closed; // 아래의 표시가 위의 것과 겹치지 않게 한다
     if (!meetsSelf || !waitVisited_.TryPushBack(WaitNode{.object = self})) {
         return StartHelp::None;
     }
@@ -114,7 +139,12 @@ NetClientReplication::StartHelp NetClientReplication::StartUnblocks(uint32 index
         for (WaitNode at = from;;) {
             uint64& mark = FindSlot(at.object)->parts[at.part].waitMark;
             if (mark == walk) {
-                return StartHelp::None;
+                for (const WaitNode& node : waitVisited_) {
+                    Part& part = FindSlot(node.object)->parts[node.part];
+                    part.stuckAt = part.waitMark == walk ? progress_ : part.stuckAt;
+                }
+
+                return giveUp();
             }
 
             if (mark > closed) {
@@ -135,7 +165,7 @@ NetClientReplication::StartHelp NetClientReplication::StartUnblocks(uint32 index
 }
 
 NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
-                                                                bool rootOnly) noexcept {
+                                                                WaitFrom from) noexcept {
     const NetObjectId start(index, FindSlot(index)->generation);
     WaitTrace trace;
     waitSerial_ += 2;
@@ -157,16 +187,18 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
         }
     };
     // 이 객체에서 자리를 잡지 못한 것을 모두 본다. 하나도 없으면 거짓이다.
-    const auto visitUnsettled = [&](NetObjectId object, const Slot& slot, bool parts,
+    const auto visitUnsettled = [&](NetObjectId object, const Slot& slot, WaitFrom scope,
                                     bool late) noexcept {
-        bool any = !slot.finished || (slot.placePending && HasPlacement(slot));
+        bool any = scope != WaitFrom::PartPlaces &&
+                   (!slot.finished || (slot.placePending && HasPlacement(slot)));
         if (any) {
             visit(object, 0, late);
         }
 
-        for (usize number = slot.baseParts; parts && number < slot.parts.Size(); ++number) {
+        for (usize number = slot.baseParts; scope != WaitFrom::Root && number < slot.parts.Size();
+             ++number) {
             const Part& part = slot.parts[number];
-            const bool unfinished = part.made && !part.finished;
+            const bool unfinished = scope == WaitFrom::Object && part.made && !part.finished;
             if (part.placePending || unfinished) {
                 visit(object, number, late || (unfinished && !slot.detaching));
                 any = true;
@@ -189,6 +221,9 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
         }
 
         if (object != start) {
+            Slot& reached = *FindSlot(object);
+            trace.reached += reached.reachedIn != waitSerial_ ? 1 : 0;
+            reached.reachedIn = waitSerial_;
             const bool forced = slot->forced && IsUnsettled(*slot);
             trace.meetsForced = trace.meetsForced || forced;
             trace.meetsUnforced = trace.meetsUnforced || (slot->detaching && !slot->forced);
@@ -211,7 +246,7 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
 
     bool startsLate = false;
     if (const Slot* slot = arrive(start, startsLate); slot != nullptr) {
-        const bool any = visitUnsettled(start, *slot, !rootOnly, false);
+        const bool any = visitUnsettled(start, *slot, from, false);
         if (!any || (slot->finished && !slot->placePending && isWriting(*slot))) {
             busy = start;
         }
@@ -229,8 +264,7 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
                 continue;
             }
         } else if (store_.IsDirty(slot.parts[node.part].ref) ||
-                   (node.part >= slot.baseParts && !IsPartPlace(slot, node.part) &&
-                    !ArePartPlacesWritten(slot))) {
+                   (slot.parts[node.part].hasPlace && !ArePartPlacesWritten(slot))) {
             (slot.forced ? never : busy) = node.object;
             continue;
         }
@@ -240,8 +274,16 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
         if (answer.state == NetPlacementState::Ready) {
             if (node.part != 0 && !slot.finished) {
                 visit(node.object, 0, late); // 부분은 루트가 끝나야 끝난다
-            } else {
-                busy = node.object; // 옮기거나 끝낼 메모리가 없었다
+                continue;
+            }
+
+            busy = node.object; // 옮기거나 끝낼 메모리가 없었거나, 위의 부분을 기다린다
+            const Part& part = slot.parts[node.part];
+            if (part.heldAt == progress_ && !part.passesAbove) {
+                trace.held = node;
+                if (const Slot* above = arrive(part.heldUnder, late); above != nullptr) {
+                    (void)visitUnsettled(part.heldUnder, *above, WaitFrom::PartPlaces, late);
+                }
             }
 
             continue;
@@ -268,7 +310,7 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
             visit(answer.blocker, 0, late);
             break;
         case NetPlacementState::Cycle:
-            (void)visitUnsettled(answer.blocker, *blocker, true, late);
+            (void)visitUnsettled(answer.blocker, *blocker, WaitFrom::Object, late);
             break;
         case NetPlacementState::Missing: {
             if (!blocker->finished) {
@@ -294,6 +336,8 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
         trace.meetsForced = true;
         trace.meetsUnforced = true;
         trace.waitsForNext = true;
+        trace.reached = EverySlot;
+        trace.held = WaitNode{};
         trace.last = start;
         return trace;
     }

@@ -43,14 +43,13 @@ void NetServerReplication::NoteMissingTarget(NetStateRef user, uint32 field,
     }
 
     const NetObjectId id = Find(store_.Object(user));
-    const StringView name = NetTypeName(targetType.Value());
     Log::Warning(LogNetRepl,
                  "{Field} of a {Type} (#{Index}.{Generation}) refers to a {Target} that is not "
                  "replicated, for more than {Seconds} seconds. Clients get null. The console "
-                 "command 'net.object {Name}' tells why",
-                 schemaField.name, NetTypeName(userType.Value()), id.Index(), uint32{id.Generation()},
-                 name, MissingTargetNs / 1'000'000'000,
-                 name);
+                 "command 'net.object' tells why an actor is not replicated",
+                 schemaField.name, NetTypeName(userType.Value()), id.Index(),
+                 uint32{id.Generation()}, NetTypeName(targetType.Value()),
+                 MissingTargetNs / 1'000'000'000);
 }
 
 } // namespace rocks::net

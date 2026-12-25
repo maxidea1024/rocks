@@ -223,6 +223,49 @@ TEST(NetPartPlace_HalfReadPiecesDoNotHoldTheOthers) {
     CHECK(failures > 0);
 }
 
+// 조각의 자리를 받지 못한 채 놓을 때, 자리를 갖지 않는 부분은 없애지 않는다.
+TEST(NetPartPlace_PlainPartsOutliveHalfReadPieces) {
+    SystemAllocator network;
+    rocks::test::NFailAllocator failing(network);
+    ScopedNetAllocatorOverride scope(failing);
+    ReplicationTypes types;
+    uint32 kept = 0; // 조각은 없애고 그런 부분은 남긴 수
+    bool failed = true;
+    for (uint32 attempt = 1; failed; ++attempt) {
+        PlaceRig rig(types);
+        AddPlaced(rig, 1);
+        ObjectHandle plain;
+        rig.onEvent = PlaceRig::Hook::CreateLambda([&](const PlaceEvent& event) noexcept {
+            const ObjectHandle made = rig.client.host.lastMade;
+            if (event.name == "made" &&
+                rig.client.registry.Resolve<PlaceRig::Writer>(rig.client.host.access, made)) {
+                plain = made;
+            }
+        });
+        rig.AddPlain(1);
+        (void)rig.AddPiece(1, {.parent = 1, .value = 4});
+        TestPacket packet;
+        rig.Write(packet);
+        failing.FailOnAttempt(attempt);
+        const ErrorCode error = ReadPacket(rig.client, packet.Body());
+        failed = failing.Attempts() >= attempt;
+        failing.DisableFailure();
+        Resolve(rig.server, rig.connection, packet, error == ErrorCode::None);
+        rig.Pause(1);
+        rig.Settle();
+        rig.Stop(1);
+        rig.Settle();
+        (void)rig.Apply();
+        CHECK((rig.Apply(PlaceRig::LimitMs) == 0 && rig.IsReleased(1)));
+        if (!plain.IsNull()) {
+            CHECK(rig.client.registry.Resolve<PlaceRig::Writer>(rig.client.host.access, plain));
+            kept += rig.Count("gone:1") == 1 ? 1 : 0;
+        }
+    }
+
+    CHECK(kept > 0);
+}
+
 // 곧 올 부모면 아무리 오래여도 기다린다. 값을 잃지 않는다.
 TEST(NetPartPlace_BusyParentsAreWaitedFor) {
     ReplicationTypes types;

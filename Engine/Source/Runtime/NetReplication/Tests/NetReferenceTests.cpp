@@ -1108,8 +1108,10 @@ TEST(NetReference_LastingMissingTargetsAreReportedOnce) {
         CHECK(watch.text.Contains("target of a ", StringComparison::CaseSensitive));
         CHECK(watch.text.Contains("(#1.0) refers to a ", StringComparison::CaseSensitive));
         CHECK(watch.text.Contains("for more than 5 seconds", StringComparison::CaseSensitive));
-        CHECK(
-            watch.text.Contains("'net.object ReplicatedWriter'", StringComparison::CaseSensitive));
+        CHECK(watch.text.Contains("refers to a ReplicatedWriter that is not replicated",
+                                  StringComparison::CaseSensitive));
+        CHECK(watch.text.Contains("'net.object' tells why an actor",
+                                  StringComparison::CaseSensitive));
     }
 
     // 같은 타입의 같은 필드는 다시 알리지 않는다. 다른 필드는 알린다.

@@ -230,23 +230,55 @@ NetPlacementState NetClientReplication::AskBeforeMoving(Reach reach, uint32 inde
     return NetPlacementState::Ready; // 게임 코드가 없앴다. 기다릴 것이 없다
 }
 
-bool NetClientReplication::WaitsForPartsAbove(const NetPlacementAnswer& answer) noexcept {
-    if (!answer.partsAbove) {
+bool NetClientReplication::WaitsForPartsAbove(Part& part,
+                                              const NetPlacementAnswer& answer) noexcept {
+    if (answer.partsAbove.IsNull() || part.passesAbove) {
         return false;
     }
 
-    if (passPartsAbove_) {
-        passPartsAbove_ = false; // 하나만 보낸다. 그것이 막힌 부분을 풀 수도 있다
-        return false;
-    }
-
+    part.heldAt = progress_;
+    part.heldUnder = answer.partsAbove;
     partsAboveLeft_ = true;
     return true;
 }
 
+// 막힌 부분이 미룬 새 것을 기다리면 그 새 것이 먼저다. 그것이 시작하면 부분이 옮겨지고, 거기에 붙을
+// 것은 제자리에서 시작한다. 나머지는 더 기다릴 것이 없으므로 한꺼번에 보낸다. 하나씩이면 승객 수의
+// 제곱만큼 묻는다. 모두 서로 기다리면 고리 안의 것 하나만 보낸다.
+void NetClientReplication::PassPartsAbove() noexcept {
+    LeastReached first;
+    WaitNode held;
+    bool any = false;
+    for (const uint32 index : queue_) {
+        for (Part& part : FindSlot(index)->parts) {
+            Slot* above = part.heldAt == progress_ ? FindSlot(part.heldUnder) : nullptr;
+            if (above == nullptr) {
+                continue;
+            }
+
+            // 여럿이 한 객체를 기다린다. 한 번만 따라간다.
+            if (above->aboveAskedAt != progress_) {
+                const WaitTrace trace = TraceWait(part.heldUnder.Index(), WaitFrom::PartPlaces);
+                above->aboveAskedAt = progress_;
+                above->aboveWaits = !trace.held.object.IsNull();
+                if (above->aboveWaits && first.Add(part.heldUnder.Index(), trace.reached)) {
+                    held = trace.held;
+                }
+            }
+
+            part.passesAbove = !above->aboveWaits;
+            any = any || part.passesAbove;
+        }
+    }
+
+    if (!any && !held.object.IsNull()) {
+        FindSlot(held.object)->parts[held.part].passesAbove = true;
+    }
+}
+
 bool NetClientReplication::IsPartReady(Reach reach, uint32 index, Slot& slot,
                                        usize number) noexcept {
-    if (partPlacementType_ == TypeId{} || IsPartPlace(slot, number)) {
+    if (!slot.parts[number].hasPlace) {
         return true;
     }
 
@@ -274,7 +306,7 @@ bool NetClientReplication::IsPartReady(Reach reach, uint32 index, Slot& slot,
         }
 
         if (!TryPlaceFirst(reach, answer.placeFirst) && !WantsPartPlaces(id)) {
-            const bool waits = WaitsForPartsAbove(answer);
+            const bool waits = WaitsForPartsAbove(slot.parts[number], answer);
             slot.startsAskedAt = waits ? 0 : slot.startsAskedAt; // 진행이 없어도 다시 묻는다
             return !waits;
         }
@@ -285,31 +317,37 @@ bool NetClientReplication::IsPartReady(Reach reach, uint32 index, Slot& slot,
 
 // 예: 새 객체 A의 새 부분이 멀리 있는 C에 붙고, 새 객체 B가 그 부분에, A의 루트가 B에 붙었다.
 // 붙은 것에는 고리가 없지만 A의 부분은 A가 끝나야 시작한다.
-bool NetClientReplication::StartOneOfCycle(Reach reach, const NetValueContext& context) noexcept {
-    uint32 chosen = EverySlot;
+//
+// 하나로 풀리는 고리는 이어서 모두 푼다. 먼저 시작한 것 때문에 이미 풀린 객체는 이제 자기를
+// 기다리지 않으므로 고르지 않는다. 하나로 풀리지 않는 것은 하나만 하고, 달라진 것을 다시 본다.
+bool NetClientReplication::StartCycles(Reach reach, const NetValueContext& context) noexcept {
+    uint32 tangled = EverySlot;
+    bool started = false;
+    bool failed = false;
     for (usize entry = 0; partPlacementType_ != TypeId{} && entry < queue_.Size(); ++entry) {
         const uint32 index = queue_[entry];
         const Slot& slot = *FindSlot(index);
         const StartHelp help =
             Includes(reach, slot) && WantsStart(slot) ? StartUnblocks(index) : StartHelp::None;
         if (help == StartHelp::Alone) {
-            chosen = index;
-            break;
+            failed = StartUnplaced(reach, index, context) || failed;
+            started = true;
         }
 
-        chosen = help == StartHelp::WithOthers && chosen == EverySlot ? index : chosen;
+        tangled = help == StartHelp::WithOthers && tangled == EverySlot ? index : tangled;
     }
 
-    if (chosen == EverySlot) {
-        return false;
-    }
+    return started || tangled == EverySlot ? failed : StartUnplaced(reach, tangled, context);
+}
 
-    Slot& slot = *FindSlot(chosen);
+bool NetClientReplication::StartUnplaced(Reach reach, uint32 index,
+                                         const NetValueContext& context) noexcept {
+    Slot& slot = *FindSlot(index);
     Log::Warning(LogNetRepl,
                  "Object {Index} of {Type} starts before it is placed, because it and the "
                  "object it is attached to wait for each other. It is moved right after",
-                 chosen, store_.Type(slot.parts[0].ref)->Schema().Name());
-    return StartRoot(reach, chosen, slot, context);
+                 index, store_.Type(slot.parts[0].ref)->Schema().Name());
+    return StartRoot(reach, index, slot, context);
 }
 
 void NetClientReplication::ReopenCycle(NetObjectId blocker) noexcept {

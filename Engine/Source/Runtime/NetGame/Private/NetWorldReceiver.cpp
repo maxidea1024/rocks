@@ -27,9 +27,9 @@ NetValueContext ContextOf(NetStatBlock* stats) noexcept {
 
 NetWorldReceiver::NetWorldReceiver(World& world) noexcept
     : world_(world), received_(NetAllocator()), baseParts_(NetAllocator()),
-      components_(NetAllocator()), rerooted_(NetAllocator()), toldLocal_(NetAllocator()),
-      toldDestroyed_(NetAllocator()), toldLostTarget_(NetAllocator()), toldSocket_(NetAllocator()),
-      toldUnplaced_(NetAllocator()) {
+      components_(NetAllocator()), toRelease_(NetAllocator()), rerooted_(NetAllocator()),
+      toldLocal_(NetAllocator()), toldDestroyed_(NetAllocator()), toldLostTarget_(NetAllocator()),
+      toldSocket_(NetAllocator()), toldUnplaced_(NetAllocator()) {
 }
 
 NetWorldReceiver::~NetWorldReceiver() noexcept {
@@ -86,14 +86,13 @@ void NetWorldReceiver::Settle(NetStatBlock* stats, uint64 nowNs) noexcept {
     if (releasing_) {
         releasing_ = false;
         // 놓은 것은 표에서 빠지므로 하나씩 다시 찾는다.
-        Array<ObjectHandle>& waiting = components_;
-        waiting.Clear();
+        toRelease_.Clear();
         received_.ForEach([&](const ObjectHandle& actor, const Received& entry) noexcept {
-            if (entry.releasing && !waiting.TryPushBack(actor)) {
+            if (entry.releasing && !toRelease_.TryPushBack(actor)) {
                 releasing_ = true;
             }
         });
-        for (const ObjectHandle actor : waiting) {
+        for (const ObjectHandle actor : toRelease_) {
             Release(actor);
         }
     }

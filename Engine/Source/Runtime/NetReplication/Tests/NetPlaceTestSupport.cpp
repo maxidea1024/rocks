@@ -27,7 +27,7 @@ PlaceRig::PlaceRig(ReplicationTypes& types, Allocator* objects,
                    const NetServerReplicationDesc& desc) noexcept
     : server(types, desc), client(types, PlacedDesc(), objects), trace(types.allocator),
       served_(types.allocator), copies_(types.allocator), servedPieces_(types.allocator),
-      pieceCopies_(types.allocator) {
+      pieceCopies_(types.allocator), plains_(types.allocator) {
     auto added = server.replication.AddConnection(0);
     REQUIRE(added);
     connection = added.Value();
@@ -358,8 +358,10 @@ NetPlacementAnswer PlaceRig::Ask(PlaceNode node, const Received& received, usize
         }
 
         const usize place = at.piece != 0 ? PlacePartOf(at.piece) : 0;
-        answer.partsAbove =
-            answer.partsAbove || (place != 0 && client.replication.IsPartPlacePending(id, place));
+        if (answer.partsAbove.IsNull() && place != 0 &&
+            client.replication.IsPartPlacePending(id, place)) {
+            answer.partsAbove = id;
+        }
     }
 
     return answer;

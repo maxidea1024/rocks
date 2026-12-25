@@ -10,10 +10,12 @@ namespace {
 
 constexpr usize SchemaHashCharacters = 8;
 
-// 화면이나 로그의 줄을 바꾸거나 글의 방향을 뒤집는 문자다.
+// 화면이나 로그의 줄을 바꾸거나, 글의 방향을 뒤집거나, 보이지 않아서 다른 글을 같은 글로 보이게
+// 하는 문자다. U+200C와 U+200D는 여러 언어의 글과 이모지가 쓰므로 그대로 둔다.
 constexpr bool IsControl(char32_t point) noexcept {
-    return point < 0x20 || (point >= 0x7F && point <= 0x9F) || point == 0x200E || point == 0x200F ||
-           (point >= 0x2028 && point <= 0x202E) || (point >= 0x2066 && point <= 0x2069) ||
+    return point < 0x20 || (point >= 0x7F && point <= 0x9F) || point == 0x061C || point == 0x180E ||
+           point == 0x200B || point == 0x200E || point == 0x200F ||
+           (point >= 0x2028 && point <= 0x202E) || (point >= 0x2060 && point <= 0x206F) ||
            point == 0xFEFF;
 }
 

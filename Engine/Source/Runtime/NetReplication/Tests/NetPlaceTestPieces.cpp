@@ -37,6 +37,12 @@ uint32 PlaceRig::AddPiece(uint32 owner, const PlaceSpot& spot, bool ownType) noe
     return piece;
 }
 
+void PlaceRig::AddPlain(uint32 owner) noexcept {
+    auto part = server.Make<Writer>();
+    CHECK(server.replication.AddSubobject(IdOf(owner), part.Handle(), server.context));
+    CHECK(plains_.TryPushBack(rocks::Move(part)));
+}
+
 void PlaceRig::MovePiece(uint32 piece, const PlaceSpot& spot, bool onLimb) noexcept {
     ServedPiece& served = servedPieces_[piece - 1];
     served.spot = spot;
@@ -268,7 +274,13 @@ NetPartsPlaced PlaceRig::PlaceParts(NetObjectId id, const NetFieldMask& parts) n
     return placed;
 }
 
+bool PlaceRig::HasPlace(ObjectHandle object) noexcept {
+    const auto held = client.registry.Resolve<Links>(client.host.access, object);
+    return held && held.Value().Get();
+}
+
 NetPlacementAnswer PlaceRig::PartPlacementOf(NetObjectId id, ObjectHandle object) noexcept {
+    ++askedParts;
     const uint32 label = LabelOf(id);
     const uint32 number = PartIndexOf(label, object);
     // 자리를 담은 것이면 그것이 옮길 조각을 묻는 것이다.

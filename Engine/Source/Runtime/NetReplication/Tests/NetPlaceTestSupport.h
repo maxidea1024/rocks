@@ -77,6 +77,8 @@ public:
     // owner에 조각을 더한다. ownType이면 schema 표에 없는 타입이다.
     uint32 AddPiece(uint32 owner, const PlaceSpot& spot, bool ownType = false) noexcept;
     void MovePiece(uint32 piece, const PlaceSpot& spot, bool onLimb = false) noexcept;
+    // 자리를 갖지 않는 부분을 owner에 더한다. ReplicatedWriter다.
+    void AddPlain(uint32 owner) noexcept;
     void RemovePiece(uint32 piece) noexcept;
     // 조각의 자리만 뺀다.
     void RemovePiecePlace(uint32 piece) noexcept;
@@ -126,6 +128,12 @@ public:
     bool AttachPieceLocally(uint32 piece, const PlaceSpot& spot) noexcept;
     void KillPiece(uint32 piece) noexcept;
 
+    // 이쪽의 객체가 지금 받은 자리로 갈 수 있는지다.
+    bool CanPlace(uint32 label) noexcept {
+        return Ask(PlaceNode{.label = label}, ReceivedOf(label), 0).state ==
+               NetPlacementState::Ready;
+    }
+
     bool Traced(StringView expected) noexcept;
     uint32 Count(StringView entry) const noexcept;
 
@@ -136,8 +144,9 @@ public:
     // Place가 메모리 없이 실패한다.
     bool placeFails = false;
     uint64 nowNs = 1;
-    // PlacementOf가 불린 수다.
+    // PlacementOf와 PartPlacementOf가 불린 수다.
     uint32 asked = 0;
+    uint32 askedParts = 0;
     // 적은 뒤에 부른다. 부분을 만든 때에는 적지 않고 "made"와 객체의 번호로 부른다. 만든 것은
     // client.host.lastMade다.
     Hook onEvent;
@@ -187,6 +196,7 @@ private:
     bool Hold(NetObjectId id) noexcept override;
     bool UseFinalPlace(NetObjectId id) noexcept override;
     NetPartsPlaced PlaceParts(NetObjectId id, const NetFieldMask& parts) noexcept override;
+    bool HasPlace(ObjectHandle object) noexcept override;
     NetPlacementAnswer PartPlacementOf(NetObjectId id, ObjectHandle object) noexcept override;
     bool HoldParts(NetObjectId id, const NetFieldMask& parts) noexcept override;
 
@@ -220,6 +230,7 @@ private:
     Array<Copy> copies_;
     Array<ServedPiece> servedPieces_;
     Array<PieceCopy> pieceCopies_;
+    Array<RootRef<Writer>> plains_;
 };
 
 } // namespace rocks::net::test

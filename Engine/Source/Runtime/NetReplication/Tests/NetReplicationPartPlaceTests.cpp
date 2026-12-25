@@ -206,6 +206,114 @@ TEST(NetPartPlace_BlockedPiecesDoNotBlockTheirRiders) {
     CHECK((rig.IsPlaced(rider) && rig.Apply() == 1));
 }
 
+// 막힌 조각이 기다리는 새 객체가 다른 막힌 조각의 승객이면 그 객체가 먼저다. 그러면 처음 조각이
+// 옮겨지고, 거기에 붙을 것은 제자리에서 시작한다.
+TEST(NetPartPlace_RidersWaitForWhatBlocksTheirPiece) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    AddPlaced(rig, 2);
+    const uint32 missing = AddDiscarded(rig);
+    const uint32 piece = AddPlacedPiece(rig, 1, {.parent = 1, .value = 5});
+    const uint32 stuck = AddPlacedPiece(rig, 2, {.parent = 2, .value = 6});
+    const uint32 rider = rig.Add();
+    const uint32 next = rig.Add();
+    rig.MovePiece(piece, {.parent = next, .value = 7});
+    rig.MovePiece(stuck, {.parent = missing, .value = 8});
+    rig.MoveTo(rider, {.parent = 1, .value = 9, .piece = piece});
+    rig.MoveTo(next, {.parent = 2, .value = 10, .piece = stuck});
+    bool startedInPlace = false;
+    rig.onEvent = PlaceRig::Hook::CreateLambda([&](const PlaceEvent& event) noexcept {
+        startedInPlace = startedInPlace || (event.Is("finish", rider) && rig.IsPiecePlaced(piece));
+    });
+    CHECK(rig.Exchange() == ErrorCode::None);
+    CHECK((startedInPlace && rig.IsPlaced(rider) && rig.IsPlaced(next)));
+    CHECK((rig.IsPiecePlaced(piece) && rig.Apply() == 1));
+}
+
+// 두 새 객체가 막힌 조각을 거쳐 서로를 기다린다: 조각마다 상대의 승객인 새 객체의 새 조각에 붙는다.
+// 하나만 옛 자리에서 시작한다.
+TEST(NetPartPlace_RidersOfPiecesWaitingForEachOtherStart) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    AddPlaced(rig, 3);
+    const uint32 left = AddPlacedPiece(rig, 1, {.parent = 3, .value = 5});
+    const uint32 right = AddPlacedPiece(rig, 2, {.parent = 3, .value = 6});
+    const uint32 one = rig.Add();
+    const uint32 two = rig.Add();
+    const uint32 onePiece = rig.AddPiece(one, {.parent = 3, .value = 7});
+    const uint32 twoPiece = rig.AddPiece(two, {.parent = 3, .value = 8});
+    rig.MovePiece(left, {.parent = one, .value = 9, .piece = onePiece});
+    rig.MovePiece(right, {.parent = two, .value = 10, .piece = twoPiece});
+    rig.MoveTo(one, {.parent = 2, .value = 11, .piece = right});
+    rig.MoveTo(two, {.parent = 1, .value = 12, .piece = left});
+    uint32 early = 0;
+    rig.onEvent = PlaceRig::Hook::CreateLambda([&](const PlaceEvent& event) noexcept {
+        early += event.Is("finish", one) && !rig.IsPiecePlaced(right) ? 1 : 0;
+        early += event.Is("finish", two) && !rig.IsPiecePlaced(left) ? 1 : 0;
+    });
+    LogCounter logs(types.allocator);
+    CHECK((rig.Exchange() == ErrorCode::None && rig.Apply() == 0 && early == 1));
+    CHECK((rig.IsPlaced(one) && rig.IsPlaced(two)));
+    for (const uint32 piece : {left, right, onePiece, twoPiece}) {
+        CHECK(rig.IsPiecePlaced(piece));
+    }
+
+    CHECK((logs.warnings == 0 && logs.errors == 0));
+}
+
+// 한꺼번에 온 것이 많아도 묻는 횟수는 수에 비례한다. 제곱이면 접속할 때 멈춘다.
+TEST(NetPartPlace_QuestionsGrowWithTheObjects) {
+    ReplicationTypes types;
+    enum class Shape : uint8 {
+        Cycles, // 서로를 기다리는 새 객체 둘씩
+        Riders, // 막힌 조각 하나의 승객들
+    };
+    for (const Shape shape : {Shape::Cycles, Shape::Riders}) {
+        uint32 asked[2]{};
+        usize run = 0;
+        for (const uint32 count : {8u, 32u}) {
+            PlaceRig rig(types);
+            AddPlaced(rig, 1);
+            const uint32 missing = AddDiscarded(rig);
+            const uint32 stuck = AddPlacedPiece(rig, 1, {.parent = 1, .value = 5});
+            rig.client.host.spawnError = ErrorCode::Busy; // 모두 온 뒤에 함께 만든다
+            const uint32 firstLabel = missing + 1;
+            if (shape == Shape::Riders) {
+                rig.MovePiece(stuck, {.parent = missing, .value = 6});
+            }
+
+            for (uint32 made = 0; made < count; ++made) {
+                const uint32 rider = rig.Add();
+                if (shape == Shape::Riders) {
+                    rig.MoveTo(rider, {.parent = 1, .value = 7, .piece = stuck});
+                    continue;
+                }
+
+                const uint32 owner = rig.Add();
+                const uint32 piece = rig.AddPiece(owner, {.parent = 1, .value = 8});
+                rig.MoveTo(rider, {.parent = owner, .value = 9, .piece = piece});
+                rig.Move(owner, rider, 10);
+            }
+
+            rig.Settle();
+            rig.client.host.spawnError = ErrorCode::None;
+            rig.asked = 0;
+            rig.askedParts = 0;
+            LogCounter logs(types.allocator);
+            CHECK(rig.Apply() == (shape == Shape::Riders ? 1u : 0u));
+            asked[run++] = rig.asked + rig.askedParts;
+            const uint32 objects = shape == Shape::Riders ? count : 2 * count;
+            for (uint32 label = firstLabel; label < firstLabel + objects; ++label) {
+                CHECK(rig.IsPlaced(label));
+            }
+
+            CHECK((logs.warnings == (shape == Shape::Cycles ? count : 0u) && logs.errors == 0));
+        }
+
+        CHECK((asked[0] != 0 && asked[1] < 6 * asked[0]));
+    }
+}
+
 // 이쪽 게임이 거꾸로 붙인 것이 막으면 그것을 받은 대로 되돌리고 옮긴다.
 TEST(NetPartPlace_LocalAttachmentsYieldToReceivedOnes) {
     ReplicationTypes types;
@@ -768,6 +876,49 @@ TEST(NetPartPlace_FailedAllocationsStillSettle) {
             CHECK((rig.IsPlaced(parent) && rig.IsPlaced(rider)));
             CHECK((rig.IsPiecePlaced(old) && rig.IsPiecePlaced(piece)));
             CHECK((rig.Count("start:2") == 1 && rig.Count("finish:4") == 1));
+        }
+
+        CHECK(failures > 0);
+    }
+}
+
+// 서로를 기다리는 새 객체들도 할당이 어디서 실패하든 다시 하면 풀린다.
+TEST(NetPartPlace_CyclesSurviveFailedAllocations) {
+    SystemAllocator network;
+    rocks::test::NFailAllocator failing(network);
+    ScopedNetAllocatorOverride scope(failing);
+    ReplicationTypes types;
+    for (const bool persistent : {false, true}) {
+        uint32 failures = 0;
+        bool failed = true;
+        for (uint32 attempt = 1; failed; ++attempt) {
+            PlaceRig rig(types);
+            AddPlaced(rig, 1);
+            const uint32 owner = rig.Add();
+            const uint32 rider = rig.Add();
+            const uint32 piece = rig.AddPiece(owner, {.parent = 1, .value = 5});
+            rig.MoveTo(rider, {.parent = owner, .value = 6, .piece = piece});
+            rig.Move(owner, rider, 7);
+            TestPacket packet;
+            rig.Write(packet);
+            if (persistent) {
+                failing.FailFromAttempt(attempt);
+            } else {
+                failing.FailOnAttempt(attempt);
+            }
+
+            const ErrorCode error = ReadPacket(rig.client, packet.Body());
+            failed = failing.Attempts() >= attempt;
+            failing.DisableFailure();
+            CHECK((error == ErrorCode::None || error == ErrorCode::OutOfMemory));
+            failures += error == ErrorCode::OutOfMemory ? 1 : 0;
+            Resolve(rig.server, rig.connection, packet, error == ErrorCode::None);
+            rig.Settle();
+            (void)rig.Apply(); // NetPlace_FailedAllocationsStillSettle과 같다
+            CHECK(rig.Apply() == 0);
+            CHECK((rig.IsPlaced(owner) && rig.IsPlaced(rider) && rig.IsPiecePlaced(piece)));
+            CHECK((rig.Count("finish:2") == 1 && rig.Count("finish:3") == 1));
+            CHECK(rig.Count("start:1") == 1);
         }
 
         CHECK(failures > 0);

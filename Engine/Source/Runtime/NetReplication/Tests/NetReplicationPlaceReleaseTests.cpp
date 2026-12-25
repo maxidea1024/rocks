@@ -1,8 +1,10 @@
 #include "NetPlaceTestSupport.h"
 
+#include <TestSupport/NFailAllocator.h>
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Core/Optional.h>
+#include <NetBase/NetMemory.h>
 
 // 부모를 기다리는 채로 복제가 끝난 객체를 놓는 시험이다(Docs/Design/GameNetworking 6.32절 "떼어
 // 내기").
@@ -185,6 +187,115 @@ TEST(NetPlace_ReleasedCyclesOpen) {
     CHECK((rig.Local(second) == PlaceSpot{.parent = first, .value = 2}));
     CHECK((rig.Count("final:1") == 1 && rig.Count("final:2") == 0));
     CHECK(rig.client.stats.Total(StatReplDetachedUnfinished) == 1);
+}
+
+// 고리에 매달리기만 한 것은 번호가 작아도 먼저 고르지 않는다. 고리가 풀린 뒤 제자리에 붙는다.
+TEST(NetPlace_FollowersOfReleasedCyclesStayAttached) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    TestPacket lost;
+    const uint32 follower = rig.Add(0, 5);
+    const uint32 first = rig.Add(0, 1);
+    rig.Write(lost);
+    const uint32 second = rig.Add(first, 2);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Pause(second);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Move(second, 0, 9); // 가지 않는다
+    rig.Move(first, second, 3);
+    rig.Move(follower, first, 6);
+    rig.Lose(lost);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    CHECK((rig.Apply() == 3 && rig.Traced("")));
+    rig.Stop(follower);
+    rig.Stop(first);
+    rig.Stop(second);
+    rig.Settle();
+    CHECK(rig.Apply(PlaceRig::LimitMs) == 0);
+    CHECK((rig.IsReleased(follower) && rig.IsReleased(first) && rig.IsReleased(second)));
+    CHECK((rig.Local(follower) == PlaceSpot{.parent = first, .value = 6}));
+    CHECK((rig.Local(first) == Final(3)));
+    CHECK((rig.Local(second) == PlaceSpot{.parent = first, .value = 2}));
+    CHECK((rig.Count("final:1") == 0 && rig.Count("final:2") == 1));
+}
+
+// 서로를 미루는 고리에 매달린 것도 그 고리보다 먼저 놓지 않는다.
+TEST(NetPlace_FollowersOfLiveCyclesAreReleasedLater) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    rig.client.host.spawnError = ErrorCode::Busy;
+    const uint32 follower = rig.Add(0, 8);
+    const uint32 first = rig.Add(0, 1);
+    const uint32 live = rig.Add(0, 2);
+    const uint32 second = rig.Add(first, 3);
+    rig.Move(follower, first, 8);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    // 범위 밖이 된 것의 새 값은 오지 않는다. 그래서 받은 값만 고리다.
+    rig.Pause(second);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Move(second, 0, 4);
+    rig.Move(live, second, 5);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Pause(live);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Move(live, 0, 6);
+    rig.Move(first, live, 7);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Pause(first);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Stop(follower);
+    rig.Stop(first);
+    rig.Stop(second);
+    rig.Settle();
+    rig.client.host.spawnError = ErrorCode::None;
+    CHECK((rig.Apply() == 4 && rig.Traced("")));
+    (void)rig.Apply(PlaceRig::LimitMs);
+    CHECK((!rig.IsLive(first) && !rig.IsReleased(follower))); // 끝낼 때의 자리를 받지 못했다
+    (void)rig.Apply();
+    CHECK((!rig.IsLive(second) && rig.IsLive(live) && !rig.IsFinished(live)));
+    CHECK((rig.IsReleased(follower) && rig.Local(follower) == Final(8)));
+    CHECK(rig.Apply() == 1);
+}
+
+// 무엇을 놓을지 따라가다 메모리가 떨어지면 놓지 않고 다음에 다시 한다.
+TEST(NetPlace_ReleaseSurvivesFailedAllocations) {
+    SystemAllocator network;
+    rocks::test::NFailAllocator failing(network);
+    ScopedNetAllocatorOverride scope(failing);
+    ReplicationTypes types;
+    for (const bool persistent : {false, true}) {
+        bool failed = true;
+        uint32 attempt = 1;
+        for (; failed; ++attempt) {
+            PlaceRig rig(types);
+            TestPacket lost;
+            const uint32 parent = AddLostParent(rig, lost);
+            const uint32 top = rig.Add(parent, 3);
+            const uint32 middle = rig.Add(top, 4);
+            const uint32 bottom = rig.Add(middle, 5);
+            CHECK(rig.Exchange() == ErrorCode::None);
+            rig.Stop(bottom);
+            rig.Stop(middle);
+            rig.Stop(top);
+            DestroyLostParent(rig, parent, lost);
+            CHECK(rig.Apply() == 3);
+            if (persistent) {
+                failing.FailFromAttempt(attempt);
+            } else {
+                failing.FailOnAttempt(attempt);
+            }
+
+            (void)rig.Apply(PlaceRig::LimitMs);
+            failed = failing.Attempts() >= attempt;
+            failing.DisableFailure();
+            (void)rig.Apply();
+            CHECK(rig.Apply() == 0);
+            CHECK((rig.IsReleased(top) && rig.IsReleased(middle) && rig.IsReleased(bottom)));
+            CHECK((rig.Count("finish:2") == 1 && rig.Count("finish:3") == 1));
+        }
+
+        CHECK(attempt > 2); // 실패시킨 할당이 있었다
+    }
 }
 
 // 고리의 한쪽이 옮길 것 없이 먼저 놓이면, 더는 값이 오지 않는 그것을 떼고 붙는다.

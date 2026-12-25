@@ -146,11 +146,8 @@ Result<void> RunObject(cvar::CommandContext& context, StringView arguments) noex
         target = SplitLastNumber(target, connection);
     }
 
-    if (target.ByteCount() >= 2 && target.StartsWith("\"") && target.EndsWith("\"")) {
-        target = target.SliceBytes(1, target.ByteCount() - 2);
-    }
-
-    if (target.IsEmpty()) {
+    // 따옴표는 그대로 넘긴다. 묶은 수를 이름으로 보는 것은 DescribeObject다.
+    if (target.IsEmpty() || target == "\"\"") {
         return context.Write("usage: net.object <number | name | \"name with a number 3\"> "
                              "[connection]\n");
     }
@@ -177,8 +174,17 @@ Result<void> RunTop(cvar::CommandContext& context, StringView arguments) noexcep
     }
 
     uint32 connection = 0;
-    const StringView given = arguments.TrimAscii();
-    const StringView view = given.IsEmpty() ? "schemas" : SplitLastNumber(given, connection);
+    StringView view = arguments.TrimAscii();
+    const auto only = TryParseUInt64(view);
+    if (view.IsEmpty()) {
+        view = "schemas";
+    } else if (only && only.Value() <= NumericLimits<uint32>::Max()) {
+        view = "schemas"; // 연결만 주었다
+        connection = static_cast<uint32>(only.Value());
+    } else {
+        view = SplitLastNumber(view, connection);
+    }
+
     StringBuilder<> text(context.GetAllocator());
     auto described = host->DescribeTraffic(view, connection, text);
     if (!described && described.Error() == ErrorCode::InvalidArgument) {

@@ -175,7 +175,8 @@ TEST(NetStateText_ServerObjectShowsEveryConnection) {
     CHECK(Has(page.Field("rank"), "(closed)"));
     CHECK(!Has(page.Field("speed"), "without being marked"));
 
-    // 복제를 끝내면 아는 연결이 마지막 값을 받을 때까지 남는다.
+    // 복제를 끝내면 아는 연결이 마지막 값을 받을 때까지 남는다. 표시한 것만 마지막 값이 된다.
+    server.Mark(root.Handle(), "gold");
     server.replication.StopReplication(id, server.context);
     Describe(page, server, id);
     CHECK(page.Has("replication stopped; 1 connections still need the last values\n"));
@@ -483,6 +484,50 @@ TEST(NetStateText_BothSidesDumpTheSameState) {
             rig.server.replication.DescribeState(rig.connection + 1, 0, rig.sent.text);
         CHECK((!unknown && unknown.Error() == ErrorCode::NotFound));
     }
+}
+
+// 이름 표가 다른 두 프로세스다. 받는 쪽에 대소문자만 다른 이름이 먼저 있어도 글이 같다.
+TEST(NetStateText_NamesReadTheSameInTwoProcesses) {
+    ReplicationTypes types;
+    NamePool names(types.allocator);
+    REQUIRE(names.Initialize());
+    for (const StringView text : {"SWORD_12", "ZETA", "alpha", "Mid_3", "Unused"}) {
+        REQUIRE(names.TryIntern(text));
+    }
+
+    ServerSide server(types);
+    ClientSide client(types, {}, nullptr, &names);
+    const uint32 connection = Connect(server);
+    const auto intern = [&types](StringView text) noexcept {
+        auto name = types.names.TryIntern(text);
+        CHECK(name);
+        return name ? name.Value() : Name{};
+    };
+    RootRef<ReplicatedReferences> roots[2];
+    NetObjectId ids[2];
+    const StringView titles[] = {"Sword_12", "sword_12"};
+    for (usize index = 0; index < 2; ++index) {
+        roots[index] = server.Make<ReplicatedReferences>();
+        ReplicatedReferences& source = server.Get(roots[index]);
+        source.title = intern(titles[index]);
+        for (const StringView text : {"zeta", "Alpha", "mid_20", "mid_3"}) {
+            REQUIRE(source.tags.Add(intern(text)));
+            REQUIRE(source.history.TryPushBack(intern(text)));
+        }
+
+        ids[index] = Register(server, {.root = roots[index].Handle()});
+    }
+
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    REQUIRE(client.Get<ReplicatedReferences>(ids[1]) != nullptr);
+    Page sent;
+    Page received;
+    CHECK(server.replication.DescribeState(connection, connection, sent.text));
+    CHECK(client.replication.DescribeState(received.text));
+    CHECK((sent.Has(" title = 'Sword_12'\n") && sent.Has(" title = 'sword_12'\n")));
+    CHECK((sent.Has("'mid_20'") && sent.Has("'Alpha'")));
+    CHECK(sent.Body() == received.Body());
 }
 
 TEST(NetStateText_SchemasAreListedByName) {

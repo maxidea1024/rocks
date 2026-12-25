@@ -404,5 +404,61 @@ TEST(NetTraffic_ReusedConnectionNumbersStartEmpty) {
     CHECK((!unknown && unknown.Error() == ErrorCode::NotFound));
 }
 
+// 써 보았지만 보내지 못한 큰 레코드의 필드가 다음에 보낸 것에 섞이지 않는다.
+TEST(NetTraffic_LargeRecordsThatStayAreNotCounted) {
+    ReplicationTypes types;
+    ServedTraffic rig(types);
+    ServerSide& server = rig.server;
+    ClientSide client(types);
+    const uint32 connection = rig.Connect();
+    auto bag = server.Make<ReplicatedInventory>();
+    for (int32 value = 0; value < 400; ++value) {
+        REQUIRE(server.Get(bag).order.TryPushBack(value));
+    }
+
+    auto writer = server.Make<ReplicatedWriter>();
+    const NetObjectId bagId = rig.Register(bag.Handle());
+    const NetObjectId ids[] = {bagId, rig.Register(writer.Handle())};
+    TestMessages messages(types.allocator);
+    const auto send = [&]() noexcept {
+        return server.replication.SendLargeRecords(connection, messages, server.context);
+    };
+    int32 speed = 0;
+    const auto passSmall = [&]() noexcept {
+        REQUIRE(server.Get(writer).SetSpeed(++speed));
+        server.Pass();
+        TestPacket packet;
+        WritePacket(server, connection, packet, NetMaxBodyBytes);
+        CHECK((packet.itemCount != 0 && !packet.more));
+        CHECK(ReadPacket(client, packet.Body()) == ErrorCode::None);
+        Resolve(server, connection, packet, true);
+    };
+    passSmall();
+    rig.Close(types.table.Count());
+
+    // 대기열에 자리가 없어 기다리는 것과, 너무 커서 보내지 않는 것이다.
+    const NetMessageRoom rooms[] = {{.now = 1000, .largest = NetMaxReliableMessageBytes},
+                                    {.now = 1000, .largest = 1000}};
+    for (const NetMessageRoom& room : rooms) {
+        messages.room = room;
+        CHECK((send() == 0 && messages.attempts == 0));
+        passSmall();
+        rig.Close(types.table.Count());
+        const StringView fields = rig.Describe(NetTrafficView::Fields);
+        CHECK((Has(fields, "ReplicatedWriter.speed\n") && !Has(fields, "ReplicatedInventory")));
+    }
+
+    CHECK(server.stats.Total(StatReplOversize) == 1);
+
+    // 다시 바뀌면 보낸다. 그때에만 센다.
+    REQUIRE(server.Get(bag).order.TryPushBack(1));
+    passSmall();
+    messages.room = {.now = NetMaxReliableMessageBytes, .largest = NetMaxReliableMessageBytes};
+    CHECK((send() == 1 && messages.DeliverNext(server, client, connection)));
+    rig.Close(types.table.Count());
+    CHECK(Has(rig.Describe(NetTrafficView::Fields), "ReplicatedInventory.order\n"));
+    CHECK(HasConverged(server, client, connection, ids));
+}
+
 } // namespace net_traffic_meter_tests_file
 } // namespace rocks::net::test

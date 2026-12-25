@@ -689,6 +689,8 @@ usize NetServerReplication::SendLargeRecords(uint32 connection, NetMessageSender
         }
 
         const WriteOutcome outcome = WriteMessage(connection, *target, index, sender, context);
+        // 보내지 못한 레코드의 필드가 다음 레코드의 것으로 세이지 않게 한다.
+        meter_->DropFields(0);
         if (outcome == WriteOutcome::Full) {
             break;
         }
@@ -730,7 +732,6 @@ NetServerReplication::WriteMessage(uint32 number, Connection& connection, uint32
     references_->BeginRecord(NetMaxTokens);
     Record based = record;
     based.sent = record.acked;
-    meter_->DropFields(0);
     const WriteOutcome outcome = WriteRecord(number, based, index, writer, context);
     writer.AlignToByte();
     if (outcome == WriteOutcome::Nothing) {
@@ -816,7 +817,6 @@ NetServerReplication::WriteMessage(uint32 number, Connection& connection, uint32
     }
 
     CommitRecord(connection, index, bytes * NetBitsPerByte, 0, meter_->PendingFields(), context);
-    meter_->DropFields(0);
     record.messageInFlight = true;
     if (context.stats != nullptr) {
         context.stats->Add(StatReplLargeRecords);

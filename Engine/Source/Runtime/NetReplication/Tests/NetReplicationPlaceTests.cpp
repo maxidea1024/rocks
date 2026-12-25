@@ -224,6 +224,34 @@ TEST(NetPlace_CyclesThroughBlockedParentsOpen) {
     }
 }
 
+// 옮길 것 둘이 잃은 레코드 때문에 서로를 기다린다. 거기에 매달린 것의 번호가 작아도 그것부터
+// 지나치지 않는다. 지나치면 그 아래의 새 객체가 옛 자리에서 시작한다.
+TEST(NetPlace_FollowersOfBlockedCyclesAreNotPassedFirst) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    const uint32 follower = rig.Add(0, 1);
+    const uint32 first = rig.Add(0, 2);
+    const uint32 second = rig.Add(0, 3);
+    const uint32 underSecond = rig.Add(second, 4);
+    const uint32 underFirst = rig.Add(first, 5);
+    CHECK((rig.Exchange() == ErrorCode::None && rig.Apply() == 0));
+    rig.Pause(underSecond);
+    rig.Pause(underFirst);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Move(underSecond, 0, 6); // 둘은 가지 않는다
+    rig.Move(underFirst, 0, 7);
+    rig.Move(first, underSecond, 8);
+    rig.Move(second, underFirst, 9);
+    rig.Move(follower, first, 10);
+    const uint32 child = rig.Add(follower, 11);
+    bool startedInPlace = false;
+    rig.onEvent = PlaceRig::Hook::CreateLambda([&](const PlaceEvent& event) noexcept {
+        startedInPlace = startedInPlace || (event.Is("finish", child) && rig.IsPlaced(follower));
+    });
+    CHECK(rig.Exchange() == ErrorCode::None);
+    CHECK((startedInPlace && rig.IsPlaced(follower) && rig.IsPlaced(child)));
+}
+
 // 메모리가 없어 옮기지 못한 것은 다음 단계에 다시 한다. 거기에 붙는 것은 그것을 기다리지 않는다.
 TEST(NetPlace_FailedPlacesAreTriedAgain) {
     ReplicationTypes types;

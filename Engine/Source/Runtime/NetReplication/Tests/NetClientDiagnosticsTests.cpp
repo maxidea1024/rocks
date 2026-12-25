@@ -578,5 +578,24 @@ TEST(NetApplyLog_TellsWhatWasGivenUp) {
     CHECK((!text.Contains("finished", StringComparison::CaseSensitive) && logs.errors == 1));
 }
 
+// 이쪽 코드가 없앤 객체에 온 새 부분은 붙일 곳이 없다. 말없이 버리지 않는다.
+TEST(NetApplyLog_TellsWhenAPartHasNoObject) {
+    ReplicationTypes types;
+    String text(types.allocator);
+    LogCounter logs(types.allocator, &text);
+    ApplyRig rig(types);
+    const NetObjectId id = rig.Add();
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.client.host.Lose(rig.ClientHandle(1));
+    (void)rig.AddPart(id);
+    rig.client.replication.SetApplyLog(true);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    CHECK(GoesInOrder(text.View(), {"apply 2: gave up #1.0 part 1\n"}));
+    CHECK(!text.Contains("created", StringComparison::CaseSensitive));
+    text.Clear();
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
+    CHECK(text.IsEmpty());
+}
+
 } // namespace net_client_diagnostics_tests_file
 } // namespace rocks::net::test

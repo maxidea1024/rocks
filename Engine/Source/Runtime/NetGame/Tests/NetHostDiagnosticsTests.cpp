@@ -168,6 +168,11 @@ TEST(NetHostDiagnostics_ServerFindsObjects) {
     REQUIRE(table.Current()->With<Actor>(
         actor, [](Actor& value) noexcept { return value.SetLabel("Main Door"); }));
     CHECK(Has(answer.Object(host, "main door"), "ReplicatedActor \"Main Door\" server"));
+    // 수로만 된 이름은 묶는다. 묶지 않으면 객체 번호다.
+    REQUIRE(table.Current()->With<Actor>(
+        actor, [](Actor& value) noexcept { return value.SetLabel("123456"); }));
+    CHECK(Has(answer.Object(host, "\"123456\""), "ReplicatedActor \"123456\" server"));
+    CHECK(Has(answer.Object(host, "123456"), "no object uses number 123456"));
 #endif
 
     // 여럿이면 목록이다.
@@ -461,9 +466,13 @@ TEST(NetHostDiagnostics_CommandsReadTheirArguments) {
     CHECK(Has(run("net.object \"Big Door 77\""), "the class \"Big Door 77\""));
     CHECK(Has(run("net.object Big Door"), "the class \"Big Door\""));
     CHECK(Has(run("net.object 1"), " server, pass "));
+    CHECK(Has(run("net.object \"1\""), "the class \"1\""));
+    CHECK(Has(run("net.object \"1\" 77"), "connection 77 does not receive"));
     CHECK(Has(run("net.schemas"), " classes, "));
     CHECK(Has(run("net.top"), "nothing has been measured yet"));
     CHECK(Has(run("net.top fields 77"), "connection 77 does not receive"));
+    CHECK(Has(run("net.top 77"), "connection 77 does not receive"));
+    CHECK(run("net.top 99999999999").StartsWith("usage: net.top"));
     CHECK(run("net.top bytes").StartsWith("usage: net.top"));
     CHECK(run("net.dump_state x").StartsWith("usage: net.dump_state"));
     CHECK(run("net.dump_state 99999999999").StartsWith("usage: net.dump_state"));

@@ -170,6 +170,8 @@ Result<void> NetClientReplication::DescribeObject(NetObjectId id,
 
     if (slot.mismatched) {
         out.Append("  its state differed from the server; it waits for the whole state\n");
+    } else if (slot.beyondRepair) {
+        out.Append("  its state differs from the server even after the whole state arrived\n");
     }
 
     if (slot.storedOwned != slot.owned || slot.storedControlling != slot.controlling ||

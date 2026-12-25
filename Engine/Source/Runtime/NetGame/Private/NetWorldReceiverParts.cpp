@@ -3,6 +3,7 @@
 #include "NetDeclared.h"
 #include "NetWorldScene.h"
 
+#include <Core/Containers/InlineArray.h>
 #include <NetGame/NetComponentState.generated.h>
 #include <World/ActorPlacement.h>
 #include <World/Component.generated.h>
@@ -109,6 +110,11 @@ NetPlacementAnswer NetWorldReceiver::AskPart(NetObjectId id, usize part,
     return answer;
 }
 
+bool NetWorldReceiver::HasPlace(ObjectHandle object) const noexcept {
+    // NetWorldReplication::SyncComponent가 배치 부분을 더하는 것과 같다.
+    return static_cast<bool>(world_.With<SceneComponent>(object, [](SceneComponent&) noexcept {}));
+}
+
 NetPlacementAnswer NetWorldReceiver::PartPlacementOf(NetObjectId id, ObjectHandle root,
                                                      ObjectHandle object) const noexcept {
     auto state = world_.GetActorState(root);
@@ -143,7 +149,8 @@ NetPlacementAnswer NetWorldReceiver::PartPlacementOf(NetObjectId id, ObjectHandl
 }
 
 usize NetWorldReceiver::FirstToMove(NetObjectId id, ObjectHandle root, usize part,
-                                    const NetFieldMask& parts) const noexcept {
+                                    const NetFieldMask& parts,
+                                    Span<const ObjectHandle> components) const noexcept {
     // 받은 값끼리 고리면 돌아온다. 부분의 수보다 많이 걷지 않는다.
     for (usize step = replication_->PartCount(id); step != 0; --step) {
         ReceivedPart received;
@@ -152,8 +159,12 @@ usize NetWorldReceiver::FirstToMove(NetObjectId id, ObjectHandle root, usize par
         }
 
         const ObjectHandle above = FindDestination(id, part, received.placement).component;
-        const usize next =
-            world_.GetOwningActor(above) == root ? FindPlacePart(id, root, above) : 0;
+        usize next = 0;
+        for (usize number = 1; !above.IsNull() && next == 0 && number < components.Size();
+             ++number) {
+            next = components[number] == above ? number : 0;
+        }
+
         if (next == 0 || !parts.Test(next)) {
             return part;
         }
@@ -169,6 +180,15 @@ NetPartsPlaced NetWorldReceiver::PlaceParts(NetObjectId id, ObjectHandle root,
     NetPartsPlaced placed;
     NetFieldMask left = parts;
     const usize count = replication_->PartCount(id);
+    // 부분마다 다시 찾으면 모두 읽기를 부분의 수의 제곱만큼 한다. 옮기는 동안 게임 코드가 없앨 수는
+    // 있어도 다른 component로 바뀌지는 않는다. 없앤 것은 MovePart가 다시 읽어 안다.
+    InlineArray<ObjectHandle, NetMaxObjectParts> components;
+    for (usize part = 0; part < count; ++part) {
+        ReceivedPart received;
+        const bool placed = part != 0 && parts.Test(part) && ReadPart(id, root, part, received);
+        components.PushBack(placed ? received.component : ObjectHandle{});
+    }
+
     // 먼저 옮긴 것이 다른 것의 고리를 풀 수 있다. 하나도 옮기지 못할 때까지 한다.
     for (bool moved = true; moved;) {
         moved = false;
@@ -181,7 +201,7 @@ NetPartsPlaced NetWorldReceiver::PlaceParts(NetObjectId id, ObjectHandle root,
                     return NetPartsPlaced{.done = parts}; // 통지를 받은 코드가 없앴다
                 }
 
-                const usize first = FirstToMove(id, root, part, untried);
+                const usize first = FirstToMove(id, root, part, untried, components.View());
                 untried.Clear(first);
                 NetPlacementAnswer answer;
                 switch (MovePart(id, root, first, answer)) {

@@ -3,6 +3,7 @@
 #include "NetStateTextParts.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Assert.h>
 #include <Core/Move.h>
 #include <NetBase/NetMemory.h>
 
@@ -129,6 +130,7 @@ void NetTrafficMeter::Commit(const Record& record, usize first, usize end) noexc
     uint64 header = record.bits;
     for (usize at = first; at < end; ++at) {
         const PendingField& field = pending_[at];
+        ROCKS_ASSERT(field.bits <= header);
         header -= field.bits;
         Add(Key{.connection = record.connection,
                 .kind = EntryKind::Field,

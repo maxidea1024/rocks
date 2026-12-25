@@ -334,6 +334,11 @@ NetPartsPlaced RegistryHost::PlaceParts(NetObjectId id, ObjectHandle root,
     return placement != nullptr ? placement->PlaceParts(id, parts) : NetPartsPlaced{.done = parts};
 }
 
+bool RegistryHost::HasPlace(ObjectHandle object) const noexcept {
+    CHECK((placement != nullptr && !object.IsNull()));
+    return placement != nullptr && placement->HasPlace(object);
+}
+
 NetPlacementAnswer RegistryHost::PartPlacementOf(NetObjectId id, ObjectHandle root,
                                                  ObjectHandle object) const noexcept {
     // 루트를 끝내기 앞에도 묻는다.

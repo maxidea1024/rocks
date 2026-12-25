@@ -181,10 +181,9 @@ bool NetClientReplication::FinishQueued(Reach reach, const NetValueContext& cont
 
         // 위의 부분이 끝내 옮겨지지 않는다. 떼기 전에 해야 여기에 붙을 것이 떨어지지 않는다.
         if (progress_ == before && partsAboveLeft_) {
-            passPartsAbove_ = true;
+            PassPartsAbove();
             failed = FinishReadyParts(reach, context) || failed;
             failed = FinishReadyRoots(reach, context) || failed;
-            passPartsAbove_ = false;
         }
 
         if (progress_ == before) {
@@ -192,7 +191,7 @@ bool NetClientReplication::FinishQueued(Reach reach, const NetValueContext& cont
         }
 
         if (progress_ == before) {
-            failed = StartOneOfCycle(reach, context) || failed;
+            failed = StartCycles(reach, context) || failed;
         }
 
         if (progress_ == before) {
@@ -213,6 +212,7 @@ bool NetClientReplication::FinishQueued(Reach reach, const NetValueContext& cont
         slot.partsReopened = false;
         for (Part& part : slot.parts) {
             part.starting = false;
+            part.passesAbove = false;
         }
     }
 
@@ -236,7 +236,7 @@ void NetClientReplication::ChooseStarts(Reach reach) noexcept {
         for (usize number = slot.baseParts; number < slot.parts.Size(); ++number) {
             Part& part = slot.parts[number];
             part.starting = part.made && !part.finished && (forced || !store_.IsDirty(part.ref)) &&
-                            (placed || IsPartPlace(slot, number));
+                            (placed || !part.hasPlace);
         }
     }
 }
@@ -297,7 +297,7 @@ bool NetClientReplication::FinishReadyRoots(Reach reach, const NetValueContext& 
         // 이쪽 게임이 없앤 객체는 기다릴 것이 없다. 끝내며 대기열에서 나간다.
         if (HasPlacement(slot) && !IsEnding(slot) &&
             (!WantsStart(slot) || AskBeforeMoving(reach, index, slot) != NetPlacementState::Ready ||
-             (!IsEnding(slot) && WaitsForPartsAbove(slot.answer)))) {
+             (!IsEnding(slot) && WaitsForPartsAbove(slot.parts[0], slot.answer)))) {
             continue;
         }
 
@@ -369,7 +369,7 @@ void NetClientReplication::PassBlockers(Reach reach) noexcept {
         FindSlot(index)->chosen = false;
     }
 
-    uint32 lowest = EverySlot;
+    LeastReached first;
     bool any = false;
     for (usize entry = 0; entry < queue_.Size(); ++entry) {
         const uint32 index = queue_[entry];
@@ -381,8 +381,13 @@ void NetClientReplication::PassBlockers(Reach reach) noexcept {
 
         const uint32 number = slot.answer.blocker.Index();
         Slot& blocker = *FindSlot(number);
-        lowest = number < lowest ? number : lowest;
-        if (blocker.chosen || TraceWait(number, true).behind) {
+        if (blocker.chosen) {
+            continue;
+        }
+
+        const WaitTrace trace = TraceWait(number, WaitFrom::Root);
+        first.Add(number, trace.reached);
+        if (trace.behind) {
             continue; // 위의 것이 먼저다
         }
 
@@ -406,12 +411,12 @@ void NetClientReplication::PassBlockers(Reach reach) noexcept {
         any = true;
     }
 
-    if (lowest == EverySlot) {
+    if (first.index == EverySlot) {
         return;
     }
 
     if (!any) {
-        FindSlot(lowest)->chosen = true; // 서로 기다린다
+        FindSlot(first.index)->chosen = true; // 서로 기다린다
     }
 
     for (const uint32 index : queue_) {
@@ -505,19 +510,23 @@ bool NetClientReplication::ForceOneOfCycle() noexcept {
         slot.forced = slot.chosen;
     }
 
-    uint32 lowest = EverySlot;
+    LeastReached first;
     for (const uint32 index : queue_) {
+        if (!FindSlot(index)->forced) {
+            continue;
+        }
+
         // 고르지 않은 떼어 낼 것을 기다리면 그것의 때가 온다.
-        if (FindSlot(index)->forced && index < lowest && !TraceWait(index).meetsUnforced) {
-            lowest = index;
+        if (const WaitTrace trace = TraceWait(index); !trace.meetsUnforced) {
+            first.Add(index, trace.reached);
         }
     }
 
     for (const uint32 index : queue_) {
-        FindSlot(index)->forced = index == lowest;
+        FindSlot(index)->forced = index == first.index;
     }
 
-    return lowest != EverySlot;
+    return first.index != EverySlot;
 }
 
 void NetClientReplication::MarkForced(uint32 index) noexcept {
@@ -598,7 +607,7 @@ bool NetClientReplication::FinishForced(const NetValueContext& context) noexcept
 bool NetClientReplication::PlaceForced(const NetValueContext& context) noexcept {
     bool failed = FinishForced(context);
     for (;;) {
-        uint32 lowest = EverySlot;
+        LeastReached first;
         bool any = false;
         for (const uint32 index : queue_) {
             Slot& slot = *FindSlot(index);
@@ -607,17 +616,19 @@ bool NetClientReplication::PlaceForced(const NetValueContext& context) noexcept 
                 continue;
             }
 
-            lowest = index < lowest ? index : lowest;
             // 함께 놓는 것을 기다리면 그것부터다. 그것이 자리를 잡으면 거기에 붙을 수 있다.
-            slot.chosen = !TraceWait(index).meetsForced;
+            const WaitTrace trace = TraceWait(index);
+            first.Add(index, trace.reached);
+            slot.chosen = !trace.meetsForced;
             any = any || slot.chosen;
         }
 
-        if (lowest == EverySlot) {
+        if (first.index == EverySlot) {
             return failed;
         }
 
-        FindSlot(lowest)->chosen = FindSlot(lowest)->chosen || !any; // 서로 기다린다
+        // 서로 기다리면 고리 안의 것 하나다. 거기에 매달린 것을 고르면 붙을 곳을 잃는다.
+        FindSlot(first.index)->chosen = FindSlot(first.index)->chosen || !any;
         bool removed = false;
         for (usize entry = 0; entry < queue_.Size();) {
             const uint32 index = queue_[entry];

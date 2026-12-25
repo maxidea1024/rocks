@@ -213,6 +213,7 @@ void NetClientReplication::SpawnParts(uint32 index, Slot& slot) noexcept {
 
         if (host_->PhaseOf(root, root) == NetObjectPhase::Ending) {
             part.discarded = true; // 이쪽 코드가 객체를 없앴다. 붙일 곳이 없다
+            NoteStep("gave up", id, number);
             continue;
         }
 
@@ -223,6 +224,8 @@ void NetClientReplication::SpawnParts(uint32 index, Slot& slot) noexcept {
         if (checked) {
             store_.SetObject(part.ref, made.Value());
             part.made = true;
+            part.hasPlace = partPlacementType_ != TypeId{} && !IsPartPlace(slot, number) &&
+                            host_->HasPlace(made.Value());
             ++progress_;
             NoteStep("created", id, number, store_.Type(part.ref)->Schema().Name());
             RewriteUsers(NetObjectReference{.object = id, .part = PartNumber(slot, number)});
@@ -547,6 +550,7 @@ bool NetClientReplication::FinishParts(Reach reach, uint32 index, Slot& slot,
     slot.startsAskedAt = progress_;
     slot.startsAnswer = NetPlacementAnswer{};
     bool failed = false;
+    bool started = false;
     for (usize number = slot.baseParts; number < slot.parts.Size(); ++number) {
         Part& part = slot.parts[number];
         if (!part.made || part.finished || !part.starting ||
@@ -566,10 +570,7 @@ bool NetClientReplication::FinishParts(Reach reach, uint32 index, Slot& slot,
         if (done) {
             NoteStep("finished", NetObjectId(index, slot.generation), number);
             WatchPart(part);
-            if (!IsPartPlace(slot, number)) {
-                MarkParts(index, slot); // 끝내는 동안 게임 코드가 옮겼을 수 있다
-            }
-
+            started = started || !IsPartPlace(slot, number);
             continue;
         }
 
@@ -581,6 +582,11 @@ bool NetClientReplication::FinishParts(Reach reach, uint32 index, Slot& slot,
         NoteStep("gave up", NetObjectId(index, slot.generation), number);
         DiscardPart(index, slot, number);
         failed = true;
+    }
+
+    // 끝내는 동안 게임 코드가 옮겼을 수 있다. 하나마다 하면 부분의 수의 제곱만큼 옮긴다.
+    if (started) {
+        MarkParts(index, slot);
     }
 
     return failed;
@@ -832,6 +838,11 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     }
 
     uses_.Clear(); // 나머지는 모두 없앤다. 참조를 다시 쓸 필요가 없다
+    for (const uint32 index : queue_) {
+        FindSlot(index)->queued = false; // 하나씩 빼면 수의 제곱만큼 찾는다
+    }
+
+    queue_.Clear();
     for (uint32 page = 0; page < pages_.Size(); ++page) {
         for (uint32 cell = 0; pages_[page] && cell < PageSlots; ++cell) {
             Slot& slot = pages_[page]->slots[cell];

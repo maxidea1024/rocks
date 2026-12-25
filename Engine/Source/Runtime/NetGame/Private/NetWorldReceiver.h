@@ -169,6 +169,7 @@ private:
     bool UseFinalPlace(NetObjectId id, ObjectHandle root) noexcept override;
     NetPartsPlaced PlaceParts(NetObjectId id, ObjectHandle root,
                               const NetFieldMask& parts) noexcept override;
+    bool HasPlace(ObjectHandle object) const noexcept override;
     NetPlacementAnswer PartPlacementOf(NetObjectId id, ObjectHandle root,
                                        ObjectHandle object) const noexcept override;
     bool HoldParts(NetObjectId id, ObjectHandle root, const NetFieldMask& parts) noexcept override;
@@ -234,9 +235,10 @@ private:
                                const ReceivedPart& received) const noexcept;
     // 이쪽의 다른 것이 자리를 정하지 않는, 살아 있는 component의 배치인지다.
     bool IsPartPlaced(ObjectHandle root, const ReceivedPart& received) const noexcept;
-    // parts 가운데 part보다 먼저 옮길 것이 있으면 그것이고, 없으면 part다.
-    usize FirstToMove(NetObjectId id, ObjectHandle root, usize part,
-                      const NetFieldMask& parts) const noexcept;
+    // parts 가운데 part보다 먼저 옮길 것이 있으면 그것이고, 없으면 part다. components는 부분의
+    // 번호마다 그 자리를 받는 component다.
+    usize FirstToMove(NetObjectId id, ObjectHandle root, usize part, const NetFieldMask& parts,
+                      Span<const ObjectHandle> components) const noexcept;
     PartMove MovePart(NetObjectId id, ObjectHandle root, usize part,
                       NetPlacementAnswer& answer) noexcept;
     // 받은 보임과 켜짐이 앞에 받은 것과 다르면 쓴다. 게임 코드가 돌 수 있다.
@@ -277,6 +279,8 @@ private:
     Array<NetBasePart> baseParts_;
     // CheckLocal이 쓰는 자리다.
     Array<ObjectHandle> components_;
+    // Settle이 쓰는 자리다. 놓는 동안의 통지에서 CheckLocal이 돈다.
+    Array<ObjectHandle> toRelease_;
     // RequestRerooted가 쓰는 자리다.
     Array<ObjectHandle> rerooted_;
     // NetComponentState::placement다.

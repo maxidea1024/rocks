@@ -82,6 +82,11 @@ public:
         return NetPartsPlaced{.done = parts};
     }
 
+    virtual bool HasPlace(ObjectHandle) noexcept {
+        CHECK(false);
+        return false;
+    }
+
     virtual NetPlacementAnswer PartPlacementOf(NetObjectId, ObjectHandle) noexcept {
         CHECK(false);
         return NetPlacementAnswer{};
@@ -120,6 +125,7 @@ public:
     bool UseFinalPlace(NetObjectId id, ObjectHandle root) noexcept override;
     NetPartsPlaced PlaceParts(NetObjectId id, ObjectHandle root,
                               const NetFieldMask& parts) noexcept override;
+    bool HasPlace(ObjectHandle object) const noexcept override;
     NetPlacementAnswer PartPlacementOf(NetObjectId id, ObjectHandle root,
                                        ObjectHandle object) const noexcept override;
     bool HoldParts(NetObjectId id, ObjectHandle root, const NetFieldMask& parts) noexcept override;

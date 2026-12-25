@@ -329,6 +329,27 @@ TEST(NetComponentOrder_NewActorsWaitingForThemselvesStart) {
     }
 }
 
+// 선언 component를 거쳐서도 자기를 기다린다. 그것은 부분이 아니므로 자리를 담은 부분으로 따라간다.
+TEST(NetComponentOrder_NewActorsMayWaitForTheirDeclaredParts) {
+    PlacementLink link;
+    World& server = link.Server();
+    const ObjectHandle far = link.Add();
+    MoveActor(server, far, Vec3d(0.0, 0.0, 1'000.0));
+    link.Settle();
+    const ObjectHandle self = link.Add();
+    const ObjectHandle other = link.Add();
+    const ObjectHandle arm = ArmOf(server, self);
+    FlagComponent(server, arm);
+    AttachComponent(server, arm, ArmOf(server, far), "Grip");
+    MoveComponent(server, arm, Vec3d(1.0, 0.0, 0.0));
+    const ObjectHandle inner = AddMount(server, other, arm, Vec3d(0.0, 2.0, 0.0));
+    AttachActor(server, self, inner, "Grip");
+    MoveActor(server, self, Vec3d(0.0, 0.0, 3.0));
+    REQUIRE(link.Step());
+    CHECK((link.Matches(far) && link.Matches(self) && link.Matches(other)));
+    CHECK((link.MatchesPart(arm) && link.MatchesPart(inner)));
+}
+
 // 두 component의 위아래가 바뀌고 어느 쪽 레코드를 잃어도 풀린다. 한 Actor의 것이든 두 Actor의
 // 것이든 같다.
 TEST(NetComponentOrder_SwappedPartsSettle) {

@@ -168,6 +168,18 @@ TEST(NetValueText_StringsAreEscaped) {
     REQUIRE(value.TryAssign("\x01\x1b[31m\x7f\xc2\x9b\xe2\x80\xa8\xe2\x80\xae\xef\xbb\xbf"));
     CHECK(BothSay(rig, &value, &received,
                   "\"\\u{1}\\u{1b}[31m\\u{7f}\\u{9b}\\u{2028}\\u{202e}\\u{feff}\""));
+    // 보이지 않는 글자는 드러낸다. 글과 이모지를 잇는 U+200C, U+200D는 그대로 둔다.
+    REQUIRE(
+        value.TryAssign("\xd8\x9c\xe1\xa0\x8e\xe2\x80\x8b\xe2\x81\xa0\xe2\x81\xa7\xe2\x81\xaf"));
+    CHECK(BothSay(rig, &value, &received,
+                  "\"\\u{61c}\\u{180e}\\u{200b}\\u{2060}\\u{2067}\\u{206f}\""));
+    REQUIRE(value.TryAssign("a\xe2\x80\x8c"
+                            "b\xe2\x80\x8d"
+                            "c\xe2\x81\xb0"));
+    CHECK(BothSay(rig, &value, &received,
+                  "\"a\xe2\x80\x8c"
+                  "b\xe2\x80\x8d"
+                  "c\xe2\x81\xb0\""));
 }
 
 TEST(NetValueText_TextsShowTheirHistoryHash) {

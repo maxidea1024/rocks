@@ -173,7 +173,10 @@ Result<void> NetHost::DescribeObject(StringView target, uint32 connectionId,
     NetObjectId id;
     uint32 index = 0;
     int32 generation = -1;
-    if (ParseObjectId(target, index, generation)) {
+    // 묶은 것은 수로 보여도 이름이다.
+    const bool quoted = target.ByteCount() >= 2 && target.StartsWith("\"") && target.EndsWith("\"");
+    const StringView name = quoted ? target.SliceBytes(1, target.ByteCount() - 2) : target;
+    if (!quoted && ParseObjectId(target, index, generation)) {
         id = side.IdAt(index);
         if (id.IsNull()) {
             return out.TryAppendFormat("no object uses number {}\n", index);
@@ -187,7 +190,7 @@ Result<void> NetHost::DescribeObject(StringView target, uint32 connectionId,
         usize count = 0;
         auto failed = ErrorCode::None;
         world_->ForEachActor([&](ObjectHandle actor) noexcept {
-            if (!HasName(*world_, actor, target)) {
+            if (!HasName(*world_, actor, name)) {
                 return;
             }
 
@@ -205,7 +208,7 @@ Result<void> NetHost::DescribeObject(StringView target, uint32 connectionId,
 
         if (count == 0) {
             out.Append("no actor has the name or the class ");
-            AppendQuoted(out, target);
+            AppendQuoted(out, name);
             out.Append("\n");
             return out.Status();
         }

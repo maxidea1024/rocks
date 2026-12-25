@@ -72,10 +72,10 @@ struct NetPlacementAnswer {
     // 객체다(NetClientReplication::WantsPartPlaces). 그것을 먼저 옮겨 보고 다시 묻는다. 없으면
     // null이다.
     NetObjectId placeFirst{};
-    // Ready일 때만 본다. 붙을 곳에서 위로 가는 길에 아직 받은 자리로 옮기지 못한 부분이
-    // 있다(NetClientReplication::IsPartPlacePending). 새 것은 옮길 수 있는 것이 다 옮겨진 뒤에
-    // 끝낸다.
-    bool partsAbove = false;
+    // Ready일 때만 본다. 붙을 곳에서 위로 가며 처음 만나는, 아직 받은 자리로 옮기지 못한 부분의
+    // 객체다(NetClientReplication::IsPartPlacePending). 새 것은 옮길 수 있는 것이 다 옮겨진 뒤에
+    // 끝낸다. 없으면 null이다.
+    NetObjectId partsAbove{};
 };
 
 // NetObjectHost::PlaceParts의 결과다.
@@ -124,9 +124,9 @@ public:
     virtual Result<ObjectHandle> SpawnSubobject(NetObjectId id, ObjectHandle root,
                                                 TypeId type) noexcept = 0;
 
-    // SpawnSubobject로 만든 것에 처음 상태를 다 썼다. 루트의 FinishSpawn 뒤에 온다. 배치 부분이
-    // 있으면 먼저 PartPlacementOf가 Ready였다. 루트를 끝낼 때 함께 끝난 것이면 할 일 없이 성공이다.
-    // 오류면 구현이 그 subobject를 없앤 것이고 다시 만들지 않는다.
+    // SpawnSubobject로 만든 것에 처음 상태를 다 썼다. 루트의 FinishSpawn 뒤에 온다. 자리를 갖는
+    // 것이면(HasPlace) 먼저 PartPlacementOf가 Ready였다. 루트를 끝낼 때 함께 끝난 것이면 할 일 없이
+    // 성공이다. 오류면 구현이 그 subobject를 없앤 것이고 다시 만들지 않는다.
     virtual Result<void> FinishSubobject(NetObjectId id, ObjectHandle root,
                                          ObjectHandle object) noexcept = 0;
 
@@ -167,7 +167,7 @@ public:
     // PlacementOf는 Ready여야 한다. 그 자리를 받지 못했으면 거짓이다. 끝내지 않은 객체에도 온다.
     virtual bool UseFinalPlace(NetObjectId id, ObjectHandle root) noexcept = 0;
 
-    // 아래 셋은 NetClientReplicationDesc::partPlacementType을 정한 때에만 온다. 배치 부분은 실행
+    // 아래 넷은 NetClientReplicationDesc::partPlacementType을 정한 때에만 온다. 배치 부분은 실행
     // 중에 더한 그 타입의 부분이고, 다른 부분 하나의 자리를 담는다(6.35절).
 
     // 끝낸 객체의 배치 부분 가운데 parts(StateOf의 번호)를 받은 대로 옮겨 본다. 값은 이미 다
@@ -176,6 +176,10 @@ public:
     // 건드리지 않는다. 떼어 두는 것은 HoldParts다.
     virtual NetPartsPlaced PlaceParts(NetObjectId id, ObjectHandle root,
                                       const NetFieldMask& parts) noexcept = 0;
+
+    // SpawnSubobject로 만든 것이 자리를 갖는 종류인지다. 만든 바로 뒤에 한 번 묻는다. 참이면 그
+    // 배치 부분이 와야 끝내고, 끝내 오지 않으면 없앤다. 배치 부분 자신이면 묻지 않는다.
+    virtual bool HasPlace(ObjectHandle object) const noexcept = 0;
 
     // object를 지금 받은 자리로 옮길 수 있는지다. 새 subobject면 Ready가 아닌 동안
     // FinishSubobject를 부르지 않는다. 배치가 없는 것은 part가 0인 Ready다. 배치 부분이면 그것이
