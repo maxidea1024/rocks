@@ -7,7 +7,7 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
-#include <WorldTestFixtures/PlacementFixture.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
 
 // component와 Actor가 서로에 붙어 있을 때 시작하고 옮기는 차례, 기다림과 놓기, 메모리 실패의
 // 시험이다(Docs/Design/GameNetworking 6.35·6.36절).

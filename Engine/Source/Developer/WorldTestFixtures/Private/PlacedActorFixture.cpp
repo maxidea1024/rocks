@@ -1,7 +1,7 @@
 #include <Core/Math/Rotator.h>
 #include <Object/SubobjectDefaultsContext.h>
 #include <World/World.h>
-#include <WorldTestFixtures/PlacementFixture.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
 
 // 위치의 복제를 시험하는 타입의 hook과 socket이다.
 namespace rocks::world_fixture {

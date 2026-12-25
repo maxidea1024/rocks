@@ -5,7 +5,7 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
-#include <WorldTestFixtures/PlacementFixture.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
 #include <stdio.h>
 
 namespace rocks::net::test {

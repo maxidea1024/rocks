@@ -4,7 +4,7 @@
 
 #include <NetGame/NetTransform.h>
 #include <World/SceneComponent.h>
-#include <WorldTestFixtures/PlacementFixture.h>
+#include <WorldTestFixtures/PlacedActorFixture.h>
 
 // 위치와 붙이기의 복제를 시험하는 도구다(Docs/Design/GameNetworking 6d장).
 namespace rocks::net::test {

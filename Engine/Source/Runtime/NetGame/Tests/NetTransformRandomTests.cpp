@@ -9,7 +9,7 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
-#include <WorldTestFixtures/PlacementFixture.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
 #include <stdio.h>
 
 // Actor와 그 component를 아무렇게나 옮기고 붙이고 떼고 없애며 패킷을 늦추거나 잃는다. 도중에도

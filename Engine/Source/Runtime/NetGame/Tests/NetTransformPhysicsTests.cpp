@@ -8,7 +8,7 @@
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
-#include <WorldTestFixtures/PlacementFixture.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
 
 // 물리로 움직이는 Actor를 서버에서 클라이언트까지 보내는 시험이다(Docs/Design/GameNetworking
 // 6.33·6.36절). body의 규칙 하나하나는 Physics의 PhysicsServerMovedTests가 본다.

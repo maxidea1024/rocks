@@ -8,7 +8,7 @@
 #include <World/Movement/ProjectileMovementComponent.generated.h>
 #include <World/Movement/ProjectileMovementComponent.h>
 #include <World/SceneComponent.generated.h>
-#include <WorldTestFixtures/PlacementFixture.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
 
 // 서버가 위치를 정하다가 이쪽에 놓는 것과, 순간이동으로 치는 때의 시험이다(Docs/Design/
 // GameNetworking 6.28·6.32·6.33·6.36절).

@@ -7,7 +7,7 @@
 #include <World/Movement/ProjectileMovementComponent.generated.h>
 #include <World/Movement/ProjectileMovementComponent.h>
 #include <World/SceneComponent.generated.h>
-#include <WorldTestFixtures/PlacementFixture.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
 
 // 서버의 위치와 붙이기가 클라이언트에 그대로 보이는지의 시험이다(Docs/Design/GameNetworking
 // 6.31–6.33·6.36절).

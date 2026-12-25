@@ -11,7 +11,7 @@
 #include <World/Movement/RotatingMovementComponent.generated.h>
 #include <World/Movement/RotatingMovementComponent.h>
 #include <World/SceneComponent.generated.h>
-#include <WorldTestFixtures/PlacementFixture.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
 
 // 루트가 아닌 component의 자리·보임·켜짐이 클라이언트에 그대로 보이는지의 시험이다(Docs/Design/
 // GameNetworking 6.35·6.36절).

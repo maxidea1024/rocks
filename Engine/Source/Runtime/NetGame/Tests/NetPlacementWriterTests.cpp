@@ -6,7 +6,7 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
-#include <WorldTestFixtures/PlacementFixture.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
 
 // 서버가 Actor의 배치를 정하고 쓰는 규칙의 시험이다(Docs/Design/GameNetworking 6.28–6.30절).

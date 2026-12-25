@@ -8,7 +8,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 #include <World/ActorReplication.generated.h>
-#include <WorldTestFixtures/PlacementFixture.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
 
 // 서버가 정한 복제 검증을 양쪽이 따르고, 어긋난 객체를 다시 받는 규칙의

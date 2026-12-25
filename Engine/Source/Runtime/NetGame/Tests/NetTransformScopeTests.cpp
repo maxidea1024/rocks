@@ -8,7 +8,7 @@
 #include <World/Actor.generated.h>
 #include <World/ActorPlacement.h>
 #include <World/SceneComponent.generated.h>
-#include <WorldTestFixtures/PlacementFixture.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
 
 // 범위와 소유가 바뀌거나, 부모를 기다리는 동안 켜고 끄는 때의 시험이다(Docs/Design/GameNetworking
 // 6.30·6.32·6.36절).
