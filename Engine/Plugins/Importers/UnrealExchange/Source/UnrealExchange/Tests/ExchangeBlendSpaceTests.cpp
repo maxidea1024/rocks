@@ -589,7 +589,7 @@ TEST(UnrealExchangeBlendSpace_Rejects) {
 }
 
 // asset-import-unreal: 새로 만들고, 고친 값은 재임포트가 되돌린다. 묶음에 없는 클립을 쓰면
-// 건너뛴다.
+// 실패한다.
 TEST(UnrealExchangeBlendSpace_ImportCommand) {
     SystemAllocator allocator;
     {
@@ -627,9 +627,9 @@ TEST(UnrealExchangeBlendSpace_ImportCommand) {
 
         bundle.Clear();
         REQUIRE(WriteBlendSpace(scene, "/Game/Ext/Gone.Gone", bundle));
-        CHECK(Ran(tool, tool.Unreal(run),
-                  "asset-import-unreal: 0 created, 0 reimported, 0 failed, 1 skipped"));
-        CHECK(tool.Error("MissingUnrealDependency") && tool.Error("/Game/Ext/Gone.Gone"));
+        CHECK(tool.Unreal(run) != 0 &&
+              tool.Out("asset-import-unreal: 0 created, 0 reimported, 1 failed, 0 skipped"));
+        CHECK(tool.Error("MissingDependency") && tool.Error("/Game/Ext/Gone.Gone"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
