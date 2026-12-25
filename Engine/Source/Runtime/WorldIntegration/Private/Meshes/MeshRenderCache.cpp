@@ -52,8 +52,9 @@ MeshRenderCache::~MeshRenderCache() noexcept {
     Shutdown();
 }
 
-Result<void> MeshRenderCache::Acquire(const RenderMeshKey& key) noexcept {
-    if (key.IsNull()) {
+Result<void> MeshRenderCache::Acquire(const RenderMeshKey& key, const AssetLease* held) noexcept {
+    const ObjectHandle version = held != nullptr ? held->Object() : ObjectHandle{};
+    if (key.IsNull() || key.version != version) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -64,6 +65,20 @@ Result<void> MeshRenderCache::Acquire(const RenderMeshKey& key) noexcept {
     if (Entry* existing = entries_.Find(key)) {
         ++existing->users;
         return Result<void>::Success();
+    }
+
+    if (held != nullptr) {
+        auto lease = manager_.DuplicateLease(*held);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        Entry entry;
+        entry.serial = nextSerial_++;
+        entry.users = 1;
+        entry.lease = Move(lease.Value());
+        auto inserted = entries_.Insert(key, Move(entry));
+        return inserted ? Result<void>::Success() : Result<void>::Failure(inserted.Error());
     }
 
     AssetRequest request;

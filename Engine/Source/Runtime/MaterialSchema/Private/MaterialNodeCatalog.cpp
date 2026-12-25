@@ -95,6 +95,12 @@ Result<void> ValidatePins(Span<const MaterialPinDefinition> pins) noexcept {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        if (HasPinFlag(pin.flags, MaterialPinFlags::ColorValue) &&
+            pin.defaultValue.componentCount != MaterialPinColorComponents &&
+            pin.defaultValue.componentCount != MaterialPinColorAlphaComponents) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         if (pin.direction != nodegraph::PinDirection::Input &&
             pin.direction != nodegraph::PinDirection::Output) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);

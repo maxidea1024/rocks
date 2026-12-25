@@ -1,3 +1,4 @@
+#include "EditorThumbnailStage.h"
 #include "EditorViewportLog.h"
 #include "PreviewSettings/PreviewSceneSettingsSetup.h"
 
@@ -9,6 +10,8 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Shell/ShellExtensionToken.h>
+#include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorShellApi/EditorShell.h>
 #include <EditorViewport/AssetPreviewSettings.generated.h>
 #include <EditorViewport/AssetPreviewSettings.h>
@@ -26,9 +29,9 @@
 
 // 재사용 viewport 모듈의 수명 객체다(Docs/Design/RocksStrata 37.11절 1·37.12절 3). Startup이 명령
 // 셋 "EditorViewport"를 정의해 셸 명령 등록부에 올리고(부모 Strata.Generic), 에셋 미리보기 툴바
-// 메뉴(48.4절 4)를 등록한다. Shutdown이 놓는다. EditorViewportModuleApi로 Preview Scene Settings
-// 탭을 만들어 준다(MeshEditor 13.7절 7). 동작은 viewport를 쓰는 쪽(레벨 viewport 패널)이 자기 명령
-// 목록에 묶는다.
+// 메뉴(48.4절 4)와 에셋 썸네일 무대(52.4절 3)를 등록한다. Shutdown이 놓는다.
+// EditorViewportModuleApi로 Preview Scene Settings 탭을 만들어 준다(MeshEditor 13.7절 7). 동작은
+// viewport를 쓰는 쪽(레벨 viewport 패널)이 자기 명령 목록에 묶는다.
 namespace rocks::editor {
 
 namespace {
@@ -85,6 +88,20 @@ public:
             return Result<void>::Failure(menus.Error());
         }
 
+        auto stage = shell->Extensions().RegisterAssetThumbnailStage(
+            {.make = AssetThumbnailStageMaker::CreateLambda(
+                 [](Allocator& allocator, const AssetEditorPreviewArgs& preview) noexcept {
+                     return EditorThumbnailStage::Make(allocator, preview);
+                 }),
+             .lease = context.Lease()});
+        if (!stage) {
+            Log::Error(LogEditorViewport,
+                       "The asset thumbnail stage could not be registered ({Error})",
+                       ErrorCodeName(stage.Error()));
+            return Result<void>::Failure(stage.Error());
+        }
+
+        thumbnailStage_ = Move(stage.Value());
         loader_ = &context.Loader();
         commandsToken_ = Move(token.Value());
         menus_ = Move(menus.Value());
@@ -92,6 +109,7 @@ public:
     }
 
     void Shutdown() noexcept override {
+        thumbnailStage_.Reset();
         menus_.Reset();
         commandsToken_.Reset();
         loader_ = nullptr;
@@ -204,6 +222,7 @@ private:
     ui::CommandSet commandSet_{allocator_};
     CommandSetToken commandsToken_;
     MenuOwnerToken menus_;
+    ShellExtensionToken thumbnailStage_;
 };
 
 } // namespace

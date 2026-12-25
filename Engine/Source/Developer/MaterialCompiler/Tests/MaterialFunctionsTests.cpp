@@ -266,7 +266,7 @@ TEST(MaterialFunctions_NestedDiagnostics) {
     REQUIRE(TranslateWithSources(main, &sources, out));
     CHECK(!out.succeeded);
     CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::MissingInput, call));
-    CHECK(HasMessageAt(out, call, "(Function F|G) (Node Abs) Missing input"));
+    CHECK(HasMessageAt(out, call, "(Function F|G) (Node Abs) Missing input Input"));
     REQUIRE(out.dependencies.Size() == 2);
     CHECK(out.dependencies[0].asset == FunctionAssetF);
     CHECK(out.dependencies[1].asset == FunctionAssetG);

@@ -172,6 +172,7 @@ UE와 같다(47.1). 선언 subobject 컴포넌트의 범주를 Actor 속성에 �
 - EngineTests: Component `label` 저장·다시 읽기, 쿠킹 본문에 없음.
 - self-test(CT3): 더하기 목록 캡처(InspectorAddComponent.ppm), Cube를 더한 뒤 열린 이름 편집 캡처(InspectorRenameComponent.ppm), 되돌리면 앞 트리.
 - 화면: 실제 에디터에서 큐브·점 광원·트리거를 놓고 컴포넌트를 골라 필드가 바뀌는지, 값을 바꾸면 viewport가 따라오는지 캡처한다.
+- EditorTests(글자색): Message Log 행을 고르면 글과 위치 글이 흰색이고, 풀면 돌아온다.
 
 ### 47.8 단계
 
@@ -193,3 +194,4 @@ UE와 같다(47.1). 선언 subobject 컴포넌트의 범주를 Actor 속성에 �
 | 6 | 2026-12-22 | CT3: UE 더하기 목록·이름·삭제 뒤 선택 확인(47.1), 구현 세부(47.6.1), STD301 |
 | 7 | 2026-12-22 | CT3 구현에 맞춤(47.6.1 1·9·11·12): 부착 판정과 `Drop`, viewport Delete가 새 명령임, 맞추기 알림은 viewport 패널이 받음, 키 전달 `LevelViewportKeys`, 잠긴 탭의 편집 |
 | 8 | 2026-12-22 | CT3 리뷰 반영(47.6.1 3·6·8·9·11): 보이는 이름과 겹침을 보는 이름을 하나로, 맞추기는 누른 것으로(잠긴 탭), 바꾸지 않은 이름은 받음, Outliner Delete, UE와 다른 묶음 |
+| 9 | 2026-12-24 | 고른 행의 글자색: UE는 `TableView.Row`의 `SelectedTextColor`(흰색)로 바꾼다(`StarshipCoreStyle.cpp` 2192행). 컴포넌트 트리, Message Log, Projects, 클로딩 목록, 오디오 표가 회색 그대로라 파란 바탕에서 읽기 어려웠다. `EditorFramework/Style/ListRowColors.h`의 `ListRowTextColor`·`ListRowAccentColor`를 함께 쓴다. 강조색 글자(위치 링크)는 바탕과 같은 파랑이라 보이지 않던 것도 고침 |

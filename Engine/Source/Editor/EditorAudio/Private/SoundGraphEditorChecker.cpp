@@ -30,28 +30,6 @@ namespace {
 constexpr TextLiteral RefreshPatchesText =
     Loc("SoundGraphEditor.RefreshPatchNodes", "Refresh Patch Nodes");
 
-bool SameDiagnostic(const nodegraph::GraphDiagnostic& left,
-                    const nodegraph::GraphDiagnostic& right) noexcept {
-    return left.graph == right.graph && left.node == right.node && left.pin == right.pin &&
-           left.severity == right.severity && left.code == right.code &&
-           left.message.View() == right.message.View();
-}
-
-bool SameDiagnostics(const nodegraph::GraphDiagnosticList& left,
-                     const nodegraph::GraphDiagnosticList& right) noexcept {
-    if (left.items.Size() != right.items.Size()) {
-        return false;
-    }
-
-    for (usize at = 0; at < left.items.Size(); ++at) {
-        if (!SameDiagnostic(left.items[at], right.items[at])) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 bool SameIds(const Array<Guid>& left, const Array<Guid>& right) noexcept {
     if (left.Size() != right.Size()) {
         return false;
@@ -397,7 +375,7 @@ Result<void> SoundGraphEditorChecker::Show(nodegraph::GraphDiagnosticList& diagn
              : highest == Severity::Warning ? SoundGraphCheckState::Warnings
                                             : SoundGraphCheckState::Valid;
     message_ = Move(message);
-    if (SameDiagnostics(shown, shown_)) {
+    if (nodegraph::SameGraphDiagnostics(shown, shown_)) {
         return Result<void>::Success();
     }
 

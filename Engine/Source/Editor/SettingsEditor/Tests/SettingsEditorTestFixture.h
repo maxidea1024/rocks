@@ -7,12 +7,10 @@
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
-#include <SettingsEditor/SettingsEditor.module.generated.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <WorldTestFixtures/SettingsEditorFixture.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 설정 화면 시험 fixture다(Docs/Design/RocksStrata 31장 31.5): 형식
 // 등록부(WorldTestFixtures·SettingsEditor 형식 — 설정 시험 struct 셋)·Name pool·config 객체
@@ -29,32 +27,8 @@ inline RegistryOptions MakeRegistryOptions(NamePool& pool) noexcept {
 }
 
 struct SettingsFixture {
-    explicit SettingsFixture(const config::ConfigContextOptions& options = {}) noexcept
-        : types(allocator), registration(types, allocator), editorRegistration(types, allocator),
-          names(allocator), objects(allocator, types, {0x53455454, 1}, MakeRegistryOptions(names)) {
-        REQUIRE(names.Initialize());
-        REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(registration));
-        REQUIRE(generated::SettingsEditor::RegisterModuleTypes(editorRegistration));
-        auto made =
-            UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects, options);
-        REQUIRE(made);
-        config = Move(made.Value());
-        REQUIRE(config->Initialize());
-        REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeEditor>());
-        REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeRules>());
-        REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeRender>());
-        REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeHidden>());
-        REQUIRE(config->Sync());
-    }
-
-    ~SettingsFixture() noexcept {
-        config = nullptr;
-        REQUIRE(objects.Shutdown(objects.OwnerAccess()));
-        CHECK(editorRegistration.Unregister());
-        CHECK(registration.Unregister());
-        CHECK(names.Shutdown());
-        CHECK(types.Shutdown());
-    }
+    explicit SettingsFixture(const config::ConfigContextOptions& options = {}) noexcept;
+    ~SettingsFixture() noexcept;
 
     SystemAllocator allocator;
     TypeRegistry types;

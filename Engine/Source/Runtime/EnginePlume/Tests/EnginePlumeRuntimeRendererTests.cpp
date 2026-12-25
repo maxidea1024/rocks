@@ -7,7 +7,11 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
 #include <EnginePlume/PlumeRegistryMeshBoundsLookup.h>
+#include <EnginePlume/PlumeRegistryMeshRenderInfoLookup.h>
 #include <EnginePlume/PlumeSystemRuntimeData.h>
+#include <Material/Material.generated.h>
+#include <Material/MaterialBase.generated.h>
+#include <Material/MaterialModule.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Plume/PlumeBindingNames.h>
@@ -16,6 +20,7 @@
 #include <Plume/PlumeLightRendererProperties.h>
 #include <Plume/PlumeMeshRendererProperties.generated.h>
 #include <Plume/PlumeMeshRendererProperties.h>
+#include <Plume/PlumeMeshRendererSetup.h>
 #include <Plume/PlumeModule.h>
 #include <Plume/PlumeRibbonGeneration.h>
 #include <Plume/PlumeRibbonRendererProperties.h>
@@ -26,6 +31,7 @@
 #include <Plume/PlumeValidationRuleSet.generated.h>
 #include <TestSupport/Test.h>
 
+#include "EnginePlumeObjectScene.h"
 #include "EnginePlumeTestSupport.h"
 
 // PU7a 실행 설정 렌더러 풀기 시험이다(Docs/Design/Plume/10-Renderers/10.14-Pu7RibbonMeshLight.ko.md
@@ -34,7 +40,9 @@
 // 하나에 한 번, Ribbon·Mesh·Light만 있는 Dynamic 이미터의 tick 뒤 경계를 본다. PU7b(10.15-
 // Pu7bRibbonVertexData.ko.md 10.15.8·10.15.11절): Ribbon 단면·설정 복사와 경고 둘. PU7c(10.16-
 // Pu7cLightGather.ko.md 10.16.5·10.16.7절): Light 모으기 설정·매개변수 리더·enabled 리더, 네
-// layout의 binding 타입.
+// layout의 binding 타입. PU7d4(10.17-Pu7dMeshPrep.ko.md 10.17.5·10.17.6·10.17.8절): 메시 없는
+// 렌더러는 목록에서 빠짐·경고·다른 렌더러 번호 유지, Mesh 설정 사본·매개변수 리더·User 객체 리더,
+// Registry 메시 그리기 정보 찾기(LOD 수·minLod·섹션 슬롯·머티리얼 여부).
 namespace engine_plume_runtime_renderer_tests_file {
 
 using namespace rocks;
@@ -60,6 +68,18 @@ constexpr const char* RibbonCustomWarning =
 constexpr const char* RibbonTilingWarning =
     "Plume ribbon renderer {Renderer} UV{Channel} tiling length is 0; the channel uses a U scale "
     "of 1";
+constexpr const char* NoMeshWarning =
+    "Plume mesh renderer {Index} of {Label} has no mesh; it is not created";
+constexpr const char* PortWarning =
+    "Plume mesh renderer {Index} of {Label} mesh array port binding {Name} is not supported until "
+    "PU15; it is ignored";
+constexpr const char* NotExposedWarning =
+    "Plume user parameter {Name} of type {Type} used by {Label} is not exposed by the system; the "
+    "binding is ignored";
+// 머티리얼은 자산이라 자기 패키지의 대표 자산으로 둔다.
+constexpr uint64 MaterialPackageId = 0x7A03;
+constexpr int32 InfoMinLod = 1;
+constexpr uint32 FarSlot = 2;
 constexpr const char* MissingMeshWarning =
     "Plume mesh renderer {Renderer} mesh {Slot}:{Generation} was not found; the mesh is left out "
     "of the emitter bounds";
@@ -85,6 +105,7 @@ struct MeshRendererScene {
 
     bool Build() noexcept {
         const bool registered = env.Ready() && RegisterMeshTypes(env.modules).IsOk() &&
+                                RegisterMaterialTypes(env.modules).IsOk() &&
                                 RegisterPlumeTypes(env.modules).IsOk();
         CHECK(registered);
         if (!registered) {
@@ -138,12 +159,29 @@ struct MeshRendererScene {
                            .IsOk();
             });
         CHECK(linked);
+        rendererHandle = handle;
         return linked;
+    }
+
+    // 머티리얼 자산 하나를 자기 패키지에 만든다(실패면 빈 handle).
+    ObjectHandle NewMaterial() noexcept {
+        ObjectRegistry& registry = *env.source;
+        auto made = NewPackage(registry, registry.OwnerAccess(),
+                               asset_test::FixedId(MaterialPackageId), PackageKind::Editor);
+        if (!made) {
+            return ObjectHandle{};
+        }
+
+        const ObjectHandle outer = made.Value().Handle();
+        materialPackageRoot = Move(made.Value());
+        return asset_test::Make<Asset>(registry, TypeIdOf<Material>(), outer, "");
     }
 
     asset_test::AssetEnv env;
     RootRef<Package> packageRoot;
     RootRef<Package> meshPackageRoot;
+    RootRef<Package> materialPackageRoot;
+    ObjectHandle rendererHandle{};
     PlumeMeshRendererProperties* renderer = nullptr;
     ObjectHandle mesh{};
     StaticMesh* staticMesh = nullptr;
@@ -183,10 +221,10 @@ TEST(EnginePlume_RuntimeDataRendererKinds) {
     CHECK(data.ribbonRenderers[0].sortOrderHint == 4);
     CHECK(data.ribbonRenderers[0].layout.Column(PlumeRibbonLayoutSlot::Position).column ==
           PositionColumn);
-    REQUIRE(data.meshRenderers.Size() == 1);
-    CHECK(data.meshRenderers[0].renderer == 2);
-    CHECK(data.meshRenderers[0].layout.Column(PlumeMeshLayoutSlot::Position).column ==
-          PositionColumn);
+    // 메시 원소가 없는 Mesh 렌더러는 만들지 않는다(경고). 다른 렌더러 번호는 자산 차례 그대로다.
+    CHECK(data.meshRenderers.IsEmpty());
+    CHECK(logs.Count(NoMeshWarning) == 1);
+    CHECK(logs.Count(PortWarning) == 1);
     REQUIRE(data.lightRenderers.Size() == 1);
     CHECK(data.lightRenderers[0].renderer == 4);
     CHECK(data.lightRenderers[0].layout.Column(PlumeLightLayoutSlot::Position).column ==
@@ -504,7 +542,9 @@ TEST(EnginePlume_RuntimeDataLightReaders) {
     PlumeRibbonRendererProperties ribbon(TestAllocator());
     REQUIRE(PlumeSetBindingName(ribbon.colorBinding, "User.Tint",
                                 PlumeRendererSourceMode::Particles, emitter));
-    PlumeMeshRendererProperties mesh(TestAllocator());
+    MeshRendererScene scene;
+    REQUIRE(scene.ready);
+    PlumeMeshRendererProperties& mesh = *scene.renderer;
     REQUIRE(PlumeSetBindingName(mesh.colorBinding, "System.Tint",
                                 PlumeRendererSourceMode::Particles, emitter));
     PlumeRendererProperties* enabledByUser[] = {&sprite, &ribbon, &mesh};
@@ -520,6 +560,8 @@ TEST(EnginePlume_RuntimeDataLightReaders) {
     PlumeSystemRuntimeInput input = source.Input();
     input.emitterRenderers = slots;
     input.renderDefaults.lightInverseExposureBlend = ProjectExposureBlend;
+    MissingLookup lookup;
+    input.meshBounds = &lookup;
     auto made = MakePlumeSystemRuntimeData(source.Compiled(), input, TestAllocator());
     REQUIRE(made);
     const PlumeSystemRuntimeData& data = *made.Value();
@@ -581,6 +623,126 @@ TEST(EnginePlume_RuntimeDataLightReaders) {
         CHECK(enabled->name.View() == "User.State");
         CHECK(enabled->type == PlumeTypes::Bool);
     }
+}
+
+// Mesh 렌더러 실행 설정: 설정 사본(메시 handle·User 이름·고정 축), 매개변수 리더(layout 매개변수
+// 차례), User 객체 리더(메시 다음 덮어쓰기 — 노출된 User만 이름, 아니면 경고).
+TEST(EnginePlume_RuntimeDataMeshSettings) {
+    BatchLogs logs;
+    LogInstallScope installed(logs.logs);
+    // 시스템이 노출하는 User 객체 선언(User.Mesh staticMesh 등)은 ObjectScene 시스템 자산 것이다.
+    ObjectScene objects;
+    REQUIRE(objects.ready);
+    MeshRendererScene scene;
+    REQUIRE(scene.ready);
+    PlumeMeshRendererProperties& mesh = *scene.renderer;
+    ObjectRegistry& registry = *scene.env.source;
+    const bool added = asset_test::WithBorrow<PlumeMeshRendererProperties>(
+        registry, scene.rendererHandle, [&](PlumeMeshRendererProperties& owner) {
+            return registry.AddElement(registry.OwnerAccess(), scene.rendererHandle, owner.meshes)
+                       .IsOk() &&
+                   registry
+                       .AddElement(registry.OwnerAccess(), scene.rendererHandle,
+                                   owner.overrideMaterials)
+                       .IsOk();
+        });
+    REQUIRE(added);
+    REQUIRE(mesh.meshes[1].meshParameterBinding.name.TryAssign(ObjectMeshName));
+    // 실행 데이터는 입력 이름 풀(input.names)로 binding 이름을 바꾼다. 엔진에선 한 풀이지만 이
+    // 시험은 장면이 둘이라 입력 쪽 풀에 넣는다.
+    auto glow = objects.source.names.TryIntern("User.Glow");
+    REQUIRE(glow);
+    mesh.overrideMaterials[0].userParamBinding.name = glow.Value();
+    mesh.lockedAxis = Vec3d(2.0, 0.0, 0.0);
+    REQUIRE(PlumeSetBindingName(mesh.rendererVisibilityTagBinding, "System.Tag",
+                                PlumeRendererSourceMode::Particles, "A"));
+    const PlumeRendererProperties* renderers[] = {&mesh};
+    PlumeSlotRenderers slots[1];
+    slots[0].renderers = renderers;
+    PlumeSystemRuntimeInput input = objects.source.Input();
+    input.system = asset_test::Pointer<PlumeSystem>(*objects.env.source, objects.system);
+    input.emitterRenderers = slots;
+    MissingLookup lookup;
+    input.meshBounds = &lookup;
+    auto made = MakePlumeSystemRuntimeData(objects.source.Compiled(), input, TestAllocator());
+    REQUIRE(made);
+    const PlumeSystemRuntimeData& data = *made.Value();
+    REQUIRE(data.meshRenderers.Size() == 1);
+    const PlumeRuntimeMeshRenderer& runtime = data.meshRenderers[0];
+    REQUIRE(runtime.settings.meshes.Size() == 2);
+    CHECK(runtime.settings.meshes[0].mesh == scene.mesh);
+    CHECK(runtime.settings.meshes[1].meshUser.View() == ObjectMeshName);
+    CHECK(runtime.settings.lockedAxis == Vec3(1.0f, 0.0f, 0.0f));
+    REQUIRE(runtime.settings.overrides.Size() == 1);
+    CHECK(runtime.settings.overrides[0].materialUser.View() == "User.Glow");
+    CHECK(runtime.parameters.Count() == runtime.layout.ParameterBindings().Size());
+    CHECK(runtime.parameters.Count() == 1);
+    REQUIRE(runtime.userObjects.Count() == 3);
+    CHECK(runtime.userObjects.NameAt(0).IsEmpty());
+    CHECK(runtime.userObjects.NameAt(1) == ObjectMeshName);
+    // User.Glow는 시스템이 노출하지 않는다.
+    CHECK(runtime.userObjects.NameAt(2).IsEmpty());
+    CHECK(logs.Count(NotExposedWarning) == 1);
+    CHECK(logs.Count(NoMeshWarning) == 0);
+}
+
+// Registry 메시 그리기 정보 찾기: null·StaticMesh 아님은 NotFound, LOD 없음은 NoRenderData, 있으면
+// LOD 수·minLod·섹션이 쓰는 슬롯(슬롯 밖 번호는 빈 머티리얼)이다. IsMaterial은 머티리얼만 참이다.
+TEST(EnginePlume_RegistryMeshRenderInfoLookup) {
+    MeshRendererScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle material = scene.NewMaterial();
+    REQUIRE(!material.IsNull());
+    ObjectRegistry& registry = *scene.env.source;
+    PlumeRegistryMeshRenderInfoLookup lookup(registry);
+    PlumeMeshRenderInfo info(TestAllocator());
+    auto found = lookup.Find(ObjectHandle{}, info);
+    REQUIRE(found);
+    CHECK(found.Value() == PlumeMeshRenderInfoStatus::NotFound);
+    found = lookup.Find(scene.rendererHandle, info);
+    REQUIRE(found);
+    CHECK(found.Value() == PlumeMeshRenderInfoStatus::NotFound);
+    found = lookup.Find(scene.mesh, info);
+    REQUIRE(found);
+    CHECK(found.Value() == PlumeMeshRenderInfoStatus::NoRenderData);
+
+    StaticMesh& mesh = *scene.staticMesh;
+    REQUIRE(mesh.renderData.lods.TryEmplaceBack(scene.env.allocator));
+    REQUIRE(mesh.renderData.lods.TryEmplaceBack(scene.env.allocator));
+    MeshRenderSection section;
+    section.materialIndex = 0;
+    REQUIRE(mesh.renderData.lods[0].sections.TryPushBack(section));
+    section.materialIndex = FarSlot;
+    REQUIRE(mesh.renderData.lods[1].sections.TryPushBack(section));
+    mesh.minLod.defaultValue = InfoMinLod;
+    const bool slotted =
+        asset_test::WithBorrow<StaticMesh>(registry, scene.mesh, [&](StaticMesh& owner) {
+            auto first =
+                registry.AddElement(registry.OwnerAccess(), scene.mesh, owner.materialSlots);
+            auto second =
+                registry.AddElement(registry.OwnerAccess(), scene.mesh, owner.materialSlots);
+            return first && second &&
+                   registry
+                       .SetElementReference(registry.OwnerAccess(), scene.mesh, owner.materialSlots,
+                                            first.Value(),
+                                            owner.materialSlots[first.Value()].material, material)
+                       .IsOk();
+        });
+    REQUIRE(slotted);
+    found = lookup.Find(scene.mesh, info);
+    REQUIRE(found);
+    REQUIRE(found.Value() == PlumeMeshRenderInfoStatus::Found);
+    CHECK(info.lodCount == 2);
+    CHECK(info.minLod == InfoMinLod);
+    REQUIRE(info.slots.Size() == FarSlot + 1);
+    CHECK(info.slots[0].used && info.slots[0].material == material);
+    CHECK(!info.slots[1].used && info.slots[1].material.IsNull());
+    // 번호 2는 메시 슬롯(두 개) 밖이라 기본 머티리얼(빈 handle)이다.
+    CHECK(info.slots[FarSlot].used && info.slots[FarSlot].material.IsNull());
+
+    CHECK(lookup.IsMaterial(material));
+    CHECK(!lookup.IsMaterial(scene.mesh));
+    CHECK(!lookup.IsMaterial(ObjectHandle{}));
 }
 
 } // namespace engine_plume_runtime_renderer_tests_file

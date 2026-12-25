@@ -19,6 +19,8 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogMessageDialog{"ToolElements.MessageDialog"};
+// 제목을 주지 않은 대화상자의 제목이다(UE FMessageDialog 기본 제목).
+constexpr TextLiteral DefaultMessageTitle = Loc("ToolElements.MessageDialog.Title", "Message");
 // 배치 값이다(UE SChoiceDialog::Construct — 여백·간격은 테마 키 "MessageDialog.*", Docs/Design/
 // UiToolkit 42.7절 UWS3a1).
 constexpr float MessageMaxHeight = 550.0f;
@@ -159,7 +161,7 @@ Result<void> MessageDialog::Initialize(Args&& args) noexcept {
     }
 
     auto built = CustomDialog::Initialize(
-        {.title = Move(args.title),
+        {.title = args.title.IsEmpty() ? Text(DefaultMessageTitle) : Move(args.title),
          .content = label.Value(),
          .buttons = Span<CustomDialogButton>(buttons, set.count),
          .icon = icon.Value().image,
@@ -235,7 +237,7 @@ Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type
         }
 
         label.Value()->SetVisibility(Visibility::HitTestInvisible);
-        built = check.Value()->TryAddChild(label.Value());
+        built = check.Value()->AddLabel(label.Value());
     }
 
     if (built) {

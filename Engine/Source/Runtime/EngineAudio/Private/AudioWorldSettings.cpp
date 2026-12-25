@@ -202,6 +202,10 @@ void AudioWorldSubsystem::OnWorldReverbReady(const ComponentAssetReady& ready) n
         [](AudioEngineSubsystem& engine, AssetManager& assets, const AssetLease& lease) noexcept {
             return engine.MakeLoadedReverbPreset(assets, lease);
         });
+    if (engine_audio_detail::KeepsCurrentAudioAsset(ready, preset)) {
+        return;
+    }
+
     audio->settingsPresetLoading_ = false;
     audio->settingsPreset_.Reset();
     if (preset) {
@@ -224,6 +228,10 @@ void AudioWorldSubsystem::OnWorldMixReady(const ComponentAssetReady& ready) noex
         [](AudioEngineSubsystem& engine, AssetManager& assets, const AssetLease& lease) noexcept {
             return engine.MakeLoadedMix(assets, lease);
         });
+    if (engine_audio_detail::KeepsCurrentAudioAsset(ready, mix)) {
+        return;
+    }
+
     audio->settingsMixLoading_ = false;
     audio->settingsMix_ = mix ? Move(mix.Value()) : MixSnapshotRef{};
     if (!mix) {

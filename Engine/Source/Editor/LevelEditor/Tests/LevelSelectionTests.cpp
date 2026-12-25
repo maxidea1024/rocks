@@ -389,7 +389,7 @@ TEST(LevelEditorCommands_DefinesSelectionCommands) {
     REQUIRE(editor::DefineLevelEditorCommands(set));
     // 다시 정의해도 그대로다.
     REQUIRE(editor::DefineLevelEditorCommands(set));
-    CHECK(set.Commands().Size() == 9);
+    CHECK(set.Commands().Size() == 17);
     const ui::CommandInfo* none = set.Find(editor::LevelEditorSelectNoneCommand);
     REQUIRE(none != nullptr);
     CHECK(none->label.SourcePattern() == "Unselect All");

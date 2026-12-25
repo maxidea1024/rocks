@@ -1,6 +1,7 @@
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 
 #include "EditorViewportLog.h"
+#include "ViewportTextBox.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -20,12 +21,8 @@ namespace rocks::editor {
 
 namespace {
 
-// 값 글 상자다(Docs/Design/RocksStrata 42.8절 8 — UE SGizmoElementValue).
+// 값 글 상자의 크기다(Docs/Design/RocksStrata 42.8절 8 — UE SGizmoElementValue).
 constexpr Vec2 GuideBoxMinimum{80.0f, 28.0f};
-constexpr float GuideBoxRadius = 4.0f;
-constexpr LinearColor GuideBoxColor{0.141f, 0.141f, 0.141f, 0.65f};
-constexpr LinearColor GuideTextColor{1.0f, 1.0f, 1.0f, 1.0f};
-constexpr Vec4 GuideBoxPadding{8.0f, 0.0f, 8.0f, 0.0f};
 constexpr double GuideBoxEdgePadding = 8.0;
 // 원점 표시(반지름 4.5·검정 1 px)와 그 조각 수다.
 constexpr float GuideMarkRadius = 4.5f;
@@ -52,36 +49,17 @@ Result<void> EditorViewportGizmoGuideView::Initialize() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto label =
-        ui::MakePlainLabel(allocator_, shaper_, Text::FromValue(StringView()), ui::NormalFontSize);
-    if (!label) {
-        return Result<void>::Failure(label.Error());
+    auto made = MakeViewportTextBox(allocator_, shaper_, GuideBoxMinimum);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
     }
 
-    label.Value()->SetColor(ui::ColorRef::Specified(GuideTextColor));
-    auto box = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-    if (!box) {
-        return Result<void>::Failure(box.Error());
-    }
-
-    auto built =
-        box.Value()->Construct({.content = label.Value(),
-                                .brush = ui::Brush::RoundedBox(GuideBoxColor, GuideBoxRadius),
-                                .padding = GuideBoxPadding,
-                                .desiredSize = GuideBoxMinimum,
-                                .horizontalAlignment = ui::StackAlignment::Center,
-                                .verticalAlignment = ui::StackAlignment::Center});
-    if (!built) {
-        return built;
-    }
-
-    box.Value()->SetVisibility(ui::Visibility::Collapsed);
-    if (auto added = TryAddChild(box.Value()); !added) {
+    if (auto added = TryAddChild(made.Value().box); !added) {
         return added;
     }
 
-    label_ = Move(label.Value());
-    box_ = Move(box.Value());
+    label_ = Move(made.Value().label);
+    box_ = Move(made.Value().box);
     return Result<void>::Success();
 }
 

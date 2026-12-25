@@ -12,6 +12,7 @@
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -65,12 +66,14 @@ Result<void> SuggestionTextBox::Initialize(Args&& args) noexcept {
     anchor_ = anchor.Value();
     commitOnSelect_ = args.commitOnSuggestionSelected;
     revertOnEscape_ = args.revertTextOnEscape;
+    onKeyPreview_ = Move(args.onKeyPreview);
     onShowingSuggestions_ = Move(args.onShowingSuggestions);
     onShowingHistory_ = Move(args.onShowingHistory);
     onTextChanged_ = Move(args.onTextChanged);
     onTextCommitted_ = Move(args.onTextCommitted);
     // 팝업은 초점을 뺏지 않고(Open), 바깥 누름을 가로채지 않는다(상자 누름이 그대로 간다).
     anchor_->SetCloseOnOutsidePress(false);
+    anchor_->SetPlacement(args.listPlacement);
     anchor_->SetMenuFactory(
         MenuAnchor::MenuFactory::CreateLambda([this]() noexcept { return MakeList(); }));
     EditableText& editor = box_->Editor();
@@ -167,6 +170,16 @@ void SuggestionTextBox::ApplySelection() noexcept {
     SetEditorText(selected_ >= 0 ? suggestions_[static_cast<usize>(selected_)].View()
                                  : original_.View());
     UpdateRowHighlight();
+    RevealSelection();
+}
+
+void SuggestionTextBox::RevealSelection() noexcept {
+    const SharedPtr<ScrollView> list = list_.Lock();
+    if (list && selected_ >= 0 && static_cast<usize>(selected_) < rows_.Size()) {
+        // 방금 연 목록은 아직 배치 전이다 — 다음 배치에서 맞춘다.
+        list->RequestScrollIntoView(rows_[static_cast<usize>(selected_)],
+                                    ScrollIntoViewAlignment::Nearest);
+    }
 }
 
 void SuggestionTextBox::CommitSuggestion(usize index) noexcept {
@@ -187,6 +200,10 @@ void SuggestionTextBox::CommitSuggestion(usize index) noexcept {
 }
 
 KeyReply SuggestionTextBox::PreviewKey(const KeyEvent& key) noexcept {
+    if (onKeyPreview_ && onKeyPreview_.Execute(key)) {
+        return KeyReply::Handled();
+    }
+
     if (key.input.type != input::InputEventType::KeyDown) {
         return KeyReply::Unhandled();
     }
@@ -265,8 +282,9 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
     const float popupPadding = FindMetric(SuggestionPopupPaddingMetric);
     auto border = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     auto cap = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
+    auto scroll = SharedPtr<ScrollView>::TryMake(allocator_, allocator_);
     auto column = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
-    if (!border || !cap || !column) {
+    if (!border || !cap || !scroll || !column) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -346,8 +364,13 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
 
     auto built =
         cap.Value()->SetSizeRange({}, {NumericLimits<float>::Max(), SuggestionListMaxHeight});
+    // 최대 높이를 넘는 목록은 스크롤한다(UE SListView).
     if (built) {
-        built = cap.Value()->TryAddChild(column.Value());
+        built = scroll.Value()->Construct({.content = column.Value()});
+    }
+
+    if (built) {
+        built = cap.Value()->TryAddChild(scroll.Value());
     }
 
     if (built) {
@@ -366,6 +389,7 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
         return Result<SharedPtr<Element>>::Failure(built.Error());
     }
 
+    list_ = WeakPtr<ScrollView>(scroll.Value());
     UpdateRowHighlight();
     return Result<SharedPtr<Element>>::Success(border.Value());
 }

@@ -17,6 +17,7 @@
 
 namespace rocks {
 
+class MaterialRenderCache;
 class RenderSceneCaches;
 class RenderSceneConnection;
 class TextureRenderCache;
@@ -193,6 +194,16 @@ public:
     bool IsSceneConnected() const noexcept {
         return connection_ != nullptr;
     }
+
+    // 붙은 텍스처 캐시다(없으면 null — 텍스처 미리보기가 장면과 GPU 텍스처를 나눠 쓴다,
+    // Docs/Design/TextureEditor.ko.md 7.2절).
+    TextureRenderCache* Textures() const noexcept {
+        return textures_;
+    }
+
+    // 붙은 머티리얼 캐시다(없으면 null — 머티리얼 미리보기가 그 머티리얼의 준비·실패를 읽는다,
+    // Docs/Design/MaterialEditor 6.3절 4).
+    const MaterialRenderCache* Materials() const noexcept;
 
     // 장면이 쓰는 메시·머티리얼·텍스처의 로드나 업로드, 머티리얼 셰이더 컴파일이 남았는가다(연결이
     // 없으면 거짓). 컴파일이 실패한 머티리얼은 기다리지 않는다.

@@ -1,8 +1,7 @@
 #pragma once
 
-#include "EditorPackageStamp.h"
-
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/EditorPackageStamp.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>

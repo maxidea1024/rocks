@@ -8,6 +8,46 @@
     "AssetKind.Material": {
       "source": "Material"
     },
+    "MaterialEditor.Apply.BeforeClose": {
+      "source": "Apply the changes to {Name} before closing?\nIf you choose No, the changes are lost."
+    },
+    "MaterialEditor.Apply.Continue": {
+      "source": "Continue"
+    },
+    "MaterialEditor.Apply.DefaultMaterial": {
+      "source": "The changes cannot be applied or saved. The engine draws this material in place of materials that fail, so it must not have errors.\n\n{Errors}"
+    },
+    "MaterialEditor.Apply.DiscardFailed": {
+      "source": "The changes could not be discarded ({Error}). See the Output Log for details."
+    },
+    "MaterialEditor.Apply.DoNotAskAgain": {
+      "source": "Don't ask again until Rocks Strata restarts"
+    },
+    "MaterialEditor.Apply.Failed": {
+      "source": "The changes could not be applied ({Error}). See the Output Log for details."
+    },
+    "MaterialEditor.Apply.MoreErrors": {
+      "source": "{Errors}\n{Count, plural, one {# more error} other {# more errors}}",
+      "note": "Errors is the list of the first errors, one on each line.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "MaterialEditor.Apply.SaveWithErrors": {
+      "source": "This material has errors and may not render correctly.\n\n{Errors}\n\nSave it anyway?"
+    },
+    "MaterialEditor.Apply.Title": {
+      "source": "Material Editor"
+    },
+    "MaterialEditor.Apply.WithErrors": {
+      "source": "This material has errors and may not render correctly.\n\n{Errors}\n\nApply the changes anyway?"
+    },
+    "MaterialEditor.Commands.Apply": {
+      "source": "Apply"
+    },
+    "MaterialEditor.Commands.ApplyToolTip": {
+      "source": "Apply changes to original material and its use in the world."
+    },
     "MaterialEditor.Commands.Category": {
       "source": "Material Editor"
     },
@@ -29,29 +69,154 @@
     "MaterialEditor.Commands.LineWiresToolTip": {
       "source": "Draws wires as straight lines with rounded corners."
     },
+    "MaterialEditor.Commands.LivePreview": {
+      "source": "Preview Material"
+    },
+    "MaterialEditor.Commands.LivePreviewToolTip": {
+      "source": "Toggles real time update of the preview material."
+    },
+    "MaterialEditor.Commands.Search": {
+      "source": "Search"
+    },
+    "MaterialEditor.Commands.SearchToolTip": {
+      "source": "Finds expressions and comments in the current Material"
+    },
+    "MaterialEditor.Commands.Stats": {
+      "source": "Stats"
+    },
+    "MaterialEditor.Commands.StatsToolTip": {
+      "source": "Shows or hides the errors and statistics of the current Material"
+    },
     "MaterialEditor.CreateFailed": {
       "source": "Failed to create asset"
+    },
+    "MaterialEditor.Details.EditRejected": {
+      "source": "The node could not be changed"
     },
     "MaterialEditor.Name": {
       "source": "Material Editor"
     },
+    "MaterialEditor.NodeKeys.Category": {
+      "source": "Material Editor - Spawn Nodes"
+    },
+    "MaterialEditor.NodeKeys.ToolTip": {
+      "source": "Hold down the bound keys and left click in the graph panel to spawn a {Node} node."
+    },
+    "MaterialEditor.Palette.All": {
+      "source": "All"
+    },
+    "MaterialEditor.Palette.Category": {
+      "source": "Category:"
+    },
+    "MaterialEditor.Palette.Expressions": {
+      "source": "Expressions"
+    },
+    "MaterialEditor.Palette.Functions": {
+      "source": "Functions"
+    },
+    "MaterialEditor.Preview.ChooseStaticMesh": {
+      "source": "Static Mesh..."
+    },
+    "MaterialEditor.Preview.ChooseStaticMeshToolTip": {
+      "source": "Show the material on a static mesh"
+    },
+    "MaterialEditor.Preview.Cube": {
+      "source": "Cube"
+    },
+    "MaterialEditor.Preview.Cylinder": {
+      "source": "Cylinder"
+    },
+    "MaterialEditor.Preview.DomainNotSupported": {
+      "source": "The preview supports Surface materials only."
+    },
+    "MaterialEditor.Preview.LiveUpdateOff": {
+      "source": "Live Update is off."
+    },
+    "MaterialEditor.Preview.MaterialFailed": {
+      "source": "The material could not be shown. See the Output Log for details."
+    },
+    "MaterialEditor.Preview.MeshFailed": {
+      "source": "The preview mesh could not be shown. See the Output Log for details."
+    },
+    "MaterialEditor.Preview.MeshOptions": {
+      "source": "Preview Mesh Options"
+    },
+    "MaterialEditor.Preview.MeshToolTip": {
+      "source": "Choose the mesh that shows the material"
+    },
+    "MaterialEditor.Preview.OldVersion": {
+      "source": "The latest changes could not be shown. See the Output Log for details."
+    },
+    "MaterialEditor.Preview.Plane": {
+      "source": "Plane"
+    },
+    "MaterialEditor.Preview.Sphere": {
+      "source": "Sphere"
+    },
+    "MaterialEditor.Preview.StaticMesh": {
+      "source": "Static Mesh"
+    },
+    "MaterialEditor.Stats.Empty": {
+      "source": "No errors or warnings"
+    },
+    "MaterialEditor.Stats.Errors": {
+      "source": "{Errors, plural, one {# error} other {# errors}}",
+      "args": {
+        "Errors": "number"
+      }
+    },
+    "MaterialEditor.Stats.ErrorsAndWarnings": {
+      "source": "{Errors, plural, one {# error} other {# errors}}, {Warnings, plural, one {# warning} other {# warnings}}",
+      "args": {
+        "Errors": "number",
+        "Warnings": "number"
+      }
+    },
+    "MaterialEditor.Stats.Failed": {
+      "source": "This material could not be checked ({Error}). See the Output Log."
+    },
+    "MaterialEditor.Stats.GoToNode": {
+      "source": "Go to Node"
+    },
+    "MaterialEditor.Stats.NoTarget": {
+      "source": "This material cannot be checked: the target profile could not be read. See the Output Log."
+    },
+    "MaterialEditor.Stats.Summary": {
+      "source": "Textures {Textures} · Samplers {Samplers}/{MaxSamplers} · Interpolants {Interpolants} · Constants {ConstantBytes} bytes · Values {Values}",
+      "note": "One line above the material diagnostics. Samplers shows used/limit."
+    },
+    "MaterialEditor.Stats.SummaryToolTip": {
+      "source": "What this material uses, counted before shaders are compiled. These are not instruction counts.\n\nTextures: textures the graph reads\nSamplers: samplers in use and the limit of the platform. Shared samplers are not counted.\nInterpolants: components passed from the vertex to the pixel shader\nConstants: size of the material constant block\nValues: values the graph calculates"
+    },
     "MaterialEditor.Tab.Details": {
       "source": "Details"
+    },
+    "MaterialEditor.Tab.FindResults": {
+      "source": "Find Results"
     },
     "MaterialEditor.Tab.Graph": {
       "source": "Graph"
     },
+    "MaterialEditor.Tab.Palette": {
+      "source": "Palette"
+    },
+    "MaterialEditor.Tab.Stats": {
+      "source": "Stats"
+    },
     "MaterialEditor.Tab.Viewport": {
       "source": "Viewport"
+    },
+    "MaterialEditor.ToolBar.LiveUpdate": {
+      "source": "Live Update"
+    },
+    "MaterialEditor.ToolBar.LiveUpdateToolTip": {
+      "source": "Set the elements of the Material Editor UI to update in realtime"
     },
     "MaterialEditor.ToolBar.Wires": {
       "source": "Wires"
     },
     "MaterialEditor.ToolBar.WiresToolTip": {
       "source": "Choose how wires are drawn"
-    },
-    "MaterialEditor.Viewport.Hint": {
-      "source": "Preview needs the editor viewport (ST9b) and the material preview session (MS5)."
     }
   }
 }

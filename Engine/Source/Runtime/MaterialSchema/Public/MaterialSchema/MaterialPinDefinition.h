@@ -21,7 +21,9 @@ enum class MaterialPinFlags : uint8 {
     // 고급 표시 묶음이다(NodeGraph PinDescriptor::advanced).
     Advanced = 1u << 2,
     // 사용자 기본값 편집을 숨긴다(NodeGraph PinValuePolicy::Hidden).
-    HideValue = 1u << 3
+    HideValue = 1u << 3,
+    // 값을 색 견본으로 고친다(UE PSC_RGBA — 숫자 칸 대신 색 고르기). 기본값의 성분은 셋이나 넷이다.
+    ColorValue = 1u << 4
 };
 
 constexpr MaterialPinFlags operator|(MaterialPinFlags left, MaterialPinFlags right) noexcept {
@@ -33,7 +35,11 @@ constexpr bool HasPinFlag(MaterialPinFlags set, MaterialPinFlags flag) noexcept 
 }
 
 // 정의된 핀 표지 비트 전체다.
-inline constexpr uint8 MaterialPinFlagMask = (1u << 4) - 1;
+inline constexpr uint8 MaterialPinFlagMask = (1u << 5) - 1;
+
+// 색으로 고치는 핀(MaterialPinFlags::ColorValue)의 기본값 성분 수다: 알파 없음·있음.
+inline constexpr uint8 MaterialPinColorComponents = 3;
+inline constexpr uint8 MaterialPinColorAlphaComponents = 4;
 
 // 핀 하나의 정의다.
 struct MaterialPinDefinition {

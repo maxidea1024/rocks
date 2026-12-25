@@ -226,31 +226,18 @@ Result<void> AssetEditing::Save(AssetId id, const AssetDatabaseLock& lock,
         alsoSaved->Clear();
     }
 
-    if (!started_) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+    if (auto ready = CheckWriteReady(); !ready) {
+        return ready;
     }
 
-    if (notifying_ > 0) {
-        return Result<void>::Failure(ErrorCode::Busy);
-    }
-
-    // 끌기 중 중간 값이 디스크에 남지 않게 한다.
-    if (auto idle = History().CheckIdle(); !idle) {
-        return idle;
-    }
-
-    const auto dragging = [this](AssetId one) noexcept {
-        const AssetDocument* document = FindDocument(one);
-        return document != nullptr && document->OpenDrags() != 0;
-    };
     Array<AssetId> first(allocator_);
     if (auto listed = set_.PendingSaves(id, first); !listed) {
         return listed;
     }
 
-    bool blocked = dragging(id);
+    bool blocked = IsDragging(id);
     for (AssetId one : first) {
-        blocked = blocked || dragging(one);
+        blocked = blocked || IsDragging(one);
     }
 
     if (blocked) {
@@ -281,6 +268,36 @@ Result<void> AssetEditing::Save(AssetId id, const AssetDatabaseLock& lock,
     }
 
     return saveOne(id, options);
+}
+
+Result<void> AssetEditing::PrepareWrite(AssetId id, Array<EditorWarning>* warnings,
+                                        AssetDiagnostic* failure) noexcept {
+    if (auto ready = CheckWriteReady(); !ready) {
+        return ready;
+    }
+
+    if (IsDragging(id)) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return RunPreSave(id, warnings, failure);
+}
+
+Result<void> AssetEditing::CheckWriteReady() const noexcept {
+    if (!started_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (notifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return History().CheckIdle();
+}
+
+bool AssetEditing::IsDragging(AssetId id) const noexcept {
+    const AssetDocument* document = FindDocument(id);
+    return document != nullptr && document->OpenDrags() != 0;
 }
 
 Result<void> AssetEditing::RunPreSave(AssetId id, Array<EditorWarning>* warnings,
@@ -528,16 +545,8 @@ bool AssetEditing::AutosaveBlocked() noexcept {
 }
 
 Result<void> AssetEditing::CheckIdle() const noexcept {
-    if (!started_) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    if (notifying_ != 0) {
-        return Result<void>::Failure(ErrorCode::Busy);
-    }
-
-    if (auto idle = History().CheckIdle(); !idle) {
-        return idle;
+    if (auto ready = CheckWriteReady(); !ready) {
+        return ready;
     }
 
     for (const UniquePtr<AssetDocument>& document : documents_) {

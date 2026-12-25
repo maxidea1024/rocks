@@ -51,6 +51,8 @@ constexpr int32 FloorLightmapResolution = 8;
 constexpr int32 GiSamples = 1;
 // 바닥과 광원이다.
 constexpr usize UnbuiltObjects = 2;
+// 다시 구워야 한다는 viewport 안내 캡처다.
+constexpr StringView UnbuiltCaptureFileName = "LightingUnbuilt.ppm";
 // 끝나지 않을 때의 실패 판정만이다. 판정은 상태로 한다.
 constexpr double WaitSeconds = 120.0;
 
@@ -165,6 +167,14 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
     expect(StepUntil(windows,
                      [&]() noexcept { return lighting.unbuilt->UnbuiltCount() == UnbuiltObjects; }),
            "the floor and the light need lighting to be rebuilt");
+    {
+        ui::UiWindow* primary = windows.Primary();
+        ShellImage image(allocator);
+        expect(primary != nullptr && CaptureShellWindow(windows, *primary, image) &&
+                   WriteShellCapture(allocator, image, UnbuiltCaptureFileName),
+               "the lighting needs to be rebuilt notice is captured");
+    }
+
     if (expect(bake.OffReason() == LightBakeOffReason::None,
                "Build Lighting is enabled with an open level")) {
         bake.Build();

@@ -1,5 +1,6 @@
 #include "ValueEditorSupport.h"
 
+#include <ToolElements/PropertyGrid/PropertyGridItem.h>
 #include "../InspectorLog.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -198,6 +199,10 @@ ui::NumericUnitOptions FieldUnitOptions(const FieldSchema* field) noexcept {
     }
 
     return units;
+}
+
+Text InspectorEmptyComboText(const InspectorValueArgs& args) noexcept {
+    return args.item.undetermined ? Text(InspectorMultipleValuesText) : Text{};
 }
 
 Text InspectorTypeComboText(Span<const InspectorTypeChoice> choices, usize index,

@@ -38,6 +38,17 @@ bool IsAudioAssetLoading(const Component& component, uint32 slot) noexcept;
 // 로드 실패 Warning이다.
 void WarnAudioAssetFailed(const ComponentAssetReady& ready, ErrorCode error) noexcept;
 
+// 새 판을 읽지 못했으면 지금 값을 그대로 두고 참이다(EngineRuntime 33.3절 6). 첫 통지면 거짓이다.
+template <class Value>
+bool KeepsCurrentAudioAsset(const ComponentAssetReady& ready, const Result<Value>& read) noexcept {
+    if (read || !ready.refreshed) {
+        return false;
+    }
+
+    ready.loader->KeepCurrentVersion(ready, read.Error());
+    return true;
+}
+
 // 같은 에셋을 쓰는 컴포넌트가 나누는 재생 값이다(EngineRuntime 33.5절).
 template <class Value>
 struct SharedAudioAssetValue final : ComponentAssetShared {

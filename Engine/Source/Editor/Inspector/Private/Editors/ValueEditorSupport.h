@@ -60,6 +60,9 @@ inline constexpr TextLiteral InspectorComboNoneText = Loc("Inspector.Combo.None"
 inline constexpr TextLiteral InspectorMultipleValuesText =
     Loc("Inspector.MultipleValues", "Multiple Values");
 
+// 고름이 없는 콤보 머리에 보일 글이다: 대상마다 값이 다르면 "Multiple Values", 아니면 빈 Text다.
+Text InspectorEmptyComboText(const InspectorValueArgs& args) noexcept;
+
 // PropertyBag 행의 읽기 전용 요약이다(Docs/Design/ReflectionExtensions.ko.md 28.6절 B9n4b — Count는
 // 서술 수, 묶음 편집기는 StateTree 편집 단계). 검색 글자는 이 원문이다.
 inline constexpr TextLiteral InspectorPropertyBagSummaryText =

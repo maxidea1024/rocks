@@ -40,6 +40,14 @@ bool Blocked(MutatorEnv& m, const ConnectEnd& first, const ConnectEnd& second,
            check->verdict.action == ConnectAction::Deny;
 }
 
+// 입력 핀이 차서 막혔고, 자리가 있으면 할 판정이 action이다.
+bool PinFull(MutatorEnv& m, const ConnectEnd& first, const ConnectEnd& second,
+             ConnectAction action) noexcept {
+    const Optional<ConnectCheck> check = Check(m, first, second);
+    return check && check->block == ConnectBlock::EdgeLimit && !check->Allowed() &&
+           check->verdict.action == action;
+}
+
 bool Verdict(MutatorEnv& m, const ConnectEnd& first, const ConnectEnd& second,
              ConnectAction action) noexcept {
     const Optional<ConnectCheck> check = Check(m, first, second);
@@ -117,8 +125,8 @@ TEST(NodeGraph_ConnectCheckBlocks) {
     CHECK(Blocked(m, Out(SampleReroute, env.pinOut), In(SampleReroute, env.pinIn),
                   ConnectBlock::RerouteCycle));
     env.schema.connect = TestConnect::AlwaysMake;
-    CHECK(Blocked(m, Out(SampleParamA, env.pinValue), In(SampleDefaults, env.pinB),
-                  ConnectBlock::EdgeLimit));
+    CHECK(PinFull(m, Out(SampleParamA, env.pinValue), In(SampleDefaults, env.pinB),
+                  ConnectAction::Make));
     env.schema.connect = TestConnect::Default;
 }
 
@@ -219,8 +227,8 @@ TEST(NodeGraph_ConnectCheckConversion) {
 
     // 찬 단일 입력(Add.A)에 변환으로 이으면 간선 한도다.
     env.schema.conversionType = env.typeConvert;
-    CHECK(Blocked(m, Out(SampleParamB, env.pinValue), In(SampleAdd, env.pinA),
-                  ConnectBlock::EdgeLimit));
+    CHECK(PinFull(m, Out(SampleParamB, env.pinValue), In(SampleAdd, env.pinA),
+                  ConnectAction::MakeWithConversion));
     GraphCommandList full(env.allocator);
     GraphCommandFailure failure;
     REQUIRE(full.Connect(SampleMain, MakeEdge(SampleParamB, env.pinValue, SampleAdd, env.pinA)));

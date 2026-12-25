@@ -1171,11 +1171,17 @@ public:
         return Result<bool>::Success(true);
     }
 
+    Result<bool> DrawAttention(StringView id) noexcept override {
+        ++attentions;
+        return Result<bool>::Success(IsOpenInWindow(id));
+    }
+
     String inWindow;
     Vec2 lastSize{};
     uint32 reveals = 0;
     uint32 newWindows = 0;
     uint32 closes = 0;
+    uint32 attentions = 0;
 };
 
 constexpr StringView PrefsId = "Prefs";
@@ -1203,6 +1209,10 @@ TEST(ShellExtensions_PanelOpenFollowsTheUnrealOrder) {
                              .owner = "TestModule",
                              .makeContent = MakeContent(small),
                              .windowSize = SmallWindowSize}));
+    CHECK(panels.Register({.id = "EditorSized",
+                           .displayName = TestPanelName,
+                           .makeContent = MakeContent(small),
+                           .windowSize = editor::PanelEditorWindowSize}));
     CHECK(panels
               .Register({.id = "Zero",
                          .displayName = TestPanelName,
@@ -1228,6 +1238,11 @@ TEST(ShellExtensions_PanelOpenFollowsTheUnrealOrder) {
     // 열린 탭은 앞으로만(창 자리를 부르지 않는다).
     REQUIRE(panels.Open(LogId));
     CHECK(windows.reveals == 0 && windows.newWindows == 0);
+    // 주의를 끌며 열면 열린 뒤 그 창과 탭을 창 자리에 맡긴다.
+    REQUIRE(panels.OpenWithAttention(LogId));
+    CHECK(windows.attentions == 1 && windows.newWindows == 0);
+    CHECK(panels.OpenWithAttention("Missing").Error() == ErrorCode::NotFound);
+    CHECK(windows.attentions == 1);
     // 닫힌 자리가 있으면 그 자리다.
     REQUIRE(panels.Open(BrowserId));
     CHECK(area.IsOpen(BrowserId) && area.IsActive(LogId) && windows.newWindows == 0);

@@ -15,6 +15,7 @@ inline constexpr uint32 PrepMaxHandles = 32;
 inline constexpr uint32 PrepMaxClosure = 8;
 inline constexpr uint32 PrepMaxKnown = 16;
 inline constexpr uint32 PrepMaxMembers = 4;
+inline constexpr uint32 PrepMaxSuperseded = 256;
 
 // 준비 기록 하나다(폐포 = 뿌리와 Hard·bundle 구성원).
 struct PrepRecord {
@@ -32,6 +33,11 @@ struct PrepHandle {
     uint32 record = 0;
     uint64 asset = 0;
     AssetPrepareStatus status;
+};
+
+struct PrepSuperseded {
+    AssetId asset;
+    ContentHash cookKey{};
 };
 
 struct PrepBundle {
@@ -235,6 +241,34 @@ public:
         return Result<void>::Success();
     }
 
+    Result<void> HoldSuperseded(Span<const CookedManifestEntry* const> entries) noexcept override {
+        if (failHold != ErrorCode::None) {
+            return Result<void>::Failure(failHold);
+        }
+
+        for (const CookedManifestEntry* entry : entries) {
+            if (heldCount == PrepMaxSuperseded) {
+                return Result<void>::Failure(ErrorCode::CapacityExceeded);
+            }
+
+            held[heldCount++] = PrepSuperseded{entry->asset, entry->cookKey};
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 붙든 적 없는 판을 놓으면 계약 위반으로 센다.
+    void ReleaseSuperseded(AssetId asset, const ContentHash& cookKey) noexcept override {
+        for (uint32 index = 0; index < heldCount; ++index) {
+            if (held[index].asset == asset && held[index].cookKey == cookKey) {
+                held[index] = held[--heldCount];
+                return;
+            }
+        }
+
+        ++contractViolations;
+    }
+
     void Know(std::initializer_list<uint64> ids) noexcept {
         for (uint64 id : ids) {
             known[knownCount++] = id;
@@ -317,6 +351,10 @@ public:
     uint32 pathKeyHits = 0;
     uint32 pathKeyMisses = 0;
     uint32 live = 0;
+    // 붙들고 있는 지난 판이다. failHold면 붙들기가 그 오류로 실패한다.
+    PrepSuperseded held[PrepMaxSuperseded] = {};
+    uint32 heldCount = 0;
+    ErrorCode failHold = ErrorCode::None;
     mutable uint32 contractViolations = 0;
 
 private:

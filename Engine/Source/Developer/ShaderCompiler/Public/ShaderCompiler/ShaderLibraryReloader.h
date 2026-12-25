@@ -10,6 +10,7 @@
 #include <Core/Text/StringView.h>
 #include <Platform/File.h>
 #include <Platform/Sync.h>
+#include <ShaderCompiler/ShaderBundleDropReason.h>
 #include <ShaderCompiler/ShaderDiagnostics.h>
 #include <ShaderCompiler/ShaderLibraryCook.h>
 
@@ -98,24 +99,16 @@ enum class ShaderReloadOutcome : uint8 {
 
 ROCKS_SHADERCOMPILER_API const char* ShaderReloadOutcomeName(ShaderReloadOutcome outcome) noexcept;
 
-// 라이브러리에서 뺀 머티리얼 묶음의 이유다.
-enum class ShaderBundleDropReason : uint8 {
-    // 그 묶음의 job이 실패했다.
-    JobFailed,
-    // 묶음 정규화 문제다(ShaderLibraryBundleProblemKind와 같은 뜻).
-    Collision,
-    Inconsistent,
-    UnknownVertexInput
-};
-
-ROCKS_SHADERCOMPILER_API const char*
-ShaderBundleDropReasonName(ShaderBundleDropReason reason) noexcept;
-
 // 뺀 머티리얼 묶음 하나다(묶음 id마다 한 번 — asset은 그 묶음의 첫 머티리얼).
 struct ShaderDroppedBundle {
+    explicit ShaderDroppedBundle(Allocator& allocator) noexcept : diagnostics(allocator) {
+    }
+
     uint64 bundleId = EngineShaderBundleId;
     AssetId asset{};
     ShaderBundleDropReason reason = ShaderBundleDropReason::JobFailed;
+    // 그 묶음 job들의 진단을 합친 것이다(JobFailed만).
+    Array<ShaderDiagnostic> diagnostics;
 };
 
 // 다시 만들기 한 번의 결과다.

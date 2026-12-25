@@ -24,6 +24,7 @@ class TextShaper;
 namespace rocks::editor {
 
 class AssetKindRegistry;
+class AssetThumbnailService;
 class EditorAssetSession;
 
 // 에셋 선택기를 만들 재료다(Docs/Design/RocksStrata 33.13절 4). 셸이 채워
@@ -34,6 +35,8 @@ struct AssetPickerArgs {
     EditorAssetSession* assets = nullptr;
     TypeRegistry* types = nullptr;
     const AssetKindRegistry* kinds = nullptr;
+    // 타일 썸네일 서비스다(없으면 null — 종류 그림만 보인다, 52장).
+    AssetThumbnailService* thumbnails = nullptr;
     SharedPtr<ui::TextShaper> shaper{};
     ModuleLease lease{};
 };

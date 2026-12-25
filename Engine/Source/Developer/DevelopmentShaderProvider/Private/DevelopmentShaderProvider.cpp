@@ -104,15 +104,6 @@ constexpr TextLiteral CompilingMaterialShadersTitle =
 // 쓰지 않는다).
 constexpr uint32 MaterialRebuildIdleMilliseconds = 100;
 
-// 빠진 묶음 하나다(형식 id와 묶음 id — MaterialBundleState의 Failed).
-struct FailedMaterialBundle {
-    explicit FailedMaterialBundle(Allocator& allocator) noexcept : formatId(allocator) {
-    }
-
-    String formatId;
-    uint64 bundleId = 0;
-};
-
 // 진행 중계로 넘어가는 Text(작업 제목 — 중계의 사건 기록이 Clone으로 노드를 붙잡는다)와 대기 작업
 // 취소 상태(연결 취소의 부모 — 중계 작업 source가 참조한다)의 저장소다. 중계는 이 모듈보다 오래 살
 // 수 있으므로(호스트가 엔진 묶음을 내린 뒤 끈다) 모듈 할당자가 아니라 프로세스 수명이다.
@@ -296,7 +287,7 @@ struct DevelopmentShaderProvider::State {
         : allocator(allocator), host(shaderHost), options(providerOptions), tree(allocator),
           reflection(allocator), cache(allocator, platform::PhysicalFileSystem(), clock),
           scheduler(allocator), root(allocator), workRoot(allocator), symbolRoot(allocator),
-          diagnostics(allocator), projectFormats(allocator), failedMaterials(allocator) {
+          diagnostics(allocator), projectFormats(allocator) {
         bundleTable = providerOptions.materialBundles != nullptr ? providerOptions.materialBundles
                                                                  : &DevelopmentMaterialBundles();
     }
@@ -362,6 +353,12 @@ struct DevelopmentShaderProvider::State {
         // 불렀으면 기다리기만 한다). 그 뒤 감시 스레드를 멈추고 관리자를 멈춘다.
         pendingWork.Shutdown();
         StopMaterialRebuild();
+        if (failuresPublished) {
+            // 표는 이 공급자의 allocator보다 오래 살 수 있다. 다른 공급자의 목록은 건드리지 않는다.
+            bundleTable->ResetFailures();
+            failuresPublished = false;
+        }
+
         StopWatch();
         for (usize kind = 0; kind < LibraryKindCount; ++kind) {
             platform::AtomicStore<platform::MemoryOrder::Release>(
@@ -806,9 +803,17 @@ struct DevelopmentShaderProvider::State {
         const uint64 started = platform::MonotonicNanoseconds();
         render::ShaderReloadNotice notice;
         notice.succeeded = true;
-        Array<FailedMaterialBundle> failed(allocator);
+        // 만들지 못하면 빠진 묶음은 Pending으로 남는다. 다음 다시 만들기가 다시 올린다.
+        auto failed = SharedPtr<DevelopmentMaterialFailures>::TryMake(allocator, allocator);
+        if (!failed) {
+            Log::Error(LogDevelopmentShaderProvider,
+                       "The failed material shaders could not be recorded (out of memory)");
+        }
+
         Array<MaterialShaderBundle> views(allocator);
         bool cancelled = false;
+        // 모든 형식의 결과와 실패를 빠짐없이 알았는지다.
+        bool complete = failed.IsOk();
         uint64 dropped = 0;
         for (const String& format : formatIds) {
             views.Clear();
@@ -817,6 +822,7 @@ struct DevelopmentShaderProvider::State {
                            "Material shaders for {Format} were not rebuilt (out of memory)",
                            format.View());
                 notice.succeeded = false;
+                complete = false;
                 continue;
             }
 
@@ -825,6 +831,7 @@ struct DevelopmentShaderProvider::State {
                 project->Rebuild(format.View(), views.View(), report, progress.Control());
             if (!rebuilt) {
                 notice.succeeded = false;
+                complete = false;
                 if (rebuilt.Error() == ErrorCode::Cancelled) {
                     cancelled = true;
                     Log::Info(LogDevelopmentShaderProvider,
@@ -857,7 +864,9 @@ struct DevelopmentShaderProvider::State {
             }
 
             if (report.outcome == ShaderReloadOutcome::Failed) {
+                // 엔진 셰이더가 실패하면 어느 머티리얼이 틀렸는지 알 수 없다.
                 notice.succeeded = false;
+                complete = false;
                 Log::Error(LogDevelopmentShaderProvider,
                            "Material shader rebuild for {Format} failed: {Jobs} job(s) failed "
                            "(first {Type}) and an engine shader is among them; the previous "
@@ -866,29 +875,53 @@ struct DevelopmentShaderProvider::State {
                            report.failedType.View());
             }
 
-            for (const ShaderDroppedBundle& drop : report.dropped) {
-                notice.succeeded = false;
+            for (ShaderDroppedBundle& drop : report.dropped) {
                 ++dropped;
-                Log::Error(LogDevelopmentShaderProvider,
-                           "Material {Asset} shaders for {Format} were left out ({Reason}); it "
-                           "draws with the default material until it compiles",
-                           drop.asset, format.View(), ShaderBundleDropReasonName(drop.reason));
-                auto added = failed.TryEmplaceBack(allocator);
-                if (!added || !added.Value()->formatId.TryAssign(format.View())) {
-                    continue;
+                if (drop.reason == ShaderBundleDropReason::NoShaders) {
+                    // 컴파일 실패가 아니라 쓰임을 켜지 않은 머티리얼이다(기다리지 않게 실패로
+                    // 둔다).
+                    Log::Warning(LogDevelopmentShaderProvider,
+                                 "Material {Asset} has no shaders for {Format} (it may use no "
+                                 "vertex input); it draws with the default material",
+                                 drop.asset, format.View());
+                } else {
+                    notice.succeeded = false;
+                    Log::Error(LogDevelopmentShaderProvider,
+                               "Material {Asset} shaders for {Format} were left out ({Reason}); "
+                               "it draws with the default material until it compiles",
+                               drop.asset, format.View(), ShaderBundleDropReasonName(drop.reason));
                 }
 
-                added.Value()->bundleId = drop.bundleId;
+                if (failed && !failed.Value()->Add(format.View(), drop.bundleId, drop.reason,
+                                                   Move(drop.diagnostics))) {
+                    complete = false;
+                    Log::Error(LogDevelopmentShaderProvider,
+                               "The failed shaders of material {Asset} could not be recorded (out "
+                               "of memory)",
+                               drop.asset);
+                }
             }
         }
 
         {
             platform::LockGuard material(materialGate);
-            failedMaterials = Move(failed);
+            if (complete) {
+                failedMaterials = SharedPtr<const DevelopmentMaterialFailures>(failed.Value());
+            }
+
             processedGeneration = current.generation;
             // 렌더러 다시 판정 세대(ShaderProvider::BundleProvisionGeneration)다 — 표 세대가
             // 그대로인 다시 만들기(새 Project 형식)에서 빠진 묶음도 렌더러가 보게 늘 올린다.
             ++provisionGeneration;
+        }
+
+        // 취소했거나 다 알지 못했으면 앞 목록을 남긴다. 빠진 것을 컴파일된 것으로 알리면 틀린
+        // 오류 없음이 된다. 묶음 id는 내용 해시라 앞 목록이 바뀐 머티리얼에 붙지 않는다.
+        materialRebuildOwed = !complete;
+        if (complete) {
+            (void)bundleTable->PublishFailures(
+                SharedPtr<const DevelopmentMaterialFailures>(failed.Value()), current.generation);
+            failuresPublished = true;
         }
 
         notice.elapsedMilliseconds =
@@ -920,12 +953,9 @@ struct DevelopmentShaderProvider::State {
         const DevelopmentMaterialBundleCurrent current = bundleTable->Current();
         {
             platform::LockGuard material(materialGate);
-            if (processedGeneration == current.generation) {
-                for (const FailedMaterialBundle& failed : failedMaterials) {
-                    if (failed.bundleId == bundleId && failed.formatId.View() == formatId) {
-                        return render::MaterialBundleProvision::Failed;
-                    }
-                }
+            if (processedGeneration == current.generation && failedMaterials &&
+                failedMaterials->Find(formatId, bundleId) != nullptr) {
+                return render::MaterialBundleProvision::Failed;
             }
         }
 
@@ -934,6 +964,11 @@ struct DevelopmentShaderProvider::State {
         }
 
         return render::MaterialBundleProvision::Unknown;
+    }
+
+    bool HasFailedMaterials() const noexcept {
+        platform::LockGuard material(materialGate);
+        return failedMaterials && !failedMaterials->Items().IsEmpty();
     }
 
     // 바뀐 원문으로 만든 라이브러리를 다시 만들고 로그·통지를 낸다(SSD70·SSD71).
@@ -977,6 +1012,16 @@ struct DevelopmentShaderProvider::State {
             notice.changedFormats += report.changedFormats;
             notice.failedJobs += report.failedJobs;
             rebuilt = rebuilt || report.outcome != ShaderReloadOutcome::NoShaderAffected;
+            if (static_cast<ShaderLibraryKind>(kind) == ShaderLibraryKind::Project &&
+                report.outcome != ShaderReloadOutcome::Failed &&
+                (!report.dropped.IsEmpty() || materialRebuildOwed || HasFailedMaterials())) {
+                // 엔진 원문이 바뀌면 빠진 머티리얼이 늘거나 되살아날 수 있다. 묶음 표로 다시 만들어
+                // 실패 목록을 맞춘다(너겟이 있어 바뀐 것만 컴파일한다). 라이브러리는 받아들인
+                // 묶음만 알므로 실패한 묶음이 읽는 파일이 바뀐 것은 NoShaderAffected로 온다.
+                platform::AtomicStore<platform::MemoryOrder::Release>(&materialRebuildRequested,
+                                                                      1u);
+            }
+
             if (report.outcome == ShaderReloadOutcome::Failed) {
                 notice.succeeded = false;
                 if (!report.diagnostics.IsEmpty() && notice.path[0] == '\0' &&
@@ -1054,13 +1099,18 @@ struct DevelopmentShaderProvider::State {
     DevelopmentMaterialBundleTable* bundleTable = nullptr;
     mutable platform::Mutex materialGate;
     Array<String> projectFormats;
-    Array<FailedMaterialBundle> failedMaterials;
+    SharedPtr<const DevelopmentMaterialFailures> failedMaterials;
     uint64 processedGeneration = 0;
     // 다시 만들기가 끝날 때마다 오르는 묶음 상태 세대다(materialGate).
     uint64 provisionGeneration = 0;
     platform::Thread materialRebuildThread;
     platform::ManualResetEvent stopMaterialRebuild;
     bool materialRebuildStarted = false;
+    // 마지막 다시 만들기가 모든 묶음의 결과를 알지 못했다. 다음에 원문을 고쳐 다시 읽으면 또
+    // 만든다(reloadGate).
+    bool materialRebuildOwed = false;
+    // 표에 이 공급자의 실패 목록을 올렸다(다시 만들기 스레드가 쓰고, 멈춘 뒤에 읽는다).
+    bool failuresPublished = false;
     // 새 Project 형식이 생겨 snapshot을 다시 넣어야 한다(0·1 — 원자 교환).
     uint32 materialRebuildRequested = 0;
     char worker[ProviderPathBytes] = {};

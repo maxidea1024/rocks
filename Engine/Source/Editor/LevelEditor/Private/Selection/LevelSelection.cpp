@@ -96,12 +96,19 @@ Result<void> LevelSelection::Collect(World& world, ObjectHandle targetLevel,
 
     if (kind == LevelSelectionKind::All || kind == LevelSelectionKind::Invert) {
         world.ForEachActor([&](ObjectHandle actor) noexcept {
-            if (!failure || !OutlinerActions::IsLevelActor(world, level, actor) ||
-                (kind == LevelSelectionKind::Invert && chosen.Contains(actor))) {
+            if (!failure || !OutlinerActions::IsLevelActor(world, level, actor)) {
                 return;
             }
 
-            failure = builder.Add(actor);
+            // 숨긴 Actor는 고름을 그대로 둔다(UE — 보이는 것만 새로 고르거나 뒤집는다).
+            const bool selectedNow = chosen.Contains(actor);
+            const bool hidden = world.IsActorTemporarilyHiddenInEditor(actor);
+            const bool keep = kind == LevelSelectionKind::Invert && !hidden
+                                  ? !selectedNow
+                                  : selectedNow || !hidden;
+            if (keep) {
+                failure = builder.Add(actor);
+            }
         });
         return finish(Move(failure));
     }
@@ -135,6 +142,7 @@ Result<void> LevelSelection::Collect(World& world, ObjectHandle targetLevel,
 
         world.ForEachActor([&](ObjectHandle actor) noexcept {
             if (!failure || builder.Contains(actor) ||
+                world.IsActorTemporarilyHiddenInEditor(actor) ||
                 !OutlinerActions::IsLevelActor(world, level, actor)) {
                 return;
             }

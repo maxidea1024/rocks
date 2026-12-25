@@ -99,9 +99,10 @@ bool OutlinerView::CheckContextMenu() noexcept {
     MenuRegistry& registry = *menus_;
     // World 줄 Hierarchy는 맨 앞(41장 41.4절 5), Asset Options는 ActorEdit 앞, Actor Options는
     // ActorEdit 뒤, 배치 묶음은 History 앞이다(36장 36.3절 17·19·20).
-    const StringView shellSections[] = {OutlinerWorldSection,       OutlinerActorAssetSection,
-                                        OutlinerActorEditSection,   OutlinerActorOptionsSection,
-                                        OutlinerPlaceActorsSection, OutlinerHistorySection};
+    const StringView shellSections[] = {OutlinerWorldSection,        OutlinerActorAssetSection,
+                                        OutlinerActorEditSection,    OutlinerActorOptionsSection,
+                                        OutlinerPlaceActorsSection,  OutlinerHistorySection,
+                                        OutlinerCurrentFolderSection};
     constexpr usize shellSectionCount = sizeof(shellSections) / sizeof(shellSections[0]);
     expect(OutlinerMenuSectionsAre(registry, allocator_, shellSections, shellSectionCount),
            "the Outliner context menu has the World, ActorAsset, ActorEdit, ActorOptions, "

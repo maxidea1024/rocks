@@ -116,6 +116,9 @@ Result<void> CloneCommentBox(const CommentBox& source, CommentBox& out) noexcept
     out.size = source.size;
     out.color = source.color;
     out.fontSize = source.fontSize;
+    out.moveContents = source.moveContents;
+    out.showBubble = source.showBubble;
+    out.colorBubble = source.colorBubble;
     return CloneText(source.text, out.text);
 }
 

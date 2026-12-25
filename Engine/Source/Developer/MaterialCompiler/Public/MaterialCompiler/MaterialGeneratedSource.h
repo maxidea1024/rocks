@@ -22,7 +22,7 @@ struct MaterialGeneratedSource {
 
     // UTF-8, 줄 끝 LF다.
     String text;
-    // 값을 낸 줄마다 하나, 줄 번호 순이다.
+    // 값을 낸 줄과 Custom 함수의 줄마다 하나, 줄 번호 순이다.
     Array<MaterialSourceLocation> locations;
     nodegraph::GraphDiagnosticList diagnostics;
     bool succeeded = false;

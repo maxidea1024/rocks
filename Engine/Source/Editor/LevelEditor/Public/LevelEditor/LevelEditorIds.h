@@ -43,5 +43,17 @@ inline constexpr Guid LevelEditorBrowseToAssetCommand{LevelEditorCommandDomain, 
 inline constexpr Guid LevelEditorEditAssetCommand{LevelEditorCommandDomain, 8};
 // 그 에셋을 묻지 않고 모두 연다(UE FLevelEditorCommands::EditAssetNoConfirmMultiple).
 inline constexpr Guid LevelEditorEditAssetsCommand{LevelEditorCommandDomain, 9};
+// 보이기 명령이다(Docs/Design/RocksStrata 44.4.2절 5 — UE FLevelEditorCommands
+// ToggleSelectedVisibility·HideSelected·ShowSelected·ToggleSelectedHierarchyVisibility·
+// HideSelectedHierarchy·ShowSelectedHierarchy·ShowSelectedOnly·ShowAll).
+inline constexpr Guid LevelEditorToggleSelectedVisibilityCommand{LevelEditorCommandDomain, 10};
+inline constexpr Guid LevelEditorHideSelectedCommand{LevelEditorCommandDomain, 11};
+inline constexpr Guid LevelEditorShowSelectedCommand{LevelEditorCommandDomain, 12};
+inline constexpr Guid LevelEditorToggleSelectedHierarchyVisibilityCommand{LevelEditorCommandDomain,
+                                                                          13};
+inline constexpr Guid LevelEditorHideSelectedHierarchyCommand{LevelEditorCommandDomain, 14};
+inline constexpr Guid LevelEditorShowSelectedHierarchyCommand{LevelEditorCommandDomain, 15};
+inline constexpr Guid LevelEditorShowOnlySelectedCommand{LevelEditorCommandDomain, 16};
+inline constexpr Guid LevelEditorShowAllCommand{LevelEditorCommandDomain, 17};
 
 } // namespace rocks::editor
