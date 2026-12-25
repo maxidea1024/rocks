@@ -308,6 +308,11 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
     out.pinsError = ErrorCode::None;
     out.advancedArrow = false;
     out.showAdvanced = input.layout != nullptr && input.layout->showAdvanced;
+    out.bodyArrow = false;
+    out.previewButton = false;
+    out.bodyShown = false;
+    out.bodyLive = false;
+    out.bodySize = Vec2{};
     out.bubbleVisible = false;
     out.bubble = Text();
     out.typeText = Text();
@@ -446,6 +451,14 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
             out.reroute = true;
             out.inputs[0].name = Text();
             out.outputs[0].name = Text();
+        }
+
+        if (input.bodies != nullptr && !out.reroute && input.bodies->HasBody(node)) {
+            out.bodyArrow = true;
+            out.previewButton = input.previewsNodes;
+            out.bodyShown = input.layout != nullptr && !input.layout->collapsed;
+            out.bodyLive = input.layout != nullptr && input.layout->bodyLive;
+            out.bodySize = out.bodyShown ? input.bodies->BodySize() : Vec2{};
         }
     }
 

@@ -3,6 +3,8 @@
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 
+#include "Preview/MaterialSettingsOpener.h"
+
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector2.h>
@@ -11,6 +13,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/StringView.h>
 #include <GraphView/GraphHit.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <Object/AssetId.h>
@@ -18,6 +21,7 @@
 namespace rocks {
 
 class MaterialCookCatalog;
+struct FieldValue;
 
 } // namespace rocks
 
@@ -40,6 +44,7 @@ class CommandList;
 class CommandSet;
 class DockManager;
 class Element;
+class MenuBuilder;
 class UiTimer;
 } // namespace rocks::ui
 
@@ -48,6 +53,7 @@ namespace rocks::editor {
 class EditCommands;
 class EditDocument;
 class EditorAssetSession;
+class EditorViewportModuleApi;
 class GraphCanvas;
 class GraphFindResults;
 class GraphNodeEditing;
@@ -58,6 +64,9 @@ class MaterialDiagnosis;
 class MaterialEditorPreferences;
 class MaterialFindWords;
 class MaterialNodeAssets;
+class MaterialNodePreviewBundles;
+class MaterialNodePreviews;
+class MaterialNodeViewing;
 class MaterialPalette;
 class MaterialPaletteFeed;
 class MaterialPinPresenter;
@@ -65,8 +74,12 @@ class MaterialPreview;
 class MaterialStatsListing;
 struct MaterialApplyErrors;
 struct MaterialDiagnosisChange;
+struct MaterialFlatServices;
 class MessageLogListView;
+class PreviewSceneTab;
 class ShellExtensions;
+struct CommandResult;
+struct GraphContextMenuContext;
 struct PanelSelfCheckContext;
 
 // 머티리얼 편집기 창 하나를 지을 재료다. editor는 host의 공장 인자, commandSet은 편집기 명령 셋
@@ -85,6 +98,11 @@ struct MaterialEditorWindowArgs {
     // 진단하지 못한다고 알린다.
     const MaterialCookCatalog* catalog = nullptr;
     Optional<material::MaterialTranslationTarget> target{};
+    // 노드 그림의 번역 대상, 셰이더를 만들 형식(렌더러의 것 — 부르는 동안만 빌린다)과 컴파일을 맡길
+    // 곳이다. 하나라도 없으면 노드에 그림이 없다(12.5b절).
+    Optional<material::MaterialTranslationTarget> nodeTarget{};
+    StringView nodeFormatId{};
+    MaterialNodePreviewBundles* previewBundles = nullptr;
     // 캔버스 그래프 색 테이블이다(ME1c2b 세부 5 — 없으면 Build InvalidArgument).
     SharedPtr<const GraphVisualRegistry> visuals;
     const ui::CommandSet* generic = nullptr;
@@ -94,15 +112,23 @@ struct MaterialEditorWindowArgs {
     ui::BindingManager* bindings = nullptr;
     // 미리보기 사용자 설정이다(6.3절 7 — 없으면 Build InvalidArgument).
     MaterialEditorPreferences* preferences = nullptr;
+    // 미리보기에서 바꾼 조명을 저장하고 Preview Scene Settings 탭의 내용을 만드는 모듈이다(없으면
+    // 바꾼 조명은 그 창에만 남고 탭이 없다).
+    EditorViewportModuleApi* viewports = nullptr;
+    // 머티리얼 편집기 설정 화면을 여는 함수다(12.5c절 MED58 — 없거나 비면 Settings 항목이 없다).
+    // 창보다 오래 산다.
+    const MaterialSettingsOpener* openSettings = nullptr;
 };
 
 // 머티리얼 편집기 창 내용이다(Docs/Design/MaterialEditor 5.8절 ME1c1 — UE FMaterialEditor의 탭
 // 탭). 독 영역 하나에 Viewport(미리보기 — 6장)·Details(Inspector 세부 공장 — 머티리얼 객체)·
-// Graph(그래프 세션 캔버스)·Palette(9장)·Find Results(10장)·Stats(11장) 탭을 등록하고 기본
+// Graph(그래프 세션 캔버스)·Palette(9장)·Find Results(10장)·Stats(11장)·
+// Preview Scene Settings(12.5a절) 탭을 등록하고 기본
 // 배치(왼쪽 기둥 0.25 — 위 Viewport·아래 Details 1:1, 가운데 Graph, 오른쪽 옆줄에 접은 Palette,
 // Viewport·Graph 탭 줄 숨김, Graph 아래 Stats)로 연다. Find Results는 닫혀 있고, 열면 Stats와 같은
-// 자리다. Release는 캔버스 모델·세부 내용을 놓는다(그 뒤 문서·명령·객체를 쓰지 않는다 —
-// AssetEditorContent 계약). 소유 스레드 전용이다.
+// 자리다. Preview Scene Settings도 닫혀 있고, 열면 Details와 같은 자리다. Release는 캔버스
+// 모델·세부 내용을 놓는다(그 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent 계약). 소유
+// 스레드 전용이다.
 //
 // 클립보드(5.8절 ME1c2b 세부 6): 창이 조각 JSON 문맥(에셋 Registry의 Name pool·Registry·접근
 // 문맥)을 쥐고 캔버스에 OS 클립보드로 단다(출처는 그래프 세션의 에셋 id). 결과 노드는 정의에
@@ -171,9 +197,24 @@ public:
         return apply_;
     }
 
+    // 노드 그림이다(그릴 수 없는 실행이면 null — 시험·self-test).
+    const SharedPtr<MaterialNodePreviews>& NodePreviews() const noexcept {
+        return nodePreviews_;
+    }
+
+    // 뷰포트로 보는 노드를 고르는 부품이다(시험·self-test).
+    const SharedPtr<MaterialNodeViewing>& NodeViewing() const noexcept {
+        return viewing_;
+    }
+
     // Viewport 탭의 미리보기다(툴바 묶음·시험).
     const SharedPtr<MaterialPreview>& Preview() const noexcept {
         return preview_;
+    }
+
+    // Preview Scene Settings 탭이다(뷰포트 모듈이 없으면 null — 시험·self-test).
+    PreviewSceneTab* PreviewScene() const noexcept {
+        return previewScene_.Get();
     }
 
     // Palette 탭의 내용이다(시험·self-test).
@@ -198,6 +239,9 @@ public:
     void Update() noexcept;
     // 다음 Update가 진단할지다. 끄는 동안에는 거짓이고, 그 끝이 프레임을 부른다.
     bool NeedsDiagnosis() const noexcept;
+
+    // 다음 Update가 할 일이 있는가다(진단과 노드 그림).
+    bool NeedsFrames() const noexcept;
 
     // 창 명령 목록이다(편집기 셋 — Home·연결선 Curve·Line·Search, 5.8절 ME1c2 세부 3).
     const SharedPtr<ui::CommandList>& Commands() const noexcept {
@@ -227,9 +271,33 @@ private:
     Result<void> BuildStats(const MaterialEditorWindowArgs& args) noexcept;
     // Stats 목록에서 진단을 뗀다.
     void ReleaseStats() noexcept;
+    // 노드 그림을 만든다(MaterialEditorWindowNodePreviews.cpp). 이 실행이 그릴 수 없으면 Info
+    // 로그를 남기고 그림 없이 연다.
+    Result<void> BuildNodePreviews(const MaterialEditorWindowArgs& args) noexcept;
+    // 캔버스에서 그림을 떼고 셰이더와 텍스처를 놓는다.
+    void ReleaseNodePreviews() noexcept;
+    // 노드 메뉴에 Enable·Disable Realtime Preview를 더한다. 그림이 없는 노드에는 더하지 않는다.
+    static void AddRealtimePreviewEntry(const WeakPtr<GraphCanvas>& weak,
+                                        const GraphContextMenuContext& context,
+                                        ui::MenuBuilder& menu) noexcept;
+    // 뷰포트로 보는 노드와 노드 메뉴의 항목을 잇는다(MaterialEditorWindowNodeViewing.cpp).
+    Result<void> BuildNodeViewing(const MaterialEditorWindowArgs& args) noexcept;
+    void ReleaseNodeViewing() noexcept;
+    // 노드 메뉴에 머티리얼 편집기의 항목을 더한다.
+    static void ExtendNodeMenu(const WeakPtr<GraphCanvas>& canvas,
+                               const WeakPtr<MaterialNodeViewing>& weak,
+                               const GraphContextMenuContext& context,
+                               ui::MenuBuilder& menu) noexcept;
+    // node를 뷰포트와 그래프에 보인다(0이면 머티리얼로 돌아간다).
+    bool ShowNode(Guid node, const Text& banner) noexcept;
+    // Update의 노드 보기 부분이다. 볼 수 있는 창일 때만 제목에 눈 단추를 둔다.
+    void UpdateNodeViewing() noexcept;
+    // 끄거나 상자를 치는 중이 아니라 그래프를 읽어도 되는지다.
+    bool CanReadGraph() const noexcept;
     // 지금 진단해도 되는지다(끄는 중이거나 놓은 창이면 거짓).
     bool CanDiagnose() const noexcept;
-    // Update가 그래프를 다시 진단할지다. Live Update가 꺼져 있으면 처음 한 번만 한다.
+    // Update가 그래프를 다시 진단할지다. Live Update가 꺼져 있으면 처음 한 번과 볼
+    // 노드를 바꾼 때만 한다.
     bool WantsDiagnosis() const noexcept;
     // 마지막 진단 뒤 문서나 의존 에셋이 바뀌었는지다.
     bool IsDiagnosisStale() const noexcept;
@@ -245,6 +313,12 @@ private:
     // Update의 진단 부분이다.
     void RefreshDiagnosis() noexcept;
     Result<void> BuildDocks(const MaterialEditorWindowArgs& args) noexcept;
+    // UI 머티리얼의 평면 화면이 쓸 셸 서비스다(없는 것은 비어 있다).
+    Result<MaterialFlatServices> MakeFlatServices(const MaterialEditorWindowArgs& args) noexcept;
+    // Preview Scene Settings 탭을 등록한다(MaterialEditorWindowPreviewScene.cpp). 뷰포트 모듈이
+    // 없으면 아무것도 하지 않는다.
+    Result<void> RegisterPreviewScene(const MaterialEditorWindowArgs& args,
+                                      ui::DockManager& area) noexcept;
     Result<void> BuildCommands(const MaterialEditorWindowArgs& args) noexcept;
     // 고른 노드를 Details에 잇는다(MaterialEditorWindowDetails.cpp — 결과 노드 종류를 정한 뒤).
     Result<void> BuildNodeDetails(const MaterialEditorWindowArgs& args) noexcept;
@@ -294,6 +368,10 @@ private:
     // input에 이은 Custom 노드의 틀린 HLSL이 그 노드의 오류로 나오고 되돌리면 사라지는지 본다.
     bool SelfCheckShaderErrors(const PanelSelfCheckContext& context,
                                const GraphPinRef& input) noexcept;
+    // Preview Scene Settings self-check다(MaterialEditor 12.5a절): 탭이 닫혀 있고, 툴바의 프로필
+    // 메뉴가 여는 길로 Details와 같은 묶음에 열리며, 설정을 고칠 수 있다. 끝나면 닫는다. 실패는
+    // Error 로그와 거짓이다.
+    bool SelfCheckPreviewScene(const PanelSelfCheckContext& context) noexcept;
     // 적용 self-check다(MaterialEditor 12.4절): 그래프를 바꾸면 Apply가 켜지고 되돌려 적용하면
     // 꺼지며, Live Update를 끄면 진단이 멈춘다. 그래프는 처음과 같아진다. 프레임을 그릴 수 없으면
     // 하지 않는다. 실패는 Error 로그와 거짓이다.
@@ -307,6 +385,22 @@ private:
     // Surface를 잇거나 Use Material Attributes를 켜면 핀이 바뀌며 undo 하나로 되돌아간다. 프레임을
     // 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckOutputPins(const PanelSelfCheckContext& context) noexcept;
+    // 노드 그림 self-check다(MaterialEditor 12.5b절): 더한 노드에 결과가 보이고, 입력이 빠진 노드는
+    // 경고이며, 실시간과 모두 다시 만들기 명령이 그림을 다시 만든다. 그래프는 처음과 같아진다. 노드
+    // 그림이 없거나 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckNodePreviews(const PanelSelfCheckContext& context) noexcept;
+    // Texture Coordinate 노드 node의 그림 위에 커서를 두고 값 툴팁을 본다(12.5b절 ME6d4 세부).
+    bool SelfCheckNodeValue(const PanelSelfCheckContext& context, Guid node) noexcept;
+    // 노드 보기 self-check다(MaterialEditor 12.5b절 ME6d3): 더한 노드를 보이면 미리보기 그림이
+    // 바뀌고 멈추면 돌아온다. 보는 노드를 지우면 멈춘다. 그래프는 처음과 같아진다. 읽기 전용이거나
+    // 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckNodeViewing(const PanelSelfCheckContext& context) noexcept;
+    // 평면 화면 self-check다(MaterialEditor 12.5c절): 도메인을 User Interface로 바꾸면 평면 화면이
+    // 보이고, 되돌리면 3D 화면으로 돌아온다. 그래프와 설정은 처음과 같아진다. 읽기 전용이거나
+    // 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckFlatPreview(const PanelSelfCheckContext& context) noexcept;
+    // self-check가 머티리얼의 field를 편집 명령으로 바꾼다(undo 하나). field가 없으면 Failed다.
+    CommandResult WriteMaterialField(StringView field, const FieldValue& value) noexcept;
     // 그래프에서 아무것도 없는 자리다(창 좌표, 없으면 빈 Optional).
     Optional<Vec2> EmptyGraphPoint() const noexcept;
     // 결과 노드에 있는 핀이 규칙이 보이라고 한 핀과 같은지다.
@@ -346,9 +440,17 @@ private:
     uint64 diagnosedRevision_ = 0;
     // 마지막 진단이 성공했는지다.
     bool diagnosed_ = false;
+    // 노드 그림이다(Release가 캔버스에서 뗀 뒤 멈춘다).
+    SharedPtr<MaterialNodePreviews> nodePreviews_;
+    // 뷰포트로 보는 노드다(Release가 모델을 놓기 전에 멈춘다).
+    SharedPtr<MaterialNodeViewing> viewing_;
+    // 노드 제목에 눈 단추를 두었는지다.
+    bool offersNodeViewing_ = false;
     // 미리보기가 빌린다(Release가 미리보기를 놓은 뒤 멈춘다).
     SharedPtr<MaterialApplyFlow> apply_;
     SharedPtr<MaterialPreview> preview_;
+    // 미리보기 장면을 빌린다(Release가 미리보기보다 먼저 놓는다).
+    SharedPtr<PreviewSceneTab> previewScene_;
     SharedPtr<ui::DockManager> docks_;
     // 고른 노드의 대리 편집이다(Details가 놓은 뒤 부순다).
     UniquePtr<GraphNodeEditing> nodes_;

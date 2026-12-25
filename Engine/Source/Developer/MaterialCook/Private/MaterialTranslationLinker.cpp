@@ -172,12 +172,15 @@ MaterialTranslationLinker::Finish(NamePool& names,
         return Result<bool>::Failure(ready.Error());
     }
 
-    auto primitive = table_->AddPrimitiveData(TableInputs(inputs_));
-    if (!primitive) {
-        return Result<bool>::Failure(primitive.Error());
+    if (!inputs_.translatedOnly) {
+        auto primitive = table_->AddPrimitiveData(TableInputs(inputs_));
+        if (!primitive) {
+            return Result<bool>::Failure(primitive.Error());
+        }
+
+        conflict_ = conflict_ || primitive.Value();
     }
 
-    conflict_ = conflict_ || primitive.Value();
     if (conflict_) {
         return Result<bool>::Success(true);
     }

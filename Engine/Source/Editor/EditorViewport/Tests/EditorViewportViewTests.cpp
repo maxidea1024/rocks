@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorViewport/EditorViewportView.h>
@@ -112,19 +113,27 @@ struct ViewportBench {
     bool ok = false;
 };
 
-// 클릭·사각형 hook 기록이다(42.9절 2). takeLeft면 왼쪽 누름을 받는다(gizmo 흉내).
+// 클릭·사각형 hook 기록이다(42.9절 2). takeLeft면 왼쪽 누름을 받는다(gizmo 흉내). takeOther면
+// 다른 단추를 받는다(미리보기 조명 끌기 흉내).
 struct RecordingInteraction final : public editor::EditorViewportInteraction {
     bool OnLeftDown(const editor::EditorViewportPointer&) noexcept override {
         return takeLeft;
     }
 
+    bool OnOtherDown(const editor::EditorViewportPointer&) noexcept override {
+        return takeOther;
+    }
+
     void OnLeftDrag(const editor::EditorViewportPointer&) noexcept override {
+        ++drags;
     }
 
     void OnLeftUp(const editor::EditorViewportPointer&) noexcept override {
+        ++ups;
     }
 
     void OnLeftLost() noexcept override {
+        ++losses;
     }
 
     void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {
@@ -141,6 +150,10 @@ struct RecordingInteraction final : public editor::EditorViewportInteraction {
     }
 
     bool takeLeft = false;
+    bool takeOther = false;
+    int32 drags = 0;
+    int32 ups = 0;
+    int32 losses = 0;
     int32 clicks = 0;
     int32 marquees = 0;
     editor::EditorViewportClick lastClick{};
@@ -553,6 +566,44 @@ TEST(EditorViewport_ViewClickRules) {
     CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left));
     CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left));
     CHECK(hook.clicks == 2);
+    view.SetInteraction(nullptr);
+}
+
+// hook이 받은 오른쪽·가운데 누름은 뗄 때까지 hook 몫이다: 카메라가 움직이지 않고, 다른 단추를 떼도
+// 끝나지 않고, 포인터를 잃으면 잃음이다. 받지 않으면 카메라 조작이다.
+TEST(EditorViewport_ViewHookTakesOtherButtons) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    RecordingInteraction hook;
+    hook.takeOther = true;
+    view.SetInteraction(&hook);
+    const uint64 revision = view.Navigation().Revision();
+    const Vec2 moved = ViewTestCenter + Vec2(20.0f, 0.0f);
+    int32 taken = 0;
+    for (const input::MouseButton button :
+         {input::MouseButton::Right, input::MouseButton::Middle}) {
+        ++taken;
+        CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, button));
+        CHECK(!view.Navigation().AnyButtonDown());
+        CHECK(bench.Pointer(ui::PointerEventType::Move, moved, button));
+        CHECK(bench.Pointer(ui::PointerEventType::Down, moved, input::MouseButton::Left));
+        CHECK(bench.Pointer(ui::PointerEventType::Up, moved, input::MouseButton::Left));
+        CHECK(hook.ups == taken - 1);
+        CHECK(bench.Pointer(ui::PointerEventType::Up, moved, button));
+        CHECK(hook.drags == taken && hook.ups == taken);
+    }
+
+    CHECK(view.Navigation().Revision() == revision);
+    CHECK(hook.clicks == 0);
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
+    view.OnPointerCaptureLost(ui::PointerSource::Mouse, 0, 0);
+    CHECK(hook.losses == 1);
+
+    hook.takeOther = false;
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
+    CHECK(view.Navigation().AnyButtonDown());
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Right));
     view.SetInteraction(nullptr);
 }
 

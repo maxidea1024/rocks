@@ -87,6 +87,14 @@ public:
         return child->ArrangeIfNeeded(area.MakeChild(size, {1, 0, 0, 1, x, y}, {}, {}));
     }
 
+    // 커서를 따라 옮긴다(Docs/Design/UiToolkit 20.17절).
+    void MoveTo(Vec2 point) noexcept {
+        if (point_ != point) {
+            point_ = point;
+            InvalidateArrangement();
+        }
+    }
+
     // 커서에 붙는 툴팁은 커서가 놓인 모니터 안에 놓는다(UE CalculateTooltipWindowPosition). 소유자
     // 아래 툴팁(키보드·상호작용)은 소유자의 왼쪽 위를 쓴다(호스트 기본).
     void SetPopupArea(const Optional<Box2<float>>& area) noexcept override {
@@ -254,6 +262,12 @@ void Application::ObserveToolTip(const PointerEvent& event, Element* hit,
             state.revision == owner->ToolTipRevision()) {
             state.point = event.position;
             state.leaveDue = 0;
+            // 상호작용하는 툴팁은 포인터가 들어갈 수 있게 제자리에 둔다.
+            auto* layer = ElementCast<ToolTipLayer>(state.layer.Get());
+            if (layer != nullptr && !owner->IsToolTipInteractive()) {
+                layer->MoveTo(event.position);
+            }
+
             return;
         }
 

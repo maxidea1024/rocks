@@ -698,6 +698,12 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
         return Result<ContentHash>::Failure(sites.Error());
     }
 
+    // 노드를 보이는 번역만 쓴다(보통 머티리얼의 키는 바뀌지 않는다). 그 번역의 속성은 위의 속성과
+    // 그래프에서 정해진다.
+    if (!(desc.previewNode == Guid{})) {
+        writer.WriteGuid(desc.previewNode);
+    }
+
     return writer.Finish();
 }
 

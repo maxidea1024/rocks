@@ -19,7 +19,8 @@ bool PixelsMatch(const UiTextureDesc& desc, Span<const uint8> pixels) noexcept {
 
 NullUiRenderer::NullUiRenderer(Allocator& allocator) noexcept
     : UiRenderer(allocator), allocator_(allocator), textures_(allocator), windows_(allocator),
-      materials_(allocator), captures_(allocator), contentMarks_(allocator) {
+      materials_(allocator), captures_(allocator), valueRequests_(allocator),
+      contentMarks_(allocator) {
 }
 
 Result<UiWindowSurfaceId>
@@ -345,6 +346,79 @@ Result<void> NullUiRenderer::TakeCapture(uint64 capture, Array<uint8>& rgba) noe
     }
 
     return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<uint64> NullUiRenderer::RequestMaterialValues(UiMaterialId material, uint32 width,
+                                                     uint32 height) noexcept {
+    if (!materials_.IsValid(material)) {
+        return Result<uint64>::Failure(ErrorCode::NotFound);
+    }
+
+    if (width == 0 || height == 0 || width > MaxMaterialValueSize ||
+        height > MaxMaterialValueSize) {
+        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint64 id = ++nextValueRequest_;
+    if (auto added = valueRequests_.TryPushBack({id, width, height}); !added) {
+        return Result<uint64>::Failure(added.Error());
+    }
+
+    ++stats_.materialValueRequests;
+    return Result<uint64>::Success(id);
+}
+
+Result<void> NullUiRenderer::TakeMaterialValues(uint64 request,
+                                                Array<LinearColor>& values) noexcept {
+    for (usize index = 0; index < valueRequests_.Size(); ++index) {
+        const ValueRequest found = valueRequests_[index];
+        if (found.id != request) {
+            continue;
+        }
+
+        if (materialValueState_ == ErrorCode::NotReady) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        if (auto removed = valueRequests_.TryRemoveAt(index); !removed) {
+            return removed;
+        }
+
+        if (materialValueState_ != ErrorCode::None) {
+            return Result<void>::Failure(materialValueState_);
+        }
+
+        if (auto resized = values.TryResize(static_cast<usize>(found.width) * found.height);
+            !resized) {
+            return resized;
+        }
+
+        for (LinearColor& value : values) {
+            value = materialValue_;
+        }
+
+        return Result<void>::Success();
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+void NullUiRenderer::CancelMaterialValues(uint64 request) noexcept {
+    for (usize index = 0; index < valueRequests_.Size(); ++index) {
+        if (valueRequests_[index].id == request) {
+            (void)valueRequests_.TryRemoveAt(index);
+            return;
+        }
+    }
+}
+
+usize NullUiRenderer::LiveMaterialValueRequests() const noexcept {
+    return valueRequests_.Size();
+}
+
+void NullUiRenderer::SetMaterialValue(const LinearColor& value, ErrorCode state) noexcept {
+    materialValue_ = value;
+    materialValueState_ = state;
 }
 
 Result<void> NullUiRenderer::Flush() noexcept {

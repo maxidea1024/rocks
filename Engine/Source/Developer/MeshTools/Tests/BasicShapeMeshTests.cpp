@@ -1,3 +1,5 @@
+#include <Core/Math/IntVector.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <MeshSource/MeshSourceValidation.h>
@@ -17,9 +19,11 @@ namespace basic_shape_mesh_tests_file {
 namespace {
 
 constexpr float ShapeTolerance = 1.0e-4f;
-constexpr BasicShape AllShapes[BasicShapeCount] = {BasicShape::Cube, BasicShape::Sphere,
+// 면 법선(넓이의 두 배 길이)에 곱한 거리의 허용 오차다.
+constexpr double HullPlaneTolerance = 1.0e-2;
+constexpr BasicShape AllShapes[BasicShapeCount] = {BasicShape::Cube,     BasicShape::Sphere,
                                                    BasicShape::Cylinder, BasicShape::Cone,
-                                                   BasicShape::Plane};
+                                                   BasicShape::Plane,    BasicShape::ShaderBall};
 
 bool NearFloat(float a, float b, float tolerance = ShapeTolerance) noexcept {
     return math::Abs(a - b) <= tolerance;
@@ -159,6 +163,80 @@ TEST(BasicShape_ShapeDetails) {
     CHECK(cone.Count(MeshElement::Polygon) == BasicShapeSides + 1);
 }
 
+// ShaderBall: 닫힌 회전체다. 모든 변이 삼각형 둘을 나누고, 홈의 가장자리는 각지고 공과 받침은
+// 매끄럽다.
+TEST(BasicShape_ShaderBallIsClosedAndSmooth) {
+    SystemAllocator allocator;
+    MeshSource ball(allocator);
+    REQUIRE(BuildBasicShapeMesh(BasicShape::ShaderBall, ball));
+    // 닫힌 구면 위상이다(V − E + F = 2).
+    CHECK(ball.Count(MeshElement::Vertex) + ball.Count(MeshElement::Polygon) ==
+          ball.Count(MeshElement::Edge) + 2);
+    // 모든 변을 삼각형 둘이 나누고(닫힌 면), 두 삼각형은 변을 반대로 지난다(감김이 같다).
+    Array<IntVec2> uses(allocator);
+    REQUIRE(uses.TryResize(ball.Count(MeshElement::Edge)));
+    // 두 꼭짓점(작은 번호 먼저)으로 변 번호를 찾는다.
+    const auto edgeKey = [](uint32 first, uint32 second) noexcept {
+        return (static_cast<uint64>(math::Min(first, second)) << 32) | math::Max(first, second);
+    };
+    HashMap<uint64, usize> edges(allocator);
+    REQUIRE(edges.Reserve(uses.Size()));
+    for (usize edge = 0; edge < uses.Size(); ++edge) {
+        REQUIRE(edges.Insert(edgeKey(ball.Edges()[edge].first, ball.Edges()[edge].second),
+                             usize{edge}));
+    }
+
+    for (uint32 polygon = 0; polygon < ball.Count(MeshElement::Polygon); ++polygon) {
+        const Span<const uint32> corners = ball.PolygonCorners(polygon);
+        for (usize index = 0; index < corners.Size(); ++index) {
+            const uint32 from = ball.CornerVertices()[corners[index]];
+            const uint32 to = ball.CornerVertices()[corners[(index + 1) % corners.Size()]];
+            const usize* edge = edges.Find(edgeKey(from, to));
+            REQUIRE(edge != nullptr);
+            ++(ball.Edges()[*edge].first == from ? uses[*edge].x : uses[*edge].y);
+        }
+    }
+
+    for (const IntVec2& use : uses) {
+        CHECK(use == IntVec2(1, 1));
+    }
+
+    const uint32 normal = ball.FindAttribute(MeshElement::Corner, MeshAttributeName::Normal);
+    const Vec3 center(0.0f, 0.0f, 10.0f);
+    uint32 onBall = 0;
+    // 홈 위쪽 가장자리(위 극에서 98°)의 코너다. 공의 법선과 홈 벽의 법선으로 나뉜다.
+    const float lipAngle = math::DegreesToRadians(98.0f);
+    const float lipZ = 10.0f + 40.0f * math::Cos(lipAngle);
+    uint32 lipBall = 0;
+    uint32 lipWall = 0;
+    for (uint32 corner = 0; corner < ball.Count(MeshElement::Corner); ++corner) {
+        const Vec3 position = ball.Positions()[ball.CornerVertices()[corner]];
+        const Vec3 fromCenter = position - center;
+        const Vec3 n = ball.GetVec3(normal, 0, corner);
+        // 위쪽 공은 홈 위에 있다. 법선이 중심에서 뻗는다.
+        if (position.z > 10.0f) {
+            ++onBall;
+            CHECK(NearFloat(fromCenter.Length(), 40.0f, 1.0e-3f));
+            CHECK(NearFloat(Dot(n, fromCenter), 40.0f, 1.0e-3f));
+        }
+
+        if (NearFloat(position.z, lipZ, 1.0e-3f) &&
+            NearFloat(fromCenter.Length(), 40.0f, 1.0e-3f)) {
+            const float outward = Dot(n, fromCenter) / 40.0f;
+            CHECK(NearFloat(outward, 1.0f) || NearFloat(outward, 0.0f));
+            ++(outward > 0.5f ? lipBall : lipWall);
+        }
+
+        // 바닥은 평평하다.
+        if (position.x == 0.0f && position.y == 0.0f && position.z < 0.0f) {
+            CHECK(NearFloat(n.z, -1.0f));
+        }
+    }
+
+    CHECK(onBall > 0);
+    CHECK(lipBall > 0 && lipWall == lipBall);
+}
+
 TEST(BasicShape_RejectsNonEmptyMesh) {
     SystemAllocator allocator;
     MeshSource mesh(allocator);
@@ -192,8 +270,11 @@ TEST(BasicShape_Collision) {
             REQUIRE(collision.convexes.Size() == 1);
             REQUIRE(convexes.Size() == 1);
             const ConvexGeometry& hull = convexes[0];
-            CHECK(hull.vertices.Size() ==
-                  (shape == BasicShape::Cone ? BasicShapeSides + 1 : BasicShapeSides * 2));
+            if (shape != BasicShape::ShaderBall) {
+                CHECK(hull.vertices.Size() ==
+                      (shape == BasicShape::Cone ? BasicShapeSides + 1 : BasicShapeSides * 2));
+            }
+
             REQUIRE(hull.indices.Size() % 3 == 0);
             for (usize index = 0; index < hull.indices.Size(); index += 3) {
                 const Vec3d a = hull.vertices[hull.indices[index]];
@@ -202,6 +283,11 @@ TEST(BasicShape_Collision) {
                 const Vec3d centroid = (a + b + c) / 3.0;
                 // 바깥 방향 ≈ 삼각형 중심(원점이 도형 안) — cross·바깥 < 0이 바깥 앞면.
                 CHECK(Dot(Cross(b - a, c - a), centroid) < 0.0);
+                // 볼록이다: 어떤 정점도 면 바깥에 없다.
+                const Vec3d outward = Cross(c - a, b - a);
+                for (const Vec3d& vertex : hull.vertices) {
+                    CHECK(Dot(outward, vertex - a) <= HullPlaneTolerance);
+                }
             }
         }
         }

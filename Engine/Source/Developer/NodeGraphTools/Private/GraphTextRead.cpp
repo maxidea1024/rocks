@@ -252,6 +252,13 @@ public:
         }
 
         if (auto read =
+                Optional(value, "bodyLive",
+                         [&](JsonValue v) noexcept { return ReadBool(v, layout.bodyLive); });
+            !read) {
+            return read;
+        }
+
+        if (auto read =
                 Optional(value, "showAdvanced",
                          [&](JsonValue v) noexcept { return ReadBool(v, layout.showAdvanced); });
             !read) {

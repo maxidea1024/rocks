@@ -292,6 +292,7 @@ TEST(UiRender_MaterialTableVerdictOrder) {
         CHECK(table.Format().FormatId() == TestFormatId);
         CHECK(Is(table.Find(MaterialA), UiMaterialVerdict::Draw, UiMaterialReason::None));
         const UiMaterialRow* row = table.Find(MaterialA);
+        CHECK(!row->source.freezeTime);
         REQUIRE(row->artifact != nullptr && row->constants.Size() == 4);
         CHECK(row->constants[0] == 0.5f && row->bundleId != 0);
     }
@@ -350,6 +351,20 @@ TEST(UiRender_MaterialTableVerdictOrder) {
         CHECK(Is(CreateOne(table, allocator, {}), UiMaterialVerdict::Skip,
                  UiMaterialReason::Incomplete));
     }
+}
+
+// 시간 멈춤은 사본에도 있다(에디터의 노드 미리보기).
+TEST(UiRender_MaterialSourceKeepsFrozenTime) {
+    SystemAllocator allocator;
+    const TestMaterial material(allocator, {});
+    REQUIRE(material.ready);
+    UiMaterialDesc desc;
+    desc.artifacts = material.artifacts.View();
+    desc.formatArtifacts = material.formatArtifacts.View();
+    desc.freezeTime = true;
+    auto copied = UiMaterialSource::TryCopy(desc, allocator);
+    REQUIRE(copied);
+    CHECK(copied.Value().freezeTime);
 }
 
 TEST(UiRender_MaterialTableTextureInputs) {

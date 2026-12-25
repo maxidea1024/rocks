@@ -287,8 +287,10 @@ public:
     // 셸 색인에 없는 에셋 preview를 original의 사본으로 쿠킹하게 한다(22.10절 EPS19 — 편집기가 자기
     // 창에만 보일 모습). absolutePath는 EditorPackageSet::WriteAliasCopy(original, preview, ...)가
     // 쓴 파일이다. 타입과 Primary 판정은 original의 것이고, 의존은 사본의 것까지 함께 쿠킹한다.
-    // 이미 있으면 바꾸고, 파일 규칙은 SetEditedCopy와 같다. ClearEditedCopy(preview)로 거두면 그
-    // 뒤 preview의 준비는 NotFound다.
+    // 머티리얼의 용도(누가 쓰는가)는 original의 것이다. use는 사본을 어떻게 보이는가다(EPS20):
+    // 보이는 스킨 메시가 쓰는 셰이더를 더하고, 노드 하나만 보이게 한다. 이미 있으면 바꾸고(같은
+    // 파일이어도 된다), 파일 규칙은 SetEditedCopy와 같다. ClearEditedCopy(preview)로 거두면 그 뒤
+    // preview의 준비는 NotFound다.
     //
     // 사용 예:
     //   (void)packages.WriteAliasCopy(material, preview, path);
@@ -297,8 +299,8 @@ public:
     //
     // 오류: preview가 색인에 있거나 편집본으로 쓰임 AlreadyExists, original이 null이거나 preview와
     // 같음 InvalidArgument, original이 색인에 없음 NotFound, 나머지는 SetEditedCopy와 같다.
-    Result<void> SetPreviewCopy(AssetId preview, AssetId original,
-                                StringView absolutePath) noexcept;
+    Result<void> SetPreviewCopy(AssetId preview, AssetId original, StringView absolutePath,
+                                const AssetCopyUse& use = {}) noexcept;
 
     // asset의 편집본이나 미리보기 사본을 거둔다(없으면 무동작). 오류는 SetEditedCopy와 같다(할당은
     // 하지 않는다).

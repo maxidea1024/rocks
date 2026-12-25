@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetDatabase/AssetCopyUse.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <AssetRuntime/PackageReader.h>
@@ -121,6 +122,11 @@ struct AssetIndexEntry {
     // 같은 AssetId·같은 경로 키가 다른 파일에도 있다(조회에서 AlreadyExists — 7.1절 13).
     bool duplicateId = false;
     bool duplicatePath = false;
+    // 이 항목이 다른 에셋의 미리보기 사본이면 그 원본이다(MarkCopy — 22.10절 EPS20). 파일에서 읽은
+    // 항목은 null이다.
+    AssetId copyOf{};
+    // 그 사본을 어떻게 보이는가다(사본이 아니면 기본값).
+    AssetCopyUse copyUse{};
 };
 
 // 색인 진단 하나다(4.6절 코드). fileName은 mount Content 상대 이름(경로 진단)이다.
@@ -433,6 +439,19 @@ public:
     // 사용 예:
     //   index.AdoptContentHashes(snapshot, cookedIds.View());
     void AdoptContentHashes(const AssetIndex& from, Span<const AssetId> ids) noexcept;
+
+    // copy 항목이 original의 미리보기 사본임을 적는다(22.10절 EPS20 — 원천의 스냅숏에만 쓴다).
+    // 아무도 가리키지 않는 사본의 용도를 원본의 참조자에서 얻게 한다. use는 그 사본을 어떻게
+    // 보이는가다(use.shownOn은 색인에 없어도 된다). 그 항목을 다시 읽으면 둘 다 지워진다. 할당하지
+    // 않고 Revision을 바꾸지 않는다.
+    //
+    // 사용 예:
+    //   (void)snapshot.Refresh(files, mount, fileName, options);
+    //   if (auto marked = snapshot.MarkCopy(preview, material, use); !marked) { ... }
+    //
+    // 오류: original이 null이거나 copy와 같음 InvalidArgument, copy 항목이 없거나 둘 이상이면
+    // FindById의 오류.
+    Result<void> MarkCopy(AssetId copy, AssetId original, const AssetCopyUse& use = {}) noexcept;
 
     // directory(마운트 "/Game"·"/Engine" 또는 논리 경로) 아래 항목을 out에 붙인다(경로 키 순).
     // 빈 directory는 모든 마운트다(4.7절 4). recursive가 거짓이면 바로 아래만이다(빈 directory는

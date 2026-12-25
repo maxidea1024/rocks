@@ -20,6 +20,8 @@
 #include "MaterialPaletteFeed.h"
 #include "MaterialPinPresenter.h"
 #include "MaterialStatsListing.h"
+#include "NodePreviews/MaterialNodePreviews.h"
+#include "NodePreviews/MaterialNodeViewing.h"
 #include "Preview/MaterialPreview.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -37,6 +39,7 @@
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorBackend/GraphEditing/GraphNodeEditing.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/PreviewSceneTab.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphEditorCommandIds.h>
@@ -51,6 +54,7 @@
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <NodeGraphTools/GraphText.h>
 #include <Object/ObjectRegistry.h>
+#include <PlatformWindow/RemoteSession.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiCore/Styles/FontStyle.h>
@@ -191,7 +195,15 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
     }
 
     if (built) {
+        built = BuildNodePreviews(args);
+    }
+
+    if (built) {
         built = BuildDocks(args);
+    }
+
+    if (built) {
+        built = BuildNodeViewing(args);
     }
 
     if (built) {
@@ -350,6 +362,48 @@ Result<void> MaterialEditorWindow::BuildPalette(const MaterialEditorWindowArgs& 
                                *canvas_, args.editor->details.shaper);
 }
 
+Result<MaterialFlatServices>
+MaterialEditorWindow::MakeFlatServices(const MaterialEditorWindowArgs& args) noexcept {
+    const AssetEditorPreviewArgs& preview = args.editor->preview;
+    MaterialFlatServices services;
+    if (preview.scenes != nullptr) {
+        auto materials = MakeShellMaterialAccess(allocator_, *preview.scenes);
+        if (!materials) {
+            return Result<MaterialFlatServices>::Failure(materials.Error());
+        }
+
+        services.materials = Move(materials.Value());
+    }
+
+    if (preview.textures != nullptr) {
+        auto textures = MakeShellNodeTextureAccess(allocator_, *preview.textures);
+        if (!textures) {
+            return Result<MaterialFlatServices>::Failure(textures.Error());
+        }
+
+        services.textures = Move(textures.Value());
+    }
+
+    services.renderer = preview.renderer;
+    services.isRealtime = !platform::IsRemoteSession();
+    if (args.openSettings != nullptr && args.openSettings->IsBound() &&
+        preview.settings != nullptr) {
+        services.openSettings = Delegate<void()>::CreateLambda(
+            [open = args.openSettings, settings = preview.settings]() noexcept {
+                open->Execute(*settings);
+            });
+    }
+
+    if (!services.CanDraw()) {
+        Log::Info(LogEditorMaterial,
+                  "The material {Asset} has no preview as a User Interface material: this run "
+                  "cannot draw it",
+                  asset_);
+    }
+
+    return Result<MaterialFlatServices>::Success(Move(services));
+}
+
 Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& args) noexcept {
     const SharedPtr<ui::TextShaper>& shaper = args.editor->details.shaper;
     auto docks = SharedPtr<ui::DockManager>::TryMake(allocator_, allocator_);
@@ -358,7 +412,13 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
         return Result<void>::Failure(!docks ? docks.Error() : preview.Error());
     }
 
-    if (auto built = preview.Value()->Build(*args.editor, *args.preferences, apply_.Get());
+    auto flat = MakeFlatServices(args);
+    if (!flat) {
+        return Result<void>::Failure(flat.Error());
+    }
+
+    if (auto built = preview.Value()->Build(*args.editor, *args.preferences, apply_.Get(),
+                                            args.viewports, Move(flat.Value()));
         !built) {
         return built;
     }
@@ -441,9 +501,13 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
         ready = area.SetTabIcon(MaterialEditorFindResultsTab, panel_icons::FindResults);
     }
 
+    if (ready) {
+        ready = RegisterPreviewScene(args, area);
+    }
+
     // 기본 배치: 가운데 Graph, 왼쪽 기둥(위 Viewport·아래 Details), 오른쪽 옆줄에 접은 Palette,
     // Graph 아래 Stats, Viewport·Graph 탭 줄 숨김(UE). Stats와 Find Results는 같은 자리를 선언해 한
-    // 묶음이 된다.
+    // 묶음이 된다. 닫아 둔 Preview Scene Settings의 자리는 Details와 같은 묶음이다(UE).
     if (ready) {
         ready = area.OpenTab(MaterialEditorGraphTab);
     }
@@ -481,6 +545,11 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
                                     ui::DockSide::Bottom, MaterialEditorBottomShare);
     }
 
+    if (ready && previewScene_) {
+        ready = area.SetClosedPlace(MaterialEditorPreviewSceneTab, MaterialEditorDetailsTab,
+                                    ui::DockSide::Center);
+    }
+
     if (ready) {
         ready = area.SetHideTabWell(MaterialEditorViewportTab, true);
     }
@@ -494,6 +563,10 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     }
 
     docks_ = Move(docks.Value());
+    if (previewScene_) {
+        ConnectPreviewSceneTab(*preview_->Viewport(), docks_, MaterialEditorPreviewSceneTab);
+    }
+
     return Result<void>::Success();
 }
 
@@ -514,7 +587,9 @@ Result<void> MaterialEditorWindow::BuildCommands(const MaterialEditorWindowArgs&
                                       {.canvas = WeakPtr<GraphCanvas>(canvas_),
                                        .docks = WeakPtr<ui::DockManager>(docks_),
                                        .find = WeakPtr<GraphFindResults>(find_),
-                                       .apply = WeakPtr<MaterialApplyFlow>(apply_)},
+                                       .apply = WeakPtr<MaterialApplyFlow>(apply_),
+                                       .previews = WeakPtr<MaterialNodePreviews>(nodePreviews_),
+                                       .viewing = WeakPtr<MaterialNodeViewing>(viewing_)},
                                       output.Value());
     if (!commands) {
         return Result<void>::Failure(commands.Error());
@@ -870,6 +945,9 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
     }
 
     expect(preview_ && preview_->SelfCheck(context), "the preview shows the material");
+    if (!SelfCheckPreviewScene(context)) {
+        passed = false;
+    }
 
     // Home(세부 5): 결과 노드 하나가 골라지고 그 가운데가 보기 가운데이며 배율은 그대로다.
     const ui::CommandList& commands = *commands_;
@@ -973,6 +1051,21 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // 노드 그림(12.5b절): 결과와 경고가 노드 안에 보인다.
+    if (!SelfCheckNodePreviews(context)) {
+        passed = false;
+    }
+
+    // 노드 보기(12.5b절): 고른 노드가 뷰포트의 메시에 보이고 멈추면 돌아온다.
+    if (!SelfCheckNodeViewing(context)) {
+        passed = false;
+    }
+
+    // 평면 화면(12.5c절): UI 도메인으로 바꾸면 3D 대신 보인다.
+    if (!SelfCheckFlatPreview(context)) {
+        passed = false;
+    }
+
     // 적용(12.4절): 바꾼 뒤에만 Apply가 켜지고, Live Update를 끄면 미리보기가 멈춘다.
     if (!SelfCheckApply(context)) {
         passed = false;
@@ -992,6 +1085,11 @@ void MaterialEditorWindow::Release() noexcept {
         paletteFeed_->Stop();
     }
 
+    ReleaseNodeViewing();
+    if (previewScene_) {
+        previewScene_->Release();
+    }
+
     if (preview_) {
         preview_->Release();
     }
@@ -1001,6 +1099,7 @@ void MaterialEditorWindow::Release() noexcept {
         apply_->Stop();
     }
 
+    ReleaseNodePreviews();
     ReleaseFind();
     ReleaseStats();
     // 캔버스가 클립보드 문맥과 세션 모델에서 손을 뗀 뒤 문맥·모델을 놓는다(캔버스는 탭 생성기가

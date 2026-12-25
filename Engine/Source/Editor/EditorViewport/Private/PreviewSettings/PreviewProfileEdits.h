@@ -7,16 +7,24 @@
 #include <Meta/PropertyPathSchema.h>
 #include <Meta/TypeSchema.h>
 
+namespace rocks {
+
+struct FieldValue;
+
+} // namespace rocks
+
 namespace rocks::editor {
 
 class SettingsSectionEditing;
 struct AssetPreviewSettings;
 struct CommandHeader;
 struct CommandResult;
+struct PreviewRigState;
 
-// 미리보기 프로필 목록을 고치는 동작 넷이다(Docs/Design/MeshEditor 13.7절 2 — UE
-// SAdvancedPreviewDetailsTab의 단추·콤보). 동작마다 설정 편집 기록의 실행 취소 하나이고, 도중에
-// 실패하면 앞서 쓴 것을 되돌린다. editing은 이 객체보다 오래 산다. UI 스레드 전용이다.
+// 미리보기 프로필을 고치는 동작이다(Docs/Design/MeshEditor 13.7절 2 — UE
+// SAdvancedPreviewDetailsTab의 단추·콤보, RocksStrata 48.4절 4 — viewport의 조명 조작). 동작마다
+// 설정 편집 기록의 실행 취소 하나이고, 도중에 실패하면 앞서 쓴 것을 되돌린다. editing은 이 객체보다
+// 오래 산다. UI 스레드 전용이다.
 //
 // 사용 예:
 //   PreviewProfileEdits edits(allocator, *editing);
@@ -39,6 +47,9 @@ public:
     Result<void> Remove(usize index) noexcept;
     // 프로필을 고른다. 이미 골랐으면 기록하지 않는다. 오류는 Remove와 같다.
     Result<void> Select(usize index) noexcept;
+    // 고른 프로필의 조명 상태를 바꾼다. 다른 값만 쓰고, 같거나 목록이 비었으면 기록하지 않는다.
+    // 오류는 Add와 같다.
+    Result<void> SetRig(const PreviewRigState& rig) noexcept;
 
 private:
     // 대리 객체의 `value.{멤버}[index].…` 경로를 짓는 버퍼다.
@@ -67,6 +78,11 @@ private:
                             const Path& to, StringView skip) noexcept;
     Result<void> SetSelected(uint64 transaction, usize index) noexcept;
     Result<void> SetName(uint64 transaction, usize index, StringView name) noexcept;
+    // index 프로필의 field에 값을 쓴다.
+    Result<void> SetNumber(uint64 transaction, usize index, StringView field, float value) noexcept;
+    Result<void> SetFlag(uint64 transaction, usize index, StringView field, bool value) noexcept;
+    Result<void> SetField(uint64 transaction, usize index, StringView field,
+                          const FieldValue& value) noexcept;
 
     // Transaction 하나 안에서 edit(transaction)을 부른다. 실패하면 모두 되돌린다.
     template <class Edit>

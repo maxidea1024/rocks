@@ -91,6 +91,18 @@ public:
     // 텍스처 상태를 out에 쓴다. 연결이나 항목이 없으면 false다.
     bool Find(AssetId texture, TextureRenderInfo& out) const noexcept;
 
+    // Acquire한 texture를 UI 브러시나 UI 머티리얼이 읽을 UI 텍스처로 잇는다(화소를 복사하지
+    // 않는다). 텍스처가 새 판으로 바뀌면 TextureRenderInfo::handle이 달라진다. 그때 앞 id를 놓고
+    // 다시 잇는다. Release(texture)보다 먼저 UnshareTexture로 놓는다. 오류: 텍스처가 Ready가 아님
+    // NotReady, 2D가 아님 Unsupported, UI 렌더러의 오류.
+    //
+    // 사용 예:
+    //   auto shared = textures.ShareTexture(id);
+    //   ... brush.resource = shared.Value() ...
+    //   textures.UnshareTexture(shared.Value());
+    Result<ui::UiTextureId> ShareTexture(AssetId texture) noexcept;
+    void UnshareTexture(ui::UiTextureId texture) noexcept;
+
     // 다음 Frame에 target을 view로 그린다. 같은 target에 다시 걸면 마지막 것만 그린다. 오류: 이
     // 셸의 렌더 타깃이 아님·비유한 값 InvalidArgument, 텍스처가 Ready가 아님 NotReady, 표시
     // 셰이더가 없는 차원·형식 조합 Unsupported(다시 걸어도 같다), 할당 실패.

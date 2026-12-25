@@ -33,6 +33,10 @@ struct MaterialTranslationLinkInputs {
     const MaterialReferenceTables* references = nullptr;
     // Log에 적는 대표 에셋이다.
     AssetId asset{};
+    // 번역이 읽은 파라미터만 표에 넣는다. 끄면 번역이 읽지 않은 custom primitive data
+    // 파라미터도 넣는다(컴포넌트가 이름으로 값을 쓴다). 노드 하나의 그림이 켠다 — 그래프의
+    // 다른 곳에서 어긋난 기본값이 그림을 막지 않는다(MaterialEditor 12.5b절 MED42).
+    bool translatedOnly = false;
 };
 
 } // namespace rocks

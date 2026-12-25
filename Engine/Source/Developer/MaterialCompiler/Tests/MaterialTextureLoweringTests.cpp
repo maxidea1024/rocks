@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 #include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
 #include <MaterialCompiler/MaterialSourceWriter.h>
@@ -1235,6 +1236,69 @@ TEST(MaterialTexture_LightFunctionAtlasCompatible) {
     forced.lightFunctionAtlasCompatible = true;
     CHECK(compatible(world, forced, manipulates));
     CHECK(compatible(coordinate, forced, manipulates));
+}
+
+// 노드 미리보기(MaterialEditor 12.5b절 MED42): 텍스처 객체는 UV 0으로 표본한 색이고, 표본 노드는 첫
+// 출력(RGB)이다. 없는 텍스처는 오류다.
+TEST(MaterialTexture_PreviewSamplesTextureObject) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    TextureObjectProperties object;
+    object.texture.assetId = AssetId{BrickId};
+    const Guid texture = fixture.Add("Material.TextureObject", env.Save(object));
+    const Guid sample = fixture.Add("Material.TextureSample", env.Save(SampleOf(env, BrickId)));
+    TextureObjectProperties lost;
+    const Guid empty = fixture.Add("Material.TextureObject", env.Save(lost));
+    REQUIRE(fixture.ready);
+    const MaterialTraitsDesc traits = Traits(BlendMode::Opaque, MaterialDomain::UserInterface);
+    MaterialTranslationInput input{fixture.document, env.catalog, env.names,
+                                   traits,           TestAssetId, {}};
+    input.textures = TestTextures;
+    for (const Guid node : {texture, sample}) {
+        input.previewNode = node;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateMaterial(env.allocator, input, out));
+        REQUIRE(out.succeeded);
+        CHECK(FindSample(out) != nullptr);
+        CHECK(out.module.Textures().Size() == 1);
+        CHECK(out.previewComponents == (node == texture ? 4 : 3));
+    }
+
+    input.previewNode = empty;
+    MaterialTranslation failed(env.allocator);
+    REQUIRE(TranslateMaterial(env.allocator, input, failed));
+    CHECK(!failed.succeeded);
+    CHECK(CountErrors(failed) == 1);
+}
+
+// 표본할 길이 없는 텍스처(외부, 가상 텍스처를 켠 대상의 가상 텍스처)는 표본 노드와 같은 까닭으로
+// 거부한다.
+TEST(MaterialTexture_PreviewRejectsUnsupportedTextures) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    TextureObjectProperties object;
+    object.texture.assetId = AssetId{MovieId};
+    const Guid external = fixture.Add("Material.TextureObject", env.Save(object));
+    object.texture.assetId = AssetId{BrickId};
+    const Guid virtualTexture = fixture.Add("Material.TextureObject", env.Save(object));
+    REQUIRE(fixture.ready);
+    const MaterialTraitsDesc traits = Traits(BlendMode::Opaque, MaterialDomain::UserInterface);
+    MaterialTranslationTarget target;
+    target.virtualTexturing = true;
+    MaterialTranslationInput input{fixture.document, env.catalog, env.names,
+                                   traits,           TestAssetId, target};
+    MaterialTextureFacts textures[] = {Facts(MovieId, IrTextureKind::External), TestTextures[0]};
+    textures[1].virtualTexture = true;
+    input.textures = textures;
+    for (const Guid node : {external, virtualTexture}) {
+        input.previewNode = node;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateMaterial(env.allocator, input, out));
+        CHECK(!out.succeeded);
+        CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::PrerequisiteMissing, OutputNodeId));
+    }
 }
 
 } // namespace material_texture_lowering_tests_file

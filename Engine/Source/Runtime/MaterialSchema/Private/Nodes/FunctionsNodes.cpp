@@ -46,17 +46,20 @@ constexpr MaterialPinDefinition MaterialSamplePins[] = {
 
 constexpr MaterialNodeDefinition FunctionsDefinitions[] = {
     MaterialNode("Material.FunctionCall")
+        .Preview(MaterialNodePreviewMode::Hidden)
         .AssetReferences(FunctionReference)
         .Properties(&GeneratedType<FunctionCallProperties>::Schema)
         .DynamicPins(&FunctionCallDynamicPins)
         .Menu("Function Call", "Functions", "Functions MaterialFunctionCall", "Function Call."),
     MaterialNode("Material.FunctionInput")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<FunctionInputProperties>::Schema)
         .TextDefaults(FunctionInputTextDefaults)
         .DynamicPins(&FunctionInputDynamicPins)
         .Menu("Function Input", "Functions", "Functions", "Function Input.")
         .GraphKinds(ToMask(MaterialGraphKind::Function)),
     MaterialNode("Material.FunctionOutput")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<FunctionOutputProperties>::Schema)
         .TextDefaults(FunctionOutputTextDefaults)
         .Pins(FunctionOutputPins)

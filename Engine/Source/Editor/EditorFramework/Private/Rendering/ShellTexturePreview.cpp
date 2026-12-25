@@ -72,6 +72,23 @@ bool ShellTexturePreview::Find(AssetId texture, TextureRenderInfo& out) const no
     return textures != nullptr && textures->Find(texture, out);
 }
 
+Result<ui::UiTextureId> ShellTexturePreview::ShareTexture(AssetId texture) noexcept {
+    TextureRenderInfo info;
+    if (!Find(texture, info) || info.state != TextureRenderState::Ready) {
+        return Result<ui::UiTextureId>::Failure(ErrorCode::NotReady);
+    }
+
+    if (info.dimension != graphics::TextureDimension::Texture2D) {
+        return Result<ui::UiTextureId>::Failure(ErrorCode::Unsupported);
+    }
+
+    return scenes_.ShareTexture(info.handle, info.width, info.height);
+}
+
+void ShellTexturePreview::UnshareTexture(ui::UiTextureId texture) noexcept {
+    scenes_.ReleaseSharedTexture(texture);
+}
+
 Result<void> ShellTexturePreview::Draw(ui::UiTextureId target,
                                        const TexturePreviewView& view) noexcept {
     if (scenes_.RenderTargetHandle(target).IsNull() || !IsFiniteView(view)) {

@@ -4,9 +4,10 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "MaterialDependencies.h"
 #include "MaterialShaderReport.h"
 
-#include <AssetDatabase/EditorPackageStamp.h>
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
@@ -55,12 +56,16 @@ struct MaterialDiagnosisChange {
     bool statistics = false;
     // 진단이나 그 노드 이름이다.
     bool diagnostics = false;
+    // 노드에 붙일 진단이다(Marks).
+    bool marks = false;
+    // 셰이더 수다(ShaderCount).
+    bool shaderCount = false;
     // 마지막에 알린 것과 다른 오류가 있다. 고친 뒤 다시 낸 같은 오류는 새 오류지만, 편집하는 동안
     // 다시 컴파일해 돌아온 같은 셰이더 오류는 아니다.
     bool newErrors = false;
 
     bool IsAny() const noexcept {
-        return statistics || diagnostics;
+        return statistics || diagnostics || marks;
     }
 };
 
@@ -100,6 +105,17 @@ public:
     // 번역하다 난 시스템 오류(앞 결과는 비운다). 그래프의 잘못은 오류가 아니라 진단이다.
     Result<MaterialDiagnosisChange> Update() noexcept;
 
+    // 뷰포트로 볼 노드다(0이면 없다 — 12.5b절 MED48). 다음 Update가 그 노드만 볼 때의 오류를 함께
+    // 찾아 Marks에 더한다.
+    void SetViewedNode(Guid node) noexcept {
+        viewedNode_ = node;
+    }
+
+    // SetViewedNode가 노드를 바꾼 뒤 아직 Update하지 않았는지다.
+    bool HasViewChange() const noexcept {
+        return !(viewedNode_ == examinedNode_);
+    }
+
     // 지난 Update가 읽은 함수·텍스처·파라미터 모음과 그 부모가 그 뒤에 바뀌었는지다. 머티리얼
     // 자신은 보지 않는다(쓰는 쪽이 문서 revision을 본다).
     bool HasDependencyChanges() const noexcept;
@@ -114,6 +130,12 @@ public:
     // 오류가 먼저, 경고가 나중이다. 그 안에서는 번역기가 낸 순서다. Info는 없다.
     const nodegraph::GraphDiagnosticList& Diagnostics() const noexcept {
         return found_.diagnostics;
+    }
+
+    // 노드에 붙일 진단이다: Diagnostics에, 볼 노드에서만 나는 오류를 더했다. 결과 노드에 닿지 않는
+    // 노드도 볼 수 있으므로 머티리얼에는 없는 오류가 있다.
+    const nodegraph::GraphDiagnosticList& Marks() const noexcept {
+        return marks_;
     }
 
     // 진단 index의 노드 제목이다(노드가 없으면 비었다).
@@ -134,9 +156,19 @@ public:
         return found_.statistics;
     }
 
+    // 지금 그래프로 컴파일해 둔 셰이더 수다. 오류가 있거나 아직 컴파일하지 않았으면 0이다.
+    uint32 ShaderCount() const noexcept {
+        return found_.shaderCount;
+    }
+
     // 셰이더로 컴파일하는 원문이다(번역 오류가 있으면 비었다).
     StringView ShaderSource() const noexcept {
         return translated_.source.View();
+    }
+
+    // 볼 노드의 원문이다(볼 노드가 없거나 번역 오류가 있으면 비었다 — 시험).
+    StringView ViewShaderSource() const noexcept {
+        return view_.source.View();
     }
 
     // 지금까지 번역한 수다(시험).
@@ -156,6 +188,7 @@ private:
         Array<String> titles;
         usize errors = 0;
         Optional<MaterialStatistics> statistics;
+        uint32 shaderCount = 0;
         // 번역 결과만 쓴다: 셰이더 원문과 그 줄의 노드다.
         String source;
         Array<material::MaterialSourceLocation> locations;
@@ -163,8 +196,12 @@ private:
         Array<material::MaterialExpandedSite> expandedSites;
     };
 
-    Result<void> Examine(Findings& out, bool& unchanged) noexcept;
-    Result<void> Translate(const MaterialTranslationPrepared& prepared, Findings& out) noexcept;
+    // view는 볼 노드의 결과다. 바뀌지 않은 것은 채우지 않고 unchanged·isViewUnchanged로 알린다.
+    Result<void> Examine(Findings& out, bool& unchanged, Findings& view,
+                         bool& isViewUnchanged) noexcept;
+    // node가 0이면 머티리얼, 아니면 그 노드의 보기를 번역한다.
+    Result<void> Translate(const MaterialTranslationPrepared& prepared, Guid node,
+                           Findings& out) noexcept;
     Result<void> ReadStatistics(const material::MaterialTranslation& translation,
                                 Findings& out) const noexcept;
     // from의 severity 진단을 노드 제목과 함께 out에 더한다.
@@ -174,22 +211,29 @@ private:
                          nodegraph::GraphDiagnosticSeverity severity, Findings& out) const noexcept;
     // 셰이더 오류와 번역 결과를 합쳐 found_를 바꾼다.
     Result<MaterialDiagnosisChange> Present() noexcept;
-    Result<void> Combine(const MaterialShaderReport& shaders, Findings& out) const noexcept;
-    Result<void> AddShaderErrors(Span<const MaterialErrorLine> errors,
+    // translated에 그 원문의 셰이더 결과를 더해 out에 담는다. verdict는 셰이더 결과다.
+    Result<void> Combine(const Findings& translated, Findings& out,
+                         MaterialShaderVerdict& verdict) const noexcept;
+    Result<void> AddShaderErrors(const Findings& translated, Span<const MaterialErrorLine> errors,
                                  Findings& out) const noexcept;
+    // material의 진단과 view에만 있는 오류를 out에 담는다.
+    static Result<void> JoinMarks(const Findings& material, const Findings& view,
+                                  nodegraph::GraphDiagnosticList& out) noexcept;
     // found_의 오류가 마지막에 알린 것과 다르면 기억하고 true다.
     Result<bool> NoteErrors(MaterialShaderVerdict verdict) noexcept;
     static Result<void> AddFinding(const nodegraph::GraphDiagnostic& diagnostic, String&& title,
                                    Findings& out) noexcept;
-    Result<void> StampDependencies(const MaterialTranslationPrepared& prepared) noexcept;
     MaterialDiagnosisChange Compare(const Findings& next) const noexcept;
 
     Allocator& allocator_;
     Sources sources_;
     // 마지막 번역의 결과다.
     Findings translated_;
+    // 볼 노드의 마지막 번역 결과다(볼 노드가 없으면 비었다).
+    Findings view_;
     // 보이는 결과다(셰이더 오류를 더했다).
     Findings found_;
+    nodegraph::GraphDiagnosticList marks_;
     // 마지막에 알린 오류와 그것이 셰이더 오류인지다.
     Array<MaterialErrorLine> reported_;
     bool reportedShaders_ = false;
@@ -201,9 +245,12 @@ private:
     // 파라미터 기본값처럼 셰이더에 들지 않는 값을 빼지만 진단은 그 값도 본다.
     Optional<ContentHash> key_;
     ContentHash properties_{};
+    Guid viewedNode_{};
+    // 마지막 Update가 본 viewedNode_다.
+    Guid examinedNode_{};
     // 머티리얼의 에셋이다(첫 번역 뒤).
     AssetId asset_{};
-    Array<EditorPackageStamp> dependencies_;
+    MaterialDependencies dependencies_;
     uint32 translations_ = 0;
 };
 

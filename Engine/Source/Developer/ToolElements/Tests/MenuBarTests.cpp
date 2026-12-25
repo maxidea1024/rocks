@@ -95,6 +95,8 @@ struct MenuBench {
     bool checked = true;
     // 참이면 File 메뉴 끝에 위젯 칸(Find — 초점 받는 단추)을 더한다.
     bool withWidget = false;
+    // Save가 메뉴를 닫지 않는다.
+    bool saveKeepsOpen = false;
     SharedPtr<Button> menuWidget;
 
     bool Build() noexcept {
@@ -137,7 +139,8 @@ struct MenuBench {
                     Text::FromValue("Save"),
                     {.execute = Delegate<void()>::CreateLambda([this]() noexcept { ++saved; }),
                      .icon = SaveIcon,
-                     .toolTip = Text::FromValue("Saves the level")},
+                     .toolTip = Text::FromValue("Saves the level"),
+                     .keepsMenuOpen = saveKeepsOpen},
                     {.key = input::Key::S, .control = true});
                 menu.AddEntry(Text::FromValue("Disabled"),
                               {.canExecute = Delegate<bool()>::CreateLambda(
@@ -500,6 +503,22 @@ TEST(ToolElements_MenuBarOpensSwitchesAndClosesOnExecute) {
     auto outside = bench.app.RoutePointer({PointerEventType::Down, {350, 250}});
     REQUIRE(outside);
     CHECK(bench.bar->OpenIndex() == IndexNone);
+}
+
+// keepsMenuOpen 항목은 고를 때마다 실행하고 메뉴는 그대로다. 다른 항목은 전처럼 닫는다.
+TEST(ToolElements_MenuEntryKeepsMenuOpen) {
+    MenuBench bench;
+    bench.saveKeepsOpen = true;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.Click(*bench.bar->Button(0)) && bench.Frame());
+    REQUIRE(bench.FilePanel() != nullptr);
+    REQUIRE(bench.Click(*RowAt(*bench.FilePanel(), 0)) && bench.Frame());
+    CHECK(bench.saved == 1 && bench.FilePanel() != nullptr);
+    REQUIRE(bench.Click(*RowAt(*bench.FilePanel(), 0)) && bench.Frame());
+    CHECK(bench.saved == 2 && bench.FilePanel() != nullptr);
+
+    REQUIRE(bench.Click(*RowAt(*bench.FilePanel(), 7)) && bench.Frame());
+    CHECK(bench.FilePanel() == nullptr);
 }
 
 TEST(ToolElements_MenuWindowChromeHostsMenuBarPopups) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Preview/MaterialEditorPreferences.h"
+#include "Preview/MaterialSettingsOpener.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
@@ -15,6 +16,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetPreSaveHook.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <Object/AssetId.h>
@@ -25,12 +27,18 @@ class MaterialCookCatalog;
 class NamePool;
 } // namespace rocks
 
+namespace rocks::render {
+class EngineShaderHost;
+} // namespace rocks::render
+
 namespace rocks::editor {
 
 class AssetKindRegistry;
 class EditorNotifications;
+class EditorViewportModuleApi;
 class GraphVisualRegistry;
 class MaterialEditorWindow;
+class MaterialNodePreviewBundles;
 class MenuFillContext;
 class ShellExtensions;
 class ShellHostProfile;
@@ -69,6 +77,12 @@ public:
         MenuRegistry& menus;
         // 새 머티리얼 만들기 실패 알림이다(null이면 로그만 — 시험).
         EditorNotifications* notifications = nullptr;
+        // 미리보기 조명을 저장할 모듈이다(없으면 그 창에만 남는다).
+        EditorViewportModuleApi* viewports = nullptr;
+        // 셰이더 호스트다. 실행 중 컴파일하는 공급자가 붙어 있어야 노드에 그림이 보인다.
+        const render::EngineShaderHost* shaders = nullptr;
+        // 머티리얼 편집기 설정 화면을 여는 함수다(Release까지 산다. 없으면 그 메뉴 항목이 없다).
+        const MaterialSettingsOpener* openSettings = nullptr;
     };
 
     explicit MaterialEditorRegistration(Allocator& allocator) noexcept;
@@ -115,8 +129,21 @@ private:
     // 셸 프레임마다 열린 창을 갱신한다(Docs/Design/MaterialEditor 11.2절 MES2).
     void Tick() noexcept;
     bool NeedsFrames() const noexcept;
-    // 진단이 쓸 번역 대상을 읽는다(11.2절 MES1). 읽지 못하면 비었다(Error 로그).
-    Optional<material::MaterialTranslationTarget> ReadTarget(ShellHostProfile* host) noexcept;
+    // 창의 번역 대상이다.
+    struct Targets {
+        // 진단이 쓴다(호스트 프로필의 첫 형식 — 11.2절 MES1).
+        Optional<material::MaterialTranslationTarget> material{};
+        // 노드 그림이 쓴다. 지금 그리는 렌더러의 형식이다(12.5b절 MED44).
+        Optional<material::MaterialTranslationTarget> nodes{};
+        String nodeFormatId;
+    };
+
+    // 읽지 못한 대상은 비었다(까닭은 로그).
+    void ReadTargets(ShellHostProfile* host, Targets& out) noexcept;
+    // 노드 그림의 셰이더를 맡길 곳이다. 첫 창에서 만든다. 실행 중 컴파일할 수 없으면 null이다.
+    MaterialNodePreviewBundles* EnsurePreviewBundles() noexcept;
+    // 새로 필요한 노드 그림의 셰이더를 컴파일하게 한다.
+    void PublishPreviewBundles() noexcept;
     // 셋 등록을 놓고 부모를 끊는다(Release·등록 실패 되감기 — 셋 정의는 남는다).
     void ReleaseCommands() noexcept;
     // 편집기 툴바 묶음 둘과 연결선 하위 메뉴를 더한다(ME1c2 세부 7).
@@ -135,6 +162,11 @@ private:
     ShellExtensions* extensions_ = nullptr;
     EditorCommands* commands_ = nullptr;
     EditorNotifications* notifications_ = nullptr;
+    EditorViewportModuleApi* viewports_ = nullptr;
+    const render::EngineShaderHost* shaders_ = nullptr;
+    const MaterialSettingsOpener* openSettings_ = nullptr;
+    // 창들이 나눠 쓴다(등록 토큰보다 먼저 선언해 창보다 오래 산다).
+    UniquePtr<MaterialNodePreviewBundles> previewBundles_;
     // 미리보기 사용자 설정이다(창들이 나눠 쓴다 — 등록 토큰보다 먼저 선언해 창보다 오래 산다).
     MaterialEditorPreferences preferences_;
     // 명령 셋 정의다(첫 Register가 만든다 — 다시 시작하면 같은 정의를 올린다, ME1c2 세부 2). 열린

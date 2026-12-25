@@ -114,11 +114,18 @@ material::MaterialTranslationInput MaterialTranslationPrepared::Input(
     const MaterialCookCatalog& catalog, NamePool& names,
     const material::MaterialAttributeTable* attributes,
     const material::MaterialTranslationTarget& target) const noexcept {
+    return InputWithTraits(Traits(), catalog, names, attributes, target);
+}
+
+material::MaterialTranslationInput MaterialTranslationPrepared::InputWithTraits(
+    const material::MaterialTraitsDesc& traits, const MaterialCookCatalog& catalog, NamePool& names,
+    const material::MaterialAttributeTable* attributes,
+    const material::MaterialTranslationTarget& target) const noexcept {
     // 쿠킹 처리기 TranslateValue와 같은 칸이다(12.8절 MS3d3 4단계).
     material::MaterialTranslationInput input{root_->graph,
                                              catalog.Catalog(),
                                              names,
-                                             Traits(),
+                                             traits,
                                              rootId_.value,
                                              target,
                                              statics_.View(),

@@ -55,6 +55,13 @@ public:
 
     // 왼쪽 단추 누름이다(다른 단추가 눌려 있지 않을 때만 온다). 받으면 참이다.
     virtual bool OnLeftDown(const EditorViewportPointer& pointer) noexcept = 0;
+    // 왼쪽이 아닌 단추 누름이다(다른 단추가 눌려 있지 않을 때만 온다). 받으면 참이고, 그 누름의
+    // 끌기·뗌·잃음은 왼쪽과 같은 함수로 온다. 기본은 받지 않는다(카메라가 쓴다).
+    virtual bool OnOtherDown(const EditorViewportPointer& pointer) noexcept {
+        (void)pointer;
+        return false;
+    }
+
     // 받은 누름의 끌기다.
     virtual void OnLeftDrag(const EditorViewportPointer& pointer) noexcept = 0;
     // 받은 누름의 뗌이다.
@@ -63,7 +70,8 @@ public:
     virtual void OnLeftLost() noexcept = 0;
     // 단추 없이 움직인 자리다. 빈 값이면 포인터가 viewport를 떠났다.
     virtual void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept = 0;
-    // 클릭이다(42.9절 2). OnLeftDown이 받은 누름은 클릭이 아니다. 기본은 아무 일도 없다.
+    // 클릭이다(42.9절 2). OnLeftDown·OnOtherDown이 받은 누름은 클릭이 아니다. 기본은 아무 일도
+    // 없다.
     virtual void OnClick(const EditorViewportClick& click) noexcept {
         (void)click;
     }

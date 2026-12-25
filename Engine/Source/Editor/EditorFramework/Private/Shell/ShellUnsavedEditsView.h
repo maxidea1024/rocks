@@ -19,8 +19,8 @@ public:
     bool IsUpdating() const noexcept override;
     Result<void> PrepareCopy(AssetId asset) noexcept override;
     Result<void> UseCopy(AssetId asset, StringView absolutePath) noexcept override;
-    Result<void> UsePreviewCopy(AssetId preview, AssetId original,
-                                StringView absolutePath) noexcept override;
+    Result<void> UsePreviewCopy(AssetId preview, AssetId original, StringView absolutePath,
+                                const AssetCopyUse& use) noexcept override;
     Result<void> UseSaved(AssetId asset) noexcept override;
     bool IsReading(StringView absolutePath) const noexcept override;
     Result<void> Refresh(Span<const AssetId> assets) noexcept override;

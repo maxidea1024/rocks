@@ -47,6 +47,15 @@ void AppliedEditsHold::SetLive(bool live) noexcept {
     }
 }
 
+Result<void> AppliedEditsHold::SetUse(const AssetCopyUse& use) noexcept {
+    return owner_ != nullptr ? owner_->edits_.SetUse(asset_, use)
+                             : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+bool AppliedEditsHold::IsUpdating() const noexcept {
+    return owner_ != nullptr && owner_->edits_.IsUpdating();
+}
+
 Result<void> AppliedEditsHold::Apply() noexcept {
     return owner_ != nullptr ? owner_->Apply(asset_) : Result<void>::Failure(ErrorCode::NotReady);
 }

@@ -115,6 +115,11 @@ public:
     // 노드 출력 하나를 기록한다(같은 핀을 두 번 기록하면 InvalidArgument — lowering 함수의 잘못).
     Result<void> RecordOutput(Guid node, Name pin, IrValueId value) noexcept;
 
+    // 노드 미리보기 번역에서 색으로 바꿔 받는 입력(출력 노드)인가다(MaterialEditor 12.5b절).
+    bool IsPreviewInput(const nodegraph::GraphNode& consumer) const noexcept;
+    // 미리보는 노드의 출력 value를 색(Float3)으로 바꾼다. 색이 없으면 진단하고 NoIrValue다.
+    Result<IrValueId> PreviewInput(LoweringContext& context, IrValueId value) noexcept;
+
     // 진단 하나다. 오류면 번역이 실패로 끝난다.
     Result<void> Report(nodegraph::GraphDiagnosticSeverity severity, MaterialDiagnosticCode code,
                         Guid node, Name pin, StringView message) noexcept;
@@ -494,6 +499,21 @@ private:
 
     // node가 기대는 노드들이다(들어오는 간선의 출발 노드, 이름 있는 재경유의 선언).
     Result<void> CollectDependencies(usize node, Array<Dependency>& out) noexcept;
+    // 이름 있는 재경유 usage가 가리키는 선언 노드의 id다(펼치기 전의 id). 읽지 못하면 0이다.
+    Guid NamedRerouteDeclaration(const nodegraph::GraphNode& usage) const noexcept;
+    // 노드 미리보기의 그래프를 만들어 graph_로 삼는다(MaterialEditor 12.5b절). problem은 하위
+    // 그래프를 펼치지 못한 까닭이다. 고른 노드가 펼치지 못한 그래프에 있거나 그 상류가 접힌
+    // 노드에 닿을 때, 그리고 출력이 없는 노드를 골랐을 때는 진단하고 false다. 오류: 문서에 없는
+    // 노드이거나 머티리얼 출력 노드 InvalidArgument, 할당 실패.
+    Result<bool> SelectPreviewNode(const nodegraph::FlattenProblem& problem) noexcept;
+    // 오류 없이 번역했는데 고른 노드의 값이 나오지 않았으면(비활성 노드) 그 노드에 진단한다.
+    Result<void> CheckPreviewShown() noexcept;
+    // node의 pin이 shading model을 내는가다. 재경유는 거슬러 본다. 함수 안까지는 보지 않는다.
+    Result<bool> ShowsShadingModel(const nodegraph::GraphNode& node, Name pin) noexcept;
+    // 문서의 어느 그래프에든 있는 노드인가다.
+    bool IsNodeOfDocument(Guid id) const noexcept;
+    // node의 첫 출력 핀이다(정적 핀 다음 동적 핀). 출력이 없으면 false다.
+    Result<bool> FirstOutputPin(const nodegraph::GraphNode& node, Name& pin) noexcept;
     // 출력 노드 roots 핀(활성 핀)에 들어오는 간선의 출발 노드다(간선 저장 순서).
     Result<void> RootStarts(const nodegraph::GraphNode& output, Span<const Name> roots,
                             Array<usize>& starts) noexcept;
@@ -575,6 +595,10 @@ private:
     MaterialTranslation& out_;
     IrBuilder builder_;
     const nodegraph::Graph* graph_ = nullptr;
+    // 노드 미리보기의 그래프다(MaterialEditor 12.5b절 — previewNode가 있을 때만).
+    nodegraph::Graph preview_;
+    // 미리보는 출력의 핀 형이 ShadingModel인가다.
+    bool previewIsShadingModel_ = false;
     // 하위 그래프(Graph.Collapsed)를 평탄하게 만든 주 그래프다(접힌 노드가 있을 때만 — 6.12절
     // 개정 56).
     nodegraph::Graph flattened_;

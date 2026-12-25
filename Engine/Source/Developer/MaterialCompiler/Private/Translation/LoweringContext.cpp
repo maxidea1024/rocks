@@ -1126,6 +1126,10 @@ Result<Span<const nodegraph::PinDescriptor>> LoweringContext::DynamicPins() noex
 
 Result<IrValueId> LoweringContext::Connected(Name name, bool& connected) noexcept {
     auto value = translator_.LowerConnection(node_, name, connected);
+    if (value && connected && value.Value() != NoIrValue && translator_.IsPreviewInput(node_)) {
+        value = translator_.PreviewInput(*this, value.Value());
+    }
+
     if (value && connected && value.Value() == NoIrValue) {
         poisoned_ = true;
     }

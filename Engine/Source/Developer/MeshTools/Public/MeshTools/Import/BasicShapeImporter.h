@@ -5,7 +5,7 @@
 
 // 기본 도형 원본(`.rshape`) 임포터다(Docs/Design/RocksStrata 36.3절 24 STD227). 원본은 JSON5 객체
 // {"format": "rocks.basic-shape", "formatVersion": 1, "shape": "Cube"}이고(shape는 Cube·Sphere·
-// Cylinder·Cone·Plane), BuildBasicShapeMesh로 지은 메시와 BuildBasicShapeCollision 단순 충돌로
+// Cylinder·Cone·Plane·ShaderBall), BuildBasicShapeMesh로 지은 메시와 BuildBasicShapeCollision 단순 충돌로
 // StaticMesh 하나를 만든다(슬롯 하나 "Material" — 머티리얼 비움). 엔진 `/Engine/BasicShapes` 다섯
 // 에셋이 이 형식이다.
 //

@@ -121,3 +121,8 @@
 - 개정 59(2026-12-25): NG6f 큰 그래프의 화면 비용 설계(11.4.16절). 결정 GD-V133–GD-V140.
 - 개정 60(2026-12-25): 노드 하나의 진단이 여럿이면 표지 tooltip에 모두 적음(GD-V19), `ReadGraphNodeTitle`과 `SameGraphDiagnostics`를 공용으로 둠.
 - 개정 61(2026-12-25): 진단 목록을 바꿀 때 표지가 달라지는 노드만 다시 만들고 실패하면 앞 표지를 둠(GD-V19).
+- 개정 62(2026-12-25): NG6f를 잰 결과와 화면 비용의 목표 값(11.4.16절, 11.3절).
+- 개정 63(2026-12-25): 노드 본문(11.4.17절). `NodeLayout::collapsed`의 기본값을 접힘으로, 새 노드의 첫 값은 `NodeTypeDescriptor::bodyExpanded`. 결정 GD-V141–GD-V143.
+- 개정 64(2026-12-25): 노드별 실시간 표시 `NodeLayout::bodyLive`(11.4.17절 GD-V142).
+- 개정 65(2026-12-25): 노드 메뉴의 `NodeActionsStart` 자리, `GraphCanvas::IsNodeInView`(11.4.17절).
+- 개정 66(2026-12-25): 제목 줄의 눈 버튼과 보는 노드의 제목 색(11.4.17절 GD-V144). `GraphNodeFold`를 `GraphNodeButton`으로 바꿈.

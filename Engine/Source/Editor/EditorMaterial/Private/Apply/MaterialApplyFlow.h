@@ -2,6 +2,7 @@
 
 #include "MaterialApplyQuestion.h"
 
+#include <AssetDatabase/AssetCopyUse.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
@@ -100,6 +101,17 @@ public:
     }
 
     void SetLive(bool live) noexcept;
+    // 미리보기가 보이는 스킨 메시다(정적 메시면 null). 미리보기 에셋에만 그 메시의 셰이더를 더한다.
+    // 머티리얼의 용도 칸은 그대로다(12.5절 MED38).
+    void SetShownOn(AssetId mesh) noexcept;
+    // 미리보기가 머티리얼 전체 대신 보일 노드다(없으면 0 — 12.5b절 MED48). Live Update를 꺼
+    // 두었어도 새로 고른 노드는 지금 그래프로 보인다. 거짓이면 노드로 바꾸지 못했고 앞에 보이던
+    // 대로다(까닭을 물음 창으로 알린다). 멈추기는 늘 참이다.
+    bool SetViewedNode(Guid node) noexcept;
+    // 바뀐 미리보기 에셋이 아직 화면에 가지 않았는가다(AppliedEditsHold::IsUpdating).
+    bool IsUpdating() const noexcept {
+        return hold_.IsUpdating();
+    }
 
     // 적용한다. 오류가 있으면 먼저 묻는다. 적용할 것이 없으면 무동작이다.
     void Apply() noexcept;
@@ -138,6 +150,7 @@ private:
 
     Allocator& allocator_;
     AppliedEditsHold hold_;
+    AssetCopyUse use_{};
     AssetId material_{};
     bool isEngineFallback_ = false;
     MaterialEditorPreferences* preferences_ = nullptr;

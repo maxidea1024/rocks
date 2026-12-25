@@ -76,6 +76,16 @@ Result<void> OverlayEditedCopies(EditorAssetSource::Impl& impl) noexcept {
                        "The unsaved copy {Path} of {Asset} could not be read ({Error}); the asset "
                        "cannot be shown until it changes again",
                        row.to.View(), row.asset, ErrorCodeName(found.Error()));
+            continue;
+        }
+
+        // 미리보기 사본은 원본의 용도로 쿠킹한다(EPS20).
+        const EditedCopy* copy = FindCopy(impl, row.asset);
+        if (copy != nullptr && !copy->original.IsNull()) {
+            if (auto marked = impl.snapshot->MarkCopy(row.asset, copy->original, copy->use);
+                !marked) {
+                return marked;
+            }
         }
     }
 
@@ -162,7 +172,8 @@ Result<void> EditorAssetSource::SetEditedCopy(AssetId asset, StringView absolute
 }
 
 Result<void> EditorAssetSource::SetPreviewCopy(AssetId preview, AssetId original,
-                                               StringView absolutePath) noexcept {
+                                               StringView absolutePath,
+                                               const AssetCopyUse& use) noexcept {
     if (auto allowed = CheckEditedCopyCall(impl_.Get(), preview); !allowed) {
         return allowed;
     }
@@ -188,6 +199,7 @@ Result<void> EditorAssetSource::SetPreviewCopy(AssetId preview, AssetId original
     EditedCopy made(impl_->allocator);
     made.asset = preview;
     made.original = original;
+    made.use = use;
     if (auto assigned = made.path.TryAssign(absolutePath); !assigned) {
         return assigned;
     }

@@ -49,6 +49,8 @@ public:
         Text toolTip{};
         // 툴팁을 열 때의 상태 글이다(MenuAction::describe).
         Delegate<Text()> describe{};
+        // 고른 뒤에도 메뉴를 열어 둔다(MenuAction::keepsMenuOpen).
+        bool keepsMenuOpen = false;
     };
 
     MenuRow(Allocator& allocator, const SharedPtr<MenuContext>& context) noexcept;
@@ -106,6 +108,7 @@ private:
     SharedPtr<TextLabel> keybinding_;
     MenuCheckKind check_ = MenuCheckKind::None;
     Delegate<bool()> isChecked_;
+    bool keepsMenuOpen_ = false;
     Delegate<void()> execute_;
     VectorImageKey icon_{};
     VectorImageKey overlayIcon_{};

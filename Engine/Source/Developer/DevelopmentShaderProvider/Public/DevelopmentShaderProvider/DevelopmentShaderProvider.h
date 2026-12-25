@@ -45,7 +45,8 @@
 // ShaderLibraryReloader::Rebuild를 부른다(너겟 — 바뀐 job만 컴파일, 머티리얼 실패는 그 묶음만 빼고
 // asset마다 Error). byte가 바뀌면 revision이 오르고 렌더 쪽이 프레임 경계에서 바꾼다. 다시 만들기는
 // 대기 작업 "Shaders" 일 구간과 진행 "Compiling material shaders"(사용자 취소 가능 — 취소면 이전
-// 라이브러리, 그 세대는 다음 변경까지 Pending)이고 끝나면 통지를 낸다. 묶음 상태는
+// 라이브러리, 그 세대는 다음 변경까지 Pending)이고 끝나면 통지를 낸다. 머티리얼의 셰이더 오류로
+// 빠진 묶음이 있어도 그 진행은 성공이다(오류는 로그와 묶음 결과에 남는다). 묶음 상태는
 // MaterialBundleState로 읽는다.
 //
 // 첫 요청에서 준비한다: 원문 /Engine = <engine>/Shaders와 호스트 원문 디렉터리 mount, 형식 정의

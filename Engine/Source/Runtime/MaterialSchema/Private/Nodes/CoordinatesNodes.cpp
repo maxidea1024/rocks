@@ -136,6 +136,7 @@ constexpr MaterialNodeDefinition CoordinatesDefinitions[] = {
         .Menu("Truncate World Position", "Coordinates", "Coordinates TruncateLWC",
               "Truncate World Position."),
     MaterialNode("Material.LightmapUvs")
+        .Preview(MaterialNodePreviewMode::Hidden)
         .Pins(LightmapUvsPins)
         .Menu("LightmapUVs", "Coordinates", "Coordinates LightmapUVs",
               "A material expression that routes LightmapUVs to the material.")

@@ -34,6 +34,7 @@ constexpr MaterialNodeDefinition DepthDefinitions[] = {
         .Menu("Scene Depth", "Depth", "Depth", "Scene Depth.")
         .Features(ToMask(MaterialContextFeature::Scene)),
     MaterialNode("Material.DepthFade")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .Pins(DepthFadePins)
         .Menu("Depth Fade", "Depth", "Depth Utility",
               "Scales Opacity by a Linear fade based on SceneDepth, from 0 at PixelDepth to 1 at "

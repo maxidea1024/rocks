@@ -24,6 +24,8 @@ Result<void> CopySnapshotEntry(Allocator& allocator, const AssetIndexEntry& from
     to.hasContentHash = from.hasContentHash;
     to.duplicateId = from.duplicateId;
     to.duplicatePath = from.duplicatePath;
+    to.copyOf = from.copyOf;
+    to.copyUse = from.copyUse;
     to.importRecord.present = from.importRecord.present;
     to.importRecord.owner = from.importRecord.owner;
     to.importRecord.importerId = from.importRecord.importerId;
@@ -202,6 +204,23 @@ void AssetIndex::AdoptContentHashes(const AssetIndex& from, Span<const AssetId> 
         target.contentHashTicks = source->contentHashTicks;
         target.hasContentHash = true;
     }
+}
+
+Result<void> AssetIndex::MarkCopy(AssetId copy, AssetId original,
+                                  const AssetCopyUse& use) noexcept {
+    if (original.IsNull() || original == copy) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto found = FindById(copy);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    AssetIndexEntry& entry = entries_[static_cast<usize>(found.Value() - entries_.Data())];
+    entry.copyOf = original;
+    entry.copyUse = use;
+    return Result<void>::Success();
 }
 
 } // namespace rocks

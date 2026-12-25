@@ -292,6 +292,73 @@ TEST(MaterialDiagnosis_MissingInput) {
     CHECK(changed.Value().newErrors && bench.diagnosis->ErrorCount() == 1);
 }
 
+// 뷰포트로 보는 노드의 오류는 노드 표지에만 있다(12.5b절 MED48). 목록과 자원 수는 머티리얼의
+// 것이고, 머티리얼에도 있는 오류는 하나다. 멈추면 다시 번역하지 않고 표지를 뗀다.
+TEST(MaterialDiagnosis_ViewedNodeMarks) {
+    DiagnosisBench bench;
+    REQUIRE(bench.ok && bench.Add(DiagnosedNormalize, "Material.Normalize"));
+    MaterialDiagnosis& diagnosis = *bench.diagnosis;
+    REQUIRE(diagnosis.Update());
+    CHECK(diagnosis.Marks().items.IsEmpty() && diagnosis.TranslationCount() == 1);
+
+    diagnosis.SetViewedNode(DiagnosedNormalize);
+    CHECK(diagnosis.HasViewChange());
+    auto changed = diagnosis.Update();
+    REQUIRE(changed);
+    CHECK(changed.Value().marks && !changed.Value().diagnostics && !changed.Value().newErrors);
+    CHECK(!diagnosis.HasViewChange() && diagnosis.TranslationCount() == 2);
+    CHECK(diagnosis.ErrorCount() == 0 && diagnosis.Statistics());
+    REQUIRE(diagnosis.Marks().items.Size() == 1);
+    CHECK(diagnosis.Marks().items[0].node == DiagnosedNormalize);
+    CHECK(diagnosis.Marks().items[0].message.View() == "Missing input VectorInput");
+
+    const Name result = bench.nodes.Intern("Result");
+    REQUIRE(
+        bench.Wire(DiagnosedNormalize, result, DiagnosedOutput, bench.nodes.Intern(EmissivePin)));
+    changed = diagnosis.Update();
+    REQUIRE(changed);
+    CHECK(changed.Value().newErrors && diagnosis.ErrorCount() == 1);
+    CHECK(diagnosis.Marks().items.Size() == 1 && diagnosis.TranslationCount() == 4);
+
+    REQUIRE(bench.Change([](Graph& graph) noexcept {
+        return graph.edges.TryRemoveAt(graph.edges.Size() - 1).IsOk();
+    }));
+    REQUIRE(diagnosis.Update());
+    CHECK(diagnosis.ErrorCount() == 0 && diagnosis.Marks().items.Size() == 1);
+    diagnosis.SetViewedNode({});
+    changed = diagnosis.Update();
+    REQUIRE(changed);
+    CHECK(changed.Value().marks && diagnosis.Marks().items.IsEmpty());
+    CHECK(diagnosis.TranslationCount() == 6);
+
+    // 없는 노드는 볼 것이 없다.
+    diagnosis.SetViewedNode(DiagnosedLoose);
+    REQUIRE(diagnosis.Update());
+    CHECK(diagnosis.Marks().items.IsEmpty() && diagnosis.TranslationCount() == 6);
+}
+
+// 결과 노드에 닿지 않는 Custom 노드를 보면 그 셰이더의 오류도 노드에 붙는다.
+TEST(MaterialDiagnosis_ViewedNodeShaderErrors) {
+    DiagnosisBench bench;
+    REQUIRE(bench.ok && bench.AddCustom(BrokenCode));
+    REQUIRE(bench.Change([](Graph& graph) noexcept {
+        return graph.edges.TryRemoveAt(graph.edges.Size() - 1).IsOk();
+    }));
+    MaterialDiagnosis& diagnosis = *bench.diagnosis;
+    diagnosis.SetViewedNode(DiagnosedCustom);
+    REQUIRE(diagnosis.Update());
+    CHECK(diagnosis.Marks().items.IsEmpty() && !diagnosis.ViewShaderSource().IsEmpty());
+    REQUIRE(bench.shaders.Compile(diagnosis.ViewShaderSource(), BrokenCode));
+    CHECK(diagnosis.HasShaderChanges());
+    auto changed = diagnosis.UpdateShaderErrors();
+    REQUIRE(changed);
+    CHECK(changed.Value().marks && !changed.Value().diagnostics && !changed.Value().newErrors);
+    CHECK(diagnosis.ErrorCount() == 0 && diagnosis.Statistics());
+    REQUIRE(diagnosis.Marks().items.Size() == 1);
+    CHECK(diagnosis.Marks().items[0].node == DiagnosedCustom);
+    CHECK(diagnosis.Marks().items[0].message.View() == "line 1: broken");
+}
+
 // 결과 노드가 없으면 그것만 알린다. 되돌리면 다시 번역한다.
 TEST(MaterialDiagnosis_MissingOutputNode) {
     DiagnosisBench bench;
@@ -466,10 +533,13 @@ TEST(MaterialDiagnosis_ShaderErrorsMarkTheNode) {
     changed = bench.diagnosis->UpdateShaderErrors();
     REQUIRE(changed);
     CHECK(bench.diagnosis->ErrorCount() == 0 && bench.diagnosis->Statistics());
+    CHECK(changed.Value().shaderCount &&
+          bench.diagnosis->ShaderCount() == material_shader_result_test::ResultShaders);
     REQUIRE(bench.shaders.Compile(bench.diagnosis->ShaderSource(), BrokenCode));
     changed = bench.diagnosis->UpdateShaderErrors();
     REQUIRE(changed);
     CHECK(changed.Value().newErrors && bench.diagnosis->ErrorCount() == 1);
+    CHECK(changed.Value().shaderCount && bench.diagnosis->ShaderCount() == 0);
 }
 
 } // namespace material_diagnosis_tests_file

@@ -9,6 +9,7 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorViewport/AssetPreviewSettings.generated.h>
 #include <EditorViewport/AssetPreviewSettings.h>
+#include <EditorViewport/PreviewRigState.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
@@ -27,11 +28,19 @@ constexpr StringView PreviewSectionValueField = "value";
 constexpr StringView PreviewProfilesField = "profiles";
 constexpr StringView PreviewSelectedField = "selectedProfile";
 constexpr StringView PreviewProfileNameField = "name";
+constexpr StringView PreviewLightPitchField = "directionalLightPitch";
+constexpr StringView PreviewLightYawField = "directionalLightYaw";
+constexpr StringView PreviewSkyRotationField = "skyRotation";
+constexpr StringView PreviewShowEnvironmentField = "showEnvironment";
+constexpr StringView PreviewShowFloorField = "showFloor";
+constexpr StringView PreviewPostProcessingField = "postProcessing";
 
 // Transaction 제목이다(UE와 같다).
 constexpr StringView AddProfileTitle = "Adding Preview Scene Profile";
 constexpr StringView CloneProfileTitle = "Cloning Preview Scene Profile";
 constexpr StringView SelectProfileTitle = "Select Preview Scene Profile";
+// viewport의 조명 조작이다(UE는 기록하지 않는다).
+constexpr StringView ChangeRigTitle = "Change Preview Lighting";
 
 // schema에서 도구 이름이 tool인 필드의 ID다(생성 스키마라 늘 있다 — 없으면 빈 ID이고 명령이
 // UnknownField로 거절한다).
@@ -108,6 +117,66 @@ Result<void> PreviewProfileEdits::Select(usize index) noexcept {
 
     return Transact(SelectProfileTitle, [this, index](uint64 transaction) noexcept {
         return SetSelected(transaction, index);
+    });
+}
+
+Result<void> PreviewProfileEdits::SetRig(const PreviewRigState& rig) noexcept {
+    auto settings = Writable();
+    if (!settings) {
+        return Result<void>::Failure(settings.Error());
+    }
+
+    const AssetPreviewProfile* profile = SelectedPreviewProfile(settings.Value());
+    if (profile == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const usize index = static_cast<usize>(profile - settings.Value()->profiles.Data());
+    // 쓰는 동안 profile이 바뀌므로 먼저 견준다.
+    // 범위 밖의 각을 적은 프로필도 장면에서는 맞춘 값이다. 사용자가 돌리지 않은 각은 쓰지 않는다.
+    const PreviewRigState now = NormalizePreviewRig(rig);
+    const PreviewRigState old = PreviewRigOf(*profile);
+    if (IsSamePreviewRig(now, old)) {
+        return Result<void>::Success();
+    }
+
+    const float pitch = static_cast<float>(now.lightPitch);
+    const float yaw = static_cast<float>(now.lightYaw);
+    const float sky = static_cast<float>(now.skyRotation);
+    const bool setsPitch = static_cast<float>(old.lightPitch) != pitch;
+    const bool setsYaw = static_cast<float>(old.lightYaw) != yaw;
+    const bool setsSky = static_cast<float>(old.skyRotation) != sky;
+    const bool setsEnvironment = old.showEnvironment != now.showEnvironment;
+    const bool setsFloor = old.showFloor != now.showFloor;
+    const bool setsPostProcessing = old.postProcessing != now.postProcessing;
+
+    return Transact(ChangeRigTitle, [&](uint64 transaction) noexcept {
+        Result<void> set = Result<void>::Success();
+        if (setsPitch) {
+            set = SetNumber(transaction, index, PreviewLightPitchField, pitch);
+        }
+
+        if (set && setsYaw) {
+            set = SetNumber(transaction, index, PreviewLightYawField, yaw);
+        }
+
+        if (set && setsSky) {
+            set = SetNumber(transaction, index, PreviewSkyRotationField, sky);
+        }
+
+        if (set && setsEnvironment) {
+            set = SetFlag(transaction, index, PreviewShowEnvironmentField, now.showEnvironment);
+        }
+
+        if (set && setsFloor) {
+            set = SetFlag(transaction, index, PreviewShowFloorField, now.showFloor);
+        }
+
+        if (set && setsPostProcessing) {
+            set = SetFlag(transaction, index, PreviewPostProcessingField, now.postProcessing);
+        }
+
+        return set;
     });
 }
 
@@ -258,15 +327,36 @@ Result<void> PreviewProfileEdits::SetSelected(uint64 transaction, usize index) n
 
 Result<void> PreviewProfileEdits::SetName(uint64 transaction, usize index,
                                           StringView name) noexcept {
-    Path path = ProfilePath(index);
-    path.steps[path.count++].fieldId =
-        PreviewFieldId(GeneratedType<AssetPreviewProfile>::Schema(), PreviewProfileNameField);
     FieldValue value(allocator_);
     value.kind = ValueKind::Utf8String;
     if (auto assigned = value.string.TryAssign(name); !assigned) {
         return assigned;
     }
 
+    return SetField(transaction, index, PreviewProfileNameField, value);
+}
+
+Result<void> PreviewProfileEdits::SetNumber(uint64 transaction, usize index, StringView field,
+                                            float value) noexcept {
+    FieldValue written(allocator_);
+    written.kind = ValueKind::Float32;
+    written.float32 = value;
+    return SetField(transaction, index, field, written);
+}
+
+Result<void> PreviewProfileEdits::SetFlag(uint64 transaction, usize index, StringView field,
+                                          bool value) noexcept {
+    FieldValue written(allocator_);
+    written.kind = ValueKind::Bool;
+    written.boolean = value;
+    return SetField(transaction, index, field, written);
+}
+
+Result<void> PreviewProfileEdits::SetField(uint64 transaction, usize index, StringView field,
+                                           const FieldValue& value) noexcept {
+    Path path = ProfilePath(index);
+    path.steps[path.count++].fieldId =
+        PreviewFieldId(GeneratedType<AssetPreviewProfile>::Schema(), field);
     const ObjectHandle targets[] = {editing_.Object()};
     return Finish(
         editing_.Commands().SetProperty(Header(transaction), targets, path.View(), value));

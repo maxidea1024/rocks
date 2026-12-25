@@ -117,6 +117,20 @@ TEST(SettingsCatalog_ContainersCategoriesAndOrder) {
 
 // pseudo 문맥으로 형식 등록부에 있는 절의 이름·설명이 모두 pseudo 꼴이다(LZ5a3d). 기본 범주 글은
 // 화면의 Loc이다(SettingsView — 이 카탈로그 밖).
+// 절을 바로 열 때 목록을 만들지 않고 어느 화면인지 찾는다(31장 세부 18).
+TEST(SettingsCatalog_FindsTheContainer) {
+    SettingsFixture fixture;
+    const auto find = [&fixture](TypeId type) noexcept {
+        return SettingsCatalog::FindContainer(fixture.allocator, *fixture.config, type);
+    };
+    const auto editor = find(GeneratedType<world_fixture::SettingsProbeEditor>::Id());
+    const auto rules = find(GeneratedType<world_fixture::SettingsProbeRules>::Id());
+    REQUIRE(editor && rules);
+    CHECK(editor.Value() == SettingsContainer::EditorPreferences);
+    CHECK(rules.Value() == SettingsContainer::ProjectSettings);
+    CHECK(find(TypeId{0x5343, 1}).Error() == ErrorCode::NotFound);
+}
+
 TEST(SettingsCatalog_PseudoShowsEveryName) {
     SettingsFixture fixture;
     SettingsSections overrides(fixture.allocator);

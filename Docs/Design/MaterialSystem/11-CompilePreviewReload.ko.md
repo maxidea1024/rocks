@@ -63,7 +63,7 @@
 ### 11.4 미리보기
 
 - **미리보기 프로필.** 에디터 호스트의 현재 backend 형식 하나, 미리보기 메시의 정점 입력 타입, 미리보기 view의 렌더 경로 pass만 컴파일한다. Deferred·Forward+ 전환(계획 14.5절 "실시간 확인")은 다른 경로 pass를 추가로 요청한다.
-- **노드 미리보기.** 선택 노드의 출력을 `EvaluateMaterialPreview`로 내는 번역을 따로 한다. 정점 입력은 엔진 기본, pass는 미리보기 전용 unlit pass `MaterialPreview` 하나다(Renderer 14.3절. UE도 BasePass 하나로 줄인다, `ED/MaterialEditor/Private/MaterialEditor.cpp:351–376`). 텍스처 객체·`Surface`·`MaterialAttributes`처럼 색으로 보일 수 없는 타입은 정해진 시각화(텍스처 샘플·BaseColor 등)를 쓴다. 동시에 컴파일하는 노드 미리보기 수에 상한을 둔다(계획 14.8절).
+- **노드 미리보기.** 번역 입력의 `previewNode`가 가리킨 노드의 첫 출력을 Emissive Color로 내는 번역을 따로 한다. 노드 안 그림은 UserInterface 도메인으로 번역해 UI 머티리얼 pass로 그리고, 에디터 뷰포트로 볼 때는 Unlit 표면으로 번역한다. 전용 pass `MaterialPreview`는 두지 않는다. 텍스처 객체, 표면, 속성 집합은 정해진 색으로 보인다. 세부는 [MaterialEditor 12.5b절](../MaterialEditor/12-ApplyAndLiveUpdate.ko.md) MED42–MED48이다.
 - **실시간 갱신.** 시간 의존 노드가 있으면 미리보기 viewport가 매 프레임 그린다. 끄기 선택(계획 14.5절 "realtime on/off")은 viewport 갱신만 멈춘다.
 - **dynamic 파라미터 편집.** 인스턴스 에디터·머티리얼 에디터의 파라미터 값 변경은 상수 블록만 바꾼다(compile 0, 계획 MT04).
 
@@ -128,7 +128,8 @@
   - `DevelopmentMaterialBundle`: 묶음 하나의 소유 사본이다(형식 id·셰이더 집합 id·생성 원문·traits byte·정점 입력 id·asset). `View()`가 `MaterialShaderBundle`(빌린 값)을 만든다.
   - `DevelopmentMaterialBundleSnapshot`: 묶음 배열이다. 올린 뒤에는 바꾸지 않는다(`SharedPtr<const …>` — 공급자가 컴파일하는 동안 산다).
   - `DevelopmentMaterialBundleTable`: `Publish(snapshot)`이 세대를 1 올리고 기다리는 쪽을 깨운다(null snapshot은 InvalidArgument). `Current()`는 (snapshot, 세대)다(처음은 null·0). `WaitForChange(afterGeneration, timeoutMilliseconds)`는 세대가 afterGeneration보다 커지면 true다(시간 초과는 상한일 뿐 — 판정에 쓰지 않는다). 스레드: 모두 어느 스레드에서나, 짧은 잠금이다.
-  - `PublishFailures(failures, generation)`·`Failures()`: 마지막으로 끝낸 다시 만들기에서 빠진 묶음(까닭과 그 묶음의 진단)과 그 묶음 세대다. 머티리얼 에디터가 셰이더 오류를 보인다([MaterialEditor 11.6절](../MaterialEditor/11-Stats.ko.md)).
+  - 표에는 칸이 둘 있다(머티리얼, 노드 미리보기 — MaterialEditor 12.5b절 MED44). `Publish`와 `Reset`은 한 칸만 바꾸고 `Current()`는 두 칸을 이은 snapshot을 준다. 칸마다 마지막으로 올린 세대도 함께 준다.
+  - `PublishResults(results, generation)`·`Results()`: 마지막으로 끝낸 다시 만들기의 묶음별 결과와 그 묶음 세대다. 빠진 묶음은 까닭과 진단, 컴파일한 묶음은 셰이더 수를 담는다. 머티리얼 에디터가 셰이더 오류와 수를 보인다([MaterialEditor 11.6절](../MaterialEditor/11-Stats.ko.md)·[12.5절](../MaterialEditor/12-ApplyAndLiveUpdate.ko.md)).
   - `DevelopmentMaterialBundles()`: 프로세스 표 하나다(ShaderCompiler 모듈 소유 — 머티리얼 쪽이 올리고 공급자가 읽는다).
 - **`ShaderLibraryReloader::Rebuild(formatId, bundles, report, control)`.**
   - `Project` reloader이고 이미 만든 형식만 받는다(아니면 InvalidArgument·NotFound). bundles 가운데 그 형식 id의 것만 쓴다.
@@ -137,7 +138,7 @@
   - 결과 `ShaderBundleRebuildReport`: outcome(Unchanged·Rebuilt·Failed — Failed는 엔진 job 실패뿐이다), 빠진 묶음(묶음 id·asset·이유 — job 실패·Collision·Inconsistent·UnknownVertexInput·NoShaders — NoShaders는 컴파일은 됐지만 그 묶음의 항목이 하나도 없는 것이다. 정점 입력을 하나도 켜지 않은 머티리얼이 그렇고, 받아들이면 렌더러가 오지 않을 항목을 끝없이 기다린다), 실패 진단(SSD72 꼴). 받아들인 묶음 id 목록은 `ReadyBundles(formatId, out)`로 읽는다.
 - **공급자.**
   - 첫 `Project` 요청은 지금처럼 묶음 없이 `Build`한다. 성공하면 다시 만들기 스레드("MaterialShaderRebuild")를 띄운다(한 번).
-  - 다시 만들기 스레드: 표 세대가 마지막으로 처리한 세대보다 크면, 만든 `Project` 형식마다 그 snapshot으로 `Rebuild`한다. 대기 작업 "Shaders" 일 구간과 진행 "Compiling material shaders"(사용자 취소 가능 — 취소면 이전 라이브러리, Info)로 센다. 빠진 묶음은 asset마다 Error 한 줄과 진단(SSD72)을 남긴다(NoShaders는 실패가 아니라 Warning 한 줄이고 통지도 실패가 아니다 — 상태는 똑같이 Failed라 기본 머티리얼로 그린다). 끝나면 통지(`ShaderReloadNotice`)를 낸다. 정지 event와 표 기다림을 번갈아 본다(`WatchIdleMilliseconds`).
+  - 다시 만들기 스레드: 표 세대가 마지막으로 처리한 세대보다 크면, 만든 `Project` 형식마다 그 snapshot으로 `Rebuild`한다. 대기 작업 "Shaders" 일 구간과 진행 "Compiling material shaders"(사용자 취소 가능 — 취소면 이전 라이브러리, Info)로 센다. 빠진 묶음은 asset마다 Error 한 줄과 진단(SSD72)을 남기고, 그래도 진행은 성공으로 끝난다(실패 알림은 다시 만들기 자체가 되지 않았을 때만이다 — 오류는 머티리얼 에디터의 Stats 탭과 로그가 보인다)(NoShaders는 실패가 아니라 Warning 한 줄이고 통지도 실패가 아니다 — 상태는 똑같이 Failed라 기본 머티리얼로 그린다). 끝나면 통지(`ShaderReloadNotice`)를 낸다. 정지 event와 표 기다림을 번갈아 본다(`WatchIdleMilliseconds`).
   - `MaterialBundleState(formatId, bundleId)` → `DevelopmentMaterialBundleState`(Unknown·Pending·Ready·Failed): 그 형식의 받아들인 묶음에 있으면 Ready, 마지막 다시 만들기에서 빠졌으면(같은 세대) Failed, 표의 지금 snapshot에 있으면 Pending, 아니면 Unknown. 짧은 잠금이다. 렌더가 `ShaderProvider` 가상 함수로 올릴 때(MRB10) 이 함수와 enum을 그 계약으로 옮긴다.
   - Shutdown: 대기 작업 → 다시 만들기 스레드 → 감시 → 관리자 순.
 - **MaterialCook.** `MaterialShaderBundleBinding`(표·rebuilder·형식 사실·job 수 배열 포인터·다시 만든 수 출력)과 `CollectMaterialShaderBundles`. `MaterialShaderBundles`는 Bind로 binding 하나를 들고 Collect가 그것으로 부른다.

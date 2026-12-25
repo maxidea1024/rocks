@@ -80,6 +80,10 @@ public:
     void SetRealtime(bool realtime) noexcept;
     void SetOnRealtimeChanged(RealtimeChangedHandler&& handler) noexcept;
 
+    // Realtime이 꺼져 있어도 프레임을 이어서 받는다(장면이 스스로 움직이는 동안 — 미리보기의 도는
+    // 조명). 사용자가 고른 Realtime 값은 그대로다. 그릴 일은 주인이 RequestRedraw로 알린다.
+    void SetKeepsDrawing(bool keeps) noexcept;
+
     // 바닥 격자를 보이는가다(37.14절 5 — UE Show > Grid, 기본 켬·저장하지 않음).
     bool IsGridVisible() const noexcept {
         return gridVisible_;
@@ -277,12 +281,14 @@ private:
     // 마지막으로 남긴 프레임 타이머 실패다(같은 오류가 이어지면 다시 남기지 않는다).
     ErrorCode reportedTimerFailure_ = ErrorCode::None;
     bool realtime_ = false;
+    bool keepsDrawing_ = false;
     bool gridVisible_ = true;
     // 이번 끌기에서 커서 잠금을 요청했는가다(처음 Move에 한 번 — capture가 풀리면 지운다).
     bool cursorLocked_ = false;
-    // 입력 hook과 그것이 받은 왼쪽 누름이 진행 중인가다.
+    // 입력 hook과 그것이 받은 누름이 진행 중인가, 그 단추다.
     EditorViewportInteraction* interaction_ = nullptr;
     bool interactionPress_ = false;
+    EditorViewportButton interactionButton_ = EditorViewportButton::Left;
     // 카메라·사각형 누름이다(42.9절 2 — hook이 받은 누름은 따로 센다). 첫 단추·문턱 전 쌓인 움직임
     // (물리 픽셀)·끌기 여부·다른 단추가 끼었는가·왼쪽 더블클릭·연 때의 조작 revision이다.
     bool pressOpen_ = false;

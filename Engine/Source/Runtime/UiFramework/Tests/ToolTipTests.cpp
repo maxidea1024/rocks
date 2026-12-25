@@ -608,4 +608,34 @@ TEST(UiFramework_ToolTipOwnFactoryYieldsToAssigned) {
     CHECK(ownMade == 2 && assignedMade == 1);
 }
 
+// 커서로 연 툴팁은 같은 소유자 위에서 커서를 따라간다(Docs/Design/UiToolkit 20.17절).
+TEST(UiFramework_ToolTipFollowsCursor) {
+    TipBench bench;
+    REQUIRE(bench.Build({0, 0, 20, 10}));
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Move, {5, 5}}));
+    REQUIRE(bench.Elapse());
+    REQUIRE(bench.app.IsToolTipOpen(0));
+    const Vec2 first = bench.ContentBounds().min;
+    Element* const layer = bench.content->Parent();
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Move, {9, 6}}));
+    REQUIRE(bench.Step());
+    CHECK(bench.app.IsToolTipOpen(0) && bench.content->Parent() == layer);
+    CHECK((bench.ContentBounds().min == first + Vec2{4, 1}));
+
+    // 상호작용하는 툴팁은 포인터가 들어갈 수 있게 제자리에 있다.
+    REQUIRE(bench.owner->SetToolTipFactory(
+        Element::ToolTipFactory::CreateLambda(
+            [element = bench.content]() noexcept -> Result<SharedPtr<Element>> {
+                return Result<SharedPtr<Element>>::Success(element);
+            }),
+        Text(), true));
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Move, {5, 5}}));
+    REQUIRE(bench.Elapse());
+    REQUIRE(bench.app.IsToolTipOpen(0));
+    const Vec2 fixed = bench.ContentBounds().min;
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Move, {9, 6}}));
+    REQUIRE(bench.Step());
+    CHECK(bench.app.IsToolTipOpen(0) && bench.ContentBounds().min == fixed);
+}
+
 } // namespace rocks::ui

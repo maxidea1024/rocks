@@ -1,6 +1,8 @@
 #include <MeshTools/Import/BasicShapeMesh.h>
 
-#include <Core/Containers/HashSet.h>
+#include "BasicShapeWriter.h"
+#include "ShaderBallMesh.h"
+
 #include <Core/Math/MathUtility.h>
 #include <MeshSource/MeshSourceValidation.h>
 
@@ -9,147 +11,14 @@ namespace rocks {
 
 namespace {
 
-constexpr StringView BasicShapeNames[BasicShapeCount] = {"Cube", "Sphere", "Cylinder", "Cone",
-                                                         "Plane"};
+using ShapeCorner = BasicShapeWriter::Corner;
+
+constexpr StringView BasicShapeNames[BasicShapeCount] = {"Cube", "Sphere", "Cylinder",
+                                                         "Cone", "Plane",  "ShaderBall"};
 // 원뿔 옆 법선의 z 성분(반지름 ÷ 높이 = 50 ÷ 100)이다.
 constexpr float BasicShapeConeSlope = BasicShapeHalfSize / BasicShapeSize;
 // 두께 0 상자의 두께다(UE 실행 상자 반폭 하한 UE_KINDA_SMALL_NUMBER의 두 배 — UnrealExchange 5장).
 constexpr double BasicShapePlaneBoxThickness = 2.0e-4;
-// 한 다각형의 최대 코너 수다(뚜껑 — 둘레 조각 수).
-constexpr usize BasicShapeMaxPolygonCorners = BasicShapeSides;
-
-// 코너 하나의 재료다(정점·법선·UV).
-struct ShapeCorner {
-    uint32 vertex = 0;
-    Vec3 normal{};
-    Vec2 uv{};
-};
-
-// 메시 짓기 도우미다(속성 번호·변 중복 제거).
-class ShapeWriter {
-public:
-    explicit ShapeWriter(MeshSource& mesh) noexcept : mesh_(mesh), edges_(mesh.GetAllocator()) {
-    }
-
-    Result<void> Begin() noexcept {
-        auto normal = mesh_.AddAttribute(MeshElement::Corner, MeshAttributeName::Normal,
-                                         MeshValueType::Vec3, 1);
-        if (!normal) {
-            return Result<void>::Failure(normal.Error());
-        }
-
-        auto uv = mesh_.AddAttribute(MeshElement::Corner, MeshAttributeName::TexCoord,
-                                     MeshValueType::Vec2, 1);
-        if (!uv) {
-            return Result<void>::Failure(uv.Error());
-        }
-
-        auto slot = mesh_.AddAttribute(MeshElement::PolygonGroup,
-                                       MeshAttributeName::MaterialSlotName, MeshValueType::Name, 1);
-        if (!slot) {
-            return Result<void>::Failure(slot.Error());
-        }
-
-        normal_ = normal.Value();
-        uv_ = uv.Value();
-        auto group = mesh_.AddPolygonGroup();
-        if (!group) {
-            return Result<void>::Failure(group.Error());
-        }
-
-        return mesh_.SetNameValue(slot.Value(), 0, group.Value(), BasicShapeSlotName);
-    }
-
-    Result<uint32> Vertex(const Vec3& position) noexcept {
-        return mesh_.AddVertex(position);
-    }
-
-    // 다각형 하나를 더한다. outward는 바깥 방향이다 — 첫 세 코너의 감김이 바깥에서 앞면이
-    // 아니면(RenderBase 11.3절: cross(b − a, c − a)·n < 0이 앞면) 둘레를 거꾸로 돈다.
-    Result<void> Polygon(Span<const ShapeCorner> corners, const Vec3& outward) noexcept {
-        const usize count = corners.Size();
-        if (count < 3 || count > BasicShapeMaxPolygonCorners) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        const Span<const Vec3> positions = mesh_.Positions();
-        const Vec3 a = positions[corners[0].vertex];
-        const Vec3 b = positions[corners[1].vertex];
-        const Vec3 c = positions[corners[2].vertex];
-        const bool reverse = Dot(Cross(b - a, c - a), outward) > 0.0f;
-        uint32 made[BasicShapeMaxPolygonCorners] = {};
-        uint32 vertices[BasicShapeMaxPolygonCorners] = {};
-        for (usize side = 0; side < count; ++side) {
-            const ShapeCorner& corner = corners[reverse ? count - 1 - side : side];
-            auto added = mesh_.AddCorner(corner.vertex);
-            if (!added) {
-                return Result<void>::Failure(added.Error());
-            }
-
-            made[side] = added.Value();
-            vertices[side] = corner.vertex;
-            mesh_.SetVec3(normal_, 0, made[side], corner.normal);
-            mesh_.SetVec2(uv_, 0, made[side], corner.uv);
-        }
-
-        for (usize side = 0; side < count; ++side) {
-            if (auto edge = Edge(vertices[side], vertices[(side + 1) % count]); !edge) {
-                return edge;
-            }
-        }
-
-        auto polygon = mesh_.AddPolygon(Span<const uint32>(made, count), 0);
-        if (!polygon) {
-            return Result<void>::Failure(polygon.Error());
-        }
-
-        for (usize fan = 1; fan + 1 < count; ++fan) {
-            if (auto triangle =
-                    mesh_.AddTriangle(made[0], made[fan], made[fan + 1], polygon.Value());
-                !triangle) {
-                return Result<void>::Failure(triangle.Error());
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-private:
-    Result<void> Edge(uint32 a, uint32 b) noexcept {
-        const uint32 low = a < b ? a : b;
-        const uint32 high = a < b ? b : a;
-        auto added = edges_.Add((static_cast<uint64>(low) << 32) | high);
-        if (!added) {
-            return Result<void>::Failure(added.Error());
-        }
-
-        if (added.Value() == InsertOutcome::AlreadyPresent) {
-            return Result<void>::Success();
-        }
-
-        auto edge = mesh_.AddEdge(a, b);
-        return edge ? Result<void>::Success() : Result<void>::Failure(edge.Error());
-    }
-
-    MeshSource& mesh_;
-    HashSet<uint64> edges_;
-    uint32 normal_ = MeshNoAttribute;
-    uint32 uv_ = MeshNoAttribute;
-};
-
-// 둘레 각 i의 (cos, sin)이다(조각 수 BasicShapeSides — i = BasicShapeSides는 0과 같은 자리).
-Vec2 ShapeRingDirection(uint32 index) noexcept {
-    const float angle = math::TwoPi<float> * static_cast<float>(index % BasicShapeSides) /
-                        static_cast<float>(BasicShapeSides);
-    return Vec2(math::Cos(angle), math::Sin(angle));
-}
-
-// UV는 면을 바깥에서 Z 위로 볼 때 오른쪽이 +u, 아래가 +v다(UE 화면 UV — 그림이 뒤집히지 않는다).
-// 바깥에서 볼 때 오른쪽은 각이 줄어드는 쪽이라 둘레 u는 1 − 각 ÷ 2π다(이음매 끝 i =
-// BasicShapeSides가 0).
-float ShapeRingU(uint32 index) noexcept {
-    return 1.0f - static_cast<float>(index) / static_cast<float>(BasicShapeSides);
-}
 
 // 평면 면 UV다. 법선 normal 쪽에서 볼 때 오른쪽·위 축(UE 카메라 오른쪽·위 — 옆면은 (n.y, −n.x, 0)·
 // +Z, +Z 면은 +Y·+X, −Z 면은 +Y·−X)으로 u = 오른쪽 ÷ 100 + 0.5, v = −위 ÷ 100 + 0.5다.
@@ -168,7 +37,7 @@ Vec2 ShapeFaceUv(const Vec3& position, const Vec3& normal) noexcept {
                 -Dot(position, up) / BasicShapeSize + 0.5f);
 }
 
-Result<void> BuildCube(MeshSource& mesh, ShapeWriter& writer) noexcept {
+Result<void> BuildCube(MeshSource& mesh, BasicShapeWriter& writer) noexcept {
     uint32 corners[8] = {};
     for (uint32 index = 0; index < 8; ++index) {
         const Vec3 position((index & 1) != 0 ? BasicShapeHalfSize : -BasicShapeHalfSize,
@@ -207,7 +76,7 @@ Result<void> BuildCube(MeshSource& mesh, ShapeWriter& writer) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> BuildPlane(ShapeWriter& writer) noexcept {
+Result<void> BuildPlane(BasicShapeWriter& writer) noexcept {
     const Vec3 positions[4] = {Vec3(-BasicShapeHalfSize, -BasicShapeHalfSize, 0.0f),
                                Vec3(BasicShapeHalfSize, -BasicShapeHalfSize, 0.0f),
                                Vec3(BasicShapeHalfSize, BasicShapeHalfSize, 0.0f),
@@ -226,7 +95,7 @@ Result<void> BuildPlane(ShapeWriter& writer) noexcept {
     return writer.Polygon(Span<const ShapeCorner>(quad, 4), up);
 }
 
-Result<void> BuildSphere(ShapeWriter& writer) noexcept {
+Result<void> BuildSphere(BasicShapeWriter& writer) noexcept {
     // 극 둘과 위도 고리(BasicShapeSphereRings − 1개, 고리마다 BasicShapeSides 정점)다.
     auto top = writer.Vertex(Vec3(0.0f, 0.0f, BasicShapeHalfSize));
     auto bottom = writer.Vertex(Vec3(0.0f, 0.0f, -BasicShapeHalfSize));
@@ -242,7 +111,7 @@ Result<void> BuildSphere(ShapeWriter& writer) noexcept {
         const float z = math::Cos(polar) * BasicShapeHalfSize;
         const float radius = math::Sin(polar) * BasicShapeHalfSize;
         for (uint32 side = 0; side < BasicShapeSides; ++side) {
-            const Vec2 direction = ShapeRingDirection(side);
+            const Vec2 direction = ShapeRingDirection(side, BasicShapeSides);
             auto vertex = writer.Vertex(Vec3(direction.x * radius, direction.y * radius, z));
             if (!vertex) {
                 return Result<void>::Failure(vertex.Error());
@@ -263,7 +132,7 @@ Result<void> BuildSphere(ShapeWriter& writer) noexcept {
     const auto ringPosition = [](uint32 ring, uint32 side) noexcept {
         const float polar = math::Pi<float> * static_cast<float>(ring + 1) /
                             static_cast<float>(BasicShapeSphereRings);
-        const Vec2 direction = ShapeRingDirection(side);
+        const Vec2 direction = ShapeRingDirection(side, BasicShapeSides);
         const float radius = math::Sin(polar) * BasicShapeHalfSize;
         return Vec3(direction.x * radius, direction.y * radius,
                     math::Cos(polar) * BasicShapeHalfSize);
@@ -273,8 +142,8 @@ Result<void> BuildSphere(ShapeWriter& writer) noexcept {
     };
 
     for (uint32 side = 0; side < BasicShapeSides; ++side) {
-        const float u0 = ShapeRingU(side);
-        const float u1 = ShapeRingU(side + 1);
+        const float u0 = ShapeRingU(side, BasicShapeSides);
+        const float u1 = ShapeRingU(side + 1, BasicShapeSides);
         const float middle = (u0 + u1) * 0.5f;
         const Vec3 p0 = ringPosition(0, side);
         const Vec3 p1 = ringPosition(0, side + 1);
@@ -321,10 +190,10 @@ Result<void> BuildSphere(ShapeWriter& writer) noexcept {
 }
 
 // 고리 정점 BasicShapeSides개를 z 높이·반지름 50으로 더하고 첫 번호를 돌려준다.
-Result<uint32> AddShapeRing(ShapeWriter& writer, float z) noexcept {
+Result<uint32> AddShapeRing(BasicShapeWriter& writer, float z) noexcept {
     uint32 first = 0;
     for (uint32 side = 0; side < BasicShapeSides; ++side) {
-        const Vec2 direction = ShapeRingDirection(side);
+        const Vec2 direction = ShapeRingDirection(side, BasicShapeSides);
         auto vertex = writer.Vertex(
             Vec3(direction.x * BasicShapeHalfSize, direction.y * BasicShapeHalfSize, z));
         if (!vertex) {
@@ -340,7 +209,7 @@ Result<uint32> AddShapeRing(ShapeWriter& writer, float z) noexcept {
 }
 
 // 고리 first의 평면 뚜껑(법선 ±Z — normalZ)이다.
-Result<void> AddShapeCap(MeshSource& mesh, ShapeWriter& writer, uint32 first,
+Result<void> AddShapeCap(MeshSource& mesh, BasicShapeWriter& writer, uint32 first,
                          float normalZ) noexcept {
     const Vec3 normal(0.0f, 0.0f, normalZ);
     ShapeCorner cap[BasicShapeSides];
@@ -352,7 +221,7 @@ Result<void> AddShapeCap(MeshSource& mesh, ShapeWriter& writer, uint32 first,
     return writer.Polygon(Span<const ShapeCorner>(cap, BasicShapeSides), normal);
 }
 
-Result<void> BuildCylinder(MeshSource& mesh, ShapeWriter& writer) noexcept {
+Result<void> BuildCylinder(MeshSource& mesh, BasicShapeWriter& writer) noexcept {
     auto lower = AddShapeRing(writer, -BasicShapeHalfSize);
     if (!lower) {
         return Result<void>::Failure(lower.Error());
@@ -365,12 +234,12 @@ Result<void> BuildCylinder(MeshSource& mesh, ShapeWriter& writer) noexcept {
 
     for (uint32 side = 0; side < BasicShapeSides; ++side) {
         const uint32 next = (side + 1) % BasicShapeSides;
-        const Vec2 d0 = ShapeRingDirection(side);
-        const Vec2 d1 = ShapeRingDirection(side + 1);
+        const Vec2 d0 = ShapeRingDirection(side, BasicShapeSides);
+        const Vec2 d1 = ShapeRingDirection(side + 1, BasicShapeSides);
         const Vec3 n0(d0.x, d0.y, 0.0f);
         const Vec3 n1(d1.x, d1.y, 0.0f);
-        const float u0 = ShapeRingU(side);
-        const float u1 = ShapeRingU(side + 1);
+        const float u0 = ShapeRingU(side, BasicShapeSides);
+        const float u1 = ShapeRingU(side + 1, BasicShapeSides);
         const ShapeCorner quad[4] = {{upper.Value() + side, n0, Vec2(u0, 0.0f)},
                                      {upper.Value() + next, n1, Vec2(u1, 0.0f)},
                                      {lower.Value() + next, n1, Vec2(u1, 1.0f)},
@@ -387,7 +256,7 @@ Result<void> BuildCylinder(MeshSource& mesh, ShapeWriter& writer) noexcept {
     return AddShapeCap(mesh, writer, lower.Value(), -1.0f);
 }
 
-Result<void> BuildCone(MeshSource& mesh, ShapeWriter& writer) noexcept {
+Result<void> BuildCone(MeshSource& mesh, BasicShapeWriter& writer) noexcept {
     auto ring = AddShapeRing(writer, -BasicShapeHalfSize);
     if (!ring) {
         return Result<void>::Failure(ring.Error());
@@ -409,8 +278,8 @@ Result<void> BuildCone(MeshSource& mesh, ShapeWriter& writer) noexcept {
         const Vec3 n0 = slopeNormal(static_cast<float>(side));
         const Vec3 n1 = slopeNormal(static_cast<float>(side + 1));
         const Vec3 middle = slopeNormal(static_cast<float>(side) + 0.5f);
-        const float u0 = ShapeRingU(side);
-        const float u1 = ShapeRingU(side + 1);
+        const float u0 = ShapeRingU(side, BasicShapeSides);
+        const float u1 = ShapeRingU(side + 1, BasicShapeSides);
         const ShapeCorner triangle[3] = {{apex.Value(), middle, Vec2((u0 + u1) * 0.5f, 0.0f)},
                                          {ring.Value() + next, n1, Vec2(u1, 1.0f)},
                                          {ring.Value() + side, n0, Vec2(u0, 1.0f)}};
@@ -439,61 +308,70 @@ Result<void> AddHullTriangle(ConvexGeometry& hull, uint32 a, uint32 b, uint32 c,
     return Result<void>::Success();
 }
 
-// Cylinder(apex 없음)·Cone(apex 있음) hull이다: 아래 고리, 위 고리 또는 꼭짓점.
-Result<void> BuildRoundHull(bool cone, ConvexGeometry& hull) noexcept {
-    for (uint32 layer = 0; layer < (cone ? 1u : 2u); ++layer) {
-        const double z = layer == 0 ? -BasicShapeHalfSize : BasicShapeHalfSize;
-        for (uint32 side = 0; side < BasicShapeSides; ++side) {
-            const Vec2 direction = ShapeRingDirection(side);
+// 회전체 hull이다: outline의 (반지름, z)마다 고리 하나(아래에서 위로 볼록한 단면), 위 끝은 apex가
+// 있으면 그 꼭짓점이고 없으면 평면 뚜껑이다. sides는 둘레 조각 수다.
+Result<void> BuildRoundHull(Span<const Vec2> outline, uint32 sides, const float* apex,
+                            ConvexGeometry& hull) noexcept {
+    for (const Vec2& ring : outline) {
+        for (uint32 side = 0; side < sides; ++side) {
+            const Vec2 direction = ShapeRingDirection(side, sides);
             if (auto pushed = hull.vertices.TryPushBack(
-                    Vec3d(direction.x * BasicShapeHalfSize, direction.y * BasicShapeHalfSize, z));
+                    Vec3d(direction.x * ring.x, direction.y * ring.x, ring.y));
                 !pushed) {
                 return pushed;
             }
         }
     }
 
-    const uint32 lower = 0;
-    const uint32 upper = BasicShapeSides;
-    if (cone) {
-        if (auto pushed = hull.vertices.TryPushBack(Vec3d(0.0, 0.0, BasicShapeHalfSize)); !pushed) {
+    const auto layers = static_cast<uint32>(outline.Size());
+    const uint32 upper = (layers - 1) * sides;
+    const uint32 top = layers * sides;
+    if (apex != nullptr) {
+        if (auto pushed = hull.vertices.TryPushBack(Vec3d(0.0, 0.0, *apex)); !pushed) {
             return pushed;
         }
     }
 
-    for (uint32 side = 0; side < BasicShapeSides; ++side) {
-        const uint32 next = (side + 1) % BasicShapeSides;
-        const Vec2 d = ShapeRingDirection(side);
-        const Vec3d out(d.x, d.y, 0.0);
-        if (cone) {
-            if (auto added = AddHullTriangle(hull, lower + side, lower + next, upper, out);
+    for (uint32 layer = 0; layer < layers; ++layer) {
+        const uint32 first = layer * sides;
+        for (uint32 side = 0; side < sides; ++side) {
+            const uint32 next = (side + 1) % sides;
+            const Vec2 d = ShapeRingDirection(side, sides);
+            const Vec3d out(d.x, d.y, 0.0);
+            if (layer + 1 == layers) {
+                if (apex == nullptr) {
+                    break;
+                }
+
+                if (auto added = AddHullTriangle(hull, first + side, first + next, top, out);
+                    !added) {
+                    return added;
+                }
+
+                continue;
+            }
+
+            if (auto added =
+                    AddHullTriangle(hull, first + side, first + next, first + sides + next, out);
                 !added) {
                 return added;
             }
 
-            continue;
-        }
-
-        if (auto added = AddHullTriangle(hull, lower + side, lower + next, upper + next, out);
-            !added) {
-            return added;
-        }
-
-        if (auto added = AddHullTriangle(hull, lower + side, upper + next, upper + side, out);
-            !added) {
-            return added;
+            if (auto added = AddHullTriangle(hull, first + side, first + sides + next,
+                                             first + sides + side, out);
+                !added) {
+                return added;
+            }
         }
     }
 
-    // 뚜껑은 고리 0번 부채꼴이다(아래 −Z, Cylinder는 위 +Z도).
-    for (uint32 side = 1; side + 1 < BasicShapeSides; ++side) {
-        if (auto added =
-                AddHullTriangle(hull, lower, lower + side, lower + side + 1, Vec3d(0.0, 0.0, -1.0));
-            !added) {
+    // 뚜껑은 고리 0번 부채꼴이다(아래 −Z, 꼭짓점이 없으면 위 +Z도).
+    for (uint32 side = 1; side + 1 < sides; ++side) {
+        if (auto added = AddHullTriangle(hull, 0, side, side + 1, Vec3d(0.0, 0.0, -1.0)); !added) {
             return added;
         }
 
-        if (cone) {
+        if (apex != nullptr) {
             continue;
         }
 
@@ -505,6 +383,28 @@ Result<void> BuildRoundHull(bool cone, ConvexGeometry& hull) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+// 볼록 도형의 단면으로 hull을 짓는다.
+Result<void> BuildShapeHull(BasicShape shape, ConvexGeometry& hull) noexcept {
+    constexpr float apex = BasicShapeHalfSize;
+    if (shape == BasicShape::ShaderBall) {
+        Array<Vec2> outline(hull.vertices.GetAllocator());
+        if (auto appended = AppendShaderBallHullOutline(outline); !appended) {
+            return appended;
+        }
+
+        return BuildRoundHull(Span<const Vec2>(outline.Data(), outline.Size()), ShaderBallHullSides,
+                              &apex, hull);
+    }
+
+    const Vec2 rings[] = {Vec2(BasicShapeHalfSize, -BasicShapeHalfSize),
+                          Vec2(BasicShapeHalfSize, BasicShapeHalfSize)};
+    if (shape == BasicShape::Cone) {
+        return BuildRoundHull(Span<const Vec2>(rings, 1), BasicShapeSides, &apex, hull);
+    }
+
+    return BuildRoundHull(rings, BasicShapeSides, nullptr, hull);
 }
 
 } // namespace
@@ -531,7 +431,7 @@ Result<void> BuildBasicShapeMesh(BasicShape shape, MeshSource& mesh) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    ShapeWriter writer(mesh);
+    BasicShapeWriter writer(mesh);
     if (auto begun = writer.Begin(); !begun) {
         return begun;
     }
@@ -552,6 +452,9 @@ Result<void> BuildBasicShapeMesh(BasicShape shape, MeshSource& mesh) noexcept {
         break;
     case BasicShape::Plane:
         built = BuildPlane(writer);
+        break;
+    case BasicShape::ShaderBall:
+        built = BuildShaderBallMesh(writer);
         break;
     default:
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -587,13 +490,14 @@ Result<void> BuildBasicShapeCollision(BasicShape shape, SimpleCollision& collisi
         return collision.boxes.TryPushBack(box);
     }
     case BasicShape::Cylinder:
-    case BasicShape::Cone: {
+    case BasicShape::Cone:
+    case BasicShape::ShaderBall: {
         auto hull = convexes.TryEmplaceBack(convexes.GetAllocator());
         if (!hull) {
             return Result<void>::Failure(hull.Error());
         }
 
-        if (auto built = BuildRoundHull(shape == BasicShape::Cone, *hull.Value()); !built) {
+        if (auto built = BuildShapeHull(shape, *hull.Value()); !built) {
             return built;
         }
 

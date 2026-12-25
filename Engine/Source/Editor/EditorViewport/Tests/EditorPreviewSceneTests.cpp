@@ -1,10 +1,15 @@
 #include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
+#include "../Private/PreviewPostProcess.h"
 #include "PreviewTestHost.h"
 
+#include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
+#include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorViewport/AssetPreviewSettings.h>
 #include <EditorViewport/EditorPreviewAssets.h>
@@ -14,10 +19,13 @@
 #include <EditorViewport/EditorViewportView.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
 #include <World/Lights/DirectionalLightComponent.h>
 #include <World/Lights/SkyLightComponent.generated.h>
@@ -32,12 +40,15 @@
 // 에셋 미리보기 장면·viewport 시험이다(Docs/Design/RocksStrata 48.7절 — 셸 렌더 없이): 재료가
 // 없으면 NotReady, 구성요소 다섯과 프로필 값, 하늘·빛 회전 감기와 자르기, 바닥 자리·크기, 잘못된
 // 값 거절, 프레임 갱신 등록과 해제, 고른 프로필, 안내 글, 대상 준비 뒤 한 번 맞추기, 가린 탭은
-// view를 내지 않음, 바닥·배경 명령, K·L 끌기.
+// view를 내지 않음, 바닥·배경 명령, K·L 끌기(세 단추, 화살표), 에셋 끌어 놓기, 아래 글 두 개의
+// 자리.
 
 using namespace rocks;
 
 namespace editor_preview_scene_tests_file {
 
+using editor::AssetDragItem;
+using editor::AssetDragOperation;
 using editor::AssetPreviewProfile;
 using editor::AssetPreviewSettings;
 using editor::EditorPreviewHint;
@@ -54,6 +65,15 @@ constexpr Vec2 PreviewViewCenter{160.0f, 120.0f};
 // 조명 끌기 시험이 움직이는 픽셀이다.
 constexpr double PreviewSkyStart = 90.0;
 constexpr float PreviewDragPixels = 50.0f;
+// 빛 방향 화살표의 선 수다(몸통 하나, 촉 넷).
+constexpr usize PreviewArrowLines = 5;
+constexpr TypeId PreviewDropType{0x5044, 1};
+constexpr TypeId PreviewOtherType{0x5044, 2};
+// 아래 글 상자의 자식 자리다(그림, 안내 글 다음).
+constexpr usize PreviewNoticeChild = 2;
+constexpr usize PreviewCornerChild = 3;
+constexpr usize PreviewToolBarChild = 4;
+constexpr usize PreviewBannerChild = 5;
 
 bool Near(double a, double b) noexcept {
     return math::Abs(a - b) <= PreviewTolerance;
@@ -128,6 +148,7 @@ struct PreviewBench {
 
         token = Move(registered.Value());
         scene = Move(made.Value());
+        text = shaper.Value();
         root = overlay.Value();
         auto element = SharedPtr<EditorPreviewViewport>::TryMake(
             allocator, allocator, shaper.Value(),
@@ -155,9 +176,10 @@ struct PreviewBench {
         return count;
     }
 
-    bool Pointer(ui::PointerEventType type, Vec2 position) noexcept {
+    bool Pointer(ui::PointerEventType type, Vec2 position,
+                 input::MouseButton button = input::MouseButton::Left) noexcept {
         ui::PointerEvent event{type, position};
-        event.button = input::MouseButton::Left;
+        event.button = button;
         const Result<bool> routed = app.RoutePointer(event);
         return routed && routed.Value();
     }
@@ -168,6 +190,27 @@ struct PreviewBench {
         return routed && routed.Value();
     }
 
+    // 지금 view가 장면에 더하는 선의 수다(격자가 꺼져 있으면 화살표뿐이다).
+    usize DrawnLines() noexcept {
+        const render::ViewDesc view;
+        editor::SceneViewElements elements(host.allocator);
+        return viewport->DrawSceneViewElements(view, elements)
+                   ? elements.Lines(render::RenderDepthGroup::World).Size() +
+                         elements.Lines(render::RenderDepthGroup::Foreground).Size()
+                   : NumericLimits<usize>::Max();
+    }
+
+    // items를 끄는 event다. drag가 연산을 쥔다.
+    ui::DragEvent DragOver(Span<const AssetDragItem> items) noexcept {
+        auto made = SharedPtr<AssetDragOperation>::TryMake(host.allocator, host.allocator,
+                                                           SharedPtr<ui::TextShaper>(text));
+        CHECK(made && made.Value()->Initialize(items, Text::FromValue("Dragged")));
+        drag = made ? made.Value() : SharedPtr<AssetDragOperation>();
+        return {.pointer = {ui::PointerEventType::Move, PreviewViewCenter},
+                .modifiers = {},
+                .operation = drag};
+    }
+
     PreviewHost host;
     editor::SceneViewRegistry views;
     editor::EditorCommands commands;
@@ -175,6 +218,8 @@ struct PreviewBench {
     editor::CommandSetToken token;
     ui::ManualClock clock;
     ui::Application app;
+    SharedPtr<ui::TextShaper> text;
+    SharedPtr<AssetDragOperation> drag;
     SharedPtr<ui::Overlay> root;
     SharedPtr<EditorPreviewViewport> viewport;
     UniquePtr<EditorPreviewScene> scene;
@@ -288,6 +333,186 @@ TEST(EditorPreviewScene_SkyAndLightAngles) {
     CHECK(scene.SetSkyRotation(invalid).Error() == ErrorCode::InvalidArgument);
     CHECK(scene.SetLightDirection(0.0, invalid).Error() == ErrorCode::InvalidArgument);
     CHECK(Near(scene.SkyRotation(), 90.0));
+}
+
+// 프로필이 켜면 프레임마다 지난 시간만큼 하늘과 빛이 함께 돈다. 멈춤, 끄기, 다른 값만 바꾼 프로필은
+// 지금 각을 지킨다.
+TEST(EditorPreviewScene_RotatesLighting) {
+    PreviewHost host;
+    REQUIRE(host.registered);
+    AssetPreviewProfile profile(host.allocator);
+    profile.skyRotation = 350.0f;
+    profile.directionalLightYaw = 0.0f;
+    profile.rotationSpeed = 40.0f;
+    auto made = EditorPreviewScene::Create(host.allocator, host, "Preview", profile);
+    REQUIRE(made);
+    EditorPreviewScene& scene = *made.Value();
+    CHECK(!scene.IsLightingRotating());
+    scene.UpdateFrame(0.5);
+    CHECK(Near(scene.SkyRotation(), 350.0) && Near(scene.LightYaw(), 0.0));
+
+    profile.rotateLighting = true;
+    REQUIRE(scene.ApplyProfile(profile));
+    CHECK(scene.IsLightingRotating());
+    scene.UpdateFrame(0.5);
+    // 하늘의 각은 World에서 반대로 돌므로 빛의 yaw는 줄어든다.
+    CHECK(Near(scene.SkyRotation(), 10.0) && Near(scene.LightYaw(), -20.0));
+    CHECK(scene.LightPitch() == static_cast<double>(profile.directionalLightPitch));
+
+    // 다른 값을 고친 프로필은 도는 각을 잇는다.
+    profile.directionalLightIntensity = 5.0f;
+    REQUIRE(scene.ApplyProfile(profile));
+    CHECK(Near(scene.SkyRotation(), 10.0) && Near(scene.LightYaw(), -20.0));
+
+    scene.SetLightingRotationPaused(true);
+    CHECK(!scene.IsLightingRotating());
+    scene.UpdateFrame(0.5);
+    CHECK(Near(scene.SkyRotation(), 10.0));
+    scene.SetLightingRotationPaused(false);
+
+    // 끄면 그 자리에 멈춘다.
+    profile.rotateLighting = false;
+    REQUIRE(scene.ApplyProfile(profile));
+    scene.UpdateFrame(0.5);
+    CHECK(Near(scene.SkyRotation(), 10.0) && Near(scene.LightYaw(), -20.0));
+
+    // 각을 고치면 저장된 각이다.
+    profile.skyRotation = 100.0f;
+    REQUIRE(scene.ApplyProfile(profile));
+    CHECK(Near(scene.SkyRotation(), 100.0) && Near(scene.LightYaw(), 0.0));
+
+    profile.rotateLighting = true;
+    profile.rotationSpeed = 0.0f;
+    REQUIRE(scene.ApplyProfile(profile));
+    CHECK(!scene.IsLightingRotating());
+    profile.rotationSpeed = platform::PlatformMath::QuietNaN<float>();
+    CHECK(scene.ApplyProfile(profile).Error() == ErrorCode::InvalidArgument);
+}
+
+// 스스로 도는 동안 하늘빛은 0.05도 넘게 벌어질 때만 따라간다(각이 바뀌면 다시 굽는다). 직접 정한
+// 각은 그대로 들어간다.
+TEST(EditorPreviewScene_SkyLightFollowsInSteps) {
+    PreviewHost host;
+    REQUIRE(host.registered);
+    AssetPreviewProfile profile(host.allocator);
+    profile.rotateLighting = true;
+    profile.rotationSpeed = 1.0f;
+    auto made = EditorPreviewScene::Create(host.allocator, host, "Preview", profile);
+    REQUIRE(made);
+    EditorPreviewScene& scene = *made.Value();
+    const auto skyLight = [&scene]() noexcept {
+        auto read = scene.GetWorld().With<SkyLightComponent>(
+            scene.SkyLight(),
+            [](SkyLightComponent& light) noexcept { return light.SourceCubemapAngle(); });
+        return read ? read.Value() : -1.0f;
+    };
+    scene.UpdateFrame(0.03);
+    CHECK(Near(scene.SkyRotation(), 0.03) && skyLight() == 0.0f);
+    scene.UpdateFrame(0.03);
+    CHECK(Near(scene.SkyRotation(), 0.06) && skyLight() == static_cast<float>(scene.SkyRotation()));
+
+    // 한 바퀴를 넘는 자리에서도 벌어진 각을 잰다.
+    REQUIRE(scene.SetSkyRotation(359.98));
+    CHECK(skyLight() == static_cast<float>(scene.SkyRotation()));
+    const float before = skyLight();
+    scene.UpdateFrame(0.03);
+    CHECK(Near(scene.SkyRotation(), 0.01) && skyLight() == before);
+    scene.UpdateFrame(0.03);
+    CHECK(skyLight() == static_cast<float>(scene.SkyRotation()));
+
+    REQUIRE(scene.SetSkyRotation(scene.SkyRotation() + 0.01));
+    CHECK(skyLight() == static_cast<float>(scene.SkyRotation()));
+}
+
+// 적용하지 못한 프로필은 앞 프로필의 속도로 돌지 않는다.
+TEST(EditorPreviewScene_FailedProfileStopsRotation) {
+    PreviewHost host;
+    REQUIRE(host.registered);
+    AssetPreviewProfile profile(host.allocator);
+    profile.rotateLighting = true;
+    auto made = EditorPreviewScene::Create(host.allocator, host, "Preview", profile);
+    REQUIRE(made);
+    EditorPreviewScene& scene = *made.Value();
+    CHECK(scene.IsLightingRotating());
+    profile.directionalLightIntensity = -1.0f;
+    CHECK(scene.ApplyProfile(profile).Error() == ErrorCode::InvalidArgument);
+    CHECK(!scene.IsLightingRotating());
+    profile.directionalLightIntensity = 1.0f;
+    REQUIRE(scene.ApplyProfile(profile));
+    CHECK(scene.IsLightingRotating());
+}
+
+// Realtime을 꺼도 조명이 도는 동안은 프레임 타이머를 쥐고 프레임마다 다시 그린다. 멈추면 놓는다.
+TEST(EditorPreviewViewport_RotationKeepsDrawing) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    viewport.SetTargetBounds(EditorPreviewViewport::TargetBounds::CreateLambda([]() noexcept {
+        return Optional<Box<double>>(
+            Box<double>{Vec3d(-50.0, -50.0, 0.0), Vec3d(50.0, 50.0, 100.0)});
+    }));
+    viewport.SetScene(bench.scene.Get());
+    viewport.View().SetRealtime(false);
+    (void)bench.SceneFrame();
+    CHECK(!viewport.View().HasFrameTimer());
+    uint64 changes = viewport.View().RedrawChanges();
+    (void)bench.SceneFrame();
+    CHECK(viewport.View().RedrawChanges() == changes);
+
+    AssetPreviewProfile profile(bench.host.allocator);
+    profile.rotateLighting = true;
+    REQUIRE(bench.scene->ApplyProfile(profile));
+    for (int32 frame = 0; frame < 3; ++frame) {
+        changes = viewport.View().RedrawChanges();
+        (void)bench.SceneFrame();
+        CHECK(viewport.View().RedrawChanges() > changes);
+        CHECK(viewport.View().HasFrameTimer() && !viewport.View().IsRealtime());
+    }
+
+    profile.rotateLighting = false;
+    REQUIRE(bench.scene->ApplyProfile(profile));
+    (void)bench.SceneFrame();
+    CHECK(!viewport.View().HasFrameTimer());
+}
+
+// 후처리를 꺼도 노출은 그대로다. 장면은 bloom, SSAO, 화면 공간 반사를, view는 나머지를 끈다.
+TEST(EditorPreviewScene_PostProcessing) {
+    PreviewHost host;
+    REQUIRE(host.registered);
+    AssetPreviewProfile profile(host.allocator);
+    auto made = EditorPreviewScene::Create(host.allocator, host, "Preview", profile);
+    REQUIRE(made);
+    EditorPreviewScene& scene = *made.Value();
+    const auto settings = [&scene]() noexcept {
+        auto read = scene.GetWorld().With<PostProcessComponent>(
+            scene.PostProcess(),
+            [](PostProcessComponent& volume) noexcept { return volume.Settings(); });
+        CHECK(read);
+        return read ? read.Value() : PostProcessSettings{};
+    };
+    CHECK(scene.IsPostProcessingEnabled() && scene.Rig().postProcessing);
+    const PostProcessSettings on = settings();
+    REQUIRE(scene.SetPostProcessingEnabled(false));
+    CHECK(!scene.IsPostProcessingEnabled() && !scene.Rig().postProcessing);
+    const PostProcessSettings off = settings();
+    CHECK(off.overrideBloomIntensity && off.bloomIntensity == 0.0f);
+    CHECK(off.overrideAmbientOcclusionIntensity && off.ambientOcclusionIntensity == 0.0f);
+    CHECK(off.overrideScreenSpaceReflectionIntensity && off.screenSpaceReflectionIntensity == 0.0f);
+    CHECK(!off.overrideWhiteTemp && !off.overrideColorOffset && !off.overrideVignetteIntensity);
+    CHECK(off.autoExposureBias == on.autoExposureBias &&
+          off.autoExposureMaxBrightness == on.autoExposureMaxBrightness);
+
+    // 프로필이 다시 켠다.
+    REQUIRE(scene.ApplyProfile(profile));
+    CHECK(scene.IsPostProcessingEnabled() && settings().overrideWhiteTemp);
+
+    render::ViewDesc view;
+    view.lensFlares = view.colorGrading = view.depthOfField = view.motionBlur = true;
+    view.vignette = view.filmGrain = view.sceneColorFringe = true;
+    editor::TurnOffPreviewPostProcessing(view);
+    CHECK(!view.lensFlares && !view.colorGrading && !view.depthOfField && !view.motionBlur);
+    CHECK(!view.vignette && !view.filmGrain && !view.sceneColorFringe);
+    CHECK(view.eyeAdaptation);
 }
 
 TEST(EditorPreviewScene_FloorFitsTarget) {
@@ -429,6 +654,17 @@ TEST(EditorPreviewViewport_ShowsNoticeOverScene) {
     CHECK(viewport.Hint() == EditorPreviewHint::None && viewport.IsNoticeShown());
     viewport.SetNotice(Text());
     CHECK(!viewport.IsNoticeShown());
+
+    // 오른쪽 아래 글도 규칙이 같고 알림 글과 따로다.
+    CHECK(!viewport.IsCornerTextShown());
+    viewport.SetCornerText(Invariant("Shaders: 12"));
+    CHECK(viewport.IsCornerTextShown() && !viewport.IsNoticeShown());
+    viewport.SetPreparing(true);
+    CHECK(!viewport.IsCornerTextShown());
+    viewport.SetPreparing(false);
+    CHECK(viewport.IsCornerTextShown());
+    viewport.SetCornerText(Text());
+    CHECK(!viewport.IsCornerTextShown());
 }
 
 TEST(EditorPreviewViewport_HiddenTabSkipsFrames) {
@@ -461,6 +697,12 @@ TEST(EditorPreviewViewport_FloorAndEnvironmentCommands) {
     CHECK(!commands->IsChecked(editor::EditorViewportToggleFloorCommand));
     CHECK(commands->Execute(editor::EditorViewportToggleEnvironmentCommand));
     CHECK(!bench.scene->IsEnvironmentVisible());
+    CHECK(commands->IsChecked(editor::EditorViewportTogglePostProcessingCommand));
+    CHECK(commands->Execute(editor::EditorViewportTogglePostProcessingCommand));
+    CHECK(!bench.scene->IsPostProcessingEnabled());
+    // 설정을 따라가지 않으면 넘길 프로필이 없다.
+    CHECK(!commands->IsEnabled(editor::EditorViewportNextProfileCommand));
+    CHECK(!commands->IsEnabled(editor::EditorViewportPreviousProfileCommand));
     // 격자는 꺼진 채 시작한다(바닥이 격자다).
     CHECK(!commands->IsChecked(editor::EditorViewportToggleGridCommand));
 }
@@ -496,6 +738,252 @@ TEST(EditorPreviewViewport_RotatesSkyAndLight) {
     CHECK(bench.Key(input::Key::L, false));
     CHECK(Near(bench.scene->LightYaw(), yaw - turn));
     CHECK(Near(bench.scene->SkyRotation(), sky - turn));
+}
+
+// 어느 단추로 끌어도 조명이 돈다. 빛을 돌리는 동안만 방향 화살표가 보인다.
+TEST(EditorPreviewViewport_RotatesWithEveryButton) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    bench.viewport->SetScene(bench.scene.Get());
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, PreviewViewCenter));
+    const Vec2 moved{PreviewViewCenter.x, PreviewViewCenter.y + PreviewDragPixels};
+    const double turn =
+        static_cast<double>(PreviewDragPixels) * EditorPreviewViewport::RigDegreesPerPixel;
+    const Rotator<double> camera =
+        bench.viewport->View().Navigation().Camera().perspective.rotation;
+    for (const input::MouseButton button :
+         {input::MouseButton::Left, input::MouseButton::Right, input::MouseButton::Middle}) {
+        REQUIRE(bench.scene->SetLightDirection(-40.0, 0.0));
+        CHECK(bench.DrawnLines() == 0);
+        CHECK(bench.Key(input::Key::L, true));
+        CHECK(bench.DrawnLines() == 0);
+        CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter, button));
+        CHECK(bench.DrawnLines() == PreviewArrowLines);
+        CHECK(bench.Pointer(ui::PointerEventType::Move, moved, button));
+        CHECK(Near(bench.scene->LightPitch(), -40.0 + turn));
+        CHECK(bench.Pointer(ui::PointerEventType::Up, moved, button));
+        CHECK(bench.DrawnLines() == 0);
+        CHECK(bench.Key(input::Key::L, false));
+    }
+
+    // 하늘을 돌릴 때는 화살표가 없다.
+    CHECK(bench.Key(input::Key::K, true));
+    CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter, input::MouseButton::Right));
+    CHECK(bench.DrawnLines() == 0);
+    CHECK(bench.Pointer(ui::PointerEventType::Up, PreviewViewCenter, input::MouseButton::Right));
+    CHECK(bench.Key(input::Key::K, false));
+    // 카메라는 움직이지 않았다.
+    CHECK(bench.viewport->View().Navigation().Camera().perspective.rotation.yaw == camera.yaw);
+    CHECK(bench.viewport->View().Navigation().Camera().perspective.rotation.pitch == camera.pitch);
+}
+
+// 끄는 도중에 키를 먼저 떼면 거기서 끝난다. 남은 움직임은 카메라도 조명도 바꾸지 않는다.
+TEST(EditorPreviewViewport_KeyUpEndsLightDrag) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    bench.viewport->SetScene(bench.scene.Get());
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, PreviewViewCenter));
+    REQUIRE(bench.Key(input::Key::L, true));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
+    CHECK(bench.DrawnLines() == PreviewArrowLines);
+    CHECK(bench.Key(input::Key::L, false));
+    CHECK(bench.DrawnLines() == 0);
+    const double yaw = bench.scene->LightYaw();
+    const Vec3d camera = bench.viewport->View().Navigation().Camera().perspective.location;
+    const Vec2 moved{PreviewViewCenter.x + PreviewDragPixels, PreviewViewCenter.y};
+    CHECK(bench.Pointer(ui::PointerEventType::Move, moved));
+    CHECK(bench.scene->LightYaw() == yaw);
+    CHECK(bench.viewport->View().Navigation().Camera().perspective.location == camera);
+    CHECK(bench.Pointer(ui::PointerEventType::Up, moved));
+}
+
+// 끌어 놓은 에셋 가운데 처음 받는 것을 편집기에 준다. 받을 것이 없으면 거절하고, 받지 않는
+// viewport는 끌기를 모른 척한다.
+TEST(EditorPreviewViewport_AssetDrop) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    const AssetId first{Guid{0x5044, 11}};
+    const AssetId second{Guid{0x5044, 12}};
+    const AssetDragItem items[] = {{.path = "/Game/A", .asset = first, .type = PreviewOtherType},
+                                   {.path = "/Game/B", .asset = {}, .type = PreviewDropType},
+                                   {.path = "/Game/C", .asset = second, .type = PreviewDropType},
+                                   {.path = "/Game/D", .asset = first, .type = PreviewDropType}};
+    ui::DragEvent event = bench.DragOver(items);
+    CHECK(viewport.OnDragOver(event) == ui::DragOverReply::Unhandled);
+    CHECK(!viewport.OnDrop(event));
+
+    AssetId dropped{};
+    int32 drops = 0;
+    viewport.SetAssetDrop(
+        {.accepts = Delegate<bool(const AssetDragItem&)>::CreateLambda(
+             [](const AssetDragItem& item) noexcept { return item.type == PreviewDropType; }),
+         .drop = Delegate<void(const AssetDragItem&)>::CreateLambda(
+             [&dropped, &drops](const AssetDragItem& item) noexcept {
+                 dropped = item.asset;
+                 ++drops;
+             })});
+    CHECK(viewport.OnDragOver(event) == ui::DragOverReply::Accept);
+    CHECK(bench.drag->Verdict() == ui::DragOverReply::Accept);
+    viewport.OnDragLeave(event);
+    CHECK(bench.drag->Verdict() == ui::DragOverReply::Unhandled);
+    CHECK(viewport.OnDrop(event));
+    CHECK(drops == 1 && dropped == second);
+
+    event = bench.DragOver(Span<const AssetDragItem>(items, 2));
+    CHECK(viewport.OnDragOver(event) == ui::DragOverReply::Reject);
+    CHECK(bench.drag->Verdict() == ui::DragOverReply::Reject);
+    CHECK(!viewport.OnDrop(event) && drops == 1);
+    // 에셋이 아닌 끌기는 모른다.
+    event.operation = {};
+    CHECK(viewport.OnDragOver(event) == ui::DragOverReply::Unhandled);
+    viewport.SetAssetDrop({});
+    event = bench.DragOver(items);
+    CHECK(viewport.OnDragOver(event) == ui::DragOverReply::Unhandled);
+}
+
+// 끼운 화면을 보이는 동안 3D 장면을 그리지 않고 단축키와 끌어 놓기를 받지 않는다. 두 화면은 같은
+// 자리를 쓰고 안내 글과 띠를 함께 쓴다.
+TEST(EditorPreviewViewport_Replacement) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    Allocator& allocator = bench.host.allocator;
+    viewport.SetScene(bench.scene.Get());
+    viewport.SetTargetBounds(EditorPreviewViewport::TargetBounds::CreateLambda([]() noexcept {
+        return Optional<Box<double>>(Box<double>{Vec3d::Splat(-50.0), Vec3d::Splat(50.0)});
+    }));
+    auto view = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    auto bar = ui::MakePlainLabel(allocator, bench.text, Invariant("Bar"), ui::NormalFontSize);
+    REQUIRE(view && bar);
+    const usize children = viewport.ChildCount();
+    CHECK(viewport.SetReplacement(view.Value(), {}).Error() == ErrorCode::InvalidArgument);
+    viewport.ShowReplacement(true);
+    CHECK(!viewport.IsReplacementShown());
+    REQUIRE(viewport.SetReplacement(view.Value(), bar.Value()));
+    CHECK(viewport.ChildCount() == children + 2 && !viewport.IsReplacementShown());
+
+    viewport.ShowReplacement(true);
+    viewport.SetBanner(Invariant("Previewing: Add"));
+    REQUIRE(bench.Frame());
+    CHECK(viewport.IsReplacementShown() && viewport.Hint() == EditorPreviewHint::None);
+    const Box2<float> shown = view.Value()->GetGeometry().WindowBounds().Value();
+    CHECK(shown.min.y == bar.Value()->GetGeometry().size.y && shown.max.y == PreviewViewSize.y);
+    CHECK(viewport.IsBannerShown());
+    CHECK(bench.SceneFrame() == 0 && viewport.IsFramePending());
+    viewport.SetPreparing(true);
+    CHECK(viewport.Hint() == EditorPreviewHint::Preparing);
+    viewport.SetProblem(Invariant("Problem"));
+    CHECK(viewport.Hint() == EditorPreviewHint::Problem);
+    viewport.SetProblem(Text());
+    viewport.SetPreparing(false);
+
+    // K를 누르고 끌어도 조명이 돌지 않는다.
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<ui::Element>(bench.viewport)));
+    CHECK(!bench.Key(input::Key::K, true));
+    const AssetDragItem items[] = {
+        {.path = "/Game/A", .asset = AssetId{Guid{0x5044, 11}}, .type = PreviewDropType}};
+    viewport.SetAssetDrop({.accepts = Delegate<bool(const AssetDragItem&)>::CreateLambda(
+                               [](const AssetDragItem&) noexcept { return true; }),
+                           .drop = Delegate<void(const AssetDragItem&)>::CreateLambda(
+                               [](const AssetDragItem&) noexcept { CHECK(false); })});
+    const ui::DragEvent event = bench.DragOver(items);
+    CHECK(viewport.OnDragOver(event) == ui::DragOverReply::Unhandled && !viewport.OnDrop(event));
+
+    viewport.ShowReplacement(false);
+    REQUIRE(bench.Frame());
+    (void)bench.SceneFrame();
+    CHECK(!viewport.IsFramePending());
+    CHECK(viewport.OnDragOver(event) == ui::DragOverReply::Accept);
+    viewport.OnDragLeave(event);
+
+    // 보이는 채로 빼면 3D로 돌아간다.
+    viewport.ShowReplacement(true);
+    REQUIRE(viewport.SetReplacement({}, {}));
+    CHECK(!viewport.IsReplacementShown() && viewport.ChildCount() == children);
+    REQUIRE(bench.Frame());
+}
+
+// 왼쪽 아래 알림 글과 오른쪽 아래 글은 자리가 있으면 한 줄이고, 겹치면 알림 글이 위로 간다.
+TEST(EditorPreviewViewport_CornerTextsDoNotOverlap) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    viewport.SetTargetBounds(EditorPreviewViewport::TargetBounds::CreateLambda([]() noexcept {
+        return Optional<Box<double>>(
+            Box<double>{Vec3d(-50.0, -50.0, 0.0), Vec3d(50.0, 50.0, 100.0)});
+    }));
+    viewport.SetScene(bench.scene.Get());
+    (void)bench.SceneFrame();
+    const auto boxOf = [&viewport](usize child) noexcept {
+        auto bounds = viewport.ChildAt(child)->GetGeometry().WindowBounds();
+        CHECK(bounds);
+        return bounds ? bounds.Value() : Box2<float>{};
+    };
+    viewport.SetNotice(Invariant("Old"));
+    viewport.SetCornerText(Invariant("Shaders"));
+    REQUIRE(bench.Frame());
+    REQUIRE(viewport.IsNoticeShown() && viewport.IsCornerTextShown());
+    Box2<float> notice = boxOf(PreviewNoticeChild);
+    Box2<float> corner = boxOf(PreviewCornerChild);
+    CHECK(notice.max.y == corner.max.y);
+    CHECK(notice.max.x < corner.min.x);
+    CHECK(notice.min.x > 0.0f && corner.max.x < PreviewViewSize.x);
+
+    // 폭이 모자라면 위아래로 나뉘고 viewport 안에 남는다.
+    viewport.SetNotice(Invariant("A notice that needs almost the whole width of the viewport"));
+    REQUIRE(bench.Frame());
+    notice = boxOf(PreviewNoticeChild);
+    corner = boxOf(PreviewCornerChild);
+    CHECK(notice.max.y < corner.min.y);
+    CHECK(notice.min.x > 0.0f && notice.max.x < PreviewViewSize.x);
+    CHECK(corner.max.y < PreviewViewSize.y);
+
+    // 오른쪽 글이 없으면 알림 글이 바닥 줄로 돌아온다.
+    viewport.SetCornerText(Text());
+    REQUIRE(bench.Frame());
+    CHECK(boxOf(PreviewNoticeChild).max.y == corner.max.y);
+}
+
+// 띠는 툴바 바로 아래에 가로로 꽉 차고 글은 그 안에 있다. 안내 글이 있어도 남고, 빈 글이면
+// 사라진다.
+TEST(EditorPreviewViewport_Banner) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    const auto boxOf = [&viewport](usize child) noexcept {
+        auto bounds = viewport.ChildAt(child)->GetGeometry().WindowBounds();
+        CHECK(bounds);
+        return bounds ? bounds.Value() : Box2<float>{};
+    };
+    CHECK(!viewport.IsBannerShown());
+    viewport.SetProblem(Invariant("Problem"));
+    viewport.SetBanner(Invariant("Previewing: Add"));
+    REQUIRE(bench.Frame());
+    REQUIRE(viewport.IsBannerShown());
+    const Box2<float> toolBar = boxOf(PreviewToolBarChild);
+    Box2<float> banner = boxOf(PreviewBannerChild);
+    CHECK(banner.min.x == 0.0f && banner.max.x == PreviewViewSize.x);
+    CHECK(banner.min.y == toolBar.max.y && banner.max.y > banner.min.y);
+
+    // 넘치는 글은 줄이고 띠의 높이는 그대로다.
+    const float height = banner.max.y - banner.min.y;
+    viewport.SetBanner(Invariant("Previewing: a node with a title that is much longer than the "
+                                 "whole width of this small preview viewport"));
+    REQUIRE(bench.Frame());
+    banner = boxOf(PreviewBannerChild);
+    CHECK(banner.max.x == PreviewViewSize.x && banner.max.y - banner.min.y == height);
+    auto label = viewport.ChildAt(PreviewBannerChild)->ChildAt(0)->GetGeometry().WindowBounds();
+    REQUIRE(label);
+    CHECK(label.Value().min.x > 0.0f && label.Value().max.x < PreviewViewSize.x);
+
+    viewport.SetBanner(Text());
+    REQUIRE(bench.Frame());
+    CHECK(!viewport.IsBannerShown());
 }
 
 // K를 누른 채 초점이 떠나면 뗌이 오지 않는다. 돌아온 뒤의 왼쪽 끌기는 카메라 조작이다.

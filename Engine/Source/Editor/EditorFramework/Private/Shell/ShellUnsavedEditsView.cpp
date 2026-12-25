@@ -37,9 +37,10 @@ Result<void> ShellUnsavedEditsView::UseCopy(AssetId asset, StringView absolutePa
 }
 
 Result<void> ShellUnsavedEditsView::UsePreviewCopy(AssetId preview, AssetId original,
-                                                   StringView absolutePath) noexcept {
+                                                   StringView absolutePath,
+                                                   const AssetCopyUse& use) noexcept {
     EditorAssetSource* source = source_.Source();
-    return source != nullptr ? source->SetPreviewCopy(preview, original, absolutePath)
+    return source != nullptr ? source->SetPreviewCopy(preview, original, absolutePath, use)
                              : Result<void>::Failure(ErrorCode::NotReady);
 }
 

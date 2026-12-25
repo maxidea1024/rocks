@@ -37,6 +37,8 @@ struct MaterialTranslationKeyDesc {
     // static 값이다(사슬 합침 — 순서 무관, 키가 (parameterId, scope, layer) 순으로 쓴다).
     Span<const material::MaterialStaticParameterValue> statics{};
     material::MaterialTranslationTarget target{};
+    // 머티리얼 전체 대신 보일 노드다(MaterialEditor 12.5b절 MED49 — 없으면 0이고 키에 쓰지 않는다).
+    Guid previewNode{};
     const MaterialCookSources* sources = nullptr;
     // 번역에 넘기는 custom 속성 표다(null이면 내장 표만 — 번역 입력 attributes와 같은 값).
     const material::MaterialAttributeTable* attributes = nullptr;

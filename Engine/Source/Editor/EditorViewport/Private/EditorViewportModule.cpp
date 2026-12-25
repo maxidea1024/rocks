@@ -1,5 +1,7 @@
 #include "EditorThumbnailStage.h"
 #include "EditorViewportLog.h"
+#include "PreviewSettings/PreviewProfileStore.h"
+#include "PreviewSceneMenu.h"
 #include "PreviewSettings/PreviewSceneSettingsSetup.h"
 
 #include <Config/ConfigContext.h>
@@ -24,6 +26,7 @@
 #include <ModuleLoader/ModuleStartContext.h>
 #include <PlatformWindow/Clipboard.h>
 #include <SettingsEditor/SettingsEditorModuleApi.h>
+#include <SettingsEditor/SettingsSectionEditing.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -103,12 +106,15 @@ public:
 
         thumbnailStage_ = Move(stage.Value());
         loader_ = &context.Loader();
+        profiles_.Start(PreviewProfileStore::OpenHook::CreateLambda(
+            [this](config::ConfigContext& settings) noexcept { return EditProfiles(settings); }));
         commandsToken_ = Move(token.Value());
         menus_ = Move(menus.Value());
         return Result<void>::Success();
     }
 
     void Shutdown() noexcept override {
+        profiles_.Release();
         thumbnailStage_.Reset();
         menus_.Reset();
         commandsToken_.Reset();
@@ -135,17 +141,59 @@ public:
         return element;
     }
 
+    Result<void> StorePreviewRig(config::ConfigContext& settings,
+                                 const PreviewRigState& rig) noexcept override {
+        return profiles_.StoreRig(settings, rig);
+    }
+
+    Result<void> SelectPreviewProfile(config::ConfigContext& settings,
+                                      usize index) noexcept override {
+        return profiles_.Select(settings, index);
+    }
+
 private:
     using AppendCombos = Result<void> (*)(ui::ToolBarBuilder&, Allocator&,
-                                          const EditorViewportToolbarTarget&) noexcept;
+                                          EditorPreviewViewport&) noexcept;
+
+    static Result<void> AppendViewCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                         EditorPreviewViewport& viewport) noexcept {
+        return AppendEditorViewportViewCombos(bar, allocator, viewport.ToolbarTarget());
+    }
+
+    // 프로필 메뉴는 Performance와 Settings 사이다(UE 툴바 순서는 Performance 다음이다).
+    static Result<void> AppendSettingsCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                             EditorPreviewViewport& viewport) noexcept {
+        if (auto added =
+                AppendEditorViewportPerformanceCombo(bar, allocator, viewport.ToolbarTarget());
+            !added) {
+            return added;
+        }
+
+        AppendPreviewSceneCombo(bar, viewport);
+        return AppendEditorViewportSettingsCombo(bar, allocator, viewport.ToolbarTarget());
+    }
+
+    SettingsEditorModuleApi* FindSettingsEditor() const noexcept {
+        return loader_ != nullptr
+                   ? loader_->Find<SettingsEditorModuleApi>(SettingsEditorModuleApi::ModuleName)
+                   : nullptr;
+    }
+
+    // 미리보기 설정 절의 편집 창구를 연다. 오류: 설정 화면 모듈이 없음 NotReady, EditSection의
+    // 오류.
+    Result<UniquePtr<SettingsSectionEditing>>
+    EditProfiles(config::ConfigContext& settings) noexcept {
+        SettingsEditorModuleApi* editor = FindSettingsEditor();
+        return editor != nullptr
+                   ? editor->EditSection(settings, *loader_,
+                                         GeneratedType<AssetPreviewSettings>::Id())
+                   : Result<UniquePtr<SettingsSectionEditing>>::Failure(ErrorCode::NotReady);
+    }
 
     // 설정 화면·Inspector 모듈에서 탭의 재료를 찾는다. 없으면 까닭을 남기고 비워 둔다(탭은 안내
     // 글을 보인다).
     void FindSettings(config::ConfigContext* settings, PreviewSceneSettingsSetup& setup) noexcept {
-        auto* editor =
-            loader_ != nullptr
-                ? loader_->Find<SettingsEditorModuleApi>(SettingsEditorModuleApi::ModuleName)
-                : nullptr;
+        SettingsEditorModuleApi* editor = FindSettingsEditor();
         auto* inspector = loader_ != nullptr
                               ? loader_->Find<InspectorModuleApi>(InspectorModuleApi::ModuleName)
                               : nullptr;
@@ -184,7 +232,7 @@ private:
                      }
 
                      bar.BeginSection(name, separator);
-                     return append(bar, *memory, context->viewport->ToolbarTarget());
+                     return append(bar, *memory, *context->viewport);
                  })});
     }
 
@@ -201,12 +249,12 @@ private:
         // 묶음이 둘인 까닭은 편집기 묶음이 그 사이에 서기 때문이다(LOD — UE 툴바 순서).
         if (added) {
             added = AddToolBarSection(registry, owner.Value(), EditorPreviewToolbarViewSection,
-                                      &AppendEditorViewportViewCombos, true);
+                                      &AppendViewCombos, true);
         }
 
         if (added) {
             added = AddToolBarSection(registry, owner.Value(), EditorPreviewToolbarSettingsSection,
-                                      &AppendEditorViewportSettingsCombos, false);
+                                      &AppendSettingsCombos, false);
         }
 
         if (!added) {
@@ -218,6 +266,7 @@ private:
 
     SystemAllocator allocator_;
     ModuleLoader* loader_ = nullptr;
+    PreviewProfileStore profiles_{allocator_};
     // 명령 셋이다(등록 토큰보다 먼저 선언 — 토큰이 등록을 푼 뒤 부서진다).
     ui::CommandSet commandSet_{allocator_};
     CommandSetToken commandsToken_;

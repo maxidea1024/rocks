@@ -36,6 +36,7 @@ constexpr MaterialPinDefinition PerInstanceCustomData3Pins[] = {
 
 constexpr MaterialNodeDefinition CustomDefinitions[] = {
     MaterialNode("Material.CustomHlsl")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<CustomHlslProperties>::Schema)
         .TextDefaults(CustomHlslTextDefaults)
         .DynamicPins(&CustomDynamicPins)
