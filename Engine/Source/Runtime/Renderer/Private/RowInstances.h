@@ -55,8 +55,8 @@ public:
                         Array<uint32>& indices, Array<uint32>* candidates) const noexcept;
 
 private:
-    // chunk에서 그릴 자리의 bit다.
-    uint64 SlotsOf(uint32 chunk, InstanceFacing facing) const noexcept;
+    // chunk의 wanted 자리 가운데 그릴 자리의 bit다.
+    uint64 SlotsOf(uint32 chunk, uint64 wanted, InstanceFacing facing) const noexcept;
 
     const RenderInstanceGroup* group_ = nullptr;
     const VisibleInstances* visible_ = nullptr;

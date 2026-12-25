@@ -3,8 +3,11 @@
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
+#include <Platform/PlatformMath.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/RadiaMeshCardTable.h>
+#include <Renderer/InstanceChunk.h>
+#include <Renderer/RenderInstanceGroup.h>
 #include <Renderer/RenderScene.h>
 
 #include "PowerOfTwo.h"
@@ -25,6 +28,8 @@ struct RadiaScene::FrameValues {
 namespace {
 
 constexpr uint32 RadiaMaxCards = 1u << 24;
+// RenderScene::MaterialStamp가 갖지 않는 값이다.
+constexpr uint64 StaleMaterialStamp = NumericLimits<uint64>::Max();
 // 축이 직각인지와 배율이 같은지 보는 오차, 축 배율의 하한이다.
 constexpr double RadiaAxisTolerance = 1.0e-4;
 constexpr double RadiaMinAxisScale = 1.0e-4;
@@ -93,6 +98,41 @@ double DistanceSquaredToBox(const Vec3d& point, const Vec3d& center,
     return outside.LengthSquared();
 }
 
+// view에서 상자까지의 가장 가까운 거리의 제곱이다. view가 없으면 가장 큰 값이다.
+double DistanceSquaredToViews(Span<const RadiaSceneView> views, const Box<double>& box) noexcept {
+    double distanceSquared = NumericLimits<double>::Max();
+    const Vec3d center = box.Center();
+    const Vec3d halfExtent = box.HalfExtents();
+    for (const RadiaSceneView& view : views) {
+        distanceSquared =
+            math::Min(distanceSquared, DistanceSquaredToBox(view.origin, center, halfExtent));
+    }
+
+    return distanceSquared;
+}
+
+Box<double> BoxOf(const BoxSphereBounds<double>& bounds) noexcept {
+    return Box<double>{bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent};
+}
+
+// 머티리얼이 읽을 수 있는 인스턴스 값의 해시(FNV-1a)다. 낱개 행은 0이다.
+uint64 InstanceValuesOf(const RenderScene& scene, const SceneInstance& instance) noexcept {
+    constexpr uint64 HashOffset = 0xCBF2'9CE4'8422'2325ull;
+    constexpr uint64 HashPrime = 0x0000'0100'0000'01B3ull;
+    const RenderInstanceGroup* group = scene.InstanceGroup(instance.row);
+    if (group == nullptr) {
+        return 0;
+    }
+
+    uint64 hash = (HashOffset ^ group->Generation(instance.slot)) * HashPrime;
+    hash = (hash ^ platform::BitCast<uint32>(group->Random(instance.slot))) * HashPrime;
+    for (const float value : group->CustomData(instance.slot)) {
+        hash = (hash ^ platform::BitCast<uint32>(value)) * HashPrime;
+    }
+
+    return hash;
+}
+
 constexpr uint32 SignedAxis(uint32 axis, bool positive) noexcept {
     return axis * 2 + (positive ? 1u : 0u);
 }
@@ -155,25 +195,29 @@ RadiaCaptureBudget BudgetOf(const RadiaSettings& settings, uint32 captures,
 
 bool IsRadiaRow(const RenderScene& scene, uint32 row) noexcept {
     const uint32 flags = scene.Flags(row);
-    return scene.Kind(row) == RenderInstanceKind::StaticMesh &&
+    const RenderInstanceKind kind = scene.Kind(row);
+    return (kind == RenderInstanceKind::StaticMesh ||
+            kind == RenderInstanceKind::InstancedStaticMesh) &&
            (flags & (RenderInstanceNoDynamicIndirect | RenderInstanceNoDistanceField)) == 0 &&
            (flags & (RenderInstanceVisible | RenderInstanceIndirectWhileHidden)) != 0 &&
            scene.HasDistanceFieldMaterials(row);
 }
 
 RadiaScene::RadiaScene(Allocator& allocator) noexcept
-    : groups_(allocator), groupOfRow_(allocator), meshCards_(allocator), cards_(allocator),
-      cardRanges_(allocator, RadiaMaxCards), cache_(allocator), dirtyMeshCards_(allocator),
-      placements_(allocator), removals_(allocator), levelRequests_(allocator), requests_(allocator),
-      localViews_(allocator), feedback_(allocator), feedbackPages_(allocator),
-      allocator_(&allocator) {
+    : groups_(allocator), groupOf_(allocator), candidateRows_(allocator), isRowListed_(allocator),
+      meshCards_(allocator), cards_(allocator), cardRanges_(allocator, RadiaMaxCards),
+      cache_(allocator), dirtyMeshCards_(allocator), placements_(allocator), removals_(allocator),
+      levelRequests_(allocator), requests_(allocator), localViews_(allocator), feedback_(allocator),
+      feedbackPages_(allocator), allocator_(&allocator) {
 }
 
 void RadiaScene::Clear() noexcept {
     // 0페이지는 할당하지 않는다.
     (void)cache_.Reset(0, 0);
     groups_.Clear();
-    groupOfRow_.Clear();
+    groupOf_.Clear();
+    candidateRows_.Clear();
+    isRowListed_.Clear();
     meshCards_.Clear();
     cards_.Clear();
     cardRanges_ = ElementRangeAllocator(*allocator_, RadiaMaxCards);
@@ -236,20 +280,18 @@ Result<void> RadiaScene::Refresh(const RenderScene& scene, const RadiaMeshCardTa
         }
     }
 
-    if (auto grown = groupOfRow_.TryEnsureCapacity(scene.RowCount()); !grown) {
+    if (auto grown = isRowListed_.TryEnsureCapacity(scene.RowCount()); !grown) {
         return grown;
     }
 
-    while (groupOfRow_.Size() < scene.RowCount()) {
-        (void)groupOfRow_.TryPushBack(NoGroup);
+    while (isRowListed_.Size() < scene.RowCount()) {
+        (void)isRowListed_.TryPushBack(uint8{0});
     }
 
     if (synced_) {
         for (const uint32 row : scene.RemovedRows()) {
-            if (groupOfRow_[row] != NoGroup) {
-                if (auto removed = RemoveGroup(groupOfRow_[row]); !removed) {
-                    return removed;
-                }
+            if (auto removed = RemoveRow(row); !removed) {
+                return removed;
             }
         }
 
@@ -327,17 +369,70 @@ Result<void> RadiaScene::Refresh(const RenderScene& scene, const RadiaMeshCardTa
 
 Result<void> RadiaScene::UpdateRow(uint32 row, const RenderScene& scene,
                                    const RadiaMeshCardTable& meshes, float minCardSize) noexcept {
-    const uint32 meshIndex = scene.Mesh(row).slot.index;
-    const RadiaMeshCardSet* set = IsRadiaRow(scene, row) ? meshes.Find(meshIndex) : nullptr;
-    const Mat4d& localToWorld = scene.LocalToWorld(row);
-    const Vec3d scale = AxisLengths(localToWorld);
-    const bool emissive = (scene.Flags(row) & RenderInstanceEmissiveLightSource) != 0;
-    if (set != nullptr && LargestFaceArea(*set, scale) <= MinCardArea(minCardSize, emissive)) {
-        set = nullptr;
+    const RadiaMeshCardSet* set =
+        IsRadiaRow(scene, row) ? meshes.Find(scene.Mesh(row).slot.index) : nullptr;
+    if (set == nullptr) {
+        return RemoveRow(row);
     }
 
-    uint32 index = groupOfRow_[row];
-    if (index != NoGroup && (set == nullptr || groups_[index].meshIndex != meshIndex)) {
+    const RenderInstanceGroup* group = scene.InstanceGroup(row);
+    // 처음 보는 행은 바뀐 자리 목록에 없는 인스턴스도 넣어야 한다.
+    const bool isNew = groupOf_.SlotCount(row) == 0;
+    if (auto opened = groupOf_.Open(row, group != nullptr ? group->SlotCount() : 1); !opened) {
+        return opened;
+    }
+
+    if (!isRowListed_[row]) {
+        if (auto pushed = candidateRows_.TryPushBack(row); !pushed) {
+            return pushed;
+        }
+
+        isRowListed_[row] = 1;
+    }
+
+    if (group == nullptr) {
+        return UpdateInstance(SceneInstance{row, 0}, *set, scene, minCardSize);
+    }
+
+    const auto updateSlot = [&](uint32 slot) noexcept {
+        const SceneInstance instance{row, slot};
+        return group->IsOccupied(slot) ? UpdateInstance(instance, *set, scene, minCardSize)
+                                       : RemoveInstance(instance);
+    };
+    const uint64 frame = scene.LastFrame();
+    if (isNew || !synced_ || group->AllChanged(frame)) {
+        // 자리 수가 줄었을 수 있다. 연 자리를 모두 본다.
+        for (uint32 slot = 0; slot < groupOf_.SlotCount(row); ++slot) {
+            if (auto updated = updateSlot(slot); !updated) {
+                return updated;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    for (const uint32 slot : group->ChangedSlots(frame)) {
+        if (auto updated = updateSlot(slot); !updated) {
+            return updated;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RadiaScene::UpdateInstance(const SceneInstance& instance, const RadiaMeshCardSet& set,
+                                        const RenderScene& scene, float minCardSize) noexcept {
+    const uint32 row = instance.row;
+    const uint32 meshIndex = scene.Mesh(row).slot.index;
+    const Mat4d localToWorld = SceneInstanceToWorld(scene, instance);
+    const Vec3d scale = AxisLengths(localToWorld);
+    const bool emissive = (scene.Flags(row) & RenderInstanceEmissiveLightSource) != 0;
+    if (LargestFaceArea(set, scale) <= MinCardArea(minCardSize, emissive)) {
+        return RemoveInstance(instance);
+    }
+
+    uint32 index = groupOf_.Get(instance);
+    if (index != NoGroup && groups_[index].meshIndex != meshIndex) {
         if (auto removed = RemoveGroup(index); !removed) {
             return removed;
         }
@@ -345,24 +440,20 @@ Result<void> RadiaScene::UpdateRow(uint32 row, const RenderScene& scene,
         index = NoGroup;
     }
 
-    if (set == nullptr) {
-        return Result<void>::Success();
-    }
-
     if (index == NoGroup) {
         index = CandidateCount();
         Group added;
-        added.sceneRow = row;
+        added.instance = instance;
         added.meshIndex = meshIndex;
         if (auto pushed = groups_.TryPushBack(added); !pushed) {
             return pushed;
         }
 
-        groupOfRow_[row] = index;
+        groupOf_.Set(instance, index);
     }
 
     Group& group = groups_[index];
-    const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
+    const BoxSphereBounds<double> bounds = SceneInstanceWorldBounds(scene, instance);
     group.bounds.min = bounds.origin - bounds.boxExtent;
     group.bounds.max = bounds.origin + bounds.boxExtent;
     group.largestHalfExtent = bounds.boxExtent.MaxComponent();
@@ -374,13 +465,36 @@ Result<void> RadiaScene::UpdateRow(uint32 row, const RenderScene& scene,
 
     RadiaMeshCards& placed = meshCards_[group.meshCards];
     if (!HasPerpendicularAxes(localToWorld, scale) || !IsSameScale(placed.scale, scale) ||
-        placed.mirrored != scene.NegativeDeterminant(row) || placed.emissive != emissive) {
+        placed.mirrored != IsSceneInstanceMirrored(scene, instance) ||
+        placed.emissive != emissive) {
         // 단계와 넓이 판정이 달라진다. 카드를 다시 놓는다.
         return RemoveMeshCards(index);
     }
 
+    if (const uint64 values = InstanceValuesOf(scene, instance); placed.instanceValues != values) {
+        // 다음 CollectRemovals가 머티리얼이 바뀐 것과 같이 다시 찍게 한다.
+        placed.instanceValues = values;
+        placed.materialStamp = StaleMaterialStamp;
+    }
+
     SetTransform(placed, localToWorld, placed.scale);
     return TransformCards(group.meshCards);
+}
+
+Result<void> RadiaScene::RemoveInstance(const SceneInstance& instance) noexcept {
+    const uint32 group = groupOf_.Get(instance);
+    return group != NoGroup ? RemoveGroup(group) : Result<void>::Success();
+}
+
+Result<void> RadiaScene::RemoveRow(uint32 row) noexcept {
+    for (uint32 slot = 0; slot < groupOf_.SlotCount(row); ++slot) {
+        if (auto removed = RemoveInstance(SceneInstance{row, slot}); !removed) {
+            return removed;
+        }
+    }
+
+    groupOf_.Close(row);
+    return Result<void>::Success();
 }
 
 Result<void> RadiaScene::RemoveGroup(uint32 index) noexcept {
@@ -390,21 +504,62 @@ Result<void> RadiaScene::RemoveGroup(uint32 index) noexcept {
         }
     }
 
-    groupOfRow_[groups_[index].sceneRow] = NoGroup;
+    groupOf_.Set(groups_[index].instance, NoGroup);
     if (index + 1 != groups_.Size()) {
         groups_[index] = groups_.Last();
-        groupOfRow_[groups_[index].sceneRow] = index;
+        groupOf_.Set(groups_[index].instance, index);
     }
 
     (void)groups_.TryPopBack();
     return Result<void>::Success();
 }
 
-Result<void> RadiaScene::CullGroups(const RenderScene& scene, const RadiaMeshCardTable& meshes,
-                                    const RadiaSceneInput& input,
-                                    const FrameValues& values) noexcept {
-    placements_.Clear();
+bool RadiaScene::IsVisible(const Group& group, double distanceSquared,
+                           const FrameValues& values) const noexcept {
+    const double resolution = values.densityScale * group.largestHalfExtent /
+                                  math::Sqrt(math::Max(distanceSquared, 1.0)) +
+                              0.01;
+    const double minResolution = group.emissive ? 1.0 : values.minResolution;
+    return distanceSquared <= math::Square(values.maxDistance) && resolution >= minResolution;
+}
+
+Result<void> RadiaScene::CollectRemovals(const RenderScene& scene, const RadiaSceneInput& input,
+                                         const FrameValues& values) noexcept {
     removals_.Clear();
+    for (uint32 index = 0; index < meshCards_.SlotCount(); ++index) {
+        if (!meshCards_.IsLive(index)) {
+            continue;
+        }
+
+        RadiaMeshCards& placed = meshCards_[index];
+        const uint32 owner = groupOf_.Get(placed.instance);
+        if (!IsVisible(groups_[owner], DistanceSquaredToViews(input.views, groups_[owner].bounds),
+                       values)) {
+            if (removals_.Size() < input.settings.removesPerFrame) {
+                if (auto pushed = removals_.TryPushBack(owner); !pushed) {
+                    return pushed;
+                }
+            }
+
+            continue;
+        }
+
+        const uint64 stamp = scene.MaterialStamp(placed.instance.row);
+        if (placed.materialStamp != stamp) {
+            placed.materialStamp = stamp;
+            const uint32 stale = input.settings.invalidation ? placed.cardCount : 0;
+            for (uint32 card = 0; card < stale; ++card) {
+                cache_.Invalidate(placed.firstCard + card);
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RadiaScene::CollectPlacements(const RenderScene& scene, const RadiaSceneInput& input,
+                                           const FrameValues& values) noexcept {
+    placements_.Clear();
     const uint32 placementLimit = values.captures > NumericLimits<uint32>::Max() / 2
                                       ? NumericLimits<uint32>::Max()
                                       : values.captures * 2;
@@ -422,72 +577,99 @@ Result<void> RadiaScene::CullGroups(const RenderScene& scene, const RadiaMeshCar
         farthest = placements_[placementLimit - 1].distanceSquared;
         return placements_.TryResize(placementLimit);
     };
-
-    const double maxDistanceSquared = math::Square(values.maxDistance);
-    for (uint32 index = 0; index < CandidateCount(); ++index) {
+    const auto consider = [&](uint32 index) noexcept -> Result<void> {
         const Group& group = groups_[index];
-        double distanceSquared = NumericLimits<double>::Max();
-        const Vec3d center = group.bounds.Center();
-        const Vec3d halfExtent = group.bounds.HalfExtents();
-        for (const RadiaSceneView& view : input.views) {
-            distanceSquared =
-                math::Min(distanceSquared, DistanceSquaredToBox(view.origin, center, halfExtent));
+        if (group.meshCards != NoRadiaMeshCards || !group.placeable) {
+            return Result<void>::Success();
         }
 
-        const double resolution = values.densityScale * group.largestHalfExtent /
-                                      math::Sqrt(math::Max(distanceSquared, 1.0)) +
-                                  0.01;
-        const double minResolution = group.emissive ? 1.0 : values.minResolution;
-        const bool visible = distanceSquared <= maxDistanceSquared && resolution >= minResolution;
-        if (group.meshCards == NoRadiaMeshCards) {
-            // 기다리는 머티리얼이 있으면 빈 카드를 찍지 않도록 미룬다.
-            if (visible && group.placeable && distanceSquared < farthest &&
-                !scene.HasWaitingSections(group.sceneRow)) {
-                if (auto pushed = placements_.TryPushBack(Placement{distanceSquared, index});
-                    !pushed) {
-                    return pushed;
-                }
+        const double distanceSquared = DistanceSquaredToViews(input.views, group.bounds);
+        if (distanceSquared >= farthest || !IsVisible(group, distanceSquared, values)) {
+            return Result<void>::Success();
+        }
 
-                if (placementLimit <= NumericLimits<uint32>::Max() / 2 &&
-                    placements_.Size() >= usize{placementLimit} * 2) {
-                    if (auto kept = keepNearest(); !kept) {
-                        return kept;
-                    }
-                }
+        if (auto pushed = placements_.TryPushBack(Placement{distanceSquared, index}); !pushed) {
+            return pushed;
+        }
+
+        return placementLimit <= NumericLimits<uint32>::Max() / 2 &&
+                       placements_.Size() >= usize{placementLimit} * 2
+                   ? keepNearest()
+                   : Result<void>::Success();
+    };
+    // 이 상자 안에 놓을 후보가 있을 수 있는가다.
+    const double maxDistanceSquared = math::Square(values.maxDistance);
+    const auto reaches = [&](const Box<double>& bounds) noexcept {
+        const double distanceSquared = DistanceSquaredToViews(input.views, bounds);
+        return distanceSquared <= maxDistanceSquared && distanceSquared < farthest;
+    };
+    for (usize at = candidateRows_.Size(); at-- > 0;) {
+        const uint32 row = candidateRows_[at];
+        if (groupOf_.SlotCount(row) == 0) {
+            isRowListed_[row] = 0;
+            candidateRows_[at] = candidateRows_.Last();
+            (void)candidateRows_.TryPopBack();
+            continue;
+        }
+
+        // 기다리는 머티리얼이 있으면 빈 카드를 찍지 않도록 미룬다.
+        const RenderInstanceGroup* instances = scene.InstanceGroup(row);
+        if (scene.HasWaitingSections(row) ||
+            (instances != nullptr && !reaches(BoxOf(scene.WorldBounds(row))))) {
+            continue;
+        }
+
+        if (instances == nullptr) {
+            const uint32 index = groupOf_.Get(SceneInstance{row, 0});
+            if (auto considered = index != NoGroup ? consider(index) : Result<void>::Success();
+                !considered) {
+                return considered;
             }
 
             continue;
         }
 
-        if (!visible) {
-            if (removals_.Size() < input.settings.removesPerFrame) {
-                if (auto pushed = removals_.TryPushBack(index); !pushed) {
-                    return pushed;
+        const Vec3d origin = scene.LocalToWorld(row).GetTranslation();
+        const Vec3d pad = Vec3d::Splat(scene.WorldOffsetExtent(row));
+        for (uint32 chunk = 0; chunk < instances->ChunkCount(); ++chunk) {
+            const uint64 occupied = instances->OccupiedMask(chunk);
+            const InstanceChunk& box = instances->Chunk(chunk);
+            if (occupied == 0 || !reaches(Box<double>{origin + Vec3d(box.relativeMin) - pad,
+                                                      origin + Vec3d(box.relativeMax) + pad})) {
+                continue;
+            }
+
+            for (uint64 left = occupied; left != 0; left &= left - 1) {
+                const uint32 slot =
+                    chunk * InstanceChunkSlots +
+                    static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(left));
+                const uint32 index = groupOf_.Get(SceneInstance{row, slot});
+                if (auto considered = index != NoGroup ? consider(index) : Result<void>::Success();
+                    !considered) {
+                    return considered;
                 }
             }
-
-            continue;
         }
+    }
 
-        RadiaMeshCards& placed = meshCards_[group.meshCards];
-        const uint64 stamp = scene.MaterialStamp(group.sceneRow);
-        if (placed.materialStamp != stamp) {
-            placed.materialStamp = stamp;
-            const uint32 stale = input.settings.invalidation ? placed.cardCount : 0;
-            for (uint32 card = 0; card < stale; ++card) {
-                cache_.Invalidate(placed.firstCard + card);
-            }
-        }
+    return keepNearest();
+}
+
+Result<void> RadiaScene::CullGroups(const RenderScene& scene, const RadiaMeshCardTable& meshes,
+                                    const RadiaSceneInput& input,
+                                    const FrameValues& values) noexcept {
+    if (auto collected = CollectRemovals(scene, input, values); !collected) {
+        return collected;
+    }
+
+    if (auto collected = CollectPlacements(scene, input, values); !collected) {
+        return collected;
     }
 
     for (const uint32 group : removals_) {
         if (auto removed = RemoveMeshCards(group); !removed) {
             return removed;
         }
-    }
-
-    if (auto kept = keepNearest(); !kept) {
-        return kept;
     }
 
     for (const Placement& placement : placements_) {
@@ -505,9 +687,9 @@ Result<void> RadiaScene::PlaceMeshCards(uint32 groupIndex, const RenderScene& sc
                                         const RadiaMeshCardTable& meshes,
                                         float minCardSize) noexcept {
     Group& group = groups_[groupIndex];
-    const uint32 row = group.sceneRow;
+    const SceneInstance instance = group.instance;
     const RadiaMeshCardSet* set = meshes.Find(group.meshIndex);
-    const Mat4d& localToWorld = scene.LocalToWorld(row);
+    const Mat4d localToWorld = SceneInstanceToWorld(scene, instance);
     const Vec3d scale = AxisLengths(localToWorld);
     const double minArea = MinCardArea(minCardSize, group.emissive);
     uint32 count = 0;
@@ -540,14 +722,15 @@ Result<void> RadiaScene::PlaceMeshCards(uint32 groupIndex, const RenderScene& sc
 
     const uint32 index = slot.Value();
     RadiaMeshCards& placed = meshCards_[index];
-    placed.sceneRow = row;
+    placed.instance = instance;
     placed.meshIndex = group.meshIndex;
-    placed.mirrored = scene.NegativeDeterminant(row);
+    placed.mirrored = IsSceneInstanceMirrored(scene, instance);
     placed.mostlyTwoSided = set->mostlyTwoSided;
     placed.emissive = group.emissive;
     placed.firstCard = first.Value();
     placed.cardCount = count;
-    placed.materialStamp = scene.MaterialStamp(row);
+    placed.materialStamp = scene.MaterialStamp(instance.row);
+    placed.instanceValues = InstanceValuesOf(scene, instance);
     SetTransform(placed, localToWorld, scale);
     group.meshCards = index;
     uint32 written = 0;
@@ -619,12 +802,12 @@ Result<void> RadiaScene::SelectLevels(const RadiaSceneInput& input,
         count = 0;
     }
 
-    for (const Group& group : groups_) {
-        if (group.meshCards == NoRadiaMeshCards) {
+    for (uint32 index = 0; index < meshCards_.SlotCount(); ++index) {
+        if (!meshCards_.IsLive(index)) {
             continue;
         }
 
-        const RadiaMeshCards& owner = meshCards_[group.meshCards];
+        const RadiaMeshCards& owner = meshCards_[index];
         if (auto filled = FillLocalViews(owner, input); !filled) {
             return filled;
         }

@@ -189,13 +189,13 @@ TEST(RadiaCaptureDraws_GroupsThePagesOfAnInstance) {
     uint32 seen = 0;
     for (uint32 number = 0; number < 3; ++number) {
         const RadiaCaptureRow& row = draws.rows[number];
-        CHECK(row.sceneRow == number && !row.pending);
+        CHECK(row.instance.row == number && !row.pending);
         CHECK(row.firstCapture == next && row.captureCount == 6);
         next += row.captureCount;
         for (uint32 index = row.firstCapture; index < next; ++index) {
             const uint32 capture = draws.captures[index];
             const RadiaCard& card = bench.radia.Card(captures[capture].card);
-            CHECK(bench.radia.MeshCards(card.meshCards).sceneRow == row.sceneRow);
+            CHECK(bench.radia.MeshCards(card.meshCards).instance == row.instance);
             CHECK((seen & (1u << capture)) == 0);
             seen |= 1u << capture;
         }

@@ -28,13 +28,13 @@ RowInstances::RowInstances(const RenderScene& scene, const GpuScene& gpuScene,
     }
 }
 
-uint64 RowInstances::SlotsOf(uint32 chunk, InstanceFacing facing) const noexcept {
+uint64 RowInstances::SlotsOf(uint32 chunk, uint64 wanted, InstanceFacing facing) const noexcept {
     const uint32 firstSlot = chunk * InstanceChunkSlots;
     if (firstSlot >= rows_.count) {
         return 0;
     }
 
-    uint64 slots = group_->OccupiedMask(chunk);
+    uint64 slots = group_->OccupiedMask(chunk) & wanted;
     if (rows_.count - firstSlot < InstanceChunkSlots) {
         slots &= (uint64{1} << (rows_.count - firstSlot)) - 1;
     }
@@ -62,8 +62,9 @@ uint32 RowInstances::Count(InstanceFacing facing) const noexcept {
     }
 
     uint32 count = 0;
-    ForEachDrawnChunk(*group_, visible_, row_, [&](uint32 chunk, uint32) noexcept {
-        count += static_cast<uint32>(platform::PlatformMath::PopCount64(SlotsOf(chunk, facing)));
+    ForEachDrawnChunk(*group_, visible_, row_, [&](uint32 chunk, uint32, uint64 wanted) noexcept {
+        count +=
+            static_cast<uint32>(platform::PlatformMath::PopCount64(SlotsOf(chunk, wanted, facing)));
     });
     return count;
 }
@@ -97,20 +98,21 @@ Result<void> RowInstances::Append(InstanceFacing facing, uint32 count, uint32 ca
         return Result<void>::Success();
     }
 
-    ForEachDrawnChunk(*group_, visible_, row_, [&](uint32 chunk, uint32 firstInstance) noexcept {
-        const uint64 occupied = group_->OccupiedMask(chunk);
-        uint64 slots = left != 0 ? SlotsOf(chunk, facing) : 0;
-        while (slots != 0 && left != 0) {
-            const uint32 bit =
-                static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(slots));
-            slots &= slots - 1;
-            // 후보 순번은 그 chunk의 점유한 자리 가운데 몇 번째인가다(부호·움직임과 무관하다).
-            const uint32 rank = static_cast<uint32>(
-                platform::PlatformMath::PopCount64(occupied & ((uint64{1} << bit) - 1)));
-            push(rows_.first + chunk * InstanceChunkSlots + bit, firstInstance + rank);
-            --left;
-        }
-    });
+    ForEachDrawnChunk(
+        *group_, visible_, row_, [&](uint32 chunk, uint32 firstInstance, uint64 wanted) noexcept {
+            const uint64 occupied = group_->OccupiedMask(chunk);
+            uint64 slots = left != 0 ? SlotsOf(chunk, wanted, facing) : 0;
+            while (slots != 0 && left != 0) {
+                const uint32 bit =
+                    static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(slots));
+                slots &= slots - 1;
+                // 후보 순번은 그 chunk의 점유한 자리 가운데 몇 번째인가다(부호·움직임과 무관하다).
+                const uint32 rank = static_cast<uint32>(
+                    platform::PlatformMath::PopCount64(occupied & ((uint64{1} << bit) - 1)));
+                push(rows_.first + chunk * InstanceChunkSlots + bit, firstInstance + rank);
+                --left;
+            }
+        });
     return Result<void>::Success();
 }
 

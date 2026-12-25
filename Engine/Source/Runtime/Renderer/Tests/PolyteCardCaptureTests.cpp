@@ -70,7 +70,7 @@ TEST(PolyteCardCapture_SplitsTheRows) {
                                           PolyteSceneBench::MaskedId};
     for (uint32 number = 0; number < 3; ++number) {
         const RadiaCaptureRow& row = bench.draws.rows[number];
-        CHECK(row.sceneRow == number && !row.pending && row.captureCount == 6);
+        CHECK(row.instance.row == number && !row.pending && row.captureCount == 6);
         CHECK(row.polyte == (number != 1));
         if (!row.polyte) {
             CHECK(row.batchCount == 1 && row.binCount == 0);

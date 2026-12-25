@@ -595,8 +595,9 @@ Result<void> RendererGpu::AddVoxelViewPasses(
                                                      local.sphereRadius};
             Result<void> grouped = Result<void>::Success();
             ForEachDrawnChunk(
-                *group, &state.pageInstances, row, [&](uint32 chunk, uint32) noexcept {
-                    for (uint64 left = group->OccupiedMask(chunk); left != 0 && grouped;
+                *group, &state.pageInstances, row,
+                [&](uint32 chunk, uint32, uint64 slots) noexcept {
+                    for (uint64 left = group->OccupiedMask(chunk) & slots; left != 0 && grouped;
                          left &= left - 1) {
                         const uint32 slot =
                             chunk * InstanceChunkSlots +

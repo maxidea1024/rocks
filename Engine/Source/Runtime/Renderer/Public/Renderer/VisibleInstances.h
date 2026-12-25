@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/TypeTraits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -14,13 +15,16 @@
 //
 // 사용 예(묶음 행의 인스턴스를 도는 쪽):
 //   render::ForEachDrawnChunk(*scene.InstanceGroup(row), rows.instances, row,
-//                             [&](uint32 chunk, uint32 firstInstance) noexcept {
-//                                 uint64 left = group->OccupiedMask(chunk);
+//                             [&](uint32 chunk, uint32 firstInstance, uint64 slots) noexcept {
+//                                 uint64 left = group->OccupiedMask(chunk) & slots;
 //                                 ...
 //                             });
 namespace rocks::render {
 
 class RenderScene;
+
+// chunk의 모든 자리다.
+inline constexpr uint64 AllChunkSlots = NumericLimits<uint64>::Max();
 
 // 그리는 chunk 하나다.
 struct VisibleInstanceChunk {
@@ -28,6 +32,9 @@ struct VisibleInstanceChunk {
     uint32 chunk = 0;
     // 이 묶음에서 앞선 chunk들의 인스턴스 수다. 후보 번호(27.4절)를 정한다.
     uint32 firstInstance = 0;
+    // 그리는 자리의 bit다. 카드 capture처럼 인스턴스 하나만 그리는 쪽이 줄인다. 후보 번호는 이
+    // bit와 무관하게 점유한 자리로 센다.
+    uint64 slots = AllChunkSlots;
 };
 
 // 묶음 하나의 그리는 chunk 구간이다.
@@ -50,6 +57,9 @@ struct ROCKS_RENDERER_API VisibleInstances {
         groups.Clear();
         chunks.Clear();
     }
+
+    // row 묶음의 자리 slot 하나만 그리는 목록으로 바꾼다. 오류: 할당 실패(목록이 빈다).
+    Result<void> SetOnly(uint32 row, uint32 slot) noexcept;
 
     // row의 항목이다. 이 목록이 판정하지 않은 행이면 nullptr이고, 그런 묶음은 모두 그린다.
     const VisibleInstanceGroup* Find(uint32 row) const noexcept;
@@ -87,8 +97,9 @@ ROCKS_RENDERER_API uint32 CandidatesOfRow(const RenderScene& scene,
 // rows의 후보 수다(CandidatesOfRow의 합).
 ROCKS_RENDERER_API uint32 CountCandidates(const RenderScene& scene, const DrawRows& rows) noexcept;
 
-// row의 묶음 group에서 그릴 chunk마다 body(chunk 번호, 앞선 인스턴스 수)를 chunk 번호 순으로
-// 부른다. visible이 null이거나 row를 판정하지 않았으면 인스턴스가 있는 모든 chunk다.
+// row의 묶음 group에서 그릴 chunk마다 body(chunk 번호, 앞선 인스턴스 수, 그리는 자리의 bit)를
+// chunk 번호 순으로 부른다. visible이 null이거나 row를 판정하지 않았으면 인스턴스가 있는 모든
+// chunk다.
 template <typename Body>
 void ForEachDrawnChunk(const RenderInstanceGroup& group, const VisibleInstances* visible,
                        uint32 row, Body&& body) noexcept {
@@ -96,7 +107,7 @@ void ForEachDrawnChunk(const RenderInstanceGroup& group, const VisibleInstances*
     if (entry != nullptr) {
         for (const VisibleInstanceChunk& chunk :
              visible->chunks.View().Slice(entry->firstChunk, entry->chunkCount)) {
-            body(chunk.chunk, chunk.firstInstance);
+            body(chunk.chunk, chunk.firstInstance, chunk.slots);
         }
 
         return;
@@ -106,7 +117,7 @@ void ForEachDrawnChunk(const RenderInstanceGroup& group, const VisibleInstances*
     for (uint32 chunk = 0; chunk < group.ChunkCount(); ++chunk) {
         const uint64 occupied = group.OccupiedMask(chunk);
         if (occupied != 0) {
-            body(chunk, firstInstance);
+            body(chunk, firstInstance, AllChunkSlots);
             firstInstance += static_cast<uint32>(platform::PlatformMath::PopCount64(occupied));
         }
     }

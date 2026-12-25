@@ -80,7 +80,8 @@ void FillInstanceCullCandidates(const RenderScene& scene, const GpuScene& gpuSce
         }
 
         const ElementRange held = gpuScene.GroupRowsOf(row);
-        ForEachDrawnChunk(*group, rows.instances, row, [&](uint32 chunk, uint32) noexcept {
+        ForEachDrawnChunk(*group, rows.instances, row, [&](uint32 chunk, uint32, uint64) noexcept {
+            // 후보 목록은 점유한 자리 모두다(CandidatesOfRow와 같은 번호).
             for (uint64 left = group->OccupiedMask(chunk); left != 0; left &= left - 1) {
                 const uint32 slot =
                     chunk * InstanceChunkSlots +

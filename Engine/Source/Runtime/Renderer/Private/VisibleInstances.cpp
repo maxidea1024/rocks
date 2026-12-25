@@ -4,6 +4,24 @@
 
 namespace rocks::render {
 
+Result<void> VisibleInstances::SetOnly(uint32 row, uint32 slot) noexcept {
+    Clear();
+    // 후보 번호는 chunk의 점유한 자리로 센다. chunk 하나의 최대로 둔다.
+    if (auto pushed = groups.TryPushBack(VisibleInstanceGroup{row, 0, 1, InstanceChunkSlots});
+        !pushed) {
+        return pushed;
+    }
+
+    if (auto pushed = chunks.TryPushBack(VisibleInstanceChunk{
+            slot / InstanceChunkSlots, 0, uint64{1} << (slot % InstanceChunkSlots)});
+        !pushed) {
+        Clear();
+        return pushed;
+    }
+
+    return Result<void>::Success();
+}
+
 const VisibleInstanceGroup* VisibleInstances::Find(uint32 row) const noexcept {
     usize low = 0;
     usize high = groups.Size();
