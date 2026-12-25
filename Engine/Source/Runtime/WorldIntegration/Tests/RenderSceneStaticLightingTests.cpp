@@ -84,6 +84,14 @@ struct LitRenderRig {
         return built;
     }
 
+    // lane이 지금까지 받은 일을 끝낸 뒤 끝난 자원을 놓는다.
+    bool SettleLane() noexcept {
+        auto marker = lane.PostMarker();
+        const bool reached = marker && lane.WaitMarker(marker.Value());
+        connection->Update();
+        return reached;
+    }
+
     // source Level에 메시 MeshAsset을 가진 Static 메시 컴포넌트를 더한다(실패하면 null). 편입된
     // Static 컴포넌트는 메시를 바꿀 수 없으므로 여기서 정한다. 편입한 뒤의 SetTestMesh는 적재
     // 결과만 넣는다.
@@ -674,10 +682,7 @@ TEST(WorldIntegration_WaitingLodKeepsInstanceLit) {
             CHECK(frame.packets[0].changes.removes[0] == lit);
             CHECK(frame.packets[0].changes.adds[0].desc.mesh == oldMesh);
             CHECK(frame.packets[0].changes.adds[0].desc.staticLighting.atlas.IsNull());
-            // 놓인 atlas를 쓰는 인스턴스가 없으므로 다음 packet까지는 지운다.
-            const bool removedNow = frame.packets[0].changes.lightmapAtlasRemoves.Size() == 1u;
-            REQUIRE(rig.Frame(frame));
-            CHECK((removedNow || frame.packets[0].changes.lightmapAtlasRemoves.Size() == 1u));
+            CHECK(frame.packets[0].changes.lightmapAtlasRemoves.Size() == 1u);
         } else if (ending == Ending::RevertAfterRejection) {
             REQUIRE(forceLod(0));
             REQUIRE(rig.Frame(frame));
@@ -700,59 +705,71 @@ TEST(WorldIntegration_WaitingLodKeepsInstanceLit) {
     }
 }
 
-// 라이트맵을 받은 인스턴스의 packet이 거부되고 그사이 LOD가 바뀌어도, 새 LOD가 준비될 때까지 물체가
-// 화면에 남는다.
-TEST(WorldIntegration_RelitInstanceStaysWhileLodLoads) {
-    AssetEnv env;
-    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
-    LitRenderRig rig(env);
-    REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
-    const AuthoredLevel source = rig.scene.Author(true);
-    const ObjectHandle authored = rig.AuthorStaticMesh(source);
-    REQUIRE(!authored.IsNull());
-    LitSpec spec = SpecOf(LitAId, 1);
-    spec.instanceKey = rig.scene.AuthoredKey(authored);
-    rig.resources.meshDesc.texCoordCount = 1;
-    rig.resources.shareLightmapLods = true;
-    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
-    const ObjectHandle level = rig.Play(source, spec, [&](ObjectHandle) noexcept {
-        const ObjectHandle mesh = rig.scene.FindComponent(spec.instanceKey);
-        return SetTestMesh(*rig.scene.world, rig.allocator, mesh, MaterialAsset);
-    });
-    REQUIRE(!level.IsNull());
-    RenderSceneFrame frame;
-    REQUIRE(rig.Frame(frame));
-    REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
-    const render::RenderInstanceId unlit = frame.packets[0].changes.adds[0].id;
-    const render::RenderMeshId oldMesh = frame.packets[0].changes.adds[0].desc.mesh;
+// 라이트맵을 받은 인스턴스의 packet이 거부되고 그사이 LOD가 바뀌거나 컴포넌트가 렌더 상태를 다시
+// 만들어도, 새것이 준비될 때까지 물체가 화면에 남는다.
+TEST(WorldIntegration_RelitInstanceStaysWhileNextLoads) {
+    constexpr AssetId NextMaterial{Guid{0x5253534c00000000ull, 1}};
+    constexpr bool Reloads[] = {false, true};
+    for (const bool reload : Reloads) {
+        AssetEnv env;
+        REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+        LitRenderRig rig(env);
+        REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
+        const AuthoredLevel source = rig.scene.Author(true);
+        const ObjectHandle authored = rig.AuthorStaticMesh(source);
+        REQUIRE(!authored.IsNull());
+        LitSpec spec = SpecOf(LitAId, 1);
+        spec.instanceKey = rig.scene.AuthoredKey(authored);
+        rig.resources.meshDesc.texCoordCount = 1;
+        rig.resources.shareLightmapLods = true;
+        rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+        const ObjectHandle level = rig.Play(source, spec, [&](ObjectHandle) noexcept {
+            const ObjectHandle mesh = rig.scene.FindComponent(spec.instanceKey);
+            return SetTestMesh(*rig.scene.world, rig.allocator, mesh, MaterialAsset);
+        });
+        REQUIRE(!level.IsNull());
+        RenderSceneFrame frame;
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+        const render::RenderInstanceId unlit = frame.packets[0].changes.adds[0].id;
+        const render::RenderMeshId oldMesh = frame.packets[0].changes.adds[0].desc.mesh;
 
-    MakeTexturesReady(rig.resources);
-    REQUIRE(rig.Frame(frame, false));
-    REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
-    const render::RenderInstanceId lit = frame.packets[0].changes.adds[0].id;
+        MakeTexturesReady(rig.resources);
+        REQUIRE(rig.Frame(frame, false));
+        REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+        const render::RenderInstanceId lit = frame.packets[0].changes.adds[0].id;
 
-    rig.resources.waitingLod = 1;
-    REQUIRE(IsTrue(rig.scene.world->With<StaticMeshComponent>(
-        rig.scene.FindComponent(spec.instanceKey), [](StaticMeshComponent& component) noexcept {
-            // 1이 LOD 0이다.
-            return component.SetForcedLodModel(2).IsOk();
-        })));
-    REQUIRE(rig.Frame(frame));
-    REQUIRE((frame.packets[0].changes.adds.Size() == 1u &&
-             frame.packets[0].changes.removes.Size() == 1u));
-    CHECK(frame.packets[0].changes.removes[0] == unlit);
-    CHECK(frame.packets[0].changes.adds[0].id == lit);
-    CHECK(frame.packets[0].changes.adds[0].desc.mesh == oldMesh);
-    CHECK(!frame.packets[0].changes.adds[0].desc.staticLighting.atlas.IsNull());
+        const ObjectHandle component = rig.scene.FindComponent(spec.instanceKey);
+        if (reload) {
+            rig.resources.Ensure(NextMaterial).state = MaterialRenderState::Loading;
+            REQUIRE(SetTestMesh(*rig.scene.world, rig.allocator, component, NextMaterial));
+        } else {
+            rig.resources.waitingLod = 1;
+            REQUIRE(IsTrue(rig.scene.world->With<StaticMeshComponent>(
+                component, [](StaticMeshComponent& mesh) noexcept {
+                    // 1이 LOD 0이다.
+                    return mesh.SetForcedLodModel(2).IsOk();
+                })));
+        }
 
-    rig.resources.waitingLod = NumericLimits<uint32>::Max();
-    REQUIRE(rig.Frame(frame));
-    REQUIRE((frame.packets[0].changes.adds.Size() == 1u &&
-             frame.packets[0].changes.removes.Size() == 1u));
-    CHECK(frame.packets[0].changes.removes[0] == lit);
-    CHECK(!(frame.packets[0].changes.adds[0].desc.mesh == oldMesh));
-    CHECK(rig.subsystem->LivePrimitives() == 1u);
-    REQUIRE(rig.subsystem->AttachConnection(nullptr));
+        REQUIRE(rig.Frame(frame));
+        REQUIRE((frame.packets[0].changes.adds.Size() == 1u &&
+                 frame.packets[0].changes.removes.Size() == 1u));
+        CHECK(frame.packets[0].changes.removes[0] == unlit);
+        CHECK(frame.packets[0].changes.adds[0].id == lit);
+        CHECK(frame.packets[0].changes.adds[0].desc.mesh == oldMesh);
+        CHECK(!frame.packets[0].changes.adds[0].desc.staticLighting.atlas.IsNull());
+
+        rig.resources.waitingLod = NumericLimits<uint32>::Max();
+        rig.resources.Ensure(NextMaterial).state = MaterialRenderState::Ready;
+        REQUIRE(rig.Frame(frame));
+        REQUIRE((frame.packets[0].changes.adds.Size() == 1u &&
+                 frame.packets[0].changes.removes.Size() == 1u));
+        CHECK(frame.packets[0].changes.removes[0] == lit);
+        CHECK((frame.packets[0].changes.adds[0].desc.mesh == oldMesh) == reload);
+        CHECK(rig.subsystem->LivePrimitives() == 1u);
+        REQUIRE(rig.subsystem->AttachConnection(nullptr));
+    }
 }
 
 // 쓰고 있는 라이트맵 텍스처가 새 판이 되면 atlas는 id를 지키고 텍스처만 바뀐다. 거부되면 다시 싣고,
@@ -783,12 +800,19 @@ TEST(WorldIntegration_LightmapTextureRefreshReplacesAtlas) {
     rig.resources.listedTextures[0] = MaterialAsset;
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.lightmapAtlasReplaces.IsEmpty());
-    rig.connection->Update();
+    REQUIRE(rig.SettleLane());
     CHECK(rig.resources.released.textures == 1u);
 
     const AssetId shadow = HighQualityKey().staticShadow;
     ++rig.resources.Ensure(shadow).textureGeneration;
     rig.resources.listedTextures[0] = shadow;
+    // 새 판을 그릴 수 없는 동안에는 옛 텍스처를 그대로 쓰고 놓지 않는다.
+    SetTextureState(rig.resources, LitTextureIds[3], TextureRenderState::CpuPlaceholder);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightmapAtlasReplaces.IsEmpty());
+    REQUIRE(rig.SettleLane());
+    CHECK(rig.resources.released.textures == 1u);
+    SetTextureState(rig.resources, LitTextureIds[3], TextureRenderState::Ready);
     constexpr bool Accepted[] = {false, true};
     for (const bool accepted : Accepted) {
         REQUIRE(rig.Frame(frame, accepted));
@@ -802,7 +826,7 @@ TEST(WorldIntegration_LightmapTextureRefreshReplacesAtlas) {
         CHECK(desc.coefficients == first.desc.coefficients);
         CHECK((changes.lightmapAtlasAdds.IsEmpty() && changes.lightmapAtlasRemoves.IsEmpty()));
         CHECK((changes.adds.IsEmpty() && changes.removes.IsEmpty()));
-        rig.connection->Update();
+        REQUIRE(rig.SettleLane());
         CHECK(rig.resources.released.textures == (accepted ? 2u : 1u));
     }
 

@@ -342,6 +342,8 @@ private:
         bool replaceNeeded = false;
         // 이번 BuildFrame에 교체를 실었다.
         bool replaceInFlight = false;
+        // 라이트맵 atlas의 새 판을 그릴 수 없다고 알렸다(그릴 수 있게 되면 지운다).
+        bool replaceFailureReported = false;
         // 기록한 profile·SVT 목록이 지난 판의 것이다(새 목록을 잡으면 지운다).
         bool profilesStale = false;
         bool sparseVolumesStale = false;

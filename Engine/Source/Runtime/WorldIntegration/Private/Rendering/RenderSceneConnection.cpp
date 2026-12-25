@@ -1382,10 +1382,22 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     usize atlasAdds = 0;
     usize atlasReplaces = 0;
     lightmapAtlases_.ForEach([&](const RenderLightmapAtlasKey& atlas, Shared& shared) noexcept {
-        const bool ready = (!shared.added || shared.replaceNeeded) &&
-                           LightmapAtlasState(atlas) == RenderLightmapAtlasState::Ready;
+        const bool needed = !shared.added || shared.replaceNeeded;
+        const RenderLightmapAtlasState state =
+            needed ? LightmapAtlasState(atlas) : RenderLightmapAtlasState::Unknown;
+        const bool ready = state == RenderLightmapAtlasState::Ready;
         shared.addInFlight = ready && !shared.added;
         shared.replaceInFlight = ready && shared.added;
+        // 새 판을 그릴 수 없으면 옛 텍스처로 계속 그린다. 고쳐 저장할 때까지 옛 판을 쥔다.
+        const bool failed = shared.replaceNeeded && state == RenderLightmapAtlasState::Failed;
+        if (failed && !shared.replaceFailureReported) {
+            Log::Warning(LogRenderSceneConnection,
+                         "Lightmap texture {Asset} was saved again but a texture of its atlas "
+                         "cannot be drawn; the previous version stays until it is fixed",
+                         atlas.coefficients);
+        }
+
+        shared.replaceFailureReported = failed;
         atlasAdds += shared.addInFlight ? 1u : 0u;
         atlasReplaces += shared.replaceInFlight ? 1u : 0u;
     });
