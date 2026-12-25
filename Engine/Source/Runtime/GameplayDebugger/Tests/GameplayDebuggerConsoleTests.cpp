@@ -234,6 +234,31 @@ TEST(GameplayDebuggerConsole_SwitchesCategories) {
     CHECK(settings.Run("game.debugger.list").Contains("  row 1, key 2: Beta (on)\n"));
 }
 
+// 디버거가 있는 게임이 필요하다. 출시 빌드에는 디버거가 없다.
+#if ROCKS_DEBUG_DRAWING
+// 맵을 옮기면 새 World의 디버거를 다시 잇는다. 켠 항목은 남고, 디버거는 꺼져 있다.
+TEST(GameplayDebuggerSettings_SurviveTravel) {
+    DebuggerSettingsContext settings;
+    ModuleGame scene(settings);
+    REQUIRE(scene.Debugger().SetActive(0, true));
+    // 옮기기 바로 전에 바꾼 것도 남는다.
+    REQUIRE(scene.Debugger().SetCategoryEnabled(0, "Beta", true));
+    REQUIRE(scene.Debugger().SetCategoryEnabled(0, "Alpha", false));
+    MapDesc next;
+    next.name = "Mill";
+    REQUIRE(scene.Instance(
+        [&](GameInstance& instance) noexcept { return instance.OpenWorld(next).IsOk(); }));
+    scene.Frames(1);
+    CHECK(!scene.Debugger().IsActive(0));
+    Array<GameplayDebuggerCategoryState> states(scene.allocator);
+    REQUIRE(scene.Debugger().Categories(0, states));
+    REQUIRE(states.Size() == 2);
+    CHECK(!states[0].isEnabled && states[1].isEnabled);
+    scene.Tap(Key::Apostrophe);
+    CHECK(scene.Debugger().IsActive(0));
+    CHECK(settings.Says("game.debugger.toggle", "the gameplay debugger is off\n"));
+}
+
 // 설정의 키와 고르는 거리다.
 TEST(GameplayDebuggerSettings_ChangeTheKeysAndTheDistance) {
     DebuggerSettingsContext settings({}, R"({ "GameplayDebugger": {
@@ -300,5 +325,7 @@ TEST(GameplayDebuggerSettings_SaveTheUserFile) {
     const String text = tree.Read(system, "User/Game/Config/Engine.json", &exists);
     CHECK(exists && text.View().Contains("Beta"));
 }
+
+#endif // ROCKS_DEBUG_DRAWING
 
 } // namespace rocks::test::gameplay_debugger_console_tests_file

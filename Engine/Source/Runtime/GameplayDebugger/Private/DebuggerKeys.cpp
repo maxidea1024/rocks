@@ -44,4 +44,22 @@ bool DebuggerKeys::Contains(input::Key key) const noexcept {
     return found;
 }
 
+input::Key DebuggerKeys::FindRepeated() const noexcept {
+    constexpr usize Count = DebuggerSlotsPerRow + 3;
+    input::Key all[Count] = {activation, nextRow, previousRow};
+    for (usize slot = 0; slot < DebuggerSlotsPerRow; ++slot) {
+        all[Count - DebuggerSlotsPerRow + slot] = slots[slot];
+    }
+
+    for (usize index = 1; index < Count; ++index) {
+        for (usize before = 0; before < index; ++before) {
+            if (all[index] == all[before] && all[index] != input::Key::None) {
+                return all[index];
+            }
+        }
+    }
+
+    return input::Key::None;
+}
+
 } // namespace rocks::detail

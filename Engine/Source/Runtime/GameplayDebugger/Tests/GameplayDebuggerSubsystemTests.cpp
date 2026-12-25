@@ -1,10 +1,14 @@
+#include "../../GameFeatures/Tests/GameFeatureLogCapture.h"
 #include "DebuggerGameTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Gameplay/Components/SpectatorPawnMovement.generated.h>
 #include <Gameplay/Components/SpectatorPawnMovement.h>
+#include <World/ActorRegeneration.h>
 #include <World/Debug/LineBatcher.h>
 
-// 게임에서 도는 디버거의 시험이다(Docs/Design/GameplayDebugger 3.8절).
+// 게임에서 도는 디버거의 시험이다(Docs/Design/GameplayDebugger 3.8절). 출시 빌드에는 디버거가 없다.
+#if ROCKS_DEBUG_DRAWING
 namespace rocks::test::gameplay_debugger_subsystem_tests_file {
 
 namespace {
@@ -29,6 +33,9 @@ struct ProbeRecord {
     Vec3d viewDirection;
     // 항목 안에서 디버거를 고쳐 본 결과다.
     ErrorCode changeError = ErrorCode::None;
+    // 있으면 대상 바뀜 알림 안에서도 고쳐 본다.
+    GameplayDebuggerSubsystem* debugger = nullptr;
+    ErrorCode notifiedError = ErrorCode::None;
 };
 
 ProbeRecord probe;
@@ -59,6 +66,9 @@ public:
 
     void OnTargetChanged() noexcept override {
         ++probe.targetChanges;
+        if (probe.debugger != nullptr) {
+            probe.notifiedError = probe.debugger->SetActive(0, false).Error();
+        }
     }
 };
 
@@ -116,12 +126,45 @@ struct ProbeGame : DebuggerGame {
     GameplayDebuggerCategoryType types[4];
 };
 
-usize PointCount(DebuggerGame& scene) noexcept {
+// 디버거가 그린 선이 있는지다.
+bool DrawsShapes(DebuggerGame& scene) noexcept {
     auto* const lines = scene.World().GetSubsystem<LineBatchSubsystem>();
     DebugDrawView view;
     view.location = scene.viewLocation;
     lines->DrawSources(&view);
-    return lines->SourceBatcher().Points().Size();
+    return !lines->SourceBatcher().Lines().IsEmpty();
+}
+
+struct HandlePair {
+    ObjectHandle from;
+    ObjectHandle to;
+};
+
+ObjectHandle RemapPair(void* user, ObjectHandle old) noexcept {
+    const HandlePair& pair = *static_cast<const HandlePair*>(user);
+    return pair.from == old ? pair.to : old;
+}
+
+// 에디터가 클래스를 다시 만들 때처럼 actor를 새 객체로 바꾼다. 실패하면 null이다.
+ObjectHandle Regenerate(DebuggerGame& scene, ObjectHandle actor) noexcept {
+    World& world = scene.World();
+    ActorRegenerationRecord record(scene.allocator);
+    if (!world.CaptureActorRegeneration(actor, record) ||
+        !world.EndActorsForRegeneration(Span<const ObjectHandle>(&actor, 1))) {
+        return {};
+    }
+
+    const auto fresh = world.SpawnActorForRegeneration(record.type, record);
+    if (!fresh) {
+        return {};
+    }
+
+    HandlePair pair{actor, fresh.Value()};
+    const bool isDone =
+        world.RestoreActorRegeneration(fresh.Value(), record, &RemapPair, &pair).IsOk() &&
+        world.RemapRegeneratedHandles(&RemapPair, &pair).IsOk() &&
+        world.FinishSpawning(fresh.Value()).IsOk();
+    return isDone ? fresh.Value() : ObjectHandle();
 }
 
 } // namespace
@@ -133,11 +176,12 @@ TEST(GameplayDebuggerSubsystem_StaysIdleUntilOpened) {
     scene.Frames(3);
     CHECK(probe.made == 0 && probe.collected == 0);
     CHECK(!scene.Debugger().IsActive(0));
-    CHECK(scene.Screen().IsEmpty() && PointCount(scene) == 0);
+    CHECK(scene.Screen().IsEmpty() && !DrawsShapes(scene));
     CHECK(scene.Debugger().FindReport(0, "Probe") == nullptr);
 }
 
-// 키로 켜면 보고 있는 Pawn을 고르고 매 프레임 모은다. 끄면 멈추고, 다시 켜면 보던 대상이다.
+// 키로 켜면 보고 있는 Pawn을 고르고 매 프레임 모은다. 끄면 멈추고, 다시 켜면
+// 대상을 새로 고른다.
 TEST(GameplayDebuggerSubsystem_OpensWithTheKey) {
     ProbeGame scene;
     scene.Start();
@@ -152,7 +196,7 @@ TEST(GameplayDebuggerSubsystem_OpensWithTheKey) {
     CHECK(probe.changeError == ErrorCode::WrongContext);
     scene.Frames(2);
     CHECK(probe.collected == 3);
-    CHECK(PointCount(scene) == 1);
+    CHECK(DrawsShapes(scene));
     CHECK(scene.Shows("[CATEGORY: Probe]\nprobe 3\n"));
 
     scene.Tap(Key::Apostrophe);
@@ -160,11 +204,102 @@ TEST(GameplayDebuggerSubsystem_OpensWithTheKey) {
     const uint32 collected = probe.collected;
     scene.Frames(2);
     CHECK(probe.collected == collected);
-    CHECK(scene.Screen().IsEmpty() && PointCount(scene) == 0);
+    CHECK(scene.Screen().IsEmpty() && !DrawsShapes(scene));
 
+    const ObjectHandle closer = scene.SpawnInView(300.0);
     scene.Tap(Key::Apostrophe);
-    CHECK(scene.Debugger().Target(0) == pawn);
+    CHECK(scene.Debugger().Target(0) == closer);
     CHECK(probe.made == 1);
+}
+
+// 보고 있는 Pawn이 없거나 Shift를 누르고 있으면 자기 Pawn으로 켠다.
+TEST(GameplayDebuggerSubsystem_OpensOnTheOwnPawn) {
+    ProbeGame scene;
+    scene.Start();
+    scene.Tap(Key::Apostrophe);
+    CHECK(scene.Debugger().Target(0) == scene.own);
+    scene.Tap(Key::Apostrophe);
+    CHECK(!scene.Debugger().IsActive(0));
+
+    const ObjectHandle pawn = scene.SpawnInView(500.0);
+    scene.Press(Key::LeftShift);
+    scene.Tap(Key::Apostrophe);
+    CHECK(scene.Debugger().IsActive(0) && scene.Debugger().Target(0) == scene.own);
+    scene.Tap(Key::Apostrophe);
+    CHECK(!scene.Debugger().IsActive(0));
+    scene.Release(Key::LeftShift);
+    REQUIRE(scene.Debugger().SetActive(0, true));
+    CHECK(scene.Debugger().Target(0) == pawn);
+    // 이미 켜져 있으면 대상을 바꾸지 않는다.
+    REQUIRE(scene.Debugger().SetTarget(0, scene.own));
+    REQUIRE(scene.Debugger().SetActive(0, true));
+    CHECK(scene.Debugger().Target(0) == scene.own);
+}
+
+// 시간 배율이 낮아도 누른 시간과 간격은 실제 시간이다.
+TEST(GameplayDebuggerSubsystem_KeepsRealTimeWhileSlowed) {
+    ProbeGame scene;
+    scene.Start();
+    REQUIRE(scene.Debugger().SetCategoryEnabled(0, "Slow", true));
+    REQUIRE(scene.World().SetTimeDilation(0.1));
+    scene.Press(Key::Apostrophe);
+    scene.Frames(13);
+    REQUIRE(scene.Debugger().IsActive(0));
+    CHECK(scene.Shows("[CATEGORY: Slow]\nslow 1\n"));
+    scene.Frames(7);
+    CHECK(scene.Shows("[CATEGORY: Slow]\nslow 2\n"));
+    scene.Release(Key::Apostrophe);
+    CHECK(scene.Debugger().IsActive(0));
+}
+
+// PlayerController가 새 객체로 바뀌어도 키를 계속 받고 게임에 숨긴다.
+TEST(GameplayDebuggerSubsystem_FollowsARegeneratedController) {
+    ProbeGame scene;
+    scene.Start();
+    const ObjectHandle old = scene.ControllerHandle();
+    const ObjectHandle fresh = Regenerate(scene, old);
+    REQUIRE(!fresh.IsNull() && scene.ControllerHandle() == fresh);
+    scene.Frames(1);
+    scene.Press(Key::Apostrophe);
+    CHECK(scene.Controller([](PlayerController& value) noexcept {
+        return !value.PlayerInput().WasPressed(Key::Apostrophe);
+    }));
+    scene.Release(Key::Apostrophe);
+    CHECK(scene.Debugger().IsActive(0));
+    CHECK(probe.player == fresh);
+}
+
+// 이미 쓰는 키를 적은 항목은 Warning을 남긴다. 먼저 받은 쪽이 그대로 받는다.
+TEST(GameplayDebuggerSubsystem_WarnsAboutKeysInUse) {
+    game_feature_test::GameFeatureLogs logs("GameplayDebugger");
+    constexpr GameplayDebuggerKey Taken[] = {{.key = Key::R, .help = "Same as Probe"},
+                                             {.key = Key::Numpad4, .alt = true, .help = "Digit"},
+                                             {.key = Key::T, .help = "Free"}};
+    ProbeGame scene;
+    scene.types[1].keys = Taken;
+    scene.types[1].slot = 5;
+    scene.Start();
+    CHECK(logs.IsQuiet());
+    scene.Open();
+    logs.Pump();
+    CHECK(logs.text.Count("Warning: ") == 2);
+    CHECK(logs.text.Count("Key 0 of the gameplay debugger category Slow is already in use") == 1);
+    CHECK(logs.text.Count("Key 1 of the gameplay debugger category Slow is already in use") == 1);
+    scene.Tap(Key::R);
+    CHECK(probe.keyPresses == 1);
+}
+
+// 항목은 Tick 밖에서 불릴 때도 디버거를 고칠 수 없다.
+TEST(GameplayDebuggerSubsystem_RefusesChangesFromNotifications) {
+    ProbeGame scene;
+    scene.Start();
+    scene.Open();
+    probe.debugger = &scene.Debugger();
+    REQUIRE(scene.Debugger().SetTarget(0, {}));
+    CHECK(probe.notifiedError == ErrorCode::WrongContext);
+    probe.debugger = nullptr;
+    CHECK(scene.Debugger().IsActive(0));
+    CHECK(scene.Debugger().SetActive(0, false));
 }
 
 // 누르고 있으면 켜지고 보는 Pawn을 계속 고른다. 후보가 없으면 앞의 대상이 남는다.
@@ -252,6 +387,7 @@ TEST(GameplayDebuggerSubsystem_RemembersTheNameOfADestroyedTarget) {
     CHECK(report->IsEmpty());
 
     CHECK(scene.Debugger().SetTarget(0, pawn).Error() == ErrorCode::InvalidArgument);
+    // 이미 비어 있어도 남은 이름을 지운다.
     REQUIRE(scene.Debugger().SetTarget(0, {}));
     CHECK(scene.Shows("Debug actor: none   Time: "));
 }
@@ -314,7 +450,7 @@ TEST(GameplayDebuggerSubsystem_DigitsToggleTheRow) {
 
     scene.Tap(Key::Numpad3);
     CHECK(scene.Debugger().FindReport(0, "Probe") == nullptr);
-    CHECK(PointCount(scene) == 0);
+    CHECK(!DrawsShapes(scene));
     scene.Tap(Key::Numpad3);
     CHECK(scene.Debugger().FindReport(0, "Probe") != nullptr);
     // 빈 자리는 아무 일도 하지 않는다.
@@ -416,3 +552,4 @@ TEST(GameplayDebuggerSubsystem_ShutsDownWhileOpen) {
 }
 
 } // namespace rocks::test::gameplay_debugger_subsystem_tests_file
+#endif // ROCKS_DEBUG_DRAWING

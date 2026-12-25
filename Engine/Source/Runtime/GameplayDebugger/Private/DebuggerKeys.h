@@ -14,7 +14,7 @@ namespace detail {
 inline constexpr usize DebuggerSlotsPerRow = 10;
 
 // 디버거 본체가 받는 키다(Docs/Design/GameplayDebugger 3.4절).
-struct DebuggerKeys {
+struct ROCKS_GAMEPLAYDEBUGGER_API DebuggerKeys {
     input::Key activation = input::Key::Apostrophe;
     input::Key nextRow = input::Key::NumpadAdd;
     input::Key previousRow = input::Key::NumpadSubtract;
@@ -27,6 +27,8 @@ struct DebuggerKeys {
     static DebuggerKeys From(const GameplayDebuggerSettings* settings) noexcept;
 
     bool Contains(input::Key key) const noexcept;
+    // 두 곳에 적힌 첫 키다. 없으면 Key::None이다.
+    input::Key FindRepeated() const noexcept;
 };
 
 // 이름이 적은 키보드 키다. 비었으면 fallback이고, 모르는 이름이나 키보드 키가 아니면

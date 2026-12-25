@@ -150,6 +150,12 @@ void DebuggerConsole::ShowTarget(GameplayDebuggerSubsystem& debugger, ObjectHand
         return;
     }
 
+    // 켤 때 대상을 새로 고르므로 그 뒤에 정한다.
+    if (auto changed = debugger.SetTarget(ConsolePlayer, target); !changed) {
+        AppendFailure(changed.Error(), out);
+        return;
+    }
+
     out.Append("the gameplay debugger shows ");
     AppendObjectName(*world_, target, out);
     out.Append("\n");

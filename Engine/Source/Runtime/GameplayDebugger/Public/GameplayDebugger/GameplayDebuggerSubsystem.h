@@ -47,15 +47,17 @@ public:
     // World에서만 직접 부른다. game과 catalog는 Disconnect까지 살아 있어야 한다. 오류: Initialize
     // 전(NotReady), 이미 이음(AlreadyExists), 할당 실패(OutOfMemory).
     Result<void> Connect(GameInstance& game, const GameplayDebuggerCatalog& catalog) noexcept;
-    // 모든 플레이어의 디버거를 버린다. 남은 사용자 설정을 저장한다.
+    // 모든 플레이어의 디버거를 버린다. 남은 사용자 설정을 저장한다. 항목이 불리는 동안 부르면
+    // Fatal이다.
     void Disconnect() noexcept;
 
     // 아래 함수의 오류: Connect 전(NotReady), 그 번호의 플레이어가 없음(NotFound), 항목이 불리는
     // 중(WrongContext), 할당 실패(OutOfMemory).
 
-    // 켜거나 끈다. 켤 때 대상이 없으면 보고 있는 Pawn을 고른다.
+    // 켜거나 끈다. 꺼져 있던 것을 켜면 보고 있는 Pawn을, 없으면 플레이어의 Pawn을 대상으로 한다.
+    // 정한 Actor를 보려면 켠 뒤에 SetTarget을 부른다.
     Result<void> SetActive(uint32 player, bool isActive) noexcept;
-    // 대상을 바꾼다. null이면 비운다. 켜져 있지 않아도 된다. 오류: 살아 있지 않은
+    // 대상을 바꾼다. null이면 비운다. 오류: 살아 있지 않은
     // Actor(InvalidArgument).
     Result<void> SetTarget(uint32 player, ObjectHandle actor) noexcept;
     // 보고 있는 Pawn을 대상으로 한다. 고른 대상이다. 후보가 없으면 앞의 대상을 그대로 두고

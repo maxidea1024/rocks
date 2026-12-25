@@ -116,18 +116,26 @@ void AppendTexts(const DebugTextBatch& texts, DebugTextBatch& out) noexcept {
     out.BeginColumns(0.0f);
     bool inColumn = false;
     usize next = 0;
+    const auto continuesGroup = [&]() noexcept {
+        return inColumn && next > 0 && next < columns.Size() &&
+               columns[next].group == columns[next - 1].group;
+    };
+    // 줄이 없는 단도 옮긴다. 옆 단의 폭이 달라지기 때문이다.
+    const auto finishGroup = [&]() noexcept {
+        for (; continuesGroup(); ++next) {
+            out.BeginColumn(columns[next].x);
+        }
+    };
     for (const DebugTextLine& line : texts.Lines()) {
         if (line.column == DebugTextNoColumn) {
             if (inColumn) {
+                finishGroup();
                 out.BeginColumns(0.0f);
                 inColumn = false;
             }
         } else {
-            // 줄이 없는 단도 옮긴다. 옆 단의 폭이 달라지기 때문이다.
             for (; next <= line.column; ++next) {
-                const bool sameGroup =
-                    inColumn && next > 0 && columns[next].group == columns[next - 1].group;
-                if (sameGroup) {
+                if (continuesGroup()) {
                     out.BeginColumn(columns[next].x);
                 } else {
                     out.BeginColumns(columns[next].x);
@@ -140,6 +148,7 @@ void AppendTexts(const DebugTextBatch& texts, DebugTextBatch& out) noexcept {
         AppendLine(texts, line, out);
     }
 
+    finishGroup();
     out.EndColumns();
 }
 

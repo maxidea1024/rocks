@@ -5,6 +5,7 @@
 #include <Core/Math/MathUtility.h>
 #include <GameplayDebugger/GameplayDebuggerSettings.generated.h>
 #include <GameplayDebugger/GameplayDebuggerSettings.h>
+#include <InputActions/InputKey.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -36,6 +37,20 @@ Result<void> GameplayDebuggerSettings::Validate(const GameplayDebuggerSettings& 
     if (settings.categoryKeys.Size() > detail::DebuggerSlotsPerRow) {
         Log::Warning(LogGameplayDebugger, "GameplayDebugger: categoryKeys holds at most {Limit}",
                      static_cast<uint64>(detail::DebuggerSlotsPerRow));
+        isValid = false;
+    }
+
+    const input::Key repeated = detail::DebuggerKeys::From(&settings).FindRepeated();
+    if (repeated != input::Key::None) {
+        Log::Warning(LogGameplayDebugger, "GameplayDebugger: the key {Key} is used twice",
+                     input::InputKeyName(input::InputKey::FromKey(repeated)));
+        isValid = false;
+    }
+
+    if (settings.holdMilliseconds == 0) {
+        Log::Warning(LogGameplayDebugger,
+                     "GameplayDebugger: holdMilliseconds must be above 0, or the debugger could "
+                     "not be closed");
         isValid = false;
     }
 

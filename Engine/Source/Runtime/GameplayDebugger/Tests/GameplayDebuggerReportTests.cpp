@@ -247,6 +247,31 @@ TEST(GameplayDebuggerReport_RecoversFromAllocationFailure) {
     CHECK(finished && failures > 0);
 }
 
+// 마지막 줄 뒤에 남은 빈 단도 옆 단의 폭을 정한다. 묶음이 끝난 뒤의 줄에는 붙지 않는다.
+TEST(GameplayDebuggerReport_AppendsTrailingColumns) {
+    SystemAllocator allocator;
+    GameplayDebuggerReport report(allocator);
+    report.BeginColumns(0.0f);
+    report.Line().Text("left");
+    report.BeginColumn(300.0f);
+    report.EndColumns();
+    report.Line().Text("tail");
+    report.BeginColumns(0.0f);
+    report.Line().Text("last");
+    report.BeginColumn(400.0f);
+    DebugTextBatch out(allocator);
+    detail::AppendTexts(report.Texts(), out);
+    REQUIRE(out.Lines().Size() == 3);
+    const Span<const DebugTextColumn> columns = out.Columns();
+    const uint32 left = out.Lines()[0].column;
+    const uint32 tail = out.Lines()[1].column;
+    const uint32 last = out.Lines()[2].column;
+    REQUIRE(tail == left + 2 && columns.Size() == last + 2);
+    CHECK(columns[left + 1].x == 300.0f && columns[left + 1].group == columns[left].group);
+    CHECK(columns[tail].group != columns[left].group);
+    CHECK(columns[last + 1].x == 400.0f && columns[last + 1].group == columns[last].group);
+}
+
 // 화면으로 옮긴 줄은 모두 단에 든다. 항목이 나눈 단은 자리와 묶음이 그대로다.
 TEST(GameplayDebuggerReport_AppendsTexts) {
     SystemAllocator allocator;

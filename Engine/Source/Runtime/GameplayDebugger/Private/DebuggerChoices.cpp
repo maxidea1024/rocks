@@ -137,7 +137,11 @@ void DebuggerChoices::Flush(config::ConfigContext* context) noexcept {
     step_ = SaveStep::Clean;
     auto done = step == SaveStep::Changed ? WriteValues(*context) : Result<void>::Success();
     if (done) {
-        (void)context->Sync();
+        // 다음 World의 디버거가 이을 때 설정을 읽으므로 다음 프레임을 기다리지 않고 맞춘다.
+        done = context->Sync();
+    }
+
+    if (done) {
         done = WriteFile(*context);
     }
 

@@ -1,5 +1,6 @@
 #include "GameplayDebuggerCore.h"
 
+#include "DebuggerRunScope.h"
 #include "DrawDebuggerScreen.h"
 #include "DrawReport.h"
 #include "FindViewedPawn.h"
@@ -16,6 +17,7 @@
 #include <Gameplay/PlayerController.h>
 #include <GameplayDebugger/GameplayDebuggerCategoryState.h>
 #include <GameplayDebugger/GameplayDebuggerSettings.h>
+#include <Platform/Fatal.h>
 #include <World/Debug/DebugDrawView.h>
 #include <World/Debug/DebugTextSubsystem.h>
 #include <World/Debug/LineBatchSubsystem.h>
@@ -90,6 +92,11 @@ void GameplayDebuggerCore::Disconnect() noexcept {
         return;
     }
 
+    if (isRunning_) {
+        platform::Fatal("A gameplay debugger category disconnected the debugger that calls it");
+    }
+
+    const DebuggerRunScope scope(isRunning_);
     for (const UniquePtr<DebuggerPlayer>& player : players_) {
         RemoveInterceptor(player->controller);
     }
@@ -105,11 +112,14 @@ void GameplayDebuggerCore::OnTick() noexcept {
         return;
     }
 
+    const DebuggerRunScope scope(isRunning_);
     SyncPlayers();
-    isRunning_ = true;
     for (const UniquePtr<DebuggerPlayer>& player : players_) {
-        ReadViewPoint(*player);
         player->CheckTarget(world_);
+        if (player->IsActive() || !player->input.Requests().IsEmpty()) {
+            ReadViewPoint(*player);
+        }
+
         for (const DebuggerRequest& request : player->input.Requests()) {
             Run(*player, request);
         }
@@ -120,7 +130,6 @@ void GameplayDebuggerCore::OnTick() noexcept {
         }
     }
 
-    isRunning_ = false;
     choices_.Save(world_.Settings());
 }
 
@@ -187,11 +196,21 @@ void GameplayDebuggerCore::SyncController(DebuggerPlayer& player) noexcept {
 }
 
 void GameplayDebuggerCore::RemoveInterceptor(ObjectHandle controller) noexcept {
-    if (!controller.IsNull()) {
-        // 이미 사라진 PlayerController면 뺄 것도 없다.
-        (void)world_.With<PlayerController>(controller, [&](PlayerController& value) noexcept {
-            (void)value.RemoveInputInterceptor(*this);
+    if (controller.IsNull()) {
+        return;
+    }
+
+    // 이미 사라진 PlayerController면 뺄 것도 없다.
+    const auto removed =
+        world_.With<PlayerController>(controller, [&](PlayerController& value) noexcept {
+            const auto result = value.RemoveInputInterceptor(*this);
+            return result ? ErrorCode::None : result.Error();
         });
+    if (removed && removed.Value() != ErrorCode::None && removed.Value() != ErrorCode::NotFound) {
+        // 남으면 PlayerController가 사라진 디버거를 부른다.
+        Log::Error(LogGameplayDebugger,
+                   "The gameplay debugger could not leave a player controller: {Error}",
+                   ErrorCodeName(removed.Value()));
     }
 }
 
@@ -215,6 +234,7 @@ Result<DebuggerPlayer*> GameplayDebuggerCore::EditPlayer(uint32 player) noexcept
         return Found::Failure(ErrorCode::NotReady);
     }
 
+    const DebuggerRunScope scope(isRunning_);
     SyncPlayers();
     for (const UniquePtr<DebuggerPlayer>& candidate : players_) {
         if (candidate->index == player) {
@@ -244,16 +264,18 @@ Result<void> GameplayDebuggerCore::SetActive(uint32 player, bool isActive) noexc
         return Result<void>::Failure(found.Error());
     }
 
+    const DebuggerRunScope scope(isRunning_);
     DebuggerPlayer& value = *found.Value();
     if (isActive) {
-        return Activate(value);
+        return Activate(value, DebuggerSelection::ViewedPawn);
     }
 
     value.SetActive(false);
     return Result<void>::Success();
 }
 
-Result<void> GameplayDebuggerCore::Activate(DebuggerPlayer& player) noexcept {
+Result<void> GameplayDebuggerCore::Activate(DebuggerPlayer& player,
+                                            DebuggerSelection selection) noexcept {
     if (player.IsActive()) {
         return Result<void>::Success();
     }
@@ -263,8 +285,21 @@ Result<void> GameplayDebuggerCore::Activate(DebuggerPlayer& player) noexcept {
     }
 
     player.SetActive(true);
-    if (player.Target().IsNull()) {
-        (void)PickViewedPawn(player);
+    if (selection == DebuggerSelection::Keep) {
+        return Result<void>::Success();
+    }
+
+    ObjectHandle picked;
+    if (selection == DebuggerSelection::ViewedPawn) {
+        picked = PickViewedPawn(player);
+    }
+
+    if (picked.IsNull()) {
+        picked = PickOwnPawn(player);
+    }
+
+    if (picked.IsNull()) {
+        player.SetTarget(world_, {});
     }
 
     return Result<void>::Success();
@@ -283,14 +318,19 @@ Result<void> GameplayDebuggerCore::SetTarget(uint32 player, ObjectHandle actor) 
         }
     }
 
+    const DebuggerRunScope scope(isRunning_);
     found.Value()->SetTarget(world_, actor);
     return Result<void>::Success();
 }
 
 Result<ObjectHandle> GameplayDebuggerCore::SelectViewedPawn(uint32 player) noexcept {
     auto found = EditPlayer(player);
-    return found ? Result<ObjectHandle>::Success(PickViewedPawn(*found.Value()))
-                 : Result<ObjectHandle>::Failure(found.Error());
+    if (!found) {
+        return Result<ObjectHandle>::Failure(found.Error());
+    }
+
+    const DebuggerRunScope scope(isRunning_);
+    return Result<ObjectHandle>::Success(PickViewedPawn(*found.Value()));
 }
 
 Result<ObjectHandle> GameplayDebuggerCore::SelectOwnPawn(uint32 player) noexcept {
@@ -299,6 +339,7 @@ Result<ObjectHandle> GameplayDebuggerCore::SelectOwnPawn(uint32 player) noexcept
         return Result<ObjectHandle>::Failure(found.Error());
     }
 
+    const DebuggerRunScope scope(isRunning_);
     const ObjectHandle target = PickOwnPawn(*found.Value());
     return target.IsNull() ? Result<ObjectHandle>::Failure(ErrorCode::NotFound)
                            : Result<ObjectHandle>::Success(target);
@@ -346,6 +387,7 @@ Result<void> GameplayDebuggerCore::SetCategoryEnabled(uint32 player, StringView 
         return Result<void>::Failure(found.Error());
     }
 
+    const DebuggerRunScope scope(isRunning_);
     DebuggerPlayer& value = *found.Value();
     if (auto prepared = value.Prepare(*catalog_, keys_, choices_); !prepared) {
         return prepared;
@@ -373,6 +415,7 @@ Result<void> GameplayDebuggerCore::Categories(uint32 player,
         return Result<void>::Failure(found.Error());
     }
 
+    const DebuggerRunScope scope(isRunning_);
     DebuggerPlayer& value = *found.Value();
     if (auto prepared = value.Prepare(*catalog_, keys_, choices_); !prepared) {
         return prepared;
@@ -394,25 +437,34 @@ Result<void> GameplayDebuggerCore::Categories(uint32 player,
 }
 
 void GameplayDebuggerCore::Run(DebuggerPlayer& player, const DebuggerRequest& request) noexcept {
-    const bool opens = request.kind == DebuggerRequestKind::SelectViewed ||
-                       request.kind == DebuggerRequestKind::SelectOwn ||
-                       (request.kind == DebuggerRequestKind::Toggle && !player.IsActive());
-    if (opens) {
-        if (auto activated = Activate(player); !activated) {
+    const bool toggles = request.kind == DebuggerRequestKind::Toggle ||
+                         request.kind == DebuggerRequestKind::ToggleOwn;
+    const bool selects = request.kind == DebuggerRequestKind::SelectViewed ||
+                         request.kind == DebuggerRequestKind::SelectOwn;
+    if (!player.IsActive()) {
+        if (!toggles && !selects) {
+            return;
+        }
+
+        const DebuggerSelection selection =
+            request.kind == DebuggerRequestKind::Toggle      ? DebuggerSelection::ViewedPawn
+            : request.kind == DebuggerRequestKind::ToggleOwn ? DebuggerSelection::OwnPawn
+                                                             : DebuggerSelection::Keep;
+        if (auto activated = Activate(player, selection); !activated) {
             Log::Error(LogGameplayDebugger, "The gameplay debugger could not be opened: {Error}",
                        ErrorCodeName(activated.Error()));
             return;
         }
-    } else if (!player.IsActive()) {
-        return;
+
+        if (toggles) {
+            return;
+        }
     }
 
     switch (request.kind) {
     case DebuggerRequestKind::Toggle:
-        if (!opens) {
-            player.SetActive(false);
-        }
-
+    case DebuggerRequestKind::ToggleOwn:
+        player.SetActive(false);
         break;
     case DebuggerRequestKind::SelectViewed:
         (void)PickViewedPawn(player);

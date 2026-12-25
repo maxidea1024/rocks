@@ -80,7 +80,7 @@ class HealthCategory final : public GameplayDebuggerCategory {
 | GD4 | EQS: 끝난 질의의 기록, EQS 항목, 디버그 컴포넌트(`EqsDrawComponent`) | GD2 |
 | GD5 | 다른 시스템: 능력, StateTree, Smart Object, navmesh | GD2 |
 | GD6 | 확장: 게임 HUD 숨기기, 관전 카메라 | GD2 |
-| GD7 | 서버의 보고서를 클라이언트로 보내기 | 네트워킹 |
+| GD7 | 서버의 보고서를 클라이언트로 보내기, 대상의 권한 표시(3.5절) | 네트워킹 |
 | GD8 | 편집 화면에서 고른 Actor를 대상으로 보기 | Strata |
 
 GD3과 GD4는 AI 런타임의 AI9다. AI9에 남는 behavior tree 실행 기록은 StateTree의 기록([14장](../StateTree/14-DebuggerTrace.ko.md))과 같은 모양으로 따로 한다.

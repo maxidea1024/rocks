@@ -64,7 +64,7 @@ void DebuggerInput::ReadActivation(const input::InputState& input, double now,
     holding_ = false;
     // 뗀 것이 아니라 입력이 끊겼으면(UI가 입력을 가져감) 아무 일도 하지 않는다.
     if (!selecting_ && input.WasReleased(keys_.activation)) {
-        Push(DebuggerRequestKind::Toggle);
+        Push(IsShiftDown(input) ? DebuggerRequestKind::ToggleOwn : DebuggerRequestKind::Toggle);
     }
 }
 

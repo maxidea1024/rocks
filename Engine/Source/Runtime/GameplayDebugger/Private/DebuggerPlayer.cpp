@@ -177,10 +177,8 @@ void DebuggerPlayer::SetActive(bool isActive) noexcept {
 }
 
 void DebuggerPlayer::SetTarget(World& world, ObjectHandle target) noexcept {
-    if (target == target_) {
-        return;
-    }
-
+    // 사라진 대상은 이름만 남아 있으므로(CheckTarget) 대상이 그대로여도 이름은 다시 정한다.
+    const bool isChanged = target != target_;
     target_ = target;
     targetName_.Clear();
     if (!target.IsNull()) {
@@ -189,6 +187,10 @@ void DebuggerPlayer::SetTarget(World& world, ObjectHandle target) noexcept {
         AppendObjectName(world, target, name);
         // 이름을 담지 못하면 화면의 이름만 빈다.
         (void)targetName_.TryAssign(name.View());
+    }
+
+    if (!isChanged) {
+        return;
     }
 
     for (DebuggerCategory& category : categories_) {

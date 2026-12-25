@@ -12,8 +12,10 @@
 namespace rocks::detail {
 
 enum class DebuggerRequestKind : uint8 {
-    // 켜고 끈다.
+    // 켜고 끈다. 켜면 보고 있는 Pawn을 고른다.
     Toggle,
+    // 켜고 끈다. 켜면 자기 Pawn을 고른다.
+    ToggleOwn,
     // 보고 있는 Pawn을 고른다. 누르고 있는 동안 매 프레임 온다.
     SelectViewed,
     // 자기 Pawn을 고른다.

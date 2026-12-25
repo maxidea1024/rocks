@@ -4,6 +4,7 @@
 #include "DebuggerInput.h"
 #include "DebuggerKeys.h"
 #include "DebuggerPlayer.h"
+#include "DebuggerSelection.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -66,7 +67,8 @@ private:
     void RemoveInterceptor(ObjectHandle controller) noexcept;
     void ReadViewPoint(DebuggerPlayer& player) noexcept;
 
-    Result<void> Activate(DebuggerPlayer& player) noexcept;
+    // 꺼져 있으면 켜고 selection의 대상을 고른다.
+    Result<void> Activate(DebuggerPlayer& player, DebuggerSelection selection) noexcept;
     ObjectHandle PickViewedPawn(DebuggerPlayer& player) noexcept;
     ObjectHandle PickOwnPawn(DebuggerPlayer& player) noexcept;
     ObjectHandle OwnPawn(const DebuggerPlayer& player) noexcept;
@@ -84,7 +86,7 @@ private:
     double holdSeconds_ = 0.0;
     double maxSelectDistance_ = 0.0;
     double maxSelectAngle_ = 0.0;
-    // OnTick 안이다. 항목이 디버거를 고치지 못하게 한다.
+    // 항목의 함수가 불릴 수 있는 구간이다(DebuggerRunScope). 항목이 디버거를 고치지 못하게 한다.
     bool isRunning_ = false;
 };
 

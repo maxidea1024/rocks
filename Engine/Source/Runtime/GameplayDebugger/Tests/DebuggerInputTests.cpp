@@ -32,7 +32,9 @@ struct InputScene {
     void Frame(std::initializer_list<InputEvent> events, double seconds) noexcept {
         now += seconds;
         debugger.ClearRequests();
-        input.BeginFrame(Span<const InputEvent>(events.begin(), events.size()));
+        source.BeginFrame(Span<const InputEvent>(events.begin(), events.size()));
+        // PlayerController처럼 사본에서 숨긴다. 원본은 다음 프레임에 이어 쓴다.
+        input = source;
         debugger.Read(input, now, HoldSeconds, isActive, bindings);
     }
 
@@ -48,6 +50,8 @@ struct InputScene {
     }
 
     SystemAllocator system;
+    input::InputState source;
+    // 디버거가 읽고 숨긴 사본이다. 게임이 보는 입력이다.
     input::InputState input;
     DebuggerInput debugger;
     Span<const DebuggerKeyBinding> bindings;
@@ -89,6 +93,19 @@ TEST(DebuggerInput_HoldSelects) {
     CHECK(scene.Asked({}));
 }
 
+// Shift를 누른 채 짧게 누르면 자기 Pawn으로 켠다. Shift는 떼는 순간의 것이다.
+TEST(DebuggerInput_ShiftTapTogglesOnOwnPawn) {
+    InputScene scene;
+    scene.Frame({InputEvent::KeyDown(Key::RightShift)}, 0.0);
+    scene.Frame({InputEvent::KeyDown(Key::Apostrophe)}, 0.0);
+    scene.Frame({InputEvent::KeyUp(Key::Apostrophe)}, 0.01);
+    CHECK(scene.Asked({DebuggerRequestKind::ToggleOwn}));
+    scene.Frame({InputEvent::KeyDown(Key::Apostrophe)}, 0.0);
+    scene.Frame({InputEvent::KeyUp(Key::RightShift)}, 0.01);
+    scene.Frame({InputEvent::KeyUp(Key::Apostrophe)}, 0.01);
+    CHECK(scene.Asked({DebuggerRequestKind::Toggle}));
+}
+
 // 한 프레임 안에 누르고 떼어도 놓치지 않는다.
 TEST(DebuggerInput_TapWithinOneFrame) {
     InputScene scene;
@@ -101,8 +118,8 @@ TEST(DebuggerInput_TapWithinOneFrame) {
 TEST(DebuggerInput_LostKeyDoesNothing) {
     InputScene scene;
     scene.Frame({InputEvent::KeyDown(Key::Apostrophe)}, 0.0);
-    scene.input = input::InputState();
-    scene.debugger.Read(scene.input, scene.now, HoldSeconds, false, {});
+    scene.source = input::InputState();
+    scene.Frame({}, 0.01);
     CHECK(scene.Asked({}));
     // 다시 누르면 처음부터다.
     scene.Frame({InputEvent::KeyDown(Key::Apostrophe)}, 1.0);
@@ -212,10 +229,29 @@ TEST(DebuggerInput_RejectsBadSettings) {
     CHECK(!GameplayDebuggerSettings::Validate(settings));
     settings.maxSelectAngle = 180.0f;
     CHECK(GameplayDebuggerSettings::Validate(settings));
+    // 0이면 짧게 누를 수 없어 끌 수 없다.
+    settings.holdMilliseconds = 0;
+    CHECK(!GameplayDebuggerSettings::Validate(settings));
+    settings.holdMilliseconds = 1;
+    CHECK(GameplayDebuggerSettings::Validate(settings));
     for (usize index = 0; index <= detail::DebuggerSlotsPerRow; ++index) {
         REQUIRE(settings.categoryKeys.TryEmplaceBack(system));
     }
 
+    CHECK(!GameplayDebuggerSettings::Validate(settings));
+}
+
+// 같은 키를 두 곳에 쓸 수 없다. 비운 칸의 기본 키와도 겹치지 않아야 한다.
+TEST(DebuggerInput_RejectsRepeatedKeys) {
+    SystemAllocator system;
+    GameplayDebuggerSettings settings(system);
+    REQUIRE(settings.activationKey.TryAssign("NumPadNine"));
+    CHECK(!GameplayDebuggerSettings::Validate(settings));
+    CHECK(DebuggerKeys::From(&settings).FindRepeated() == Key::Numpad9);
+    REQUIRE(settings.activationKey.TryAssign("F9"));
+    CHECK(GameplayDebuggerSettings::Validate(settings));
+    CHECK(DebuggerKeys::From(&settings).FindRepeated() == Key::None);
+    REQUIRE(settings.nextRowKey.TryAssign("F9"));
     CHECK(!GameplayDebuggerSettings::Validate(settings));
 }
 

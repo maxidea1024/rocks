@@ -28,8 +28,8 @@ struct GameplayDebuggerSettings {
           categoryKeys(allocator), enabledCategories(allocator), disabledCategories(allocator) {
     }
 
-    // 리플렉션 검증 hook이다. 모르는 키 이름, 열이 넘는 categoryKeys, 0 이하의 거리와 각도면
-    // Warning 뒤 InvalidArgument다(그 층을 얹지 않는다).
+    // 리플렉션 검증 hook이다. 모르는 키 이름, 두 곳에 적힌 키, 열이 넘는 categoryKeys, 0 이하의
+    // 거리와 각도, 0인 holdMilliseconds면 Warning 뒤 InvalidArgument다(그 층을 얹지 않는다).
     ROCKS_GAMEPLAYDEBUGGER_API static Result<void>
     Validate(const GameplayDebuggerSettings& settings) noexcept;
 
@@ -58,7 +58,8 @@ struct GameplayDebuggerSettings {
                    Help = "Largest angle between the view direction and a pawn that is picked.")
     float maxSelectAngle = 45.0f;
     ROCKS_PROPERTY(Edit, Category = "Input", Units = "Milliseconds",
-                   Help = "Holding the activation key at least this long picks a pawn.")
+                   Help = "Holding the activation key at least this long picks a pawn. Must be "
+                          "above 0.")
     uint32 holdMilliseconds = 200;
     // 기본과 다르게 켜고 끈 항목의 이름이다. 디버거가 사용자 설정에 적는다.
     ROCKS_PROPERTY(Edit, UserConfig, Category = "Categories",

@@ -90,6 +90,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/GameplayDebugger/Private/DebuggerConsole.h",
         "Engine/Source/Runtime/GameplayDebugger/Private/DebuggerGameSubsystem.h",
         "Engine/Source/Runtime/GameplayDebugger/Private/DebuggerInput.h",
+        "Engine/Source/Runtime/GameplayDebugger/Private/DebuggerKeys.h",
+        "Engine/Source/Runtime/GameplayDebugger/Private/DrawReport.h",
         // 시험이 저장한 상태의 글을 직접 쓰고 읽는다(Abilities AB8c — EngineModular 링크).
         "Engine/Source/Runtime/Abilities/Private/Script/AbilityStateText.h",
         // 시험이 수치의 합산과 다시 세는 순서, 태그의 수, 적용 값의 셈, 효과의 일정을 직접 돌린다(Abilities AB1·AB2 — EngineModular 링크).
