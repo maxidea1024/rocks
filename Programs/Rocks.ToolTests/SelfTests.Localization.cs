@@ -23,6 +23,8 @@ internal static partial class SelfTests
                 "CLDR name table generator is not deterministic");
             Verify.Equal(CldrTables.GenerateDates(options.Root), CldrTables.GenerateDates(options.Root),
                 "CLDR date table generator is not deterministic");
+            Verify.Equal(CldrTables.GenerateCurrencies(options.Root), CldrTables.GenerateCurrencies(options.Root),
+                "CLDR currency table generator is not deterministic");
         });
 
         suite.Add("Policy.CldrTablesDetectEdits", () =>
@@ -37,7 +39,7 @@ internal static partial class SelfTests
                 File.Copy(file, temporary.FilePath(relative));
             }
 
-            Verify.That(CldrTables.Check(temporary.Root).Count == 5, "missing generated CLDR tables escaped audit");
+            Verify.That(CldrTables.Check(temporary.Root).Count == 6, "missing generated CLDR tables escaped audit");
             Verify.That(CldrTables.Run(temporary.Root, write: true), "generator must write missing CLDR tables");
             NoFailures(CldrTables.Check(temporary.Root));
             Verify.That(!CldrTables.Run(temporary.Root, write: false), "fresh CLDR tables must not be reported stale");
@@ -49,6 +51,8 @@ internal static partial class SelfTests
             Verify.That(CldrTables.Check(temporary.Root).Count == 3, "edited generated CLDR name tables escaped audit");
             File.AppendAllText(temporary.FilePath(CldrTables.DatesOutputPath), "// edited\n");
             Verify.That(CldrTables.Check(temporary.Root).Count == 4, "edited generated CLDR date tables escaped audit");
+            File.AppendAllText(temporary.FilePath(CldrTables.CurrenciesOutputPath), "// edited\n");
+            Verify.That(CldrTables.Check(temporary.Root).Count == 5, "edited generated CLDR currency tables escaped audit");
 
             string likely = Path.Combine(library, "cldr-49.0.0", "cldr-core", "supplemental", "likelySubtags.json");
             File.AppendAllText(temporary.FilePath(likely), " ");
@@ -93,6 +97,25 @@ internal static partial class SelfTests
             {
                 ExpectCldrFailure(() => CldrTables.ParsePercentPattern(pattern), "pattern", pattern);
             }
+
+            Verify.That(CldrTables.ParseCurrencyPattern("\u00A4#,##0.00") == ("\u00A4", "", "-\u00A4", "", 3, 3), "a negative amount starts with the minus sign");
+            Verify.That(CldrTables.ParseCurrencyPattern("#,##,##0.00\u00A0\u00A4") == ("", "\u00A0\u00A4", "-", "\u00A0\u00A4", 3, 2), "a trailing currency sign is a suffix");
+            Verify.That(CldrTables.ParseCurrencyPattern("\u00A4\u00A0#,##0.00;\u00A4\u00A0-#,##0.00") == ("\u00A4\u00A0", "", "\u00A4\u00A0-", "", 3, 3),
+                "a negative pattern places the minus sign");
+            foreach (string pattern in new[]
+                     {
+                         "#,##0.00", "\u00A4#,##0.00\u00A4", "\u00A4x#,##0.00", "\u00A4#,##0", "\u00A4#,##0.0", "-\u00A4#,##0.00", "\u00A4#0.00",
+                         "\u00A4#,##0.00;(\u00A4#,##0.00)", "\u00A4#,##0.00;\u00A4#,##0.00", "\u00A4#,##0.00;-\u00A4#,##,##0.00",
+                         "\u00A4#,##0.00;-\u00A4#,##0.00;\u00A4", "",
+                     })
+            {
+                ExpectCldrFailure(() => CldrTables.ParseCurrencyPattern(pattern), "pattern", pattern);
+            }
+
+            Verify.That(!CldrTables.CurrencySymbolNeedsSpace("US$", trailing: true) && CldrTables.CurrencySymbolNeedsSpace("US$", trailing: false),
+                "only the end next to the number decides the space");
+            Verify.That(CldrTables.CurrencySymbolNeedsSpace("kr.", trailing: true) && !CldrTables.CurrencySymbolNeedsSpace("\u20A9", trailing: true),
+                "letters and punctuation need a space, currency signs do not");
 
             Verify.Equal("d|MMMM|y", string.Join('|', CldrTables.DatePatternFields("d 'de' MMMM 'd''y' y")), "quoted letters are not fields");
             Verify.Equal("EEEE", CldrTables.CheckDatePattern("EEEE, d MMMM y", time: false, full: true), "a full date may name the weekday");
@@ -161,7 +184,7 @@ internal static partial class SelfTests
                 "number pattern");
             Mutated("cldr-numbers-full/main/de/numbers.json", "\"standard\": \"#,##0\u00A0%\"", "\"standard\": \"#,##0\"", "percent pattern");
             Mutated("cldr-dates-full/main/de/ca-gregorian.json", "\"dd.MM.yy\"", "\"dd.LL.yy\"", "uses field LL");
-            Mutated("cldr-core/availableLocales.json", "\"pt-PT\",", "\"pt-PT\", \"pt-XX\",", "missing: cldr-numbers-full/main/pt-XX/numbers.json");
+            Mutated("cldr-core/availableLocales.json", "\"pt-PT\",", "\"pt-PT\", \"pt-XX\",", "missing: cldr-numbers-full/main/pt-XX/currencies.json, cldr-numbers-full/main/pt-XX/numbers.json");
             // 언어 이름 테이블(LZ5e5b1, Docs/Design/Localization 8.4절): 패턴·구분자 자리표시 계약, 빈 이름.
             Mutated("cldr-localenames-full/main/en/localeDisplayNames.json", "\"localePattern\": \"{0} ({1})\"",
                 "\"localePattern\": \"{0}\"", "locale pattern that is not one {0} before one {1}");

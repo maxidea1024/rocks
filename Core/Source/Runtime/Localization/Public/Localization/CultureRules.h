@@ -6,13 +6,15 @@
 #include <Core/Text/StringView.h>
 
 // 언어 규칙이다(Docs/Design/Localization 5.5절 "LZ4a 구현 규칙"·5.7절): 기수·서수 복수 범주와
-// 숫자·백분율·날짜·시각 표기. 표는 CLDR 49에서 생성했다(CldrRules.generated.h·
-// CldrDates.generated.h — 정책 cldr-tables). 모든 함수는 전역 상태를
+// 숫자·백분율·통화·날짜·시각·기간 표기. 표는 CLDR 49에서 생성했다(CldrRules.generated.h·
+// CldrDates.generated.h·CldrCurrencies.generated.h — 정책 cldr-tables). 모든 함수는 전역 상태를
 // 바꾸지 않아 어느 스레드에서 불러도 된다.
 namespace rocks {
 
 class CultureTag;
 class DateTime;
+class TextCurrency;
+class TimeSpan;
 
 // 복수 범주다(CLDR 순서 — 서식 문구 plural·selectordinal의 selector 이름은 PluralCategoryName).
 // 예: rules.Cardinal(TextNumber::Signed(2)) == PluralCategory::Few(ru),
@@ -110,7 +112,7 @@ struct TextNumber {
     }
 };
 
-// 한 언어의 규칙이다: CLDR 생성 표의 숫자·날짜 profile과 기수·서수 묶음을 가리키는 색인 넷이라
+// 한 언어의 규칙이다: CLDR 생성 표의 숫자·날짜·통화 profile과 기수·서수 묶음을 가리키는 색인이라
 // 할당하지 않고 복사가 싸며 여러 스레드에서 같이 써도 된다. 값은 Find·Root로만 만든다.
 //
 // 사용 예:
@@ -168,6 +170,20 @@ public:
     // 않는다(할당 실패는 Fatal).
     void FormatPercent(const TextNumber& ratio, String& out) const noexcept;
 
+    // 금액을 이 언어의 통화 표기로 out에 덧붙인다(UE FText::AsCurrency). 소수 자리는 통화가 정하고
+    // (JPY 0, USD 2, KWD 3), 기호·자리·부호는 이 언어의 것이다. 표에 없는 통화는 코드 그대로, 소수
+    // 두 자리다. 실패하지 않는다(할당 실패는 Fatal).
+    //
+    // 사용 예:
+    //   auto price = TextCurrency::TryFromMinorUnits(-1099, 2, "USD");
+    //   rules.FormatCurrency(price.Value(), out);  // en "-$10.99", de "-10,99 $"
+    void FormatCurrency(const TextCurrency& amount, String& out) const noexcept;
+
+    // 기간을 "분:초", 한 시간 이상이면 "시:분:초"로 out에 덧붙인다(UE FText::AsTimespan). 초 아래는
+    // 버리고, 음수는 앞에 부호를 붙인다. 구분자와 숫자는 이 언어의 것이다. 예: 3,723초는 en
+    // "1:02:03", da "1.02.03". 실패하지 않는다(할당 실패는 Fatal).
+    void FormatDuration(TimeSpan span, String& out) const noexcept;
+
     // 벽시계 날짜·시각을 이 언어 표기로 out에 덧붙인다(그레고리력, 5.7절). 시간대를 바꾸지 않으므로
     // UTC 값은 먼저 DateTime::TryToLocal로 바꾼다(서식 인자는 해석이 바꾼다). 실패하지
     // 않는다(할당 실패는 Fatal).
@@ -185,16 +201,24 @@ public:
     bool operator==(const CultureRules&) const noexcept = default;
 
 private:
-    CultureRules(uint16 numbers, uint16 dates, uint16 cardinal, uint16 ordinal) noexcept
-        : numbers_(numbers), dates_(dates), cardinal_(cardinal), ordinal_(ordinal) {
+    // 부모 사슬로 찾는 표기 profile의 색인이다(기본값은 root).
+    struct Formats {
+        uint16 numbers = 0;
+        uint16 dates = 0;
+        uint16 currencies = 0;
+
+        bool operator==(const Formats&) const noexcept = default;
+    };
+
+    CultureRules(const Formats& formats, uint16 cardinal, uint16 ordinal) noexcept
+        : formats_(formats), cardinal_(cardinal), ordinal_(ordinal) {
     }
 
-    // 숫자·날짜 profile에 culture의 기수·서수 묶음을 찾아 붙인다(Find·FindWithRootNumbers 공용).
-    static Result<CultureRules> WithPlurals(const CultureTag& culture, uint16 numbers,
-                                            uint16 dates) noexcept;
+    // 표기 profile에 culture의 기수·서수 묶음을 찾아 붙인다(Find·FindWithRootNumbers 공용).
+    static Result<CultureRules> WithPlurals(const CultureTag& culture,
+                                            const Formats& formats) noexcept;
 
-    uint16 numbers_;
-    uint16 dates_;
+    Formats formats_;
     uint16 cardinal_;
     uint16 ordinal_;
 };

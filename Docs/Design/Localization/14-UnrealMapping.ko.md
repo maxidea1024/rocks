@@ -11,8 +11,10 @@
 | 원문 해시(locres) | sourceRevision | |
 | `FText::Format` + `FFormatNamedArguments` | `TextLiteral::Format({{"Name", 값}})` | allocator·`Result` 없음 |
 | `\|plural`·`\|ordinal`·`\|gender`·`\|hpp`(TF 995–998행) | ICU MessageFormat `plural`·`selectordinal`·`select`·`josa` | |
-| `FText::AsNumber`(FCulture 서식 규칙·FastDecimalFormat) | `{N, number}`, CLDR 생성 표 | 통화는 후속 |
+| `FText::AsNumber`(FCulture 서식 규칙·FastDecimalFormat) | `{N, number}`, CLDR 생성 표 | |
 | `FText::AsPercent` | `{N, number, percent}` | 값은 비율(5.7절) |
+| `FText::AsCurrency`·`AsCurrencyBase` | `{N, number, currency}` + `TextCurrency` | 통화 코드는 늘 값이 가진다(5.8절) |
+| `FText::AsTimespan` | `{N, duration}` | 인자 `TimeSpan`(5.8절) |
 | `FText::AsDate`·`AsTime`·`AsDateTime`(`EDateTimeStyle`) | `{When, date, medium}`·`{When, time, short}` | 인자 `DateTime`(UTC)·`TextWallClock`, 그레고리력(5.7절) |
 | ICU(Core 전체) | CLDR 생성 표(Localization 안) | ICU 의존 없음 |
 | `FTextLocalizationManager` | `TextService`(TextCatalog) | |

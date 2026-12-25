@@ -4,6 +4,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Time/DateTime.h>
+#include <Core/Time/TimeSpan.h>
 #include <Localization/CultureRules.h>
 #include <Localization/LocalizationLog.h>
 #include <Platform/Atomics.h>
@@ -139,9 +140,10 @@ private:
                     value, style != TextPatternValueStyle::NumberUngrouped, output_)));
             }
 
-            if (value.kind == TextKind::DateTime) {
+            if (value.kind == TextKind::DateTime || value.kind == TextKind::Duration ||
+                value.kind == TextKind::Currency) {
                 const usize shown = output_.ByteCount();
-                if (!Keep(resolver_.AppendDateTime(value, style, output_))) {
+                if (!Keep(resolver_.AppendMeasure(value, style, output_))) {
                     return false;
                 }
 
@@ -406,6 +408,24 @@ private:
         return Append(output, shown.View());
     }
 
+    // 날짜·시각·기간·금액 인자를 문맥 언어 표기로 붙인다. 기간과 금액은 표기가 하나라 자리의
+    // style을 보지 않는다(5.8절).
+    Result<void> AppendMeasure(const TextNode& node, TextPatternValueStyle style,
+                               String& output) noexcept {
+        if (node.kind == TextKind::DateTime) {
+            return AppendDateTime(node, style, output);
+        }
+
+        String shown(DefaultTextAllocator());
+        if (node.kind == TextKind::Duration) {
+            rules_.FormatDuration(TimeSpan::FromTicks(node.signedValue), shown);
+        } else {
+            rules_.FormatCurrency(node.currency, shown);
+        }
+
+        return Append(output, shown.View());
+    }
+
     // 날짜·시각 인자를 문맥 언어 표기로 붙인다(5.7절). 날짜·시각이 아닌 자리(plain·숫자)는 짧은
     // 날짜와 시각이다.
     Result<void> AppendDateTime(const TextNode& node, TextPatternValueStyle style,
@@ -441,7 +461,9 @@ private:
         case TextPatternValueStyle::Number:
         case TextPatternValueStyle::NumberUngrouped:
         case TextPatternValueStyle::Percent:
+        case TextPatternValueStyle::Currency:
         case TextPatternValueStyle::Josa:
+        case TextPatternValueStyle::Duration:
             rules_.FormatDate(wall, TextDateStyle::Short, shown);
             if (!shown.TryAppend(" ")) {
                 platform::Fatal("Text date output could not be allocated");
@@ -703,7 +725,9 @@ private:
         case TextKind::Number:
             return AppendNumber(*node, true, output);
         case TextKind::DateTime:
-            return AppendDateTime(*node, TextPatternValueStyle::Plain, output);
+        case TextKind::Duration:
+        case TextKind::Currency:
+            return AppendMeasure(*node, TextPatternValueStyle::Plain, output);
         case TextKind::Localized:
             if (node->patternSyntax) {
                 return AppendPattern(*node, nullptr, output, depth);

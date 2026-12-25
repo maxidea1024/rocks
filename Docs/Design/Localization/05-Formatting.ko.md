@@ -9,9 +9,10 @@
 ```text
 message    := ( literal | argument )*
 argument   := '{' name '}'
-            | '{' name ',' 'number' [ ',' ( '::group-off' | 'percent' ) ] '}'
+            | '{' name ',' 'number' [ ',' ( '::group-off' | 'percent' | 'currency' ) ] '}'
             | '{' name ',' 'date' [ ',' ( 'short' | 'medium' | 'long' | 'full' ) ] '}'
             | '{' name ',' 'time' [ ',' ( 'short' | 'medium' ) ] '}'
+            | '{' name ',' 'duration' '}'
             | '{' name ',' 'plural' ',' cases '}'
             | '{' name ',' 'selectordinal' ',' cases '}'
             | '{' name ',' 'select' ',' cases '}'
@@ -34,7 +35,7 @@ name       := [A-Z][A-Za-z0-9]*                      ; PascalCase, 64바이트 �
 - **구조 꺼내기(LZ3c2a)**: 번역문 항목 검사(7.9절)는 원문과 번역문의 구조를 비교한다. 검사 모드 파서는 처리기에 선택 hook 둘을 부른다 — 값 자리마다(`{Name}`·`number`·`josa`의 표기와 원문 위치), 선택 인자마다(종류와 case 배열 — selector·`=N`·본문 위치). 처리기가 hook을 정의하지 않으면 부르지 않는다(`if constexpr` — `Loc` 컴파일 때 검사와 intern의 비용·코드가 그대로). `TextPatternOutline`(공개, 문구 allocator)이 hook으로 인자(이름·사용)·값 자리·선택 인자와 selector·서식 밖 글자 수를 모은다. 보는 뷰는 읽은 문구를 빌린다.
 - 인자 이름은 PascalCase다. Sparks의 이름 있는 인자 라벨(PascalCase)과 같은 표기여서 원문의 `{Current}`와 스크립트의 `Current: hp`가 글자 그대로 맞는다(6.3절). C++도 같은 규칙이다.
 - `{N, number, ::group-off}`는 묶음 기호 없이 쓴다(연도, ID). ICU 숫자 skeleton 가운데 이것만 받는다.
-- 중첩은 `MaxTextFormatDepth`(8)까지다. `plural`의 `offset:`과 ICU의 `spellout`·`duration`, `date`·`time`의 skeleton(`::yMMMd`)과 `time`의 `long`·`full`(시간대 이름)은 받지 않는다(5.7절).
+- 중첩은 `MaxTextFormatDepth`(8)까지다. `plural`의 `offset:`과 ICU의 `spellout`, `date`·`time`의 skeleton(`::yMMMd`)과 `time`의 `long`·`full`(시간대 이름)은 받지 않는다(5.7절).
 - 코드 원문 문법은 `Loc`이 컴파일 때(4.5절), 에셋 원문은 입력할 때(위), 번역문은 들어오는 문(7.9절)이 검사한다. 이진 catalog에는 검사를 통과한 번역문만 있다. 개발 중 JSON5를 바로 읽을 때의 처리는 7.8절이다.
 
 ### 5.3 인자 형식과 값
@@ -48,6 +49,8 @@ name       := [A-Z][A-Za-z0-9]*                      ; PascalCase, 64바이트 �
 | `{Name, number, percent}` | 숫자(비율 — 0.25) | 언어별 백분율(`25%`, 5.7절) |
 | `{Name, date, medium}`·`{Name, time, short}` | 날짜·시각 | 언어별 날짜·시각(5.7절) |
 | `{Name}` | 날짜·시각 | `{Name, date, short} {Name, time, short}`와 같음 |
+| `{Name, duration}`·`{Name}` | 기간 | 언어별 `1:02:03`(5.8절) |
+| `{Name, number, currency}`·`{Name}` | 금액 | 언어별 통화 표기(5.8절) |
 | `{Name, plural, ...}` | 숫자 | 언어의 기수 복수 범주로 고른 case. `=N`이 먼저 |
 | `{Name, selectordinal, ...}` | 숫자 | 언어의 서수 범주로 고른 case |
 | `{Name, select, ...}` | Text(Invariant) | 값 문자열과 같은 selector, 없으면 `other` |
@@ -227,4 +230,37 @@ Text saved = SavedText.Format({{"When", DateTime::UtcNow()}}); // en "Dec 24, 20
 - **번역 파일과 도구**: `args` 선언에 `"date"`를 더한다(`"number"`·`"text"` 옆). 번역문 검사는 날짜 인자를 숫자·select 자리에 쓴 것과 그 반대를 `ArgumentKind`로 알린다. PO·CSV 내보내기의 인자 설명에도 나온다.
 - **Sparks**: 언어에 날짜·시각 값 타입이 없어 `date`·`time` 자리가 있는 `Loc`은 인자를 채울 수 없다(컴파일 오류 S0431과 실행 쪽 검사). 백분율은 숫자라 그대로 쓴다.
 - **쓰는 곳**(LZ8d): 진행 창과 오디오 인스펙터의 백분율(원문의 `%` 글자를 없앤다), 최근 프로젝트와 자동 저장 복원 창의 시각(셸 문구 `Shell.TimeFormat` 하나 — `MakeShellTimeText`, 숫자를 직접 이어 붙이던 코드를 지운다). 진행 창은 끝나기 전에 100%가 보이지 않게 정수 백분율로 내린 비율을 넘긴다(UE와 같다).
-- **하지 않는 것**(쓰는 곳이 생기면 — 11.3절): 통화, 기간(`TimeSpan`), 시간대 이름, 날짜 skeleton.
+- **하지 않는 것**: 시간대 이름, 날짜 skeleton(LZ9c·LZ9d — 11장). 통화와 기간은 5.8절이다.
+
+### 5.8 기간과 통화
+
+**LZ9 구현 규칙**(2026-12-26 — 사용자가 후속 기능을 순서대로 하기로 함). UE `FText::AsTimespan`·`AsCurrency`·`AsCurrencyBase` 자리다. LZ8처럼 함수가 아니라 서식 자리로 쓴다.
+
+```cpp
+constexpr TextLiteral TookText = Loc("Example.Took", "Took {Elapsed, duration}");
+constexpr TextLiteral PriceText = Loc("Example.Price", "{Price, number, currency}");
+Text took = TookText.Format({{"Elapsed", TimeSpan::FromTicks(ticks)}});     // en "Took 1:02:03", da "1.02.03"
+auto price = TextCurrency::TryFromMinorUnits(1099, 2, "USD");               // 10.99달러
+Text label = PriceText.Format({{"Price", price.Value()}});                  // en "$10.99", de "10,99 $"
+```
+
+- **기간** `{N, duration}`(LZ9a): 값은 `TimeSpan`이다.
+  - 꼴은 UE `AsTimespan`과 같다: 한 시간 이상이면 `시:분:초`, 아니면 `분:초`다. 맨 앞 칸은 0을 채우지 않고 나머지는 두 자리다(`0:05`, `1:02:03`). 시는 하루를 넘어도 계속 세고 묶음 기호를 쓴다(`1,234:05:06`). 초 아래는 버린다.
+  - 음수는 그 언어의 음수 부호를 앞에 붙인다(`-1:30`). 초 아래를 버려 0이 되면 부호가 없다(`0:00`). UE는 음수 기간의 칸마다 부호가 붙어 읽을 수 없는 꼴이 된다(차이 기록).
+  - 칸 사이는 CLDR `timeSeparator`(da·fi `.`)이고 숫자는 그 언어의 숫자다. UE는 `:` 문구를 번역하게 둔다(차이 기록). CLDR의 `durationUnit` 패턴(af·be·lt가 맨 앞 칸도 두 자리)은 쓰지 않는다 — 그 데이터(units.json 69 MB)를 들일 만한 차이가 아니다.
+  - ICU의 `duration`은 초 숫자를 받는다. Rocks는 숫자를 받지 않는다(단위를 잘못 넘기는 일을 막는다).
+  - 스타일이 없다. `{N, duration, short}`는 `InvalidArgumentSyntax`다.
+- **금액 값** `TextCurrency`(LZ9b): 통화 코드는 값이 가진다. 번역이나 언어가 통화를 바꾸지 않는다. UE는 코드를 비우면 그 언어의 통화를 쓴다 — 같은 10이 언어를 바꾸면 10달러에서 10원이 되므로 받지 않는다(차이 기록).
+  - `TryFromAmount(금액, 코드)`는 실수 금액이고, `TryFromMinorUnits(단위 수, 단위 자릿수, 코드)`는 가장 작은 단위의 정수(센트)다. 뒤의 것은 끝까지 정수로 계산해 오차가 없다. 단위 자릿수를 부르는 쪽이 주는 까닭: 상점 API의 단위(ISO 4217)와 CLDR의 표시 자릿수가 다른 통화가 있다(IQD는 ISO 3, CLDR 0).
+  - 코드는 ISO 4217 꼴(ASCII 대문자 셋)이다. 아니면 `InvalidArgument`다. 표에 없는 코드는 오류가 아니다(코드 그대로, 소수 두 자리 — ICU와 같다).
+- **통화 표기** `{N, number, currency}`
+  - 소수 자리는 통화가 정한다(CLDR `currencyData` — JPY·KRW 0, KWD 3, 그 밖 2). 남는 자리는 가장 가까운 짝수로 반올림하고(ICU 기본), 모자라면 0을 채운다.
+  - 기호는 그 언어의 `symbol`이다(en-US `$`, en-CA `US$`). 자리·부호 자리는 `currencyFormats` standard 패턴이다(음수 패턴이 없으면 앞에 부호). 기호의 숫자 쪽 끝이 글자면 사이에 비분리 공백을 넣는다(`CHF 10.00` — CLDR `currencySpacing`). CLDR의 `alphaNextToNumber` 패턴도 같은 뜻이라 쓰지 않는다.
+  - 통화 전용 소수점·묶음 기호(`currencyDecimal`·`currencyGroup` — de-AT, fr-CH)를 쓴다. 한 통화만의 패턴·소수점·묶음도 쓴다(en-150의 유로는 다른 통화와 달리 `€10.00`이고, pt-CV의 CVE는 소수점이 `$`다).
+  - API: `CultureRules::FormatCurrency(amount, out)`·`FormatDuration(span, out)`.
+- **데이터**: `cldr-numbers-full/main/<locale>/currencies.json`(숫자와 같은 428 locale)과 `cldr-core/supplemental/currencyData.json`. 생성기가 `CldrCurrencies.generated.h`를 만든다(정책 `cldr-tables`). 기호가 코드와 같고 자기 표기도 없는 통화는 싣지 않는다. `CultureRules`가 색인 하나를 더 가진다.
+- **인자 쓰임**: `TextArgumentUse::Duration`·`Currency`다. 다른 자리와 섞으면 `ConflictingArgumentKinds`이고, 어긋난 번역의 처리와 josa(쓴 글자의 끝)는 날짜와 같다(5.7절). 금액은 `plural`에 쓰지 않는다 — 개수가 아니다.
+- **이력**(4.9절): 11 기간(i64 tick), 12 실수 금액(코드 3 byte, f64), 13 단위 금액(코드 3 byte, 단위 자릿수 u8, i64). 인자 자리에만 온다. 코드 꼴이나 자릿수가 범위 밖이면 CorruptData다.
+- **번역 파일과 도구**: `args` 선언에 `"duration"`과 `"currency"`를 더한다.
+- **Sparks**: 두 값의 타입이 언어에 없어 S0431로 거부한다(날짜와 같다).
+- **쓰는 곳**: 조명 빌드 알림의 걸린 시간(`Shell.Lighting.Time` — 손으로 이어 붙이던 코드를 지운다). 통화는 아직 쓰는 곳이 없다.

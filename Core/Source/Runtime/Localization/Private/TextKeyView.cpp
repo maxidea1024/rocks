@@ -102,6 +102,8 @@ private:
         case TextKind::Integer:
         case TextKind::Number:
         case TextKind::DateTime:
+        case TextKind::Duration:
+        case TextKind::Currency:
             return Result<void>::Success();
         }
 

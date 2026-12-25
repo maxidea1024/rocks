@@ -41,6 +41,8 @@ static_assert(
     !Check("{When, date}{When, date, short}{When, date, medium}{When, date, long}"
            "{When, date, full}{When, time}{When, time, short}{When , time , medium }{When}")
          .Failed());
+static_assert(!Check("{Took, duration}{Took ,duration }{Took}").Failed());
+static_assert(!Check("{Price, number, currency}{Price , number , currency }{Price}").Failed());
 static_assert(!Check("{Name}{Name, josa, \xEC\x9D\x84}").Failed());
 static_assert(Fails("a}", TextPatternError::UnmatchedCloseBrace, 1));
 static_assert(Fails("a {Name", TextPatternError::UnclosedArgument, 7));
@@ -49,7 +51,7 @@ static_assert(Fails("{Na_me}", TextPatternError::InvalidArgumentName, 3));
 static_assert(Fails("{Name x}", TextPatternError::InvalidArgumentSyntax, 6));
 static_assert(Fails("{N, pluralX, other {a}}", TextPatternError::UnknownArgumentType, 4));
 static_assert(Fails("{Name;}", TextPatternError::InvalidArgumentSyntax, 5));
-static_assert(Fails("{Name, duration}", TextPatternError::UnknownArgumentType, 7));
+static_assert(Fails("{Name, spellout}", TextPatternError::UnknownArgumentType, 7));
 static_assert(Fails("{Name, number, ::percent}", TextPatternError::InvalidNumberStyle, 15));
 static_assert(Fails("{Name, number, percents}", TextPatternError::InvalidNumberStyle, 15));
 static_assert(Fails("{Name, number, }", TextPatternError::InvalidNumberStyle, 15));
@@ -61,6 +63,15 @@ static_assert(Fails("{When, date short}", TextPatternError::InvalidDateTimeStyle
 static_assert(Fails("{When, time, long}", TextPatternError::InvalidDateTimeStyle, 13));
 static_assert(Fails("{When, time, full}", TextPatternError::InvalidDateTimeStyle, 13));
 static_assert(Fails("{When, date", TextPatternError::UnclosedArgument, 11));
+static_assert(Fails("{N, duration, short}", TextPatternError::InvalidArgumentSyntax, 12));
+static_assert(Fails("{N, duration", TextPatternError::UnclosedArgument, 12));
+static_assert(Fails("{N, number, currency USD}", TextPatternError::InvalidNumberStyle, 21));
+static_assert(Fails("{N, duration} {N, number}", TextPatternError::ConflictingArgumentKinds, 15));
+static_assert(Fails("{N, duration} {N, date}", TextPatternError::ConflictingArgumentKinds, 15));
+static_assert(Fails("{N, number, currency} {N, number}", TextPatternError::ConflictingArgumentKinds,
+                    23));
+static_assert(Fails("{N, number, currency} {N, plural, other {a}}",
+                    TextPatternError::ConflictingArgumentKinds, 23));
 static_assert(Fails("{N, date} {N, number}", TextPatternError::ConflictingArgumentKinds, 11));
 static_assert(Fails("{N, plural, other {a}} {N, time}", TextPatternError::ConflictingArgumentKinds,
                     24));

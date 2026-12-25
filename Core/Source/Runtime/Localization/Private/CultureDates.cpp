@@ -184,14 +184,14 @@ private:
 } // namespace
 
 void CultureRules::FormatDate(DateTime wall, TextDateStyle style, String& out) const noexcept {
-    const detail::cldr::DateProfile& dates = detail::cldr::DateProfiles[dates_];
-    CultureDatesRenderer renderer(dates, detail::cldr::NumberProfiles[numbers_], wall, out);
+    const detail::cldr::DateProfile& dates = detail::cldr::DateProfiles[formats_.dates];
+    CultureDatesRenderer renderer(dates, detail::cldr::NumberProfiles[formats_.numbers], wall, out);
     renderer.Render(StringView(dates.datePatterns[static_cast<usize>(style)]));
 }
 
 void CultureRules::FormatTime(DateTime wall, TextTimeStyle style, String& out) const noexcept {
-    const detail::cldr::DateProfile& dates = detail::cldr::DateProfiles[dates_];
-    CultureDatesRenderer renderer(dates, detail::cldr::NumberProfiles[numbers_], wall, out);
+    const detail::cldr::DateProfile& dates = detail::cldr::DateProfiles[formats_.dates];
+    CultureDatesRenderer renderer(dates, detail::cldr::NumberProfiles[formats_.numbers], wall, out);
     renderer.Render(StringView(dates.timePatterns[static_cast<usize>(style)]));
 }
 

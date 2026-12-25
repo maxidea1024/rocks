@@ -12,9 +12,11 @@
 //
 //   message  := ( literal | argument )*
 //   argument := '{' Name '}'
-//             | '{' Name ',' 'number' [ ',' ( '::group-off' | 'percent' ) ] '}'
+//             | '{' Name ',' 'number' [ ',' ( '::group-off' | 'percent' | 'currency' ) ]
+//               '}'
 //             | '{' Name ',' 'date' [ ',' ( 'short' | 'medium' | 'long' | 'full' ) ] '}'
 //             | '{' Name ',' 'time' [ ',' ( 'short' | 'medium' ) ] '}'
+//             | '{' Name ',' 'duration' '}'
 //             | '{' Name ',' choice ',' ( selector '{' message '}' )+ '}'
 //             | '{' Name ',' 'josa' ',' particle '}'
 //   choice   := 'plural' | 'selectordinal' | 'select'
@@ -45,12 +47,13 @@ inline constexpr uint32 MaxTextFormatCases = 32;
 // 문법 오류다. 위치는 오류를 알아챈 byte다.
 enum class TextPatternError : uint8 {
     None,
-    UnmatchedCloseBrace,      // 짝 없는 }
-    UnclosedArgument,         // { 를 닫지 않음
-    InvalidArgumentName,      // 이름이 PascalCase가 아니거나 너무 김
-    InvalidArgumentSyntax,    // 이름 뒤에 , 나 } 가 아닌 것
-    UnknownArgumentType,      // number·date·time·plural·selectordinal·select·josa 밖
-    InvalidNumberStyle,       // ::group-off·percent 밖의 숫자 스타일
+    UnmatchedCloseBrace,   // 짝 없는 }
+    UnclosedArgument,      // { 를 닫지 않음
+    InvalidArgumentName,   // 이름이 PascalCase가 아니거나 너무 김
+    InvalidArgumentSyntax, // 이름 뒤에 , 나 } 가 아닌 것
+    // number·date·time·duration·plural·selectordinal·select·josa 밖
+    UnknownArgumentType,
+    InvalidNumberStyle,       // ::group-off·percent·currency 밖의 숫자 스타일
     InvalidDateTimeStyle,     // date·time이 받지 않는 스타일
     InvalidSelector,          // 받지 않는 selector
     DuplicateSelector,        // 같은 selector 두 번
@@ -61,7 +64,7 @@ enum class TextPatternError : uint8 {
     TooDeep,                  // MaxTextFormatDepth 초과
     InvalidJosaParticle,      // josa 목록 밖 조사
     TooManyArguments,         // 서로 다른 인자 이름이 MaxTextArguments 초과
-    ConflictingArgumentKinds, // 같은 이름을 숫자·날짜·글자(select) 자리에 섞어 씀
+    ConflictingArgumentKinds, // 같은 이름을 종류가 다른 자리(숫자·날짜·select 등)에 섞어 씀
     Stopped,                  // 처리기가 멈춤(해석 한도 등 — 문법 오류가 아니다)
     ScratchFull               // 검사의 작은 칸이 참(큰 칸으로 다시 읽는다 — 문법 오류가 아니다)
 };
@@ -125,12 +128,14 @@ struct TextPatternFailure {
 };
 
 // 인자 자리가 요구하는 값이다. {Name}·josa는 Any, number·plural·selectordinal은 Number, select는
-// Text, date·time은 DateTime이다(5.3절).
+// Text, date·time은 DateTime, duration은 Duration, number의 currency는 Currency다(5.3절).
 enum class TextArgumentUse : uint8 {
     Any,
     Number,
     Text,
-    DateTime
+    DateTime,
+    Duration,
+    Currency
 };
 
 // 선택 인자의 종류다.
@@ -146,13 +151,15 @@ enum class TextPatternValueStyle : uint8 {
     Number,          // {Name, number}
     NumberUngrouped, // {Name, number, ::group-off}
     Percent,         // {Name, number, percent}
+    Currency,        // {Name, number, currency}
     Josa,            // {Name, josa, 을}
     DateShort,       // {Name, date, short}
     DateMedium,      // {Name, date, medium}·{Name, date}
     DateLong,        // {Name, date, long}
     DateFull,        // {Name, date, full}
     TimeShort,       // {Name, time, short}
-    TimeMedium       // {Name, time, medium}·{Name, time}
+    TimeMedium,      // {Name, time, medium}·{Name, time}
+    Duration         // {Name, duration}
 };
 
 // 조사 쌍이다(5.4절). 앞은 받침 있는 말 뒤, 뒤는 받침 없는 말 뒤의 형태다. rieulTakesVowel이면 ㄹ
@@ -555,6 +562,12 @@ private:
             return DateTimeArgument(start, name, nameBegin, type == StringView("time"), emit);
         }
 
+        if (type == StringView("duration")) {
+            return ValueArgument(start, name, nameBegin, TextArgumentUse::Duration,
+                                 TextPatternValueStyle::Duration,
+                                 TextPatternError::InvalidArgumentSyntax, emit);
+        }
+
         TextPatternChoice kind = TextPatternChoice::Select;
         if (type == StringView("plural")) {
             kind = TextPatternChoice::Plural;
@@ -802,15 +815,32 @@ private:
                 Slice(pos_, pos_ + GroupOff.ByteCount()) == GroupOff) {
                 pos_ += GroupOff.ByteCount();
                 style = TextPatternValueStyle::NumberUngrouped;
-            } else if (Word() == StringView("percent")) {
-                style = TextPatternValueStyle::Percent;
             } else {
-                return Fail(TextPatternError::InvalidNumberStyle, styleBegin);
+                const StringView word = Word();
+                if (word == StringView("percent")) {
+                    style = TextPatternValueStyle::Percent;
+                } else if (word == StringView("currency")) {
+                    style = TextPatternValueStyle::Currency;
+                } else {
+                    return Fail(TextPatternError::InvalidNumberStyle, styleBegin);
+                }
             }
         }
 
-        if (!Expect('}', TextPatternError::InvalidNumberStyle) ||
-            !Note(name, TextArgumentUse::Number, nameBegin) || !NoteValue(name, style, start)) {
+        const TextArgumentUse use = style == TextPatternValueStyle::Currency
+                                        ? TextArgumentUse::Currency
+                                        : TextArgumentUse::Number;
+        return ValueArgument(start, name, nameBegin, use, style,
+                             TextPatternError::InvalidNumberStyle, emit);
+    }
+
+    // 형식과 스타일을 읽은 값 자리를 끝낸다: 닫는 } , 인자 쓰임, 출력. unclosed는 } 자리에 다른
+    // 것이 있을 때의 오류다.
+    constexpr bool ValueArgument(usize start, StringView name, usize nameBegin, TextArgumentUse use,
+                                 TextPatternValueStyle style, TextPatternError unclosed,
+                                 bool emit) noexcept {
+        if (!Expect('}', unclosed) || !Note(name, use, nameBegin) ||
+            !NoteValue(name, style, start)) {
             return false;
         }
 
@@ -840,13 +870,8 @@ private:
             }
         }
 
-        if (!Expect('}', TextPatternError::InvalidDateTimeStyle) ||
-            !Note(name, TextArgumentUse::DateTime, nameBegin) || !NoteValue(name, style, start)) {
-            return false;
-        }
-
-        return !(render_ && emit) || handler_.OnValue(name, style, IndexNone, Slice(start, pos_)) ||
-               Fail(TextPatternError::Stopped, start);
+        return ValueArgument(start, name, nameBegin, TextArgumentUse::DateTime, style,
+                             TextPatternError::InvalidDateTimeStyle, emit);
     }
 
     constexpr bool JosaArgument(usize start, StringView name, usize nameBegin, bool emit) noexcept {

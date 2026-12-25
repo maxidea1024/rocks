@@ -105,6 +105,8 @@ internal static class LocCompilerTests
                 ("pattern_type", Constant("Loc(\"A.B\", \"{N, duration}\")"), "LocError_PatternUnknownArgumentType"),
                 ("pattern_number", Constant("Loc(\"A.B\", \"{N, number, ::percent}\")"), "LocError_PatternInvalidNumberStyle"),
                 ("pattern_date", Constant("Loc(\"A.B\", \"{When, date, tiny}\")"), "LocError_PatternInvalidDateTimeStyle"),
+                ("pattern_duration", Constant("Loc(\"A.B\", \"{Took, duration, short}\")"), "LocError_PatternInvalidArgumentSyntax"),
+                ("pattern_currency", Constant("Loc(\"A.B\", \"{Price, number, currency USD}\")"), "LocError_PatternInvalidNumberStyle"),
                 ("pattern_time", Constant("Loc(\"A.B\", \"{When, time, long}\")"), "LocError_PatternInvalidDateTimeStyle"),
                 ("pattern_selector", Constant("Loc(\"A.B\", \"{N, plural, single {a} other {b}}\")"), "LocError_PatternInvalidSelector"),
                 ("pattern_duplicate", Constant("Loc(\"A.B\", \"{N, plural, one {a} one {b} other {c}}\")"), "LocError_PatternDuplicateSelector"),
