@@ -8,6 +8,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 #include <World/ActorReplication.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <WorldTestFixtures/PlacedActorFixture.generated.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
 
@@ -569,23 +570,31 @@ TEST(NetStateCheck_WorldsKeepTheirLimits) {
 
         REQUIRE(table.Start());
         NetServerReplication& replication = *table.Host().ServerReplication();
-        const ObjectHandle actor = SpawnReplicated(table);
+        World& world = *table.Current();
+        const ObjectHandle parent = SpawnReplicated<PlacedActor>(table);
+        const ObjectHandle actor = SpawnReplicated<PlacedActor>(table);
         (void)SpawnReplicated(table);
-        (void)SpawnReplicated(table);
+        AttachActor(world, actor, MountOf(world, parent), "Grip");
         table.Step();
         CHECK(replication.ObjectCount() == (limited ? 2u : 3u));
         CHECK(logs.errors == (limited ? 1u : 0u));
         REQUIRE(replication.AddGroup("Red"));
         CHECK(static_cast<bool>(replication.AddGroup("Blue")) == !limited);
 
-        // 번호를 주지 못한 클래스는 온전히 간다.
+        // 번호를 주지 못한 이름은 온전히 간다.
         table.peers[0].state = &view;
         PeerClient& peer = table.Join(0);
         REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
         REQUIRE(RunUntilSettled(table, LinkAt(table, 0)));
         view.client.receiver->Settle(nullptr, 0);
-        CHECK(view.client.world->HasActor(
-            view.client.receiver->Replication().Find(IdOf(table, actor))));
+        World& client = *view.client.world;
+        const ObjectHandle mine = view.client.receiver->Replication().Find(IdOf(table, actor));
+        REQUIRE(client.HasActor(mine));
+        auto grips =
+            client.With<SceneComponent>(RootOf(client, mine), [](SceneComponent& root) noexcept {
+                return root.AttachSocketName() == StringView("Grip") && !root.Parent().IsNull();
+            });
+        CHECK((grips && grips.Value()));
         CHECK((ServerStats(table).Value(StatReplTokens) > 0.0) == !limited);
         CHECK(peer.closed == 0);
     }

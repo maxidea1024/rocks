@@ -137,6 +137,7 @@ TEST(NetWorldSession_DifferentContentEndsTheSession) {
     REQUIRE(game.Settle());
     // World가 모르는 등록이다. 기본 부분 둘을 빼고 알린다.
     const ObjectHandle actor = server.Spawn(ObjectTypeIdOf<ReplicatedPairActor>(), false);
+    REQUIRE(game.Settle()); // 복제하지 않는 새 Actor를 본 뒤다. 그때 등록한 것이 있으면 뺀다
     auto id = server.Server().Register({.root = actor}, {});
     REQUIRE(id);
     REQUIRE(game.RunUntilOffline());
@@ -196,12 +197,12 @@ TEST(NetWorldSession_JoinsSurviveFailedAllocations) {
     bool reached = true;
     for (uint64 attempt = 1; reached; attempt += 1 + attempt / 8) {
         REQUIRE(host.TryConnect(game.table.connect));
-        // 받아들여진 다음 frame이 World를 연다.
-        REQUIRE(game.RunUntil([&]() noexcept {
-            return host.ClientSession() != nullptr && host.ClientSession()->Accepted() != nullptr;
-        }));
+        // 답을 받은 frame이 World를 연다. 그 앞에서 멈춘다.
+        REQUIRE(game.RunUntil([&]() noexcept { return host.State() == NetHostState::Joining; }));
         reached = false;
-        for (uint32 frame = 0; frame < 3; ++frame) {
+        for (uint32 frame = 0; frame < 20 && host.State() != NetHostState::Playing &&
+                               host.State() != NetHostState::Offline;
+             ++frame) {
             game.world.Step();
             server.failing.FailOnAttempt(attempt);
             CHECK(game.table.engine->RunFrame().IsOk());

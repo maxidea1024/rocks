@@ -499,7 +499,7 @@ TEST(NetWorldReplication_TellsWhyActorsAreNotReplicated) {
     CHECK(IsWhy(server, late, "it is registered in the next send pass"));
     server.Send();
     CHECK(server.Has(late));
-    REQUIRE(RegisterNativeClass<LateClassActor>(server.types));
+    server.typeSet.Hold(RegisterNativeClass<LateClassActor>(server.types));
     const ObjectHandle unlisted = server.Spawn(ObjectTypeIdOf<LateClassActor>(), true);
     server.Frame();
     CHECK(!server.Has(unlisted) && IsWhy(server, unlisted, "registered after the world opened"));

@@ -115,6 +115,7 @@ TEST(NetPlacementWriter_ParentsMayChangeTheirRoot) {
 
     // 실행 중에 만든, 복제하지 않는 루트다.
     const ObjectHandle late = server.Spawn(ObjectTypeIdOf<Actor>(), true);
+    server.Frame();
     auto first = world.AddComponent<SceneComponent>(late);
     auto second = world.AddComponent<SceneComponent>(late);
     REQUIRE((first && second));

@@ -11,14 +11,7 @@ Result<void> RegisterTestModules(ModuleRegistration& modules) noexcept {
 }
 
 ObjectHandle SpawnReplicated(Table& table, ObjectHandle owner) noexcept {
-    SpawnParams params;
-    params.owner = owner;
-    auto made = table.Current()->SpawnActor<world_fixture::ReplicatedActor>(params);
-    CHECK(made);
-    CHECK(made && table.Current()->With<Actor>(made.Value(), [](Actor& value) noexcept {
-        return value.SetReplicated(true);
-    }));
-    return made ? made.Value() : ObjectHandle{};
+    return SpawnReplicated<world_fixture::ReplicatedActor>(table, owner);
 }
 
 uint32 LinkAt(Table& table, uint32 index) noexcept {

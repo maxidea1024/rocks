@@ -46,7 +46,7 @@ Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
 
 WorldTypeSet::WorldTypeSet(TypeRegistry& types, ModuleRegistration& modules, Allocator& allocator,
                            WorldTypes set) noexcept
-    : modules_(modules), registrations_(types, allocator) {
+    : types_(types), modules_(modules), registrations_(types, allocator) {
     if (set == WorldTypes::Fixtures) {
         REQUIRE(RegisterWorldTypes(modules));
         REQUIRE(generated::NetGame::RegisterModuleTypes(modules));
@@ -63,7 +63,16 @@ WorldTypeSet::WorldTypeSet(TypeRegistry& types, ModuleRegistration& modules, All
     REQUIRE(net_game::RegisterTestTypes(types));
 }
 
+void WorldTypeSet::Hold(Result<TypeRegistrationToken> token) noexcept {
+    REQUIRE((token && !late_));
+    late_ = token.Value();
+}
+
 WorldTypeSet::~WorldTypeSet() {
+    if (late_) {
+        CHECK(types_.Unregister(*late_));
+    }
+
     CHECK(modules_.Unregister());
     if (attached_) {
         ModuleLoader& loader = rocks::test::ProcessModules();

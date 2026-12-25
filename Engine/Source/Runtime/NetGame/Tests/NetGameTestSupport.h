@@ -575,6 +575,18 @@ struct Table {
 };
 
 // 지금 World에 복제하는 ReplicatedActor를 만든다. 상태는 다음 송신부터 간다.
+template <class T>
+ObjectHandle SpawnReplicated(Table& table, ObjectHandle owner = {}) noexcept {
+    SpawnParams params;
+    params.owner = owner;
+    auto made = table.Current()->SpawnActor<T>(params);
+    CHECK(made);
+    CHECK(made && table.Current()->With<Actor>(made.Value(), [](Actor& value) noexcept {
+        return value.SetReplicated(true);
+    }));
+    return made ? made.Value() : ObjectHandle{};
+}
+
 ObjectHandle SpawnReplicated(Table& table, ObjectHandle owner = {}) noexcept;
 // index번째 접속자의 복제 연결과 PlayerController다.
 uint32 LinkAt(Table& table, uint32 index) noexcept;

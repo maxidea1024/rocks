@@ -283,9 +283,10 @@ TEST(NetTransform_ReleasedWhileAway) {
     late.Receive();
     const ObjectHandle other = late.client.Find(link.server.Find(actor));
     REQUIRE(late.client.IsLive(other));
+    CHECK(VelocityOf(*late.client.world, other) == Vec3d(600.0, 0.0, 0.0));
+    // 시작하는 이동 component는 자기 속도(0)를 루트에 쓴다. 그래서 다시 준다.
     auto movement = late.client.world->AddComponent<ProjectileMovementComponent>(other);
     REQUIRE(movement);
-    CHECK(VelocityOf(*late.client.world, other) == Vec3d(600.0, 0.0, 0.0));
     REQUIRE(late.client.world->With<ProjectileMovementComponent>(
         movement.Value(), [](ProjectileMovementComponent& value) noexcept {
             return value.SetVelocity(Vec3d(600.0, 0.0, 0.0));

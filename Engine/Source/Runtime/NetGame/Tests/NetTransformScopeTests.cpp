@@ -265,7 +265,8 @@ TEST(NetTransform_ChildrenStayOnWaitingParents) {
     CHECK(!ParentOf(client, RootOf(client, mine)).IsNull());
 }
 
-// 같은 component의 다른 socket으로 가라는 값만 받고 기다리면, 옛 socket을 따라가지 않고 서 있는다.
+// 같은 component의 다른 socket으로 가라는 값이다. 부모가 갈 곳을 기다리면 지금 보이는 부모의 새
+// socket에 붙고, 부모가 없어지는 중이면 옛 socket을 따라가지 않고 서 있는다.
 TEST(NetTransform_NewSocketsWaitInPlace) {
     PlacementLink link;
     World& server = link.Server();
@@ -284,11 +285,20 @@ TEST(NetTransform_NewSocketsWaitInPlace) {
     AttachActor(server, middle, RootOf(server, top));
     AttachActor(server, child, ArmOf(server, middle), "Grip");
     REQUIRE((link.Step() && link.Step()));
-    CHECK(ParentOf(client, RootOf(client, mine)).IsNull());
-    CHECK(LocationOf(client, mine) == before);
+    const ObjectHandle remoteMiddle = link.Remote(middle);
+    CHECK(ParentOf(client, RootOf(client, remoteMiddle)).IsNull());
+    CHECK(ParentOf(client, RootOf(client, mine)) == ArmOf(client, remoteMiddle));
+    CHECK(IsNear(LocationOf(client, mine), before + Vec3d(0.0, 0.0, 50.0), LocalTolerance));
     (void)link.Resolve(lost, false);
     link.Settle();
     CHECK((link.Matches(top) && link.Matches(middle) && link.Matches(child)));
+
+    const Vec3d last = LocationOf(client, mine);
+    REQUIRE(client.DestroyActor(remoteMiddle));
+    AttachActor(server, child, ArmOf(server, middle));
+    REQUIRE(link.Exchange());
+    CHECK(ParentOf(client, RootOf(client, mine)).IsNull());
+    CHECK(IsNear(LocationOf(client, mine), last, LocalTolerance));
 }
 
 // 셋이 서로의 위아래를 돌려도, 어느 레코드를 잃어도 풀린다.

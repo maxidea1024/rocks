@@ -267,6 +267,8 @@ TEST(NetTransform_WeldedCratesStayWelded) {
         ChangeBox(server, crate, [](BoxComponent& box) noexcept { box.SetEnableGravity(false); });
     }
 
+    // 시뮬레이션하는 것은 시작하며 부모에서 떨어진다. 시작한 뒤에 붙인다.
+    link.Settle();
     Attach(server, rider, carrier, true);
     REQUIRE(Read(server, rider).weldRoot == RootOf(server, carrier));
     link.Settle();
@@ -317,6 +319,7 @@ TEST(NetTransform_ReleasedCratesKeepFalling) {
             ObjectHandle rider;
             if (welded) {
                 rider = link.AddCrate(Vec3d(0.0, Apart, Height));
+                link.server.Frame();
                 Attach(server, rider, carrier, true);
             }
 
@@ -355,6 +358,27 @@ TEST(NetTransform_ReleasedCratesKeepFalling) {
             CHECK((!welded || IsNear(LocationOf(client, remoteRider) - fallen,
                                      LocationOf(server, rider) - LocationOf(server, carrier),
                                      WorldTolerance)));
+            if (!welded || stops) {
+                continue;
+            }
+
+            // 놓은 뒤에 들어온 연결에서도 합쳐진 채로 시작해 함께 떨어진다.
+            OtherClient late(link.server, PhysicsTypes());
+            late.Receive();
+            World& second = *late.client.world;
+            const ObjectHandle first = late.client.Find(link.server.Find(carrier));
+            const ObjectHandle other = late.client.Find(link.server.Find(rider));
+            REQUIRE((late.client.IsLive(first) && late.client.IsLive(other)));
+            const Vec3d start = LocationOf(second, first);
+            const Vec3d apart = LocationOf(second, other) - start;
+            for (uint32 frame = 0; frame < 20; ++frame) {
+                late.client.Frame();
+            }
+
+            CHECK(Read(second, other).weldRoot == RootOf(second, first));
+            CHECK(LocationOf(second, first).z < start.z - 30.0);
+            CHECK(IsNear(LocationOf(second, other) - LocationOf(second, first), apart,
+                         WorldTolerance));
         }
     }
 }

@@ -642,6 +642,7 @@ TEST(NetWorldReceiver_DifferentPartCountsAreRefused) {
     link.client.world->ForEachActor([&](ObjectHandle) noexcept { ++own; });
     // World가 모르는 등록이다. 기본 부분 둘을 빼고 알린다.
     const ObjectHandle actor = link.server.Spawn(ObjectTypeIdOf<ReplicatedPairActor>(), false);
+    REQUIRE(link.Step()); // 복제하지 않는 새 Actor를 본 뒤다. 그때 등록한 것이 있으면 뺀다
     REQUIRE(link.server.Server().Register({.root = actor}, {}));
     REQUIRE((link.Step() && link.Step()));
     CHECK(link.client.receiver->Replication().HasTypeMismatch());

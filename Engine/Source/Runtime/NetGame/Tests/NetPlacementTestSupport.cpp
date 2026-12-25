@@ -200,12 +200,19 @@ ObjectHandle PlacementLink::RemoteOf(ObjectHandle component) noexcept {
         return {};
     }
 
+    // 차례는 도착하는 동안 서로 다를 수 있다. 번호로 짝짓는다.
     const NetObjectId id = server.Find(owner);
-    const Span<const NetObjectPart> parts = server.Server().Parts(id);
-    for (usize part = 1; part < parts.Size(); ++part) {
-        if (parts[part].object == component) {
-            return client.FindPart(id, static_cast<uint32>(part));
+    const NetObjectReference named = server.Server().FindReference(component);
+    if (!named.IsNull()) {
+        const NetClientReplication& received = client.receiver->Replication();
+        for (uint32 part = 1; part < received.PartCount(id); ++part) {
+            const ObjectHandle found = client.FindPart(id, part);
+            if (!found.IsNull() && received.FindReference(found).part == named.part) {
+                return found;
+            }
         }
+
+        return {};
     }
 
     if (component == ArmOf(Server(), owner)) {
@@ -265,10 +272,12 @@ bool PlacementLink::Matches(ObjectHandle actor) noexcept {
            IsNear(pose.Value().world.scale, remotePose.Value().world.scale, 1.0e-3);
     const Vec3d expected = LocationOf(Server(), actor);
     const Vec3d found = LocationOf(Client(), mine);
-    auto velocity =
-        Server().With<Actor>(actor, [](Actor& value) noexcept { return value.Velocity(); });
-    same = same && IsNear(expected, found, WorldTolerance) && velocity &&
-           IsNear(velocity.Value(), VelocityOf(Client(), mine), 0.6);
+    // 용접된 것의 속도는 양쪽 모두 weld 루트의 것이다.
+    const auto speed = [](Actor& value) noexcept { return value.Velocity(); };
+    auto velocity = Server().With<Actor>(actor, speed);
+    auto remoteVelocity = Client().With<Actor>(mine, speed);
+    same = same && IsNear(expected, found, WorldTolerance) && velocity && remoteVelocity &&
+           IsNear(velocity.Value(), remoteVelocity.Value(), 0.6);
     if (!same) {
         printf("  actor %u: mode %u, parent %u (expected %u), at (%g, %g, %g), expected (%g, %g, "
                "%g)\n",
