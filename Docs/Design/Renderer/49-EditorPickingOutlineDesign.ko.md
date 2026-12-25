@@ -145,6 +145,7 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
 **값.**
 
 - 인스턴스 flag(장면 상태 — 추가·`flagUpdates`로 켜고 끈다): `RenderInstanceEditorSelected = 1u << 6`, `RenderInstanceEditorSubdued = 1u << 7`(하위 선택색 — 둘 다면 Subdued). GPU Scene flag 비트로도 싣는다(선택 깊이 셰이더가 코드를 만든다).
+- `RenderInstanceEditorUnpickable = 1u << 15`: hit proxy 묶음에서 뺀다(UE `bSelectable` 거짓). 다른 pass와 선택 외곽선은 그대로다. 끌어 놓기의 미리보기 Actor가 쓴다(Strata 42.10절 6).
 - `ViewDesc`: `editorSelectionColor`(선형, 기본 (0.828, 0.364, 0.003)), `editorSubduedSelectionColor`(기본 (0.6624, 0.4582, 0.2994) — 위 색의 UE 하위 선택 식), `editorSelectionHighlightIntensity`(기본 0, [0, 1]로 자른다), `editorAllowSelectTranslucent`(기본 참 — hit proxy 49.4절). 색은 유한·음수 아님(ValidateViewDesc).
 
 **선택 깊이 pass**(에디터 view에 선택·하위 선택 인스턴스가 하나라도 보일 때만).

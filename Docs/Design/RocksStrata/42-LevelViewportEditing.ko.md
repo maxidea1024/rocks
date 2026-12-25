@@ -324,7 +324,7 @@ UE 5.8 확인 사실(UnrealEd/Private):
 | STD257 | picking 요청·결과는 장면 view 공급자 길로 다닌다(`CollectEditorPicks`·`OnEditorPickResult` — 요소 그리기와 같은 길, view id 슬롯으로 짝). 결과는 도착 순으로 적용하고 앞 번호 늦은 결과는 버린다 | 셸에 별도 picking 서비스(view와 공급자를 다시 짝지어야 한다), 번호 순서 엄수(잃은 결과 하나가 뒤 클릭을 영영 막는다) | 확정(권장안) |
 | STD258 | 외곽선은 선택된 actor의 모든 primitive 컴포넌트에 Selected다(UE 부모 선택 색인 0). 하위 선택색은 컴포넌트 선택 때 | 루트만 표시(UE와 다르다) | 확정(권장안) |
 
-### 42.10 ST9c4 에셋 끌어 놓기 상세(개정 13·14)
+### 42.10 ST9c4 에셋 끌어 놓기 상세(개정 13–15)
 
 STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 에셋을 쓰는 Actor가 놓은 자리에 생긴다. 구현은 오디오 세션이 맡는다(AudioSystem 3.63.13절 — 사운드를 끌어 `AmbientSound`를 놓는 일이 첫 쓰임새다).
 
@@ -332,7 +332,7 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 - 끌고 들어오면 놓을 수 있는지 보고 미리보기 Actor를 만든다. 움직이면 광선이 닿은 곳으로 옮기고, 나가면 지운다. 놓으면 미리보기를 지우고 새로 만든다. 미리보기는 저장·기록(undo)·선택에 없고, 충돌이 없고, 고를 수 없다.
 - 에셋에 맞는 공장이 없으면 거부하고 까닭을 보인다.
 - 자리는 커서 광선이 장면에 닿은 점이다. 표면 법선 쪽으로 Actor 크기만큼 미는 식(`BoxPushOut`)이 있지만, 크기는 `ShouldCollideWhenPlacing`이 참인 컴포넌트만 센다. `StaticMeshComponent`는 늘 거짓이고(StaticMeshComponent.h 571행) 스킨 메시와 소리도 기본값 거짓이다. 그래서 메시와 소리는 닿은 점 그대로 놓인다. 회전은 표면에 맞추지 않는다(`SnapToSurface` 기본 꺼짐).
-- 닿은 것이 없으면 커서 광선 쪽으로 (반경 + 768) cm다. 반경이 0이면 50 cm다.
+- 닿은 것이 없으면 커서 광선 쪽으로 768 cm다(`BackgroundDropDistance` — ObjectPositioning.cpp 133–145행). 미리보기와 놓기가 같은 식이다. Actor 반경을 더하는 식(`GetActorPositionInFrontOfCamera`)은 메뉴로 놓을 때만 쓴다. 직교는 거리 0이다.
 - 여러 에셋은 모두 같은 자리에 놓는다. 기록은 하나("Place Objects")다. 놓은 Actor들이 선택되고 viewport가 지금 viewport가 된다.
 - 머티리얼은 맞은 메시의 그 슬롯에 바른다(Shift면 모든 슬롯).
 
@@ -350,7 +350,7 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 - 놓은 픽셀의 점 picking 하나를 다음 장면 프레임에 싣는다. 그 픽셀의 깊이가 닿은 곳이다. 요청을 실은 프레임의 카메라와 크기를 함께 기억해 그 투영으로 푼다. 카메라가 움직이는 중이어도 어긋나지 않는다.
 - 원근의 깊이는 앞 방향 거리이므로 광선 방향과 앞 방향의 내적으로 나눈다. 직교는 광선 시작점에서의 거리다(`EditorViewportOrthoDepthHalfRange`만큼 뒤에서 시작한다 — view 채우기와 같다).
 - 편집 요소(아이콘·모양 선)에 닿으면 그 요소의 깊이를 쓴다. UE 광선은 아이콘을 지나 뒤의 물체에 닿는다(42.7절 13).
-- 닿은 것이 없으면 원근은 커서 광선 쪽으로 `LevelViewportPlacementDistance`, 직교는 광선이 카메라 위치를 지나는 view 평면과 만나는 곳이다.
+- 닿은 것이 없으면 원근은 커서 광선 쪽으로 `LevelViewportBackgroundDropDistance`(768 cm — 1), 직교는 광선이 카메라 위치를 지나는 view 평면과 만나는 곳이다.
 
 **5. 놓기.**
 - 놓으면 대기 놓기(요청 번호·픽셀·항목)가 생기고 결과가 오면 만든다. 시간 대기는 없다. 장면 연결이 없어 그릴 수 없는 viewport면 바로 "닿은 것이 없음" 규칙(4)으로 놓는다.
@@ -360,11 +360,26 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 - 만들기는 `OutlinerActions::PlaceAssetActors(target, revision, items, location, tryoutRunning)`다. `PlaceMeshActor`를 대신하며, 메뉴의 도형 배치도 항목 하나로 이것을 쓴다. 여러 항목은 기록 하나이고, 하나라도 실패하면 범위를 취소해 아무것도 남지 않는다. 기록 제목은 메뉴가 "Create Actor", 놓기가 "Place Objects"다.
 - label은 에셋 이름에서 고유하게 정한다. 놓은 Actor를 모두 고르고, 지금 폴더에 넣고(46.6절), 그 viewport를 지금 viewport로 하고 초점을 준다.
 
-**6. 미리보기 Actor(ST9c4b).**
-- 끄는 동안 실제 Actor를 편집 World에 만들고 커서를 따라 옮긴다. World에 `SpawnParams::editorPreview`를 더한다. 이 Actor는 저장, Outliner, 선택, 모두 고르기, Tryout 복제에서 빠지고, 문서를 고친 것으로 치지 않는다.
-- 렌더 장면에는 보이되 picking에서 빠져야 한다(자기 자신에 닿으면 커서 쪽으로 기어 온다). 인스턴스 flag `RenderInstanceEditorUnpickable`을 렌더러에 더하고, 아이콘과 모양 선도 hit proxy 0으로 낸다.
-- 움직일 때마다 4의 picking을 새로 싣되, 앞 요청이 돌아오기 전에는 마지막 자리만 기억한다(요청이 쌓이지 않는다).
-- 닿은 것이 없을 때의 반경은 미리보기의 경계에서 구한다.
+**6. 미리보기 Actor(ST9c4b — 개정 15).** 끄는 동안 놓을 Actor를 실제로 편집 World에 만들어 커서를 따라 옮긴다.
+
+(1) World 표시.
+- `SpawnParams::editorPreview`(편집 데이터 빌드만)를 더한다. 편집 World가 아니면 Spawn이 InvalidArgument다. 표시는 Actor가 갖고(`Actor::IsEditorPreview` — UE `bIsEditorPreviewActor`), World는 레코드 사본으로 답한다(`World::IsEditorPreviewActor`). 만든 뒤에는 바꿀 수 없다.
+- 미리보기는 Level의 `SpawnedActors`(Transient)에 든다. 그래서 저장과 Tryout 복제의 Actor 목록에 없다. 같은 목록에는 prefab이 펼친 Actor도 있으므로 목록만으로는 구별하지 않는다. 레벨 본문 저장은 미리보기의 Entity ID를 자기 것으로 세지 않고, 편입한 레벨의 "펼친 Actor가 있으면 참조 행이 있어야 한다"는 검사에서도 뺀다. 끄는 동안 자동 저장이 돌아도 결과가 같다.
+- `World::ForEachActor`는 미리보기를 건너뛴다. Outliner, 모두 고르기, 숨기기, 폴더, label 정하기, Inspector의 객체 후보, 정적 조명, navigation이 모두 이 순회를 쓴다. 모두 넘기는 `ForEachActorWithPreviews`는 렌더 장면이 늦게 연결됐을 때의 다시 훑기만 쓴다.
+- hot reload가 Actor를 다시 만들면 표시를 잇는다.
+
+(2) 렌더 장면.
+- 인스턴스 flag `RenderInstanceEditorUnpickable = 1u << 15`를 더한다(UE `bSelectable` 거짓). 켜진 행은 hit proxy 묶음(불투명·반투명)에서 빠진다. 장면 깊이와 다른 pass에는 그대로 그린다. picking의 깊이는 hit proxy 깊이라, 이 행 뒤의 물체에 닿는다. 선택 외곽선은 이 flag를 보지 않는다.
+- `RenderSceneSubsystem`은 주인 Actor가 미리보기면 이 flag를 켠다. 미리보기의 아이콘과 모양 선은 hit proxy 0으로 낸다.
+
+(3) 끌기(LevelEditor `LevelViewportDropPreview`).
+- 판정(3)이 Accept면 따라다닌다. 처음 받아들인 자리의 picking을 싣고, 결과가 오면 그 자리에 항목마다 Actor 하나를 만든다. 자리를 알기 전에는 만들지 않는다(원점에서 튀지 않는다). 충돌을 끄고(`SetActorEnableCollision(false)`), 루트 필드에 에셋을 쓴 뒤 등록을 마친다. 기록·선택·label·폴더는 건드리지 않아 문서 개정이 오르지 않는다.
+- 그 뒤로는 픽셀, 카메라, view 크기 중 하나가 바뀐 때만 새로 묻는다. 물음은 한 번에 하나다. 답이 오기 전에 또 바뀌면 마지막 값만 기억했다가 답이 온 뒤 묻는다. 결과로는 위치만 옮긴다.
+- 닿은 것이 없거나 거부됐으면 4의 "닿은 것이 없음" 자리다. 결과를 잃으면 다시 묻는다.
+- 요청 번호는 `1ull << 62`부터라 클릭과 놓기의 번호와 겹치지 않는다.
+- 놓으면 미리보기를 그 자리에 세워 두고, 놓기가 끝나는 때(만들었거나 실패했거나 버렸거나) 지운다. 놓은 Actor가 나타나기 전에 비는 프레임이 없다. 놓지 않고 나가거나 취소하거나 판정이 거부로 바뀌면 바로 지운다.
+- 만들기가 실패하면 Warning 한 줄을 남기고 그 끌기 동안 다시 만들지 않는다. 놓기는 그대로 된다.
+- 레벨이 바뀌면 앞 World가 이미 닫혔으므로 handle만 잊는다. viewport 패널이 닫히면 지운다. 장면을 그리지 않는 viewport에서는 미리보기를 만들지 않는다.
 - 소리는 내지 않는다(편집 World에서는 원래 재생하지 않는다).
 
 **7. 뒤로 미루는 것.** 머티리얼을 메시에 바르기, 배치 목록 항목 끌기, OS 파일 끌기, 이동 격자 맞춤(STD249가 온 뒤), 꼭짓점 맞춤, 놓은 에셋을 최근 배치 목록에 넣기(목록이 기본 도형만 푼다 — 36.3절 24).
@@ -372,8 +387,11 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 **8. 시험.**
 - EditorFramework: `placement` 등록 검사(둘 다 빔·하나만 빔)와 파생 타입 조회.
 - LevelEditor: 자리(원근 가운데와 가장자리 픽셀, 직교, 닿은 것 없음), 판정 표(소리·메시·폴더 섞임·배치 없는 종류·레벨 없음·Tryout·viewport 밖), 놓기(결과 도착, 카메라를 움직인 뒤 온 결과, 거부, 잃음, 거부된 프레임 뒤 다시 싣기, 레벨이 바뀐 뒤, 클릭 대기열과 섞인 번호), `PlaceAssetActors`(둘을 놓고 undo 하나, 하나가 실패하면 남는 것 없음, label 겹침, 모두 선택).
+- World: 미리보기 Spawn(편집 World가 아니면 거부), `ForEachActor` 두 가지, `SpawnedActors`에 들어감, 다시 만들기 뒤 표시. LevelAssets: 미리보기가 있을 때와 없을 때의 레벨 본문이 같음.
+- 렌더러: flag 행이 hit proxy 묶음에서 빠지고 base 묶음과 선택 묶음에는 남음. WorldIntegration: 미리보기 메시의 flag와 아이콘의 hit proxy 0.
+- 미리보기: 첫 결과 전에는 Actor 없음, 따라 옮기기, 물음이 하나씩, 답을 기다리는 동안의 마지막 자리, 잃음·거부, 나감·취소·거부로 바뀜·레벨 바뀜, 놓기가 끝날 때까지 남음, 문서 개정·선택·Outliner가 그대로.
 - EditorAudio·EditorMesh: 등록한 종류마다 Actor를 만들고 루트 필드에 에셋을 써 본다.
-- 셸 self-test: 실제 렌더로 Cube 위에 에셋을 놓기 → 결과 도착 → Actor가 Cube 앞면의 그 픽셀에 있음. 되돌리기까지 본다. SoundGraph 편집기의 검사가 만든 소리가 있으면 그것도 놓고, 감쇠 선이 생길 때까지 기다린다.
+- 셸 self-test: 실제 렌더로 Cube 위에 에셋을 놓기 → 결과 도착 → Actor가 Cube 앞면의 그 픽셀에 있음. 놓기 전에 끌고만 있는 동안의 미리보기를 `LevelViewportDropPreview.ppm`으로 남긴다. 되돌리기까지 본다. SoundGraph 편집기의 검사가 만든 소리가 있으면 그것도 놓고, 감쇠 선이 생길 때까지 기다린다.
 - 화면: 놓은 메시(`LevelViewportAssetDrop.ppm`), 놓은 소리의 아이콘과 감쇠 선(`LevelViewportSoundDrop.ppm`)을 캡처로 본다.
 
 | ID | 결정 | 버린 안 | 상태 |
@@ -381,6 +399,8 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 | STD349 | 놓을 Actor와 필드는 에셋 종류의 등록 내용(`AssetKindDesc::placement`)이다 | 새 등록부(같은 형식을 두 번 등록한다), LevelEditor의 형식 표(모듈 경계를 넘는다) | 확정(권장안) |
 | STD350 | 자리는 놓은 뒤의 점 picking 하나로 정한다. 표면 법선은 구하지 않는다(메시와 소리는 UE도 밀지 않는다 — 1) | 물리 광선(충돌이 없는 메시에 닿지 않고 편집 World에는 물리 장면이 없을 수 있다), 이웃 점으로 법선 구하기(쓸 곳이 없다) | 확정(권장안) |
 | STD351 | 결과를 두 번 잃은 놓기는 커서 광선 쪽 배치 거리에 놓는다 | 버리기(사용자가 놓은 것이 사라진다) | 확정(권장안) |
+| STD352 | 미리보기 표시는 Actor가 갖고 `ForEachActor`가 기본으로 건너뛴다 | 쓰는 곳마다 거르기(새로 생기는 곳이 빠뜨린다), 미리보기 전용 World(지금 장면과 함께 그릴 수 없다) | 확정(권장안) |
+| STD353 | 미리보기는 첫 picking 결과 뒤에 만들고 놓기가 끝날 때 지운다 | 바로 만들기(자리를 모르는 프레임이 보인다), 놓는 순간 지우기(UE — 우리 놓기는 결과를 기다려 비는 프레임이 생긴다) | 확정(권장안) |
 
 단계: ST9c4a(1–5·8), ST9c4b(6 — World·렌더러 기반 포함).
 
@@ -402,3 +422,4 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 | 12 | 2026-12-22 | 사용자 요청("UE 5.8에는 parent 스페이스가 있다"): 42.8절 9 Parent 좌표계(ST9c2c) — UE 5.8 확인, 좌표계 셋 STD296, 부모 없음 STD297, 좌표계 메뉴 |
 | 13 | 2026-12-25 | ST9c4 상세(42.10절): `AssetKindDesc::placement`, `LevelViewportAssetDrop`, 점 picking 하나로 자리 정하기, `PlaceAssetActors`, 미리보기 Actor(ST9c4b), 결정 STD349–STD351. 42.9절 5: 뷰포트 아이콘이 있는 컴포넌트도 선택 표시를 받는다 |
 | 14 | 2026-12-25 | 42.10절 리뷰 반영: 패널이 닫힐 때 기다리던 놓기를 버리고 Warning, self-test가 소리도 놓아 감쇠 선을 봄, 패널 시험이 실제 view 등록부의 길(싣기·결과·잃음)을 지남 |
+| 15 | 2026-12-25 | ST9c4b 상세(42.10절 6): World 표시 `SpawnParams::editorPreview`와 `ForEachActor` 규칙, 렌더러 `RenderInstanceEditorUnpickable`, `LevelViewportDropPreview`, 결정 STD352·STD353. 정정: 닿은 것이 없을 때의 거리는 768 cm다(반경을 더하는 식은 메뉴 배치만 쓴다) |
