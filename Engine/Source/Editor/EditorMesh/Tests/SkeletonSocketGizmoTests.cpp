@@ -36,7 +36,7 @@ constexpr double ScalePixels = 20.0 + 62.0 * 1.5;
 // 카메라가 위에서 내려다보는 직교라 메시 공간의 X·Y로 끈다. 소켓 "Back"은 (100, 0), "Grip"은
 // (200, 0)에 있다.
 struct GizmoBench : ViewBench {
-    explicit GizmoBench(editor::EditorPreviewViewportTool* paint = nullptr) noexcept
+    explicit GizmoBench(editor::ClothValueTool* paint = nullptr) noexcept
         : ViewBench(nullptr, paint) {
         ready = ready && Draw();
         records = ready ? History().UndoCount() : 0;

@@ -262,7 +262,7 @@ bool CheckClothPaintDrawing(const ClothPaintSelfCheckArgs& args,
 
     window.SetClothPaintActive(false);
     // 탭이 닫히지 않았어도 메시는 되돌린다.
-    const bool closed = window.Docks()->CloseTab(SkeletalMeshEditorClothingTab).IsOk();
+    const bool closed = window.Docks()->CloseInGroup(SkeletalMeshEditorClothingTab).IsOk();
     const bool undone = UndoTo(args.history, untouched);
     SkirtExpect(closed && context.drawFrames.Execute(), "the clothing tab closes", passed);
     SkirtExpect(undone, "the mesh returns to its content", passed);

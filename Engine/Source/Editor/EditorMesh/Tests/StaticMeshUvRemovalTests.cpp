@@ -21,6 +21,7 @@
 namespace static_mesh_uv_removal_tests_file {
 
 using namespace static_mesh_view_test;
+using editor::AssetShownState;
 using editor::MeshDialogReply;
 using editor::StaticMeshUvRemoval;
 using editor::UvRemovalState;
@@ -282,6 +283,40 @@ TEST(StaticMeshUvRemoval_NeedsSavedSource) {
     REQUIRE(bench.scene.EditBox(
         fields, [](StaticMesh& mesh) noexcept { mesh.lightMapCoordinateIndex = 0; }));
     CHECK(bench.removal->State() == UvRemovalState::Ready);
+}
+
+// 저장하지 않은 변경이 화면에 보이면 저장하지 않아도 이어서 지운다. 새 모습이 나오기 전에는 지우지
+// 않고, 보일 수 없으면 저장된 원본이어야 한다.
+TEST(StaticMeshUvRemoval_FollowsShownEdits) {
+    RemovalBench bench;
+    REQUIRE(bench.ready);
+    bench.removal->Release();
+    auto shown = AssetShownState::Current;
+    StaticMeshUvRemoval::StartArgs args = bench.RemovalArgs();
+    args.shownState =
+        StaticMeshUvRemoval::ShownStateHook::CreateLambda([&shown]() noexcept { return shown; });
+    REQUIRE(bench.removal->Start(Move(args)).IsOk());
+
+    bench.Show(1);
+    REQUIRE(bench.removal->State() == UvRemovalState::Ready);
+    bench.removal->Ask();
+    bench.asked.Answer(true);
+    bench.Show(1);
+
+    shown = AssetShownState::Outdated;
+    CHECK(bench.removal->State() == UvRemovalState::Outdated);
+    shown = AssetShownState::SavedOnly;
+    CHECK(bench.removal->State() == UvRemovalState::Unsaved);
+
+    // 쿠킹하지 못해 옛 메시가 남았으면 채널 수가 다르다.
+    shown = AssetShownState::Current;
+    CHECK(bench.removal->State() == UvRemovalState::Outdated);
+    bench.mesh.info.Value().uvChannels = Channels - 1;
+    REQUIRE(bench.removal->State() == UvRemovalState::Ready);
+    bench.removal->Ask();
+    bench.asked.Answer(true);
+    const float rest[] = {MarkOf(0)};
+    CHECK(bench.asked.count == 2u && bench.Has(rest));
 }
 
 // 지울 수 없는 것들이다: 그리는 메시가 없음, 원본에 없는 채널, 채널 하나, 읽기 전용, 놓은 뒤.

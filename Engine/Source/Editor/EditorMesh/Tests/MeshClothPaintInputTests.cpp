@@ -8,6 +8,7 @@
 #include "../Private/Clothing/Paint/ClothPaintPanel.h"
 #include "../Private/Clothing/Paint/ClothPaintViewportTool.h"
 #include "../Private/Preview/MeshPreview.h"
+#include "../Private/Skeleton/SkeletalMeshViewTool.h"
 #include "MeshClothPaintTestSupport.h"
 #include "MeshClothPaintWindowTestSupport.h"
 
@@ -399,6 +400,45 @@ TEST(MeshClothPaintInput_HoldToHide) {
     CHECK(bench.Draw() && !bench.elements.IsEmpty());
     CHECK(bench.Same(bench.Shown(0), PaintedTwice) && !bench.Key(input::Key::H, false));
     bench.tool->OnLeftLost();
+}
+
+// 포인터 아래의 값은 그릴 때 읽는다: 획 중에는 방금 칠한 값이고 H를 눌러도 남는다. 천이나 viewport
+// 밖, 꺼진 뒤에는 없다. 칠하는 동안 화면 글이 그 값을 보인다.
+TEST(MeshClothPaintInput_HoverValue) {
+    InputBench bench;
+    REQUIRE(bench.ready && bench.LookDown(InputCloseHeight));
+    const auto reads = [&bench](float expected) noexcept {
+        const bool drawn = bench.Draw();
+        const Optional<float> value = bench.tool->HoverValue();
+        return drawn && value.HasValue() && bench.Same(value.Value(), expected);
+    };
+    const auto readsNothing = [&bench]() noexcept {
+        return bench.Draw() && !bench.tool->HoverValue().HasValue();
+    };
+    const EditorViewportPointer center = bench.At(GridCenter);
+    bench.tool->OnHover(center);
+    CHECK(reads(GridValue));
+    bench.tool->OnHover(InputBench::Beyond());
+    CHECK(readsNothing());
+    bench.tool->OnHover({});
+    CHECK(readsNothing());
+
+    REQUIRE(bench.tool->OnLeftDown(center));
+    CHECK(reads(PaintedTwice) && bench.Key(input::Key::H) && reads(PaintedTwice));
+    CHECK(bench.Key(input::Key::H, false));
+    bench.tool->OnLeftLost();
+
+    REQUIRE(bench.LookDown());
+    bench.tool->OnHover(InputBench::Corner());
+    CHECK(readsNothing());
+
+    bench.tool->OnHover(bench.At(GridCenter));
+    editor::SkeletalMeshViewTool* const host = bench.window->window->SkeletalViewTool();
+    REQUIRE(host != nullptr && host->DrawElements(bench.view, bench.elements));
+    CHECK(host->Overlay()->ClothValueLine() == "Cloth Value: 76.250");
+    bench.window->window->SetClothPaintActive(false);
+    CHECK(readsNothing() && host->DrawElements(bench.view, bench.elements));
+    CHECK(host->Overlay()->ClothValueLine().IsEmpty());
 }
 
 // H를 누르는 동안은 칠하는 천에 묶인 섹션도 보인다.

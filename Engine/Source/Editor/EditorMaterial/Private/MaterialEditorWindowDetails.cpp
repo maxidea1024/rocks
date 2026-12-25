@@ -254,18 +254,20 @@ Result<void> MaterialEditorWindow::ShowMaterial() noexcept {
 }
 
 void MaterialEditorWindow::RevealDetails() noexcept {
-    // 닫힌 탭은 열지 않는다. 키보드 초점은 그래프에 둔다(UE FocusDetailsPanel).
-    if (!docks_->IsOpen(MaterialEditorDetailsTab) || docks_->IsActive(MaterialEditorDetailsTab)) {
+    // 닫힌 탭은 열지 않는다. 키보드 초점은 그래프에 둔다(UE FocusDetailsPanel). 접어 둔 탭의 서랍은
+    // 깜빡임이 연다.
+    if (!docks_->IsOpenInGroup(MaterialEditorDetailsTab) ||
+        docks_->IsActiveInGroup(MaterialEditorDetailsTab)) {
         return;
     }
 
-    if (auto activated = docks_->ActivateTab(MaterialEditorDetailsTab); !activated) {
+    if (auto activated = docks_->ShowInGroup(MaterialEditorDetailsTab); !activated) {
         Log::Warning(LogEditorMaterial, "The Details tab could not be shown ({Error})",
                      ErrorCodeName(activated.Error()));
         return;
     }
 
-    (void)docks_->FlashTab(MaterialEditorDetailsTab);
+    (void)docks_->FlashInGroup(MaterialEditorDetailsTab);
 }
 
 void MaterialEditorWindow::StopDetails() noexcept {

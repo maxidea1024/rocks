@@ -1,12 +1,12 @@
 # 메시 편집기(MeshEditor) 설계
 
-기준일: 2026-12-25, 개정 104. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
+기준일: 2026-12-25, 개정 109. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
 
 기준은 UE 5.8 `ED/StaticMeshEditor`·`ED/SkeletalMeshEditor`(Persona 위)·`ED/ClothPainter`다. 목표는 UE와 같은 수준으로 메시를 살펴보고 고칠 수 있는 편집기다. 축소하지 않고 단계로 나눈다. 천 패널(천 시뮬레이션 CX9d — 요청 CXR4)이 이 문서의 첫 구현 목표다. 맡을 세션이 없어 물리 세션이 쓴다(2026-12-18 사용자).
 
 UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **구현 중(개정 104)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14), MX2d1·MX2d2(에디터 메시 임포터 등록·원본 미리 보기, 제자리 재임포트), MX2d3–MX2d5(툴바 재임포트, LOD 임포트, 스킨 메시의 형상만·스킨 가중치만 재임포트)는 구현했다. MX2c4는 메시 축소기를 기다린다. MX4b·MX4c(Details Clothing 콤보와 범주, Clothing 탭)는 구현했고 MX4a(에셋 창의 떠 있는 탭)는 Strata의 독 변경을 기다린다. MX5a(스킨 메시 미리보기, 두 창의 LOD 메뉴, 정적 메시 고정 LOD MXR17)와 MX5d(Preview Scene Settings 탭)는 구현했다. MX5r(렌더러 섹션)와 MX5b(섹션 고르기·강조·F)는 구현했고 렌더 묶음 575 push 뒤 빌드한다. MX6a(칠하기 순수 함수)는 구현했다.
+상태: **구현 중(개정 109)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14), MX2d1·MX2d2(에디터 메시 임포터 등록·원본 미리 보기, 제자리 재임포트), MX2d3–MX2d5(툴바 재임포트, LOD 임포트, 스킨 메시의 형상만·스킨 가중치만 재임포트)는 구현했다. MX2c4는 메시 축소기를 기다린다. MX4(Details Clothing 콤보와 범주, Clothing 탭, 에셋 창의 떠 있는 탭)는 구현했다. MX5a(스킨 메시 미리보기, 두 창의 LOD 메뉴, 정적 메시 고정 LOD MXR17)와 MX5d(Preview Scene Settings 탭)는 구현했다. MX5r(렌더러 섹션)와 MX5b(섹션 고르기·강조·F)는 구현했고 렌더 묶음 575 push 뒤 빌드한다. MX6a(칠하기 순수 함수)는 구현했다.
 
 ## 장
 
@@ -23,9 +23,9 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 | [09-MX2cApplyChanges](09-MX2cApplyChanges.ko.md) | MX2c 세부: 정적 메시 LOD Settings 범주, 빌드 설정을 모아 Apply Changes로 적용, 닫기 전 물음, Remove LOD, 축소기 뒤에 할 일 |
 | [10-MX2dReimport](10-MX2dReimport.ko.md) | MX2d 세부(MX2d1·MX2d2 구현): 제자리 재임포트(메모리에서 고치고 실행 취소), 툴바 Reimport 명령, LOD Import, 에디터에 메시 임포터 등록, 단계 MX2d1–MX2d5 |
 | [11-MX2d5Content](11-MX2d5Content.ko.md) | MX2d5 세부: 스킨 메시 "Reimport Content"(형상만·스킨만), 원본 셋의 기록과 펼침 메뉴, 가중치 옮기기, UE와 다른 점 |
-| [12-MX4ClothingUi](12-MX4ClothingUi.ko.md) | MX4 세부(MX4b·MX4c 구현): 섹션 Clothing 콤보와 Clothing 범주, Clothing 탭(천·LOD·마스크 목록, 천 Details), 에셋 편집기 창의 떠 있는 탭, 단계 MX4a–MX4c |
+| [12-MX4ClothingUi](12-MX4ClothingUi.ko.md) | MX4 세부(구현): 섹션 Clothing 콤보와 Clothing 범주, Clothing 탭(천·LOD·마스크 목록, 천 Details), 에셋 편집기 창의 떠 있는 탭, 단계 MX4a–MX4c |
 | [13-MX5SkeletalPreview](13-MX5SkeletalPreview.ko.md) | MX5 세부(MX5a·MX5d·MX5r 구현, 나머지 설계): 스킨 메시 미리보기, LOD 메뉴, 섹션 클릭 고르기·강조·격리, 섹션 메뉴와 천 만들기 패널, Preview Scene Settings 탭, 렌더러에 필요한 것(MXR15·MXR16), 단계 MX5a–MX5d·MX5r |
-| [14-MX6ClothPaint](14-MX6ClothPaint.ko.md) | MX6 세부(MX6a·MX6b·MX6c·MX6d1·MX6d2 구현, MX6d3 설계): 단계 MX6a–MX6d, 칠하기 순수 함수의 식과 UE와 다른 점, 마스크 값 쓰기, 칠하기 토글과 설정 화면, 시험 |
+| [14-MX6ClothPaint](14-MX6ClothPaint.ko.md) | MX6 세부(MX6a–MX6d 구현): 단계 MX6a–MX6d, 칠하기 순수 함수의 식과 UE와 다른 점, 마스크 값 쓰기, 칠하기 토글과 설정 화면, 시험 |
 | [15-MX7ClothPreview](15-MX7ClothPreview.ko.md) | MX7 세부(MX7a–MX7d 구현): 단계 MX7a–MX7d, 마스크 옮기기(Remap Parameters·Rebuild Asset Parameter Masks), 정점 색과 Copy From Vertex Color, Add Clothing과 정점 예산 |
 | [16-MX8StaticMesh](16-MX8StaticMesh.ko.md) | MX8 세부(MX8a–MX8g 구현, MX8h 대기): 단계 MX8a–MX8h, 충돌 맞추기·고치기 함수, convex로 나누기, Collision 메뉴와 탭, Socket Manager, viewport 그리기, gizmo, UV 채널 지우기 |
 | [17-MX9SkeletalMesh](17-MX9SkeletalMesh.ko.md) | MX9 세부(MX9a–MX9c·MX9e–MX9h 구현, MX9d·MX9i 대기): 단계 MX9a–MX9i, 스켈레톤 모델과 고르기 상태, Skeleton 탭, 본과 소켓 그리기, 소켓 편집과 gizmo |
@@ -50,6 +50,11 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 109 | 2026-12-25 | 떠 있는 창의 자리·크기·배치를 편집기 배치 파일에 저장한다(12.3절 5 — UiToolkit 33.25절, 개정 21) |
+| 108 | 2026-12-25 | MX4a 리뷰 반영(12.3절, UiToolkit 33장 개정 20): 메뉴를 열기 전에 띄운 탭도 Window 메뉴에서 제자리, 떠 있는 창을 닫을 때 치던 값 확정, 거둔 끝내기에는 떠 있는 창을 남김, 머티리얼의 새 오류가 창을 열거나 초점을 뺏지 않음, 모르는 탭을 뺀 배치의 순번과 빈 창 |
+| 107 | 2026-12-25 | 저장하지 않은 변경을 보이는 미리보기에 맞춤(16.8절 2, 15.5절 4): UV 채널 지우기는 화면이 문서와 같은지 셸에 묻고(RocksStrata 50장 개정 5 `ShownState`), 같으면 저장하지 않아도 이어서 지운다. 저장하지 않은 천이 움직이는지 보는 self-test |
+| 106 | 2026-12-25 | MX4a 구현(12.3절): 에셋 편집기 창의 탭을 창 밖에 띄움(집과 탭 묶음 — UiToolkit 33.24절), 떠 있는 창의 명령과 Window 메뉴, Clothing 탭은 UE처럼 새 창에 열림. 닫힌 탭의 자리를 배치 파일에 저장(UiToolkit 33.19절 1) |
+| 105 | 2026-12-25 | MX6d3 구현(14.8절 8): 칠하는 동안 스킨 메시 viewport 왼쪽 위 첫 줄에 포인터 아래의 천 값을 보인다("Cloth Value: 0.500", 없으면 "N/A"). 글 자리는 Strata의 `ViewportTextBox` 대신 이미 있는 글 층 `SkeletalMeshOverlay`다 |
 | 104 | 2026-12-25 | Strata의 묶음(개정 49b·50b)을 합침: 더해진 탭의 아이콘, 창 크기는 host 기본값. MXR17의 LOD 넘김은 Strata의 렌더 장면 구조(RocksStrata 49.5절)가 하고, 다음 LOD가 빈 메시면 옛 그림을 바로 뺀다 |
 | 103 | 2026-12-25 | MX9g3 확인(17.11절): UE 5.8.4에서 RocksExport 빌드와 자기 시험 통과 |
 | 102 | 2026-12-25 | MX9e3 리뷰 반영(17.9절 7): 프로필만 바뀌면 행을 다시 만들지 않아 초점과 누름을 지킴, 치던 값을 버리는 때, 거절된 값을 한 번만 알림, 값을 치는 동안의 키, 화살표 키의 범위, 메뉴 단추가 있는 머리글의 맞춤 |

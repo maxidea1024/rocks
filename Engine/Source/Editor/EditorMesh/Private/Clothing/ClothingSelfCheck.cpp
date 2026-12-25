@@ -32,15 +32,18 @@
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <UiFramework/Application/Application.h>
 
 namespace rocks::editor {
 
 namespace {
 
-// 천을 고르기 전, 고른 뒤, 칠하기를 켠 뒤의 self-test 캡처다.
+// 천을 고르기 전, 고른 뒤, 칠하기를 켠 뒤의 self-test 캡처다. 탭은 새 창에 열리므로 칠하기는 탭
+// 창과 편집기 창을 따로 찍는다.
 constexpr StringView ClothingHintCaptureName = "SkeletalMeshClothingHint.ppm";
 constexpr StringView ClothingCaptureName = "SkeletalMeshClothing.ppm";
 constexpr StringView ClothPaintCaptureName = "SkeletalMeshClothPaint.ppm";
+constexpr StringView ClothPaintSettingsCaptureName = "SkeletalMeshClothPaintSettings.ppm";
 constexpr StringView SelfCheckClothNames[] = {"Cloak", "Belt"};
 constexpr StringView SelfCheckMaskName = "Reach";
 constexpr uint32 SelfCheckVertices = 3;
@@ -153,7 +156,13 @@ void CheckClothPaint(ClothingTab& tab, const PanelSelfCheckContext& context,
                        "the paint settings show while painting is on", passed);
     if (context.capture.IsBound()) {
         ClothingSelfExpect(context.capture.Execute(ClothPaintCaptureName),
-                           "the capture of the paint settings is written", passed);
+                           "the capture of the painted mesh is written", passed);
+    }
+
+    if (context.captureElement.IsBound()) {
+        ClothingSelfExpect(
+            context.captureElement.Execute(*tab.Panel(), ClothPaintSettingsCaptureName),
+            "the capture of the paint settings is written", passed);
     }
 
     tab.Paint().SetActive(false);
@@ -166,22 +175,26 @@ bool CheckClothingTab(const ClothingSelfCheckArgs& args,
     bool passed = true;
     if (!ClothingSelfExpect(context.drawFrames.IsBound(), "the check can draw frames", passed) ||
         !ClothingSelfExpect(AddSelfCheckCloths(args).IsOk(), "the mesh gets two cloths", passed) ||
-        !ClothingSelfExpect(!args.docks.IsOpen(SkeletalMeshEditorClothingTab),
+        !ClothingSelfExpect(!args.docks.IsOpenInGroup(SkeletalMeshEditorClothingTab),
                             "the tab starts closed", passed) ||
-        !ClothingSelfExpect(args.docks.OpenTab(SkeletalMeshEditorClothingTab).IsOk() &&
+        !ClothingSelfExpect(args.docks.InvokeTab(SkeletalMeshEditorClothingTab).IsOk() &&
                                 context.drawFrames.Execute() && args.tab.Panel() != nullptr,
                             "the tab opens", passed)) {
         return false;
     }
 
     const ClothingPanel& panel = *args.tab.Panel();
+    ClothingSelfExpect(args.docks.IsActiveInGroup(SkeletalMeshEditorClothingTab) &&
+                           !args.docks.FindTabInfo(SkeletalMeshEditorClothingTab).HasValue() &&
+                           ui::Application::Find(panel) != ui::Application::Find(args.docks),
+                       "the tab opens in a window of its own", passed);
     ClothingState& state = *args.tab.State();
     ClothingSelfExpect(ShowsRows(*panel.DataList(), 2, SelfCheckClothNames[0]),
                        "the clothing list shows both cloths", passed);
     ClothingSelfExpect(panel.AddMenu()->Button()->IsEnabled(),
                        "clothing can be added from another mesh", passed);
-    if (context.capture.IsBound()) {
-        ClothingSelfExpect(context.capture.Execute(ClothingHintCaptureName),
+    if (context.captureElement.IsBound()) {
+        ClothingSelfExpect(context.captureElement.Execute(panel, ClothingHintCaptureName),
                            "the capture without a selection is written", passed);
     }
 
@@ -191,16 +204,17 @@ bool CheckClothingTab(const ClothingSelfCheckArgs& args,
                        "the selected cloth gets two masks", passed);
     ClothingSelfExpect(ShowsRows(*panel.MaskList(), 2, SelfCheckMaskName),
                        "the mask list shows both masks", passed);
-    if (context.capture.IsBound()) {
-        ClothingSelfExpect(context.capture.Execute(ClothingCaptureName),
+    if (context.captureElement.IsBound()) {
+        ClothingSelfExpect(context.captureElement.Execute(panel, ClothingCaptureName),
                            "the capture of a selected cloth is written", passed);
     }
 
     CheckClothPaint(args.tab, context, passed);
 
-    ClothingSelfExpect(args.docks.CloseTab(SkeletalMeshEditorClothingTab).IsOk() &&
-                           context.drawFrames.Execute(),
-                       "the tab closes", passed);
+    ClothingSelfExpect(args.docks.CloseInGroup(SkeletalMeshEditorClothingTab).IsOk() &&
+                           context.drawFrames.Execute() &&
+                           args.docks.FindTabInfo(SkeletalMeshEditorClothingTab).HasValue(),
+                       "the tab closes and returns to the editor window", passed);
     return passed;
 }
 

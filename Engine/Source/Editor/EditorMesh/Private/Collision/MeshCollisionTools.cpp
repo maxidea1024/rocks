@@ -261,14 +261,7 @@ void MeshCollisionTools::OpenDecomposition() noexcept {
         return;
     }
 
-    Result<void> shown = docks->IsOpen(StaticMeshEditorConvexDecompositionTab)
-                             ? Result<void>::Success()
-                             : docks->OpenTab(StaticMeshEditorConvexDecompositionTab);
-    if (shown) {
-        shown = docks->ActivateTab(StaticMeshEditorConvexDecompositionTab);
-    }
-
-    if (!shown) {
+    if (auto shown = docks->InvokeTab(StaticMeshEditorConvexDecompositionTab); !shown) {
         Fail(OpenTabFailedText, "open the Convex Decomposition tab", shown.Error());
     }
 }

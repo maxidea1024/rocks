@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Clothing/Paint/ClothValueTool.h"
 #include "../Private/Skeleton/MeshSkeletonTools.h"
 #include "../Private/Skeleton/SkeletalMeshViewTool.h"
 #include "../Private/Skeleton/SkeletonDraw.h"
@@ -86,8 +87,12 @@ private:
 };
 
 // 부른 것을 세는 칠하기 도구 대역이다.
-class CountingPaint final : public editor::EditorPreviewViewportTool {
+class CountingPaint final : public editor::ClothValueTool {
 public:
+    Optional<float> HoverValue() const noexcept override {
+        return value;
+    }
+
     Result<void> DrawElements(const render::ViewDesc&, SceneViewElements&) noexcept override {
         ++draws;
         return Result<void>::Success();
@@ -136,6 +141,7 @@ public:
     }
 
     bool painting = false;
+    Optional<float> value{};
     uint32 draws = 0;
     uint32 keys = 0;
     uint32 downs = 0;
@@ -153,7 +159,7 @@ public:
 // 직교이고 한 픽셀이 1 cm다. rig가 있으면 보기 옵션이 그 설정을 고친다. menus가 있으면 viewport에
 // 툴바가 있다.
 struct ViewBench {
-    explicit ViewBench(PaintRig* rig = nullptr, editor::EditorPreviewViewportTool* paint = nullptr,
+    explicit ViewBench(PaintRig* rig = nullptr, editor::ClothValueTool* paint = nullptr,
                        bool canEditMesh = true, editor::MenuRegistry* menus = nullptr) noexcept
         : pose(assets.scene.allocator), out(assets.scene.allocator), paint_(paint),
           canEditMesh_(canEditMesh) {
@@ -390,7 +396,7 @@ struct ViewBench {
     bool ready = false;
 
 private:
-    editor::EditorPreviewViewportTool* paint_ = nullptr;
+    editor::ClothValueTool* paint_ = nullptr;
     bool canEditMesh_ = true;
 };
 

@@ -178,6 +178,7 @@ void SkeletalMeshViewTool::Release() noexcept {
     gizmoHoldsLeft_ = false;
     boneSize_.Release();
     overlay_->ClearAll();
+    overlay_->HideClothValue();
     pose_.Clear();
     selected_.Clear();
     drawn_.Clear();
@@ -286,9 +287,12 @@ Result<void> SkeletalMeshViewTool::DrawElements(const render::ViewDesc& view,
 
     if (IsPainting()) {
         ClearView();
-        return args_.paint->DrawElements(view, out);
+        auto drawn = args_.paint->DrawElements(view, out);
+        overlay_->ShowClothValue(args_.paint->HoverValue());
+        return drawn;
     }
 
+    overlay_->HideClothValue();
     ReadPose();
     const Optional<EditorViewportProjection> projection = ProjectionOf(*args_.viewport);
     if (!pose_.Key().HasValue() || !projection.HasValue()) {

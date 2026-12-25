@@ -49,7 +49,7 @@ constexpr TextLiteral UvRemoveUnsavedToolTip =
 constexpr TextLiteral UvRemoveOutdatedToolTip =
     Loc("StaticMeshEditor.Uv.RemoveOutdatedToolTip",
         "The viewport still shows an older version of the static mesh. A UV channel can be "
-        "removed once the viewport shows the saved mesh.");
+        "removed once the viewport shows the latest changes.");
 
 struct Row {
     Guid id;

@@ -45,6 +45,7 @@
 #include <TestSupport/Test.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Docking/DockWindowController.h>
 #include <ToolElements/Drawers/DrawerBar.h>
 #include <ToolElements/Menus/MenuBar.h>
 #include <ToolElements/ToolBars/ToolBar.h>
@@ -150,6 +151,7 @@ constexpr StringView GenericMainMenu = "AssetEditor.GenericAssetEditor.MainMenu"
 constexpr uint32 GraphEditorWidth = 900;
 constexpr uint32 GraphEditorHeight = 500;
 constexpr uint32 HostWindowFallback = 320;
+constexpr IntVec2 HostDesktopSize{1920, 1080};
 constexpr usize AssetEditorBarMenus = 6;
 // 주 창 Window 메뉴에 시험이 더하는 묶음이다(에셋 편집기 Window가 물려받는지 본다).
 constexpr StringView HostShellWindowSection = "HostShellPanels";
@@ -221,6 +223,22 @@ public:
 
     // 창 닫기 단추를 눌렀다(다음 Step이 본다).
     bool closeRequested = false;
+
+    // 띄운 탭 창이 자리를 구한다(작업 영역은 창 하나 크기로 충분하다).
+    Result<IntVec2> ClientToDesktop(IntVec2 point) const noexcept override {
+        return Result<IntVec2>::Success(point);
+    }
+
+    Result<IntRect> WorkAreaAt(IntVec2) const noexcept override {
+        return Result<IntRect>::Success(IntRect({0, 0}, HostDesktopSize));
+    }
+
+    void ShowAndActivate() noexcept override {
+        ++raised;
+    }
+
+    // 앞으로 낸 수다.
+    int raised = 0;
 
     uint32 Width() const noexcept override {
         return width_;
@@ -383,8 +401,10 @@ struct HostEditorLog {
     // None이 아니면 물음을 열지 못한다. answerNow면 묻지 않고 바로 참을 답한다.
     ErrorCode askFail = ErrorCode::None;
     bool answerNow = false;
-    // 참이면 내용이 치던 칸이다(HostTypingField — 확정하면 unapplied가 켜진다).
+    // 참이면 내용이 치던 칸이다(HostTypingField — 확정하면 unapplied가 켜진다). withDocks면 목록에
+    // 없는 탭의 내용이 그 칸이고, 연 칸을 field에 남긴다.
     bool typing = false;
+    WeakPtr<ui::Element> field;
     // 치던 칸이 확정될 때 부른다(typing — 비어도 된다).
     Delegate<void()> onCommit;
 };
@@ -405,8 +425,29 @@ ui::DockTabSpawner MakeHostTabSpawner() noexcept {
         });
 }
 
-// 시험 독 영역이다: 탭 A·B를 열어 둔다(B는 A 오른쪽), 목록에 없는 탭은 닫힌 채.
-Result<SharedPtr<ui::DockManager>> MakeHostDocks(Allocator& allocator) noexcept {
+// 치던 칸(HostTypingField)이 내용인 탭의 생성기다.
+ui::DockTabSpawner MakeHostTypingSpawner(HostEditorLog& log) noexcept {
+    HostEditorLog* self = &log;
+    return ui::DockTabSpawner::CreateLambda(
+        [self](Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
+            auto header = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
+            auto body = SharedPtr<HostTypingField>::TryMake(allocator, allocator, self->unapplied,
+                                                            self->onCommit);
+            if (!header || !body) {
+                return Result<ui::DockTabViews>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            self->field = WeakPtr<ui::Element>(SharedPtr<ui::Element>(body.Value()));
+            return Result<ui::DockTabViews>::Success(
+                {.header = SharedPtr<ui::Element>(header.Value()),
+                 .content = SharedPtr<ui::Element>(body.Value())});
+        });
+}
+
+// 시험 독 영역이다: 탭 A·B를 열어 둔다(B는 A 오른쪽), 목록에 없는 탭은 자리 없이 닫힌 채다(그 탭의
+// 생성기를 준다).
+Result<SharedPtr<ui::DockManager>> MakeHostDocks(Allocator& allocator,
+                                                 ui::DockTabSpawner&& hidden) noexcept {
     auto made = SharedPtr<ui::DockManager>::TryMake(allocator, allocator);
     if (!made) {
         return made;
@@ -422,7 +463,7 @@ Result<SharedPtr<ui::DockManager>> MakeHostDocks(Allocator& allocator) noexcept 
 
     if (ready) {
         ready = docks.RegisterSpawner(HostTabHidden, Invariant("Probe Hidden"), {},
-                                      ui::DockRole::Panel, false, true, MakeHostTabSpawner());
+                                      ui::DockRole::Panel, false, true, Move(hidden));
     }
 
     if (ready) {
@@ -456,14 +497,15 @@ AssetEditorFactory MakeHostEditorFactory(HostEditorLog& log) noexcept {
         }
 
         SharedPtr<ui::Element> element;
-        ui::DockManager* docks = nullptr;
+        SharedPtr<ui::DockManager> docks;
         if (self->withDocks) {
-            auto made = MakeHostDocks(self->allocator);
+            auto made = MakeHostDocks(self->allocator, self->typing ? MakeHostTypingSpawner(*self)
+                                                                    : MakeHostTabSpawner());
             if (!made) {
                 return Result<AssetEditorContent>::Failure(made.Error());
             }
 
-            docks = made.Value().Get();
+            docks = made.Value();
             self->docks = WeakPtr<ui::DockManager>(made.Value());
             element = SharedPtr<ui::Element>(made.Value());
         } else if (self->typing) {
@@ -532,7 +574,7 @@ AssetEditorFactory MakeHostEditorFactory(HostEditorLog& log) noexcept {
             .element = Move(element),
             .commands = commands.Value(),
             .elementCommands = Move(elementCommands),
-            .docks = docks,
+            .docks = Move(docks),
             .release = Delegate<void()>::CreateLambda([self]() noexcept {
                 ++self->releases;
                 if (self->reimport != nullptr) {
@@ -715,9 +757,9 @@ struct HostBench {
           commands(env.allocator), sets(env.allocator), menus(env.allocator),
           extensions(env.allocator), kinds(env.allocator), nodes(env.names),
           renderer(env.allocator), icons(env.allocator, renderer),
-          windows(env.allocator, renderer, {}, icons, {}), browsing(env.allocator),
-          provider(env.allocator), editorLog(env.allocator), detailsLog(env.allocator),
-          progress(env.allocator, notifications, nullptr) {
+          windows(env.allocator, renderer, {}, icons, {}), docks(env.allocator, windows),
+          browsing(env.allocator), provider(env.allocator), editorLog(env.allocator),
+          detailsLog(env.allocator), progress(env.allocator, notifications, nullptr) {
     }
 
     ~HostBench() noexcept {
@@ -884,10 +926,10 @@ struct HostBench {
         }
 
         host = Move(made.Value());
-        HostWindowLog* log = &windowLog;
-        host->SetWindowMaker(ShellAssetEditors::WindowMaker::CreateLambda(
-            [log](Allocator& allocator, const platform::WindowDesc& desc) noexcept
-                -> Result<UniquePtr<platform::Window>> {
+        const auto makeWindowInto = [](HostWindowLog& window) noexcept {
+            HostWindowLog* log = &window;
+            return [log](Allocator& allocator, const platform::WindowDesc& desc) noexcept
+                       -> Result<UniquePtr<platform::Window>> {
                 // 직접 그린 테두리는 못 쓴다(시험 창은 OS 테두리 — host가 System으로 다시 연다).
                 if (desc.frame == platform::WindowFrame::Custom) {
                     return Result<UniquePtr<platform::Window>>::Failure(ErrorCode::Unsupported);
@@ -905,7 +947,12 @@ struct HostBench {
                 log->last = window.Value().Get();
                 return Result<UniquePtr<platform::Window>>::Success(
                     UniquePtr<platform::Window>(Move(window.Value())));
-            }));
+            };
+        };
+        host->SetWindowMaker(
+            ShellAssetEditors::WindowMaker::CreateLambda(makeWindowInto(windowLog)));
+        docks.SetWindowMaker(
+            ui::DockWindowController::WindowMaker::CreateLambda(makeWindowInto(floatLog)));
         // 창 상태 표시줄 모양이다(셸과 같은 StrataStyle).
         auto registry = ui::CreateStandardStyleRegistry(env.allocator);
         auto strata = SharedPtr<ui::StyleSet>::TryMake(env.allocator, env.allocator);
@@ -932,7 +979,8 @@ struct HostBench {
                             {.resources = resources.Get(),
                              .progress = &progress,
                              .panels = drawerServices ? panels.Get() : nullptr,
-                             .mainFrame = drawerServices ? &sets.MainFrame() : nullptr});
+                             .mainFrame = drawerServices ? &sets.MainFrame() : nullptr,
+                             .docks = &docks});
     }
 
     // 주 독 영역·패널 등록부(Output Log 패널)와 서랍이 있는 확장(Content Drawer — 창 서랍 시험)을
@@ -1073,12 +1121,16 @@ struct HostBench {
     ui::NullUiRenderer renderer;
     ui::VectorImageAtlas icons;
     ui::UiWindowSet windows;
+    // 탭을 창 밖에 띄우는 독 창 제어다(셸과 같이 창 집합보다 먼저 부서진다).
+    ui::DockWindowController docks;
     ShellAssetBrowsing browsing;
     HostBrowsingProvider provider;
     HostEditorLog editorLog;
     HostDetailsLog detailsLog;
     HostOpenLog linkOpens;
     HostWindowLog windowLog;
+    // 띄운 탭의 창이다.
+    HostWindowLog floatLog;
     SharedPtr<ui::TextShaper> shaper;
     PanelLabelFactory makeLabel;
     AssetKindToken kindTokens[3];
@@ -1880,6 +1932,151 @@ TEST(AssetEditorHost_WindowTabs) {
 
 namespace {
 
+// 창의 닫기 단추를 누르고 한 번 돈다.
+bool HostPressClose(HostBench& bench, AssetId id) noexcept {
+    ui::UiWindow* window = bench.host->FindWindow(id);
+    if (window == nullptr) {
+        return false;
+    }
+
+    static_cast<HostFakeWindow&>(window->NativeWindow()).closeRequested = true;
+    return static_cast<bool>(bench.windows.Step());
+}
+
+// 열린 물음에 답한다(물음이 없으면 거짓).
+bool HostAnswer(HostEditorLog& log, bool close) noexcept {
+    if (!log.reply.IsBound()) {
+        return false;
+    }
+
+    AssetEditorCloseReply reply = Move(log.reply);
+    reply.Execute(close);
+    return true;
+}
+
+// graph 창의 목록에 없는 탭을 새 창에 띄우고 그 창을 돌려준다(실패하면 null).
+ui::UiWindow* HostFloatTab(HostBench& bench) noexcept {
+    ui::UiWindow* window = bench.host->FindWindow(FixedId(GraphHostId));
+    auto docks = bench.editorLog.docks.Lock();
+    if (window == nullptr || !docks || !docks->InvokeTab(HostTabHidden) ||
+        docks->IsOpen(HostTabHidden)) {
+        return nullptr;
+    }
+
+    return bench.docks.FloatingWindow(*window, 0);
+}
+
+} // namespace
+
+// 띄운 탭 창(MeshEditor 12.3절 3·4): 저장과 편집기 명령의 단축키가 그 에셋에 듣고, Window 메뉴는
+// 띄운 탭도 원래 순서로 보이며 고르면 그 창을 앞으로 낸다.
+TEST(AssetEditorHost_FloatingTabCommands) {
+    HostBench bench;
+    bench.editorLog.withDocks = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(host.Open(graph));
+    ui::UiWindow* floating = HostFloatTab(bench);
+    REQUIRE(floating != nullptr);
+    CHECK(bench.floatLog.made == 1 && bench.windowLog.made == 1);
+
+    EditorPackageSet& packages = bench.scene.session.Packages();
+    REQUIRE(packages.MarkDirty(graph));
+    auto& native = static_cast<HostFakeWindow&>(floating->NativeWindow());
+    native.focused = true;
+    REQUIRE(native.PressChord(input::Key::LeftControl, input::Key::S));
+    REQUIRE(bench.windows.Step());
+    CHECK(native.pushed && !packages.Find(graph)->dirty);
+    // 편집기 목록도 달려 있다(이미 단 목록이라 다시 달지 못한다).
+    auto commands = bench.editorLog.commands.Lock();
+    REQUIRE(commands);
+    CHECK(floating->App().AddWindowCommands(commands).Error() == ErrorCode::AlreadyExists);
+
+    // 메뉴를 처음 채우기 전에 A를 띄운다. 등록이 새 창으로 옮겨 가도 메뉴에서는 처음 순서다.
+    ui::UiWindow* window = host.FindWindow(graph);
+    auto docks = bench.editorLog.docks.Lock();
+    editor::ShellMenuBar* bar = host.FindMenuBar(graph);
+    REQUIRE(window != nullptr && docks && bar != nullptr);
+    const auto menuTexts = [&](Array<String>& texts) noexcept {
+        auto panel =
+            bench.FillMenu(*window, "AssetEditor.GraphProbe.MainMenu.Window", bar->FillContext());
+        return panel && HostLabelTexts(*panel.Value(), bench.env.allocator, texts);
+    };
+    ui::DockManager* area = bench.docks.FindTabArea(*window, HostTabHidden);
+    REQUIRE(area != nullptr);
+    REQUIRE(docks->TransferTabTo(HostTabA, *area, HostTabHidden, ui::DockSide::Center));
+    Array<String> after(bench.env.allocator);
+    REQUIRE(menuTexts(after) && after.Size() >= 3);
+    CHECK(after[1].View() == "Probe A" && after[2].View() == "Probe B");
+    const int raised = native.raised;
+    REQUIRE(docks->InvokeTab(HostTabA));
+    CHECK(docks->IsActiveInGroup(HostTabA) && native.raised == raised + 1);
+}
+
+// 닫기(MeshEditor 12.3절 2): 닫기 물음을 취소하면 띄운 창이 그대로이고, 닫으면 창과 함께 빠진다.
+// 띄운 창에서 치던 칸도 묻기 전에 확정된다.
+TEST(AssetEditorHost_FloatingTabCloseQuestion) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    log.withDocks = true;
+    log.withCloseHooks = true;
+    log.typing = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(host.Open(graph));
+    ui::UiWindow* floating = HostFloatTab(bench);
+    REQUIRE(floating != nullptr && bench.windows.Step());
+    REQUIRE(floating->App().SetFocus(0, log.field.Lock()));
+    CHECK(!log.unapplied);
+
+    REQUIRE(HostPressClose(bench, graph));
+    CHECK(log.unapplied && log.asks == 1);
+    REQUIRE(HostAnswer(log, false));
+    REQUIRE(bench.windows.Step());
+    ui::UiWindow* window = host.FindWindow(graph);
+    REQUIRE(window != nullptr);
+    CHECK(log.releases == 0 && bench.docks.FloatingWindowCount(*window) == 1);
+    CHECK(bench.docks.IsTabOpen(*window, HostTabHidden));
+
+    REQUIRE(HostPressClose(bench, graph));
+    REQUIRE(HostAnswer(log, true));
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 0 && log.releases == 1);
+    CHECK(!log.field.Lock() && !log.docks.Lock());
+    Array<ui::UiWindow*> left(bench.env.allocator);
+    REQUIRE(bench.windows.CollectWindows(left));
+    CHECK(left.Size() == 1);
+}
+
+// 띄운 탭이 있는 채 편집기 등록을 놓거나 셸이 끝나도 내용이 남지 않는다.
+TEST(AssetEditorHost_FloatingTabRelease) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    log.withDocks = true;
+    log.typing = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    REQUIRE(HostFloatTab(bench) != nullptr && bench.windows.Step());
+    bench.editorToken.Reset();
+    REQUIRE(bench.windows.Step());
+    host.Tick();
+    CHECK(host.Count() == 0 && log.releases == 1 && !log.field.Lock());
+
+    REQUIRE(bench.RegisterGraphEditor());
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    REQUIRE(HostFloatTab(bench) != nullptr && bench.windows.Step());
+    host.Detach();
+    CHECK(log.releases == 2 && !log.field.Lock());
+    Array<ui::UiWindow*> left(bench.env.allocator);
+    REQUIRE(bench.windows.CollectWindows(left));
+    CHECK(left.Size() == 1);
+}
+
+namespace {
+
 // 배치 로그를 센다(EditorFramework 범주 — 판 다름 Info·저장 실패 Warning·Error).
 class HostLayoutSink final : public RuntimeLogSink {
 public:
@@ -2009,6 +2206,39 @@ TEST(AssetEditorHost_Layouts) {
     CHECK(docks->IsOpen(HostTabB));
 }
 
+// 띄운 탭의 창도 편집기 배치에 남는다(MeshEditor 12.3절 5): 창을 띄운 채 닫은 편집기를 다시 열면
+// 떠 있던 창이 다시 열리고, 거기서도 편집기 명령이 듣는다.
+TEST(AssetEditorHost_LayoutsKeepFloatingTabs) {
+    HostBench bench;
+    bench.editorLog.withDocks = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    String directory(bench.env.allocator);
+    String file(bench.env.allocator);
+    REQUIRE(HostLayoutPaths(bench, directory, file));
+    REQUIRE(host.EnableLayoutFiles(directory.View()));
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    REQUIRE(HostFloatTab(bench) != nullptr && bench.windows.Step());
+    REQUIRE(host.Close(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    Array<ui::UiWindow*> left(bench.env.allocator);
+    REQUIRE(bench.windows.CollectWindows(left));
+    CHECK(left.Size() == 1);
+
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    ui::UiWindow* window = host.FindWindow(FixedId(GraphHostId));
+    REQUIRE(window != nullptr && bench.windows.Step());
+    REQUIRE(bench.docks.FloatingWindowCount(*window) == 1);
+    auto docks = bench.editorLog.docks.Lock();
+    REQUIRE(docks);
+    CHECK(docks->IsOpenInGroup(HostTabHidden) && !docks->IsOpen(HostTabHidden));
+    CHECK(docks->IsOpen(HostTabA) && docks->IsOpen(HostTabB));
+    ui::UiWindow* const floating = bench.docks.FloatingWindow(*window, 0);
+    auto commands = bench.editorLog.commands.Lock();
+    REQUIRE(floating != nullptr && commands);
+    CHECK(floating->App().AddWindowCommands(commands).Error() == ErrorCode::AlreadyExists);
+}
+
 // 배치(ME1b3 세부 9): 셸 끝(host Detach)에도 저장한다.
 TEST(AssetEditorHost_LayoutsShellEnd) {
     HostBench bench;
@@ -2028,7 +2258,7 @@ TEST(AssetEditorHost_LayoutsShellEnd) {
     docks.Reset();
     host.Detach();
     REQUIRE(HostPathExists(file.View()));
-    auto fresh = MakeHostDocks(bench.env.allocator);
+    auto fresh = MakeHostDocks(bench.env.allocator, MakeHostTabSpawner());
     REQUIRE(fresh);
     editor::LayoutFile reader(bench.env.allocator, directory.View(), "AssetEditor-GraphProbe",
                               HostLayoutVersion);
@@ -2191,28 +2421,6 @@ TEST(AssetEditorHost_ReadOnlyPackage) {
 }
 
 namespace {
-
-// 창의 닫기 단추를 누르고 한 번 돈다.
-bool HostPressClose(HostBench& bench, AssetId id) noexcept {
-    ui::UiWindow* window = bench.host->FindWindow(id);
-    if (window == nullptr) {
-        return false;
-    }
-
-    static_cast<HostFakeWindow&>(window->NativeWindow()).closeRequested = true;
-    return static_cast<bool>(bench.windows.Step());
-}
-
-// 열린 물음에 답한다(물음이 없으면 거짓).
-bool HostAnswer(HostEditorLog& log, bool close) noexcept {
-    if (!log.reply.IsBound()) {
-        return false;
-    }
-
-    AssetEditorCloseReply reply = Move(log.reply);
-    reply.Execute(close);
-    return true;
-}
 
 // Link 에셋에 둘째 편집기를 등록한 장면이다(끝내기 사슬이 창 둘을 묻는다). 등록 토큰은 장면이
 // 부서지기 전에 놓인다(멤버 역순).

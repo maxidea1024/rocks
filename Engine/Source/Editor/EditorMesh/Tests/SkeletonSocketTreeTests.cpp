@@ -317,6 +317,45 @@ TEST(SkeletonSocketTree_WindowCommands) {
     CHECK(!commands->CanRun(editor::SkeletalMeshAddSocketCommand));
 }
 
+// viewport에서 소켓을 고르고 F2를 누르면 닫힌 탭이 열리고, 막 배치된 행의 이름 칸까지 열린다.
+TEST(SkeletonSocketTree_RenameOpensAClosedTab) {
+    SkeletonScene assets;
+    REQUIRE(assets.ready);
+    PaintWindow bench(assets.scene, MeshEditorKind::Skeletal);
+    REQUIRE(bench.window && bench.window->Skeleton() != nullptr);
+    MeshSkeletonTools& tools = *bench.window->Skeleton();
+    const SharedPtr<ui::DockManager> docks = bench.window->Docks();
+    ui::ManualClock clock;
+    ui::Application app(assets.scene.allocator);
+    app.SetClock(clock.Function());
+    app.SetRoot(docks);
+    const auto frames = [&]() noexcept {
+        for (uint32 frame = 0; frame < 4; ++frame) {
+            clock.Advance(0.016);
+            app.BeginFrame();
+            CHECK(app.PrepareLayout(ui::Geometry::Root({1200.0f, 800.0f}, {}), SectionTestDpi));
+        }
+    };
+    frames();
+    REQUIRE(docks->CloseTab(editor::SkeletalMeshEditorSkeletonTreeTab));
+    frames();
+
+    const SkeletonItemRef back = assets.Ref(OnSkeleton, "Back");
+    REQUIRE(tools.State()->Selection().SelectOne(back));
+    REQUIRE(tools.Commands()->CanRun(editor::GenericRenameCommand));
+    tools.Commands()->Run(editor::GenericRenameCommand);
+    CHECK(docks->IsOpen(editor::SkeletalMeshEditorSkeletonTreeTab));
+    frames();
+    const uint32 item = assets.Find(*tools.State(), OnSkeleton, "Back");
+    REQUIRE(item != NoSkeletonItem);
+    const SkeletonTreeRow* const row = tools.Tab()->Panel()->Tree()->FindRow(item);
+    CHECK(row != nullptr && row->Editor() != nullptr && row->Editor()->IsInEditMode());
+
+    app.SetRoot({});
+    bench.window->Release();
+    app.Shutdown();
+}
+
 } // namespace skeleton_socket_tree_tests_file
 
 #endif

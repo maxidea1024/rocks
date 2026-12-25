@@ -103,6 +103,7 @@ void ClothPaintViewportTool::Release() noexcept {
     painter_.Stop();
     state_ = nullptr;
     pointer_ = {};
+    hoverValue_ = {};
     hidden_ = false;
     commands_.Reset();
     args_ = {};
@@ -115,6 +116,7 @@ void ClothPaintViewportTool::OnActiveChanged() noexcept {
         FinishStroke();
         painter_.Stop();
         state_ = nullptr;
+        hoverValue_ = {};
         hidden_ = false;
     }
 
@@ -171,6 +173,7 @@ Optional<ClothPaintPointer> ClothPaintViewportTool::PointerRay() const noexcept 
 
 Result<void> ClothPaintViewportTool::DrawElements(const render::ViewDesc& view,
                                                   SceneViewElements& out) noexcept {
+    hoverValue_ = {};
     if (args_.viewport == nullptr || !args_.isActive.Execute()) {
         return Result<void>::Success();
     }
@@ -178,15 +181,25 @@ Result<void> ClothPaintViewportTool::DrawElements(const render::ViewDesc& view,
     // 값·설정·고르기가 언제 바뀌어도 따라가게 칠하기가 켜진 동안 계속 그린다(UE
     // SetRealtimeViewport). 고른 마스크가 없어도 그렇다.
     args_.viewport->View().RequestRedraw();
-    if (hidden_ || !Prepare()) {
+    if (!Prepare()) {
         return Result<void>::Success();
     }
 
     const ClothPaintSettings settings = Settings();
     const Optional<ClothPaintPointer> pointer = PointerRay();
+    const bool points = pointer.HasValue() && IsPointerInside();
     // 흐름이 켜져 있으면 멈춰 있어도 그릴 때마다 한 번 칠한다(UE IMeshPaintEdMode::Render).
-    if (painter_.IsPainting() && settings.enableFlow && pointer.HasValue() && IsPointerInside()) {
+    if (!hidden_ && painter_.IsPainting() && settings.enableFlow && points) {
         painter_.ContinueStroke(settings, pointer.Value());
+    }
+
+    // 값 메시를 감춘 동안에도 값은 읽는다(UE).
+    if (points) {
+        hoverValue_ = painter_.ValueAt(settings, pointer.Value());
+    }
+
+    if (hidden_) {
+        return Result<void>::Success();
     }
 
     return DrawClothPaintScene(painter_, settings, pointer, StrokeView(), view, found_, out);

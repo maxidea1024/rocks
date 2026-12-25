@@ -31,7 +31,7 @@ ui::CommandAction MaterialSearchAction(const MaterialEditorCommandTargets& targe
                         return;
                     }
 
-                    if (auto opened = area->OpenTab(MaterialEditorFindResultsTab); !opened) {
+                    if (auto opened = area->InvokeTab(MaterialEditorFindResultsTab); !opened) {
                         Log::Error(LogEditorMaterial,
                                    "The Find Results tab could not be opened ({Error})",
                                    ErrorCodeName(opened.Error()));
@@ -54,9 +54,9 @@ ui::CommandAction MaterialStatsAction(const WeakPtr<ui::DockManager>& docks) noe
                     return;
                 }
 
-                const bool open = area->IsOpen(MaterialEditorStatsTab);
-                const Result<void> toggled = open ? area->CloseTab(MaterialEditorStatsTab)
-                                                  : area->OpenTab(MaterialEditorStatsTab);
+                const bool open = area->IsOpenInGroup(MaterialEditorStatsTab);
+                const Result<void> toggled = open ? area->CloseInGroup(MaterialEditorStatsTab)
+                                                  : area->InvokeTab(MaterialEditorStatsTab);
                 if (!toggled) {
                     Log::Error(LogEditorMaterial, "The Stats tab could not be {Action} ({Error})",
                                open ? "closed" : "opened", ErrorCodeName(toggled.Error()));
@@ -66,7 +66,7 @@ ui::CommandAction MaterialStatsAction(const WeakPtr<ui::DockManager>& docks) noe
                 [docks]() noexcept { return static_cast<bool>(docks.Lock()); }),
             .isChecked = Delegate<bool()>::CreateLambda([docks]() noexcept {
                 const SharedPtr<ui::DockManager> area = docks.Lock();
-                return area && area->IsOpen(MaterialEditorStatsTab);
+                return area && area->IsOpenInGroup(MaterialEditorStatsTab);
             })};
 }
 

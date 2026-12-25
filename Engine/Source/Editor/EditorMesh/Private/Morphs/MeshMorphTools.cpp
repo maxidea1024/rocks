@@ -144,7 +144,7 @@ Result<void> MeshMorphTools::Write(SkeletalMeshComponent& component) noexcept {
 
     // 독 영역은 탭이 닫힌 것을 알리지 않는다.
     if (const SharedPtr<ui::DockManager> docks = docks_.Lock()) {
-        const bool open = docks->IsOpen(SkeletalMeshEditorMorphTargetsTab);
+        const bool open = docks->IsOpenInGroup(SkeletalMeshEditorMorphTargetsTab);
         if (tabOpen_ && !open) {
             state_->ClearWeights();
         }

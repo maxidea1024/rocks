@@ -9,6 +9,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <Core/Result.h>
+#include <EditorFramework/Shell/AssetShownState.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
@@ -38,9 +39,10 @@ class StaticMeshViewTool;
 enum class UvRemovalState : uint8 {
     // 보고 있는 채널이 없거나, 고칠 수 없거나, 원본에 지울 채널이 없다.
     Unavailable,
-    // 원본을 고치고 저장하지 않아, 저장된 메시를 보이는 화면의 채널이 원본의 어느 것인지 모른다.
+    // 저장하지 않은 원본을 화면에 보일 수 없어, 저장된 메시를 보이는 화면의 채널이 원본의 어느
+    // 것인지 모른다.
     Unsaved,
-    // 저장했지만 화면이 아직 그 메시로 바뀌지 않았다.
+    // 화면이 아직 지금 메시로 바뀌지 않았다.
     Outdated,
     Ready,
 };
@@ -59,6 +61,9 @@ public:
     using DialogHook =
         Delegate<void(ui::AppMessageType type, const Text& message, MeshDialogReply&& reply)>;
 
+    // 화면이 보이는 메시가 문서와 같은지 묻는 함수다. 비면 화면은 저장된 메시다.
+    using ShownStateHook = Delegate<AssetShownState()>;
+
     // 포인터는 Release까지 산다. window는 없어도 된다(알림을 띄우지 않는다).
     struct StartArgs {
         EditDocument* document = nullptr;
@@ -69,6 +74,7 @@ public:
         StaticMeshViewTool* view = nullptr;
         SharedPtr<ui::TextShaper> shaper{};
         WeakPtr<ui::DockManager> docks{};
+        ShownStateHook shownState{};
     };
 
     explicit StaticMeshUvRemoval(Allocator& allocator) noexcept;

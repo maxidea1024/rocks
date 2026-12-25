@@ -135,8 +135,15 @@ UvRemovalState StaticMeshUvRemoval::FindTargetIn(const StaticMesh& mesh,
         return UvRemovalState::Unavailable;
     }
 
-    // 화면은 저장된 메시를 보인다. 원본이 그것과 다르면 LOD와 채널의 번호가 어긋날 수 있다.
-    if (!AreStaticMeshSourcesSaved(args_.assets->Packages(), asset_, mesh)) {
+    // 화면의 메시가 문서와 다르면 LOD와 채널의 번호가 어긋날 수 있다.
+    const AssetShownState shown =
+        args_.shownState.IsBound() ? args_.shownState.Execute() : AssetShownState::SavedOnly;
+    if (shown == AssetShownState::Outdated) {
+        return UvRemovalState::Outdated;
+    }
+
+    if (shown == AssetShownState::SavedOnly &&
+        !AreStaticMeshSourcesSaved(args_.assets->Packages(), asset_, mesh)) {
         return UvRemovalState::Unsaved;
     }
 
@@ -155,8 +162,7 @@ UvRemovalState StaticMeshUvRemoval::FindTargetIn(const StaticMesh& mesh,
         return UvRemovalState::Unavailable;
     }
 
-    // 저장한 뒤에도 화면이 새로 쿠킹한 메시로 바뀌기 전에는 지운 채널이 아직 보인다. 지울 때마다
-    // 수가 줄므로 수로 안다.
+    // 새 메시를 쿠킹하지 못했으면 지운 채널이 아직 보인다. 지울 때마다 수가 줄므로 수로 안다.
     if (drawn.Value().uvChannels != StaticMeshCookedUvChannels(source.build, channels)) {
         return UvRemovalState::Outdated;
     }

@@ -716,7 +716,7 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
     AssetEditorContent content{.element = SharedPtr<ui::Element>(docks),
                                .commands = window.Value()->Commands(),
                                .elementCommands = window.Value()->ElementCommands(),
-                               .docks = docks.Get(),
+                               .docks = docks,
                                .release = Move(release.Value())};
     // 적용하지 않은 변경은 닫기 전에, 오류는 저장하기 전에 묻는다(12.4절).
     const WeakPtr<MaterialApplyFlow> weak(window.Value()->Applying());

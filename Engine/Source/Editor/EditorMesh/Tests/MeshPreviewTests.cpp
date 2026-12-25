@@ -546,7 +546,7 @@ TEST(MeshPreview_ToolBarLodMenu) {
     args.details.assets = &scene.assets.session;
     auto content = extensions.MakeAssetEditor(ObjectTypeIdOf<SkeletalMesh>(), args);
     REQUIRE(content);
-    const SharedPtr<MeshEditorWindow> window = registration.FindWindow(content.Value().docks);
+    const SharedPtr<MeshEditorWindow> window = registration.FindWindow(content.Value().docks.Get());
     REQUIRE(window);
     auto* viewport = ui::ElementCast<EditorPreviewViewport>(window->Viewport().Get());
     REQUIRE(viewport != nullptr);
