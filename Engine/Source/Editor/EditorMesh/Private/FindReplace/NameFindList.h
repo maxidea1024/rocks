@@ -111,6 +111,8 @@ private:
         uint32 result = 0;
     };
 
+    // 형식의 표시 이름의 원문이다. 견주기에 쓴다. 다음 종류 등록까지 빌린다.
+    StringView TypePattern(TypeId type) const noexcept;
     Result<void> BuildHeader() noexcept;
     Result<void> BuildList() noexcept;
     Result<void> CollectShown(Array<Shown>& out) noexcept;

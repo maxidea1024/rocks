@@ -59,12 +59,11 @@ Result<void> NameFindRow::Initialize() noexcept {
 
 Result<void> NameFindRow::Bind(ui::TableItem item) noexcept {
     const NameFindResult* const result = list_.ItemOf(item.key);
-    NamePool* const names = list_.State().Names();
-    if (!cells_[NameFindPathColumn] || result == nullptr || names == nullptr) {
+    if (!cells_[NameFindPathColumn] || result == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    auto matches = MakeNameFindResultText(allocator_, *names, *result);
+    auto matches = MakeNameFindResultText(allocator_, list_.State().Texts(), *result);
     if (!matches) {
         return Result<void>::Failure(matches.Error());
     }

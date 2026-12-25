@@ -20,7 +20,7 @@ struct StateRig {
     }
 
     bool Shows(StringView expected) noexcept {
-        return ShowResults(*assets.Base().Registry().Names(), state.Results(), expected);
+        return ShowResults(state.Texts(), state.Results(), expected);
     }
 
     // text의 제안을 쉼표로 이은 것이 expected인지다.
@@ -136,7 +136,7 @@ TEST(NameFindState_StopsAfterRelease) {
     StateRig rig;
     REQUIRE(rig.assets.ready && rig.state.SetFind("smile") && rig.state.Update());
     rig.state.Release();
-    CHECK(rig.state.Results().IsEmpty() && !rig.state.IsStale() && rig.state.Names() == nullptr);
+    CHECK(rig.state.Results().IsEmpty() && !rig.state.IsStale());
     rig.state.Refresh();
     Array<String> names(rig.assets.Base().allocator);
     CHECK(!rig.state.IsStale() && rig.state.Update().Error() == ErrorCode::NotReady &&
@@ -151,7 +151,7 @@ TEST(NameFindState_DescribesResults) {
     rig.state.SetMaterials(true);
     REQUIRE(rig.state.Update() && rig.state.Results().Size() == 3);
     const auto shows = [&rig](usize index, StringView expected) noexcept {
-        const auto text = MakeNameFindResultText(rig.assets.Base().allocator, *rig.state.Names(),
+        const auto text = MakeNameFindResultText(rig.assets.Base().allocator, rig.state.Texts(),
                                                  rig.state.Results()[index]);
         return text && ShowsAs(text.Value(), expected);
     };

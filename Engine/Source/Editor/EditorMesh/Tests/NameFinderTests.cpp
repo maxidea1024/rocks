@@ -15,7 +15,7 @@ namespace {
 struct FinderRig {
     FinderRig() noexcept
         : finder(assets.Base().allocator, assets.Packages()), settings(assets.Base().allocator),
-          results(assets.Base().allocator), names(assets.Base().allocator) {
+          results(assets.Base().allocator) {
     }
 
     bool Update(AnimationNameKind kind = AnimationNameKind::Curve) noexcept {
@@ -25,7 +25,7 @@ struct FinderRig {
     // text를 찾은 것이 expected인지다(ShowResults).
     bool Finds(StringView text, StringView expected) noexcept {
         return settings.find.TryAssign(text) && finder.Find(settings, results) &&
-               ShowResults(*assets.Base().Registry().Names(), results.View(), expected);
+               ShowResults(finder.Texts(), results.View(), expected);
     }
 
     // 모은 이름을 쉼표로 이은 것이 expected인지다.
@@ -37,15 +37,13 @@ struct FinderRig {
 
         String text(assets.Base().allocator);
         return text.TryAssign(": ") && text.TryAppend(expected) &&
-               ShowResults(*assets.Base().Registry().Names(), Span<const NameFindResult>(&whole, 1),
-                           text.View());
+               ShowResults(finder.Texts(), Span<const NameFindResult>(&whole, 1), text.View());
     }
 
     NameScene assets;
     NameFinder finder;
     NameFindSettings settings;
     Array<NameFindResult> results;
-    Array<Name> names;
 };
 
 } // namespace
@@ -86,6 +84,8 @@ TEST(NameFinder_FindsInClosedAssets) {
     // 찾는 것만으로 열지 않는다.
     CHECK(rig.assets.Packages().Find(FixedId(BodyId)) == nullptr);
     CHECK(rig.assets.Packages().Find(FixedId(WaveId)) == nullptr);
+    // 닫힌 에셋의 이름은 세션의 이름 풀에 들지 않는다. 대소문자만 다른 글도 따로 남는다.
+    CHECK(rig.finder.Texts().Count() == 6);
     REQUIRE(rig.Update(AnimationNameKind::Notify));
     CHECK(rig.Finds("step", "Wave: Step"));
     REQUIRE(rig.Update(AnimationNameKind::SyncMarker));

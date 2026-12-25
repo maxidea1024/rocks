@@ -134,8 +134,11 @@ Result<void> NameFindPanel::Initialize(Args&& args) noexcept {
     if (ready) {
         // 보이는 동안 프레임마다 묻는다. 다시 찾는 것은 배치가 한다.
         ready = BindEnabled(Delegate<bool()>::CreateLambda([this]() noexcept {
-            if (connected_ && args_.state->IsStale()) {
-                InvalidateArrangement();
+            if (connected_) {
+                ReadTextBoxes();
+                if (args_.state->IsStale()) {
+                    InvalidateArrangement();
+                }
             }
 
             return true;
@@ -174,6 +177,7 @@ Result<void> NameFindPanel::BuildTools() noexcept {
     bar.AddButton(Text(RefreshText), ui::icons::Search,
                   {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
                        if (connected_) {
+                           ReadTextBoxes();
                            args_.state->Refresh();
                        }
                    })},
@@ -193,6 +197,7 @@ Result<void> NameFindPanel::BuildTools() noexcept {
                           return args_.state->Settings().*field;
                       }),
                       Delegate<void(bool)>::CreateLambda([this, set](bool on) noexcept {
+                          ReadTextBoxes();
                           (args_.state.Get()->*set)(on);
                           ShowReplaceProblem();
                       }),
@@ -254,8 +259,10 @@ Result<SharedPtr<ui::Element>> NameFindPanel::MakeSkeletonBox() noexcept {
         {.allowedType = ObjectTypeIdOf<Skeleton>(),
          .current = Delegate<AssetId()>::CreateLambda(
              [this]() noexcept { return args_.state->Settings().skeleton; }),
-         .onChanged = Delegate<void(AssetId)>::CreateLambda(
-             [this](AssetId skeleton) noexcept { args_.state->SetSkeleton(skeleton); }),
+         .onChanged = Delegate<void(AssetId)>::CreateLambda([this](AssetId skeleton) noexcept {
+             args_.state->SetSkeleton(skeleton);
+             ShowSkeleton();
+         }),
          .enabled = Delegate<bool()>::CreateLambda([this]() noexcept { return connected_; })});
     auto sized = SharedPtr<ui::SizeBox>::TryMake(allocator_, allocator_);
     if (!box || !sized) {
@@ -279,6 +286,8 @@ Result<SharedPtr<ui::Element>> NameFindPanel::MakeSkeletonBox() noexcept {
 
     if (!skeletonBox_) {
         skeletonBox_ = box.Value();
+    } else {
+        menuSkeletonBox_ = WeakPtr<InspectorAssetEntryBox>(box.Value());
     }
 
     return ElementResult::Success(sized.Value());
@@ -286,6 +295,7 @@ Result<SharedPtr<ui::Element>> NameFindPanel::MakeSkeletonBox() noexcept {
 
 void NameFindPanel::SetKind(AnimationNameKind kind) noexcept {
     if (args_.state->Kind() != kind) {
+        ReadTextBoxes();
         args_.state->SetKind(kind);
         ShowSettings();
     }
@@ -294,10 +304,17 @@ void NameFindPanel::SetKind(AnimationNameKind kind) noexcept {
 void NameFindPanel::ShowSettings() noexcept {
     const NameFindSettings& settings = args_.state->Settings();
     WarnPanel(kindCombo_->Select(static_cast<int32>(args_.state->Kind())), "show its kind");
-    WarnPanel(skeletonBox_->Refresh(), "show its skeleton");
+    ShowSkeleton();
     WarnPanel(findBox_->SetText(settings.find.View()), "show the text to find");
     WarnPanel(replaceBox_->SetText(settings.replace.View()), "show the text to replace with");
     ShowReplaceProblem();
+}
+
+void NameFindPanel::ShowSkeleton() noexcept {
+    WarnPanel(skeletonBox_->Refresh(), "show its skeleton");
+    if (const SharedPtr<InspectorAssetEntryBox> box = menuSkeletonBox_.Lock()) {
+        WarnPanel(box->Refresh(), "show its skeleton in the menu");
+    }
 }
 
 // ---- 글 칸 ----
@@ -313,15 +330,19 @@ Result<SharedPtr<ui::SuggestionTextBox>> NameFindPanel::MakeTextBox(Field field)
     const NameFindSettings& settings = args_.state->Settings();
     auto ready = box.Value()->Initialize(
         {.text = field == Field::Find ? settings.find.View() : settings.replace.View(),
+         .commitOnSuggestionSelected = true,
          .onShowingSuggestions = ui::SuggestionTextBox::SuggestionFactory::CreateLambda(
              [this](StringView text, Array<String>& out) noexcept { Suggest(text, out); }),
          .onShowingHistory = ui::SuggestionTextBox::HistoryFactory::CreateLambda(
              [this](Array<String>& out) noexcept { Suggest({}, out); }),
-         .onTextChanged = Delegate<void(StringView)>::CreateLambda(
-             [this, field](StringView text) noexcept { HandleText(field, text); }),
+         .onTextChanged = Delegate<void(StringView)>::CreateLambda([this](StringView) noexcept {
+             ReadTextBoxes();
+             ShowReplaceProblem();
+         }),
          .onTextCommitted = ui::SuggestionTextBox::CommitHandler::CreateLambda(
-             [this, field](StringView text, ui::TextCommitReason) noexcept {
-                 HandleText(field, text);
+             [this](StringView, ui::TextCommitReason) noexcept {
+                 ReadTextBoxes();
+                 ShowReplaceProblem();
              })});
     const TextLiteral& label = field == Field::Find ? FindText : ReplaceText;
     if (ready) {
@@ -335,14 +356,12 @@ Result<SharedPtr<ui::SuggestionTextBox>> NameFindPanel::MakeTextBox(Field field)
     return ready ? BoxResult::Success(Move(box.Value())) : BoxResult::Failure(ready.Error());
 }
 
-void NameFindPanel::HandleText(Field field, StringView text) noexcept {
-    if (field == Field::Find) {
-        WarnPanel(args_.state->SetFind(text), "keep the text to find");
-        return;
+void NameFindPanel::ReadTextBoxes() noexcept {
+    // 짓는 동안에는 칸이 하나뿐일 수 있다.
+    if (findBox_ && replaceBox_) {
+        WarnPanel(args_.state->SetFind(findBox_->GetText()), "keep the text to find");
+        WarnPanel(args_.state->SetReplace(replaceBox_->GetText()), "keep the text to replace with");
     }
-
-    WarnPanel(args_.state->SetReplace(text), "keep the text to replace with");
-    ShowReplaceProblem();
 }
 
 void NameFindPanel::Suggest(StringView text, Array<String>& out) noexcept {
@@ -435,6 +454,8 @@ Result<void> NameFindPanel::Arrange(const ui::Geometry& geometry) noexcept {
     if (connected_ && args_.state->IsStale()) {
         WarnPanel(args_.state->Update(), "find names");
         list_->Sync();
+        // 고른 스켈레톤의 이름도 바뀌었을 수 있다.
+        ShowSkeleton();
     }
 
     RequestFocus();

@@ -1,14 +1,14 @@
 #include "NameFinder.h"
 
-#include <AnimationTools/NameReplacePlan.h>
-#include <AnimationTools/NameText.h>
+#include "../EditorMeshLog.h"
+
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Containers/HashSet.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Move.h>
-#include <Core/Text/NamePool.h>
-#include <Object/ObjectRegistry.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks::editor {
 
@@ -16,10 +16,11 @@ namespace name_finder_file {
 
 namespace {
 
-using NameTextSet = HashSet<Name, NameTextHash, NameTextEqual>;
+using NameTextSet = HashSet<NameTextId>;
 
-Result<void> AddNew(NameTextSet& known, Span<const Name> names, Array<Name>& out) noexcept {
-    for (const Name name : names) {
+Result<void> AddNew(NameTextSet& known, Span<const NameTextId> names,
+                    Array<NameTextId>& out) noexcept {
+    for (const NameTextId name : names) {
         if (known.Contains(name)) {
             continue;
         }
@@ -49,12 +50,9 @@ int CompareText(StringView left, StringView right) noexcept {
 using namespace name_finder_file;
 
 NameFinder::NameFinder(Allocator& allocator, EditorPackageSet& packages) noexcept
-    : allocator_(allocator), packages_(packages), reader_(allocator, packages), closed_(allocator),
-      open_(allocator), parameters_(allocator) {
-}
-
-NamePool& NameFinder::Names() const noexcept {
-    return *packages_.Registry().Names();
+    : allocator_(allocator), packages_(packages), texts_(allocator),
+      reader_(allocator, packages, texts_), closed_(allocator), open_(allocator),
+      parameters_(allocator), matches_(allocator), skipped_(allocator) {
 }
 
 void NameFinder::Clear() noexcept {
@@ -67,6 +65,7 @@ void NameFinder::Clear() noexcept {
 
 void NameFinder::Invalidate() noexcept {
     Clear();
+    skipped_.Clear();
 }
 
 uint64 NameFinder::OpenStamp() const noexcept {
@@ -74,6 +73,8 @@ uint64 NameFinder::OpenStamp() const noexcept {
     for (usize index = 0; index < packages_.Count(); ++index) {
         const EditorPackageInfo& info = packages_.At(index);
         stamp = HashCombine(stamp, SeededHash<AssetId>{}(info.id));
+        // 다시 연 패키지는 세대가 처음 값으로 돌아간다.
+        stamp = HashCombine(stamp, Hash<ObjectHandle>{}(info.package));
         stamp = HashCombine(stamp, Hash<uint64>{}(info.generation));
     }
 
@@ -161,7 +162,11 @@ Result<void> NameFinder::ReadOpen() noexcept {
 
         NamedAsset asset(allocator_);
         if (auto read = reader_.ReadOpen(info, kind_, asset); !read) {
-            return read;
+            if (auto skipped = Skip(info.id, read.Error()); !skipped) {
+                return skipped;
+            }
+
+            continue;
         }
 
         if (!asset.HoldsNames()) {
@@ -174,6 +179,21 @@ Result<void> NameFinder::ReadOpen() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> NameFinder::Skip(AssetId asset, ErrorCode error) noexcept {
+    if (error == ErrorCode::OutOfMemory) {
+        return Result<void>::Failure(error);
+    }
+
+    if (skipped_.Contains(asset)) {
+        return Result<void>::Success();
+    }
+
+    Log::Warning(LogEditorMesh, "Find/Replace leaves out the asset {Asset}: {Error}", asset,
+                 ErrorCodeName(error));
+    return skipped_.Add(asset) ? Result<void>::Success()
+                               : Result<void>::Failure(ErrorCode::OutOfMemory);
 }
 
 template <class Fn>
@@ -197,15 +217,19 @@ Result<void> NameFinder::ForEach(Fn&& fn) noexcept {
     return Result<void>::Success();
 }
 
-Result<const Array<Name>*> NameFinder::Parameters(AssetId material) noexcept {
-    using NamesResult = Result<const Array<Name>*>;
-    if (const Array<Name>* const known = parameters_.Find(material)) {
+Result<const Array<NameTextId>*> NameFinder::Parameters(AssetId material) noexcept {
+    using NamesResult = Result<const Array<NameTextId>*>;
+    if (const Array<NameTextId>* const known = parameters_.Find(material)) {
         return NamesResult::Success(known);
     }
 
-    Array<Name> names(allocator_);
+    Array<NameTextId> names(allocator_);
     if (auto read = reader_.ReadParameters(material, names); !read) {
-        return NamesResult::Failure(read.Error());
+        if (auto skipped = Skip(material, read.Error()); !skipped) {
+            return NamesResult::Failure(skipped.Error());
+        }
+
+        names.Clear();
     }
 
     if (auto added = parameters_.InsertOrAssign(material, Move(names)); !added) {
@@ -215,7 +239,7 @@ Result<const Array<Name>*> NameFinder::Parameters(AssetId material) noexcept {
     return NamesResult::Success(parameters_.Find(material));
 }
 
-Result<void> NameFinder::AddParameters(const NamedAsset& asset, Array<Name>& out) noexcept {
+Result<void> NameFinder::AddParameters(const NamedAsset& asset, Array<NameTextId>& out) noexcept {
     NameTextSet known(allocator_);
     for (const AssetId material : asset.materials) {
         const auto names = Parameters(material);
@@ -246,6 +270,34 @@ Result<void> NameFinder::SetPath(NameFindResult& result) const noexcept {
                                                              : info->logicalPath.View());
 }
 
+Result<void> NameFinder::MatchTexts(const NameFindSettings& settings) noexcept {
+    if (auto reserved = matches_.TryReserve(texts_.Count()); !reserved) {
+        return reserved;
+    }
+
+    const NameMatch match = settings.Match();
+    for (usize id = matches_.Size(); id < texts_.Count(); ++id) {
+        (void)matches_.TryPushBack(match.Matches(texts_.At(static_cast<NameTextId>(id))));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> NameFinder::AddMatches(Span<const NameTextId> names,
+                                    Array<NameTextId>& out) const noexcept {
+    for (const NameTextId name : names) {
+        if (!matches_[name]) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(name); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> NameFinder::FindIn(const NamedAsset& asset, const NameFindSettings& settings,
                                 Array<NameFindResult>& out) noexcept {
     if (!settings.skeleton.IsNull() && asset.skeleton != settings.skeleton) {
@@ -253,17 +305,21 @@ Result<void> NameFinder::FindIn(const NamedAsset& asset, const NameFindSettings&
     }
 
     NameFindResult result(allocator_);
-    const NameMatch match = settings.Match();
-    auto found = CollectMatchingNames(Names(), asset.names.View(), match, result.names);
+    auto found = AddMatches(asset.names.View(), result.names);
     if (found && settings.morphTargets) {
-        found = CollectMatchingNames(Names(), asset.morphs.View(), match, result.morphs);
+        found = AddMatches(asset.morphs.View(), result.morphs);
     }
 
     if (found && settings.materials) {
-        Array<Name> parameters(allocator_);
+        Array<NameTextId> parameters(allocator_);
         found = AddParameters(asset, parameters);
         if (found) {
-            found = CollectMatchingNames(Names(), parameters.View(), match, result.parameters);
+            // 머티리얼은 처음 물을 때 읽으므로 테이블에 새 글이 들 수 있다.
+            found = MatchTexts(settings);
+        }
+
+        if (found) {
+            found = AddMatches(parameters.View(), result.parameters);
         }
     }
 
@@ -291,8 +347,13 @@ Result<void> NameFinder::Find(const NameFindSettings& settings,
         return Result<void>::Success();
     }
 
-    auto found =
-        ForEach([&](const NamedAsset& asset) noexcept { return FindIn(asset, settings, out); });
+    matches_.Clear();
+    auto found = MatchTexts(settings);
+    if (found) {
+        found =
+            ForEach([&](const NamedAsset& asset) noexcept { return FindIn(asset, settings, out); });
+    }
+
     if (!found) {
         out.Clear();
         return found;
@@ -305,7 +366,7 @@ Result<void> NameFinder::Find(const NameFindSettings& settings,
     return Result<void>::Success();
 }
 
-Result<void> NameFinder::CollectNames(Array<Name>& out) noexcept {
+Result<void> NameFinder::CollectNames(Array<NameTextId>& out) noexcept {
     out.Clear();
     NameTextSet known(allocator_);
     auto collected = ForEach([&](const NamedAsset& asset) noexcept -> Result<void> {
@@ -331,33 +392,9 @@ Result<void> NameFinder::CollectNames(Array<Name>& out) noexcept {
         return collected;
     }
 
-    // 비교마다 이름을 푸는 대신 글을 한 번만 붙잡는다.
-    struct Named {
-        Name name{};
-        NameLease lease{};
-    };
-
-    Array<Named> sorted(allocator_);
-    for (const Name name : out) {
-        auto lease = Names().Acquire(name);
-        if (!lease) {
-            out.Clear();
-            return Result<void>::Failure(lease.Error());
-        }
-
-        if (auto added = sorted.TryPushBack(Named{name, Move(lease.Value())}); !added) {
-            out.Clear();
-            return added;
-        }
-    }
-
-    sorted.Sort([](const Named& left, const Named& right) noexcept {
-        return CompareText(left.lease.View(), right.lease.View()) < 0;
+    out.Sort([this](NameTextId left, NameTextId right) noexcept {
+        return CompareText(texts_.At(left), texts_.At(right)) < 0;
     });
-    for (usize index = 0; index < sorted.Size(); ++index) {
-        out[index] = sorted[index].name;
-    }
-
     return Result<void>::Success();
 }
 

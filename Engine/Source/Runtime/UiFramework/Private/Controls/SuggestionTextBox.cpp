@@ -12,6 +12,7 @@
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -160,6 +161,7 @@ void SuggestionTextBox::CloseList() noexcept {
     }
 
     rows_.Clear();
+    scroll_.Reset();
     selected_ = -1;
 }
 
@@ -167,6 +169,10 @@ void SuggestionTextBox::ApplySelection() noexcept {
     SetEditorText(selected_ >= 0 ? suggestions_[static_cast<usize>(selected_)].View()
                                  : original_.View());
     UpdateRowHighlight();
+    if (scroll_ && selected_ >= 0 && static_cast<usize>(selected_) < rows_.Size()) {
+        scroll_->RequestScrollIntoView(rows_[static_cast<usize>(selected_)],
+                                       ScrollIntoViewAlignment::Nearest);
+    }
 }
 
 void SuggestionTextBox::CommitSuggestion(usize index) noexcept {
@@ -265,8 +271,9 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
     const float popupPadding = FindMetric(SuggestionPopupPaddingMetric);
     auto border = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     auto cap = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
+    auto scroll = SharedPtr<ScrollView>::TryMake(allocator_, allocator_);
     auto column = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
-    if (!border || !cap || !column) {
+    if (!border || !cap || !scroll || !column) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -347,7 +354,11 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
     auto built =
         cap.Value()->SetSizeRange({}, {NumericLimits<float>::Max(), SuggestionListMaxHeight});
     if (built) {
-        built = cap.Value()->TryAddChild(column.Value());
+        built = scroll.Value()->Construct({.content = column.Value()});
+    }
+
+    if (built) {
+        built = cap.Value()->TryAddChild(scroll.Value());
     }
 
     if (built) {
@@ -366,6 +377,7 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
         return Result<SharedPtr<Element>>::Failure(built.Error());
     }
 
+    scroll_ = Move(scroll.Value());
     UpdateRowHighlight();
     return Result<SharedPtr<Element>>::Success(border.Value());
 }

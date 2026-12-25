@@ -3,6 +3,7 @@
 #include "../EditorMeshLog.h"
 #include "NameFindRow.h"
 
+#include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -194,9 +195,7 @@ int32 NameFindList::Compare(const NameFindResult& a, const NameFindResult& b,
         const usize right = b.names.Size() + b.morphs.Size() + b.parameters.Size();
         order = left == right ? 0 : (left < right ? -1 : 1);
     } else if (column == NameFindTypeColumn) {
-        const Text left = TypeText(a.type);
-        const Text right = TypeText(b.type);
-        order = CompareIgnoringAsciiCase(left.SourcePattern(), right.SourcePattern());
+        order = CompareIgnoringAsciiCase(TypePattern(a.type), TypePattern(b.type));
     }
 
     return order != 0 ? order : CompareIgnoringAsciiCase(a.path.View(), b.path.View());
@@ -266,6 +265,11 @@ void NameFindList::SetSort(usize column, ui::ColumnSortMode mode) noexcept {
     Sync();
 }
 
+StringView NameFindList::TypePattern(TypeId type) const noexcept {
+    const AssetKindDesc* const kind = args_.kinds != nullptr ? args_.kinds->Find(type) : nullptr;
+    return kind != nullptr ? kind->displayName.SourcePattern() : StringView();
+}
+
 Text NameFindList::TypeText(TypeId type) const noexcept {
     const AssetKindDesc* const kind = args_.kinds != nullptr ? args_.kinds->Find(type) : nullptr;
     return kind != nullptr ? kind->displayName.Clone() : Text::FromValue(StringView());
@@ -283,9 +287,16 @@ const NameFindResult* NameFindList::ItemOf(uint64 key) const noexcept {
 }
 
 Result<void> NameFindList::CollectSelected(Array<AssetId>& out) const noexcept {
+    HashSet<uint64> selected(allocator_);
+    for (const uint64 key : list_->SelectedKeys()) {
+        if (!selected.Add(key)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
     const Span<const NameFindResult> results = State().Results();
     for (const Shown& shown : shown_) {
-        if (shown.result < results.Size() && list_->IsSelected(shown.key)) {
+        if (shown.result < results.Size() && selected.Contains(shown.key)) {
             if (auto added = out.TryPushBack(results[shown.result].id); !added) {
                 return added;
             }

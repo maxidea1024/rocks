@@ -85,10 +85,14 @@ private:
     Result<void> BuildColumn() noexcept;
 
     void SetKind(AnimationNameKind kind) noexcept;
-    void HandleText(Field field, StringView text) noexcept;
+    // 두 칸의 글을 상태에 옮긴다. 화살표로 제안을 고르는 동안의 글은 알림이 없으므로 보이는 동안
+    // 프레임마다 부른다.
+    void ReadTextBoxes() noexcept;
     void Suggest(StringView text, Array<String>& out) noexcept;
     // 글 칸과 도구 줄을 지금 종류의 조건에 맞춘다.
     void ShowSettings() noexcept;
+    // 스켈레톤 칸이 지금 고른 것을 보인다.
+    void ShowSkeleton() noexcept;
     // 바꿀 글을 쓸 수 없으면 까닭을 칸에 보인다.
     void ShowReplaceProblem() noexcept;
     void RequestFocus() noexcept;
@@ -100,6 +104,8 @@ private:
     // 도구 줄에 놓인 것이다. 넘침 메뉴의 것은 열 때마다 지금 값으로 만든다.
     SharedPtr<ui::TextComboBox> kindCombo_;
     SharedPtr<InspectorAssetEntryBox> skeletonBox_;
+    // 넘침 메뉴에 마지막으로 만든 스켈레톤 칸이다.
+    WeakPtr<InspectorAssetEntryBox> menuSkeletonBox_;
     SharedPtr<ui::SuggestionTextBox> findBox_;
     SharedPtr<ui::SuggestionTextBox> replaceBox_;
     SharedPtr<NameFindList> list_;

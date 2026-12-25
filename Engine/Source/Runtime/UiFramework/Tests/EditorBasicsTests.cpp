@@ -1245,6 +1245,45 @@ TEST(UiFramework_SuggestionTextBoxKeyboard) {
     CHECK(commits == 2 && committed.View() == "last" && !box.Value()->IsShowingSuggestions());
 }
 
+// 긴 목록은 상한 높이 안에서 스크롤하고, 키로 고른 제안을 보이는 자리로 옮긴다.
+TEST(UiFramework_SuggestionTextBoxScrollsToSelection) {
+    constexpr usize SuggestionCount = 60;
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto box = SharedPtr<SuggestionTextBox>::TryMake(bench.allocator, bench.allocator, bench.shaper,
+                                                     Platform{});
+    REQUIRE(bench.shaper && box);
+    REQUIRE(box.Value()->Initialize(
+        {.fontSize = TestFontSize,
+         .onShowingHistory =
+             SuggestionTextBox::HistoryFactory::CreateLambda([&bench](Array<String>& out) noexcept {
+                 for (usize index = 0; index < SuggestionCount; ++index) {
+                     String word(bench.allocator);
+                     if (word.TryAssign("suggestion")) {
+                         (void)out.TryPushBack(Move(word));
+                     }
+                 }
+             })}));
+    REQUIRE(bench.Make(box.Value()));
+    REQUIRE(bench.app.SetFocus(0, *box.Value()->Box()));
+    // 맨 위 행을 기준으로 그 행이 상한 높이 안에 있는지다.
+    const auto rowTop = [&box](usize index) noexcept {
+        return box.Value()->SuggestionRow(index)->GetGeometry().render.Apply({}).y;
+    };
+    REQUIRE(PressKey(bench, input::Key::Down));
+    REQUIRE(bench.Frame() && bench.Frame() && box.Value()->SuggestionRow(0) != nullptr);
+    CHECK(box.Value()->SelectedSuggestion() == 0);
+    const float listTop = rowTop(0);
+    CHECK(rowTop(SuggestionCount - 1) > listTop + SuggestionListMaxHeight);
+    // 첫 제안에서 ↑ 두 번은 원문을 지나 마지막 제안이다.
+    REQUIRE(PressKey(bench, input::Key::Up));
+    REQUIRE(PressKey(bench, input::Key::Up));
+    REQUIRE(bench.Frame() && bench.Frame());
+    CHECK(box.Value()->SelectedSuggestion() == static_cast<int32>(SuggestionCount) - 1);
+    CHECK(rowTop(SuggestionCount - 1) < listTop + SuggestionListMaxHeight &&
+          rowTop(SuggestionCount - 1) > listTop);
+}
+
 namespace {
 
 // 깊은 사슬 원본이다: 마디 k(1..DeepTreeDepth)는 자식 [k + 1, 잎]을 가진다 — 사슬 자식에는 늘 뒤

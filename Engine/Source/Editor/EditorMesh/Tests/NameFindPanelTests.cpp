@@ -13,6 +13,7 @@
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/SuggestionTextBox.h>
@@ -20,6 +21,7 @@
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Menus/MenuRow.h>
 
 // Find/Replace 탭의 화면 시험이다(Docs/Design/MeshEditor 17.12절 MX9h2 1–5).
 namespace name_find_panel_tests_file {
@@ -203,6 +205,49 @@ TEST(NameFindPanel_FocusesTheFindBox) {
         }));
     bench.Frames();
     CHECK(bench.Lists(""));
+}
+
+// 제안을 누르면 그 글로 바로 찾고, 화살표로 고르는 동안에도 칸의 글로 찾는다.
+TEST(NameFindPanel_FindsTheSuggestion) {
+    PanelBench bench;
+    REQUIRE(bench.ready);
+    ui::SuggestionTextBox& box = *bench.Panel().FindBox();
+    bench.Type("smile");
+    CHECK(bench.Lists("Body BodySkeleton Wave"));
+    REQUIRE(box.SuggestionRow(0) != nullptr && box.Suggestions().Size() == 3 &&
+            box.Suggestions()[1].View() == "Smile_L");
+    bench.Click(*box.SuggestionRow(1));
+    CHECK(!box.IsShowingSuggestions() && box.GetText() == "Smile_L" &&
+          bench.State().Settings().find.View() == "Smile_L" && bench.Lists("Body"));
+    ui::SuggestionTextBox& replace = *bench.Panel().ReplaceBox();
+    REQUIRE(bench.app.SetFocus(SectionTestUser, *replace.Box()));
+    REQUIRE(bench.app.RouteKey(SectionTestUser, input::InputEvent::KeyDown(input::Key::Down)));
+    bench.Frames();
+    CHECK(replace.GetText() == "Blink" && bench.State().Settings().replace.View() == "Blink");
+}
+
+// 스켈레톤 칸은 고른 것과 비운 것을 바로 보인다.
+TEST(NameFindPanel_ShowsTheSkeleton) {
+    PanelBench bench;
+    REQUIRE(bench.ready && bench.Find("smile"));
+    const auto shows = [&bench](StringView expected) noexcept {
+        return FindText(bench.Panel().SkeletonBox(), expected) != nullptr;
+    };
+    CHECK(shows("None") && !shows("BodySkeleton"));
+    bench.State().SetSkeleton(FixedId(BodySkeletonId));
+    bench.Frames();
+    REQUIRE(shows("BodySkeleton"));
+    auto* const combo = FindPart<ui::ComboButton>(
+        bench.Panel().SkeletonBox(), [](const ui::ComboButton&) noexcept { return true; });
+    REQUIRE(combo != nullptr && combo->Open());
+    bench.Frames();
+    auto* const clear =
+        FindPart<ui::MenuRow>(combo->MenuContent(), [](const ui::MenuRow& row) noexcept {
+            return row.LabelText() == "Clear";
+        });
+    REQUIRE(clear != nullptr);
+    clear->Invoke();
+    CHECK(bench.State().Settings().skeleton.IsNull() && shows("None"));
 }
 
 TEST(NameFindPanel_TogglesOptions) {

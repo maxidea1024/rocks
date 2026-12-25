@@ -72,18 +72,38 @@ NamePool& NamedAssetReader::Names() const noexcept {
 }
 
 Result<void> NamedAssetReader::ReadTags(const AssetIndexEntry& entry, StringView key,
-                                        Array<Name>& out) noexcept {
+                                        Array<NameTextId>& out) noexcept {
     for (const PackageTag& tag : entry.tags) {
         if (tag.key.View() != key) {
             continue;
         }
 
-        const auto name = Names().TryIntern(tag.value.View());
-        if (!name) {
-            return Result<void>::Failure(name.Error());
+        const auto text = texts_.Add(tag.value.View());
+        if (!text) {
+            return Result<void>::Failure(text.Error());
         }
 
-        if (auto added = out.TryPushBack(name.Value()); !added) {
+        if (auto added = out.TryPushBack(text.Value()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> NamedAssetReader::AddTexts(Span<const Name> names, Array<NameTextId>& out) noexcept {
+    for (const Name name : names) {
+        const auto lease = Names().Acquire(name);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        const auto text = texts_.Add(lease.Value().View());
+        if (!text) {
+            return Result<void>::Failure(text.Error());
+        }
+
+        if (auto added = out.TryPushBack(text.Value()); !added) {
             return added;
         }
     }
@@ -164,15 +184,19 @@ Result<void> NamedAssetReader::ReadOpen(const EditorPackageInfo& info, Animation
 
 Result<void> NamedAssetReader::ReadSkeleton(ObjectHandle object, NamedAsset& out) noexcept {
     out.skeleton = out.id;
-    return WithValue<Skeleton>(packages_, object, [&out](const Skeleton& skeleton) noexcept {
-        return CollectCurveInfoNames(skeleton.curves.View(), out.names);
+    Array<Name> names(allocator_);
+    auto read = WithValue<Skeleton>(packages_, object, [&names](const Skeleton& value) noexcept {
+        return CollectCurveInfoNames(value.curves.View(), names);
     });
+    return read ? AddTexts(names.View(), out.names) : Move(read);
 }
 
 Result<void> NamedAssetReader::ReadMesh(ObjectHandle object, NamedAsset& out) noexcept {
     // 값을 빌린 동안에는 다른 객체를 찾지 않는다.
     ObjectHandle skeleton{};
     Array<ObjectHandle> materials(allocator_);
+    Array<Name> names(allocator_);
+    Array<Name> morphs(allocator_);
     auto read = WithValue<SkeletalMesh>(
         packages_, object, [&](const SkeletalMesh& mesh) noexcept -> Result<void> {
             skeleton = mesh.skeleton.Handle();
@@ -184,9 +208,17 @@ Result<void> NamedAssetReader::ReadMesh(ObjectHandle object, NamedAsset& out) no
                 }
             }
 
-            auto names = CollectCurveInfoNames(mesh.curves.View(), out.names);
-            return names ? CollectMorphTargetNames(mesh, Names(), out.morphs) : Move(names);
+            auto collected = CollectCurveInfoNames(mesh.curves.View(), names);
+            return collected ? CollectMorphTargetNames(mesh, Names(), morphs) : Move(collected);
         });
+    if (read) {
+        read = AddTexts(names.View(), out.names);
+    }
+
+    if (read) {
+        read = AddTexts(morphs.View(), out.morphs);
+    }
+
     if (!read) {
         return read;
     }
@@ -212,11 +244,16 @@ Result<void> NamedAssetReader::ReadMesh(ObjectHandle object, NamedAsset& out) no
 Result<void> NamedAssetReader::ReadClip(ObjectHandle object, AnimationNameKind kind,
                                         NamedAsset& out) noexcept {
     ObjectHandle skeleton{};
+    Array<Name> names(allocator_);
     auto read =
         WithValue<AnimationClip>(packages_, object, [&](const AnimationClip& clip) noexcept {
             skeleton = clip.skeleton.Handle();
-            return CollectClipNames(clip, kind, out.names);
+            return CollectClipNames(clip, kind, names);
         });
+    if (read) {
+        read = AddTexts(names.View(), out.names);
+    }
+
     if (!read) {
         return read;
     }
@@ -298,7 +335,7 @@ Result<AssetId> NamedAssetReader::FindBaseMaterial(AssetId material) noexcept {
     return Result<AssetId>::Success(AssetId{});
 }
 
-Result<void> NamedAssetReader::ReadParameters(AssetId material, Array<Name>& out) noexcept {
+Result<void> NamedAssetReader::ReadParameters(AssetId material, Array<NameTextId>& out) noexcept {
     const auto base = FindBaseMaterial(material);
     if (!base || base.Value().IsNull()) {
         return base ? Result<void>::Success() : Result<void>::Failure(base.Error());
@@ -317,9 +354,11 @@ Result<void> NamedAssetReader::ReadParameters(AssetId material, Array<Name>& out
         return Result<void>::Failure(object.Error());
     }
 
-    return WithValue<Material>(packages_, object.Value(), [&](const Material& value) noexcept {
-        return CollectMaterialScalarParameterNames(Names(), value.graph, out);
+    Array<Name> names(allocator_);
+    auto read = WithValue<Material>(packages_, object.Value(), [&](const Material& value) noexcept {
+        return CollectMaterialScalarParameterNames(Names(), value.graph, names);
     });
+    return read ? AddTexts(names.View(), out) : Move(read);
 }
 
 } // namespace rocks::editor

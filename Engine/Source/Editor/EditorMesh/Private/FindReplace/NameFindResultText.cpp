@@ -2,7 +2,6 @@
 
 #include <Core/Containers/Span.h>
 #include <Core/Move.h>
-#include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
 
@@ -18,17 +17,13 @@ constexpr TextLiteral ParametersText =
 constexpr TextLiteral JoinText = Invariant("{Shown}, {Next}");
 constexpr StringView Separator = ", ";
 
-Result<Text> JoinNames(Allocator& allocator, NamePool& names, Span<const Name> list) noexcept {
+Result<Text> JoinNames(Allocator& allocator, const NameTextTable& texts,
+                       Span<const NameTextId> list) noexcept {
     StringBuilder text(allocator);
     for (usize index = 0; index < list.Size(); ++index) {
-        const auto lease = names.Acquire(list[index]);
-        if (!lease) {
-            return Result<Text>::Failure(lease.Error());
-        }
-
         auto added = index != 0 ? text.TryAppend(Separator) : Result<void>::Success();
         if (added) {
-            added = text.TryAppend(lease.Value().View());
+            added = text.TryAppend(texts.At(list[index]));
         }
 
         if (!added) {
@@ -45,20 +40,20 @@ Result<Text> JoinNames(Allocator& allocator, NamePool& names, Span<const Name> l
 
 using namespace name_find_result_text_file;
 
-Result<Text> MakeNameFindResultText(Allocator& allocator, NamePool& names,
+Result<Text> MakeNameFindResultText(Allocator& allocator, const NameTextTable& texts,
                                     const NameFindResult& result) noexcept {
-    auto shown = JoinNames(allocator, names, result.names.View());
+    auto shown = JoinNames(allocator, texts, result.names.View());
     if (!shown) {
         return shown;
     }
 
     Text text = Move(shown.Value());
-    const auto append = [&](const TextLiteral& pattern, Span<const Name> list) noexcept {
+    const auto append = [&](const TextLiteral& pattern, Span<const NameTextId> list) noexcept {
         if (list.IsEmpty()) {
             return Result<void>::Success();
         }
 
-        const auto joined = JoinNames(allocator, names, list);
+        const auto joined = JoinNames(allocator, texts, list);
         if (!joined) {
             return Result<void>::Failure(joined.Error());
         }

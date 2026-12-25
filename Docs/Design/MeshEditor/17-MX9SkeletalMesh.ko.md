@@ -373,22 +373,28 @@ UE Persona의 "Find/Replace" 탭이다(`Persona/Private/SAnimAssetFindReplace.cp
 
 ### MX9h2 — 탭과 찾기
 
-1. **자리.** 뷰포트 아래 묶음의 "Find/Replace"다("This tab lets you search and replace curve and notify names across multiple assets"). 처음에는 닫혀 있고 Window 메뉴로 연다. 열면 찾는 칸에 초점을 둔다. 스킨 메시의 배치 판을 7로 올린다.
+1. **자리.** 뷰포트 아래 묶음의 "Find/Replace"다. UE의 탭 도움말("This tab lets you search and replace curve and notify names across multiple assets")은 독의 탭이 아직 도움말을 받지 않아 붙이지 않는다. 처음에는 닫혀 있고 Window 메뉴로 연다. 열면 찾는 칸에 초점을 둔다. 스킨 메시의 배치 판을 7로 올린다.
 2. **도구 줄.** 왼쪽부터 "Find:"와 종류 콤보(Curves·Notifies·Sync Markers), "Refresh"("Refresh search results."), "Match Case"("Whether to match case when searching."), "Match Whole Word"("Whether to match the whole word or just part of the word when searching."), "Skeleton"과 에셋 칸("Choose a Skeleton asset to filter results by.")이다. Curves일 때만 "Morph Targets"("Whether to search morph targets in skeletal meshes while searching for curves.")와 "Materials"("Whether to search material parameters in skeletal meshes while searching for curves.")가 이어진다. 종류를 바꿔도 종류마다의 설정은 남는다.
-3. **글 칸.** "Find"와 "Replace With"다. 둘 다 그 종류의 이름을 모두 모은 목록에서 고를 수 있다(이름 차례). 바꿀 글이 이름이 될 수 없으면 칸에 까닭을 보인다.
+3. **글 칸.** "Find"와 "Replace With"다. 둘 다 그 종류의 이름을 모두 모은 목록에서 고를 수 있다(이름 차례, 한 번에 100개 — 더 있으면 글을 쳐서 좁힌다). 고르면 바로 그 글로 찾고, 화살표로 옮기는 동안에도 칸에 보이는 글로 찾는다. 바꿀 글이 이름이 될 수 없으면 칸에 까닭을 보인다.
 4. **결과.** 찾는 글이 비면 없다. 있으면 이름이 맞는 에셋의 목록이고, 열은 "Name", "Results"("The matching results that are in each asset"), 형식, 경로다. Results는 맞은 이름을 쉼표로 잇고, morph는 "Morph targets: ", 파라미터는 "Material parameters: "를 앞에 붙인다. 여럿을 고를 수 있고 두 번 누르면 그 에셋의 편집기를 연다.
    - 목록은 이 모듈의 것이다(`NameFindList`). UE는 에셋 선택기에 열을 더해 쓴다. Rocks의 선택기는 에셋 브라우저의 색인 모형으로 항목을 고르므로, 저장하지 않은 편집까지 읽은 결과를 넣으려면 모형을 둘 두어야 한다. 열을 누르면 정렬하고("Results"는 맞은 이름의 수), 처음은 이름 차례다. 아래에 항목 수와 고른 수를 보인다. 다시 찾아도 남은 에셋은 고른 채다. `/Engine` 에셋은 고칠 수 없으면 뺀다.
    - 열린 패키지는 지금 객체의 이름을 읽고, 닫힌 패키지는 태그를 읽는다. 저장하지 않은 편집도 결과에 나온다. 머티리얼 파라미터도 같다.
    - 태그가 없던 때 저장한 에셋은 다시 저장해야 나온다. UE의 "could not be indexed" 링크는 만들지 않는다(옛 에셋을 고려하지 않는다).
-5. **갱신.** 글과 조건을 바꾸거나 Refresh를 누르거나 색인이나 열린 에셋이 바뀌면 다음 프레임에 한 번 다시 찾는다.
+   - 이름의 글은 찾는 쪽의 테이블(`NameTextTable`)이 갖는다. 태그는 프로젝트의 모든 이름이라, 지울 수 없는 세션의 이름 풀에 넣지 않는다. 맞는지는 글마다 한 번만 본다.
+   - 읽지 못한 에셋은 빼고 에셋마다 한 번 Warning을 남긴다.
+5. **갱신.** 글과 조건을 바꾸거나 Refresh를 누르거나 색인이나 열린 에셋이 바뀌면 다음 프레임에 한 번 다시 찾는다. 찾는 글이 비면 에셋을 읽지 않는다.
 
 ### MX9h3 — 바꾸기와 지우기
 
 1. **단추.** 아래 오른쪽에 "Remove"("Remove selected items"), "Remove All"("Remove all matching items"), "Replace"("Replace selected items"), "Replace All"("Replace all matching items")이다. 앞의 것은 고른 에셋, All은 찾은 에셋 모두다. Replace는 바꿀 글이 비어 있거나 이름이 될 수 없으면 꺼진다. 대상이 없으면 모두 꺼진다.
 2. **흐름.** 대상 패키지를 열고(메시면 파라미터를 켰을 때 머티리얼까지), 에셋마다 계획을 만들고, 바뀌는 객체를 모두 실행 취소 기록 하나로 고친다("Replace {종류}", "Remove {종류}"). 여는 동안 진행 창 "Replacing {종류} in {수} Assets..."("Removing …")이 뜨고 취소할 수 있다. UE는 취소하면 앞의 에셋만 바뀐 채로 끝난다. Rocks는 고치기 전에 모두 열므로 취소하면 아무것도 바뀌지 않는다.
-3. **열린 패키지.** 바뀐 패키지는 열린 채 dirty로 남아 Save All이 저장한다(UE와 같다). 바뀌지 않은 패키지는 이 동작이 연 것만 닫는다.
-4. **못 고친 것.** 열지 못한 에셋, 읽기 전용 에셋, 거절한 이름이 있으면 나머지를 고치고 알림 하나로 센다: "{수} names in {수} assets could not be replaced." 까닭은 에셋마다 로그의 Warning에 남긴다. 기록이 실패하면 모두 되돌린다.
-5. **머티리얼.** 여러 메시가 한 머티리얼을 쓰면 한 번만 고친다. 머티리얼을 고치면 그 머티리얼을 쓰는 다른 메시에도 미친다. 인스턴스가 앞 이름으로 덮어쓴 값은 옮기지 않는다(UE와 같다 — 머티리얼 편집기에서 이름을 바꿀 때도 같다). UE는 부분 일치로 지울 때 파라미터 이름 대신 morph 이름을 쓴다. 결함으로 보고 따르지 않는다.
+   - 차례는 대상 모으기 → 열기(진행 창) → 계획 → 닫을 것 닫기 → 머티리얼의 그래프 세션 열기 → 기록이다. 머티리얼은 맞는 파라미터가 있는 것만 연다.
+   - 에셋의 객체는 `EditRecorded`가 통째로 기록하고, 머티리얼의 그래프 명령은 그 안에서 같은 실행 취소 기록에 든다. 바뀌는 것이 머티리얼뿐이면 기록을 직접 연다.
+   - 도는 동안에는 탭이 다시 찾지 않는다. 끝나면 한 번 다시 찾는다.
+3. **열린 패키지.** 바뀐 패키지는 열린 채 dirty로 남아 Save All이 저장한다(UE와 같다). 바뀌지 않은 패키지는 이 동작이 연 것만 고치기 전에 닫는다. 바뀔 패키지가 강하게 참조하는 패키지는 끊기지 않게 열어 둔다. 닫기는 `CloseTemporary`다: `CloseOpened`는 실행 취소 기록을 비운다. 기록이 실패해 되돌린 패키지는 열린 채 둔다(깨끗하다).
+4. **못 고친 것.** 열지 못한 에셋, 읽기 전용 에셋, 거절한 이름이 있으면 나머지를 고치고 알림 하나로 센다: "{수} names in {수} assets could not be replaced." 지우기면 "… could not be removed."다. 까닭은 에셋마다 로그의 Warning에 남긴다. 열지 못한 에셋의 이름은 색인의 태그에서 센다. 기록이 실패하면 모두 되돌리고 "The names could not be changed."를 알린다. 다른 편집이 열려 있을 때도 같다.
+5. **머티리얼.** 그래프 결합과 노드 등록부는 머티리얼 편집기의 것이라 `EditorMaterial`이 공개 모듈 API로 고치기를 맡는다(`EditorMaterialModuleApi::ParameterEditor()` → `MaterialParameterEditor`). 함수는 둘이다: `Open(package)`은 문서와 그래프 세션을 열고(실행 취소 기록이 쉬는 동안), `Change(package, changes, title)`는 열린 기록 안에서 이름을 바꾸거나(노드의 `parameterName`) 노드를 지운다(새 이름이 None). 머티리얼 편집기 창이 열려 있으면 같은 세션을 쓰므로 그래프가 바로 따라 바뀐다. 모듈이 없으면 머티리얼은 고치지 못한 것으로 센다. 같은 머티리얼의 다른 스칼라 파라미터와 이름이 겹치면 거절한다.
+   여러 메시가 한 머티리얼을 쓰면 한 번만 고친다. 머티리얼을 고치면 그 머티리얼을 쓰는 다른 메시에도 미친다. 인스턴스가 앞 이름으로 덮어쓴 값은 옮기지 않는다(UE와 같다 — 머티리얼 편집기에서 이름을 바꿀 때도 같다). UE는 부분 일치로 지울 때 파라미터 이름 대신 morph 이름을 쓴다. 결함으로 보고 따르지 않는다.
 6. **진입점.** Anim Curves 탭의 단추 줄에 "Find/Replace Curves..."("Find and replace curves across multiple assets")를, 문맥 메뉴에 "Find Curve Uses"("Open the find/replace tab to find all uses of this curve", F3, 하나일 때)를 더한다. 앞의 것은 탭을 Curves로 연다. 뒤의 것은 고른 커브를 찾는 글로 넣고 전체 일치를 켠다.
 
 ### 시험
@@ -397,6 +403,7 @@ UE Persona의 "Find/Replace" 탭이다(`Persona/Private/SAnimAssetFindReplace.cp
 - 계획: 전체·부분·대소문자, 이름 여럿이 이어 바뀌기, 겹침의 거절과 합치기, 거절이 다른 거절을 부르는 때, 대소문자만 바꾸기, 이름이 될 수 없는 글.
 - 데이터: 종류마다 바꾸기와 지우기, 나머지 값이 그대로, `timeStretchCurve`.
 - 찾기: 열린 에셋과 닫힌 에셋, 스켈레톤 거르기, morph와 파라미터의 켜고 끄기, 인스턴스를 거친 머티리얼, 빈 글.
-- 바꾸기: 여러 에셋의 실행 취소 하나, 읽기 전용이 섞인 것, 취소, 같은 머티리얼을 쓰는 두 메시, 바뀌지 않은 패키지를 닫음.
+- 바꾸기: 여러 에셋의 실행 취소 하나, 읽기 전용이 섞인 것, 취소, 같은 머티리얼을 쓰는 두 메시, 바뀌지 않은 패키지를 닫음, 바뀔 패키지가 참조하는 패키지는 남음, 기록 실패의 되돌리기.
+- 머티리얼 파라미터(`EditorMaterial`): 두 종류의 노드, 하위 그래프, 이름과 지우기, 나머지 속성이 그대로, 실행 취소, 세션 없이 고치기의 거절.
 - 탭: 단추의 켜짐, 고른 것과 모두, 진입점 둘, 종류마다 남는 설정.
 - self-test 캡처: `SkeletalMeshFindReplace.ppm`.

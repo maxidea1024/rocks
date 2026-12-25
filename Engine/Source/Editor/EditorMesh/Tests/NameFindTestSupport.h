@@ -180,15 +180,13 @@ struct NameScene {
 
 // 찾은 것을 "Body: Smile_L | Blink | SmileGlow; Wave: Smile"처럼 잇는다. 뒤의 둘은 morph와
 // 파라미터이고, 뒤에서부터 비면 줄인다.
-inline bool ShowResults(NamePool& names, Span<const NameFindResult> results,
+inline bool ShowResults(const editor::NameTextTable& texts, Span<const NameFindResult> results,
                         StringView expected) noexcept {
     SystemAllocator allocator;
     StringBuilder text(allocator);
-    const auto append = [&names, &text](Span<const Name> list) noexcept {
+    const auto append = [&texts, &text](Span<const editor::NameTextId> list) noexcept {
         for (usize index = 0; index < list.Size(); ++index) {
-            const auto name = names.Acquire(list[index]);
-            if (!name || (index != 0 && !text.TryAppend(",")) ||
-                !text.TryAppend(name.Value().View())) {
+            if ((index != 0 && !text.TryAppend(",")) || !text.TryAppend(texts.At(list[index]))) {
                 return false;
             }
         }

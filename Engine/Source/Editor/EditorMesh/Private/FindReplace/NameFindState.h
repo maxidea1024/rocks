@@ -3,6 +3,7 @@
 #include "NameFindResult.h"
 #include "NameFindSettings.h"
 #include "NameFinder.h"
+#include "NameTextTable.h"
 
 #include <AnimationTools/AnimationNameEditing.h>
 #include <Base/Types.h>
@@ -10,7 +11,6 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
-#include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
@@ -19,7 +19,6 @@
 namespace rocks {
 
 class EditorPackageSet;
-class NamePool;
 
 } // namespace rocks
 
@@ -48,8 +47,10 @@ public:
     // 에셋을 그만 읽는다. 결과가 비고, 그 뒤로는 낡지 않는다. packages가 사라지기 전에 부른다.
     void Release() noexcept;
 
-    // 결과의 이름을 읽을 풀이다. Release 뒤에는 null이다.
-    NamePool* Names() const noexcept;
+    // 결과의 이름을 읽을 테이블이다.
+    const NameTextTable& Texts() const noexcept {
+        return finder_.Texts();
+    }
 
     AnimationNameKind Kind() const noexcept {
         return kind_;
@@ -79,7 +80,8 @@ public:
     // 결과가 조건이나 에셋보다 낡았는지다. 앞의 Update가 실패했으면 에셋이나 조건이 바뀔 때까지
     // 거짓이다.
     bool IsStale() const noexcept;
-    // 낡았으면 다시 찾는다. 실패하면 결과가 빈다. 오류: NameFinder의 오류, Release 뒤 NotReady.
+    // 낡았으면 다시 찾는다. 찾는 글이 비면 에셋을 읽지 않는다. 실패하면 결과가 빈다. 오류:
+    // NameFinder의 오류, Release 뒤 NotReady.
     Result<void> Update() noexcept;
 
     Span<const NameFindResult> Results() const noexcept {
@@ -108,7 +110,7 @@ private:
     NameFindSettings settings_[AnimationNameKindCount];
     Array<NameFindResult> results_;
     // 제안할 이름이다. 물을 때 채우고, 다시 모으면 비운다.
-    Array<Name> names_;
+    Array<NameTextId> names_;
     bool namesReady_ = false;
     bool dirty_ = true;
     uint64 stamp_ = 0;

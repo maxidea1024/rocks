@@ -13,9 +13,11 @@ class EditableTextBox;
 class ErrorReporter;
 class Frame;
 class MenuAnchor;
+class ScrollView;
 class TextShaper;
 
-// 제안 상자 값이다(UE SSuggestionTextBox: 목록 최대 높이 250, 팝업 여백 2).
+// 제안 상자 값이다(UE SSuggestionTextBox: 목록 최대 높이 250, 팝업 여백 2). 더 긴 목록은
+// 스크롤하고, 키로 고른 제안은 보이는 자리로 옮긴다.
 inline constexpr float SuggestionListMaxHeight = 250;
 
 // 제안 상자다(Docs/Design/UiToolkit 31.7절 — UE SSuggestionTextBox 199–419행): 편집 상자 + 아래
@@ -95,6 +97,8 @@ private:
     SharedPtr<MenuAnchor> anchor_;
     Array<String> suggestions_;
     Array<SharedPtr<Frame>> rows_;
+    // 팝업의 스크롤 영역이다(닫히면 비운다).
+    SharedPtr<ScrollView> scroll_;
     String original_;
     int32 selected_ = -1;
     float fontSize_ = 0;

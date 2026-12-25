@@ -4,8 +4,6 @@
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Move.h>
-#include <Core/Text/NamePool.h>
-#include <Object/ObjectRegistry.h>
 
 namespace rocks::editor {
 
@@ -22,10 +20,6 @@ void NameFindState::Release() noexcept {
     packages_ = nullptr;
     results_.Clear();
     names_.Clear();
-}
-
-NamePool* NameFindState::Names() const noexcept {
-    return packages_ != nullptr ? packages_->Registry().Names() : nullptr;
 }
 
 void NameFindState::SetKind(AnimationNameKind kind) noexcept {
@@ -113,6 +107,11 @@ Result<void> NameFindState::Update() noexcept {
     // 실패해도 같은 에셋을 프레임마다 다시 읽지 않는다.
     dirty_ = false;
     stamp_ = finder_.SourceStamp();
+    if (Settings().find.IsEmpty()) {
+        results_.Clear();
+        return Result<void>::Success();
+    }
+
     auto found = Collect();
     if (found) {
         found = finder_.Find(Settings(), results_);
@@ -153,14 +152,8 @@ Result<void> NameFindState::Suggest(StringView text, Array<String>& out) noexcep
         namesReady_ = true;
     }
 
-    NamePool& names = *Names();
-    for (const Name name : names_) {
-        const auto lease = names.Acquire(name);
-        if (!lease) {
-            return Result<void>::Failure(lease.Error());
-        }
-
-        const StringView candidate = lease.Value().View();
+    for (const NameTextId name : names_) {
+        const StringView candidate = Texts().At(name);
         if (candidate == text || !candidate.Contains(text)) {
             continue;
         }
