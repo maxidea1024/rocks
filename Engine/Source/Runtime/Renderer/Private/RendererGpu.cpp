@@ -1119,6 +1119,15 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // Stationary Light Overlap(Ignis 14.19.4절)은 개발 전용이다(NotFound면 렌더러가 그 view를
+    // Lit으로 바꾼다).
+    StationaryLightOverlapShaders stationaryLightOverlap;
+    if (auto opened =
+            OpenStationaryLightOverlap(*allocator_, shaders, slots, stationaryLightOverlap);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 구운 조명의 화면 AO(30.6.8절 RS7e3): Deferred와 같이 쿠킹된다(NotFound면 구운 조명이 있는
     // Deferred view에서 알린다).
     StaticAmbientOcclusionShaders staticAmbientOcclusion;
@@ -1686,6 +1695,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     waterCompositeOpen_ = waterCompositeOpen;
     waterCompositeMissingReported_ = false;
     ambientCubemapComposite_ = Move(ambientCubemapComposite);
+    stationaryLightOverlap_ = Move(stationaryLightOverlap);
+    stationaryLightOverlapMissingReported_ = false;
     ambientCubemapCompositeMissingReported_ = false;
     staticAmbientOcclusion_ = Move(staticAmbientOcclusion);
     staticAmbientOcclusionMissingReported_ = false;
@@ -3054,6 +3065,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     waterComposite_ = SingleLayerWaterCompositeShaders{};
     waterCompositeOpen_ = false;
     ambientCubemapComposite_ = AmbientCubemapCompositeShaders{};
+    stationaryLightOverlap_ = StationaryLightOverlapShaders{};
     staticAmbientOcclusion_ = StaticAmbientOcclusionShaders{};
     layeredGBufferResolve_ = LayeredGBufferResolveShaders{};
     layeredClosureLighting_ = DeferredLightingShaders{};
@@ -6870,7 +6882,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     // view MSAA 표본 수다(31.9절 RS8b2 — Forward+ 주 view만 렌더러 수). View 상수 msaaSampleCount도
     // 이 값이다(31.10절 RS8c1).
-    const auto viewSampleCount = [&](const RenderViewResult& view) noexcept {
+    const auto viewSampleCount = [&](const RenderViewResult& view) noexcept -> uint32 {
+        // 겹침 pass는 1표본 깊이를 읽는다(Ignis 14.19.4절).
+        if (view.view.stationaryLightOverlap) {
+            return 1;
+        }
+
         const ViewMaterialSupport support = viewMaterialSupport(view);
         return RendererViewMsaaSampleCount(
             msaaSamples_, view.view.renderPath == RenderPath::Deferred,
@@ -9216,9 +9233,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 집합의 조명 pass도) 있어야 머티리얼 pass를 그린다. 아니면 그 view는 머티리얼 pass
         // 없이(sceneColor 없음) 렌더러마다 경로별 Error 한 번이다(조용히 다른 경로로 바꾸지
         // 않는다).
-        // 보기 모드 view(Wireframe — 42.5c절 RN6c, Lightmap Density — Ignis 14.19.3절)는 렌더
-        // 경로와 무관하게 pass 하나로 장면 색을 만든다(GBuffer·조명·prepass·decal 없음 — UE도 따로
-        // 지운 대상에 그 pass만 그린다).
+        // 보기 모드 view(Wireframe — 42.5c절 RN6c, Lightmap Density — Ignis 14.19.3절,
+        // Stationary Light Overlap — 14.19.4절)는 렌더 경로와 무관하게 pass 하나로 장면 색을
+        // 만든다(GBuffer·조명·decal 없음 — UE도 따로 지운 대상에 그 pass만 그린다). prepass는
+        // Stationary Light Overlap만 그린다.
         const bool viewModePassView = view.view.IsViewModePass();
         const bool deferred = !viewModePassView && view.view.renderPath == RenderPath::Deferred;
         const ViewMaterialSupport support = viewMaterialSupport(view);
@@ -9529,8 +9547,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             msaaDeferredReported_ = true;
         }
 
-        prepass = !viewModePassView && (desc_.depthPrepass || !drawMaterials ||
-                                        dbufferForcesPrepass || viewSamples > 1 || layeredView);
+        const bool overlapView = view.view.stationaryLightOverlap;
+        prepass = overlapView ||
+                  (!viewModePassView && (desc_.depthPrepass || !drawMaterials ||
+                                         dbufferForcesPrepass || viewSamples > 1 || layeredView));
 
         // view 사각형만 그린다(텍스처는 bufferSize, 투영은 renderSize — 22.4절).
         MeshPassRecord record{{},
@@ -11204,6 +11224,40 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Success();
         };
 
+        // Stationary Light Overlap(Ignis 14.19.4절): depth prepass의 깊이에서 광원을 센다.
+        const auto addStationaryLightOverlap = [&]() noexcept -> Result<void> {
+            const RenderLightTable& lights = renderScene->Lights();
+            if (!lights.HasStationaryLightOverlap() && !stationaryLightOverlapMissingReported_) {
+                stationaryLightOverlapMissingReported_ = true;
+                Log::Warning(LogRenderer,
+                             "The scene has no stationary light overlap list (only the editor "
+                             "provides it); Stationary Light Overlap views stay black");
+            }
+
+            graphics::TextureDesc colorDesc;
+            colorDesc.width = depthDesc.width;
+            colorDesc.height = depthDesc.height;
+            colorDesc.format = RendererSceneColorFormat;
+            colorDesc.usage = SceneColorUsageFor(device, view, viewSamples);
+            auto sceneColor = graph.CreateTexture(colorDesc, "SceneColor");
+            if (!sceneColor) {
+                return Result<void>::Failure(sceneColor.Error());
+            }
+
+            StationaryLightOverlapInputs inputs;
+            inputs.sceneColor = sceneColor.Value();
+            inputs.depth = depth.Value();
+            inputs.bindings = &bindings;
+            inputs.viewRectMin = view.view.viewRectMin;
+            inputs.renderSize = view.view.renderSize;
+            inputs.cameraLocation = view.view.cameraLocation;
+            inputs.hasLights = lights.HasStationaryLightOverlap();
+            inputs.lights = lights.StationaryLightOverlap();
+            output.sceneColor = sceneColor.Value();
+            return AddStationaryLightOverlapPass(graph, cache, *shaders_, stationaryLightOverlap_,
+                                                 inputs);
+        };
+
         // custom depth(51.9.5절 PP6b — UE FCustomDepthPassMeshProcessor): 켠 물체를 장면과 따로 된
         // 1표본 깊이·스텐실에 그린다. 장면 깊이와 비교하지 않고 간추리지 않으므로 가려진 물체도
         // 남는다. 켠 물체가 이 view에 없으면 pass가 없다(읽는 쪽은 빈 1×1).
@@ -11512,8 +11566,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // prepass 끔: base pass가 깊이를 만든다(velocity·HZB가 그 깊이를 읽는다). 보기 모드
-        // view는 base pass 대신 그 pass다(42.5c절 RN6c, Ignis 14.19.3절).
-        if (viewModePassView) {
+        // view는 base pass 대신 그 pass다(42.5c절 RN6c, Ignis 14.19.3·14.19.4절).
+        if (overlapView) {
+            if (auto added = addStationaryLightOverlap(); !added) {
+                return added;
+            }
+        } else if (viewModePassView) {
             if (auto added = addViewModePass(); !added) {
                 return added;
             }
@@ -11730,7 +11788,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         // prepass 켬: base pass는 velocity·HZB·Forward+ 화면 AO 뒤다(23.5절 순서 — prepass →
         // velocity → HZB → base).
-        if (drawMaterials && prepass) {
+        if (drawMaterials && prepass && !viewModePassView) {
             if (auto added = addBasePass(); !added) {
                 return added;
             }

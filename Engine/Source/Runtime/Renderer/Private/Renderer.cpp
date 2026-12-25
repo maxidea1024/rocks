@@ -1317,6 +1317,22 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             }
         }
 
+        // Stationary Light Overlap도 개발 전용 셰이더다(Ignis 14.19.4절).
+        if (desc.viewMode == RenderViewMode::StationaryLightOverlap &&
+            !stationaryLightOverlapShaders_) {
+            lowered = desc;
+            lowered.viewMode = RenderViewMode::Lit;
+            effective = &lowered;
+            if (!stationaryLightOverlapUnsupportedReported_) {
+                stationaryLightOverlapUnsupportedReported_ = true;
+                Log::Error(LogRenderer,
+                           "Stationary Light Overlap view mode needs the development shaders of "
+                           "the engine shader library; the view {Index}:{Generation} is drawn as "
+                           "Lit",
+                           desc.id.slot.index, desc.id.slot.generation);
+            }
+        }
+
         auto made = MakeRenderView(*effective);
         if (made) {
             captureSubsurfaceTransmittanceDistance_ = made.Value().subsurfaceTransmittanceDistance;
@@ -2082,6 +2098,11 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             continue;
         }
 
+        // Stationary Light Overlap view(Ignis 14.19.4절)는 depth만 그린다.
+        if (result.view.stationaryLightOverlap && entry.group != InstanceCandidateDepthGroup) {
+            continue;
+        }
+
         auto appended = AppendInstanceBatches(
             scene, gpuScene, result.visibleRows.View(), entry.pass, maxInstanceIndices_,
             *allocator_, instanceIndices_, *entry.batches, false, &instanceCandidates_, entry.group,
@@ -2098,7 +2119,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         result.skyAtmosphereConstants.atmosphereFlags.x |= SkyAtmosphereFlagSkipSkyPixels;
     }
 
-    if (skyMeshes) {
+    if (skyMeshes || result.view.stationaryLightOverlap) {
         return Result<void>::Success();
     }
 

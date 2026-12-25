@@ -81,8 +81,9 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
       visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerPickFrames_(allocator), visualizerBuiltComponents_(allocator),
-      editorSelections_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
-      terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator) {
+      editorSelections_(allocator), stationaryLightOverlap_(allocator), terrainTextures_(allocator),
+      terrainTextureRetires_(allocator), terrains_(allocator), freeTerrains_(allocator),
+      terrainRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -2519,6 +2520,20 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
         cloudDirty_ = loading;
     }
 
+    if (stationaryLightOverlapDirty_) {
+        auto lights =
+            CopyToArena<render::RenderOverlapLight>(arena, stationaryLightOverlap_.View());
+        if (!lights) {
+            return Result<void>::Failure(lights.Error());
+        }
+
+        out.stationaryLightOverlapChanged = true;
+        out.hasStationaryLightOverlap = hasStationaryLightOverlap_;
+        out.stationaryLightOverlap = lights.Value();
+        stationaryLightOverlapInFlight_ = true;
+        stationaryLightOverlapDirty_ = false;
+    }
+
     return Result<void>::Success();
 }
 
@@ -2574,6 +2589,8 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
         fogDirty_ = fogDirty_ || fogInFlight_;
         atmosphereDirty_ = atmosphereDirty_ || atmosphereInFlight_;
         cloudDirty_ = cloudDirty_ || cloudInFlight_;
+        stationaryLightOverlapDirty_ =
+            stationaryLightOverlapDirty_ || stationaryLightOverlapInFlight_;
     }
 
     if (accepted) {
@@ -2607,6 +2624,7 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
     fogInFlight_ = false;
     atmosphereInFlight_ = false;
     cloudInFlight_ = false;
+    stationaryLightOverlapInFlight_ = false;
 }
 
 void RenderSceneSubsystem::ClearLights() noexcept {
@@ -2644,6 +2662,39 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     atmosphereInFlight_ = false;
     cloudDirty_ = false;
     cloudInFlight_ = false;
+    // 목록은 World의 것이 아니라 편집기가 준 것이라 남긴다. 새 연결의 장면에 다시 보낸다.
+    stationaryLightOverlapDirty_ = hasStationaryLightOverlap_;
+    stationaryLightOverlapInFlight_ = false;
+}
+
+Result<void> RenderSceneSubsystem::SetStationaryLightOverlap(
+    Span<const render::RenderOverlapLight> lights) noexcept {
+    bool same = hasStationaryLightOverlap_ && lights.Size() == stationaryLightOverlap_.Size();
+    for (usize index = 0; same && index < lights.Size(); ++index) {
+        same = lights[index] == stationaryLightOverlap_[index];
+    }
+
+    if (same) {
+        return Result<void>::Success();
+    }
+
+    Array<render::RenderOverlapLight> copied(allocator_);
+    if (auto appended = copied.TryAppend(lights); !appended) {
+        return appended;
+    }
+
+    stationaryLightOverlap_ = Move(copied);
+    hasStationaryLightOverlap_ = true;
+    stationaryLightOverlapDirty_ = true;
+    return Result<void>::Success();
+}
+
+void RenderSceneSubsystem::ClearStationaryLightOverlap() noexcept {
+    if (hasStationaryLightOverlap_) {
+        stationaryLightOverlap_.Clear();
+        hasStationaryLightOverlap_ = false;
+        stationaryLightOverlapDirty_ = true;
+    }
 }
 
 uint32 RenderSceneSubsystem::PendingPrimitives() const noexcept {

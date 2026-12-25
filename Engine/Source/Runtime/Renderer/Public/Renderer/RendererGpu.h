@@ -53,6 +53,7 @@
 #include <Renderer/TerrainGeometryCache.h>
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/StaticAmbientOcclusionGpu.h>
+#include <Renderer/StationaryLightOverlapGpu.h>
 #include <Renderer/SkyLightTimeSlice.h>
 #include <Renderer/SparseVolumeTextureGpu.h>
 #include <Renderer/SparseVolumeTextureStreaming.h>
@@ -1118,6 +1119,12 @@ public:
     // 14.19.3절 — 개발 전용이라 Shipping 라이브러리에는 없다). 호스트가
     // Renderer::SetLightmapDensityShaders로 넣는다.
     bool HasLightmapDensityShaders() const noexcept;
+
+    // Stationary Light Overlap의 셰이더(Ignis 14.19.4절 — 개발 전용)가 있는가다. 호스트가
+    // Renderer::SetStationaryLightOverlapShaders로 넣는다.
+    bool HasStationaryLightOverlapShaders() const noexcept {
+        return stationaryLightOverlap_.IsOpen();
+    }
 
     // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절
     // RS10b)와 그 크기·preExposure다. TAA가 없던 view는 handle이 null이다. 시험·진단
@@ -2891,6 +2898,10 @@ private:
     // 있는 Deferred view를 만나면 Error 한 번이다. 쓸 수 없는 cube ref는 항목 칸마다 Warning 한 번
     // 표지다.
     AmbientCubemapCompositeShaders ambientCubemapComposite_;
+    // 보기 모드 Stationary Light Overlap(Ignis 14.19.4절)이다. 광원 목록이 없는 장면은 Warning
+    // 한 번이다.
+    StationaryLightOverlapShaders stationaryLightOverlap_;
+    bool stationaryLightOverlapMissingReported_ = false;
     // 구운 조명에 화면 AO를 곱하는 pass(30.6.8절 RS7e3)다.
     StaticAmbientOcclusionShaders staticAmbientOcclusion_;
     // 다층 표면 화소 데이터 해독이다(LayeredSurface 8.7절 — DeferredLayered와 같이 쿠킹된다).

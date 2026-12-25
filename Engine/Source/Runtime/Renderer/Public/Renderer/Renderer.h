@@ -735,6 +735,12 @@ public:
         lightmapDensityShaders_ = available;
     }
 
+    // Stationary Light Overlap 셰이더(개발 전용 — Ignis 14.19.4절)가 있는가다. 규칙은 위와 같다
+    // (RendererGpu::HasStationaryLightOverlapShaders).
+    void SetStationaryLightOverlapShaders(bool available) noexcept {
+        stationaryLightOverlapShaders_ = available;
+    }
+
     // Automatic 노출 전 배율 view의 직전 노출 값을 주는 쪽이다(51.4.1절 PP1a — RendererGpu가 만들
     // 때 넣고 없앨 때 뺀다). null이면 Automatic view는 처음 값(직전 노출 없음)으로 정한다.
     void SetExposureFeedbackSource(const ExposureFeedbackSource* source) noexcept {
@@ -1228,6 +1234,8 @@ private:
     // 그것이 틀렸다고 알렸는가(Warning 한 번)다(Ignis 14.19.3절).
     bool lightmapDensityShaders_ = false;
     bool lightmapDensityUnsupportedReported_ = false;
+    bool stationaryLightOverlapShaders_ = false;
+    bool stationaryLightOverlapUnsupportedReported_ = false;
     bool lightmapDensityReported_ = false;
     LightmapDensitySettings lightmapDensity_;
     // 직전 노출 값을 주는 쪽이다(51.4.1절 PP1a).

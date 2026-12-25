@@ -1215,6 +1215,80 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
     rig.connection->Commit(true);
 }
 
+// Stationary Light Overlap 목록(Ignis 14.19.4절): 준 것만 보낸다. 같은 목록은 다시 보내지 않고,
+// 받아들여지지 않으면 다음 packet에 다시 보내며, 빈 목록과 "없음"을 가린다. 연결 하나의 World
+// 둘에서 섞이지 않고, 연결을 다시 붙이면 새 장면에 다시 보낸다.
+TEST(WorldIntegration_RenderSceneStationaryLightOverlap) {
+    SceneRig rig;
+    REQUIRE((rig.Begin() && rig.AttachSecondWorld()));
+    RenderSceneFrame frame;
+    const auto changes = [&frame](const RenderSceneSubsystem& scene) noexcept {
+        const render::SceneChangeList* found = nullptr;
+        for (const render::RendererFramePacket& packet : frame.packets) {
+            if (packet.scene == scene.SceneId()) {
+                found = &packet.changes;
+            }
+        }
+
+        return found;
+    };
+    const auto sends = [&](const RenderSceneSubsystem& scene) noexcept {
+        const render::SceneChangeList* list = changes(scene);
+        return list != nullptr && list->stationaryLightOverlapChanged;
+    };
+    REQUIRE(rig.Frame(frame));
+    CHECK((!sends(*rig.scene) && !sends(*rig.secondScene)));
+    rig.connection->Commit(true);
+
+    render::RenderOverlapLight lights[2];
+    lights[0].position = Vec3d(100.0, 0.0, 0.0);
+    lights[0].attenuationRadius = 500.0;
+    lights[0].shadowMapChannel = 2;
+    lights[1].kind = render::RenderLightKind::Directional;
+    const Span<const render::RenderOverlapLight> both(lights, 2);
+    REQUIRE(rig.scene->SetStationaryLightOverlap(both));
+    for (const bool accepted : {false, true}) {
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(sends(*rig.scene));
+        const render::SceneChangeList& sent = *changes(*rig.scene);
+        CHECK(sent.hasStationaryLightOverlap);
+        REQUIRE(sent.stationaryLightOverlap.Size() == 2);
+        CHECK((sent.stationaryLightOverlap[0] == lights[0] &&
+               sent.stationaryLightOverlap[1] == lights[1]));
+        CHECK(!sends(*rig.secondScene));
+        rig.connection->Commit(accepted);
+    }
+
+    REQUIRE(rig.scene->SetStationaryLightOverlap(both));
+    REQUIRE(rig.Frame(frame));
+    CHECK(!sends(*rig.scene));
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.scene->AttachConnection(nullptr));
+    REQUIRE(rig.scene->AttachConnection(rig.connection.Get()));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(sends(*rig.scene));
+    CHECK(changes(*rig.scene)->stationaryLightOverlap.Size() == 2);
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.scene->SetStationaryLightOverlap({}));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(sends(*rig.scene));
+    CHECK((changes(*rig.scene)->hasStationaryLightOverlap &&
+           changes(*rig.scene)->stationaryLightOverlap.IsEmpty()));
+    rig.connection->Commit(true);
+
+    rig.scene->ClearStationaryLightOverlap();
+    rig.scene->ClearStationaryLightOverlap();
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(sends(*rig.scene));
+    CHECK(!changes(*rig.scene)->hasStationaryLightOverlap);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(!sends(*rig.scene));
+    rig.connection->Commit(true);
+}
+
 // sky atmosphere(Renderer 28.5절 RS5d): 가장 최근에 추가된 대기를 UE FAtmosphereSetup 변환 값으로
 // 보내고(계수 = 색 × 배율, 밀도 지수 = −1/분포, 꼭대기 = 바닥 + 높이, 텐트 → 두 직선, 행성 중심),
 // 변환 방식에 따라 위치가 바뀌면 다시 보내며, 빼면 앞의 것으로 돌아가고 모두 빼면 끈다.

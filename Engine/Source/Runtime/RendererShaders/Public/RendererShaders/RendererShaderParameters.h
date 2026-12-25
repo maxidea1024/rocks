@@ -1835,6 +1835,21 @@ struct alignas(16) StaticAmbientOcclusionConstants {
     shader::ShaderFloat4 fraction;
 };
 
+// 편집 보기 모드 Stationary Light Overlap PS의 자원이다(Ignis 14.19.4절 — 엔진 타입
+// StationaryLightOverlapPixel). 깊이는 Load로 읽는다. overlapLights는 광원마다 float4 둘이다
+// (Renderer/StationaryLightOverlap.h PackStationaryLightOverlap).
+ROCKS_SHADER_PARAMETERS(Name = "StationaryLightOverlap")
+struct alignas(16) StationaryLightOverlapParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> overlapLights;
+};
+
+// 그 PS의 상수다. counts = (광원 수, 채널을 받은 광원 수, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "StationaryLightOverlapRoot", RootConstants)
+struct alignas(16) StationaryLightOverlapConstants {
+    shader::ShaderUint4 counts;
+};
+
 // 다층 표면 화소 데이터 해독 PS의 자원이다(LayeredSurface 8.7절 — 엔진 타입
 // LayeredGBufferResolvePixel). 단어 배열(R32Uint, 장 배치는 Shared/LayeredSurfaceLayout.h)과 최상층
 // 데이터(R32Uint)를 Load로 읽는다.

@@ -43,6 +43,7 @@
 #include "MaterialSceneLocalFogVolume.h"
 #include "MaterialSceneHeterogeneousVolume.h"
 #include "MaterialSceneLightShaft.h"
+#include "MaterialSceneLightOverlap.h"
 #include "MaterialSceneLightmap.h"
 #include "MaterialSceneVolumeMaterial.h"
 #include "MaterialSceneVolumetricCloud.h"
@@ -13163,7 +13164,8 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
-    gpuDesc.depthPrepass = true;
+    // Deferred는 prepass를 끄고 본다. Stationary Light Overlap view는 그래도 prepass를 그린다.
+    gpuDesc.depthPrepass = path != render::RenderPath::Deferred || layeredStorage;
     gpuDesc.layeredSurfaceStorage = layeredStorage;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     bool complete = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
@@ -13294,13 +13296,22 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     const render::RenderLightId sunId{SlotHandle{0, 1}};
     const render::RenderLightAdd sunAdd{sunId, LightmapSceneSun(LightmapSceneFrame::Baked)};
     bool readsMasks = false;
+    // Stationary Light Overlap view의 Warning을 센다.
+    LightOverlapWarningSink warningSink;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig = LogSystemConfig::ForTool();
+    logConfig.globalMinimum = LogLevel::Warning;
+    LogSystem logs(logAllocator, logConfig);
+    Check(logs.AddSink(warningSink).IsOk() && logs.Start().IsOk(),
+          "scene LM captures the renderer warnings");
+    LogInstallScope installedLogs(logs);
     for (uint32 step = 0; complete && step < LightmapSceneFrameCount; ++step) {
         const LightmapSceneFrame sceneFrame = static_cast<LightmapSceneFrame>(step);
         const render::RenderLightUpdate sunUpdate{sunId, LightmapSceneSun(sceneFrame)};
         const render::ViewDesc view = MakeLightmapSceneView(path, sceneFrame);
         const uint64 frame = FirstFrame + 1 + step;
         if (sceneFrame == LightmapSceneFrame::LightmapDensity) {
-            // 뒤에는 Lightmap Density 프레임만 있어 나머지 설정은 기본값이어도 된다.
+            // 뒤에는 보기 모드 프레임만 있어 나머지 설정은 기본값이어도 된다.
             render::RendererSystemSettings settings;
             settings.lightmapDensity = LightmapSceneDensitySettings();
             renderer.SetSystemSettings(settings);
@@ -13308,6 +13319,9 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
             renderer.SetLightmapDensityShaders(gpu.HasLightmapDensityShaders());
             Check(gpu.HasLightmapDensityShaders(),
                   "the engine library has the Lightmap Density development shaders");
+            renderer.SetStationaryLightOverlapShaders(gpu.HasStationaryLightOverlapShaders());
+            Check(gpu.HasStationaryLightOverlapShaders(),
+                  "the engine library has the Stationary Light Overlap development shader");
         }
 
         render::RenderReflectionCaptureAdd captureAdds[LightmapSceneSideCount];
@@ -13369,6 +13383,11 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
             packet.changes.removes = densityIds;
             packet.changes.adds = densityMaterialWalls;
             break;
+        case LightmapSceneFrame::LightOverlap:
+            packet.changes.stationaryLightOverlapChanged = true;
+            packet.changes.hasStationaryLightOverlap = true;
+            packet.changes.stationaryLightOverlap = LightOverlapSceneLights();
+            break;
         default:
             break;
         }
@@ -13393,12 +13412,14 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
                  outputs.Size() == 1;
             Check(ok, "scene LM applies, uploads and adds the scene passes");
             // 보기 모드 pass는 표면을 저장하지 않는다.
-            const render::DeferredStorage storage = IsLightmapDensityFrame(sceneFrame)
+            const bool viewModeFrame =
+                IsLightmapDensityFrame(sceneFrame) || IsLightOverlapFrame(sceneFrame);
+            const render::DeferredStorage storage = viewModeFrame
                                                         ? render::DeferredStorage::None
                                                         : render::DeferredStorage::LayeredSurface;
             Check(!ok || !layeredStorage || outputs[0].deferredStorage == storage,
                   "scene LM draws with the requested surface storage");
-            if (!IsLightmapDensityFrame(sceneFrame)) {
+            if (!viewModeFrame) {
                 readsMasks = ok && renderer.Views()[0].readsStaticShadows;
             }
 
@@ -13454,6 +13475,14 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
             path == render::RenderPath::Deferred || backend != graphics::Backend::OpenGL;
         CheckLightmapScene(images, path == render::RenderPath::Deferred, layeredStorage, readsMasks,
                            readsSkyOcclusion, &Check);
+        const auto imageOf = [&images](LightmapSceneFrame frame) noexcept -> const Array<uint8>& {
+            return images[static_cast<usize>(frame)];
+        };
+        CheckLightOverlapScene(imageOf(LightmapSceneFrame::LightOverlapEmpty),
+                               imageOf(LightmapSceneFrame::LightOverlapEmptyAgain),
+                               imageOf(LightmapSceneFrame::LightOverlap),
+                               imageOf(LightmapSceneFrame::LightmapDensityMaterial),
+                               warningSink.Warnings(), !layeredStorage, &Check);
     }
 
     for (const render::RenderHandle handle : textures) {

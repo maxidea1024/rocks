@@ -157,10 +157,14 @@ struct RenderView {
     // Lightmap Density 보기 모드로 그리는가다(Ignis 14.19.3절 — 셰이더가 없으면 렌더러가 Lit으로
     // 바꿔 만들므로 거짓이다).
     bool lightmapDensity = false;
+    // Stationary Light Overlap 보기 모드로 그리는가다(Ignis 14.19.4절 — depth prepass와 전체 화면
+    // pass 하나, 셰이더가 없으면 렌더러가 Lit으로 바꿔 만든다).
+    bool stationaryLightOverlap = false;
 
-    // 장면을 보기 모드 pass 하나로 그리는가다(렌더 경로·prepass·decal·조명이 없다).
+    // 장면 색을 보기 모드 pass 하나로 그리는가다(base pass·decal·조명이 없다). depth prepass는
+    // stationaryLightOverlap만 그린다.
     bool IsViewModePass() const noexcept {
-        return wireframe || lightmapDensity;
+        return wireframe || lightmapDensity || stationaryLightOverlap;
     }
 
     // 지형 강제 LOD다(ViewDesc::forcedLod 그대로 — 45.2.9절 TNR1b3, −1 = 없음).

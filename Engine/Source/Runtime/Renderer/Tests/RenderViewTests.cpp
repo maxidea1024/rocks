@@ -1223,7 +1223,8 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
                         {render::RenderViewMode::DetailLighting, true, true, false},
                         {render::RenderViewMode::LightingOnly, true, true, false},
                         {render::RenderViewMode::Reflections, true, false, false},
-                        {render::RenderViewMode::LightmapDensity, false, false, false}};
+                        {render::RenderViewMode::LightmapDensity, false, false, false},
+                        {render::RenderViewMode::StationaryLightOverlap, false, false, false}};
     for (const Row& row : rows) {
         desc.viewMode = row.mode;
         REQUIRE(render::ValidateViewDesc(desc) == nullptr);
@@ -1234,6 +1235,10 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
         CHECK(view.directLighting == row.direct);
         CHECK(view.wireframe == row.wire);
         CHECK(view.lightmapDensity == (row.mode == render::RenderViewMode::LightmapDensity));
+        CHECK(view.stationaryLightOverlap ==
+              (row.mode == render::RenderViewMode::StationaryLightOverlap));
+        CHECK(view.IsViewModePass() ==
+              (view.wireframe || view.lightmapDensity || view.stationaryLightOverlap));
         CHECK(view.post.ambientOcclusionIntensity == (row.lit ? 0.5f : 0.0f));
         CHECK(view.post.screenSpaceReflectionIntensity == (row.lit ? 1.0f : 0.0f));
         CHECK(

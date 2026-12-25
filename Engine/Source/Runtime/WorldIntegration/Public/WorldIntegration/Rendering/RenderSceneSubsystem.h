@@ -236,6 +236,13 @@ public:
         unbuiltLightmapsDirty_ = true;
     }
 
+    // 보기 모드 Stationary Light Overlap이 셀 광원 목록을 통째로 바꾼다(Docs/Design/Ignis
+    // 14.19.4절 — 편집기가 굽기와 같은 배정으로 만든다). 같은 목록이면 아무것도 하지 않는다. 빈
+    // 목록은 "광원 0개"이고 "없음"(ClearStationaryLightOverlap, 처음 상태)과 다르다. 다음
+    // packet에 실리며, 연결을 다시 붙이면 다시 보낸다. 오류: 할당 실패(앞 목록이 남는다).
+    Result<void> SetStationaryLightOverlap(Span<const render::RenderOverlapLight> lights) noexcept;
+    void ClearStationaryLightOverlap() noexcept;
+
     // --- 연결(RenderSceneConnection이 부른다) ---
     // 대기 프리미티브를 다시 본다(메시·머티리얼 준비). 오류: 할당 실패.
     Result<void> Prepare() noexcept;
@@ -723,6 +730,11 @@ private:
     // 장면 볼륨 구름 다시 보내기(Renderer 44.5a절 VC1 — 대기와 같은 규칙)다.
     bool cloudDirty_ = false;
     bool cloudInFlight_ = false;
+    // Stationary Light Overlap 광원 목록(Ignis 14.19.4절 — 다시 보내기는 대기와 같은 규칙)이다.
+    Array<render::RenderOverlapLight> stationaryLightOverlap_;
+    bool hasStationaryLightOverlap_ = false;
+    bool stationaryLightOverlapDirty_ = false;
+    bool stationaryLightOverlapInFlight_ = false;
     // 지형(Renderer 45.2.1절 TNR1): 삽입 텍스처(키 = handle slot index << 32 | generation), 회수할
     // 텍스처(다음 받아들여진 packet 뒤 — 앞 inFlight개가 이번 packet 전에 놓인 것), component
     // 항목과 렌더러 제거다.

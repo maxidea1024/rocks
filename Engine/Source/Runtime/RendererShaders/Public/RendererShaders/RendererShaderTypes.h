@@ -970,6 +970,11 @@ ROCKS_SHADER_TYPE_NAME(LightmapDensityPixelType, "LightmapDensityPixel");
 // LightmapDensityMaterialNeeded일 때만)다. 묶음 완결 검사는 요구하지 않는다.
 ROCKS_SHADER_TYPE_NAME(LightmapDensityMaterialVertexType, "LightmapDensityMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(LightmapDensityMaterialPixelType, "LightmapDensityMaterialPixel");
+// 편집 보기 모드 Stationary Light Overlap의 전체 화면 PS(Ignis 14.19.4절, 원문
+// /Engine/Private/Lighting/StationaryLightOverlap.rsf — 엔진 타입, 두 렌더 경로, 개발 전용)다.
+// FullscreenTriangleVertex와 짝이고 파라미터는 View·StationaryLightOverlap·root 상수
+// StationaryLightOverlapRoot다.
+ROCKS_SHADER_TYPE_NAME(StationaryLightOverlapPixelType, "StationaryLightOverlapPixel");
 // 편집 hit proxy·선택 깊이(Renderer 49.4·49.5절 SP-RN2, 원문
 // /Engine/Private/Editor/HitProxyPass.rsf — 엔진 타입, 정점 입력 축)다. 위치만 그린다:
 // HitProxyPixel은 GPU Scene 행 + 1을 RGBA8 byte로, EditorSelectionPixel은 선택 코드를 R8로

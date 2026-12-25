@@ -358,16 +358,18 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.renderPath = desc.renderPath;
     view.post = desc.post;
     // 편집 보기 모드 파생값(42.5a절 RN6a — UE EngineShowFlagOverride: Unlit·Wireframe·Lightmap
-    // Density는 Lighting·PostProcessing 끔)이다.
+    // Density·Stationary Light Overlap은 Lighting·PostProcessing 끔)이다.
     view.viewMode = desc.viewMode;
     view.lighting = desc.viewMode != RenderViewMode::Unlit &&
                     desc.viewMode != RenderViewMode::Wireframe &&
-                    desc.viewMode != RenderViewMode::LightmapDensity;
+                    desc.viewMode != RenderViewMode::LightmapDensity &&
+                    desc.viewMode != RenderViewMode::StationaryLightOverlap;
     view.postProcessing = view.lighting;
     view.directLighting = view.lighting && desc.viewMode != RenderViewMode::Reflections;
     view.wireframe = desc.viewMode == RenderViewMode::Wireframe;
     view.wireframeBackground = desc.wireframeBackground;
     view.lightmapDensity = desc.viewMode == RenderViewMode::LightmapDensity;
+    view.stationaryLightOverlap = desc.viewMode == RenderViewMode::StationaryLightOverlap;
     view.forcedLod = desc.forcedLod;
     if (!view.lighting) {
         view.post.ambientOcclusionIntensity = 0.0f;
@@ -460,7 +462,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.offlineRender = desc.offlineRender;
     view.visualizeLocalExposure = desc.visualizeLocalExposure;
     // UE bVisualizeHDR = VisualizeHDR && !Wireframe(PostProcessing.cpp:492).
-    view.visualizeHdr = desc.visualizeHdr && !view.wireframe && !view.lightmapDensity;
+    view.visualizeHdr = desc.visualizeHdr && !view.IsViewModePass();
     view.subsurfaceMode = !desc.subsurfaceScatteringPass ? SubsurfaceMode::Bypass
                           : desc.subsurfaceHalfRes       ? SubsurfaceMode::HalfRes
                                                          : SubsurfaceMode::FullRes;

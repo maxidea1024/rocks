@@ -63,6 +63,11 @@ enum class LightmapSceneFrame : rocks::uint8 {
     // 왼쪽 벽은 WPO, 오른쪽 벽은 마스크 머티리얼(최대를 넘는 밀도)로 그리고 선반을 고른다. 다층
     // 콘텐츠에는 마스크 머티리얼이 없어 두 벽이 모두 WPO다.
     LightmapDensityMaterial,
+    // 편집 보기 모드 Stationary Light Overlap이다(MaterialSceneLightOverlap.h). 물체는
+    // LightmapDensityMaterial의 것이다. 앞 둘은 광원 목록이 없다.
+    LightOverlapEmpty,
+    LightOverlapEmptyAgain,
+    LightOverlap,
     Count
 };
 
@@ -98,6 +103,8 @@ rocks::render::RenderSkyLightDesc LightmapSceneSky(LightmapSceneFrame frame) noe
 
 // Lightmap Density 프레임인가다.
 bool IsLightmapDensityFrame(LightmapSceneFrame frame) noexcept;
+// Stationary Light Overlap 프레임인가다.
+bool IsLightOverlapFrame(LightmapSceneFrame frame) noexcept;
 // 두 벽의 밀도가 이상값의 양쪽에 놓이는 기준값이다.
 rocks::render::LightmapDensitySettings LightmapSceneDensitySettings() noexcept;
 // 라이트맵이 없는 오른쪽 벽의 해상도다.

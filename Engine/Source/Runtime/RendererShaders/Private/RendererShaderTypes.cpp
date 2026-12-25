@@ -218,6 +218,8 @@ constexpr char VelocityMaterialSource[] = "/Engine/Private/BasePass/VelocityMate
 constexpr char WireframeSource[] = "/Engine/Private/BasePass/WireframePass.rsf";
 constexpr char WireframeMaterialSource[] = "/Engine/Private/BasePass/WireframeMaterialPass.rsf";
 constexpr char LightmapDensitySource[] = "/Engine/Private/BasePass/LightmapDensityPass.rsf";
+constexpr char StationaryLightOverlapSource[] =
+    "/Engine/Private/Lighting/StationaryLightOverlap.rsf";
 constexpr char LightmapDensityMaterialSource[] =
     "/Engine/Private/BasePass/LightmapDensityMaterialPass.rsf";
 constexpr char HitProxySource[] = "/Engine/Private/Editor/HitProxyPass.rsf";
@@ -2353,6 +2355,23 @@ constexpr shader::ShaderTypeDesc MakeStaticAmbientOcclusionPixel() noexcept {
 constexpr shader::ShaderTypeDesc StaticAmbientOcclusionPixelDesc =
     MakeStaticAmbientOcclusionPixel();
 
+// 편집 보기 모드 Stationary Light Overlap PS(Ignis 14.19.4절 — 퍼뮤테이션 없음, 개발 전용)다.
+constexpr shader::ShaderParameterLayout StationaryLightOverlapLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<StationaryLightOverlapParameters>(),
+    shader::ShaderParameterLayoutOf<StationaryLightOverlapConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeStationaryLightOverlapPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        StationaryLightOverlapPixelType, StationaryLightOverlapSource,
+        "StationaryLightOverlapPixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = StationaryLightOverlapLayouts;
+    return AsViewModePass(desc);
+}
+
+constexpr shader::ShaderTypeDesc StationaryLightOverlapPixelDesc =
+    MakeStationaryLightOverlapPixel();
+
 // 다층 표면 화소 데이터 해독 PS(LayeredSurface 8.7절 — DeferredLayered만)다.
 constexpr shader::ShaderParameterLayout LayeredGBufferResolveLayouts[] = {
     shader::ShaderParameterLayoutOf<LayeredGBufferResolveParameters>()};
@@ -3048,6 +3067,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &LightmapDensityPixelDesc,
     &LightmapDensityMaterialVertexDesc,
     &LightmapDensityMaterialPixelDesc,
+    &StationaryLightOverlapPixelDesc,
     &HitProxyVertexDesc,
     &HitProxyPixelDesc,
     &EditorSelectionPixelDesc,

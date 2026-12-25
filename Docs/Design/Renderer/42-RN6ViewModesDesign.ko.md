@@ -38,6 +38,7 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
 | `LightingOnly` | VMI_LightingOnly |
 | `Reflections` | VMI_ReflectionOverride |
 | `LightmapDensity`(개정 747) | VMI_LightmapDensity |
+| `StationaryLightOverlap`(개정 748) | VMI_StationaryLightOverlap |
 
 - **VM1 ViewDesc.** `ViewDesc::viewMode`(기본 `Lit`)를 둔다. 렌더러가 view마다 파생값을 정한다: 조명 켬, 그림자·광원 함수·안개·대기 켬, 후처리 켬(아니면 gamma만), 재정의 넷(D·S·N·R), unlit 표지, 직접광 건너뜀, wireframe.
 - **VM2 재정의 상수.** View 상수에 `diffuseOverride`·`specularOverride`·`normalOverride`(float4)·`roughnessOverride`(float2)·`unlitViewModeMask`를 더한다. 머티리얼 셰이더(base pass·GBuffer 인코딩·Forward)와 Deferred 해독이 UE 식대로 쓴다. 기본값은 항등이라 Lit 결과는 지금과 byte가 같다. Shipping도 같은 셰이더다(UE는 dev 셰이더만 — Rocks는 permutation을 늘리지 않으려고 늘 둔다 — 상수 넷 읽기).
@@ -200,3 +201,12 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
 - **셰이더.** 마스크나 WPO가 있는 머티리얼은 `LightmapDensityMaterialPass.rsf`, 나머지는 엔진 셰이더 `LightmapDensityPass.rsf`로 그린다. 넷 모두 개발 전용이고 진단 버퍼를 쓰지 않는다(ShaderSystem 12.2.1절 `WithoutDebugBuffer`). 묶음 완결 검사는 요구하지 않는다.
 - **없을 때.** 엔진 셰이더가 없으면 Error를 한 번 내고 Lit으로 그린다. 머티리얼 하나의 셰이더만 없으면 Error를 한 번 내고 그 물체를 엔진 셰이더로 그린다.
 - **지형.** 아직 그리지 않는다. 지형 그리기(TNR1b3b2)가 들어온 뒤 받지 않는 물체로 넣는다.
+
+#### 42.5e Stationary Light Overlap(개정 748 — Ignis IG7g2)
+
+Stationary 광원이 겹친 수를 색으로 보는 보기 모드다. 광원 목록, 세는 범위, 색은 [Ignis 14.19.4절](../Ignis/14-Stages/14.19-IG7gVisualization.ko.md)이 정한다. 여기에는 렌더러가 지키는 것만 적는다.
+
+- **pass.** depth prepass와 전체 화면 pass `Renderer.StationaryLightOverlap` 하나다. `render.depth_prepass`가 꺼져 있어도 이 view는 prepass를 그린다. 표본은 1이다. `RenderView::IsViewModePass()`가 base pass의 색을 그리지 않게 한다.
+- **목록.** `SceneChangeList`의 `stationaryLightOverlapChanged`·`hasStationaryLightOverlap`·`stationaryLightOverlap`(`RenderOverlapLight`)으로 받아 `RenderLightTable`이 갖는다. 바뀐 프레임에만 통째로 넘긴다. 값이 틀린 목록은 위반으로 알리고 앞의 목록을 그대로 둔다. "없음"과 "광원 0개"는 다르다.
+- **셰이더.** `Lighting/StationaryLightOverlap.rsf`다. 위치는 올릴 때 카메라 기준으로 바꾸고, 채널을 받은 광원을 앞에 모은다. 장면 색에는 화면 색의 2.2 제곱 × 노출 전 배율을 쓴다.
+- **없을 때.** 엔진 셰이더가 없으면 Error를 한 번 내고 Lit으로 그린다. 목록이 없으면 Warning을 한 번 내고 검정으로 둔다.

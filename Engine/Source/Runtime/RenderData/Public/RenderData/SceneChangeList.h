@@ -9,6 +9,7 @@
 #include <RenderData/RenderCustomDepth.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderOverlapLight.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderDecalDesc.h>
@@ -263,6 +264,11 @@ struct SceneChangeList {
     // 참이면 volumetricCloud로 장면 볼륨 구름 값을 바꾼다(present 거짓이면 없앰 — 44.5a절 VC1).
     bool volumetricCloudChanged = false;
     RenderVolumetricCloudDesc volumetricCloud;
+    // 참이면 보기 모드 Stationary Light Overlap이 세는 광원 목록을 통째로 바꾼다(Docs/Design/Ignis
+    // 14.19.4절). hasStationaryLightOverlap이 거짓이면 목록이 "없음"이 된다(광원 0개와 다르다).
+    bool stationaryLightOverlapChanged = false;
+    bool hasStationaryLightOverlap = false;
+    Span<const RenderOverlapLight> stationaryLightOverlap;
     // 게임 lane이 아직 보내지 않은 적재 중 항목 수다 — 메시·머티리얼 에셋을 기다리는 인스턴스와
     // 텍스처를 기다리는 지정 cube(sky light·반사 capture)다(Renderer 30.3절 RS7b4·RS7b5a — 0보다
     // 크면 장면이 적재 중이라 렌더러가 반사 capture를 미룬다). packet마다 지금 값을 보낸다.
@@ -315,8 +321,8 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.volumeLightmapRemoves.IsEmpty() || !changes.sparseVolumeTextureAdds.IsEmpty() ||
         !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
-           changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull() ||
-           changes.releaseEngineDefaultMaterial;
+           changes.volumetricCloudChanged || changes.stationaryLightOverlapChanged ||
+           !changes.engineDefaultMaterial.IsNull() || changes.releaseEngineDefaultMaterial;
 }
 
 } // namespace rocks::render

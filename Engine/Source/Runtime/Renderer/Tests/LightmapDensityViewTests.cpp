@@ -17,7 +17,8 @@
 #include <TestSupport/Test.h>
 
 // 편집 보기 모드 Lightmap Density의 시험이다(Docs/Design/Ignis 14.19.3절): 색 식과 기준값 검사,
-// 셰이더가 없을 때 Lit으로 바꾸기, 그리는 묶음(불투명과 마스크만), 장면 상수.
+// 셰이더가 없을 때 Lit으로 바꾸기, 그리는 묶음(불투명과 마스크만), 장면 상수. 같은 장면을 쓰는
+// Stationary Light Overlap(14.19.4절)의 묶음도 본다.
 using namespace rocks;
 
 namespace lightmap_density_view_tests_file {
@@ -31,6 +32,9 @@ constexpr float Tolerance = 1.0e-5f;
 constexpr char MissingShadersError[] =
     "Lightmap Density view mode needs the development shaders of the engine shader library; the "
     "view {Index}:{Generation} is drawn as Lit";
+constexpr char MissingOverlapShadersError[] =
+    "Stationary Light Overlap view mode needs the development shaders of the engine shader "
+    "library; the view {Index}:{Generation} is drawn as Lit";
 constexpr char InvalidSettingsWarning[] =
     "render.lightmap_density.ideal must be greater than 0 and less than "
     "render.lightmap_density.max; the default values are used";
@@ -43,11 +47,14 @@ class DensityLogCapture final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
         missingShaders += event.messageTemplate == StringView(MissingShadersError) ? 1u : 0u;
+        missingOverlapShaders +=
+            event.messageTemplate == StringView(MissingOverlapShadersError) ? 1u : 0u;
         invalidSettings += event.messageTemplate == StringView(InvalidSettingsWarning) ? 1u : 0u;
         return Result<void>::Success();
     }
 
     uint32 missingShaders = 0;
+    uint32 missingOverlapShaders = 0;
     uint32 invalidSettings = 0;
 };
 
@@ -224,6 +231,48 @@ TEST(LightmapDensity_ViewNeedsShadersAndDrawsOpaqueItems) {
     CHECK(!bench.renderer.Views()[0].baseBatches.IsEmpty());
     (void)logs.Pump();
     CHECK(capture.missingShaders == 1u);
+}
+
+// Stationary Light Overlap view도 셰이더가 없으면 Lit이다. 있으면 depth 묶음만 만든다. 위치 전용
+// 묶음은 불투명, 머티리얼 depth 묶음은 마스크다. 앞 프레임에 이어져도 velocity가 없다.
+TEST(StationaryLightOverlap_ViewNeedsShadersAndDrawsDepthOnly) {
+    DensityBench bench;
+    REQUIRE(bench.ready);
+    LogSystemConfig config;
+    config.mode = LogMode::Manual;
+    DensityLogCapture capture;
+    LogSystem logs(bench.allocator, config);
+    REQUIRE((logs.Start() && logs.AddSink(capture)));
+    LogInstallScope installed(logs);
+
+    bench.view.viewMode = render::RenderViewMode::StationaryLightOverlap;
+    REQUIRE(bench.Start());
+    REQUIRE(bench.Frame());
+    CHECK(bench.renderer.Views()[0].view.viewMode == render::RenderViewMode::Lit);
+    CHECK(!bench.renderer.Views()[0].baseBatches.IsEmpty());
+    (void)logs.Pump();
+    CHECK((capture.missingOverlapShaders == 1u && capture.missingShaders == 0u));
+
+    bench.renderer.SetStationaryLightOverlapShaders(true);
+    for (uint32 frame = 0; frame < 2; ++frame) {
+        REQUIRE(bench.Frame());
+        const render::RenderViewResult& overlap = bench.renderer.Views()[0];
+        CHECK((overlap.view.stationaryLightOverlap && overlap.view.IsViewModePass()));
+        CHECK((!overlap.batches.IsEmpty() && !overlap.materialDepthBatches.IsEmpty()));
+        CHECK((overlap.baseBatches.IsEmpty() && overlap.translucentBatches.IsEmpty() &&
+               overlap.skyBatches.IsEmpty() && overlap.waterBatches.IsEmpty() &&
+               overlap.velocityBatches.IsEmpty() && overlap.materialVelocityBatches.IsEmpty() &&
+               overlap.lightmapDensityBatches.IsEmpty()));
+        uint32 drawn = 0;
+        for (const render::InstanceBatch& batch : overlap.materialDepthBatches) {
+            drawn += batch.count;
+        }
+
+        CHECK(drawn == 1u);
+    }
+
+    (void)logs.Pump();
+    CHECK(capture.missingOverlapShaders == 1u);
 }
 
 // 장면 상수에는 기준의 제곱이 실린다. 틀린 기준은 기본값으로 바꾸고 Warning을 바뀔 때 한 번 낸다.

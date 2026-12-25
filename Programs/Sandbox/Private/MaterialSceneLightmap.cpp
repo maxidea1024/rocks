@@ -1,5 +1,6 @@
 #include "MaterialSceneLightmap.h"
 
+#include "MaterialSceneLightOverlap.h"
 #include "MaterialSceneSpecifiedCapture.h"
 
 #include <Core/Math/MathUtility.h>
@@ -263,6 +264,11 @@ render::ViewDesc MakeLightmapSceneView(render::RenderPath path, LightmapSceneFra
 
     if (IsLightmapDensityFrame(frame)) {
         desc.viewMode = render::RenderViewMode::LightmapDensity;
+    }
+
+    if (IsLightOverlapFrame(frame)) {
+        desc.viewMode = render::RenderViewMode::StationaryLightOverlap;
+        desc.preExposure = LightOverlapPreExposure;
     }
 
     return desc;
@@ -760,6 +766,12 @@ void CheckLightmapSceneDensity(const Array<Array<uint8>>& frames, bool layered,
 bool IsLightmapDensityFrame(LightmapSceneFrame frame) noexcept {
     return frame == LightmapSceneFrame::LightmapDensity ||
            frame == LightmapSceneFrame::LightmapDensityMaterial;
+}
+
+bool IsLightOverlapFrame(LightmapSceneFrame frame) noexcept {
+    return frame == LightmapSceneFrame::LightOverlapEmpty ||
+           frame == LightmapSceneFrame::LightOverlapEmptyAgain ||
+           frame == LightmapSceneFrame::LightOverlap;
 }
 
 render::LightmapDensitySettings LightmapSceneDensitySettings() noexcept {
