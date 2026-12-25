@@ -58,7 +58,8 @@ public:
           staticComponentMaskOverrides(allocator), staticEnumOverrides(allocator),
           staticLayerWeights(allocator), traitOverrides(allocator), layerTextures(allocator),
           layerCollections(allocator), layerSubsurfaceProfiles(allocator),
-          layerSparseVolumeTextures(allocator), staticPermutation(allocator)
+          layerSparseVolumeTextures(allocator), layerToonProfiles(allocator),
+          staticPermutation(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           layerStack(allocator)
@@ -114,6 +115,8 @@ public:
     // 같은 규칙의 sparse volume texture 테이블이다(6.14절 1항 — 루트
     // referencedSparseVolumeTextures와 조상의 레이어 테이블에 없는 것).
     ROCKS_PROPERTY() ObjectRefArray<SparseVolumeTexture> layerSparseVolumeTextures;
+    // 같은 규칙의 toon profile 표다(ToonShading 4.2절).
+    ROCKS_PROPERTY() ObjectRefArray<ToonProfile> layerToonProfiles;
 
     // static 변형의 쿠킹 데이터다(12.9절 MS6b2 — 에디터 패키지에서는 빈다, 변형이 아니면 쿠킹
     // 패키지에서도 빈다).
@@ -158,10 +161,13 @@ public:
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
                    DisplayName = "Specular Profile")
     Optional<material::MaterialAssetReference> specularProfileOverride;
-    // TODO(MPQ-ToonShading): toon profile override.
+    // toon profile override다(UE bOverrideToonProfile·ToonProfileOverride — ToonShading 4.2절).
+    // 규칙은 subsurface profile override와 같다. profile이 없는 노드에는 걸리지 않는다(UE와 같다).
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", InlineToggle)
+    bool overrideToonProfile = false;
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
-                   DisplayName = "Toon Profile")
-    Optional<material::MaterialAssetReference> toonProfileOverride;
+                   EnableIf = "overrideToonProfile", DisplayName = "Toon Profile")
+    ObjectRef<ToonProfile> toonProfileOverride;
 };
 
 } // namespace rocks

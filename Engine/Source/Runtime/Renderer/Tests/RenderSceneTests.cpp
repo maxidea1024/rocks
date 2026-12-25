@@ -1018,7 +1018,7 @@ TEST(RenderScene_ShadowCasterOftenMoving) {
 
 // 모양 변경 프레임(43.5c절 BW3a — 그림자 캐시 정적 시전 서명)은 추가·변환·section 머티리얼
 // 배정에서 오른다. 직전 이동 행의 이전 = 현재 맞춤은 변경 행이지만 velocity만 바뀌어 오르지 않는다.
-// 머티리얼 배정은 GPU 항목이 그대로라 변경 프레임을 바꾸지 않는다.
+// 머티리얼 배정은 GPU 항목이 그대로라(최대 WPO 변위가 같다) 변경 프레임을 바꾸지 않는다.
 TEST(RenderScene_ShapeFrameSkipsPreviousTransformSync) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);

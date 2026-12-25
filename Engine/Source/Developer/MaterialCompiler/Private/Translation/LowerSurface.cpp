@@ -6,6 +6,7 @@
 
 #include "LoweringContext.h"
 #include "ClassicSurface.h"
+#include "CoordinateValues.h"
 #include "LoweringTable.h"
 #include "SurfaceShadingModels.h"
 #include "Translator.h"
@@ -1668,6 +1669,147 @@ Result<void> LowerSurfaceSingleLayerWater(LoweringContext& context) noexcept {
     return EmitSurface(context, record);
 }
 
+// Toon 패턴 UV의 기본값이다(UE MES:2513 — UV0 × 10).
+constexpr float SurfaceToonDefaultPatternScale = 10.0f;
+constexpr float SurfaceToonDefaultBaseColor = 0.18f;
+
+// PatternUVs 입력의 소수 부분을 customData0·1 칸에 둔다. 셰이딩은 frac(uv × 크기)를 읽고 크기는
+// 정수가 아닐 수 있다. 그래서 정수 배 크기에서만 이어지는데 UE도 12 bit 소수로 저장해 같다.
+Result<bool> ReadToonPattern(LoweringContext& context, SurfaceRecord& record) noexcept {
+    auto connected = context.IsConnected("PatternUVs");
+    if (!connected) {
+        return Result<bool>::Failure(connected.Error());
+    }
+
+    IrValueId pattern = NoIrValue;
+    if (connected.Value()) {
+        auto value = FloatOr(context, "PatternUVs", 2, 0.0f);
+        if (!value) {
+            return Result<bool>::Failure(value.Error());
+        }
+
+        pattern = value.Value();
+    } else {
+        auto coordinate = TexCoord(context, 0);
+        if (!coordinate) {
+            return Result<bool>::Failure(coordinate.Error());
+        }
+
+        if (coordinate.Value() == NoIrValue) {
+            return Result<bool>::Success(false);
+        }
+
+        auto scale = context.FloatScalar(SurfaceToonDefaultPatternScale);
+        if (!scale) {
+            return Result<bool>::Failure(scale.Error());
+        }
+
+        auto scaled = context.Binary(IrOp::Multiply, coordinate.Value(), scale.Value(),
+                                     NumberRule::Arithmetic);
+        if (!scaled) {
+            return Result<bool>::Failure(scaled.Error());
+        }
+
+        pattern = scaled.Value();
+    }
+
+    if (pattern == NoIrValue) {
+        return Result<bool>::Success(false);
+    }
+
+    auto wrapped = context.Unary(IrOp::Frac, pattern, NumberRule::FloatOnly);
+    if (!wrapped) {
+        return Result<bool>::Failure(wrapped.Error());
+    }
+
+    const uint8 first[] = {0};
+    const uint8 second[] = {1};
+    auto u = context.Swizzle(wrapped.Value(), first);
+    auto v = context.Swizzle(wrapped.Value(), second);
+    if (!u || !v) {
+        return Result<bool>::Failure(!u ? u.Error() : v.Error());
+    }
+
+    record.Field(SurfaceField::CustomData0) = u.Value();
+    record.Field(SurfaceField::CustomData1) = v.Value();
+    return Result<bool>::Success(true);
+}
+
+// UE SubstrateToonBSDF(MES:2474–2606)다. 고전 칸에 패턴 UV와 toon profile을 더한다(ToonShading
+// 4.2절).
+Result<void> LowerSurfaceToon(LoweringContext& context) noexcept {
+    Guid asset;
+    auto read = context.ReadAssetReference("toonProfile", asset);
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    auto profile = context.Builder().ToonProfile(read.Value() ? asset : Guid{});
+    if (!profile) {
+        return Result<void>::Failure(profile.Error());
+    }
+
+    SurfaceRecord record;
+    record.kind = SurfaceKind::Toon;
+    record.flow = SurfaceFlowBit(SurfaceFlow::Toon);
+    record.features = SurfaceFeatureBit(SurfaceFeature::Toon);
+    record.Field(SurfaceField::SubsurfaceProfile) = profile.Value();
+    const SurfaceInput inputs[] = {
+        {"BaseColor", 3, SurfaceToonDefaultBaseColor, &record.Field(SurfaceField::BaseColor)},
+        {"Metallic", 1, 0.0f, &record.Field(SurfaceField::Metallic)},
+        {"Specular", 1, SurfaceDefaultSpecular, &record.Field(SurfaceField::Specular)},
+        {"Roughness", 1, SurfaceDefaultRoughness, &record.Field(SurfaceField::Roughness)},
+        {"Anisotropy", 1, 0.0f, &record.Field(SurfaceField::Anisotropy)},
+        {"EmissiveColor", 3, 0.0f, &record.Field(SurfaceField::Emissive)},
+    };
+    auto values = ReadSurfaceInputs(context, inputs);
+    if (!values || !values.Value()) {
+        return values ? Result<void>::Success() : Result<void>::Failure(values.Error());
+    }
+
+    auto basis =
+        ReadBasis(context, "Normal", SurfaceBasisVector::Normal, record.Field(SurfaceField::Normal),
+                  "Tangent", record.Field(SurfaceField::Tangent));
+    if (!basis || !basis.Value()) {
+        return basis ? Result<void>::Success() : Result<void>::Failure(basis.Error());
+    }
+
+    auto pattern = ReadToonPattern(context, record);
+    if (!pattern || !pattern.Value()) {
+        return pattern ? Result<void>::Success() : Result<void>::Failure(pattern.Error());
+    }
+
+    auto anisotropic = context.IsConnected("Anisotropy");
+    if (!anisotropic) {
+        return Result<void>::Failure(anisotropic.Error());
+    }
+
+    if (anisotropic.Value()) {
+        record.features =
+            static_cast<uint16>(record.features | SurfaceFeatureBit(SurfaceFeature::Anisotropy));
+    }
+
+    auto model = ModelConstant(context, rocks::ShadingModel::Toon);
+    if (!model) {
+        return Result<void>::Failure(model.Error());
+    }
+
+    record.Field(SurfaceField::ShadingModel) = model.Value();
+    const ConnectedPin connectedPins[] = {
+        {"BaseColor", SurfacePropertyBit(SurfaceProperty::BaseColor)},
+        {"Metallic", SurfacePropertyBit(SurfaceProperty::Metallic)},
+        {"Specular", SurfacePropertyBit(SurfaceProperty::Specular)},
+        {"Roughness", SurfacePropertyBit(SurfaceProperty::Roughness)},
+        {"EmissiveColor", SurfacePropertyBit(SurfaceProperty::Emissive)},
+        {"Normal", SurfacePropertyBit(SurfaceProperty::Normal)},
+    };
+    if (auto marked = MarkConnectedPins(context, connectedPins, record); !marked) {
+        return marked;
+    }
+
+    return EmitSurface(context, record);
+}
+
 constexpr LoweringEntry SurfaceEntries[] = {
     {"Material.ShadingModel", &LowerShadingModel},
     {"Material.SurfaceFromShadingModel", &LowerSurfaceFromShadingModel},
@@ -1683,6 +1825,7 @@ constexpr LoweringEntry SurfaceEntries[] = {
     {"Material.SurfaceHair", &LowerSurfaceHair},
     {"Material.SurfaceEye", &LowerSurfaceEye},
     {"Material.SurfaceSingleLayerWater", &LowerSurfaceSingleLayerWater},
+    {"Material.SurfaceToon", &LowerSurfaceToon},
 };
 
 } // namespace

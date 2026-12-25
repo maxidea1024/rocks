@@ -2,6 +2,7 @@
 
 #include "PostTestImages.h"
 #include "SandboxShaders.h"
+#include "UpscaleReference.h"
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/LensDistortion.h>
@@ -56,6 +57,9 @@ constexpr Case Cases[] = {
     {"nearest", 1.0, 1.0f, 0.0f, 1.0f, 100.0f, render::UpscaleMethod::Nearest, 1.0f},
     {"bilinear, half LUT", 1.5, 1.0f, 0.5f, 1.0f, 50.0f, render::UpscaleMethod::Bilinear, 0.0f},
     {"Catmull-Rom", 2.0, 0.75f, 1.0f, 1.0f, 100.0f, render::UpscaleMethod::CatmullRom, 0.0f},
+    {"directional", 1.5, 1.0f, 0.0f, 1.0f, 100.0f, render::UpscaleMethod::Directional, 0.0f},
+    {"Lanczos", 1.5, 1.0f, 0.5f, 1.0f, 100.0f, render::UpscaleMethod::Lanczos, 0.0f},
+    {"Gaussian", 2.0, 0.75f, 0.0f, 1.0f, 100.0f, render::UpscaleMethod::Gaussian, 0.0f},
     // 끝을 다 맞추지 않아 화면 밖이 보인다.
     {"border", 2.0, 1.0f, 0.0f, 0.7f, 100.0f, render::UpscaleMethod::Bilinear, 0.25f}};
 
@@ -351,6 +355,33 @@ bool PixelNear(const Image& result, IntVec2 pixel, const Color& expected) noexce
     return true;
 }
 
+// 최근접이 아닌 필터의 CPU 값이다. 크기가 같아 Gaussian에서 빼는 양은 0이다.
+Color FilterReference(const Image& scene, render::UpscaleMethod method, double u,
+                      double v) noexcept {
+    if (method == render::UpscaleMethod::Bilinear) {
+        return SampleEncoded(scene, u, v);
+    }
+
+    if (method == render::UpscaleMethod::CatmullRom) {
+        return SampleCatmullRom(scene, u, v);
+    }
+
+    const UpscaleColor filtered = UpscaleFilterReference(
+        method,
+        [&](int32 x, int32 y) noexcept {
+            const Color loaded = LoadEncoded(scene, x, y);
+            return UpscaleColor{
+                {loaded.channel[0], loaded.channel[1], loaded.channel[2], loaded.channel[3]}};
+        },
+        u * RectSize.x, v * RectSize.y, 0.0);
+    Color color;
+    for (uint32 channel = 0; channel < 4; ++channel) {
+        color.channel[channel] = math::Clamp(filtered.channel[channel], 0.0, 1.0);
+    }
+
+    return color;
+}
+
 void CheckColor(const Context& context) noexcept {
     const Image& scene = context.images.scene;
     const Image& result = context.images.result;
@@ -384,9 +415,7 @@ void CheckColor(const Context& context) noexcept {
                 });
             } else {
                 matches = PixelNear(result, pixel,
-                                    context.entry.method == render::UpscaleMethod::Bilinear
-                                        ? SampleEncoded(scene, uv.x, uv.y)
-                                        : SampleCatmullRom(scene, uv.x, uv.y));
+                                    FilterReference(scene, context.entry.method, uv.x, uv.y));
             }
 
             if (!matches && wrong++ == 0) {

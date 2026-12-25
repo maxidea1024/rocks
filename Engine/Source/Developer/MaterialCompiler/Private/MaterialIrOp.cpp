@@ -115,9 +115,10 @@ constexpr IrOpInfo IrOpInfos[IrOpCount] = {
     {"SparseVolumePageTable", 0},
     {"SparseVolumeTileData", 0},
     {"SparseVolumeCombine", 0},
+    {"ToonProfile", 0},
 };
 
-static_assert(static_cast<uint32>(IrOp::SparseVolumeCombine) + 1 == IrOpCount,
+static_assert(static_cast<uint32>(IrOp::ToonProfile) + 1 == IrOpCount,
               "IrOpCount must follow the last IrOp value");
 
 } // namespace

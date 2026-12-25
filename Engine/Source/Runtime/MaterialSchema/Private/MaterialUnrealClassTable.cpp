@@ -322,7 +322,7 @@ constexpr MaterialUnrealClassEntry Entries[] = {
     {"UMaterialExpressionSubstrateSingleLayerWaterBSDF", "Material.SurfaceSingleLayerWater", S::Implemented},
     {"UMaterialExpressionSubstrateSlabBSDF", "Material.SurfaceSlab", S::Implemented},
     {"UMaterialExpressionSubstrateThinFilm", "Material.ThinFilm", S::Implemented},
-    {"UMaterialExpressionSubstrateToonBSDF", "Material.SurfaceToon", S::PrerequisiteMissing},
+    {"UMaterialExpressionSubstrateToonBSDF", "Material.SurfaceToon", S::Implemented},
     {"UMaterialExpressionSubstrateTransmittanceToMFP", "Material.TransmittanceToMeanFreePath", S::Implemented},
     {"UMaterialExpressionSubstrateUI", "Material.SurfaceUserInterface", S::Implemented},
     {"UMaterialExpressionSubstrateUnlitBSDF", "Material.SurfaceUnlit", S::Implemented},

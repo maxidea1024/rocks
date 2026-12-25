@@ -67,6 +67,10 @@ struct RenderLightDesc {
     Vec3d color;
     // local 광원 감쇠 반경(cm, > 0)이다.
     double attenuationRadius = 1000.0;
+    // local 광원을 그리는 최대 카메라 거리와 그 앞의 fade 구간(cm — UE MaxDrawDistance·
+    // MaxDistanceFadeRange, Renderer 53.4절)이다. 최대 거리가 0 이하면 제한이 없다.
+    float maxDrawDistance = 0.0f;
+    float maxDistanceFadeRange = 0.0f;
     // 역제곱이면 0, 아니면 지수 falloff다.
     float falloffExponent = 0.0f;
     // spot 원뿔(UE CosOuterCone·1/(cosInner − cosOuter)) — point는 (−2, 1)이어야 한다.
@@ -175,6 +179,11 @@ struct RenderLightDesc {
     float cloudShadowMapResolutionScale = 1.0f;
     float cloudShadowRaySampleCountScale = 1.0f;
     bool castShadowsOnClouds = false;
+    // 대기(Renderer 53.6절)다: 불투명 그림자를 대기에 드리움(UE bCastShadowsOnAtmosphere), 불투명
+    // 표면의 픽셀마다 대기 투과율(UE bPerPixelAtmosphereTransmittance — 끄면 지면 투과율 하나).
+    // 대기 태양 광원일 때만 쓴다.
+    bool castShadowsOnAtmosphere = false;
+    bool perPixelAtmosphereTransmittance = false;
     // 광선 축(Renderer 40.5g절 LS1 — directional만 쓴다): 가림 켬·가림 0일 때 밝기·가림 깊이
     // 범위(cm, > 0), 광선 축 덮어쓰기 광원 쪽 단위 벡터(UE LightShaftOverrideDirection을 뒤집은
     // 것 — 0 벡터면 덮어쓰기 없음, 렌더러가 direction을 쓴다), bloom 켬·배율·문턱·최대 밝기·

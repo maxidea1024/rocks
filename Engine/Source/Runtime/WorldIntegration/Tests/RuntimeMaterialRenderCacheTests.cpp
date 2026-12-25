@@ -35,6 +35,8 @@ struct Bench {
         FakeResources::Entry& entry = resources.Ensure(texture);
         entry.textureState = state;
         entry.dimension = dimension;
+        entry.textureWidth = texture == FirstTexture ? 256 : 512;
+        entry.textureHeight = 64;
     }
 
     MaterialRenderInfo Info() const noexcept {
@@ -196,7 +198,18 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextures) {
         const render::RenderMaterialDesc& desc = *bench.Info().desc;
         return desc.textures[desc.parameters[WeightsParameter].texture].slot;
     };
+    // 텍스처 크기 노드가 읽을 값도 보이는 텍스처의 것이다(렌더러 53.4절 FU4).
+    const auto shownExtent = [&bench]() noexcept {
+        const render::RenderMaterialDesc& desc = *bench.Info().desc;
+        CHECK(desc.textureExtents.Size() == desc.textures.Size());
+        return desc.textureExtents[desc.parameters[WeightsParameter].texture];
+    };
+    const auto extentOf = [&bench](AssetId texture) noexcept {
+        const FakeResources::Entry& entry = *bench.resources.Find(texture);
+        return render::RenderTextureExtent{entry.textureWidth, entry.textureHeight, 1};
+    };
     CHECK(shown() == bench.resources.TextureSlot(FirstTexture));
+    CHECK(shownExtent() == extentOf(FirstTexture));
 
     bench.SetTexture(SecondTexture, TextureRenderState::Loading);
     REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(SecondTexture)));
@@ -207,6 +220,7 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextures) {
     bench.SetTexture(SecondTexture, TextureRenderState::Ready);
     bench.cache.Update();
     CHECK(shown() == bench.resources.TextureSlot(SecondTexture));
+    CHECK(shownExtent() == extentOf(SecondTexture));
     CHECK(bench.resources.Find(FirstTexture)->users == 0);
 
     // cube는 2D 칸에 묶지 않는다.
@@ -219,9 +233,10 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextures) {
     // 삽입 텍스처: 쓰는 동안 UsesLaneTexture가 참이다.
     const render::RenderHandle lane{SlotHandle{70, 3}};
     CHECK(!bench.cache.UsesLaneTexture(lane));
-    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(lane)));
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(lane, LaneExtent)));
     bench.cache.Update();
     CHECK(shown() == lane.slot && bench.cache.UsesLaneTexture(lane));
+    CHECK(shownExtent() == LaneExtent);
     CHECK(bench.resources.Find(SecondTexture)->users == 0 &&
           bench.resources.Find(FirstTexture)->users == 0);
 
@@ -244,6 +259,7 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextures) {
     REQUIRE(bench.store.Clear(bench.id, weights));
     bench.cache.Update();
     CHECK(shown() == ParentTextureSlot);
+    CHECK(shownExtent() == ParentTextureExtent);
     // 렌더러가 옛 사본을 놓을 때까지 삽입 텍스처를 회수하면 안 된다.
     CHECK(bench.cache.UsesLaneTexture(lane));
     bench.cache.MarkSent(bench.id);
@@ -365,7 +381,8 @@ TEST(WorldIntegration_RuntimeMaterialCacheAllocationRetry) {
         const RuntimeMaterialId id = made.Value();
         REQUIRE(store.SetScalar(id, parent.Named("Wetness"), 0.5f));
         const render::RenderHandle lane{SlotHandle{70, 3}};
-        REQUIRE(store.SetTexture(id, parent.Named("Weights"), RuntimeMaterialTexture(lane)));
+        REQUIRE(store.SetTexture(id, parent.Named("Weights"),
+                                 RuntimeMaterialTexture(lane, LaneExtent)));
         REQUIRE(cache.Acquire(id));
         resources.Ensure(ParentAsset).state = MaterialRenderState::Ready;
 

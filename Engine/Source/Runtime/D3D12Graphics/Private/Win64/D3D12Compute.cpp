@@ -76,7 +76,7 @@ void D3D12Device::InitializeComputeQueue() noexcept {
     // WriteTimestamp가 Unsupported다.
     UINT64 frequency = 0;
     if (SUCCEEDED(computeQueue_->GetTimestampFrequency(&frequency)) && frequency != 0) {
-        constexpr uint32 Count = TimestampFrameSlots * MaxTimestampsPerFrame;
+        constexpr uint32 Count = TimestampPoolQueries;
         D3D12_QUERY_HEAP_DESC heapDesc = {};
         heapDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
         heapDesc.Count = Count;
@@ -88,7 +88,7 @@ void D3D12Device::InitializeComputeQueue() noexcept {
             SUCCEEDED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
                                                        D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                                        IID_PPV_ARGS(readback.Out()))) &&
-            computeTimestamps_.Reset(TimestampFrameSlots, MaxTimestampsPerFrame)) {
+            computeTimestamps_.Reset(TimestampSubmissions, Count, MaxTimestampsPerSubmission)) {
             computeTimestampHeap_ = Move(queries);
             computeTimestampReadback_ = Move(readback);
             computeTimestampSource_.buffer = computeTimestampReadback_.Get();

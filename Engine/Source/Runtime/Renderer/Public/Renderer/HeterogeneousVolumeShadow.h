@@ -300,9 +300,9 @@ struct HeterogeneousVolumeShadowView {
 // view의 맵 목록을 만든다(47.5e절 광원 고르기·시전 볼륨·맵 설정): wanted(Deferred view ∧ HV view
 // 목록이 비지 않음)와 설정 shadows가 참일 때(종류 0 AVSM·1 Beer) 광원 데이터 순서로 종류 허용 ∧
 // castVolumetricShadow ∧ 동적 그림자(광원 칸 6.y > 0) ∧ 시전 볼륨이 있는 광원마다 맵 하나다.
-// shadowViews는 프레임 그림자 view 전체(Renderer shadows_.views)다. voxelGrid(격자 pipeline이면
-// 장면 렌더 격자 — 47.5f절 HV7b1)가 있으면 늘 AVSM이고 시전 볼륨 대신 격자가 비지 않았으면 맵을
-// 만든다(UE bShouldRenderShadowMaps — 시전 볼륨·LOD 계수 없음). 오류: 할당 실패.
+// shadowViews는 이 view가 쓰는 그림자 묶음(ShadowFrame::GroupViews)이다. voxelGrid(격자
+// pipeline이면 장면 렌더 격자 — 47.5f절 HV7b1)가 있으면 늘 AVSM이고 시전 볼륨 대신 격자가 비지
+// 않았으면 맵을 만든다(UE bShouldRenderShadowMaps — 시전 볼륨·LOD 계수 없음). 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void> BuildHeterogeneousVolumeShadowView(
     const RenderHeterogeneousVolumeTable& table, const RenderLightTable& lightTable,
     const ViewLights& lights, const ViewLightGrid& grid, Span<const ShadowViewSetup> shadowViews,

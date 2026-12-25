@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Core/Math/MathUtility.h>
 #include <MaterialRuntime/MaterialArtifactSelection.h>
 #include <MaterialRuntime/MaterialConstantInputs.h>
 #include <MaterialRuntime/MaterialRuntime.h>
@@ -76,6 +77,70 @@ bool SameFloats(Span<const float> left, Span<const float> right) noexcept {
     }
 
     return true;
+}
+
+// profiles·override가 모두 table에 살아 있는가다(빈 표와 null override는 참, table이 null이면 빈
+// 것만 참이다). Table과 Id는 subsurface profile이나 toon profile의 짝이다.
+template <typename Table, typename Id>
+bool ProfilesLive(const Table* table, Span<const Id> profiles, Id override) noexcept {
+    if (profiles.IsEmpty() && override.IsNull()) {
+        return true;
+    }
+
+    if (table == nullptr || (!override.IsNull() && !table->Contains(override))) {
+        return false;
+    }
+
+    for (const Id profile : profiles) {
+        if (!table->Contains(profile)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 머티리얼의 profile 테이블과 override를 바꾸고 사용자 수를 옮긴다(ProfilesLive와 current의 용량
+// 전제).
+template <typename Table, typename Id>
+void ReplaceProfiles(Table* table, Span<const Id> profiles, Id override, Array<Id>& current,
+                     Id& currentOverride) noexcept {
+    // 새 것을 먼저 잡고 옛 것을 놓는다(같은 profile이 0이 되는 순간이 없다).
+    for (const Id profile : profiles) {
+        table->AddUser(profile);
+    }
+
+    if (!override.IsNull()) {
+        table->AddUser(override);
+    }
+
+    for (const Id profile : current) {
+        table->RemoveUser(profile);
+    }
+
+    if (!currentOverride.IsNull()) {
+        table->RemoveUser(currentOverride);
+    }
+
+    current.Clear();
+    (void)current.TryAppend(profiles);
+    currentOverride = override;
+}
+
+// profile 칸마다의 테이블 행이다. override가 있으면 모든 칸이 그 행이다. ProfilesLive가
+// Add·Update에서 보았고 사용자 수가 제거를 막으므로 모두 살아 있다. 오류: 할당 실패.
+template <typename Table, typename Id>
+Result<void> FillRowsOf(const Table* table, Span<const Id> profiles, Id override,
+                        Array<uint32>& out) noexcept {
+    if (auto sized = out.TryResize(profiles.Size()); !sized) {
+        return sized;
+    }
+
+    for (usize index = 0; index < profiles.Size(); ++index) {
+        out[index] = table->RowOf(override.IsNull() ? profiles[index] : override);
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -158,9 +223,9 @@ const char* SectionMaterialChoiceName(SectionMaterialChoice choice) noexcept {
 }
 
 RenderMaterialTable::RenderMaterialTable(Allocator& allocator) noexcept
-    : allocator_(&allocator), profileRows_(allocator), generations_(allocator), alive_(allocator),
-      users_(allocator), materials_(allocator), changed_(allocator), changes_(allocator),
-      extents_(allocator), workspace_(allocator) {
+    : allocator_(&allocator), profileRows_(allocator), toonProfileRows_(allocator),
+      generations_(allocator), alive_(allocator), users_(allocator), materials_(allocator),
+      changed_(allocator), changes_(allocator), extents_(allocator), workspace_(allocator) {
 }
 
 void RenderMaterialTable::SetContext(const RendererMaterialContext* context) noexcept {
@@ -226,12 +291,16 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
                                       const RenderMaterialDesc& desc) noexcept {
     if (id.IsNull() || id.slot.index >= RenderIdIndexLimit ||
         desc.textures.Size() != desc.referencedTextureCount ||
+        desc.textureExtents.Size() != desc.textures.Size() ||
         desc.subsurfaceProfiles.Size() != desc.subsurfaceProfileCount ||
-        desc.sparseVolumeTextures.Size() != desc.referencedSparseVolumeTextureCount) {
+        desc.toonProfiles.Size() != desc.toonProfileCount ||
+        desc.sparseVolumeTextures.Size() != desc.referencedSparseVolumeTextureCount ||
+        !math::IsFinite(desc.maxWorldPositionOffset) || desc.maxWorldPositionOffset < 0.0f) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!ProfilesLive(desc.subsurfaceProfiles, desc.subsurfaceProfileOverride) ||
+    if (!ProfilesLive(profiles_, desc.subsurfaceProfiles, desc.subsurfaceProfileOverride) ||
+        !ProfilesLive(toonProfiles_, desc.toonProfiles, desc.toonProfileOverride) ||
         !SparseVolumeTexturesLive(desc.sparseVolumeTextures)) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
@@ -262,13 +331,18 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
         return reserved;
     }
 
+    if (auto reserved = material.toonProfiles.TryEnsureCapacity(desc.toonProfiles.Size());
+        !reserved) {
+        return reserved;
+    }
+
     if (auto reserved =
             material.sparseVolumeTextures.TryEnsureCapacity(desc.sparseVolumeTextures.Size());
         !reserved) {
         return reserved;
     }
 
-    if (auto copied = CopyTextures(material, desc.textures); !copied) {
+    if (auto copied = CopyTextures(material, desc.textures, desc.textureExtents); !copied) {
         return copied;
     }
 
@@ -286,6 +360,7 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
     }
 
     material.sceneColorTextureName = desc.sceneColorTextureName;
+    material.maxWorldPositionOffset = desc.maxWorldPositionOffset;
     material.sparseVolumeTextures.Clear();
     (void)material.sparseVolumeTextures.TryAppend(desc.sparseVolumeTextures);
     material.referencedSparseVolumeTextureCount = desc.referencedSparseVolumeTextureCount;
@@ -293,13 +368,15 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
     // 죽은 행은 잡은 profile이 없다(Remove가 놓았다).
     material.subsurfaceProfiles.Clear();
     material.subsurfaceProfileOverride = RenderSubsurfaceProfileId{};
-    if (auto replaced =
-            ReplaceProfiles(material, desc.subsurfaceProfiles, desc.subsurfaceProfileOverride);
-        !replaced) {
-        return replaced;
-    }
+    material.toonProfiles.Clear();
+    material.toonProfileOverride = RenderToonProfileId{};
+    ReplaceProfiles(profiles_, desc.subsurfaceProfiles, desc.subsurfaceProfileOverride,
+                    material.subsurfaceProfiles, material.subsurfaceProfileOverride);
+    ReplaceProfiles(toonProfiles_, desc.toonProfiles, desc.toonProfileOverride,
+                    material.toonProfiles, material.toonProfileOverride);
 
     material.subsurfaceProfileCount = desc.subsurfaceProfileCount;
+    material.toonProfileCount = desc.toonProfileCount;
     material.parameters = Move(parameters.Value());
     material.artifacts = desc.artifacts;
     material.formatArtifacts = desc.formatArtifacts;
@@ -339,22 +416,18 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
     RenderMaterial& material = materials_[update.id.slot.index];
     if (update.parameters.Size() != material.parameters.Size() ||
         update.textures.Size() != material.referencedTextureCount ||
+        update.textureExtents.Size() != update.textures.Size() ||
         update.subsurfaceProfiles.Size() != material.subsurfaceProfileCount ||
-        update.sparseVolumeTextures.Size() != material.referencedSparseVolumeTextureCount) {
+        update.toonProfiles.Size() != material.toonProfileCount ||
+        update.sparseVolumeTextures.Size() != material.referencedSparseVolumeTextureCount ||
+        !math::IsFinite(update.maxWorldPositionOffset) || update.maxWorldPositionOffset < 0.0f) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!ProfilesLive(update.subsurfaceProfiles, update.subsurfaceProfileOverride) ||
+    if (!ProfilesLive(profiles_, update.subsurfaceProfiles, update.subsurfaceProfileOverride) ||
+        !ProfilesLive(toonProfiles_, update.toonProfiles, update.toonProfileOverride) ||
         !SparseVolumeTexturesLive(update.sparseVolumeTextures)) {
         return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    // profile 테이블 용량을 먼저 잡는다(텍스처를 바꾼 뒤 실패하지 않게 — ReplaceProfiles는 이
-    // 용량이면 할당하지 않는다).
-    if (auto reserved =
-            material.subsurfaceProfiles.TryEnsureCapacity(update.subsurfaceProfiles.Size());
-        !reserved) {
-        return reserved;
     }
 
     // 파라미터 구성이 바뀌었으면 새 사본을 먼저 만든다. 값만 바뀌었으면 아래에서 값만 옮긴다(할당
@@ -396,17 +469,18 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
     texturesChanged =
         texturesChanged || !(material.sceneColorTextureName == update.sceneColorTextureName);
     material.sceneColorTextureName = update.sceneColorTextureName;
+    const bool extentChanged = material.maxWorldPositionOffset != update.maxWorldPositionOffset;
+    material.maxWorldPositionOffset = update.maxWorldPositionOffset;
 
-    if (auto copied = CopyTextures(material, update.textures); !copied) {
+    if (auto copied = CopyTextures(material, update.textures, update.textureExtents); !copied) {
         return copied;
     }
 
-    if (auto replaced =
-            ReplaceProfiles(material, update.subsurfaceProfiles, update.subsurfaceProfileOverride);
-        !replaced) {
-        return replaced;
-    }
-
+    // profile 수는 추가 때와 같아서 용량이 있다.
+    ReplaceProfiles(profiles_, update.subsurfaceProfiles, update.subsurfaceProfileOverride,
+                    material.subsurfaceProfiles, material.subsurfaceProfileOverride);
+    ReplaceProfiles(toonProfiles_, update.toonProfiles, update.toonProfileOverride,
+                    material.toonProfiles, material.toonProfileOverride);
     for (usize index = 0; index < update.sparseVolumeTextures.Size(); ++index) {
         material.sparseVolumeTextures[index] = update.sparseVolumeTextures[index];
     }
@@ -425,6 +499,12 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
     material.textureContentRevision = update.textureContentRevision;
     Evaluate(update.id.slot.index,
              texturesChanged ? EvaluateCause::Textures : EvaluateCause::Values);
+    // 최대 변위는 셰이더가 읽지 않지만 쓰는 행의 bounds와 GPU Scene 항목을 바꾼다. 행을 다시
+    // 만들게 적는다(structureRevision은 그대로라 셰이더는 다시 열지 않는다).
+    if (extentChanged) {
+        MarkChanged(update.id.slot.index, RenderMaterialChange::Structure);
+    }
+
     return Result<void>::Success();
 }
 
@@ -439,15 +519,20 @@ Result<void> RenderMaterialTable::Remove(RenderMaterialId id) noexcept {
     }
 
     RenderMaterial& material = materials_[row];
-    // 잡은 profile 사용자를 놓는다(빈 테이블로 바꾸는 것은 할당하지 않는다).
-    (void)ReplaceProfiles(material, {}, RenderSubsurfaceProfileId{});
+    // 잡은 profile 사용자를 놓는다.
+    ReplaceProfiles(profiles_, Span<const RenderSubsurfaceProfileId>(), RenderSubsurfaceProfileId{},
+                    material.subsurfaceProfiles, material.subsurfaceProfileOverride);
+    ReplaceProfiles(toonProfiles_, Span<const RenderToonProfileId>(), RenderToonProfileId{},
+                    material.toonProfiles, material.toonProfileOverride);
     material.subsurfaceProfileCount = 0;
+    material.toonProfileCount = 0;
     alive_[row] = false;
     material.parameters.Clear();
     material.artifacts = {};
     material.formatArtifacts = {};
     material.artifact = nullptr;
     material.textures.Clear();
+    material.textureExtents.Clear();
     material.sparseVolumeTextures.Clear();
     material.referencedSparseVolumeTextureCount = 0;
     material.textureReferences.Clear();
@@ -562,13 +647,20 @@ bool RenderMaterialTable::IsLive(RenderMaterialId id) const noexcept {
 }
 
 Result<void> RenderMaterialTable::CopyTextures(RenderMaterial& material,
-                                               Span<const RenderTextureRef> textures) noexcept {
+                                               Span<const RenderTextureRef> textures,
+                                               Span<const RenderTextureExtent> extents) noexcept {
     if (auto reserved = material.textures.TryEnsureCapacity(textures.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = material.textureExtents.TryEnsureCapacity(extents.Size()); !reserved) {
         return reserved;
     }
 
     material.textures.Clear();
     (void)material.textures.TryAppend(textures);
+    material.textureExtents.Clear();
+    (void)material.textureExtents.TryAppend(extents);
     return Result<void>::Success();
 }
 
@@ -599,62 +691,13 @@ Result<void> RenderMaterialTable::ReplacePostProcess(
 bool RenderMaterialTable::SparseVolumeTexturesLive(
     Span<const RenderSparseVolumeTextureId> ids) const noexcept {
     for (const RenderSparseVolumeTextureId id : ids) {
-        if (!id.IsNull() && (sparseVolumeTextureTable_ == nullptr ||
-                             sparseVolumeTextureTable_->Find(id) == nullptr)) {
+        if (!id.IsNull() &&
+            (sparseVolumeTextureTable_ == nullptr || !sparseVolumeTextureTable_->IsKnown(id))) {
             return false;
         }
     }
 
     return true;
-}
-
-bool RenderMaterialTable::ProfilesLive(Span<const RenderSubsurfaceProfileId> profiles,
-                                       RenderSubsurfaceProfileId override) const noexcept {
-    if (profiles.IsEmpty() && override.IsNull()) {
-        return true;
-    }
-
-    if (profiles_ == nullptr || (!override.IsNull() && !profiles_->Contains(override))) {
-        return false;
-    }
-
-    for (const RenderSubsurfaceProfileId profile : profiles) {
-        if (!profiles_->Contains(profile)) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-Result<void> RenderMaterialTable::ReplaceProfiles(RenderMaterial& material,
-                                                  Span<const RenderSubsurfaceProfileId> profiles,
-                                                  RenderSubsurfaceProfileId override) noexcept {
-    if (auto reserved = material.subsurfaceProfiles.TryEnsureCapacity(profiles.Size()); !reserved) {
-        return reserved;
-    }
-
-    // 새 것을 먼저 잡고 옛 것을 놓는다(같은 profile이 0이 되는 순간이 없다).
-    for (const RenderSubsurfaceProfileId profile : profiles) {
-        profiles_->AddUser(profile);
-    }
-
-    if (!override.IsNull()) {
-        profiles_->AddUser(override);
-    }
-
-    for (const RenderSubsurfaceProfileId profile : material.subsurfaceProfiles) {
-        profiles_->RemoveUser(profile);
-    }
-
-    if (!material.subsurfaceProfileOverride.IsNull()) {
-        profiles_->RemoveUser(material.subsurfaceProfileOverride);
-    }
-
-    material.subsurfaceProfiles.Clear();
-    (void)material.subsurfaceProfiles.TryAppend(profiles);
-    material.subsurfaceProfileOverride = override;
-    return Result<void>::Success();
 }
 
 void RenderMaterialTable::SetVerdict(uint32 row, RenderMaterialVerdict verdict,
@@ -686,31 +729,34 @@ RenderMaterialTable::TextureExtentOf(const RenderMaterial& material,
     }
 
     if (reference == material::NoMaterialReference || reference >= material.textures.Size() ||
-        material.textures[reference].IsNull() || context_.textureExtent == nullptr) {
+        material.textures[reference].IsNull()) {
         return material::MaterialTextureExtent{};
     }
 
-    return context_.textureExtent(context_.user, material.textures[reference]);
+    const RenderTextureExtent& extent = material.textureExtents[reference];
+    return material::MaterialTextureExtent{extent.x, extent.y, extent.z};
 }
 
 Result<uint32> RenderMaterialTable::FillProfileRows(const RenderMaterial& material) noexcept {
     // profile 행이다(32.6.5절 — UE Material.cpp:473–505, MaterialInstance.cpp:301–337): override가
-    // 있으면 모든 칸과 기본이 override 행, 아니면 칸마다 그 profile 행이고 기본은 기본 행(쿠킹이
-    // null 기본을 첫 profile 칸으로 이미 바꿨다 — 기본 마커는 profile이 없는 머티리얼뿐이다).
-    // ProfilesLive가 Add·Update에서 보았고 사용자 수가 제거를 막으므로 모두 살아 있다.
-    const bool overridden = !material.subsurfaceProfileOverride.IsNull();
-    const uint32 overrideRow =
-        overridden ? profiles_->RowOf(material.subsurfaceProfileOverride) : 0;
-    if (auto sized = profileRows_.TryResize(material.subsurfaceProfiles.Size()); !sized) {
-        return Result<uint32>::Failure(sized.Error());
+    // 있으면 모든 칸과 subsurface 기본이 override 행, 아니면 칸마다 그 profile 행이고 기본은 기본
+    // 행(쿠킹이 null 기본을 첫 profile 칸으로 이미 바꿨다 — 기본 마커는 profile이 없는
+    // 머티리얼뿐이다). toon profile의 기본 마커는 override가 있어도 기본 행이다(UE와 같다).
+    if (auto filled = FillRowsOf(profiles_, material.subsurfaceProfiles.View(),
+                                 material.subsurfaceProfileOverride, profileRows_);
+        !filled) {
+        return Result<uint32>::Failure(filled.Error());
     }
 
-    for (usize index = 0; index < material.subsurfaceProfiles.Size(); ++index) {
-        profileRows_[index] =
-            overridden ? overrideRow : profiles_->RowOf(material.subsurfaceProfiles[index]);
+    if (auto filled = FillRowsOf(toonProfiles_, material.toonProfiles.View(),
+                                 material.toonProfileOverride, toonProfileRows_);
+        !filled) {
+        return Result<uint32>::Failure(filled.Error());
     }
 
-    return Result<uint32>::Success(overridden ? overrideRow : DefaultSubsurfaceProfileRow);
+    return Result<uint32>::Success(material.subsurfaceProfileOverride.IsNull()
+                                       ? DefaultSubsurfaceProfileRow
+                                       : profiles_->RowOf(material.subsurfaceProfileOverride));
 }
 
 Result<void> RenderMaterialTable::EvaluateConstants(RenderMaterialId id, Span<const Vec4d> values,
@@ -752,7 +798,7 @@ Result<void> RenderMaterialTable::EvaluateConstants(RenderMaterialId id, Span<co
     if (auto evaluated = material::EvaluateMaterialConstants(
             artifact,
             {material->parameters.View(), extents_.View(), profileRows_.View(), defaultRow.Value(),
-             values},
+             values, toonProfileRows_.View()},
             workspace_, Span<float>(out.Data() + offset, count));
         !evaluated) {
         (void)out.TryResize(offset);
@@ -828,7 +874,8 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     } else if (!material::ValidateCookedMaterial(
                    material.parameters.View(), material.artifacts, material.formatArtifacts,
                    material.referencedTextureCount, material.parameterCollectionCount,
-                   material.subsurfaceProfileCount, material.referencedSparseVolumeTextureCount)) {
+                   material.subsurfaceProfileCount, material.referencedSparseVolumeTextureCount,
+                   material.toonProfileCount)) {
         fail("cooked material data is corrupt (ValidateCookedMaterial)");
         return;
     }
@@ -907,17 +954,18 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
 
     const Result<uint32> defaultRow = FillProfileRows(material);
     if (!defaultRow) {
-        fail("subsurface profile row table could not grow");
+        fail("profile row table could not grow");
         return;
     }
 
     // 상수는 렌더 lane에서 평가한다(결정적 — 결정 RB1).
     if (!material.constants.TryResize(static_cast<usize>(artifact.floatVectors) * 4) ||
         !workspace_.Prepare(artifact.program.Size()) ||
-        !material::EvaluateMaterialConstants(
-            artifact,
-            {material.parameters.View(), extents_.View(), profileRows_.View(), defaultRow.Value()},
-            workspace_, material.constants.View())) {
+        !material::EvaluateMaterialConstants(artifact,
+                                             {material.parameters.View(), extents_.View(),
+                                              profileRows_.View(), defaultRow.Value(),
+                                              Span<const Vec4d>(), toonProfileRows_.View()},
+                                             workspace_, material.constants.View())) {
         material.constants.Clear();
         fail("material constants could not be evaluated");
         return;

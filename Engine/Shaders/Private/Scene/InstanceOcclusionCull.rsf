@@ -11,7 +11,7 @@
 
 // GPU Scene 항목(RGBA32Float — 21.7절)이다.
 Buffer<float4> InstanceCullSceneData;
-// 후보마다 GPU Scene 행(하위 31비트)과 늘 보임 비트(31 — WPO 인스턴스·27.3절)다.
+// 후보마다 GPU Scene 행(하위 31비트)과 늘 보임 비트(31 — 변위 한도 없는 WPO·custom depth 인스턴스, 27.3절)다.
 Buffer<uint> InstanceCullCandidates;
 // 단계 view 값: 0–3 translated world → clip 행, 4 카메라 위치 상위, 5 하위(단계의 카메라 — 1차는 직전)다.
 Buffer<float4> InstanceCullView;
@@ -58,7 +58,16 @@ bool InstanceCullVisible(uint row) {
     const float4 column1 = InstanceCullSceneData[matrixBase + 1u];
     const float4 column2 = InstanceCullSceneData[matrixBase + 2u];
     const float3 center = InstanceCullSceneData[base + GpuSceneBoundsCenterFloat4].xyz;
-    const float3 extent = InstanceCullSceneData[base + GpuSceneBoundsExtentFloat4].xyz;
+    // 켜진 WPO의 최대 변위(cm)만큼 local 상자를 늘린다(Renderer 53.5절, UE PadLocalBounds — 축 배율로
+    // 나눈다, 배율 0이면 늘리지 않는다).
+    const float worldPad = InstanceCullSceneData[base + GpuSceneWorldOffsetFloat4].x;
+    const float3 axisScale =
+        float3(length(float3(column0.x, column1.x, column2.x)), length(float3(column0.y, column1.y, column2.y)),
+               length(float3(column0.z, column1.z, column2.z)));
+    const float3 localPad = float3(axisScale.x > 0.0 ? worldPad / axisScale.x : 0.0,
+                                   axisScale.y > 0.0 ? worldPad / axisScale.y : 0.0,
+                                   axisScale.z > 0.0 ? worldPad / axisScale.z : 0.0);
+    const float3 extent = InstanceCullSceneData[base + GpuSceneBoundsExtentFloat4].xyz + localPad;
     const float4x4 toClip = float4x4(InstanceCullView[0], InstanceCullView[1], InstanceCullView[2], InstanceCullView[3]);
     const float3 cameraHigh = InstanceCullView[4].xyz;
     const float3 cameraLow = InstanceCullView[5].xyz;

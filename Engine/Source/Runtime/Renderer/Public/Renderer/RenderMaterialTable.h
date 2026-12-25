@@ -18,6 +18,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <Renderer/RenderSubsurfaceProfileTable.h>
+#include <Renderer/RenderToonProfileTable.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 
@@ -108,7 +109,8 @@ enum class RenderMaterialChange : uint8 {
     // 값만 바뀌었고 그 머티리얼의 그림자 깊이가 값에 달렸다(ShadowDepthMaterialNeeded). 쓰는 행의
     // 그림자 서명만 바꾼다.
     ShadowValues,
-    // 구조가 바뀌었다(추가·엔진 기본 지정 포함). 쓰는 행의 그리기 항목을 다시 만든다.
+    // 구조나 최대 WPO 변위가 바뀌었다(추가·엔진 기본 지정 포함). 쓰는 행의 그리기 항목을 다시
+    // 만든다.
     Structure
 };
 
@@ -145,9 +147,6 @@ struct RendererMaterialContext {
     MaterialBundleProvision (*bundleProvision)(void* user, uint64 bundleId) = nullptr;
     // 텍스처 자원 상태다. null이면 Ready다.
     RenderResourceState (*textureState)(void* user, RenderTextureRef texture) = nullptr;
-    // 텍스처 크기다(상수 평가 입력 — MaterialTextureExtent). null이면 {0, 0, 0}이다.
-    material::MaterialTextureExtent (*textureExtent)(void* user,
-                                                     RenderTextureRef texture) = nullptr;
 };
 
 // 테이블 안의 머티리얼 하나다. 빌린 칸(artifacts·formatArtifacts)은 게임 lane lease가
@@ -155,9 +154,9 @@ struct RendererMaterialContext {
 // 버려져도(할당 실패로 적용하지 못한 packet) 이미 놓은 값을 읽지 않는다.
 struct RenderMaterial {
     explicit RenderMaterial(Allocator& allocator) noexcept
-        : parameters(allocator), textures(allocator), subsurfaceProfiles(allocator),
-          sparseVolumeTextures(allocator), userSceneTextureOverrides(allocator),
-          textureReferences(allocator), constants(allocator) {
+        : parameters(allocator), textures(allocator), textureExtents(allocator),
+          subsurfaceProfiles(allocator), toonProfiles(allocator), sparseVolumeTextures(allocator),
+          userSceneTextureOverrides(allocator), textureReferences(allocator), constants(allocator) {
     }
 
     Array<material::MaterialParameterInfo> parameters;
@@ -167,11 +166,18 @@ struct RenderMaterial {
     uint32 parameterCollectionCount = 0;
     // Material::referencedTextures 순(복사본)이다.
     Array<RenderTextureRef> textures;
+    // textures와 같은 순서의 크기(쿠킹 mip 0 — 복사본)다. 상수 평가가 읽는다.
+    Array<RenderTextureExtent> textureExtents;
     // artifact 주인 번호 공간 순 subsurface profile(복사본 — 살아 있는 profile마다 사용자 하나를
     // 잡는다)과 검증 테이블 크기, override(null이면 없음 — 있으면 사용자 하나)다(32.6.5절).
     Array<RenderSubsurfaceProfileId> subsurfaceProfiles;
     uint32 subsurfaceProfileCount = 0;
     RenderSubsurfaceProfileId subsurfaceProfileOverride;
+    // toon profile 테이블과 override다(ToonShading 5절 — 사용자 수 규칙은 subsurface profile과
+    // 같다).
+    Array<RenderToonProfileId> toonProfiles;
+    uint32 toonProfileCount = 0;
+    RenderToonProfileId toonProfileOverride;
     // Material::referencedSparseVolumeTextures 순 SVT(복사본 — null은 없음 binding)와 검증 테이블
     // 크기다(48.10절 3).
     Array<RenderSparseVolumeTextureId> sparseVolumeTextures;
@@ -184,6 +190,8 @@ struct RenderMaterial {
     material::MaterialPostProcessTraits postProcess;
     Array<RenderUserSceneTextureOverride> userSceneTextureOverrides;
     Name sceneColorTextureName;
+    // 최대 WPO 변위(cm, 0이면 제한 없음 — 53.5절)다.
+    float maxWorldPositionOffset = 0.0f;
     // 고른 artifact(formatArtifacts가 가리키는 artifacts 번호 — 판정 문맥이 없거나 없으면
     // nullptr)다.
     const material::MaterialArtifact* artifact = nullptr;
@@ -245,6 +253,11 @@ public:
         profiles_ = profiles;
     }
 
+    // toon profile 테이블이다(ToonShading 5절 — 규칙은 SetSubsurfaceProfiles와 같다).
+    void SetToonProfiles(RenderToonProfileTable* profiles) noexcept {
+        toonProfiles_ = profiles;
+    }
+
     // SVT 테이블이다(48.10절 3 — 렌더러가 생성 때 준다). 머티리얼 추가·갱신이 null이 아닌 SVT id가
     // 살아 있는지 본다(사용자 수는 잡지 않는다 — 나중에 지워진 SVT는 binding 조회가 없음으로 본다).
     // null이면 SVT를 가리키는 머티리얼 추가·갱신이 NotFound다.
@@ -253,7 +266,7 @@ public:
     }
 
     // 머티리얼을 넣고 판정한다. 오류: InvalidArgument(null id, RenderIdIndexLimit 이상 index,
-    // textures 수가 referencedTextureCount와 다름, subsurfaceProfiles 수가 subsurfaceProfileCount와
+    // textures 수가 referencedTextureCount와 다름, subsurfaceProfiles·toonProfiles 수가 desc의 수와
     // 다름, sparseVolumeTextures 수가 referencedSparseVolumeTextureCount와 다름), NotFound(살아
     // 있지 않은 profile·override·SVT), AlreadyExists(같은 index가 살아 있음), StaleHandle(그
     // index의 지난 generation 이하), 할당 실패(테이블은 그대로). 쿠킹 데이터 손상은 오류가 아니라
@@ -262,7 +275,7 @@ public:
 
     // 파라미터·텍스처·profile·SVT를 바꾸고 다시 판정한다. 오류: StaleHandle(살아 있지 않은 id),
     // InvalidArgument(textures 수가 referencedTextureCount와,
-    // subsurfaceProfiles·sparseVolumeTextures 수가 추가 때의 수와 다름), NotFound(살아 있지 않은
+    // profile·sparseVolumeTextures 수가 추가 때의 수와 다름), NotFound(살아 있지 않은
     // profile·override·SVT), 할당 실패(머티리얼은 그대로).
     Result<void> Update(const RenderMaterialUpdate& update) noexcept;
 
@@ -356,16 +369,13 @@ private:
     material::MaterialTextureExtent TextureExtentOf(const RenderMaterial& material,
                                                     const material::MaterialArtifact& artifact,
                                                     usize slot) const noexcept;
-    // 상수 평가의 profile 행(profileRows_)을 채우고 기본 칸의 행을 준다. 오류: 할당 실패.
+    // 상수 평가의 profile 행(profileRows_·toonProfileRows_)을 채우고 subsurface 기본 칸의 행을
+    // 준다. 오류: 할당 실패.
     Result<uint32> FillProfileRows(const RenderMaterial& material) noexcept;
     void SetVerdict(uint32 row, RenderMaterialVerdict verdict,
                     RenderMaterialReason reason) noexcept;
-    Result<void> CopyTextures(RenderMaterial& material,
-                              Span<const RenderTextureRef> textures) noexcept;
-    // profiles·override가 모두 살아 있는가다(빈 테이블·null override는 참, profile 테이블이 없으면
-    // 빈 것만 참).
-    bool ProfilesLive(Span<const RenderSubsurfaceProfileId> profiles,
-                      RenderSubsurfaceProfileId override) const noexcept;
+    Result<void> CopyTextures(RenderMaterial& material, Span<const RenderTextureRef> textures,
+                              Span<const RenderTextureExtent> extents) noexcept;
     // null이 아닌 SVT가 모두 살아 있는가다(SVT 테이블이 없으면 모두 null일 때만 참).
     bool SparseVolumeTexturesLive(Span<const RenderSparseVolumeTextureId> ids) const noexcept;
     // material의 후처리 속성과 이름 바꾸기를 바꾼다. changed는 값이 달라졌는가다. 오류: 할당
@@ -374,17 +384,14 @@ private:
                                     const material::MaterialPostProcessTraits* postProcess,
                                     Span<const RenderUserSceneTextureOverride> overrides,
                                     bool& changed) noexcept;
-    // material의 profile 테이블·override를 바꾸고 사용자 수를 옮긴다(ProfilesLive 전제). 오류: 할당
-    // 실패(그대로).
-    Result<void> ReplaceProfiles(RenderMaterial& material,
-                                 Span<const RenderSubsurfaceProfileId> profiles,
-                                 RenderSubsurfaceProfileId override) noexcept;
 
     Allocator* allocator_;
     RenderSubsurfaceProfileTable* profiles_ = nullptr;
+    RenderToonProfileTable* toonProfiles_ = nullptr;
     const RenderSparseVolumeTextureTable* sparseVolumeTextureTable_ = nullptr;
     // 상수 평가의 profile 행 입력이다(Evaluate 작업 공간).
     Array<uint32> profileRows_;
+    Array<uint32> toonProfileRows_;
     RendererMaterialContext context_;
     bool hasContext_ = false;
     Array<uint32> generations_;

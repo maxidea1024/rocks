@@ -37,6 +37,11 @@ GAME_ROOT = "/Game/Showcase"
 # SubsurfaceProfile 에셋(TestContent/Content/Profiles/SP_SkinDefault — UE 기본값)이다.
 SKIN_PROFILE_ID = "13278c43-2001-4393-a826-0fbb311c7d4b"
 
+# 빗금 texture의 한 변, 줄 수, 잉크 세기다.
+HATCHING_SIZE = 256
+HATCHING_LINES = 6
+HATCHING_INK = 0.9
+
 # 메시 해상도다.
 SPHERE_RADIUS_M = 0.5
 SPHERE_SEGMENTS = 96
@@ -93,7 +98,6 @@ PATTERN_FADE_END = 0.5
 # detail은 한 주기 안의 날카로운 변화 배수다.
 BAND_DETAIL = 2.0
 ABS_SINE_DETAIL = 2.0
-HATCH_DETAIL = 2.0
 CRT_TRIAD_DETAIL = 3.0
 THIN_LINE_DETAIL = 4.0
 NOISE_STREAK_DETAIL = 4.0
@@ -489,6 +493,32 @@ def write_array_layers(prefix):
     return files
 
 
+def write_hatching_texture(path):
+    """그림자 빗금(ToonProfile hatchingTexture) 네 채널이다. R이 가장 옅고 A가 가장 진하다. 진할수록 같은
+    자리에 선을 더하고 두껍게 해 단계가 바뀌어도 선이 이어진다. 네 방향으로 이어 붙는다."""
+    size = HATCHING_SIZE
+    # 채널마다 (오른쪽 위로 가는 선의 폭, 오른쪽 아래로 가는 선의 폭)이다. 폭은 줄 간격에 대한 비율이다.
+    widths = ((0.16, 0.0), (0.28, 0.0), (0.32, 0.24), (0.42, 0.4))
+    image = Image.new("RGBA", (size, size))
+    px = image.load()
+    for y in range(size):
+        for x in range(size):
+            distances = []
+            for sign in (1, -1):
+                phase = (x + sign * y) * HATCHING_LINES / size % 1.0
+                distances.append(min(phase, 1.0 - phase))
+            value = []
+            for pair in widths:
+                ink = 0.0
+                for distance, width in zip(distances, pair):
+                    # 선 가장자리를 texel 하나쯤으로 부드럽게 한다.
+                    edge = (width * 0.5 - distance) * size / HATCHING_LINES + 0.5
+                    ink = max(ink, min(max(edge, 0.0), 1.0) if width > 0.0 else 0.0)
+                value.append(round(255 * (1.0 - ink * HATCHING_INK)))
+            px[x, y] = tuple(value)
+    image.save(path, optimize=False)
+
+
 def write_volume_tiles(path):
     """볼륨 텍스처 조각(z)을 가로 VOLUME_TILES_PER_ROW개씩 늘어놓은 한 장이다. 무늬는 gyroid
     면(sin x cos y + sin y cos z + sin z cos x = 0) 둘레의 껍질이고 색은 z를 따라 바뀐다."""
@@ -518,6 +548,15 @@ def write_volume_tiles(path):
 class Graph(MaterialGraph):
     def __init__(self, name):
         super().__init__(name, guid)
+
+    def toon_surface(self, profile, **inputs):
+        node = self.add("Material.SurfaceToon", "SurfaceToonProperties",
+                        {"toonProfile": {"assetId": asset_id(profile),
+                                         "expectedClass": "ToonProfile"}})
+        for pin, source in inputs.items():
+            self.link(source, node, pin)
+        self.link(node, self.output, "Surface")
+        return node
 
 
 def param_id(material, name):
@@ -1432,11 +1471,12 @@ def m_onyx(g):
 
 # 줄 10: 스타일·NPR.
 def m_toon(g):
-    steps = g.saturate(g.div(g.floor(g.mul(npr_lambert(g), 3.0)), 2.0))
-    color = g.lerp((0.18, 0.1, 0.38), (1.0, 0.55, 0.3), steps)
     outline = g.smoothstep(0.55, 0.6, g.fresnel(3.0, 0.0))
-    g.surface("Unlit", EmissiveColor=g.lerp(color, (0.02, 0.02, 0.03), outline))
-    return "Toon: three flat N.L bands from a fixed light and a Fresnel outline.", {}
+    g.toon_surface("TP_ShowcaseToon",
+                   BaseColor=g.lerp((1.0, 0.45, 0.2), (0.02, 0.02, 0.03), outline),
+                   Roughness=0.3)
+    return ("Surface Toon with TP_ShowcaseToon: the default ramps turn every light into flat steps, "
+            "with a Fresnel outline.", {})
 
 
 def m_gooch(g):
@@ -1447,18 +1487,13 @@ def m_gooch(g):
 
 
 def m_hatching(g):
-    lit = npr_lambert(g)
-    uv = g.uv()
-    u, v = g.mask(uv, "r"), g.mask(uv, "g")
-    first_cover = g.mul(g.one_minus(lit), 0.8)
-    second_cover = g.mul(g.saturate(g.sub(0.55, lit)), 1.2)
-    first = g.step(g.frac(g.mul(g.add_(u, v), 70.0)), first_cover)
-    second = g.step(g.frac(g.mul(g.sub(u, v), 70.0)), second_cover)
-    # 먼 곳은 선이 덮는 비율(= Step 문턱)로 흐린다.
-    fade = pattern_fade(g, g.mul(uv, 70.0), HATCH_DETAIL, "rg")
-    ink = g.max_(band_limit(g, first, first_cover, fade), band_limit(g, second, second_cover, fade))
-    g.surface("Unlit", EmissiveColor=g.lerp((0.96, 0.93, 0.86), (0.12, 0.12, 0.18), ink))
-    return "Hatching: diagonal ink lines, cross-hatched in the shadow (Step on N.L).", {}
+    g.toon_surface("TP_ShowcaseHatching",
+                   BaseColor=(0.96, 0.93, 0.86),
+                   Specular=0.0,
+                   Roughness=1.0,
+                   PatternUVs=g.uv(12.0, 6.0))
+    return ("Surface Toon with TP_ShowcaseHatching: ink lines from a pattern texture fill the "
+            "shadow.", {})
 
 
 def m_halftone(g):
@@ -2145,9 +2180,9 @@ EXHIBIT_THEMES = [
      ("M_Peach", "Peach", "Subsurface  |  Fresnel fuzz"),
      ("M_Onyx", "Onyx", "Subsurface  |  banded stone")],
     # 주제 10: 스타일·NPR.
-    [("M_Toon", "Toon", "Unlit  |  3-band N.L  |  outline"),
+    [("M_Toon", "Toon", "Surface Toon  |  ramp steps  |  outline"),
      ("M_Gooch", "Gooch", "Unlit  |  cool-to-warm N.L"),
-     ("M_Hatching", "Hatching", "Unlit  |  Step ink lines"),
+     ("M_Hatching", "Hatching", "Surface Toon  |  shadow hatching"),
      ("M_Halftone", "Halftone", "Unlit  |  dot size by N.L"),
      ("M_RimLight", "Rim Light", "DefaultLit  |  Fresnel emissive"),
      ("M_Matcap", "Matcap", "Unlit  |  ReflectionVector"),
@@ -2575,8 +2610,17 @@ TEXTURES = [
     ("T_ShowcaseTilesN", "T_ShowcaseTilesN.png", ["--compressionSettings=Normalmap"]),
     ("T_ShowcaseTilesH", "T_ShowcaseTilesH.png", ["--compressionSettings=Grayscale",
                                                   "--srgb=false"]),
+    ("T_ShowcaseHatching", "T_ShowcaseHatching.png", ["--compressionSettings=BC7",
+                                                      "--srgb=false"]),
     ("TV_ShowcaseGyroid", "TV_ShowcaseGyroid.png",
      [f"--volume-tile={VOLUME_SIZE}x{VOLUME_SIZE}"]),
+]
+
+# Surface Toon 재질의 profile이다: (이름, asset-new 대입). ramp는 비워 UE 기본 ramp를 쓴다.
+TOON_PROFILES = [
+    ("TP_ShowcaseToon", []),
+    ("TP_ShowcaseHatching", [f"hatchingTexture={GAME_ROOT}/Textures/T_ShowcaseHatching",
+                             "hatchingStrength=1", "shadowExtinction=20"]),
 ]
 
 MESHES = [
@@ -2675,6 +2719,7 @@ def main():
     write_tile_textures(os.path.join(HERE, "T_ShowcaseTiles.png"),
                         os.path.join(HERE, "T_ShowcaseTilesN.png"),
                         os.path.join(HERE, "T_ShowcaseTilesH.png"))
+    write_hatching_texture(os.path.join(HERE, "T_ShowcaseHatching.png"))
     write_volume_tiles(os.path.join(HERE, "TV_ShowcaseGyroid.png"))
     for name, file_name, settings in TEXTURES:
         extra = "".join(" " + s for s in settings)
@@ -2689,6 +2734,11 @@ def main():
     layers = ",".join(f"$src/{file}" for file in write_array_layers("TA_ShowcaseLayers"))
     commands.append(f'run asset-import {GAME_ROOT}/Textures/TA_ShowcaseLayers "--array={layers}" '
                     f"--asset-id={asset_id('TA_ShowcaseLayers')}")
+
+    # profile을 참조하는 머티리얼보다 먼저 만든다.
+    for name, values in TOON_PROFILES:
+        commands.append(" ".join([f"run asset-new ToonProfile {GAME_ROOT}/Profiles/{name}",
+                                  f"--asset-id={asset_id(name)}"] + values))
 
     for name, builder in MATERIALS:
         g = Graph(name)

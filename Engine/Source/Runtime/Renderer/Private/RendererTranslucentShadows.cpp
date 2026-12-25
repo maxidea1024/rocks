@@ -57,7 +57,7 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
 
     // 그림자 광원(이번 프레임 배치된 그림자 view가 있는 광원 — 그림자 목록 순서, 중복 없음)이다.
     Array<uint32> lightRows(*allocator_);
-    for (const ShadowViewSetup& setup : shadows_.views) {
+    for (const ShadowViewSetup& setup : shadows_.GroupViews(0)) {
         if (!setup.placed || !lights.Desc(setup.lightRow).castTranslucentShadows) {
             continue;
         }

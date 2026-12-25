@@ -19,9 +19,9 @@ namespace {
 using material::IrOp;
 using material::IrScalar;
 
-// 원문을 낼 수 있고 굽기가 정확하게 계산하는 연산 92개다. 빠지는 것은 WorldPositionTile(계약
+// 원문을 낼 수 있고 굽기가 정확하게 계산하는 연산 93개다. 빠지는 것은 WorldPositionTile(계약
 // 연산이라 원문이 없다), SurfaceRef·AttributesRef, Custom 셋, AggregateRef다.
-constexpr uint32 WarpOpCount = 92;
+constexpr uint32 WarpOpCount = 93;
 constexpr uint32 ScalarKinds = 5;
 
 bool IsWarpOp(uint32 op) noexcept {
@@ -33,7 +33,8 @@ bool IsWarpOp(uint32 op) noexcept {
            op == static_cast<uint32>(IrOp::Texture) ||
            op == static_cast<uint32>(IrOp::TextureSample) ||
            op == static_cast<uint32>(IrOp::TextureSize) ||
-           op == static_cast<uint32>(IrOp::SubsurfaceProfile);
+           op == static_cast<uint32>(IrOp::SubsurfaceProfile) ||
+           op == static_cast<uint32>(IrOp::ToonProfile);
 }
 
 Span<const WarpCase> (*const Groups[])() noexcept = {
@@ -60,7 +61,7 @@ bool IsFileNameSafe(StringView name) noexcept {
 
 } // namespace
 
-// 덮기: 덮어야 할 쌍 테이블이 92개 연산 번호를 모두(그리고 그것만) 담고, 경우 표가 모든 쌍을
+// 덮기: 덮어야 할 쌍 테이블이 93개 연산 번호를 모두(그리고 그것만) 담고, 경우 표가 모든 쌍을
 // 덮는다. 경우 이름은 겹치지 않고 파일 이름에 쓸 수 있다. 경우의 연산은 모두 WARP 대상이다.
 TEST(BakeMaterialWarp_Coverage) {
     bool tableOps[material::IrOpCount] = {};

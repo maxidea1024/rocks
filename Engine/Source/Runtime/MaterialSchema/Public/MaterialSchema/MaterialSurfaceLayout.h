@@ -23,6 +23,9 @@ struct MaterialSurfaceLayout {
     uint16 features = 0;
     // 예산을 넘어 단순화했는가다(UE bMaterialOutOfBudgetHasBeenSimplified).
     bool simplified = false;
+    // closure 여럿으로 내보낸 표면을 표면 하나로 풀 때 나올 수 있는 셰이딩 모델 집합이다(1 <<
+    // ShadingModel — LayeredSurface 8.9절). 0이면 표면 하나를 base pass가 바꾼다.
+    uint32 layeredShadingModels = 0;
 };
 
 } // namespace rocks::material

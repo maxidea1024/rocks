@@ -101,7 +101,7 @@ constexpr NamedRule NamedRules[] = {
     Constant("IsOrthographic", 0.0f),
 
     // 인스턴스가 없으면 사라지지 않는다(UE GetPerInstanceFadeAmount·GetDistanceCullFade의 1).
-    // 런타임 구름 pass는 PRIMITIVE 공급이 없어 지금 0을 준다.
+    // PRIMITIVE 공급이 없는 런타임 구름 pass도 같은 1이다.
     Constant("PerInstanceFadeAmount", 1.0f),
     Constant("DistanceCullFade", 1.0f),
 };

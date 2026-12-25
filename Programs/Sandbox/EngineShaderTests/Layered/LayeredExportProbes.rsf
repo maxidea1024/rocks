@@ -1,0 +1,132 @@
+// 머티리얼의 closure 셋을 화소 데이터로 묶고 다시 푸는 probe다(Docs/Design/LayeredSurface 8.9절 LS2g1).
+// 생성 원문이 하는 정의와 조합 함수를 손으로 두고, CPU(Sandbox LayeredTableSelfTest.cpp)가 따로 푼 값과
+// 대조한다.
+//
+// 모양: coat(closure 0, 기저 1)가 mix(closure 1, closure 2, 비율)를 덮는다.
+// 사례 0은 coat가 반만 덮은 얇은 부피라 셋 다 보인다. 1은 coat 없이 closure 1만, 2는 불투명한 coat만
+// 보인다. 3은 아무것도 보이지 않는다.
+//
+// 사례마다 기록 열둘:
+// 0: 배치 종류, closure 수, 읽은 단어 수 = 쓴 단어 수, 화면 공간 산란 표지
+// 1: 발광, 최상층 거칠기
+// 2: 최상층 법선(없으면 0), AO
+// 3–5: closure마다 무게, 거칠기
+// 6–8: closure마다 확산 색, 공유 기저 번호
+// 9–11: closure마다 위층이 통과시키는 색, 위층 coverage
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+#define ROCKS_LAYERED_SURFACE_WORDS 24
+#define CLEAR_COAT_BOTTOM_NORMAL 0
+#define MATERIAL_LAYERED_CLOSURES 3
+#define MATERIAL_LAYERED_COMPLEX 1
+#define MATERIAL_LAYERED_BASES 2
+#define MATERIAL_LAYERED_BASIS_TANGENTS 0u
+#define MATERIAL_LAYERED_BASIS_INDICES 1u
+#define MATERIAL_LAYERED_TOP_MASK 1u
+#define MATERIAL_LAYERED_BOTTOM_MASK 6u
+#define MATERIAL_LAYERED_OPERATORS 1
+
+#include "/Engine/Private/Layered/LayeredMaterialClosures.rsh"
+
+void CombineMaterialLayeredClosures(LayeredMaterialClosures closures, LayeredNode leaves[MATERIAL_LAYERED_CLOSURES],
+                                    inout LayeredPlacement placements[MATERIAL_LAYERED_CLOSURES]) {
+    PlaceWeight(placements[1], 1.0 - closures.operands[0]);
+    PlaceWeight(placements[2], closures.operands[0]);
+    PlaceBelow(placements[1], leaves[0], true);
+    PlaceBelow(placements[2], leaves[0], true);
+}
+
+#include "/Engine/Private/Layered/LayeredSurfaceFromClosures.rsh"
+
+static uint ProbeWords[ROCKS_LAYERED_SURFACE_WORDS];
+
+uint LoadLayeredWord(uint2 pixel, uint index) {
+    return ProbeWords[min(index + pixel.x, ROCKS_LAYERED_SURFACE_WORDS - 1u)];
+}
+
+#include "/Engine/Private/Layered/LayeredSurfaceUnpack.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+static const uint ExportRecords = 12u;
+static const uint ExportClosures = 3u;
+
+LayeredMaterialClosures ExportedClosures(uint testCase, float one) {
+    const float coatCoverage[4] = {0.5, 0.0, 1.0, 0.0};
+    const float mixRatio[4] = {0.25, 0.0, 0.5, 0.5};
+    LayeredMaterialClosures closures = (LayeredMaterialClosures)0;
+    closures.ambientOcclusion = one;
+    closures.normals[0] = float3(0.0, 0.0, one);
+    closures.normals[1] = float3(0.0, 0.6, 0.8) * one;
+    closures.operands[0] = mixRatio[testCase];
+
+    closures.items[0].diffuseAlbedo = float3(0.25, 0.25, 0.25) * one;
+    closures.items[0].roughness = 0.2;
+    closures.items[0].coverage = coatCoverage[testCase];
+    closures.items[0].emissive = float3(0.0, 0.0, 0.5);
+    closures.items[0].thickness = 1.0;
+    closures.items[0].scatter = testCase == 2u ? LayeredScatterNone : LayeredScatterDiffusion;
+    // 바닥이 아니므로 앞의 값은 쓰이지 않아야 한다.
+    closures.items[0].meanFreePath = float3(50.0, 50.0, 50.0);
+    closures.items[0].volumeMeanFreePath = float3(1.0, 2.0, 4.0) * one;
+
+    const float baseCoverage = testCase == 3u ? 0.0 : 1.0;
+    closures.items[1].diffuseAlbedo = float3(0.8, 0.4, 0.0) * one;
+    closures.items[1].roughness = 0.3;
+    closures.items[1].coverage = baseCoverage;
+    closures.items[1].emissive = float3(1.0, 0.0, 0.0);
+    closures.items[2].diffuseAlbedo = float3(0.0, 0.4, 0.8) * one;
+    closures.items[2].roughness = 0.6;
+    closures.items[2].coverage = baseCoverage;
+    closures.items[2].emissive = float3(0.0, 2.0, 0.0);
+    return closures;
+}
+
+[numthreads(4, 1, 1)]
+void LayeredExportProbe(uint3 thread : SV_DispatchThreadID) {
+    const uint testCase = thread.x;
+    LayeredClosureFrame frame;
+    frame.cameraVector = float3(0.0, 0.6, 0.8);
+    frame.normalSign = 1.0;
+    frame.mirror = false;
+    frame.flags = 0u;
+    frame.noise = 0.5;
+    const LayeredClosurePixel layered =
+        LayeredPixelFromClosures(ExportedClosures(testCase, Probe.parameters.x), frame);
+    [unroll]
+    for (uint slot = 0u; slot < ROCKS_LAYERED_SURFACE_WORDS; ++slot) {
+        ProbeWords[slot] = layered.data.words.values[slot];
+    }
+
+    const uint first = testCase * ExportRecords;
+    const LayeredTopLayer topLayer = UnpackLayeredTopLayer(layered.data.topLayer);
+    const bool hasTop = topLayer.kind == LayeredTopSurface;
+    LayeredReader reader = BeginLayeredReader(uint2(0u, 0u));
+    const LayeredPixel surface = ReadLayeredHeader(reader);
+    [loop]
+    for (uint index = 0u; index < ExportClosures; ++index) {
+        float4 weight = float4(0.0, 0.0, 0.0, 0.0);
+        float4 color = float4(0.0, 0.0, 0.0, 0.0);
+        float4 above = float4(0.0, 0.0, 0.0, 0.0);
+        if (index < surface.header.closureCount) {
+            const LayeredSlab slab = ReadLayeredSlab(reader, surface, topLayer.roughness);
+            weight = float4(slab.weight, slab.roughness);
+            color = float4(slab.diffuseAlbedo, float(LayeredBasisIndex(slab.state)));
+            above = float4(slab.transmittanceAbove, slab.coverageAbove);
+        }
+
+        ProbeRecords[first + 3u + index] = asuint(weight);
+        ProbeRecords[first + 3u + ExportClosures + index] = asuint(color);
+        ProbeRecords[first + 3u + 2u * ExportClosures + index] = asuint(above);
+    }
+
+    // 빈 화소는 단어를 쓰지 않고 머리 0만 읽는다.
+    const bool sameWords = reader.next == max(layered.data.words.count, 1u);
+    ProbeRecords[first] =
+        asuint(float4(float(surface.header.kind), float(surface.header.closureCount), sameWords ? 1.0 : 0.0,
+                      (surface.header.flags & LayeredFlagSubsurface) != 0u ? 1.0 : 0.0));
+    ProbeRecords[first + 1u] = asuint(float4(layered.emissive, hasTop ? topLayer.roughness : 0.0));
+    ProbeRecords[first + 2u] =
+        asuint(float4(hasTop ? topLayer.normal : float3(0.0, 0.0, 0.0), surface.header.ambientOcclusion));
+}

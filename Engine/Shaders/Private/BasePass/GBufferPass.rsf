@@ -10,6 +10,8 @@
 
 #define RENDER_PATH_DEFERRED 1
 #define RENDER_PATH_FORWARD_PLUS 0
+// 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
+#define MESH_PASS_SKY_VALUES 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
@@ -68,9 +70,10 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     // UE GBufferAO(30.2절 RS7a2 — 반사색 휘도로 다중 반사를 넣은 AO, Deferred sky diffuse·specular가 읽는다)다.
     data.ambientOcclusion = GBufferAmbientOcclusion(MakeShadingParameters(surface).f0, saturate(surface.ambientOcclusion));
     data.shadingModel = surface.shadingModel;
-    // per-object 값(UE PerObjectGBufferData = (2 × capsule + cast contact shadow)/3 — 34.2절 RS10e1, Rocks에
-    // capsule 그림자가 없어 bit 1은 0)이다. RGB10A2 A.a(2 bit)에 정확히 담긴다.
-    data.perObjectData = (MeshDraw.drawFlags & MESH_DRAW_FLAG_CAST_CONTACT_SHADOW) != 0u ? 1.0 / 3.0 : 0.0;
+    // per-object 값(34.2절 RS10e1·53.3절 — UE PerObjectGBufferData의 capsule 자리에 자기 전용 그림자 표지를 둔다)이다.
+    // RGB10A2 A.a(2 bit)에 정확히 담긴다.
+    data.perObjectData = EncodeGBufferPerObjectData((MeshDraw.drawFlags & MESH_DRAW_FLAG_CAST_CONTACT_SHADOW) != 0u,
+                                                    (MeshDraw.drawFlags & MESH_DRAW_FLAG_SELF_SHADOW_ONLY) != 0u);
     data.customData = EncodeGBufferCustomData(surface, inputs.pixelNormal);
     // holdout(46.5절 HO2 — UE BasePassPixelShader.usf:2598–2630 MRT0 (0, 0, 0, 1)·MRT1–3 0)이다. GBuffer는
     // Unlit 부호화(A·C·D 0, B = (0, 0, 0, Unlit))라 Deferred 조명·SSS·반사가 더하지 않는다.

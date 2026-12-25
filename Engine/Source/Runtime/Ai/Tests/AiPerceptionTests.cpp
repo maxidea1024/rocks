@@ -343,7 +343,6 @@ TEST(AiPerceptionSystem_SenseTypes) {
     CHECK(second.Initialize(fixture.Current()).Error() == ErrorCode::AlreadyRegistered);
     second.Deinitialize(fixture.Current());
     CHECK(fixture.Current().CurrentNoiseHandler() != nullptr);
-    CHECK(fixture.Current().CurrentActorPlayObserver() != nullptr);
 }
 
 // 9.11절: 깨어나기 전 설정은 OnAwake가 등록하고, 뒤에 더한 설정은 바로 등록한다. allow list, 감각

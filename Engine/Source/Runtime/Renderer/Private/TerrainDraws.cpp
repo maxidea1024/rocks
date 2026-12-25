@@ -408,7 +408,9 @@ Result<void> AppendTerrainShadowDraws(const RenderTerrainTable& table,
             continue;
         }
 
-        const graphics::CullMode cull = TerrainCull(table, row, *pick.material);
+        const graphics::CullMode cull = desc.castShadowTwoSided
+                                            ? graphics::CullMode::None
+                                            : TerrainCull(table, row, *pick.material);
         const TerrainDrawItem item =
             ShadowDepthMaterialNeeded(traits)
                 ? TerrainDrawItem{row, lod, pick.id, MeshPass::ShadowMaterial, cull}

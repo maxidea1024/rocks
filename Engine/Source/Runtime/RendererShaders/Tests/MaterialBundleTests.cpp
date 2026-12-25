@@ -29,11 +29,11 @@ constexpr uint64 Bundle = 11;
 constexpr uint8 Code[] = {1, 2, 3, 4};
 
 // 머티리얼 묶음 하나의 Project 라이브러리를 types 항목으로 만들어 연다(라이브러리 렌더 경로
-// renderPaths, 형식의 MRT 수 renderTargets).
+// renderPaths, 형식의 MRT 수 renderTargets, 형식 기능 features).
 struct BundleSet {
     explicit BundleSet(Span<const shader::ShaderTypeName> types,
                        uint32 renderPaths = shader::ShaderRenderPathForwardPlus,
-                       uint32 renderTargets = 0) noexcept
+                       uint32 renderTargets = 0, uint32 features = 0) noexcept
         : registry(Allocator_()), device(Allocator_()) {
         if (!registry.Freeze()) {
             return;
@@ -50,7 +50,9 @@ struct BundleSet {
         for (const shader::ShaderTypeName& type : types) {
             const bool pixel = type.hash == render::ForwardOpaquePixelType.hash ||
                                type.hash == render::GBufferPixelType.hash ||
+                               type.hash == render::LayeredGBufferPixelType.hash ||
                                type.hash == render::ShadowDepthPixelType.hash ||
+                               type.hash == render::VelocityMaterialPixelType.hash ||
                                type.hash == render::DepthPassPixelType.hash;
             const uint32 stage = pixel ? shader::ShaderStagePixel : shader::ShaderStageVertex;
             shader::ShaderBindingLayout layout(Allocator_());
@@ -88,6 +90,7 @@ struct BundleSet {
         library.facts.backend = shader::ShaderBackend::D3D12;
         library.facts.renderPaths = renderPaths;
         library.facts.limits.renderTargets = renderTargets;
+        library.facts.features = features;
         library.typeSetHash = registry.TypeSetDigest();
         library.entries = entries.View();
         Array<uint8> bytes(Allocator_());
@@ -151,14 +154,16 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
                                        render::StaticMeshVertexInputName.hash,
                                        traits) == render::MaterialBundleState::Incomplete);
 
-    // 마스크·WPO는 그림자 depth 둘도 요구한다(26.5절 RS3b). 마스크·양면·WPO·PDO는 hit proxy
-    // 머티리얼 셋도 요구한다(49장 SP-RN2 — HitProxyMaterialNeeded).
+    // 마스크·WPO·PDO는 머티리얼 velocity 둘(53.5절 FU5)과 그림자 depth 둘도 요구한다(26.5절 RS3b).
+    // 마스크·양면·WPO·PDO는 hit proxy 머티리얼 셋도 요구한다(49장 SP-RN2 — HitProxyMaterialNeeded).
     const shader::ShaderTypeName allPasses[] = {render::DepthPassVertexType,
                                                 render::DepthPassPixelType,
                                                 render::ForwardOpaqueVertexType,
                                                 render::ForwardOpaquePixelType,
                                                 render::ShadowDepthVertexType,
                                                 render::ShadowDepthPixelType,
+                                                render::VelocityMaterialVertexType,
+                                                render::VelocityMaterialPixelType,
                                                 render::HitProxyMaterialVertexType,
                                                 render::HitProxyMaterialPixelType,
                                                 render::EditorSelectionMaterialPixelType};
@@ -175,6 +180,13 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
     REQUIRE(noShadow.ready);
     CHECK(Judge(noShadow, masked) == render::MaterialBundleState::Incomplete);
     CHECK(Judge(noShadow, traits) == render::MaterialBundleState::Complete);
+    // depth·base·그림자가 있어도 velocity 둘이 없으면 엔진 기본 머티리얼은 불완전이다(위 표의 앞
+    // 여섯은 velocity 앞까지다).
+    BundleSet noVelocity(Span<const shader::ShaderTypeName>(allPasses, 6));
+    REQUIRE(noVelocity.ready);
+    material::MaterialShaderTraitsFixed engineOnly = UnlitTraits();
+    engineOnly.engineDefaultMaterial = true;
+    CHECK(Judge(noVelocity, engineOnly) == render::MaterialBundleState::Incomplete);
 
     // WPO만 쓰면 DepthPassVertex와 Wireframe 머티리얼 둘(42.5c절 RN6c)·hit proxy 머티리얼 셋만
     // 있으면 되고, PDO는 depth 둘을 요구한다. 엔진 기본 머티리얼은 depth 넷을 모두 요구한다.
@@ -187,7 +199,8 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
     const shader::ShaderTypeName vertexDepth[] = {
         render::DepthPassVertexType,        render::ForwardOpaqueVertexType,
         render::ForwardOpaquePixelType,     render::ShadowDepthVertexType,
-        render::ShadowDepthPixelType,       render::WireframeMaterialVertexType,
+        render::ShadowDepthPixelType,       render::VelocityMaterialVertexType,
+        render::VelocityMaterialPixelType,  render::WireframeMaterialVertexType,
         render::WireframeMaterialPixelType, render::HitProxyMaterialVertexType,
         render::HitProxyMaterialPixelType,  render::EditorSelectionMaterialPixelType};
     BundleSet vertexOnly(vertexDepth);
@@ -264,11 +277,38 @@ TEST(RendererShaders_MaterialBundleRenderPaths) {
     CHECK(Judge(broken, traits) == render::MaterialBundleState::Incomplete);
 
     const shader::ShaderTypeName deferredAll[] = {
-        render::DepthPassVertexType, render::DepthPassPixelType,    render::GBufferVertexType,
-        render::GBufferPixelType,    render::ShadowDepthVertexType, render::ShadowDepthPixelType};
+        render::DepthPassVertexType,        render::DepthPassPixelType,
+        render::GBufferVertexType,          render::GBufferPixelType,
+        render::ShadowDepthVertexType,      render::ShadowDepthPixelType,
+        render::VelocityMaterialVertexType, render::VelocityMaterialPixelType};
     BundleSet deferredDefault(deferredAll, shader::ShaderRenderPathDeferred);
     REQUIRE(deferredDefault.ready);
     CHECK(Judge(deferredDefault, engineDefault) == render::MaterialBundleState::Complete);
+}
+
+// 다층 표면 라이브러리는 GBuffer 대신 다층 표면 base pass 둘을 요구한다(LayeredSurface 8.4절).
+TEST(RendererShaders_MaterialBundleLayeredRenderPath) {
+    constexpr uint32 EightTargets = 8;
+    constexpr uint32 Features =
+        shader::ShaderFeatureAdaptiveSurface | shader::ShaderFeaturePixelStorage;
+    material::MaterialShaderTraitsFixed subsurface = UnlitTraits();
+    subsurface.shadingModels = 1u << static_cast<uint32>(ShadingModel::Subsurface);
+
+    const shader::ShaderTypeName layered[] = {render::LayeredGBufferVertexType,
+                                              render::LayeredGBufferPixelType};
+    BundleSet complete(layered, shader::ShaderRenderPathDeferredLayered, EightTargets, Features);
+    REQUIRE(complete.ready);
+    CHECK(Judge(complete, UnlitTraits()) == render::MaterialBundleState::Complete);
+    CHECK(Judge(complete, subsurface) == render::MaterialBundleState::Complete);
+    const shader::ShaderTypeName vertexOnly[] = {render::LayeredGBufferVertexType};
+    BundleSet broken(vertexOnly, shader::ShaderRenderPathDeferredLayered, EightTargets, Features);
+    REQUIRE(broken.ready);
+    CHECK(Judge(broken, UnlitTraits()) == render::MaterialBundleState::Incomplete);
+
+    // 두 저장 방식을 함께 쿠킹하면 넷 모두다.
+    BundleSet both(layered, shader::DeferredShaderRenderPaths, EightTargets, Features);
+    REQUIRE(both.ready);
+    CHECK(Judge(both, UnlitTraits()) == render::MaterialBundleState::Incomplete);
 }
 
 // GBuffer D 모델 머티리얼은 MRT 4 형식(GLES)에 GBuffer pass가 없으므로 두 경로 라이브러리에서도

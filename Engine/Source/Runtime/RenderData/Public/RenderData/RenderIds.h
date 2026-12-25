@@ -139,6 +139,17 @@ struct RenderSubsurfaceProfileId {
     bool operator==(const RenderSubsurfaceProfileId&) const noexcept = default;
 };
 
+// toon profile id다(렌더러의 toon profile 표 — 머티리얼처럼 장면들이 같이 쓴다, ToonShading 5절).
+struct RenderToonProfileId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderToonProfileId&) const noexcept = default;
+};
+
 // sparse volume texture id다(렌더러의 SVT 표 — 머티리얼처럼 장면들이 같이 쓴다, 48.8절 2).
 struct RenderSparseVolumeTextureId {
     SlotHandle slot;

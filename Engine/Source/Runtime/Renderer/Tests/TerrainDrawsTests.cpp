@@ -126,6 +126,26 @@ TEST(Renderer_TerrainMaterialChoice) {
     CHECK(bench.Pick(6).outcome == TerrainMaterialOutcome::Draw);
 }
 
+// 하늘 머티리얼(53.2절 FU2)은 지형 표면이 될 수 없다: 그리지 않고 Error는 한 번이다.
+TEST(Renderer_TerrainRejectsSkyMaterial) {
+    DrawCapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    DrawBench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions options;
+    options.isSky = true;
+    const renderer_test::TestMaterial sky(bench.allocator, options);
+    const RenderMaterialId skyMaterials[1] = {RenderMaterialId{SlotHandle{21, 1}}};
+    REQUIRE((sky.ready && bench.materials.table.Add(skyMaterials[0], sky.Desc())));
+    TerrainRenderDesc desc = TerrainAt(0.0);
+    desc.materials = skyMaterials;
+    const RenderTerrainAdd adds[] = {{Terrain(0), desc}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.Pick(0).outcome == TerrainMaterialOutcome::Skip);
+    CHECK(bench.Pick(0).outcome == TerrainMaterialOutcome::Skip);
+    CHECK(logs.Count(LogLevel::Error, SkyTemplate) == 1);
+}
+
 // Terrain 정점 입력 셰이더가 없는 투명 머티리얼은 머티리얼 전체가 엔진 기본(불투명)으로 바뀌어
 // depth·base 항목과 그림자를 갖는다. Warning은 한 번이고, 셰이더가 생기면 투명 항목으로 돌아온다.
 // 엔진 기본 자신에 없으면 바꾸지 않는다(그리기가 Error를 낸다).
@@ -754,6 +774,8 @@ TEST(Renderer_TerrainShadowCasters) {
     render::RenderMaterialUpdate values;
     values.id = MaskedTextureMaterialId;
     values.textures = swapped;
+    const render::RenderTextureExtent swappedExtents[] = {{64, 64, 1}};
+    values.textureExtents = swappedExtents;
     REQUIRE(bench.materials.table.Update(values));
     items.Clear();
     casters.Clear();
@@ -772,6 +794,20 @@ TEST(Renderer_TerrainShadowCasters) {
                                              block.View(), true, items, casters));
     REQUIRE(casters.Size() == 2);
     CHECK(casters[0] == kept[0] && casters[1] == beforeDefault);
+
+    // 양면 시전은 cull을 끈다(53.3절).
+    TerrainRenderDesc twoSided = TerrainAt(0.0);
+    twoSided.castShadowTwoSided = true;
+    const RenderTerrainUpdate twoSidedUpdates[] = {{Terrain(0), twoSided}};
+    SceneChangeList twoSidedChange;
+    twoSidedChange.terrainUpdates = twoSidedUpdates;
+    REQUIRE(bench.Apply(twoSidedChange));
+    items.Clear();
+    casters.Clear();
+    REQUIRE(render::AppendTerrainShadowDraws(bench.table, bench.materials.table, Cascade(1000.0),
+                                             block.View(), true, items, casters));
+    REQUIRE(items.Size() == 2);
+    CHECK(SameItem(items[0], 0, MeshPass::ShadowDepth, {}, graphics::CullMode::None));
 
     // 나누지 않는 view는 서명이 없다.
     items.Clear();

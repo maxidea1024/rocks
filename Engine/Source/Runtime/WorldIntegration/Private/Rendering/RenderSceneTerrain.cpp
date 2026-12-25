@@ -819,6 +819,14 @@ RenderSceneSubsystem::FindTerrainTexture(SlotHandle texture) const noexcept {
                             : Optional<render::RenderHandle>{};
 }
 
+render::RenderTextureExtent
+RenderSceneSubsystem::TerrainTextureExtent(SlotHandle texture) const noexcept {
+    const TerrainTexture* entry =
+        texture.IsNull() ? nullptr : terrainTextures_.Find(TerrainTextureKey(texture));
+    return entry != nullptr ? render::RenderTextureExtent{entry->width, entry->height, 1}
+                            : render::RenderTextureExtent{};
+}
+
 Optional<ObjectHandle>
 RenderSceneSubsystem::FindTerrainComponent(render::RenderTerrainId terrain) const noexcept {
     const uint32 index = terrain.slot.index;

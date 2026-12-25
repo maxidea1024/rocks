@@ -355,7 +355,7 @@ bool RunMode(const char* name, render::RenderLaneMode mode, graphics::Device& de
     const uint64 validationBefore = device.ValidationErrorCount();
     SandboxGame game;
     GameInstanceClient client(allocator, game.config);
-    screen::ScreenHost screen(allocator, device, host);
+    screen::ScreenHost screen(allocator, device, host, render::RendererStartupSettings{});
     // 상태 패널을 켠 채 돈다(장면 위 UI — 18.5절 9항).
     screen.EnableOverlay();
     ScreenTestHooks hooks(screen, *window.Value(), queue, client);
@@ -409,6 +409,7 @@ bool RunMode(const char* name, render::RenderLaneMode mode, graphics::Device& de
                static_cast<unsigned long long>(rendered.uiFrames),
                static_cast<unsigned long long>(rendered.uiFailures));
     }
+
     ScreenCheck(stats.tasksPosted == stats.tasksCompleted && !stats.running &&
                     screen.Lane().Handles().Count() == 0,
                 name, modeName, "lane drained with no remaining tasks or handles");

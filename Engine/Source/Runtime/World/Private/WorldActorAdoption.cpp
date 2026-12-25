@@ -186,6 +186,7 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
     batch.spawned = spawned;
     batch.inspectMembership = true;
     batch.fromLevel = options.fromLevel;
+    batch.received = options.received;
     batch.freshIds = options.freshIds;
     batch.entityIds = options.entityIds;
     // 레벨 인스턴스 Level이면 entityIds(레벨 지역 값)를 레벨 편입과 같은 식으로 유도한다(14.7절).
@@ -303,8 +304,7 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
 
             if (!group.owner.IsNull() || !group.instigator.IsNull()) {
                 (void)With<Actor>(handle, [&group](Actor& value) noexcept {
-                    value.owner_ = group.owner;
-                    value.instigator_ = group.instigator;
+                    value.LinkOwnership(group.owner, group.instigator);
                 });
             }
         }

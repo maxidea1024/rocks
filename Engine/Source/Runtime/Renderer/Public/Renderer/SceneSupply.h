@@ -2,9 +2,11 @@
 
 #include <Base/Types.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
+#include <GraphicsTypes/GraphicsBackend.h>
 #include <Renderer/GBufferEncoding.h>
 
 // 반투명 pass scene 공급(MATERIAL_SUPPLY_SCENE)의 CPU 기준이다(Docs/Design/Renderer 28.7절 RS5f —
@@ -119,6 +121,35 @@ ROCKS_RENDERER_API bool SceneTexturesReadAmbientOcclusion(uint32 usedSceneTextur
 // scene 공급 pass에 묶을지 고른다(51.9.5절 PP6b — 읽지 않으면 0인 1×1).
 ROCKS_RENDERER_API bool SceneTexturesReadCustomDepth(uint32 usedSceneTextures) noexcept;
 ROCKS_RENDERER_API bool SceneTexturesReadCustomStencil(uint32 usedSceneTextures) noexcept;
+
+// 깊이를 attachment로 묶은 채 읽는 pass가 깊이 사본을 읽어야 하는가다(53.7절 — OpenGL 계열은 같은
+// 텍스처를 attachment와 SRV로 함께 쓰면 결과가 정의되지 않는다). sameTexture는 attachment와 읽는
+// 텍스처가 같은가다(MSAA view는 resolve된 깊이를 읽으므로 거짓이다).
+// 예: (OpenGL, true) → 참, (D3D12, true) → 거짓, (OpenGL, false) → 거짓.
+ROCKS_RENDERER_API bool SceneDepthReadNeedsCopy(graphics::Backend backend,
+                                                bool sameTexture) noexcept;
+
+// 면 법선을 구할 texel과 네 이웃의 device Z다. view 사각형 밖 이웃은 has 값을 거짓으로 둔다.
+struct SceneDepthNeighborhood {
+    double center = 0.0;
+    double left = 0.0;
+    double right = 0.0;
+    double up = 0.0;
+    double down = 0.0;
+    bool hasLeft = true;
+    bool hasRight = true;
+    bool hasUp = true;
+    bool hasDown = true;
+};
+
+// 깊이로 되살린 면 법선이다(world, 카메라 쪽 단위 벡터 — 53.7절, UE
+// ReconstructNormalFromDepthBuffer). decal이 GBuffer 법선 없이 WorldNormal을 읽을 때의 값이다.
+// 축마다 깊이 차가 작은 이웃을 쓴다. svPosition은 texel 중심의 픽셀 위치다. 예: 카메라를 마주 본
+// 벽(깊이가 모두 같음)이면 −ViewForward다.
+ROCKS_RENDERER_API Vec3d SceneGeometricNormal(const Vec2d& svPosition,
+                                              const SceneDepthNeighborhood& depths,
+                                              const Mat4d& clipToTranslatedWorld,
+                                              const SceneSupplyView& view) noexcept;
 
 // GBuffer id의 값이다(UE DecodeGBufferData(bGetNormalizedNormal 거짓)와 SceneTextureLookup
 // 비-Substrate 갈래 — 28.7.1절): 법선은 A.rgb × 2 − 1(정규화 안 함), GBufferAO = C.a, customData는

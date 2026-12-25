@@ -6,19 +6,19 @@
 // 업로드·readback(GX8)·GPU 계측(GX9)·fence·소유권(GX10)이다(GlesDevice.h).
 namespace rocks::graphics::gles {
 
-TimestampReadState GlesTimestampSource::ReadTimestamps(uint32 first, uint32 count,
+TimestampReadState GlesTimestampSource::ReadTimestamps(TimestampRange range,
                                                        uint64* ticks) noexcept {
-    for (uint32 index = 0; index < count; ++index) {
+    for (uint32 index = 0; index < range.count; ++index) {
         GLuint available = GL_FALSE;
-        gl->GetQueryObjectuiv(queries[first + index], GL_QUERY_RESULT_AVAILABLE, &available);
+        gl->GetQueryObjectuiv(queries[range.first + index], GL_QUERY_RESULT_AVAILABLE, &available);
         if (available == GL_FALSE) {
             return TimestampReadState::NotReady;
         }
     }
 
-    for (uint32 index = 0; index < count; ++index) {
+    for (uint32 index = 0; index < range.count; ++index) {
         GLuint64 value = 0;
-        timer->GetQueryObjectui64v(queries[first + index], GL_QUERY_RESULT, &value);
+        timer->GetQueryObjectui64v(queries[range.first + index], GL_QUERY_RESULT, &value);
         ticks[index] = value;
     }
 
@@ -403,7 +403,8 @@ void GlesDevice::InitializeTimestamps() noexcept {
     GLint bits = 0;
     timer_.GetQueryiv(GL_TIMESTAMP, GL_QUERY_COUNTER_BITS, &bits);
 
-    if (bits <= 0 || !timestamps_.Reset(TimestampFrameSlots, MaxTimestampsPerFrame)) {
+    if (bits <= 0 ||
+        !timestamps_.Reset(TimestampSubmissions, TimestampQueryCount, MaxTimestampsPerSubmission)) {
         return;
     }
 

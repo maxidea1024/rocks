@@ -1,0 +1,6 @@
+{
+  "fileVersion": 1,
+  "engineVersion": "0.1",
+  "description": "Sandbox layered surface test content: a project cooked with both deferred surface storages for the Renderer self-test (Docs/Design/LayeredSurface section 8.1 LS2g4)",
+  "modules": []
+}

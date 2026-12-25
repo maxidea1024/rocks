@@ -165,6 +165,8 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
         desc.domain == MaterialDomain::DeferredDecal ? translation.decalWrites : uint8{0};
     out.decalResponse =
         desc.domain == MaterialDomain::Surface ? desc.decalResponse : DecalResponse::None;
+    out.isSky = desc.domain == MaterialDomain::Surface && desc.isSky;
+    out.alwaysEvaluatesWpo = out.usesWpo && desc.alwaysEvaluateWorldPositionOffset;
     out.clearCoatBottomNormal = translation.clearCoatBottomNormal;
     out.irisNormal = translation.irisNormal;
     out.forwardScreenSpaceReflections = translation.forwardScreenSpaceReflections;
@@ -172,6 +174,7 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     out.translucencyLightingMode = translation.translucencyLightingMode;
     // UE FMaterialResource::IsTranslucencyWritingCustomDepth다.
     out.translucentCustomDepthWrites = translucent && desc.translucentCustomDepthWrites;
+    out.responsiveAntialiasing = translucent && desc.responsiveAntialiasing;
     // UE PostProcessMaterialShaders.usf: tone map 뒤 자리와 tone map 대체의 출력은 장치 색이다.
     const BlendableLocation location = desc.postProcess.location;
     out.postPreExposedOutput = desc.domain == MaterialDomain::PostProcess &&

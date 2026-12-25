@@ -652,6 +652,8 @@ TEST(TerrainVoxels_TracksOnlyWhatChanges) {
     render::RenderMaterialUpdate update;
     update.id = TexturedMaterialId;
     update.textures = replacement;
+    const render::RenderTextureExtent replacementExtents[] = {{64, 64, 1}};
+    update.textureExtents = replacementExtents;
     REQUIRE(bench.materials.table.Update(update));
     REQUIRE(bench.Track(BothReady));
     CollectChanges(bench.tracker, dirty, stale);

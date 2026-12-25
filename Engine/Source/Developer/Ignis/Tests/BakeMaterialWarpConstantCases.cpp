@@ -132,6 +132,11 @@ material::IrValueId BuildProfile(WarpCaseBuilder& b, const WarpCase& item) noexc
         b.Take(b.Ir().Append(b.Take(b.Ir().SubsurfaceProfile(Profile)), b.Operand(0, 1))));
 }
 
+material::IrValueId BuildToonProfile(WarpCaseBuilder& b, const WarpCase& item) noexcept {
+    (void)item;
+    return b.Pack(b.Take(b.Ir().Append(b.Take(b.Ir().ToonProfile(Profile)), b.Operand(0, 1))));
+}
+
 const WarpCase ConstantCases[] = {
     {.name = "Parameter.scalar", .op = IrOp::Parameter, .build = BuildScalar},
     {.name = "Parameter.vector", .op = IrOp::Parameter, .build = BuildVector},
@@ -154,6 +159,7 @@ const WarpCase ConstantCases[] = {
      .op = IrOp::SubsurfaceProfile,
      .build = BuildProfile,
      .profileRow = ProfileRow},
+    {.name = "ToonProfile.default", .op = IrOp::ToonProfile, .build = BuildToonProfile},
 };
 
 } // namespace warp_constant_cases_file

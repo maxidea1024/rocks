@@ -306,11 +306,11 @@ constexpr MaterialContextValue ContextValues[] = {
                      MaterialContextFeature::Primitive, AllMaterialDomains, AllMaterialStages,
                      MaterialCapabilityTier::Mobile, MaterialDerivative::Zero, {}, false),
         1),
-    // UE GetPerInstanceFadeAmount.
+    // UE GetPerInstanceFadeAmount. 공급이 없으면 1이다(흐려지지 않음 — UE 인스턴싱 없는 경로).
     ContextValue("PerInstanceFadeAmount", "GetPerInstanceFadeAmount", MaterialPinType::Float1,
                  MaterialContextValueForm::Function, 0, MaterialContextFeature::Primitive,
                  AllMaterialDomains, AllMaterialStages, MaterialCapabilityTier::Mobile,
-                 MaterialDerivative::Zero, {}, false),
+                 MaterialDerivative::Zero, {1.0f}, false),
     // UE GetPerInstanceRandom.
     ContextValue("PerInstanceRandom", "GetPerInstanceRandom", MaterialPinType::Float1,
                  MaterialContextValueForm::Function, 0, MaterialContextFeature::Primitive,
@@ -358,11 +358,12 @@ constexpr MaterialContextValue ContextValues[] = {
                  MaterialContextFeature::Sky, AllMaterialDomains, MaterialPixelStage,
                  MaterialCapabilityTier::Mobile, MaterialDerivative::NotAware,
                  {0.0f, 0.0f, 0.0f, 1.0f}, false),
-    // UE SkyAtmosphereDistantLightScatteredLuminance.
+    // UE SkyAtmosphereDistantLightScatteredLuminance. UE는 정점에서도 받지만, 깊이를 쓰는 pass가 이
+    // 값을 묶지 않아 정점 위치가 pass마다 달라지므로 픽셀에서만 받는다(Renderer 53.6절).
     ContextValue("SkyAtmosphereDistantLightScatteredLuminance",
                  "SkyAtmosphereDistantLightScatteredLuminance", MaterialPinType::Float3,
                  MaterialContextValueForm::Function, 0, MaterialContextFeature::Sky,
-                 AllMaterialDomains, AllMaterialStages, MaterialCapabilityTier::Mobile,
+                 AllMaterialDomains, MaterialPixelStage, MaterialCapabilityTier::Mobile,
                  MaterialDerivative::NotAware, {}, false),
     // UE SkyAtmosphereLightDirection.
     ContextValue("SkyAtmosphereLightDirection", "SkyAtmosphereLightDirection",
@@ -389,11 +390,11 @@ constexpr MaterialContextValue ContextValues[] = {
                  MaterialPinType::Float3, MaterialContextValueForm::Function, 1,
                  MaterialContextFeature::Sky, AllMaterialDomains, MaterialPixelStage,
                  MaterialCapabilityTier::Mobile, MaterialDerivative::NotAware, {}, false),
-    // UE SkyLightEnvMapSample.
+    // UE SkyLightEnvMapSample. 위와 같은 까닭으로 픽셀에서만 받는다.
     ContextValue("SkyLightEnvironmentSample", "SkyLightEnvMapSample", MaterialPinType::Float3,
                  MaterialContextValueForm::Function, 2, MaterialContextFeature::Sky,
-                 ToMask(MaterialDomain::Surface), AllMaterialStages, MaterialCapabilityTier::Mobile,
-                 MaterialDerivative::NotAware, {}, false),
+                 ToMask(MaterialDomain::Surface), MaterialPixelStage,
+                 MaterialCapabilityTier::Mobile, MaterialDerivative::NotAware, {}, false),
     // UE LightmassReplace.
     ContextValue("LightBakePass", "LightmassReplace", MaterialPinType::Bool,
                  MaterialContextValueForm::Function, 0, MaterialContextFeature::View,
@@ -649,10 +650,10 @@ constexpr MaterialContextValue ContextValues[] = {
                      ToMask(MaterialDomain::Volume),
                  AllMaterialStages, MaterialCapabilityTier::Mobile, MaterialDerivative::Zero, {},
                  true),
-    // UE 템플릿 필드 GetDistanceCullFade().
+    // UE 템플릿 필드 GetDistanceCullFade(). 공급이 없으면 1이다(흐려지지 않음).
     ContextValue("DistanceCullFade", "", MaterialPinType::Float1, MaterialContextValueForm::Field,
                  0, MaterialContextFeature::Primitive, AllMaterialDomains, AllMaterialStages,
-                 MaterialCapabilityTier::Mobile, MaterialDerivative::Zero, {}, false),
+                 MaterialCapabilityTier::Mobile, MaterialDerivative::Zero, {1.0f}, false),
     // UE 템플릿 GetTranslatedWorldPosition_NoMaterialOffsets(Parameters)(픽셀 단계).
     ContextValue("TranslatedWorldPositionNoShaderOffsets", "", MaterialPinType::Float3,
                  MaterialContextValueForm::Field, 0, MaterialContextFeature::Vertex,

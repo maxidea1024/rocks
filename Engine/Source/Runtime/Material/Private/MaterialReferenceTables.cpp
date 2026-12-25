@@ -27,6 +27,68 @@ Result<void> AppendHandles(const ObjectRefArray<T>& field, Array<ObjectHandle>& 
     return Result<void>::Success();
 }
 
+// 인스턴스 하나의 profile override다. 켜지지 않았으면 false다.
+using ProfileOverrideReader = bool (*)(const MaterialInstance& instance,
+                                       ObjectHandle& out) noexcept;
+
+bool ReadSubsurfaceProfileOverride(const MaterialInstance& instance, ObjectHandle& out) noexcept {
+    out = instance.subsurfaceProfileOverride.Handle();
+    return instance.overrideSubsurfaceProfile;
+}
+
+bool ReadToonProfileOverride(const MaterialInstance& instance, ObjectHandle& out) noexcept {
+    out = instance.toonProfileOverride.Handle();
+    return instance.overrideToonProfile;
+}
+
+// material부터 부모 쪽으로 처음 켜진 override다(없으면 null).
+Result<ObjectHandle> ResolveProfileOverride(ObjectRegistry& registry,
+                                            const ObjectAccessContext& access,
+                                            ObjectHandle material,
+                                            ProfileOverrideReader read) noexcept {
+    using HandleResult = Result<ObjectHandle>;
+    if (material.IsNull()) {
+        return HandleResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ObjectHandle current = material;
+    for (usize step = 0; step <= MaxMaterialInstanceChain; ++step) {
+        if (current.IsNull()) {
+            return HandleResult::Failure(ErrorCode::NotFound);
+        }
+
+        // 루트 머티리얼에는 override가 없다.
+        if (auto root = registry.Resolve<Material>(access, current)) {
+            return HandleResult::Success(ObjectHandle{});
+        } else if (root.Error() != ErrorCode::TypeMismatch) {
+            return HandleResult::Failure(root.Error());
+        }
+
+        if (step == MaxMaterialInstanceChain) {
+            Log::Error(LogMaterialReferences,
+                       "Material instance parent chain exceeds {Limit} steps",
+                       static_cast<uint64>(MaxMaterialInstanceChain));
+            return HandleResult::Failure(ErrorCode::CorruptData);
+        }
+
+        auto instance = registry.Resolve<MaterialInstance>(access, current);
+        auto value = instance ? instance.Value().Get()
+                              : Result<MaterialInstance*>::Failure(instance.Error());
+        if (!value) {
+            return HandleResult::Failure(value.Error());
+        }
+
+        ObjectHandle profile{};
+        if (read(*value.Value(), profile)) {
+            return HandleResult::Success(profile);
+        }
+
+        current = value.Value()->parent.Handle();
+    }
+
+    return HandleResult::Failure(ErrorCode::CorruptData);
+}
+
 } // namespace
 
 Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
@@ -36,6 +98,7 @@ Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
     out.collections.Clear();
     out.subsurfaceProfiles.Clear();
     out.sparseVolumeTextures.Clear();
+    out.toonProfiles.Clear();
     if (owner.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -103,6 +166,11 @@ Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
             !appended) {
             return appended;
         }
+
+        if (auto appended = AppendHandles(value.Value()->toonProfiles, out.toonProfiles);
+            !appended) {
+            return appended;
+        }
     }
 
     // 루트 쪽 → 주인 순이다.
@@ -134,6 +202,11 @@ Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
             !appended) {
             return appended;
         }
+
+        if (auto appended = AppendHandles(value.Value()->layerToonProfiles, out.toonProfiles);
+            !appended) {
+            return appended;
+        }
     }
 
     return Result<void>::Success();
@@ -142,46 +215,13 @@ Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
 Result<ObjectHandle> ResolveMaterialSubsurfaceProfileOverride(ObjectRegistry& registry,
                                                               const ObjectAccessContext& access,
                                                               ObjectHandle material) noexcept {
-    using HandleResult = Result<ObjectHandle>;
-    if (material.IsNull()) {
-        return HandleResult::Failure(ErrorCode::InvalidArgument);
-    }
+    return ResolveProfileOverride(registry, access, material, &ReadSubsurfaceProfileOverride);
+}
 
-    ObjectHandle current = material;
-    for (usize step = 0; step <= MaxMaterialInstanceChain; ++step) {
-        if (current.IsNull()) {
-            return HandleResult::Failure(ErrorCode::NotFound);
-        }
-
-        // 루트 머티리얼에는 override가 없다.
-        if (auto root = registry.Resolve<Material>(access, current)) {
-            return HandleResult::Success(ObjectHandle{});
-        } else if (root.Error() != ErrorCode::TypeMismatch) {
-            return HandleResult::Failure(root.Error());
-        }
-
-        if (step == MaxMaterialInstanceChain) {
-            Log::Error(LogMaterialReferences,
-                       "Material instance parent chain exceeds {Limit} steps",
-                       static_cast<uint64>(MaxMaterialInstanceChain));
-            return HandleResult::Failure(ErrorCode::CorruptData);
-        }
-
-        auto instance = registry.Resolve<MaterialInstance>(access, current);
-        auto value = instance ? instance.Value().Get()
-                              : Result<MaterialInstance*>::Failure(instance.Error());
-        if (!value) {
-            return HandleResult::Failure(value.Error());
-        }
-
-        if (value.Value()->overrideSubsurfaceProfile) {
-            return HandleResult::Success(value.Value()->subsurfaceProfileOverride.Handle());
-        }
-
-        current = value.Value()->parent.Handle();
-    }
-
-    return HandleResult::Failure(ErrorCode::CorruptData);
+Result<ObjectHandle> ResolveMaterialToonProfileOverride(ObjectRegistry& registry,
+                                                        const ObjectAccessContext& access,
+                                                        ObjectHandle material) noexcept {
+    return ResolveProfileOverride(registry, access, material, &ReadToonProfileOverride);
 }
 
 } // namespace rocks

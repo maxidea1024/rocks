@@ -36,8 +36,16 @@ struct TestMaterialOptions {
     bool usesPdo = false;
     // 굴절을 쓴다(투명 블렌드일 때 Distortion 항목).
     bool usesDistortion = false;
+    // 인스턴스의 WPO 끄기를 무시한다(53.5절 FU5).
+    bool alwaysEvaluatesWpo = false;
+    // 반투명이 responsive AA bit를 쓴다(53.8절 FU8).
+    bool responsiveAntialiasing = false;
+    // 최대 WPO 변위(cm)다(0 = 제한 없음).
+    float maxWorldPositionOffset = 0.0f;
     // 반투명이 custom depth에도 그린다(51.9.5절 PP6b).
     bool translucentCustomDepthWrites = false;
+    // 하늘 머티리얼이다(53.2절 FU2).
+    bool isSky = false;
     uint32 shadingModels = 1u << static_cast<uint32>(ShadingModel::Unlit);
     // 파라미터 컬렉션 하나를 쓴다(RS0b 미지원 — Skip Collections).
     bool usesCollection = false;
@@ -60,16 +68,22 @@ struct TestMaterialOptions {
     // profile 표 없이 기본 칸 하나만 둔다(subsurfaceProfiles가 0일 때 — 두 번째 float4 성분 0이
     // 기본 표지의 행/255, instance override만 쓰는 머티리얼).
     bool subsurfaceDefaultOnly = false;
+    // toon profile 칸 수다. 같은 배치로 벡터 1에 칸마다의 행과 기본 표지를 담는다(subsurface
+    // profile 옵션과 함께 쓰지 않는다).
+    uint32 toonProfiles = 0;
+    // 상수 첫 벡터가 텍스처 0의 크기(xyz)다(usesTexture와 함께 쓴다).
+    bool textureSizeConstant = false;
 };
 
 // 쿠킹 머티리얼 하나(Material의 parameters·artifacts·formatArtifacts)다.
 struct TestMaterial {
     TestMaterial(Allocator& allocator, const TestMaterialOptions& options) noexcept
         : parameters(allocator), artifacts(allocator), formatArtifacts(allocator),
-          textures(allocator) {
+          textures(allocator), textureExtents(allocator) {
         material::MaterialShaderTraits traits(allocator);
         traits.domain = options.domain;
         traits.decalWrites = options.decalWrites;
+        traits.isSky = options.isSky;
         traits.blendMode = options.blendMode;
         traits.twoSided = options.twoSided;
         traits.shadingModels = options.shadingModels;
@@ -77,6 +91,9 @@ struct TestMaterial {
         traits.usesWpo = options.usesWpo;
         traits.usesPdo = options.usesPdo;
         traits.usesDistortion = options.usesDistortion;
+        traits.alwaysEvaluatesWpo = options.alwaysEvaluatesWpo;
+        traits.responsiveAntialiasing = options.responsiveAntialiasing;
+        maxWorldPositionOffset = options.maxWorldPositionOffset;
         traits.translucentCustomDepthWrites = options.translucentCustomDepthWrites;
         ready = artifacts.TryEmplaceBack(allocator).IsOk();
         material::MaterialArtifact& artifact = artifacts[0];
@@ -109,20 +126,40 @@ struct TestMaterial {
         slot.vector = 0;
         slot.components = 4;
         slot.instruction = 0;
+        if (options.textureSizeConstant) {
+            // 텍스처 번호 0을 읽는 명령 뒤에 크기 명령이 온다.
+            constant = material::MaterialConstantInstruction{};
+            constant.op = material::MaterialConstantOp::Texture;
+            constant.scalar = material::MaterialConstantScalar::Texture;
+            constant.components = 0;
+            ready = ready && artifact.program.TryPushBack(constant).IsOk();
+            constant = material::MaterialConstantInstruction{};
+            constant.op = material::MaterialConstantOp::TextureSize;
+            constant.components = 3;
+            constant.operandCount = 1;
+            constant.operands[0] = 0;
+            slot.components = 3;
+            slot.instruction = 1;
+        }
+
         artifact.floatVectors = 1;
         ready = ready && artifact.program.TryPushBack(constant).IsOk() &&
                 artifact.constants.TryPushBack(slot).IsOk();
-        if (options.subsurfaceProfiles != 0 || options.subsurfaceDefaultOnly) {
+        const bool toon = options.toonProfiles != 0;
+        if (options.subsurfaceProfiles != 0 || options.subsurfaceDefaultOnly || toon) {
             artifact.floatVectors = 2;
             subsurfaceProfileCount = options.subsurfaceProfiles;
-            for (uint32 index = 0; index <= options.subsurfaceProfiles; ++index) {
+            toonProfileCount = options.toonProfiles;
+            const uint32 profileCount = toon ? options.toonProfiles : options.subsurfaceProfiles;
+            for (uint32 index = 0; index <= profileCount; ++index) {
                 material::MaterialConstantInstruction profile;
-                profile.op = material::MaterialConstantOp::SubsurfaceProfile;
+                profile.op = toon ? material::MaterialConstantOp::ToonProfile
+                                  : material::MaterialConstantOp::SubsurfaceProfile;
                 profile.components = 1;
                 profile.immediates[material::MaterialConstantTableImmediate] =
-                    index < options.subsurfaceProfiles
-                        ? index
-                        : material::DefaultSubsurfaceProfileReference;
+                    index < profileCount ? index
+                    : toon               ? material::DefaultToonProfileReference
+                                         : material::DefaultSubsurfaceProfileReference;
                 material::MaterialConstantSlot profileSlot;
                 profileSlot.vector = 1;
                 profileSlot.firstComponent = static_cast<uint8>(index);
@@ -143,8 +180,9 @@ struct TestMaterial {
             texture.texture = 0;
             ready = ready && artifact.textures.TryPushBack(texture).IsOk();
             referencedTextureCount = 1;
-            ready =
-                ready && textures.TryPushBack(render::RenderTextureRef{SlotHandle{7, 1}}).IsOk();
+            ready = ready &&
+                    textures.TryPushBack(render::RenderTextureRef{SlotHandle{7, 1}}).IsOk() &&
+                    textureExtents.TryPushBack(render::RenderTextureExtent{256, 128, 1}).IsOk();
         }
 
         ready = ready && formatArtifacts.TryEmplaceBack(allocator).IsOk() &&
@@ -162,7 +200,10 @@ struct TestMaterial {
         desc.referencedTextureCount = referencedTextureCount;
         desc.parameterCollectionCount = collectionCount;
         desc.textures = textures.View();
+        desc.textureExtents = textureExtents.View();
         desc.subsurfaceProfileCount = subsurfaceProfileCount;
+        desc.toonProfileCount = toonProfileCount;
+        desc.maxWorldPositionOffset = maxWorldPositionOffset;
         return desc;
     }
 
@@ -170,9 +211,12 @@ struct TestMaterial {
     Array<material::MaterialArtifact> artifacts;
     Array<material::MaterialFormatArtifact> formatArtifacts;
     Array<render::RenderTextureRef> textures;
+    Array<render::RenderTextureExtent> textureExtents;
     uint32 referencedTextureCount = 0;
     uint32 collectionCount = 0;
     uint32 subsurfaceProfileCount = 0;
+    uint32 toonProfileCount = 0;
+    float maxWorldPositionOffset = 0.0f;
     bool ready = false;
 };
 
@@ -204,9 +248,6 @@ struct TestMaterialContext {
         context.textureState = [](void* user, render::RenderTextureRef) noexcept {
             return static_cast<TestMaterialContext*>(user)->texture;
         };
-        context.textureExtent = [](void* user, render::RenderTextureRef) noexcept {
-            return static_cast<TestMaterialContext*>(user)->extent;
-        };
     }
 
     TestMaterialContext(const TestMaterialContext&) = delete;
@@ -223,7 +264,6 @@ struct TestMaterialContext {
     // 묶음 불완전일 때 공급자 상태다(MaterialSystem 11.6절 MDS-3 세부 — 기본 Unknown).
     render::MaterialBundleProvision provision = render::MaterialBundleProvision::Unknown;
     render::RenderResourceState texture = render::RenderResourceState::Ready;
-    material::MaterialTextureExtent extent;
 };
 
 // 시험이 쓰는 Draw 머티리얼 id와 section 한 개짜리 목록이다(ReadyMaterials가 넣는다).

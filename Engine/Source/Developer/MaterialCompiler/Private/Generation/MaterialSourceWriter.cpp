@@ -13,6 +13,7 @@
 #include "EntryDefineNames.h"
 #include "HlslFloatLiteral.h"
 #include "IrResultQueries.h"
+#include "LayeredSurfaceSource.h"
 #include <MaterialCompiler/MaterialIrCustomTable.h>
 #include <MaterialCompiler/MaterialIrLibrary.h>
 
@@ -352,6 +353,9 @@ private:
     Result<void> WriteInterpolants() noexcept;
     Result<void> Vertex() noexcept;
     Result<void> Surface() noexcept;
+    // closure 여럿으로 내보낸 표면의 크기 정의와 함수 둘이다(LayeredSurface 8.9절).
+    Result<void> LayeredDefines() noexcept;
+    Result<void> LayeredSurface() noexcept;
     // custom 출력의 존재 정의와 노드 속성 정의다(6.11절 MS2d3).
     Result<void> CustomOutputDefines() noexcept;
     // custom 출력 함수다(결과가 있는 번호만).
@@ -2305,6 +2309,87 @@ Result<void> SourceWriter::Surface() noexcept {
     return Raw("    return s;\n}\n");
 }
 
+Result<void> SourceWriter::LayeredDefines() noexcept {
+    if (module_.LayeredSurface().closureCount == 0) {
+        return Result<void>::Success();
+    }
+
+    StringBuilder<> text(allocator_);
+    detail::AppendLayeredSurfaceDefines(text, module_.LayeredSurface());
+    if (auto status = text.Status(); !status) {
+        return status;
+    }
+
+    return Raw(text.View());
+}
+
+Result<void> SourceWriter::LayeredSurface() noexcept {
+    const IrLayeredSurface& layered = module_.LayeredSurface();
+    if (layered.closureCount == 0) {
+        return Result<void>::Success();
+    }
+
+    // 다층 저장 base pass만 컴파일한다.
+    if (auto head = Raw("\n#if defined(MATERIAL_PASS_LAYERED_SURFACE)\n"
+                        "#include \"/Engine/Private/Layered/LayeredMaterialClosures.rsh\"\n\n"
+                        "void EvaluateMaterialLayeredClosures(in MaterialInputs c, inout "
+                        "LayeredMaterialClosures closures) {\n");
+        !head) {
+        return head;
+    }
+
+    // 머티리얼 AO는 출력 노드 핀 값이다(표면 하나와 같다).
+    const IrResult* occlusion = FindResult(IrEntry::Surface, "AmbientOcclusion");
+    Array<IrValueId> roots(allocator_);
+    for (const IrResult& result : module_.Results()) {
+        if (result.entry == IrEntry::LayeredSurface || &result == occlusion) {
+            if (auto added = roots.TryPushBack(result.value); !added) {
+                return added;
+            }
+        }
+    }
+
+    if (auto body = Values(roots.View()); !body) {
+        return body;
+    }
+
+    for (const IrResult& result : module_.Results()) {
+        if (result.entry != IrEntry::LayeredSurface && &result != occlusion) {
+            continue;
+        }
+
+        const StringView parts[] = {
+            WriterIndent, "closures.",
+            &result == occlusion ? StringView("ambientOcclusion") : result.slot, " = "};
+        for (StringView part : parts) {
+            if (auto written = Raw(part); !written) {
+                return written;
+            }
+        }
+
+        if (auto operand = Operand(result.value); !operand) {
+            return operand;
+        }
+
+        if (auto end = Raw(";\n"); !end) {
+            return end;
+        }
+    }
+
+    StringBuilder<> text(allocator_);
+    text << "}\n";
+    if (layered.complex) {
+        detail::AppendLayeredCombineFunction(text, layered);
+    }
+
+    text << "#endif\n";
+    if (auto status = text.Status(); !status) {
+        return status;
+    }
+
+    return Raw(text.View());
+}
+
 Result<void> SourceWriter::ScalarFunction(StringView signature, IrEntry entry, StringView slot,
                                           StringView fallback) noexcept {
     const StringView head[] = {"\n", signature, " {\n"};
@@ -2503,6 +2588,14 @@ Result<void> SourceWriter::Run() noexcept {
         return defined;
     }
 
+    // 하늘 재질인가다(Renderer 53.6절 — UE MATERIAL_IS_SKY, 직교 view의 깊이 제한). 하늘 재질에만
+    // 정의한다.
+    if (traits_.isSky) {
+        if (auto defined = Flag("MATERIAL_IS_SKY", true); !defined) {
+            return defined;
+        }
+    }
+
     // tangent 공간 노멀인가(UE MATERIAL_TANGENTSPACENORMAL — MaterialShared.cpp
     // FMaterialResource::IsTangentSpaceNormal, traits만 본다)다. 노멀 계열 custom 출력은 원값이라
     // 엔진 원문이 이 정의로 world로 바꾼다(ClearCoat 아래 법선 — Renderer 32.4절 RS9a2).
@@ -2520,6 +2613,14 @@ Result<void> SourceWriter::Run() noexcept {
     const bool usesPreviousOffset =
         !IsZero(FindResult(IrEntry::VertexPrevious, "WorldPositionOffset"));
     if (auto defined = Flag("MATERIAL_USES_PREVIOUS_WPO", usesPreviousOffset); !defined) {
+        return defined;
+    }
+
+    // 인스턴스의 WPO 끄기를 무시하는가다(Renderer 53.5절 FU5 — UE
+    // ALWAYS_EVALUATE_WORLD_POSITION_OFFSET).
+    if (auto defined = Flag("MATERIAL_ALWAYS_EVALUATE_WPO",
+                            usesOffset && traits_.alwaysEvaluateWorldPositionOffset);
+        !defined) {
         return defined;
     }
 
@@ -2742,10 +2843,21 @@ Result<void> SourceWriter::Run() noexcept {
         if (auto end = Raw("\n"); !end) {
             return end;
         }
+
+        // 거친 굴절(Renderer 53.10절)이 표면 coverage 대신 1로 섞는다. 기본 방식은 쓰지 않는다.
+        if (traits_.refractionCoverageMode == RefractionCoverageMode::CoverageIgnored) {
+            if (auto flag = Flag("MATERIAL_REFRACTION_COVERAGE_IGNORED", true); !flag) {
+                return flag;
+            }
+        }
     }
 
     if (auto usage = UsageDefines(); !usage) {
         return usage;
+    }
+
+    if (auto layered = LayeredDefines(); !layered) {
+        return layered;
     }
 
     if (auto custom = CustomOutputDefines(); !custom) {
@@ -2795,6 +2907,10 @@ Result<void> SourceWriter::Run() noexcept {
 
     if (auto surface = Surface(); !surface) {
         return surface;
+    }
+
+    if (auto layered = LayeredSurface(); !layered) {
+        return layered;
     }
 
     if (auto opacity = ScalarFunction("float EvaluateMaterialOpacity(in MaterialInputs c)",

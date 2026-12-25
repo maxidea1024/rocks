@@ -529,7 +529,7 @@ Result<void> ResolveMaterials(ExtractState& state) noexcept {
         return initialized;
     }
 
-    state.bakeView.deferred = (facts->renderPaths & shader::ShaderRenderPathDeferred) != 0;
+    state.bakeView.deferred = (facts->renderPaths & shader::DeferredShaderRenderPaths) != 0;
     state.bakeView.capabilityTier = facts->capabilityTier;
     uint64 opens = 0;
     EditorDependencyOpener opener(state.packages, opens);

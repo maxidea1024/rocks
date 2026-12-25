@@ -8,6 +8,7 @@
 #include <MaterialSchema/ParameterKey.h>
 #include <Object/AssetId.h>
 #include <RenderBase/RenderHandle.h>
+#include <RenderData/RenderMaterialDesc.h>
 
 // 런타임 머티리얼(RuntimeMaterialStore)이 갖는 값이다(Docs/Design/Terrain 14.4.1절 TNR1c1).
 namespace rocks {
@@ -17,13 +18,17 @@ namespace rocks {
 struct RuntimeMaterialTexture {
     AssetId asset;
     render::RenderHandle lane;
+    // 삽입 텍스처의 크기다(에셋은 캐시가 알므로 비워 둔다). 머티리얼의 텍스처 크기 노드가 읽는다.
+    render::RenderTextureExtent laneExtent;
 
     RuntimeMaterialTexture() noexcept = default;
 
     explicit RuntimeMaterialTexture(AssetId value) noexcept : asset(value) {
     }
 
-    explicit RuntimeMaterialTexture(render::RenderHandle value) noexcept : lane(value) {
+    RuntimeMaterialTexture(render::RenderHandle value,
+                           const render::RenderTextureExtent& extent) noexcept
+        : lane(value), laneExtent(extent) {
     }
 
     bool IsNull() const noexcept {

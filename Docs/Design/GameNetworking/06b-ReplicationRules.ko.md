@@ -234,7 +234,7 @@ objectRef := null(1) | 1 index generation(8) hasPart(1) [added(1) (serial(16) �
 
 **World 연결에서 정한 것.**
 
-- 등록은 권한 쪽 Actor가 놀이를 시작하기 직전, 해제는 정리 직전이다. `ActorPlayObserver`는 지금 시작 뒤(`Started`)와 정리 앞(`Ending`)만 알린다. 시작 앞 알림 `Starting`을 더한다. World의 관찰자 자리는 하나이고 AI perception이 쓰고 있으므로 여럿을 받게 넓힌다.
+- 등록은 권한 쪽 Actor가 놀이를 시작하기 직전, 해제는 정리 직전이다. World의 Actor 관찰자(`World::AddActorObserver` — 엔진 런타임 44.13절)가 알리는 `Starting`과 `Ending`이다.
 - 클라이언트의 spawn은 `SpawnActorDeferred` → 상태 쓰기 → `FinishSpawning`이다. `SpawnParams::entityGuid`는 비워 둔다. 동적 객체는 `NetObjectId`로 충분하고, 128 bit를 객체마다 싣지 않는다.
 - 레벨 배치 객체의 순서는 `World::GetEntityId`의 순서다. 쿠킹이 따로 표를 만들지 않아도 양쪽이 같은 레벨을 로드하면 같다. 개수와 ID 열의 해시를 `LevelBlock`에 실어 다르면 접속을 닫는다.
 - 레벨과 셀이 들어오고 나가는 것은 `World::AddLevelListener`로 안다. 들어온 것은 `LevelChange::AdoptionFinished`(배치된 prefab을 펼치고 참조를 되살린 뒤, 새 Actor의 BeginPlay 전. 월드 스트리밍 쪽이 NW6e 전에 더한다)에서, 나가는 것은 `LevelChange::Removing`(Actor 파괴를 큐에 넣기 전)에서 다룬다. `Adopted`는 prefab을 펼치기 전이라 쓰지 않는다. World를 통째로 정리할 때는 `Removing`이 오지 않으므로 따로 비운다. 셀 번호는 `World::GetLevelStreamingCell`이다.

@@ -172,7 +172,8 @@ RenderSparseVolumeTexture::RenderSparseVolumeTexture(Allocator& allocator) noexc
 }
 
 RenderSparseVolumeTextureTable::RenderSparseVolumeTextureTable(Allocator& allocator) noexcept
-    : allocator_(&allocator), generations_(allocator), rows_(allocator) {
+    : allocator_(&allocator), generations_(allocator), refusedGenerations_(allocator),
+      rows_(allocator) {
 }
 
 Result<void>
@@ -185,7 +186,15 @@ RenderSparseVolumeTextureTable::Reserve(Span<const RenderSparseVolumeTextureAdd>
         }
     }
 
+    return ReserveIds(ids);
+}
+
+Result<void> RenderSparseVolumeTextureTable::ReserveIds(usize ids) noexcept {
     if (auto reserved = generations_.TryEnsureCapacity(ids); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = refusedGenerations_.TryEnsureCapacity(ids); !reserved) {
         return reserved;
     }
 
@@ -195,6 +204,7 @@ RenderSparseVolumeTextureTable::Reserve(Span<const RenderSparseVolumeTextureAdd>
 
     while (rows_.Size() < ids) {
         (void)generations_.TryPushBack(0);
+        (void)refusedGenerations_.TryPushBack(0);
         (void)rows_.TryPushBack(UniquePtr<RenderSparseVolumeTexture>());
     }
 
@@ -261,14 +271,50 @@ RenderSparseVolumeTextureTable::Add(RenderSparseVolumeTextureId id,
 
     row.revision = nextRevision_++;
     generations_[index] = id.slot.generation;
+    refusedGenerations_[index] = 0;
     rows_[index] = Move(made.Value());
     ++liveCount_;
     return Result<void>::Success();
 }
 
+Result<void> RenderSparseVolumeTextureTable::Refuse(RenderSparseVolumeTextureId id) noexcept {
+    const uint32 index = id.slot.index;
+    if (id.IsNull() || index >= RenderIdIndexLimit) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (index >= rows_.Size()) {
+        if (auto reserved = ReserveIds(usize(index) + 1); !reserved) {
+            return reserved;
+        }
+    }
+
+    if (rows_[index]) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (id.slot.generation < generations_[index]) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    generations_[index] = id.slot.generation;
+    refusedGenerations_[index] = id.slot.generation;
+    return Result<void>::Success();
+}
+
+bool RenderSparseVolumeTextureTable::IsKnown(RenderSparseVolumeTextureId id) const noexcept {
+    return Find(id) != nullptr || (!id.IsNull() && id.slot.index < refusedGenerations_.Size() &&
+                                   refusedGenerations_[id.slot.index] == id.slot.generation);
+}
+
 Result<void> RenderSparseVolumeTextureTable::Remove(RenderSparseVolumeTextureId id) noexcept {
     if (Find(id) == nullptr) {
-        return Result<void>::Failure(ErrorCode::StaleHandle);
+        if (!IsKnown(id)) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        refusedGenerations_[id.slot.index] = 0;
+        return Result<void>::Success();
     }
 
     rows_[id.slot.index] = UniquePtr<RenderSparseVolumeTexture>();

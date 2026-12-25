@@ -70,16 +70,16 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), runtimeMaterials_(allocator), postProcessAssets_(allocator),
       primitives_(allocator), clothScratch_(allocator), freePrimitives_(allocator),
       instanceGenerations_(allocator), instancePrimitives_(allocator), freeInstances_(allocator),
-      removes_(allocator), sparseVolumeTextureRequests_(allocator), lights_(allocator),
-      freeLights_(allocator), lightIdGenerations_(allocator), freeLightIds_(allocator),
-      lightRemoves_(allocator), captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
-      heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
-      visualizerLines_(allocator), visualizerPoints_(allocator), visualizerTriangles_(allocator),
-      visualizerSprites_(allocator), visualizerPickFrames_(allocator),
-      visualizerBuiltComponents_(allocator), editorSelections_(allocator),
-      editorOutlines_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
-      terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator),
-      terrainEditorDisplays_(allocator) {
+      removes_(allocator), sparseVolumeTextureRequests_(allocator), streamingViews_(allocator),
+      lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
+      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
+      localFogVolumeRemoves_(allocator), heterogeneousVolumeRemoves_(allocator),
+      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
+      visualizerPoints_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
+      visualizerPickFrames_(allocator), visualizerBuiltComponents_(allocator),
+      editorSelections_(allocator), editorOutlines_(allocator), terrainTextures_(allocator),
+      terrainTextureRetires_(allocator), terrains_(allocator), freeTerrains_(allocator),
+      terrainRemoves_(allocator), terrainEditorDisplays_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -457,6 +457,13 @@ void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
     }
 }
 
+void RenderSceneSubsystem::ResetSceneVelocity(RenderPrimitiveId id) noexcept {
+    if (Primitive* primitive = Find(id); primitive != nullptr) {
+        primitive->transformDirty = true;
+        primitive->velocityReset = true;
+    }
+}
+
 void RenderSceneSubsystem::MarkLodDirty(RenderPrimitiveId id) noexcept {
     if (Primitive* primitive = Find(id); primitive != nullptr) {
         primitive->lodDirty = true;
@@ -503,6 +510,7 @@ void RenderSceneSubsystem::RestartPrimitive(Primitive& primitive) noexcept {
     primitive.instance = render::RenderInstanceId{};
     primitive.addSent = false;
     primitive.transformDirty = false;
+    primitive.velocityReset = false;
     primitive.poseSent = false;
     primitive.clothSourceSeen = ObjectHandle{};
     primitive.clothRevisionSeen = 0;
@@ -585,6 +593,7 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     // RS7b5a).
     ResolveLights();
     PrepareLightTextures();
+    PrepareSparseVolumes();
     postProcessAssets_.Prepare(*world_, *connection_);
     return Result<void>::Success();
 }
@@ -768,6 +777,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
     primitive.state = PrimitiveState::Live;
     primitive.addSent = false;
     primitive.transformDirty = false;
+    primitive.velocityReset = false;
 }
 
 Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
@@ -877,12 +887,22 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         uint32 flags = 0;
         Color wireframeColor;
         render::RenderCustomDepthDesc customDepth;
+        render::RenderInstanceDesc distances;
         (void)world_->With<MeshComponent>(
             primitive.component, [&](MeshComponent& component) noexcept {
                 matrix = component.WorldMatrix();
                 location = component.WorldLocation();
                 // 편집 Wireframe 색(Renderer 42.5c절 RN6c — UE 프록시 WireframeColor)이다.
                 wireframeColor = component.WireframeColorForSceneProxy();
+                // 그리기 거리와 WPO 평가(Renderer 53.5절 FU5)다. setter가 render state를 다시
+                // 만들어 늘 추가로 실린다.
+                distances.maxDrawDistance = component.EffectiveMaxDrawDistance();
+                distances.minDrawDistance = component.MinDrawDistance();
+                distances.evaluateWorldPositionOffset = component.EvaluatesWorldPositionOffset();
+                distances.worldPositionOffsetDisableDistance =
+                    component.WorldPositionOffsetDisableDistance();
+                distances.worldPositionOffsetWritesVelocity =
+                    component.WorldPositionOffsetWritesVelocity();
                 // custom depth(Renderer 51.9.5절 PP6b)다. setter가 render state를 다시 만들어
                 // 늘 추가로 실린다.
                 customDepth.enabled = component.RendersCustomDepth();
@@ -928,6 +948,32 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     component.CastsVolumetricTranslucentShadow()) {
                     flags |= render::RenderInstanceCastVolumetricTranslucentShadow;
                 }
+
+                // 주 pass·반사 capture·실시간 하늘 capture 표시(Renderer 53.2절 FU2 — 기본 참)다.
+                if (!component.RendersInMainPass()) {
+                    flags |= render::RenderInstanceNoMainPass;
+                }
+
+                if (!component.IsVisibleInReflectionCaptures()) {
+                    flags |= render::RenderInstanceNoReflectionCapture;
+                }
+
+                if (!component.IsVisibleInRealTimeSkyCaptures()) {
+                    flags |= render::RenderInstanceNoRealTimeSkyCapture;
+                }
+
+                // 양면 시전·물체별 그림자·자기 전용 그림자(Renderer 53.3절 FU3 — 기본 끔)다.
+                if (component.CastsShadowAsTwoSided()) {
+                    flags |= render::RenderInstanceCastShadowTwoSided;
+                }
+
+                if (component.CastsInsetShadow()) {
+                    flags |= render::RenderInstanceCastInsetShadow;
+                }
+
+                if (component.IsSelfShadowOnly()) {
+                    flags |= render::RenderInstanceSelfShadowOnly;
+                }
             });
         flags |= selection;
         primitive.selectionInFlight = selection;
@@ -949,6 +995,13 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.desc.flags = flags;
             entry.desc.wireframeColor = wireframeColor;
             entry.desc.customDepth = customDepth;
+            entry.desc.maxDrawDistance = distances.maxDrawDistance;
+            entry.desc.minDrawDistance = distances.minDrawDistance;
+            entry.desc.evaluateWorldPositionOffset = distances.evaluateWorldPositionOffset;
+            entry.desc.worldPositionOffsetDisableDistance =
+                distances.worldPositionOffsetDisableDistance;
+            entry.desc.worldPositionOffsetWritesVelocity =
+                distances.worldPositionOffsetWritesVelocity;
             entry.desc.sectionMaterials = materials.Value();
             primitive.addInFlight = true;
         } else {
@@ -957,7 +1010,9 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 entry.id = primitive.instance;
                 entry.localToWorld = matrix;
                 entry.actorWorldPosition = location;
+                entry.teleport = primitive.velocityReset;
                 primitive.transformInFlight = true;
+                primitive.velocityResetInFlight = primitive.velocityReset;
             }
 
             if (needsFlags) {
@@ -1120,10 +1175,13 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         if (accepted && primitive.addInFlight) {
             primitive.addSent = true;
             primitive.transformDirty = false;
+            // 새 인스턴스는 이전 변환이 없다.
+            primitive.velocityReset = false;
         }
 
         if (accepted && primitive.transformInFlight) {
             primitive.transformDirty = false;
+            primitive.velocityReset = primitive.velocityReset && !primitive.velocityResetInFlight;
         }
 
         if (accepted && primitive.poseInFlight) {
@@ -1142,6 +1200,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         primitive.selectionUpdateInFlight = false;
         primitive.addInFlight = false;
         primitive.transformInFlight = false;
+        primitive.velocityResetInFlight = false;
         primitive.poseInFlight = false;
         primitive.clothInFlight = false;
     }
@@ -1337,6 +1396,22 @@ void RenderSceneSubsystem::MarkLightValuesDirty(SlotHandle handle) noexcept {
     }
 }
 
+void RenderSceneSubsystem::RefreshReflectionCapture(SlotHandle handle, bool immediate,
+                                                    bool smoothBlend) noexcept {
+    // 역할은 송신 때 정하므로 여기서는 기록만 한다. capture가 아니면 싣지 않는다.
+    if (Light* light = FindLight(handle); light != nullptr) {
+        light->refresh.Merge(CaptureRefresh{true, immediate, smoothBlend});
+    }
+}
+
+void RenderSceneSubsystem::RefreshReflectionCaptures(bool immediate, bool smoothBlend) noexcept {
+    for (Light& light : lights_) {
+        if (light.live && light.role == static_cast<uint8>(RenderLightRole::ReflectionCapture)) {
+            light.refresh.Merge(CaptureRefresh{true, immediate, smoothBlend});
+        }
+    }
+}
+
 Result<render::RenderLightId> RenderSceneSubsystem::AllocateLightId() noexcept {
     uint32 index = 0;
     if (!freeLightIds_.IsEmpty()) {
@@ -1404,11 +1479,11 @@ void RenderSceneSubsystem::ResolveLights() noexcept {
 }
 
 void RenderSceneSubsystem::ReportUnsupported(const RenderLightRead& read) noexcept {
-    // 지금 받지 않는 것은 plane 반사 capture뿐이다(rect light는 Renderer 32.14절 RS9e2b).
+    // 받지 않는 것은 plane 반사 capture뿐이다(Renderer 53.9절 FUD17).
     if (read.planeReflectionCapture && !planeCaptureReported_) {
         planeCaptureReported_ = true;
-        Log::Warning(LogRenderScene, "Plane reflection captures are not rendered yet (RS-T18); "
-                                     "they are ignored by the render scene");
+        Log::Warning(LogRenderScene, "Plane reflection captures are not rendered; use a box or "
+                                     "sphere reflection capture instead");
     }
 }
 
@@ -1695,6 +1770,7 @@ void RenderSceneSubsystem::ReleaseLightTextures(Light& light) noexcept {
     }
 
     function = LightMaterialUse{};
+    UseVolumeTexture(light, AssetId{});
     light.texturePrepared = false;
 }
 
@@ -1805,8 +1881,10 @@ Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
         primary.hasInFlight = true;
         const render::RenderReflectionCaptureId id{light.id.slot};
         if (needsAdd) {
+            // 새 capture는 어차피 찍는다 — 밀린 요청은 버린다.
             adds.Value()[add++] = render::RenderReflectionCaptureAdd{id, desc};
             light.addInFlight = true;
+            light.refresh = CaptureRefresh{};
         } else {
             updates.Value()[update++] = render::RenderReflectionCaptureUpdate{id, desc};
             light.valuesInFlight = light.valuesDirty;
@@ -1823,6 +1901,40 @@ Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
     out.reflectionCaptureUpdates =
         Span<const render::RenderReflectionCaptureUpdate>(updates.Value().Data(), update);
     out.reflectionCaptureRemoves = removes.Value();
+    return BuildCaptureRefreshes(arena, out);
+}
+
+Result<void> RenderSceneSubsystem::BuildCaptureRefreshes(FrameArena& arena,
+                                                         render::SceneChangeList& out) noexcept {
+    const auto sends = [](const Light& light) noexcept {
+        return light.live && light.addSent && light.refresh.requested &&
+               light.role == static_cast<uint8>(RenderLightRole::ReflectionCapture);
+    };
+    usize count = 0;
+    for (const Light& light : lights_) {
+        count += sends(light) ? 1u : 0u;
+    }
+
+    auto refreshes = arena.TryNewArray<render::RenderReflectionCaptureRefresh>(count);
+    if (!refreshes) {
+        return Result<void>::Failure(refreshes.Error());
+    }
+
+    usize written = 0;
+    for (Light& light : lights_) {
+        if (!sends(light)) {
+            continue;
+        }
+
+        refreshes.Value()[written++] = render::RenderReflectionCaptureRefresh{
+            render::RenderReflectionCaptureId{light.id.slot}, light.refresh.immediate,
+            light.refresh.smoothBlend};
+        light.refreshInFlight = light.refresh;
+        light.refresh = CaptureRefresh{};
+    }
+
+    out.reflectionCaptureRefreshes =
+        Span<const render::RenderReflectionCaptureRefresh>(refreshes.Value().Data(), written);
     return Result<void>::Success();
 }
 
@@ -2277,7 +2389,10 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
         if (!accepted) {
             light.valuesDirty = light.valuesDirty || light.valuesInFlight;
             light.transformDirty = light.transformDirty || light.transformInFlight;
+            light.refresh.Merge(light.refreshInFlight);
         }
+
+        light.refreshInFlight = CaptureRefresh{};
 
         light.addInFlight = false;
         light.valuesInFlight = false;

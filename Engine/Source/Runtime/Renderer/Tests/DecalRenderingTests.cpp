@@ -95,55 +95,52 @@ Mat4d DecalMatrix(const Vec3d& scale, const Vec3d& origin) noexcept {
 
 // 블렌드 desc(UE FinalizeBlendDesc): 블렌드 제한, DBuffer Modulate, AlphaComposite 법선, stage.
 TEST(DecalRendering_BlendDesc) {
-    DecalBlendDesc desc = ComputeDecalBlendDesc(BlendMode::Opaque, BaseColor, RenderPath::Deferred);
+    DecalBlendDesc desc = ComputeDecalBlendDesc(BlendMode::Opaque, BaseColor, DecalPath::GBuffer);
     CHECK(desc.blendMode == BlendMode::Translucent);
     CHECK(desc.renderStageMask == Bit(DecalRenderStage::BeforeLighting));
     CHECK(DecalBaseRenderStage(desc) == DecalRenderStage::BeforeLighting);
 
-    CHECK(ComputeDecalBlendDesc(BlendMode::Additive, BaseColor, RenderPath::Deferred).blendMode ==
+    CHECK(ComputeDecalBlendDesc(BlendMode::Additive, BaseColor, DecalPath::GBuffer).blendMode ==
           BlendMode::Translucent);
     CHECK(ComputeDecalBlendDesc(BlendMode::TranslucentColoredTransmittance, BaseColor,
-                                RenderPath::Deferred)
+                                DecalPath::GBuffer)
               .blendMode == BlendMode::TranslucentColoredTransmittance);
-    CHECK(ComputeDecalBlendDesc(BlendMode::Modulate, BaseColor, RenderPath::Deferred).blendMode ==
+    CHECK(ComputeDecalBlendDesc(BlendMode::Modulate, BaseColor, DecalPath::GBuffer).blendMode ==
           BlendMode::Modulate);
-    CHECK(
-        ComputeDecalBlendDesc(BlendMode::Modulate, BaseColor, RenderPath::ForwardPlus).blendMode ==
-        BlendMode::Translucent);
+    CHECK(ComputeDecalBlendDesc(BlendMode::Modulate, BaseColor, DecalPath::DBuffer).blendMode ==
+          BlendMode::Translucent);
 
-    desc =
-        ComputeDecalBlendDesc(BlendMode::AlphaComposite, BaseColor | Normal, RenderPath::Deferred);
+    desc = ComputeDecalBlendDesc(BlendMode::AlphaComposite, BaseColor | Normal, DecalPath::GBuffer);
     CHECK(desc.blendMode == BlendMode::AlphaComposite);
     CHECK(!desc.writeNormal);
     CHECK(DecalRenderTargetModeOf(desc, DecalRenderStage::BeforeLighting) ==
           DecalRenderTargetMode::SceneColorAndGBufferNoNormal);
 
     // Forward+(DBuffer): 표면 속성은 BeforeBasePass, emissive는 Emissive stage도.
-    desc = ComputeDecalBlendDesc(BlendMode::Translucent, BaseColor | Emissive,
-                                 RenderPath::ForwardPlus);
+    desc = ComputeDecalBlendDesc(BlendMode::Translucent, BaseColor | Emissive, DecalPath::DBuffer);
     CHECK(desc.renderStageMask ==
           (Bit(DecalRenderStage::BeforeBasePass) | Bit(DecalRenderStage::Emissive)));
     CHECK(DecalBaseRenderStage(desc) == DecalRenderStage::BeforeBasePass);
     // emissive만이면 UE처럼 BeforeLighting 비트도 갖는다(Forward+는 그리지 않는다).
-    desc = ComputeDecalBlendDesc(BlendMode::Translucent, Emissive, RenderPath::ForwardPlus);
+    desc = ComputeDecalBlendDesc(BlendMode::Translucent, Emissive, DecalPath::DBuffer);
     CHECK(desc.renderStageMask ==
           (Bit(DecalRenderStage::BeforeLighting) | Bit(DecalRenderStage::Emissive)));
     // Deferred emissive는 BeforeLighting 하나다.
-    desc = ComputeDecalBlendDesc(BlendMode::Translucent, Emissive, RenderPath::Deferred);
+    desc = ComputeDecalBlendDesc(BlendMode::Translucent, Emissive, DecalPath::GBuffer);
     CHECK(desc.renderStageMask == Bit(DecalRenderStage::BeforeLighting));
     // AO만: AO stage만이고 기본 stage는 없다.
-    desc = ComputeDecalBlendDesc(BlendMode::Translucent, Occlusion, RenderPath::Deferred);
+    desc = ComputeDecalBlendDesc(BlendMode::Translucent, Occlusion, DecalPath::GBuffer);
     CHECK(desc.renderStageMask == Bit(DecalRenderStage::AmbientOcclusion));
     CHECK(DecalBaseRenderStage(desc) == DecalRenderStage::None);
     CHECK(DecalStageCompatible(desc, DecalRenderStage::AmbientOcclusion));
     CHECK(!DecalStageCompatible(desc, DecalRenderStage::None));
     // 아무것도 쓰지 않으면 stage가 없다.
-    CHECK(ComputeDecalBlendDesc(BlendMode::Translucent, 0, RenderPath::Deferred).renderStageMask ==
+    CHECK(ComputeDecalBlendDesc(BlendMode::Translucent, 0, DecalPath::GBuffer).renderStageMask ==
           0);
 
     // packed 배치는 UE FDecalBlendDesc와 같다(블렌드 0–7, stage 8–15, 쓰기 16–20).
     desc = ComputeDecalBlendDesc(BlendMode::Modulate, BaseColor | Normal | Occlusion,
-                                 RenderPath::Deferred);
+                                 DecalPath::GBuffer);
     CHECK(PackDecalBlendDesc(desc) == (static_cast<uint32>(BlendMode::Modulate) |
                                        (static_cast<uint32>(Bit(DecalRenderStage::BeforeLighting) |
                                                             Bit(DecalRenderStage::AmbientOcclusion))
@@ -155,7 +152,7 @@ TEST(DecalRendering_BlendDesc) {
 TEST(DecalRendering_TargetsAndWriteMask) {
     const DecalBlendDesc all = ComputeDecalBlendDesc(
         BlendMode::Translucent, BaseColor | Normal | Roughness | Emissive | Occlusion,
-        RenderPath::Deferred);
+        DecalPath::GBuffer);
     CHECK(DecalRenderTargetModeOf(all, DecalRenderStage::BeforeLighting) ==
           DecalRenderTargetMode::SceneColorAndGBuffer);
     CHECK(DecalRenderTargetWriteMask(all, DecalRenderStage::BeforeLighting,
@@ -166,14 +163,14 @@ TEST(DecalRendering_TargetsAndWriteMask) {
                                      DecalRenderTargetMode::AmbientOcclusion) == 1);
 
     const DecalBlendDesc rough =
-        ComputeDecalBlendDesc(BlendMode::Translucent, Roughness | Emissive, RenderPath::Deferred);
+        ComputeDecalBlendDesc(BlendMode::Translucent, Roughness | Emissive, DecalPath::GBuffer);
     CHECK(DecalRenderTargetModeOf(rough, DecalRenderStage::BeforeLighting) ==
           DecalRenderTargetMode::SceneColorAndGBufferNoNormal);
     CHECK(DecalRenderTargetWriteMask(rough, DecalRenderStage::BeforeLighting,
                                      DecalRenderTargetMode::SceneColorAndGBufferNoNormal) == 3);
 
     const DecalBlendDesc dbuffer = ComputeDecalBlendDesc(
-        BlendMode::Translucent, BaseColor | Roughness | Emissive, RenderPath::ForwardPlus);
+        BlendMode::Translucent, BaseColor | Roughness | Emissive, DecalPath::DBuffer);
     CHECK(DecalRenderTargetModeOf(dbuffer, DecalRenderStage::BeforeBasePass) ==
           DecalRenderTargetMode::DBuffer);
     CHECK(DecalRenderTargetWriteMask(dbuffer, DecalRenderStage::BeforeBasePass,
@@ -211,69 +208,68 @@ TEST(DecalRendering_BlendStatesMatchUeTable) {
 
     // DBuffer Translucent case 5(BaseColor·Roughness).
     const UeTarget dbuffer5[] = {translucentDBuffer, None, translucentDBuffer};
-    CHECK(StatesMatch(ComputeDecalBlendDesc(BlendMode::Translucent, BaseColor | Roughness,
-                                            RenderPath::ForwardPlus),
-                      DecalRenderStage::BeforeBasePass, dbuffer5));
+    CHECK(StatesMatch(
+        ComputeDecalBlendDesc(BlendMode::Translucent, BaseColor | Roughness, DecalPath::DBuffer),
+        DecalRenderStage::BeforeBasePass, dbuffer5));
     // DBuffer AlphaComposite case 4(Roughness).
     const UeTarget dbuffer4[] = {None, None, compositeDBuffer};
-    CHECK(StatesMatch(
-        ComputeDecalBlendDesc(BlendMode::AlphaComposite, Roughness, RenderPath::ForwardPlus),
-        DecalRenderStage::BeforeBasePass, dbuffer4));
+    CHECK(
+        StatesMatch(ComputeDecalBlendDesc(BlendMode::AlphaComposite, Roughness, DecalPath::DBuffer),
+                    DecalRenderStage::BeforeBasePass, dbuffer4));
     // GBuffer Translucent case 15.
     const UeTarget gbuffer15[] = {emissive, lerp, lerp, lerp};
     CHECK(StatesMatch(ComputeDecalBlendDesc(BlendMode::Translucent,
                                             BaseColor | Normal | Roughness | Emissive,
-                                            RenderPath::Deferred),
+                                            DecalPath::GBuffer),
                       DecalRenderStage::BeforeLighting, gbuffer15));
     // GBuffer Modulate case 11(Emissive·Normal·BaseColor).
     const UeTarget gbuffer11[] = {emissive, lerp, None, modulate};
     CHECK(StatesMatch(ComputeDecalBlendDesc(BlendMode::Modulate, BaseColor | Emissive | Normal,
-                                            RenderPath::Deferred),
+                                            DecalPath::GBuffer),
                       DecalRenderStage::BeforeLighting, gbuffer11));
     // AlphaComposite는 법선을 버려 NoNormal case 7이다.
     const UeTarget noNormalComposite7[] = {emissive, premultiplied, premultiplied};
     CHECK(StatesMatch(ComputeDecalBlendDesc(BlendMode::AlphaComposite,
                                             BaseColor | Roughness | Emissive | Normal,
-                                            RenderPath::Deferred),
+                                            DecalPath::GBuffer),
                       DecalRenderStage::BeforeLighting, noNormalComposite7));
     // DBuffer AlphaComposite case 1·5.
     const UeTarget dbufferComposite1[] = {compositeDBuffer, None, None};
-    CHECK(StatesMatch(ComputeDecalBlendDesc(BlendMode::AlphaComposite, BaseColor | Normal,
-                                            RenderPath::ForwardPlus),
-                      DecalRenderStage::BeforeBasePass, dbufferComposite1));
+    CHECK(StatesMatch(
+        ComputeDecalBlendDesc(BlendMode::AlphaComposite, BaseColor | Normal, DecalPath::DBuffer),
+        DecalRenderStage::BeforeBasePass, dbufferComposite1));
     const UeTarget dbufferComposite5[] = {compositeDBuffer, None, compositeDBuffer};
-    CHECK(StatesMatch(ComputeDecalBlendDesc(BlendMode::AlphaComposite, BaseColor | Roughness,
-                                            RenderPath::ForwardPlus),
-                      DecalRenderStage::BeforeBasePass, dbufferComposite5));
+    CHECK(StatesMatch(
+        ComputeDecalBlendDesc(BlendMode::AlphaComposite, BaseColor | Roughness, DecalPath::DBuffer),
+        DecalRenderStage::BeforeBasePass, dbufferComposite5));
     // NoNormal Translucent case 1(emissive만)·5(emissive·base color).
     const UeTarget noNormalTranslucent1[] = {emissive, None, None};
-    CHECK(StatesMatch(ComputeDecalBlendDesc(BlendMode::Translucent, Emissive, RenderPath::Deferred),
+    CHECK(StatesMatch(ComputeDecalBlendDesc(BlendMode::Translucent, Emissive, DecalPath::GBuffer),
                       DecalRenderStage::BeforeLighting, noNormalTranslucent1));
     const UeTarget noNormalTranslucent5[] = {emissive, None, lerp};
     CHECK(StatesMatch(
-        ComputeDecalBlendDesc(BlendMode::Translucent, Emissive | BaseColor, RenderPath::Deferred),
+        ComputeDecalBlendDesc(BlendMode::Translucent, Emissive | BaseColor, DecalPath::GBuffer),
         DecalRenderStage::BeforeLighting, noNormalTranslucent5));
     // NoNormal Modulate case 6.
     const UeTarget noNormalModulate6[] = {None, lerp, modulate};
     CHECK(StatesMatch(
-        ComputeDecalBlendDesc(BlendMode::Modulate, BaseColor | Roughness, RenderPath::Deferred),
+        ComputeDecalBlendDesc(BlendMode::Modulate, BaseColor | Roughness, DecalPath::GBuffer),
         DecalRenderStage::BeforeLighting, noNormalModulate6));
     // SceneColor(Emissive stage)와 AO.
     const UeTarget sceneColor[] = {
         {Rgb, BlendFactor::SourceAlpha, BlendFactor::One, BlendFactor::One, BlendFactor::Zero}};
-    CHECK(StatesMatch(ComputeDecalBlendDesc(BlendMode::Translucent, BaseColor | Emissive,
-                                            RenderPath::ForwardPlus),
-                      DecalRenderStage::Emissive, sceneColor));
+    CHECK(StatesMatch(
+        ComputeDecalBlendDesc(BlendMode::Translucent, BaseColor | Emissive, DecalPath::DBuffer),
+        DecalRenderStage::Emissive, sceneColor));
     const UeTarget occlusion[] = {{ColorWriteMask::Red, BlendFactor::DestinationColor,
                                    BlendFactor::Zero, BlendFactor::One, BlendFactor::Zero}};
-    CHECK(
-        StatesMatch(ComputeDecalBlendDesc(BlendMode::Translucent, Occlusion, RenderPath::Deferred),
-                    DecalRenderStage::AmbientOcclusion, occlusion));
+    CHECK(StatesMatch(ComputeDecalBlendDesc(BlendMode::Translucent, Occlusion, DecalPath::GBuffer),
+                      DecalRenderStage::AmbientOcclusion, occlusion));
 
     // 표에 없는 조합(UE ensure): 쓰는 대상 없음, DBuffer AlphaComposite 법선, 작은 out.
     ColorTargetBlend out[DecalMaxRenderTargets];
     const DecalBlendDesc empty =
-        ComputeDecalBlendDesc(BlendMode::Translucent, 0, RenderPath::Deferred);
+        ComputeDecalBlendDesc(BlendMode::Translucent, 0, DecalPath::GBuffer);
     CHECK(DecalBlendStates(empty, DecalRenderStage::BeforeLighting,
                            DecalRenderTargetMode::SceneColorAndGBuffer, out) == 0);
     DecalBlendDesc forced;
@@ -282,7 +278,7 @@ TEST(DecalRendering_BlendStatesMatchUeTable) {
     CHECK(DecalBlendStates(forced, DecalRenderStage::BeforeBasePass, DecalRenderTargetMode::DBuffer,
                            out) == 0);
     const DecalBlendDesc full = ComputeDecalBlendDesc(
-        BlendMode::Translucent, BaseColor | Normal | Roughness | Emissive, RenderPath::Deferred);
+        BlendMode::Translucent, BaseColor | Normal | Roughness | Emissive, DecalPath::GBuffer);
     CHECK(DecalBlendStates(full, DecalRenderStage::BeforeLighting,
                            DecalRenderTargetMode::SceneColorAndGBuffer,
                            Span<ColorTargetBlend>(out, 3)) == 0);
@@ -292,15 +288,15 @@ TEST(DecalRendering_BlendStatesMatchUeTable) {
 TEST(DecalRendering_SortOrder) {
     DecalSortKey a;
     DecalSortKey b;
-    a.desc = ComputeDecalBlendDesc(BlendMode::Translucent, BaseColor, RenderPath::Deferred);
+    a.desc = ComputeDecalBlendDesc(BlendMode::Translucent, BaseColor, DecalPath::GBuffer);
     b.desc = a.desc;
     a.sortOrder = -1;
     CHECK(DecalSortsBefore(a, b));
     CHECK(!DecalSortsBefore(b, a));
     a.sortOrder = 0;
-    a.desc = ComputeDecalBlendDesc(BlendMode::Translucent, Normal, RenderPath::Deferred);
+    a.desc = ComputeDecalBlendDesc(BlendMode::Translucent, Normal, DecalPath::GBuffer);
     CHECK(DecalSortsBefore(a, b));
-    a.desc = ComputeDecalBlendDesc(BlendMode::Modulate, BaseColor, RenderPath::Deferred);
+    a.desc = ComputeDecalBlendDesc(BlendMode::Modulate, BaseColor, DecalPath::GBuffer);
     CHECK(PackDecalBlendDesc(a.desc) > PackDecalBlendDesc(b.desc));
     CHECK(DecalSortsBefore(a, b));
     a.desc = b.desc;
@@ -318,9 +314,9 @@ TEST(DecalRendering_SortOrder) {
     a.material = 4;
     CHECK(DecalSortsBefore(a, b) && !DecalSortsBefore(b, a));
     a.material = b.material;
-    a.desc = ComputeDecalBlendDesc(BlendMode::Modulate, BaseColor, RenderPath::Deferred);
+    a.desc = ComputeDecalBlendDesc(BlendMode::Modulate, BaseColor, DecalPath::GBuffer);
     CHECK(DecalSortsBefore(a, b) && !DecalSortsBefore(b, a));
-    a.desc = ComputeDecalBlendDesc(BlendMode::Translucent, Normal, RenderPath::Deferred);
+    a.desc = ComputeDecalBlendDesc(BlendMode::Translucent, Normal, DecalPath::GBuffer);
     CHECK(DecalSortsBefore(a, b) && !DecalSortsBefore(b, a));
 }
 
@@ -546,16 +542,16 @@ TEST(DecalRendering_NormalAndDBuffer) {
 // view의 DBuffer stage 판정(prepass 강제 — 30.5절 RS7d3)과 대상 블렌드 동일 판정(독립 블렌드가
 // 필요한가)이다.
 TEST(DecalRendering_ViewStageAndUniformBlend) {
-    const auto viewDecal = [](BlendMode blend, uint8 writes, RenderPath path) noexcept {
+    const auto viewDecal = [](BlendMode blend, uint8 writes, DecalPath path) noexcept {
         ViewDecal decal;
         decal.desc = ComputeDecalBlendDesc(blend, writes, path);
         return decal;
     };
     CHECK(!ViewHasDecalStage(Span<const ViewDecal>(), DecalRenderStage::BeforeBasePass));
     // Forward+ emissive만이면 DBuffer가 없다(prepass를 강제하지 않는다).
-    ViewDecal decals[] = {viewDecal(BlendMode::Translucent, BaseColor, RenderPath::Deferred),
-                          viewDecal(BlendMode::Translucent, Emissive, RenderPath::ForwardPlus),
-                          viewDecal(BlendMode::Translucent, Roughness, RenderPath::ForwardPlus)};
+    ViewDecal decals[] = {viewDecal(BlendMode::Translucent, BaseColor, DecalPath::GBuffer),
+                          viewDecal(BlendMode::Translucent, Emissive, DecalPath::DBuffer),
+                          viewDecal(BlendMode::Translucent, Roughness, DecalPath::DBuffer)};
     CHECK(!ViewHasDecalStage(Span<const ViewDecal>(decals, 2), DecalRenderStage::BeforeBasePass));
     CHECK(ViewHasDecalStage(Span<const ViewDecal>(decals, 2), DecalRenderStage::Emissive));
     CHECK(ViewHasDecalStage(Span<const ViewDecal>(decals, 3), DecalRenderStage::BeforeBasePass));
@@ -571,17 +567,16 @@ TEST(DecalRendering_ViewStageAndUniformBlend) {
     CHECK(DecalBlendStatesUniform(Span<const ColorTargetBlend>()));
     // DBuffer 셋을 모두 쓰면 대상 상태가 같고, base color만이면 B·C 쓰기 mask가 None이라 다르다.
     CHECK(uniform(ComputeDecalBlendDesc(BlendMode::Translucent, BaseColor | Normal | Roughness,
-                                        RenderPath::ForwardPlus),
+                                        DecalPath::DBuffer),
                   DecalRenderStage::BeforeBasePass));
-    CHECK(
-        !uniform(ComputeDecalBlendDesc(BlendMode::Translucent, BaseColor, RenderPath::ForwardPlus),
-                 DecalRenderStage::BeforeBasePass));
+    CHECK(!uniform(ComputeDecalBlendDesc(BlendMode::Translucent, BaseColor, DecalPath::DBuffer),
+                   DecalRenderStage::BeforeBasePass));
     // GBuffer 모드는 장면 색(가산)과 GBuffer(lerp)가 다르다.
     CHECK(!uniform(ComputeDecalBlendDesc(BlendMode::Translucent, BaseColor | Normal | Emissive,
-                                         RenderPath::Deferred),
+                                         DecalPath::GBuffer),
                    DecalRenderStage::BeforeLighting));
     // Emissive stage는 대상 하나다.
-    CHECK(uniform(ComputeDecalBlendDesc(BlendMode::Translucent, Emissive, RenderPath::ForwardPlus),
+    CHECK(uniform(ComputeDecalBlendDesc(BlendMode::Translucent, Emissive, DecalPath::DBuffer),
                   DecalRenderStage::Emissive));
 }
 
@@ -598,9 +593,9 @@ TEST(DecalRendering_ShaderTypeStagesMatchDesc) {
             traits.blendMode = blend;
             traits.decalWrites = static_cast<uint8>(writes);
             const DecalBlendDesc deferred =
-                ComputeDecalBlendDesc(blend, traits.decalWrites, RenderPath::Deferred);
+                ComputeDecalBlendDesc(blend, traits.decalWrites, DecalPath::GBuffer);
             const DecalBlendDesc forward =
-                ComputeDecalBlendDesc(blend, traits.decalWrites, RenderPath::ForwardPlus);
+                ComputeDecalBlendDesc(blend, traits.decalWrites, DecalPath::DBuffer);
             CHECK(DeferredDecalPassNeeded(traits) ==
                   DecalStageCompatible(deferred, DecalRenderStage::BeforeLighting));
             CHECK(DecalAmbientOcclusionPassNeeded(traits) ==

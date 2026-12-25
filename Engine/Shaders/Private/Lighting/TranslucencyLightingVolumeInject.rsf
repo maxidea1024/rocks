@@ -34,6 +34,8 @@
 // 대기 광원 directional의 구름 그림자(DirectLightingCloudShadow)와 HV 그림자 표본(52.8절 TLV3b)이다.
 #define DIRECT_LIGHTING_CLOUD_SHADOW 1
 #define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW 1
+// 대기 광원의 화소별 대기 투과율(53.6절 — UE AtmospherePerPixelTransmittanceEnabled)이다.
+#define DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE 1
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
 #define TRANSLUCENCY_VOLUME_SLOT 1
 #include "/Engine/Private/Lighting/TranslucencyVolumeCommon.rsh"
@@ -212,6 +214,7 @@ void TranslucencyVolumeInjectLight(uint lightIndex, uint entrySelect, uint3 coor
     if (directionalLight) {
         L = normalize(light.direction);
         lightingPosition = P - L * 0.5 * voxelSize;
+        color = AtmosphereTransmittanceLightColor(lightIndex * ForwardLightFloat4Count, color, lightingPosition, L);
         if (shadowSelect != 0u) {
             // 단 k 항목이다(UE InjectMainPS 단 near·far 평면 clip·masking — 평면은 카메라 앞 방향에 수직인 단 깊이,
             // 깊이는 voxel 중심, 마지막 단은 far 평면 없음 — 52.7절).

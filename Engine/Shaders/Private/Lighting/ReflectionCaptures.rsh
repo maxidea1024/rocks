@@ -47,7 +47,8 @@ void ReflectionCaptureAccumulate(uint captureIndex, float3 P, float3 R, float mi
         return;
     }
 
-    const float3 captureOffset = DIRECT_LIGHTING_LIGHT_DATA[base + 6u].xyz;
+    const float4 offsetAndBlend = DIRECT_LIGHTING_LIGHT_DATA[base + 6u];
+    const float3 captureOffset = offsetAndBlend.xyz;
     float distanceAlpha = 0.0;
     float3 lookup = R;
     if (properties.z > 0.5) {
@@ -82,8 +83,17 @@ void ReflectionCaptureAccumulate(uint captureIndex, float3 P, float3 R, float mi
         }
     }
 
-    const float4 captured = REFLECTION_CAPTURES_CUBE_ARRAY.SampleLevel(
-        REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER, float4(lookup, properties.y), mip);
+    // 나중에 찍힌 capture는 서서히 올라온다(Renderer 53.9절 — UE ComputeCurrentFade).
+    distanceAlpha *= properties.w;
+    float4 captured = REFLECTION_CAPTURES_CUBE_ARRAY.SampleLevel(REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER,
+                                                                 float4(lookup, properties.y), mip);
+    if (offsetAndBlend.w > 0.0) {
+        // 부드러운 다시 찍기다: 정수 자리 − 1이 옛 slot, 소수 자리가 새 내용의 비율이다.
+        const float4 old = REFLECTION_CAPTURES_CUBE_ARRAY.SampleLevel(
+            REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER, float4(lookup, floor(offsetAndBlend.w) - 1.0), mip);
+        captured = lerp(old, captured, frac(offsetAndBlend.w));
+    }
+
     result += captured.rgb * (distanceAlpha * properties.x * alpha);
     alpha *= 1.0 - captured.a * distanceAlpha;
 }

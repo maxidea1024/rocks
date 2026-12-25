@@ -228,9 +228,9 @@ float RectLtcEdgeWeight(float3 L0, float3 L1) {
     return w01;
 }
 
-// UE RectGGXApproxLTC(source texture 없음 — RS9e2c 전)다: GGX 반사를 사각형 위에서 LTC로 적분한 값(× 광원 휘도는
-// 부르는 쪽 — F90 = saturate(50 F0)). roughness는 이미 rect 하한을 지난 값이다.
-float3 RectGgxApproxLtc(float roughness, float3 specularColor, float3 N, float3 V, RectLightRect rect) {
+// UE RectGGXApproxLTC다: GGX 반사를 사각형 위에서 LTC로 적분한 값(× 광원 휘도는 부르는 쪽)이다. roughness는 이미 rect
+// 하한을 지난 값이다.
+float3 RectGgxApproxLtcF90(float roughness, float3 specularColor, float3 f90, float3 N, float3 V, RectLightRect rect) {
     float3 result = float3(0.0, 0.0, 0.0);
     if (rect.extent.x != 0.0 && rect.extent.y != 0.0) {
         const float NoV = saturate(abs(dot(N, V)) + 1e-5);
@@ -275,7 +275,6 @@ float3 RectGgxApproxLtc(float roughness, float3 specularColor, float3 N, float3 
         const float NoL = RectSphereHorizonCosWrap(irradiance.z * invLength, vectorLength);
         // 음수·NaN을 0으로 둔다(UE −min(−x, 0)).
         const float value = -min(-(vectorLength * NoL), 0.0);
-        const float3 f90 = saturate(RectLtcF90Scale * specularColor);
         // 평균 방향을 InvLTC·접선 틀로 world에 돌려 source texture를 읽는다(UE RectApproxLTC — InvLTC 행
         // (w, 0, −z), (0, 1, 0), (−y, 0, x) ÷ det).
         float3 lightColor = float3(1.0, 1.0, 1.0);
@@ -294,4 +293,9 @@ float3 RectGgxApproxLtc(float roughness, float3 specularColor, float3 N, float3 
     }
 
     return result;
+}
+
+// F90 = saturate(50 F0)인 RectGgxApproxLtcF90이다.
+float3 RectGgxApproxLtc(float roughness, float3 specularColor, float3 N, float3 V, RectLightRect rect) {
+    return RectGgxApproxLtcF90(roughness, specularColor, saturate(RectLtcF90Scale * specularColor), N, V, rect);
 }

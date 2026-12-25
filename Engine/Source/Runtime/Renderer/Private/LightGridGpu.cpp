@@ -5,6 +5,7 @@
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/ShaderSet.h>
+#include <Renderer/LightGridFeedback.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
@@ -18,6 +19,7 @@ TraceScopeName LightGridCountPassName("Renderer.LightGridCount");
 TraceScopeName LightGridScanGroupPassName("Renderer.LightGridScanGroup");
 TraceScopeName LightGridScanAddPassName("Renderer.LightGridScanAdd");
 TraceScopeName LightGridWritePassName("Renderer.LightGridWrite");
+TraceScopeName LightGridFeedbackPassName("Renderer.LightGridFeedback");
 // scan 단계 수 상한이다(그룹 128이면 128^8 원소 — uint32 셀 수를 넘는다).
 constexpr uint32 MaxScanLevels = 8;
 // 한 dispatch가 묶는 읽기·쓰기 버퍼 view 수 상한(파이프라인 이름 slot)이다.
@@ -140,7 +142,8 @@ Result<GraphBuffer> UploadFloat4Buffer(RenderGraph& graph, Span<const shader::Sh
 Result<graphics::PipelineHandle> CreatePipeline(ShaderSet& shaders, PipelineCache& cache,
                                                 const shader::ShaderTypeName& type,
                                                 uint32 constantBytes, Span<const char* const> reads,
-                                                Span<const char* const> writes) noexcept {
+                                                Span<const char* const> writes,
+                                                const char* writeTexture = nullptr) noexcept {
     auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType, 0);
     if (!entry) {
         Log::Error(LogRenderer,
@@ -160,6 +163,10 @@ Result<graphics::PipelineHandle> CreatePipeline(ShaderSet& shaders, PipelineCach
 
     for (usize index = 0; index < writes.Size(); ++index) {
         request.state.bindings.writableBuffers[index] = writes[index];
+    }
+
+    if (writeTexture != nullptr) {
+        request.state.bindings.writableTextures[0] = writeTexture;
     }
 
     auto pipeline = cache.FindOrCreate(request);
@@ -197,17 +204,23 @@ Result<void> PrepareLightGridPipelines(ShaderSet& shaders, PipelineCache& cache,
                                   sizeof(LightGridScanConstants), scanAddReads, scanAddWrites);
     auto write = CreatePipeline(shaders, cache, LightGridWriteComputeType,
                                 sizeof(LightGridConstants), writeReads, writeWrites);
-    if (!count || !scanGroup || !scanAdd || !write) {
+    const char* const feedbackReads[] = {LightGridFeedbackSourceName};
+    auto feedback =
+        CreatePipeline(shaders, cache, LightGridFeedbackComputeType, sizeof(LightGridConstants),
+                       feedbackReads, {}, LightGridFeedbackTargetName);
+    if (!count || !scanGroup || !scanAdd || !write || !feedback) {
         return Result<void>::Failure(!count       ? count.Error()
                                      : !scanGroup ? scanGroup.Error()
                                      : !scanAdd   ? scanAdd.Error()
-                                                  : write.Error());
+                                     : !write     ? write.Error()
+                                                  : feedback.Error());
     }
 
     out.count = count.Value();
     out.scanGroup = scanGroup.Value();
     out.scanAdd = scanAdd.Value();
     out.write = write.Value();
+    out.feedback = feedback.Value();
     out.ready = true;
     return Result<void>::Success();
 }
@@ -393,6 +406,55 @@ Result<void> AddLightGridPasses(RenderGraph& graph, const LightGridPipelines& pi
     out.grid = gridBuffer.Value().buffer;
     out.gridView = gridBuffer.Value().read;
     return Result<void>::Success();
+}
+
+Result<GraphTexture> AddLightGridFeedbackPass(RenderGraph& graph,
+                                              const LightGridPipelines& pipelines,
+                                              const ViewLightGrid& grid,
+                                              GraphBufferView gridView) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = LightGridFeedbackWidth;
+    desc.height = 1;
+    desc.format = LightGridFeedbackFormat;
+    desc.usage = graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Storage;
+    auto board = graph.CreateTexture(desc, "LightGridFeedback");
+    if (!board) {
+        return board;
+    }
+
+    graphics::TextureViewDesc viewDesc;
+    viewDesc.access = graphics::ViewAccess::ReadWrite;
+    auto target = graph.CreateTextureView(board.Value(), viewDesc);
+    if (!target) {
+        return Result<GraphTexture>::Failure(target.Error());
+    }
+
+    // 셰이더는 counts만 읽는다.
+    LightGridConstants constants;
+    constants.counts = {grid.localCount, grid.layout.listCapacity, grid.layout.CellCount(),
+                        grid.captureCount};
+    const graphics::PipelineHandle pipeline = pipelines.feedback;
+    const GraphTextureView write = target.Value();
+    GraphPassAccesses accesses(graph);
+    accesses.BufferView(gridView, graphics::ResourceAccess::SrvCompute)
+        .TextureView(write, graphics::ResourceAccess::UavCompute);
+    auto added = graph.AddPass(
+        LightGridFeedbackPassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+        [pipeline, gridView, write, constants](GraphPassContext& pass) noexcept {
+            graphics::CommandContext& commands = pass.Commands();
+            commands.SetPipeline(pipeline);
+            commands.SetBufferView(0, pass.View(gridView));
+            commands.SetWritableTexture(0, pass.View(write));
+            if (!commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
+                Log::Error(LogRenderer, "Renderer light grid feedback constants could not be set; "
+                                        "the dispatch is skipped");
+                return;
+            }
+
+            commands.Dispatch(1, 1, 1);
+        });
+    return added ? Result<GraphTexture>::Success(board.Value())
+                 : Result<GraphTexture>::Failure(added.Error());
 }
 
 } // namespace rocks::render

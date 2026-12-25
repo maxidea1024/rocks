@@ -30,11 +30,17 @@ struct MaterialPassStateDesc {
     bool gbuffer = false;
     bool gbufferD = false;
     bool writesGBufferD = false;
+    // 다층 저장 Deferred view인가다(LayeredSurface 8.6절 — base pass가 다층 저장 대상에 쓴다).
+    bool layered = false;
     // depth prepass가 깊이를 만들었는가다(base pass).
     bool prepass = false;
     // 깊이 대상 없이 그리는 투명 pass인가다.
     bool withoutDepth = false;
     TranslucentBlendPass translucentBlend = TranslucentBlendPass::Standard;
+    // 투명 그리기가 responsive AA 스텐실을 쓰는가다(53.8절 FU8).
+    bool responsiveStencil = false;
+    // 굴절 누적 pass가 거친 굴절 대상 둘도 쓰는가다(53.10절 FU10).
+    bool roughDistortion = false;
     // 쿠킹 형식에 dual source blending이 있는가다(얇은 투명 블렌드).
     bool dualSourceBlending = false;
     // custom depth pass의 스텐실 갈래다(51.9.5절 PP6b — 다른 pass는 읽지 않는다).

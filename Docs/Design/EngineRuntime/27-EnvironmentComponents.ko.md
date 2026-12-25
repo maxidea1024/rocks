@@ -99,6 +99,8 @@ UE `C/ReflectionCaptureComponent.cpp:768–1401`. 기반 필드: `sourceType`(UE
 
 Actor: `SphereReflectionCapture`(root Sphere), `BoxReflectionCapture`(root 상대 scale (1000, 1000, 400)), `PlaneReflectionCapture`(root 상대 scale (1, 1000, 1000)) — UE `C/ReflectionCaptureComponent.cpp:282·335·387`. Mobility Static이라 게임 World에서는 놓은 자리에서 움직이지 않는다.
 
+값 setter는 렌더 항목을 다시 만들지 않고 값 교체를 보낸다. `RefreshCapture(immediate, smoothBlend)`는 값이 그대로여도 다시 찍게 한다. `runtimeCapture`를 켠 capture는 `runtimeSkylightScale`·`maxViewDistance`·`finiteFarPlane`을 찍을 때 쓴다. Plane은 데이터만 받고 그리지 않는다(Renderer 53.9절).
+
 `PlanarReflectionComponent`는 SceneCapture 계열이라 넣지 않는다(24.1절 — SceneCapture 선행).
 
 ### 27.7 들이지 않은 UE 속성(사유)

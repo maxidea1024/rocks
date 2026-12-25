@@ -199,7 +199,8 @@ TEST(GBufferEncoding_CustomData) {
                               model == static_cast<uint32>(ShadingModel::TwoSidedFoliage) ||
                               model == static_cast<uint32>(ShadingModel::Cloth) ||
                               model == static_cast<uint32>(ShadingModel::Eye) ||
-                              model == static_cast<uint32>(ShadingModel::Hair);
+                              model == static_cast<uint32>(ShadingModel::Hair) ||
+                              model == static_cast<uint32>(ShadingModel::Toon);
         CHECK(render::ShadingModelUsesGBufferD(model) == expected);
     }
 
@@ -339,6 +340,50 @@ TEST(GBufferEncoding_Hair) {
     CHECK(texels.d[0] == 255 && texels.d[1] == 255);
     hair.customData0 = 2.0f;
     CHECK(render::ApplyShadingModelSurfaceRules(hair).customData0 == 1.0f);
+}
+
+// Toon D(Docs/Design/ToonShading 6.4절): 네 byte가 U 12 bit, V 12 bit, profile 번호 8 bit의 little
+// endian 묶음이다. 패턴 UV는 반 단계 안, 번호는 그대로이고 푼 값을 다시 담아도 byte가 같다.
+TEST(GBufferEncoding_Toon) {
+    GBufferSurface toon = Lit(Vec3(0.0f, 0.0f, 1.0f));
+    toon.shadingModel = static_cast<uint32>(ShadingModel::Toon);
+    toon.customData0 = 1.0f;
+    toon.customData1 = 0.0f;
+    toon.subsurfaceProfile = 45.0f / 255.0f;
+    GBufferTexels texels = EncodeGBuffer(render::ApplyShadingModelSurfaceRules(toon), {});
+    CHECK(texels.b[3] == static_cast<uint8>(ShadingModel::Toon));
+    CHECK(texels.d[0] == 0xFF && texels.d[1] == 0x0F && texels.d[2] == 0 && texels.d[3] == 45);
+
+    // V 0x801 = 2049 / 4095는 가운데 byte의 위 네 bit와 셋째 byte에 나뉜다.
+    toon.customData0 = 0.0f;
+    toon.customData1 = 2049.0f / 4095.0f;
+    texels = EncodeGBuffer(toon, {});
+    CHECK(texels.d[0] == 0 && texels.d[1] == 0x10 && texels.d[2] == 0x80);
+
+    constexpr float PatternHalfStep = 0.5f / 4095.0f + 1.0e-6f;
+    for (uint32 step = 0; step <= 64; ++step) {
+        toon.customData0 = static_cast<float>(step) / 64.0f;
+        toon.customData1 = 1.0f - toon.customData0 * 0.7f;
+        toon.subsurfaceProfile = static_cast<float>(step * 3) / 255.0f;
+        texels = EncodeGBuffer(toon, {});
+        const GBufferSurface decoded = DecodeGBuffer(texels, {});
+        CHECK(math::Abs(decoded.customData0 - toon.customData0) <= PatternHalfStep);
+        CHECK(math::Abs(decoded.customData1 - toon.customData1) <= PatternHalfStep);
+        CHECK(decoded.subsurfaceProfile == toon.subsurfaceProfile);
+        CHECK(decoded.opacity == 0.0f && decoded.subsurfaceColor.x == 0.0f);
+        const GBufferTexels again = EncodeGBuffer(decoded, {});
+        for (usize index = 0; index < 4; ++index) {
+            CHECK(again.d[index] == texels.d[index]);
+        }
+    }
+
+    toon.customData0 = 2.0f;
+    toon.customData1 = -1.0f;
+    toon.subsurfaceProfile = 3.0f;
+    const GBufferSurface clamped = render::ApplyShadingModelSurfaceRules(toon);
+    CHECK(clamped.shadingModel == static_cast<uint32>(ShadingModel::Toon));
+    CHECK(clamped.customData0 == 1.0f && clamped.customData1 == 0.0f);
+    CHECK(clamped.subsurfaceProfile == 1.0f);
 }
 
 // Eye 홍채 법선 설정(32.10.4절 RS9b5b — UE IRIS_NORMAL): B r·g = caustic 코드, D g·b = 홍채

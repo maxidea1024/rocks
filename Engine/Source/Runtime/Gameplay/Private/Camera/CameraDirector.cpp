@@ -735,6 +735,12 @@ Result<void> CameraDirector::SetViewRollLimits(double minDegrees, double maxDegr
 
 // --- 기본값 ---
 
+double CameraDirector::LodDistanceFactor() const noexcept {
+    // UE LocalPlayer.cpp:1215의 하한이다.
+    constexpr double MinDefaultFov = 0.01;
+    return view_.fov / math::Max(MinDefaultFov, defaultFov_);
+}
+
 Result<void> CameraDirector::SetDefaultFov(double degrees) noexcept {
     if (!PositiveFinite(degrees)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

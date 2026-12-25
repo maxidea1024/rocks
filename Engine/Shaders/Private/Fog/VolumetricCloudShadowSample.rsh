@@ -15,12 +15,18 @@
 static const uint CloudShadowSamplingBufferMatrixRows = 4u;
 static const uint CloudShadowSamplingBufferSampling = 8u;
 static const uint CloudShadowSamplingBufferLights = 10u;
+static const uint CloudShadowSamplingBufferSkyOpaque = 16u;
 
 // 대기 광원 light(0·1)의 translated → 맵 clip 행렬이다.
 float4x4 CloudShadowTranslatedToClip(uint light) {
     const uint base = light * CloudShadowSamplingBufferMatrixRows;
     return float4x4(CLOUD_SHADOW_SAMPLING_BUFFER[base], CLOUD_SHADOW_SAMPLING_BUFFER[base + 1u],
                     CLOUD_SHADOW_SAMPLING_BUFFER[base + 2u], CLOUD_SHADOW_SAMPLING_BUFFER[base + 3u]);
+}
+
+// 대기 광원 light(0·1)가 대기에 드리우는 불투명 그림자다(53.6절 — Lighting/AtmosphereOpaqueShadow.rsh source).
+float4 SkyOpaqueShadowOf(uint light) {
+    return CLOUD_SHADOW_SAMPLING_BUFFER[CloudShadowSamplingBufferSkyOpaque + light];
 }
 
 // 대기 광원 light(0·1)의 (far km, 표면 강도, 대기 강도, 있음)다.
@@ -61,6 +67,10 @@ float4 CloudShadowSamplingOf(uint light) {
 
 float4 CloudShadowLightsValue() {
     return cloudShadowLights;
+}
+
+float4 SkyOpaqueShadowOf(uint light) {
+    return light == 0u ? skyOpaqueShadow0 : skyOpaqueShadow1;
 }
 
 #if defined(CLOUD_SKY_AO_MAP)

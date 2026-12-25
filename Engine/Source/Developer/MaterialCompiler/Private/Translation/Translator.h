@@ -42,6 +42,8 @@
 // 공유한다. 같은 (코드, 노드, 핀, 문구) 진단은 한 번만 남는다.
 namespace rocks::material::detail {
 
+struct SurfaceClosurePlan;
+
 // 평가 문맥이다(6.9절 — 번역 순서와 같다).
 enum class EvaluationContext : uint8 {
     // Vertex 진입점(UE SF_Vertex).
@@ -442,6 +444,11 @@ private:
     // 출력 노드 Surface 핀(또는 숨은 변환)의 표면을 접고 shading model 집합을 정한다(6.11절
     // MS2d1 — 픽셀 문맥). 결과는 FinishSurface가 출력 슬롯 결과 뒤에 낸다.
     Result<void> TranslateSurface(LoweringContext& context) noexcept;
+    // 다층 저장의 slab 표면을 plan의 closure 여럿으로 내보낸다(LayeredSurface 8.9절). 조건에 맞지
+    // 않는 표면은 그대로 둔다.
+    Result<void> TranslateLayeredSurface(LoweringContext& context, IrValueId surface,
+                                         const MaterialTranslationTarget& target,
+                                         const SurfaceClosurePlan& plan) noexcept;
     // 접은 표면을 Surface·Normal·Opacity 결과로 내보낸다(출력 슬롯 결과 뒤 — 표면 AO가 출력 노드
     // AO 결과를 대신한다). 표면 번역이 위쪽 오류로 멈췄으면 아무것도 하지 않는다.
     Result<void> FinishSurface(LoweringContext& context) noexcept;
@@ -509,6 +516,7 @@ private:
                : virtualTextureScope_                          ? statesVirtualTexture_
                                                                : statesPixel_;
     }
+
     // node가 기대는 노드들이다(들어오는 간선의 출발 노드, 이름 있는 재경유의 선언).
     Result<void> CollectDependencies(usize node, Array<Dependency>& out) noexcept;
     // 출력 노드 roots 핀(활성 핀)에 들어오는 간선의 출발 노드다(간선 저장 순서).
@@ -713,6 +721,8 @@ private:
     uint32 shadingModels_ = 0;
     // 내보낸 뿌리 표면이다(추가 칸 — 표면이 주는 custom 출력, 6.11절 MS2d3).
     SurfaceRecord exportedSurface_;
+    // closure 여럿으로 내보낸 모양이다(내보내지 않았으면 closureCount 0).
+    IrLayeredSurface layered_;
     // FinishSurface가 낼 표면 칸이다(TranslateSurface가 끝까지 갔을 때만 surfacePending_).
     SurfaceRecord pendingSurface_;
     bool surfacePending_ = false;

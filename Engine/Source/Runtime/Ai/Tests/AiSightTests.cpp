@@ -19,6 +19,7 @@
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/Pawn.h>
+#include <Object/PropertyPath.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -462,6 +463,38 @@ TEST(AiSenseSight_Obstruction) {
     CHECK(world.Sees(observer.perception, solid));
 
     REQUIRE(world.Current().DestroyActor(wall));
+    world.Frames(SettleFrames);
+    CHECK(world.Sees(observer.perception, target));
+}
+
+// 가린 Actor의 소유 사슬이 고리여도 판정이 끝난다. 복제로 받은 소유자들의 순서가 엇갈리면 잠깐
+// 이렇게 된다(엔진 런타임 44.13절). 대상이 소유한 Actor는 가리지 않는다.
+TEST(AiSenseSight_OwnerChainOfTheBlocker) {
+    SightWorld world;
+    REQUIRE(world.Start());
+    const Observer observer = world.ObserverAt(Vec3d(), NeutralSight());
+    REQUIRE(!observer.perception.IsNull());
+    const ObjectHandle target = world.NeutralPawn(Vec3d(1000.0, 0.0, 0.0));
+    const ObjectHandle wall = world.Wall(Vec3d(500.0, 0.0, 0.0), Vec3d(10.0, 100.0, 500.0));
+    const ObjectHandle other = world.NeutralPawn(Vec3d(-5000.0, 0.0, 0.0));
+    REQUIRE(!target.IsNull() && !wall.IsNull() && !other.IsNull());
+    // 복제가 쓰는 길이다(SetOwner의 고리 검사를 거치지 않는다).
+    const auto receive = [&](ObjectHandle actor, ObjectHandle owner) noexcept {
+        World& current = world.Current();
+        auto lease = world.engine->Types().Acquire(ObjectTypeIdOf<Actor>());
+        PropertyPathBuffer path;
+        FieldValue value(world.allocator);
+        value.kind = ValueKind::WeakObjectReference;
+        value.reference = owner;
+        return lease && ParsePropertyPath(lease.Value(), "owner", path) &&
+               PathWrite(current.Objects(), current.Access(), actor, path.View(), value);
+    };
+    REQUIRE(receive(wall, other));
+    REQUIRE(receive(other, wall));
+    world.Frames(SettleFrames);
+    CHECK(!world.Sees(observer.perception, target));
+
+    REQUIRE(receive(other, target));
     world.Frames(SettleFrames);
     CHECK(world.Sees(observer.perception, target));
 }

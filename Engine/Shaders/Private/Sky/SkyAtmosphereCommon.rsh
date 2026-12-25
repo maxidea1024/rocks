@@ -3,11 +3,13 @@
 // 둘을 비교한다. 상수는 공유 slot SkyAtmosphere(SkyAtmosphereConstants)다. include하는 쪽이 앞에 Texture2D
 // transmittanceLut·multiScatteringLut를 선언한다(파라미터 구조체 생성 원문). 거리는 km다. 구름 그림자(Renderer 44.5d절
 // VC4b5)를 읽는 셰이더는 SKY_CLOUD_SHADOW를 정의하고 /Engine/Private/Fog/VolumetricCloudShadowSample.rsh를 먼저
-// include한다. 그 헤더 앞에 CLOUD_SKY_AO_MAP도 정의하면 구름 sky AO(44.5e절 VC5b)를 광원 0의 다중 산란 항에 곱한다.
+// include한다. 그 헤더 앞에 CLOUD_SKY_AO_MAP도 정의하면 구름 sky AO(44.5e절 VC5b)를 광원 0의 다중 산란 항에 곱한다. 불투명
+// 그림자(53.6절)를 읽는 셰이더는 SKY_CLOUD_SHADOW에 더해 SKY_OPAQUE_SHADOW를 정의하고
+// /Engine/Private/Lighting/AtmosphereOpaqueShadow.rsh를 먼저 include한다.
 #ifndef ROCKS_SKY_ATMOSPHERE_COMMON_RSH
 #define ROCKS_SKY_ATMOSPHERE_COMMON_RSH
 
-#include "/Engine/Private/Sky/SkyAtmosphereBase.rsh"
+#include "/Engine/Private/Sky/SkyAtmosphereLookup.rsh"
 
 float3 SkySampleTransmittance(float lightZenithCos, float height) {
     const float2 uv = SkyTransmittanceLutUv(height, lightZenithCos);
@@ -71,7 +73,7 @@ struct SkyIntegration {
     float3 light1Illuminance;
     float viewDistanceScale;
     float maxTraceKm;
-    // 구름 그림자를 곱하는가와 표본 위치가 sky view 기준 축 local인가다(44.5d절 VC4b5).
+    // 구름 그림자와 불투명 그림자를 곱하는가와 표본 위치가 sky view 기준 축 local인가다(44.5d절 VC4b5).
     bool cloudShadow;
     bool cloudShadowLocal;
     // Mie만·Rayleigh만 휘도·투과율도 적분하는가다(44.5f절 VC6a2 — UE SEPARATE_MIE_RAYLEIGH_SCATTERING).
@@ -123,20 +125,29 @@ float3 SkyFromReferential(float3 local) {
            atmosphereReferentialUp.xyz * local.z;
 }
 
-// 표본 한 점(행성 중심 기준 km)에서 대기 광원 light의 행성 그림자 항에 곱할 구름 그림자다(44.5d절 VC4b5 — UE
+// 표본 한 점(행성 중심 기준 km)에서 대기 광원 light의 행성 그림자 항에 곱할 구름 그림자 × 불투명 그림자(53.6절)다(44.5d절 VC4b5 — UE
 // SkyAtmosphere.usf:739–742·770–773 saturate(lerp(1, T, 대기 강도))). local 위치는 두 광원 모두 world로 돌린다(UE는
 // 광원 1을 SAMPLE_OPAQUE_SHADOW 갈래에서만 돌린다 — 따르지 않음). SKY_CLOUD_SHADOW가 없는 셰이더와 대기 강도 0(맵이
-// 없는 광원 포함)은 1이다.
-float SkyCloudShadow(SkyIntegration input, uint light, float3 planetPosition) {
+// 없는 광원 포함)·불투명 그림자 끔은 1이다.
+float SkyLightShadow(SkyIntegration input, uint light, float3 planetPosition) {
     float shadow = 1.0;
 #if defined(SKY_CLOUD_SHADOW)
     const float strength = CloudShadowSamplingOf(light).z;
-    if (input.cloudShadow && strength > 0.0) {
+#if defined(SKY_OPAQUE_SHADOW)
+    const float4 opaque = SkyOpaqueShadowOf(light);
+    const bool shadowed = strength > 0.0 || opaque.w > 0.0;
+#else
+    const bool shadowed = strength > 0.0;
+#endif
+    if (input.cloudShadow && shadowed) {
         const float3 world = input.cloudShadowLocal ? SkyFromReferential(planetPosition) : planetPosition;
         // 하늘 카메라 translated + (world − 카메라 행성 위치) × 1e5(UE 행성 translated 중심 + P × 1e5와 같은 값).
         const float3 translated =
             atmosphereSkyCameraTranslated.xyz + (world - atmosphereCameraPlanetKm.xyz) * SkyKilometersToCentimeters;
         shadow = saturate(lerp(1.0, SampleCloudShadowTransmittance(light, translated), strength));
+#if defined(SKY_OPAQUE_SHADOW)
+        shadow *= AtmosphereOpaqueShadow(opaque, translated);
+#endif
     }
 #endif
     return shadow;
@@ -159,7 +170,7 @@ float SkyCloudSkyAo(SkyIntegration input, float3 planetPosition) {
 }
 
 // 표본 한 점에서 광원 하나의 source 항이다(UE IntegrateSingleScatteredLuminance :776 — transmittance·위상·
-// 다중 산란·행성 그림자). 위상 값은 광원마다 ray 전체에서 같아 부르는 쪽이 한 번 구한다. cloudShadow는 행성 그림자
+// 다중 산란·행성 그림자). 위상 값은 광원마다 ray 전체에서 같아 부르는 쪽이 한 번 구한다. lightShadow는 행성 그림자
 // 항에만 곱한다(다중 산란은 단일 산란 뒤 확산광 — UE 주석). multiScatteringOcclusion은 다중 산란 항에 곱한다(44.5e절
 // VC5b — 광원 0의 구름 sky AO, 광원 1은 1).
 struct SkyLightSource {
@@ -171,7 +182,7 @@ struct SkyLightSource {
 
 SkyLightSource SkyLightSampleSource(SkyIntegration input, SkyMedium medium, float3 samplePosition, float height,
                                     float3 up, float3 lightDirection, float3 lightIlluminance, float miePhase,
-                                    float rayleighPhase, float cloudShadow, float multiScatteringOcclusion) {
+                                    float rayleighPhase, float lightShadow, float multiScatteringOcclusion) {
     const float lightZenithCos = dot(lightDirection, up);
     // LUT 표본은 분기로 감싼다(입력이 상수라 쓰지 않는 LUT 자원은 컴파일 결과에서 빠진다).
     float3 transmittanceToLight = float3(0.0, 0.0, 0.0);
@@ -191,7 +202,7 @@ SkyLightSource SkyLightSampleSource(SkyIntegration input, SkyMedium medium, floa
 
     const float planetT =
         SkyRaySphereIntersectNearest(samplePosition, lightDirection, up * SkyPlanetRadiusOffsetKm, SkyBottomRadiusKm());
-    const float planetShadow = (planetT >= 0.0 ? 0.0 : 1.0) * cloudShadow;
+    const float planetShadow = (planetT >= 0.0 ? 0.0 : 1.0) * lightShadow;
     SkyLightSource source;
     source.total = lightIlluminance * (transmittanceToLight * phaseTimesScattering * planetShadow +
                                        multiScattered * medium.scattering);
@@ -272,14 +283,14 @@ SkyIntegrationResult SkyIntegrateSegment(float3 position, float3 direction, SkyI
         const float3 up = samplePosition / height;
         const SkyLightSource source0 = SkyLightSampleSource(
             input, medium, samplePosition, height, up, input.lightDirection, input.lightIlluminance, miePhase,
-            rayleighPhase, SkyCloudShadow(input, 0u, samplePosition), SkyCloudSkyAo(input, samplePosition));
+            rayleighPhase, SkyLightShadow(input, 0u, samplePosition), SkyCloudSkyAo(input, samplePosition));
         float3 source = source0.total;
         float3 mieSource = source0.mie;
         float3 raySource = source0.ray;
         if (input.useLight1) {
             const SkyLightSource source1 = SkyLightSampleSource(
                 input, medium, samplePosition, height, up, input.light1Direction, input.light1Illuminance, miePhase1,
-                rayleighPhase1, SkyCloudShadow(input, 1u, samplePosition), 1.0);
+                rayleighPhase1, SkyLightShadow(input, 1u, samplePosition), 1.0);
             source += source1.total;
             mieSource += source1.mie;
             raySource += source1.ray;
@@ -360,71 +371,6 @@ SkyIntegrationResult SkyIntegrate(float3 position, float3 direction, SkyIntegrat
     }
 
     return result;
-}
-
-// sky view 기준 축 local 방향이다(Forward, Left, Up).
-float3 SkyToReferential(float3 direction) {
-    return float3(dot(atmosphereReferentialForward.xyz, direction), dot(atmosphereReferentialLeft.xyz, direction),
-                  dot(atmosphereReferentialUp.xyz, direction));
-}
-
-// UE UvToSkyViewLutParams(정확한 acos — CPU ComputeSkyViewLutDirection).
-float3 SkyViewLutDirection(float2 uv, float viewHeight) {
-    const float bottom = SkyBottomRadiusKm();
-    const float u = SkySubToUnit(uv.x, float(SkyViewLutSize.x));
-    const float v = SkySubToUnit(uv.y, float(SkyViewLutSize.y));
-    const float horizon = sqrt(viewHeight * viewHeight - bottom * bottom);
-    const float cosBeta = horizon / viewHeight;
-    const float beta = acos(cosBeta);
-    const float zenithHorizonAngle = Pi - beta;
-    float viewZenithAngle = 0.0;
-    if (v < 0.5) {
-        float coord = 1.0 - 2.0 * v;
-        coord *= coord;
-        viewZenithAngle = zenithHorizonAngle * (1.0 - coord);
-    } else {
-        float coord = v * 2.0 - 1.0;
-        coord *= coord;
-        viewZenithAngle = zenithHorizonAngle + beta * coord;
-    }
-
-    const float cosZenith = cos(viewZenithAngle);
-    const float sinZenith = sqrt(1.0 - cosZenith * cosZenith) * (viewZenithAngle > 0.0 ? 1.0 : -1.0);
-    const float longitude = u * TwoPi;
-    const float cosLongitude = cos(longitude);
-    const float sinLongitude = sqrt(1.0 - cosLongitude * cosLongitude) * (longitude <= Pi ? 1.0 : -1.0);
-    return float3(sinZenith * cosLongitude, sinZenith * sinLongitude, cosZenith);
-}
-
-// UE SkyViewLutParamsToUv(정확한 acos·atan2 — CPU ComputeSkyViewLutUv).
-float2 SkyViewLutUv(float3 localDirection, float viewHeight) {
-    const float bottom = SkyBottomRadiusKm();
-    const bool intersectGround = SkyRaySphereIntersectNearest(float3(0.0, 0.0, viewHeight), localDirection,
-                                                              float3(0.0, 0.0, 0.0), bottom) >= 0.0;
-    const float horizon = sqrt(viewHeight * viewHeight - bottom * bottom);
-    const float cosBeta = horizon / viewHeight;
-    const float beta = acos(cosBeta);
-    const float zenithHorizonAngle = Pi - beta;
-    const float viewZenithAngle = acos(clamp(localDirection.z, -1.0, 1.0));
-    float v = 0.0;
-    if (!intersectGround) {
-        float coord = viewZenithAngle / zenithHorizonAngle;
-        coord = 1.0 - sqrt(max(0.0, 1.0 - coord));
-        v = coord * 0.5;
-    } else {
-        const float coord = (viewZenithAngle - zenithHorizonAngle) / beta;
-        v = sqrt(max(0.0, coord)) * 0.5 + 0.5;
-    }
-
-    const float u = (atan2(-localDirection.y, -localDirection.x) + Pi) / TwoPi;
-    return float2(SkyUnitToSub(u, float(SkyViewLutSize.x)), SkyUnitToSub(v, float(SkyViewLutSize.y)));
-}
-
-// 화면 NDC의 시선 방향이다(근평면 → 안쪽 점 — CPU ScreenDirection).
-float3 SkyScreenDirection(float2 ndc) {
-    const float4 nearPoint = mul(float4(ndc, SkyNearDeviceDepth, 1.0), clipToTranslatedWorld);
-    const float4 midPoint = mul(float4(ndc, SkyMidDeviceDepth, 1.0), clipToTranslatedWorld);
-    return normalize(midPoint.xyz / midPoint.w - nearPoint.xyz / nearPoint.w);
 }
 
 // 대기 광원 기본 적분 입력이다(28.9절 RS5g2 — 광원 1은 상수 w가 "있음"일 때만, UE

@@ -697,8 +697,9 @@ bool ProgramStep(const IrValue& step) noexcept {
         return step.type.scalar == material::IrScalar::Texture && step.operandCount == 0;
     }
 
-    // subsurface profile은 Float 스칼라 잎이다(즉시값은 asset id — Renderer 32.6.5절).
-    if (step.op == material::IrOp::SubsurfaceProfile) {
+    // subsurface profile과 toon profile은 Float 스칼라 잎이다(즉시값은 asset id —
+    // Renderer 32.6.5절, ToonShading 4.2절).
+    if (step.op == material::IrOp::SubsurfaceProfile || step.op == material::IrOp::ToonProfile) {
         return step.type.scalar == material::IrScalar::Float && step.type.rows <= 1 &&
                step.type.components == 1 && step.operandCount == 0;
     }

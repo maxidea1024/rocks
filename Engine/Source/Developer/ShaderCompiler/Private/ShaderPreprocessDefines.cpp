@@ -63,7 +63,8 @@ constexpr FeatureDefine FeatureDefines[] = {
     {ShaderFeatureTypedUavLoad, "ROCKS_FEATURE_TYPED_UAV_LOAD"},
     {ShaderFeatureDebugPixelUav, "ROCKS_FEATURE_DEBUG_PIXEL_UAV"},
     {ShaderFeatureSampleRateShading, "ROCKS_FEATURE_SAMPLE_RATE_SHADING"},
-    {ShaderFeaturePixelStorage, "ROCKS_FEATURE_PIXEL_STORAGE"}};
+    {ShaderFeaturePixelStorage, "ROCKS_FEATURE_PIXEL_STORAGE"},
+    {ShaderFeatureAdaptiveSurface, "ROCKS_FEATURE_ADAPTIVE_SURFACE"}};
 
 // 플랫폼 분류 정의(SC10, 개정 73)다. 분류마다 늘 0·1로 정의한다(UE DDSPI bIsMobile·bIsPC·bIsConsole
 // — 서로 독립, GLES31_PC는 MOBILE과 PC 둘 다 1).

@@ -69,9 +69,11 @@ constexpr StringView ClassicPinKeys[] = {
     "BaseColor", "Metallic", "Specular",        "Roughness",   "Anisotropy",  "EmissiveColor",
     "Normal",    "Tangent",  "SubsurfaceColor", "CustomData0", "CustomData1", "ShadingModel"};
 // subsurface profile 칸을 읽는 shading model이다(Renderer 32.6.5절 — UE bSupportDefaultSSSProfile).
+// Toon은 같은 칸에 toon profile 값을 둔다(ToonShading 4.2절).
 constexpr uint32 ProfileShadingModelBits =
     (1u << static_cast<uint32>(rocks::ShadingModel::SubsurfaceProfile)) |
-    (1u << static_cast<uint32>(rocks::ShadingModel::Eye));
+    (1u << static_cast<uint32>(rocks::ShadingModel::Eye)) |
+    (1u << static_cast<uint32>(rocks::ShadingModel::Toon));
 
 bool IsSurfaceTranslucent(BlendMode mode) noexcept {
     return mode != BlendMode::Opaque && mode != BlendMode::Masked;
@@ -305,8 +307,9 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
         (void)Target(MaterialTargetField::SurfaceClosuresPerPixel);
     }
 
+    SurfaceClosurePlan plan;
     auto budget = AnalyzeSurfaceBudget(*this, budgetRoot, budgetTarget, input_.traits.domain,
-                                       out_.surfaceLayout);
+                                       out_.surfaceLayout, plan);
     if (!budget) {
         return Result<void>::Failure(budget.Error());
     }
@@ -320,6 +323,11 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
                           ? StringView("Material could not be simplified to fit in surface per "
                                        "pixel budget.")
                           : StringView("Unknown surface material simplification status."));
+    }
+
+    // 다층 저장이면 closure 여럿으로도 내보낸다(LayeredSurface 8.9절).
+    if (auto layered = TranslateLayeredSurface(context, budgetRoot, budgetTarget, plan); !layered) {
+        return layered;
     }
 
     // DeferredDecal이 쓰는 속성이다(Renderer 30.5절 개정 133 — UE ComputeDecalBlendDesc Substrate

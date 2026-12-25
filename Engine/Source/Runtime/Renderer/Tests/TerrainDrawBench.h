@@ -62,6 +62,9 @@ inline constexpr const char* DefaultTemplate =
 inline constexpr const char* MissingDefaultTemplate =
     "Render terrain {Index}:{Generation} needs the engine default material ({Reason}, material "
     "{Material}:{MaterialGeneration}) but it is not in the material table or cannot be drawn";
+inline constexpr const char* SkyTemplate =
+    "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} is a sky "
+    "material; terrain draws only surface materials";
 inline constexpr const char* WaitTemplate =
     "Render terrain {Index}:{Generation} waits: {Reason} (material "
     "{Material}:{MaterialGeneration})";

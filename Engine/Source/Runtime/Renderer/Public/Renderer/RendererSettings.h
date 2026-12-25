@@ -25,7 +25,7 @@
 // 렌더러 설정이다(Docs/Design/Renderer 22.7절 결정 RA4·22.9.2절). Renderer 모듈의
 // RegisterSettings가 호스트 설정 읽기 전에 등록한다.
 //
-// - render.gpu_scene.max_instances(Boot, 기본 262,144 — 46 MB): 장면마다 GPU Scene 행 수
+// - render.gpu_scene.max_instances(Boot, 기본 262,144 — 50 MB): 장면마다 GPU Scene 행 수
 // 상한이다.
 //   실제 용량은 GpuSceneCapacityFor(장치 typed buffer 원소 수 ÷ 11과의 작은 값)다.
 // - render.depth_prepass(Boot, 0·1, 기본 1): base pass 앞에 depth prepass를 그리는가다(23.5절 —
@@ -138,6 +138,10 @@
 //   필름 효과의 품질과 Panini 왜곡 열이다(51.7.2절 PP4 — UE r.SceneColorFringe*·r.FilmGrain*·
 //   r.LensFlareQuality·r.LensDistortion.*, 이름·기본·범위는 Private/PostLensCVars.cpp). 호스트가
 //   FillViewLensSettings로 ViewDesc::lensSettings에 준다.
+// - render.anti_aliasing.method·upscale.*·smaa.*(실행 중 변경): anti-aliasing 방식, spatial upscale
+//   필터와 선명화, SMAA 품질·가장자리·가시화다(53.8절 FU8 — UE r.AntiAliasingMethod·r.Upscale.*·
+//   r.SMAA.*, 이름·기본·범위는 Private/PostAntiAliasingCVars.cpp). 호스트가
+//   FillPostAntiAliasingSettings로 ViewDesc::post에 준다.
 // - render.bloom.screen_percentage(실행 중 변경, 10–100, 기본 100)·cache_kernel(0·1, 기본 1):
 //   convolution bloom의 해상도와 커널 캐시다(51.8.11절 PP5c — UE r.Bloom.ScreenPercentage·
 //   CacheKernel). 호스트가 FillViewBloomSettings로 ViewDesc::bloomSettings에 준다.
@@ -244,6 +248,22 @@ ROCKS_RENDERER_API bool DepthPrepassSetting() noexcept;
 // 설정 render.dbuffer 값이다(등록 전이면 기본값 — 켬, UE r.DBuffer).
 // RendererGpuDesc::dbufferDecals에 준다.
 ROCKS_RENDERER_API bool DBufferDecalsSetting() noexcept;
+
+// 설정 render.layered.storage 값이다(등록 전이면 기본값 — 켬, UE r.Substrate.GBufferFormat).
+// RendererGpuDesc::layeredSurfaceStorage에 준다.
+ROCKS_RENDERER_API bool LayeredSurfaceStorageSetting() noexcept;
+
+// 설정 render.toon.profile_resolution 값이다(등록 전이면 기본값 64).
+// RendererGpuDesc::toonProfileResolution에 준다.
+ROCKS_RENDERER_API uint32 ToonProfileResolutionSetting() noexcept;
+
+// 설정 render.toon.unified_diffuse 값이다(등록 전이면 기본값 — 끔).
+// RendererGpuDesc::toonUnifiedDiffuse에 준다.
+ROCKS_RENDERER_API bool ToonUnifiedDiffuseSetting() noexcept;
+
+// 설정 render.toon.reflection_quantization 값이다(등록 전이면 기본값 — 끔).
+// RendererGpuDesc::toonReflectionQuantization에 준다.
+ROCKS_RENDERER_API bool ToonReflectionQuantizationSetting() noexcept;
 
 // 설정 render.deferred.support_primitive_alpha_holdout 값이다(등록 전이면 기본값 — 끔, 46.5절
 // HO2). 호스트가 RendererDesc::supportPrimitiveAlphaHoldout에 준다.
@@ -365,6 +385,10 @@ ROCKS_RENDERER_API void FillViewPostMaterialSettings(ViewPostMaterialSettings& o
 // 설정에 담는다(51.7.2절 PP4 — 호스트가 ViewDesc::lensSettings를 채운다. 등록 전이면 기본값이다).
 ROCKS_RENDERER_API void FillViewLensSettings(ViewLensSettings& out) noexcept;
 
+// 설정 render.anti_aliasing.method·upscale.*·smaa.* 값을 후처리 설정의 같은 뜻 필드에 담는다
+// (53.8절 FU8 — 호스트가 ViewDesc::post를 채운다. 등록 전이면 기본값이다). 나머지 필드는 그대로다.
+ROCKS_RENDERER_API void FillPostAntiAliasingSettings(PostSettings& out) noexcept;
+
 // 설정 render.bloom.screen_percentage·cache_kernel 값을 view convolution bloom 설정에 담는다
 // (51.8.11절 PP5c — 호스트가 ViewDesc::bloomSettings를 채운다. 등록 전이면 기본값이다).
 ROCKS_RENDERER_API void FillViewBloomSettings(ViewBloomSettings& out) noexcept;
@@ -456,8 +480,7 @@ ROCKS_RENDERER_API VolumetricCloudSettings VolumetricCloudSettingsFromCVars() no
 ROCKS_RENDERER_API HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept;
 
 // whole-scene 그림자 캐시 설정(render.shadow.cache_whole_scene·whole_scene_cache_mb·csm_caching —
-// Renderer 43.5c절 BW3a·43.5d절 BW3b)이다. 장면 프레임 설정(SceneFrameSettings::shadowCache)에
-// 준다.
+// Renderer 43.5c절 BW3a·43.5d절 BW3b)이다. RendererSystemSettings::shadows.cache에 준다.
 ROCKS_RENDERER_API ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept;
 
 // 실시간 sky light capture 시간 분할

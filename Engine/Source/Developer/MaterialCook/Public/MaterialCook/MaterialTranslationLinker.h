@@ -69,6 +69,7 @@ private:
     Result<void> LinkTextures(const MaterialTranslationLinkSource& source) noexcept;
     Result<void> LinkCollections(const MaterialTranslationLinkSource& source) noexcept;
     Result<void> LinkProfiles(const MaterialTranslationLinkSource& source) noexcept;
+    Result<void> LinkToonProfiles(const MaterialTranslationLinkSource& source) noexcept;
     // 출처 identity의 표 번호다(없으면 NoMaterialReference).
     uint32 ParameterIndex(const MaterialTranslationLinkSource& source,
                           Guid identity) const noexcept;
@@ -83,6 +84,7 @@ private:
     Array<uint32> textureParameterLinks_;
     Array<uint32> collectionLinks_;
     Array<uint32> profileLinks_;
+    Array<uint32> toonProfileLinks_;
 };
 
 } // namespace rocks

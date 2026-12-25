@@ -58,6 +58,7 @@
 #include "SwapChainShareSelfTest.h"
 #include "ViewDimensionSelfTest.h"
 #include "TextureViewSelfTest.h"
+#include "ToonProfileAtlasSelfTest.h"
 #include "TransientHeapSelfTest.h"
 #include "VertexSelfTest.h"
 
@@ -634,6 +635,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
             RunTranslucencyLightingVolumeChecks(name, device, result.triangle.GetAllocator());
         failures += RunAmbientCubemapChecks(name, device, result.triangle.GetAllocator());
         failures += RunExposureIlluminanceChecks(name, device, result.triangle.GetAllocator());
+        failures += RunToonProfileAtlasChecks(name, device, result.triangle.GetAllocator());
         failures += RunDepthOfFieldChecks(name, device, result.triangle.GetAllocator());
         failures += RunDepthOfFieldTemporalChecks(name, device, result.triangle.GetAllocator());
         failures += RunDepthOfFieldGatherChecks(name, device, result.triangle.GetAllocator());

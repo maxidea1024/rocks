@@ -89,7 +89,7 @@
 - **높이·법선 복원.** heightmap BGRA8: 높이 = R·G 16 bit, 법선 X·Y = 2 × byte / 255 − 1, Z = √(1 − x² − y²)(지형 2.2절 7 — UE `LandscapeDataAccess.h:40–71`와 같은 식). local 높이 = (h − 32768) × `LANDSCAPE_ZSCALE`(1/128 — 지형 2.2절)이다.
 - **머티리얼 값.** local 위치(component 공간), tangent 기저는 UE `CalcTangentBasisFromWorldNormal`(`LandscapeVertexFactory.ush:381–390`): T = normalize(N.z, 0, −N.x), B = cross(N, T), 행 [T, B, N]이고 world로는 scale을 뺀 local → world 3×3을 곱한다(`LocalToWorldNoScaling` — `:515`). 픽셀 단계는 heightmap을 bilinear로 다시 읽어 픽셀마다 법선을 만든다(`VertexFactoryGetPerPixelTangentBasis` — `:392–403`). 정점 색 흰색, UV 0 = 지형 layer 좌표 `LayerTexCoord` = local xy + layer UV 이동(`SubsectionSizeVertsLayerUVPan.zw`) + subsection 번호 × subsection 크기(`:369` — 머티리얼 customized UV 0이 있으면 그 값 `:734`), 머티리얼 weightmap UV(`weightmapScaleBias`·subsection offset — 지형 머티리얼 노드가 읽는다, 노드는 지형 TN5).
 - **이전 위치.** `GetVertexInputPreviousLocalPosition`은 현재 local 위치다(지형은 정적이고 velocity pass에 넣지 않는다 — 45.2.6).
-- **셰이더 타입 거르기.** 머티리얼 pass·엔진 위치 전용 pass(depth·그림자)의 "메시 정점 입력"에 `Terrain`을 더한다. 머티리얼 쪽은 사용 대상에 `Terrain`이 있는 머티리얼만 그 퍼뮤테이션을 갖는다(엔진 기본 머티리얼은 모든 머티리얼 정점 입력 — 21.4절).
+- **셰이더 타입 거르기.** 머티리얼 pass·엔진 위치 전용 pass(depth·그림자)의 "메시 정점 입력"에 `Terrain`을 더한다. 머티리얼 쪽은 사용 대상에 `Terrain`이 있는 머티리얼만 그 퍼뮤테이션을 갖는다(엔진 기본 머티리얼은 모든 머티리얼 정점 입력 — 21.4절). 머티리얼 velocity(53.5절)는 `Terrain` 정점 입력이 스스로 거른다. 정점 입력이 거르는 타입은 엔진 기본 머티리얼의 완결 검사도 세지 않는다.
 
 #### 45.2.5 LOD 계산(렌더 lane)
 
@@ -394,7 +394,7 @@
 
 - 게임 쪽이 묶음마다 번호(0–27)를 정한다. `EditorSelectionOutlineIds`(WorldIntegration)가 묶음마다 사용자 수를 세고, 선택이 바뀐 packet을 만들 때 번호를 한꺼번에 정한다. 이미 가진 번호는 지키고, 새 묶음은 가장 적게 쓰는 번호를 받으며, 빈 번호가 남으면 겹친 묶음을 그리로 옮긴다. 선택이 하나씩 바뀌는 도중에 정하지 않는 이유는 곧 빌 번호를 몰라서다. 그러면 묶음이 28개 이하여도 겹친 채 남는다. 28개까지는 겹치지 않고, 그 뒤에는 UE처럼 겹친다.
 - 묶음은 `EditorSelectionMark`가 정한다. `Selected`·`Subdued`는 소유 Actor, 새 값 `SelectedComponent`(컴포넌트를 직접 고름 — UE `IsIndividuallySelected`)는 컴포넌트 자신이다. 레벨 편집기는 직접 고른 컴포넌트에 이 값을 준다.
-- 번호는 인스턴스 표시 비트로 간다: `RenderInstanceEditorOutlineShift`(9)부터 5 bit. GPU Scene 표시에는 bit 4–8로 싣는다. 새 갱신 통로가 필요 없다. 셰이더와 `EditorSelectionCode`는 행 대신 이 번호로 코드를 만든다(선택 = 번호 + 4, 하위 선택 = 32 + 번호).
+- 번호는 인스턴스 표시 비트로 간다: `RenderInstanceEditorOutlineShift`(21)부터 5 bit. GPU Scene 표시에는 bit 16–20으로 싣는다. 새 갱신 통로가 필요 없다. 셰이더와 `EditorSelectionCode`는 행 대신 이 번호로 코드를 만든다(선택 = 번호 + 4, 하위 선택 = 32 + 번호).
 - 지형은 `TerrainRenderDesc::editorFlags`(같은 세 가지 비트)로 받고, 선택만 바뀌면 `SceneChangeList::terrainEditorFlagUpdates`로 보낸다. 값 교체(`terrainUpdates`)로 보내지 않는 이유는 행 revision이다. revision이 오르면 그림자 캐시가 버려져, 지형을 고를 때마다 그림자를 다시 그린다.
 
 **게임 쪽.**

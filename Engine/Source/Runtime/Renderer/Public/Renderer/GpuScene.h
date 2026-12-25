@@ -41,7 +41,7 @@ inline constexpr uint32 NoGpuSceneRow = 0xFFFF'FFFFu;
 // GPU 행 → 장면 행 값에서 바깥 행(장면 밖 테이블 — 45.2.3절 TNR1)을 가리키는 bit다(장면 행 번호는
 // RenderIdIndexLimit 미만이라 겹치지 않는다).
 inline constexpr uint32 ExternalGpuSceneRowBit = 0x8000'0000u;
-// 설정 render.gpu_scene.max_instances의 기본값이다(46 MB — 22.7절 결정 RA4).
+// 설정 render.gpu_scene.max_instances의 기본값이다(50 MB — 22.7절 결정 RA4).
 inline constexpr uint32 DefaultGpuSceneMaxInstances = 262144;
 
 struct GpuSceneDesc {
@@ -64,7 +64,7 @@ struct GpuSceneExternalEntry {
     uint32 editorFlags = 0;
 };
 
-// 이어진 GPU 행 구간 하나다. 자료는 UploadData()의 [firstFloat4, firstFloat4 + rowCount × 11)이다.
+// 이어진 GPU 행 구간 하나다. 자료는 UploadData()의 [firstFloat4, firstFloat4 + rowCount × 12)이다.
 struct GpuSceneUploadRange {
     uint32 firstRow = 0;
     uint32 rowCount = 0;
@@ -213,13 +213,13 @@ private:
     bool uploaded_ = true;
 };
 
-// GPU Scene 항목 하나(float4 11개 — 21.7절)를 채운다. out은 GpuSceneInstanceFloat4Count개다.
+// GPU Scene 항목 하나(float4 12개 — 21.7절)를 채운다. out은 GpuSceneInstanceFloat4Count개다.
 ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow,
                                           const RenderMeshTable& meshes,
                                           shader::ShaderFloat4* out) noexcept;
 
 // 업로드 구간마다 buffer에 Device::UpdateBuffer를 부르고 성공하면 scene.MarkUploaded()다(offset =
-// 첫 행 × 11 × 16 byte). 오류: 장치 오류(앞 구간은 이미 올라갔다 — 마커를 세우지 않아 다음 Update가
+// 첫 행 × 12 × 16 byte). 오류: 장치 오류(앞 구간은 이미 올라갔다 — 마커를 세우지 않아 다음 Update가
 // 전체를 다시 올린다).
 ROCKS_RENDERER_API Result<void>
 UploadGpuScene(graphics::Device& device, graphics::BufferHandle buffer, GpuScene& scene) noexcept;

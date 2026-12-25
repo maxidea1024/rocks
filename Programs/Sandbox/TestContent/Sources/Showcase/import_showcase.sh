@@ -19,9 +19,12 @@ run asset-import /Game/Showcase/Textures/T_ShowcaseFloor "$src/T_ShowcaseFloor.p
 run asset-import /Game/Showcase/Textures/T_ShowcaseTiles "$src/T_ShowcaseTiles.png" --asset-id=f9faa8a0-d0c3-5ff8-a160-9ef159c00ae9
 run asset-import /Game/Showcase/Textures/T_ShowcaseTilesN "$src/T_ShowcaseTilesN.png" --asset-id=ae4422a3-7f2b-516e-9365-4c5c43bab358 --compressionSettings=Normalmap
 run asset-import /Game/Showcase/Textures/T_ShowcaseTilesH "$src/T_ShowcaseTilesH.png" --asset-id=ed38fe7e-5aaf-582f-a641-f5bb80bac30f --compressionSettings=Grayscale --srgb=false
+run asset-import /Game/Showcase/Textures/T_ShowcaseHatching "$src/T_ShowcaseHatching.png" --asset-id=cbd7bb00-e898-56de-b822-8eee85cfedca --compressionSettings=BC7 --srgb=false
 run asset-import /Game/Showcase/Textures/TV_ShowcaseGyroid "$src/TV_ShowcaseGyroid.png" --asset-id=b11b1c80-a726-5d0b-9a86-b8379fa31d70 --volume-tile=64x64
 run asset-import /Game/Showcase/Textures/TC_ShowcaseStudio "--cube=px:$src/TC_ShowcaseStudio_px.png,nx:$src/TC_ShowcaseStudio_nx.png,py:$src/TC_ShowcaseStudio_py.png,ny:$src/TC_ShowcaseStudio_ny.png,pz:$src/TC_ShowcaseStudio_pz.png,nz:$src/TC_ShowcaseStudio_nz.png" --asset-id=48e511b7-d28c-5113-8a0c-42267ef7f771
 run asset-import /Game/Showcase/Textures/TA_ShowcaseLayers "--array=$src/TA_ShowcaseLayers0.png,$src/TA_ShowcaseLayers1.png,$src/TA_ShowcaseLayers2.png,$src/TA_ShowcaseLayers3.png" --asset-id=1871514b-f95a-5ef6-84b7-beab6baeaf9d
+run asset-new ToonProfile /Game/Showcase/Profiles/TP_ShowcaseToon --asset-id=f6bb6db5-68a2-5a0d-aa7b-2b1d77d611f2
+run asset-new ToonProfile /Game/Showcase/Profiles/TP_ShowcaseHatching --asset-id=17db9561-b820-5cde-83ae-7f715c61f842 hatchingTexture=/Game/Showcase/Textures/T_ShowcaseHatching hatchingStrength=1 shadowExtinction=20
 run asset-import /Game/Showcase/Materials/M_ShowcaseStandard "$src/Materials/M_ShowcaseStandard.rmaterial" --asset-id=349b8bd3-c0d9-5e00-a8e2-4302bad3c32b
 run asset-import /Game/Showcase/Materials/M_ShowcaseLabel "$src/Materials/M_ShowcaseLabel.rmaterial" --asset-id=342ae4c7-95d1-57e2-9958-835e6ccb57bb
 run asset-import /Game/Showcase/Materials/M_ShowcaseFloor "$src/Materials/M_ShowcaseFloor.rmaterial" --asset-id=14dc7fa0-ec2c-5b2c-8d21-9875426179e3

@@ -22,7 +22,8 @@ static_assert(
         SHADINGMODEL_CLOTH == static_cast<uint32>(ShadingModel::Cloth) &&
         SHADINGMODEL_EYE == static_cast<uint32>(ShadingModel::Eye) &&
         SHADINGMODEL_SINGLE_LAYER_WATER == static_cast<uint32>(ShadingModel::SingleLayerWater) &&
-        SHADINGMODEL_THIN_TRANSLUCENT == static_cast<uint32>(ShadingModel::ThinTranslucent),
+        SHADINGMODEL_THIN_TRANSLUCENT == static_cast<uint32>(ShadingModel::ThinTranslucent) &&
+        SHADINGMODEL_TOON == static_cast<uint32>(ShadingModel::Toon),
     "shader shading model numbers must match RenderData ShadingModel");
 static_assert(static_cast<uint32>(SHADINGMODEL_CUSTOM_DATA_MASK) == GBufferCustomDataShadingModels,
               "the shader GBuffer D model set must match GBufferCustomDataShadingModels");
@@ -146,15 +147,13 @@ bool RendererGpu::ViewNeedsGBufferD(graphics::Device& device, Span<const Instanc
     return false;
 }
 
-uint32 RendererGpu::ViewShadingModelMask(graphics::Device& device,
-                                         Span<const InstanceBatch> batches,
-                                         Span<const TerrainDrawItem> terrain) noexcept {
-    const graphics::DeviceFeatures& features = device.Caps().features;
-    uint32 mask = 0;
+bool RendererGpu::LayeredStorageNeedsDepthCopy(graphics::Device& device,
+                                               Span<const InstanceBatch> batches,
+                                               Span<const TerrainDrawItem> terrain) noexcept {
     for (const InstanceBatch& batch : batches) {
         const MaterialGpu* material = PrepareMaterial(device, batch.material);
-        if (material != nullptr && GBufferDrawFailure(*material, true, features) == 0) {
-            mask |= material->shadingModels;
+        if (material != nullptr && material->layeredDepthCompare) {
+            return true;
         }
     }
 
@@ -164,12 +163,69 @@ uint32 RendererGpu::ViewShadingModelMask(graphics::Device& device,
         }
 
         const TerrainMaterialPasses passes = TerrainPassesOf(device, item.material);
-        if (passes.passes != nullptr && GBufferDrawFailure(*passes.passes, true, features) == 0) {
-            mask |= passes.passes->shadingModels;
+        if (passes.passes != nullptr && passes.passes->layeredDepthCompare) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+uint32 RendererGpu::ViewShadingModelMask(graphics::Device& device,
+                                         Span<const InstanceBatch> batches,
+                                         Span<const TerrainDrawItem> terrain,
+                                         bool layered) noexcept {
+    const graphics::DeviceFeatures& features = device.Caps().features;
+    uint32 mask = 0;
+    for (const InstanceBatch& batch : batches) {
+        const MaterialGpu* material = PrepareMaterial(device, batch.material);
+        if (material != nullptr &&
+            (layered || GBufferDrawFailure(*material, true, features) == 0)) {
+            mask |= layered ? material->layeredUse.shadingModels : material->shadingModels;
+        }
+    }
+
+    for (const TerrainDrawItem& item : terrain) {
+        if (item.pass != MeshPass::BasePass) {
+            continue;
+        }
+
+        const TerrainMaterialPasses passes = TerrainPassesOf(device, item.material);
+        if (passes.passes != nullptr &&
+            (layered || GBufferDrawFailure(*passes.passes, true, features) == 0)) {
+            mask |=
+                layered ? passes.passes->layeredUse.shadingModels : passes.passes->shadingModels;
         }
     }
 
     return mask;
+}
+
+LayeredMaterialUse RendererGpu::ViewLayeredUse(graphics::Device& device,
+                                               Span<const InstanceBatch> batches,
+                                               Span<const TerrainDrawItem> terrain) noexcept {
+    LayeredMaterialUse view;
+    const auto add = [&view](const MaterialGpu* material) noexcept {
+        if (material == nullptr) {
+            return;
+        }
+
+        view.shadingModels |= material->layeredUse.shadingModels;
+        view.words = math::Max(view.words, material->layeredUse.words);
+        view.writesStorage = view.writesStorage || material->layeredUse.writesStorage;
+        view.closures = view.closures || material->layeredUse.closures;
+    };
+    for (const InstanceBatch& batch : batches) {
+        add(PrepareMaterial(device, batch.material));
+    }
+
+    for (const TerrainDrawItem& item : terrain) {
+        if (item.pass == MeshPass::BasePass) {
+            add(TerrainPassesOf(device, item.material).passes);
+        }
+    }
+
+    return view;
 }
 
 } // namespace rocks::render

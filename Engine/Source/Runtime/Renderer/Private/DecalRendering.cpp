@@ -89,7 +89,7 @@ uint32 PackDecalBlendDesc(const DecalBlendDesc& desc) noexcept {
 }
 
 DecalBlendDesc ComputeDecalBlendDesc(BlendMode materialBlend, uint8 decalWrites,
-                                     RenderPath path) noexcept {
+                                     DecalPath path) noexcept {
     DecalBlendDesc desc;
     desc.blendMode = materialBlend;
     desc.writeBaseColor = (decalWrites & material::MaterialDecalWriteBaseColor) != 0;
@@ -97,7 +97,7 @@ DecalBlendDesc ComputeDecalBlendDesc(BlendMode materialBlend, uint8 decalWrites,
     desc.writeRoughness = (decalWrites & material::MaterialDecalWriteRoughness) != 0;
     desc.writeEmissive = (decalWrites & material::MaterialDecalWriteEmissive) != 0;
     desc.writeAmbientOcclusion = (decalWrites & material::MaterialDecalWriteAmbientOcclusion) != 0;
-    const bool dbuffer = path == RenderPath::ForwardPlus;
+    const bool dbuffer = path == DecalPath::DBuffer;
     // 블렌드 모드 제한(UE FinalizeBlendDesc).
     if (!IsTranslucentOnly(desc.blendMode) && desc.blendMode != BlendMode::AlphaComposite &&
         desc.blendMode != BlendMode::Modulate) {
@@ -544,8 +544,8 @@ const char* DecalSkipReasonName(DecalSkipReason reason) noexcept {
 }
 
 Result<void> BuildViewDecals(const RenderDecalTable& decals, const RenderMaterialTable& materials,
-                             const RenderView& view, bool viewReverseCulling, Array<ViewDecal>& out,
-                             Array<DecalSkip>& skipped) noexcept {
+                             const RenderView& view, DecalPath path, bool viewReverseCulling,
+                             Array<ViewDecal>& out, Array<DecalSkip>& skipped) noexcept {
     out.Clear();
     skipped.Clear();
     for (uint32 row = 0; row < decals.RowCount(); ++row) {
@@ -605,8 +605,8 @@ Result<void> BuildViewDecals(const RenderDecalTable& decals, const RenderMateria
         ViewDecal decal;
         decal.id = id;
         decal.material = desc.material;
-        decal.desc = ComputeDecalBlendDesc(material->traits.blendMode, material->traits.decalWrites,
-                                           view.renderPath);
+        decal.desc =
+            ComputeDecalBlendDesc(material->traits.blendMode, material->traits.decalWrites, path);
         decal.sortOrder = desc.sortOrder;
         decal.fadeAlpha = visibility.fadeAlpha;
         decal.lifetimeAlpha =
