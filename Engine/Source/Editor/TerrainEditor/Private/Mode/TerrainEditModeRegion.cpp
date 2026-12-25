@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Layers/TerrainLayerInfoAssets.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainPasteEffect.h"
 #include "../Tools/TerrainToolTransaction.h"
@@ -12,8 +13,13 @@
 #include <Core/Error.h>
 #include <Core/Math/Rect.h>
 #include <Core/Move.h>
+#include <Core/Text/Name.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/String.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
+#include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Region/TerrainRegionClip.h>
@@ -21,6 +27,8 @@
 #include <TerrainTools/Region/TerrainRegionFrame.h>
 #include <TerrainTools/Region/TerrainRegionPlacement.h>
 #include <TerrainTools/World/TerrainBrushSpace.h>
+#include <TerrainTools/World/TerrainCreateTargetLayer.h>
+#include <World/World.h>
 
 namespace rocks {
 
@@ -40,6 +48,17 @@ Optional<TerrainBrushSpace> RegionSpace(const TerrainToolTarget& target) noexcep
     TerrainWorldSubsystem* subsystem = target.Subsystem();
     return subsystem != nullptr ? TerrainBrushSpace::Of(*subsystem, target.TerrainGuid())
                                 : Optional<TerrainBrushSpace>();
+}
+
+// info의 칠 layer 가운데 하나가 layerInfo를 쓰는지다.
+bool RegionHasLayerInfo(const TerrainInfo& info, const AssetId& layerInfo) noexcept {
+    for (usize index = 0; index < info.LayerCount(); ++index) {
+        if (info.LayerAt(index).layerInfo == layerInfo) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 처음 만나는 component의 정점이다. component가 없으면 비어 있다.
@@ -325,6 +344,47 @@ void TerrainEditMode::ClearCopiedRegion() noexcept {
 
 // --- 붙이기
 
+Result<void>
+TerrainEditMode::CollectPasteFills(Array<TerrainCreateTargetLayer>& out) const noexcept {
+    const TerrainInfo* info = target_->Info();
+    editor::EditorAssetSession* session = services_->assets;
+    const NamePool* names = target_->GetWorld().Objects().Names();
+    if (info == nullptr || session == nullptr || !session->IsOpen() || names == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const TerrainLayerInfoAssets assets(*session, preferences_->ProjectSettings());
+    String text(allocator_);
+    for (const TerrainRegionClipLayer& copied : clip_->layers) {
+        if (copied.layerInfo == EngineTerrainHoleLayerId || !assets.Exists(copied.layerInfo)) {
+            continue;
+        }
+
+        if (auto read = assets.ReadName(copied.layerInfo, text); !read) {
+            if (read.Error() == ErrorCode::OutOfMemory) {
+                return read;
+            }
+
+            continue;
+        }
+
+        const Result<Name> name = names->TryFind(text.View());
+        const TerrainInfoLayer* layer = name ? info->FindLayer(name.Value()) : nullptr;
+        if (layer == nullptr || !layer->layerInfo.IsNull() ||
+            RegionHasLayerInfo(*info, copied.layerInfo)) {
+            continue;
+        }
+
+        // 이름이 같은 것이 여럿이면 앞의 것이다. 뒤의 것은 붙일 때 이미 채워져 건너뛴다.
+        if (auto kept = out.TryPushBack({.name = layer->layerName, .layerInfo = copied.layerInfo});
+            !kept) {
+            return kept;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<UniquePtr<TerrainPasteEffect>> TerrainEditMode::MakePasteEffect() noexcept {
     using Made = Result<UniquePtr<TerrainPasteEffect>>;
     const Optional<TerrainRegionToolState> state = TerrainRegionToolState::Read(*document_);
@@ -336,7 +396,13 @@ Result<UniquePtr<TerrainPasteEffect>> TerrainEditMode::MakePasteEffect() noexcep
     options.box = state->box;
     options.heights = state->heights;
     options.mode = state->values.pasteMode;
-    return UniquePtr<TerrainPasteEffect>::TryMake(allocator_, *target_, clip_, options);
+    Array<TerrainCreateTargetLayer> fills(allocator_);
+    if (auto collected = CollectPasteFills(fills); !collected) {
+        return Made::Failure(collected.Error());
+    }
+
+    return UniquePtr<TerrainPasteEffect>::TryMake(allocator_, *target_, clip_, options,
+                                                  Move(fills));
 }
 
 TerrainEditBlock TerrainEditMode::PasteBlock() const noexcept {

@@ -81,7 +81,8 @@ UE의 상자는 레벨에 놓이는 임시 Actor(`ALandscapeGizmoActiveActor`)�
 - 샘플 자리는 `(g / 크기 + 0.5) · 샘플 수 − 0.5`다. 크기를 바꾸지 않으면 UE와 같다. UE의 식은 크기를 바꾸면 한쪽 끝만 반 칸 넘게 벗어난다(CT:1457–1477).
 - 정점마다의 양은 붓 값이다. Region 붓이면 상자 자체이고 세기를 보지 않는다. 다른 붓이면 붓 값 × 세기이고 1까지다. UE는 1을 넘으면 값이 목표를 지나친다.
 - 붙이는 방식은 높이에 듣는다: Both, Raise(높아지는 곳만), Lower(낮아지는 곳만). 높이가 막힌 정점은 weight도 그대로다(UE). 높이가 같은 정점도 막힌다(UE).
-- weight는 복사본에 든 layer만 쓴다. 이 지형의 목록에 없는 layer는 건너뛴다. 도구가 붙이기를 시작할 때 `CountMissingTerrainRegionLayers`로 수를 세어 Warning 하나로 알린다. UE는 말없이 건너뛴다. 이름이 같은 빈 layer 칸에 layer info를 채우는 것(CT:1385–1404)은 목록을 고치는 TN8이 더한다.
+- weight는 복사본에 든 layer만 쓴다. 이 지형의 목록에 없는 layer는 건너뛴다. 도구가 붙이기를 시작할 때 `CountMissingTerrainRegionLayers`로 수를 세어 Warning 하나로 알린다. UE는 말없이 건너뛴다.
+- 빈 칠 layer 채우기(개정 258, UE CT:1375–1394): 이 지형에 이름만 있고 layer info가 없는 칠 layer가 있고, 복사본의 layer info 가운데 이름이 같은 것이 있으면 붙이기 전에 그 layer info를 넣는다. 그래서 새로 만든 지형에 붙여도 칠이 함께 붙는다. 이미 layer info가 있는 layer와 목록에 없는 이름은 그대로다. 이름은 에셋 태그에서 읽으므로 편집기(`TerrainEditMode::CollectPasteFills`)가 모으고 `TerrainPasteEffect`가 붙이기와 같은 Transaction에서 넣는다. UE는 이 변경을 undo에 남기지 않지만 여기서는 붙이기와 함께 되돌아간다.
 - 칠 제한과 다른 layer 맞춤은 하지 않는다(UE `None`).
 - 값은 반올림한다.
 
@@ -127,7 +128,7 @@ UE의 상자는 레벨에 놓이는 임시 Actor(`ALandscapeGizmoActiveActor`)�
 | Mirror 적용 | 높이, weight, 구멍이 함께 옮겨짐, 빈 칸의 규칙, 잠긴 layer 거부, 선이 끝이나 밖, undo 뒤 처음과 같음 |
 | 상자 | World와 정점 자리의 왕복(회전, 음수 크기, 음수 scale 지형), 맞추기, snap |
 | 복사 | 회전하지 않은 상자는 정점 값 그대로, 회전한 상자는 참조 계산과 같음, 영역의 비율, 빈 칸은 0, 상한 |
-| 붙이기 | 같은 자리에 붙이면 그대로, 옮긴 자리, 뒤집기, 두 배 크기, 방식 셋, 높이가 막힌 곳의 weight, 없는 layer의 Warning, 붓 세기, undo |
+| 붙이기 | 같은 자리에 붙이면 그대로, 옮긴 자리, 뒤집기, 두 배 크기, 방식 셋, 높이가 막힌 곳의 weight, 없는 layer의 Warning, 이름만 있는 layer 채우기, 붓 세기, undo |
 | Region 붓 | 참조 계산과 비교, 가운데 대칭, mask |
 | 글자 | 왕복, 손상(자름, 바꾼 byte, 틀린 크기와 판)은 모두 `CorruptData`, 다른 앱의 글자는 무시 |
 | 모드 | Mirror의 gizmo 축과 방향, Enter와 단추, 막힌 까닭, 점의 undo. 복사 명령이 듣는 도구, 복사와 붙이기의 undo 수, 모드를 껐다 켜도 남는 복사본, 다른 창의 복사 받기 |

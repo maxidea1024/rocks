@@ -94,6 +94,7 @@ class TerrainWorldDisplay;
 class TypeRegistry;
 struct TerrainExportFiles;
 struct TerrainNewCreateLayer;
+struct TerrainCreateTargetLayer;
 struct TerrainRegionClip;
 struct TerrainRegionExport;
 struct TerrainRegionGrid;
@@ -1036,6 +1037,10 @@ private:
     TerrainEditBlock PasteBlock() const noexcept;
     // 상자 전체를 붙이고 Copy/Paste 도구가 된다. 붙일 수 없는 까닭은 from이 붙은 창 위에 보인다.
     void PasteRegion(const ui::Element& from) noexcept;
+    // 복사본의 칠 layer 가운데 대상 지형에 이름만 있는 것(layer info 없음)과 거기에 넣을 layer
+    // info를 out에 모은다. 이름은 layer info 에셋에서 읽는다. 읽지 못한 것은 건너뛴다. 오류: 할당
+    // 실패.
+    Result<void> CollectPasteFills(Array<TerrainCreateTargetLayer>& out) const noexcept;
     // 지금 상자와 설정으로 붙이는 것이다. 오류: 상자나 복사본이 없으면 NotReady, 할당 실패.
     Result<UniquePtr<TerrainPasteEffect>> MakePasteEffect() noexcept;
     // 누름이 쓸 설정을 지금 도구 설정으로 바꾼다.

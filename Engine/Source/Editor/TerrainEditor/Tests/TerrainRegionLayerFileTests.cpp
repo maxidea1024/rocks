@@ -232,6 +232,39 @@ TEST(TerrainRegionLayerFile_Pastes) {
     CHECK(scene.WeightAt(OpsRock) == 0);
 }
 
+// 이름만 있는 칠 layer는 붙일 때 이름이 같은 layer info로 채운다. 채우기와 칠은 undo 하나다. 이미
+// layer info가 있는 layer는 그대로다.
+TEST(TerrainRegionLayerFile_PasteFillsEmptyLayer) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RegionLayerScene scene(env);
+    REQUIRE(scene.StartRegion(env));
+    TerrainEditMode& mode = *scene.Mode();
+    const AssetId made = mode.PaintLayers().CreateLayerInfo(scene.PaintName("Bare"));
+    REQUIRE(!made.IsNull());
+    REQUIRE(scene.WriteImage("Flat.png", RegionLayerScene::Flat(TransferTestSmall, 32768)));
+    REQUIRE(scene.WriteWeights(
+        "Full.png", RegionLayerScene::FlatWeights(TransferTestSmall, RegionLayerWeight)));
+    mode.ChooseRegionFile(scene.folder.Path("Flat.png"));
+    scene.ChooseLayer("Bare", "Full.png");
+    scene.ChooseLayer("Rock", "Full.png");
+    scene.ImportRegion();
+    REQUIRE(mode.HasCopiedRegion());
+
+    // 에셋은 남고 layer만 빈 지형이 된다.
+    REQUIRE(scene.Level().Undo());
+    REQUIRE(scene.InfoOf("Bare").IsNull());
+    const usize undo = scene.Level().UndoCount();
+    REQUIRE(scene.Paste());
+    CHECK(scene.InfoOf("Bare") == made && scene.InfoOf("Rock") == OpsRock);
+    CHECK(scene.WeightAt(made) == RegionLayerWeight);
+    CHECK(scene.WeightAt(OpsRock) == RegionLayerWeight);
+    CHECK(scene.Level().UndoCount() == undo + 1);
+
+    REQUIRE(scene.Level().Undo());
+    CHECK(scene.InfoOf("Bare").IsNull());
+}
+
 // 높이와 크기가 다르거나 읽지 못하면 가진 복사본이 그대로고, 그 파일의 이름을 알린다.
 TEST(TerrainRegionLayerFile_KeepsClipOnError) {
     AssetEnv env;
