@@ -463,7 +463,9 @@ TEST(NetWorldSession_EndedWorldsReceiveNothing) {
     CHECK((game.table.Host().State() == NetHostState::Playing && logs.warnings == 0));
     game.table.Host().Disconnect();
     REQUIRE(game.RunUntilOffline());
-    CHECK((game.table.Current() != nullptr && game.table.Current() != &client));
+    // 새 World가 같은 주소에 놓일 수 있다.
+    REQUIRE(game.table.Current() != nullptr);
+    CHECK(game.table.Current()->Name() == StringView("Menu"));
     CHECK(logs.errors == 0);
 }
 
@@ -485,13 +487,21 @@ TEST(NetWorldSession_WorldsMayOutliveTheSession) {
     REQUIRE((game.table.Current() == &client && host.ClientReplication() != nullptr));
     CHECK((client.HasActor(mine) && client.IsActorHeldByServer(mine)));
     REQUIRE(host.TryConnect(game.table.connect));
-    for (uint32 frame = 0; frame < 5; ++frame) {
+    // 새 접속이 서버의 World를 열기 전까지다. 그 뒤에는 옛 World가 없다.
+    uint32 frames = 0;
+    while (frames < 5) {
         game.Step();
-        if (game.table.Current() == &client) {
-            CHECK((host.ClientReplication() != nullptr && client.HasActor(mine)));
+        if (host.State() != NetHostState::Preparing && host.State() != NetHostState::Connecting &&
+            host.State() != NetHostState::Joining) {
+            break;
         }
+
+        ++frames;
+        REQUIRE(game.table.Current() == &client);
+        CHECK((host.ClientReplication() != nullptr && client.HasActor(mine)));
     }
 
+    CHECK(frames > 0);
     CHECK((logs.errors == 0 && logs.warnings == 0));
 }
 

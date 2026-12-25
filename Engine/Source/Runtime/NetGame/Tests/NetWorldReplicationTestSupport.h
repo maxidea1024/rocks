@@ -15,7 +15,7 @@
 // 세션 없이 World 하나와 그 복제를 잇는 시험 도구다(Docs/Design/GameNetworking 6.23절).
 namespace rocks::net::test {
 
-// 살아 있는 동안 남은 NetGame 로그의 수를 센다.
+// 살아 있는 동안 남은 로그의 수를 센다. warnings와 errors는 NetGame의 것이다.
 class GameLogCounter final : public RuntimeLogSink {
 public:
     explicit GameLogCounter(Allocator& allocator) noexcept;
@@ -28,6 +28,8 @@ public:
 
     uint32 warnings = 0;
     uint32 errors = 0;
+    // NetReplication이 남긴 오류다. 시작에 실패한 객체의 오류가 여기에 든다.
+    uint32 replicationErrors = 0;
 
 private:
     LogSystem logs_;

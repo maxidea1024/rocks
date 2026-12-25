@@ -133,7 +133,7 @@ NW5는 네 단계로 나눈다. 단계마다 시험과 진단을 함께 끝낸�
 | NW6c | 참조와 토큰: `NetReferenceCodec` 구현, 토큰 표, 미해결 참조. 이어서 강한 참조와 Registry 컨테이너의 연산 | 토큰·미해결 참조 통계 |
 | NW6d | World 연결: `ActorReplication`, 등록·해제, 지연 spawn, 7.11절의 적용 순서와 통지, 원소별 통지, 소유 사슬, 객체 단위 `HasAuthority`(엔진 런타임 44.9절), `NetTransform` | `net.object`, `net.top`, `net.debug.verify_dirty` |
 | NW6e | 레벨 배치 객체와 `LevelBlock` | block 통계 |
-| NW6f | GameState·PlayerController·PlayerState·Pawn, `hasBegunPlay`로 World 시작, 초기 동기화와 `PlayerStart`, 접속 때의 콘텐츠 해시와 schema별 해시 | 접속 구간별 시간, 해시 불일치의 타입 이름 |
+| NW6f | GameState·PlayerController·PlayerState·Pawn, `hasBegunPlay`로 World 시작, 초기 동기화와 `PlayerStart`, 접속 때의 콘텐츠 해시와 schema별 해시. 받은 Controller와 Pawn을 이쪽이 없애거나(`PawnPendingDestroy`, `PlayerController::OnFrameworkEndPlay`) PlayerState를 이쪽에서 만드는 길을 막는다 | 접속 구간별 시간, 해시 불일치의 타입 이름 |
 
 **나눔.** `NetServerReplication`(권한 쪽)과 `NetClientReplication`(받는 쪽)을 둔다. 세션을 모르고, 세션 쪽이 frame의 bit와 패킷 결말을 넘긴다. 객체를 만들고 없애는 일은 `NetObjectHost`(인터페이스)가 한다. `NetGame`은 World로, 시험은 Registry만으로 구현한다. 그래서 수렴 불변식 시험(11.4절)이 World 없이 돈다.
 

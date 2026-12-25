@@ -111,7 +111,7 @@ void DecalComponent::OnTick(const TickContext& context) noexcept {
     const ObjectHandle owner = GetOwner();
     const bool destroyOwner =
         destroyOwnerAfterFade_ && (fadeDuration_ > 0.0f || fadeStartDelay_ > 0.0f);
-    (void)world.DestroyComponent(Handle());
+    (void)world.DestroyFinishedComponent(Handle());
     // 서버가 살려 둔 Actor는 서버의 데칼이 없앤다.
     if (destroyOwner && !owner.IsNull() && !world.IsActorHeldByServer(owner)) {
         (void)world.DestroyActor(owner);

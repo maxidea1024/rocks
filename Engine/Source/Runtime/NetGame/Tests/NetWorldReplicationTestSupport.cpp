@@ -34,6 +34,7 @@ Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
     const bool ours = event.category == StringView("NetGame");
     warnings += ours && event.level == LogLevel::Warning;
     errors += ours && event.level == LogLevel::Error;
+    replicationErrors += event.category == StringView("NetRepl") && event.level == LogLevel::Error;
     return Result<void>::Success();
 }
 

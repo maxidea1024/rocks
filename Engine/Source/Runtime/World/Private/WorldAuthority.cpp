@@ -48,6 +48,14 @@ bool World::IsActorHeldByServer(ObjectHandle actor) const noexcept {
     return record != nullptr && record->netReceived && !record->netReleased;
 }
 
+Result<void> World::DestroyFinishedComponent(ObjectHandle component) noexcept {
+    if (IsReplicatedClass(component) && IsActorHeldByServer(GetOwningActor(component))) {
+        return Result<void>::Success();
+    }
+
+    return DestroyComponent(component);
+}
+
 Result<void> World::ReleaseReceivedActor(ObjectHandle actor) noexcept {
     ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr) {

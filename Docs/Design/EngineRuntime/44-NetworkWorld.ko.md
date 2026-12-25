@@ -314,6 +314,7 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | --- | --- |
 | `World::IsActorReceived(actor)` | 서버에서 복제로 받았다. 서버가 놓은 뒤에도 참이다 |
 | `World::IsActorHeldByServer(actor)` | 서버에서 받았고 서버가 아직 놓지 않았다. 이쪽 엔진이 스스로 없애지 않는다 |
+| `World::DestroyFinishedComponent(component)` | 할 일을 마친 component를 엔진이 없앤다. 서버가 놓지 않은 Actor의 복제 클래스면 남긴다 |
 | `World::ReleaseReceivedActor(actor)` | 서버가 복제를 끝내고 이쪽에 남겼다. 수명을 지금부터 센다. 메모리가 없으면 `OutOfMemory`이고 다시 부르면 된다 |
 | `World::DidActorFail(actor)` | `FinishSpawning`이 실패해 World가 없애는 중이다. 정리가 끝나면 거짓이다 |
 | `World::DidComponentFail(component)` | 등록, `OnAwake`, Tick 설정, 외부 통로의 시작에 실패해 정리를 기다린다. 정리가 끝나면 거짓이다 |

@@ -118,7 +118,7 @@ NW6d의 구현 규칙이다. 6.17절에 이어지고, 7.11절(수신 쪽 적용)
   - 다시 쓰지 못하면(메모리, `Busy`) 표시를 남기고 다음 묶음에서 쓴다. 그때 위와 같이 알리고, 그 전에는 알리지 않는다. 있던 객체에서도 같다. 다시 써야 할 필드는 다 쓴 때에 한 번 알린다.
   - 객체가 받지 않은 값(타입이 맞지 않는 값, 변조한 ID)은 덮였는지 보지 않는다. 객체에는 처음부터 이쪽 값이 있었다.
 - `FinishSpawn`은 `Result<NetFinishResult>`다. `NetFinishResult`는 끝내는 동안 없어진 기본 부분의 mask다(bit는 `Spawn`이 준 순서). `FinishSubobject`는 `Result<void>`다. `OnAwake`가 실패하면 host가 그 객체를 정리하고 오류를 돌려준다. 받는 쪽은 그 자리를 "버린 것"으로 두고 레코드를 읽어서 버린다. 다시 만들지 않는다. 같은 까닭으로 또 실패하고, hook이 두 번 돈다. 오류가 `OutOfMemory`여도 같다. hook이 어디까지 돌았는지 알 수 없다. 오류 로그를 남기고 `net.repl.finish_failed`를 센다. `FinishSubobject`도 같고 그 부분만 버린다.
-  - hook이 새 객체를 일부러 없앤 것은 실패가 아니다. host가 성공을 돌려준다. 상태는 서버가 파괴할 때까지 쌓이고, 통지는 "놀이 상태"의 규칙으로 버려진다. 클라이언트에서 복제 객체를 없앴다는 경고(6.24절)는 나간다. 이쪽 코드가 없앤 객체에는 뒤에 온 부분을 만들지 않고, 만들어 둔 부분도 끝내지 않는다. 다른 객체의 코드가 아직 끝내지 않은 새 객체를 없앴으면 그 객체의 `FinishSpawn`도 부르지 않는다. 오류가 아니므로 로그가 없다.
+  - hook이 새 객체를 일부러 없앤 것은 실패가 아니다. host가 성공을 돌려준다. 상태는 서버가 파괴할 때까지 쌓이고, 통지는 "놀이 상태"의 규칙으로 버려진다. 클라이언트에서 복제 객체를 없앴다는 경고(6.24절)는 나간다. 이쪽 코드가 없앤 객체에는 뒤에 온 부분을 만들지 않고, 만들어 둔 부분도 끝내지 않는다. 다른 객체의 코드가 아직 끝내지 않은 새 객체를 없앴어도 `FinishSpawn`은 부르고, 없어졌는지는 host가 가려 성공을 돌려준다. 오류 로그는 없다.
   - 루트의 `FinishSpawning`은 성공했는데 그 안에서 기본 component 하나의 `OnAwake`가 실패할 수 있다. World가 그 component를 없앤다. host는 끝낸 뒤 부분을 다시 확인해, 없어진 부분을 `NetFinishResult`로 알린다. 받는 쪽은 그 부분만 버린다.
 
 **놀이 상태.** 통지하기 전에 host에 묻는다(`NetObjectHost::PhaseOf(root, part)`): `BeforePlay`, `Playing`, `Ending`. `Apply`, 변경 통지, `OnReplicated`, 역할 알림마다 바로 앞에서 묻는다. 셋 가운데 앞의 것이 객체를 없앨 수 있다.
@@ -288,9 +288,9 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 - 받은 Actor는 World가 시작하기 전에 만들어도 게임 중에 만든 것으로 친다(`SpawnParams::spawnedDuringPlay`). 레벨의 것이 아니다.
 - 만든 Actor의 기본 부분은 서버와 같은 함수(`NetReplicatedTypes::ReadBaseParts` — 클래스의 subobject 표)로 찾는다. 수나 타입이 다르면 `TypeMismatch`다. 콘텐츠가 다르다는 뜻이므로 타입 이름을 남기고 연결을 `ContentMismatch`로 닫는다(`NetClientReplication::HasTypeMismatch`). 게임이 생성자에서 비운 자리처럼 이쪽에만 객체가 없으면 그 Actor만 만들지 못한 것으로 한다.
 - `SpawnSubobject`는 `AddComponentDeferred`, `FinishSubobject`는 그 끝내기다. 그 전에 Actor의 `FinishSpawning`이 함께 끝냈거나 다른 hook이 끝냈으면 성공으로 친다. component가 아닌 타입이면 `World::NewReceivedObject`가 Actor를 Outer로 만들고 World의 Actor 레코드가 잡아 둔다(6.23절). 이름은 이쪽에서 새로 붙인다. 서버의 이름과 다를 수 있으므로 게임은 이름으로 찾지 않는다. 받는 쪽이 잡으면 World를 직접 파괴하는 길에서 놓을 때가 없어 World가 닫히지 않는다.
-- **끝내기의 실패와 게임이 없앤 것을 가른다.** `World::DidActorFail`과 `World::DidComponentFail`로만 가른다(엔진 런타임 44.14절). 오류 코드로 가르지 않는다. hook이 돌려준 오류가 그대로 오므로 `Destroyed`로 실패할 수도 있고, 스스로 없앤 뒤 다른 오류를 돌려줄 수도 있다. 다른 객체의 hook이 먼저 끝냈거나 없앴어도 같은 판정을 거친다.
+- **끝내기의 실패와 게임이 없앤 것을 가른다.** `World::DidActorFail`과 `World::DidComponentFail`로만 가른다(엔진 런타임 44.14절). 오류 코드로 가르지 않는다. hook이 돌려준 오류가 그대로 오므로 `Destroyed`로 실패할 수도 있고, 스스로 없앤 뒤 다른 오류를 돌려줄 수도 있다. 다른 객체의 hook이 먼저 끝냈거나 없앴어도 같은 판정을 거친다. 한계가 하나 있다. 값을 다 쓰지 못해 기다리는 객체를 다른 코드가 끝내다 실패하면, 다음 수신 전에 World가 정리해 실패였다는 것을 알 수 없다. 이쪽에서 없앴다는 경고가 대신 나간다. 객체가 이쪽에 없는 것은 같고, 실패의 까닭은 끝내기를 부른 코드가 돌려받는다.
 - **수명.** 받은 Actor의 `LifeSpan`은 이쪽에서 세지 않는다. 언리얼의 `SetLifeSpan`도 권한 쪽에서만 센다. 세면 서버보다 먼저 없어진다. 서버가 놓으면(`Detach`) `World::ReleaseReceivedActor`가 그때부터 센다. 이제 없애 줄 쪽이 없다. 권한은 놓은 뒤에도 생기지 않는다.
-- **엔진이 스스로 없애는 길.** 서버가 놓기 전에는 이쪽 엔진이 받은 Actor를 없애지 않는다(`World::IsActorHeldByServer`). killZ와 월드 경계(`Actor::CheckStillInWorld`, 이동 component), 데칼의 fade, 끝난 효과의 `EffectActor`가 그렇다. 예측이 틀린 것만으로 서버가 살려 둔 것이 없어지면 되돌릴 길이 없다. 언리얼의 `CheckStillInWorld`도 권한 쪽에서만 없앤다.
+- **엔진이 스스로 없애는 길.** 서버가 놓기 전에는 이쪽 엔진이 받은 Actor를 없애지 않는다(`World::IsActorHeldByServer`). killZ와 월드 경계(`Actor::CheckStillInWorld`, 이동 component), 데칼의 fade, 끝난 효과의 `EffectActor`가 그렇다. 할 일을 마치면 스스로 없어지는 component(데칼, 효과, 소리)도 서버가 복제하는 부분이면 남는다(`World::DestroyFinishedComponent`). 예측이 틀린 것만으로 서버가 살려 둔 것이 없어지면 되돌릴 길이 없다. 언리얼의 `CheckStillInWorld`도 권한 쪽에서만 없앤다.
 - **알림.** 모든 빌드가 타입마다 한 번 경고한다. 서버는 그대로이고 이쪽만 달라지는 일이라 증상만으로는 찾기 어렵다.
   - 게임 코드가 받은 Actor나 그 부분을 이쪽에서 없앰. 레코드는 상태에만 쌓이고 서버가 파괴하면 정리된다. World가 끝나며 없앤 것과 서버가 놓은 Actor는 뺀다. 끝낸 뒤 시작하기 전에 없앤 Actor는 알리지 못한다(World가 시작하지 않은 Actor의 끝을 알리지 않는다 — 44.13절).
   - 이쪽에서 만든 Actor나 component가 복제 클래스임. 서버에는 없는 객체다. 레벨에 배치된 Actor는 뺀다(NW6e).

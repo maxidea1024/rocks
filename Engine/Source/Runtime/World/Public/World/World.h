@@ -802,6 +802,11 @@ public:
     // 거짓이다.
     bool IsActorHeldByServer(ObjectHandle actor) const noexcept;
 
+    // 할 일을 마친 component를 엔진이 스스로 없앤다(다 흐려진 데칼, 끝난 효과와 소리). 서버가 놓지
+    // 않은 Actor의 복제 클래스면 서버가 없앨 것이므로 아무것도 하지 않고 성공이다. 오류는
+    // DestroyComponent와 같다.
+    Result<void> DestroyFinishedComponent(ObjectHandle component) noexcept;
+
     // 서버가 받은 Actor의 복제를 끝내고 이쪽에 남겼다고 적는다. 이제 이쪽이 없앨 수 있으므로
     // 수명(Actor::SetLifeSpan)을 지금부터 센다. 받은 Actor의 수명은 그 전에는 세지 않는다. 권한은
     // 생기지 않는다. NewReceivedObject로 만든 객체를 놓는다. 이제 Actor의 강한 참조가 살려 둔다.

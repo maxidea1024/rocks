@@ -357,6 +357,30 @@ TEST(WorldAuthority_FadedDecalsLeaveTheActorToTheServer) {
     }
 }
 
+// 엔진이 할 일을 마친 component를 없앨 때도 서버의 것은 남긴다. 복제 클래스가 아니면 이쪽 것이다.
+TEST(WorldAuthority_FinishedComponentsWaitForTheServer) {
+    AuthorityWorld fixture(false);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    const ObjectHandle local = fixture.Place(Vec3d(), false);
+    const ObjectHandle held = fixture.Place(Vec3d(), true);
+    const ObjectHandle released = fixture.Place(Vec3d(), true);
+    REQUIRE(world.ReleaseReceivedActor(released));
+    for (const ObjectHandle actor : {local, held, released}) {
+        auto replicated = world.AddComponent<ReplicatedComponent>(actor);
+        auto plain = world.AddComponent<DecalComponent>(actor);
+        REQUIRE((replicated && plain));
+        CHECK(world.DestroyFinishedComponent(replicated.Value()));
+        CHECK(world.DestroyFinishedComponent(plain.Value()));
+        REQUIRE(fixture.Frames(1));
+        CHECK(world.GetComponentState(replicated.Value()).IsOk() == (actor == held));
+        CHECK(!world.GetComponentState(plain.Value()));
+        CHECK(fixture.IsLive(actor));
+    }
+
+    CHECK(!world.DestroyFinishedComponent(ObjectHandle{}));
+}
+
 // 클래스 기본값의 수명도 서버가 놓을 때부터 센다.
 TEST(WorldAuthority_DefaultLifeSpansWaitForTheServer) {
     AuthorityWorld fixture(false);

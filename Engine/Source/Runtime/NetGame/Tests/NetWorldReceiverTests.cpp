@@ -401,13 +401,15 @@ TEST(NetWorldReceiver_ActorsThatFailToStartAreDropped) {
 
         CHECK((hooks.calls == 1 && link.Remote(actor).IsNull()));
         CHECK(link.client.IsLive(link.Remote(other)));
-        CHECK((logs.errors == 1 && logs.warnings == 0 && link.error == ErrorCode::None));
+        CHECK((logs.replicationErrors == 1 && logs.errors == 0));
+        CHECK((logs.warnings == 0 && link.error == ErrorCode::None));
         // 뒤에 오는 값과 끝은 갈 곳이 없을 뿐이다.
         SetScore(*link.server.world, actor, 3);
         REQUIRE(link.Step());
         REQUIRE(link.server.world->DestroyActor(actor));
         REQUIRE((link.Step() && link.Step()));
-        CHECK((logs.errors == 1 && logs.warnings == 0 && link.error == ErrorCode::None));
+        CHECK((logs.replicationErrors == 1 && logs.errors == 0));
+        CHECK((logs.warnings == 0 && link.error == ErrorCode::None));
     }
 }
 
@@ -438,12 +440,14 @@ TEST(NetWorldReceiver_HooksMayDestroyWhatTheyStart) {
         uint32 count = 0;
         link.client.world->ForEachActor([&](ObjectHandle) noexcept { ++count; });
         CHECK(count == own);
-        CHECK((logs.warnings == 1 && logs.errors == 0 && link.error == ErrorCode::None));
+        CHECK((logs.warnings == 1 && link.error == ErrorCode::None));
+        CHECK((logs.errors == 0 && logs.replicationErrors == 0));
 
         // 서버가 없애면 자리가 정리된다.
         REQUIRE(link.server.world->DestroyActor(actor));
         REQUIRE((link.Step() && link.Step()));
-        CHECK((logs.warnings == 1 && logs.errors == 0 && link.error == ErrorCode::None));
+        CHECK((logs.warnings == 1 && link.error == ErrorCode::None));
+        CHECK((logs.errors == 0 && logs.replicationErrors == 0));
     }
 }
 
@@ -485,7 +489,8 @@ TEST(NetWorldReceiver_HooksMayFinishOrDestroyOtherActors) {
         const uint32 live = (link.client.IsLive(link.Remote(first)) ? 1 : 0) +
                             (link.client.IsLive(link.Remote(second)) ? 1 : 0);
         CHECK(live == (destroys ? 1u : 2u));
-        CHECK((logs.errors == 0 && link.error == ErrorCode::None));
+        CHECK((logs.errors == 0 && logs.replicationErrors == 0));
+        CHECK(link.error == ErrorCode::None);
         CHECK(logs.warnings == (destroys ? 1u : 0u));
     }
 }
