@@ -27,8 +27,8 @@ namespace rocks::editor {
 
 namespace {
 
-// 위 줄 여백과 칸 간격이다(Output Log 위 줄과 같은 꼴).
-constexpr Vec4 MessageListBarPadding{4, 4, 4, 4};
+// 위 줄 여백과 칸 간격이다. 글자가 패널 끝에 붙지 않게 목록 줄과 같은 자리에서 시작한다.
+constexpr Vec4 MessageListBarPadding{8, 4, 8, 4};
 constexpr float MessageListBarGap = 8.0f;
 constexpr float MessageListShowIconGap = 4.0f;
 

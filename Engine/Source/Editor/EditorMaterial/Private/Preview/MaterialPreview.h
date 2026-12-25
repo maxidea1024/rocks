@@ -18,6 +18,7 @@ class AssetDocument;
 class EditorAssetSession;
 class EditorPreviewScene;
 class EditorPreviewViewport;
+class MaterialApplyFlow;
 class MaterialEditorPreferences;
 class ShellAssetBrowsing;
 class ShellSceneRendering;
@@ -35,10 +36,19 @@ enum class MaterialPreviewProblem : uint8 {
     Material
 };
 
+// 그림이 마지막 변경이 아닐 때의 안내다.
+enum class MaterialPreviewNotice : uint8 {
+    None,
+    // 마지막 변경을 보이지 못해 앞의 모습을 보이고 있다(50.4절).
+    OldVersion,
+    // Live Update가 꺼져 있다(12.4절).
+    LiveUpdateOff
+};
+
 // 머티리얼 편집기의 미리보기다(Docs/Design/MaterialEditor 6장 — UE
 // SMaterialEditor3DPreviewViewport). 미리보기 장면에 도형 하나를 놓고 편집 중인 머티리얼을 모든
-// 슬롯에 넣는다. 도형은 머티리얼의 preview.mesh, 없으면 사용자 설정으로 정하고,
-// 툴바(MaterialPreviewToolBar)에서 바꾼다.
+// 슬롯에 넣는다. 머티리얼은 적용하지 않은 변경까지 든 미리보기 에셋이다(12.2절 MED28). 도형은
+// 머티리얼의 preview.mesh, 없으면 사용자 설정으로 정하고, 툴바(MaterialPreviewToolBar)에서 바꾼다.
 //
 // 사용 예(창 내용 짓기):
 //   auto preview = SharedPtr<MaterialPreview>::TryMake(allocator, allocator);
@@ -60,8 +70,9 @@ public:
     // viewport와 장면을 짓고 처음 도형을 놓는다. 장면을 만들 수 없으면(셸 렌더 없음·만들기 실패)
     // viewport만 두고 성공이다 — 까닭은 로그와 안내 글이고 그래프는 그대로 편집한다. 오류: 문서가
     // 에셋 문서가 아님 InvalidArgument, 머티리얼 객체를 읽지 못함, viewport 만들기의 오류.
-    Result<void> Build(const AssetEditorArgs& editor,
-                       MaterialEditorPreferences& preferences) noexcept;
+    // applying이 보일 에셋과 Live Update를 정한다(Release까지 산다). 없으면 머티리얼 에셋을 보인다.
+    Result<void> Build(const AssetEditorArgs& editor, MaterialEditorPreferences& preferences,
+                       const MaterialApplyFlow* applying = nullptr) noexcept;
 
     // 장면을 부수고 문서·설정에서 손을 뗀다(여러 번 불러도 된다).
     void Release() noexcept;
@@ -119,6 +130,8 @@ private:
     AssetId MeshOf(const MaterialPreviewChoice& choice) const noexcept;
     Result<void> SetSlots(usize first, usize count) noexcept;
     void ReadDocument() noexcept;
+    // 보일 에셋이 바뀌었으면 슬롯을 바꾼다.
+    void UpdateAsset() noexcept;
     void UpdateSlots() noexcept;
     void UpdateProblem() noexcept;
     Optional<Box<double>> TargetBounds() const noexcept;
@@ -133,8 +146,10 @@ private:
     EditorAssetSession* assets_ = nullptr;
     const AssetDocument* document_ = nullptr;
     MaterialEditorPreferences* preferences_ = nullptr;
+    const MaterialApplyFlow* applying_ = nullptr;
     ObjectHandle material_{};
-    AssetId materialAsset_{};
+    // 슬롯에 넣은 에셋이다.
+    AssetId shownAsset_{};
     ObjectHandle component_{};
     MaterialPreviewChoice choice_{};
     EditedValues edited_{};
@@ -146,8 +161,8 @@ private:
     // 메시가 보이고 로드가 끝났는데 머티리얼이 렌더 캐시에 없는 프레임 수다.
     uint32 unknownFrames_ = 0;
     MaterialPreviewProblem problem_ = MaterialPreviewProblem::None;
-    // 마지막 변경을 보이지 못해 앞의 모습을 보이고 있다(50.4절).
-    bool isOld_ = false;
+    // 지금 그림이 마지막 변경이 아닌 까닭이다.
+    MaterialPreviewNotice notice_ = MaterialPreviewNotice::None;
 };
 
 } // namespace rocks::editor

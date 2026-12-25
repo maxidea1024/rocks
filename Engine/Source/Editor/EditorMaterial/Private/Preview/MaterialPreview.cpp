@@ -4,6 +4,7 @@
 
 #include "MaterialPreview.h"
 
+#include "../Apply/MaterialApplyFlow.h"
 #include "../EditorMaterialLog.h"
 #include "MaterialEditorPreferences.h"
 
@@ -52,6 +53,8 @@ constexpr TextLiteral MaterialPreviewMeshText =
 constexpr TextLiteral MaterialPreviewOldText =
     Loc("MaterialEditor.Preview.OldVersion",
         "The latest changes could not be shown. See the Output Log for details.");
+constexpr TextLiteral MaterialPreviewLiveOffText =
+    Loc("MaterialEditor.Preview.LiveUpdateOff", "Live Update is off.");
 // 메시가 보인 뒤 렌더 캐시가 머티리얼을 받을 때까지 두는 프레임 수다(장면 연결은 다음 프레임에
 // 요청한다). 그래도 없으면 요청이 실패한 것이다.
 constexpr uint32 MaterialRequestFrames = 3;
@@ -84,6 +87,19 @@ Text ProblemText(MaterialPreviewProblem problem) noexcept {
     return Text();
 }
 
+Text NoticeText(MaterialPreviewNotice notice) noexcept {
+    switch (notice) {
+    case MaterialPreviewNotice::OldVersion:
+        return Text(MaterialPreviewOldText);
+    case MaterialPreviewNotice::LiveUpdateOff:
+        return Text(MaterialPreviewLiveOffText);
+    case MaterialPreviewNotice::None:
+        break;
+    }
+
+    return Text();
+}
+
 // 미리보기 메시의 로드 상태다.
 struct PreviewMeshState {
     bool isPending = false;
@@ -110,7 +126,8 @@ MaterialPreview::~MaterialPreview() noexcept {
 }
 
 Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
-                                    MaterialEditorPreferences& preferences) noexcept {
+                                    MaterialEditorPreferences& preferences,
+                                    const MaterialApplyFlow* applying) noexcept {
     const AssetDocument* document =
         editor.details.document != nullptr ? editor.details.document->AsAssetDocument() : nullptr;
     if (document == nullptr) {
@@ -119,7 +136,8 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
 
     document_ = document;
     material_ = editor.details.object;
-    materialAsset_ = document->GetAssetId();
+    applying_ = applying;
+    shownAsset_ = applying != nullptr ? applying->ShownAsset() : document->GetAssetId();
     assets_ = editor.details.assets;
     browsing_ = editor.details.browsing;
     scenes_ = editor.preview.scenes;
@@ -225,6 +243,7 @@ void MaterialPreview::Release() noexcept {
     browsing_ = nullptr;
     scenes_ = nullptr;
     preferences_ = nullptr;
+    applying_ = nullptr;
 }
 
 Result<MaterialPreview::EditedValues> MaterialPreview::ReadEdited() const noexcept {
@@ -316,7 +335,7 @@ void MaterialPreview::Show(const MaterialPreviewChoice& choice) noexcept {
 
 Result<void> MaterialPreview::SetSlots(usize first, usize count) noexcept {
     SoftObjectRef<MaterialBase> reference(allocator_);
-    if (auto assigned = reference.TryAssign(materialAsset_, {}); !assigned) {
+    if (auto assigned = reference.TryAssign(shownAsset_, {}); !assigned) {
         return assigned;
     }
 
@@ -334,6 +353,7 @@ Result<void> MaterialPreview::SetSlots(usize first, usize count) noexcept {
 
 void MaterialPreview::UpdateFrame(double) noexcept {
     ReadDocument();
+    UpdateAsset();
     UpdateSlots();
     UpdateProblem();
 }
@@ -356,6 +376,20 @@ void MaterialPreview::ReadDocument() noexcept {
     edited_ = edited.Value();
     if (isMeshChanged) {
         Show(InitialMaterialPreviewChoice(edited_.mesh, preferences_->Values()));
+    }
+}
+
+void MaterialPreview::UpdateAsset() noexcept {
+    if (applying_ == nullptr || applying_->ShownAsset() == shownAsset_) {
+        return;
+    }
+
+    shownAsset_ = applying_->ShownAsset();
+    unknownFrames_ = 0;
+    if (auto set = SetSlots(0, filledSlots_); !set) {
+        Log::Error(LogEditorMaterial,
+                   "The preview mesh could not switch to the material {Asset} ({Error})",
+                   shownAsset_, ErrorCodeName(set.Error()));
     }
 }
 
@@ -388,7 +422,7 @@ void MaterialPreview::UpdateProblem() noexcept {
         const PreviewMeshState mesh = ReadMeshState(scene_->GetWorld(), component_);
         MaterialRenderInfo info;
         const MaterialRenderCache* materials = scenes_ != nullptr ? scenes_->Materials() : nullptr;
-        const bool isKnown = materials != nullptr && materials->Find(materialAsset_, info);
+        const bool isKnown = materials != nullptr && materials->Find(shownAsset_, info);
         const bool isMissing = materials != nullptr && !isKnown && mesh.isLoaded &&
                                !mesh.isPending && !scenes_->IsContentLoading();
         if (!isMissing) {
@@ -411,9 +445,16 @@ void MaterialPreview::UpdateProblem() noexcept {
     }
 
     viewport_->SetPreparing(isPreparing);
-    if (isOld != isOld_) {
-        isOld_ = isOld;
-        viewport_->SetNotice(isOld ? Text(MaterialPreviewOldText) : Text());
+    MaterialPreviewNotice notice = MaterialPreviewNotice::None;
+    if (isOld) {
+        notice = MaterialPreviewNotice::OldVersion;
+    } else if (applying_ != nullptr && !applying_->IsLive()) {
+        notice = MaterialPreviewNotice::LiveUpdateOff;
+    }
+
+    if (notice != notice_) {
+        notice_ = notice;
+        viewport_->SetNotice(NoticeText(notice));
     }
 
     if (problem == problem_) {
@@ -460,7 +501,7 @@ bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexc
         const MaterialRenderCache* materials = scenes_->Materials();
         return !viewport_->IsFramePending() && viewport_->Hint() == EditorPreviewHint::None &&
                viewport_->View().HasSceneImage() && !scenes_->IsContentLoading() &&
-               materials != nullptr && materials->Find(materialAsset_, info) &&
+               materials != nullptr && materials->Find(shownAsset_, info) &&
                info.state == MaterialRenderState::Ready;
     };
     while (!isShown()) {

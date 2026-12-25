@@ -419,7 +419,10 @@ private:
     void SyncTitle(Entry& entry) noexcept;
     void Step(AssetId id, bool undo) noexcept;
     bool CanStep(AssetId id, bool undo) const noexcept;
+    // id 창의 Save다. 내용이 저장을 물으면 참을 답한 뒤 저장한다.
     void Save(AssetId id) noexcept;
+    void AnswerSave(uint64 ticket, bool save) noexcept;
+    void SaveNow(AssetId id) noexcept;
     bool CanSave(AssetId id) const noexcept;
     void FindInAssetBrowser(AssetId id) noexcept;
     bool CanFindInAssetBrowser(AssetId id) const noexcept;
@@ -464,6 +467,9 @@ private:
     // 닫기 물음의 답을 기다리는 창과 물음 번호다(늦게 온 옛 답을 가린다).
     Entry* asking_ = nullptr;
     uint64 askTicket_ = 0;
+    // 저장 물음의 답을 기다리는 창과 물음 번호다.
+    Entry* askingSave_ = nullptr;
+    uint64 saveTicket_ = 0;
     // 끝내기 사슬이다(열림, 다음 할 일, 번호).
     bool chainOpen_ = false;
     Continuation chainNext_;

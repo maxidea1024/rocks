@@ -43,7 +43,10 @@ bool DefineMaterialTestCommands(ui::CommandSet& set) noexcept {
     }
 
     return set.Add(editor::MaterialEditorSearchCommand, Text(Invariant("Search")), {}) &&
-           set.Add(editor::MaterialEditorStatsCommand, Text(Invariant("Stats")), {});
+           set.Add(editor::MaterialEditorStatsCommand, Text(Invariant("Stats")), {}) &&
+           set.Add(editor::MaterialEditorApplyCommand, Text(Invariant("Apply")), {}) &&
+           set.Add(editor::MaterialEditorLivePreviewCommand, Text(Invariant("Preview Material")),
+                   {});
 }
 
 TEST(MaterialEditor_WindowCommandsOutliveTheWindow) {
@@ -80,6 +83,10 @@ TEST(MaterialEditor_WindowCommandsOutliveTheWindow) {
 
     // 찾기 화면이 없으면 Search는 꺼져 있다.
     CHECK(!list->IsEnabled(editor::MaterialEditorSearchCommand));
+    // 적용한 상태가 없으면 Apply와 Preview Material도 꺼져 있다.
+    CHECK(!list->IsEnabled(editor::MaterialEditorApplyCommand));
+    CHECK(!list->IsEnabled(editor::MaterialEditorLivePreviewCommand) &&
+          !list->IsChecked(editor::MaterialEditorLivePreviewCommand));
 
     const int32 zoom = bench.canvas->View().zoomLevel;
     REQUIRE(list->Execute(editor::MaterialEditorHomeCommand));

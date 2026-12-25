@@ -1162,6 +1162,11 @@ void ShellAssetEditors::ReleaseContent(Entry& entry) noexcept {
 
     entry.content.hasUnapplied = {};
     entry.content.confirmClose = {};
+    entry.content.confirmSave = {};
+    if (askingSave_ == &entry) {
+        askingSave_ = nullptr;
+    }
+
     // 배치는 내용을 놓기 전에 한 번 저장한다(창 닫기·패키지 닫기·편집기 등록 놓기·셸 끝).
     SaveLayout(entry);
     if (entry.content.release.IsBound()) {
@@ -1314,10 +1319,54 @@ bool ShellAssetEditors::CanStep(AssetId id, bool undo) const noexcept {
 }
 
 void ShellAssetEditors::Save(AssetId id) noexcept {
-    if (FindEntry(id) == nullptr) {
+    Entry* entry = FindEntry(id);
+    if (entry == nullptr) {
         return;
     }
 
+    if (!entry->content.confirmSave.IsBound()) {
+        SaveNow(id);
+        return;
+    }
+
+    if (IsPrompting() || askingSave_ != nullptr) {
+        Log::Info(LogEditorFramework, "A question is already open; the save request is ignored");
+        return;
+    }
+
+    const uint64 ticket = ++saveTicket_;
+    askingSave_ = entry;
+    ShellAssetEditors* self = this;
+    auto asked = entry->content.confirmSave.Execute(AssetEditorCloseReply::CreateLambda(
+        [self, ticket](bool save) noexcept { self->AnswerSave(ticket, save); }));
+    if (asked) {
+        return;
+    }
+
+    if (askingSave_ == entry && saveTicket_ == ticket) {
+        askingSave_ = nullptr;
+    }
+
+    Log::Error(LogEditorFramework,
+               "The asset {Id} is not saved because its editor could not ask first ({Error})", id,
+               ErrorCodeName(asked.Error()));
+    ShowError(AssetEditorFailureText(AssetEditorSaveFailedText, asked.Error(), {}));
+}
+
+void ShellAssetEditors::AnswerSave(uint64 ticket, bool save) noexcept {
+    // 창이 닫힌 뒤나 두 번째로 온 답은 버린다.
+    if (askingSave_ == nullptr || ticket != saveTicket_) {
+        return;
+    }
+
+    const AssetId id = askingSave_->id;
+    askingSave_ = nullptr;
+    if (save) {
+        SaveNow(id);
+    }
+}
+
+void ShellAssetEditors::SaveNow(AssetId id) noexcept {
     AssetDiagnostic failure;
     Array<AssetId> also(allocator_);
     auto saved = editing_.Save(id, &failure, &also);

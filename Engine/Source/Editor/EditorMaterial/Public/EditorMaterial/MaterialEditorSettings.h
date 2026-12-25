@@ -32,6 +32,9 @@ struct MaterialEditorSettings {
     ROCKS_PROPERTY(UserConfig) MaterialPreviewShape previewShape = MaterialPreviewShape::Sphere;
     // previewShape가 Mesh일 때의 정적 메시다. null이면 Sphere를 보인다.
     ROCKS_PROPERTY(UserConfig) AssetId previewMesh;
+    // 그래프를 고치는 대로 미리보기와 진단을 갱신한다(12.4절 — UE bLivePreviewUpdate). 툴바의 Live
+    // Update에서 바꾸고 다음에 여는 창의 처음 값이 된다.
+    ROCKS_PROPERTY(UserConfig) bool livePreview = true;
 };
 
 } // namespace rocks::editor

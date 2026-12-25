@@ -377,6 +377,9 @@ struct HostEditorLog {
     // 물음 수와 아직 답하지 않은 물음이다.
     int asks = 0;
     AssetEditorCloseReply reply;
+    // 참이면 저장 물음 연결점을 준다. 답은 reply로 한다.
+    bool withSaveHook = false;
+    int saveAsks = 0;
     // None이 아니면 물음을 열지 못한다. answerNow면 묻지 않고 바로 참을 답한다.
     ErrorCode askFail = ErrorCode::None;
     bool answerNow = false;
@@ -538,6 +541,24 @@ AssetEditorFactory MakeHostEditorFactory(HostEditorLog& log) noexcept {
                     self->reimport = nullptr;
                 }
             })};
+        if (self->withSaveHook) {
+            content.confirmSave = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
+                [self](AssetEditorCloseReply&& reply) noexcept -> Result<void> {
+                    ++self->saveAsks;
+                    if (self->askFail != ErrorCode::None) {
+                        return Result<void>::Failure(self->askFail);
+                    }
+
+                    if (self->answerNow) {
+                        reply.Execute(true);
+                    } else {
+                        self->reply = Move(reply);
+                    }
+
+                    return Result<void>::Success();
+                });
+        }
+
         if (self->withCloseHooks) {
             if (!self->onlyQuestion) {
                 content.hasUnapplied =
@@ -631,6 +652,14 @@ bool HostTextsHave(const Array<String>& texts, StringView text) noexcept {
     }
 
     return false;
+}
+
+// 에셋 창의 Save 명령을 부른다(꺼져 있으면 거짓).
+bool HostSave(editor::ShellAssetEditors& host, AssetId asset) noexcept {
+    const editor::ShellMenuBar* bar = host.FindMenuBar(asset);
+    const ui::CommandList* commands =
+        bar != nullptr ? bar->FillContext().FindCommands(editor::AssetEditorSaveCommand) : nullptr;
+    return commands != nullptr && commands->Execute(editor::AssetEditorSaveCommand);
 }
 
 // 에셋 창 Save 명령이 켜져 있는지다(창 메뉴 막대 채우기 문맥의 목록 — 툴바 단추와 같은 질의).
@@ -2267,6 +2296,47 @@ TEST(AssetEditorHost_CloseQuestion) {
     log.answerNow = true;
     REQUIRE(HostPressClose(bench, graph));
     CHECK(host.Count() == 0 && log.asks == 4);
+}
+
+// 저장 물음(MaterialEditor 12.4절): 참일 때만 저장하고, 묻는 동안 온 저장은 새 물음을 열지 않는다.
+// 묻지 못하면 저장하지 않고, 창이 닫힌 뒤 온 답은 버린다.
+TEST(AssetEditorHost_SaveQuestion) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    log.withSaveHook = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    EditorPackageSet& set = bench.scene.session.Packages();
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(host.Open(graph));
+    REQUIRE(set.MarkDirty(graph));
+    REQUIRE(HostSave(host, graph));
+    CHECK(log.saveAsks == 1 && set.Find(graph)->dirty);
+    REQUIRE(HostSave(host, graph));
+    CHECK(log.saveAsks == 1);
+    REQUIRE(HostAnswer(log, false));
+    CHECK(set.Find(graph)->dirty);
+    REQUIRE(HostSave(host, graph));
+    REQUIRE(HostAnswer(log, true));
+    CHECK(log.saveAsks == 2 && !set.Find(graph)->dirty);
+
+    REQUIRE(set.MarkDirty(graph));
+    log.askFail = ErrorCode::NotReady;
+    REQUIRE(HostSave(host, graph));
+    CHECK(log.saveAsks == 3 && set.Find(graph)->dirty);
+    log.askFail = ErrorCode::None;
+    log.answerNow = true;
+    REQUIRE(HostSave(host, graph));
+    CHECK(log.saveAsks == 4 && !set.Find(graph)->dirty);
+
+    log.answerNow = false;
+    REQUIRE(set.MarkDirty(graph));
+    REQUIRE(HostSave(host, graph));
+    log.window->RequestClose();
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 0);
+    REQUIRE(HostAnswer(log, true));
+    CHECK(set.Find(graph) != nullptr && set.Find(graph)->dirty);
 }
 
 // 치던 칸은 묻기 전에 확정된다.

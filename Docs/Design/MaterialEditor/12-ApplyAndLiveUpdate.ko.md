@@ -6,7 +6,7 @@
 
 그래프를 고치면 이 창의 미리보기에만 보이고, Apply나 Save를 해야 레벨에 보이게 한다. 이어서 viewport의 남은 부분과 노드 미리보기를 더한다. 미리보기 장면의 바탕은 [6장](06-Preview.ko.md), 편집본을 쿠킹하는 길은 [Strata 50장](../RocksStrata/50-UnsavedEdits.ko.md)과 [AssetSystem 22.10절](../AssetSystem/22-EditorPackageSource/22.10-EditedCopies.ko.md)이다.
 
-상태: 개정 1(2026-12-25 — 설계, 구현 전).
+상태: 개정 2(2026-12-25 — ME6a 구현, 빌드 전).
 
 ### 12.1 확인한 UE 5.8 사실
 
@@ -34,9 +34,9 @@
   - P는 색인에 없다. Asset Browser·찾기·참조 보기·저장 목록에 나오지 않는다.
 - **MED29 문서는 M 하나다.** UE처럼 사본 객체를 따로 편집하지 않는다. 문서 M을 그대로 고치고, 레벨에는 마지막으로 적용한 때의 사본을 보인다. undo·Details·자동 저장이 지금 그대로 쓰인다. 차이는 셋이다.
   - 제목의 저장 안 됨 표시는 적용하기 전에도 켜진다. 저장하지 않은 변경이 있다는 사실은 같다.
-  - Save All은 이 창의 Save와 같다. 적용하지 않은 변경도 적용하고 저장한다. UE는 적용하지 않은 변경을 말없이 빼고 저장한다.
+  - Save All도 적용하지 않은 변경까지 적용하고 저장한다. UE는 적용하지 않은 변경을 말없이 빼고 저장한다. 오류는 묻지 않는다. 여러 에셋을 저장하는 중에 창마다 물으면 저장이 중간에 멈추기 때문이다. 오류는 Stats 탭에 이미 보인다.
   - 자동 저장 사본에 적용하지 않은 변경도 들어간다. 복구하면 잃지 않는다.
-- **MED30 닫을 때의 답.** Yes는 적용, No는 마지막으로 적용한 상태로 되돌리기, Cancel은 닫지 않기다. 되돌리기는 창이 정말 닫힐 때 한다(Strata 33.15절 — 끝내기가 뒤의 물음에서 취소되면 변경이 남아야 한다).
+- **MED30 닫을 때의 답.** Yes는 적용, No는 마지막으로 적용한 상태로 되돌리기, Cancel은 닫지 않기다. 되돌리기는 답한 그 자리에서 하고 실행 취소 단계 하나로 남긴다. 끝내기가 뒤의 물음에서 취소돼도 실행 취소로 변경을 되살릴 수 있다(Strata 33.15절).
 - **MED31 Live Update를 끄면 P와 통계가 멈춘다.** 문서 편집은 그대로 된다. P를 다시 쓰지 않고 11장의 번역·진단도 다시 하지 않는다. 켜거나 Apply하면 한 번에 맞춘다.
 - **MED32 노드 미리보기도 같은 길이다.** 노드마다 그 출력을 방출 색에 이은 사본을 다른 id로 쿠킹한다. 별도 컴파일 관리자를 두지 않는다. 그래서 MaterialSystem의 `PreviewSession`(E6)·`CompileCoordinator`의 노드 미리보기(E7)는 이 길로 채운다.
 
@@ -92,11 +92,14 @@ EditorFramework에 둔다. 편집기는 `AssetEditorArgs::appliedEdits`로 받�
 
 1. **툴바.** Search 앞에 Apply를 둔다(UE의 순서: Apply, Search, Home, Hierarchy, Live Update). 아이콘은 SVG로 만든다. 단축키는 없다(UE와 같다). `HasUnapplied`가 거짓이면 꺼진다.
 2. **Live Update 콤보.** 이름과 설명은 UE와 같다: "Live Update", "Set the elements of the Material Editor UI to update in realtime". ME6a에는 "Preview Material" 하나가 있고, ME6d가 둘을 더한다. 값은 `MaterialEditorSettings::livePreview`(기본 참)에 바꿀 때 저장한다.
-3. **오류가 있을 때의 물음.** 11장의 진단에 오류가 있으면 Apply와 Save가 묻는다. 글은 "This material has errors and may not render correctly.\nApply the changes anyway?"이고 오류를 세 줄까지 보인다. 단추는 Continue·Cancel이다. 다시 묻지 않기는 이번 실행 동안만 기억한다. 진단이 아직 도는 중이면 끝난 결과로 묻는다(기다리지 않고 바로 한 번 번역한다). 엔진 기본 머티리얼이 오류면 적용을 거부한다.
-   - 엔진 기본 머티리얼은 렌더러가 대신 쓰는 머티리얼이다(`/Engine/Materials/M_DefaultSurface`와 같은 종류마다 하나).
+3. **오류가 있을 때의 물음.** 적용하지 않은 변경이 있고 11장의 진단에 오류가 있으면 Apply와 Save가 묻는다. 글은 "This material has errors and may not render correctly."와 오류 세 줄("노드 이름: 까닭"), 나머지 수, "Apply the changes anyway?"(저장이면 "Save it anyway?")다. 단추는 Continue·Cancel이다. 다시 묻지 않기는 이번 실행 동안만 기억한다.
+   - 묻기 전에 그 자리에서 한 번 진단한다. Live Update를 꺼 두었어도 같다. 진단하지 못하면 묻지 않고 적용한다. 까닭은 Stats 탭과 로그에 있다.
+   - Save는 `AssetEditorContent::confirmSave`로 묻는다(Strata 33.15절 5).
+   - 엔진 기본 머티리얼(`/Engine/Materials/M_DefaultSurface`)에 오류가 있으면 Apply와 Save를 거부하고 까닭을 보인다. 렌더러가 실패한 머티리얼 대신 그리는 것이라 이것까지 깨지면 대신할 그림이 없다.
+   - 적용하지 못하면(사본을 쓰지 못함) 까닭을 보이고, 닫는 중이었으면 닫지 않는다.
 4. **닫기 물음.** `hasUnapplied`·`confirmClose`를 준다. 글은 "Apply the changes to {Name} before closing?\nIf you choose No, the changes are lost."이고 단추는 Yes·No·Cancel이다.
    - Yes는 3의 물음을 거친다. 거기서 Cancel이면 닫지 않는다.
-   - No는 "닫히면 되돌린다"고 적기만 한다. `release`에서 되돌린다. 끝내기가 뒤에서 취소되면 표시를 지운다. 창에서 다시 고치거나 다시 물으면 새 답을 따른다.
+   - No는 바로 되돌린다. 되돌리지 못하면 닫지 않는다.
 5. **미리보기.** 메시 슬롯과 준비 상태·실패 글의 대상을 P로 바꾼다. Live Update를 끈 동안은 viewport 왼쪽 아래에 "Live Update is off."를 보인다. 낡은 그림을 지금 것으로 오해하지 않게 한다(UE에는 없다).
 6. **진단.** 셰이더 오류를 찾을 묶음은 원문으로 견주므로(11.9절) P의 묶음에도 그대로 맞는다.
 
@@ -123,3 +126,4 @@ P는 사본을 쓰고 쿠킹한 다음에 보인다. 그때까지는 지금의 �
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-25 | 설계: UE 사실, MED27–MED32, 단계 ME6a–ME6e, ME6a 세부 |
+| 2 | 2026-12-25 | ME6a 구현. No의 되돌리기는 답한 자리에서 함(MED30), Save의 물음은 셸 연결점 `confirmSave`, Save All은 묻지 않음(MED29), 오류 물음의 글과 진단하지 못한 때 |

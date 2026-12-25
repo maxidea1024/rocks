@@ -47,11 +47,13 @@ namespace rocks::editor {
 
 class EditCommands;
 class EditDocument;
+class EditorAssetSession;
 class GraphCanvas;
 class GraphFindResults;
 class GraphNodeEditing;
 class GraphSessionModel;
 class GraphVisualRegistry;
+class MaterialApplyFlow;
 class MaterialDiagnosis;
 class MaterialEditorPreferences;
 class MaterialFindWords;
@@ -61,6 +63,7 @@ class MaterialPaletteFeed;
 class MaterialPinPresenter;
 class MaterialPreview;
 class MaterialStatsListing;
+struct MaterialApplyErrors;
 struct MaterialDiagnosisChange;
 class MessageLogListView;
 class ShellExtensions;
@@ -163,6 +166,11 @@ public:
     // 미룬 Details 바꾸기와 다시 읽기를 지금 한다(프레임 없는 시험·self-test).
     void FlushDetails() noexcept;
 
+    // 적용한 상태와 Live Update다(명령·셸 연결점이 약하게 잡는다 — 12.4절).
+    const SharedPtr<MaterialApplyFlow>& Applying() const noexcept {
+        return apply_;
+    }
+
     // Viewport 탭의 미리보기다(툴바 묶음·시험).
     const SharedPtr<MaterialPreview>& Preview() const noexcept {
         return preview_;
@@ -186,7 +194,7 @@ public:
     }
 
     // 셸 프레임마다 부른다. 읽기 전용 여부를 캔버스에 맞추고, 필요하면 그래프를 다시 진단하거나
-    // 셰이더 오류를 다시 고른다.
+    // 셰이더 오류를 다시 고른다. Live Update가 꺼져 있으면 그래프를 다시 진단하지 않는다(MED31).
     void Update() noexcept;
     // 다음 Update가 진단할지다. 끄는 동안에는 거짓이고, 그 끝이 프레임을 부른다.
     bool NeedsDiagnosis() const noexcept;
@@ -221,11 +229,21 @@ private:
     void ReleaseStats() noexcept;
     // 지금 진단해도 되는지다(끄는 중이거나 놓은 창이면 거짓).
     bool CanDiagnose() const noexcept;
+    // Update가 그래프를 다시 진단할지다. Live Update가 꺼져 있으면 처음 한 번만 한다.
+    bool WantsDiagnosis() const noexcept;
     // 마지막 진단 뒤 문서나 의존 에셋이 바뀌었는지다.
     bool IsDiagnosisStale() const noexcept;
     // 진단 결과로 목록과 노드 표지를 바꾼다. 새 오류가 있으면 Stats 탭을 앞에 세운다.
     void ShowDiagnosis(const Result<MaterialDiagnosisChange>& changed) noexcept;
     void RevealStats() noexcept;
+    // 지금 상태를 적용한 상태로 붙잡는다(MaterialEditorWindowApply.cpp).
+    Result<void> BuildApply(const MaterialEditorWindowArgs& args) noexcept;
+    // 바뀐 그래프를 지금 진단하고 앞의 오류 몇 개를 준다. 오류: 진단하지 못함.
+    Result<void> ReadApplyErrors(MaterialApplyErrors& out) noexcept;
+    // 물음에 쓰는 에셋 이름이다. 오류: 할당 실패.
+    Result<void> ReadAssetName(String& out) const noexcept;
+    // Update의 진단 부분이다.
+    void RefreshDiagnosis() noexcept;
     Result<void> BuildDocks(const MaterialEditorWindowArgs& args) noexcept;
     Result<void> BuildCommands(const MaterialEditorWindowArgs& args) noexcept;
     // 고른 노드를 Details에 잇는다(MaterialEditorWindowDetails.cpp — 결과 노드 종류를 정한 뒤).
@@ -272,6 +290,10 @@ private:
     bool SelfCheckStats(const PanelSelfCheckContext& context) noexcept;
     // Custom 노드의 틀린 HLSL이 그 노드의 오류로 나오고 되돌리면 사라지는지 본다.
     bool SelfCheckShaderErrors(const PanelSelfCheckContext& context) noexcept;
+    // 적용 self-check다(MaterialEditor 12.4절): 그래프를 바꾸면 Apply가 켜지고 되돌려 적용하면
+    // 꺼지며, Live Update를 끄면 진단이 멈춘다. 그래프는 처음과 같아진다. 프레임을 그릴 수 없으면
+    // 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckApply(const PanelSelfCheckContext& context) noexcept;
     // 노드 속성 self-check다(MaterialEditor 7.5절 ME2b·ME2d): 새 Constant3을 고르면 Details가 그
     // 속성이고, 색 바꾸기와 기준값 되돌리기가 undo 하나씩이며, 끄는 동안 노드가 따라 바뀌고
     // 취소하면 돌아온다. 결과 노드가 든 선택과 빈 선택은 머티리얼이고 섞인 선택은 설명만 함께
@@ -318,6 +340,10 @@ private:
     SharedPtr<MessageLogListView> statsView_;
     // 마지막으로 진단한 문서 revision이다(0은 아직 하지 않았다).
     uint64 diagnosedRevision_ = 0;
+    // 마지막 진단이 성공했는지다.
+    bool diagnosed_ = false;
+    // 미리보기가 빌린다(Release가 미리보기를 놓은 뒤 멈춘다).
+    SharedPtr<MaterialApplyFlow> apply_;
     SharedPtr<MaterialPreview> preview_;
     SharedPtr<ui::DockManager> docks_;
     // 고른 노드의 대리 편집이다(Details가 놓은 뒤 부순다).
@@ -339,6 +365,7 @@ private:
     // 머티리얼 문서와 그 명령이다(self-check가 설정을 바꾼다 — Release가 놓는다).
     EditDocument* document_ = nullptr;
     EditCommands* edits_ = nullptr;
+    EditorAssetSession* assets_ = nullptr;
     ObjectHandle material_{};
     // 결과 노드 종류 이름이다(BuildCommands가 찾는다).
     Name outputType_{};

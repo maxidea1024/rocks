@@ -20,7 +20,7 @@ namespace rocks::editor {
 namespace {
 
 // 행 안 여백과 칸 사이 간격이다(Projects 행과 같은 칸 간격).
-constexpr float MessageRowPadding = 6.0f;
+constexpr float MessageRowPadding = 8.0f;
 constexpr float MessageRowCellGap = 8.0f;
 // 위치 글 폭의 상한(행 폭에 대한 몫)이다 — 긴 경로가 메시지를 밀어내지 않는다.
 constexpr float MessageRowLocationShare = 0.4f;

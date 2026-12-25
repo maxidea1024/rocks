@@ -120,7 +120,7 @@ struct AssetEditorArgs {
     AssetEditorPreviewArgs preview{};
 };
 
-// 닫기 물음의 답이다(참이면 닫아도 된다). 내용이 답이 정해졌을 때 한 번 부른다.
+// 닫기·저장 물음의 답이다(참이면 닫거나 저장해도 된다). 내용이 답이 정해졌을 때 한 번 부른다.
 using AssetEditorCloseReply = Delegate<void(bool)>;
 
 // 공장이 만든 창 내용이다. element는 창 틀의 내용 칸에 들어간다(창이 쥐므로 문서보다 오래 살 수
@@ -144,9 +144,13 @@ using AssetEditorCloseReply = Delegate<void(bool)>;
 // - hasUnapplied: 적용하지 않은 값이 있나. 아무것도 바꾸지 않는다. host는 부르기 전에 그 창의
 //   초점을 비워 치던 칸을 확정한다.
 // - confirmClose: 물음을 열고 답을 reply로 돌려준다. 물을 것이 없어졌으면 바로 참을 불러도 된다.
-//   실패를 돌려주면 reply를 부르지 않는다(host는 닫지 않는다). 참을 답할 때 값을 버리지 않는다 —
-//   끝내기는 뒤의 저장 물음에서 취소될 수 있고, 창이 정말 닫히면 release가 온다.
+//   실패를 돌려주면 reply를 부르지 않는다(host는 닫지 않는다). 참을 답할 때는 사용자가 되살릴
+//   수 있는 방법(실행 취소)으로만 값을 버린다 — 끝내기는 뒤의 저장 물음에서 취소될 수 있고, 창이
+//   정말 닫히면 release가 온다.
 // - release 뒤에는 열린 물음을 닫고 reply를 부르지 않는다.
+//
+// confirmSave는 이 창의 Save 전에 묻는다(없어도 된다). 답과 실패의 규칙은 confirmClose와 같고,
+// 물을 것이 없으면 바로 참을 부른다. 참이면 host가 저장한다. 모두 저장은 묻지 않는다.
 //
 //   content.hasUnapplied = Delegate<bool()>::CreateLambda([self] { return self->IsApplyNeeded();
 //   }); content.confirmClose = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
@@ -159,6 +163,7 @@ struct AssetEditorContent {
     Delegate<void()> release{};
     Delegate<bool()> hasUnapplied{};
     Delegate<Result<void>(AssetEditorCloseReply&&)> confirmClose{};
+    Delegate<Result<void>(AssetEditorCloseReply&&)> confirmSave{};
     ModuleLease lease{};
 };
 

@@ -4,6 +4,7 @@
 
 #include "MaterialEditorWindow.h"
 
+#include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
 #include "MaterialDiagnosis.h"
 #include "MaterialEditorCommands.h"
@@ -125,6 +126,14 @@ void MaterialEditorWindow::Update() noexcept {
         return;
     }
 
+    if (WantsDiagnosis()) {
+        RefreshDiagnosis();
+    } else if (diagnosis_->HasShaderChanges()) {
+        ShowDiagnosis(diagnosis_->UpdateShaderErrors());
+    }
+}
+
+void MaterialEditorWindow::RefreshDiagnosis() noexcept {
     if (IsDiagnosisStale()) {
         // 실패해도 같은 문서를 프레임마다 다시 하지 않는다.
         diagnosedRevision_ = document_->Revision();
@@ -139,15 +148,20 @@ bool MaterialEditorWindow::CanDiagnose() const noexcept {
            model_->InteractionOwner() == nullptr;
 }
 
+bool MaterialEditorWindow::WantsDiagnosis() const noexcept {
+    return (apply_->IsLive() || diagnosedRevision_ == 0) && IsDiagnosisStale();
+}
+
 bool MaterialEditorWindow::IsDiagnosisStale() const noexcept {
     return document_->Revision() != diagnosedRevision_ || diagnosis_->HasDependencyChanges();
 }
 
 bool MaterialEditorWindow::NeedsDiagnosis() const noexcept {
-    return CanDiagnose() && (IsDiagnosisStale() || diagnosis_->HasShaderChanges());
+    return CanDiagnose() && (WantsDiagnosis() || diagnosis_->HasShaderChanges());
 }
 
 void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& changed) noexcept {
+    diagnosed_ = changed.IsOk();
     if (!changed) {
         Log::Warning(LogEditorMaterial, "The material {Asset} could not be checked ({Error})",
                      asset_, ErrorCodeName(changed.Error()));

@@ -1,0 +1,328 @@
+#include "MaterialApplyFlow.h"
+
+#include "../EditorMaterialLog.h"
+#include "../Preview/MaterialEditorPreferences.h"
+
+#include <ContentHashing/DeriveGuid.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
+#include <Localization/Loc.h>
+#include <UiFramework/Text/PlainLabel.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 미리보기 에셋 id를 만드는 도메인이다. 바꾸면 쿠킹 결과가 새로 쌓인다.
+constexpr StringView MaterialPreviewIdDomain = "MaterialEditor.Preview";
+// 실행 취소 목록에 보이는 이름이다.
+constexpr StringView MaterialDiscardTitle = "Discard Material Changes";
+
+constexpr TextLiteral ApplyBeforeCloseText =
+    Loc("MaterialEditor.Apply.BeforeClose",
+        "Apply the changes to {Name} before closing?\nIf you choose No, the changes are lost.");
+constexpr TextLiteral ApplyWithErrorsText =
+    Loc("MaterialEditor.Apply.WithErrors",
+        "This material has errors and may not render correctly.\n\n{Errors}\n\nApply the changes "
+        "anyway?");
+constexpr TextLiteral SaveWithErrorsText =
+    Loc("MaterialEditor.Apply.SaveWithErrors",
+        "This material has errors and may not render correctly.\n\n{Errors}\n\nSave it anyway?");
+constexpr TextLiteral ApplyMoreErrorsText =
+    Loc("MaterialEditor.Apply.MoreErrors",
+        "{Errors}\n{Count, plural, one {# more error} other {# more errors}}",
+        {.note = "Errors is the list of the first errors, one on each line."});
+constexpr TextLiteral ApplyDefaultMaterialText =
+    Loc("MaterialEditor.Apply.DefaultMaterial",
+        "The changes cannot be applied or saved. The engine draws this material in place of "
+        "materials that fail, so it must not have errors.\n\n{Errors}");
+constexpr TextLiteral ApplyFailedText =
+    Loc("MaterialEditor.Apply.Failed",
+        "The changes could not be applied ({Error}). See the Output Log for details.");
+
+// 오류 목록이다. 다 보이지 못하면 나머지 수를 더한다.
+Text ErrorListText(const MaterialApplyErrors& errors, Allocator& allocator) noexcept {
+    String joined(allocator);
+    usize shown = 0;
+    for (const String& line : errors.lines) {
+        const bool added = (shown == 0 || joined.TryAppend("\n")) && joined.TryAppend(line.View());
+        if (!added) {
+            break;
+        }
+
+        ++shown;
+    }
+
+    // 빈 값은 Text 인자가 될 수 없다.
+    Text list =
+        joined.IsEmpty() ? Text::FromValue(StringView("-")) : Text::FromValue(joined.View());
+    if (shown == errors.count) {
+        return list;
+    }
+
+    return Text::Format(
+        ApplyMoreErrorsText,
+        {{"Errors", Move(list)}, {"Count", static_cast<uint64>(errors.count - shown)}});
+}
+
+} // namespace
+
+AssetId MaterialPreviewAssetId(AssetId material) noexcept {
+    return AssetId{DeriveGuid(MaterialPreviewIdDomain, material.value, Guid{})};
+}
+
+MaterialApplyFlow::MaterialApplyFlow(Allocator& allocator) noexcept
+    : allocator_(allocator), question_(allocator) {
+}
+
+MaterialApplyFlow::~MaterialApplyFlow() noexcept {
+    Stop();
+}
+
+Result<void> MaterialApplyFlow::Start(Args&& args) noexcept {
+    if (started_ || args.preferences == nullptr) {
+        return Result<void>::Failure(started_ ? ErrorCode::AlreadyExists
+                                              : ErrorCode::InvalidArgument);
+    }
+
+    material_ = args.material;
+    isEngineFallback_ = args.isEngineFallback;
+    preferences_ = args.preferences;
+    shaper_ = Move(args.shaper);
+    anchor_ = Move(args.anchor);
+    readErrors_ = Move(args.readErrors);
+    readName_ = Move(args.readName);
+    isLive_ = preferences_->Values().livePreview;
+    started_ = true;
+    if (args.edits == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto held = args.edits->Hold(material_, MaterialPreviewAssetId(material_), isLive_);
+    if (held) {
+        hold_ = Move(held.Value());
+    } else if (held.Error() != ErrorCode::NotReady) {
+        Log::Error(LogEditorMaterial,
+                   "The preview of the material {Asset} could not be separated from the level "
+                   "({Error}); changes show in the level at once",
+                   material_, ErrorCodeName(held.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+void MaterialApplyFlow::Stop() noexcept {
+    started_ = false;
+    purpose_ = Purpose::None;
+    reply_ = {};
+    question_.Cancel();
+    hold_.Reset();
+    readErrors_ = {};
+    readName_ = {};
+    preferences_ = nullptr;
+}
+
+AssetId MaterialApplyFlow::ShownAsset() const noexcept {
+    return hold_.HasPreview() ? MaterialPreviewAssetId(material_) : material_;
+}
+
+bool MaterialApplyFlow::HasUnapplied() const noexcept {
+    return hold_.HasUnapplied();
+}
+
+void MaterialApplyFlow::SetLive(bool live) noexcept {
+    if (!started_ || live == isLive_) {
+        return;
+    }
+
+    isLive_ = live;
+    hold_.SetLive(live);
+    // 저장하지 못한 까닭은 preferences가 남긴다. 이 창의 값은 바뀐다.
+    (void)preferences_->SetLivePreview(live);
+}
+
+void MaterialApplyFlow::SetQuestionHook(QuestionHook&& hook) noexcept {
+    hook_ = Move(hook);
+}
+
+void MaterialApplyFlow::Apply() noexcept {
+    if (!started_ || purpose_ != Purpose::None || !HasUnapplied()) {
+        return;
+    }
+
+    purpose_ = Purpose::Apply;
+    CheckErrorsOrFinish();
+}
+
+Result<void> MaterialApplyFlow::AskBeforeClose(AssetEditorCloseReply&& reply) noexcept {
+    if (!started_ || purpose_ != Purpose::None) {
+        return Result<void>::Failure(started_ ? ErrorCode::Busy : ErrorCode::NotReady);
+    }
+
+    if (!HasUnapplied()) {
+        reply.ExecuteIfBound(true);
+        return Result<void>::Success();
+    }
+
+    // 이름은 물을 때 읽는다(창을 연 뒤 이름을 바꿨을 수 있다).
+    String name(allocator_);
+    if (readName_.IsBound()) {
+        if (auto named = readName_.Execute(name); !named) {
+            return named;
+        }
+    }
+
+    purpose_ = Purpose::Close;
+    reply_ = Move(reply);
+    const Text shownName = Text::FromValue(name.View());
+    auto asked = Ask(MaterialApplyQuestionKind::ApplyBeforeClose,
+                     Text::Format(ApplyBeforeCloseText, {{"Name", ui::BlankIfEmpty(shownName)}}));
+    if (!asked) {
+        purpose_ = Purpose::None;
+        reply_ = {};
+    }
+
+    return asked;
+}
+
+Result<void> MaterialApplyFlow::AskBeforeSave(AssetEditorCloseReply&& reply) noexcept {
+    if (!started_ || purpose_ != Purpose::None) {
+        return Result<void>::Failure(started_ ? ErrorCode::Busy : ErrorCode::NotReady);
+    }
+
+    if (!HasUnapplied()) {
+        reply.ExecuteIfBound(true);
+        return Result<void>::Success();
+    }
+
+    purpose_ = Purpose::Save;
+    reply_ = Move(reply);
+    auto checked = CheckErrors();
+    if (!checked) {
+        purpose_ = Purpose::None;
+        reply_ = {};
+    }
+
+    return checked;
+}
+
+Result<void> MaterialApplyFlow::Ask(MaterialApplyQuestionKind kind, Text&& message) noexcept {
+    auto answered = MaterialApplyQuestion::Answer::CreateLambda(
+        [weak = WeakFromThis(), kind](ui::AppReturnType answer) noexcept {
+            if (const SharedPtr<MaterialApplyFlow> flow = weak.Lock()) {
+                flow->Answer(kind, answer);
+            }
+        });
+    if (hook_.IsBound()) {
+        hook_.Execute(kind, message, Move(answered));
+        return Result<void>::Success();
+    }
+
+    const SharedPtr<ui::Element> anchor = anchor_.Lock();
+    if (!anchor) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return question_.Open(*anchor, shaper_, kind, Move(message), Move(answered));
+}
+
+void MaterialApplyFlow::Answer(MaterialApplyQuestionKind kind, ui::AppReturnType answer) noexcept {
+    // Stop이 물음을 닫았으면 답할 곳이 없다.
+    if (!started_ || purpose_ == Purpose::None) {
+        return;
+    }
+
+    switch (kind) {
+    case MaterialApplyQuestionKind::ApplyBeforeClose:
+        AnswerClose(answer);
+        break;
+    case MaterialApplyQuestionKind::ApplyWithErrors:
+        if (answer == ui::AppReturnType::YesAll) {
+            preferences_->SkipErrorQuestion();
+        }
+
+        Continue(answer == ui::AppReturnType::Yes || answer == ui::AppReturnType::YesAll);
+        break;
+    case MaterialApplyQuestionKind::Refused:
+        Finish(false);
+        break;
+    }
+}
+
+void MaterialApplyFlow::AnswerClose(ui::AppReturnType answer) noexcept {
+    if (answer == ui::AppReturnType::Yes) {
+        CheckErrorsOrFinish();
+        return;
+    }
+
+    // 되돌리지 못하면 닫지 않는다(까닭은 셸 서비스가 남긴다). 끝내기가 뒤에서 취소돼도 실행 취소로
+    // 되살릴 수 있다.
+    Finish(answer == ui::AppReturnType::No && hold_.Revert(MaterialDiscardTitle).IsOk());
+}
+
+Result<void> MaterialApplyFlow::CheckErrors() noexcept {
+    MaterialApplyErrors errors(allocator_);
+    const bool read = readErrors_.IsBound() && readErrors_.Execute(errors).IsOk();
+    if (!read || errors.count == 0) {
+        Continue(true);
+        return Result<void>::Success();
+    }
+
+    if (isEngineFallback_) {
+        return Ask(MaterialApplyQuestionKind::Refused,
+                   Text::Format(ApplyDefaultMaterialText,
+                                {{"Errors", ErrorListText(errors, allocator_)}}));
+    }
+
+    if (preferences_->SkipsErrorQuestion()) {
+        Continue(true);
+        return Result<void>::Success();
+    }
+
+    const Text question(purpose_ == Purpose::Save ? SaveWithErrorsText : ApplyWithErrorsText);
+    return Ask(MaterialApplyQuestionKind::ApplyWithErrors,
+               Text::Format(question, {{"Errors", ErrorListText(errors, allocator_)}}));
+}
+
+void MaterialApplyFlow::CheckErrorsOrFinish() noexcept {
+    if (auto checked = CheckErrors(); !checked) {
+        Log::Error(LogEditorMaterial,
+                   "The question about the errors of the material {Asset} could not be shown "
+                   "({Error}); the changes are not applied",
+                   material_, ErrorCodeName(checked.Error()));
+        Finish(false);
+    }
+}
+
+void MaterialApplyFlow::Continue(bool accepted) noexcept {
+    // 저장은 그 자체로 적용이다.
+    if (!accepted || purpose_ == Purpose::Save) {
+        Finish(accepted);
+        return;
+    }
+
+    if (auto applied = hold_.Apply(); !applied) {
+        Refuse(Text::Format(ApplyFailedText,
+                            {{"Error", Text::FromValue(ErrorCodeName(applied.Error()))}}));
+        return;
+    }
+
+    Finish(true);
+}
+
+void MaterialApplyFlow::Refuse(Text&& message) noexcept {
+    // 까닭은 이미 로그에 있다.
+    if (!Ask(MaterialApplyQuestionKind::Refused, Move(message))) {
+        Finish(false);
+    }
+}
+
+void MaterialApplyFlow::Finish(bool accepted) noexcept {
+    purpose_ = Purpose::None;
+    AssetEditorCloseReply reply = Move(reply_);
+    reply_ = {};
+    reply.ExecuteIfBound(accepted);
+}
+
+} // namespace rocks::editor

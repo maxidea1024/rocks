@@ -3,6 +3,7 @@
 #include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
 #include "../../../Runtime/AssetRuntime/Tests/AssetTestSupport.h"
 #include "../Private/MaterialEditorCreate.h"
+#include "../Private/Apply/MaterialApplyFlow.h"
 #include "../Private/Preview/MaterialEditorPreferences.h"
 #include "../Private/Preview/MaterialPreview.h"
 #include "../Private/Preview/MaterialPreviewToolBar.h"
@@ -64,6 +65,7 @@ using editor::CommandStatus;
 using editor::EditCommands;
 using editor::EditDocuments;
 using editor::EditorPreviewHint;
+using editor::MaterialApplyFlow;
 using editor::MaterialEditorPreferences;
 using editor::MaterialPreview;
 using editor::MaterialPreviewProblem;
@@ -400,6 +402,31 @@ TEST(MaterialPreview_FollowsDocument) {
     bench.SceneFrame();
     CHECK(bench.preview->Choice().shape == MaterialPreviewShape::Mesh);
     CHECK(bench.Mesh() == PreviewMeshB);
+}
+
+// Live Update를 끄면 그림 위에 알리고, 켜면 사라진다(12.4절). 셸 서비스가 없으면 머티리얼 자체를
+// 보인다.
+TEST(MaterialPreview_TellsLiveUpdateIsOff) {
+    MaterialBench bench;
+    REQUIRE(bench.ok && bench.WriteMesh(PreviewMeshA));
+    Allocator& allocator = bench.env.allocator;
+    auto flow = SharedPtr<MaterialApplyFlow>::TryMake(allocator, allocator);
+    REQUIRE(flow);
+    REQUIRE(flow.Value()->Start(
+        {.material = FixedId(PreviewMaterialId), .preferences = &bench.preferences}));
+    REQUIRE(bench.preview->Build(bench.Args(), bench.preferences, flow.Value().Get()));
+    CHECK(bench.SlotMaterial() == FixedId(PreviewMaterialId));
+    bench.SceneFrame();
+    CHECK(!bench.preview->Viewport()->IsNoticeShown());
+    flow.Value()->SetLive(false);
+    bench.SceneFrame();
+    CHECK(bench.preview->Viewport()->IsNoticeShown());
+    flow.Value()->SetLive(true);
+    bench.SceneFrame();
+    CHECK(!bench.preview->Viewport()->IsNoticeShown());
+    // 미리보기가 흐름을 빌리므로 먼저 놓는다.
+    bench.preview->Release();
+    flow.Value()->Stop();
 }
 
 // 메뉴는 도형 넷(라디오)과 Static Mesh 하위 메뉴다. 고르면 체크가 옮겨 가고, 에셋 선택기를 만들 셸

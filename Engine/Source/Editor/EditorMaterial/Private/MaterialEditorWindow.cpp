@@ -10,6 +10,7 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 
+#include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
 #include "MaterialDiagnosis.h"
 #include "MaterialEditorCommands.h"
@@ -186,6 +187,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
     }
 
     if (built) {
+        built = BuildApply(args);
+    }
+
+    if (built) {
         built = BuildDocks(args);
     }
 
@@ -317,6 +322,7 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     pins_ = Move(pins.Value());
     document_ = editor.details.document;
     edits_ = editor.details.commands;
+    assets_ = editor.details.assets;
     material_ = editor.details.object;
     canvas.Value()->SetPinPresenter(SharedPtr<GraphPinPresenter>(pins_));
     model_ = Move(model.Value());
@@ -352,7 +358,8 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
         return Result<void>::Failure(!docks ? docks.Error() : preview.Error());
     }
 
-    if (auto built = preview.Value()->Build(*args.editor, *args.preferences); !built) {
+    if (auto built = preview.Value()->Build(*args.editor, *args.preferences, apply_.Get());
+        !built) {
         return built;
     }
 
@@ -506,7 +513,8 @@ Result<void> MaterialEditorWindow::BuildCommands(const MaterialEditorWindowArgs&
         MakeMaterialEditorCommandList(allocator_, args.commandSet, *args.editor->bindings,
                                       {.canvas = WeakPtr<GraphCanvas>(canvas_),
                                        .docks = WeakPtr<ui::DockManager>(docks_),
-                                       .find = WeakPtr<GraphFindResults>(find_)},
+                                       .find = WeakPtr<GraphFindResults>(find_),
+                                       .apply = WeakPtr<MaterialApplyFlow>(apply_)},
                                       output.Value());
     if (!commands) {
         return Result<void>::Failure(commands.Error());
@@ -965,6 +973,11 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // 적용(12.4절): 바꾼 뒤에만 Apply가 켜지고, Live Update를 끄면 미리보기가 멈춘다.
+    if (!SelfCheckApply(context)) {
+        passed = false;
+    }
+
     return passed;
 }
 
@@ -981,6 +994,11 @@ void MaterialEditorWindow::Release() noexcept {
 
     if (preview_) {
         preview_->Release();
+    }
+
+    // 명령과 셸 연결점이 약하게 잡으므로 객체는 남긴다.
+    if (apply_) {
+        apply_->Stop();
     }
 
     ReleaseFind();
@@ -1001,6 +1019,7 @@ void MaterialEditorWindow::Release() noexcept {
 
     document_ = nullptr;
     edits_ = nullptr;
+    assets_ = nullptr;
     material_ = {};
     clipboardText_.Reset();
     model_.Reset();

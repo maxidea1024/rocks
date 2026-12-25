@@ -4,6 +4,7 @@
 
 #include "MaterialEditorCommands.h"
 
+#include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
 
 #include <EditorMaterial/MaterialEditorIds.h>
@@ -39,10 +40,10 @@ ui::CommandAction MaterialSearchAction(const MaterialEditorCommandTargets& targe
 
                     results->FocusSearch();
                 }),
-            .canExecute = Delegate<bool()>::CreateLambda([targets]() noexcept {
-                return LockOpenGraphCanvas(targets.canvas) && targets.docks.Lock() &&
-                       targets.find.Lock();
-            })};
+            .canExecute = Delegate<bool()>::CreateLambda(
+                [canvas = targets.canvas, docks = targets.docks, find = targets.find]() noexcept {
+                    return LockOpenGraphCanvas(canvas) && docks.Lock() && find.Lock();
+                })};
 }
 
 // Stats 탭 토글이다. 다른 탭 뒤에 있어도 열린 탭이므로 닫는다(UE).
@@ -66,6 +67,34 @@ ui::CommandAction MaterialStatsAction(const WeakPtr<ui::DockManager>& docks) noe
             .isChecked = Delegate<bool()>::CreateLambda([docks]() noexcept {
                 const SharedPtr<ui::DockManager> area = docks.Lock();
                 return area && area->IsOpen(MaterialEditorStatsTab);
+            })};
+}
+
+ui::CommandAction MaterialApplyAction(const WeakPtr<MaterialApplyFlow>& weak) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([weak]() noexcept {
+                if (const SharedPtr<MaterialApplyFlow> flow = weak.Lock()) {
+                    flow->Apply();
+                }
+            }),
+            .canExecute = Delegate<bool()>::CreateLambda([weak]() noexcept {
+                const SharedPtr<MaterialApplyFlow> flow = weak.Lock();
+                return flow && flow->HasUnapplied();
+            })};
+}
+
+ui::CommandAction MaterialLivePreviewAction(const WeakPtr<MaterialApplyFlow>& weak) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([weak]() noexcept {
+                if (const SharedPtr<MaterialApplyFlow> flow = weak.Lock()) {
+                    flow->SetLive(!flow->IsLive());
+                }
+            }),
+            .canExecute = Delegate<bool()>::CreateLambda([weak]() noexcept {
+                const SharedPtr<MaterialApplyFlow> flow = weak.Lock();
+                return flow && flow->IsStarted();
+            }),
+            .isChecked = Delegate<bool()>::CreateLambda([weak]() noexcept {
+                const SharedPtr<MaterialApplyFlow> flow = weak.Lock();
+                return flow && flow->IsLive();
             })};
 }
 
@@ -113,6 +142,15 @@ Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
 
     if (mapped) {
         mapped = list.Map(MaterialEditorStatsCommand, MaterialStatsAction(targets.docks));
+    }
+
+    if (mapped) {
+        mapped = list.Map(MaterialEditorApplyCommand, MaterialApplyAction(targets.apply));
+    }
+
+    if (mapped) {
+        mapped =
+            list.Map(MaterialEditorLivePreviewCommand, MaterialLivePreviewAction(targets.apply));
     }
 
     if (!mapped) {

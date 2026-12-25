@@ -1,0 +1,350 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../../EditorFramework/Tests/ShellAppliedEditsTestSupport.h"
+#include "../Private/Apply/MaterialApplyFlow.h"
+#include "../Private/Preview/MaterialEditorPreferences.h"
+
+#include <Core/Memory/SharedPtr.h>
+#include <Localization/Text.h>
+#include <Localization/TextContext.h>
+
+// 머티리얼 창의 적용 흐름 시험이다(Docs/Design/MaterialEditor 12.4절): 적용·닫기·저장 앞의 물음과
+// 그 답, Live Update. 에셋은 셸 서비스 시험의 것을 쓴다(흐름은 에셋 종류를 모른다).
+namespace material_apply_flow_tests_file {
+
+using namespace rocks;
+using namespace rocks::shell_unsaved_edits_test;
+using editor::AssetEditorCloseReply;
+using editor::MaterialApplyErrors;
+using editor::MaterialApplyFlow;
+using editor::MaterialApplyQuestion;
+using editor::MaterialApplyQuestionKind;
+using editor::MaterialEditorPreferences;
+using editor::MaterialPreviewAssetId;
+
+// 물음과 셸의 답을 적는 창 대신이다.
+struct FlowBench {
+    ~FlowBench() {
+        if (flow) {
+            flow->Stop();
+        }
+    }
+
+    bool Prepare() noexcept {
+        if (!scene.Prepare()) {
+            return false;
+        }
+
+        saved = scene.Hero()->level;
+        return Restart(true);
+    }
+
+    bool Restart(bool hasEdits, bool isEngineFallback = false) noexcept {
+        if (flow) {
+            flow->Stop();
+        }
+
+        Allocator& allocator = scene.rig.env.allocator;
+        auto made = SharedPtr<MaterialApplyFlow>::TryMake(allocator, allocator);
+        if (!made) {
+            return false;
+        }
+
+        flow = Move(made.Value());
+        flow->SetQuestionHook(MaterialApplyFlow::QuestionHook::CreateLambda(
+            [this](MaterialApplyQuestionKind kind, const Text& message,
+                   MaterialApplyQuestion::Answer&& reply) noexcept {
+                ++questions;
+                lastKind = kind;
+                SourceTextContextProvider source;
+                auto shown = ResolveText(message, source.Acquire());
+                CHECK(shown && lastMessage.TryAssign(shown.Value().value.View()));
+                answer = Move(reply);
+            }));
+        return flow
+            ->Start({.edits = hasEdits ? scene.applied.Get() : nullptr,
+                     .material = FixedId(HeroEditId),
+                     .isEngineFallback = isEngineFallback,
+                     .preferences = &preferences,
+                     .readErrors = MaterialApplyFlow::ReadErrors::CreateLambda(
+                         [this](MaterialApplyErrors& out) noexcept { return ReadErrors(out); }),
+                     .readName = Delegate<Result<void>(String&)>::CreateLambda(
+                         [](String& out) noexcept { return out.TryAssign("M_Hero"); })})
+            .IsOk();
+    }
+
+    Result<void> ReadErrors(MaterialApplyErrors& out) noexcept {
+        if (readError != ErrorCode::None) {
+            return Result<void>::Failure(readError);
+        }
+
+        out.count = errorCount;
+        for (usize at = 0; at < errorCount && at < editor::MaterialApplyErrorLines; ++at) {
+            String line(scene.rig.env.allocator);
+            if (!line.TryAssign("Multiply: Missing input A") ||
+                !out.lines.TryPushBack(Move(line))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 열린 물음에 답한다(없으면 거짓).
+    bool Answer(ui::AppReturnType value) noexcept {
+        if (!answer.IsBound()) {
+            return false;
+        }
+
+        MaterialApplyQuestion::Answer reply = Move(answer);
+        answer = {};
+        reply.Execute(value);
+        return true;
+    }
+
+    AssetEditorCloseReply Reply() noexcept {
+        return AssetEditorCloseReply::CreateLambda([this](bool accepted) noexcept {
+            ++replies;
+            isAccepted = accepted;
+        });
+    }
+
+    bool Asks(MaterialApplyQuestionKind kind, StringView part) const noexcept {
+        return answer.IsBound() && lastKind == kind && lastMessage.View().Contains(part);
+    }
+
+    AppliedScene scene;
+    MaterialEditorPreferences preferences;
+    SharedPtr<MaterialApplyFlow> flow;
+    MaterialApplyQuestion::Answer answer;
+    MaterialApplyQuestionKind lastKind = MaterialApplyQuestionKind::Refused;
+    String lastMessage{scene.rig.env.allocator};
+    int32 saved = 0;
+    int32 questions = 0;
+    int32 replies = 0;
+    usize errorCount = 0;
+    ErrorCode readError = ErrorCode::None;
+    bool isAccepted = false;
+};
+
+// 오류가 없으면 묻지 않고 적용한다. 바뀐 것이 없으면 아무 일도 없다.
+TEST(MaterialApplyFlow_AppliesWithoutErrors) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    CHECK(bench.flow->ShownAsset() == MaterialPreviewAssetId(FixedId(HeroEditId)));
+    CHECK(bench.flow->IsLive() && !bench.flow->HasUnapplied());
+    bench.flow->Apply();
+    CHECK(bench.scene.rig.host.useCalls == 0);
+
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    CHECK(bench.flow->HasUnapplied());
+    bench.flow->Apply();
+    CHECK(bench.questions == 0 && !bench.flow->HasUnapplied());
+    CHECK(bench.scene.rig.host.useCalls == 1);
+
+    // 진단하지 못하면 묻지 않는다.
+    REQUIRE(bench.scene.SetLevel(bench.saved + 2));
+    bench.readError = ErrorCode::NotReady;
+    bench.flow->Apply();
+    CHECK(bench.questions == 0 && !bench.flow->HasUnapplied());
+}
+
+// 오류가 있으면 앞의 몇 개와 나머지 수를 보이고 묻는다. 다시 묻지 않기로 하면 다음부터 바로
+// 적용하고, 다른 창에도 통한다.
+TEST(MaterialApplyFlow_AsksAboutErrors) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.errorCount = editor::MaterialApplyErrorLines + 2;
+    bench.flow->Apply();
+    CHECK(bench.Asks(MaterialApplyQuestionKind::ApplyWithErrors, "Multiply: Missing input A"));
+    CHECK(bench.lastMessage.View().Contains("2 more errors"));
+    // 묻는 동안 다시 눌러도 물음은 하나다.
+    bench.flow->Apply();
+    CHECK(bench.questions == 1);
+    REQUIRE(bench.Answer(ui::AppReturnType::Cancel));
+    CHECK(bench.flow->HasUnapplied() && bench.scene.rig.host.useCalls == 0);
+
+    bench.errorCount = editor::MaterialApplyErrorLines + 1;
+    bench.flow->Apply();
+    CHECK(bench.lastMessage.View().Contains("1 more error"));
+    CHECK(!bench.lastMessage.View().Contains("1 more errors"));
+    REQUIRE(bench.Answer(ui::AppReturnType::Yes));
+    CHECK(!bench.flow->HasUnapplied() && bench.scene.rig.host.useCalls == 1);
+
+    bench.errorCount = 1;
+    REQUIRE(bench.scene.SetLevel(bench.saved + 2));
+    bench.flow->Apply();
+    CHECK(bench.questions == 3 && !bench.lastMessage.View().Contains("more error"));
+    REQUIRE(bench.Answer(ui::AppReturnType::YesAll));
+    CHECK(!bench.flow->HasUnapplied());
+    REQUIRE(bench.scene.SetLevel(bench.saved + 3));
+    REQUIRE(bench.Restart(true));
+    REQUIRE(bench.scene.SetLevel(bench.saved + 4));
+    bench.flow->Apply();
+    CHECK(bench.questions == 3 && !bench.flow->HasUnapplied());
+}
+
+// 닫기: Cancel은 닫지 않고, No는 적용한 값으로 되돌리며(실행 취소 하나로 되살린다), Yes는 적용한다.
+TEST(MaterialApplyFlow_AsksBeforeClose) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    REQUIRE(bench.flow->AskBeforeClose(bench.Reply()));
+    CHECK(bench.replies == 1 && bench.isAccepted && bench.questions == 0);
+
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    REQUIRE(bench.flow->AskBeforeClose(bench.Reply()));
+    CHECK(bench.Asks(MaterialApplyQuestionKind::ApplyBeforeClose, "M_Hero"));
+    CHECK(bench.flow->AskBeforeClose(bench.Reply()).Error() == ErrorCode::Busy);
+    CHECK(bench.flow->AskBeforeSave(bench.Reply()).Error() == ErrorCode::Busy);
+    REQUIRE(bench.Answer(ui::AppReturnType::Cancel));
+    CHECK(bench.replies == 2 && !bench.isAccepted);
+    CHECK(bench.scene.Hero()->level == bench.saved + 1);
+
+    REQUIRE(bench.flow->AskBeforeClose(bench.Reply()));
+    REQUIRE(bench.Answer(ui::AppReturnType::No));
+    CHECK(bench.replies == 3 && bench.isAccepted);
+    CHECK(bench.scene.Hero()->level == bench.saved && !bench.scene.Dirty());
+    REQUIRE(bench.scene.editing->History().Undo());
+    CHECK(bench.scene.Hero()->level == bench.saved + 1 && bench.flow->HasUnapplied());
+
+    REQUIRE(bench.flow->AskBeforeClose(bench.Reply()));
+    REQUIRE(bench.Answer(ui::AppReturnType::Yes));
+    CHECK(bench.replies == 4 && bench.isAccepted && !bench.flow->HasUnapplied());
+    CHECK(bench.scene.rig.host.useCalls == 1);
+}
+
+// 닫으며 적용할 때도 오류를 묻는다. 그만두면 닫지 않는다.
+TEST(MaterialApplyFlow_CloseAsksAboutErrors) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.errorCount = 1;
+    REQUIRE(bench.flow->AskBeforeClose(bench.Reply()));
+    REQUIRE(bench.Answer(ui::AppReturnType::Yes));
+    CHECK(bench.replies == 0 && bench.Asks(MaterialApplyQuestionKind::ApplyWithErrors, "Multiply"));
+    REQUIRE(bench.Answer(ui::AppReturnType::Cancel));
+    CHECK(bench.replies == 1 && !bench.isAccepted && bench.flow->HasUnapplied());
+
+    REQUIRE(bench.flow->AskBeforeClose(bench.Reply()));
+    REQUIRE(bench.Answer(ui::AppReturnType::Yes));
+    REQUIRE(bench.Answer(ui::AppReturnType::Yes));
+    CHECK(bench.replies == 2 && bench.isAccepted && !bench.flow->HasUnapplied());
+}
+
+// 적용하지 못하면 까닭을 알리고 닫지 않는다.
+TEST(MaterialApplyFlow_ReportsFailedApply) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.scene.rig.host.useError = ErrorCode::IoError;
+    REQUIRE(bench.flow->AskBeforeClose(bench.Reply()));
+    REQUIRE(bench.Answer(ui::AppReturnType::Yes));
+    CHECK(bench.Asks(MaterialApplyQuestionKind::Refused, "IoError"));
+    REQUIRE(bench.Answer(ui::AppReturnType::Ok));
+    CHECK(bench.replies == 1 && !bench.isAccepted && bench.flow->HasUnapplied());
+}
+
+// 저장은 오류만 묻는다. 적용은 저장이 한다.
+TEST(MaterialApplyFlow_AsksBeforeSave) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    REQUIRE(bench.flow->AskBeforeSave(bench.Reply()));
+    CHECK(bench.replies == 1 && bench.isAccepted && bench.questions == 0);
+    CHECK(bench.scene.rig.host.useCalls == 0 && bench.flow->HasUnapplied());
+
+    bench.errorCount = 1;
+    REQUIRE(bench.flow->AskBeforeSave(bench.Reply()));
+    CHECK(bench.Asks(MaterialApplyQuestionKind::ApplyWithErrors, "Save it anyway?"));
+    REQUIRE(bench.Answer(ui::AppReturnType::Cancel));
+    CHECK(bench.replies == 2 && !bench.isAccepted);
+    REQUIRE(bench.flow->AskBeforeSave(bench.Reply()));
+    REQUIRE(bench.Answer(ui::AppReturnType::Yes));
+    CHECK(bench.replies == 3 && bench.isAccepted && bench.scene.rig.host.useCalls == 0);
+}
+
+// 엔진이 실패한 머티리얼 대신 그리는 머티리얼은 오류가 있으면 적용하지도 저장하지도 않는다.
+TEST(MaterialApplyFlow_RefusesBrokenFallbackMaterial) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    REQUIRE(bench.Restart(true, true));
+    bench.preferences.SkipErrorQuestion();
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.errorCount = 1;
+    bench.flow->Apply();
+    CHECK(bench.Asks(MaterialApplyQuestionKind::Refused, "Multiply"));
+    REQUIRE(bench.Answer(ui::AppReturnType::Ok));
+    CHECK(bench.flow->HasUnapplied());
+    REQUIRE(bench.flow->AskBeforeSave(bench.Reply()));
+    REQUIRE(bench.Answer(ui::AppReturnType::Ok));
+    CHECK(bench.replies == 1 && !bench.isAccepted);
+    bench.errorCount = 0;
+    bench.flow->Apply();
+    CHECK(!bench.flow->HasUnapplied());
+}
+
+// Stop 뒤에는 늦은 답을 버리고 아무것도 하지 않는다.
+TEST(MaterialApplyFlow_StopDropsTheAnswer) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    REQUIRE(bench.flow->AskBeforeClose(bench.Reply()));
+    bench.flow->Stop();
+    REQUIRE(bench.Answer(ui::AppReturnType::No));
+    CHECK(bench.replies == 0 && bench.scene.Hero()->level == bench.saved + 1);
+    CHECK(!bench.flow->IsStarted() && !bench.flow->HasUnapplied());
+    CHECK(bench.flow->AskBeforeClose(bench.Reply()).Error() == ErrorCode::NotReady);
+    bench.flow->Apply();
+    bench.flow->SetLive(false);
+    CHECK(bench.flow->IsLive() && bench.preferences.Values().livePreview);
+    bench.flow->Stop();
+}
+
+// 끈 Live Update는 다음 창의 처음 값이 된다. 꺼도 적용할 수 있다.
+TEST(MaterialApplyFlow_RemembersLiveUpdate) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    const uint32 copies = bench.scene.rig.host.previewCalls;
+    bench.flow->SetLive(false);
+    CHECK(!bench.flow->IsLive() && !bench.preferences.Values().livePreview);
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.scene.Tick();
+    CHECK(bench.scene.rig.host.previewCalls == copies && bench.flow->HasUnapplied());
+    bench.flow->Apply();
+    CHECK(!bench.flow->HasUnapplied());
+    REQUIRE(bench.Restart(true));
+    CHECK(!bench.flow->IsLive());
+    REQUIRE(bench.scene.SetLevel(bench.saved + 2));
+    const uint32 before = bench.scene.rig.host.previewCalls;
+    bench.flow->SetLive(true);
+    bench.scene.Tick();
+    CHECK(bench.preferences.Values().livePreview);
+    CHECK(bench.scene.rig.host.previewCalls == before + 1);
+}
+
+// 셸 밖에서는 머티리얼 자체를 보이고 적용할 것이 없다. 설정이 없으면 시작하지 않는다.
+TEST(MaterialApplyFlow_WorksWithoutTheShellService) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare() && bench.Restart(false));
+    CHECK(bench.flow->ShownAsset() == FixedId(HeroEditId));
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    CHECK(!bench.flow->HasUnapplied());
+    bench.flow->Apply();
+    CHECK(bench.scene.rig.host.useCalls == 0);
+    REQUIRE(bench.flow->AskBeforeClose(bench.Reply()));
+    CHECK(bench.replies == 1 && bench.isAccepted);
+
+    Allocator& allocator = bench.scene.rig.env.allocator;
+    auto made = SharedPtr<MaterialApplyFlow>::TryMake(allocator, allocator);
+    REQUIRE(made);
+    CHECK(made.Value()->Start({.material = FixedId(HeroEditId)}).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(!made.Value()->IsStarted());
+}
+
+} // namespace material_apply_flow_tests_file
+
+#endif // ROCKS_WITH_EDITOR_DATA

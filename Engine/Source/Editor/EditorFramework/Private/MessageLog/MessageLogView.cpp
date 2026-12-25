@@ -29,7 +29,7 @@ constexpr float MessageLogCategoryShare = 0.28f;
 // 갱신 간격이다(초 — Output Log와 같은 꼴의 타이머).
 constexpr double MessageLogRefreshSeconds = 0.2;
 // 머리 글과 안내 글의 여백이다.
-constexpr Vec4 MessageLogTextPadding{4, 4, 4, 4};
+constexpr Vec4 MessageLogTextPadding{8, 4, 8, 4};
 
 constexpr TextLiteral MessageLogCategoryText =
     Loc("Shell.MessageLog.Category", "Category", {.note = "Heading of the message log list."});

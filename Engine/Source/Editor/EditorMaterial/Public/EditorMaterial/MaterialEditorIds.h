@@ -37,6 +37,10 @@ inline constexpr Guid MaterialEditorLineWiresCommand{MaterialEditorCommandDomain
 inline constexpr Guid MaterialEditorSearchCommand{MaterialEditorCommandDomain, 4};
 // Stats 탭을 열고 닫는다(11.2절 MES9 — UE ToggleMaterialStats). 탭이 열려 있으면 체크다.
 inline constexpr Guid MaterialEditorStatsCommand{MaterialEditorCommandDomain, 5};
+// 변경을 원본에 적용해 레벨에 보인다(12.4절 — UE Apply). 적용할 것이 있을 때만 켜진다.
+inline constexpr Guid MaterialEditorApplyCommand{MaterialEditorCommandDomain, 6};
+// 편집을 미리보기에 바로 보일지다(토글 — UE ToggleLivePreview).
+inline constexpr Guid MaterialEditorLivePreviewCommand{MaterialEditorCommandDomain, 7};
 
 // 키로 노드를 만드는 명령 셋이다(9.2절 MEN4 — UE FMaterialEditorSpawnNodeCommands, 부모 없음). 키를
 // 누른 채 그래프를 클릭하면 노드가 생긴다. 명령은 어느 목록에도 매핑하지 않는다. 단축키 표에서
@@ -45,7 +49,8 @@ inline constexpr StringView MaterialNodeCommandSetName = "Strata.MaterialEditor.
 // 명령 id 영역이다("STRAMTNK").
 inline constexpr uint64 MaterialNodeCommandDomain = 0x535452414D544E4Bull;
 
-// 툴바 묶음과 연결선 하위 메뉴다(5.8절 ME1c2 세부 7 — UE 묶음 이름 MaterialTools·Graph).
+// 툴바 묶음과 연결선·Live Update 하위 메뉴다(5.8절 ME1c2 세부 7 — UE 묶음 이름
+// MaterialTools·Graph).
 inline constexpr StringView MaterialEditorToolBarName = "AssetEditor.MaterialEditor.ToolBar";
 inline constexpr StringView MaterialEditorToolsSection = "MaterialTools";
 inline constexpr StringView MaterialEditorGraphSection = "Graph";
@@ -53,5 +58,8 @@ inline constexpr StringView MaterialEditorStatsSection = "Stats";
 inline constexpr StringView MaterialEditorWiresMenuName =
     "AssetEditor.MaterialEditor.ToolBar.Wires";
 inline constexpr StringView MaterialEditorWireShapeSection = "WireShape";
+inline constexpr StringView MaterialEditorLiveUpdateMenuName =
+    "AssetEditor.MaterialEditor.ToolBar.LiveUpdate";
+inline constexpr StringView MaterialEditorLiveUpdateSection = "LiveUpdateOptions";
 
 } // namespace rocks::editor

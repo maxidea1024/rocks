@@ -10,6 +10,7 @@ namespace {
 
 constexpr StringView MaterialPreviewShapeTarget = "Editor.MaterialEditor.previewShape";
 constexpr StringView MaterialPreviewMeshTarget = "Editor.MaterialEditor.previewMesh";
+constexpr StringView MaterialLivePreviewTarget = "Editor.MaterialEditor.livePreview";
 
 StringView NameOf(MaterialPreviewShape shape) noexcept {
     switch (shape) {
@@ -57,6 +58,18 @@ Result<void> MaterialEditorPreferences::SetPreview(const MaterialPreviewChoice& 
     return Values().previewShape == choice.shape
                ? Result<void>::Success()
                : writer_.Write(MaterialPreviewShapeTarget, NameOf(choice.shape));
+}
+
+Result<void> MaterialEditorPreferences::SetLivePreview(bool isLive) noexcept {
+    if (!writer_.IsAttached()) {
+        own_.livePreview = isLive;
+        return Result<void>::Success();
+    }
+
+    return Values().livePreview == isLive
+               ? Result<void>::Success()
+               : writer_.Write(MaterialLivePreviewTarget,
+                               isLive ? StringView("true") : StringView("false"));
 }
 
 Result<void> MaterialEditorPreferences::Attach(config::ConfigContext& config,

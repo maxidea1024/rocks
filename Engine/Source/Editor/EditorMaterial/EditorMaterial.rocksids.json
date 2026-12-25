@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::livePreview",
+      "id": "f2f94354dadd4168bac4b2917806fced",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::MaterialEditorSettings::previewMesh",
       "id": "9507dae660ee429992ccc393b05721c9",
       "aliases": [],

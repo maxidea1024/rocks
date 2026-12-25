@@ -70,6 +70,10 @@ TEST(MaterialPreview_PreferencesDetached) {
     REQUIRE(preferences.SetPreview({.shape = MaterialPreviewShape::Plane}));
     CHECK(preferences.Values().previewShape == MaterialPreviewShape::Plane);
     CHECK(preferences.Values().previewMesh == ChoiceMesh);
+
+    CHECK(preferences.Values().livePreview);
+    REQUIRE(preferences.SetLivePreview(false));
+    CHECK(!preferences.Values().livePreview);
 }
 
 // 모든 도형이 설정 글자를 거쳐 같은 값으로 돌아오고 사용자 파일에 남는다.
@@ -111,6 +115,10 @@ TEST(MaterialPreview_PreferencesSave) {
     const String saved = tree.Read(allocator, ChoiceUserFile, &exists);
     CHECK(exists);
     CHECK(saved.View().Contains("\"MaterialEditor\"") && saved.View().Contains("Cube"));
+    REQUIRE(preferences.SetLivePreview(false));
+    CHECK(!stored.livePreview);
+    const String live = tree.Read(allocator, ChoiceUserFile, &exists);
+    CHECK(live.View().Contains("livePreview") && live.View().Contains("Cube"));
 
     // 떼면 마지막 값이 남는다.
     preferences.Detach();
