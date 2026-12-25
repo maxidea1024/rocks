@@ -319,6 +319,12 @@ void SkeletonTreeRow::CancelEditing() noexcept {
     }
 }
 
+void SkeletonTreeRow::CancelBlend() noexcept {
+    if (blend_) {
+        blend_->CancelEditing();
+    }
+}
+
 Result<void> SkeletonTreeRow::Bind(ui::TableItem item) noexcept {
     const uint32 index = tree_.Keys().ItemOf(item.key);
     if (!expander_ || index == NoSkeletonItem) {

@@ -240,7 +240,16 @@ private:
     void HandleEditPicked() noexcept;
     void ClearSearch() noexcept;
     void CancelEditing() noexcept;
+    void CancelBlendCells() noexcept;
+    // 값 칸에 글을 치는 중인지다.
+    bool IsTypingBlend() const noexcept;
 
+    // 프로필만 바뀌었으면 머리글과 값 칸만 맞춘다. 행을 다시 만들면 초점과 capture를 잃어, 이어서
+    // 누른 화살표 키나 다른 칸의 누름이 사라진다.
+    void HandleModelChanged() noexcept;
+    void SyncBlendCells() noexcept;
+    // 고른 프로필이 없어졌으면 기다리는 이름 칸과 고치던 값을 버린다.
+    void DropMissingBlendProfile() noexcept;
     // 모델과 거르기에 행을 맞춘다.
     void Sync() noexcept;
     // 거르기를 다시 한다. 할당 실패면 행이 없다.
@@ -284,6 +293,8 @@ private:
     PendingRowRename blendRename_;
     // 고른 프로필의 이름이다. 실행 취소로 프로필이 없어져도 간직한다.
     Name blendProfile_{};
+    // 행을 맞춘 때의 SkeletonState::ItemsRevision이다.
+    uint64 itemsRevision_ = 0;
     // 만드는 중인 프로필의 방식이다.
     BoneBlendProfileMode newBlendMode_ = BoneBlendProfileMode::TimeFactor;
     // 코드가 트리를 고치는 중이다(트리의 알림을 사용자의 것으로 보지 않는다).

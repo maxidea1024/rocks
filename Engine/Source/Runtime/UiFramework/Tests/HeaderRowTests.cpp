@@ -268,6 +268,39 @@ TEST(UiFramework_HeaderRowShowsColumnMenuButtonOnHover) {
     app.SetRoot({});
 }
 
+// 끝에 맞춘 열은 메뉴 단추가 있어도 내용이 끝에 있고, 단추가 나오면 그 앞으로 물러난다.
+TEST(UiFramework_HeaderRowKeepsAlignmentWithColumnMenu) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    auto content = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(shaper && made && content);
+    REQUIRE(content.Value()->BindText(Text::FromValue("Size"), shaper.Value(),
+                                      {.size = HeaderTestFontSize}));
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize));
+    REQUIRE(
+        header.AddColumn({.id = "Size", .align = StackAlignment::End, .content = content.Value()}));
+    REQUIRE(header.SetColumnMenu(0, MenuAnchor::MenuFactory::CreateLambda([]() noexcept {
+                                     return Result<SharedPtr<Element>>::Failure(
+                                         ErrorCode::Unsupported);
+                                 })));
+    Application app(allocator);
+    app.SetRoot(made.Value());
+    const auto end = [&]() noexcept {
+        (void)app.UpdatePaintCache(Geometry::Root({HeaderTestWidth, 40}, {}), 1);
+        const Geometry& geometry = content.Value()->GetGeometry();
+        return geometry.render.Apply(geometry.size).x;
+    };
+    const float hidden = end();
+    const HeaderColumnLayout shown = header.ColumnLayout(0);
+    CHECK(HeaderNear(hidden, shown.x + shown.width - 4) &&
+          content.Value()->GetGeometry().size.x < shown.width * 0.5f);
+    (void)app.RoutePointer({.type = PointerEventType::Move, .position = {shown.x + 20, 10}});
+    CHECK(end() < hidden - 13);
+    app.SetRoot({});
+}
+
 // 경계는 바로 앞 열만 끈다(Rocks — UE는 앞 열이 고정이면 더 앞 열을 키워 경계 쪽 열이 밀려난다).
 // 판정 띠가 머리 칸(정렬 버튼)과 겹친 자리의 누름도 끌기를 시작한다(미리보기 — 커서와 같은 판정).
 TEST(UiFramework_HeaderRowBoundaryResizesOnlyTheColumnBeforeIt) {

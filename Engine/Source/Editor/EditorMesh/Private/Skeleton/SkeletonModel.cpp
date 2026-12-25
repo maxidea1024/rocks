@@ -139,9 +139,13 @@ void SkeletonModel::SetLodBones(Span<const Name> required, Span<const Name> weig
 }
 
 bool SkeletonModel::IsSame(const SkeletonModel& other) const noexcept {
+    return HasSameItems(other) &&
+           AreSameBlendProfiles(blendProfiles_.View(), other.blendProfiles_.View());
+}
+
+bool SkeletonModel::HasSameItems(const SkeletonModel& other) const noexcept {
     if (hasSkeleton_ != other.hasSkeleton_ || items_.Size() != other.items_.Size() ||
-        StringView::CompareBytes(text_.View(), other.text_.View()) != 0 ||
-        !AreSameBlendProfiles(blendProfiles_.View(), other.blendProfiles_.View())) {
+        StringView::CompareBytes(text_.View(), other.text_.View()) != 0) {
         return false;
     }
 

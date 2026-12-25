@@ -103,6 +103,7 @@ Result<void> SkeletonState::SetLodBones(Span<const Name> required,
     weightedBones_ = Move(nextWeighted);
     hasLodBones_ = true;
     model_.SetLodBones(required, weighted);
+    ++itemsRevision_;
     modelChanged_.Broadcast();
     return Result<void>::Success();
 }
@@ -110,6 +111,7 @@ Result<void> SkeletonState::SetLodBones(Span<const Name> required,
 void SkeletonState::SetSocketFilter(SkeletonSocketFilter filter) noexcept {
     if (filter != socketFilter_) {
         socketFilter_ = filter;
+        ++itemsRevision_;
         modelChanged_.Broadcast();
     }
 }
@@ -159,6 +161,10 @@ void SkeletonState::Refresh() noexcept {
     const bool previewed = DropPreview();
     const bool changed = !next.IsSame(model_);
     if (changed) {
+        if (!next.HasSameItems(model_)) {
+            ++itemsRevision_;
+        }
+
         model_ = Move(next);
         selection_.KeepIn(model_);
     }

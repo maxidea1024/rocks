@@ -108,7 +108,9 @@ Result<void> SkeletonTree::Initialize() noexcept {
         return ready;
     }
 
-    if (auto heard = args_.state->OnModelChanged().TryAddRaw(this, &SkeletonTree::Sync); !heard) {
+    if (auto heard =
+            args_.state->OnModelChanged().TryAddRaw(this, &SkeletonTree::HandleModelChanged);
+        !heard) {
         return Result<void>::Failure(heard.Error());
     }
 
@@ -195,6 +197,7 @@ void SkeletonTree::Disconnect() noexcept {
         rename_.Cancel();
         blendRename_.Cancel();
         CancelEditing();
+        CancelBlendCells();
     }
 }
 
@@ -264,6 +267,7 @@ void SkeletonTree::Sync() noexcept {
         return;
     }
 
+    itemsRevision_ = State().ItemsRevision();
     syncing_ = true;
     if (auto collected = Collect(); !collected) {
         WarnTree(collected, "read the bones and sockets");
@@ -271,8 +275,11 @@ void SkeletonTree::Sync() noexcept {
         (void)filter_.Apply(SkeletonModel(allocator_), {});
     }
 
-    // 행을 반납하면 초점을 잃은 칸이 확정한다. 고치던 소켓이 없어졌을 수도 있으므로 먼저 버린다.
+    // 행을 반납하면 초점을 잃은 칸이 확정한다. 고치던 소켓이나 본이 없어졌을 수도 있으므로 먼저
+    // 버린다.
     CancelEditing();
+    CancelBlendCells();
+    DropMissingBlendProfile();
     SyncBlendHeader();
     ApplyExpansion();
     tree_->Refresh();

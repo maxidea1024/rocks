@@ -53,6 +53,8 @@ public:
     void SyncBlendProfile() noexcept;
     // 고치던 이름을 확정하지 않고 닫는다.
     void CancelEditing() noexcept;
+    // 고치던 블렌드 프로필 값을 확정하지 않고 버린다.
+    void CancelBlend() noexcept;
 
     const ui::TableItem& Item() const noexcept {
         return item_;

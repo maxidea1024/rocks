@@ -145,9 +145,12 @@ Result<void> HeaderColumnCell::AddMenuButton() noexcept {
     }
 
     if (ready && content_) {
-        // 글자나 요소가 남은 폭을 채워 단추를 오른쪽 끝으로 민다.
+        // 칸이 남은 폭을 채워 단추를 오른쪽 끝으로 민다. 가운데나 끝에 맞춘 열은 그 안에서 맞춘다.
         ready = row_->SetSlotLayout(
-            *content_, {.rule = StackSizeRule::Fill, .alignment = StackAlignment::Center});
+            *content_,
+            {.rule = StackSizeRule::Fill,
+             .alignment = StackAlignment::Center,
+             .mainAlignment = align_ == StackAlignment::Start ? StackAlignment::Fill : align_});
         if (!ready) {
             (void)row_->RemoveSlot(*menu.Value());
         }

@@ -6,6 +6,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -106,11 +107,29 @@ Result<void> SkeletonBlendCell::Bind(const Shown& shown) noexcept {
     return Show();
 }
 
+void SkeletonBlendCell::CancelEditing() noexcept {
+    if (!box_ || committing_ || (!box_->IsDragging() && !box_->IsEditing())) {
+        return;
+    }
+
+    discarding_ = true;
+    if (ui::Application* const application = ui::Application::Find(*this); application != nullptr) {
+        application->ReleaseInputForSubtree(*box_);
+    }
+
+    WarnCell(Show());
+}
+
+bool SkeletonBlendCell::IsTyping() const noexcept {
+    return box_ && box_->IsEditing();
+}
+
 Result<void> SkeletonBlendCell::Show() noexcept {
     if (box_->IsDragging() || box_->IsEditing()) {
         return Result<void>::Success();
     }
 
+    discarding_ = false;
     active_ = shown_;
     const bool weight = active_.mode == BoneBlendProfileMode::WeightFactor;
     auto shown = box_->SetSliderRange(weight ? WeightSliderMin : TimeSliderMin,
@@ -120,11 +139,15 @@ Result<void> SkeletonBlendCell::Show() noexcept {
 
 void SkeletonBlendCell::HandleCommitted(double value, ui::SpinCommitReason reason) noexcept {
     const float scale = static_cast<float>(value);
-    if (!canceled_ && scale != active_.scale) {
+    if (!canceled_ && !discarding_ && scale != active_.scale) {
         // 쓰는 동안 행이 다시 묶일 수 있다.
         const Shown edited = active_;
+        // Enter 뒤에 초점을 놓으면 같은 값이 다시 온다. 거절된 값도 한 번만 알린다.
+        active_.scale = scale;
+        committing_ = true;
         const bool written = args_.onCommitted.Execute(edited.profile, edited.joint, scale,
                                                        reason == ui::SpinCommitReason::Spin);
+        committing_ = false;
         // 다시 묶이기 전에 옛 값이 보이지 않게 한다. 거절된 값은 되돌린다.
         if (written && shown_.profile == edited.profile && shown_.joint == edited.joint) {
             shown_.scale = scale;

@@ -1,6 +1,7 @@
 #include "SkeletonTree.h"
 
 #include "../EditorMeshLog.h"
+#include "SkeletonBlendCell.h"
 #include "SkeletonBlendHeader.h"
 #include "SkeletonBlendProfiles.h"
 #include "SkeletonEditing.h"
@@ -125,17 +126,63 @@ const BoneBlendProfile* SkeletonTree::PickedBlendProfile() const noexcept {
 }
 
 void SkeletonTree::PickBlendProfile(Name profile) noexcept {
+    // 앞에 고른 프로필의 이름 칸을 기다리고 있었으면 열지 않는다.
+    blendRename_.Cancel();
     blendProfile_ = profile;
     if (!profile.IsNone()) {
         ShowBlendColumn();
     }
 
     SyncBlendHeader();
+    SyncBlendCells();
+}
+
+void SkeletonTree::SyncBlendCells() noexcept {
     for (usize index = 0; tree_ && index < tree_->RowCount(); ++index) {
         if (auto* row = ui::ElementCast<SkeletonTreeRow>(tree_->ChildAt(index)); row != nullptr) {
             row->SyncBlendProfile();
         }
     }
+}
+
+void SkeletonTree::HandleModelChanged() noexcept {
+    if (!tree_ || State().ItemsRevision() != itemsRevision_) {
+        Sync();
+        return;
+    }
+
+    // 이름 칸은 실행 취소로 없어진 프로필의 것일 수 있어 버린다. 남은 프로필의 치던 값은 그대로
+    // 두고 사용자가 확정한다.
+    blendHeader_->Cancel();
+    DropMissingBlendProfile();
+    SyncBlendHeader();
+    SyncBlendCells();
+}
+
+void SkeletonTree::DropMissingBlendProfile() noexcept {
+    if (!blendProfile_.IsNone() && PickedBlendProfile() == nullptr) {
+        blendRename_.Cancel();
+        CancelBlendCells();
+    }
+}
+
+void SkeletonTree::CancelBlendCells() noexcept {
+    for (usize index = 0; tree_ && index < tree_->RowCount(); ++index) {
+        if (auto* row = ui::ElementCast<SkeletonTreeRow>(tree_->ChildAt(index)); row != nullptr) {
+            row->CancelBlend();
+        }
+    }
+}
+
+bool SkeletonTree::IsTypingBlend() const noexcept {
+    for (usize index = 0; tree_ && index < tree_->RowCount(); ++index) {
+        const auto* row = ui::ElementCast<SkeletonTreeRow>(tree_->ChildAt(index));
+        if (row != nullptr && row->Blend() != nullptr && row->Blend()->IsTyping()) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void SkeletonTree::ShowBlendColumn() noexcept {

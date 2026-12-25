@@ -10,6 +10,9 @@
 #include <Base/InitializerList.h>
 #include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Lists/HeaderRow.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Text/TextLabel.h>
 
 // Skeleton Tree 탭의 "Blend Profile" 열 시험이다(Docs/Design/MeshEditor 17.9절 MX9e3): 머리글의
@@ -22,6 +25,9 @@ using enum ui::PointerEventType;
 using Mode = BoneBlendProfileMode;
 
 namespace {
+
+// 칸의 폭보다 훨씬 멀다. 끄는 한 픽셀은 칸의 폭이 아니라 정해진 걸음만큼 채운다.
+constexpr float FarDrag = 5000.0f;
 
 struct BlendBench : SocketTreeBench {
     BlendBench() noexcept {
@@ -117,6 +123,30 @@ struct BlendBench : SocketTreeBench {
         return enabled;
     }
 
+    // 거르기 메뉴의 "Blend Profiles"가 채우는 항목 text를 부른다. 열이 숨어 있어도 된다.
+    bool RunFilter(StringView text) noexcept {
+        auto context = ui::MenuContext::ForElement(assets.scene.allocator, Tree(),
+                                                   assets.scene.shaper, HeaderMenu());
+        if (!context) {
+            return false;
+        }
+
+        ui::MenuBuilder menu(context.Value(), &HeaderMenu());
+        if (!Tree().FillBlendMenu(menu)) {
+            return false;
+        }
+
+        auto panel = menu.MakePanel();
+        ui::MenuRow* const row = panel ? Entry(panel.Value().Get(), text) : nullptr;
+        const bool enabled = row != nullptr && row->IsEnabled();
+        if (enabled) {
+            row->Invoke();
+            Frames();
+        }
+
+        return enabled;
+    }
+
     // "+" 메뉴의 항목 text를 부른다.
     bool RunNew(StringView text) noexcept {
         auto menu = Panel().MakeNewMenu();
@@ -155,6 +185,18 @@ struct BlendBench : SocketTreeBench {
         Send(Down, start);
         Send(Move, start + Vec2{offset > 0.0f ? 10.0f : -10.0f, 0.0f});
         Send(Move, start + Vec2{offset, 0.0f});
+    }
+
+    // 칸을 눌러 글 모드로 열고 text로 바꿔 친다. 확정하지 않는다.
+    bool TypeCell(const ui::SpinBox& box, StringView text) noexcept {
+        Click(box);
+        if (!box.IsEditing() || box.Editor() == nullptr) {
+            return false;
+        }
+
+        box.Editor()->SelectAllText();
+        Type(text);
+        return true;
     }
 
     void ReleaseCell(const ui::SpinBox& box, float offset) noexcept {
@@ -223,7 +265,7 @@ TEST(SkeletonBlendColumn_Menu) {
     CHECK(!bench.Tree().IsBlendColumnShown());
     CHECK(bench.HeaderMenuItems().View() ==
           StringView("Slow|Fast|Upper|Add Time Blend Profile|Add Weight Blend Profile"));
-    REQUIRE(bench.RunHeader("Fast"));
+    REQUIRE(bench.RunFilter("Fast"));
     CHECK(bench.Tree().IsBlendColumnShown() && bench.IsPickedProfile("Fast") &&
           bench.HeaderShows("Fast"));
     CHECK(bench.HeaderMenuItems().View() ==
@@ -292,28 +334,28 @@ TEST(SkeletonBlendColumn_Cells) {
 
     // 끝까지 끌면 범위의 끝이다. 놓을 때 한 번 쓴다.
     ui::SpinBox& spine = *bench.Cell("spine")->Box();
-    bench.DragCell(spine, -400.0f);
+    bench.DragCell(spine, -FarDrag);
     REQUIRE(spine.IsDragging());
     CHECK(spine.Value() == 0.0 && bench.Unchanged() && bench.Scale("Time", "spine") == 1.0f);
-    bench.ReleaseCell(spine, -400.0f);
+    bench.ReleaseCell(spine, -FarDrag);
     CHECK(bench.Recorded("Modify Blend Profile Value") && bench.Scale("Time", "spine") == 0.0f &&
           bench.Scale("Time", "hand") == 1.0f && bench.CellShows("spine", 0.0));
 
     bench.Pick("Weight");
     CHECK(bench.CellShows("spine", 1.0));
     ui::SpinBox& hand = *bench.Cell("hand")->Box();
-    bench.DragCell(hand, 400.0f);
+    bench.DragCell(hand, FarDrag);
     REQUIRE(hand.IsDragging() && hand.Value() == 10.0);
-    bench.ReleaseCell(hand, 400.0f);
+    bench.ReleaseCell(hand, FarDrag);
     CHECK(bench.Recorded("Modify Blend Profile Value") && bench.Scale("Weight", "hand") == 10.0f &&
           bench.Scale("Time", "hand") == 1.0f);
 
     // Esc로 그만둔 끌기는 기록하지 않고 앞의 값을 보인다.
-    bench.DragCell(hand, -400.0f);
+    bench.DragCell(hand, -FarDrag);
     REQUIRE(hand.IsDragging() && hand.Value() == 1.0);
     bench.Press(input::Key::Escape);
     CHECK(!hand.IsDragging() && bench.Unchanged() && bench.CellShows("hand", 10.0));
-    bench.ReleaseCell(hand, -400.0f);
+    bench.ReleaseCell(hand, -FarDrag);
     CHECK(bench.Unchanged() && bench.CellShows("hand", 10.0));
 
     REQUIRE(bench.Undo());
@@ -327,30 +369,90 @@ TEST(SkeletonBlendColumn_Types) {
             bench.Make("Other", Mode::TimeFactor));
     bench.Pick("Time");
     ui::SpinBox& hand = *bench.Cell("hand")->Box();
-    const auto type = [&](StringView text) noexcept {
-        bench.Click(hand);
-        if (!hand.IsEditing() || hand.Editor() == nullptr) {
-            return false;
-        }
-
-        hand.Editor()->SelectAllText();
-        bench.Type(text);
-        return true;
-    };
-    REQUIRE(type("2.5"));
+    REQUIRE(bench.TypeCell(hand, "2.5"));
     bench.Press(input::Key::Enter);
     CHECK(!hand.IsEditing() && bench.Recorded("Set Blend Profile Value") &&
           bench.Scale("Time", "hand") == 2.5f && bench.CellShows("hand", 2.5));
-    REQUIRE(type("2.5"));
+    REQUIRE(bench.TypeCell(hand, "2.5"));
     bench.Press(input::Key::Enter);
     CHECK(bench.Unchanged());
 
-    REQUIRE(type("0.5"));
+    REQUIRE(bench.TypeCell(hand, "0.5"));
     bench.Pick("Other");
     REQUIRE(bench.app.SetFocus(SectionTestUser, *bench.Panel().Search()));
     bench.Frames();
     CHECK(bench.Recorded("Set Blend Profile Value") && bench.Scale("Time", "hand") == 0.5f &&
           bench.Scale("Other", "hand") == 1.0f && bench.CellShows("hand", 1.0));
+}
+
+// 값을 써도 행을 다시 만들지 않는다. 화살표 키를 이어서 누를 수 있고, 값을 치다가 다른 칸을 누르면
+// 앞의 값을 쓰면서 새 칸의 누름도 산다.
+TEST(SkeletonBlendColumn_KeepsInput) {
+    BlendBench bench;
+    REQUIRE(bench.ready && bench.Make("Time", Mode::TimeFactor));
+    bench.Pick("Time");
+    ui::SpinBox& hand = *bench.Cell("hand")->Box();
+    ui::SpinBox& spine = *bench.Cell("spine")->Box();
+    REQUIRE(bench.app.SetFocus(SectionTestUser, hand));
+    bench.Press(input::Key::Down);
+    CHECK(bench.Recorded("Set Blend Profile Value"));
+    const float first = bench.Scale("Time", "hand");
+    bench.Press(input::Key::Down);
+    CHECK(bench.Recorded("Set Blend Profile Value") && first < 1.0f &&
+          bench.Scale("Time", "hand") < first);
+
+    REQUIRE(bench.TypeCell(hand, "0.25"));
+    bench.Send(Down, TreeBench::CenterOf(spine));
+    bench.Frames();
+    CHECK(bench.Recorded("Set Blend Profile Value") && bench.Scale("Time", "hand") == 0.25f);
+    REQUIRE(bench.Cell("spine") != nullptr && bench.Cell("spine")->Box() == &spine);
+    bench.Send(Move, TreeBench::CenterOf(spine) - Vec2{10.0f, 0.0f});
+    bench.Frames();
+    bench.Send(Move, TreeBench::CenterOf(spine) - Vec2{FarDrag, 0.0f});
+    CHECK(spine.IsDragging());
+    bench.ReleaseCell(spine, -FarDrag);
+    CHECK(bench.Recorded("Modify Blend Profile Value") && bench.Scale("Time", "spine") == 0.0f &&
+          bench.CellShows("hand", 0.25));
+}
+
+// 치던 값은 프로필이나 행이 없어지면 버리고, 프로필만 바뀌면 남는다. 거절된 값은 한 번만 알린다.
+TEST(SkeletonBlendColumn_DropsTypedValue) {
+    BlendBench bench;
+    REQUIRE(bench.ready && bench.Make("Time", Mode::TimeFactor));
+    bench.Pick("Time");
+    REQUIRE(bench.TypeCell(*bench.Cell("hand")->Box(), "0.5"));
+    REQUIRE(bench.Undo());
+    CHECK(bench.Unchanged() && bench.Tree().PickedBlendProfile() == nullptr &&
+          bench.Cell("hand") == nullptr);
+    REQUIRE(bench.assets.Redo());
+    bench.Frames();
+    bench.records = bench.UndoCount();
+    REQUIRE(bench.CellShows("hand", 1.0));
+
+    // 다른 프로필이 생겨도 치던 값은 남아 확정할 수 있다.
+    REQUIRE(bench.TypeCell(*bench.Cell("hand")->Box(), "0.5") &&
+            bench.Make("Other", Mode::TimeFactor));
+    REQUIRE(bench.Cell("hand")->Box()->IsEditing());
+    bench.Press(input::Key::Enter);
+    CHECK(bench.Recorded("Set Blend Profile Value") && bench.Scale("Time", "hand") == 0.5f);
+
+    // 행을 다시 만들면 버린다.
+    REQUIRE(bench.TypeCell(*bench.Cell("hand")->Box(), "0.75"));
+    bench.State().SetSocketFilter(editor::SkeletonSocketFilter::None);
+    bench.Frames();
+    CHECK(bench.Unchanged() && bench.CellShows("hand", 0.5) &&
+          !bench.Cell("hand")->Box()->IsEditing());
+
+    // 값을 치는 동안의 키는 트리의 명령이 아니다(고른 가상 본의 이름 칸을 열지 않는다).
+    REQUIRE(bench.State().Selection().SelectOne(
+        bench.assets.Ref(SkeletonItemKind::VirtualBone, "VB hand")));
+    bench.Frames();
+    REQUIRE(bench.TypeCell(*bench.Cell("hand")->Box(), "0.75"));
+    REQUIRE(bench.State().Selection().SelectOne(
+        bench.assets.Ref(SkeletonItemKind::VirtualBone, "VB hand")));
+    bench.Press(input::Key::F2);
+    CHECK(bench.Cell("hand")->Box()->IsEditing() && !bench.Tree().IsEditingName());
+    bench.Press(input::Key::Escape);
 }
 
 // 실행 취소로 없어진 프로필은 고르지 않은 것으로 보이고, 다시 생기면 다시 고른 것이 된다.

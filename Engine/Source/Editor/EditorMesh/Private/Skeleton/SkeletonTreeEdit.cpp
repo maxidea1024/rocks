@@ -319,8 +319,8 @@ ui::PointerReply SkeletonTree::OnPointerEvent(const ui::PointerEvent& event) noe
 }
 
 ui::KeyReply SkeletonTree::OnKeyEvent(const ui::KeyEvent& key) noexcept {
-    // 이름을 고치는 동안의 키는 글의 것이다.
-    if (!IsEditingName() && args_.commands->ProcessKey(key)) {
+    // 이름이나 값을 치는 동안의 키는 글의 것이다.
+    if (!IsEditingName() && !IsTypingBlend() && args_.commands->ProcessKey(key)) {
         return ui::KeyReply::Handled();
     }
 

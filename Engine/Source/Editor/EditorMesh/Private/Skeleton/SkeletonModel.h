@@ -114,6 +114,8 @@ public:
 
     // 보이는 값이 모두 같은지다.
     bool IsSame(const SkeletonModel& other) const noexcept;
+    // 블렌드 프로필 말고 보이는 값이 모두 같은지다(같으면 트리의 행도 같다).
+    bool HasSameItems(const SkeletonModel& other) const noexcept;
 
     Span<const SkeletonItem> Items() const noexcept {
         return items_.View();
