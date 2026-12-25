@@ -475,7 +475,6 @@ private:
     StringView StateNameAt(const StateTreeActiveStates& path, uint32 index) const noexcept;
     void AppendPath(FixedStringBuilder& out, const StateTreeActiveStates& path) const noexcept;
     static StringView Indent(uint32 depth) noexcept;
-    static StringView RunStatusName(StateTreeRunStatus status) noexcept;
     static StringView ChangeTypeName(StateTreeStateChangeType type) noexcept;
 
     // ---- StateTreeExecutionData.cpp (6.6절)

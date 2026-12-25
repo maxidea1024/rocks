@@ -75,7 +75,7 @@ bool StateTreeExecutionCore::CompleteLinkedState(uint32& pathEnd) noexcept {
     Log::Debug(LogStateTree, "Completed subtree of state '{State}' from state '{Source}': {Status}",
                StateNameAt(active, linked),
                hasSource ? StateNameAt(active, source) : StringView("(global)"),
-               RunStatusName(status));
+               StateTreeRunStatusName(status));
     StateTasksStatus(linked).SetCompletionStatus(StateTreeToTaskStatus(status));
     state_.hasPendingCompletedState = true;
     state_.lastTickStatus = status;

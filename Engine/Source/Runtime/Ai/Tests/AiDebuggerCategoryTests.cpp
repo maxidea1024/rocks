@@ -486,4 +486,28 @@ TEST(AiDebugger_ShowsMissingParts) {
     CHECK(panel.LineCount() == 1 && panel.Says(0, "Brain: {}", name.View()));
 }
 
+// AiController의 brain이 없으면 대상에 붙은 brain을 본다.
+TEST(AiDebugger_ShowsTheBrainOfTheTarget) {
+    MoveFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const MoveAgent agent = SpawnMoveAgent(world, Vec3d());
+    REQUIRE(!agent.pawn.IsNull());
+    const auto own = world.AddComponent<BehaviorTreeComponent>(agent.pawn);
+    REQUIRE(own);
+    DebuggerPanel panel("BehaviorTree");
+    panel.Collect(world, agent.pawn);
+    const NameOf ownName(world, own.Value());
+    CHECK(panel.Says(0, "Brain: {}", ownName.View()));
+
+    const auto controlling = world.AddComponent<BehaviorTreeComponent>(agent.ai);
+    REQUIRE(controlling);
+    REQUIRE(world.With<AiController>(agent.ai, [&](AiController& value) noexcept {
+        return value.SetBrain(controlling.Value());
+    }));
+    panel.Collect(world, agent.pawn);
+    const NameOf controllingName(world, controlling.Value());
+    CHECK(panel.Says(0, "Brain: {}", controllingName.View()));
+}
+
 } // namespace rocks::test::ai_bt_run::bt_move_test::ai_debugger_category_tests_file

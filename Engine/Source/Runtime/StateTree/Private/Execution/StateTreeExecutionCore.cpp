@@ -635,21 +635,6 @@ StringView StateTreeExecutionCore::Indent(uint32 depth) noexcept {
                       (depth < limit ? depth : limit) * StateTreeLogIndentSize);
 }
 
-StringView StateTreeExecutionCore::RunStatusName(StateTreeRunStatus status) noexcept {
-    switch (status) {
-    case StateTreeRunStatus::Running:
-        return "Running";
-    case StateTreeRunStatus::Stopped:
-        return "Stopped";
-    case StateTreeRunStatus::Succeeded:
-        return "Succeeded";
-    case StateTreeRunStatus::Failed:
-        return "Failed";
-    default:
-        return "Unset";
-    }
-}
-
 StringView StateTreeExecutionCore::ChangeTypeName(StateTreeStateChangeType type) noexcept {
     switch (type) {
     case StateTreeStateChangeType::Changed:

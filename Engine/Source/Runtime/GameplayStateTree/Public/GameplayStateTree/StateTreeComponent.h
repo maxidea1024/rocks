@@ -134,6 +134,9 @@ public:
         return paused_;
     }
 
+    // DescribeStateTree의 글이다. 멈춰 두었으면 앞에 "Paused", 에셋을 기다리면 "Loading"이 온다.
+    Result<void> DescribeLogic(String& out) const noexcept override;
+
     // 노드 콜백 안이거나 약한 실행 문맥이 일하는 중인지다. 그동안은 tree를 바꾸거나 시작할 수 없다.
     bool IsUpdating() const noexcept {
         return data_.ExecutionState().phase != StateTreeUpdatePhase::Unset;

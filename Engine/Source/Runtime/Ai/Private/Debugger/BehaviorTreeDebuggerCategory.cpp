@@ -71,6 +71,11 @@ void BehaviorTreeDebuggerCategory::Collect(const GameplayDebuggerContext& contex
                                        blackboard = value.Blackboard();
                                    });
     if (brain.IsNull()) {
+        // 문이나 상자처럼 Controller 없이 판단하는 Actor다.
+        brain = world.FindComponent<BrainComponent>(context.target);
+    }
+
+    if (brain.IsNull()) {
         out.Line().Text("Brain: ").Value("none");
         return;
     }

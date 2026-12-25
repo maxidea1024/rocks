@@ -87,7 +87,7 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
     if (globalResult != StateTreeTaskStatus::Running) {
         const StateTreeRunStatus globalRun = StateTreeToRunStatus(globalResult);
         Log::Debug(LogStateTree, "Global tasks completed ({Status}), stopping the tree",
-                   RunStatusName(globalRun));
+                   StateTreeRunStatusName(globalRun));
         RequestStop(globalRun);
     } else if (enabledTasks == 0 && stateResult == StateTreeRunStatus::Running &&
                !calledCompleted) {

@@ -5,6 +5,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <GameplayStateTree/StateTreeActorContext.h>
 #include <GameplayStateTree/StateTreeAiComponent.generated.h>
@@ -17,6 +18,7 @@
 #include <GameplayStateTree/StateTreeComponentSchema.h>
 #include <GameplayStateTree/StateTreeDebugSubsystem.h>
 #include <Object/ObjectRegistry.h>
+#include <StateTree/Execution/DescribeStateTree.h>
 #include <StateTree/Execution/StateTreeExecutionContext.h>
 #include <StateTree/Execution/StateTreeStartParameters.h>
 #include <World/Actor.generated.h>
@@ -312,6 +314,30 @@ StateTreeRunStatus StateTreeComponent::FinishUpdate(StateTreeExecutionContext& c
 
     ApplySchedule(context.NextScheduledTick());
     return result;
+}
+
+Result<void> StateTreeComponent::DescribeLogic(String& out) const noexcept {
+    StringBuilder<> text(linkedTrees_.GetAllocator());
+    if (paused_) {
+        text.Append("Paused\n");
+    }
+
+    if (IsLoadPending()) {
+        text.Append("Loading\n");
+    }
+
+    if (data_.Template() == nullptr && tree_) {
+        // 시작 전이라 실행 data가 아직 없다.
+        text.AppendFormat("Status: Not running\nState tree: {}\n", tree_->AssetName());
+    } else {
+        DescribeStateTree(data_, text);
+    }
+
+    if (auto built = text.Status(); !built) {
+        return built;
+    }
+
+    return out.TryAppend(text.View());
 }
 
 void StateTreeComponent::StopLogic(StringView reason) noexcept {

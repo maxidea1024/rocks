@@ -70,7 +70,7 @@ UE는 통로의 다각형을 `ai.debug.DrawPaths`와 관계없이 그린다. 여
 
 ## 15.4 BehaviorTree 항목
 
-brain이 없으면 `Brain: none` 한 줄이다. 있으면 왼쪽 단의 첫 줄이 brain의 이름이고, 그 아래가 `BrainComponent::DescribeLogic`의 글이다. behavior tree가 아닌 brain도 같은 함수를 구현하면 나온다. 오른쪽 단(x 600)은 blackboard다.
+brain은 대상을 조종하는 `AiController`의 것이고, 없으면 대상 Actor에 붙은 것이다(StateTree로 도는 문처럼 Controller가 없는 Actor — [게임플레이 디버거](../GameplayDebugger/04-SystemCategories.ko.md) 4.2절). 둘 다 없으면 `Brain: none` 한 줄이다. 있으면 왼쪽 단의 첫 줄이 brain의 이름이고, 그 아래가 `BrainComponent::DescribeLogic`의 글이다. behavior tree가 아닌 brain도 같은 함수를 구현하면 나온다. 오른쪽 단(x 600)은 blackboard다.
 
 - `BehaviorTreeComponent::DescribeLogic`은 쌓인 트리마다 `Behavior tree: 이름`을 쓰고, 뿌리에서 활성 노드까지 한 줄씩 쓴다. 줄은 `순번. 노드 이름 [설정 설명], 실행 값`이다(UE `GetRuntimeDescription`).
 - 활성 decorator와 service를 그 뒤에 `* `로 표시해 쓴다. UE의 항목에는 없다. 남은 cooldown이나 시간 제한 같은 실행 값은 대부분 이 노드들에 있어서, 조상 노드만 쓰면 보이지 않는다.

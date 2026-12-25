@@ -83,6 +83,28 @@ TEST(StateTreeComponent_StartsWhenAsked) {
     CHECK(log.Size() == calls);
 }
 
+// 게임플레이 디버거에 보이는 글이다. tree의 글 자체는 StateTreeDescribe 시험이 본다.
+TEST(StateTreeComponent_DescribesItsLogic) {
+    BrainScene<> scene;
+    REQUIRE(!scene.tree.Task(scene.tree.root, "T").IsNull());
+    REQUIRE(scene.Open());
+    const auto says = [&](StringView first, StringView last) noexcept {
+        return scene.On([&](StateTreeComponent& value) noexcept {
+            SystemAllocator allocator;
+            String text(allocator);
+            return value.DescribeLogic(text).IsOk() && text.View().StartsWith(first) &&
+                   text.View().EndsWith(last);
+        });
+    };
+    CHECK(says("State tree: none\n", "none\n"));
+    REQUIRE(scene.Set());
+    CHECK(says("Status: Not running\nState tree: ", "\n"));
+    scene.Start();
+    CHECK(says("Status: Running\nState tree: ", "\n  task: T\n"));
+    scene.Do([](StateTreeComponent& value) noexcept { value.PauseLogic("test"); });
+    CHECK(says("Paused\nStatus: Running\n", "\n  task: T\n"));
+}
+
 TEST(StateTreeComponent_SetStateTree) {
     state_tree_test::TreeLogs logs(LogLevel::Warning);
     LogInstallScope installed(logs.logs);
