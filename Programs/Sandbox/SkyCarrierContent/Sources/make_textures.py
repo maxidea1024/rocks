@@ -222,6 +222,21 @@ def skin():
     save("T_Skin_Normal", normal_map(height * 0.5, tile))
 
 
+def trim():
+    """Soft moulded lining of a cockpit: leather grain, barely lighter where it is touched, 0.5 m tile."""
+    tile, rng = .5, np.random.default_rng(131)
+    fx, fy = np.meshgrid(np.fft.rfftfreq(N) * N, np.fft.fftfreq(N) * N)
+    def band(centre, wide):
+        v = np.fft.irfft2(np.fft.rfft2(rng.standard_normal((N, N))) * np.exp(-((np.hypot(fx, fy) - centre) / wide) ** 2), (N, N))
+        return (v / v.std()).astype(np.float32)
+    grain = np.clip(np.abs(band(150, 45)) * 1.1, 0, 1) ** .6 + .10 * band(420, 120)      # pebbles between fine creases
+    broad, blot = noise(rng, 1.7), noise(rng, 1.1)
+    base = .80 + .08 * (grain - .8) + .07 * (broad - .5)
+    save("T_Trim_BaseColor", np.dstack([base, base, base]), 2)
+    save("T_Trim_ORM", np.dstack([np.clip(.72 + .35 * grain, 0, 1), np.clip(.70 - .07 * (grain - .8) + .10 * (blot - .5), 0, 1), np.zeros_like(base)]), 2)
+    save("T_Trim_Normal", normal_map(.00016 * grain, tile), 2)
+
+
 STENCIL_FONT = pathlib.Path(__file__).resolve().parents[4] / "Engine/Source/ThirdParty/TestFontRoboto/roboto-3-classic-v3.016/hinted/static/Roboto-Bold.ttf"
 RIM_LENGTH, RIM_WIDTH = 6.4, 3.2                        # metres of the largest lift duct: an eighth of its rim, and across it
 
@@ -340,6 +355,6 @@ def wear():
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     with ThreadPoolExecutor(2) as pool:
-        for job in [pool.submit(f) for f in (hull, deck, mech, skin, drone, rim, wear)]:
+        for job in [pool.submit(f) for f in (hull, deck, mech, skin, trim, drone, rim, wear)]:
             job.result()
     print("textures", N, sorted(p.name for p in OUT.glob("*.png")))

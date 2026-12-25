@@ -34,7 +34,7 @@ from make_showcase import (Graph, ABS_SINE_MEAN, CARBON_WEAVE_DETAIL, asset_id, 
 
 ROOT = "/Game/SkyCarrier"
 TOOL = os.environ.get("ROCKS_COMMANDLET", str(REPO / "out/dotnet-windows-commandlet-debug/bin/RocksCommandlet.exe"))
-SETS = ("Hull", "Deck", "Mech", "Rim", "Fighter", "Skin", "Drone", "Lifter")
+SETS = ("Hull", "Deck", "Mech", "Rim", "Fighter", "Skin", "Trim", "Drone", "Lifter")
 # The aircraft come in one piece for the deck and in parts for flight: every exported file of these names is a mesh.
 AIRCRAFT = ("SM_CarrierFighter", "SM_ReconDrone", "SM_StrikeDrone", "SM_AssaultLifter")
 MESHES = ("SM_SkyCarrier", "SM_LiftFan_Upper", "SM_LiftFan_Lower", "SM_CarrierTurret", "SM_CarrierTurret_Guns",

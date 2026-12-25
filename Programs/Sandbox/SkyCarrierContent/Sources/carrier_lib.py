@@ -58,6 +58,7 @@ MATERIALS = {
     "LampAmber":    (None, 1, (0.1, 0.1, 0.1), 0, 0.5, (1.0, 0.48, 0.13), 8),
     "LampWhite":    (None, 1, (0.1, 0.1, 0.1), 0, 0.5, (0.70, 0.88, 1.0), 8),
     "LampRed":      (None, 1, (0.1, 0.1, 0.1), 0, 0.5, (1.0, 0.055, 0.03), 8),
+    "CockpitTrim":  ("Trim", .5, (0.050, 0.052, 0.056), 1, 1, None, 0),       # padded lining of the cockpit
     "JetDark":      ("Skin", 4, (0.09, 0.10, 0.115), 1, 1, None, 0),
 }
 
@@ -197,6 +198,33 @@ class Part:
             faces += [self.bm.faces.new(rings[0][::-1]), self.bm.faces.new(rings[1])]
         for f in faces:
             f.material_index = self.slot(mat)
+        return faces
+
+    def tube(self, points, r, mat, sides=12, closed=False):
+        """A round bar bent through the points, without gaps at the bends."""
+        points = [Vector(q) for q in points]
+        if closed:
+            points = points + points[:1]
+        ways = [(b - a).normalized() for a, b in zip(points, points[1:])]
+        rows, side = [], ways[0].orthogonal().normalized()
+        for k, q in enumerate(points):
+            before, after = ways[k - 1] if k else ways[-1] if closed else ways[0], ways[k] if k < len(ways) else ways[0] if closed else ways[-1]
+            way = (before + after).normalized()
+            side = (side - way * side.dot(way)).normalized()
+            up, wide = way.cross(side), 1 / max(.5, way.dot(after))       # a mitred ring is wider across the bend
+            bend = after - before
+            across = (bend - way * bend.dot(way)).normalized() if bend.length > 1e-4 else None
+            ring = []
+            for t in (math.tau * i / sides for i in range(sides)):
+                v = (side * math.cos(t) + up * math.sin(t)) * r
+                ring.append(self.bm.verts.new(q + (v + across * v.dot(across) * (wide - 1) if across else v)))
+            rows.append(ring)
+        slot = self.slot(mat)
+        faces = [self.bm.faces.new((a[i], a[(i + 1) % sides], b[(i + 1) % sides], b[i])) for a, b in zip(rows, rows[1:]) for i in range(sides)]
+        if not closed:
+            faces += [self.bm.faces.new(rows[0][::-1]), self.bm.faces.new(rows[-1])]
+        for f in faces:
+            f.material_index = slot
         return faces
 
     def lathe(self, at, profile, mat, sides=64, closed=False, across=None, turns=8):

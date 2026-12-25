@@ -25,6 +25,7 @@ NOSE_WHEEL, MAIN_WHEEL = (5.35, .33), (-2.35, .42)       # x, tyre radius
 FLOOR = 1.92
 NOSE_BAY = (3.72, 5.46)                                  # stations of the opening for the nose wheel, two columns to each side
 RAMP = (-6.55, -3.10)                                    # stations of the ramp, four columns to each side
+ROLL = .026                                              # radius of the padded lining where it rolls into a window (metres)
 NARROW = .89                                             # the hull tables are drawn a little too wide
 
 
@@ -71,7 +72,12 @@ class Hull:
             k -= self.cells[plate]; plate += 1
         a, b = points[plate], points[plate + 1]; t = k / self.cells[plate]
         normal = Vector((0, (b - a).z, -(b - a).y)).normalized()
-        v = a + (b - a) * t + normal * min(self.crown[plate], .10 * (b - a).length) * 4 * t * (1 - t)
+        swell = min(self.crown[plate], .10 * (b - a).length) * 4
+        if plate == len(self.cells) - 1:                 # the plate that meets its mirror image is level there: no fold along the roof
+            swell = swell * t * (1 - t) ** 2 + (b - a).z * t * t * (1 - t)
+        else:
+            swell *= t * (1 - t)
+        v = a + (b - a) * t + normal * swell
         if out:
             d = v - Vector((v.x, 0, (points[0].z + points[-1].z) / 2))
             v = v + d.normalized() * max(out, -.8 * d.length)
@@ -110,7 +116,6 @@ class Hull:
         grid = [[p.bm.verts.new(self.at(s, j)) for j in range(n)] for s in stations]
         for i, (s0, s1) in enumerate(zip(stations, stations[1:])):
             centre = self.centre((s0 + s1) / 2)
-            inside = self.room and self.room[0] - .01 < s0 and s1 < self.room[1] + .01
             for j in range(n):
                 k, glass = (j + 1) % n, self.pane(s0, s1, j)
                 if any(a < (s0 + s1) / 2 < b and min(j, n - 1 - j) < wide for (a, b), wide in self.holes):
@@ -120,18 +125,6 @@ class Hull:
                 c = f.calc_center_median()
                 if f.normal.dot(c - centre) < 0:
                     f.normal_flip()
-                if not inside:
-                    continue
-                q = [self.at(s0, j, -.07), self.at(s1, j, -.07), self.at(s1, k, -.07), self.at(s0, k, -.07)]
-                middle = sum(q, Vector()) / 4
-                if not glass and middle.z > FLOOR - .2:
-                    quad(p, q, "Carbon", centre)
-                if glass:                                # the reveal between the outer and the inner opening
-                    outer = [self.at(s0, j), self.at(s1, j), self.at(s1, k), self.at(s0, k)]
-                    sides = ((0, 1, self.pane(s0, s1, j - 1)), (2, 3, self.pane(s0, s1, j + 1)), (1, 2, i + 2 < len(stations) and self.pane(s1, stations[i + 2], j)), (3, 0, self.pane(stations[i - 1], s0, j)))
-                    for a, b, open_side in sides:
-                        if not open_side:
-                            quad(p, [outer[a], outer[b], q[b], q[a]], "JetDark", sum(outer, Vector()) / 4)
         for (s0, s1), (lo, hi), _ in self.windows:       # raised frames
             ss = [s for s in stations if s0 - 1e-6 <= s <= s1 + 1e-6]
             closed = hi < self.half                      # a pane that reaches the roof line joins its mirror image
@@ -140,9 +133,74 @@ class Hull:
                 loop = [at(s1, j) for j in range(hi, lo, -1)] + [at(s, lo) for s in ss[::-1]] + [at(s0, j) for j in range(lo + 1, hi + 1)]
                 if closed:
                     loop += [at(s, hi) for s in ss[1:]]
-                for a, b in zip(loop, loop[1:]):
-                    p.cylinder(a, b, .020, "JetDark", sides=8, caps=False)
+                p.tube(loop[:-1] if closed else loop, .020, "JetDark", closed=closed)
+        if self.room:
+            self.lining(p, [s for s in stations if self.room[0] - .01 < s < self.room[1] + .01])
         return grid
+
+    def lining(self, p, stations):
+        """The inner wall: one padded sheet with shared corners, so it shades as a curved surface. Round every window it rolls
+        over into the opening and ends at a rubber seal on the pane."""
+        n, roll = 2 * self.half, [(1 - math.cos(math.radians(a))) for a in (0, 22.5, 45, 67.5, 90)]
+        windows = [(a, b, lo, hi) for (a, b), (l, h), _ in self.windows for lo, hi in ((l, h), (n - h, n - l))]
+        middle_s = (stations[0] + stations[-1]) / 2
+        wide = [(self.at(middle_s, j + 1) - self.at(middle_s, j)).length for j in range(n)]
+        def cuts(lo, hi, size, first, last):
+            """Places between two columns or stations, close together where the sheet rolls over an edge."""
+            near = [min(.5, ROLL * q / size) for q in roll]
+            t = {0.0, .5, 1.0} | ({round(q, 5) for q in near} if first else set()) | ({round(1 - q, 5) for q in near} if last else set())
+            return [lo + (hi - lo) * q for q in sorted(t)]
+        rows, columns = [stations[0]], [0.0]
+        for a, b in zip(stations, stations[1:]):
+            rows += cuts(a, b, b - a, any(abs(a - e) < 1e-6 for w in windows for e in w[:2]), any(abs(b - e) < 1e-6 for w in windows for e in w[:2]))[1:]
+        for j in range(n):
+            columns += cuts(j, j + 1, wide[j], any(j == e for w in windows for e in w[2:]), any(j + 1 == e for w in windows for e in w[2:]))[1:]
+        reach = [0.0]                                    # metres round the section, for the texture
+        for a, b in zip(columns, columns[1:]):
+            reach.append(reach[-1] + (self.at(middle_s, b) - self.at(middle_s, a)).length)
+        def depth(s, j):
+            across = wide[int(j) % n]
+            d = min(math.hypot(max(a - s, 0, s - b), max(lo - j, 0, j - hi) * across) for a, b, lo, hi in windows)
+            return .050 + ROLL * math.sqrt(1 - (1 - min(1, d / ROLL)) ** 2)
+        def wall(i, k):
+            if (i, k) not in made:
+                s, j = rows[i], columns[k]; out = -depth(s, j)
+                made[i, k] = p.bm.verts.new((self.at(s, j - .6, out) + self.at(s, j, out) * 2 + self.at(s, j + .6, out)) / 4)
+            return made[i, k]
+        def skin(i, k, share):
+            """Point between the edge of the skin and the lining; the skin is straight between its own corners."""
+            if (i, k, share) not in made:
+                s, j = rows[i], columns[k]; low = max(0, min(len(stations) - 2, sum(q <= s for q in stations) - 1)); j0 = math.floor(j)
+                u, w = (s - stations[low]) / (stations[low + 1] - stations[low]), j - j0
+                a, b = [self.at(q, j0).lerp(self.at(q, j0 + 1), w) for q in stations[low:low + 2]]
+                made[i, k, share] = p.bm.verts.new(a.lerp(b, u).lerp(wall(i, k).co, share))
+            return made[i, k, share]
+        made, walls, count = {}, [], len(columns) - 1
+        is_open = lambda i, k: 0 <= i < len(rows) - 1 and any(a < (rows[i] + rows[i + 1]) / 2 < b and lo < (columns[k % count] + columns[k % count + 1]) / 2 < hi for a, b, lo, hi in windows)
+        for i in range(len(rows) - 1):
+            for k in range(count):
+                if not is_open(i, k):
+                    q = [(i, k), (i + 1, k), (i + 1, (k + 1) % count), (i, (k + 1) % count)]
+                    if sum(self.at(rows[a], columns[b]).z for a, b in q) / 4 > FLOOR - .2:
+                        f = p.bm.faces.new([wall(*c) for c in q]); f.material_index = p.slot("CockpitTrim"); f.normal_update(); walls.append(f)
+                        p.unwrapped[f] = {wall(*c): (rows[c[0]] / .5, reach[k + (1 if e in (2, 3) else 0)] / .5) for e, c in enumerate(q)}
+                    continue
+                for a, b, beside in (((i, k), (i + 1, k), (i, k - 1)), ((i, k + 1), (i + 1, k + 1), (i, k + 1)), ((i, k), (i, k + 1), (i - 1, k)), ((i + 1, k), (i + 1, k + 1), (i + 1, k))):
+                    if is_open(*beside):
+                        continue
+                    # a point well inside the opening: the first cells beside an edge are only millimetres wide
+                    inside = self.at((rows[i] + rows[i + 1]) / 2 + .08 * (i - beside[0]), (columns[k] + columns[k + 1]) / 2 + .8 * (k - beside[1]), -.03)
+                    a, b = (a[0], a[1] % count), (b[0], b[1] % count)
+                    for mat, near, far in (("Rubber", 0, .3), ("CockpitTrim", .3, 1)):
+                        at = lambda c, share: wall(*c) if share == 1 else skin(*c, share)
+                        corners = [at(a, near), at(b, near), at(b, far), at(a, far)]
+                        f = p.bm.faces.new(corners); f.material_index = p.slot(mat); f.normal_update()
+                        p.unwrapped[f] = {v: ((rows[c[0]] + .05 * (1 - share)) / .5, (reach[c[1]] + .05 * (1 - share)) / .5) for v, c, share in zip(corners, (a, b, b, a), (near, near, far, far))}
+                        if f.normal.dot(inside - f.calc_center_median()) < 0:
+                            f.normal_flip()
+        if sum(f.normal.dot(self.centre(middle_s) - f.calc_center_median()) for f in walls) < 0:
+            for f in walls:                              # one sheet, one side: a single face on a sharp bend cannot tell
+                f.normal_flip()
 
     def plate(self, p, s0, s1, j0, j1, rise=.03, mat="LifterSkin", cut0=0.0, cut1=0.0, step=.12):
         """A raised plate that follows the skin (both sides). cut0, cut1 slant its rear and front edge from j0 to j1, in metres."""
@@ -232,7 +290,8 @@ def fuselage(p):
     for s in HEAD.room:                                  # rear and front bulkhead of the cockpit
         ring, middle = [HEAD.at(s, j, -.07) for j in range(2 * HEAD.half)], HEAD.centre(s)
         for a, b in zip(ring, ring[1:] + ring[:1]):
-            quad(p, [a, b, (b + middle) / 2, (a + middle) / 2], "Carbon", (5, 0, 2.6))
+            quad(p, [a, b, (b + middle) / 2, (a + middle) / 2], "CockpitTrim", (5, 0, 2.6))
+    wall_fittings(p)
     grid = TORSO.build(p, .16)
     middle = p.bm.verts.new((-6.72, 0, 3.1))
     for a, b in zip(grid[0], grid[0][1:] + grid[0][:1]):
@@ -250,6 +309,26 @@ def fuselage(p):
     HEAD.plate(p, 3.75, 4.55, 9, 24, .022)                                                   # crew door
 
 
+def wall_fittings(p):
+    """Screws of the lining, a grab handle and an air vent on each side of the cockpit."""
+    for mirror in (1, -1):
+        def at(s, j, out=0.0):
+            """out: metres off the lining, into the room"""
+            v = HEAD.at(s, j, -.050 - ROLL - out); return Vector((v.x, mirror * v.y, v.z))
+        for lo, hi, j in ((5.04, 6.34, 31.5), (5.02, 5.74, 25.5), (4.72, 5.72, 17.0), (5.90, 6.50, 25.6)):
+            for s in lib.spaced(lo, hi, .16):
+                p.cylinder(at(s, j, -.004), at(s, j, .0025), .0075, "JetDark", .0060, 14); p.cylinder(at(s, j, .0020), at(s, j, .0030), .0030, "Rubber", sides=6)
+        s, ends = 5.90, (18.2, 22.6)
+        p.tube([at(s, ends[0], -.01), at(s, ends[0], .030), at(s, ends[0] + .22, .046)] + [at(s, j, .050) for j in lib.spaced(ends[0] + .5, ends[1] - .5, .5)] + [at(s, ends[1] - .22, .046), at(s, ends[1], .030), at(s, ends[1], -.01)], .0105, "Rubber", 16)
+        for j in ends:
+            p.cylinder(at(s, j, -.004), at(s, j, .007), .021, "JetDark", .018, 20)
+        a, b = at(6.12, 20.4, -.01), at(6.12, 20.4, .012); way = (b - a).normalized()
+        p.cylinder(a, b, .046, "JetDark", .041, 32); p.cylinder(b - way * .002, b + way * .010, .032, "Rubber", .022, 28)
+        side = way.orthogonal().normalized()
+        for k in (-1, 0, 1):
+            c = b + way * .011 + side * k * .011; e = way.cross(side) * (.019 if k else .021); p.cylinder(c - e, c + e, .0022, "BareMetal", sides=8)
+
+
 def seat(p, y, eyes):
     """Ejection seat with its pilot. eyes: the camera sits in this helmet, so it carries nothing in front of the face."""
     lean = Matrix.Rotation(-.20, 3, "Y")
@@ -263,9 +342,9 @@ def seat(p, y, eyes):
     p.box((5.16, y, 2.92), (.03, .07, .07), "BareMetal", .01, lean); p.box((5.12, y, 2.70), (.12, .30, .12), "JetDark", .03)
     p.cylinder((5.02, y, 3.22), (5.05, y, 3.34), .075, "FlightSuit", sides=16)
     x, z = 5.13, 3.47
-    p.lathe((x, y, z), [(.01, .155)] + [(.148 * math.sin(t), .155 * math.cos(t)) for t in (math.pi * k / 14 for k in range(1, 14))] + [(.01, -.155)], "Helmet", 32)
+    p.lathe((x, y, z), [(.01, .155)] + [(.148 * math.sin(t), .155 * math.cos(t)) for t in (math.pi * k / 28 for k in range(1, 28))] + [(.01, -.155)], "Helmet", 72)
     if not eyes:
-        p.lathe((x + .030, y, z + .012), [(.140 * math.sin(t), .140 * math.cos(t)) for t in (math.pi * k / 16 for k in range(5, 11))], "Glass", 32)
+        p.lathe((x + .030, y, z + .012), [(.140 * math.sin(t), .140 * math.cos(t)) for t in (math.pi * k / 48 for k in range(15, 31))], "Glass", 72)
         p.box((x + .125, y, z - .095), (.10, .11, .11), "Rubber", .035); p.cylinder((x + .16, y + .02, z - .12), (5.20, y + .13, 3.05), .020, "Rubber", sides=10)
     for s in (-1, 1):                                    # arms on stick and throttle, legs to the pedals
         flying = eyes and s < 0                          # this hand and its stick move (stage_lifter_rig.py)
@@ -305,11 +384,8 @@ def combiner(p):
             f = quad(p, [at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)], "HudGlass", (4.6, 0, 3.4))
             p.unwrapped[f] = {v: (.5 - v.co.y / 1.52, (v.co.z - low) / (high - low)) for v in f.verts}
     rim = [at(0, k) for k in range(m + 1)] + [at(i, m) for i in range(1, n + 1)] + [at(n, k) for k in range(m - 1, -1, -1)]
-    for a, b in zip(rim, rim[1:]):
-        p.cylinder(a, b, .0045, "JetDark", sides=8, caps=False)
-    foot = [at(i, 0) for i in range(n + 1)]
-    for a, b in zip(foot, foot[1:]):
-        p.cylinder(a, b, .013, "Carbon", sides=10, caps=False)
+    p.tube(rim, .0045, "JetDark", 10)
+    p.tube([at(i, 0) for i in range(n + 1)], .013, "Carbon")
     for y in (EYE[1], 0, -EYE[1]):                       # projectors in the cowl
         p.box((5.99, y, 3.115), (.16, .26 if y else .20, .045), "JetDark", .012); p.box((5.975, y, 3.139), (.10, .20 if y else .14, .006), "Glass", .002)
 
@@ -326,9 +402,9 @@ def cockpit(p):
     p.box((3.88, 0, 2.90), (.05, .74, 1.45), "JetDark", .02)
     for y in (EYE[1], -EYE[1]):
         seat(p, y, y > 0)
-    p.box(board(0, -.03, -.07), (.12, 1.76, .46), "Carbon", .03, turn)                       # board, cowl and its padded lip
-    p.box((6.19, 0, 3.085), (.56, 1.50, .055), "Carbon", .02, Matrix.Rotation(.10, 3, "Y"))
-    p.box((6.56, 0, 3.02), (.36, .86, .05), "Carbon", .02, Matrix.Rotation(.10, 3, "Y"))           # cowl under the windscreen
+    p.box(board(0, -.03, -.07), (.12, 1.76, .46), "CockpitTrim", .03, turn)                       # board, cowl and its padded lip
+    p.box((6.19, 0, 3.085), (.56, 1.50, .055), "CockpitTrim", .02, Matrix.Rotation(.10, 3, "Y"))
+    p.box((6.56, 0, 3.02), (.36, .86, .05), "CockpitTrim", .02, Matrix.Rotation(.10, 3, "Y"))           # cowl under the windscreen
     p.cylinder((5.915, -.82, 3.105), (5.915, .82, 3.105), .030, "Rubber", sides=12)
     cells = [(EYE[1] + .27, 1), (EYE[1] + .005, 0), (.0, 4), (-EYE[1] - .005, 0), (-EYE[1] - .27, 3)]
     for y, cell in cells:
@@ -346,16 +422,16 @@ def cockpit(p):
             p.cylinder(board(y - .24 + k * .06, -.155, -.005), board(y - .24 + k * .06, -.155, .030), .012, "BareMetal" if k % 3 else "PaintAmber", .010, 10)
             p.box(board(y - .24 + k * .06, -.205, .006), (.02, .032, .020), "ScreenGreen" if k in (1, 6) else "LightWarm" if k == 4 else "Carbon", .003, turn)
     combiner(p)
-    p.box((5.42, 0, 2.48), (.86, .30, .66), "Carbon", .04); p.box((5.36, 0, 2.825), (.60, .25, .02), "JetDark", .006)   # centre pedestal
+    p.box((5.42, 0, 2.48), (.86, .30, .66), "CockpitTrim", .04); p.box((5.36, 0, 2.825), (.60, .25, .02), "JetDark", .006)   # centre pedestal
     for y in (-.06, .06):
         p.cylinder((5.40, y, 2.82), (5.50, y, 2.98), .012, "BareMetal", sides=10); p.box((5.505, y, 2.99), (.05, .08, .04), "Rubber", .015)
     for k in range(14):
         p.box((5.12 + .04 * (k // 2), (-.09 if k % 2 else .09), 2.842), (.022, .040, .018), ("Carbon", "BareMetal", "PaintAmber", "Carbon", "PaintRed")[k % 5], .004)
     for s in (-1, 1):                                    # side consoles, grab handles, frame padding
-        p.box((5.0, s * .98, 2.55), (1.4, .24, .34), "Carbon", .04)
+        p.box((5.0, s * .98, 2.55), (1.4, .24, .34), "CockpitTrim", .04)
         for k in range(16):
             p.box((4.66 + .07 * (k // 2), s * (.93 + .10 * (k % 2)), 2.735), (.035, .050, .028), ("JetDark", "BareMetal", "JetDark", "PaintAmber")[k % 4], .005)
-    p.box((4.45, 0, 3.98), (.62, .40, .10), "Carbon", .03)                                  # overhead panel
+    p.box((4.45, 0, 3.98), (.62, .40, .10), "CockpitTrim", .03)                                  # overhead panel
     for k in range(24):
         p.box((4.26 + .075 * (k // 4), -.14 + .093 * (k % 4), 3.915), (.022, .045, .035), ("JetDark", "BareMetal", "JetDark", "PaintRed", "JetDark", "ScreenGreen")[k % 6], .004)
     p.bm.verts.ensure_lookup_table()
