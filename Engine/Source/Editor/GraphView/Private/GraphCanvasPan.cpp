@@ -104,7 +104,7 @@ void GraphCanvas::OpenMenuUnderPress(uint32 user) noexcept {
     // 생성 메뉴다(11.4.7절 GD-V58–GD-V60).
     GraphHit hit = HitTestGraph(view_.GraphToPanel(panGraphPoint_));
     // 화살표는 노드 메뉴다(11.4.11절 ME0c).
-    if (FoldOfHit(hit.kind)) {
+    if (ButtonOfHit(hit.kind)) {
         hit.kind = GraphHitKind::Node;
     }
 

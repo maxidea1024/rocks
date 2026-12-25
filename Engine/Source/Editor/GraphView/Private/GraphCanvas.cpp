@@ -655,7 +655,7 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
             if (hit.kind == GraphHitKind::Pin) {
                 pin = GraphPinRef{hit.node, hit.pin, hit.direction};
                 node = hit.node;
-            } else if (hit.kind == GraphHitKind::Node || FoldOfHit(hit.kind)) {
+            } else if (hit.kind == GraphHitKind::Node || ButtonOfHit(hit.kind)) {
                 node = hit.node;
             } else if (hit.kind == GraphHitKind::Wire) {
                 wire = hit.edge;
@@ -668,11 +668,11 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
             AnchorMarkFeedback(*local);
             // 화살표 줄 단추 바탕이다(11.4.11절 ME0c — 바꿀 수 있을 때만). 누르는 중의 바탕은
             // 누른 포인터의 이동만 바꾼다(다른 포인터 hover가 지우지 않게).
-            if (leftGesture_ != LeftGesture::ArrowPress) {
-                if (const Optional<GraphNodeFold> fold = FoldOfHit(hit.kind)) {
-                    SetArrowLook(hit.node, *fold, GraphAdvancedArrowState::Hovered);
+            if (leftGesture_ != LeftGesture::ButtonPress) {
+                if (const Optional<GraphNodeButton> button = ButtonOfHit(hit.kind)) {
+                    SetButtonLook(hit.node, *button, GraphAdvancedArrowState::Hovered);
                 } else {
-                    ClearArrowLook();
+                    ClearButtonLook();
                 }
             }
 
@@ -720,8 +720,8 @@ void GraphCanvas::OnMouseLeave(uint32 user) noexcept {
     ShowMarkFeedback({}, false);
     SetHoverNode({});
     // 누르는 중이 아니면 화살표 줄 바탕도 지운다(누르는 중은 capture가 사건을 받는다).
-    if (leftGesture_ != LeftGesture::ArrowPress) {
-        ClearArrowLook();
+    if (leftGesture_ != LeftGesture::ButtonPress) {
+        ClearButtonLook();
     }
 
     Element::OnMouseLeave(user);
@@ -982,6 +982,31 @@ void GraphCanvas::SetNodeBodySource(const SharedPtr<GraphNodeBodySource>& source
     RequestNodeRebuild();
 }
 
+void GraphCanvas::SetOnPreviewNode(PreviewNodeHandler&& handler) noexcept {
+    const bool shows = handler.IsBound();
+    const bool changed = shows != onPreviewNode_.IsBound();
+    onPreviewNode_ = Move(handler);
+    if (changed) {
+        RequestNodeRebuild();
+    }
+}
+
+void GraphCanvas::SetPreviewedNode(Guid node) noexcept {
+    if (node == previewedNode_) {
+        return;
+    }
+
+    const auto show = [this](bool previewed) noexcept {
+        NodeEntry* entry = nodes_.Find(previewedNode_);
+        if (entry != nullptr && entry->element.Get() != nullptr) {
+            entry->element->SetPreviewed(previewed);
+        }
+    };
+    show(false);
+    previewedNode_ = node;
+    show(true);
+}
+
 void GraphCanvas::RefreshPinPresentation() noexcept {
     if (!pinPresenter_) {
         return;
@@ -1150,6 +1175,10 @@ bool GraphCanvas::HitTestNodes(Vec2 panelPoint, GraphHit& hit) const noexcept {
     // 제목의 접는 화살표다(11.4.17절).
     if (layout.hasBodyArrow && BoxContains(layout.bodyArrow, local)) {
         hit.kind = GraphHitKind::BodyArrow;
+    }
+
+    if (layout.hasPreviewButton && BoxContains(layout.previewButton, local)) {
+        hit.kind = GraphHitKind::PreviewButton;
     }
 
     return true;
@@ -1450,10 +1479,10 @@ void GraphCanvas::ClearNodes() noexcept {
     SetHover({}, {});
     hoveredNode_.Reset();
     // 화살표 줄 바탕 기억도 지운다. 누르는 중이면 남겨 다시 만든 Element에
-    // 되건다(RestoreArrowLook).
-    if (leftGesture_ != LeftGesture::ArrowPress) {
-        arrowNode_.Reset();
-        arrowState_ = GraphAdvancedArrowState::Normal;
+    // 되건다(RestoreButtonLook).
+    if (leftGesture_ != LeftGesture::ButtonPress) {
+        lookNode_.Reset();
+        lookState_ = GraphAdvancedArrowState::Normal;
     }
 }
 
@@ -1604,7 +1633,7 @@ Result<void> GraphCanvas::RebuildNodes(const GraphViewRead& read,
     staleLooksAll_ = true;
     staleWiresAll_ = true;
     UpdateWireLooks();
-    RestoreArrowLook();
+    RestoreButtonLook();
     return Result<void>::Success();
 }
 
@@ -1800,7 +1829,7 @@ void GraphCanvas::ValidateHover() noexcept {
     const Optional<Guid> node = hoveredNode_;
     hoveredNode_.Reset();
     SetHoverNode(node);
-    RestoreArrowLook();
+    RestoreButtonLook();
 }
 
 void GraphCanvas::SetHoverNode(const Optional<Guid>& node) noexcept {
@@ -1834,6 +1863,7 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
                                    const nodegraph::NodeLayout* layout, NodeEntry& entry) noexcept {
     entry.element->SetGraphPosition(layout != nullptr ? layout->position : Vec2{});
     entry.element->SetSelected(ShownSelected(node.id));
+    entry.element->SetPreviewed(node.id == previewedNode_);
     entry.showAdvanced = layout != nullptr && layout->showAdvanced;
     entry.collapsed = layout == nullptr || layout->collapsed;
     entry.bubbleVisible = layout != nullptr && layout->bubbleVisible;
@@ -1857,7 +1887,8 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
                                       mark != nullptr ? mark->message.View() : StringView(),
                                       model_.Get() == nullptr || model_->IsReadOnly(),
                                       pinPresenter_.Get(),
-                                      bodySource_.Get()};
+                                      bodySource_.Get(),
+                                      onPreviewNode_.IsBound()};
     GraphNodeContent content(allocator_);
     if (auto built = BuildGraphNodeContent(allocator_, input, content); !built) {
         // 부른 쪽(SyncNodes)이 로그를 남기고 다음 배치에서 전부 다시 만든다.

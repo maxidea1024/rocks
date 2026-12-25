@@ -30,6 +30,8 @@ struct GraphNodeLayoutInput {
     bool advancedArrow = false;
     // 제목 오른쪽에 본문을 접는 화살표를 둘지다(11.4.17절).
     bool bodyArrow = false;
+    // 그 왼쪽에 눈 단추를 둘지다(bodyArrow가 없으면 보지 않는다).
+    bool previewButton = false;
     // 펼친 본문의 크기다(0이면 본문 없음).
     Vec2 bodySize{};
     // 재경유 점인지다(11.4.15절 GD-V121). 크기는 rerouteSize이고 모든 핀이 가운데 한 점에 모인다.
@@ -78,6 +80,8 @@ struct GraphNodeLayout {
     Box2<float> advancedArrow;
     bool hasBodyArrow = false;
     Box2<float> bodyArrow;
+    bool hasPreviewButton = false;
+    Box2<float> previewButton;
     bool hasBody = false;
     Box2<float> body;
 };
@@ -93,7 +97,7 @@ struct GraphNodeLayout {
 //
 // 본문(bodySize)은 핀 줄이 적은 열의 핀 아래에 붙고, 두 열의 줄 수가 같으면 핀 영역 아래에 온다
 // (ChooseGraphNodeBodySide). 본문이 있는 열은 본문 폭보다 좁지 않다. 제목 화살표는 제목 줄의
-// 오른쪽 끝, 세로 가운데다.
+// 오른쪽 끝, 세로 가운데다. 눈 단추는 그 왼쪽에 붙는다.
 //
 // 재경유 점이면 노드 크기가 rerouteSize로 고정이고 핀 그림·끝점이 그 가운데다. 오류 줄은 노드 상자
 // 아래에 가운데로 붙는다(노드 크기에 들지 않는다).

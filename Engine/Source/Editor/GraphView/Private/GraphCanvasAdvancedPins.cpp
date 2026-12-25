@@ -28,8 +28,8 @@ constexpr TextLiteral NodeBodyLiveTitle =
 constexpr TextLiteral NodeBodyIdleTitle =
     Loc("GraphView.NodeBody.DisableLive", "Disable Realtime Preview");
 
-const TextLiteral& FoldTitle(GraphNodeFold fold, bool shown) noexcept {
-    if (fold == GraphNodeFold::Body) {
+const TextLiteral& FoldTitle(GraphNodeButton fold, bool shown) noexcept {
+    if (fold == GraphNodeButton::Body) {
         return shown ? NodeBodyShowTitle : NodeBodyHideTitle;
     }
 
@@ -37,28 +37,29 @@ const TextLiteral& FoldTitle(GraphNodeFold fold, bool shown) noexcept {
 }
 
 // 배치가 없는 노드의 기본값도 접힘이다(NodeLayout).
-bool FoldShown(const nodegraph::NodeLayout& layout, GraphNodeFold fold) noexcept {
-    return fold == GraphNodeFold::Body ? !layout.collapsed : layout.showAdvanced;
+bool FoldShown(const nodegraph::NodeLayout& layout, GraphNodeButton fold) noexcept {
+    return fold == GraphNodeButton::Body ? !layout.collapsed : layout.showAdvanced;
 }
 
 } // namespace
 
 bool GraphCanvas::SetAdvancedPinsShown(Guid node, bool shown) noexcept {
-    return ChangeFold(node, GraphNodeFold::AdvancedPins, Optional<bool>(shown));
+    return ChangeFold(node, GraphNodeButton::AdvancedPins, Optional<bool>(shown));
 }
 
 bool GraphCanvas::SetNodeBodyShown(Guid node, bool shown) noexcept {
-    return ChangeFold(node, GraphNodeFold::Body, Optional<bool>(shown));
+    return ChangeFold(node, GraphNodeButton::Body, Optional<bool>(shown));
 }
 
-bool GraphCanvas::ChangeFold(Guid node, GraphNodeFold fold, const Optional<bool>& shown) noexcept {
+bool GraphCanvas::ChangeFold(Guid node, GraphNodeButton fold,
+                             const Optional<bool>& shown) noexcept {
     const GraphNodeElement* element = FindNodeElement(node);
     if (element == nullptr || model_.Get() == nullptr) {
         return false;
     }
 
-    const bool foldable = fold == GraphNodeFold::Body ? element->Content().bodyArrow
-                                                      : element->Content().advancedArrow;
+    const bool foldable = fold == GraphNodeButton::Body ? element->Content().bodyArrow
+                                                        : element->Content().advancedArrow;
     if (!foldable) {
         return false;
     }
@@ -71,7 +72,7 @@ bool GraphCanvas::ChangeFold(Guid node, GraphNodeFold fold, const Optional<bool>
                 return Optional<TextLiteral>();
             }
 
-            if (fold == GraphNodeFold::Body) {
+            if (fold == GraphNodeButton::Body) {
                 layout.collapsed = !next;
             } else {
                 layout.showAdvanced = next;
@@ -152,30 +153,41 @@ bool GraphCanvas::ChangeNodeLayout(Guid node, const NodeLayoutChange& change) no
     return ContextEditable() && RunContextCommand(list, Text(*title));
 }
 
-bool GraphCanvas::ArrowEditable() const noexcept {
-    return model_.Get() != nullptr && !model_->IsReadOnly();
+bool GraphCanvas::ButtonUsable(GraphNodeButton button) const noexcept {
+    // 눈 단추는 문서를 바꾸지 않는다.
+    return button == GraphNodeButton::Preview ? onPreviewNode_.IsBound()
+                                              : model_.Get() != nullptr && !model_->IsReadOnly();
 }
 
-bool GraphCanvas::ArrowUnder(Vec2 local, Guid node, GraphNodeFold fold) const noexcept {
+void GraphCanvas::PressButton(Guid node, GraphNodeButton button) noexcept {
+    if (button != GraphNodeButton::Preview) {
+        (void)ChangeFold(node, button, {});
+        return;
+    }
+
+    onPreviewNode_.ExecuteIfBound(node);
+}
+
+bool GraphCanvas::ButtonUnder(Vec2 local, Guid node, GraphNodeButton button) const noexcept {
     const GraphHit hit = HitTestGraph(local);
-    const Optional<GraphNodeFold> under = FoldOfHit(hit.kind);
-    return under && *under == fold && hit.node == node;
+    const Optional<GraphNodeButton> under = ButtonOfHit(hit.kind);
+    return under && *under == button && hit.node == node;
 }
 
-void GraphCanvas::SetArrowLook(const Optional<Guid>& node, GraphNodeFold fold,
-                               GraphAdvancedArrowState state) noexcept {
-    // 바꿀 수 없는 그래프에는 바탕을 걸지 않는다(누르는 중에 읽기 전용이 되어도 남지 않게).
+void GraphCanvas::SetButtonLook(const Optional<Guid>& node, GraphNodeButton button,
+                                GraphAdvancedArrowState state) noexcept {
+    // 누를 수 없는 단추에는 바탕을 걸지 않는다(누르는 중에 읽기 전용이 되어도 남지 않게).
     const Optional<Guid> target =
-        state == GraphAdvancedArrowState::Normal || !ArrowEditable() ? Optional<Guid>() : node;
-    if (arrowNode_ && !(target && *target == *arrowNode_ && fold == arrowFold_)) {
-        if (NodeEntry* entry = nodes_.Find(*arrowNode_);
+        state == GraphAdvancedArrowState::Normal || !ButtonUsable(button) ? Optional<Guid>() : node;
+    if (lookNode_ && !(target && *target == *lookNode_ && button == lookButton_)) {
+        if (NodeEntry* entry = nodes_.Find(*lookNode_);
             entry != nullptr && entry->element.Get() != nullptr) {
-            entry->element->SetFoldArrowState(arrowFold_, GraphAdvancedArrowState::Normal);
+            entry->element->SetButtonState(lookButton_, GraphAdvancedArrowState::Normal);
         }
     }
 
-    arrowNode_.Reset();
-    arrowState_ = GraphAdvancedArrowState::Normal;
+    lookNode_.Reset();
+    lookState_ = GraphAdvancedArrowState::Normal;
     if (!target) {
         return;
     }
@@ -185,32 +197,32 @@ void GraphCanvas::SetArrowLook(const Optional<Guid>& node, GraphNodeFold fold,
         return;
     }
 
-    entry->element->SetFoldArrowState(fold, state);
-    arrowNode_ = target;
-    arrowFold_ = fold;
-    arrowState_ = state;
+    entry->element->SetButtonState(button, state);
+    lookNode_ = target;
+    lookButton_ = button;
+    lookState_ = state;
 }
 
-void GraphCanvas::RestoreArrowLook() noexcept {
-    if (!arrowNode_) {
+void GraphCanvas::RestoreButtonLook() noexcept {
+    if (!lookNode_) {
         return;
     }
 
     // 다시 채우지 않은 Element는 기억한 바탕을 그대로 가진다(SetContent가 Normal로 되돌린다).
-    const NodeEntry* entry = nodes_.Find(*arrowNode_);
+    const NodeEntry* entry = nodes_.Find(*lookNode_);
     const bool kept = entry != nullptr && entry->element.Get() != nullptr &&
-                      entry->element->FoldArrowState(arrowFold_) == arrowState_;
-    if (kept && ArrowEditable()) {
+                      entry->element->ButtonState(lookButton_) == lookState_;
+    if (kept && ButtonUsable(lookButton_)) {
         return;
     }
 
-    const Guid node = *arrowNode_;
-    const GraphNodeFold fold = arrowFold_;
+    const Guid node = *lookNode_;
+    const GraphNodeButton button = lookButton_;
     const bool pressed =
-        leftGesture_ == LeftGesture::ArrowPress && arrowState_ == GraphAdvancedArrowState::Pressed;
-    ClearArrowLook();
+        leftGesture_ == LeftGesture::ButtonPress && lookState_ == GraphAdvancedArrowState::Pressed;
+    ClearButtonLook();
     if (pressed) {
-        SetArrowLook(node, fold, GraphAdvancedArrowState::Pressed);
+        SetButtonLook(node, button, GraphAdvancedArrowState::Pressed);
     }
 }
 

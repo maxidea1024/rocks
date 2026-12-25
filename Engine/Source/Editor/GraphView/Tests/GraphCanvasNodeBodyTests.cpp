@@ -31,8 +31,8 @@ using editor::GraphGalleryPage;
 using editor::GraphHitKind;
 using editor::GraphNodeBodySide;
 using editor::GraphNodeBodySource;
+using editor::GraphNodeButton;
 using editor::GraphNodeElement;
-using editor::GraphNodeFold;
 using editor::GraphNodeLayout;
 using editor::GraphNodeLayoutInput;
 using editor::GraphNodeStyle;
@@ -259,7 +259,7 @@ TEST(GraphView_CanvasNodeBodyToggle) {
 
     const Vec2 folded = bench.Node().Layout().size;
     REQUIRE(bench.Pointer(ui::PointerEventType::Move, bench.ArrowPoint()));
-    CHECK(bench.Node().FoldArrowState(GraphNodeFold::Body) == GraphAdvancedArrowState::Hovered);
+    CHECK(bench.Node().ButtonState(GraphNodeButton::Body) == GraphAdvancedArrowState::Hovered);
     const usize selected = canvas.Selection().Count();
     REQUIRE(bench.Click(bench.ArrowPoint()));
     CHECK(bench.Node().Content().bodyShown && bench.Node().Body() != nullptr);
@@ -321,7 +321,7 @@ TEST(GraphView_CanvasNodeBodyCancel) {
     REQUIRE(bench.Make());
     const Vec2 arrow = bench.ArrowPoint();
     REQUIRE(bench.Pointer(ui::PointerEventType::Down, arrow));
-    CHECK(bench.Node().FoldArrowState(GraphNodeFold::Body) == GraphAdvancedArrowState::Pressed);
+    CHECK(bench.Node().ButtonState(GraphNodeButton::Body) == GraphAdvancedArrowState::Pressed);
     const Vec2 title = bench.Window(bench.Node().Layout().titleText.Center());
     REQUIRE(bench.Pointer(ui::PointerEventType::Move, title));
     REQUIRE(bench.Pointer(ui::PointerEventType::Up, title));
@@ -330,6 +330,90 @@ TEST(GraphView_CanvasNodeBodyCancel) {
     bench.model->readOnly = true;
     REQUIRE(bench.Click(arrow));
     CHECK(bench.model->executes == 0 && !bench.Node().Content().bodyShown);
+}
+
+// 눈 단추는 처리기가 있을 때만 화살표 왼쪽에 있다. 누르면 그 노드로 처리기를 부르고 문서와 선택은
+// 그대로다. 읽기 전용이어도 된다.
+TEST(GraphView_CanvasNodePreviewButton) {
+    NodeBodyBench bench;
+    REQUIRE(bench.Make());
+    GraphCanvas& canvas = bench.Canvas();
+    CHECK(!bench.Node().Layout().hasPreviewButton);
+    const float narrow = bench.Node().Layout().titleText.Size().x;
+    uint32 presses = 0;
+    Guid pressed;
+    canvas.SetOnPreviewNode(
+        GraphCanvas::PreviewNodeHandler::CreateLambda([&presses, &pressed](Guid node) noexcept {
+            ++presses;
+            pressed = node;
+        }));
+    REQUIRE(bench.Frame());
+    for (usize index = 0; index < canvas.NodeElementCount(); ++index) {
+        const GraphNodeElement* node = canvas.NodeElementAt(index);
+        CHECK(node->Content().previewButton == (node->Content().node == bench.probe->owner));
+    }
+
+    const GraphNodeLayout& layout = bench.Node().Layout();
+    REQUIRE(layout.hasPreviewButton && layout.hasBodyArrow);
+    CHECK(layout.previewButton.max.x <= layout.bodyArrow.min.x + NodeBodyTolerance);
+    CHECK(layout.previewButton.min.x >= layout.titleText.max.x);
+    CHECK(math::Abs(layout.titleText.Size().x - narrow) <= NodeBodyTolerance);
+
+    const Vec2 eye = bench.Window(layout.previewButton.Center());
+    const usize selected = canvas.Selection().Count();
+    REQUIRE(bench.Pointer(ui::PointerEventType::Move, eye));
+    CHECK(bench.Node().ButtonState(GraphNodeButton::Preview) == GraphAdvancedArrowState::Hovered);
+    CHECK(bench.Node().ButtonState(GraphNodeButton::Body) == GraphAdvancedArrowState::Normal);
+    REQUIRE(bench.Click(eye));
+    CHECK(presses == 1 && pressed == bench.probe->owner);
+    CHECK(bench.model->executes == 0 && canvas.Selection().Count() == selected);
+
+    // 밖에서 놓으면 부르지 않는다.
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, eye));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Move, bench.ArrowPoint()));
+    CHECK(bench.Node().ButtonState(GraphNodeButton::Preview) == GraphAdvancedArrowState::Normal);
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, bench.ArrowPoint()));
+    CHECK(presses == 1 && !bench.Node().Content().bodyShown);
+
+    bench.model->readOnly = true;
+    REQUIRE(bench.Click(eye));
+    CHECK(presses == 2);
+
+    canvas.SetOnPreviewNode({});
+    REQUIRE(bench.Frame());
+    CHECK(!bench.Node().Layout().hasPreviewButton);
+}
+
+// 보고 있는 노드의 제목만 강조색이다. 노드를 다시 만들어도 남고, 크기와 핀 자리는 그대로다.
+TEST(GraphView_CanvasPreviewedNode) {
+    NodeBodyBench bench;
+    REQUIRE(bench.Make());
+    GraphCanvas& canvas = bench.Canvas();
+    const Vec2 size = bench.Node().Layout().size;
+    const auto countPreviewed = [&]() noexcept {
+        usize count = 0;
+        for (usize index = 0; index < canvas.NodeElementCount(); ++index) {
+            count += canvas.NodeElementAt(index)->IsPreviewed() ? 1 : 0;
+        }
+
+        return count;
+    };
+    CHECK(countPreviewed() == 0);
+    canvas.SetPreviewedNode(bench.probe->owner);
+    CHECK(canvas.PreviewedNode() == bench.probe->owner);
+    CHECK(countPreviewed() == 1 && bench.Node().IsPreviewed());
+    REQUIRE(bench.Frame());
+    CHECK(NodeBodyNear(bench.Node().Layout().size, size));
+
+    canvas.SetNodeStyle(canvas.NodeStyle());
+    REQUIRE(bench.Frame());
+    CHECK(countPreviewed() == 1 && bench.Node().IsPreviewed());
+
+    canvas.SetPreviewedNode(Guid{0x77, 1});
+    CHECK(countPreviewed() == 0);
+    canvas.SetPreviewedNode(bench.probe->owner);
+    canvas.SetPreviewedNode(Guid{});
+    CHECK(countPreviewed() == 0);
 }
 
 // 노드를 다시 채워도 본문 Element는 그대로다. 노드 Element를 다시 만들면 처리기에 다시 묻는다.

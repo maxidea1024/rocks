@@ -219,6 +219,7 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     out.hasError = false;
     out.hasAdvancedArrow = false;
     out.hasBodyArrow = false;
+    out.hasPreviewButton = false;
     out.hasBody = false;
     if (!ValidSize(input.titleSize) || !ValidSize(input.bannerSize) ||
         !ValidSize(input.errorSize) || !ValidSize(input.bodySize) || !ValidRows(input.inputs) ||
@@ -239,7 +240,9 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     const float titleHeight = title.top + input.titleSize.y + title.bottom;
     float width = title.left + input.titleSize.x + title.right;
     if (input.bodyArrow) {
-        width = title.left + input.titleSize.x + style.titleButtonGap + style.titleButtonSize +
+        const float buttons =
+            input.previewButton ? style.titleButtonSize * 2.0f : style.titleButtonSize;
+        width = title.left + input.titleSize.x + style.titleButtonGap + buttons +
                 style.titleButtonMargin;
     }
 
@@ -296,6 +299,11 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
         out.bodyArrow = BoxAt({width - style.titleButtonMargin - style.titleButtonSize,
                                (titleHeight - style.titleButtonSize) * 0.5f},
                               {style.titleButtonSize, style.titleButtonSize});
+        if (input.previewButton) {
+            out.hasPreviewButton = true;
+            out.previewButton = BoxAt(out.bodyArrow.min - Vec2{style.titleButtonSize, 0.0f},
+                                      {style.titleButtonSize, style.titleButtonSize});
+        }
     }
 
     const float pinTop = titleHeight + style.pinAreaVerticalPadding;

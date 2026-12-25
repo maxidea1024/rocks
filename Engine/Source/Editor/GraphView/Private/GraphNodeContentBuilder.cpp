@@ -309,6 +309,7 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
     out.advancedArrow = false;
     out.showAdvanced = input.layout != nullptr && input.layout->showAdvanced;
     out.bodyArrow = false;
+    out.previewButton = false;
     out.bodyShown = false;
     out.bodyLive = false;
     out.bodySize = Vec2{};
@@ -454,6 +455,7 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
 
         if (input.bodies != nullptr && !out.reroute && input.bodies->HasBody(node)) {
             out.bodyArrow = true;
+            out.previewButton = input.previewsNodes;
             out.bodyShown = input.layout != nullptr && !input.layout->collapsed;
             out.bodyLive = input.layout != nullptr && input.layout->bodyLive;
             out.bodySize = out.bodyShown ? input.bodies->BodySize() : Vec2{};

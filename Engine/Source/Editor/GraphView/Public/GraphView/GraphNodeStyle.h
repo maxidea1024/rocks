@@ -94,10 +94,15 @@ struct GraphNodeStyle {
     float titleDividerWidth = 1.0f;
     float titleStripeHeight = 2.0f;
     // 제목 오른쪽의 접는 화살표다(11.4.17절 GD-V142): 단추 크기, 제목 글자와의 최소 간격, 노드
-    // 오른쪽 가장자리와의 간격이다. 아이콘 크기와 바탕은 고급 화살표와 같다.
+    // 오른쪽 가장자리와의 간격이다. 아이콘 크기와 바탕은 고급 화살표와 같다. 눈 단추도 같은
+    // 크기다.
     float titleButtonSize = 20.0f;
     float titleButtonGap = 8.0f;
     float titleButtonMargin = 6.0f;
+    // 미리보기로 보고 있는 노드의 제목 바탕과 글자색이다(11.4.17절 GD-V144 — UE
+    // PreviewNodeTitleColor, sRGB #1D5C8F).
+    LinearColor previewedTitleColor{0.0123f, 0.1070f, 0.2747f, 1.0f};
+    LinearColor previewedTitleTextColor{1.0f, 1.0f, 1.0f, 1.0f};
     // 근사(GD-V13 — UE 그림 값 미확인): 그림자 색, 고급 화살표 줄 높이.
     LinearColor shadowColor{0.0f, 0.0f, 0.0f, 0.5f};
     float advancedArrowHeight = 16.0f;

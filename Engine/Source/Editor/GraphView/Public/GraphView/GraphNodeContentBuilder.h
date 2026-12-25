@@ -32,6 +32,8 @@ struct GraphNodeContentInput {
     const GraphPinPresenter* presenter = nullptr;
     // 노드 본문을 주는 편집기 처리기다(없으면 본문도 화살표도 없다).
     const GraphNodeBodySource* bodies = nullptr;
+    // 본문을 가질 수 있는 노드에 눈 단추를 둘지다.
+    bool previewsNodes = false;
 };
 
 // 노드 하나의 그릴 내용을 만든다(Docs/Design/NodeGraph 11.4절 NG5b "보일 핀"). 핀 순서는 서술 핀

@@ -19,7 +19,7 @@
 #include <GraphView/GraphNodeTypeMenu.h>
 #include <GraphView/GraphPinValueSink.h>
 #include <GraphView/GraphNodeBodySource.h>
-#include <GraphView/GraphNodeFold.h>
+#include <GraphView/GraphNodeButton.h>
 #include <GraphView/GraphPinPresenter.h>
 #include <GraphView/GraphPinVisibility.h>
 #include <GraphView/GraphPreviewWire.h>
@@ -148,6 +148,7 @@ public:
     using SelectionChangedHandler = Delegate<void()>;
     // 두 번 누른 노드 id를 받는다.
     using NodeDoubleClickedHandler = Delegate<void(Guid)>;
+    using PreviewNodeHandler = Delegate<void(Guid)>;
     // 연결 drag를 핀 밖(노드 몸통·빈 곳·연결선)에 놓았다(인자는 놓은 그래프 점과 시작 핀 목록 —
     // 처리기 안에서만 유효하다).
     using ConnectionDropHandler = Delegate<void(Vec2, Span<const GraphPinRef>)>;
@@ -374,6 +375,23 @@ public:
     // 사용 예:
     //   canvas->SetNodeBodySource(previews);
     void SetNodeBodySource(const SharedPtr<GraphNodeBodySource>& source) noexcept;
+    // 눈 단추를 누를 때의 처리기다(11.4.17절 GD-V144 — UE OnTogglePreviewClicked). 처리기가 있으면
+    // 본문을 가질 수 있는 노드의 제목에 단추가 생긴다. 무엇을 보일지와 다시 누르면 멈출지는
+    // 처리기가 정하고, 결과는 SetPreviewedNode로 알린다. 문서를 바꾸지 않으므로 읽기 전용
+    // 그래프에서도 부른다. 캔버스가 쥔다. 빈 처리기를 주면 단추를 없앤다.
+    //
+    // 사용 예:
+    //   canvas->SetOnPreviewNode(GraphCanvas::PreviewNodeHandler::CreateLambda(
+    //       [this](Guid node) noexcept { viewing_.Toggle(node); }));
+    void SetOnPreviewNode(PreviewNodeHandler&& handler) noexcept;
+    // 편집기가 지금 미리보기로 보이는 노드다(없으면 0). 그 노드의 제목이 강조색이 된다. 이 그래프에
+    // 없는 노드여도 된다. 노드가 사라져도 기억한다.
+    void SetPreviewedNode(Guid node) noexcept;
+
+    Guid PreviewedNode() const noexcept {
+        return previewedNode_;
+    }
+
     const SharedPtr<GraphNodeBodySource>& NodeBodySource() const noexcept {
         return bodySource_;
     }
@@ -934,8 +952,9 @@ private:
         Slice,
         // 핀을 Shift로 눌렀다(문턱 안에서 떼면 표시, 넘으면 연결 복사 — 11.4.15절 GD-V129).
         PinMark,
-        // 화살표를 눌렀다(11.4.11절 ME0c·11.4.17절 — 놓을 때 위에 있으면 펼치기·접기, drag 없음).
-        ArrowPress,
+        // 노드의 단추를 눌렀다(11.4.11절 ME0c·11.4.17절 — 놓을 때 위에 있으면 그 일을 한다, drag
+        // 없음).
+        ButtonPress,
         // 취소·실패한 몸짓이다(버튼을 뗄 때 capture만 놓는다).
         Ended
     };
@@ -1277,22 +1296,24 @@ private:
     bool RunContextCommand(const nodegraph::GraphCommandList& list, const Text& title) noexcept;
     // 문맥 메뉴 편집 명령을 낼 수 있는지다(없으면 Info).
     bool ContextEditable() const noexcept;
-    // 화살표 줄 단추를 누를 수 있는지다(열린·쓸 수 있는 모델 — 로그 없음).
-    bool ArrowEditable() const noexcept;
-    // 패널 점 local이 node의 fold 화살표 위인지다.
-    bool ArrowUnder(Vec2 local, Guid node, GraphNodeFold fold) const noexcept;
+    // button을 누를 수 있는지다(화살표는 열린·쓸 수 있는 모델, 눈은 처리기 — 로그 없음).
+    bool ButtonUsable(GraphNodeButton button) const noexcept;
+    // node의 button을 눌렀다 놓은 일을 한다.
+    void PressButton(Guid node, GraphNodeButton button) noexcept;
+    // 패널 점 local이 node의 button 위인지다.
+    bool ButtonUnder(Vec2 local, Guid node, GraphNodeButton button) const noexcept;
     // fold를 펼치거나 접는다(shown이 없으면 문서 배치 값을 뒤집는다 — SetAdvancedPinsShown 규칙).
-    bool ChangeFold(Guid node, GraphNodeFold fold, const Optional<bool>& shown) noexcept;
+    bool ChangeFold(Guid node, GraphNodeButton fold, const Optional<bool>& shown) noexcept;
     // node 배치의 사본을 change가 바꾸면 그 값으로 SetLayout 하나를 보낸다. change는 편집 제목을
     // 준다(바꿀 것이 없으면 빈 값 — 그때 false).
     using NodeLayoutChange = Delegate<Optional<TextLiteral>(nodegraph::NodeLayout&)>;
     bool ChangeNodeLayout(Guid node, const NodeLayoutChange& change) noexcept;
-    // 화살표 단추 바탕을 node의 fold 하나에 건다(이전 것은 Normal로 — 없는 노드나 Normal이면
-    // 지운다). 바꿀 수 없는 그래프(ArrowEditable 거짓)에는 바탕을 걸지 않는다.
-    void SetArrowLook(const Optional<Guid>& node, GraphNodeFold fold,
-                      GraphAdvancedArrowState state) noexcept;
-    void ClearArrowLook() noexcept {
-        SetArrowLook({}, GraphNodeFold::AdvancedPins, GraphAdvancedArrowState::Normal);
+    // 단추 바탕을 node의 button 하나에 건다(이전 것은 Normal로 — 없는 노드나 Normal이면 지운다).
+    // 누를 수 없는 단추(ButtonUsable 거짓)에는 바탕을 걸지 않는다.
+    void SetButtonLook(const Optional<Guid>& node, GraphNodeButton button,
+                       GraphAdvancedArrowState state) noexcept;
+    void ClearButtonLook() noexcept {
+        SetButtonLook({}, GraphNodeButton::AdvancedPins, GraphAdvancedArrowState::Normal);
     }
 
     // 펼친 노드의 본문을 채우거나 뗀다(FillNode — 실패는 Warning, 자리는 빈 채다).
@@ -1300,7 +1321,7 @@ private:
     // 노드 Element를 다시 채우거나 만든 뒤 화살표 줄 바탕을 맞춘다. 다시 채우지 않은 Element의
     // 바탕은 둔다. 다시 채운 Element는 줄이 옮겨졌을 수 있어 hover를 지우고(다음 포인터 이동이 다시
     // 건다), 누르는 중의 Pressed만 되건다.
-    void RestoreArrowLook() noexcept;
+    void RestoreButtonLook() noexcept;
     // 메뉴 항목을 실행한다(메뉴를 닫고 명령을 만들어 Execute — 실패는 Warning).
     void ChooseAction(const nodegraph::GraphActionEntry& entry) noexcept;
     // entry를 point에 만들고 끈 핀과 이은 뒤 그 노드만 고른다(undo 하나 — 메뉴와 팔레트가 함께
@@ -1576,6 +1597,8 @@ private:
     Optional<GraphPinRef> hoveredPin_;
     SharedPtr<GraphPinPresenter> pinPresenter_;
     SharedPtr<GraphNodeBodySource> bodySource_;
+    PreviewNodeHandler onPreviewNode_;
+    Guid previewedNode_{};
     nodegraph::GraphNodePrepare prepareNode_{};
     // 다음 배치에서 처리기에 상태를 다시 묻는다.
     bool pinPresentationPending_ = false;
@@ -1588,10 +1611,10 @@ private:
     Text pinToolTipText_;
     Optional<nodegraph::GraphEdge> hoveredWire_;
     Optional<Guid> hoveredNode_;
-    // 화살표 줄 단추 바탕을 건 노드와 상태다(다시 채운 Element에 다시 건다).
-    Optional<Guid> arrowNode_;
-    GraphNodeFold arrowFold_ = GraphNodeFold::AdvancedPins;
-    GraphAdvancedArrowState arrowState_ = GraphAdvancedArrowState::Normal;
+    // 단추 바탕을 건 노드와 상태다(다시 채운 Element에 다시 건다).
+    Optional<Guid> lookNode_;
+    GraphNodeButton lookButton_ = GraphNodeButton::AdvancedPins;
+    GraphAdvancedArrowState lookState_ = GraphAdvancedArrowState::Normal;
     // 노드를 채운 문서의 도메인이다(연결선 색·약화 비율 조회).
     Name nodesDomain_;
     SharedPtr<GraphViewModel> model_;
@@ -1644,8 +1667,8 @@ private:
     bool dragWarned_ = false;
     // 누른 노드다. pressIsComment_면 주석이다.
     Guid pressNode_;
-    // 누른 화살표가 접는 것이다(ArrowPress).
-    GraphNodeFold pressFold_ = GraphNodeFold::AdvancedPins;
+    // 누른 단추다(ButtonPress).
+    GraphNodeButton pressButton_ = GraphNodeButton::AdvancedPins;
     bool pressIsComment_ = false;
     Vec2 grabOffset_{};
     float leftTravel_ = 0;

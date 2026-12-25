@@ -39,7 +39,7 @@ Optional<GraphDropSpot> GraphCanvas::DropSpotAt(const ui::DragEvent& event) cons
     }
 
     const GraphHit hit = HitTestGraph(*local);
-    if (hit.kind == GraphHitKind::Node || FoldOfHit(hit.kind)) {
+    if (hit.kind == GraphHitKind::Node || ButtonOfHit(hit.kind)) {
         return {};
     }
 
