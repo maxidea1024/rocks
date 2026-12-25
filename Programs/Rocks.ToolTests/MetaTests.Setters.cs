@@ -118,6 +118,10 @@ internal static partial class MetaTests
             await probe.GenerateAsync(BindingThing("ROCKS_PROPERTY(ReadOnly, ScriptWritable) rocks::int32 count = 0;\nROCKS_SETTER(SetCount, count)"));
             ProcessResult compiled = await probe.CompileGeneratedAsync();
             Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
+            // 이 모듈을 쓰는 모듈은 기술자로 읽는다.
+            (_, List<Rocks.MetaCompiler.ClassModel> types) = Rocks.MetaCompiler.ModuleDescriptor.Read(probe.Descriptor);
+            Verify.That(types.Any(type => type.Fields.Any(field => field.Spec.ReadOnly && field.Spec.ScriptWritable)),
+                "a dependent module reads the field from the descriptor");
         });
         // Apply(RMC2904): setter 없는 필드, 식별자가 아닌 값.
         AddRejectGroup(context, "Meta.SetterApply", [
