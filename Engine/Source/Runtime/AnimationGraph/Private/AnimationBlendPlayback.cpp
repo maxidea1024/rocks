@@ -80,11 +80,7 @@ AnimationRemainingTime AnimationBlendPlayback::RemainingTime() const noexcept {
         return AnimationRemainingTime{0.0, 0.0f, false};
     }
 
-    // AnimationClipPlayback::RemainingTime과 같다.
-    const double position = player_.Position();
-    const bool isDone =
-        !loop_ && player_.PositionSpeed() == 0.0 && (position <= 0.0 || position >= 1.0);
-    return AnimationRemainingTime::At(position, isDone ? ownSpeed_ : player_.PositionSpeed(),
+    return AnimationRemainingTime::At(player_.Position(), player_.PositionSpeed(),
                                       player_.PositionLoops());
 }
 

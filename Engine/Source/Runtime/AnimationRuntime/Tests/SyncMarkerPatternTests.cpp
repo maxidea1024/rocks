@@ -53,7 +53,9 @@ TEST(SyncMarkerPlace_Nearest) {
 
     // 반복이 아니면 이음매를 넘지 않는다. 첫 마커의 앞도 한 구간이다.
     const SyncMarkerTimes once = StepTimes(false);
-    CHECK(PlaceIs(FindNearestSyncMarker(once, 2, 0.0, 1.9), 1.25, 0.0, 2.0));
+    CHECK(PlaceIs(FindNearestSyncMarker(once, 2, 0.0, 1.5), 1.25, 0.0, 2.0));
+    // 끝도 마지막 마커 다음의 지점이다.
+    CHECK(PlaceIs(FindNearestSyncMarker(once, 2, 0.0, 1.9), 2.0, 0.0, 4.0));
     CHECK(PlaceIs(FindNearestSyncMarker(once, 2, 1.5, 0.0), 0.125, 0.0, -0.5));
 }
 

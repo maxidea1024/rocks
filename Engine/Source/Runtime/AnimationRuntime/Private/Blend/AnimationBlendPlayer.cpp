@@ -236,8 +236,10 @@ void AnimationBlendPlayer::EndAdvanceWith(const AnimationBlendData& data,
 // 밖에서 정한 구간을 간 진행을 끝낸다.
 void AnimationBlendPlayer::FinishWith(const AnimationBlendData& data,
                                       const AnimationBlendPositionMove& move) noexcept {
-    if (deltaSeconds_ > 0.0) {
-        positionSpeed_ = (move.to - move.from + static_cast<double>(move.loops)) / deltaSeconds_;
+    const double distance = move.to - move.from + static_cast<double>(move.loops);
+    const bool isStopped = distance == 0.0 && !loop_ && (move.to <= 0.0 || move.to >= 1.0);
+    if (deltaSeconds_ > 0.0 && !isStopped) {
+        positionSpeed_ = distance / deltaSeconds_;
     } else if (!hasMovingSample_) {
         positionSpeed_ = OwnPositionSpeed(data);
     }

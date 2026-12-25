@@ -121,7 +121,8 @@ public:
 
     // 마지막 Advance에서 재생 위치가 1초에 가는 거리다. 뒤로 가면 음수다. 움직이는 표본이 없거나
     // AdvanceTo로 옮겼으면 0이다. 마커를 쓰면 이끄는 표본의 속도다. EndAdvanceWith로 갔으면 간 거리
-    // ÷ 진행 시간이고, 시간이 흐르지 않았으면 앞의 값이다. 앞의 값이 없으면 OwnPositionSpeed다.
+    // ÷ 진행 시간이고, 시간이 흐르지 않았거나 반복하지 않는 재생이 끝에 멈춰 있으면 앞의 값이다.
+    // 앞의 값이 없으면 OwnPositionSpeed다.
     double PositionSpeed() const noexcept {
         return positionSpeed_;
     }

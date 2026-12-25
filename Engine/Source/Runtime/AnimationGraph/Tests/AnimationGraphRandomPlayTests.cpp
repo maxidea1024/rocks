@@ -1,6 +1,8 @@
 #include "AnimationGraphMachineTestScene.h"
 #include "AnimationGraphRandomPlayTestScene.h"
 
+#include <AnimationGraph/Nodes/AnimationSlotNodeProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationSlotNodeProperties.h>
 #include <AnimationRuntime/Composition/AnimationCompositionWeight.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
@@ -595,17 +597,21 @@ TEST(AnimationGraphRandom_FailedUpdateCountsOnce) {
         entries[index].maxLoops = 2;
     }
 
-    // 먼저 진행하는 클립의 이벤트를 담지 못해 무작위 재생이 진행하지 못한다.
-    constexpr uint32 EventClip = 2;
+    // 무작위 재생 뒤에 갱신하는 슬롯이 처음 할당하다 실패해, 갱신했지만 진행하지 못한다.
     RandomPlayScene scene;
-    REQUIRE(scene.ready && scene.AddHolds(2) && scene.AddHold(0.0f) &&
-            scene.clips.AddEvent(EventClip, 0.25f));
+    REQUIRE(
+        scene.ready && scene.AddHolds(2) && scene.AddHold(0.0f) &&
+        scene.slotGroups.TryPushBack(AnimationSlotGroupMember{scene.N("Body"), scene.N("Group")}));
     RandomPlayOptions options;
     options.shuffle = true;
+    const AnimationValueRef slotWeight = scene.Float("SlotWeight", 0.0f);
     (void)scene.t.Pose(AnimationOutputNodeKey, {1});
-    (void)scene.Blend(2, 3, scene.t.Constant(0.5f));
-    (void)scene.PlayClip(EventClip);
+    (void)scene.Blend(2, 3, slotWeight);
     (void)PlayRandom(scene, entries, options);
+    (void)scene.t.Pose(AnimationSlotNodeKey, {4});
+    scene.Properties<AnimationSlotNodeProperties>(
+        [](NodePropertyWriter& writer) noexcept { return writer.WriteText("slot", "Body"); });
+    (void)scene.PlayClip(2);
     REQUIRE(scene.Start());
     NFailAllocator failing(scene.Memory());
     failing.DisableFailure();
@@ -614,19 +620,19 @@ TEST(AnimationGraphRandom_FailedUpdateCountsOnce) {
     AnimationGraphStep step;
     step.deltaSeconds = Delta;
     const auto show = [&]() noexcept {
-        CHECK(instance.Update(step) &&
+        CHECK(instance.SetParameters(scene.values.View()) && instance.Update(step) &&
               instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves));
         return scene.X();
     };
     const float first = show();
     CHECK(show() == first && show() == first);
     // 이제 1.125초다. 실패한 갱신은 이 바퀴를 한 번 센다.
-    AnimationGraphEventStep events{scene.random};
-    AnimationGraphStep eventful = step;
-    eventful.events = &events;
+    scene.Set(slotWeight, 0.5f);
+    REQUIRE(instance.SetParameters(scene.values.View()));
     failing.FailFromAttempt(1);
-    CHECK(!instance.Update(eventful));
+    CHECK(!instance.Update(step));
     failing.DisableFailure();
+    scene.Set(slotWeight, 0.0f);
     // 3초까지 같은 것을 재생한다.
     for (double seconds = 1.5; seconds <= 3.0; seconds += Delta) {
         CHECK(show() == first);

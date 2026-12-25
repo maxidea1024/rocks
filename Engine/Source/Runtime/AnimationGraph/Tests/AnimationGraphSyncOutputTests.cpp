@@ -137,6 +137,28 @@ TEST(AnimationGraphSyncBlend_WithoutMarkersItFollowsTheRatio) {
     CHECK(Near(scene.board.blend->Player().Position(), 0.125, SyncTolerance));
 }
 
+// 길이 비율로 이끌어도 블렌드의 표본은 자기 시간에서 이어 간다.
+TEST(AnimationGraphSyncBlend_TheLeadingSampleChangesWithoutAJump) {
+    constexpr MarkerAt Early[] = {{"L", 0.1f}, {"R", 0.4f}};
+    constexpr MarkerAt Other[] = {{"X", 0.5f}};
+    SyncScene scene;
+    const uint32 shortClip = scene.Short();
+    const uint32 early = scene.AddMarked(1, 1, Early);
+    scene.Join(0, scene.AddMarked(1, 2, Other), 0.5f);
+    SyncPlay& blend = scene.Join(SyncBoard::BlendSlot, 0, 1.0f, Role::AlwaysLead);
+    blend.seconds = 0.25f;
+    blend.input = 0.375f;
+    REQUIRE(scene.clips.AddSample(shortClip) && scene.clips.AddSample(early) && scene.StartProbe());
+    scene.Step(0.0);
+    CHECK(scene.SampleWent(0, 0.25, 0.25) && scene.SampleWent(1, 0.1, 0.1) &&
+          scene.Went(0, 0.5, 0.5));
+    // 이제 표본 1이 이끈다. 0.125초는 L에서 R까지의 12분의 5다.
+    blend.input = 0.625f;
+    scene.Step(0.125);
+    CHECK(scene.SampleWent(1, 0.1, 0.225) && scene.SampleWent(0, 0.25, 0.25 + 0.5 * 5.0 / 12.0));
+    CHECK(scene.Went(0, 0.2, 0.45));
+}
+
 TEST(AnimationGraphSyncBlend_ANewBlendContinuesTheGroup) {
     BlendGroup scene(Role::CanLead);
     REQUIRE(scene.started);

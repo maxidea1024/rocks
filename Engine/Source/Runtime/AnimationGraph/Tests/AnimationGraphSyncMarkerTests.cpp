@@ -153,6 +153,54 @@ TEST(AnimationGraphSyncMarkers_AFollowerWithoutLoopStaysAtTheEnd) {
     CHECK(scene.Went(0, 0.875, 0.625) && scene.Went(1, 2.0, 1.875));
 }
 
+// 끝에 놓인 마커의 지점과 끝을 넘은 지점을 가른다.
+TEST(AnimationGraphSyncMarkers_AMarkerAtTheEndHoldsAFollower) {
+    constexpr MarkerAt LastAtEnd[] = {{"L", 0.5f}, {"R", 1.0f}};
+    constexpr MarkerAt FirstAtStart[] = {{"L", 0.0f}, {"R", 0.5f}};
+    {
+        SyncScene scene;
+        SyncPlay& leader = scene.Join(0, scene.Short(), 0.75f);
+        leader.seconds = 0.25f;
+        scene.Join(1, scene.AddMarked(1, 1, LastAtEnd), 0.25f).loop = false;
+        REQUIRE(scene.StartProbe());
+        scene.Step(0.25);
+        CHECK(scene.Went(1, 0.5, 0.75));
+        scene.Step(0.25);
+        CHECK(scene.Went(1, 0.75, 1.0));
+        for (uint32 update = 0; update < 3; ++update) {
+            scene.Step(0.25);
+            CHECK(scene.Went(1, 1.0, 1.0));
+        }
+
+        // 넘은 만큼을 되돌아온 뒤 움직인다.
+        leader.rate = -1.0f;
+        for (uint32 update = 0; update < 3; ++update) {
+            scene.Step(0.25);
+            CHECK(scene.Went(1, 1.0, 1.0));
+        }
+
+        scene.Step(0.25);
+        CHECK(scene.Went(1, 1.0, 0.75));
+    }
+
+    SyncScene scene;
+    SyncPlay& leader = scene.Join(0, scene.Short(), 0.75f);
+    leader.seconds = 0.75f;
+    leader.rate = -1.0f;
+    SyncPlay& follower = scene.Join(1, scene.AddMarked(1, 1, FirstAtStart), 0.25f);
+    follower.seconds = 0.5f;
+    follower.loop = false;
+    REQUIRE(scene.StartProbe());
+    scene.Step(0.25);
+    CHECK(scene.Went(1, 0.5, 0.25));
+    scene.Step(0.25);
+    CHECK(scene.Went(1, 0.25, 0.0));
+    for (uint32 update = 0; update < 4; ++update) {
+        scene.Step(0.25);
+        CHECK(scene.Went(1, 0.0, 0.0));
+    }
+}
+
 // --- 길이 비율 ---
 
 TEST(AnimationGraphSyncRatio_FollowsTheLeader) {

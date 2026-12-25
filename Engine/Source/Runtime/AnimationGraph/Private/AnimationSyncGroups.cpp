@@ -378,10 +378,10 @@ void AnimationSyncGroups::FollowMarkers(const Member& member, double endPhase,
     }
 
     player.EndWith(travel);
+    // 끝에 마커가 있으면 끝의 시간에서 되살린 좌표가 그 마커의 번호다. 되살린 좌표와의 차이를
+    // 적어야 다음 갱신이 같은 지점에서 출발한다.
     player.Record().beyond =
-        loop
-            ? 0.0
-            : coordinate - math::Clamp(coordinate, -1.0, static_cast<double>(times.seconds.Size()));
+        loop ? 0.0 : coordinate - SyncMarkerCoordinate(times, player.Travel().endSeconds);
 }
 
 void AnimationSyncGroups::FollowRatio(const Member& member,

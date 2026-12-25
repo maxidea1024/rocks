@@ -155,6 +155,15 @@ TEST(BlendPlayer_SplitZeroTime) {
     Travel(scene, 0.25, 0.0, {0.5, 0.5, 0});
     CHECK(Near(scene.player.PositionSpeed(), 2.0, Tolerance) && !scene.Of(1).travel.Moved());
 
+    // 반복하지 않는 재생이 끝에 멈춰 있어도 앞의 값이다.
+    AnimationBlendStep once = StepOf(0.25, 0.25);
+    once.loop = false;
+    for (const ClipTravel& travel : {ClipTravel{0.5, 1.0, 0}, ClipTravel{1.0, 1.0, 0}}) {
+        scene.player.BeginAdvance(scene.data, once);
+        scene.player.EndAdvanceWith(scene.data, travel);
+        CHECK(Near(scene.player.PositionSpeed(), 2.0, Tolerance));
+    }
+
     // 되돌리면 앞의 값도, 나눈 진행의 앞부분도 버린다.
     scene.player.BeginAdvance(scene.data, StepOf(0.25, 0.25));
     scene.player.Reset();

@@ -66,13 +66,15 @@ ClipTravel AnimationClipPlayback::OwnTravel(const AnimationClipData& clip, doubl
 void AnimationClipPlayback::EndAdvance(const AnimationClipData& clip, const ClipTravel& travel,
                                        double deltaSeconds, bool follows) noexcept {
     travel_ = travel;
-    if (!follows) {
-        speed_ = OwnSpeed(clip);
-    } else if (deltaSeconds > 0.0) {
-        speed_ = (travel.endSeconds - travel.startSeconds +
-                  static_cast<double>(travel.loops) * clip.playLength) /
-                 deltaSeconds;
-    } else if (!hasSpeed_) {
+    const double length = clip.playLength;
+    const double distance =
+        travel.endSeconds - travel.startSeconds + static_cast<double>(travel.loops) * length;
+    // 끝에 멈춘 재생은 거기까지 온 빠르기를 지킨다. 그래야 남은 시간이 0이다.
+    const bool isStopped =
+        distance == 0.0 && !loop_ && (travel.endSeconds <= 0.0 || travel.endSeconds >= length);
+    if (follows && deltaSeconds > 0.0 && !isStopped) {
+        speed_ = distance / deltaSeconds;
+    } else if (!follows || !hasSpeed_) {
         speed_ = OwnSpeed(clip);
     }
 
@@ -91,11 +93,7 @@ AnimationClipPlayback::RemainingTime(const AnimationClipData& clip) const noexce
     }
 
     const double length = clip.playLength;
-    // 따르다가 끝에 닿아 멈춘 재생은 다 끝난 것이다. 자기 방향으로 재면 남은 것이 0이다.
-    const bool isDone =
-        !loop_ && speed_ == 0.0 && (travel_.endSeconds <= 0.0 || travel_.endSeconds >= length);
-    return AnimationRemainingTime::At(travel_.endSeconds / length,
-                                      (isDone ? OwnSpeed(clip) : speed_) / length, travel_.loops);
+    return AnimationRemainingTime::At(travel_.endSeconds / length, speed_ / length, travel_.loops);
 }
 
 } // namespace rocks

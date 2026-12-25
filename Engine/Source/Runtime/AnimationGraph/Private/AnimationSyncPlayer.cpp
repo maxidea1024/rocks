@@ -180,9 +180,12 @@ void AnimationSyncPlayer::EndFromRatio(double ratio) noexcept {
         return;
     }
 
-    if (!blend_->sample_) {
-        const ClipTravel travel = MoveClipTime(
-            isSame ? from_ : ratio, deltaSeconds_ * blend_->ownSpeed_, 1.0, blend_->loop_);
+    if (!blend_->sample_ && isSame) {
+        // 재생 위치로 옮기면 새로 이끄는 표본이 자기 시간을 잃는다.
+        blend_->player_.EndAdvance(*blendData_);
+    } else if (!blend_->sample_) {
+        const ClipTravel travel =
+            MoveClipTime(ratio, deltaSeconds_ * blend_->ownSpeed_, 1.0, blend_->loop_);
         from_ = travel.startSeconds;
         blend_->player_.EndAdvanceWith(
             *blendData_,
