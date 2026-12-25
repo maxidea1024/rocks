@@ -31,7 +31,7 @@ class ObjectRegistry;
 // Tick마다 시간 한도 안에서 한 단계씩 돌리고 끝나면 완료 delegate를 부른다. 에셋별 template 캐시와
 // context 실행 객체(형식마다 하나)를 가진다. Game·Tryout·Preview World에 생긴다.
 //
-// 호스트가 World Subsystem 목록에 넣는다:
+// Ai 모듈이 World Subsystem 목록에 올린다. 모듈의 목록을 쓰지 않는 호스트는 직접 넣는다:
 //   (void)config.worldSubsystems.TryPushBack(EnvQueryManager::Type());
 //
 // 사용 예:
