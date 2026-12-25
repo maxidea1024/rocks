@@ -152,3 +152,4 @@
 - 개정 91(2026-12-23): 12절 — 다층 표면 LS2c1: 형식 기능 `adaptiveSurface`와 렌더 경로 `DeferredLayered`. 기능 정의가 하나 늘어 셰이더 너겟 키가 모두 바뀐다.
 - 개정 92(2026-12-24): 16.2절 SSD50 — 생성 padding 이름을 `rocksPadding<n>`에서 `rocksPadding<n>_<구조체>`로 바꿈. cbuffer 멤버는 셰이더 전역 이름이라, `SceneConstants`에 첫 padding이 생기자 `ViewConstants`와 함께 포함하는 셰이더에서 같은 이름이 두 번 선언되었다.
 - 개정 93(2026-12-26): 16.3절 SSD103, 10절 값 4 — 셰이더 명령 수 통계(`ShaderCompileJob::statistics`). 워커 메시지 버전 6. 통계를 켜지 않은 job의 키와 결과는 그대로다.
+- 개정 94(2026-12-26): 16.3절 SSD104 — 머티리얼 대표 셰이더의 명령 수를 묻고 받는 표와 공급자의 처리. 라이브러리 쿠킹의 job 만들기를 함께 쓰는 함수로 뺌.

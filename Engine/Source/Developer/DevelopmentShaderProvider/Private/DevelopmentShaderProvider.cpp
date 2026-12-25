@@ -26,6 +26,7 @@
 #include <Platform/Thread.h>
 #include <Progress/ProgressCounter.h>
 #include <Progress/ProgressHub.h>
+#include <ShaderCompiler/MaterialShaderStatistics.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderDiagnostics.h>
 #include <ShaderCompiler/ShaderJobKey.h>
@@ -290,6 +291,9 @@ struct DevelopmentShaderProvider::State {
           diagnostics(allocator), projectFormats(allocator) {
         bundleTable = providerOptions.materialBundles != nullptr ? providerOptions.materialBundles
                                                                  : &DevelopmentMaterialBundles();
+        statisticsTable = providerOptions.shaderStatistics != nullptr
+                              ? providerOptions.shaderStatistics
+                              : &DevelopmentShaderStatistics();
     }
 
     ~State() noexcept {
@@ -314,6 +318,7 @@ struct DevelopmentShaderProvider::State {
         stopMaterialRebuild.Signal();
         (void)materialRebuildThread.Join();
         materialRebuildStarted = false;
+        statisticsTable->SetServed(false);
     }
 
     // 대기 작업 종류와 진행 문구를 만든다(TryCreate). 오류는 그 오류다.
@@ -789,6 +794,7 @@ struct DevelopmentShaderProvider::State {
         }
 
         materialRebuildStarted = true;
+        statisticsTable->SetServed(true);
     }
 
     static void MaterialRebuildEntry(void* context) noexcept {
@@ -796,14 +802,21 @@ struct DevelopmentShaderProvider::State {
     }
 
     // 다시 만들기 스레드 본체다: 표 세대가 오르거나 새 Project 형식이 생기면 그때 snapshot으로
-    // 다시 만든다.
+    // 다시 만든다. 만들 것이 없을 때만 셰이더 명령 수의 물음에 하나씩 답한다(16.3절 SSD104).
     void MaterialRebuildLoop() noexcept {
         uint64 done = 0;
         while (stopMaterialRebuild.Wait(0) != platform::WaitResult::Signaled) {
-            const bool changed = bundleTable->WaitForChange(done, MaterialRebuildIdleMilliseconds);
+            const Optional<ShaderStatisticsTicket> asked = statisticsTable->Next();
+            const bool changed =
+                bundleTable->WaitForChange(done, asked ? 0 : MaterialRebuildIdleMilliseconds);
             const bool requested = platform::AtomicExchange<platform::MemoryOrder::AcquireRelease>(
                                        &materialRebuildRequested, 0u) != 0;
             if (!changed && !requested) {
+                if (asked && !AnswerStatistics()) {
+                    // 끝나는 중이거나 답을 만들 자리가 없다. 바로 되풀이하지 않는다.
+                    (void)stopMaterialRebuild.Wait(MaterialRebuildIdleMilliseconds);
+                }
+
                 continue;
             }
 
@@ -811,6 +824,60 @@ struct DevelopmentShaderProvider::State {
             RebuildMaterials(current);
             done = current.generation;
         }
+    }
+
+    // 답이 없는 첫 물음의 셰이더를 컴파일해 답한다. 답을 두지 못했으면 거짓이다(취소, 할당 실패).
+    bool AnswerStatistics() noexcept {
+        platform::LockGuard lock(reloadGate);
+        // 원문을 다시 읽는 일과 겹치지 않게 잠근 뒤 꺼낸다.
+        const Optional<ShaderStatisticsTicket> ticket = statisticsTable->Next();
+        if (!ticket) {
+            return true;
+        }
+
+        const ShaderStatisticsRequest& request = *ticket->request;
+        // 답은 표에 남아 공급자보다 오래 살 수 있으므로 물은 쪽의 allocator에 만든다.
+        Allocator& answers = request.slots.GetAllocator();
+        auto answer = SharedPtr<ShaderStatisticsAnswer>::TryMake(answers, answers);
+        if (!answer) {
+            Log::Error(LogDevelopmentShaderProvider,
+                       "The shader statistics could not be recorded (out of memory)");
+            return false;
+        }
+
+        CountedPendingWork::WorkScope work = pendingWork.BeginWork();
+        CompileProgress progress(pendingWork, host, Text(), ProgressCancel::NotCancellable);
+        const StringView formatId = request.bundle->formatId.View();
+        ShaderFormatSnapshot format(allocator);
+        Result<void> counted = Result<void>::Failure(ErrorCode::NotFound);
+        if (LoadShaderFormatSnapshot(formats, formatId, format)) {
+            counted = CompileMaterialShaderStatistics({.allocator = &answers,
+                                                       .registry = &host.Registry(),
+                                                       .manager = manager,
+                                                       .format = &format,
+                                                       .bundle = request.bundle->View(),
+                                                       .slots = request.slots.View(),
+                                                       .control = progress.Control()},
+                                                      answer.Value()->slots);
+        }
+
+        if (!counted && counted.Error() == ErrorCode::Cancelled) {
+            progress.Finish(ProgressOutcome::Cancelled);
+            return false;
+        }
+
+        if (!counted) {
+            Log::Warning(LogDevelopmentShaderProvider,
+                         "The shader statistics of material {Asset} for {Format} could not be "
+                         "collected ({Error})",
+                         request.bundle->asset, formatId, ErrorCodeName(counted.Error()));
+            answer.Value()->error = counted.Error();
+        }
+
+        progress.Finish(counted ? ProgressOutcome::Succeeded : ProgressOutcome::Failed);
+        return statisticsTable
+            ->Complete(*ticket, SharedPtr<const ShaderStatisticsAnswer>(Move(answer.Value())))
+            .IsOk();
     }
 
     // snapshot으로 만든 Project 형식을 모두 다시 만들고 로그·통지를 낸다(MDS5).
@@ -1103,6 +1170,9 @@ struct DevelopmentShaderProvider::State {
             }
         }
 
+        // 라이브러리에 없는 형식의 통계도 바뀐 원문을 쓸 수 있다. 컴파일 결과는 너겟에 남아 있어
+        // 바뀌지 않은 셰이더는 다시 컴파일하지 않는다.
+        statisticsTable->Invalidate();
         notice.elapsedMilliseconds =
             (platform::MonotonicNanoseconds() - started) / NanosecondsPerMillisecond;
         if (rebuilt && notice.succeeded) {
@@ -1158,6 +1228,8 @@ struct DevelopmentShaderProvider::State {
     // 머티리얼 묶음(MDS-1): 표, 만든 Project 형식, 마지막 다시 만들기의 묶음별 결과와 그 세대
     // (materialGate), 다시 만들기 스레드와 깨우기 표지다.
     DevelopmentMaterialBundleTable* bundleTable = nullptr;
+    // 셰이더 명령 수의 물음이다. 다시 만들기 스레드가 답한다.
+    DevelopmentShaderStatisticsTable* statisticsTable = nullptr;
     mutable platform::Mutex materialGate;
     Array<String> projectFormats;
     SharedPtr<const DevelopmentMaterialResults> materialResults;
