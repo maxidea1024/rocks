@@ -43,10 +43,22 @@ public:
         Optional<float> failedValue;
     };
 
+    // 같은 주인의 같은 질의인지 가르는 값이다. 에셋에서 만든 질의는 template을 다시 만들어도 같다.
+    struct Key {
+        ObjectHandle owner;
+        ObjectHandle asset;
+        // 에셋이 없을 때만 채운다. 견주기만 한다.
+        const EnvQueryTemplate* source = nullptr;
+
+        bool operator==(const Key&) const noexcept = default;
+    };
+
     EnvQueryRecord(Allocator& allocator, SharedPtr<const EnvQueryTemplate> source) noexcept;
 
     EnvQueryRecord(const EnvQueryRecord&) = delete;
     EnvQueryRecord& operator=(const EnvQueryRecord&) = delete;
+
+    Key QueryKey() const noexcept;
 
     const EnvQueryTemplate::Option& Option() const noexcept;
     usize TestCount() const noexcept;

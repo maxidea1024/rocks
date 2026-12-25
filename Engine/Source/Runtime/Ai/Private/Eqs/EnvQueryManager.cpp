@@ -430,8 +430,9 @@ void EnvQueryManager::StoreRecord(EnvQueryInstance& instance) noexcept {
         return;
     }
 
+    const EnvQueryRecord::Key key = record->QueryKey();
     for (usize index = 0; index < records_.Size(); ++index) {
-        if (records_[index]->owner == record->owner && records_[index]->query == record->query) {
+        if (records_[index]->QueryKey() == key) {
             (void)records_.TryRemoveAt(index);
             break;
         }
@@ -442,7 +443,30 @@ void EnvQueryManager::StoreRecord(EnvQueryInstance& instance) noexcept {
         return;
     }
 
+    recordsChanged_ = true;
     TrimRecords();
+}
+
+void EnvQueryManager::RemoveOrphanRecords() noexcept {
+    if (!recordsChanged_) {
+        return;
+    }
+
+    recordsChanged_ = false;
+    usize kept = 0;
+    for (usize index = 0; index < records_.Size(); ++index) {
+        if (!world_->Resolve<Object>(records_[index]->owner)) {
+            continue;
+        }
+
+        if (kept != index) {
+            records_[kept] = Move(records_[index]);
+        }
+
+        ++kept;
+    }
+
+    (void)records_.TryRemoveAt(kept, records_.Size() - kept);
 }
 
 void EnvQueryManager::TrimRecords() noexcept {
@@ -500,6 +524,7 @@ void EnvQueryManager::FinishQuery(usize index, double& handlingSeconds) noexcept
 void EnvQueryManager::Tick() noexcept {
     CheckQueryCount();
     TrimRecords();
+    RemoveOrphanRecords();
     double timeLeft = config_.maxAllowedTestingTime;
     int32 finishedDuringUpdate = 0;
     // 시작 때 수만큼만 돈다 — delegate가 더한 질의는 다음 Tick부터다(UE).

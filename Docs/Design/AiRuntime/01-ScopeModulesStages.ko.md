@@ -208,6 +208,8 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 63(2026-12-16): AI8c 남은 시험 끝(13.16절) — 재귀 시험에 두 질의 동시 진행 확인, 질의 중 World 끝내기 Error 없음. manager 정리 때 살아 있는 component는 World 끝에서 생기지 않음(Actor 정리가 앞).
 - 개정 64(2026-12-18): AI7 상세 설계(14장) — 단계 AI7a–AI7d, Sparks 세션 선행 S1–S3(재정의 판정 공개판·World 범위 스크립트 객체·비동기 취소), 스크립트 기반 셋, 노드 instance 수명, 호출 규칙(호출마다 판정·빈 본문 표지·AI 버전), task·decorator·service 실행, 노드별 값·함수 모음, 결정 AID82–AID92. 설계 리뷰 반영(같은 날).
 - 개정 65(2026-12-18): AI7a 구현 세부(14.12절) — 받은 Sparks 기반 S1–S3·EI10f와 요청의 차이, 파일, 호출 상태·주인·목록 넣기·두 번 정리·자기 instance 상태(AID93–AID97), 로그 문구, 시험 장면, 비동기 취소 시험 미룸.
+- 개정 79(2026-12-26): GD4a 리뷰 반영(15.7절) — 시간이 모자라 고르지 못한 질의도 기록, 기록을 주인과 에셋으로 가름, 사라진 주인의 기록 버리기, 점을 꽉 찬 구로 그리기, 월드 표시의 색과 흰 글자.
+- 개정 78(2026-12-26): GD4b 설계(16장, AID125–AID127) — `EqsTestPawn`, `EqsDrawComponent`, 단계의 기록, 편집 World의 `EnvQueryManager`와 `AiSystem`.
 - 개정 77(2026-12-26): GD4a 구현(15.7절) — 질의의 기록, 시험의 설명, EQS 항목. 목록에 남는 질의, 점수의 합, 참거짓 시험의 `prefer`를 더 적음.
 - 개정 76(2026-12-26): GD3 리뷰 반영(15장) — CVar 등록, `dot`의 색, 글을 표시보다 먼저, 사라진 perception component 건너뛰기, UE와 다른 점 셋 더 적음.
 - 개정 75(2026-12-26): GD4 EQS 항목 설계(15.7절, AID122–AID124) — 끝난 질의의 기록 `EnvQueryRecord`와 `ai.eqs.recorded_queries`, 실행 시험의 설명 `DescribeTo`·`DescribeDetailsTo`, 항목의 화면.

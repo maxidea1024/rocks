@@ -7,10 +7,10 @@ namespace rocks::detail {
 
 namespace {
 
-constexpr Color WinnerColor(0, 255, 31);
-constexpr Color OtherColor(0, 51, 6);
-constexpr Color DiscardedColor(0, 0, 153, 153);
-constexpr Color UntestedColor(51, 255, 255);
+constexpr Color WinnerColor(0, 255, 97);
+constexpr Color OtherColor(0, 124, 44);
+constexpr Color DiscardedColor(0, 0, 203, 153);
+constexpr Color UntestedColor(124, 255, 255);
 
 // 0이 빨강, 0.5가 노랑, 1이 초록이다.
 Color RedToGreen(float fraction) noexcept {

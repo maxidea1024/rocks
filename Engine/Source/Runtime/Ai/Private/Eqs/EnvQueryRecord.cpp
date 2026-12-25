@@ -17,6 +17,11 @@ EnvQueryRecord::EnvQueryRecord(Allocator& allocator,
       scores(allocator) {
 }
 
+EnvQueryRecord::Key EnvQueryRecord::QueryKey() const noexcept {
+    const ObjectHandle asset = query->Asset();
+    return Key{.owner = owner, .asset = asset, .source = asset.IsNull() ? query.Get() : nullptr};
+}
+
 const EnvQueryTemplate::Option& EnvQueryRecord::Option() const noexcept {
     return query->Options()[option];
 }

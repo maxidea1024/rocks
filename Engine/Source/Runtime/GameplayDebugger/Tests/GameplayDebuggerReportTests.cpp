@@ -121,17 +121,23 @@ TEST(GameplayDebuggerReport_DrawsShapes) {
         CHECK(math::Abs(line.start.z - Here.z) < 1.0e-6);
     }
 
-    for (int32 kind = 0; kind < 4; ++kind) {
+    // 점은 꽉 찬 구다. 많이 그려도 선의 상한에 닿지 않는다.
+    report.AddPoint(Here, 25.0f, Color::Green());
+    drawn();
+    REQUIRE(lines.Lines().IsEmpty() && lines.Triangles().Size() == 20);
+    for (const BatchedTriangle& triangle : lines.Triangles()) {
+        CHECK(math::Abs((triangle.a - Here).Length() - 25.0) < 1.0e-6);
+        CHECK(triangle.color == Color::Green());
+        CHECK(triangle.depthGroup == DebugDepthGroup::World);
+    }
+
+    for (int32 kind = 0; kind < 3; ++kind) {
         switch (kind) {
         case 0:
-            report.AddPoint(Here, 25.0f, Color::Green());
-            break;
-
-        case 1:
             report.AddCylinder(Here, 25.0f, 50.0f, Color::Green());
             break;
 
-        case 2:
+        case 1:
             report.AddCapsule(Here, 25.0f, 50.0f, Quatd::Identity(), Color::Green());
             break;
 

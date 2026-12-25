@@ -15,10 +15,10 @@ using Shape = GameplayDebuggerShapeKind;
 constexpr usize CycleKey = 0;
 constexpr usize DetailsKey = 1;
 
-constexpr Color WinnerColor(0, 255, 31);
-constexpr Color OtherColor(0, 51, 6);
-constexpr Color FailedColor(0, 0, 153, 153);
-constexpr Color UntestedColor(51, 255, 255);
+constexpr Color WinnerColor(0, 255, 97);
+constexpr Color OtherColor(0, 124, 44);
+constexpr Color FailedColor(0, 0, 203, 153);
+constexpr Color UntestedColor(124, 255, 255);
 constexpr Color OddRow(0, 0, 0, 153);
 constexpr Color EvenRow(0, 0, 102, 102);
 constexpr Color LookedAtRow(51, 51, 0, 102);
@@ -44,9 +44,9 @@ struct EqsPanel : RecordScene {
     // location에 그린 점의 색이 color이고 글이 text인지다.
     bool Marks(const Vec3d& location, StringView text, Color color) const noexcept {
         const DebugTextLabel* const label = panel.LabelAt(location);
-        const bool sameText = text.IsEmpty()
-                                  ? label == nullptr
-                                  : label != nullptr && panel.report.Texts().TextOf(*label) == text;
+        const bool sameText = text.IsEmpty() ? label == nullptr
+                                             : label != nullptr && label->color == Color::White() &&
+                                                   panel.report.Texts().TextOf(*label) == text;
         for (const GameplayDebuggerShape& shape : panel.report.Shapes()) {
             if (shape.kind == Shape::Point && shape.location == location) {
                 return sameText && shape.color == color;
@@ -80,6 +80,23 @@ TEST(EqsDebugger_NeedsAManager) {
     DebuggerPanel panel("EQS");
     panel.Collect(fixture.Current(), ObjectHandle());
     CHECK(panel.LineCount() == 1 && panel.Says(0, "Query manager: none"));
+}
+
+// 목록이 비었을 때 누른 키는 버린다.
+TEST(EqsDebugger_ForgetsKeysOfAnEmptyList) {
+    EqsPanel p;
+    REQUIRE(p.ready);
+    const auto cover = p.Build(p.Query(556, "Cover", Span<const Vec3d>(FourPoints)));
+    const auto attack = p.Build(p.Query(557, "Attack", Span<const Vec3d>(FourPoints)));
+    REQUIRE(cover && attack);
+    p.Press(CycleKey);
+    p.Collect();
+    REQUIRE(p.Run(cover, EnvQueryRunMode::AllMatching));
+    REQUIRE(p.world.engine->RunFrame());
+    REQUIRE(p.Run(attack, EnvQueryRunMode::AllMatching));
+    p.Collect();
+    CHECK(p.panel.RunColor(1, "Attack") == Color::Green());
+    CHECK(p.panel.RunColor(2, "Cover") == Color(128, 128, 128));
 }
 
 // 목록은 이름 차례다. 고른 질의는 새 결과가 와도 그대로다.

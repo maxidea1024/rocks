@@ -326,6 +326,9 @@ void EnvQueryInstance::FinalizeQuery() noexcept {
             }
 
             PickSingleItem(0);
+        } else if (!foundSingleResult_) {
+            // 시간이 모자라 마지막 거름이 끝까지 보지 못했다. 결과는 있는 그대로 돌려준다(UE).
+            CaptureRecord(0);
         }
     } else if (mode_ == EnvQueryRunMode::RandomBest5Pct ||
                mode_ == EnvQueryRunMode::RandomBest25Pct) {

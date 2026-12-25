@@ -15,7 +15,6 @@
 namespace rocks {
 
 class EnvQueryManager;
-class EnvQueryTemplate;
 class World;
 
 namespace detail {
@@ -36,8 +35,8 @@ public:
 private:
     // 대상의 기록을 records_에 이름 차례로 담는다. 오류: 할당 실패.
     Result<void> Gather(World& world, const EnvQueryManager& manager, ObjectHandle target) noexcept;
-    // 보고 있는 질의의 자리다. records_가 비지 않았을 때 부른다.
-    usize PickShown() noexcept;
+    // 보고 있는 질의에서 steps만큼 넘어간 자리다. records_가 비지 않았을 때 부른다.
+    usize PickShown(usize steps) noexcept;
     bool IsShown(const EnvQueryRecord& record) const noexcept;
     void Show(const EnvQueryRecord& record) noexcept;
 
@@ -52,9 +51,8 @@ private:
 
     // 매 프레임 다시 채운다. Collect가 끝나면 비워서 질의를 쥐지 않는다.
     Array<SharedPtr<const EnvQueryRecord>> records_;
-    // 보고 있는 질의다. template은 견주기만 한다.
-    ObjectHandle shownOwner_;
-    const EnvQueryTemplate* shownQuery_ = nullptr;
+    // 보고 있는 질의다.
+    EnvQueryRecord::Key shown_;
     // 다음 Collect에서 넘어갈 수다.
     usize steps_ = 0;
     bool showsDetails_ = true;

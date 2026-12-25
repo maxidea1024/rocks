@@ -126,7 +126,7 @@ public:
     // 끝난 질의를 디버거에 남기는지다(CVar ai.eqs.recorded_queries가 0보다 크다 — 15.7.1절).
     bool RecordsQueries() const noexcept;
 
-    // owner의 질의 기록을 새것부터 out에 붙인다(15.7.1절). 주인과 template마다 마지막 하나다. 오류:
+    // owner의 질의 기록을 새것부터 out에 붙인다(15.7.1절). 주인과 질의마다 마지막 하나다. 오류:
     // 할당 실패(out은 그대로다).
     Result<void> RecordsOf(ObjectHandle owner,
                            Array<SharedPtr<const EnvQueryRecord>>& out) const noexcept;
@@ -205,10 +205,12 @@ private:
     void CheckQueryCount() noexcept;
     void LogQueryInfo(bool thresholdWarning) const noexcept;
     void FinishQuery(usize index, double& handlingSeconds) noexcept;
-    // 끝난 질의의 기록을 가져와 남긴다. 같은 주인과 template의 것은 새것으로 바꾼다.
+    // 끝난 질의의 기록을 가져와 남긴다. 같은 주인과 질의의 것은 새것으로 바꾼다.
     void StoreRecord(EnvQueryInstance& instance) noexcept;
     // 상한을 넘은 기록을 오래된 것부터 버린다.
     void TrimRecords() noexcept;
+    // 새 기록이 들어온 뒤 한 번, 주인이 사라진 기록을 버린다. Tick이 부른다.
+    void RemoveOrphanRecords() noexcept;
 
     Allocator& allocator_;
     World* world_ = nullptr;
@@ -227,6 +229,7 @@ private:
     Array<ScriptGeneratorEntry> scriptGenerators_;
     // 오래된 것부터다.
     Array<SharedPtr<const EnvQueryRecord>> records_;
+    bool recordsChanged_ = false;
 };
 
 } // namespace rocks

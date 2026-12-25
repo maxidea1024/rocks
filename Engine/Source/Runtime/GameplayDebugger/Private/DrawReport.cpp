@@ -37,7 +37,8 @@ void DrawShape(const GameplayDebuggerReport& report, const GameplayDebuggerShape
     const Vec3d& location = shape.location;
     switch (shape.kind) {
     case GameplayDebuggerShapeKind::Point:
-        out.DrawSphere(location, shape.radius, RoundSides, shape.color, OneFrame, Depth, Thickness);
+        // UE는 선 512개의 구다. 점은 한꺼번에 수천 개도 나오므로 삼각형 20개로 채운다.
+        out.DrawSolidSphere(location, shape.radius, shape.color, Depth, OneFrame);
         break;
 
     case GameplayDebuggerShapeKind::Segment:

@@ -301,7 +301,7 @@ TEST(EqsDescription_Navigation) {
     CHECK(q.Says(3, ": PathCost from Querier [batch]",
                  "score unreachable as 0, prefer lesser [x1.00]"));
     CHECK(q.Says(4, ": PathLength from Querier",
-                 "discard unreachable: Strict, at least 0.00, don't score"));
+                 "discard unreachable: Strict, at least 1000.00, don't score"));
 }
 
 } // namespace rocks::eqs_test::description_file

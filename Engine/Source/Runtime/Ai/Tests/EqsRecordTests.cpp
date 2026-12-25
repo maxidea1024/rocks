@@ -206,6 +206,40 @@ TEST(EqsRecord_ReplacesAndLimits) {
     CHECK(s.RecordsOf(s.owner).IsEmpty());
 }
 
+// 같은 에셋으로 다시 만든 template의 기록도 앞의 것을 바꾼다. 에셋이 다르면 이름이 같아도 따로다.
+TEST(EqsRecord_ReplacesARebuiltQuery) {
+    RecordScene s;
+    REQUIRE(s.ready);
+    const ObjectHandle query = s.Query(511, "Cover", Points());
+    const auto first = s.Build(query);
+    const auto rebuilt = s.Build(query);
+    const auto other = s.Build(s.Query(512, "Cover", Points()));
+    REQUIRE(first && rebuilt && other && first != rebuilt);
+    REQUIRE(s.Run(first, EnvQueryRunMode::AllMatching));
+    REQUIRE(s.Run(other, EnvQueryRunMode::AllMatching));
+    REQUIRE(s.Run(rebuilt, EnvQueryRunMode::AllMatching));
+    const auto records = s.RecordsOf(s.owner);
+    REQUIRE(records.Size() == 2);
+    CHECK(records[0]->query == rebuilt && records[1]->query == other);
+}
+
+// 주인이 사라지면 다음 기록이 들어온 뒤 Tick에 빠진다.
+TEST(EqsRecord_DropsRecordsOfDestroyedOwners) {
+    RecordScene s;
+    REQUIRE(s.ready);
+    const auto query = s.Build(s.Query(513, "Cover", Points()));
+    REQUIRE(query);
+    const ObjectHandle doomed = s.world.ActorAt(Vec3d(0.0, 50.0, 0.0));
+    REQUIRE(s.world.RunInstant(query, doomed, EnvQueryRunMode::AllMatching));
+    s.world.Manager().Tick();
+    CHECK(s.RecordsOf(doomed).Size() == 1);
+    REQUIRE(s.world.Current().DestroyActor(doomed));
+    REQUIRE(s.world.engine->RunFrame());
+    REQUIRE(s.Run(query, EnvQueryRunMode::AllMatching));
+    s.world.Manager().Tick();
+    CHECK(s.RecordsOf(doomed).IsEmpty() && s.RecordsOf(s.owner).Size() == 1);
+}
+
 // 끝나기 전에 그만둔 질의는 남지 않는다. Tick이 끝낸 질의는 완료 delegate보다 먼저 남는다.
 TEST(EqsRecord_KeepsOnlyFinishedQueries) {
     RecordScene s;

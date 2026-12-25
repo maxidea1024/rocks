@@ -36,6 +36,8 @@ constexpr usize ItemTextBytes = 40;
 constexpr usize ItemLabelBytes = 256;
 
 constexpr float ItemRadius = 30.0f;
+// item의 점을 덮는다.
+constexpr float LookedAtRadius = 33.0f;
 constexpr float LookedAtLength = 100.0f;
 constexpr Vec3d LookedAtDirection(0.0, 0.0, 1.0);
 
@@ -200,6 +202,9 @@ Span<const GameplayDebuggerKey> EqsDebuggerCategory::Keys() noexcept {
 void EqsDebuggerCategory::Collect(const GameplayDebuggerContext& context,
                                   GameplayDebuggerReport& out) noexcept {
     World& world = context.world;
+    // 목록이 없을 때 누른 키는 버린다. 나중에 목록이 생겨도 한꺼번에 넘어가지 않는다.
+    const usize steps = steps_;
+    steps_ = 0;
     const auto* const manager = world.GetSubsystem<EnvQueryManager>();
     if (manager == nullptr) {
         out.Line().Text("Query manager: ").Value("none");
@@ -227,7 +232,7 @@ void EqsDebuggerCategory::Collect(const GameplayDebuggerContext& context,
         header.Text(", press ").Value("[NumpadMultiply]").Text(" to cycle");
     }
 
-    const usize shown = PickShown();
+    const usize shown = PickShown(steps);
     for (usize index = 0; index < records_.Size(); ++index) {
         const EnvQueryRecord& record = *records_[index];
         const Color color = index == shown ? Color::Green() : UnselectedColor;
@@ -318,21 +323,30 @@ Result<void> EqsDebuggerCategory::Gather(World& world, const EnvQueryManager& ma
     // 결과가 새로 와도 목록의 차례가 바뀌지 않는다.
     records_.Sort([](const Record& a, const Record& b) noexcept {
         const int order = CompareIgnoringAsciiCase(a->query->Name(), b->query->Name());
-        return order != 0 ? order < 0 : a->query.Get() < b->query.Get();
+        if (order != 0) {
+            return order < 0;
+        }
+
+        const EnvQueryRecord::Key x = a->QueryKey();
+        const EnvQueryRecord::Key y = b->QueryKey();
+        if (x.asset != y.asset) {
+            return ObjectHandleLess(x.asset, y.asset);
+        }
+
+        return x.source != y.source ? x.source < y.source : ObjectHandleLess(x.owner, y.owner);
     });
     return Result<void>::Success();
 }
 
 bool EqsDebuggerCategory::IsShown(const EnvQueryRecord& record) const noexcept {
-    return record.owner == shownOwner_ && record.query.Get() == shownQuery_;
+    return record.QueryKey() == shown_;
 }
 
 void EqsDebuggerCategory::Show(const EnvQueryRecord& record) noexcept {
-    shownOwner_ = record.owner;
-    shownQuery_ = record.query.Get();
+    shown_ = record.QueryKey();
 }
 
-usize EqsDebuggerCategory::PickShown() noexcept {
+usize EqsDebuggerCategory::PickShown(usize steps) noexcept {
     usize shown = 0;
     for (usize index = 0; index < records_.Size(); ++index) {
         if (IsShown(*records_[index])) {
@@ -340,8 +354,7 @@ usize EqsDebuggerCategory::PickShown() noexcept {
         }
     }
 
-    shown = (shown + steps_) % records_.Size();
-    steps_ = 0;
+    shown = (shown + steps) % records_.Size();
     Show(*records_[shown]);
     return shown;
 }
@@ -364,7 +377,8 @@ Optional<usize> EqsDebuggerCategory::DrawItems(const GameplayDebuggerContext& co
         char buffer[ItemLabelBytes];
         FixedStringBuilder label(buffer);
         marks.AppendLabel(item, label);
-        out.AddPoint(location.Value(), ItemRadius, marks.ColorOf(item), label.View());
+        out.AddPoint(location.Value(), ItemRadius, marks.ColorOf(item));
+        out.AddLabel(location.Value(), label.View(), Color::White());
         ++drawn;
         // 시선과 이루는 각이 가장 작은 item을 보고 있다. 시점 뒤의 item은 뺀다.
         const Vec3d offset = location.Value() - context.viewLocation;
@@ -387,7 +401,7 @@ Optional<usize> EqsDebuggerCategory::DrawItems(const GameplayDebuggerContext& co
     }
 
     if (lookedAt.HasValue()) {
-        out.AddPoint(lookedAtLocation, ItemRadius, Color::Red());
+        out.AddPoint(lookedAtLocation, LookedAtRadius, Color::Red());
         out.AddCone(lookedAtLocation, LookedAtDirection, LookedAtLength, Color::Red());
     }
 
@@ -463,8 +477,7 @@ void EqsDebuggerCategory::OnKey(const GameplayDebuggerContext&, usize key) noexc
 }
 
 void EqsDebuggerCategory::OnTargetChanged() noexcept {
-    shownOwner_ = {};
-    shownQuery_ = nullptr;
+    shown_ = {};
     steps_ = 0;
 }
 
