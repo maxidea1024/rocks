@@ -426,9 +426,9 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 규칙을 어긴 컴포지션의 임포트 경고다(Docs/Design/AnimationComposition 4.3절).
-    constexpr uint32 last =
-        static_cast<uint32>(AssetDiagnosticCode::AnimationCompositionNotPlayable);
+    // 마지막 값은 Plume Mesh LOD binding 미해결 경고다(Docs/Design/Plume/10-Renderers/
+    // 10.17-Pu7dMeshPrep.ko.md 10.17.2절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::PlumeMeshLodBindingUnresolved);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -464,5 +464,6 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeSystemCompileWarning));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutUnsupportedFormat));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutDegenerateHull));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeMeshLodBindingUnresolved));
 }
 } // namespace package_load_tests_file
