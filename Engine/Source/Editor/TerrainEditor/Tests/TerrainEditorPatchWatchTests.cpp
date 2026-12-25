@@ -7,111 +7,18 @@
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
-#include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorPatchWatch.h>
 #include <TestSupport/Test.h>
 
-#include "../../../Developer/TerrainTools/Tests/TerrainGroupTestSupport.h"
-#include "../../../Developer/TerrainTools/Tests/TerrainPatchTestSupport.h"
 #include "TerrainEditorDragSettings.h"
-#include "TerrainEditorTestSupport.h"
+#include "TerrainEditorPatchWatchTestSupport.h"
 
 namespace rocks::test::terrain_editor::patch_watch_tests_file {
 
 using namespace terrain_group;
+using namespace terrain_editor_patch;
 using editor::TransactionScope;
-using terrain_edit_layer_ops::PatchPlacer;
 using terrain_edit_layer_ops::PatchPlan;
-
-namespace {
-
-// 두 칸의 병합 결과다.
-struct PatchShape {
-    Array<uint16> heights{TerrainAllocator()};
-    Array<uint8> holes{TerrainAllocator()};
-
-    bool operator==(const PatchShape& other) const noexcept {
-        return Same(heights, other.heights) && Same(holes, other.holes);
-    }
-
-private:
-    template <class T>
-    static bool Same(const Array<T>& left, const Array<T>& right) noexcept {
-        bool same = left.Size() == right.Size();
-        for (usize index = 0; same && index < left.Size(); ++index) {
-            same = left[index] == right[index];
-        }
-
-        return same;
-    }
-};
-
-// 처리기를 단 두 칸짜리 지형이다. 패치는 아직 없고 병합이 끝나 있다.
-struct PatchWatchScene {
-    explicit PatchWatchScene(rocks::config::ConfigContext* settings = nullptr) noexcept
-        : editor(OpsLayerCount, false, true, settings),
-          merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
-                TerrainTestSplineModulation(), TerrainTestSplineMeshes()),
-          patches(editor.scene) {
-        if (!editor.ready) {
-            return;
-        }
-
-        auto unrecorded = editor.History().BeginUnrecorded();
-        ready = unrecorded && patches.Prepare();
-        if (ready) {
-            patches.Merge(base.heights, base.holes);
-            ready = merge.Attach().IsOk();
-        }
-    }
-
-    ~PatchWatchScene() {
-        merge.Detach();
-    }
-
-    // 패치를 기록 없이 놓는다(레벨을 연 것과 같다).
-    ObjectHandle Add(const PatchPlan& plan) noexcept {
-        auto unrecorded = editor.History().BeginUnrecorded();
-        CHECK(unrecorded);
-        return patches.Add(plan);
-    }
-
-    // 지금 저장된 모양이다. 남은 예약이 없고, 처음부터 다시 병합한 것과 같아야 한다.
-    PatchShape Shape() noexcept {
-        PatchShape stored;
-        PatchShape again;
-        CHECK(!editor.scene.HasMerge());
-        patches.Read(stored.heights, stored.holes);
-        auto unrecorded = editor.History().BeginUnrecorded();
-        CHECK(unrecorded);
-        patches.Merge(again.heights, again.holes);
-        CHECK(stored == again);
-        return stored;
-    }
-
-    bool SetNumber(ObjectHandle patch, const char* name, double number, bool isFloat) noexcept {
-        SystemAllocator allocator;
-        FieldValue value(allocator);
-        value.kind = isFloat ? ValueKind::Float32 : ValueKind::Float64;
-        if (isFloat) {
-            value.float32 = static_cast<float>(number);
-        } else {
-            value.float64 = number;
-        }
-
-        return GroupEditField(editor.GetWorld(), ObjectTypeIdOf<TerrainCircleHeightPatch>(), patch,
-                              name, value);
-    }
-
-    EditorScene editor;
-    OpsPaintTable paint;
-    TerrainEditorMerge merge;
-    PatchPlacer patches;
-    PatchShape base;
-    bool ready = false;
-};
-
-} // namespace
 
 // 바뀐 패치가 닿는 component에, 바뀐 종류만 예약한다. 같은 것을 두 번 예약하지 않는다.
 TEST(TerrainEditorPatch_RequestsOnlyWhatChanged) {

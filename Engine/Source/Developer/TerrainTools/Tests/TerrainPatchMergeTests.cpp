@@ -6,54 +6,12 @@
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Terrain/Patches/TerrainCircleHeightPatch.generated.h>
-#include <TerrainTools/Merge/TerrainMerge.h>
 #include <TerrainTools/Patch/TerrainCirclePatchShape.h>
 #include <TestSupport/Test.h>
 
 #include "TerrainPatchTestSupport.h"
 
 namespace rocks::test::terrain_edit_layer_ops::patch_merge_tests_file {
-
-namespace {
-
-// plan을 앞 높이 하나에 섞은 기대값이다(UE의 식을 시험 쪽에서 다시 쓴다).
-uint16 PatchExpected(const PatchPlan& plan, uint16 previous, int32 x, int32 y,
-                     float layerAlpha) noexcept {
-    const double expand = plan.exclusive ? 0.0 : 1.0;
-    const double distance = (Vec2d(x, y) - plan.center).Length();
-    const double beyond = distance - (plan.radius + expand);
-    const double alpha =
-        beyond <= 0.0 ? 1.0 : 1.0 - math::Min(beyond / (plan.falloff + expand), 1.0);
-    return TerrainMerge::BlendHeight(
-        previous, plan.height,
-        TerrainAlphaCodec::Pack(static_cast<float>(alpha), TerrainAlphaCodec::FlagAlphaBlend),
-        TerrainHeightBlendMode::AlphaBlend, layerAlpha);
-}
-
-// 두 높이가 양자화 한 칸 안에서 같은지다. world 좌표를 거친 길이와 자리의 반올림이 들어간다.
-bool PatchNear(uint16 left, uint16 right) noexcept {
-    return math::Abs(static_cast<int32>(left) - static_cast<int32>(right)) <= 1;
-}
-
-// 병합 결과가 plans를 차례로 섞은 값인지다. 다른 정점의 수를 센다.
-usize PatchMismatches(const Array<uint16>& base, const Array<uint16>& merged,
-                      Span<const PatchPlan> plans, float layerAlpha) noexcept {
-    usize count = 0;
-    for (usize index = 0; index < merged.Size(); ++index) {
-        const int32 x = static_cast<int32>(index % PatchWidth);
-        const int32 y = static_cast<int32>(index / PatchWidth);
-        uint16 expected = base[index];
-        for (const PatchPlan& plan : plans) {
-            expected = PatchExpected(plan, expected, x, y, layerAlpha);
-        }
-
-        count += PatchNear(expected, merged[index]) ? 0 : 1;
-    }
-
-    return count;
-}
-
-} // namespace
 
 // 원 안은 1, falloff에서 고르게 줄고 그 밖은 0이다. falloff가 0이면 가장자리에서 끊긴다.
 TEST(TerrainTools_CirclePatchShape) {
