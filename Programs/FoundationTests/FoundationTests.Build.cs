@@ -591,6 +591,12 @@ public abstract class TestsModule : ModuleRules
 
     private const string ConfigTestSupportSource = ConfigTestSupportDirectory + "/ConfigTestSupport.cpp";
 
+    // The recording graphics device the editor runner compiles without the rest of the render tests: the mesh editor section picking tests
+    // (Docs/Design/MeshEditor chapter 13, MX5b) attach a stand-in renderer to the preview world.
+    private const string RecordingDeviceDirectory = "Engine/Source/Runtime/RenderBase/Tests";
+
+    private const string RecordingDeviceSource = RecordingDeviceDirectory + "/RecordingDevice.cpp";
+
     // <plugin>/Source of a PluginTestModules entry ("Importers/UnrealExchange/UnrealExchange" -> "Engine/Plugins/Importers/UnrealExchange/Source").
     private static string PluginSourceDirectory(string module) => $"Engine/Plugins/{module[..module.LastIndexOf('/')]}/Source";
 
@@ -653,7 +659,9 @@ public abstract class TestsModule : ModuleRules
             // runtime test group.
             .. (editor ? [new SourceGroup(AssetTestSupportDirectory, "AssetRuntime", ["AssetTestFixtures", "ContentHashing"])] : Array.Empty<SourceGroup>()),
             // The editor runner's single config test source (ConfigTestSupportSource) sees the config tests area like the config test group.
-            .. (editor ? [new SourceGroup(ConfigTestSupportDirectory, "Config", TestGroupModules["Config"])] : Array.Empty<SourceGroup>())];
+            .. (editor ? [new SourceGroup(ConfigTestSupportDirectory, "Config", TestGroupModules["Config"])] : Array.Empty<SourceGroup>()),
+            // The editor runner's recording graphics device source (RecordingDeviceSource) sees the RenderBase tests area.
+            .. (editor ? [new SourceGroup(RecordingDeviceDirectory, "RenderBase", TestGroupModules.GetValueOrDefault("RenderBase", []))] : Array.Empty<SourceGroup>())];
 
         // POSIX platforms use the shared test support implementation. Private/Common holds the platform-independent support (the
         // interleaving step scheduler state, Docs/Design/Synchronization section 14.3).
@@ -668,10 +676,12 @@ public abstract class TestsModule : ModuleRules
 
         // The asset editing tests use the asset test environment (AssetEnv), whose constructor is defined next to the asset runtime tests.
         // The terrain editor tests use the config fixture (ConfigFixture), whose constructor is defined next to the config tests.
+        // The mesh editor tests use the recording graphics device (RecordingDevice), defined next to the render tests.
         if (editor)
         {
             sources.Add(context.PathInRoot(AssetTestSupportSource));
             sources.Add(context.PathInRoot(ConfigTestSupportSource));
+            sources.Add(context.PathInRoot(RecordingDeviceSource));
         }
 
         sources.Add(context.PathInRoot(context.Configuration == NativeConfiguration.Asan
