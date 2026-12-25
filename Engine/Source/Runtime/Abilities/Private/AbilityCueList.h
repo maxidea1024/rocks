@@ -40,6 +40,10 @@ public:
     // 보인 신호는 다시 보내지 않는다.
     void Start(const EffectSpecState& spec, bool again) noexcept;
 
+    // 저장한 상태에서 돌아온 spec의 신호다(10.3절). 이미 켜져 있던 것이라 Active만 보낸다. TryAdd
+    // 뒤에 부른다.
+    void Restore(const EffectSpecState& spec) noexcept;
+
     // spec의 신호 가운데 이제 켠 것이 없는 것의 Removed를 보낸다. Remove 뒤에 부른다.
     void Finish(const EffectSpecState& spec) noexcept;
 
@@ -75,6 +79,9 @@ private:
     // 신호의 태그를 모르므로 보내지 않는다.
     void Send(AbilityCueEvent event, tags::TagId tag, const AbilityCueParameters& parameters,
               const EffectSpecState* spec) noexcept;
+    // 보이는 것으로 적고 Active를 보낸다.
+    void SendActive(tags::TagId tag, const AbilityCueParameters& parameters,
+                    const EffectSpecState* spec) noexcept;
     void SendStart(tags::TagId tag, const AbilityCueParameters& parameters,
                    const EffectSpecState* spec) noexcept;
     // 켠 것이 없으면 Removed를 보낸다.

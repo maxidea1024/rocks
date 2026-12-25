@@ -27,6 +27,8 @@ enum class AbilityEffectEventKind : uint8 {
     // 값이다.
     Blocked,
     Removed,
+    // 저장한 상태에서 다시 붙었다(10.3절). Applied 대신 온다.
+    Restored,
 };
 
 } // namespace rocks

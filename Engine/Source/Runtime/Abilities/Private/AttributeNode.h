@@ -74,6 +74,9 @@ struct AttributeNode {
     bool pending = false;
     // 바탕값을 마지막에 바꾼 효과다. 알림을 기다리는 동안만 있다.
     Optional<AttributeCause> cause{};
+    // 저장한 상태에서 돌아온 값이다(10.3절). 알림을 기다리는 동안만 있다. 묶음의 hook에는 이 값에서
+    // 더 바뀐 것만 알린다.
+    Optional<float> restored{};
     AttributeNode* nextPending = nullptr;
 };
 

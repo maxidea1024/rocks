@@ -226,6 +226,7 @@ Result<void> AbilityEffectReader::ReadValues(const AbilityEffect& effect,
 
     out.cueNeedsModifier = effect.cueNeedsModifier;
     out.suppressStackCues = effect.suppressStackCues;
+    out.savable = effect.savable;
     return Result<void>::Success();
 }
 

@@ -36,6 +36,12 @@ public:
     // 이제부터 센다. 처음 세는 것은 다음 Review다.
     void Start(const AbilitySystemComponent& component) noexcept;
 
+    // serial번 효과가 이 표가 건 것인지다.
+    bool Owns(uint64 serial) const noexcept;
+
+    // 건 효과를 다른 쪽이 모두 뗐다. 다음 Review에서 처음부터 센다.
+    void Restart() noexcept;
+
     // 컴포넌트가 바뀐 것을 처리하기 시작한다. 그 처리가 끝날 때까지 Review를 되풀이한다.
     void BeginFlush() noexcept;
 

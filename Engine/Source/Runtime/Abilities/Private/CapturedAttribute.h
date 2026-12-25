@@ -24,6 +24,11 @@ public:
     Result<void> Take(const SharedPtr<AttributeNode>& node, bool snapshot,
                       Allocator& allocator) noexcept;
 
+    // 저장해 둔 값으로 굳힌다(10.2절). 앞에 잡은 것은 버린다. 변경은 하나로 합쳐져 있으므로 태그로
+    // 거르거나 단계를 정해 읽어도 current다. 오류: 유한하지 않으면 InvalidArgument, 할당 실패.
+    // 그때는 잡지 못한 채다.
+    Result<void> Freeze(float base, float current, Allocator& allocator) noexcept;
+
     // 주인에게 그 수치가 없었다.
     bool IsMissing() const noexcept {
         return !live_ && !frozen_.HasValue();

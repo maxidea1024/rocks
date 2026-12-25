@@ -35,6 +35,9 @@ public:
     // 남은 것은 하지 않는다. 반환: component가 World에 남는지다.
     bool Apply(AbilitySystemComponent& component) noexcept;
 
+    // 쓰지 않고 버린다.
+    void Clear() noexcept;
+
 private:
     struct Item {
         AssetId asset{};

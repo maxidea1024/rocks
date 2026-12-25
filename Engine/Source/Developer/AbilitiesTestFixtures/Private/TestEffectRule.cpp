@@ -141,7 +141,9 @@ TestEffectRule::CreateRuntimeRule(EffectDataReader& reader) const noexcept {
         probe->readInstant = reader.IsInstant();
     }
 
-    return makesNothing ? Made::Success({}) : reader.MakeRule<TestRuntimeRule>(probe);
+    return makesNothing ? Made::Success({})
+                        : reader.MakeRule<TestRuntimeRule>(
+                              probe != nullptr ? probe : TestRuleProbe::ForCooked());
 }
 
 } // namespace rocks::abilities_fixture

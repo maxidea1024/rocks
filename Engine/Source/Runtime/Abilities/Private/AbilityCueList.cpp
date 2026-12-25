@@ -131,15 +131,20 @@ void AbilityCueList::Send(AbilityCueEvent event, tags::TagId tag,
     world_->cueSink->HandleCue(component.GetWorld(), notice);
 }
 
-void AbilityCueList::SendStart(tags::TagId tag, const AbilityCueParameters& parameters,
-                               const EffectSpecState* spec) noexcept {
+void AbilityCueList::SendActive(tags::TagId tag, const AbilityCueParameters& parameters,
+                                const EffectSpecState* spec) noexcept {
     if (!shown_.Contains(tag)) {
         // TryAdd가 자리를 잡아 두었다.
         (void)shown_.TryPushBack(tag);
     }
 
-    Send(AbilityCueEvent::Started, tag, parameters, spec);
     Send(AbilityCueEvent::Active, tag, parameters, spec);
+}
+
+void AbilityCueList::SendStart(tags::TagId tag, const AbilityCueParameters& parameters,
+                               const EffectSpecState* spec) noexcept {
+    Send(AbilityCueEvent::Started, tag, parameters, spec);
+    SendActive(tag, parameters, spec);
 }
 
 void AbilityCueList::SendEnd(tags::TagId tag, const AbilityCueParameters& parameters,
@@ -166,6 +171,16 @@ void AbilityCueList::Start(const EffectSpecState& spec, bool again) noexcept {
             if (again || !shown_.Contains(tag)) {
                 SendStart(tag, parameters, &spec);
             }
+        }
+    }
+}
+
+void AbilityCueList::Restore(const EffectSpecState& spec) noexcept {
+    for (const EffectCueTemplate& cue : spec.Effect().cues) {
+        AbilityCueParameters parameters = ParametersOf(spec, cue);
+        parameters.rawMagnitude = AttachedMagnitude(spec, cue);
+        for (const tags::TagId tag : cue.tags.Tags()) {
+            SendActive(tag, parameters, &spec);
         }
     }
 }

@@ -257,7 +257,7 @@ Applied ActiveEffectList::Apply(const EffectSpecState& original) noexcept {
         return Applied::Failure(ErrorCode::NotReady);
     }
 
-    if (AttributeSolver::IsSolving()) {
+    if (AttributeSolver::IsSolving() || owner_.IsReplacing()) {
         return Applied::Failure(ErrorCode::Busy);
     }
 

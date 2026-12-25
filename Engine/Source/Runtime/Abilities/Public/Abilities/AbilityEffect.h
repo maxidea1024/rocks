@@ -95,6 +95,11 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Cues") bool cueNeedsModifier = true;
     // 쌓을 때마다 보내지 않고 처음 한 번만 보낸다.
     ROCKS_PROPERTY(Edit, Category = "Cues") bool suppressStackCues = false;
+
+    // --- 저장 ---
+
+    // AbilitySystemComponent::SaveState가 담는다. 오라처럼 다른 것이 계속 걸어 주는 효과는 끈다.
+    ROCKS_PROPERTY(Edit, Category = "Save") bool savable = true;
 };
 
 } // namespace rocks

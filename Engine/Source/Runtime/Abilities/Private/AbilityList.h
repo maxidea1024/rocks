@@ -22,6 +22,7 @@
 #include <Abilities/ConfirmAnswer.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -85,6 +86,55 @@ public:
 
     // 오류: NotReady, 없는 번호면 NotFound, 계산 안이면 Busy, CapacityExceeded, 할당 실패.
     Result<void> Remove(uint64 serial, AbilityRemoval how) noexcept;
+
+    // --- 저장과 복구(10장) ---
+
+    // 저장한 능력을 받는다. callerValues는 이 능력을 줬던 효과에 넣었던 크기다. 나머지는 Give와
+    // 같다.
+    Result<uint64> Restore(AssetId asset, const SharedPtr<const AbilityTemplateSet>& templates,
+                           float level, const AbilityGrantOptions& options,
+                           Span<const EffectSpecState::CallerValue> callerValues) noexcept;
+
+    // 도는 능력을 모두 취소하고 뺀다. 받기를 기다리던 것도 버린다. 부르는 동안 새로 받지 않게 하는
+    // 것은 부르는 쪽의 일이다.
+    void RemoveAll() noexcept;
+
+    // 빼기로 하지 않은 능력마다 받은 순서로 visit(grant)를 부른다. 받기를 기다리는 것도 든다.
+    // 반환이 실패면 멈추고 그것을 돌려준다.
+    template <class Visit>
+    Result<void> ForEachKept(const Visit& visit) const noexcept {
+        for (const SharedPtr<AbilityGrant>& grant : grants_) {
+            if (!IsKept(*grant)) {
+                continue;
+            }
+
+            if (auto visited = visit(static_cast<const AbilityGrant&>(*grant)); !visited) {
+                return visited;
+            }
+        }
+
+        for (const Change& change : changes_) {
+            if (change.kind != Change::Kind::Give || !IsKept(*change.grant)) {
+                continue;
+            }
+
+            if (auto visited = visit(static_cast<const AbilityGrant&>(*change.grant)); !visited) {
+                return visited;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 능력을 부르는 가운데인지다.
+    bool IsLocked() const noexcept {
+        return locks_ != 0;
+    }
+
+    // 컴포넌트가 시작했는지다.
+    bool HasBegun() const noexcept {
+        return begun_;
+    }
 
     // --- 효과가 주는 능력(5.9절) ---
 
@@ -323,6 +373,8 @@ private:
                                               const AbilityGrantOptions& options) noexcept;
     // 번호를 주고 목록에 넣는다. 반환: 번호. 오류: CapacityExceeded, 할당 실패.
     Result<uint64> QueueGrant(SharedPtr<AbilityGrant>&& grant) noexcept;
+    // 빼지도, 빼기로 하지도 않은 능력인지다.
+    bool IsKept(const AbilityGrant& grant) const noexcept;
     // 효과가 준 serial번 능력이 아직 있고 남을 것인지다. 효과가 거두어 끝나기를 기다리는 것이면
     // 남긴다.
     bool KeepGiven(uint64 serial) noexcept;

@@ -19,6 +19,7 @@
 #include <Abilities/AttributeChange.h>
 #include <Abilities/ConfirmAnswer.h>
 #include <Abilities/TagCountChange.h>
+#include <Base/Types.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
@@ -47,6 +48,18 @@ public:
     // 어떤 효과의 알림이든 받는 등록의 번호다.
     static constexpr uint64 AnyEffect = 0;
     static constexpr uint64 AnyAbility = 0;
+
+    // 저장한 상태로 바꾸는 차례다(10.3절).
+    enum class RestorePhase : uint8 {
+        None,
+        // 앞의 것을 버리고 저장한 것을 넣는다. 다시 세기와 알림을 멈추고, 효과와 능력을 새로 받지
+        // 않는다.
+        Replacing,
+        // 규칙과 연출에 알린다. 다시 세지만 태그와 수치의 알림은 모아 둔다.
+        Attaching,
+        // 모은 알림을 보내고 능력을 준다.
+        Giving,
+    };
 
     // dictionary가 null이면 태그를 쓰지 않는 World다. world가 null이면 효과를 적용하지 못한다.
     AbilitySystemState(AbilitySystemComponent& component, const tags::TagDictionary* dictionary,
@@ -165,6 +178,34 @@ public:
     // TickInput을 계속 불러야 하는지다. 거짓이면 ListForInput을 다시 부를 때까지 부르지 않는다.
     bool KeepsInputTick() noexcept;
 
+    void SetRestorePhase(RestorePhase phase) noexcept {
+        restorePhase_ = phase;
+    }
+
+    bool IsRestoring() const noexcept {
+        return restorePhase_ != RestorePhase::None;
+    }
+
+    // 효과와 능력을 새로 받지 않는 동안이다.
+    bool IsReplacing() const noexcept {
+        return restorePhase_ == RestorePhase::Replacing;
+    }
+
+    // 돌아온 효과를 규칙과 연출에 알리는 동안이다.
+    bool IsAttachingRestored() const noexcept {
+        return restorePhase_ == RestorePhase::Attaching;
+    }
+
+    // 알림을 보내는 가운데인지다.
+    bool IsFlushing() const noexcept {
+        return flushing_;
+    }
+
+    // 컴포넌트가 World를 떠났다.
+    bool IsClosed() const noexcept {
+        return closed_;
+    }
+
     // 이 컴포넌트의 난수다. World::Seed와 컴포넌트로 정해진다. 처음 쓸 때 시작한다.
     RandomStream& Random() noexcept;
 
@@ -225,6 +266,7 @@ private:
     Optional<RandomStream> random_;
     // 태그 조건을 마지막으로 본 때의 TagCountMap::Revision이다.
     uint64 conditionRevision_ = 0;
+    RestorePhase restorePhase_ = RestorePhase::None;
     bool flushing_ = false;
     bool closed_ = false;
     // AbilityWorldState::inputUsers에 있다.

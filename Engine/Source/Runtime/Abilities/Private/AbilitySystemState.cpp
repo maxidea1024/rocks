@@ -109,6 +109,11 @@ void AbilitySystemState::SettleConditions() noexcept {
 }
 
 Result<void> AbilitySystemState::Settle() noexcept {
+    // 다 바꾼 뒤에 한 번에 센다.
+    if (IsReplacing()) {
+        return Result<void>::Success();
+    }
+
     (void)RefreshConditions();
     return attributes_.Settle();
 }
@@ -163,7 +168,8 @@ bool AbilitySystemState::DropNotifications() noexcept {
     }
 
     AttributeChange change;
-    while (attributes_.PopChanged(change) != nullptr) {
+    while (AttributeNode* const node = attributes_.PopChanged(change)) {
+        node->restored.Reset();
         dropped = true;
     }
 
@@ -171,7 +177,7 @@ bool AbilitySystemState::DropNotifications() noexcept {
 }
 
 void AbilitySystemState::Flush() noexcept {
-    if (closed_) {
+    if (closed_ || IsReplacing()) {
         return;
     }
 
@@ -186,7 +192,7 @@ void AbilitySystemState::Flush() noexcept {
 
     // 감시자가 컴포넌트를 World에서 빼도 이 함수는 끝까지 돈다.
     const SharedPtr<AbilitySystemState> hold = SharedFromThis();
-    if (flushing_) {
+    if (flushing_ || IsAttachingRestored()) {
         // 감시자 안에서 태그를 바꾼 코드도 바로 새 값을 읽는다.
         SettleConditions();
         return;

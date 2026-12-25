@@ -67,10 +67,12 @@ EffectRuleCalls ActiveEffectList::RulesOf(const ActiveEffect& effect) noexcept {
     return EffectRuleCalls{owner_, effect.attachment->Spec(), effect.rules, HandleOf(effect)};
 }
 
-bool ActiveEffectList::AttachRules(const ActiveEffect& effect) noexcept {
+bool ActiveEffectList::AttachRules(const ActiveEffect& effect, bool restored) noexcept {
     bool allowed = true;
-    RulesOf(effect).ForEachEntry([&](const EffectRuntimeRule& rule, EffectRuleContext& context,
-                                     AttachedRules::Entry& entry) noexcept {
+    EffectRuleCalls calls = RulesOf(effect);
+    calls.restored = restored;
+    calls.ForEachEntry([&](const EffectRuntimeRule& rule, EffectRuleContext& context,
+                           AttachedRules::Entry& entry) noexcept {
         if (!effect.removed) {
             entry.attached = true;
             allowed = rule.OnAttached(context) && allowed;
@@ -86,7 +88,7 @@ Result<void> ActiveEffectList::StartRules(ActiveEffect& effect) noexcept {
         return Result<void>::Success();
     }
 
-    const bool allowed = AttachRules(effect);
+    const bool allowed = AttachRules(effect, false);
     if (effect.removed) {
         return Result<void>::Success();
     }
@@ -191,7 +193,8 @@ void ActiveEffectList::TellInhibition(ActiveEffect& effect) noexcept {
 // --- 능력 ---
 
 void ActiveEffectList::SyncAbilities(ActiveEffect& effect) noexcept {
-    if (!effect.abilities) {
+    // 저장한 상태에서 돌아온 효과를 붙이는 동안에는 미룬다. 그 끝에 목록의 효과를 모두 맞춘다.
+    if (!effect.abilities || owner_.IsAttachingRestored()) {
         return;
     }
 

@@ -92,6 +92,11 @@ bool StartingAssetList::IsFinished() const noexcept {
     return true;
 }
 
+void StartingAssetList::Clear() noexcept {
+    effects_.Clear();
+    abilities_.Clear();
+}
+
 bool StartingAssetList::Apply(AbilitySystemComponent& component) noexcept {
     // 효과와 능력이 부른 게임 코드가 이 목록을 가진 상태를 없앨 수 있다.
     const Array<Item> effects = Move(effects_);

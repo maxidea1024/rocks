@@ -6,7 +6,7 @@ AB2의 앞 절반이다. UE 원본은 `GA/Public/GameplayEffect.h`와 `GA/Privat
 
 ## 3.1 `AbilityEffect`
 
-`Asset`을 바로 상속하는 데이터 에셋이다. 칸은 UE 효과 클래스의 기본값과 같다. `executions`와 `rules`는 AB3, `savable`은 AB8에서 넣는다(1.5절).
+`Asset`을 바로 상속하는 데이터 에셋이다. 칸은 UE 효과 클래스의 기본값과 같다. `executions`와 `rules`는 AB3에서 넣는다(1.5절).
 
 | 묶음 | 칸 |
 |---|---|
@@ -16,7 +16,7 @@ AB2의 앞 절반이다. UE 원본은 `GA/Public/GameplayEffect.h`와 `GA/Privat
 | 쌓기 | `stacking`(`None`·`BySource`·`ByTarget`), `stackLimit`(0이면 끝없음), `stackDuration`(`Refresh`·`Keep`·`Extend`), `stackPeriod`(`Restart`·`Keep`), `stackExpiration`(`Clear`·`RemoveOneAndRefresh`·`Refresh`), `scaleByStacks`(크기에 쌓인 수를 곱함. 기본 켬), `overflowEffects`, `denyOverflow`, `clearOnOverflow` |
 | 규칙 | `rules`: `ObjectRefArray<EffectRule>`(5장). 한 종류에 하나다 |
 | 연출 | `cues`: `ObjectRefArray<EffectCue>`(8장), `cueNeedsModifier`, `suppressStackCues` |
-| 저장·네트워크 | `savable`(기본 켬, 10.2절) |
+| 저장·네트워크 | `savable`(기본 켬, 10.1절) |
 
 - 시간 값은 초다. UE와 같다. 레벨 커브가 초를 주고, 효과의 기간은 설정이 아니라 게임 규칙이라 ms 규칙(설정 값)에 들지 않는다.
 - `overflowEffects`처럼 다른 에셋을 가리키는 목록은 `ObjectRefArray`다. 에셋끼리는 강하게 가리킬 수 있다. 참조와 값이 함께 있는 목록은 하위 객체의 목록이거나 `StructRefArray`다.

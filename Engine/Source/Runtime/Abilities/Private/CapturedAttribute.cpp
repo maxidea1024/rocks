@@ -2,6 +2,7 @@
 
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
+#include <Platform/PlatformMath.h>
 
 namespace rocks::detail {
 
@@ -19,6 +20,24 @@ Result<void> CapturedAttribute::Take(const SharedPtr<AttributeNode>& node, bool 
     frozen.rule = node->rule;
     if (auto copied = frozen.aggregate.TryCopyFrom(node->aggregate); !copied) {
         return copied;
+    }
+
+    frozen_.Emplace(Move(frozen));
+    return Result<void>::Success();
+}
+
+Result<void> CapturedAttribute::Freeze(float base, float current, Allocator& allocator) noexcept {
+    live_.Reset();
+    frozen_.Reset();
+    if (!platform::PlatformMath::IsFinite(base)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Frozen frozen(allocator);
+    frozen.base = base;
+    if (auto added = frozen.aggregate.Add({.op = AttributeOp::Add, .magnitude = current - base});
+        !added) {
+        return Result<void>::Failure(added.Error());
     }
 
     frozen_.Emplace(Move(frozen));

@@ -118,6 +118,8 @@ struct AbilityEffectTemplate {
     Array<EffectCueTemplate> cues;
     bool cueNeedsModifier = true;
     bool suppressStackCues = false;
+    // 저장에 담는다(10.1절).
+    bool savable = true;
 };
 
 } // namespace rocks
