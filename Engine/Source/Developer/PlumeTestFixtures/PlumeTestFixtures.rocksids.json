@@ -98,6 +98,13 @@
       "id": "cdcfae364eb943c18a553cd0047eb341",
       "aliases": [],
       "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plume_fixture::CurvePort",
+      "id": "2f499bb019f64fa7b23f478d14ae4dd0",
+      "aliases": [],
+      "retired": false
     }
   ]
 }

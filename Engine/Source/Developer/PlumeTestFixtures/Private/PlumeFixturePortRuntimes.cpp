@@ -2,6 +2,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Plume/PlumePortRuntime.h>
+#include <PlumeTestFixtures/CurvePort.h>
 #include <PlumeTestFixtures/PlumeCompilerTestEnv.h>
 #include <PlumeTestFixtures/PlumeFixtureClashPort.h>
 #include <PlumeTestFixtures/PlumeFixtureLatePort.h>
@@ -339,6 +340,12 @@ PlumeFixtureClashPort::MakeRuntime(const PlumePortRuntimeSource& source) const n
 
 Result<UniquePtr<PlumePortRuntime>>
 PlumeFixtureLatePort::MakeRuntime(const PlumePortRuntimeSource& source) const noexcept {
+    (void)source;
+    return plume_fixture_runtimes::Make<plume_fixture_runtimes::EmptyRuntime>();
+}
+
+Result<UniquePtr<PlumePortRuntime>>
+plume_fixture::CurvePort::MakeRuntime(const PlumePortRuntimeSource& source) const noexcept {
     (void)source;
     return plume_fixture_runtimes::Make<plume_fixture_runtimes::EmptyRuntime>();
 }

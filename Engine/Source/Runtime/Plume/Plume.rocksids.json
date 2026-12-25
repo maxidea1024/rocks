@@ -10,6 +10,90 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ColorCurvePort::alphaCurve",
+      "id": "07fb5c4ffca94ce5a45cb350b63c7c3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ColorCurvePort::blueCurve",
+      "id": "e68dd93647694824b415ae2f2df5b3b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ColorCurvePort::greenCurve",
+      "id": "d44f4ea4b80d4784bfa7e7678bd91aff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ColorCurvePort::redCurve",
+      "id": "7dbe940aede2472baf840cf286301a4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePort::curve",
+      "id": "905ae91f0fcd43d5949b18a86387e36a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::exposeCurve",
+      "id": "8ed05d24bd984545936a2389c10f761b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::exposedName",
+      "id": "621336178b6146c0a3e3d26d75b4fe66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::lut",
+      "id": "5e5b0b71596b4bbda60afeaf31e13d8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::optimizeLut",
+      "id": "11ca9c7dc0874930a05ce20aa17324f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::optimizeThreshold",
+      "id": "9cfdfa722e9d49869f7a43a6e6fd4cf0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::overrideOptimizeThreshold",
+      "id": "c6dda3ddf1fc41038ff78992e0757e08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::useLut",
+      "id": "e03d3763104443d3a648b06992c6db23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeAssetVersion::id",
       "id": "5a802ccfd76946e1970876f5e1847bcc",
       "aliases": [],
@@ -159,6 +243,48 @@
       "kind": "field",
       "name": "rocks::PlumeCookOptions::trimAttributesOnCook",
       "id": "d6f3583426bb44e8acbc46e74d2ce22a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::invTimeRange",
+      "id": "ec46a67f3e614402b29591835d91b0a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::maxTime",
+      "id": "c46b3887ae5b40ccbe91074d7cc10315",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::minTime",
+      "id": "45a3440ad99a404a93f918ceef0f5e46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::samplesMinusOne",
+      "id": "c18f7add4e1945c9b061f7854394919f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::sourceHash",
+      "id": "054f6887698840d0ae387cfb1bf14b40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::values",
+      "id": "3b031ada6fe24517aeba79419b7afcf9",
       "aliases": [],
       "retired": false
     },
@@ -2858,9 +2984,93 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::Vector2CurvePort::xCurve",
+      "id": "18934eec7f7a44d388619d2616ff8c54",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector2CurvePort::yCurve",
+      "id": "3ffd8f46f0b04f4d88a341005acdce16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector4CurvePort::wCurve",
+      "id": "87cb030d20b9453db95a4ba57e6fb10e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector4CurvePort::xCurve",
+      "id": "719eb187c3ae4b4d8fadbc0a903253f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector4CurvePort::yCurve",
+      "id": "78bee06ea04848889f183babaccd2266",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector4CurvePort::zCurve",
+      "id": "e7a877f85b7c4cc190c17760bfd3b061",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VectorCurvePort::xCurve",
+      "id": "ac335f354f2d475698e2e0ce4dca8bdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VectorCurvePort::yCurve",
+      "id": "7ac586d9686c4ad28c95e3c5c668913d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VectorCurvePort::zCurve",
+      "id": "d4e9b7ba738c4e0b80d51d299cfced90",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::AnalyticEmitterTemplate",
       "id": "b06b2c5749a048f9a2d4a5b3e2890c72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ColorCurvePort",
+      "id": "051b7b81a87042e5b3f832e70f5c75d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CurvePort",
+      "id": "aec236765168491b9372f9c5b0a45cf3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CurvePortBase",
+      "id": "d7a676a000cb4e4292c12487f0088772",
       "aliases": [],
       "retired": false
     },
@@ -2931,6 +3141,13 @@
       "kind": "type",
       "name": "rocks::PlumeCullReaction",
       "id": "688692b2ab7e424d8432c48ffb27c096",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeCurveLut",
+      "id": "f140748ca0e1416e9871422d12726acd",
       "aliases": [],
       "retired": false
     },
@@ -3484,6 +3701,27 @@
       "kind": "type",
       "name": "rocks::PlumeWarmup",
       "id": "1cd98edaaec246eb9aadc7b15174b986",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::Vector2CurvePort",
+      "id": "12c452246aa64e719b182f598a267c9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::Vector4CurvePort",
+      "id": "87230be9eb8b4c07ad52f784af5ccc00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VectorCurvePort",
+      "id": "f065f1f95c9d48118126ae6809d71b4a",
       "aliases": [],
       "retired": false
     }

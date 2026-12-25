@@ -4,12 +4,19 @@
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Meta/GeneratedType.h>
+#include <Curves/TangentCurve.h>
 #include <ObjectSerialization/StructRecord.h>
+#include <Plume/ColorCurvePort.generated.h>
+#include <Plume/CurvePort.generated.h>
+#include <Plume/CurvePortBase.generated.h>
 #include <Plume/PlumeDataPort.generated.h>
 #include <Plume/PlumeEmitterVersion.generated.h>
 #include <Plume/PlumePortDefaultObjects.generated.h>
 #include <Plume/PlumeScriptVersion.generated.h>
 #include <Plume/PlumeSystem.generated.h>
+#include <Plume/Vector2CurvePort.generated.h>
+#include <Plume/Vector4CurvePort.generated.h>
+#include <Plume/VectorCurvePort.generated.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
 #include <PlumeSchema/PlumeInputNodeProperties.generated.h>
@@ -24,7 +31,8 @@
 // PU8a 기본 포트 객체 표 시험이다(Docs/Design/Plume/09-DataPorts/09.7-Pu8aPortFoundation.ko.md
 // 9.7.4·9.7.5·9.7.7절, PU8c2 holder — 09.9-Pu8cPortCook.ko.md 9.9.5절): 표 검사(진단 종류마다·
 // 하위 그래프 노드·holder 밖·정상 표), 기본값 객체 만들기(이름·holder·오류)와 저장 왕복(그래프
-// 주인 셋의 portDefaults, 시스템 포트 User 객체, Call 노드 functionVersion·specifiers).
+// 주인 셋의 portDefaults, 시스템 포트 User 객체, Call 노드 functionVersion·specifiers), PU8e1 커브
+// 포트 다섯의 필드 저장 왕복(Docs/Design/Plume/09-DataPorts/09.11-Pu8eCurvePorts.ko.md 9.11.12절).
 namespace plume_schema_port_defaults_tests_file {
 
 using namespace rocks;
@@ -477,6 +485,113 @@ TEST(Plume_PortDefaultsRoundTrip) {
     REQUIRE(loadedCall.specifiers.Size() == 1);
     CHECK(loadedCall.specifiers[0].key == scene.Of("Mode"));
     CHECK(loadedCall.specifiers[0].value == scene.Of("Step"));
+}
+
+namespace {
+
+// 커브 포트 왕복 시험 값이다(성분마다 base를 더해 성분 사이도 다르게 한다).
+constexpr float CurveKeyStep = 0.5f;
+constexpr float CurveKeyValue = 1.25f;
+constexpr float CurveArriveTangent = -0.75f;
+constexpr float CurveLeaveTangent = 2.0f;
+constexpr float CurveArriveWeight = 0.4f;
+constexpr float CurveLeaveWeight = 0.6f;
+constexpr float CurveDefaultValue = 9.0f;
+constexpr float CurveThreshold = 0.125f;
+constexpr uint32 CurveKeyCount = 3;
+// 키마다 돌려 쓰는 보간 방식 수(Linear·Constant·Cubic)다.
+constexpr uint32 CurveInterpCount = 3;
+constexpr StringView CurveExposedName = "Fade Curve";
+constexpr StringView CurvePortNames[] = {"CurveA", "CurveB", "CurveC", "CurveD", "CurveE"};
+
+// 포트의 모든 칸(키 아홉 칸·기본값·외삽·설정·노출 이름)을 기본이 아닌 값으로 채우고 lut를 굽는다.
+// keyPath면 useLut도 거짓으로 둔다(lut는 0 LUT — 값 LUT 왕복은 다른 포트가 본다).
+bool FillCurvePort(CurvePortBase& port, bool keyPath) noexcept {
+    TangentCurve* curves[PlumeCurveMaxComponents] = {};
+    const uint32 count = port.MutableCurves(curves);
+    for (uint32 component = 0; component < count; ++component) {
+        const float base = static_cast<float>(component);
+        TangentCurveKey keys[CurveKeyCount];
+        for (uint32 index = 0; index < CurveKeyCount; ++index) {
+            TangentCurveKey& key = keys[index];
+            key.time = static_cast<float>(index) * CurveKeyStep + base;
+            key.value = CurveKeyValue * static_cast<float>(index + 1) - base;
+            key.interp = static_cast<CurveInterp>(index % CurveInterpCount);
+            key.tangentMode = CurveTangentMode::Break;
+            key.tangentWeight = CurveTangentWeight::Both;
+            key.arriveTangent = CurveArriveTangent + base;
+            key.arriveTangentWeight = CurveArriveWeight;
+            key.leaveTangent = CurveLeaveTangent - base;
+            key.leaveTangentWeight = CurveLeaveWeight;
+        }
+
+        if (!curves[component]->TrySetKeys(Span<const TangentCurveKey>(keys)).IsOk()) {
+            return false;
+        }
+
+        curves[component]->defaultValue = CurveDefaultValue + base;
+        curves[component]->preExtrapolation = CurveExtrapolation::Oscillate;
+        curves[component]->postExtrapolation = CurveExtrapolation::Linear;
+    }
+
+    port.useLut = !keyPath;
+    port.optimizeLut = false;
+    port.overrideOptimizeThreshold = true;
+    port.optimizeThreshold = CurveThreshold;
+    port.exposeCurve = true;
+    return port.exposedName.TryAssign(CurveExposedName).IsOk() && port.RebuildLut().IsOk();
+}
+
+bool SameLut(const PlumeCurveLut& left, const PlumeCurveLut& right) noexcept {
+    if (left.values.Size() != right.values.Size() || left.sourceHash != right.sourceHash ||
+        left.samplesMinusOne != right.samplesMinusOne || left.minTime != right.minTime ||
+        left.maxTime != right.maxTime || left.invTimeRange != right.invTimeRange) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.values.Size(); ++index) {
+        if (left.values[index] != right.values[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+TEST(Plume_PortDefaultsCurveRoundTrip) {
+    PortScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle system = scene.NewSystem();
+    REQUIRE(!system.IsNull());
+    const ObjectHandle ports[] = {
+        scene.NewInner<CurvePort>(system, CurvePortNames[0]),
+        scene.NewInner<Vector2CurvePort>(system, CurvePortNames[1]),
+        scene.NewInner<VectorCurvePort>(system, CurvePortNames[2]),
+        scene.NewInner<Vector4CurvePort>(system, CurvePortNames[3]),
+        scene.NewInner<ColorCurvePort>(system, CurvePortNames[4]),
+    };
+    for (usize index = 0; index < sizeof(ports) / sizeof(ports[0]); ++index) {
+        REQUIRE(!ports[index].IsNull());
+        CurvePortBase* value = scene.At<CurvePortBase>(ports[index]);
+        REQUIRE(value != nullptr);
+        // 홀수 번째 포트는 키 길(useLut 거짓)이다.
+        REQUIRE(FillCurvePort(*value, index % 2 == 1));
+    }
+
+    REQUIRE(!scene.RoundTrip().IsNull());
+    for (usize index = 0; index < sizeof(ports) / sizeof(ports[0]); ++index) {
+        const CurvePortBase* original = scene.At<CurvePortBase>(ports[index]);
+        const CurvePortBase* loaded =
+            scene.Loaded<CurvePortBase>(scene.LoadedInner(CurvePortNames[index]));
+        REQUIRE((original != nullptr && loaded != nullptr));
+        // Equals는 설정·실효 노출 이름·성분 커브 모든 칸을 비트로 본다. lut(유도 데이터)도 그대로
+        // 온다.
+        CHECK(loaded->Equals(*original));
+        CHECK(loaded->exposedName.View() == CurveExposedName);
+        CHECK(SameLut(loaded->lut, original->lut));
+    }
 }
 
 #endif

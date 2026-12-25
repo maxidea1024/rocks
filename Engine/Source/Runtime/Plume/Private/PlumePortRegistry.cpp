@@ -1,3 +1,4 @@
+#include "PlumeEnginePorts.h"
 #include "PlumeLog.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -269,32 +270,11 @@ Result<void> CheckDesc(StringView port, const PlumePortClassDesc& desc) noexcept
 
 } // namespace
 
-Result<PlumeTypeId> PlumePortRegistry::Register(TypeRegistry& types,
-                                                const PlumePortClassDesc& desc) noexcept {
-    // 엔진 타입(enum·struct)을 먼저 올린다. 포트 이름이 나중 엔진 타입 등록을 막지 않게 한다.
-    if (auto engine = RegisterPlumeEngineTypes(); !engine) {
-        return Result<PlumeTypeId>::Failure(engine.Error());
-    }
+namespace {
 
-    auto lease = types.AcquireDerivedClass(desc.objectType, TypeIdOf<PlumeDataPort>());
-    if (!lease) {
-        if (lease.Error() == ErrorCode::NotFound || lease.Error() == ErrorCode::InvalidArgument) {
-            Log::Error(LogPlume, "Plume port class is not a registered PlumeDataPort class");
-            return Result<PlumeTypeId>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        return Result<PlumeTypeId>::Failure(lease.Error());
-    }
-
-    const TypeLease& classLease = lease.Value();
-    const StringView name = ShortClassName(classLease.Name());
-    if (!classLease.IsNativeA(NativeTypeKey<PlumeDataPort>()) ||
-        HasFlag(classLease.Schema().flags, TypeFlags::Abstract)) {
-        Log::Error(LogPlume, "Plume port class {Port} is abstract or not a native PlumeDataPort",
-                   name);
-        return Result<PlumeTypeId>::Failure(ErrorCode::InvalidArgument);
-    }
-
+// 검사를 마친 서술을 게시한다. engine이면 엔진 포트 이름 예약을 건너뛴 타입 등록이다(9.11.7절).
+Result<PlumeTypeId> PublishDesc(StringView name, const PlumePortClassDesc& desc,
+                                bool engine) noexcept {
     if (auto checked = CheckDesc(name, desc); !checked) {
         return Result<PlumeTypeId>::Failure(checked.Error());
     }
@@ -321,7 +301,8 @@ Result<PlumeTypeId> PlumePortRegistry::Register(TypeRegistry& types,
         return Result<PlumeTypeId>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    auto type = PlumeTypeRegistry::RegisterDataPort(name);
+    auto type =
+        engine ? detail::RegisterEnginePortType(name) : PlumeTypeRegistry::RegisterDataPort(name);
     if (!type) {
         if (type.Error() == ErrorCode::AlreadyExists) {
             Log::Error(LogPlume, "Plume port type name {Port} is already used by another type",
@@ -336,6 +317,57 @@ Result<PlumeTypeId> PlumePortRegistry::Register(TypeRegistry& types,
     return type;
 }
 
+} // namespace
+
+namespace detail {
+
+Result<PlumeTypeId> RegisterEnginePort(const PlumePortClassDesc& desc, StringView name) noexcept {
+    // 공개 Register와 같은 차례: 엔진 타입(enum·struct)을 먼저 올린다.
+    if (auto engine = RegisterPlumeEngineTypes(); !engine) {
+        return Result<PlumeTypeId>::Failure(engine.Error());
+    }
+
+    return PublishDesc(name, desc, true);
+}
+
+} // namespace detail
+
+Result<PlumeTypeId> PlumePortRegistry::Register(TypeRegistry& types,
+                                                const PlumePortClassDesc& desc) noexcept {
+    // 엔진 타입(enum·struct)을 먼저 올린다. 포트 이름이 나중 엔진 타입 등록을 막지 않게 한다.
+    if (auto engine = RegisterPlumeEngineTypes(); !engine) {
+        return Result<PlumeTypeId>::Failure(engine.Error());
+    }
+
+    // 엔진 포트 class면 엔진 등록을 먼저 한다(같은 서술이면 아래에서 기존 타입 — 9.11.7절).
+    if (detail::IsPlumeEnginePortClass(desc.objectType)) {
+        if (auto engine = detail::RegisterPlumeEnginePorts(); !engine) {
+            return Result<PlumeTypeId>::Failure(engine.Error());
+        }
+    }
+
+    auto lease = types.AcquireDerivedClass(desc.objectType, TypeIdOf<PlumeDataPort>());
+    if (!lease) {
+        if (lease.Error() == ErrorCode::NotFound || lease.Error() == ErrorCode::InvalidArgument) {
+            Log::Error(LogPlume, "Plume port class is not a registered PlumeDataPort class");
+            return Result<PlumeTypeId>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return Result<PlumeTypeId>::Failure(lease.Error());
+    }
+
+    const TypeLease& classLease = lease.Value();
+    const StringView name = ShortClassName(classLease.Name());
+    if (!classLease.IsNativeA(NativeTypeKey<PlumeDataPort>()) ||
+        HasFlag(classLease.Schema().flags, TypeFlags::Abstract)) {
+        Log::Error(LogPlume, "Plume port class {Port} is abstract or not a native PlumeDataPort",
+                   name);
+        return Result<PlumeTypeId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return PublishDesc(name, desc, false);
+}
+
 const PlumePortClassDesc* PlumePortRegistry::Find(PlumeTypeId type) noexcept {
     for (const PortEntry& entry : Published()) {
         if (entry.type == type) {
@@ -346,7 +378,9 @@ const PlumePortClassDesc* PlumePortRegistry::Find(PlumeTypeId type) noexcept {
     return nullptr;
 }
 
-Result<PlumeTypeId> PlumePortRegistry::FindByObjectType(TypeId objectType) noexcept {
+namespace {
+
+Result<PlumeTypeId> FindPublishedObjectType(TypeId objectType) noexcept {
     for (const PortEntry& entry : Published()) {
         if (entry.desc.objectType == objectType) {
             return Result<PlumeTypeId>::Success(entry.type);
@@ -354,6 +388,22 @@ Result<PlumeTypeId> PlumePortRegistry::FindByObjectType(TypeId objectType) noexc
     }
 
     return Result<PlumeTypeId>::Failure(ErrorCode::NotFound);
+}
+
+} // namespace
+
+Result<PlumeTypeId> PlumePortRegistry::FindByObjectType(TypeId objectType) noexcept {
+    auto found = FindPublishedObjectType(objectType);
+    if (found || !detail::IsPlumeEnginePortClass(objectType)) {
+        return found;
+    }
+
+    // 엔진 포트는 처음 찾을 때 등록한다(9.11.7절 — PUD271).
+    if (auto registered = detail::RegisterPlumeEnginePorts(); !registered) {
+        return Result<PlumeTypeId>::Failure(registered.Error());
+    }
+
+    return FindPublishedObjectType(objectType);
 }
 
 const PlumePortFunction* PlumePortRegistry::FindFunction(PlumeTypeId type,
