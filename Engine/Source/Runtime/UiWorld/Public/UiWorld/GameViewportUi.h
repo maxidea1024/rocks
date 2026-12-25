@@ -18,6 +18,7 @@
 
 namespace rocks::ui {
 
+class DebugTextLayer;
 class ScreenInputRouter;
 
 } // namespace rocks::ui
@@ -113,6 +114,12 @@ public:
     // Docs/Design/UiToolkit 53.11.4절 2항). 처음 부를 때 만들고, 모든 플레이어 layer보다 아래에
     // 둔다. 플레이어 layer를 지우면 함께 사라진다. 오류: 없는 플레이어 NotFound, 할당 실패.
     Result<SharedPtr<ui::AnchorCanvas>> EnsureWorldWidgetLayer(uint32 index) noexcept;
+    // index번째 플레이어의 디버그 글자 Element다(ShowDebugTexts —
+    // Docs/Design/EngineRuntime 45.3절). 처음 부를 때 만들고, 모든 월드 위젯 canvas보다 아래에
+    // 둔다. 플레이어 layer를 지우면 함께 사라진다. 오류: 없는 플레이어 NotFound, 할당 실패.
+    Result<SharedPtr<ui::DebugTextLayer>> EnsureDebugTextLayer(uint32 index) noexcept;
+    // 이미 만든 디버그 글자 Element다(없으면 null).
+    SharedPtr<ui::DebugTextLayer> DebugTextLayerAt(uint32 index) const noexcept;
     // 화면 UI가 받지 않은 입력을 받을 월드 위젯 창구다(53.11.6절 — WorldWidgetSubsystem::
     // AttachViewport가 건다). null은 해제다. 오류: 이미 다른 창구가 있으면 Busy.
     Result<void> SetWorldInput(ViewportWorldInput* input) noexcept;
@@ -244,6 +251,8 @@ private:
         SharedPtr<ui::AnchorCanvas> layer;
         // 화면 공간 월드 위젯의 canvas다(쓰기 전 null).
         SharedPtr<ui::AnchorCanvas> worldWidgets;
+        // 디버그 글자다(쓰기 전 null).
+        SharedPtr<ui::DebugTextLayer> debugTexts;
         uint32 user = 0;
         // 그 플레이어의 활성 화면 라우터다(없으면 null — PlayerScreenUi가 건다).
         ui::ScreenInputRouter* router = nullptr;
