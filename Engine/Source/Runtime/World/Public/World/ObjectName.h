@@ -5,6 +5,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <Object/ObjectHandle.h>
@@ -23,6 +24,10 @@ ROCKS_WORLD_API StringView ShortTypeName(StringView name) noexcept;
 // (StringBuilderBase::Status).
 ROCKS_WORLD_API void AppendObjectName(World& world, ObjectHandle object,
                                       StringBuilderBase& out) noexcept;
+
+// name의 글을 out에 붙인다. 읽을 수 없으면(이름 풀이 없거나 다른 풀의 이름) "?"다. 실패는 out이
+// 기억한다.
+ROCKS_WORLD_API void AppendNameText(World& world, Name name, StringBuilderBase& out) noexcept;
 
 // 사람이 적은 Actor의 이름이다.
 //

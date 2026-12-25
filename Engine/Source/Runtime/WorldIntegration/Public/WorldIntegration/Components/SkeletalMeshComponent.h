@@ -897,7 +897,8 @@ public:
     Result<void>
     CopyAnimationCompositionLinkOverrides(AnimationCompositionHandle handle,
                                           Array<AnimationCompositionLink>& out) const noexcept;
-    // slotGroup에서 활성인 재생 가운데 가장 나중에 시작한 것이다. 없으면 null이다.
+    // slotGroup에서 활성인 재생 가운데 가장 나중에 시작한 것이다. slotGroup이 None이면 모든 슬롯
+    // 그룹에서 찾는다. 없으면 null이다.
     AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const noexcept;
 
     // 컴포지션의 슬롯을 pose에 덮는 순서와 본이다(Docs/Design/AnimationComposition 7.2절). 비어

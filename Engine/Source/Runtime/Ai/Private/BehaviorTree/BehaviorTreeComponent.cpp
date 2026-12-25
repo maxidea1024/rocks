@@ -13,6 +13,7 @@
 #include <Ai/Blackboard/BlackboardComponent.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <Gameplay/Ai/BrainComponent.generated.h>
 #include <World/Component.generated.h>
 #include <World/World.h>
@@ -1511,6 +1512,80 @@ Result<void> BehaviorTreeComponent::DescribeActiveTrees(String& out) const noexc
     }
 
     return Result<void>::Success();
+}
+
+Result<void> BehaviorTreeComponent::DescribeLogic(String& out) const noexcept {
+    for (const BtInstance& instance : instanceStack_) {
+        auto described = out.TryAppend("Behavior tree: ");
+        if (described) {
+            described = out.TryAppend(instance.tree->AssetName());
+        }
+
+        if (described) {
+            described = out.TryAppend("\n");
+        }
+
+        if (described && instance.activeNode != nullptr) {
+            described = DescribeNodesFromRoot(instance, *instance.activeNode, out);
+        }
+
+        for (usize index = 0; described && index < instance.activeAuxNodes.Size(); ++index) {
+            described = DescribeNode(instance, *instance.activeAuxNodes[index], "  * ", out);
+        }
+
+        if (!described) {
+            return described;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> BehaviorTreeComponent::DescribeNodesFromRoot(const BtInstance& instance,
+                                                          const BtRuntimeNode& node,
+                                                          String& out) const noexcept {
+    // 트리의 깊이는 uint8이므로 재귀의 깊이가 정해져 있다.
+    if (const BtRuntimeComposite* const parent = node.ParentNode(); parent != nullptr) {
+        if (auto described = DescribeNodesFromRoot(instance, *parent, out); !described) {
+            return described;
+        }
+    }
+
+    return DescribeNode(instance, node, "  ", out);
+}
+
+Result<void> BehaviorTreeComponent::DescribeNode(const BtInstance& instance,
+                                                 const BtRuntimeNode& node, StringView indent,
+                                                 String& out) const noexcept {
+    // UE UBTNode::GetRuntimeDescription(BTNode.cpp:178).
+    StringBuilder<> line(*allocator_);
+    line.AppendFormat("{}{}. {} [", indent, node.ExecutionIndex(), node.NodeName());
+    auto described = out.TryAppend(line.View());
+    if (described) {
+        described = node.StaticDescription(out);
+    }
+
+    if (described) {
+        described = out.TryAppend("]");
+    }
+
+    String values(*allocator_);
+    if (described) {
+        described = node.DescribeRuntimeValues(*this, instance.NodeMemory(node), values);
+    }
+
+    if (described && !values.IsEmpty()) {
+        described = out.TryAppend(", ");
+        if (described) {
+            described = out.TryAppend(values.View());
+        }
+    }
+
+    if (!described) {
+        return described;
+    }
+
+    return out.TryAppend("\n");
 }
 
 } // namespace rocks

@@ -11,6 +11,7 @@
 #include <Gameplay/Ai/AiRequestId.h>
 #include <Gameplay/Ai/AiRequestPriority.h>
 #include <Gameplay/Ai/AiResourceLock.h>
+#include <Gameplay/Ai/PathFollowingReachTest.h>
 #include <Gameplay/Ai/PathFollowingResult.h>
 #include <Gameplay/Ai/PathFollowingTypes.h>
 #include <Meta/Annotations.h>
@@ -187,6 +188,10 @@ public:
                     bool useNavAgentGoalLocation = true) const noexcept;
     // 요청 목표에 닿았는지다(도착 표지 둘에서 판정 방식을 고른다).
     bool HasReached(const AiMoveRequest& request) const noexcept;
+
+    // 지금 구간의 도착 판정에 쓰는 값이다(UE DebugReachTest — Docs/Design/AiRuntime 15.2절).
+    // 마지막 구간이면 목적지, 아니면 구간 끝을 본다. 이동 중이 아니면 비었다. 진단용이다.
+    Optional<PathFollowingReachTest> ReachTest() const noexcept;
 
     // 표본이 꽉 찼고 모두 중심에서 막힘 거리 안인지다(UE IsBlocked).
     bool IsBlocked() const noexcept;
@@ -461,6 +466,18 @@ protected:
     virtual bool HasReachedDestination(const Vec3d& location) const noexcept;
     // 지금 구간 끝에 닿았거나 지나쳤는지다(UE HasReachedCurrentTarget).
     virtual bool HasReachedCurrentTarget(const Vec3d& location) const noexcept;
+
+    // 도착 판정의 목표와 여유다. HasReachedInternal의 인자다.
+    struct ReachTarget {
+        Vec3d goal;
+        double goalRadius = 0.0;
+        double goalHalfHeight = 0.0;
+        double threshold = 0.0;
+        double agentRadiusMul = 0.0;
+    };
+
+    // 경로 끝의 판정이다(경로에 점이 있어야 한다).
+    ReachTarget DestinationReachTarget() const noexcept;
 
     // 원기둥 겹침 판정이다(UE HasReachedInternal): 2D 거리 ≤ threshold + goalRadius + agent 반경 ×
     // agentRadiusMul, |Z 차| ≤ goalHalfHeight + agent 반 높이 × minAgentHalfHeightPct.

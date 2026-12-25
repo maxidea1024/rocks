@@ -95,17 +95,21 @@
 #include <Ai/Perception/IAiSightTarget.generated.h>
 #include <Config/ConfigContext.h>
 #include <Core/Module/ModuleEntry.h>
+#include <GameplayDebugger/GameplayDebuggerCategoryOffer.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <World/SubsystemCatalogOffer.h>
 #include <World/WorldSubsystemCatalog.h>
+
+#include "Debugger/AiDebuggerCategories.h"
 
 namespace rocks {
 
 namespace {
 
 // Ai 모듈의 수명 객체다(Docs/Design/ModuleLoader 3.2절). 시작 때 AI 시스템·지각 World Subsystem을
-// World catalog에 올리고(Docs/Design/EngineRuntime 40장 ERD135), AI 설정은 HostSettings가
+// World catalog에(Docs/Design/EngineRuntime 40장 ERD135), 게임플레이 디버거의 항목을 그 목록에
+// 올리고(Docs/Design/AiRuntime 15장), AI 설정은 HostSettings가
 // 설정 파일을 읽기 전에 모든 모듈의 RegisterSettings를 부를 때 등록한다(Docs/Design/AiRuntime
 // 8.11절).
 class AiModuleImplementation final : public ModuleImplementation {
@@ -118,16 +122,23 @@ public:
     // ERD135 — GameInstanceConfig::moduleSubsystems로 시작한 게임 World가 만든다).
     Result<void> Startup(ModuleStartContext& context) noexcept override {
         static const WorldSubsystemType types[] = {AiSystem::Type(), AiPerceptionSystem::Type()};
-        return offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(), "Ai",
-                            Span<const WorldSubsystemType>(types));
+        if (auto offered = offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(), "Ai",
+                                        Span<const WorldSubsystemType>(types));
+            !offered) {
+            return offered;
+        }
+
+        return debugger_.Offer(context.Services(), "Ai", detail::AiDebuggerCategories());
     }
 
     void Shutdown() noexcept override {
+        debugger_.Withdraw();
         offer_.Withdraw();
     }
 
 private:
     SubsystemCatalogOffer<WorldSubsystemCatalog> offer_;
+    GameplayDebuggerCategoryOffer debugger_;
 };
 
 } // namespace

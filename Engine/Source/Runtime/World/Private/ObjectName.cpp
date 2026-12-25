@@ -1,3 +1,4 @@
+#include <Core/Text/NamePool.h>
 #include <Core/Text/NumberText.h>
 #include <Object/Object.h>
 #include <World/ObjectName.h>
@@ -27,6 +28,22 @@ void AppendObjectName(World& world, ObjectHandle object, StringBuilderBase& out)
     if (!named) {
         out.AppendFormat("gone#{}", object.slot);
     }
+}
+
+void AppendNameText(World& world, Name name, StringBuilderBase& out) noexcept {
+    if (name.IsNone()) {
+        out.Append("None");
+        return;
+    }
+
+    NamePool* const names = world.Objects().Names();
+    if (names == nullptr) {
+        out.Append("?");
+        return;
+    }
+
+    const auto lease = names->Acquire(name);
+    out.Append(lease ? lease.Value().View() : StringView("?"));
 }
 
 Optional<ActorName> ActorName::Parse(StringView text) noexcept {

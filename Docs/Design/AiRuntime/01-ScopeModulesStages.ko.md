@@ -208,6 +208,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 63(2026-12-16): AI8c 남은 시험 끝(13.16절) — 재귀 시험에 두 질의 동시 진행 확인, 질의 중 World 끝내기 Error 없음. manager 정리 때 살아 있는 component는 World 끝에서 생기지 않음(Actor 정리가 앞).
 - 개정 64(2026-12-18): AI7 상세 설계(14장) — 단계 AI7a–AI7d, Sparks 세션 선행 S1–S3(재정의 판정 공개판·World 범위 스크립트 객체·비동기 취소), 스크립트 기반 셋, 노드 instance 수명, 호출 규칙(호출마다 판정·빈 본문 표지·AI 버전), task·decorator·service 실행, 노드별 값·함수 모음, 결정 AID82–AID92. 설계 리뷰 반영(같은 날).
 - 개정 65(2026-12-18): AI7a 구현 세부(14.12절) — 받은 Sparks 기반 S1–S3·EI10f와 요청의 차이, 파일, 호출 상태·주인·목록 넣기·두 번 정리·자기 instance 상태(AID93–AID97), 로그 문구, 시험 장면, 비동기 취소 시험 미룸.
+- 개정 74(2026-12-26): GD3 구현(15장) — 없는 부분의 글(`none`), 통로의 면과 둘레, 상태의 꼬리말, 이름은 World의 이름 풀로 돌려준다.
 - 개정 73(2026-12-26): AI9 게임플레이 디버거 항목 설계(15장, AID118–AID121) — 항목 넷, `ReachTest`, `DescribeLogic`, `AgentNameFor`, `PolyOutline`, 감각과 설정의 `DescribeTo`.
 - 개정 72(2026-12-23): `EqsNavAgentOf`를 공개 함수 `FindActorNavAgent`(`Ai/ActorNavAgent.h`)로 올림(12.3절) — Smart Object 입구 찾기가 같이 쓴다.
 - 개정 71(2026-12-23): AI7d EQS 스크립트 context·생성기와 smart link 설계(14.15절, AID113–AID117) — context 필드가 Sparks 클래스 id도 받음, 생성기 노드 `EnvQueryGeneratorScript`, `NavLinkProxy` 스크립트 노출.

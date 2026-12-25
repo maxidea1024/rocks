@@ -23,5 +23,6 @@ public sealed class Ai : EngineModuleRules
     // ComponentAssetLoader, ObjectSerialization compares Struct key values by their struct Record bytes and ReflectionText describes them.
     // WorldIntegration and EngineAudio: the skeletal mesh clip playback and the attached sound that PlayAnimation and PlaySound drive
     // (section 8.21). PropertyBinding writes the per node values of a script node into the fields of its object (section 14.9).
-    protected override string[] PrivateDependencies => ["EngineAssets", "ObjectSerialization", "ReflectionText", "WorldIntegration", "EngineAudio", "PropertyBinding"];
+    // GameplayDebugger: the debugger categories of this module (chapter 15).
+    protected override string[] PrivateDependencies => ["EngineAssets", "ObjectSerialization", "ReflectionText", "WorldIntegration", "EngineAudio", "PropertyBinding", "GameplayDebugger", "Config"];
 }

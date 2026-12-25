@@ -24,7 +24,6 @@ constexpr Color TriangleEdgeColor(255, 255, 255);
 constexpr Color TileBoundsColor(255, 255, 64);
 constexpr Color UnloadedTileColor(128, 128, 128);
 constexpr Color FailedLinkColor(64, 64, 64);
-constexpr Color UnknownAreaColor(255, 0, 0);
 constexpr Color RebuildingColor(255, 0, 0, 64);
 constexpr Color ForbiddenColor(0, 0, 0);
 // 지은 시간 단계의 색이다. 파랑에서 빨강까지 고르게 나눈 값이다.
@@ -158,8 +157,7 @@ private:
     }
 
     Color AreaColor(uint8 area) const noexcept {
-        const NavAreaTable& areas = navMesh_.Areas();
-        return areas.IsDefined(area) ? areas.Definition(area).drawColor : UnknownAreaColor;
+        return navMesh_.Areas().DrawColor(area);
     }
 
     void Line(const Vec3d& start, const Vec3d& end, Color color, float thickness) noexcept {

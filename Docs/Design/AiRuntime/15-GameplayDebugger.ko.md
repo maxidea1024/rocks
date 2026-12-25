@@ -26,18 +26,20 @@
 |---|---|---|---|
 | `PathFollowingComponent::ReachTest()` | Gameplay | 지금 도착 판정의 값 셋(방향의 dot, 수평 거리, 높이 차)과 각각 닿지 못했는지. 이동 중이 아니면 비었다 | `DebugReachTest` |
 | `BrainComponent::DescribeLogic(String&)` | Gameplay | 판단의 상태를 여러 줄의 글로 붙인다. 기본은 아무것도 붙이지 않는다 | `GetDebugInfoString` |
-| `NavigationSystem::AgentNameFor(agent)` | World | 그 agent가 쓰는 navmesh의 이름. 기본 구현은 None | `GetNavDataForProps` → `GetConfig().Name` |
+| `NavigationSystem::AgentNameFor(agent)` | World | 그 agent가 쓰는 navmesh의 이름(World의 이름 풀). 기본 구현은 None | `GetNavDataForProps` → `GetConfig().Name` |
 | `NavigationSystem::PolyOutline(agentIndex, poly, vertices)` | World | 다각형 둘레의 점과 area 색. 기본 구현은 `NotReady` | `GetPolyVerts`, `GetAreaIDColor` |
 | `AiSense::DescribeTo(report)` | Ai | 감각의 상태 한 줄. 기본은 감각의 이름 | `UAISense::DescribeSelfToGameplayDebugger` |
 | `AiSenseConfig::DescribeTo(name, component, report)` | Ai | 설정의 글과 도형. 파생 설정이 같은 이름으로 다시 정한다 | `UAISenseConfig::DescribeSelfToGameplayDebugger` |
 
-- `ReachTest`는 실제 판정과 같은 목표와 반경을 쓴다. 마지막 구간이면 `HasReachedDestination`, 아니면 `HasReachedCurrentTarget`의 값이다. UE는 진단용으로 따로 계산해서 도착 표지(`reachTestIncludes…`)를 무시한다.
+- 이름을 글로 바꿀 때는 `World/ObjectName.h`의 `AppendNameText`를 쓴다.
+- 슬롯 그룹을 모를 때는 `SkeletalMeshComponent::ActiveAnimationComposition(Name())`으로 찾는다. None이면 모든 그룹에서 가장 나중에 시작한 재생이다(UE `GetCurrentActiveMontage`).
+- `ReachTest`는 실제 판정과 같은 목표와 반경을 쓴다. 마지막 구간이면 `HasReachedDestination`, 아니면 `HasReachedCurrentTarget`의 값이다. UE는 진단용으로 따로 계산해서 도착 표지(`reachTestIncludes…`)를 무시한다. smart link가 스스로 도착을 판정하는 구간에서는 그 판정을 부르지 않고 거리만 보인다.
 - `World` 모듈의 두 함수는 순수 가상이 아니다. 내비게이션을 흉내 내는 시험용 구현을 고치지 않아도 된다.
 - 설정은 가상 함수가 없는 struct다. 그래서 `AiSenseTypeInfo::Of<Sense, Config>`가 `Config`의 `DescribeTo`를 부르는 함수를 만들어 둔다. 프로젝트의 감각도 자기 설정 struct에 `DescribeTo`를 두면 항목에 나온다.
 
 ## 15.3 AI 항목
 
-대상이 없어도 돈다. 대상이 없으면 머리 위 표시만 그린다.
+대상이 없어도 돈다. 대상이 없거나 Pawn이 아니면 머리 위 표시만 그린다.
 
 글(대상이 Pawn일 때, 위에서부터):
 
@@ -52,21 +54,22 @@
 | `Gameplay tasks: 수`와 task마다 한 줄 | `GameplayTasksComponent`가 있을 때 |
 | `Animation composition: 에셋, section: 이름, at: 초` | 메시가 컴포지션을 재생할 때 |
 
-- 이동 상태는 `Moving (1..2/5)`처럼 지금 구간과 점의 수를 붙인다. 통로 없는 경로는 `(direct)`, smart link를 타는 중이면 `(custom link)`다. 이동 중이면 `dot`, `distance`, `height`가 뒤에 오고, 닿지 못한 값은 주황색이다.
+- 이동 상태는 `Moving (1..2/5)`처럼 지금 구간과 점의 수를 붙인다. 통로 없는 경로는 `(direct)`, 쓸 수 없는 경로는 `(invalid path)`다. smart link를 타는 중이면 뒤에 `(custom link)`를 붙인다. 이동 중이면 `dot`, `distance`, `height`가 뒤에 오고, 닿지 못한 값은 주황색이다.
 - brain의 상태는 `Running`, `Paused`, `Inactive`다.
+- 컴포지션을 아직 읽는 중이면 에셋 뒤에 `(loading)`만 쓴다. 멈춘 재생은 끝에 `(paused)`를 붙인다.
 - gameplay task의 줄은 이름, `[instance]`, `상태:우선순위`, 주인, 필요한 자원이다. 상태는 활성이면 초록, 아니면 주황이다.
 
 월드 표시:
 
 - 대상의 머리 위(위치 + 충돌 원기둥의 반 높이)에 `Controller Pawn` 이름을 쓴다.
-- `ai.debugger.draw_marks`(기본 켜짐)가 켜져 있으면 플레이어 자신의 Pawn과 대상을 뺀 모든 Pawn의 머리 위에 표시를 쓴다. AI가 조종하면 `AI`, 아니면 `Pawn`이다. AI의 brain이 돌지 않으면 빨강, 나머지는 초록이다.
-- `ai.debugger.draw_paths`(기본 꺼짐)가 켜져 있으면 대상의 경로를 그린다. 통로의 다각형은 area 색으로 채우고, 경로 점은 상자, 점 사이는 선이다. 지난 곳은 회색(100), 앞은 밝은 회색(192)이다. 목표 Actor가 있으면 마지막 점에서 그 자리까지 흰 선을 긋는다. 모두 15cm 위에 그리고, 상자의 반 크기는 16cm다.
+- `ai.debugger.draw_marks`(기본 켜짐)가 켜져 있으면 플레이어 자신의 Pawn과 대상을 뺀 모든 Pawn의 머리 위에 표시를 쓴다. AI가 조종하면 `AI`, 아니면 `Pawn`이다. AI에 brain이 없거나 brain이 돌지 않으면 빨강, 나머지는 초록이다.
+- `ai.debugger.draw_paths`(기본 꺼짐)가 켜져 있으면 대상의 경로를 그린다. 통로의 다각형은 area 색으로 비치게 채우고(알파 90) 둘레에 같은 색의 선을 두르고, 경로 점은 상자, 점 사이는 선이다. 지난 곳은 회색(100), 앞은 밝은 회색(192)이다. 목표 Actor가 있으면 마지막 점에서 그 자리까지 흰 선을 긋는다. 모두 15cm 위에 그리고, 상자의 반 크기는 16cm다.
 
 UE는 통로의 다각형을 `ai.debug.DrawPaths`와 관계없이 그린다. 여기는 경로와 같이 켜고 끈다. 통로만 남아 있으면 무엇을 끈 것인지 알기 어렵다.
 
 ## 15.4 BehaviorTree 항목
 
-왼쪽 단은 `BrainComponent::DescribeLogic`의 글이다. behavior tree가 아닌 brain도 같은 함수를 구현하면 나온다. 오른쪽 단(x 600)은 blackboard다.
+brain이 없으면 `Brain: none` 한 줄이다. 있으면 왼쪽 단의 첫 줄이 brain의 이름이고, 그 아래가 `BrainComponent::DescribeLogic`의 글이다. behavior tree가 아닌 brain도 같은 함수를 구현하면 나온다. 오른쪽 단(x 600)은 blackboard다.
 
 - `BehaviorTreeComponent::DescribeLogic`은 쌓인 트리마다 `Behavior tree: 이름`을 쓰고, 뿌리에서 활성 노드까지 한 줄씩 쓴다. 줄은 `순번. 노드 이름 [설정 설명], 실행 값`이다(UE `GetRuntimeDescription`).
 - 활성 decorator와 service를 그 뒤에 `* `로 표시해 쓴다. UE의 항목에는 없다. 남은 cooldown이나 시간 제한 같은 실행 값은 대부분 이 노드들에 있어서, 조상 노드만 쓰면 보이지 않는다.
@@ -75,7 +78,7 @@ UE는 통로의 다각형을 `ai.debug.DrawPaths`와 관계없이 그린다. 여
 
 ## 15.5 Perception 항목
 
-perception component는 대상이 Pawn이면 `AiController`에 걸린 것, Pawn의 것, Controller의 것 순서로 찾는다. 대상이 Pawn이 아니면 그 Actor의 것이다(UE와 같다).
+perception component는 대상이 Pawn이면 `AiController`에 걸린 것, Pawn의 것, Controller의 것 순서로 찾는다. 대상이 Pawn이 아니면 그 Actor의 것이다(UE와 같다). 없으면 `Perception component: none` 한 줄이다.
 
 - 아는 대상마다 만료되지 않은 자극을 그린다. 자극의 자리(30cm 위)에 반지름 30cm의 점을 두고 `감각: 세기 age: 초`를 붙인다. 받은 자리에서 자극까지 감각의 색으로, 아는 Actor에서 자극까지 검은색으로 선을 긋는다.
 - 그 뒤 감각 설정마다 `DescribeTo`를 부른다. 기본은 `이름: color`이고 `color`가 감각의 색이다.
@@ -113,6 +116,6 @@ perception component는 대상이 Pawn이면 `AiController`에 걸린 것, Pawn�
 - behavior tree의 설명: 뿌리에서 활성 task까지의 차례, 하위 트리, 활성 decorator의 실행 값, 돌지 않는 트리.
 - AI 항목: AI가 없는 Pawn, 멈춘 AI, 이동 중인 AI, gameplay task, 머리 위 표시의 색과 빼는 Pawn, CVar 둘.
 - BehaviorTree 항목: blackboard의 단과 색, 올리고 내리기의 양 끝, 대상이 바뀌면 처음으로, brain이 없는 대상.
-- Perception 항목: component를 찾는 순서, 자극의 점과 선, 만료된 자극은 빠짐, sight와 hearing의 도형, 프로젝트의 설정 struct.
+- Perception 항목: component를 찾는 순서, 자극의 점과 선, 만료된 자극은 빠짐, sight와 hearing의 도형, 설명을 따로 두지 않은 설정.
 - PerceptionSystem 항목: listener의 수, 감각의 줄.
 - 모듈을 적재하면 항목 넷이 목록에 있고, 내리면 없다.

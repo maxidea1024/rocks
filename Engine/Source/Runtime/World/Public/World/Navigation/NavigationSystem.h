@@ -2,9 +2,11 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Object/ObjectHandle.h>
 #include <World/Navigation/LevelNavigationData.h>
 #include <World/Navigation/NavAgentProperties.h>
@@ -228,6 +230,24 @@ public:
     // PolyCenter와 같고 비유한 point는 InvalidArgument다.
     virtual Result<Vec3d> ClosestPointOnPoly(uint32 agentIndex, NavPolyRef poly,
                                              const Vec3d& point) noexcept = 0;
+
+    // agent가 쓰는 navmesh의 이름이다(UE GetNavDataForProps의 GetConfig().Name). 진단에 쓴다.
+    // navmesh나 이름이 없으면 None이다(기본 구현).
+    virtual Name AgentNameFor(const NavAgentProperties& agent) noexcept {
+        static_cast<void>(agent);
+        return {};
+    }
+
+    // poly 둘레의 점을 vertices에 담고(앞 내용은 버린다) 그 area의 색을 돌려준다(UE GetPolyVerts,
+    // GetAreaIDColor). off-mesh 연결은 두 끝점이다. 진단에 쓴다. 오류는 PolyCenter와 같고 할당
+    // 실패가 더 있다. 기본 구현은 NotReady다.
+    virtual Result<Color> PolyOutline(uint32 agentIndex, NavPolyRef poly,
+                                      Array<Vec3d>& vertices) noexcept {
+        static_cast<void>(agentIndex);
+        static_cast<void>(poly);
+        vertices.Clear();
+        return Result<Color>::Failure(ErrorCode::NotReady);
+    }
 
     // crowd 접점이다(Docs/Design/Navigation 7장 — UE UCrowdManager). crowd 설정이 꺼졌거나 구현이
     // 없으면 null이다(기본 구현). 포인터는 이 NavigationSystem과 같이 산다.

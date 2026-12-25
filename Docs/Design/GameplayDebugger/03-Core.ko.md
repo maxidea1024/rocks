@@ -13,7 +13,7 @@
 | 도형 | `AddPoint`, `AddSegment`, `AddArrow`, `AddBox`, `AddCylinder`, `AddCapsule`, `AddCone`, `AddCircle`, `AddPolygon` |
 | 월드 글자 | `AddLabel`, `AddLabelAbove` |
 
-- `Value`는 글, 정수, 실수, 참거짓, `Name`, `Vec3d`를 받는다. 실수는 소수 둘째 자리까지다(UE `%.2f`).
+- `Value`는 글, 정수, 실수, 참거짓, `Vec3d`와 `Formatter`가 있는 타입을 받는다. `Name`은 이름 풀이 있어야 글이 되므로 `World/ObjectName.h`의 `AppendNameText`로 바꿔 넣는다. 실수는 소수 둘째 자리까지다(UE `%.2f`).
 - 도형은 UE `FGameplayDebuggerShape`의 종류다. 옆에 글을 붙일 수 있다. 유한하지 않은 값이면 넣지 않는다.
 - 도형의 상한은 보고서마다 4,096개다. 넘치면 넣지 않고 `IsIncomplete()`가 참이다. 화면에 `(incomplete)`를 붙인다. 조용히 빠지지 않는다.
 - 할당 실패도 `IsIncomplete()`다.

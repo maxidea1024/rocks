@@ -284,6 +284,10 @@ public:
                        Vec3d& end) noexcept override;
     Result<Vec3d> ClosestPointOnPoly(uint32 agentIndex, NavPolyRef poly,
                                      const Vec3d& point) noexcept override;
+    // 진단용 조회다(Docs/Design/AiRuntime 15.2절).
+    Name AgentNameFor(const NavAgentProperties& agent) noexcept override;
+    Result<Color> PolyOutline(uint32 agentIndex, NavPolyRef poly,
+                              Array<Vec3d>& vertices) noexcept override;
     // crowd 관리자다(7.6절 NV7b2 — crowd.enabled가 참인 Game·Tryout World, 아니면 null).
     NavCrowd* Crowd() noexcept override;
     // smart link 표·칠하기다(Docs/Design/Navigation 6.11절 ND46·ND47 — NavigationSystem 주석).

@@ -2641,6 +2641,43 @@ Result<Vec3d> NavigationWorldSubsystem::ClosestPointOnPoly(uint32 agentIndex, Na
     return navMesh->ClosestPointOnPoly(poly, point);
 }
 
+Name NavigationWorldSubsystem::AgentNameFor(const NavAgentProperties& agent) noexcept {
+    NamePool* const names = world_ != nullptr ? world_->Objects().Names() : nullptr;
+    const Name name = navMeshes_.IsEmpty() ? Name() : agents_[SelectAgent(agent)].name;
+    if (names == nullptr || name.IsNone()) {
+        return {};
+    }
+
+    // 설정의 이름은 설정 문맥의 pool에 있다. 부른 쪽은 World의 이름을 읽는다.
+    Name found;
+    (void)navigation::WithAgentName(*world_, name, [&](StringView text) noexcept {
+        if (const auto interned = names->TryIntern(text)) {
+            found = interned.Value();
+        }
+    });
+    return found;
+}
+
+Result<Color> NavigationWorldSubsystem::PolyOutline(uint32 agentIndex, NavPolyRef poly,
+                                                    Array<Vec3d>& vertices) noexcept {
+    vertices.Clear();
+    NavMesh* navMesh = CrowdQueryNavMesh(agentIndex);
+    if (navMesh == nullptr) {
+        return Result<Color>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto area = navMesh->PolyArea(poly);
+    if (!area) {
+        return Result<Color>::Failure(area.Error());
+    }
+
+    if (auto read = navMesh->PolyVertices(poly, vertices); !read) {
+        return Result<Color>::Failure(read.Error());
+    }
+
+    return Result<Color>::Success(navMesh->Areas().DrawColor(area.Value()));
+}
+
 void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& primitive,
                                                           NavElementChange change) noexcept {
     // 4.10절 NV4a3a: 색인을 고치고 바뀐 영역(이전·새 상자)을 쌓는다. Tick이 영역을 tile로 바꿔

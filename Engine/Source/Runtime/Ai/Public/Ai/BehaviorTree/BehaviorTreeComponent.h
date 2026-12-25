@@ -457,6 +457,9 @@ public:
     // 할당 실패.
     Result<void> DescribeActiveTasks(String& out) const noexcept;
     Result<void> DescribeActiveTrees(String& out) const noexcept;
+    // 쌓인 트리마다 뿌리에서 활성 노드까지, 그 뒤에 활성 decorator와 service를 한 줄씩 붙인다(UE
+    // GetDebugInfoString — Docs/Design/AiRuntime 15.4절). 돌지 않으면 아무것도 붙이지 않는다.
+    Result<void> DescribeLogic(String& out) const noexcept override;
 
     // node memory 블록을 persistent 사본과 주고받는다(UE CopyInstanceMemoryToPersistent·
     // FromPersistent — 탐색 되돌림).
@@ -476,6 +479,12 @@ protected:
     bool IsReadyToStart() const noexcept override;
 
 private:
+    // DescribeLogic의 줄이다. 앞의 것은 뿌리에서 node까지의 줄을 차례로 붙인다.
+    Result<void> DescribeNodesFromRoot(const BtInstance& instance, const BtRuntimeNode& node,
+                                       String& out) const noexcept;
+    Result<void> DescribeNode(const BtInstance& instance, const BtRuntimeNode& node,
+                              StringView indent, String& out) const noexcept;
+
     // 기본 트리 로드(6.6절).
     static void OnDefaultTreeReady(const ComponentAssetReady& ready) noexcept;
     void RequestDefaultTree() noexcept;

@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/ModuleRegistration.h>
 #include <TestSupport/Test.h>
@@ -16,11 +17,12 @@ namespace rocks::test::object_name_tests_file {
 namespace {
 
 struct NameWorld {
-    NameWorld() noexcept : types(allocator), modules(types, allocator) {
-        const bool registered = RegisterWorldTypes(modules).IsOk();
+    NameWorld() noexcept : types(allocator), modules(types, allocator), names(allocator) {
+        const bool registered = names.Initialize().IsOk() && RegisterWorldTypes(modules).IsOk();
         WorldDesc desc;
         desc.name = "ObjectNames";
         desc.context = {0x4f424a4eull, 1};
+        desc.objects.names = &names;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
             world = Move(created.Value());
@@ -35,6 +37,7 @@ struct NameWorld {
 
         world.Reset();
         CHECK(modules.Unregister().IsOk());
+        CHECK(names.Shutdown());
     }
 
     ObjectHandle Spawn() noexcept {
@@ -54,11 +57,26 @@ struct NameWorld {
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
+    NamePool names;
     UniquePtr<World> world;
     bool ready = false;
 };
 
 } // namespace
+
+// 이름의 글을 붙인다. None도 글이 있다.
+TEST(ObjectName_AppendsNameText) {
+    NameWorld scene;
+    REQUIRE(scene.ready);
+    const auto guard = scene.names.TryIntern("Guard");
+    REQUIRE(guard);
+    StringBuilder<> text(scene.allocator);
+    text.Append("name: ");
+    AppendNameText(*scene.world, guard.Value(), text);
+    text.Append(", ");
+    AppendNameText(*scene.world, Name(), text);
+    CHECK(text.View() == "name: Guard, None");
+}
 
 TEST(ObjectName_ParsesActorNames) {
     const Optional<ActorName> full = ActorName::Parse("Hero#12");
