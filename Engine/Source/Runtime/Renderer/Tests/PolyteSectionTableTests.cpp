@@ -248,7 +248,7 @@ TEST(PolyteSectionTable_BinsFollowTheLightmapAtlas) {
     sections.MarkUploaded();
     REQUIRE(bench.Remove(3) && add(3, PolyteSceneBench::LitId, first, 2));
     CHECK(binOf(3) == 2 && !sections.DirtyRanges().IsEmpty());
-    REQUIRE(bench.Remove(3) && add(3, PolyteSceneBench::LitId, {}, 3));
+    REQUIRE(bench.Remove(3, 2) && add(3, PolyteSceneBench::LitId, {}, 3));
     CHECK(binOf(3) == 1);
 
     REQUIRE(add(4, DrawMaterialId, first) && add(5, DrawMaterialId, second));

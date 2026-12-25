@@ -89,7 +89,9 @@ inline constexpr rocks::uint32 PolyteSceneAtlasSize = 1024;
 inline constexpr rocks::uint32 PolyteSceneAtlasMips = 6;
 
 enum class PolyteSceneAtlasTexture : rocks::uint8 {
+    // 왼쪽 구의 계수, 오른쪽 구의 계수(색이 다르다), 왼쪽 구의 정적 그림자다.
     Coefficients,
+    OtherCoefficients,
     StaticShadow,
     Count
 };

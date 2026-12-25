@@ -12925,6 +12925,10 @@ render::RenderHandle MakePolyteSceneAtlas(graphics::Device& device, Allocator& a
 
     auto reserved = handles.Reserve(render::RenderResourceKind::Texture);
     if (!reserved || !handles.BindTexture(reserved.Value(), created.Value())) {
+        if (reserved) {
+            AbandonHandle(handles, reserved.Value());
+        }
+
         device.Retire(created.Value());
         return {};
     }
@@ -12963,6 +12967,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                         gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene PY renderer opens with its material context");
     render::RenderHandle atlasTextures[PolyteSceneAtlasTextureCount];
+    const auto atlasTexture = [&atlasTextures](PolyteSceneAtlasTexture texture) noexcept {
+        return render::RenderTextureRef{atlasTextures[static_cast<uint32>(texture)].slot};
+    };
     const auto close = [&](bool result) noexcept {
         for (const render::RenderHandle handle : atlasTextures) {
             RetireHandle(device, handles, handle, removals);
@@ -13068,12 +13075,14 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
 
             render::RenderLightmapAtlasAdd& atlas = atlasAdds[atlasCount++];
             atlas.id = render::RenderLightmapAtlasId{SlotHandle{object, 1}};
-            atlas.desc.coefficients = render::RenderTextureRef{atlasTextures[0].slot};
+            atlas.desc.coefficients =
+                atlasTexture(object == 0 ? PolyteSceneAtlasTexture::Coefficients
+                                         : PolyteSceneAtlasTexture::OtherCoefficients);
             atlas.desc.width = PolyteSceneAtlasSize;
             atlas.desc.height = PolyteSceneAtlasSize / 2;
             atlas.desc.highQuality = true;
             if (object == 0) {
-                atlas.desc.staticShadow = render::RenderTextureRef{atlasTextures[1].slot};
+                atlas.desc.staticShadow = atlasTexture(PolyteSceneAtlasTexture::StaticShadow);
             }
         }
     }
