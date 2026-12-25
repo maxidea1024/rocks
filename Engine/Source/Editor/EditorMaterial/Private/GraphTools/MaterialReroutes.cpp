@@ -48,6 +48,20 @@ bool IsNodeType(const nodegraph::GraphReadView& view, Name type, StringView name
     return known && !known.Value().IsNone() && type == known.Value();
 }
 
+// 문서에서 id가 declaration인 선언의 자리다. 없으면 두 id가 모두 0이다.
+MaterialNodePlace PlaceOfDeclaration(const nodegraph::GraphReadView& view,
+                                     Guid declaration) noexcept {
+    for (const nodegraph::Graph& graph : view.Document().graphs) {
+        const nodegraph::GraphNode* node = view.FindNode(graph, declaration);
+        if (node != nullptr &&
+            IsNodeType(view, node->type, MaterialRerouteDeclarationNodeTypeName)) {
+            return {graph.id, node->id};
+        }
+    }
+
+    return {};
+}
+
 // node의 direction 쪽 첫 핀이다. 재경유 노드들은 쪽마다 핀이 하나다.
 Result<Name> RerouteFirstPin(const MaterialGraphEditContext& context, const nodegraph::Graph& graph,
                              const nodegraph::GraphNode& node, PinDirection direction) noexcept {
@@ -188,24 +202,21 @@ Result<MaterialNodePlace> FindRerouteDeclaration(const nodegraph::GraphReadView&
         return Out::Failure(target.Error());
     }
 
-    for (const nodegraph::Graph& candidate : view.Document().graphs) {
-        const nodegraph::GraphNode* declaration = view.FindNode(candidate, target.Value());
-        if (declaration != nullptr &&
-            IsNodeType(view, declaration->type, MaterialRerouteDeclarationNodeTypeName)) {
-            return Out::Success({candidate.id, declaration->id});
-        }
-    }
-
-    return Out::Success({});
+    return Out::Success(PlaceOfDeclaration(view, target.Value()));
 }
 
-Result<bool> FillNewRerouteUsage(Allocator& allocator, const material::MaterialNodeCatalog& catalog,
+Result<bool> FillNewRerouteUsage(const nodegraph::GraphReadView& view, Allocator& allocator,
+                                 const material::MaterialNodeCatalog& catalog,
                                  const nodegraph::GraphNodePrepareArgs& args,
                                  Array<uint8>& properties) noexcept {
     const material::MaterialNodeDefinition* definition = catalog.Find(args.type.type);
     if (definition == nullptr || definition->type != MaterialRerouteUsageNodeTypeName ||
         args.hostItem == Guid{}) {
         return Result<bool>::Success(false);
+    }
+
+    if (PlaceOfDeclaration(view, args.hostItem).node == Guid{}) {
+        return Result<bool>::Failure(ErrorCode::NotFound);
     }
 
     const Result<void> written = WriteUsage(allocator, args.hostItem, properties);
@@ -260,7 +271,7 @@ Result<void> KeepRerouteNamesUnique(Allocator& allocator,
 
         StringBuilder<> unique(allocator);
         Result<void> kept = material::MakeMaterialRerouteName(declarations.View(), edit.place.node,
-                                                              name.Value(), {}, allocator, unique);
+                                                              name.Value(), allocator, unique);
         if (kept && unique.View() != name.Value()) {
             kept = WriteDeclarationName(allocator, unique.View(), edit.properties);
         }

@@ -77,7 +77,7 @@ Result<void> MessageLogListView::Initialize(MessageLogListViewArgs&& args) noexc
     auto rows = SharedPtr<MessageLogMessageSource>::TryMake(allocator_, *this);
     auto content = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     auto bar = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    auto rowMenu = SharedPtr<ui::MenuAnchor>::TryMake(allocator_, allocator_);
+    auto rowMenu = ui::MenuAnchor::MakeContextAnchor(allocator_);
     auto status = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
     if (!rows || !content || !bar || !rowMenu || !status) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);

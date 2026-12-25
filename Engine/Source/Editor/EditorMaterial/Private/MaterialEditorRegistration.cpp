@@ -85,7 +85,7 @@ constexpr TextLiteral MaterialCreateFailedText =
 // 편집기 표시 이름이다(UE FMaterialEditor::GetBaseToolkitName "Material Editor").
 constexpr TextLiteral MaterialEditorDisplayText = Loc("MaterialEditor.Name", "Material Editor");
 // 배치 판이다(5.8절 Startup 2).
-constexpr uint32 MaterialEditorLayoutVersion = 3;
+constexpr uint32 MaterialEditorLayoutVersion = 4;
 // 머티리얼 썸네일(구)의 카메라 방향(도 — UE 궤도 −35·−180)과 그리는 법의 판이다(그림이 달라지게
 // 고치면 올린다).
 constexpr double MaterialThumbnailPitch = -35.0;

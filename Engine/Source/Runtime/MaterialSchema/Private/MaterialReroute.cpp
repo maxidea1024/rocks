@@ -117,26 +117,21 @@ Result<void> CollectMaterialReroutes(const nodegraph::GraphReadView& view, Alloc
 }
 
 Result<void> MakeMaterialRerouteName(Span<const MaterialRerouteDeclaration> declarations, Guid node,
-                                     StringView base, Span<const String> taken,
-                                     Allocator& allocator, StringBuilder<>& out) noexcept {
+                                     StringView base, Allocator& allocator,
+                                     StringBuilder<>& out) noexcept {
     Array<String> names(allocator);
-    const auto add = [&](StringView name) noexcept {
-        String copied(allocator);
-        const Result<void> assigned = copied.TryAssign(name);
-        return assigned ? names.TryPushBack(Move(copied)) : Result<void>::Failure(assigned.Error());
-    };
     for (const MaterialRerouteDeclaration& declaration : declarations) {
         if (declaration.node == node) {
             continue;
         }
 
-        if (auto added = add(declaration.name.View()); !added) {
-            return added;
+        String copied(allocator);
+        auto added = copied.TryAssign(declaration.name.View());
+        if (added) {
+            added = names.TryPushBack(Move(copied));
         }
-    }
 
-    for (const String& name : taken) {
-        if (auto added = add(name.View()); !added) {
+        if (!added) {
             return added;
         }
     }

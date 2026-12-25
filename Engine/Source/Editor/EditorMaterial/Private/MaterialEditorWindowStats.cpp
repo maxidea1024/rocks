@@ -15,9 +15,9 @@
 #include "NodePreviews/MaterialNodePreviews.h"
 #include "NodeTitles/MaterialAssetTitles.h"
 #include "Overview/MaterialOverviewTab.h"
-#include "Reroutes/MaterialRerouteTab.h"
 #include "Parameters/MaterialParametersTab.h"
 #include "Preview/MaterialPreview.h"
+#include "Reroutes/MaterialRerouteTab.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>

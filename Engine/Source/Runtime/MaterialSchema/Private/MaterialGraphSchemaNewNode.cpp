@@ -263,7 +263,7 @@ Result<void> WriteNewReroute(const nodegraph::GraphReadView& view,
     }
 
     StringBuilder<> name(allocator);
-    if (auto made = MakeMaterialRerouteName(declarations.View(), Guid{}, base, {}, allocator, name);
+    if (auto made = MakeMaterialRerouteName(declarations.View(), Guid{}, base, allocator, name);
         !made) {
         return made;
     }

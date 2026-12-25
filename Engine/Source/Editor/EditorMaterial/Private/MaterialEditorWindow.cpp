@@ -364,8 +364,14 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     // 새 노드에 항목의 재경유 선언이나 함수, Asset Browser에서 고른 에셋을 넣는다.
     canvas.Value()->SetNodePrepare(nodegraph::GraphNodePrepare::CreateLambda(
         [this](const nodegraph::GraphNodePrepareArgs& prepare, Array<uint8>& properties) noexcept {
-            const Result<bool> filled =
-                FillNewRerouteUsage(allocator_, *nodeCatalog_, prepare, properties);
+            Result<bool> filled = Result<bool>::Success(false);
+            {
+                auto read = model_->Read();
+                filled = read ? FillNewRerouteUsage(read.Value().View(), allocator_, *nodeCatalog_,
+                                                    prepare, properties)
+                              : Result<bool>::Failure(read.Error());
+            }
+
             if (!filled || filled.Value()) {
                 return filled ? Result<void>::Success() : Result<void>::Failure(filled.Error());
             }

@@ -41,12 +41,11 @@ CollectMaterialReroutes(const nodegraph::GraphReadView& view, Allocator& allocat
                         Array<MaterialRerouteDeclaration>& out) noexcept;
 
 // declarations(node 자신은 뺀다)와 겹치지 않는 이름을 out에 둔다(먼저 비운다 — UE MakeNameUnique).
-// base가 비었으면 "Name"이다. 겹치면 "_1"·"_2"…를 붙이고 대소문자는 가리지 않는다. taken은 아직
-// 문서에 없지만 함께 만드는 선언의 이름이다. 오류: 할당 실패.
+// base가 비었으면 "Name"이다. 겹치면 "_1"·"_2"…를 붙이고 대소문자는 가리지 않는다. 오류: 할당
+// 실패.
 ROCKS_MATERIALSCHEMA_API Result<void>
 MakeMaterialRerouteName(Span<const MaterialRerouteDeclaration> declarations, Guid node,
-                        StringView base, Span<const String> taken, Allocator& allocator,
-                        StringBuilder<>& out) noexcept;
+                        StringView base, Allocator& allocator, StringBuilder<>& out) noexcept;
 
 // id로 정하는 새 선언의 색이다(UE CookDeterminism::MakeRandomColor — 채도와 명도가 가장 높고 색상만
 // 다르다).

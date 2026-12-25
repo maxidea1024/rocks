@@ -49,8 +49,10 @@ Result<MaterialNodePlace> FindRerouteDeclaration(const nodegraph::GraphReadView&
 
 // 새 노드가 사용 노드이고 항목이 선언의 id(GraphActionEntry::hostItem)를 가졌으면 properties를 그
 // 선언을 가리키는 Record로 바꾸고 참을 준다(GraphCanvas::SetNodePrepare의 처리기가 부른다). 다른
-// 노드면 아무것도 하지 않고 거짓이다. 오류: 할당 실패.
-Result<bool> FillNewRerouteUsage(Allocator& allocator, const material::MaterialNodeCatalog& catalog,
+// 노드면 아무것도 하지 않고 거짓이다. 오류: 그 선언이 view에 없으면 NotFound(다른 머티리얼의
+// 탭에서 끌어온 항목이다), 할당 실패.
+Result<bool> FillNewRerouteUsage(const nodegraph::GraphReadView& view, Allocator& allocator,
+                                 const material::MaterialNodeCatalog& catalog,
                                  const nodegraph::GraphNodePrepareArgs& args,
                                  Array<uint8>& properties) noexcept;
 

@@ -22,7 +22,8 @@ namespace rocks::editor {
 namespace {
 
 constexpr TextLiteral RerouteTabEmptyText =
-    Loc("MaterialEditor.Reroutes.Empty", "This material has no named reroutes.");
+    Loc("MaterialEditor.Reroutes.Empty",
+        "Add a Named Reroute Declaration node to the graph to list it here.");
 constexpr TextLiteral RerouteTabSelectUsagesText =
     Loc("MaterialEditor.Reroutes.SelectUsages", "Select Named Reroute Usages");
 constexpr TextLiteral RerouteTabSelectUsagesToolTipText =
@@ -158,7 +159,14 @@ Result<void> MaterialRerouteTab::Refresh() noexcept {
     // 목록은 새 항목을 받을 때까지 앞 항목의 글을 읽는다.
     MaterialRerouteEntries previous = Move(entries_);
     entries_ = Move(next);
-    return list_->SetEntries(listed.View());
+    auto shown = list_->SetEntries(listed.View());
+    if (!shown) {
+        // 비워 두면 다음 갱신이 같은 선언이어도 목록을 다시 채운다.
+        (void)list_->SetEntries({});
+        entries_ = MaterialRerouteEntries(allocator_);
+    }
+
+    return shown;
 }
 
 } // namespace rocks::editor

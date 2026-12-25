@@ -90,6 +90,11 @@ Result<void> CollectGroupNames(const nodegraph::GraphReadView& view,
     return Result<void>::Success();
 }
 
+// 속성을 읽지 못한 노드는 그대로 붙인다(까닭은 번역이 진단한다). 할당 실패만 붙여넣기를 멈춘다.
+Result<void> KeepUnreadable(ErrorCode error) noexcept {
+    return error == ErrorCode::OutOfMemory ? Result<void>::Failure(error) : Result<void>::Success();
+}
+
 Result<void> RenamePastedNode(const MaterialNodeDefinition& definition,
                               const PastedNameGroup& group, nodegraph::GraphIdSource& source,
                               Allocator& allocator, Array<String>& names,
@@ -97,12 +102,12 @@ Result<void> RenamePastedNode(const MaterialNodeDefinition& definition,
     const TypeSchema& schema = definition.propertiesSchema();
     auto reader = nodegraph::NodePropertyReader::Open(allocator, properties.View(), schema);
     if (!reader) {
-        return Result<void>::Failure(reader.Error());
+        return KeepUnreadable(reader.Error());
     }
 
     auto stored = reader.Value().ReadText(group.field);
     if (!stored) {
-        return Result<void>::Failure(stored.Error());
+        return KeepUnreadable(stored.Error());
     }
 
     const StringView base =
@@ -157,7 +162,7 @@ Result<void> RedirectPastedUsage(const MaterialNodeDefinition& definition,
     auto declaration = reader ? reader.Value().ReadGuid(MaterialRerouteDeclarationField, Guid{})
                               : Result<Guid>::Failure(reader.Error());
     if (!declaration) {
-        return Result<void>::Failure(declaration.Error());
+        return KeepUnreadable(declaration.Error());
     }
 
     for (const nodegraph::GraphIdMapping& mapping : ids) {
@@ -195,20 +200,16 @@ MaterialGraphSchema::AdjustPastedNodes(const nodegraph::GraphReadView& view,
                                        Span<const nodegraph::GraphIdMapping> ids,
                                        nodegraph::GraphIdSource& source, Allocator& allocator,
                                        Span<nodegraph::GraphNode> nodes) const noexcept {
-    // 속성이 깨진 노드는 그대로 붙인다. 까닭은 번역이 진단한다.
-    const auto isFatal = [](const Result<void>& result) noexcept {
-        return !result && result.Error() == ErrorCode::OutOfMemory;
-    };
     for (nodegraph::GraphNode& node : nodes) {
         const MaterialNodeDefinition* definition = catalog_.Find(node.type);
         if (definition == nullptr || definition->type != MaterialRerouteUsageNodeTypeName) {
             continue;
         }
 
-        const Result<void> redirected =
-            RedirectPastedUsage(*definition, ids, allocator, node.properties.bytes);
-        if (isFatal(redirected)) {
-            return Result<void>::Failure(redirected.Error());
+        if (auto redirected =
+                RedirectPastedUsage(*definition, ids, allocator, node.properties.bytes);
+            !redirected) {
+            return redirected;
         }
     }
 
@@ -230,11 +231,11 @@ MaterialGraphSchema::AdjustPastedNodes(const nodegraph::GraphReadView& view,
                 isCollected = true;
             }
 
-            const Result<void> renamed = RenamePastedNode(*definition, group, source, allocator,
-                                                          names, node.properties.bytes);
             // 새 id를 받지 못한 함수 핀을 옛 id로 붙이면 호출 노드의 핀이 섞인다.
-            if (isFatal(renamed)) {
-                return Result<void>::Failure(renamed.Error());
+            if (auto renamed = RenamePastedNode(*definition, group, source, allocator, names,
+                                                node.properties.bytes);
+                !renamed) {
+                return renamed;
             }
         }
     }

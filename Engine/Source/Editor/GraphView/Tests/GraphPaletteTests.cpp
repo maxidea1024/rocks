@@ -442,6 +442,8 @@ TEST(GraphView_PaletteEntryActions) {
 
     Seen seen{.activated = String(bench.allocator), .extended = String(bench.allocator)};
     CHECK(!palette.OpenEntryMenu(0, {20, 60}));
+    // 메뉴 자리는 Tab으로 가지 않는다.
+    CHECK(!palette.EntryMenu()->SupportsKeyboardFocus());
     palette.SetOnEntryActivated(
         GraphPalette::EntryHandler::CreateLambda([&seen](const GraphActionEntry& entry) noexcept {
             ++seen.activations;

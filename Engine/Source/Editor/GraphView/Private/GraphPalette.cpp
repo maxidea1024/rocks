@@ -89,13 +89,18 @@ Result<void> GraphPalette::Initialize() noexcept {
     }
 
     auto empty = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
-    auto menu = SharedPtr<ui::MenuAnchor>::TryMake(allocator_, allocator_);
+    auto menu = ui::MenuAnchor::MakeContextAnchor(allocator_);
     if (!empty || !menu) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     empty.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     empty.Value()->SetVisibility(ui::Visibility::Collapsed);
+    if (auto wrapped = empty.Value()->SetLayoutOptions(0, text::TextAlignment::Left, true);
+        !wrapped) {
+        return wrapped;
+    }
+
     menu.Value()->SetMenuFactory(
         ui::MenuAnchor::MenuFactory::CreateRaw(this, &GraphPalette::MakeEntryMenu));
 
@@ -297,6 +302,10 @@ bool GraphPalette::OpenEntryMenu(usize index, Vec2 window, uint32 user) noexcept
 
 Result<SharedPtr<ui::Element>> GraphPalette::MakeEntryMenu() noexcept {
     using Made = Result<SharedPtr<ui::Element>>;
+    if (!extendMenu_.IsBound() || menuEntry_ >= EntryCount()) {
+        return Made::Failure(ErrorCode::NotFound);
+    }
+
     auto context = ui::MenuContext::ForElement(allocator_, *this, shaper_, *entryMenu_);
     if (!context) {
         return Made::Failure(context.Error());
@@ -445,8 +454,8 @@ Result<void> GraphPalette::Arrange(const ui::Geometry& geometry) noexcept {
 
     const float top = searchHeight + GraphPaletteSearchGap;
     if (empty_->GetVisibility() != ui::Visibility::Collapsed) {
-        const Vec2 size{math::Max(0.0f, width - GraphPaletteEmptyPadding * 2.0f),
-                        empty_->GetDesiredSize().y};
+        const float textWidth = math::Max(0.0f, width - GraphPaletteEmptyPadding * 2.0f);
+        const Vec2 size{textWidth, empty_->MeasureForWidth(textWidth).y};
         if (auto placed = empty_->ArrangeIfNeeded(geometry.MakeChild(
                 size, {1, 0, 0, 1, GraphPaletteEmptyPadding, top + GraphPaletteEmptyPadding}, {},
                 {}));

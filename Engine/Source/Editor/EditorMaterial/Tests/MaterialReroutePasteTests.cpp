@@ -13,6 +13,7 @@
 #include <MaterialSchema/MaterialNodeDefinition.h>
 #include <MaterialSchema/MaterialReroute.h>
 #include <NodeGraph/GraphCommand.h>
+#include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/GraphMenu.h>
 #include <NodeGraphTools/GraphActions.h>
 #include <NodeGraphTools/GraphPaste.h>
@@ -82,6 +83,10 @@ struct RerouteEditBench : GraphToolsBench {
 
     // selected를 복사해 주 그래프에 붙인다. 붙인 노드는 result에 남는다.
     bool Paste(Span<const Guid> selected) noexcept {
+        return PasteWith(nodes.ids, selected);
+    }
+
+    bool PasteWith(GraphIdSource& ids, Span<const Guid> selected) noexcept {
         Allocator& allocator = nodes.env.allocator;
         GraphFragment fragment(allocator);
         const NodeTypeRegistry& registry = nodes.catalog.Registry();
@@ -92,7 +97,7 @@ struct RerouteEditBench : GraphToolsBench {
 
         GraphPasteOptions options;
         options.graph = NodeAssetsGraph;
-        return BuildPasteCommands(fragment, document, registry, options, nodes.ids, result) &&
+        return BuildPasteCommands(fragment, document, registry, options, ids, result) &&
                result.diagnostics.items.IsEmpty() &&
                model->Execute(result.commands, Text(Invariant("Paste"))).IsSuccess();
     }
@@ -198,10 +203,37 @@ struct RerouteEditBench : GraphToolsBench {
         return text && text.Value() == name;
     }
 
+    // 앞 붙여넣기의 결과를 버린다.
+    void ForgetPaste() noexcept {
+        result = GraphPasteResult(nodes.env.allocator);
+    }
+
     GraphPasteResult result;
     Array<GraphNodePropertyEdit> edits;
     Array<GraphNodeDescriptionEdit> descriptions;
 };
+
+// budget개까지만 id를 준다(무작위 원천의 고장).
+class LimitedIdSource final : public GraphIdSource {
+public:
+    LimitedIdSource(GraphIdSource& ids, usize budget) noexcept : ids_(ids), budget_(budget) {
+    }
+
+    Result<Guid> Next() noexcept override {
+        if (budget_ == 0) {
+            return Result<Guid>::Failure(ErrorCode::Unsupported);
+        }
+
+        --budget_;
+        return ids_.Next();
+    }
+
+private:
+    GraphIdSource& ids_;
+    usize budget_ = 0;
+};
+
+constexpr usize MaxPasteIds = 16;
 
 } // namespace
 
@@ -265,6 +297,33 @@ TEST(MaterialReroutePaste_FunctionPins) {
     CHECK(pastedInput.id != OldPinId && pastedInput.id != Guid{});
     CHECK(pastedOutput.id != OldPinId && pastedOutput.id != pastedInput.id);
     CHECK(bench.LookPin(input, FunctionInputType, "inputName", "Color").id == OldPinId);
+}
+
+// 새 id를 받지 못하면 붙여넣기 전체가 실패한다. 옛 id의 함수 핀이 남는 일은 없다.
+TEST(MaterialReroutePaste_FailsWithoutIds) {
+    RerouteEditBench bench;
+    REQUIRE(bench.ok);
+    bench.document.domain = bench.nodes.Intern(rocks::material::MaterialFunctionDomainName);
+    const Guid input = ToolNode(8);
+    REQUIRE(bench.AddFunctionPin(input, FunctionInputType, "inputName", "Color", 3) &&
+            bench.Open());
+    const usize before = bench.document.graphs[0].nodes.Size();
+    const Guid selected[] = {input};
+    usize budget = 0;
+    for (; budget < MaxPasteIds; ++budget) {
+        bench.ForgetPaste();
+        LimitedIdSource ids(bench.nodes.ids, budget);
+        if (bench.PasteWith(ids, selected)) {
+            break;
+        }
+
+        CHECK(bench.document.graphs[0].nodes.Size() == before);
+    }
+
+    // 노드의 id와 핀의 id로 둘이 든다.
+    CHECK(budget >= 2 && budget < MaxPasteIds);
+    CHECK(bench.LookPin(bench.Pasted(input), FunctionInputType, "inputName", "Color_1").id !=
+          OldPinId);
 }
 
 // 다른 선언의 이름으로 바꾸면 겹치지 않게 된다. 함께 고치는 선언끼리도 겹치지 않고, 이름을 고치지
@@ -349,14 +408,22 @@ TEST(MaterialRerouteEntries_MakesUsages) {
         bench.document.domain, bench.nodes.Intern(SumType));
     REQUIRE(usage != nullptr && sum != nullptr);
     Array<uint8> properties(allocator);
-    const auto fill = [&](const RegisteredNodeType& type, Guid item) noexcept {
-        const auto filled = editor::FillNewRerouteUsage(
-            allocator, bench.nodes.catalog.Catalog(),
+    const auto ask = [&](const RegisteredNodeType& type, Guid item) noexcept {
+        auto read = bench.model->Read();
+        CHECK(read);
+        return editor::FillNewRerouteUsage(
+            read.Value().View(), allocator, bench.nodes.catalog.Catalog(),
             GraphNodePrepareArgs{.type = type.descriptor, .hostItem = item, .checking = false},
             properties);
+    };
+    const auto fill = [&](const RegisteredNodeType& type, Guid item) noexcept {
+        const auto filled = ask(type, item);
         CHECK(filled);
         return filled && filled.Value();
     };
+    // 다른 머티리얼의 선언을 끌어 놓은 때다.
+    const auto absent = ask(*usage, ToolNode(77));
+    CHECK(!absent && absent.Error() == ErrorCode::NotFound);
     CHECK(!fill(*sum, Glow) && !fill(*usage, Guid{}) && properties.IsEmpty());
     REQUIRE(fill(*usage, Mask));
     GraphNode node(allocator);
