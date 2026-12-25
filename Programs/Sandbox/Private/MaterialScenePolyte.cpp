@@ -96,9 +96,10 @@ constexpr float CardDepthHalf = 45.0f;
 // 스텐실이 mask로 남기는 bit다.
 constexpr uint8 PolyteSceneStencils[PolyteSceneObjects] = {37, 255};
 constexpr uint8 PolyteSceneStencilKept[PolyteSceneObjects] = {37, 16};
-// 계수 atlas의 texel이다. 밝기는 알파에 있다(PolyteSceneLighting의 배율로 한 단계가 log2 0.16).
-constexpr uint32 AtlasBrightness = 120;
-constexpr uint32 AtlasBrightnessPerMip = 5;
+// 계수 atlas의 texel이다. 밝기는 알파에 있다(PolyteSceneLighting의 배율로 한 단계가 log2 0.47).
+// 작으면 GBuffer C의 알파(log2 / 16)에서 mip 차이가 평균 한도에 묻힌다.
+constexpr uint32 AtlasBrightness = 100;
+constexpr uint32 AtlasBrightnessPerMip = 15;
 constexpr uint32 AtlasChannelBase = 140;
 constexpr uint32 AtlasChannelRange = 96;
 constexpr uint8 AtlasDirection[4] = {80, 128, 180, 0};
@@ -254,6 +255,13 @@ bool FillPolyteSceneAtlas(Array<uint8>& bytes, PolyteSceneAtlasTexture texture) 
                     texel[0] = static_cast<uint8>(AtlasChannelBase + across);
                     texel[1] = static_cast<uint8>(AtlasChannelBase + down);
                     texel[2] = static_cast<uint8>(AtlasChannelBase + AtlasChannelRange - across);
+                    // 다른 atlas는 빨강과 초록을 바꾼다(엉뚱한 atlas를 읽으면 색이 다르다).
+                    if (texture == PolyteSceneAtlasTexture::OtherCoefficients) {
+                        const uint8 red = texel[0];
+                        texel[0] = texel[1];
+                        texel[1] = red;
+                    }
+
                     texel[3] = static_cast<uint8>(AtlasBrightness + mip * AtlasBrightnessPerMip);
                 } else {
                     platform::MemoryCopy(texel, AtlasDirection, sizeof(texel));

@@ -150,8 +150,9 @@ struct PolyteSceneBench {
         return Apply(changes);
     }
 
-    bool Remove(uint32 index) noexcept {
-        const render::RenderInstanceId id = renderer_test::InstanceId(index);
+    // generation은 그 인스턴스를 더할 때의 것이다. 다르면 장면이 제거를 무시한다.
+    bool Remove(uint32 index, uint32 generation = 1) noexcept {
+        const render::RenderInstanceId id = renderer_test::InstanceId(index, generation);
         render::SceneChangeList changes;
         changes.removes = Span<const render::RenderInstanceId>(&id, 1);
         return Apply(changes);
