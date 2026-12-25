@@ -3,8 +3,9 @@
 // InterlockedMax로 쓴다. 위 32 bit가 클수록 아래 32 bit는 작으므로, 두 word를 따로 비교하는 장치는
 // (0, 0)에서 틀린다. ReadCS는 읽기 텍스처(아래 word, 위 word)로 다시 읽어 slice 0에 아래 word, slice 1에 위 word를 쓴다.
 // C++ 거울은 ImageAtomic64SelfTest.cpp다.
-ROCKS_IMAGE_FORMAT(r64ui) RWTexture2D<uint64_t> Values;
+// Vulkan은 자원 번호를 선언 순서로 매기고 시험은 읽기 텍스처를 0번에 묶으므로 Written이 먼저다.
 Texture2D<uint2> Written;
+ROCKS_IMAGE_FORMAT(r64ui) RWTexture2D<uint64_t> Values;
 ROCKS_IMAGE_FORMAT(r32ui) RWTexture3D<uint> Words;
 
 [numthreads(4, 4, 1)] void ClearCS(uint3 id : SV_DispatchThreadID) {

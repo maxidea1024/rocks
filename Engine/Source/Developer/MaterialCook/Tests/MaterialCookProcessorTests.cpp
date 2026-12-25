@@ -4015,7 +4015,9 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
     Allocator& allocator = manager_test::TestAllocator();
     shader::ShaderFormatSnapshot snapshot(allocator);
     REQUIRE(shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, "D3D12_SM6", snapshot));
-    const shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot.definition);
+    shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot.definition);
+    // Polyte 정점 입력은 Deferred 길을 쿠킹하는 형식에만 있다(Polyte 6.2절).
+    facts.renderPaths = shader::ShaderRenderPathForwardPlus | shader::ShaderRenderPathDeferred;
     ProcessorScene scene;
     REQUIRE(scene.ready);
     REQUIRE(scene.UseFormat(facts, "D3D12"));

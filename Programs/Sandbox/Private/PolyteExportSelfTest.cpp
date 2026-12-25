@@ -564,7 +564,6 @@ void PolyteExportRun::CompareVisualizations(const ExportCase& drawn, const Expor
     const uint32 bins[] = {0, 0, ExportAnimatedBin, 0};
     painted.pages = renderer_.Pages();
     painted.bins = Span<const uint32>(bins);
-    painted.fallback = image.fallback.View();
     painted.fallbackColor = ExportFallbackColor;
     const usize bytes = static_cast<usize>(PolyteTestScreen.x) *
                         static_cast<usize>(PolyteTestScreen.y) *
@@ -575,6 +574,7 @@ void PolyteExportRun::CompareVisualizations(const ExportCase& drawn, const Expor
         return;
     }
 
+    painted.fallback = image.fallback.View();
     for (usize index = 0; index < ExportVisualizationCount; ++index) {
         const Span<uint8> screen = image.painted.View().Slice(index * bytes, bytes);
         if (!test_.Check(renderer_.ReadTexture(from.painted[index], screen),
