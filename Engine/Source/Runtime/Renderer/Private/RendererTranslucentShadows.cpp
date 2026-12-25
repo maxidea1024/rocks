@@ -5,6 +5,7 @@
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/TerrainDraws.h>
 #include <Renderer/TerrainLod.h>
 #include <RendererShaders/RendererShaderTypes.h>
 

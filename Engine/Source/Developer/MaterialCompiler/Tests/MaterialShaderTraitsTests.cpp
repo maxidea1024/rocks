@@ -107,8 +107,9 @@ TEST(MaterialShaderTraits_DerivedFromMathGraph) {
     const VelocityOutputCase velocityOutputs[] = {{"TemporalResponsivenessOutput", true},
                                                   {"MotionVectorWorldOffsetOutput", false}};
     for (const VelocityOutputCase& output : velocityOutputs) {
-        glassOut.customOutputs.Clear();
-        REQUIRE(glassOut.customOutputs.TryPushBack(output.name));
+        const IrCustomOutput written[] = {
+            {output.name, output.name, MaterialCustomOutputFrequency::Pixel, 1, false}};
+        REQUIRE(glassOut.module.SetCustomOutputs(written));
         REQUIRE(
             MakeMaterialShaderTraits(glassOut, Traits(), MaterialQualityLevel::None, glassTraits));
         CHECK(glassTraits.writesVelocity);
