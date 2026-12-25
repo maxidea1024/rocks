@@ -156,6 +156,7 @@ Result<void> SetUpGrassComponent(GrassInstancedStaticMeshComponent& component,
     component.SetReceivesDecals(values.receivesDecals);
     component.SetLightingChannels(values.lightingChannels);
     component.SetHoldout(holdout);
+    component.SetSelectable(false);
     component.SetCanEverAffectNavigation(false);
     component.SetGenerateOverlapEvents(false);
     component.SetInstancingRandomSeed(seed);

@@ -355,6 +355,16 @@ public:
         Change(useAsOccluder_, occluder);
     }
 
+    // 에디터 viewport에서 골라지는지다(UE bSelectable, 기본 참). 거짓이면 picking이 이 컴포넌트를
+    // 지나쳐 뒤에 있는 것을 고른다.
+    bool IsSelectable() const noexcept {
+        return selectable_;
+    }
+
+    void SetSelectable(bool selectable) noexcept {
+        Change(selectable_, selectable);
+    }
+
     // --- custom depth·반투명 정렬·채널 ---
 
     bool RendersCustomDepth() const noexcept {
@@ -1432,6 +1442,8 @@ protected:
     ROCKS_PROPERTY(ReadOnly, Name = "useAsOccluder", Edit, Advanced, Category = "Rendering",
                    Help = "Use the primitive to occlude others.")
     bool useAsOccluder_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "selectable")
+    bool selectable_ = true;
     ROCKS_PROPERTY(ReadOnly, Name = "renderCustomDepth", Edit, Advanced, Category = "Rendering",
                    DisplayName = "Render CustomDepth Pass",
                    Help = "Draw the primitive into the custom depth buffer.")

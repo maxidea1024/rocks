@@ -225,6 +225,8 @@ public:
     // 기본 머티리얼이 Ready이고 소스 실행이면 그 셰이더 묶음도 게시됐는가다(아니면 BuildFrame은 빈
     // 프레임).
     bool IsReady() const noexcept;
+    // 장치 한도로 장면 하나에 들어가는 인스턴스 수다(RenderSceneSubsystem::MaxSceneInstances).
+    uint32 MaxSceneInstances() const noexcept;
     // 모든 월드의 packet을 arena에 만든다(쌓인 변경을 싣는다 — Commit 전까지 지우지 않는다).
     // 오류: arena 할당 실패, 월드 변경 만들기 오류.
     Result<void> BuildFrame(FrameArena& arena, RenderSceneViewSource views, void* user,

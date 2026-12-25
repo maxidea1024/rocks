@@ -9,6 +9,7 @@
 #include <Material/EngineMaterialIds.h>
 #include <Platform/Memory.h>
 #include <RenderBase/CookedTexture.h>
+#include <RenderData/SceneBufferLimits.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
@@ -1087,6 +1088,11 @@ bool RenderSceneConnection::IsWaitingForMaterialShaders() const noexcept {
                                   RenderSceneShaderReadiness::Waiting);
     });
     return waiting;
+}
+
+uint32 RenderSceneConnection::MaxSceneInstances() const noexcept {
+    const graphics::DeviceLimits& limits = lane_.Caps().limits;
+    return render::SceneInstanceLimit(limits.texelBufferElements, limits.bufferBytes);
 }
 
 bool RenderSceneConnection::IsReady() const noexcept {

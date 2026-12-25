@@ -8,6 +8,7 @@
 #include <Config/CVarGroup.h>
 #include <Config/ConfigContext.h>
 #include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
 #include <Terrain/Grass/TerrainGrassConsoleValues.h>
 #include <Terrain/Grass/TerrainGrassLayout.h>
 #include <Terrain/Render/TerrainLodConsoleValues.h>
@@ -315,6 +316,20 @@ TerrainGrassConsoleValues TerrainGrassConsoleValues::Current() noexcept {
     values.flushSerial = GrassFlushSerial;
     values.quality = TerrainQualityGroup.Get();
     return values;
+}
+
+TerrainGrassConsoleValues
+TerrainGrassConsoleValues::LimitedTo(uint32 maxSceneInstances) const noexcept {
+    // 장면 하나를 컴포넌트 하나가 다 차지하지 않게 한다.
+    constexpr uint32 SceneShare = 4;
+    const uint32 limit = math::Max(maxSceneInstances / SceneShare, 1u);
+    TerrainGrassConsoleValues limited = *this;
+    if (limited.maxInstancesPerComponent > 0 &&
+        static_cast<uint32>(limited.maxInstancesPerComponent) > limit) {
+        limited.maxInstancesPerComponent = static_cast<int32>(limit);
+    }
+
+    return limited;
 }
 
 TerrainLodConsoleValues TerrainLodConsoleValues::Current() noexcept {

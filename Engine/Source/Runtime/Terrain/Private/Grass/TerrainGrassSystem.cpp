@@ -14,12 +14,14 @@
 #include "../World/TerrainObjectGone.h"
 #include "TerrainGrassSystemState.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <World/World.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks {
 
@@ -270,7 +272,9 @@ void TerrainGrassSystem::Tick(World& world, TerrainWorldSubsystem& terrains,
     state.time += deltaSeconds;
     ++state.frame;
 
-    const TerrainGrassConsoleValues console = TerrainGrassConsoleValues::Current();
+    const auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
+    const TerrainGrassConsoleValues console = TerrainGrassConsoleValues::Current().LimitedTo(
+        scene != nullptr ? scene->MaxSceneInstances() : NumericLimits<uint32>::Max());
     if (++state.skippedFrames < console.tickInterval && !state.flushRequested) {
         return;
     }

@@ -5813,6 +5813,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::selectable_",
+      "id": "23365bb67acd4d29a62cf0d3f3fe76ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::selfShadowOnly_",
       "id": "b3c64d9fa5714f4399a0eced903b04be",
       "aliases": [],

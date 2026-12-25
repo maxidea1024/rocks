@@ -1283,6 +1283,8 @@ private:
     Array<EditorPickPlan> editorPicks_;
     Array<uint32> editorPickInstanceIds_;
     Array<uint32> editorSelectedRows_;
+    // 고를 수 있는 행이다(AppendEditorBatches의 임시 목록).
+    Array<uint32> editorPickRows_;
     // custom depth, 집기, 선택을 보통 메시로 그리는 행이다(AppendPolyteListRows).
     Array<uint32> listMeshRows_;
     uint64 editorPickRejections_ = 0;

@@ -52,9 +52,9 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       sparseVolumeTextureStreaming_(allocator), distanceFields_(allocator), polyte_(allocator),
       radia_(allocator), radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
       instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
-      editorPickInstanceIds_(allocator), editorSelectedRows_(allocator), listMeshRows_(allocator),
-      gpuSceneCapacity_(desc.gpuSceneCapacity), gpuSceneGrowthRows_(desc.gpuSceneGrowthRows),
-      maxInstanceIndices_(desc.maxInstanceIndices),
+      editorPickInstanceIds_(allocator), editorSelectedRows_(allocator), editorPickRows_(allocator),
+      listMeshRows_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
+      gpuSceneGrowthRows_(desc.gpuSceneGrowthRows), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
       localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
@@ -2427,8 +2427,18 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
                                           result.view.editorAllowSelectTranslucent, out);
     };
     if (result.editorHitProxy) {
-        auto rows = SplitListRows(scene, gpuScene, result.visibleRows.View(),
-                                  PolyteListUse::HitProxy, true, result);
+        // 고를 수 없는 행은 그리지 않아 뒤에 있는 것이 골라진다(UE HitProxy의 IsSelectable).
+        editorPickRows_.Clear();
+        for (const uint32 row : result.visibleRows) {
+            if ((scene.Flags(row) & RenderInstanceNoEditorPick) == 0) {
+                if (auto pushed = editorPickRows_.TryPushBack(row); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        auto rows = SplitListRows(scene, gpuScene, editorPickRows_.View(), PolyteListUse::HitProxy,
+                                  true, result);
         if (!rows) {
             return Result<void>::Failure(rows.Error());
         }

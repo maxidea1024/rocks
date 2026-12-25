@@ -534,6 +534,10 @@ uint32 RenderSceneSubsystem::EditorSelectionFlagsOf(ObjectHandle component) cons
            (editorOutlines_.OutlineOf(found->group) << render::RenderInstanceEditorOutlineShift);
 }
 
+uint32 RenderSceneSubsystem::MaxSceneInstances() const noexcept {
+    return connection_ != nullptr ? connection_->MaxSceneInstances() : NumericLimits<uint32>::Max();
+}
+
 Optional<ObjectHandle>
 RenderSceneSubsystem::FindComponent(render::RenderInstanceId instance) const noexcept {
     const uint32 index = instance.slot.index;
@@ -1302,6 +1306,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 if (component.CastsShadow() && component.CastsDynamicShadow() &&
                     component.CastsVolumetricTranslucentShadow()) {
                     flags |= render::RenderInstanceCastVolumetricTranslucentShadow;
+                }
+
+                if (!component.IsSelectable()) {
+                    flags |= render::RenderInstanceNoEditorPick;
                 }
 
                 // 주 pass·반사 capture·실시간 하늘 capture 표시(Renderer 53.2절 FU2 — 기본 참)다.

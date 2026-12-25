@@ -289,6 +289,11 @@ public:
     // 오류다. 실패하면 아무것도 바꾸지 않는다.
     Result<void> Start(const RenderLaneConfig& config) noexcept;
 
+    // 장치의 한도와 기능이다. 장치를 만들 때 정해져 바뀌지 않는다. 어느 스레드에서나 읽는다.
+    const graphics::DeviceCaps& Caps() const noexcept {
+        return device_.Caps();
+    }
+
     // --- 프레임(게임 lane) ---
 
     // 다음 프레임 slot을 확보한다. 빈 slot이 없으면 가장 오래된 slot의 GPU 완료를 기다린다(펌프

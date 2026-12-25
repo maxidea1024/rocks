@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 49. 편집 picking·선택 외곽선 설계(2026-12-19, 개정 494, 개정 512 — SP-RN2c 편집 요소 hit proxy, 개정 513 — 모든 길 결과·결과 텍스처 상한, 개정 519 — SP-RN2c4 GPU self-test, 개정 740 — 결과 형식 4)
+## 49. 편집 picking·선택 외곽선 설계(2026-12-19, 개정 494, 개정 512 — SP-RN2c 편집 요소 hit proxy, 개정 513 — 모든 길 결과·결과 텍스처 상한, 개정 519 — SP-RN2c4 GPU self-test, 개정 740 — 결과 형식 4, 개정 749 — 고르지 못하는 인스턴스)
 
 Strata 레벨 viewport의 클릭 선택·사각형 선택·선택 외곽선(Strata 42장 42.4절 계약 — SP-RN2a·SP-RN2b)을 렌더러에 들인다. UE 5.8의 hit proxy pass와 `PostProcessSelectionOutline`을 따른다. 클릭 결과가 다음 프레임에 오는 것(UE는 동기 렌더)만 다르다.
 
@@ -78,7 +78,7 @@ inline constexpr uint64 EditorPickReadbackTag = 0x4B434950u; // "PICK"
 
 - 대상: `EditorHitProxy` RGBA8Unorm(출력 크기, 0으로 지움 — 0 = 없음)과 `EditorHitProxyDepth`(장면 깊이 형식, 0으로 지움 — reversed-Z), 시험 GreaterEqual·쓰기, 블렌드 없음, 1표본(MSAA view도)이다.
 - view 상수: 출력 크기·jitter 없는 같은 카메라(편집 view 상수 `MakeEditorViewConstants` — 장면 view 상수와 따로 만든 블록 `SceneBuffers::editorViewConstants`, view 사각형 원점 0, 1표본)다.
-- 그리는 것: `MeshPass::HitProxy`(불투명·마스크·물 section)·`MeshPass::HitProxyTranslucent`(반투명 section) 항목 = 보이는(`RenderInstanceVisible`, 거리 cull 통과) 인스턴스의 모든 Draw section(정적·skinned). `HitProxyTranslucent`는 `ViewDesc::editorAllowSelectTranslucent`(기본 참 — UE 기본) ∨ 직교일 때만 묶는다. 숨긴 인스턴스는 그리지 않는다. 묶음은 간추리지 않은 후보 목록(`InstanceCandidateUnculledGroup`)이다.
+- 그리는 것: `MeshPass::HitProxy`(불투명·마스크·물 section)·`MeshPass::HitProxyTranslucent`(반투명 section) 항목 = 보이는(`RenderInstanceVisible`, 거리 cull 통과) 인스턴스의 모든 Draw section(정적·skinned). `HitProxyTranslucent`는 `ViewDesc::editorAllowSelectTranslucent`(기본 참 — UE 기본) ∨ 직교일 때만 묶는다. 숨긴 인스턴스는 그리지 않는다. `RenderInstanceNoEditorPick`(UE `bSelectable` 거짓 — `PrimitiveComponent::SetSelectable`)인 행도 그리지 않는다. 깊이도 남기지 않으므로 뒤에 있는 것이 골라진다. 선택 외곽선에는 남는다(개정 749). 묶음은 간추리지 않은 후보 목록(`InstanceCandidateUnculledGroup`)이다.
 - 셰이더(UE `TryAddMeshBatch` 규칙 — `HitProxyMaterialNeeded`): 마스크·양면·WPO(PDO 포함) section은 항목에 머티리얼을 두고 머티리얼 셰이더 `HitProxyMaterialVertex`·`HitProxyMaterialPixel`(마스크 버림, 양면이면 cull 없음 — 그 머티리얼 묶음의 필수 pass), 나머지는 머티리얼 없는 항목으로 엔진 셰이더 `HitProxyVertex`·`HitProxyPixel`(위치만, 정점 입력 넷마다)이다. 엔진 셰이더가 없으면(옛 쿠킹) Error 한 번과 함께 엔진 셰이더 section을 빼고 그린다.
 - 값: 픽셀 색 = GPU Scene 행 + 1을 byte 넷(R = 하위 byte)으로 쓴다(`PackUintUnorm4`).
 - 지형: component마다 묶음 하나다(45.2.13절 TNR1e).

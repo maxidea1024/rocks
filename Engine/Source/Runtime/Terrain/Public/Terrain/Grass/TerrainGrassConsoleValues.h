@@ -38,6 +38,11 @@ struct TerrainGrassConsoleValues {
     // 예: const TerrainGrassConsoleValues console = TerrainGrassConsoleValues::Current();
     ROCKS_TERRAIN_API static TerrainGrassConsoleValues Current() noexcept;
 
+    // 컴포넌트 하나의 최대 수를 장면이 담을 수 있는 수의 1/4 아래로 자른 값이다. 작은 장치에서도
+    // 구역이 잘게 나뉘어 들어간다.
+    // 예: console = console.LimitedTo(scene->MaxSceneInstances());
+    ROCKS_TERRAIN_API TerrainGrassConsoleValues LimitedTo(uint32 maxSceneInstances) const noexcept;
+
     friend bool operator==(const TerrainGrassConsoleValues&,
                            const TerrainGrassConsoleValues&) noexcept = default;
 };

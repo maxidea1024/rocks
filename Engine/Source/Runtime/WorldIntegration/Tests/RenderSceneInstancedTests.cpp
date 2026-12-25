@@ -185,6 +185,35 @@ TEST(WorldIntegration_RenderSceneInstancedBesideStaticMesh) {
     rig.connection->Commit(true);
 }
 
+// 고를 수 없는 컴포넌트는 그 표시를 달고 나가고, 바꾸면 다시 실린다.
+TEST(WorldIntegration_RenderSceneInstancedUnselectable) {
+    InstancedRig rig;
+    REQUIRE(rig.Show(2));
+    CHECK((rig.Changes().adds[0].desc.flags & render::RenderInstanceNoEditorPick) == 0);
+    REQUIRE(rig.Edit([](InstancedStaticMeshComponent& ism) noexcept {
+        ism.SetSelectable(false);
+        return !ism.IsSelectable();
+    }));
+    REQUIRE(rig.Step());
+    REQUIRE(rig.Changes().adds.Size() == 1);
+    CHECK((rig.Changes().adds[0].desc.flags & render::RenderInstanceNoEditorPick) != 0);
+    CHECK(rig.Matches());
+}
+
+// 장면이 담는 인스턴스 수는 장치의 typed 버퍼 원소 수와 버퍼 크기에서 나온다.
+TEST(WorldIntegration_RenderSceneInstanceLimit) {
+    InstancedRig rig;
+    REQUIRE(rig.Begin());
+    graphics::DeviceLimits& limits = rig.device.MutableCaps().limits;
+    limits.texelBufferElements = 65536;
+    limits.bufferBytes = 1u << 30;
+    CHECK(rig.scene->MaxSceneInstances() == 5461);
+    limits.bufferBytes = 192 * 100;
+    CHECK(rig.scene->MaxSceneInstances() == 100);
+    REQUIRE(rig.scene->AttachConnection(nullptr));
+    CHECK(rig.scene->MaxSceneInstances() == NumericLimits<uint32>::Max());
+}
+
 // 거부된 추가는 다음 추가와 함께 모든 자리를, 거부된 갱신은 그 뒤의 변경과 합쳐 다시 싣는다.
 TEST(WorldIntegration_RenderSceneInstancedResendsRejected) {
     InstancedRig rig;

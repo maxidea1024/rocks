@@ -706,6 +706,40 @@ TEST(Renderer_EditorPickPlansResolveAndReject) {
     CHECK(renderer.EditorPickRejections() == 3);
 }
 
+// 고를 수 없는 인스턴스는 picking에만 나오지 않는다. 선택 표시가 있으면 외곽선은 그린다(49.4절).
+TEST(Renderer_EditorPickSkipsUnselectableInstances) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    renderer_test::TestMaterial opaque(allocator, {});
+    REQUIRE(opaque.ready);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    renderer_test::TestMaterialContext context;
+    renderer.SetMaterialContext(&context.context);
+    const render::RenderMaterialId material = renderer_test::DrawMaterialId;
+    const render::RenderMaterialAdd materialAdd{material, opaque.Desc()};
+    TestMesh mesh;
+    const RenderMeshAdd meshAdd{RenderMeshId{SlotHandle{0, 1}}, mesh.desc};
+    const RenderInstanceAdd adds[] = {
+        {RenderInstanceId{SlotHandle{0, 1}},
+         InstanceAt(500.0, &material,
+                    render::RenderInstanceNoEditorPick | render::RenderInstanceEditorSelected)},
+        {RenderInstanceId{SlotHandle{1, 1}}, InstanceAt(600.0, &material)}};
+    ViewDesc view = EditorView(0);
+    view.outputSize = IntVec2(32, 24);
+    const EditorPickRequest pick = PointPick(1, view.id, IntVec2(16, 12));
+    RendererFramePacket packet;
+    packet.scene = Scene;
+    packet.views = Span<const ViewDesc>(&view, 1);
+    packet.changes.materialAdds = Span<const render::RenderMaterialAdd>(&materialAdd, 1);
+    packet.changes.meshAdds = Span<const RenderMeshAdd>(&meshAdd, 1);
+    packet.changes.adds = adds;
+    packet.editorPicks = Span<const EditorPickRequest>(&pick, 1);
+    REQUIRE(renderer.ApplyFrame(packet, 1));
+    REQUIRE(renderer.Views().Size() == 1 && renderer.Views()[0].editorHitProxy);
+    CHECK(CountOf(renderer.Views()[0].hitProxyBatches, render::MeshPass::HitProxy) == 1);
+    CHECK(CountOf(renderer.Views()[0].selectionBatches, render::MeshPass::EditorSelection) == 1);
+}
+
 // 49.4·49.5절 편집 묶음: hit proxy는 보이는 인스턴스 전부(마스크 머티리얼은 그 머티리얼, 불투명은
 // 엔진 셰이더 — UE TryAddMeshBatch), 반투명은 허용할 때만이다. 선택 깊이 묶음은 선택·하위 선택
 // 인스턴스만(반투명 포함), pass EditorSelection·컬 없음이다. 편집 View 상수는 jitter 없는 투영·출력

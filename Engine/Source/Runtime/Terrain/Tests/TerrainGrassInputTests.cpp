@@ -8,6 +8,7 @@
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Platform/Sync.h>
 #include <Task/WorkerScheduler.h>
+#include <Terrain/Grass/TerrainGrassConsoleValues.h>
 #include <Terrain/Grass/TerrainGrassSystem.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -427,6 +428,17 @@ TEST(Terrain_GrassWaitsForTheTypeAsset) {
     }
 
     CHECK(grass.Shown().IsEmpty() && grass.rig.logs.Warnings() == 2);
+}
+
+// 컴포넌트 하나의 최대 수는 장면이 담는 수의 1/4 아래다(6.8.3절 장치 상한). 넉넉한 장치에서는
+// 콘솔 값 그대로다.
+TEST(Terrain_GrassInstancesFitTheDevice) {
+    TerrainGrassConsoleValues console;
+    CHECK(console.LimitedTo(2097152) == console);
+    CHECK(console.LimitedTo(5461).maxInstancesPerComponent == 1365);
+    CHECK(console.LimitedTo(0).maxInstancesPerComponent == 1);
+    console.maxInstancesPerComponent = 1000;
+    CHECK(console.LimitedTo(5461) == console);
 }
 
 } // namespace rocks::test::terrain_grass_input_tests_file
