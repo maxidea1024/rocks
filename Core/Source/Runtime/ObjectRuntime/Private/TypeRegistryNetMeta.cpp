@@ -29,8 +29,7 @@ StringView NetMetaProblem(const FieldSchema& field, bool structMember) noexcept 
         return "an event or EditorOnly field cannot be replicated";
     }
 
-    if (net.condition > NetFieldCondition::InitialOnly ||
-        net.quantize > NetQuantizeMode::Direction) {
+    if (net.condition > NetFieldCondition::InitialOnly || net.quantize > NetQuantizeMode::Scale) {
         return "the condition or quantize mode is unknown";
     }
 

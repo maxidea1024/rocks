@@ -139,6 +139,9 @@ TEST(NetSchema_RejectsWhatCannotBeReplicated) {
     const FieldNetMeta count{.maxCount = 4};
     const FieldNetMeta hugeCount{.maxCount = NetMaxElementCount + 1};
     const FieldNetMeta direction{.quantize = NetQuantizeMode::Direction};
+    const FieldNetMeta scale{.quantize = NetQuantizeMode::Scale};
+    const FieldNetMeta scaleBits{.quantize = NetQuantizeMode::Scale, .componentBits = 10};
+    const FieldNetMeta scalePrecision{.quantize = NetQuantizeMode::Scale, .precision = 1.0};
     const FieldNetMeta full{.quantize = NetQuantizeMode::Full};
     const FieldNetMeta fullBits{.quantize = NetQuantizeMode::Full, .componentBits = 10};
     const FieldNetMeta fullPrecision{.quantize = NetQuantizeMode::Full, .precision = 1.0};
@@ -162,6 +165,10 @@ TEST(NetSchema_RejectsWhatCannotBeReplicated) {
                                  shape(ValueKind::Float32, &realRange),
                                  shape(ValueKind::Float32, &fineRange),
                                  shape(ValueKind::Float32, &direction),
+                                 shape(ValueKind::Float32, &scale),
+                                 shape(ValueKind::Struct, &scale, NetMathType::Quat),
+                                 shape(ValueKind::Struct, &scaleBits, NetMathType::Vec3),
+                                 shape(ValueKind::Struct, &scalePrecision, NetMathType::Vec3d),
                                  shape(ValueKind::UInt8, &emptyRange),
                                  shape(ValueKind::UInt8, &wideRange),
                                  shape(ValueKind::UInt8, &wrapRange),

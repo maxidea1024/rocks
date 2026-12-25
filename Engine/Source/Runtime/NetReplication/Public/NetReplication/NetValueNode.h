@@ -52,6 +52,7 @@ enum class NetEncodingKind : uint8 {
     Direction, // octahedral, 성분마다 bits
     Smallest,  // smallest-three, 성분마다 bits
     Short,     // 축마다 16 bit 각도
+    Scale,     // 크기 배율. 1과 균일한 값을 짧게
 };
 
 struct NetEncoding {

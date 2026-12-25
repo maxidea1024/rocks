@@ -163,6 +163,52 @@ void StoreComponents(const NetValueNode& node, const Components& source, uint8* 
     }
 }
 
+// 크기 배율이다(6.28절). 칸은 float 셋이다. 앞 bit가 0이면 모두 1이고, 다음 bit가 0이면 셋이 같다.
+constexpr uint32 ScaleComponents = 3;
+constexpr uint32 ScaleFlagBits = 2;
+
+bool IsUniform(const uint8* cell) noexcept {
+    const float first = LoadAt<float>(cell, 0);
+    return LoadAt<float>(cell, 1) == first && LoadAt<float>(cell, 2) == first;
+}
+
+void WriteScale(const uint8* cell, NetBitWriter& writer) noexcept {
+    const bool uniform = IsUniform(cell);
+    const bool unit = uniform && LoadAt<float>(cell, 0) == 1.0F;
+    writer.WriteBool(!unit);
+    if (unit) {
+        return;
+    }
+
+    writer.WriteBool(!uniform);
+    for (uint32 index = 0; index < (uniform ? 1 : ScaleComponents); ++index) {
+        writer.WriteFloat(LoadAt<float>(cell, index));
+    }
+}
+
+void ReadScale(NetBitReader& reader, uint8* cell) noexcept {
+    const bool unit = !reader.ReadBool();
+    const bool uniform = unit || !reader.ReadBool();
+    for (uint32 index = 0; index < ScaleComponents; ++index) {
+        float value = 1.0F;
+        if (!unit) {
+            value = uniform && index != 0 ? LoadAt<float>(cell, 0) : reader.ReadFloat();
+        }
+
+        if (!math::IsFinite(value)) {
+            reader.MarkFailed();
+            return;
+        }
+
+        StoreAt<float>(cell, index, WithoutNegativeZero(value));
+    }
+
+    // 짧게 실을 수 있는 값을 길게 실었다.
+    if (!unit && IsUniform(cell) && (!uniform || LoadAt<float>(cell, 0) == 1.0F)) {
+        reader.MarkFailed();
+    }
+}
+
 uint16 QuantizeAngle(double degrees, bool& clamped) noexcept {
     if (!math::IsFinite(degrees)) {
         clamped = true;
@@ -215,6 +261,14 @@ void Encode(const NetValueNode& node, const NetEncoding& encoding, const Compone
         }
 
         return;
+    case NetEncodingKind::Scale:
+        for (uint32 index = 0; index < ScaleComponents; ++index) {
+            StoreAt<float>(
+                cell, index,
+                WithoutNegativeZero(static_cast<float>(Finite(v[index], true, clamped))));
+        }
+
+        return;
     }
 }
 
@@ -253,6 +307,12 @@ Components Decode(const NetValueNode& node, const NetEncoding& encoding,
     case NetEncodingKind::Short:
         for (uint32 index = 0; index < ComponentCount(node); ++index) {
             v[index] = LoadAt<uint16>(cell, index) * (FullTurn / AngleSteps);
+        }
+
+        break;
+    case NetEncodingKind::Scale:
+        for (uint32 index = 0; index < ScaleComponents; ++index) {
+            v[index] = static_cast<double>(LoadAt<float>(cell, index));
         }
 
         break;
@@ -299,6 +359,9 @@ void WriteCell(const NetValueNode& node, const NetEncoding& encoding, const uint
             }
         }
 
+        return;
+    case NetEncodingKind::Scale:
+        WriteScale(cell, writer);
         return;
     }
 }
@@ -368,6 +431,9 @@ void ReadCell(const NetValueNode& node, const NetEncoding& encoding, NetBitReade
         }
 
         return;
+    case NetEncodingKind::Scale:
+        ReadScale(reader, cell);
+        return;
     }
 }
 
@@ -390,6 +456,8 @@ uint32 StateBytes(const NetValueNode& node, const NetEncoding& encoding) noexcep
         return count * static_cast<uint32>(sizeof(int64));
     case NetEncodingKind::Short:
         return count * static_cast<uint32>(sizeof(uint16));
+    case NetEncodingKind::Scale:
+        return ScaleComponents * static_cast<uint32>(sizeof(float));
     case NetEncodingKind::Direction:
     case NetEncodingKind::Smallest:
         break;
@@ -406,6 +474,8 @@ uint32 StateAlignment(const NetValueNode& node, const NetEncoding& encoding) noe
         return alignof(uint32);
     case NetEncodingKind::Short:
         return alignof(uint16);
+    case NetEncodingKind::Scale:
+        return alignof(float);
     default:
         return alignof(uint64);
     }
@@ -426,6 +496,8 @@ uint64 MaxBits(const NetValueNode& node, const NetEncoding& encoding) noexcept {
         return uint64{3} * encoding.bits + 2;
     case NetEncodingKind::Short:
         return count * (AngleBits + 1);
+    case NetEncodingKind::Scale:
+        return ScaleFlagBits + ScaleComponents * sizeof(float) * NetBitsPerByte;
     }
 
     return 0;
@@ -446,6 +518,10 @@ void Initialize(const NetValueNode& node, uint8* cell) noexcept {
         source.values[MaxComponents - 1] = 1.0; // 항등 회전
     } else if (node.stored.kind == NetEncodingKind::Direction) {
         source.values[0] = 1.0; // +X
+    } else if (node.stored.kind == NetEncodingKind::Scale) {
+        for (uint32 index = 0; index < ScaleComponents; ++index) {
+            source.values[index] = 1.0;
+        }
     }
 
     // 범위에 0이 없으면 가장 가까운 끝이다.
