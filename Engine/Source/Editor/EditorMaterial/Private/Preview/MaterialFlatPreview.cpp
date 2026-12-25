@@ -4,7 +4,6 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
-#include <PlatformWindow/RemoteSession.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Materials/MaterialBrush.h>
@@ -44,8 +43,8 @@ MaterialFlatPreview::MaterialFlatPreview(Allocator& allocator,
                                          const SharedPtr<ui::TextShaper>& shaper,
                                          MaterialEditorPreferences& preferences,
                                          MaterialFlatServices&& services) noexcept
-    : allocator_(allocator), shaper_(shaper), preferences_(&preferences), services_(Move(services)),
-      isRealtime_(!platform::IsRemoteSession()) {
+    : allocator_(allocator), shaper_(shaper), preferences_(&preferences),
+      services_(Move(services)) {
 }
 
 MaterialFlatPreview::~MaterialFlatPreview() noexcept {
@@ -155,7 +154,7 @@ void MaterialFlatPreview::Update(double seconds) noexcept {
 
     toolBar_.Update(*this);
     // 시간에 따라 달라지는 머티리얼이 움직인다. 화면이 가려지면 그리지 않으므로 멈춘다.
-    if (view_->TakePainted() && isRealtime_ && image_->Brush()) {
+    if (view_->TakePainted() && services_.isRealtime && image_->Brush()) {
         view_->InvalidatePaint();
     }
 }
@@ -163,7 +162,7 @@ void MaterialFlatPreview::Update(double seconds) noexcept {
 bool MaterialFlatPreview::NeedsFrames() const noexcept {
     return image_ && !image_->Asset().IsNull() &&
            (image_->IsWaiting() || fadeSeconds_ < MaterialFlatFadeSeconds ||
-            (isRealtime_ && view_->IsPainted() && image_->Brush()));
+            (services_.isRealtime && view_->IsPainted() && image_->Brush()));
 }
 
 void MaterialFlatPreview::UpdateLook() noexcept {

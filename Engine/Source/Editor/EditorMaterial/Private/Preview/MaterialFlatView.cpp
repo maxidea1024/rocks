@@ -70,6 +70,7 @@ void MaterialFlatView::SetLook(const MaterialFlatLook& look) noexcept {
     }
 
     look_ = look;
+    layout_.SetBorder(look.showsBorder ? FlatBorderPixels : 0);
     UpdateChecker();
     InvalidatePaint();
 }
@@ -215,6 +216,11 @@ ui::PointerReply MaterialFlatView::OnPointerEvent(const ui::PointerEvent& event)
         }
 
         reply.handled = true;
+        if (!layout_.CanPan()) {
+            // 밀 곳이 없으면 끌기가 아니라 클릭이다(떼면 메뉴가 열린다).
+            break;
+        }
+
         const Vec2d delta{at->x - dragPixel_.x, at->y - dragPixel_.y};
         const bool wasClick = dragTravel_ <= ui::PointerDragThreshold;
         if (wasClick) {

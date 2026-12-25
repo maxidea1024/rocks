@@ -973,7 +973,7 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshFailure) {
 
         CHECK(cache.NextCount() == 0 && cache.RetiredCount() == 0);
         CHECK(rig.InfoOf(RootMaterial).desc == old.desc);
-        CHECK(rig.InfoOf(RootMaterial).refreshFailed);
+        CHECK(rig.InfoOf(RootMaterial).refreshFailed && !rig.InfoOf(RootMaterial).isRefreshing);
         REQUIRE(rig.RunFrame());
         CHECK(cache.NextCount() == 0);
 
@@ -982,8 +982,9 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshFailure) {
         REQUIRE(rig.RunFrame());
         REQUIRE(rig.RunFrame());
         CHECK(cache.HasReadyNext() && rig.InfoOf(RootMaterial).refreshFailed);
+        CHECK(rig.InfoOf(RootMaterial).isRefreshing);
         CHECK(rig.PublishAll() == 1);
-        CHECK(!rig.InfoOf(RootMaterial).refreshFailed);
+        CHECK(!rig.InfoOf(RootMaterial).refreshFailed && !rig.InfoOf(RootMaterial).isRefreshing);
         CHECK(rig.InfoOf(RootMaterial).subsurfaceProfileAssets[1] == FixedId(ProfileA));
         rig.ReleaseRetired();
     }

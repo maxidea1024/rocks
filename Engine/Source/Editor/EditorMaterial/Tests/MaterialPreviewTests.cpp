@@ -162,8 +162,14 @@ TEST(MaterialPreview_SwitchesToTheFlatScreen) {
     bench.SceneFrame();
     CHECK(bench.preview->IsFlatShown() && viewport.IsReplacementShown());
     CHECK(!bench.IsMeshVisible() && viewport.Hint() == EditorPreviewHint::Preparing);
+    // 그림과 자원은 UI를 그리기 전의 Update에서만 바뀐다.
+    CHECK(fakes.materials->held == 0 && bench.preview->NeedsFrames());
+    bench.preview->Update();
     CHECK(fakes.materials->held == 1);
     REQUIRE(fakes.materials->Finish(MaterialDomain::UserInterface));
+    bench.SceneFrame();
+    CHECK(!bench.preview->Flat()->Image()->Brush());
+    bench.preview->Update();
     bench.SceneFrame();
     CHECK(bench.preview->Problem() == MaterialPreviewProblem::None);
     CHECK(viewport.Hint() == EditorPreviewHint::None && bench.preview->Flat()->Image()->Brush());
@@ -180,7 +186,10 @@ TEST(MaterialPreview_SwitchesToTheFlatScreen) {
     REQUIRE(fakes.materials->Finish(MaterialDomain::Surface));
     bench.SceneFrame();
     CHECK(!bench.preview->IsFlatShown() && !viewport.IsReplacementShown());
-    CHECK(bench.IsMeshVisible() && fakes.materials->held == 0);
+    CHECK(bench.IsMeshVisible() && fakes.renderer.LiveMaterials() == 1);
+    CHECK(bench.preview->NeedsFrames());
+    bench.preview->Update();
+    CHECK(fakes.materials->held == 0 && fakes.renderer.LiveMaterials() == 0);
     CHECK(!bench.preview->NeedsFrames());
 
     flow.Value()->SetLive(true);

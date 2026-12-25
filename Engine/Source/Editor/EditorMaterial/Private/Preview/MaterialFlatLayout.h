@@ -29,6 +29,8 @@ public:
     void SetViewport(IntVec2 pixels, float scale) noexcept;
     // 그림 크기(UI 단위)다. 범위(MaterialFlatMinSize–MaxSize)로 자른다.
     void SetImageSize(IntVec2 size) noexcept;
+    // 그림 둘레에 그리는 경계선의 폭(픽셀)이다. 화면보다 큰 그림도 경계선이 보일 때까지 민다.
+    void SetBorder(int32 pixels) noexcept;
 
     // 배율을 steps 단계 바꾸고 anchor(픽셀) 아래의 그림 자리를 붙잡는다. 배율이 바뀌었으면 참이다.
     bool ZoomBy(int32 steps, Vec2d anchor) noexcept;
@@ -72,6 +74,7 @@ private:
     int32 zoom_ = MaterialFlatZoomUnit;
     // 그림 가운데가 화면 가운데에서 벗어난 만큼(픽셀)이다.
     Vec2d offset_{};
+    int32 border_ = 0;
 };
 
 } // namespace rocks::editor

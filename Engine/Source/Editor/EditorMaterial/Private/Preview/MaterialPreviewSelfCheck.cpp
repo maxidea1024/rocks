@@ -114,24 +114,39 @@ bool CaptureToolBarMenu(ui::Element& root, const ui::VectorImageKey& icon, Strin
     return shown;
 }
 
-// isShown()이 참이 될 때까지 프레임을 그린다. 문제가 생기거나(hasFailed) 너무 오래 걸리면 거짓이다.
-template <class IsShown, class HasFailed>
-bool DrawUntil(const PanelSelfCheckContext& context, const IsShown& isShown,
-               const HasFailed& hasFailed) noexcept {
+// draw()로 프레임을 그리며 isShown()이 참이 되기를 기다린다. 방금 한 편집이 갱신을 시작하도록 먼저
+// 한 프레임을 그린다. 문제가 생기거나(hasFailed) 너무 오래 걸리면 거짓이다.
+template <class Draw, class IsShown, class HasFailed>
+bool DrawUntil(const Draw& draw, const IsShown& isShown, const HasFailed& hasFailed) noexcept {
     const double frequency = static_cast<double>(platform::MonotonicTickFrequency());
     const uint64 start = platform::MonotonicTicks();
+    if (!draw()) {
+        return false;
+    }
+
     while (!isShown()) {
         const double elapsed = static_cast<double>(platform::MonotonicTicks() - start) / frequency;
-        if (hasFailed() || elapsed > MaterialPreviewReadySeconds || !context.drawFrames.Execute()) {
+        if (hasFailed() || elapsed > MaterialPreviewReadySeconds || !draw()) {
             return false;
         }
     }
 
     // 마지막으로 올라온 자원까지 그린 다음 프레임을 찍는다.
-    return context.drawFrames.Execute();
+    return draw();
 }
 
 } // namespace
+
+bool MaterialPreview::DrawSelfCheckFrame(const PanelSelfCheckContext& context) noexcept {
+    // self-test의 프레임은 확장의 갱신을 부르지 않을 수 있다.
+    Update();
+    return context.drawFrames.Execute();
+}
+
+bool MaterialPreview::IsScreenUpdating() const noexcept {
+    return isDomainPending_ || isSwitchingNode_ || isAdapting_ ||
+           (applying_ != nullptr && applying_->IsUpdating());
+}
 
 bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexcept {
     const auto isShown = [this]() noexcept {
@@ -141,30 +156,37 @@ bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexc
         const bool isMaterialReady = !ShowsMaterial(mesh_.Read().slots) ||
                                      (materials != nullptr && materials->Find(shownAsset_, info) &&
                                       info.state == MaterialRenderState::Ready);
-        return !viewport_->IsFramePending() && viewport_->Hint() == EditorPreviewHint::None &&
-               viewport_->View().HasSceneImage() && !scenes_->IsContentLoading() && isMaterialReady;
+        return !isFlat_ && !IsScreenUpdating() && !viewport_->IsFramePending() &&
+               viewport_->Hint() == EditorPreviewHint::None && viewport_->View().HasSceneImage() &&
+               !scenes_->IsContentLoading() && isMaterialReady;
     };
-    return DrawUntil(context, isShown,
+    return DrawUntil([&]() noexcept { return DrawSelfCheckFrame(context); }, isShown,
                      [this]() noexcept { return problem_ != MaterialPreviewProblem::None; });
 }
 
 bool MaterialPreview::SelfCheckFlat(const PanelSelfCheckContext& context) noexcept {
     const auto isShown = [this]() noexcept {
         // 앞 판의 그림이 남아 있을 수 있으므로 사본을 쓰고 새 판이 올 때까지 기다린다.
-        return IsFlatShown() && viewport_->Hint() == EditorPreviewHint::None &&
-               !flat_->Image()->IsWaiting() && flat_->Image()->Brush() &&
-               flat_->View()->IsPainted() && !scenes_->IsContentLoading() &&
-               (applying_ == nullptr || !applying_->IsUpdating());
+        return IsFlatShown() && !IsScreenUpdating() &&
+               viewport_->Hint() == EditorPreviewHint::None && !flat_->Image()->IsWaiting() &&
+               flat_->Image()->Brush() && flat_->Image()->Asset() == shownAsset_ &&
+               !scenes_->IsContentLoading();
     };
-    if (!DrawUntil(context, isShown,
+    if (!DrawUntil([&]() noexcept { return DrawSelfCheckFrame(context); }, isShown,
                    [this]() noexcept { return problem_ != MaterialPreviewProblem::None; })) {
         return false;
     }
 
-    (void)HasChanged(context, 0.0f);
+    // 저장된 설정과 관계없이 배경이 바뀌는 것을 본다.
     const MaterialFlatLook before = flat_->Look();
+    flat_->ShowLook(MaterialPreviewBackground::SolidColor, false);
+    if (!DrawSelfCheckFrame(context)) {
+        return false;
+    }
+
+    (void)HasChanged(context, 0.0f);
     flat_->ShowLook(MaterialPreviewBackground::Checkerboard, true);
-    const bool passed = context.drawFrames.Execute() &&
+    const bool passed = DrawSelfCheckFrame(context) &&
                         HasChanged(context, MaterialPreviewMinimumChange) &&
                         context.capture.Execute(MaterialFlatCaptureName) &&
                         CaptureToolBarMenu(*flat_->ToolBar().Root(), MaterialFlatViewIcon,

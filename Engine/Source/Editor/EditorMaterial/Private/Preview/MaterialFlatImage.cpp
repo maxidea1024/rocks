@@ -205,6 +205,13 @@ bool MaterialFlatImage::Update() noexcept {
     }
 
     const bool canDraw = reading.state == MaterialFlatState::Ready && isUi;
+    if (!canDraw && problem_ != MaterialFlatProblem::None) {
+        // 고친 판을 기다리는 동안에는 문제가 아니라 준비 중이다. 같은 판이 다시 오면 다시 본다.
+        problem_ = MaterialFlatProblem::None;
+        version_ = 0;
+        return true;
+    }
+
     if (canDraw && reading.version != version_) {
         if (const MaterialFlatProblem problem = ProblemOf(reading);
             problem != MaterialFlatProblem::None) {

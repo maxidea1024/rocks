@@ -342,13 +342,27 @@ void MaterialPreview::UpdateScreen() noexcept {
         viewport_->ShowReplacement(isFlat);
     }
 
-    if (flat_) {
-        flat_->Show(isFlat ? shownAsset_ : AssetId{});
-    }
-
     if (IsMeshShown() != isMeshPlaced_) {
         PlaceMeshOrWarn();
     }
+}
+
+void MaterialPreview::Update() noexcept {
+    if (!flat_) {
+        return;
+    }
+
+    flat_->Show(FlatAsset());
+    if (isFlat_) {
+        flat_->Update(flatSeconds_);
+    }
+
+    flatSeconds_ = 0.0;
+}
+
+bool MaterialPreview::NeedsFrames() const noexcept {
+    return flat_ &&
+           (!(flat_->Image()->Asset() == FlatAsset()) || (isFlat_ && flat_->NeedsFrames()));
 }
 
 void MaterialPreview::SetViewedNode(Guid node, const Text& banner) noexcept {
@@ -572,10 +586,7 @@ void MaterialPreview::UpdateFrame(double seconds) noexcept {
     UpdateKind();
     UpdateAsset();
     UpdateScreen();
-    if (IsFlatShown()) {
-        flat_->Update(seconds);
-    }
-
+    flatSeconds_ += isFlat_ ? seconds : 0.0;
     const Result<void> updated = mesh_.Update(0);
     if (!updated && !meshUpdateFailed_) {
         Log::Warning(LogEditorMaterial, "The preview mesh could not be updated ({Error})",
@@ -726,6 +737,11 @@ MaterialPreview::ScreenState MaterialPreview::ReadFlatScreen() const noexcept {
     }
 
     const MaterialFlatImage& image = *flat_->Image();
+    if (!(image.Asset() == shownAsset_)) {
+        // 다음 Update가 보인다.
+        return {.isPreparing = true};
+    }
+
     return {.problem = ProblemOf(image.Problem()),
             .isOld = image.IsOld(),
             .isPreparing = image.Problem() == MaterialFlatProblem::None &&

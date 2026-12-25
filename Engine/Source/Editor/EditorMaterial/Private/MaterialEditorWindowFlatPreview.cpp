@@ -64,7 +64,10 @@ bool MaterialEditorWindow::SelfCheckFlatPreview(const PanelSelfCheckContext& con
         value.kind = ValueKind::Enum;
         value.type = GeneratedType<T>::Id();
         value.signedInteger = static_cast<int64>(chosen);
-        return done(WriteMaterialField(field, value).IsSuccess());
+        const CommandResult written = WriteMaterialField(field, value);
+        // 이미 그 값이면 되돌릴 것이 없다.
+        (void)done(written.IsSuccess() && written.outcome.written > 0);
+        return written.IsSuccess();
     };
     const auto pinOf = [&](MaterialOutputPin pin) noexcept {
         return GraphPinRef{input->node, pins_->OutputKey(pin), nodegraph::PinDirection::Input};
@@ -89,6 +92,7 @@ bool MaterialEditorWindow::SelfCheckFlatPreview(const PanelSelfCheckContext& con
         wire(MaterialOutputPin::Opacity, FlatCheckOpacityNode, FlatCheckOpacityPlace);
     if (expect(wired, "the material can become a translucent User Interface material")) {
         canvas_->ClearSelection();
+        Update();
         expect(preview_->SelfCheckFlat(context),
                "the flat preview shows the material and its menu");
     }
@@ -99,6 +103,7 @@ bool MaterialEditorWindow::SelfCheckFlatPreview(const PanelSelfCheckContext& con
     }
 
     expect(undone, "the material can be undone");
+    Update();
     expect(preview_->SelfCheckPicture(context, {}, true) && !preview_->IsFlatShown(),
            "the preview goes back to the mesh");
     return passed;

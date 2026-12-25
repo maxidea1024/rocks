@@ -874,6 +874,7 @@ bool MaterialRenderCache::Find(AssetId material, MaterialRenderInfo& out) const 
     out = entry->current.info;
     out.version = entry->current.serial;
     out.refreshFailed = entry->refreshFailed;
+    out.isRefreshing = static_cast<bool>(entry->next);
     return true;
 }
 

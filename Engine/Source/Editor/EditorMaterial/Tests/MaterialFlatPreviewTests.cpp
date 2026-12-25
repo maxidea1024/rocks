@@ -46,8 +46,8 @@ constexpr Vec2 FlatCenter{200.0f, 150.0f};
 
 // 평면 화면만 루트에 둔 시험대다.
 struct FlatBench {
-    FlatBench() noexcept : fakes(allocator), app(allocator) {
-        ok = Make();
+    explicit FlatBench(bool isRealtime = true) noexcept : fakes(allocator), app(allocator) {
+        ok = Make(isRealtime);
     }
 
     ~FlatBench() {
@@ -56,15 +56,17 @@ struct FlatBench {
         flat.Reset();
     }
 
-    bool Make() noexcept {
+    bool Make(bool isRealtime) noexcept {
         auto shaper = SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(allocator, allocator);
         auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
         if (!fakes.ok || !shaper || !overlay) {
             return false;
         }
 
+        editor::MaterialFlatServices services = fakes.Services();
+        services.isRealtime = isRealtime;
         auto made = MaterialFlatPreview::Create(
-            allocator, SharedPtr<ui::TextShaper>(shaper.Value()), preferences, fakes.Services());
+            allocator, SharedPtr<ui::TextShaper>(shaper.Value()), preferences, Move(services));
         if (!made) {
             return false;
         }
@@ -171,7 +173,8 @@ TEST(MaterialFlatLayout_ZoomHoldsTheAnchor) {
     CHECK(layout.ZoomBy(5, anchor));
     const double after = (anchor.x - layout.Origin().x) / layout.Size().x;
     CHECK(math::Abs(before - after) * layout.Size().x <= 1.0);
-    CHECK(layout.Origin().y == (300 - layout.Size().y) / 2);
+    // 100 × 1.25 = 125, (300 − 125) / 2 = 87.5를 반올림한다.
+    CHECK(layout.Size().y == 125 && layout.Origin().y == 88);
 }
 
 // 끌기는 그림의 끝에서 멈춘다. 화면이 넓어지면 밀린 자리도 다시 자른다.
@@ -191,6 +194,16 @@ TEST(MaterialFlatLayout_PanStopsAtTheEdges) {
     CHECK(layout.Pan({-50.0, 0.0}) && !layout.IsReset());
     layout.Reset();
     CHECK(layout.Origin().x == -100 && layout.IsReset());
+
+    // 경계선이 있으면 경계선이 보일 때까지 민다. 화면에 꼭 맞는 그림도 그만큼 밀린다.
+    layout.SetBorder(1);
+    CHECK(layout.Pan({1000.0, 0.0}) && layout.Origin().x == 1);
+    layout.SetBorder(0);
+    CHECK(layout.Origin().x == 0);
+    layout.SetImageSize({400, 100});
+    CHECK(!layout.CanPan());
+    layout.SetBorder(1);
+    CHECK(layout.CanPan());
 }
 
 // 판마다 브러시를 한 번 만든다. 새 판을 기다리거나 새 판이 실패해도 앞 그림이 남는다.
@@ -248,6 +261,10 @@ TEST(MaterialFlatImage_ShowsFailures) {
     fakes.materials->reading.state = MaterialFlatState::Failed;
     CHECK(image.Update() && !image.Brush());
     CHECK(image.Problem() == MaterialFlatProblem::Material && !image.IsWaiting());
+    CHECK(!image.Update());
+    // 고친 판을 준비하는 동안에는 문제가 아니라 준비 중이다.
+    fakes.materials->reading.state = MaterialFlatState::Waiting;
+    CHECK(image.Update() && image.Problem() == MaterialFlatProblem::None && image.IsPreparing());
     CHECK(!image.Update());
     fakes.materials->reading.state = MaterialFlatState::Ready;
     CHECK(image.Update() && image.Brush() && image.Problem() == MaterialFlatProblem::None);
@@ -332,6 +349,11 @@ TEST(MaterialFlatImage_ExplainsLimits) {
     REQUIRE(fakes.materials->Finish(MaterialDomain::UserInterface, used));
     CHECK(image.Update() && image.Problem() == MaterialFlatProblem::ParameterCollection);
     CHECK(!image.Update() && fakes.textures->held == 0);
+    // 같은 판이 다시 와도 까닭을 다시 알린다.
+    fakes.materials->reading.state = MaterialFlatState::Waiting;
+    CHECK(image.Update() && image.IsPreparing());
+    fakes.materials->reading.state = MaterialFlatState::Ready;
+    CHECK(image.Update() && image.Problem() == MaterialFlatProblem::ParameterCollection);
 
     fakes.materials->artifacts.Clear();
     auto cube = fakes.materials->artifacts.TryEmplaceBack(allocator);
@@ -452,6 +474,16 @@ TEST(MaterialFlatView_DragsOrOpensTheMenu) {
 
     // 100% 배율, 배경, 경계선이다. 설정은 오른쪽 클릭 메뉴에 없다.
     CHECK(rows == 3);
+    view.ContextMenu()->DisconnectMenu();
+
+    // 그림이 화면에 다 들어가면 멀리 움직여 떼어도 메뉴다.
+    bench.flat->SetImageSize({100, 100});
+    REQUIRE(bench.Frame());
+    CHECK(bench.Pointer(ui::PointerEventType::Down, FlatCenter));
+    CHECK(bench.Pointer(ui::PointerEventType::Move, FlatCenter + Vec2{40.0f, 20.0f}));
+    CHECK(view.QueryMouseCursor(FlatCenter) == input::MouseCursor::Arrow);
+    CHECK(bench.Pointer(ui::PointerEventType::Up, FlatCenter + Vec2{40.0f, 20.0f}));
+    CHECK(view.ContextMenu()->MenuContent() != nullptr);
 }
 
 // 휠 한 칸이 배율 한 단계이고 조각난 휠은 모은다. 한계에서도 배율 글이 또렷해졌다가 흐려진다.
@@ -522,6 +554,9 @@ TEST(MaterialFlatPreview_FollowsSettings) {
     bench.flat->Update(0.0);
     CHECK(bench.flat->Look().background == MaterialPreviewBackground::Checkerboard);
     CHECK(bench.flat->Look().showsBorder);
+    CHECK(bench.flat->Look().backgroundColor == saved.flatBackgroundColor);
+    CHECK(bench.flat->Look().checkerColors.one == saved.flatCheckerColorOne);
+    CHECK(bench.flat->Look().checkerSize == saved.flatCheckerSize);
 
     bench.flat->Release();
     bench.flat->Release();
@@ -544,6 +579,11 @@ TEST(MaterialFlatPreview_DrawsOnlyWhileShown) {
     CHECK(!bench.flat->NeedsFrames());
     bench.flat->Show({});
     CHECK(bench.fakes.materials->held == 0 && bench.fakes.renderer.LiveMaterials() == 0);
+
+    // 원격 화면이면 그림이 준비된 뒤 이어 그리지 않는다.
+    FlatBench remote(false);
+    REQUIRE(remote.ok && remote.ShowImage());
+    CHECK(!remote.flat->NeedsFrames() && remote.Frame() && !remote.flat->NeedsFrames());
 }
 
 // 그릴 서비스가 하나라도 없으면 만들지 않는다.

@@ -36,8 +36,13 @@ public:
 
         MaterialFlatReading reading;
         reading.version = info.version;
-        reading.isRefreshFailed = info.refreshFailed;
+        // 고친 판을 준비하는 동안에는 앞 실패를 말하지 않는다.
+        reading.isRefreshFailed = info.refreshFailed && !info.isRefreshing;
         if (info.state == MaterialRenderState::Failed) {
+            if (info.isRefreshing) {
+                return reading;
+            }
+
             reading.state = MaterialFlatState::Failed;
             return reading;
         }

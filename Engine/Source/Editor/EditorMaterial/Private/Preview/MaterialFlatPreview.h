@@ -22,6 +22,8 @@ struct MaterialFlatServices {
     ui::UiRenderer* renderer = nullptr;
     // 보기 메뉴의 Settings다. 비면 그 줄이 없다.
     Delegate<void()> openSettings{};
+    // 시간에 따라 달라지는 머티리얼을 이어 그리는가다(원격 화면이면 끈다).
+    bool isRealtime = true;
 
     bool CanDraw() const noexcept {
         return materials && textures && renderer != nullptr;
@@ -40,7 +42,7 @@ inline constexpr double MaterialFlatFadeSeconds = 1.0;
 //   auto flat = MaterialFlatPreview::Create(allocator, shaper, preferences, Move(services));
 //   (void)viewport.SetReplacement(flat.Value()->View(), flat.Value()->ToolBar());
 //   flat.Value()->Show(asset);
-//   flat.Value()->Update(seconds);    // 프레임마다
+//   flat.Value()->Update(seconds);    // 프레임마다, UI를 그리기 전에
 //   flat.Value()->Release();
 //
 // 수명: preferences와 services의 renderer는 Release까지 산다. 메뉴와 부품은 이 객체를 약하게
@@ -72,7 +74,7 @@ public:
         return toolBar_;
     }
 
-    // 보일 에셋이다. null이면 자원을 놓는다.
+    // 보일 에셋이다. null이면 자원을 놓는다. Update처럼 UI를 그리기 전에 부른다.
     void Show(AssetId asset) noexcept;
     void Update(double seconds) noexcept;
     // 다음 프레임이 필요한가다.
@@ -130,7 +132,6 @@ private:
     MaterialFlatLook look_{};
     // 마지막으로 배율을 바꾸려 한 뒤 흐른 시간(초)이다.
     double fadeSeconds_ = MaterialFlatFadeSeconds;
-    const bool isRealtime_;
 };
 
 } // namespace rocks::editor

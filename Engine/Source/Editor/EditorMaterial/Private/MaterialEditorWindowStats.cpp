@@ -127,6 +127,10 @@ void MaterialEditorWindow::Update() noexcept {
 
     canvas_->SyncReadOnly();
     UpdateNodeViewing();
+    if (preview_) {
+        preview_->Update();
+    }
+
     if (nodePreviews_) {
         nodePreviews_->Update(CanReadGraph());
     }

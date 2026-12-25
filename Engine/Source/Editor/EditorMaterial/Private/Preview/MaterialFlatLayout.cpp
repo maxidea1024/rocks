@@ -32,6 +32,11 @@ void MaterialFlatLayout::SetImageSize(IntVec2 size) noexcept {
     ClampOffset();
 }
 
+void MaterialFlatLayout::SetBorder(int32 pixels) noexcept {
+    border_ = math::Max(pixels, 0);
+    ClampOffset();
+}
+
 double MaterialFlatLayout::Zoom() const noexcept {
     return static_cast<double>(zoom_) / MaterialFlatZoomUnit;
 }
@@ -84,7 +89,8 @@ bool MaterialFlatLayout::Pan(Vec2d delta) noexcept {
 
 bool MaterialFlatLayout::CanPan() const noexcept {
     const IntVec2 size = Size();
-    return size.x > viewport_.x || size.y > viewport_.y;
+    const int32 around = 2 * border_;
+    return size.x + around > viewport_.x || size.y + around > viewport_.y;
 }
 
 void MaterialFlatLayout::Reset() noexcept {
@@ -98,8 +104,8 @@ bool MaterialFlatLayout::IsReset() const noexcept {
 
 void MaterialFlatLayout::ClampOffset() noexcept {
     const IntVec2 size = Size();
-    const auto axis = [](int32 viewport, int32 drawn, double offset) noexcept {
-        const double limit = math::Max((drawn - viewport) * FlatHalf, 0.0);
+    const auto axis = [this](int32 viewport, int32 drawn, double offset) noexcept {
+        const double limit = math::Max((drawn + 2 * border_ - viewport) * FlatHalf, 0.0);
         return math::Clamp(offset, -limit, limit);
     };
     offset_ = Vec2d{axis(viewport_.x, size.x, offset_.x), axis(viewport_.y, size.y, offset_.y)};

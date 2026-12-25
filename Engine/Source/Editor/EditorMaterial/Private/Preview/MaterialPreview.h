@@ -119,9 +119,11 @@ public:
     }
 
     // 평면 화면이 다음 프레임을 바라는가다(3D 화면은 셸 장면이 이어 그린다).
-    bool NeedsFrames() const noexcept {
-        return IsFlatShown() && flat_->NeedsFrames();
-    }
+    bool NeedsFrames() const noexcept;
+
+    // 평면 화면의 그림을 갱신한다. 창이 프레임마다 UI를 그리기 전에 부른다. 그린 다음에 놓은 그림은
+    // 그 프레임의 제출에서 이미 없다(UpdateFrame은 그린 다음에 돈다).
+    void Update() noexcept;
 
     // 도형을 놓은 장면이다(장면을 만들지 못했거나 Release 뒤면 null).
     EditorPreviewScene* Scene() const noexcept {
@@ -228,6 +230,11 @@ private:
         bool isPreparing = false;
     };
 
+    // 평면 화면이 보일 에셋이다(3D 화면이면 null).
+    AssetId FlatAsset() const noexcept {
+        return isFlat_ ? shownAsset_ : AssetId{};
+    }
+
     ScreenState ReadMeshScreen() noexcept;
     ScreenState ReadFlatScreen() const noexcept;
     bool IsMeshShown() const noexcept;
@@ -238,6 +245,9 @@ private:
     Optional<Box<double>> TargetBounds() const noexcept;
     // --- self-test --- (사용자 설정은 건드리지 않는다)
     bool WaitUntilShown(const PanelSelfCheckContext& context) noexcept;
+    bool DrawSelfCheckFrame(const PanelSelfCheckContext& context) noexcept;
+    // 방금 한 편집의 모습이 아직 오지 않았는가다.
+    bool IsScreenUpdating() const noexcept;
     bool CaptureLightArrow(const PanelSelfCheckContext& context) noexcept;
     // 후처리를 껐다 켠다. 그림이 두 번 다 바뀌어야 한다.
     bool CheckPostProcessing(const PanelSelfCheckContext& context) noexcept;
@@ -269,6 +279,8 @@ private:
     // 화면에 온 판의 도메인이 shownDomain_과 다르다.
     bool isDomainPending_ = false;
     bool isFlat_ = false;
+    // 마지막 Update 뒤로 흐른 시간(초)이다.
+    double flatSeconds_ = 0.0;
     // 메시가 보이는 상태로 놓였는가다.
     bool isMeshPlaced_ = true;
     SharedPtr<MaterialFlatAccess> materials_{};

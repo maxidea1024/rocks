@@ -77,6 +77,8 @@ struct MaterialRenderInfo {
     // 가장 나중의 새 판을 보이지 못했는가다(Docs/Design/RocksStrata 50.4절 — 로드·셰이더 실패. 이
     // 값들은 마지막으로 성공한 판이다). 다음 새 판이 보이면 거짓이 된다. 새 판이 없으면 거짓이다.
     bool refreshFailed = false;
+    // 새 판을 준비하고 있다. refreshFailed와 함께 참이면 실패한 판 다음의 판이다.
+    bool isRefreshing = false;
     // 첫 SVT 파라미터의 유효 값이다(FindFirstSparseVolumeTextureParameter — Docs/Design/Renderer
     // 47.5g절 6). 이종 볼륨이 해상도·프레임을 받고 스트리밍을 요청할 SVT다. 파라미터가 없거나 값이
     // null이면 null이다.

@@ -54,6 +54,7 @@
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <NodeGraphTools/GraphText.h>
 #include <Object/ObjectRegistry.h>
+#include <PlatformWindow/RemoteSession.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiCore/Styles/FontStyle.h>
@@ -384,6 +385,7 @@ MaterialEditorWindow::MakeFlatServices(const MaterialEditorWindowArgs& args) noe
     }
 
     services.renderer = preview.renderer;
+    services.isRealtime = !platform::IsRemoteSession();
     if (args.openSettings != nullptr && args.openSettings->IsBound() &&
         preview.settings != nullptr) {
         services.openSettings = Delegate<void()>::CreateLambda(
