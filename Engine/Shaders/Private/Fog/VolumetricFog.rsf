@@ -339,7 +339,7 @@ float2 VolumetricFogFixupHistoryUv(float2 uv, float prevNdcZ, out bool valid) {
 // translated world 위치의 이전 프레임 jitter 없는 clip이다(UE UnjitteredPrevTranslatedWorldToClip — 이전 translated
 // world = 지금 + (지금 카메라 − 이전 카메라), double-float 상·하위 차).
 float4 VolumetricFogPrevClip(float3 translatedWorldPosition) {
-    const float3 cameraDelta =
+    precise const float3 cameraDelta =
         (cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow);
     return mul(float4(translatedWorldPosition + cameraDelta, 1.0), prevTranslatedWorldToClipNoJitter);
 }

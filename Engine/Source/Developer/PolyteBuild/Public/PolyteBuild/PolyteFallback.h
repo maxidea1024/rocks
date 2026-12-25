@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <PolyteBuild/PolyteDag.h>
@@ -13,7 +14,7 @@ inline constexpr uint32 PolyteFallbackMinTriangles = 64;
 
 struct PolyteFallbackSettings {
     // 삼각형이 이 수 이하가 될 때까지 줄인다. PolyteFallbackMinTriangles보다 작으면 그 값이다.
-    uint32 targetTriangles = ~0u;
+    uint32 targetTriangles = NumericLimits<uint32>::Max();
     // 0보다 크면 원본과의 차이가 이 값(cm)에 이를 때까지 줄인다. 두 목표가 모두 있으면 둘 다
     // 채운다.
     float targetError = 0.0f;

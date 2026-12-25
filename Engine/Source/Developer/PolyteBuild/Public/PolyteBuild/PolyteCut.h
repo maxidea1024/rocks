@@ -1,6 +1,7 @@
 #pragma once
 
 #include <PolyteBuild/PolyteDag.h>
+#include <Base/NumericLimits.h>
 
 // 계층에서 절단면(함께 그리면 메시 전체가 되는 cluster 집합)을 고른다(Docs/Design/Polyte 2.4·3.5절,
 // UE FClusterDAG::FindCut).
@@ -9,7 +10,7 @@ namespace rocks {
 // 절단면의 목표다. 둘 가운데 하나라도 채울 때까지 오차가 큰 곳부터 자세히 한다. 기본값은 잎까지다.
 struct PolyteCutTarget {
     // 삼각형이 이 수를 넘으면 채운 것이다.
-    uint32 triangles = ~0u;
+    uint32 triangles = NumericLimits<uint32>::Max();
     // 오차(cm)가 이 값보다 작으면 채운 것이다.
     float error = 0.0f;
     // 목표를 채운 뒤 삼각형을 이만큼 더 펼친다. 이어서 한 번 더 줄일 때 쓴다.

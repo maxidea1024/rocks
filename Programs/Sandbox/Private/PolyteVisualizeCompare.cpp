@@ -319,7 +319,8 @@ bool CompareRow(const PolyteVisualizeImage& image, int32 y, HueTable& hues,
     return true;
 }
 
-// 덮은 수의 색이다. 가려진 cluster도 세므로 벽은 보지 않는다.
+// 덮은 수의 색이다. 가려진 cluster도 세므로 벽은 보지 않는다. 벽 뒤에 그려 visibility가 없는 픽셀도
+// 색이 있을 수 있다.
 void CompareOverdraw(PolyteTestLog& log, Allocator& allocator,
                      const PolyteVisualizeImage& image) noexcept {
     HashMap<uint32, uint32> colors(allocator);
@@ -330,7 +331,8 @@ void CompareOverdraw(PolyteTestLog& log, Allocator& allocator,
             const VisualizePixel pixel = PixelAt(image, x, y);
             const bool drawn = pixel.code != 0;
             covered += drawn ? 1u : 0u;
-            wrong += drawn == IsDimmed(pixel.texel) ? 1u : 0u;
+            const bool dimmed = IsDimmed(pixel.texel);
+            wrong += drawn ? (dimmed ? 1u : 0u) : (dimmed || image.wall > 0.0f ? 0u : 1u);
             const uint32 color =
                 uint32{pixel.texel[0]} | uint32{pixel.texel[1]} << 8 | uint32{pixel.texel[2]} << 16;
             if (drawn &&

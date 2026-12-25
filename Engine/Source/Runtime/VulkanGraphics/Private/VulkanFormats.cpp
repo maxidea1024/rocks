@@ -21,6 +21,13 @@ TextureFormatInfo Color(VkFormat format, bool srgbPair) noexcept {
     return info;
 }
 
+// 셰이더가 다른 형식의 view로 읽는 색 형식이다.
+TextureFormatInfo ReadAs(VkFormat format, VkFormat readFormat) noexcept {
+    TextureFormatInfo info = Color(format, true);
+    info.readFormat = readFormat;
+    return info;
+}
+
 TextureFormatInfo Depth(VkFormat format, VkImageAspectFlags aspect) noexcept {
     TextureFormatInfo info;
     info.format = format;
@@ -128,7 +135,7 @@ TextureFormatInfo TextureFormat(PixelFormat format) noexcept {
     case PixelFormat::RGBA32Float:
         return Color(VK_FORMAT_R32G32B32A32_SFLOAT, Paired(PixelFormat::RGBA32Float));
     case PixelFormat::R64Uint:
-        return Color(VK_FORMAT_R64_UINT, Paired(PixelFormat::R64Uint));
+        return ReadAs(VK_FORMAT_R64_UINT, VK_FORMAT_R32G32_UINT);
     case PixelFormat::R5G6B5Unorm:
         return Color(VK_FORMAT_R5G6B5_UNORM_PACK16, Paired(PixelFormat::R5G6B5Unorm));
     case PixelFormat::B5G5R5A1Unorm:
@@ -209,6 +216,7 @@ TextureFormatInfo TextureFormat(PixelFormat format) noexcept {
                            VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_R};
         return info;
     }
+
     case PixelFormat::D16Unorm:
         return Depth(VK_FORMAT_D16_UNORM, VK_IMAGE_ASPECT_DEPTH_BIT);
     case PixelFormat::D24Unorm:
@@ -247,13 +255,15 @@ VkImageAspectFlags PlaneAspect(PixelFormat format, uint32 plane) noexcept {
     }
 }
 
-ViewFormatInfo ViewFormat(PixelFormat texture, uint32 plane, PixelFormat viewFormat) noexcept {
+ViewFormatInfo ViewFormat(PixelFormat texture, uint32 plane, PixelFormat viewFormat,
+                          bool writable) noexcept {
     const TextureFormatInfo base = TextureFormat(texture);
     const PixelFormatInfo& info = GetPixelFormatInfo(texture);
     ViewFormatInfo view;
     if (base.format == VK_FORMAT_UNDEFINED || plane >= info.planeCount) {
         return view;
     }
+
     switch (info.kind) {
     case PixelFormatKind::Planar:
         view.format = base.planeFormats[plane];
@@ -270,16 +280,20 @@ ViewFormatInfo ViewFormat(PixelFormat texture, uint32 plane, PixelFormat viewFor
         } else {
             view.components = Identity;
         }
+
         return view;
     default:
         break;
     }
+
     // 단일 plane 색은 자기 형식이나 sRGB 짝(같은 이미지에 MUTABLE로 만든다)만 읽는다.
     if (viewFormat != texture && !base.mutableFormat) {
         return view;
     }
+
     const TextureFormatInfo other = TextureFormat(viewFormat);
-    view.format = other.format;
+    view.format =
+        !writable && other.readFormat != VK_FORMAT_UNDEFINED ? other.readFormat : other.format;
     view.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     view.components = other.components;
     return view;

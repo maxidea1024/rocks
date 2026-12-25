@@ -1,5 +1,6 @@
 #include <Renderer/RadiaPageAllocator.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 
@@ -69,7 +70,7 @@ RadiaAtlasRect RadiaPageAllocator::Allocate(uint32 width, uint32 height) noexcep
     const uint32 cellCount = columns * (RadiaPhysicalPageSize / height);
     uint32 cell = 0;
     for (uint32 word = 0; word < CellWords; ++word) {
-        if (page.cells[word] != ~uint64{0}) {
+        if (page.cells[word] != NumericLimits<uint64>::Max()) {
             cell = word * BitsPerWord +
                    platform::PlatformMath::CountTrailingZeros64(~page.cells[word]);
             break;

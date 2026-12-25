@@ -36,8 +36,9 @@ RadiaPreviousProbes FindRadiaPreviousProbes(float4 probe) {
 
     previous.weights = float4(0.0, 0.0, 0.0, 0.0);
     if (RadiaProbeHas(RadiaProbeFlagPreviousProbes) && probe.w > 0.0) {
-        const float3 moved =
-            probe.xyz + ((cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow));
+        precise const float3 cameraDelta =
+            (cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow);
+        const float3 moved = probe.xyz + cameraDelta;
         const float4 clip = mul(float4(moved, 1.0), prevTranslatedWorldToClipNoJitter);
         const float2 screen = clip.xy / max(clip.w, 1.0e-3);
         const float2 uv = float2(screen.x * 0.5 + 0.5, 0.5 - screen.y * 0.5);

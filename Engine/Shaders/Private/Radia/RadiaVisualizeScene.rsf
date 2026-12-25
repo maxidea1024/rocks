@@ -111,7 +111,8 @@ void RadiaVisualizeSceneCompute(uint3 groupId : SV_GroupID, uint3 threadId : SV_
     [loop]
     for (uint candidate = threadIndex; candidate < objectCount; candidate += RADIA_VISUALIZE_GROUP_THREADS) {
         const DistanceFieldObjectBounds bounds = LoadDistanceFieldObjectBounds(candidate);
-        const float3 center = (bounds.centerHigh - cameraPositionHigh) + (bounds.centerLow - cameraPositionLow);
+        precise const float3 center =
+            (bounds.centerHigh - cameraPositionHigh) + (bounds.centerLow - cameraPositionLow);
         if ((bounds.flags & DistanceFieldObjectVisible) != 0u &&
             length(center - beam.start) - bounds.radius < meshRange + beam.startRadius &&
             DistanceFieldViewBeamTouches(beam, center, bounds.radius)) {

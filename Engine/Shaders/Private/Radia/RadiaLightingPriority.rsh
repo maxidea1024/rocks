@@ -13,7 +13,8 @@ float3 RadiaCardFromView(RadiaCardData card, uint view) {
     const uint base = view * RadiaLightingViewFloat4Count;
     const float3 high = radiaLightingViews.Load(base + RadiaLightingViewCameraHigh).xyz;
     const float3 low = radiaLightingViews.Load(base + RadiaLightingViewCameraLow).xyz;
-    return (card.originHigh - high) + (card.originLow - low);
+    precise const float3 relative = (card.originHigh - high) + (card.originLow - low);
+    return relative;
 }
 
 // 카드 평면 공간의 상자에서 view의 카메라까지의 거리(cm)다.

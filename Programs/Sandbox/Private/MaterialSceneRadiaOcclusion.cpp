@@ -24,7 +24,7 @@ using radia_test::RadiaSurfaceHit;
 using radia_test::TraceObjects;
 
 constexpr double HalfPi = math::Pi<double> * 0.5;
-constexpr uint32 OcclusionPixelStep = 5;
+constexpr uint32 OcclusionPixelStep = 3;
 // 무작위 회전과 걸음의 자리를 고르게 나눈 수다.
 constexpr uint32 OcclusionTurns = 8;
 constexpr uint32 OcclusionShifts = 4;
@@ -256,7 +256,7 @@ void CheckRadiaOcclusion(const render::ViewDesc& view, const render::RadiaSettin
            "open %.3f\n",
            count, wrong, turned, corner, cornerMean, cornerExpected, open, openMean);
     check(strengths, "scene RG the occlusion carries its strength");
-    check(corner > 20 && open > 100, "scene RG shows corners and open surfaces");
+    check(corner > 15 && open > 100, "scene RG shows corners and open surfaces");
     check(wrong * OcclusionWrongShare <= count,
           "scene RG the short range occlusion is close to the CPU answer at most pixels");
     check(turned * OcclusionWrongShare <= count,

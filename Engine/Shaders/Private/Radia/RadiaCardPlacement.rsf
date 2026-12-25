@@ -36,8 +36,9 @@ RadiaCardPlacementVaryings RadiaCardPlacementVertex(uint vertexId : SV_VertexID,
     const uint corner = cameraHigh.w > 0.5 ? PlacementFace[vertexId % 6u] : PlacementEdges[vertexId % 24u];
     const float3 side = float3((corner & 1u) != 0u ? 1.0 : -1.0, (corner & 2u) != 0u ? 1.0 : -1.0,
                                (corner & 4u) != 0u ? 1.0 : -1.0);
-    const float3 translated = (card.originHigh - cameraHigh.xyz) + (card.originLow - cameraLow.xyz) +
-                              RadiaCardToWorld(card, side * card.halfExtent);
+    precise const float3 center =
+        (card.originHigh - cameraHigh.xyz) + (card.originLow - cameraLow.xyz);
+    const float3 translated = center + RadiaCardToWorld(card, side * card.halfExtent);
     RadiaCardPlacementVaryings output;
     output.position = mul(float4(translated, 1.0), RadiaCardPlacementRoot.placementToClip);
     output.color = float4(PlacementColor(card), cameraLow.w);

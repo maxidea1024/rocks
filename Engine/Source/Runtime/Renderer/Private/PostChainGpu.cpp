@@ -1789,6 +1789,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         temporal.frameIndex = inputs.frameIndex;
         temporal.propagateAlpha = settings.propagateAlpha;
         temporal.scene = inputs.scene;
+        temporal.view = inputs.view;
         temporal.deltaTime = inputs.deltaTime;
         temporal.engineShaders = inputs.engineShaders;
         temporal.nearPlane = inputs.nearPlane;

@@ -2197,6 +2197,10 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
+    for (UniquePtr<ConstantBlock>& block : scene.translucentVelocityViewConstants) {
+        block->Release(device);
+    }
+
     for (UniquePtr<ConstantBlock>& block : scene.shadowConstants) {
         block->Release(device);
     }
@@ -3624,6 +3628,21 @@ Result<ConstantBlock*> RendererGpu::CustomDepthViewConstantBlock(SceneBuffers& s
     }
 
     return Result<ConstantBlock*>::Success(scene.customDepthViewConstants[index].Get());
+}
+
+Result<ConstantBlock*> RendererGpu::TranslucentVelocityViewConstantBlock(SceneBuffers& scene,
+                                                                         usize index) noexcept {
+    while (scene.translucentVelocityViewConstants.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_, shader::ShaderParameterLayoutOf<render::ViewConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.translucentVelocityViewConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(scene.translucentVelocityViewConstants[index].Get());
 }
 
 void RendererGpu::PostEditorPickReadbacks(RenderLane& lane, bool executed,
@@ -16320,9 +16339,36 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 반투명의 깊이와 velocity를 1표본 장면 깊이·velocity에 쓴다. 뒤 pass(DOF·TAA·motion
         // blur·후처리 머티리얼)는 반투명 표면의 깊이를 본다.
         if (drawMaterials && !view.translucentVelocityBatches.IsEmpty()) {
+            // 대상이 1표본이므로 MSAA view는 1표본 View 블록을 따로 묶는다(머티리얼 pass 표본 수
+            // 검사 — 31.10절 RS8c1).
+            SharedConstantBindings velocityBindings = record.bindings;
+            const uint32 sceneConstantSamples = viewConstantSamples;
+            if (sceneConstantSamples != 1) {
+                auto velocityBlock = TranslucentVelocityViewConstantBlock(buffers, viewIndex);
+                if (!velocityBlock) {
+                    return Result<void>::Failure(velocityBlock.Error());
+                }
+
+                ViewConstants velocityView = view.constants;
+                velocityView.msaaSampleCount = 1;
+                if (auto set = velocityBlock.Value()->SetStruct(velocityView); !set) {
+                    return set;
+                }
+
+                if (auto committed = velocityBlock.Value()->Commit(device); !committed) {
+                    return committed;
+                }
+
+                if (!velocityBindings.Bind("View", velocityBlock.Value())) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+            }
+
             GraphPassAccesses accesses(graph);
+            viewConstantSamples = 1;
             auto drawsOf = recordMaterialDraws(MeshPass::TranslucentVelocity,
                                                view.translucentVelocityBatches.View(), accesses);
+            viewConstantSamples = sceneConstantSamples;
             MeshPassParameters* passParameters = graph.AllocateParameters<MeshPassParameters>();
             auto failures = graph.Arena().TryNew<PassFailures>();
             if (!drawsOf || passParameters == nullptr || !failures) {
@@ -16399,6 +16445,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                 graphics::ResourceAccess::SrvGraphics);
 
                 MeshPassRecord passRecord = record;
+                passRecord.bindings = velocityBindings;
                 passRecord.parameters = passParameters;
                 passRecord.draws = drawsOf.Value();
                 passRecord.failures = failures.Value();
@@ -17391,6 +17438,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             const TemporalUpscalerMethod temporalMethod =
                 buffers.temporalUpscalerViews.MethodOf(view.view.id);
             post.scene = scene;
+            post.view = view.view.id;
             if (view.view.temporalAA && temporalMethod != TemporalUpscalerMethod::Builtin) {
                 post.temporalAdapter =
                     temporalUpscalers_[static_cast<uint32>(temporalMethod)].Get();

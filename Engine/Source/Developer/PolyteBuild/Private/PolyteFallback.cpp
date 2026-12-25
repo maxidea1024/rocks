@@ -21,7 +21,7 @@ using namespace polyte_build;
 constexpr uint32 ExtraTriangles = 4096;
 // 오차 목표만 있을 때 이보다 적게 줄이지 않는다(UE).
 constexpr uint32 ErrorModeMinTriangles = 256;
-constexpr uint32 NoVertex = ~0u;
+constexpr uint32 NoVertex = NumericLimits<uint32>::Max();
 
 struct Targets {
     uint32 triangles = 0;

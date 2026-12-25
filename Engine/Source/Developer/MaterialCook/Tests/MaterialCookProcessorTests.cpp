@@ -10,6 +10,7 @@
 #include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialCook/MaterialTranslationKey.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 
 #include <MaterialCook/MaterialCookTarget.h>
 
@@ -3997,7 +3998,17 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
     Allocator& allocator = manager_test::TestAllocator();
     shader::ShaderFormatSnapshot snapshot(allocator);
     REQUIRE(shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, "D3D12_SM6", snapshot));
-    const shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot.definition);
+    shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot.definition);
+    // Polyte 정점 입력은 Deferred 길을 쿠킹하는 형식에만 있다(Polyte 6.2절).
+    facts.renderPaths = shader::ShaderRenderPathForwardPlus | shader::ShaderRenderPathDeferred;
+    // job 셈과 완결 검사의 렌더 경로는 쿠킹 설정에서 온다.
+    CookSettings settings(allocator);
+    for (const char* path : {"ForwardPlus", "Deferred"}) {
+        String name(allocator);
+        REQUIRE(name.TryAssign(path));
+        REQUIRE(settings.renderPaths.TryPushBack(Move(name)));
+    }
+
     ProcessorScene scene;
     REQUIRE(scene.ready);
     REQUIRE(scene.UseFormat(facts, "D3D12"));
@@ -4019,6 +4030,7 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
     request.allocator = &scene.env.allocator;
     request.profile = &scene.profile;
     request.packages = Span<const CookedManifestEntry* const>(packages);
+    request.settings = &settings;
     const shader::ShaderFormatFacts formats[] = {facts};
 
     // 완결: 렌더러 타입 넷 × StaticMesh — 사용 대상이 비어도 머티리얼 정점 입력 전부로 넘긴다.

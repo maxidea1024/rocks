@@ -13,7 +13,7 @@ namespace {
 // 물체마다의 가운데와 반 크기(cm)다: 바닥(윗면 z = 0), 벽(+Y 면이 장면을 본다), 상자, 반투명 상자.
 constexpr uint32 ObjectCount = RadiaSceneObjects + 1;
 const Vec3d ObjectCenters[ObjectCount] = {Vec3d(0.0, 0.0, -20.0), Vec3d(0.0, -420.0, 130.0),
-                                          Vec3d(110.0, -60.0, 120.0), Vec3d(-110.0, 130.0, 110.0)};
+                                          Vec3d(110.0, -60.0, 120.0), Vec3d(0.0, 190.0, 200.0)};
 const Vec3d ObjectHalves[ObjectCount] = {Vec3d(400.0, 400.0, 20.0), Vec3d(400.0, 20.0, 150.0),
                                          Vec3d(70.0, 70.0, 120.0), Vec3d(60.0, 60.0, 60.0)};
 constexpr double CubeHalf = 50.0;
@@ -37,6 +37,12 @@ constexpr double EdgeMargin = 25.0;
 // 화소마다 쏘는 경로 수와, 직접광을 빼고 튕기는 횟수다.
 constexpr uint32 PathCount = 256;
 constexpr uint32 PathBounces = 4;
+// 거친 반사의 한 묶음은 방향 네 개이고, 방향마다 경로를 여럿 쏘아 probe의 칸처럼 평균을 낸다.
+constexpr uint32 CompressedGroups = 24;
+constexpr uint32 CompressedDirections = 4;
+constexpr uint32 CompressedPaths = 8;
+// probe가 구를 나눈 칸의 수(8 × 8)다. 칸 사이를 bilinear로 읽으므로 방향이 칸의 너비만큼 퍼진다.
+constexpr double ProbeDirections = 64.0;
 // 보이는 GGX 분포에서 남기는 비율이다(셰이더 RadiaRoughSampleRange와 같다).
 constexpr double VisibleNormalRange = 0.9;
 
@@ -116,6 +122,17 @@ Vec3d VisibleMicroNormal(const Vec3d& normal, const Vec3d& toCamera, double alph
     return (tangent * (bulge.x * alpha) + bitangent * (bulge.y * alpha) +
             normal * math::Max(bulge.z, 0.0))
         .NormalizedOr(normal);
+}
+
+// probe의 칸을 bilinear로 읽는 만큼 방향을 흩는다. 칸은 같은 입체각의 정사각형으로 본다.
+Vec3d ProbeDirection(const Vec3d& direction, uint32& state) noexcept {
+    const double side = math::Sqrt(4.0 * math::Pi<double> / ProbeDirections);
+    const Vec3d up = math::Abs(direction.z) < 0.9 ? Vec3d(0.0, 0.0, 1.0) : Vec3d(1.0, 0.0, 0.0);
+    const Vec3d tangent = Cross(up, direction).NormalizedOr(Vec3d(0.0, 1.0, 0.0));
+    const double across = PathNumber(state) + PathNumber(state) - 1.0;
+    const double along = PathNumber(state) + PathNumber(state) - 1.0;
+    return (direction + tangent * (across * side) + Cross(direction, tangent) * (along * side))
+        .NormalizedOr(direction);
 }
 
 // start에서 direction 쪽으로 이어지는 경로 하나가 가져오는 빛 × π다.
@@ -318,6 +335,10 @@ double PixelAlpha(const Array<uint8>& image, usize index) noexcept {
     return static_cast<double>(platform::PlatformMath::HalfToFloat(halves[3]));
 }
 
+double LuminanceOf(const Vec3d& color) noexcept {
+    return color.x * 0.2126 + color.y * 0.7152 + color.z * 0.0722;
+}
+
 double LargestError(const Vec3d& left, const Vec3d& right) noexcept {
     return math::Max(math::Max(math::Abs(left.x - right.x), math::Abs(left.y - right.y)),
                      math::Abs(left.z - right.z));
@@ -352,6 +373,29 @@ Vec3d IndirectIrradiance(const RadiaSurfaceHit& surface, uint32 seed,
     return sum * (1.0 / PathCount);
 }
 
+Vec3d TwoBandIndirectIrradiance(const RadiaSurfaceHit& surface, uint32 seed,
+                                const RadiaSceneLight& light) noexcept {
+    using platform::PlatformMath;
+    const Vec3d& normal = surface.normal;
+    const Vec3d tangent(normal.y, normal.z, normal.x);
+    const Vec3d bitangent = Cross(normal, tangent);
+    Vec3d sum = Vec3d::Zero();
+    uint32 state = seed;
+    for (uint32 path = 0; path < PathCount; ++path) {
+        // 반구에서 고르게 고른다.
+        const double height = PathNumber(state);
+        const double angle = PathNumber(state) * 2.0 * math::Pi<double>;
+        const double radius = math::Sqrt(math::Max(1.0 - height * height, 0.0));
+        const Vec3d direction = tangent * (radius * PlatformMath::Cos(angle)) +
+                                bitangent * (radius * PlatformMath::Sin(angle)) + normal * height;
+        // cosine을 두 단계의 SH로 줄이면 1/4 + cosine/2이고, 고른 방향의 무게 2가 곱해진다.
+        sum = sum +
+              PathLight(surface.position + normal * 0.01, direction, state, light) * (0.5 + height);
+    }
+
+    return sum * (1.0 / PathCount);
+}
+
 RadiaSphereLight SphereLight(const Vec3d& position, uint32 seed,
                              const RadiaSceneLight& light) noexcept {
     using platform::PlatformMath;
@@ -364,9 +408,8 @@ RadiaSphereLight SphereLight(const Vec3d& position, uint32 seed,
         const Vec3d direction(radius * PlatformMath::Cos(angle), radius * PlatformMath::Sin(angle),
                               height);
         const Vec3d radiance = PathLight(position, direction, state, light);
-        const double luminance = radiance.x * 0.2126 + radiance.y * 0.7152 + radiance.z * 0.0722;
         sum.average = sum.average + radiance;
-        sum.moment = sum.moment + direction * luminance;
+        sum.moment = sum.moment + direction * LuminanceOf(radiance);
     }
 
     const double scale = 1.0 / (PathCount * math::Pi<double>);
@@ -388,6 +431,41 @@ Vec3d ReflectedRadiance(const RadiaSurfaceHit& surface, const Vec3d& toCamera, d
     }
 
     return sum * (1.0 / (PathCount * math::Pi<double>));
+}
+
+Vec3d CompressedReflectedRadiance(const RadiaSurfaceHit& surface, const Vec3d& toCamera,
+                                  double roughness, uint32 seed,
+                                  const RadiaSceneLight& light) noexcept {
+    const Vec3d start = surface.position + surface.normal * 0.01;
+    Vec3d sum = Vec3d::Zero();
+    uint32 state = seed;
+    for (uint32 group = 0; group < CompressedGroups; ++group) {
+        Vec3d compressed = Vec3d::Zero();
+        for (uint32 number = 0; number < CompressedDirections; ++number) {
+            const Vec3d micro =
+                VisibleMicroNormal(surface.normal, toCamera, roughness * roughness, state);
+            const Vec3d direction = micro * (2.0 * Dot(micro, toCamera)) - toCamera;
+            if (Dot(direction, surface.normal) <= 0.0) {
+                continue;
+            }
+
+            Vec3d radiance = Vec3d::Zero();
+            for (uint32 path = 0; path < CompressedPaths; ++path) {
+                const Vec3d ray = ProbeDirection(direction, state);
+                if (Dot(ray, surface.normal) > 0.0) {
+                    radiance = radiance + PathLight(start, ray, state, light);
+                }
+            }
+
+            radiance = radiance * (1.0 / (CompressedPaths * math::Pi<double>));
+            compressed = compressed + radiance * (1.0 / (1.0 + LuminanceOf(radiance)));
+        }
+
+        compressed = compressed * (1.0 / CompressedDirections);
+        sum = sum + compressed * (1.0 / math::Max(1.0 - LuminanceOf(compressed), 1.0e-3));
+    }
+
+    return sum * (1.0 / CompressedGroups);
 }
 
 RadiaCameraRays::RadiaCameraRays(const render::ViewDesc& view, IntVec2 size) noexcept

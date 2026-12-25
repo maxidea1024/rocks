@@ -11,7 +11,6 @@ namespace sandbox {
 namespace {
 
 using radia_test::DirectIrradiance;
-using radia_test::IndirectIrradiance;
 using radia_test::IsClearHit;
 using radia_test::LargestError;
 using radia_test::LargestRelativeError;
@@ -25,6 +24,7 @@ using radia_test::RadiaShade;
 using radia_test::RadiaSurfaceHit;
 using radia_test::ShadeOf;
 using radia_test::TraceObjects;
+using radia_test::TwoBandIndirectIrradiance;
 using render::RadiaVisualization;
 
 constexpr double RadiaLightingMeshShadowMargin = 15.0;
@@ -189,7 +189,7 @@ void CheckRadiosity(const RadiaLightingSceneStep& step, const Array<uint8>& imag
             }
 
             const uint32 index = row * width + column;
-            Vec3d expected = IndirectIrradiance(hit, index + 1, light);
+            Vec3d expected = TwoBandIndirectIrradiance(hit, index + 1, light);
             if (step.mode == RadiaVisualization::Scene) {
                 const RadiaShade shade = ShadeOf(hit, RadiaLightingMeshShadowMargin);
                 if (shade == RadiaShade::Unknown) {

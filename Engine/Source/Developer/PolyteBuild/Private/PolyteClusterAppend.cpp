@@ -1,5 +1,6 @@
 #include "PolyteClusterAppend.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 
 #include "PolyteSphereMath.h"
@@ -62,7 +63,7 @@ Result<void> AppendPolyteClusters(const WorkMesh& work, const MeshClusterList& l
     // 정점마다 마지막으로 쓴 cluster와 그 안의 번호다.
     Array<uint32> usedBy(allocator);
     Array<uint8> local(allocator);
-    if (!FillArray(usedBy, work.VertexCount(), ~0u) ||
+    if (!FillArray(usedBy, work.VertexCount(), NumericLimits<uint32>::Max()) ||
         !FillArray(local, work.VertexCount(), uint8{0})) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }

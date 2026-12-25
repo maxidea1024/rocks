@@ -1034,6 +1034,14 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
                 return;
             }
 
+            // 옛 그림이 있으면 새 머티리얼의 셰이더까지 기다린다. 먼저 바꾸면 컴파일하는 동안 기본
+            // 머티리얼이 보인다(Docs/Design/RocksStrata 49.5절 3항). 만들지 못한 셰이더는 기다리지
+            // 않는다.
+            if (primitive.predecessor != NoPrimitive &&
+                connection_->ShaderReadinessOf(material) == RenderSceneShaderReadiness::Waiting) {
+                return;
+            }
+
             primitive.materialIds[section] = connection_->MaterialIdOf(material);
         }
 

@@ -22,6 +22,9 @@ constexpr double MaxEdgeRatio = 0.02;
 constexpr double OutlierRatio = 0.02;
 // motion vector offset이 가리키는 자리도 가장자리일 수 있다.
 constexpr double VelocityOutlierRatio = 0.04;
+// 보통 메시의 미분은 삼각형 밖으로 이은 값을 2 × 2 묶음에서 뺀 것이라, 삼각형의 경계마다 다를 수
+// 있다.
+constexpr double DerivativeOutlierRatio = 0.03;
 // 왼쪽 구의 한 프레임 이동(cm)이다.
 constexpr double SceneMoveStep = 4.0;
 constexpr float SceneFrameTime = 0.1f;
@@ -56,7 +59,8 @@ constexpr ValueRule ValueRules[PolyteSceneValueCount] = {
     {"scene PY Polyte writes the normals of the ordinary mesh", 0.03, 0.006},
     {"scene PY Polyte writes the material values of the ordinary mesh", 0.02, 0.004},
     {"scene PY Polyte writes the base color of the ordinary mesh", 0.03, 0.005},
-    {"scene PY Polyte writes the emissive derivatives of the ordinary mesh", 0.05, 0.01},
+    {"scene PY Polyte writes the emissive derivatives of the ordinary mesh", 0.05, 0.01,
+     DerivativeOutlierRatio},
     {"scene PY Polyte writes the velocity of the ordinary mesh", 0.001, 0.0002,
      VelocityOutlierRatio},
     {"scene PY Polyte writes the velocity flags of the ordinary mesh", 0.5, 0.001}};

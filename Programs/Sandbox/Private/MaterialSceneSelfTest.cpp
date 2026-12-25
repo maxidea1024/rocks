@@ -11232,6 +11232,27 @@ void RunMotionBlurScene(graphics::Device& device, Allocator& allocator,
 // 못하면(OpenGL ES) 건너뛴다.
 constexpr render::RenderSceneId SuperResolutionSceneId{70, 1, 0};
 
+// 표시 색의 텍스처는 출력과 장면 버퍼 가운데 큰 쪽의 크기다. 출력 크기만큼의 왼쪽 위만 남긴다.
+bool ReadSuperResolutionImage(graphics::Device& device, render::RenderHandleTable& handles,
+                              render::RenderHandle handle, const render::ViewDesc& view,
+                              Array<uint8>& out) noexcept {
+    const usize width = static_cast<usize>(math::Max(view.bufferSize.x, view.outputSize.x));
+    const usize height = static_cast<usize>(math::Max(view.bufferSize.y, view.outputSize.y));
+    if (!ReadExported(device, handles, handle, width * height * 4, out)) {
+        return false;
+    }
+
+    const usize rowBytes = static_cast<usize>(view.outputSize.x) * 4;
+    const usize rows = static_cast<usize>(view.outputSize.y);
+    for (usize row = 1; row < rows && width * 4 != rowBytes; ++row) {
+        for (usize byte = 0; byte < rowBytes; ++byte) {
+            out[row * rowBytes + byte] = out[row * width * 4 + byte];
+        }
+    }
+
+    return out.TryResize(rowBytes * rows).IsOk();
+}
+
 void RunSuperResolutionScene(graphics::Device& device, Allocator& allocator,
                              render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                              render::ShaderSet& projectShaders,
@@ -11378,10 +11399,9 @@ void RunSuperResolutionScene(graphics::Device& device, Allocator& allocator,
                 Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)};
             static_assert(SuperResolutionSceneViewCount == 6,
                           "RunSuperResolutionScene initializes one image per view");
-            const usize bytes = static_cast<usize>(SuperResolutionSceneSize.x) *
-                                static_cast<usize>(SuperResolutionSceneSize.y) * 4;
             for (uint32 index = 0; index < SuperResolutionSceneViewCount; ++index) {
-                Check(ReadExported(device, handles, exported[index], bytes, images[index]),
+                Check(ReadSuperResolutionImage(device, handles, exported[index], views[index],
+                                               images[index]),
                       "scene TS display color reads back");
             }
 
@@ -12478,9 +12498,12 @@ void RunRadiaCardScene(graphics::Device& device, Allocator& allocator,
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const RadiaCardSceneCards cards;
+    FieldMesh field(allocator);
+    Check(field.Build(FieldShape::Cube), "scene RD the distance field of the cube is built");
     render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
     meshAdds[0].desc.cards = &cards.desc;
+    meshAdds[0].desc.distanceField = &field.storage.desc;
     const render::RenderMaterialId instanceMaterials[] = {
         MaterialIdOf(TestMaterial::RadiaCard), MaterialIdOf(TestMaterial::RadiaCard),
         MaterialIdOf(TestMaterial::LitConstant), MaterialIdOf(TestMaterial::Masked)};
@@ -12675,8 +12698,7 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
 }
 
 render::RenderMeshDesc PolyteSceneMeshDescOf(const PolyteSceneMesh& mesh,
-                                             const render::RenderMeshPolyteDesc& polyte,
-                                             const render::RenderMeshCardsDesc& cards) noexcept {
+                                             const render::RenderMeshPolyteDesc& polyte) noexcept {
     render::RenderMeshDesc desc;
     desc.streams = Span<const render::RenderVertexStreamDesc>(mesh.streams, 5);
     desc.indices.buffer = render::RenderBufferRef{mesh.indices.slot};
@@ -12688,7 +12710,6 @@ render::RenderMeshDesc PolyteSceneMeshDescOf(const PolyteSceneMesh& mesh,
     desc.texCoordCount = PolyteTestShape::TexCoordChannels;
     desc.vertexCount = mesh.vertexCount;
     desc.polyte = &polyte;
-    desc.cards = &cards;
     return desc;
 }
 
@@ -12858,7 +12879,11 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
 
     renderer.SetDistanceFieldCaps(fieldCaps);
     renderer.SetPolyteCaps(caps);
+    // 카드는 거리장이 있는 메시만 가진다. 카드 장면은 찍은 그림만 견주므로 거리장의 크기가 메시와
+    // 달라도 된다.
     const PolyteSceneCards cards;
+    FieldMesh fields[PolyteSceneObjects] = {FieldMesh(allocator), FieldMesh(allocator)};
+    static_assert(PolyteSceneObjects == 2, "scene PY builds one distance field per mesh");
     const render::RendererSystemSettings settings = PolyteSceneSettings(run, polyte);
     renderer.SetSystemSettings(settings);
     gpu.SetSystemSettings(settings);
@@ -12884,7 +12909,13 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         polyteDescs[index] = meshes[index].polyte.Desc();
         pageCount += meshes[index].polyte.PageCount();
         meshAdds[index].id = render::RenderMeshId{SlotHandle{index, 1}};
-        meshAdds[index].desc = PolyteSceneMeshDescOf(meshes[index], polyteDescs[index], cards.desc);
+        meshAdds[index].desc = PolyteSceneMeshDescOf(meshes[index], polyteDescs[index]);
+        if (cardScene) {
+            Check(fields[index].Build(FieldShape::Sphere),
+                  "scene PY the distance field of a mesh is built");
+            meshAdds[index].desc.cards = &cards.desc;
+            meshAdds[index].desc.distanceField = &fields[index].storage.desc;
+        }
     }
 
     for (uint32 index = 0; index < instanceCount; ++index) {
@@ -13593,6 +13624,8 @@ void RunParticleScene(const ParticleSceneCase& scene, graphics::Device& device,
         Array<render::RenderHandle> frameRetired(allocator);
         render::RenderHandle exportedColor;
         render::RenderHandle exportedVelocity;
+        // 첫 프레임은 앞 프레임이 없어 velocity가 없다. 마지막 프레임의 것을 대조한다.
+        const bool last = step + 1 == ParticleSceneFrames;
         bool ok = complete;
         {
             render::RenderGraph graph(graphDesc);
@@ -13601,13 +13634,14 @@ void RunParticleScene(const ParticleSceneCase& scene, graphics::Device& device,
                  gpu.UploadScene(device, handles, scene.id).IsOk() &&
                  gpu.AddScenePasses(device, handles, graph, cache, scene.id, outputs, frameRetired)
                      .IsOk() &&
-                 outputs.Size() == 1 && !outputs[0].velocity.IsNull();
+                 outputs.Size() == 1 && (!last || !outputs[0].velocity.IsNull());
             Check(ok, "particle scene applies, uploads and adds the scene passes");
             Check(renderer.Particles().ContractViolations() == 0,
                   "particle scene batches keep their contract");
             if (ok) {
                 auto color = graph.ExportTexture(outputs[0].sceneColor);
-                auto motion = graph.ExportTexture(outputs[0].velocity);
+                auto motion = last ? graph.ExportTexture(outputs[0].velocity)
+                                   : Result<render::RenderHandle>::Success(render::RenderHandle{});
                 ok = color.IsOk() && motion.IsOk();
                 exportedColor = color ? color.Value() : render::RenderHandle{};
                 exportedVelocity = motion ? motion.Value() : render::RenderHandle{};
@@ -13630,7 +13664,7 @@ void RunParticleScene(const ParticleSceneCase& scene, graphics::Device& device,
             const usize pixels =
                 static_cast<usize>(ParticleSceneSize.x) * static_cast<usize>(ParticleSceneSize.y);
             ok = ReadExported(device, handles, exportedColor, pixels * 8, colors[step]) &&
-                 ReadSceneVelocity(device, handles, exportedVelocity, pixels, velocity);
+                 (!last || ReadSceneVelocity(device, handles, exportedVelocity, pixels, velocity));
             Check(ok, "particle scene color and velocity read back");
         }
 
@@ -14371,6 +14405,7 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
         const uint64 frame = FirstFrame + 1 + index;
         const RadiaGatherSceneStep step = RadiaGatherSceneStepOf(index);
         const bool compares = step.check != RadiaGatherCheck::None;
+        const bool reads = compares || step.averaged > 0;
         const render::ViewDesc view = MakeRadiaGatherSceneView(step, path);
         const render::RendererSystemSettings settings = RadiaGatherSceneSettings(step);
         renderer.SetSystemSettings(settings);
@@ -14452,7 +14487,7 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
                                     frameRetired)
                      .IsOk();
             Check(ok, "scene RG applies, uploads and adds the scene passes");
-            if (ok && compares) {
+            if (ok && reads) {
                 auto handle = outputs.IsEmpty()
                                   ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
                                   : graph.ExportTexture(outputs[0].sceneColor);
@@ -14518,6 +14553,17 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
                                   images.volume);
                 Check(ok, "scene RG the translucency volume reads back");
             }
+        } else if (ok && reads) {
+            ok = ReadExported(device, handles, exported,
+                              static_cast<usize>(RadiaGatherSceneSize.x) *
+                                  static_cast<usize>(RadiaGatherSceneSize.y) * 8,
+                              images.color);
+            Check(ok, "scene RG the scene color to average reads back");
+        }
+
+        if (ok && step.averaged > 0) {
+            ok = AddRadiaGatherSceneAverage(step, images.color, state);
+            Check(ok, "scene RG the scene color adds to its average");
         }
 
         if (ok && compares && step.worldProbes) {
