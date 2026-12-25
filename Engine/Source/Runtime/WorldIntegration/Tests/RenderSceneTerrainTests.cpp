@@ -177,9 +177,9 @@ TEST(WorldIntegration_RenderSceneTerrainRecoversFailedMaterial) {
     REQUIRE(texture.IsOk());
     FakeResources::Entry& entry = rig.resources.Ensure(MaterialAsset);
     entry.state = MaterialRenderState::Failed;
-    const AssetId materials[1] = {MaterialAsset};
+    const SceneMaterialRef materials[1] = {SceneMaterialRef(MaterialAsset)};
     auto component =
-        terrain->AddComponent(TerrainValues(texture.Value(), 0.0), materials, AssetId{});
+        terrain->AddComponent(ObjectHandle{}, TerrainValues(texture.Value(), 0.0), materials);
     REQUIRE(component.IsOk());
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));

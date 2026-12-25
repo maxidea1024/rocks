@@ -368,10 +368,10 @@ private:
         RenderMeshKey mesh{};
         bool meshUsed = false;
         render::RenderMeshId meshId;
-        // section 순 머티리얼 에셋과 렌더 id다(정해지면 채운다). 준비에 실패한 머티리얼은 사용자를
+        // section 순 머티리얼과 렌더 id다(정해지면 채운다). 준비에 실패한 머티리얼은 사용자를
         // 쥔 채 id만 null이다(엔진 기본 머티리얼로 그린다) — 고쳐 저장하면 다시 그린다.
         bool materialsUsed = false;
-        Array<AssetId> materials;
+        Array<SceneMaterialRef> materials;
         Array<render::RenderMaterialId> materialIds;
         render::RenderInstanceId instance;
         bool addSent = false;

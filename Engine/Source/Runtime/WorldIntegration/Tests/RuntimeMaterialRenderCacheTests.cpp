@@ -482,7 +482,7 @@ TEST(WorldIntegration_RuntimeMaterialCacheRefreshed) {
     bench.cache.Update();
     CHECK(bench.cache.HasUnsentValues(bench.id) && bench.cache.HasPendingRefresh());
     const render::RenderMaterialDesc& resized = *bench.Info().desc;
-    CHECK(resized.textureExtents[resized.parameters[newWeights].texture].width == newWidth);
+    CHECK(resized.textureExtents[resized.parameters[newWeights].texture].x == newWidth);
     bench.cache.MarkSent(bench.id);
 
     // 셰이더가 읽지 못하는 차원이 되면 부모 텍스처로 그리고, 다시 고치면 돌아온다.
