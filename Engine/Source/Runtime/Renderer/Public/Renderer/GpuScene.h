@@ -156,6 +156,10 @@ public:
         return group != nullptr ? group->rows : ElementRange{};
     }
 
+    // 그 행의 모든 인스턴스가 GPU 행을 가졌는가다. 거짓이면 일부나 전부가 아직 그려지지 않는다.
+    // 그런 프레임의 그림을 캐시에 담으면 나중에 나타난 것이 빠진다. sceneRow는 살아 있는 행이다.
+    bool HasAllRows(const RenderScene& scene, uint32 sceneRow) const noexcept;
+
     // 묶음 테이블이다(InstanceGroupData와 InstanceCustomData).
     const GpuInstanceGroups& Groups() const noexcept {
         return groups_;

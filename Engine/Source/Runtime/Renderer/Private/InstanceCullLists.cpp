@@ -1,6 +1,10 @@
 #include <Renderer/InstanceCullLists.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
+#include <Renderer/GpuScene.h>
+#include <Renderer/RenderScene.h>
+#include <RendererShaders/RendererShaderTypes.h>
 
 namespace rocks::render {
 
@@ -59,6 +63,32 @@ void FillInstanceCullStarts(const InstanceCullRange& range,
         if (item.listEntry != NoTerrainListEntry) {
             starts[item.listEntry - range.begin] = item.listEntry;
         }
+    }
+}
+
+void FillInstanceCullCandidates(const RenderScene& scene, const GpuScene& gpuScene,
+                                const DrawRows& rows, Span<uint32> out) noexcept {
+    uint32 candidate = 0;
+    for (const uint32 row : rows.rows) {
+        const uint32 always = scene.OcclusionExempt(row) ? InstanceCullAlwaysVisibleBit : 0u;
+        const RenderInstanceGroup* group = scene.InstanceGroup(row);
+        if (group == nullptr) {
+            const uint32 gpuRow = gpuScene.GpuRowOf(row);
+            out[candidate++] =
+                gpuRow == NoGpuSceneRow ? InstanceCullAlwaysVisibleBit : gpuRow | always;
+            continue;
+        }
+
+        const ElementRange held = gpuScene.GroupRowsOf(row);
+        ForEachDrawnChunk(*group, rows.instances, row, [&](uint32 chunk, uint32) noexcept {
+            for (uint64 left = group->OccupiedMask(chunk); left != 0; left &= left - 1) {
+                const uint32 slot =
+                    chunk * InstanceChunkSlots +
+                    static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(left));
+                out[candidate++] =
+                    slot < held.count ? (held.first + slot) | always : InstanceCullAlwaysVisibleBit;
+            }
+        });
     }
 }
 

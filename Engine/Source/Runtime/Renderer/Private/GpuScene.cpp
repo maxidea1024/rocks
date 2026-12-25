@@ -485,6 +485,12 @@ Result<void> GpuScene::CollectTouched(const RenderScene& scene) noexcept {
     return Result<void>::Success();
 }
 
+bool GpuScene::HasAllRows(const RenderScene& scene, uint32 sceneRow) const noexcept {
+    const RenderInstanceGroup* group = scene.InstanceGroup(sceneRow);
+    return group != nullptr ? GroupRowsOf(sceneRow).count >= group->SlotCount()
+                            : GpuRowOf(sceneRow) != NoGpuSceneRow;
+}
+
 bool GpuScene::HoldsGroup(const RenderInstanceGroup& group, const GpuInstanceGroupRows& held,
                           uint64 frame) const noexcept {
     const uint32 slots = group.SlotCount();

@@ -164,9 +164,9 @@ struct Model {
                 const bool teleport = Chance(30);
                 slot.local = GroupLocal(Placement(2000.0));
                 slot.previous = teleport ? slot.local : slot.previous;
-                update.Move(index, slot.local,
-                            teleport ? uint8{render::RenderInstanceSlotTeleport} : uint8{0},
-                            slot.generation);
+                update.Place(index, slot.local,
+                             teleport ? uint8{render::RenderInstanceSlotTeleport} : uint8{0},
+                             slot.generation);
             }
         }
 
@@ -345,6 +345,8 @@ bool SceneMatches(const GroupBench& bench, const ModelGroup& model, uint32 row) 
         same = SameLocal(group->Local(slot), expected.local) &&
                SameLocal(group->PreviousLocal(slot), expected.previous) &&
                group->IsMoving(slot) == !SameLocal(expected.previous, expected.local) &&
+               (group->MovingMask(slot / 64) >> (slot % 64) & 1u) ==
+                   (group->IsMoving(slot) ? 1u : 0u) &&
                group->Random(slot) == expected.random &&
                group->Generation(slot) == expected.generation;
         for (uint32 value = 0; value < model.customCount; ++value) {

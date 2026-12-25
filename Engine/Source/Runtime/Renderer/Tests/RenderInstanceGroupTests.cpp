@@ -65,8 +65,8 @@ TEST(RenderInstanceGroup_PreviousTransformsOfFewSlots) {
 
     // 보통 이동, teleport, 다시 준 자리가 한 갱신에 있다.
     GroupUpdate update(bench.allocator, LineScene::Id, GroupValues(100));
-    update.Move(10, GroupLocalAt(5.0, 0.0, 0.0));
-    update.Move(3, GroupLocalAt(6.0, 0.0, 0.0), RenderInstanceSlotTeleport);
+    update.Place(10, GroupLocalAt(5.0, 0.0, 0.0));
+    update.Place(3, GroupLocalAt(6.0, 0.0, 0.0), RenderInstanceSlotTeleport);
     update.Spawn(7, GroupLocalAt(7.0, 0.0, 0.0), 0.25f, 2);
     REQUIRE(bench.ApplyUpdate(update.View()));
     CHECK(PreviousX(bench.Group(), 10) == 1000.0f && CurrentX(bench.Group(), 10) == 5.0f);
@@ -79,7 +79,7 @@ TEST(RenderInstanceGroup_PreviousTransformsOfFewSlots) {
 
     // 이어서 움직이면 이전은 바로 앞 프레임의 값이다.
     GroupUpdate next(bench.allocator, LineScene::Id, GroupValues(100));
-    next.Move(10, GroupLocalAt(8.0, 0.0, 0.0));
+    next.Place(10, GroupLocalAt(8.0, 0.0, 0.0));
     REQUIRE(bench.ApplyUpdate(next.View()));
     CHECK(PreviousX(bench.Group(), 10) == 5.0f && CurrentX(bench.Group(), 10) == 8.0f);
 
@@ -101,8 +101,8 @@ TEST(RenderInstanceGroup_PreviousTransformsOfMostSlots) {
     // 절반이 넘으면 모든 자리의 이전 행렬을 담는다. 움직이지 않은 자리는 이전 = 현재다.
     GroupUpdate update(bench.allocator, LineScene::Id, GroupValues(8));
     for (uint32 slot = 0; slot < 6; ++slot) {
-        update.Move(slot, GroupLocalAt(1.0 + slot, 0.0, 0.0),
-                    slot == 5 ? uint8{RenderInstanceSlotTeleport} : uint8{0});
+        update.Place(slot, GroupLocalAt(1.0 + slot, 0.0, 0.0),
+                     slot == 5 ? uint8{RenderInstanceSlotTeleport} : uint8{0});
     }
 
     REQUIRE(bench.ApplyUpdate(update.View()));
@@ -164,7 +164,7 @@ TEST(RenderInstanceGroup_PrimitiveMovesWithoutInstances) {
 
     // 다음 프레임에 인스턴스만 움직인다. primitive의 이전 값은 지금 값이다.
     GroupUpdate update(bench.allocator, LineScene::Id, GroupValues(3));
-    update.Move(2, GroupLocalAt(1.0, 0.0, 0.0));
+    update.Place(2, GroupLocalAt(1.0, 0.0, 0.0));
     REQUIRE(bench.ApplyUpdate(update.View()));
     row = bench.SlotRow(0, 2);
     CHECK(row[render::GpuScenePreviousPositionFloat4].y == 50.0f);
@@ -210,15 +210,15 @@ TEST(RenderInstanceGroup_CountsContractViolations) {
     constexpr const char* TransformReason =
         "a transform slot is out of range, listed twice or also emptied";
     GroupUpdate outside =
-        slots(4, [](GroupUpdate& update) { update.Move(4, GroupLocalAt(0.0, 0.0, 0.0)); });
+        slots(4, [](GroupUpdate& update) { update.Place(4, GroupLocalAt(0.0, 0.0, 0.0)); });
     expect(TransformReason, outside.View());
     GroupUpdate twice = slots(4, [](GroupUpdate& update) {
-        update.Move(1, GroupLocalAt(0.0, 0.0, 0.0));
-        update.Move(1, GroupLocalAt(0.0, 0.0, 0.0));
+        update.Place(1, GroupLocalAt(0.0, 0.0, 0.0));
+        update.Place(1, GroupLocalAt(0.0, 0.0, 0.0));
     });
     expect(TransformReason, twice.View());
     GroupUpdate both = slots(4, [](GroupUpdate& update) {
-        update.Move(1, GroupLocalAt(0.0, 0.0, 0.0));
+        update.Place(1, GroupLocalAt(0.0, 0.0, 0.0));
         GroupUpdate::Push(update.emptied, 1u);
     });
     expect(TransformReason, both.View());
@@ -263,10 +263,10 @@ TEST(RenderInstanceGroup_CountsContractViolations) {
     expect(CustomReason, customEmpty.View());
 
     GroupUpdate matrix =
-        slots(4, [&](GroupUpdate& update) { update.Move(1, GroupLocalAt(nan, 0.0, 0.0)); });
+        slots(4, [&](GroupUpdate& update) { update.Place(1, GroupLocalAt(nan, 0.0, 0.0)); });
     expect("an instance transform is not finite", matrix.View());
     GroupUpdate noReset =
-        slots(5, [](GroupUpdate& update) { update.Move(4, GroupLocalAt(0.0, 0.0, 0.0)); });
+        slots(5, [](GroupUpdate& update) { update.Place(4, GroupLocalAt(0.0, 0.0, 0.0)); });
     expect("a slot that was empty has no Reset flag", noReset.View());
 
     constexpr const char* LayoutReason =
@@ -276,7 +276,7 @@ TEST(RenderInstanceGroup_CountsContractViolations) {
     GroupUpdate otherCustom(allocator, LineScene::Id, GroupValues(4, 3));
     expect(LayoutReason, otherCustom.View());
     GroupUpdate sizes = slots(4, [](GroupUpdate& update) {
-        update.Move(1, GroupLocalAt(0.0, 0.0, 0.0));
+        update.Place(1, GroupLocalAt(0.0, 0.0, 0.0));
         update.generations.Clear();
     });
     expect("a value array does not match its slot array", sizes.View());
@@ -329,9 +329,9 @@ TEST(RenderInstanceGroup_RejectsWrongTargets) {
     CHECK(bench.scene.ContractViolations() == 2);
 
     GroupUpdate first(bench.allocator, LineScene::Id, GroupValues(4));
-    first.Move(0, GroupLocalAt(5.0, 0.0, 0.0));
+    first.Place(0, GroupLocalAt(5.0, 0.0, 0.0));
     GroupUpdate second(bench.allocator, LineScene::Id, GroupValues(4));
-    second.Move(0, GroupLocalAt(9.0, 0.0, 0.0));
+    second.Place(0, GroupLocalAt(9.0, 0.0, 0.0));
     const RenderInstanceGroupUpdate both[] = {first.View(), second.View()};
     SceneChangeList changes;
     changes.instanceGroupUpdates = both;
@@ -404,7 +404,7 @@ TEST(RenderInstanceGroup_ShapeFrameFollowsShape) {
     CHECK(bench.scene.ShapeFrame(0) == shape && bench.scene.DirtyRows().Size() == 1);
 
     GroupUpdate moved(bench.allocator, LineScene::Id, GroupValues(4, 1));
-    moved.Move(0, GroupLocalAt(1.0, 0.0, 0.0));
+    moved.Place(0, GroupLocalAt(1.0, 0.0, 0.0));
     REQUIRE(bench.ApplyUpdate(moved.View()));
     CHECK(bench.scene.ShapeFrame(0) == bench.frame);
 }

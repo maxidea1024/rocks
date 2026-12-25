@@ -10287,7 +10287,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // GPU 인스턴스 culling 입력(27.4절 RS4b): view 항목 범위·항목마다 묶음 시작, 판정 후보(GPU
         // Scene 행 | 늘 보임 — WPO 인스턴스와 GPU 행이 없는 행), 후보 마커. Polyte로 그리는 행은
         // 자기 culling이 있다.
-        const Span<const uint32> meshRows = view.MeshRows();
+        const DrawRows meshRows = view.MeshRows();
+        const uint32 meshCandidates = CountCandidates(*renderScene, meshRows);
         InstanceCullingInputs culling;
         culling.sceneData = instanceDataView.Value();
         culling.indices = instanceIndicesView.Value();
@@ -10304,7 +10305,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 지형 항목은 메시 목록들 바로 뒤에 있다(45.2.12절 TNR1d1 — 묶음마다 항목 하나).
             const Span<const TerrainDrawItem> terrainItems = view.terrainDraws.View();
             const InstanceCullRange range = FindInstanceCullRange(lists, terrainItems);
-            const usize candidateCount = meshRows.Size() + view.terrainCullRows.Size();
+            const usize candidateCount = usize{meshCandidates} + view.terrainCullRows.Size();
             culling.entryBegin = range.begin;
             culling.entryCount = range.count;
             // view 묶음은 InstanceIndices에 이어 붙는다(Renderer::BuildViews — view마다 이 목록들과
@@ -10327,16 +10328,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             FillInstanceCullStarts(range, lists, terrainItems,
                                    Span<uint32>(starts.Value().Data(), culling.entryCount));
-            for (usize index = 0; index < meshRows.Size(); ++index) {
-                const uint32 row = meshRows[index];
-                const uint32 gpuRow = gpuScene->GpuRowOf(row);
-                const bool always = gpuRow == NoGpuSceneRow || renderScene->OcclusionExempt(row);
-                rows.Value()[index] = (gpuRow == NoGpuSceneRow ? 0u : gpuRow) |
-                                      (always ? InstanceCullAlwaysVisibleBit : 0u);
-            }
-
+            FillInstanceCullCandidates(*renderScene, *gpuScene, meshRows,
+                                       Span<uint32>(rows.Value().Data(), meshCandidates));
             for (usize index = 0; index < view.terrainCullRows.Size(); ++index) {
-                rows.Value()[meshRows.Size() + index] = view.terrainCullRows[index];
+                rows.Value()[meshCandidates + index] = view.terrainCullRows[index];
             }
 
             auto startsView = UploadUintBuffer(
@@ -17335,7 +17330,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                             view.view.renderPath == RenderPath::Deferred && !view.view.wireframe;
                         if (auto collected = CollectPolyteFallbacks(
                                 {renderScene, gpuScene, &renderer_->Meshes(), &renderer_->Polyte(),
-                                 view.MeshRows(), drawsPolyte},
+                                 view.MeshRows().rows, drawsPolyte},
                                 polyteFallbacks);
                             !collected) {
                             return collected;

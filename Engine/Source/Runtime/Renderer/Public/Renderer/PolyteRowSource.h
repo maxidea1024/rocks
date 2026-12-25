@@ -38,6 +38,9 @@ public:
     // Polyte로 그리는 행의 GPU Scene 행이다. 보통 메시로 그리면 NoGpuSceneRow다.
     uint32 GpuRowOf(uint32 sceneRow) const noexcept;
 
+    // GpuScene::HasAllRows다.
+    bool HasAllGpuRows(uint32 sceneRow) const noexcept;
+
     // 보통 메시로 그리는 이유다. None일 때만 GpuRowOf가 행을 준다.
     PolyteFallbackReason FallbackReasonOf(uint32 sceneRow) const noexcept;
 

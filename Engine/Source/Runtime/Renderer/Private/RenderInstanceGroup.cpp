@@ -498,8 +498,7 @@ void RenderInstanceGroup::Reset() noexcept {
     localBounds_ = RenderLocalBounds{};
 }
 
-const RenderInstanceGroup::PreviousMatrix*
-RenderInstanceGroup::FindPrevious(uint32 slot) const noexcept {
+usize RenderInstanceGroup::FirstPreviousFrom(uint32 slot) const noexcept {
     usize low = 0;
     usize high = previous_.Size();
     while (low < high) {
@@ -511,7 +510,13 @@ RenderInstanceGroup::FindPrevious(uint32 slot) const noexcept {
         }
     }
 
-    return low < previous_.Size() && previous_[low].slot == slot ? &previous_[low] : nullptr;
+    return low;
+}
+
+const RenderInstanceGroup::PreviousMatrix*
+RenderInstanceGroup::FindPrevious(uint32 slot) const noexcept {
+    const usize at = FirstPreviousFrom(slot);
+    return at < previous_.Size() && previous_[at].slot == slot ? &previous_[at] : nullptr;
 }
 
 const RenderInstanceMatrix& RenderInstanceGroup::PreviousLocal(uint32 slot) const noexcept {
@@ -525,6 +530,30 @@ const RenderInstanceMatrix& RenderInstanceGroup::PreviousLocal(uint32 slot) cons
 
 bool RenderInstanceGroup::IsMoving(uint32 slot) const noexcept {
     return HasMoving() && !SameMatrix(PreviousLocal(slot), locals_[slot]);
+}
+
+uint64 RenderInstanceGroup::MovingMask(uint32 chunk) const noexcept {
+    const uint32 firstSlot = chunk * InstanceChunkSlots;
+    uint64 moving = 0;
+    if (previousAll_) {
+        for (uint64 left = occupied_[chunk]; left != 0; left &= left - 1) {
+            const uint32 bit =
+                static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(left));
+            const uint32 slot = firstSlot + bit;
+            moving |= SameMatrix(previousLocals_[slot], locals_[slot]) ? 0 : uint64{1} << bit;
+        }
+
+        return moving;
+    }
+
+    for (usize at = FirstPreviousFrom(firstSlot);
+         at < previous_.Size() && previous_[at].slot - firstSlot < InstanceChunkSlots; ++at) {
+        const uint32 slot = previous_[at].slot;
+        moving |=
+            SameMatrix(previous_[at].local, locals_[slot]) ? 0 : uint64{1} << (slot - firstSlot);
+    }
+
+    return moving & occupied_[chunk];
 }
 
 void RenderInstanceGroup::UpdateBounds(const RenderLocalBounds& meshBounds,

@@ -126,7 +126,7 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 - 정점 셰이더: 화면과 그림자의 모든 pass가 부른다. 뺄 인스턴스의 정점은 모두 clip 공간 밖의 같은 점 (2, 2, 2, 1)로 내보낸다. 한 인스턴스의 정점은 모두 같은 답을 얻으므로 삼각형이 통째로 사라진다. NaN은 쓰지 않는다(빠른 수학을 켠 셰이더 컴파일러마다 다르다). HZB가 없는 장치에서도 화면이 같다. **화면을 정하는 것은 이 판정 하나다.** 나머지 둘은 일을 줄일 뿐이다.
 - HZB 단계: candidate 판정에서 같은 셰이더 함수(`InstanceDrawDistance.rsh`)로 뺀다.
 
-view의 거리 배율은 `ViewConstants`의 빈 스칼라 하나(`instanceDrawDistanceScale`)에 담는다. 0이면 거리로 자르지 않는다(직교 view). 새 float4를 더하지 않는다: GLES compute의 uniform 상한에 여유가 적다. VCT 복셀화와 Radia 카드 capture는 거리로 버리지 않는다(화면 카메라와 무관하다).
+view의 거리 배율은 `ViewConstants`의 빈 스칼라 하나(`instanceDrawDistanceScale`)에 담는다. 음수면 거리로 자르지 않는다(직교 view). 새 float4를 더하지 않는다: GLES compute의 uniform 상한에 여유가 적다. VCT 복셀화와 Radia 카드 capture는 거리로 버리지 않는다(화면 카메라와 무관하다).
 
 **그림자.** cascade와 local 그림자도 같은 chunk 판정을 쓴다. 거리는 그림자를 쓰는 view의 카메라로 잰다. 그림자 view 상수에 `cullCameraCount`와 `cullCameras[4]`(위치와 거리 배율)를 더한다. 하나라도 범위 안이면 남긴다(지금 `ShadowCasterInDrawDistance`와 같은 뜻). 수가 0이면 거리로 버리지 않는다.
 
@@ -141,12 +141,13 @@ view의 거리 배율은 `ViewConstants`의 빈 스칼라 하나(`instanceDrawDi
 
 **그림자 캐시.** 캐시에 담는 깊이는 카메라에 따라 달라지면 안 된다.
 - 거리 제한(끝, 최소)과 fade가 없고, `mobility`가 Movable이 아니고, 켜진 WPO가 없는 묶음은 정적 caster다. 서명은 낱개 행과 같은 `ShapeFrame`과 `MaterialRevision`이다. 묶음 갱신이 모양을 바꾸면 `ShapeFrame`이, random이나 custom data를 바꾸면 `MaterialRevision`이 오른다(RSI1). 정적 caster는 그림자와 겹친 chunk를 모두 그린다. 겹침은 광원과 묶음에만 달렸으므로 서명이 같으면 고른 chunk도 같다.
+- GPU 행을 기다리는 물체(낱개도)는 그동안 움직이는 caster다. 버퍼가 느는 프레임에 캐시가 그 물체 없이 굳지 않는다.
 - 그 밖의 묶음은 움직이는 caster다. 프레임마다 캐시 위에 다시 그린다. grass가 여기에 든다. 비용은 chunk 판정이 줄인다. fade도 거리 제한처럼 보는 까닭: 머티리얼이 `PerInstanceFadeAmount`를 opacity mask에 쓰면 깊이가 카메라에 달린다.
 
 **묶음 만들기**(`InstanceBatches`). 입력은 `DrawRows { rows, instances }`다. `instances`는 위의 `VisibleInstances`이고, 행 목록만 있는 곳은 비운다. 묶음 행은 보이는 chunk의 bit를 돌며 `InstanceIndices`에 GPU 행(`firstRow` + 자리)을 쓴다. 그 묶음이 아직 갖지 못한 GPU 행의 자리는 건너뛴다(55.4절 "그 사이").
 
 - **부호.** 한 묶음은 (메시, section, 머티리얼, 부호)마다 instanced draw 하나다. 음수 scale 인스턴스가 섞이면 둘이고, 음수 쪽은 앞뒤를 뒤집은 cull 상태로 그린다. 양면(cull 없음)이면 나누지 않는다. 행의 그리기 항목에 primitive의 부호가 이미 들어 있으므로 여기서는 local 부호 bit만 본다. 그림자를 포함한 모든 pass가 같다. 메시와 머티리얼이 같은 다른 컴포넌트, 낱개 메시와도 합쳐진다.
-- **candidate 번호.** 행의 첫 번호 + 그 묶음의 보이는 인스턴스 안 순번이다. 순번은 pass와 무관하다(움직인 것만 그리는 velocity도 depth와 같은 번호를 쓴다). 낱개 행은 번호 하나다. 지형 candidate는 전체 수 뒤에서 시작한다. `RendererGpu`는 같은 순서로 candidate마다 GPU 행을 적는다. 순서를 정하는 함수는 하나다(`ForEachCandidate`).
+- **candidate 번호.** 행의 첫 번호 + 그 묶음의 보이는 인스턴스 안 순번이다. 순번은 pass와 무관하다(움직인 것만 그리는 velocity도 depth와 같은 번호를 쓴다). 낱개 행은 번호 하나다. 지형 candidate는 전체 수 뒤에서 시작한다. `RendererGpu`는 같은 순서로 candidate마다 GPU 행을 적는다. 둘 다 행의 후보 수를 `CandidatesOfRow`로 센다.
 
 **index 버퍼.** `InstanceIndices`는 버퍼 하나이고 프레임마다 필요한 크기로 만든다. 상한은 장치의 `texelBufferElements`다. 전에는 상한을 넘은 묶음을 통째로 건너뛰었다. 합쳐진 grass 전체가 사라질 수 있으므로 들어가는 데까지 그리고 자른다. 돌려주는 값은 건너뛴 묶음 수가 아니라 **그리지 못한 인스턴스 수**이고, 렌더러가 Error에 그 수와 상한을 적는다. 여러 page로 나누지 않는다(MRD38). candidate 번호는 28 bit다. 보이는 인스턴스가 그 수를 넘을 수 없다(`render.gpu_scene.max_instances`의 상한이 그 아래다).
 

@@ -80,7 +80,7 @@ TEST(GpuScene_GroupTakesOneRange) {
     // 자리 하나만 바꾸면 행 하나만 올린다. 멈춘 다음 프레임에 한 번 더 올린다.
     const uint64 uploaded = bench.uploadedRows;
     GroupUpdate update(bench.allocator, GroupId(0), GroupValues(70, 5));
-    update.Move(40, GroupLocalAt(1.0, 0.0, 0.0));
+    update.Place(40, GroupLocalAt(1.0, 0.0, 0.0));
     REQUIRE(bench.ApplyUpdate(update.View()));
     CHECK(bench.uploadedRows == uploaded + 1 && bench.gpu.GroupRowsOf(0).first == 0);
     REQUIRE(Idle(bench));
@@ -258,7 +258,7 @@ TEST(GpuScene_BufferGrowsOverTwoFrames) {
 
     // 묶음 0이 크게 자라는 프레임에 옛 구간의 자리도 움직인다.
     GroupUpdate grow(bench.allocator, GroupId(0), GroupValues(1000));
-    grow.Move(5, GroupLocalAt(-5.0, 0.0, 0.0));
+    grow.Place(5, GroupLocalAt(-5.0, 0.0, 0.0));
     for (uint32 slot = 64; slot < 1000; ++slot) {
         grow.Spawn(slot, GroupLocalAt(100.0 * slot, 0.0, 0.0));
     }
@@ -270,7 +270,7 @@ TEST(GpuScene_BufferGrowsOverTwoFrames) {
 
     // 다음 프레임에 다른 묶음의 자리가 움직여도 새 버퍼에 모든 행이 지금 값으로 있다.
     GroupUpdate other(bench.allocator, GroupId(1), GroupValues(64));
-    other.Move(63, GroupLocalAt(-63.0, 0.0, 0.0));
+    other.Place(63, GroupLocalAt(-63.0, 0.0, 0.0));
     REQUIRE(bench.ApplyUpdate(other.View()));
     CHECK(bench.bufferRows >= before + 1000 && bench.bufferRows == bench.gpu.Capacity());
     CHECK(bench.gpu.GroupRowsOf(0).count >= 1000 && bench.gpu.WaitingRows().IsEmpty());

@@ -1,5 +1,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <RenderData/SceneChangeList.h>
+#include <Renderer/InstanceVisibility.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/ShadowCasterLists.h>
@@ -66,8 +67,15 @@ bool AnyViewDrawsPolyte(Span<const RenderViewResult> views) noexcept {
 }
 
 bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {
-    return (scene.Flags(row) & RenderInstanceMovable) != 0 ||
-           scene.Kind(row) != RenderInstanceKind::StaticMesh || scene.WorldOffsetActive(row);
+    if ((scene.Flags(row) & RenderInstanceMovable) != 0 || scene.WorldOffsetActive(row)) {
+        return true;
+    }
+
+    // 인스턴스 묶음은 깊이가 카메라에 달라지지 않을 때만 정적이다(55.5절). 자리를 바꾸면 행의
+    // ShapeFrame이 올라 캐시를 다시 그린다.
+    const RenderInstanceGroup* group = scene.InstanceGroup(row);
+    return group != nullptr ? DependsOnViewDistance(group->Values())
+                            : scene.Kind(row) != RenderInstanceKind::StaticMesh;
 }
 
 bool ShadowCasterInDrawDistance(const Vec3d& origin, const DrawDistanceRange& range,
@@ -127,7 +135,8 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
         const RenderLightDesc& sun = lights.Desc(*directionalRow);
         Array<ShadowCandidate> objects(*allocator_);
         for (uint32 row = 0; row < scene.RowCount(); ++row) {
-            if (!scene.IsRowAlive(row) || !CastsObjectShadow(scene.Flags(row))) {
+            if (!scene.IsRowAlive(row) || !CastsObjectShadow(scene.Flags(row)) ||
+                !scene.HasInstances(row)) {
                 continue;
             }
 
@@ -352,9 +361,12 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     Array<uint32> pointCandidates(*allocator_);
     const PolyteRowSource polyteRows(scene, gpuScene, meshes_, polyte_);
     ShadowCasterLists casters(*allocator_, scene, polyteRows);
+    VisibleInstances casterInstances[] = {VisibleInstances(*allocator_),
+                                          VisibleInstances(*allocator_)};
     for (uint32 row = 0; row < scene.RowCount(); ++row) {
         const uint32 flags = scene.Flags(row);
-        if (scene.IsRowAlive(row) && (flags & RenderInstanceCastShadow) != 0) {
+        if (scene.IsRowAlive(row) && (flags & RenderInstanceCastShadow) != 0 &&
+            scene.HasInstances(row)) {
             if (auto pushed = candidates.TryPushBack(row); !pushed) {
                 return pushed;
             }
@@ -363,7 +375,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
     uint32 pointRow = 0;
     bool pointReady = false;
-    uint32 skipped = 0;
+    uint32 undrawn = 0;
     if (auto reserved = shadows_.ranges.TryResize(shadows_.views.Size()); !reserved) {
         return reserved;
     }
@@ -452,6 +464,16 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             }
         }
 
+        // 묶음은 이 그림자에 닿는 chunk만 그린다(55.5절).
+        for (usize part = 0; part < 2; ++part) {
+            if (auto selected =
+                    SelectShadowInstances(scene, setup, distanceViews, casters.Meshes(part != 0),
+                                          *scheduler_, *allocator_, casterInstances[part]);
+                !selected) {
+                return selected;
+            }
+        }
+
         if (auto appended = casters.AppendPolyte(shadows_, range); !appended) {
             return appended;
         }
@@ -476,7 +498,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         const auto append = [&](MeshPass pass, uint32& offset, uint32& count,
                                 uint32& staticCount) noexcept -> Result<void> {
             offset = static_cast<uint32>(shadows_.batches.Size());
-            const Span<const uint32> parts[] = {casters.Meshes(false), casters.Meshes(true)};
+            const DrawRows parts[] = {DrawRows(casters.Meshes(false), &casterInstances[0]),
+                                      DrawRows(casters.Meshes(true), &casterInstances[1])};
             for (usize part = 0; part < 2; ++part) {
                 auto appended =
                     AppendInstanceBatches(scene, gpuScene, parts[part], pass, maxInstanceIndices_,
@@ -486,7 +509,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                     return Result<void>::Failure(appended.Error());
                 }
 
-                skipped += appended.Value();
+                undrawn += appended.Value();
                 if (part == 0) {
                     staticCount = static_cast<uint32>(shadows_.batches.Size()) - offset;
                 }
@@ -696,17 +719,18 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     }
 
     lastShadowOverLimit_ = overLimit;
-    skippedBatches_ += skipped;
-    // 그림자 묶음 생략은 수가 바뀔 때 한 번 알린다(view 묶음을 먼저 만들어 view 그리기는 밀리지
-    // 않는다).
-    if (skipped != lastShadowSkipped_ && skipped > 0) {
-        Log::Error(LogRenderer,
-                   "InstanceIndices exceed {Limit} entries: {Skipped} shadow draw batches were not "
-                   "drawn this frame",
-                   maxInstanceIndices_, skipped);
+    undrawnInstances_ += undrawn;
+    // 그리지 못한 그림자 인스턴스는 수가 바뀔 때 한 번 알린다(view 묶음을 먼저 만들어 view 그리기는
+    // 밀리지 않는다).
+    if (undrawn != lastShadowUndrawn_ && undrawn > 0) {
+        Log::Error(
+            LogRenderer,
+            "InstanceIndices exceed {Limit} entries: {Count} shadow instances were not drawn "
+            "this frame",
+            maxInstanceIndices_, undrawn);
     }
 
-    lastShadowSkipped_ = skipped;
+    lastShadowUndrawn_ = undrawn;
     // capture 묶음의 강등·생략은 화면 그림자와 따로 알린다(53.3절).
     ShadowAtlasStats capture;
     for (usize group = 1; group < shadows_.groups.Size(); ++group) {

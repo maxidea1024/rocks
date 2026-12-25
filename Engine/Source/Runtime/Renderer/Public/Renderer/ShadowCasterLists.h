@@ -32,7 +32,8 @@ public:
     // usePolyte가 거짓이면 모두 보통 메시다. 오류: 할당 실패.
     Result<void> Begin(bool split, bool usePolyte) noexcept;
 
-    // 물체를 넣는다. 나누는 view의 정적 물체면 서명을 signatures 뒤에 붙인다. 오류: 할당 실패.
+    // 물체를 넣는다. GPU Scene 행을 기다리는 물체는 움직이는 물체로 본다. 나누는 view의 정적 물체면
+    // 서명을 signatures 뒤에 붙인다. 오류: 할당 실패.
     Result<void> Add(uint32 row, Array<ShadowStaticCaster>& signatures) noexcept;
 
     // 보통 메시로 그리는 행이다. 나누지 않는 view는 모두 정적 몫에 있다.

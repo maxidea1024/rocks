@@ -24,6 +24,10 @@ PolyteRowSource::PolyteRowSource(const RenderScene& scene, const GpuScene& gpuSc
     }
 }
 
+bool PolyteRowSource::HasAllGpuRows(uint32 sceneRow) const noexcept {
+    return gpuScene_->HasAllRows(*scene_, sceneRow);
+}
+
 uint32 PolyteRowSource::GpuRowOf(uint32 sceneRow) const noexcept {
     return FallbackReasonOf(sceneRow) == PolyteFallbackReason::None ? gpuScene_->GpuRowOf(sceneRow)
                                                                     : NoGpuSceneRow;

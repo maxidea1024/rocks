@@ -56,7 +56,7 @@ inline bool SameLocal(const render::RenderInstanceMatrix& left,
 // 묶음 갱신 하나의 배열을 갖는다.
 //
 //   GroupUpdate update(allocator, GroupId(0), values);
-//   update.Move(3, GroupLocalAt(100, 0, 0));           // 표시 없음 = 이어지는 이동
+//   update.Place(3, GroupLocalAt(100, 0, 0));           // 표시 없음 = 이어지는 이동
 //   update.Spawn(4, GroupLocalAt(200, 0, 0), 0.5f);    // 새 인스턴스
 //   changes.instanceGroupUpdates = Span<const RenderInstanceGroupUpdate>(&update.View(), 1);
 struct GroupUpdate {
@@ -67,8 +67,8 @@ struct GroupUpdate {
           customSlots(allocator), customData(allocator), emptied(allocator) {
     }
 
-    void Move(uint32 slot, const render::RenderInstanceMatrix& local, uint8 slotFlags = 0,
-              uint32 generation = 1) noexcept {
+    void Place(uint32 slot, const render::RenderInstanceMatrix& local, uint8 slotFlags = 0,
+               uint32 generation = 1) noexcept {
         Push(slots, slot);
         Push(transforms, local);
         Push(flags, slotFlags);
@@ -77,7 +77,7 @@ struct GroupUpdate {
 
     void Spawn(uint32 slot, const render::RenderInstanceMatrix& local, float random = 0.0f,
                uint32 generation = 1) noexcept {
-        Move(slot, local, render::RenderInstanceSlotReset, generation);
+        Place(slot, local, render::RenderInstanceSlotReset, generation);
         Push(randomSlots, slot);
         Push(randoms, random);
     }

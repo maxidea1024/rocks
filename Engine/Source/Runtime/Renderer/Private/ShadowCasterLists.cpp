@@ -25,7 +25,9 @@ Result<void> ShadowCasterLists::Begin(bool split, bool usePolyte) noexcept {
 }
 
 Result<void> ShadowCasterLists::Add(uint32 row, Array<ShadowStaticCaster>& signatures) noexcept {
-    const bool moving = split_ && ShadowCasterOftenMoving(*scene_, row);
+    // GPU 행을 기다리는 물체는 다음 프레임에 나타난다. 캐시에 담으면 빠진 채로 남는다.
+    const bool moving =
+        split_ && (ShadowCasterOftenMoving(*scene_, row) || !source_->HasAllGpuRows(row));
     const uint32 gpuRow = usePolyte_ ? source_->GpuRowOf(row) : NoGpuSceneRow;
     const bool polyte = gpuRow != NoGpuSceneRow;
     uint32 value = row;

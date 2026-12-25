@@ -222,7 +222,7 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
     const Mat4d viewToClip = views.IsEmpty() ? Mat4d::Identity() : views[0].view.viewToClip;
     particles_.BeginView(
         ParticleSortView{sortOrigin, Vec3d(1.0, 0.0, 0.0), false, lodDistanceFactor, viewToClip});
-    uint32 skipped = 0;
+    uint32 undrawn = 0;
     for (usize index = 0; index < translucentShadows_.shadows.Size(); ++index) {
         const TranslucentShadowSetup& setup = translucentShadows_.shadows[index];
         TranslucentShadowBatches& range = translucentShadows_.ranges[index];
@@ -249,11 +249,11 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
             return Result<void>::Failure(appended.Error());
         }
 
-        skipped += appended.Value();
+        undrawn += appended.Value();
         range.count = static_cast<uint32>(translucentShadows_.batches.Size()) - range.offset;
     }
 
-    skippedBatches_ += skipped;
+    undrawnInstances_ += undrawn;
     if (auto tables = AppendTranslucentShadowTables(lights); !tables) {
         return tables;
     }

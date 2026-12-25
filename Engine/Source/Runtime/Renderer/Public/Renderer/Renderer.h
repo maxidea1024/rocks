@@ -300,7 +300,8 @@ inline constexpr uint32 MaxPolyteShadowViews = 2048;
 
 // 그림자 캐시에서 자주 움직이는 물체인가다(43.5c절 BW3a — UE often moving: Mobility Movable ∨ 캐시
 // 후보 아님). RenderInstanceMovable, skinned 인스턴스, 켜진 WPO 머티리얼 section이 있는 행
-// (RenderScene::WorldOffsetActive)이면 참이다. row는 살아 있는 행이다.
+// (RenderScene::WorldOffsetActive), 거리에 따라 달라지는 인스턴스 묶음(DependsOnViewDistance —
+// 55.5절)이면 참이다. row는 살아 있는 행이다.
 ROCKS_RENDERER_API bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept;
 
 // atlas 하나를 나눠 쓰는 그림자 묶음이다(53.3절 — RS-T19). 묶음 0은 화면 view들이고 capture view는
@@ -386,18 +387,19 @@ struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
         : localFogVolumes(allocator), heterogeneousVolumes(allocator),
           heterogeneousVolumeShadows(allocator), lightShaftBlooms(allocator),
-          visibleRows(allocator), polyte(allocator), polyteLists(allocator), batches(allocator),
-          velocityBatches(allocator), materialVelocityBatches(allocator),
-          motionVectorOffsetBatches(allocator), materialDepthBatches(allocator),
-          baseBatches(allocator), skyBatches(allocator), translucentBatches(allocator),
-          distortionBatches(allocator), translucentVelocityBatches(allocator),
-          radiaFrontLayerBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
-          customDepthBatches(allocator), volumetricFogVoxelizeBatches(allocator),
-          hitProxyBatches(allocator), selectionBatches(allocator), lights(allocator),
-          lightGrid(allocator), translucencyLights(allocator), simpleElements(allocator),
-          hitProxyElements(allocator), visibleTerrain(allocator), terrainCullRows(allocator),
-          terrainLods(allocator), terrainDraws(allocator), terrainBatchDraws(allocator),
-          postMaterials(allocator), postMaterialConstants(allocator) {
+          visibleRows(allocator), visibleInstances(allocator), polyte(allocator),
+          polyteLists(allocator), batches(allocator), velocityBatches(allocator),
+          materialVelocityBatches(allocator), motionVectorOffsetBatches(allocator),
+          materialDepthBatches(allocator), baseBatches(allocator), skyBatches(allocator),
+          translucentBatches(allocator), distortionBatches(allocator),
+          translucentVelocityBatches(allocator), radiaFrontLayerBatches(allocator),
+          waterBatches(allocator), wireframeBatches(allocator), customDepthBatches(allocator),
+          volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
+          selectionBatches(allocator), lights(allocator), lightGrid(allocator),
+          translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
+          visibleTerrain(allocator), terrainCullRows(allocator), terrainLods(allocator),
+          terrainDraws(allocator), terrainBatchDraws(allocator), postMaterials(allocator),
+          postMaterialConstants(allocator) {
     }
 
     RenderView view;
@@ -490,6 +492,8 @@ struct RenderViewResult {
     SkyAtmosphereConstants skyAtmosphereConstants;
     // 보이는 장면 행(오름차순)이다.
     Array<uint32> visibleRows;
+    // visibleRows의 인스턴스 묶음 가운데 보이는 chunk다(55.5절).
+    VisibleInstances visibleInstances;
     // visibleRows를 나눈 것이다(Docs/Design/Polyte 5.1.1절). Polyte로 그리는 인스턴스가 없으면
     // 비었다.
     PolyteViewRows polyte;
@@ -497,10 +501,16 @@ struct RenderViewResult {
     // customDepthBatches, hitProxyBatches, selectionBatches에 없다.
     PolyteListRows polyteLists;
 
+    // 이 view가 그리는 행 전부와 묶음의 보이는 부분이다.
+    DrawRows VisibleDrawRows() const noexcept {
+        return DrawRows(visibleRows.View(), &visibleInstances);
+    }
+
     // depth prepass, velocity, base pass를 보통 메시로 그리는 행이다. 이 pass들의 간추리기 후보
-    // 번호는 이 목록 안의 번호다.
-    Span<const uint32> MeshRows() const noexcept {
-        return polyte.candidates.IsEmpty() ? visibleRows.View() : polyte.meshRows.View();
+    // 번호는 이 목록에서 센다(CandidatesOfRow).
+    DrawRows MeshRows() const noexcept {
+        return DrawRows(polyte.candidates.IsEmpty() ? visibleRows.View() : polyte.meshRows.View(),
+                        &visibleInstances);
     }
 
     // depth prepass 묶음이다(offset은 Renderer::InstanceIndices() 안).
@@ -696,9 +706,9 @@ public:
         return sceneConstants_;
     }
 
-    // 지금까지 InstanceIndices 상한 때문에 건너뛴 묶음 수다.
-    uint64 SkippedInstanceBatches() const noexcept {
-        return skippedBatches_;
+    // 지금까지 InstanceIndices 상한 때문에 그리지 못한 인스턴스 수다(pass마다 센다).
+    uint64 UndrawnInstances() const noexcept {
+        return undrawnInstances_;
     }
 
     const RenderMeshTable& Meshes() const noexcept {
@@ -1123,7 +1133,7 @@ private:
                                              bool allowed, RenderViewResult& result) noexcept;
     Result<void> AppendEditorBatches(const RenderScene& scene, const GpuScene& gpuScene,
                                      RenderViewResult& result, bool reflectionCapture,
-                                     uint32& skipped) noexcept;
+                                     uint32& undrawn) noexcept;
     // 메시를 표에 넣고 거리장을 스트리밍에 준다. consumed는 처리한 추가 수다(그 거리장 소스는
     // 스트리밍이 갖거나 여기서 놓았다 — 남은 추가의 소스는 ApplyFrame이 놓는다). 오류: 할당 실패.
     Result<void> AddMeshes(const SceneChangeList& changes, usize& consumed) noexcept;
@@ -1151,7 +1161,7 @@ private:
     void BuildSkyCloudCaptureFaces(const RenderScene& scene) noexcept;
     // 장면 capture sky를 찍는 프레임이면 face view 6개를 덧붙인다(반사 capture view 앞).
     Result<void> AddSkyLightCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
-                                         uint64 frame, uint32& skipped) noexcept;
+                                         uint64 frame, uint32& undrawn) noexcept;
     // 그림자 프레임을 만든다(26.2–26.5절 — RendererShadows.cpp).
     // view마다 단순 요소 정점을 만든다(39.5a절 RS13a — BuildViews 뒤).
     void BuildSimpleElements(const RendererFramePacket& packet) noexcept;
@@ -1195,7 +1205,7 @@ private:
     Result<void> AddViewResult(const RenderScene& scene, const GpuScene& gpuScene, uint64 frame,
                                const RenderView& view, bool historyReset,
                                const RenderView& previous, ViewCaptureKind capture,
-                               uint32& skipped) noexcept;
+                               uint32& undrawn) noexcept;
     // 반사 capture 계획과 프레임 값(30.3절 RS7b2)이다.
     Result<void> PlanReflectionCaptures(RenderScene& scene, Span<const ViewDesc> views) noexcept;
     // 장면 rect light의 source texture를 모아 atlas 배치와 광원 행 → 슬롯 테이블을 만든다(32.14.5절
@@ -1220,7 +1230,7 @@ private:
     bool FirstLightFunctionReport(RenderMaterialId material) noexcept;
     // 계획의 capture마다 face view 6개를 덧붙인다.
     Result<void> AddReflectionCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
-                                           uint64 frame, uint32& skipped) noexcept;
+                                           uint64 frame, uint32& undrawn) noexcept;
     bool CheckView(const RendererFramePacket& packet, usize index) noexcept;
     ViewHistoryEntry* FindHistory(RenderSceneId scene, ViewId view) noexcept;
     void PruneHistory(const RenderScene& scene) noexcept;
@@ -1300,7 +1310,7 @@ private:
     bool lightGridRaiseLogged_ = false;
     // local 광원을 상한으로 잘랐음을 알렸는가(Warning 한 번 — 24.4절)다.
     bool lightGridDropLogged_ = false;
-    uint64 skippedBatches_ = 0;
+    uint64 undrawnInstances_ = 0;
     // view 결과는 프레임 사이에 다시 쓴다(가시 목록 용량 유지).
     Array<RenderViewResult> views_;
     usize viewCount_ = 0;
@@ -1410,7 +1420,7 @@ private:
     // capture 묶음 atlas 넘침을 알렸는가(렌더러마다 Warning 한 번 — 53.3절)다.
     bool captureShadowOverflowLogged_ = false;
     // 직전 프레임의 그림자 묶음 생략 수다(InstanceIndices 상한 — 바뀔 때 Error 한 번).
-    uint32 lastShadowSkipped_ = 0;
+    uint32 lastShadowUndrawn_ = 0;
     // 직전 프레임의 광원 데이터 상한으로 뺀 그림자 수다(바뀔 때 Warning 한 번).
     uint32 lastShadowOverLimit_ = 0;
     // 직전 프레임의 광원 데이터 상한으로 뺀 HV 그림자 맵 수와 설정을 만들지 못한 맵 수다(바뀔 때

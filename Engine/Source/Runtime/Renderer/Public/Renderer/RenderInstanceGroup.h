@@ -127,6 +127,9 @@ public:
     // 이 프레임에 움직인 자리인가다(이전 행렬이 지금과 다르다).
     bool IsMoving(uint32 slot) const noexcept;
 
+    // chunk에서 이 프레임에 움직인 자리의 bit다(IsMoving과 같은 답이다).
+    uint64 MovingMask(uint32 chunk) const noexcept;
+
     // 이 프레임에 움직인 자리가 있을 수 있는가다.
     bool HasMoving() const noexcept {
         return previousAll_ || !previous_.IsEmpty();
@@ -187,6 +190,8 @@ private:
     void UpdateChunk(uint32 chunk, const BoxSphereBounds<double>& mesh,
                      const Mat4d& linearToWorld) noexcept;
     void MergeChunks() noexcept;
+    // previous_에서 자리 번호가 slot 이상인 첫 항목의 번호다.
+    usize FirstPreviousFrom(uint32 slot) const noexcept;
     const PreviousMatrix* FindPrevious(uint32 slot) const noexcept;
     const char* AllViolation(const RenderInstanceGroupUpdate& update) noexcept;
     const char* SlotsViolation(const RenderInstanceGroupUpdate& update) noexcept;
