@@ -19,6 +19,7 @@
 | 44.9 | 객체 단위 권한(`HasAuthority`) | NW6 |
 | 44.12 | NW4c1에서 만드는 것과 세부 | NW4 |
 | 44.13 | Actor 관찰자 여럿, Actor와 Component의 복제 필드 | NW6 |
+| 44.14 | 서버에서 받은 Actor의 수명, 시작에 실패한 Component | NW6 |
 
 ### 44.1 고정 누적 속도(5장)
 
@@ -202,6 +203,8 @@
 | ERD204 | `owner`·`instigator`·`enabled`·`hidden`은 `Actor`의 복제 필드, `enabled`는 `Component`의 복제 필드다. `owner`·`instigator`는 저장하지 않는다 | UE `AActor`와 같다. 켜짐은 UE에 없는 상태라 더한다 |
 | ERD205 | 미룬 편집 효과를 대기열에 넣지 못하면 다음 flush가 World를 모두 훑는다 | 효과를 버리면 꺼졌다고 답하는데 Tick은 도는 Actor가 남는다 |
 | ERD206 | 복제 설정의 알림은 `replication` setter의 `Apply` 한 곳에서 낸다. 함께 복제할 객체의 목록은 Actor 레코드가 갖는다 | 편집 화면에서 바꾼 것도 놓치지 않는다. 목록의 수명을 따로 돌보지 않는다 |
+| ERD207 | 서버에서 받은 Actor의 수명(`SetLifeSpan`)은 서버가 놓을 때까지(`World::ReleaseReceivedActor`) 세지 않는다. 언리얼의 권한 검사와 같다. 놓을 때 값이 있으면 그때부터 센다 |
+| ERD208 | 시작에 실패한 component를 게임이 없앤 것과 가르는 `World::DidComponentFail`. 복제가 받은 Actor의 실패를 알리는 데 쓴다 |
 
 ### 44.11 시험(완료 조건)
 
@@ -300,3 +303,15 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 - `OwnerChanged`는 `owner` setter의 `Apply`가 낸다. `SetActorOwner`, 편집 되돌리기, 재생성의 참조 교체, 복제가 모두 이 길을 지난다. Spawn 인자와 레벨 편입은 시작 전이라 바로 쓴다.
 - 복제로 받은 `owner`는 `SetActorOwner`의 고리 검사를 거치지 않는다. 그래서 소유 사슬은 `World::IsActorOwnedBy(actor, owner)`로만 걷는다. 자기부터 올라가고, 고리에 들면 거짓으로 끝난다. `SetActorOwner`와 AI 시야 판정이 이것을 쓴다.
 - `FinishSpawning`은 시작할 때 숨김·충돌·수명의 장부 사본을 필드에 맞춘다. `SpawnActorDeferred` 뒤에 필드로 바로 쓴 값이 화면에 나타나게 하려는 것이다.
+
+### 44.14 받은 Actor(NW6d4 — 게임 네트워킹 6.24절)
+
+| 함수 | 뜻 |
+| --- | --- |
+| `World::IsActorReceived(actor)` | 서버에서 복제로 받았다. 서버가 놓은 뒤에도 참이다 |
+| `World::ReleaseReceivedActor(actor)` | 서버가 복제를 끝내고 이쪽에 남겼다. 수명을 지금부터 센다. 메모리가 없으면 `OutOfMemory`이고 다시 부르면 된다 |
+| `World::DidComponentFail(component)` | 등록, `OnAwake`, Tick 설정, 외부 통로의 시작에 실패해 정리를 기다린다. 정리가 끝나면 거짓이다 |
+| `World::HoldReceivedObject`·`DropReceivedObject`·`HoldsReceivedObject` | Component가 아닌 부분을 Actor가 없어지거나 서버가 놓을 때까지 살려 둔다. World를 닫는 데 방해가 되지 않게 Actor 레코드가 갖는다 |
+
+- 재생성은 받은 표시와 놓은 표시를 함께 옮긴다. 잡아 둔 객체는 옮기지 않는다(NW15).
+- hook 안에서 게임이 component를 먼저 없앤 뒤 그 hook이 실패를 돌려주면 게임이 없앤 것으로 친다.
