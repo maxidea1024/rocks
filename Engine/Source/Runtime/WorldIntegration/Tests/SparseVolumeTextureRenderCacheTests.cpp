@@ -411,11 +411,10 @@ bool StartReady(SvtCacheRig& rig) noexcept {
 }
 
 // source의 streaming tile을 읽어 첫 byte를 준다(실패면 0).
-uint8 ReadFirstByte(SvtCacheRig& rig,
-                    render::RenderSparseVolumeTextureStreamSource& source) noexcept {
+uint8 ReadFirstByte(SvtCacheRig& rig, render::RenderStreamSource& source) noexcept {
     Array<uint8> buffer(rig.allocator);
     ReadRecord record;
-    render::RenderSparseVolumeTextureStreamRead read;
+    render::RenderStreamRead read;
     if (!buffer.TryResize(TileBytes)) {
         return 0;
     }
