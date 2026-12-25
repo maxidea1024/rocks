@@ -1407,4 +1407,43 @@ TEST(UiFramework_EditableComboBoxReturnsFocusAfterRename) {
     CHECK(bench.app.GetFocus(0).Get() == static_cast<Element*>(combo.Value()->Combo()->Combo()));
 }
 
+// 편집 콤보: 확인 버튼을 누르면 초점이 버튼으로 가는 중에 상자가 확정된다. 이름은 한 번만 알리고,
+// 다음 프레임에 초점이 콤보로 간다. 그 사이 다른 요소가 받은 초점은 빼앗지 않는다.
+TEST(UiFramework_EditableComboBoxReturnsFocusAfterTheConfirmButton) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto combo = SharedPtr<EditableComboBox>::TryMake(bench.allocator, bench.allocator,
+                                                      bench.shaper, Platform{});
+    auto other = SharedPtr<Button>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(bench.shaper && combo && other);
+    const StringView options[] = {"One"};
+    uint32 renames = 0;
+    REQUIRE(combo.Value()->Initialize(
+        {.options = options,
+         .selected = 0,
+         .fontSize = TestFontSize,
+         .onGetEditableText = EditableComboBox::EditableTextFactory::CreateLambda(
+             [](String& out) noexcept { return static_cast<bool>(out.TryAssign("One")); }),
+         .onRenamed = EditableComboBox::RenameHandler::CreateLambda(
+             [&renames](StringView, TextCommitReason) noexcept { ++renames; })}));
+    REQUIRE(bench.Make(combo.Value()));
+    REQUIRE(bench.host->TryAddChild(other.Value()));
+    other.Value()->SetVisibility(Visibility::HitTestInvisible);
+    const Element* head = combo.Value()->Combo()->Combo();
+
+    REQUIRE(combo.Value()->BeginRename() && bench.Frame());
+    const Vec2 confirm = BasicsBench::Center(*combo.Value()->ConfirmButton());
+    REQUIRE(bench.Pointer(PointerEventType::Down, confirm));
+    REQUIRE(bench.Pointer(PointerEventType::Up, confirm));
+    CHECK(!combo.Value()->IsRenaming() && renames == 1);
+    REQUIRE(bench.Frame());
+    CHECK(bench.app.GetFocus(0).Get() == head);
+
+    REQUIRE(combo.Value()->BeginRename() && bench.Frame());
+    REQUIRE(bench.Pointer(PointerEventType::Down, confirm));
+    REQUIRE(bench.app.SetFocus(0, *other.Value()) && bench.Frame());
+    CHECK(renames == 2);
+    CHECK(bench.app.GetFocus(0).Get() == other.Value().Get());
+}
+
 } // namespace rocks::ui

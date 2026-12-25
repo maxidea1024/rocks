@@ -18,6 +18,12 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
         "Programs/UiDemo/GalleryContent/Intermediate"
     ];
 
+    /// <summary>
+    /// 스캔하던 폴더가 사라져서 난 오류인지다. Windows는 지우는 중인 폴더를 열면 접근 거부를 준다. 폴더가 남아 있으면 진짜 오류이므로 false다.
+    /// </summary>
+    public static bool VanishedDuringScan(Exception error, string directory) =>
+        error is (DirectoryNotFoundException or UnauthorizedAccessException) && !Directory.Exists(directory);
+
     public static SourceSnapshot Capture(string root)
     {
         root = Path.GetFullPath(root);
@@ -90,7 +96,15 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
                         continue;
                     }
 
-                    VisitIdentities(entry);
+                    // 시험이 루트 아래 만든 임시 폴더(rocks-asset-database-* 등)는 목록을 읽은 뒤 지워질 수 있다. 없는 폴더에는
+                    // 명세도 없으므로 빼고 이어 간다. 폴더가 남아 있는데 난 오류는 그대로 던진다.
+                    try
+                    {
+                        VisitIdentities(entry);
+                    }
+                    catch (Exception error) when (VanishedDuringScan(error, entry))
+                    {
+                    }
                 }
                 else if (name.EndsWith(".rocksids.json", StringComparison.Ordinal))
                 {

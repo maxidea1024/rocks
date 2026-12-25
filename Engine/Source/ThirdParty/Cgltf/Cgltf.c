@@ -1,15 +1,13 @@
 #include <stdio.h>
 #include <string.h>
 
-// The importer provides buffer bytes directly and never invokes the default file reader.
-// Keep the upstream entry point compilable on supported CRTs without suppressing warnings.
+// The importer passes every buffer as bytes (cgltf_parse) and never calls cgltf's default file reader.
+// The reader must still compile, so opening always fails: cgltf reports cgltf_result_file_not_found
+// instead of reading a file behind the engine's file system.
 static FILE* RocksCgltfOpen(const char* path, const char* mode) {
-#if defined(_WIN32)
-    FILE* file = NULL;
-    return fopen_s(&file, path, mode) == 0 ? file : NULL;
-#else
-    return fopen(path, mode);
-#endif
+    (void)path;
+    (void)mode;
+    return NULL;
 }
 
 // Preserve the C string functions' padding and termination semantics.
