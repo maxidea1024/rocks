@@ -22,7 +22,7 @@ namespace rocks {
 
 namespace {
 
-// 칠 layer 하나의 정렬 열쇠다(info 칠 layer 표 순서, 표에 없는 것은 그 뒤 AssetId 순).
+// 칠 layer 하나의 정렬 열쇠다(info 칠 layer 테이블 순서, 테이블에 없는 것은 그 뒤 AssetId 순).
 struct TerrainWorldPaintOrder {
     usize rank = 0;
     AssetId layerInfo{};
@@ -41,7 +41,7 @@ bool TerrainWorldPaintLess(const TerrainWorldPaintOrder& left,
     return left.layerInfo.value.low < right.layerInfo.value.low;
 }
 
-// info 칠 layer 표의 자리다(없으면 표 크기 — 표 뒤에 놓인다).
+// info 칠 layer 테이블의 자리다(없으면 테이블 크기 — 그 뒤에 놓인다).
 usize TerrainWorldPaintRank(const TerrainInfo& info, const AssetId& layerInfo) noexcept {
     for (usize index = 0; index < info.LayerCount(); ++index) {
         if (info.LayerAt(index).layerInfo == layerInfo) {
@@ -52,10 +52,24 @@ usize TerrainWorldPaintRank(const TerrainInfo& info, const AssetId& layerInfo) n
     return info.LayerCount();
 }
 
+// 처음 보는 칠 layer면 ordered에 더한다.
+Result<void> TerrainWorldAddPaintOrder(const TerrainInfo& info, const AssetId& layerInfo,
+                                       Array<TerrainWorldPaintOrder>& ordered) noexcept {
+    for (const TerrainWorldPaintOrder& order : ordered) {
+        if (order.layerInfo == layerInfo) {
+            return Result<void>::Success();
+        }
+    }
+
+    return ordered.TryPushBack(
+        TerrainWorldPaintOrder{TerrainWorldPaintRank(info, layerInfo), layerInfo});
+}
+
 } // namespace
 
 Result<void> TerrainWorldOrderPaintLayers(const TerrainInfo& info,
                                           Span<const TerrainEditLayerData* const> entries,
+                                          Span<const AssetId> patched,
                                           Array<AssetId>& out) noexcept {
     out.Clear();
     Array<TerrainWorldPaintOrder> ordered(TerrainAllocator());
@@ -65,20 +79,15 @@ Result<void> TerrainWorldOrderPaintLayers(const TerrainInfo& info,
         }
 
         for (const TerrainEditLayerWeights& weights : entry->weights) {
-            bool seen = false;
-            for (const TerrainWorldPaintOrder& order : ordered) {
-                seen = seen || order.layerInfo == weights.layerInfo;
+            if (auto added = TerrainWorldAddPaintOrder(info, weights.layerInfo, ordered); !added) {
+                return added;
             }
+        }
+    }
 
-            if (seen) {
-                continue;
-            }
-
-            if (auto pushed = ordered.TryPushBack(TerrainWorldPaintOrder{
-                    TerrainWorldPaintRank(info, weights.layerInfo), weights.layerInfo});
-                !pushed) {
-                return pushed;
-            }
+    for (const AssetId& layerInfo : patched) {
+        if (auto added = TerrainWorldAddPaintOrder(info, layerInfo, ordered); !added) {
+            return added;
         }
     }
 
@@ -135,23 +144,17 @@ ErrorCode TerrainWorldFindEntry(const TerrainComponentEditData& data,
 }
 
 Result<TerrainHeightMergeLayer> TerrainWorldHeightInput(const TerrainWorldEditLayer& layer,
-                                                        const TerrainEditLayerData* entry,
+                                                        const TerrainEditLayerData& entry,
                                                         usize vertexCount,
                                                         Array<uint16>& zeroAlpha) noexcept {
-    if (entry == nullptr) {
-        TerrainHeightMergeLayer nothing;
-        nothing.visible = false;
-        return Result<TerrainHeightMergeLayer>::Success(nothing);
-    }
-
     auto alpha = terrain_merge_height_alpha::HeightAlphaInput(
-        layer.state.heightBlendMode, entry->heightAlpha.View(), vertexCount, zeroAlpha);
+        layer.state.heightBlendMode, entry.heightAlpha.View(), vertexCount, zeroAlpha);
     if (!alpha) {
         return Result<TerrainHeightMergeLayer>::Failure(alpha.Error());
     }
 
     TerrainHeightMergeLayer input;
-    input.heights = entry->heights.View();
+    input.heights = entry.heights.View();
     input.heightAlpha = alpha.Value();
     input.blendMode = layer.state.heightBlendMode;
     input.alpha = layer.state.heightAlpha;
@@ -160,7 +163,7 @@ Result<TerrainHeightMergeLayer> TerrainWorldHeightInput(const TerrainWorldEditLa
 }
 
 TerrainWeightMergeLayer TerrainWorldWeightInput(const TerrainWorldEditLayer& layer,
-                                                const TerrainEditLayerData* entry,
+                                                const TerrainEditLayerData& entry,
                                                 Span<const AssetId> ids,
                                                 Span<TerrainWeightMergePlane> row) noexcept {
     for (usize paint = 0; paint < ids.Size(); ++paint) {
@@ -168,8 +171,7 @@ TerrainWeightMergeLayer TerrainWorldWeightInput(const TerrainWorldEditLayer& lay
         // 구멍 layer는 병합이 늘 Additive·alpha 1로 섞는다(TerrainMerge::MergeWeights).
         plane.blendMode = layer.IsSubtractive(ids[paint]) ? TerrainWeightBlendMode::Subtractive
                                                           : TerrainWeightBlendMode::Additive;
-        const TerrainEditLayerWeights* const weights =
-            entry != nullptr ? entry->FindWeights(ids[paint]) : nullptr;
+        const TerrainEditLayerWeights* const weights = entry.FindWeights(ids[paint]);
         if (weights != nullptr) {
             plane.weights = weights->weights.View();
             plane.alpha = weights->alpha.View();
@@ -181,7 +183,7 @@ TerrainWeightMergeLayer TerrainWorldWeightInput(const TerrainWorldEditLayer& lay
     TerrainWeightMergeLayer input;
     input.planes = Span<const TerrainWeightMergePlane>(row.Data(), ids.Size());
     input.alpha = layer.weightAlpha;
-    input.visible = layer.state.visible && entry != nullptr;
+    input.visible = layer.state.visible;
     return input;
 }
 

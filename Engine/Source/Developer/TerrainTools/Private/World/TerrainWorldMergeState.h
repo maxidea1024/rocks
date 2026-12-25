@@ -27,6 +27,7 @@ namespace rocks {
 class TerrainCollisionSource;
 class TerrainInfo;
 class TerrainPaintLayerSource;
+class TerrainPatchSet;
 class TerrainWorldEdit;
 class TerrainWorldSubsystem;
 class World;
@@ -77,6 +78,8 @@ struct TerrainWorldMergeState {
     const TerrainComponentTexels& texels;
     // 가장자리를 맞대는 같은 LOD 그룹의 지형들이다(9.3.1절).
     const TerrainGroupNeighbors& group;
+    // 이 지형의 패치다. 보이는 패치 layer가 없으면 null이다(15.6절).
+    const TerrainPatchSet* patches = nullptr;
     Array<TerrainWorldMergeEntry> entries{TerrainAllocator()};
     HashMap<ObjectHandle, usize> indices{TerrainAllocator()};
     ErrorCode firstError = ErrorCode::None;

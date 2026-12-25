@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Edit/TerrainEditDataInternal.h"
+#include "../Patch/TerrainPatchInputs.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainWorldMergeInputs.h"
 #include "TerrainWorldMergeState.h"
@@ -252,21 +253,10 @@ void TerrainWorldMergeLogFailure(const TerrainWorldMergeState& state, usize inde
 void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
     TerrainWorldEdit& edit = state.edit;
     Array<TerrainHeightMergeLayer> layers(TerrainAllocator());
+    TerrainPatchInputs patches(state.patches);
     // alpha 평면이 없는 비Additive layer가 읽는 alpha 0 평면이다(HeightAlphaInput — 처음 필요할 때
     // 만든다).
     Array<uint16> zeroAlpha(TerrainAllocator());
-    if (auto reserved = layers.TryReserve(edit.LayerCount()); !reserved) {
-        // 높이 예약 component 모두가 처리되지 않는다(예약을 되돌린다).
-        for (usize index = 0; index < state.entries.Size(); ++index) {
-            if (HasTerrainMergeKind(state.entries[index].requested, TerrainMergeKind::Heightmap)) {
-                TerrainWorldMergeLogFailure(state, index, "heights", reserved.Error());
-            }
-        }
-
-        state.Fail(reserved.Error());
-        return;
-    }
-
     for (usize index = 0; index < state.entries.Size(); ++index) {
         TerrainWorldMergeEntry& entry = state.entries[index];
         if (!HasTerrainMergeKind(entry.requested, TerrainMergeKind::Heightmap)) {
@@ -275,22 +265,35 @@ void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
 
         TerrainComponentEditData& data = edit.EditData(index);
         layers.Clear();
+        patches.Begin(edit.ComponentKey(index), data.VertexCount());
         ErrorCode failure = ErrorCode::None;
         for (usize layerIndex = 0; layerIndex < edit.LayerCount(); ++layerIndex) {
             const TerrainWorldEditLayer& layer = edit.LayerAt(layerIndex);
+            if (!layer.state.storesData) {
+                if (auto added = patches.AddHeights(layer.state, layers); !added) {
+                    failure = added.Error();
+                    break;
+                }
+
+                continue;
+            }
+
             const TerrainEditLayerData* layerData = nullptr;
             failure = TerrainWorldFindEntry(data, layer, layerData);
             if (failure != ErrorCode::None) {
                 break;
             }
 
-            auto input = TerrainWorldHeightInput(layer, layerData, data.VertexCount(), zeroAlpha);
+            auto input = TerrainWorldHeightInput(layer, *layerData, data.VertexCount(), zeroAlpha);
             if (!input) {
                 failure = input.Error();
                 break;
             }
 
-            (void)layers.TryPushBack(input.Value());
+            if (auto added = layers.TryPushBack(input.Value()); !added) {
+                failure = added.Error();
+                break;
+            }
         }
 
         Array<uint16> merged(TerrainAllocator());
@@ -579,6 +582,12 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
     }
 
     TerrainWorldEdit& edit = opened.Value();
+    auto patches = edit.PatchesBelow(edit.LayerCount());
+    if (!patches) {
+        TerrainWorldRestoreBatch(*subsystem, terrainGuid, batch);
+        return ProcessResult::Failure(patches.Error());
+    }
+
     TerrainWorldMergeState state{
         .world = world,
         .subsystem = *subsystem,
@@ -587,6 +596,7 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
         .access = access,
         .texels = texels.Value(),
         .group = group.Value(),
+        .patches = patches.Value(),
         .entries = Array<TerrainWorldMergeEntry>(TerrainAllocator()),
         .indices = HashMap<ObjectHandle, usize>(TerrainAllocator()),
         .firstError = ErrorCode::None,

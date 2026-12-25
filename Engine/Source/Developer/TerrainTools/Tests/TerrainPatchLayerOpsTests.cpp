@@ -162,10 +162,14 @@ TEST(TerrainTools_PatchLayerDataAccess) {
 
         Array<uint16> below(TerrainAllocator());
         REQUIRE(below.TryResize(OpsVertices));
-        REQUIRE(data.ReadCombinedHeights(OpsLayerGuid(OpsUpper), whole, below.View()));
-        REQUIRE(data.ReadCombinedHeights(patches, whole, heights.View()));
+        REQUIRE(edit.Value().ReadCombinedHeights(OpsLayerGuid(OpsUpper), whole, below.View()));
+        // 패치를 넘기지 않은 읽기는 거절한다.
+        auto without = data.ReadCombinedHeights(patches, whole, heights.View());
+        REQUIRE(!without);
+        CHECK(without.Error() == ErrorCode::InvalidArgument);
+        REQUIRE(edit.Value().ReadCombinedHeights(patches, whole, heights.View()));
         CHECK(OpsSameHeights(heights, below));
-        REQUIRE(data.ReadCombinedHeights(top, whole, heights.View()));
+        REQUIRE(edit.Value().ReadCombinedHeights(top, whole, heights.View()));
         const int32 raised = static_cast<int32>(PatchTopHeight) -
                              static_cast<int32>(TerrainHeightCodec::DefaultHeight);
         for (usize vertex = 0; vertex < OpsVertices; ++vertex) {

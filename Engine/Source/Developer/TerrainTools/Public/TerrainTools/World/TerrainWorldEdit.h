@@ -17,6 +17,7 @@
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Edit/TerrainEditData.h>
 #include <TerrainTools/Edit/TerrainVertexRect.h>
+#include <TerrainTools/Patch/TerrainPatchSet.h>
 #include <TerrainTools/World/TerrainWorldEditLayer.h>
 
 namespace rocks {
@@ -124,6 +125,18 @@ public:
         return layers_[index];
     }
 
+    // 아래에서 layerCount개까지의 layer에 보이는 패치 layer가 있으면 지형의 패치를, 없으면 null을
+    // 준다. 처음 필요할 때 World에서 한 번 모아 묶음이 사는 동안 쓴다(Docs/Design/Terrain 15.5절).
+    // 포인터는 묶음을 옮기거나 놓을 때까지 유효하다. 실패는 TerrainPatchSet::Collect와 같다.
+    Result<const TerrainPatchSet*> PatchesBelow(usize layerCount) const noexcept;
+
+    // 0번 layer부터 layerGuid layer까지를 병합한 높이를 읽는다. 패치 layer의 패치까지 넣는다.
+    // 도구는 Data()의 것 대신 이것을 쓴다. 실패는 TerrainEditData::ReadCombinedHeights,
+    // PatchesBelow와 같다.
+    Result<TerrainEditAccess> ReadCombinedHeights(const Guid& layerGuid,
+                                                  const TerrainVertexRect& rect,
+                                                  Span<uint16> out) const noexcept;
+
     // 지형 정점 공간 → world 변환이다(TerrainWorldSubsystem::TerrainToWorld — 법선 scale). 열 때
     // 구하지 못했으면 NotFound다(주인이 있으므로 생기지 않는다).
     Result<Transform> Frame() const noexcept;
@@ -143,6 +156,10 @@ private:
     Array<TerrainComponentEditData*> editData_{TerrainAllocator()};
     Array<TerrainWorldEditLayer> layers_{TerrainAllocator()};
     Optional<Transform> frame_;
+    // 패치를 처음 필요할 때 모은다.
+    World* world_ = nullptr;
+    Guid terrainGuid_;
+    mutable Optional<TerrainPatchSet> patches_;
     int32 componentSizeQuads_ = 0;
 };
 

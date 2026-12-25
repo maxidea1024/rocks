@@ -36,6 +36,7 @@ class TerrainComponent;
 class TerrainProxy;
 class TerrainRegion;
 #if ROCKS_WITH_EDITOR_DATA
+class TerrainPatchComponent;
 class TerrainSplineMeshesActor;
 #endif
 
@@ -242,6 +243,18 @@ public:
         return splineMeshActors_.View();
     }
 
+    // World에 등록된 패치 모두다(15.4절 — 등록 순). 붙지 않았거나 꺼진 것도 들어 있다. 저장하지
+    // 않는 Actor의 패치는 없다. 등록과 해제가 무효로 한다.
+    Span<const ObjectHandle> Patches() const noexcept {
+        return patches_.View();
+    }
+
+    // 패치가 들고 나거나 옮겨지거나 값이 바뀔 때마다 오르는 번호다. 앞서 본 번호와 같으면 다시 볼
+    // 것이 없다.
+    uint64 PatchSerial() const noexcept {
+        return patchSerial_;
+    }
+
     // 렌더 자료 예약이다(3.10.3절 TN4c — 병합 예약과 따로 둔다). 처리는 TerrainTools
     // TerrainWorldRenderData::Process다. subsystem이 스스로 예약하는 곳: component가 칸 테이블에
     // 들고 나거나 편집 소스가 바뀌면 그 proxy 전체, NotifyMergedDataChanged면 그 component의
@@ -388,11 +401,20 @@ private:
     friend class TerrainComponent;
     friend class TerrainGrassSystem;
 #if ROCKS_WITH_EDITOR_DATA
+    friend class TerrainPatchComponent;
     friend class TerrainSplineMeshesActor;
 
     // spline 메시의 Actor를 넣고 뺀다. 자리를 못 잡으면 Error 로그를 남기고 넣지 않는다.
     void RegisterSplineMeshes(const TerrainSplineMeshesActor& actor) noexcept;
     void UnregisterSplineMeshes(const TerrainSplineMeshesActor& actor) noexcept;
+
+    // 패치를 넣고 뺀다. 자리를 못 잡으면 Error 로그를 남기고 넣지 않는다.
+    void RegisterPatch(const TerrainPatchComponent& patch) noexcept;
+    void UnregisterPatch(const TerrainPatchComponent& patch) noexcept;
+
+    void NotePatchChanged() noexcept {
+        ++patchSerial_;
+    }
 #endif
 
     // proxy를 등록한다(TerrainProxy::OnFrameworkComponentsRegistered — proxy를 빌린 채). GUID
@@ -530,6 +552,8 @@ private:
     // spline layer와 spline 메시의 요청이 함께 쓴다.
     uint64 splineRequestSerial_ = 0;
     Array<ObjectHandle> splineMeshActors_{TerrainAllocator()};
+    Array<ObjectHandle> patches_{TerrainAllocator()};
+    uint64 patchSerial_ = 0;
     uint64 restoredMergeSerial_ = 0;
     uint64 grassInputSerial_ = 0;
     // 마지막으로 준 병합 번호다(TerrainInfo::MergedRevision).

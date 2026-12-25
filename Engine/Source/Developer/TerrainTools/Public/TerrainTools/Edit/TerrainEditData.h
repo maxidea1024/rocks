@@ -21,6 +21,7 @@
 namespace rocks {
 
 class TerrainChangeSink;
+class TerrainPatchSet;
 
 // component 묶음 위의 편집 데이터 읽기·쓰기 접점이다(Docs/Design/Terrain 5.5절 TN1e 세부 — UE
 // FLandscapeEditDataInterface 대응). 도구·가져오기·spline·복사·붙이기·commandlet이 지형 정점 좌표
@@ -96,11 +97,13 @@ public:
 
     // 0번 layer부터 layerGuid layer까지를 component마다 TerrainMerge::MergeHeights로 병합한 높이를
     // 읽는다(합성 읽기 — 5.1절 10). 보임·alpha·섞기 방식은 layer 상태 그대로이고, alpha 섞기
-    // layer에 height alpha 평면이 없으면 0 평면으로 본다. 실패: ReadHeights와 같고, 병합 입력
-    // 오류(예: [−1, 1] 밖 heightAlpha)는 InvalidArgument, 할당 실패는 OutOfMemory.
-    Result<TerrainEditAccess> ReadCombinedHeights(const Guid& layerGuid,
-                                                  const TerrainVertexRect& rect,
-                                                  Span<uint16> out) const noexcept;
+    // layer에 height alpha 평면이 없으면 0 평면으로 본다. 데이터를 저장하지 않는 layer는 patches의
+    // 패치로 섞는다. World의 지형이면 TerrainWorldEdit::ReadCombinedHeights가 채워 준다. 실패:
+    // ReadHeights와 같고, 병합 입력 오류(예: [−1, 1] 밖 heightAlpha)와 저장하지 않는 보이는 layer가
+    // 있는데 patches가 null인 것은 InvalidArgument, 할당 실패는 OutOfMemory.
+    Result<TerrainEditAccess>
+    ReadCombinedHeights(const Guid& layerGuid, const TerrainVertexRect& rect, Span<uint16> out,
+                        const TerrainPatchSet* patches = nullptr) const noexcept;
 
     // edit layer 높이를 쓴다. 걸친 component 모두에 쓰고, 어느 component에도 없는 정점 값은
     // 버린다. 실패(InvalidArgument — 아무것도 바꾸지 않는다): 모르는 layerGuid, 잠긴 layer,

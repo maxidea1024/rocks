@@ -60,7 +60,7 @@
 
 | 필드 | 기본 | 뜻 |
 | --- | --- | --- |
-| `enabled` | 참 | 거짓이면 지형을 바꾸지 않는다 |
+| `patchEnabled` | 참 | 거짓이면 지형을 바꾸지 않는다 |
 | `priority` | 1000 | 같은 layer 안의 순서. 높을수록 뒤에 섞는다 |
 | `priorityInitialization` | AcquireHighest | 만들 때와 복사할 때의 우선순위 |
 | `terrain` | 비어 있음 | 지형의 주인 Actor(`SoftEntityId`) |
@@ -77,8 +77,8 @@
 World를 읽어 순수한 값으로 굳힌 패치 목록이다. 만들고 나면 World를 보지 않아 작업 스레드에서 읽을 수 있다.
 
 ```cpp
-// World의 지형 하나에 붙은 유효한 패치를 모은다. images는 텍스처 패치의 값을 준다. 텍스처를 읽는
-// 패치가 있는데 null이면 NotReady, 읽지 못하면 그 오류다.
+// World의 지형 하나에 붙은 유효한 패치를 모은다. images는 텍스처 패치의 값을 준다(TN15b에서 더하는
+// 인자다). 텍스처를 읽는 패치가 있는데 null이면 NotReady, 읽지 못하면 그 오류다.
 static Result<TerrainPatchSet> Collect(World& world, const TerrainInfo& info,
                                        TerrainPatchImageSource* images) noexcept;
 
@@ -97,7 +97,7 @@ Result<bool> FillWeights(uint32 patch, const AssetId& paintLayer, float layerAlp
 ```
 
 - **텍스처 값.** `TerrainPatchImageSource::Find(id)`는 풀어 둔 `TerrainPatchImage`를 `SharedPtr<const>`로 준다: 크기, `float` channel 넷(sRGB 텍스처는 선형으로 푼 값, 없는 색 channel은 0, 없는 alpha는 1), native 높이를 위한 8 bit 원본 여부. set이 함께 쥐므로 병합하는 동안 에셋이 바뀌어도 값이 그대로다. 지형 편집 World 서비스가 구현해 `TerrainWorldSubsystem`에 등록하고, 에셋이 바뀌면 풀어 둔 것을 버린다.
-- **만드는 때.** 병합(`TerrainWorldMerge::Process`)이 처리할 지형에 보이는 패치 layer가 있을 때 만든다. 합성 읽기는 고른 layer 아래에 보이는 패치 layer가 있을 때만 만들고(`TerrainWorldEdit`가 첫 읽기에 만들어 끝까지 쓴다), `TerrainEditData::ReadCombinedHeights`는 인자로 받는다. 그래서 텍스처를 읽지 못해도 조각, 칠, layer 지우기 같은 다른 조작은 된다.
+- **만드는 때.** 병합(`TerrainWorldMerge::Process`)이 처리할 지형에 보이는 패치 layer가 있을 때 만든다. 합성 읽기는 고른 layer 아래에 보이는 패치 layer가 있을 때만 만들고(`TerrainWorldEdit`가 첫 읽기에 만들어 끝까지 쓴다), `TerrainEditData::ReadCombinedHeights`는 인자로 받는다. 보이는 패치 layer가 있는데 인자가 null이면 `InvalidArgument`다. 도구는 `TerrainWorldEdit::ReadCombinedHeights`를 쓴다. 그래서 텍스처를 읽지 못해도 조각, 칠, layer 지우기 같은 다른 조작은 된다.
 - **닿음.** 패치의 정점 사각형(감쇠 포함, 바깥쪽으로 올림)과 component의 정점 사각형이 겹치는지다.
 - 정점 (x, y)의 지형 좌표는 정수 그대로다. UE heightmap 화소 중심의 반 화소 옮김은 정점 좌표와 같은 자리다.
 

@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Merge/TerrainMergeHeightAlpha.h"
+#include "../Patch/TerrainPatchInputs.h"
 #include "TerrainEditDataInternal.h"
 
 #include <Core/Assert.h>
@@ -154,9 +155,10 @@ Result<TerrainEditAccess> TerrainEditData::ReadMergedWeights(const AssetId& laye
     }));
 }
 
-Result<TerrainEditAccess> TerrainEditData::ReadCombinedHeights(const Guid& layerGuid,
-                                                               const TerrainVertexRect& rect,
-                                                               Span<uint16> out) const noexcept {
+Result<TerrainEditAccess>
+TerrainEditData::ReadCombinedHeights(const Guid& layerGuid, const TerrainVertexRect& rect,
+                                     Span<uint16> out,
+                                     const TerrainPatchSet* patches) const noexcept {
     using ReadResult = Result<TerrainEditAccess>;
     usize selected = layers_.Size();
     for (usize index = 0; index < layers_.Size(); ++index) {
@@ -179,12 +181,9 @@ Result<TerrainEditAccess> TerrainEditData::ReadCombinedHeights(const Guid& layer
         static_cast<usize>(componentSizeQuads_ + 1) * static_cast<usize>(componentSizeQuads_ + 1);
     Array<uint16> zeroAlpha(TerrainAllocator());
     Array<TerrainHeightMergeLayer> mergeLayers(TerrainAllocator());
+    TerrainPatchInputs patchInputs(patches);
     Array<uint16> combined(TerrainAllocator());
     Array<int32> touched(TerrainAllocator());
-    if (auto resized = mergeLayers.TryResize(selected + 1); !resized) {
-        return ReadResult::Failure(resized.Error());
-    }
-
     bool outOfMemory = false;
     ForEachTouched(rect, TouchOrder::RowMajor,
                    [&](int32 componentIndex, const LocalRect&) noexcept {
@@ -202,12 +201,18 @@ Result<TerrainEditAccess> TerrainEditData::ReadCombinedHeights(const Guid& layer
 
     for (usize slot = 0; slot < touched.Size(); ++slot) {
         const TerrainEditComponent& component = components_[static_cast<usize>(touched[slot])];
+        mergeLayers.Clear();
+        // sectionBase는 칸 키의 배수다(Create가 확인했다).
+        patchInputs.Begin(IntVec2(component.sectionBase.x / componentSizeQuads_,
+                                  component.sectionBase.y / componentSizeQuads_),
+                          vertexCount);
         for (usize index = 0; index <= selected; ++index) {
             const TerrainEditLayerState& state = layers_[index];
-            TerrainHeightMergeLayer& layer = mergeLayers[index];
-            layer = TerrainHeightMergeLayer{};
-            layer.visible = false;
             if (!state.storesData) {
+                if (auto added = patchInputs.AddHeights(state, mergeLayers); !added) {
+                    return ReadResult::Failure(added.Error());
+                }
+
                 continue;
             }
 
@@ -218,11 +223,15 @@ Result<TerrainEditAccess> TerrainEditData::ReadCombinedHeights(const Guid& layer
                 return ReadResult::Failure(alpha.Error());
             }
 
+            TerrainHeightMergeLayer layer;
             layer.heights = data.heights.View();
             layer.heightAlpha = alpha.Value();
             layer.blendMode = state.heightBlendMode;
             layer.alpha = state.heightAlpha;
             layer.visible = state.visible;
+            if (auto added = mergeLayers.TryPushBack(layer); !added) {
+                return ReadResult::Failure(added.Error());
+            }
         }
 
         const Span<uint16> output = combined.View().Mid(slot * vertexCount, vertexCount);

@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Edit/TerrainEditDataInternal.h"
+#include "../Patch/TerrainPatchInputs.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainEditLayerOpsShared.h"
 #include "TerrainWorldMergeInputs.h"
@@ -323,6 +324,13 @@ struct TerrainLayerOpsCollapseChange {
 
 // 결과 항목 만들기의 작업 공간이다(component마다 다시 쓴다).
 struct TerrainLayerOpsCollapseScratch {
+    // patches는 합치는 layer에 보이는 패치 layer가 없으면 null이다.
+    explicit TerrainLayerOpsCollapseScratch(const TerrainPatchSet* patches) noexcept
+        : patchInputs(patches) {
+    }
+
+    TerrainPatchInputs patchInputs;
+    Array<AssetId> patched{TerrainAllocator()};
     Array<const TerrainEditLayerData*> entries{TerrainAllocator()};
     Array<TerrainHeightMergeLayer> heightLayers{TerrainAllocator()};
     Array<uint16> zeroAlpha{TerrainAllocator()};
@@ -336,7 +344,7 @@ struct TerrainLayerOpsCollapseScratch {
 // 섞을 layer들(edit 번호 순 — layers)의 높이·weight를 병합한다. forceVisible이면 모두 보이게
 // 켠다(Collapse — UE enable override). 높이는 heights에, 칠 layer 값은 scratch.weights(칠 layer
 // 순서 scratch.ids, 칠 layer마다 vertexCount개)에 둔다. weight 함수는 output을 따른다. 실패는 그
-// 오류다(섞기 값 없음은 원천 찾기가 Error를 남겼다).
+// 오류다(섞기 값 없음은 소스 찾기가 Error를 남겼다).
 ErrorCode TerrainLayerOpsMergeLayers(const TerrainInfo& info, const TerrainWorldEdit& edit,
                                      usize index, Span<const usize> layers, bool forceVisible,
                                      TerrainLayerOpsMergeOutput output,
@@ -347,11 +355,9 @@ ErrorCode TerrainLayerOpsMergeLayers(const TerrainInfo& info, const TerrainWorld
     const usize vertexCount = data.VertexCount();
     scratch.entries.Clear();
     scratch.heightLayers.Clear();
+    scratch.patched.Clear();
+    scratch.patchInputs.Begin(edit.ComponentKey(index), vertexCount);
     if (auto reserved = scratch.entries.TryReserve(layers.Size()); !reserved) {
-        return reserved.Error();
-    }
-
-    if (auto reserved = scratch.heightLayers.TryReserve(layers.Size()); !reserved) {
         return reserved.Error();
     }
 
@@ -363,15 +369,30 @@ ErrorCode TerrainLayerOpsMergeLayers(const TerrainInfo& info, const TerrainWorld
             return missing;
         }
 
-        auto input = TerrainWorldHeightInput(layer, entry, vertexCount, scratch.zeroAlpha);
+        (void)scratch.entries.TryPushBack(entry);
+        if (entry == nullptr) {
+            if (auto added = scratch.patchInputs.AddHeights(layer.state, scratch.heightLayers);
+                !added) {
+                return added.Error();
+            }
+
+            if (auto added = scratch.patchInputs.AddPaintLayers(layer, scratch.patched); !added) {
+                return added.Error();
+            }
+
+            continue;
+        }
+
+        auto input = TerrainWorldHeightInput(layer, *entry, vertexCount, scratch.zeroAlpha);
         if (!input) {
             return input.Error();
         }
 
         TerrainHeightMergeLayer height = input.Value();
-        height.visible = height.visible || (forceVisible && entry != nullptr);
-        (void)scratch.heightLayers.TryPushBack(height);
-        (void)scratch.entries.TryPushBack(entry);
+        height.visible = height.visible || forceVisible;
+        if (auto added = scratch.heightLayers.TryPushBack(height); !added) {
+            return added.Error();
+        }
     }
 
     heights.Clear();
@@ -384,7 +405,8 @@ ErrorCode TerrainLayerOpsMergeLayers(const TerrainInfo& info, const TerrainWorld
         return merged.Error();
     }
 
-    if (auto ordered = TerrainWorldOrderPaintLayers(info, scratch.entries.View(), scratch.ids);
+    if (auto ordered = TerrainWorldOrderPaintLayers(info, scratch.entries.View(),
+                                                    scratch.patched.View(), scratch.ids);
         !ordered) {
         return ordered.Error();
     }
@@ -404,20 +426,29 @@ ErrorCode TerrainLayerOpsMergeLayers(const TerrainInfo& info, const TerrainWorld
         return resized.Error();
     }
 
-    if (auto resized = scratch.weightLayers.TryResize(layers.Size()); !resized) {
-        return resized.Error();
-    }
-
     if (auto resized = scratch.weights.TryResize(paintCount * vertexCount); !resized) {
         return resized.Error();
     }
 
     for (usize slot = 0; slot < layers.Size(); ++slot) {
+        const TerrainWorldEditLayer& layer = edit.LayerAt(layers[slot]);
+        if (scratch.entries[slot] == nullptr) {
+            if (auto added =
+                    scratch.patchInputs.AddWeights(layer, scratch.ids.View(), scratch.weightLayers);
+                !added) {
+                return added.Error();
+            }
+
+            continue;
+        }
+
         Span<TerrainWeightMergePlane> row(scratch.planes.Data() + slot * paintCount, paintCount);
-        TerrainWeightMergeLayer input = TerrainWorldWeightInput(
-            edit.LayerAt(layers[slot]), scratch.entries[slot], scratch.ids.View(), row);
-        input.visible = input.visible || (forceVisible && scratch.entries[slot] != nullptr);
-        scratch.weightLayers[slot] = input;
+        TerrainWeightMergeLayer input =
+            TerrainWorldWeightInput(layer, *scratch.entries[slot], scratch.ids.View(), row);
+        input.visible = input.visible || forceVisible;
+        if (auto added = scratch.weightLayers.TryPushBack(input); !added) {
+            return added.Error();
+        }
     }
 
     auto merged =
@@ -700,7 +731,8 @@ Result<void> CollapseTerrainEditLayer(World& world, ObjectHandle terrain, const 
                 stack.terrainGuid, operation, "reserve its entry positions", reserved.Error()));
         }
 
-        TerrainLayerOpsCollapseScratch scratch;
+        // 패치 layer는 이 조작의 두 layer가 되지 못한다(거절이 먼저 막는다).
+        TerrainLayerOpsCollapseScratch scratch(nullptr);
         usize bytes = 0;
         for (usize index = 0; index < edit.ComponentCount(); ++index) {
             auto bottomPosition = TerrainLayerOpsEntryPosition(edit, stack, index, bottomGuid);
@@ -873,7 +905,13 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
             layers[layerIndex] = layerIndex;
         }
 
-        TerrainLayerOpsCollapseScratch scratch;
+        auto patches = edit.PatchesBelow(layerCount);
+        if (!patches) {
+            return Result<void>::Failure(TerrainLayerOpsFailed(
+                stack.terrainGuid, operation, "read the terrain patches", patches.Error()));
+        }
+
+        TerrainLayerOpsCollapseScratch scratch(patches.Value());
         usize bytes = 0;
         for (usize index = 0; index < componentCount; ++index) {
             const TerrainComponentEditData& data = edit.EditData(index);

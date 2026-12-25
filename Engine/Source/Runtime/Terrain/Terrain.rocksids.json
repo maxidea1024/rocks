@@ -45,6 +45,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainCircleHeightPatch::editVisibility_",
+      "id": "74fbcee3becd46f194b9c229bfaae124",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainCircleHeightPatch::exclusiveRadius_",
+      "id": "34e8b3ffbf2a40d7b6f26efb23ba8357",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainCircleHeightPatch::falloff_",
+      "id": "d98d164293c64ddcb392eb22ad1a527b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainCircleHeightPatch::radius_",
+      "id": "fae560f91c9e49d3b0c16078618f970e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainCollisionComponent::sectionBase",
       "id": "0d3c8c4d045e4d53a912be2e0b7a85ef",
       "aliases": [],
@@ -495,6 +523,48 @@
       "kind": "field",
       "name": "rocks::TerrainNamedGrassType::name",
       "id": "b4a8cde2b8e749d1b56c7fe145ac470d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPatchComponent::editLayer_",
+      "id": "a364cea2e3a4458592c5f73454584c5c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPatchComponent::patchEnabled_",
+      "id": "ab0bb14292ea450b9400266875e7d0b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPatchComponent::isPlaced_",
+      "id": "36bdd38ad102425794dcc1ed97753480",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPatchComponent::priorityInitialization_",
+      "id": "462ad0fe25ee469f932533486cf0394c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPatchComponent::priority_",
+      "id": "e3b973f447224b6899d5a75151313d6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPatchComponent::terrain_",
+      "id": "7a3cf402fa7d40bf8eb92e8eebfce05d",
       "aliases": [],
       "retired": false
     },
@@ -1494,6 +1564,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TerrainCircleHeightPatch",
+      "id": "ca91ad54668148ec8a92eee081559f29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TerrainCollisionComponent",
       "id": "cc079f40fc0f4153805dfa6114241ea2",
       "aliases": [],
@@ -1571,8 +1648,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TerrainPatchComponent",
+      "id": "0002a1bc31fd49a8b616d56d7020d20a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TerrainPatchLayer",
       "id": "b7ddc9ecb0794f5690d026953240e711",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPatchPriorityInitialization",
+      "id": "7463d3bc1b6b44e0a1b266d793dfe897",
       "aliases": [],
       "retired": false
     },

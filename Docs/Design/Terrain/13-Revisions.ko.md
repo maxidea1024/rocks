@@ -373,3 +373,8 @@
 - 개정 247(2026-12-25): TN15a1 구현(미빌드, 문법 검사까지).
   - `TerrainEditLayerState::storesData`와 15.3절의 자리들, `TerrainPatchLayer`("Patches"), weight 병합의 `TerrainWeightBlendMode::Excluded`.
   - 시험: `TerrainPatchLayerOpsTests.cpp`(만들기, 지우기, 접근 거절, Clear와 Collapse, Collapse All의 되돌리기, component 더하기), 제외 평면, 크기 바꾸기.
+- 개정 248(2026-12-25): TN15a2 구현(미빌드, 문법 검사까지).
+  - `TerrainPatchComponent`와 `TerrainCircleHeightPatch`, `TerrainWorldSubsystem::Patches()`와 `PatchSerial()`, 패치 키.
+  - `TerrainPatchSet`과 `TerrainCirclePatchShape`. World 병합, Collapse All, 합성 읽기가 `TerrainPatchInputs` 하나로 패치를 병합 입력으로 편다.
+  - `enabled`는 기반 `Component`의 필드 이름과 겹쳐 `patchEnabled`로 바꿨다. 화면 이름은 "Enabled"다.
+  - 시험: `TerrainPatchMergeTests.cpp`(식, 두 칸의 경계, 순서, layer alpha, 무시하는 패치, 구멍, 합성 읽기, Collapse All, 큰 반지름, 키), `TerrainPatchComponentTests.cpp`(등록과 번호).

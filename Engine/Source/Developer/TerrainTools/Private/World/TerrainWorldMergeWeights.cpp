@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Edit/TerrainEditDataInternal.h"
+#include "../Patch/TerrainPatchInputs.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainWorldMergeInputs.h"
 #include "TerrainWorldMergeState.h"
@@ -78,12 +79,19 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
     TerrainComponentEditData& data = edit.EditData(index);
     const usize vertexCount = data.VertexCount();
     const usize layerCount = edit.LayerCount();
+    TerrainPatchInputs patches(state.patches);
+    patches.Begin(edit.ComponentKey(index), vertexCount);
+    Array<AssetId> patched(TerrainAllocator());
     Array<const TerrainEditLayerData*> entries(TerrainAllocator());
     if (auto reserved = entries.TryReserve(layerCount); !reserved) {
         return reserved.Error();
     }
 
     for (usize layerIndex = 0; layerIndex < layerCount; ++layerIndex) {
+        if (auto added = patches.AddPaintLayers(edit.LayerAt(layerIndex), patched); !added) {
+            return added.Error();
+        }
+
         const TerrainEditLayerData* layerData = nullptr;
         if (const ErrorCode found =
                 TerrainWorldFindEntry(data, edit.LayerAt(layerIndex), layerData);
@@ -95,7 +103,9 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
     }
 
     Array<AssetId> ids(TerrainAllocator());
-    if (auto ordered = TerrainWorldOrderPaintLayers(state.info, entries.View(), ids); !ordered) {
+    if (auto ordered =
+            TerrainWorldOrderPaintLayers(state.info, entries.View(), patched.View(), ids);
+        !ordered) {
         return ordered.Error();
     }
 
@@ -114,18 +124,26 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
         return resized.Error();
     }
 
-    if (auto resized = layers.TryResize(layerCount); !resized) {
-        return resized.Error();
-    }
-
     if (auto resized = output.TryResize(paintCount * vertexCount); !resized) {
         return resized.Error();
     }
 
     for (usize layerIndex = 0; layerIndex < layerCount; ++layerIndex) {
+        const TerrainWorldEditLayer& layer = edit.LayerAt(layerIndex);
+        if (entries[layerIndex] == nullptr) {
+            if (auto added = patches.AddWeights(layer, ids.View(), layers); !added) {
+                return added.Error();
+            }
+
+            continue;
+        }
+
         Span<TerrainWeightMergePlane> row(planes.Data() + layerIndex * paintCount, paintCount);
-        layers[layerIndex] =
-            TerrainWorldWeightInput(edit.LayerAt(layerIndex), entries[layerIndex], ids.View(), row);
+        if (auto added = layers.TryPushBack(
+                TerrainWorldWeightInput(layer, *entries[layerIndex], ids.View(), row));
+            !added) {
+            return added.Error();
+        }
     }
 
     if (auto merged =

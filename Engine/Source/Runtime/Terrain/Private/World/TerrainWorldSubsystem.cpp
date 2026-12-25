@@ -7,6 +7,7 @@
 #include <Terrain/Actors/TerrainSharedProperties.h>
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Patches/TerrainPatchComponent.h>
 #include <Terrain/Splines/TerrainSplinesComponent.generated.h>
 #include <Terrain/Splines/TerrainSplinesComponent.h>
 #include <Terrain/Splines/TerrainSplineMeshesActor.h>
@@ -139,6 +140,7 @@ void TerrainWorldSubsystem::Deinitialize(World& world) noexcept {
     lodGroups_.Clear();
 #if ROCKS_WITH_EDITOR_DATA
     splineMeshActors_.Clear();
+    patches_.Clear();
 #endif
     world_ = nullptr;
 }
@@ -1210,6 +1212,33 @@ void TerrainWorldSubsystem::UnregisterSplineMeshes(const TerrainSplineMeshesActo
     for (usize index = splineMeshActors_.Size(); index > 0; --index) {
         if (splineMeshActors_[index - 1] == actor.Handle()) {
             (void)splineMeshActors_.TryRemoveAt(index - 1, 1);
+        }
+    }
+}
+
+void TerrainWorldSubsystem::RegisterPatch(const TerrainPatchComponent& patch) noexcept {
+    const ObjectHandle handle = patch.Handle();
+    if (world_ == nullptr || patches_.Contains(handle) ||
+        world_->IsTransientActor(patch.GetOwner())) {
+        return;
+    }
+
+    if (auto added = patches_.TryPushBack(handle); !added) {
+        Log::Error(terrain::LogTerrain,
+                   "The terrain patch '{Name}' (slot {Slot}) will not change the terrain: {Error}",
+                   TerrainWorldObjectName(*world_, handle).View(), handle.slot,
+                   ErrorCodeName(added.Error()));
+        return;
+    }
+
+    NotePatchChanged();
+}
+
+void TerrainWorldSubsystem::UnregisterPatch(const TerrainPatchComponent& patch) noexcept {
+    for (usize index = patches_.Size(); index > 0; --index) {
+        if (patches_[index - 1] == patch.Handle()) {
+            (void)patches_.TryRemoveAt(index - 1, 1);
+            NotePatchChanged();
         }
     }
 }

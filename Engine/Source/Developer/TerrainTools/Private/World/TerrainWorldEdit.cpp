@@ -198,6 +198,55 @@ Result<TerrainWorldEdit> TerrainWorldEdit::Open(World& world, const Guid& terrai
     return OpenPart(world, terrainGuid, &vertices, sink);
 }
 
+Result<const TerrainPatchSet*> TerrainWorldEdit::PatchesBelow(usize layerCount) const noexcept {
+    using PatchResult = Result<const TerrainPatchSet*>;
+    bool isNeeded = false;
+    for (usize index = 0; index < layerCount && index < layers_.Size(); ++index) {
+        const TerrainEditLayerState& state = layers_[index].state;
+        isNeeded = isNeeded || (!state.storesData && state.visible);
+    }
+
+    if (!isNeeded) {
+        return PatchResult::Success(nullptr);
+    }
+
+    if (!patches_) {
+        auto* const subsystem = world_->GetSubsystem<TerrainWorldSubsystem>();
+        const TerrainInfo* const info =
+            subsystem != nullptr ? subsystem->FindInfo(terrainGuid_) : nullptr;
+        if (info == nullptr) {
+            return PatchResult::Failure(ErrorCode::NotFound);
+        }
+
+        auto collected = TerrainPatchSet::Collect(*world_, *info);
+        if (!collected) {
+            return PatchResult::Failure(collected.Error());
+        }
+
+        patches_.Emplace(Move(collected.Value()));
+    }
+
+    return PatchResult::Success(&*patches_);
+}
+
+Result<TerrainEditAccess> TerrainWorldEdit::ReadCombinedHeights(const Guid& layerGuid,
+                                                                const TerrainVertexRect& rect,
+                                                                Span<uint16> out) const noexcept {
+    usize layerCount = 0;
+    for (usize index = 0; index < layers_.Size(); ++index) {
+        if (layers_[index].state.layerGuid == layerGuid) {
+            layerCount = index + 1;
+        }
+    }
+
+    auto patches = PatchesBelow(layerCount);
+    if (!patches) {
+        return Result<TerrainEditAccess>::Failure(patches.Error());
+    }
+
+    return data_.ReadCombinedHeights(layerGuid, rect, out, patches.Value());
+}
+
 Result<TerrainWorldEdit> TerrainWorldEdit::OpenPart(World& world, const Guid& terrainGuid,
                                                     const TerrainVertexRect* vertices,
                                                     TerrainChangeSink& sink) noexcept {
@@ -325,6 +374,8 @@ Result<TerrainWorldEdit> TerrainWorldEdit::OpenPart(World& world, const Guid& te
     edit.layers_ = Move(layers);
     edit.frame_ = subsystem->TerrainToWorld(terrainGuid);
     edit.componentSizeQuads_ = componentSizeQuads;
+    edit.world_ = &world;
+    edit.terrainGuid_ = terrainGuid;
     return OpenResult::Success(Move(edit));
 }
 

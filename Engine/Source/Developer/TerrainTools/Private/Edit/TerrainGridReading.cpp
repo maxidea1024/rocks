@@ -132,7 +132,7 @@ Result<TerrainEditAccess> TerrainEditHeightReader::Read(const TerrainVertexRect&
                                                         Span<uint16> out) const noexcept {
     switch (kind_) {
     case TerrainHeightReadKind::Combined:
-        return edit_.Data().ReadCombinedHeights(layerGuid_, rect, out);
+        return edit_.ReadCombinedHeights(layerGuid_, rect, out);
     case TerrainHeightReadKind::Merged:
         return edit_.Data().ReadMergedHeights(rect, out);
     case TerrainHeightReadKind::Layer:
