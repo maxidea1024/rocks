@@ -27,8 +27,8 @@ EditorLevelWorldDesc DescOf(PlacementScene& scene) noexcept {
     return desc;
 }
 
-// LevelId에 SaveActor 하나와 prefab 배치 하나(FirstInstance)를 두고 저장한다. entity는 SaveActor의
-// 저장 Entity Guid다.
+// LevelId에 SubobjectActor 하나와 prefab 배치 하나(FirstInstance)를 두고 저장한다. entity는
+// SubobjectActor의 저장 Entity Guid다.
 bool SavePlacedLevel(PlacementScene& scene, Guid& entity) noexcept {
     EditorSide side(scene);
     if (!side.Start(1) || !side.Open()) {

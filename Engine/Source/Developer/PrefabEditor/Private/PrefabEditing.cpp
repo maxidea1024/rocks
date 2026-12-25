@@ -23,6 +23,8 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
+#include "PrefabOverrideSoftUses.h"
+
 // 편집기 프리팹 저장이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.4절 PF2c,
 // 13-Pf6eEditor.ko.md 15.29.3절 PF6e1).
 namespace rocks {
@@ -818,7 +820,7 @@ Result<void> AddCompositionUse(Array<WorldBodySoftUse>& uses, AssetId prefab) no
 }
 
 // 본문 쓰임과 구성 쓰임(중첩 prefab, 중첩 override의 추가 중첩 prefab, 기준)을 out에 담는다.
-Result<void> CollectUses(Span<const WorldBodySoftUse> body,
+Result<void> CollectUses(TypeRegistry& types, Span<const WorldBodySoftUse> body,
                          const PrefabCompositionView& composition,
                          Array<WorldBodySoftUse>& out) noexcept {
     if (!out.TryReserve(body.Size())) {
@@ -838,28 +840,21 @@ Result<void> CollectUses(Span<const WorldBodySoftUse> body,
         (void)out.TryPushBack(Move(copy));
     }
 
-    // override payload byte 안 Soft 값(인코딩이 보지 못한다)을 plain 쓰임으로 합친다(Docs/Design/
-    // Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N5). out은 아직 본문 쓰임뿐이라 정렬이다.
-    {
-        Array<SoftObjectRef<>> values(out.GetAllocator());
-        if (composition.overrides != nullptr) {
-            if (auto collected = CollectPrefabOverrideSoftValues(out.GetAllocator(),
-                                                                 *composition.overrides, values);
-                !collected) {
-                return collected;
-            }
+    // override payload byte 안 Soft 쓰임(인코딩이 보지 못한다)을 합친다(Docs/Design/Prefab/
+    // 28-Pf7gOverrideMigration.ko.md 16.36.3절 N5). out은 아직 본문 쓰임뿐이라 정렬이다.
+    if (composition.overrides != nullptr) {
+        if (auto collected = prefab_editor_detail::CollectPrefabOverrideSoftUses(
+                out.GetAllocator(), types, *composition.overrides, out);
+            !collected) {
+            return collected;
         }
+    }
 
-        for (const PrefabPlacement& placement : composition.nested) {
-            if (auto collected = CollectPrefabOverrideSoftValues(out.GetAllocator(),
-                                                                 placement.overrides, values);
-                !collected) {
-                return collected;
-            }
-        }
-
-        if (auto merged = AddWorldBodyPlainSoftUses(values.View(), out); !merged) {
-            return merged;
+    for (const PrefabPlacement& placement : composition.nested) {
+        if (auto collected = prefab_editor_detail::CollectPrefabOverrideSoftUses(
+                out.GetAllocator(), types, placement.overrides, out);
+            !collected) {
+            return collected;
         }
     }
 
@@ -1551,7 +1546,8 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
 
     // 의존 표(11.4절 — 공용 분류, 자기 자신은 None, 구성 대상은 Hard).
     Array<WorldBodySoftUse> uses(allocator);
-    if (auto collected = CollectUses(encoded.softUses.View(), composition, uses); !collected) {
+    if (auto collected = CollectUses(types, encoded.softUses.View(), composition, uses);
+        !collected) {
         return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, collected.Error(), asset);
     }
 

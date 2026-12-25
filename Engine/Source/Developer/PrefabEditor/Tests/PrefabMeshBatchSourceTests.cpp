@@ -5,6 +5,8 @@
 #include <LevelAssets/LevelMeshBatchActor.generated.h>
 #include <LevelAssets/LevelMeshBatchActor.h>
 #include <PrefabEditor/PrefabEditSession.h>
+#include <Serialization/Archive.h>
+#include <Serialization/Record.h>
 
 #include "PrefabSaveTestScene.h"
 
@@ -27,6 +29,8 @@ constexpr uint64 PlainCopyId = 5953;
 constexpr const char* PlainCopyPath = "/Game/Prefabs/BatchPlainCopy";
 constexpr uint64 GroupCopyId = 5954;
 constexpr const char* GroupCopyPath = "/Game/Prefabs/BatchGroupCopy";
+constexpr uint64 VariantId = 5955;
+constexpr const char* VariantPath = "/Game/Prefabs/BatchVariant";
 constexpr uint64 SourceWorldSalt = 40;
 constexpr auto NoDependency = static_cast<PackageDependencyKind>(0);
 
@@ -118,6 +122,105 @@ Result<Span<const uint8>> ReadBatchBulk(void* user, AssetId original,
     return info->store->ReadBulk(ref);
 }
 
+// override payload가 가리킬 곳이다: 묶음의 원본 레벨(EditorOnly 필드) 또는 레벨 인스턴스의
+// 레벨(게임에서 읽는 필드).
+enum class LevelField : uint8 {
+    BatchSource,
+    InstanceLevel
+};
+
+// 값 항목이 가리키는 노드다(원형에 없어 적용은 고아로 두고 저장이 그대로 다시 낸다).
+constexpr Guid VanishedBatchNode{0x42415443ull, 1};
+constexpr Guid AddedBatchNode{0x42415443ull, 2};
+
+const TypeSchema& OwnerOf(LevelField field) noexcept {
+    return field == LevelField::BatchSource ? GeneratedType<LevelMeshBatchActor>::Schema()
+                                            : GeneratedType<LevelInstanceActor>::Schema();
+}
+
+Guid FieldId(LevelField field) noexcept {
+    const StringView name = field == LevelField::BatchSource ? "sourceLevel" : "level";
+    for (const FieldSchema& candidate : OwnerOf(field).fields) {
+        if (StringView(candidate.name.Data(), candidate.name.Size()) == name) {
+            return candidate.id;
+        }
+    }
+
+    return Guid{};
+}
+
+bool WriteTarget(ArchiveWriter& writer, uint64 target) noexcept {
+    return writer.WriteGuid(FixedId(target).value).IsOk() && writer.WriteString("").IsOk();
+}
+
+// field에 target 레벨을 둔 값 항목을 set에 더한다(field 하나에 한 번 — 노드는 없는 노드다).
+bool AddLevelValue(PrefabOverrideSet& set, LevelField field, uint64 target) noexcept {
+    Allocator& allocator = set.addresses.GetAllocator();
+    PrefabNodeAddress address(allocator);
+    address.node =
+        Guid{VanishedBatchNode.high, VanishedBatchNode.low + 0x100 * ++set.archetypeNodes};
+    ArchiveWriter writer(allocator);
+    PrefabValueOverride value(allocator);
+    value.address = set.archetypeNodes;
+    value.wireType = static_cast<uint32>(WireType::SoftObjectReference);
+    const TypeSchema& owner = OwnerOf(field);
+    return set.added.IsEmpty() && FieldId(field) != Guid{} &&
+           set.addresses.TryPushBack(Move(address)) && WriteTarget(writer, target) &&
+           value.path.TryPushBack(FieldId(field)) && value.payload.TryAppend(writer.View()) &&
+           set.values.TryPushBack(Move(value)) &&
+           set.typeVersions.TryPushBack(PrefabTypeVersion{owner.id, owner.version});
+}
+
+// field에 target 레벨을 둔 Actor 추가 노드를 set에 더한다.
+bool AddLevelNode(PrefabOverrideSet& set, LevelField field, uint64 target) noexcept {
+    Allocator& allocator = set.addresses.GetAllocator();
+    const TypeSchema& owner = OwnerOf(field);
+    ArchiveWriter writer(allocator);
+    RecordBuilder builder(allocator, owner.id, owner.version);
+    if (!WriteTarget(writer, target) ||
+        !builder.AddField(FieldId(field), WireType::SoftObjectReference, writer.View())) {
+        return false;
+    }
+
+    auto record = builder.Build();
+    if (!record) {
+        return false;
+    }
+
+    PrefabNodeAddress address(allocator);
+    address.node = Guid{AddedBatchNode.high, AddedBatchNode.low + 0x100 * set.addresses.Size()};
+    PrefabAddedNode node(allocator);
+    node.type = owner.id;
+    node.schemaVersion = owner.version;
+    node.record = Move(record.Value());
+    return set.addresses.TryPushBack(Move(address)) && set.added.TryPushBack(Move(node));
+}
+
+// 배치 하나의 override 집합이 set일 때 레벨 hook이 내는 쓰임이다.
+Result<void> UsesOf(SaveScene& save, const PrefabOverrideSet& set,
+                    Array<WorldBodySoftUse>& uses) noexcept {
+    Allocator& allocator = save.scene.env.allocator;
+    InstancedStruct<> element;
+    if (auto made = element.Emplace<PrefabPlacement>(save.scene.env.types, allocator); !made) {
+        return made;
+    }
+
+    if (auto copied = CopyPrefabOverrideSet(set, element.Get<PrefabPlacement>()->overrides);
+        !copied) {
+        return copied;
+    }
+
+    const InstancedStruct<>* first = &element;
+    return CollectLevelPlacementSoftValues(allocator, save.scene.env.types, &save.scene.hooks,
+                                           Span<const InstancedStruct<>>(first, 1), uses);
+}
+
+// 쓰임이 원본 레벨 하나이고 표지가 plain·editorOnly인지다.
+bool OnlyUse(const Array<WorldBodySoftUse>& uses, bool plain, bool editorOnly) noexcept {
+    return uses.Size() == 1 && uses[0].value.asset == FixedId(SourceId) && uses[0].plain == plain &&
+           uses[0].editorOnly == editorOnly;
+}
+
 } // namespace
 
 // EditorOnly가 아닌 레벨 쓰임은 지금처럼 Hard다: 레벨 인스턴스가 게임에서 읽을 레벨이 쿠킹 대상에
@@ -174,6 +277,92 @@ TEST(PrefabAsset_MeshBatchSourceIsTagNotDependency) {
     // 다시 저장해도 원본 레벨을 열지 않는다.
     REQUIRE(save.Save(save.Input({}, roots)));
     CHECK(set.Find(FixedId(SourceId)) == nullptr);
+}
+
+// override payload 안 레벨 값(16.36.3절 N2a): EditorOnly 필드에만 있는 값은 EditorOnly 쓰임이고,
+// 게임에서 읽는 필드에 한 번이라도 있으면 plain이다. 값 항목과 추가 노드 record 모두 같다. 타입을
+// 모르면 plain이다.
+TEST(PrefabAsset_OverrideLevelUsesFollowField) {
+    SaveScene save("prefab-batch-override-uses");
+    REQUIRE(save.ready);
+    Allocator& allocator = save.scene.env.allocator;
+    struct Case {
+        bool sourceValue;
+        bool instanceValue;
+        bool sourceNode;
+        bool instanceNode;
+        bool plain;
+    };
+
+    const Case cases[] = {{true, false, false, false, false}, {false, true, false, false, true},
+                          {true, true, false, false, true},   {false, false, true, false, false},
+                          {false, false, false, true, true},  {true, false, false, true, true},
+                          {false, true, true, false, true},   {true, false, true, false, false}};
+    for (const Case& value : cases) {
+        PrefabOverrideSet set(allocator);
+        REQUIRE((!value.sourceValue || AddLevelValue(set, LevelField::BatchSource, SourceId)));
+        REQUIRE((!value.instanceValue || AddLevelValue(set, LevelField::InstanceLevel, SourceId)));
+        REQUIRE((!value.sourceNode || AddLevelNode(set, LevelField::BatchSource, SourceId)));
+        REQUIRE((!value.instanceNode || AddLevelNode(set, LevelField::InstanceLevel, SourceId)));
+        Array<WorldBodySoftUse> uses(allocator);
+        REQUIRE(UsesOf(save, set, uses));
+        CHECK(OnlyUse(uses, value.plain, !value.plain));
+    }
+
+    // 타입 행이 없으면 필드를 찾을 수 없다. 쿠킹에서 조용히 빠지지 않게 plain으로 둔다.
+    PrefabOverrideSet unknown(allocator);
+    REQUIRE(AddLevelValue(unknown, LevelField::BatchSource, SourceId));
+    unknown.typeVersions.Clear();
+    Array<WorldBodySoftUse> uses(allocator);
+    REQUIRE(UsesOf(save, unknown, uses));
+    CHECK(OnlyUse(uses, true, false));
+}
+
+// 묶음 prefab을 담은 prefab과 variant가 sourceLevel을 바꿔도 원본 레벨은 의존이 아니다. 레벨
+// 인스턴스의 level을 바꾸면 그대로 Hard다. 레벨에 놓았을 때는 앞은 의존이 아니고 뒤는 Soft다.
+TEST(PrefabAsset_OverrideSourceLevelIsNotDependency) {
+    struct Case {
+        LevelField field;
+        PackageDependencyKind inPrefab;
+        PackageDependencyKind inLevel;
+    };
+
+    const Case cases[] = {
+        {LevelField::BatchSource, NoDependency, NoDependency},
+        {LevelField::InstanceLevel, PackageDependencyKind::Hard, PackageDependencyKind::Soft}};
+    for (const Case& value : cases) {
+        SaveScene save(value.field == LevelField::BatchSource ? "prefab-batch-override-source"
+                                                              : "prefab-batch-override-level");
+        REQUIRE(save.ready);
+        REQUIRE(SaveSourceLevel(save));
+        PrefabOverrideSet set(save.scene.env.allocator);
+        REQUIRE(AddLevelValue(set, value.field, SourceId));
+
+        auto placed = save.Place(FirstInstance, PrefabId, At(FirstX, 0.0, 0.0), &set);
+        REQUIRE(placed);
+        const PrefabInstanceId ids[] = {placed.Value()};
+        REQUIRE(save.Save(save.Input(ids)));
+        // 값은 저장된 집합에 남아 있다.
+        const PrefabAsset* outer = save.Asset(OuterId);
+        REQUIRE(outer != nullptr && outer->nested.Size() == 1);
+        CHECK(outer->nested[0].overrides.values.Size() == 1);
+        CHECK(save.DependencyOf(OuterId, PrefabId) == PackageDependencyKind::Hard);
+        CHECK(save.DependencyOf(OuterId, SourceId) == value.inPrefab);
+
+        REQUIRE(save.side.Save());
+        CHECK(save.DependencyOf(LevelId, SourceId) == value.inLevel);
+
+        REQUIRE(save.NewPrefab(VariantId, VariantPath));
+        auto edit =
+            save.Place(PrefabVariantEditGuid(FixedId(VariantId)), PrefabId, Transform{}, &set);
+        REQUIRE(edit);
+        PrefabSaveInput input;
+        input.prefabs = save.side.prefabs.Get();
+        input.variant = edit.Value();
+        REQUIRE(save.Save(input, VariantId));
+        CHECK(save.Asset(VariantId)->overrides.values.Size() == 1);
+        CHECK(save.DependencyOf(VariantId, SourceId) == value.inPrefab);
+    }
 }
 
 // 편집 세션에서 다시 저장해도 원본이 남고, 묶음이 아닌 본문으로 바꾸면 태그가 사라진다. 묶음

@@ -277,39 +277,6 @@ Result<void> EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, Type
     return Result<void>::Success();
 }
 
-Result<void> AddWorldBodyPlainSoftUses(Span<const SoftObjectRef<>> values,
-                                       Array<WorldBodySoftUse>& uses) noexcept {
-    if (values.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    // 새 배열에 합친다 — 실패하면 uses는 그대로다.
-    Allocator& allocator = uses.GetAllocator();
-    Array<WorldBodySoftUse> added(allocator);
-    for (const SoftObjectRef<>& value : values) {
-        if (value.IsNull()) {
-            continue;
-        }
-
-        WorldBodySoftUse use(allocator);
-        if (auto assigned = use.value.TryAssign(value); !assigned) {
-            return assigned;
-        }
-
-        use.plain = true;
-        if (auto pushed = added.TryPushBack(Move(use)); !pushed) {
-            return pushed;
-        }
-    }
-
-    if (added.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    algo::Sort(added.View(), &SoftUseLess);
-    return MergeWorldBodySoftUses(added.View(), uses);
-}
-
 Result<void> MergeWorldBodySoftUses(Span<const WorldBodySoftUse> added,
                                     Array<WorldBodySoftUse>& uses) noexcept {
     if (added.IsEmpty()) {

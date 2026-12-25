@@ -149,7 +149,9 @@ struct LevelInstanceOpen {
 //   auto second = OpenLevelInstance(allocator, set, world, house, {right, rightGuid}, &failure);
 //
 // 오류(진단은 failure): 빈 instance InvalidArgument(Error 로그), 받을 수 없는 transform
-// InvalidArgument(IsAcceptableLevelTransform), 그 밖은 OpenLevel과 같다(수리 오류 빼고).
+// InvalidArgument(IsAcceptableLevelTransform), WorldSettings가 둘 이상인 레벨
+// InvalidArgument(OpenLevel은 고쳐서 열지만 여기서는 고치지 않는다), 그 밖은 OpenLevel과 같다(수리
+// 오류 빼고).
 ROCKS_LEVELASSETSEDITOR_API Result<LevelOpenResult>
 OpenLevelInstance(Allocator& allocator, EditorPackageSet& set, World& world, AssetId asset,
                   const LevelInstanceOpen& instance, AssetDiagnostic* failure) noexcept;

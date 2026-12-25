@@ -34,11 +34,11 @@ struct LevelRecodePlacements {
     Result<void> (*cook)(Array<InstancedStruct<>>& placements, void* user) noexcept = nullptr;
     void* user = nullptr;
     // 배치 값 hook 표다(Soft 값·Entity 값 hook을 같이 찾는다). 주면 고친 배치 원소 payload 안 Soft
-    // 값을 이 표의 배치 Soft 값 hook으로 softValues 끝에 모은다
+    // 쓰임을 이 표의 배치 Soft 값 hook으로 softUses(정렬·같은 값 하나)에 합친다
     // (Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N3 — 표에 hook이 없는 원소
     // 타입은 Warning).
     const AssetTypeHookTable* hooks = nullptr;
-    Array<SoftObjectRef<>>* softValues = nullptr;
+    Array<WorldBodySoftUse>* softUses = nullptr;
     // 주면 고친 배치 원소 payload 안 Entity 값(LevelPlacementEntityValue::value)을 hooks 표의
     // 배치 Entity 값 hook으로 entityValues 끝에 모은다(순서·중복 자유 — 쿠킹이 남길 entityLevels
     // 행을 고른다, Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4).
@@ -78,8 +78,8 @@ struct LevelRecodePart {
     }
 
     LevelBodyEncodeResult body;
-    // 이 본문의 배치 원소 payload 안 Soft 값이다(LevelRecodePlacements::softValues를 줄 때만).
-    Array<SoftObjectRef<>> placementSoft;
+    // 이 본문의 배치 원소 payload 안 Soft 쓰임이다(LevelRecodePlacements::softUses를 줄 때만).
+    Array<WorldBodySoftUse> placementSoft;
 };
 
 // 쿠킹이 레벨 본문을 여러 본문으로 나누는 자리다(Docs/Design/WorldStreaming 3.6절 — 스트리밍 셀).

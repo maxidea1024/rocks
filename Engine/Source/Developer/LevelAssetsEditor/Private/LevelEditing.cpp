@@ -773,14 +773,13 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
                                   asset, wrongLayer);
     }
 
-    // 배치 원소 payload 안 Soft 값(인코딩이 보지 못한다)을 plain 쓰임으로 합친다(Docs/Design/
-    // Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N4).
+    // 배치 원소 payload 안 Soft 쓰임(인코딩이 보지 못한다)을 합친다(Docs/Design/Prefab/
+    // 28-Pf7gOverrideMigration.ko.md 16.36.3절 N4).
     // 배치 원소가 더하는 노드 타입도 모은다(레벨 쿠킹 키 — 29-Pf8Cook.ko.md 16.37.3절 B5).
     // 배치 원소 payload 안 Entity 값도 모은다(다른 Level 값의 entityLevels 행 — Docs/Design/Prefab/
     // 31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4).
     Array<LevelPlacementEntityValue> placementEntities(allocator);
     {
-        Array<SoftObjectRef<>> placementValues(allocator);
         auto collected = world.With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
             if (auto types = CollectLevelPlacementTypes(allocator, set.Hooks(), owner.Placements(),
                                                         out.placementTypes);
@@ -794,16 +793,11 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
                 return entities;
             }
 
-            return CollectLevelPlacementSoftValues(allocator, set.Hooks(), owner.Placements(),
-                                                   placementValues);
+            return CollectLevelPlacementSoftValues(allocator, world.Objects().Types(), set.Hooks(),
+                                                   owner.Placements(), encoded.softUses);
         });
         if (!collected) {
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, collected.Error(), asset);
-        }
-
-        if (auto merged = AddWorldBodyPlainSoftUses(placementValues.View(), encoded.softUses);
-            !merged) {
-            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, merged.Error(), asset);
         }
     }
 
@@ -1234,11 +1228,13 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
             Log::Warning(LogLevelEditing,
                          "Level {Level} opened as an instance is not complete ({Skipped} objects "
                          "skipped, {Dropped} entries dropped, {Failed} actors failed, "
-                         "{FailedPlacements} placements failed, {Orphaned} orphaned references, "
-                         "{FailedData} component data rows not applied, {Retyped} retyped fields)",
+                         "{FailedPlacements} placements failed, {Unkept} placements not kept, "
+                         "{Orphaned} orphaned references, {FailedData} component data rows not "
+                         "applied, {Retyped} retyped fields, body read-only: {BodyReadOnly})",
                          asset.value, result.skippedObjects, result.droppedEntries,
-                         result.failedActors, result.failedPlacements, result.orphanedReferences,
-                         result.failedComponentData, result.retypedFields);
+                         result.failedActors, result.failedPlacements, result.unkeptPlacements,
+                         result.orphanedReferences, result.failedComponentData,
+                         result.retypedFields, stage.Value()->ReadOnly());
         }
 
         return Result<Out>::Success(result);

@@ -91,7 +91,7 @@ Result<void> MakeStreamingCellRecords(LevelStreamingCookState& state, Array<Leve
             return LevelCookFail(context, AssetDiagnosticCode::None, described.Error());
         }
 
-        if (auto merged = AddWorldBodyPlainSoftUses(part.placementSoft.View(), part.body.softUses);
+        if (auto merged = MergeWorldBodySoftUses(part.placementSoft.View(), part.body.softUses);
             !merged) {
             return LevelCookFail(context, AssetDiagnosticCode::None, merged.Error());
         }

@@ -49,12 +49,12 @@ public:
     Result<void> Open(const EditorLevelWorldDesc& desc) noexcept;
 
     // 레벨 하나를 연다. isMain이면 주 Level이다. 배치가 미룬 일까지 끝낸 뒤 돌아온다. 오류:
-    // rocks::OpenLevel의 오류, World::Settle의 오류.
+    // rocks::OpenLevel의 오류, World::Settle의 오류(Level은 이미 편입됐다 — 이 World를 버린다).
     Result<LevelOpenResult> OpenLevel(AssetId level, bool isMain,
                                       AssetDiagnostic* failure) noexcept;
 
     // 레벨 하나를 레벨 인스턴스로 연다(패키지의 상태를 바꾸지 않는다). 오류:
-    // rocks::OpenLevelInstance의 오류, World::Settle의 오류.
+    // rocks::OpenLevelInstance의 오류, World::Settle의 오류(위와 같이 이 World를 버린다).
     Result<LevelOpenResult> OpenLevelInstance(AssetId level, const LevelInstanceOpen& instance,
                                               AssetDiagnostic* failure) noexcept;
 
