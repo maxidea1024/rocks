@@ -43,7 +43,7 @@ public:
 
     Result<void> Connect(GameInstance& game, const GameplayDebuggerCatalog& catalog) noexcept;
     void Disconnect() noexcept;
-    void OnTick() noexcept;
+    void OnTick(double unscaledDeltaSeconds) noexcept;
 
     Result<void> SetActive(uint32 player, bool isActive) noexcept;
     Result<void> SetTarget(uint32 player, ObjectHandle actor) noexcept;
@@ -51,6 +51,9 @@ public:
     Result<ObjectHandle> SelectOwnPawn(uint32 player) noexcept;
     Result<void> SetCategoryEnabled(uint32 player, StringView category, bool isEnabled) noexcept;
     Result<void> Categories(uint32 player, Array<GameplayDebuggerCategoryState>& out) noexcept;
+    Result<void> SetCameraEnabled(uint32 player, bool isEnabled) noexcept;
+    Result<void> SetGameUiHidden(uint32 player, bool isHidden) noexcept;
+    bool IsGameUiHidden(uint32 player) const noexcept;
     // 없으면 null이다.
     const DebuggerPlayer* FindPlayer(uint32 player) const noexcept;
 
@@ -66,6 +69,9 @@ private:
     void SyncController(DebuggerPlayer& player) noexcept;
     void RemoveInterceptor(ObjectHandle controller) noexcept;
     void ReadViewPoint(DebuggerPlayer& player) noexcept;
+    // 카메라와 게임 UI를 되돌린다.
+    void RestoreScreen(DebuggerPlayer& player) noexcept;
+    void Deactivate(DebuggerPlayer& player) noexcept;
 
     // 꺼져 있으면 켜고 selection의 대상을 고른다.
     Result<void> Activate(DebuggerPlayer& player, DebuggerSelection selection) noexcept;
@@ -73,6 +79,8 @@ private:
     ObjectHandle PickOwnPawn(DebuggerPlayer& player) noexcept;
     ObjectHandle OwnPawn(const DebuggerPlayer& player) noexcept;
     Result<void> EnableCategory(DebuggerPlayer& player, usize category, bool isEnabled) noexcept;
+    Result<void> EnableCamera(DebuggerPlayer& player, bool isEnabled) noexcept;
+    void HideGameUi(DebuggerPlayer& player, bool isHidden) noexcept;
     void Run(DebuggerPlayer& player, const DebuggerRequest& request) noexcept;
 
     Allocator& allocator_;

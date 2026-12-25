@@ -18,6 +18,10 @@ struct ROCKS_GAMEPLAYDEBUGGER_API DebuggerKeys {
     input::Key activation = input::Key::Apostrophe;
     input::Key nextRow = input::Key::NumpadAdd;
     input::Key previousRow = input::Key::NumpadSubtract;
+    // 자유 카메라다. Shift, Ctrl, Alt 없이 누른다.
+    input::Key camera = input::Key::Tab;
+    // Ctrl과 함께 눌러 게임 UI를 숨기고 보인다.
+    input::Key gameUi = input::Key::Grave;
     input::Key slots[DebuggerSlotsPerRow] = {
         input::Key::Numpad0, input::Key::Numpad1, input::Key::Numpad2, input::Key::Numpad3,
         input::Key::Numpad4, input::Key::Numpad5, input::Key::Numpad6, input::Key::Numpad7,

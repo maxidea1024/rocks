@@ -153,6 +153,8 @@ PlayerController Tick의 회전 갱신(UE `UpdateRotation`)이 지금의 "contro
 - 전환 시작의 나가는 view는 직전 갱신의 고정용 view(`OnUpdateView` 전 값, 37.3절 4단계)다. `UpdateCamera`를 한 번도 하지 않았으면 기본값(원점)이다(UE와 같다).
 - `SetCameraCutThisFrame()`(UE `SetGameCameraCutThisFrame`): 표지를 세운다. 다음 `UpdateCamera`가 결과 `cameraCut`에 옮기고 표지를 내린다(ERD99). view target 전환 자체는 cut을 세우지 않는다(UE와 같다 — 순간 이동처럼 필요한 쪽이 부른다).
 
+- **화면용 시점.** 디버그 카메라처럼 게임은 그대로 두고 화면만 다른 자리에서 볼 때 쓴다. `SetOutputOverride(view)`로 두고 `ClearOutputOverride()`로 뺀다. 화면을 그리는 쪽은 `OutputView()`를 읽는다. 두지 않았으면 `View()`와 같다. 두거나 뺀 프레임과 다음 프레임에는 `cameraCut`이 참이다. 둔 동안 `LodDistanceFactor()`와 `CollectPostProcessLayers()`도 그 시점의 것이고, 화면을 그리는 쪽은 fade를 적용하지 않는다(`HasOutputOverride()`). `View()`와 `PlayerViewPoint`는 바뀌지 않는다. 까닭은 [게임플레이 디버거 5.3절](../GameplayDebugger/05-CameraAndGameUi.ko.md)에 있다.
+
 ### 37.7 UE와 다른 점
 
 1. modifier는 UObject가 아니라 소유되는 C++ 객체다. `FindCameraModifierByClass`·기본 modifier 목록(`DefaultModifiers` 클래스 배열)은 없다 — 추가가 돌려준 포인터를 호출자가 지닌다. 스크립트 modifier는 Sparks 클래스 확장(EI) 때 리플렉션 객체로 넓힌다(ERD98).

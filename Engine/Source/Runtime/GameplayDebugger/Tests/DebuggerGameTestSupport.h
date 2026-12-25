@@ -24,6 +24,7 @@
 #include <Platform/Fatal.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/ActorRegeneration.h>
 #include <World/Debug/DebugDrawView.h>
 #include <World/Debug/DebugTextBatch.h>
 #include <World/Debug/DebugTextSubsystem.h>
@@ -278,6 +279,38 @@ struct DebuggerGame {
     Vec3d viewLocation;
     StringBuilder<4096> screen{allocator};
 };
+
+struct HandlePair {
+    ObjectHandle from;
+    ObjectHandle to;
+};
+
+inline ObjectHandle RemapPair(void* user, ObjectHandle old) noexcept {
+    const HandlePair& pair = *static_cast<const HandlePair*>(user);
+    return pair.from == old ? pair.to : old;
+}
+
+// 에디터가 클래스를 다시 만들 때처럼 actor를 새 객체로 바꾼다. 실패하면 null이다.
+inline ObjectHandle Regenerate(DebuggerGame& scene, ObjectHandle actor) noexcept {
+    rocks::World& world = scene.World();
+    ActorRegenerationRecord record(scene.allocator);
+    if (!world.CaptureActorRegeneration(actor, record) ||
+        !world.EndActorsForRegeneration(Span<const ObjectHandle>(&actor, 1))) {
+        return {};
+    }
+
+    const auto fresh = world.SpawnActorForRegeneration(record.type, record);
+    if (!fresh) {
+        return {};
+    }
+
+    HandlePair pair{actor, fresh.Value()};
+    const bool isDone =
+        world.RestoreActorRegeneration(fresh.Value(), record, &RemapPair, &pair).IsOk() &&
+        world.RemapRegeneratedHandles(&RemapPair, &pair).IsOk() &&
+        world.FinishSpawning(fresh.Value()).IsOk();
+    return isDone ? fresh.Value() : ObjectHandle();
+}
 
 } // namespace gameplay_debugger_test
 } // namespace rocks::test

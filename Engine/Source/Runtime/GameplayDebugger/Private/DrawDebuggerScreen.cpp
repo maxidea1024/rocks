@@ -29,6 +29,8 @@ void AppendKey(input::Key key, StringBuilderBase& out) noexcept {
         out.Append("Num+");
     } else if (key == input::Key::NumpadSubtract) {
         out.Append("Num-");
+    } else if (key == input::Key::Grave) {
+        out.Append("`");
     } else {
         out.Append(input::InputKeyName(input::InputKey::FromKey(key)));
     }
@@ -80,6 +82,22 @@ void DrawTarget(const DebuggerPlayer& player, double gameSeconds, DebugTextBatch
     out.AddRun(time.View());
 }
 
+void DrawScreenTools(const DebuggerPlayer& player, const DebuggerKeys& keys,
+                     DebugTextBatch& out) noexcept {
+    char buffer[LineBytes];
+    FixedStringBuilder text(buffer);
+    AppendKey(keys.camera, text);
+    text.Append(": Camera");
+    out.BeginLine();
+    out.SetLineBackground(HeaderBackground);
+    out.AddRun(text.View(), player.camera.IsOn() ? Color::Green() : DisabledColor);
+    text.Clear();
+    text.Append("   Ctrl+");
+    AppendKey(keys.gameUi, text);
+    text.Append(": Game UI");
+    out.AddRun(text.View(), player.isGameUiHidden ? DisabledColor : Color::Green());
+}
+
 void DrawCategoryRows(const DebuggerPlayer& player, DebugTextBatch& out) noexcept {
     usize row = player.RowCount();
     for (const DebuggerCategory& category : player.Categories()) {
@@ -109,6 +127,7 @@ void DrawDebuggerScreen(const DebuggerPlayer& player, const DebuggerKeys& keys, 
                         DebugTextBatch& out) noexcept {
     DrawHelp(player, keys, out);
     DrawTarget(player, gameSeconds, out);
+    DrawScreenTools(player, keys, out);
     DrawCategoryRows(player, out);
     for (const DebuggerCategory& category : player.Categories()) {
         const bool isShown =

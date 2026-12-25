@@ -403,8 +403,8 @@ public abstract class TestsModule : ModuleRules
         ["ModularGameplay"] = ["Config", "ConfigTestFixtures", "Engine", "GameplayInteractions", "ModularGameplayTestFixtures", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
             "SparksTestHost"],
         // The gameplay debugger tests (Docs/Design/GameplayDebugger section 3.8, GD2) run a game with a local player, key input and a settings
-        // context that saves the user file.
-        ["GameplayDebugger"] = ["Config", "ConfigTestFixtures", "Engine", "Gameplay", "Input", "InputActions", "ModuleLoader", "World"],
+        // context that saves the user file. The free camera test (section 5.8, GD6) traces a wall in a World with the physics subsystem.
+        ["GameplayDebugger"] = ["Config", "ConfigTestFixtures", "Engine", "Gameplay", "Input", "InputActions", "ModuleLoader", "Physics", "World"],
         // The game feature data tests (Docs/Design/ModularGameplay section 6.9, MG6b) build data assets with the actions of the fixture module in the
         // asset test registries, and the cook processor tests cook them like the asset cooker does.
         // The state machine tests (MG6c) run an engine with the feature subsystem on cooked data packages, a project descriptor and a settings context.

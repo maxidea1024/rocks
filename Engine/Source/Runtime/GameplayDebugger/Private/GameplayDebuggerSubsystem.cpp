@@ -6,6 +6,7 @@
 #include <Core/Move.h>
 #include <World/Debug/DebugTextSubsystem.h>
 #include <World/Debug/LineBatchSubsystem.h>
+#include <World/TickScheduler.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::GameplayDebuggerSubsystem)
 
@@ -73,8 +74,8 @@ void GameplayDebuggerSubsystem::Deinitialize(World&) noexcept {
     }
 }
 
-void GameplayDebuggerSubsystem::OnTick(World&, const TickContext&) noexcept {
-    core_->OnTick();
+void GameplayDebuggerSubsystem::OnTick(World&, const TickContext& context) noexcept {
+    core_->OnTick(context.unscaledDeltaSeconds);
 }
 
 Result<void> GameplayDebuggerSubsystem::Connect(GameInstance& game,
@@ -116,6 +117,25 @@ Result<void>
 GameplayDebuggerSubsystem::Categories(uint32 player,
                                       Array<GameplayDebuggerCategoryState>& out) noexcept {
     return core_ ? core_->Categories(player, out) : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> GameplayDebuggerSubsystem::SetCameraEnabled(uint32 player, bool isEnabled) noexcept {
+    return core_ ? core_->SetCameraEnabled(player, isEnabled)
+                 : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> GameplayDebuggerSubsystem::SetGameUiHidden(uint32 player, bool isHidden) noexcept {
+    return core_ ? core_->SetGameUiHidden(player, isHidden)
+                 : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+bool GameplayDebuggerSubsystem::IsCameraEnabled(uint32 player) const noexcept {
+    const detail::DebuggerPlayer* const found = core_ ? core_->FindPlayer(player) : nullptr;
+    return found != nullptr && found->camera.IsOn();
+}
+
+bool GameplayDebuggerSubsystem::IsGameUiHidden(uint32 player) const noexcept {
+    return core_ && core_->IsGameUiHidden(player);
 }
 
 bool GameplayDebuggerSubsystem::IsActive(uint32 player) const noexcept {

@@ -98,6 +98,7 @@ void GameplayDebuggerCore::Disconnect() noexcept {
 
     const DebuggerRunScope scope(isRunning_);
     for (const UniquePtr<DebuggerPlayer>& player : players_) {
+        RestoreScreen(*player);
         RemoveInterceptor(player->controller);
     }
 
@@ -107,7 +108,7 @@ void GameplayDebuggerCore::Disconnect() noexcept {
     catalog_ = nullptr;
 }
 
-void GameplayDebuggerCore::OnTick() noexcept {
+void GameplayDebuggerCore::OnTick(double unscaledDeltaSeconds) noexcept {
     if (game_ == nullptr) {
         return;
     }
@@ -116,6 +117,7 @@ void GameplayDebuggerCore::OnTick() noexcept {
     SyncPlayers();
     for (const UniquePtr<DebuggerPlayer>& player : players_) {
         player->CheckTarget(world_);
+        player->camera.Tick(world_, player->controller, player->Target(), unscaledDeltaSeconds);
         if (player->IsActive() || !player->input.Requests().IsEmpty()) {
             ReadViewPoint(*player);
         }
@@ -142,6 +144,7 @@ void GameplayDebuggerCore::SyncPlayers() noexcept {
         }
 
         if (!isPresent) {
+            RestoreScreen(*players_[at - 1]);
             RemoveInterceptor(players_[at - 1]->controller);
             (void)players_.TryRemoveAt(at - 1);
         }
@@ -179,6 +182,8 @@ void GameplayDebuggerCore::SyncController(DebuggerPlayer& player) noexcept {
     }
 
     RemoveInterceptor(player.controller);
+    player.camera.Leave(world_, player.controller);
+    player.gameUi.Leave(world_, player.controller);
     player.controller = {};
     if (found.Value().IsNull()) {
         return;
@@ -192,6 +197,7 @@ void GameplayDebuggerCore::SyncController(DebuggerPlayer& player) noexcept {
     // 더하지 못하면 다음 프레임에 다시 한다.
     if (added && added.Value()) {
         player.controller = found.Value();
+        player.gameUi.Apply(world_, player.controller);
     }
 }
 
@@ -219,11 +225,26 @@ void GameplayDebuggerCore::ReadViewPoint(DebuggerPlayer& player) noexcept {
     // 볼 자리가 없으면 앞의 시점을 그대로 둔다.
     (void)world_.With<PlayerController>(player.controller, [&](PlayerController& value) noexcept {
         player.pawn = value.PawnHandle();
+        player.isGameUiHidden = value.IsGameUiHidden();
         Rotator<double> rotation;
         if (value.PlayerViewPoint(player.viewLocation, rotation)) {
             player.viewDirection = rotation.Vector();
         }
     });
+    if (player.camera.IsOn()) {
+        player.viewLocation = player.camera.Camera().Location();
+        player.viewDirection = player.camera.Camera().Rotation().Vector();
+    }
+}
+
+void GameplayDebuggerCore::RestoreScreen(DebuggerPlayer& player) noexcept {
+    player.camera.Stop(world_, player.controller);
+    player.gameUi.Reset(world_, player.controller);
+}
+
+void GameplayDebuggerCore::Deactivate(DebuggerPlayer& player) noexcept {
+    RestoreScreen(player);
+    player.SetActive(false);
 }
 
 Result<DebuggerPlayer*> GameplayDebuggerCore::EditPlayer(uint32 player) noexcept {
@@ -250,6 +271,17 @@ Result<DebuggerPlayer*> GameplayDebuggerCore::EditPlayer(uint32 player) noexcept
                                                              : ErrorCode::NotFound);
 }
 
+bool GameplayDebuggerCore::IsGameUiHidden(uint32 player) const noexcept {
+    const DebuggerPlayer* const found = FindPlayer(player);
+    if (found == nullptr) {
+        return false;
+    }
+
+    const auto hidden = world_.With<PlayerController>(
+        found->controller, [](PlayerController& value) noexcept { return value.IsGameUiHidden(); });
+    return hidden && hidden.Value();
+}
+
 const DebuggerPlayer* GameplayDebuggerCore::FindPlayer(uint32 player) const noexcept {
     for (const UniquePtr<DebuggerPlayer>& candidate : players_) {
         if (candidate->index == player) {
@@ -272,7 +304,7 @@ Result<void> GameplayDebuggerCore::SetActive(uint32 player, bool isActive) noexc
         return Activate(value, DebuggerSelection::ViewedPawn);
     }
 
-    value.SetActive(false);
+    Deactivate(value);
     return Result<void>::Success();
 }
 
@@ -410,6 +442,50 @@ Result<void> GameplayDebuggerCore::EnableCategory(DebuggerPlayer& player, usize 
     return Result<void>::Success();
 }
 
+Result<void> GameplayDebuggerCore::SetCameraEnabled(uint32 player, bool isEnabled) noexcept {
+    auto found = EditPlayer(player);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    const DebuggerRunScope scope(isRunning_);
+    return found.Value()->IsActive() ? EnableCamera(*found.Value(), isEnabled)
+                                     : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> GameplayDebuggerCore::EnableCamera(DebuggerPlayer& player, bool isEnabled) noexcept {
+    if (isEnabled) {
+        if (auto started = player.camera.Start(world_, player.controller); !started) {
+            return started;
+        }
+    } else {
+        player.camera.Stop(world_, player.controller);
+    }
+
+    ReadViewPoint(player);
+    return Result<void>::Success();
+}
+
+Result<void> GameplayDebuggerCore::SetGameUiHidden(uint32 player, bool isHidden) noexcept {
+    auto found = EditPlayer(player);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    const DebuggerRunScope scope(isRunning_);
+    if (!found.Value()->IsActive()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    HideGameUi(*found.Value(), isHidden);
+    return Result<void>::Success();
+}
+
+void GameplayDebuggerCore::HideGameUi(DebuggerPlayer& player, bool isHidden) noexcept {
+    player.gameUi.SetHidden(world_, player.controller, isHidden);
+    ReadViewPoint(player);
+}
+
 Result<void> GameplayDebuggerCore::Categories(uint32 player,
                                               Array<GameplayDebuggerCategoryState>& out) noexcept {
     auto found = EditPlayer(player);
@@ -466,7 +542,7 @@ void GameplayDebuggerCore::Run(DebuggerPlayer& player, const DebuggerRequest& re
     switch (request.kind) {
     case DebuggerRequestKind::Toggle:
     case DebuggerRequestKind::ToggleOwn:
-        player.SetActive(false);
+        Deactivate(player);
         break;
     case DebuggerRequestKind::SelectViewed:
         (void)PickViewedPawn(player);
@@ -479,6 +555,16 @@ void GameplayDebuggerCore::Run(DebuggerPlayer& player, const DebuggerRequest& re
         break;
     case DebuggerRequestKind::PreviousRow:
         player.MoveRow(false);
+        break;
+    case DebuggerRequestKind::ToggleCamera:
+        if (auto changed = EnableCamera(player, !player.camera.IsOn()); !changed) {
+            Log::Warning(LogGameplayDebugger, "The free camera could not be started: {Error}",
+                         ErrorCodeName(changed.Error()));
+        }
+
+        break;
+    case DebuggerRequestKind::ToggleGameUi:
+        HideGameUi(player, !player.isGameUiHidden);
         break;
     case DebuggerRequestKind::Slot: {
         const usize category = player.FindSlot(request.index);
@@ -501,6 +587,8 @@ void GameplayDebuggerCore::OnPlayerInput(PlayerController& player,
         if (candidate->controller == player.Handle()) {
             candidate->input.Read(input, world_.Clock().UnscaledTimeSeconds(), holdSeconds_,
                                   candidate->IsActive(), candidate->Bindings());
+            // 디버거와 항목의 키는 위에서 숨겼다. 나머지를 카메라가 쓴다.
+            candidate->camera.ReadInput(input, player.InputGamepad());
         }
     }
 }
@@ -518,6 +606,7 @@ void GameplayDebuggerCore::DrawDebug(const DebugDrawView&, LineBatcher& out) noe
             continue;
         }
 
+        player->camera.DrawGameCamera(world_, player->controller, out);
         for (const DebuggerCategory& category : player->Categories()) {
             if (category.isEnabled) {
                 DrawShapes(*category.report, out);

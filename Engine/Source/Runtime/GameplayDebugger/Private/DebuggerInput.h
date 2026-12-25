@@ -22,6 +22,10 @@ enum class DebuggerRequestKind : uint8 {
     SelectOwn,
     NextRow,
     PreviousRow,
+    // 자유 카메라를 켜고 끈다.
+    ToggleCamera,
+    // 게임 UI를 숨기고 보인다.
+    ToggleGameUi,
     // 지금 줄의 index번째 항목을 켜고 끈다.
     Slot,
     // index번째 DebuggerKeyBinding의 키를 눌렀다.

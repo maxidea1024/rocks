@@ -34,6 +34,22 @@ void AppendKeys(const GameplayDebuggerCategoryState& category, StringBuilderBase
     }
 }
 
+// "on"이나 "off"가 정하는 상태다. 비었으면 current의 반대다. 모르는 말이면 out에 알리고 비었다.
+Optional<bool> ParseSwitch(StringView state, bool current, StringBuilderBase& out) noexcept {
+    const StringView text = state.TrimAscii();
+    if (text.IsEmpty()) {
+        return !current;
+    }
+
+    const bool turnsOn = EqualsIgnoringAsciiCase(text, "on");
+    if (!turnsOn && !EqualsIgnoringAsciiCase(text, "off")) {
+        out.AppendFormat("\"{}\" is not a state; write on or off\n", text);
+        return {};
+    }
+
+    return turnsOn;
+}
+
 } // namespace
 
 void DebuggerConsole::Open(World& world) noexcept {
@@ -55,6 +71,16 @@ GameplayDebuggerSubsystem* DebuggerConsole::FindDebugger(StringBuilderBase& out)
     auto* const debugger = world_->GetSubsystem<GameplayDebuggerSubsystem>();
     if (debugger == nullptr) {
         out.Append("this world has no gameplay debugger\n");
+    }
+
+    return debugger;
+}
+
+GameplayDebuggerSubsystem* DebuggerConsole::FindOpenDebugger(StringBuilderBase& out) noexcept {
+    auto* const debugger = FindDebugger(out);
+    if (debugger != nullptr && !debugger->IsActive(ConsolePlayer)) {
+        out.Append("the gameplay debugger is off\n");
+        return nullptr;
     }
 
     return debugger;
@@ -187,22 +213,63 @@ void DebuggerConsole::SetCategory(StringView category, StringView state,
         return;
     }
 
-    const StringView text = state.TrimAscii();
-    const bool turnsOn = EqualsIgnoringAsciiCase(text, "on");
-    const bool isKnown = text.IsEmpty() || turnsOn || EqualsIgnoringAsciiCase(text, "off");
-    if (!isKnown) {
-        out.AppendFormat("\"{}\" is not a state; write on or off\n", text);
+    const Optional<bool> isEnabled = ParseSwitch(state, found->isEnabled, out);
+    if (!isEnabled.HasValue()) {
         return;
     }
 
-    const bool isEnabled = text.IsEmpty() ? !found->isEnabled : turnsOn;
-    if (auto changed = debugger->SetCategoryEnabled(ConsolePlayer, found->name, isEnabled);
+    if (auto changed = debugger->SetCategoryEnabled(ConsolePlayer, found->name, isEnabled.Value());
         !changed) {
         AppendFailure(changed.Error(), out);
         return;
     }
 
-    out.AppendFormat("{} is {}\n", found->name, isEnabled ? StringView("on") : StringView("off"));
+    out.AppendFormat("{} is {}\n", found->name,
+                     isEnabled.Value() ? StringView("on") : StringView("off"));
+}
+
+void DebuggerConsole::SetCamera(StringView state, StringBuilderBase& out) noexcept {
+    auto* const debugger = FindOpenDebugger(out);
+    if (debugger == nullptr) {
+        return;
+    }
+
+    const Optional<bool> isOn = ParseSwitch(state, debugger->IsCameraEnabled(ConsolePlayer), out);
+    if (!isOn.HasValue()) {
+        return;
+    }
+
+    if (auto changed = debugger->SetCameraEnabled(ConsolePlayer, isOn.Value()); !changed) {
+        if (changed.Error() == ErrorCode::NotReady) {
+            out.Append("there is no game camera yet\n");
+        } else {
+            AppendFailure(changed.Error(), out);
+        }
+
+        return;
+    }
+
+    out.Append(isOn.Value() ? "the free camera is on\n" : "the free camera is off\n");
+}
+
+void DebuggerConsole::SetGameUi(StringView state, StringBuilderBase& out) noexcept {
+    auto* const debugger = FindOpenDebugger(out);
+    if (debugger == nullptr) {
+        return;
+    }
+
+    const Optional<bool> isShown =
+        ParseSwitch(state, !debugger->IsGameUiHidden(ConsolePlayer), out);
+    if (!isShown.HasValue()) {
+        return;
+    }
+
+    if (auto changed = debugger->SetGameUiHidden(ConsolePlayer, !isShown.Value()); !changed) {
+        AppendFailure(changed.Error(), out);
+        return;
+    }
+
+    out.Append(isShown.Value() ? "the game UI is on\n" : "the game UI is off\n");
 }
 
 void DebuggerConsole::List(StringBuilderBase& out) noexcept {

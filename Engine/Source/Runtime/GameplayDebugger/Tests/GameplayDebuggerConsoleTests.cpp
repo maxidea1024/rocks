@@ -234,6 +234,31 @@ TEST(GameplayDebuggerConsole_SwitchesCategories) {
     CHECK(settings.Run("game.debugger.list").Contains("  row 1, key 2: Beta (on)\n"));
 }
 
+// 카메라와 게임 UI의 명령은 디버거가 켜져 있을 때만 바꾼다.
+TEST(GameplayDebuggerConsole_SwitchesTheScreenTools) {
+    if constexpr (IsReleaseBuild) {
+        return;
+    }
+
+    DebuggerSettingsContext settings;
+    ModuleGame scene(settings);
+    CHECK(settings.Says("game.debugger.camera", "the gameplay debugger is off\n"));
+    CHECK(settings.Says("game.debugger.ui off", "the gameplay debugger is off\n"));
+    CHECK(!scene.Debugger().IsCameraEnabled(0) && !scene.Debugger().IsGameUiHidden(0));
+    REQUIRE(scene.Debugger().SetActive(0, true));
+    CHECK(settings.Says("game.debugger.camera", "the free camera is on\n"));
+    CHECK(settings.Says("game.debugger.camera on", "the free camera is on\n"));
+    CHECK(scene.Debugger().IsCameraEnabled(0));
+    CHECK(settings.Says("game.debugger.camera", "the free camera is off\n"));
+    CHECK(
+        settings.Says("game.debugger.camera maybe", "\"maybe\" is not a state; write on or off\n"));
+    CHECK(!scene.Debugger().IsCameraEnabled(0));
+    CHECK(settings.Says("game.debugger.ui", "the game UI is off\n"));
+    CHECK(scene.Debugger().IsGameUiHidden(0));
+    CHECK(settings.Says("game.debugger.ui on", "the game UI is on\n"));
+    CHECK(!scene.Debugger().IsGameUiHidden(0));
+}
+
 // 디버거가 있는 게임이 필요하다. 출시 빌드에는 디버거가 없다.
 #if ROCKS_DEBUG_DRAWING
 // 맵을 옮기면 새 World의 디버거를 다시 잇는다. 켠 항목은 남고, 디버거는 꺼져 있다.

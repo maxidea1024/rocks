@@ -29,7 +29,8 @@ bool IsKnownKey(const String& name) noexcept {
 
 Result<void> GameplayDebuggerSettings::Validate(const GameplayDebuggerSettings& settings) noexcept {
     bool isValid = IsKnownKey(settings.activationKey) && IsKnownKey(settings.nextRowKey) &&
-                   IsKnownKey(settings.previousRowKey);
+                   IsKnownKey(settings.previousRowKey) && IsKnownKey(settings.cameraKey) &&
+                   IsKnownKey(settings.gameUiKey);
     for (const String& key : settings.categoryKeys) {
         isValid = isValid && IsKnownKey(key);
     }

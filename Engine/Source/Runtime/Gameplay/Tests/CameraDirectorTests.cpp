@@ -1239,6 +1239,92 @@ TEST(CameraDirector_CameraCutAndLastFrame) {
     CHECK(last.Value() == 30.0);
 }
 
+// 화면용 시점은 화면에만 쓰인다. 켜고 끈 프레임과 그다음 프레임은 cameraCut이다. 멈춘 World도 같다.
+TEST(CameraDirector_OutputOverride) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle director = fixture.SpawnDirector();
+    fixture.Target(director, fixture.SpawnMarker(10.0));
+    fixture.Update(director, Step);
+    REQUIRE(fixture.engine->RunFrame());
+    REQUIRE(fixture.engine->RunFrame());
+    fixture.Update(director, Step);
+    const auto output = [&]() noexcept {
+        return fixture
+            .Camera(director, [](CameraDirector& camera) noexcept { return camera.OutputView(); })
+            .Value();
+    };
+    CHECK(output().location.x == 10.0 && !output().cameraCut);
+
+    CameraView screen;
+    screen.location = Vec3d(500.0, 0.0, 0.0);
+    screen.fov = 45.0;
+    const auto show = [&]() noexcept {
+        CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+            camera.SetOutputOverride(screen);
+            CHECK(camera.HasOutputOverride());
+            // 게임 카메라는 그대로다.
+            CHECK(camera.View().location.x == 10.0 && !camera.View().cameraCut);
+            CHECK(camera.LodDistanceFactor() == 0.5);
+        }));
+    };
+    show();
+    CHECK(output().location.x == 500.0 && output().cameraCut);
+    REQUIRE(fixture.engine->RunFrame());
+    show();
+    CHECK(output().cameraCut);
+    REQUIRE(fixture.engine->RunFrame());
+    screen.location.x = 600.0;
+    show();
+    CHECK(output().location.x == 600.0 && !output().cameraCut);
+
+    fixture.Current().Clock().SetPaused(true);
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(fixture.Camera(director, [](CameraDirector& camera) noexcept {
+        camera.ClearOutputOverride();
+        CHECK(!camera.HasOutputOverride() && camera.LodDistanceFactor() == 1.0);
+    }));
+    CHECK(output().location.x == 10.0 && output().cameraCut);
+    REQUIRE(fixture.engine->RunFrame());
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(!output().cameraCut);
+    // 켜져 있지 않으면 끄기는 아무 일도 없다.
+    CHECK(fixture.Camera(director,
+                         [](CameraDirector& camera) noexcept { camera.ClearOutputOverride(); }));
+    CHECK(!output().cameraCut);
+}
+
+// 화면용 시점이 있으면 게임 카메라의 층은 쓰지 않는다.
+TEST(CameraDirector_OutputOverrideHidesGamePostProcess) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle director = fixture.SpawnDirector();
+    fixture.Target(director, fixture.SpawnMarker(10.0));
+    fixture.Update(director, Step);
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        PostProcessSettings settings;
+        settings.overrideVignetteIntensity = true;
+        settings.vignetteIntensity = 1.0f;
+        CHECK(camera.AddPostProcessLayer(settings, 1.0f, PostProcessLayerOrder::Override));
+        Array<PostProcessLayer> layers(fixture.allocator);
+        REQUIRE(camera.CollectPostProcessLayers(layers));
+        CHECK(layers.Size() == 2);
+
+        CameraView screen;
+        screen.postProcessBlendWeight = 0.5f;
+        camera.SetOutputOverride(screen);
+        layers.Clear();
+        REQUIRE(camera.CollectPostProcessLayers(layers));
+        REQUIRE(layers.Size() == 1);
+        CHECK(layers[0].weight == 0.5f && !layers[0].settings->overrideVignetteIntensity);
+
+        camera.ClearOutputOverride();
+        layers.Clear();
+        REQUIRE(camera.CollectPostProcessLayers(layers));
+        CHECK(layers.Size() == 2);
+    }));
+}
+
 // 37.8.4절: Director는 shake modifier를 스스로 가진다(priority 127 — 뒤에 더한 사용자 modifier
 // 127이 앞). 정의 shake는 결과를 view에 더하고 끝나면 지워진다. single instance는 같은 handle로
 // 재시작하고 길이 덮어쓰기를 버린다. 정의별 정지는 같은 값의 다른 정의를 멈추지 않는다.

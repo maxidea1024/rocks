@@ -100,6 +100,7 @@ UI가 입력을 가진 동안(`InputModeUiOnly`)에는 PlayerController에 입�
 | `game.debugger.select [actor]` | 대상 바꾸기. 이름이 없으면 보고 있는 Pawn | — |
 | `game.debugger.select_player` | 자기 Pawn을 대상으로 | `gdt.SelectLocalPlayer` |
 | `game.debugger.category <name> [on\|off]` | 항목 켜고 끄기. 상태가 없으면 뒤집는다 | `gdt.ToggleCategory`, `gdt.EnableCategoryName` |
+| `game.debugger.camera [on\|off]`, `game.debugger.ui [on\|off]` | 자유 카메라, 게임 UI([5장](05-CameraAndGameUi.ko.md)) | — |
 | `game.debugger.list` | 항목의 이름, 자리, 상태를 적는다 | — |
 
 명령은 첫 로컬 플레이어의 것이다. 한 프로세스에 게임이 둘이면 나중에 시작한 게임이 받는다([능력 11.1.2절](../Abilities/11-ToolsTests.ko.md)과 같다). Actor의 이름도 같은 규칙(`Hero#12`, `#12`, `Hero`)으로 읽는다. 그 코드를 World로 옮겨 함께 쓴다.
@@ -113,6 +114,7 @@ UI가 입력을 가진 동안(`InputModeUiOnly`)에는 PlayerController에 입�
 | `activationKey` | `Apostrophe` |
 | `nextRowKey`, `previousRowKey` | `Add`, `Subtract` |
 | `categoryKeys`(열 개) | `NumPadZero` … `NumPadNine` |
+| `cameraKey`, `gameUiKey` | `Tab`, `Tilde`([5.5절](05-CameraAndGameUi.ko.md)) |
 | `maxSelectDistance` | 25,000cm |
 | `maxSelectAngle` | 45도 |
 | `holdMilliseconds` | 200 |

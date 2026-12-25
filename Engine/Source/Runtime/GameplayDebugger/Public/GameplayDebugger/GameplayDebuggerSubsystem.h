@@ -69,10 +69,20 @@ public:
     // category를 켜거나 끈다. 이름은 대소문자를 가리지 않는다. 바뀐 상태는 사용자 설정에 남는다.
     // 오류: 그 항목이 없음(NotFound).
     Result<void> SetCategoryEnabled(uint32 player, StringView category, bool isEnabled) noexcept;
+    // 자유 카메라를 켜거나 끈다. 켜져 있는 동안 화면만 날아다니는 카메라로 보고, 그 플레이어의
+    // 입력은 카메라가 받는다. 게임 카메라와 조종하는 Pawn은 그대로다. 디버거를 끄면 꺼진다. 오류:
+    // 디버거가 꺼져 있거나 게임 카메라가 아직 없음(NotReady).
+    Result<void> SetCameraEnabled(uint32 player, bool isEnabled) noexcept;
+    // 게임 UI를 숨기거나 보인다(PlayerController::SetGameUiHidden). 디버거를 끄면 앞의 값으로
+    // 되돌린다. 오류: 디버거가 꺼져 있음(NotReady).
+    Result<void> SetGameUiHidden(uint32 player, bool isHidden) noexcept;
     // 항목의 상태를 자리의 차례로 out 끝에 붙인다.
     Result<void> Categories(uint32 player, Array<GameplayDebuggerCategoryState>& out) noexcept;
 
     bool IsActive(uint32 player) const noexcept;
+    bool IsCameraEnabled(uint32 player) const noexcept;
+    // 그 플레이어의 게임 UI가 숨어 있다. 디버거가 숨기지 않았어도 참일 수 있다.
+    bool IsGameUiHidden(uint32 player) const noexcept;
     // 없거나 사라졌으면 null이다.
     ObjectHandle Target(uint32 player) const noexcept;
     // 그 항목이 마지막으로 채운 보고서다. 켜져 있지 않으면 null이다. 다음 World Tick까지 유효하다.

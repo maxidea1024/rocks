@@ -25,7 +25,8 @@ struct GameplayDebuggerSettings {
 
     explicit GameplayDebuggerSettings(Allocator& allocator) noexcept
         : activationKey(allocator), nextRowKey(allocator), previousRowKey(allocator),
-          categoryKeys(allocator), enabledCategories(allocator), disabledCategories(allocator) {
+          cameraKey(allocator), gameUiKey(allocator), categoryKeys(allocator),
+          enabledCategories(allocator), disabledCategories(allocator) {
     }
 
     // 리플렉션 검증 hook이다. 모르는 키 이름, 두 곳에 적힌 키, 열이 넘는 categoryKeys, 0 이하의
@@ -47,6 +48,13 @@ struct GameplayDebuggerSettings {
     ROCKS_PROPERTY(Edit, Category = "Input",
                    Help = "Shows the previous ten categories. Empty means Subtract.")
     String previousRowKey;
+    ROCKS_PROPERTY(Edit, Category = "Input",
+                   Help = "Turns the free camera on and off. Empty means Tab.")
+    String cameraKey;
+    ROCKS_PROPERTY(Edit, Category = "Input",
+                   Help = "Pressed together with Ctrl, hides and shows the game UI. Empty means "
+                          "Tilde.")
+    String gameUiKey;
     ROCKS_PROPERTY(Edit, Category = "Input",
                    Help = "Keys that toggle the categories 0 to 9 of the row. Missing entries mean "
                           "NumPadZero to NumPadNine.")

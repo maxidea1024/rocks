@@ -10,6 +10,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::GameplayDebuggerSettings::cameraKey",
+      "id": "5fe0300bb8c84f24bfff2b848c6fab97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::GameplayDebuggerSettings::categoryKeys",
       "id": "4e01e200719847d791f052037642c18b",
       "aliases": [],
@@ -26,6 +33,13 @@
       "kind": "field",
       "name": "rocks::GameplayDebuggerSettings::enabledCategories",
       "id": "7f85f260343649b28608ecbd6138530d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameplayDebuggerSettings::gameUiKey",
+      "id": "1b760026c1e4447db954989df871e379",
       "aliases": [],
       "retired": false
     },

@@ -1,6 +1,8 @@
 #pragma once
 
+#include "DebuggerCamera.h"
 #include "DebuggerCategory.h"
+#include "DebuggerGameUi.h"
 #include "DebuggerInput.h"
 #include "DebuggerKeys.h"
 
@@ -98,7 +100,11 @@ public:
     ObjectHandle pawn;
     Vec3d viewLocation;
     Vec3d viewDirection{1.0, 0.0, 0.0};
+    // 게임 UI가 숨어 있다. 시점과 함께 읽는다.
+    bool isGameUiHidden = false;
     DebuggerInput input;
+    DebuggerCamera camera;
+    DebuggerGameUi gameUi;
 
 private:
     GameplayDebuggerContext MakeContext(World& world) const noexcept;

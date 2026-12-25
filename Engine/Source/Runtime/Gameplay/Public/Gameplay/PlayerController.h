@@ -325,6 +325,21 @@ public:
         return gestures_.Gesture(gesture);
     }
 
+    // 이 플레이어의 게임 UI를 화면에서 숨긴다(기본 보임). 화면 Widget과 화면에 붙은 월드 Widget이
+    // 사라지고, 전체 화면 층은 숨긴 플레이어가 하나라도 있으면 사라진다. 디버그 글자와 장면에 놓인
+    // Widget은 남는다. 게임 창이 프레임마다 읽는다. 스크린샷이나 디버그 화면에 쓴다.
+    // (Docs/Design/GameplayDebugger 5.4절)
+    //
+    // 사용 예:
+    //   controller.SetGameUiHidden(true);   // UI 없이 찍는다
+    void SetGameUiHidden(bool isHidden) noexcept {
+        isGameUiHidden_ = isHidden;
+    }
+
+    bool IsGameUiHidden() const noexcept {
+        return isGameUiHidden_;
+    }
+
     // Player 연결을 끊는다(LocalPlayer 제거, 접속한 사람의 퇴장). 끊긴 PlayerController는 파괴될 때
     // Pawn도 지운다(UE PawnLeavingGame).
     void ClearPlayer() noexcept {
@@ -450,6 +465,7 @@ private:
     ROCKS_NATIVE() Array<PlayerInputInterceptor*> inputInterceptors_;
     // inputInterceptors_를 돌고 있다.
     ROCKS_NATIVE() bool interceptingInput_ = false;
+    ROCKS_NATIVE() bool isGameUiHidden_ = false;
     ROCKS_NATIVE() input::TouchGestureRecognizer gestures_;
     ROCKS_NATIVE() bool gestureRecognizerEnabled_ = false;
     ROCKS_NATIVE() bool gestureRecognizerExplicit_ = false;

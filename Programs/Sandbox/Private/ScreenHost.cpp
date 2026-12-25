@@ -442,8 +442,9 @@ bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera, render::Vi
                     *lodDistanceFactor = value.LodDistanceFactor();
                 }
 
-                // UE ULocalPlayer::CalcSceneViewInitOptions와 같다.
-                if (fade != nullptr && value.FadeEnabled()) {
+                // UE ULocalPlayer::CalcSceneViewInitOptions와 같다. 화면용 시점(디버그 카메라)에는
+                // 게임 카메라의 fade가 없다(Docs/Design/EngineRuntime 37.6절).
+                if (fade != nullptr && value.FadeEnabled() && !value.HasOutputOverride()) {
                     const LinearColor& color = value.FadeColor();
                     fade->overlayColor[0] = color.r;
                     fade->overlayColor[1] = color.g;
@@ -461,7 +462,7 @@ bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera, render::Vi
                     }
                 }
 
-                return value.View();
+                return value.OutputView();
             });
         if (!view) {
             return false;

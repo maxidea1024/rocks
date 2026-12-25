@@ -4,7 +4,6 @@
 #include <Base/Compiler.h>
 #include <Gameplay/Components/SpectatorPawnMovement.generated.h>
 #include <Gameplay/Components/SpectatorPawnMovement.h>
-#include <World/ActorRegeneration.h>
 #include <World/Debug/LineBatcher.h>
 
 // 게임에서 도는 디버거의 시험이다(Docs/Design/GameplayDebugger 3.8절). 출시 빌드에는 디버거가 없다.
@@ -16,6 +15,7 @@ namespace {
 using gameplay_debugger_test::DebuggerGame;
 using gameplay_debugger_test::DebuggerTestPawn;
 using gameplay_debugger_test::FrameSeconds;
+using gameplay_debugger_test::Regenerate;
 using input::Key;
 
 constexpr uint32 IntervalMilliseconds = 100;
@@ -135,38 +135,6 @@ bool DrawsShapes(DebuggerGame& scene) noexcept {
     view.location = scene.viewLocation;
     lines->DrawSources(&view);
     return !lines->SourceBatcher().Lines().IsEmpty();
-}
-
-struct HandlePair {
-    ObjectHandle from;
-    ObjectHandle to;
-};
-
-ObjectHandle RemapPair(void* user, ObjectHandle old) noexcept {
-    const HandlePair& pair = *static_cast<const HandlePair*>(user);
-    return pair.from == old ? pair.to : old;
-}
-
-// 에디터가 클래스를 다시 만들 때처럼 actor를 새 객체로 바꾼다. 실패하면 null이다.
-ObjectHandle Regenerate(DebuggerGame& scene, ObjectHandle actor) noexcept {
-    World& world = scene.World();
-    ActorRegenerationRecord record(scene.allocator);
-    if (!world.CaptureActorRegeneration(actor, record) ||
-        !world.EndActorsForRegeneration(Span<const ObjectHandle>(&actor, 1))) {
-        return {};
-    }
-
-    const auto fresh = world.SpawnActorForRegeneration(record.type, record);
-    if (!fresh) {
-        return {};
-    }
-
-    HandlePair pair{actor, fresh.Value()};
-    const bool isDone =
-        world.RestoreActorRegeneration(fresh.Value(), record, &RemapPair, &pair).IsOk() &&
-        world.RemapRegeneratedHandles(&RemapPair, &pair).IsOk() &&
-        world.FinishSpawning(fresh.Value()).IsOk();
-    return isDone ? fresh.Value() : ObjectHandle();
 }
 
 } // namespace

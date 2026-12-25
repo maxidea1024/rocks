@@ -56,6 +56,18 @@ Result<void> RunListCategories(cvar::CommandContext& context) noexcept {
     });
 }
 
+Result<void> RunSetCamera(cvar::CommandContext& context, StringView state) noexcept {
+    return RunOnDebugger(context, [&](DebuggerConsole& console, StringBuilderBase& out) noexcept {
+        console.SetCamera(state, out);
+    });
+}
+
+Result<void> RunSetGameUi(cvar::CommandContext& context, StringView state) noexcept {
+    return RunOnDebugger(context, [&](DebuggerConsole& console, StringBuilderBase& out) noexcept {
+        console.SetGameUi(state, out);
+    });
+}
+
 constinit cvar::ConsoleCommand ToggleDebuggerCommand =
     cvar::Command<&RunToggleDebugger>("game.debugger.toggle")
         .Help("Open or close the gameplay debugger of the first local player")
@@ -83,16 +95,29 @@ constinit cvar::ConsoleCommand ListCategoriesCommand =
         .Help("Print the categories of the gameplay debugger with their keys")
         .Cheat();
 
+constinit cvar::ConsoleCommand SetCameraCommand =
+    cvar::Command<&RunSetCamera>("game.debugger.camera")
+        .Help("Fly around with a free camera while the gameplay debugger is on: "
+              "game.debugger.camera [on|off]. Without a state it is toggled")
+        .Cheat();
+
+constinit cvar::ConsoleCommand SetGameUiCommand =
+    cvar::Command<&RunSetGameUi>("game.debugger.ui")
+        .Help("Show or hide the game UI while the gameplay debugger is on: "
+              "game.debugger.ui [on|off]. Without a state it is toggled")
+        .Cheat();
+
 const cvar::ConsoleCommand* const DebuggerCommandList[] = {
-    &ToggleDebuggerCommand, &SelectTargetCommand,   &SelectPlayerCommand,
-    &SetCategoryCommand,    &ListCategoriesCommand,
+    &ToggleDebuggerCommand, &SelectTargetCommand, &SelectPlayerCommand, &SetCategoryCommand,
+    &ListCategoriesCommand, &SetCameraCommand,    &SetGameUiCommand,
 };
 
 } // namespace
 
 Result<void> RegisterDebuggerCommands(config::ConfigContext& context) noexcept {
     return context.Register(ToggleDebuggerCommand, SelectTargetCommand, SelectPlayerCommand,
-                            SetCategoryCommand, ListCategoriesCommand);
+                            SetCategoryCommand, ListCategoriesCommand, SetCameraCommand,
+                            SetGameUiCommand);
 }
 
 Result<void> BindDebuggerCommands(config::ConfigContext& context,

@@ -30,10 +30,16 @@ public:
     // state는 "on", "off"이고 비었으면 뒤집는다.
     void SetCategory(StringView category, StringView state, StringBuilderBase& out) noexcept;
     void List(StringBuilderBase& out) noexcept;
+    // 자유 카메라와 게임 UI다. state는 SetCategory와 같다. 디버거가 꺼져 있으면 그렇게 알리고
+    // 바꾸지 않는다.
+    void SetCamera(StringView state, StringBuilderBase& out) noexcept;
+    void SetGameUi(StringView state, StringBuilderBase& out) noexcept;
 
 private:
     // 없으면 out에 알리고 null이다.
     GameplayDebuggerSubsystem* FindDebugger(StringBuilderBase& out) noexcept;
+    // 켜져 있는 것만 돌려준다.
+    GameplayDebuggerSubsystem* FindOpenDebugger(StringBuilderBase& out) noexcept;
     // 디버거를 켜고 target을 알린다. null이면 고르지 못했다고 알린다.
     void ShowTarget(GameplayDebuggerSubsystem& debugger, ObjectHandle target,
                     StringBuilderBase& out) noexcept;

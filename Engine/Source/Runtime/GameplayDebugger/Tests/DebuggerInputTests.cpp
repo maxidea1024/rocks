@@ -164,6 +164,24 @@ TEST(DebuggerInput_ChangesTheRow) {
     CHECK(scene.Asked({DebuggerRequestKind::PreviousRow}));
 }
 
+// 카메라는 Shift, Ctrl, Alt 없이, 게임 UI는 Ctrl만 누르고 받는다. 나머지는 게임의 것이다.
+TEST(DebuggerInput_ScreenToolsNeedTheirModifiers) {
+    InputScene scene;
+    scene.Frame({InputEvent::KeyDown(Key::Tab)}, 0.0);
+    CHECK(scene.Asked({}) && scene.input.WasPressed(Key::Tab));
+    scene.Frame({InputEvent::KeyUp(Key::Tab)}, 0.0);
+    scene.isActive = true;
+    scene.Frame({InputEvent::KeyDown(Key::Tab), InputEvent::KeyDown(Key::Grave)}, 0.0);
+    CHECK(scene.Asked({DebuggerRequestKind::ToggleCamera}));
+    CHECK(!scene.input.IsDown(Key::Tab) && scene.input.WasPressed(Key::Grave));
+    scene.Frame({InputEvent::KeyUp(Key::Tab), InputEvent::KeyUp(Key::Grave),
+                 InputEvent::KeyDown(Key::LeftControl)},
+                0.0);
+    scene.Frame({InputEvent::KeyDown(Key::Tab), InputEvent::KeyDown(Key::Grave)}, 0.0);
+    CHECK(scene.Asked({DebuggerRequestKind::ToggleGameUi}));
+    CHECK(scene.input.WasPressed(Key::Tab) && !scene.input.IsDown(Key::Grave));
+}
+
 // 항목의 키는 켠 항목만, Shift와 Ctrl과 Alt가 같을 때만 받는다.
 TEST(DebuggerInput_CategoryKeysNeedTheirModifiers) {
     DebuggerKeyBinding bindings[2];
@@ -203,11 +221,14 @@ TEST(DebuggerInput_ReadsTheKeysOfTheSettings) {
     REQUIRE(settings.categoryKeys.TryEmplaceBack(system));
     REQUIRE(settings.categoryKeys.TryEmplaceBack(system));
     REQUIRE(settings.categoryKeys[1].TryAssign("one"));
+    REQUIRE(settings.cameraKey.TryAssign("F8"));
     REQUIRE(GameplayDebuggerSettings::Validate(settings));
     const DebuggerKeys keys = DebuggerKeys::From(&settings);
     CHECK(keys.activation == Key::F9 && keys.nextRow == Key::NumpadAdd);
     CHECK(keys.slots[0] == Key::Numpad0 && keys.slots[1] == Key::Digit1);
     CHECK(keys.slots[2] == Key::Numpad2);
+    CHECK(keys.camera == Key::F8 && keys.gameUi == Key::Grave);
+    CHECK(keys.Contains(Key::F8) && keys.Contains(Key::Grave) && !keys.Contains(Key::Tab));
     CHECK(keys.Contains(Key::Digit1) && !keys.Contains(Key::Numpad1));
 }
 
@@ -253,6 +274,11 @@ TEST(DebuggerInput_RejectsRepeatedKeys) {
     CHECK(DebuggerKeys::From(&settings).FindRepeated() == Key::None);
     REQUIRE(settings.nextRowKey.TryAssign("F9"));
     CHECK(!GameplayDebuggerSettings::Validate(settings));
+    settings.nextRowKey.Clear();
+    REQUIRE(settings.gameUiKey.TryAssign("Tab"));
+    CHECK(DebuggerKeys::From(&settings).FindRepeated() == Key::Tab);
+    REQUIRE(settings.gameUiKey.TryAssign("Tilde"));
+    CHECK(GameplayDebuggerSettings::Validate(settings));
 }
 
 } // namespace rocks::test::debugger_input_tests_file

@@ -26,6 +26,8 @@ DebuggerKeys DebuggerKeys::From(const GameplayDebuggerSettings* settings) noexce
     keys.activation = ParseDebuggerKey(settings->activationKey.View(), keys.activation);
     keys.nextRow = ParseDebuggerKey(settings->nextRowKey.View(), keys.nextRow);
     keys.previousRow = ParseDebuggerKey(settings->previousRowKey.View(), keys.previousRow);
+    keys.camera = ParseDebuggerKey(settings->cameraKey.View(), keys.camera);
+    keys.gameUi = ParseDebuggerKey(settings->gameUiKey.View(), keys.gameUi);
     const usize named = math::Min(settings->categoryKeys.Size(), DebuggerSlotsPerRow);
     for (usize index = 0; index < named; ++index) {
         keys.slots[index] =
@@ -36,7 +38,8 @@ DebuggerKeys DebuggerKeys::From(const GameplayDebuggerSettings* settings) noexce
 }
 
 bool DebuggerKeys::Contains(input::Key key) const noexcept {
-    bool found = key == activation || key == nextRow || key == previousRow;
+    bool found =
+        key == activation || key == nextRow || key == previousRow || key == camera || key == gameUi;
     for (const input::Key slot : slots) {
         found = found || key == slot;
     }
@@ -45,8 +48,8 @@ bool DebuggerKeys::Contains(input::Key key) const noexcept {
 }
 
 input::Key DebuggerKeys::FindRepeated() const noexcept {
-    constexpr usize Count = DebuggerSlotsPerRow + 3;
-    input::Key all[Count] = {activation, nextRow, previousRow};
+    constexpr usize Count = DebuggerSlotsPerRow + 5;
+    input::Key all[Count] = {activation, nextRow, previousRow, camera, gameUi};
     for (usize slot = 0; slot < DebuggerSlotsPerRow; ++slot) {
         all[Count - DebuggerSlotsPerRow + slot] = slots[slot];
     }

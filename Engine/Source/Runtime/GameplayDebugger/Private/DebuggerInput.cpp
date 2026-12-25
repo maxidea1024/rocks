@@ -78,6 +78,19 @@ void DebuggerInput::ReadRest(const input::InputState& input,
         Push(DebuggerRequestKind::PreviousRow);
     }
 
+    GameplayDebuggerKey camera;
+    camera.key = keys_.camera;
+    if (HasModifiers(input, camera) && Take(input, camera.key)) {
+        Push(DebuggerRequestKind::ToggleCamera);
+    }
+
+    GameplayDebuggerKey gameUi;
+    gameUi.key = keys_.gameUi;
+    gameUi.control = true;
+    if (HasModifiers(input, gameUi) && Take(input, gameUi.key)) {
+        Push(DebuggerRequestKind::ToggleGameUi);
+    }
+
     for (usize slot = 0; slot < DebuggerSlotsPerRow; ++slot) {
         if (Take(input, keys_.slots[slot])) {
             Push(DebuggerRequestKind::Slot, slot);
