@@ -369,6 +369,68 @@ TEST(BehaviorTreeSteps_Subtrees) {
     CHECK(sub.info->NodeName(3).IsEmpty());
 }
 
+// 17.1절: 세 겹으로 쌓인 하위 트리다. 안쪽부터 끝나면 떠난 트리가 뿌리 쪽부터 붙는다. 뿌리 트리의
+// decorator가 중단해서 버린 하위 트리는 붙지 않는다.
+TEST(BehaviorTreeSteps_NestedSubtrees) {
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+
+    // Main: Root(selector) [Run1(→ Mid, D Self), Last(latent)]
+    // Mid: MidRoot(sequence) [Run2(→ Leaf)]
+    // Leaf: LeafRoot(sequence) [A(latent)]
+    const ObjectHandle main = scene.Tree(1);
+    const ObjectHandle mid = scene.Tree(2);
+    const ObjectHandle leaf = scene.Tree(3);
+    const ObjectHandle root = scene.Node<BtSelector>(main, "Root");
+    const ObjectHandle outerRun = scene.Node<BtTaskRunBehavior>(main, "Run1");
+    const ObjectHandle midRoot = scene.Node<BtSequence>(mid, "MidRoot");
+    const ObjectHandle innerRun = scene.Node<BtTaskRunBehavior>(mid, "Run2");
+    const ObjectHandle leafRoot = scene.Node<BtSequence>(leaf, "LeafRoot");
+    REQUIRE(scene.SetRoot(main, root));
+    REQUIRE(scene.AddChild(root, outerRun));
+    REQUIRE(scene.AddChild(root, MakeTask(scene, main, "Last")));
+    REQUIRE(scene.AddDecorator<BtTaskNode>(outerRun,
+                                           MakeDecorator(scene, main, "D", BtFlowAbortMode::Self)));
+    REQUIRE(scene.SetSubtree(outerRun, mid));
+    REQUIRE(scene.SetRoot(mid, midRoot));
+    REQUIRE(scene.AddChild(midRoot, innerRun));
+    REQUIRE(scene.SetSubtree(innerRun, leaf));
+    REQUIRE(scene.SetRoot(leaf, leafRoot));
+    REQUIRE(scene.AddChild(leafRoot, MakeTask(scene, leaf, "A", ai_fixture::TestNotifyTick)));
+    scene.control.For("A").result = BtNodeResult::InProgress;
+    scene.control.For("A").tickResult = BtNodeResult::Failed;
+    scene.control.For("Last").result = BtNodeResult::InProgress;
+    auto built = scene.Build(main);
+    REQUIRE(built);
+
+    StepLog log;
+    StepWorld world(log.allocator);
+    REQUIRE(world.Start());
+    REQUIRE(world.Listen(log));
+    const ObjectHandle failing = world.SpawnBrain();
+    REQUIRE(world.StartTree(failing, built.Value()));
+    REQUIRE(world.WaitForSteps(log, 3));
+    ExpectStep(log, 2, "Root>Run1 +D / MidRoot>Run2 / LeafRoot>A | LeafRoot!", __LINE__);
+    CHECK(log.steps[2]->StackSize() == 3);
+    scene.control.For("A").finishOnTick = true;
+    REQUIRE(world.WaitForSteps(log, 4));
+    scene.control.For("A").finishOnTick = false;
+    ExpectStep(log, 3,
+               "Root>Last | Run1- / left (MidRoot) | Run2- MidRoot- / left (LeafRoot) | A- "
+               "LeafRoot-",
+               __LINE__);
+    CHECK(log.steps[3]->StackSize() == 1);
+
+    log.steps.Clear();
+    const ObjectHandle aborted = world.SpawnBrain();
+    REQUIRE(world.StartTree(aborted, built.Value()));
+    REQUIRE(world.WaitForSteps(log, 3));
+    scene.control.For("D").condition = false;
+    CHECK(world.FlowAbort(aborted, "D"));
+    REQUIRE(world.WaitForSteps(log, 4));
+    ExpectStep(log, 3, "Root>Last | D! Run1-", __LINE__);
+}
+
 // 17.1절: 논리를 멈추면 한 단계가 생기고, 고를 노드가 없으면 활성 노드가 없는 단계가 생긴다.
 // 트리를 다시 시작하면 run이 늘고 번호는 이어진다.
 TEST(BehaviorTreeSteps_PauseAndFinish) {
@@ -621,12 +683,13 @@ TEST(BehaviorTreeSteps_AllocationFailure) {
         writer.AddRequest(*service, 0, true);
         writer.AddResult(*service, 0, BtNodeResult::Failed);
         writer.AddForbidden(*service, 0);
+        writer.LeaveTree(owner, 0);
         writer.ReadBlackboard(owner);
         writer.Begin(owner, number, 1, true);
         writer.UpdateValues(owner, task, 0);
         writer.Publish(owner);
     };
-    constexpr StringView Expected = "Root>W +S | S! S- S-";
+    constexpr StringView Expected = "Root>W +S | S! S- S- / left (Root) | S! S- S-";
     constexpr uint64 MaxAttempts = 256;
     uint64 failures = 0;
     bool isDone = false;

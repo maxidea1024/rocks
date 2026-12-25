@@ -143,6 +143,7 @@ debug->RemoveObserver(recorder);   // recorder가 사라지기 전에
 | `BehaviorTreeSteps_LogicOperations` | 논리 연산에서 막은 묶음의 첫 decorator |
 | `BehaviorTreeSteps_Values` | 노드 값, 실행한 뒤의 값, 탐색을 시작할 때의 blackboard, `DescribeNodeValues` |
 | `BehaviorTreeSteps_Subtrees` | 쌓인 트리, 떠난 하위 트리, 트리의 이름과 노드의 정보 |
+| `BehaviorTreeSteps_NestedSubtrees` | 세 겹 하위 트리를 안쪽부터 떠남, 뿌리 트리의 decorator가 버린 하위 트리는 붙지 않음 |
 | `BehaviorTreeSteps_PauseAndFinish` | 멈춘 단계, 노드가 없는 단계, 다시 시작한 `run` |
 | `BehaviorTreeSteps_LogicChangedInExecute` | `ExecuteTask` 안에서 `PauseLogic`, `StopTree` |
 | `BehaviorTreeSteps_PauseWhileLeaving` | 하위 트리를 떠나는 latent 중단 중에 멈춤 |
