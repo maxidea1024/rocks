@@ -13,6 +13,7 @@
 #include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialFormatArtifact.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
+#include <MaterialSchema/MaterialTraitsDesc.h>
 #include <ShaderCompiler/DevelopmentMaterialBundles.h>
 
 // 그래프 노드 하나의 결과를 색으로 그리는 UI 머티리얼을 메모리에서 만든다
