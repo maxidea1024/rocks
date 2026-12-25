@@ -189,7 +189,10 @@ void CheckAgainst(const MeshDistanceFieldResult& field, double slack, Distance&&
 
             inside += expected < 0.0 ? 1 : 0;
             const double decoded = DecodeMeshDistance(value, layout) / layout.meshToVolumeScale;
-            wrong += !stored || math::Abs(decoded - expected) > step * 0.5 + slack + 1.0e-6 ? 1 : 0;
+            // 광선은 폭만큼만 간다. 평평한 면 아래로 폭의 절반쯤 들어가면 뒷면을 맞는 광선이
+            // 1/4보다 적어져 바깥으로 읽힌다(UE와 같다 — 37.5a절). 그보다 얕은 곳의 부호만 본다.
+            const double judged = expected < -0.4 * band ? -math::Abs(decoded) : decoded;
+            wrong += !stored || math::Abs(judged - expected) > step * 0.5 + slack + 1.0e-6 ? 1 : 0;
         });
         CHECK(wrong == 0);
         CHECK(inside > 0);

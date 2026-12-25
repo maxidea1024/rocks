@@ -1,4 +1,5 @@
 #include "MeshCookNuggetScene.h"
+#include "MeshToolsTestSupport.h"
 #include "StaticMeshCookScene.h"
 
 #include <AssetNugget/NuggetScc.h>
@@ -467,11 +468,25 @@ TEST(StaticMeshCook_CardsCoverTranslucentSections) {
     scene.profile.meshDistanceFields.generate = true;
     MeshSource sections(scene.allocator);
     REQUIRE(BuildTwoSections(sections));
-    // 첫 슬롯(섹션 0)만 반투명이고 둘째 섹션은 머티리얼이 없어 불투명이다.
+    // 첫 슬롯(섹션 0)만 반투명이고 둘째 섹션은 머티리얼이 없어 불투명이다. 섹션은 이름으로 슬롯을
+    // 찾는다.
+    const StringView slots[] = {"Glass", "Frame"};
+    REQUIRE(mesh_tools_test::SlotNames(sections, slots));
     REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
-        return scene.editor->AddElement(scene.EditorAccess(), scene.mesh, value.materialSlots)
-                   .IsOk() &&
-               sections.Store(scene.sourceBulk, scene.names, value.sourceLods[0].source).IsOk();
+        if (!scene.editor->AddElement(scene.EditorAccess(), scene.mesh, value.materialSlots)) {
+            return false;
+        }
+
+        for (usize index = 0; index < 2; ++index) {
+            auto name = scene.names.TryIntern(slots[index]);
+            if (!name) {
+                return false;
+            }
+
+            value.materialSlots[index].importedSlotName = name.Value();
+        }
+
+        return sections.Store(scene.sourceBulk, scene.names, value.sourceLods[0].source).IsOk();
     }));
     REQUIRE(SetMaterial(scene, BlendMode::Translucent, false));
     StaticMeshCookProcessor processor;

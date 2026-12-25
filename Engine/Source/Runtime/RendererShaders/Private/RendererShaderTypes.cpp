@@ -523,6 +523,8 @@ constexpr shader::ShaderTypeDesc MakePolyteMaterialRaster(shader::ShaderTypeName
         &PolyteMaterialRasterShouldCompile,
         shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered);
     desc.requiredFeatures = requiredFeatures;
+    // 깊이를 정하지 않는 엔진 기본 머티리얼은 고정 기능 래스터가 그려 이 타입이 없다.
+    desc.flags |= shader::ShaderTypeDomainSpecific;
     desc.parameterLayouts = PolyteMaterialRasterLayouts;
     return desc;
 }
@@ -562,6 +564,8 @@ constexpr shader::ShaderTypeDesc MakePolyteShadowMaterial(shader::ShaderTypeName
         name, "/Engine/Private/BasePass/PolyteShadowMaterialPass.rsf", entry, stage,
         &PolyteShadowMaterialShouldCompile,
         shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered);
+    // 깊이를 정하지 않는 엔진 기본 머티리얼은 고정 기능 래스터가 그려 이 타입이 없다.
+    desc.flags |= shader::ShaderTypeDomainSpecific;
     desc.parameterLayouts = PolyteShadowMaterialLayouts;
     return desc;
 }
@@ -589,6 +593,8 @@ constexpr shader::ShaderTypeDesc MakePolyteViewDepthMaterial(shader::ShaderTypeN
         name, "/Engine/Private/BasePass/PolyteViewDepthMaterialPass.rsf", name.name, stage,
         &PolyteMaterialRasterShouldCompile,
         shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered);
+    // 깊이를 정하지 않는 엔진 기본 머티리얼은 고정 기능 래스터가 그려 이 타입이 없다.
+    desc.flags |= shader::ShaderTypeDomainSpecific;
     desc.parameterLayouts = PolyteViewDepthMaterialLayouts;
     return desc;
 }
@@ -3824,13 +3830,38 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &super_resolution::VisualizeComputeDesc,
 };
 
+// Polyte 정점 입력에만 있는 머티리얼 pass다: 머티리얼이 깊이를 정하는 섹션을 visibility buffer에
+// 그리는 pass(Docs/Design/Polyte 5.7절), 깊이만 그리는 pass(5.8절), Radia 카드.
+bool IsPolyteOnlyMaterialType(const shader::ShaderTypeDesc& type) noexcept {
+    return type.nameHash == PolyteMaterialRasterVertexType.hash ||
+           type.nameHash == PolyteMaterialRasterPixelType.hash ||
+           type.nameHash == PolyteShadowMaterialVertexType.hash ||
+           type.nameHash == PolyteShadowMaterialPixelType.hash ||
+           type.nameHash == PolyteViewDepthMaterialVertexType.hash ||
+           type.nameHash == PolyteViewDepthMaterialPixelType.hash ||
+           type.nameHash == PolyteHitProxyMaterialPixelType.hash ||
+           type.nameHash == PolyteEditorSelectionMaterialPixelType.hash ||
+           type.nameHash == PolyteRadiaCardVertexType.hash ||
+           type.nameHash == PolyteRadiaCardPixelType.hash;
+}
+
 // 정점 입력마다 없는 머티리얼 pass다. 머티리얼과 상관없는 사실이라 여기서 거른다(쿠킹의 완결 검사
 // DefaultMaterialComplete가 이 거르기를 읽는다). 지형은 움직이지 않아 velocity가 없고(45.2.6절),
 // 입자는 재질 voxel화에 넣지 않으며(53.13절), Radia 카드는 정적 메시에만 있다(37.5g절 3.1).
+// Polyte 전용 pass는 다른 정점 입력에 없고, sprite 입자 voxel화(53.13d절)는 PlumeSprite만이며,
 // OpenGL에는 Radia가 없다.
 template <uint64 Input>
 bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
                                       const shader::ShaderFormatFacts& format) noexcept {
+    if (IsPolyteOnlyMaterialType(type)) {
+        return false;
+    }
+
+    if (type.nameHash == VolumetricFogVoxelizeSpriteVertexType.hash ||
+        type.nameHash == VolumetricFogVoxelizeSpritePixelType.hash) {
+        return Input == PlumeSpriteVertexInputName.hash;
+    }
+
     const bool radia = format.backend != shader::ShaderBackend::OpenGL;
     if (type.nameHash == VelocityMaterialVertexType.hash ||
         type.nameHash == VelocityMaterialPixelType.hash) {
@@ -3855,27 +3886,16 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
     return true;
 }
 
-// Polyte는 visibility buffer를 GBuffer로 옮기는 base pass(Docs/Design/Polyte 6.2.3절), 머티리얼이
-// 깊이를 정하는 섹션을 visibility buffer에 그리는 pass(5.7절), 머티리얼 velocity(6.1.2절), 깊이만
-// 그리는 pass(5.8절)만 있다.
+// Polyte는 visibility buffer를 GBuffer로 옮기는 base pass(Docs/Design/Polyte 6.2.3절), 머티리얼
+// velocity(6.1.2절)와 Polyte 전용 pass만 있다.
 bool PolyteVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
                                     const shader::ShaderFormatFacts& format) noexcept {
-    const bool pass = type.nameHash == GBufferVertexType.hash ||
-                      type.nameHash == GBufferPixelType.hash ||
-                      type.nameHash == LayeredGBufferVertexType.hash ||
-                      type.nameHash == LayeredGBufferPixelType.hash ||
-                      type.nameHash == VelocityMaterialVertexType.hash ||
-                      type.nameHash == VelocityMaterialPixelType.hash ||
-                      type.nameHash == PolyteMaterialRasterVertexType.hash ||
-                      type.nameHash == PolyteMaterialRasterPixelType.hash ||
-                      type.nameHash == PolyteShadowMaterialVertexType.hash ||
-                      type.nameHash == PolyteShadowMaterialPixelType.hash ||
-                      type.nameHash == PolyteViewDepthMaterialVertexType.hash ||
-                      type.nameHash == PolyteViewDepthMaterialPixelType.hash ||
-                      type.nameHash == PolyteHitProxyMaterialPixelType.hash ||
-                      type.nameHash == PolyteEditorSelectionMaterialPixelType.hash ||
-                      type.nameHash == PolyteRadiaCardVertexType.hash ||
-                      type.nameHash == PolyteRadiaCardPixelType.hash;
+    const bool pass =
+        type.nameHash == GBufferVertexType.hash || type.nameHash == GBufferPixelType.hash ||
+        type.nameHash == LayeredGBufferVertexType.hash ||
+        type.nameHash == LayeredGBufferPixelType.hash ||
+        type.nameHash == VelocityMaterialVertexType.hash ||
+        type.nameHash == VelocityMaterialPixelType.hash || IsPolyteOnlyMaterialType(type);
     return pass && polyte::FormatHasPolyte(format);
 }
 

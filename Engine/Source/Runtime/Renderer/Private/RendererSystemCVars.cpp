@@ -605,7 +605,12 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::DistanceFieldsEnabledVar, cvars::DistanceFieldsKeepSceneVar,
         cvars::DistanceFieldsAtlasMaxDepthVar, cvars::DistanceFieldsUploadLimitVar,
         cvars::DistanceFieldsForceMipsVar, cvars::DistanceFieldsSurfaceExpandVar,
-        cvars::DistanceFieldsVisualizeMonochromeVar, cvars::TransientAliasingVar);
+        cvars::DistanceFieldsVisualizeMonochromeVar, cvars::PolyteEnabledVar,
+        cvars::PolyteAllowMaskedVar, cvars::PolyteStreamingPoolVar, cvars::PolyteLoadAllPagesVar,
+        cvars::PolyteMaxPixelsPerEdgeVar, cvars::PolyteMinPixelsPerEdgeHardwareVar,
+        cvars::PolyteMaxNodesVar, cvars::PolyteMaxCandidateClustersVar,
+        cvars::PolyteMaxVisibleClustersVar, cvars::PolyteMaxMaterialClustersVar,
+        cvars::TransientAliasingVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {

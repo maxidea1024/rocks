@@ -634,8 +634,13 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         const char* format;
         usize hzbPermutations;
         usize fsrCombinations;
-        // temporal super resolution CS 일곱(54.2절 TS2 — 셋은 순열 넷, GLES에서 빠진다)이다.
+        // temporal super resolution CS(54.2절 TS2, 54.5절 TS4b — GLES에서 빠진다)다.
         usize superResolutionCombinations;
+        // Radia(37장)와 거리장(37.5a–c절) 타입이다. OpenGL에는 없다.
+        usize radiaCombinations;
+        usize distanceFieldCombinations;
+        // Polyte 타입이다. 64 bit 저장 이미지가 있는 형식에만 있다(Polyte 5.5절).
+        usize polyteCombinations;
         usize heterogeneousVolumeCombinations;
         usize sparseVolumeTextureCombinations;
         // illuminance 계 stamp PS(51.4.5절 PP1e4 — GBuffer D 판은 색 대상 다섯이라 GLES에서
@@ -644,8 +649,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 다층 표면(LayeredSurface 8.7절)의 해독 PS 여덟과 조명 PS 넷 둘이다. adaptiveSurface가
         // 있는 형식에만 있다.
         usize layeredSurfaceCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 16, 18, 13, 2, 16},
-                        {"GLES31_PC", 1, 0, 0, 8, 6, 1, 0}};
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 63, 20, 31, 18, 13, 2, 16},
+                        {"GLES31_PC", 1, 0, 0, 0, 0, 0, 8, 6, 1, 0}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
         Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
@@ -762,8 +767,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             TranslucentHoldoutTypeCount + MsaaPassCombinationCount + RectLightAtlasTypeCount +
             ProfileAtlasTypeCount + VoxelizeTypeCount + LightShaftTypeCount +
             VolumetricFogVoxelizeTypeCount + VolumetricCloudTypeCount + expected.fsrCombinations +
-            expected.superResolutionCombinations + SkyCloudComposeTypeCount + EditorPickTypeCount +
-            DebugPrintTypeCount + DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
+            expected.superResolutionCombinations + expected.radiaCombinations +
+            expected.distanceFieldCombinations + expected.polyteCombinations +
+            SkyCloudComposeTypeCount + EditorPickTypeCount + DebugPrintTypeCount +
+            DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
             ConvolutionBloomTypeCount + CustomStencilCopyTypeCount + MotionVectorOffsetTypeCount +
             expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
             expected.illuminanceMeterStampCombinations;
@@ -771,7 +778,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             PrintRendererShaderCombinationCounts(expected.format, combinations);
         }
 
-        REQUIRE(combinations.Size() == expectedCount);
+        CHECK(combinations.Size() == expectedCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
@@ -1177,7 +1184,8 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
 
                 const bool deferred = paths == shader::ShaderRenderPathDeferred;
                 CHECK(raster == (deferred ? value.raster : 0u));
-                CHECK(velocity == (deferred ? value.velocity : 0u));
+                // 엔진 기본 머티리얼은 velocity를 늘 컴파일한다(Polyte 6.2.5절).
+                CHECK(velocity == (deferred ? (engineDefault ? 2u : value.velocity) : 0u));
                 CHECK(shadow == (deferred ? value.shadow : 0u));
                 // 깊이를 정하는 머티리얼이면 넷 모두다(5.8.3절).
                 CHECK(viewDepth == raster * 2);
@@ -1368,7 +1376,8 @@ TEST(RendererShaders_MaterialFilterTable) {
                                       (render::TranslucentVelocityPassNeeded(fixed) ||
                                        render::OpaqueMaterialVelocityNeeded(fixed)));
                                 CHECK(render::MotionVectorOffsetPassNeeded(fixed) ==
-                                      (traits.usesMotionVectorOffset && !translucent && !water &&
+                                      (traits.usesMotionVectorOffset && !translucent &&
+                                       models != Bit(ShadingModel::SingleLayerWater) &&
                                        !render::SkyPassNeeded(fixed)));
                             }
 
@@ -1602,7 +1611,8 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
               expected.defaultCount + DefaultVelocityTypes);
         CHECK(countOf(defaults.View(), render::TerrainVertexInputName.hash) ==
               expected.defaultCount);
-        CHECK(countOf(defaults.View(), render::PolyteVertexInputName.hash) == expected.polyteCount);
+        CHECK(countOf(defaults.View(), render::PolyteVertexInputName.hash) ==
+              expected.polyteCount + (expected.polyteCount != 0 ? DefaultVelocityTypes : 0));
         for (const shader::ShaderLibraryCombination& plan : defaults) {
             CHECK(shader::ShaderTypeAvailableInFormat(*plan.type, facts));
         }
@@ -1986,12 +1996,8 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
 
     // 첫째 정점 입력(StaticMesh)과 Terrain(45.2.8절 TNR1b2 — 정점 입력 축 타입 중 그 입력을 받는
     // 타입)으로 컴파일한다.
-    const StringView vertexInputSource = render::RendererVertexInputTypes()[0].sourcePath;
     const shader::ShaderVertexInputType& terrainInput = render::RendererVertexInputTypes()[4];
     REQUIRE(terrainInput.id == render::TerrainVertexInputName.hash);
-    // sprite 입자 voxel화 타입(53.13d절 FU13d)은 PlumeSprite만 받는다.
-    const shader::ShaderVertexInputType& spriteInput = render::RendererVertexInputTypes()[5];
-    REQUIRE(spriteInput.id == render::PlumeSpriteVertexInputName.hash);
     Array<shader::ShaderCompileJob> jobs(allocator);
     Array<JobInfo> infos(allocator);
     Array<usize> formatBegins(allocator);
@@ -2066,9 +2072,22 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
             }
 
             const bool vertexInputAxis = (type->flags & shader::ShaderTypeVertexInputAxis) != 0;
+            // 이 타입을 받는 첫 정점 입력으로 컴파일한다(Polyte 전용 pass는 Polyte, sprite 입자
+            // voxel화는 PlumeSprite). 이 형식에서 받는 것이 없으면 쿠킹도 하지 않는다.
+            const shader::ShaderVertexInputType* mainInputType = nullptr;
+            for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+                if (mainInputType == nullptr && (!materialType || input.shouldCompile == nullptr ||
+                                                 input.shouldCompile(*type, 0, facts))) {
+                    mainInputType = &input;
+                }
+            }
+
+            if (vertexInputAxis && mainInputType == nullptr) {
+                continue;
+            }
+
             const shader::VertexInputTypeId mainInput =
-                vertexInputAxis ? render::RendererVertexInputTypes()[0].id
-                                : shader::NoVertexInputType;
+                vertexInputAxis ? mainInputType->id : shader::NoVertexInputType;
             // 차원이 둘 이상이면 거르기를 지난 첫 퍼뮤테이션만 컴파일한다(전부는 쿠킹이 본다).
             uint32 permutation = 0;
             while (permutation < permutationCount.Value() && type->shouldCompile != nullptr &&
@@ -2112,10 +2131,10 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
                 job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
                 job.parameterLayouts = type->parameterLayouts;
                 job.requiredFeatures = type->requiredFeatures;
-                const bool spriteOnly =
-                    type->name == render::VolumetricFogVoxelizeSpriteVertexType.name ||
-                    type->name == render::VolumetricFogVoxelizeSpritePixelType.name;
-                job.vertexInputSource = spriteOnly ? spriteInput.sourcePath : vertexInputSource;
+                if (mainInputType != nullptr) {
+                    job.vertexInputSource = mainInputType->sourcePath;
+                }
+
                 if (materialType) {
                     job.materialSource = sources[index]->View();
                     // 머티리얼 job 정책(SSD79): 경고는 진단이다. 아래에서 진단이 없음을 단언한다.
@@ -2134,7 +2153,8 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
                      terrainInput.shouldCompile(*type, permutation, facts)) &&
                     (type->shouldCompile == nullptr ||
                      type->shouldCompile(terrainInput.id, permutation, facts));
-                if (vertexInputAxis && (terrainMaterialType || terrainEngineType)) {
+                if (vertexInputAxis && mainInput != terrainInput.id &&
+                    (terrainMaterialType || terrainEngineType)) {
                     job.vertexInputSource = terrainInput.sourcePath;
                     REQUIRE(jobs.TryPushBack(job));
                     REQUIRE(infos.TryPushBack(
