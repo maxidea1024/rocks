@@ -301,7 +301,7 @@ UE 5.8 확인 사실(UnrealEd/Private):
 - `EditCommands::Select`에 범위 제목 인자 `title`(비면 "Select")을 더한다(18장 18.6절 개정 23 — 값 명령 제목 인자와 같은 꼴, UE 기록 제목을 부르는 쪽이 준다).
 
 **5. 외곽선 flag(LevelEditor — `LevelSelectionOutline`).**
-- 레벨 문서 선택을 구독하고, 선택된 actor의 모든 primitive 컴포넌트에 `SetEditorSelection(component, Selected)`, 빠진 것에 `None`을 준다. 지난번에 표시한 컴포넌트 집합을 쥐어 차이만 보낸다.
+- 레벨 문서 선택을 구독하고, 선택된 actor의 모든 primitive 컴포넌트에 `SetEditorSelection(component, Selected)`, 빠진 것에 `None`을 준다. 지난번에 표시한 컴포넌트 집합을 쥐어 차이만 보낸다. 뷰포트 아이콘이 있는 컴포넌트(45장 — 라이트·소리 등)에도 준다: 외곽선은 없고, 고른 동안 그 컴포넌트의 선(`SceneComponent::AppendEditorSelectionLines` — 소리의 감쇠 모양, AudioSystem 3.63.13절)이 그려진다.
 - 표시는 subsystem이 컴포넌트 handle 기준으로 기억한다(렌더 상태 다시 만들기·등록 해제 → 재등록에도 유지, 사라진 컴포넌트는 subsystem이 버림 — 렌더 세션 답). 그래서 Strata는 선택된 actor에 컴포넌트가 **더해질 때**만 다시 맞추면 된다: 문서 revision 통지마다 집합을 다시 모아 차이만 보낸다. 표시가 바뀌면 viewport에 다시 그리기를 청한다.
 - 레벨이 바뀌면 집합을 비운다(옛 World는 렌더 장면과 함께 사라진다).
 - `Subdued`는 컴포넌트 선택(뒤 — STD242)이 생길 때 쓴다.

@@ -33,7 +33,9 @@ struct LevelSelectionMark {
 
 // 레벨 선택 외곽선 표시다(Docs/Design/RocksStrata 42.9절 5 — UE FEditorSelectionMeshProcessor:
 // 선택된 actor의 모든 primitive가 부모 선택 색인 0). 문서 선택을 구독해 선택된 actor의 모든
-// primitive 컴포넌트에 Selected, 빠진 것에 None을 준다. 컴포넌트를 골랐으면 고른 컴포넌트가
+// primitive 컴포넌트에 Selected, 빠진 것에 None을 준다. 뷰포트 아이콘이 있는 컴포넌트에도 준다:
+// 외곽선은 없지만 고른 동안 자기 선(SceneComponent::AppendEditorSelectionLines — 소리의 감쇠
+// 모양 등)을 그린다. 컴포넌트를 골랐으면 고른 컴포넌트가
 // Selected이고 그 Actor의 나머지는 Subdued다(47장 47.4절 — UE GetStencilValue). 지난번에 표시한
 // 컴포넌트 집합을 쥐어 차이만 보낸다. 문서 revision이 오를 때도 다시 맞춘다(선택된 actor에
 // 컴포넌트가 더해지거나 빠짐 — 표시는 subsystem이 컴포넌트 handle로 기억하므로 렌더 상태 다시
@@ -81,7 +83,7 @@ private:
     void OnVisibilityChanged(const EditDocument& document) noexcept override;
 
     void Mark(ObjectHandle component, EditorSelectionMark mark) noexcept;
-    // 선택된 actor의 primitive 컴포넌트를 out에 모은다(실패는 Warning 뒤 거짓).
+    // 선택된 actor에서 표시를 받을 컴포넌트를 out에 모은다(실패는 Warning 뒤 거짓).
     bool CollectDesired(Array<LevelSelectionMark>& out) noexcept;
 
     World* world_ = nullptr;

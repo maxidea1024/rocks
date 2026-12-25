@@ -17,6 +17,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/Lights/PointLightComponent.generated.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -28,8 +29,8 @@
 // 대기는 빈 곳), 편집 요소(트리거 볼륨 선 등) 고르기, 싣기 실패·잃은 결과, UE 클릭 규칙 표
 // 전부(선택·기록 수·제목), 사각형 규칙(Replace·빈 결과 Clear·Shift Add·직교 Ctrl Remove·직교
 // Ctrl+Shift Remove·원근 Ctrl Replace, Spawn 순서·중복 없음), 외곽선 표시 차이(고름·해제·컴포넌트
-// 추가·레벨 바뀜·Unbind), 컴포넌트 고르기(47장 47.1절 — 그 Actor만 골라진 채 두 번 누르기,
-// 컴포넌트가 골라졌으면 한 번 누르기, Ctrl·Shift, 직교 빼기, 나머지는 Subdued).
+// 추가·아이콘 컴포넌트·레벨 바뀜·Unbind), 컴포넌트 고르기(47장 47.1절 — 그 Actor만 골라진 채 두 번
+// 누르기, 컴포넌트가 골라졌으면 한 번 누르기, Ctrl·Shift, 직교 빼기, 나머지는 Subdued).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -863,6 +864,43 @@ TEST(LevelSelectionOutline_SubduesTheRestOfTheActor) {
     CHECK(markOf(extra.Value()) == EditorSelectionMark::Subdued);
     REQUIRE(fixture.document->History().Undo());
     CHECK(markOf(extra.Value()) == EditorSelectionMark::Selected);
+    outline.Unbind();
+}
+
+// 뷰포트 아이콘이 있는 컴포넌트(광원·소리 등)도 표시를 받는다: 고른 동안 자기 선을 그린다.
+// 고르기를 풀면 None이고, 아이콘도 모양도 없는 컴포넌트는 표시가 없다.
+TEST(LevelSelectionOutline_MarksComponentsWithIcons) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle a = fixture.Spawn(0);
+    REQUIRE(!a.IsNull());
+    auto light = fixture.world->AddComponent<PointLightComponent>(a);
+    auto plain = fixture.world->AddComponent<SceneComponent>(a);
+    REQUIRE(light);
+    REQUIRE(plain);
+    LevelSelectionOutline outline(fixture.allocator);
+    REQUIRE(outline.Bind(fixture.world.Get(), fixture.document.Get()));
+    const auto markOf = [&outline](ObjectHandle component) noexcept {
+        for (const editor::LevelSelectionMark& entry : outline.Marked()) {
+            if (entry.component == component) {
+                return entry.mark;
+            }
+        }
+
+        return EditorSelectionMark::None;
+    };
+
+    fixture.Click(EditorViewportButton::Left, NoKeys, 0);
+    CHECK(outline.Marked().Size() == 2);
+    CHECK(markOf(fixture.components[0]) == EditorSelectionMark::Selected);
+    CHECK(markOf(light.Value()) == EditorSelectionMark::Selected);
+    CHECK(markOf(plain.Value()) == EditorSelectionMark::None);
+    // 상자만 고르면 광원은 약한 표시다.
+    fixture.Click(EditorViewportButton::Left, NoKeys, 0, true);
+    CHECK(markOf(light.Value()) == EditorSelectionMark::Subdued);
+    REQUIRE(fixture.document->History().Undo());
+    REQUIRE(fixture.document->History().Undo());
+    CHECK(outline.Marked().IsEmpty());
     outline.Unbind();
 }
 
