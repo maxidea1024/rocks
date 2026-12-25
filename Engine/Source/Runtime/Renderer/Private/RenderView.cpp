@@ -14,6 +14,7 @@
 #include <Renderer/PostMotionBlur.h>
 #include <Renderer/CustomDepth.h>
 #include <Renderer/TemporalAA.h>
+#include <Renderer/TemporalSuperResolutionMath.h>
 #include <Renderer/ViewResolution.h>
 #include <Shared/SubsurfaceProfileLayout.h>
 
@@ -82,6 +83,22 @@ shader::ShaderFloat2 FieldOfView(const RenderView& view) noexcept {
 bool IsFiniteRotator(const Rotator<double>& rotator) noexcept {
     return math::IsFinite(rotator.pitch) && math::IsFinite(rotator.yaw) &&
            math::IsFinite(rotator.roll);
+}
+
+bool IsFiniteRadiaSettings(const PostRadiaSettings& radia) noexcept {
+    return math::IsFinite(radia.sceneLightingQuality) && math::IsFinite(radia.sceneDetail) &&
+           math::IsFinite(radia.sceneViewDistance) &&
+           math::IsFinite(radia.sceneLightingUpdateSpeed) &&
+           math::IsFinite(radia.finalGatherQuality) &&
+           math::IsFinite(radia.finalGatherLightingUpdateSpeed) &&
+           math::IsFinite(radia.maxTraceDistance) && math::IsFinite(radia.surfaceCacheResolution) &&
+           math::IsFinite(radia.diffuseColorBoost) && math::IsFinite(radia.skylightLeaking) &&
+           math::IsFinite(radia.skylightLeakingTint[0]) &&
+           math::IsFinite(radia.skylightLeakingTint[1]) &&
+           math::IsFinite(radia.skylightLeakingTint[2]) &&
+           math::IsFinite(radia.fullSkylightLeakingDistance) &&
+           math::IsFinite(radia.ambientOcclusionIntensity) &&
+           math::IsFinite(radia.reflectionQuality) && math::IsFinite(radia.reflectionMaxRoughness);
 }
 
 } // namespace
@@ -212,6 +229,15 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
     }
 
     // NaN도 거부한다(53.8절 FU8).
+    // 엔진의 super resolution은 AA 방식이 고른다(54.0절 TSD2).
+    if (desc.post.temporalUpscaler == TemporalUpscalerMethod::SuperResolution) {
+        return "SuperResolution is chosen by the anti-aliasing method, not as a temporal upscaler";
+    }
+
+    if (!IsValidSuperResolutionSettings(desc.post.superResolution)) {
+        return "a temporal super resolution setting is out of range";
+    }
+
     if (!(desc.post.upscaleSoftness >= 0.0f && desc.post.upscaleSoftness <= 1.0f) ||
         !(desc.post.upscaleSharpening >= 0.0f && desc.post.upscaleSharpening <= 1.0f) ||
         desc.post.smaa.quality > LastSmaaQuality) {
@@ -270,6 +296,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "indirect lighting color or intensity is not finite";
     }
 
+    if (!IsFiniteRadiaSettings(desc.post.radia)) {
+        return "a Radia setting is not finite";
+    }
+
     // 렌더 모드와 PathTracing 표본 수(35.2절 RS11b)다.
     if (static_cast<uint8>(desc.renderMode) > LastRenderMode) {
         return "unknown render mode";
@@ -278,6 +308,18 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
     // 편집 보기 모드(42.5a절 RN6a)다.
     if (static_cast<uint8>(desc.viewMode) > LastRenderViewMode) {
         return "unknown view mode";
+    }
+
+    if (static_cast<uint8>(desc.distanceFieldVisualization) > LastDistanceFieldVisualization) {
+        return "unknown distance field visualization";
+    }
+
+    if (static_cast<uint8>(desc.radiaVisualization) > LastRadiaVisualization) {
+        return "unknown Radia visualization";
+    }
+
+    if (static_cast<uint8>(desc.polyteVisualization) > LastPolyteVisualization) {
+        return "unknown Polyte visualization";
     }
 
     // Wireframe 배경(42.5c절 RN6c)이다.
@@ -358,6 +400,12 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.lighting =
         desc.viewMode != RenderViewMode::Unlit && desc.viewMode != RenderViewMode::Wireframe;
     view.postProcessing = view.lighting;
+    // 이어서 갱신하지 않는 view는 표본을 쌓을 프레임이 없다(UE
+    // FSceneView::SetupAntiAliasingMethod).
+    if (!desc.realtimeUpdate && IsTemporalAntiAliasing(view.post.antiAliasing)) {
+        view.post.antiAliasing = AntiAliasingMethod::Fxaa;
+    }
+
     view.directLighting = view.lighting && desc.viewMode != RenderViewMode::Reflections;
     view.wireframe = desc.viewMode == RenderViewMode::Wireframe;
     view.wireframeBackground = desc.wireframeBackground;
@@ -385,6 +433,10 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.motionBlur = desc.motionBlur;
     view.visualizeMotionBlur = desc.visualizeMotionBlur;
     view.visualizeReprojection = desc.visualizeReprojection;
+    view.visualizeSuperResolution = desc.visualizeSuperResolution;
+    view.distanceFieldVisualization = desc.distanceFieldVisualization;
+    view.radiaVisualization = desc.radiaVisualization;
+    view.polyteVisualization = desc.polyteVisualization;
     view.cameraMotionBlur = desc.cameraMotionBlur;
     view.motionBlurSettings = desc.motionBlurSettings;
     view.customDepthSettings = desc.customDepthSettings;
@@ -711,12 +763,13 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     out.viewFlags =
         (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular | ViewFlagDeferred
                                                     : 0u) |
-        (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u);
+        (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u) |
+        (current.indirectLighting.gi == DynamicGiMethod::Radia ? ViewFlagRadiaGather : 0u);
     out.viewMode = static_cast<uint32>(current.viewMode);
     // 간접광 배율 셋(35.2절 RS11a — UE
     // IndirectLightingColorScale·PrecomputedIndirect*ColorScale)이다.
-    const IndirectLightingScales scales = ComputeIndirectLightingScales(
-        current.post, ResolveIndirectLightingMethods(current.post, IndirectLightingCaps{}));
+    const IndirectLightingScales scales =
+        ComputeIndirectLightingScales(current.post, current.indirectLighting);
     // w 넷과 스칼라 셋은 머티리얼 노드 DepthOfFieldFunction의 값이다(51.5.9절 PP2d — UE View
     // DepthOfField*·CircleDOFParams). DOF를 끈 view에도 초점 값은 채운다(UE와 같다).
     const PostDepthOfFieldSettings& lens = current.post.depthOfField;

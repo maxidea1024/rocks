@@ -5,6 +5,8 @@
     "D3D11": {"formats": ["D3D11_SM5"]},
     "Vulkan": {"formats": ["VULKAN_SM5"]}
   },
+  // Static meshes that enable Polyte cook its data, and every static mesh material gets the Polyte passes (Docs/Design/Polyte 3.1).
+  "polyte": true,
   "textureLodGroups": {
     "World": {"minLodSize": 1, "maxLodSize": 16384, "lodBias": 0, "minMagFilter": "Aniso", "mipFilter": "Point", "mipGenSettings": "SimpleAverage"},
     "WorldNormalMap": {"minLodSize": 1, "maxLodSize": 16384, "lodBias": 0, "minMagFilter": "Aniso", "mipFilter": "Point", "mipGenSettings": "SimpleAverage"},

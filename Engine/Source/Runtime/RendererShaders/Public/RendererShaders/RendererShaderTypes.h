@@ -226,6 +226,13 @@ ROCKS_SHADER_TYPE_NAME(DistortionApplyCompositePixelType, "DistortionApplyCompos
 // resolve — 픽셀 빈도라 요구 기능 없음), Forward+만, 파라미터 SceneColorCopyMsaa다.
 ROCKS_SHADER_TYPE_NAME(SceneColorCopyPixelType, "SceneColorCopyPixel");
 ROCKS_SHADER_TYPE_NAME(SceneColorCopyMsaaPixelType, "SceneColorCopyMsaaPixel");
+// motion vector offset을 velocity에 합치는 PS(54.7절 TS5b, 원문
+// /Engine/Private/BasePass/MotionVectorOffset.rsf — 엔진 타입, 두 렌더 경로)다. VS는
+// FullscreenTriangleVertex, 상수는 MotionVectorOffsetConstants다.
+ROCKS_SHADER_TYPE_NAME(MotionVectorOffsetPixelType, "MotionVectorOffsetPixel");
+inline constexpr char MotionOffsetDepthName[] = "MotionOffsetDepthTexture";
+inline constexpr char MotionOffsetVelocityName[] = "MotionOffsetVelocityTexture";
+inline constexpr char MotionOffsetName[] = "MotionOffsetTexture";
 // custom stencil 복사 PS(51.9.5절 PP6b, 원문 /Engine/Private/Utility/CustomStencilCopy.rsf — 엔진
 // 타입)다. texture view가 없는 GLES 장치만 쓴다. VS는 FullscreenTriangleVertex, 파라미터는
 // CustomStencilCopy, 출력은 RG8Uint다.
@@ -257,6 +264,11 @@ ROCKS_SHADER_TYPE_NAME(PostMaterialCopyPixelType, "PostMaterialCopyPixel");
 // 둘(RGBA16Float — (산란, 소멸)·발광, One·One)이다.
 ROCKS_SHADER_TYPE_NAME(VolumetricFogVoxelizeVertexType, "VolumetricFogVoxelizeVertex");
 ROCKS_SHADER_TYPE_NAME(VolumetricFogVoxelizePixelType, "VolumetricFogVoxelizePixel");
+// 입자 sprite의 볼륨 머티리얼 voxel화(53.13d절 FU13d, 원문
+// /Engine/Private/Fog/VolumetricFogVoxelizeSprite.rsf): Volume 영역 전용 머티리얼 VS·PS이고 정점
+// 입력 PlumeSprite만 컴파일한다. 파라미터와 출력은 위 PS와 같다.
+ROCKS_SHADER_TYPE_NAME(VolumetricFogVoxelizeSpriteVertexType, "VolumetricFogVoxelizeSpriteVertex");
+ROCKS_SHADER_TYPE_NAME(VolumetricFogVoxelizeSpritePixelType, "VolumetricFogVoxelizeSpritePixel");
 // 볼륨 구름(44.5b절 VC2, 원문 /Engine/Private/Fog/VolumetricCloud*.rsf): Volume 영역 전용 머티리얼
 // 추적 PS(정점 입력 축 없음, ShaderTypeDomainSpecific, 경로 무관 — 파라미터는 메시 pass 넷·
 // SkyLight·VolumetricCloud, 출력 RGBA16Float (휘도, 투과율)·RG16Float (앞 깊이 km, 추적 깊이 km)),
@@ -483,6 +495,42 @@ ROCKS_SHADER_TYPE_NAME(SparseVolumeTexturePageTableUpdateComputeType,
 // 스레드, 파라미터 SparseVolumeTextureSample(버퍼 view slot 0 = 표본 입력, 쓰기 버퍼 slot 0 =
 // 결과)와 root 상수 SparseVolumeTextureSampleRoot다.
 ROCKS_SHADER_TYPE_NAME(SparseVolumeTextureSampleComputeType, "SparseVolumeTextureSampleCompute");
+// 장면 거리장 CS 셋이다(37.5b절 3.4 — OpenGL 밖의 형식). 원문
+// DistanceField/DistanceFieldAtlasUpload·DistanceFieldAtlasCopy·DistanceFieldSample.rsf:
+// - brick 올리기(8³ 스레드가 brick 하나): 버퍼 view slot 0·1 = brick 번호·voxel byte, 쓰기 텍스처
+//   slot 0 = atlas, root 상수 DistanceFieldAtlasUploadRoot,
+// - atlas 옮기기(8³ 스레드): 이전 atlas Load, 쓰기 텍스처 slot 0 = 새 atlas,
+// - 표본 대조(64 스레드 — 시험·진단): 버퍼 view slot 0–3 = 객체·에셋·칸 값·표본 입력, atlas, 쓰기
+// 버퍼
+//   slot 0 = 결과, root 상수 DistanceFieldSampleRoot.
+ROCKS_SHADER_TYPE_NAME(DistanceFieldAtlasUploadComputeType, "DistanceFieldAtlasUploadCompute");
+ROCKS_SHADER_TYPE_NAME(DistanceFieldAtlasCopyComputeType, "DistanceFieldAtlasCopyCompute");
+ROCKS_SHADER_TYPE_NAME(DistanceFieldSampleComputeType, "DistanceFieldSampleCompute");
+// 전역 거리장 CS들이다(37.5c절 3.3 — OpenGL 밖의 형식). 원문은 DistanceField/ 아래 같은 이름의
+// .rsf다. 갱신은 clipmap의 층마다 이 순서로 부른다: 객체 고르기, 칸과 page 고르기, 칸마다 객체
+// 목록(간접), page 잡고 놓기(간접), 돌려주기 준비, 돌려주기(간접), 합치기(간접). 그 뒤 거친
+// 거리장을 만들어 네 번 퍼뜨린다. 앞의 일곱(돌려주기 둘 제외)이 root 상수
+// GlobalDistanceFieldUpdateRoot를 쓴다. Initialize는 빈 page 목록을 채우고, Sample은 표본
+// 대조다(시험·진단).
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldObjectsComputeType, "GlobalDistanceFieldObjectsCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldPageTilesComputeType,
+                       "GlobalDistanceFieldPageTilesCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldObjectGridComputeType,
+                       "GlobalDistanceFieldObjectGridCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldPagesComputeType, "GlobalDistanceFieldPagesCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldReturnArgumentsComputeType,
+                       "GlobalDistanceFieldReturnArgumentsCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldReturnComputeType, "GlobalDistanceFieldReturnCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldInitializeComputeType,
+                       "GlobalDistanceFieldInitializeCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldCompositeComputeType,
+                       "GlobalDistanceFieldCompositeCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldPageObjectsComputeType,
+                       "GlobalDistanceFieldPageObjectsCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldMipComputeType, "GlobalDistanceFieldMipCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldMipPropagateComputeType,
+                       "GlobalDistanceFieldMipPropagateCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldSampleComputeType, "GlobalDistanceFieldSampleCompute");
 // 반투명 조명 볼륨 CS 둘(52.5절 TLV1 — Deferred만)이다. 원문
 // Lighting/TranslucencyLightingVolumeClear.rsf·TranslucencyLightingVolumeProbe.rsf: clear(4³
 // 스레드, 쓰기 텍스처 slot 0–3 = ambient inner·outer, directional inner·outer — UE
@@ -606,6 +654,44 @@ inline constexpr char SparseVolumePageTableUpdatesName[] = "sparseVolumePageTabl
 inline constexpr char SparseVolumePageTableName[] = "sparseVolumePageTable";
 inline constexpr char SparseVolumeSampleInputsName[] = "sparseVolumeSampleInputs";
 inline constexpr char SparseVolumeSampleResultsName[] = "sparseVolumeSampleResults";
+// 장면 거리장 자원의 이름이다(37.5b절 — 읽는 넷은 DistanceFieldSceneCommon.rsh의 계약이다).
+inline constexpr char DistanceFieldObjectsName[] = "distanceFieldObjects";
+inline constexpr char DistanceFieldAssetsName[] = "distanceFieldAssets";
+inline constexpr char DistanceFieldIndirectionName[] = "distanceFieldIndirection";
+inline constexpr char DistanceFieldUploadBricksName[] = "distanceFieldUploadBricks";
+inline constexpr char DistanceFieldUploadDataName[] = "distanceFieldUploadData";
+inline constexpr char DistanceFieldUploadTargetName[] = "distanceFieldUploadTarget";
+inline constexpr char DistanceFieldCopyTargetName[] = "distanceFieldCopyTarget";
+inline constexpr char DistanceFieldSampleInputsName[] = "distanceFieldSampleInputs";
+inline constexpr char DistanceFieldSampleResultsName[] = "distanceFieldSampleResults";
+// 전역 거리장 자원의 이름이다(37.5c절 — 마지막 둘은 GlobalDistanceFieldCommon.rsh의 계약이다).
+inline constexpr char GlobalFieldObjectsName[] = "globalFieldObjects";
+inline constexpr char GlobalFieldObjectsOutputName[] = "globalFieldObjectsOutput";
+inline constexpr char GlobalFieldUpdateBoxesName[] = "globalFieldUpdateBoxes";
+inline constexpr char GlobalFieldCellsName[] = "globalFieldCells";
+inline constexpr char GlobalFieldCellsOutputName[] = "globalFieldCellsOutput";
+inline constexpr char GlobalFieldPagesName[] = "globalFieldPages";
+inline constexpr char GlobalFieldPagesOutputName[] = "globalFieldPagesOutput";
+inline constexpr char GlobalFieldArgumentsOutputName[] = "globalFieldArgumentsOutput";
+inline constexpr char GlobalFieldCellObjectsName[] = "globalFieldCellObjects";
+inline constexpr char GlobalFieldCellObjectsOutputName[] = "globalFieldCellObjectsOutput";
+inline constexpr char GlobalFieldPageTableOutputName[] = "globalFieldPageTableOutput";
+inline constexpr char GlobalFieldFreePagesOutputName[] = "globalFieldFreePagesOutput";
+inline constexpr char GlobalFieldReturnedName[] = "globalFieldReturned";
+inline constexpr char GlobalFieldReturnedOutputName[] = "globalFieldReturnedOutput";
+inline constexpr char GlobalFieldCompositeName[] = "globalFieldComposite";
+inline constexpr char GlobalFieldCompositeOutputName[] = "globalFieldCompositeOutput";
+inline constexpr char GlobalFieldPageAtlasOutputName[] = "globalFieldPageAtlasOutput";
+inline constexpr char GlobalFieldCoverageAtlasOutputName[] = "globalFieldCoverageAtlasOutput";
+inline constexpr char GlobalFieldMipOutputName[] = "globalFieldMipOutput";
+inline constexpr char GlobalDistanceFieldPageObjectsName[] = "globalDistanceFieldPageObjects";
+inline constexpr char GlobalFieldPageObjectsOutputName[] = "globalFieldPageObjectsOutput";
+inline constexpr char GlobalFieldSampleInputsName[] = "globalFieldSampleInputs";
+inline constexpr char GlobalFieldSampleResultsName[] = "globalFieldSampleResults";
+inline constexpr char GlobalDistanceFieldClipmapsName[] = "globalDistanceFieldClipmaps";
+inline constexpr char GlobalDistanceFieldPageTableName[] = "globalDistanceFieldPageTable";
+// 표본 대조 CS의 묶음 스레드 수다.
+inline constexpr uint32 DistanceFieldSampleGroupSize = 64;
 // 올리기·page table CS 묶음 스레드 수다.
 inline constexpr uint32 SparseVolumeTextureUploadGroupSize = 64;
 // 격자 래스터 머티리얼 CS(47.5f절 HV7b1 — UE RasterizeBottomLevelOrthoGridCS, 단일 산란 원문)다.
@@ -928,8 +1014,8 @@ ROCKS_SHADER_TYPE_NAME(DepthPositionOnlyVertexType, "DepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel");
 // 머티리얼 velocity(53.5절 FU5 — /Engine/Private/BasePass/VelocityMaterialPass.rsf, UE
-// VelocityShader.usf): 마스크·WPO·PDO 머티리얼과 엔진 기본 머티리얼이 메시 정점 입력으로
-// 컴파일한다.
+// VelocityShader.usf): VelocityMaterialNeeded 머티리얼과 엔진 기본 머티리얼이 메시 정점 입력으로
+// 컴파일한다. 반투명 velocity(54.6절)도 이 타입이다.
 ROCKS_SHADER_TYPE_NAME(VelocityMaterialVertexType, "VelocityMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityMaterialPixelType, "VelocityMaterialPixel");
 // 편집 보기 모드 Wireframe(Renderer 42.5c절 RN6c, 원문 /Engine/Private/BasePass/WireframePass.rsf —
@@ -1162,6 +1248,20 @@ ROCKS_SHADER_TYPE_NAME(SkinnedMeshClothVertexInputName, "SkinnedMeshCloth");
 // 지형 정점 입력 타입이다(45.2.4·45.2.8절 TNR1b2 — 사용 대상 "Terrain", UE
 // FLandscapeVertexFactory).
 ROCKS_SHADER_TYPE_NAME(TerrainVertexInputName, "Terrain");
+// 입자 sprite 정점 입력 타입이다(53.13절 FU13 — 사용 대상 "PlumeSprite", UE
+// FNiagaraSpriteVertexFactory). 머티리얼 pass만 있다: 카메라를 보고 도는 정점이라 위치 전용
+// 셰이더로 그리지 않는다.
+ROCKS_SHADER_TYPE_NAME(PlumeSpriteVertexInputName, "PlumeSprite");
+// 입자 ribbon 정점 입력 타입이다(53.13b절 FU13b — 사용 대상 "PlumeRibbon", UE
+// FNiagaraRibbonVertexFactory). pass 규칙은 PlumeSprite와 같다.
+ROCKS_SHADER_TYPE_NAME(PlumeRibbonVertexInputName, "PlumeRibbon");
+// 입자 mesh 정점 입력 타입이다(53.13c절 FU13c — 사용 대상 "PlumeMesh", UE
+// FNiagaraMeshVertexFactory). pass 규칙은 PlumeSprite와 같다.
+ROCKS_SHADER_TYPE_NAME(PlumeMeshVertexInputName, "PlumeMesh");
+// Polyte 정점 입력 타입이다(Docs/Design/Polyte 6.2.3절 — 사용 대상 "Polyte", UE
+// FNaniteVertexFactory). GBuffer base pass만 있고 D3D12·Vulkan만 컴파일한다. 메시를 그리지 않고
+// visibility buffer에서 표면을 되찾는다.
+ROCKS_SHADER_TYPE_NAME(PolyteVertexInputName, "Polyte");
 
 // shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
 // 배치)다.
@@ -1215,9 +1315,32 @@ RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
 
 // pass 타입별 판정이다(21.4절). 지원 머티리얼이 아니면 늘 false다.
 // DepthPassVertex: WPO·PDO·마스크 가운데 하나라도 쓴다(아니면 DepthPositionOnlyVertex가 그린다).
-// 머티리얼 velocity(VelocityMaterialVertex·VelocityMaterialPixel)도 같은 조건이다(53.5절 FU5).
 ROCKS_RENDERERSHADERS_API bool
 DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 불투명·Masked section을 머티리얼 velocity(VelocityMaterialVertex·VelocityMaterialPixel)로
+// 그리는가다(53.5절 FU5): DepthPassVertexNeeded이거나 temporal 반응성(54.6절 TS5a) 또는 motion
+// vector offset(54.7절 TS5b)을 낸다. 물과 하늘은 velocity가 없다.
+ROCKS_RENDERERSHADERS_API bool
+OpaqueMaterialVelocityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 그 가운데 motion vector offset도 쓰는 pass(MeshPass::MotionVectorOffset — 54.7절 TS5b)에
+// 그리는가다.
+ROCKS_RENDERERSHADERS_API bool
+MotionVectorOffsetPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// Polyte로 그린 section의 velocity를 머티리얼 셰이더로 쓰는가다(Docs/Design/Polyte 6.1.2절): 위
+// 조건에 들지만 마스크뿐이면 아니다(래스터가 이미 버렸다).
+ROCKS_RENDERERSHADERS_API bool
+PolyteMaterialVelocityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// Polyte 그림자를 머티리얼 셰이더로 그리는가다(Docs/Design/Polyte 5.8.2절): WPO나 마스크를 쓴다.
+// 그림자는 PDO를 쓰지 않는다.
+ROCKS_RENDERERSHADERS_API bool
+PolyteMaterialShadowNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 반투명 velocity pass(깊이와 velocity를 함께 쓴다 — 54.6절 TS5a)에 그리는가다: 투명 블렌드이고
+// 머티리얼이 켰다(writesVelocity).
+ROCKS_RENDERERSHADERS_API bool
+TranslucentVelocityPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 위 둘 가운데 하나다 — VelocityMaterialVertex·VelocityMaterialPixel 타입의 컴파일 조건.
+ROCKS_RENDERERSHADERS_API bool
+VelocityMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 투명 블렌드(Translucent·Additive·Modulate·AlphaComposite — 28.3절, AlphaHoldout — 46.7절
 // HO4)인가다. 투명 머티리얼은 투명 pass 타입만 갖고 depth·base·그림자 pass 타입은 갖지 않는다.
 ROCKS_RENDERERSHADERS_API bool
@@ -1230,6 +1353,10 @@ TranslucentVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) n
 // 굴절 누적 pass가 있는가다(투명 pass 조건 ∧ usesDistortion — 28.4절).
 ROCKS_RENDERERSHADERS_API bool
 DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// Radia의 앞층 반사를 받는 반투명인가다(37.5r절 4.1): 투명 pass 조건 ∧ 머티리얼이 끄지 않았다 ∧
+// 픽셀 단위 표면 조명 ∧ 조명을 받는 모델이 있다 ∧ 모션 블러 뒤에 그리지 않는다.
+ROCKS_RENDERERSHADERS_API bool
+RadiaFrontLayerPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 물 pass 머티리얼인가다(32.13절 RS9d3a — Surface 영역, 불투명·Masked, 단일 모델 SingleLayerWater):
 // 물 머티리얼은 물 pass 타입만 갖고 base·depth prepass·velocity pass 타입은 갖지 않는다(그림자는
 // 갖는다 — UE와 같다).
@@ -1308,6 +1435,14 @@ HeterogeneousVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits)
 ROCKS_RENDERERSHADERS_API bool
 ShadowDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 
+// 이 정점 입력으로 그릴 때 pass를 고르는 traits다(53.13절 FU13). 입자 입력은 정점이 view마다
+// 달라 usesWpo가 켜진 머티리얼처럼 depth·velocity·그림자·hit proxy·Wireframe을 모두 머티리얼 pass로
+// 그린다(UE RendersPrimitivesAsCameraFacing). 다른 입력은 traits 그대로다. 셰이더 거르기, 묶음
+// 판정, 렌더러가 여는 pass가 이 함수를 같이 쓴다.
+ROCKS_RENDERERSHADERS_API material::MaterialShaderTraitsFixed
+MaterialTraitsForVertexInput(const material::MaterialShaderTraitsFixed& traits,
+                             shader::VertexInputTypeId vertexInputType) noexcept;
+
 // 머티리얼 묶음 판정이다(23.3절 RS0b1).
 enum class MaterialBundleState : uint8 {
     // 집합의 쿠킹 렌더 경로마다 base pass 둘과 traits가 요구하는 depth pass 타입이 있다.
@@ -1332,11 +1467,19 @@ ROCKS_RENDERERSHADERS_API MaterialBundleState MaterialBundlePasses(
     const ShaderSet& set, uint64 bundleId, shader::VertexInputTypeId vertexInputType,
     const material::MaterialShaderTraitsFixed& traits) noexcept;
 
+// 묶음이 Polyte로 그릴 셰이더를 다 가졌는가다(Docs/Design/Polyte 6.2.3절): 집합의 Deferred 경로마다
+// 그 base pass 둘의 Polyte 판이 있어야 하고, 머티리얼이 필요로 하면 머티리얼 래스터 둘과 velocity
+// 둘도 있어야 한다. Deferred 경로나 Polyte 형식이 없으면 거짓이다. 거짓인 머티리얼을 쓰는
+// 인스턴스는 대체 메시로 그린다. 쿠킹 profile이 Polyte를 켜지 않은 묶음이 그렇다.
+ROCKS_RENDERERSHADERS_API bool
+MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
+                        const material::MaterialShaderTraitsFixed& traits) noexcept;
+
 // 등록할 셰이더 타입 desc 목록이다(정적 수명).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept;
 
-// 등록할 정점 입력 타입 목록이다(정적 수명 —
-// StaticMesh·SkinnedMesh·SkinnedMeshMorph·SkinnedMeshCloth).
+// 등록할 정점 입력 타입 목록이다(정적 수명). 차례는 StaticMesh·SkinnedMesh·SkinnedMeshMorph·
+// SkinnedMeshCloth·Terrain·PlumeSprite·PlumeRibbon·PlumeMesh·Polyte다.
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderVertexInputType>
 RendererVertexInputTypes() noexcept;
 

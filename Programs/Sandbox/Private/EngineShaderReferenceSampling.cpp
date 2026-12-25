@@ -135,6 +135,7 @@ void RunRandomProbes(ProbeContext& context) noexcept {
                 if (inner < InnerWrapMargin || inner > 1.0 - InnerWrapMargin) {
                     continue;
                 }
+
                 const double expected = Wrap01(static_cast<double>(52.9829189f) * inner);
                 double d = fabs(v[channels[k]] - expected);
                 d = fmin(d, 1.0 - d);
@@ -583,6 +584,169 @@ bool QuadraticRoots(double a, double b, double c, double& r0, double& r1,
     return true;
 }
 
+// world probe의 칸 번호와 급한 정도, 구 재투영(Docs/Design/Renderer 37.5n절)이다.
+void RunRadiaWorldProbeProbes(ProbeContext& context) noexcept {
+    CheckFloatProbe(
+        context, "RadiaWorldProbe.Cells", MakeProbeRequest(ProbeRadiaWorldProbe, 0, Width, Height),
+        UniformTolerance(0.0, 0.0), [](uint32 c, const float*, ProbeExpectation& e) {
+            const uint32 grid = 8u + ProbeBits(c, 0, 0) % 57u;
+            const uint32 clipmap = ProbeBits(c, 4, 0) % 6u;
+            uint32 number = clipmap;
+            for (uint32 axis = 3; axis > 0; --axis) {
+                number = number * grid + ProbeBits(c, axis, 0) % grid;
+            }
+
+            // 갱신 수가 두 배가 될 때마다 한 칸 급하다.
+            const uint32 updates = ProbeBits(c, 5, 0) >> (ProbeBits(c, 6, 0) & 31u);
+            uint32 rank = 15;
+            for (uint32 left = updates / (clipmap + 1u); left > 1 && rank > 1; left /= 2) {
+                --rank;
+            }
+
+            e.value[0] = number;
+            e.value[1] = 1.0;
+            e.value[2] = 1.0;
+            e.value[3] = rank;
+        });
+    CheckFloatProbe(context, "RadiaWorldProbe.Reproject",
+                    MakeProbeRequest(ProbeRadiaWorldProbe, 1, Width, Height),
+                    UniformTolerance(1.0e-5, 1.0e-5),
+                    [](uint32 c, const float*, ProbeExpectation& e) {
+                        constexpr double Radius = 2.0;
+                        const Double3 offset = ProbeVector(c, 0, 0);
+                        const Double3 direction = ProbeDirection(c, 3, 0);
+                        double inside;
+                        double reach;
+                        double discriminant;
+                        (void)QuadraticRoots(1.0, 2.0 * Dot(offset, direction),
+                                             Dot(offset, offset) - Radius * Radius, inside, reach,
+                                             discriminant);
+                        const Double3 onSphere = Add(offset, Scale(direction, reach));
+                        // 구의 같은 조각을 두 자리에서 본 입체각의 비다.
+                        const double cosine = Dot(onSphere, direction) / Radius;
+                        e.value[0] = onSphere.x / Radius;
+                        e.value[1] = onSphere.y / Radius;
+                        e.value[2] = onSphere.z / Radius;
+                        e.value[3] = reach * reach / (Radius * Radius * cosine);
+                    });
+}
+
+// 짧은 거리 AO의 해석식(37.5n절 7.1)을 수치 적분과 견준다.
+void RunRadiaOcclusionProbes(ProbeContext& context) noexcept {
+    CheckFloatProbe(context, "RadiaOcclusion.Horizon",
+                    MakeProbeRequest(ProbeRadiaOcclusion, 0, Width, Height),
+                    UniformTolerance(4.0 * SpecTrigAbsolute, 0.0),
+                    [](uint32 c, const float*, ProbeExpectation& e) {
+                        constexpr double HalfPi = Pi * 0.5;
+                        constexpr uint32 Steps = 256;
+                        const double normal = (static_cast<double>(ProbeUnit(c, 0, 0)) - 0.5) * Pi;
+                        const double ends[2] = {-ProbeUnit(c, 1, 0) * (HalfPi - normal),
+                                                ProbeUnit(c, 2, 0) * (HalfPi + normal)};
+                        // 시선에서 갈라진 두 쪽을 가운데 점으로 더한다. 무게는 cos(θ − n) · |sin
+                        // θ|다.
+                        for (const double end : ends) {
+                            const double open = end < 0.0 ? normal - HalfPi : normal + HalfPi;
+                            for (uint32 step = 0; step < Steps; ++step) {
+                                const double t = (step + 0.5) / Steps;
+                                const double angle = end * t;
+                                const double weight =
+                                    cos(angle - normal) * fabs(sin(angle)) * fabs(end) / Steps;
+                                const double whole = open * t;
+                                e.value[0] += weight;
+                                e.value[1] += cos(whole - normal) * sin(whole) * open / Steps;
+                                e.value[2] += weight * sin(angle);
+                                e.value[3] += weight * cos(angle);
+                            }
+                        }
+                    });
+    CheckFloatProbe(
+        context, "RadiaOcclusion.Jitter", MakeProbeRequest(ProbeRadiaOcclusion, 1, Width, Height),
+        UniformTolerance(0.0, 0.0), [](uint32 c, const float*, ProbeExpectation& e) {
+            // 네 프레임에 네 픽셀을 모두 본다.
+            constexpr double Places[4][2] = {{0.0, 1.0}, {0.0, 0.0}, {1.0, 1.0}, {1.0, 0.0}};
+            const uint32 turn = (ProbeBits(c, 0, 0) & 1u) + (ProbeBits(c, 1, 0) & 1u) * 2u +
+                                (ProbeBits(c, 2, 0) & 0xFFFFu);
+            e.value[0] = Places[turn % 4u][0];
+            e.value[1] = Places[turn % 4u][1];
+            e.value[2] = 15.0;
+            e.value[3] = 0.0;
+        });
+}
+
+// 두 원뿔이 겹치는 정도다. 하나가 다른 하나를 품으면 1, 떨어지면 0이다.
+double ConeOverlapAnswer(double first, double second, double apart) noexcept {
+    const double inside = fabs(first - second);
+    const double t = (apart - inside) / fmax(first + second - inside, 1.0e-4);
+    const double kept = 1.0 - fmin(fmax(t, 0.0), 1.0);
+    return kept * kept * (3.0 - 2.0 * kept);
+}
+
+// 거친 반사의 가림(37.5o절 4.3)이다.
+void RunRadiaSpecularConeProbes(ProbeContext& context) noexcept {
+    CheckFloatProbe(context, "RadiaSpecularCone.Overlap",
+                    MakeProbeRequest(ProbeRadiaSpecularCone, 0, Width, Height),
+                    UniformTolerance(5.0e-3, 0.0), [](uint32 c, const float*, ProbeExpectation& e) {
+                        const double first = ProbeUnit(c, 0, 0) * Pi;
+                        const double second = ProbeUnit(c, 1, 0) * Pi;
+                        const double apart = ProbeUnit(c, 2, 0) * Pi;
+                        // 작은 원뿔은 정밀도가 낮다(나누는 수가 작다).
+                        e.mask = fmin(first, second) < 0.01 ? 0x4u : 0xFu;
+                        e.value[0] = ConeOverlapAnswer(first, second, apart);
+                        e.value[1] = e.value[0];
+                        const double open = ProbeUnit(c, 6, 0);
+                        const double cosine = Dot(ProbeDirection(c, 3, 0), ProbeDirection(c, 7, 0));
+                        const double roughness =
+                            fmax(static_cast<double>(ProbeUnit(c, 10, 0)), 0.1);
+                        const double closed = fmin(fmax((open * Pi - 0.1) / 0.2, 0.0), 1.0);
+                        e.value[2] = ConeOverlapAnswer(roughness * Pi, open * Pi,
+                                                       acos(fmin(fmax(cosine, -1.0), 1.0))) *
+                                     closed;
+                        e.value[3] = 0.0;
+                    });
+}
+
+// 추적하는 반사의 식(37.5o절 5·6)이다.
+void RunRadiaReflectionProbes(ProbeContext& context) noexcept {
+    CheckFloatProbe(context, "RadiaReflection.Math",
+                    MakeProbeRequest(ProbeRadiaReflection, 0, Width, Height),
+                    UniformTolerance(2.0e-3, 0.0), [](uint32 c, const float*, ProbeExpectation& e) {
+                        e.value[0] = 1.0;
+                        e.value[1] = 1.0;
+                        // 원뿔의 입체각이 1 ÷ pdf다: 2π(1 − cos) = 1 ÷ pdf.
+                        const double share = exp2(-static_cast<double>(ProbeUnit(c, 3, 0)) * 16.0);
+                        e.value[2] = 2.0 * asin(sqrt(0.5 * share));
+                        e.value[3] = 15.0;
+                    });
+}
+
+// 간접광 볼륨의 식(37.5p절 4.1)이다.
+void RunRadiaTranslucencyProbes(ProbeContext& context) noexcept {
+    CheckFloatProbe(context, "RadiaTranslucency.Lighting",
+                    MakeProbeRequest(ProbeRadiaTranslucency, 0, Width, Height),
+                    UniformTolerance(2.0e-3, 0.0), [](uint32 c, const float*, ProbeExpectation& e) {
+                        const double phaseG = static_cast<double>(ProbeUnit(c, 3, 0)) * 1.8 - 0.9;
+                        const double along = Dot(ProbeDirection(c, 4, 0), ProbeDirection(c, 7, 0)) *
+                                             static_cast<double>(ProbeUnit(c, 10, 0));
+                        const double red = static_cast<double>(ProbeUnit(c, 0, 0)) + 0.05;
+                        const double green = static_cast<double>(ProbeUnit(c, 1, 0)) + 0.05;
+                        // L(ω) = A + 3M·ω의 조도 ÷ π와, 위상 함수(cos의 평균이 g)로 산란한 빛이다.
+                        // 고른 빛은 어느 쪽이든 그 밝기다.
+                        e.value[0] = red * fmax(1.0 + 2.0 * along, 0.0);
+                        e.value[1] = green * fmax(1.0 + 3.0 * phaseG * along, 0.0);
+                        e.value[2] = 1.0;
+                        e.value[3] = 1.0;
+                    });
+    CheckFloatProbe(context, "RadiaTranslucency.Layout",
+                    MakeProbeRequest(ProbeRadiaTranslucency, 1, Width, Height),
+                    UniformTolerance(1.0e-3, 0.0), [](uint32, const float*, ProbeExpectation& e) {
+                        // 칸의 가운데는 그 texel의 가운데 하나만 읽는다.
+                        e.value[0] = 1.0;
+                        e.value[1] = 0.0;
+                        e.value[2] = 0.0;
+                        e.value[3] = 0.0;
+                    });
+}
+
 void RunRayProbes(ProbeContext& context) noexcept {
     const char* names[6] = {"RayIntersection.Plane",    "RayIntersection.Sphere",
                             "RayIntersection.Aabb",     "RayIntersection.Cone",
@@ -613,6 +777,7 @@ void RunRayProbes(ProbeContext& context) noexcept {
                     e.absolute[1] = 2.0e-3 * (1.0 + fabs(e.value[1]) * 1.0e-3) / fabs(denominator);
                     return;
                 }
+
                 case 1: {
                     const double radius = 50.0f + ProbeUnit(c, 9, 0) * 200.0f;
                     const Double3 f = Subtract(o, ray.center);
@@ -635,6 +800,7 @@ void RunRayProbes(ProbeContext& context) noexcept {
 
                     return;
                 }
+
                 case 2: {
                     const double extent[3] = {ProbeUnit(c, 9, 0) * 200.0f + 10.0f,
                                               ProbeUnit(c, 10, 0) * 200.0f + 10.0f,
@@ -663,6 +829,7 @@ void RunRayProbes(ProbeContext& context) noexcept {
                     e.mask = hit ? 0x7u : 0x1u;
                     return;
                 }
+
                 case 3:
                 case 4: {
                     const Double3 axis = ProbeDirection(c, 9, 0);
@@ -763,6 +930,7 @@ void RunRayProbes(ProbeContext& context) noexcept {
                     e.mask = hit ? 0x3u : 0x1u;
                     return;
                 }
+
                 default: {
                     const Double3 v0 = Add(ray.center, Scale(ProbeVector(c, 12, 0), 200.0));
                     const Double3 v1 = Add(ray.center, Scale(ProbeVector(c, 15, 0), 200.0));
@@ -829,6 +997,11 @@ void RunRandomSamplingProbes(ProbeContext& context) noexcept {
     RunSamplingProbes(context);
     RunSphericalHarmonicsProbes(context);
     RunRayProbes(context);
+    RunRadiaWorldProbeProbes(context);
+    RunRadiaOcclusionProbes(context);
+    RunRadiaSpecularConeProbes(context);
+    RunRadiaReflectionProbes(context);
+    RunRadiaTranslucencyProbes(context);
 }
 
 } // namespace sandbox::engine_shaders

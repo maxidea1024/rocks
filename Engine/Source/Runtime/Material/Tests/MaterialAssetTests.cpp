@@ -30,6 +30,7 @@
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
 #include <Material/MaterialReferenceTables.h>
+#include <Material/MaterialSurfaceSidesResolution.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.generated.h>
@@ -1992,6 +1993,59 @@ TEST(Material_ToonProfileOverrideChain) {
     CHECK(copy->overrideToonProfile);
     CHECK(copy->toonProfileOverride.Handle() == loaded.assets[0]);
     CHECK(ResaveSame(env, files[2], loaded.packages[2]));
+}
+
+// blend mode·양면 사슬(Docs/Design/Renderer 37.5a절): 값마다 잎에 가장 가까운 override, 없으면 루트
+// traits다.
+TEST(Material_SurfaceSidesChain) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    RootRef<Package> packages[6];
+    const ObjectHandle root = MakeAsset<Material>(env, 0x700, packages[0]);
+    const ObjectHandle middle = MakeAsset<MaterialInstance>(env, 0x701, packages[1]);
+    const ObjectHandle leaf = MakeAsset<MaterialInstance>(env, 0x702, packages[2]);
+    const ObjectHandle orphan = MakeAsset<MaterialInstance>(env, 0x703, packages[3]);
+    const ObjectHandle loop = MakeAsset<MaterialInstance>(env, 0x704, packages[4]);
+    const ObjectHandle profile = MakeAsset<SubsurfaceProfile>(env, 0x705, packages[5]);
+    REQUIRE(!root.IsNull() && !middle.IsNull() && !leaf.IsNull() && !orphan.IsNull() &&
+            !loop.IsNull() && !profile.IsNull());
+    const auto instance = [&](ObjectHandle target, ObjectHandle parent, Optional<BlendMode> blend,
+                              Optional<bool> twoSided) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            source, target, [&](MaterialInstance& value) noexcept {
+                value.traitOverrides.blendMode = blend;
+                value.traitOverrides.twoSided = twoSided;
+                return source.SetReference(access, target, value.parent, parent).IsOk();
+            });
+    };
+    const auto is = [&](ObjectHandle material, BlendMode blend, bool twoSided) noexcept {
+        auto sides = ResolveMaterialSurfaceSides(source, access, material);
+        return sides && sides.Value().blendMode == blend && sides.Value().twoSided == twoSided;
+    };
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [](Material& value) noexcept {
+        value.traits.blendMode = BlendMode::Masked;
+        value.traits.twoSided = true;
+        return true;
+    }));
+    REQUIRE(instance(middle, root, {}, Optional<bool>(false)));
+    REQUIRE(instance(leaf, middle, Optional<BlendMode>(BlendMode::Translucent), {}));
+    REQUIRE(instance(loop, loop, {}, {}));
+    CHECK(is(root, BlendMode::Masked, true));
+    CHECK(is(middle, BlendMode::Masked, false));
+    CHECK(is(leaf, BlendMode::Translucent, false));
+    REQUIRE(instance(leaf, middle, {}, Optional<bool>(true)));
+    CHECK(is(leaf, BlendMode::Masked, true));
+
+    const auto errorOf = [&](ObjectHandle material) noexcept {
+        return ResolveMaterialSurfaceSides(source, access, material).Error();
+    };
+    CHECK(errorOf(ObjectHandle{}) == ErrorCode::InvalidArgument);
+    CHECK(errorOf(orphan) == ErrorCode::NotFound);
+    CHECK(errorOf(loop) == ErrorCode::CorruptData);
+    CHECK(errorOf(profile) == ErrorCode::TypeMismatch);
 }
 
 // 조명 굽기 설정 사슬(4.6.1절): 필드마다 잎에 가장 가까운 override, 없으면 루트 값이다. 값은 굽기

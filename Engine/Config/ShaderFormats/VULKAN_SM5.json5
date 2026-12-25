@@ -18,7 +18,7 @@
   "limits": {
     "constantBuffers": 12,
     "sampledTextures": 128,
-    "storageBuffers": 4,
+    "storageBuffers": 16,
     "storageImages": 8,
     "samplers": 16,
     "uavStages": ["compute"],

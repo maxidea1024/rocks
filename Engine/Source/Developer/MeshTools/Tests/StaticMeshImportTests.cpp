@@ -500,6 +500,7 @@ TEST(StaticMeshImport_ReimportPreservesEdits) {
     spec.slots = Span<const StaticMeshImportSlot>(&slot, 1);
     spec.sockets = Span<const StaticMeshImportSocket>(&socket, 1);
     spec.sectionInfo = Span<const MeshSectionInfoEntry>(&entry, 1);
+    spec.distanceFieldSelfShadowBias = 5.0f;
     {
         FakeContext context(*scene.registry, scene.mesh, scene.allocator);
         scene.AddReferences(context);
@@ -509,6 +510,8 @@ TEST(StaticMeshImport_ReimportPreservesEdits) {
     // 사용자 편집: 슬롯 이름, 편집기 소켓, 설정. 쿠킹 결과도 남아 있다고 둔다.
     StaticMesh* mesh = scene.Mesh();
     REQUIRE(mesh != nullptr);
+    CHECK(mesh->distanceFieldSelfShadowBias == 5.0f);
+    mesh->distanceFieldSelfShadowBias = 7.0f;
     mesh->materialSlots[0].slotName = scene.Intern("Renamed");
     MeshSocket editor(scene.allocator);
     editor.name = scene.Intern("Editor");
@@ -540,6 +543,7 @@ TEST(StaticMeshImport_ReimportPreservesEdits) {
           mesh->materialSlots[0].slotName == scene.Intern("Renamed"));
     CHECK(mesh->sockets[0].name == scene.Intern("Imported2") &&
           mesh->sockets[1].name == scene.Intern("Editor") && !mesh->sockets[1].createdAtImport);
+    CHECK(mesh->distanceFieldSelfShadowBias == 7.0f);
     CHECK(mesh->lightMapResolution == 128 && mesh->sourceLods[0].build.useFullPrecisionUVs &&
           mesh->defaultCollision.profileName.View() == "OverlapAll");
     // 명세 섹션 정보가 비면 옛 값을 유지하고, renderData는 비운다.
@@ -559,6 +563,7 @@ TEST(StaticMeshImport_ReimportPreservesEdits) {
     CHECK(mesh->materialSlots[0].material.Handle() == scene.second &&
           mesh->materialSlots[0].slotName == scene.Intern("Renamed"));
     CHECK(mesh->lightMapResolution == StaticMeshDefaultLightMapResolution &&
+          mesh->distanceFieldSelfShadowBias == 0.0f &&
           !mesh->sourceLods[0].build.useFullPrecisionUVs &&
           mesh->defaultCollision.profileName.View() == "BlockAll");
 }

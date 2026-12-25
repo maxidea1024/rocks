@@ -449,6 +449,32 @@ float Noise(float x, float y, uint32 frame) noexcept {
     return outer - PlatformMath::Floor(outer);
 }
 
+// LUT의 clamp bilinear 표본 두 칸이다.
+Vector SampleLut(const Image& lut, double u, double v, uint32 first) noexcept {
+    const IntVec2 size = lut.Size();
+    const double px = math::Clamp(u * size.x - 0.5, 0.0, size.x - 1.0);
+    const double py = math::Clamp(v * size.y - 0.5, 0.0, size.y - 1.0);
+    const int32 x0 = static_cast<int32>(px);
+    const int32 y0 = static_cast<int32>(py);
+    const int32 x1 = math::Min(x0 + 1, size.x - 1);
+    const int32 y1 = math::Min(y0 + 1, size.y - 1);
+    const auto read = [&](uint32 channel) noexcept {
+        const double top = math::Lerp(static_cast<double>(lut.At(x0, y0, channel)),
+                                      static_cast<double>(lut.At(x1, y0, channel)), px - x0);
+        const double bottom = math::Lerp(static_cast<double>(lut.At(x0, y1, channel)),
+                                         static_cast<double>(lut.At(x1, y1, channel)), px - x0);
+        return static_cast<float>(math::Lerp(top, bottom, py - y0));
+    };
+    return Vector{read(first), read(first + 1)};
+}
+
+// value가 정수에 아주 가까운가다.
+bool NearTexelEdge(double value) noexcept {
+    constexpr double Edge = 0.01;
+    const double fraction = value - math::Floor(value);
+    return fraction < Edge || fraction > 1.0 - Edge;
+}
+
 } // namespace
 
 float Vector::Length() const noexcept {
@@ -457,6 +483,19 @@ float Vector::Length() const noexcept {
 
 FlatPixel FlattenReference(const FlattenSource& source, int32 x, int32 y) noexcept {
     const render::MotionBlurPlan& plan = *source.plan;
+    bool edge = false;
+    if (source.lut != nullptr) {
+        // 이 자리에 보이는 곧은 화면의 픽셀이다.
+        const double u = (x + 0.5) / plan.velocitySize.x;
+        const double v = (y + 0.5) / plan.velocitySize.y;
+        const Vector offset = SampleLut(*source.lut, u, v, 2);
+        const double straightX = (u + offset.x) * plan.velocitySize.x;
+        const double straightY = (v + offset.y) * plan.velocitySize.y;
+        edge = NearTexelEdge(straightX) || NearTexelEdge(straightY);
+        x = math::Clamp(static_cast<int32>(math::Floor(straightX)), 0, plan.velocitySize.x - 1);
+        y = math::Clamp(static_cast<int32>(math::Floor(straightY)), 0, plan.velocitySize.y - 1);
+    }
+
     const auto texel = [&source, &plan](int32 texelX, int32 texelY) noexcept {
         return IntVec2(source.rectMin.x + math::Clamp(texelX, 0, plan.velocitySize.x - 1),
                        source.rectMin.y + math::Clamp(texelY, 0, plan.velocitySize.y - 1));
@@ -485,13 +524,23 @@ FlatPixel FlattenReference(const FlattenSource& source, int32 x, int32 y) noexce
         velocity.y -= camera.y;
     }
 
+    if (source.lut != nullptr) {
+        // 왜곡한 화면에서 두 끝 자리의 차이다.
+        const double u = (x + 0.5) / plan.velocitySize.x;
+        const double v = (y + 0.5) / plan.velocitySize.y;
+        const Vector here = SampleLut(*source.lut, u, v, 0);
+        const Vector there = SampleLut(*source.lut, u + velocity.x, v + velocity.y, 0);
+        velocity.x += there.x - here.x;
+        velocity.y += there.y - here.y;
+    }
+
     const Polar polar =
         ToPolar(Vector{velocity.x * plan.velocityScale.x, velocity.y * plan.velocityScale.y});
     const Vec4& transform = source.depthTransform;
     const float depth =
         deviceZ * transform.x + transform.y + 1.0f / (deviceZ * transform.z - transform.w);
     return FlatPixel{math::Min(polar.reach, plan.velocityMax), polar.angle,
-                     math::Min(depth, MaxDepth)};
+                     math::Min(depth, MaxDepth), edge};
 }
 
 FlatPixel LoadFlat(const Image& flat, int32 x, int32 y) noexcept {

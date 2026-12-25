@@ -6,6 +6,7 @@
 // history 픽셀(nearest)의 device Z가 5% 안이면 irradiance·V·반사를 lerp(history, 이번, shading.w)로 섞는다. irradiance
 // 대상 a는 섞은 V, 깊이 대상은 이번 device Z다(다음 프레임 history).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/SceneDepthPosition.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VoxelAmbientOcclusionConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VoxelAmbientOcclusionParameters.rsh"
@@ -35,35 +36,6 @@ int2 VoxelTextureSize(Texture2D<float4> source) {
     return int2(width, height);
 }
 
-// UE SvPositionToTranslatedWorld다(View 상수).
-float3 VoxelSvPositionToTranslatedWorld(float2 sv, float deviceZ) {
-    const float2 ndc = ((sv - viewRectMin) * invRenderSize) * float2(2.0, -2.0) + float2(-1.0, 1.0);
-    const float4 h = mul(float4(ndc, deviceZ, 1.0), clipToTranslatedWorld);
-    return h.xyz / h.w;
-}
-
-float VoxelTakeSmallerAbsDelta(float left, float mid, float right) {
-    const float a = mid - left;
-    const float b = right - mid;
-    return abs(a) < abs(b) ? a : b;
-}
-
-// 깊이 재구성 법선(UE ReconstructNormalFromDepthBuffer — 정규화 안 함)이다.
-float3 VoxelReconstructNormal(int2 pixel, int2 maximum) {
-    const float deviceZ = voxelSceneDepth.Load(int3(clamp(pixel, int2(0, 0), maximum), 0));
-    const float left = voxelSceneDepth.Load(int3(clamp(pixel + int2(-1, 0), int2(0, 0), maximum), 0));
-    const float top = voxelSceneDepth.Load(int3(clamp(pixel + int2(0, -1), int2(0, 0), maximum), 0));
-    const float right = voxelSceneDepth.Load(int3(clamp(pixel + int2(1, 0), int2(0, 0), maximum), 0));
-    const float bottom = voxelSceneDepth.Load(int3(clamp(pixel + int2(0, 1), int2(0, 0), maximum), 0));
-    const float ddx = VoxelTakeSmallerAbsDelta(left, deviceZ, right);
-    const float ddy = VoxelTakeSmallerAbsDelta(top, deviceZ, bottom);
-    const float2 sv = float2(pixel) + 0.5;
-    const float3 mid = VoxelSvPositionToTranslatedWorld(sv, deviceZ);
-    const float3 rightVector = VoxelSvPositionToTranslatedWorld(sv + float2(1.0, 0.0), deviceZ + ddx) - mid;
-    const float3 downVector = VoxelSvPositionToTranslatedWorld(sv + float2(0.0, 1.0), deviceZ + ddy) - mid;
-    return cross(rightVector, downVector);
-}
-
 // 반투명 볼륨 셀 하나(36.4e절 VC7a)다: 셀 중심은 화면 픽셀 viewRectMin + (x + ½, y + ½) × 32를 지나는 view 광선 위 깊이
 // sliceDepth(s + ½)의 점(device Z 1과 0.5 두 점을 view 깊이로 보간 — 원근·직교 공용)이다.
 void VoxelTranslucencyVolumeCell(uint2 id, uint gridX) {
@@ -71,8 +43,8 @@ void VoxelTranslucencyVolumeCell(uint2 id, uint gridX) {
     const float2 cell = float2(float(id.x - slice * gridX), float(id.y));
     const float2 sv = viewRectMin + (cell + 0.5) * VoxelTranslucencyPixelSize;
     const float depth = VoxelTranslucencySliceDepth(float(slice) + 0.5);
-    const float3 nearPoint = VoxelSvPositionToTranslatedWorld(sv, 1.0);
-    const float3 farPoint = VoxelSvPositionToTranslatedWorld(sv, 0.5);
+    const float3 nearPoint = ScreenToTranslatedWorld(sv, 1.0);
+    const float3 farPoint = ScreenToTranslatedWorld(sv, 0.5);
     const float nearDepth = mul(float4(nearPoint, 1.0), translatedWorldToView).z;
     const float farDepth = mul(float4(farPoint, 1.0), translatedWorldToView).z;
     const float3 position = nearPoint + (farPoint - nearPoint) * ((depth - nearDepth) / (farDepth - nearDepth));
@@ -132,10 +104,10 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
     float3 irradiance = float3(0.0, 0.0, 0.0);
     float4 specular = float4(0.0, 0.0, 0.0, 0.0);
     if (deviceZ > 0.0) {
-        const float3 position = VoxelSvPositionToTranslatedWorld(float2(pixel) + 0.5, deviceZ);
+        const float3 position = ScreenToTranslatedWorld(float2(pixel) + 0.5, deviceZ);
         float3 normal;
         if ((VoxelAmbientOcclusionPass.grid.w & 1u) == VoxelNormalFromDepth) {
-            normal = VoxelReconstructNormal(pixel, maximum);
+            normal = ReconstructNormalFromDepth(voxelSceneDepth, pixel, maximum);
         } else {
             const int2 gbufferSize = VoxelTextureSize(voxelGBufferA);
             normal = voxelGBufferA.Load(int3(min(pixel, gbufferSize - int2(1, 1)), 0)).xyz * 2.0 - 1.0;

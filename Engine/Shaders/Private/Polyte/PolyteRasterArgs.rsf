@@ -1,0 +1,20 @@
+// 이번 단계에 더해진 보이는 cluster로 래스터의 간접 인자를 만든다(엔진 셰이더 타입 PolyteRasterArgsCompute —
+// Docs/Design/Polyte 5.5.4절). Main에서는 두 시작 값이 0이고, Post의 culling이 Main의 끝을 적어 둔다.
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Polyte/PolyteRaster.rsh"
+#include "/Engine/Shared/PolyteShadingLayout.h"
+
+[numthreads(1, 1, 1)]
+void PolyteRasterArgsCompute() {
+    // 소프트웨어와 하드웨어의 개수, 이번 단계의 시작이다.
+    const uint2 counts = polyteStateRead.Load2(PolyteStateSoftware * 4u);
+    const uint2 begins = polyteStateRead.Load2(PolyteStateMainSoftware * 4u);
+    const uint2 added = counts - begins;
+    WriteDispatchArguments(polyteRasterArguments, PolyteRasterDispatchOffset, DispatchArgumentsForThreads(added.x, 1u));
+    polyteRasterArguments.Store4(PolyteRasterDrawOffset,
+                                 uint4(PolyteClusterDrawVertices, added.y, 0u, 0u));
+    WriteDispatchArguments(polyteRasterArguments, PolyteRasterAddedDispatchOffset,
+                           DispatchArgumentsForThreads(added.x + added.y, PolyteMaterialClusterGroupSize));
+    polyteRasterArguments.Store4(PolyteRasterEveryDrawOffset,
+                                 uint4(PolyteClusterDrawVertices, counts.x + counts.y, 0u, 0u));
+}

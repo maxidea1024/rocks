@@ -1,0 +1,73 @@
+#pragma once
+
+#include "RendererTestMaterials.h"
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector3.h>
+#include <RenderData/RenderIds.h>
+#include <RenderData/RenderMeshDesc.h>
+#include <RenderData/SceneChangeList.h>
+
+// 장면 표 시험의 메시와 인스턴스다(버퍼는 가짜 id라 그리지 않는다).
+//
+// 사용 예:
+//   renderer_test::BoxMesh mesh(50.0);
+//   REQUIRE(meshes.Add(MeshId(), mesh.desc));
+//   const RenderInstanceAdd add = renderer_test::InstanceAddOf(0,
+//   renderer_test::TranslationOf(300.0));
+namespace rocks::renderer_test {
+
+inline constexpr uint32 PlainInstanceFlags =
+    render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+
+inline render::RenderInstanceId InstanceId(uint32 index, uint32 generation = 1) noexcept {
+    return render::RenderInstanceId{SlotHandle{index, generation}};
+}
+
+inline render::RenderMeshId BoxMeshId(uint32 index = 0, uint32 generation = 1) noexcept {
+    return render::RenderMeshId{SlotHandle{index, generation}};
+}
+
+// section 하나이고 원점 둘레 정육면체 경계를 가진 메시다. desc가 이 객체의 칸을 가리킨다(옮기지
+// 않는다).
+struct BoxMesh {
+    explicit BoxMesh(double extent) noexcept {
+        stream.buffer = render::RenderBufferRef{SlotHandle{0, 1}};
+        stream.stride = 12;
+        section = render::RenderMeshSection{0, 36};
+        desc.streams = Span<const render::RenderVertexStreamDesc>(&stream, 1);
+        desc.indices.buffer = render::RenderBufferRef{SlotHandle{1, 1}};
+        desc.sections = Span<const render::RenderMeshSection>(&section, 1);
+        desc.bounds.extent = Vec3d::Splat(extent);
+        desc.bounds.sphereRadius = desc.bounds.extent.Length();
+    }
+
+    BoxMesh(const BoxMesh&) = delete;
+    BoxMesh& operator=(const BoxMesh&) = delete;
+
+    render::RenderVertexStreamDesc stream;
+    render::RenderMeshSection section;
+    render::RenderMeshDesc desc;
+};
+
+// DrawMaterialId를 쓰는 인스턴스다.
+inline render::RenderInstanceAdd InstanceAddOf(uint32 index, const Mat4d& localToWorld,
+                                               uint32 flags = PlainInstanceFlags,
+                                               render::RenderMeshId mesh = BoxMeshId()) noexcept {
+    render::RenderInstanceAdd add;
+    add.id = InstanceId(index);
+    add.desc.mesh = mesh;
+    add.desc.localToWorld = localToWorld;
+    add.desc.actorWorldPosition = localToWorld.GetTranslation();
+    add.desc.flags = flags;
+    add.desc.sectionMaterials = DrawSectionMaterials;
+    return add;
+}
+
+inline Mat4d TranslationOf(double x, double y = 0.0, double z = 0.0) noexcept {
+    return Mat4d::Translation(Vec3d(x, y, z));
+}
+
+} // namespace rocks::renderer_test

@@ -121,10 +121,36 @@ Result<void> SkeletalMeshTags(const AssetTypeHookContext& context, AssetTagSink&
                          : Result<void>::Success();
 }
 
-// complex 충돌 메시(EditorOnly 참조)의 패키지를 Build 의존으로 선언한다(쿠킹이 그 메시 충돌 LOD를
-// 굽는다 — UE GetPhysicsTriMeshDataCheckComplex). 비었거나 같은 패키지(자기 참조 포함 — 쿠킹은 이
-// 패키지 bulk로 읽는다)거나 complex 삼각형을 쓰지 않는 메시면 없다. 같은 패키지는 바깥 끝 객체로
-// 판정한다(복제 사본의 context.asset은 사본 id다).
+// 다른 메시(EditorOnly 참조)의 패키지를 Build 의존으로 더한다. 비었거나 같은 패키지(자기 참조 포함
+// — 쿠킹은 이 패키지 bulk로 읽는다)면 없다. 같은 패키지는 바깥 끝 객체로 판정한다(복제 사본의
+// context.asset은 사본 id다).
+Result<void> AddMeshBuildDependency(const AssetTypeHookContext& context, ObjectHandle other,
+                                    AssetDependencySink& sink) noexcept {
+    if (other.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto self = context.registry.GetOutermost(context.access, context.object);
+    auto target = context.registry.GetOutermost(context.access, other);
+    if (!self || !target) {
+        return Result<void>::Failure(!self ? self.Error() : target.Error());
+    }
+
+    if (self.Value() == target.Value()) {
+        return Result<void>::Success();
+    }
+
+    auto id = OutermostPackageId(context.registry, context.access, other);
+    if (!id) {
+        return Result<void>::Failure(id.Error());
+    }
+
+    return id.Value() == context.asset || id.Value().IsNull() ? Result<void>::Success()
+                                                              : sink.Add(id.Value());
+}
+
+// 쿠킹이 삼각형을 읽는 다른 메시다: complex 충돌 메시(그 충돌 LOD를 굽는다 — UE
+// GetPhysicsTriMeshDataCheckComplex)와 거리장 대체 메시(Docs/Design/Renderer 37.5a절).
 Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
                                          AssetDependencySink& sink) noexcept {
     if (auto base = context.CallBaseBuildDependencies(sink); !base) {
@@ -132,6 +158,7 @@ Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
     }
 
     ObjectHandle complex;
+    ObjectHandle replacement;
     {
         auto borrowed = context.registry.Resolve<StaticMesh>(context.access, context.object);
         if (!borrowed) {
@@ -145,34 +172,18 @@ Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
 
         // complex 삼각형을 쓰지 않는 메시(SimpleAsComplex에 단순 형상)는 쿠킹이 대상을 읽지 않는다.
         const StaticMesh& mesh = *value.Value();
-        if (!StaticMeshUsesComplexTriangles(mesh.complexity, mesh.simpleCollision)) {
-            return Result<void>::Success();
+        if (StaticMeshUsesComplexTriangles(mesh.complexity, mesh.simpleCollision)) {
+            complex = mesh.complexCollisionMesh.Handle();
         }
 
-        complex = mesh.complexCollisionMesh.Handle();
+        replacement = mesh.distanceFieldReplacementMesh.Handle();
     }
 
-    if (complex.IsNull()) {
-        return Result<void>::Success();
+    if (auto added = AddMeshBuildDependency(context, complex, sink); !added) {
+        return added;
     }
 
-    auto self = context.registry.GetOutermost(context.access, context.object);
-    auto target = context.registry.GetOutermost(context.access, complex);
-    if (!self || !target) {
-        return Result<void>::Failure(!self ? self.Error() : target.Error());
-    }
-
-    if (self.Value() == target.Value()) {
-        return Result<void>::Success();
-    }
-
-    auto id = OutermostPackageId(context.registry, context.access, complex);
-    if (!id) {
-        return Result<void>::Failure(id.Error());
-    }
-
-    return id.Value() == context.asset || id.Value().IsNull() ? Result<void>::Success()
-                                                              : sink.Add(id.Value());
+    return AddMeshBuildDependency(context, replacement, sink);
 }
 
 } // namespace

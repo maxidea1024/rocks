@@ -430,7 +430,15 @@ enum class AssetDiagnosticCode : uint16 {
     // Plume Mesh LOD 값 쿠킹(Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md 10.17.2절
     // PU7d1 — 경고, setting = 메시 원소 번호, binding 이름은 로그): 원소의 지금 lodMode가 쓰는 LOD
     // binding이 시스템이 기록한 static int 변수를 가리키지 않아 binding 기본값을 썼다.
-    PlumeMeshLodBindingUnresolved
+    PlumeMeshLodBindingUnresolved,
+    // Polyte 쿠킹(Docs/Design/Polyte 3.6절). 모두 경고이고 앞의 둘은 메시를 보통 메시로 쿠킹한다.
+    // 한 cluster에 섹션이 지나치게 많이 모였다.
+    PolyteTooManyMaterials,
+    // page나 계층이 지나치게 많거나(setting 0) 위치를 격자에 담을 수 없게 크다(setting 1).
+    PolyteTooLarge,
+    // 가장 거친 단계의 cluster가 지나치게 많이 남았다. 떨어진 조각이 많아 멀리서도 삼각형이 줄지
+    // 않는 메시다(setting = cluster 수).
+    PolyteUnreducible
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

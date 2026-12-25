@@ -1,0 +1,82 @@
+// 캡처한 카드 페이지를 surface cache atlas로 옮긴다(엔진 셰이더 타입 RadiaSurfaceUpdateVertex·
+// RadiaSurfaceUpdatePixel — Docs/Design/Renderer 37.5g절 3.2, UE LumenSurfaceCache.usf LumenCardCopyPS). 인스턴스마다
+// 페이지 하나의 사각형을 그린다. C++ 기록은 Renderer/RadiaSurfaceGpu.h다.
+//
+// radiaSurfacePages의 칸: x = atlas의 왼쪽 위(x | y << 16), y = 캡처 atlas의 왼쪽 위, z = 크기, w = flag다
+// (Shared/RadiaSceneLayout.h RadiaSurfacePage*).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaSurfaceUpdateParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaSurfaceUpdateConstants.rsh"
+#include "/Engine/Private/Radia/RadiaSurfaceCommon.rsh"
+#include "/Engine/Shared/RadiaSceneLayout.h"
+
+static const uint2 SurfaceUpdateCorners[6] = {uint2(0u, 0u), uint2(1u, 0u), uint2(0u, 1u),
+                                              uint2(0u, 1u), uint2(1u, 0u), uint2(1u, 1u)};
+
+struct RadiaSurfaceUpdateVaryings {
+    float4 position : SV_Position;
+    nointerpolation uint4 page : TEXCOORD0;
+};
+
+int2 UnpackSurfaceCoord(uint packed) {
+    return int2(int(packed & 65535u), int(packed >> 16u));
+}
+
+RadiaSurfaceUpdateVaryings RadiaSurfaceUpdateVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const uint4 page = radiaSurfacePages.Load(instanceId);
+    const int2 corner =
+        UnpackSurfaceCoord(page.x) + int2(SurfaceUpdateCorners[vertexId % 6u]) * UnpackSurfaceCoord(page.z);
+    const float2 uv = float2(corner) * RadiaSurfaceUpdateRoot.surfaceUpdateAtlas.xy;
+    RadiaSurfaceUpdateVaryings output;
+    output.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    output.page = page;
+    return output;
+}
+
+void RadiaSurfaceUpdatePixel(RadiaSurfaceUpdateVaryings input, out float4 outDepth : SV_Target0,
+                             out float4 outAlbedo : SV_Target1, out float4 outNormal : SV_Target2,
+                             out float4 outEmissive : SV_Target3) {
+    const int2 origin = UnpackSurfaceCoord(input.page.y);
+    const int2 size = UnpackSurfaceCoord(input.page.z);
+    const int2 local = int2(input.position.xy) - UnpackSurfaceCoord(input.page.x);
+    const int3 texel = int3(origin + local, 0);
+    float3 albedo = radiaCapturedAlbedo.Load(texel).xyz;
+    const float4 normal = radiaCapturedNormal.Load(texel);
+    float2 encodedNormal = normal.xy;
+    float deviceDepth = radiaCapturedDepth.Load(texel).x;
+    bool valid = normal.w > 0.5;
+    [branch]
+    if (!valid && (input.page.w & RadiaSurfacePageDilated) != 0u) {
+        float3 albedoSum = float3(0.0, 0.0, 0.0);
+        float3 normalSum = float3(0.0, 0.0, 0.0);
+        float2 depthSum = float2(0.0, 0.0);
+        [unroll]
+        for (int y = -1; y <= 1; ++y) {
+            [unroll]
+            for (int x = -1; x <= 1; ++x) {
+                const int2 neighbor = local + int2(x, y);
+                const bool inside = all(neighbor >= int2(0, 0)) && all(neighbor < size);
+                const int3 sampleTexel = int3(origin + clamp(neighbor, int2(0, 0), size - 1), 0);
+                const float4 sampleNormal = radiaCapturedNormal.Load(sampleTexel);
+                const float weight = inside && sampleNormal.w > 0.5 ? 1.0 : 0.0;
+                albedoSum += DecodeRadiaSurfaceAlbedo(radiaCapturedAlbedo.Load(sampleTexel).xyz) * weight;
+                normalSum += DecodeRadiaSurfaceNormal(sampleNormal.xy) * weight;
+                depthSum += float2(radiaCapturedDepth.Load(sampleTexel).x, 1.0) * weight;
+            }
+        }
+
+        if (depthSum.y > 0.0) {
+            valid = true;
+            albedo = sqrt(albedoSum / depthSum.y);
+            // z가 늘 양수라 길이가 0이 아니다.
+            encodedNormal = EncodeRadiaSurfaceNormal(normalize(normalSum));
+            deviceDepth = depthSum.x / depthSum.y;
+        }
+    }
+
+    // reversed-Z를 카드 앞면이 0인 깊이로 바꾼다.
+    outDepth = float4(EncodeRadiaSurfaceDepth(1.0 - deviceDepth, valid), 0.0, 0.0, 0.0);
+    outAlbedo = float4(valid ? albedo : float3(0.0, 0.0, 0.0), 0.0);
+    outNormal = float4(valid ? encodedNormal : float2(0.5, 0.5), 0.0, 0.0);
+    outEmissive = float4(radiaCapturedEmissive.Load(texel).xyz, 0.0);
+}

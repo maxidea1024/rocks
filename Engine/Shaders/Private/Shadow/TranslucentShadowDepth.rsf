@@ -41,7 +41,7 @@ void TranslucentShadowDepthPixel(VertexInputVaryings varyings, bool isFrontFace 
     const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     const float density =
         EvaluateMaterialOpacity(inputs) * asfloat(uint(MATERIAL_TRANSLUCENT_SHADOW_DENSITY_SCALE_BITS));
-    const float depth = dot(float4(varyings.translatedWorldPosition, 1.0), translucentShadowDepth) +
+    const float depth = dot(float4(varyings.translatedWorldPosition.xyz, 1.0), translucentShadowDepth) +
                         asfloat(uint(MATERIAL_TRANSLUCENT_SHADOW_START_OFFSET_BITS)) * translucentShadowParameters.x;
     float3 sines;
     float3 cosines;

@@ -23,7 +23,20 @@ constexpr StringView ContextHeader =
     "#include \"/Engine/Private/Material/MaterialDouble.rsh\"\n\n"
     "// UV channel and custom interpolant vector limits (Docs/Design/MaterialSystem 6.9).\n"
     "#define MATERIAL_MAX_TEXCOORDS 8\n"
-    "#define MATERIAL_MAX_INTERPOLANT_VECTORS 4\n";
+    "#define MATERIAL_MAX_INTERPOLANT_VECTORS 4\n\n"
+    "// 1 when the pass evaluates pixels whose hardware neighbors may belong to another surface\n"
+    "// (Docs/Design/MaterialSystem 7.9). Generated source then computes texture gradients from "
+    "the\n"
+    "// material inputs one pixel to the right and one pixel down, which the pass must fill.\n"
+    "#ifndef MATERIAL_ANALYTIC_DERIVATIVES\n#define MATERIAL_ANALYTIC_DERIVATIVES 0\n#endif\n";
+
+// 이웃 자리의 문맥이다(7.9절).
+constexpr StringView NeighborInputs =
+    "\n#if MATERIAL_ANALYTIC_DERIVATIVES\n"
+    "// Inputs of the same surface one pixel to the right and one pixel down.\n"
+    "static MaterialInputs MaterialNeighborX;\n"
+    "static MaterialInputs MaterialNeighborY;\n"
+    "#endif\n";
 
 } // namespace
 
@@ -193,6 +206,9 @@ Result<void> AppendStruct(StringBuilder<>& out, StringView name, MaterialStageMa
         // SvPosition 칸이다(6.13절 MS2f2 — 따로 내면 같은 이름의 칸이 둘이 된다, 7.8절 MS2 완료
         // 컴파일 확인).
         out << "    float4 interpolants[MATERIAL_MAX_INTERPOLANT_VECTORS];\n";
+        // 0 이 픽셀, 1 오른쪽, 2 아래다. 문맥 구조체에 칸이 없는 값(TexCoord)을 자리마다
+        // 고른다(7.9절).
+        out << "#if MATERIAL_ANALYTIC_DERIVATIVES\n    uint derivativeCorner;\n#endif\n";
     }
 
     for (const MaterialContextValue& value : table) {
@@ -249,6 +265,7 @@ Result<void> WriteMaterialContextSource(Allocator& allocator, String& out) noexc
         return pixel;
     }
 
+    text << NeighborInputs;
     text << "\n// Accessors (MaterialContext<Name>, previous frame "
             "MaterialContextPrevious<Name>).\n";
     for (uint32 feature = 0; feature < MaterialContextFeatureCount; ++feature) {

@@ -108,8 +108,8 @@ constexpr BuildRow BuildRows[] = {
      .real = &MeshBuildSettings::distanceFieldResolutionScale},
     {.field = MeshBuildSettingField::GenerateDistanceFieldAsIfTwoSided,
      .flag = &MeshBuildSettings::generateDistanceFieldAsIfTwoSided},
-    {.field = MeshBuildSettingField::MaxLumenMeshCards,
-     .integer = &MeshBuildSettings::maxLumenMeshCards},
+    {.field = MeshBuildSettingField::MaxRadiaMeshCards,
+     .integer = &MeshBuildSettings::maxRadiaMeshCards},
 };
 constexpr usize BuildRowTotal = sizeof(BuildRows) / sizeof(BuildRows[0]);
 

@@ -64,6 +64,13 @@
 #define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW TRANSLUCENT_HETEROGENEOUS_VOLUMES
 #include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
+// Radia view의 간접광 볼륨과 그 world probe다(37.5p절). 방향을 쓰지 않는 조명 방식은 확산이 법선을 보지 않는다.
+#if !ROCKS_BACKEND_GLES
+#define SKY_LIGHTING_RADIA_TRANSLUCENCY 1
+#if TRANSLUCENCY_VOLUME_LIGHTING && (TRANSLUCENCY_LIGHTING_MODE == 0 || TRANSLUCENCY_LIGHTING_MODE == 2)
+#define SKY_LIGHTING_RADIA_TRANSLUCENCY_DIRECTIONAL 0
+#endif
+#endif
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 #include "/Engine/Private/Fog/HeightFog.rsh"
 // 볼륨 안개 적분 볼륨(Renderer 40.5b절 VF2)이다.
@@ -192,7 +199,7 @@ float4 TranslucentHoldoutAccumulation(bool holdout, float coverage, float fogTra
 float3 TranslucentSelfShadowDiffuse(float4 volume, MaterialInputs inputs, ShadingParameters shading,
                                     VertexInputVaryings varyings) {
     uint base;
-    if (!FindTranslucentSelfShadow(varyings.instanceIndex, base)) {
+    if (!FindTranslucentSelfShadow(VertexInputGetInstanceIndex(varyings), base)) {
         return volume.rgb * shading.diffuseColor;
     }
 
@@ -316,8 +323,8 @@ void TranslucentVolumeVertexLighting(inout VertexInputVaryings varyings) {
     float3 innerUv;
     float3 outerUv;
     float lerpFactor;
-    ComputeTranslucencyVolumeUvs(space, varyings.translatedWorldPosition, float3(0.0, 0.0, 0.0), innerUv, outerUv,
-                                 lerpFactor);
+    ComputeTranslucencyVolumeUvs(space, VertexInputGetVertexLightingPosition(varyings), float3(0.0, 0.0, 0.0),
+                                 innerUv, outerUv, lerpFactor);
     varyings.translucencyVolumeAmbient =
         SampleTranslucencyVolumeAmbient(translucencyLightingVolume_ambientInner,
                                         translucencyLightingVolume_ambientInnerSampler,
@@ -357,14 +364,14 @@ VertexInputVaryings TranslucentVertex(VertexInputAttributes input, uint instance
     VertexInputVaryings varyings = MeshPassMaterialVertex(input, instanceId);
 #endif
     varyings.tangentToWorld0.w =
-        SampleCloudShadowVertex(CloudShadowVertexTranslucentBit, varyings.translatedWorldPosition);
+        SampleCloudShadowVertex(CloudShadowVertexTranslucentBit, varyings.translatedWorldPosition.xyz);
 #if TRANSLUCENCY_VOLUME_LIGHTING && VERTEX_INPUT_TRANSLUCENCY_VARYINGS
     TranslucentVolumeVertexLighting(varyings);
 #elif VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3
     // 정점 forward 확산 직접광(52.12절 TLV6b2 — UE GetForwardDirectLightingForVertexLighting, 대표 directional은 정점
     // 구름 그림자를 곱한다)이다.
     varyings.translucencyVertexDiffuse = ForwardVertexDirectLighting(
-        varyings.translatedWorldPosition, vertexNormal, varyings.position, varyings.tangentToWorld0.w);
+        VertexInputGetVertexLightingPosition(varyings), vertexNormal, varyings.position, varyings.tangentToWorld0.w);
 #endif
     return varyings;
 }
@@ -465,7 +472,12 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     const float4 fog = TranslucentFog(inputs);
     // VoxelConeTracing 반투명 GI 볼륨(36.4e절 VC7a — sky 확산과 같은 조건, 볼륨이 없으면 0)이다.
     const ShadingParameters giShading = ForwardShadingParameters(inputs, surface);
-    const float3 voxelDiffuse = giShading.shadingModel != ShadingModelUnlit && giShading.supported
+    // Radia view에서는 같은 칸에 Radia의 볼륨이 있고, sky 확산이 그것을 읽는다.
+    bool readsVoxels = giShading.shadingModel != ShadingModelUnlit && giShading.supported;
+#if SKY_LIGHTING_RADIA_TRANSLUCENCY
+    readsVoxels = readsVoxels && !ForwardRadiaTranslucencyPresent();
+#endif
+    const float3 voxelDiffuse = readsVoxels
                                     ? ForwardVoxelTranslucencyDiffuse(giShading.diffuseColor, inputs.svPosition,
                                                                       inputs.translatedWorldPosition)
                                     : float3(0.0, 0.0, 0.0);

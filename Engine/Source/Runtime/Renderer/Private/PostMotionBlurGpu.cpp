@@ -10,6 +10,7 @@
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderGraph/GraphParameterCollector.h>
 #include <RenderGraph/GraphPassAccesses.h>
+#include <Renderer/LensDistortionGpu.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/MotionBlurShaderParameters.h>
@@ -20,6 +21,7 @@ namespace rocks::render {
 
 namespace {
 
+using post_pass::AddEmptyTexture;
 using post_pass::BilinearSampler;
 using post_pass::CreateTarget;
 using post_pass::GroupsOf;
@@ -380,7 +382,9 @@ Result<GraphTexture> AddMotionBlurFlattenPass(RenderGraph& graph, PipelineCache&
     using ResultType = Result<GraphTexture>;
     if (!opened.IsOpen() || inputs.plan == nullptr || !ValidPlan(*inputs.plan) ||
         inputs.sceneDepth.IsNull() || inputs.velocity.IsNull() || inputs.viewRectMin.x < 0 ||
-        inputs.viewRectMin.y < 0) {
+        inputs.viewRectMin.y < 0 ||
+        (!inputs.lensDistortionLut.IsNull() &&
+         (inputs.lensDistortionLutSize.x <= 0 || inputs.lensDistortionLutSize.y <= 0))) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -394,6 +398,17 @@ Result<GraphTexture> AddMotionBlurFlattenPass(RenderGraph& graph, PipelineCache&
 
     parameters->motionBlurSceneDepth.texture = inputs.sceneDepth;
     parameters->motionBlurSceneVelocity.texture = inputs.velocity;
+    const bool distorted = !inputs.lensDistortionLut.IsNull();
+    parameters->motionBlurLensLut.texture = inputs.lensDistortionLut;
+    if (!distorted) {
+        auto unused = AddEmptyTexture(graph, 1, LensDistortionLutFormat, "MotionBlurUnusedLut");
+        if (!unused) {
+            return ResultType::Failure(unused.Error());
+        }
+
+        parameters->motionBlurLensLut.texture = unused.Value();
+    }
+
     parameters->motionBlurFlatTarget.view = target.Value().write;
     MotionBlurFlattenConstants constants{};
     constants.flattenRect = {inputs.viewRectMin.x, inputs.viewRectMin.y, plan.velocitySize.x,
@@ -403,7 +418,9 @@ Result<GraphTexture> AddMotionBlurFlattenPass(RenderGraph& graph, PipelineCache&
     constants.flattenScale = {plan.velocityScale.x, plan.velocityScale.y, plan.velocityMax, 0.0f};
     // 직교 투영의 깊이 변환에는 1 ÷ 깊이 항(z)이 없다.
     constants.flattenOptions = {inputs.depthTransform.z == 0.0f ? 1 : 0,
-                                plan.cameraMotionBlur ? 0 : 1, 0, 0};
+                                plan.cameraMotionBlur ? 0 : 1,
+                                distorted ? inputs.lensDistortionLutSize.x : 0,
+                                distorted ? inputs.lensDistortionLutSize.y : 0};
     constants.flattenClipToPrevClip = ToShaderMatrix(inputs.clipToPrevClip);
     if (auto added = AddComputeParametersPass(graph, cache, shaders, opened.flatten.entry,
                                               *opened.flatten.map, FlattenBindingNames(),

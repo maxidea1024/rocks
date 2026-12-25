@@ -27,6 +27,6 @@
 | **SL10d** | RN RS12 | A22 전체 | SL5·SL8 | (N) CPU skinning 대조(RN RS12), (G) morph 정수 고정소수점 누적이 모든 형식(GLES 포함)·dispatch 순서에서 bit 일치 |
 | **SL10e** | RN RS13 | A20 debug view·선 묶음·아이콘·편집 합성·hit proxy, A19 `SimpleElements.rsf` | SL2·SL8 | (I) RN RS13 (a)–(e) |
 | **SLU** | UI 툴킷 UT2 | A19 전체 | SL1(SH2·GX4), UI UT1 | (I) UI UV6 offscreen 픽셀 비교, (N) SDF 글리프 가장자리 폭 = CPU |
-| **후속** | 각 기능 스펙 | A24–A35, 각 영역의 "들이지 않는 것(지금)" | 기능별 | 그 스펙이 정한다 |
+| **후속** | 각 기능 스펙 | A24–A36, 각 영역의 "들이지 않는 것(지금)" | 기능별 | 그 스펙이 정한다 |
 
 **SH2와 함께 하는 이유(SL0).** SH2는 쿠킹된 셰이더로 그리는 첫 단계이고([SS 16절](../ShaderSystem/16-LaterStages/README.ko.md)), 그 완료 기준은 샘플 렌더러 셰이더 몇 개다. SH2에는 compute dispatch가 없으므로(GX4) SL0은 VS·PS probe로 시험할 수 있는 것만 둔다. 공통 라이브러리 1차 범위를 SH2와 함께 컴파일·시험하면 (1) 워커 규칙 검사(SS 7.2절)·형식별 컴파일 경로가 다양한 원문으로 먼저 검증되고, (2) 렌더러 단계가 시작될 때 기초 함수가 이미 CPU 대조를 거친 상태가 된다. 렌더러 기능·자원 바인딩이 없으므로 고정 순서를 앞당기는 것이 아니다. 하지 않으면 SL2에서 A01–A04를 함께 한다(그때도 7장 범위·8장 시험은 같다).

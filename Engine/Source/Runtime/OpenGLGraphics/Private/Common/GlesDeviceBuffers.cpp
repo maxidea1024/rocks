@@ -76,6 +76,7 @@ void GlesDevice::QueryDeviceCaps(bool desktopContext, bool clipControl) noexcept
     limits.vertexAttributes = Query(gl_, GL_MAX_VERTEX_ATTRIBS);
     limits.vertexStreams = Query(gl_, GL_MAX_VERTEX_ATTRIB_BINDINGS);
     limits.interStageVectors = Query(gl_, GL_MAX_VARYING_VECTORS);
+    limits.subpixelBits = Query(gl_, GL_SUBPIXEL_BITS);
     for (GLuint axis = 0; axis < 3; ++axis) {
         GLint count = 0;
         GLint size = 0;
@@ -428,6 +429,7 @@ bool GlesDevice::ApplySlots(const PipelineRecord& pipeline) noexcept {
 
             break;
         }
+
         case PipelineSlotRole::Sampler:
         case PipelineSlotRole::SharedSampler:
             // GLES 샘플러는 텍스처 유닛의 샘플러 객체다(위 Texture 항, BindPassTexture).
@@ -448,6 +450,7 @@ bool GlesDevice::ApplySlots(const PipelineRecord& pipeline) noexcept {
 
             break;
         }
+
         case PipelineSlotRole::WritableBuffer: {
             const BufferViewRecord* view = bufferViews_.Find(boundWriteViews_[binding.slot].slot);
             if (view == nullptr) {
@@ -466,6 +469,7 @@ bool GlesDevice::ApplySlots(const PipelineRecord& pipeline) noexcept {
 
             break;
         }
+
         case PipelineSlotRole::WritableTexture: {
             // 쓰기 텍스처 view는 level 하나를 image unit에 묶는다(배열·cube·3D는 layered로 모든
             // 층, 층 하나만 고른 view는 그 층).
