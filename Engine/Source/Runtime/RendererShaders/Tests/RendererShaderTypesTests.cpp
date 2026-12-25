@@ -157,8 +157,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // PP6b)와 후처리 머티리얼 PS·입력 복사 PS(51.9.6절 PP6c)가 더해졌다.
     // 거친 굴절 타입 다섯(53.10절 FU10)이 더해졌다. 볼륨 라이트맵 올리기·옮기기·색인 CS(30.6.10절
     // RS7e4)가 더해졌다. 정적 AO PS와 reflection capture 밝기 CS(30.6.8절 RS7e3)가 더해졌다. 편집
-    // Lightmap Density 엔진 VS·PS와 머티리얼 VS·PS(Ignis 14.19.3절)가 더해졌다.
-    REQUIRE(types.Size() == 321);
+    // Lightmap Density 엔진 VS·PS와 머티리얼 VS·PS(Ignis 14.19.3절)가 더해졌다. sky 조도 행 옮기기
+    // CS(30.6.12절)가 더해졌다.
+    REQUIRE(types.Size() == 322);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -660,8 +661,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 맞춤과 배율 하나씩, FFT 넷 × 줄 길이 둘이다.
         constexpr usize ConvolutionBloomTypeCount = 19;
         // sky light capture CS 넷(30.2절 RS7a1), 반사 capture face·복사 CS 둘(30.3절 RS7b)과 지정
-        // cube 복사 CS 하나(RS7b5b)다.
-        constexpr usize SkyLightCaptureTypeCount = 7;
+        // cube 복사 CS 하나(RS7b5b), 조도 행 옮기기 CS 하나(30.6.12절)다.
+        constexpr usize SkyLightCaptureTypeCount = 8;
         // deferred decal VS 하나(30.5절 개정 136 — 두 경로, 정점 입력 축 없음)다. decal PS는
         // 머티리얼 타입이라 엔진 열거에 없다.
         constexpr usize DecalVertexTypeCount = 1;
