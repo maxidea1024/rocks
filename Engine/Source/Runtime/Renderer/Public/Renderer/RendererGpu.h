@@ -2793,9 +2793,10 @@ private:
         Shadow,
         CustomDepth,
         HitProxy,
-        EditorSelection
+        EditorSelection,
+        RadiaCard
     };
-    static constexpr usize PolyteListPassCount = 4;
+    static constexpr usize PolyteListPassCount = 5;
     static constexpr uint32 NoPolyteListView = ~0u;
 
     // culling 한 번으로 고른 view들의 목록과, 셰이딩 bin의 칸이다.
@@ -2845,12 +2846,20 @@ private:
         PolyteListPass pass = PolyteListPass::Shadow;
         const PolyteListPlan* plan = nullptr;
         Span<const PolyteListTile> tiles;
-        // 보통 메시가 이미 그린 대상이다(Load). 색이 없는 pass면 color는 null이다.
-        GraphTexture color;
+        // 보통 메시가 이미 그린 대상이다(Load). 색의 수는 pass가 정한다.
+        Span<const GraphTexture> colors;
         GraphTexture depth;
         const MeshPassParameters* parameters = nullptr;
         // 섹션 상태 표(R32Uint)다.
         GraphBufferView sections;
+    };
+
+    // Radia 카드 페이지 하나에 그릴 Polyte 물체다(5.8.4절).
+    struct PolyteCardPage {
+        uint32 gpuRow = 0;
+        PolyteCullView view;
+        // listView는 AddPolyteCards가 정한다.
+        PolyteListTile tile;
     };
 
     // 장면 view의 custom depth, 집기, 선택을 그릴 자리다(5.8.3절).
@@ -2909,6 +2918,12 @@ private:
                                    const PolyteListPlan& plan, const PolyteViewListInputs& inputs,
                                    GraphPassAccesses& accesses,
                                    Array<ImportedTexture>& importedTextures) noexcept;
+    // 카드 페이지들을 한 번에 골라 캡처 atlas에 그린다. targets의 pass, plan, tiles는 이 함수가
+    // 채운다. accesses의 규칙과 오류는 AddPolyteListPass와 같다.
+    Result<void> AddPolyteCards(const SceneGpuFrame& frame, Span<const PolyteCardPage> pages,
+                                PolyteListPassInputs targets, GraphBufferView scene,
+                                GraphPassAccesses& accesses,
+                                Array<ImportedTexture>& importedTextures) noexcept;
     // Polyte 픽셀을 머티리얼로 칠하는 pass가 쓰는 대상이다(Docs/Design/Polyte 6.2.3절).
     struct PolyteBasePassInputs {
         // 보통 메시의 base pass가 쓴 색 대상이다(Load).
@@ -3628,13 +3643,15 @@ private:
     // Polyte page 버퍼와 표다(Docs/Design/Polyte 4.1절).
     PolyteGpu polyte_;
     PolyteViewGpu polyteViews_;
-    // 그림자(5.8.2절)와 장면 view의 custom depth, 집기, 선택(5.8.3절)의 cluster 목록이다.
+    // 그림자(5.8.2절), 장면 view의 custom depth, 집기, 선택(5.8.3절), Radia 카드(5.8.4절)의 cluster
+    // 목록이다.
     PolyteListGpu polyteShadowLists_;
     PolyteListGpu polyteViewLists_;
+    PolyteListGpu polyteCardLists_;
     // PolyteListPass마다의 고정 기능 칸 셰이더다.
     FullscreenPixelShader polyteListPixels_[PolyteListPassCount];
-    uint32 polyteListVertices_[PolyteListPassCount] = {NoShaderSetEntry, NoShaderSetEntry,
-                                                       NoShaderSetEntry, NoShaderSetEntry};
+    uint32 polyteListVertices_[PolyteListPassCount] = {
+        NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
     bool polyteVisualizeReported_ = false;
     // 장면마다의 Radia 표다(37.5f절 4.1).
     RadiaSceneGpu radiaScenes_;

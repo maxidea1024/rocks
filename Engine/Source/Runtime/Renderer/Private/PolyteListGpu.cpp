@@ -95,6 +95,7 @@ Result<PolyteListOutput> PolyteListGpu::AddLists(const SceneGpuFrame& frame,
     list.columns = inputs.columns;
     list.viewCount = static_cast<uint32>(inputs.views.Size());
     list.binRemap = out.binRemap;
+    list.everyBin = inputs.everyBin;
     const auto clusters = clusters_.AddClusters(frame, list);
     if (!clusters) {
         return Out::Failure(clusters.Error());

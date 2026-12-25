@@ -122,4 +122,15 @@ void MakeRadiaCardViewConstants(const RadiaCardView& view, uint32 captureAtlasSi
     out.reflectionCaptureParameters.x = 0;
 }
 
+PolyteCullView MakeRadiaCardCullView(const RadiaCard& card, const RadiaCapture& capture,
+                                     const ViewConstants& constants) noexcept {
+    const Vec3 forward = -card.axisZ;
+    PolyteCullView view =
+        MakePolyteCullView(constants, shader::ShaderFloat3{forward.x, forward.y, forward.z},
+                           IntVec2(capture.source.width, capture.source.height));
+    // 대상에 바로 그린다.
+    view.raster = PolyteRasterMode::Hardware;
+    return view;
+}
+
 } // namespace rocks::render

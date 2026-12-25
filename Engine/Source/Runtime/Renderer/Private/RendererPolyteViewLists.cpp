@@ -108,7 +108,8 @@ Result<void> RendererGpu::AddPolyteViewList(const SceneGpuFrame& frame, const Po
                                                                : PolyteListPass::CustomDepth;
     pass.plan = &plan;
     pass.tiles = tiles.View();
-    pass.color = inputs.color;
+    pass.colors = inputs.color.IsNull() ? Span<const GraphTexture>()
+                                        : Span<const GraphTexture>(&inputs.color, 1);
     pass.depth = inputs.depth;
     pass.parameters = inputs.parameters;
     pass.sections = inputs.sections;

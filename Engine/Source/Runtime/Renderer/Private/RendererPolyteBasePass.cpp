@@ -102,6 +102,14 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
         target.hasVelocity = true;
     }
 
+    // 5.8.4절
+    if (const char* reason =
+            open(PolyteRadiaCardVertexType, PolyteRadiaCardPixelType,
+                 shader::ShaderParameterLayoutOf<PolyteClusterListParameters>(), target.radia)) {
+        return reason;
+    }
+
+    target.hasRadia = true;
     // 두 저장의 조건은 보통 메시의 것과 같다(PrepareMaterial).
     if ((renderPaths & shader::ShaderRenderPathDeferredLayered) != 0 &&
         device.Caps().features.pixelStores) {

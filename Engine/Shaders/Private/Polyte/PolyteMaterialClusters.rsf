@@ -3,7 +3,8 @@
 // NaniteRasterBinning.usf). cluster 하나가 여러 목록에 들 수 있다.
 //
 // 메인 view는 머티리얼이 깊이를 정하는 섹션만 나누고 줄 번호가 셰이딩 bin 번호다. 깊이만 그리는 view는 모든 섹션을
-// view마다, 칸마다 나눈다: 칸 0은 고정 기능이고 나머지는 polyteBinRemap이 정한다.
+// view마다, 칸마다 나눈다: 칸 0은 고정 기능이고 나머지는 polyteBinRemap이 정한다. 칸 수에 PolyteListEveryBin이 있으면
+// 고정 기능 섹션도 polyteBinRemap을 따른다(5.8.4절).
 //
 // polyteBinState의 앞쪽은 줄마다의 상태(PolyteShadingLayout.h)와 목록의 끝을 세는 줄 하나, 뒤쪽은 목록이다. 목록의
 // 원소는 보이는 cluster의 자리다.
@@ -62,13 +63,14 @@ PolyteAddedCluster LoadPolyteAddedCluster(uint index) {
 // 섹션 구간이 드는 목록이다.
 uint PolyteRangeList(PolyteAddedCluster added, uint range) {
     const uint state = PolyteSectionState(added.row, LoadPolyteRangeSection(polytePages, added.cluster, range));
-    const uint columns = PolyteMaterialClusters.polyteMaterialClusterSizes.w;
+    const uint columns = PolyteMaterialClusters.polyteMaterialClusterSizes.w & ~PolyteListEveryBin;
+    const bool everyBin = (PolyteMaterialClusters.polyteMaterialClusterSizes.w & PolyteListEveryBin) != 0u;
     const bool shown = (state & PolyteSectionHidden) == 0u;
     const bool material = (state & PolyteSectionMaterialRaster) != 0u;
     const uint bin = state >> PolyteSectionBinShift;
     uint list = PolyteNoList;
     if (columns != 0u) {
-        const uint column = material ? polyteBinRemap[bin] : 0u;
+        const uint column = material || everyBin ? polyteBinRemap[bin] : 0u;
         list = shown ? added.view * columns + column : PolyteNoList;
     } else if (shown && material && bin != 0u) {
         list = bin;

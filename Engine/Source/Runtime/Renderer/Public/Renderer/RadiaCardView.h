@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
+#include <Renderer/PolyteCullView.h>
 #include <Renderer/RadiaPageAllocator.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
@@ -46,5 +47,11 @@ ROCKS_RENDERER_API void MakeRadiaCardViewConstants(const RadiaCardView& view,
                                                    uint32 captureAtlasSize, float preExposure,
                                                    const ViewConstants& scene,
                                                    ViewConstants& out) noexcept;
+
+// 그 카메라로 Polyte cluster를 고르는 view다(Docs/Design/Polyte 5.8.4절). constants는
+// MakeRadiaCardViewConstants의 결과다. 삼각형의 모서리가 페이지의 texel에 맞는다.
+ROCKS_RENDERER_API PolyteCullView MakeRadiaCardCullView(const RadiaCard& card,
+                                                        const RadiaCapture& capture,
+                                                        const ViewConstants& constants) noexcept;
 
 } // namespace rocks::render

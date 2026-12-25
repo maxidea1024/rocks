@@ -179,7 +179,8 @@ TEST(RadiaCaptureDraws_GroupsThePagesOfAnInstance) {
     REQUIRE(bench.Add(adds));
     REQUIRE(gpuScene.Update(bench.scene, bench.meshes, bench.frame));
     RadiaCaptureDraws draws(bench.allocator);
-    REQUIRE(BuildRadiaCaptureDraws(bench.radia, bench.scene, gpuScene, bench.allocator, draws));
+    REQUIRE(BuildRadiaCaptureDraws(bench.radia, bench.scene, gpuScene, nullptr, bench.allocator,
+                                   draws));
     const Span<const RadiaCapture> captures = bench.radia.SurfaceCache().Captures();
     REQUIRE(captures.Size() == 18 && draws.captures.Size() == 18);
     REQUIRE(draws.rows.Size() == 3);
@@ -209,7 +210,8 @@ TEST(RadiaCaptureDraws_GroupsThePagesOfAnInstance) {
 
     // 찍을 것이 없으면 비운다.
     REQUIRE(bench.Apply());
-    REQUIRE(BuildRadiaCaptureDraws(bench.radia, bench.scene, gpuScene, bench.allocator, draws));
+    REQUIRE(BuildRadiaCaptureDraws(bench.radia, bench.scene, gpuScene, nullptr, bench.allocator,
+                                   draws));
     CHECK(draws.captures.IsEmpty() && draws.rows.IsEmpty() && draws.batches.IsEmpty() &&
           draws.indices.IsEmpty());
 }
@@ -224,7 +226,8 @@ TEST(RadiaCaptureDraws_ReportsRowsThatAreNotReady) {
     GpuScene gpuScene(bench.allocator, gpuDesc);
     REQUIRE(bench.Add(InstanceAddOf(0, TranslationOf(0.0))));
     RadiaCaptureDraws draws(bench.allocator);
-    REQUIRE(BuildRadiaCaptureDraws(bench.radia, bench.scene, gpuScene, bench.allocator, draws));
+    REQUIRE(BuildRadiaCaptureDraws(bench.radia, bench.scene, gpuScene, nullptr, bench.allocator,
+                                   draws));
     REQUIRE(draws.rows.Size() == 1);
     CHECK(draws.rows[0].pending && draws.rows[0].captureCount == 6 &&
           draws.rows[0].batchCount == 0);

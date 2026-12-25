@@ -1,5 +1,6 @@
 #include <Renderer/RendererGpu.h>
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
@@ -12,6 +13,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/PolyteListGpu.h>
 #include <Renderer/PolyteShadingGpu.h>
+#include <Renderer/RadiaSurfaceGpu.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneGpuFrame.h>
@@ -23,31 +25,34 @@
 #include "RadiaLightingPasses.h"
 
 // 고른 Polyte cluster를 대상에 바로 그리는 pass다(Docs/Design/Polyte 5.8절). 그림자, custom depth,
-// 집기, 선택이 함께 쓴다. 보통 메시의 같은 pass 뒤에 같은 대상에 이어 그린다.
+// 집기, 선택, Radia 카드가 함께 쓴다. 보통 메시의 같은 pass 뒤에 같은 대상에 이어 그린다.
 namespace rocks::render {
 
 namespace polyte_list_pass {
 
-// pass마다의 이름과 고정 기능 칸의 셰이더다. 차례는 PolyteListPass와 같다.
+// pass마다의 이름, 고정 기능 칸의 셰이더, 색 대상의 형식이다. 차례는 PolyteListPass와 같다.
 struct PassInfo {
     const char* name;
-    const shader::ShaderTypeName& vertexType;
-    const shader::ShaderTypeName& pixelType;
-    graphics::PixelFormat colorFormat;
+    // null이면 고정 기능 칸이 없다: 모든 섹션을 머티리얼 셰이더로 그린다(5.8.4절).
+    const shader::ShaderTypeName* vertexType;
+    const shader::ShaderTypeName* pixelType;
+    Span<const graphics::PixelFormat> colorFormats;
 };
 
 const PassInfo Infos[] = {
-    {"shadow depth", PolyteShadowDepthVertexType, PolyteShadowDepthPixelType,
-     graphics::PixelFormat::Unknown},
-    {"custom depth", PolyteViewDepthVertexType, PolyteViewDepthPixelType,
-     graphics::PixelFormat::Unknown},
-    {"hit proxy", PolyteViewDepthVertexType, PolyteHitProxyPixelType, RendererHitProxyFormat},
-    {"editor selection", PolyteViewDepthVertexType, PolyteEditorSelectionPixelType,
-     RendererEditorSelectionFormat}};
+    {"shadow depth", &PolyteShadowDepthVertexType, &PolyteShadowDepthPixelType, {}},
+    {"custom depth", &PolyteViewDepthVertexType, &PolyteViewDepthPixelType, {}},
+    {"hit proxy", &PolyteViewDepthVertexType, &PolyteHitProxyPixelType,
+     Span<const graphics::PixelFormat>(&RendererHitProxyFormat, 1)},
+    {"editor selection", &PolyteViewDepthVertexType, &PolyteEditorSelectionPixelType,
+     Span<const graphics::PixelFormat>(&RendererEditorSelectionFormat, 1)},
+    {"Radia card capture", nullptr, nullptr,
+     Span<const graphics::PixelFormat>(RadiaCaptureColorFormats, RadiaCaptureColorCount)}};
 
 TraceScopeName PassNames[] = {
     TraceScopeName("Renderer.PolyteShadowDepth"), TraceScopeName("Renderer.PolyteCustomDepth"),
-    TraceScopeName("Renderer.PolyteHitProxy"), TraceScopeName("Renderer.PolyteEditorSelection")};
+    TraceScopeName("Renderer.PolyteHitProxy"), TraceScopeName("Renderer.PolyteEditorSelection"),
+    TraceScopeName("Renderer.PolyteRadiaCards")};
 
 graphics::PipelineBindingNames FixedBindingNames() noexcept {
     graphics::PipelineBindingNames names;
@@ -84,6 +89,7 @@ struct TileRecord {
 struct PassRecord {
     Span<const TileRecord> tiles;
     const char* name = "";
+    // 고정 기능 칸이 없는 pass면 null이다.
     const SharedConstantSlotMap* slotMap = nullptr;
     const ShaderResourceMap* resourceMap = nullptr;
     const PolyteListDrawParameters* fixed = nullptr;
@@ -93,25 +99,33 @@ struct PassRecord {
     uint32* failures = nullptr;
 };
 
+void DrawFixedColumn(GraphPassContext& pass, const PassRecord& record,
+                     const TileRecord& tile) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    commands.SetPipeline(tile.pipeline);
+    PolyteListDrawConstants constants{};
+    constants.polyteListDrawControl = shader::ShaderUint4{tile.fixedRow, 0u, 0u, 0u};
+    if (tile.bindings->Apply(commands, *record.slotMap) &&
+        pass.SetParameters(*record.resourceMap, record.fixed) &&
+        commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
+        commands.DrawIndirect(pass.Buffer(record.arguments),
+                              PolyteShadingGpu::ArgumentOffset(tile.fixedRow));
+    } else if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+        Log::Error(LogRenderer,
+                   "Polyte {Pass} could not bind its constants or resources; Polyte meshes are "
+                   "missing from it",
+                   StringView(record.name));
+    }
+}
+
 void Execute(GraphPassContext& pass, const PassRecord& record) noexcept {
     graphics::CommandContext& commands = pass.Commands();
     for (const TileRecord& tile : record.tiles) {
         commands.SetViewport(tile.viewport);
         commands.SetScissor(tile.scissor);
-        commands.SetPipeline(tile.pipeline);
         commands.SetStencilReference(tile.stencilReference);
-        PolyteListDrawConstants constants{};
-        constants.polyteListDrawControl = shader::ShaderUint4{tile.fixedRow, 0u, 0u, 0u};
-        if (tile.bindings->Apply(commands, *record.slotMap) &&
-            pass.SetParameters(*record.resourceMap, record.fixed) &&
-            commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
-            commands.DrawIndirect(pass.Buffer(record.arguments),
-                                  PolyteShadingGpu::ArgumentOffset(tile.fixedRow));
-        } else if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
-            Log::Error(LogRenderer,
-                       "Polyte {Pass} could not bind its constants or resources; Polyte meshes "
-                       "are missing from it",
-                       StringView(record.name));
+        if (record.slotMap != nullptr) {
+            DrawFixedColumn(pass, record, tile);
         }
 
         if (tile.materials.IsEmpty()) {
@@ -135,12 +149,15 @@ void Execute(GraphPassContext& pass, const PassRecord& record) noexcept {
 graphics::PipelineDesc RendererGpu::PolyteListPipelineState(
     PolyteListPass pass, const PolyteListTile& tile, uint32 drawConstantBytes,
     const graphics::PipelineBindingNames& bindings) const noexcept {
-    const graphics::PixelFormat color =
-        polyte_list_pass::Infos[static_cast<usize>(pass)].colorFormat;
+    const Span<const graphics::PixelFormat> colors =
+        polyte_list_pass::Infos[static_cast<usize>(pass)].colorFormats;
     graphics::PipelineDesc state;
     state.topology = graphics::PrimitiveTopology::TriangleList;
-    state.colorTargetCount = color == graphics::PixelFormat::Unknown ? 0u : 1u;
-    state.colorFormats[0] = color;
+    state.colorTargetCount = static_cast<uint32>(colors.Size());
+    for (usize index = 0; index < colors.Size(); ++index) {
+        state.colorFormats[index] = colors[index];
+    }
+
     state.depthFormat =
         pass == PolyteListPass::Shadow ? RendererShadowAtlasFormat : sceneDepthFormat_;
     state.depthStencil = pass == PolyteListPass::Shadow ? polyte_list_pass::ShadowDepthState()
@@ -163,18 +180,20 @@ Result<void> RendererGpu::OpenPolyteLists(ShaderSet& shaders,
         pixel = FullscreenPixelShader{};
     }
 
-    if (auto opened = polyteShadowLists_.Open(shaders); !opened) {
-        return opened;
-    }
-
-    if (auto opened = polyteViewLists_.Open(shaders); !opened) {
-        return opened;
+    for (PolyteListGpu* const lists : {&polyteShadowLists_, &polyteViewLists_, &polyteCardLists_}) {
+        if (auto opened = lists->Open(shaders); !opened) {
+            return opened;
+        }
     }
 
     for (usize pass = 0; pass < PolyteListPassCount; ++pass) {
         const polyte_list_pass::PassInfo& info = polyte_list_pass::Infos[pass];
-        auto vertex = shaders.FindEntry(info.vertexType.hash, shader::NoVertexInputType);
-        auto pixel = shaders.FindEntry(info.pixelType.hash, shader::NoVertexInputType);
+        if (info.pixelType == nullptr) {
+            continue;
+        }
+
+        auto vertex = shaders.FindEntry(info.vertexType->hash, shader::NoVertexInputType);
+        auto pixel = shaders.FindEntry(info.pixelType->hash, shader::NoVertexInputType);
         if (!vertex || !pixel) {
             return Result<void>::Failure(!vertex ? vertex.Error() : pixel.Error());
         }
@@ -201,6 +220,8 @@ RendererGpu::PolyteListShadersOf(PolyteListPass pass, const MaterialGpu& materia
         return material.hitProxy;
     case PolyteListPass::EditorSelection:
         return material.editorSelection;
+    case PolyteListPass::RadiaCard:
+        return material.radia;
     case PolyteListPass::Shadow:
         break;
     }
@@ -276,8 +297,13 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
     const usize pass = static_cast<usize>(inputs.pass);
     const polyte_list_pass::PassInfo& info = polyte_list_pass::Infos[pass];
     const FullscreenPixelShader& pixel = polyteListPixels_[pass];
-    if (!pixel.IsOpen()) {
+    const bool fixedColumn = info.pixelType != nullptr;
+    if (fixedColumn && !pixel.IsOpen()) {
         return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (inputs.colors.Size() != info.colorFormats.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     RenderGraph& graph = frame.graph;
@@ -296,20 +322,24 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
     Array<GraphTexture> declared(*allocator_);
     for (usize index = 0; index < inputs.tiles.Size(); ++index) {
         const PolyteListTile& tile = inputs.tiles[index];
-        request.state = PolyteListPipelineState(inputs.pass, tile, sizeof(PolyteListDrawConstants),
-                                                polyte_list_pass::FixedBindingNames());
-        auto pipeline = frame.cache.FindOrCreate(request);
-        if (!pipeline) {
-            Log::Error(LogRenderer, "Polyte {Pass} pipeline could not be created: {Error}",
-                       StringView(info.name), ErrorCodeName(pipeline.Error()));
-            return Result<void>::Failure(pipeline.Error());
+        polyte_list_pass::TileRecord& record = tiles.Value()[index];
+        if (fixedColumn) {
+            request.state =
+                PolyteListPipelineState(inputs.pass, tile, sizeof(PolyteListDrawConstants),
+                                        polyte_list_pass::FixedBindingNames());
+            auto pipeline = frame.cache.FindOrCreate(request);
+            if (!pipeline) {
+                Log::Error(LogRenderer, "Polyte {Pass} pipeline could not be created: {Error}",
+                           StringView(info.name), ErrorCodeName(pipeline.Error()));
+                return Result<void>::Failure(pipeline.Error());
+            }
+
+            record.pipeline = pipeline.Value();
         }
 
-        polyte_list_pass::TileRecord& record = tiles.Value()[index];
         record.bindings = tile.bindings;
         record.viewport = tile.viewport;
         record.scissor = tile.scissor;
-        record.pipeline = pipeline.Value();
         record.stencilReference = tile.stencilReference;
         record.fixedRow = lists.RowOf(tile.listView, 0);
         if (auto recorded = RecordPolyteListBins(frame, inputs, tile, accesses, importedTextures,
@@ -342,9 +372,9 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
         return collected;
     }
 
-    if (info.colorFormat != graphics::PixelFormat::Unknown) {
+    for (const GraphTexture target : inputs.colors) {
         GraphColorTarget color;
-        color.texture = inputs.color;
+        color.texture = target;
         color.load = GraphLoadAction::Load;
         accesses.ColorTarget(color);
     }
@@ -359,7 +389,7 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
     record.tiles =
         Span<const polyte_list_pass::TileRecord>(tiles.Value().Data(), inputs.tiles.Size());
     record.name = info.name;
-    record.slotMap = &pixel.slotMap;
+    record.slotMap = fixedColumn ? &pixel.slotMap : nullptr;
     record.resourceMap = pixel.resourceMap.Get();
     record.fixed = fixed;
     record.lists = materials;

@@ -4,7 +4,14 @@
 //
 // 그리기 하나가 목록 하나다: MeshDraw.instanceListOffset이 목록의 줄 번호, MeshDraw.vertexInputRecord가 셰이딩 bin
 // 번호이고 instance 하나가 목록의 cluster 하나다.
+//
+// 보통은 머티리얼이 깊이를 정하는 섹션만 그린다. MESH_PASS_POLYTE_EVERY_SECTION이 1이면 bin의 섹션을 모두 그린다
+// (목록이 PolyteListEveryBin일 때).
 #pragma once
+
+#ifndef MESH_PASS_POLYTE_EVERY_SECTION
+#define MESH_PASS_POLYTE_EVERY_SECTION 0
+#endif
 
 #include "/Engine/Private/BasePass/MeshPassPolyteTriangle.rsh"
 #include "/Engine/Private/Polyte/PolyteCullSide.rsh"
@@ -28,6 +35,16 @@ uint MeshPassPolyteSectionState(uint row, uint section) {
     return start != 0u ? polyteSections[start - 1u + section] : 0u;
 }
 
+// 섹션을 이 pass의 bin이 그리는가다.
+bool IsMeshPassPolyteSection(uint state, uint bin) {
+    const uint shown = state & (PolyteSectionMaterialRaster | PolyteSectionHidden);
+#if MESH_PASS_POLYTE_EVERY_SECTION
+    return (shown & PolyteSectionHidden) == 0u && state >> PolyteSectionBinShift == bin;
+#else
+    return shown == PolyteSectionMaterialRaster && state >> PolyteSectionBinShift == bin;
+#endif
+}
+
 MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
     const uint bin = MeshDraw.vertexInputRecord;
     const uint list = MeshDraw.instanceListOffset;
@@ -39,8 +56,7 @@ MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
     MeshPassPolyteCorner result = (MeshPassPolyteCorner)0;
     if (index < cluster.triangleCount) {
         const uint state = MeshPassPolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, index));
-        const uint shown = state & (PolyteSectionMaterialRaster | PolyteSectionHidden);
-        if (shown == PolyteSectionMaterialRaster && state >> PolyteSectionBinShift == bin) {
+        if (IsMeshPassPolyteSection(state, bin)) {
             const bool flipped =
                 (GpuSceneInstanceFlags(draw.row) & GpuSceneInstanceFlagNegativeDeterminant) != 0u;
             result.visible = true;

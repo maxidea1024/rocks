@@ -29,6 +29,8 @@ struct PolyteMaterialClusterInputs {
     uint32 columns = 0;
     uint32 viewCount = 0;
     GraphBufferView binRemap;
+    // columns와 함께 쓴다. 고정 기능 섹션도 binRemap의 칸에 넣는다(5.8.4절).
+    bool everyBin = false;
 };
 
 // 줄(메인 view는 bin)마다의 cluster 목록이다. 만든 그래프에서만 쓴다. 배치는

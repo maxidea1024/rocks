@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Span.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/PolyteRowSource.h>
 #include <Renderer/RadiaScene.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RenderScene.h>
@@ -9,12 +10,13 @@
 namespace rocks::render {
 
 Result<void> BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderScene& scene,
-                                    const GpuScene& gpuScene, Allocator& scratch,
-                                    RadiaCaptureDraws& out) noexcept {
+                                    const GpuScene& gpuScene, const PolyteRowSource* polyte,
+                                    Allocator& scratch, RadiaCaptureDraws& out) noexcept {
     out.captures.Clear();
     out.rows.Clear();
     out.indices.Clear();
     out.batches.Clear();
+    out.bins.Clear();
     out.skipped = 0;
     const Span<const RadiaCapture> captures = radiaScene.SurfaceCache().Captures();
     if (auto reserved = out.captures.TryReserve(captures.Size()); !reserved) {
@@ -50,7 +52,26 @@ Result<void> BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderSc
         }
     }
 
+    PolyteBinSet bins(scratch);
     for (RadiaCaptureRow& row : out.rows) {
+        const uint32 polyteRow = polyte != nullptr ? polyte->GpuRowOf(row.sceneRow) : NoGpuSceneRow;
+        if (polyteRow != NoGpuSceneRow) {
+            row.polyte = true;
+            row.gpuRow = polyteRow;
+            row.firstBin = static_cast<uint32>(out.bins.Size());
+            if (auto reset = bins.Reset(polyte->Bins()); !reset) {
+                return reset;
+            }
+
+            bins.Add(polyte->BinsOf(row.sceneRow));
+            if (auto appended = bins.AppendTo(polyte->Bins(), out.bins); !appended) {
+                return appended;
+            }
+
+            row.binCount = static_cast<uint32>(out.bins.Size()) - row.firstBin;
+            continue;
+        }
+
         row.firstBatch = static_cast<uint32>(out.batches.Size());
         row.pending = gpuScene.GpuRowOf(row.sceneRow) == NoGpuSceneRow;
         auto skipped = AppendInstanceBatches(scene, gpuScene, Span<const uint32>(&row.sceneRow, 1),

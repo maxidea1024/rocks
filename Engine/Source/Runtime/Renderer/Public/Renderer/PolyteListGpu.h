@@ -15,7 +15,7 @@
 
 namespace rocks::render {
 
-// 깊이만 그리는 view들의 입력이다. 모두 이 그래프의 것이다.
+// 대상에 바로 그리는 view들의 입력이다. 모두 이 그래프의 것이다.
 struct PolyteListInputs {
     // null이면 그릴 수 없다(InvalidArgument).
     const PolyteBinding* meshes = nullptr;
@@ -28,6 +28,8 @@ struct PolyteListInputs {
     Span<const uint32> binColumns;
     // view 하나의 칸 수다(고정 기능 칸을 넣어 1 이상).
     uint32 columns = 1;
+    // 색을 쓰는 pass다. 깊이를 정하지 않는 섹션도 자기 bin의 칸에 넣는다(5.8.4절).
+    bool everyBin = false;
     // 결과를 여러 프레임 쓴다. 넘침을 놓치지 않게 이 호출의 카운터를 읽는다(프레임마다 처음 하나).
     bool mustCount = false;
 };
@@ -50,9 +52,9 @@ struct PolyteListOutput {
     }
 };
 
-// 깊이만 그리는 view들(그림자, custom depth, 선택)의 cluster를 고르고, 간접 그리기 하나가 목록
-// 하나가 되게 나눈다(Docs/Design/Polyte 5.8.1절). 그리는 것은 부르는 쪽이다. 메인 view의 용량과
-// 섞이지 않게 쓰는 쪽마다 하나를 갖는다.
+// 대상에 바로 그리는 view들(그림자, custom depth, 선택, Radia 카드)의 cluster를 고르고, 간접 그리기
+// 하나가 목록 하나가 되게 나눈다(Docs/Design/Polyte 5.8.1절). 그리는 것은 부르는 쪽이다. 메인
+// view의 용량과 섞이지 않게 쓰는 쪽마다 하나를 갖는다.
 //
 // 사용 예(렌더 lane):
 //   lists.BeginFrame(frame, settings);                 // 그래프 기록 전, 프레임마다

@@ -107,7 +107,7 @@ UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileC
 |---|---|
 | 섹션 숨김(메시 편집기 섹션 끄기, 컴포넌트의 머티리얼 구간 숨김) | 두 래스터 bin 모두 "그리지 않음" |
 | `castShadow` 꺼진 섹션 | 그림자 래스터 bin만 "그리지 않음" |
-| `visibleInDistanceFieldLighting` 등 카드 캡처 제외 | 캡처 view에서만 "그리지 않음" |
+| 카드 캡처 제외(`affectDistanceFieldLighting` 등) | 섹션의 값은 거리장과 카드를 만들 때, 인스턴스의 값은 카드를 놓을 때 본다. 캡처는 보통 메시처럼 가리지 않으므로 표에 상태가 없다 |
 | 양면 머티리얼 | 뒷면을 버리지 않는 bit |
 | 화소 애니메이션 머티리얼 | velocity에 표시를 쓰는 bit |
 | 머티리얼 없음 | 기본 머티리얼의 셰이딩 bin |
@@ -129,7 +129,7 @@ PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 �
 | GBuffer decal·DBuffer | 장면 깊이와 GBuffer에 이미 들어 있으므로 그대로 받는다. DBuffer는 셰이딩 픽셀 셰이더가 보통 메시와 똑같이 읽는다 |
 | custom depth·stencil | 켠 인스턴스만 스텐실 (값, mask)마다 view 번호 하나로 골라 하드웨어로 custom depth에 그린다(5.8.3절) |
 | 선택·집기 | 보통 메시와 같은 대상에 하드웨어로 그린다(5.8.3절) |
-| Radia 카드 캡처 | 카드마다 view 하나. 셰이딩은 캡처용 출력(albedo·법선·emissive) 변형. 카드 나눠 쓰기(RDD39)는 이때 넣는다 |
+| Radia 카드 캡처 | 페이지마다 view 하나로 골라 머티리얼 셰이더로 캡처 atlas에 바로 그린다(5.8.4절) |
 | 거리장·물리·Ignis·내비게이션 | 모두 원래 LOD 0에서 만든다(3.5절). Ignis도 원래 LOD 0을 가림으로 넣는다(PYD12) |
 | 정적 조명 | 보통 base pass가 lightmap을 읽게 되면(Ignis RS7e) 같은 픽셀 셰이더이므로 함께 된다. lightmap UV는 이미 정점 속성이다 |
 | 인스턴스 메시(ISM) | 인스턴스마다 GPU Scene 줄이 이미 있으므로 인스턴스 culling이 그대로 받는다 |

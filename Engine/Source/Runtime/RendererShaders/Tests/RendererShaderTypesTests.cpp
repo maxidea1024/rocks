@@ -163,7 +163,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Radia 간접광 볼륨 CS 다섯(37.5p절 RD9a)이 더해졌다.
     // Polyte culling CS 다섯(Polyte 5.4.3절 PY5)과 래스터 타입 다섯(5.5절 PY6a)이 더해졌다.
     // Polyte 셰이딩 준비 타입 다섯(6.2.2절 PY7b)이 더해졌다.
-    REQUIRE(types.Size() == 441);
+    REQUIRE(types.Size() == 443);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -1064,7 +1064,8 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
 }
 
 // Polyte 정점 입력은 base pass 넷, 머티리얼 래스터 둘, 머티리얼 velocity 둘, 머티리얼 그림자 둘,
-// custom depth·집기·선택 넷만, 64 bit 이미지가 있는 형식에서만 컴파일한다(Polyte 6.2.3절).
+// custom depth·집기·선택 넷, Radia 카드 둘만, 64 bit 이미지가 있는 형식에서만
+// 컴파일한다(Polyte 6.2.3절).
 TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
     const shader::ShaderVertexInputType& polyte = render::RendererVertexInputTypes()[8];
     REQUIRE(polyte.id == render::PolyteVertexInputName.hash && polyte.shouldCompile != nullptr);
@@ -1087,7 +1088,9 @@ TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
                     type->nameHash == render::PolyteViewDepthMaterialVertexType.hash ||
                     type->nameHash == render::PolyteViewDepthMaterialPixelType.hash ||
                     type->nameHash == render::PolyteHitProxyMaterialPixelType.hash ||
-                    type->nameHash == render::PolyteEditorSelectionMaterialPixelType.hash;
+                    type->nameHash == render::PolyteEditorSelectionMaterialPixelType.hash ||
+                    type->nameHash == render::PolyteRadiaCardVertexType.hash ||
+                    type->nameHash == render::PolyteRadiaCardPixelType.hash;
                 const usize count = type->parameterLayouts.Size();
                 REQUIRE(count == (shadow ? 6u : 8u));
                 CHECK(type->parameterLayouts[count - 1].name ==
@@ -1097,7 +1100,7 @@ TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
             }
         }
 
-        CHECK(compiled == (supported ? 14u : 0u));
+        CHECK(compiled == (supported ? 16u : 0u));
     }
 }
 
@@ -1524,7 +1527,7 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
          {"GBufferVertex", "GBufferPixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
          25,
-         2},
+         4},
         // 앞층 반사의 표면 VS·PS(37.5r절)도 Deferred만이다.
         // DeferredLayered(LayeredSurface 8.4절)는 GBuffer 둘을 다층 표면 둘로 바꾼다.
         {shader::ShaderRenderPathDeferredLayered,
@@ -1532,20 +1535,20 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
           "VoxelMaterialPixel"},
          4,
          25,
-         2},
+         4},
         {shader::ShaderRenderPathForwardPlus | shader::ShaderRenderPathDeferred,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
           "VoxelMaterialVertex", "VoxelMaterialPixel"},
          6,
          27,
-         2},
+         4},
         {shader::AllShaderRenderPaths,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
           "LayeredGBufferVertex", "LayeredGBufferPixel", "VoxelMaterialVertex",
           "VoxelMaterialPixel"},
          8,
          29,
-         4}};
+         6}};
     // 메시 정점 입력마다 같은 조합이고, 카드 캡처 VS·PS(37.5g절)는 StaticMesh에만 있다.
     const auto countOf = [](Span<const shader::ShaderLibraryCombination> plans,
                             shader::VertexInputTypeId input) noexcept {

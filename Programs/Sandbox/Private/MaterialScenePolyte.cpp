@@ -67,6 +67,19 @@ constexpr ValueRule ShadowedColorRule = {"scene PY Polyte casts the shadows of t
 // 편집 그림의 장치 깊이다. 큰 쪽에 대한 비로 견준다.
 constexpr ValueRule CustomDepthRule = {
     "scene PY Polyte writes the custom depth of the ordinary mesh", 0.002, 0.0005};
+// 카드 atlas의 값이다. 구의 가장자리에서는 깊이와 법선이 가파르다.
+constexpr ValueRule CardRules[] = {
+    {"scene PY Polyte writes the card depth of the ordinary mesh", 0.01, 0.001},
+    {"scene PY Polyte writes the card color of the ordinary mesh", 0.03, 0.005},
+    {"scene PY Polyte writes the card normals of the ordinary mesh", 0.03, 0.006},
+    {"scene PY Polyte writes the card emissive of the ordinary mesh", 0.01, 0.001}};
+constexpr uint32 CardRuleCount = sizeof(CardRules) / sizeof(CardRules[0]);
+// 구의 반지름, 카드의 평면 반 폭, 앞면까지의 거리, 깊이 반 크기(cm)다. 깊이는 앞쪽 반구의
+// 대부분이고 카드의 모서리에는 표면이 없다.
+constexpr float CardSphereRadius = 100.0f;
+constexpr float CardPlaneHalf = 90.0f;
+constexpr float CardFront = 105.0f;
+constexpr float CardDepthHalf = 45.0f;
 // 스텐실이 mask로 남기는 bit다.
 constexpr uint8 PolyteSceneStencils[PolyteSceneObjects] = {37, 255};
 constexpr uint8 PolyteSceneStencilKept[PolyteSceneObjects] = {37, 16};
@@ -156,7 +169,8 @@ uint32 ProxyWordOf(const Array<uint8>& image, usize pixel) noexcept {
 
 // WPO 머티리얼을 쓰고 움직이지 않는 그림이다.
 bool HasStillOffsets(PolyteSceneCase scene) noexcept {
-    return scene == PolyteSceneCase::Shadowed || scene == PolyteSceneCase::Editor;
+    return scene == PolyteSceneCase::Shadowed || scene == PolyteSceneCase::Editor ||
+           scene == PolyteSceneCase::Cards;
 }
 
 Vec3d DirectionToLight(const Vec3d& position, const Vec3d& target) noexcept {
@@ -269,11 +283,26 @@ render::ViewDesc MakePolyteSceneView(PolyteSceneCase scene, uint32 phase) noexce
     return view;
 }
 
-render::RendererSystemSettings PolyteSceneSettings(bool polyte) noexcept {
+render::RendererSystemSettings PolyteSceneSettings(PolyteSceneCase scene, bool polyte) noexcept {
     render::RendererSystemSettings settings;
     settings.polyte.enabled = polyte;
     settings.polyte.maxPixelsPerEdge = 0.01f;
+    if (scene == PolyteSceneCase::Cards) {
+        settings.radia.keepScene = true;
+        settings.radia.atlasSize = 2048;
+        // page가 다 올라온 뒤의 카드를 읽는다.
+        settings.radia.recaptureEveryFrame = true;
+        // 카드 크기 1 cm마다 1 texel이라 카드 하나가 페이지 넷을 쓴다.
+        settings.radia.texelDensityScale = 1000.0f;
+        settings.radia.maxTexelDensity = 1.0f;
+        settings.radia.dilation = render::RadiaDilation::None;
+    }
+
     return settings;
+}
+
+PolyteSceneCards::PolyteSceneCards() noexcept
+    : RadiaCardSceneCards(CardSphereRadius, CardPlaneHalf, CardFront, CardDepthHalf) {
 }
 
 void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
@@ -414,6 +443,98 @@ void CheckPolyteSceneEditor(const PolyteSceneImages& polyte, const PolyteSceneIm
               depth.total / drawn <= CustomDepthRule.mean &&
               depth.outliers <= drawn * CustomDepthRule.outlierRatio,
           CustomDepthRule.what);
+}
+
+bool CollectPolyteSceneCards(const render::RadiaScene& radia, const RadiaCardSceneReadback& read,
+                             PolyteSceneImages& images) noexcept {
+    const render::RadiaSurfaceCache& surface = radia.SurfaceCache();
+    images.cards.Clear();
+    for (uint32 object = 0; object < PolyteSceneObjects; ++object) {
+        const uint32 placed = radia.MeshCardsOf(object);
+        if (placed == render::NoRadiaMeshCards) {
+            return false;
+        }
+
+        const render::RadiaMeshCards& owner = radia.MeshCards(placed);
+        for (uint32 card = owner.firstCard; card < owner.firstCard + owner.cardCount; ++card) {
+            const uint32 level = surface.BaseLevel(card);
+            if (level == 0) {
+                return false;
+            }
+
+            const render::RadiaResidentLevel& resident = surface.Level(card, level);
+            for (uint32 index = 0; index < resident.pageCount; ++index) {
+                const render::RadiaSurfacePage& page = surface.Page(resident.firstPage + index);
+                if (!page.mapped || page.atlas.x + page.atlas.width > read.size ||
+                    page.atlas.y + page.atlas.height > read.size) {
+                    return false;
+                }
+
+                const usize first =
+                    static_cast<usize>(page.atlas.y) * read.size + static_cast<usize>(page.atlas.x);
+                for (uint32 texel = 0; texel < page.atlas.width * page.atlas.height; ++texel) {
+                    const usize row = texel / page.atlas.width;
+                    const usize place = first + row * read.size + texel % page.atlas.width;
+                    if (!images.cards.TryPushBack(RadiaCardTexelAt(read, place))) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+void CheckPolyteSceneCards(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
+                           PolyteSceneCheck check) noexcept {
+    const usize texels = meshes.cards.Size();
+    check(texels != 0 && polyte.cards.Size() == texels, "scene PY both images have the same cards");
+    if (texels == 0 || polyte.cards.Size() != texels) {
+        return;
+    }
+
+    uint32 surface = 0;
+    uint32 edges = 0;
+    ValueSum sums[CardRuleCount];
+    for (usize index = 0; index < texels; ++index) {
+        const RadiaCardTexelValue& left = polyte.cards[index];
+        const RadiaCardTexelValue& right = meshes.cards[index];
+        if (left.valid != right.valid) {
+            ++edges;
+            continue;
+        }
+
+        if (!left.valid) {
+            continue;
+        }
+
+        ++surface;
+        const double differences[CardRuleCount] = {
+            math::Abs(left.depth - right.depth), LargestValueDifference(left.color, right.color),
+            math::Max(math::Abs(left.normalX - right.normalX),
+                      math::Abs(left.normalY - right.normalY)),
+            LargestValueDifference(left.emissive, right.emissive)};
+        for (uint32 rule = 0; rule < CardRuleCount; ++rule) {
+            const bool outlier = differences[rule] > CardRules[rule].outlier;
+            sums[rule].total += outlier ? 0.0 : differences[rule];
+            sums[rule].largest = math::Max(sums[rule].largest, differences[rule]);
+            sums[rule].outliers += outlier ? 1u : 0u;
+        }
+    }
+
+    printf("    scene PY cards: %u of %u texels have a surface, %u edge texels\n", surface,
+           static_cast<uint32>(texels), edges);
+    check(surface > texels / 2 && surface < texels && edges <= surface * MaxEdgeRatio,
+          "scene PY Polyte covers the card texels of the ordinary mesh");
+    const double count = static_cast<double>(math::Max(surface, 1u));
+    for (uint32 rule = 0; rule < CardRuleCount; ++rule) {
+        printf("    scene PY card value %u: mean %.5f, largest %.4f, outliers %u\n", rule,
+               sums[rule].total / count, sums[rule].largest, sums[rule].outliers);
+        check(sums[rule].total / count <= CardRules[rule].mean &&
+                  sums[rule].outliers <= count * CardRules[rule].outlierRatio,
+              CardRules[rule].what);
+    }
 }
 
 void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteSceneImages& unshadowed,

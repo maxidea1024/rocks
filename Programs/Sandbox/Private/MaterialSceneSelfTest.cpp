@@ -127,6 +127,8 @@
 #include <Renderer/LayeredSurfaceTargets.h>
 #include <Renderer/MsaaResolve.h>
 #include <Renderer/PolyteGpu.h>
+#include <Renderer/PolyteRowSource.h>
+#include <Renderer/RadiaCaptureDraws.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/DistanceFieldSettings.h>
 #include <Renderer/RadiaScene.h>
@@ -12363,6 +12365,19 @@ void RunShadowQualityScene(graphics::Device& device, Allocator& allocator,
     }
 }
 
+// 장면의 surface cache atlas 넷을 읽는다. size는 atlas 한 변의 texel 수다.
+bool ReadRadiaCardAtlases(graphics::Device& device, render::RenderHandleTable& handles,
+                          const render::RendererGpu& gpu, render::RenderSceneId scene, uint32 size,
+                          RadiaCardSceneReadback& read) noexcept {
+    const render::RadiaSurfaceHandles surfaces = gpu.RadiaSurfaces().Handles(scene);
+    read.size = size;
+    const usize texels = static_cast<usize>(size) * size;
+    return ReadExported(device, handles, surfaces.depth, texels * 2, read.depth) &&
+           ReadExported(device, handles, surfaces.albedo, texels * 4, read.albedo) &&
+           ReadExported(device, handles, surfaces.normal, texels * 2, read.normal) &&
+           ReadExported(device, handles, surfaces.emissive, texels * 4, read.emissive);
+}
+
 // 장면 RD(Radia 카드 캡처 — 37.5g절 RD3c, MaterialSceneRadiaCards.h)를 그리고 대조한다. 카드
 // 캡처는 렌더 경로를 가리지 않는다.
 void RunRadiaCardScene(graphics::Device& device, Allocator& allocator,
@@ -12499,14 +12514,8 @@ void RunRadiaCardScene(graphics::Device& device, Allocator& allocator,
         }
 
         Check(captures == 0, "scene RD keeps the captured cards");
-        const render::RadiaSurfaceHandles surfaces = gpu.RadiaSurfaces().Handles(RadiaCardSceneId);
-        read.size = settings.radia.atlasSize;
-        const usize texels = static_cast<usize>(read.size) * read.size;
-        const bool readBack =
-            ReadExported(device, handles, surfaces.depth, texels * 2, read.depth) &&
-            ReadExported(device, handles, surfaces.albedo, texels * 4, read.albedo) &&
-            ReadExported(device, handles, surfaces.normal, texels * 2, read.normal) &&
-            ReadExported(device, handles, surfaces.emissive, texels * 4, read.emissive);
+        const bool readBack = ReadRadiaCardAtlases(device, handles, gpu, RadiaCardSceneId,
+                                                   settings.radia.atlasSize, read);
         Check(readBack, "scene RD the atlases read back");
         if (!readBack) {
             break;
@@ -12616,7 +12625,8 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
 }
 
 render::RenderMeshDesc PolyteSceneMeshDescOf(const PolyteSceneMesh& mesh,
-                                             const render::RenderMeshPolyteDesc& polyte) noexcept {
+                                             const render::RenderMeshPolyteDesc& polyte,
+                                             const render::RenderMeshCardsDesc& cards) noexcept {
     render::RenderMeshDesc desc;
     desc.streams = Span<const render::RenderVertexStreamDesc>(mesh.streams, 5);
     desc.indices.buffer = render::RenderBufferRef{mesh.indices.slot};
@@ -12628,6 +12638,7 @@ render::RenderMeshDesc PolyteSceneMeshDescOf(const PolyteSceneMesh& mesh,
     desc.texCoordCount = PolyteTestShape::TexCoordChannels;
     desc.vertexCount = mesh.vertexCount;
     desc.polyte = &polyte;
+    desc.cards = &cards;
     return desc;
 }
 
@@ -12638,7 +12649,8 @@ render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, uint32 objec
         return EngineDefaultMaterialId;
     }
 
-    if (scene == PolyteSceneCase::Shadowed || scene == PolyteSceneCase::Editor) {
+    if (scene == PolyteSceneCase::Shadowed || scene == PolyteSceneCase::Editor ||
+        scene == PolyteSceneCase::Cards) {
         constexpr TestMaterial Upper[PolyteSceneObjects] = {TestMaterial::PolyteMasked,
                                                             TestMaterial::PolyteOffset};
         const render::RenderMaterialId lower =
@@ -12679,6 +12691,31 @@ bool PolyteSceneEditorFollows(const render::RenderViewResult& drawn, bool polyte
     bool follows = true;
     for (uint32 index = 0; index < 3; ++index) {
         follows = follows && lists[index] == polyte && meshes[index] != polyte;
+    }
+
+    return follows;
+}
+
+// 이번 프레임에 찍는 카드를 모두 polyte 쪽(또는 모두 보통 메시 쪽)에서 그리는가다.
+bool PolyteSceneCardsFollow(const render::Renderer& renderer, Allocator& allocator,
+                            bool polyte) noexcept {
+    const render::RadiaScene* const radia = renderer.Radia().FindScene(PolyteSceneId);
+    const render::RenderScene* const scene = renderer.FindScene(PolyteSceneId);
+    const render::GpuScene* const gpuScene = renderer.FindGpuScene(PolyteSceneId);
+    if (radia == nullptr || scene == nullptr || gpuScene == nullptr) {
+        return false;
+    }
+
+    const render::PolyteRowSource source(*scene, *gpuScene, renderer.Meshes(), renderer.Polyte());
+    render::RadiaCaptureDraws draws(allocator);
+    bool follows =
+        render::BuildRadiaCaptureDraws(
+            *radia, *scene, *gpuScene,
+            render::AnyViewDrawsPolyte(renderer.Views()) ? &source : nullptr, allocator, draws)
+            .IsOk() &&
+        draws.rows.Size() == PolyteSceneObjects;
+    for (const render::RadiaCaptureRow& row : draws.rows) {
+        follows = follows && row.polyte == polyte && !row.pending;
     }
 
     return follows;
@@ -12762,8 +12799,17 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         return close(true);
     }
 
+    const bool cardScene = run.scene == PolyteSceneCase::Cards;
+    const render::DistanceFieldCaps fieldCaps = gpu.DistanceFieldCapsFor(device);
+    if (cardScene && !fieldCaps.global) {
+        skipped = true;
+        return close(true);
+    }
+
+    renderer.SetDistanceFieldCaps(fieldCaps);
     renderer.SetPolyteCaps(caps);
-    const render::RendererSystemSettings settings = PolyteSceneSettings(polyte);
+    const PolyteSceneCards cards;
+    const render::RendererSystemSettings settings = PolyteSceneSettings(run.scene, polyte);
     renderer.SetSystemSettings(settings);
     gpu.SetSystemSettings(settings);
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
@@ -12788,7 +12834,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         polyteDescs[index] = meshes[index].polyte.Desc();
         pageCount += meshes[index].polyte.PageCount();
         meshAdds[index].id = render::RenderMeshId{SlotHandle{index, 1}};
-        meshAdds[index].desc = PolyteSceneMeshDescOf(meshes[index], polyteDescs[index]);
+        meshAdds[index].desc = PolyteSceneMeshDescOf(meshes[index], polyteDescs[index], cards.desc);
     }
 
     for (uint32 index = 0; index < instanceCount; ++index) {
@@ -12895,6 +12941,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 Check(!editor || PolyteSceneEditorFollows(drawn, polyte),
                       "scene PY draws custom depth, hit proxies and the selection the requested "
                       "way");
+                Check(!cardScene || PolyteSceneCardsFollow(renderer, allocator, polyte),
+                      "scene PY captures the cards the requested way");
                 const render::GraphTexture textures[ExportCount] = {
                     outputs[0].gbufferA,       outputs[0].gbufferB,       outputs[0].gbufferC,
                     outputs[0].sceneColor,     outputs[0].velocity,       outputs[0].customDepth,
@@ -12938,6 +12986,15 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                                   images.hitProxy) &&
                      ReadExported(device, handles, exported[SurfaceExports + 2], pixels,
                                   images.selection);
+            }
+
+            if (ok && cardScene) {
+                const render::RadiaScene* const radia = renderer.Radia().FindScene(PolyteSceneId);
+                RadiaCardSceneReadback read(allocator);
+                ok = radia != nullptr &&
+                     ReadRadiaCardAtlases(device, handles, gpu, PolyteSceneId,
+                                          settings.radia.atlasSize, read) &&
+                     CollectPolyteSceneCards(*radia, read, images);
             }
 
             Check(ok, "scene PY images read back");
@@ -12991,6 +13048,8 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
             CheckPolyteScene(polyte, ordinary, run, &Check);
             if (run.scene == PolyteSceneCase::Editor) {
                 CheckPolyteSceneEditor(polyte, ordinary, &Check);
+            } else if (run.scene == PolyteSceneCase::Cards) {
+                CheckPolyteSceneCards(polyte, ordinary, &Check);
             }
         }
 

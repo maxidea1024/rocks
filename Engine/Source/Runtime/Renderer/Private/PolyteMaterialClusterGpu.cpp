@@ -104,6 +104,7 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
 
     if (inputs.meshes == nullptr || inputs.sections.IsNull() || inputs.rasterArguments.IsNull() ||
         (inputs.columns != 0 && inputs.binRemap.IsNull()) ||
+        inputs.columns >= polyte_layout::PolyteListEveryBin ||
         rowCount >= NumericLimits<uint32>::Max() / polyte_layout::PolyteBinArgumentWords) {
         return Out::Failure(ErrorCode::InvalidArgument);
     }
@@ -157,8 +158,10 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
     }
 
     PolyteMaterialClusterConstants constants{};
-    constants.polyteMaterialClusterSizes =
-        shader::ShaderUint4{rows, listCapacity, culled.capacity.visible, inputs.columns};
+    constants.polyteMaterialClusterSizes = shader::ShaderUint4{
+        rows, listCapacity, culled.capacity.visible,
+        inputs.columns |
+            (inputs.columns != 0 && inputs.everyBin ? polyte_layout::PolyteListEveryBin : 0u)};
     const auto dispatch = [&](const PostShaderPass& pass,
                               const PolyteMaterialClusterParameters* parameters,
                               ComputeGroupCount groups, TraceScopeName& name,

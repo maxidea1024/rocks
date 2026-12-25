@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMeshCards.h>
@@ -45,9 +46,11 @@ constexpr bool RadiaCardSceneReads(rocks::uint32 frame) noexcept {
     return (frame & 1u) != 0;
 }
 
-// cube 메시의 카드 여섯이다. desc가 cards를 가리킨다.
+// 원점 둘레 메시의 카드 여섯이다. desc가 cards를 가리킨다. 기본은 cube 메시의 것이다.
 struct RadiaCardSceneCards {
     RadiaCardSceneCards() noexcept;
+    // 메시의 반 크기, 카드의 평면 반 폭, 카드 상자의 앞면까지의 거리와 깊이 반 크기(cm)다.
+    RadiaCardSceneCards(float meshHalf, float cardHalf, float front, float depthHalf) noexcept;
     RadiaCardSceneCards(const RadiaCardSceneCards&) = delete;
     RadiaCardSceneCards& operator=(const RadiaCardSceneCards&) = delete;
 
@@ -72,6 +75,22 @@ struct RadiaCardSceneReadback {
     rocks::Array<rocks::uint8> normal;
     rocks::Array<rocks::uint8> emissive;
 };
+
+// atlas의 texel 하나를 푼 값이다.
+struct RadiaCardTexelValue {
+    // 표면이 있는가다.
+    bool valid = false;
+    // 카드의 앞면이 0, 뒷면이 1이다.
+    double depth = 0.0;
+    rocks::Vec3d color;
+    // 카드 공간의 법선이다.
+    double normalX = 0.0;
+    double normalY = 0.0;
+    rocks::Vec3d emissive;
+};
+
+RadiaCardTexelValue RadiaCardTexelAt(const RadiaCardSceneReadback& read,
+                                     rocks::usize index) noexcept;
 
 using RadiaCardSceneCheck = void (*)(bool, const char*) noexcept;
 

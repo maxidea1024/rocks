@@ -36,6 +36,8 @@ ROCKS_SHADER_TYPE_NAME(PolyteViewDepthMaterialPixelType, "PolyteViewDepthMateria
 ROCKS_SHADER_TYPE_NAME(PolyteHitProxyMaterialPixelType, "PolyteHitProxyMaterialPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteEditorSelectionMaterialPixelType,
                        "PolyteEditorSelectionMaterialPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteRadiaCardVertexType, "PolyteRadiaCardVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteRadiaCardPixelType, "PolyteRadiaCardPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteDepthExportPixelType, "PolyteDepthExportPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteVelocityExportPixelType, "PolyteVelocityExportPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialDepthPixelType, "PolyteMaterialDepthPixel");

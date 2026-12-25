@@ -22,7 +22,7 @@ Polyte 인스턴스는 이 순서에서 보통 메시의 1차 depth prepass와 �
 - 행: 1.3절의 플래그와 머티리얼 조건, 메인 pass에 그림, 섹션 상태 표의 자리가 있음, 머티리얼 래스터가 필요 없음(PYD23)
 - GPU Scene 행이 있고 24비트 안이다
 
-후보는 depth prepass, velocity, base pass의 항목을 만들지 않고 인스턴스 가림 후보에도 들어가지 않는다. 그림자는 PY9a부터 5.8절로 그린다. custom depth, 집기, 선택은 PY9b부터 5.8.3절로 그린다. 카드 캡처는 PY9c까지 대체 메시의 항목을 그대로 쓴다.
+후보는 depth prepass, velocity, base pass의 항목을 만들지 않고 인스턴스 가림 후보에도 들어가지 않는다. 그림자는 PY9a부터 5.8절로 그린다. custom depth, 집기, 선택은 PY9b부터 5.8.3절로 그린다. 카드 캡처는 PY9c부터 5.8.4절로 그린다.
 
 GPU가 그리지 못하는 일이 생기면(셰이더 없음, page와 표 버퍼를 포함한 할당 실패, 용량 상한) 그 프레임의 후보는 비고, `RendererPolyte`가 Error를 한 번 내고 자기를 끈다. 다음 프레임부터 모두 대체 메시다(PYD24). 엔진 셰이더를 다시 열면(장치 자원 재생성, 셰이더 다시 읽기) 다시 켠다. Polyte의 GPU 자원 오류는 장면의 다른 pass를 멈추지 않는다.
 
@@ -268,3 +268,21 @@ view와 칸마다 간접 그리기 하나다. viewport와 상수(`View`, `Shadow
 픽셀 셰이더는 custom depth에서도 있다. 섹션마다 버리는 쪽을 PS가 정하기 때문이다. 집기의 값은 GPU Scene 행 + 1이고 선택 코드도 GPU Scene 행의 플래그로 만들므로, 보통 메시로 그린 물체와 한 그림에 섞여도 결과를 읽는 쪽은 바뀌지 않는다.
 
 **그리기.** 보통 메시의 같은 pass 바로 뒤에 같은 대상에 이어서 한다. 그림자와 같은 코드가 pass의 종류만 바꿔 그린다(`RendererPolyteListPass.cpp`). 보통 메시가 하나도 없으면 그 pass는 대상을 지우기만 한다. 목록은 처음 쓰는 pass가 만들고, 용량과 카운터는 그림자와 따로 갖는다. 그리지 못하면 PYD24를 따른다.
+
+### 5.8.4 Radia 카드 캡처(PY9c)
+
+Radia는 이번 프레임에 찍을 카드 페이지마다 직교 카메라로 주인 인스턴스를 임시 캡처 atlas에 그린다(Renderer 37.5g절). Polyte 물체의 페이지는 그 대상에 cluster로 그린다. UE도 이 pass를 Nanite로 그리며 프로그래머블 래스터를 끈다(`bIsLumenCapture`, `bDisableProgrammable`).
+
+**후보.** `BuildRadiaCaptureDraws`가 찍을 행을 모을 때 나눈다. 묶음의 view 가운데 Polyte를 그리는 것이 있고(PYD37과 같은 조건) 그 행을 Polyte로 그릴 수 있으면, 보통 메시의 묶음 대신 GPU Scene 행과 셰이딩 bin 목록을 적는다.
+
+**view.** 페이지 하나가 culling view 하나다. 카메라는 `RadiaCardView`이고 크기는 페이지의 texel 수라서 삼각형의 모서리가 texel 하나쯤 되게 고른다(UE `NaniteLODScaleFactor` 1). 가림은 보지 않는다. 모든 페이지를 culling 한 번, 목록 한 번으로 고른다.
+
+**칸.** 이 pass는 깊이만이 아니라 색을 쓰므로 고정 기능 칸이 없다. 섹션마다 자기 머티리얼의 칸에 든다: 목록을 만들 때 `PolyteListEveryBin`을 켜면 깊이를 정하지 않는 머티리얼도 `polyteBinRemap`의 칸으로 간다(PYD41). 칸 0에는 base pass에 그리지 않는 섹션만 남고 그리지 않는다.
+
+**셰이더.** 머티리얼 셰이더 `PolyteRadiaCardVertex`와 `PolyteRadiaCardPixel`이다. 표면 값은 보통 메시의 캡처와 같은 함수(`Radia/RadiaCardSurface.rsh`)다. 그래서 WPO를 더하지 않고 마스크로 버리지 않는다. 거리장이 그렇게 만들어졌기 때문이다. 뒷면은 PS가 섹션마다 버린다. 불투명과 마스크 머티리얼이면 늘 컴파일하고, `Polyte` 판의 다른 pass처럼 빠지면 대체 메시로 간다.
+
+**그리기.** 보통 메시의 캡처 pass 뒤에 같은 대상에 이어서 한다(`RendererPolyteListPass.cpp`). 목록과 카운터는 그림자, 장면 view와 따로 갖는다. 그리지 못하면 PYD24를 따르고, 그 카드는 다시 찍기 목록에 넣는다(RDD45).
+
+**남는 어긋남.** 아직 올라오지 않은 page 때문에 성기게 찍은 카드나 목록이 넘쳐 빠진 cluster는 카드를 다시 찍을 때 고쳐진다. Radia는 오래된 카드부터 조금씩 늘 다시 찍는다. UE도 같다.
+
+카드 나눠 쓰기(RDD39, UE `r.LumenScene.SurfaceCache.CardSharing`)는 같은 메시와 머티리얼의 카드를 한 번만 찍는 최적화다. 결과가 같으므로 나중 최적화로 옮긴다.

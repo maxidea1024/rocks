@@ -53,9 +53,9 @@ uint32 ExcludedShadowCasterFlags(ShadowViewKind kind) noexcept {
                : static_cast<uint32>(RenderInstanceSelfShadowOnly);
 }
 
-// 그림자 view를 보는 화면이 Polyte를 그리는가다(Docs/Design/Polyte 5.8.2절 — PYD37). 표면과
-// 그림자의 모양이 같아야 한다.
-bool ShadowSeenWithPolyte(Span<const RenderViewResult> views) noexcept {
+} // namespace
+
+bool AnyViewDrawsPolyte(Span<const RenderViewResult> views) noexcept {
     for (const RenderViewResult& result : views) {
         if (result.view.renderPath == RenderPath::Deferred) {
             return true;
@@ -64,8 +64,6 @@ bool ShadowSeenWithPolyte(Span<const RenderViewResult> views) noexcept {
 
     return false;
 }
-
-} // namespace
 
 bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {
     return (scene.Flags(row) & RenderInstanceMovable) != 0 ||
@@ -422,7 +420,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                                                     : !IsOrthographicShadow(setup.kind));
         // view 상한은 묶음마다 센다(culling이 묶음마다 한 번이다).
         const bool usePolyte = index - distanceGroup.firstShadow < MaxPolyteShadowViews &&
-                               ShadowSeenWithPolyte(shadowViews);
+                               AnyViewDrawsPolyte(shadowViews);
         if (auto begun = casters.Begin(split, usePolyte); !begun) {
             return begun;
         }

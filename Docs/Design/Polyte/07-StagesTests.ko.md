@@ -60,6 +60,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 - 어느 pass를 컴파일하는지(CPU, PY8): 머티리얼의 WPO, pixel depth offset, Masked, 반응성, offset마다 머티리얼 래스터와 velocity의 `Polyte` 판이 있어야 할 때만 있는지 보고, 묶음에 하나가 빠지면 대체 메시로 가는지 본다.
 - 그림자(PY9a): CPU 시험은 시전 물체를 나누는 규칙(그림자만 드리우는 물체, 묶음의 view 조건, 정적 몫과 움직임 몫), 뒤집은 투영, page가 올라올 때 달라지는 서명을 본다. 목록은 `RunPolyteMaterialClusterChecks`에 view가 둘인 경우를 더해 (view, 칸)마다 CPU로 센 집합과 견준다. 장면 PY에는 그림자 있는 방향광과 spot, point를 하나씩 켠 판을 더해 벽에 드리운 그림자를 보통 메시와 견준다. 캐시를 켜고 한 프레임 더 그린 것도 같아야 한다.
 - custom depth와 선택(PY9b): CPU 시험은 행을 나누는 규칙(custom depth를 켠 것만, 스텐실 키마다 view, 선택의 양면 플래그, 숨긴 행, 보통 메시로 남는 행)을 본다. 장면 PY에는 custom depth·스텐실, 집기 값, 선택 코드를 보통 메시와 픽셀마다 견주는 판을 더한다. 어느 pass를 컴파일하는지의 시험에도 네 타입을 더한다.
+- Radia 카드 캡처(PY9c): CPU 시험은 찍을 행을 나누는 규칙(Polyte 행은 묶음이 없고 bin 목록이 있음, view 조건, 준비되지 않은 행)과 카드 카메라의 culling view를 본다. `RunPolyteMaterialClusterChecks`에 `PolyteListEveryBin`을 켠 경우를 더한다. 장면 PY에는 두 구의 카드를 찍어 atlas 넷을 보통 메시와 texel마다 견주는 판을 더한다.
 - 셰이딩 bin(CPU, PY7b): 같은 키는 같은 번호, 섹션이 없어지면 번호를 다시 씀, 플래그만 바뀐 행도 다시 올림, 넘침. Sandbox `RunPolyteShadingChecks`: 타일 목록에 적힌 (타일, bin)의 집합이 머티리얼 깊이를 CPU로 센 것과 정확히 같고 겹친 것이 없다. 스텐실은 받는 bin의 보이는 픽셀에만 선다.
 - 자가 검사 장면 PY {76}(PY7c): 구 둘을 보통 메시와 Polyte로 그려 GBuffer와 장면 색을 픽셀마다 견준다. 왼쪽 구는 tangent를 담았고, 오른쪽 구는 tangent를 UV에서 만들며 음수 배율로 눌린 변환이다. 구마다 위 반구는 `M_PolyteAttributes`, 아래 반구는 엔진 기본 머티리얼이다. 광원은 없고, Polyte는 원래 삼각형을 그대로 고르게 한다. GBuffer 저장과 Layered 저장을 모두 본다. `M_PolyteAttributes`는 UV 둘, 정점 색, tangent 공간 법선, `Ddx`와 `Ddy`를 GBuffer의 다른 자리에 그대로 내보내므로 속성 하나가 틀리면 어느 것인지 바로 드러난다. 기울기는 emissive로 견준다. 두 그림은 프레임 번호가 8로 나눠 같은 나머지인 프레임에서 읽는다. Layered 저장이 프레임마다 다른 잡음으로 값을 흩기 때문이다.
 - 쿠킹과 등록(CPU, PY7c): 프로필을 켜면 usage가 더해지고 꺼지면 그대로다. 묶음에 `Polyte` 셰이더가 있는지, 없는 머티리얼을 쓰는 행이 대체 메시로 갔다가 셰이더가 생기면 돌아오는지 본다. `Polyte` 정점 입력으로 GBuffer pass 둘이 컴파일되고 64비트 이미지가 없는 형식에서는 등록되지 않는다.
@@ -111,6 +112,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 | PYD38 | 그림자 캐시의 서명에 메시의 page 번호를 넣는다 | page가 올라오면 모양이 자세해진다. 캐시가 이를 모르면 성긴 그림자가 남는다 |
 | PYD39 | custom depth의 스텐실 (값, mask)마다 culling view 번호를 준다 | 스텐실 값과 mask는 그리기와 파이프라인의 상태다. 값마다 culling을 따로 돌리면 pass가 물체 종류 수만큼 는다. view 번호로 나누면 culling과 목록은 한 번이고 간접 그리기만 는다 |
 | PYD40 | 장면 view 하나의 custom depth, 집기, 선택은 목록을 함께 만든다 | 머티리얼 칸의 조건이 같고 셋 모두 가림을 보지 않는다. 카메라가 달라도 view 번호가 다르므로 섞이지 않는다 |
+| PYD41 | Radia 카드 캡처는 셰이딩 타일이 아니라 목록의 칸마다 머티리얼로 그린다 | UE는 visibility buffer에 그린 뒤 compute로 칠한다. 우리 타일 셰이딩은 view 하나의 화면을 전제로 한다. 카드 페이지는 작고 texel 하나에 겹치는 층이 거의 없어, 하드웨어로 바로 그리면 임시 텍스처와 pass가 줄고 보통 메시의 캡처와 상태가 같다 |
 
 ## 7.4 선행 요구
 

@@ -590,6 +590,10 @@ ROCKS_RENDERER_API bool ShadowCasterInDrawDistance(const Vec3d& origin,
                                                    const DrawDistanceRange& range,
                                                    Span<const RenderViewResult> views) noexcept;
 
+// views 가운데 Polyte를 그리는 view가 있는가다(Docs/Design/Polyte PYD37). 여러 view가 함께 쓰는
+// 것(그림자, Radia 카드)의 모양을 화면의 표면과 맞추는 데 쓴다.
+ROCKS_RENDERER_API bool AnyViewDrawsPolyte(Span<const RenderViewResult> views) noexcept;
+
 // 렌더러에 적용하지 못한 packet(lane이 열리지 않음·장면 기록 전 실패 — ApplyFrame을 부르지 않은
 // packet)의 스트리밍 소스(SVT·메시 거리장)를 놓는다(48.9절 1 수명 — 소스마다 OnRendererReleased
 // 정확히 한 번. ApplyFrame을 부른 packet은 ApplyFrame이 놓는다). 그 packet의 추가는 렌더러에 닿지

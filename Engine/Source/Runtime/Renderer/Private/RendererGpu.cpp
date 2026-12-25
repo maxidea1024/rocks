@@ -50,6 +50,7 @@
 #include <Renderer/PostVisualizeHdr.h>
 #include <Renderer/PostVisualizeSuperResolution.h>
 #include <Renderer/RadiaCaptureDraws.h>
+#include <Renderer/PolyteRowSource.h>
 #include <Renderer/RadiaCardView.h>
 #include <Renderer/RadiaScene.h>
 #include <Renderer/RectLightLtc.h>
@@ -654,8 +655,8 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
       distanceFields_(allocator), globalDistanceFields_(allocator), polyte_(allocator),
       polyteViews_(allocator), polyteShadowLists_(allocator), polyteViewLists_(allocator),
-      radiaScenes_(allocator), radiaSurfaces_(allocator), radiaLighting_(allocator),
-      radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
+      polyteCardLists_(allocator), radiaScenes_(allocator), radiaSurfaces_(allocator),
+      radiaLighting_(allocator), radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
       radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
@@ -3131,6 +3132,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     polyteViews_.Release(device, retired);
     polyteShadowLists_.Release(device, retired);
     polyteViewLists_.Release(device, retired);
+    polyteCardLists_.Release(device, retired);
     radiaScenes_.Release(retired);
     radiaSurfaces_.Release(retired);
     radiaLighting_.Release(retired);
@@ -6334,6 +6336,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     polyteShadowLists_.BeginFrame(sceneFrame, PolyteShadowSettingsOf(renderer_->Polyte().Settings(),
                                                                      renderer_->ShadowConfig()));
     polyteViewLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
+    polyteCardLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
     // 반투명 조명 볼륨 history(52.5절 TLV1)는 이번 프레임에 없는 view의 것을 놓는다(다른 view
     // 이력과 같은 규칙).
     for (usize index = buffers.translucencyLightingVolumeViews.Size(); index > 0; --index) {
@@ -8965,8 +8968,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         radiaSurfaces_.FindBinding(scene, renderer_->FrameNumber(), radiaSurface)) {
         const Span<const RadiaCapture> radiaCaptures = radiaScene->SurfaceCache().Captures();
         RadiaCaptureDraws captureDraws(*allocator_);
-        if (auto built = BuildRadiaCaptureDraws(*radiaScene, *renderScene, *gpuScene, *allocator_,
-                                                captureDraws);
+        // Polyte를 그리는 화면이 있으면 카드도 Polyte로 찍는다(Docs/Design/Polyte 5.8.4절).
+        const PolyteRowSource polyteRows(*renderScene, *gpuScene, renderer_->Meshes(),
+                                         renderer_->Polyte());
+        if (auto built = BuildRadiaCaptureDraws(*radiaScene, *renderScene, *gpuScene,
+                                                AnyViewDrawsPolyte(views) ? &polyteRows : nullptr,
+                                                *allocator_, captureDraws);
             !built) {
             return built;
         }
@@ -9042,7 +9049,78 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         viewConstantSamples = 1;
         recordingRadiaCards = true;
         usize pageBlockIndex = 0;
+        // 페이지 하나의 View 상수를 만들고 그릴 자리를 정한다. views가 비었으면 부르지 않는다.
+        struct CardPageTarget {
+            ViewConstants constants;
+            const SharedConstantBindings* bindings = nullptr;
+            graphics::Viewport viewport;
+            graphics::ScissorRect scissor;
+        };
+        const auto openCardPage = [&](const RadiaCapture& capture,
+                                      CardPageTarget& out) noexcept -> Result<void> {
+            auto pageBlock = RadiaViewConstantBlock(buffers, pageBlockIndex++);
+            auto pageBindings = graph.Arena().TryNew<SharedConstantBindings>(*slots_);
+            if (!pageBlock || !pageBindings) {
+                return Result<void>::Failure(!pageBlock ? pageBlock.Error()
+                                                        : ErrorCode::OutOfMemory);
+            }
+
+            MakeRadiaCardViewConstants(MakeRadiaCardView(radiaScene->Card(capture.card), capture),
+                                       captureSize, cachedPreExposure, views[0].constants,
+                                       out.constants);
+            if (auto set = pageBlock.Value()->SetStruct(out.constants); !set) {
+                return set;
+            }
+
+            if (auto committed = pageBlock.Value()->Commit(device); !committed) {
+                return committed;
+            }
+
+            if (!pageBindings.Value()->Bind("View", pageBlock.Value()) ||
+                !pageBindings.Value()->Bind("Scene", buffers.sceneConstants.Get())) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            out.bindings = pageBindings.Value();
+            out.viewport = graphics::Viewport{static_cast<float>(capture.source.x),
+                                              static_cast<float>(capture.source.y),
+                                              static_cast<float>(capture.source.width),
+                                              static_cast<float>(capture.source.height),
+                                              0.0f,
+                                              1.0f};
+            out.scissor = graphics::ScissorRect{capture.source.x, capture.source.y,
+                                                capture.source.width, capture.source.height};
+            return Result<void>::Success();
+        };
+        Array<PolyteCardPage> polytePages(*allocator_);
+        Array<uint32> polyteCards(*allocator_);
         for (const RadiaCaptureRow& row : captureDraws.rows) {
+            const Span<const uint32> rowCaptures =
+                captureDraws.captures.View().Slice(row.firstCapture, row.captureCount);
+            if (row.polyte) {
+                for (const uint32 index : rowCaptures) {
+                    const RadiaCapture& capture = radiaCaptures[index];
+                    CardPageTarget target;
+                    if (auto opened = openCardPage(capture, target); !opened) {
+                        return opened;
+                    }
+
+                    PolyteCardPage page;
+                    page.gpuRow = row.gpuRow;
+                    page.view = MakeRadiaCardCullView(radiaScene->Card(capture.card), capture,
+                                                      target.constants);
+                    page.tile.bins = captureDraws.bins.View().Slice(row.firstBin, row.binCount);
+                    page.tile.bindings = target.bindings;
+                    page.tile.viewport = target.viewport;
+                    page.tile.scissor = target.scissor;
+                    if (!polytePages.TryPushBack(page) || !polyteCards.TryPushBack(capture.card)) {
+                        return Result<void>::Failure(ErrorCode::OutOfMemory);
+                    }
+                }
+
+                continue;
+            }
+
             radiaDrawsPending = row.pending || views.IsEmpty();
             Span<const DrawBatch> rowDraws;
             if (row.batchCount != 0 && !views.IsEmpty()) {
@@ -9057,9 +9135,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 rowDraws = recorded.Value();
             }
 
-            for (uint32 number = 0; number < row.captureCount; ++number) {
-                const RadiaCapture& capture =
-                    radiaCaptures[captureDraws.captures[row.firstCapture + number]];
+            for (const uint32 index : rowCaptures) {
+                const RadiaCapture& capture = radiaCaptures[index];
                 if (radiaDrawsPending) {
                     // 준비되면 그리도록 다음 프레임에 다시 찍는다(RDD45).
                     radiaScene->SurfaceCache().Invalidate(capture.card);
@@ -9069,41 +9146,21 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     continue;
                 }
 
-                auto pageBlock = RadiaViewConstantBlock(buffers, pageBlockIndex++);
-                auto pageBindings = graph.Arena().TryNew<SharedConstantBindings>(*slots_);
-                auto pageViewport = graph.Arena().TryNew<graphics::Viewport>(graphics::Viewport{
-                    static_cast<float>(capture.source.x), static_cast<float>(capture.source.y),
-                    static_cast<float>(capture.source.width),
-                    static_cast<float>(capture.source.height), 0.0f, 1.0f});
-                auto pageScissor = graph.Arena().TryNew<graphics::ScissorRect>(
-                    graphics::ScissorRect{capture.source.x, capture.source.y, capture.source.width,
-                                          capture.source.height});
-                if (!pageBlock || !pageBindings || !pageViewport || !pageScissor) {
-                    return Result<void>::Failure(!pageBlock ? pageBlock.Error()
-                                                            : ErrorCode::OutOfMemory);
+                CardPageTarget target;
+                if (auto opened = openCardPage(capture, target); !opened) {
+                    return opened;
                 }
 
-                ViewConstants pageConstants;
-                MakeRadiaCardViewConstants(
-                    MakeRadiaCardView(radiaScene->Card(capture.card), capture), captureSize,
-                    cachedPreExposure, views[0].constants, pageConstants);
-                if (auto set = pageBlock.Value()->SetStruct(pageConstants); !set) {
-                    return set;
-                }
-
-                if (auto committed = pageBlock.Value()->Commit(device); !committed) {
-                    return committed;
-                }
-
-                if (!pageBindings.Value()->Bind("View", pageBlock.Value()) ||
-                    !pageBindings.Value()->Bind("Scene", buffers.sceneConstants.Get())) {
-                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                auto pageViewport = graph.Arena().TryNew<graphics::Viewport>(target.viewport);
+                auto pageScissor = graph.Arena().TryNew<graphics::ScissorRect>(target.scissor);
+                if (!pageViewport || !pageScissor) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
                 }
 
                 for (DrawBatch draw : rowDraws) {
                     draw.viewport = pageViewport.Value();
                     draw.scissor = pageScissor.Value();
-                    draw.bindings = pageBindings.Value();
+                    draw.bindings = target.bindings;
                     if (auto pushed = pageDraws.TryPushBack(draw); !pushed) {
                         return pushed;
                     }
@@ -9144,6 +9201,29 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                        });
             !added) {
             return Result<void>::Failure(added.Error());
+        }
+
+        if (!polytePages.IsEmpty()) {
+            GraphPassAccesses polyteAccesses(graph);
+            declareSystemTextures(polyteAccesses);
+            polyteAccesses.BufferView(instanceDataView.Value(),
+                                      graphics::ResourceAccess::SrvGraphics);
+            PolyteListPassInputs polyteTargets;
+            polyteTargets.colors =
+                Span<const GraphTexture>(captureTargets.colors, RadiaCaptureColorCount);
+            polyteTargets.depth = captureTargets.depth;
+            polyteTargets.parameters = parameters;
+            polyteTargets.sections = polyteSections;
+            if (auto added =
+                    AddPolyteCards(sceneFrame, polytePages.View(), polyteTargets,
+                                   instanceDataView.Value(), polyteAccesses, importedTextures);
+                !added) {
+                renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
+                // 다음 프레임에 대체 메시로 다시 찍는다(RDD45).
+                for (const uint32 card : polyteCards) {
+                    radiaScene->SurfaceCache().Invalidate(card);
+                }
+            }
         }
 
         // 옛 조명은 페이지를 옮기기 전에 읽고, 새 색으로 다시 합쳐 쓴다(37.5h절 4.1).

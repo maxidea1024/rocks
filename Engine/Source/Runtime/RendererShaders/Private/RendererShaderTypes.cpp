@@ -784,6 +784,30 @@ constexpr shader::ShaderTypeDesc RadiaCardCapturePixelDesc =
     MakeMaterialPass(RadiaCardCapturePixelType, RadiaCardCaptureSource, "RadiaCardCapturePixel",
                      shader::ShaderStagePixel, &RadiaCardCaptureShouldCompile, 0);
 
+// 정점 입력 Polyte의 카드 캡처다(Docs/Design/Polyte 5.8.4절). 불투명과 마스크 머티리얼이면 늘 있다.
+bool PolyteRadiaCardShouldCompile(Span<const uint8> traitsBytes,
+                                  shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                  const shader::ShaderFormatFacts& format) noexcept {
+    return vertexInputType == PolyteVertexInputName.hash &&
+           MaterialPassShouldCompile<&OpaquePassNeeded>(traitsBytes, vertexInputType, permutationId,
+                                                        format);
+}
+
+constexpr shader::ShaderTypeDesc MakePolyteRadiaCard(shader::ShaderTypeName name,
+                                                     uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        name, "/Engine/Private/Radia/PolyteRadiaCardCapture.rsf", name.name, stage,
+        &PolyteRadiaCardShouldCompile,
+        shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered);
+    desc.parameterLayouts = PolyteViewDepthMaterialLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PolyteRadiaCardVertexDesc =
+    MakePolyteRadiaCard(PolyteRadiaCardVertexType, shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc PolyteRadiaCardPixelDesc =
+    MakePolyteRadiaCard(PolyteRadiaCardPixelType, shader::ShaderStagePixel);
+
 // 앞층 반사의 표면(37.5r절 4.1)의 거르기다. OpenGL에는 Radia가 없다.
 bool RadiaFrontLayerShouldCompile(Span<const uint8> traitsBytes,
                                   shader::VertexInputTypeId vertexInputType, uint32 permutationId,
@@ -3357,6 +3381,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &PolyteViewDepthMaterialPixelDesc,
     &PolyteHitProxyMaterialPixelDesc,
     &PolyteEditorSelectionMaterialPixelDesc,
+    &PolyteRadiaCardVertexDesc,
+    &PolyteRadiaCardPixelDesc,
     &DepthPositionOnlyVertexDesc,
     &VelocityPositionOnlyVertexDesc,
     &VelocityPositionOnlyPixelDesc,
@@ -3818,7 +3844,9 @@ bool PolyteVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
                       type.nameHash == PolyteViewDepthMaterialVertexType.hash ||
                       type.nameHash == PolyteViewDepthMaterialPixelType.hash ||
                       type.nameHash == PolyteHitProxyMaterialPixelType.hash ||
-                      type.nameHash == PolyteEditorSelectionMaterialPixelType.hash;
+                      type.nameHash == PolyteEditorSelectionMaterialPixelType.hash ||
+                      type.nameHash == PolyteRadiaCardVertexType.hash ||
+                      type.nameHash == PolyteRadiaCardPixelType.hash;
     return pass && polyte::FormatHasPolyte(format);
 }
 
@@ -4181,7 +4209,8 @@ bool MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
                          GBufferPassFitsFormat(traits, facts);
     const bool layered = shader::ShaderTypeAvailableInFormat(LayeredGBufferPixelDesc, facts);
     const bool raster = DepthPassVertexNeeded(traits);
-    return (gbuffer || layered) &&
+    return (gbuffer || layered) && found(PolyteRadiaCardVertexDesc) &&
+           found(PolyteRadiaCardPixelDesc) &&
            (!raster ||
             (found(PolyteMaterialRasterVertexDesc) && found(PolyteMaterialRasterPixelDesc) &&
              found(PolyteViewDepthMaterialVertexDesc) && found(PolyteViewDepthMaterialPixelDesc) &&

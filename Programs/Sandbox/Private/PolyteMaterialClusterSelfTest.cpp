@@ -71,6 +71,8 @@ constexpr uint32 ClusterBinLimit = 7;
 // 깊이만 그리는 view의 칸이다(5.8.1절). bin 2와 6은 칸 하나를 함께 쓴다.
 constexpr uint32 ClusterColumns = 3;
 constexpr uint32 ClusterBinRemap[ClusterBinLimit] = {0, 0, 1, 2, 0, 0, 1};
+// 고정 기능 섹션(bin 1)도 칸을 갖는다(5.8.4절).
+constexpr uint32 ClusterEveryBinRemap[ClusterBinLimit] = {0, 2, 1, 2, 0, 0, 1};
 // 원근과 직교다.
 constexpr uint32 ClusterViews = 2;
 constexpr uint32 ClusterMaxRows = 7;
@@ -83,6 +85,13 @@ struct ClusterCase {
     uint32 capacity = ClusterListCapacity;
     // 모든 섹션을 view와 칸으로 나눈다.
     bool columns = false;
+    // 고정 기능 섹션도 자기 bin의 칸에 넣는다. columns와 함께 쓴다.
+    bool everyBin = false;
+
+    constexpr Span<const uint32> Remap() const noexcept {
+        return Span<const uint32>(everyBin ? ClusterEveryBinRemap : ClusterBinRemap,
+                                  ClusterBinLimit);
+    }
 
     constexpr uint32 Rows() const noexcept {
         return columns ? ClusterViews * ClusterColumns : ClusterBinLimit;
@@ -110,8 +119,9 @@ struct ClusterLists {
 // 보이는 목록의 자리 하나가 드는 줄들이다.
 class ClusterBinReader {
 public:
-    ClusterBinReader(Allocator& allocator, Span<const uint32> pages, bool columns) noexcept
-        : pages_(pages), columns_(columns), views_(allocator), viewOf_(allocator) {
+    ClusterBinReader(Allocator& allocator, Span<const uint32> pages,
+                     const ClusterCase& drawn) noexcept
+        : pages_(pages), drawn_(drawn), views_(allocator), viewOf_(allocator) {
     }
 
     // item은 보이는 목록의 원소다. 그리는 섹션마다 한 번 visit(줄)을 부르고, 거짓이면 page가
@@ -123,7 +133,7 @@ public:
         const uint32 view = item[2] & layout::PolyteItemViewMask;
         const PolytePageView* const page = FindPage(item[1] >> layout::PolytePlaceUnitShift);
         if (instance >= ClusterInstanceCount || page == nullptr || number >= page->ClusterCount() ||
-            view >= (columns_ ? ClusterViews : 1u)) {
+            view >= (drawn_.columns ? ClusterViews : 1u)) {
             return false;
         }
 
@@ -133,11 +143,12 @@ public:
             const uint32 state = ClusterInstances[instance].states[section];
             const uint32 bin = state >> layout::PolyteSectionBinShift;
             const bool material = (state & layout::PolyteSectionMaterialRaster) != 0;
-            if ((state & layout::PolyteSectionHidden) != 0 || (!columns_ && !material)) {
+            if ((state & layout::PolyteSectionHidden) != 0 || (!drawn_.columns && !material)) {
                 continue;
             }
 
-            visit(columns_ ? view * ClusterColumns + (material ? ClusterBinRemap[bin] : 0u) : bin);
+            const uint32 column = material || drawn_.everyBin ? drawn_.Remap()[bin] : 0u;
+            visit(drawn_.columns ? view * ClusterColumns + column : bin);
         }
 
         return true;
@@ -165,7 +176,7 @@ private:
     }
 
     Span<const uint32> pages_;
-    bool columns_ = false;
+    ClusterCase drawn_;
     Array<PolytePageView> views_;
     HashMap<uint32, usize> viewOf_;
 };
@@ -200,14 +211,14 @@ private:
                   Exported& out) noexcept;
     // 모든 섹션을 view와 칸으로 나눈다. 그리지는 않는다.
     bool AddColumns(const render::SceneGpuFrame& frame, const render::PolyteRasterInputs& draw,
-                    Exported& out) noexcept;
+                    const ClusterCase& drawn, Exported& out) noexcept;
     bool ExportClusters(const render::SceneGpuFrame& frame,
                         const render::PolyteMaterialClusterInputs& inputs, uint32 stage,
                         Exported& out) noexcept;
     bool Read(const Exported& from, const ClusterCase& drawn) noexcept;
     // 단계 하나가 고른 cluster의 줄마다 자리를 expected에 넣는다(자리 차례).
-    bool CollectExpected(uint32 stage, bool columns, Array<uint32> (&expected)[ClusterMaxRows],
-                         uint32& shared) noexcept;
+    bool CollectExpected(uint32 stage, const ClusterCase& drawn,
+                         Array<uint32> (&expected)[ClusterMaxRows], uint32& shared) noexcept;
     uint32 CompareStage(uint32 stage, const ClusterCase& drawn) noexcept;
 
     PolyteTestLog& test_;
@@ -285,10 +296,9 @@ bool PolyteMaterialClusterRun::ExportClusters(const render::SceneGpuFrame& frame
 
 bool PolyteMaterialClusterRun::AddColumns(const render::SceneGpuFrame& frame,
                                           const render::PolyteRasterInputs& draw,
-                                          Exported& out) noexcept {
+                                          const ClusterCase& drawn, Exported& out) noexcept {
     const auto arguments = arguments_.AddArguments(frame, *draw.culled);
-    const auto remap = render::UploadUintBuffer(frame.graph, Span<const uint32>(ClusterBinRemap),
-                                                "PolyteTestBinRemap");
+    const auto remap = render::UploadUintBuffer(frame.graph, drawn.Remap(), "PolyteTestBinRemap");
     if (!test_.Check(arguments.IsOk() && remap.IsOk(), "the raster arguments are recorded")) {
         return false;
     }
@@ -301,6 +311,7 @@ bool PolyteMaterialClusterRun::AddColumns(const render::SceneGpuFrame& frame,
     inputs.columns = ClusterColumns;
     inputs.viewCount = ClusterViews;
     inputs.binRemap = remap.Value();
+    inputs.everyBin = drawn.everyBin;
     return ExportClusters(frame, inputs, 0, out);
 }
 
@@ -363,7 +374,7 @@ bool PolyteMaterialClusterRun::AddPasses(const render::SceneGpuFrame& frame,
     draw.depth = depth.Value();
     draw.depthFormat = depthDesc.format;
     draw.clearDepth = true;
-    bool ok = drawn.columns ? AddColumns(frame, draw, out)
+    bool ok = drawn.columns ? AddColumns(frame, draw, drawn, out)
                             : AddStage(frame, draw, target.Value(), 0, out);
     if (drawn.twoStages) {
         draw.clearDepth = false;
@@ -396,7 +407,7 @@ bool PolyteMaterialClusterRun::Read(const Exported& from, const ClusterCase& dra
     return test_.Check(ok, "the lists read back");
 }
 
-bool PolyteMaterialClusterRun::CollectExpected(uint32 stage, bool columns,
+bool PolyteMaterialClusterRun::CollectExpected(uint32 stage, const ClusterCase& drawn,
                                                Array<uint32> (&expected)[ClusterMaxRows],
                                                uint32& shared) noexcept {
     // 소프트웨어는 앞에서, 하드웨어는 뒤에서 쌓인다. Main의 수는 Post가 시작한 자리다.
@@ -404,7 +415,7 @@ bool PolyteMaterialClusterRun::CollectExpected(uint32 stage, bool columns,
                              state_[layout::PolyteStateMainHardware]};
     const uint32 total[2] = {state_[layout::PolyteStateSoftware],
                              state_[layout::PolyteStateHardware]};
-    ClusterBinReader reader(allocator_, renderer_.Pages(), columns);
+    ClusterBinReader reader(allocator_, renderer_.Pages(), drawn);
     for (uint32 place = 0; place < ClusterListCapacity; ++place) {
         const uint32 behind = ClusterListCapacity - 1 - place;
         const uint32 kind = place < total[0] ? 0u : 1u;
@@ -442,7 +453,7 @@ uint32 PolyteMaterialClusterRun::CompareStage(uint32 stage, const ClusterCase& d
                                               Array<uint32>(allocator_)};
     uint32 shared = 0;
     // 한 번에 고르면 Main의 수가 0이라 모두 뒤 단계로 보인다.
-    if (!test_.Check(CollectExpected(drawn.twoStages ? stage : 1u, drawn.columns, expected, shared),
+    if (!test_.Check(CollectExpected(drawn.twoStages ? stage : 1u, drawn, expected, shared),
                      "the CPU reads the visible clusters")) {
         return 0;
     }
@@ -575,7 +586,8 @@ uint32 RunPolyteMaterialClusterChecks(const char* name, graphics::Device& device
             const ClusterCase cases[] = {{"in one stage", false, ClusterListCapacity},
                                          {"in two stages", true, ClusterListCapacity},
                                          {"with a short list", false, 50},
-                                         {"for two depth views", false, 50, true}};
+                                         {"for two depth views", false, 50, true},
+                                         {"for two color views", false, 50, true, true}};
             for (const ClusterCase& drawn : cases) {
                 run.Run(drawn);
             }

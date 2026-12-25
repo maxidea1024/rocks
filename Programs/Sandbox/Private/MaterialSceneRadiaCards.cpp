@@ -108,15 +108,6 @@ TexelCoverage CoverageOf(double outside, bool dilated) noexcept {
     return dilated && outside < 1.0 ? TexelCoverage::Filled : TexelCoverage::Empty;
 }
 
-struct TexelValue {
-    bool valid = false;
-    double depth = 0.0;
-    Vec3d color;
-    double normalX = 0.0;
-    double normalY = 0.0;
-    Vec3d emissive;
-};
-
 // 지수 5 bit, 가수 mantissaBits의 부호 없는 float다.
 double SmallFloat(uint32 bits, uint32 mantissaBits) noexcept {
     const uint32 mantissa = bits & ((1u << mantissaBits) - 1u);
@@ -125,28 +116,6 @@ double SmallFloat(uint32 bits, uint32 mantissaBits) noexcept {
     const double power =
         platform::PlatformMath::Pow(2.0, static_cast<double>(math::Max(exponent, 1u)) - 15.0);
     return (exponent != 0 ? 1.0 + fraction : fraction) * power;
-}
-
-TexelValue TexelAt(const RadiaCardSceneReadback& read, usize index) noexcept {
-    TexelValue result;
-    uint16 depth = 0;
-    platform::MemoryCopy(&depth, read.depth.Data() + index * sizeof(depth), sizeof(depth));
-    result.valid = depth != 65535;
-    result.depth = static_cast<double>(depth) / 65535.0;
-    const uint8* albedo = read.albedo.Data() + index * 4;
-    result.color = Vec3d(math::Square(static_cast<double>(albedo[0]) / 255.0),
-                         math::Square(static_cast<double>(albedo[1]) / 255.0),
-                         math::Square(static_cast<double>(albedo[2]) / 255.0));
-    const uint8* normal = read.normal.Data() + index * 2;
-    result.normalX = static_cast<double>(normal[0]) / 255.0 * 2.0 - 1.0;
-    result.normalY = static_cast<double>(normal[1]) / 255.0 * 2.0 - 1.0;
-    uint32 emissive = 0;
-    platform::MemoryCopy(&emissive, read.emissive.Data() + index * sizeof(emissive),
-                         sizeof(emissive));
-    result.emissive =
-        Vec3d(SmallFloat(emissive & 0x7FFu, 6), SmallFloat((emissive >> 11u) & 0x7FFu, 6),
-              SmallFloat(emissive >> 22u, 5));
-    return result;
 }
 
 double LargestDifference(const Vec3d& left, const Vec3d& right) noexcept {
@@ -264,7 +233,7 @@ void CompareCard(const render::RadiaScene& radia, const RadiaCardSceneReadback& 
                     continue;
                 }
 
-                const TexelValue value = TexelAt(
+                const RadiaCardTexelValue value = RadiaCardTexelAt(
                     read, static_cast<usize>(page.atlas.y + y) * read.size + page.atlas.x + x);
                 if (value.valid != (coverage != TexelCoverage::Empty)) {
                     ++out.wrongCoverage;
@@ -326,21 +295,48 @@ void CompareCard(const render::RadiaScene& radia, const RadiaCardSceneReadback& 
 
 } // namespace
 
-RadiaCardSceneCards::RadiaCardSceneCards() noexcept {
-    constexpr float Center = RadiaSceneCardFront - RadiaSceneCardDepthHalf;
+RadiaCardTexelValue RadiaCardTexelAt(const RadiaCardSceneReadback& read, usize index) noexcept {
+    RadiaCardTexelValue result;
+    uint16 depth = 0;
+    platform::MemoryCopy(&depth, read.depth.Data() + index * sizeof(depth), sizeof(depth));
+    result.valid = depth != 65535;
+    result.depth = static_cast<double>(depth) / 65535.0;
+    const uint8* albedo = read.albedo.Data() + index * 4;
+    result.color = Vec3d(math::Square(static_cast<double>(albedo[0]) / 255.0),
+                         math::Square(static_cast<double>(albedo[1]) / 255.0),
+                         math::Square(static_cast<double>(albedo[2]) / 255.0));
+    const uint8* normal = read.normal.Data() + index * 2;
+    result.normalX = static_cast<double>(normal[0]) / 255.0 * 2.0 - 1.0;
+    result.normalY = static_cast<double>(normal[1]) / 255.0 * 2.0 - 1.0;
+    uint32 emissive = 0;
+    platform::MemoryCopy(&emissive, read.emissive.Data() + index * sizeof(emissive),
+                         sizeof(emissive));
+    result.emissive =
+        Vec3d(SmallFloat(emissive & 0x7FFu, 6), SmallFloat((emissive >> 11u) & 0x7FFu, 6),
+              SmallFloat(emissive >> 22u, 5));
+    return result;
+}
+
+RadiaCardSceneCards::RadiaCardSceneCards() noexcept
+    : RadiaCardSceneCards(static_cast<float>(RadiaSceneCubeHalf), RadiaSceneCardHalf,
+                          RadiaSceneCardFront, RadiaSceneCardDepthHalf) {
+}
+
+RadiaCardSceneCards::RadiaCardSceneCards(float meshHalf, float cardHalf, float front,
+                                         float depthHalf) noexcept {
+    const float center = front - depthHalf;
     for (uint32 direction = 0; direction < render::RenderMeshCardDirections; ++direction) {
-        const float side = (direction & 1u) != 0 ? Center : -Center;
+        const float side = (direction & 1u) != 0 ? center : -center;
         render::RenderMeshCard& card = cards[direction];
         card.center = direction / 2 == 0   ? Vec3(side, 0.0f, 0.0f)
                       : direction / 2 == 1 ? Vec3(0.0f, side, 0.0f)
                                            : Vec3(0.0f, 0.0f, side);
-        card.halfExtent = Vec3(RadiaSceneCardHalf, RadiaSceneCardHalf, RadiaSceneCardDepthHalf);
+        card.halfExtent = Vec3(cardHalf, cardHalf, depthHalf);
         card.direction = direction;
     }
 
-    constexpr float Half = static_cast<float>(RadiaSceneCubeHalf);
-    desc.boundsMin = Vec3(-Half, -Half, -Half);
-    desc.boundsMax = Vec3(Half, Half, Half);
+    desc.boundsMin = Vec3(-meshHalf, -meshHalf, -meshHalf);
+    desc.boundsMax = Vec3(meshHalf, meshHalf, meshHalf);
     desc.cards = cards;
 }
 
