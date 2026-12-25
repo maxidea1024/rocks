@@ -1,8 +1,9 @@
 #pragma once
 
-#include <AssetRuntime/Tests/AssetTestSupport.h>
-#include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
-#include <AssetRuntime/Tests/ManagerTestSupport.h>
+#include "../../AssetRuntime/Tests/AssetTestSupport.h"
+#include "../../AssetRuntime/Tests/GateStreamedIoTestSupport.h"
+#include "../../AssetRuntime/Tests/ManagerTestSupport.h"
+
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <CoreTypeBindings/CoreValueTypes.generated.h>

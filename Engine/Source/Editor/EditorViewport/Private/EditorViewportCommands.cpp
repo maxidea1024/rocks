@@ -150,7 +150,7 @@ EditorViewportViewModeCommandOf(render::RenderViewMode mode) noexcept {
         }
     }
 
-    // 렌더러 보기 모드 여섯이 모두 테이블에 있다 — 여기 오지 않는다.
+    // 렌더러 보기 모드가 모두 테이블에 있다 — 여기 오지 않는다.
     return EditorViewportViewModeCommands[0];
 }
 

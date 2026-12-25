@@ -3,9 +3,9 @@
 // 셀의 몫을 가르는지 본다.
 #include "../../../Runtime/StaticLightingWorld/Tests/LevelLightingRegistryFixture.h"
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
-#include "../Private/LevelBakeDirectory.h"
 
 #include <Core/AtomicFileWrite.h>
+#include <Core/Text/StringBuilder.h>
 #include <Ignis/LightmapTexelMarkLoader.h>
 #include <IgnisCore/Lightmap/LightmapTexelMarkSetFile.h>
 
@@ -22,6 +22,11 @@ constexpr AssetId MainAsset{Guid{0x544558454c, 1}};
 constexpr AssetId OtherAsset{Guid{0x544558454c, 2}};
 constexpr uint32 AtlasWidth = 4;
 constexpr uint32 AtlasHeight = 2;
+
+// 굽기가 Level마다 쓰는 폴더다(Docs/Design/Ignis 14.16절).
+Result<String> LevelFolder(Allocator& allocator, StringView directory, AssetId level) noexcept {
+    return TryFormat(allocator, "{}/Ignis/{}", directory, level.value);
+}
 
 // atlas 하나(모두 mark)와 atlas에 자리가 없는 물체 하나(무효)의 파일을 쓴다. 쿠킹한 시험 자료에는
 // checksum이 없다.
@@ -42,7 +47,7 @@ bool WriteMarks(Allocator& allocator, StringView directory, AssetId level, Light
     unmapped.key = object;
     unmapped.invalidTexels = 1;
     Array<uint8> bytes(allocator);
-    auto folder = detail::LevelBakeDirectory(directory, level);
+    auto folder = LevelFolder(allocator, directory, level);
     return folder && set.atlases.TryPushBack(Move(atlas)) && set.objects.TryPushBack(unmapped) &&
            ignis::WriteLightmapTexelMarkSetFile(set, bytes) &&
            WriteFileAtomically(platform::PhysicalFileSystem(), allocator, folder.Value().View(),
@@ -171,7 +176,7 @@ TEST(LightmapTexelMarkLoader_TellsMissingFiles) {
     CHECK(marks.CountAtlases(LightmapTexelMark::Valid) == 2u);
 
     // 손상된 파일은 없는 것과 같이 다룬다.
-    auto folder = detail::LevelBakeDirectory(marks.project.Root(), OtherAsset);
+    auto folder = LevelFolder(marks.env.allocator, marks.project.Root(), OtherAsset);
     REQUIRE(static_cast<bool>(folder));
     const uint8 damaged[] = {'R', 'I', 'G', 'N', 0};
     REQUIRE(WriteFileAtomically(platform::PhysicalFileSystem(), marks.env.allocator,
