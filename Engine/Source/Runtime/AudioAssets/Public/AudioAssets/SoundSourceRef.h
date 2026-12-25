@@ -126,6 +126,10 @@ struct SoundAttenuation {
     MixBusSendValue busSends[MaxMixBusSends];
 };
 
+// 감쇠 스냅숏의 공유 참조다(재생 단위 감쇠 — 3.63.5절, AttenuationSettings::MakeRef가 만든다). 제어
+// pipe가 마지막 참조를 놓을 수 있으므로 스레드 안전한 allocator에 만든다.
+using SoundAttenuationRef = SharedPtr<const SoundAttenuation>;
+
 // 재생의 리버브 send 양(3.48.1절 — UE SoundWave.cpp 3897–3921)이다. attenuation이 있으면 그
 // 방법(enableReverbSend 거짓이면 0), 없으면 Manual = default2DAmount. distance는 리스너 거리(cm)다.
 // 결과는 [0, 1]이다.
