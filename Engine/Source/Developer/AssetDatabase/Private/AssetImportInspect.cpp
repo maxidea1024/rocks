@@ -133,6 +133,10 @@ Result<void> AddNumbered(Array<AssetImportNumberedFile>& out, int32 number,
 
 namespace asset_database_detail {
 
+StringView NumberedFileStem(StringView name) noexcept {
+    return SplitNumberedName(name).stem;
+}
+
 Result<int32> FindNumberedFiles(platform::FileSystem& files, StringView path,
                                 Array<AssetImportNumberedFile>& out) noexcept {
     using Out = Result<int32>;

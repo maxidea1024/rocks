@@ -23,6 +23,10 @@ namespace asset_database_detail {
 Result<int32> FindNumberedFiles(platform::FileSystem& files, StringView path,
                                 Array<AssetImportNumberedFile>& out) noexcept;
 
+// 파일 이름에서 확장자와 끝 번호를 뗀 줄기다(`Smoke_0012.vdb` → `Smoke_`). 번호가 없으면 확장자만
+// 뗀다. name을 가리킨다.
+StringView NumberedFileStem(StringView name) noexcept;
+
 // 임포터의 Inspect를 부르는 한 자리다(새 임포트·재임포트·FindImporter·ReadImportFile이 같은 입력을
 // 주게 — 7.1절 28 A2m 2항). bytes는 하나씩 읽는 임포터면 비운다. 답의 역할이 겹치면
 // InvalidArgument다. 성공하면 주 원본의 번호(번호를 찾지 않는 임포터면 NoImportSourceNumber)를

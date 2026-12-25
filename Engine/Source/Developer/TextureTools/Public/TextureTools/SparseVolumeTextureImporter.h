@@ -45,6 +45,14 @@ public:
     Result<void> Inspect(const AssetImportSource& source,
                          AssetImportInspection& out) noexcept override;
 
+    // 임포트 창의 내용이다(48.11절 8 — UE SOpenVDBImportWindow): 속성마다 형식과 성분 네 칸, 파일의
+    // grid 표. 처음 값은 자동 배정이다. 오류: grid가 하나도 없음 NotFound, 읽을 수 있는 grid가
+    // 없거나 지원하지 않는 판 Unsupported, 손상 CorruptData, 너무 많은 grid CapacityExceeded, 할당
+    // 실패.
+    Result<void> PreviewOptions(const AssetImportSource& source,
+                                AssetImportOptionPreview& out) noexcept override;
+    Text OptionsHeading() const noexcept override;
+
     // 실패 진단(detail = 원본 번호): 손상·프레임끼리 맞지 않음·데이터 없음·너무 큰 볼륨
     // InvalidSource, 읽을 수 있는 grid가 없거나 지원하지 않는 판 UnsupportedSourceFormat, 옵션의
     // 이름이 파일에 없음 InvalidImportOption(detail = 칸 번호, A.x가 0). 까닭은 로그에 적는다.

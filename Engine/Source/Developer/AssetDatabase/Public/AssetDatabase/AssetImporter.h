@@ -11,6 +11,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Localization/Text.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
@@ -96,6 +97,16 @@ struct AssetImporterInfo {
     // AssetImportContext::ReadSource로 읽는다. 원본의 합 상한(MaxImportTotalSourceBytes)이 없고,
     // 모든 원본을 한 번은 읽어야 한다. Inspect도 주 원본의 byte를 받지 않는다.
     bool readsSourcesOnDemand = false;
+    // 이어지는 번호의 파일들을 에셋 하나로 묶는 짝 임포터의 이름이다(Docs/Design/AssetSystem 7.1절
+    // 29). 임포트 창이 "Import Sequence" 확인란으로 둘을 오간다. optionsType이 같아야 짝이 된다.
+    // 비면 짝이 없다. findsNumberedFiles가 참이어야 한다(아니면 등록 InvalidArgument).
+    StringView sequenceImporter{};
+    // 가져오기 전에 고를 것을 답하는지다(PreviewOptions — 참이면 에디터가 임포트 창을 띄운다).
+    // optionsType이 있어야 한다(아니면 등록 InvalidArgument).
+    bool previewsOptions = false;
+    // Import가 AssetImportContext::ReportProgress로 진행을 알리고 취소를 받는지다. 에디터는 파일이
+    // 하나여도 취소 단추를 보인다(UE UFactory::CanImportBeCanceled).
+    bool reportsProgress = false;
     // 원본 수 상한이다(1–MaxImportSources, 고정 역할 수 이상 — 아니면 등록 InvalidArgument).
     usize maxSources = DefaultImporterSources;
     // 원본 하나의 byte 상한이다(1 이상). MaxImportSourceBytes보다 크게(MaxImportOnDemandSourceBytes
@@ -181,6 +192,9 @@ struct ROCKS_ASSETDATABASE_API AssetImportInspection {
     StringView importer{};
     Array<AssetImportFoundSource> sources;
 };
+
+// 임포트 창의 내용이다(AssetDatabase/AssetImportPreview.h).
+struct AssetImportOptionPreview;
 
 // 임포터가 받는 문맥이다(서비스가 구현한다 — AssetService::Import·Reimport). 소유 스레드에서
 // Import 호출 동안만 쓴다.
@@ -344,6 +358,48 @@ public:
         (void)out;
         return Result<void>::Success();
     }
+
+    // 임포트 창의 내용을 원본 하나(byte 포함)로 채운다(Info()의 previewsOptions가 참일 때만 불린다
+    // — Docs/Design/AssetSystem 7.1절 29). 처음 값은 옵션 없이 가져올 때와 같은 결과를 내야 한다.
+    // 오류: 이 파일에 고를 것이 없음 NotFound(이어지는 번호의 다음 파일로 다시 부른다), 지원하지
+    // 않는 형식 Unsupported, 손상 CorruptData, 할당 실패. 까닭은 임포터가 로그에 적는다.
+    //
+    // 사용 예(칸 하나):
+    //   AssetImportChoiceList layers(allocator);  // 후보를 채운다
+    //   out.choiceLists.TryPushBack(Move(layers));
+    //   out.groups.TryPushBack(AssetImportOptionGroup{Loc("My.Source", "Source"), 0, 1});
+    //   return out.AddRow("layer", Loc("My.Layer", "Layer"), 0, 0, true);
+    virtual Result<void> PreviewOptions(const AssetImportSource& source,
+                                        AssetImportOptionPreview& out) noexcept {
+        (void)source;
+        (void)out;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 임포트 창의 머리 줄이다(무엇을 가져오는지 — "Import OpenVDB animation"). 확인란으로 짝
+    // 임포터를 고르면 창은 그 임포터의 것을 보인다. 기본은 빈 글이다.
+    virtual Text OptionsHeading() const noexcept {
+        return {};
+    }
+};
+
+// 파일 하나를 무엇으로 가져올지다(AssetService::PreviewImport — Docs/Design/AssetSystem 7.1절 29).
+struct AssetImportPreview {
+    explicit AssetImportPreview(Allocator& allocator) noexcept : numberedFiles(allocator) {
+    }
+
+    AssetImportPreview(AssetImportPreview&&) noexcept = default;
+    AssetImportPreview& operator=(AssetImportPreview&&) noexcept = default;
+
+    // 이름 없이 임포트하면 맡을 임포터다.
+    AssetImporter* importer = nullptr;
+    // 하나로 가져오는 임포터와 이어지는 번호의 파일들을 묶는 임포터다. 짝이 없으면 둘 다 null이다.
+    AssetImporter* single = nullptr;
+    AssetImporter* sequence = nullptr;
+    // 이어지는 번호의 파일들이다(번호 순, 원본 포함). 번호를 찾지 않는 임포터면 비어 있다.
+    Array<AssetImportNumberedFile> numberedFiles;
+    // 파일 이름에서 확장자와 끝 번호를 뗀 줄기다. 물은 경로를 가리킨다.
+    StringView numberedStem{};
 };
 
 class AssetImporterTable;

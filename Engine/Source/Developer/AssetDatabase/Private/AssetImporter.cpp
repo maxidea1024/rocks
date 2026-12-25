@@ -197,7 +197,9 @@ Result<void> AssetImporterTable::Validate(const AssetImporterInfo& info, Entry& 
     // 임포터만 받는다(7.1절 28 A2m).
     const uint64 sourceBytesLimit =
         info.readsSourcesOnDemand ? MaxImportOnDemandSourceBytes : MaxImportSourceBytes;
-    if ((info.findsNumberedFiles && !info.inspectsSource) || info.maxSources == 0 ||
+    if ((info.findsNumberedFiles && !info.inspectsSource) ||
+        (!info.sequenceImporter.IsEmpty() && !info.findsNumberedFiles) ||
+        (info.previewsOptions && info.optionsType == TypeId{}) || info.maxSources == 0 ||
         info.maxSources > MaxImportSources || info.maxSourceBytes == 0 ||
         info.maxSourceBytes > sourceBytesLimit) {
         return invalid();

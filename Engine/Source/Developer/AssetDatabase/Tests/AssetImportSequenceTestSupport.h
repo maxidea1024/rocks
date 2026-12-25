@@ -2,6 +2,7 @@
 
 #include "AssetImportSceneTestSupport.h"
 
+#include <AssetDatabase/AssetImportPreview.h>
 #include <AssetDatabase/ImportRecord.h>
 
 // 번호 붙은 파일을 하나씩 읽는 시험 임포터와 장면이다(Docs/Design/AssetSystem 7.1절 28 A2m —
@@ -86,6 +87,11 @@ public:
 
     Result<void> Import(AssetImportContext& context) noexcept override {
         ++calls;
+        if (context.Options() != nullptr) {
+            lastScale =
+                static_cast<const asset_fixture::TestImportOptions*>(context.Options())->scale;
+        }
+
         const usize count = context.Sources().Size();
         lastSources = count;
         int64 total = 0;
@@ -155,8 +161,75 @@ public:
                              : Result<void>::Success();
     }
 
+    // `layers=<이름>,<이름>`이 있으면 이름마다 후보 하나를 준다. 첫 후보는 빈 값이고 처음 값은 첫
+    // 이름이다. `layers`가 없으면 고를 것이 없다. `error=<이름>`은 그 오류다.
+    Result<void> PreviewOptions(const AssetImportSource& source,
+                                AssetImportOptionPreview& out) noexcept override {
+        ++previews;
+        lastPreviewNumber = source.number;
+        CHECK(!source.bytes.IsEmpty());
+        StringView text;
+        if (FindLine(source.bytes, "error", text)) {
+            return Result<void>::Failure(text == "unsupported" ? ErrorCode::Unsupported
+                                                               : ErrorCode::CorruptData);
+        }
+
+        if (!FindLine(source.bytes, "layers", text)) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        Allocator& allocator = out.rows.GetAllocator();
+        AssetImportChoiceList layers(allocator);
+        AssetImportChoice none(allocator);
+        if (auto added = layers.choices.TryPushBack(rocks::Move(none)); !added) {
+            return added;
+        }
+
+        while (!text.IsEmpty()) {
+            usize end = 0;
+            while (end < text.ByteCount() && text.Data()[end] != ',') {
+                ++end;
+            }
+
+            AssetImportChoice layer(allocator);
+            if (auto named = layer.value.TryAssign(text.SliceBytes(0, end)); !named) {
+                return named;
+            }
+
+            layer.label = Text::FromValue(layer.value.View());
+            if (auto added = layers.choices.TryPushBack(rocks::Move(layer)); !added) {
+                return added;
+            }
+
+            const usize next = end < text.ByteCount() ? end + 1 : end;
+            text = text.SliceBytes(next, text.ByteCount() - next);
+        }
+
+        if (auto added = out.choiceLists.TryPushBack(rocks::Move(layers)); !added) {
+            return added;
+        }
+
+        AssetImportOptionGroup group;
+        group.rowCount = brokenPreview ? 3 : 2;
+        if (auto added = out.groups.TryPushBack(rocks::Move(group)); !added) {
+            return added;
+        }
+
+        if (auto added = out.AddRow("scale", {}, 0, 1, true); !added) {
+            return added;
+        }
+
+        return out.AddRow("failAt", {}, 0, 0, false);
+    }
+
     AssetImporterInfo info_;
+    uint32 previews = 0;
+    int32 lastPreviewNumber = 0;
+    // 칸보다 긴 묶음을 답한다(계약 위반).
+    bool brokenPreview = false;
     uint32 calls = 0;
+    // 마지막 Import가 받은 옵션의 값이다.
+    int32 lastScale = 0;
     uint32 inspections = 0;
     // 마지막 Inspect가 받은 것이다.
     bool lastCanChoose = false;

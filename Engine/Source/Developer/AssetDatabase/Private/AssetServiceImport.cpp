@@ -2368,38 +2368,6 @@ Result<void> AssetService::PrepareImport(ImportRun& run, AssetDiagnostic* failur
     return InspectSources(run, sources, member.importer.IsEmpty(), failure);
 }
 
-AssetImporter* AssetService::FindImporter(StringView sourceFile) noexcept {
-    auto extension = Path::Extension(sourceFile);
-    if (!initialized_ || importers_ == nullptr || !extension) {
-        return nullptr;
-    }
-
-    AssetImporter* found = importers_->FindByExtension(extension.Value());
-    if (found == nullptr || !found->Info().inspectsSource) {
-        return found;
-    }
-
-    // 새 임포트와 같은 입력이다(7.1절 28 A2m 2항 — 판정한 임포터가 실제로 가져온다).
-    const AssetImporterInfo& info = found->Info();
-    Array<uint8> bytes(*allocator_);
-    ContentHash digest{};
-    if (!info.readsSourcesOnDemand &&
-        !ReadImportSource(*files_, sourceFile, bytes, digest, info.maxSourceBytes)) {
-        return found;
-    }
-
-    AssetImportInspection inspection(*allocator_);
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
-    if (auto inspected = asset_database_detail::InspectImportSource(
-            *files_, *found, sourceFile, bytes.View(), true, inspection, code);
-        !inspected || inspection.importer.IsEmpty()) {
-        return found;
-    }
-
-    AssetImporter* chosen = importers_->FindByName(inspection.importer);
-    return chosen != nullptr ? chosen : found;
-}
-
 Result<void> AssetService::InspectSources(ImportRun& run, Span<const AssetImportSourceInput> given,
                                           bool chooseImporter, AssetDiagnostic* failure) noexcept {
     Allocator& allocator = *allocator_;

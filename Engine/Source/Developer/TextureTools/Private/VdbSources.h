@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
 #include <GraphicsTypes/SparseVolumeTextureFormat.h>
 #include <Texture/SparseVolumeTextureImportOptions.h>
 #include <VdbCodec/VdbFile.h>
@@ -16,6 +17,10 @@ namespace rocks::vdb_import {
 inline constexpr usize ComponentSlots = 4;
 inline constexpr usize SlotCount = usize(graphics::SparseVolumeAttributeCount) * ComponentSlots;
 inline constexpr usize NoSource = ~usize{0};
+// 칸 번호의 옵션 경로다.
+inline constexpr StringView SlotOptionNames[SlotCount] = {
+    "attributesA.x", "attributesA.y", "attributesA.z", "attributesA.w",
+    "attributesB.x", "attributesB.y", "attributesB.z", "attributesB.w"};
 
 // 고를 수 있는 소스 하나(grid의 성분 하나)다.
 struct Source {
@@ -43,6 +48,9 @@ struct Assignment {
                               NoSource, NoSource, NoSource, NoSource};
     graphics::PixelFormat formats[graphics::SparseVolumeAttributeCount] = {
         graphics::PixelFormat::Unknown, graphics::PixelFormat::Unknown};
+    // formats를 정한 옵션 값이다(칸이 빈 속성은 기본값 그대로다).
+    SparseVolumeImportFormat importFormats[graphics::SparseVolumeAttributeCount] = {
+        SparseVolumeImportFormat::Float16, SparseVolumeImportFormat::Float16};
     // 자동 배정에서 칸이 모자라 버린 소스 수다.
     usize ignored = 0;
 };

@@ -14,9 +14,9 @@ constexpr StringView DensitySourceName = "density";
 constexpr StringView ComponentSuffixes[ComponentSlots] = {".X", ".Y", ".Z", ".W"};
 constexpr usize NameBuilderBytes = 128;
 
-// 채운 마지막 칸까지의 성분 수에 맞는 형식이다(3은 4로 올린다). 채운 칸이 없으면 Unknown이다.
-graphics::PixelFormat AttributeFormat(const Assignment& assignment, usize attribute,
-                                      SparseVolumeImportFormat format) noexcept {
+// 속성의 형식을 정한다: 채운 마지막 칸까지의 성분 수에 맞춘다(3은 4로 올린다). 채운 칸이 없으면
+// 그대로 둔다(Unknown).
+void SetFormat(Assignment& assignment, usize attribute, SparseVolumeImportFormat format) noexcept {
     using graphics::PixelFormat;
     constexpr PixelFormat Formats[3][3] = {
         {PixelFormat::R8Unorm, PixelFormat::RG8Unorm, PixelFormat::RGBA8Unorm},
@@ -30,7 +30,7 @@ graphics::PixelFormat AttributeFormat(const Assignment& assignment, usize attrib
     }
 
     if (count == 0) {
-        return PixelFormat::Unknown;
+        return;
     }
 
     usize row = 1;
@@ -40,7 +40,8 @@ graphics::PixelFormat AttributeFormat(const Assignment& assignment, usize attrib
         row = 2;
     }
 
-    return Formats[row][count > 2 ? 2 : count - 1];
+    assignment.formats[attribute] = Formats[row][count > 2 ? 2 : count - 1];
+    assignment.importFormats[attribute] = format;
 }
 
 Assignment AssignAutomatically(Span<const Source> sources) noexcept {
@@ -62,8 +63,8 @@ Assignment AssignAutomatically(Span<const Source> sources) noexcept {
             }
         }
 
-        out.formats[0] = AttributeFormat(out, 0, SparseVolumeImportFormat::Unorm8);
-        out.formats[1] = AttributeFormat(out, 1, SparseVolumeImportFormat::Float16);
+        SetFormat(out, 0, SparseVolumeImportFormat::Unorm8);
+        SetFormat(out, 1, SparseVolumeImportFormat::Float16);
         return out;
     }
 
@@ -72,8 +73,8 @@ Assignment AssignAutomatically(Span<const Source> sources) noexcept {
     }
 
     out.ignored = sources.Size() > SlotCount ? sources.Size() - SlotCount : 0;
-    out.formats[0] = AttributeFormat(out, 0, SparseVolumeImportFormat::Float16);
-    out.formats[1] = AttributeFormat(out, 1, SparseVolumeImportFormat::Float16);
+    SetFormat(out, 0, SparseVolumeImportFormat::Float16);
+    SetFormat(out, 1, SparseVolumeImportFormat::Float16);
     return out;
 }
 
@@ -188,8 +189,8 @@ Result<Assignment> AssignSources(Span<const Source> sources,
         return Result<Assignment>::Success(AssignAutomatically(sources));
     }
 
-    out.formats[0] = AttributeFormat(out, 0, options->attributesA.format);
-    out.formats[1] = AttributeFormat(out, 1, options->attributesB.format);
+    SetFormat(out, 0, options->attributesA.format);
+    SetFormat(out, 1, options->attributesB.format);
     return Result<Assignment>::Success(out);
 }
 

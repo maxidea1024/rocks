@@ -20,6 +20,7 @@ namespace {
 
 using vdb_import::NoSource;
 using vdb_import::SlotCount;
+using vdb_import::SlotOptionNames;
 
 constexpr LogCategory LogSparseVolumeImport{"SparseVolumeImport"};
 constexpr Guid SparseVolumeImporterIds[2] = {Guid{0x5d2e8a71c4f64b39ull, 0xa1c70e5b93d84f01ull},
@@ -36,10 +37,6 @@ constexpr int64 MaxVolumeAxisVoxels =
 constexpr uint64 ImportPasses = 2;
 // 이름을 고를 때 로그에 적는 수의 상한이다.
 constexpr usize MaxListedSources = 32;
-// 칸 번호의 옵션 이름이다(로그에 쓴다).
-constexpr StringView SlotOptionNames[SlotCount] = {
-    "attributesA.x", "attributesA.y", "attributesA.z", "attributesA.w",
-    "attributesB.x", "attributesB.y", "attributesB.z", "attributesB.w"};
 
 // 볼륨 범위 한쪽 끝을 정한 곳이다(너무 큰 볼륨의 로그에 쓴다).
 struct VolumeEdge {
@@ -778,6 +775,9 @@ SparseVolumeTextureImporter::SparseVolumeTextureImporter(SparseVolumeImportKind 
     info_.findsNumberedFiles = true;
     info_.readsSourcesOnDemand = true;
     info_.maxSourceBytes = MaxImportOnDemandSourceBytes;
+    info_.sequenceImporter = sequence ? StringView() : SparseVolumeSequenceImporterName;
+    info_.previewsOptions = true;
+    info_.reportsProgress = true;
 }
 
 Result<void> SparseVolumeTextureImporter::Inspect(const AssetImportSource& source,
