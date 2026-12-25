@@ -557,6 +557,7 @@ bool FillLampTable(AssetEnv& env, const LightBakeKey& key, LightingValidityTable
     return !handle.IsNull() &&
            asset_test::WithBorrow<LevelLightingData>(
                registry, handle, [&](LevelLightingData& value) noexcept {
+                   value.publishId = LitPublishId(LitAId);
                    auto volume = value.volumes.TryEmplaceBack(env.allocator);
                    LightBakeLightEntry light;
                    light.key = key;

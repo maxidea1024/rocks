@@ -75,10 +75,11 @@ Result<void> LevelLightingRegistry::UpdateValidity() noexcept {
     validitySerial_ = serial;
     validityRevision_ = revision;
     levelsChanged_ = false;
-    if (reset) {
+    // 광원 답은 지난 자료를 무효로 본 것과 함께 바뀌어야 한다. 표지가 바뀌면 모두 다시 본다.
+    if (const bool outdatedChanged = UpdateOutdated(provider); reset || outdatedChanged) {
         for (usize index = 0; index < data_.Size(); ++index) {
             LevelData& data = *data_[index];
-            for (LightAnswer& answer : data.lightAnswers) {
+            for (LightAnswer& answer : data.tables.lightAnswers) {
                 answer = LightAnswer::Unknown;
             }
 
@@ -94,6 +95,44 @@ Result<void> LevelLightingRegistry::UpdateValidity() noexcept {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+
+bool LevelLightingRegistry::UpdateOutdated(LightingValidityProvider* provider) noexcept {
+    bool changed = false;
+    for (usize index = 0; index < data_.Size(); ++index) {
+        LevelData& data = *data_[index];
+        if (data.state != DataState::Registered || data.part != nullptr) {
+            continue;
+        }
+
+        const LightingValidityTable* table =
+            provider != nullptr ? provider->FindTable(data.asset) : nullptr;
+        bool isOutdated = data.isOutdated && provider != nullptr;
+        // 테이블을 다시 읽는 동안은 앞의 답을 둔다. 지문 정의 버전이 달라도 견준다.
+        if (table != nullptr) {
+            isOutdated = !(table->PublishId() == data.tables.publishId);
+        }
+
+        if (isOutdated != data.isOutdated) {
+            data.isOutdated = isOutdated;
+            data.outdatedUpdates = 0;
+            changed = true;
+        }
+
+        if (!isOutdated || data.outdatedUpdates > MaxOutdatedUpdates) {
+            continue;
+        }
+
+        if (++data.outdatedUpdates > MaxOutdatedUpdates) {
+            Log::Warning(LogLevelLightingRegistry,
+                         "The newly baked version of lighting data {Asset} of level {Level} did "
+                         "not arrive after {Updates} updates; the level is drawn unbuilt until "
+                         "it does",
+                         data.asset.value, data.levelAsset.value, MaxOutdatedUpdates);
+        }
+    }
+
+    return changed;
+}
 
 const LightingValidityTable*
 LevelLightingRegistry::FindUsableTable(LightingValidityProvider& provider,
@@ -191,7 +230,7 @@ LevelLightingRegistry::JudgeLight(LightingValidityProvider& provider, const Leve
 
 bool LevelLightingRegistry::IsLightEntryValid(LightingValidityProvider& provider, LevelData& data,
                                               usize light) noexcept {
-    LightAnswer& answer = data.lightAnswers[light];
+    LightAnswer& answer = data.tables.lightAnswers[light];
     if (answer == LightAnswer::Unknown) {
         answer = JudgeLight(provider, data, light);
     }
@@ -217,6 +256,10 @@ bool LevelLightingRegistry::IsRelevantLightValid(LightingValidityProvider& provi
     // 줄의 순서는 14.9.10절 "관련 광원 판정" 표와 같다.
     if (const LightBakeLightFound found = FindLight(light); found.IsFound()) {
         LevelData& data = *FindData(found.level);
+        if (data.isOutdated) {
+            return false;
+        }
+
         return IsLightEntryValid(provider, data,
                                  static_cast<usize>(found.entry - data.Lights().Data()));
     }
@@ -293,8 +336,8 @@ void LevelLightingRegistry::UpdateLightAnswers(LightingValidityProvider& provide
             continue;
         }
 
-        for (usize light = 0; light < data.lightAnswers.Size(); ++light) {
-            LightAnswer& answer = data.lightAnswers[light];
+        for (usize light = 0; light < data.tables.lightAnswers.Size(); ++light) {
+            LightAnswer& answer = data.tables.lightAnswers[light];
             // 모름은 아무도 묻지 않았거나 유효로 답한 것이다.
             if (answer == LightAnswer::Unknown) {
                 continue;

@@ -8,7 +8,7 @@
 #include "LevelLightingCopy.h"
 #include "LevelLightingRegistryInternal.h"
 
-// 등록부가 조명 자료를 읽고 올리는 부분이다(Docs/Design/Ignis 14.6.8·14.16.3절).
+// 등록부가 조명 자료를 읽고 올리고 새 판으로 바꾸는 부분이다(Docs/Design/Ignis 14.6.8·14.16.3절).
 namespace rocks {
 
 namespace {
@@ -32,19 +32,8 @@ void LevelLightingRegistry::Start(LevelData& data) noexcept {
         return;
     }
 
-    // 다시 구운 뒤 옛 판이 내려가기를 기다리는 곳이 있으면 상주한 것은 옛 판이다.
-    const auto replacing = manager_->IsReplacementPending(data.asset);
-    if (!replacing) {
-        Drop(data, replacing.Error());
-        return;
-    }
-
-    if (data.needsFresh || replacing.Value()) {
-        StartFresh(data);
-        return;
-    }
-
-    // 게임 편입은 로더가 미리 읽어 상주다(14.6.7절). 형은 Register가 본다.
+    data.watch.Note(*manager_, data.asset);
+    // 게임 편입은 로더가 미리 읽어 상주다(14.6.7절). 형은 Read가 본다.
     auto resident = manager_->AcquireResidentLease(data.asset);
     if (resident) {
         Register(data, Move(resident.Value()));
@@ -56,146 +45,161 @@ void LevelLightingRegistry::Start(LevelData& data) noexcept {
         return;
     }
 
-    Request(data);
+    if (auto requested = Request(data, data.ticket, data.serial); !requested) {
+        Drop(data, requested.Error());
+        return;
+    }
+
+    data.state = DataState::Requested;
 }
 
-void LevelLightingRegistry::StartFresh(LevelData& data) noexcept {
-    if (manager_ == nullptr) {
-        data.state = DataState::Unbound;
-        data.needsFresh = true;
-        return;
-    }
-
-    const auto held = FindHeldAsset(data);
-    if (!held) {
-        Drop(data, held.Error());
-        return;
-    }
-
-    if (held.Value().IsNull()) {
-        data.staleTextures.Clear();
-        Request(data);
-        return;
-    }
-
-    data.serial = nextSerial_++;
-    auto callback = AssetReplaceableCallback::TryCreate(
-        allocator_, [inbox = inbox_, level = data.level, serial = data.serial]() noexcept {
-            if (inbox->owner != nullptr) {
-                inbox->owner->OnReplaceable(level, serial);
-            }
-        });
-    if (!callback) {
-        Drop(data, callback.Error());
-        return;
-    }
-
-    if (auto waiting = manager_->NotifyWhenReplaceable(held.Value(), Move(callback.Value()));
-        !waiting) {
-        Drop(data, waiting.Error());
-        return;
-    }
-
-    data.state = DataState::Draining;
-    ++stats_.draining;
-}
-
-void LevelLightingRegistry::OnReplaceable(ObjectHandle level, uint64 serial) noexcept {
-    // 기다리는 동안 Level이 내려갔거나 또 바뀌었다.
-    LevelData* data = FindData(level);
-    if (data == nullptr || data->serial != serial || data->state != DataState::Draining) {
-        ++stats_.staleNotices;
-        return;
-    }
-
-    --stats_.draining;
-    data->state = DataState::Unbound;
-    // 남은 옛 텍스처가 있으면 이어서 기다린다.
-    StartFresh(*data);
-}
-
-Result<AssetId> LevelLightingRegistry::FindHeldAsset(const LevelData& data) const noexcept {
-    const auto replaceable = manager_->IsReplaceable(data.asset);
-    if (!replaceable) {
-        return Result<AssetId>::Failure(replaceable.Error());
-    }
-
-    if (!replaceable.Value()) {
-        return Result<AssetId>::Success(data.asset);
-    }
-
-    for (const AssetId& texture : data.staleTextures) {
-        const auto free = manager_->IsReplaceable(texture);
-        if (!free) {
-            return Result<AssetId>::Failure(free.Error());
-        }
-
-        if (!free.Value()) {
-            return Result<AssetId>::Success(texture);
-        }
-    }
-
-    return Result<AssetId>::Success(AssetId{});
-}
-
-bool LevelLightingRegistry::CollectStaleTextures(const LevelData& data,
-                                                 Array<AssetId>& out) noexcept {
-    // 앞선 다시 굽기를 아직 기다리는 중이면 그 목록도 이어받는다.
-    if (!out.TryAppend(data.staleTextures.View())) {
-        return false;
-    }
-
-    for (const LightingAtlasTextures& atlas : data.atlases) {
-        const AssetId textures[] = {atlas.hqCoefficients, atlas.lqCoefficients, atlas.skyOcclusion,
-                                    atlas.staticShadow};
-        for (const AssetId& texture : textures) {
-            if (!texture.IsNull() && !out.TryPushBack(texture)) {
-                return false;
-            }
-        }
-    }
-
-    return true;
-}
-
-void LevelLightingRegistry::Request(LevelData& data) noexcept {
+Result<void> LevelLightingRegistry::Request(const LevelData& data, LoadTicket& ticket,
+                                            uint64& serial) noexcept {
+    // 앞 티켓의 늦은 통지(Cancelled)는 순번이 달라 버려진다.
+    ticket = LoadTicket();
+    serial = 0;
     AssetRequest request;
     request.id = data.asset;
     request.expectedType = GeneratedType<LevelLightingData>::Id();
-    auto ticket = manager_->RequestAsset(request);
-    if (!ticket) {
-        Drop(data, ticket.Error());
-        return;
+    auto requested = manager_->RequestAsset(request);
+    if (!requested) {
+        return Result<void>::Failure(requested.Error());
     }
 
-    data.serial = nextSerial_++;
-    data.ticket = Move(ticket.Value());
-    data.state = DataState::Requested;
-    const ObjectHandle level = data.level;
-    const uint64 serial = data.serial;
+    const uint64 next = nextSerial_++;
     auto callback = AssetReadyCallback::TryCreate(
-        allocator_,
-        [inbox = inbox_, level, serial](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
+        allocator_, [inbox = inbox_, level = data.level, next](Result<AssetLease> lease,
+                                                               const AssetDiagnostic&) noexcept {
             // 등록부가 사라진 뒤(World 종료)면 받은 lease를 놓기만 한다.
             if (inbox->owner != nullptr) {
-                inbox->owner->OnReady(level, serial, Move(lease));
+                inbox->owner->OnReady(level, next, Move(lease));
             }
         });
     if (!callback) {
-        data.ticket = LoadTicket();
-        Drop(data, callback.Error());
-        return;
+        return Result<void>::Failure(callback.Error());
     }
 
     // 등록이 실패하면 callback은 등록되지 않으므로 티켓을 놓아도 늦은 통지가 없다.
-    if (auto registered = manager_->OnReady(data.ticket, TaskLane::Game, Move(callback.Value()));
+    if (auto registered =
+            manager_->OnReady(requested.Value(), TaskLane::Game, Move(callback.Value()));
         !registered) {
-        data.ticket = LoadTicket();
-        Drop(data, registered.Error());
+        return registered;
+    }
+
+    ticket = Move(requested.Value());
+    serial = next;
+    return Result<void>::Success();
+}
+
+void LevelLightingRegistry::RequestChangedData() noexcept {
+    if (closed_ || notifying_ || manager_ == nullptr || manager_->CompletedRefreshes() == 0) {
+        return;
+    }
+
+    // 올리면 그 자료가 배열 끝으로 가므로 handle로 다시 찾는다.
+    Array<ObjectHandle> changed(allocator_);
+    for (usize index = 0; index < data_.Size(); ++index) {
+        // 담지 못한 자료는 다음 프레임에 다시 본다.
+        if (NeedsNewVersion(*data_[index]) && !changed.TryPushBack(data_[index]->level)) {
+            break;
+        }
+    }
+
+    for (const ObjectHandle level : changed) {
+        LevelData* data = FindData(level);
+        if (data == nullptr || !NeedsNewVersion(*data)) {
+            continue;
+        }
+
+        if (data->state == DataState::Requested) {
+            // 첫 읽기가 끝나기 전에 바뀌었다. 올린 것이 없으므로 처음부터 다시 읽는다.
+            Start(*data);
+        } else {
+            RequestNext(*data);
+        }
     }
 }
 
-void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept {
+bool LevelLightingRegistry::NeedsNewVersion(const LevelData& data) const noexcept {
+    // 쿠킹한 몫은 바뀌지 않고, 묶이지 않은 자료는 묶일 때 읽는다.
+    if (data.part != nullptr || data.state == DataState::Unbound) {
+        return false;
+    }
+
+    const bool failed =
+        data.nextSerial == 0 && (data.state == DataState::Failed || data.nextFailed);
+    return data.watch.NeedsRequest(*manager_, data.asset, failed);
+}
+
+void LevelLightingRegistry::RequestNext(LevelData& data) noexcept {
+    data.watch.Note(*manager_, data.asset);
+    data.nextTicket = LoadTicket();
+    data.nextSerial = 0;
+    // 다른 곳이 먼저 읽어 두었으면 바로 바꾼다.
+    auto resident = manager_->AcquireResidentLease(data.asset);
+    if (resident) {
+        Replace(data, Move(resident.Value()));
+        return;
+    }
+
+    if (resident.Error() != ErrorCode::NotReady) {
+        FailNext(data, resident.Error());
+        return;
+    }
+
+    if (auto requested = Request(data, data.nextTicket, data.nextSerial); !requested) {
+        FailNext(data, requested.Error());
+    }
+}
+
+void LevelLightingRegistry::Replace(LevelData& data, AssetLease lease) noexcept {
+    LightingTables tables(allocator_);
+    if (auto read = Read(lease, tables); !read) {
+        FailNext(data, read.Error());
+        return;
+    }
+
+    if (data.state == DataState::Registered) {
+        // 같은 게시의 자료면 텍스처만 다시 저장한 것이다. 텍스처의 새 판은 장면 연결이 바꾼다.
+        if (!(tables.publishId == Guid{}) && tables.publishId == data.tables.publishId) {
+            data.nextFailed = false;
+            data.lastError = ErrorCode::None;
+            data.lease = Move(lease);
+            return;
+        }
+
+        RaiseRevision(data);
+        Notify(data.level, LevelLightingChange::Unregistering);
+        NotifyInstanceLevels(LevelLightingChange::Unregistering);
+        --stats_.registered;
+    }
+
+    Publish(data, Move(tables), Move(lease));
+}
+
+void LevelLightingRegistry::FailNext(LevelData& data, ErrorCode error) noexcept {
+    // 실패한 자료는 어느 에셋이든 바뀔 때마다 다시 요청하므로, 같은 까닭을 되풀이해 알리지 않는다.
+    const bool isKnown = data.lastError == error;
+    data.nextFailed = true;
+    data.lastError = error;
+    if (isKnown) {
+        return;
+    }
+
+    ++stats_.failed;
+    if (data.state == DataState::Registered) {
+        Log::Warning(LogLevelLightingRegistry,
+                     "The new version of lighting data {Asset} of level {Level} could not be "
+                     "loaded: {Error}; the previous version stays",
+                     data.asset.value, data.levelAsset.value, ErrorCodeName(error));
+        return;
+    }
+
+    WarnUnbuilt(data, error);
+}
+
+Result<void> LevelLightingRegistry::Read(const AssetLease& lease,
+                                         LightingTables& out) const noexcept {
     ErrorCode error = ErrorCode::None;
     ObjectRegistry& registry = manager_->Registry();
     auto opened = manager_->With(lease, [&](ObjectHandle object) noexcept {
@@ -218,8 +222,9 @@ void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept
             return;
         }
 
+        out.publishId = source.publishId;
         for (const LightmapInstanceEntry& entry : source.instances) {
-            auto slot = data.instances.TryEmplaceBack(allocator_);
+            auto slot = out.instances.TryEmplaceBack(allocator_);
             if (!slot || !CopyLightmapInstanceEntry(*slot.Value(), entry)) {
                 error = ErrorCode::OutOfMemory;
                 return;
@@ -228,22 +233,20 @@ void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept
             NormalizeLightmapScaleAdd(*slot.Value());
         }
 
-        if (!data.lights.TryAppend(source.lights.View())) {
+        if (!out.lights.TryAppend(source.lights.View())) {
             error = ErrorCode::OutOfMemory;
             return;
         }
 
 #if ROCKS_WITH_EDITOR_DATA
-        if (!data.lightAnswers.TryResize(data.lights.Size())) {
+        if (!out.lightAnswers.TryResize(out.lights.Size())) {
             error = ErrorCode::OutOfMemory;
             return;
         }
-
-        data.publishId = source.publishId;
 #endif
 
         for (const VolumeLightmapEntry& entry : source.volumes) {
-            auto slot = data.volumes.TryEmplaceBack(allocator_);
+            auto slot = out.volumes.TryEmplaceBack(allocator_);
             if (!slot || !CopyVolumeLightmapEntry(*slot.Value(), entry)) {
                 error = ErrorCode::OutOfMemory;
                 return;
@@ -261,7 +264,7 @@ void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept
                 LevelLightingTextureId(registry, access, atlas.skyOcclusion.Handle());
             textures.staticShadow =
                 LevelLightingTextureId(registry, access, atlas.staticShadow.Handle());
-            if (!data.atlases.TryPushBack(textures)) {
+            if (!out.atlases.TryPushBack(textures)) {
                 error = ErrorCode::OutOfMemory;
                 return;
             }
@@ -271,20 +274,32 @@ void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept
         error = opened.Error();
     }
 
-    if (error != ErrorCode::None) {
-        data.instances.Clear();
-        data.lights.Clear();
-        data.volumes.Clear();
-        data.atlases.Clear();
-#if ROCKS_WITH_EDITOR_DATA
-        data.lightAnswers.Clear();
-#endif
-        Drop(data, error);
+    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+}
+
+void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept {
+    data.ticket = LoadTicket();
+    data.serial = 0;
+    LightingTables tables(allocator_);
+    if (auto read = Read(lease, tables); !read) {
+        Drop(data, read.Error());
         return;
     }
 
+    LeaveWaiting(data);
+    Publish(data, Move(tables), Move(lease));
+}
+
+void LevelLightingRegistry::Publish(LevelData& data, LightingTables tables,
+                                    AssetLease lease) noexcept {
+    data.tables = Move(tables);
     data.lease = Move(lease);
-    --stats_.pending;
+    data.nextFailed = false;
+    data.lastError = ErrorCode::None;
+#if ROCKS_WITH_EDITOR_DATA
+    // 지난 자료 표지는 다음 UpdateValidity가 정한다.
+    data.outdatedUpdates = 0;
+#endif
     MarkRegistered(data);
     // 올린 순서로 찾도록 배열 끝으로 옮긴다(뒤 자료를 한 칸씩 당겨 할당이 없다 — 주소는
     // UniquePtr라 그대로다).
@@ -304,28 +319,49 @@ void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept
 void LevelLightingRegistry::OnReady(ObjectHandle level, uint64 serial,
                                     Result<AssetLease> lease) noexcept {
     LevelData* data = FindData(level);
-    // 내린 뒤·다시 편입한 뒤의 callback(Cancelled·늦은 성공)은 버린다(받은 lease는 여기서 놓인다).
-    if (data == nullptr || data->serial != serial || data->state != DataState::Requested) {
-        ++stats_.staleNotices;
+    if (data != nullptr && data->state == DataState::Requested && data->serial == serial) {
+        data->ticket = LoadTicket();
+        data->serial = 0;
+        if (lease) {
+            Register(*data, Move(lease.Value()));
+        } else {
+            Drop(*data, lease.Error());
+        }
+
         return;
     }
 
-    data->ticket = LoadTicket();
-    if (!lease) {
-        Drop(*data, lease.Error());
+    if (data != nullptr && data->nextSerial == serial) {
+        data->nextTicket = LoadTicket();
+        data->nextSerial = 0;
+        if (lease) {
+            Replace(*data, Move(lease.Value()));
+        } else {
+            FailNext(*data, lease.Error());
+        }
+
         return;
     }
 
-    Register(*data, Move(lease.Value()));
+    // 내린 뒤, 다시 편입한 뒤, 다시 요청한 뒤의 callback(Cancelled·늦은 성공)은 버린다(받은 lease는
+    // 여기서 놓인다).
+    ++stats_.staleNotices;
 }
 
-void LevelLightingRegistry::Drop(LevelData& data, ErrorCode error) noexcept {
+void LevelLightingRegistry::WarnUnbuilt(const LevelData& data, ErrorCode error) noexcept {
     Log::Warning(LogLevelLightingRegistry,
                  "Lighting data {Asset} of level {Level} could not be loaded: {Error}; the level "
                  "is drawn unbuilt",
                  data.asset.value, data.levelAsset.value, ErrorCodeName(error));
+}
+
+void LevelLightingRegistry::Drop(LevelData& data, ErrorCode error) noexcept {
+    WarnUnbuilt(data, error);
     LeaveWaiting(data);
+    data.ticket = LoadTicket();
+    data.serial = 0;
     data.state = DataState::Failed;
+    data.lastError = error;
 #if ROCKS_WITH_EDITOR_DATA
     // 이 자료를 기다리느라 유효로 본 관련 광원이 있을 수 있다.
     levelsChanged_ = true;

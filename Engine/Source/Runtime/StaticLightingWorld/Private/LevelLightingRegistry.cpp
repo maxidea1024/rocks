@@ -103,7 +103,6 @@ void LevelLightingRegistry::Deinitialize(World& world) noexcept {
 #endif
     stats_.registered = 0;
     stats_.pending = 0;
-    stats_.draining = 0;
 }
 
 Result<void> LevelLightingRegistry::BindManager(AssetManager& manager) noexcept {
@@ -289,12 +288,16 @@ LightmapInstanceFound LevelLightingRegistry::FindValidInstance(ObjectHandle comp
 
     LightmapInstanceFound found = FindInstanceFor(component, key.Value(), lod);
 #if ROCKS_WITH_EDITOR_DATA
+    const LevelData* data = found.IsFound() ? FindData(found.level) : nullptr;
+    if (data != nullptr && data->isOutdated) {
+        return LightmapInstanceFound{};
+    }
+
     LightingValidityProvider* provider = GetLightingValidityProvider();
     if (provider == nullptr || !found.IsFound()) {
         return found;
     }
 
-    const LevelData* data = FindData(found.level);
     const LightingValidityTable* table =
         data != nullptr ? FindUsableTable(*provider, *data) : nullptr;
     const LightmapInstanceEntry* judged =
@@ -323,13 +326,17 @@ LightBakeLightFound LevelLightingRegistry::FindValidLight(ObjectHandle lightComp
 
     LightBakeLightFound found = FindLight(key.Value());
 #if ROCKS_WITH_EDITOR_DATA
+    LevelData* data = found.IsFound() ? FindData(found.level) : nullptr;
+    if (data != nullptr && data->isOutdated) {
+        return LightBakeLightFound{};
+    }
+
     LightingValidityProvider* provider = GetLightingValidityProvider();
     if (provider == nullptr || !found.IsFound()) {
         return found;
     }
 
     // 관련 광원 판정과 같은 답이어야 동적 직접광과 구운 직접광이 겹치지 않는다.
-    LevelData* data = FindData(found.level);
     if (data != nullptr &&
         !IsLightEntryValid(*provider, *data,
                            static_cast<usize>(found.entry - data->Lights().Data()))) {
@@ -342,12 +349,16 @@ LightBakeLightFound LevelLightingRegistry::FindValidLight(ObjectHandle lightComp
 VolumeLightmapFound LevelLightingRegistry::FindValidVolume(ObjectHandle level) noexcept {
     VolumeLightmapFound found = FindVolume(level);
 #if ROCKS_WITH_EDITOR_DATA
+    const LevelData* data = found.IsFound() ? FindData(found.dataLevel) : nullptr;
+    if (data != nullptr && data->isOutdated) {
+        return VolumeLightmapFound{};
+    }
+
     LightingValidityProvider* provider = GetLightingValidityProvider();
     if (provider == nullptr || !found.IsFound() || world_ == nullptr) {
         return found;
     }
 
-    const LevelData* data = FindData(found.dataLevel);
     const LightingValidityTable* table =
         data != nullptr ? FindUsableTable(*provider, *data) : nullptr;
     const VolumeLightmapEntry* judged =
@@ -405,22 +416,39 @@ bool LevelLightingRegistry::IsPending(ObjectHandle level) const noexcept {
 }
 
 bool LevelLightingRegistry::IsWaiting(DataState state) noexcept {
-    return state == DataState::Unbound || state == DataState::Draining ||
-           state == DataState::Requested;
+    return state == DataState::Unbound || state == DataState::Requested;
 }
 
 void LevelLightingRegistry::LeaveWaiting(const LevelData& data) noexcept {
     if (IsWaiting(data.state)) {
         --stats_.pending;
     }
-
-    if (data.state == DataState::Draining) {
-        --stats_.draining;
-    }
 }
 
 LevelLightingRegistryStats LevelLightingRegistry::Stats() const noexcept {
-    return stats_;
+    LevelLightingRegistryStats stats = stats_;
+#if ROCKS_WITH_EDITOR_DATA
+    for (usize index = 0; index < data_.Size(); ++index) {
+        const LevelData& data = *data_[index];
+        const bool isAwaited = data.isOutdated && data.outdatedUpdates <= MaxOutdatedUpdates;
+        stats.outdated += isAwaited ? 1 : 0;
+    }
+#endif
+    return stats;
+}
+
+bool LevelLightingRegistry::IsOutdated(uint64 serial) const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    for (usize index = 0; index < data_.Size(); ++index) {
+        const LevelData& data = *data_[index];
+        if (data.state == DataState::Registered && data.registration == serial) {
+            return data.isOutdated;
+        }
+    }
+#else
+    (void)serial;
+#endif
+    return false;
 }
 
 void LevelLightingRegistry::OnLevel(void* owner, World& world, ObjectHandle level,
@@ -534,7 +562,7 @@ bool LevelLightingRegistry::AddPart(ObjectHandle level,
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    if (data != nullptr && !data->lightAnswers.TryResize(part->Part().lights.Size())) {
+    if (data != nullptr && !data->tables.lightAnswers.TryResize(part->Part().lights.Size())) {
         (void)dataByLevel_.Erase(level);
         (void)data_.TryPopBack();
         data = nullptr;
@@ -610,27 +638,24 @@ void LevelLightingRegistry::Reload(ObjectHandle level) noexcept {
         return;
     }
 
-    // 같은 에셋을 다시 구웠으면 atlas 텍스처도 같은 id의 새 판이다. 다른 에셋은 자기 텍스처를 쓴다.
-    Array<AssetId> stale(allocator_);
-    AssetId staleOwner;
-    bool collected = true;
+    if (LevelData* data = FindData(level); data != nullptr && data->part == nullptr) {
+        const auto lighting = world_->GetLevelLightingData(level);
+        if (lighting && lighting.Value() == data->asset) {
+            // 같은 자료의 새 판은 판 번호가 알린다. 읽지 못한 자료는 파일이 이제 생겼을 수 있다.
+            if (data->state == DataState::Failed && data->nextSerial == 0) {
+                RequestNext(*data);
+            }
+
+            return;
+        }
+    }
+
     if (const usize index = FindDataIndex(level); index != LevelLightingNoIndex) {
-        staleOwner = data_[index]->asset;
-        collected = CollectStaleTextures(*data_[index], stale);
         Release(index);
     }
 
     if (LevelData* data = AddData(level); data != nullptr) {
-        if (!collected) {
-            Drop(*data, ErrorCode::OutOfMemory);
-            return;
-        }
-
-        if (data->asset == staleOwner) {
-            data->staleTextures = Move(stale);
-        }
-
-        StartFresh(*data);
+        Start(*data);
     }
 }
 
@@ -773,7 +798,8 @@ LevelLightingRegistry::FindData(ObjectHandle level) const noexcept {
 #if ROCKS_WITH_EDITOR_DATA
 Guid LevelLightingRegistry::RegisteredPublishId(ObjectHandle level) const noexcept {
     const LevelData* data = FindData(level);
-    return data != nullptr && data->state == DataState::Registered ? data->publishId : Guid{};
+    return data != nullptr && data->state == DataState::Registered ? data->tables.publishId
+                                                                   : Guid{};
 }
 #endif
 

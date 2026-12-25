@@ -53,7 +53,9 @@ RenderSceneStaticLighting::Prepare(World& world, RenderSceneConnection& connecti
     auto* registry =
         connection.UsesStaticLighting() ? world.GetSubsystem<LevelLightingRegistry>() : nullptr;
     const uint64 revision = registry != nullptr ? registry->ChangeRevision() : 0;
-    pendingData_ = registry != nullptr ? registry->Stats().pending : 0;
+    const LevelLightingRegistryStats stats =
+        registry != nullptr ? registry->Stats() : LevelLightingRegistryStats{};
+    pendingData_ = stats.pending + stats.outdated;
     const uint64 cellRevision = registry != nullptr ? registry->CellRevision() : 0;
     readyCells_.Clear();
     if (revision != revision_ || cellRevision != cellRevision_ || hasLeaving_) {
@@ -103,13 +105,24 @@ bool RenderSceneStaticLighting::Synchronize(const World& world,
         data.isSeen = false;
     }
 
+    // 지난 자료가 되거나 벗어나면 그 자료를 쓰는 범위가 바뀐다.
+    bool changed = false;
     if (registry != nullptr) {
-        registry->ForEachRegistered(
-            [this](ObjectHandle, uint64 serial, Span<const LightingAtlasTextures>, bool) noexcept {
-                for (Data& data : data_) {
-                    data.isSeen = data.isSeen || data.serial == serial;
+        registry->ForEachRegistered([this, registry, &changed](ObjectHandle, uint64 serial,
+                                                               Span<const LightingAtlasTextures>,
+                                                               bool) noexcept {
+            for (Data& data : data_) {
+                if (data.serial != serial) {
+                    continue;
                 }
-            });
+
+                const bool isOutdated = registry->IsOutdated(serial);
+                changed = changed || (isOutdated != data.isOutdated && !data.isCell &&
+                                      data.state == DataState::Ready);
+                data.isOutdated = isOutdated;
+                data.isSeen = true;
+            }
+        });
     }
 
     hasLeaving_ = false;
@@ -122,11 +135,10 @@ bool RenderSceneStaticLighting::Synchronize(const World& world,
     }
 
     // 사라진 것을 먼저 놓는다.
-    bool dropped = false;
     usize kept = 0;
     for (usize index = 0; index < data_.Size(); ++index) {
         if (!data_[index].isSeen) {
-            dropped = dropped || (data_[index].state == DataState::Ready && !data_[index].isCell);
+            changed = changed || (data_[index].state == DataState::Ready && !data_[index].isCell);
             Release(data_[index], connection);
             continue;
         }
@@ -143,24 +155,26 @@ bool RenderSceneStaticLighting::Synchronize(const World& world,
     }
 
     if (registry != nullptr) {
-        registry->ForEachRegistered([this, &connection](ObjectHandle level, uint64 serial,
-                                                        Span<const LightingAtlasTextures> atlases,
-                                                        bool isCell) noexcept {
-            for (const Data& data : data_) {
-                if (data.serial == serial) {
-                    return;
+        registry->ForEachRegistered(
+            [this, registry, &connection](ObjectHandle level, uint64 serial,
+                                          Span<const LightingAtlasTextures> atlases,
+                                          bool isCell) noexcept {
+                for (const Data& data : data_) {
+                    if (data.serial == serial) {
+                        return;
+                    }
                 }
-            }
 
-            Acquire(level, serial, atlases, isCell, connection);
-        });
+                Acquire(level, serial, atlases, isCell, registry->IsOutdated(serial), connection);
+            });
     }
 
-    return dropped;
+    return changed;
 }
 
 void RenderSceneStaticLighting::Acquire(ObjectHandle level, uint64 serial,
                                         Span<const LightingAtlasTextures> atlases, bool isCell,
+                                        bool isOutdated,
                                         RenderSceneConnection& connection) noexcept {
     using namespace render_scene_static_lighting_cpp;
     auto slot = data_.TryEmplaceBack(allocator_);
@@ -175,6 +189,7 @@ void RenderSceneStaticLighting::Acquire(ObjectHandle level, uint64 serial,
     data.level = level;
     data.serial = serial;
     data.isCell = isCell;
+    data.isOutdated = isOutdated;
     const bool highQuality =
         connection.UsesHighQualityLightmaps() && HasHighQualityCoefficients(atlases);
     data.highQuality = highQuality;
@@ -253,7 +268,7 @@ void RenderSceneStaticLighting::Release(Data& data, RenderSceneConnection& conne
 }
 
 bool RenderSceneStaticLighting::IsUsed(const Data& data) const noexcept {
-    return data.state == DataState::Ready && !(data.isCell && isMainUnready_);
+    return data.state == DataState::Ready && !data.isOutdated && !(data.isCell && isMainUnready_);
 }
 
 const RenderSceneStaticLighting::Data*

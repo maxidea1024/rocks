@@ -10,11 +10,14 @@ struct LevelLightingRegistryStats {
     uint32 registered = 0;
     // 자료를 올린 누적 수다. 같은 수의 자료가 다른 것으로 바뀌었는지 안다.
     uint64 registrations = 0;
-    // 기다리는 자료 수다(요청 중·manager 묶기 대기·옛 판이 놓이기를 기다림).
+    // 처음 읽기를 기다리는 자료 수다(요청 중·manager 묶기 대기). 올렸거나 실패한 자료의 새 판을
+    // 읽는 동안은 세지 않는다.
     uint32 pending = 0;
-    // 그 가운데 다시 구운 자료를 읽으려고 옛 판이 놓이기를 기다리는 수다.
-    uint32 draining = 0;
-    // 올리지 못한 자료 누적 수다(로드·형·Validate 실패).
+    // 다시 구운 파일의 새 판을 기다리는 지난 자료 수다(에디터 — 14.16.3절). LevelLightingRegistry::
+    // MaxOutdatedUpdates번을 넘게 기다린 것은 세지 않는다. 화면이 곧 바뀌므로 capture와 유휴 대기는
+    // pending과 더해 본다.
+    uint32 outdated = 0;
+    // 올리지 못한 자료 누적 수다(로드·형·Validate 실패). 새 판을 읽지 못한 것도 알릴 때마다 센다.
     uint64 failed = 0;
     // 버린 늦은 callback 누적 수다(내린 뒤·다시 편입한 뒤의 Cancelled·늦은 성공).
     uint64 staleNotices = 0;
