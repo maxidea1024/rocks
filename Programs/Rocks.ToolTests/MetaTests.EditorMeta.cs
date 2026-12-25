@@ -174,6 +174,26 @@ internal static partial class MetaTests
             EditorField("Edit, NoClear"),
             Reference("Edit, AllowAbstract")],
             "RMC3408", "");
+        // 저장되는 객체 참조(rocks::SoftEntityId) 필드도 참조처럼 좁히고 NoClear를 받는다(EditorMetadata 2.6절). 필터 이름은 클래스나
+        // interface이고 다른 struct 필드는 받지 않는다.
+        string EntityField(string specifiers, string type = "rocks::SoftEntityId") =>
+            EditorPreamble + target + "ROCKS_STRUCT()\nstruct Pack {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY() rocks::int32 rank = 0;\n};\n}\n" +
+            "namespace rocks {\nROCKS_STRUCT()\nstruct SoftEntityId {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY() rocks::int32 entity = 0;\n};\n}\n" +
+            "namespace probe {\nROCKS_CLASS()\nstruct Value : public rocks::Object {\nexplicit Value(rocks::Allocator& a) noexcept : items(a) {}\n" +
+            "ROCKS_PROPERTY(" + specifiers + ") " + type + " value;\nROCKS_PROPERTY(" + specifiers + ") rocks::Array<" + type + "> items;\n};\n}\n";
+        context.Suite.Add("Meta.EditorTypeFiltersAcceptEntityReferences", async () =>
+        {
+            using Probe probe = new(context.Options, context.Environment, context.Generator, context.Compiler, MetaCompilerArguments.Module);
+            await probe.GenerateAsync(EntityField("Edit, NoClear, AllowedTypes = \"probe::Target\""));
+        });
+        AddRejectGroup(context, "Meta.EditorEntityReferenceFiltersAreChecked", [
+            EntityField("Edit, AllowedTypes = \"probe::Pack\""),
+            EntityField("Edit, AllowedTypes = \"probe::Missing\""),
+            EntityField("Edit, AllowedTypes = \"probe::Target\"", "Pack")],
+            "RMC3415", "");
+        AddRejectGroup(context, "Meta.EditorNoClearRejectsPlainStructs", [
+            EntityField("Edit, NoClear", "Pack")],
+            "RMC3408", "");
         // 후보 함수(RMC3414): 없는 함수·Pure 아님·인자·반환 형식·대상 필드 종류·struct 멤버의 멤버 함수 형식.
         string Options(string function, string specifiers = "Edit, Options = \"Choices\"", string type = "rocks::String") =>
             EditorPreamble + "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nexplicit Value(rocks::Allocator& a) noexcept : value(a) {}\n" +

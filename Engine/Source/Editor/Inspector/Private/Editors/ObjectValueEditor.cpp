@@ -1,7 +1,8 @@
 #include "DefaultValueEditors.h"
 #include "ReferenceValueEditor.h"
 
-// 객체 참조 값 칸이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 4 — UE SPropertyMenuActorPicker·
+// 객체를 가리키는 값 칸이다(객체 참조와 엔티티 참조 — Docs/Design/RocksStrata 29장 ST6b3d 세부 4,
+// ST6d13. UE SPropertyMenuActorPicker·
 // SPropertyEditorAsset의 Actor 모양: 콤보, Use Selected, Select Actor in the viewport).
 namespace rocks::editor {
 
@@ -38,14 +39,21 @@ struct ObjectReferenceTraits {
         return choice.object;
     }
 
-    static Key Read(const FieldHandle&, const FieldValue& value, bool& pickable) noexcept {
-        pickable = true;
-        return value.reference;
+    static ReferenceCurrent<Key> Read(const FieldHandle& handle) noexcept {
+        const auto value = handle.ReadReference();
+        if (!value || value.Value().state == InspectorValueState::Multiple) {
+            return {};
+        }
+
+        return {.same = true,
+                .pickable = true,
+                .isMissing = value.Value().isMissing,
+                .key = value.Value().object};
     }
 
-    static Result<void> Write(const FieldHandle&, FieldValue& value, Key key) noexcept {
-        value.reference = key;
-        return Result<void>::Success();
+    static Result<void> Write(const FieldHandle& handle, Key key) noexcept {
+        auto written = handle.SetReference(key);
+        return written ? Result<void>::Success() : Result<void>::Failure(written.Error());
     }
 
     static Result<Key> Selected(const FieldHandle& handle) noexcept {

@@ -156,13 +156,18 @@ public:
     Result<void> StructChoices(uint64 key, Array<InspectorTypeChoice>& out) const noexcept;
     Result<void> ClassChoices(uint64 key, Array<InspectorTypeChoice>& out) const noexcept;
     Result<void> ValueOptions(uint64 key, Array<String>& out) const noexcept;
-    // 마디가 후보 콤보 행인지다(String·Name 값 마디이고 필드에 후보 함수가 있음 — LZ5e3).
+    // 마디가 후보 콤보 행인지다(String·Name 값 마디이고 필드에 후보 함수가 있거나, 배치가 후보를 준
+    // String·Name·Guid 값 마디 — LZ5e3, ST6d13).
     static bool HasValueOptions(const InspectorNode& node) noexcept;
     // 마디의 필드 공장이다(Localization 8.4절 LZ5e5b3 — 그 필드 자신의 값·struct·Optional 행만,
     // 원소 행은 아니다. 등록부가 없거나 공장이 없으면 null).
     InspectorValueFactory FieldFactoryOf(const InspectorNode& node) const noexcept;
     // 마디의 값 칸 공장이다(필드 공장, 없으면 등록부의 값 형식 공장 — 없으면 null).
     InspectorValueFactory FactoryOf(const InspectorNode& node) const noexcept;
+    // 마디가 엔티티 참조(SoftEntityId) 행인지다(29장 ST6d13 — 필드, 원소, Map 값).
+    static bool IsEntityReference(const InspectorNode& node) noexcept;
+    Result<InspectorReferenceValue> ReadReference(uint64 key) const noexcept;
+    Result<CommandResult> WriteReference(uint64 key, ObjectHandle object) noexcept;
     Result<void> ObjectChoices(uint64 key, Array<InspectorObjectChoice>& out) const noexcept;
     Result<ObjectHandle> SelectedObject(uint64 key) const noexcept;
     Result<CommandResult> SelectReferenced(uint64 key) noexcept;
@@ -573,9 +578,9 @@ private:
     // kind(InstancedStruct·ClassReference) 행의 형 고르기 후보다(29장 ST6b3d 세부 3).
     Result<void> TypeChoices(uint64 key, ValueKind kind,
                              Array<InspectorTypeChoice>& out) const noexcept;
-    // 객체 참조 행 마디다(오류: 없는 키 NotFound, 객체 참조 행이 아님 Unsupported).
+    // 객체 참조나 엔티티 참조 행 마디다(오류: 없는 키 NotFound, 그런 행이 아님 Unsupported).
     Result<const InspectorNode*> ReferenceNode(uint64 key) const noexcept;
-    // 참조 행 node의 기대 형식 lease다(0이면 빈 lease).
+    // 참조 행 node의 기대 형식 lease다(0이거나 엔티티 참조면 빈 lease).
     Result<TypeLease> ExpectedReference(const InspectorNode& node) const noexcept;
     // 에셋 참조 행 마디다(AssetId·SoftObjectReference, 에셋 문서의 객체 참조 — 오류: 없는 키
     // NotFound, 다른 행 Unsupported, 에셋 문맥 없음 NotReady).

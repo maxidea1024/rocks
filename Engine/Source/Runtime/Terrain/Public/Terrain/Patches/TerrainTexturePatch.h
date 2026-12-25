@@ -236,10 +236,10 @@ private:
 
     // 필드가 가리키는 내부 데이터의 id다(겹칠 수 있다).
     Result<void> CollectUsedData(Array<Guid>& out) const noexcept;
+#endif
 
     // 쥔 내부 데이터다. 쓰지 않게 된 것도 undo를 위해 남긴다.
-    TerrainPatchDataSet data_;
-#endif
+    ROCKS_NATIVE() TerrainPatchDataSet data_;
 
     // Internal인 소스의 데이터가 여기에 있고 종류가 맞는지다. Internal이 아니면 참이다.
     // weight 패치의 alpha는 보지 않는다.

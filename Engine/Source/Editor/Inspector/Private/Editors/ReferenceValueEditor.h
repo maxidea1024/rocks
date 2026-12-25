@@ -21,13 +21,17 @@
 //   ListVerb·ShowVerb·UseVerb·WriteVerb·BrowseVerb   // Warning 동작 글(StringView)
 //   Result<void> List(const FieldHandle&, Array<Choice>&)
 //   StringView NameOf(const Choice&); Key KeyOf(const Choice&)
-//   Key Read(const FieldHandle&, const FieldValue&, bool& pickable)  // pickable 거짓이면 고름 없음
-//   Result<void> Write(const FieldHandle&, FieldValue&, Key)  // kind는 칸이 채운다, 실패면 안 씀
+//   ReferenceCurrent<Key> Read(const FieldHandle&)
+//   Result<void> Write(const FieldHandle&, Key)  // 명령을 부르지 못했을 때만 실패다
 //   Result<Key> Selected(const FieldHandle&); Result<void> Browse(const FieldHandle&)
 namespace rocks::editor {
 
 // 비우기 선택지다(UE 메뉴 "Clear" — NoClear면 없다).
 inline constexpr StringView NoneReferenceOption = "None";
+
+// 값은 있지만 지금 풀리지 않는 참조의 항목이다(29장 ST6d13 — 로드되지 않은 레벨의 객체나 지운
+// 객체). 골라도 쓰지 않는다.
+inline constexpr StringView MissingReferenceOption = "Not Loaded";
 
 // 참조 칸 줄의 자식 순서다(콤보, Use Selected, 찾아가기 — 지어진 뒤 바뀌지 않는다).
 inline constexpr usize ReferenceComboChild = 0;
@@ -40,42 +44,48 @@ struct ReferenceCellLook {
     ui::VectorImageKey browseIcon{};
 };
 
+// 행 값 읽기 결과다. same은 모든 대상이 같은 값을 읽었는지, pickable은 선택지로 보일 수 있는
+// 값인지, isMissing은 값이 있지만 풀리지 않는지(key는 null), key는 그 값이다.
+template <typename Key>
+struct ReferenceCurrent {
+    bool same = false;
+    bool pickable = false;
+    bool isMissing = false;
+    Key key{};
+};
+
 // 참조 행의 상태다(콜백이 함께 쥔다 — 선택지 번호 → 값 열쇠).
 template <typename Traits>
 struct ReferenceEdit {
     using Choice = typename Traits::Choice;
     using Key = typename Traits::Key;
 
-    // 행 값 읽기 결과다(same은 모든 대상이 같은 값을 읽었는지, pickable은 선택지로 보일 수 있는
-    // 값인지, key는 그 값).
-    struct Current {
-        bool same = false;
-        bool pickable = false;
-        Key key{};
-    };
+    using Current = ReferenceCurrent<Key>;
 
     explicit ReferenceEdit(Allocator& allocator) noexcept : choices(allocator), views(allocator) {
     }
 
     FieldHandle handle;
-    ValueKind kind = ValueKind::Opaque;
     Array<Choice> choices;
-    // 콤보 선택지다(["None"] + 후보 표시 이름 — choices의 글자를 가리킨다).
+    // 콤보 선택지다(["None"] + 후보 표시 이름 + ["Not Loaded"] — choices의 글자를 가리킨다).
     Array<StringView> views;
     // "None" 선택지가 있는지다(0번).
     bool clearable = true;
-    Allocator* allocator = nullptr;
+    // "Not Loaded" 항목이 있는지다(맨 뒤 — 지금 값이 풀리지 않을 때만).
+    bool showsMissing = false;
     WeakPtr<ui::SearchableComboBox> combo;
 
-    // 후보를 다시 읽어 선택지를 짓는다(실패하면 빈 후보 — 오류).
-    Result<void> List() noexcept {
+    // 후보를 다시 읽어 선택지를 짓는다(실패하면 빈 후보 — 오류). isMissing이면 "Not Loaded" 항목을
+    // 더한다.
+    Result<void> List(bool isMissing) noexcept {
         views.Clear();
+        showsMissing = false;
         if (auto listed = Traits::List(handle, choices); !listed) {
             choices.Clear();
             return listed;
         }
 
-        if (auto reserved = views.TryReserve(choices.Size() + 1); !reserved) {
+        if (auto reserved = views.TryReserve(choices.Size() + 2); !reserved) {
             choices.Clear();
             return reserved;
         }
@@ -89,25 +99,26 @@ struct ReferenceEdit {
             (void)views.TryPushBack(Traits::NameOf(choice));
         }
 
+        if (isMissing) {
+            (void)views.TryPushBack(MissingReferenceOption);
+            showsMissing = true;
+        }
+
         return Result<void>::Success();
     }
 
     Current Read() const noexcept {
-        FieldValue value(*allocator);
-        auto read = handle.Read(value);
-        if (!read || read.Value() == InspectorValueState::Multiple) {
-            return {};
-        }
-
-        Current current{.same = true};
-        current.key = Traits::Read(handle, value, current.pickable);
-        return current;
+        return Traits::Read(handle);
     }
 
     // 값의 선택지 번호다(다르거나 읽지 못하거나 고를 수 없거나 후보가 아니면 −1 — 고름 없음).
     int32 IndexOf(const Current& value) const noexcept {
         if (!value.same || !value.pickable) {
             return -1;
+        }
+
+        if (value.isMissing) {
+            return showsMissing ? static_cast<int32>(views.Size()) - 1 : -1;
         }
 
         if (value.key.IsNull()) {
@@ -129,17 +140,19 @@ struct ReferenceEdit {
         relisted = false;
         const Current value = Read();
         int32 index = IndexOf(value);
-        if (index < 0 && value.same && value.pickable && !value.key.IsNull()) {
+        const bool isUnlisted =
+            index < 0 && value.same && value.pickable && (!value.key.IsNull() || value.isMissing);
+        if (isUnlisted || showsMissing != value.isMissing) {
             relisted = true;
-            WarnList();
+            WarnList(value.isMissing);
             index = IndexOf(value);
         }
 
         return index;
     }
 
-    void WarnList() noexcept {
-        if (auto listed = List(); !listed) {
+    void WarnList(bool isMissing) noexcept {
+        if (auto listed = List(isMissing); !listed) {
             WarnHandleError(handle, Traits::ListVerb, listed.Error());
         }
     }
@@ -151,28 +164,28 @@ struct ReferenceEdit {
             return;
         }
 
-        WarnList();
-        if (auto set = shown->SetOptions(views.View(), IndexOf(Read())); !set) {
+        const Current value = Read();
+        WarnList(value.isMissing);
+        if (auto set = shown->SetOptions(views.View(), IndexOf(value)); !set) {
             WarnHandleError(handle, Traits::ShowVerb, set.Error());
         }
     }
 
     void Submit(Key key) noexcept {
-        FieldValue value(*allocator);
-        value.kind = kind;
-        if (auto written = Traits::Write(handle, value, key); !written) {
-            // 값을 만들지 못하면(에셋 열기 실패 등) 쓰지 않는다.
+        // 명령이 거부한 것은 소스가 이미 알렸다.
+        if (auto written = Traits::Write(handle, key); !written) {
             WarnHandleError(handle, Traits::WriteVerb, written.Error());
-            return;
         }
-
-        SubmitValue(handle, value);
     }
 
     void Selected(int32 option, ui::SelectionCause cause) noexcept {
         // 코드가 고른 것(Direct)은 사용자 편집이 아니다.
         if (option < 0 || static_cast<usize>(option) >= views.Size() ||
             cause == ui::SelectionCause::Direct) {
+            return;
+        }
+
+        if (showsMissing && static_cast<usize>(option) + 1 == views.Size()) {
             return;
         }
 
@@ -220,12 +233,10 @@ Result<InspectorValueCell> MakeReferenceValue(const InspectorValueArgs& args,
 
     Edit& state = *edit.Value();
     state.handle = args.handle;
-    state.kind = args.handle.Type().kind;
-    state.allocator = &args.allocator;
     const FieldSchema* field = args.handle.Field();
     state.clearable = field == nullptr || field->editor == nullptr ||
                       !HasFlag(field->editor->flags, FieldEditFlags::NoClear);
-    if (auto listed = state.List(); !listed) {
+    if (auto listed = state.List(state.Read().isMissing); !listed) {
         return Result<InspectorValueCell>::Failure(listed.Error());
     }
 

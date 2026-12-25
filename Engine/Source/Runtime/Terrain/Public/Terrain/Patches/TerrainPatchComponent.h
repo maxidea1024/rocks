@@ -124,7 +124,8 @@ private:
     ROCKS_SETTER(AssignPriorityInitialization, priorityInitialization_)
 
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPatchValueAssigned", Name = "terrain", Edit,
-                   Category = "Settings", Help = "The terrain the patch changes.")
+                   AllowedTypes = "rocks::Terrain", Category = "Settings",
+                   Help = "The terrain the patch changes.")
     SoftEntityId terrain_;
     ROCKS_SETTER(AssignTerrain, terrain_)
 

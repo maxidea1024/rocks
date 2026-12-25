@@ -1,9 +1,5 @@
 #pragma once
 
-#include <Base/Compiler.h>
-
-#if ROCKS_WITH_EDITOR_DATA
-
 #include <Base/Guid.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -19,7 +15,8 @@ namespace rocks {
 
 // 텍스처 패치가 에셋 없이 스스로 갖는 높이나 weight다(Docs/Design/Terrain 15.9절 — UE
 // ULandscapeTextureBackedRenderTargetBase의 내부 텍스처). 만든 뒤에는 바뀌지 않으므로 어느
-// 스레드에서나 읽는다. id는 내용에서 나온다: 같은 내용은 같은 id다.
+// 스레드에서나 읽는다. id는 내용에서 나온다: 같은 내용은 같은 id다. ROCKS_WITH_EDITOR_DATA
+// 빌드에서만 만들 수 있다.
 //
 // 사용 예(2 × 2 언덕을 패치에 넣기):
 //   Array<uint16> heights(TerrainAllocator());
@@ -107,5 +104,3 @@ private:
 };
 
 } // namespace rocks
-
-#endif // ROCKS_WITH_EDITOR_DATA

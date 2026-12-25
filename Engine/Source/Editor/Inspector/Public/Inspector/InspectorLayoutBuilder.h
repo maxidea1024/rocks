@@ -320,12 +320,12 @@ public:
     // 사용 예:
     //   layout.SetFieldNote("maxLodLevel", Loc("Lamp.Inherited", "Inherited from the parent."));
     Result<void> SetFieldNote(StringView toolName, Text note) noexcept;
-    // String·Name 필드 하나의 행을 배치가 주는 후보의 콤보로 바꾼다(29장 ST6d12 — 규칙은
-    // InspectorFieldOptions). path는 기준 타입에서 그 필드까지의 도구 이름을 점으로 이은 글이다.
-    // struct 멤버까지 가고, 배열 원소와 InstancedStruct 안의 필드는 맞지 않는다. 필드 자신의 후보
-    // 함수보다 먼저고 필드 공장(InspectorValueEditors::RegisterField)보다는 뒤다. 여러 번이면
-    // 마지막 기록이 이기고, 맞는 행이 없으면 아무 일도 없다. 오류: 빈 path·빈 list InvalidArgument,
-    // 기록 상한 CapacityExceeded, 할당 실패.
+    // String·Name·Guid 필드 하나의 행을 배치가 주는 후보의 콤보로 바꾼다(29장 ST6d12·ST6d13 —
+    // 규칙은 InspectorFieldOptions). path는 기준 타입에서 그 필드까지의 도구 이름을 점으로 이은
+    // 글이다. struct 멤버까지 가고, 배열 원소와 InstancedStruct 안의 필드는 맞지 않는다. 필드
+    // 자신의 후보 함수보다 먼저고 필드 공장(InspectorValueEditors::RegisterField)보다는 뒤다. 여러
+    // 번이면 마지막 기록이 이기고, 맞는 행이 없으면 아무 일도 없다. 오류: 빈 path·빈 list
+    // InvalidArgument, 기록 상한 CapacityExceeded, 할당 실패.
     //
     // 사용 예:
     //   layout.SetFieldOptions("start.socketName", Move(options));

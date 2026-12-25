@@ -1,9 +1,5 @@
 #pragma once
 
-#include <Base/Compiler.h>
-
-#if ROCKS_WITH_EDITOR_DATA
-
 #include <Base/Guid.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -16,7 +12,8 @@
 namespace rocks {
 
 // 텍스처 패치 하나가 쥔 내부 데이터다(Docs/Design/Terrain 15.9절). 필드는 id만 두고 여기서 찾는다.
-// 쓰지 않게 된 것도 undo가 되돌릴 수 있으므로 지우지 않는다. 저장할 때 쓰는 것만 적는다.
+// 쓰지 않게 된 것도 undo가 되돌릴 수 있으므로 지우지 않는다. 저장할 때 쓰는 것만 적는다. 함수는
+// ROCKS_WITH_EDITOR_DATA 빌드에만 있고, 그 밖에서는 늘 빈 묶음이다.
 //
 // byte 형식은 모두 little-endian이고 마커 "TNPD"와 버전으로 시작한다. 묶음은 id 순서다.
 //
@@ -65,5 +62,3 @@ private:
 };
 
 } // namespace rocks
-
-#endif // ROCKS_WITH_EDITOR_DATA

@@ -108,6 +108,18 @@ Result<void> FieldHandle::ValueOptions(Array<String>& out) const noexcept {
     return source_->ValueOptions(key_, out);
 }
 
+Result<InspectorReferenceValue> FieldHandle::ReadReference() const noexcept {
+    if (source_ == nullptr) {
+        return Result<InspectorReferenceValue>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->ReadReference(key_);
+}
+
+Result<CommandResult> FieldHandle::SetReference(ObjectHandle object) const noexcept {
+    return source_ != nullptr ? source_->WriteReference(key_, object) : NoSource();
+}
+
 Result<void> FieldHandle::ObjectChoices(Array<InspectorObjectChoice>& out) const noexcept {
     if (source_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);

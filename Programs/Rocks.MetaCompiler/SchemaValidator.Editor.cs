@@ -413,6 +413,9 @@ internal static partial class SchemaValidator
             throw new MetadataException($"enum filter entry {name} is no longer an enumerator tool name of {type.Name}", "RMC3419",
                 "Regenerate the module that declares the field so its descriptor matches the enum.")).Value)];
 
+    // 저장되는 객체 참조 struct의 C++ 이름이다. 그 필드는 World 객체를 고르므로 참조 필드처럼 좁힌다(EditorMetadata 2.6절).
+    private const string EntityReferenceType = "rocks::SoftEntityId";
+
     // 객체·클래스 필터와 후보 함수(EditorMetadata 2.5·2.6절 — RMC3408·RMC3414·RMC3415).
     private static void ValidateEditorFilters(ClassModel model, FieldModel field, Func<string, ClassModel?> tryFind)
     {
@@ -420,7 +423,8 @@ internal static partial class SchemaValidator
         string where = $"{field.Owner}::{field.Name}";
         string? target = field.TargetKind;
         bool referenceTarget = target is "ObjectReference" or "WeakObjectReference" or "SoftObjectReference" or "ClassReference";
-        bool filterTarget = referenceTarget || target is "AssetId" or "InstancedStruct";
+        bool entityTarget = target == "Struct" && field.Reference == EntityReferenceType;
+        bool filterTarget = referenceTarget || entityTarget || target is "AssetId" or "InstancedStruct";
         bool hasFilters = editor.AllowedTypes.Count != 0 || editor.ExcludedTypes.Count != 0 || editor.MustImplement.Length != 0;
         if ((hasFilters || editor.Options.Length != 0) && editor.Exposure.Length == 0)
         {
@@ -429,7 +433,7 @@ internal static partial class SchemaValidator
 
         if (hasFilters && !filterTarget)
         {
-            throw new MetadataException($"{where}: AllowedTypes, ExcludedTypes and MustImplement apply only to object, class, soft and weak reference, AssetId and InstancedStruct fields", "RMC3415",
+            throw new MetadataException($"{where}: AllowedTypes, ExcludedTypes and MustImplement apply only to object, class, soft and weak reference, SoftEntityId, AssetId and InstancedStruct fields", "RMC3415",
                 "Docs/Design/EditorMetadata section 2.6.").At(field.Site);
         }
 
@@ -464,7 +468,7 @@ internal static partial class SchemaValidator
 
         if (editor.HasFlag("NoClear") && !filterTarget)
         {
-            throw new MetadataException($"{where}: NoClear applies only to reference, AssetId and InstancedStruct fields", "RMC3408").At(field.Site);
+            throw new MetadataException($"{where}: NoClear applies only to reference, SoftEntityId, AssetId and InstancedStruct fields", "RMC3408").At(field.Site);
         }
 
         if (editor.Options.Length == 0)

@@ -25,6 +25,7 @@
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
+#include <World/SoftEntityId.generated.h>
 
 namespace rocks::editor {
 
@@ -141,6 +142,11 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
     if (node.value.type == GeneratedType<Color>::Id() ||
         node.value.type == GeneratedType<LinearColor>::Id()) {
         return ui::PropertyGridColorValueWidth;
+    }
+
+    // 엔티티 참조는 객체 참조와 같은 칸이다(29장 ST6d13).
+    if (node.value.type == GeneratedType<SoftEntityId>::Id()) {
+        return ui::PropertyGridAssetValueWidth;
     }
 
     if (const uint32 components = InspectorVectorComponentCount(node.value.type); components > 0) {

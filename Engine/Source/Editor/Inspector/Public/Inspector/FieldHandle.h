@@ -50,6 +50,16 @@ struct InspectorTypeChoice {
     Text displayName{};
 };
 
+// 객체를 가리키는 행의 지금 값이다(FieldHandle::ReadReference). state가 Multiple이면 대상마다
+// 가리키는 것이 다르고 나머지는 첫 대상의 값이다. object는 가리키는 객체(비었거나 풀리지 않으면
+// null), isMissing은 값은 있지만 지금 풀리지 않는지다(엔티티 참조만 — 로드되지 않은 레벨의 객체나
+// 지운 객체).
+struct InspectorReferenceValue {
+    InspectorValueState state = InspectorValueState::Single;
+    ObjectHandle object{};
+    bool isMissing = false;
+};
+
 // 객체 참조 후보 상한이다(FieldHandle::ObjectChoices — 넘으면 앞 이만큼만 두고 Warning 한 번,
 // 29장 ST6b3d 세부 4. 가상 목록은 후속).
 inline constexpr usize InspectorMaxObjectChoices = 4096;
@@ -235,26 +245,41 @@ public:
     //   if (auto listed = handle.ClassChoices(choices); !listed) { return listed; }
     Result<void> ClassChoices(Array<InspectorTypeChoice>& out) const noexcept;
 
-    // String·Name 값 행(필드·배열 원소)의 후보 목록이다(Docs/Design/EditorMetadata 2.5절 Options —
-    // UE GetOptions, Localization 8.4절 LZ5e3). 필드의 후보 함수를 대상마다 불러 첫 대상 순서의
-    // 교집합을 out에 둔다(CallEditOptions — 같은 후보는 한 번). 부를 때마다 함수를 다시 부른다(값
-    // 칸이 펼칠 때마다 부른다). out은 먼저 비운다.
+    // 후보가 있는 값 행의 후보 목록이다(String·Name 행 — 필드·배열 원소. 배치가 주는 후보
+    // SetFieldOptions는 Guid 행도 — Docs/Design/EditorMetadata 2.5절 Options,
+    // UE GetOptions, Localization 8.4절 LZ5e3, RocksStrata 29장 ST6d13). 필드의 후보 함수를
+    // 대상마다 불러 첫 대상 순서의 교집합을 out에 둔다(CallEditOptions — 같은 후보는 한 번). 부를
+    // 때마다 함수를 다시 부른다(값 칸이 펼칠 때마다 부른다). out은 먼저 비운다.
     //
     // 사용 예(후보 콤보를 펼칠 때):
     //   Array<String> options(allocator);
     //   if (auto listed = handle.ValueOptions(options); !listed) { ... }
     //
-    // 오류(실패하면 out은 비어 있다): 없는 행 NotFound, 후보 함수가 없거나 String·Name 값 행이
-    // 아님 Unsupported, 그 밖은 CallEditOptions의 오류(함수 조회·호출·반환 형식·함수 자신의 실패),
-    // 할당 실패.
+    // 오류(실패하면 out은 비어 있다): 없는 행 NotFound, 후보가 없는 행 Unsupported, 그 밖은
+    // CallEditOptions의 오류(함수 조회·호출·반환 형식·함수 자신의 실패), 할당 실패.
     Result<void> ValueOptions(Array<String>& out) const noexcept;
 
-    // 객체 참조 행(ObjectReference·WeakObjectReference — 필드·원소·Map 값)에 고를 수 있는 객체를
-    // 표시 이름 byte 순(같으면 handle 순)으로 out에 둔다(29장 ST6b3d 세부 4 — World 문서의 파괴
-    // 대기 아닌 Actor·Component 가운데 행 기대 형식을 만족하고 AllowedTypes·ExcludedTypes·
-    // MustImplement를 지키는 것). World 문서가 아니면 빈 목록이다. InspectorMaxObjectChoices를
-    // 넘으면 앞 이만큼만 두고 Warning이다. out은 먼저 비운다. 오류: 없는 행 NotFound, 객체 참조
-    // 행이 아님 Unsupported, 형 조회 오류, 할당 실패.
+    // 객체를 가리키는 행의 지금 값이다. 객체 참조 행(ObjectReference·WeakObjectReference)과 엔티티
+    // 참조 행(SoftEntityId — 29장 ST6d13)을 같은 모양으로 읽는다. 엔티티 참조는 대상마다 자기
+    // Level 기준으로 푼다. 오류: 없는 행 NotFound, 객체를 가리키는 행이 아니거나 World 문서가 아닌
+    // 곳의 엔티티 참조 Unsupported, 읽기 실패는 그 오류다.
+    //
+    // 사용 예:
+    //   auto value = handle.ReadReference();
+    //   if (value && value.Value().isMissing) { /* 로드되지 않은 레벨의 객체 */ }
+    Result<InspectorReferenceValue> ReadReference() const noexcept;
+
+    // 그 행이 object를 가리키게 한다(null이면 비운다). 객체 참조 행은 Set, 엔티티 참조 행은
+    // SetEntityReference 명령 하나다. 모든 대상이 이미 그 객체를 가리키면 명령을 부르지 않는다.
+    // 오류는 Set과 같다.
+    Result<CommandResult> SetReference(ObjectHandle object) const noexcept;
+
+    // 객체 참조 행(ObjectReference·WeakObjectReference·SoftEntityId — 필드·원소·Map 값)에 고를 수
+    // 있는 객체를 표시 이름 byte 순(같으면 handle 순)으로 out에 둔다(29장 ST6b3d 세부 4 — World
+    // 문서의 파괴 대기 아닌 Actor·Component 가운데 행 기대 형식을 만족하고
+    // AllowedTypes·ExcludedTypes· MustImplement를 지키는 것). World 문서가 아니면 빈 목록이다.
+    // InspectorMaxObjectChoices를 넘으면 앞 이만큼만 두고 Warning이다. out은 먼저 비운다. 오류:
+    // 없는 행 NotFound, 객체 참조 행이 아님 Unsupported, 형 조회 오류, 할당 실패.
     //
     // 사용 예(참조 콤보 후보):
     //   Array<InspectorObjectChoice> choices(allocator);
@@ -265,7 +290,7 @@ public:
     // 오류: 맞는 선택이 없으면 NotFound, 나머지는 ObjectChoices와 같다.
     //
     // 사용 예(Use Selected 단추):
-    //   if (auto picked = handle.SelectedObject()) { value.reference = picked.Value(); }
+    //   if (auto picked = handle.SelectedObject()) { (void)handle.SetReference(picked.Value()); }
     Result<ObjectHandle> SelectedObject() const noexcept;
 
     // 행이 가리키는 객체 하나로 문서 선택을 바꾼다(18장 Select Replace — UE "Select Actor in the

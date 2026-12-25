@@ -8,6 +8,7 @@
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/ActorListing.h>
+#include <EditorBackend/WorldEditing/EntityReferenceRead.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/EditCondition.h>
@@ -16,6 +17,7 @@
 #include <Object/PathTarget.h>
 #include <Object/TypeRegistry.h>
 #include <World/Actor.generated.h>
+#include <World/SoftEntityId.generated.h>
 #include <World/World.h>
 
 // 형·객체 고르기 후보다(Docs/Design/RocksStrata 29장 ST6b3c 세부 4·ST6b3d 세부 3·4 —
@@ -266,8 +268,11 @@ bool InspectorSource::HasValueOptions(const InspectorNode& node) noexcept {
         node.value.kind == ValueKind::Utf8String || node.value.kind == ValueKind::Name;
     const bool hasFunction = node.field != nullptr && node.field->editor != nullptr &&
                              node.field->editor->options != Guid{};
-    return node.kind == InspectorNodeKind::Value && textValue &&
-           (node.layoutOptions || hasFunction);
+    // 배치의 후보는 Guid도 받는다(29장 ST6d13).
+    const bool hasLayoutOptions =
+        node.layoutOptions && (textValue || node.value.kind == ValueKind::Guid);
+    return node.kind == InspectorNodeKind::Value &&
+           (hasLayoutOptions || (textValue && hasFunction));
 }
 
 Result<void> InspectorSource::ValueOptions(uint64 key, Array<String>& out) const noexcept {
@@ -383,6 +388,12 @@ Result<void> InspectorSource::TypeChoices(uint64 key, ValueKind kind,
     return Result<void>::Success();
 }
 
+bool InspectorSource::IsEntityReference(const InspectorNode& node) noexcept {
+    // 값이 있는 자리만이다(빈 Optional에는 가리킬 값이 없다).
+    return HasMemberNodes(node) && node.value.kind == ValueKind::Struct &&
+           node.value.type == GeneratedType<SoftEntityId>::Id();
+}
+
 Result<const InspectorNode*> InspectorSource::ReferenceNode(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
     if (node == nullptr) {
@@ -391,7 +402,7 @@ Result<const InspectorNode*> InspectorSource::ReferenceNode(uint64 key) const no
 
     // 행 값 형식으로 본다(필드·원소·Map 값).
     if (node->value.kind != ValueKind::ObjectReference &&
-        node->value.kind != ValueKind::WeakObjectReference) {
+        node->value.kind != ValueKind::WeakObjectReference && !IsEntityReference(*node)) {
         return Result<const InspectorNode*>::Failure(ErrorCode::Unsupported);
     }
 
@@ -399,11 +410,109 @@ Result<const InspectorNode*> InspectorSource::ReferenceNode(uint64 key) const no
 }
 
 Result<TypeLease> InspectorSource::ExpectedReference(const InspectorNode& node) const noexcept {
-    if (node.value.type == TypeId{}) {
+    // 엔티티 참조의 값 형식은 가리키는 객체의 형식이 아니다(좁히기는 필드 필터만).
+    if (node.value.type == TypeId{} || IsEntityReference(node)) {
         return Result<TypeLease>::Success(TypeLease{});
     }
 
     return Registry().Types().Acquire(node.value.type);
+}
+
+Result<InspectorReferenceValue> InspectorSource::ReadReference(uint64 key) const noexcept {
+    using Read = Result<InspectorReferenceValue>;
+    auto found = ReferenceNode(key);
+    if (!found) {
+        return Read::Failure(found.Error());
+    }
+
+    const InspectorNode& node = *found.Value();
+    if (!IsEntityReference(node)) {
+        FieldValue value(allocator_);
+        auto read = ReadField(key, value);
+        if (!read) {
+            return Read::Failure(read.Error());
+        }
+
+        return Read::Success(
+            InspectorReferenceValue{.state = read.Value(), .object = value.reference});
+    }
+
+    // 지난 원소 번호일 수 있다(다시 짓기를 기다린다).
+    if (node.pathStale) {
+        return Read::Failure(ErrorCode::NotReady);
+    }
+
+    WorldDocument* document = document_->AsWorldDocument();
+    if (document == nullptr) {
+        return Read::Failure(ErrorCode::Unsupported);
+    }
+
+    const Span<const ObjectHandle> targets = TargetsOf(node);
+    const PropertyPath path = table_.PathOf(node);
+    InspectorReferenceValue value;
+    for (usize index = 0; index < targets.Size(); ++index) {
+        auto read = ReadEntityReference(document->GetWorld(), targets[index], path, allocator_);
+        if (!read) {
+            return Read::Failure(read.Error());
+        }
+
+        const EntityReferenceValue& current = read.Value();
+        if (index == 0) {
+            value.object = current.object;
+            value.isMissing = current.isMissing;
+        } else if (current.object != value.object || current.isMissing != value.isMissing) {
+            value.state = InspectorValueState::Multiple;
+        }
+    }
+
+    return Read::Success(value);
+}
+
+Result<CommandResult> InspectorSource::WriteReference(uint64 key, ObjectHandle object) noexcept {
+    using Written = Result<CommandResult>;
+    auto found = ReferenceNode(key);
+    if (!found) {
+        return Written::Failure(found.Error());
+    }
+
+    const InspectorNode& node = *found.Value();
+    if (!IsEntityReference(node)) {
+        FieldValue value(allocator_);
+        value.kind = node.value.kind;
+        value.reference = object;
+        return WriteField(key, value);
+    }
+
+    if (!CanEdit() || RefusesWrite(node)) {
+        return Written::Failure(ErrorCode::PermissionDenied);
+    }
+
+    if (dragKey_ != 0) {
+        return Written::Failure(ErrorCode::Busy);
+    }
+
+    // 모든 대상이 이미 그 객체를 가리키면 명령을 부르지 않는다(WriteField와 같다). 풀리지 않는 값은
+    // 빈 값이 아니므로 비우기가 쓴다.
+    auto current = ReadReference(key);
+    if (!current) {
+        return Written::Failure(current.Error());
+    }
+
+    const InspectorReferenceValue& value = current.Value();
+    if (value.state == InspectorValueState::Single && !value.isMissing && value.object == object) {
+        return Written::Success(
+            CommandResult{.status = CommandStatus::Success, .revision = readRevision_});
+    }
+
+    String title(allocator_);
+    if (auto titled = EditTitle(node, title); !titled) {
+        return Written::Failure(titled.Error());
+    }
+
+    const CommandResult result = commands_->SetEntityReference(
+        Header(readRevision_, 0), TargetsOf(node), table_.PathOf(node), object, title.View());
+    AfterCommand(node, result, "edit");
+    return Written::Success(result);
 }
 
 Result<void> InspectorSource::ObjectChoices(uint64 key,
@@ -414,7 +523,7 @@ Result<void> InspectorSource::ObjectChoices(uint64 key,
     }
 
     out.Clear();
-    // 표가 있으면 문서가 있다. 에셋 문서 안 객체 고르기는 후속이다(29.7절).
+    // 테이블이 있으면 문서가 있다. 에셋 문서 안 객체 고르기는 후속이다(29.7절).
     WorldDocument* document = document_->AsWorldDocument();
     if (document == nullptr) {
         return Result<void>::Success();
@@ -566,10 +675,9 @@ Result<CommandResult> InspectorSource::SelectReferenced(uint64 key) noexcept {
     }
 
     const InspectorNode& node = *found.Value();
-    FieldValue value(allocator_);
-    auto read = ReadNode(node, value);
-    if (!read || read.Value() == InspectorValueState::Multiple || value.reference.IsNull() ||
-        !document_->Contains(value.reference)) {
+    auto read = ReadReference(key);
+    if (!read || read.Value().state == InspectorValueState::Multiple ||
+        read.Value().object.IsNull() || !document_->Contains(read.Value().object)) {
         return Result<CommandResult>::Failure(ErrorCode::NotFound);
     }
 
@@ -579,7 +687,7 @@ Result<CommandResult> InspectorSource::SelectReferenced(uint64 key) noexcept {
         return Result<CommandResult>::Failure(named.Error());
     }
 
-    const ObjectHandle selected[] = {value.reference};
+    const ObjectHandle selected[] = {read.Value().object};
     const CommandResult result =
         commands_->Select(Header(readRevision_, 0),
                           SelectionEdit{.mode = SelectionMode::Replace, .handles = selected});
