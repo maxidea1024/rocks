@@ -23,6 +23,7 @@ public:
     void Deinitialize(GameInstance& game) noexcept override;
     Result<void> OnWorldOpening(GameInstance& game, World& world,
                                 const MapDesc& map) noexcept override;
+    void OnWorldEnding(GameInstance& game, World& world) noexcept override;
     void OnWorldClosing(GameInstance& game, World& world) noexcept override;
     void OnInstanceTick(GameInstance& game) noexcept override;
 

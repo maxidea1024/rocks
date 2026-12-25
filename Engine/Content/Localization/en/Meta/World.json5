@@ -604,6 +604,10 @@
       "source": "Renderer Stencil Mask",
       "context": "rocks::RendererStencilMask DisplayName"
     },
+    "147b103d-42c9-e18d-60f8-b3a3af473ee3": {
+      "source": "Custom",
+      "context": "rocks::NetFilterKind::Custom DisplayName"
+    },
     "147d494a-1266-1189-6afd-0a630ab23fa3": {
       "source": "Evaluate the atmospheric light transmittance at every sample.",
       "context": "rocks::VolumetricCloudComponent::usePerSampleAtmosphericLightTransmittance_ Help"
@@ -739,6 +743,10 @@
     "18793653-a8b9-ef10-db69-018445abc917": {
       "source": "Largest number of substeps per tick.",
       "context": "rocks::PathMoverComponent::maxSimulationIterations_ Help"
+    },
+    "187ebf1b-65b9-1dff-f287-e38cb230f0ef": {
+      "source": "Keeps the actor on a client that no longer receives it.",
+      "context": "rocks::ActorReplication::keepWhenOutOfScope Help"
     },
     "18c165ca-325d-b644-8c04-451be7c56f45": {
       "source": "Use the color temperature instead of white for the light color.",
@@ -999,6 +1007,10 @@
     "2052f93d-b740-8512-3bbc-77b03578c9f6": {
       "source": "Mie Scattering Scale",
       "context": "rocks::SkyAtmosphereSettings::mieScatteringScale DisplayName"
+    },
+    "205d04b7-815d-f287-3354-ec34ff7e86da": {
+      "source": "Sends the location and rotation of the actor.",
+      "context": "rocks::ActorReplication::replicateTransform Help"
     },
     "208423eb-6325-fd6d-e2db-bc15cead68d7": {
       "source": "Tags",
@@ -2080,6 +2092,10 @@
       "source": "Override Lens Flare Bokeh Shape",
       "context": "rocks::PostProcessAssets::overrideLensFlareBokehShape DisplayName"
     },
+    "424c64d4-bf75-c786-3307-1ba49e672b9a": {
+      "source": "Fewest server ticks between two updates of the actor.",
+      "context": "rocks::ActorReplication::minInterval Help"
+    },
     "426cdd71-574f-9f33-d049-9ae2876cb6ae": {
       "source": "Scales the cloud shadow map tracing sample count.",
       "context": "rocks::DirectionalLightComponent::cloudShadowRaySampleCountScale_ Help"
@@ -2568,6 +2584,10 @@
       "source": "Intensity",
       "context": "rocks::PostProcessSettings::screenSpaceReflectionIntensity DisplayName"
     },
+    "532c6b34-01ff-b838-7365-ad613188b742": {
+      "source": "Owner Only",
+      "context": "rocks::NetFilterKind::OwnerOnly DisplayName"
+    },
     "53601d98-8553-7229-c048-f4f455cf94db": {
       "source": "Max FStop",
       "context": "rocks::CameraLensSettings::maxFStop DisplayName"
@@ -2716,6 +2736,10 @@
       "source": "Block on Slow Loading",
       "context": "rocks::StreamingSource::blockOnSlowLoading DisplayName"
     },
+    "58ba5a07-5ae8-0ef7-ed4f-d2980d221b47": {
+      "source": "Players farther away than this do not receive the actor.",
+      "context": "rocks::ActorReplication::cullDistance Help"
+    },
     "58e598f2-dca5-07af-88b1-5a8c2181401a": {
       "source": "Focus Settings",
       "context": "Category Focus Settings"
@@ -2775,6 +2799,10 @@
     "5ab7948a-80be-7cd2-976e-17dd3ce91f46": {
       "source": "Component Physics State Change",
       "context": "rocks::ComponentPhysicsStateChange DisplayName"
+    },
+    "5aba3ed7-bba5-051a-3f03-a9baf2858a7d": {
+      "source": "Min Interval",
+      "context": "rocks::ActorReplication::minInterval DisplayName"
     },
     "5ac17ec3-753e-1fe4-bfe2-9e2e3e97fe1a": {
       "source": "Film Grain Intensity Shadows",
@@ -4036,6 +4064,10 @@
       "source": "Block on Slow Streaming",
       "context": "rocks::StreamingGrid::blockOnSlowStreaming DisplayName"
     },
+    "839d9c65-067c-c94d-970a-946b6982f540": {
+      "source": "Replication",
+      "context": "Category Replication"
+    },
     "83a9d3e0-4b12-39af-f2cf-806a2feeaa82": {
       "source": "Whether the component can move after the world starts. Static and Stationary components cannot move in a game world.",
       "context": "rocks::SceneComponent::mobility_ Help"
@@ -4123,6 +4155,10 @@
     "86e5c8a2-0afe-e7f8-64cc-728b96c802cf": {
       "source": "Saturation",
       "context": "rocks::PostProcessSettings::colorSaturationShadows DisplayName"
+    },
+    "87063377-0161-7686-4d16-23ccbcc87ddf": {
+      "source": "Always",
+      "context": "rocks::NetFilterKind::Always DisplayName"
     },
     "870a2ec1-2f31-6827-f873-d68a47d6438c": {
       "source": "Visible in Real Time Sky Captures",
@@ -4968,6 +5004,10 @@
       "source": "#6 Size",
       "context": "rocks::PostProcessSettings::bloom6Size DisplayName"
     },
+    "a1885641-aa31-7ad1-1ad2-bc93978999a1": {
+      "source": "Share of the bandwidth compared with other actors.",
+      "context": "rocks::ActorReplication::priority Help"
+    },
     "a1e2ffb0-48c7-533b-8cd3-2db8aca04581": {
       "source": "Force Sub Stepping",
       "context": "rocks::PathMoverComponent::forceSubStepping_ DisplayName"
@@ -4991,6 +5031,10 @@
     "a25d7e1a-50cb-a43f-b866-7b2806a200cb": {
       "source": "Light Component",
       "context": "rocks::LightComponent DisplayName"
+    },
+    "a26bf3d4-861c-6ad1-5e7b-0a56a652a19b": {
+      "source": "Cull Distance",
+      "context": "rocks::ActorReplication::cullDistance DisplayName"
     },
     "a2e85f04-2c7c-5d79-d024-17925535e350": {
       "source": "Override Vignette Color",
@@ -5247,6 +5291,10 @@
     "aa00a845-6400-2366-430b-b84016abda18": {
       "source": "Cube texture used when the source type is a specified cubemap.",
       "context": "rocks::SkyLightComponent::cubemap_ Help"
+    },
+    "aa04a5a9-a8fa-63c5-a1ac-7cfafb85fae0": {
+      "source": "Filter",
+      "context": "rocks::ActorReplication::filter DisplayName"
     },
     "aa37729f-214f-6837-4199-97cd4b053a4b": {
       "source": "Cast Static Shadows",
@@ -5844,6 +5892,10 @@
       "source": "Brightness",
       "context": "rocks::ReflectionCaptureComponent::brightness_ DisplayName"
     },
+    "bdfb60b6-0b45-d1e7-8b8c-828e2b5e32eb": {
+      "source": "Actor Replication",
+      "context": "rocks::ActorReplication DisplayName"
+    },
     "be14914e-e71a-0d7d-f541-7013e03c02bb": {
       "source": "Source Soft Angle",
       "context": "rocks::DirectionalLightComponent::lightSourceSoftAngle_ DisplayName"
@@ -5992,6 +6044,10 @@
       "source": "Dynamic Shadow Distance StationaryLight",
       "context": "rocks::DirectionalLightComponent::dynamicShadowDistanceStationaryLight_ DisplayName"
     },
+    "c3c2a2e6-b9db-8bc9-9bf0-6f502d876229": {
+      "source": "Which connections receive the actor.",
+      "context": "rocks::ActorReplication::filter Help"
+    },
     "c3d18874-2a2b-0519-34e2-220ea35af99f": {
       "source": "Sampling pattern index; 255 uses adaptive sampling.",
       "context": "rocks::NavCrowdAvoidanceConfig::customPatternIndex Help"
@@ -6135,6 +6191,10 @@
     "c8270fbe-ce72-0253-c0d9-32977909ab06": {
       "source": "Min Friction Fraction",
       "context": "rocks::ProjectileMovementComponent::minFrictionFraction_ DisplayName"
+    },
+    "c830cea3-e38e-a295-bc83-9e93011d2519": {
+      "source": "Net Filter Kind",
+      "context": "rocks::NetFilterKind DisplayName"
     },
     "c8470f90-4641-a3de-0db6-a9edb6bb2f26": {
       "source": "Rayleigh Exponential Distribution",
@@ -6295,6 +6355,10 @@
     "cd7408fb-56fe-db34-268a-acb173925449": {
       "source": "Color multiplied with the decal material.",
       "context": "rocks::DecalComponent::decalColor_ Help"
+    },
+    "cdf07023-8484-e2c5-7359-0db8eedd83fd": {
+      "source": "Replicates",
+      "context": "rocks::ActorReplication::enabled DisplayName"
     },
     "ce1d9db7-5b8e-ba1f-2702-d68593668425": {
       "source": "Scale",
@@ -6600,6 +6664,10 @@
       "source": "Override Color Offset Shadows",
       "context": "rocks::PostProcessSettings::overrideColorOffsetShadows DisplayName"
     },
+    "d5174005-7f8d-5592-c75f-6bcc497c73c5": {
+      "source": "Keep when Out Of Scope",
+      "context": "rocks::ActorReplication::keepWhenOutOfScope DisplayName"
+    },
     "d55ff7b3-4e8c-27f4-94c3-b2406f4915fa": {
       "source": "Auto Register Physics Volume Updates",
       "context": "rocks::MovementComponent::autoRegisterPhysicsVolumeUpdates_ DisplayName"
@@ -6699,6 +6767,10 @@
     "d8ce8880-8e27-6437-7660-d1460fcb9901": {
       "source": "Reflection Capture",
       "context": "Category Reflection Capture"
+    },
+    "d8f2f374-04a1-b804-b2ff-5b09b4607c6b": {
+      "source": "Priority",
+      "context": "rocks::ActorReplication::priority DisplayName"
     },
     "d8f61a21-f3b8-1106-457f-d0410fa7bfc2": {
       "source": "Volume Lightmap Density Volume",
@@ -6808,6 +6880,10 @@
       "source": "Trace Start",
       "context": "rocks::HitResult::traceStart DisplayName"
     },
+    "dc8de43b-dfb0-6cc9-2147-b715451deec5": {
+      "source": "Creates the actor on clients and keeps it up to date from the server.",
+      "context": "rocks::ActorReplication::enabled Help"
+    },
     "dcc769f3-6617-ec01-1a7a-056eb46477d1": {
       "source": "Side Bias Weight",
       "context": "rocks::NavCrowdAvoidanceConfig::sideBiasWeight DisplayName"
@@ -6915,6 +6991,10 @@
     "e0621332-4343-283b-ca1f-64903ece37bf": {
       "source": "Ortho Width",
       "context": "rocks::CameraComponent::orthoWidth_ DisplayName"
+    },
+    "e06545ae-4549-e081-76c0-98fabd1736b3": {
+      "source": "Replicate Movement",
+      "context": "rocks::ActorReplication::replicateTransform DisplayName"
     },
     "e0705c1e-3da3-12ba-ee68-d9885e68f054": {
       "source": "Box Collision",
@@ -7259,6 +7339,10 @@
     "eab36989-063e-eb0c-f3e3-1f731767c262": {
       "source": "Group 15",
       "context": "rocks::NavAvoidanceMask::Group15 DisplayName"
+    },
+    "eae11452-89fa-9b73-8e65-83792bb63a40": {
+      "source": "Replication",
+      "context": "rocks::Actor::replication_ DisplayName"
     },
     "eaf08d64-8620-f7fd-c4ab-124b3fc464d1": {
       "source": "Intensity Units",
@@ -7631,6 +7715,10 @@
     "f5aa6c9f-ac60-a777-a2a8-39f46e22413c": {
       "source": "Contrast",
       "context": "rocks::PostProcessSettings::colorContrastHighlights DisplayName"
+    },
+    "f5d2feac-4504-fb75-3e4c-eda2c51d0e23": {
+      "source": "Spatial",
+      "context": "rocks::NetFilterKind::Spatial DisplayName"
     },
     "f5e14edf-989a-775b-ecaa-4892f37fa16c": {
       "source": "Trigger Box",
