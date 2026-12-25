@@ -155,7 +155,9 @@ struct MeshAssets {
                    MeshMaterialSlot& slot = value.materialSlots[named.Value()];
                    slot.slotName = name.Value();
                    return registry
-                              .SetReference(registry.OwnerAccess(), mesh, slot.material, material)
+                              .SetElementReference(registry.OwnerAccess(), mesh,
+                                                   value.materialSlots, named.Value(),
+                                                   slot.material, material)
                               .IsOk() &&
                           registry.AddElement(registry.OwnerAccess(), mesh, value.materialSlots)
                               .IsOk();
@@ -354,12 +356,16 @@ TEST(MaterialPreview_SlotMenu) {
     REQUIRE(CollectRows(*panel, rows) >= 2);
     ui::CheckBox* boxes[4] = {};
     REQUIRE(CollectCheckBoxes(*panel, boxes) == 2);
+    // 묶은 상태는 프레임의 속성 갱신이 읽는다.
+    panel->UpdateBoundAttributes();
     CHECK(boxes[0]->GetState() == ui::CheckState::Checked);
     CHECK(boxes[1]->GetState() == ui::CheckState::Unchecked);
 
     rows[0]->Invoke();
+    panel->UpdateBoundAttributes();
     CHECK(ShownSlots(bench) == 0b11 && boxes[1]->GetState() == ui::CheckState::Checked);
     rows[1]->Invoke();
+    panel->UpdateBoundAttributes();
     CHECK(ShownSlots(bench) == 0 && boxes[0]->GetState() == ui::CheckState::Unchecked);
 }
 

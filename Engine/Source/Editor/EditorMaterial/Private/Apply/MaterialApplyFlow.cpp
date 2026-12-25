@@ -164,9 +164,9 @@ bool MaterialApplyFlow::SetViewedNode(Guid node) noexcept {
 
     // 다른 물음이 떠 있으면 로그만 남는다.
     if (purpose_ == Purpose::None) {
-        (void)Ask(MaterialApplyQuestionKind::Refused,
-                  Text::Format(ViewNodeFailedText,
-                               {{"Error", Text::FromValue(ErrorCodeName(set.Error()))}}));
+        purpose_ = Purpose::Notice;
+        Refuse(Text::Format(ViewNodeFailedText,
+                            {{"Error", Text::FromValue(ErrorCodeName(set.Error()))}}));
     }
 
     return false;

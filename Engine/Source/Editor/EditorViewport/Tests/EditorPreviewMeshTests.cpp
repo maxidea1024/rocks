@@ -1,3 +1,4 @@
+#include "PreviewTestConfig.h"
 #include "PreviewTestHost.h"
 
 #include <Core/Memory/SharedPtr.h>
@@ -20,6 +21,7 @@ using namespace rocks;
 using editor::EditorPreviewMesh;
 using editor::EditorPreviewMeshKind;
 using editor::EditorPreviewMeshState;
+using editor_viewport_test::PreviewConfig;
 using editor_viewport_test::PreviewHost;
 
 namespace {
@@ -31,9 +33,9 @@ constexpr usize LoadedSlots = 3;
 constexpr uint32 LoadedLods = 2;
 
 struct MeshBench {
-    MeshBench() noexcept : mesh(host.allocator) {
+    MeshBench() noexcept : config(host.allocator, host.types), mesh(host.allocator) {
         auto made = host.MakeWorld("Preview");
-        if (host.registered && made) {
+        if (host.registered && config.ready && made) {
             world = Move(made.Value());
         }
     }
@@ -91,6 +93,7 @@ struct MeshBench {
     }
 
     PreviewHost host;
+    PreviewConfig config;
     UniquePtr<World> world;
     EditorPreviewMesh mesh;
 };

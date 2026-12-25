@@ -867,6 +867,8 @@ TEST(EditorPreviewViewport_Replacement) {
     REQUIRE(viewport.SetReplacement(view.Value(), bar.Value()));
     CHECK(viewport.ChildCount() == children + 2 && !viewport.IsReplacementShown());
 
+    // 장면이 쥐던 초점은 가려지면 놓인다.
+    REQUIRE(bench.app.SetFocus(0, viewport.View()));
     viewport.ShowReplacement(true);
     viewport.SetBanner(Invariant("Previewing: Add"));
     REQUIRE(bench.Frame());
@@ -883,7 +885,6 @@ TEST(EditorPreviewViewport_Replacement) {
     viewport.SetPreparing(false);
 
     // K를 누르고 끌어도 조명이 돌지 않는다.
-    REQUIRE(bench.app.SetFocus(0, SharedPtr<ui::Element>(bench.viewport)));
     CHECK(!bench.Key(input::Key::K, true));
     const AssetDragItem items[] = {
         {.path = "/Game/A", .asset = AssetId{Guid{0x5044, 11}}, .type = PreviewDropType}};

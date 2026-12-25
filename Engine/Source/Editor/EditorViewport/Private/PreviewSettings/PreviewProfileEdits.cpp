@@ -265,11 +265,28 @@ Result<void> PreviewProfileEdits::CopyFields(uint64 transaction, const TypeSchem
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    // 꺼진 스위치에 매인 필드(EnableIf)는 명령이 거절한다. 스위치를 모두 켠 채 나머지를 쓰고,
+    // 스위치의 제 값은 마지막에 쓴다.
+    constexpr CopyStep Steps[] = {CopyStep::TurnOn, CopyStep::Values, CopyStep::Switches};
+    for (const CopyStep step : Steps) {
+        if (auto copied = CopyFieldsOf(step, transaction, schema, from, to, skip); !copied) {
+            return copied;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PreviewProfileEdits::CopyFieldsOf(CopyStep step, uint64 transaction,
+                                               const TypeSchema& schema, const Path& from,
+                                               const Path& to, StringView skip) noexcept {
     TransactionHistory& history = editing_.Document().History();
     const ObjectHandle targets[] = {editing_.Object()};
     for (const FieldSchema& field : schema.fields) {
         const Span<const char> tool = EffectiveToolName(field);
-        if (StringView(tool.Data(), tool.Size()) == skip) {
+        const bool isSwitch = field.value.kind == ValueKind::Bool;
+        if (StringView(tool.Data(), tool.Size()) == skip ||
+            isSwitch == (step == CopyStep::Values)) {
             continue;
         }
 
@@ -294,9 +311,12 @@ Result<void> PreviewProfileEdits::CopyFields(uint64 transaction, const TypeSchem
         }
 
         FieldValue value(allocator_);
-        if (auto read =
-                PathRead(history.Registry(), history.Access(), targets[0], source.View(), value);
-            !read) {
+        if (step == CopyStep::TurnOn) {
+            value.kind = ValueKind::Bool;
+            value.boolean = true;
+        } else if (auto read = PathRead(history.Registry(), history.Access(), targets[0],
+                                        source.View(), value);
+                   !read) {
             return read;
         }
 

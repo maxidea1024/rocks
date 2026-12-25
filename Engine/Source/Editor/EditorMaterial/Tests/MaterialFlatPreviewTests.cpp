@@ -474,7 +474,7 @@ TEST(MaterialFlatView_DragsOrOpensTheMenu) {
 
     // 100% 배율, 배경, 경계선이다. 설정은 오른쪽 클릭 메뉴에 없다.
     CHECK(rows == 3);
-    view.ContextMenu()->DisconnectMenu();
+    view.ContextMenu()->Close();
 
     // 그림이 화면에 다 들어가면 멀리 움직여 떼어도 메뉴다.
     bench.flat->SetImageSize({100, 100});
