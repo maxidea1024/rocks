@@ -78,6 +78,14 @@ struct LitRenderRig {
         return built;
     }
 
+    // lane이 지금까지 받은 일을 끝낸 뒤 끝난 자원을 놓는다.
+    bool SettleLane() noexcept {
+        auto marker = lane.PostMarker();
+        const bool reached = marker && lane.WaitMarker(marker.Value());
+        connection->Update();
+        return reached;
+    }
+
     // source Level에 메시 MeshAsset을 가진 Static 메시 컴포넌트를 더한다(실패하면 null). 편입된
     // Static 컴포넌트는 메시를 바꿀 수 없으므로 여기서 정한다. 편입한 뒤의 SetTestMesh는 적재
     // 결과만 넣는다.
