@@ -13288,6 +13288,17 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     densityWalls[1].desc.localToWorld = LightmapSceneTurnedWall();
     densityMaterialWalls[1].desc.unbuiltLightmap =
         LightmapSceneUnbuiltLightmap(LightmapSceneFrame::LightmapDensityMaterial);
+    // Lightmap Texels 프레임의 물체다(Ignis 14.19.6절). 두 벽은 atlas에서 같은 자리를 쓴다.
+    render::RenderInstanceAdd texelWalls[DensityInstanceCount] = {
+        densityWalls[0], baked[1], densityMaterialWalls[LightmapSceneSideCount]};
+    render::RenderInstanceId densityMaterialIds[DensityInstanceCount];
+    texelWalls[1].desc.staticLighting.coordinateScaleBias = LightmapSceneDensityScaleBias();
+    texelWalls[LightmapSceneSideCount].desc.unbuiltLightmap = LightmapSceneShelfTexels();
+    for (uint32 index = 0; index < DensityInstanceCount; ++index) {
+        constexpr uint32 TexelGeneration = 6;
+        densityMaterialIds[index] = densityMaterialWalls[index].id;
+        texelWalls[index].id = render::RenderInstanceId{SlotHandle{index, TexelGeneration}};
+    }
 
     const render::RenderInstanceId finalRemoves[] = {bakedIds[0], bakedIds[1], shelf.id};
     static_assert(LightmapSceneSideCount == 2, "finalRemoves lists every baked wall");
@@ -13321,6 +13332,18 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
             renderer.SetStationaryLightOverlapShaders(gpu.HasStationaryLightOverlapShaders());
             Check(gpu.HasStationaryLightOverlapShaders(),
                   "the engine library has the Stationary Light Overlap development shader");
+        }
+
+        Array<uint32> texelWords[LightmapSceneSideCount] = {Array<uint32>(allocator),
+                                                            Array<uint32>(allocator)};
+        render::RenderLightmapTexelMarks texelMarks[LightmapSceneSideCount];
+        for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
+            Check(FillLightmapSceneTexelMarks(texelWords[side], sceneFrame, side),
+                  "scene LM packs its texel states");
+            texelMarks[side].atlas = atlases[side].id;
+            texelMarks[side].width = atlases[side].desc.width;
+            texelMarks[side].height = atlases[side].desc.height;
+            texelMarks[side].words = texelWords[side].View();
         }
 
         render::RenderReflectionCaptureAdd captureAdds[LightmapSceneSideCount];
@@ -13387,6 +13410,17 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
             packet.changes.hasStationaryLightOverlap = true;
             packet.changes.stationaryLightOverlap = LightOverlapSceneLights();
             break;
+        case LightmapSceneFrame::LightmapTexels:
+            packet.changes.removes = densityMaterialIds;
+            packet.changes.adds = texelWalls;
+            packet.changes.lightmapTexelMarksChanged = true;
+            packet.changes.lightmapTexelMarks = texelMarks;
+            break;
+        case LightmapSceneFrame::LightmapTexelsReplaced:
+            packet.changes.lightmapTexelMarksChanged = true;
+            packet.changes.lightmapTexelMarks =
+                Span<const render::RenderLightmapTexelMarks>(&texelMarks[1], 1);
+            break;
         default:
             break;
         }
@@ -13411,8 +13445,9 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
                  outputs.Size() == 1;
             Check(ok, "scene LM applies, uploads and adds the scene passes");
             // 보기 모드 pass는 표면을 저장하지 않는다.
-            const bool viewModeFrame =
-                IsLightmapDensityFrame(sceneFrame) || IsLightOverlapFrame(sceneFrame);
+            const bool viewModeFrame = IsLightmapDensityFrame(sceneFrame) ||
+                                       IsLightOverlapFrame(sceneFrame) ||
+                                       IsLightmapTexelFrame(sceneFrame);
             const render::DeferredStorage storage = viewModeFrame
                                                         ? render::DeferredStorage::None
                                                         : render::DeferredStorage::LayeredSurface;

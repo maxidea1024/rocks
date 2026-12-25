@@ -301,6 +301,21 @@ public:
         return static_cast<uint32>(lightmapAtlases_.Count());
     }
 
+    // 쥔 atlas가 늘거나 줄 때마다 커지는 번호다. 같으면 ForEachLightmapAtlas의 답이 같다.
+    uint64 LightmapAtlasRevision() const noexcept {
+        return lightmapAtlasRevision_;
+    }
+
+    // 쥔 atlas마다 visitor(const RenderLightmapAtlasKey&, render::RenderLightmapAtlasId)를 부른다.
+    // 순서는 정해져 있지 않다. visitor 안에서 atlas를 쥐거나 놓지 않는다.
+    template <class Visitor>
+    void ForEachLightmapAtlas(Visitor&& visitor) const noexcept {
+        lightmapAtlases_.ForEach(
+            [&visitor](const RenderLightmapAtlasKey& key, const Shared& shared) noexcept {
+                visitor(key, render::RenderLightmapAtlasId{shared.slot});
+            });
+    }
+
     uint32 LiveSubsurfaceProfiles() const noexcept {
         return static_cast<uint32>(subsurfaceProfiles_.Count());
     }
@@ -522,6 +537,7 @@ private:
     SlotPool toonProfileSlots_;
     SlotPool sparseVolumeTextureSlots_;
     SlotPool lightmapAtlasSlots_;
+    uint64 lightmapAtlasRevision_ = 0;
     SlotPool volumeLightmapSlots_;
     Array<Retiring> releases_;
     // 용량은 늘 살아 있는 볼륨 수를 더 담는다(RetireVolumeLightmap이 실패하지 않는다).

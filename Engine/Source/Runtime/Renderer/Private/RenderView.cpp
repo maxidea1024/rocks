@@ -358,17 +358,20 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.renderPath = desc.renderPath;
     view.post = desc.post;
     // 편집 보기 모드 파생값(42.5a절 RN6a — UE EngineShowFlagOverride: Unlit·Wireframe·Lightmap
-    // Density·Stationary Light Overlap은 Lighting·PostProcessing 끔)이다.
+    // Density·Lightmap Texels·Stationary Light Overlap은 Lighting·PostProcessing 끔)이다.
     view.viewMode = desc.viewMode;
     view.lighting = desc.viewMode != RenderViewMode::Unlit &&
                     desc.viewMode != RenderViewMode::Wireframe &&
                     desc.viewMode != RenderViewMode::LightmapDensity &&
+                    desc.viewMode != RenderViewMode::LightmapTexels &&
                     desc.viewMode != RenderViewMode::StationaryLightOverlap;
     view.postProcessing = view.lighting;
     view.directLighting = view.lighting && desc.viewMode != RenderViewMode::Reflections;
     view.wireframe = desc.viewMode == RenderViewMode::Wireframe;
     view.wireframeBackground = desc.wireframeBackground;
-    view.lightmapDensity = desc.viewMode == RenderViewMode::LightmapDensity;
+    // 두 모드는 pass가 같고 셰이더가 viewMode로 색을 가른다(42.5g절).
+    view.lightmapDensity = desc.viewMode == RenderViewMode::LightmapDensity ||
+                           desc.viewMode == RenderViewMode::LightmapTexels;
     view.stationaryLightOverlap = desc.viewMode == RenderViewMode::StationaryLightOverlap;
     view.showVolumeLightmapSamples = desc.showVolumeLightmapSamples && view.lighting;
     view.forcedLod = desc.forcedLod;

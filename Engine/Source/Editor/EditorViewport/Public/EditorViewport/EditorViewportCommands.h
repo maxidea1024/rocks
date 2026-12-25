@@ -139,6 +139,13 @@ inline constexpr EditorViewportViewModeCommand EditorViewportViewModeCommands[] 
      {},
      render::RenderViewMode::StationaryLightOverlap,
      Loc("EditorViewport.ViewMode.StationaryLightOverlap", "Stationary Light Overlap")},
+    {EditorViewportLightmapTexelsModeCommand,
+     Loc("EditorViewport.Commands.LightmapTexelsMode", "Lightmap Texel State View Mode"),
+     Loc("EditorViewport.Commands.LightmapTexelsModeToolTip",
+         "Shows which texels of the built lightmaps are valid, invalid or empty"),
+     {},
+     render::RenderViewMode::LightmapTexels,
+     Loc("EditorViewport.ViewMode.LightmapTexels", "Lightmap Texel State")},
 };
 
 // Realtime 토글 글·툴팁이다(UE ToggleRealTime — Ctrl+R).
@@ -247,9 +254,9 @@ inline constexpr EditorViewportGizmoSpaceCommand EditorViewportGizmoSpaceCommand
      EditorViewportGizmoSpace::Parent},
 };
 
-// 명령 수다(보기 종류 일곱 + 보기 모드 여덟 + Realtime + Frame Selected + Grid + 노출 + gizmo 모드
+// 명령 수다(보기 종류 일곱 + 보기 모드 아홉 + Realtime + Frame Selected + Grid + 노출 + gizmo 모드
 // 넷 + 모드 차례 + 좌표계 차례 + 좌표계 셋 + 미리보기 바닥·배경).
-inline constexpr uint32 EditorViewportCommandCount = 30;
+inline constexpr uint32 EditorViewportCommandCount = 31;
 
 // set에 명령 서른을 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
 // ui::CommandSet::Add의 것이다.

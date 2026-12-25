@@ -591,15 +591,19 @@ RenderSceneConnection::UseLightmapAtlas(const RenderLightmapAtlasKey& atlas) noe
     }
 
     SlotHandle slot;
+    const usize count = lightmapAtlases_.Count();
     if (auto used = Use(lightmapAtlases_, lightmapAtlasSlots_, atlas, slot); !used) {
         return Used::Failure(used.Error());
     }
 
+    lightmapAtlasRevision_ += lightmapAtlases_.Count() != count ? 1u : 0u;
     return Used::Success(render::RenderLightmapAtlasId{slot});
 }
 
 void RenderSceneConnection::UnuseLightmapAtlas(const RenderLightmapAtlasKey& atlas) noexcept {
+    const usize count = lightmapAtlases_.Count();
     Unuse(lightmapAtlases_, atlas);
+    lightmapAtlasRevision_ += lightmapAtlases_.Count() != count ? 1u : 0u;
 }
 
 Result<render::RenderVolumeLightmapId> RenderSceneConnection::AllocateVolumeLightmap() noexcept {

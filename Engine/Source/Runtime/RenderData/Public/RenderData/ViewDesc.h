@@ -77,8 +77,8 @@ inline constexpr uint32 DefaultSubsurfaceBurleyMinMipsTileCount = 4000;
 // 편집 보기 모드다(Renderer 42.2절 RN6 — UE EViewModeIndex: Lit VMI_Lit, Unlit VMI_Unlit, Wireframe
 // VMI_Wireframe, DetailLighting VMI_Lit_DetailLighting, LightingOnly VMI_LightingOnly, Reflections
 // VMI_ReflectionOverride, LightmapDensity VMI_LightmapDensity — Ignis 14.19.3절,
-// StationaryLightOverlap VMI_StationaryLightOverlap — Ignis 14.19.4절). 값은 셰이더 상수(View
-// viewMode)와 같다.
+// StationaryLightOverlap VMI_StationaryLightOverlap — Ignis 14.19.4절, LightmapTexels는 Rocks가
+// 더한 것 — Ignis 14.19.6절). 값은 셰이더 상수(View viewMode)와 같다.
 enum class RenderViewMode : uint8 {
     Lit = 0,
     Unlit = 1,
@@ -87,10 +87,10 @@ enum class RenderViewMode : uint8 {
     LightingOnly = 4,
     Reflections = 5,
     LightmapDensity = 6,
-    StationaryLightOverlap = 7
+    StationaryLightOverlap = 7,
+    LightmapTexels = 8
 };
-inline constexpr uint8 LastRenderViewMode =
-    static_cast<uint8>(RenderViewMode::StationaryLightOverlap);
+inline constexpr uint8 LastRenderViewMode = static_cast<uint8>(RenderViewMode::LightmapTexels);
 
 // 노출 전 배율을 정하는 방식이다(Renderer 51.4.1절 PP1a). Fixed는 ViewDesc::preExposure 그대로,
 // Automatic은 렌더러가 직전 프레임 노출 readback으로 정한다(UE FViewInfo::UpdatePreExposure — 실제

@@ -62,5 +62,7 @@ inline constexpr Guid EditorViewportLightmapDensityModeCommand{EditorViewportCom
 // Stationary 광원의 겹침 보기 모드다(Docs/Design/Ignis 14.19.7절 — UE StationaryLightOverlapMode).
 inline constexpr Guid EditorViewportStationaryLightOverlapModeCommand{EditorViewportCommandDomain,
                                                                       30};
+// 구운 라이트맵의 texel 상태 보기 모드다(Docs/Design/Ignis 14.19.7절 — Rocks가 더한 것).
+inline constexpr Guid EditorViewportLightmapTexelsModeCommand{EditorViewportCommandDomain, 31};
 
 } // namespace rocks::editor

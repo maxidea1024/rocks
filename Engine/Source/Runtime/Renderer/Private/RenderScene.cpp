@@ -140,7 +140,8 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
       removedRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
       lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
-      heterogeneousVolumes_(allocator), terrains_(allocator), volumeLightmaps_(allocator) {
+      heterogeneousVolumes_(allocator), terrains_(allocator), volumeLightmaps_(allocator),
+      lightmapTexels_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -169,6 +170,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     }
 
     if (auto reserved = volumeLightmaps_.Reserve(changes); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = lightmapTexels_.Reserve(changes); !reserved) {
         return reserved;
     }
 
@@ -1082,9 +1087,10 @@ const char* RenderScene::AddStaticLightingViolation(const RenderInstanceDesc& de
     if (unbuilt.innerResolution != 0 &&
         (desc.kind != RenderInstanceKind::StaticMesh ||
          unbuilt.innerResolution > RenderUnbuiltLightmapMaxResolution ||
+         static_cast<uint32>(unbuilt.mark) >= RenderLightmapTexelMarkCount ||
          unbuilt.texCoordIndex >= meshes.Find(desc.mesh)->texCoordCount)) {
         return "the unbuilt lightmap needs a static mesh with the lightmap texture coordinate "
-               "channel and a supported resolution";
+               "channel, a supported resolution and a known texel mark";
     }
 
     const RenderStaticLightingDesc& lighting = desc.staticLighting;

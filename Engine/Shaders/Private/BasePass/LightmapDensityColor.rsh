@@ -4,6 +4,8 @@
 #pragma once
 
 #include "/Engine/Generated/RendererShaders/SceneConstants.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Common/ViewModeIds.rsh"
 
 // 라이트맵을 받지 않는 물체와 고른 물체의 색이다(UE LightMapDensityVertexMappedColor·LightMapDensitySelectedColor).
 static const float3 LightmapDensityUnmappedColor = float3(0.65, 0.65, 0.25);
@@ -33,7 +35,44 @@ float LightmapDensityGrid(float2 texel, float2 texelDdx, float2 texelDdy) {
     return lerp(1.0, LightmapDensityGridDark, 0.5 - 0.5 * wave.x * wave.y);
 }
 
-// PS에서만 부른다(화면 미분). isMapped가 거짓이면 texel은 쓰지 않는다.
+// 보기 모드 Lightmap Texels(Ignis 14.19.6절)의 색이다. 번호는 RenderLightmapTexelMark다: 할당 밖 자홍, 빈 texel
+// 파랑, 유효 초록, 무효 빨강, 여백 회색, 모름 흰색.
+static const uint LightmapTexelMarkUnknown = 5u;
+static const float3 LightmapTexelMarkColors[6] = {
+    float3(1.0, 0.0, 1.0), float3(0.0, 0.0, 1.0), float3(0.0, 1.0, 0.0),
+    float3(1.0, 0.0, 0.0), float3(0.5, 0.5, 0.5), float3(1.0, 1.0, 1.0),
+};
+
+// atlas의 texel 하나의 상태다. 버퍼의 배치는 RenderLightmapTexelTable.h다.
+uint LoadLightmapTexelMark(GpuSceneLightmapTexels texels, float2 texel) {
+    uint mark = LightmapTexelMarkUnknown;
+    if (texels.atlasIndex < lightmapTexelMarks.Load(0u)) {
+        const uint2 entry = lightmapTexelMarks.Load2(4u + texels.atlasIndex * 8u);
+        if (entry.x != 0u && entry.y == (texels.atlasSize.x | (texels.atlasSize.y << 16u))) {
+            // 가장자리 화소의 보간은 atlas 밖으로 나갈 수 있다.
+            const uint2 position = (uint2)clamp(texel, float2(0.0, 0.0), float2(texels.atlasSize) - 1.0);
+            const uint index = position.y * texels.atlasSize.x + position.x;
+            mark = (lightmapTexelMarks.Load(entry.x + index / 8u * 4u) >> (index % 8u * 4u)) & 15u;
+        }
+    }
+
+    return min(mark, LightmapTexelMarkUnknown);
+}
+
+// 물체의 상태 색이다. atlas가 없고 상태도 없는 물체는 라이트맵을 받지 않는 색이다.
+float3 LightmapTexelMarkColor(uint instanceIndex, float2 texel) {
+    const GpuSceneLightmapTexels texels = LoadGpuSceneLightmapTexels(instanceIndex);
+    uint mark = texels.objectMark;
+    if (texels.hasAtlas) {
+        mark = LoadLightmapTexelMark(texels, texel);
+    }
+
+    const bool hasMark = texels.hasAtlas || mark != 0u;
+    return hasMark ? LightmapTexelMarkColors[min(mark, LightmapTexelMarkUnknown)] : LightmapDensityUnmappedColor;
+}
+
+// PS에서만 부른다(화면 미분). isMapped가 거짓이면 texel은 쓰지 않는다. Lightmap Texels 보기에서는 밀도 대신 texel
+// 상태의 색이고, 고른 물체를 따로 칠하지 않는다.
 float3 LightmapDensityColor(uint instanceIndex, bool isMapped, float2 texel, float3 translatedWorldPosition) {
     const float2 texelDdx = ddx(texel);
     const float2 texelDdy = ddy(texel);
@@ -48,7 +87,9 @@ float3 LightmapDensityColor(uint instanceIndex, bool isMapped, float2 texel, flo
     }
 
     const uint flags = LoadGpuSceneInstance(instanceIndex).flags;
-    if ((flags & GpuSceneInstanceFlagEditorSelected) != 0u) {
+    if (viewMode == ViewModeLightmapTexels) {
+        color = LightmapTexelMarkColor(instanceIndex, texel);
+    } else if ((flags & GpuSceneInstanceFlagEditorSelected) != 0u) {
         color = LightmapDensitySelectedColor;
     }
 

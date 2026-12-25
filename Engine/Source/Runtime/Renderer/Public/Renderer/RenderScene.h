@@ -19,6 +19,7 @@
 #include <Renderer/RenderHeterogeneousVolumeTable.h>
 #include <Renderer/RenderLocalFogVolumeTable.h>
 #include <Renderer/RenderTerrainTable.h>
+#include <Renderer/RenderLightmapTexelTable.h>
 #include <Renderer/RenderVolumeLightmapTable.h>
 #include <Renderer/RenderMaterialTable.h>
 
@@ -416,6 +417,15 @@ public:
         return volumeLightmaps_;
     }
 
+    // 라이트맵 texel 상태다(42.5g절 — 편집기가 준 장면만 비어 있지 않다).
+    RenderLightmapTexelTable& LightmapTexels() noexcept {
+        return lightmapTexels_;
+    }
+
+    const RenderLightmapTexelTable& LightmapTexels() const noexcept {
+        return lightmapTexels_;
+    }
+
     // 장면 decal 테이블이다(30.5절 RS7d — 렌더러가 반사 capture 뒤에 Apply한다).
     RenderDecalTable& Decals() noexcept {
         return decals_;
@@ -605,6 +615,7 @@ private:
     RenderHeterogeneousVolumeTable heterogeneousVolumes_;
     RenderTerrainTable terrains_;
     RenderVolumeLightmapTable volumeLightmaps_;
+    RenderLightmapTexelTable lightmapTexels_;
     SkySceneCaptureState skySceneCapture_;
     RenderLightmapAtlasTable* lightmapAtlases_ = nullptr;
     uint32 liveCount_ = 0;

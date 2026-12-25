@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Math/Vector4.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderLightmapTexelMark.h>
 
 // 구운 정적 조명의 장면 데이터다(Docs/Design/Renderer 30.6.3절 RS7e1, Docs/Design/Ignis 11장). 게임
 // lane이 Level의 굽기 결과(LevelLightingData)를 atlas와 인스턴스 값으로 옮긴다. atlas는 메시처럼
@@ -71,6 +72,9 @@ struct RenderUnbuiltLightmapDesc {
     uint32 innerResolution = 0;
     // 메시의 라이트맵 UV 채널이다.
     uint32 texCoordIndex = 0;
+    // 구웠지만 atlas에 자리가 없는 물체의 상태다(보기 모드 LightmapTexels — Ignis 14.19.6절).
+    // Outside면 상태가 없다.
+    RenderLightmapTexelMark mark = RenderLightmapTexelMark::Outside;
 
     bool operator==(const RenderUnbuiltLightmapDesc&) const noexcept = default;
 };

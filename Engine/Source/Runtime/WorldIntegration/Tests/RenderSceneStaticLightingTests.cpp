@@ -480,6 +480,7 @@ TEST(WorldIntegration_UnbuiltLightmapFollowsTheQuery) {
     struct Answers {
         uint32 resolution = 62;
         uint32 asked = 0;
+        render::RenderLightmapTexelMark mark = render::RenderLightmapTexelMark::Outside;
     };
     constexpr uint32 LightmapChannel = 1;
     for (const uint32 step : {0u, 1u, 2u}) {
@@ -513,10 +514,10 @@ TEST(WorldIntegration_UnbuiltLightmapFollowsTheQuery) {
         Answers answers;
         RenderUnbuiltLightmapQuery query;
         query.context = &answers;
-        query.find = [](void* context, World&, ObjectHandle) noexcept -> uint32 {
+        query.find = [](void* context, World&, ObjectHandle) noexcept {
             auto* const values = static_cast<Answers*>(context);
             ++values->asked;
-            return values->resolution;
+            return RenderUnbuiltLightmap{values->resolution, values->mark};
         };
         RenderSceneFrame frame;
         REQUIRE(rig.Frame(frame));
@@ -542,6 +543,14 @@ TEST(WorldIntegration_UnbuiltLightmapFollowsTheQuery) {
             REQUIRE(rig.Frame(frame));
             REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
             CHECK(frame.packets[0].changes.adds[0].desc.unbuiltLightmap.innerResolution == 126u);
+
+            // 물체의 texel 상태만 바뀌어도 다시 만든다(Ignis 14.19.6절).
+            answers.mark = render::RenderLightmapTexelMark::Invalid;
+            rig.subsystem->InvalidateUnbuiltLightmaps();
+            REQUIRE(rig.Frame(frame));
+            REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+            CHECK(frame.packets[0].changes.adds[0].desc.unbuiltLightmap.mark ==
+                  render::RenderLightmapTexelMark::Invalid);
             rig.subsystem->InvalidateUnbuiltLightmaps();
             REQUIRE(rig.Frame(frame));
             CHECK(frame.packets[0].changes.adds.IsEmpty());

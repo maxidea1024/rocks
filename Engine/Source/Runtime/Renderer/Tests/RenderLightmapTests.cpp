@@ -213,7 +213,12 @@ TEST(RenderScene_LightmapValuesAreChecked) {
     render::RenderInstanceDesc unbuiltSize = bench.Desc();
     unbuiltSize.unbuiltLightmap = {render::RenderUnbuiltLightmapMaxResolution + 1,
                                    LightmapTexCoord};
-    const RenderInstanceAdd unbuilt[] = {{Instance(7), unbuiltChannel}, {Instance(8), unbuiltSize}};
+    render::RenderInstanceDesc unbuiltMark = bench.Desc();
+    unbuiltMark.unbuiltLightmap = {
+        64, LightmapTexCoord,
+        static_cast<render::RenderLightmapTexelMark>(render::RenderLightmapTexelMarkCount)};
+    const RenderInstanceAdd unbuilt[] = {
+        {Instance(7), unbuiltChannel}, {Instance(8), unbuiltSize}, {Instance(9), unbuiltMark}};
     REQUIRE(bench.Add(unbuilt));
     CHECK(bench.scene.LiveCount() == 2);
 
@@ -282,10 +287,24 @@ TEST(GpuScene_LightmapRowHoldsTheInstanceValues) {
     }
 
     CHECK(SameFloat4(row[render::GpuSceneLightmapPenumbraFloat4], expected.invUniformPenumbraSize));
+    CHECK(row[render::GpuSceneLightmapAtlasFloat4].x == 0.0f);
 }
 
-// 라이트맵이 없는 인스턴스는 같은 성분에 채널과 굽지 않은 해상도를 함께 싣는다(Ignis 14.19.3절).
-// 그런 인스턴스의 base pass 항목도 그 채널의 UV 쌍을 갖고, 셰이더 갈래는 바꾸지 않는다.
+// 행에는 texel 상태 테이블을 찾는 atlas 번호도 실린다(Ignis 14.19.6절).
+TEST(GpuScene_LightmapRowTellsTheAtlasIndex) {
+    constexpr uint32 AtlasIndex = 5;
+    Bench bench;
+    REQUIRE(bench.atlases.Add(Atlas(AtlasIndex), AtlasDesc()));
+    const RenderInstanceAdd adds[] = {{Instance(0), bench.Desc(Atlas(AtlasIndex))}};
+    REQUIRE(bench.Add(adds));
+    const shader::ShaderFloat4* row = bench.Uploaded(bench.gpu.LightmapRowOf(0));
+    REQUIRE(row != nullptr);
+    CHECK(row[render::GpuSceneLightmapAtlasFloat4].x == static_cast<float>(AtlasIndex));
+}
+
+// 라이트맵이 없는 인스턴스는 같은 성분에 채널, 굽지 않은 해상도, 물체의 texel 상태를 함께
+// 싣는다(Ignis 14.19.3·14.19.6절). 그런 인스턴스의 base pass 항목도 그 채널의 UV 쌍을 갖고, 셰이더
+// 갈래는 바꾸지 않는다.
 TEST(GpuScene_UnbuiltLightmapSharesTheChannelValue) {
     constexpr uint32 Resolution = 62;
     constexpr uint32 SecondPairChannel = 2;
@@ -298,7 +317,8 @@ TEST(GpuScene_UnbuiltLightmapSharesTheChannelValue) {
     unbuilt.unbuiltLightmap = {Resolution, LightmapTexCoord};
     render::RenderInstanceDesc largest = bench.Desc();
     largest.mesh = wideMesh;
-    largest.unbuiltLightmap = {render::RenderUnbuiltLightmapMaxResolution, SecondPairChannel};
+    largest.unbuiltLightmap = {render::RenderUnbuiltLightmapMaxResolution, SecondPairChannel,
+                               render::RenderLightmapTexelMark::Unknown};
     // 라이트맵이 있으면 굽지 않은 값은 쓰지 않는다.
     render::RenderInstanceDesc lit = bench.Desc(Atlas(0));
     lit.unbuiltLightmap = {Resolution, 0};
@@ -314,8 +334,11 @@ TEST(GpuScene_UnbuiltLightmapSharesTheChannelValue) {
     CHECK(channelValue(0) ==
           static_cast<float>(LightmapTexCoord + Resolution * render::GpuSceneUnbuiltLightmapScale));
     CHECK(channelValue(1) ==
-          static_cast<float>(SecondPairChannel + render::RenderUnbuiltLightmapMaxResolution *
-                                                     render::GpuSceneUnbuiltLightmapScale));
+          static_cast<float>(SecondPairChannel +
+                             render::RenderUnbuiltLightmapMaxResolution *
+                                 render::GpuSceneUnbuiltLightmapScale +
+                             static_cast<uint32>(render::RenderLightmapTexelMark::Unknown) *
+                                 render::GpuSceneUnbuiltLightmapMarkScale));
     CHECK(channelValue(2) == static_cast<float>(LightmapTexCoord));
 
     uint32 basePassItems = 0;

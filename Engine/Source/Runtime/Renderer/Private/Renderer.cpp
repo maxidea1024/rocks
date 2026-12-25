@@ -313,6 +313,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
 
     // 광원(24.2절 — 제거 → 추가 → 값 교체 → 변환 → sky light, 용량은 위 scene.Reserve가 확보)이다.
     scene.Lights().Apply(packet.changes);
+    scene.LightmapTexels().Apply(packet.changes);
     scene.SetPendingLoads(packet.changes.pendingLoads);
     // 반사 capture(30.3절 RS7b — 제거 → 추가 → 값 교체 → 다시 찍기 요청)다.
     scene.ReflectionCaptures().Apply(packet.changes);
@@ -1302,17 +1303,20 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             }
         }
 
-        // Lightmap Density는 개발 전용 셰이더로 그린다(Ignis 14.19.3절 — Shipping 라이브러리에는
-        // 없다).
-        if (desc.viewMode == RenderViewMode::LightmapDensity && !lightmapDensityShaders_) {
+        // Lightmap Density와 Lightmap Texels는 개발 전용 셰이더로 그린다(Ignis 14.19.3절 — Shipping
+        // 라이브러리에는 없다).
+        if ((desc.viewMode == RenderViewMode::LightmapDensity ||
+             desc.viewMode == RenderViewMode::LightmapTexels) &&
+            !lightmapDensityShaders_) {
             lowered = desc;
             lowered.viewMode = RenderViewMode::Lit;
             effective = &lowered;
             if (!lightmapDensityUnsupportedReported_) {
                 lightmapDensityUnsupportedReported_ = true;
                 Log::Error(LogRenderer,
-                           "Lightmap Density view mode needs the development shaders of the engine "
-                           "shader library; the view {Index}:{Generation} is drawn as Lit",
+                           "Lightmap Density and Lightmap Texels view modes need the development "
+                           "shaders of the engine shader library; the view {Index}:{Generation} "
+                           "is drawn as Lit",
                            desc.id.slot.index, desc.id.slot.generation);
             }
         }

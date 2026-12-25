@@ -7,6 +7,7 @@
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Rotator.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/LightmapTexelMarkColors.h>
 #include <StaticLighting/Lightmap/LightmapDecode.h>
 #include <StaticLighting/Lightmap/LightmapDecodeInput.h>
 #include <stdio.h>
@@ -115,6 +116,11 @@ constexpr double WpoOffset = 20.0;
 // M_Masked의 구멍은 UV의 왼쪽 위 사분면이다. 필터가 섞이는 경계는 견주지 않는다.
 constexpr double HoleEdge = 0.5;
 constexpr double HoleMargin = 0.08;
+// Lightmap Texels에서 texel 경계에 이만큼(texel) 가까운 화소는 견주지 않는다. half로 읽은 UV의
+// 오차가 이웃 texel을 고를 수 있다.
+constexpr double TexelEdgeMargin = 0.08;
+// 벽 하나에서 적어도 이만큼의 화소를 견준다.
+constexpr uint32 MinimumTexelPixels = 200;
 // 선반 가운데의 화소다(선반은 왼쪽 벽 앞에 있다).
 constexpr int32 ShelfColumn = 18;
 constexpr int32 ShelfRow = 32;
@@ -264,6 +270,10 @@ render::ViewDesc MakeLightmapSceneView(render::RenderPath path, LightmapSceneFra
 
     if (IsLightmapDensityFrame(frame)) {
         desc.viewMode = render::RenderViewMode::LightmapDensity;
+    }
+
+    if (IsLightmapTexelFrame(frame)) {
+        desc.viewMode = render::RenderViewMode::LightmapTexels;
     }
 
     if (IsLightOverlapFrame(frame)) {
@@ -761,7 +771,129 @@ void CheckLightmapSceneDensity(const Array<Array<uint8>>& frames, bool layered,
     }
 }
 
+// 편집 보기 모드 Lightmap Texels를 상태마다의 색과 대조한다(Ignis 14.19.6절). 두 벽은 atlas에서
+// 같은 자리를 쓰지만 상태가 다르다.
+void CheckLightmapSceneTexels(const Array<Array<uint8>>& frames, DecalCheck check) noexcept {
+    using Mark = render::RenderLightmapTexelMark;
+    constexpr uint32 AllMarks = (1u << render::RenderLightmapTexelMarkCount) - 1;
+    const WallUvMap uvMap(frames[static_cast<usize>(LightmapSceneFrame::LightmapUvs)]);
+    const Vec2d texels(static_cast<double>(DensityScaleBias.x) * LightmapSceneAtlasSize,
+                       static_cast<double>(DensityScaleBias.y) * (LightmapSceneAtlasSize / 2));
+    const Vec2d start(static_cast<double>(DensityScaleBias.z) * LightmapSceneAtlasSize,
+                      static_cast<double>(DensityScaleBias.w) * (LightmapSceneAtlasSize / 2));
+    const Vec2d width(math::Abs(uvMap.perPixel.x) * texels.x,
+                      math::Abs(uvMap.perPixel.y) * texels.y);
+    const auto isNearEdge = [](double texel) noexcept {
+        const double inside = texel - math::Floor(texel);
+        return inside < TexelEdgeMargin || inside > 1.0 - TexelEdgeMargin;
+    };
+    for (uint32 step = 0; step < 3; ++step) {
+        const LightmapSceneFrame frame = static_cast<LightmapSceneFrame>(
+            static_cast<uint32>(LightmapSceneFrame::LightmapTexels) + step);
+        const Array<uint8>& image = frames[static_cast<usize>(frame)];
+        uint32 seen = 0;
+        for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
+            const bool isUnknown = side == 0 && frame == LightmapSceneFrame::LightmapTexelsReplaced;
+            const double column = side == 0 ? 0.0 : WallSpacing / WallDistance * PixelsPerSlope;
+            double error = 0.0;
+            uint32 compared = 0;
+            for (int32 y = FirstRow; y < LastRow; ++y) {
+                if (side == 0 && y >= ShelfFirstRow - 2 && y <= ShelfLastRow + 2) {
+                    continue;
+                }
+
+                for (int32 x = FirstColumn; x < LastColumn; ++x) {
+                    const int32 screenX = side == 0 ? x : SpecifiedCaptureSceneSize.x - 1 - x;
+                    const Vec2d uv = uvMap.At(screenX - column, y);
+                    const Vec2d texel(uv.x * texels.x + start.x, uv.y * texels.y + start.y);
+                    if (isNearEdge(texel.x) || isNearEdge(texel.y)) {
+                        continue;
+                    }
+
+                    const Mark mark =
+                        isUnknown
+                            ? Mark::Unknown
+                            : LightmapSceneTexelMark(frame, side, static_cast<uint32>(texel.x),
+                                                     static_cast<uint32>(texel.y));
+                    const Vec3 color = render::LightmapTexelMarkColors[static_cast<uint32>(mark)];
+                    const double grid = ReferenceDensityGrid(texel, width);
+                    const Vec3d expected(static_cast<double>(color.x) * grid,
+                                         static_cast<double>(color.y) * grid,
+                                         static_cast<double>(color.z) * grid);
+                    const Vec3d rest = PixelAt(image, ScenePixel(side, x, y)) - expected;
+                    error = math::Max(error, rest.MaxAbsComponent());
+                    seen |= isUnknown ? 0u : 1u << static_cast<uint32>(mark);
+                    ++compared;
+                }
+            }
+
+            printf("    scene LM texel states, frame %u, %s wall: error %.5f over %u pixels\n",
+                   step, side == 0 ? "left" : "right", error, compared);
+            check(compared >= MinimumTexelPixels,
+                  "scene LM texel state view compares enough of the wall");
+            check(error <= DensityGridTolerance,
+                  isUnknown ? "scene LM texel state view shows an atlas without states as unknown"
+                            : "scene LM texel state view shows the state of every texel");
+        }
+
+        check(seen == AllMarks, "scene LM texel state view covers every state");
+        // 고른 물체도 상태를 칠한다. 선반의 상태는 무효다.
+        const Vec3d shelf = PixelAt(image, ScenePixel(0, ShelfColumn, ShelfRow));
+        printf("    scene LM texel states, frame %u, shelf: (%.4f, %.4f, %.4f)\n", step, shelf.x,
+               shelf.y, shelf.z);
+        check(shelf.x >= DensityGridDark - DensityTolerance && shelf.x <= 1.0 + DensityTolerance &&
+                  shelf.y == 0.0 && shelf.z == 0.0,
+              "scene LM texel state view shows the state of an object without an atlas");
+    }
+}
+
 } // namespace
+
+bool IsLightmapTexelFrame(LightmapSceneFrame frame) noexcept {
+    return frame == LightmapSceneFrame::LightmapTexels ||
+           frame == LightmapSceneFrame::LightmapTexelsKept ||
+           frame == LightmapSceneFrame::LightmapTexelsReplaced;
+}
+
+render::RenderLightmapTexelMark LightmapSceneTexelMark(LightmapSceneFrame frame, uint32 side,
+                                                       uint32 x, uint32 y) noexcept {
+    // 가로와 세로의 이웃이 모두 다르고, 벽과 프레임마다 자리가 밀린다.
+    constexpr uint32 RowStep = 2;
+    constexpr uint32 SideStep = 1;
+    constexpr uint32 ReplacedStep = 3;
+    const uint32 replaced = frame == LightmapSceneFrame::LightmapTexelsReplaced ? ReplacedStep : 0u;
+    return static_cast<render::RenderLightmapTexelMark>(
+        (x + y * RowStep + side * SideStep + replaced) % render::RenderLightmapTexelMarkCount);
+}
+
+bool FillLightmapSceneTexelMarks(Array<uint32>& words, LightmapSceneFrame frame,
+                                 uint32 side) noexcept {
+    constexpr uint32 Height = LightmapSceneAtlasSize / 2;
+    words.Clear();
+    if (!words.TryResize(static_cast<usize>(
+            render::RenderLightmapTexelWordCount(LightmapSceneAtlasSize, Height)))) {
+        return false;
+    }
+
+    for (uint32 y = 0; y < Height; ++y) {
+        for (uint32 x = 0; x < LightmapSceneAtlasSize; ++x) {
+            const uint32 texel = y * LightmapSceneAtlasSize + x;
+            const uint32 lane = texel % render::RenderLightmapTexelMarksPerWord;
+            words[texel / render::RenderLightmapTexelMarksPerWord] |=
+                static_cast<uint32>(LightmapSceneTexelMark(frame, side, x, y))
+                << (lane * render::RenderLightmapTexelMarkBits);
+        }
+    }
+
+    return true;
+}
+
+render::RenderUnbuiltLightmapDesc LightmapSceneShelfTexels() noexcept {
+    render::RenderUnbuiltLightmapDesc desc;
+    desc.innerResolution = UnbuiltInnerResolution;
+    desc.mark = render::RenderLightmapTexelMark::Invalid;
+    return desc;
+}
 
 bool IsLightmapDensityFrame(LightmapSceneFrame frame) noexcept {
     return frame == LightmapSceneFrame::LightmapDensity ||
@@ -870,6 +1002,7 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool l
     CheckLightmapSceneOcclusion(frames, deferred, check);
     CheckLightmapSceneUvs(frames, check);
     CheckLightmapSceneDensity(frames, layered, check);
+    CheckLightmapSceneTexels(frames, check);
 }
 
 } // namespace sandbox

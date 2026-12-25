@@ -38,14 +38,18 @@ shader::ShaderFloat4 ToShaderFloat4(const Vec4& value) noexcept {
     return {value.x, value.y, value.z, value.w};
 }
 
-// 라이트맵이 없는 물체의 float4 11 w다(GpuSceneLayout.h — 채널과 굽기 전 해상도).
+// 라이트맵이 없는 물체의 float4 11 w다(GpuSceneLayout.h — 채널, 굽기 전 해상도, texel 상태).
 float PackUnbuiltLightmap(const RenderUnbuiltLightmapDesc& lightmap) noexcept {
-    static_assert(RenderUnbuiltLightmapMaxResolution * GpuSceneUnbuiltLightmapScale < (1u << 24),
+    static_assert((RenderUnbuiltLightmapMaxResolution + 1) * GpuSceneUnbuiltLightmapScale <=
+                          GpuSceneUnbuiltLightmapMarkScale &&
+                      RenderLightmapTexelMarkCount * GpuSceneUnbuiltLightmapMarkScale < (1u << 24),
                   "the packed value must be exact in a float");
     return lightmap.innerResolution == 0
                ? 0.0f
                : static_cast<float>(lightmap.texCoordIndex +
-                                    lightmap.innerResolution * GpuSceneUnbuiltLightmapScale);
+                                    lightmap.innerResolution * GpuSceneUnbuiltLightmapScale +
+                                    static_cast<uint32>(lightmap.mark) *
+                                        GpuSceneUnbuiltLightmapMarkScale);
 }
 
 // 상위 기준 상대 local → world 행렬의 열 셋이다(dot(float4(p, 1), 열 j) = world j − 상위 j).
@@ -165,6 +169,9 @@ void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting,
     }
 
     out[GpuSceneLightmapPenumbraFloat4] = ToShaderFloat4(lighting.invUniformPenumbraSize);
+    static_assert(RenderIdIndexLimit <= (1u << 24), "the atlas index must be exact in a float");
+    out[GpuSceneLightmapAtlasFloat4] = {static_cast<float>(lighting.atlas.slot.index), 0.0f, 0.0f,
+                                        0.0f};
 }
 
 void PackGpuSceneVolumeLightmapRow(const Box<double>& bounds, const VolumeLightmapLayout& layout,

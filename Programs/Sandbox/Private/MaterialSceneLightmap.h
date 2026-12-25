@@ -4,6 +4,7 @@
 #include <Core/Math/Color.h>
 #include <Core/Math/Matrix4.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderLightmapTexelMark.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/RenderStaticLightingDesc.h>
 #include <RenderData/ViewDesc.h>
@@ -68,6 +69,13 @@ enum class LightmapSceneFrame : rocks::uint8 {
     LightOverlapEmpty,
     LightOverlapEmptyAgain,
     LightOverlap,
+    // 편집 보기 모드 Lightmap Texels다(Ignis 14.19.6절). 벽마다 다른 atlas의 상태를 칠하고, 고른
+    // 선반은 구웠지만 atlas에 자리가 없는 물체의 상태를 칠한다.
+    LightmapTexels,
+    // 목록을 다시 보내지 않는다. 앞 프레임에 올린 버퍼를 쓴다.
+    LightmapTexelsKept,
+    // 오른쪽 벽의 atlas만 다른 상태로 다시 보낸다. 왼쪽 벽은 "모름"이다.
+    LightmapTexelsReplaced,
     Count
 };
 
@@ -105,6 +113,17 @@ rocks::render::RenderSkyLightDesc LightmapSceneSky(LightmapSceneFrame frame) noe
 bool IsLightmapDensityFrame(LightmapSceneFrame frame) noexcept;
 // Stationary Light Overlap 프레임인가다.
 bool IsLightOverlapFrame(LightmapSceneFrame frame) noexcept;
+// Lightmap Texels 프레임인가다.
+bool IsLightmapTexelFrame(LightmapSceneFrame frame) noexcept;
+// 그 프레임에서 side 벽의 atlas texel (x, y)의 상태다. 여섯 상태가 모두 나온다.
+rocks::render::RenderLightmapTexelMark LightmapSceneTexelMark(LightmapSceneFrame frame,
+                                                              rocks::uint32 side, rocks::uint32 x,
+                                                              rocks::uint32 y) noexcept;
+// 위의 상태를 렌더러가 받는 낱말로 묶는다.
+bool FillLightmapSceneTexelMarks(rocks::Array<rocks::uint32>& words, LightmapSceneFrame frame,
+                                 rocks::uint32 side) noexcept;
+// 선반이 받았을 해상도와 물체의 상태다.
+rocks::render::RenderUnbuiltLightmapDesc LightmapSceneShelfTexels() noexcept;
 // 두 벽의 밀도가 이상값의 양쪽에 놓이는 기준값이다.
 rocks::render::LightmapDensitySettings LightmapSceneDensitySettings() noexcept;
 // 라이트맵이 없는 오른쪽 벽의 해상도다.

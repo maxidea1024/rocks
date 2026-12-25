@@ -9,6 +9,7 @@
 #include <RenderData/RenderCustomDepth.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderLightmapTexelMarks.h>
 #include <RenderData/RenderOverlapLight.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
@@ -269,6 +270,10 @@ struct SceneChangeList {
     bool stationaryLightOverlapChanged = false;
     bool hasStationaryLightOverlap = false;
     Span<const RenderOverlapLight> stationaryLightOverlap;
+    // 참이면 보기 모드 LightmapTexels가 보이는 texel 상태를 통째로 바꾼다(Docs/Design/Ignis
+    // 14.19.6절). 목록에 없는 atlas는 "모름"이다.
+    bool lightmapTexelMarksChanged = false;
+    Span<const RenderLightmapTexelMarks> lightmapTexelMarks;
     // 게임 lane이 아직 보내지 않은 적재 중 항목 수다 — 메시·머티리얼 에셋을 기다리는 인스턴스와
     // 텍스처를 기다리는 지정 cube(sky light·반사 capture)다(Renderer 30.3절 RS7b4·RS7b5a — 0보다
     // 크면 장면이 적재 중이라 렌더러가 반사 capture를 미룬다). packet마다 지금 값을 보낸다.
@@ -322,7 +327,8 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
            changes.volumetricCloudChanged || changes.stationaryLightOverlapChanged ||
-           !changes.engineDefaultMaterial.IsNull() || changes.releaseEngineDefaultMaterial;
+           changes.lightmapTexelMarksChanged || !changes.engineDefaultMaterial.IsNull() ||
+           changes.releaseEngineDefaultMaterial;
 }
 
 } // namespace rocks::render

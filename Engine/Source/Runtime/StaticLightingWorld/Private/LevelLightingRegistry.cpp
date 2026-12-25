@@ -969,6 +969,8 @@ void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept
             error = ErrorCode::OutOfMemory;
             return;
         }
+
+        data.checksum = source.checksum;
 #endif
 
         for (const VolumeLightmapEntry& entry : source.volumes) {
@@ -1446,6 +1448,13 @@ LevelLightingRegistry::FindData(ObjectHandle level) const noexcept {
     LevelData* const* found = dataByLevel_.Find(level);
     return found != nullptr ? *found : nullptr;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+ContentHash LevelLightingRegistry::RegisteredChecksum(ObjectHandle level) const noexcept {
+    const LevelData* data = FindData(level);
+    return data != nullptr && data->state == DataState::Registered ? data->checksum : ContentHash{};
+}
+#endif
 
 usize LevelLightingRegistry::FindDataIndex(ObjectHandle level) const noexcept {
     for (usize index = 0; index < data_.Size(); ++index) {

@@ -85,6 +85,7 @@
 #include <Renderer/StaticLightingBindingSlots.h>
 #include <Renderer/StaticShadowCaps.h>
 #include <Renderer/VolumeLightmapGpu.h>
+#include <Renderer/LightmapTexelBuffer.h>
 #include <Renderer/VolumeLightmapSamplesGpu.h>
 #include <Renderer/VolumeLightmapUploadPlan.h>
 #include <ShaderCore/ShaderType.h>
@@ -1628,6 +1629,8 @@ private:
         Array<UniquePtr<VoxelConeTracingViewState>> voxelViews;
         // 볼륨 라이트맵 텍스처(30.6.10절 RS7e4)다.
         VolumeLightmapGpu volumeLightmap;
+        // 보기 모드 LightmapTexels의 texel 상태 버퍼(42.5g절)다.
+        LightmapTexelBuffer lightmapTexels;
     };
 
     // 한 장면 프레임의 sky light 셰이딩 자원이다(30.2절 RS7a2 — 그래프 자원).

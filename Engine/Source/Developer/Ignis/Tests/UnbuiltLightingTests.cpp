@@ -3,6 +3,7 @@
 #include "../../../Runtime/StaticLightingWorld/Tests/LevelLightingRegistryFixture.h"
 #include "IgnisExtractFixture.h"
 
+#include <Ignis/FindBakedObjectTexelMark.h>
 #include <Ignis/IgnisValidityProvider.h>
 #include <Ignis/UnbuiltLighting.h>
 #include <Ignis/UnbuiltLightingCounter.h>
@@ -217,6 +218,42 @@ TEST(UnbuiltLighting_FindsTheLightmapResolution) {
 
     // 광원과 없는 컴포넌트는 받지 않는다.
     CHECK(FindUnbuiltLightmapResolution(scene.GetWorld(), scene.provider, ObjectHandle{}) == 0u);
+}
+
+// texel 상태 보기에서 물체 전체를 칠할 상태다(14.19.6절). 목록에 있는 가장 앞 LOD의 것이고,
+// 목록에 없는 물체는 상태가 없다.
+TEST(UnbuiltLighting_FindsTheObjectTexelMark) {
+    UnbuiltScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const ObjectHandle floor = scene.lit.FindComponent(scene.floorKey);
+    ignis::LightmapTexelMarkSet marks(scene.fixture.env.allocator);
+    CHECK(FindBakedObjectTexelMark(world, marks, floor) == ignis::LightmapTexelMark::Outside);
+
+    // 앞뒤에 다른 물체를 두어 찾기를 확인한다.
+    LightBakeKey last = scene.floorKey;
+    last.high = NumericLimits<uint64>::Max();
+    LightBakeKey first;
+    ignis::LightmapTexelMarkObject lod0;
+    lod0.key = scene.floorKey;
+    lod0.invalidTexels = 4;
+    ignis::LightmapTexelMarkObject lod1 = lod0;
+    lod1.lod = 1;
+    lod1.validTexels = 9;
+    ignis::LightmapTexelMarkObject before = lod1;
+    before.key = first;
+    ignis::LightmapTexelMarkObject after = lod1;
+    after.key = last;
+    for (const ignis::LightmapTexelMarkObject& object : {before, lod0, lod1, after}) {
+        REQUIRE(marks.objects.TryPushBack(object));
+    }
+
+    REQUIRE((LightBakeKeyLess(first, scene.floorKey) && LightBakeKeyLess(scene.floorKey, last)));
+    CHECK(FindBakedObjectTexelMark(world, marks, floor) == ignis::LightmapTexelMark::Invalid);
+    const ObjectHandle ceiling =
+        scene.lit.FindComponent(scene.fixture.PartKey(CornellPart::Ceiling));
+    CHECK(FindBakedObjectTexelMark(world, marks, ceiling) == ignis::LightmapTexelMark::Outside);
+    CHECK(FindBakedObjectTexelMark(world, marks, {}) == ignis::LightmapTexelMark::Outside);
 }
 
 // 올린 자료에 있는 바닥과 광원은 빠진다. 자료를 기다리는 동안에는 앞선 수가 그대로다. 자료를

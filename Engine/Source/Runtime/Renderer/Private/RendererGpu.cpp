@@ -2058,6 +2058,7 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     // 그림자 캐시 항목(43.5c절 BW3a)이다.
     ReleaseShadowCache(scene, retired);
     scene.volumeLightmap.Release(retired);
+    scene.lightmapTexels.Release(retired);
     scene.sceneConstants->Release(device);
     for (UniquePtr<ConstantBlock>& block : scene.viewConstants) {
         block->Release(device);
@@ -6080,6 +6081,32 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             buffers.volumeLightmap.Record(graph, cache, *shaders_, volumeLightmapShaders_, retired);
         !recorded) {
         return recorded;
+    }
+
+    // 보기 모드 Lightmap Density·Lightmap Texels의 view가 읽는 texel 상태(42.5g절)다.
+    const RenderScene* const texelScene = renderer_->FindScene(scene);
+    if (texelScene == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    bool hasDensityView = false;
+    bool hasTexelView = false;
+    for (const RenderViewResult& view : renderer_->Views()) {
+        hasDensityView = hasDensityView || view.view.lightmapDensity;
+        hasTexelView = hasTexelView || view.view.viewMode == RenderViewMode::LightmapTexels;
+    }
+
+    GraphBufferView lightmapTexelMarks;
+    if (hasDensityView) {
+        auto marks = buffers.lightmapTexels.Record(graph, handles, texelScene->LightmapTexels(),
+                                                   hasTexelView, retired);
+        if (!marks) {
+            return Result<void>::Failure(marks.Error());
+        }
+
+        lightmapTexelMarks = marks.Value();
+    } else if (texelScene->LightmapTexels().Words().IsEmpty()) {
+        buffers.lightmapTexels.Release(retired);
     }
 
     // 켜진 볼륨 라이트맵이 있으면 라이트맵 없는 물체를 볼륨 정책으로 그린다(30.6.10절 RS7e4c).
@@ -11205,6 +11232,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             depthTarget.texture = depthAttachment;
             depthTarget.clearDepth = 0.0f;
             *modeParameters = *parameters;
+            if (densityView) {
+                modeParameters->lightmapTexelMarks.view = lightmapTexelMarks;
+                modeAccesses.BufferView(lightmapTexelMarks, graphics::ResourceAccess::SrvGraphics);
+            }
+
             modeAccesses.ColorTarget(colorTarget)
                 .DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)

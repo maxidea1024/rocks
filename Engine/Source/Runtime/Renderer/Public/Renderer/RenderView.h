@@ -154,8 +154,8 @@ struct RenderView {
     // 렌더러가 Lit으로 바꿔 만들므로 거짓이다).
     bool wireframe = false;
     LinearColor wireframeBackground{0.0f, 0.0f, 0.0f, 1.0f};
-    // Lightmap Density 보기 모드로 그리는가다(Ignis 14.19.3절 — 셰이더가 없으면 렌더러가 Lit으로
-    // 바꿔 만들므로 거짓이다).
+    // Lightmap Density나 Lightmap Texels 보기 모드로 그리는가다(Ignis 14.19.3·14.19.6절 — 셰이더가
+    // 없으면 렌더러가 Lit으로 바꿔 만들므로 거짓이다). 둘은 pass가 같다.
     bool lightmapDensity = false;
     // Stationary Light Overlap 보기 모드로 그리는가다(Ignis 14.19.4절 — depth prepass와 전체 화면
     // pass 하나, 셰이더가 없으면 렌더러가 Lit으로 바꿔 만든다).

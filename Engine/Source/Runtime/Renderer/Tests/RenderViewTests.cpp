@@ -1225,7 +1225,8 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
                         {render::RenderViewMode::LightingOnly, true, true, false},
                         {render::RenderViewMode::Reflections, true, false, false},
                         {render::RenderViewMode::LightmapDensity, false, false, false},
-                        {render::RenderViewMode::StationaryLightOverlap, false, false, false}};
+                        {render::RenderViewMode::StationaryLightOverlap, false, false, false},
+                        {render::RenderViewMode::LightmapTexels, false, false, false}};
     for (const Row& row : rows) {
         desc.viewMode = row.mode;
         REQUIRE(render::ValidateViewDesc(desc) == nullptr);
@@ -1235,7 +1236,8 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
         CHECK(view.postProcessing == row.lit);
         CHECK(view.directLighting == row.direct);
         CHECK(view.wireframe == row.wire);
-        CHECK(view.lightmapDensity == (row.mode == render::RenderViewMode::LightmapDensity));
+        CHECK(view.lightmapDensity == (row.mode == render::RenderViewMode::LightmapDensity ||
+                                       row.mode == render::RenderViewMode::LightmapTexels));
         CHECK(view.stationaryLightOverlap ==
               (row.mode == render::RenderViewMode::StationaryLightOverlap));
         // 볼륨 라이트맵 표본 구는 조명이 있는 보기 모드에서만 그린다(Ignis 14.19.5절).

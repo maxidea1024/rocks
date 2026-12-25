@@ -21,6 +21,7 @@
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 #include <WorldIntegration/Rendering/PostProcessAssetCache.h>
 #include <WorldIntegration/Rendering/RenderSceneInstanceLighting.h>
+#include <WorldIntegration/Rendering/RenderSceneLightmapTexels.h>
 #include <WorldIntegration/Rendering/RenderSceneStaticLighting.h>
 #include <WorldIntegration/Rendering/RenderUnbuiltLightmapQuery.h>
 #include <WorldIntegration/Rendering/SparseVolumeStreamingMip.h>
@@ -242,6 +243,19 @@ public:
     // packet에 실리며, 연결을 다시 붙이면 다시 보낸다. 오류: 할당 실패(앞 목록이 남는다).
     Result<void> SetStationaryLightOverlap(Span<const render::RenderOverlapLight> lights) noexcept;
     void ClearStationaryLightOverlap() noexcept;
+
+    // 보기 모드 LightmapTexels가 보일 texel 상태를 통째로 바꾼다(Docs/Design/Ignis 14.19.6절).
+    // 상태를 복사하므로 sources는 부르는 동안만 살면 된다. 목록에 없는 atlas는 "모름"으로 보인다.
+    // 다음 packet에 실리며, 연결을 다시 붙이면 다시 보낸다. 모드를 끄면 ClearLightmapTexelMarks로
+    // 놓는다. 오류: InvalidArgument(RenderSceneLightmapTexels::Set), 할당 실패. 실패하면 앞 목록이
+    // 남는다.
+    Result<void> SetLightmapTexelMarks(Span<const RenderLightmapTexelSource> sources) noexcept {
+        return lightmapTexels_.Set(sources);
+    }
+
+    void ClearLightmapTexelMarks() noexcept {
+        (void)lightmapTexels_.Set({});
+    }
 
     // --- 연결(RenderSceneConnection이 부른다) ---
     // 대기 프리미티브를 다시 본다(메시·머티리얼 준비). 오류: 할당 실패.
@@ -735,6 +749,8 @@ private:
     bool hasStationaryLightOverlap_ = false;
     bool stationaryLightOverlapDirty_ = false;
     bool stationaryLightOverlapInFlight_ = false;
+    // 보기 모드 LightmapTexels의 texel 상태(Ignis 14.19.6절)다.
+    RenderSceneLightmapTexels lightmapTexels_;
     // 지형(Renderer 45.2.1절 TNR1): 삽입 텍스처(키 = handle slot index << 32 | generation), 회수할
     // 텍스처(다음 받아들여진 packet 뒤 — 앞 inFlight개가 이번 packet 전에 놓인 것), component
     // 항목과 렌더러 제거다.

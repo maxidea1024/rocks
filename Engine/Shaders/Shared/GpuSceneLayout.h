@@ -28,19 +28,22 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneActorFloat4 = 10;
 // 0이면 없음). 채우지 않은 행(지형)은 0이라 늘 평가하고 자르지 않는다. z = 라이트맵 행 번호 + 1
 // (0이면 라이트맵 없음), w = 메시 라이트맵 UV 채널이다(30.6.3절 RS7e1, 정수값 float). 라이트맵이 없는
 // 물체의 w는 채널 + GpuSceneUnbuiltLightmapScale × 굽기 전 해상도다(Ignis 14.19.3절 — 밀도 보기만
-// 읽는다, 해상도 0이면 라이트맵을 받지 않는다).
+// 읽는다, 해상도 0이면 라이트맵을 받지 않는다). 거기에 GpuSceneUnbuiltLightmapMarkScale × 물체의 texel
+// 상태를 더한다(Ignis 14.19.6절).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneWorldOffsetFloat4 = 11;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneUnbuiltLightmapScale = 8;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneUnbuiltLightmapMarkScale = 262144;
 // 라이트맵 행의 배치다(30.6.3절 RS7e1). 인스턴스 행과 같은 배열의 행 하나를 쓰고, float4 0의 w에
 // GpuSceneInstanceFlagFree를 두어 인스턴스가 아님을 알린다. 0 = x 그림자 채널 bit 0–3과 GpuSceneLightmapHighQualityBit(정수값 float),
 // y·z atlas의 논리 texel 크기,
 // 1 = atlas 좌표 배율·시작, 2·3 = 양자화 배율, 4·5 = 양자화 더하기, 6 = 채널마다 1 ÷ 반그림자 폭,
-// 나머지는 0이다.
+// 7 = x atlas 번호(정수값 float — texel 상태 보기만 읽는다), 나머지는 0이다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapHeaderFloat4 = 0;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapCoordinateFloat4 = 1;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapScaleFloat4 = 2;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapAddFloat4 = 4;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapPenumbraFloat4 = 6;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapAtlasFloat4 = 7;
 // 라이트맵 행 머리 x의 bit다: 아래 넷은 유효한 정적 그림자 채널, 이 bit는 atlas가 고품질(HQ)
 // 인코딩인가다(없으면 LQ).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapShadowChannelMask = 15;

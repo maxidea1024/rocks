@@ -81,9 +81,9 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
       visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerPickFrames_(allocator), visualizerBuiltComponents_(allocator),
-      editorSelections_(allocator), stationaryLightOverlap_(allocator), terrainTextures_(allocator),
-      terrainTextureRetires_(allocator), terrains_(allocator), freeTerrains_(allocator),
-      terrainRemoves_(allocator) {
+      editorSelections_(allocator), stationaryLightOverlap_(allocator), lightmapTexels_(allocator),
+      terrainTextures_(allocator), terrainTextureRetires_(allocator), terrains_(allocator),
+      freeTerrains_(allocator), terrainRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -765,12 +765,13 @@ RenderSceneSubsystem::FindLighting(const Primitive& primitive) const noexcept {
     }
 
     if (lighting.desc.atlas.IsNull() && unbuiltLightmapQuery_.find != nullptr) {
-        const uint32 resolution =
+        const RenderUnbuiltLightmap unbuilt =
             unbuiltLightmapQuery_.find(unbuiltLightmapQuery_.context, *world_, primitive.component);
-        ROCKS_ASSERT(resolution <= render::RenderUnbuiltLightmapMaxResolution);
-        if (resolution != 0) {
-            lighting.unbuilt.innerResolution = resolution;
+        ROCKS_ASSERT(unbuilt.innerResolution <= render::RenderUnbuiltLightmapMaxResolution);
+        if (unbuilt.innerResolution != 0) {
+            lighting.unbuilt.innerResolution = unbuilt.innerResolution;
             lighting.unbuilt.texCoordIndex = info.lightmapTexCoordIndex;
+            lighting.unbuilt.mark = unbuilt.mark;
         }
     }
 
@@ -2534,7 +2535,8 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
         stationaryLightOverlapDirty_ = false;
     }
 
-    return Result<void>::Success();
+    return connection_ != nullptr ? lightmapTexels_.Build(*connection_, arena, out)
+                                  : Result<void>::Success();
 }
 
 void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
@@ -2625,6 +2627,7 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
     atmosphereInFlight_ = false;
     cloudInFlight_ = false;
     stationaryLightOverlapInFlight_ = false;
+    lightmapTexels_.Commit(accepted);
 }
 
 void RenderSceneSubsystem::ClearLights() noexcept {
@@ -2665,6 +2668,7 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     // 목록은 World의 것이 아니라 편집기가 준 것이라 남긴다. 새 연결의 장면에 다시 보낸다.
     stationaryLightOverlapDirty_ = hasStationaryLightOverlap_;
     stationaryLightOverlapInFlight_ = false;
+    lightmapTexels_.Detach();
 }
 
 Result<void> RenderSceneSubsystem::SetStationaryLightOverlap(

@@ -133,6 +133,11 @@ struct GpuSceneLightmapTexels {
     uint texCoordIndex;
     // 메시 UV → texel의 배율(xy)과 시작(zw)이다.
     float4 scaleBias;
+    // 쓰는 atlas가 있는가다. 있으면 그 번호와 크기(texel), 없으면 물체의 texel 상태다(Ignis 14.19.6절).
+    bool hasAtlas;
+    uint atlasIndex;
+    uint2 atlasSize;
+    uint objectMark;
 };
 
 GpuSceneLightmapTexels LoadGpuSceneLightmapTexels(uint instanceIndex) {
@@ -145,11 +150,16 @@ GpuSceneLightmapTexels LoadGpuSceneLightmapTexels(uint instanceIndex) {
         texels.present = true;
         texels.texCoordIndex = packed.y;
         texels.scaleBias = sceneResources_instanceData[base + GpuSceneLightmapCoordinateFloat4] * atlasSize.xyxy;
+        texels.hasAtlas = true;
+        texels.atlasIndex = (uint)sceneResources_instanceData[base + GpuSceneLightmapAtlasFloat4].x;
+        texels.atlasSize = (uint2)atlasSize;
     } else if (packed.y != 0u) {
-        const float resolution = (float)(packed.y / GpuSceneUnbuiltLightmapScale);
+        const uint size = packed.y % GpuSceneUnbuiltLightmapMarkScale;
+        const float resolution = (float)(size / GpuSceneUnbuiltLightmapScale);
         texels.present = true;
-        texels.texCoordIndex = packed.y % GpuSceneUnbuiltLightmapScale;
+        texels.texCoordIndex = size % GpuSceneUnbuiltLightmapScale;
         texels.scaleBias = float4(resolution, resolution, 0.0, 0.0);
+        texels.objectMark = packed.y / GpuSceneUnbuiltLightmapMarkScale;
     }
 
     return texels;

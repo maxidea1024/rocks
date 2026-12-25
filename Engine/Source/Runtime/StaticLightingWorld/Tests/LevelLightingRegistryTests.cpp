@@ -416,6 +416,42 @@ TEST(StaticLightingWorld_RegistryReloadsRebakedData) {
     REQUIRE(registry.RemoveChangeListener(&ChangeRecord::Record, &changes));
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// 편집기는 올린 자료의 checksum으로 옆의 파일을 견준다(14.19.6절). 올리지 않은 자료의 것은 주지
+// 않는다.
+TEST(StaticLightingWorld_RegistryTellsTheDataChecksum) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel source = scene.Author(true);
+    const LitSpec spec = SpecOf(LitAId, 1);
+    REQUIRE((scene.Cook(Span<const LitSpec>(&spec, 1)) && scene.MakeWorld(true)));
+    AssetLease lease;
+    REQUIRE(scene.MakeResident(LitAId, lease));
+    // 쿠킹한 자료에는 checksum이 없으므로 상주한 객체에 넣는다.
+    ContentHash checksum;
+    checksum.bytes[0] = 0x5a;
+    bool stored = false;
+    REQUIRE(scene.rig.manager->With(lease, [&](ObjectHandle data) noexcept {
+        stored = asset_test::WithBorrow<LevelLightingData>(scene.rig.manager->Registry(), data,
+                                                           [&](LevelLightingData& value) noexcept {
+                                                               value.checksum = checksum;
+                                                               return true;
+                                                           });
+    }));
+    REQUIRE(stored);
+    const ObjectHandle level = scene.Adopt(source, LitAId, {}, true);
+    LevelLightingRegistry& registry = *scene.registry;
+    REQUIRE(registry.IsRegistered(level));
+    CHECK(registry.RegisteredChecksum(level) == checksum);
+    CHECK(registry.RegisteredChecksum(ObjectHandle{}) == ContentHash{});
+    lease = AssetLease();
+    REQUIRE(scene.world->SetLevelLightingData(level, AssetId{}));
+    CHECK(registry.RegisteredChecksum(level) == ContentHash{});
+}
+#endif
+
 // 같은 자료를 다시 구우면 옛 atlas 텍스처가 모두 내려갈 때까지 기다린다. 텍스처 하나만 다른 곳이
 // 쥐고 있어도 새 자료가 옛 텍스처와 함께 읽히기 때문이다. 새로 올린 자료는 판 번호가 다르다.
 TEST(StaticLightingWorld_RegistryWaitsForStaleTextures) {

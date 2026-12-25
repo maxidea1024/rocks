@@ -39,6 +39,7 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
 | `Reflections` | VMI_ReflectionOverride |
 | `LightmapDensity`(개정 747) | VMI_LightmapDensity |
 | `StationaryLightOverlap`(개정 748) | VMI_StationaryLightOverlap |
+| `LightmapTexels`(개정 750) | 없음(Rocks가 더함) |
 
 - **VM1 ViewDesc.** `ViewDesc::viewMode`(기본 `Lit`)를 둔다. 렌더러가 view마다 파생값을 정한다: 조명 켬, 그림자·광원 함수·안개·대기 켬, 후처리 켬(아니면 gamma만), 재정의 넷(D·S·N·R), unlit 표지, 직접광 건너뜀, wireframe.
 - **VM2 재정의 상수.** View 상수에 `diffuseOverride`·`specularOverride`·`normalOverride`(float4)·`roughnessOverride`(float2)·`unlitViewModeMask`를 더한다. 머티리얼 셰이더(base pass·GBuffer 인코딩·Forward)와 Deferred 해독이 UE 식대로 쓴다. 기본값은 항등이라 Lit 결과는 지금과 byte가 같다. Shipping도 같은 셰이더다(UE는 dev 셰이더만 — Rocks는 permutation을 늘리지 않으려고 늘 둔다 — 상수 넷 읽기).
@@ -219,3 +220,12 @@ Stationary 광원이 겹친 수를 색으로 보는 보기 모드다. 광원 목
 - **pass.** `Renderer.VolumeLightmapSamples` 하나다. 불투명 장면과 하늘 뒤, 단순 요소와 안개 앞이다. 표본 수는 view의 것이고, 장면 깊이를 시험하고 쓴다.
 - **셰이더.** `StaticLighting/VolumeLightmapSamples.rsf`의 VS와 PS이고 개발 전용이다. 없으면 Error를 한 번 내고 구를 그리지 않는다.
 - **설정.** `RendererSystemSettings::volumeLightmapSamples`다. CVar는 `render.volume_lightmap.sample_radius_scale`(0.01)과 `render.volume_lightmap.sample_min_screen_fraction`(0.001)이다.
+
+#### 42.5g Lightmap Texels(개정 750 — Ignis IG7g4)
+
+구운 라이트맵의 texel 상태(유효, 무효, 빈 자리)를 색으로 보는 보기 모드다. 색과 버퍼의 배치는 [Ignis 14.19.6절](../Ignis/14-Stages/14.19-IG7gVisualization.ko.md)이 정한다.
+
+- **pass.** Lightmap Density(42.5d절)의 pass, 항목, 셰이더를 그대로 쓴다. `RenderView::lightmapDensity`가 두 모드에서 모두 참이고, 셰이더는 `viewMode`로 색을 가른다. 셰이더가 없을 때의 처리도 같다.
+- **목록.** `SceneChangeList`의 `lightmapTexelMarksChanged`·`lightmapTexelMarks`(`RenderLightmapTexelMarks`)로 통째로 받아 장면이 갖는다(`RenderLightmapTexelTable`). 비면 모든 atlas가 "모름"이다. 값이 틀린 목록은 위반으로 알리고 앞의 목록을 그대로 둔다.
+- **버퍼.** 장면마다 하나이고 `LightmapTexelBuffer`가 갖는다. 이 모드의 view가 있고 목록의 판이 바뀐 프레임에만 만든다. 그 밖의 프레임과 밀도 보기는 낱말 하나(칸 수 0)인 버퍼를 묶는다.
+- **GPU Scene.** 라이트맵 행의 float4 7 x가 atlas의 번호다. 라이트맵 없는 물체의 float4 11 w에는 물체의 상태가 2^18 배로 더해진다.

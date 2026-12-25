@@ -1073,6 +1073,9 @@ struct alignas(16) MeshPassParameters {
     TranslucentShadowResources translucentShadow;
     // 후처리 머티리얼 입력(Renderer 51.9.6절 PP6c — PostMaterialPixel만 묶어 읽는다)이다.
     PostMaterialResources postMaterial;
+    // 구운 라이트맵의 texel 상태(Ignis 14.19.6절 — 보기 모드 Lightmap Density·LightmapTexels의 pass만
+    // 묶는다, RenderLightmapTexelTable의 배치)다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> lightmapTexelMarks;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE

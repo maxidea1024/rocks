@@ -30,8 +30,8 @@ constexpr render::RenderMeshId Mesh{SlotHandle{0, 1}};
 constexpr float Tolerance = 1.0e-5f;
 
 constexpr char MissingShadersError[] =
-    "Lightmap Density view mode needs the development shaders of the engine shader library; the "
-    "view {Index}:{Generation} is drawn as Lit";
+    "Lightmap Density and Lightmap Texels view modes need the development shaders of the engine "
+    "shader library; the view {Index}:{Generation} is drawn as Lit";
 constexpr char MissingOverlapShadersError[] =
     "Stationary Light Overlap view mode needs the development shaders of the engine shader "
     "library; the view {Index}:{Generation} is drawn as Lit";
@@ -185,6 +185,28 @@ TEST(LightmapDensity_ColorFollowsTheSquaredDensity) {
     CHECK(!render::IsValidLightmapDensitySettings({0.5f, 0.2f}));
     CHECK(
         !render::IsValidLightmapDensitySettings({0.5f, platform::PlatformMath::Infinity<float>()}));
+}
+
+// texel 상태 보기(14.19.6절)는 밀도 보기와 같은 셰이더로 같은 묶음을 그린다. 모드는 셰이더가 View
+// 상수로 가른다.
+TEST(LightmapTexels_ViewDrawsTheDensityItems) {
+    DensityBench bench;
+    REQUIRE(bench.ready);
+    bench.view.viewMode = render::RenderViewMode::LightmapTexels;
+    REQUIRE((bench.Start() && bench.Frame()));
+    CHECK(bench.renderer.Views()[0].view.viewMode == render::RenderViewMode::Lit);
+    bench.renderer.SetLightmapDensityShaders(true);
+    REQUIRE(bench.Frame());
+    const render::RenderViewResult& texels = bench.renderer.Views()[0];
+    CHECK(texels.view.viewMode == render::RenderViewMode::LightmapTexels);
+    CHECK((texels.view.lightmapDensity && texels.view.IsViewModePass()));
+    CHECK((texels.baseBatches.IsEmpty() && texels.translucentBatches.IsEmpty()));
+    uint32 drawn = 0;
+    for (const render::InstanceBatch& batch : texels.lightmapDensityBatches) {
+        drawn += batch.count;
+    }
+
+    CHECK(drawn == 2u);
 }
 
 // 셰이더가 없으면 Lit으로 그리고 Error는 한 번이다. 있으면 그 view의 묶음은 base pass 항목(불투명과
