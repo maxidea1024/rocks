@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationGraph/AnimationGraphRole.h>
 #include <AnimationGraph/AnimationNodePin.h>
 #include <AnimationGraph/AnimationNodeType.h>
 #include <AnimationGraph/AnimationProgramTables.h>
@@ -20,6 +21,10 @@ namespace rocks {
 //
 // Report는 진단을 더하고 성공을 돌려준다. Run이 단계가 끝날 때마다 오류 진단이 있는지 보고 멈춘다.
 // 단계의 함수가 실패를 돌려주는 것은 할당 실패처럼 문서와 상관없는 오류뿐이다.
+//
+// 상태 기계가 있으면 주 그래프, 상태 기계 그래프, 상태 그래프, 조건 그래프의 노드를 한 배열에 함께
+// 둔다(16.5절). 노드의 id는 문서에서 겹치지 않는다. 상태의 자세는 상태 기계 노드의 숨은 입력이
+// 된다.
 class AnimationGraphCompilation {
 public:
     AnimationGraphCompilation(const AnimationGraphCompileInput& input, Allocator& allocator,
@@ -45,7 +50,8 @@ private:
 
     // 입력 핀 하나와 거기에 들어오는 것이다.
     struct Input {
-        // 노드의 핀 가운데 몇째인지다. 읽기 노드가 저장 노드를 가리키는 숨은 입력이면 None이다.
+        // 노드의 핀 가운데 몇째인지다. 읽기 노드가 저장 노드를, 상태 기계가 상태의 자세를
+        // 가리키는 숨은 입력이면 None이다.
         uint32 pin = None;
         // 값이나 자세를 주는 노드다. 없으면 None이다.
         uint32 source = None;
@@ -71,9 +77,84 @@ private:
         Span<const uint8> value;
     };
 
+    // 접히지 않은 그래프 하나다.
+    struct Scope {
+        // 문서의 그래프다.
+        const nodegraph::Graph* source = nullptr;
+        // 컴파일하는 그래프다. source이거나, 접힌 그래프를 편 사본이다.
+        const nodegraph::Graph* graph = nullptr;
+        AnimationGraphRole role = AnimationGraphRole::Main;
+        // 주인 노드다. 주 그래프면 None이다.
+        uint32 owner = None;
+        // nodes_의 범위다.
+        AnimationProgramRange nodes;
+        // 그래프와 함께 생기는 노드다: Output, 입구, 조건 결과.
+        uint32 result = None;
+    };
+
+    // 상태나 분기점이다.
+    struct MachineState {
+        uint32 node = None;
+        Name name;
+        bool isJunction = false;
+        bool reachable = false;
+        // 마지막으로 이 상태를 넣은 별칭이다(machineAliases_의 번호).
+        uint32 alias = None;
+        // machineOutgoing_의 범위다. 전이를 보는 순서다.
+        AnimationProgramRange outgoing;
+    };
+
+    // 끄지 않은 전이다.
+    struct MachineTransition {
+        uint32 node = None;
+        // 양 끝의 노드다. to는 별칭일 수 있다.
+        uint32 from = None;
+        uint32 to = None;
+        // 목적지 상태다. 상태 기계 안에서 센 번호다.
+        uint32 target = None;
+        int64 priority = 0;
+        bool automatic = false;
+        // 조건이 참이어도 막힐 수 있다(onlyWhenActive, minTimeBeforeReentry).
+        bool guarded = false;
+    };
+
+    struct MachineAlias {
+        uint32 node = None;
+        bool allStates = false;
+        // aliasStates_의 범위다. 상태 기계 안에서 센 번호다.
+        AnimationProgramRange states;
+    };
+
+    // 닿은 상태 기계다.
+    struct Machine {
+        uint32 node = None;
+        // 상태 기계 그래프다(scopes_의 번호).
+        uint32 scope = None;
+        // machineStates_, machineTransitions_, machineAliases_의 범위다.
+        AnimationProgramRange states;
+        AnimationProgramRange transitions;
+        AnimationProgramRange aliases;
+        // 입구가 가리키는 노드와, 상태 기계 안에서 센 번호다.
+        uint32 entryNode = None;
+        uint32 entry = None;
+    };
+
+    // 상태에서 전이가 나가는 것이다. 둘 다 상태 기계 안에서 센 번호다.
+    struct MachineLink {
+        uint32 state = 0;
+        uint32 transition = 0;
+    };
+
     // 문서의 노드 하나다.
     struct Node {
         const nodegraph::GraphNode* graph = nullptr;
+        // 노드가 놓인 그래프다(scopes_의 번호).
+        uint32 scope = 0;
+        // 이 노드가 가진 그래프다(scopes_의 번호).
+        uint32 owned = None;
+        // 상태 기계 노드면 machines_의 번호다. 상태, 분기점, 전이, 별칭이면 상태 기계 안에서 센
+        // 번호다.
+        uint32 machineItem = None;
         // Open이 확인한 노드만 갖는다.
         const AnimationNodeType* type = nullptr;
         // incoming_의 범위다.
@@ -102,8 +183,13 @@ private:
         uint32 rerouteEnd = None;
         // 값 노드의 첫 결과 자리다.
         uint32 firstResult = 0;
-        // 마지막으로 이 명령을 필요 목록에 넣은 자세 노드다.
+        // 마지막으로 이 명령을 필요 목록에 넣은 자세 노드나 조건 결과다.
         uint32 requiredBy = None;
+        // 끝이 있는 재생이다. 자동 전이가 남은 시간을 묻는다(16.8절).
+        bool playsToTheEnd = false;
+        // 저장한 자세를 읽는 노드의 수와, CheckPlayers가 지금 상태에서 만난 수다.
+        uint32 readers = 0;
+        uint32 readersMet = 0;
     };
 
     struct Value {
@@ -135,7 +221,9 @@ private:
     Result<void> CheckDocument() noexcept;
     Result<void> CheckParameters() noexcept;
     Result<void> Flatten() noexcept;
+    Result<void> AddScope(const nodegraph::Graph& graph, AnimationGraphRole role) noexcept;
     Result<void> IndexGraph() noexcept;
+    Result<void> IndexEdges() noexcept;
     Result<void> FindRoots() noexcept;
     Result<void> AddSavedPose(uint32 index) noexcept;
     Result<void> Write(Array<uint8>& out) noexcept;
@@ -145,12 +233,50 @@ private:
     // 종류, 버전, 속성, 핀을 확인한다. 틀렸으면 진단하고 type을 비워 둔다. 두 번째부터는 아무것도
     // 하지 않는다.
     Result<void> Open(uint32 index) noexcept;
+    // 결과가 쓰는 노드로 적는다.
+    Result<void> Reach(uint32 index) noexcept;
     Result<void> OpenInputs(uint32 index) noexcept;
     Result<void> OpenSavedPoseInput(uint32 index) noexcept;
     Result<void> FollowEdge(const nodegraph::GraphEdge& edge, Input& out) noexcept;
     Result<uint32> FindRerouteEnd(uint32 index) noexcept;
     Result<void> CheckCycles() noexcept;
+    Result<void> CheckCyclesFrom(uint32 root) noexcept;
     Result<void> ReportCycle(uint32 index) noexcept;
+
+    // --- 상태 기계 읽기 (AnimationGraphCompileMachines.cpp) ---
+    // 상태 기계 그래프를 읽고, 상태와 조건의 결과를 닿은 것으로 적는다.
+    Result<void> OpenMachine(uint32 index) noexcept;
+    Result<void> OpenMachineItem(Machine& machine, uint32 index) noexcept;
+    Result<void> OpenState(Machine& machine, uint32 index) noexcept;
+    Result<void> OpenAlias(Machine& machine, uint32 index) noexcept;
+    Result<void> OpenTransition(Machine& machine, uint32 index) noexcept;
+    Result<void> ReachOwnedResult(uint32 index, AnimationGraphRole role) noexcept;
+    Result<void> ReadMachineName(uint32 index, HashMap<Name, uint32>& used, uint32 item,
+                                 Name& out) noexcept;
+    // 별칭이 가리키는 상태를 찾는다. 상태를 모두 읽은 뒤에 부른다.
+    Result<void> ResolveAlias(const Machine& machine, uint32 index) noexcept;
+    Result<void> ReadMachineEdge(Machine& machine, const nodegraph::GraphEdge& edge) noexcept;
+    Result<void> ResolveEntry(Machine& machine) noexcept;
+    Result<void> ResolveTarget(const Machine& machine, MachineTransition& transition) noexcept;
+    Result<void> CollectOutgoing(const Machine& machine) noexcept;
+    Result<void> AddLinks(const Machine& machine, uint32 transition) noexcept;
+    Result<void> FindReachable(const Machine& machine) noexcept;
+    // 모으기가 끝난 뒤에 상태의 자세를 상태 기계의 숨은 입력으로 잇는다.
+    Result<void> LinkMachineInputs() noexcept;
+
+    // --- 상태 기계 확인 (AnimationGraphCompileMachineChecks.cpp) ---
+    // 노드를 확인해 상수를 안 뒤에 낼 수 있는 경고다.
+    Result<void> CheckMachines() noexcept;
+    Result<void> CheckConditions(const Machine& machine) noexcept;
+    Result<void> CheckBlocked(const Machine& machine) noexcept;
+    Result<void> CheckEntry(const Machine& machine) noexcept;
+    Result<void> CheckPlayers(const Machine& machine) noexcept;
+    Result<bool> HasPlayer(uint32 pose) noexcept;
+    // 상태 값 노드가 적은 상태 기계와 상태가 있는지 본다.
+    Result<void> CheckStateValue(uint32 index) noexcept;
+    // owner의 조건이 상수면 그 값이다. owner는 전이나 분기점의 노드다.
+    Optional<bool> ConstantCondition(uint32 owner) const noexcept;
+    bool IsAlwaysTrue(const MachineTransition& transition) const noexcept;
 
     // --- 노드 확인 (AnimationGraphCompileNodes.cpp) ---
     Result<void> CheckNodes() noexcept;
@@ -173,9 +299,13 @@ private:
     Result<void> OrderPoses() noexcept;
     Result<void> BuildCommands() noexcept;
     Result<void> BuildPoses() noexcept;
+    Result<void> BuildMachines() noexcept;
+    Result<void> BuildMachine(const Machine& machine) noexcept;
+    // owner가 None이면 상수 거짓이다.
+    Result<void> AppendCondition(uint32 owner, AnimationProgramCondition& out) noexcept;
     Result<void> AppendCommands(uint32 root) noexcept;
     Result<void> AppendCommand(uint32 index) noexcept;
-    Result<void> AppendRequired(uint32 pose, uint32 root) noexcept;
+    Result<void> AppendRequired(uint32 user, uint32 root) noexcept;
     Result<void> AppendInputs(uint32 index, AnimationProgramRange& out) noexcept;
     Result<void> AppendProperties(uint32 index, AnimationProgramRange& out) noexcept;
     Result<uint32> AppendNodeType(const AnimationNodeType& type) noexcept;
@@ -189,8 +319,35 @@ private:
     bool IsValueInput(uint32 index, const Input& input) const noexcept;
     bool IsPoseInput(uint32 index, const Input& input) const noexcept;
     void ResetVisits() noexcept;
+    bool HasPin(uint32 index, Name name, bool input) const noexcept;
+
+    AnimationNodeKind KindOf(uint32 index) const noexcept {
+        return nodes_[index].type->kind;
+    }
+
+    // 노드가 가진 그래프의 결과 노드다. 그래프가 있는 것을 확인한 노드에만 쓴다.
+    uint32 OwnedResultOf(uint32 index) const noexcept {
+        return scopes_[nodes_[index].owned].result;
+    }
+
+    Span<MachineState> StatesOf(const Machine& machine) noexcept {
+        return machineStates_.View().Slice(machine.states.first, machine.states.count);
+    }
+
+    Span<MachineTransition> TransitionsOf(const Machine& machine) noexcept {
+        return machineTransitions_.View().Slice(machine.transitions.first,
+                                                machine.transitions.count);
+    }
+
+    Span<const uint32> OutgoingOf(const MachineState& state) const noexcept {
+        return machineOutgoing_.View().Slice(state.outgoing.first, state.outgoing.count);
+    }
 
     Span<Input> InputsOf(uint32 index) noexcept {
+        return inputs_.View().Slice(nodes_[index].inputs.first, nodes_[index].inputs.count);
+    }
+
+    Span<const Input> InputsOf(uint32 index) const noexcept {
         return inputs_.View().Slice(nodes_[index].inputs.first, nodes_[index].inputs.count);
     }
 
@@ -206,6 +363,10 @@ private:
     Result<void> Report(Code code, uint32 node, Name pin, StringView message,
                         nodegraph::GraphDiagnosticSeverity severity =
                             nodegraph::GraphDiagnosticSeverity::Error) noexcept;
+
+    Result<void> Warn(Code code, uint32 node, StringView message) noexcept {
+        return Report(code, node, Name(), message, nodegraph::GraphDiagnosticSeverity::Warning);
+    }
 
     template <typename... Args>
     Result<void> ReportFormat(Code code, uint32 node, Name pin, StringView format,
@@ -231,13 +392,14 @@ private:
     NamePool& names_;
     bool hasErrors_ = false;
 
-    // 접힌 그래프를 편 사본과, 옮긴 노드의 원래 그래프(노드 id 순)다.
-    nodegraph::Graph flat_;
+    // 첫 원소가 주 그래프다.
+    Array<Scope> scopes_;
+    // 접힌 그래프를 편 사본과, 옮긴 노드의 원래 그래프(노드 id 순)다. 자리를 미리 잡아 두어 사본의
+    // 주소가 바뀌지 않는다.
+    Array<nodegraph::Graph> flats_;
     Array<nodegraph::FlattenedNodeOwner> owners_;
-    // 컴파일하는 그래프다. 문서의 주 그래프이거나 flat_이다.
-    const nodegraph::Graph* graph_ = nullptr;
 
-    // graph_의 노드와 순서가 같다.
+    // scopes_의 순서로, 그래프마다 그 노드의 순서와 같다.
     Array<Node> nodes_;
     // nodes_의 번호를 노드 id 순으로 놓은 것이다.
     Array<uint32> byId_;
@@ -251,7 +413,20 @@ private:
     HashMap<Name, uint32> savedPoses_;
     HashMap<Name, uint32> slots_;
     Array<AnimationReference> references_;
+    // 주 그래프의 Output이다.
     uint32 output_ = None;
+
+    Array<Machine> machines_;
+    Array<MachineState> machineStates_;
+    Array<MachineTransition> machineTransitions_;
+    Array<MachineAlias> machineAliases_;
+    Array<uint32> aliasStates_;
+    Array<uint32> machineOutgoing_;
+    // machines_의 번호다.
+    HashMap<Name, uint32> machineNames_;
+    // 상태 기계 하나를 읽는 동안 쓴다.
+    HashMap<Name, uint32> stateNames_;
+    Array<MachineLink> links_;
     // 결과가 쓰는 노드다. 닿은 순서다.
     Array<uint32> reached_;
     // 자세 노드다. 받는 쪽이 앞이다.
@@ -262,6 +437,8 @@ private:
     Array<const AnimationNodeType*> nodeTypes_;
     HashMap<ConstantKey, uint32, ConstantKeyHash> constants_;
     uint32 resultCount_ = 0;
+    // 상수 거짓이다(values_의 번호). 처음 쓸 때 만든다.
+    uint32 falseValue_ = None;
 };
 
 } // namespace rocks

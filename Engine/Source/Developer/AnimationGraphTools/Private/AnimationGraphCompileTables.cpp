@@ -78,6 +78,17 @@ Result<void> AnimationGraphCompilation::BuildCommands() noexcept {
         }
     }
 
+    for (const uint32 index : reached_) {
+        if (KindOf(index) != AnimationNodeKind::ConditionOutput ||
+            InputsOf(index)[0].source == None) {
+            continue;
+        }
+
+        if (auto appended = AppendCommands(InputsOf(index)[0].source); !appended) {
+            return appended;
+        }
+    }
+
     return tables_.commands.Size() > AnimationMaxNodes ? ReportTooLarge() : Result<void>::Success();
 }
 
@@ -207,8 +218,132 @@ Result<void> AnimationGraphCompilation::BuildPoses() noexcept {
                                                         : Result<void>::Success();
 }
 
-// pose의 필요 목록에 root와 그 아래의 명령을 한 번씩 더한다. 순서는 부르는 쪽이 맞춘다.
-Result<void> AnimationGraphCompilation::AppendRequired(uint32 pose, uint32 root) noexcept {
+Result<void> AnimationGraphCompilation::BuildMachines() noexcept {
+    // 표는 자세의 번호 순이다.
+    algo::Sort(machines_.View(), [this](const Machine& left, const Machine& right) noexcept {
+        return nodes_[left.node].pose < nodes_[right.node].pose;
+    });
+    for (const Machine& machine : machines_) {
+        if (auto built = BuildMachine(machine); !built) {
+            return built;
+        }
+    }
+
+    const bool tooLarge = tables_.states.Size() > AnimationMaxNodes ||
+                          tables_.transitions.Size() > AnimationMaxNodes ||
+                          tables_.outgoing.Size() > AnimationMaxRequiredCommands ||
+                          tables_.requiredCommands.Size() > AnimationMaxRequiredCommands ||
+                          tables_.constants.Size() > AnimationMaxNodes;
+    return tooLarge ? ReportTooLarge() : Result<void>::Success();
+}
+
+Result<void> AnimationGraphCompilation::BuildMachine(const Machine& machine) noexcept {
+    AnimationProgramMachine out;
+    out.pose = nodes_[machine.node].pose;
+    out.entry = machine.entry;
+    out.states = {static_cast<uint32>(tables_.states.Size()), machine.states.count};
+    out.transitions = {static_cast<uint32>(tables_.transitions.Size()), machine.transitions.count};
+    for (const MachineState& state : StatesOf(machine)) {
+        auto type = AppendNodeType(*nodes_[state.node].type);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        AnimationProgramState entry;
+        entry.nodeType = type.Value();
+        entry.outgoing.first = static_cast<uint32>(tables_.outgoing.Size());
+        entry.outgoing.count = state.outgoing.count;
+        if (auto appended = tables_.outgoing.TryAppend(OutgoingOf(state)); !appended) {
+            return appended;
+        }
+
+        if (auto appended = AppendProperties(state.node, entry.properties); !appended) {
+            return appended;
+        }
+
+        if (auto appended = AppendCondition(state.isJunction ? state.node : None, entry.condition);
+            !appended) {
+            return appended;
+        }
+
+        if (auto pushed = tables_.states.TryPushBack(entry); !pushed) {
+            return pushed;
+        }
+    }
+
+    for (const MachineTransition& transition : TransitionsOf(machine)) {
+        auto type = AppendNodeType(*nodes_[transition.node].type);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        AnimationProgramTransition entry;
+        entry.nodeType = type.Value();
+        entry.target = transition.target;
+        if (auto appended = AppendProperties(transition.node, entry.properties); !appended) {
+            return appended;
+        }
+
+        if (auto appended =
+                AppendCondition(transition.automatic ? None : transition.node, entry.condition);
+            !appended) {
+            return appended;
+        }
+
+        if (auto pushed = tables_.transitions.TryPushBack(entry); !pushed) {
+            return pushed;
+        }
+    }
+
+    return tables_.machines.TryPushBack(out);
+}
+
+Result<void> AnimationGraphCompilation::AppendCondition(uint32 owner,
+                                                        AnimationProgramCondition& out) noexcept {
+    out.required = {static_cast<uint32>(tables_.requiredCommands.Size()), 0};
+    if (owner == None) {
+        if (falseValue_ == None) {
+            auto added = AddValue(AnimationValueType::Bool, AnimationGraphValue());
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            falseValue_ = added.Value();
+        }
+
+        auto constant = AppendConstant(falseValue_);
+        if (!constant) {
+            return Result<void>::Failure(constant.Error());
+        }
+
+        out.value = constant.Value();
+        return Result<void>::Success();
+    }
+
+    const uint32 result = OwnedResultOf(owner);
+    const Input& input = InputsOf(result)[0];
+    auto value = ValueOf(input);
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    out.value = value.Value();
+    if (input.source == None) {
+        return Result<void>::Success();
+    }
+
+    if (auto appended = AppendRequired(result, input.source); !appended) {
+        return appended;
+    }
+
+    out.required.count = static_cast<uint32>(tables_.requiredCommands.Size()) - out.required.first;
+    algo::Sort(tables_.requiredCommands.View().Slice(out.required.first, out.required.count));
+    return Result<void>::Success();
+}
+
+// 필요 목록에 root와 그 아래의 명령을 한 번씩 더한다. 순서는 부르는 쪽이 맞춘다. user는 목록을 쓰는
+// 노드이고 목록마다 다르다.
+Result<void> AnimationGraphCompilation::AppendRequired(uint32 user, uint32 root) noexcept {
     stack_.Clear();
     if (auto pushed = stack_.TryPushBack(Frame{root, 0}); !pushed) {
         return pushed;
@@ -218,11 +353,11 @@ Result<void> AnimationGraphCompilation::AppendRequired(uint32 pose, uint32 root)
         const uint32 index = stack_[stack_.Size() - 1].node;
         (void)stack_.TryPopBack();
         Node& node = nodes_[index];
-        if (node.command == None || node.requiredBy == pose) {
+        if (node.command == None || node.requiredBy == user) {
             continue;
         }
 
-        node.requiredBy = pose;
+        node.requiredBy = user;
         if (auto pushed = tables_.requiredCommands.TryPushBack(uint32(node.command)); !pushed) {
             return pushed;
         }

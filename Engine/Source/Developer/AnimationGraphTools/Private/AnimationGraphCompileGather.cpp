@@ -1,5 +1,6 @@
 #include "AnimationGraphCompilation.h"
 
+#include "AnimationGraphPlacement.h"
 #include "AnimationValueRecord.h"
 
 #include <AnimationGraph/AnimationNodePinList.h>
@@ -11,9 +12,8 @@
 namespace rocks {
 
 Result<void> AnimationGraphCompilation::Gather() noexcept {
-    nodes_[output_].reached = true;
-    if (auto pushed = reached_.TryPushBack(output_); !pushed) {
-        return pushed;
+    if (auto reached = Reach(output_); !reached) {
+        return reached;
     }
 
     for (usize at = 0; at < reached_.Size(); ++at) {
@@ -30,19 +30,33 @@ Result<void> AnimationGraphCompilation::Gather() noexcept {
             return opened;
         }
 
+        if (KindOf(index) == AnimationNodeKind::StateMachine) {
+            if (auto opened = OpenMachine(index); !opened) {
+                return opened;
+            }
+        }
+
         for (const Input& input : InputsOf(index)) {
-            if (input.source == None || nodes_[input.source].reached) {
+            if (input.source == None) {
                 continue;
             }
 
-            nodes_[input.source].reached = true;
-            if (auto pushed = reached_.TryPushBack(uint32(input.source)); !pushed) {
-                return pushed;
+            if (auto reached = Reach(input.source); !reached) {
+                return reached;
             }
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<void> AnimationGraphCompilation::Reach(uint32 index) noexcept {
+    if (nodes_[index].reached) {
+        return Result<void>::Success();
+    }
+
+    nodes_[index].reached = true;
+    return reached_.TryPushBack(uint32(index));
 }
 
 Result<void> AnimationGraphCompilation::Open(uint32 index) noexcept {
@@ -53,8 +67,15 @@ Result<void> AnimationGraphCompilation::Open(uint32 index) noexcept {
 
     node.opened = true;
     const AnimationNodeType* type = input_.catalog.Find(node.graph->type);
+    const AnimationGraphRole role = scopes_[node.scope].role;
     if (type == nullptr) {
         if (input_.registry.IsCommonType(node.graph->type)) {
+            if (!CanPlaceCommonNodes(role)) {
+                return Report(Code::NodeNotAllowed, index, Name(),
+                              "Reroute nodes and collapsed graphs cannot be used in a state "
+                              "machine");
+            }
+
             return Report(Code::CollapsedInvalid, index, Name(),
                           "The collapsed graph of this node is missing");
         }
@@ -71,9 +92,11 @@ Result<void> AnimationGraphCompilation::Open(uint32 index) noexcept {
                             node.graph->typeSchemaVersion, type->version);
     }
 
-    if (type->placement == AnimationNodePlacement::Conditions) {
+    if (!CanPlaceAnimationNode(role, *type)) {
         return Report(Code::NodeNotAllowed, index, Name(),
-                      "The node can only be used in a transition condition");
+                      type->placement == AnimationNodePlacement::Conditions
+                          ? StringView("The node can only be used in a transition condition")
+                          : StringView("The node cannot be used in this graph"));
     }
 
     if (type->properties != nullptr) {
@@ -120,6 +143,8 @@ Result<void> AnimationGraphCompilation::OpenInputs(uint32 index) noexcept {
             continue;
         }
 
+        // 구조 핀의 간선은 OpenMachine이 읽는다.
+        const bool structural = IsAnimationStructuralPin(pin.type.type);
         Input input;
         input.pin = at;
         for (const nodegraph::GraphEdge* edge : edges) {
@@ -128,9 +153,17 @@ Result<void> AnimationGraphCompilation::OpenInputs(uint32 index) noexcept {
             }
 
             ++connected;
+            if (structural) {
+                continue;
+            }
+
             if (auto followed = FollowEdge(*edge, input); !followed) {
                 return followed;
             }
+        }
+
+        if (structural) {
+            continue;
         }
 
         if (auto pushed = inputs_.TryPushBack(input); !pushed) {
@@ -192,6 +225,19 @@ Result<void> AnimationGraphCompilation::OpenSavedPoseInput(uint32 index) noexcep
                             "The graph has no saved pose named '{}'", text.Value());
     }
 
+    // 이 그래프이거나 그 바깥의 것만 읽는다. 다른 상태의 것은 그 상태가 쉬는 동안 멈춰 있다.
+    uint32 scope = node.scope;
+    while (scope != nodes_[*saved].scope) {
+        const uint32 owner = scopes_[scope].owner;
+        if (owner == None) {
+            return ReportFormat(Code::SavedPoseOutOfReach, index, Name(),
+                                "The saved pose '{}' belongs to another state", text.Value());
+        }
+
+        scope = nodes_[owner].scope;
+    }
+
+    ++nodes_[*saved].readers;
     Input input;
     input.source = *saved;
     return inputs_.TryPushBack(input);
@@ -281,9 +327,28 @@ Result<uint32> AnimationGraphCompilation::FindRerouteEnd(uint32 index) noexcept 
 
 Result<void> AnimationGraphCompilation::CheckCycles() noexcept {
     ResetVisits();
+    if (auto checked = CheckCyclesFrom(output_); !checked) {
+        return checked;
+    }
+
+    // 조건의 값은 자세에서 거슬러 닿지 않는다.
+    for (const uint32 index : reached_) {
+        if (KindOf(index) != AnimationNodeKind::ConditionOutput) {
+            continue;
+        }
+
+        if (auto checked = CheckCyclesFrom(index); !checked) {
+            return checked;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationGraphCompilation::CheckCyclesFrom(uint32 root) noexcept {
     stack_.Clear();
-    nodes_[output_].visit = Visit::Open;
-    if (auto pushed = stack_.TryPushBack(Frame{output_, 0}); !pushed) {
+    nodes_[root].visit = Visit::Open;
+    if (auto pushed = stack_.TryPushBack(Frame{root, 0}); !pushed) {
         return pushed;
     }
 

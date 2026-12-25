@@ -1,5 +1,6 @@
 #include "AnimationGraphCompilation.h"
 
+#include "AnimationGraphPlacement.h"
 #include "AnimationValueRecord.h"
 
 #include <AnimationGraph/AnimationGraph.h>
@@ -14,14 +15,64 @@
 // 문서의 확인, 그래프의 색인, 결과의 확인이다.
 namespace rocks {
 
+namespace {
+
+StringView MissingResultMessage(AnimationGraphRole role) noexcept {
+    switch (role) {
+    case AnimationGraphRole::StateMachine:
+        return "The state machine has no entry";
+    case AnimationGraphRole::Condition:
+        return "The condition has no result";
+    case AnimationGraphRole::Main:
+    case AnimationGraphRole::State:
+        break;
+    }
+
+    return "The graph has no output";
+}
+
+StringView DuplicateResultMessage(AnimationGraphRole role) noexcept {
+    switch (role) {
+    case AnimationGraphRole::StateMachine:
+        return "The state machine has more than one entry";
+    case AnimationGraphRole::Condition:
+        return "The condition has more than one result";
+    case AnimationGraphRole::Main:
+    case AnimationGraphRole::State:
+        break;
+    }
+
+    return "The graph has more than one output";
+}
+
+// role인 그래프와 함께 생기는 노드인지다.
+bool IsResultOf(AnimationGraphRole role, AnimationNodeKind kind) noexcept {
+    switch (role) {
+    case AnimationGraphRole::StateMachine:
+        return kind == AnimationNodeKind::StateEntry;
+    case AnimationGraphRole::Condition:
+        return kind == AnimationNodeKind::ConditionOutput;
+    case AnimationGraphRole::Main:
+    case AnimationGraphRole::State:
+        break;
+    }
+
+    return kind == AnimationNodeKind::Output;
+}
+
+} // namespace
+
 AnimationGraphCompilation::AnimationGraphCompilation(
     const AnimationGraphCompileInput& input, Allocator& allocator,
     nodegraph::GraphDiagnosticList& diagnostics) noexcept
     : input_(input), allocator_(allocator), diagnostics_(diagnostics),
-      names_(input.registry.Names()), flat_(allocator), owners_(allocator), nodes_(allocator),
-      byId_(allocator), incoming_(allocator), pins_(allocator), inputs_(allocator),
-      rerouteEnds_(allocator), values_(allocator), parameters_(allocator), savedPoses_(allocator),
-      slots_(allocator), references_(allocator), reached_(allocator), poseOrder_(allocator),
+      names_(input.registry.Names()), scopes_(allocator), flats_(allocator), owners_(allocator),
+      nodes_(allocator), byId_(allocator), incoming_(allocator), pins_(allocator),
+      inputs_(allocator), rerouteEnds_(allocator), values_(allocator), parameters_(allocator),
+      savedPoses_(allocator), slots_(allocator), references_(allocator), machines_(allocator),
+      machineStates_(allocator), machineTransitions_(allocator), machineAliases_(allocator),
+      aliasStates_(allocator), machineOutgoing_(allocator), machineNames_(allocator),
+      stateNames_(allocator), links_(allocator), reached_(allocator), poseOrder_(allocator),
       stack_(allocator), tables_(allocator), nodeTypes_(allocator), constants_(allocator) {
 }
 
@@ -32,13 +83,14 @@ Result<void> AnimationGraphCompilation::Run(Array<uint8>& out) noexcept {
 
     using Step = Result<void> (AnimationGraphCompilation::*)() noexcept;
     constexpr Step Steps[] = {
-        &AnimationGraphCompilation::CheckDocument,   &AnimationGraphCompilation::CheckParameters,
-        &AnimationGraphCompilation::Flatten,         &AnimationGraphCompilation::IndexGraph,
-        &AnimationGraphCompilation::FindRoots,       &AnimationGraphCompilation::Gather,
-        &AnimationGraphCompilation::CheckCycles,     &AnimationGraphCompilation::CheckNodes,
-        &AnimationGraphCompilation::CheckPoseUses,   &AnimationGraphCompilation::OrderPoses,
-        &AnimationGraphCompilation::CheckPoseSpaces, &AnimationGraphCompilation::BuildCommands,
-        &AnimationGraphCompilation::BuildPoses,
+        &AnimationGraphCompilation::CheckDocument,     &AnimationGraphCompilation::CheckParameters,
+        &AnimationGraphCompilation::Flatten,           &AnimationGraphCompilation::IndexGraph,
+        &AnimationGraphCompilation::FindRoots,         &AnimationGraphCompilation::Gather,
+        &AnimationGraphCompilation::LinkMachineInputs, &AnimationGraphCompilation::CheckCycles,
+        &AnimationGraphCompilation::CheckNodes,        &AnimationGraphCompilation::CheckPoseUses,
+        &AnimationGraphCompilation::CheckMachines,     &AnimationGraphCompilation::OrderPoses,
+        &AnimationGraphCompilation::CheckPoseSpaces,   &AnimationGraphCompilation::BuildCommands,
+        &AnimationGraphCompilation::BuildPoses,        &AnimationGraphCompilation::BuildMachines,
     };
     for (const Step step : Steps) {
         if (auto done = (this->*step)(); !done) {
@@ -153,45 +205,90 @@ Result<void> AnimationGraphCompilation::CheckParameters() noexcept {
 }
 
 Result<void> AnimationGraphCompilation::Flatten() noexcept {
-    for (const nodegraph::Graph& graph : input_.document.graphs) {
+    const Array<nodegraph::Graph>& graphs = input_.document.graphs;
+    if (auto reserved = flats_.TryReserve(graphs.Size()); !reserved) {
+        return reserved;
+    }
+
+    // 주 그래프가 처음이고 나머지는 문서의 순서다.
+    for (const nodegraph::Graph& graph : graphs) {
         if (graph.id == input_.document.mainGraph) {
-            graph_ = &graph;
+            if (auto added = AddScope(graph, AnimationGraphRole::Main); !added) {
+                return added;
+            }
         }
     }
 
-    if (graph_ == nullptr) {
+    if (scopes_.IsEmpty()) {
         // 불변식(GI12)이 막는다.
-        return Result<void>::Failure(ErrorCode::CorruptData);
+        return hasErrors_ ? Result<void>::Success() : Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    nodegraph::FlattenProblem problem;
-    auto flattened = nodegraph::FlattenCollapsedGraphs(input_.document, *graph_, names_, flat_,
-                                                       owners_, problem);
-    if (!flattened) {
-        return Result<void>::Failure(flattened.Error());
+    for (const nodegraph::Graph& graph : graphs) {
+        const auto role = AnimationRoleOf(graph);
+        // 역할을 모르는 그래프는 모르는 종류의 노드만 가질 수 있다(GI17). 그 노드를 쓰면 진단한다.
+        if (!role || *role == AnimationGraphRole::Main) {
+            continue;
+        }
+
+        if (auto added = AddScope(graph, *role); !added) {
+            return added;
+        }
     }
 
-    if (problem.kind != nodegraph::FlattenProblemKind::None) {
-        hasErrors_ = true;
-        return diagnostics_.Add(nodegraph::GraphDiagnosticSeverity::Error,
-                                static_cast<uint32>(Code::CollapsedInvalid), input_.asset,
-                                graph_->id, problem.node, Name(),
-                                "The collapsed graph cannot be expanded");
-    }
-
-    if (flattened.Value()) {
-        graph_ = &flat_;
-        algo::Sort(owners_.View(), [](const nodegraph::FlattenedNodeOwner& left,
-                                      const nodegraph::FlattenedNodeOwner& right) noexcept {
-            return GuidLess(left.node, right.node);
-        });
-    }
-
+    algo::Sort(owners_.View(), [](const nodegraph::FlattenedNodeOwner& left,
+                                  const nodegraph::FlattenedNodeOwner& right) noexcept {
+        return GuidLess(left.node, right.node);
+    });
     return Result<void>::Success();
 }
 
+Result<void> AnimationGraphCompilation::AddScope(const nodegraph::Graph& graph,
+                                                 AnimationGraphRole role) noexcept {
+    Scope scope;
+    scope.source = &graph;
+    scope.graph = &graph;
+    scope.role = role;
+    // 상태 기계 그래프에는 접힌 그래프를 둘 수 없다. Open이 그 노드를 진단하게 펴지 않는다.
+    if (CanPlaceCommonNodes(role)) {
+        auto flat = flats_.TryEmplaceBack(allocator_);
+        if (!flat) {
+            return Result<void>::Failure(flat.Error());
+        }
+
+        nodegraph::FlattenProblem problem;
+        auto flattened = nodegraph::FlattenCollapsedGraphs(input_.document, graph, names_,
+                                                           *flat.Value(), owners_, problem);
+        if (!flattened) {
+            return Result<void>::Failure(flattened.Error());
+        }
+
+        if (problem.kind != nodegraph::FlattenProblemKind::None) {
+            hasErrors_ = true;
+            return diagnostics_.Add(nodegraph::GraphDiagnosticSeverity::Error,
+                                    static_cast<uint32>(Code::CollapsedInvalid), input_.asset,
+                                    graph.id, problem.node, Name(),
+                                    "The collapsed graph cannot be expanded");
+        }
+
+        if (flattened.Value()) {
+            scope.graph = flat.Value();
+        } else {
+            (void)flats_.TryPopBack();
+        }
+    }
+
+    return scopes_.TryPushBack(scope);
+}
+
 Result<void> AnimationGraphCompilation::IndexGraph() noexcept {
-    const usize count = graph_->nodes.Size();
+    usize count = 0;
+    for (Scope& scope : scopes_) {
+        scope.nodes.first = static_cast<uint32>(count);
+        scope.nodes.count = static_cast<uint32>(scope.graph->nodes.Size());
+        count += scope.graph->nodes.Size();
+    }
+
     if (auto sized = nodes_.TryResize(count); !sized) {
         return sized;
     }
@@ -200,24 +297,43 @@ Result<void> AnimationGraphCompilation::IndexGraph() noexcept {
         return sized;
     }
 
-    for (uint32 index = 0; index < count; ++index) {
-        nodes_[index].graph = &graph_->nodes[index];
-        byId_[index] = index;
+    for (uint32 each = 0; each < scopes_.Size(); ++each) {
+        const Scope& scope = scopes_[each];
+        for (uint32 at = 0; at < scope.nodes.count; ++at) {
+            const uint32 index = scope.nodes.first + at;
+            nodes_[index].graph = &scope.graph->nodes[at];
+            nodes_[index].scope = each;
+            byId_[index] = index;
+        }
     }
 
     algo::Sort(byId_.View(), [this](uint32 left, uint32 right) noexcept {
         return GuidLess(nodes_[left].graph->id, nodes_[right].graph->id);
     });
 
-    // 계수 정렬이다. 같은 노드 안에서는 문서의 간선 순서다.
-    for (const nodegraph::GraphEdge& edge : graph_->edges) {
-        const uint32 to = IndexOf(edge.toNode);
-        if (to == None) {
-            // 불변식(GI1)이 막는다.
-            return Result<void>::Failure(ErrorCode::CorruptData);
+    for (uint32 each = 1; each < scopes_.Size(); ++each) {
+        const uint32 owner = IndexOf(scopes_[each].source->ownerNode);
+        scopes_[each].owner = owner;
+        if (owner != None) {
+            nodes_[owner].owned = each;
         }
+    }
 
-        ++nodes_[to].edges.count;
+    return IndexEdges();
+}
+
+// 계수 정렬이다. 같은 노드 안에서는 문서의 간선 순서다.
+Result<void> AnimationGraphCompilation::IndexEdges() noexcept {
+    for (const Scope& scope : scopes_) {
+        for (const nodegraph::GraphEdge& edge : scope.graph->edges) {
+            const uint32 to = IndexOf(edge.toNode);
+            if (to == None) {
+                // 불변식(GI1)이 막는다.
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            ++nodes_[to].edges.count;
+        }
     }
 
     uint32 first = 0;
@@ -231,9 +347,11 @@ Result<void> AnimationGraphCompilation::IndexGraph() noexcept {
         return sized;
     }
 
-    for (const nodegraph::GraphEdge& edge : graph_->edges) {
-        AnimationProgramRange& edges = nodes_[IndexOf(edge.toNode)].edges;
-        incoming_[edges.first + edges.count++] = &edge;
+    for (const Scope& scope : scopes_) {
+        for (const nodegraph::GraphEdge& edge : scope.graph->edges) {
+            AnimationProgramRange& edges = nodes_[IndexOf(edge.toNode)].edges;
+            incoming_[edges.first + edges.count++] = &edge;
+        }
     }
 
     return Result<void>::Success();
@@ -253,13 +371,14 @@ Result<void> AnimationGraphCompilation::FindRoots() noexcept {
             }
         }
 
-        if (type->kind != AnimationNodeKind::Output) {
+        Scope& scope = scopes_[nodes_[index].scope];
+        if (!IsResultOf(scope.role, type->kind)) {
             continue;
         }
 
-        if (output_ != None) {
+        if (scope.result != None) {
             if (auto reported = Report(Code::DuplicateOutput, index, Name(),
-                                       "The graph has more than one output");
+                                       DuplicateResultMessage(scope.role));
                 !reported) {
                 return reported;
             }
@@ -267,11 +386,25 @@ Result<void> AnimationGraphCompilation::FindRoots() noexcept {
             continue;
         }
 
-        output_ = index;
+        scope.result = index;
     }
 
-    return output_ == None ? Report(Code::MissingOutput, None, Name(), "The graph has no output")
-                           : Result<void>::Success();
+    for (const Scope& scope : scopes_) {
+        if (scope.result != None) {
+            continue;
+        }
+
+        hasErrors_ = true;
+        if (auto reported = diagnostics_.Add(
+                nodegraph::GraphDiagnosticSeverity::Error, static_cast<uint32>(Code::MissingOutput),
+                input_.asset, scope.source->id, Guid{}, Name(), MissingResultMessage(scope.role));
+            !reported) {
+            return reported;
+        }
+    }
+
+    output_ = scopes_[0].result;
+    return Result<void>::Success();
 }
 
 Result<void> AnimationGraphCompilation::AddSavedPose(uint32 index) noexcept {
@@ -370,6 +503,16 @@ bool AnimationGraphCompilation::IsValueInput(uint32 index, const Input& input) c
     return !IsPoseInput(index, input);
 }
 
+bool AnimationGraphCompilation::HasPin(uint32 index, Name name, bool input) const noexcept {
+    for (const Pin& pin : PinsOf(index)) {
+        if (pin.type.input == input && pin.name == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void AnimationGraphCompilation::ResetVisits() noexcept {
     for (Node& node : nodes_) {
         node.visit = Visit::New;
@@ -383,6 +526,7 @@ AnimationGraphCompilation::Report(Code code, uint32 node, Name pin, StringView m
     Guid graph = input_.document.mainGraph;
     Guid id{};
     if (node != None) {
+        graph = scopes_[nodes_[node].scope].source->id;
         id = nodes_[node].graph->id;
         // 접힌 그래프에서 온 노드는 원래 그래프로 알린다.
         const usize at =

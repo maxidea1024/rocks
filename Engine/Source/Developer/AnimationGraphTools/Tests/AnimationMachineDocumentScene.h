@@ -169,4 +169,24 @@ struct MachineDocument : GraphScene {
     uint64 nextOwnedGraph = 1;
 };
 
+// Idle에서 Run으로 가는 전이 하나가 있는 상태 기계 Main이다. 경고 없이 컴파일된다.
+struct TwoStateDocument : MachineDocument {
+    explicit TwoStateDocument(ToolsEnv& environment,
+                              const AnimationStateTransitionProperties& properties = {},
+                              TestCondition condition = TestCondition::AlwaysFalse) noexcept
+        : MachineDocument(environment) {
+        machine = AddMachine("Main");
+        idle = AddState(machine.graph, "Idle");
+        run = AddState(machine.graph, "Run");
+        go = Go(machine.graph, idle.node, run.node, properties, condition);
+        Enter(machine, idle.node);
+        Show(machine.node);
+    }
+
+    Owner machine;
+    Owner idle;
+    Owner run;
+    Owner go;
+};
+
 } // namespace animation_graph_tools_test

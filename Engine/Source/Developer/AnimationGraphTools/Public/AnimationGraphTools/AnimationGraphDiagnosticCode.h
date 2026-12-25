@@ -54,7 +54,38 @@ enum class AnimationGraphDiagnosticCode : uint32 {
     // 핀을 이을 때만 쓴다: 상태를 자기 자신에게 이었다.
     StateToItself,
     // 핀을 이을 때만 쓴다: 전이나 입구를 다른 전이에 이었다.
-    TransitionToTransition
+    TransitionToTransition,
+    // 상태 기계, 상태, 전이, 분기점의 하위 그래프가 없다.
+    MissingSubgraph,
+    // 상태 기계나 상태의 이름이 없다.
+    EmptyName,
+    DuplicateName,
+    // 상태 기계에 상태가 없다.
+    MissingState,
+    // 입구가 상태 하나에 이어지지 않았다.
+    EntryNotConnected,
+    // 전이의 양 끝이 상태 하나씩에 이어지지 않았다.
+    TransitionNotConnected,
+    // 상태 하나를 가리키지 않는 별칭으로 전이가 간다.
+    AliasNotSingle,
+    // 분기점에는 재생이 없어 자동 전이가 볼 끝이 없다.
+    AutomaticFromJunction,
+    // 다른 상태에 저장한 자세를 읽는다.
+    SavedPoseOutOfReach,
+    UnknownStateMachine,
+    UnknownState,
+    // 아래는 경고다. 입구에서 닿을 수 없는 상태다.
+    UnreachableState,
+    // 늘 참인 전이 뒤에 있어 고를 수 없다.
+    BlockedTransition,
+    // 조건에 아무것도 잇지 않아 늘 거짓이다.
+    ConditionNotConnected,
+    // 재생이 없는 상태에서 나가는 자동 전이다.
+    AutomaticWithoutPlayer,
+    // 별칭이 비었거나, 없는 상태를 가리킨다.
+    AliasIncomplete,
+    // 입구가 분기점인데 조건 없이 닿는 상태가 없다.
+    EntryMayBlock
 };
 
 } // namespace rocks

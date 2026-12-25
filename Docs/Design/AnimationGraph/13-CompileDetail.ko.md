@@ -308,7 +308,7 @@ byte는 little-endian이고 `RAGP`와 형식 번호로 시작한다. 이름은 �
 |---|---|
 | `WrongDomain`, `CollapsedInvalid` | 문서가 이 도메인이 아님, 접힌 그래프를 펼 수 없음 |
 | `UnknownNodeType`, `NodeVersionMismatch`, `NodeNotAllowed` | 모르는 종류, 다른 버전, 이 자리에 둘 수 없는 종류 |
-| `MissingOutput`, `DuplicateOutput` | 출력이 없음, 둘 이상 |
+| `MissingOutput`, `DuplicateOutput` | 출력이 없음, 둘 이상. 상태 기계의 입구와 조건의 결과도 이 코드다. 진단의 그래프로 가린다 |
 | `MissingPoseInput`, `PoseOutputShared` | 필수 pose가 이어지지 않음, pose 출력이 두 곳에 이어짐 |
 | `Cycle`, `SavedPoseCycle` | 순환, 저장한 pose를 거친 순환 |
 | `InvalidProperties`, `InvalidPinValue`, `TypeMismatch`, `RetainedPinConnected` | 속성, 핀 값, 타입, 사라진 핀에 남은 간선 |
@@ -321,6 +321,19 @@ byte는 little-endian이고 `RAGP`와 형식 번호로 시작한다. 이름은 �
 | `BlendAxisUnused`(경고) | 축이 하나인 블렌드의 `Y`를 이음 |
 | `ProgramTooLarge` | 노드 65,536개, 필요 목록의 상한, 프로그램의 크기 상한 가운데 하나를 넘음 |
 | `InternalError` | 만든 프로그램을 다시 읽지 못함 |
+| `EmptySlotName` | 슬롯을 고르지 않음 |
+| `DuplicateSlot`(경고) | 같은 그래프에 같은 슬롯을 쓰는 노드가 또 있음. 다른 상태의 것은 세지 않는다 |
+| `StateToItself`, `TransitionToTransition` | 핀을 이을 때만 쓴다: 상태를 자기 자신에게, 전이나 입구를 전이에 이음 |
+| `MissingSubgraph` | 상태 기계, 상태, 전이, 분기점에 하위 그래프가 없음 |
+| `EmptyName`, `DuplicateName` | 상태 기계, 상태, 분기점의 이름 |
+| `MissingState`, `EntryNotConnected` | 상태가 없음, 입구가 상태나 분기점 하나에 이어지지 않음 |
+| `TransitionNotConnected`, `AliasNotSingle` | 전이의 끝이 없거나 둘, 상태 하나를 가리키지 않는 별칭으로 감 |
+| `AutomaticFromJunction` | 분기점에서 나가는 자동 전이 |
+| `SavedPoseOutOfReach` | 다른 상태에 저장한 pose를 읽음 |
+| `UnknownStateMachine`, `UnknownState` | 상태 값 노드가 가리키는 것이 없음 |
+| `UnreachableState`, `BlockedTransition`, `ConditionNotConnected`, `AutomaticWithoutPlayer`, `AliasIncomplete`, `EntryMayBlock`(모두 경고) | 16.5절의 경고 여섯 |
+
+상태 기계의 코드는 16.5절에서 설명한다.
 
 이름이 1,024 byte를 넘으면 프로그램에 적을 수 없다. 있는 곳에 따라 `InvalidParameter`, `InvalidPinValue`, `InvalidProperties`다.
 

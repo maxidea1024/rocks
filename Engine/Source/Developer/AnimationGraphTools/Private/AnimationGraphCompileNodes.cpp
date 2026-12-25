@@ -27,6 +27,12 @@ StringView PoseSpaceMessage(AnimationPoseRule rule) noexcept {
     }
 }
 
+bool IsStateValueKey(StringView key) noexcept {
+    return key == AnimationStateSecondsNodeKey || key == AnimationStateWeightNodeKey ||
+           key == AnimationStateRemainingSecondsNodeKey ||
+           key == AnimationStateRemainingFractionNodeKey;
+}
+
 } // namespace
 
 Result<void> AnimationGraphCompilation::CheckNodes() noexcept {
@@ -73,6 +79,12 @@ Result<void> AnimationGraphCompilation::CheckNodes() noexcept {
             }
         }
 
+        if (IsStateValueKey(type.key)) {
+            if (auto checked = CheckStateValue(index); !checked) {
+                return checked;
+            }
+        }
+
         // 위에서 진단했으면 설정을 읽는 함수도 같은 까닭으로 실패한다.
         if (type.readSettings != nullptr && resolved) {
             if (auto checked = CheckSettings(index); !checked) {
@@ -85,6 +97,11 @@ Result<void> AnimationGraphCompilation::CheckNodes() noexcept {
 }
 
 Result<void> AnimationGraphCompilation::CheckInput(uint32 index, Input& input) noexcept {
+    // 숨은 입력이다. 상태의 자세가 없는 것은 그 그래프의 Output이 알린다.
+    if (input.pin == None) {
+        return Result<void>::Success();
+    }
+
     if (input.source != None) {
         return CheckSource(index, input);
     }
@@ -103,10 +120,6 @@ Result<void> AnimationGraphCompilation::CheckInput(uint32 index, Input& input) n
 Result<void> AnimationGraphCompilation::CheckSource(uint32 index, Input& input) noexcept {
     if (IsPoseInput(index, input)) {
         ++nodes_[input.source].poseUses;
-    }
-
-    if (input.pin == None) {
-        return Result<void>::Success();
     }
 
     const Pin& pin = PinsOf(index)[input.pin];
@@ -351,7 +364,9 @@ Result<void> AnimationGraphCompilation::CheckSlot(uint32 index, bool& named) noe
         return Result<void>::Failure(added.Error());
     }
 
-    return *added.Value().value == index
+    // 상태마다 같은 슬롯을 두는 것은 흔하다. 함께 보이는 일이 드물어 한 그래프 안에서만 알린다.
+    return *added.Value().value == index ||
+                   nodes_[*added.Value().value].scope != nodes_[index].scope
                ? Result<void>::Success()
                : Report(Code::DuplicateSlot, index, Name(),
                         "Another node shows the same slot. Both show the same compositions",
@@ -373,13 +388,17 @@ Result<void> AnimationGraphCompilation::CheckSettings(uint32 index) noexcept {
     }
 
     AnimationSettingsReader reader(properties.Value(), references_.View(), names_, arena);
-    auto read = type.readSettings(reader, settings.Value());
-    return read ? Result<void>::Success()
-                : ReportUnless(read.Error(), Code::InvalidProperties, index, Name(),
-                               "The node properties are not valid");
+    if (auto read = type.readSettings(reader, settings.Value()); !read) {
+        return ReportUnless(read.Error(), Code::InvalidProperties, index, Name(),
+                            "The node properties are not valid");
+    }
+
+    nodes_[index].playsToTheEnd = type.pose.countsForRemainingTime != nullptr &&
+                                  type.pose.countsForRemainingTime(settings.Value());
+    return Result<void>::Success();
 }
 
-// 자세 하나는 한 곳에서만 쓴다. 여러 곳에서 쓰면 갱신이 여러 번 돈다.
+// 자세 하나는 한 곳에서만 쓴다. 여러 곳에서 쓰면 갱신이 여러 번 돈다. 숨은 입력은 세지 않는다.
 Result<void> AnimationGraphCompilation::CheckPoseUses() noexcept {
     for (const uint32 index : reached_) {
         const Node& node = nodes_[index];
