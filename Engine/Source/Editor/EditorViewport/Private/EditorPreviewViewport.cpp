@@ -168,6 +168,7 @@ void EditorPreviewViewport::SetScene(EditorPreviewScene* scene) noexcept {
     if (view_) {
         // 앞 장면의 그림을 남기지 않는다.
         view_->DropSceneImage();
+        view_->SetKeepsDrawing(false);
     }
 
     if (scene_ != nullptr && views_ != nullptr) {
@@ -353,34 +354,40 @@ Result<void> EditorPreviewViewport::BuildCommands() noexcept {
 
 Result<void> EditorPreviewViewport::MapSceneCommands(ui::CommandList& list) noexcept {
     EditorPreviewViewport* self = this;
-    // 장면의 상태 하나를 뒤집어 프로필에 저장하는 명령이다. isOn과 set은 장면을 받는다.
-    const auto mapToggle = [self, &list](Guid command, auto isOn, auto set) noexcept {
-        return list.Map(command,
-                        {.execute = Delegate<void()>::CreateLambda([self, isOn, set]() noexcept {
-                             set(*self->scene_, !isOn(*self->scene_));
-                             self->StoreRig(self->scene_->RigToStore());
-                             self->view_->RequestRedraw();
-                         }),
-                         .canExecute = Delegate<bool()>::CreateLambda(
-                             [self]() noexcept { return self->scene_ != nullptr; }),
-                         .isChecked = Delegate<bool()>::CreateLambda([self, isOn]() noexcept {
-                             return self->scene_ != nullptr && isOn(*self->scene_);
-                         })});
+    // 장면의 상태 하나를 뒤집어 프로필의 flag에 저장하는 명령이다. isOn과 set은 장면을 받는다.
+    const auto mapToggle = [self, &list](Guid command, bool PreviewRigState::* flag, auto isOn,
+                                         auto set) noexcept {
+        return list.Map(
+            command, {.execute = Delegate<void()>::CreateLambda([self, flag, isOn, set]() noexcept {
+                          const bool on = !isOn(*self->scene_);
+                          set(*self->scene_, on);
+                          if (Optional<PreviewRigState> rig = self->StoredRig()) {
+                              rig.Value().*flag = on;
+                              self->StoreRig(rig.Value());
+                          }
+
+                          self->view_->RequestRedraw();
+                      }),
+                      .canExecute = Delegate<bool()>::CreateLambda(
+                          [self]() noexcept { return self->scene_ != nullptr; }),
+                      .isChecked = Delegate<bool()>::CreateLambda([self, isOn]() noexcept {
+                          return self->scene_ != nullptr && isOn(*self->scene_);
+                      })});
     };
     Result<void> mapped = mapToggle(
-        EditorViewportToggleFloorCommand,
+        EditorViewportToggleFloorCommand, &PreviewRigState::showFloor,
         [](const EditorPreviewScene& scene) noexcept { return scene.IsFloorVisible(); },
         [](EditorPreviewScene& scene, bool on) noexcept { scene.SetFloorVisible(on); });
     if (mapped) {
         mapped = mapToggle(
-            EditorViewportToggleEnvironmentCommand,
+            EditorViewportToggleEnvironmentCommand, &PreviewRigState::showEnvironment,
             [](const EditorPreviewScene& scene) noexcept { return scene.IsEnvironmentVisible(); },
             [](EditorPreviewScene& scene, bool on) noexcept { scene.SetEnvironmentVisible(on); });
     }
 
     if (mapped) {
         mapped = mapToggle(
-            EditorViewportTogglePostProcessingCommand,
+            EditorViewportTogglePostProcessingCommand, &PreviewRigState::postProcessing,
             [](const EditorPreviewScene& scene) noexcept {
                 return scene.IsPostProcessingEnabled();
             },
@@ -634,8 +641,10 @@ bool EditorPreviewViewport::FillSceneView(render::ViewDesc& view, render::ViewId
         view_->RequestRedraw();
     }
 
-    if (scene_->IsLightingRotating()) {
-        // Realtime이 꺼져도 도는 조명은 보인다.
+    // Realtime이 꺼져도 도는 조명은 보인다.
+    const bool isRotating = scene_->IsLightingRotating();
+    view_->SetKeepsDrawing(isRotating);
+    if (isRotating) {
         view_->RequestRedraw();
     }
 
@@ -780,7 +789,13 @@ void EditorPreviewViewport::EndRigDrag() noexcept {
 
     drag_ = RigDrag::None;
     if (dragTurned_) {
-        StoreRig(scene_->Rig());
+        if (Optional<PreviewRigState> rig = StoredRig()) {
+            const PreviewRigState shown = scene_->Rig();
+            rig.Value().lightPitch = shown.lightPitch;
+            rig.Value().lightYaw = shown.lightYaw;
+            rig.Value().skyRotation = shown.skyRotation;
+            StoreRig(rig.Value());
+        }
     }
 
     if (scene_ != nullptr) {
@@ -789,6 +804,13 @@ void EditorPreviewViewport::EndRigDrag() noexcept {
 
     // 화살표를 지운다.
     view_->RequestRedraw();
+}
+
+Optional<PreviewRigState> EditorPreviewViewport::StoredRig() const noexcept {
+    const AssetPreviewProfile* profile =
+        scene_ != nullptr ? ConfiguredPreviewProfile(scene_->Settings()) : nullptr;
+    return profile != nullptr ? Optional<PreviewRigState>(PreviewRigOf(*profile))
+                              : Optional<PreviewRigState>();
 }
 
 void EditorPreviewViewport::StoreRig(const PreviewRigState& rig) noexcept {

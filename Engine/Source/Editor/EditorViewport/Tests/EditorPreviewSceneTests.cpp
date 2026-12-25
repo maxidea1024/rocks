@@ -331,7 +331,7 @@ TEST(EditorPreviewScene_SkyAndLightAngles) {
 }
 
 // 프로필이 켜면 프레임마다 지난 시간만큼 하늘과 빛이 함께 돈다. 멈춤, 끄기, 다른 값만 바꾼 프로필은
-// 지금 각을 지키고, 저장할 상태에는 돈 각이 들어가지 않는다.
+// 지금 각을 지킨다.
 TEST(EditorPreviewScene_RotatesLighting) {
     PreviewHost host;
     REQUIRE(host.registered);
@@ -353,7 +353,6 @@ TEST(EditorPreviewScene_RotatesLighting) {
     // 하늘의 각은 World에서 반대로 돌므로 빛의 yaw는 줄어든다.
     CHECK(Near(scene.SkyRotation(), 10.0) && Near(scene.LightYaw(), -20.0));
     CHECK(scene.LightPitch() == static_cast<double>(profile.directionalLightPitch));
-    CHECK(scene.RigToStore().skyRotation == 350.0 && scene.RigToStore().lightYaw == 0.0);
 
     // 다른 값을 고친 프로필은 도는 각을 잇는다.
     profile.directionalLightIntensity = 5.0f;
@@ -376,7 +375,6 @@ TEST(EditorPreviewScene_RotatesLighting) {
     profile.skyRotation = 100.0f;
     REQUIRE(scene.ApplyProfile(profile));
     CHECK(Near(scene.SkyRotation(), 100.0) && Near(scene.LightYaw(), 0.0));
-    CHECK(scene.RigToStore().skyRotation == 100.0);
 
     profile.rotateLighting = true;
     profile.rotationSpeed = 0.0f;
@@ -386,7 +384,93 @@ TEST(EditorPreviewScene_RotatesLighting) {
     CHECK(scene.ApplyProfile(profile).Error() == ErrorCode::InvalidArgument);
 }
 
-// 후처리를 꺼도 노출은 그대로다. 장면은 bloom과 SSAO를, view는 나머지를 끈다.
+// 스스로 도는 동안 하늘빛은 0.05도 넘게 벌어질 때만 따라간다(각이 바뀌면 다시 굽는다). 직접 정한
+// 각은 그대로 들어간다.
+TEST(EditorPreviewScene_SkyLightFollowsInSteps) {
+    PreviewHost host;
+    REQUIRE(host.registered);
+    AssetPreviewProfile profile(host.allocator);
+    profile.rotateLighting = true;
+    profile.rotationSpeed = 1.0f;
+    auto made = EditorPreviewScene::Create(host.allocator, host, "Preview", profile);
+    REQUIRE(made);
+    EditorPreviewScene& scene = *made.Value();
+    const auto skyLight = [&scene]() noexcept {
+        auto read = scene.GetWorld().With<SkyLightComponent>(
+            scene.SkyLight(),
+            [](SkyLightComponent& light) noexcept { return light.SourceCubemapAngle(); });
+        return read ? read.Value() : -1.0f;
+    };
+    scene.UpdateFrame(0.03);
+    CHECK(Near(scene.SkyRotation(), 0.03) && skyLight() == 0.0f);
+    scene.UpdateFrame(0.03);
+    CHECK(Near(scene.SkyRotation(), 0.06) && skyLight() == static_cast<float>(scene.SkyRotation()));
+
+    // 한 바퀴를 넘는 자리에서도 벌어진 각을 잰다.
+    REQUIRE(scene.SetSkyRotation(359.98));
+    CHECK(skyLight() == static_cast<float>(scene.SkyRotation()));
+    const float before = skyLight();
+    scene.UpdateFrame(0.03);
+    CHECK(Near(scene.SkyRotation(), 0.01) && skyLight() == before);
+    scene.UpdateFrame(0.03);
+    CHECK(skyLight() == static_cast<float>(scene.SkyRotation()));
+
+    REQUIRE(scene.SetSkyRotation(scene.SkyRotation() + 0.01));
+    CHECK(skyLight() == static_cast<float>(scene.SkyRotation()));
+}
+
+// 적용하지 못한 프로필은 앞 프로필의 속도로 돌지 않는다.
+TEST(EditorPreviewScene_FailedProfileStopsRotation) {
+    PreviewHost host;
+    REQUIRE(host.registered);
+    AssetPreviewProfile profile(host.allocator);
+    profile.rotateLighting = true;
+    auto made = EditorPreviewScene::Create(host.allocator, host, "Preview", profile);
+    REQUIRE(made);
+    EditorPreviewScene& scene = *made.Value();
+    CHECK(scene.IsLightingRotating());
+    profile.directionalLightIntensity = -1.0f;
+    CHECK(scene.ApplyProfile(profile).Error() == ErrorCode::InvalidArgument);
+    CHECK(!scene.IsLightingRotating());
+    profile.directionalLightIntensity = 1.0f;
+    REQUIRE(scene.ApplyProfile(profile));
+    CHECK(scene.IsLightingRotating());
+}
+
+// Realtime을 꺼도 조명이 도는 동안은 프레임 타이머를 쥐고 프레임마다 다시 그린다. 멈추면 놓는다.
+TEST(EditorPreviewViewport_RotationKeepsDrawing) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    viewport.SetTargetBounds(EditorPreviewViewport::TargetBounds::CreateLambda([]() noexcept {
+        return Optional<Box<double>>(
+            Box<double>{Vec3d(-50.0, -50.0, 0.0), Vec3d(50.0, 50.0, 100.0)});
+    }));
+    viewport.SetScene(bench.scene.Get());
+    viewport.View().SetRealtime(false);
+    (void)bench.SceneFrame();
+    CHECK(!viewport.View().HasFrameTimer());
+    uint64 changes = viewport.View().RedrawChanges();
+    (void)bench.SceneFrame();
+    CHECK(viewport.View().RedrawChanges() == changes);
+
+    AssetPreviewProfile profile(bench.host.allocator);
+    profile.rotateLighting = true;
+    REQUIRE(bench.scene->ApplyProfile(profile));
+    for (int32 frame = 0; frame < 3; ++frame) {
+        changes = viewport.View().RedrawChanges();
+        (void)bench.SceneFrame();
+        CHECK(viewport.View().RedrawChanges() > changes);
+        CHECK(viewport.View().HasFrameTimer() && !viewport.View().IsRealtime());
+    }
+
+    profile.rotateLighting = false;
+    REQUIRE(bench.scene->ApplyProfile(profile));
+    (void)bench.SceneFrame();
+    CHECK(!viewport.View().HasFrameTimer());
+}
+
+// 후처리를 꺼도 노출은 그대로다. 장면은 bloom, SSAO, 화면 공간 반사를, view는 나머지를 끈다.
 TEST(EditorPreviewScene_PostProcessing) {
     PreviewHost host;
     REQUIRE(host.registered);
@@ -408,6 +492,7 @@ TEST(EditorPreviewScene_PostProcessing) {
     const PostProcessSettings off = settings();
     CHECK(off.overrideBloomIntensity && off.bloomIntensity == 0.0f);
     CHECK(off.overrideAmbientOcclusionIntensity && off.ambientOcclusionIntensity == 0.0f);
+    CHECK(off.overrideScreenSpaceReflectionIntensity && off.screenSpaceReflectionIntensity == 0.0f);
     CHECK(!off.overrideWhiteTemp && !off.overrideColorOffset && !off.overrideVignetteIntensity);
     CHECK(off.autoExposureBias == on.autoExposureBias &&
           off.autoExposureMaxBrightness == on.autoExposureMaxBrightness);

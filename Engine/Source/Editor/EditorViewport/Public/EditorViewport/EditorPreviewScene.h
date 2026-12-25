@@ -67,7 +67,7 @@ public:
 
     // 묶음의 빛·하늘·바닥·노출·후처리 값을 적용한다. 조명이 스스로 도는 동안 각이 그대로인 묶음을
     // 다시 적용하면 지금 각을 잇는다(다른 값을 고칠 때 빛이 튀지 않는다). 오류: 컴포넌트 setter의
-    // 오류(비유한 값 InvalidArgument — 그 앞의 값은 이미 바뀌었다).
+    // 오류(비유한 값 InvalidArgument — 그 앞의 값은 이미 바뀌었고 조명은 돌지 않는다).
     Result<void> ApplyProfile(const AssetPreviewProfile& profile) noexcept;
 
     // 사용자 설정에서 고른 묶음을 적용하고, 설정이 바뀔 때마다 다시 적용한다(MeshEditor 13.7절 6).
@@ -100,7 +100,7 @@ public:
         return lightYaw_;
     }
 
-    // 지금 조명 상태다(viewport가 프로필에 저장할 값).
+    // 지금 장면의 조명 상태다. 스스로 돌았으면 돈 각이다.
     PreviewRigState Rig() const noexcept {
         return {.lightPitch = lightPitch_,
                 .lightYaw = lightYaw_,
@@ -108,18 +108,6 @@ public:
                 .showEnvironment = environmentVisible_,
                 .showFloor = floorVisible_,
                 .postProcessing = postProcessing_};
-    }
-
-    // 프로필에 저장할 상태다. 스스로 돈 각 대신 프로필에서 읽은 각을 쓴다.
-    PreviewRigState RigToStore() const noexcept {
-        PreviewRigState rig = Rig();
-        if (hasTurned_) {
-            rig.lightPitch = appliedRig_.lightPitch;
-            rig.lightYaw = appliedRig_.lightYaw;
-            rig.skyRotation = appliedRig_.skyRotation;
-        }
-
-        return rig;
     }
 
     // 따라가는 사용자 설정이다(FollowSettings 전이면 null).
@@ -130,9 +118,9 @@ public:
     void SetEnvironmentVisible(bool visible) noexcept;
     void SetFloorVisible(bool visible) noexcept;
 
-    // 후처리(bloom, SSAO, 색 보정, 렌즈 효과)를 켜고 끈다. 노출과 톤매핑은 그대로다. bloom과 SSAO는
-    // 장면이, 나머지는 view가 맡는다(EditorPreviewViewport::FillSceneView). 오류: 컴포넌트 setter의
-    // 오류.
+    // 후처리(bloom, SSAO, 화면 공간 반사, 색 보정, 렌즈 효과)를 켜고 끈다. 노출과 톤매핑은
+    // 그대로다. 앞의 셋은 장면이, 나머지는 view가 맡는다(EditorPreviewViewport::FillSceneView).
+    // 오류: 컴포넌트 setter의 오류.
     Result<void> SetPostProcessingEnabled(bool enabled) noexcept;
 
     bool IsPostProcessingEnabled() const noexcept {
@@ -199,6 +187,9 @@ private:
     // 지금 노출 보정과 후처리 켜짐을 범위 없는 후처리에 넣는다.
     Result<void> ApplyPostProcess() noexcept;
     Result<void> RotateLighting(double seconds) noexcept;
+    // 하늘 구를 돌린다. wrapped는 [0, 360)이다. 하늘빛은 앞서 넣은 각과 skyLightStep도보다 더
+    // 벌어졌을 때만 돌린다(0이면 늘).
+    Result<void> TurnSky(double wrapped, double skyLightStep) noexcept;
     void NoteFrameError(const Result<void>& updated) noexcept;
     // 조명 Actor에 T를 더해 root에 붙이고 handle을 out에 쓴다.
     template <class T>
@@ -222,6 +213,8 @@ private:
     ObjectHandle floor_{};
     ObjectHandle postProcess_{};
     double skyRotation_ = 0.0;
+    // 하늘빛에 넣은 각이다(스스로 도는 동안 skyRotation_보다 조금 뒤질 수 있다).
+    double skyLightRotation_ = 0.0;
     double lightPitch_ = 0.0;
     double lightYaw_ = 0.0;
     bool environmentVisible_ = true;
@@ -231,11 +224,12 @@ private:
     bool rotatesLighting_ = false;
     bool rotationPaused_ = false;
     double rotationSpeed_ = 0.0;
-    // 마지막으로 적용한 프로필의 조명 상태와, 그 뒤 스스로 돌았는가다.
+    // 마지막으로 장면에 넣은 프로필의 각과, 그 뒤 스스로 돌았는가다.
     PreviewRigState appliedRig_{};
     bool hasTurned_ = false;
-    // 마지막으로 적용한 프로필의 번호다(설정을 따라갈 때).
+    // 마지막으로 적용한 프로필의 번호와 그때의 프로필 수다(설정을 따라갈 때).
     usize appliedProfile_ = 0;
+    usize appliedProfileCount_ = 0;
     uint64 settingsRevision_ = 0;
     ErrorCode reportedFrameError_ = ErrorCode::None;
 };

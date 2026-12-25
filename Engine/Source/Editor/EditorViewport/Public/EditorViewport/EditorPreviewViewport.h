@@ -262,6 +262,9 @@ private:
     void StepProfile(int32 step) noexcept;
     // rig를 고른 프로필에 저장한다.
     void StoreRig(const PreviewRigState& rig) noexcept;
+    // 고른 프로필에 저장된 조명 상태다. 장면이 설정을 따르지 않거나 프로필이 없으면 빈 값이다. 바꾼
+    // 값만 덮어써 StoreRig에 준다(장면의 다른 값은 프로필과 다를 수 있다).
+    Optional<PreviewRigState> StoredRig() const noexcept;
     Result<void> AppendLightArrow(SceneViewElements& out) const noexcept;
     // 끄는 에셋 가운데 받을 수 있는 첫 항목이다(없으면 null).
     const AssetDragItem* AcceptedItem(const AssetDragOperation& operation) const noexcept;
