@@ -30,6 +30,10 @@
 // 현재 그리는 인스턴스와 단계별 UV다(pass가 Evaluate* 전에 채운다).
 static GpuSceneInstance MaterialPassInstance;
 static float2 MaterialPassTexCoords[MATERIAL_MAX_TEXCOORDS];
+#if MATERIAL_SUPPLY_LIGHTMAP
+// 이 화소의 라이트맵 atlas UV다(Renderer 30.7.8절). MeshPassMaterialPixelInputs가 채운다.
+static float2 MaterialPassLightmapUv;
+#endif
 
 // ---- 공통 보조 ----
 
@@ -204,6 +208,12 @@ float MaterialPassDepthOfFieldFunctionOf(float depth, uint mode) {
 #define MaterialPassTransformTangentNormalToWorld(c, a0) normalize(mul((a0), (c).tangentToWorld))
 #endif
 #define MaterialPassTransformWorldVectorToTangent(c, a0) mul((c).tangentToWorld, (a0))
+
+// ---- LIGHTMAP ----
+
+#if MATERIAL_SUPPLY_LIGHTMAP
+#define MaterialPassLightmapUvs(c) MaterialPassLightmapUv
+#endif
 
 // ---- PRIMITIVE ----
 

@@ -64,7 +64,8 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
                                shader::ShaderFloat4* out) noexcept {
     const Vec3d high = HighPart(entry.localToWorld.GetTranslation());
     const uint32 flags =
-        entry.localToWorld.Determinant() < 0.0 ? GpuSceneInstanceFlagNegativeDeterminant : 0u;
+        (entry.localToWorld.Determinant() < 0.0 ? GpuSceneInstanceFlagNegativeDeterminant : 0u) |
+        (entry.singleSampleStationaryShadow ? GpuSceneInstanceFlagSingleSampleShadow : 0u);
     out[GpuSceneCurrentPositionFloat4] = PositionFloat4(high, static_cast<float>(flags));
     MatrixColumns(entry.localToWorld, high, out + GpuSceneCurrentMatrixFloat4);
     out[GpuScenePreviousPositionFloat4] =

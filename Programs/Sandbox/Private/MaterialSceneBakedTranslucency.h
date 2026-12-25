@@ -61,7 +61,7 @@ struct BakedTranslucencySceneTraits {
     bool deferred = false;
     // 그 view가 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows).
     bool readsMasks = false;
-    // 이 형식의 TranslucentPass가 정적 조명 정책을 갖는가다(TranslucentStaticLightingFitsFormat).
+    // 이 형식의 TranslucentPass가 정적 조명 정책을 갖는가다(StaticLightingPassFitsFormat).
     bool fitsTranslucentPolicy = false;
 };
 

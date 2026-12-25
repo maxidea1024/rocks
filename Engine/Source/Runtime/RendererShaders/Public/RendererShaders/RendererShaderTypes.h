@@ -43,13 +43,13 @@ ROCKS_SHADER_TYPE_NAME(LayeredGBufferPixelType, "LayeredGBufferPixel");
 // base pass 정적 조명 정책(Renderer 30.6.4절 RS7e1 — UE ELightMapPolicyType의 몫)이다.
 // ForwardOpaque*·GBuffer*·Translucent*·TranslucentVolume*·SingleLayerWater* 타입의 퍼뮤테이션
 // 번호(차원 STATIC_LIGHTING_POLICY 하나)이고, 셰이더 값은 Shared/StaticLightingPolicy.h다. None
-// 밖은 StaticLightingPassNeeded인 머티리얼만 컴파일한다.
+// 밖의 조건은 StaticLightingPolicyNeeded다.
 enum class StaticLightingPolicy : uint8 {
     // 구운 조명이 없다.
     None = 0,
     // 인스턴스의 라이트맵 atlas를 읽는다. StaticMesh 정점 입력만이다.
     Lightmap = 1,
-    // 장면의 볼륨 라이트맵을 읽는다(30.6.10절 RS7e4c). 지형을 뺀 모든 메시 정점 입력이다.
+    // 장면의 볼륨 라이트맵을 읽는다(30.6.10절 RS7e4c). 모든 메시 정점 입력과 지형이다.
     Volume = 2
 };
 
@@ -1258,10 +1258,32 @@ TranslucentVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) n
 // Unlit 하나뿐이 아닌 shading model). 참인 머티리얼만 라이트맵·볼륨 정책으로 그린다.
 ROCKS_RENDERERSHADERS_API bool
 StaticLightingPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
-// 이 형식에서 TranslucentPass가 정적 조명 정책을 컴파일하는가다(30.7.9절 RL18). 화소 셰이더의
-// 텍스처 상한이 16장인 형식(D3D11, GLES)은 조명 자원만으로 자리가 거의 차서 정책 없이 그린다.
+// 정적 조명 정책 퍼뮤테이션이 있는 pass다. GBuffer는 다층 저장의 base pass도 포함한다.
+enum class StaticLightingPass : uint8 {
+    ForwardOpaque,
+    GBuffer,
+    Translucent,
+    TranslucentVolume,
+    SingleLayerWater
+};
+
+// 이 pass의 화소 셰이더에 구운 조명 텍스처를 묶을 자리가 있는 형식인가다(30.7.9절 RL18). 텍스처
+// 상한이 16장인 형식(D3D11, GLES)에서 TranslucentPass와 지형의 ForwardOpaque는 조명 자원만으로
+// 자리가 거의 차서 거짓이고, 정책 없이 그린다.
 ROCKS_RENDERERSHADERS_API bool
-TranslucentStaticLightingFitsFormat(const shader::ShaderFormatFacts& format) noexcept;
+StaticLightingPassFitsFormat(StaticLightingPass pass, shader::VertexInputTypeId vertexInputType,
+                             const shader::ShaderFormatFacts& format) noexcept;
+// 이 조합의 정적 조명 정책 퍼뮤테이션을 컴파일하는가다. 셰이더 거르기, 묶음 완결 검사, 렌더러가
+// 여는 조건이 모두 이 함수다. 정책 없음은 늘 참이다. 라이트맵은 StaticMesh만, 볼륨은 메시 정점
+// 입력 모두와 불투명 pass의 지형이 받는다(30.7.7절 RS7e5d).
+//
+// 예: StaticLightingPolicyNeeded(StaticLightingPass::GBuffer, StaticLightingPolicy::Volume, traits,
+//                                TerrainVertexInputName.hash, library.Facts())
+ROCKS_RENDERERSHADERS_API bool
+StaticLightingPolicyNeeded(StaticLightingPass pass, StaticLightingPolicy policy,
+                           const material::MaterialShaderTraitsFixed& traits,
+                           shader::VertexInputTypeId vertexInputType,
+                           const shader::ShaderFormatFacts& format) noexcept;
 // 굴절 누적 pass가 있는가다(투명 pass 조건 ∧ usesDistortion — 28.4절).
 ROCKS_RENDERERSHADERS_API bool
 DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;

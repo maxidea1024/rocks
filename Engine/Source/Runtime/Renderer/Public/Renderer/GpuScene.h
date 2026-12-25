@@ -70,6 +70,9 @@ struct GpuSceneExternalEntry {
     Vec3d actorWorldPosition;
     // local bounds(머티리얼 object bounds 공급 — 21.6.1절)다.
     RenderLocalBounds localBounds;
+    // Stationary directional의 정적 그림자를 볼륨 라이트맵에서 한 점으로
+    // 읽는가다(Renderer 30.6.10절 — RenderInstanceSingleSampleStationaryShadow와 같은 뜻).
+    bool singleSampleStationaryShadow = false;
 };
 
 // 이어진 GPU 행 구간 하나다. 자료는 UploadData()의 [firstFloat4, firstFloat4 + rowCount × 12)이다.

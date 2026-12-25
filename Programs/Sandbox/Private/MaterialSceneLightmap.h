@@ -15,8 +15,8 @@
 // 구운 표시를 달아 벽에 라이트맵만 남고, 화소를 CPU
 // 디코딩(StaticLighting/Lightmap/LightmapDecode.h)과 대조한다. 둘째 프레임은 태양이 그림자 채널을
 // 받은 Stationary 광원이라 라이트맵에 태양 × 구운 mask가 더해진다(30.6.7절 RS7e2b). 오른쪽 벽은 그
-// 채널이 없어 완전히 가려진 것으로 본다. 마지막 프레임은 라이트맵 없이 다시 놓아 태양이 벽을
-// 비춘다(둘째 프레임의 기준이기도 하다).
+// 채널이 없어 완전히 가려진 것으로 본다. Unbaked 프레임은 라이트맵 없이 다시 놓아 태양이 벽을
+// 비춘다(둘째 프레임의 기준이기도 하다). 마지막 프레임은 머티리얼이 읽는 라이트맵 UV를 본다.
 //
 // 그 사이의 네 프레임은 아래 반구만 빛나는 sky light를 더한다(30.6.9절 RS7e2d). SkyBaked는 확산이
 // 라이트맵에 구워진 상태라 나머지 셋의 기준이다. SkyDynamic은 지금까지의 길로, SkyUnoccluded와
@@ -53,6 +53,8 @@ enum class LightmapSceneFrame : rocks::uint8 {
     SunOcclusionKept,
     SunOcclusionApplied,
     Unbaked,
+    // 벽의 머티리얼이 라이트맵 UV를 발광으로 낸다. 왼쪽 벽만 라이트맵이 있다.
+    LightmapUvs,
     Count
 };
 

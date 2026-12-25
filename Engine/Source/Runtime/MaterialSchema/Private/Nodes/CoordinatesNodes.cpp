@@ -138,7 +138,8 @@ constexpr MaterialNodeDefinition CoordinatesDefinitions[] = {
     MaterialNode("Material.LightmapUvs")
         .Pins(LightmapUvsPins)
         .Menu("LightmapUVs", "Coordinates", "Coordinates LightmapUVs",
-              "A material expression that routes LightmapUVs to the material.")
+              "Lightmap UVs of the object in the base pass, and (0, 0) in every other pass or "
+              "without a lightmap. Opacity Mask and Pixel Depth Offset must not use it.")
         .Features(ToMask(MaterialContextFeature::Lightmap)),
     MaterialNode("Material.ObjectRadius")
         .Pins(ObjectRadiusPins)

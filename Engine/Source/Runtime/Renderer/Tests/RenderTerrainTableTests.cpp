@@ -32,6 +32,7 @@ using render::GpuSceneCurrentPositionFloat4;
 using render::GpuSceneDesc;
 using render::GpuSceneExternalEntry;
 using render::GpuSceneInstanceFlagFree;
+using render::GpuSceneInstanceFlagSingleSampleShadow;
 using render::GpuScenePreviousPositionFloat4;
 using render::NoTerrainGpuRow;
 using render::RenderMaterialId;
@@ -237,6 +238,9 @@ TEST(Renderer_TerrainTableApplies) {
           entry[GpuScenePreviousPositionFloat4].w == 90.0f &&
           entry[GpuSceneBoundsCenterFloat4].x == 63.0f &&
           entry[GpuSceneBoundsExtentFloat4].z == 10.0f && entry[GpuSceneActorFloat4].x == 0.0f);
+    // 지형은 볼륨 라이트맵에서 한 점 그림자를 읽는다(30.7.7절 RS7e5d).
+    CHECK(entry[GpuSceneCurrentPositionFloat4].w ==
+          static_cast<float>(GpuSceneInstanceFlagSingleSampleShadow));
 
     const RenderTerrainUpdate updates[] = {{Terrain(0), TerrainAt(500.0)}};
     SceneChangeList second;
@@ -374,6 +378,7 @@ TEST(GpuScene_ExternalRowsLifecycle) {
     REQUIRE(bench.Apply(SceneChangeList{}));
     CHECK(bench.gpu.UploadRanges().Size() == 1 && bench.gpu.UploadRanges()[0].rowCount == 2);
     CHECK(UploadedEntry(bench.gpu, 0)[GpuSceneCurrentPositionFloat4].z == 7.0f);
+    CHECK(UploadedEntry(bench.gpu, 0)[GpuSceneCurrentPositionFloat4].w == 0.0f);
 
     entry.localToWorld.At(3, 2) = 9.0;
     REQUIRE(bench.gpu.UpdateExternalRow(second.Value(), entry).IsOk());

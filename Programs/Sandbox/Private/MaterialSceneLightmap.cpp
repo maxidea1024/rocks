@@ -83,6 +83,11 @@ constexpr float OcclusionIntensity = 1.0f;
 constexpr double MinimumOcclusion = 0.03;
 constexpr double OcclusionTolerance = 0.004;
 
+// 라이트맵 UV 화소의 오차 한도다. half의 정밀도와 보간 오차다.
+constexpr double LightmapUvTolerance = 0.004;
+// 벽 안에서 UV가 이만큼은 변해야 한다(메시 UV 단위).
+constexpr double MinimumUvRange = 0.3;
+
 constexpr int32 FirstColumn = 9;
 constexpr int32 LastColumn = 24;
 constexpr int32 FirstRow = 12;
@@ -510,6 +515,41 @@ void CheckLightmapSceneOcclusion(const Array<Array<uint8>>& frames, bool deferre
     }
 }
 
+// M_LightmapUvs의 화소는 (라이트맵 UV, u + 2v)다(30.7.8절 RS7e5e). 왼쪽 벽은 라이트맵 UV를 되돌린
+// 메시 UV가 셋째 채널과 맞고, 라이트맵이 없는 오른쪽 벽은 (0, 0)이다.
+void CheckLightmapSceneUvs(const Array<Array<uint8>>& frames, DecalCheck check) noexcept {
+    const Array<uint8>& image = frames[static_cast<usize>(LightmapSceneFrame::LightmapUvs)];
+    double error = 0.0;
+    double unbaked = 0.0;
+    double unbakedMesh = 1.0e9;
+    Vec2d low(1.0e9, 1.0e9);
+    Vec2d high(-1.0e9, -1.0e9);
+    for (int32 y = FirstRow; y < LastRow; ++y) {
+        for (int32 x = FirstColumn; x < LastColumn; ++x) {
+            const Vec3d baked = PixelAt(image, ScenePixel(0, x, y));
+            const Vec2d uv((baked.x - CoordinateScaleBias.z) / CoordinateScaleBias.x,
+                           (baked.y - CoordinateScaleBias.w) / CoordinateScaleBias.y);
+            error = math::Max(error, math::Abs(uv.x + uv.y * 2.0 - baked.z));
+            low = Vec2d(math::Min(low.x, uv.x), math::Min(low.y, uv.y));
+            high = Vec2d(math::Max(high.x, uv.x), math::Max(high.y, uv.y));
+            const Vec3d plain = PixelAt(image, ScenePixel(1, x, y));
+            unbaked = math::Max(unbaked, math::Max(math::Abs(plain.x), math::Abs(plain.y)));
+            unbakedMesh = math::Min(unbakedMesh, plain.z);
+        }
+    }
+
+    printf("    scene LM lightmap UVs: mesh UV (%.3f, %.3f)-(%.3f, %.3f), error %.5f, without a "
+           "lightmap %.5f\n",
+           low.x, low.y, high.x, high.y, error, unbaked);
+    check(error <= LightmapUvTolerance,
+          "scene LM material reads the atlas UVs of the instance lightmap");
+    check(high.x - low.x >= MinimumUvRange && high.y - low.y >= MinimumUvRange && low.x >= 0.0 &&
+              low.y >= 0.0 && high.x <= 1.0 && high.y <= 1.0,
+          "scene LM lightmap UVs cover the wall");
+    check(unbaked == 0.0 && unbakedMesh > 0.0,
+          "scene LM material reads zero lightmap UVs without a lightmap");
+}
+
 } // namespace
 
 void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool layered,
@@ -579,6 +619,7 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool l
     CheckLightmapSceneSky(frames, layered, readsSkyOcclusion, check);
     CheckLightmapSceneMixing(frames, deferred, readsSkyOcclusion, check);
     CheckLightmapSceneOcclusion(frames, deferred, check);
+    CheckLightmapSceneUvs(frames, check);
 }
 
 } // namespace sandbox

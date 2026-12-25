@@ -346,6 +346,8 @@ enum class TestMaterial : uint8 {
     // 장면 VR(53.12절)의 LitConstant 값 양면 머티리얼과 pixel depth offset 10 cm 머티리얼이다.
     LitTwoSided,
     LitPdo,
+    // 라이트맵 UV를 발광으로 내는 머티리얼(30.7.8절 — 장면 LM만 쓴다)이다.
+    LightmapUvs,
     Count
 };
 
@@ -486,7 +488,8 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_RoughRefraction",
     "/Game/Materials/M_RoughRefractionIgnored",
     "/Game/Materials/M_LitTwoSided",
-    "/Game/Materials/M_LitPdo"};
+    "/Game/Materials/M_LitPdo",
+    "/Game/Materials/M_LightmapUvs"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -521,7 +524,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.5f, 0.25f, 0.125f},
     {0.2f, 0.6f, 0.4f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f},    {0.9f, 0.2f, 0.1f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.01f, 0.01f, 0.01f}, {0.01f, 0.01f, 0.01f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.01f, 0.01f, 0.01f}, {0.01f, 0.01f, 0.01f},
+    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1652,9 +1656,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 120, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 121, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -13189,6 +13194,16 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     }
 
     Check(complete, "scene LM creates its lightmap atlases");
+    // 라이트맵 UV를 발광으로 내는 벽 둘이다. 오른쪽 벽은 라이트맵이 없다(30.7.8절 RS7e5e).
+    const render::RenderMaterialId uvMaterial = MaterialIdOf(TestMaterial::LightmapUvs);
+    render::RenderInstanceAdd uvWalls[LightmapSceneSideCount] = {baked[0], unbaked[1]};
+    render::RenderInstanceId unbakedIds[LightmapSceneSideCount];
+    for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
+        unbakedIds[side] = unbaked[side].id;
+        uvWalls[side].id = render::RenderInstanceId{SlotHandle{side, 3}};
+        uvWalls[side].desc.sectionMaterials = Span<const render::RenderMaterialId>(&uvMaterial, 1);
+    }
+
     // 벽마다 반사 capture 하나와 그 원본 cube다(30.6.8절 RS7e3).
     render::RenderHandle cubes[LightmapSceneSideCount];
     render::RenderReflectionCaptureId captureIds[LightmapSceneSideCount];
@@ -13267,6 +13282,10 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         case LightmapSceneFrame::Unbaked:
             packet.changes.removes = finalRemoves;
             packet.changes.adds = unbaked;
+            break;
+        case LightmapSceneFrame::LightmapUvs:
+            packet.changes.removes = unbakedIds;
+            packet.changes.adds = uvWalls;
             break;
         default:
             break;
@@ -13744,8 +13763,9 @@ void RunBakedTranslucencyScene(graphics::Device& device, Allocator& allocator,
     constexpr uint32 UnmarkedPlate = static_cast<uint32>(VolumeLightmapScenePlate::Unmarked);
     BakedTranslucencySceneTraits traits;
     traits.deferred = isDeferred;
-    traits.fitsTranslucentPolicy =
-        render::TranslucentStaticLightingFitsFormat(projectShaders.Library().Facts());
+    traits.fitsTranslucentPolicy = render::StaticLightingPassFitsFormat(
+        render::StaticLightingPass::Translucent, render::StaticMeshVertexInputName.hash,
+        projectShaders.Library().Facts());
     Array<Array<uint8>> images(allocator);
     // 단계 0은 볼륨을 올리기만 한다.
     constexpr uint32 StepCount = 1 + BakedTranslucencySurfaceCount * BakedTranslucencyFrameCount;

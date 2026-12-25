@@ -1613,6 +1613,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     lightmapUnavailableReported_ = false;
     volumeLightmapUnavailableReported_ = false;
     translucentBakedUnavailableReported_ = false;
+    terrainBakedUnavailableReported_ = false;
     deferredDBufferLookupReported_ = false;
     heightFog_ = Move(fog);
     volumetricFog_ = Move(volumetricFog);
@@ -4810,26 +4811,22 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         // 투명 머티리얼(28.3절)은 투명 pass만 연다(base·depth·그림자 타입이 없다).
         const bool translucent = !meshless && TranslucentPassNeeded(found->traits);
         target->receivesStaticLighting = !meshless && StaticLightingPassNeeded(found->traits);
-        const bool staticLighting =
-            target->receivesStaticLighting && project_->Library().Facts().staticLighting;
-        const bool lightmaps = staticLighting && meshInput == StaticMeshVertexInputName.hash;
-        const bool volumeLightmaps = staticLighting && meshInput != TerrainVertexInputName.hash;
-        // pass의 정적 조명 정책 셰이더도 연다(30.6.4절 RS7e1·30.6.10절 RS7e4c·30.7절 RS7e5b —
-        // 셰이더 거르기와 같은 조건).
-        const auto openBaked = [&](const shader::ShaderTypeName& vertexType,
+        // pass의 정적 조명 정책 셰이더도 연다(30.6.4절 RS7e1·30.6.10절 RS7e4c·30.7절 RS7e5b).
+        const auto openBaked = [&](StaticLightingPass pass,
+                                   const shader::ShaderTypeName& vertexType,
                                    const shader::ShaderTypeName& pixelType,
                                    StaticLightingPassShaders& out) noexcept -> const char* {
-            if (lightmaps) {
-                if (const char* reason =
-                        openBase(vertexType, pixelType, out.lightmap,
-                                 static_cast<uint32>(StaticLightingPolicy::Lightmap))) {
-                    return reason;
-                }
-            }
-
-            return volumeLightmaps ? openBase(vertexType, pixelType, out.volume,
-                                              static_cast<uint32>(StaticLightingPolicy::Volume))
-                                   : nullptr;
+            const shader::ShaderFormatFacts& facts = project_->Library().Facts();
+            out.formatIsFull = target->receivesStaticLighting && facts.staticLighting &&
+                               !StaticLightingPassFitsFormat(pass, meshInput, facts);
+            const auto open = [&](StaticLightingPolicy policy,
+                                  MaterialPassShaders& shaders) noexcept -> const char* {
+                return StaticLightingPolicyNeeded(pass, policy, found->traits, meshInput, facts)
+                           ? openBase(vertexType, pixelType, shaders, static_cast<uint32>(policy))
+                           : nullptr;
+            };
+            const char* const reason = open(StaticLightingPolicy::Lightmap, out.lightmap);
+            return reason != nullptr ? reason : open(StaticLightingPolicy::Volume, out.volume);
         };
         if (translucent) {
             if (const char* reason =
@@ -4837,11 +4834,10 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 return reason;
             }
 
-            if (TranslucentStaticLightingFitsFormat(project_->Library().Facts())) {
-                if (const char* reason = openBaked(TranslucentVertexType, TranslucentPixelType,
-                                                   target->translucentBaked)) {
-                    return reason;
-                }
+            if (const char* reason =
+                    openBaked(StaticLightingPass::Translucent, TranslucentVertexType,
+                              TranslucentPixelType, target->translucentBaked)) {
+                return reason;
             }
 
             target->hasTranslucent = true;
@@ -4861,9 +4857,9 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                         return "material translucent volume binding maps could not be built";
                     }
 
-                    if (const char* reason =
-                            openBaked(TranslucentVolumeVertexType, TranslucentVolumePixelType,
-                                      target->translucentVolumeBaked)) {
+                    if (const char* reason = openBaked(
+                            StaticLightingPass::TranslucentVolume, TranslucentVolumeVertexType,
+                            TranslucentVolumePixelType, target->translucentVolumeBaked)) {
                         return reason;
                     }
 
@@ -4929,8 +4925,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 }
 
                 if (const char* reason =
-                        openBaked(SingleLayerWaterVertexType, SingleLayerWaterForwardPixelType,
-                                  target->waterBaked)) {
+                        openBaked(StaticLightingPass::SingleLayerWater, SingleLayerWaterVertexType,
+                                  SingleLayerWaterForwardPixelType, target->waterBaked)) {
                     return reason;
                 }
             }
@@ -4943,8 +4939,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 }
 
                 if (const char* reason =
-                        openBaked(SingleLayerWaterVertexType, SingleLayerWaterGBufferPixelType,
-                                  target->waterGBufferBaked)) {
+                        openBaked(StaticLightingPass::SingleLayerWater, SingleLayerWaterVertexType,
+                                  SingleLayerWaterGBufferPixelType, target->waterGBufferBaked)) {
                     return reason;
                 }
             }
@@ -4960,7 +4956,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             }
 
             if (const char* reason =
-                    openBaked(ForwardOpaqueVertexType, ForwardOpaquePixelType, target->baseBaked)) {
+                    openBaked(StaticLightingPass::ForwardOpaque, ForwardOpaqueVertexType,
+                              ForwardOpaquePixelType, target->baseBaked)) {
                 return reason;
             }
         }
@@ -4975,8 +4972,9 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 return reason;
             }
 
-            if (const char* reason = openBaked(LayeredGBufferVertexType, LayeredGBufferPixelType,
-                                               target->layeredGBufferBaked)) {
+            if (const char* reason =
+                    openBaked(StaticLightingPass::GBuffer, LayeredGBufferVertexType,
+                              LayeredGBufferPixelType, target->layeredGBufferBaked)) {
                 return reason;
             }
 
@@ -4995,7 +4993,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                            openBase(GBufferVertexType, GBufferPixelType, target->gbuffer)) {
                 return reason;
             } else if (const char* bakedReason =
-                           openBaked(GBufferVertexType, GBufferPixelType, target->gbufferBaked)) {
+                           openBaked(StaticLightingPass::GBuffer, GBufferVertexType,
+                                     GBufferPixelType, target->gbufferBaked)) {
                 return bakedReason;
             }
         }
@@ -7334,22 +7333,27 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             // 셰이더가 없으면 구운 조명 없이 그리고 원인마다 한 번 알린다.
             const auto reportUnavailable = [&](bool& reported, const char* what) noexcept {
-                const shader::ShaderFormatFacts& facts = project_->Library().Facts();
-                const bool formatIsFull = facts.staticLighting && pass == MeshPass::Translucent;
-                bool& once = formatIsFull ? translucentBakedUnavailableReported_ : reported;
+                // 자리가 모자란 형식에서 정책이 없는 것은 투명과
+                // 지형이다(StaticLightingPassFitsFormat).
+                const bool translucent = pass == MeshPass::Translucent;
+                bool& once = !baked->formatIsFull ? reported
+                             : translucent        ? translucentBakedUnavailableReported_
+                                                  : terrainBakedUnavailableReported_;
                 if (once) {
                     return;
                 }
 
                 once = true;
-                Log::Warning(LogRenderer,
-                             "Render mesh {Index}:{Generation} is drawn without its {Lighting}: "
-                             "{Reason} (reported once)",
-                             batch.mesh.slot.index, batch.mesh.slot.generation, what,
-                             formatIsFull
-                                 ? "the shader format has too few texture slots for baked "
-                                   "lighting on translucent surfaces"
-                                 : "the project shaders were cooked without static lighting");
+                Log::Warning(
+                    LogRenderer,
+                    "Render mesh {Index}:{Generation} is drawn without its {Lighting}: "
+                    "{Reason} (reported once)",
+                    batch.mesh.slot.index, batch.mesh.slot.generation, what,
+                    !baked->formatIsFull ? "the project shaders were cooked without static lighting"
+                    : translucent        ? "the shader format has too few texture slots for baked "
+                                           "lighting on translucent surfaces"
+                                         : "the shader format has too few texture slots for baked "
+                                           "lighting on terrain in Forward+ views");
             };
             // 묶음 키에 atlas가 있으면 라이트맵 정책이다.
             const RenderLightmapAtlasDesc* const lightmapAtlas =

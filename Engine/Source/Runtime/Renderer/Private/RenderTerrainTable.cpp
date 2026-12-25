@@ -28,6 +28,8 @@ GpuSceneExternalEntry TerrainGpuEntry(const TerrainRenderDesc& desc) noexcept {
     entry.localToWorld = desc.localToWorld;
     entry.actorWorldPosition = desc.actorWorldPosition;
     entry.localBounds = desc.localBounds;
+    // 지형은 정적이고 라이트맵이 없어(Ignis IG10 전) CSM 밖의 정적 그림자를 받을 다른 길이 없다.
+    entry.singleSampleStationaryShadow = true;
     return entry;
 }
 

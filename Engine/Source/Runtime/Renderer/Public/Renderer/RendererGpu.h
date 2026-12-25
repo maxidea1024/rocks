@@ -2024,8 +2024,7 @@ private:
     };
 
     // pass 하나의 정적 조명 정책 셰이더 둘이다(30.6.4절 RS7e1·30.6.10절 RS7e4c·30.7절 RS7e5b).
-    // 라이브러리가 정적 조명을 쿠킹했고 StaticLightingPassNeeded인 머티리얼만 연다. lightmap은
-    // StaticMesh 입력만, volume은 지형을 뺀 정점 입력이다.
+    // 셰이더 거르기와 같은 조건(StaticLightingPolicyNeeded)으로 연다.
     struct StaticLightingPassShaders {
         explicit StaticLightingPassShaders(Allocator& allocator) noexcept
             : lightmap(allocator), volume(allocator) {
@@ -2033,6 +2032,8 @@ private:
 
         MaterialPassShaders lightmap;
         MaterialPassShaders volume;
+        // 구운 조명 텍스처를 묶을 자리가 없는 형식이라 열지 않았는가다(30.7.9절 RL18).
+        bool formatIsFull = false;
     };
 
     // 머티리얼 SVT slot 하나다(텍스처 slot 번호와 SVT — null이면 없음 binding, 48.10절 4).
@@ -2132,7 +2133,6 @@ private:
         bool hasVoxel = false;
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
-        // 형식에 자리가 있을 때만 연다(TranslucentStaticLightingFitsFormat).
         StaticLightingPassShaders translucentBaked;
         bool hasTranslucent = false;
         // 볼륨 조명 투명 pass(52.12절 TLV6a — Deferred view가 쓴다)다. translucentVolumeLighting은
@@ -3194,8 +3194,10 @@ private:
     bool lightmapUnavailableReported_ = false;
     // 볼륨 라이트맵이 켜진 장면의 물체를 볼륨 없이 그린 것을 알렸는가(30.6.10절 RS7e4c)다.
     bool volumeLightmapUnavailableReported_ = false;
-    // 텍스처 자리가 모자란 형식이라 투명을 구운 조명 없이 그린 것을 알렸는가(30.7.9절 RL18)다.
+    // 텍스처 자리가 모자란 형식이라 투명이나 지형을 구운 조명 없이 그린 것을 알렸는가(30.7.9절
+    // RL18)다.
     bool translucentBakedUnavailableReported_ = false;
+    bool terrainBakedUnavailableReported_ = false;
     // 쓰이지 않는 렌더 경로를 고른 view를 알렸는가(경로별 한 번 — 25.4절)다.
     bool renderPathMissingReported_[2] = {};
     // Deferred view인데 장치가 SceneColor를 블렌드하지 못함을 알렸는가(한 번)다.

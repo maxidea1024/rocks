@@ -1047,7 +1047,8 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
 // 거르기 테이블이다(21.4절): traits 조합 × 형식 등급마다 네 타입의 컴파일 여부가 스펙 식과 같다.
 // 라이트맵·볼륨 정책 퍼뮤테이션(Docs/Design/Renderer 30.6.4절 RS7e1·30.6.10절 RS7e4c)은 정적 조명을
 // 쿠킹하는 형식, 조명을 받는 불투명·Masked 표면에서만 컴파일한다. 라이트맵은 StaticMesh만, 볼륨은
-// 지형을 뺀 메시 정점 입력 모두다. 정책 없음은 설정과 상관없이 그대로다.
+// 지형(30.7.7절 RS7e5d)까지 모두 받는다. 지형의 Forward+는 화소 텍스처가 16장인 형식에서 정책이
+// 없다(30.7.9절 RL18). 정책 없음은 설정과 상관없이 그대로다.
 TEST(RendererShaders_StaticLightingPolicyFilter) {
     constexpr uint32 None = static_cast<uint32>(render::StaticLightingPolicy::None);
     constexpr uint32 Lightmap = static_cast<uint32>(render::StaticLightingPolicy::Lightmap);
@@ -1094,10 +1095,24 @@ TEST(RendererShaders_StaticLightingPolicyFilter) {
             CHECK(!compiles(unlitBytes, staticMesh, policy, format));
             CHECK(!compiles(translucentBytes, staticMesh, policy, format));
             CHECK(!compiles(litBytes, staticMesh, policy, disallowed));
-            CHECK(!compiles(litBytes, render::TerrainVertexInputName.hash, policy, format));
         }
 
-        CHECK(compiles(litBytes, render::TerrainVertexInputName.hash, None, format));
+        const uint64 terrain = render::TerrainVertexInputName.hash;
+        const bool isForward = StringView(name).StartsWith("Forward");
+        CHECK(compiles(litBytes, terrain, None, format));
+        CHECK(!compiles(litBytes, terrain, Lightmap, format));
+        CHECK(compiles(litBytes, terrain, Volume, format));
+        CHECK(!compiles(unlitBytes, terrain, Volume, format));
+        CHECK(!compiles(litBytes, terrain, Volume, disallowed));
+        for (const char* limited : {"D3D11_SM5", "GLES31_PC"}) {
+            shader::ShaderFormatFacts limitedFormat = FormatFacts(limited);
+            limitedFormat.renderPaths = shader::AllShaderRenderPaths;
+            limitedFormat.staticLighting = true;
+            CHECK(compiles(litBytes, terrain, None, limitedFormat));
+            CHECK(compiles(litBytes, terrain, Volume, limitedFormat) == !isForward);
+            CHECK(compiles(litBytes, staticMesh, Volume, limitedFormat));
+        }
+
         for (const uint64 skinned :
              {render::SkinnedMeshVertexInputName.hash, render::SkinnedMeshMorphVertexInputName.hash,
               render::SkinnedMeshClothVertexInputName.hash}) {
@@ -1165,7 +1180,8 @@ TEST(RendererShaders_StaticLightingPolicyFilterForTranslucentAndWater) {
         shader::ShaderFormatFacts disallowed = format;
         disallowed.staticLighting = false;
         const bool isLimited = id == StringView("D3D11_SM5") || id == StringView("GLES31_PC");
-        CHECK(render::TranslucentStaticLightingFitsFormat(format) == !isLimited);
+        CHECK(render::StaticLightingPassFitsFormat(render::StaticLightingPass::Translucent,
+                                                   staticMesh, format) == !isLimited);
         for (const Row& row : rows) {
             const shader::ShaderTypeDesc* type = FindType(row.type);
             REQUIRE(type != nullptr);
@@ -1189,6 +1205,8 @@ TEST(RendererShaders_StaticLightingPolicyFilterForTranslucentAndWater) {
                 CHECK(!compiles(unlitBytes, staticMesh, policy, format));
                 // 엔진 기본 머티리얼도 불투명이므로 이 pass들의 정책을 만들지 않는다.
                 CHECK(!compiles(opaqueBytes, staticMesh, policy, format));
+                // 지형은 불투명 pass에서만 정책을 갖는다.
+                CHECK(!compiles(row.lit, render::TerrainVertexInputName.hash, policy, format));
             }
         }
     }

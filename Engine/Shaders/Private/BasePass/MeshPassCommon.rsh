@@ -15,6 +15,13 @@
 #define MATERIAL_SUPPLY_PRIMITIVE 1
 #define MATERIAL_SUPPLY_LIGHT 1
 #define MATERIAL_SUPPLY_SKY 1
+// 라이트맵 공급은 라이트맵 정책의 base pass만이다(30.7.8절). 나머지는 UE처럼 (0, 0)이다.
+#include "/Engine/Shared/StaticLightingPolicy.h"
+#if defined(STATIC_LIGHTING_POLICY)
+#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+#define MATERIAL_SUPPLY_LIGHTMAP 1
+#endif
+#endif
 
 #include "/Engine/Private/Material/MaterialContext.rsh"
 #include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
@@ -96,6 +103,9 @@ float4 MeshPassMaterialClipPosition(VertexInputAttributes input, uint instanceId
 // 픽셀 문맥 구조체(노멀·반사 벡터까지)다.
 MaterialInputs MeshPassMaterialPixelInputs(VertexInputVaryings varyings, bool isFrontFace) {
     MaterialInputs inputs = VertexInputGetMaterialInputs(varyings, isFrontFace);
+#if MATERIAL_SUPPLY_LIGHTMAP
+    MaterialPassLightmapUv = VertexInputGetLightmapUv(varyings);
+#endif
     VertexInputFinishMaterialInputs(inputs);
     return inputs;
 }
